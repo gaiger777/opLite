@@ -287,6 +287,8 @@ const ALERT_KINDS: Record<Exclude<AlertCondition["kind"], "all" | "any" | "not">
   sdn_sync_failed: true,
   task_failed: true,
   token_expiring: true,
+  remote_token_expiring: true,
+  token_reuse_detected: true,
   vm_failed: true,
   vm_metric: true,
 };

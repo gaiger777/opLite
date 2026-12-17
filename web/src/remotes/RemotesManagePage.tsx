@@ -22,7 +22,16 @@ import { Label } from "@/components/ui/label";
 import { errorMessage } from "@/i18n/errors";
 import { useCreateParam } from "@/lib/createParam";
 import { RemoteTokenLink } from "@/remotes/RemoteTokenLink";
+import {
+  EMPTY_SIGN_IN,
+  fetchRemoteToken,
+  type SignIn,
+  SignInFields,
+  SignInModeSwitch,
+  signInProblem,
+} from "@/remotes/SignIn";
 import { type RemoteView, useRemotes } from "@/remotes/remotes";
+import { TokenChip, TokenWarning } from "@/remotes/tokenState";
 
 // 더하기 빠른 카드(만들기 개편 CX-8) — 조각과 문구는 처음 펼칠 때 받는다.
 const QuickRemote = lazy(() => import("@/remotes/create/load").then((m) => m.loadQuickRemote()));
@@ -73,11 +82,14 @@ export function RemotesManagePage() {
       header: t("common.state"),
       value: (remote) => (remote.status.reachable ? 0 : 1),
       cell: (remote) => (
-        <ChipSlot labels={reach}>
-          <StatusChip tone={remote.status.reachable ? "success" : "danger"}>
-            {t(remote.status.reachable ? "remotes.reachable" : "remotes.unreachable")}
-          </StatusChip>
-        </ChipSlot>
+        <span className="inline-flex flex-wrap items-center gap-1.5">
+          <ChipSlot labels={reach}>
+            <StatusChip tone={remote.status.reachable ? "success" : "danger"}>
+              {t(remote.status.reachable ? "remotes.reachable" : "remotes.unreachable")}
+            </StatusChip>
+          </ChipSlot>
+          <TokenChip remote={remote} />
+        </span>
       ),
     },
     {
@@ -212,7 +224,8 @@ interface Probe {
 /**
  * 원격 고치기(더하기는 빠른 카드 — `remotes/create/remote.tsx`). 브라우저는 다른 출처의 CA를 읽지 못하므로 서버(`/remotes/probe`)가
  * 받아 온 지문을 보이고 사람이 원격 클러스터에서 확인하게 한다. 저장된 URL·지문으로 시작하고,
- * URL이 바뀌면 CA를 다시 받는다. 토큰은 비우면 저장된 것을 두되, URL이나 지문이 바뀌면 다시 받는다(서버 규칙).
+ * URL이 바뀌면 CA를 다시 받는다. 토큰은 비우면 저장된 것을 두되, URL이나 지문이 바뀌면 다시 받는다(서버 규칙). 토큰은 붙여
+ * 넣거나 아이디·암호로 받는다(계획 122 — 만료·거절된 토큰 고치기). 토큰이 곧 끝나면 그 까닭을 위에 보인다.
  */
 function RemoteDialog({
   remote,
@@ -234,6 +247,7 @@ function RemoteDialog({
   const [probing, setProbing] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
   const [token, setToken] = useState("");
+  const [signIn, setSignIn] = useState<SignIn>(EMPTY_SIGN_IN);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [probeError, setProbeError] = useState<string | null>(null);
   // 저장된 URL·지문 그대로면 이미 확인한 것이다.
@@ -263,17 +277,34 @@ function RemoteDialog({
     } else if (!same && !confirmed) {
       found.confirm = "remotes.errors.confirm";
     }
-    if (token.trim() === "" && !same) {
+    const password = signIn.mode === "password";
+    const signInError = signInProblem(signIn);
+    if (signInError) {
+      // 만료 칸은 제 오류를 스스로 보인다.
+      const field = (["username", "password", "otp"] as const).find((f) =>
+        signInError.includes(`.${f}`),
+      );
+      found[field ?? "expiry"] = signInError;
+    } else if (!password && token.trim() === "" && !same) {
       found.token = "remotes.errors.tokenAgain";
     }
     setErrors(found);
     if (Object.keys(found).length > 0 || !probe) {
       return false;
     }
+    let fresh = token.trim();
+    if (password) {
+      try {
+        fresh = await fetchRemoteToken(signIn, probe);
+      } finally {
+        // 암호·OTP는 한 번만 쓴다.
+        setSignIn((s) => ({ ...s, password: "", otp: "" }));
+      }
+    }
     const body = {
       url: probe.url,
       ca_fingerprint: probe.ca_fingerprint,
-      ...(token.trim() !== "" && { token: token.trim() }),
+      ...(fresh !== "" && { token: fresh }),
     };
     // 상태를 모을 때마다 revision이 바뀌므로 If-Match 없이 보낸다(서버가 지금 것에 쓴다).
     await call(api.PUT("/remotes/{key}", { params: { path: { key: remote.name } }, body }));
@@ -356,26 +387,41 @@ function RemoteDialog({
           )}
         </div>
       )}
-      <Field
-        id="remote-token"
-        label={t("remotes.token")}
-        error={errors.token}
-        help={t("remotes.tokenSaved")}
-        info="remotes.token"
-      >
-        {(a11y) => (
-          <Input
+      <TokenWarning remote={remote} />
+      <SignInModeSwitch
+        value={signIn.mode}
+        onChange={(mode) => setSignIn((s) => ({ ...s, mode }))}
+      />
+      {signIn.mode === "password" ? (
+        <SignInFields
+          value={signIn}
+          errors={errors}
+          onChange={(patch) => setSignIn((s) => ({ ...s, ...patch }))}
+        />
+      ) : (
+        <>
+          <Field
             id="remote-token"
-            type="password"
-            autoComplete="off"
-            spellCheck={false}
-            value={token}
-            onChange={(e) => setToken(e.target.value)}
-            {...a11y}
-          />
-        )}
-      </Field>
-      {probe && <RemoteTokenLink url={probe.url} />}
+            label={t("remotes.token")}
+            error={errors.token}
+            help={t("remotes.tokenSaved")}
+            info="remotes.token"
+          >
+            {(a11y) => (
+              <Input
+                id="remote-token"
+                type="password"
+                autoComplete="off"
+                spellCheck={false}
+                value={token}
+                onChange={(e) => setToken(e.target.value)}
+                {...a11y}
+              />
+            )}
+          </Field>
+          {probe && <RemoteTokenLink url={probe.url} />}
+        </>
+      )}
     </FormDialog>
   );
 }

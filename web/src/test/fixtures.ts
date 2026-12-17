@@ -523,6 +523,7 @@ export function remote(name: string, status: Partial<RemoteView["status"]> = {})
       vms: { total: 2, running: 1 },
       cpus: 8,
       memory_gib: 32,
+      token: null,
       ...status,
     },
   };

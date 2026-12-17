@@ -41,7 +41,8 @@
       "vmEdit": "Edit VM security",
       "encrypt": "Encrypt VM…",
       "node": "Open node",
-      "hostTrust": "Open host trust settings"
+      "hostTrust": "Open host trust settings",
+      "tokens": "Open API tokens"
     },
     "check": {
       "lockdown": {
@@ -159,6 +160,10 @@
       "cvm-support": {
         "title": "Confidential computing (SEV-SNP or TDX)",
         "fix": "To run confidential VMs, use an AMD EPYC (SEV-SNP) or Intel Xeon (TDX) node: turn the feature on in the BIOS, boot a kernel that supports it (SEV-SNP 6.11+, TDX 6.16+ with kvm_intel.tdx=1) and install the OVMF/TDVF firmware. The node page shows what is missing."
+      },
+      "api-token-expiry": {
+        "title": "API token expiry",
+        "fix": "Replace API tokens that never expire with tokens that do (the \"No expiry\" chip on the API tokens page) and turn off \"Allow tokens without expiry\" under Admin › Security. New tokens default to 90 days; the maximum follows the policy."
       },
       "cvm-firmware-same": {
         "title": "Same confidential VM firmware",

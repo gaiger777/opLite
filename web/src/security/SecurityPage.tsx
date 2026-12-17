@@ -109,6 +109,9 @@ function FixAction({ item, onEncrypt }: { item: BaselineItem; onEncrypt(name: st
       return link("/settings#card-lockdown", "lockdown");
     case "two-factor":
       return link("/settings/security", "twoFactor");
+    // API 토큰 기한(계획 122): 기한 없는 토큰은 API 토큰 화면에서 바꾸고, 정책은 관리 › 보안에서
+    case "api-token-expiry":
+      return link("/settings/tokens", "tokens");
     case "default-key-provider":
       return link("/settings/key-providers", "keyProviders");
     case "host-trust":

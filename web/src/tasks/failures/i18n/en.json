@@ -344,6 +344,14 @@
       "cause": "An API token expires soon (for example a Kubernetes cluster's credentials).",
       "fix": "Make a new token and replace the old one where it is used (orbivisorctl k8s credentials create --rotate for Kubernetes)."
     },
+    "remote_token_expiring": {
+      "cause": "A remote cluster connection token expires soon and does not rotate itself (not rotatable or rotation failing), or its rotation limit is near.",
+      "fix": "In Admin › All clusters › Connections, press Fix on that remote and get a new token with a username and password."
+    },
+    "token_reuse_detected": {
+      "cause": "An API token that was rotated out was used after its grace time. It may have leaked, so every token in its chain was revoked.",
+      "fix": "Check the audit log for where it was used. A remote cluster that used it needs a new token (Fix › username and password). Delete the revoked tokens on the API tokens page."
+    },
     "apply_set_drift": {
       "cause": "The live settings differ from the files of a YAML set (managed as code).",
       "fix": "Open Managed as code (YAML) › that set to see what differs; apply again or update the YAML."

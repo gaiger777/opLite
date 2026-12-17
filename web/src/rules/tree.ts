@@ -53,7 +53,9 @@ export function needsBuilder(leaf: Leaf): boolean {
     leaf.kind === "certificate_expiring" ||
     leaf.kind === "certificate_renew_failed" ||
     leaf.kind === "apply_set_drift" ||
-    leaf.kind === "token_expiring"
+    leaf.kind === "token_expiring" ||
+    leaf.kind === "remote_token_expiring" ||
+    leaf.kind === "token_reuse_detected"
   );
 }
 
@@ -543,7 +545,11 @@ export function subjectOf(kind: LeafKind): Subject {
     case "apply_set_drift":
       return "apply_set";
     case "token_expiring":
+    case "token_reuse_detected":
       return "api_token";
+    // 원격 연결 토큰(계획 122): 관리 › 전체 클러스터 › 연결
+    case "remote_token_expiring":
+      return "remote";
     case "dr_rpo_exceeded":
     case "dr_run_failed":
     case "dr_source_returned":
@@ -592,6 +598,8 @@ export const TREE_KINDS: readonly LeafKind[] = [
   "certificate_renew_failed",
   "apply_set_drift",
   "token_expiring",
+  "remote_token_expiring",
+  "token_reuse_detected",
   "sdn_quorum_lost",
   "sdn_central_down",
   "sdn_chassis_down",
@@ -709,6 +717,8 @@ export function leafOfKind(kind: LeafKind): Leaf {
       return { kind, failures: 3 };
     case "token_expiring":
       return { kind, days: 30 };
+    case "remote_token_expiring":
+      return { kind, days: 14 };
     default:
       return { kind } as Leaf;
   }

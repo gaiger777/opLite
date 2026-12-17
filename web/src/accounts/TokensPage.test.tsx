@@ -84,7 +84,10 @@ it("shows a new token's secret once, with a copy button", async () => {
   await user.type(name, "backup{Enter}");
 
   const dialog = await screen.findByRole("dialog", { name: "Token backup was created" });
-  expect(body).toEqual({ name: "backup" });
+  // 만료는 기본 90일(계획 122)
+  expect(body).toEqual({ name: "backup", expires_at: expect.any(Number) });
+  const days = ((body as { expires_at: number }).expires_at - Date.now() / 1000) / 86_400;
+  expect(Math.round(days)).toBe(90);
   expect(within(dialog).getByLabelText("Token")).toHaveValue("opl_abc_secret");
   await user.click(within(dialog).getByRole("button", { name: "Copy the token" }));
   expect(await navigator.clipboard.readText()).toBe("opl_abc_secret");
@@ -175,8 +178,9 @@ it("shows expiry, last use and the fence of a token", async () => {
   expect(headers).toEqual(expect.arrayContaining(["Expires", "Last used", "Fence"]));
   const fenced = (await within(table).findByText("k8s-prod-csi")).closest("tr")!;
   expect(fenced).toHaveTextContent("k8s.orbivisor.io/cluster=prod");
-  expect(within(fenced).queryByText("Never")).not.toBeInTheDocument();
+  expect(within(fenced).queryByText("No expiry")).not.toBeInTheDocument();
+  // 기한 없는 토큰은 경고 칩(계획 122)
   const plain = within(table).getByText("ci").closest("tr")!;
-  expect(plain).toHaveTextContent("Never");
+  expect(plain).toHaveTextContent("No expiry");
   expect(plain).toHaveTextContent("Not used yet");
 });
