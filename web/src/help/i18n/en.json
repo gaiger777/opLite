@@ -683,7 +683,7 @@
       },
       "token": {
         "what": "The key the remote cluster uses to recognise this cluster.",
-        "how": "Create it under Settings › API tokens on the remote cluster. This cluster can do there only what that token's user may do.",
+        "how": "Create it under Settings › My API tokens on the remote cluster. This cluster can do there only what that token's user may do.",
         "when": "For backup copies only, use a user that can write backups. When a standby site registers the main site for DR, the token (made on the main site) needs to read VMs and backups, stop and start VMs, and create and send backups there (the standby site restores VMs itself).",
         "caution": "The token is not shown again. Enter it again when the address or CA changes."
       }

@@ -2,7 +2,7 @@
   "connCreate": {
     "remote": {
       "urlHint": "The address of one node of the remote cluster, such as https://10.0.0.5:8006. The CA is fetched as soon as you stop typing.",
-      "tokenHint": "On the remote cluster, open Settings › API tokens, create a token and paste it here. This cluster can do there only what that token's user may do.",
+      "tokenHint": "On the remote cluster, open Settings › My API tokens, create a token and paste it here. This cluster can do there only what that token's user may do.",
       "probing": "Getting the CA of this URL…",
       "probeAgain": "Get the CA again",
       "normalized": "Saved as {{url}}",

@@ -2986,6 +2986,7 @@
     "confirmFingerprint": "원격 클러스터의 설정 › 인증서에 보이는 CA 지문과 같습니다.",
     "token": "API 토큰",
     "tokenSaved": "토큰이 저장돼 있습니다. 그대로 두려면 비워 두세요.",
+    "createToken": "원격 클러스터에서 API 토큰 만들기",
     "cluster": "클러스터",
     "version": "버전",
     "nodes": "노드",

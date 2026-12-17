@@ -13,6 +13,7 @@ import { QuickCreate } from "@/composer/QuickCreate";
 import { toName, uniqueName } from "@/composer/suggest";
 import { errorMessage } from "@/i18n/errors";
 import { ConfirmChip, FIELDS } from "@/remotes/create/common";
+import { RemoteTokenLink } from "@/remotes/RemoteTokenLink";
 import { validName } from "@/vms/form";
 
 /** URL을 치다 멈춘 뒤 CA를 받으러 가기까지(ms) */
@@ -182,24 +183,27 @@ export function QuickRemote({
                 />
               )}
             </Field>
-            <Field
-              id="remote-token"
-              label={t("remotes.token")}
-              help={t("connCreate.remote.tokenHint")}
-              info="remotes.token"
-            >
-              {(a11y) => (
-                <Input
-                  id="remote-token"
-                  type="password"
-                  autoComplete="off"
-                  spellCheck={false}
-                  value={v.token}
-                  onChange={(e) => set({ token: e.target.value })}
-                  {...a11y}
-                />
-              )}
-            </Field>
+            <div className="flex flex-col gap-1.5">
+              <Field
+                id="remote-token"
+                label={t("remotes.token")}
+                help={t("connCreate.remote.tokenHint")}
+                info="remotes.token"
+              >
+                {(a11y) => (
+                  <Input
+                    id="remote-token"
+                    type="password"
+                    autoComplete="off"
+                    spellCheck={false}
+                    value={v.token}
+                    onChange={(e) => set({ token: e.target.value })}
+                    {...a11y}
+                  />
+                )}
+              </Field>
+              {probe && <RemoteTokenLink url={probe.url} />}
+            </div>
             {v.probing && (
               <p role="status" className="col-span-full text-xs text-muted-foreground">
                 {t("connCreate.remote.probing")}

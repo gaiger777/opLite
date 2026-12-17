@@ -21,6 +21,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { errorMessage } from "@/i18n/errors";
 import { useCreateParam } from "@/lib/createParam";
+import { RemoteTokenLink } from "@/remotes/RemoteTokenLink";
 import { type RemoteView, useRemotes } from "@/remotes/remotes";
 
 // 더하기 빠른 카드(만들기 개편 CX-8) — 조각과 문구는 처음 펼칠 때 받는다.
@@ -374,6 +375,7 @@ function RemoteDialog({
           />
         )}
       </Field>
+      {probe && <RemoteTokenLink url={probe.url} />}
     </FormDialog>
   );
 }
