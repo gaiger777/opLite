@@ -573,7 +573,7 @@ it("explains how backups are made when there are none", async () => {
   expect(await screen.findByText("No backups.")).toBeVisible();
   expect(screen.queryByRole("table")).toBeNull();
   expect(screen.getByText(/create a backup schedule/)).toBeVisible();
-  expect(screen.getByRole("button", { name: "Learn more" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Learn more" })).not.toBeInTheDocument();
 });
 
 /** 머리의 "지금 백업"에 붙은 빠른 카드(조각이 오면) */

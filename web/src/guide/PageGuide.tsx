@@ -19,6 +19,7 @@ function StepRow({ step }: { step: GuideStep }) {
   const label = link?.name
     ? t(`pageGuide.steps.${step.id}Named`, { name: link.name })
     : t(`pageGuide.steps.${step.id}`);
+  // 세 모양만: 다 함(✓·흐린 글·"했음" 표) · 할 일(○·파란 링크 →) · 지금 갈 곳이 없는 할 일(○·글 + 까닭)
   return (
     <li className="flex items-center gap-2" data-guide-step={step.id} data-done={done || undefined}>
       {done ? (
@@ -27,15 +28,21 @@ function StepRow({ step }: { step: GuideStep }) {
         <Circle aria-hidden className="size-3.5 shrink-0" />
       )}
       {done ? (
-        <span className="line-through decoration-muted-foreground/60">
-          {label} <span className="sr-only">{t("pageGuide.done")}</span>
+        <span className="text-muted-foreground/80">
+          {label}{" "}
+          <span className="ml-1 rounded bg-success-soft px-1 text-[11px] text-success-fg">
+            {t("pageGuide.done")}
+          </span>
         </span>
       ) : link ? (
         <Link to={link.to} className="text-brand underline-offset-4 hover:underline">
-          {label}
+          {label} <span aria-hidden>→</span>
         </Link>
       ) : (
-        <span>{label}</span>
+        <span>
+          {label}
+          <span className="text-muted-foreground/80"> — {t(`pageGuide.steps.${step.id}Hint`)}</span>
+        </span>
       )}
     </li>
   );

@@ -150,7 +150,7 @@ it("explains an empty list and offers to create a token", async () => {
     "[data-slot=empty-state]",
   )!;
   expect(empty).toHaveTextContent("It is shown only once, when created.");
-  expect(within(empty).getByRole("button", { name: "Learn more" })).toBeInTheDocument();
+  expect(within(empty).queryByRole("button", { name: "Learn more" })).not.toBeInTheDocument();
   await userEvent.click(within(empty).getByRole("button", { name: "Create an API token" }));
   expect(await screen.findByRole("form", { name: "New API token" })).toBeInTheDocument();
 });

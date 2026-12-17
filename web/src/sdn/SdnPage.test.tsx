@@ -59,7 +59,7 @@ it("tells viewers that SDN is not set up and offers admins the setup", async () 
   unmount();
   renderPage(<SdnPage />);
   expect(await screen.findByRole("button", { name: "Start the SDN setup" })).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Learn more" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Learn more" })).not.toBeInTheDocument();
 });
 
 it("sets up the centrals one at a time and installs the chassis", async () => {

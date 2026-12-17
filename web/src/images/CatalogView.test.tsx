@@ -422,7 +422,7 @@ it("explains an empty catalog with an add button and more help", async () => {
   renderPage(<ImagesPage />, { path: "/images", url: "/images?tab=catalog" });
   expect(await screen.findByText("No catalog entries.")).toBeVisible();
   expect(screen.queryByRole("table")).not.toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Learn more" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Learn more" })).not.toBeInTheDocument();
   const [, add] = screen.getAllByRole("button", { name: "Add entry" });
   await userEvent.click(add!);
   expect(await screen.findByRole("form", { name: "Add a catalog entry" })).toBeInTheDocument();

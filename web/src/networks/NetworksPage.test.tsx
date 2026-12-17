@@ -233,7 +233,8 @@ it("explains an empty network list with a create button and more help", async ()
   renderPage(<NetworksPage />);
   expect(await screen.findByText("No networks.")).toBeInTheDocument();
   expect(screen.queryByRole("table")).not.toBeInTheDocument();
-  await userEvent.click(screen.getByRole("button", { name: "Learn more" }));
+  // "자세히"는 화면 머리의 도움말과 겹쳐 빈 상태에 두지 않는다
+  expect(screen.queryByRole("button", { name: "Learn more" })).not.toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: "Create a network" }));
   expect(await screen.findByRole("dialog", { name: "Create a network" })).toBeInTheDocument();
 });

@@ -117,7 +117,7 @@ it("explains HA checks and offers to create one when there are none", async () =
   renderPage(<HaChecksPage />);
   expect(await screen.findByText("No HA checks.")).toBeVisible();
   expect(screen.queryByRole("table")).toBeNull();
-  expect(screen.getByRole("button", { name: "Learn more" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Learn more" })).not.toBeInTheDocument();
   // 머리의 단추(첫째)와 빈 상태 판의 단추(둘째)가 같은 이름이다 — 빈 상태 판의 것을 누른다
   await userEvent.click(screen.getAllByRole("button", { name: "Create HA check" })[1]!);
   expect(await screen.findByRole("dialog", { name: "Create HA check" })).toBeVisible();

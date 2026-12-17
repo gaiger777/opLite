@@ -137,7 +137,7 @@ it("shows the empty state before SDN is set up", async () => {
     ),
   ).toBeVisible();
   expect(screen.getByRole("button", { name: "Create a load balancer" })).toBeDisabled();
-  expect(screen.getByRole("button", { name: "Learn more" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Learn more" })).not.toBeInTheDocument();
   await expectNoAxeViolations(container);
 });
 

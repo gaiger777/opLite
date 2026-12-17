@@ -394,7 +394,7 @@ it("explains an empty range", async () => {
     "[data-slot=empty-state]",
   )!;
   expect(empty).toHaveTextContent("Widen the time range");
-  expect(within(empty).getByRole("button", { name: "Learn more" })).toBeInTheDocument();
+  expect(within(empty).queryByRole("button", { name: "Learn more" })).not.toBeInTheDocument();
 });
 
 it("pages long logs to fit the window", async () => {

@@ -113,7 +113,7 @@ it("explains an empty list of active alerts", async () => {
     "[data-slot=empty-state]",
   )!;
   expect(empty).toHaveTextContent("When a problem matches a rule, it shows up here.");
-  expect(within(empty).getByRole("button", { name: "Learn more" })).toBeInTheDocument();
+  expect(within(empty).queryByRole("button", { name: "Learn more" })).not.toBeInTheDocument();
   expect(screen.queryByRole("list", { name: "Active" })).not.toBeInTheDocument();
 });
 
@@ -161,12 +161,12 @@ it("creates a rule with the chosen targets", async () => {
   );
   const user = userEvent.setup();
   renderPage(<AlertsPage />, { path: "/alerts", url: "/alerts?tab=rules" });
-  // 빈 목록은 빈 상태(설명·만들기·자세히)로 보인다.
+  // 빈 목록은 빈 상태(설명·만들기)로 보인다. "자세히"는 화면 머리의 도움말과 겹쳐 두지 않는다.
   const empty = (await screen.findByText("No alert rules.")).closest<HTMLElement>(
     "[data-slot=empty-state]",
   )!;
   expect(empty).toHaveTextContent("A rule watches a condition");
-  expect(within(empty).getByRole("button", { name: "Learn more" })).toBeInTheDocument();
+  expect(within(empty).queryByRole("button", { name: "Learn more" })).not.toBeInTheDocument();
   await user.click(within(empty).getByRole("button", { name: "Create rule" }));
   const sheet = await screen.findByRole("dialog", { name: "Create alert rule" });
   // 똑똑한 기본값: 노드 CPU > 90, 이름은 조건에서(자동), 심각도·지속은 권하는 기본값, 화면에만

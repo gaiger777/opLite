@@ -242,7 +242,7 @@ it("explains an empty group list with a create button and more help", async () =
   renderPage(<SecurityGroupsPage />);
   expect(await screen.findByText("No security groups (firewall rule bundles).")).toBeVisible();
   expect(screen.queryByRole("table")).not.toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Learn more" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Learn more" })).not.toBeInTheDocument();
   // 머리의 단추와 빈 상태 판의 단추 — 둘 다 같은 빠른 카드를 연다
   const create = screen.getAllByRole("button", { name: "Create a security group" });
   expect(create).toHaveLength(2);

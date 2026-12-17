@@ -730,7 +730,7 @@ it("offers to create the first VM when there is none", async () => {
     "href",
     "/templates",
   );
-  expect(screen.getByRole("button", { name: "Learn more" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Learn more" })).not.toBeInTheDocument();
 });
 
 it("splits a long list into pages of 50 and shows each VM's address (plan 77-6)", async () => {

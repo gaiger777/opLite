@@ -8,6 +8,7 @@ import { InfoButton } from "@/components/InfoButton";
 import { navOf, pageTitleKey } from "@/layout/nav";
 import { TabsSlotContext } from "@/layout/PageTabs";
 import { loadPageGuideStrings } from "@/guide/strings";
+import { useRegisterPageTopic } from "@/help/pageTopic";
 import { readPref, readUserPref, removePref, writePref, writeUserPref } from "@/lib/prefs";
 
 /** "이 화면" 안내(계획 116): 문구와 함께 늦게 받는다(첫 화면 묶음에 넣지 않음) */
@@ -118,6 +119,7 @@ export function PageHeader({
   const [closed, close] = useIntroClosed(help);
   const [guideClosed, setGuideClosed] = useGuideClosed(nav);
   const tabsSlot = useContext(TabsSlotContext);
+  useRegisterPageTopic(help && `${help}.page`);
   // 부제가 있으면 소개 띠는 두지 않는다(같은 말을 두 번 — 리뷰 1 중요 1). 소개는 제목 옆 ⓘ에 남는다.
   // 메뉴 화면(`nav`)은 소개 띠 대신 "이 화면" 안내(계획 116 — 소개 · 처음 할 일 · 움직임)
   const band = nav === undefined && intro && !closed && !description;

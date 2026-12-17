@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Diagram } from "@/help/Diagram";
 import type { DiagramId } from "@/help/diagramIds";
 import { openHelp } from "@/help/help";
+import { useIsPageTopic } from "@/help/pageTopic";
 
 /**
  * 목록이 비었을 때: 그림(또는 아이콘), 한 문장 설명, 주 단추, "자세히"(도움말 패널)·안내서 링크(설계 §5.6, 계획 77-4).
@@ -30,11 +31,13 @@ export function EmptyState({
   docsHref?: string;
   /** 무엇을 하는 것인지 보이는 작은 그림(늦게 읽기) */
   diagram?: DiagramId;
-  /** "자세히"가 열 도움말 주제(`helpInfo.<help>` — 보통 그 화면의 `<화면>.page`) */
+  /** "자세히"가 열 도움말 주제(`helpInfo.<help>`). 화면 머리가 같은 주제를 열면 감춘다. */
   help?: string;
   className?: string;
 }) {
   const { t } = useTranslation();
+  // 화면 머리(ⓘ · "자세한 안내")가 같은 도움말을 열면 "자세히"를 또 두지 않는다
+  const shown = !useIsPageTopic(help);
   return (
     <div
       data-slot="empty-state"
@@ -57,7 +60,7 @@ export function EmptyState({
         {description && <p className="text-muted-foreground">{description}</p>}
       </div>
       {action}
-      {help && (
+      {help && shown && (
         <Button
           variant="link"
           size="sm"

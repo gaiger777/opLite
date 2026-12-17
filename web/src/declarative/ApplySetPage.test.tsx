@@ -316,7 +316,7 @@ it("explains how to start when there are no sets", async () => {
     await screen.findByText("No settings are managed as YAML yet.")
   ).closest<HTMLElement>("[data-slot=empty-state]")!;
   expect(empty).toHaveTextContent("orbivisorctl apply --set name -f folder");
-  expect(within(empty).getByRole("button", { name: "Learn more" })).toBeInTheDocument();
+  expect(within(empty).queryByRole("button", { name: "Learn more" })).not.toBeInTheDocument();
   // 그림은 화면 위 설명에 늘 있다
   expect(document.querySelector("[data-slot=diagram]")).not.toBeNull();
 });

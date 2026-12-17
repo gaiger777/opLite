@@ -249,7 +249,7 @@ it("explains an empty connection list with a connect button and more help", asyn
   renderPage(<SourcesPage />, { path: "/vmware-sources" });
   expect(await screen.findByText("No vCenter or ESXi connected")).toBeInTheDocument();
   expect(screen.getByRole("heading", { name: "Source connections" })).toBeVisible();
-  expect(screen.getByRole("button", { name: "Learn more" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Learn more" })).not.toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: "Connect vCenter or ESXi" }));
   expect(
     await screen.findByRole("form", { name: "Connect a vCenter or ESXi" }),

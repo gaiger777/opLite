@@ -42,7 +42,7 @@ function ceph(view: CephView, status: CephStatusView | Response = CEPH_STATUS) {
 async function startSetup(user: ReturnType<typeof userEvent.setup>) {
   const start = await screen.findByRole("button", { name: "Start the Ceph setup" });
   expect(screen.getByText("No Ceph cluster")).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Learn more" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Learn more" })).not.toBeInTheDocument();
   await user.click(start);
 }
 

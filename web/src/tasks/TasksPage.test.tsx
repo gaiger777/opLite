@@ -371,7 +371,7 @@ it("explains an empty task list", async () => {
     await screen.findByText(/its progress and result collect here/)
   ).closest<HTMLElement>("[data-slot=empty-state]")!;
   expect(empty).toHaveTextContent("No tasks.");
-  expect(within(empty).getByRole("button", { name: "Learn more" })).toBeInTheDocument();
+  expect(within(empty).queryByRole("button", { name: "Learn more" })).not.toBeInTheDocument();
 });
 
 /** 시각 `ms`에 만든 작업(id가 UUIDv7) */
