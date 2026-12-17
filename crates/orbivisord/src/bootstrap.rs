@@ -1497,6 +1497,7 @@ pub(crate) mod tests {
                 "shared-disks",
                 "api-token-policy",
                 "pdu-power",
+                "vm-batch",
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1616,6 +1617,7 @@ pub(crate) mod tests {
                 "shared-disks",
                 "api-token-policy",
                 "pdu-power",
+                "vm-batch",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1754,6 +1756,7 @@ pub(crate) mod tests {
                 "shared-disks",
                 "api-token-policy",
                 "pdu-power",
+                "vm-batch",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -2071,6 +2074,7 @@ pub(crate) mod tests {
                     "shared-disks",
                     "api-token-policy",
                     "pdu-power",
+                    "vm-batch",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
                 started_at: Some(process_started_at()),
