@@ -150,12 +150,99 @@ pub struct ApiTokenSpec {
     /// 만료 시각(유닉스 초, 계획 88 §7.5 — 기능 `k8s-integration`). 지나면 401 `token_expired`이고 리더의 정리 작업이 지운다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expires_at: Option<u64>,
+    /// 자동 교체(계획 122 §3 — 기능 `api-token-policy`). 있으면 이 토큰은 `POST /auth/tokens/self/rotate`로 스스로 바꿀 수 있다.
+    /// 없으면 쓰지 않는다(옛 노드가 읽을 수 있게).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rotation: Option<TokenRotation>,
+}
+
+/// 교체된 토큰을 계속 쓸 수 있는 유예(초, 계획 122 §3.1) — 다른 노드에서 진행 중인 요청
+pub const ROTATION_GRACE_SECS: u64 = 600;
+/// 재사용 표시가 있는 토큰을 기한과 관계없이 남겨 두는 기간(초, 경보 대상)
+pub const REUSE_KEEP_SECS: u64 = 30 * 86_400;
+
+/// 자동 교체 계열(계획 122 §3). 계열의 토큰은 모두 같은 `family`·`family_started_at`·`bound_cluster`를 갖는다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct TokenRotation {
+    /// 계열 id(첫 토큰의 id)
+    pub family: Uuid,
+    /// 계열의 첫 발급 시각(유닉스 초). 정책 `rotation_max_days`가 이때부터 센다.
+    pub family_started_at: u64,
+    /// 교체를 요청할 수 있는 클러스터 ID(CA 지문 16진수 — 심층 방어, 인증 아님). 없으면 첫 교체 때 묶는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub bound_cluster: Option<String>,
+    /// 이 토큰을 바꾼 새 토큰. 있으면 이 토큰은 [`ROTATION_GRACE_SECS`] 뒤에 쓰면 재사용이다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub rotated_to: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub rotated_at: Option<u64>,
+    /// 계열이 폐기된 시각(재사용을 알아챔). 있으면 401 `token_revoked`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub revoked_at: Option<u64>,
+    /// 이 토큰이 유예 뒤에 다시 쓰여 계열을 폐기한 시각(경보 `token_reuse_detected`의 대상)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub reused_at: Option<u64>,
+}
+
+impl TokenRotation {
+    /// 새 계열(첫 토큰 `id`, 발급 `now`)
+    pub fn start(id: Uuid, now: u64, bound_cluster: Option<String>) -> Self {
+        Self {
+            family: id,
+            family_started_at: now,
+            bound_cluster,
+            rotated_to: None,
+            rotated_at: None,
+            revoked_at: None,
+            reused_at: None,
+        }
+    }
+
+    /// 교체된 뒤 유예가 지났는지 — 지금 쓰면 재사용이다.
+    pub fn past_grace(&self, now: u64) -> bool {
+        self.rotated_at
+            .is_some_and(|at| self.rotated_to.is_some() && now > at + ROTATION_GRACE_SECS)
+    }
+
+    /// 계열이 끝나는 시각(`max_days`가 0이면 없음)
+    pub fn ends_at(&self, max_days: u32) -> Option<u64> {
+        (max_days > 0).then(|| self.family_started_at + u64::from(max_days) * 86_400)
+    }
+}
+
+/// 교체한 새 토큰의 이름(계획 122 §3.1): 옛 이름 끝의 `-r<숫자 10자>`를 떼고 `-r<YYMMDDHHMM>`을 붙인다(63자에 맞게 앞을 자름).
+pub fn rotation_name(old: &str, stamp: &str) -> String {
+    let stem = match old.rsplit_once("-r") {
+        Some((stem, tail)) if tail.len() == 10 && tail.bytes().all(|b| b.is_ascii_digit()) => stem,
+        _ => old,
+    };
+    let suffix = format!("-r{stamp}");
+    let room = 63 - suffix.len();
+    let stem = stem[..stem.len().min(room)].trim_end_matches('-');
+    format!("{stem}{suffix}")
 }
 
 impl ApiTokenSpec {
     /// `now`(유닉스 초)에 만료됐는지
     pub fn expired(&self, now: u64) -> bool {
         self.expires_at.is_some_and(|at| at <= now)
+    }
+
+    /// `now`에 쓸 수 있는지: 만료 전이고, 폐기되지 않았고(계획 122 재사용 감지), 교체된 토큰이면 유예 안. 폐기·교체된 토큰은
+    /// 재사용 감지를 위해 지우지 않고 남으므로 인증 밖에서 토큰을 읽는 곳(권한 색인·AI 차례)도 이것으로 본다.
+    pub fn usable(&self, now: u64) -> bool {
+        !self.expired(now)
+            && self
+                .rotation
+                .as_ref()
+                .is_none_or(|r| r.revoked_at.is_none() && !r.past_grace(now))
     }
 }
 
@@ -202,6 +289,68 @@ pub struct SessionStatus {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 계획 122: 교체 계열은 비면 쓰지 않고, 유예·계열 끝·새 이름 규칙을 지킨다.
+    #[test]
+    fn usable_tokens_are_live_unrevoked_and_within_grace() {
+        let mut t: ApiTokenSpec = serde_json::from_value(
+            serde_json::json!({ "user": Uuid::from_u128(1).to_string(), "secret_hash": "ab", "expires_at": 5_000 }),
+        )
+        .unwrap();
+        assert!(t.usable(4_999) && !t.usable(5_000));
+        let mut r = TokenRotation::start(Uuid::from_u128(7), 1_000, None);
+        r.rotated_to = Some(Uuid::from_u128(8));
+        r.rotated_at = Some(1_000);
+        t.rotation = Some(r);
+        assert!(t.usable(1_000 + ROTATION_GRACE_SECS));
+        assert!(!t.usable(1_001 + ROTATION_GRACE_SECS));
+        t.rotation.as_mut().unwrap().rotated_to = None;
+        t.rotation.as_mut().unwrap().revoked_at = Some(1_000);
+        assert!(!t.usable(1_001));
+    }
+
+    #[test]
+    fn token_rotation_rules() {
+        let owner = Uuid::from_u128(1);
+        let old = serde_json::json!({ "user": owner.to_string(), "secret_hash": "ab" });
+        let token: ApiTokenSpec = serde_json::from_value(old.clone()).unwrap();
+        assert_eq!(token.rotation, None);
+        assert_eq!(serde_json::to_value(&token).unwrap(), old);
+        let mut r = TokenRotation::start(Uuid::from_u128(7), 1_000, Some("ab".into()));
+        let json = serde_json::to_value(&r).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({ "family": Uuid::from_u128(7).to_string(), "family_started_at": 1000, "bound_cluster": "ab" })
+        );
+        assert!(!r.past_grace(1_000_000));
+        r.rotated_to = Some(Uuid::from_u128(8));
+        r.rotated_at = Some(2_000);
+        assert!(!r.past_grace(2_000 + ROTATION_GRACE_SECS));
+        assert!(r.past_grace(2_001 + ROTATION_GRACE_SECS));
+        assert_eq!(r.ends_at(0), None);
+        assert_eq!(r.ends_at(2), Some(1_000 + 2 * 86_400));
+        assert!(serde_json::from_value::<TokenRotation>(serde_json::json!({"family": Uuid::nil().to_string(), "family_started_at": 1, "x": 1})).is_err());
+
+        assert_eq!(
+            rotation_name("remote-lab", "2612171030"),
+            "remote-lab-r2612171030"
+        );
+        assert_eq!(
+            rotation_name("remote-lab-r2612171030", "2612181030"),
+            "remote-lab-r2612181030"
+        );
+        assert_eq!(rotation_name("a-r12", "2612181030"), "a-r12-r2612181030");
+        let long = rotation_name(&"x".repeat(63), "2612181030");
+        assert_eq!(long.len(), 63);
+        assert!(validate_name(&long).is_ok());
+        assert!(
+            validate_name(&rotation_name(
+                &format!("{}-x", "y".repeat(49)),
+                "2612181030"
+            ))
+            .is_ok()
+        );
+    }
 
     #[test]
     fn session_storage_format_is_stable() {

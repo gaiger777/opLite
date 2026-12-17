@@ -360,3 +360,5 @@
 1 0fee0d35de6170cb18087105a21e7db6b6ab3658e4b2533ff3ffafc7fae5f7e7
 # 계획 119: 설정 licenses(라이선스 키 목록, 기능 license-keys로 막힘 — 비면 안 씀), 라이선스 API 응답 스키마 — 옛 판이 그대로 읽음
 1 7b5fab9e35e9d479700067c79d89db1086a086a3fa2861afc466205909a5ec17
+# 계획 122: 토큰 rotation(자동 교체 계열 — 기능 api-token-policy로 막혀 섞인 판에서 쓰이지 않음, 없으면 안 씀), 설정 api_tokens(기본값이면 안 씀), 원격 상태 token(없으면 안 씀), 경보 remote_token_expiring·token_reuse_detected(기능으로 막음), whoami·요청 스키마 → 같은 번호
+1 c171db59bd0585835509cc126850ae27819a127a600de1e2cf19316981bf51fb

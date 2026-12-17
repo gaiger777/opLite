@@ -977,6 +977,7 @@ pub const FEATURES: &[&str] = &[
     HA_FLAP,
     CLUSTER_UPGRADE,
     LICENSE_KEYS,
+    API_TOKEN_POLICY,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -1225,6 +1226,11 @@ pub const CLUSTER_UPGRADE: &str = "cluster-upgrade";
 /// 라이선스 키 목록(계획 119): 설정 `licenses`(여러 키, `opl2`), `/license/keys` 넣기·지우기, 옛 `PUT·DELETE /subscription`.
 /// 옛 노드는 새 칸이 든 설정을 풀지 못하므로 모든 노드가 알릴 때만 키 목록을 쓴다(409 `cluster_upgrading`).
 pub const LICENSE_KEYS: &str = "license-keys";
+/// API 토큰 정책과 자동 교체(계획 122): 설정 `api_tokens`, 토큰 `rotation`(교체 가능·계열·재사용 폐기),
+/// `POST /auth/tokens/self/rotate`, 경보 조건 `remote_token_expiring`·`token_reuse_detected`와 대상 종류 `remote`. 옛 노드는 새
+/// 칸·조건을 풀지 못하므로 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`·`feature_unavailable`). 만료 기본값(90일)은
+/// `k8s-integration` 기준이다.
+pub const API_TOKEN_POLICY: &str = "api-token-policy";
 
 /// S3 저장소의 시점 되돌리기(계획 78 §4.2): Task `backup-store-recover`, 저장소 `protection`·`last_recover`. 옛 노드는
 /// 그 Task를 풀지 못하고 새 칸을 버리므로 모든 노드가 알릴 때만 Task를 만들고 칸을 쓴다(계획 78-3에서 알린다).
@@ -2053,6 +2059,7 @@ mod tests {
                 "ha-flap",
                 "cluster-upgrade",
                 "license-keys",
+                "api-token-policy",
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
@@ -2337,11 +2344,18 @@ mod tests {
         assert!(FEATURES.contains(&CLUSTER_UPGRADE));
     }
 
-    /// 계획 119: 라이선스 키 목록은 `FEATURES` 끝에 알린다.
+    /// 계획 119: 라이선스 키 목록을 알린다.
     #[test]
     fn license_keys_feature() {
         assert_eq!(LICENSE_KEYS, "license-keys");
-        assert_eq!(FEATURES.last(), Some(&LICENSE_KEYS));
+        assert!(FEATURES.contains(&LICENSE_KEYS));
+    }
+
+    /// 계획 122: 토큰 정책·자동 교체를 알린다.
+    #[test]
+    fn api_token_policy_feature() {
+        assert_eq!(API_TOKEN_POLICY, "api-token-policy");
+        assert_eq!(FEATURES.last(), Some(&API_TOKEN_POLICY));
     }
 
     /// 계획 107-1: 내장 DHCP 상태가 없으면 옛 노드 상태 그대로, 있으면 왕복한다(오류가 없으면 쓰지 않는다).
