@@ -4,7 +4,7 @@ Rust로 작성하는 온프레미스 가상화·클라우드 플랫폼 (Proxmox 
 
 - 아키텍처: 대칭형 노드 + 내장 Raft, QEMU/KVM을 QMP로 직접 제어
 - 라이선스: Apache-2.0
-- 상태: 계획 1~71 완료. 진행 내역과 설계·계획 문서는 [docs/index.md](docs/index.md)
+- 상태: 계획 1~122 완료. 진행 내역과 설계·계획 문서는 [docs/index.md](docs/index.md)
 
 ## 주요 기능
 
@@ -65,4 +65,4 @@ cargo run -p orbivisorctl -- login --server https://127.0.0.1:8006 --ca-fingerpr
 | [개발](docs/guide/development.md) | 빌드와 시험 명령 |
 | [신뢰성](docs/reliability.md) | 장애 주입·장시간 측정·롤링 업그레이드·간헐 실패를 어떻게 재는지와 최근 숫자, 알려진 한계 |
 | [아키텍처](docs/architecture.md) | 구성 요소, Raft 투표·리더 역할, 노드 간 통신, 웹·API, reconciler, 지표 수집, 보안, 규모 |
-| [설계와 계획](docs/index.md) | 하위 프로젝트 설계와 계획 1~71, 진행 내역 |
+| [설계와 계획](docs/index.md) | 하위 프로젝트 설계와 계획 1~122, 진행 내역 |
