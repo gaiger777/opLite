@@ -227,8 +227,7 @@ export function CertificatesPage() {
           id="certs-list"
           title={t("certs.certificates")}
           actions={
-            write &&
-            (certs.data?.length ?? 0) > 0 && (
+            write && (
               <Button size="sm" onClick={() => setCreating({})}>
                 <Plus />
                 {t("certs.cert.open")}
@@ -245,14 +244,6 @@ export function CertificatesPage() {
                 accountList.length === 0 ? "certs.needAccount" : "certs.emptyCertificatesHint",
               )}
               help="certs.page"
-              action={
-                write && (
-                  <Button onClick={() => setCreating({})}>
-                    <Plus />
-                    {t("certs.cert.open")}
-                  </Button>
-                )
-              }
             />,
             (certs.data ?? []).map((cert) => (
               <SettingRow
@@ -306,8 +297,7 @@ export function CertificatesPage() {
           id="certs-accounts"
           title={t("certs.accounts")}
           actions={
-            write &&
-            accountList.length > 0 && (
+            write && (
               <Button
                 size="sm"
                 variant="outline"
@@ -338,14 +328,6 @@ export function CertificatesPage() {
               title={t("certs.emptyAccounts")}
               description={t("certs.emptyAccountsHint")}
               help="certs.directory"
-              action={
-                write && (
-                  <Button onClick={(e) => openCard("account", e.currentTarget)}>
-                    <Plus />
-                    {t("certs.account.open")}
-                  </Button>
-                )
-              }
             />,
             accountList.map((a) => (
               <SettingRow
@@ -394,8 +376,7 @@ export function CertificatesPage() {
           id="certs-dns"
           title={t("certs.dnsProviders")}
           actions={
-            write &&
-            dnsList.length > 0 && (
+            write && (
               <Button
                 size="sm"
                 variant="outline"
@@ -425,14 +406,6 @@ export function CertificatesPage() {
               title={t("certs.emptyDns")}
               description={t("certs.emptyDnsHint")}
               help="certs.challenge"
-              action={
-                write && (
-                  <Button variant="outline" onClick={(e) => openCard("dns", e.currentTarget)}>
-                    <Plus />
-                    {t("certs.dns.open")}
-                  </Button>
-                )
-              }
             />,
             dnsList.map((d) => (
               <SettingRow

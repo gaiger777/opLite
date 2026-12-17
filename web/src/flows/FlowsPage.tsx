@@ -106,10 +106,8 @@ export function FlowsPage() {
       help="flows"
       intro={t("flows.intro")}
       actions={
-        // 지켜보기가 없고 흐름도 없으면 [보기 시작] 단추는 빈 화면 가운데 하나만 둔다
-        usable &&
-        !(noWatch && (flows.isPending || flows.data?.rows.length === 0)) && (
-          <Button ref={watchButton} variant="outline" onClick={() => setWatching(true)}>
+        usable && (
+          <Button ref={watchButton} onClick={() => setWatching(true)}>
             <Eye />
             {t("flows.watch.open")}
           </Button>
@@ -239,14 +237,6 @@ export function FlowsPage() {
               title={noWatch ? t("flows.empty.noWatchTitle") : t("flows.empty.rows")}
               description={noWatch ? t("flows.empty.noWatch") : t("flows.empty.rowsHint")}
               help="flows.page"
-              action={
-                noWatch && (
-                  <Button ref={watchButton} onClick={() => setWatching(true)}>
-                    <Eye />
-                    {t("flows.watch.open")}
-                  </Button>
-                )
-              }
             />
           }
         />

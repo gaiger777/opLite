@@ -177,20 +177,16 @@ export function RealmsPage() {
         help="realms"
         intro={t("help.realms.intro")}
         actions={
-          // 목록이 비었으면 만들기 단추는 빈 화면 가운데 하나만 둔다
-          !realms.isPending &&
-          !(realms.isSuccess && list.length === 0) && (
-            <Button
-              disabled={!realms.isSuccess}
-              onClick={(e) => {
-                opener.current = e.currentTarget;
-                setDialog({ kind: "create" });
-              }}
-            >
-              <Plus />
-              {t("help.realms.create")}
-            </Button>
-          )
+          <Button
+            disabled={!realms.isSuccess}
+            onClick={(e) => {
+              opener.current = e.currentTarget;
+              setDialog({ kind: "create" });
+            }}
+          >
+            <Plus />
+            {t("help.realms.create")}
+          </Button>
         }
       />
       <DataTable
@@ -211,17 +207,6 @@ export function RealmsPage() {
             title={t("realms.empty")}
             description={t("help.realms.empty")}
             help="realms.page"
-            action={
-              <Button
-                onClick={(e) => {
-                  opener.current = e.currentTarget;
-                  setDialog({ kind: "create" });
-                }}
-              >
-                <Plus />
-                {t("help.realms.create")}
-              </Button>
-            }
           />
         }
       />

@@ -199,8 +199,7 @@ export function DiskImagesView({
   return (
     <>
       {header(
-        // 목록이 비었으면 올리기 단추는 빈 화면 가운데 하나만 둔다
-        write && !volumes.isPending && !(volumes.isSuccess && images.length === 0) && (
+        write && (
           <Button id="images-add" onClick={add}>
             <Upload />
             {t("imageLib.upload")}
@@ -242,14 +241,6 @@ export function DiskImagesView({
             title={t("imageLib.empty")}
             description={t("imageLib.emptyHint")}
             help="images.page"
-            action={
-              write && (
-                <Button onClick={add}>
-                  <Upload />
-                  {t("imageLib.upload")}
-                </Button>
-              )
-            }
           />
         }
       />

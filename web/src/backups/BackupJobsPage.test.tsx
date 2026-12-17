@@ -796,7 +796,7 @@ it("explains backup schedules and offers to create one when there are none", asy
   expect(screen.queryByRole("table")).toBeNull();
   expect(screen.getByRole("heading", { name: "Backup schedules" })).toBeVisible();
   expect(screen.queryByRole("button", { name: "Learn more" })).not.toBeInTheDocument();
-  // 목록이 비면 만들기 단추는 빈 화면 가운데 하나뿐이다(getByRole은 둘이면 실패)
+  // 만들기 단추는 비었어도 화면 머리에 하나만 있다(빈 상태 판에는 없다)
   await userEvent.click(screen.getByRole("button", { name: "Create backup schedule" }));
   expect(await screen.findByRole("dialog", { name: "Create backup schedule" })).toBeVisible();
 });

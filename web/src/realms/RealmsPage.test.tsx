@@ -842,6 +842,10 @@ it("explains an empty realm list and offers to create one", async () => {
   ).closest<HTMLElement>("[data-slot=empty-state]")!;
   expect(empty).toHaveTextContent("Create one to let people sign in with company accounts.");
   expect(within(empty).queryByRole("button", { name: "Learn more" })).not.toBeInTheDocument();
-  await user.click(within(empty).getByRole("button", { name: "Create a sign-in realm" }));
+  // 만들기 단추는 비었어도 머리에 하나만 있다(빈 상태 판에는 없다)
+  expect(
+    within(empty).queryByRole("button", { name: "Create a sign-in realm" }),
+  ).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Create a sign-in realm" }));
   expect(await screen.findByRole("dialog", { name: "Create an LDAP realm" })).toBeInTheDocument();
 });

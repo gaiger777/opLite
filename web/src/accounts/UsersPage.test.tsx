@@ -388,7 +388,9 @@ it("explains an empty user list and offers to create a user", async () => {
   )!;
   expect(empty).toHaveTextContent("sign in as operators or viewers");
   expect(within(empty).queryByRole("button", { name: "Learn more" })).not.toBeInTheDocument();
-  await userEvent.click(within(empty).getByRole("button", { name: "Create a user" }));
+  // 만들기 단추는 비었어도 화면 머리에 하나만 있다(빈 상태 판에는 없다)
+  expect(within(empty).queryByRole("button", { name: "Create a user" })).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Create a user" }));
   expect(await screen.findByRole("form", { name: "New user" })).toBeInTheDocument();
 });
 

@@ -142,12 +142,7 @@ export function SuggestionsPage() {
         id="suggestions-title"
         help="flowSuggestions"
         intro={t("flows.suggestionsIntro")}
-        // 목록이 비었으면 만들기 단추는 빈 화면 가운데 하나만 둔다
-        actions={
-          !suggestions.isPending &&
-          !(suggestions.isSuccess && suggestions.data.length === 0) &&
-          create
-        }
+        actions={create}
       />
       {creating !== null && (
         <Suspense fallback={null}>
@@ -189,7 +184,6 @@ export function SuggestionsPage() {
               title={t("flows.empty.suggestions")}
               description={t("flows.empty.suggestionsHint")}
               help="flowSuggestions.page"
-              action={create}
             />
           }
         />

@@ -9,8 +9,9 @@ import { openHelp } from "@/help/help";
 import { useIsPageTopic } from "@/help/pageTopic";
 
 /**
- * 목록이 비었을 때: 그림(또는 아이콘), 한 문장 설명, 주 단추, "자세히"(도움말 패널)·안내서 링크(설계 §5.6, 계획 77-4).
- * 단추는 부르는 쪽이 권한(`can()`)을 보고 넘긴다. "아직 없음"에만 쓴다 — 거름 결과 0은 표가 따로 알린다.
+ * 목록이 비었을 때: 그림(또는 아이콘), 한 문장 설명, "자세히"(도움말 패널)·안내서 링크(설계 §5.6, 계획 77-4).
+ * 화면의 동작(만들기·추가·올리기 …)은 비었어도 화면 머리 오른쪽(`PageHeader`의 `actions`)에만 두고 여기에 또 두지 않는다.
+ * "아직 없음"에만 쓴다 — 거름 결과 0은 표가 따로 알린다.
  */
 export function EmptyState({
   icon: Icon,
@@ -25,7 +26,7 @@ export function EmptyState({
   icon?: LucideIcon;
   title: string;
   description?: React.ReactNode;
-  /** 주 단추(예: 만들기). 권한이 없으면 넘기지 않는다. */
+  /** 머리에 둘 수 없는 단추만(예: 오류 화면의 다시 시도). 화면 동작은 머리에 둔다. */
   action?: React.ReactNode;
   /** `docs/guide`의 해당 절 주소 */
   docsHref?: string;

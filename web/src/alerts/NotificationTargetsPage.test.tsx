@@ -199,7 +199,11 @@ it("creates an ntfy target with a token", async () => {
   )!;
   expect(empty).toHaveTextContent("Create one place to receive them.");
   expect(within(empty).queryByRole("button", { name: "Learn more" })).not.toBeInTheDocument();
-  await user.click(within(empty).getByRole("button", { name: "Create notification target" }));
+  // 만들기 단추는 비었어도 화면 머리에 하나만 있다(빈 상태 판에는 없다)
+  expect(
+    within(empty).queryByRole("button", { name: "Create notification target" }),
+  ).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Create notification target" }));
   const sheet = await screen.findByRole("dialog", { name: "Create notification target" });
   // 똑똑한 기본값: 웹훅, 겹치지 않는 이름(자동)
   expect(within(sheet).getByRole("button", { name: /^Kind: Webhook/ })).toBeVisible();

@@ -22,14 +22,25 @@ export function CephPage() {
   const perms = usePermissions();
   const ceph = useCeph(true);
   const [inWizard, setInWizard] = useState(false);
-  // 빈 상태의 주 단추를 눌러(또는 만들기 판의 `?create=1`로) 세우기를 열었다.
+  // 머리의 시작 단추를 눌러(또는 만들기 판의 `?create=1`로) 세우기를 열었다.
   const [params, setParams] = useSearchParams();
   const [opened, setOpened] = useState(params.get("create") === "1");
   const admin = perms.can("write", "ceph");
 
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader nav="/ceph" help="ceph" intro={t("help.ceph.intro")} />
+      <PageHeader
+        nav="/ceph"
+        help="ceph"
+        intro={t("help.ceph.intro")}
+        actions={
+          // 설정 전에만: 세우기를 연다
+          admin &&
+          ceph.data === null &&
+          !inWizard &&
+          !opened && <Button onClick={() => setOpened(true)}>{t("ceph.empty.start")}</Button>
+        }
+      />
       {ceph.data === undefined ? (
         <ListPending error={ceph.error} />
       ) : inWizard || (ceph.data === null && opened && admin) ? (
@@ -58,7 +69,6 @@ export function CephPage() {
           help="ceph.page"
           title={t("ceph.empty.title")}
           description={t(admin ? "ceph.empty.admin" : "ceph.none")}
-          action={admin && <Button onClick={() => setOpened(true)}>{t("ceph.empty.start")}</Button>}
         />
       ) : (
         <CephStatusView ceph={ceph.data} />

@@ -49,7 +49,21 @@ export function SdnPage() {
 
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader nav="/sdn" help="sdn" intro={t("help.sdn.intro")} />
+      <PageHeader
+        nav="/sdn"
+        help="sdn"
+        intro={t("help.sdn.intro")}
+        actions={
+          // 설정 전에만: 세우기 서랍을 연다
+          admin &&
+          unset &&
+          !plan && (
+            <Button onClick={() => setOpened(true)}>
+              {builtin ? t("sdnAuto.empty.start") : t("sdn.empty.start")}
+            </Button>
+          )
+        }
+      />
       {sdn.data === undefined ? (
         <ListPending error={sdn.error} />
       ) : plan ? (
@@ -66,13 +80,6 @@ export function SdnPage() {
               admin && builtin
                 ? t("sdnAuto.empty.admin")
                 : t(admin ? "sdn.empty.admin" : "sdn.none")
-            }
-            action={
-              admin && (
-                <Button onClick={() => setOpened(true)}>
-                  {builtin ? t("sdnAuto.empty.start") : t("sdn.empty.start")}
-                </Button>
-              )
             }
           />
           {opened && admin && (

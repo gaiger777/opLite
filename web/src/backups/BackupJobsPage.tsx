@@ -406,8 +406,7 @@ export function BackupJobsPage() {
             <div className="flex flex-wrap items-center gap-2 text-sm">
               {/* 풀 목록을 읽어야 백업 풀을 고른다. */}
               {!pools.isSuccess && <ListPending error={pools.error} />}
-              {/* 목록이 비었으면 만들기 단추는 빈 화면 가운데 하나만 둔다 */}
-              {!jobs.isPending && !(jobs.isSuccess && list.length === 0) && create}
+              {create}
             </div>
           )
         }
@@ -431,7 +430,6 @@ export function BackupJobsPage() {
             description={t("help.backupJobs.empty")}
             diagram="backupChain"
             help="backupJobs.page"
-            action={write && create}
           />
         }
       />

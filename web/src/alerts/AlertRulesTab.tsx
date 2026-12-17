@@ -119,14 +119,17 @@ export const RULE_FILTER_KEYS = ["enabled", "severity"] as const;
 
 /** 경보 규칙 표. 누구나 읽고 admin만 바꾼다. 규칙은 watch로 받지 않으므로 바꾼 뒤 다시 읽는다. */
 export function AlertRulesTab({
+  header,
   prefill,
   onPrefillDone,
 }: {
+  /** 화면 머리(이 탭의 동작 단추를 오른쪽에 둔다) */
+  header(actions: React.ReactNode): React.ReactNode;
   /** 이것으로 새 규칙 대화상자를 바로 연다(`/alerts/rules/-new`) */
   prefill?: RulePrefill;
   /** 미리 채운 대화상자를 닫음 */
   onPrefillDone?(): void;
-} = {}) {
+}) {
   const api = useApi();
   const { t } = useTranslation();
   const perms = usePermissions();
@@ -367,26 +370,30 @@ export function AlertRulesTab({
   ];
 
   return (
-    <div className="flex flex-col gap-2">
-      {admin && (
-        <div className="flex flex-wrap items-center justify-end gap-2">
-          <Link to="/settings/notifications" className="text-sm underline-offset-4 hover:underline">
-            {t("nav.notificationTargets")}
-          </Link>
-          {defaults.length > 0 && (
-            <Button
-              variant="outline"
-              onClick={(e) => {
-                opener.from(e.currentTarget, () => setAttachOpen(true));
-              }}
+    <>
+      {header(
+        admin && (
+          <div className="flex flex-wrap items-center gap-2">
+            <Link
+              to="/settings/notifications"
+              className="text-sm underline-offset-4 hover:underline"
             >
-              <BellPlus />
-              {t("alerts.rules.attach")}
-            </Button>
-          )}
-          {/* 규칙이 없으면 빈 상태 판의 단추만(파란 단추는 화면에 하나), 읽는 동안은 막아 둔 채 자리를 지킨다 */}
-          {!(rules.isSuccess && list.length === 0) && create}
-        </div>
+              {t("nav.notificationTargets")}
+            </Link>
+            {defaults.length > 0 && (
+              <Button
+                variant="outline"
+                onClick={(e) => {
+                  opener.from(e.currentTarget, () => setAttachOpen(true));
+                }}
+              >
+                <BellPlus />
+                {t("alerts.rules.attach")}
+              </Button>
+            )}
+            {create}
+          </div>
+        ),
       )}
       <DataTable
         id="alert-rules"
@@ -436,7 +443,6 @@ export function AlertRulesTab({
             title={t("alerts.rules.empty")}
             description={t("help.alertRules.empty")}
             help="alerts.page"
-            action={admin && create}
           />
         }
         label={t("alerts.tab.rules")}
@@ -486,7 +492,7 @@ export function AlertRulesTab({
           await changed();
         }}
       />
-    </div>
+    </>
   );
 }
 

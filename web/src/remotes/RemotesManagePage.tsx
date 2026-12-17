@@ -139,14 +139,10 @@ export function RemotesManagePage() {
         description={t("remotes.manageHint")}
         intro={t("remotes.manageHint")}
         actions={
-          // 목록이 비었으면 추가 단추는 빈 화면 가운데 하나만 둔다
-          !remotes.isPending &&
-          !(remotes.isSuccess && list.length === 0) && (
-            <Button aria-expanded={adding === true} onClick={(e) => add(e.currentTarget)}>
-              <Plus />
-              {t("remotes.addTitle")}
-            </Button>
-          )
+          <Button aria-expanded={adding === true} onClick={(e) => add(e.currentTarget)}>
+            <Plus />
+            {t("remotes.addTitle")}
+          </Button>
         }
       />
       {adding !== null && (
@@ -184,12 +180,6 @@ export function RemotesManagePage() {
             description={t("help.remotes.empty")}
             diagram="replicationDr"
             help="remotes.page"
-            action={
-              <Button onClick={(e) => add(e.currentTarget)}>
-                <Plus />
-                {t("remotes.addTitle")}
-              </Button>
-            }
           />
         }
       />

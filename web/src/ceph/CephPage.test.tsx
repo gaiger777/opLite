@@ -38,7 +38,7 @@ function ceph(view: CephView, status: CephStatusView | Response = CEPH_STATUS) {
   );
 }
 
-/** 빈 상태의 주 단추로 마법사를 연다. */
+/** 화면 머리의 시작 단추로 마법사를 연다. */
 async function startSetup(user: ReturnType<typeof userEvent.setup>) {
   const start = await screen.findByRole("button", { name: "Start the Ceph setup" });
   expect(screen.getByText("No Ceph cluster")).toBeInTheDocument();

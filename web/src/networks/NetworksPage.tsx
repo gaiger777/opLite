@@ -351,19 +351,14 @@ export function NetworksPage() {
         intro={t("help.networks.intro")}
         actions={
           <>
-            {/*
-              파란 단추는 화면에 하나만: 목록이 비면 빈 상태 판의 단추만 보인다. 읽는 동안은 자리를 지킨 채 막아 둔다
-              (다 읽은 뒤 단추가 튀어나오지 않게).
-            */}
-            {tab === "networks" &&
-              (write || bridges) &&
-              !(networks.isSuccess && list.length === 0) && (
-                <Button disabled={networks.isPending} onClick={() => setCreating({})}>
-                  <Plus />
-                  {t("networks.createTitle")}
-                </Button>
-              )}
-            {tab === "zones" && bridges && !(zones.isSuccess && zones.data.length === 0) && (
+            {/* 읽는 동안은 막아 둔 채 자리를 지킨다 */}
+            {tab === "networks" && (write || bridges) && (
+              <Button disabled={networks.isPending} onClick={() => setCreating({})}>
+                <Plus />
+                {t("networks.createTitle")}
+              </Button>
+            )}
+            {tab === "zones" && bridges && (
               <Button disabled={zones.isPending} onClick={() => setCreatingZone(true)}>
                 <Plus />
                 {t("zones.createTitle")}
@@ -373,7 +368,7 @@ export function NetworksPage() {
         }
       />
       {tab === "zones" ? (
-        <ZonesTab networks={list} admin={bridges} onCreate={() => setCreatingZone(true)} />
+        <ZonesTab networks={list} admin={bridges} />
       ) : (
         <DataTable<Row>
           id="networks"
@@ -411,14 +406,6 @@ export function NetworksPage() {
               description={t("help.networks.empty")}
               diagram="sdn"
               help="networks.page"
-              action={
-                (write || bridges) && (
-                  <Button onClick={() => setCreating({})}>
-                    <Plus />
-                    {t("networks.createTitle")}
-                  </Button>
-                )
-              }
             />
           }
         />

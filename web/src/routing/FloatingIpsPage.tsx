@@ -180,7 +180,7 @@ export function FloatingIpsPage() {
         nav="/floating-ips"
         help="fip"
         intro={t("help.fip.intro")}
-        actions={items.length > 0 && createButton}
+        actions={createButton}
       />
       {blocked && (
         <p role="status" className="text-sm text-warning-fg">
@@ -219,7 +219,6 @@ export function FloatingIpsPage() {
             help="fip.page"
             title={t("fip.empty.title")}
             description={t("fip.empty.description")}
-            action={createButton}
           />
         }
       />

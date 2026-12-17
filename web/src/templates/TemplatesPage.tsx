@@ -127,6 +127,26 @@ export function TemplatesPage() {
         nav="/templates"
         help="templates"
         intro={t("help.templates.intro")}
+        actions={
+          <>
+            {write && (
+              <Button asChild variant="outline">
+                <Link to="/vms">
+                  <List />
+                  {t("templates.fromVm")}
+                </Link>
+              </Button>
+            )}
+            {perms.anywhere("vm.create") && (
+              <Button asChild>
+                <Link to="/images">
+                  <Download />
+                  {t("templates.fromImage")}
+                </Link>
+              </Button>
+            )}
+          </>
+        }
       />
       <DataTable
         id="templates"
@@ -146,28 +166,6 @@ export function TemplatesPage() {
             title={t("templates.emptyTitle")}
             description={t("help.templates.empty")}
             help="templates.page"
-            action={
-              (perms.anywhere("vm.create") || write) && (
-                <div className="flex flex-wrap justify-center gap-2">
-                  {perms.anywhere("vm.create") && (
-                    <Button asChild>
-                      <Link to="/images">
-                        <Download />
-                        {t("templates.fromImage")}
-                      </Link>
-                    </Button>
-                  )}
-                  {write && (
-                    <Button asChild variant="outline">
-                      <Link to="/vms">
-                        <List />
-                        {t("templates.fromVm")}
-                      </Link>
-                    </Button>
-                  )}
-                </div>
-              )
-            }
           />
         }
       />

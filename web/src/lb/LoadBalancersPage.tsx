@@ -244,7 +244,7 @@ export function LoadBalancersPage() {
         nav="/load-balancers"
         help="lb"
         intro={t("help.lb.intro")}
-        actions={items.length > 0 && createButton}
+        actions={createButton}
       />
       {blocked && (
         <p role="status" className="text-sm text-warning-fg">
@@ -276,7 +276,6 @@ export function LoadBalancersPage() {
             help="lb.page"
             title={t("lb.empty.title")}
             description={t("lb.empty.description")}
-            action={createButton}
           />
         }
       />

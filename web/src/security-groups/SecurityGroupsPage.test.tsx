@@ -243,7 +243,11 @@ it("explains an empty group list with a create button and more help", async () =
   expect(await screen.findByText("No security groups.")).toBeVisible();
   expect(screen.queryByRole("table")).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Learn more" })).not.toBeInTheDocument();
-  // 목록이 비면 만들기 단추는 빈 화면 가운데 하나뿐이다(머리에는 없다)
+  // 만들기 단추는 비었어도 화면 머리에 하나만 있다(빈 상태 판에는 없다)
+  const empty = screen
+    .getByText("No security groups.")
+    .closest<HTMLElement>("[data-slot=empty-state]")!;
+  expect(within(empty).queryByRole("button")).not.toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: "Create a security group" }));
   expect(await screen.findByRole("form", { name: "Create a security group" })).toBeInTheDocument();
 });

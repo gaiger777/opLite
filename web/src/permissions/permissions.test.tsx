@@ -544,7 +544,9 @@ it("explains an empty group list and offers to create a group", async () => {
   )!;
   expect(empty).toHaveTextContent("give permissions once to the group");
   expect(within(empty).queryByRole("button", { name: "Learn more" })).not.toBeInTheDocument();
-  await userEvent.click(within(empty).getByRole("button", { name: "Create a group" }));
+  // 만들기 단추는 비었어도 머리에 하나만 있다(빈 상태 판에는 없다)
+  expect(within(empty).queryByRole("button", { name: "Create a group" })).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Create a group" }));
   expect(await screen.findByRole("form", { name: "New group" })).toBeInTheDocument();
 });
 

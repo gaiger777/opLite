@@ -9,7 +9,7 @@ import { openHelp } from "@/help/help";
 
 /**
  * 처음 할 일 한 줄: 그 종류 목록으로 저절로 체크, 안 했으면 바로 가는 링크(갈 곳이 없으면 글로만). 이 화면 자신의 만들기로
- * 가는 일(`nav` 또는 `nav/-new`)은 링크 없이 글로만 둔다 — 그 단추는 화면 머리나 빈 화면에 하나만 있다.
+ * 가는 일(`nav` 또는 `nav/-new`)은 링크 없이 글로만 둔다 — 그 단추는 화면 머리에 하나만 있다.
  */
 function StepRow({ step, nav }: { step: GuideStep; nav: string }) {
   const { t } = useTranslation();

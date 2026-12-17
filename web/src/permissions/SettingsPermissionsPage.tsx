@@ -188,14 +188,10 @@ export function GrantsPage() {
         help="permissions"
         intro={t("help.permissions.intro")}
         actions={
-          // 목록이 비었으면 만들기 단추는 빈 화면 가운데 하나만 둔다
-          !grants.isPending &&
-          !(grants.isSuccess && grants.data.length === 0) && (
-            <Button onClick={() => setAdding(true)}>
-              <Plus />
-              {t("permissions.add")}
-            </Button>
-          )
+          <Button onClick={() => setAdding(true)}>
+            <Plus />
+            {t("permissions.add")}
+          </Button>
         }
       />
       <DataTable
@@ -218,12 +214,6 @@ export function GrantsPage() {
             title={t("permissions.emptyAll")}
             description={t("help.permissions.empty")}
             help="permissions.page"
-            action={
-              <Button onClick={() => setAdding(true)}>
-                <Plus />
-                {t("permissions.add")}
-              </Button>
-            }
           />
         }
       />
@@ -351,14 +341,10 @@ export function RolesPage() {
         help="roles"
         intro={t("help.roles.intro")}
         actions={
-          // 목록이 비었으면 만들기 단추는 빈 화면 가운데 하나만 둔다
-          !roles.isPending &&
-          !(roles.isSuccess && roles.data.length === 0) && (
-            <Button onClick={() => setEditing("new")}>
-              <Plus />
-              {t("roleEditor.createTitle")}
-            </Button>
-          )
+          <Button onClick={() => setEditing("new")}>
+            <Plus />
+            {t("roleEditor.createTitle")}
+          </Button>
         }
       />
       {roles.isSuccess && roles.data.length === 0 ? (
@@ -367,12 +353,6 @@ export function RolesPage() {
           title={t("roleEditor.empty")}
           description={t("help.roles.empty")}
           help="roles.page"
-          action={
-            <Button onClick={() => setEditing("new")}>
-              <Plus />
-              {t("roleEditor.createTitle")}
-            </Button>
-          }
         />
       ) : (
         // 역할 하나를 고르면 오른쪽에 권한을 묶음별 체크 트리로 보인다(계획 77-6 — 권한을 한 줄로 늘어놓은 표가 1440px에서도
@@ -567,14 +547,10 @@ export function GroupsPage() {
         help="groups"
         intro={t("help.groups.intro")}
         actions={
-          // 목록이 비었으면 만들기 단추는 빈 화면 가운데 하나만 둔다
-          !groups.isPending &&
-          !(groups.isSuccess && groups.data.length === 0) && (
-            <Button ref={opener} aria-expanded={creating} onClick={() => create()}>
-              <Plus />
-              {t("groupEditor.createTitle")}
-            </Button>
-          )
+          <Button ref={opener} aria-expanded={creating} onClick={() => create()}>
+            <Plus />
+            {t("groupEditor.createTitle")}
+          </Button>
         }
       />
       {card && (
@@ -616,12 +592,6 @@ export function GroupsPage() {
             title={t("groupEditor.empty")}
             description={t("help.groups.empty")}
             help="groups.page"
-            action={
-              <Button ref={opener} onClick={() => create()}>
-                <Plus />
-                {t("groupEditor.createTitle")}
-              </Button>
-            }
           />
         }
       />
