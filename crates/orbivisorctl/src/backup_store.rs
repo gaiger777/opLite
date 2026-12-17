@@ -559,7 +559,7 @@ fn store_row(s: &Value) -> Vec<String> {
 }
 
 /// 유닉스 초를 RFC 3339로(`2026-11-29T00:00:00Z`)
-fn rfc3339(secs: u64) -> String {
+pub(crate) fn rfc3339(secs: u64) -> String {
     i64::try_from(secs)
         .ok()
         .and_then(|s| time::OffsetDateTime::from_unix_timestamp(s).ok())

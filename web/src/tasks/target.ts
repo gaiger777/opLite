@@ -299,6 +299,9 @@ export function alertHref(subject: AlertSubject): string {
     // API 토큰 만료(계획 88): 관리 › 계정 › API 토큰
     case "api_token":
       return "/settings/tokens";
+    // 원격 연결(계획 122): 관리 › 전체 클러스터 › 연결
+    case "remote":
+      return "/fleet/connections";
     // 복구 계획(계획 76): 백업·복구 › DR(재해 복구)의 그 계획(개요 탭이 보호 상태·보고)
     case "recovery_plan":
       return `/dr-plans/${enc(subject.name)}`;

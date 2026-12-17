@@ -364,7 +364,13 @@
 1 23b27e37a238943df2d8582e7c9a0e7321fa5bb70f8177a9cd57bd1c76d00503
 # 계획 119와 121을 합침(각각 위 줄) → 같은 번호
 1 1ccf6b320d677f64cafc071491da18365b33315246015eff9736c082346798c2
+# 계획 122: 토큰 rotation(자동 교체 계열 — 기능 api-token-policy로 막혀 섞인 판에서 쓰이지 않음, 없으면 안 씀), 설정 api_tokens(기본값이면 안 씀), 원격 상태 token(없으면 안 씀), 경보 remote_token_expiring·token_reuse_detected(기능으로 막음), whoami·요청 스키마 → 같은 번호
+1 c171db59bd0585835509cc126850ae27819a127a600de1e2cf19316981bf51fb
+# 계획 121과 122를 합침(각각 위 줄) → 같은 번호
+1 9941868936e9937ff8fda9d3f16f420e881580db50f00b1d4591704f741c2489
 # 계획 123: 자원 종류 Pdu(스마트 PDU 등록·상태), PowerMeterConfig.outlets, 원천 pdu, NodePowerInfo.pdu_check, 깨우기 방법 pdu — 모두 기능 pdu-power로 막힘(새 칸은 기본값) → 같은 번호
 1 1bf98e626aa7d14af7b18c4ae8b4c371e3ffa66731dfa61e8fae29d5b90a1d6a
 # 계획 121과 123을 합침(각각 위 줄) → 같은 번호
 1 470575449893280ffbeaf0411c40560e4c3d2a50d3adbee348561e005676d274
+# 계획 121·122와 123을 합침(각각 위 줄) → 같은 번호
+1 61a5c6058e398afc2b56daac336cbb003f537f828f9061cb4081176632883aaf

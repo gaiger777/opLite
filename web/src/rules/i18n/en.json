@@ -23,6 +23,8 @@
       "certificate_renew_failed": "Certificate renewal failed",
       "apply_set_drift": "Apply set drift",
       "token_expiring": "API token expiring",
+      "remote_token_expiring": "Remote token expiring",
+      "token_reuse_detected": "API token reuse detected",
       "hw_psu_redundancy_lost": "PSU redundancy lost",
       "hw_psu_failed": "Power supply failed",
       "hw_fan_failed": "Fan failed",

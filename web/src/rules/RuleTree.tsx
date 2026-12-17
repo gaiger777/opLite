@@ -330,6 +330,8 @@ function AlertLeafFields({ block: anyBlock, name }: { block: Block<AnyLeaf>; nam
           !k.startsWith("certificate_") &&
           k !== "apply_set_drift" &&
           k !== "token_expiring" &&
+          k !== "remote_token_expiring" &&
+          k !== "token_reuse_detected" &&
           !isHwKind(k),
       ),
     },
@@ -349,6 +351,8 @@ function AlertLeafFields({ block: anyBlock, name }: { block: Block<AnyLeaf>; nam
         "certificate_renew_failed",
         "apply_set_drift",
         "token_expiring",
+        "remote_token_expiring",
+        "token_reuse_detected",
       ],
     },
   ];
@@ -448,7 +452,9 @@ function AlertLeafFields({ block: anyBlock, name }: { block: Block<AnyLeaf>; nam
           onValue={(percent) => set({ ...leaf, percent })}
         />
       )}
-      {(leaf.kind === "certificate_expiring" || leaf.kind === "token_expiring") && (
+      {(leaf.kind === "certificate_expiring" ||
+        leaf.kind === "token_expiring" ||
+        leaf.kind === "remote_token_expiring") && (
         <NumField
           key={key("days")}
           id={key("days")}

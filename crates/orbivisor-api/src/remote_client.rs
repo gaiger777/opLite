@@ -139,7 +139,8 @@ fn single_cert(pem: &str) -> Result<CertificateDer<'static>, RemoteError> {
 pub struct RemoteClient {
     target: Target,
     config: Arc<ClientConfig>,
-    authorization: HeaderValue,
+    /// 저장한 토큰(`Bearer`). 없으면 익명(계획 122 — 아이디·암호 로그인)이다.
+    authorization: Option<HeaderValue>,
 }
 
 // 토큰이 로그에 나가지 않게 주소만 보인다.
@@ -155,6 +156,17 @@ impl RemoteClient {
     /// `ca_pem`(정확히 인증서 하나)이 서명한 인증서만 믿는다(호스트 이름은 보지 않는다). `token`은
     /// 원격의 API 토큰이다.
     pub fn new(url: &str, ca_pem: &str, token: &str) -> Result<Self, RemoteError> {
+        let mut authorization = HeaderValue::from_str(&format!("Bearer {token}"))
+            .map_err(|_| invalid("the API token is not a valid header value"))?;
+        authorization.set_sensitive(true);
+        Ok(Self {
+            authorization: Some(authorization),
+            ..Self::anonymous(url, ca_pem)?
+        })
+    }
+
+    /// 토큰 없는 클라이언트(계획 122 §4 — 로그인해 토큰을 받을 때). TLS는 [`Self::new`]와 같이 `ca_pem` 하나만 믿는다.
+    pub fn anonymous(url: &str, ca_pem: &str) -> Result<Self, RemoteError> {
         let target = Target::parse(url)?;
         let mut roots = RootCertStore::empty();
         roots.add(single_cert(ca_pem)?).map_err(invalid)?;
@@ -169,13 +181,10 @@ impl RemoteClient {
             .with_custom_certificate_verifier(Arc::new(AnyName(webpki)))
             .with_no_client_auth();
         config.alpn_protocols = vec![b"http/1.1".to_vec()];
-        let mut authorization = HeaderValue::from_str(&format!("Bearer {token}"))
-            .map_err(|_| invalid("the API token is not a valid header value"))?;
-        authorization.set_sensitive(true);
         Ok(Self {
             target,
             config: Arc::new(config),
-            authorization,
+            authorization: None,
         })
     }
 
@@ -191,6 +200,60 @@ impl RemoteClient {
             invalid(format!(
                 "the remote cluster answered invalid JSON for {path}: {e}"
             ))
+        })
+    }
+
+    /// JSON 요청 하나(계획 122 §4 — 로그인 흐름): `cookie`가 있으면 `Cookie`로 보내고, 상태·JSON 본문(4 MiB까지, JSON이
+    /// 아니면 `null`)·첫 `Set-Cookie`의 `이름=값`을 돌려준다. 상태로 실패하지 않는다(부르는 쪽이 본다).
+    pub async fn exchange(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&serde_json::Value>,
+        cookie: Option<&str>,
+    ) -> Result<Exchange, RemoteError> {
+        let mut headers = HeaderMap::new();
+        headers.insert(ACCEPT, HeaderValue::from_static("application/json"));
+        if let Some(c) = cookie {
+            let mut v = HeaderValue::from_str(c).map_err(invalid)?;
+            v.set_sensitive(true);
+            headers.insert(hyper::header::COOKIE, v);
+        }
+        let bytes = match body {
+            Some(b) => {
+                headers.insert(
+                    hyper::header::CONTENT_TYPE,
+                    HeaderValue::from_static("application/json"),
+                );
+                Bytes::from(serde_json::to_vec(b).map_err(invalid)?)
+            }
+            None => Bytes::new(),
+        };
+        let response = self
+            .request(method, path, headers, http_body_util::Full::new(bytes))
+            .await?;
+        let status = response.status().as_u16();
+        let set_cookie = response
+            .headers()
+            .get(hyper::header::SET_COOKIE)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.split(';').next())
+            .map(str::to_string);
+        let retry_after = response
+            .headers()
+            .get(hyper::header::RETRY_AFTER)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string);
+        let mut body = response.into_body();
+        let json = read_limited(&mut body, MAX_JSON_BYTES)
+            .await?
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or(serde_json::Value::Null);
+        Ok(Exchange {
+            status,
+            body: json,
+            set_cookie,
+            retry_after,
         })
     }
 
@@ -292,10 +355,44 @@ impl RemoteClient {
             HOST,
             HeaderValue::from_str(&self.target.authority).map_err(invalid)?,
         );
-        request
-            .headers_mut()
-            .insert(AUTHORIZATION, self.authorization.clone());
+        if let Some(a) = &self.authorization {
+            request.headers_mut().insert(AUTHORIZATION, a.clone());
+        }
         send(&self.target, self.config.clone(), request, header_timeout).await
+    }
+}
+
+/// [`RemoteClient::exchange`]의 답
+pub struct Exchange {
+    pub status: u16,
+    pub body: serde_json::Value,
+    /// 첫 `Set-Cookie`의 `이름=값`(세션 — 로그에 넣지 않는다)
+    pub set_cookie: Option<String>,
+    pub retry_after: Option<String>,
+}
+
+// 세션 쿠키와 본문(토큰 비밀일 수 있음)이 로그에 나가지 않게 상태만 보인다.
+impl std::fmt::Debug for Exchange {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Exchange")
+            .field("status", &self.status)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Exchange {
+    /// 오류 본문의 `code`·`message`(없으면 빈 글·상태 이름)
+    pub fn error(&self) -> (String, String) {
+        let s = |k: &str| {
+            self.body
+                .get(k)
+                .and_then(|v| v.as_str())
+                .map(str::to_string)
+        };
+        (
+            s("code").unwrap_or_default(),
+            s("message").unwrap_or_else(|| format!("HTTP {}", self.status)),
+        )
     }
 }
 
@@ -345,9 +442,9 @@ impl RemoteClient {
             HOST,
             HeaderValue::from_str(&self.target.authority).map_err(invalid)?,
         );
-        request
-            .headers_mut()
-            .insert(AUTHORIZATION, self.authorization.clone());
+        if let Some(a) = &self.authorization {
+            request.headers_mut().insert(AUTHORIZATION, a.clone());
+        }
         let tls = connect(&self.target, self.config.clone()).await?;
         let handshake = tokio_tungstenite::client_async(request, tls);
         match tokio::time::timeout(HEADER_TIMEOUT, handshake).await {
@@ -404,7 +501,9 @@ impl RemoteClient {
             HOST,
             HeaderValue::from_str(&self.target.authority).map_err(invalid)?,
         );
-        h.insert(AUTHORIZATION, self.authorization.clone());
+        if let Some(a) = &self.authorization {
+            h.insert(AUTHORIZATION, a.clone());
+        }
         h.insert(CONNECTION, HeaderValue::from_static("upgrade"));
         h.insert(UPGRADE, HeaderValue::from_str(protocol).map_err(invalid)?);
         let tls = connect(&self.target, self.config.clone()).await?;

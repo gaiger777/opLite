@@ -7148,10 +7148,44 @@ enum TokenCmd {
         /// `vm/NAME`, `network/NAME`, `storage-pool/NAME`.
         #[arg(long, value_name = "PRIVILEGES@TARGET")]
         scope: Vec<String>,
+        /// 만료: `30d`·`90d`·`1y`(날·해), RFC 3339 시각, `never`(클러스터 정책이 허락할 때만). 빼면 서버 기본(90일).
+        #[arg(long, value_name = "30d|90d|1y|RFC3339|never")]
+        expires: Option<String>,
+        /// 자동 교체 가능 토큰(원격 연결용 — `POST /auth/tokens/self/rotate`). 기한이 있어야 한다.
+        #[arg(long)]
+        rotatable: bool,
     },
     Delete {
         token: String,
     },
+}
+
+/// `token create --expires` → 요청 칸(`expires_at` 또는 `no_expiry`). `now`는 유닉스 초.
+fn token_expiry(s: &str, now: u64) -> Result<(&'static str, Value), String> {
+    if s == "never" {
+        return Ok(("no_expiry", json!(true)));
+    }
+    let span = |n: &str, unit: u64| {
+        n.parse::<u64>()
+            .ok()
+            .filter(|n| *n > 0)
+            .map(|n| now + n * unit)
+    };
+    let at = if let Some(d) = s.strip_suffix('d') {
+        span(d, 86_400)
+    } else if let Some(y) = s.strip_suffix('y') {
+        span(y, 365 * 86_400)
+    } else {
+        None
+    };
+    match at {
+        Some(at) => Ok(("expires_at", json!(at))),
+        None => crate::vmware::parse_time(s)
+            .map(|at| ("expires_at", json!(at)))
+            .map_err(|_| {
+                format!("--expires must be <days>d, <years>y, an RFC 3339 time or never, got {s:?}")
+            }),
+    }
 }
 
 #[derive(Subcommand)]
@@ -8808,19 +8842,37 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
                     out,
                     json_out,
                     &list,
-                    &["NAME", "ID", "USER", "SCOPE"],
+                    &["NAME", "ID", "USER", "SCOPE", "EXPIRES"],
                     |t| {
                         vec![
                             cell(&t["name"]),
                             cell(&t["id"]),
                             cell(&t["user"]),
                             scope_cell(&t["scope"]),
+                            t["expires_at"]
+                                .as_u64()
+                                .map_or_else(|| "never".to_string(), crate::backup_store::rfc3339),
                         ]
                     },
                 )?;
             }
-            TokenCmd::Create { name, scope } => {
+            TokenCmd::Create {
+                name,
+                scope,
+                expires,
+                rotatable,
+            } => {
                 let mut body = json!({ "name": name });
+                if let Some(e) = &expires {
+                    let now = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map_or(0, |d| d.as_secs());
+                    let (key, value) = token_expiry(e, now).map_err(anyhow::Error::msg)?;
+                    body[key] = value;
+                }
+                if rotatable {
+                    body["rotatable"] = json!(true);
+                }
                 if let Some(scope) = token_scope(&client, &scope).await? {
                     body["scope"] = scope;
                 }
@@ -12707,6 +12759,27 @@ async fn login(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn token_expiry_forms() {
+        let now = 1_000;
+        assert_eq!(
+            token_expiry("30d", now),
+            Ok(("expires_at", json!(1_000 + 30 * 86_400)))
+        );
+        assert_eq!(
+            token_expiry("1y", now),
+            Ok(("expires_at", json!(1_000 + 365 * 86_400)))
+        );
+        assert_eq!(token_expiry("never", now), Ok(("no_expiry", json!(true))));
+        assert_eq!(
+            token_expiry("2027-01-01T00:00:00Z", now),
+            Ok(("expires_at", json!(1_798_761_600u64)))
+        );
+        for bad in ["0d", "d", "soon", "-3d"] {
+            assert!(token_expiry(bad, now).is_err(), "{bad}");
+        }
+    }
 
     #[test]
     fn parses_sizes() {

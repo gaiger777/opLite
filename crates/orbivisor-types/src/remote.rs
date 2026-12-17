@@ -65,6 +65,26 @@ pub struct RemoteStatus {
     pub cpus: Option<u64>,
     /// 위트니스를 뺀 노드의 메모리 합(GiB)
     pub memory_gib: Option<u64>,
+    /// 저장한 토큰의 기한과 자동 교체(계획 122 §2 — 리더가 10분마다 원격의 `GET /auth/whoami`로 읽는다). 30초 상태 수집은 이
+    /// 칸을 그대로 옮겨 적는다. 아직 읽지 않았으면 없다.
+    pub token: Option<RemoteTokenState>,
+}
+
+/// 원격에 저장한 토큰의 상태(계획 122 §2)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(default)]
+pub struct RemoteTokenState {
+    /// 토큰의 만료 시각(유닉스 초). 없으면 기한 없는 토큰이다.
+    pub expires_at: Option<u64>,
+    /// 원격이 자동 교체를 허락한 토큰이다.
+    pub rotatable: bool,
+    /// 자동 교체 계열이 끝나는 시각(유닉스 초) — 그 뒤에는 사람이 다시 인증한다. 없으면 제한 없음.
+    pub rotation_ends_at: Option<u64>,
+    /// 이 클러스터가 마지막으로 토큰을 교체한 시각
+    pub rotated_at: Option<u64>,
+    /// 교체하지 못한 까닭(교체 불가·옛 원격·실패). 교체가 되면 지운다.
+    pub error: Option<String>,
 }
 
 // 텔레메트리 보고의 `NodeCounts`와 API 문서의 이름이 겹치지 않게 한다.
@@ -250,7 +270,8 @@ mod tests {
             "nodes": { "total": 3, "online": 2 },
             "vms": { "total": 10, "running": 4 },
             "cpus": 48,
-            "memory_gib": 192
+            "memory_gib": 192,
+            "token": null
         });
         let s: RemoteStatus = serde_json::from_value(full.clone()).unwrap();
         assert_eq!(

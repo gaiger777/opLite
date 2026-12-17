@@ -12,7 +12,8 @@ use crate::host_trust::{HostTrustMode, TrustVerdict};
 use crate::key_provider::KeyProvider;
 use crate::lockdown::{LockdownMode, SshState};
 use crate::node::{
-    CoreScheduling, DISK_ENCRYPTION, ImaMode, KernelLockdown, Node, NodeSecurity, SelinuxMode,
+    API_TOKEN_POLICY, CoreScheduling, DISK_ENCRYPTION, ImaMode, KernelLockdown, Node, NodeSecurity,
+    SelinuxMode,
 };
 use crate::settings::SettingsSpec;
 use crate::vm::{Firmware, Vm};
@@ -95,7 +96,7 @@ const fn check(id: &'static str, target: TargetKind, weight: u8, warn: bool) -> 
 }
 
 /// 점검 항목 표(설계 §4.2). 답의 항목 순서도 이것을 따른다.
-pub const CHECKS: [BaselineCheck; 32] = [
+pub const CHECKS: [BaselineCheck; 33] = [
     check("lockdown", TargetKind::Cluster, 3, false),
     check("two-factor", TargetKind::Cluster, 2, false),
     check("default-key-provider", TargetKind::Cluster, 1, false),
@@ -103,6 +104,8 @@ pub const CHECKS: [BaselineCheck; 32] = [
     check("host-trust", TargetKind::Cluster, 2, false),
     // 계획 106 §8: 기술마다 ready 노드의 펌웨어가 같다(같은 measurement)
     check("cvm-firmware-same", TargetKind::Cluster, 1, true),
+    // 계획 122 §6: 기한 없는 API 토큰(정책 허용·남은 토큰)
+    check("api-token-expiry", TargetKind::Cluster, 2, true),
     // 계획 123 §11: 평문 SNMP v2c·SHA-1 인증 PDU가 없다
     check("pdu-legacy", TargetKind::Cluster, 1, true),
     check("node-lockdown", TargetKind::Node, 3, false),
@@ -151,6 +154,8 @@ pub struct BaselineInput<'a> {
     pub vms: &'a [Vm],
     /// 노드 id → 호스트 신뢰 판정(`NodeTrust.status.verdict`, 계획 105). 없는 노드는 모름.
     pub trust: &'a BTreeMap<Uuid, TrustVerdict>,
+    /// 기한 없는 API 토큰 수(계획 122)
+    pub tokens_without_expiry: usize,
 }
 
 /// 항목 하나를 판단한 것: 결과와 설명. `fail`은 `warn` 항목이면 `warn`이 된다.
@@ -264,6 +269,32 @@ fn lockdown_mode(settings: &SettingsSpec) -> LockdownMode {
         .map_or(LockdownMode::Off, |l| l.mode)
 }
 
+/// 계획 122 §6: 정책이 기한 없는 토큰을 허락하거나 기한 없는 토큰이 남아 있으면 경고. 정책을 모르는 노드가 있으면 모름.
+fn api_token_expiry(input: &BaselineInput) -> Verdict {
+    if input
+        .nodes
+        .iter()
+        .any(|n| !n.status.features.iter().any(|f| f == API_TOKEN_POLICY))
+    {
+        return unknown("some nodes do not support the API token policy");
+    }
+    let mut why = Vec::new();
+    if input.settings.api_tokens().allow_no_expiry {
+        why.push("the policy allows tokens without expiry".to_string());
+    }
+    if input.tokens_without_expiry > 0 {
+        why.push(format!(
+            "{} API token(s) never expire",
+            input.tokens_without_expiry
+        ));
+    }
+    if why.is_empty() {
+        pass()
+    } else {
+        fail(why.join("; "))
+    }
+}
+
 fn cluster_check(id: &str, input: &BaselineInput) -> Verdict {
     match id {
         "lockdown" => match lockdown_mode(input.settings) {
@@ -293,6 +324,7 @@ fn cluster_check(id: &str, input: &BaselineInput) -> Verdict {
             HostTrustMode::Off => fail("host trust is off"),
         },
         "cvm-firmware-same" => cvm_firmware_same(input.nodes),
+        "api-token-expiry" => api_token_expiry(input),
         "pdu-legacy" => {
             let mut legacy: Vec<&str> = input
                 .pdus
@@ -758,6 +790,7 @@ mod tests {
             cluster_items: true,
             vms: &[],
             trust: &trust,
+            tokens_without_expiry: 0,
         })
         .items
         .into_iter()
@@ -781,6 +814,7 @@ mod tests {
             warns,
             [
                 "cvm-firmware-same",
+                "api-token-expiry",
                 "pdu-legacy",
                 "ssh-password-auth",
                 "ksm-shared",
@@ -796,7 +830,7 @@ mod tests {
             ]
         );
         let total: u32 = CHECKS.iter().map(|c| u32::from(c.weight)).sum();
-        assert_eq!(total, 52);
+        assert_eq!(total, 54);
     }
 
     #[test]
@@ -1064,6 +1098,7 @@ mod tests {
             cluster_items: true,
             vms: &[],
             trust: &BTreeMap::new(),
+            tokens_without_expiry: 0,
         })
         .items
         .into_iter()
@@ -1098,6 +1133,7 @@ mod tests {
                 ("default-key-provider".to_string(), Fail),
                 ("host-trust".to_string(), Fail),
                 ("cvm-firmware-same".to_string(), Pass),
+                ("api-token-expiry".to_string(), Unknown),
                 ("pdu-legacy".to_string(), Pass),
             ]
         );
@@ -1124,6 +1160,40 @@ mod tests {
             result_of(&cluster_results(&s, &nodes, &[]), "two-factor"),
             Pass
         );
+        // 계획 122: 기한 없는 토큰이 남았거나 정책이 허락하면 경고, 아니면 통과
+        let current = [node(
+            "n1",
+            NodeStatus {
+                features: vec![DISK_ENCRYPTION.into(), API_TOKEN_POLICY.into()],
+                ..good_status()
+            },
+        )];
+        let token_check = |s: &SettingsSpec, without: usize| {
+            evaluate(&BaselineInput {
+                settings: s,
+                nodes: &current,
+                key_providers: &[],
+                pdus: &[],
+                cluster_items: true,
+                vms: &[],
+                trust: &BTreeMap::new(),
+                tokens_without_expiry: without,
+            })
+            .items
+            .into_iter()
+            .find(|i| i.check == "api-token-expiry")
+            .unwrap()
+        };
+        assert_eq!(token_check(&s, 0).result, Pass);
+        let found = token_check(&s, 2);
+        assert_eq!(found.result, Warn);
+        assert_eq!(found.detail.as_deref(), Some("2 API token(s) never expire"));
+        let mut allow = s.clone();
+        allow.api_tokens = Some(crate::settings::ApiTokenPolicy {
+            allow_no_expiry: true,
+            ..Default::default()
+        });
+        assert_eq!(token_check(&allow, 0).result, Warn);
         // 디스크 암호화를 모르는 노드가 있으면 모름
         let old = [node("n1", good_status()), node("n2", NodeStatus::default())];
         assert_eq!(
@@ -1157,6 +1227,7 @@ mod tests {
                 cluster_items: true,
                 vms: &[],
                 trust: &BTreeMap::new(),
+                tokens_without_expiry: 0,
             })
             .items
             .into_iter()
@@ -1203,6 +1274,7 @@ mod tests {
             cluster_items: false,
             vms: &vms,
             trust: &BTreeMap::new(),
+            tokens_without_expiry: 0,
         });
         let rows: Vec<(&str, &str, BaselineResult)> = got
             .items
@@ -1244,6 +1316,7 @@ mod tests {
                 cluster_items: false,
                 vms,
                 trust: &BTreeMap::new(),
+                tokens_without_expiry: 0,
             })
             .items[0]
                 .result
@@ -1270,6 +1343,7 @@ mod tests {
                 cluster_items: true,
                 vms: &[],
                 trust: &BTreeMap::new(),
+                tokens_without_expiry: 0,
             });
             let item = got
                 .items
@@ -1308,6 +1382,7 @@ mod tests {
                 cluster_items: true,
                 vms: &[],
                 trust: &BTreeMap::new(),
+                tokens_without_expiry: 0,
             });
             let item = got
                 .items
@@ -1376,6 +1451,7 @@ mod tests {
                 cluster_items: false,
                 vms: std::slice::from_ref(vm),
                 trust: &BTreeMap::new(),
+                tokens_without_expiry: 0,
             })
             .items
             .into_iter()

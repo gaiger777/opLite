@@ -1495,6 +1495,7 @@ pub(crate) mod tests {
                 "license-keys",
                 "disk-move",
                 "shared-disks",
+                "api-token-policy",
                 "pdu-power",
             ])
         );
@@ -1613,6 +1614,7 @@ pub(crate) mod tests {
                 "license-keys",
                 "disk-move",
                 "shared-disks",
+                "api-token-policy",
                 "pdu-power",
             ])
         );
@@ -1750,6 +1752,7 @@ pub(crate) mod tests {
                 "license-keys",
                 "disk-move",
                 "shared-disks",
+                "api-token-policy",
                 "pdu-power",
             ])
         );
@@ -2066,6 +2069,7 @@ pub(crate) mod tests {
                     "license-keys",
                     "disk-move",
                     "shared-disks",
+                    "api-token-policy",
                     "pdu-power",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],

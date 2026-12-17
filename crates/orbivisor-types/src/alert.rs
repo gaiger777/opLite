@@ -585,7 +585,21 @@ pub enum AlertCondition {
     /// 노드가 불안정함(계획 117 §b — 기능 `ha-flap`, 리더가 노드 상태 `unstable`로 평가, 대상 노드): 플랩 창 안의 리스 끊김이
     /// 문턱(설정 `ha_flap`, 기본 10분에 3번) 이상이다. 창이 지나 끊김이 문턱 아래로 줄면 풀린다. 값 글은 끊김 수.
     NodeUnstable,
+    /// 원격 연결의 저장한 토큰이 곧 끝나는데 자동 교체가 안 됨(계획 122 §5 — 기능 `api-token-policy`, 리더가 원격 상태
+    /// `token`으로 평가, 대상 원격): 남은 기간이 `days`일 이하이고 교체 불가 토큰이거나 교체가 실패 중, 또는 자동 교체 계열의
+    /// 끝이 30일 안(사람이 다시 인증). 교체가 되면 울리지 않는다. 값 글은 까닭.
+    RemoteTokenExpiring {
+        #[serde(default = "default_remote_token_days")]
+        #[cfg_attr(feature = "openapi", schema(default = 14, minimum = 1, maximum = 365))]
+        days: u16,
+    },
+    /// 교체된 API 토큰이 유예 뒤에 다시 쓰여 그 계열을 폐기함(계획 122 §3.4 — 기능 `api-token-policy`, 리더, 대상 토큰): 토큰이
+    /// 새어 나갔을 수 있다. 표시는 30일 남고, 사람이 토큰 목록에서 지우면 풀린다.
+    TokenReuseDetected,
 }
+
+/// 자동 교체 계열 끝을 미리 알리는 기간(초, `remote_token_expiring`)
+pub const ROTATION_END_WARN_SECS: u64 = 30 * 86_400;
 
 /// 기본 치명 Xid 표(계획 94-6 §10.4, NVIDIA "XID Errors" 문서): 48 DBE ECC, 63·64 ECC 페이지 은퇴·행 다시 매핑, 74 NVLink,
 /// 79 GPU fell off the bus, 92 높은 단일 비트 ECC, 94·95 격리된·격리되지 않은 ECC
@@ -712,6 +726,10 @@ fn default_expiring_days() -> u16 {
 
 fn default_token_days() -> u16 {
     30
+}
+
+fn default_remote_token_days() -> u16 {
+    14
 }
 
 fn default_flow_min() -> u32 {
@@ -850,6 +868,8 @@ impl AlertCondition {
             Self::DhcpFailing => "dhcp_failing",
             Self::RecoveryCheckFailed => "recovery_check_failed",
             Self::NodeUnstable => "node_unstable",
+            Self::RemoteTokenExpiring { .. } => "remote_token_expiring",
+            Self::TokenReuseDetected => "token_reuse_detected",
         }
     }
 
@@ -1087,6 +1107,19 @@ impl AlertCondition {
         matches!(self, Self::NodeUnstable)
     }
 
+    /// 계획 122 조건(기능 `api-token-policy`)인지. 트리면 잎 가운데 하나라도
+    pub fn is_token_policy(&self) -> bool {
+        if self.is_tree() {
+            return tree::leaves(self)
+                .iter()
+                .any(|(_, t)| t.condition.is_token_policy());
+        }
+        matches!(
+            self,
+            Self::RemoteTokenExpiring { .. } | Self::TokenReuseDetected
+        )
+    }
+
     /// 계획 94-6 조건(기능 `gpu`)인지. 트리에는 들지 않는다.
     pub fn is_gpu(&self) -> bool {
         matches!(
@@ -1135,7 +1168,9 @@ impl AlertCondition {
             | Self::NodeTrustUnapproved
             | Self::DhcpFailing
             | Self::RecoveryCheckFailed
-            | Self::NodeUnstable => Evaluator::Leader,
+            | Self::NodeUnstable
+            | Self::RemoteTokenExpiring { .. }
+            | Self::TokenReuseDetected => Evaluator::Leader,
             Self::CertificateRenewFailed { .. } | Self::ApplySetDrift => Evaluator::Leader,
             c if c.is_sdn()
                 || c.is_backup_store()
@@ -1204,7 +1239,8 @@ impl AlertCondition {
             Self::BackupJobFailed => SubjectKind::BackupJob,
             Self::BackupVerifyFailed | Self::BackupSuspicious => SubjectKind::Backup,
             Self::BackupStoreUnavailable => SubjectKind::BackupStore,
-            Self::TokenExpiring { .. } => SubjectKind::ApiToken,
+            Self::TokenExpiring { .. } | Self::TokenReuseDetected => SubjectKind::ApiToken,
+            Self::RemoteTokenExpiring { .. } => SubjectKind::Remote,
             Self::CertificateRenewFailed { .. } => SubjectKind::Certificate,
             Self::ApplySetDrift => SubjectKind::ApplySet,
             Self::DrRpoExceeded { .. }
@@ -1299,6 +1335,7 @@ impl AlertCondition {
             }
             AlertCondition::CertificateExpiring { days }
             | AlertCondition::TokenExpiring { days }
+            | AlertCondition::RemoteTokenExpiring { days }
             | AlertCondition::CapacityRunway { days, .. }
                 if !(1..=365).contains(days) =>
             {
@@ -1628,6 +1665,8 @@ pub enum SubjectKind {
     GpuPool,
     /// 복구 시험(계획 108 `recovery_check_failed`)
     RecoveryCheck,
+    /// 원격 클러스터(계획 122 `remote_token_expiring`)
+    Remote,
 }
 
 impl SubjectKind {
@@ -1650,6 +1689,7 @@ impl SubjectKind {
             Self::ApiToken => "api_token",
             Self::GpuPool => "gpu_pool",
             Self::RecoveryCheck => "recovery_check",
+            Self::Remote => "remote",
         }
     }
 }
@@ -2881,6 +2921,20 @@ pub fn default_safety_rules() -> Vec<(&'static str, AlertRuleSpec)> {
             "default-node-unstable",
             rule(AlertCondition::NodeUnstable, Severity::Warning, 0),
         ),
+        // 계획 122 §5·§3.4: 원격 토큰이 곧 끝나는데 교체가 안 됨(warning)·토큰 재사용으로 계열 폐기(critical) — 기능
+        // `api-token-policy`(모든 노드가 알 때 깐다). 원격·교체 계열이 없으면 늘 거짓이다.
+        (
+            "default-remote-token-expiring",
+            rule(
+                AlertCondition::RemoteTokenExpiring { days: 14 },
+                Severity::Warning,
+                0,
+            ),
+        ),
+        (
+            "default-token-reuse-detected",
+            rule(AlertCondition::TokenReuseDetected, Severity::Critical, 0),
+        ),
     ]
 }
 
@@ -2888,6 +2942,27 @@ pub fn default_safety_rules() -> Vec<(&'static str, AlertRuleSpec)> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// 계획 122: 원격 토큰·재사용 조건은 리더가 평가하고 기능 `api-token-policy`이며, 기본 규칙은 warning·critical이다.
+    #[test]
+    fn token_policy_conditions() {
+        let c: AlertCondition =
+            serde_json::from_value(json!({ "kind": "remote_token_expiring" })).unwrap();
+        assert_eq!(c, AlertCondition::RemoteTokenExpiring { days: 14 });
+        assert_eq!(c.kind(), "remote_token_expiring");
+        assert_eq!(c.evaluator(), Evaluator::Leader);
+        assert_eq!(c.subject_kind(), SubjectKind::Remote);
+        assert!(c.is_token_policy() && !c.is_event() && !c.is_k8s());
+        let r: AlertCondition =
+            serde_json::from_value(json!({ "kind": "token_reuse_detected" })).unwrap();
+        assert_eq!(r.subject_kind(), SubjectKind::ApiToken);
+        assert!(r.is_token_policy());
+        assert!(!AlertCondition::TokenExpiring { days: 30 }.is_token_policy());
+        let rules = default_safety_rules();
+        let sev = |n: &str| rules.iter().find(|(x, _)| *x == n).unwrap().1.severity;
+        assert_eq!(sev("default-remote-token-expiring"), Severity::Warning);
+        assert_eq!(sev("default-token-reuse-detected"), Severity::Critical);
+    }
 
     /// 계획 91-4: host_id 겹침 조건은 리더가 풀마다 보고, 노드 거르기를 받지 않으며, 기능 `lvm-shared-identity`다.
     #[test]
@@ -3222,7 +3297,7 @@ mod tests {
             );
             assert!(names.insert(*name));
         }
-        assert_eq!(rules.len(), 34);
+        assert_eq!(rules.len(), 36);
         assert_eq!(
             rules
                 .iter()
@@ -3241,6 +3316,7 @@ mod tests {
             || s.condition.is_host_trust()
             || s.condition.is_kernel_dhcp()
             || s.condition.is_ha_flap()
+            || s.condition.is_token_policy()
             || PLAN79_DEFAULT_RULES.contains(n)
             || (s.condition.is_capacity() && PLAN81_DEFAULT_RULES.contains(n))));
         let sev = |n: &str| rules.iter().find(|(x, _)| *x == n).unwrap().1.severity;

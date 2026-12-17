@@ -41,7 +41,8 @@
       "vmEdit": "VM 보안 고치기",
       "encrypt": "VM 암호화…",
       "node": "노드 열기",
-      "hostTrust": "호스트 신뢰 설정 열기"
+      "hostTrust": "호스트 신뢰 설정 열기",
+      "tokens": "API 토큰 열기"
     },
     "check": {
       "lockdown": {
@@ -159,6 +160,10 @@
       "cvm-support": {
         "title": "기밀 컴퓨팅(SEV-SNP·TDX)",
         "fix": "기밀 VM을 켜려면 AMD EPYC(SEV-SNP)·Intel Xeon(TDX) 노드에서 BIOS의 기능을 켜고, 그것을 아는 커널(SEV-SNP 6.11+, TDX 6.16+와 kvm_intel.tdx=1)로 부팅하고 OVMF/TDVF 펌웨어를 깝니다. 노드 화면이 빠진 것을 알립니다."
+      },
+      "api-token-expiry": {
+        "title": "API 토큰 기한",
+        "fix": "기한 없는 API 토큰을 기한 있는 토큰으로 바꾸고(API 토큰 화면의 \"기한 없음\" 칩) 관리 › 보안의 \"기한 없는 토큰 허용\"을 끕니다. 새 토큰은 기본 90일, 최대 기한은 정책을 따릅니다."
       },
       "cvm-firmware-same": {
         "title": "기밀 VM 펌웨어가 같음",

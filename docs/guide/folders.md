@@ -347,6 +347,7 @@ orbivisorctl token list                        # SCOPE 열
 - `expires_at`(유닉스 초)이 지난 토큰은 **401** `token_expired`이고 리더의 정리 작업이 지운다. 지난 시각으로 만들기는 **400**.
   경보 조건 `token_expiring`(기본 30일, 대상 `api_token`)이 만료가 다가오는 토큰을 알린다. `last_used_at`은 60초에 한 번 적힌다.
   웹 API 토큰 화면에 만료·마지막 사용·울타리 열이 있다.
+- 웹 API 토큰 화면의 만료 열에 기한 없는 토큰은 "기한 없음" 경고 칩, 자동 교체 토큰은 "자동 교체"·"교체됨"·"폐기됨" 칩이 있다.
 - `scope.fence`(레이블 1~4개)가 있는 토큰은 VM·볼륨·볼륨 스냅샷·부하 분산기를 만들 때 그 레이블을 붙이고(다른 값이면 403),
   그 종류의 바꾸기·지우기·붙이기·켜기/끄기는 그 레이블이 모두 있는 객체에만 하며(볼륨 붙이기는 VM과 볼륨 둘 다), 울타리 레이블을
   지우거나 바꾸지 못한다 — 모두 **403** `fence_violation`. 쓰기 경로도 쿠버네티스 구성 요소가 쓰는 것(VM 만들기·바꾸기·지우기·
@@ -359,6 +360,32 @@ orbivisorctl token list                        # SCOPE 열
   `network.config`(노드 VM을 부하 분산기 멤버로만 넣음 — 부하 분산기 NIC 멤버는 VM의 `vm.config` 또는 `network.config`),
   `--network`·`--external-network`의 `network.assign`, 루트 `cluster.read`(노드 영역)를 받는다.
 
+
+### 만료 정책과 자동 교체
+
+계획 122(기능 `api-token-policy` — 섞인 판에서 정책·자동 교체 토큰을 주면 **409** `cluster_upgrading`).
+
+- **정책.** 관리 › 보안 › API 토큰(API `PATCH /settings {"api_tokens": {"max_days", "allow_no_expiry", "rotation_max_days"}}`, admin):
+  최대 기한(1~3650일, 기본 365), 기한 없는 토큰 허용(기본 끔), 자동 교체 최대 기간(0~3650일, 기본 365, 0 = 제한 없음).
+  기본값과 같으면 설정에서 지운다. `GET /auth/whoami`의 `token_policy`로 누구나 읽는다(웹 만들기 칸이 고를 것을 정한다).
+- **만들 때.** 만료를 주지 않으면 지금부터 90일(정책 최대가 더 짧으면 그것) — 옛 CLI·자동화도 그대로 돈다. `"no_expiry": true`는
+  정책이 허락할 때만이고 아니면 **400** `token_expiry_required`, 최대보다 길면(그날 끝까지 하루 봐 줌) **400**
+  `token_expiry_too_long`, `expires_at`과 `no_expiry`를 함께 주면 **400**. 웹 만들기 카드의 "만료"는 없음(허락될 때만)·30일·
+  90일(기본)·1년·날짜 직접 고르기, CLI는 `orbivisorctl token create NAME --expires 90d|1y|never|2027-06-30T00:00:00Z`(`token list`에
+  EXPIRES 열).
+- **이미 있는 기한 없는 토큰**은 그대로 돈다. 목록의 "기한 없음" 칩과 보안 › 보안 점검의 `api-token-expiry`(기한 없는 토큰이
+  있거나 정책이 허락하면 경고)가 알린다. 쿠버네티스 자격(계획 88)의 토큰은 예외를 두지 않는다: 이미 늘 만료가 있고
+  (`k8s credentials create --expires`, 기본 365일) 그 명령을 다시 하면(`--rotate`) 바뀌므로 자동 교체는 붙이지 않는다.
+- **자동 교체 토큰**(`"rotatable": true` — 원격 연결의 "아이디·암호로 토큰 받기"가 만들고, admin이 원격 연결용으로 만들 때
+  고른다): `POST /api/v1/auth/tokens/self/rotate {"cluster_id"}`를 그 토큰 자신으로 부르면(201, 응답은 만들기와 같음) 같은 주인·
+  범위·울타리·레이블에 같은 수명(정책 최대로 자르고 계열 끝을 넘지 않음)의 새 토큰(이름 `<옛 이름>-rYYMMDDHHMM`)을 주고, 옛
+  토큰에는 교체 표시를 남긴다. 옛 토큰은 **10분 유예** 동안 그대로 돈다(새 토큰을 저장하는 사이의 요청). 거절: 세션·보통 토큰
+  **403** `token_not_rotatable`, 다른 클러스터 ID **403** `token_cluster_mismatch`(처음 발급 때 묶은 클러스터 — 계획 119의
+  클러스터 ID, 인증이 아니라 겹 방어), 계열 최대 기간이 지남 **403** `token_rotation_ended`(사람이 다시 로그인), 동시 교체 **409**
+  `busy`. 범위는 넓어질 수 없다(그대로 복사). 저장하는 것은 비밀의 SHA-256뿐이다.
+- **재사용 감지**(OAuth 갱신 토큰 교체와 같은 방식): 교체된 토큰을 유예 뒤에 쓰거나, 교체된 토큰으로 다시 교체하면 그 계열의
+  토큰을 모두 폐기하고(**401** `token_revoked`), 감사에 `api_token.reuse_detected`를 남기고, 경보 `token_reuse_detected`("API 토큰
+  재사용 감지", 기본 규칙 critical, 대상 `api_token`)가 울린다. 폐기·재사용 표시는 30일 남는다(경보 근거).
 ### 404와 403, 거르는 곳
 
 - **읽을 수 없는 객체는 404**, 읽을 수 있지만 그 동작 권한이 없으면 **403** `forbidden`이다. 이름이나 id로 남의 객체가 있는지

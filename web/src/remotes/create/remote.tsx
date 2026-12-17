@@ -1,6 +1,7 @@
 // 원격 클러스터 빠른 카드(만들기 개편 CX-8, 설계 §10 줄 35 — Q): URL과 API 토큰 두 칸, 이름은 "자동" 칩(URL의 호스트에서). URL을 치고
 // 잠깐 멈추면 서버가 CA를 받아 오고(`POST /remotes/probe` — 늦춤, 낡은 답은 버림) 지문과 확인 상자가 카드 안에 보인다. 토큰은 다른
-// 클러스터의 API 토큰 화면에서 만든다(칸 아래 안내). 요청은 옛 대화상자 그대로(`POST /remotes` — 서버가 정규화한 URL·지문·토큰).
+// 클러스터의 API 토큰 화면에서 만들어 붙여 넣거나(칸 아래 안내), "아이디·암호로 토큰 받기"(계획 122)로 서버가 원격에 로그인해 받는다
+// (`POST /remotes/token` — 암호·OTP는 그 요청에만). 요청은 옛 대화상자 그대로(`POST /remotes` — 서버가 정규화한 URL·지문·토큰).
 import { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -14,6 +15,14 @@ import { toName, uniqueName } from "@/composer/suggest";
 import { errorMessage } from "@/i18n/errors";
 import { ConfirmChip, FIELDS } from "@/remotes/create/common";
 import { RemoteTokenLink } from "@/remotes/RemoteTokenLink";
+import {
+  EMPTY_SIGN_IN,
+  fetchRemoteToken,
+  type SignIn,
+  SignInFields,
+  SignInModeSwitch,
+  signInProblem,
+} from "@/remotes/SignIn";
 import { validName } from "@/vms/form";
 
 /** URL을 치다 멈춘 뒤 CA를 받으러 가기까지(ms) */
@@ -38,6 +47,8 @@ export interface RemoteForm {
   probeError: string | null;
   /** "다시 받기"를 누른 수(같은 URL을 다시 묻는다) */
   attempt: number;
+  /** 토큰 받는 법(계획 122) — 없으면 붙여 넣기 */
+  signIn?: SignIn;
 }
 
 /** URL의 호스트 첫 낱말(`https://dr.example:8006` → `dr`), IP·빈 것이면 `remote` */
@@ -75,6 +86,9 @@ export function remoteError(v: RemoteForm): string | null {
   }
   if (!v.confirmed) {
     return "remotes.errors.confirm";
+  }
+  if (v.signIn?.mode === "password") {
+    return signInProblem(v.signIn);
   }
   if (v.token.trim() === "") {
     return "connCreate.remote.errors.token";
@@ -149,9 +163,11 @@ export function QuickRemote({
         probing: false,
         probeError: null,
         attempt: 0,
+        signIn: EMPTY_SIGN_IN,
       })}
       fields={(v, set) => {
         const probe = fresh(v);
+        const signIn = v.signIn ?? EMPTY_SIGN_IN;
         return (
           <div className={FIELDS}>
             <CaProbe v={v} set={set} />
@@ -183,27 +199,40 @@ export function QuickRemote({
                 />
               )}
             </Field>
-            <div className="flex flex-col gap-1.5">
-              <Field
-                id="remote-token"
-                label={t("remotes.token")}
-                help={t("connCreate.remote.tokenHint")}
-                info="remotes.token"
-              >
-                {(a11y) => (
-                  <Input
-                    id="remote-token"
-                    type="password"
-                    autoComplete="off"
-                    spellCheck={false}
-                    value={v.token}
-                    onChange={(e) => set({ token: e.target.value })}
-                    {...a11y}
-                  />
-                )}
-              </Field>
-              {probe && <RemoteTokenLink url={probe.url} />}
+            <div className="col-span-full">
+              <SignInModeSwitch
+                value={signIn.mode}
+                onChange={(mode) => set({ signIn: { ...signIn, mode } })}
+              />
             </div>
+            {signIn.mode === "password" ? (
+              <SignInFields
+                value={signIn}
+                onChange={(patch) => set({ signIn: { ...signIn, ...patch } })}
+              />
+            ) : (
+              <div className="flex flex-col gap-1.5">
+                <Field
+                  id="remote-token"
+                  label={t("remotes.token")}
+                  help={t("connCreate.remote.tokenHint")}
+                  info="remotes.token"
+                >
+                  {(a11y) => (
+                    <Input
+                      id="remote-token"
+                      type="password"
+                      autoComplete="off"
+                      spellCheck={false}
+                      value={v.token}
+                      onChange={(e) => set({ token: e.target.value })}
+                      {...a11y}
+                    />
+                  )}
+                </Field>
+                {probe && <RemoteTokenLink url={probe.url} />}
+              </div>
+            )}
             {v.probing && (
               <p role="status" className="col-span-full text-xs text-muted-foreground">
                 {t("connCreate.remote.probing")}
@@ -272,7 +301,11 @@ export function QuickRemote({
         return error && t(error);
       }}
       onCreate={async (v) => {
-        const body = remoteRequest(v, fresh(v)!);
+        const probe = fresh(v)!;
+        // 아이디·암호: 서버가 원격에서 토큰을 받아 온다. 성공하면 카드는 비워진다(암호가 화면 상태에 남지 않음).
+        const token =
+          v.signIn?.mode === "password" ? await fetchRemoteToken(v.signIn, probe) : v.token;
+        const body = remoteRequest({ ...v, token }, probe);
         await call(api.POST("/remotes", { body }));
         made.current.push(v.name);
         toast.success(t("connCreate.remote.created", { name: v.name }));

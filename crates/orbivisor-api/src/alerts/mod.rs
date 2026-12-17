@@ -154,6 +154,10 @@ fn check_rule(state: &AppState, spec: &AlertRuleSpec) -> Result<(), ApiError> {
     if spec.condition.is_recovery_check() {
         require_feature(&state.cluster, orbivisor_types::node::RECOVERY_CHECK)?;
     }
+    // 토큰 정책 조건(계획 122)도 옛 노드가 풀지 못한다.
+    if spec.condition.is_token_policy() {
+        require_feature(&state.cluster, orbivisor_types::node::API_TOKEN_POLICY)?;
+    }
     // 불안정 노드 조건(계획 117)도 옛 노드가 풀지 못한다.
     if spec.condition.is_ha_flap() {
         require_feature(&state.cluster, orbivisor_types::node::HA_FLAP)?;
@@ -1053,7 +1057,8 @@ pub(super) fn subject_owner(
         | SubjectKind::Cluster
         | SubjectKind::ApiToken
         | SubjectKind::GpuPool
-        | SubjectKind::RecoveryCheck => None,
+        | SubjectKind::RecoveryCheck
+        | SubjectKind::Remote => None,
     };
     crate::authz::Owned {
         target: target.unwrap_or(AuthzTarget::Root),
