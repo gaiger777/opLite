@@ -285,6 +285,11 @@ enum Cmd {
         #[command(subcommand)]
         cmd: crate::vmware::VmwareCmd,
     },
+    /// 스마트 랙 PDU(계획 123): 콘센트 전력 읽기(SNMPv3·Redfish)와 깨우기용 콘센트 제어 계정
+    Pdu {
+        #[command(subcommand)]
+        cmd: crate::pdu::PduCmd,
+    },
     /// ACME 인증서(계획 73): 계정·DNS-01 공급자·인증서(노드마다·공유), 지금 갱신
     Cert {
         #[command(subcommand)]
@@ -8719,6 +8724,7 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
         }
         Cmd::Import { cmd } => import(&client, cmd, json_out, out).await?,
         Cmd::Vmware { cmd } => Box::pin(crate::vmware::vmware(&client, cmd, json_out, out)).await?,
+        Cmd::Pdu { cmd } => Box::pin(crate::pdu::pdu(&client, cmd, json_out, out)).await?,
         Cmd::Cert { cmd } => Box::pin(crate::cert::cert(&client, cmd, json_out, out)).await?,
         Cmd::Export { cmd: Some(cmd), .. } => {
             Box::pin(crate::vm_export::export(

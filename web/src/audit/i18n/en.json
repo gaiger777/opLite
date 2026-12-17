@@ -314,6 +314,11 @@
       "POST /dpm/preview": "Preview power management (DPM) settings",
       "POST /dpm/recommendations/{id}/apply": "Apply power management recommendation {{id}}",
       "PUT /nodes/{key}/power-settings": "Set up power management (wake methods) for node {{key}}",
+      "POST /pdus": "Add a smart PDU",
+      "POST /pdus/probe": "Fetch a PDU certificate fingerprint",
+      "PUT /pdus/{key}": "Change smart PDU {{key}}",
+      "DELETE /pdus/{key}": "Remove smart PDU {{key}}",
+      "POST /pdus/{key}/test": "Test reading smart PDU {{key}}",
       "DELETE /nodes/{key}/power-settings": "Remove power management settings from node {{key}}",
       "POST /nodes/{key}/power-test": "Test waking node {{key}} (empty, power off, wake)",
       "POST /nodes/{key}/standby": "Put node {{key}} in standby",
@@ -399,6 +404,9 @@
       },
       "sdn": {
         "auto": "SDN automatic management"
+      },
+      "pdu": {
+        "outlet": "Power management switched PDU outlets of node {{key}}"
       },
       "power": {
         "standby": "Power management put node {{key}} in standby",

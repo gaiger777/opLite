@@ -160,6 +160,8 @@ pub struct AppState {
     /// 이 노드의 디스크 암호화 KEK(계획 103 — opld의 `{state_dir}/keys`, 노드 사이 서버의 `KekFetch`와 같은 것). 기본 자리는
     /// 올린 이미지 디렉터리 옆의 `keys`다.
     pub keys: Arc<crate::key_ring::KeyRing>,
+    /// 스마트 PDU(계획 123): PDU별 자물쇠·시험 속도 제한·리더의 마지막 읽기
+    pub pdu: Arc<crate::pdu::PduMemory>,
 }
 
 impl AppState {
@@ -182,6 +184,7 @@ impl AppState {
         ));
         Self {
             keys,
+            pdu: Arc::default(),
             authz: Arc::new(crate::authz::Authz::new(cluster.clone())),
             inventory: Arc::new(crate::inventory::Inventory::new(cluster.clone())),
             cluster,

@@ -566,6 +566,7 @@ async fn node_power_shows_the_summary_and_the_live_values() {
         idle_w: Some(142),
         idle_learned: true,
         wol: vec![],
+        pdu_check: None,
     });
     env.cluster
         .update_status::<NodeSpec>(env.node, &me.status)

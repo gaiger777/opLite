@@ -68,6 +68,7 @@ export function powerSpecOf(f: PowerForm): NodePowerSpec {
       }
       if (m.kind === "command")
         return { kind: "command", on: m.on.trim(), status: m.status.trim() };
+      if (m.kind === "pdu") return { kind: "pdu" };
       return { kind: "bmc" };
     }),
     dpm: f.dpm,
@@ -138,7 +139,8 @@ export function NodePowerDialog({
     set({ wake: form.wake.map((m, j) => (j === i ? { ...m, ...patch } : m)) });
   // 노드가 알린 WoL 포트(지금 값이 있으면 그것, 없으면 노드 상태의 요약)
   const ports: WolPort[] = reading.data?.live?.wol ?? node.status.power?.wol ?? [];
-  const kinds: Kind[] = root ? ["wol", "bmc", "command"] : ["wol", "bmc"];
+  // PDU 콘센트 끄고 켜기(계획 123)와 명령은 관리자만
+  const kinds: Kind[] = root ? ["wol", "bmc", "pdu", "command"] : ["wol", "bmc"];
 
   async function submit(): Promise<boolean> {
     const found = powerErrors(form);
@@ -328,6 +330,9 @@ export function NodePowerDialog({
                   )}
                   {m.kind === "bmc" && (
                     <p className="text-xs text-muted-foreground">{t("energy.dialog.bmcHelp")}</p>
+                  )}
+                  {m.kind === "pdu" && (
+                    <p className="text-xs text-muted-foreground">{t("energy.dialog.pduHelp")}</p>
                   )}
                   {m.kind === "command" && root && (
                     <div className="grid grid-cols-1 gap-3">

@@ -143,9 +143,15 @@ pub(crate) struct HardwareSetArgs {
     /// `smartctl`로 디스크 SMART를 읽는다(기본 켬).
     #[arg(long, value_name = "BOOL")]
     pub smart: Option<bool>,
-    /// 전력 원천(계획 93-1): `auto`(차례대로 — 기본)·`bmc`·`ipmi_inband`·`hwmon`·`rapl`·`model`·`none`
-    #[arg(long, value_name = "SOURCE", value_parser = ["auto", "bmc", "ipmi_inband", "hwmon", "rapl", "model", "none"])]
+    /// 전력 원천(계획 93-1): `auto`(차례대로 — 기본)·`pdu`·`bmc`·`ipmi_inband`·`hwmon`·`rapl`·`model`·`none`
+    #[arg(long, value_name = "SOURCE", value_parser = ["auto", "pdu", "bmc", "ipmi_inband", "hwmon", "rapl", "model", "none"])]
     pub power_source: Option<String>,
+    /// 이 노드에 전원을 주는 스마트 PDU 콘센트(계획 123, `PDU/콘센트` — 이중 전원이면 두 번). 주면 지금 목록을 바꾼다.
+    #[arg(long, value_name = "PDU/OUTLET", conflicts_with = "no_pdu_outlets")]
+    pub pdu_outlet: Vec<String>,
+    /// PDU 콘센트 매핑을 지운다.
+    #[arg(long)]
+    pub no_pdu_outlets: bool,
     /// 유휴 W(모델 원천의 아래 끝·VM 몫의 유휴 기준 — 없으면 배움). 0이면 지운다.
     #[arg(long, value_name = "WATTS")]
     pub idle_w: Option<u32>,
@@ -182,6 +188,19 @@ impl HardwareSetArgs {
                 }
                 None => {}
             }
+        }
+        if self.no_pdu_outlets {
+            power.remove("outlets");
+        } else if !self.pdu_outlet.is_empty() {
+            let outlets: Vec<Value> = self
+                .pdu_outlet
+                .iter()
+                .map(|o| {
+                    let (pdu, outlet) = o.split_once('/').unwrap_or((o, ""));
+                    json!({ "pdu": pdu, "outlet": outlet })
+                })
+                .collect();
+            power.insert("outlets".into(), Value::Array(outlets));
         }
         let o = body.as_object_mut().expect("an object body");
         if power.is_empty() {
@@ -402,6 +421,19 @@ fn print_power(info: &Value, out: &mut (dyn Write + Send)) -> anyhow::Result<()>
         .collect();
     if !sources.is_empty() {
         writeln!(out, "sources: {}", sources.join(" · "))?;
+    }
+    // PDU 매핑 확인(계획 123 §7): 5분 넘게 어긋남
+    let check = &summary["pdu_check"];
+    if check.is_object() {
+        let other = match check["other"].as_str() {
+            Some(o) => format!("{o} {} W", cell(&check["other_w"])),
+            None => "a powered-on node".into(),
+        };
+        writeln!(
+            out,
+            "pdu check: outlets read {} W but {other} disagrees — check the outlet mapping",
+            cell(&check["pdu_w"])
+        )?;
     }
     let wol = live["wol"].as_array().or(summary["wol"].as_array());
     let ports: Vec<String> = wol

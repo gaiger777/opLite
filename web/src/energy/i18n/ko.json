@@ -1,6 +1,10 @@
 {
   "energy": {
-    "unit": { "w": "W", "min": "분", "h": "시간" },
+    "unit": {
+      "w": "W",
+      "min": "분",
+      "h": "시간"
+    },
     "on": "켬",
     "off": "끔",
     "today": "오늘",
@@ -10,15 +14,22 @@
     "coverage": "잰 비율",
     "estimated": "추정",
     "noIntensity": "탄소 강도를 두지 않음",
-    "duration": { "hm": "{{h}}시간 {{m}}분", "m": "{{m}}분" },
-    "range": { "day": "24시간", "week": "7일" },
+    "duration": {
+      "hm": "{{h}}시간 {{m}}분",
+      "m": "{{m}}분"
+    },
+    "range": {
+      "day": "24시간",
+      "week": "7일"
+    },
     "source": {
       "bmc_redfish": "BMC(Redfish)",
       "bmc_ipmi": "BMC(IPMI)",
       "ipmi_inband": "호스트 안 IPMI",
       "hwmon_meter": "전력계(hwmon)",
       "rapl": "RAPL(CPU·메모리)",
-      "model": "모델"
+      "model": "모델",
+      "pdu": "스마트 PDU"
     },
     "phase": {
       "active": "켜짐",
@@ -28,10 +39,25 @@
       "waking": "깨우는 중",
       "wake_failed": "깨우기 실패"
     },
-    "by": { "dpm": "DPM", "manual": "손으로" },
-    "mode": { "off": "끔", "recommend": "추천", "auto": "자동" },
-    "membership": { "auto": "DPM에 넣음", "exclude": "DPM이 끄지 않음" },
-    "wake": { "wol": "Wake-on-LAN", "bmc": "BMC 켜기", "command": "명령" },
+    "by": {
+      "dpm": "DPM",
+      "manual": "손으로"
+    },
+    "mode": {
+      "off": "끔",
+      "recommend": "추천",
+      "auto": "자동"
+    },
+    "membership": {
+      "auto": "DPM에 넣음",
+      "exclude": "DPM이 끄지 않음"
+    },
+    "wake": {
+      "wol": "Wake-on-LAN",
+      "bmc": "BMC 켜기",
+      "command": "명령",
+      "pdu": "PDU 콘센트"
+    },
     "readiness": {
       "ok": "끈 뒤 N+1 괜찮음",
       "degraded": "끈 뒤 N+1 모자람",
@@ -126,7 +152,7 @@
     "meter": {
       "open": "전력 원천",
       "title": "{{name}} 전력 원천",
-      "description": "이 노드가 전력을 읽는 방법. 자동은 BMC → 호스트 안 IPMI → 전력계 → RAPL → 모델 차례로 됩니다.",
+      "description": "이 노드가 전력을 읽는 방법. 자동은 스마트 PDU → BMC → 호스트 안 IPMI → 전력계 → RAPL → 모델 차례로 됩니다.",
       "source": "원천",
       "sourceHelp": "자동은 답하는 것 가운데 가장 믿을 만한 원천을 고릅니다. RAPL·모델은 추정입니다.",
       "sources": {
@@ -136,7 +162,8 @@
         "hwmon": "전력계(hwmon)",
         "rapl": "RAPL",
         "model": "모델(유휴~최대)",
-        "none": "읽지 않음"
+        "none": "읽지 않음",
+        "pdu": "스마트 PDU"
       },
       "idle_w": "유휴 W",
       "idle_wHelp": "비우면 기록에서 배웁니다.",
@@ -152,8 +179,20 @@
       "errors": {
         "range": "1~20,000 사이 정수를 넣으세요.",
         "order": "최대 W는 유휴 W보다 커야 합니다.",
-        "model": "모델은 유휴 W와 최대 W가 모두 있어야 합니다."
-      }
+        "model": "모델은 유휴 W와 최대 W가 모두 있어야 합니다.",
+        "pdu": "PDU를 고르세요.",
+        "outlet": "콘센트 id(글자·숫자·._-, 32자까지)를 넣으세요.",
+        "twice": "같은 콘센트를 두 번 넣었습니다.",
+        "noOutlets": "PDU 원천은 콘센트가 있어야 합니다."
+      },
+      "outlets": "PDU 콘센트",
+      "outletsHelp": "이 노드에 전원을 주는 콘센트(이중 전원이면 둘 다). 원천 자동이면 PDU가 가장 먼저입니다. PDU는 설정 › 일반 › 스마트 PDU에서 더합니다.",
+      "pdu": "PDU {{n}}",
+      "outlet": "콘센트",
+      "addOutlet": "콘센트 더하기",
+      "removeOutlet": "콘센트 {{n}} 빼기",
+      "mismatch": "콘센트가 {{pdu}} W인데 {{other}}는 {{w}} W입니다(5분 넘게). 콘센트 매핑이 맞는지 봅니다.",
+      "mismatchEmpty": "켜진 노드인데 콘센트가 {{pdu}} W입니다(5분 넘게). 다른 서버의 콘센트이거나 빈 콘센트일 수 있습니다."
     },
     "dialog": {
       "open": "전원 관리",
@@ -196,7 +235,8 @@
         "dup": "이미 목록에 있는 방법입니다.",
         "mac": "3c:ec:ef:12:34:56 같은 MAC 주소를 넣으세요.",
         "standbyW": "0~200 사이 수를 넣으세요."
-      }
+      },
+      "pduHelp": "대기에 들어가면 콘센트를 끄고, 깨울 때 끄고 켭니다(BIOS의 AC 전원 복구가 켜짐이어야 합니다). 콘센트가 쓰는 W가 대기 W의 두 배(최소 40 W)를 넘으면 끄지 않습니다. PDU에 제어 계정이 있어야 합니다."
     },
     "widget": {
       "open": "DPM →",
@@ -245,7 +285,10 @@
       "timezone": "시간대",
       "pue": "PUE(1.0~3.0)",
       "scheduleHelp": "일정 줄이 기본 강도를 덮고, 겹치면 뒤 줄이 이깁니다. 끝이 시작보다 이르면 자정을 넘깁니다.",
-      "schedule": { "empty": "일정 없음 — 한 주 내내 기본 강도.", "add": "일정 줄 더하기" },
+      "schedule": {
+        "empty": "일정 없음 — 한 주 내내 기본 강도.",
+        "add": "일정 줄 더하기"
+      },
       "windows": {
         "empty": "허용 창 없음 — 아무 때나 끌 수 있음(내다보기는 그대로 막음).",
         "add": "창 더하기"

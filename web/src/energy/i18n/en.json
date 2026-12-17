@@ -1,6 +1,10 @@
 {
   "energy": {
-    "unit": { "w": "W", "min": "min", "h": "h" },
+    "unit": {
+      "w": "W",
+      "min": "min",
+      "h": "h"
+    },
     "on": "On",
     "off": "Off",
     "today": "Today",
@@ -10,15 +14,22 @@
     "coverage": "Measured",
     "estimated": "estimated",
     "noIntensity": "No carbon intensity set",
-    "duration": { "hm": "{{h}} h {{m}} min", "m": "{{m}} min" },
-    "range": { "day": "24 hours", "week": "7 days" },
+    "duration": {
+      "hm": "{{h}} h {{m}} min",
+      "m": "{{m}} min"
+    },
+    "range": {
+      "day": "24 hours",
+      "week": "7 days"
+    },
     "source": {
       "bmc_redfish": "BMC (Redfish)",
       "bmc_ipmi": "BMC (IPMI)",
       "ipmi_inband": "In-band IPMI",
       "hwmon_meter": "Power meter (hwmon)",
       "rapl": "RAPL (CPU + memory)",
-      "model": "Model"
+      "model": "Model",
+      "pdu": "Smart PDU"
     },
     "phase": {
       "active": "On",
@@ -28,10 +39,25 @@
       "waking": "Waking",
       "wake_failed": "Wake failed"
     },
-    "by": { "dpm": "DPM", "manual": "by hand" },
-    "mode": { "off": "Off", "recommend": "Recommend", "auto": "Automatic" },
-    "membership": { "auto": "Included in DPM", "exclude": "Never powered off by DPM" },
-    "wake": { "wol": "Wake-on-LAN", "bmc": "BMC power on", "command": "Command" },
+    "by": {
+      "dpm": "DPM",
+      "manual": "by hand"
+    },
+    "mode": {
+      "off": "Off",
+      "recommend": "Recommend",
+      "auto": "Automatic"
+    },
+    "membership": {
+      "auto": "Included in DPM",
+      "exclude": "Never powered off by DPM"
+    },
+    "wake": {
+      "wol": "Wake-on-LAN",
+      "bmc": "BMC power on",
+      "command": "Command",
+      "pdu": "PDU outlet"
+    },
     "readiness": {
       "ok": "N+1 still ok",
       "degraded": "N+1 degraded",
@@ -126,7 +152,7 @@
     "meter": {
       "open": "Power source",
       "title": "Power source for {{name}}",
-      "description": "How this node reads its power. Automatic tries the BMC, in-band IPMI, a power meter, RAPL and then the model, in that order.",
+      "description": "How this node reads its power. Automatic tries the smart PDU, the BMC, in-band IPMI, a power meter, RAPL and then the model, in that order.",
       "source": "Source",
       "sourceHelp": "Automatic picks the most trusted source that answers. RAPL and the model are estimates.",
       "sources": {
@@ -136,7 +162,8 @@
         "hwmon": "Power meter (hwmon)",
         "rapl": "RAPL",
         "model": "Model (idle to max)",
-        "none": "Do not read power"
+        "none": "Do not read power",
+        "pdu": "Smart PDU"
       },
       "idle_w": "Idle W",
       "idle_wHelp": "Leave empty to learn it from the history.",
@@ -152,8 +179,20 @@
       "errors": {
         "range": "Enter a whole number from 1 to 20,000.",
         "order": "Max W must be more than idle W.",
-        "model": "The model needs both idle W and max W."
-      }
+        "model": "The model needs both idle W and max W.",
+        "pdu": "Pick a PDU.",
+        "outlet": "Give an outlet id (letters, digits, . _ -, up to 32).",
+        "twice": "This outlet is listed twice.",
+        "noOutlets": "The PDU source needs outlets."
+      },
+      "outlets": "PDU outlets",
+      "outletsHelp": "Outlets that power this node (both for dual feeds). With source auto the PDU comes first. Add PDUs in Settings › General › Smart PDUs.",
+      "pdu": "PDU {{n}}",
+      "outlet": "Outlet",
+      "addOutlet": "Add outlet",
+      "removeOutlet": "Remove outlet {{n}}",
+      "mismatch": "The outlets read {{pdu}} W but {{other}} reads {{w}} W (for over 5 minutes). Check the outlet mapping.",
+      "mismatchEmpty": "The node is on but its outlets read {{pdu}} W (for over 5 minutes). They may feed another server or nothing."
     },
     "dialog": {
       "open": "Power management",
@@ -196,7 +235,8 @@
         "dup": "This method is already in the list.",
         "mac": "Enter a MAC address like 3c:ec:ef:12:34:56.",
         "standbyW": "Enter a number from 0 to 200."
-      }
+      },
+      "pduHelp": "Switches the outlets off when the node enters standby, and off then on to wake it (set the BIOS AC power recovery to On). It does not switch when the outlets draw more than twice the standby W (at least 40 W). The PDU needs a control account."
     },
     "widget": {
       "open": "DPM →",

@@ -16,5 +16,5 @@ it("names every refusal, hold, wake reason and power source the server sends", (
   expect(Object.keys(en.energy.refusal)).toHaveLength(27);
   expect(Object.keys(en.energy.hold)).toHaveLength(8);
   expect(Object.keys(en.energy.wakeReason)).toHaveLength(7);
-  expect(Object.keys(en.energy.source)).toHaveLength(6);
+  expect(Object.keys(en.energy.source)).toHaveLength(7);
 });

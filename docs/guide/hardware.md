@@ -108,19 +108,22 @@ orbivisorctl node hardware set svc03 --no-bmc --smart false   # BMC를 읽지 �
 
 ## 전력 원천
 
-같은 BMC·호스트 안 IPMI·hwmon으로 노드의 **전력(W)**도 읽는다(계획 93 — 기능 `power-metrics`). 차례는 BMC(Redfish `EnvironmentMetrics`·`PowerControl`·PSU 합,
+같은 BMC·호스트 안 IPMI·hwmon으로 노드의 **전력(W)**도 읽는다(계획 93 — 기능 `power-metrics`). 차례는 스마트 PDU 콘센트(계획 123 — 리더가 읽어 보냄) →
+BMC(Redfish `EnvironmentMetrics`·`PowerControl`·PSU 합,
 IPMI `dcmi power reading`·SDR W 센서) → 호스트 안 IPMI → hwmon 전력계(`power_meter`) → RAPL(CPU·메모리만 — 추정) → 모델(유휴~최대 W 직선 — 추정)이고,
 값을 내는 첫 원천을 5초 표본에 싣는다. 원천은 이 노드의 하드웨어 설정에 함께 둔다:
 
 ```bash
-orbivisorctl node hardware set svc01 --power-source auto              # 기본: 차례대로(bmc·ipmi_inband·hwmon·rapl·model·none 중 하나로 고정할 수도)
+orbivisorctl node hardware set svc01 --power-source auto              # 기본: 차례대로(pdu·bmc·ipmi_inband·hwmon·rapl·model·none 중 하나로 고정할 수도)
+orbivisorctl node hardware set svc04 --pdu-outlet rack1-a/7 --pdu-outlet rack1-b/7   # 이중 전원의 두 PDU 콘센트(합)
 orbivisorctl node hardware set svc02 --power-source model --idle-w 40 --max-w 90   # 원천이 없는 노드(VM·ARM)
 orbivisorctl node hardware set svc03 --power-source rapl --rapl-overhead-w 60      # RAPL + 팬·디스크·NIC·PSU 손실 덧셈
 orbivisorctl node power svc01                                         # 지금 W·원천·유휴 W·원천마다 값·WoL 포트
 ```
 
-- API는 `PUT /nodes/{key}/hardware-settings`의 `power{source, idle_w?, max_w?, rapl_overhead_w?}`(W 1~20,000, `idle_w < max_w`, `0`은 CLI에서 지움) — 모든 노드가
-  `power-metrics`를 알아야 한다(409 `cluster_upgrading`). `power`를 주지 않은 다른 `hardware set`·BMC 대화상자는 전력 설정을 그대로 둔다.
+- API는 `PUT /nodes/{key}/hardware-settings`의 `power{source, idle_w?, max_w?, rapl_overhead_w?, outlets?}`(W 1~20,000, `idle_w < max_w`, `0`은 CLI에서 지움,
+  `outlets`는 `[{pdu, outlet}]` 8개까지 — `--no-pdu-outlets`로 지움) — 모든 노드가 `power-metrics`를 알아야 한다(409 `cluster_upgrading`), 콘센트·원천 `pdu`는
+  `pdu-power`도. PDU 등록·콘센트 id·매핑 확인·콘센트로 깨우기는 [스마트 PDU](energy.md#스마트-pdu). `power`를 주지 않은 다른 `hardware set`·BMC 대화상자는 전력 설정을 그대로 둔다.
 - 웹은 하드웨어 탭의 **전력 원천** 대화상자(지금 쓰는 원천·원천마다 지금 값·배운 유휴 W)와 **전원 관리** 대화상자(DPM 깨우기 방법 — [깨우기 준비](energy.md#깨우기-준비)).
 - **BMC로 깨우기(DPM)는 이 BMC 설정의 계정을 먼저 쓴다** — 위 [BMC 연결](#bmc-연결)이 권하는 읽기 전용 계정은 전원을 켤 수 없다. BMC로 깨울 노드는 `--from-fence`나 전원 권한
   계정으로 두고 깨우기 시험을 한다.
@@ -213,4 +216,5 @@ HA 검사의 `power_off` 잎도 같은 읽기를 쓴다(리스가 오래된 노�
   읽는다 — 컨트롤러 전용 도구(`storcli`·`ssacli`)는 쓰지 않는다(BMC Redfish 저장 장치로 대신).
 - hwmon 문턱은 칩 드라이버가 줄 때만 쓴다. BMC·IPMI가 주는 판정이 틀리면(늘 빨간 센서) `ignore`로 끈다.
 - 최근 하드웨어 이벤트 목록은 노드 메모리에만 있어 orbivisord를 다시 시작하면 비어 시작한다(새 항목만 알린다).
+- 스마트 PDU는 전력 원천(콘센트 W·kWh)으로만 읽는다 — PDU 자체의 온도·습도 센서·회로 차단기 경보·입력 전압은 하드웨어 상태에 넣지 않는다.
 - 스위치(상대 장비) 감시(SNMP·gNMI), 광 모듈 진단(`ethtool -m`), GPU, 펌웨어 판 목록·업데이트, 하드웨어 예측으로 자동 대응은 없다.

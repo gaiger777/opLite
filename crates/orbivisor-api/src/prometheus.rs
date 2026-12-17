@@ -123,6 +123,23 @@ pub async fn get_prometheus(
             if snap.is_leader {
                 snap.cluster_power_w = crate::energy::cluster_power_now(&state).await;
                 snap.standby = standby_nodes(&state)?;
+                let board = state.pdu.board.lock().unwrap_or_else(|e| e.into_inner());
+                snap.pdus = board
+                    .up
+                    .iter()
+                    .map(|(id, (name, up))| {
+                        let outlets = board.readings.get(id).map_or(0, |(_, r, _)| {
+                            u32::try_from(r.outlets.len()).unwrap_or(u32::MAX)
+                        });
+                        (name.clone(), *up, outlets)
+                    })
+                    .collect();
+                snap.pdus.sort_by(|a, b| a.0.cmp(&b.0));
+                snap.pdu_energy = board
+                    .energy_kwh
+                    .iter()
+                    .map(|(n, k)| (n.clone(), *k))
+                    .collect();
             }
             Ok::<_, ApiError>(render(&snap).into())
         })
@@ -169,6 +186,10 @@ pub(crate) struct Snapshot {
     pub cluster_power_w: Option<f64>,
     /// 전원 관리 설정이 있는 노드(이름 순)와 대기(`standby`·`wake_failed`) 여부(계획 93 — 리더만: 대기 노드는 꺼져 있다)
     pub standby: Vec<(String, bool)>,
+    /// 스마트 PDU(계획 123 — 리더만, 폴러의 게시판): 이름, 마지막 회차 성공, 읽은 콘센트 수
+    pub pdus: Vec<(String, bool, u32)>,
+    /// PDU 카운터로 센 노드 kWh(리더만 — 이 리더가 센 것부터)
+    pub pdu_energy: Vec<(String, f64)>,
     /// 이 노드 GPU의 마지막 표본(주소 순)과 모델·풀 이름(계획 94-6 — 풀에 없으면 빈 글)
     pub gpus: Vec<(GpuSample, String, String)>,
     /// 이 노드 GPU에 붙은 VM: 주소, VM id
@@ -344,6 +365,8 @@ fn snapshot(state: &AppState) -> Result<Snapshot, ApiError> {
         alerts_firing: crate::alerts::firing_counts(state),
         cluster_power_w: None,
         standby: Vec::new(),
+        pdus: Vec::new(),
+        pdu_energy: Vec::new(),
         gpus,
         gpu_assigned,
         vm_gpus,
@@ -574,6 +597,28 @@ pub(crate) fn render(s: &Snapshot) -> String {
     );
     for (name, standby) in &s.standby {
         f.add(&[("node", name)], Some(f64::from(u8::from(*standby))));
+    }
+    families.push(f);
+    let mut up = Family::new(
+        "orbivisor_pdu_up",
+        "Whether the leader read the smart PDU in its last round (1) or not (0); only the Raft leader exports it.",
+    );
+    let mut outlets = Family::new(
+        "orbivisor_pdu_outlets",
+        "Outlets the leader read from the smart PDU; only the Raft leader exports it.",
+    );
+    for (name, ok, n) in &s.pdus {
+        up.add(&[("pdu", name)], Some(f64::from(u8::from(*ok))));
+        outlets.add(&[("pdu", name)], Some(f64::from(*n)));
+    }
+    families.push(up);
+    families.push(outlets);
+    let mut f = Family::counter(
+        "orbivisor_pdu_node_energy_kwh_total",
+        "Energy the node drew in kWh by its PDU outlet counters, since this leader started counting; only the Raft leader exports it.",
+    );
+    for (node, kwh) in &s.pdu_energy {
+        f.add(&[("node", node)], Some(*kwh));
     }
     families.push(f);
     let mut used = Family::new(
@@ -902,6 +947,8 @@ mod tests {
             alerts_firing: Some([0, 2, 1]),
             cluster_power_w: None,
             standby: Vec::new(),
+            pdus: Vec::new(),
+            pdu_energy: Vec::new(),
             ..Default::default()
         };
         let expected = r#"# HELP orbivisor_cluster_leader_present Whether this node knows a cluster leader that has a quorum (1) or not (0).
@@ -1044,12 +1091,18 @@ orbivisor_vm_network_transmit_bytes_per_second{vm_id="00000000-0000-0000-0000-00
         let text = render(&Snapshot {
             node: "node1".into(),
             standby: vec![("node2".into(), true), ("node3".into(), false)],
+            pdus: vec![("rack1-a".into(), true, 24)],
+            pdu_energy: vec![("node2".into(), 1.5)],
             ..Snapshot::default()
         });
         for line in [
             "# TYPE orbivisor_node_standby gauge",
             "orbivisor_node_standby{node=\"node2\"} 1",
             "orbivisor_node_standby{node=\"node3\"} 0",
+            "orbivisor_pdu_up{pdu=\"rack1-a\"} 1",
+            "orbivisor_pdu_outlets{pdu=\"rack1-a\"} 24",
+            "# TYPE orbivisor_pdu_node_energy_kwh_total counter",
+            "orbivisor_pdu_node_energy_kwh_total{node=\"node2\"} 1.5",
         ] {
             assert!(text.lines().any(|l| l == line), "{line}\n{text}");
         }

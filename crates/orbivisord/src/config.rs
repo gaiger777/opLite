@@ -823,6 +823,11 @@ impl Config {
         orbivisor_api::PowerManagerConfig::default()
     }
 
+    /// PDU 폴러의 틱(계획 123 — 2초마다 때가 된 PDU를 본다)
+    pub fn pdu_tick(&self) -> Duration {
+        Duration::from_secs(2)
+    }
+
     /// DPM 설정의 "분" 하나(초). 시험 빌드(`dpm-it`)만 `[test] dpm_minute_secs`로 줄인다.
     pub fn dpm_minute_secs(&self) -> u64 {
         #[cfg(feature = "dpm-it")]

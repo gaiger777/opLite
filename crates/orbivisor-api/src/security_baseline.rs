@@ -34,6 +34,7 @@ pub async fn get_security_baseline(
         .unwrap_or_default();
     let nodes = state.cluster.list::<NodeSpec>()?.1;
     let key_providers = state.cluster.list::<KeyProviderSpec>()?.1;
+    let pdus = state.cluster.list::<orbivisor_types::pdu::PduSpec>()?.1;
     let mut vms = state.cluster.list::<VmSpec>()?.1;
     vms.retain(|v| !v.spec.template);
     let vms = crate::resources::visible(&state, &principal, vms)?;
@@ -53,5 +54,6 @@ pub async fn get_security_baseline(
             .iter()
             .filter(|t| t.spec.expires_at.is_none())
             .count(),
+        pdus: &pdus,
     })))
 }

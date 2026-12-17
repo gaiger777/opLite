@@ -980,6 +980,7 @@ pub const FEATURES: &[&str] = &[
     DISK_MOVE,
     SHARED_DISKS,
     API_TOKEN_POLICY,
+    PDU_POWER,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -1239,6 +1240,10 @@ pub const SHARED_DISKS: &str = "shared-disks";
 /// 칸·조건을 풀지 못하므로 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`·`feature_unavailable`). 만료 기본값(90일)은
 /// `k8s-integration` 기준이다.
 pub const API_TOKEN_POLICY: &str = "api-token-policy";
+/// 스마트 랙 PDU(계획 123): 종류 `Pdu`·`/pdus`, `NodeHardwareSpec.power.outlets`, 원천 `pdu`, 깨우기 방법 `pdu`, 노드 사이 RPC
+/// `PduPower`, `NodePowerInfo.pdu_check`. 옛 노드는 새 종류·칸·변형을 풀지 못하므로 모든 노드가 알릴 때만 받고(409
+/// `cluster_upgrading`), 리더는 그때만 PDU를 읽는다.
+pub const PDU_POWER: &str = "pdu-power";
 
 /// S3 저장소의 시점 되돌리기(계획 78 §4.2): Task `backup-store-recover`, 저장소 `protection`·`last_recover`. 옛 노드는
 /// 그 Task를 풀지 못하고 새 칸을 버리므로 모든 노드가 알릴 때만 Task를 만들고 칸을 쓴다(계획 78-3에서 알린다).
@@ -2070,6 +2075,7 @@ mod tests {
                 "disk-move",
                 "shared-disks",
                 "api-token-policy",
+                "pdu-power",
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
@@ -2367,7 +2373,14 @@ mod tests {
     #[test]
     fn api_token_policy_feature() {
         assert_eq!(API_TOKEN_POLICY, "api-token-policy");
-        assert_eq!(FEATURES.last(), Some(&API_TOKEN_POLICY));
+        assert!(FEATURES.contains(&API_TOKEN_POLICY));
+    }
+
+    /// 계획 123: 스마트 PDU는 `FEATURES` 끝에 알린다.
+    #[test]
+    fn pdu_power_feature() {
+        assert_eq!(PDU_POWER, "pdu-power");
+        assert_eq!(FEATURES.last(), Some(&PDU_POWER));
     }
 
     /// 계획 107-1: 내장 DHCP 상태가 없으면 옛 노드 상태 그대로, 있으면 왕복한다(오류가 없으면 쓰지 않는다).

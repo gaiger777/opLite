@@ -96,7 +96,7 @@ const fn check(id: &'static str, target: TargetKind, weight: u8, warn: bool) -> 
 }
 
 /// 점검 항목 표(설계 §4.2). 답의 항목 순서도 이것을 따른다.
-pub const CHECKS: [BaselineCheck; 32] = [
+pub const CHECKS: [BaselineCheck; 33] = [
     check("lockdown", TargetKind::Cluster, 3, false),
     check("two-factor", TargetKind::Cluster, 2, false),
     check("default-key-provider", TargetKind::Cluster, 1, false),
@@ -106,6 +106,8 @@ pub const CHECKS: [BaselineCheck; 32] = [
     check("cvm-firmware-same", TargetKind::Cluster, 1, true),
     // 계획 122 §6: 기한 없는 API 토큰(정책 허용·남은 토큰)
     check("api-token-expiry", TargetKind::Cluster, 2, true),
+    // 계획 123 §11: 평문 SNMP v2c·SHA-1 인증 PDU가 없다
+    check("pdu-legacy", TargetKind::Cluster, 1, true),
     check("node-lockdown", TargetKind::Node, 3, false),
     check("ssh-root-login", TargetKind::Node, 3, false),
     check("ssh-password-auth", TargetKind::Node, 1, true),
@@ -144,6 +146,8 @@ pub struct BaselineInput<'a> {
     /// 모든 노드(VM의 Secure Boot 가능 여부·기능 검사에도 쓴다)
     pub nodes: &'a [Node],
     pub key_providers: &'a [KeyProvider],
+    /// 등록한 스마트 PDU(계획 123)
+    pub pdus: &'a [crate::pdu::Pdu],
     /// 클러스터·노드 항목을 넣는다(루트 `cluster.read`).
     pub cluster_items: bool,
     /// 점검할 VM(볼 수 있는 것만 — 템플릿은 여기서 뺀다)
@@ -321,6 +325,20 @@ fn cluster_check(id: &str, input: &BaselineInput) -> Verdict {
         },
         "cvm-firmware-same" => cvm_firmware_same(input.nodes),
         "api-token-expiry" => api_token_expiry(input),
+        "pdu-legacy" => {
+            let mut legacy: Vec<&str> = input
+                .pdus
+                .iter()
+                .filter(|p| p.spec.legacy())
+                .map(|p| p.name.as_str())
+                .collect();
+            legacy.sort_unstable();
+            if legacy.is_empty() {
+                pass()
+            } else {
+                fail(format!("PDUs use SNMP v2c or SHA-1: {}", legacy.join(", ")))
+            }
+        }
         _ => unreachable!("unknown cluster check {id}"),
     }
 }
@@ -768,6 +786,7 @@ mod tests {
             settings,
             nodes: &nodes,
             key_providers: &[],
+            pdus: &[],
             cluster_items: true,
             vms: &[],
             trust: &trust,
@@ -796,6 +815,7 @@ mod tests {
             [
                 "cvm-firmware-same",
                 "api-token-expiry",
+                "pdu-legacy",
                 "ssh-password-auth",
                 "ksm-shared",
                 "host-secure-boot",
@@ -810,7 +830,7 @@ mod tests {
             ]
         );
         let total: u32 = CHECKS.iter().map(|c| u32::from(c.weight)).sum();
-        assert_eq!(total, 53);
+        assert_eq!(total, 54);
     }
 
     #[test]
@@ -1074,6 +1094,7 @@ mod tests {
             settings,
             nodes,
             key_providers: providers,
+            pdus: &[],
             cluster_items: true,
             vms: &[],
             trust: &BTreeMap::new(),
@@ -1113,6 +1134,7 @@ mod tests {
                 ("host-trust".to_string(), Fail),
                 ("cvm-firmware-same".to_string(), Pass),
                 ("api-token-expiry".to_string(), Unknown),
+                ("pdu-legacy".to_string(), Pass),
             ]
         );
         // 계획 105: 호스트 신뢰 audit는 경고, enforce는 통과
@@ -1151,6 +1173,7 @@ mod tests {
                 settings: s,
                 nodes: &current,
                 key_providers: &[],
+                pdus: &[],
                 cluster_items: true,
                 vms: &[],
                 trust: &BTreeMap::new(),
@@ -1179,6 +1202,56 @@ mod tests {
         );
     }
 
+    /// 계획 123 §11: v2c·SHA-1 PDU가 있으면 경고(이름을 detail에).
+    #[test]
+    fn legacy_pdus_warn() {
+        let nodes = [node("n1", good_status())];
+        let pdu = |name: &str, extra: serde_json::Value| {
+            let mut v = serde_json::json!({ "address": "10.0.0.9", "protocol": "snmp",
+                "read": { "user": "u", "password": "p", "priv_password": "q" } });
+            for (k, x) in extra.as_object().unwrap() {
+                v[k] = x.clone();
+            }
+            Resource::new(
+                name,
+                serde_json::from_value::<crate::pdu::PduSpec>(v).unwrap(),
+            )
+        };
+        let s = settings(LockdownMode::Off);
+        let check = |pdus: &[crate::pdu::Pdu]| {
+            evaluate(&BaselineInput {
+                settings: &s,
+                nodes: &nodes,
+                key_providers: &[],
+                pdus,
+                cluster_items: true,
+                vms: &[],
+                trust: &BTreeMap::new(),
+                tokens_without_expiry: 0,
+            })
+            .items
+            .into_iter()
+            .find(|i| i.check == "pdu-legacy")
+            .unwrap()
+        };
+        assert_eq!(check(&[pdu("a", serde_json::json!({}))]).result, Pass);
+        let got = check(&[
+            pdu(
+                "b",
+                serde_json::json!({ "auth": "sha1", "allow_legacy": true }),
+            ),
+            pdu(
+                "a",
+                serde_json::json!({ "snmp_version": "v2c", "allow_legacy": true }),
+            ),
+        ]);
+        assert_eq!(got.result, Warn);
+        assert_eq!(
+            got.detail.as_deref(),
+            Some("PDUs use SNMP v2c or SHA-1: a, b")
+        );
+    }
+
     #[test]
     fn vm_checks_and_templates() {
         let nodes = [node("n1", good_status())];
@@ -1197,6 +1270,7 @@ mod tests {
             settings: &settings(LockdownMode::Off),
             nodes: &nodes,
             key_providers: &[],
+            pdus: &[],
             cluster_items: false,
             vms: &vms,
             trust: &BTreeMap::new(),
@@ -1238,6 +1312,7 @@ mod tests {
                 settings: &settings(LockdownMode::Off),
                 nodes,
                 key_providers: &[],
+                pdus: &[],
                 cluster_items: false,
                 vms,
                 trust: &BTreeMap::new(),
@@ -1264,6 +1339,7 @@ mod tests {
                 settings: &s,
                 nodes: &nodes,
                 key_providers: &[],
+                pdus: &[],
                 cluster_items: true,
                 vms: &[],
                 trust: &BTreeMap::new(),
@@ -1302,6 +1378,7 @@ mod tests {
                 settings: &s,
                 nodes,
                 key_providers: &[],
+                pdus: &[],
                 cluster_items: true,
                 vms: &[],
                 trust: &BTreeMap::new(),
@@ -1370,6 +1447,7 @@ mod tests {
                 settings: &settings(LockdownMode::Off),
                 nodes,
                 key_providers: &[],
+                pdus: &[],
                 cluster_items: false,
                 vms: std::slice::from_ref(vm),
                 trust: &BTreeMap::new(),

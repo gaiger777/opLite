@@ -162,6 +162,13 @@ impl orbivisor_peer::HardwareSource for LiveSource {
         let bmc = bmc.map_err(|e| e.unwrap_or_else(|| "this node has no BMC settings".into()))?;
         Ok(bmc::test(&bmc, &self.path, &self.shared.bmc_lock).await)
     }
+
+    async fn pdu_power(
+        &self,
+        reading: orbivisor_types::pdu::PduPowerReading,
+    ) -> Result<(), String> {
+        self.shared.power.lock().unwrap().pdu(reading)
+    }
 }
 
 /// 이 노드의 설정과 읽을 BMC(`from_fence`를 푼 것). BMC가 없으면 `Err(None)`, 풀지 못하면 `Err(Some(이유))`.
@@ -1230,7 +1237,7 @@ impl Collector {
     }
 }
 
-fn unix_now() -> u64 {
+pub(super) fn unix_now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())

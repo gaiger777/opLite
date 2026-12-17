@@ -202,4 +202,5 @@
 - [계획 116: 메뉴 한 곳 — 이미지 한 화면·메뉴 지도·영역 탭·스토리지 종류 안내·이 화면 안내·시뮬레이션 상황 카드](superpowers/plans/2026-12-17-plan116-menus.md)
 - [계획 119: 라이선스 — opl2·여러 키·코어 기준·영구형·노드 더하기 검사](superpowers/plans/2026-12-17-plan119-license.md)
 - [계획 122: API 토큰 만료 정책·자동 교체(재사용 감지)·원격 연결의 아이디·암호로 토큰 받기](superpowers/plans/2026-12-17-plan122-remote-token.md)
+- [계획 123: 스마트 랙 PDU — 콘센트 전력 읽기(SNMPv3·Redfish)·kWh 맞춤·매핑 확인·콘센트로 깨우기](superpowers/plans/2026-12-17-plan123-smart-pdu.md)
 - [화면 고도화 1: 화면 오류 다시 보기·인프라 지도 고도화(상태·장애 꼬리표, VM 많은 노드)](superpowers/plans/2026-12-04-infra-map-upgrade.md)
