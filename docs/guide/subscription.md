@@ -52,7 +52,8 @@ orbivisorctl settings set updates.channel=enterprise  # admin. 라이선스가 a
   하이퍼스레드 형제를 뺀 수다. 토폴로지를 모르는 노드(옛 orbivisord 등)는 소켓 1, 논리 CPU 수로 센다.
 - **상태.** 키가 없으면 `none`, 쓸 키가 없으면 `invalid`, 유효한 키가 없고 끝난 키가 있으면 `expired`, 사용이 권리보다
   많으면 `over_limit`(같으면 괜찮다), 그 밖은 `active`다. 저장소의 개발 키로 검증된 키는 `development: true`다.
-- **앞으로의 부족.** 앞으로 키가 끝나거나 내려가 권리가 지금 사용보다 작아지는 날을 `shortfalls`로 미리 보인다.
+- **앞으로의 부족.** 앞으로 키가 끝나거나 내려가 권리가 지금 사용보다 작아지는 날을 `shortfalls`로 미리 보인다(API는 모두, 웹 설정의
+  경고는 90일 안의 것만).
 
 ### 유예와 막는 것
 
@@ -82,7 +83,7 @@ orbivisorctl settings set updates.channel=enterprise  # admin. 라이선스가 a
   않는다. 감사 로그와 orbivisord 로그에는 키 id만 남는다.
 - **웹.** 관리 › 라이선스(`/settings/license` — 설정 목차의 한 항목, 옛 `/settings/subscription`은 넘긴다): 요약(상태·기준·
   사용/권리·끝·유예·업데이트), 부족 경고, 키 표(admin은 지우기), 키 넣기(붙여 넣기·파일 고르기·끌어 놓기 → "미리 보기"로
-  "이 키를 넣으면" 바뀌는 것을 본 뒤 "키 넣기"), 클러스터 ID 복사, 사용 보고서 내려받기. 상태가 `active`가 아니거나 30일
+  "이 키를 넣으면" 바뀌는 것을 본 뒤 "키 넣기"), 클러스터 ID 복사, 사용 보고서 내려받기. 상태가 `active`가 아니거나 90일
   안에 키가 끝나거나 권리가 모자라게 되면 홈의 "살펴볼 것"에 안내가 선다("7일 동안 숨기기").
 - **옛 노드.** 키 넣기·지우기(옛 `PUT`·`DELETE /subscription` 포함)는 모든 노드가 기능 `license-keys`를 알 때만 된다. 아니면
   **409** `cluster_upgrading` — 롤링 업그레이드를 끝낸 뒤 쓴다. enterprise 채널, 텔레메트리 바꾸기도 옛 노드가 있으면 409다.

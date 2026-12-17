@@ -23,6 +23,7 @@ import { Button } from "@/components/ui/button";
 import { saveText } from "@/declarative/api";
 import { formatDate } from "@/lib/format";
 import { SettingsDraftProvider } from "@/settings/draft";
+import { licenseSoon } from "@/settings/licenseNotice";
 import { SettingRow, SettingsCard } from "@/settings/parts";
 import { settingsError, withSettingsError } from "@/settings/save";
 
@@ -67,7 +68,7 @@ export function LicensePage() {
           <ListPending error={license.error} />
         ) : (
           <>
-            <Summary info={info} />
+            <Summary info={info} now={license.dataUpdatedAt} />
             <Keys info={info} write={write} />
             {write && <AddKey />}
             <ClusterId info={info} write={write} />
@@ -94,21 +95,23 @@ function useStore() {
   };
 }
 
-function Summary({ info }: { info: LicenseStatus }) {
+function Summary({ info, now }: { info: LicenseStatus; now: number }) {
   const { t } = useTranslation();
   const date = useDate();
   const unit = t(`settings.license.units.${info.metric ?? "node"}`);
+  // 앞으로의 부족은 90일 안의 것만 경고한다(1년짜리 키를 넣자마자 1년 뒤 일로 경고하지 않게 — 홈 안내와 같은 문턱)
+  const shortfalls = info.shortfalls?.filter((s) => licenseSoon(s.at, now)) ?? [];
   return (
     <SettingsCard
       id="subscription"
       title={t("settings.license.title")}
       sub={t("settingsUi.allNodes")}
       alert={
-        (info.shortfalls?.length || info.build_after_support || info.join_blocked) && (
+        (shortfalls.length > 0 || info.build_after_support || info.join_blocked) && (
           <ul role="alert" className="flex flex-col gap-1 text-sm text-warning-fg">
             {info.join_blocked && <li>{t("settings.license.blocked")}</li>}
             {info.build_after_support && <li>{t("settings.license.buildAfterSupport")}</li>}
-            {info.shortfalls?.map((s) => (
+            {shortfalls.map((s) => (
               <li key={s.at}>
                 {t("settings.license.shortfall", {
                   date: date(s.at),

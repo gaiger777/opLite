@@ -7023,12 +7023,6 @@
       "recovered": "→ recovered",
       "more_one": "{{count}} more in Activity",
       "more_other": "{{count}} more in Activity"
-    },
-    "resLine": {
-      "title": "Usage at a glance",
-      "spark": "{{name}} over the last 24 hours, now {{now}}",
-      "nodes": "Node CPU",
-      "nodeCpu": "{{node}} CPU {{value}}"
     }
   },
   "hardware": {

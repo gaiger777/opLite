@@ -542,12 +542,11 @@ it("stacks the widgets in layout order on a phone while upgrading", async () => 
       const id = r.getAttribute("aria-labelledby");
       return r.getAttribute("aria-label") ?? (id ? document.getElementById(id)?.textContent : "");
     });
-    // 상태 띠 → 지금 처리할 것 → 지난 24시간 → 자원 한눈에(계획 115) → 자원 줄 → 노드별 현황(섞인 판: 지난 용량·노드 부하) → … → 경보
-    expect(names.slice(0, 7)).toEqual([
+    // 상태 띠 → 지금 처리할 것 → 지난 24시간 → 자원 줄 → 노드별 현황(섞인 판: 지난 용량·노드 부하) → … → 경보
+    expect(names.slice(0, 6)).toEqual([
       "Cluster health",
       "Needs your attention",
       "Last 24 hours",
-      "Usage at a glance",
       "Resources",
       "Capacity",
       "Node load",
