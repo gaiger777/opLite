@@ -3364,7 +3364,7 @@
       "over_limit": "라이선스가 모자랍니다: {{unit}} {{used}} 사용, 권리 {{limit}}.",
       "blocked": "라이선스 부족이 30일을 넘었습니다({{unit}} {{used}} / {{limit}}). 노드 더하기와 enterprise 업데이트가 막혔고, VM은 그대로 돕니다.",
       "expiring": "라이선스가 {{date}}에 끝납니다.",
-      "shortfall": "{{date}}에 키가 끝나 권리가 {{unit}} {{limit}}로 줄어듭니다(사용 {{used}}).",
+      "shortfall": "{{date}}에 키가 끝나 권리가 줄어듭니다({{unit}} {{limit}}, 사용 {{used}}).",
       "units": {
         "node": "노드",
         "core": "코어"
@@ -3436,7 +3436,7 @@
       "updatesBlocked": "막힘(유예 끝)",
       "blocked": "라이선스 부족이 30일을 넘어 노드 더하기와 enterprise 업데이트가 막혔습니다. VM은 그대로 돕니다.",
       "buildAfterSupport": "이 빌드는 영구형 키의 유지보수 기간 뒤에 만들어졌습니다. 유지보수 갱신 키를 넣으세요.",
-      "shortfall": "{{date}}에 권리가 {{unit}} {{entitled}}로 줄어듭니다(사용 {{used}}).",
+      "shortfall": "{{date}}에 권리가 줄어듭니다 — {{unit}} {{entitled}}, 사용 {{used}}.",
       "keys": "키",
       "noKeys": "라이선스 키가 없습니다. 키가 없어도 모든 기능을 씁니다.",
       "keyId": "키",
