@@ -156,6 +156,7 @@ async fn encrypted_volume(
     let mut v: Resource<VolumeSpec, _> = Resource::new(
         "secret-disk",
         VolumeSpec {
+            shared: false,
             pool: "local".into(),
             size_bytes: 1 << 20,
             format: ImageFormat::Qcow2,

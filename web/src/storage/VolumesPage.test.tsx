@@ -776,3 +776,102 @@ it("keeps the table when only ISO images are hidden", async () => {
   expect(await screen.findByRole("button", { name: "Filter by ISO images" })).toBeVisible();
   expect(screen.queryByRole("button", { name: "Learn more" })).not.toBeInTheDocument();
 });
+
+it("moves a volume to another pool after the server's preview (plan 121)", async () => {
+  const data = volume("data", "local");
+  const node = { ...NODE, status: { ...NODE.status, features: ["disk-move"] } };
+  mockLists({
+    volume: [data],
+    "storage-pool": [pool("local"), pool("fast"), pool("full")],
+    node: [node],
+  });
+  let moved: unknown;
+  server.use(
+    http.post(apiUrl(`/volumes/${data.id}/move/-preview`), async ({ request }) => {
+      const { pool: to } = (await request.json()) as { pool: string };
+      return HttpResponse.json({
+        volume: "data",
+        mode: "offline",
+        node: "n1",
+        node_name: "node-a",
+        from_pool: "local",
+        to_pool: to,
+        from_format: "qcow2",
+        to_format: to === "fast" ? "raw" : "qcow2",
+        size_bytes: 16 * 1024 ** 3,
+        need_bytes: 16 * 1024 ** 3,
+        flattens: false,
+        problems:
+          to === "full" ? [{ code: "no_capacity", message: "pool full has 1 GiB free" }] : [],
+      });
+    }),
+    http.post(apiUrl(`/volumes/${data.id}/move`), async ({ request }) => {
+      moved = await request.json();
+      return HttpResponse.json(task("t-m", "volume-move", data.id), { status: 202 });
+    }),
+  );
+  renderPage(<VolumesPage />);
+  const user = userEvent.setup();
+  await user.click((await rowMenuItem("data", "Move to another pool"))!);
+  const dialog = await screen.findByRole("dialog", { name: "Move volume data" });
+  const submit = within(dialog).getByRole("button", { name: "Move" });
+  expect(submit).toBeDisabled();
+  await user.selectOptions(within(dialog).getByLabelText("Target pool"), "full");
+  expect(await within(dialog).findByText("pool full has 1 GiB free")).toBeInTheDocument();
+  expect(submit).toBeDisabled();
+  await user.selectOptions(within(dialog).getByLabelText("Target pool"), "fast");
+  expect(await within(dialog).findByText("Format qcow2 → raw")).toBeInTheDocument();
+  expect(dialog).toHaveTextContent("Copy on node-a while nothing uses it");
+  await waitFor(() => expect(submit).toBeEnabled());
+  await user.click(submit);
+  await waitFor(() => expect(moved).toEqual({ pool: "fast" }));
+});
+
+it("shares a raw volume on a shared pool and marks shared volumes (plan 121)", async () => {
+  const raw = (name: string) => {
+    const v = volume(name, "nas");
+    return { ...v, spec: { ...v.spec, format: "raw" as const } };
+  };
+  const quorum = { ...raw("quorum"), spec: { ...raw("quorum").spec, shared: true } };
+  const withDisk = (v: ReturnType<typeof vm>, disk: string) => ({
+    ...v,
+    spec: { ...v.spec, disks: [{ volume: disk, bus: "virtio-blk" as const }] },
+  });
+  const node = { ...NODE, status: { ...NODE.status, features: ["shared-disks"] } };
+  mockLists({
+    volume: [raw("data"), quorum, volume("local-disk", "local")],
+    "storage-pool": [
+      pool("local"),
+      pool("nas", { backend: { kind: "nfs", server: "nas.lan", export: "/srv/vm" } }),
+    ],
+    vm: [withDisk(vm("a", "running"), "quorum"), withDisk(vm("b", "running"), "quorum")],
+    node: [node],
+  });
+  let body: unknown;
+  server.use(
+    http.put(apiUrl(`/volumes/${raw("data").id}/shared`), async ({ request }) => {
+      body = await request.json();
+      return HttpResponse.json(raw("data"));
+    }),
+  );
+  renderPage(<VolumesPage />);
+  const table = await screen.findByRole("table", { name: "Disks (volumes)" });
+  const row = (await within(table).findByText("quorum")).closest("tr")!;
+  expect(row).toHaveTextContent("Shared");
+  expect(row).toHaveTextContent("+1");
+  expect(await rowMenuItem("quorum", "Stop sharing")).toHaveAccessibleDescription(
+    "Stop every VM that uses it first.",
+  );
+  await userEvent.keyboard("{Escape}");
+  expect(await rowMenuItem("local-disk", "Share between VMs")).toHaveAccessibleDescription(
+    "Only raw volumes in a shared pool can be shared.",
+  );
+  await userEvent.keyboard("{Escape}");
+  const user = userEvent.setup();
+  await user.click((await rowMenuItem("data", "Share between VMs"))!);
+  const dialog = await screen.findByRole("alertdialog", {
+    name: "Share volume data between VMs?",
+  });
+  await user.click(within(dialog).getByRole("button", { name: "Share between VMs" }));
+  await waitFor(() => expect(body).toEqual({ shared: true }));
+});

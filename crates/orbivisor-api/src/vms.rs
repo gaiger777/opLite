@@ -50,7 +50,7 @@ use crate::revision::{TASK, WARNING};
 use crate::scheduler::{
     HaCapacity, Inventory, RoomNeed, ScheduleError, cpu_receives, cpu_starts, disk_moves,
     gpu_starts, ha_capacity, host_cpu_lacks, host_cpu_warning, migration_fits, migration_moves,
-    numa_receives, numa_starts, room_receives, room_starts, schedule_with,
+    numa_receives, numa_starts, override_pools, room_receives, room_starts, schedule_with,
 };
 use crate::score::{self, Scorer};
 use crate::snapshots::{
@@ -569,7 +569,16 @@ pub(crate) fn prepare_with(
                 format!("volume {:?} is still being created", disk.volume),
             ));
         }
-        if let Some(other) = others.clone().find(|v| vm_uses_volume(v, &disk.volume)) {
+        // 공유 볼륨(계획 121)은 여러 VM이 함께 붙인다.
+        if volume.spec.shared {
+            crate::cluster::require_feature(&state.cluster, orbivisor_types::node::SHARED_DISKS)?;
+            if spec.template {
+                return Err(ApiError::conflict(
+                    "shared_disk",
+                    format!("a template cannot have shared volume {:?}", disk.volume),
+                ));
+            }
+        } else if let Some(other) = others.clone().find(|v| vm_uses_volume(v, &disk.volume)) {
             return Err(volume_in_use(
                 other,
                 &disk.volume,
@@ -579,6 +588,13 @@ pub(crate) fn prepare_with(
                 ),
             ));
         }
+    }
+    // 디스크의 공유 표시는 볼륨을 따른다(사용자가 적은 값은 쓰지 않는다 — reconciler·배타 값이 본다).
+    for disk in &mut spec.disks {
+        disk.shared = inv
+            .volumes
+            .iter()
+            .any(|v| v.name == disk.volume && v.spec.shared);
     }
     // CD 매체는 읽기 전용이라 여러 VM이 같은 ISO를 함께 넣는다("볼륨은 VM 하나" 검사는 디스크만).
     let deleting = deleting_isos(state, spec)?;
@@ -3306,6 +3322,10 @@ pub struct MigrateRequest {
     /// 노드 로컬 풀의 디스크를 복사해 둘 대상 노드의 풀. 없으면 디스크마다 같은 이름의 풀이다.
     #[serde(default)]
     pub pool: Option<String>,
+    /// 디스크마다 대상 풀(계획 121, 기능 `disk-move`): 디스크 볼륨 이름(또는 id) → 대상 노드의 풀. 적지 않은 디스크는
+    /// `pool`(없으면 같은 이름의 풀)이다. 노드 로컬 풀의 디스크(복사하는 것)만 적을 수 있다(아니면 400).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub pools: BTreeMap<String, String>,
     /// hard 배치 규칙(restricted HA 그룹 포함)을 넘어 옮긴다. 노드 조건과 메모리는 그대로 본다. 배치 규칙을
     /// 쓸 수 있는 사용자(관리자)만이다(아니면 403). 넘은 규칙은 감사 기록에 남는다.
     #[serde(default)]
@@ -3384,11 +3404,14 @@ pub async fn migrate_vm(
     if let Some(pool) = &req.pool {
         state.authz.require_pool(&principal, pool)?;
     }
+    for pool in req.pools.values() {
+        state.authz.require_pool(&principal, pool)?;
+    }
     if query.dry_run {
         // 노드 이름을 볼 수 없는 사용자(루트 `cluster.read` 없음)에게는 미리 보기도 노드 이름을 돌려주지 않는다
         // (계획 84 리뷰 1 — `/vm-checks`·`no_node`와 같은 규칙): 이름 칸은 비우고 까닭에서 노드 이름을 뺀다.
         let sees = crate::cpu::sees_node_names(&state, &principal);
-        let checked = check_migration(&state, vm.id, target.id, req.pool, None, rules)
+        let checked = check_migration(&state, vm.id, target.id, req.pool, &req.pools, None, rules)
             .await
             .map_err(|e| hide_node_reasons(&state, &principal, e))?;
         let mut warnings = Vec::new();
@@ -3426,7 +3449,7 @@ pub async fn migrate_vm(
         .into_response());
     }
     let (task, forced, cpu_warning) =
-        start_migration_warned(&state, vm.id, target.id, req.pool, None, rules).await?;
+        start_migration_warned(&state, vm.id, target.id, req.pool, &req.pools, None, rules).await?;
     let mut detail = Vec::new();
     if req.force {
         detail.push(format!("force rules={}", forced.join(",")));
@@ -3671,7 +3694,8 @@ pub(crate) async fn start_migration(
     source: Option<Uuid>,
     rules: RuleCheck,
 ) -> Result<(Task, Vec<String>), ApiError> {
-    let (task, forced, _) = start_migration_warned(state, vm, target, pool, source, rules).await?;
+    let (task, forced, _) =
+        start_migration_warned(state, vm, target, pool, &BTreeMap::new(), source, rules).await?;
     Ok((task, forced))
 }
 
@@ -3681,12 +3705,13 @@ pub(crate) async fn start_migration_warned(
     vm: Uuid,
     target: Uuid,
     pool: Option<String>,
+    pools: &BTreeMap<String, String>,
     source: Option<Uuid>,
     rules: RuleCheck,
 ) -> Result<(Task, Vec<String>, Option<String>), ApiError> {
     // 두 요청이 함께 검사를 지나 Task를 둘 만들지 않게 한다.
     let _lock = state.vm_lock.lock().await;
-    let checked = check_migration(state, vm, target, pool, source, rules).await?;
+    let checked = check_migration(state, vm, target, pool, pools, source, rules).await?;
     let task = create_task(&state.cluster, checked.op, checked.vm, checked.source).await?;
     if let Some(w) = &checked.cpu_warning {
         tracing::warn!(vm = %checked.vm_name, task = %task.id, "migrating a host-CPU VM: {w}");
@@ -3716,6 +3741,7 @@ async fn check_migration(
     vm: Uuid,
     target: Uuid,
     pool: Option<String>,
+    pools: &BTreeMap<String, String>,
     source: Option<Uuid>,
     rules: RuleCheck,
 ) -> Result<MigrationChecked, ApiError> {
@@ -3843,6 +3869,26 @@ async fn check_migration(
         moves = migration_moves(&vm, &inv, target.id, pool_spec)
             .map_err(|e| ApiError::conflict("migration_unsupported", e))?;
     }
+    // 디스크별 대상 풀(계획 121): 키(볼륨 이름·id)를 VM 디스크의 볼륨 id로 풀고 복사 계획에 얹는다.
+    let mut by_volume = BTreeMap::new();
+    for (key, name) in pools {
+        let Some(volume) = inv.volumes.iter().find(|v| {
+            (v.name == *key || v.id.to_string() == *key)
+                && vm.spec.disks.iter().any(|d| d.volume == v.name)
+        }) else {
+            return Err(ApiError::bad_request(format!(
+                "VM {:?} has no disk {key:?}",
+                vm.name
+            )));
+        };
+        if !inv.pools.iter().any(|p| &p.name == name) {
+            return Err(ApiError::not_found(format!(
+                "storage pool {name:?} not found"
+            )));
+        }
+        by_volume.insert(volume.id, name.clone());
+    }
+    override_pools(&mut moves, &inv, &by_volume).map_err(ApiError::bad_request)?;
     if let Some(first) = moves.first() {
         require_feature(&state.cluster, "storage-migration")?;
         if first.existing {
@@ -3974,6 +4020,7 @@ async fn check_migration(
         ));
     }
     let op = TaskOp::VmMigrate {
+        pools: by_volume,
         node: target.id,
         pool,
     };

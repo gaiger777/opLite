@@ -75,6 +75,7 @@ async fn ready_volume(env: &Env, name: &str, format: ImageFormat) {
     let mut volume = Resource::new(
         name,
         VolumeSpec {
+            shared: false,
             encryption: None,
             pool: "local".into(),
             size_bytes: 1 << 20,

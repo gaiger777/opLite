@@ -1109,6 +1109,11 @@ pub struct DiskSpec {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub read_only: bool,
+    /// 공유 볼륨의 디스크(계획 121): API가 볼륨의 `shared`로 채운다(요청 값은 무시). 이 줄의 볼륨은 클러스터 배타 값이 아니어서
+    /// 여러 VM이 함께 붙인다. 거짓이면 쓰지 않는다.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub shared: bool,
 }
 
 /// 디스크 WWN(계획 88): NAA-5 64비트 값. JSON은 자바스크립트가 정밀도를 잃지 않게 `"0x"`와 소문자 16진 16자리
@@ -1896,6 +1901,7 @@ mod tests {
     #[test]
     fn disk_ids_are_validated() {
         let disk = |bus: DiskBus, serial: Option<&str>, wwn: Option<u64>| DiskSpec {
+            shared: false,
             read_only: false,
             volume: format!("v{}", serial.unwrap_or("-")),
             bus,
@@ -3154,6 +3160,7 @@ mod tests {
         let mut s = sample();
         s.disks = (0..4)
             .map(|i| DiskSpec {
+                shared: false,
                 read_only: false,
                 serial: None,
                 wwn: None,

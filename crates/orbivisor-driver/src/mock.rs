@@ -546,6 +546,8 @@ struct MockState {
     exports: HashMap<Uuid, Vec<usize>>,
     /// `mirror_disks` 호출 (VM, 대상). 실패한 호출 포함
     mirror_calls: Vec<(Uuid, Vec<MirrorTarget>)>,
+    /// 디스크 옮기기 호출(VM, 디스크 순번, 새 사본) — 계획 121
+    disk_moves: Vec<(Uuid, usize, RuntimeDisk)>,
     /// ready인 미러가 남은 VM과 그 디스크 순서 번호
     mirroring: HashMap<Uuid, Vec<usize>>,
     /// 스위치오버에서 미러를 끝내고 보낸 마이그레이션의 VM
@@ -676,6 +678,7 @@ impl MockState {
         self.pivots.clear();
         self.leftover_clears.clear();
         self.mirror_calls.clear();
+        self.disk_moves.clear();
         self.switchovers.clear();
         self.guest_pings.clear();
         self.guest_info_calls.clear();
@@ -1441,6 +1444,11 @@ impl MockHypervisor {
     /// `mirror_disks` 호출(실패 포함)을 순서대로 돌려준다. 디스크 내용은 복사하지 않는다.
     pub fn mirrors(&self) -> Vec<(Uuid, Vec<MirrorTarget>)> {
         self.state.lock().unwrap().mirror_calls.clone()
+    }
+
+    /// 지금까지의 디스크 옮기기(`move_disk`) 호출(계획 121)
+    pub fn disk_moves(&self) -> Vec<(Uuid, usize, RuntimeDisk)> {
+        self.state.lock().unwrap().disk_moves.clone()
     }
 
     /// ready인 미러가 남은 디스크(없으면 빈 목록)
@@ -3285,6 +3293,70 @@ impl Hypervisor for MockHypervisor {
         Ok(AddOutcome::Added)
     }
 
+    /// 실패(`fail_next_mirror`)·멈춤(`hold_next_mirror` — 풀거나 취소될 때까지)은 마이그레이션 미러와 같은 손잡이를 쓴다.
+    /// 끝나면 그 순번의 형식을 새 사본의 형식으로 바꾼다.
+    async fn move_disk(
+        &self,
+        id: Uuid,
+        position: usize,
+        target: &RuntimeDisk,
+        opts: &MirrorOptions,
+    ) -> Result<(), DriverError> {
+        let cancelled = || DriverError::Migration(crate::migration::MIRROR_CANCELLED.into());
+        let send = |done_bytes| {
+            if let Some(tx) = &opts.progress {
+                tx.send_replace(MirrorProgress {
+                    done_bytes,
+                    total_bytes: MOCK_MIRROR_BYTES,
+                });
+            }
+        };
+        let hold = {
+            let mut st = self.state.lock().unwrap();
+            Self::controllable(&st, id)?;
+            st.disk_moves.push((id, position, target.clone()));
+            send(0);
+            if let Some(err) = st.fail_next_mirror.take() {
+                return Err(err);
+            }
+            std::mem::take(&mut st.hold_next_mirror)
+        };
+        if hold {
+            self.mirror_reached.notify_one();
+            let mut cancel = opts.cancel.clone();
+            tokio::select! {
+                () = self.mirror_released.notified() => {}
+                () = async {
+                    match cancel.as_mut() {
+                        Some(c) => {
+                            let _ = c.wait_for(|v| *v).await;
+                        }
+                        None => std::future::pending().await,
+                    }
+                } => return Err(cancelled()),
+            }
+        }
+        if opts.cancel.as_ref().is_some_and(|c| *c.borrow()) {
+            return Err(cancelled());
+        }
+        if let Some(f) = self
+            .state
+            .lock()
+            .unwrap()
+            .disk_formats
+            .get_mut(&id)
+            .and_then(|d| d.get_mut(position))
+        {
+            *f = target.format;
+        }
+        send(MOCK_MIRROR_BYTES);
+        Ok(())
+    }
+
+    async fn settle_disk_move(&self, _id: Uuid) -> Result<Option<bool>, DriverError> {
+        Ok(None)
+    }
+
     /// 떼면 디스크 형식·비트맵 목록에서 그 순번 자리를 뺀다(가운데를 떼도 뒤 디스크는 그대로).
     async fn remove_disk(
         &self,
@@ -4071,6 +4143,7 @@ mod tests {
         use orbivisor_types::runtime::{DiskKind, RuntimeDisk};
         use orbivisor_types::vm::DiskBus;
         let disk = |format| RuntimeDisk {
+            shared: false,
             secrets: Default::default(),
             read_only: false,
             serial: None,
@@ -4654,6 +4727,7 @@ mod tests {
     fn mirror_opts() -> (MirrorOptions, tokio::sync::watch::Receiver<MirrorProgress>) {
         let (tx, rx) = tokio::sync::watch::channel(MirrorProgress::default());
         let opts = MirrorOptions {
+            cancel: None,
             speed: None,
             timeout: Duration::from_secs(60),
             stall: Duration::from_secs(600),
@@ -4915,6 +4989,7 @@ mod tests {
 
     fn disk(format: ImageFormat) -> RuntimeDisk {
         RuntimeDisk {
+            shared: false,
             secrets: Default::default(),
             read_only: false,
             serial: None,

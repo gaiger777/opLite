@@ -132,14 +132,14 @@ export function canCreateIn(ctx: BuilderCtx, folder: string): boolean {
   return ctx.perms.has("vm.create", { type: "object", kind: "vm", folder: folder || null });
 }
 
-/** 붙일 수 있는 남는 디스크 볼륨(폼의 `freeVolumes` — 준비됨·어디에도 안 붙음, ISO 아님)에서 이미 놓은 것을 뺀 것 */
+/** 붙일 수 있는 남는 디스크 볼륨(폼의 `freeVolumes` — 준비됨·어디에도 안 붙음 또는 공유, ISO 아님)에서 이미 놓은 것을 뺀 것 */
 export function freeVolumes(ctx: BuilderCtx, s: BuilderState): Volume[] {
   const used = new Set(s.values.disks.map((d) => d.volume));
   return ctx.volumes.filter(
     (v) =>
       v.spec.content !== "iso" &&
       v.status.phase === "ready" &&
-      !v.status.attached_to &&
+      (v.spec.shared || !v.status.attached_to) &&
       !used.has(v.name),
   );
 }

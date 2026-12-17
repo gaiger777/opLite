@@ -170,7 +170,10 @@ pub async fn attach_disk(
         &format!("volume {:?}", volume.name),
         &volume.labels,
     )?;
-    check_not_elsewhere(&state, &vm, &volume.name)?;
+    // 공유 볼륨(계획 121)은 다른 VM에 붙어 있어도 된다.
+    if !volume.spec.shared {
+        check_not_elsewhere(&state, &vm, &volume.name)?;
+    }
     if let Some(disk) = vm.spec.disks.iter().find(|d| d.volume == volume.name) {
         let same = req.bus.is_none_or(|b| b == disk.bus)
             && req
@@ -210,6 +213,7 @@ pub async fn attach_disk(
         (wwn, _) => wwn,
     };
     let disk = DiskSpec {
+        shared: volume.spec.shared,
         volume: volume.name.clone(),
         bus,
         boot_order: None,

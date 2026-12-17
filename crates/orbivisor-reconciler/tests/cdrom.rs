@@ -42,6 +42,7 @@ async fn iso_pool(env: &Env) -> Volume {
     let iso: Volume = Resource::new(
         "ubuntu",
         VolumeSpec {
+            shared: false,
             encryption: None,
             pool: "isos".into(),
             size_bytes: 1 << 20,

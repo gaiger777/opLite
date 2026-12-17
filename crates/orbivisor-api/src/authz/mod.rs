@@ -564,7 +564,8 @@ impl Authz {
         }
     }
 
-    /// VM 디스크로 붙일 볼륨마다 `storage.allocate`(볼륨의 주인 — 붙은 VM 또는 풀). 없는 볼륨은 보지 않는다.
+    /// VM 디스크로 붙일 볼륨마다 `storage.allocate`(볼륨의 주인 — 붙은 VM 또는 풀), 공유 볼륨이면 그것을 쓰는 VM마다
+    /// [`Self::require_shared_users`]. 없는 볼륨은 보지 않는다.
     pub fn require_volumes<'a>(
         &self,
         principal: &Principal,
@@ -587,6 +588,38 @@ impl Authz {
                     missing: format!("volume {name:?} not found"),
                 },
             )?;
+            // 다른 VM이 쓰는 공유 볼륨은 그 VM들의 디스크 권한도(계획 121 보안 검토)
+            self.require_shared_users(principal, name)?;
+        }
+        Ok(())
+    }
+
+    /// 공유 볼륨(계획 121)을 쓰는 VM마다 `vm.disk`(또는 `vm.config`). 공유 볼륨의 주인은 풀이라 풀의 `storage.allocate`만
+    /// 있는 사용자가 다른 폴더·공간 VM의 디스크를 붙이거나 옮기거나 바꾸지 못하게 한다.
+    /// 공유가 아니거나 없는 볼륨은 보지 않는다(주인 VM을 경로표·`require_volumes`가 본다).
+    pub fn require_shared_users(
+        &self,
+        principal: &Principal,
+        volume: &str,
+    ) -> Result<(), ApiError> {
+        let Some(v) = self
+            .cluster
+            .get_by_name::<orbivisor_types::storage::VolumeSpec>(volume)?
+        else {
+            return Ok(());
+        };
+        if !v.spec.shared {
+            return Ok(());
+        }
+        let (_, vms) = self.cluster.list::<orbivisor_types::vm::VmSpec>()?;
+        for vm in vms
+            .iter()
+            .filter(|vm| crate::vms::vm_uses_volume(vm, volume))
+        {
+            let set = self.effective(principal, vm)?;
+            if !set.contains(Privilege::VmDisk) && !set.contains(Privilege::VmConfig) {
+                return Err(ApiError::forbidden());
+            }
         }
         Ok(())
     }

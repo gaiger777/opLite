@@ -357,6 +357,7 @@ mod tests {
             .iter()
             .enumerate()
             .map(|(i, bus)| DiskSpec {
+                shared: false,
                 read_only: false,
                 serial: None,
                 wwn: None,

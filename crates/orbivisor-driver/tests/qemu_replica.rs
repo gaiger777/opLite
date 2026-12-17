@@ -170,6 +170,7 @@ fn spec(disk: PathBuf) -> VmRuntimeSpec {
         firmware: Firmware::Uefi,
         machine: Arch::native().machine(),
         disks: vec![RuntimeDisk {
+            shared: false,
             secrets: Default::default(),
             read_only: false,
             serial: None,

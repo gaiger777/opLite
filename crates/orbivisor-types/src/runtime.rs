@@ -311,6 +311,10 @@ pub struct RuntimeDisk {
     /// 않는다(다른 풀의 디스크는 계획 91 전과 같다).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub discard: bool,
+    /// 여러 VM이 함께 쓰는 공유 디스크(계획 121): 장치 `share-rw=on`, 호스트 캐시 없이(`cache.direct=on`), SELinux는 범주 없는
+    /// 라벨. 거짓이면 쓰지 않는다.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shared: bool,
     /// 암호화 볼륨의 LUKS 문구(계획 103 §5 — 이 노드가 KEK로 푼 것). 직렬화하지 않는다.
     #[serde(skip)]
     pub secrets: DiskSecrets,

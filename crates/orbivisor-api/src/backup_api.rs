@@ -484,13 +484,15 @@ pub async fn open_backup_session(
     responses((status = 202, body = SessionOpened), (status = "4XX", body = crate::error::ErrorBody)))]
 pub async fn open_restore_session(
     State(state): State<Arc<AppState>>,
-    _principal: Principal,
+    principal: Principal,
     audit: AuditNote,
     Path(key): Path<String>,
     Json(req): Json<OpenRestoreSession>,
 ) -> Result<(StatusCode, Json<SessionOpened>), ApiError> {
     require_feature(&state.cluster, BACKUP_API)?;
     let volume = lookup::<VolumeSpec>(&state.cluster, &key)?;
+    // 공유 볼륨(계획 121)의 주인은 풀이라 쓰는 VM들의 디스크 권한도 본다.
+    state.authz.require_shared_users(&principal, &volume.name)?;
     let lease_s = lease(req.lease_s).map_err(ApiError::bad_request)?;
     check_volume_free(&state, &volume)?;
     let pool = crate::backups::find_pool(&state, &volume.spec.pool)?;

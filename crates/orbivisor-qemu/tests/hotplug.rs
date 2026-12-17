@@ -60,6 +60,7 @@ fn spec(host: &HostProfile, id: Uuid, disk: PathBuf, layout: HotplugLayout) -> V
         firmware: Firmware::Uefi,
         machine: host.arch.machine(),
         disks: vec![RuntimeDisk {
+            shared: false,
             secrets: Default::default(),
             read_only: false,
             serial: None,

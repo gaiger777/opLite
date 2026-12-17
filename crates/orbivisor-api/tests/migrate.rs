@@ -123,6 +123,7 @@ async fn ready_volume(env: &Env, pool: &str, name: &str) {
     let mut volume: Volume = Resource::new(
         name,
         VolumeSpec {
+            shared: false,
             encryption: None,
             pool: pool.into(),
             size_bytes: 1 << 20,
@@ -808,6 +809,7 @@ async fn ready_iso(env: &Env, pool: &str, name: &str) {
     let mut volume: Volume = Resource::new(
         name,
         VolumeSpec {
+            shared: false,
             encryption: None,
             pool: pool.into(),
             size_bytes: 1 << 20,

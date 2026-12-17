@@ -22,7 +22,7 @@ use orbivisor_types::authz::Privilege;
 use orbivisor_types::network::NetworkSpec;
 use orbivisor_types::node::{FOLDERS, VMWARE_MIGRATE};
 use orbivisor_types::resource::{Kind, Resource, ResourceSpec};
-use orbivisor_types::storage::{StoragePoolSpec, default_pool_format};
+use orbivisor_types::storage::{StoragePoolSpec, default_pool_format, is_shared};
 use orbivisor_types::vm::VmSpec;
 use orbivisor_types::vm_check::{VmCheckLevel, VmCheckProblem};
 use orbivisor_types::vmware::{
@@ -529,6 +529,7 @@ struct Checked {
 
 /// VM 하나를 미리 확인한다(설계 §8.5): 우리 쪽(계획 71 `vm-checks` — 대상 폴더 `vm.create` 먼저, 첫 거절에서 멈춤), 그다음
 /// VMware 쪽 표와 게스트 힌트(인벤토리 값 — 원본을 부르지 않는다).
+#[allow(clippy::too_many_arguments)]
 async fn check_item(
     state: &AppState,
     principal: &Principal,
@@ -536,6 +537,7 @@ async fn check_item(
     source: &VmwareSource,
     inv: &Inventory,
     networks: &[String],
+    plan_refs: &[String],
     item: &VmwareVm,
 ) -> Result<Checked, ApiError> {
     let Some(vm) = inv.vm(&item.spec.source_ref).or_else(|| {
@@ -573,6 +575,7 @@ async fn check_item(
         Ok(Some(p)) => default_pool_format(&p.spec.backend, qcow2_ok),
         _ => orbivisor_types::runtime::ImageFormat::Qcow2,
     };
+    let shared_pool = |pool: &str| matches!(state.cluster.get_by_name::<StoragePoolSpec>(pool), Ok(Some(p)) if is_shared(&p));
     let mapped = map_vm(&MapInput {
         rules: &m.spec.rules,
         item_id: item.id,
@@ -580,6 +583,7 @@ async fn check_item(
         vm,
         networks,
         format: &format,
+        shared_pool: &shared_pool,
     });
     let mut problems = Vec::new();
     let mut node = None;
@@ -686,8 +690,22 @@ async fn check_item(
         status: &source.status,
         transport: &source.spec.transport,
         inventory: inv,
+        plan: plan_refs,
     };
     problems.extend(source_problems(&ctx, &item.spec, vm, &ours));
+    // 공유 볼륨(multi-writer 디스크, 계획 121 §5.6)은 모든 노드가 공유 디스크를 알아야 붙인다.
+    if m.spec.mode == VmwareMigrationMode::Cold
+        && vm.disks.iter().any(|d| d.multi_writer)
+        && let Err(e) =
+            crate::cluster::require_feature(&state.cluster, orbivisor_types::node::SHARED_DISKS)
+    {
+        problems.push(plan::problem(
+            "disks",
+            VmCheckLevel::Error,
+            "vmware_multi_writer",
+            e.message,
+        ));
+    }
     Ok(Checked {
         vm: PreflightVm {
             item: item.name.clone(),
@@ -713,9 +731,17 @@ async fn preflight_items(
     let source = source_of(state, &m.spec)?;
     let (inv, fetched_at) = inventory_of(state, &source, refresh).await?;
     let networks = visible_networks(state, principal)?;
+    // 계획의 항목(저장된 것과 이번에 보는 것 — 만들기의 초안은 아직 저장되지 않았다)
+    let (_, saved) = state.cluster.list::<VmwareVmSpec>()?;
+    let refs = plan::plan_refs(
+        saved
+            .iter()
+            .filter(|i| i.spec.migration == m.id)
+            .chain(items),
+    );
     let mut out = Vec::new();
     for item in items {
-        out.push(check_item(state, principal, m, &source, &inv, &networks, item).await?);
+        out.push(check_item(state, principal, m, &source, &inv, &networks, &refs, item).await?);
     }
     Ok((out, fetched_at))
 }
@@ -1781,12 +1807,15 @@ pub async fn cutover_item(
             .flatten()
             .map(|s| s.moref.as_str())
             .collect();
+        let (_, saved) = state.cluster.list::<VmwareVmSpec>()?;
+        let refs = plan::plan_refs(saved.iter().filter(|i| i.spec.migration == m.id));
         let ctx = plan::SourceContext {
             mode: m.spec.mode,
             cutover: &m.spec.cutover,
             status: &source.status,
             transport: &source.spec.transport,
             inventory: &inv,
+            plan: &refs,
         };
         let problems: Vec<VmCheckProblem> = source_problems(&ctx, &item.spec, vm, &ours)
             .into_iter()

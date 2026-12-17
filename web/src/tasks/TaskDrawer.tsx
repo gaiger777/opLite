@@ -2,16 +2,19 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useSearchParams } from "react-router";
+import { toast } from "sonner";
 
 import { call, useApi } from "@/api/client";
 import { useList } from "@/api/live";
 import type { Task } from "@/api/types";
 import { usePermissions } from "@/auth/usePermissions";
 import { CopyButton } from "@/components/CopyButton";
+import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { serverSkew } from "@/fileRestore/fileRestore";
 import { formatTime, uuidTime } from "@/lib/format";
 import { CENTER_BUTTON, setTaskOpener, TASK_PARAM } from "@/tasks/center";
+import { errorMessage } from "@/i18n/errors";
 import { failureText } from "@/tasks/failures/failure";
 import { FailureExplain } from "@/tasks/failures/FailureExplain";
 import { useFailureStrings } from "@/tasks/failures/strings";
@@ -98,6 +101,42 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
   );
 }
 
+/** 취소할 수 있는 Task(계획 121): 도는 디스크 옮기기·디스크를 복사하는 마이그레이션. 서버가 다시 확인한다(409). */
+const CANCELLABLE = new Set(["volume-move", "vm-migrate"]);
+
+function CancelButton({ task }: { task: Task }) {
+  const api = useApi();
+  const { t } = useTranslation();
+  const [sent, setSent] = useState(false);
+  const requested = task.labels?.["orbivisor.io/cancel"] === "requested";
+  if (
+    !CANCELLABLE.has(task.spec.op.kind) ||
+    (task.status.state !== "running" && task.status.state !== "pending")
+  ) {
+    return null;
+  }
+  return (
+    <Button
+      size="sm"
+      variant="outline"
+      className="ml-auto"
+      disabled={sent || requested}
+      onClick={async () => {
+        setSent(true);
+        try {
+          await call(api.POST("/tasks/{key}/cancel", { params: { path: { key: task.id } } }));
+          toast.success(t("tasks.cancelled"));
+        } catch (err) {
+          setSent(false);
+          toast.error(errorMessage(t, err));
+        }
+      }}
+    >
+      {t("tasks.cancel")}
+    </Button>
+  );
+}
+
 /**
  * Task 상세(계획 77, 진단 §3.4): 무엇을·누가·언제·어디서, 상태·진행, 오류 원문 전체(복사), 이어진 대상. 옛 Task(서버가
  * 시각·이름을 남기지 않음)는 아는 것만 보인다.
@@ -151,6 +190,7 @@ export function TaskDetail({ task }: { task: Task }) {
         <span>
           · {t("tasks.drawer.requestedBy", { name: requesterName(task, t, lookup.named) })}
         </span>
+        <CancelButton task={task} />
       </div>
       {explain && <FailureExplain task={task} text={explain} />}
       {error && explain && (

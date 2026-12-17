@@ -79,6 +79,7 @@ async fn setup() -> Setup {
     let mut volume: Volume = Resource::new(
         "root",
         VolumeSpec {
+            shared: false,
             encryption: None,
             pool: "a".into(),
             size_bytes: SIZE,
@@ -233,6 +234,7 @@ impl Setup {
         let mut v: Volume = Resource::new(
             name,
             VolumeSpec {
+                shared: false,
                 encryption: None,
                 pool: "a".into(),
                 size_bytes: SIZE,
@@ -691,6 +693,7 @@ async fn sweep_deletes_replicas_no_longer_wanted() {
     let mut other: Volume = Resource::new(
         "data",
         VolumeSpec {
+            shared: false,
             encryption: None,
             pool: "a".into(),
             size_bytes: SIZE,

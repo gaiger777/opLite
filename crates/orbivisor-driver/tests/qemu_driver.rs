@@ -265,6 +265,7 @@ async fn disks_are_passed_as_descriptors() {
     assert!(made.success());
     let mut vm = spec();
     vm.disks.push(RuntimeDisk {
+        shared: false,
         secrets: Default::default(),
         read_only: false,
         serial: None,
@@ -323,6 +324,7 @@ async fn encrypted_disks_open_with_sealed_secrets() {
             .await
             .unwrap();
         let mut disk = RuntimeDisk {
+            shared: false,
             secrets: Default::default(),
             read_only: false,
             serial: None,
@@ -730,6 +732,7 @@ fn with_qcow2_disk(mut vm: VmRuntimeSpec, path: &Path) -> VmRuntimeSpec {
         .unwrap();
     assert!(status.success());
     vm.disks.push(RuntimeDisk {
+        shared: false,
         secrets: Default::default(),
         read_only: false,
         serial: None,
@@ -1057,6 +1060,7 @@ async fn raw_disk_bitmaps_do_not_survive_a_restart() {
         .unwrap();
     let mut vm = spec();
     vm.disks.push(RuntimeDisk {
+        shared: false,
         secrets: Default::default(),
         read_only: false,
         serial: None,
@@ -1719,6 +1723,7 @@ async fn a_linked_clone_disk_opens_its_backing_file() {
 
     let mut vm = spec();
     vm.disks.push(RuntimeDisk {
+        shared: false,
         secrets: Default::default(),
         read_only: false,
         serial: None,

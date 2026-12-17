@@ -2959,6 +2959,7 @@ mod tests {
         let mut root: orbivisor_types::storage::Volume = Resource::new(
             "root",
             VolumeSpec {
+                shared: false,
                 encryption: None,
                 pool: "local".into(),
                 size_bytes: 1 << 30,
@@ -2970,6 +2971,7 @@ mod tests {
         root.status.node = Some(failed.id);
         let mut web = vm("web", Some(50), failed.id);
         web.spec.disks.push(DiskSpec {
+            shared: false,
             read_only: false,
             serial: None,
             wwn: None,

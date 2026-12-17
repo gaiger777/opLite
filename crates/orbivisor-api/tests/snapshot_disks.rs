@@ -348,6 +348,7 @@ async fn unfinished_snapshot_tags_are_removed_at_startup() {
             let mut volume: Volume = Resource::new(
                 "root",
                 VolumeSpec {
+                    shared: false,
                     encryption: None,
                     pool: "local".into(),
                     size_bytes: MIB,

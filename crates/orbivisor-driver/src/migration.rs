@@ -118,7 +118,12 @@ pub struct MirrorOptions {
     pub stall: Duration,
     /// 있으면 진행이 바뀔 때마다 보낸다.
     pub progress: Option<watch::Sender<MirrorProgress>>,
+    /// 있으면 참이 되는 대로 복사를 그만두고 실패한다(취소, 계획 121 — 오류 메시지 [`MIRROR_CANCELLED`]).
+    pub cancel: Option<watch::Receiver<bool>>,
 }
+
+/// 취소로 그만둔 디스크 복사의 오류 메시지
+pub const MIRROR_CANCELLED: &str = "disk copy cancelled";
 
 /// 마이그레이션 따라잡기(계획 55, [`catch_up_disks`](crate::Hypervisor::catch_up_disks)): 대상 노드의 복제본에 그 뒤
 /// 바뀐 블록만 몇 차례 보낸다.

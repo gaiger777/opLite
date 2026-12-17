@@ -90,12 +90,13 @@ export function useVmEdit(vm: Vm, prepare?: (values: VmFormValues) => VmFormValu
     });
   };
 
-  // 이 VM에 붙어 있거나 아무 데도 붙지 않은 준비된 디스크 볼륨(ISO는 CD-ROM에만 넣는다)
+  // 이 VM에 붙어 있거나 아무 데도 붙지 않은 준비된 디스크 볼륨(ISO는 CD-ROM에만 넣는다). 공유 볼륨(계획 121)은 다른 VM이
+  // 써도 붙인다.
   const freeVolumes = (volumes.data ?? []).filter(
     (v) =>
       v.spec.content !== "iso" &&
       v.status.phase === "ready" &&
-      (!v.status.attached_to || v.status.attached_to === vm.id),
+      (v.spec.shared || !v.status.attached_to || v.status.attached_to === vm.id),
   );
   // CD-ROM에 넣을 ISO. HA·복제 VM은 공유 풀의 ISO만(서버의 400)
   const isos = choosableIsos(

@@ -579,9 +579,15 @@ fn build(
         let ro = if disk.read_only { ",read-only=on" } else { "" };
         // 게스트 TRIM을 형식 노드(qcow2 클러스터 비우기)와 파일 노드(장치 BLKDISCARD)로 내린다(공유 LVM — 계획 91 §8.2).
         let trim = if disk.discard { ",discard=unmap" } else { "" };
+        // 공유 디스크(계획 121)는 호스트 캐시를 거치지 않는다(다른 VM의 쓰기를 바로 본다).
+        let direct = if disk.shared && disk.kind != DiskKind::Rbd {
+            ",cache.direct=on"
+        } else {
+            ""
+        };
         a.opt(
             "-blockdev",
-            format!("{source},node-name=disk{n}-file{ro}{trim}"),
+            format!("{source},node-name=disk{n}-file{ro}{trim}{direct}"),
         );
         let fmt = format_driver(
             disk.format,
@@ -615,6 +621,10 @@ fn build(
         }
         if disk.bus == DiskBus::VirtioBlk {
             dev.push_str(iommu);
+        }
+        // 공유 디스크는 다른 QEMU도 쓰기로 연다(이미지 잠금이 막지 않게).
+        if disk.shared {
+            dev.push_str(",share-rw=on");
         }
         a.opt("-device", dev);
     }
@@ -1641,6 +1651,7 @@ mod tests {
             machine: MachineType::Q35,
             disks: vec![
                 RuntimeDisk {
+                    shared: false,
                     secrets: Default::default(),
                     read_only: false,
                     serial: None,
@@ -1654,6 +1665,7 @@ mod tests {
                     discard: false,
                 },
                 RuntimeDisk {
+                    shared: false,
                     secrets: Default::default(),
                     read_only: false,
                     serial: None,
@@ -1712,6 +1724,7 @@ mod tests {
         VmRuntimeSpec {
             machine: MachineType::Virt,
             disks: vec![RuntimeDisk {
+                shared: false,
                 secrets: Default::default(),
                 read_only: false,
                 serial: None,
@@ -2396,6 +2409,7 @@ mod tests {
         spec.cpu.max_vcpus = Some(8);
         spec.memory_mib = 4096;
         spec.disks.push(RuntimeDisk {
+            shared: false,
             secrets: Default::default(),
             read_only: false,
             serial: None,
@@ -2715,6 +2729,7 @@ mod tests {
         let mut many = x86_spec();
         many.disks = (0..7)
             .map(|i| RuntimeDisk {
+                shared: false,
                 secrets: Default::default(),
                 read_only: false,
                 serial: None,
@@ -2934,6 +2949,7 @@ mod tests {
         let mut spec = base;
         spec.disks[0].serial = Some("root-01".into());
         let data = RuntimeDisk {
+            shared: false,
             secrets: Default::default(),
             read_only: false,
             serial: Some("ov0193a1b2c3d4e5f6a7".into()),
@@ -3069,6 +3085,29 @@ mod tests {
         );
         assert_eq!(args.iter().filter(|a| a.contains("discard")).count(), 2);
         assert!(!before.iter().any(|a| a.contains("discard")), "{before:?}");
+    }
+
+    /// 계획 121: 공유 디스크는 파일 노드에 `cache.direct=on`, 장치에 `share-rw=on`을 단다.
+    #[test]
+    fn shared_disks_open_without_host_cache_and_share_writes() {
+        let mut spec = x86_spec();
+        spec.disks[1] = RuntimeDisk {
+            path: "/mnt/nfs/opl-a.raw".into(),
+            kind: DiskKind::File,
+            format: ImageFormat::Raw,
+            shared: true,
+            ..spec.disks[1].clone()
+        };
+        let args = build_cmdline(&spec, &x86_host(), &paths()).unwrap();
+        assert!(
+            args.iter().any(|a| a
+                == "driver=file,filename=/mnt/nfs/opl-a.raw,node-name=disk1-file,cache.direct=on"),
+            "{args:?}"
+        );
+        let dev = args.iter().find(|a| a.contains("id=disk1-dev")).unwrap();
+        assert!(dev.ends_with(",share-rw=on"), "{dev}");
+        let dev0 = args.iter().find(|a| a.contains("id=disk0-dev")).unwrap();
+        assert!(!dev0.contains("share-rw"), "{dev0}");
     }
 
     /// WWN은 scsi 디스크에만, serial은 쉼표 없이 그대로.

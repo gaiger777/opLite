@@ -68,6 +68,8 @@ codes! {
     TASK_TIMEOUT = "task_timeout", true, [];
     /// 도는 동안 orbivisord가 다시 시작했다
     TASK_INTERRUPTED = "task_interrupted", true, [];
+    /// 사용자가 취소했다(디스크 옮기기·마이그레이션의 디스크 복사 — 계획 121). 원본은 그대로다
+    TASK_CANCELLED = "task_cancelled", true, [];
     /// Task를 실행할 노드가 응답하지 않아 정리 작업이 실패로 끝냈다
     NODE_OFFLINE = "node_offline", true, ["node"];
     /// 마이그레이션 대상 노드가 클러스터 멤버가 아니다
