@@ -3956,6 +3956,92 @@ async fn node_joined_fires_once_and_clears_after_the_window() {
 }
 
 /// "기본 규칙에 알림 대상 붙이기"(계획 79): 기본 라벨 규칙 모두에 없는 대상만 더하고, 라벨 없는 규칙은 그대로 둔다.
+/// SDN 정족수는 기본 안전 규칙(`default-sdn-quorum-lost`, 계획 79)이 맡는다: 그 규칙이 있으면 "SDN 경보 켜기"는 같은 조건의
+/// `sdn-quorum-lost`를 만들지 않고(있는 것으로 알린다), 리더 엔진은 앞 판이 만든 권하는 그대로의 `sdn-quorum-lost`를 — 대상은
+/// 기본 규칙에 옮기고 — 지운다(같은 사건에 경보 두 벌). 손으로 고친 것은 둔다.
+#[tokio::test]
+async fn sdn_quorum_rule_is_not_doubled_by_the_default_rule() {
+    let mut rig = Rig::start().await;
+    rig.install_defaults = true;
+    rig.target("ops", "json").await;
+    let admin = rig.env.admin().await;
+    // 앞 판: 기본 규칙이 깔리기 전에 "SDN 경보 켜기"(대상 ops)
+    let (status, body) = admin
+        .post("/alert-rules/sdn-defaults", json!({"targets": ["ops"]}))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["created"].as_array().unwrap().len(), 8, "{body}");
+    let engine = rig.engine();
+    let deadline = tokio::time::Instant::now() + WAIT;
+    while !admin
+        .get("/alert-rules/sdn-quorum-lost")
+        .await
+        .0
+        .is_client_error()
+    {
+        assert!(tokio::time::Instant::now() < deadline);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let (_, kept) = admin.get("/alert-rules/default-sdn-quorum-lost").await;
+    assert_eq!(kept["spec"]["targets"], json!(["ops"]), "{kept}");
+    assert_eq!(kept["labels"]["orbivisor.io/default"], "true", "{kept}");
+    assert_eq!(
+        admin.get("/alert-rules/sdn-chassis-down").await.0,
+        StatusCode::OK
+    );
+    // 다시 켜도 정족수 규칙은 만들지 않는다.
+    let (status, _) = admin.delete("/alert-rules/sdn-chassis-down").await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, body) = admin
+        .post("/alert-rules/sdn-defaults", json!({"targets": ["ops"]}))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let created: Vec<&str> = body["created"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(created, ["sdn-chassis-down"], "{body}");
+    assert!(
+        body["existing"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("sdn-quorum-lost")),
+        "{body}"
+    );
+    assert!(
+        admin
+            .get("/alert-rules/sdn-quorum-lost")
+            .await
+            .0
+            .is_client_error()
+    );
+    engine.shutdown().await;
+
+    // 손으로 고친 것(심각도)은 둔다.
+    let mut rig = Rig::start().await;
+    rig.install_defaults = true;
+    rig.rule(
+        "sdn-quorum-lost",
+        json!({"condition": {"kind": "sdn_quorum_lost"}, "severity": "warning", "targets": []}),
+    )
+    .await;
+    let admin = rig.env.admin().await;
+    let engine = rig.engine();
+    let deadline = tokio::time::Instant::now() + WAIT;
+    while admin.get("/alert-rules/default-sdn-quorum-lost").await.0 != StatusCode::OK {
+        assert!(tokio::time::Instant::now() < deadline);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    settle().await;
+    assert_eq!(
+        admin.get("/alert-rules/sdn-quorum-lost").await.0,
+        StatusCode::OK
+    );
+    engine.shutdown().await;
+}
+
 #[tokio::test]
 async fn targets_are_attached_to_every_default_rule() {
     let rig = Rig::start().await;

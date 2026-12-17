@@ -623,6 +623,24 @@ fn lb_member_down_per_load_balancer() {
     assert_eq!(run(Some(&obs("error")))[0].holds, Some(true));
 }
 
+/// 기본 안전 규칙이 맡는 권하는 규칙: 묶음에 있고, 기본 규칙도 있으며 조건·심각도·지속 시간이 같다.
+#[test]
+fn covered_rules_match_their_default_rule() {
+    let defaults = super::super::default_safety_rules();
+    let rules = default_rules(&[]);
+    assert!(!COVERED_BY_DEFAULT.is_empty());
+    for (name, default) in COVERED_BY_DEFAULT {
+        let mine = &rules.iter().find(|(n, _)| n == name).unwrap().1;
+        let theirs = &defaults.iter().find(|(n, _)| n == default).unwrap().1;
+        assert_eq!(mine.condition, theirs.condition, "{name}");
+        assert_eq!(
+            (mine.severity, mine.for_secs),
+            (theirs.severity, theirs.for_secs),
+            "{name}"
+        );
+    }
+}
+
 /// 권하는 묶음(§11): 여덟 조건, 이름·심각도·지속 시간, 모두 검증을 지난다.
 #[test]
 fn default_rules_cover_every_condition() {

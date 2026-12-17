@@ -1575,6 +1575,9 @@ orbivisorctl alert rule create gw --condition sdn_gateway_unavailable --for 30s 
   켜기"): `sdn-quorum-lost` critical 0초, `sdn-central-down`·`sdn-chassis-down` warning 60초, `sdn-gateway-unavailable` critical 30초,
   `sdn-gateway-failover` info(이벤트), `sdn-sync-failed` warning 120초, `sdn-physnet-not-ready` warning 60초, `sdn-lb-member-down` warning
   30초, 반복 4시간, 해제 알림. 만든 뒤는 보통 규칙이고 다시 불러도 안전하다(같은 이름이면 건드리지 않음 — 웹·CLI가 같은 서버 묶음을 부른다).
+  SDN 정족수는 [기본 안전 규칙](cluster.md#기본-안전-규칙) `default-sdn-quorum-lost`가 맡으므로, 그 규칙이 있으면 `sdn-quorum-lost`는
+  만들지 않고 `existing`에 넣는다(같은 사건에 경보 두 벌). 앞 판이 만든 권하는 그대로의 `sdn-quorum-lost`는 리더가 대상을 기본 규칙에
+  옮기고 지운다(손으로 고친 것은 둠).
 - **자동 관리면 저절로.** 자동 관리인 SDN이 `ready`이면(손으로 세운 SDN에 켰을 때도) 위 여덟을 대상 없이(화면에만) 한 번 깐다(같은 이름은 둠, 지운 것은 다시
   깔지 않음). `sdn_auto_failed`는 [기본 안전 규칙](cluster.md#기본-안전-규칙) `default-sdn-auto-failed`(warning, 0초)로 깔린다. 알림을 보내려면
   `alert rule attach-defaults --target …`(기본 안전 규칙)과 `add-sdn-defaults --target …`(같은 이름이면 그대로이므로, 대상은 `alert rule

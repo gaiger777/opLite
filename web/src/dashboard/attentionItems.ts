@@ -2,6 +2,8 @@ import type { Task } from "@/api/types";
 import { uuidTime } from "@/lib/format";
 import { TASK_LABELS } from "@/tasks/target";
 import { readUserPref, writeUserPref } from "@/lib/prefs";
+import { kindName, type Tf } from "@/rules/describe";
+import type { LeafKind } from "@/rules/tree";
 
 /**
  * "지금 볼 것"(계획 110-2): 홈 맨 위 한 목록에 손볼 것을 급한 순으로 모은다. 여기는 화면 없는 판단(묶기·순서·미루기)만 둔다.
@@ -193,8 +195,18 @@ export interface AlertLike {
  * 기본 안전 규칙(`default-…` — 리더가 깐 규칙)인지: 규칙 이름 대신 조건 종류의 말로 보인다(계획 120 §5 — "default-capacity-runway"는
  * 읽히지 않는다).
  */
-export function isDefaultRule(alert: AlertLike): boolean {
+export function isDefaultRule(alert: Pick<AlertLike, "rule_name">): boolean {
   return alert.rule_name.startsWith("default-");
+}
+
+/**
+ * 경보 줄의 규칙 이름: 기본 안전 규칙은 규칙 화면과 같은 조건 종류의 말(`kindName`), 아니면 규칙 이름. 조건을 모르면(보낸 알림
+ * 기록) 기본 규칙 이름에서 읽는다 — 리더가 `default-<조건>`(`_` → `-`)으로 짓는다(서버 `default_safety_rules`).
+ */
+export function alertRuleTitle(t: Tf, ruleName: string, condition?: string): string {
+  if (!isDefaultRule({ rule_name: ruleName })) return ruleName;
+  const kind = condition ?? ruleName.slice("default-".length).replaceAll("-", "_");
+  return kindName(t, kind as LeafKind);
 }
 
 /**

@@ -12,13 +12,13 @@ import { alertPhase, type AlertView, subjectText, useAlerts } from "@/alerts/ale
 import { SEVERITIES, severityTone } from "@/alerts/severity";
 import { Button } from "@/components/ui/button";
 import {
+  alertRuleTitle,
   ATTENTION_ID,
   type AttentionItem,
   type AttentionTone,
   bundleFailures,
   groupAlerts,
   groupFailures,
-  isDefaultRule,
   isSnoozed,
   orderItems,
   runwayDays,
@@ -118,10 +118,7 @@ export function useAttentionItems(
     });
   }
   // 기본 안전 규칙은 조건 종류의 말로, 같은 규칙의 경보는 한 줄로(계획 120 §5)
-  const ruleTitle = (alert: AlertView) =>
-    isDefaultRule(alert)
-      ? t(`alerts.kind.${alert.condition}`, { defaultValue: alert.rule_name })
-      : alert.rule_name;
+  const ruleTitle = (alert: AlertView) => alertRuleTitle(t, alert.rule_name, alert.condition);
   const left = (alert: AlertView) => {
     const days = runwayDays(alert);
     return days === undefined ? [] : [t("home.attentionList.daysLeft", { count: days })];

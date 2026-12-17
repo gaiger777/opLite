@@ -6,7 +6,7 @@ import { Link } from "react-router";
 import { toast } from "sonner";
 
 import { useAlertRules, useNotificationTargets } from "@/alerts/alerts";
-import { isSdn, SDN_DEFAULTS } from "@/alerts/rules";
+import { isSdn, SDN_DEFAULTS, takenDefaults } from "@/alerts/rules";
 import { api, call } from "@/api/client";
 import { usePermissions } from "@/auth/usePermissions";
 import { FormDialog } from "@/components/FormDialog";
@@ -50,7 +50,10 @@ export function SdnAlertsCard() {
         )}
         {open && (
           <SdnDefaultsDialog
-            taken={(rules.data ?? []).map((r) => r.name)}
+            taken={takenDefaults(
+              SDN_DEFAULTS,
+              (rules.data ?? []).map((r) => r.name),
+            )}
             onClose={() => setOpen(false)}
           />
         )}
