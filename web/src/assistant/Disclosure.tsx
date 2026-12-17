@@ -1,6 +1,7 @@
 // 공개(계획 84 §3·§8.3): 무엇이 어디로 나가는지. 처음 쓸 때 확인 대화상자로 보이고("이해했음" — 이 브라우저에 사용자별로
 // 기억), 서랍 머리의 "밖으로 나가는 자료"가 언제든 다시 연다. "보낸 자료 보기"는 이 대화에서 공급자에 실제로 보낸 요청 몸이다.
 import { useQuery } from "@tanstack/react-query";
+import { Fragment } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api, call } from "@/api/client";
@@ -31,6 +32,7 @@ export function disclosureMark(d: AiDisclosure): string {
     d.admin_transcripts,
     d.tools.map((tool) => tool.group),
     d.notice ?? "",
+    (d.mcp_servers ?? []).map((m) => [m.name, m.host, m.tools]),
   ]);
   let hash = 5381;
   for (let i = 0; i < text.length; i += 1) {
@@ -75,6 +77,21 @@ export function DisclosureBody({ disclosure: d }: { disclosure: AiDisclosure }) 
           <dd className="font-mono text-xs break-all text-foreground">{d.model}</dd>
         </dl>
       </Block>
+      {d.mcp_servers && d.mcp_servers.length > 0 && (
+        <Block title={t("assistant.disclosure.external")}>
+          <p>{t("assistant.disclosure.externalBody")}</p>
+          <dl className="mt-1 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5">
+            {d.mcp_servers.map((m) => (
+              <Fragment key={m.name}>
+                <dt>{m.name}</dt>
+                <dd className="font-mono text-xs break-all text-foreground">
+                  {m.host} — {m.tools.join(", ")}
+                </dd>
+              </Fragment>
+            ))}
+          </dl>
+        </Block>
+      )}
       <Block title={t("assistant.disclosure.what")}>
         <p>{t("assistant.disclosure.whatBody")}</p>
         <ul className="mt-1 flex list-disc flex-col gap-0.5 pl-5">

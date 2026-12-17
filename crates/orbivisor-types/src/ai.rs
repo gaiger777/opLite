@@ -798,19 +798,38 @@ pub struct AiDisclosure {
     #[cfg_attr(feature = "openapi", schema(nullable = false))]
     pub notice: Option<String>,
     pub not_sent: Vec<AiNotSent>,
+    /// 바깥 MCP 서버(계획 125-3): 도우미가 고른 도구의 인자가 이 호스트로 간다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mcp_servers: Vec<AiMcpDisclosure>,
+}
+
+/// 공개 내용의 바깥 MCP 서버 하나
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct AiMcpDisclosure {
+    pub name: String,
+    /// 호스트(포트 포함)
+    pub host: String,
+    /// 허용한 도구
+    pub tools: Vec<String>,
+}
+
+/// 주소의 `호스트[:포트]`(못 읽으면 빈 글)
+fn host_port(url: &str) -> String {
+    url::Url::parse(url)
+        .ok()
+        .and_then(|u| {
+            u.host_str().map(|h| match u.port() {
+                Some(p) => format!("{h}:{p}"),
+                None => h.to_string(),
+            })
+        })
+        .unwrap_or_default()
 }
 
 impl AiDisclosure {
     pub fn new(spec: &AiAssistantSpec) -> Self {
-        let host = url::Url::parse(spec.base_url())
-            .ok()
-            .and_then(|u| {
-                u.host_str().map(|h| match u.port() {
-                    Some(p) => format!("{h}:{p}"),
-                    None => h.to_string(),
-                })
-            })
-            .unwrap_or_default();
+        let host = host_port(spec.base_url());
         Self {
             enabled: spec.enabled,
             provider: spec.provider,
@@ -834,6 +853,15 @@ impl AiDisclosure {
                 AiNotSent::DiskContents,
                 AiNotSent::BackupContents,
             ],
+            mcp_servers: spec
+                .mcp_servers
+                .iter()
+                .map(|m| AiMcpDisclosure {
+                    name: m.name.clone(),
+                    host: host_port(&m.url),
+                    tools: m.tools.clone(),
+                })
+                .collect(),
         }
     }
 }
@@ -1557,8 +1585,31 @@ mod tests {
             d["not_sent"],
             json!(["secrets", "console", "disk_contents", "backup_contents"])
         );
+        assert!(d.get("mcp_servers").is_none());
         let d = AiDisclosure::new(&AiAssistantSpec::default());
         assert_eq!(d.host, "api.anthropic.com");
+    }
+
+    /// 계획 125-3: 바깥 MCP 서버도 어디로 가는지에 들어간다(비밀은 없다).
+    #[test]
+    fn disclosure_names_external_mcp_servers() {
+        let s = AiAssistantSpec {
+            mcp_servers: vec![AiMcpServer {
+                name: "wiki".into(),
+                url: "https://wiki.example:9443/mcp".into(),
+                allow_http: false,
+                header: Some("Authorization".into()),
+                tools: vec!["search".into()],
+            }],
+            mcp_secrets: [("wiki".to_string(), "Bearer s3cret".to_string())].into(),
+            ..Default::default()
+        };
+        let d = serde_json::to_value(AiDisclosure::new(&s)).unwrap();
+        assert_eq!(
+            d["mcp_servers"],
+            json!([{ "name": "wiki", "host": "wiki.example:9443", "tools": ["search"] }])
+        );
+        assert!(!d.to_string().contains("s3cret"));
     }
 
     #[test]

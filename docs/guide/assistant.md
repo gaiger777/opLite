@@ -181,6 +181,8 @@ Claude Desktop·IDE 같은 MCP 클라이언트가 도우미의 내장 도구(목
   경고("이 대화는 바깥 MCP 서버(wiki)의 결과를 썼습니다 …", `external_context`)가 붙는다.
 - 호출마다 감사 `ai.tool`(도구 `wiki__search`, `api=MCP <호스트> tools/call search`). 서버·허용 목록을 바꾸면 옛 대화에는 더 묻지
   못한다(409 `ai_settings_changed`).
+- "밖으로 나가는 자료" 대화상자(`GET /ai/disclosure`의 `mcp_servers`)에 서버 이름·호스트·허용 도구가 나오고, 바뀌면 다시 확인을
+  받는다.
 
 ## 클러스터 밖으로 나가는 자료
 
