@@ -32,7 +32,12 @@ const EMPTY: SilenceDraft = { name: "", hours: 1, comment: "" };
  * 경보 › 무음(계획 111-2): 켜짐·예정·끝남(끝난 것은 7일 남는다). `alert.manage`면 새 무음과 끝내기 — 켜진 무음은 지금 끝나고
  * 아직 시작하지 않은 무음은 지워진다. 끝낸 뒤 아직 울리는 경보는 곧바로 알린다.
  */
-export function SilencesTab() {
+export function SilencesTab({
+  header,
+}: {
+  /** 화면 머리(새 무음 단추를 오른쪽에 둔다) */
+  header(actions: React.ReactNode): React.ReactNode;
+}) {
   const { t } = useTranslation();
   const api = useApi();
   const queryClient = useQueryClient();
@@ -41,8 +46,20 @@ export function SilencesTab() {
   const silences = useAlertSilences();
   const [creating, setCreating] = useState(false);
   const [ending, setEnding] = useState<string | null>(null);
+  const newButton = manage && (
+    <Button onClick={() => setCreating(true)}>
+      <Plus />
+      {t("alerts.silences.new")}
+    </Button>
+  );
   if (!silences.data) {
-    return <ListPending error={silences.error} />;
+    return (
+      <>
+        {header(newButton)}
+        <ListPending error={silences.error} />
+        {creating && <SilenceDialog draft={EMPTY} onClose={() => setCreating(false)} />}
+      </>
+    );
   }
   // 읽은 때로 켜짐·예정·끝남을 가른다(30초마다 다시 읽음)
   const now = silences.dataUpdatedAt;
@@ -64,15 +81,8 @@ export function SilencesTab() {
   }
 
   return (
-    <div className="flex flex-col gap-3">
-      {manage && (
-        <div>
-          <Button onClick={() => setCreating(true)}>
-            <Plus />
-            {t("alerts.silences.new")}
-          </Button>
-        </div>
-      )}
+    <>
+      {header(newButton)}
       {silences.data.length === 0 ? (
         <EmptyState
           icon={BellOff}
@@ -122,6 +132,6 @@ export function SilencesTab() {
         </ul>
       )}
       {creating && <SilenceDialog draft={EMPTY} onClose={() => setCreating(false)} />}
-    </div>
+    </>
   );
 }

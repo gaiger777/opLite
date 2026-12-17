@@ -194,14 +194,10 @@ export function UsersPage() {
         help="users"
         intro={t("help.users.intro")}
         actions={
-          // 목록이 비었으면 만들기 단추는 빈 화면 가운데 하나만 둔다
-          !users.isPending &&
-          !(users.isSuccess && users.data.length === 0) && (
-            <Button ref={opener} aria-expanded={creating} onClick={create}>
-              <Plus />
-              {t("users.createTitle")}
-            </Button>
-          )
+          <Button ref={opener} aria-expanded={creating} onClick={create}>
+            <Plus />
+            {t("users.createTitle")}
+          </Button>
         }
       />
       {card && (
@@ -236,12 +232,6 @@ export function UsersPage() {
             title={t("users.empty")}
             description={t("help.users.empty")}
             help="users.page"
-            action={
-              <Button ref={opener} onClick={create}>
-                <Plus />
-                {t("users.createTitle")}
-              </Button>
-            }
           />
         }
       />

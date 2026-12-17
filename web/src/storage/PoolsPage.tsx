@@ -334,8 +334,7 @@ export function PoolsPage() {
         intro={t("help.pools.intro")}
         actions={
           <>
-            {/* 목록이 비었으면 만들기 단추는 빈 화면 가운데 하나만 둔다(안내 탭에는 빈 화면이 없어 머리에 둔다) */}
-            {create && !(view === "list" && (pools.isPending || pools.data?.length === 0)) && (
+            {create && (
               <Button onClick={() => setCreating({})}>
                 <Plus />
                 {t("pools.createTitle")}
@@ -363,14 +362,6 @@ export function PoolsPage() {
               description={t("help.pools.empty")}
               diagram="storageSharing"
               help="pools.page"
-              action={
-                create && (
-                  <Button onClick={() => setCreating({})}>
-                    <Plus />
-                    {t("pools.createTitle")}
-                  </Button>
-                )
-              }
             />
           }
           labelledBy="pools-title"

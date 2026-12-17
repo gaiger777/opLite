@@ -112,22 +112,25 @@ export function KeyProvidersPage() {
     }
   }
 
-  const createButton = (size: "sm" | "default") => (
-    <Button size={size} disabled={!canCreate} onClick={() => setCreating(true)}>
-      <Plus />
-      {t("keyProviders.create")}
-    </Button>
-  );
-
   return (
     // 설정 틀의 카드(저장 막대는 없다 — 동작마다 바로 보낸다)
     <SettingsDraftProvider>
       <div className="flex flex-col gap-3.5">
-        <PageHeader nav="/settings/key-providers" intro={t("keyProviders.intro")} />
+        <PageHeader
+          nav="/settings/key-providers"
+          intro={t("keyProviders.intro")}
+          actions={
+            write && (
+              <Button disabled={!canCreate} onClick={() => setCreating(true)}>
+                <Plus />
+                {t("keyProviders.create")}
+              </Button>
+            )
+          }
+        />
         <SettingsCard
           id="key-providers"
           title={t("keyProviders.list")}
-          actions={write && list.length > 0 && createButton("sm")}
           alert={
             nodes.data &&
             !ready && <p className="text-sm text-warning-fg">{t("keyProviders.featureOff")}</p>
@@ -143,7 +146,6 @@ export function KeyProvidersPage() {
                 icon={KeyRound}
                 title={t("keyProviders.empty")}
                 description={t("keyProviders.emptyHint")}
-                action={write && createButton("default")}
               />
             </div>
           ) : (

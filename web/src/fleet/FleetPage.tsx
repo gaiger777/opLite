@@ -65,7 +65,17 @@ export function FleetPage() {
   const doubt = (useMoves(!blocked).data ?? []).filter(inDoubt);
   return (
     <div className="flex flex-col gap-4">
-      <PageHeader nav="/fleet" description={t("fleet.intro")} />
+      <PageHeader
+        nav="/fleet"
+        description={t("fleet.intro")}
+        actions={
+          admin && (
+            <Button asChild>
+              <Link to="/fleet/connections">{t("fleet.addRemote")}</Link>
+            </Button>
+          )
+        }
+      />
       {blocked ? (
         <p role="status" className="text-sm text-muted-foreground">
           {t(blocked)}
@@ -111,17 +121,7 @@ export function FleetPage() {
             ))}
           </ul>
           {clusters.every((c) => !c.remote) && (
-            <EmptyState
-              title={t("fleet.empty")}
-              description={t("fleet.emptyHint")}
-              action={
-                admin && (
-                  <Button asChild>
-                    <Link to="/fleet/connections">{t("fleet.addRemote")}</Link>
-                  </Button>
-                )
-              }
-            />
+            <EmptyState title={t("fleet.empty")} description={t("fleet.emptyHint")} />
           )}
         </>
       )}

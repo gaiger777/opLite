@@ -44,14 +44,11 @@ export function VmBackups({ vm }: { vm: Vm }) {
             <>
               {/* 풀 목록을 읽어야 백업 풀을 고른다. */}
               {!pools.isSuccess && <ListPending error={pools.error} />}
-              {/* 백업이 없으면 [지금 백업] 단추는 빈 화면 가운데 하나만 둔다 */}
-              {!backups.isPending && !(backups.isSuccess && mine.length === 0) && (
-                <BackupNowButton
-                  vm={vm}
-                  size="sm"
-                  disabled={busy || !pools.isSuccess || !backups.isSuccess}
-                />
-              )}
+              <BackupNowButton
+                vm={vm}
+                size="sm"
+                disabled={busy || !pools.isSuccess || !backups.isSuccess}
+              />
             </>
           )}
         </div>
@@ -74,14 +71,6 @@ export function VmBackups({ vm }: { vm: Vm }) {
             description={t("help.backups.vmEmpty")}
             diagram="backupChain"
             help="backups.page"
-            action={
-              can("backup.create") && (
-                <BackupNowButton
-                  vm={vm}
-                  disabled={busy || !pools.isSuccess || !backups.isSuccess}
-                />
-              )
-            }
           />
         }
       />

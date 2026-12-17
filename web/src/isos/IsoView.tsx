@@ -15,7 +15,6 @@ import { RowActions, useOpener } from "@/components/RowActions";
 import { SplitButton } from "@/components/SplitButton";
 import { type Column, DataTable } from "@/components/data-table/DataTable";
 import { useTableState } from "@/components/data-table/state";
-import { Button } from "@/components/ui/button";
 import { isoVolumes, usedBy } from "@/isos/isos";
 import { useCreateParam } from "@/lib/createParam";
 import { formatBytes } from "@/lib/format";
@@ -57,24 +56,21 @@ export function IsoView({ header }: { header(actions: React.ReactNode): React.Re
     [volumes.data],
   );
   const poolsByName = new Map(pools.data?.map((p) => [p.name, p]));
-  // 목록이 비었으면 올리기 단추는 빈 화면 가운데에만 둔다
-  const headerActions = write &&
-    !volumes.isPending &&
-    !(volumes.isSuccess && isos.length === 0) && (
-      <SplitButton
-        icon={<Upload />}
-        label={t("isos.upload")}
-        onClick={add}
-        items={[
-          {
-            id: "download",
-            icon: <Download />,
-            label: t("downloads.open"),
-            onSelect: add,
-          },
-        ]}
-      />
-    );
+  const headerActions = write && (
+    <SplitButton
+      icon={<Upload />}
+      label={t("isos.upload")}
+      onClick={add}
+      items={[
+        {
+          id: "download",
+          icon: <Download />,
+          label: t("downloads.open"),
+          onSelect: add,
+        },
+      ]}
+    />
+  );
 
   const columns: Column<Volume>[] = [
     {
@@ -237,20 +233,6 @@ export function IsoView({ header }: { header(actions: React.ReactNode): React.Re
             title={t("isos.empty")}
             description={t("help.isos.empty")}
             help="isos.page"
-            action={
-              write && (
-                <div className="flex flex-wrap justify-center gap-2">
-                  <Button variant="outline" onClick={add}>
-                    <Download />
-                    {t("downloads.open")}
-                  </Button>
-                  <Button onClick={add}>
-                    <Upload />
-                    {t("isos.upload")}
-                  </Button>
-                </div>
-              )
-            }
           />
         }
       />

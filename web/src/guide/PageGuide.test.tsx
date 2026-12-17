@@ -37,7 +37,7 @@ it("checks first steps from the real state, links the rest and remembers when co
   // 다 한 일은 줄을 긋지 않고 표만 단다(링크도 없다)
   expect(pool_.querySelector(".line-through")).toBeNull();
   expect(within(pool_).queryByRole("link")).not.toBeInTheDocument();
-  // 이 화면 자신의 만들기는 링크 없이 글로만 — 그 단추는 화면 머리나 빈 화면에 하나만 있다
+  // 이 화면 자신의 만들기는 링크 없이 글로만 — 그 단추는 화면 머리에 하나만 있다
   const disk = guide.querySelector<HTMLElement>('[data-guide-step="disk"]')!;
   expect(disk).toHaveTextContent("Create an empty volume");
   expect(within(disk).queryByRole("link")).not.toBeInTheDocument();

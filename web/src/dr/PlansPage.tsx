@@ -152,7 +152,7 @@ export function PlansPage() {
         nav="/dr-plans"
         help="dr"
         intro={t("dr.help.intro")}
-        actions={items.length > 0 && newButton}
+        actions={newButton}
       />
       <UpgradeNotice old={old} />
       <DataTable
@@ -175,7 +175,6 @@ export function PlansPage() {
             description={t("dr.plans.emptyHint")}
             diagram="replicationDr"
             help="dr.page"
-            action={newButton}
           />
         }
       />

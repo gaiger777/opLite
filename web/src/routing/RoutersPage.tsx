@@ -202,8 +202,7 @@ export function RoutersPage() {
         help="routers"
         intro={t("help.routers.intro")}
         actions={
-          write &&
-          items.length > 0 && (
+          write && (
             <Button disabled={blocked} onClick={() => setCreating(true)}>
               <Plus />
               {t("router.create")}
@@ -237,14 +236,6 @@ export function RoutersPage() {
             help="routers.page"
             title={t("router.empty.title")}
             description={t("router.empty.description")}
-            action={
-              write && (
-                <Button disabled={blocked} onClick={() => setCreating(true)}>
-                  <Plus />
-                  {t("router.create")}
-                </Button>
-              )
-            }
           />
         }
       />

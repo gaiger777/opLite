@@ -251,7 +251,7 @@ export function MigrationsPage() {
         nav="/migrations"
         intro={total > 0 ? t("migrations.list.intro") : undefined}
         actions={
-          total > 0 && (
+          (perms.reads("vmware-source") || newButton) && (
             <div className="flex flex-wrap gap-2">
               {perms.reads("vmware-source") && (
                 <Button variant="outline" asChild>
@@ -273,7 +273,6 @@ export function MigrationsPage() {
           icon={ArrowLeftRight}
           title={t("migrations.list.empty")}
           description={t("migrations.list.emptyHint")}
-          action={newButton}
         />
       ) : (
         <>

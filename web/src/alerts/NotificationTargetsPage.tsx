@@ -109,7 +109,7 @@ export function NotificationTargetsPage() {
           nav="/settings/notifications"
           help="notificationTargets"
           intro={t("help.notificationTargets.intro")}
-          actions={!(targets.isSuccess && list.length === 0) && create}
+          actions={create}
         />
         {targets.isSuccess && list.length === 0 ? (
           <EmptyState
@@ -117,7 +117,6 @@ export function NotificationTargetsPage() {
             title={t("alerts.targets.empty")}
             description={t("help.notificationTargets.empty")}
             help="notificationTargets.page"
-            action={create}
           />
         ) : (
           <SettingsCard id="targets" title={t("nav.notificationTargets")}>

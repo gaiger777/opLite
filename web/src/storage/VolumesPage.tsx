@@ -381,32 +381,6 @@ export function VolumesPage() {
     });
   }
 
-  // 만들기 단추(올리기·내려받기 포함): 목록이 비었으면 빈 화면 가운데에만, 있으면 머리에만 둔다
-  const addButton = write && (
-    <div id="volumes-add">
-      <SplitButton
-        icon={<Plus />}
-        label={t("volumes.createTitle")}
-        onClick={create}
-        items={[
-          {
-            id: "upload",
-            icon: <Upload />,
-            label: t("volumes.uploadData"),
-            onSelect: add,
-          },
-          {
-            id: "download",
-            icon: <Download />,
-            label: t("downloads.open"),
-            onSelect: add,
-          },
-        ]}
-      />
-    </div>
-  );
-  const none = volumes.isSuccess && volumes.data.length === 0;
-
   return (
     <div className="flex flex-col gap-4">
       <PageHeader
@@ -414,7 +388,31 @@ export function VolumesPage() {
         nav="/volumes"
         help="volumes"
         intro={t("help.volumes.intro")}
-        actions={!volumes.isPending && !none && addButton}
+        actions={
+          write && (
+            <div id="volumes-add">
+              <SplitButton
+                icon={<Plus />}
+                label={t("volumes.createTitle")}
+                onClick={create}
+                items={[
+                  {
+                    id: "upload",
+                    icon: <Upload />,
+                    label: t("volumes.uploadData"),
+                    onSelect: add,
+                  },
+                  {
+                    id: "download",
+                    icon: <Download />,
+                    label: t("downloads.open"),
+                    onSelect: add,
+                  },
+                ]}
+              />
+            </div>
+          )
+        }
       />
       {creating !== null && (
         <Suspense fallback={null}>
@@ -453,13 +451,12 @@ export function VolumesPage() {
         empty={t("volumes.empty")}
         emptyState={
           // ISO만 숨겨 비었으면 표(와 "ISO 이미지" 거르기 칩)를 그대로 둔다.
-          none ? (
+          volumes.isSuccess && volumes.data.length === 0 ? (
             <EmptyState
               title={t("volumes.empty")}
               description={t("help.volumes.empty")}
               diagram="storageSharing"
               help="volumes.page"
-              action={addButton}
             />
           ) : undefined
         }

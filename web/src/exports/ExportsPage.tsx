@@ -227,6 +227,12 @@ export function ExportsPage() {
         nav="/vm-exports"
         help="vmExports"
         intro={t("vmExports.help.intro")}
+        actions={
+          // 내보내기는 VM에서 만든다 — 그리로 가는 길
+          <Button variant="outline" asChild>
+            <Link to="/vms">{t("vmExports.help.openVms")}</Link>
+          </Button>
+        }
       />
       {exportVm && (
         <Suspense fallback={null}>
@@ -251,11 +257,6 @@ export function ExportsPage() {
             title={t("vmExports.empty")}
             description={t("vmExports.help.emptyHint")}
             help="vmExports.page"
-            action={
-              <Button variant="outline" asChild>
-                <Link to="/vms">{t("vmExports.help.openVms")}</Link>
-              </Button>
-            }
           />
         }
       />

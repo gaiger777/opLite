@@ -1,3 +1,4 @@
+import { Plus } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router";
@@ -10,6 +11,7 @@ import type { TableState } from "@/components/data-table/state";
 import { EmptyState } from "@/components/EmptyState";
 import { ListPending } from "@/components/ListPending";
 import { PageHeader } from "@/components/PageHeader";
+import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
@@ -153,6 +155,16 @@ export function TopologyPage() {
         nav="/networks/topology"
         help="topology"
         intro={t("help.topology.intro")}
+        actions={
+          perms.anywhere("network.config") && (
+            <Button asChild>
+              <Link to="/networks?create=1">
+                <Plus />
+                {t("topology.empty.create")}
+              </Link>
+            </Button>
+          )
+        }
       />
       {/*
         거르기 줄(계획 85 — 한 줄·이름은 칸 안): 목록 화면의 거르기 막대와 같은 부품(`LogFilters`). 찾기 칸은 자리 글이
@@ -245,13 +257,6 @@ export function TopologyPage() {
           help="topology.page"
           title={t("topology.empty.title")}
           description={t("topology.empty.description")}
-          action={
-            perms.anywhere("network.config") && (
-              <Link to="/networks?create=1" className="text-sm underline">
-                {t("topology.empty.create")}
-              </Link>
-            )
-          }
         />
       ) : graph.networks.length === 0 ? (
         <p

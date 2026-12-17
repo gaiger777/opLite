@@ -128,16 +128,13 @@ export function HaGroupsPage() {
             <div className="flex flex-wrap items-center gap-2 text-sm">
               {/* 노드 목록을 읽어야 그룹 노드를 고른다. */}
               {!nodes.isSuccess && <ListPending error={nodes.error} />}
-              {/* 목록이 비었으면 만들기 단추는 빈 화면 가운데 하나만 둔다 */}
-              {!groups.isPending && !(groups.isSuccess && list.length === 0) && (
-                <Button
-                  disabled={!nodes.isSuccess || !groups.isSuccess}
-                  onClick={(e) => opener.from(e.currentTarget, () => setEditing({ group: null }))}
-                >
-                  <Plus />
-                  {t("haGroups.createTitle")}
-                </Button>
-              )}
+              <Button
+                disabled={!nodes.isSuccess || !groups.isSuccess}
+                onClick={(e) => opener.from(e.currentTarget, () => setEditing({ group: null }))}
+              >
+                <Plus />
+                {t("haGroups.createTitle")}
+              </Button>
             </div>
           )
         }
@@ -148,17 +145,6 @@ export function HaGroupsPage() {
           description={t("help.haGroups.empty")}
           diagram="haFencing"
           help="haGroups.page"
-          action={
-            write && (
-              <Button
-                disabled={!nodes.isSuccess}
-                onClick={(e) => opener.from(e.currentTarget, () => setEditing({ group: null }))}
-              >
-                <Plus />
-                {t("haGroups.createTitle")}
-              </Button>
-            )
-          }
         />
       ) : (
         <DataTable

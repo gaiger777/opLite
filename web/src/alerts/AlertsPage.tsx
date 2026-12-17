@@ -68,17 +68,22 @@ export function AlertsPage() {
         }
       : undefined,
   );
+  // 규칙·무음 탭은 제 동작 단추를 화면 머리 오른쪽에 둔다
+  const header = (actions?: React.ReactNode) => (
+    <PageHeader nav="/alerts" help="alerts" intro={t("help.alerts.intro")} actions={actions} />
+  );
   return (
     <div className="flex flex-col gap-4">
-      <PageHeader nav="/alerts" help="alerts" intro={t("help.alerts.intro")} />
+      {tab !== "rules" && tab !== "silences" && header()}
       {tab === "active" && <ActiveAlerts rulesTab={tabs.includes("rules")} />}
       {tab === "rules" && (
         <AlertRulesTab
+          header={header}
           prefill={creating ? prefill : undefined}
           onPrefillDone={() => navigate("/alerts?tab=rules", { replace: true })}
         />
       )}
-      {tab === "silences" && <SilencesTab />}
+      {tab === "silences" && <SilencesTab header={header} />}
       {tab === "history" && <NotificationHistory />}
     </div>
   );

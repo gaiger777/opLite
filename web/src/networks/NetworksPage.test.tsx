@@ -1240,7 +1240,7 @@ it("keeps the built-in row while searching and counts only real networks for the
   expect(rows[1]).toHaveTextContent("net-4");
 });
 
-it("shows one create button: disabled while loading, then only where it belongs", async () => {
+it("keeps one create button in the header: disabled while loading, there when empty", async () => {
   let release = () => {};
   const gate = new Promise<void>((resolve) => (release = resolve));
   let items: Network[] = [];
@@ -1256,7 +1256,7 @@ it("shows one create button: disabled while loading, then only where it belongs"
   const loading = await screen.findByRole("button", { name: "Create a network" });
   expect(loading).toBeDisabled();
   release();
-  // 비었으면 빈 상태 판의 단추 하나만
+  // 비어도 머리의 단추 하나만(빈 상태 판에는 없다)
   expect(await screen.findByText("No networks.")).toBeInTheDocument();
   expect(screen.getAllByRole("button", { name: "Create a network" })).toHaveLength(1);
   expect(await findEnabledButton("Create a network")).toBeInTheDocument();

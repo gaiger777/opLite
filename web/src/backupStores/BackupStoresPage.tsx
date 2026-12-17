@@ -235,7 +235,7 @@ export function BackupStoresPage() {
         actions={
           <>
             <RansomwareHelpMenu />
-            {items.length > 0 && createButton}
+            {createButton}
           </>
         }
       />
@@ -260,7 +260,6 @@ export function BackupStoresPage() {
             description={t("backupStores.empty.description")}
             diagram="dedupStore"
             help="backupStores.page"
-            action={createButton}
           />
         }
       />

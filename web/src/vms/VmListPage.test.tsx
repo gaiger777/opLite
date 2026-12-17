@@ -724,7 +724,11 @@ it("offers to create the first VM when there is none", async () => {
   mockLists({ vm: [], node: [NODE] });
   renderPage(<VmListPage />);
   expect(await screen.findByText("No virtual machines.")).toBeInTheDocument();
-  // 목록이 비면 만들기 단추는 빈 화면 가운데 하나뿐이다(머리에는 없다)
+  // 만들기 단추는 비었어도 화면 머리에만 있다(빈 상태 판에는 없다)
+  const empty = screen
+    .getByText("No virtual machines.")
+    .closest<HTMLElement>("[data-slot=empty-state]")!;
+  expect(within(empty).queryByRole("link")).not.toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Create VM" })).toHaveAttribute("href", "/vms/-new");
   expect(screen.getByRole("link", { name: "Quick start from a template" })).toHaveAttribute(
     "href",

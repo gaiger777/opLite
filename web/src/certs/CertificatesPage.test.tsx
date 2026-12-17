@@ -291,7 +291,9 @@ it("registers the first ACME account inside the certificate composer", async () 
   const empty = (await screen.findByText("No certificates.")).closest<HTMLElement>(
     "[data-slot=empty-state]",
   )!;
-  await user.click(within(empty).getByRole("button", { name: "Add certificate" }));
+  // 만들기 단추는 비었어도 머리에 하나만 있다(빈 상태 판에는 없다)
+  expect(within(empty).queryByRole("button", { name: "Add certificate" })).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Add certificate" }));
   await screen.findByRole("dialog", { name: "Add a certificate" });
   const picker = await openPanel(user, "ACME account");
   expect(within(picker).getByText(/No ACME account yet/)).toBeInTheDocument();
@@ -333,6 +335,8 @@ it("explains empty lists and starts from the ACME account", async () => {
     .getByText("No DNS providers.")
     .closest<HTMLElement>("[data-slot=empty-state]")!;
   expect(dns).toHaveTextContent("wildcard names");
-  await user.click(within(accounts).getByRole("button", { name: "Add account" }));
+  // 만들기 단추는 비었어도 머리에 하나만 있다(빈 상태 판에는 없다)
+  expect(within(accounts).queryByRole("button", { name: "Add account" })).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Add account" }));
   expect(await screen.findByRole("form", { name: "New ACME account" })).toBeInTheDocument();
 });

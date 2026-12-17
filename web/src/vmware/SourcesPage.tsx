@@ -210,7 +210,7 @@ export function SourcesPage() {
         nav="/migrations/sources"
         help="vmwareSources"
         intro={t("vmware.help.sourcesIntro")}
-        actions={items.length > 0 && addButton}
+        actions={addButton}
       />
       {adding !== null && (
         <Suspense fallback={null}>
@@ -234,7 +234,6 @@ export function SourcesPage() {
           title={t("vmware.sources.empty")}
           description={t("vmware.help.sourcesEmpty")}
           help="vmwareSources.page"
-          action={addButton}
         />
       ) : (
         <DataTable

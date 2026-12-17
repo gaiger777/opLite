@@ -49,15 +49,7 @@ function ZoneNodes({ zone }: { zone: NetworkZone }) {
   );
 }
 
-export function ZonesTab({
-  networks,
-  admin,
-  onCreate,
-}: {
-  networks: readonly Network[];
-  admin: boolean;
-  onCreate(): void;
-}) {
+export function ZonesTab({ networks, admin }: { networks: readonly Network[]; admin: boolean }) {
   const { t } = useTranslation();
   const api = useApi();
   const queryClient = useQueryClient();
@@ -164,13 +156,7 @@ export function ZonesTab({
         }
         searchLabel={t("zones.search")}
         empty={t("zones.empty")}
-        emptyState={
-          <EmptyState
-            title={t("zones.empty")}
-            description={t("zones.emptyHint")}
-            action={admin && <Button onClick={onCreate}>{t("zones.createTitle")}</Button>}
-          />
-        }
+        emptyState={<EmptyState title={t("zones.empty")} description={t("zones.emptyHint")} />}
       />
       {opened && (
         <ZoneSheet

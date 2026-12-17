@@ -167,7 +167,9 @@ it("creates a rule with the chosen targets", async () => {
   )!;
   expect(empty).toHaveTextContent("A rule watches a condition");
   expect(within(empty).queryByRole("button", { name: "Learn more" })).not.toBeInTheDocument();
-  await user.click(within(empty).getByRole("button", { name: "Create rule" }));
+  // 만들기 단추는 비었어도 화면 머리에 하나만 있다(빈 상태 판에는 없다)
+  expect(within(empty).queryByRole("button", { name: "Create rule" })).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Create rule" }));
   const sheet = await screen.findByRole("dialog", { name: "Create alert rule" });
   // 똑똑한 기본값: 노드 CPU > 90, 이름은 조건에서(자동), 심각도·지속은 권하는 기본값, 화면에만
   expect(within(sheet).getByRole("button", { name: /^Name: node-cpu/ })).toBeVisible();
@@ -592,8 +594,8 @@ it("finds, filters and sorts rules in the shared list and keeps the tab in the a
   vi.unstubAllGlobals();
 });
 
-// 계획 85 리뷰 1: 파란 단추는 화면에 하나 — 규칙이 없으면 빈 상태 판의 단추만, 읽는 동안은 막힌 채 자리를 지킨다
-it("shows one create button: disabled while loading, only in the empty state when there are no rules", async () => {
+// 계획 85 리뷰 1: 파란 단추는 화면에 하나 — 비어도 머리의 단추 하나만, 읽는 동안은 막힌 채 자리를 지킨다
+it("keeps one create button in the header: disabled while loading, there when there are no rules", async () => {
   let release = () => {};
   const gate = new Promise<void>((resolve) => (release = resolve));
   let items: AlertRule[] = [];

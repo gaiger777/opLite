@@ -45,7 +45,18 @@ export function RemotesPage() {
 
   return (
     <div className="flex flex-col gap-4">
-      <PageHeader nav="/remotes" help="remotes" intro={t("help.remotes.intro")} />
+      <PageHeader
+        nav="/remotes"
+        help="remotes"
+        intro={t("help.remotes.intro")}
+        actions={
+          admin && (
+            <Button asChild>
+              <Link to="/fleet/connections">{t("remotes.addTitle")}</Link>
+            </Button>
+          )
+        }
+      />
       {!remotes.data ? (
         <ListPending error={remotes.error} />
       ) : remotes.data.length === 0 ? (
@@ -54,13 +65,6 @@ export function RemotesPage() {
           description={t("help.remotes.empty")}
           diagram="replicationDr"
           help="remotes.page"
-          action={
-            admin && (
-              <Button asChild>
-                <Link to="/fleet/connections">{t("remotes.addTitle")}</Link>
-              </Button>
-            )
-          }
         />
       ) : (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">

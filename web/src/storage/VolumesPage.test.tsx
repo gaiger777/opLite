@@ -765,7 +765,7 @@ it("explains an empty volume list with a create button and more help", async () 
   expect(await screen.findByText("No volumes.")).toBeVisible();
   expect(screen.queryByRole("table")).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Learn more" })).not.toBeInTheDocument();
-  // 목록이 비면 만들기 단추는 빈 화면 가운데 하나뿐이다(getByRole은 둘이면 실패)
+  // 만들기 단추는 비었어도 화면 머리에 하나만 있다(빈 상태 판에는 없다)
   await userEvent.click(screen.getByRole("button", { name: "Create an empty volume" }));
   expect(await screen.findByRole("form", { name: "Create an empty volume" })).toBeInTheDocument();
 });
