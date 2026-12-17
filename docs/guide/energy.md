@@ -2,11 +2,13 @@
 
 노드가 지금 몇 W를 쓰는지 읽어 기록하고(기간 kWh·탄소), VM마다 추정 몫을 보이며 계량 장부에 VM의 kWh·탄소를 쌓는다. **DPM**(분산 전원 관리)은
 클러스터가 한가하면 안전한 노드 하나를 비워 OS로 끄고(**대기**), 부하·HA 대비·노드 장애·자리 모자람에 Wake-on-LAN·BMC·명령으로 깨운다(계획 93).
+BMC가 없는 노드도 **스마트 랙 PDU**의 콘센트 계량으로 벽 전력을 정확히 읽고, 원하면 그 콘센트를 끄고 켜 깨운다(계획 123).
 처음 보는 사람은 [README](../../README.md)의 빠른 시작부터. 하드웨어 읽기 일반은 [하드웨어 감시](hardware.md), HA 대비(N+1)는
 [용량 계획](capacity.md#ha-대비n1), VM 사용량 장부는 [사용량(계량)](usage.md)에 있다. 설계는 [에너지 설계](../superpowers/specs/2026-12-07-energy-design.md).
 
 - [쓸 수 있는 때와 권한](#쓸-수-있는-때와-권한)
 - [전력 읽기: 원천과 차례](#전력-읽기-원천과-차례)
+- [스마트 PDU](#스마트-pdu)
 - [기록과 kWh](#기록과-kwh)
 - [VM 전력 몫](#vm-전력-몫)
 - [탄소와 PUE](#탄소와-pue)
@@ -61,6 +63,7 @@ orbivisorctl node standby svc04 --dry-run        # 손 대기의 판정만
 
 | 원천(`source`) | 무엇을 | 어디서 | 간격 | 품질 |
 |---|---|---|---|---|
+| `pdu` | 노드 콘센트의 실효 전력(벽 전력, 이중 전원은 합) | 리더가 [스마트 PDU](#스마트-pdu)를 읽어 노드에 보냄(PDU 누적 kWh 카운터로 맞춤) | 30초 | 잼 |
 | `bmc_redfish` | 시스템 입력 전력(벽 전력) | `Chassis/{id}/EnvironmentMetrics`의 `PowerWatts` → 없으면 옛 `Power`의 `PowerControl[0].PowerConsumedWatts` → 없으면 PSU `PowerInputWatts` 합 | 60초 | 잼 |
 | `bmc_ipmi` | 〃 | IPMI over LAN `dcmi power reading` → 없으면 `sdr elist`의 W 센서(합계 센서 먼저, 없으면 PSU 입력 합) | 60초 | 잼 |
 | `ipmi_inband` | 〃 | `/dev/ipmi0`로 같은 두 명령(BMC를 두지 않은 노드만) | 30초 | 잼 |
@@ -68,8 +71,8 @@ orbivisorctl node standby svc04 --dry-run        # 손 대기의 판정만
 | `rapl` | CPU 패키지 + DRAM만 | `/sys/class/powercap/intel-rapl:*`(AMD도 같은 이름)의 `energy_uj` 차이(감김 처리), 하위 영역은 빼고 `dram`만 더함, `psys`는 뺌 | 5초 | **추정**(+ `rapl_overhead_w`) |
 | `model` | 직선 추정 | `idle_w + (max_w − idle_w) × CPU 사용률` — 둘 다 설정했을 때만 | 5초 | **추정** |
 
-- **설정.** `orbivisorctl node hardware set NODE --power-source auto|bmc|ipmi_inband|hwmon|rapl|model|none [--idle-w W] [--max-w W] [--rapl-overhead-w W]`
-  (`0`은 그 칸을 지움, 다른 `hardware set`은 전력 설정을 그대로 둔다). API는 `PUT /nodes/{key}/hardware-settings`의 `power{source, idle_w?, max_w?, rapl_overhead_w?}`.
+- **설정.** `orbivisorctl node hardware set NODE --power-source auto|pdu|bmc|ipmi_inband|hwmon|rapl|model|none [--idle-w W] [--max-w W] [--rapl-overhead-w W] [--pdu-outlet PDU/콘센트 …]`
+  (`0`은 그 칸을 지움, 다른 `hardware set`은 전력 설정을 그대로 둔다). API는 `PUT /nodes/{key}/hardware-settings`의 `power{source, idle_w?, max_w?, rapl_overhead_w?, outlets?}`.
   `auto`(기본)는 위 차례, 나머지는 그 원천만, `none`은 읽지 않는다. W는 1~20,000, `idle_w < max_w`, `model`은 둘 다 있어야 한다. 웹은 하드웨어 탭의 **전력 원천** 대화상자.
 - **BMC는 하드웨어 감시의 것을 쓴다**([BMC 연결](hardware.md#bmc-연결)) — 전력을 위해 따로 적지 않는다. 전력 읽기 때문에 Redfish 시간당 요청 상한이 120 → **180**이
   되었고, 전력은 회차 끝에 예산 여유가 있을 때만 읽는다(상세·이벤트 기록을 굶기지 않음).
@@ -84,6 +87,56 @@ orbivisorctl node standby svc04 --dry-run        # 손 대기의 판정만
   빈 목록이다. 전원 관리 대화상자의 포트 고르기가 이것으로 MAC을 채운다.
 - **보기.** `orbivisorctl node power NODE`, `GET /api/v1/nodes/{key}/power`(`{node, summary, live, live_missing}` — 지금 값은 노드 사이 RPC로 물음, 옛 노드·오프라인이면
   `live_missing`), 노드 개요의 **전력** 구획.
+
+## 스마트 PDU
+
+콘센트마다 전력을 재는 랙 PDU(metered/switched)가 있으면 BMC 없이 노드 벽 전력을 정확히 읽는다(계획 123). 리더가 PDU마다 한 질의로 모든 콘센트를 읽고,
+노드에 매핑한 콘센트를 더해(이중 전원이면 두 콘센트의 합) 그 노드에 보낸다 — 원천 `pdu`는 `auto` 차례의 맨 앞이다.
+
+```bash
+# SNMPv3 authPriv(SHA-256·AES) — 비밀번호는 파일(줄마다 password=… priv_password=…)이나 터미널에서
+orbivisorctl pdu add rack1-a --address 10.0.9.21 --protocol snmp --user orbi-ro --secrets-file pdu.secrets
+orbivisorctl pdu test rack1-a          # API 노드에서 한 번 읽기: 제조사·모델·입력 W·콘센트마다 W·kWh·켜짐
+# pdu rack1-a: read from svc01 (apc, APC Web/SNMP Management Card (AP8858)), input 420.0 W
+# OUTLET  NAME     POWER    ENERGY    STATE
+# 1       svc01-a  120.0 W  100.0 kWh on
+# Redfish 랙 PDU(DMTF PowerEquipment) — 먼저 인증서 지문을 재어 PDU 화면의 것과 견준다
+orbivisorctl pdu probe 10.0.9.22
+orbivisorctl pdu add rack2 --address 10.0.9.22 --protocol redfish --user pdu-ro --fingerprint AB:CD:… --secrets-file pdu2.secrets
+orbivisorctl node hardware set svc01 --pdu-outlet rack1-a/1 --pdu-outlet rack1-b/1     # 이중 전원
+orbivisorctl pdu list                  # 읽힘·콘센트 수·제어·오류
+```
+
+- **프로토콜과 제조사.** SNMP는 sysObjectID로 프로필을 찾는다(`--vendor auto`, 기본): APC PowerNet-MIB `rPDU2`(콘센트 W·0.1 kWh, 장치 입력), Raritan PDU2-MIB
+  (센서 `activePower`·`activeEnergy`, 소수 자리 반영), Eaton EATON-EPDU-MIB(`outletWatts`·`outletWh`, 입력 total), Vertiv/Geist VERTIV-V5-MIB(`pduOutletMeterRealPower`·
+  `pduOutletMeterEnergy`). 모르는 PDU면 "unknown vendor (sysObjectID …)"라 알리니 `--vendor`로 고른다. Redfish는 `/redfish/v1/PowerEquipment/RackPDUs/{id}/Outlets`의
+  `PowerWatts.Reading`·`EnergykWh.Reading`·`PowerState`(`$expand`가 되면 한 번에, 아니면 매핑한 콘센트만 하나씩 — 32개까지), `--rack-pdu`가 없으면 첫 멤버.
+- **콘센트 id.** SNMP는 콘센트 번호(APC·Vertiv `1`), 장치가 여럿이면 `장치.콘센트`(Raritan 둘째 PDU `2.3`, Eaton 둘째 장치 `1.3` — 첫 장치는 번호만). Redfish는 콘센트
+  리소스 `Id`(`OUTLET3`·`A3`). `pdu test`가 쓸 id를 보인다. 노드마다 8개까지, 한 콘센트는 한 노드만(**409** `outlet_in_use`), 없는 PDU는 **400**.
+- **읽기.** 리더가 PDU마다 `poll_secs`(15~30초, 기본 20 + PDU마다 0~2초 흔들기)로 한 회차를 읽는다(SNMP는 GETBULK로 열을 함께 걷기 — 요청 32개까지, UDP 3초 × 3번;
+  회차 전체 15초). 실패하면 30초 → 60 → … 5분까지 물러난다. PDU 상태(`status{reachable, vendor, model, outlets, error}`)는 바뀔 때만 Raft에 쓴다(W 값은 쓰지 않음).
+  노드 합은 매핑한 콘센트가 모두 새 값일 때만 보낸다(반쪽 합은 보내지 않음) — 받지 못하면 노드는 90초 뒤 다음 원천으로 내려간다.
+- **누적 kWh로 맞춤.** 콘센트 W는 순간 값이라 회차 사이를 놓친다. 리더가 PDU의 누적 카운터 차이(감김 — APC 2³¹×0.1 kWh, 다른 제조사 2³² Wh — 과 초기화·교체를
+  처리: 줄었거나 20 kW로 그동안 쓸 수 있는 것보다 크면 그 회차만 버림)와 보낸 W의 적분을 견주어, 보내는 W를 15분 시간 상수로 ±10%까지 고친다. 그래서 기록의 kWh가
+  PDU 계량과 거의 같다. 카운터 한 눈금보다 작은 차이는 고치지 않는다(APC는 100 Wh). 리더가 바뀌면 새로 센다.
+- **매핑 확인.** 노드가 받은 PDU W를 자기 다른 측정 원천과 견준다 — 벽 원천(BMC·IPMI·전력계)과 `max(40 W, 30%)` 넘게 다르거나, RAPL보다 20 W 넘게 작거나, 켜진
+  노드인데 5 W 아래(빈 콘센트·다른 서버의 콘센트)면 어긋남이다. **5분 이어질 때만** 노드 상태 `power.pdu_check{pdu_w, other, other_w, since}`에 쓰고(맞으면 5분 뒤
+  지움) `node power`·전력 원천 대화상자가 "콘센트 매핑을 보세요"로 알린다. 새 경보 종류는 없다.
+- **보안.** SNMP는 v3 authPriv만 기본이다(인증 SHA-256·384·512, 암호 AES-128 — noAuth·DES 없음, 비밀번호 8자 이상). v2c 커뮤니티나 SHA-1은 `--allow-legacy`를 함께
+  줄 때만 받고 보안 점검 `pdu-legacy`가 경고한다. Redfish는 HTTPS만이고 인증서 SHA-256 지문을 고정한다(지문이 다르면 TLS 안에서 끊어 Basic 자격 증명을 보내지
+  않는다, 리다이렉트 따르지 않음, 답 1 MiB·10초). 지문 없이 더하면 **409** `untrusted_certificate`(`details.fingerprint`)로 알려 준다. 읽기 계정은 읽기 전용을 권한다.
+  비밀번호는 BMC·펜싱 자격 증명과 같이 Raft에만 있고(데이터 디렉터리 0700) 응답·watch·감사·로그에 없다(`has_password`만). 빠진 비밀번호는 같은 곳(프로토콜·주소·판·
+  인증·지문·사용자)일 때만 저장된 것을 쓴다 — 주소를 바꾸면 다시 줘야 한다(**400** `password_required`, 저장된 비밀을 다른 곳으로 보내지 못하게). 주소는 호스트[:포트]만
+  받는다(URL·경로·사용자 정보 없음). PDU는 읽기도 `cluster.admin`이다. 시험·지문 재기는 PDU·주소마다 5초에 한 번(**429** `rate_limited`). SNMP 비밀번호는 명령 인자로
+  넘기지 않는다(외부 `snmpget`을 쓰지 않는 내장 클라이언트).
+- **콘센트로 깨우기(선택, 기본 꺼짐).** PDU에 따로 쓰기 계정(`--control-user`, 비밀번호는 `control_password`·`control_priv_password`)을 두고 노드 전원 관리의 깨우기
+  방법에 `{"kind": "pdu"}`를 넣는다(관리자만, PDU 모두에 쓰기 계정이 있어야 — 아니면 **400**). 노드가 대기에 들어가면 리더가 매핑한 콘센트를 끄고, 깨울 때 끄고 5초
+  뒤 켠다. **BIOS의 AC 전원 복구(AC Power Recovery)를 "켜짐(Power On)"으로 둬야** 전원이 들어올 때 서버가 켜진다. 끄기 전에 늘 잠금 확인을 한다 — 노드가 온라인이거나 콘센트 W 합이
+  `max(2 × 대기 W, 40 W)`(100 W까지)를 넘으면(서버가 아직 켜져 있거나 매핑이 틀림) 켜고 끄지 않는다. 켜고 끈 시도마다(실패도) 감사 시스템 줄
+  `pdu.outlet`(`dpm: rack1-a/1 off (node svc04)`). PDU 값은 리더가 보낸 것만 노드가 받는다.
+  콘센트 제어는 API·CLI에 따로 없다(깨우기·대기만 쓴다). APC는 `rPDU2OutletSwitchedControlCommand`, Raritan `switchingOperation`, Eaton `outletControlOffCmd`·`OnCmd`,
+  Vertiv `pduOutletSwitchControl`, Redfish `#Outlet.PowerControl`(`PowerControlLocked`면 거절).
+- **버전이 섞인 클러스터.** 기능 `pdu-power` — 모든 노드가 알아야 PDU를 등록하고(**409** `cluster_upgrading`) 콘센트를 매핑하고 깨우기 `pdu`를 둔다.
 
 ## 기록과 kWh
 
@@ -278,6 +331,7 @@ orbivisorctl node power-settings delete svc04                    # 끄는·대�
   권하는 읽기 전용 계정(Redfish `ReadOnly`, IPMI `USER`)은 전원을 켤 수 없으니, 펜싱이 없으면 전원 권한이 있는 계정으로 두고 깨우기 시험으로 확인한다.
   리더가 BMC 관리망에 닿아야 한다.
 - **명령.** `command{on, status}`는 리더 노드에서 돈다(PDU·스마트 콘센트 스크립트 등). 0이 아닌 종료는 실패다.
+- **PDU 콘센트.** `pdu`는 [스마트 PDU](#스마트-pdu)의 콘센트를 대기에 들어갈 때 끄고 깨울 때 끄고 켠다(쓰기 계정·BIOS AC 복구 켜짐이 있어야).
 - WoL 매직 패킷에는 인증이 없다 — 같은 L2의 누구나 대기 노드를 켤 수 있다. 켜진 노드는 유지보수 그대로 들어오고 리더가 받아 `active`로 돌린다(해는 전력뿐).
 
 ## 깨우기 시험
@@ -353,14 +407,16 @@ active ─▶ evacuating ─(비우기 끝, VM 0)─▶ powering_off ─(리스 
   `detail`이 `dpm: standby started (evacuating)`·`dpm: in standby`·`manual: active (back)`·`dpm: wake failed (…)`·`dpm: standby cancelled (…)`처럼 누가(`dpm`·`manual`)와 무엇을 적는다.
 - **Prometheus**(`GET /api/v1/metrics`, 노드마다): `orbivisor_node_power_watts{node, source}`, `orbivisor_node_power_estimated{node}`(1 = 추정), `orbivisor_vm_power_watts{vm_id}`,
   `orbivisor_cluster_power_watts`(리더 노드만 — 겹쳐 더하지 않게), `orbivisor_node_standby{node}`(리더 노드만 — 전원 관리 설정이 있는 노드마다 대기·깨우기 실패면 1,
-  아니면 0; 대기 노드 수는 `sum(orbivisor_node_standby)`).
+  아니면 0; 대기 노드 수는 `sum(orbivisor_node_standby)`). 스마트 PDU(리더 노드만): `orbivisor_pdu_up{pdu}`(마지막 회차를 읽었으면 1), `orbivisor_pdu_outlets{pdu}`,
+  `orbivisor_pdu_node_energy_kwh_total{node}`(PDU 카운터로 센 kWh — 이 리더가 센 것부터, counter). PDU 원천의 노드 W는 `orbivisor_node_power_watts{source="pdu"}`.
 
 ## CLI·API 요약
 
 | 할 일 | CLI | API |
 |---|---|---|
 | 노드 전력 보기 | `node power NODE` | `GET /nodes/{key}/power` |
-| 전력 원천 두기 | `node hardware set NODE --power-source … --idle-w --max-w --rapl-overhead-w` | `PUT /nodes/{key}/hardware-settings`의 `power` |
+| 전력 원천 두기 | `node hardware set NODE --power-source … --idle-w --max-w --rapl-overhead-w --pdu-outlet PDU/콘센트` | `PUT /nodes/{key}/hardware-settings`의 `power` |
+| 스마트 PDU | `pdu list\|show\|add\|set\|test\|probe\|remove` | `GET`·`POST /pdus`, `GET`·`PUT`·`DELETE /pdus/{key}`, `POST /pdus/{key}/test`, `POST /pdus/probe` |
 | 클러스터 요약 | `energy [--json]` | `GET /energy` |
 | 기간 kWh·탄소 | `energy history [--node N] [--range …] [--recompute]` | `GET /energy/history` |
 | 탄소 설정 | `energy carbon set --intensity G [--timezone TZ] [--schedule-file F\|-] [--pue X]` | `PATCH /settings` `energy.carbon` |
@@ -382,6 +438,8 @@ active ─▶ evacuating ─(비우기 끝, VM 0)─▶ powering_off ─(리스 
   탭의 **전력 원천** 대화상자와 **전원 관리** 대화상자(깨우기 방법 — WoL 포트를 고르면 MAC이 채워짐·BMC·명령(루트 `cluster.admin`만), DPM 넣기/빼기, 대기 전력,
   깨우기 시험 단추와 결과).
 - **노드 목록·인프라 맵**: 단계 칩(대기·깨우는 중·비우는 중·끄는 중·깨우기 실패), 맵의 대기 노드는 흐리게 + 달(☾) 표시(오프라인 빨강과 다름).
+- **설정 › 일반**의 **스마트 PDU** 카드(관리자 — PDU마다 읽힘·콘센트 수·제어·레거시 경고·매핑한 노드, 더하기·고치기(지문 재기 단추)·시험(콘센트 표)·지우기),
+  하드웨어 탭 **전력 원천** 대화상자의 **PDU 콘센트** 줄(PDU 고르기·콘센트 id, 어긋남 경고), 전원 관리 대화상자의 깨우기 방법 **PDU 콘센트**(관리자).
 - **설정 › 일반**의 **탄소** 카드(강도·시간대·주간 일정 표·PUE)와 **전원 관리(DPM)** 카드(모드·문턱·창·최소 노드·조절·허용 창·HA 자동 깨우기) + **미리 보기**(끌 노드와
   옮길 VM·끈 뒤 N+1·아낄 W, 또는 노드마다 거절 까닭 표). 저장 막대로 저장(탄소는 통째, DPM은 바뀐 칸만).
 - **용량 계획 › 전원** 탭(`/capacity-planning?tab=power`): 추천 카드와 **적용**, 마지막 판단(멈춘 까닭·클러스터 사용률), 전원 관리 설정이 있는 노드의 단계·깨우기
@@ -399,6 +457,10 @@ active ─▶ evacuating ─(비우기 끝, VM 0)─▶ powering_off ─(리스 
   투표 멤버·로컬 디스크 노드는 후보 아님 → 노드 kill -9 → HA 대비 깨우기 → 비우는 중 리더 kill → 새 리더가 되돌림 → 모드 off → 깨움. 이 Mac에서 약 2.5분.
 - 시험 빌드 고리(`[test]`, 배포 빌드에 없음): `host_poweroff`, `wol_target`, `power_w`(고정 W — 모델 원천), `dpm_tick_secs`, `dpm_minute_secs`(설정의 "분"을 초로),
   `dpm_load_pct`(부하 기록을 고정 CPU %로).
+- **스마트 PDU**(계획 123): SNMP BER·USM 키 지역화(RFC 3414 A.3 시험 벡터)·HMAC·AES-CFB(NIST 벡터), 제조사마다 걷기 해석, Redfish 콘센트 해석, 카운터 감김·초기화,
+  kWh 맞춤, 매핑 확인 판정. API 시험(`tests/pdu.rs`)은 프로세스 안 가짜 SNMPv3 에이전트(SHA-256·AES)와 HTTPS 가짜 Redfish PDU로 등록·비밀 가리기·지문 흐름·리더
+  회차·노드에 W 보내기·깨우기 잠금 확인과 콘센트 끄고 켜기를 본다. 실험실은 svc02의 net-snmp `snmpd`(SNMPv3 SHA-256·AES)에 APC 콘센트 표를 흉내 내는
+  `pass_persist` 스크립트(`scripts/fake-pdu.py`)와 svc01의 가짜 Redfish PDU로 진짜 상호 운용을 본다.
 - **실험실**(svc01·svc02, 2026-12-14 뒤): UTM VM이라 BMC·RAPL·WoL이 없고 두 노드 모두 투표 멤버 — 원천 `none` 안내 → 모델 원천 → 기록·kWh·Prometheus → 탄소 →
   위젯 → VM W·계량 → DPM 미리 보기의 `voter`·`min_hosts` 거절 글 → `node standby --dry-run` 거절 → `ethtool` 출력 확인. 진짜 대기·깨우기는 `dpm-it`가 맡는다.
 
@@ -414,4 +476,6 @@ active ─▶ evacuating ─(비우기 끝, VM 0)─▶ powering_off ─(리스 
 - DPM은 투표 멤버·리더·위트니스·SDN 중앙·Ceph·로컬 디스크 VM·복제 대상 노드를 끄지 않는다 — 투표를 넘긴 뒤 끄기, 디스크를 옮겨 비우기, S3 suspend(얕은 대기)는
   없다. 메모리 U는 지금 할당을 창 전체에 쓴다(CPU만 기록에서 읽음).
 - WoL은 닿았는지 알 수 없다(5분 기다림). 대기 노드는 업그레이드를 놓칠 수 있다. 노드 머리에는 대기 노드에도 "오프라인" 칩이 대기 칩과 함께 보인다(목록은 대기 칩만).
+- **스마트 PDU는 가짜와 net-snmp로만 시험했다**(실제 APC·Raritan·Eaton·Vertiv·Redfish PDU 없음). 입력(inlet)만 재는 PDU를 노드에 나누는 일, SNMP 트랩, Redfish CA
+  검증(지문 고정만), AES-192/256·DES, 콘센트마다의 기록 파일, 선언형·Terraform PDU는 없다.
 - 전력 상한(Redfish `PowerLimit`·RAPL 제한)·CPU 주파수·C-state 정책, Terraform 자원은 없다(후속).
