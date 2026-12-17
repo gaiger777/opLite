@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 
-import { useList, useSubscription } from "@/api/live";
+import { useLicense, useList } from "@/api/live";
 import type { Task } from "@/api/types";
 import { usePrincipal } from "@/auth/AuthProvider";
 import { usePermissions } from "@/auth/usePermissions";
@@ -30,7 +30,7 @@ import type { HealthTile } from "@/dashboard/HealthStrip";
 import { formatDate, formatStamp, uuidTime } from "@/lib/format";
 import { readUserPref } from "@/lib/prefs";
 import { GUIDE_KEY, useSetupSteps } from "@/settings/SetupGuide";
-import { subscriptionNotice } from "@/settings/SubscriptionBanner";
+import { licenseNotice } from "@/settings/licenseNotice";
 import { failureTitle } from "@/tasks/failures/failure";
 import { useFailureStrings } from "@/tasks/failures/strings";
 import { useTaskHref } from "@/tasks/taskLink";
@@ -82,7 +82,7 @@ export function useAttentionItems(
   const vms = useList("vm");
   const lookup = useTargetLookup();
   const steps = useSetupSteps();
-  const subscription = useSubscription();
+  const license = useLicense();
   const canSettings = perms.can("write", "settings");
   useFailureStrings((tasks.data ?? []).some((task) => task.status.failure));
   const nodeName = useMemo(() => {
@@ -205,22 +205,26 @@ export function useAttentionItems(
       });
     }
   }
-  const info = subscription.data;
-  const notice = info && subscriptionNotice(info, subscription.dataUpdatedAt);
-  if (info && notice) {
+  const info = license.data;
+  const found = info && licenseNotice(info, license.dataUpdatedAt);
+  if (info && found) {
+    const { notice } = found;
     items.push({
       id: `subscription:${notice}`,
       kind: "subscription",
-      tone: notice === "expired" || notice === "over_limit" ? "danger" : "info",
+      tone:
+        notice === "expired" || notice === "over_limit" || notice === "blocked"
+          ? "danger"
+          : notice === "shortfall"
+            ? "warning"
+            : "info",
       title: t(`dashboard.subscription.${notice}`, {
-        date:
-          info.expires_at === undefined
-            ? ""
-            : formatDate(new Date(info.expires_at * 1000), i18n.language),
-        used: info.used_nodes,
-        limit: info.nodes,
+        date: found.at === undefined ? "" : formatDate(new Date(found.at * 1000), i18n.language),
+        used: found.used,
+        limit: found.limit,
+        unit: t(`dashboard.subscription.units.${info.metric ?? "node"}`),
       }),
-      action: { label: t("dashboard.subscription.manage"), to: "/settings/subscription" },
+      action: { label: t("dashboard.subscription.manage"), to: "/settings/license" },
       impact: 0,
       at: 0,
       snoozable: true,

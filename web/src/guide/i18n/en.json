@@ -208,8 +208,8 @@
       "settings-roles": {
         "how": "A role is a set of privileges given to users or groups with a scope."
       },
-      "settings-subscription": {
-        "how": "A subscription key enables updates and support."
+      "settings-license": {
+        "how": "License keys enable enterprise updates and support. Keys add up; VMs never stop because of the license."
       },
       "settings-tokens": {
         "how": "API tokens are keys for scripts. Narrow their privileges and set an expiry."

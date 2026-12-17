@@ -783,7 +783,7 @@ it("lists only real screens in the table of contents", async () => {
     ["Updates", "/settings/updates"],
     ["High availability", "/settings/ha"],
     ["Resources & CPU", "/settings/resources"],
-    ["Subscription", "/settings/subscription"],
+    ["License", "/settings/license"],
     ["Notification targets", "/settings/notifications"],
     ["AI assistant", "/settings/ai"],
     ["Sign-in & two-factor", "/settings/security"],

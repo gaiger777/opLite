@@ -182,6 +182,8 @@ export const server = setupServer(
       expires_at: 4102444800,
     }),
   ),
+  // 라이선스(계획 119): 노드 기준 키 하나(위 구독과 같은 것)
+  http.get(apiUrl("/license"), () => HttpResponse.json(activeLicense())),
   // 사용량(계획 87): 기본은 계량이 없는 서버(옛 서버·섞인 판 — 404 `metering_unavailable`). VM 모니터 탭의 네트워크 차트 머리가 읽는다.
   http.get(apiUrl("/usage/*"), () =>
     HttpResponse.json(
@@ -204,3 +206,38 @@ export const server = setupServer(
     }),
   ),
 );
+
+/** 노드 기준 키 하나가 유효한 라이선스 상태(계획 119) */
+export function activeLicense() {
+  return {
+    state: "active",
+    metric: "node",
+    used: 1,
+    entitled: 10,
+    used_nodes: 1,
+    used_cores: 16,
+    customer: "Example",
+    level: "standard",
+    ends_at: 4102444800,
+    join_blocked: false,
+    updates_until: 4102444800,
+    updates_blocked: false,
+    keys: [
+      {
+        fingerprint: "0123456789ab",
+        state: "active",
+        id: "sub-1",
+        customer: "Example",
+        level: "standard",
+        metric: "node",
+        quantity: 10,
+        term: "subscription",
+        starts_at: 1767225600,
+        expires_at: 4102444800,
+        format: 2,
+      },
+    ],
+    nodes: [{ name: "node1", sockets: 1, cores: 4, counted_cores: 16 }],
+    cluster_id: "ab".repeat(32),
+  };
+}

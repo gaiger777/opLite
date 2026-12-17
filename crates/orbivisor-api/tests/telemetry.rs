@@ -267,7 +267,7 @@ async fn reset_id_creates_the_settings_and_hides_the_key() {
     assert_eq!(status, StatusCode::OK, "{got}");
     assert_ne!(telemetry_id(&got), first);
     assert!(!got.to_string().contains(&key), "{got}");
-    assert_eq!(stored(&env).unwrap().spec.subscription, Some(key));
+    assert_eq!(stored(&env).unwrap().spec.license_keys(), vec![key]);
 }
 
 #[tokio::test]

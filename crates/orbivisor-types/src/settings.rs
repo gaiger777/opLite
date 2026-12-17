@@ -31,6 +31,11 @@ pub struct SettingsSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(ignore))]
     pub subscription: Option<String>,
+    /// 라이선스 키 문자열 목록(계획 119, 넣은 순서). `subscription`의 키는 이 목록 앞의 키로 읽는다([`SettingsSpec::license_keys`]).
+    /// API는 내보내지 않는다. 비면 쓰지 않아 옛 노드도 설정을 계속 푼다(쓰기는 기능 `license-keys` 뒤).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(ignore))]
+    pub licenses: Vec<String>,
     /// 옵트인 텔레메트리. 기본값(꺼짐, 끝점 없음)이면 쓰지 않아 옛 노드도 설정을 계속 푼다.
     #[serde(default, skip_serializing_if = "TelemetrySettings::is_default")]
     #[cfg_attr(feature = "openapi", schema(default))]
@@ -442,6 +447,15 @@ impl SettingsSpec {
         self.migration.clone().unwrap_or_default()
     }
 
+    /// 저장된 라이선스 키(옛 칸 `subscription`의 키가 먼저, 그다음 `licenses`)
+    pub fn license_keys(&self) -> Vec<String> {
+        self.subscription
+            .iter()
+            .chain(&self.licenses)
+            .cloned()
+            .collect()
+    }
+
     /// 투표 멤버 상한. 없거나 고를 수 없는 값이면 기본값이다.
     pub fn voter_limit(&self) -> usize {
         let n = self.voters.filter(|n| VOTER_LIMITS.contains(n));
@@ -666,6 +680,7 @@ mod tests {
                 channel: Channel::Testing,
             },
             subscription: None,
+            licenses: vec![],
             telemetry: TelemetrySettings::default(),
             web_origins: vec![],
             api_names: vec![],
@@ -705,6 +720,18 @@ mod tests {
             serde_json::json!({ "updates": { "channel": "testing" }, "subscription": "opl1.a.b" })
         );
         assert_eq!(serde_json::from_value::<SettingsSpec>(json).unwrap(), spec);
+        // 계획 119: 키 목록도 있을 때만 쓰고, 옛 칸의 키가 앞에 온다.
+        let spec = SettingsSpec {
+            licenses: vec!["opl2.c.d".into()],
+            ..spec
+        };
+        let json = serde_json::to_value(&spec).unwrap();
+        assert_eq!(json["licenses"], serde_json::json!(["opl2.c.d"]));
+        assert_eq!(serde_json::from_value::<SettingsSpec>(json).unwrap(), spec);
+        assert_eq!(
+            spec.license_keys(),
+            vec!["opl1.a.b".to_string(), "opl2.c.d".into()]
+        );
     }
 
     /// 허용 출처도 비어 있으면 쓰지 않는다.

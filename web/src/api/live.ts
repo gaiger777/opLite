@@ -112,6 +112,11 @@ export const SETTINGS_KIND = "settings";
 export const SETTINGS_KEY = ["settings"] as const;
 /** 구독 상태(`GET /subscription`). 키는 설정에 있으므로 설정이 바뀌거나 다시 연결하면 다시 읽는다. */
 export const SUBSCRIPTION_KEY = ["subscription"] as const;
+/**
+ * 라이선스 상태(`GET /license`, 계획 119). 구독 키 밑에 두어 구독 상태를 다시 읽을 때(설정 변경·노드 합류·다시 연결) 함께
+ * 다시 읽는다.
+ */
+export const LICENSE_KEY = ["subscription", "license"] as const;
 /** 구독 상태를 다시 읽는 주기(만료는 시각으로 정해진다) */
 export const SUBSCRIPTION_REFRESH_MS = 60 * 60 * 1000;
 
@@ -250,6 +255,19 @@ export function useSubscription() {
   return useQuery({
     queryKey: SUBSCRIPTION_KEY,
     queryFn: () => call(client.GET("/subscription")),
+    staleTime: Infinity,
+    refetchInterval: SUBSCRIPTION_REFRESH_MS,
+    enabled: readable,
+  });
+}
+
+/** 라이선스 상태(키 목록·사용/권리·유예). 구독 상태와 같이 한 시간마다 다시 읽는다. */
+export function useLicense() {
+  const readable = usePermissions().reads("settings");
+  const client = useApi();
+  return useQuery({
+    queryKey: LICENSE_KEY,
+    queryFn: () => call(client.GET("/license")),
     staleTime: Infinity,
     refetchInterval: SUBSCRIPTION_REFRESH_MS,
     enabled: readable,

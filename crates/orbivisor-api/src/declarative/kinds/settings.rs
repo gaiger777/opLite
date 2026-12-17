@@ -26,7 +26,7 @@ use crate::settings::{SettingsPatch, patch_settings};
 use crate::state::AppState;
 
 /// 제 API로 바꾸는 칸(매니페스트에 없다)
-const SERVER: [&str; 2] = ["subscription", "image_catalog"];
+const SERVER: [&str; 3] = ["subscription", "licenses", "image_catalog"];
 /// `PATCH /settings`가 바꾸는 칸
 const PATCHABLE: &[&str] = &[
     "updates",

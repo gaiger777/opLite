@@ -397,7 +397,13 @@ impl Updates {
                 return false;
             }
         };
-        let auth = self.sync_auth(&spec);
+        let auth = match crate::subscription::context(cluster) {
+            Ok(ctx) => self.sync_auth(&spec, &ctx),
+            Err(e) => {
+                tracing::warn!(error = %e, "cannot read the nodes for the APT credentials");
+                false
+            }
+        };
         if self.config.apt_url.is_empty() {
             return auth;
         }
@@ -421,9 +427,10 @@ impl Updates {
     }
 
     /// 인증 파일을 설정 `spec`에 맞춘다. 새로 썼으면 true다.
-    fn sync_auth(&self, spec: &SettingsSpec) -> bool {
+    fn sync_auth(&self, spec: &SettingsSpec, ctx: &crate::subscription::LicenseContext) -> bool {
         let path = &self.config.auth_file;
-        let contents = auth_contents(&self.config.apt_url, spec);
+        let credential = crate::subscription::apt_credential(spec, ctx);
+        let contents = auth_contents(&self.config.apt_url, spec, credential.as_ref());
         match write_auth(path, contents.as_deref()) {
             Ok(AuthOutcome::Written) => {
                 tracing::info!(file = %path.display(), "wrote the APT credentials");
@@ -678,21 +685,19 @@ fn apt_host(url: &str) -> Option<&str> {
     (!host.is_empty() && !host.contains(char::is_whitespace)).then_some(host)
 }
 
-/// 설정 `spec`에 맞는 인증 파일 내용. enterprise 채널이고 저장된 구독 키의 서명이 맞을 때만 있다(만료는
-/// 보지 않는다 — 저장소가 거절하면 업데이트 확인 오류에 보인다). 로그인은 구독 id, 비밀번호는 키
-/// 문자열의 SHA-256 16진수다.
-pub(crate) fn auth_contents(url: &str, spec: &SettingsSpec) -> Option<String> {
+/// 설정 `spec`에 맞는 인증 파일 내용. enterprise 채널이고 쓸 키(`credential` — [`crate::subscription::apt_credential`]:
+/// 서명이 맞고, 라이선스 유예가 지나 업데이트가 막히지 않음)가 있을 때만 있다. 끝난 키도 유예 동안은 쓴다(저장소가
+/// 거절하면 업데이트 확인 오류에 보인다). 로그인은 키 id, 비밀번호는 키 문자열의 SHA-256 16진수다.
+pub(crate) fn auth_contents(
+    url: &str,
+    spec: &SettingsSpec,
+    credential: Option<&crate::subscription::AptCredential>,
+) -> Option<String> {
     if url.is_empty() || spec.updates.channel != Channel::Enterprise {
         return None;
     }
-    let key = spec.subscription.as_deref()?;
-    let license = match subscription::verify(key, &subscription::license_keys()) {
-        Ok(license) => license,
-        Err(e) => {
-            tracing::warn!(error = %e, "cannot use the subscription key for the APT credentials");
-            return None;
-        }
-    };
+    let credential = credential?;
+    let (license_id, key) = (&credential.id, &credential.key);
     let Some(host) = apt_host(url) else {
         tracing::warn!(
             url,
@@ -701,17 +706,17 @@ pub(crate) fn auth_contents(url: &str, spec: &SettingsSpec) -> Option<String> {
         return None;
     };
     // 키 검사가 id를 이미 막지만, 한 줄 형식이 깨지지 않게 다시 확인한다.
-    if !auth_field_ok(host) || !auth_field_ok(&license.id) {
+    if !auth_field_ok(host) || !auth_field_ok(license_id) {
         tracing::warn!(
             url,
-            id = license.id,
+            id = license_id,
             "the APT host or subscription id has spaces or control characters; not writing the APT credentials"
         );
         return None;
     }
     Some(format!(
         "{SOURCES_MARK}\nmachine {host} login {} password {}\n",
-        license.id,
+        license_id,
         hex::encode(Sha256::digest(key.as_bytes()))
     ))
 }
@@ -873,6 +878,8 @@ async fn run_agent(
                 if upgrading(&cluster, node) {
                     tracing::debug!("skipping the update check during an upgrade");
                 } else {
+                    // 라이선스 유예는 설정이 바뀌지 않아도 끝나므로 확인 때마다 인증 파일도 다시 맞춘다(계획 119).
+                    updates.sync_sources(&cluster);
                     tokio::select! {
                         _ = &mut shutdown => return,
                         result = updates.refresh(&cluster, node) => {
@@ -1011,6 +1018,7 @@ pub async fn upgrade_node(
     check_updates_supported(&node)?;
     check_online(&state, node.id)?;
     crate::cluster::require_upgraded(&state.cluster)?;
+    check_license(&state.cluster)?;
     // 이 프로세스에 함께 온 요청이 둘 다 검사를 지나 업그레이드 둘을 만들지 않게 한다. 다른 노드로 온
     // 요청과의 경합은 실행기가 막는다(`other_upgrade`).
     static REQUESTS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -1030,6 +1038,30 @@ pub async fn upgrade_node(
     }
     let task = create_task(&state.cluster, TaskOp::NodeUpgrade, node.id, node.id).await?;
     Ok((StatusCode::ACCEPTED, Json(task)))
+}
+
+/// enterprise 채널인데 라이선스가 업데이트를 덮지 않으면(초과·만료 유예 뒤, 영구형 유지보수 끝 + 30일 뒤) 409
+/// `license_required`. 다른 채널은 보지 않는다.
+fn check_license(cluster: &Cluster) -> Result<(), ApiError> {
+    let settings = crate::settings::current(cluster)?;
+    if settings.spec.updates.channel != Channel::Enterprise {
+        return Ok(());
+    }
+    let ctx = crate::subscription::context(cluster)?;
+    let status = crate::subscription::status_of(&settings.spec, &ctx);
+    if !status.updates_blocked {
+        return Ok(());
+    }
+    Err(ApiError::conflict(
+        "license_required",
+        match status.updates_until {
+            Some(until) if status.state == orbivisor_types::subscription::SubscriptionState::Active => format!(
+                "the license covers enterprise updates until {} (plus 30 days); add a maintenance renewal key first",
+                subscription::date(until)
+            ),
+            _ => "the license is short and the 30-day grace period is over; add a license key before upgrading from the enterprise channel".to_string(),
+        },
+    ))
 }
 
 #[cfg(test)]
@@ -1421,21 +1453,41 @@ Conf orbivisor (1:0.2.1~rc1 opLite:trixie [amd64])
         );
     }
 
-    /// enterprise 채널이고 서명이 맞는 키가 있을 때만 쓴다. 만료된 키도 쓴다(저장소가 판단한다).
+    /// 노드가 없는 클러스터에서 `spec`의 인증 파일 내용
+    fn auth(url: &str, spec: &SettingsSpec) -> Option<String> {
+        // 키보다 먼저 있던 노드 하나(끝난 키는 그때부터 부족이다)
+        let ctx = crate::subscription::LicenseContext {
+            nodes: vec![orbivisor_types::license::CountedNode {
+                name: "n1".into(),
+                witness: false,
+                sockets: 1,
+                cores: 4,
+                joined_at: 0,
+            }],
+            cluster_id: String::new(),
+        };
+        auth_contents(
+            url,
+            spec,
+            crate::subscription::apt_credential(spec, &ctx).as_ref(),
+        )
+    }
+
+    /// enterprise 채널이고 서명이 맞는 키가 있을 때만 쓴다. 끝난 키도 유예 동안은 쓰고, 유예가 지나면 쓰지 않는다(계획 119).
     #[test]
     fn auth_contents_need_the_enterprise_channel_and_a_signed_key() {
-        let key = dev_key(1_700_000_000 + 86_400);
+        let key = dev_key(now() + 86_400);
         let url = "https://user@apt.example.com:8443/orbivisor?x#y";
         let password = hex::encode(Sha256::digest(key.as_bytes()));
         assert_eq!(
-            auth_contents(url, &spec(Channel::Enterprise, Some(&key))).unwrap(),
+            auth(url, &spec(Channel::Enterprise, Some(&key))).unwrap(),
             format!(
                 "# managed by opld; edits are overwritten\n\
                  machine apt.example.com:8443 login sub-1 password {password}\n"
             )
         );
         assert_eq!(
-            auth_contents(
+            auth(
                 "http://apt.example.com",
                 &spec(Channel::Enterprise, Some(&key))
             )
@@ -1445,17 +1497,16 @@ Conf orbivisor (1:0.2.1~rc1 opLite:trixie [amd64])
             .unwrap(),
             format!("machine apt.example.com login sub-1 password {password}")
         );
-        assert_eq!(auth_contents(url, &spec(Channel::Stable, Some(&key))), None);
-        assert_eq!(
-            auth_contents(url, &spec(Channel::Testing, Some(&key))),
-            None
-        );
-        assert_eq!(auth_contents(url, &spec(Channel::Enterprise, None)), None);
+        assert_eq!(auth(url, &spec(Channel::Stable, Some(&key))), None);
+        assert_eq!(auth(url, &spec(Channel::Testing, Some(&key))), None);
+        assert_eq!(auth(url, &spec(Channel::Enterprise, None)), None);
         let tampered = format!("{key}x");
-        assert_eq!(
-            auth_contents(url, &spec(Channel::Enterprise, Some(&tampered))),
-            None
-        );
+        assert_eq!(auth(url, &spec(Channel::Enterprise, Some(&tampered))), None);
+        // 끝난 지 30일이 지난 키는 쓰지 않는다(라이선스 유예 뒤).
+        let old = dev_key(now() - 31 * 86_400);
+        assert_eq!(auth(url, &spec(Channel::Enterprise, Some(&old))), None);
+        let recent = dev_key(now() - 86_400);
+        assert!(auth(url, &spec(Channel::Enterprise, Some(&recent))).is_some());
         for bad in [
             "",
             "apt.example.com",
@@ -1464,7 +1515,7 @@ Conf orbivisor (1:0.2.1~rc1 opLite:trixie [amd64])
             "https://apt.exam\u{7}ple.com",
         ] {
             assert_eq!(
-                auth_contents(bad, &spec(Channel::Enterprise, Some(&key))),
+                auth(bad, &spec(Channel::Enterprise, Some(&key))),
                 None,
                 "{bad}"
             );

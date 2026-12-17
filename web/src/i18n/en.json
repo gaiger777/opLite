@@ -66,6 +66,10 @@
     "cluster_upgrading": "The cluster is being upgraded: {{message}}",
     "subscription_required": "An active subscription is required for the enterprise channel.",
     "invalid_subscription_key": "The subscription key is not valid: {{message}}",
+    "license_metric_mismatch": "This cluster counts licenses differently: {{message}}",
+    "license_exists": "This key is already added: {{message}}",
+    "license_exceeded": "The license is short: {{message}}",
+    "license_required": "The license does not cover this update: {{message}}",
     "telemetry_endpoint_required": "Set a telemetry endpoint first. This build has no default endpoint.",
     "no_role": "Your directory account has no role in Orbivisor. Ask an administrator to map one of your groups.",
     "realm_unavailable": "Cannot reach the directory of this realm. Try again later or ask an administrator.",
@@ -282,7 +286,7 @@
     "vmList": "VMs",
     "replication": "Remote replication",
     "general": "General",
-    "subscription": "Subscription",
+    "subscription": "License",
     "new": "New",
     "main": "Main",
     "breadcrumb": "Breadcrumb",
@@ -3354,12 +3358,18 @@
     "noNodes": "No nodes.",
     "mixedVersions": "Nodes run different Orbivisor versions ({{versions}}). Finish the upgrade on every node.",
     "subscription": {
-      "none": "This cluster has no subscription.",
-      "invalid": "The subscription key does not match this build.",
-      "expired": "The subscription expired on {{date}}.",
-      "over_limit": "The cluster has {{used}} nodes, but the subscription covers {{limit}}.",
-      "expiring": "The subscription expires on {{date}}.",
-      "manage": "Subscription settings",
+      "none": "This cluster has no license key.",
+      "invalid": "The license keys cannot be used with this build.",
+      "expired": "The license ended on {{date}}. After 30 days, adding nodes and enterprise updates stop.",
+      "over_limit": "The license is short: {{used}} {{unit}} in use, {{limit}} licensed.",
+      "blocked": "The license has been short for over 30 days ({{used}} / {{limit}} {{unit}}): adding nodes and enterprise updates are blocked. VMs keep running.",
+      "expiring": "The license ends on {{date}}.",
+      "shortfall": "On {{date}} a key ends and the license drops to {{limit}} {{unit}} ({{used}} in use).",
+      "units": {
+        "node": "nodes",
+        "core": "cores"
+      },
+      "manage": "License settings",
       "dismiss": "Hide for 7 days"
     },
     "health": "Cluster health",
@@ -3387,31 +3397,90 @@
     },
     "enterpriseHint": "Enterprise needs an active subscription key.",
     "subscription": {
-      "title": "Subscription",
-      "states": {
-        "none": "No subscription",
-        "active": "Active",
-        "expired": "Expired",
-        "invalid": "Invalid key",
-        "over_limit": "Over the node limit"
-      },
       "development": "Development key",
       "customer": "Customer",
       "level": "Level",
       "levels": {
         "standard": "Standard",
         "premium": "Premium"
+      }
+    },
+    "license": {
+      "title": "License",
+      "states": {
+        "none": "No license",
+        "active": "Active",
+        "expired": "Expired",
+        "invalid": "Invalid key",
+        "over_limit": "Short"
       },
-      "nodes": "Nodes",
-      "expires": "Expires",
-      "key": "Subscription key",
-      "keyHint": "Paste the key you received after purchase (it starts with opl1.). It unlocks the enterprise update channel.",
-      "apply": "Apply key",
-      "applied": "Subscription key applied.",
-      "remove": "Remove key",
-      "removeTitle": "Remove the subscription key?",
-      "removeDescription": "The cluster will have no subscription. Nodes on the enterprise channel stop getting updates.",
-      "removed": "Subscription key removed."
+      "units": {
+        "node": "nodes",
+        "core": "cores"
+      },
+      "metric": "Counted by",
+      "metricShort": {
+        "node": "Non-witness nodes",
+        "core": "Physical cores of non-witness nodes, at least 16 per CPU socket, no hyper-threads"
+      },
+      "usage": "Used / licensed ({{unit}})",
+      "usageShort": "The sum of the keys valid now",
+      "ends": "Earliest end",
+      "endsShort": "The first subscription key to end",
+      "grace": "Grace period",
+      "graceShort": "After 30 days short, adding nodes and enterprise updates stop. Running VMs are never stopped.",
+      "graceValue": "Short since {{since}} — until {{until}}",
+      "updates": "Updates",
+      "updatesShort": "Enterprise channel builds",
+      "updatesUntil": "Until {{date}}",
+      "updatesBlocked": "Blocked (grace period over)",
+      "blocked": "The license has been short for more than 30 days: adding nodes and enterprise updates are blocked. VMs keep running.",
+      "buildAfterSupport": "This build was made after the maintenance period of your perpetual keys. Add a maintenance renewal key.",
+      "shortfall": "On {{date}} the license drops to {{entitled}} {{unit}} while {{used}} are in use.",
+      "keys": "Keys",
+      "noKeys": "No license keys. Every feature works without one.",
+      "keyId": "Key",
+      "quantity": "Quantity",
+      "term": "Type",
+      "terms": {
+        "subscription": "Subscription",
+        "perpetual": "Perpetual"
+      },
+      "period": "Period",
+      "perpetualPeriod": "{{start}} – (support until {{support}})",
+      "bound": "(bound)",
+      "keyStates": {
+        "active": "Valid",
+        "pending": "Not started",
+        "expired": "Ended",
+        "replaced": "Replaced",
+        "wrong_cluster": "Other cluster",
+        "wrong_metric": "Other metric",
+        "invalid": "Invalid"
+      },
+      "replacedBy": "by {{id}}",
+      "remove": "Remove",
+      "removeNamed": "Remove key {{id}}",
+      "removeTitle": "Remove key {{id}}?",
+      "removeDescription": "Its quantity is no longer counted. If the license becomes short, the 30-day grace period starts.",
+      "removed": "License key removed.",
+      "add": "Add a key",
+      "keyLabel": "License key",
+      "keyHint": "Paste the key (opl2. or opl1.), choose a file or drop it here, then check what it changes.",
+      "fromFile": "Choose a file",
+      "preview": "Preview",
+      "apply": "Add key",
+      "added": "License key added.",
+      "previewTitle": "If you add this key",
+      "previewChange": "{{unit}}: {{used}} used, licensed {{before}} → {{after}}",
+      "previewKey": "{{id}}: {{quantity}} {{unit}}, {{term}} — {{state}}",
+      "previewRetires": "Retires {{ids}} when it starts.",
+      "clusterId": "Cluster ID",
+      "clusterIdShort": "Send this to your supplier for a key bound to this cluster (no internet check).",
+      "copyClusterId": "Copy the cluster ID",
+      "report": "Usage report",
+      "reportShort": "A file signed by the cluster CA with the node and core counts, for your supplier's audit.",
+      "download": "Download"
     },
     "telemetry": {
       "title": "Usage reports (telemetry)",
@@ -6348,7 +6417,7 @@
       }
     },
     "subscription": {
-      "intro": "A subscription key unlocks the enterprise update channel and support. Every feature works without one."
+      "intro": "License keys entitle the cluster to support and the enterprise update channel. Keys stack: the license is the sum of the keys valid now. Every feature works without a key, and running VMs are never stopped by the license."
     },
     "sdn": {
       "intro": "Builds virtual switches and routers across the nodes, so a VM keeps the same private network on any node. (Similar to VMware NSX.)",

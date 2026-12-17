@@ -388,10 +388,15 @@ enum Cmd {
         #[command(subcommand)]
         cmd: SettingsCmd,
     },
-    /// 구독 키와 상태. 구독은 기능을 막지 않는다.
+    /// 구독 키와 상태(옛 명령 — 키 하나). 여러 키·코어 기준은 `license`.
     Subscription {
         #[command(subcommand)]
         cmd: SubscriptionCmd,
+    },
+    /// 라이선스: 키 목록(여러 키의 합), 사용/권리, 유예, 노드 더하기 검사, 사용 보고서, 클러스터 ID
+    License {
+        #[command(subcommand)]
+        cmd: crate::license::LicenseCmd,
     },
     /// 옵트인 텔레메트리(기본 꺼짐). 켜면 리더가 하루 한 번 클러스터 규모를 보낸다.
     Telemetry {
@@ -5932,7 +5937,7 @@ enum SubscriptionCmd {
     /// 구독 키를 넣는다(있던 키는 바꾼다).
     #[command(group(ArgGroup::new("source").required(true).args(["key", "file"])))]
     Set {
-        /// `opl1.<payload>.<signature>`
+        /// `opl2.<payload>.<signature>`(옛 `opl1`도)
         key: Option<String>,
         /// 키가 든 파일(`-`면 표준 입력)
         #[arg(long)]
@@ -7801,7 +7806,7 @@ pub(crate) fn parse_size(s: &str) -> Result<u64, String> {
         .ok_or_else(|| format!("size {s:?} is too large"))
 }
 
-fn read_password(file: Option<&PathBuf>, prompt: &str) -> anyhow::Result<String> {
+pub(crate) fn read_password(file: Option<&PathBuf>, prompt: &str) -> anyhow::Result<String> {
     match file {
         Some(path) => Ok(std::fs::read_to_string(path)
             .with_context(|| format!("cannot read {}", path.display()))?
@@ -7812,7 +7817,7 @@ fn read_password(file: Option<&PathBuf>, prompt: &str) -> anyhow::Result<String>
 }
 
 /// 표준 입력의 구독 키(앞뒤 공백을 다듬음). 키를 명령줄에 두지 않으려고 쓴다.
-fn read_stdin_key(input: &mut dyn std::io::Read) -> anyhow::Result<String> {
+pub(crate) fn read_stdin_key(input: &mut dyn std::io::Read) -> anyhow::Result<String> {
     let mut key = String::new();
     input
         .read_to_string(&mut key)
@@ -8816,6 +8821,7 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
             forecast(&client, window, vcpu_ratio, json_out, out).await?
         }
         Cmd::Subscription { cmd } => subscription(&client, cmd, json_out, out).await?,
+        Cmd::License { cmd } => crate::license::license(&client, cmd, json_out, out).await?,
         Cmd::Telemetry { cmd } => telemetry(&client, cmd, json_out, out).await?,
         Cmd::Alert { cmd } => alert(&client, cmd, json_out, out, &mut std::io::stderr()).await?,
         Cmd::Notify { cmd } => notify(&client, cmd, json_out, out).await?,

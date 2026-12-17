@@ -976,6 +976,7 @@ pub const FEATURES: &[&str] = &[
     IMAGE_LIBRARY,
     HA_FLAP,
     CLUSTER_UPGRADE,
+    LICENSE_KEYS,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -1221,6 +1222,9 @@ pub const HA_FLAP: &str = "ha-flap";
 /// `migration`. 옛 노드는 새 종류·Task를 풀지 못하고 설정의 새 칸을 모르므로 모든 노드가 알릴
 /// 때만 만들고 쓴다(409 `cluster_upgrading`). 입장 제어 자체(기다리기·몫)는 기능과 상관없이 새 노드의 이동에 늘 걸린다.
 pub const CLUSTER_UPGRADE: &str = "cluster-upgrade";
+/// 라이선스 키 목록(계획 119): 설정 `licenses`(여러 키, `opl2`), `/license/keys` 넣기·지우기, 옛 `PUT·DELETE /subscription`.
+/// 옛 노드는 새 칸이 든 설정을 풀지 못하므로 모든 노드가 알릴 때만 키 목록을 쓴다(409 `cluster_upgrading`).
+pub const LICENSE_KEYS: &str = "license-keys";
 
 /// S3 저장소의 시점 되돌리기(계획 78 §4.2): Task `backup-store-recover`, 저장소 `protection`·`last_recover`. 옛 노드는
 /// 그 Task를 풀지 못하고 새 칸을 버리므로 모든 노드가 알릴 때만 Task를 만들고 칸을 쓴다(계획 78-3에서 알린다).
@@ -2048,6 +2052,7 @@ mod tests {
                 "image-library",
                 "ha-flap",
                 "cluster-upgrade",
+                "license-keys",
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
@@ -2325,11 +2330,18 @@ mod tests {
         assert!(FEATURES.contains(&HA_FLAP));
     }
 
-    /// 계획 118: 클러스터 업그레이드는 `FEATURES` 끝에 알린다.
+    /// 계획 118: 클러스터 업그레이드를 알린다.
     #[test]
     fn cluster_upgrade_feature() {
         assert_eq!(CLUSTER_UPGRADE, "cluster-upgrade");
-        assert_eq!(FEATURES.last(), Some(&CLUSTER_UPGRADE));
+        assert!(FEATURES.contains(&CLUSTER_UPGRADE));
+    }
+
+    /// 계획 119: 라이선스 키 목록은 `FEATURES` 끝에 알린다.
+    #[test]
+    fn license_keys_feature() {
+        assert_eq!(LICENSE_KEYS, "license-keys");
+        assert_eq!(FEATURES.last(), Some(&LICENSE_KEYS));
     }
 
     /// 계획 107-1: 내장 DHCP 상태가 없으면 옛 노드 상태 그대로, 있으면 왕복한다(오류가 없으면 쓰지 않는다).

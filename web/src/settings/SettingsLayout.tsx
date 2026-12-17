@@ -45,8 +45,8 @@ const TOC: { key: string; entries: TocEntry[] }[] = [
       { key: "updates", icon: RefreshCw, to: "/settings/updates" },
       { key: "ha", icon: HeartPulse, to: "/settings/ha" },
       { key: "resources", icon: Cpu, to: "/settings/resources" },
-      // 구독(계획 85-7 — 설정 목차의 한 항목, 사이드바 "구독"도 이 주소)
-      { key: "subscription", icon: KeyRound, to: "/settings/subscription" },
+      // 라이선스(계획 119 — 설정 목차의 한 항목, 사이드바 "라이선스"도 이 주소)
+      { key: "subscription", icon: KeyRound, to: "/settings/license" },
     ],
   },
   {
