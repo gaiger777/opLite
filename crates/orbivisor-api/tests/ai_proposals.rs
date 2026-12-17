@@ -382,6 +382,13 @@ async fn a_proposal_is_previewed_by_the_server_and_applied_as_the_approver() {
             "warnings": [] })
     );
     assert_eq!(card["blocked"], false);
+    // 제안 카드가 답이다 — 인용이 없어도 "근거 없음" 알림은 붙지 않는다.
+    assert!(
+        !events
+            .iter()
+            .any(|e| e["type"] == "notice" && e["code"] == "no_evidence"),
+        "{events:#?}"
+    );
     assert_eq!(
         card["expires"].as_u64().unwrap() - card["created"].as_u64().unwrap(),
         15 * 60 * 1000
