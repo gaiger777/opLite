@@ -194,3 +194,34 @@ export function IpMapPicker({
     </Dialog>
   );
 }
+
+/**
+ * IP 맵 단추: 누르면 고르기 창을 연다. `cidr`가 없으면(서브넷이 있는 네트워크) 서버가 첫 서브넷을 보이고, LAN은 칸의 주소로 정한
+ * 범위가 있어야 한다(없으면 단추가 꺼지고 까닭을 띄움).
+ */
+export function IpMapButton({
+  needsRange = false,
+  ...props
+}: Omit<Parameters<typeof IpMapPicker>[0], "onClose"> & {
+  /** 범위를 꼭 줘야 하는 네트워크(서브넷 없는 LAN) */
+  needsRange?: boolean;
+}) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  const off = needsRange && !props.cidr;
+  return (
+    <>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        disabled={off || !props.network}
+        title={off ? t("ipMap.needAddress") : undefined}
+        onClick={() => setOpen(true)}
+      >
+        {t("ipMap.open")}
+      </Button>
+      {open && <IpMapPicker {...props} onClose={() => setOpen(false)} />}
+    </>
+  );
+}

@@ -69,6 +69,28 @@ export function NameFields() {
         )}
       </Field>
       <FolderSelect />
+      {b.s.base.kind === "blank" && (
+        <div className="flex min-w-0 items-center gap-2">
+          <Label htmlFor="vb-count" className="shrink-0">
+            {t("vmBuilder.batch.count")}
+          </Label>
+          <Input
+            id="vb-count"
+            type="number"
+            min={1}
+            max={MAX_BATCH}
+            className="w-20"
+            value={b.count}
+            disabled={b.busy}
+            onChange={(e) =>
+              b.setCount(Math.min(MAX_BATCH, Math.max(1, Math.floor(Number(e.target.value)) || 1)))
+            }
+          />
+          {b.count > 1 && (
+            <span className="text-xs text-muted-foreground">{t("vmBuilder.batch.countHelp")}</span>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -185,27 +207,6 @@ export function CreateBar({
             onCheckedChange={(c) => b.edit({ start: c === true })}
           />
           <Label htmlFor="vb-start">{t("vmForm.startAfter")}</Label>
-          {b.s.base.kind === "blank" && (
-            <>
-              <Label htmlFor="vb-count" className="ml-2">
-                {t("vmBuilder.batch.count")}
-              </Label>
-              <Input
-                id="vb-count"
-                type="number"
-                min={1}
-                max={MAX_BATCH}
-                className="w-16"
-                value={b.count}
-                disabled={b.busy}
-                onChange={(e) =>
-                  b.setCount(
-                    Math.min(MAX_BATCH, Math.max(1, Math.floor(Number(e.target.value)) || 1)),
-                  )
-                }
-              />
-            </>
-          )}
         </>
       }
     />

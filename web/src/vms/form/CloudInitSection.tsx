@@ -15,6 +15,8 @@ import {
   userDataWarning,
   validateKeys,
 } from "@/vms/cloudInit";
+import { IpMapButton } from "@/sdn/IpMapPicker";
+import { cidrOf } from "@/sdn/ipMap";
 import type { VmFormValues } from "@/vms/form";
 
 const TEXTAREA =
@@ -199,13 +201,25 @@ export function CloudInitSection({
                         info="vmForm.ciAddress"
                       >
                         {(a11y) => (
-                          <Input
-                            id={`ci-${i}-ipv4-address`}
-                            {...a11y}
-                            placeholder="10.0.0.5/24"
-                            value={net.ipv4Address}
-                            onChange={(e) => setNet(i, { ipv4Address: e.target.value })}
-                          />
+                          <div className="flex gap-2">
+                            <Input
+                              id={`ci-${i}-ipv4-address`}
+                              {...a11y}
+                              placeholder="10.0.0.5/24"
+                              value={net.ipv4Address}
+                              onChange={(e) => setNet(i, { ipv4Address: e.target.value })}
+                            />
+                            <IpMapButton
+                              needsRange
+                              network={values.nics[i]?.network ?? ""}
+                              cidr={staticRange(net.ipv4Address, net.ipv4Gateway)}
+                              gateway={net.ipv4Gateway.trim() || null}
+                              value={net.ipv4Address.split("/")[0] || null}
+                              onPick={(ip) =>
+                                setNet(i, { ipv4Address: `${ip}/${prefixOf(net.ipv4Address)}` })
+                              }
+                            />
+                          </div>
                         )}
                       </Field>
                       <Field
@@ -367,4 +381,16 @@ export function CloudInitSection({
       </CardContent>
     </Card>
   );
+}
+
+/** 주소 칸(`a.b.c.d/p`)의 접두사(없으면 24) */
+function prefixOf(address: string): number {
+  const p = Number(address.split("/")[1]);
+  return Number.isInteger(p) && p >= 16 && p <= 30 ? p : 24;
+}
+
+/** IP 맵으로 볼 범위: 주소 칸, 없으면 게이트웨이와 접두사 */
+function staticRange(address: string, gateway: string): string | null {
+  const ip = address.split("/")[0]?.trim() || gateway.trim();
+  return ip ? cidrOf(ip, prefixOf(address)) : null;
 }
