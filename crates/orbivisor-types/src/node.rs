@@ -2085,6 +2085,7 @@ mod tests {
                 "api-token-policy",
                 "pdu-power",
                 "vm-batch",
+                "ai-openai-compatible",
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
@@ -2396,7 +2397,14 @@ mod tests {
     #[test]
     fn vm_batch_feature() {
         assert_eq!(VM_BATCH, "vm-batch");
-        assert_eq!(FEATURES.last(), Some(&VM_BATCH));
+        assert!(FEATURES.contains(&VM_BATCH));
+    }
+
+    /// 계획 125-1: 로컬 모델(OpenAI 호환)은 `FEATURES` 끝에 알린다.
+    #[test]
+    fn ai_openai_compatible_feature() {
+        assert_eq!(AI_OPENAI_COMPATIBLE, "ai-openai-compatible");
+        assert_eq!(FEATURES.last(), Some(&AI_OPENAI_COMPATIBLE));
     }
 
     /// 계획 107-1: 내장 DHCP 상태가 없으면 옛 노드 상태 그대로, 있으면 왕복한다(오류가 없으면 쓰지 않는다).
