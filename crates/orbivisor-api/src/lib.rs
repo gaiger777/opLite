@@ -15,6 +15,7 @@ mod authz_routes;
 pub mod backup_api;
 mod backup_jobs;
 mod backup_locks;
+mod backup_preview;
 mod backup_receive;
 mod backup_stores;
 mod backup_suspicion;
@@ -108,6 +109,7 @@ mod permissions;
 pub mod placement;
 mod placement_api;
 pub mod placement_board;
+mod placement_preview;
 mod placement_rules;
 mod pool_import;
 mod pools;
@@ -568,6 +570,7 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(flows::live_flows))
         .routes(routes!(flows::security_group_hits))
         .routes(routes!(security_groups::simulate_security_groups))
+        .routes(routes!(security_groups::check_security_groups))
         .routes(routes!(
             flow_watches::get_flow_watch,
             flow_watches::patch_flow_watch,
@@ -607,6 +610,7 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(ha_sim::simulate_ha))
         .routes(routes!(placement_api::list_recommendations))
         .routes(routes!(placement_api::apply_recommendation))
+        .routes(routes!(placement_preview::preview_placement_rule))
         .routes(routes!(
             r::list_placement_rules,
             placement_rules::create_placement_rule
@@ -743,6 +747,7 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
             backup_jobs::delete_backup_job
         ))
         .routes(routes!(backup_jobs::run_backup_job))
+        .routes(routes!(backup_preview::preview_backup_job))
         .routes(routes!(r::list_vm_imports))
         .routes(routes!(r::get_vm_import, vm_imports::delete_import))
         .routes(routes!(vm_imports::run_import))

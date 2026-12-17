@@ -438,6 +438,8 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     ("GET", "/security-groups/{key}", Read(SecurityGroup)),
     ("GET", "/security-groups/{key}/hits", Read(SecurityGroup)),
     ("POST", "/security-groups/-simulate", Handler),
+    // 통신 확인(계획 120): 끝 VM을 볼 수 있는지는 핸들러가
+    ("POST", "/security-groups/-check", Handler),
     (
         "PATCH",
         "/security-groups/{key}",
@@ -494,6 +496,8 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     ("POST", "/placement/recommendations/{id}/apply", Handler),
     ("GET", "/placement-rules", Root(ClusterRead)),
     ("POST", "/placement-rules", Root(ClusterAdmin)),
+    // 미리보기(계획 120): 만들기와 같은 권한(저장하지 않음)
+    ("POST", "/placement-rules/-preview", Root(ClusterAdmin)),
     ("GET", "/placement-rules/{key}", Root(ClusterRead)),
     ("PUT", "/placement-rules/{key}", Root(ClusterAdmin)),
     ("DELETE", "/placement-rules/{key}", Root(ClusterAdmin)),
@@ -711,6 +715,8 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     ),
     ("GET", "/backup-jobs", Root(ClusterRead)),
     ("POST", "/backup-jobs", Root(BackupJob)),
+    // 보관 미리보기(계획 120): 만들기와 같은 권한(저장하지 않음)
+    ("POST", "/backup-jobs/-preview", Root(BackupJob)),
     ("GET", "/backup-jobs/{key}", Root(ClusterRead)),
     ("PATCH", "/backup-jobs/{key}", Root(BackupJob)),
     ("DELETE", "/backup-jobs/{key}", Root(BackupJob)),

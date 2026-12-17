@@ -59,6 +59,48 @@
     "preset": {
       "spread": "Two on different nodes (hard)",
       "together": "Same node if possible"
+    },
+    "preview": {
+      "clean_one": "The {{count}} VM this rule picks already follows it. Nothing moves.",
+      "clean_other": "The {{count}} VMs this rule picks already follow it. Nothing moves.",
+      "breaking_one": "{{count}} of {{total}} picked VMs break this rule on their node now ({{moving}} can move).",
+      "breaking_other": "{{count}} of {{total}} picked VMs break this rule on their node now ({{moving}} can move).",
+      "soft": "{{at}} — a preferred rule only adds a penalty (no move; later placements avoid it).",
+      "stopped": "{{at}} — stopped. It goes to a node that fits the rule when it starts.",
+      "move": {
+        "off": "{{at}} → {{to}} fits (placement is off, so move it by hand).",
+        "recommend": "{{at}} → {{to}} (shown as a recommendation)",
+        "auto": "{{at}} → {{to}} (the balancer moves it)"
+      },
+      "stays": "{{at}} — stays: {{why}}.",
+      "why": {
+        "no_target": "no node fits the rule with room left",
+        "no_loads": "the leader's load summaries could not be read, so no target was computed",
+        "being moved by HA": "being moved by HA",
+        "busy with a task": "busy with a task",
+        "dedicated CPUs": "uses dedicated CPUs",
+        "hardware change not finished": "a hardware change is not finished",
+        "has disks on a node-local pool": "has disks on a node-local pool",
+        "kept together with other VMs by an affinity rule": "kept together with other VMs by an affinity rule",
+        "migrated recently": "migrated in the last hour",
+        "moved by the balancer recently": "moved by the balancer recently",
+        "moving to another cluster": "moving to another cluster",
+        "not placed": "not placed on a node",
+        "not running": "not running",
+        "pinned": "pinned (the balancer does not move it)",
+        "recovered by HA recently": "recovered by HA recently",
+        "relocated by HA recently": "relocated by HA recently",
+        "template": "template"
+      },
+      "more": "{{count}} more",
+      "mode": {
+        "off": "Placement mode is off, so saving moves nothing by itself (turn it on in Infrastructure › Availability › Placement).",
+        "recommend": "After saving, the next run (within 5 minutes) shows these moves as recommendations.",
+        "auto": "After saving, the balancer live-migrates them on its next run (within 5 minutes, two at a time)."
+      },
+      "noLoads": "The leader's load summaries could not be read, so no target nodes were computed.",
+      "hidden_one": "{{count}} VM you cannot see also breaks this rule.",
+      "hidden_other": "{{count}} VMs you cannot see also break this rule."
     }
   }
 }

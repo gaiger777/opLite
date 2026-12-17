@@ -16,6 +16,7 @@ import {
   useNotificationTargets,
 } from "@/alerts/alerts";
 import { conditionText } from "@/alerts/AlertRulesTab";
+import { AlertRulePreview } from "@/alerts/create/RulePreview";
 import { QuickTarget } from "@/alerts/create/target";
 import {
   applyRoot,
@@ -1169,6 +1170,8 @@ function ruleSpec(
           : [];
       },
       supported: (ctx) => treeReady(ctx.world),
+      // 지금 평가 결과(계획 120 — 조건을 바꿀 때마다 다시)
+      view: (r) => <AlertRulePreview t={t} preview={r} />,
     },
     presets: TEMPLATES.map((tpl) => ({
       id: tpl.id,

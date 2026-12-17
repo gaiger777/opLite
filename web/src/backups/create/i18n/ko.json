@@ -38,7 +38,23 @@
         "nightly": "매일 밤",
         "weekly": "매주"
       },
-      "sentence": "{{what}}을(를) {{where}}에 {{days}} {{at}}에 백업하고 {{keep}} 남깁니다."
+      "sentence": "{{what}}을(를) {{where}}에 {{days}} {{at}}에 백업하고 {{keep}} 남깁니다.",
+      "preview": {
+        "sentence": "앞으로 {{days}}일 동안 VM 하나에 백업 {{runs}}개를 만들고, 끝에 {{kept}}개가 남습니다(가장 오래된 것은 약 {{span}}일 전 것).",
+        "none": "앞으로 이 일정으로는 백업이 돌지 않습니다.",
+        "estimate_one": "VM {{count}}대 → 남는 백업 {{total}}개, 예상 저장 공간 {{bytes}}(최근 백업 크기로 셈 — VM {{sized}}대).",
+        "estimate_other": "VM {{count}}대 → 남는 백업 {{total}}개, 예상 저장 공간 {{bytes}}(최근 백업 크기로 셈 — VM {{sized}}대).",
+        "noSize_one": "VM {{count}}대 → 남는 백업 {{total}}개. 아직 백업이 없어 크기는 첫 백업 뒤에 셉니다.",
+        "noSize_other": "VM {{count}}대 → 남는 백업 {{total}}개. 아직 백업이 없어 크기는 첫 백업 뒤에 셉니다.",
+        "copies": "복사본은 복사 대상 저장소의 보존 규칙으로 끝에 {{kept}}개가 남습니다.",
+        "calendar": "{{from}}부터 {{to}}까지의 백업 달력",
+        "noRun": "백업 없음",
+        "keptCell": "끝까지 남음",
+        "droppedCell": "만든 뒤 {{days}}일 만에 지움",
+        "full": "전체 백업",
+        "legendKept": "{{date}}에도 남음",
+        "legendDropped": "보존 규칙이 지움"
+      }
     },
     "now": {
       "kind": "종류",

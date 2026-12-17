@@ -7,13 +7,15 @@ use axum::http::{HeaderMap, StatusCode};
 use orbivisor_cluster::ClusterError;
 use orbivisor_cluster::types::Rejection;
 use orbivisor_types::authz::Privilege;
-use orbivisor_types::flow_simulate::{GroupChange, NicChange, PolicyChange};
+use orbivisor_types::flow_simulate::{
+    GroupChange, NicChange, PathCheck, PathEnd, PolicyChange, apply_change, check_path,
+};
 use orbivisor_types::flow_suggest::Window;
 use orbivisor_types::node::{FLOW_OBSERVE, SG_AUDIT, SG_REMOTE_GROUP, SPACES_ONLY};
 use orbivisor_types::resource::{Kind, Resource};
 use orbivisor_types::security_group::{
-    Rule, RuleError, SecurityGroup, SecurityGroupError, SecurityGroupMode, SecurityGroupSpec,
-    SecurityGroupStatus,
+    Protocol, Rule, RuleError, SecurityGroup, SecurityGroupError, SecurityGroupMode,
+    SecurityGroupSpec, SecurityGroupStatus,
 };
 use orbivisor_types::vm::VmSpec;
 use serde::Deserialize;
@@ -360,4 +362,90 @@ pub async fn simulate_security_groups(
         crate::flow_suggestions::simulate_change(&state, &principal, &snap, &change, window)
             .await?,
     ))
+}
+
+/// 통신 확인의 끝: VM(이름이나 id)과 NIC 순번(0부터, 기본 0), 또는 주소
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PathEndRequest {
+    #[serde(default)]
+    #[schema(nullable = false)]
+    pub vm: Option<String>,
+    #[serde(default)]
+    #[schema(nullable = false)]
+    pub nic: Option<u16>,
+    #[serde(default)]
+    #[schema(nullable = false, example = "192.0.2.10")]
+    pub address: Option<String>,
+}
+
+/// 통신 확인 요청(계획 120 §3)
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SecurityGroupCheckRequest {
+    pub from: PathEndRequest,
+    pub to: PathEndRequest,
+    pub protocol: Protocol,
+    /// 목적지 포트(tcp·udp, 그 밖은 0)
+    #[serde(default)]
+    pub port: u16,
+    /// 저장하지 않은 고침(그룹 스펙·NIC 그룹 목록)을 얹어 본다.
+    #[serde(default)]
+    #[schema(nullable = false)]
+    pub change: Option<PolicyChange>,
+}
+
+/// 끝 하나를 푼다: VM은 볼 수 있어야 한다(아니면 없는 것과 같은 404).
+fn path_end(
+    state: &AppState,
+    hidden: &crate::simulate_api::Hidden,
+    end: &PathEndRequest,
+) -> Result<PathEnd, ApiError> {
+    match (&end.vm, &end.address) {
+        (Some(key), None) => {
+            let vm = lookup::<VmSpec>(&state.cluster, key)?;
+            if hidden.contains(vm.id) {
+                return Err(ApiError::not_found(format!("VM {key:?} not found")));
+            }
+            Ok(PathEnd::Nic {
+                vm: vm.id,
+                nic: end.nic.unwrap_or(0),
+            })
+        }
+        (None, Some(address)) if end.nic.is_none() => address
+            .parse()
+            .map(PathEnd::Address)
+            .map_err(|_| ApiError::bad_request(format!("{address:?} is not an IP address"))),
+        _ => Err(ApiError::bad_request(
+            "give each end a vm (and nic) or an address",
+        )),
+    }
+}
+
+/// 통신 확인(아무것도 바꾸지 않음): 이 VM NIC(또는 주소)에서 저 VM NIC(또는 주소)의 프로토콜·포트로 새 연결이 보안 그룹을
+/// 지나가나, 보낸 쪽 나가기와 받는 쪽 들어오기를 어느 규칙이 정했나. 판정은 노드(nftables)·OVN ACL과 같은 펼치기다. `change`는
+/// 저장하지 않은 고침을 얹는다(`-simulate`와 같은 꼴). 끝 VM을 볼 수 있어야 한다. 라우팅·게스트 방화벽은 보지 않는다.
+#[utoipa::path(post, path = "/security-groups/-check", tag = "security-groups",
+    request_body = SecurityGroupCheckRequest,
+    responses((status = 200, body = PathCheck), (status = "4XX", body = crate::error::ErrorBody)))]
+pub async fn check_security_groups(
+    State(state): State<Arc<AppState>>,
+    principal: Principal,
+    Json(req): Json<SecurityGroupCheckRequest>,
+) -> Result<Json<PathCheck>, ApiError> {
+    let hidden = crate::simulate_api::hidden_vms(&state, &principal)?;
+    let from = path_end(&state, &hidden, &req.from)?;
+    let to = path_end(&state, &hidden, &req.to)?;
+    let snap = crate::flow_watches::Snapshot::load(&state.cluster)?;
+    let base = snap.world();
+    let changed = req
+        .change
+        .as_ref()
+        .map(|c| apply_change(&base, c))
+        .transpose()
+        .map_err(|e| ApiError::bad_request(e.to_string()))?;
+    let world = changed.as_ref().map_or(base, |c| c.world(&base));
+    check_path(&world, from, to, req.protocol, req.port)
+        .map(Json)
+        .map_err(|e| ApiError::bad_request(e.to_string()))
 }

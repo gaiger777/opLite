@@ -89,6 +89,13 @@ it("previews the simple rule on the rail and says how many would fire now", asyn
       { timeout: 5000 },
     ),
   ).not.toHaveLength(0);
+  // rail의 미리보기(계획 120): 울리는 대상 목록
+  const preview = await within(sheet).findByRole("region", { name: "Preview" });
+  expect(
+    within(preview).getByText("With current values 2 of 3 would fire (duration not counted)."),
+  ).toBeInTheDocument();
+  expect(within(preview).getByText("node-a")).toBeInTheDocument();
+  expect(within(preview).queryByText("node-c")).toBeNull();
   // 보낸 것은 만들기와 같은 규칙(기본값 — 노드 CPU > 90, 5분)
   expect(asked[0]).toEqual({
     spec: {

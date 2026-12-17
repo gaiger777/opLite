@@ -810,3 +810,77 @@ async fn mixed_version_clusters_refuse_remote_groups_and_audit() {
         .await;
     assert_eq!(s, StatusCode::OK, "{b}");
 }
+
+/// 통신 확인(계획 120): 받는 VM의 들어오기 규칙, 저장하지 않은 고침, 주소 끝, 볼 수 없는 VM·잘못된 끝
+#[tokio::test]
+async fn check_says_which_rule_admits_or_drops_a_connection() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    lan_and_web(&env, &admin).await;
+    admin
+        .post(
+            "/security-groups",
+            group("ssh", json!({ "rules": [ssh()] })),
+        )
+        .await;
+    for (name, groups) in [("src", json!(["web"])), ("dst", json!(["ssh"]))] {
+        let (status, body) = admin.post("/vms", vm_with_groups(name, groups)).await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+    }
+    let check = |port: u16, change: Value| json!({ "from": { "vm": "src" }, "to": { "vm": "dst" }, "protocol": "tcp", "port": port, "change": change });
+    // 단순 NIC는 주소를 몰라 주소 조건(`remote`) 규칙 앞에서는 판정하지 못한다.
+    let (status, body) = admin
+        .post("/security-groups/-check", check(22, Value::Null))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["result"], "unknown", "{body}");
+    assert_eq!(body["out"]["verdict"], "allow");
+    assert_eq!(body["out"]["default"], true);
+    // 주소에서 오면 판정한다: 10.0.0.0/8은 1번 규칙, 밖은 기본 막기
+    let (status, body) = admin
+        .post(
+            "/security-groups/-check",
+            json!({ "from": { "address": "10.1.2.3" }, "to": { "vm": "dst" }, "protocol": "tcp", "port": 22 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["result"], "allow", "{body}");
+    assert_eq!(body["in"]["group"], "ssh");
+    assert_eq!(body["in"]["rule"], 1);
+    let (_, body) = admin
+        .post(
+            "/security-groups/-check",
+            json!({ "from": { "address": "192.0.2.1" }, "to": { "vm": "dst" }, "protocol": "tcp", "port": 22 }),
+        )
+        .await;
+    assert_eq!(body["result"], "deny", "{body}");
+    assert_eq!(body["in"]["default"], true);
+    // 저장하지 않은 고침: 모든 곳에서 22를 받으면 VM끼리도 판정한다.
+    let open = json!({ "groups": [{ "name": "ssh", "spec": { "rules": [
+        { "direction": "in", "action": "accept", "protocol": "tcp", "ports": "22" }
+    ] } }] });
+    let (status, body) = admin.post("/security-groups/-check", check(22, open)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["result"], "allow", "{body}");
+    // 저장된 그룹은 그대로다.
+    let (_, saved) = admin.get("/security-groups/ssh").await;
+    assert_eq!(saved["spec"]["rules"], json!([ssh()]));
+
+    for bad in [
+        json!({ "from": { "vm": "src", "address": "10.0.0.1" }, "to": { "vm": "dst" }, "protocol": "tcp" }),
+        json!({ "from": { "address": "nope" }, "to": { "vm": "dst" }, "protocol": "tcp" }),
+        json!({ "from": { "address": "10.0.0.1" }, "to": { "address": "10.0.0.2" }, "protocol": "tcp" }),
+        json!({ "from": { "vm": "src" }, "to": { "vm": "dst", "nic": 3 }, "protocol": "tcp" }),
+        json!({ "from": { "vm": "src" }, "to": { "vm": "dst" }, "protocol": "icmp", "port": 22 }),
+    ] {
+        let (status, body) = admin.post("/security-groups/-check", bad).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    }
+    let (status, _) = admin
+        .post(
+            "/security-groups/-check",
+            json!({ "from": { "vm": "ghost" }, "to": { "vm": "dst" }, "protocol": "tcp" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}

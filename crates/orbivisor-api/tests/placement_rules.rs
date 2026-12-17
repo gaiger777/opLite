@@ -360,3 +360,93 @@ async fn rules_and_groups_are_watched() {
     assert_eq!(ev["kind"], "ha-group");
     assert_eq!(ev["resource"]["name"], "g");
 }
+
+/// 배치 규칙 미리보기(계획 120): 저장하지 않은 규칙을 어기는 VM, 모순은 저장과 같은 422, 아무것도 만들지 않음, admin만
+#[tokio::test]
+async fn preview_lists_vms_breaking_an_unsaved_rule() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    let operator = env.user("operator", "operator").await;
+    let node = env.cluster.get::<NodeSpec>(env.node).unwrap().unwrap();
+    // 떼기 규칙이 갈 곳이 있게 꺼진 노드 하나 더(모순 검사는 노드가 남아야 통과)
+    let mut other = orbivisor_types::resource::Resource::new(
+        "node2",
+        NodeSpec {
+            address: "127.0.0.1:1".into(),
+            ..node.spec.clone()
+        },
+    );
+    other.status = orbivisor_types::node::NodeStatus {
+        online: false,
+        ..node.status.clone()
+    };
+    env.cluster.create(&other).await.unwrap();
+    let mut req = common::vm_request("web1");
+    req["spec"]["node"] = json!(node.id);
+    let (status, body) = admin.post("/vms", req).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+
+    let preview = |spec: Value| json!({ "name": "", "spec": spec });
+    let away = json!({ "kind": "node-anti-affinity", "vms": ["web1"], "nodes": [node.name] });
+    let (status, body) = admin
+        .post("/placement-rules/-preview", preview(away.clone()))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["matched"], 1, "{body}");
+    assert_eq!(body["violations"][0]["vm_name"], "web1");
+    assert_eq!(body["violations"][0]["node"], node.name);
+    assert_eq!(body["violations"][0]["hard"], true);
+    // 꺼진 VM은 옮기지 않는다(다음에 켤 때 맞는 노드로).
+    assert_eq!(body["violations"][0]["running"], false);
+    assert_eq!(body["mode"], "recommend");
+    // 맞는 규칙은 위반이 없다.
+    let (_, body) = admin
+        .post(
+            "/placement-rules/-preview",
+            preview(json!({ "kind": "node-affinity", "vms": ["web1"], "nodes": [node.name] })),
+        )
+        .await;
+    assert_eq!(body["violations"], json!([]), "{body}");
+    // 아무것도 만들지 않는다.
+    let (_, list) = admin.get("/placement-rules").await;
+    assert_eq!(list["items"].as_array().unwrap().len(), 0);
+    // 저장과 같은 검사: 모순 422, 없는 노드 400
+    let (status, _) = admin
+        .post(
+            "/placement-rules",
+            rule(
+                "here",
+                json!({ "kind": "node-affinity", "vms": ["web1"], "nodes": [node.name] }),
+            ),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let (status, body) = admin
+        .post("/placement-rules/-preview", preview(away.clone()))
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["code"], "rule_conflict");
+    // 같은 이름이면 그 규칙을 바꿔 본다(모순 없음).
+    let (status, body) = admin
+        .post(
+            "/placement-rules/-preview",
+            json!({ "name": "here", "spec": away }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["violations"][0]["vm_name"], "web1");
+    let (status, _) = admin
+        .post(
+            "/placement-rules/-preview",
+            preview(json!({ "kind": "node-affinity", "vms": ["web1"], "nodes": ["nowhere"] })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = operator
+        .post(
+            "/placement-rules/-preview",
+            preview(json!({ "kind": "anti-affinity", "vms": ["web1"] })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}

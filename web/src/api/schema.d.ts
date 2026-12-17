@@ -1146,6 +1146,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/backup-jobs/-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 저장하지 않은 일정·보존 규칙으로 앞으로 `days`일(기본 90)의 백업을 모의로 만들고 지운다(아무것도 바꾸지 않음). 판단은 리더의
+         *     보존 정리와 같은 함수다. `vms`가 있으면 지금 고르는 VM 수와, 그 VM들의 최근 백업 크기로 끝에 남는 저장 공간을 어림한다.
+         *     권한은 백업 작업 쓰기와 같다.
+         */
+        post: operations["preview_backup_job"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/backup-jobs/{key}": {
         parameters: {
             query?: never;
@@ -5535,6 +5556,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/placement-rules/-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 저장하지 않은 배치 규칙으로: 그 규칙을 어기는 지금 VM과, 균형 조정기가 한 회차에서 그 VM을 옮길 노드(아무것도 바꾸지 않음).
+         *     검사는 저장과 같다(형식 400, 없는 노드 400, 모순 422 `rule_conflict`). 부하는 리더의 요약(리더가 아니면 리더에 묻는다 — 못
+         *     물으면 `loads_known: false`). 볼 수 없는 VM은 수로만. 권한은 배치 규칙 쓰기와 같다.
+         */
+        post: operations["preview_placement_rule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/placement-rules/{key}": {
         parameters: {
             query?: never;
@@ -6096,6 +6138,27 @@ export interface paths {
         put?: never;
         /** 규칙은 적힌 순서대로 보고 처음 맞는 것을 따른다. */
         post: operations["create_security_group"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/security-groups/-check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 통신 확인(아무것도 바꾸지 않음): 이 VM NIC(또는 주소)에서 저 VM NIC(또는 주소)의 프로토콜·포트로 새 연결이 보안 그룹을
+         *     지나가나, 보낸 쪽 나가기와 받는 쪽 들어오기를 어느 규칙이 정했나. 판정은 노드(nftables)·OVN ACL과 같은 펼치기다. `change`는
+         *     저장하지 않은 고침을 얹는다(`-simulate`와 같은 꼴). 끝 VM을 볼 수 있어야 한다. 라우팅·게스트 방화벽은 보지 않는다.
+         */
+        post: operations["check_security_groups"];
         delete?: never;
         options?: never;
         head?: never;
@@ -10108,6 +10171,45 @@ export interface components {
             schedule?: components["schemas"]["JobSchedule"];
             /** @description 백업 저장소(계획 68). 주면 그 뒤의 백업은 저장소로 간다(`pool`을 비운다). `pool`을 주면 저장소를 비운다. */
             store?: string;
+            vms?: components["schemas"]["VmSelector"];
+        };
+        BackupJobPreview: {
+            /** @description 복사본(`copy_to`)의 실행 — 같은 시각, 복사 대상 저장소의 보존 규칙으로 */
+            copies?: components["schemas"]["PreviewRun"][];
+            estimate?: components["schemas"]["PreviewEstimate"];
+            /**
+             * Format: int64
+             * @description 시작(지금, 유닉스 초)과 끝
+             */
+            from: number;
+            /**
+             * Format: int32
+             * @description 끝에 남는 백업 수(VM 하나)
+             */
+            kept: number;
+            /** @description VM 하나의 실행(시간 순) */
+            runs: components["schemas"]["PreviewRun"][];
+            /** Format: int64 */
+            to: number;
+            /**
+             * Format: int32
+             * @description 고른 VM 수(지금 클러스터 — `vms`가 없으면 없음)
+             */
+            vms?: number;
+        };
+        /** @description 미리 볼 작업 값(만들기 폼의 지금 값 — 풀·이름은 없어도 된다) */
+        BackupJobPreviewRequest: {
+            copy_to?: components["schemas"]["CopyTarget"];
+            /**
+             * Format: int32
+             * @description 볼 날 수(7~366, 기본 90)
+             */
+            days?: number;
+            /** Format: int32 */
+            full_every?: number;
+            keep?: components["schemas"]["Keep"];
+            schedule: components["schemas"]["JobSchedule"];
+            /** @description 고를 VM(크기 추정과 VM 수). 없으면 VM 하나로 센다. */
             vms?: components["schemas"]["VmSelector"];
         };
         BackupJobSpec: {
@@ -24250,6 +24352,50 @@ export interface components {
             name: string;
             rp_id: string;
         };
+        PathCheck: {
+            /** @description 보낸 쪽·받는 쪽 주소(VM NIC는 스펙의 `ips` — SDN NIC만 있다) */
+            from_ip?: string;
+            /** @description 받는 VM NIC의 들어오기(끝이 주소면 없음) */
+            in?: components["schemas"]["PathSide"];
+            /** @description 보낸 VM NIC의 나가기(끝이 주소면 없음) */
+            out?: components["schemas"]["PathSide"];
+            result: components["schemas"]["PathResult"];
+            to_ip?: string;
+        };
+        /** @description 통신 확인의 끝: VM(이름이나 id)과 NIC 순번(0부터, 기본 0), 또는 주소 */
+        PathEndRequest: {
+            /** @example 192.0.2.10 */
+            address?: string;
+            /** Format: int32 */
+            nic?: number;
+            vm?: string;
+        };
+        /**
+         * @description 통신 확인 결과
+         * @enum {string}
+         */
+        PathResult: "allow" | "deny" | "would_deny" | "unknown";
+        /** @description 한 쪽 NIC의 판정 */
+        PathSide: {
+            /** @description 맞는 규칙이 없어 기본 판정(들어오기 막음·나가기 보냄) */
+            default: boolean;
+            /** @description 판정한 규칙의 그룹 이름(기본 판정·그룹 없음이면 없음) */
+            group?: string;
+            /** @description 이 NIC의 보안 그룹(차례대로) */
+            groups: string[];
+            /** @description 없는 그룹이 걸려 끝에 더한 나가기 막기 */
+            missing_group: boolean;
+            /**
+             * Format: int32
+             * @description 그 그룹 안 규칙 번호(1부터 — 화면·CLI의 번호)
+             */
+            rule?: number;
+            /**
+             * @description `allow`·`deny`·`would_deny`(기록만 그룹이 막을 것을 기록하고 통과), 그룹이 없는 NIC는 `observe`(거르지 않음).
+             *     상대 주소를 몰라 주소 조건 규칙을 판정하지 못하면 없음.
+             */
+            verdict?: components["schemas"]["Verdict"];
+        };
         /** @description PCR 비교 표의 한 줄 */
         PcrRow: {
             /** @description 승인한 값(sha256 hex). 승인이 없거나 그 번호를 승인하지 않았으면 없다. */
@@ -24405,6 +24551,29 @@ export interface components {
          * @enum {string}
          */
         PlacementPolicy: "balance" | "pack";
+        PlacementRulePreview: {
+            /**
+             * Format: int32
+             * @description 볼 수 없는 VM(폴더 권한) 가운데 이 규칙을 어기는 수
+             */
+            hidden_vms: number;
+            /** @description 리더의 부하 요약을 쓸 수 있었는지(없으면 옮길 노드를 셈하지 못한다) */
+            loads_known: boolean;
+            /**
+             * Format: int32
+             * @description 이 규칙이 고르는 VM 수(볼 수 있는 것)
+             */
+            matched: number;
+            /** @description 지금 최적 배치 모드(`off`면 저절로 옮기지 않고, `recommend`면 추천, `auto`면 옮김) */
+            mode: components["schemas"]["PlacementMode"];
+            /** @description 이 규칙을 어기는 VM(이름 순) */
+            violations: components["schemas"]["RuleViolation"][];
+        };
+        /** @description 미리 볼 규칙: 고칠 때는 그 규칙의 이름(같은 이름을 바꿈), 만들 때는 새 이름(비면 이름 없는 새 규칙) */
+        PlacementRulePreviewRequest: {
+            name?: string;
+            spec: components["schemas"]["PlacementRuleSpec"];
+        };
         /**
          * @description 배치 규칙: VM끼리(같은 노드·다른 노드) 또는 VM과 노드(이 노드들 중·이 노드들은 안 됨). hard 규칙은
          *     조건이고 soft 규칙은 벌점(`weight`)이다. 모든 VM에 적용한다.
@@ -24610,6 +24779,11 @@ export interface components {
         };
         /** @enum {string} */
         PointVerdict: "clean" | "dismissed" | "after-suspicion" | "suspicious" | "verify-failed" | "boot-failed" | "broken-chain";
+        /** @description 돌려 볼 바뀜: 그룹(이름으로 — 있으면 스펙을 바꾸고 없으면 새로)과 NIC의 그룹 목록(통째) */
+        PolicyChange: {
+            groups?: components["schemas"]["GroupChange"][];
+            nics?: components["schemas"]["NicChange"][];
+        };
         PoolBackend: {
             /** @enum {string} */
             kind: "dir";
@@ -25106,6 +25280,19 @@ export interface components {
         };
         /** @enum {string} */
         PrepareStage: "shutdown" | "stop" | "backup" | "replicate" | "done";
+        /** @description 크기 추정: 고른 VM의 최근 `ready` 백업 크기(전체·증분 따로 평균)로 끝에 남는 백업을 센 것 */
+        PreviewEstimate: {
+            /**
+             * Format: int64
+             * @description 끝에 남는 백업의 저장 공간(모든 고른 VM — 크기를 아는 VM만)
+             */
+            bytes: number;
+            /**
+             * Format: int32
+             * @description 크기를 안 VM 수(백업이 있는 VM)
+             */
+            sized_vms: number;
+        };
         /** @description 지금 평가의 덧말 하나: 화면이 번역할 `code`와 영어 문구(`message`) */
         PreviewNote: {
             /**
@@ -25114,6 +25301,21 @@ export interface components {
              */
             code: string;
             message: string;
+        };
+        /** @description 모의 실행 하나(VM 하나의 백업) */
+        PreviewRun: {
+            /**
+             * Format: int64
+             * @description 만든 때(유닉스 초)
+             */
+            at: number;
+            /**
+             * Format: int64
+             * @description 보존 정리가 지운 때(그 뒤 실행이 끝난 때). 없으면 끝까지 남는다.
+             */
+            deleted_at?: number;
+            /** @description 전체 백업(아니면 증분) */
+            full: boolean;
         };
         /** @description 대상 하나의 지금 평가 */
         PreviewSubject: {
@@ -29301,6 +29503,22 @@ export interface components {
          * @enum {string}
          */
         RuleKind: "affinity" | "anti-affinity" | "soft-affinity" | "soft-anti-affinity" | "node-affinity" | "node-anti-affinity" | "soft-node-affinity" | "soft-node-anti-affinity";
+        /** @description 규칙을 어기는 VM 하나와 그 VM에 일어날 일 */
+        RuleViolation: {
+            /** @description hard 규칙 위반(아니면 soft — 벌점만) */
+            hard: boolean;
+            /** @description 균형 조정기가 옮길 노드 */
+            move_to?: string;
+            /** @description 지금 노드 */
+            node: string;
+            /** @description 켜져 있음(꺼진 VM은 다음에 켤 때 맞는 노드로 놓인다) */
+            running: boolean;
+            /** @description 켜진 hard 위반인데 옮기지 않는 까닭(`template`·`pinned`·`busy` 같은 균형 조정기의 말, 또는 `no_target`·`no_loads`) */
+            stays?: string;
+            /** Format: uuid */
+            vm: string;
+            vm_name: string;
+        };
         /** @description 도는 QEMU의 하드웨어. CPU 토폴로지·메모리·펌웨어·머신은 켤 때 값이고, 핫플러그로 바뀐 것은 `layout`에 있다. */
         RunningHardware: {
             /** @description 켤 때 Orbivisor 게스트 에이전트 포트를 달았다(계획 96). 거짓이면 쓰지 않는다. */
@@ -29671,6 +29889,19 @@ export interface components {
              * @description 통과 무게 ÷ 센 무게(`unknown` 뺌) × 100, 반올림. 센 항목이 없으면 100.
              */
             score: number;
+        };
+        /** @description 통신 확인 요청(계획 120 §3) */
+        SecurityGroupCheckRequest: {
+            /** @description 저장하지 않은 고침(그룹 스펙·NIC 그룹 목록)을 얹어 본다. */
+            change?: components["schemas"]["PolicyChange"];
+            from: components["schemas"]["PathEndRequest"];
+            /**
+             * Format: int32
+             * @description 목적지 포트(tcp·udp, 그 밖은 0)
+             */
+            port?: number;
+            protocol: components["schemas"]["Protocol"];
+            to: components["schemas"]["PathEndRequest"];
         };
         /** @description 보안 그룹 규칙 맞은 수(관측 NIC에서만 센다) */
         SecurityGroupHits: {
@@ -37756,6 +37987,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Resource_BackupJobSpec_BackupJobStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    preview_backup_job: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BackupJobPreviewRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackupJobPreview"];
                 };
             };
             "4XX": {
@@ -47084,6 +47346,37 @@ export interface operations {
             };
         };
     };
+    preview_placement_rule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlacementRulePreviewRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlacementRulePreview"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     get_placement_rule: {
         parameters: {
             query?: never;
@@ -48452,6 +48745,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Resource_SecurityGroupSpec_SecurityGroupStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    check_security_groups: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SecurityGroupCheckRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PathCheck"];
                 };
             };
             "4XX": {

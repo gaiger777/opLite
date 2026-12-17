@@ -2,9 +2,12 @@ import type { Task } from "@/api/types";
 import {
   type AttentionItem,
   bundleFailures,
+  groupAlerts,
   groupFailures,
+  isDefaultRule,
   isSnoozed,
   orderItems,
+  runwayDays,
   shortReason,
   snooze,
   SNOOZE_MS,
@@ -198,4 +201,30 @@ it("bundles failures of the same kind and cause across targets, newest first", (
     ["volume-create|Input/output error", 3, 2, "boom 1", 2],
     ["vm-start|other", 1, 1, "boom 4", 1],
   ]);
+});
+
+describe("경보 줄(계획 120)", () => {
+  const a = (rule: string, name: string, condition = "node_metric", value?: number) => ({
+    rule,
+    rule_name: name,
+    condition,
+    since: 0,
+    ...(value !== undefined && { value }),
+  });
+
+  it("기본 규칙은 이름이 default-로 시작한다", () => {
+    expect(isDefaultRule(a("r", "default-capacity-runway"))).toBe(true);
+    expect(isDefaultRule(a("r", "cpu-high"))).toBe(false);
+  });
+
+  it("같은 규칙은 한 묶음, 처음 나온 순서", () => {
+    const list = [a("x", "x"), a("y", "y"), a("x", "x2")];
+    expect(groupAlerts(list).map((g) => g.map((v) => v.rule_name))).toEqual([["x", "x2"], ["y"]]);
+  });
+
+  it("남은 날은 용량 가득 예상의 값에서만", () => {
+    expect(runwayDays(a("r", "n", "capacity_runway", 12.4))).toBe(12);
+    expect(runwayDays(a("r", "n", "capacity_runway"))).toBeUndefined();
+    expect(runwayDays(a("r", "n", "pool_usage", 90))).toBeUndefined();
+  });
 });

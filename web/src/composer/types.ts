@@ -74,6 +74,13 @@ export interface ServerCheckSpec<V, W, B, R> {
   problems(r: R): Problem[];
   /** 모든 노드가 끝점을 아는지(없으면 늘) */
   supported?(ctx: CreateCtx<W>): boolean;
+  /** 브라우저가 찾은 오류가 있어도 묻는다(본문이 따로 성립하는 미리보기 — 백업 보관 달력은 이름·풀이 없어도 된다) */
+  always?: boolean;
+  /**
+   * 답을 그린 미리보기(계획 120 — rail의 "미리보기" 칸: 백업 보관 달력, 배치 규칙, 경보 지금 평가). 값이 바뀌어 지난 답이면
+   * 작성기가 흐리게 둔다. 없으면 문제 줄만.
+   */
+  view?(r: R, v: V, ctx: CreateCtx<W>): ReactNode;
 }
 
 /** 내장 프리셋(설계 §7): 값만 채운다 — 머리 "프리셋"에서 고르면 지금 값 위에 덮고(되돌리기 됨) 만들지는 않는다. */

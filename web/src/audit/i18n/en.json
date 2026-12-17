@@ -328,7 +328,10 @@
       "POST /vms/{key}/decrypt": "Remove encryption from VM {{key}}",
       "POST /alert-silences": "Create an alert silence",
       "DELETE /alert-silences/{key}": "End alert silence {{key}}",
-      "PUT /volumes/{key}/role": "Change whether volume {{key}} is an image"
+      "PUT /volumes/{key}/role": "Change whether volume {{key}} is an image",
+      "POST /backup-jobs/-preview": "Preview backup job retention",
+      "POST /placement-rules/-preview": "Preview a placement rule",
+      "POST /security-groups/-check": "Check a connection against security groups"
     },
     "vmAction": {
       "start": "Start",

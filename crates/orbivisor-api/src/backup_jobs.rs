@@ -1205,11 +1205,47 @@ fn retention(
     copy: Option<&orbivisor_types::backup_job::CopyTarget>,
     backups: &[Backup],
 ) -> Vec<Uuid> {
+    let items: Vec<Kept> = backups
+        .iter()
+        .map(|b| Kept {
+            id: b.id,
+            job: b.spec.job,
+            vm: b.spec.vm,
+            pool: b.spec.pool.clone(),
+            store: b.spec.store.clone(),
+            phase: b.status.phase,
+            created_at: b.status.created_at,
+            parent: b.status.parent,
+        })
+        .collect();
+    retention_of(job, keep, copy, &items)
+}
+
+/// 보존 판단이 보는 백업의 칸([`retention_of`] — 실제 백업과 미리보기(계획 120)의 모의 백업이 함께 쓴다)
+#[derive(Debug, Clone)]
+pub(crate) struct Kept {
+    pub id: Uuid,
+    pub job: Option<Uuid>,
+    pub vm: Uuid,
+    pub pool: String,
+    pub store: Option<String>,
+    pub phase: BackupPhase,
+    pub created_at: Option<u64>,
+    pub parent: Option<Uuid>,
+}
+
+/// [`retention`]의 판단(같은 뜻 — 백업 대신 [`Kept`]).
+pub(crate) fn retention_of(
+    job: Uuid,
+    keep: &Keep,
+    copy: Option<&orbivisor_types::backup_job::CopyTarget>,
+    backups: &[Kept],
+) -> Vec<Uuid> {
     // VM과 대상(풀·저장소)마다 따로 고른다(계획 68 §12.1 — 작업을 저장소로 바꾼 뒤에도 풀 쪽은 그 규칙대로 줄어든다).
-    let mut by_vm: BTreeMap<(Uuid, String, Option<String>), Vec<&Backup>> = BTreeMap::new();
-    for b in backups.iter().filter(|b| b.spec.job == Some(job)) {
+    let mut by_vm: BTreeMap<(Uuid, String, Option<String>), Vec<&Kept>> = BTreeMap::new();
+    for b in backups.iter().filter(|b| b.job == Some(job)) {
         by_vm
-            .entry((b.spec.vm, b.spec.pool.clone(), b.spec.store.clone()))
+            .entry((b.vm, b.pool.clone(), b.store.clone()))
             .or_default()
             .push(b);
     }
@@ -1223,30 +1259,25 @@ fn retention(
         };
         let ready: Vec<(Uuid, u64)> = mine
             .iter()
-            .filter(|b| b.status.phase == BackupPhase::Ready)
-            .filter_map(|b| Some((b.id, b.status.created_at?)))
+            .filter(|b| b.phase == BackupPhase::Ready)
+            .filter_map(|b| Some((b.id, b.created_at?)))
             .collect();
         out.extend(prune(&ready, keep));
         if let Some(newest) = ready.iter().map(|b| b.0).max() {
             out.extend(
                 mine.iter()
-                    .filter(|b| b.status.phase == BackupPhase::Failed && b.id < newest)
+                    .filter(|b| b.phase == BackupPhase::Failed && b.id < newest)
                     .map(|b| b.id),
             );
         }
     }
-    let parent_of = |id: Uuid| {
-        backups
-            .iter()
-            .find(|b| b.id == id)
-            .and_then(|b| b.status.parent)
-    };
+    let parent_of = |id: Uuid| backups.iter().find(|b| b.id == id).and_then(|b| b.parent);
     let mut ancestors = HashSet::new();
     for b in backups
         .iter()
-        .filter(|b| b.status.phase != BackupPhase::Failed && !out.contains(&b.id))
+        .filter(|b| b.phase != BackupPhase::Failed && !out.contains(&b.id))
     {
-        let mut parent = b.status.parent;
+        let mut parent = b.parent;
         while let Some(id) = parent
             && ancestors.insert(id)
         {

@@ -30,6 +30,12 @@ import {
   withAutoName,
   withMinute,
 } from "@/backups/create/job";
+import {
+  type Preview,
+  type PreviewRequest,
+  previewBody,
+  RetentionPreview,
+} from "@/backups/create/RetentionPreview";
 import { WEEK_STYLE, WeekGrid } from "@/backups/create/WeekGrid";
 import {
   type BackupJobPatch,
@@ -583,7 +589,8 @@ export function jobSpec(
   t: TFunction,
   job: BackupJob | null,
   start: (ctx: Ctx) => JobValues,
-): ComposerSpec<JobValues, JobRequest, JobWorld> {
+  language = "ko",
+): ComposerSpec<JobValues, JobRequest, JobWorld, PreviewRequest, Preview> {
   const editing = job !== null;
   return {
     id: "backup-job",
@@ -727,6 +734,15 @@ export function jobSpec(
         at: hourMinute(v.at) ? `${v.at} (${offsetName(ctx.world.offset)})` : "…",
         keep: keepText(t, v.keep),
       }),
+    // 보관 미리보기(계획 120): 일정·보존만 있으면 묻는다(이름·풀이 비어도 — 브라우저 오류와 상관없이)
+    serverCheck: {
+      always: true,
+      body: (v, ctx) => previewBody(v, ctx.world.offset),
+      run: (body, signal) =>
+        call(api.POST("/backup-jobs/-preview", { body, signal })) as Promise<Preview>,
+      problems: () => [],
+      view: (r) => <RetentionPreview t={t} preview={r} language={language} />,
+    },
     presets: editing
       ? undefined
       : PRESETS.map((x) => ({
@@ -777,21 +793,26 @@ export function JobCreate({
   const { preset, from, draft } = start;
   const spec = useMemo(
     () =>
-      jobSpec(t, job, (c) => {
-        if (job) {
-          return editJob(job, c.world.offset);
-        }
-        const drafted = draft ? takeDraft<Partial<JobValues>>("backup-job", draft) : null;
-        const source = from
-          ? c.world.jobs.find((j) => j.id === from || j.name === from)
-          : undefined;
-        let v = source ? jobFrom(source, c.world) : initialJob(c.world);
-        const chosen = PRESETS.find((x) => x.id === preset);
-        if (chosen) {
-          v = chosen.apply(v, c.world);
-        }
-        return drafted ? { ...v, ...drafted } : v;
-      }),
+      jobSpec(
+        t,
+        job,
+        (c) => {
+          if (job) {
+            return editJob(job, c.world.offset);
+          }
+          const drafted = draft ? takeDraft<Partial<JobValues>>("backup-job", draft) : null;
+          const source = from
+            ? c.world.jobs.find((j) => j.id === from || j.name === from)
+            : undefined;
+          let v = source ? jobFrom(source, c.world) : initialJob(c.world);
+          const chosen = PRESETS.find((x) => x.id === preset);
+          if (chosen) {
+            v = chosen.apply(v, c.world);
+          }
+          return drafted ? { ...v, ...drafted } : v;
+        },
+        i18n.language,
+      ),
     // 문구가 바뀌면 다시(값은 작성기가 쥔다)
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [t, i18n.language, job],

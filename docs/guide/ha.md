@@ -489,6 +489,15 @@ VM 상세 요약의 고가용성·HA 그룹·어긴 배치 규칙·HA 오류, �
 VM `spec.ha`, `status.rule_violations`·`status.ha`, `POST /api/v1/vms/{key}/migrate`의 `force`, 설정 `shutdown_policy`,
 Node `status.shutdown`과 `POST /api/v1/nodes/{key}/unfreeze`다.
 
+**규칙 미리보기**(계획 120). 배치 규칙 만들기·고치기 서랍의 오른쪽 요약 아래 "미리보기"는 저장하지 않은 규칙을 지금 VM에 대어 본다 — 규칙이 고르는 VM 가운데
+지금 노드에서 이 규칙을 어기는 VM과, 켜진 hard 규칙 위반이면 균형 조정기(아래 "최적 배치")의 한 회차가 옮길 노드("web1 · svc01 → svc02(추천으로
+나옵니다)"), 옮기지 못하면 그 까닭(고정·전용 CPU·노드 로컬 디스크·최근 옮김·맞는 노드 없음 …)을 말한다. 꺼진 VM은 다음에 켤 때 맞는 노드로 놓이고,
+soft 규칙은 벌점만 붙는다고 말한다. 최적 배치 모드(꺼짐·추천·자동)에 따라 저장한 뒤 무엇이 일어나는지도 한 줄. 저장과 같은 검사를 하므로 모순이면
+미리보기도 **422** `rule_conflict`, 없는 노드는 400이다(고치기는 같은 이름의 규칙을 바꿔 본다). API는 `POST /api/v1/placement-rules/-preview` — 몸
+`{name, spec}`(저장하지 않음, admin) → `{mode, matched, violations: [{vm, vm_name, node, hard, running, move_to?, stays?}], hidden_vms, loads_known}`.
+위반 판정·옮길 노드는 리더와 같은 함수(`hard_violations`·`soft_violations`·균형 조정기 `plan`)이고, 노드 부하 요약을 읽지 못하면(`loads_known`
+거짓) 옮길 노드는 셈하지 않는다. 읽기만 하는 끝점이라 기능 상수가 없다.
+
 **배치 규칙.** 이름(리소스 이름)과 `kind`, VM(`vms` 이름 목록 또는 `vm_tag`), VM과 노드 규칙이면 노드(`nodes` 또는
 `node_tag`), soft 규칙의 `weight`(1~100, 없으면 50), `enabled`(기본 켬, 끈 규칙은 없는 것으로 봄), hard 규칙의
 `ha_may_violate`다. 모든 VM(HA 아닌 VM 포함)에 적용된다. 노드 쪽은 `nodes`·`node_tag` 대신 **노드 그룹** `node_group`(계획 94)을 가리킬 수 있고,

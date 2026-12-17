@@ -356,3 +356,5 @@
 1 e1e2fb22efca4dde181a6e569e2fa035e0b94d549b99cc3be113f6860625140d
 # 계획 118: 클러스터 업그레이드 종류(ClusterUpgrade), Task node-restart, 설정 migration, Task 진행의 dirty_bps·slots·waiting·rate_bps·eta_secs, 노드 started_at·data_format(옛 판은 기능으로 막혀 새 종류·설정을 쓰지 않음 — 칸은 없으면 안 씀)
 1 4bb36c370e876a7cf75e2fe32d76886345d7ee26e2ad54647a0f457b484de01e
+# 계획 120: 미리보기 응답(BackupJobPreview·PlacementRulePreview·PathCheck)과 요청 스키마, 경보 capacity_runway의 value(남은 날 — 있던 칸) — 저장하지 않는 응답·있던 칸만 → 같은 번호
+1 0fee0d35de6170cb18087105a21e7db6b6ab3658e4b2533ff3ffafc7fae5f7e7

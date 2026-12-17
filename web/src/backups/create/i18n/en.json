@@ -38,7 +38,23 @@
         "nightly": "Nightly",
         "weekly": "Weekly"
       },
-      "sentence": "Back up {{what}} to {{where}} {{days}} at {{at}}, keep {{keep}}."
+      "sentence": "Back up {{what}} to {{where}} {{days}} at {{at}}, keep {{keep}}.",
+      "preview": {
+        "sentence": "Over the next {{days}} days each VM gets {{runs}} backups and {{kept}} remain at the end (the oldest from about {{span}} days earlier).",
+        "none": "This schedule runs no backups.",
+        "estimate_one": "{{count}} VM → {{total}} backups kept, about {{bytes}} of storage (from recent backup sizes of {{sized}} VMs).",
+        "estimate_other": "{{count}} VMs → {{total}} backups kept, about {{bytes}} of storage (from recent backup sizes of {{sized}} VMs).",
+        "noSize_one": "{{count}} VM → {{total}} backups kept. Sizes are estimated after the first backup.",
+        "noSize_other": "{{count}} VMs → {{total}} backups kept. Sizes are estimated after the first backup.",
+        "copies": "Copies follow the copy store's retention: {{kept}} remain at the end.",
+        "calendar": "Backup calendar from {{from}} to {{to}}",
+        "noRun": "no backup",
+        "keptCell": "kept to the end",
+        "droppedCell": "deleted {{days}} days after it was made",
+        "full": "full backup",
+        "legendKept": "still kept on {{date}}",
+        "legendDropped": "deleted by retention"
+      }
     },
     "now": {
       "kind": "Kind",

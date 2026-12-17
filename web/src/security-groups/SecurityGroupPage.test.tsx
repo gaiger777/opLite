@@ -4,7 +4,7 @@ import { http, HttpResponse } from "msw";
 import { toast } from "sonner";
 
 import { SecurityGroupPage } from "@/security-groups/SecurityGroupPage";
-import { NODE, securityGroup } from "@/test/fixtures";
+import { NODE, securityGroup, vm } from "@/test/fixtures";
 import { simulatedFlow, simulation } from "@/test/flows";
 import { ADMIN, mockLists, renderPage } from "@/test/render";
 import { apiUrl, server } from "@/test/server";
@@ -375,4 +375,68 @@ it("hides hits and simulate on a cluster that does not observe flows", async () 
   await screen.findByLabelText("Ports of rule 1");
   expect(screen.queryByRole("button", { name: "Simulate before saving" })).not.toBeInTheDocument();
   expect(screen.queryByRole("columnheader", { name: "Hits" })).not.toBeInTheDocument();
+});
+
+it("checks a connection with the unsaved edits and says which rule decides", async () => {
+  const nic = (ip: string, groups: string[]) => ({
+    network: "lan",
+    model: "virtio" as const,
+    ips: [ip],
+    security_groups: groups,
+  });
+  const web = vm("web", "running", {});
+  web.spec.nics = [nic("10.0.0.5", ["ssh"])];
+  const admin = vm("admin", "running", {});
+  admin.spec.nics = [nic("10.0.0.9", [])];
+  mockLists({ "security-group": [ssh], vm: [web, admin] });
+  const bodies: unknown[] = [];
+  server.use(
+    http.post(apiUrl("/security-groups/-check"), async ({ request }) => {
+      bodies.push(await request.json());
+      return HttpResponse.json({
+        result: "allow",
+        from_ip: "10.0.0.9",
+        to_ip: "10.0.0.5",
+        out: { verdict: "allow", default: true, groups: [] },
+        in: { verdict: "allow", group: "ssh", rule: 1, default: false, groups: ["ssh"] },
+      });
+    }),
+  );
+  open();
+  const user = userEvent.setup();
+  const card = await screen.findByRole("region", { name: "Connection check" });
+  // 처음 값: 받는 쪽은 이 그룹을 건 VM, 보낸 쪽은 다른 VM, 포트는 첫 들어오기 허용 규칙
+  expect(within(card).getByLabelText("To")).toHaveValue("vm:web:0");
+  expect(within(card).getByLabelText("From")).toHaveValue("vm:admin:0");
+  expect(within(card).getByLabelText("Port")).toHaveValue("22");
+  // 저장하지 않은 고침이 없으면 얹기 칸도 없다
+  expect(within(card).queryByLabelText("Include unsaved edits")).toBeNull();
+  await user.click(within(card).getByRole("button", { name: "Check" }));
+  expect(await within(card).findByText("Allowed — admin → web 22/tcp")).toBeInTheDocument();
+  expect(within(card).getByText(/Rule 1 of group ssh accepts it\./)).toBeInTheDocument();
+  expect(bodies[0]).toEqual({
+    from: { vm: "admin", nic: 0 },
+    to: { vm: "web", nic: 0 },
+    protocol: "tcp",
+    port: 22,
+  });
+  // 규칙을 고치면 얹어 묻는다(기본 켬)
+  await user.clear(screen.getByLabelText("Ports of rule 1"));
+  await user.type(screen.getByLabelText("Ports of rule 1"), "2222");
+  expect(within(card).getByLabelText("Include unsaved edits")).toBeChecked();
+  await user.click(within(card).getByRole("button", { name: "Check" }));
+  await vi.waitFor(() => expect(bodies).toHaveLength(2));
+  expect(bodies[1]).toMatchObject({
+    change: {
+      groups: [
+        {
+          name: "ssh",
+          spec: {
+            rules: [{ ports: "2222" }, { direction: "out", action: "drop" }],
+            mode: "enforce",
+          },
+        },
+      ],
+    },
+  });
 });

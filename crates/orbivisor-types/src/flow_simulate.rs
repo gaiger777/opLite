@@ -685,5 +685,8 @@ pub fn suggestion_change(
     Ok(selected)
 }
 
+mod path;
+pub use path::{PathCheck, PathEnd, PathError, PathResult, PathSide, check_path};
+
 #[cfg(test)]
 mod tests;

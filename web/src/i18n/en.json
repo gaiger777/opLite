@@ -6760,7 +6760,11 @@
       "laterOf": "Later: {{name}}",
       "tile": "{{label}}: {{value}}",
       "failedKind_one": "{{kind}} failed {{count}} time",
-      "failedKind_other": "{{kind}} failed {{count}} times"
+      "failedKind_other": "{{kind}} failed {{count}} times",
+      "daysLeft_one": "about {{count}} day left",
+      "daysLeft_other": "about {{count}} days left",
+      "alertGroup_one": "{{name}} on {{count}} target",
+      "alertGroup_other": "{{name}} on {{count}} targets"
     },
     "more": "Dashboard menu",
     "setupAgain": "Show the setup guide again",
