@@ -327,6 +327,7 @@
       "disksCopied": "Local disks to copy",
       "hiddenNode": "(node not visible)",
       "power": "Power",
+      "powerSame": "stays {{power}}",
       "phase": "now {{phase}}",
       "mode": "Mode",
       "force": "Force — does not wait for the guest",

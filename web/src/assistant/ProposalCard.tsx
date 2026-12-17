@@ -396,8 +396,15 @@ function Preview({ p }: { p: AiProposal }) {
             [
               t("assistant.card.power"),
               <span key="power">
-                <b className="font-medium">{power(preview.power)}</b> →{" "}
-                <b className="font-medium">{power(preview.power_after)}</b>
+                {/* 다시 시작처럼 전원이 그대로면 "실행 → 실행" 대신 "실행 그대로" */}
+                {str(preview.power) === str(preview.power_after) ? (
+                  t("assistant.card.powerSame", { power: power(preview.power) })
+                ) : (
+                  <>
+                    <b className="font-medium">{power(preview.power)}</b> →{" "}
+                    <b className="font-medium">{power(preview.power_after)}</b>
+                  </>
+                )}
                 <span className="text-muted-foreground">
                   {" "}
                   (

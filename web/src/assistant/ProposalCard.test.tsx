@@ -195,6 +195,27 @@ describe("a card per kind, drawn from the server preview", () => {
     expect(within(card).getByText(/expires in 1[34]:\d\d/)).toBeInTheDocument();
   });
 
+  it("vm restart: power that does not change is said once, not as running → running", async () => {
+    show(
+      proposal({
+        action: "reboot",
+        preview: {
+          vm: "web-1",
+          action: "reboot",
+          force: false,
+          power: "running",
+          phase: "running",
+          power_after: "running",
+          task: "vm-reboot",
+          warnings: [],
+        },
+      }),
+    );
+    const card = await screen.findByRole("article");
+    expect(within(card).getByText(/stays running/)).toBeInTheDocument();
+    expect(within(card).queryByText(/→/)).toBeNull();
+  });
+
   it("vm migrate: source, target and the checks that passed", async () => {
     show(
       proposal({

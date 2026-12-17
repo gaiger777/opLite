@@ -548,6 +548,8 @@ struct Turn<'a> {
     /// 이 차례가 시작할 때의 API 기록 길이(끝 자르기의 자리)
     base: usize,
     report: TurnReport,
+    /// 이 차례에 제안을 하나라도 만들었나 — 제안 카드가 답의 알맹이라 "근거 없음" 알림을 붙이지 않는다.
+    proposed: bool,
 }
 
 impl Turn<'_> {
@@ -683,6 +685,9 @@ impl Turn<'_> {
                     truncate_chars(&outcome.api, AUDIT_API_CHARS)
                 ),
             );
+            if call.name == "propose_change" && outcome.status == AiToolStatus::Ok {
+                self.proposed = true;
+            }
             blocks.push(tool_result(&call.id, &outcome.content, outcome.is_error));
             if outcome.end_turn {
                 ended = true;
@@ -710,6 +715,7 @@ pub async fn run(
         external: External::default(),
         base: conversation.history_len(),
         report: TurnReport::default(),
+        proposed: false,
     };
     let n = input.turn;
     let settings = &input.settings;
@@ -977,7 +983,7 @@ pub async fn run(
                         message: format!("{removed} citation(s) pointed at evidence that does not exist and were removed"),
                     });
                 }
-                if kept == 0 {
+                if kept == 0 && !turn.proposed {
                     turn.emit(AiEvent::Notice {
                         code: "no_evidence".into(),
                         message: "this answer cites no evidence".into(),

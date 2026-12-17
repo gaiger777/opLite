@@ -325,6 +325,7 @@
       "disksCopied": "복사할 로컬 디스크",
       "hiddenNode": "(볼 수 없는 노드)",
       "power": "전원",
+      "powerSame": "{{power}} 그대로",
       "phase": "지금 {{phase}}",
       "mode": "방식",
       "force": "강제 — 게스트를 기다리지 않습니다",
