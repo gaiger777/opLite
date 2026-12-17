@@ -74,3 +74,12 @@ it("links the image step to making a VM from the newest ready image, and shows p
   await within(row).findByText("Make a VM from an image");
   expect(within(row).queryByRole("link")).not.toBeInTheDocument();
 });
+
+it("shows the backup step on the backups page as plain text, not a link back to the same page", async () => {
+  mockLists({ backup: [] });
+  renderPage(<PageHeader nav="/backups" help="backups" intro="Backups." />);
+  const guide = await screen.findByRole("region", { name: "About this page" });
+  const row = guide.querySelector<HTMLElement>('[data-guide-step="backup"]')!;
+  await within(row).findByText("Check the first backup");
+  expect(within(row).queryByRole("link")).not.toBeInTheDocument();
+});

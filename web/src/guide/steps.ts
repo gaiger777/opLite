@@ -121,7 +121,8 @@ export const GUIDE_STEPS: Record<string, readonly GuideStep[]> = {
   "security-groups": [SECURITY_GROUP],
   backups: [
     BACKUP_JOB,
-    step({ id: "backup", kind: "backup", done: (l) => l.some(any), to: "/backups" }),
+    // 백업은 이 화면 목록에 생긴다 — 갈 곳이 없어 글로만 보인다
+    step({ id: "backup", kind: "backup", done: (l) => l.some(any), to: () => undefined }),
   ],
   "backup-jobs": [BACKUP_JOB],
   "ha-groups": [
