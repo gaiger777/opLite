@@ -173,6 +173,22 @@ describe("disclosure", () => {
     expect(dialog).toHaveTextContent("gateway.corp.example");
   });
 
+  it("names the external MCP servers and asks again when they change (plan 125-3)", async () => {
+    acknowledge(ADMIN.user, DISCLOSURE);
+    server.use(
+      http.get(apiUrl("/ai/disclosure"), () =>
+        HttpResponse.json({
+          ...DISCLOSURE,
+          mcp_servers: [{ name: "wiki", host: "wiki.corp.example:9443", tools: ["search"] }],
+        }),
+      ),
+    );
+    open(ADMIN, { acked: false });
+    const dialog = await screen.findByRole("dialog", { name: "What leaves the cluster" });
+    expect(dialog).toHaveTextContent("External MCP servers");
+    expect(dialog).toHaveTextContent("wiki.corp.example:9443 — search");
+  });
+
   it("shows what was actually sent, read-only", async () => {
     const user = userEvent.setup();
     server.use(

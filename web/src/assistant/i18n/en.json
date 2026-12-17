@@ -197,7 +197,9 @@
       "retentionBody_other": "Conversations stay on this cluster for {{count}} days, then are deleted. You can delete them sooner.",
       "adminReads": "Administrators can read your conversations.",
       "adminMetaOnly": "Administrators only see untitled summary data (times, token counts).",
-      "notice": "Note from your administrator"
+      "notice": "Note from your administrator",
+      "external": "External MCP servers",
+      "externalBody": "When the assistant uses a tool of one of these servers, the tool's arguments (after redaction) go to this address. What comes back is treated as untrusted data."
     },
     "notSent": {
       "secrets": "Secrets (passwords, keys, tokens)",

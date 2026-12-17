@@ -9346,6 +9346,8 @@ export interface components {
             enabled: boolean;
             /** @description 공급자 호스트(`api.anthropic.com` 또는 게이트웨이) */
             host: string;
+            /** @description 바깥 MCP 서버(계획 125-3): 도우미가 고른 도구의 인자가 이 호스트로 간다. */
+            mcp_servers?: components["schemas"]["AiMcpDisclosure"][];
             model: string;
             not_sent: components["schemas"]["AiNotSent"][];
             notice?: string;
@@ -9504,6 +9506,14 @@ export interface components {
              * @default 131072
              */
             max_turn_tool_bytes: number;
+        };
+        /** @description 공개 내용의 바깥 MCP 서버 하나 */
+        AiMcpDisclosure: {
+            /** @description 호스트(포트 포함) */
+            host: string;
+            name: string;
+            /** @description 허용한 도구 */
+            tools: string[];
         };
         /** @description 도우미가 부를 바깥 MCP 서버 하나(계획 125-3) */
         AiMcpServer: {
