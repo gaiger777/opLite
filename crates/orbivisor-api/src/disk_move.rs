@@ -568,7 +568,7 @@ mod tests {
             StoragePoolSpec {
                 backend,
                 ..serde_json::from_value(
-                    serde_json::json!({ "backend": { "type": "dir", "path": "/x" } }),
+                    serde_json::json!({ "backend": { "kind": "dir", "path": "/x" } }),
                 )
                 .unwrap()
             },
@@ -578,7 +578,7 @@ mod tests {
     #[test]
     fn move_keeps_the_format_when_the_target_holds_it() {
         let dir: PoolBackend =
-            serde_json::from_value(serde_json::json!({ "type": "dir", "path": "/x" })).unwrap();
+            serde_json::from_value(serde_json::json!({ "kind": "dir", "path": "/x" })).unwrap();
         let dir = pool(dir);
         assert_eq!(
             move_format(ImageFormat::Qcow2, &dir, false),
@@ -586,7 +586,7 @@ mod tests {
         );
         assert_eq!(move_format(ImageFormat::Raw, &dir, false), ImageFormat::Raw);
         let zfs: PoolBackend =
-            serde_json::from_value(serde_json::json!({ "type": "zfs", "dataset": "tank/vm" }))
+            serde_json::from_value(serde_json::json!({ "kind": "zfs", "dataset": "tank/vm" }))
                 .unwrap();
         assert_eq!(
             move_format(ImageFormat::Qcow2, &pool(zfs), false),
