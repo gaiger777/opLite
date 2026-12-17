@@ -334,7 +334,7 @@ describe("exports view", () => {
     renderPage(<ExportsPage />, { path: "/vm-exports" });
     expect(await screen.findByText("No exports")).toBeVisible();
     expect(screen.queryByRole("table")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Learn more" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Learn more" })).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Open the VM list" })).toHaveAttribute("href", "/vms");
   });
 });

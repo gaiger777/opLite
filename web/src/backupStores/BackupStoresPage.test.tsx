@@ -75,7 +75,7 @@ it("shows the empty state", async () => {
   const { container } = renderPage(<BackupStoresPage />);
   expect(await screen.findByText("No backup stores")).toBeVisible();
   expect(screen.getByRole("button", { name: "Create a backup store" })).toBeEnabled();
-  expect(screen.getByRole("button", { name: "Learn more" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Learn more" })).not.toBeInTheDocument();
   await expectNoAxeViolations(container);
 });
 

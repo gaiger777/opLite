@@ -543,7 +543,7 @@ it("explains an empty group list and offers to create a group", async () => {
     "[data-slot=empty-state]",
   )!;
   expect(empty).toHaveTextContent("give permissions once to the group");
-  expect(within(empty).getByRole("button", { name: "Learn more" })).toBeInTheDocument();
+  expect(within(empty).queryByRole("button", { name: "Learn more" })).not.toBeInTheDocument();
   await userEvent.click(within(empty).getByRole("button", { name: "Create a group" }));
   expect(await screen.findByRole("form", { name: "New group" })).toBeInTheDocument();
 });

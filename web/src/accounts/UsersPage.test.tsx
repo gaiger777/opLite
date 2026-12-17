@@ -387,7 +387,7 @@ it("explains an empty user list and offers to create a user", async () => {
     "[data-slot=empty-state]",
   )!;
   expect(empty).toHaveTextContent("sign in as operators or viewers");
-  expect(within(empty).getByRole("button", { name: "Learn more" })).toBeInTheDocument();
+  expect(within(empty).queryByRole("button", { name: "Learn more" })).not.toBeInTheDocument();
   await userEvent.click(within(empty).getByRole("button", { name: "Create a user" }));
   expect(await screen.findByRole("form", { name: "New user" })).toBeInTheDocument();
 });

@@ -96,7 +96,7 @@ it("shows the empty state and blocks creating before SDN is set up", async () =>
     ),
   ).toBeVisible();
   expect(screen.getByRole("button", { name: "Create a router" })).toBeDisabled();
-  expect(screen.getByRole("button", { name: "Learn more" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Learn more" })).not.toBeInTheDocument();
   await expectNoAxeViolations(container);
 });
 

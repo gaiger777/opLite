@@ -841,7 +841,7 @@ it("explains an empty realm list and offers to create one", async () => {
     await screen.findByText("No realms. Only local users can sign in.")
   ).closest<HTMLElement>("[data-slot=empty-state]")!;
   expect(empty).toHaveTextContent("Create one to let people sign in with company accounts.");
-  expect(within(empty).getByRole("button", { name: "Learn more" })).toBeInTheDocument();
+  expect(within(empty).queryByRole("button", { name: "Learn more" })).not.toBeInTheDocument();
   await user.click(within(empty).getByRole("button", { name: "Create a sign-in realm" }));
   expect(await screen.findByRole("dialog", { name: "Create an LDAP realm" })).toBeInTheDocument();
 });

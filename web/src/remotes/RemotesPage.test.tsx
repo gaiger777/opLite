@@ -115,7 +115,7 @@ it("explains remote clusters and links to adding one when there are none", async
   mockRemotes();
   renderPage(<RemotesPage />);
   expect(await screen.findByText("No remote clusters.")).toBeVisible();
-  expect(screen.getByRole("button", { name: "Learn more" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Learn more" })).not.toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Add a remote cluster" })).toHaveAttribute(
     "href",
     "/fleet/connections",

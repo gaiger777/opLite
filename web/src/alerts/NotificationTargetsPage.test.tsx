@@ -193,12 +193,12 @@ it("creates an ntfy target with a token", async () => {
   );
   const user = userEvent.setup();
   renderPage(<NotificationTargetsPage />, at);
-  // 빈 목록은 빈 상태(설명·만들기·자세히)로 보인다.
+  // 빈 목록은 빈 상태(설명·만들기)로 보인다. "자세히"는 화면 머리의 도움말과 겹쳐 두지 않는다.
   const empty = (await screen.findByText(/No notification targets/)).closest<HTMLElement>(
     "[data-slot=empty-state]",
   )!;
   expect(empty).toHaveTextContent("Create one place to receive them.");
-  expect(within(empty).getByRole("button", { name: "Learn more" })).toBeInTheDocument();
+  expect(within(empty).queryByRole("button", { name: "Learn more" })).not.toBeInTheDocument();
   await user.click(within(empty).getByRole("button", { name: "Create notification target" }));
   const sheet = await screen.findByRole("dialog", { name: "Create notification target" });
   // 똑똑한 기본값: 웹훅, 겹치지 않는 이름(자동)

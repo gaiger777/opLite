@@ -467,7 +467,7 @@ it("shows how to get a first template when there is none", async () => {
     "href",
     "/vms",
   );
-  expect(screen.getByRole("button", { name: "Learn more" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Learn more" })).not.toBeInTheDocument();
 });
 
 it("shows no template buttons to a viewer", async () => {
@@ -475,5 +475,5 @@ it("shows no template buttons to a viewer", async () => {
   renderPage(<TemplatesPage />, { as: VIEWER });
   expect(await screen.findByText("No templates yet")).toBeInTheDocument();
   expect(screen.queryByRole("link", { name: "Get one from the image library" })).toBeNull();
-  expect(screen.getByRole("button", { name: "Learn more" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Learn more" })).not.toBeInTheDocument();
 });

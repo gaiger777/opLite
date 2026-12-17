@@ -287,5 +287,5 @@ it("explains an empty topology with a link to create a network and more help", a
     "href",
     "/networks?create=1",
   );
-  expect(screen.getByRole("button", { name: "Learn more" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Learn more" })).not.toBeInTheDocument();
 });

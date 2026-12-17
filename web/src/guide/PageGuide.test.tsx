@@ -2,6 +2,7 @@
 import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
+import { EmptyState } from "@/components/EmptyState";
 import { PageHeader } from "@/components/PageHeader";
 import { guideId } from "@/guide/steps";
 import i18n from "@/i18n";
@@ -32,7 +33,10 @@ it("checks first steps from the real state, links the rest and remembers when co
   const guide = await screen.findByRole("region", { name: "About this page" });
   expect(guide).toHaveTextContent("Disks of VMs.");
   const pool_ = guide.querySelector<HTMLElement>('[data-guide-step="pool"]')!;
-  await within(pool_).findByText("(done)");
+  await within(pool_).findByText("Done");
+  // 다 한 일은 줄을 긋지 않고 표만 단다(링크도 없다)
+  expect(pool_.querySelector(".line-through")).toBeNull();
+  expect(within(pool_).queryByRole("link")).not.toBeInTheDocument();
   expect(within(guide).getByRole("link", { name: "Create a data disk" })).toHaveAttribute(
     "href",
     "/volumes?create=1",
@@ -73,6 +77,8 @@ it("links the image step to making a VM from the newest ready image, and shows p
   const row = empty.querySelector<HTMLElement>('[data-guide-step="imageVm"]')!;
   await within(row).findByText("Make a VM from an image");
   expect(within(row).queryByRole("link")).not.toBeInTheDocument();
+  // 링크가 없는 할 일은 왜 없는지 말한다
+  expect(row).toHaveTextContent("available after you upload an image");
 });
 
 it("shows the backup step on the backups page as plain text, not a link back to the same page", async () => {
@@ -82,4 +88,32 @@ it("shows the backup step on the backups page as plain text, not a link back to 
   const row = guide.querySelector<HTMLElement>('[data-guide-step="backup"]')!;
   await within(row).findByText("Check the first backup");
   expect(within(row).queryByRole("link")).not.toBeInTheDocument();
+  expect(row).toHaveTextContent("appears in this list after a backup schedule runs");
+});
+
+it("drops the empty state's Learn more when the page header already opens the same help", async () => {
+  mockLists({});
+  const first = renderPage(
+    <>
+      <PageHeader nav="/vms" help="vms" intro="VMs." />
+      <EmptyState title="No VMs." help="vms.page" />
+    </>,
+  );
+  const empty = (await screen.findByText("No VMs.")).closest<HTMLElement>(
+    "[data-slot=empty-state]",
+  )!;
+  expect(within(empty).queryByRole("button", { name: "Learn more" })).not.toBeInTheDocument();
+  first.unmount();
+
+  // 다른 주제(또는 화면 머리가 없는 곳)는 그대로 둔다
+  renderPage(
+    <>
+      <PageHeader nav="/vms" help="vms" intro="VMs." />
+      <EmptyState title="No rules." help="securityGroups.rules" />
+    </>,
+  );
+  const other = (await screen.findByText("No rules.")).closest<HTMLElement>(
+    "[data-slot=empty-state]",
+  )!;
+  expect(within(other).getByRole("button", { name: "Learn more" })).toBeInTheDocument();
 });
