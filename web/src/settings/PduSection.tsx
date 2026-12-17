@@ -197,7 +197,7 @@ function TestDialog({
             <th className="py-1 font-normal">{p("outletName")}</th>
             <th className="py-1 text-right font-normal">{p("watts")}</th>
             <th className="py-1 text-right font-normal">{p("energy")}</th>
-            <th className="py-1 font-normal">{p("state")}</th>
+            <th className="py-1 pl-4 font-normal">{p("state")}</th>
           </tr>
         </thead>
         <tbody>
@@ -211,7 +211,7 @@ function TestDialog({
               <td className="py-1 text-right tabular-nums">
                 {o.energy_wh === undefined ? "—" : `${num(o.energy_wh / 1000, 1)} kWh`}
               </td>
-              <td className="py-1">{o.on === undefined ? "—" : p(o.on ? "on" : "off")}</td>
+              <td className="py-1 pl-4">{o.on === undefined ? "—" : p(o.on ? "on" : "off")}</td>
             </tr>
           ))}
         </tbody>

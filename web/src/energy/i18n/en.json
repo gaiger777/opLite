@@ -152,7 +152,7 @@
     "meter": {
       "open": "Power source",
       "title": "Power source for {{name}}",
-      "description": "How this node reads its power. Automatic tries the BMC, in-band IPMI, a power meter, RAPL and then the model, in that order.",
+      "description": "How this node reads its power. Automatic tries the smart PDU, the BMC, in-band IPMI, a power meter, RAPL and then the model, in that order.",
       "source": "Source",
       "sourceHelp": "Automatic picks the most trusted source that answers. RAPL and the model are estimates.",
       "sources": {

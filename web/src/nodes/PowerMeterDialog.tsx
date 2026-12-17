@@ -237,7 +237,7 @@ export function PowerMeterDialog({
             )}
             {form.outlets.map((o, i) => (
               <div key={i} className="flex items-end gap-2">
-                <div className="min-w-0 flex-1">
+                <div className="w-48 min-w-0">
                   <Field
                     id={id(`pdu-${i}`)}
                     label={t("energy.meter.pdu", { n: i + 1 })}
