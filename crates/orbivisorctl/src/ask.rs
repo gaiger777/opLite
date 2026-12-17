@@ -1229,7 +1229,13 @@ pub(crate) struct SettingsSetArgs {
     /// API 키를 파일에서 읽는다.
     #[arg(long, value_name = "FILE")]
     pub api_key_file: Option<PathBuf>,
-    /// 모델 이름(`claude-opus-5-5`)
+    /// 공급자: anthropic·openai_compatible(Ollama·vLLM 등 로컬 모델 — 계획 125, 주소는 `/v1`까지)
+    #[arg(long)]
+    pub provider: Option<String>,
+    /// http 주소 허용(루프백·사설 IP만, 키는 루프백에만 보낸다)
+    #[arg(long, value_name = "BOOL")]
+    pub allow_http: Option<bool>,
+    /// 모델 이름(`claude-opus-5-5`, 로컬 모델이면 `qwen3:30b-a3b-instruct-2507-q4_K_M` 같은 이름)
     #[arg(long)]
     pub model: Option<String>,
     /// low·medium·high·xhigh
@@ -1315,6 +1321,8 @@ fn settings_body(
         "enabled",
         (args.enable || args.disable).then(|| json!(args.enable)),
     );
+    set("provider", args.provider.as_ref().map(|p| json!(p)));
+    set("allow_http", args.allow_http.map(|b| json!(b)));
     set("base_url", args.base_url.as_ref().map(|u| json!(u)));
     if let Some(file) = &args.ca_file {
         let pem = std::fs::read_to_string(file)

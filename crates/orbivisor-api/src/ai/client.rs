@@ -24,7 +24,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use bytes::Bytes;
 use futures_util::StreamExt;
-use orbivisor_types::ai::{AiAssistantSpec, AiEffort, AiUsage};
+use orbivisor_types::ai::{AiAssistantSpec, AiEffort, AiProvider, AiUsage};
 use reqwest::header::{CONTENT_TYPE, HeaderValue, RETRY_AFTER};
 use serde_json::{Map, Value, json};
 
@@ -35,7 +35,7 @@ pub const FALLBACK_BETA: &str = "server-side-fallback-2026-07-01";
 /// SSE 한 줄의 상한(넘으면 흐름을 버린다)
 const MAX_SSE_LINE: usize = 4 << 20;
 /// 오류 응답 몸에서 읽는 양
-const MAX_ERROR_BODY: usize = 64 << 10;
+pub(crate) const MAX_ERROR_BODY: usize = 64 << 10;
 /// 오류 문구의 최대 글자 수
 const MAX_ERROR_CHARS: usize = 500;
 /// 시도 하나의 흐름 바이트 상한: 출력 토큰 하나에 이만큼(SSE 포장까지 넉넉히)
@@ -57,7 +57,7 @@ pub fn response_cap(max_tokens: u32) -> usize {
 }
 
 /// 공급자가 준 이름(모델·멈춤 까닭·거절 분류)을 감사·알림에 적을 꼴로: ASCII 영숫자와 `-_.:/@`만, 96자.
-fn ident(raw: &str) -> String {
+pub(crate) fn ident(raw: &str) -> String {
     raw.chars()
         .filter(|c| c.is_ascii_alphanumeric() || "-_.:/@".contains(*c))
         .take(MAX_IDENT_CHARS)
@@ -65,7 +65,7 @@ fn ident(raw: &str) -> String {
 }
 
 /// 공급자가 준 문구를 한 줄로: 제어 문자·줄바꿈·글 방향 뒤집기·폭 없는 문자는 빈칸으로, [`MAX_ERROR_CHARS`]자.
-fn plain(raw: &str) -> String {
+pub(crate) fn plain(raw: &str) -> String {
     raw.chars()
         .map(|c| match c {
             c if c.is_control() => ' ',
@@ -318,7 +318,7 @@ pub struct ModelResponse {
     /// 대체 모델이 이 응답을 냈다(붙어 있는(sticky) 차례에는 `fallback` 블록이 없어도 참).
     pub served_by_fallback: bool,
     /// 입력 JSON이 깨진 `tool_use`(블록 자리 → 까닭)
-    bad_inputs: BTreeMap<usize, String>,
+    pub(crate) bad_inputs: BTreeMap<usize, String>,
 }
 
 impl ModelResponse {
@@ -439,7 +439,7 @@ pub struct ModelError {
 }
 
 impl ModelError {
-    fn new(kind: ModelErrorKind, message: impl Into<String>) -> Self {
+    pub(crate) fn new(kind: ModelErrorKind, message: impl Into<String>) -> Self {
         let message: String = message.into();
         Self {
             kind,
@@ -479,7 +479,7 @@ impl ModelError {
     }
 }
 
-fn too_large(message: impl Into<String>) -> ModelError {
+pub(crate) fn too_large(message: impl Into<String>) -> ModelError {
     ModelError::new(ModelErrorKind::TooLarge, message)
 }
 
@@ -537,7 +537,7 @@ fn classify(status: u16, retry_after: Option<Duration>, body: &str) -> ModelErro
 }
 
 /// `retry-after` 머리(초). HTTP 날짜 꼴은 읽지 않는다(지수 물러남으로 간다).
-fn parse_retry_after(value: &str) -> Option<Duration> {
+pub(crate) fn parse_retry_after(value: &str) -> Option<Duration> {
     let seconds: f64 = value.trim().parse().ok()?;
     (seconds.is_finite() && seconds >= 0.0).then(|| Duration::from_secs_f64(seconds.min(86_400.0)))
 }
@@ -667,7 +667,7 @@ struct Assembler {
     stopped: bool,
 }
 
-fn protocol(message: impl Into<String>) -> ModelError {
+pub(crate) fn protocol(message: impl Into<String>) -> ModelError {
     ModelError::new(ModelErrorKind::Protocol, message)
 }
 
@@ -859,7 +859,7 @@ fn fallback_of(block: &Value) -> Fallback {
     }
 }
 
-fn usage_of(usage: &Value) -> AiUsage {
+pub(crate) fn usage_of(usage: &Value) -> AiUsage {
     let n = |key: &str| usage[key].as_u64().unwrap_or(0);
     AiUsage {
         input_tokens: n("input_tokens"),
@@ -871,7 +871,7 @@ fn usage_of(usage: &Value) -> AiUsage {
 
 // ---- 클라이언트 ----
 
-/// 모델 연결. 시험용 가짜와 나중의 다른 구현(로컬 모델)이 같은 자리에 들어간다.
+/// 모델 연결. 시험용 가짜와 다른 공급자(OpenAI 호환 — 계획 125, `openai.rs`)가 같은 자리에 들어간다.
 #[async_trait]
 pub trait ModelClient: Send + Sync {
     /// 모델을 한 번 부른다(재시도 포함). 흐름 조각은 `sink`로 넘기고 조립한 응답을 돌려준다.
@@ -880,6 +880,126 @@ pub trait ModelClient: Send + Sync {
         request: &ModelRequest,
         sink: &mut (dyn FnMut(ModelDelta) + Send),
     ) -> Result<ModelResponse, ModelError>;
+
+    /// 이 요청에 실제로 보내는 몸(대화 파일의 "보낸 요청"과 사용량 어림에 쓴다). 기본은 Messages API 꼴.
+    fn wire_body(&self, request: &ModelRequest) -> Result<Value, String> {
+        request_body(request)
+    }
+}
+
+/// 저장된 설정의 공급자로 클라이언트를 만든다(계획 125). Anthropic은 키가 없으면 `ai_provider_auth`.
+pub fn from_spec(
+    spec: &AiAssistantSpec,
+    config: ClientConfig,
+) -> Result<std::sync::Arc<dyn ModelClient>, ModelError> {
+    Ok(match spec.provider {
+        AiProvider::Anthropic => std::sync::Arc::new(AnthropicClient::from_spec(spec, config)?),
+        AiProvider::OpenaiCompatible => {
+            std::sync::Arc::new(super::openai::OpenAiClient::from_spec(spec, config)?)
+        }
+    })
+}
+
+/// 공급자 연결의 HTTP 클라이언트: `ca_pem`이 있으면 그 CA만 믿는다(webhook 대상과 같다). 리다이렉트는 따르지 않는다(키가
+/// 다른 곳으로 가지 않게). http 주소(`plain`)는 프록시를 거치지 않는다(루프백·사설 주소로 바로 — 키·질문이 평문으로 프록시에
+/// 가지 않게).
+pub(crate) fn http_client(
+    ca_pem: Option<&str>,
+    plain: bool,
+) -> Result<reqwest::Client, ModelError> {
+    let mut builder = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none());
+    if plain {
+        builder = builder.no_proxy();
+    }
+    if let Some(pem) = ca_pem {
+        check_ca_pem(pem)
+            .map_err(|e| ModelError::new(ModelErrorKind::Connect, format!("ca_pem {e}")))?;
+        let certs = reqwest::Certificate::from_pem_bundle(pem.as_bytes())
+            .ok()
+            .filter(|certs| !certs.is_empty())
+            .ok_or_else(|| {
+                ModelError::new(
+                    ModelErrorKind::Connect,
+                    "ca_pem holds no usable certificate",
+                )
+            })?;
+        builder = builder.tls_certs_only(certs);
+    }
+    builder.build().map_err(|e| connect(&e))
+}
+
+/// 200이 아닌 응답의 몸을 [`MAX_ERROR_BODY`]까지(시한 `wait`) 읽는다.
+pub(crate) async fn error_body(response: reqwest::Response, wait: Duration) -> String {
+    let mut stream = response.bytes_stream();
+    let mut text = Vec::new();
+    let read = async {
+        while let Some(Ok(chunk)) = stream.next().await {
+            text.extend_from_slice(&chunk);
+            if text.len() >= MAX_ERROR_BODY {
+                break;
+            }
+        }
+    };
+    let _ = tokio::time::timeout(wait, read).await;
+    String::from_utf8_lossy(&text).into_owned()
+}
+
+/// 시도 하나(보내고 흐름을 끝까지 읽어 조립). `got_content`는 블록을 하나라도 받았으면 참이 된다.
+#[async_trait]
+pub(crate) trait Attempt: Send + Sync {
+    async fn attempt(
+        &self,
+        sink: &mut (dyn FnMut(ModelDelta) + Send),
+        got_content: &mut bool,
+    ) -> Result<ModelResponse, ModelError>;
+}
+
+/// 재시도(§4.2): 아직 아무 블록도 받지 않았을 때만(429는 `retry-after`, 5xx·연결 오류는 지수 물러남, `config.retries`번까지),
+/// 흐름 도중 오류는 받은 것을 버리고([`ModelDelta::Reset`]) 한 번만. 시도마다 `config.total` 시한.
+pub(crate) async fn with_retries(
+    config: &ClientConfig,
+    attempt: &dyn Attempt,
+    sink: &mut (dyn FnMut(ModelDelta) + Send),
+) -> Result<ModelResponse, ModelError> {
+    use ModelErrorKind::{Connect, Protocol, RateLimited, Server};
+    let mut early = 0;
+    let mut midstream = 0;
+    loop {
+        let mut got_content = false;
+        let result = tokio::time::timeout(config.total, attempt.attempt(sink, &mut got_content))
+            .await
+            .unwrap_or_else(|_| {
+                Err(ModelError::new(
+                    ModelErrorKind::Timeout,
+                    format!("no complete answer within {} s", config.total.as_secs_f32()),
+                ))
+            });
+        let error = match result {
+            Ok(response) => return Ok(response),
+            Err(error) => error,
+        };
+        if got_content {
+            // 흐름 도중: 받은 것을 버리고 이 호출만 한 번 다시.
+            if midstream >= 1 || !matches!(error.kind, RateLimited | Server | Connect | Protocol) {
+                return Err(error);
+            }
+            midstream += 1;
+            sink(ModelDelta::Reset);
+            continue;
+        }
+        if early >= config.retries || !matches!(error.kind, RateLimited | Server | Connect) {
+            return Err(error);
+        }
+        let wait = error
+            .retry_after
+            .unwrap_or(config.backoff * 2u32.pow(early));
+        if wait > config.max_retry_wait {
+            return Err(error);
+        }
+        early += 1;
+        sink(ModelDelta::Retry);
+        tokio::time::sleep(wait).await;
+    }
 }
 
 /// 시한과 재시도(§4.2)
@@ -925,25 +1045,21 @@ impl AnthropicClient {
         api_key: &str,
         config: ClientConfig,
     ) -> Result<Self, ModelError> {
+        // http 주소(계획 125 `allow_http`)에는 루프백일 때만 키를 보낸다 — 설정 검사가 먼저 막고 여기서 한 번 더.
+        let plain_off_loopback = reqwest::Url::parse(base_url.trim()).is_ok_and(|u| {
+            u.scheme() != "https" && orbivisor_types::ai::http_host_kind(&u) != Some(true)
+        });
+        if plain_off_loopback {
+            return Err(ModelError::new(
+                ModelErrorKind::Request,
+                "the API key is only sent over http to a loopback address",
+            ));
+        }
         let mut api_key = HeaderValue::from_str(api_key)
             .map_err(|_| ModelError::new(ModelErrorKind::Auth, "the API key is not valid"))?;
         api_key.set_sensitive(true);
-        let mut builder = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none());
-        if let Some(pem) = ca_pem {
-            check_ca_pem(pem)
-                .map_err(|e| ModelError::new(ModelErrorKind::Connect, format!("ca_pem {e}")))?;
-            let certs = reqwest::Certificate::from_pem_bundle(pem.as_bytes())
-                .ok()
-                .filter(|certs| !certs.is_empty())
-                .ok_or_else(|| {
-                    ModelError::new(
-                        ModelErrorKind::Connect,
-                        "ca_pem holds no usable certificate",
-                    )
-                })?;
-            builder = builder.tls_certs_only(certs);
-        }
-        let http = builder.build().map_err(|e| connect(&e))?;
+        let plain = reqwest::Url::parse(base_url.trim()).is_ok_and(|u| u.scheme() == "http");
+        let http = http_client(ca_pem, plain)?;
         Ok(Self {
             http,
             url: format!("{}/v1/messages", base_url.trim().trim_end_matches('/')),
@@ -997,24 +1113,11 @@ impl AnthropicClient {
             .get(RETRY_AFTER)
             .and_then(|v| v.to_str().ok())
             .and_then(parse_retry_after);
-        let mut stream = response.bytes_stream();
         if status != 200 {
-            let mut text = Vec::new();
-            let read = async {
-                while let Some(Ok(chunk)) = stream.next().await {
-                    text.extend_from_slice(&chunk);
-                    if text.len() >= MAX_ERROR_BODY {
-                        break;
-                    }
-                }
-            };
-            let _ = tokio::time::timeout(first_byte, read).await;
-            return Err(classify(
-                status,
-                retry_after,
-                &String::from_utf8_lossy(&text),
-            ));
+            let text = error_body(response, first_byte).await;
+            return Err(classify(status, retry_after, &text));
         }
+        let mut stream = response.bytes_stream();
         let mut parser = SseParser::default();
         let mut assembler = Assembler::default();
         let mut first = true;
@@ -1046,7 +1149,7 @@ impl AnthropicClient {
     }
 }
 
-fn connect(e: &reqwest::Error) -> ModelError {
+pub(crate) fn connect(e: &reqwest::Error) -> ModelError {
     // reqwest 오류의 URL은 뺀다(게이트웨이 경로). 머리 값(API 키)은 오류에 들어가지 않는다.
     let text = crate::telemetry::chain(e);
     let text = match e.url() {
@@ -1056,6 +1159,33 @@ fn connect(e: &reqwest::Error) -> ModelError {
     ModelError::new(ModelErrorKind::Connect, text)
 }
 
+/// Anthropic 호출 하나의 시도들(같은 몸)
+struct AnthropicCall<'a> {
+    client: &'a AnthropicClient,
+    body: Bytes,
+    server_fallback: bool,
+    cap: usize,
+}
+
+#[async_trait]
+impl Attempt for AnthropicCall<'_> {
+    async fn attempt(
+        &self,
+        sink: &mut (dyn FnMut(ModelDelta) + Send),
+        got_content: &mut bool,
+    ) -> Result<ModelResponse, ModelError> {
+        self.client
+            .attempt(
+                &self.body,
+                self.server_fallback,
+                self.cap,
+                sink,
+                got_content,
+            )
+            .await
+    }
+}
+
 #[async_trait]
 impl ModelClient for AnthropicClient {
     async fn call(
@@ -1063,56 +1193,15 @@ impl ModelClient for AnthropicClient {
         request: &ModelRequest,
         sink: &mut (dyn FnMut(ModelDelta) + Send),
     ) -> Result<ModelResponse, ModelError> {
-        use ModelErrorKind::{Connect, Protocol, RateLimited, Server};
         let body = request_body(request)
             .map_err(|e| ModelError::new(ModelErrorKind::Request, format!("request: {e}")))?;
-        let body = Bytes::from(body.to_string());
-        let cap = response_cap(request.max_tokens);
-        let mut early = 0;
-        let mut midstream = 0;
-        loop {
-            let mut got_content = false;
-            let attempt = self.attempt(&body, request.server_fallback, cap, sink, &mut got_content);
-            let result = tokio::time::timeout(self.config.total, attempt)
-                .await
-                .unwrap_or_else(|_| {
-                    Err(ModelError::new(
-                        ModelErrorKind::Timeout,
-                        format!(
-                            "no complete answer within {} s",
-                            self.config.total.as_secs_f32()
-                        ),
-                    ))
-                });
-            let error = match result {
-                Ok(response) => return Ok(response),
-                Err(error) => error,
-            };
-            if got_content {
-                // 흐름 도중: 받은 것을 버리고 이 호출만 한 번 다시.
-                if midstream >= 1
-                    || !matches!(error.kind, RateLimited | Server | Connect | Protocol)
-                {
-                    return Err(error);
-                }
-                midstream += 1;
-                sink(ModelDelta::Reset);
-                continue;
-            }
-            if early >= self.config.retries || !matches!(error.kind, RateLimited | Server | Connect)
-            {
-                return Err(error);
-            }
-            let wait = error
-                .retry_after
-                .unwrap_or(self.config.backoff * 2u32.pow(early));
-            if wait > self.config.max_retry_wait {
-                return Err(error);
-            }
-            early += 1;
-            sink(ModelDelta::Retry);
-            tokio::time::sleep(wait).await;
-        }
+        let call = AnthropicCall {
+            client: self,
+            body: Bytes::from(body.to_string()),
+            server_fallback: request.server_fallback,
+            cap: response_cap(request.max_tokens),
+        };
+        with_retries(&self.config, &call, sink).await
     }
 }
 

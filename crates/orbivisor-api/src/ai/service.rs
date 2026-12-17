@@ -33,7 +33,7 @@ use sha2::{Digest, Sha256};
 use tokio::sync::{Notify, broadcast};
 use uuid::Uuid;
 
-use super::client::{AnthropicClient, ClientConfig, ModelClient};
+use super::client::{ClientConfig, ModelClient};
 use super::evidence::EvidenceIds;
 use super::proposal::{
     CLAIM_TTL, Draft, MAX_PENDING, PROPOSAL_TTL, ProposalSink, StoredProposal, conversation_of,
@@ -96,6 +96,7 @@ fn pinned(spec: &AiAssistantSpec) -> AiAssistantSpec {
     AiAssistantSpec {
         api_key: None,
         base_url: None,
+        allow_http: false,
         ca_pem: None,
         egress_nodes: Vec::new(),
         notice: None,
@@ -1594,7 +1595,7 @@ impl AiService {
                 ),
             ));
         }
-        if spec.api_key.is_none() {
+        if spec.needs_api_key() && spec.api_key.is_none() {
             return Err(ApiError::conflict(
                 "ai_not_configured",
                 "no API key is stored; an administrator must set it in Settings",
@@ -1625,10 +1626,8 @@ impl AiService {
         }
         let client: Arc<dyn ModelClient> = match self.model_client.locked().clone() {
             Some(client) => client,
-            None => Arc::new(
-                AnthropicClient::from_spec(&spec, self.client_config())
-                    .map_err(|e| ApiError::conflict("ai_not_configured", e.message))?,
-            ),
+            None => super::client::from_spec(&spec, self.client_config())
+                .map_err(|e| ApiError::conflict("ai_not_configured", e.message))?,
         };
 
         // 자리 잡기: 대화당 하나, 사용자당 둘, 노드당 여덟

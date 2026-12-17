@@ -318,3 +318,60 @@ it("deletes the stored settings, key included, after a confirmation", async () =
   await waitFor(() => expect(row("ai-api_key")).toHaveTextContent("None"));
   expect(screen.queryByRole("button", { name: "Delete settings (including the key)…" })).toBeNull();
 });
+
+it("switches to a local model: fills the model, needs an address and allow http, and warns about a small context", async () => {
+  const user = userEvent.setup();
+  const { puts } = show({ ...SETTINGS, has_api_key: false });
+  server.use(
+    http.post(apiUrl("/ai/settings/test"), () =>
+      HttpResponse.json({ ok: true, model: "qwen3:30b", latency_ms: 900, context_tokens: 8192 }),
+    ),
+  );
+  await screen.findByRole("switch", { name: "Turn on the AI assistant" });
+  expect(row("ai-effort")).not.toBeNull();
+  await user.selectOptions(
+    screen.getByRole("combobox", { name: "Provider" }),
+    "OpenAI-compatible (local model)",
+  );
+  // Anthropic 전용 줄은 숨고, 모델 이름은 로컬 모델로 바뀐다
+  expect(row("ai-effort")).toBeNull();
+  expect(row("ai-server_fallback")).toBeNull();
+  expect(row("ai-model")).toHaveTextContent("qwen3:30b-a3b-instruct-2507-q4_K_M");
+  expect(row("ai-api_key")).toHaveTextContent("Local models usually have no key.");
+  expect(row("ai-base_url")).toHaveTextContent("None — required");
+  expect(
+    screen.getByText(
+      "Small local models pick tools better when there are fewer. Turn off groups you do not use.",
+    ),
+  ).toBeInTheDocument();
+  // 주소가 없으면 저장하지 않는다
+  await user.click(save());
+  expect(
+    await screen.findByText("An OpenAI-compatible provider needs its address."),
+  ).toBeInTheDocument();
+  expect(puts).toHaveLength(0);
+  // http 주소는 "http 허용"을 켜야 한다
+  await user.type(screen.getByLabelText("Provider address"), "http://127.0.0.1:11434/v1");
+  await user.click(save());
+  expect(
+    await screen.findByText(
+      "Turn on Allow http to use an http address (loopback or private IPs only).",
+    ),
+  ).toBeInTheDocument();
+  expect(puts).toHaveLength(0);
+  await user.click(screen.getByRole("switch", { name: "Allow http" }));
+  expect(row("ai-allow_http")).toHaveTextContent("Not encrypted");
+  await user.click(save());
+  await waitFor(() => expect(puts).toHaveLength(1));
+  expect(puts[0]!.body).toMatchObject({
+    provider: "openai_compatible",
+    model: "qwen3:30b-a3b-instruct-2507-q4_K_M",
+    base_url: "http://127.0.0.1:11434/v1",
+    allow_http: true,
+  });
+  expect("api_key" in puts[0]!.body).toBe(false);
+  // 연결 시험: 문맥 길이와 작을 때의 경고
+  await user.click(screen.getByRole("button", { name: "Test connection" }));
+  expect(await screen.findByText(/Model context 8,192 tokens/)).toBeInTheDocument();
+  expect(screen.getByText(/Raise OLLAMA_CONTEXT_LENGTH to 32768/)).toBeInTheDocument();
+});

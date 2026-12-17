@@ -1,0 +1,45 @@
+# 계획 125 — 로컬 LLM(OpenAI 호환)·MCP 서버·MCP 클라이언트 (구현 계획)
+
+설계: [2026-12-18-plan125-local-llm-mcp-design.md](../specs/2026-12-18-plan125-local-llm-mcp-design.md). 조각마다 브랜치
+`feat/plan125-1`·`-2`·`-3`(작업 트리 `~/ai-pjt/opLite-wt/ws125`), 하나씩 병합한다.
+
+## 125-1 OpenAI 호환 공급자
+
+- types `ai.rs`: `AiProvider::OpenaiCompatible`, `allow_http`, `endpoint_rule`(http 규칙 — 루프백·사설 IP), 검사(OpenAI 호환은
+  `base_url` 필수, http + 루프백 밖 + 키 400), `needs_api_key()`, `AiSettingsTest.context_tokens`. `node.rs` 기능 `ai-openai-compatible`.
+- api `ai/client.rs`: 공용 `http_client`·재시도 루프(`with_retries`)·오류 몸 읽기, `ModelClient::wire_body`, `from_spec`(공급자 고르기).
+- 새 `ai/openai.rs`: 요청 바꾸기·흐름 조립·오류 분류·`OpenAiClient`, Ollama `/api/ps` 문맥 읽기.
+- `ai/api.rs`: 키 규칙(공급자 바꾸기, OpenAI 호환은 키 버림), 기능 검사, 시험에 `context_tokens`. `service.rs`: 키 선택.
+  `turn.rs`: `wire_body`로 보낸 몸 적기.
+- 시험: 단위(바꾸기·조립·분류·http 규칙), `tests/ai_openai.rs`(가짜 OpenAI 호환 서버 — 글·도구 호출·사용량·오류·재시도·키 머리·
+  http 루프백), `tests/ai_api.rs`에 설정 규칙. bootstrap 기능 목록 넷, upgrade `MIXED_CHECKED`, data-format.
+- 웹: 공급자 고르기·http 허용·키 선택 안내·문맥 경고·도구 안내, i18n ko·en, vitest.
+
+## 125-2 MCP 서버
+
+- types: `mcp_server`, 기능 `ai-mcp-server`.
+- 새 `ai/mcp_server.rs`: `POST /mcp`(JSON-RPC), 토큰만, `Origin`, 몸 한도, 토큰별 빠르기, `tools/list` 거르기, `tools/call` →
+  `run_tool`(가명 없이), `propose_change` → 토큰 없는 새 대화 + 링크, 감사 `mcp.tool`.
+- 경로표·라우터, 시험 `tests/ai_mcp_server.rs`, 웹 "MCP 서버" 카드.
+
+## 125-3 MCP 클라이언트
+
+- types: `AiMcpServer`·`AiMcpServerView`, `mcp_servers`, 비밀 가림, 기능 `ai-mcp-client`, `AiMcpServerTest`, `AiProposalView.external_context`.
+- 새 `ai/mcp_client.rs`: Streamable HTTP 클라이언트(JSON·SSE 응답), `tools/list` → 도구 정의, `tools/call` → 감싼 결과.
+- `turn.rs`: 바깥 도구 정의·부르기·가리기·시스템 프롬프트 덧붙임, 대화의 바깥 결과 표시 → 제안 경고.
+- `POST /ai/mcp-servers/test`(+ peer `AiOp::McpTest`), 시험 `tests/ai_mcp_client.rs`(가짜 MCP 서버), 웹 "MCP 서버 연결" 카드·승인 카드 경고.
+
+## 보안 검토
+
+### 125-1 (병합 전, 전체 diff 손으로 훑음)
+
+| 찾은 것 | 고침 |
+|---|---|
+| 데몬 환경에 `HTTP_PROXY`가 있으면 http(루프백·사설) 공급자 요청 — 키·질문 — 이 평문으로 프록시에 갈 수 있다 | http 주소면 `no_proxy()`로 곧장 잇는다(`http_client(ca_pem, plain)` — Anthropic·OpenAI 호환·`/api/ps` 모두) |
+| 공급자를 바꿀 때 저장된 키가 새 공급자·주소로 따라갈 수 있다 | 주소·CA·공급자가 바뀌면 키를 다시 받는다 — Anthropic은 400, OpenAI 호환은 저장된 키를 지운다(검사를 `validate` 앞으로) |
+| 사설 IP의 http에 키를 둘 수 있다 | `validate`가 400, 클라이언트 생성이 한 번 더 막는다(루프백만) |
+| 링크 로컬(169.254 — 클라우드 메타데이터)·호스트 이름 http | 받지 않는다(루프백 `localhost`만 이름 허용) |
+| 모델 서버의 응답 크기·도구 호출 수·인자 크기·오류 몸 | 기존 상한(`response_cap`·`MAX_BLOCKS`·`MAX_TOOL_INPUT`·`MAX_ERROR_BODY`) 그대로, 호출 id·이름은 다듬고 잘못된 인자는 `bad_inputs` |
+| `/api/ps` 엿보기 | 키 없이, 3초·64 KiB, 관리자 연결 시험에서만 |
+
+남은 위험: 관리자가 정한 주소로의 SSRF는 기존과 같다(관리자만 바꾸고 감사·변경 기록에 남는다).

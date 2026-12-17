@@ -8,6 +8,7 @@
 - [무엇인가](#무엇인가)
 - [켜기](#켜기)
 - [게이트웨이·사설 CA·바깥에 연결하는 노드](#게이트웨이사설-ca바깥에-연결하는-노드)
+- [로컬 모델(OpenAI 호환 — Ollama·vLLM)](#로컬-모델openai-호환--ollamavllm)
 - [클러스터 밖으로 나가는 자료](#클러스터-밖으로-나가는-자료)
 - [가리기](#가리기)
 - [한도와 예산](#한도와-예산)
@@ -93,13 +94,42 @@ orbivisorctl ai settings set --egress-nodes svc02          # 프록시가 닿는
 orbivisorctl ai settings set --server-fallback false       # 게이트웨이가 대체 모델 머리를 모르면
 ```
 
-- **주소(`base_url`)**는 `https://`만 받는다(자격 증명·질의·조각 없이). 비우면 `https://api.anthropic.com`. 데몬은 `{base_url}/v1/messages`를
+- **주소(`base_url`)**는 `https://`만 받는다(자격 증명·질의·조각 없이 — http는 [로컬 모델](#로컬-모델openai-호환--ollamavllm)의 `allow_http`). 비우면 `https://api.anthropic.com`. 데몬은 `{base_url}/v1/messages`를
   부르고 리다이렉트를 따르지 않는다(키가 다른 곳으로 가지 않게).
 - **사설 CA(`ca_pem`)**를 주면 그 CA만 믿는다(webhook 대상과 같다). 풀리는 PEM 인증서여야 한다(400).
 - **주소나 CA를 바꾸면 키를 다시 입력해야 한다**(400 — 저장된 키가 새 주소로 따라가지 않게). 웹은 저장 전에 키 칸을 열어 알려 준다.
 - **바깥에 연결하는 노드(`egress_nodes`)**를 고르면 그 노드만 공급자에 연결한다. 다른 노드가 받은 질문은 그 노드 중 하나(이름 순 첫째,
   준비된 것)로 넘어가 거기가 대화의 집이 된다. 이 설정 **전에** 다른 노드에 만든 대화에는 더 묻지 못한다(409 `ai_egress_node` — 읽기·지우기는
   됨). 연결 시험도 그 노드에서 보낸다.
+
+## 로컬 모델(OpenAI 호환 — Ollama·vLLM)
+
+폐쇄망에서는 클러스터 안(또는 사내)의 모델 서버를 쓴다(계획 125). `/v1/chat/completions`를 말하는 서버면 된다 — Ollama·vLLM·
+LM Studio·TGI·사내 게이트웨이. 대화 루프·근거·가리기·제안과 승인은 Anthropic과 같다(도구 호출을 OpenAI 꼴로 바꿔 보낼 뿐이다).
+
+```bash
+# egress 노드(svc01)에서 Ollama가 도는 예: 문맥을 32k 이상으로 올려 띄운다
+OLLAMA_CONTEXT_LENGTH=32768 ollama serve &
+ollama pull qwen3:30b-a3b-instruct-2507-q4_K_M
+
+orbivisorctl ai settings set --provider openai_compatible --base-url http://127.0.0.1:11434/v1 --allow-http true \
+  --model qwen3:30b-a3b-instruct-2507-q4_K_M --egress-nodes svc01 --enable
+orbivisorctl ai settings test      # ok: qwen3:30b-a3b-instruct-2507-q4_K_M answered in … ms
+```
+
+- **주소는 꼭 넣고 `/v1`까지** 준다(요청은 `{base_url}/chat/completions`). API 키는 선택이다(`Authorization: Bearer`).
+- **http는 "http 허용"(`allow_http`)을 켜야** 받고, 호스트가 루프백(`localhost`·`127.0.0.1`·`::1`)이나 사설 IP(`10/8`·`172.16/12`·
+  `192.168/16`·`fc00::/7`)일 때만이다. 링크 로컬(`169.254/16`)·공인 주소·호스트 이름은 받지 않는다 — https로 바꾸거나 IP로 적는다.
+  **API 키는 http로 루프백에만 보낸다**(사설 IP의 http에 키를 두면 400). 모델 서버가 다른 기계에 있으면 https(사설 CA는 `ca_pem`)나
+  egress 노드의 루프백으로 잇는 터널(ssh `-L` 등)을 쓴다.
+- 공급자·주소를 바꿀 때 새 키를 주지 않으면 저장된 키는 지워진다(로컬 모델로 옮기며 키를 없애는 길). Anthropic으로 돌아갈 때는 키를 다시 준다.
+- 생각의 깊이·대체 모델은 Anthropic 전용이라 보내지 않는다. 모델이 내는 추론 글(`reasoning_content`)은 진행 줄에만 보이고 기록에 남지 않는다.
+- **문맥 길이.** 시스템 프롬프트·도구 정의·도구 결과가 들어가야 해 문맥이 32,768 토큰보다 작으면 답이 잘리거나 도구를 잊는다. Ollama는
+  기본 문맥이 작다 — `OLLAMA_CONTEXT_LENGTH=32768`(또는 모델의 `num_ctx`)로 올린다. 연결 시험이 Ollama의 `GET /api/ps`에서 올라간 문맥을 읽어
+  웹에 보이고, 작으면 경고한다.
+- **도구 수.** 작은 모델은 도구가 적을수록 잘 고른다. 쓰지 않는 [도구 묶음](#클러스터-밖으로-나가는-자료)은 끈다.
+- 사용량 한도는 그대로 센다(서버가 알려 주는 `usage`, 없으면 바이트로 어림).
+- 모든 노드가 기능 `ai-openai-compatible`을 알아야 이 공급자·`allow_http`를 저장한다(409 `cluster_upgrading`).
 
 ## 클러스터 밖으로 나가는 자료
 

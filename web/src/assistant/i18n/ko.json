@@ -7,7 +7,8 @@
     "conversation": "대화",
     "thinking": "답을 준비하는 중…",
     "provider": {
-      "anthropic": "Anthropic"
+      "anthropic": "Anthropic",
+      "openai_compatible": "OpenAI 호환(로컬 모델)"
     },
     "empty": {
       "title": "무엇이 궁금한가요?",
@@ -396,7 +397,8 @@
         "admin_transcripts": "관리자 열람",
         "egress_nodes": "바깥에 연결할 노드",
         "notice": "공개 문구",
-        "provider": "공급자"
+        "provider": "공급자",
+        "allow_http": "http 허용"
       },
       "help": {
         "enabled": "켜면 질문과 답에 필요한 자료를 공급자에게 보냅니다. 꺼져 있으면 어떤 노드도 바깥에 연결하지 않습니다.",
@@ -410,7 +412,11 @@
         "retention_days": "이보다 오래된 대화는 지워집니다. 1–365일.",
         "admin_transcripts": "켜면 관리자가 다른 사용자의 대화 내용도 읽습니다. 공개 문구에 그 사실이 보입니다.",
         "egress_nodes": "고른 노드만 공급자에 연결합니다(프록시가 닿는 노드). 고르지 않으면 아무 노드나 연결합니다.",
-        "notice": "처음 쓰는 사람에게 보일 말(계약·보존 조건 등, 2,000자까지)."
+        "notice": "처음 쓰는 사람에게 보일 말(계약·보존 조건 등, 2,000자까지).",
+        "provider": "답하는 모델의 공급자. 폐쇄망이면 OpenAI 호환(Ollama·vLLM 등)으로 로컬 모델을 씁니다.",
+        "api_key_optional": "로컬 모델은 보통 키가 없습니다. 게이트웨이가 요구할 때만 넣으세요.",
+        "base_url_local": "/v1까지 넣습니다. 예: http://127.0.0.1:11434/v1 (Ollama)",
+        "allow_http": "켜면 http 주소를 받습니다. 루프백·사설 IP만 되고, API 키는 루프백에만 보냅니다."
       },
       "key": {
         "stored": "저장됨",
@@ -449,11 +455,15 @@
         "ai_provider_request": "공급자가 요청을 거절했습니다. 주소와 모델 이름을 확인하세요.",
         "ai_provider_unavailable": "공급자에 닿지 못했습니다. 주소·프록시·CA·바깥에 연결할 노드를 확인하세요.",
         "ai_response_too_large": "공급자의 응답이 너무 컸습니다. 주소가 맞는지 확인하세요.",
-        "ai_not_configured": "API 키가 없습니다. 먼저 키를 저장하세요."
+        "ai_not_configured": "API 키가 없습니다. 먼저 키를 저장하세요.",
+        "context": "모델 문맥 {{tokens}} 토큰",
+        "contextSmall": "문맥이 작아 답이 잘리거나 도구를 잊을 수 있습니다. Ollama에서 OLLAMA_CONTEXT_LENGTH=32768 이상으로 올리세요.",
+        "contextHint": "로컬 모델은 문맥이 32,768 토큰 이상이어야 도구를 잘 씁니다(Ollama: OLLAMA_CONTEXT_LENGTH)."
       },
       "tools": {
         "title": "도구 묶음",
-        "sub": "켠 묶음만 도우미가 읽고, 그 자료가 공급자에게 갑니다"
+        "sub": "켠 묶음만 도우미가 읽고, 그 자료가 공급자에게 갑니다",
+        "local": "작은 로컬 모델은 도구가 적을수록 잘 고릅니다. 쓰지 않는 묶음은 끄세요."
       },
       "redaction": {
         "title": "가리기",
@@ -497,7 +507,16 @@
         "confirm": "설정 지우기",
         "help": "API 키와 도우미 설정을 모두 클러스터에서 지웁니다. 도우미를 그만 쓸 때나 노드를 앞 판으로 내리기 전에 합니다.",
         "name": "설정 지우기"
-      }
+      },
+      "http": {
+        "warning": "암호화 안 됨",
+        "needed": "http 주소를 쓰려면 'http 허용'을 켜세요. 루프백·사설 IP만 됩니다."
+      },
+      "baseUrlNeeded": "OpenAI 호환 공급자는 주소를 넣어야 합니다.",
+      "base": {
+        "required": "없음 — 넣어야 함"
+      },
+      "keyDroppedHint": "주소·공급자를 바꾸면 새 키를 넣지 않는 한 저장된 키는 지워집니다."
     },
     "warning": {
       "vm_force_stop": "VM을 바로 강제로 끕니다(전원을 뽑는 것과 같음). 게스트에서 저장하지 않은 자료는 잃습니다.",

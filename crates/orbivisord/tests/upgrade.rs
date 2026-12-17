@@ -28,12 +28,13 @@ use std::time::{Duration, Instant};
 use common::{Daemon, eventually};
 use orbivisor_types::alert::{DEFAULT_RULE_LABEL, default_safety_rules};
 use orbivisor_types::node::{
-    AI_ASSISTANT, ALERT_SAFETY, ALERT_SILENCE, API_TOKEN_POLICY, CAPACITY_FORECAST,
-    CLUSTER_UPGRADE, CONFIDENTIAL_VM, DEPLOY_GPUS, DISK_ENCRYPTION, DISK_MOVE, DPM, FEATURES,
-    FOLDER_HOSTS, FOLDER_WORKSPACES, FREE_PAGE_REPORTING, GPU, GPU_DEFAULT_POLICY, GUEST_TOOLS,
-    HA_FLAP, HARDENED_VM, HARDWARE_HEALTH, HOST_TRUST, IMAGE_LIBRARY, KERNEL_IPAM, LICENSE_KEYS,
-    METRICS_STREAM, NETWORK_ZONES, OVN_CA, PDU_POWER, POOL_IMPORT_FILES, POWER_METRICS,
-    RECOVERY_CHECK, RULE_BUILDER, SDN_BUILTIN, SHARED_DISKS, SPACES_ONLY, USAGE_ENERGY, VM_BATCH,
+    AI_ASSISTANT, AI_OPENAI_COMPATIBLE, ALERT_SAFETY, ALERT_SILENCE, API_TOKEN_POLICY,
+    CAPACITY_FORECAST, CLUSTER_UPGRADE, CONFIDENTIAL_VM, DEPLOY_GPUS, DISK_ENCRYPTION, DISK_MOVE,
+    DPM, FEATURES, FOLDER_HOSTS, FOLDER_WORKSPACES, FREE_PAGE_REPORTING, GPU, GPU_DEFAULT_POLICY,
+    GUEST_TOOLS, HA_FLAP, HARDENED_VM, HARDWARE_HEALTH, HOST_TRUST, IMAGE_LIBRARY, KERNEL_IPAM,
+    LICENSE_KEYS, METRICS_STREAM, NETWORK_ZONES, OVN_CA, PDU_POWER, POOL_IMPORT_FILES,
+    POWER_METRICS, RECOVERY_CHECK, RULE_BUILDER, SDN_BUILTIN, SHARED_DISKS, SPACES_ONLY,
+    USAGE_ENERGY, VM_BATCH,
 };
 use serde_json::Value;
 
@@ -88,6 +89,8 @@ const MIXED_CHECKED: &[&str] = &[
     API_TOKEN_POLICY,
     // 계획 124: `/vm-batches`가 섞인 판에서 409
     VM_BATCH,
+    // 계획 125-1: AI 도우미의 OpenAI 호환 공급자 저장이 섞인 판에서 409
+    AI_OPENAI_COMPATIBLE,
 ];
 
 /// 저장소 개발 키로 서명한 노드 기준 `opl2` 키(1년)
@@ -656,6 +659,7 @@ async fn rolling_upgrade_from_the_previous_build() {
     let disk_move_is_new = new.contains(&DISK_MOVE);
     let shared_disks_is_new = new.contains(&SHARED_DISKS);
     let vm_batch_is_new = new.contains(&VM_BATCH);
+    let ai_openai_is_new = new.contains(&AI_OPENAI_COMPATIBLE);
     let kept = snapshot(&nodes[0]).await;
     check_reads_and_writes(&nodes, "old", &kept, &token).await;
 
@@ -1127,6 +1131,25 @@ async fn rolling_upgrade_from_the_previous_build() {
                 serde_json::json!({ "names": [], "spec": { "cpu": { "cores": 1 }, "memory_mib": 256 } }),
             )
             .await;
+            assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");
+            assert_eq!(body["code"], "cluster_upgrading", "{step}: {body}");
+        }
+        if i + 1 < nodes.len() && ai_openai_is_new {
+            // 섞인 판: 옛 노드는 새 공급자 변형을 풀지 못하므로 새 노드가 OpenAI 호환 공급자 저장을 409
+            // `cluster_upgrading`으로 거절한다(계획 125-1).
+            let resp = reqwest::Client::builder()
+                .tls_danger_accept_invalid_certs(true)
+                .build()
+                .unwrap()
+                .put(format!("{}/api/v1/ai/settings", nodes[i].server()))
+                .bearer_auth(&token)
+                .json(&serde_json::json!({ "provider": "openai_compatible",
+                    "base_url": "http://127.0.0.1:11434/v1", "allow_http": true, "model": "qwen3:30b" }))
+                .send()
+                .await
+                .unwrap();
+            let status = resp.status();
+            let body: Value = resp.json().await.unwrap_or(Value::Null);
             assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");
             assert_eq!(body["code"], "cluster_upgrading", "{step}: {body}");
         }

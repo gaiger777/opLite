@@ -21,7 +21,7 @@ use uuid::Uuid;
 
 use super::client::{
     ModelClient, ModelDelta, ModelError, ModelRequest, ModelResponse, StopReason, ToolCall,
-    ToolChoice, ToolDef, request_body,
+    ToolChoice, ToolDef,
 };
 use super::prompt::{LIMIT_NOTE, SYSTEM_PROMPT, user_text};
 use super::redact::{StreamRestorer, mask_secrets, truncate_chars};
@@ -690,7 +690,7 @@ pub async fn run(
             ..ModelRequest::new(settings)
         };
         let request_bytes;
-        match request_body(&request) {
+        match client.wire_body(&request) {
             Ok(body) => {
                 request_bytes = body.to_string().len() as u64;
                 conversation.record_sent(n, &body);

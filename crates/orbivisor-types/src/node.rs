@@ -982,6 +982,7 @@ pub const FEATURES: &[&str] = &[
     API_TOKEN_POLICY,
     PDU_POWER,
     VM_BATCH,
+    AI_OPENAI_COMPATIBLE,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -1248,6 +1249,9 @@ pub const PDU_POWER: &str = "pdu-power";
 /// 여러 VM 한꺼번에 만들기(계획 124): `POST /vm-batches`·`/vm-batch-checks`와 Task `vm-batch-create`. 옛 노드는 새 Task 종류를 풀지
 /// 못하므로 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
 pub const VM_BATCH: &str = "vm-batch";
+/// AI 도우미의 OpenAI 호환 공급자(계획 125-1): 설정 `provider: openai_compatible`·`allow_http`. 옛 노드는 새 변형·칸을 풀지
+/// 못하므로 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
+pub const AI_OPENAI_COMPATIBLE: &str = "ai-openai-compatible";
 
 /// S3 저장소의 시점 되돌리기(계획 78 §4.2): Task `backup-store-recover`, 저장소 `protection`·`last_recover`. 옛 노드는
 /// 그 Task를 풀지 못하고 새 칸을 버리므로 모든 노드가 알릴 때만 Task를 만들고 칸을 쓴다(계획 78-3에서 알린다).
@@ -2081,6 +2085,7 @@ mod tests {
                 "api-token-policy",
                 "pdu-power",
                 "vm-batch",
+                "ai-openai-compatible",
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
@@ -2392,7 +2397,14 @@ mod tests {
     #[test]
     fn vm_batch_feature() {
         assert_eq!(VM_BATCH, "vm-batch");
-        assert_eq!(FEATURES.last(), Some(&VM_BATCH));
+        assert!(FEATURES.contains(&VM_BATCH));
+    }
+
+    /// 계획 125-1: 로컬 모델(OpenAI 호환)은 `FEATURES` 끝에 알린다.
+    #[test]
+    fn ai_openai_compatible_feature() {
+        assert_eq!(AI_OPENAI_COMPATIBLE, "ai-openai-compatible");
+        assert_eq!(FEATURES.last(), Some(&AI_OPENAI_COMPATIBLE));
     }
 
     /// 계획 107-1: 내장 DHCP 상태가 없으면 옛 노드 상태 그대로, 있으면 왕복한다(오류가 없으면 쓰지 않는다).

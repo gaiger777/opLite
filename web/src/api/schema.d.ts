@@ -347,8 +347,9 @@ export interface paths {
         /**
          * AI 도우미 설정을 통째로 둔다. `api_key`를 빼거나 빈 글이면 저장된 키를 둔다(쓰기 전용 — 응답에는 `has_api_key`만).
          *     저장된 키가 있을 때 `base_url`이나 `ca_pem`을 바꾸려면 같은 요청에 `api_key`를 다시 줘야 한다(400 — 저장된 키가 새
-         *     주소로 가지 않게). `base_url`은 https만, `ca_pem`은 풀리는 PEM 인증서만, `egress_nodes`는 있는 노드 이름이어야
-         *     한다(400). 모든 노드가 `ai-assistant`를 알아야 한다(409 `cluster_upgrading`).
+         *     주소로 가지 않게 — OpenAI 호환 공급자는 키를 버린다). `base_url`은 https(`allow_http`면 루프백·사설 IP의 http — 키는
+         *     루프백에만), `ca_pem`은 풀리는 PEM 인증서만, `egress_nodes`는 있는 노드 이름이어야 한다(400). 모든 노드가 `ai-assistant`를
+         *     알아야 하고, 공급자 `openai_compatible`·`allow_http`는 `ai-openai-compatible`도 알아야 한다(409 `cluster_upgrading`).
          */
         put: operations["put_ai_settings"];
         post?: never;
@@ -9131,9 +9132,17 @@ export interface components {
              * @default false
              */
             admin_transcripts: boolean;
+            /**
+             * @description 참이면 `base_url`에 http를 받는다 — 루프백·사설 IP만, 키는 루프백에만 보낸다(계획 125, 기본 거짓).
+             * @default false
+             */
+            allow_http: boolean;
             /** @description API 키(쓰기 전용 — 응답에는 `has_api_key`만). `PUT`에서 빼거나 빈 글이면 저장된 키를 둔다. */
             api_key?: string;
-            /** @description 공급자 주소(https만 — 사내 게이트웨이·프록시). 없으면 `https://api.anthropic.com`. */
+            /**
+             * @description 공급자 주소(https — 사내 게이트웨이·프록시). Anthropic은 없으면 `https://api.anthropic.com`, OpenAI 호환은 꼭 있어야
+             *     하고 `/v1`까지 준다(`http://127.0.0.1:11434/v1`). http는 `allow_http`일 때 루프백·사설 IP만([`check_endpoint`]).
+             */
             base_url?: string;
             /** @description 게이트웨이의 사설 CA(PEM) */
             ca_pem?: string;
@@ -9539,7 +9548,7 @@ export interface components {
          * @description 모델 공급자
          * @enum {string}
          */
-        AiProvider: "anthropic";
+        AiProvider: "anthropic" | "openai_compatible";
         /** @description 공급자 호출의 실패(관리자에게 보이는 꼴) */
         AiProviderError: {
             /**
@@ -9594,6 +9603,11 @@ export interface components {
         };
         /** @description `POST /ai/settings/test`의 결과: 저장된 설정으로 작은 요청 하나를 보내 본 것 */
         AiSettingsTest: {
+            /**
+             * Format: int64
+             * @description OpenAI 호환 공급자가 Ollama면 그 모델이 올라간 문맥 길이(토큰 — `GET /api/ps`). 읽지 못하면 없다(계획 125).
+             */
+            context_tokens?: number;
             error?: components["schemas"]["AiProviderError"];
             /**
              * Format: int64
@@ -9607,6 +9621,7 @@ export interface components {
         /** @description `GET/PUT /ai/settings`의 응답: 설정에서 API 키를 빼고 `has_api_key`만 */
         AiSettingsView: {
             admin_transcripts: boolean;
+            allow_http: boolean;
             base_url?: string;
             ca_pem?: string;
             effort: components["schemas"]["AiEffort"];

@@ -17,6 +17,8 @@ pub type AiAssistant = Resource<AiAssistantSpec, AiAssistantStatus>;
 pub const AI_ASSISTANT_NAME: &str = "default";
 /// 기본 모델
 pub const DEFAULT_MODEL: &str = "claude-opus-5-5";
+/// OpenAI 호환 공급자를 고를 때 웹이 넣어 주는 모델(계획 125 — Ollama의 로컬 모델)
+pub const SUGGESTED_LOCAL_MODEL: &str = "qwen3:30b-a3b-instruct-2507-q4_K_M";
 /// `base_url`이 없을 때의 공급자 주소
 pub const DEFAULT_BASE_URL: &str = "https://api.anthropic.com";
 /// 응답 하나(생각 + 글)의 토큰 범위
@@ -42,10 +44,14 @@ pub struct AiAssistantSpec {
     /// 거짓(기본)이면 어떤 노드도 바깥에 연결하지 않는다.
     pub enabled: bool,
     pub provider: AiProvider,
-    /// 공급자 주소(https만 — 사내 게이트웨이·프록시). 없으면 `https://api.anthropic.com`.
+    /// 공급자 주소(https — 사내 게이트웨이·프록시). Anthropic은 없으면 `https://api.anthropic.com`, OpenAI 호환은 꼭 있어야
+    /// 하고 `/v1`까지 준다(`http://127.0.0.1:11434/v1`). http는 `allow_http`일 때 루프백·사설 IP만([`check_endpoint`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub base_url: Option<String>,
+    /// 참이면 `base_url`에 http를 받는다 — 루프백·사설 IP만, 키는 루프백에만 보낸다(계획 125, 기본 거짓).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub allow_http: bool,
     /// 게이트웨이의 사설 CA(PEM)
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
@@ -82,6 +88,7 @@ impl Default for AiAssistantSpec {
             enabled: false,
             provider: AiProvider::Anthropic,
             base_url: None,
+            allow_http: false,
             ca_pem: None,
             api_key: None,
             model: DEFAULT_MODEL.into(),
@@ -105,6 +112,7 @@ impl fmt::Debug for AiAssistantSpec {
             .field("enabled", &self.enabled)
             .field("provider", &self.provider)
             .field("base_url", &self.base_url)
+            .field("allow_http", &self.allow_http)
             .field("ca_pem", &self.ca_pem)
             .field("api_key", &self.api_key.as_ref().map(|_| "***"))
             .field("model", &self.model)
@@ -141,21 +149,24 @@ impl AiAssistantSpec {
         self.base_url.as_deref().unwrap_or(DEFAULT_BASE_URL)
     }
 
+    /// API 키가 꼭 있어야 하나(Anthropic). OpenAI 호환은 키가 선택이다(로컬 모델 — 계획 125).
+    pub fn needs_api_key(&self) -> bool {
+        self.provider == AiProvider::Anthropic
+    }
+
     /// 형식만 본다(egress 노드가 있는지는 API가 본다).
     pub fn validate(&self) -> Result<(), String> {
         if let Some(raw) = &self.base_url {
-            let url = url::Url::parse(raw).map_err(|e| format!("base_url: {e}"))?;
-            if url.scheme() != "https"
-                || url.host_str().is_none_or(str::is_empty)
-                || url.query().is_some()
-                || url.fragment().is_some()
-                || !url.username().is_empty()
-                || url.password().is_some()
-            {
+            let plain =
+                check_endpoint(raw, self.allow_http).map_err(|e| format!("base_url: {e}"))?;
+            if plain == Some(false) && self.api_key.is_some() {
                 return Err(
-                    "base_url: use https:// with a host (no credentials, query or fragment)".into(),
+                    "api_key: the key is only sent over http to a loopback address; use https or remove the key".into(),
                 );
             }
+        }
+        if self.provider == AiProvider::OpenaiCompatible && self.base_url.is_none() {
+            return Err("base_url: an OpenAI-compatible provider needs its address (for example http://127.0.0.1:11434/v1)".into());
         }
         if let Some(pem) = &self.ca_pem
             && (pem.len() > MAX_CA_PEM || !pem.contains("-----BEGIN CERTIFICATE-----"))
@@ -211,6 +222,54 @@ impl AiAssistantSpec {
     }
 }
 
+/// http를 받아도 되는 호스트(계획 125): 루프백(`localhost`·`127/8`·`::1`)이면 `Some(true)`, 사설(`10/8`·`172.16/12`·
+/// `192.168/16`·ULA `fc00::/7`)이면 `Some(false)`, 그 밖은 None. 링크 로컬(`169.254/16` — 클라우드 메타데이터)·CGNAT·공인
+/// 주소와 `localhost` 밖의 이름은 받지 않는다(이름은 풀이가 바뀔 수 있다).
+pub fn http_host_kind(url: &url::Url) -> Option<bool> {
+    use std::net::IpAddr;
+    let ip: IpAddr = match url.host()? {
+        url::Host::Domain(d) => return d.eq_ignore_ascii_case("localhost").then_some(true),
+        url::Host::Ipv4(v4) => v4.into(),
+        url::Host::Ipv6(v6) => v6.into(),
+    };
+    if ip.is_loopback() {
+        return Some(true);
+    }
+    let private = match ip {
+        IpAddr::V4(v4) => v4.is_private(),
+        IpAddr::V6(v6) => (v6.segments()[0] & 0xfe00) == 0xfc00,
+    };
+    private.then_some(false)
+}
+
+/// 바깥 주소(공급자 `base_url`·MCP 서버) 검사: https에 호스트, 자격 증명·질의·조각 없음. http는 `allow_http`이고
+/// [`http_host_kind`]가 받는 호스트일 때만. https면 None, http면 `Some(루프백인가)`를 돌려준다.
+pub fn check_endpoint(raw: &str, allow_http: bool) -> Result<Option<bool>, String> {
+    let url = url::Url::parse(raw).map_err(|e| e.to_string())?;
+    if !matches!(url.scheme(), "https" | "http")
+        || url.host_str().is_none_or(str::is_empty)
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return Err("use https:// with a host (no credentials, query or fragment)".into());
+    }
+    if url.scheme() == "https" {
+        return Ok(None);
+    }
+    if !allow_http {
+        return Err("use https://, or allow http for a loopback or private address".into());
+    }
+    match http_host_kind(&url) {
+        Some(loopback) => Ok(Some(loopback)),
+        None => Err(
+            "http is only allowed to localhost or a loopback or private IP address (10/8, 172.16/12, 192.168/16, fc00::/7)"
+                .into(),
+        ),
+    }
+}
+
 /// watch 이벤트·보기에서 비밀(API 키)을 뺀다.
 pub fn redact_json(spec: &mut serde_json::Value) {
     if let Some(s) = spec.as_object_mut() {
@@ -226,6 +285,8 @@ pub enum AiProvider {
     /// Anthropic Messages API(또는 호환 게이트웨이)
     #[default]
     Anthropic,
+    /// OpenAI 호환 `/v1/chat/completions`(Ollama·vLLM·LM Studio·TGI — 계획 125, 기능 `ai-openai-compatible`)
+    OpenaiCompatible,
 }
 
 /// 생각의 깊이(`output_config.effort`)
@@ -442,6 +503,7 @@ pub struct AiSettingsView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false))]
     pub base_url: Option<String>,
+    pub allow_http: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false))]
     pub ca_pem: Option<String>,
@@ -470,6 +532,7 @@ impl AiSettingsView {
             enabled: s.enabled,
             provider: s.provider,
             base_url: s.base_url,
+            allow_http: s.allow_http,
             ca_pem: s.ca_pem,
             has_api_key: s.api_key.is_some(),
             model: s.model,
@@ -516,6 +579,10 @@ pub struct AiSettingsTest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false))]
     pub error: Option<AiProviderError>,
+    /// OpenAI 호환 공급자가 Ollama면 그 모델이 올라간 문맥 길이(토큰 — `GET /api/ps`). 읽지 못하면 없다(계획 125).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub context_tokens: Option<u64>,
 }
 
 /// 공개 화면의 도구 묶음 하나
@@ -1231,6 +1298,77 @@ mod tests {
             ..ok
         };
         assert!(good.validate().is_ok(), "{:?}", good.validate());
+    }
+
+    /// 계획 125: http는 `allow_http`이고 루프백·사설 IP일 때만, 키는 http로 루프백에만. OpenAI 호환은 주소가 꼭 있다.
+    #[test]
+    fn http_is_only_for_loopback_and_private_addresses() {
+        let local = |url: &str, allow_http: bool, key: Option<&str>| AiAssistantSpec {
+            provider: AiProvider::OpenaiCompatible,
+            base_url: Some(url.into()),
+            allow_http,
+            api_key: key.map(Into::into),
+            model: SUGGESTED_LOCAL_MODEL.into(),
+            ..Default::default()
+        };
+        for url in [
+            "http://127.0.0.1:11434/v1",
+            "http://localhost:11434/v1",
+            "http://[::1]:8000/v1",
+            "http://10.1.2.3/v1",
+            "http://172.16.0.9/v1",
+            "http://192.168.0.10:11434/v1",
+            "http://[fd00::5]/v1",
+        ] {
+            assert!(local(url, true, None).validate().is_ok(), "{url}");
+            assert!(local(url, false, None).validate().is_err(), "{url}");
+        }
+        for url in [
+            "http://169.254.169.254/v1",
+            "http://[fe80::1]/v1",
+            "http://100.64.0.1/v1",
+            "http://8.8.8.8/v1",
+            "http://ollama.lan/v1",
+            "http://172.32.0.1/v1",
+            "ftp://127.0.0.1/v1",
+        ] {
+            assert!(local(url, true, None).validate().is_err(), "{url}");
+        }
+        // 키: http는 루프백에만, https는 어디든
+        assert!(
+            local("http://127.0.0.1:11434/v1", true, Some("k"))
+                .validate()
+                .is_ok()
+        );
+        assert!(
+            local("http://localhost:11434/v1", true, Some("k"))
+                .validate()
+                .is_ok()
+        );
+        assert!(
+            local("http://10.0.0.5/v1", true, Some("k"))
+                .validate()
+                .is_err()
+        );
+        assert!(
+            local("https://llm.corp/v1", false, Some("k"))
+                .validate()
+                .is_ok()
+        );
+        // OpenAI 호환은 주소가 있어야 하고 키는 없어도 된다
+        let no_url = AiAssistantSpec {
+            base_url: None,
+            ..local("https://llm.corp/v1", false, None)
+        };
+        assert!(no_url.validate().is_err());
+        assert!(!local("https://llm.corp/v1", false, None).needs_api_key());
+        assert!(AiAssistantSpec::default().needs_api_key());
+        // 새 칸은 기본값이면 쓰지 않는다(옛 노드가 그대로 읽는다)
+        let plain = serde_json::to_value(AiAssistantSpec::default()).unwrap();
+        assert!(plain.get("allow_http").is_none());
+        let v = serde_json::to_value(local("http://127.0.0.1:11434/v1", true, None)).unwrap();
+        assert_eq!(v["provider"], "openai_compatible");
+        assert_eq!(v["allow_http"], true);
     }
 
     #[test]
