@@ -1170,14 +1170,26 @@ impl Engine {
                             .ok()
                             .and_then(|(_, c)| c.into_iter().next())
                             .map(|c| (c.id, c.name));
-                        let findings = runway_findings(&rule, days, resources, f, cluster);
-                        self.subject_rule_keeping(
+                        let found = runway_left(&rule, days, resources, f, cluster);
+                        let left: HashMap<String, f64> = found
+                            .iter()
+                            .filter_map(|(s, _, _, d)| Some((s.key(rule.id), (*d)? as f64)))
+                            .collect();
+                        let findings = found.into_iter().map(|(s, h, d, _)| (s, h, d)).collect();
+                        let (mut status, out) = self.subject_rule_keeping(
                             now,
                             &rule,
                             findings,
                             "The node or pool was removed.",
                             |s| runway_unknown(f, s),
-                        )
+                        );
+                        // 남은 날(계획 120 — 홈 "약 N일 남음")
+                        for a in &mut status.active {
+                            if let Some(d) = left.get(&a.key()) {
+                                a.value = Some(*d);
+                            }
+                        }
+                        (status, out)
                     }
                     None => continue,
                 },
@@ -3278,6 +3290,7 @@ fn runway_unknown(f: &ForecastResponse, s: &AlertSubject) -> bool {
 
 /// `capacity_runway`(계획 81): 클러스터(`nodes`가 비었을 때)·노드·풀마다 고른 자원 가운데 `days`일 안에 가득 차거나(80 %
 /// 구간의 이른 끝, `ok`만) 이미 가득 찬 것이 있는지와 문구. 날 셈은 예측을 만든 때(`generated_at`) 기준이다.
+#[cfg(test)]
 fn runway_findings(
     rule: &AlertRule,
     days: u16,
@@ -3285,6 +3298,21 @@ fn runway_findings(
     f: &ForecastResponse,
     cluster: Option<(Uuid, String)>,
 ) -> Vec<(AlertSubject, bool, Option<String>)> {
+    runway_left(rule, days, resources, f, cluster)
+        .into_iter()
+        .map(|(s, holds, detail, _)| (s, holds, detail))
+        .collect()
+}
+
+/// `runway_findings`와 같고, 울리는 대상마다 가장 이르게 가득 차는 자원의 남은 날(이미 가득이면 0 — 경보의 `value`, 홈이
+/// "약 N일 남음"으로 보인다 — 계획 120)도 준다.
+fn runway_left(
+    rule: &AlertRule,
+    days: u16,
+    resources: &[RunwayResource],
+    f: &ForecastResponse,
+    cluster: Option<(Uuid, String)>,
+) -> Vec<(AlertSubject, bool, Option<String>, Option<i64>)> {
     use orbivisor_types::forecast::{DAY_MS, Trend, TrendStatus};
     let wanted: std::collections::BTreeSet<RunwayResource> = if resources.is_empty() {
         RunwayResource::DEFAULTS.into_iter().collect()
@@ -3297,25 +3325,28 @@ fn runway_findings(
             .map(|t| t.date().to_string())
             .unwrap_or_default()
     };
-    // 한 자원의 문구(울리지 않으면 None)
-    let check = |label: String, t: &Trend| -> Option<String> {
+    // 한 자원의 문구와 남은 날(울리지 않으면 None)
+    let check = |label: String, t: &Trend| -> Option<(String, i64)> {
         match (t.status, t.full_at, t.full_range) {
-            (TrendStatus::AlreadyFull, ..) => Some(format!("{label} is already full")),
+            (TrendStatus::AlreadyFull, ..) => Some((format!("{label} is already full"), 0)),
             (TrendStatus::Ok, Some(full), Some(range))
                 if range.early - today < i64::from(days) * DAY_MS =>
             {
                 let late = range.late.map_or_else(|| "over a year".to_string(), date);
-                Some(format!(
-                    "{label} may be full in {} days ({}; 80 % range {} ~ {late})",
-                    (full - today).div_euclid(DAY_MS).max(0),
-                    date(full),
-                    date(range.early)
+                let left = (full - today).div_euclid(DAY_MS).max(0);
+                Some((
+                    format!(
+                        "{label} may be full in {left} days ({}; 80 % range {} ~ {late})",
+                        date(full),
+                        date(range.early)
+                    ),
+                    left,
                 ))
             }
             _ => None,
         }
     };
-    let finding = |kind, id, name: &str, node: Option<String>, hits: Vec<String>| {
+    let finding = |kind, id, name: &str, node: Option<String>, hits: Vec<(String, i64)>| {
         let subject = AlertSubject {
             kind,
             id,
@@ -3325,9 +3356,11 @@ fn runway_findings(
             component: None,
         };
         let holds = !hits.is_empty();
-        (subject, holds, holds.then(|| hits.join("; ")))
+        let left = hits.iter().map(|h| h.1).min();
+        let text: Vec<String> = hits.into_iter().map(|h| h.0).collect();
+        (subject, holds, holds.then(|| text.join("; ")), left)
     };
-    let hits_of = |prefix: &str, c: [(&Trend, RunwayResource); 4]| -> Vec<String> {
+    let hits_of = |prefix: &str, c: [(&Trend, RunwayResource); 4]| -> Vec<(String, i64)> {
         c.into_iter()
             .filter(|(_, r)| wanted.contains(r))
             .filter_map(|(t, r)| check(format!("{prefix} {}", r.as_str()), t))
@@ -3348,7 +3381,7 @@ fn runway_findings(
         );
         out.push(finding(SubjectKind::Cluster, id, &name, None, hits));
         for p in &f.pools {
-            let hits: Vec<String> = [
+            let hits: Vec<(String, i64)> = [
                 (&p.used, RunwayResource::PoolUsed, "used"),
                 (
                     &p.provisioned,
@@ -4229,6 +4262,12 @@ mod tests {
                 (SubjectKind::Node, "n1".into(), false, None),
             ]
         );
+        // 경보 값(계획 120 — 홈의 "약 N일 남음"): 울리는 대상마다 가장 이른 가득 참까지 남은 날
+        let left: Vec<Option<i64>> = runway_left(&rule, 30, &[], &f, cluster.clone())
+            .into_iter()
+            .map(|(_, _, _, d)| d)
+            .collect();
+        assert_eq!(left, [Some(40), Some(21), None]);
         // 고른 자원: 할당 vCPU(이미 가득)·풀 프로비전(이미 가득), 날은 10일 — 메모리·풀 사용은 이제 멀다.
         let got = seen(
             &rule,

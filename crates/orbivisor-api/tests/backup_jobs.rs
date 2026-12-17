@@ -747,3 +747,53 @@ async fn viewers_read_jobs_and_operators_manage_them() {
     let (status, body) = operator.delete("/backup-jobs/other").await;
     assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
 }
+
+/// 백업 보관 미리보기(계획 120): 90일 실행과 지워지는 때, 고른 VM 수, 날 수·일정 검사, 아무것도 만들지 않음
+#[tokio::test]
+async fn preview_simulates_ninety_days_of_runs_and_pruning() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    let viewer = env.user("viewer", "viewer").await;
+    let mut req = vm_request("db");
+    req["labels"] = json!({ "tier": "prod" });
+    let (status, body) = admin.post("/vms", req).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+
+    let body = json!({
+        "schedule": { "at": "03:00" },
+        "keep": { "last": 7, "weekly": 4 },
+        "vms": { "labels": { "tier": "prod" } },
+    });
+    let (status, got) = admin.post("/backup-jobs/-preview", body.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    let runs = got["runs"].as_array().unwrap();
+    assert!((90..=91).contains(&runs.len()), "{}", runs.len());
+    assert_eq!(
+        got["to"].as_u64().unwrap() - got["from"].as_u64().unwrap(),
+        90 * 86400
+    );
+    let kept = runs
+        .iter()
+        .filter(|r| r.get("deleted_at").is_none())
+        .count();
+    assert_eq!(got["kept"], kept as u64);
+    assert!((10..=11).contains(&kept), "{kept}");
+    assert!(runs.iter().all(|r| r["full"] == true));
+    assert_eq!(got["vms"], 1);
+    // 백업이 없으면 크기를 모른다.
+    assert!(got.get("estimate").is_none(), "{got}");
+    // 아무것도 만들지 않는다.
+    let (_, jobs) = admin.get("/backup-jobs").await;
+    assert_eq!(jobs["items"].as_array().unwrap().len(), 0);
+
+    for bad in [
+        json!({ "schedule": { "at": "25:00" } }),
+        json!({ "schedule": { "at": "03:00" }, "days": 3 }),
+        json!({ "schedule": { "at": "03:00" }, "days": 400 }),
+    ] {
+        let (status, body) = admin.post("/backup-jobs/-preview", bad).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    }
+    let (status, _) = viewer.post("/backup-jobs/-preview", body).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}

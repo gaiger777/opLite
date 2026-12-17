@@ -19,6 +19,16 @@ use crate::state::AppState;
 /// 형식(400), 규칙의 노드가 모두 있는지(400), 모든 노드가 새 종류를 아는지(409 `cluster_upgrading`),
 /// 이 규칙이 다른 켜진 hard 규칙과 모순인지(422 `rule_conflict`, `details.rules`)
 pub(crate) fn check(state: &AppState, rule: &PlacementRule) -> Result<(), ApiError> {
+    with_rule(state, rule, true).map(|_| ())
+}
+
+/// [`check`]의 검사를 하고 이 규칙을 넣은(같은 이름은 바꾼) 인벤토리를 돌려준다. `saving`이 아니면(미리보기 — 계획 120)
+/// 모든 노드가 새 종류를 아는지는 보지 않는다(아무것도 쓰지 않으므로).
+pub(crate) fn with_rule(
+    state: &AppState,
+    rule: &PlacementRule,
+    saving: bool,
+) -> Result<Inventory, ApiError> {
     rule.spec
         .validate()
         .map_err(|e| ApiError::bad_request(e.to_string()))?;
@@ -29,7 +39,9 @@ pub(crate) fn check(state: &AppState, rule: &PlacementRule) -> Result<(), ApiErr
         }
     }
     // 옛 노드는 이 종류의 로그 항목을 풀지 못한다.
-    require_feature(&state.cluster, HA_PLACEMENT)?;
+    if saving {
+        require_feature(&state.cluster, HA_PLACEMENT)?;
+    }
     inv.rules.retain(|r| r.name != rule.name);
     inv.rules.push(rule.clone());
     // 이 규칙이 든 모순만 거절한다(그 뒤 레이블이 바뀌어 생긴 다른 규칙끼리의 모순은 위반으로 보인다).
@@ -48,7 +60,7 @@ pub(crate) fn check(state: &AppState, rule: &PlacementRule) -> Result<(), ApiErr
         e.details = Some(serde_json::json!({ "rules": names }));
         return Err(e);
     }
-    Ok(())
+    Ok(inv)
 }
 
 /// VM끼리(`affinity`·`anti-affinity`와 `soft-` 형태) 또는 VM과 노드(`node-affinity`·`node-anti-affinity`와
