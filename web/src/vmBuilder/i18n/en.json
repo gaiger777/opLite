@@ -513,6 +513,22 @@
         "ip_exhausted": "The static range runs out of free addresses. Change the start address. ({{message}})",
         "spread_rule_skipped": "You cannot write placement rules or the name is taken, so the VMs are spread only when they are created.",
         "quota_exceeded": "The folder quota would be exceeded: {{message}}"
+      },
+      "row": {
+        "no_node": "No node can run it",
+        "placement_rule": "Placement rules leave no node",
+        "insufficient_gpu": "Not enough GPUs",
+        "no_capacity": "Node out of resources",
+        "ha_capacity": "HA reserve too small",
+        "node_unavailable": "Node unavailable",
+        "name_taken": "Name taken",
+        "ip_in_use": "Address in use",
+        "mac_in_use": "MAC in use",
+        "pool_space": "Pool out of space",
+        "quota_exceeded": "Quota exceeded"
+      },
+      "rowHelp": {
+        "no_node": "No node can run this VM. A node must be online, not a witness or in maintenance, match the machine type's architecture and reach its disk pools and network bridges. SDN networks need an OVN node, security groups need a firewall (nftables), GPU VMs need free GPUs and HA VMs need fencing. The node must also fit the CPU model, dedicated CPUs, hugepages, NUMA layout and node group."
       }
     }
   }

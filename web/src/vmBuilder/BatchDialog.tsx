@@ -39,6 +39,21 @@ import {
 /** 번역한 묶음 문제 코드(그 밖은 서버 글 그대로) */
 const BATCH_CODES = ["ip_exhausted", "spread_rule_skipped", "quota_exceeded"];
 
+/** 표 칸에 짧게 번역해 보이는 대마다 문제 코드(그 밖은 서버 글 그대로) */
+const ROW_CODES = [
+  "no_node",
+  "placement_rule",
+  "insufficient_gpu",
+  "no_capacity",
+  "ha_capacity",
+  "node_unavailable",
+  "name_taken",
+  "ip_in_use",
+  "mac_in_use",
+  "pool_space",
+  "quota_exceeded",
+];
+
 const EMPTY_STATIC: StaticForm = { start: "", prefix: "24", gateway: "" };
 
 export function BatchDialog({ count, onClose }: { count: number; onClose(): void }) {
@@ -288,10 +303,22 @@ export function BatchDialog({ count, onClose }: { count: number; onClose(): void
                   <td className="whitespace-nowrap">{r.node ?? r.start_node ?? "—"}</td>
                   <td
                     className={r.ok ? "text-muted-foreground" : "text-destructive"}
-                    title={r.problems.map((p) => p.message).join("\n") || undefined}
+                    title={
+                      r.problems
+                        .map((p) =>
+                          p.code === "no_node" ? t("vmBuilder.batch.rowHelp.no_node") : p.message,
+                        )
+                        .join("\n") || undefined
+                    }
                   >
                     <span className="line-clamp-2">
-                      {r.problems.map((p) => p.message).join("; ") || "✓"}
+                      {r.problems
+                        .map((p) =>
+                          ROW_CODES.includes(p.code)
+                            ? t(`vmBuilder.batch.row.${p.code}`)
+                            : p.message,
+                        )
+                        .join("; ") || "✓"}
                     </span>
                   </td>
                 </tr>
