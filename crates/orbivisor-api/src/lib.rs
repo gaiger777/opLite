@@ -398,6 +398,7 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
             ai::api::delete_ai_settings
         ))
         .routes(routes!(ai::api::test_ai_settings))
+        .routes(routes!(ai::api::test_mcp_server))
         .routes(routes!(ai::api::get_ai_disclosure))
         .routes(routes!(
             ai::api::list_conversations,

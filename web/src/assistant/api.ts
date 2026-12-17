@@ -14,6 +14,8 @@ export type AiSpec = Schemas["AiAssistantSpec"];
 export type AiToolGroup = Schemas["AiToolGroup"];
 export type AiUsageView = Schemas["AiUsageView"];
 export type AiSettingsTest = Schemas["AiSettingsTest"];
+export type AiMcpServer = Schemas["AiMcpServer"];
+export type AiMcpTest = Schemas["AiMcpTest"];
 export type AiToolStatus = Schemas["AiToolStatus"];
 
 export const DISCLOSURE_KEY = ["ai", "disclosure"] as const;

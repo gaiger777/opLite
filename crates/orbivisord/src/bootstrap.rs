@@ -1500,6 +1500,7 @@ pub(crate) mod tests {
                 "vm-batch",
                 "ai-openai-compatible",
                 "ai-mcp-server",
+                "ai-mcp-client",
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1622,6 +1623,7 @@ pub(crate) mod tests {
                 "vm-batch",
                 "ai-openai-compatible",
                 "ai-mcp-server",
+                "ai-mcp-client",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1763,6 +1765,7 @@ pub(crate) mod tests {
                 "vm-batch",
                 "ai-openai-compatible",
                 "ai-mcp-server",
+                "ai-mcp-client",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -2083,6 +2086,7 @@ pub(crate) mod tests {
                     "vm-batch",
                     "ai-openai-compatible",
                     "ai-mcp-server",
+                    "ai-mcp-client",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
                 started_at: Some(process_started_at()),

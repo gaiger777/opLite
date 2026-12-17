@@ -19,19 +19,22 @@ use orbivisor_cluster::types::NodeId;
 use orbivisor_peer::{AiAnswer, AiOp, AiRecord, AiStreamRequest};
 use orbivisor_types::ai::{
     AI_ASSISTANT_NAME, AiAccepted, AiApprove, AiAsk, AiAssistant, AiAssistantSpec, AiCancelled,
-    AiContextRef, AiConversationList, AiConversationView, AiDisclosure, AiMessage, AiProposalState,
-    AiProposalView, AiProviderError, AiSentView, AiSeqEvent, AiSettingsTest, AiSettingsView,
-    AiUsageView, AiUserUsage,
+    AiContextRef, AiConversationList, AiConversationView, AiDisclosure, AiMcpTest, AiMessage,
+    AiProposalState, AiProposalView, AiProviderError, AiSentView, AiSeqEvent, AiSettingsTest,
+    AiSettingsView, AiUsageView, AiUserUsage,
 };
 use orbivisor_types::auth::UserSpec;
-use orbivisor_types::node::{AI_ASSISTANT, AI_MCP_SERVER, AI_OPENAI_COMPATIBLE, NodeSpec};
+use orbivisor_types::node::{
+    AI_ASSISTANT, AI_MCP_CLIENT, AI_MCP_SERVER, AI_OPENAI_COMPATIBLE, NodeSpec,
+};
 use orbivisor_types::resource::{Resource, ResourceSpec};
 use serde::Deserialize;
-use utoipa::IntoParams;
+use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use super::client::{ClientConfig, ModelError, ModelRequest, check_ca_pem};
 use super::proposal;
+use super::redact::truncate_chars;
 use super::service::{
     Home, PEER_TIMEOUT, enabled_spec, from_fault, is_admin, node_name, peer_call, peer_nodes,
     stored_spec,
@@ -105,6 +108,7 @@ fn settings_of(
         }
         spec.api_key = None;
     }
+    mcp_secrets_of(&mut spec, stored)?;
     spec.validate().map_err(ApiError::bad_request)?;
     if let Some(pem) = &spec.ca_pem {
         check_ca_pem(pem).map_err(|e| ApiError::bad_request(format!("ca_pem {e}")))?;
@@ -117,6 +121,58 @@ fn settings_of(
         }
     }
     Ok(spec)
+}
+
+/// 바깥 MCP 서버의 비밀(계획 125-3 — 쓰기 전용): 준 값은 쓰고 빈 글은 지우며, 빠진 이름은 저장된 값을 둔다. 다만 주소나
+/// 머리 이름이 바뀐 서버의 비밀은 따라가지 않는다(400 — 다시 준다, API 키와 같은 규칙). 없는 서버 이름의 비밀은 400.
+fn mcp_secrets_of(
+    spec: &mut AiAssistantSpec,
+    stored: Option<&AiAssistantSpec>,
+) -> Result<(), ApiError> {
+    let given = std::mem::take(&mut spec.mcp_secrets);
+    for server in &mut spec.mcp_servers {
+        server.url = server.url.trim().to_string();
+        server.header = server
+            .header
+            .take()
+            .map(|h| h.trim().to_string())
+            .filter(|h| !h.is_empty());
+        server.tools.sort();
+        server.tools.dedup();
+    }
+    for name in given.keys() {
+        if !spec.mcp_servers.iter().any(|s| &s.name == name) {
+            return Err(ApiError::bad_request(format!(
+                "mcp_secrets: there is no server named {:?}",
+                truncate_chars(name, 32)
+            )));
+        }
+    }
+    for server in &spec.mcp_servers {
+        match given.get(&server.name) {
+            Some(secret) if secret.is_empty() => {}
+            Some(secret) => {
+                spec.mcp_secrets.insert(server.name.clone(), secret.clone());
+            }
+            None => {
+                let Some(old) = stored else { continue };
+                let Some(secret) = old.mcp_secrets.get(&server.name) else {
+                    continue;
+                };
+                let same = old.mcp_servers.iter().any(|o| {
+                    o.name == server.name && o.url == server.url && o.header() == server.header()
+                });
+                if !same {
+                    return Err(ApiError::bad_request(format!(
+                        "mcp_secrets[{}]: changing the url or header of a server needs its secret again; the stored secret is not sent to a new address",
+                        server.name
+                    )));
+                }
+                spec.mcp_secrets.insert(server.name.clone(), secret.clone());
+            }
+        }
+    }
+    Ok(())
 }
 
 /// AI 도우미 설정(API 키는 있는지만). 둔 적이 없으면 기본값(꺼짐, `revision` 없음)이다. admin만 읽는다.
@@ -158,6 +214,10 @@ pub async fn put_ai_settings(
     // 옛 노드는 `mcp_server`를 풀지 못한다(계획 125-2).
     if req.mcp_server {
         require_feature(&state.cluster, AI_MCP_SERVER)?;
+    }
+    // 옛 노드는 `mcp_servers`·`mcp_secrets`를 풀지 못한다(계획 125-3).
+    if !req.mcp_servers.is_empty() || !req.mcp_secrets.is_empty() {
+        require_feature(&state.cluster, AI_MCP_CLIENT)?;
     }
     let spec = settings_of(&state, req, old.as_ref().map(|s| &s.spec))?;
     match old {
@@ -353,6 +413,77 @@ pub async fn test_ai_settings(
         None => "ai.settings.test ok".to_string(),
         Some(e) => format!("ai.settings.test failed code={}", e.code),
     });
+    Ok(Json(result))
+}
+
+/// 이 노드에서 등록한 바깥 MCP 서버 하나를 열고 도구 목록을 읽어 본다(계획 125-3). 없는 이름은 404.
+pub(crate) async fn run_mcp_test(state: &AppState, name: &str) -> Result<AiMcpTest, ApiError> {
+    let spec = stored_spec(state)?;
+    if !egress_here(state, &spec) {
+        return Err(ApiError::conflict(
+            "ai_egress_node",
+            format!(
+                "this node does not connect outside; egress nodes: {}",
+                spec.egress_nodes.join(", ")
+            ),
+        ));
+    }
+    super::mcp_client::test(&spec, name).await.ok_or_else(|| {
+        ApiError::not_found(format!(
+            "no MCP server named {:?}",
+            truncate_chars(name, 32)
+        ))
+    })
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct McpTestRequest {
+    /// 등록한 서버 이름
+    pub name: String,
+}
+
+/// 등록한 바깥 MCP 서버를 시험한다(admin, 계획 125-3): egress 노드에서 열고(`initialize`) 도구 목록을 읽는다. 답은 서버가 내놓은
+/// 도구 이름(허용 목록을 고를 때)이거나 오류 글이다. 감사에 남는다.
+#[utoipa::path(post, path = "/ai/mcp-servers/test", tag = "ai",
+    request_body = McpTestRequest,
+    responses((status = 200, body = AiMcpTest), (status = "4XX", body = crate::error::ErrorBody)))]
+pub async fn test_mcp_server(
+    State(state): State<Arc<AppState>>,
+    principal: Principal,
+    audit: AuditNote,
+    Json(req): Json<McpTestRequest>,
+) -> Result<Json<AiMcpTest>, ApiError> {
+    state.authorize(&principal, Action::Write, AiAssistantSpec::KIND)?;
+    require_feature(&state.cluster, AI_ASSISTANT)?;
+    require_feature(&state.cluster, AI_MCP_CLIENT)?;
+    let spec = stored_spec(&state)?;
+    let result = if egress_here(&state, &spec) {
+        run_mcp_test(&state, &req.name).await?
+    } else {
+        match forward_to_egress(
+            &state,
+            &spec,
+            AiOp::McpTest {
+                name: req.name.clone(),
+            },
+        )
+        .await?
+        {
+            AiAnswer::McpTested(result) => result,
+            _ => {
+                return Err(ApiError::internal(
+                    "unexpected answer to the MCP server test",
+                ));
+            }
+        }
+    };
+    audit.detail(format!(
+        "ai.mcp.test server={} ok={} tools={}",
+        truncate_chars(&req.name, 32),
+        result.ok,
+        result.tools.len()
+    ));
     Ok(Json(result))
 }
 

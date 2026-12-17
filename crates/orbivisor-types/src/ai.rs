@@ -35,6 +35,27 @@ pub const MAX_API_KEY: usize = 512;
 pub const MAX_MODEL: usize = 128;
 /// egress 노드 수의 상한
 pub const MAX_EGRESS_NODES: usize = 64;
+/// 등록할 수 있는 바깥 MCP 서버 수(계획 125-3)
+pub const MAX_MCP_SERVERS: usize = 16;
+/// 서버 하나에서 허용할 수 있는 도구 수
+pub const MAX_MCP_TOOLS: usize = 64;
+/// MCP 서버 비밀(인증 머리 값)의 상한
+pub const MAX_MCP_SECRET: usize = 4096;
+/// 바깥 MCP 서버가 받지 못하는 인증 머리 이름(요청의 꼴·세션을 바꾸는 것)
+const RESERVED_HEADERS: &[&str] = &[
+    "host",
+    "content-type",
+    "content-length",
+    "accept",
+    "connection",
+    "transfer-encoding",
+    "te",
+    "upgrade",
+    "cookie",
+    "mcp-session-id",
+    "mcp-protocol-version",
+    "last-event-id",
+];
 
 /// 도우미 설정(관리자만 읽고 쓴다)
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -83,6 +104,98 @@ pub struct AiAssistantSpec {
     /// 참이면 MCP 서버 `POST /api/v1/mcp`를 연다(계획 125-2, 기본 거짓 — API 토큰만, 도구는 토큰 주인의 권한).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub mcp_server: bool,
+    /// 도우미가 부를 바깥 MCP 서버(계획 125-3 — HTTP만, 허용한 도구만 모델에 보인다)
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub mcp_servers: Vec<AiMcpServer>,
+    /// 서버 이름 → 인증 머리 값(쓰기 전용 — 응답에는 `mcp_secrets_set`만). `PUT`에서 빼면 저장된 값을 두고, 빈 글이면 지운다.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(write_only))]
+    pub mcp_secrets: BTreeMap<String, String>,
+}
+
+/// 도우미가 부를 바깥 MCP 서버 하나(계획 125-3)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct AiMcpServer {
+    /// 이름(`[a-z0-9-]` 1–16자) — 모델에는 도구가 `<이름>__<도구>`로 보인다.
+    pub name: String,
+    /// Streamable HTTP 주소(https, http는 `allow_http`일 때 루프백·사설 IP만 — [`check_endpoint`])
+    pub url: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub allow_http: bool,
+    /// 비밀을 실을 머리 이름(기본 `Authorization` — 값은 `Bearer …`처럼 통째로 준다)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub header: Option<String>,
+    /// 모델에 보일 도구 이름(허용 목록 — 비면 아무것도 보이지 않는다)
+    #[serde(default)]
+    pub tools: Vec<String>,
+}
+
+impl AiMcpServer {
+    /// 비밀을 실을 머리 이름
+    pub fn header(&self) -> &str {
+        self.header.as_deref().unwrap_or("Authorization")
+    }
+
+    fn validate(&self, secret: bool) -> Result<(), String> {
+        let at = |what: String| format!("mcp_servers[{}]: {what}", self.name);
+        if self.name.is_empty()
+            || self.name.len() > 16
+            || !self
+                .name
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        {
+            return Err("mcp_servers: a name is 1-16 characters of a-z, 0-9 and -".into());
+        }
+        let plain =
+            check_endpoint(&self.url, self.allow_http).map_err(|e| at(format!("url: {e}")))?;
+        if secret
+            && plain.is_some()
+            && url::Url::parse(&self.url)
+                .ok()
+                .as_ref()
+                .and_then(http_host_kind)
+                != Some(true)
+        {
+            return Err(at(
+                "the secret is only sent over http to a loopback address; use https or remove the secret".into(),
+            ));
+        }
+        if let Some(header) = &self.header {
+            let lower = header.to_ascii_lowercase();
+            if header.is_empty()
+                || header.len() > 64
+                || !header
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+                || RESERVED_HEADERS.contains(&lower.as_str())
+            {
+                return Err(at(
+                    "header must be a plain header name such as Authorization or X-Api-Key".into(),
+                ));
+            }
+        }
+        if self.tools.len() > MAX_MCP_TOOLS {
+            return Err(at(format!("allow at most {MAX_MCP_TOOLS} tools")));
+        }
+        for tool in &self.tools {
+            if tool.is_empty()
+                || tool.len() + self.name.len() + 2 > 64
+                || !tool
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+            {
+                return Err(at(format!(
+                    "tool {:?}: a tool name is letters, digits, _ and - (the server name, __ and the tool fit in 64)",
+                    tool.chars().take(80).collect::<String>()
+                )));
+            }
+        }
+        Ok(())
+    }
 }
 
 impl Default for AiAssistantSpec {
@@ -106,6 +219,8 @@ impl Default for AiAssistantSpec {
             egress_nodes: Vec::new(),
             notice: None,
             mcp_server: false,
+            mcp_servers: Vec::new(),
+            mcp_secrets: BTreeMap::new(),
         }
     }
 }
@@ -131,6 +246,8 @@ impl fmt::Debug for AiAssistantSpec {
             .field("egress_nodes", &self.egress_nodes)
             .field("notice", &self.notice)
             .field("mcp_server", &self.mcp_server)
+            .field("mcp_servers", &self.mcp_servers)
+            .field("mcp_secrets", &self.mcp_secrets.keys().collect::<Vec<_>>())
             .finish()
     }
 }
@@ -223,6 +340,30 @@ impl AiAssistantSpec {
                 "notice must be at most {MAX_NOTICE_CHARS} characters without control characters other than newlines"
             ));
         }
+        if self.mcp_servers.len() > MAX_MCP_SERVERS {
+            return Err(format!(
+                "mcp_servers: register at most {MAX_MCP_SERVERS} servers"
+            ));
+        }
+        for (i, server) in self.mcp_servers.iter().enumerate() {
+            server.validate(self.mcp_secrets.contains_key(&server.name))?;
+            if self.mcp_servers[..i].iter().any(|s| s.name == server.name) {
+                return Err(format!(
+                    "mcp_servers: the name {} is used twice",
+                    server.name
+                ));
+            }
+        }
+        for (name, secret) in &self.mcp_secrets {
+            if !self.mcp_servers.iter().any(|s| &s.name == name) {
+                return Err(format!("mcp_secrets: there is no server named {name:?}"));
+            }
+            if secret.is_empty() || secret.len() > MAX_MCP_SECRET || has_control(secret) {
+                return Err(format!(
+                    "mcp_secrets[{name}] must be 1-{MAX_MCP_SECRET} bytes without control characters"
+                ));
+            }
+        }
         self.limits.validate()
     }
 }
@@ -279,6 +420,7 @@ pub fn check_endpoint(raw: &str, allow_http: bool) -> Result<Option<bool>, Strin
 pub fn redact_json(spec: &mut serde_json::Value) {
     if let Some(s) = spec.as_object_mut() {
         s.remove("api_key");
+        s.remove("mcp_secrets");
     }
 }
 
@@ -528,6 +670,11 @@ pub struct AiSettingsView {
     #[cfg_attr(feature = "openapi", schema(nullable = false))]
     pub notice: Option<String>,
     pub mcp_server: bool,
+    #[serde(default)]
+    pub mcp_servers: Vec<AiMcpServer>,
+    /// 비밀이 저장된 서버 이름
+    #[serde(default)]
+    pub mcp_secrets_set: Vec<String>,
 }
 
 impl AiSettingsView {
@@ -553,6 +700,8 @@ impl AiSettingsView {
             egress_nodes: s.egress_nodes,
             notice: s.notice,
             mcp_server: s.mcp_server,
+            mcp_secrets_set: s.mcp_secrets.keys().cloned().collect(),
+            mcp_servers: s.mcp_servers,
         }
     }
 }
@@ -590,6 +739,20 @@ pub struct AiSettingsTest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false))]
     pub context_tokens: Option<u64>,
+}
+
+/// `POST /ai/mcp-servers/test`의 결과: 등록한 서버를 열고 도구 목록을 읽어 본 것(계획 125-3)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct AiMcpTest {
+    pub ok: bool,
+    pub latency_ms: u64,
+    /// 서버가 내놓은 도구 이름(허용 목록을 고를 때 본다)
+    #[serde(default)]
+    pub tools: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub error: Option<String>,
 }
 
 /// 공개 화면의 도구 묶음 하나

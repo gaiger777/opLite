@@ -220,6 +220,7 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     ("PUT", "/ai/settings", Root(ClusterAdmin)),
     ("DELETE", "/ai/settings", Root(ClusterAdmin)),
     ("POST", "/ai/settings/test", Root(ClusterAdmin)),
+    ("POST", "/ai/mcp-servers/test", Root(ClusterAdmin)),
     ("GET", "/ai/disclosure", Root(AssistantUse)),
     // 대화: `assistant.use` + 처리기가 주인을 맞춘다(남의 대화는 404, admin은 메타만)
     ("GET", "/ai/conversations", Root(AssistantUse)),

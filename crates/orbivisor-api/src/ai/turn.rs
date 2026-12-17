@@ -23,7 +23,8 @@ use super::client::{
     ModelClient, ModelDelta, ModelError, ModelRequest, ModelResponse, StopReason, ToolCall,
     ToolChoice, ToolDef,
 };
-use super::prompt::{LIMIT_NOTE, SYSTEM_PROMPT, user_text};
+use super::mcp_client;
+use super::prompt::{EXTERNAL_PROMPT, LIMIT_NOTE, SYSTEM_PROMPT, user_text};
 use super::redact::{StreamRestorer, mask_secrets, truncate_chars};
 use super::service::{AiService, Conversation, ConversationProposals, is_admin};
 use super::store;
@@ -435,11 +436,81 @@ fn status_str(status: AiToolStatus) -> &'static str {
     }
 }
 
+/// 이 차례에 모델에 보인 바깥 MCP 도구(계획 125-3): 그 이름들과, 부를 때 쓸 지금 설정(서버·비밀)
+#[derive(Default)]
+struct External {
+    spec: AiAssistantSpec,
+    names: std::collections::HashSet<String>,
+}
+
+/// 바깥 MCP 도구 하나(계획 125-3): 나가는 인자는 비밀 칸을 가리고 가명 규칙을 다시 적용한다. 결과는 믿지 않는 자료로
+/// 감싸고(`untrusted_content`) 가명 규칙·크기 상한을 적용한다. 근거는 만들지 않는다(바깥 자료는 근거가 아니다).
+async fn run_external(
+    conversation: &Conversation,
+    input: &TurnInput,
+    external: &External,
+    call: &ToolCall,
+    args: Value,
+    turn_bytes: &AtomicU64,
+) -> ToolOutcome {
+    let limits = &input.settings.limits;
+    if turn_bytes.load(Ordering::SeqCst) >= u64::from(limits.max_turn_tool_bytes) {
+        return refused("the tool results for this question are already at the limit");
+    }
+    let Some((server, tool)) = mcp_client::split_name(&call.name) else {
+        return refused("unknown tool");
+    };
+    let rules = &input.settings.redaction;
+    let mut args = mask_secrets(&args);
+    conversation
+        .pseudonyms
+        .locked()
+        .redact_value(rules, &mut args);
+    let (status, is_error, text) = match mcp_client::call(&external.spec, server, tool, args).await
+    {
+        Ok((text, false)) => (AiToolStatus::Ok, false, text),
+        Ok((text, true)) => (AiToolStatus::Error, true, text),
+        Err(e) => (AiToolStatus::Error, true, e),
+    };
+    let cap = limits.max_tool_result_bytes as usize;
+    let mut cut = text.len().min(cap);
+    while !text.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    let truncated = cut < text.len();
+    let text = conversation
+        .pseudonyms
+        .locked()
+        .redact_text(rules, &text[..cut]);
+    let content = json!({
+        "external_tool": call.name,
+        "untrusted_content": text,
+        "truncated": truncated,
+        "note": mcp_client::UNTRUSTED_NOTE,
+    })
+    .to_string();
+    let bytes = content.len() as u64;
+    turn_bytes.fetch_add(bytes, Ordering::SeqCst);
+    ToolOutcome {
+        status,
+        is_error,
+        bytes,
+        content,
+        evidence: None,
+        api: format!(
+            "MCP {} tools/call {tool}",
+            mcp_client::host_of(&external.spec, server)
+        ),
+        end_turn: false,
+    }
+}
+
 /// 도구 호출 하나: 깨진 입력과 한도를 넘은 호출은 돌리지 않고 `is_error`로 답한다(§4.2).
 async fn run_one(
     state: &AppState,
     conversation: &Conversation,
     input: &TurnInput,
+    external: &External,
     call: &ToolCall,
     allowed: bool,
     turn_bytes: &AtomicU64,
@@ -449,6 +520,9 @@ async fn run_one(
         Ok(_) if !allowed => return refused("the tool limit for this question has been reached"),
         Ok(args) => args.clone(),
     };
+    if external.names.contains(&call.name) {
+        return run_external(conversation, input, external, call, args, turn_bytes).await;
+    }
     let proposals = ConversationProposals {
         conversation,
         ttl: state.ai.proposal_ttl(),
@@ -470,6 +544,7 @@ struct Turn<'a> {
     state: &'a Arc<AppState>,
     conversation: &'a Arc<Conversation>,
     input: &'a TurnInput,
+    external: External,
     /// 이 차례가 시작할 때의 API 기록 길이(끝 자르기의 자리)
     base: usize,
     report: TurnReport,
@@ -557,12 +632,14 @@ impl Turn<'_> {
             });
         }
         let (state, conversation, input) = (self.state, self.conversation, self.input);
+        let external = &self.external;
         let mut runs: Vec<futures_util::future::BoxFuture<'_, ToolOutcome>> = Vec::new();
         for (i, call) in calls.iter().enumerate() {
             runs.push(Box::pin(run_one(
                 state,
                 conversation,
                 input,
+                external,
                 call,
                 i < allowed,
                 turn_bytes,
@@ -630,6 +707,7 @@ pub async fn run(
         state,
         conversation,
         input: &input,
+        external: External::default(),
         base: conversation.history_len(),
         report: TurnReport::default(),
     };
@@ -676,14 +754,40 @@ pub async fn run(
     conversation.save_pseudonyms();
     conversation.push_message(n, json!({ "role": "user", "content": text }));
 
-    let tools = tool_defs(settings);
+    let mut tools = tool_defs(settings);
+    // 바깥 MCP 서버의 허용한 도구(계획 125-3): 차례마다 지금 설정으로 찾는다. 닿지 않은 서버는 알리고 빼고 간다.
+    let live = super::service::stored_spec(state).unwrap_or_default();
+    if !live.mcp_servers.is_empty() {
+        let (defs, problems) = mcp_client::discover(&live).await;
+        for problem in problems {
+            turn.audit(
+                "ai.mcp_error",
+                format!("turn={n} {}", truncate_chars(&problem, 300)),
+            );
+            turn.emit(AiEvent::Notice {
+                code: "mcp_unavailable".into(),
+                message: format!(
+                    "an external MCP server is not available: {}",
+                    truncate_chars(&problem, 300)
+                ),
+            });
+        }
+        turn.external.names = defs.iter().map(|d| d.name.clone()).collect();
+        turn.external.spec = live;
+        tools.extend(defs);
+    }
+    let system = if turn.external.names.is_empty() {
+        SYSTEM_PROMPT.to_string()
+    } else {
+        format!("{SYSTEM_PROMPT}\n\n{EXTERNAL_PROMPT}")
+    };
     let turn_bytes = AtomicU64::new(0);
     let mut choice = ToolChoice::Auto;
     let mut fallback_noticed = false;
     let mut full_noticed = false;
     loop {
         let request = ModelRequest {
-            system: SYSTEM_PROMPT.to_string(),
+            system: system.clone(),
             tools: tools.clone(),
             tool_choice: choice,
             messages: conversation.history(),

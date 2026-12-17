@@ -111,7 +111,8 @@
       "tool_limit": "이 질문의 자료 읽기 한도에 이르러, 모은 자료만으로 답했습니다.",
       "truncated": "답이 출력 한도에서 잘렸습니다.",
       "incomplete": "모델이 답을 끝내기 전에 멈췄습니다. 답이 덜 끝났을 수 있습니다.",
-      "conversation_full": "이 대화가 크기 한도에 이르렀습니다. 다음 질문은 새 대화에서 하세요."
+      "conversation_full": "이 대화가 크기 한도에 이르렀습니다. 다음 질문은 새 대화에서 하세요.",
+      "mcp_unavailable": "바깥 MCP 서버에 닿지 않아 그 도구 없이 답했습니다."
     },
     "stop": {
       "cancelled": "멈췄습니다.",
@@ -399,7 +400,8 @@
         "notice": "공개 문구",
         "provider": "공급자",
         "allow_http": "http 허용",
-        "mcp_server": "MCP 서버"
+        "mcp_server": "MCP 서버",
+        "mcp_servers": "바깥 MCP 서버"
       },
       "help": {
         "enabled": "켜면 질문과 답에 필요한 자료를 공급자에게 보냅니다. 꺼져 있으면 어떤 노드도 바깥에 연결하지 않습니다.",
@@ -418,7 +420,8 @@
         "api_key_optional": "로컬 모델은 보통 키가 없습니다. 게이트웨이가 요구할 때만 넣으세요.",
         "base_url_local": "/v1까지 넣습니다. 예: http://127.0.0.1:11434/v1 (Ollama)",
         "allow_http": "켜면 http 주소를 받습니다. 루프백·사설 IP만 되고, API 키는 루프백에만 보냅니다.",
-        "mcp_server": "API 토큰을 가진 MCP 클라이언트가 이 클러스터를 도우미의 읽기 도구로 봅니다. 토큰 주인의 권한만큼 보고, 바꾸기는 제안만 되어 웹에서 사람이 승인합니다."
+        "mcp_server": "API 토큰을 가진 MCP 클라이언트가 이 클러스터를 도우미의 읽기 도구로 봅니다. 토큰 주인의 권한만큼 보고, 바꾸기는 제안만 되어 웹에서 사람이 승인합니다.",
+        "mcp_servers": "도우미가 부를 바깥 MCP 서버(위키·티켓 등, HTTP만). 허용한 도구만 모델에 보이고, 결과는 믿지 않는 자료로 다룹니다. 바깥 도구는 아무것도 바꾸지 못합니다."
       },
       "key": {
         "stored": "저장됨",
@@ -522,7 +525,20 @@
       "mcp": {
         "title": "MCP",
         "endpoint": "주소",
-        "endpointHelp": "MCP 클라이언트에 이 주소와 API 토큰(Authorization: Bearer)을 넣습니다. 로그인 세션으로는 부를 수 없습니다."
+        "endpointHelp": "MCP 클라이언트에 이 주소와 API 토큰(Authorization: Bearer)을 넣습니다. 로그인 세션으로는 부를 수 없습니다.",
+        "none": "없음",
+        "name": "이름",
+        "url": "주소",
+        "header": "인증 머리",
+        "secret": "MCP 비밀",
+        "secretStored": "저장됨 — 바꿀 때만 입력",
+        "tools": "허용 도구",
+        "toolsHelp": "쉼표로 나눕니다. 여기 넣은 도구만 모델에 보입니다. 연결 시험으로 서버의 도구 이름을 볼 수 있습니다.",
+        "add": "서버 추가",
+        "remove": "빼기",
+        "testOk": "{{ms}} ms에 답함 — 서버의 도구: {{tools}}",
+        "testFailed": "연결하지 못했습니다: {{error}}",
+        "secretNeeded": "{{name}} 서버의 주소나 인증 머리를 바꾸면 비밀을 다시 넣어야 합니다."
       }
     },
     "warning": {
@@ -548,7 +564,8 @@
       "placement_rules_overridden": "강제 옮기기가 배치 규칙을 넘습니다: {{rules}}",
       "cpu_differs": "대상 노드에 게스트가 쓰고 있을 수 있는 CPU 기능이 없습니다: {{flags}}",
       "sim_drain_local_disks": "비우기 미리 보기는 로컬 풀에 디스크가 있는 VM의 스냅숏과 저장소 마이그레이션 지원을 확인하지 않습니다.",
-      "sim_failed_nodes": "죽은 노드는 클러스터 상태로 흉내 냅니다: 받는 노드는 온라인 HA 노드이고(리스는 보지 않음), HA 상태 검사는 적용하지 않으며, 동시 켜기 한도는 켜기를 늦출 뿐입니다."
+      "sim_failed_nodes": "죽은 노드는 클러스터 상태로 흉내 냅니다: 받는 노드는 온라인 HA 노드이고(리스는 보지 않음), HA 상태 검사는 적용하지 않으며, 동시 켜기 한도는 켜기를 늦출 뿐입니다.",
+      "external_context": "이 대화는 바깥 MCP 서버({{servers}})의 결과를 썼습니다. 바깥 자료가 도우미를 이끌었을 수 있으니, 요청한 바꾸기가 맞는지 확인하세요."
     },
     "warningEffect": {
       "migrate": "노드의 HA VM을 라이브 마이그레이션합니다",
