@@ -90,6 +90,9 @@ async function approve(page: Page, card: Locator) {
   await expect(confirm).toBeHidden();
 }
 
+/** 설정 보기에만 있는 칸 — 다시 PUT하면 400(알 수 없는 칸)이라 뺀다 */
+const VIEW_ONLY = ["has_api_key", "revision", "mcp_secrets_set"];
+
 test("an administrator turns the assistant on, tests the connection, and cannot move the address without the key", async ({
   page,
 }) => {
@@ -135,13 +138,13 @@ test("an administrator turns the assistant on, tests the connection, and cannot 
       exact: false,
     }),
   ).toBeVisible();
-  // 설정 보기는 스펙 칸 + `has_api_key`·`revision`이다(키는 없다).
+  // 설정 보기는 스펙 칸 + 보기 전용 칸(`VIEW_ONLY`)이다(키·MCP 비밀은 없다).
   const saved = (await api(page, "GET", "/ai/settings")).body as Record<string, unknown>;
   expect(saved.base_url).toBe(aiUrl);
   expect(saved.has_api_key).toBe(true);
   expect("api_key" in saved).toBe(false);
   const spec = Object.fromEntries(
-    Object.entries(saved).filter(([key]) => key !== "has_api_key" && key !== "revision"),
+    Object.entries(saved).filter(([key]) => !VIEW_ONLY.includes(key)),
   );
   const moved = await api(page, "PUT", "/ai/settings", { ...spec, base_url: `${aiUrl}/elsewhere` });
   expect(moved.status).toBe(400);
@@ -244,7 +247,7 @@ test("citation chips open every kind of evidence screen, not only metrics", asyn
   // 감사 도구 묶음은 기본으로 꺼져 있다 — 켠다(키·주소는 그대로).
   const saved = (await api(page, "GET", "/ai/settings")).body as Record<string, unknown>;
   const spec = Object.fromEntries(
-    Object.entries(saved).filter(([key]) => key !== "has_api_key" && key !== "revision"),
+    Object.entries(saved).filter(([key]) => !VIEW_ONLY.includes(key)),
   );
   const tools = [...(saved.tools as string[]), "audit"];
   expect((await api(page, "PUT", "/ai/settings", { ...spec, tools })).status).toBe(200);
