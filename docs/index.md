@@ -90,6 +90,7 @@
 - [VMware 대량 이전 마무리·공개 백업 API 설계 (계획 113)](superpowers/specs/2026-12-16-plan113-migrate-backup-api-design.md)
 - [운영자 경험 설계 (계획 119 라이선스 등)](superpowers/specs/2026-12-17-operator-experience-design.md)
 - [API 토큰 만료·자동 교체·원격 토큰 받기 설계 (계획 122)](superpowers/specs/2026-12-17-plan122-remote-token-design.md)
+- [로컬 LLM·MCP 서버·MCP 클라이언트 설계 (계획 125)](superpowers/specs/2026-12-18-plan125-local-llm-mcp-design.md)
 - [계획 1: 워크스페이스, 리소스 모델, QEMU 제어](superpowers/plans/2026-10-20-plan1-workspace-types-qemu.md)
 - [계획 2: 하이퍼바이저·스토리지 드라이버](superpowers/plans/2026-10-20-plan2-opl-driver.md)
 - [계획 3: 클러스터 저장소](superpowers/plans/2026-10-21-plan3-opl-cluster.md)
@@ -204,4 +205,5 @@
 - [계획 122: API 토큰 만료 정책·자동 교체(재사용 감지)·원격 연결의 아이디·암호로 토큰 받기](superpowers/plans/2026-12-17-plan122-remote-token.md)
 - [계획 123: 스마트 랙 PDU — 콘센트 전력 읽기(SNMPv3·Redfish)·kWh 맞춤·매핑 확인·콘센트로 깨우기](superpowers/plans/2026-12-17-plan123-smart-pdu.md)
 - [계획 124: 여러 VM 한꺼번에 만들기 — 이름 틀·미리 보기 표·LAN 고정 범위·노드에 나누기·IP 지도](superpowers/plans/2026-12-17-plan124-bulk-vm-create.md)
+- [계획 125: 로컬 LLM(OpenAI 호환 — Ollama·vLLM)·MCP 서버·MCP 클라이언트로 AI 도우미 넓히기](superpowers/plans/2026-12-18-plan125-local-llm-mcp.md)
 - [화면 고도화 1: 화면 오류 다시 보기·인프라 지도 고도화(상태·장애 꼬리표, VM 많은 노드)](superpowers/plans/2026-12-04-infra-map-upgrade.md)

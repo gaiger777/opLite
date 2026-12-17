@@ -107,6 +107,7 @@ export const DISCLOSURE: AiDisclosure = {
 export const SETTINGS: AiSettings = {
   enabled: false,
   provider: "anthropic",
+  allow_http: false,
   has_api_key: true,
   model: "claude-opus-5-5",
   effort: "medium",

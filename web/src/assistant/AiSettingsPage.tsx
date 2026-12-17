@@ -1,6 +1,7 @@
 // 설정 › AI 도우미(계획 84 §3·§8.3, admin만). 설정 줄 + 아래 저장 막대(계획 80-8 틀): 켜기, API 키(쓰기 전용 — 값은 한 번도
 // 화면에 돌아오지 않는다), 모델·생각의 깊이, 공급자 주소·CA(고급), 도구 묶음, 가리기, 한도·보존, 바깥에 연결할 노드, 공개 문구,
-// 연결 시험, 사용량 표. 저장은 `PUT /ai/settings` 하나다(설정 전체).
+// 연결 시험, 사용량 표. 저장은 `PUT /ai/settings` 하나다(설정 전체). 공급자는 Anthropic과 OpenAI 호환(로컬 모델 — 계획 125):
+// OpenAI 호환은 주소가 꼭 있고 키는 선택이며, 생각의 깊이·대체 모델은 쓰지 않는다. http는 "http 허용"을 켤 때만(루프백·사설 IP).
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -51,6 +52,11 @@ function specOf(view: AiSettings): Draft {
 }
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+/** Anthropic의 기본 모델과 OpenAI 호환을 고를 때 넣어 주는 로컬 모델(서버 `DEFAULT_MODEL`·`SUGGESTED_LOCAL_MODEL`) */
+const DEFAULT_MODEL = "claude-opus-5-5";
+const LOCAL_MODEL = "qwen3:30b-a3b-instruct-2507-q4_K_M";
+/** 이보다 작은 문맥이면 로컬 모델이 도구를 잊거나 답이 잘린다 */
+const MIN_CONTEXT = 32768;
 const blank = (v: string | undefined) => (v ?? "").trim();
 const number = (n: number) => n.toLocaleString("en-US");
 
@@ -82,10 +88,15 @@ function Form({ view }: { view: AiSettings }) {
       ? blank(spec[key]) === blank(saved[key])
       : same(spec[key], saved[key]);
   const changedKeys = (Object.keys(edits) as (keyof Draft)[]).filter((key) => !unchanged(key));
+  const local = spec.provider === "openai_compatible";
   const addressChanged =
-    blank(spec.base_url) !== blank(saved.base_url) || blank(spec.ca_pem) !== blank(saved.ca_pem);
-  // 저장된 키가 있는데 주소·CA를 바꾸면 키를 다시 입력해야 한다(서버 400 — 저장된 키가 새 주소로 따라가지 않게)
-  const keyNeeded = view.has_api_key && addressChanged && apiKey === "";
+    blank(spec.base_url) !== blank(saved.base_url) ||
+    blank(spec.ca_pem) !== blank(saved.ca_pem) ||
+    spec.provider !== saved.provider;
+  // 저장된 키가 있는데 주소·CA·공급자를 바꾸면 키를 다시 입력해야 한다(서버 400 — 저장된 키가 새 주소로 따라가지 않게).
+  // OpenAI 호환은 키가 선택이라 서버가 저장된 키를 버린다
+  const keyNeeded = !local && view.has_api_key && addressChanged && apiKey === "";
+  const httpUrl = blank(spec.base_url).toLowerCase().startsWith("http://");
   const toggle = (id: string) => (next: boolean) => setOpen(next ? id : null);
   const title = t("assistant.settings.use.title");
 
@@ -99,6 +110,16 @@ function Form({ view }: { view: AiSettings }) {
       ...(apiKey !== "" ? [t("assistant.settings.field.api_key")] : []),
     ],
     validate() {
+      if (local && blank(spec.base_url) === "") {
+        setError(t("assistant.settings.baseUrlNeeded"));
+        setOpen("base_url");
+        return false;
+      }
+      if (httpUrl && !spec.allow_http) {
+        setError(t("assistant.settings.http.needed"));
+        setOpen("base_url");
+        return false;
+      }
       if (keyNeeded) {
         setError(t("assistant.settings.keyNeeded"));
         setOpen("api_key");
@@ -187,6 +208,17 @@ function Form({ view }: { view: AiSettings }) {
   }
 
   const disabled = busy;
+  // 공급자를 바꾸면 그 공급자에 맞는 모델 이름을 넣어 준다(고친 이름은 그대로 둔다)
+  function chooseProvider(next: Draft["provider"]) {
+    setEdits((old) => {
+      const model = old.model ?? saved.model;
+      const swap =
+        next === "openai_compatible"
+          ? model === DEFAULT_MODEL && { model: LOCAL_MODEL }
+          : model === LOCAL_MODEL && { model: DEFAULT_MODEL };
+      return { ...old, provider: next, ...swap };
+    });
+  }
   const dirty = changedKeys.length > 0 || apiKey !== "";
   const nodeNames = [
     ...new Set([...(nodes.data ?? []).map((n) => n.name), ...spec.egress_nodes]),
@@ -275,6 +307,23 @@ function Form({ view }: { view: AiSettings }) {
                   model: test.model ?? "?",
                   ms: test.latency_ms,
                 })}
+                {test.context_tokens !== undefined &&
+                  ` · ${t("assistant.settings.test.context", { tokens: number(test.context_tokens) })}`}
+              </p>
+            )}
+            {test?.ok && local && (
+              <p
+                className={
+                  test.context_tokens !== undefined && test.context_tokens < MIN_CONTEXT
+                    ? "text-warning-fg"
+                    : "text-xs text-muted-foreground"
+                }
+              >
+                {test.context_tokens === undefined
+                  ? t("assistant.settings.test.contextHint")
+                  : test.context_tokens < MIN_CONTEXT
+                    ? t("assistant.settings.test.contextSmall")
+                    : null}
               </p>
             )}
             {test && !test.ok && (
@@ -309,9 +358,30 @@ function Form({ view }: { view: AiSettings }) {
           }
         />
         <SettingRow
+          id="ai-provider-kind"
+          name={t("assistant.settings.field.provider")}
+          description={t("assistant.settings.help.provider")}
+          control={
+            <NativeSelect
+              aria-labelledby="setting-ai-provider-kind-name"
+              value={spec.provider}
+              disabled={disabled}
+              onChange={(e) => chooseProvider(e.target.value as Draft["provider"])}
+            >
+              {(["anthropic", "openai_compatible"] as const).map((provider) => (
+                <NativeSelectOption key={provider} value={provider}>
+                  {t(`assistant.provider.${provider}`)}
+                </NativeSelectOption>
+              ))}
+            </NativeSelect>
+          }
+        />
+        <SettingRow
           id="ai-api_key"
           name={t("assistant.settings.field.api_key")}
-          description={t("assistant.settings.help.api_key")}
+          description={t(
+            local ? "assistant.settings.help.api_key_optional" : "assistant.settings.help.api_key",
+          )}
           value={
             apiKey !== ""
               ? t("assistant.settings.key.typed")
@@ -370,25 +440,28 @@ function Form({ view }: { view: AiSettings }) {
             />
           </Field>
         </SettingRow>
-        <SettingRow
-          id="ai-effort"
-          name={t("assistant.settings.field.effort")}
-          description={t("assistant.settings.help.effort")}
-          control={
-            <NativeSelect
-              aria-labelledby="setting-ai-effort-name"
-              value={spec.effort}
-              disabled={disabled}
-              onChange={(e) => set("effort", e.target.value as Draft["effort"])}
-            >
-              {(["low", "medium", "high", "xhigh"] as const).map((effort) => (
-                <NativeSelectOption key={effort} value={effort}>
-                  {t(`assistant.settings.effort.${effort}`)}
-                </NativeSelectOption>
-              ))}
-            </NativeSelect>
-          }
-        />
+        {/* 생각의 깊이는 Anthropic 전용(OpenAI 호환에는 보내지 않는다) */}
+        {!local && (
+          <SettingRow
+            id="ai-effort"
+            name={t("assistant.settings.field.effort")}
+            description={t("assistant.settings.help.effort")}
+            control={
+              <NativeSelect
+                aria-labelledby="setting-ai-effort-name"
+                value={spec.effort}
+                disabled={disabled}
+                onChange={(e) => set("effort", e.target.value as Draft["effort"])}
+              >
+                {(["low", "medium", "high", "xhigh"] as const).map((effort) => (
+                  <NativeSelectOption key={effort} value={effort}>
+                    {t(`assistant.settings.effort.${effort}`)}
+                  </NativeSelectOption>
+                ))}
+              </NativeSelect>
+            }
+          />
+        )}
       </SettingsCard>
 
       <SettingsCard
@@ -399,9 +472,14 @@ function Form({ view }: { view: AiSettings }) {
         <SettingRow
           id="ai-base_url"
           name={t("assistant.settings.field.base_url")}
-          description={t("assistant.settings.help.base_url")}
-          value={blank(spec.base_url) || "https://api.anthropic.com"}
-          badge={blank(spec.base_url) === "" ? "default" : undefined}
+          description={t(
+            local ? "assistant.settings.help.base_url_local" : "assistant.settings.help.base_url",
+          )}
+          value={
+            blank(spec.base_url) ||
+            (local ? t("assistant.settings.base.required") : "https://api.anthropic.com")
+          }
+          badge={blank(spec.base_url) === "" && !local ? "default" : undefined}
           canChange
           open={open === "base_url"}
           onOpenChange={toggle("base_url")}
@@ -410,13 +488,21 @@ function Form({ view }: { view: AiSettings }) {
             id="ai-base-url-input"
             label={t("assistant.settings.field.base_url")}
             hideLabel
-            help={view.has_api_key ? t("assistant.settings.keyNeededHint") : undefined}
+            help={
+              view.has_api_key
+                ? t(
+                    local
+                      ? "assistant.settings.keyDroppedHint"
+                      : "assistant.settings.keyNeededHint",
+                  )
+                : undefined
+            }
           >
             {(a11y) => (
               <Input
                 id="ai-base-url-input"
                 type="url"
-                placeholder="https://"
+                placeholder={local ? "http://127.0.0.1:11434/v1" : "https://"}
                 value={spec.base_url ?? ""}
                 disabled={disabled}
                 onChange={(e) => set("base_url", e.target.value)}
@@ -457,18 +543,39 @@ function Form({ view }: { view: AiSettings }) {
           </Field>
         </SettingRow>
         <SettingRow
-          id="ai-server_fallback"
-          name={t("assistant.settings.field.server_fallback")}
-          description={t("assistant.settings.help.server_fallback")}
+          id="ai-allow_http"
+          name={t("assistant.settings.field.allow_http")}
+          description={t("assistant.settings.help.allow_http")}
           control={
-            <Switch
-              aria-labelledby="setting-ai-server_fallback-name"
-              checked={spec.server_fallback}
-              disabled={disabled}
-              onCheckedChange={(next) => set("server_fallback", next)}
-            />
+            <span className="flex items-center gap-2">
+              {spec.allow_http && (
+                <Pill tone="warning">{t("assistant.settings.http.warning")}</Pill>
+              )}
+              <Switch
+                aria-labelledby="setting-ai-allow_http-name"
+                checked={spec.allow_http}
+                disabled={disabled}
+                onCheckedChange={(next) => set("allow_http", next)}
+              />
+            </span>
           }
         />
+        {/* 대체 모델은 Anthropic 전용 */}
+        {!local && (
+          <SettingRow
+            id="ai-server_fallback"
+            name={t("assistant.settings.field.server_fallback")}
+            description={t("assistant.settings.help.server_fallback")}
+            control={
+              <Switch
+                aria-labelledby="setting-ai-server_fallback-name"
+                checked={spec.server_fallback}
+                disabled={disabled}
+                onCheckedChange={(next) => set("server_fallback", next)}
+              />
+            }
+          />
+        )}
         {numberRow("max_tokens", 1024, 64000)}
         <SettingRow
           id="ai-egress_nodes"
@@ -511,6 +618,13 @@ function Form({ view }: { view: AiSettings }) {
         id="ai-tools"
         title={t("assistant.settings.tools.title")}
         sub={t("assistant.settings.tools.sub")}
+        alert={
+          local && (
+            <p className="text-[13px] text-muted-foreground">
+              {t("assistant.settings.tools.local")}
+            </p>
+          )
+        }
       >
         {TOOL_GROUPS.map((group) => (
           <SettingRow

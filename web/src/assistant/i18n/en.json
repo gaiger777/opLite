@@ -7,7 +7,8 @@
     "conversation": "Conversation",
     "thinking": "Working on an answer…",
     "provider": {
-      "anthropic": "Anthropic"
+      "anthropic": "Anthropic",
+      "openai_compatible": "OpenAI-compatible (local model)"
     },
     "empty": {
       "title": "What would you like to know?",
@@ -399,7 +400,8 @@
         "admin_transcripts": "Administrator access",
         "egress_nodes": "Nodes that connect out",
         "notice": "Disclosure note",
-        "provider": "Provider"
+        "provider": "Provider",
+        "allow_http": "Allow http"
       },
       "help": {
         "enabled": "When on, questions and the data answers need are sent to the provider. When off, no node connects out.",
@@ -413,7 +415,11 @@
         "retention_days": "Older conversations are deleted. 1–365 days.",
         "admin_transcripts": "When on, administrators can read other users' conversations. The disclosure says so.",
         "egress_nodes": "Only the chosen nodes connect to the provider (the ones the proxy reaches). With none chosen, any node connects.",
-        "notice": "Shown to people before first use (contract or retention terms, up to 2,000 characters)."
+        "notice": "Shown to people before first use (contract or retention terms, up to 2,000 characters).",
+        "provider": "Who serves the model. In a closed network, choose OpenAI-compatible (Ollama, vLLM, …) to use a local model.",
+        "api_key_optional": "Local models usually have no key. Enter one only if your gateway asks for it.",
+        "base_url_local": "Include /v1. Example: http://127.0.0.1:11434/v1 (Ollama)",
+        "allow_http": "When on, http addresses are accepted: loopback or private IPs only, and an API key is only sent to loopback."
       },
       "key": {
         "stored": "Stored",
@@ -452,11 +458,15 @@
         "ai_provider_request": "The provider rejected the request. Check the address and the model name.",
         "ai_provider_unavailable": "The provider could not be reached. Check the address, proxy, CA and the nodes that connect out.",
         "ai_response_too_large": "The provider's response was too large. Check that the address is right.",
-        "ai_not_configured": "There is no API key. Store a key first."
+        "ai_not_configured": "There is no API key. Store a key first.",
+        "context": "Model context {{tokens}} tokens",
+        "contextSmall": "The context is small, so answers may be cut off or tools forgotten. Raise OLLAMA_CONTEXT_LENGTH to 32768 or more in Ollama.",
+        "contextHint": "Local models need a context of at least 32,768 tokens to use tools well (Ollama: OLLAMA_CONTEXT_LENGTH)."
       },
       "tools": {
         "title": "Tool groups",
-        "sub": "The assistant reads only the groups that are on, and that data goes to the provider"
+        "sub": "The assistant reads only the groups that are on, and that data goes to the provider",
+        "local": "Small local models pick tools better when there are fewer. Turn off groups you do not use."
       },
       "redaction": {
         "title": "Redaction",
@@ -500,7 +510,16 @@
         "confirm": "Delete settings",
         "help": "Removes the API key and all assistant settings from the cluster. Do this when you stop using the assistant, or before downgrading nodes.",
         "name": "Delete settings"
-      }
+      },
+      "http": {
+        "warning": "Not encrypted",
+        "needed": "Turn on Allow http to use an http address (loopback or private IPs only)."
+      },
+      "baseUrlNeeded": "An OpenAI-compatible provider needs its address.",
+      "base": {
+        "required": "None — required"
+      },
+      "keyDroppedHint": "Changing the address or provider removes the stored key unless you enter a new one."
     },
     "warning": {
       "vm_force_stop": "Forces the VM off immediately (like pulling the power); unsaved data in the guest is lost.",

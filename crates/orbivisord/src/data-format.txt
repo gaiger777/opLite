@@ -376,3 +376,5 @@
 1 61a5c6058e398afc2b56daac336cbb003f537f828f9061cb4081176632883aaf
 # 계획 124: Task vm-batch-create(기능 vm-batch로 막음 — 옛 판은 만들지 않음) → 같은 번호
 1 e907cc75e967317d182e54b0eee1baa9aa458f71cf0989d10029664c28c060cb
+# 계획 125-1: AiAssistantSpec allow_http·provider openai_compatible(기본값은 빠짐 — 기능 ai-openai-compatible로 막음) → 같은 번호
+1 67049a19eb7637e04ab597e055df8e6167ae2fa9ed839ca8dbf0bdef421c8477

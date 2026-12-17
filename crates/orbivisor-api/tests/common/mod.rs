@@ -14,6 +14,7 @@ pub mod fleet_sim;
 pub mod flows;
 pub mod idp;
 pub mod ldap;
+pub mod openai;
 pub mod promtext;
 pub mod tunnel;
 pub mod ustar;

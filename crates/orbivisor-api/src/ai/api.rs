@@ -24,15 +24,13 @@ use orbivisor_types::ai::{
     AiUsageView, AiUserUsage,
 };
 use orbivisor_types::auth::UserSpec;
-use orbivisor_types::node::{AI_ASSISTANT, NodeSpec};
+use orbivisor_types::node::{AI_ASSISTANT, AI_OPENAI_COMPATIBLE, NodeSpec};
 use orbivisor_types::resource::{Resource, ResourceSpec};
 use serde::Deserialize;
 use utoipa::IntoParams;
 use uuid::Uuid;
 
-use super::client::{
-    AnthropicClient, ClientConfig, ModelClient, ModelError, ModelRequest, check_ca_pem,
-};
+use super::client::{ClientConfig, ModelError, ModelRequest, check_ca_pem};
 use super::proposal;
 use super::service::{
     Home, PEER_TIMEOUT, enabled_spec, from_fault, is_admin, node_name, peer_call, peer_nodes,
@@ -69,8 +67,9 @@ fn endpoint(spec: &AiAssistantSpec) -> String {
 }
 
 /// 요청을 저장할 spec으로: 빠지거나 빈 API 키는 저장된 키를 두고, 주소·CA를 다듬고, 도구 묶음·egress 노드를 정렬한다.
-/// 저장된 키가 있는데 주소(`base_url` — 스킴·호스트·포트·경로 어느 것이든)나 `ca_pem`을 바꾸면 같은 요청에 `api_key`가
-/// 있어야 한다(400) — 저장된 키가 새 주소로 조용히 따라가지 않는다.
+/// 저장된 키가 있는데 주소(`base_url` — 스킴·호스트·포트·경로 어느 것이든)나 `ca_pem`이나 공급자를 바꾸면 같은 요청에
+/// `api_key`가 있어야 한다(400) — 저장된 키가 새 주소로 조용히 따라가지 않는다. 키가 선택인 OpenAI 호환 공급자(계획 125)는
+/// 400 대신 저장된 키를 버린다(로컬 모델로 옮기며 키를 지우는 길).
 fn settings_of(
     state: &AppState,
     mut spec: AiAssistantSpec,
@@ -93,17 +92,22 @@ fn settings_of(
     spec.tools.dedup();
     spec.egress_nodes.sort();
     spec.egress_nodes.dedup();
+    if let Some(old) = stored.filter(|old| old.api_key.is_some())
+        && !key_given
+        && (endpoint(old) != endpoint(&spec)
+            || old.ca_pem != spec.ca_pem
+            || old.provider != spec.provider)
+    {
+        if spec.needs_api_key() {
+            return Err(ApiError::bad_request(
+                "changing base_url, ca_pem or provider needs api_key in the same request; the stored key is not sent to a new address",
+            ));
+        }
+        spec.api_key = None;
+    }
     spec.validate().map_err(ApiError::bad_request)?;
     if let Some(pem) = &spec.ca_pem {
         check_ca_pem(pem).map_err(|e| ApiError::bad_request(format!("ca_pem {e}")))?;
-    }
-    if let Some(old) = stored.filter(|old| old.api_key.is_some())
-        && !key_given
-        && (endpoint(old) != endpoint(&spec) || old.ca_pem != spec.ca_pem)
-    {
-        return Err(ApiError::bad_request(
-            "changing base_url or ca_pem needs api_key in the same request; the stored key is not sent to a new address",
-        ));
     }
     for name in &spec.egress_nodes {
         if state.cluster.get_by_name::<NodeSpec>(name)?.is_none() {
@@ -129,8 +133,9 @@ pub async fn get_ai_settings(
 
 /// AI 도우미 설정을 통째로 둔다. `api_key`를 빼거나 빈 글이면 저장된 키를 둔다(쓰기 전용 — 응답에는 `has_api_key`만).
 /// 저장된 키가 있을 때 `base_url`이나 `ca_pem`을 바꾸려면 같은 요청에 `api_key`를 다시 줘야 한다(400 — 저장된 키가 새
-/// 주소로 가지 않게). `base_url`은 https만, `ca_pem`은 풀리는 PEM 인증서만, `egress_nodes`는 있는 노드 이름이어야
-/// 한다(400). 모든 노드가 `ai-assistant`를 알아야 한다(409 `cluster_upgrading`).
+/// 주소로 가지 않게 — OpenAI 호환 공급자는 키를 버린다). `base_url`은 https(`allow_http`면 루프백·사설 IP의 http — 키는
+/// 루프백에만), `ca_pem`은 풀리는 PEM 인증서만, `egress_nodes`는 있는 노드 이름이어야 한다(400). 모든 노드가 `ai-assistant`를
+/// 알아야 하고, 공급자 `openai_compatible`·`allow_http`는 `ai-openai-compatible`도 알아야 한다(409 `cluster_upgrading`).
 #[utoipa::path(put, path = "/ai/settings", tag = "ai",
     params(("If-Match" = Option<u64>, Header)),
     request_body = AiAssistantSpec,
@@ -145,6 +150,10 @@ pub async fn put_ai_settings(
     let expected = if_match(&headers)?;
     require_feature(&state.cluster, AI_ASSISTANT)?;
     let old = stored(&state)?;
+    // 옛 노드는 새 공급자·`allow_http`를 풀지 못한다(계획 125).
+    if req.provider != orbivisor_types::ai::AiProvider::Anthropic || req.allow_http {
+        require_feature(&state.cluster, AI_OPENAI_COMPATIBLE)?;
+    }
     let spec = settings_of(&state, req, old.as_ref().map(|s| &s.spec))?;
     match old {
         Some(old) => {
@@ -256,7 +265,7 @@ async fn forward_to_egress(
 /// 이 노드에서 저장된 설정으로 작은 요청 하나를 보내 본다. 켜기 전에도 된다(관리자가 키를 시험한다).
 pub(crate) async fn run_settings_test(state: &AppState) -> Result<AiSettingsTest, ApiError> {
     let spec = stored_spec(state)?;
-    if spec.api_key.is_none() {
+    if spec.needs_api_key() && spec.api_key.is_none() {
         return Err(ApiError::bad_request("no API key is stored"));
     }
     if !egress_here(state, &spec) {
@@ -280,7 +289,7 @@ pub(crate) async fn run_settings_test(state: &AppState) -> Result<AiSettingsTest
         ..ModelRequest::new(&spec)
     };
     let started = Instant::now();
-    let result = match AnthropicClient::from_spec(&spec, config) {
+    let result = match super::client::from_spec(&spec, config) {
         Ok(client) => client.call(&request, &mut |_| {}).await,
         Err(e) => Err(e),
     };
@@ -291,12 +300,20 @@ pub(crate) async fn run_settings_test(state: &AppState) -> Result<AiSettingsTest
             model: Some(response.model),
             latency_ms,
             error: None,
+            // 로컬 모델(Ollama)이면 올라간 문맥 길이 — 작으면 웹이 늘리라고 알린다(계획 125).
+            context_tokens: match spec.provider {
+                orbivisor_types::ai::AiProvider::OpenaiCompatible => {
+                    super::openai::ollama_context(&spec).await
+                }
+                orbivisor_types::ai::AiProvider::Anthropic => None,
+            },
         },
         Err(e) => AiSettingsTest {
             ok: false,
             model: None,
             latency_ms,
             error: Some(provider_error(&e)),
+            context_tokens: None,
         },
     })
 }
@@ -316,7 +333,7 @@ pub async fn test_ai_settings(
     state.authorize(&principal, Action::Write, AiAssistantSpec::KIND)?;
     require_feature(&state.cluster, AI_ASSISTANT)?;
     let spec = stored_spec(&state)?;
-    if spec.api_key.is_none() {
+    if spec.needs_api_key() && spec.api_key.is_none() {
         return Err(ApiError::bad_request("no API key is stored"));
     }
     let result = if egress_here(&state, &spec) {

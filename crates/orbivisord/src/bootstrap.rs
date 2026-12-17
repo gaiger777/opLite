@@ -1498,6 +1498,7 @@ pub(crate) mod tests {
                 "api-token-policy",
                 "pdu-power",
                 "vm-batch",
+                "ai-openai-compatible",
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1618,6 +1619,7 @@ pub(crate) mod tests {
                 "api-token-policy",
                 "pdu-power",
                 "vm-batch",
+                "ai-openai-compatible",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1757,6 +1759,7 @@ pub(crate) mod tests {
                 "api-token-policy",
                 "pdu-power",
                 "vm-batch",
+                "ai-openai-compatible",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -2075,6 +2078,7 @@ pub(crate) mod tests {
                     "api-token-policy",
                     "pdu-power",
                     "vm-batch",
+                    "ai-openai-compatible",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
                 started_at: Some(process_started_at()),
