@@ -977,6 +977,8 @@ pub const FEATURES: &[&str] = &[
     HA_FLAP,
     CLUSTER_UPGRADE,
     LICENSE_KEYS,
+    DISK_MOVE,
+    SHARED_DISKS,
     PDU_POWER,
 ];
 
@@ -1226,6 +1228,12 @@ pub const CLUSTER_UPGRADE: &str = "cluster-upgrade";
 /// 라이선스 키 목록(계획 119): 설정 `licenses`(여러 키, `opl2`), `/license/keys` 넣기·지우기, 옛 `PUT·DELETE /subscription`.
 /// 옛 노드는 새 칸이 든 설정을 풀지 못하므로 모든 노드가 알릴 때만 키 목록을 쓴다(409 `cluster_upgrading`).
 pub const LICENSE_KEYS: &str = "license-keys";
+/// 디스크 옮기기(계획 121): Task `volume-move`, 마이그레이션 `pools`, Task 취소(`POST /tasks/{id}/cancel`). 옛 노드는 새 Task·칸을
+/// 풀지 못하고 취소 레이블을 보지 않으므로 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
+pub const DISK_MOVE: &str = "disk-move";
+/// 공유 디스크(계획 121): 볼륨·VM 디스크의 `shared`와 Raft 배타 검사의 공유 디스크 예외. 상태 머신이 같은 규칙이어야 하므로 모든
+/// 노드가 알릴 때만 공유 볼륨을 만들고 붙인다(409 `cluster_upgrading`).
+pub const SHARED_DISKS: &str = "shared-disks";
 /// 스마트 랙 PDU(계획 123): 종류 `Pdu`·`/pdus`, `NodeHardwareSpec.power.outlets`, 원천 `pdu`, 깨우기 방법 `pdu`, 노드 사이 RPC
 /// `PduPower`, `NodePowerInfo.pdu_check`. 옛 노드는 새 종류·칸·변형을 풀지 못하므로 모든 노드가 알릴 때만 받고(409
 /// `cluster_upgrading`), 리더는 그때만 PDU를 읽는다.
@@ -2058,6 +2066,8 @@ mod tests {
                 "ha-flap",
                 "cluster-upgrade",
                 "license-keys",
+                "disk-move",
+                "shared-disks",
                 "pdu-power",
             ])
         );
@@ -2340,7 +2350,9 @@ mod tests {
     #[test]
     fn cluster_upgrade_feature() {
         assert_eq!(CLUSTER_UPGRADE, "cluster-upgrade");
-        assert!(FEATURES.contains(&CLUSTER_UPGRADE));
+        assert_eq!(DISK_MOVE, "disk-move");
+        assert_eq!(SHARED_DISKS, "shared-disks");
+        assert!(FEATURES.contains(&SHARED_DISKS));
     }
 
     /// 계획 119: 라이선스 키 목록을 알린다.

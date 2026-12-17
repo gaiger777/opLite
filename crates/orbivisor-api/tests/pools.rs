@@ -798,6 +798,7 @@ async fn patch_to_local_needs_vms_on_their_volume_nodes() {
         let mut v: Volume = Resource::new(
             volume,
             VolumeSpec {
+                shared: false,
                 encryption: None,
                 pool: pool.into(),
                 size_bytes: 1 << 20,
@@ -866,6 +867,7 @@ async fn patch_to_local_needs_vms_on_their_volume_nodes() {
         "",
         TaskSpec {
             op: TaskOp::VmMigrate {
+                pools: Default::default(),
                 node: node2,
                 pool: None,
             },

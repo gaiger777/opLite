@@ -340,6 +340,7 @@ impl IncomingMigrations {
                 // 이 노드의 복제본으로 옮긴다(계획 55): 만들지 않는다. 받는 쪽의 끄기가 이 풀을 보도록 적되, 만들지 않았다고
                 // 적어 되돌리기·청소가 지우지 않는다(복제본은 복제본 기록이 다룬다).
                 record.volumes.push(RecordedVolume {
+                    source: false,
                     id: m.volume,
                     pool: m.pool.clone(),
                     format: m.format,
@@ -368,6 +369,7 @@ impl IncomingMigrations {
             // 만들기 전에 적는다. 만들었다고 적기 전에 죽으면 정리는 이 항목을 지우지 않는다(남의 파일일
             // 수 있다).
             record.volumes.push(RecordedVolume {
+                source: false,
                 id: m.volume,
                 pool: m.pool.clone(),
                 format: m.format,

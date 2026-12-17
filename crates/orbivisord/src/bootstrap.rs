@@ -1493,6 +1493,8 @@ pub(crate) mod tests {
                 "ha-flap",
                 "cluster-upgrade",
                 "license-keys",
+                "disk-move",
+                "shared-disks",
                 "pdu-power",
             ])
         );
@@ -1609,6 +1611,8 @@ pub(crate) mod tests {
                 "ha-flap",
                 "cluster-upgrade",
                 "license-keys",
+                "disk-move",
+                "shared-disks",
                 "pdu-power",
             ])
         );
@@ -1744,6 +1748,8 @@ pub(crate) mod tests {
                 "ha-flap",
                 "cluster-upgrade",
                 "license-keys",
+                "disk-move",
+                "shared-disks",
                 "pdu-power",
             ])
         );
@@ -2058,6 +2064,8 @@ pub(crate) mod tests {
                     "ha-flap",
                     "cluster-upgrade",
                     "license-keys",
+                    "disk-move",
+                    "shared-disks",
                     "pdu-power",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],

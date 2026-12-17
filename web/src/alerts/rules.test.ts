@@ -14,6 +14,7 @@ import {
   ruleSpecOf,
   SDN_DEFAULTS,
   SUGGESTED_SEVERITY,
+  takenDefaults,
   takesNodes,
 } from "@/alerts/rules";
 import i18n from "@/i18n";
@@ -130,6 +131,16 @@ it("offers SDN conditions and filters nodes only on node subjects (plan 67)", ()
   expect(ruleSpecOf({ ...form, kind: "sdn_gateway_failover", forSecs: "60" }).for_secs).toBe(0);
   expect(CONDITION_KINDS.filter(isSdn)).toHaveLength(8);
   expect(SDN_DEFAULTS.map((r) => r.kind).sort()).toEqual(CONDITION_KINDS.filter(isSdn).sort());
+});
+
+it("counts an SDN default as taken when the default safety rule covers it", () => {
+  // 서버 `COVERED_BY_DEFAULT`: `default-sdn-quorum-lost`가 있으면 `sdn-quorum-lost`는 만들지 않는다.
+  expect(takenDefaults(SDN_DEFAULTS, ["default-sdn-quorum-lost", "sdn-sync-failed"])).toEqual([
+    "default-sdn-quorum-lost",
+    "sdn-sync-failed",
+    "sdn-quorum-lost",
+  ]);
+  expect(takenDefaults(SDN_DEFAULTS, ["cpu-hot"])).toEqual(["cpu-hot"]);
 });
 
 it("edits the link conditions with a port pattern and a role (plan 75)", () => {

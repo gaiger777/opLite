@@ -411,6 +411,7 @@ mod tests {
         assert_eq!(FolderUsage::of_vm_value(&value, size), want);
         spec.template = true;
         spec.disks = vec![DiskSpec {
+            shared: false,
             read_only: false,
             serial: None,
             wwn: None,

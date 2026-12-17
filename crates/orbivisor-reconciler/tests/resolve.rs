@@ -247,6 +247,7 @@ fn volume(name: &str, pool: &str) -> Volume {
     Resource::new(
         name,
         VolumeSpec {
+            shared: false,
             encryption: None,
             pool: pool.into(),
             size_bytes: 1 << 30,
@@ -259,6 +260,7 @@ fn volume(name: &str, pool: &str) -> Volume {
 
 fn disk(volume: &str) -> DiskSpec {
     DiskSpec {
+        shared: false,
         read_only: false,
         serial: None,
         wwn: None,
@@ -298,6 +300,7 @@ async fn resolves_volumes_to_pool_paths_and_user_network() {
     assert_eq!(
         spec.disks,
         vec![RuntimeDisk {
+            shared: false,
             secrets: Default::default(),
             read_only: false,
             serial: None,
@@ -1171,6 +1174,7 @@ async fn resolves_rbd_volumes_to_images() {
         vec![RuntimeDisk {
             secrets: Default::default(),
             read_only: false,
+            shared: false,
             serial: None,
             wwn: None,
             path: PathBuf::new(),

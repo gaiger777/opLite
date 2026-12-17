@@ -199,6 +199,9 @@ pub struct MigrationParameters {
     pub tls_hostname: Option<String>,
     /// 바이트/초
     pub max_bandwidth: Option<u64>,
+    /// `block-bitmap-mapping`(있으면): 보내는 쪽 노드 이름이 받는 쪽과 다를 때(계획 121 디스크 옮기기 뒤 `disk{n}-mv`)
+    /// 노드·비트맵마다 받는 쪽 이름(alias)을 준다. 적으면 적은 노드·비트맵만 넘어간다.
+    pub block_bitmap_mapping: Option<Value>,
 }
 
 /// `query-named-block-nodes`의 블록 노드 하나 중 opl이 보는 것
@@ -1444,6 +1447,9 @@ impl QmpClient {
         if let Some(bw) = params.max_bandwidth {
             args.insert("max-bandwidth".into(), json!(bw));
         }
+        if let Some(mapping) = &params.block_bitmap_mapping {
+            args.insert("block-bitmap-mapping".into(), mapping.clone());
+        }
         self.execute("migrate-set-parameters", Some(Value::Object(args)))
             .await
             .map(drop)
@@ -2590,6 +2596,7 @@ mod tests {
             tls_creds: Some("opl-mig-tls".into()),
             tls_hostname: Some("10.0.0.2".into()),
             max_bandwidth: Some(100 << 20),
+            block_bitmap_mapping: None,
         };
         let (r, cmd) = tokio::join!(client.migrate_set_parameters(&params), async {
             let cmd = fake.recv().await;

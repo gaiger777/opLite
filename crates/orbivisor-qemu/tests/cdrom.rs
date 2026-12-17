@@ -105,6 +105,7 @@ fn spec(
         firmware,
         machine: host.arch.machine(),
         disks: vec![RuntimeDisk {
+            shared: false,
             secrets: Default::default(),
             read_only: false,
             serial: None,

@@ -2355,6 +2355,9 @@ enum VolumeCmd {
         /// 암호화 볼륨으로(계획 103 — 출처가 있으면 출처를 따른다: 암호화 볼륨의 복사본은 늘 암호화)
         #[command(flatten)]
         encrypt: crate::key_provider::EncryptArg,
+        /// 공유 디스크로(계획 121 — 여러 VM이 함께 붙인다, 공유 풀의 raw만. 형식을 생략하면 raw)
+        #[arg(long, conflicts_with_all = ["from_snapshot", "from_volume"])]
+        shared: bool,
     },
     /// 볼륨 스냅샷(계획 88)
     Snapshot {
@@ -2433,6 +2436,25 @@ enum VolumeCmd {
         /// 평탄화 Task를 기다리지 않는다.
         #[arg(long)]
         no_wait: bool,
+    },
+    /// 볼륨을 다른 풀로 옮긴다(계획 121): 켜진 VM이 쓰면 멈추지 않고, 아니면 복사해서. id·이름은 그대로다.
+    Move {
+        volume: String,
+        /// 대상 풀
+        #[arg(long)]
+        pool: String,
+        /// 옮기지 않고 계획(방식·노드·필요 공간·막는 까닭)만 보인다.
+        #[arg(long)]
+        preview: bool,
+        /// 옮기기 Task를 기다리지 않는다.
+        #[arg(long)]
+        no_wait: bool,
+    },
+    /// 볼륨을 공유 디스크로 바꾼다(계획 121 — 여러 VM이 함께 붙인다, 공유 풀의 raw만). `--off`면 되돌린다.
+    Share {
+        volume: String,
+        #[arg(long)]
+        off: bool,
     },
 }
 
@@ -2643,6 +2665,9 @@ enum VmCmd {
         /// 노드 로컬 풀의 디스크를 둘 대상 노드의 풀. 없으면 디스크마다 같은 이름의 풀이다.
         #[arg(long)]
         pool: Option<String>,
+        /// 디스크마다 대상 풀(계획 121): `DISK=POOL`(디스크는 볼륨 이름), 여러 번. 적지 않은 디스크는 `--pool`을 따른다.
+        #[arg(long = "disk-pool", value_name = "DISK=POOL", value_parser = crate::disk_move::parse_disk_pool)]
+        disk_pools: Vec<(String, String)>,
         /// hard 배치 규칙을 넘어 옮긴다(관리자만, 감사 기록에 남음). 노드 조건과 메모리는 그대로 본다.
         #[arg(long)]
         force: bool,
@@ -3397,6 +3422,21 @@ enum VmDiskCmd {
         #[arg(long)]
         read_only: bool,
         /// 실행 중인 VM의 핫플러그 Task를 기다리지 않는다.
+        #[arg(long)]
+        no_wait: bool,
+    },
+    /// 디스크를 다른 풀로 옮긴다(계획 121 — `volume move`와 같다, 켜진 VM이면 멈추지 않고).
+    Move {
+        vm: String,
+        /// 디스크(볼륨 이름 또는 id)
+        disk: String,
+        /// 대상 풀
+        #[arg(long)]
+        pool: String,
+        /// 옮기지 않고 계획만 보인다.
+        #[arg(long)]
+        preview: bool,
+        /// 옮기기 Task를 기다리지 않는다.
         #[arg(long)]
         no_wait: bool,
     },
@@ -5124,7 +5164,13 @@ fn import_run_body(args: &ImportRunArgs, sources: &[String]) -> anyhow::Result<V
 #[derive(Subcommand)]
 enum TaskCmd {
     List,
-    Get { task: String },
+    Get {
+        task: String,
+    },
+    /// 디스크 옮기기·디스크를 복사 중인 마이그레이션 Task를 취소한다(계획 121 — 원본은 그대로).
+    Cancel {
+        task: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -8460,7 +8506,10 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
                 from_snapshot,
                 from_volume,
                 encrypt,
+                shared,
             } => {
+                // 공유 디스크는 raw만이다(계획 121): 형식을 생략하면 raw로 만든다.
+                let format = format.or(shared.then_some(Format::Raw));
                 let from = match (from_snapshot, from_volume) {
                     (Some(s), _) => Some(crate::volume::CreateFrom::Snapshot(s)),
                     (None, Some(v)) => Some(crate::volume::CreateFrom::Volume(v)),
@@ -8490,6 +8539,9 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
                     ),
                 };
                 encrypt.apply(&mut body["spec"]);
+                if shared {
+                    body["spec"]["shared"] = json!(true);
+                }
                 let task = client.post("/volumes", &body).await?;
                 client.wait_task(&task).await?;
                 writeln!(out, "volume {name} created")?;
@@ -8579,6 +8631,20 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
             }
             VolumeCmd::Flatten { volume, no_wait } => {
                 volume_flatten(&client, &volume, no_wait, out).await?
+            }
+            VolumeCmd::Move {
+                volume,
+                pool,
+                preview,
+                no_wait,
+            } => {
+                crate::disk_move::volume_move(
+                    &client, &volume, &pool, preview, no_wait, json_out, out,
+                )
+                .await?
+            }
+            VolumeCmd::Share { volume, off } => {
+                crate::disk_move::volume_share(&client, &volume, !off, out).await?
             }
         },
         Cmd::Iso { cmd } => iso(&client, cmd, json_out, out, &mut std::io::stderr()).await?,
@@ -8685,6 +8751,7 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
             TaskCmd::Get { task } => {
                 print_json(out, &client.get(&format!("/tasks/{}", seg(&task))).await?)?
             }
+            TaskCmd::Cancel { task } => crate::disk_move::task_cancel(&client, &task, out).await?,
         },
         Cmd::User { cmd } => match cmd {
             UserCmd::List => {
@@ -10331,11 +10398,13 @@ fn removal_warnings(resp: &Value) -> Vec<String> {
 
 /// `vm migrate`: 마이그레이션 Task를 만들고 끝나기를 기다린다. `pool`과 `force`는 줄 때만 보낸다(옛 서버는
 /// 모르는 필드를 거절한다). 기다리는 동안 디스크 복사 진행률과 메모리 단계를 `err`(stderr)에 알린다.
+#[allow(clippy::too_many_arguments)]
 async fn vm_migrate(
     client: &Client,
     vm: &str,
     node: &str,
     pool: Option<String>,
+    disk_pools: &[(String, String)],
     force: bool,
     out: &mut (dyn Write + Send),
     err: &mut (dyn Write + Send),
@@ -10343,6 +10412,14 @@ async fn vm_migrate(
     let mut body = json!({ "node": node });
     if let Some(pool) = pool {
         body["pool"] = json!(pool);
+    }
+    if !disk_pools.is_empty() {
+        body["pools"] = json!(
+            disk_pools
+                .iter()
+                .cloned()
+                .collect::<std::collections::BTreeMap<_, _>>()
+        );
     }
     if force {
         body["force"] = json!(true);
@@ -11206,6 +11283,18 @@ async fn vm(
                 );
                 hotplug_result(client, &vm, task_header(&headers), no_wait, &done, out).await?;
             }
+            VmDiskCmd::Move {
+                vm,
+                disk,
+                pool,
+                preview,
+                no_wait,
+            } => {
+                crate::disk_move::vm_disk_move(
+                    client, &vm, &disk, &pool, preview, no_wait, json_out, out,
+                )
+                .await?
+            }
             VmDiskCmd::Detach {
                 vm,
                 volume,
@@ -11317,8 +11406,21 @@ async fn vm(
             vm,
             node,
             pool,
+            disk_pools,
             force,
-        } => vm_migrate(client, &vm, &node, pool, force, out, &mut std::io::stderr()).await?,
+        } => {
+            vm_migrate(
+                client,
+                &vm,
+                &node,
+                pool,
+                &disk_pools,
+                force,
+                out,
+                &mut std::io::stderr(),
+            )
+            .await?
+        }
         VmCmd::Move { vm, node, cold: _ } => crate::gpu::vm_move(client, &vm, &node, out).await?,
         VmCmd::Gpu { vm, range } => {
             Box::pin(crate::gpu::vm_gpu(
@@ -13154,7 +13256,7 @@ mod tests {
         let cli = Cli::try_parse_from(["oplctl", "vm", "migrate", "web", "n2"]).unwrap();
         assert!(matches!(
             cli.cmd,
-            Cmd::Vm { cmd: VmCmd::Migrate { vm, node, pool: None, force: false } } if vm == "web" && node == "n2"
+            Cmd::Vm { cmd: VmCmd::Migrate { vm, node, pool: None, force: false, .. } } if vm == "web" && node == "n2"
         ));
         let cli = Cli::try_parse_from(["oplctl", "vm", "migrate", "web", "n2", "--force"]).unwrap();
         assert!(matches!(
@@ -13231,6 +13333,7 @@ mod tests {
             "web",
             "n2",
             Some("fast".into()),
+            &[],
             false,
             &mut out,
             &mut err,
@@ -13257,9 +13360,18 @@ mod tests {
         // 풀을 주지 않으면 본문에 `pool`이 없다.
         seen.lock().unwrap().clear();
         let mut out = Vec::new();
-        vm_migrate(&client, "web", "n2", None, false, &mut out, &mut Vec::new())
-            .await
-            .unwrap();
+        vm_migrate(
+            &client,
+            "web",
+            "n2",
+            None,
+            &[],
+            false,
+            &mut out,
+            &mut Vec::new(),
+        )
+        .await
+        .unwrap();
         assert_eq!(seen.lock().unwrap()[3].body, json!({ "node": "n2" }));
 
         // `--force`는 줄 때만 보낸다.
@@ -13269,6 +13381,7 @@ mod tests {
             "web",
             "n2",
             None,
+            &[],
             true,
             &mut Vec::new(),
             &mut Vec::new(),
@@ -13307,7 +13420,7 @@ mod tests {
         .await;
         let client = Client::new(&base, None, None).unwrap();
         let (mut out, mut err) = (Vec::new(), Vec::new());
-        vm_migrate(&client, "web", "n2", None, false, &mut out, &mut err)
+        vm_migrate(&client, "web", "n2", None, &[], false, &mut out, &mut err)
             .await
             .unwrap();
         assert_eq!(String::from_utf8(out).unwrap(), "vm web: migrated to n2\n");
@@ -14154,9 +14267,18 @@ mod tests {
         }
         let client = Client::new(&base, None, None).unwrap();
         let mut out = Vec::new();
-        vm_migrate(&client, "web", "n2", None, false, &mut out, &mut Broken)
-            .await
-            .unwrap();
+        vm_migrate(
+            &client,
+            "web",
+            "n2",
+            None,
+            &[],
+            false,
+            &mut out,
+            &mut Broken,
+        )
+        .await
+        .unwrap();
         assert_eq!(String::from_utf8(out).unwrap(), "vm web: migrated to n2\n");
         assert!(POLLS.load(Ordering::SeqCst) >= 2);
     }

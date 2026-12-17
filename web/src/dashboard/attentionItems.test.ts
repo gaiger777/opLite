@@ -1,5 +1,7 @@
+import i18n from "@/i18n";
 import type { Task } from "@/api/types";
 import {
+  alertRuleTitle,
   type AttentionItem,
   bundleFailures,
   groupAlerts,
@@ -215,6 +217,16 @@ describe("경보 줄(계획 120)", () => {
   it("기본 규칙은 이름이 default-로 시작한다", () => {
     expect(isDefaultRule(a("r", "default-capacity-runway"))).toBe(true);
     expect(isDefaultRule(a("r", "cpu-high"))).toBe(false);
+  });
+
+  it("기본 규칙은 규칙 화면과 같은 조건 종류의 말로, 조건을 모르면 이름에서 읽는다", () => {
+    const t = i18n.getFixedT("ko");
+    expect(alertRuleTitle(t, "default-sdn-quorum-lost", "sdn_quorum_lost")).toBe("SDN 정족수 잃음");
+    expect(alertRuleTitle(t, "default-capacity-runway")).toBe("용량 가득 예상");
+    expect(alertRuleTitle(t, "cpu-high", "node_metric")).toBe("cpu-high");
+    expect(alertRuleTitle(i18n.getFixedT("en"), "default-sdn-quorum-lost")).not.toContain(
+      "default-",
+    );
   });
 
   it("같은 규칙은 한 묶음, 처음 나온 순서", () => {

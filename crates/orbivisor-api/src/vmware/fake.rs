@@ -58,6 +58,9 @@ pub struct FakeVmConfig {
     pub template: bool,
     pub cpus: u32,
     pub memory_mib: u64,
+    /// 여러 VM이 함께 쓰는(`sharingMultiWriter`) 디스크: 디스크 순번 → 디스크립터 경로(확장자 없음 — 같은 경로를 준 VM들이
+    /// 같은 vmdk를 가리킨다)
+    pub multi_writer: BTreeMap<usize, String>,
 }
 
 impl FakeVmConfig {
@@ -79,6 +82,7 @@ impl FakeVmConfig {
             template: false,
             cpus: 2,
             memory_mib: 2048,
+            multi_writer: BTreeMap::new(),
         }
     }
 }
@@ -191,6 +195,8 @@ struct Disk {
     epochs: Vec<BTreeSet<u64>>,
     base_mtime: u64,
     uuid: String,
+    /// `sharingMultiWriter`
+    multi_writer: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -515,11 +521,12 @@ impl FakeVsphere {
                 .map(|(d, &capacity)| Disk {
                     key: 2000 + d as i32,
                     capacity,
-                    stem: if d == 0 {
-                        format!("{0}/{0}", c.name)
-                    } else {
-                        format!("{0}/{0}_{d}", c.name)
+                    stem: match c.multi_writer.get(&d) {
+                        Some(stem) => stem.clone(),
+                        None if d == 0 => format!("{0}/{0}", c.name),
+                        None => format!("{0}/{0}_{d}", c.name),
                     },
+                    multi_writer: c.multi_writer.contains_key(&d),
                     layers: vec![initial_layer(i, d, capacity, c.fill)],
                     epochs: vec![BTreeSet::new()],
                     base_mtime: 0,
@@ -2152,7 +2159,7 @@ fn disk_xml(w: &World, vm: &Vm, d: &Disk, layer: usize, change_id: Option<&str>)
         "<VirtualDevice xsi:type=\"VirtualDisk\"><key>{}</key><deviceInfo xsi:type=\"Description\"><label>Hard disk {}</label>\
          <summary>{} KB</summary></deviceInfo><backing xsi:type=\"VirtualDiskFlatVer2BackingInfo\"><fileName>{}</fileName>{}\
          <diskMode>persistent</diskMode><split>false</split><writeThrough>false</writeThrough><thinProvisioned>true</thinProvisioned>\
-         <eagerlyScrub>false</eagerlyScrub><uuid>{}</uuid>{}{parent}<digestEnabled>false</digestEnabled></backing>\
+         <eagerlyScrub>false</eagerlyScrub><uuid>{}</uuid>{}{parent}<digestEnabled>false</digestEnabled>{}</backing>\
          <controllerKey>1000</controllerKey><unitNumber>{}</unitNumber><capacityInKB>{}</capacityInKB>\
          <capacityInBytes>{}</capacityInBytes></VirtualDevice>",
         d.key,
@@ -2164,6 +2171,11 @@ fn disk_xml(w: &World, vm: &Vm, d: &Disk, layer: usize, change_id: Option<&str>)
         change_id
             .map(|c| format!("<changeId>{}</changeId>", escape(c)))
             .unwrap_or_default(),
+        if d.multi_writer {
+            "<sharing>sharingMultiWriter</sharing>"
+        } else {
+            ""
+        },
         if unit >= 7 { unit + 1 } else { unit },
         d.capacity / 1024,
         d.capacity
@@ -2240,6 +2252,7 @@ mod tests {
                 epochs: vec![BTreeSet::new()],
                 base_mtime: 0,
                 uuid: fake_uuid(4),
+                multi_writer: false,
             }],
             nics: Vec::new(),
             snaps: Vec::new(),

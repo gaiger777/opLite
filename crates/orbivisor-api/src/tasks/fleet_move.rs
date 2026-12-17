@@ -187,6 +187,7 @@ pub(super) async fn run(
         .iter()
         .filter(|(v, _)| mode_of(&reservation, v.id) == FleetDiskMode::Copy)
         .map(|(v, _)| RecordedVolume {
+            source: false,
             id: v.id,
             pool: v.spec.pool.clone(),
             format: v.spec.format,

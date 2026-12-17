@@ -1975,6 +1975,7 @@ mod tests {
                 disks: disks
                     .iter()
                     .map(|d| DiskSpec {
+                        shared: false,
                         read_only: false,
                         serial: None,
                         wwn: None,
@@ -2044,6 +2045,7 @@ mod tests {
         Resource::new(
             name,
             VolumeSpec {
+                shared: false,
                 encryption: None,
                 pool: pool.into(),
                 size_bytes: 1,

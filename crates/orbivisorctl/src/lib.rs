@@ -12,6 +12,7 @@ mod config;
 mod console;
 mod cpu;
 mod declarative;
+mod disk_move;
 mod dpm;
 mod dr;
 mod energy;

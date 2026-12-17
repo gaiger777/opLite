@@ -35,11 +35,14 @@ export function recentRows({
   records,
   active,
   now,
+  ruleTitle = (name) => name,
 }: {
   tasks: readonly Task[];
   records: readonly NotificationRecord[];
   active: readonly AlertView[];
   now: number;
+  /** 경보 줄의 규칙 이름(규칙 이름, 지금 울리면 조건 종류) — 화면은 `alertRuleTitle` */
+  ruleTitle?: (name: string, condition?: string) => string;
 }): RecentRow[] {
   const since = now - RECENT_WINDOW_MS;
   const rows: RecentRow[] = [];
@@ -92,7 +95,7 @@ export function recentRows({
     .sort((a, b) => a.at - b.at);
   for (const r of sorted) {
     const key = `${r.rule ?? ""}|${r.subject ?? ""}`;
-    const title = [r.rule, r.subject].filter(Boolean).join(" · ");
+    const title = [r.rule && ruleTitle(r.rule), r.subject].filter(Boolean).join(" · ");
     if (r.state === "firing") {
       if (open.has(key)) continue;
       const row: RecentRow = {
@@ -142,7 +145,7 @@ export function recentRows({
       at: a.since,
       kind: "alert",
       tone: a.severity === "critical" ? "danger" : "warning",
-      title: `${a.rule_name} · ${a.subject.name}`,
+      title: `${ruleTitle(a.rule_name, a.condition)} · ${a.subject.name}`,
       recovered: false,
     });
   }

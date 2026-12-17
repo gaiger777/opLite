@@ -248,6 +248,7 @@ async fn setup(promote: bool) -> Setup {
     let mut volume: Volume = Resource::new(
         "root",
         VolumeSpec {
+            shared: false,
             encryption: None,
             pool: "a".into(),
             size_bytes: SIZE,
@@ -260,6 +261,7 @@ async fn setup(promote: bool) -> Setup {
     env.cluster.create(&volume).await.unwrap();
     let mut vm = common::vm("web", env.node);
     vm.spec.disks.push(DiskSpec {
+        shared: false,
         read_only: false,
         serial: None,
         wwn: None,

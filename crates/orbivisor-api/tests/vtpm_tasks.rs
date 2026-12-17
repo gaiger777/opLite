@@ -127,6 +127,7 @@ async fn root_volume(env: &Env) {
     let mut volume = Resource::new(
         "root",
         VolumeSpec {
+            shared: false,
             encryption: None,
             pool: "local".into(),
             size_bytes: 1 << 20,

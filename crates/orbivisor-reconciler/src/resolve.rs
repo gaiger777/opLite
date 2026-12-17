@@ -39,6 +39,9 @@ pub enum ResolveError {
     /// 볼륨(연결 복제)의 평탄화 Task가 실행 중이다(계획 58). 끝나면 풀린다.
     #[error("volume {0:?} is being flattened")]
     VolumeFlattening(String),
+    /// 볼륨을 다른 풀로 옮기는 Task가 실행 중이다(계획 121). 끝나면 풀린다(새 풀에서 연다).
+    #[error("volume {0:?} is being moved to another storage pool")]
+    VolumeMoving(String),
     /// 이 노드의 OS(macOS)는 NFS 풀을 지원하지 않는다. 기다려도 풀리지 않는다.
     #[error("storage pool {0:?} is an nfs pool, which is not supported on this node's OS")]
     NfsUnsupported(String),
@@ -234,6 +237,10 @@ pub async fn set_disks_shared(
             .get_by_name::<StoragePoolSpec>(pool_name)?
             .ok_or_else(|| ResolveError::PoolNotFound(pool_name.clone()))?;
         let format = volume.spec.format;
+        // 공유 디스크(계획 121)는 다른 VM도 쓰므로 혼자 쓰기로 바꾸지 않는다.
+        if volume.spec.shared && !shared {
+            continue;
+        }
         let done = if shared {
             storage.share_volume(&pool, volume.id, format).await
         } else {
@@ -801,6 +808,10 @@ impl<'a> DiskLookup<'a> {
             if running(|op| *op == TaskOp::VolumeFlatten) {
                 return Err(ResolveError::VolumeFlattening(disk.volume.clone()));
             }
+            // 꺼진 디스크를 복사해 옮기는 동안 열면 옮긴 사본이 그 뒤의 쓰기를 잃는다(계획 121).
+            if running(|op| matches!(op, TaskOp::VolumeMove { .. })) {
+                return Err(ResolveError::VolumeMoving(disk.volume.clone()));
+            }
         }
         let pool_name = moved.map_or(&volume.spec.pool, |m| &m.pool);
         let pool = self.usable_pool(pool_name)?;
@@ -811,6 +822,8 @@ impl<'a> DiskLookup<'a> {
             secrets.backing.clear();
         }
         let activation = match how {
+            // 공유 디스크(계획 121)는 다른 VM(다른 노드일 수 있다)이 함께 쓴다: 늘 공유로 켠다.
+            _ if volume.spec.shared => storage.share_volume(&pool, volume.id, format).await,
             Activate::Incoming if moved.is_none() => {
                 storage.share_volume(&pool, volume.id, format).await
             }
@@ -821,7 +834,10 @@ impl<'a> DiskLookup<'a> {
         let located = match activation {
             Ok(()) => {
                 let located = storage.disk_location(&pool, mount_root, volume.id, format);
-                activated.push((pool.clone(), volume.id, format));
+                // 공유 볼륨(계획 121)은 이 노드의 다른 VM이 쓰고 있을 수 있어 실패해도 끄지 않는다.
+                if !volume.spec.shared {
+                    activated.push((pool.clone(), volume.id, format));
+                }
                 located
             }
             Err(e) => Err(e),
@@ -842,6 +858,7 @@ impl<'a> DiskLookup<'a> {
             }
         };
         Ok(RuntimeDisk {
+            shared: volume.spec.shared,
             secrets,
             read_only: disk.read_only,
             serial: disk.serial.clone(),

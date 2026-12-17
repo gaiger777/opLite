@@ -153,6 +153,7 @@ async fn vm_on(env: &Env, name: &str, node: Uuid, pool: &str) -> Vm {
     let mut volume: Volume = Resource::new(
         format!("disk-{name}"),
         VolumeSpec {
+            shared: false,
             encryption: None,
             pool: pool.into(),
             size_bytes: 1 << 30,
@@ -711,6 +712,7 @@ async fn does_not_move_to_a_node_failing_a_check_on_the_vm() {
     assert_eq!(
         migrations(&c.env)[0].spec.op,
         TaskOp::VmMigrate {
+            pools: Default::default(),
             node: c.env.node,
             pool: None
         }
@@ -760,6 +762,7 @@ async fn migration_task(env: &Env, vm: Uuid, from: Uuid, to: Uuid) -> Uuid {
         "",
         TaskSpec {
             op: TaskOp::VmMigrate {
+                pools: Default::default(),
                 node: to,
                 pool: None,
             },

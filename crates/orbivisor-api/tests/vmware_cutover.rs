@@ -77,9 +77,14 @@ fn user_snapshots(fake: &FakeVsphere, vm: &str) -> Vec<(String, String)> {
 }
 
 async fn setup() -> (Env, Client, FakeVsphere, Arc<FakeStorage>) {
+    setup_with(FakeConfig::default()).await
+}
+
+async fn setup_with(config: FakeConfig) -> (Env, Client, FakeVsphere, Arc<FakeStorage>) {
     let mut env = Env::start().await;
     let admin = env.admin().await;
-    let fake = FakeVsphere::start(FakeConfig::default()).await;
+    let names: Vec<String> = config.vms.iter().map(|v| v.name.clone()).collect();
+    let fake = FakeVsphere::start(config).await;
     let spec = fake.source_spec();
     let (status, body) = admin
         .post(
@@ -113,7 +118,7 @@ async fn setup() -> (Env, Client, FakeVsphere, Arc<FakeStorage>) {
     .await;
     // 원본 설명(되돌림이 그대로 되살려야 한다)
     let session = fake.login().await;
-    for vm in ["web01", "db01"] {
+    for vm in &names {
         session
             .set_annotation(&MoRef::new("VirtualMachine", &fake.moref(vm)), NOTE)
             .await
@@ -1111,4 +1116,155 @@ async fn a_shutdown_finishing_after_the_watch_is_powered_on_by_the_next_sync() {
         "{s:?}"
     );
     src.check(&fake);
+}
+
+/// multi-writer 디스크(계획 121 §5.6): 공유 풀이 아니면 막히고(`vmware_multi_writer_pool`), 계획 밖 VM과 함께 쓰면
+/// 막힌다(`vmware_multi_writer_outside`). 두 VM을 한 계획에 넣으면 이름이 앞인 항목만 복사해 공유 raw 볼륨을 만들고, 다른
+/// 항목은 그 볼륨이 다 복사되기 전에는 전환이 다시 할 수 있는 오류로 멈췄다가, 복사된 뒤 같은 볼륨을 붙인다.
+#[tokio::test]
+async fn multi_writer_disks_become_one_shared_volume() {
+    let vms = ["qa", "qb"]
+        .into_iter()
+        .map(|name| {
+            let mut v = orbivisor_api::vmware::fake::FakeVmConfig::linux(name);
+            v.disks = vec![2 << 20, 2 << 20];
+            v.power = VmwarePower::PoweredOff;
+            v.multi_writer = [(1, "shared/quorum".to_string())].into();
+            v
+        })
+        .collect();
+    let config = FakeConfig {
+        vms,
+        ..FakeConfig::default()
+    };
+    let (env, admin, fake, storage) = setup_with(config).await;
+    let dir = env.dir.path().join("nas");
+    std::fs::create_dir_all(&dir).unwrap();
+    let (status, body) = admin
+        .post(
+            "/storage-pools",
+            json!({ "name": "nas", "spec": { "backend": { "kind": "dir", "path": dir }, "shared": true } }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    env.pool_ready("nas").await;
+    let plan = |name: &str, vms: &[&str], pool: &str| {
+        let vms: Vec<Value> = vms
+            .iter()
+            .map(|v| json!({ "ref": format!("DC1/vm/{v}"), "overrides": { "disk_bus": "virtio-blk" } }))
+            .collect();
+        json!({
+            "name": name, "source": "vc1", "mode": "cold",
+            "rules": { "networks": [{ "from": "VM Network", "to": "user" }], "default_pool": pool },
+            "vms": vms,
+        })
+    };
+    let blockers = |pre: &Value, item: &str| -> Vec<String> {
+        let vm = pre["vms"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|v| v["item"] == item)
+            .unwrap_or_else(|| panic!("{item}: {pre}"));
+        vm["problems"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|p| p["level"] == "error")
+            .map(|p| {
+                format!(
+                    "{}:{}",
+                    p["at"].as_str().unwrap(),
+                    p["code"].as_str().unwrap()
+                )
+            })
+            .collect()
+    };
+    for (name, vms, pool, want) in [
+        (
+            "p1",
+            &["qa", "qb"][..],
+            "local",
+            "disks.1:vmware_multi_writer_pool",
+        ),
+        (
+            "p2",
+            &["qa"][..],
+            "nas",
+            "disks.1:vmware_multi_writer_outside",
+        ),
+    ] {
+        let (status, body) = admin
+            .post("/vmware-migrations", plan(name, vms, pool))
+            .await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        let (status, pre) = admin
+            .post(&format!("/vmware-migrations/{name}/preflight"), json!({}))
+            .await;
+        assert_eq!(status, StatusCode::OK, "{pre}");
+        assert_eq!(blockers(&pre, &format!("{name}-qa")), [want], "{pre}");
+        let (status, body) = admin.delete(&format!("/vmware-migrations/{name}")).await;
+        assert!(status.is_success(), "{body}");
+    }
+
+    let (status, body) = admin
+        .post("/vmware-migrations", plan("mw", &["qa", "qb"], "nas"))
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let (status, body) = admin
+        .post("/vmware-migrations/mw/actions/start", json!({}))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body["migration"]["status"]["counts"],
+        json!({ "pending": 2 }),
+        "{body}"
+    );
+    let id = |name: &str| -> Uuid {
+        env.cluster
+            .get_by_name::<VmwareVmSpec>(name)
+            .unwrap()
+            .unwrap()
+            .id
+    };
+    let (qa, qb) = (id("mw-qa"), id("mw-qb"));
+    // qb는 공유 디스크를 복사하지 않는다(qa가 맡는다).
+    sync(&env, &admin, qb, true).await;
+    let s = item(&env, qb).status;
+    assert_eq!(s.state, VmwareVmState::Ready, "{s:?}");
+    assert!(
+        s.disks[0].volume.is_some() && s.disks[1].volume.is_none(),
+        "{s:?}"
+    );
+    // qa가 복사하기 전의 전환은 원본을 건드리지 않고 멈춘다(다시 할 수 있다).
+    let task = act(&admin, "mw-qb", "cutover", json!({})).await;
+    assert_eq!(task["status"]["state"], "failed", "{task}");
+    let s = item(&env, qb).status;
+    assert_eq!(s.state, VmwareVmState::Ready, "{s:?}");
+    assert!(s.error.unwrap().contains("is not copied yet"));
+    assert!(vm_named(&env, "qb").is_none());
+
+    sync(&env, &admin, qa, true).await;
+    let s = item(&env, qa).status;
+    assert_eq!(s.state, VmwareVmState::Ready, "{s:?}");
+    let shared = s.disks[1].volume.expect("qa copies the shared disk");
+    let v = env.cluster.get::<VolumeSpec>(shared).unwrap().unwrap();
+    assert!(v.spec.shared, "{v:?}");
+    assert_eq!(v.spec.pool, "nas");
+    assert_eq!(v.spec.format, orbivisor_types::runtime::ImageFormat::Raw);
+    assert!(storage.contents(shared).unwrap() == fake.disk_bytes("qa", 1));
+
+    for name in ["mw-qb", "mw-qa"] {
+        let task = act(&admin, name, "cutover", json!({})).await;
+        assert_eq!(task["status"]["state"], "succeeded", "{name}: {task}");
+    }
+    for vm in ["qa", "qb"] {
+        let vm = vm_named(&env, vm).expect("target VM");
+        let disk = &vm.spec.disks[1];
+        assert_eq!(disk.volume, v.name, "{vm:?}");
+        assert!(disk.shared, "{vm:?}");
+        assert!(!vm.spec.disks[0].shared);
+    }
+    let v = env.cluster.get::<VolumeSpec>(shared).unwrap().unwrap();
+    assert_eq!(v.status.phase, VolumePhase::Ready);
 }

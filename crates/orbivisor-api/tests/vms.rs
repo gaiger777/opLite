@@ -98,6 +98,7 @@ async fn disks_must_exist_and_belong_to_one_vm() {
     let mut volume = Resource::new(
         "root",
         VolumeSpec {
+            shared: false,
             encryption: None,
             pool: "local".into(),
             size_bytes: 1 << 20,
@@ -150,6 +151,7 @@ async fn ready_volume(env: &Env, admin: &common::Client, name: &str) {
     let mut volume = Resource::new(
         name,
         VolumeSpec {
+            shared: false,
             encryption: None,
             pool: "local".into(),
             size_bytes: 1 << 20,
@@ -219,6 +221,7 @@ async fn volume_being_created_cannot_be_deleted() {
     let volume = Resource::new(
         "root",
         VolumeSpec {
+            shared: false,
             encryption: None,
             pool: "local".into(),
             size_bytes: 1 << 20,
@@ -1707,6 +1710,7 @@ async fn volume_in(env: &Env, name: &str, pool: &str) {
     let mut volume = Resource::new(
         name,
         VolumeSpec {
+            shared: false,
             encryption: None,
             pool: pool.into(),
             size_bytes: 1 << 20,
@@ -2019,6 +2023,7 @@ async fn iso_in(env: &Env, name: &str, pool: &str, phase: VolumePhase) {
     let mut volume = Resource::new(
         name,
         VolumeSpec {
+            shared: false,
             encryption: None,
             pool: pool.into(),
             size_bytes: 1 << 20,

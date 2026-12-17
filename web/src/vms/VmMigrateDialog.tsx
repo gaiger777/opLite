@@ -18,6 +18,7 @@ import { loadFleetStrings } from "@/fleet/strings";
 import { formatBytes } from "@/lib/format";
 import { numaInUse, useVmNuma } from "@/numa/numa";
 import { poolsUsableOn } from "@/storage/pools";
+import { clusterHas } from "@/storage/san";
 import { trackTask } from "@/tasks/tasks";
 import { availability } from "@/vms/actions";
 import { fleetReady, localDisks, migrationTargets } from "@/vms/migrate";
@@ -181,15 +182,27 @@ function LocalMigrateDialog({
   const sources = new Set(disks.map((d) => d.pool.name));
   const poolChoices = sources.size === 1 ? usable.filter((p) => !sources.has(p.name)) : usable;
   const [chosenPool, setChosenPool] = useState("");
+  // 디스크마다 다른 풀(계획 121 — 모든 노드가 `disk-move`를 알 때, 디스크가 둘 이상일 때). 빈 글은 위의 풀
+  const perDisk = disks.length > 1 && clusterHas(nodes.data, "disk-move");
+  const [diskPools, setDiskPools] = useState<Record<string, string>>({});
   // 고른 노드가 VM의 복제 대상이면 그 복제본 위에 마지막 복제 뒤 바뀐 것만 보낸다. 풀은 복제본의 풀이라 고르지 않는다
   // (다른 풀을 보내면 서버가 409).
   const toReplica =
     target !== undefined && (vm.spec.replication ?? []).some((r) => r.node === target.id);
   const pool = !toReplica && poolChoices.some((p) => p.name === chosenPool) ? chosenPool : "";
   // 같은 이름의 풀을 골랐는데 고른 노드에서 쓸 수 없는 원본 풀(서버가 409로 거절한다)
+  const poolOf = (volume: string): string => {
+    const chosen = diskPools[volume] ?? "";
+    return perDisk && !toReplica && usable.some((p) => p.name === chosen) ? chosen : "";
+  };
+  const byDisk = Object.fromEntries(
+    disks.flatMap((d) => (poolOf(d.volume.name) ? [[d.volume.name, poolOf(d.volume.name)]] : [])),
+  );
   const missingPool =
     target && !toReplica && pool === ""
-      ? disks.find((d) => !usable.some((p) => p.name === d.pool.name))?.pool.name
+      ? disks.find(
+          (d) => poolOf(d.volume.name) === "" && !usable.some((p) => p.name === d.pool.name),
+        )?.pool.name
       : undefined;
 
   async function submit() {
@@ -202,6 +215,7 @@ function LocalMigrateDialog({
         body: {
           node: target.id,
           ...(disks.length > 0 && pool !== "" && { pool }),
+          ...(Object.keys(byDisk).length > 0 && { pools: byDisk }),
           ...(force && { force: true }),
         },
       }),
@@ -341,6 +355,32 @@ function LocalMigrateDialog({
               )}
             </Field>
           )}
+          {perDisk &&
+            !toReplica &&
+            disks.map(({ volume }) => (
+              <Field
+                key={volume.id}
+                id={`migrate-pool-${volume.id}`}
+                label={t("migrate.diskPool", { volume: volume.name })}
+              >
+                {(a11y) => (
+                  <NativeSelect
+                    id={`migrate-pool-${volume.id}`}
+                    className="w-full"
+                    value={poolOf(volume.name)}
+                    onChange={(e) => setDiskPools((m) => ({ ...m, [volume.name]: e.target.value }))}
+                    {...a11y}
+                  >
+                    <NativeSelectOption value="">{t("migrate.diskPoolDefault")}</NativeSelectOption>
+                    {usable.map((p) => (
+                      <NativeSelectOption key={p.id} value={p.name}>
+                        {p.name}
+                      </NativeSelectOption>
+                    ))}
+                  </NativeSelect>
+                )}
+              </Field>
+            ))}
           {missingPool !== undefined && target && (
             <p
               role="alert"

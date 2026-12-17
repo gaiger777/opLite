@@ -1119,6 +1119,7 @@ mod tests {
 
     fn with_disk(mut v: Vm, volume: &str) -> Vm {
         v.spec.disks.push(DiskSpec {
+            shared: false,
             read_only: false,
             serial: None,
             wwn: None,
@@ -1149,6 +1150,7 @@ mod tests {
         Resource::new(
             name,
             VolumeSpec {
+                shared: false,
                 encryption: None,
                 pool: pool.into(),
                 size_bytes: 1,
@@ -1202,6 +1204,7 @@ mod tests {
 
     fn migrate() -> TaskOp {
         TaskOp::VmMigrate {
+            pools: Default::default(),
             node: Uuid::nil(),
             pool: None,
         }
@@ -1711,6 +1714,7 @@ mod tests {
         hw.unplugging.clear();
         v.status.hardware = Some(hw.clone());
         v.spec.disks.push(DiskSpec {
+            shared: false,
             read_only: false,
             serial: None,
             wwn: None,
@@ -2409,6 +2413,7 @@ mod tests {
         let finished = |ago: u64| {
             let mut t = task_made(
                 TaskOp::VmMigrate {
+                    pools: Default::default(),
                     node: a,
                     pool: None,
                 },
@@ -2428,6 +2433,7 @@ mod tests {
         // c → b로 끝났으면 받을 노드가 없고, c만 대상이었으면(원본은 모름) b로 간다.
         let mut to_b = finished(60);
         to_b.spec.op = TaskOp::VmMigrate {
+            pools: Default::default(),
             node: b,
             pool: None,
         };
@@ -2437,6 +2443,7 @@ mod tests {
         let mut c_only = to_b;
         c_only.spec.node = Uuid::nil();
         c_only.spec.op = TaskOp::VmMigrate {
+            pools: Default::default(),
             node: c,
             pool: None,
         };
@@ -2476,6 +2483,7 @@ mod tests {
         let live = all_live(&inv);
         let going = task(
             TaskOp::VmMigrate {
+                pools: Default::default(),
                 node: b.id,
                 pool: None,
             },

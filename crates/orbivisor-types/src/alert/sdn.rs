@@ -624,5 +624,10 @@ pub fn default_rules(targets: &[String]) -> Vec<(&'static str, AlertRuleSpec)> {
     ]
 }
 
+/// 기본 안전 규칙(계획 79 [`super::default_safety_rules`])이 같은 조건을 맡는 권하는 규칙: (권하는 이름, 기본 규칙 이름). 그
+/// 기본 규칙이 있으면 권하는 쪽은 만들지 않는다 — 같은 사건에 경보가 두 벌 울린다. 앞 판이 이미 만든 것은 리더 경보 엔진이
+/// 걷는다(권하는 그대로일 때만 — 대상은 기본 규칙에 옮긴다).
+pub const COVERED_BY_DEFAULT: &[(&str, &str)] = &[("sdn-quorum-lost", "default-sdn-quorum-lost")];
+
 #[cfg(test)]
 mod tests;
