@@ -265,7 +265,7 @@ export function BatchDialog({ count, onClose }: { count: number; onClose(): void
                   : p.message}
               </p>
             ))}
-          <table className="w-full text-sm [&_td]:pr-3 [&_th]:pr-3">
+          <table className="w-full text-sm [&_td]:pr-3 [&_th]:pr-3 [&_th]:whitespace-nowrap">
             <thead className="text-left text-xs text-muted-foreground">
               <tr>
                 <th>{t("common.name")}</th>
