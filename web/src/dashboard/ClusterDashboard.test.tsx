@@ -297,7 +297,6 @@ it("shows each resource as a number, a live bar, labelled facts and a chart with
   ).toBeInTheDocument();
   expect(cpu).toHaveTextContent("Usage (%)");
   expect(cpu).toHaveTextContent("avg 27.5 % · max 40 %updates every 5 s");
-  // (24시간 모으기는 위의 "자원 한눈에" 줄만 읽는다 — 자원 카드의 1시간 차트는 노드 5초 점이다)
 
   const memory = within(row).getByRole("group", { name: "Memory" });
   expect(memory).toHaveTextContent("38 %used · 36 GiB / 96 GiB");

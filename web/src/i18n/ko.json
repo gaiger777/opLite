@@ -7023,12 +7023,6 @@
       "recovered": "→ 복구",
       "more_one": "{{count}}건 더 — 활동에서 보기",
       "more_other": "{{count}}건 더 — 활동에서 보기"
-    },
-    "resLine": {
-      "title": "자원 한눈에",
-      "spark": "{{name}} 지난 24시간, 지금 {{now}}",
-      "nodes": "노드 CPU",
-      "nodeCpu": "{{node}} CPU {{value}}"
     }
   },
   "hardware": {
