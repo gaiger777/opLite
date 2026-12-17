@@ -386,6 +386,16 @@ revision), VM NIC의 `security_groups: ["web"]`, Node `status.firewall`이다.
   무엇이 막힐지 실제 흐름으로 본다. 기본 들어오기 막기는 NIC의 그룹이 **모두** 기록만일 때만 늦춘다(이미 집행 중인 그룹이 있는 NIC는 느슨해지지 않음).
   CLI `security-group create … --mode audit`, `security-group mode GROUP enforce|audit`, API `PATCH {mode}`. 그룹 목록의 "기록만" 칩.
   막힐 뻔한 것은 [흐름](flows.md#흐름-보기)·[규칙 맞은 수](flows.md#규칙-맞은-수)(`orbivisorctl security-group hits`)로 본다.
+- **통신 확인**(계획 120). 그룹 화면 아래 "통신 확인" 카드는 "이 VM(NIC)에서 저 VM(또는 주소)으로 tcp 443 새 연결이 지나가나"를
+  보낸 쪽 나가기와 받는 쪽 들어오기로 나눠 답하고 어느 그룹의 몇 번 규칙(또는 기본값) 때문인지 말한다("허용 — admin → web 22/tcp ·
+  들어오기(web, 10.0.0.5): 그룹 ssh의 규칙 1번이 허용합니다."). 판정은 노드 nftables·OVN ACL이 쓰는 것과 같은 펼치기다. 처음 값은 받는 쪽 =
+  이 그룹을 건 NIC, 보낸 쪽 = 다른 VM, 포트 = 이 그룹의 첫 들어오기 허용 규칙(없으면 443)이다. 규칙 표를 고치고 저장하지 않았으면 "저장하지
+  않은 고침 얹기"(기본 켬)로 그 고침을 얹어 본다. 상대 주소를 몰라(단순 NIC에 서브넷이 없음) 주소·원격 그룹 규칙을 맞춰 보지 못하면 "모름",
+  기록만 그룹이 막을 것이면 "감사 모드라 지나가지만 강제하면 거절"이다. 라우팅·게스트 방화벽은 보지 않고, 이미 맺은 연결의 응답은 늘 지나간다.
+  API는 `POST /api/v1/security-groups/-check` — 몸 `{from: {vm, nic} | {address}, to: …, protocol, port, change?}`(`change`는 `-simulate`와
+  같은 꼴, 아무것도 바꾸지 않음, 끝 VM을 볼 수 있어야 함 — 아니면 404) → `{result: allow|deny|would_deny|unknown, from_ip, to_ip, out, in}`
+  (쪽마다 `verdict`·`group`·`rule`(1부터)·`default`·`missing_group`·`groups`). 읽기만 하는 끝점이라 기능 상수가 없다 — 옛 노드가 받으면 404라
+  웹은 확인하지 못했다고 보인다.
 - **기록·맞은 수.** 관측(`FlowWatch`)한 NIC의 판정 줄마다 같은 맞춤의 NFLOG 기록 줄과 NIC 카운터 `fl_<tap>`이 붙는다(관측 아닌 NIC의 규칙 글은 그대로) —
   [흐름 관측과 보안 그룹 제안](flows.md).
 - **한계.** 걸러내는 것은 L3·L4 주소·포트와 보낸 MAC이다. 보낸 IP 위조(MAC은 맞고 IP만 다른 것)와 ARP 위조는
