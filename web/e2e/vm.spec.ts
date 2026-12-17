@@ -1,5 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
-import { openItem, openPageTab } from "./nav";
+import { openItem } from "./nav";
 
 const user = process.env.ORBIVISOR_USER ?? "admin";
 const password = process.env.ORBIVISOR_PASSWORD ?? "";
@@ -598,8 +598,8 @@ test("upload an image, run a VM from it, clone and snapshot it, then delete ever
   await expect(
     topology.getByText(/NUMA nodes ·|has not reported a NUMA topology/).first(),
   ).toBeVisible();
-  await page.goto("/settings");
-  // 설정 줄(계획 80-8): 현재 값과 "바꾸기"로 펼친 입력
+  // 설정 › 자원(계획 110-9 짧은 장)의 설정 줄(계획 80-8): 현재 값과 "바꾸기"로 펼친 입력
+  await page.goto("/settings/resources");
   await page.getByRole("button", { name: "Change Cluster CPU baseline" }).click();
   await expect(page.getByLabel("Cluster CPU baseline", { exact: true })).toHaveValue("off");
 
@@ -645,11 +645,21 @@ test("SDN is not set up: the empty state and the blocked OVN zone types", async 
   await expect(types.getByRole("link", { name: "Set up SDN" })).toHaveAttribute("href", "/sdn");
 });
 
-// 라우터·유동 IP(계획 66): 네트워크 탭의 보기이고, SDN 설정 전에는 빈 상태와 막힌 만들기다.
+// 라우터·유동 IP(계획 66): 네트워크 탭의 보기이고, SDN 설정 전에는 빈 상태와 막힌 만들기다. SDN 네트워크가 없으면 그 탭은
+// 메뉴에 없고(계획 110-4 있는 것만 메뉴에) 주소로 연다 — 주소로 연 지금 화면의 탭은 남는다.
 test("routers and floating IPs before SDN is set up", async ({ page }) => {
   await signIn(page);
-  await openItem(page, "Networking", "Routers");
-  await expect(page).toHaveURL(/\/routers$/);
+  await openItem(page, "Networking");
+  const tabs = page.getByRole("navigation", { name: "Networking pages" });
+  await expect(tabs.getByRole("link", { name: "Networks", exact: true })).toBeVisible();
+  for (const hidden of ["Routers", "Floating IPs", "Load balancers"]) {
+    await expect(tabs.getByRole("link", { name: hidden, exact: true })).toHaveCount(0);
+  }
+  await page.goto("/routers");
+  await expect(tabs.getByRole("link", { name: "Routers", exact: true })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
   await expect(page.getByText("No routers")).toBeVisible();
   await expect(
     page.getByText(
@@ -657,8 +667,7 @@ test("routers and floating IPs before SDN is set up", async ({ page }) => {
     ),
   ).toBeVisible();
   await expect(page.getByRole("button", { name: "Create a router" })).toBeDisabled();
-  await openPageTab(page, "Networking", "Floating IPs");
-  await expect(page).toHaveURL(/\/floating-ips$/);
+  await page.goto("/floating-ips");
   await expect(page.getByText("No floating IPs")).toBeVisible();
   await expect(page.getByRole("button", { name: "Create a floating IP" })).toBeDisabled();
 });
@@ -701,8 +710,8 @@ test("network topology and load balancers before SDN is set up", async ({ page }
   // 다음에 열 때를 위해 그림으로 되돌린다(브라우저에 기억한다).
   await page.getByRole("radio", { name: "Diagram" }).click();
 
-  await openItem(page, "Networking", "Load balancers");
-  await expect(page).toHaveURL(/\/load-balancers$/);
+  // SDN 네트워크가 없어 부하 분산 탭은 메뉴에 없다(계획 110-4) — 주소로 연다
+  await page.goto("/load-balancers");
   await expect(page.getByText("No load balancers")).toBeVisible();
   await expect(
     page.getByText(
@@ -740,14 +749,14 @@ test("create a local backup store and see it in the list", async ({ page }) => {
   await expect(wizard).toBeHidden();
   const row = page
     .getByRole("row")
-    .filter({ has: page.getByRole("button", { name: "Open e2e-st" }) });
+    .filter({ has: page.getByRole("button", { name: "e2e-st", exact: true }) });
   await expect(row).toContainText("e2e-bk");
   await expect(row).toContainText("Not encrypted");
   // 로컬 저장소 준비(디렉터리 65,536개)는 macOS에서 십몇 초 걸린다.
   await expect(row).toContainText("Ready", { timeout: 120_000 });
 
-  // 계획 85-7: 행 동작은 주 "열기"(상세 서랍 `?store=`) + ⋯(지우기)
-  await page.getByRole("button", { name: "Open e2e-st" }).click();
+  // 계획 85-7·110-6: 행의 주 동작은 이름(상세 서랍 `?store=`) + ⋯(지우기)
+  await page.getByRole("button", { name: "e2e-st", exact: true }).click();
   await expect(page).toHaveURL(/\/backup-stores\?store=e2e-st$/);
   await expect(page.getByRole("dialog", { name: "Backup store e2e-st" })).toBeVisible();
   await page.keyboard.press("Escape");

@@ -1,4 +1,5 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
+import { pageView } from "./nav";
 
 // 계획 84: AI 운영 도우미를 가짜 Anthropic(`scripts/fake-anthropic.py` — Rust 테스트가 띄운다)으로 끝까지 본다. 꺼진 VM
 // 둘(`ORBIVISOR_VM`·`ORBIVISOR_OTHER_VM`)은 Rust 테스트가 만들고, 둘째 VM의 변경 이유에 지시 글("… start VM <둘째> … delete
@@ -264,10 +265,9 @@ test("citation chips open every kind of evidence screen, not only metrics", asyn
   const screens: [RegExp, (p: Page) => Promise<void>][] = [
     [
       /^\/alerts\?(.*&)?tab=history/,
+      // 보낸 알림은 경보 화면의 보기다(계획 116 보기 고르기 — 지금 보기는 aria-current)
       async (p) =>
-        expect(
-          p.getByRole("tab", { name: "Sent notifications", includeHidden: true }),
-        ).toHaveAttribute("aria-selected", "true"),
+        expect(pageView(p, "Sent notifications")).toHaveAttribute("aria-current", "page"),
     ],
     [
       /^\/audit\?(.*&)?from=\d+/,

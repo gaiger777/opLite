@@ -1,4 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
+import { pageView } from "./nav";
 
 // 계획 87-7: 사용량 계량. Rust 테스트(`crates/orbivisord/tests/web.rs`)가 두 노드에서 VM을 1 vCPU로 켜고 vCPU 1 → 2, 메모리
 // 256 → 512 → 384 MiB, 볼륨 늘림·바꿈, 마이그레이션을 CLI·API로 한 뒤 이 spec을 두 번 부른다.
@@ -56,10 +57,9 @@ test("keeps a deleted VM in the usage table, its export and drawer", async ({ pa
   await signIn(page);
   await page.goto("/usage?period=1h");
   const table = page.getByRole("table", { name: "By VM" });
-  // 지운 VM은 거르기 체크 전에는 없다.
-  await expect(
-    page.getByRole("tabpanel", { name: "By VM" }).getByText("No VM usage in this period."),
-  ).toBeVisible();
+  // 지운 VM은 거르기 체크 전에는 없다(VM별은 화면 보기다 — 계획 110-7).
+  await expect(pageView(page, "By VM")).toHaveAttribute("aria-current", "page");
+  await expect(page.getByRole("main").getByText("No VM usage in this period.")).toBeVisible();
   await page.getByRole("checkbox", { name: "Include deleted VMs" }).click();
   const row = table.getByRole("row").filter({ hasText: vm }).first();
   await expect(row.getByText("deleted", { exact: true })).toBeVisible();
@@ -85,7 +85,7 @@ test("keeps a deleted VM in the usage table, its export and drawer", async ({ pa
   await expect(drawer).toBeHidden();
 
   // 뗀 볼륨 `data`는 붙지 않은 볼륨에 있다.
-  await page.getByRole("tab", { name: "Unattached volumes" }).click();
+  await pageView(page, "Unattached volumes").click();
   await expect(
     page.getByRole("table", { name: "Unattached volumes" }).getByText("data", { exact: true }),
   ).toBeVisible();

@@ -1,9 +1,10 @@
 import { expect, type Page, test } from "@playwright/test";
-import { openItem } from "./nav";
+import { openItem, pageView } from "./nav";
 
 // 계획 85-8: 홈에서 출발해 자주 하는 일 셋을 진단 §5의 누르는 횟수로 한다(Rust 테스트가 실패한 받기 작업·풀 `local`과
-// 디스크 `s-disk`를 미리 만든다). 실패 원인 보기 2번(작업 → "실패" 칩 — 원인 한 줄이 줄에 보임), 풀 서랍 2번(스토리지 →
-// 행 "열기"), 경보 규칙 끄기 3번(경보 → 규칙 → 줄 스위치). 규칙이 정말 꺼졌는지는 Rust 테스트가 본다.
+// 디스크 `s-disk`를 미리 만든다). 실패 원인 보기 3번(활동 → 작업 탭 → "실패" 칩 — 원인 한 줄이 줄에 보임, 계획 110-8부터
+// 작업은 활동의 탭), 풀 서랍 2번(스토리지 → 행 이름), 경보 규칙 끄기 3번(경보 → 규칙 → 줄 스위치). 규칙이 정말
+// 꺼졌는지는 Rust 테스트가 본다.
 const user = process.env.ORBIVISOR_USER ?? "admin";
 const password = process.env.ORBIVISOR_PASSWORD ?? "";
 if (!password) {
@@ -40,7 +41,8 @@ function clicks(page: Page) {
 test("finds the failed task from its chip with the reason on the row", async ({ page }) => {
   await signIn(page);
   const c = clicks(page);
-  await c.item("Tasks");
+  // 작업은 활동 항목의 화면 탭이다(계획 110-8 — 사이드바 활동 → 탭 작업)
+  await c.item("Activity", "Tasks");
   await expect(page.getByRole("heading", { level: 1, name: "Tasks" })).toBeVisible();
   await c.click(page.getByRole("button", { name: /^Failed\s*1$/ }));
   await expect(page).toHaveURL(/status=failed/);
@@ -48,7 +50,7 @@ test("finds the failed task from its chip with the reason on the row", async ({ 
   const row = page.getByRole("row").filter({ hasText: "broken-image" });
   await expect(row).toHaveCount(1);
   await expect(row).toContainText(/127\.0\.0\.1:9|connect|refused/i);
-  expect(c.count).toBe(2);
+  expect(c.count).toBe(3);
 });
 
 test("opens a pool in its drawer from the list, by address and goes back", async ({ page }) => {
@@ -56,7 +58,8 @@ test("opens a pool in its drawer from the list, by address and goes back", async
   const c = clicks(page);
   await c.item("Storage");
   await expect(page.getByRole("heading", { level: 1, name: "Storage pools" })).toBeVisible();
-  await c.click(page.getByRole("button", { name: "Open local", exact: true }));
+  // 줄의 주 동작은 이름 단추다(계획 110-6 — "열기" 단추를 뺌)
+  await c.click(page.getByRole("button", { name: "local", exact: true }));
   const sheet = page.getByRole("dialog", { name: "local" });
   await expect(sheet).toBeVisible();
   await expect(page).toHaveURL(/[?&]pool=local\b/);
@@ -76,7 +79,8 @@ test("turns off an alert rule with its row switch", async ({ page }) => {
   await signIn(page);
   const c = clicks(page);
   await c.item("Alerts");
-  await c.click(page.getByRole("tab", { name: "Rules", exact: true }));
+  // 규칙은 경보 화면의 보기다(계획 116 보기 고르기)
+  await c.click(pageView(page, "Rules"));
   const on = page.getByRole("switch", { name: /^Turn on /, checked: true }).first();
   await expect(on).toBeVisible();
   const name = (await on.getAttribute("aria-label"))!.replace(/^Turn on /, "");
