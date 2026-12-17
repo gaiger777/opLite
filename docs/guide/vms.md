@@ -1431,17 +1431,20 @@ orbivisorctl vm create web --count 10 --pad 2 --new-disk local:8 --nic tenant --
 
   `names`는 1~100개(서로 다름 — 이름 틀은 클라이언트가 펼친다), `spec`은 `POST /vms`의 spec이고 `{name}`은 그 대의 VM 이름이다. `volumes`(16개까지)는
   대마다 만들 볼륨(`POST /volumes` 본문)이고 2대 이상이면 이름에 `{name}`이 있어야 한다(아니면 400). `static_ips`는 NIC 순번마다 범위나 `null`이고
-  서브넷 없는 bridge·vxlan NIC에만 준다(SDN·IPAM이나 NAT `user` NIC면 400 `static_ip_managed`). 범위는 IPv4 `/8`~`/30`, 시작이 망·브로드캐스트가 아니고 게이트웨이가
+  서브넷 없는 bridge·vxlan NIC에만 준다(SDN·IPAM이나 NAT `user` NIC면 400 `static_ip_managed`). 그 네트워크에
+  `network.assign`이 없으면 403(볼 수도 없으면 404) — 볼 수 없는 네트워크의 쓰는 주소를 드러내지 않는다. 범위는 IPv4 `/8`~`/30`, 시작이 망·브로드캐스트가 아니고 게이트웨이가
   범위 안이어야 하며, 게이트웨이와 클러스터가 아는 주소(다른 VM의 NIC·cloud-init 고정 주소, 앞 대)를 건너뛰고 브로드캐스트 앞에서 멈춘다(모자라면 `ip_exhausted`).
   미리 보기 답은 `{ok, problems, rows: [{name, ok, problems, node, start_node, ips, volumes}], spread_rule}`이다 — 대마다의 검사는 [만들기 전 미리
   확인](#만들기-전-미리-확인)과 같고 앞 대(주소·MAC·놓일 노드·볼륨)를 얹어 본다. 할당량은 **합계로 한 번**(`at: "quota"`) 본다.
-- **만들기.** 검사에 오류가 있으면 409 `vm_batch_invalid`(`details`가 미리 보기 답, 아무것도 만들지 않음), 끝나지 않은 묶음 Task가 3개면 409
-  `too_many_batches`. 통과하면 cloud-init 평문 비밀번호를 대마다 crypt 해시로 바꾼 계획을 받은 노드 메모리에 두고(30분, 평문은 Task·감사에
-  남지 않음) Task가 만든 사용자의 권한으로 대마다 만든다. 한 대가 실패하면 그 대의 새 볼륨을 지우고 다음 대로 간다. 끝에 실패한 대가 있으면
+- **만들기.** 검사에 오류가 있으면 409 `vm_batch_invalid`(`details`가 미리 보기 답, 아무것도 만들지 않음), 끝나지 않은 묶음 Task가 클러스터에 3개이거나 그 사용자의 것이
+  2개면 409 `too_many_batches`(미리 보기·만들기 검사는 사용자마다 한 번에 하나씩 돈다). 통과하면 cloud-init 평문 비밀번호를 대마다 crypt 해시로 바꾼 계획을 받은 노드 메모리에 두고(30분, 평문은 Task·감사에
+  남지 않음) Task가 만든 사용자의 권한으로 대마다 만든다. 만들기 직전에 그 대의 LAN 고정 주소를 다시 보고(그사이 다른 VM이 가져갔으면 그 대는 `ip_in_use`로 실패),
+  한 대가 실패하면 그 묶음이 만든 그 대의 새 볼륨만(id로, 만든 사용자의 `storage.allocate`를 보고) 지우고 다음 대로 간다. 끝에 실패한 대가 있으면
   Task는 `vm_batch_partial`(`created`·`failed`·`total`·`reason`)로 실패하고 만든 대는 남는다. 노드가 다시 시작해 계획이 사라지면
-  `vm_batch_expired`. 감사에는 요청 한 줄(`POST /vm-batches`)과 대마다 `vm-batch.create`·`vm-batch.failed`가 남는다.
+  `vm_batch_expired`. 감사에는 요청 한 줄(`POST /vm-batches`)과 대마다 `vm-batch.create`·`vm-batch.failed`, 새 볼륨마다 `vm-batch.volume`, 지운 볼륨
+  `vm-batch.volume-delete`, 남긴 나누기 규칙 `vm-batch.rule`이 남는다(모두 만든 사용자와 Task id).
 - **나누기.** 켜진 채 노드 없이 만드는 대는 묶음의 soft anti-affinity(메모리)를 얹어 스케줄러가 서로 다른 노드를 고른다. 배치 규칙을 쓸 수
-  있으면(클러스터 관리자) 그 규칙을 `<첫 이름>-spread`로 남겨 HA·균형 조정도 따르게 하고, 아니면 미리 보기에 경고 `spread_rule_skipped`가 나온다.
+  있으면(클러스터 관리자) 끝난 뒤 만든 대가 둘 이상이면 그 대들로 규칙 `<첫 이름>-spread`를 남겨 HA·균형 조정도 따르게 하고, 아니면 미리 보기에 경고 `spread_rule_skipped`가 나온다.
   로컬 풀의 새 디스크는 API 노드에 생기므로 다른 노드로 나누려면 공유 풀을 쓴다.
 - **권한.** 대마다 한 대 만들기와 같다(폴더 `vm.create`, NIC `network.assign`, 풀 `storage.allocate`). 섞인 판(기능 `vm-batch`를 모르는 노드가
   있음)이면 두 경로 모두 409 `cluster_upgrading`.

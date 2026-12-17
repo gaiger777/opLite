@@ -343,13 +343,11 @@ async fn a_failed_vm_does_not_stop_the_others() {
     env.stop_runner().await;
     let (status, task) = admin.post("/vm-batches", with_disk(batch(3, "user"))).await;
     assert_eq!(status, StatusCode::ACCEPTED, "{task}");
-    // 끝나지 않은 묶음이 셋이면 더 받지 않는다.
-    for i in 0..2 {
-        let mut other = batch(1, "user");
-        other["names"] = json!([format!("x-{i}")]);
-        let (status, body) = admin.post("/vm-batches", other).await;
-        assert_eq!(status, StatusCode::ACCEPTED, "{body}");
-    }
+    // 한 사용자의 끝나지 않은 묶음이 둘이면 더 받지 않는다(클러스터 전체로는 셋).
+    let mut other = batch(1, "user");
+    other["names"] = json!(["x-0"]);
+    let (status, body) = admin.post("/vm-batches", other).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
     let (status, body) = admin.post("/vm-batches", batch(1, "user")).await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(body["code"], "too_many_batches");
@@ -444,6 +442,47 @@ async fn a_folder_user_needs_vm_create_in_the_folder() {
     let (status, _) = viewer.post("/vm-batches", body).await;
     assert!(status == StatusCode::FORBIDDEN || status == StatusCode::NOT_FOUND);
     assert_eq!(count::<VmSpec>(&env), 0);
+
+    // 폴더에 vm.create가 있어도 붙일 수 없는 LAN(다른 네트워크 폴더)의 고정 범위는 미리 볼 수 없다(쓰는 주소를 드러내지 않게).
+    let (status, nets) = admin
+        .post("/folders", json!({ "name": "nets", "kind": "network" }))
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{nets}");
+    let (status, body) = admin
+        .post(
+            "/networks",
+            json!({ "name": "lan", "spec": { "bridge": "vmbr0", "folder": nets["id"] } }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let (status, user) = admin
+        .post(
+            "/users",
+            json!({ "name": "maker", "password": "password-1", "role": "none" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{user}");
+    let (status, grant) = admin
+        .post(
+            "/grants",
+            json!({
+                "principal": { "type": "user", "id": user["id"] },
+                "role": { "type": "builtin", "role": "operator" },
+                "target": { "type": "folder", "id": folder["id"] },
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{grant}");
+    let maker = env.login("maker", "password-1").await;
+    let mut body = batch(2, "lan");
+    body["spec"]["folder"] = folder["id"].clone();
+    body["static_ips"] = json!([{ "start": "192.168.5.10", "prefix": 24 }]);
+    let (status, err) = maker.post("/vm-batch-checks", body).await;
+    assert!(
+        status == StatusCode::FORBIDDEN || status == StatusCode::NOT_FOUND,
+        "{status} {err}"
+    );
+    assert!(err.get("rows").is_none(), "{err}");
 }
 
 #[tokio::test]

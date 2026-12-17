@@ -338,7 +338,6 @@ pub(crate) async fn check_planned_in(
         vms: extra.vms,
         rules: extra.rules,
         volumes: extra.volumes,
-        ..Planned::default()
     };
     let mut sizes = BTreeMap::new();
     let own = planned.volumes.len();

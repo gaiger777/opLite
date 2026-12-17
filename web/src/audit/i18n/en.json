@@ -425,7 +425,10 @@
       },
       "vm-batch": {
         "create": "Create several VMs: {{key}} created",
-        "failed": "Create several VMs: {{key}} not created"
+        "failed": "Create several VMs: {{key}} not created",
+        "rule": "Create several VMs: placement rule {{key}} created",
+        "volume": "Create several VMs: volume {{key}} created",
+        "volume-delete": "Create several VMs: volume {{key}} of a VM not created deleted"
       }
     },
     "ui": {

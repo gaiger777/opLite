@@ -12,7 +12,7 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use orbivisor_cluster::ChangeContext;
 use orbivisor_types::audit::AuditTarget;
-use orbivisor_types::authz::Action;
+use orbivisor_types::authz::{Action, Privilege};
 use orbivisor_types::cloud_init::{IpConfig, is_crypt_hash};
 use orbivisor_types::history::ChangeMeta;
 use orbivisor_types::network::{NetworkSpec, USER_NETWORK};
@@ -97,30 +97,73 @@ pub(crate) struct Plan {
     created: Instant,
 }
 
-/// 묶음 계획 보관(Task가 한 번 가져감)
+/// 묶음 계획 보관(Task가 한 번 가져감)과 한도
 #[derive(Default)]
-pub(crate) struct Batches(Mutex<HashMap<Uuid, Plan>>);
+pub(crate) struct Batches {
+    plans: Mutex<HashMap<Uuid, Plan>>,
+    /// 이 노드가 받아 끝나지 않은 묶음 → 사용자(사용자마다 한도 — 보안 리뷰 2)
+    users: Mutex<HashMap<Uuid, Uuid>>,
+    /// 한도 세기와 Task 만들기를 한 줄로(동시 요청이 함께 한도를 지나지 않게)
+    gate: tokio::sync::Mutex<()>,
+    /// 사용자마다 검사 한 줄(미리 보기·만들기 — 보안 리뷰 5: 100대 검사를 한 사용자가 겹쳐 돌리지 않게)
+    checking: Mutex<HashMap<Uuid, Arc<tokio::sync::Mutex<()>>>>,
+}
 
 impl Batches {
-    fn keep(&self, id: Uuid, plan: Plan) {
-        let mut all = self.0.lock().unwrap();
+    /// 계획을 둔다. 가득 차면(지난 것을 걷은 뒤에도) 거절한다 — 기다리는 다른 계획을 밀어내지 않는다.
+    fn keep(&self, id: Uuid, user: Uuid, plan: Plan) -> Result<(), ApiError> {
+        let mut all = self.plans.lock().unwrap();
         all.retain(|_, p| p.created.elapsed() < BATCH_TTL);
-        while all.len() >= MAX_KEPT {
-            let Some(oldest) = all.iter().min_by_key(|(_, p)| p.created).map(|(k, _)| *k) else {
-                break;
-            };
-            all.remove(&oldest);
+        if all.len() >= MAX_KEPT {
+            return Err(busy());
         }
         all.insert(id, plan);
+        self.users.lock().unwrap().insert(id, user);
+        Ok(())
     }
 
     fn take(&self, id: Uuid) -> Option<Plan> {
-        self.0
+        self.plans
             .lock()
             .unwrap()
             .remove(&id)
             .filter(|p| p.created.elapsed() < BATCH_TTL)
     }
+
+    /// 묶음이 끝났다(또는 Task를 만들지 못했다).
+    fn finish(&self, id: Uuid) {
+        self.plans.lock().unwrap().remove(&id);
+        self.users.lock().unwrap().remove(&id);
+    }
+
+    /// 사용자 `user`가 이 노드에서 돌리는 묶음 수
+    fn of_user(&self, user: Uuid) -> usize {
+        self.users
+            .lock()
+            .unwrap()
+            .values()
+            .filter(|u| **u == user)
+            .count()
+    }
+
+    fn check_lock(&self, user: Uuid) -> Arc<tokio::sync::Mutex<()>> {
+        self.checking
+            .lock()
+            .unwrap()
+            .entry(user)
+            .or_default()
+            .clone()
+    }
+}
+
+/// 사용자마다 끝나지 않은 묶음 한도(클러스터 한도 [`MAX_RUNNING`]와 함께)
+const MAX_PER_USER: usize = 2;
+
+fn busy() -> ApiError {
+    ApiError::conflict(
+        "too_many_batches",
+        "too many VM batches are still running; wait for one to finish",
+    )
 }
 
 /// 검사 결과: 답과 대마다의 요청, 나누기 규칙(메모리)과 남길지
@@ -288,10 +331,17 @@ async fn check_batch(
         let Some(range) = range else { continue };
         let at = format!("static_ips.{i}");
         let network = &base.nics[i].network;
-        let managed = networks
-            .iter()
-            .find(|net| &net.name == network)
-            .is_some_and(|net| crate::ipam::managed(&net.spec));
+        // 붙일 수 있는 네트워크에만(보안 리뷰 3 — 볼 수 없는 네트워크의 쓰는 주소·서브넷 유무를 드러내지 않게): 없거나 볼 수
+        // 없으면 404, `network.assign`이 없으면 403.
+        let net = networks.iter().find(|net| &net.name == network);
+        if network != USER_NETWORK {
+            let net =
+                net.ok_or_else(|| ApiError::not_found(format!("network {network:?} not found")))?;
+            state
+                .authz
+                .require(principal, Privilege::NetworkAssign, net)?;
+        }
+        let managed = net.is_some_and(|net| crate::ipam::managed(&net.spec));
         if network == USER_NETWORK || managed {
             return Err(ApiError::bad_request(format!(
                 "static_ips[{i}]: NIC {i} is on network {network:?}, which {}; give a static range only for a LAN bridge without subnets",
@@ -511,6 +561,8 @@ pub async fn check_vm_batch(
     Json(req): Json<VmBatchRequest>,
 ) -> Result<Json<VmBatchCheck>, ApiError> {
     require_feature(&state.cluster, VM_BATCH)?;
+    let lock = state.vm_batches.check_lock(principal.user);
+    let _one = lock.lock().await;
     Ok(Json(check_batch(&state, &principal, &req).await?.check))
 }
 
@@ -539,13 +591,18 @@ pub async fn create_vm_batch(
 ) -> Result<(StatusCode, Json<Task>), ApiError> {
     require_feature(&state.cluster, VM_BATCH)?;
     check_shape(&req)?;
-    if running_batches(&state)? >= MAX_RUNNING {
-        return Err(ApiError::conflict(
-            "too_many_batches",
-            format!("{MAX_RUNNING} VM batches are still running; wait for one to finish"),
-        ));
+    let full = |state: &AppState| -> Result<bool, ApiError> {
+        Ok(running_batches(state)? >= MAX_RUNNING
+            || state.vm_batches.of_user(principal.user) >= MAX_PER_USER)
+    };
+    if full(&state)? {
+        return Err(busy());
     }
-    let checked = check_batch(&state, &principal, &req).await?;
+    let checked = {
+        let lock = state.vm_batches.check_lock(principal.user);
+        let _one = lock.lock().await;
+        check_batch(&state, &principal, &req).await?
+    };
     if !checked.check.ok {
         let errors = checked
             .check
@@ -577,8 +634,19 @@ pub async fn create_vm_batch(
     }
     let id = Uuid::now_v7();
     let names: Vec<String> = vms.iter().map(|v| v.name.clone()).collect();
+    let detail = match names.as_slice() {
+        [one] => format!("vm batch 1: {one}"),
+        [first, .., last] => format!("vm batch {}: {first} … {last}", names.len()),
+        [] => "vm batch 0".into(),
+    };
+    // 한도를 다시 세고 계획·Task를 한 줄로 만든다(검사하는 사이 다른 요청이 한도를 채웠을 수 있다 — 보안 리뷰 2).
+    let _gate = state.vm_batches.gate.lock().await;
+    if full(&state)? {
+        return Err(busy());
+    }
     state.vm_batches.keep(
         id,
+        principal.user,
         Plan {
             owner: principal,
             meta: ChangeContext::current(),
@@ -587,12 +655,7 @@ pub async fn create_vm_batch(
             keep_rule: checked.keep_rule,
             created: Instant::now(),
         },
-    );
-    let detail = match names.as_slice() {
-        [one] => format!("vm batch 1: {one}"),
-        [first, .., last] => format!("vm batch {}: {first} … {last}", names.len()),
-        [] => "vm batch 0".into(),
-    };
+    )?;
     let task = match crate::tasks::create_task(
         &state.cluster,
         TaskOp::VmBatchCreate { batch: id, names },
@@ -603,7 +666,7 @@ pub async fn create_vm_batch(
     {
         Ok(task) => task,
         Err(e) => {
-            state.vm_batches.take(id);
+            state.vm_batches.finish(id);
             return Err(e);
         }
     };
@@ -630,6 +693,7 @@ pub(crate) async fn run(
 ) -> Result<Option<String>, String> {
     let state = api.ok_or("this node has no API to create VMs with")?;
     let plan = state.vm_batches.take(batch).ok_or_else(|| {
+        state.vm_batches.finish(batch);
         coded(
             TaskFailure::new(code::VM_BATCH_EXPIRED),
             "the batch plan is gone (the node restarted or it expired); VMs already created are kept — create the rest again",
@@ -638,34 +702,18 @@ pub(crate) async fn run(
     let mut meta = plan.meta.clone().unwrap_or_default();
     meta.actor.task = Some(task.id);
     let owner = plan.owner.clone();
-    ChangeContext::new(meta)
+    let result = ChangeContext::new(meta)
         .scope(crate::audit::as_principal(
             owner,
             Box::pin(execute(&state, task.id, plan)),
         ))
-        .await
-        .map(|()| None)
+        .await;
+    state.vm_batches.finish(batch);
+    result.map(|()| None)
 }
 
 async fn execute(state: &Arc<AppState>, task: Uuid, plan: Plan) -> Result<(), String> {
     let total = plan.vms.len();
-    if plan.keep_rule
-        && let Some(rule) = &plan.spread
-    {
-        let made = crate::placement_rules::create_placement_rule(
-            State(state.clone()),
-            plan.owner.clone(),
-            Json(CreateRequest {
-                name: rule.name.clone(),
-                labels: BTreeMap::new(),
-                spec: rule.spec.clone(),
-            }),
-        )
-        .await;
-        if let Err(e) = made {
-            tracing::warn!(task = %task, rule = %rule.name, error = %e.message, "cannot keep the spread rule");
-        }
-    }
     let mut failed = Vec::new();
     let mut first_error = None;
     for (i, vm) in plan.vms.iter().enumerate() {
@@ -677,7 +725,7 @@ async fn execute(state: &Arc<AppState>, task: Uuid, plan: Plan) -> Result<(), St
             total as u64,
         )
         .await;
-        let result = Box::pin(one(state, &plan, vm)).await;
+        let result = Box::pin(one(state, task, &plan, vm)).await;
         let (action, detail) = match &result {
             Ok(()) => (
                 "vm-batch.create",
@@ -688,22 +736,49 @@ async fn execute(state: &Arc<AppState>, task: Uuid, plan: Plan) -> Result<(), St
                 format!("not created in VM batch (task {task}): {}", e.message),
             ),
         };
-        let mut entry = crate::audit::system_entry(
-            action,
-            AuditTarget {
-                kind: "vm".into(),
-                key: vm.name.clone(),
-            },
-            detail,
-        );
-        entry.user = Some(plan.owner.name.clone());
-        entry.user_id = Some(plan.owner.user);
-        entry.role = Some(plan.owner.role);
-        entry.task = Some(task);
-        state.audit.record(entry);
+        record(state, &plan.owner, task, action, "vm", &vm.name, detail);
         if let Err(e) = result {
             failed.push(vm.name.clone());
             first_error.get_or_insert(e.message);
+        }
+    }
+    // 나누기 규칙은 만든 대가 둘 이상일 때 그 대들로만 남긴다(만들 때는 메모리 규칙으로 나눴다 — 보안 리뷰 7: 없는 VM 이름의
+    // 규칙을 남기지 않게).
+    let created: Vec<String> = plan
+        .vms
+        .iter()
+        .map(|v| v.name.clone())
+        .filter(|n| !failed.contains(n))
+        .collect();
+    if plan.keep_rule
+        && created.len() > 1
+        && let Some(rule) = &plan.spread
+    {
+        let mut spec = rule.spec.clone();
+        spec.vms = created;
+        let made = crate::placement_rules::create_placement_rule(
+            State(state.clone()),
+            plan.owner.clone(),
+            Json(CreateRequest {
+                name: rule.name.clone(),
+                labels: BTreeMap::new(),
+                spec,
+            }),
+        )
+        .await;
+        match made {
+            Ok(_) => record(
+                state,
+                &plan.owner,
+                task,
+                "vm-batch.rule",
+                "placement-rule",
+                &rule.name,
+                format!("spread rule of VM batch (task {task})"),
+            ),
+            Err(e) => {
+                tracing::warn!(task = %task, rule = %rule.name, error = %e.message, "cannot keep the spread rule")
+            }
         }
     }
     if failed.is_empty() {
@@ -724,9 +799,60 @@ async fn execute(state: &Arc<AppState>, task: Uuid, plan: Plan) -> Result<(), St
     ))
 }
 
-/// 대 하나: 볼륨(Task 기다림) → (나누기면 노드 고르기) → VM. 실패하면 이 대가 만든 볼륨을 지운다.
-async fn one(state: &Arc<AppState>, plan: &Plan, vm: &OneVm) -> Result<(), ApiError> {
-    let mut made = Vec::new();
+/// 묶음 Task의 감사 줄(만든 사용자·Task를 채움)
+fn record(
+    state: &AppState,
+    owner: &Principal,
+    task: Uuid,
+    action: &str,
+    kind: &str,
+    key: &str,
+    detail: String,
+) {
+    let mut entry = crate::audit::system_entry(
+        action,
+        AuditTarget {
+            kind: kind.into(),
+            key: key.into(),
+        },
+        detail,
+    );
+    entry.user = Some(owner.name.clone());
+    entry.user_id = Some(owner.user);
+    entry.role = Some(owner.role);
+    entry.task = Some(task);
+    state.audit.record(entry);
+}
+
+/// 만들 때 다시 본다: 이 대의 LAN 고정 주소를 그사이 다른 VM이 가져갔으면 409 `ip_in_use`(보안 리뷰 6).
+fn statics_free(state: &AppState, vm: &OneVm) -> Result<(), ApiError> {
+    if vm.statics.is_empty() {
+        return Ok(());
+    }
+    let spec = fill_then_parse(state, &vm.spec)?;
+    let (_, vms) = state.cluster.list::<VmSpec>()?;
+    for (i, ip) in &vm.statics {
+        let Some(nic) = spec.nics.get(*i) else {
+            continue;
+        };
+        let others: Vec<Vm> = vms.iter().filter(|v| v.name != vm.name).cloned().collect();
+        if known_addresses(&others, &nic.network).contains(ip) {
+            return Err(ApiError::conflict(
+                "ip_in_use",
+                format!(
+                    "address {ip} on network {:?} was taken after the check",
+                    nic.network
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// 대 하나: (고정 주소 다시 보기) → 볼륨(Task 기다림) → (나누기면 노드 고르기) → VM. 실패하면 이 대가 만든 볼륨을 지운다.
+async fn one(state: &Arc<AppState>, task: Uuid, plan: &Plan, vm: &OneVm) -> Result<(), ApiError> {
+    statics_free(state, vm)?;
+    let mut made: Vec<(String, Uuid)> = Vec::new();
     let result = async {
         for v in &vm.volumes {
             let (_, Json(t)) = Box::pin(crate::volumes::create_volume(
@@ -735,7 +861,17 @@ async fn one(state: &Arc<AppState>, plan: &Plan, vm: &OneVm) -> Result<(), ApiEr
                 Json(v.clone()),
             ))
             .await?;
-            made.push(v.name.clone());
+            // 만들기 Task의 대상이 새 볼륨이다(지울 때 이름이 아니라 이 id로 — 보안 리뷰 1).
+            made.push((v.name.clone(), t.spec.target));
+            record(
+                state,
+                &plan.owner,
+                task,
+                "vm-batch.volume",
+                "volume",
+                &v.name,
+                format!("volume of VM {} in VM batch (task {task})", vm.name),
+            );
             crate::declarative::wait_task(&state.cluster, t.id).await?;
         }
         let mut spec = vm.spec.clone();
@@ -760,33 +896,48 @@ async fn one(state: &Arc<AppState>, plan: &Plan, vm: &OneVm) -> Result<(), ApiEr
     }
     .await;
     if result.is_err() {
-        for name in made {
-            drop_volume(state, plan, &name).await;
+        for (name, id) in made {
+            drop_volume(state, task, plan, &name, id).await;
         }
     }
     result
 }
 
-/// 실패한 대의 볼륨을 지운다(없으면 — 만들기 Task가 실패해 이미 지움 — 그대로). 실패는 기록만.
-async fn drop_volume(state: &Arc<AppState>, plan: &Plan, name: &str) {
-    let Ok(Some(_)) = state.cluster.get_by_name::<VolumeSpec>(name) else {
+/// 실패한 대가 만든 볼륨을 지운다: 이 묶음이 만든 그 볼륨(id·이름이 같음)일 때만, 만든 사용자의 `storage.allocate`를 보고(경로표가
+/// 보는 것과 같다 — 처리기는 보지 않는다). 없으면(만들기 Task가 실패해 이미 지움) 그대로. 실패는 기록만.
+async fn drop_volume(state: &Arc<AppState>, task: Uuid, plan: &Plan, name: &str, id: Uuid) {
+    let Ok(Some(volume)) = state.cluster.get::<VolumeSpec>(id) else {
         return;
     };
-    match Box::pin(crate::volumes::delete_volume(
-        State(state.clone()),
-        plan.owner.clone(),
-        Path(name.to_string()),
-    ))
-    .await
-    {
-        Ok((_, Json(t))) => {
-            if let Err(e) = crate::declarative::wait_task(&state.cluster, t.id).await {
-                tracing::warn!(volume = %name, error = %e.message, "cannot delete the volume of a failed batch VM");
-            }
-        }
-        Err(e) => {
-            tracing::warn!(volume = %name, error = %e.message, "cannot delete the volume of a failed batch VM")
-        }
+    if volume.name != name {
+        return;
+    }
+    let result = async {
+        // 볼륨의 권한은 그 풀의 것이다(경로표 `Object(Volume, StorageAllocate)`와 같다).
+        let pool = crate::volumes::find_pool(state, &volume.spec.pool)?;
+        state
+            .authz
+            .require(&plan.owner, Privilege::StorageAllocate, &pool)?;
+        let (_, Json(t)) = Box::pin(crate::volumes::delete_volume(
+            State(state.clone()),
+            plan.owner.clone(),
+            Path(id.to_string()),
+        ))
+        .await?;
+        record(
+            state,
+            &plan.owner,
+            task,
+            "vm-batch.volume-delete",
+            "volume",
+            name,
+            format!("volume of a VM not created in VM batch (task {task})"),
+        );
+        crate::declarative::wait_task(&state.cluster, t.id).await
+    }
+    .await;
+    if let Err(e) = result {
+        tracing::warn!(volume = %name, error = %e.message, "cannot delete the volume of a failed batch VM");
     }
 }
 

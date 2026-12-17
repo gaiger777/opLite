@@ -425,7 +425,10 @@
       },
       "vm-batch": {
         "create": "VM 여러 대 만들기: {{key}} 만듦",
-        "failed": "VM 여러 대 만들기: {{key}} 만들지 못함"
+        "failed": "VM 여러 대 만들기: {{key}} 만들지 못함",
+        "rule": "VM 여러 대 만들기: 배치 규칙 {{key}} 만듦",
+        "volume": "VM 여러 대 만들기: 볼륨 {{key}} 만듦",
+        "volume-delete": "VM 여러 대 만들기: 만들지 못한 VM의 볼륨 {{key}} 지움"
       }
     },
     "ui": {
