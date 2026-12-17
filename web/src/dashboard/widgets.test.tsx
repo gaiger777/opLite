@@ -91,7 +91,7 @@ it("shows cluster charts, node load, top VMs, pools and alerts", async () => {
           ALERT,
           {
             ...ALERT,
-            rule_name: "vm-down",
+            rule_name: "default-vm-failed",
             severity: "warning",
             condition: "vm_failed",
             subject: { kind: "vm", id: "v1", name: "web", node: "node-a" },
@@ -113,6 +113,9 @@ it("shows cluster charts, node load, top VMs, pools and alerts", async () => {
   const items = within(list).getAllByRole("listitem");
   expect(items[0]).toHaveTextContent("Critical");
   expect(items[0]).toHaveTextContent("cpu-hot");
+  // 기본 안전 규칙은 규칙 이름 대신 조건 종류의 말
+  expect(items[1]).toHaveTextContent("VM failed");
+  expect(items[1]).not.toHaveTextContent("default-vm-failed");
   expect(items[1]).toHaveTextContent("vm/web@node-a");
   expect(items[1]).toHaveTextContent("Clearing");
   expect(within(alerts).getByRole("link", { name: "View all alerts" })).toHaveAttribute(
@@ -171,8 +174,7 @@ it("shows cluster charts, node load, top VMs, pools and alerts", async () => {
   );
   expect(await within(load).findByRole("img", { name: /^CPU, last 1 month:/ })).toBeInTheDocument();
   // (늦게 읽는 위젯이 따로 붙으면 같은 범위를 한 번 더 읽을 수 있다 — 범위만 본다.)
-  // ("자원 한눈에" 줄은 늘 24시간을 읽는다)
-  expect([...new Set(ranges)].sort()).toEqual(["day", "hour", "month"]);
+  expect([...new Set(ranges)].sort()).toEqual(["hour", "month"]);
 });
 
 it("does not raise alerts as toasts", async () => {

@@ -35,6 +35,8 @@ pub(crate) enum Role {
     Source,
     /// 받는 노드: 새로 만든 볼륨
     Target,
+    /// 디스크 옮기기(계획 121, 같은 노드 안 풀 사이): 원본(`source`)과 새 사본. 볼륨 기록의 지금 풀이 아닌 쪽이 남은 것이다.
+    Move,
 }
 
 /// 이 노드의 볼륨 파일 하나(풀 안에서 id로 찾는다)
@@ -48,12 +50,15 @@ pub(crate) struct RecordedVolume {
     /// 보지 않는다.
     #[serde(default)]
     pub created: bool,
+    /// 옮기기(`move`) 기록에서 원래 있던 볼륨인지(그 밖의 역할은 보지 않는다)
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub source: bool,
 }
 
 impl RecordedVolume {
     /// 정리·되돌리기가 이 항목의 파일을 지울 수 있는지
     fn deletable(&self, role: Role) -> bool {
-        role == Role::Source || self.created
+        role == Role::Source || self.created || (role == Role::Move && self.source)
     }
 }
 
@@ -193,6 +198,9 @@ pub(crate) fn decide(
     volume: impl Fn(Uuid) -> Option<Volume>,
     abandoned: Option<Uuid>,
 ) -> Cleanup {
+    if record.role == Role::Move {
+        return decide_move(record, &volume);
+    }
     let migrating = vm
         .and_then(|vm| vm.status.migration.as_ref())
         .filter(|m| abandoned != Some(m.task));
@@ -226,6 +234,26 @@ pub(crate) fn decide(
         Cleanup::DeleteUnused(delete)
     } else {
         Cleanup::Delete(delete)
+    }
+}
+
+/// 옮기기 기록(계획 121): 끝난 Task의 것만 부른다([`clean_up`]이 Task를 먼저 본다). 볼륨 기록의 지금 풀(노드는 보지 않는다 —
+/// 공유 풀의 볼륨은 다른 노드를 적을 수 있다)인 항목은 진짜 디스크이고 나머지 지울 수 있는 항목은 남은 사본이다. 볼륨 기록이
+/// 없으면(그새 지웠다) 새로 만든 사본만 지운다. 남은 사본은 도는 VM이 쓸 수 없는 위치다(끊긴 옮기기는 Task 정리가 먼저 맞췄다).
+fn decide_move(record: &DiskRecord, volume: &impl Fn(Uuid) -> Option<Volume>) -> Cleanup {
+    let delete: Vec<RecordedVolume> = record
+        .volumes
+        .iter()
+        .filter(|v| match volume(v.id) {
+            Some(r) => r.spec.pool != v.pool && v.deletable(Role::Move),
+            None => v.created && !v.source,
+        })
+        .cloned()
+        .collect();
+    if delete.is_empty() {
+        Cleanup::Forget
+    } else {
+        Cleanup::DeleteUnused(delete)
     }
 }
 
@@ -273,6 +301,17 @@ pub(crate) async fn clean_up(
                 continue;
             }
         };
+        // 옮기기 기록은 그 Task가 끝난 뒤에 본다(도는 동안은 Task가 맡는다).
+        if record.role == Role::Move {
+            match cluster.get::<orbivisor_types::task::TaskSpec>(record.task) {
+                Ok(Some(t)) if !t.status.state.is_finished() => continue,
+                Ok(_) => {}
+                Err(e) => {
+                    tracing::warn!(task = %record.task, error = %e, "cannot read task");
+                    continue;
+                }
+            }
+        }
         let volume = |id| volumes.iter().find(|v| v.id == id).cloned();
         let (mut delete, unused) = match decide(&record, me, current.as_ref(), volume, abandoned) {
             Cleanup::Keep => continue,
@@ -417,6 +456,7 @@ mod tests {
         let mut v: Volume = Resource::new(
             "root",
             VolumeSpec {
+                shared: false,
                 encryption: None,
                 pool: pool.into(),
                 size_bytes: 1 << 30,
@@ -435,6 +475,7 @@ mod tests {
             task: Uuid::now_v7(),
             role,
             volumes: vec![RecordedVolume {
+                source: false,
                 id: volume.id,
                 pool: "local".into(),
                 format: ImageFormat::Qcow2,
@@ -666,6 +707,7 @@ mod tests {
         // 만든 항목만 지운다.
         let other = volume("local", source);
         r.volumes.push(RecordedVolume {
+            source: false,
             id: other.id,
             pool: "local".into(),
             format: ImageFormat::Qcow2,

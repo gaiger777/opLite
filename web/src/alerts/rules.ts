@@ -199,8 +199,16 @@ export const SDN_DEFAULTS: readonly {
   kind: ConditionKind;
   severity: Severity;
   forSecs: number;
+  /** 같은 조건을 맡는 기본 안전 규칙 — 있으면 서버가 만들지 않는다(`COVERED_BY_DEFAULT`) */
+  coveredBy?: string;
 }[] = [
-  { name: "sdn-quorum-lost", kind: "sdn_quorum_lost", severity: "critical", forSecs: 0 },
+  {
+    name: "sdn-quorum-lost",
+    kind: "sdn_quorum_lost",
+    severity: "critical",
+    forSecs: 0,
+    coveredBy: "default-sdn-quorum-lost",
+  },
   { name: "sdn-central-down", kind: "sdn_central_down", severity: "warning", forSecs: 60 },
   { name: "sdn-chassis-down", kind: "sdn_chassis_down", severity: "warning", forSecs: 60 },
   {
@@ -219,6 +227,14 @@ export const SDN_DEFAULTS: readonly {
   },
   { name: "sdn-lb-member-down", kind: "sdn_lb_member_down", severity: "warning", forSecs: 30 },
 ];
+
+/** 이미 있는 규칙 이름에 기본 안전 규칙이 맡아 만들지 않을 권하는 규칙 이름을 더한다(묶음 대화상자의 "이미 있음") */
+export function takenDefaults(defaults: typeof SDN_DEFAULTS, names: readonly string[]): string[] {
+  const covered = defaults
+    .filter((r) => r.coveredBy && names.includes(r.coveredBy))
+    .map((r) => r.name);
+  return [...names, ...covered];
+}
 
 /** "링크 경보 켜기"(계획 75 §3.4, 서버 `link_default_rules`)가 만드는 권하는 규칙 */
 export const LINK_DEFAULTS: typeof SDN_DEFAULTS = [

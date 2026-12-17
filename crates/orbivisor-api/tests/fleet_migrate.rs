@@ -126,6 +126,7 @@ async fn pair(backend: Value, shared: bool) -> (Pair, Uuid, Uuid) {
     let mut volume: Volume = Resource::new(
         "web-root",
         VolumeSpec {
+            shared: false,
             encryption: None,
             pool: "store".into(),
             size_bytes: 1 << 20,

@@ -816,6 +816,7 @@ pub async fn create_snapshot(
         )));
     }
     let vm = lookup::<VmSpec>(&state.cluster, &key)?;
+    crate::shared_disks::refuse_shared(&vm, "taking a snapshot")?;
     if query.dry_run {
         audit.quiet();
         let (memory, reserves) = plan_create(&state, &vm, req.memory, false)?;

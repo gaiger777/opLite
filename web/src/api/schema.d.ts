@@ -526,7 +526,8 @@ export interface paths {
          * "SDN 경보 켜기"(계획 67 §11): 권하는 SDN 규칙 여덟을 한 번에 만든다 — `sdn-quorum-lost` critical 0초,
          *     `sdn-central-down`·`sdn-chassis-down` warning 60초, `sdn-gateway-unavailable` critical 30초, `sdn-gateway-failover` info,
          *     `sdn-sync-failed` warning 120초, `sdn-physnet-not-ready` warning 60초, `sdn-lb-member-down` warning 30초. 같은 이름의
-         *     규칙이 있으면 건드리지 않는다. 만든 뒤는 보통 규칙이다. admin만 쓰고 모든 노드가 `notifications`·`sdn-services`를 알아야
+         *     규칙이 있으면 건드리지 않는다. 같은 조건을 맡는 기본 안전 규칙(`default-sdn-quorum-lost`)이 있으면 `sdn-quorum-lost`는
+         *     만들지 않고 `existing`에 넣는다. 만든 뒤는 보통 규칙이다. admin만 쓰고 모든 노드가 `notifications`·`sdn-services`를 알아야
          *     한다.
          */
         post: operations["create_sdn_default_rules"];
@@ -6587,6 +6588,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/tasks/{key}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 도는 Task를 취소한다(202, 계획 121): 디스크 옮기기(`volume-move`)와 마이그레이션(`vm-migrate`)의 시작 전·`queued`·
+         *     `copying-disks` 단계. 실행기가 디스크 복사를 끊고 원본을 그대로 둔 채 Task를 `failed`(`task_cancelled`)로 끝낸다. 그 밖은
+         *     409 `not_cancellable`. 권한은 그 Task를 만드는 권한이다(마이그레이션은 VM의 `vm.migrate`, 옮기기는 볼륨 풀의
+         *     `storage.allocate`).
+         */
+        post: operations["cancel_task"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/telemetry/preview": {
         parameters: {
             query?: never;
@@ -8595,6 +8618,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/volumes/{key}/move": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 볼륨을 다른 풀로 옮길 Task(`volume-move`)를 돌려준다(202, 계획 121). 켜진 VM이 쓰면 그 노드에서 멈추지 않고, 아니면
+         *     복사해서 옮긴다. 볼륨 id·이름은 그대로다. 막는 까닭은 미리보기의 `problems`와 같다(첫 것의 코드).
+         */
+        post: operations["move_volume"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/volumes/{key}/move/-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 볼륨을 다른 풀로 옮길 계획을 미리 본다(200, 계획 121). 아무것도 바꾸지 않는다. 막는 까닭은 `problems`에 적는다. */
+        post: operations["preview_move"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/volumes/{key}/resize": {
         parameters: {
             query?: never;
@@ -8653,6 +8713,29 @@ export interface paths {
          *     데이터 형식·기능과 상관없이 모든 판이 그대로 저장한다.
          */
         put: operations["set_volume_role"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/volumes/{key}/shared": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * 볼륨을 공유 디스크로 바꾸거나 되돌린다(200, 계획 121). 공유 볼륨은 여러 VM이 함께 붙이고(QEMU `share-rw`, 호스트 캐시
+         *     없음, 범주 없는 SELinux 라벨) 그 VM들은 스냅샷·백업·복제·내보내기를 하지 않는다. 켜려면 공유 풀의 raw 디스크이고
+         *     암호화·연결 복제·볼륨 스냅샷이 없어야 한다(400·409 `volume_has_snapshots`). 끄려면 붙은 VM이 하나 이하여야 한다(409
+         *     `volume_in_use`). 붙은 VM이 켜져 있으면 409 `vm_running`(QEMU가 연 방식은 켜는 동안 바꿀 수 없다). 볼륨 풀의
+         *     `storage.allocate`(경로표).
+         */
+        put: operations["set_volume_shared"];
         post?: never;
         delete?: never;
         options?: never;
@@ -12953,6 +13036,11 @@ export interface components {
                 format: components["schemas"]["ImageFormat"];
                 /** @description StoragePool 리소스 이름 */
                 pool: string;
+                /**
+                 * @description 공유 볼륨(계획 121): 여러 VM이 함께 쓰기로 붙인다(공유 풀의 raw 디스크만, 암호화·연결 복제 아님). 거짓이면 쓰지 않아 옛
+                 *     노드도 볼륨을 푼다(넣기는 기능 `shared-disks` 뒤).
+                 */
+                shared?: boolean;
                 /** Format: int64 */
                 size_bytes: number;
             };
@@ -13334,6 +13422,11 @@ export interface components {
              *     VM을 푼다.
              */
             serial?: string;
+            /**
+             * @description 공유 볼륨의 디스크(계획 121): API가 볼륨의 `shared`로 채운다(요청 값은 무시). 이 줄의 볼륨은 클러스터 배타 값이 아니어서
+             *     여러 VM이 함께 붙인다. 거짓이면 쓰지 않는다.
+             */
+            shared?: boolean;
             /** @description Volume 리소스 이름 */
             volume: string;
             /**
@@ -21363,6 +21456,11 @@ export interface components {
                     format: components["schemas"]["ImageFormat"];
                     /** @description StoragePool 리소스 이름 */
                     pool: string;
+                    /**
+                     * @description 공유 볼륨(계획 121): 여러 VM이 함께 쓰기로 붙인다(공유 풀의 raw 디스크만, 암호화·연결 복제 아님). 거짓이면 쓰지 않아 옛
+                     *     노드도 볼륨을 푼다(넣기는 기능 `shared-disks` 뒤).
+                     */
+                    shared?: boolean;
                     /** Format: int64 */
                     size_bytes: number;
                 };
@@ -22259,6 +22357,13 @@ export interface components {
             node?: string;
             /** @description 노드 로컬 풀의 디스크를 복사해 둘 대상 노드의 풀. 없으면 디스크마다 같은 이름의 풀이다. */
             pool?: string | null;
+            /**
+             * @description 디스크마다 대상 풀(계획 121, 기능 `disk-move`): 디스크 볼륨 이름(또는 id) → 대상 노드의 풀. 적지 않은 디스크는
+             *     `pool`(없으면 같은 이름의 풀)이다. 노드 로컬 풀의 디스크(복사하는 것)만 적을 수 있다(아니면 400).
+             */
+            pools?: {
+                [key: string]: string;
+            };
         };
         /** @description 끝나지 않은 이전 계획에 든 원본 VM(같은 VM은 계획 하나에만) */
         MigratingVm: {
@@ -22499,6 +22604,48 @@ export interface components {
             quota?: components["schemas"]["MoveQuotaPreview"];
         };
         /**
+         * @description 옮기는 방식
+         * @enum {string}
+         */
+        MoveMode: "live" | "offline";
+        /** @description 옮기기 계획(`POST /volumes/{key}/move/-preview`의 답) */
+        MovePlan: {
+            /**
+             * Format: int64
+             * @description 대상 노드가 알린 대상 풀의 남은 공간(모르면 없음)
+             */
+            available_bytes?: number;
+            /** @description 연결 복제를 옮기면 평탄화된다 */
+            flattens: boolean;
+            from_format: components["schemas"]["ImageFormat"];
+            from_pool: string;
+            mode: components["schemas"]["MoveMode"];
+            /**
+             * Format: int64
+             * @description 대상 풀에 필요한 공간 어림(할당된 크기, 연결 복제는 가상 크기 — 평탄화된다)
+             */
+            need_bytes: number;
+            /**
+             * Format: uuid
+             * @description 실행할 노드(정하지 못하면 없음)
+             */
+            node?: string;
+            node_name?: string;
+            problems: components["schemas"]["MoveProblem"][];
+            /** Format: int64 */
+            size_bytes: number;
+            to_format: components["schemas"]["ImageFormat"];
+            to_pool: string;
+            /** @description 볼륨을 쓰는 VM(공유 볼륨이면 첫 VM) */
+            vm?: string;
+            volume: string;
+        };
+        /** @description 막는 까닭 하나(옮기기 끝점은 첫 것을 그 코드로 돌려준다) */
+        MoveProblem: {
+            code: string;
+            message: string;
+        };
+        /**
          * @description 옮기기 미리 보기의 할당량(계획 83 `dry_run`): 대상 폴더 하위 트리의 전·후 사용량과, 대상과 그 조상 가운데 할당량
          *     있는 폴더(볼 수 있는 것, 가까운 것부터)의 전·후
          */
@@ -22514,6 +22661,11 @@ export interface components {
          * @enum {string}
          */
         MoveReason: "balance" | "rule";
+        /** @description `POST /volumes/{key}/move`(`/-preview`)의 본문 */
+        MoveRequest: {
+            /** @description 대상 풀 이름 */
+            pool: string;
+        };
         /** @description 항목 하나의 결과 */
         MoveResult: {
             /** @description 실패한 이유(`code`·`message`) */
@@ -29621,6 +29773,11 @@ export interface components {
                 format: components["schemas"]["ImageFormat"];
                 /** @description StoragePool 리소스 이름 */
                 pool: string;
+                /**
+                 * @description 공유 볼륨(계획 121): 여러 VM이 함께 쓰기로 붙인다(공유 풀의 raw 디스크만, 암호화·연결 복제 아님). 거짓이면 쓰지 않아 옛
+                 *     노드도 볼륨을 푼다(넣기는 기능 `shared-disks` 뒤).
+                 */
+                shared?: boolean;
                 /** Format: int64 */
                 size_bytes: number;
             };
@@ -30826,6 +30983,10 @@ export interface components {
              * @description 그 풀 볼륨의 실제 사용(`status.allocated_bytes` 합 — 모르는 볼륨은 0). 이 칸 전의 서버에는 없다.
              */
             volumes_used_bytes?: number;
+        };
+        /** @description `PUT /volumes/{key}/shared`의 본문 */
+        SharedRequest: {
+            shared: boolean;
         };
         /** @description 한 노드에서 본 공유 VG(계획 91-4 §9.2) */
         SharedVgState: {
@@ -32308,6 +32469,13 @@ export interface components {
              *     옛 노드도 읽는다.
              */
             pool?: string;
+            /**
+             * @description 디스크마다의 대상 풀(계획 121): 볼륨 id → `node`의 풀. 여기 없는 디스크는 `pool`(없으면 같은 이름)이다. 비면 쓰지
+             *     않아 옛 노드도 읽는다(넣기는 기능 `disk-move` 뒤).
+             */
+            pools?: {
+                [key: string]: string;
+            };
         } | {
             /** Format: uuid */
             from: string;
@@ -32626,6 +32794,10 @@ export interface components {
         } | {
             /** @enum {string} */
             kind: "vm-decrypt";
+        } | {
+            /** @enum {string} */
+            kind: "volume-move";
+            pool: string;
         } | {
             /** @enum {string} */
             kind: "backup-api-session";
@@ -35745,6 +35917,11 @@ export interface components {
             format: components["schemas"]["ImageFormat"];
             /** @description StoragePool 리소스 이름 */
             pool: string;
+            /**
+             * @description 공유 볼륨(계획 121): 여러 VM이 함께 쓰기로 붙인다(공유 풀의 raw 디스크만, 암호화·연결 복제 아님). 거짓이면 쓰지 않아 옛
+             *     노드도 볼륨을 푼다(넣기는 기능 `shared-disks` 뒤).
+             */
+            shared?: boolean;
             /** Format: int64 */
             size_bytes: number;
         };
@@ -50258,6 +50435,36 @@ export interface operations {
             };
         };
     };
+    cancel_task: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description task id */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     preview_telemetry: {
         parameters: {
             query?: never;
@@ -54305,6 +54512,74 @@ export interface operations {
             };
         };
     };
+    move_volume: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MoveRequest"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    preview_move: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MoveRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MovePlan"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     resize_volume: {
         parameters: {
             query?: never;
@@ -54394,6 +54669,40 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    set_volume_shared: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SharedRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource"];
+                };
             };
             "4XX": {
                 headers: {

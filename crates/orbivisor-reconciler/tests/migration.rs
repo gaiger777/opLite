@@ -214,6 +214,7 @@ async fn taking_over_a_copied_disk_moves_the_volume_record_first() {
     let mut volume: Volume = Resource::new(
         "data",
         VolumeSpec {
+            shared: false,
             encryption: None,
             pool: "local".into(),
             size_bytes: 1 << 20,
@@ -301,6 +302,7 @@ async fn leftover_disk_mirrors_are_cleared_before_the_mark() {
         format: ImageFormat::Qcow2,
     };
     let mirror = MirrorOptions {
+        cancel: None,
         speed: None,
         timeout: Duration::from_secs(60),
         stall: Duration::from_secs(60),
@@ -344,6 +346,7 @@ async fn the_mark_is_cleared_when_mirrors_cannot_be_cleared() {
             format: ImageFormat::Qcow2,
         };
         let mirror = MirrorOptions {
+            cancel: None,
             speed: None,
             timeout: Duration::from_secs(60),
             stall: Duration::from_secs(60),

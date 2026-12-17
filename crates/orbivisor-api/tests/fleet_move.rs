@@ -139,6 +139,7 @@ async fn pair(nfs: bool, tweak: impl FnOnce(axum::Router) -> axum::Router) -> Pa
     let mut v = Resource::new(
         "web-root",
         VolumeSpec {
+            shared: false,
             encryption: None,
             pool: "local".into(),
             size_bytes: data.len() as u64,

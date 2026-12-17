@@ -32,6 +32,7 @@
       "POST /auth/login": "로그인",
       "POST /auth/login/second-factor": "로그인 2단계 인증",
       "POST /auth/logout": "로그아웃",
+      "POST /auth/tokens/self/rotate": "API 토큰 스스로 교체",
       "GET /auth/oidc/callback": "SSO(OIDC) 로그인",
       "POST /backup-jobs": "백업 일정 만들기",
       "DELETE /backup-jobs/{key}": "백업 일정 {{key}} 지우기",
@@ -171,6 +172,7 @@
       "POST /realms/{key}/actions/test": "로그인 영역 {{key}} 연결 시험",
       "POST /remotes": "원격 클러스터 더하기",
       "POST /remotes/probe": "원격 클러스터 연결 확인",
+      "POST /remotes/token": "원격 클러스터 토큰 받기(아이디·암호)",
       "PUT /remotes/{key}": "원격 클러스터 {{key}} 바꾸기",
       "DELETE /remotes/{key}": "원격 클러스터 {{key}} 지우기",
       "POST /remotes/{key}/actions/refresh": "원격 클러스터 {{key}} 다시 읽기",
@@ -210,6 +212,7 @@
       "POST /license/keys/preview": "라이선스 키 미리 보기",
       "DELETE /license/keys/{key}": "라이선스 키 지우기",
       "POST /telemetry/reset-id": "사용 통계 id 새로 만들기",
+      "POST /tasks/{key}/cancel": "작업 {{key}} 취소",
       "POST /tokens": "API 토큰 만들기",
       "DELETE /tokens/{key}": "API 토큰 {{key}} 지우기",
       "POST /uploads": "파일 올리기 시작(나눠 올리기)",
@@ -295,6 +298,9 @@
       "DELETE /volumes/{key}": "볼륨 {{key}} 지우기",
       "POST /volumes/{key}/flatten": "볼륨 {{key}} 원본에서 떼기(flatten)",
       "POST /volumes/{key}/resize": "볼륨 {{key}} 크기 늘리기",
+      "POST /volumes/{key}/move": "볼륨 {{key}} 다른 풀로 옮기기",
+      "POST /volumes/{key}/move/-preview": "볼륨 {{key}} 옮기기 미리 보기",
+      "PUT /volumes/{key}/shared": "볼륨 {{key}} 공유 켜기·끄기",
       "POST /ai/conversations": "AI 도우미에게 묻기(새 대화)",
       "DELETE /ai/conversations/{id}": "AI 도우미 대화 지우기",
       "POST /ai/conversations/{id}/cancel": "AI 도우미 답 멈추기",
@@ -343,6 +349,9 @@
       "hotplug": "켠 채로 장치 붙이기"
     },
     "system": {
+      "alert-rule": {
+        "fold": "겹친 경보 규칙 {{key}} 걷기 — 기본 규칙이 같은 일을 함"
+      },
       "placement": {
         "move": "균형 조정기의 자동 옮기기 — VM {{key}}"
       },

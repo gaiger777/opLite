@@ -134,3 +134,22 @@ it("adds alerts that started in the window and still fire, once, with their seve
   });
   expect(silent.map((r) => [r.title, r.tone])).toEqual([["pool-full · local", "warning"]]);
 });
+
+it("names alert rules with the given title, from the condition when the alert is active", () => {
+  const seen: [string, string | undefined][] = [];
+  const rows = recentRows({
+    tasks: [],
+    records: [rec(2 * HOUR, "firing", "default-sdn-quorum-lost", "sdn")],
+    active: [alert(NOW - HOUR, "warning", "default-pool-usage")],
+    now: NOW,
+    ruleTitle: (name, condition) => {
+      seen.push([name, condition]);
+      return name.toUpperCase();
+    },
+  });
+  expect(rows.map((r) => r.title)).toEqual([
+    "DEFAULT-POOL-USAGE · local",
+    "DEFAULT-SDN-QUORUM-LOST · sdn",
+  ]);
+  expect(seen).toContainEqual(["default-pool-usage", "pool_usage"]);
+});

@@ -54,6 +54,7 @@ async fn setup() -> Env {
         let mut v: Volume = Resource::new(
             name,
             VolumeSpec {
+                shared: false,
                 encryption: None,
                 pool: "local".into(),
                 size_bytes: MIB,

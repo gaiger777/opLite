@@ -52,6 +52,7 @@ async fn setup() -> (Env, Arc<FakeStorage>) {
         let mut volume: Volume = Resource::new(
             name,
             VolumeSpec {
+                shared: false,
                 encryption: None,
                 pool: "local".into(),
                 size_bytes: 1 << 20,
@@ -113,6 +114,7 @@ async fn running_vm(env: &Env, admin: &Client, name: &str, tweak: impl FnOnce(&m
 
 fn scsi(volume: &str, serial: &str, wwn: u64) -> DiskSpec {
     DiskSpec {
+        shared: false,
         read_only: false,
         volume: volume.into(),
         bus: DiskBus::Scsi,

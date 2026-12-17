@@ -1861,6 +1861,7 @@ mod tests {
         Resource::new(
             name,
             VolumeSpec {
+                shared: false,
                 encryption: None,
                 pool: "local".into(),
                 size_bytes: 1 << 30,

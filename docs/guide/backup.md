@@ -2584,6 +2584,11 @@ orbivisorctl vmware vm revert wave1-db01 --confirm db01 --wait   # 대상 VM을 
   않는다)와 VMware 쪽 표(`vmware_snapshots`·`vmware_ft`·`vmware_template`·`vmware_rdm`·`vmware_independent_disk`·`vmware_multi_writer`·
   `vmware_needs_vddk`(vSAN·vVols)·`vmware_powered_on`(차가운)·`vmware_no_tools`(따뜻한 + 게스트 종료, 경고)·`vmware_restricted`(무료
   ESXi) …)를 칸(`source`·`disks.N`·`nics.N`·`guest` …)과 함께 준다. 매핑되지 않은 네트워크는 막힘이다(`network_unmapped`).
+- **multi-writer 디스크(계획 121).** 차가운 이전에서 같은 계획의 VM들이 함께 쓰는 vmdk는 [공유 볼륨](storage.md#공유-디스크여러-vm이-함께-쓰기)
+  하나(raw)가 된다: 끝나지 않은 같은 디스크 항목 가운데 이름이 앞인 항목이 복사하고, 나머지는 복사하지 않고 그 볼륨이 준비되면 붙인다
+  (먼저 전환하면 "shared disk … is not copied yet"로 멈추고 원본은 그대로 — 다시 전환). 대상 풀이 공유 풀이 아니면
+  `vmware_multi_writer_pool`, 계획 밖 VM도 쓰면 `vmware_multi_writer_outside`, 따뜻한 이전은 그대로 `vmware_multi_writer`로 막는다.
+  정리는 다른 VM이 붙인 공유 볼륨을 지우지 않는다.
 
 **전환 점검표.**
 

@@ -378,6 +378,7 @@ impl TemplateDraft {
             firmware: self.firmware.unwrap_or_default(),
             machine: self.machine.unwrap_or_else(|| Arch::native().machine()),
             disks: vec![DiskSpec {
+                shared: false,
                 read_only: false,
                 serial: None,
                 wwn: None,
@@ -689,6 +690,7 @@ mod tests {
         assert_eq!(
             spec.disks,
             [DiskSpec {
+                shared: false,
                 read_only: false,
                 serial: None,
                 wwn: None,

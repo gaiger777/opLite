@@ -139,7 +139,8 @@ export function describeTask(
   // 단순 → SDN 옮기기(계획 67)의 걸음(start·rollback·finish — 번역한 낱말)
   const step = op.kind === "network-migrate" ? t(`migration.taskStep.${op.step}`) : undefined;
   const device = op.kind === "ceph-osd-add" ? op.device : undefined;
-  const pool = op.kind === "ceph-pool-create" ? op.pool : undefined;
+  // Ceph 풀 만들기, 볼륨 옮기기(계획 121)의 대상 풀
+  const pool = op.kind === "ceph-pool-create" || op.kind === "volume-move" ? op.pool : undefined;
   const name = op.kind === "ceph-pool-create" ? op.name : undefined;
   const size = op.kind === "ceph-pool-create" ? op.size : undefined;
   // 클러스터 CPU 기준 기록(계획 63): 아키텍처와 앞·새 모델(없으면 "없음")

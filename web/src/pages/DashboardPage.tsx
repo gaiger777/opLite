@@ -36,7 +36,6 @@ import {
 } from "@/dashboard/layout";
 import { NodeStripWidget } from "@/dashboard/NodeStripWidget";
 import { Recent24h } from "@/dashboard/Recent24h";
-import { ResourceLine } from "@/dashboard/ResourceLine";
 import { RESOURCE_ROW_HOLD } from "@/dashboard/resourceRow";
 import { PoolUsageWidget } from "@/dashboard/PoolUsageWidget";
 import { WidgetCard } from "@/dashboard/WidgetCard";
@@ -265,15 +264,12 @@ function Dashboard() {
   const items = useAttentionItems(health.tiles, !first);
   const [, setSnoozed] = useState(0);
   const onSnooze = () => setSnoozed((n) => n + 1);
-  // 두 칸(지금 처리할 것 · 지난 24시간)과 자원 줄: 넓은 화면(1024px~)은 두 칸 나란히, 좁으면 차례로 쌓인다
+  // 두 칸(지금 처리할 것 · 지난 24시간): 넓은 화면(1024px~)은 두 칸 나란히, 좁으면 차례로 쌓인다
   const now = (
-    <>
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <Attention items={items} onSnooze={onSnooze} />
-        <Recent24h />
-      </div>
-      {clusterRead && <ResourceLine />}
-    </>
+    <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+      <Attention items={items} onSnooze={onSnooze} />
+      <Recent24h />
+    </div>
   );
   const [saved, setLayoutState] = useState<HomeLayout>(() => readLayout(user));
   // 에너지 카드는 전력 원천이 있는 노드가 있을 때만 배치에 든다(없는 클러스터는 계획 93 전과 같은 화면·요청)
@@ -317,7 +313,7 @@ function Dashboard() {
   const widget = (id: WidgetId): React.ReactNode => {
     switch (id) {
       case "health":
-        // 상태 띠 → 두 칸 → 자원 줄(계획 115 — 출근 첫 화면이 한 화면에)
+        // 상태 띠 → 두 칸(계획 115 — 출근 첫 화면이 한 화면에)
         return (
           <div className="flex flex-col gap-4">
             <HealthStrip tiles={health.tiles} versions={health.versions} />

@@ -32,6 +32,7 @@
       "POST /auth/login": "Sign in",
       "POST /auth/login/second-factor": "Sign in: second factor",
       "POST /auth/logout": "Sign out",
+      "POST /auth/tokens/self/rotate": "Rotate own API token",
       "GET /auth/oidc/callback": "Single sign-on (OIDC)",
       "POST /backup-jobs": "Create a backup schedule",
       "DELETE /backup-jobs/{key}": "Delete backup schedule {{key}}",
@@ -171,6 +172,7 @@
       "POST /realms/{key}/actions/test": "Test sign-in realm {{key}}",
       "POST /remotes": "Add a remote cluster",
       "POST /remotes/probe": "Probe a remote cluster",
+      "POST /remotes/token": "Get a remote cluster token (username and password)",
       "PUT /remotes/{key}": "Change remote cluster {{key}}",
       "DELETE /remotes/{key}": "Delete remote cluster {{key}}",
       "POST /remotes/{key}/actions/refresh": "Refresh remote cluster {{key}}",
@@ -210,6 +212,7 @@
       "POST /license/keys/preview": "Preview a license key",
       "DELETE /license/keys/{key}": "Remove a license key",
       "POST /telemetry/reset-id": "Reset the telemetry id",
+      "POST /tasks/{key}/cancel": "Cancel task {{key}}",
       "POST /tokens": "Create an API token",
       "DELETE /tokens/{key}": "Delete API token {{key}}",
       "POST /uploads": "Start a file upload (in parts)",
@@ -295,6 +298,9 @@
       "DELETE /volumes/{key}": "Delete volume {{key}}",
       "POST /volumes/{key}/flatten": "Flatten volume {{key}}",
       "POST /volumes/{key}/resize": "Resize volume {{key}}",
+      "POST /volumes/{key}/move": "Move volume {{key}} to another pool",
+      "POST /volumes/{key}/move/-preview": "Preview moving volume {{key}}",
+      "PUT /volumes/{key}/shared": "Turn sharing on or off for volume {{key}}",
       "POST /ai/conversations": "Ask the AI assistant (new conversation)",
       "DELETE /ai/conversations/{id}": "Delete an AI assistant conversation",
       "POST /ai/conversations/{id}/cancel": "Stop an AI assistant answer",
@@ -343,6 +349,9 @@
       "hotplug": "Hot-plug devices into"
     },
     "system": {
+      "alert-rule": {
+        "fold": "Removed duplicate alert rule {{key}} — a default rule covers it"
+      },
       "placement": {
         "move": "Automatic move by the balancer — VM {{key}}"
       },

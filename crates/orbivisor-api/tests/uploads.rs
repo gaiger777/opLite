@@ -314,6 +314,7 @@ async fn opening_checks_like_the_one_shot_upload() {
     let taken = Resource::new(
         "taken",
         VolumeSpec {
+            shared: false,
             encryption: None,
             pool: "local".into(),
             size_bytes: 1 << 20,

@@ -1,0 +1,334 @@
+//! 계획 121: 디스크 옮기기(`POST /volumes/{key}/move`·`/-preview`, Task 취소)와 공유 디스크(`shared` 볼륨, 여러 VM이 붙이기).
+//! Mock 하이퍼바이저와 가짜 저장소(FakeStorage)로 돈다.
+
+mod common;
+
+use std::sync::Arc;
+
+use common::{Client, Env, FakeStorage, vm_request};
+use orbivisor_types::resource::Resource;
+use orbivisor_types::runtime::ImageFormat;
+use orbivisor_types::storage::{PoolBackend, StoragePoolSpec, Volume, VolumePhase, VolumeSpec};
+use orbivisor_types::vm::VmSpec;
+use reqwest::StatusCode;
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+const MIB: u64 = 1 << 20;
+
+/// dir 풀 `local`·`other`(이 노드)·`nas`(공유 표시 dir), Task 실행기가 가짜 저장소를 쓰는 환경과 Ready 볼륨 `boot`·`data`
+/// (qcow2, `local`)·`quorum`(raw, `nas`)
+async fn setup() -> (Env, Arc<FakeStorage>) {
+    let mut env = Env::start().await;
+    for (pool, shared) in [("local", false), ("other", false), ("nas", true)] {
+        let p = Resource::new(
+            pool,
+            StoragePoolSpec {
+                backend: PoolBackend::Dir {
+                    path: env.dir.path().join(pool),
+                },
+                nodes: vec![],
+                shared,
+                backups: false,
+                folder: None,
+                backup_lock_days: None,
+            },
+        );
+        env.cluster.create(&p).await.unwrap();
+        env.pool_ready(pool).await;
+    }
+    let storage = Arc::new(FakeStorage::default());
+    for (name, pool, format) in [
+        ("boot", "local", ImageFormat::Qcow2),
+        ("data", "local", ImageFormat::Qcow2),
+        ("quorum", "nas", ImageFormat::Raw),
+    ] {
+        let mut volume: Volume = Resource::new(
+            name,
+            VolumeSpec {
+                shared: false,
+                encryption: None,
+                pool: pool.into(),
+                size_bytes: MIB,
+                format,
+                content: Default::default(),
+                base: None,
+            },
+        );
+        volume.status.phase = VolumePhase::Ready;
+        volume.status.node = Some(env.node);
+        env.cluster.create(&volume).await.unwrap();
+        storage.set_size(volume.id, MIB);
+    }
+    env.stop_runner().await;
+    env.start_runner_with(storage.clone()).await;
+    (env, storage)
+}
+
+fn volume(env: &Env, name: &str) -> Volume {
+    env.cluster
+        .get_by_name::<VolumeSpec>(name)
+        .unwrap()
+        .unwrap()
+}
+
+fn succeeded(task: &Value) {
+    assert_eq!(task["status"]["state"], "succeeded", "{task}");
+}
+
+fn code(body: &Value) -> &str {
+    body["code"].as_str().unwrap_or_default()
+}
+
+/// 디스크 `disks`(볼륨 이름)를 가진 VM `name`을 만든다(켜지 않는다).
+async fn vm(admin: &Client, name: &str, disks: &[&str]) -> Uuid {
+    let mut req = vm_request(name);
+    req["spec"]["disks"] = json!(
+        disks
+            .iter()
+            .map(|d| json!({ "volume": d, "bus": "virtio-blk" }))
+            .collect::<Vec<_>>()
+    );
+    let (status, vm) = admin.post("/vms", req).await;
+    assert_eq!(status, StatusCode::CREATED, "{vm}");
+    vm["id"].as_str().unwrap().parse().unwrap()
+}
+
+/// 미리보기는 옮기기와 같은 판단이다: 꺼진 VM의 디스크는 오프라인, 같은 풀·없는 풀은 막는다.
+#[tokio::test]
+async fn preview_shows_the_plan_and_its_problems() {
+    let (env, _) = setup().await;
+    let admin = env.admin().await;
+    vm(&admin, "web", &["boot"]).await;
+    let (status, plan) = admin
+        .post("/volumes/boot/move/-preview", json!({ "pool": "other" }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{plan}");
+    assert_eq!(plan["mode"], "offline");
+    assert_eq!(plan["vm"], "web");
+    assert_eq!(plan["from_pool"], "local");
+    assert_eq!(plan["to_pool"], "other");
+    assert_eq!(plan["to_format"], "qcow2");
+    assert_eq!(plan["node"], env.node.to_string());
+    assert_eq!(plan["problems"], json!([]));
+    // 같은 풀은 문제 줄, 옮기기는 그 코드로 거절한다.
+    let (status, plan) = admin
+        .post("/volumes/boot/move/-preview", json!({ "pool": "local" }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{plan}");
+    assert_eq!(plan["problems"].as_array().unwrap().len(), 1, "{plan}");
+    let (status, body) = admin
+        .post("/volumes/boot/move", json!({ "pool": "local" }))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let (status, body) = admin
+        .post("/volumes/boot/move/-preview", json!({ "pool": "nope" }))
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+}
+
+/// 꺼진 VM의 디스크는 복사해 옮긴다: 볼륨 id·이름은 그대로, 풀이 바뀌고 원본 파일은 지운다.
+#[tokio::test]
+async fn a_stopped_disk_is_copied_to_the_new_pool() {
+    let (env, storage) = setup().await;
+    let admin = env.admin().await;
+    let id = vm(&admin, "web", &["boot"]).await;
+    let before = volume(&env, "boot");
+    let (status, task) = admin
+        .post("/volumes/boot/move", json!({ "pool": "other" }))
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+    assert_eq!(task["spec"]["op"]["kind"], "volume-move", "{task}");
+    assert_eq!(task["spec"]["op"]["pool"], "other", "{task}");
+    succeeded(&admin.wait_task(&task).await);
+    let after = volume(&env, "boot");
+    assert_eq!(after.id, before.id);
+    assert_eq!(after.spec.pool, "other");
+    assert_eq!(after.spec.format, ImageFormat::Qcow2);
+    assert!(storage.calls().contains(&("copy", before.id)));
+    assert!(storage.deleted().contains(&before.id));
+    let spec = env.cluster.get::<VmSpec>(id).unwrap().unwrap().spec;
+    assert_eq!(spec.disks[0].volume, "boot");
+    // 붙지 않은 볼륨도 옮긴다.
+    let (status, task) = admin
+        .post("/volumes/data/move", json!({ "pool": "other" }))
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+    succeeded(&admin.wait_task(&task).await);
+    assert_eq!(volume(&env, "data").spec.pool, "other");
+}
+
+/// 켜진 VM의 디스크는 멈추지 않고 옮긴다(드라이버 `move_disk`). 취소하면 원본에 그대로 둔다(`task_cancelled`).
+#[tokio::test]
+async fn a_running_disk_moves_live_and_can_be_cancelled() {
+    let (env, _) = setup().await;
+    let admin = env.admin().await;
+    vm(&admin, "web", &["boot", "data"]).await;
+    succeeded(&admin.act("web", "start").await);
+    let (status, plan) = admin
+        .post("/volumes/data/move/-preview", json!({ "pool": "other" }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{plan}");
+    assert_eq!(plan["mode"], "live", "{plan}");
+    let (status, task) = admin
+        .post("/volumes/data/move", json!({ "pool": "other" }))
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+    succeeded(&admin.wait_task(&task).await);
+    assert_eq!(volume(&env, "data").spec.pool, "other");
+    let moves = env.hv.disk_moves();
+    assert_eq!(moves.len(), 1);
+    assert_eq!(moves[0].1, 1);
+
+    // 취소: 복사가 멈춘 사이 취소를 붙이면 Task가 실패하고 볼륨은 원래 풀이다.
+    env.hv.hold_next_mirror();
+    let (status, task) = admin
+        .post("/volumes/boot/move", json!({ "pool": "other" }))
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+    env.hv.mirror_held().await;
+    let id = task["id"].as_str().unwrap();
+    let (status, body) = admin
+        .post(&format!("/tasks/{id}/cancel"), Value::Null)
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let done = admin.wait_task(&task).await;
+    assert_eq!(done["status"]["state"], "failed", "{done}");
+    assert_eq!(
+        done["status"]["failure"]["code"], "task_cancelled",
+        "{done}"
+    );
+    assert_eq!(volume(&env, "boot").spec.pool, "local");
+    // 끝난 Task는 취소할 수 없다.
+    let (status, body) = admin
+        .post(&format!("/tasks/{id}/cancel"), Value::Null)
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(code(&body), "not_cancellable");
+}
+
+/// 공유 볼륨: 공유 풀의 raw만, 두 VM이 함께 붙이고 그 VM은 스냅샷을 찍지 않는다. 공유 아닌 볼륨은 여전히 VM 하나다.
+#[tokio::test]
+async fn shared_volumes_attach_to_several_vms() {
+    let (env, _) = setup().await;
+    let admin = env.admin().await;
+    // 노드 로컬 풀의 볼륨은 공유로 바꿀 수 없다.
+    let (status, body) = admin
+        .put("/volumes/boot/shared", json!({ "shared": true }), None)
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let (status, body) = admin
+        .put("/volumes/quorum/shared", json!({ "shared": true }), None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["spec"]["shared"], true);
+    let a = vm(&admin, "node-a", &["quorum"]).await;
+    let b = vm(&admin, "node-b", &["quorum"]).await;
+    for id in [a, b] {
+        let spec = env.cluster.get::<VmSpec>(id).unwrap().unwrap().spec;
+        assert!(spec.disks[0].shared, "{spec:?}");
+    }
+    // 공유 디스크가 있는 VM은 스냅샷을 찍지 않는다.
+    let (status, body) = admin
+        .post("/vms/node-a/snapshots", json!({ "name": "s1" }))
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(code(&body), "shared_disk", "{body}");
+    // 두 VM이 쓰는 동안은 공유를 끌 수 없다.
+    let (status, body) = admin
+        .put("/volumes/quorum/shared", json!({ "shared": false }), None)
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(code(&body), "volume_in_use");
+    // 공유 아닌 볼륨은 두 번째 VM에 붙지 않는다.
+    vm(&admin, "solo", &["data"]).await;
+    let mut req = vm_request("second");
+    req["spec"]["disks"] = json!([{ "volume": "data", "bus": "virtio-blk" }]);
+    let (status, body) = admin.post("/vms", req).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(code(&body), "volume_in_use");
+    // 두 VM이 함께 켜진다(공유로 켠다).
+    succeeded(&admin.act("node-a", "start").await);
+    succeeded(&admin.act("node-b", "start").await);
+}
+
+/// 보안 검토: 공유 볼륨의 주인은 풀이다. 풀의 `storage.allocate`와 자기 VM의 `vm.disk`만 가진 토큰은 다른 VM이 쓰는 공유
+/// 볼륨을 붙이거나 옮기거나 공유를 끄거나 늘리지 못한다(그 VM들의 디스크 권한이 있어야 한다).
+#[tokio::test]
+async fn a_shared_volume_needs_rights_on_the_vms_using_it() {
+    let (env, _) = setup().await;
+    let admin = env.admin().await;
+    let (status, body) = admin
+        .put("/volumes/quorum/shared", json!({ "shared": true }), None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let victim = vm(&admin, "victim", &["quorum"]).await;
+    let mine = vm(&admin, "mine", &[]).await;
+    let (_, nas) = admin.get("/storage-pools/nas").await;
+    let (status, body) = admin
+        .post(
+            "/tokens",
+            json!({ "name": "tenant", "scope": {
+                "privileges": ["vm.disk", "vm.config", "storage.allocate", "system.read"],
+                "targets": [
+                    { "type": "object", "kind": "vm", "id": mine },
+                    { "type": "object", "kind": "storage-pool", "id": nas["id"] },
+                ],
+            } }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let tenant = Client {
+        base: admin.base.clone(),
+        http: reqwest::Client::new(),
+        token: Some(body["secret"].as_str().unwrap().to_string()),
+    };
+    let denied = |status: StatusCode, body: &Value| {
+        assert!(
+            status == StatusCode::FORBIDDEN || status == StatusCode::NOT_FOUND,
+            "{status} {body}"
+        );
+    };
+    let (status, body) = tenant
+        .post("/vms/mine/disks", json!({ "volume": "quorum" }))
+        .await;
+    denied(status, &body);
+    let (status, body) = tenant
+        .post("/volumes/quorum/move", json!({ "pool": "nas" }))
+        .await;
+    denied(status, &body);
+    let (status, body) = tenant
+        .put("/volumes/quorum/shared", json!({ "shared": false }), None)
+        .await;
+    denied(status, &body);
+    let (status, body) = tenant
+        .post("/volumes/quorum/resize", json!({ "size_bytes": 4 * MIB }))
+        .await;
+    denied(status, &body);
+    let spec = env.cluster.get::<VmSpec>(mine).unwrap().unwrap().spec;
+    assert!(spec.disks.is_empty(), "{spec:?}");
+    // 쓰는 VM에도 권한이 있으면 붙인다.
+    let (status, body) = admin
+        .post(
+            "/tokens",
+            json!({ "name": "both", "scope": {
+                "privileges": ["vm.disk", "vm.config", "storage.allocate", "system.read"],
+                "targets": [
+                    { "type": "object", "kind": "vm", "id": mine },
+                    { "type": "object", "kind": "vm", "id": victim },
+                    { "type": "object", "kind": "storage-pool", "id": nas["id"] },
+                ],
+            } }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let both = Client {
+        base: admin.base.clone(),
+        http: reqwest::Client::new(),
+        token: Some(body["secret"].as_str().unwrap().to_string()),
+    };
+    let (status, body) = both
+        .post("/vms/mine/disks", json!({ "volume": "quorum" }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}

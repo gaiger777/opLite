@@ -36,6 +36,7 @@ mod store_tasks;
 mod template;
 mod vm_replicate;
 pub(crate) mod vmware;
+mod volume_move;
 mod volume_snapshot;
 
 pub(crate) use clone::{LINKED_ONLY_FROM_TEMPLATES, unlinkable, volume_name};
@@ -143,6 +144,51 @@ pub(crate) fn label_task(cluster: &Cluster, task: &mut Task) {
     }
 }
 
+/// 공유 디스크(계획 121 §5.5)가 있는 VM·공유 볼륨에는 한 시점을 잡거나 디스크를 바꿔 쓰는 Task를 만들지 않는다: VM 스냅샷·
+/// 백업·복제·내보내기·암호화와 볼륨 스냅샷·복사는 409 `shared_disk`. 여러 VM이 함께 쓰는 디스크의 일관된 시점을 잡을 수
+/// 없고, 스냅샷을 되돌리면 다른 VM의 디스크도 바뀐다. 경로마다 따로 보지 않게 Task를 만드는 곳 하나에서 본다.
+fn check_shared_disks(cluster: &Cluster, op: &TaskOp, target: Uuid) -> Result<(), ApiError> {
+    let refuse = |what: String| {
+        Err(ApiError::conflict(
+            "shared_disk",
+            format!(
+                "{what}; snapshots, backups, clones, exports and encryption do not support shared disks"
+            ),
+        ))
+    };
+    match op {
+        TaskOp::SnapshotCreate { .. }
+        | TaskOp::VmBackup { .. }
+        | TaskOp::VmClone { .. }
+        | TaskOp::VmExport { .. }
+        | TaskOp::VmEncrypt { .. } => {
+            if let Some(vm) = cluster.get::<VmSpec>(target)?
+                && let Some(d) = vm.spec.disks.iter().find(|d| d.shared)
+            {
+                return refuse(format!("VM {:?} has shared disk {:?}", vm.name, d.volume));
+            }
+        }
+        TaskOp::VolumeSnapshot | TaskOp::VolumeCopy { .. } => {
+            let volume = match op {
+                TaskOp::VolumeCopy { source, .. } => Some(*source),
+                _ => cluster
+                    .get::<orbivisor_types::storage::VolumeSnapshotSpec>(target)?
+                    .map(|s| s.spec.volume),
+            };
+            if let Some(v) = volume
+                .map(|id| cluster.get::<VolumeSpec>(id))
+                .transpose()?
+                .flatten()
+                && v.spec.shared
+            {
+                return refuse(format!("volume {:?} is shared", v.name));
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 /// 새 Task를 저장소에 만든다. 이름은 id 문자열이다. API 요청 안이면 요청한 사용자를 [`REQUESTED_BY`] 레이블에 둔다.
 pub(crate) async fn create_task(
     cluster: &Cluster,
@@ -161,6 +207,7 @@ pub(crate) async fn create_task_with_id(
     target: Uuid,
     node: Uuid,
 ) -> Result<Task, ApiError> {
+    check_shared_disks(cluster, &op, target)?;
     // 템플릿 Task와 새 칸은 옛 노드가 풀지 못한다(계획 58). 경로마다 검증 전에 보지만, 빠뜨린 길이 없게 여기서도 본다.
     if op.needs_templates() {
         crate::cluster::require_feature(cluster, orbivisor_types::node::TEMPLATES)?;
@@ -212,6 +259,9 @@ pub(crate) async fn create_task_with_id(
         crate::cluster::require_feature(cluster, orbivisor_types::node::FLEET_MIGRATE)?;
     }
     // 꺼서 옮기기 Task도 옛 노드가 풀지 못한다(계획 94-5).
+    if op.needs_disk_move() {
+        crate::cluster::require_feature(cluster, orbivisor_types::node::DISK_MOVE)?;
+    }
     if op.needs_gpu() {
         crate::cluster::require_feature(cluster, orbivisor_types::node::GPU)?;
     }
@@ -920,6 +970,8 @@ fn queue(ctx: &Ctx, task: &Task) -> Option<Uuid> {
     if !matches!(
         task.spec.op,
         TaskOp::VolumeResize { .. }
+            // 디스크 옮기기(계획 121)도 그 볼륨(쓰는 VM이 있으면 그 VM)의 줄 — 스냅샷·백업·핫플러그·마이그레이션과 차례로
+            | TaskOp::VolumeMove { .. }
             | TaskOp::BackupApiSession { .. }
             | TaskOp::VolumeFlatten
             | TaskOp::VolumeSnapshot
@@ -1057,6 +1109,8 @@ async fn execute(ctx: &Ctx, task: Task, resume: bool) {
             | TaskOp::VmFleetMove { .. }
             // 꺼서 옮기기(계획 94-5)는 끄기·켜기마다 한도가 있고 노드를 바꾼 뒤 버리면 VM이 꺼진 채 남는다.
             | TaskOp::VmMoveCold { .. }
+            // 디스크 옮기기(계획 121)도 디스크 크기만큼 복사한다(라이브는 마이그레이션처럼 멈춤 한도가 있다).
+            | TaskOp::VolumeMove { .. }
     ) || task.spec.op.is_ceph()
         || task.spec.op.is_sdn()
         // 저장소 Task(계획 68)는 저장소 크기만큼 읽고 쓴다(S3는 다시 하기 60초를 품는다).
@@ -1233,6 +1287,10 @@ async fn cleanup(ctx: &Ctx, task: &Task, error: &str, unfinished: bool, code: Op
     }
     if let TaskOp::VolumeImport { source, .. } = &task.spec.op {
         let _ = tokio::fs::remove_file(source).await;
+    }
+    // 끊긴 디스크 옮기기(계획 121): 도는 QEMU의 옮기기를 맞춘다(남은 사본은 Task가 끝난 뒤 정리가 지운다).
+    if let (TaskOp::VolumeMove { pool }, true) = (&task.spec.op, unfinished) {
+        volume_move::settle(ctx, task, pool).await;
     }
     if let TaskOp::VolumeImportPoolFile {
         source_pool, file, ..
@@ -1467,9 +1525,10 @@ async fn perform(ctx: &Ctx, task: &Task, resume: bool) -> Result<Option<String>,
             ))
             .await;
         }
-        TaskOp::VmMigrate { node, pool } => {
-            Box::pin(migrate::migrate(ctx, task, *node, pool.as_deref())).await
+        TaskOp::VmMigrate { node, pool, pools } => {
+            Box::pin(migrate::migrate(ctx, task, *node, pool.as_deref(), pools)).await
         }
+        TaskOp::VolumeMove { pool } => Box::pin(volume_move::run(ctx, task, pool)).await,
         // 기록 Task는 끝난 상태로 만들어지므로 실행되지 않는다.
         TaskOp::VmHaRecover { .. } => Err("an HA recovery task is a record and is not run".into()),
         TaskOp::NodePowerOff { .. } => {

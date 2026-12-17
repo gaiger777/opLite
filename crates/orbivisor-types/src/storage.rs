@@ -859,6 +859,34 @@ pub struct VolumeSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub encryption: Option<crate::key_provider::VolumeEncryption>,
+    /// 공유 볼륨(계획 121): 여러 VM이 함께 쓰기로 붙인다(공유 풀의 raw 디스크만, 암호화·연결 복제 아님). 거짓이면 쓰지 않아 옛
+    /// 노드도 볼륨을 푼다(넣기는 기능 `shared-disks` 뒤).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub shared: bool,
+}
+
+/// 공유 볼륨이 될 수 없는 까닭(계획 121): 공유 풀, raw, 디스크, 평문, 연결 복제 아님. 되면 None
+pub fn shared_volume_problem(spec: &VolumeSpec, pool: &StoragePool) -> Option<String> {
+    if !is_shared(pool) {
+        return Some(format!(
+            "storage pool {:?} is node-local; a shared volume must be in a shared pool (nfs, shared dir, rbd, lvm-shared)",
+            pool.name
+        ));
+    }
+    if spec.format != ImageFormat::Raw {
+        return Some("a shared volume must be raw (qcow2 metadata cannot have two writers)".into());
+    }
+    if !spec.content.is_disk() {
+        return Some("only disk volumes can be shared".into());
+    }
+    if spec.encryption.is_some() {
+        return Some("encrypted volumes cannot be shared".into());
+    }
+    if spec.base.is_some() {
+        return Some("a linked clone cannot be shared; flatten it first".into());
+    }
+    None
 }
 
 /// 연결 복제의 기반 스냅샷 태그(RBD `opl-{id}@opl-base`, ZFS `…/opl-{id}@opl-base`). UUID가 아니므로 남은 블록
@@ -2707,6 +2735,7 @@ mod tests {
     #[test]
     fn volume_spec_round_trips() {
         let spec = VolumeSpec {
+            shared: false,
             encryption: None,
             pool: "local".into(),
             size_bytes: 10 << 30,
@@ -2825,6 +2854,7 @@ mod tests {
     #[test]
     fn a_base_must_be_an_independent_disk_in_the_same_pool() {
         let spec = |pool: &str| VolumeSpec {
+            shared: false,
             encryption: None,
             pool: pool.into(),
             size_bytes: 1 << 30,

@@ -177,6 +177,10 @@ pub(super) async fn remove_target_vm(ctx: &Ctx, id: Uuid) -> Result<(), String> 
         if v.status.phase == VolumePhase::Pending {
             continue;
         }
+        // 계획의 다른 항목이 만든 VM이 함께 붙인 공유 볼륨(계획 121 §5.6)은 그대로 둔다.
+        if v.spec.shared && !vms_using(ctx, &v.name)?.is_empty() {
+            continue;
+        }
         let status = VolumeStatus {
             phase: VolumePhase::Pending,
             attached_to: None,
@@ -394,6 +398,8 @@ async fn prepare(run: &Run<'_>) -> Result<(), StepError> {
     let step = VmwareCutoverStep::Preparing;
     let ctx = run.ctx;
     let item = get_item(ctx, run.item).map_err(at(step))?;
+    let items = plan_items(ctx, item.spec.migration).map_err(at(step))?;
+    let refs = plan::plan_refs(&items);
     let ours: Vec<&str> = [&item.status.snapshot, &item.status.pending_snapshot]
         .into_iter()
         .flatten()
@@ -405,6 +411,7 @@ async fn prepare(run: &Run<'_>) -> Result<(), StepError> {
         status: &run.source.status,
         transport: &run.source.spec.transport,
         inventory: &run.inv,
+        plan: &refs,
     };
     let mut problems: Vec<String> = plan::source_problems(&source_ctx, &item.spec, &run.vm, &ours)
         .into_iter()
@@ -454,6 +461,44 @@ async fn prepare(run: &Run<'_>) -> Result<(), StepError> {
             "vmware_powered_on: the VM is powered on; power it off for a cold cutover",
         ));
     }
+    // 다른 항목이 복사하는 공유 디스크(계획 121 §5.6): 다 복사되었어야 한다. 복사를 맡던 항목이 실패·취소되어 볼륨이
+    // 없고 이제 이 항목이 맡을 차례면 그 디스크를 복사하러 돌아간다.
+    for (i, d) in run.vm.disks.iter().enumerate() {
+        if !d.multi_writer || item.status.disks.get(i).is_some_and(|x| x.volume.is_some()) {
+            continue;
+        }
+        if shared_volume(ctx, &items, item.id, &d.file)
+            .map_err(at(step))?
+            .is_some()
+        {
+            continue;
+        }
+        if plan::shared_copier(&items, &run.inv, &d.file).is_none_or(|c| c.id != item.id) {
+            return Err(at(step)(not_copied(&d.file)));
+        }
+        let at_time = now();
+        let message = format!("{}; this VM copies it now", not_copied(&d.file));
+        let m = message.clone();
+        update_item(ctx, run.item, |s| {
+            s.state = VmwareVmState::Copying;
+            s.cutover_step = None;
+            s.rounds = 0;
+            s.next_sync_at = Some(at_time);
+            s.error = Some(m.clone());
+            s.push_history(
+                at_time,
+                "cutover stopped: the shared disk is copied by this VM",
+            );
+        })
+        .await
+        .map_err(at(step))?;
+        recount(ctx, item.spec.migration).await;
+        return Err(StepError {
+            step,
+            message,
+            recorded: true,
+        });
+    }
     for (i, disk) in item.status.disks.iter().enumerate() {
         let Some(copied) = &disk.source_mtime else {
             continue;
@@ -492,6 +537,40 @@ async fn prepare(run: &Run<'_>) -> Result<(), StepError> {
         }
     }
     Ok(())
+}
+
+/// 공유 디스크가 아직 복사되지 않았다는 말(다시 하기로 풀린다)
+fn not_copied(file: &str) -> String {
+    format!(
+        "shared disk {file:?} is not copied yet; retry the cutover after the VM that copies it is ready"
+    )
+}
+
+/// 다른 항목이 복사한 공유 볼륨(계획 121 §5.6): 붙일 수 있으면 그 볼륨, 그 항목이 아직 복사 중(또는 실패)이면 다시 할 수
+/// 있는 오류, 가진 항목이 없으면 `None`(복사를 맡을 항목을 다시 정한다).
+fn shared_volume(
+    ctx: &Ctx,
+    items: &[VmwareVm],
+    me: Uuid,
+    file: &str,
+) -> Result<Option<Volume>, String> {
+    let Some((owner, n, vol)) = plan::shared_owner(items, me, file) else {
+        return Ok(None);
+    };
+    match ctx
+        .cluster
+        .get::<VolumeSpec>(vol)
+        .map_err(|e| e.to_string())?
+    {
+        Some(v) if plan::shared_ready(owner, n, v.status.phase == VolumePhase::Ready) => {
+            Ok(Some(v))
+        }
+        _ => Err(format!(
+            "{} (vmware-vm {:?} copies it)",
+            not_copied(file),
+            owner.name
+        )),
+    }
 }
 
 /// 원본에 다는 설명(옛 설명은 뒤에 남긴다)
@@ -874,6 +953,13 @@ async fn create_target(run: &Run<'_>, warnings: &mut Vec<String>) -> Result<(), 
             .map(|p| default_pool_format(&p.spec.backend, qcow2_ok))
             .unwrap_or(ImageFormat::Qcow2)
     };
+    let shared_pool = |pool: &str| {
+        ctx.cluster
+            .get_by_name::<StoragePoolSpec>(pool)
+            .ok()
+            .flatten()
+            .is_some_and(|p| orbivisor_types::storage::is_shared(&p))
+    };
     let mapped = plan::map_vm(&plan::MapInput {
         rules,
         item_id: item.id,
@@ -881,6 +967,7 @@ async fn create_target(run: &Run<'_>, warnings: &mut Vec<String>) -> Result<(), 
         vm: &run.vm,
         networks: &names,
         format: &format,
+        shared_pool: &shared_pool,
     })
     .map_err(|problems| {
         problems
@@ -890,6 +977,39 @@ async fn create_target(run: &Run<'_>, warnings: &mut Vec<String>) -> Result<(), 
             .join("; ")
     })?;
     let mut spec = mapped.spec;
+    // 다른 항목이 복사한 공유 디스크는 그 볼륨을 붙인다(계획 121 §5.6).
+    let items = plan_items(ctx, item.spec.migration).map_err(|e| e.to_string())?;
+    let mut attach = Vec::new();
+    for (i, d) in run.vm.disks.iter().enumerate() {
+        if !d.multi_writer || item.status.disks.get(i).is_some_and(|x| x.volume.is_some()) {
+            continue;
+        }
+        let volume =
+            shared_volume(ctx, &items, item.id, &d.file)?.ok_or_else(|| not_copied(&d.file))?;
+        let planned = plan::volume_name(&item.spec.target_name, i);
+        for disk in spec.disks.iter_mut().filter(|x| x.volume == planned) {
+            disk.volume.clone_from(&volume.name);
+        }
+        attach.push(volume);
+    }
+    // 디스크의 공유 표시는 볼륨을 따른다(API의 VM 검사와 같다 — 배타 값이 본다).
+    for disk in &mut spec.disks {
+        disk.shared = ctx
+            .cluster
+            .get_by_name::<VolumeSpec>(&disk.volume)
+            .map_err(|e| e.to_string())?
+            .is_some_and(|v| v.spec.shared);
+    }
+    if spec.disks.iter().any(|d| d.shared)
+        && let Some(missing) =
+            crate::cluster::missing_feature(&ctx.cluster, orbivisor_types::node::SHARED_DISKS)
+                .map_err(|e| e.to_string())?
+                .first()
+    {
+        return Err(format!(
+            "node {missing} does not support shared disks yet; upgrade it first"
+        ));
+    }
     // 머신은 노드 아키텍처로(미리 확인이 `machine`을 빼고 채운 것과 같다).
     let (_, nodes) = ctx.cluster.list::<NodeSpec>().map_err(|e| e.to_string())?;
     spec.machine =
@@ -932,6 +1052,12 @@ async fn create_target(run: &Run<'_>, warnings: &mut Vec<String>) -> Result<(), 
         if volume.status.phase == VolumePhase::Pending {
             let pool = ready_pool(ctx, &volume.spec.pool)?;
             mark_ready(ctx, &volume, &pool).await;
+        }
+    }
+    for volume in &attach {
+        if volume.status.phase == VolumePhase::Pending {
+            let pool = ready_pool(ctx, &volume.spec.pool)?;
+            mark_ready(ctx, volume, &pool).await;
         }
     }
     let mut new: Vm = Resource::new(item.spec.target_name.as_str(), spec);

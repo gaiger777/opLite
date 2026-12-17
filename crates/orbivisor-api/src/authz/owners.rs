@@ -230,7 +230,13 @@ impl Owners {
     fn put_vm(&mut self, id: Uuid, spec: &VmSpec) {
         self.remove_vm(id);
         self.vms.insert(id, spec.folder);
-        let names: Vec<String> = spec.disks.iter().map(|d| d.volume.clone()).collect();
+        // 공유 디스크(계획 121)는 여러 VM이 쓰므로 VM을 따르지 않고 풀을 따른다.
+        let names: Vec<String> = spec
+            .disks
+            .iter()
+            .filter(|d| !d.shared)
+            .map(|d| d.volume.clone())
+            .collect();
         for n in &names {
             self.vm_of_volume.insert(n.clone(), id);
         }

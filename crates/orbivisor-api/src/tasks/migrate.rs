@@ -41,7 +41,7 @@ use super::failure::{coded, node_name};
 use crate::backups::now;
 use crate::incoming::deactivate_disks;
 use crate::migration_disks::{self, DiskRecord, RecordedVolume, Role};
-use crate::scheduler::{Inventory, migration_moves};
+use crate::scheduler::{Inventory, migration_moves, override_pools};
 use orbivisor_types::task_failure::{TaskFailure, code};
 
 /// 확정 쓰기가 (과반수가 없는 등으로) 실패할 때 다시 시도하는 시간. 지나면 되돌린다.
@@ -74,6 +74,7 @@ pub(super) async fn migrate(
     task: &Task,
     target: Uuid,
     pool: Option<&str>,
+    pools: &BTreeMap<Uuid, String>,
 ) -> Result<(), String> {
     let id = task.spec.target;
     let peers = ctx.config.peers.clone().ok_or_else(|| {
@@ -97,7 +98,7 @@ pub(super) async fn migrate(
     let migration = MigrationStatus {
         node: target,
         task: task.id,
-        disks: plan_disks(ctx, id, target, pool)?,
+        disks: plan_disks(ctx, id, target, pool, pools)?,
     };
     // 계획 118 입장 제어: 더러워지는 속도를 재고 줄에 서서 자리가 나면 칸(몫)을 잡는다.
     let slots = admit(ctx, task).await?;
@@ -207,6 +208,7 @@ fn plan_disks(
     id: Uuid,
     target: Uuid,
     pool: Option<&str>,
+    pools: &BTreeMap<Uuid, String>,
 ) -> Result<Vec<DiskMove>, String> {
     let read = |e: ClusterError| format!("cannot read the cluster state: {e}");
     let vm = ctx
@@ -224,7 +226,9 @@ fn plan_disks(
         })?),
         None => None,
     };
-    migration_moves(&vm, &inv, target, pool)
+    let mut moves = migration_moves(&vm, &inv, target, pool)?;
+    override_pools(&mut moves, &inv, pools)?;
+    Ok(moves)
 }
 
 /// 계획에서 대상의 복제본으로 옮기는 디스크(`existing`)의 이 노드 원본: 지금 볼륨 기록의 풀·형식과 이미지의 가상 크기(받는
@@ -563,6 +567,16 @@ async fn admit(ctx: &Ctx, task: &Task) -> Result<Slots, String> {
     .await;
     let mut last = Some(WaitReason::Measuring);
     loop {
+        // 줄에서 기다리는 동안의 취소(계획 121)
+        if ctx
+            .cluster
+            .get::<orbivisor_types::task::TaskSpec>(task.id)
+            .ok()
+            .flatten()
+            .is_some_and(|t| orbivisor_types::task::cancel_requested(&t))
+        {
+            return Err(super::failure::CANCELLED.to_string());
+        }
         match crate::admission::snapshot(&ctx.cluster) {
             Ok(snap) => match snap.grant().remove(&task.id) {
                 Some(Decision::Start(slots)) => {
@@ -686,6 +700,7 @@ async fn prepare_copy(
         // 복제본으로 옮기는 디스크의 원본은 확정 뒤에도 이 노드의 복제본으로 남으므로 지울 원본으로 적지 않는다.
         if !m.existing {
             record.volumes.push(RecordedVolume {
+                source: false,
                 id: volume.id,
                 pool: volume.spec.pool.clone(),
                 format: volume.spec.format,
@@ -809,7 +824,11 @@ async fn copy_disks(
         return catch_up(ctx, vm, migration, targets, &volumes, disks, refused).await;
     }
     let (tx, rx) = watch::channel(MirrorProgress::default());
+    // 취소(계획 121): 요청이 붙으면 드라이버가 복사를 그만둔다 — 마이그레이션의 실패 정리가 원본을 그대로 둔다.
+    let (cancel_tx, cancel_rx) = watch::channel(false);
+    let cancelled = cancel_rx.clone();
     let opts = MirrorOptions {
+        cancel: Some(cancel_rx),
         speed: ctx
             .config
             .migration_bandwidth
@@ -820,10 +839,19 @@ async fn copy_disks(
     };
     // 미러가 끝나면 opts(보내는 쪽)가 버려져 진행률 쓰기도 끝난다.
     let mirror = async move { ctx.hv.mirror_disks(vm.id, &targets, &opts).await };
-    let (mirrored, last) = tokio::join!(
-        mirror,
-        report_copy(ctx, migration.task, "copying-disks", rx)
-    );
+    let work = async {
+        tokio::join!(
+            mirror,
+            report_copy(ctx, migration.task, "copying-disks", rx)
+        )
+    };
+    let (mirrored, last) = tokio::select! {
+        r = work => r,
+        never = super::volume_move::watch_cancel(&ctx.cluster, migration.task, cancel_tx) => match never {},
+    };
+    if mirrored.is_err() && *cancelled.borrow() {
+        return Err(super::failure::CANCELLED.to_string());
+    }
     mirrored.map_err(|e| e.to_string())?;
     Ok((last, None))
 }
@@ -1221,6 +1249,7 @@ async fn finish(
     // 복사한 디스크의 원본은 볼륨 기록(이제 대상의 풀)이 아니라 기록 파일의 원래 풀에 있다. 복제본으로 남길 원본도 그렇다.
     let mut copies = recorded(ctx, id, Role::Source, Some(migration.task));
     copies.extend(kept.iter().map(|k| RecordedVolume {
+        source: false,
         id: k.id,
         pool: k.pool.clone(),
         format: k.format,

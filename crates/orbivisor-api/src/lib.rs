@@ -32,6 +32,7 @@ mod cpu;
 mod cpu_baseline;
 mod dashboard;
 mod declarative;
+mod disk_move;
 mod dpm_api;
 pub mod dr;
 mod drain;
@@ -140,6 +141,7 @@ mod sdn_ops;
 mod security_baseline;
 mod security_groups;
 mod settings;
+mod shared_disks;
 mod simulate;
 mod simulate_api;
 mod snapshot_reserve;
@@ -871,6 +873,10 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(volumes::resize_volume))
         .routes(routes!(volumes::flatten_volume))
         .routes(routes!(volumes::set_volume_role))
+        .routes(routes!(disk_move::move_volume))
+        .routes(routes!(disk_move::preview_move))
+        .routes(routes!(disk_move::cancel_task))
+        .routes(routes!(shared_disks::set_volume_shared))
         .routes(routes!(
             r::list_volume_snapshots,
             volume_snapshots::create_volume_snapshot

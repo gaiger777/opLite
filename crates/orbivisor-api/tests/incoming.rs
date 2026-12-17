@@ -73,6 +73,7 @@ async fn setup() -> Setup {
     let mut volume: Volume = Resource::new(
         "root",
         VolumeSpec {
+            shared: false,
             encryption: None,
             pool: "nas".into(),
             size_bytes: 1 << 20,
@@ -812,6 +813,7 @@ impl Setup {
         let mut volume: Volume = Resource::new(
             "data",
             VolumeSpec {
+                shared: false,
                 encryption: None,
                 pool: "local".into(),
                 size_bytes: LOCAL_SIZE,
@@ -825,6 +827,7 @@ impl Setup {
         self.env.cluster.create(&volume).await.unwrap();
         let mut vm = vm_named(&self.env, "web");
         vm.spec.disks.push(orbivisor_types::vm::DiskSpec {
+            shared: false,
             read_only: false,
             serial: None,
             wwn: None,

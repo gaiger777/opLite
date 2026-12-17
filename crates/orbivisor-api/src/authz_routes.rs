@@ -512,6 +512,8 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     // Task
     ("GET", "/tasks", List),
     ("GET", "/tasks/{key}", Read(Task)),
+    // 취소(계획 121): 그 Task를 만드는 권한(마이그레이션은 VM `vm.migrate`, 디스크 옮기기는 볼륨 풀 `storage.allocate` — 핸들러)
+    ("POST", "/tasks/{key}/cancel", Handler),
     // VM
     ("GET", "/vms", List),
     // 대상 폴더 `vm.create`, NIC마다 `network.assign`, 디스크 볼륨마다 `storage.allocate`
@@ -949,6 +951,23 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     (
         "POST",
         "/volumes/{key}/flatten",
+        Object(Volume, StorageAllocate),
+    ),
+    // 공유 디스크 켜고 끄기(계획 121)
+    (
+        "PUT",
+        "/volumes/{key}/shared",
+        Object(Volume, StorageAllocate),
+    ),
+    // 디스크 옮기기(계획 121): 볼륨 풀의 `storage.allocate`, 대상 풀의 `storage.allocate`는 핸들러
+    (
+        "POST",
+        "/volumes/{key}/move",
+        Object(Volume, StorageAllocate),
+    ),
+    (
+        "POST",
+        "/volumes/{key}/move/-preview",
         Object(Volume, StorageAllocate),
     ),
     // 이미지 표시(계획 116)

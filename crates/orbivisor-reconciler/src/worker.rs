@@ -1397,6 +1397,7 @@ impl Worker {
                 e @ (ResolveError::PoolUnavailable(..)
                 | ResolveError::VolumeResizing(_)
                 | ResolveError::VolumeFlattening(_)
+                | ResolveError::VolumeMoving(_)
                 | ResolveError::KeyUnavailable { .. }),
             ) => {
                 let delay = self.config.retry_interval;
@@ -2354,6 +2355,20 @@ impl Worker {
         }
     }
 
+    /// 이 노드에서 도는(꺼지지 않은) 다른 VM이 볼륨 `name`을 디스크로 쓰는지(공유 디스크, 계획 121). 읽지 못하면 쓴다고 본다.
+    fn shared_elsewhere(&self, name: &str) -> bool {
+        let me = self.config.node;
+        match self.cluster.list::<VmSpec>() {
+            Ok((_, vms)) => vms.iter().any(|vm| {
+                vm.id != self.id
+                    && vm.status.node == Some(me)
+                    && vm.status.phase != VmPhase::Stopped
+                    && vm.spec.disks.iter().any(|d| d.volume == name)
+            }),
+            Err(_) => true,
+        }
+    }
+
     /// 켜져 있을 수 있는 디스크 볼륨을 끈다(QEMU가 끝난 뒤). 끄지 못하면 경고만 남긴다(켜진 채 남은
     /// 볼륨은 Task 실행기의 정리가 다시 끈다). 모두 껐으면(끌 것이 없었으면) true다.
     async fn deactivate_disks(&mut self, vm: &Vm) -> bool {
@@ -2385,6 +2400,10 @@ impl Worker {
                     continue;
                 }
             };
+            // 공유 볼륨(계획 121)은 이 노드의 다른 VM이 쓰고 있으면 끄지 않는다.
+            if volume.spec.shared && self.shared_elsewhere(&volume.name) {
+                continue;
+            }
             if let Err(e) = self
                 .config
                 .storage

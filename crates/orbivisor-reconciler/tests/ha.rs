@@ -793,6 +793,7 @@ async fn ha_vm_reassigned_while_reattaching_is_not_started() {
     let volume: Volume = Resource::new(
         "root",
         VolumeSpec {
+            shared: false,
             encryption: None,
             pool: "local".into(),
             size_bytes: 1 << 30,
@@ -804,6 +805,7 @@ async fn ha_vm_reassigned_while_reattaching_is_not_started() {
     env.cluster.create(&volume).await.unwrap();
     let mut vm = ha_vm("web", env.node);
     vm.spec.disks.push(DiskSpec {
+        shared: false,
         read_only: false,
         serial: None,
         wwn: None,
@@ -1572,6 +1574,7 @@ async fn start_with_disk(storage: &Arc<GateStorage>) -> (Env, Ha, Vm) {
     let volume: Volume = Resource::new(
         "root",
         VolumeSpec {
+            shared: false,
             encryption: None,
             pool: "shared".into(),
             size_bytes: 1 << 30,
@@ -1583,6 +1586,7 @@ async fn start_with_disk(storage: &Arc<GateStorage>) -> (Env, Ha, Vm) {
     env.cluster.create(&volume).await.unwrap();
     let mut vm = ha_vm("web", env.node);
     vm.spec.disks.push(DiskSpec {
+        shared: false,
         read_only: false,
         serial: None,
         wwn: None,

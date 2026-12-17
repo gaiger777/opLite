@@ -23,6 +23,11 @@
       "cause": "orbivisord restarted while running the task (update, reboot or crash) and lost its work.",
       "fix": "Check that the node is online again.\nFirst check what state the target (VM, volume, backup) was left in — a delete or restore may be half done.\nRun the same task again."
     },
+    "task_cancelled": {
+      "title": "The task was cancelled on request.",
+      "cause": "Someone cancelled it while it was copying disks. The copy stopped and the source disk was left as it was.",
+      "fix": "Nothing to clean up. Start it again when you are ready."
+    },
     "node_offline": {
       "title": "Node {{node}} did not respond, so the task never started.",
       "cause": "Node {{node}}, which was to run the task, is off or unreachable; the task was failed after waiting.",

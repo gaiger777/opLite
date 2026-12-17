@@ -440,6 +440,7 @@ async fn replicated_vm(env: &Env, name: &str, on: Uuid, targets: &[(Uuid, Option
     let mut volume: orbivisor_types::storage::Volume = Resource::new(
         format!("disk-{name}"),
         VolumeSpec {
+            shared: false,
             encryption: None,
             pool: "local".into(),
             size_bytes: 1 << 30,
@@ -3237,6 +3238,7 @@ async fn nas(env: &Env, vms: &[&str]) {
         let volume = Resource::new(
             format!("disk-{vm}"),
             VolumeSpec {
+                shared: false,
                 encryption: None,
                 pool: "nas".into(),
                 size_bytes: 1 << 30,

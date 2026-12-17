@@ -94,11 +94,17 @@ pub(crate) fn resolve(error: &str, slot: Option<&Slot>, unfinished: bool) -> Opt
     if error.starts_with(INTERRUPTED) {
         return Some(TaskFailure::new(code::TASK_INTERRUPTED));
     }
+    if error.contains(CANCELLED) {
+        return Some(TaskFailure::new(code::TASK_CANCELLED));
+    }
     None
 }
 
 /// 다시 뜬 orbivisord가 이어 하지 않는 Task의 오류 머리
 pub(crate) const INTERRUPTED: &str = "interrupted: orbivisord restarted";
+
+/// 취소 요청(`POST /tasks/{id}/cancel`, 계획 121)으로 끝낸 Task의 오류 머리
+pub(crate) const CANCELLED: &str = "cancelled on request";
 
 #[cfg(test)]
 mod tests {

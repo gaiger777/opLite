@@ -54,6 +54,7 @@ use crate::storage::{DiskLocation, fmt_name};
 use crate::tpm::{self, SwtpmConfig, vm_tpm_dir};
 
 mod agent;
+mod disk_move;
 mod live_restore;
 mod store_backup;
 
@@ -133,6 +134,8 @@ const VIRTIO_MEM_POLL: Duration = Duration::from_millis(200);
 const LINUX: bool = cfg!(target_os = "linux");
 /// 디스크 미러의 작업 id와 그 NBD 대상 노드 이름의 접두사(`opl-mirror-{i}`, i는 디스크 순서 번호)
 const MIRROR_JOB_PREFIX: &str = "opl-mirror-";
+/// 디스크 옮기기(계획 121) 뒤 형식 노드 이름에 붙는 꼬리(`disk{n}` ↔ `disk{n}-mv` 번갈아). 파일 노드는 `{이름}-file`이다.
+const MOVED_SUFFIX: &str = "-mv";
 /// 받는 쪽 NBD 내보내기 id의 접두사(`opl-export-{i}`)
 const EXPORT_PREFIX: &str = "opl-export-";
 /// 켤 때의 하드웨어 기록을 남기는 실행 디렉터리의 파일([`Hypervisor::save_hardware`])
@@ -1055,6 +1058,132 @@ impl QemuHypervisor {
             .collect()
     }
 
+    /// 디스크 `disk`의 블록 노드(파일 노드 `{node}-file` 위에 형식 노드 `node`, cmdline과 같은 두 층)를 연다(장치는 붙이지
+    /// 않는다). 핫플러그와 디스크 옮기기(계획 121)가 쓴다. 중간에 실패하면 연 노드를 닫고 오류다.
+    async fn open_disk_nodes(
+        &self,
+        id: Uuid,
+        handle: &VmHandle,
+        disk: &RuntimeDisk,
+        node: &str,
+    ) -> Result<(), DriverError> {
+        let qmp = &handle.qmp;
+        let file = format!("{node}-file");
+        // 파일·블록 디스크는 opld가 열어 넘긴다(계획 98-3). 묶음은 노드를 연 뒤 지운다.
+        let opened = crate::disk_fds::open_disk(disk)?;
+        let mut source = match disk.kind {
+            DiskKind::File => json!({ "driver": "file", "filename": disk.path }),
+            DiskKind::Block => json!({ "driver": "host_device", "filename": disk.path }),
+            DiskKind::Rbd => {
+                let Some(rbd) = &disk.rbd else {
+                    return Err(DriverError::InvalidSpec(format!(
+                        "disk {node} is an rbd disk without an rbd image"
+                    )));
+                };
+                let mut source = json!({
+                    "driver": "rbd", "pool": rbd.pool, "image": rbd.image, "user": rbd.user,
+                });
+                if let Some(ns) = &rbd.namespace {
+                    source["namespace"] = json!(ns);
+                }
+                if let Some(conf) = &rbd.conf {
+                    source["conf"] = json!(conf);
+                }
+                source
+            }
+        };
+        if let Some(opened) = &opened {
+            // 계획 98-6: 켤 때와 같은 라벨(읽고 쓰는 디스크는 이 VM의 범주, backing·공유 디스크는 공유)
+            if let Some(ctx) = self.running_label(handle, !disk.read_only && !disk.shared) {
+                crate::selinux::set_fd(std::os::fd::AsFd::as_fd(&opened.file), &ctx)?;
+            }
+            if let Some(ctx) = self.running_label(handle, false) {
+                for (file, _) in &opened.backing {
+                    crate::selinux::set_fd(std::os::fd::AsFd::as_fd(file), &ctx)?;
+                }
+            }
+        }
+        source["node-name"] = json!(file);
+        if disk.read_only {
+            source["read-only"] = json!(true);
+        }
+        // cmdline과 같이 공유 LVM 디스크는 두 노드가 게스트 TRIM을 내린다(계획 91 §8.2).
+        if disk.discard {
+            source["discard"] = json!("unmap");
+        }
+        // 공유 디스크(계획 121)는 호스트 캐시를 거치지 않는다(다른 VM의 쓰기를 바로 본다).
+        if disk.shared && disk.kind != DiskKind::Rbd {
+            source["cache"] = json!({ "direct": true });
+        }
+        let mut sets = Vec::new();
+        let mut backing = None;
+        if let Some(opened) = opened {
+            match pass_disk(qmp, node, opened, &disk.secrets.backing, &mut sets).await {
+                Ok((filename, chain)) => {
+                    source["filename"] = json!(filename);
+                    backing = chain;
+                }
+                Err(e) => {
+                    release_fdsets(qmp, id, &sets).await;
+                    return Err(e);
+                }
+            }
+        }
+        if let (Some(rbd), Some(_)) = (&disk.rbd, self.config.user.gid())
+            && matches!(disk.kind, DiskKind::Rbd)
+        {
+            // 내린 QEMU(계획 98-5)는 root만 읽는 키링을 못 읽는다: opld가 키를 읽어 secret 객체로 준다.
+            let secret = format!("{node}-rbd-key");
+            let key = crate::qemu_user::rbd_key(&rbd.user, rbd.conf.as_deref()).await?;
+            let _ = tokio::time::timeout(QMP_TIMEOUT, qmp.object_del(&secret)).await;
+            let add = qmp.execute(
+                "object-add",
+                Some(
+                    json!({ "qom-type": "secret", "id": secret, "data": key, "format": "base64" }),
+                ),
+            );
+            qmp_call(add, "QMP object-add").await?;
+            source["key-secret"] = json!(secret);
+        }
+        if let Err(e) = qmp_call(qmp.blockdev_add(source), "QMP blockdev-add").await {
+            release_fdsets(qmp, id, &sets).await;
+            return Err(e);
+        }
+        let format = match disk.format {
+            ImageFormat::Qcow2 => "qcow2",
+            ImageFormat::Raw => "raw",
+        };
+        let added = async {
+            let mut layer = json!({ "driver": format, "file": file, "node-name": node });
+            // 계획 103 §4: 암호화 볼륨은 문구 secret을 먼저 만들고 형식 노드에 붙인다.
+            if let Some(secret) = &disk.secrets.image {
+                let id = format!("{node}-sec");
+                qmp_call(qmp.add_secret(&id, secret.expose()), "QMP object-add").await?;
+                encrypt_layer(&mut layer, &id);
+            }
+            if let Some(chain) = backing {
+                layer["backing"] = chain;
+            }
+            if disk.read_only {
+                layer["read-only"] = json!(true);
+            }
+            if disk.discard {
+                layer["discard"] = json!("unmap");
+            }
+            qmp_call(qmp.blockdev_add(layer), "QMP blockdev-add").await
+        }
+        .await;
+        // 노드가 넘긴 fd를 복제해 쥐었다(실패했으면 아무도 쓰지 않는다).
+        release_fdsets(qmp, id, &sets).await;
+        if let Err(e) = added {
+            if let Err(del) = disk_move::close_disk_nodes(qmp, node).await {
+                tracing::warn!(%id, %node, error = %del, "cannot close the block nodes of a disk not opened");
+            }
+            return Err(e);
+        }
+        Ok(())
+    }
+
     /// 도는 VM `handle`에 넘길 파일의 SELinux 문맥(계획 98-6): 그 VM만 쓰면(`private`) 그 범주, 아니면 공유. 가르지 않고
     /// 띄운 VM이면 None.
     fn running_label(&self, handle: &VmHandle, private: bool) -> Option<String> {
@@ -1179,6 +1308,7 @@ impl QemuHypervisor {
     /// 객체는 파일을 만들 때 읽으므로, 인증서가 바뀌었을 수 있어 매번 지우고 다시 만든다.
     /// `dirty_bitmaps`면 dirty bitmap도 넘긴다. `pause_before_switchover`면 스위치오버 직전에
     /// `pre-switchover`로 기다린다(능력은 QEMU에 남으므로 늘 정한다).
+    #[allow(clippy::too_many_arguments)]
     async fn setup_migration(
         &self,
         qmp: &QmpClient,
@@ -1186,6 +1316,7 @@ impl QemuHypervisor {
         tls_hostname: Option<&str>,
         bandwidth: Option<u64>,
         dirty_bitmaps: bool,
+        bitmap_mapping: Option<serde_json::Value>,
         pause_before_switchover: bool,
     ) -> Result<(), DriverError> {
         // 처음이면 없어서 실패한다.
@@ -1219,6 +1350,7 @@ impl QemuHypervisor {
             }),
             tls_hostname: tls_hostname.map(str::to_string),
             max_bandwidth: bandwidth,
+            block_bitmap_mapping: bitmap_mapping,
         };
         let set = qmp.migrate_set_parameters(&params);
         flatten(
@@ -1242,8 +1374,16 @@ impl QemuHypervisor {
             return listen_incoming_unix(&handle, self, dir, exports).await;
         }
         // 받는 쪽은 보내는 쪽이 넘긴 비트맵만 받는다.
-        self.setup_migration(qmp, Some(TlsEndpoint::Server), None, None, true, false)
-            .await?;
+        self.setup_migration(
+            qmp,
+            Some(TlsEndpoint::Server),
+            None,
+            None,
+            true,
+            None,
+            false,
+        )
+        .await?;
         let no_port = |e: NoPort| {
             DriverError::Migration(match e {
                 NoPort::Busy => format!(
@@ -2686,8 +2826,10 @@ impl Hypervisor for QemuHypervisor {
         // 미러하는 디스크는 대상이 다른 이미지이므로 persistent 비트맵도 스트림으로 보낸다. 따라잡기는 넘기지 않는다:
         // 넘기는 비트맵은 마이그레이션 동안 바쁨이라 마지막 패스가 그 비트맵으로 작업을 시작하지 못한다(다른 복제
         // 대상과 백업의 비트맵은 대상에서 없어 다음이 전체다).
-        let dirty_bitmaps =
-            catch_up.is_none() && migrated_bitmaps(&query_disks(qmp).await?, &mirrored);
+        let disks = query_disks(qmp).await?;
+        let dirty_bitmaps = catch_up.is_none() && migrated_bitmaps(&disks, &mirrored);
+        // 옮긴 디스크(`disk{n}-mv`)는 받는 쪽에서 `disk{n}`이다(계획 121): 이름이 다르면 비트맵 이름표를 준다.
+        let mapping = dirty_bitmaps.then(|| bitmap_mapping(&disks)).flatten();
         let pause = opts.switchover_mirrors || catch_up.is_some();
         let unix = crate::migration::unix_socket(&target.host);
         self.setup_migration(
@@ -2696,6 +2838,7 @@ impl Hypervisor for QemuHypervisor {
             unix.is_none().then_some(target.tls_hostname.as_str()),
             opts.bandwidth,
             dirty_bitmaps,
+            mapping,
             pause,
         )
         .await?;
@@ -3185,103 +3328,28 @@ impl Hypervisor for QemuHypervisor {
                 "only virtio-blk and SCSI disks can be added while the VM is running".into(),
             ));
         }
-        // 파일·블록 디스크는 opld가 열어 넘긴다(계획 98-3). 묶음은 노드를 연 뒤 지운다.
-        let opened = crate::disk_fds::open_disk(disk)?;
-        let mut source = match disk.kind {
-            DiskKind::File => json!({ "driver": "file", "filename": disk.path }),
-            DiskKind::Block => json!({ "driver": "host_device", "filename": disk.path }),
-            DiskKind::Rbd => {
-                let Some(rbd) = &disk.rbd else {
-                    return Err(DriverError::InvalidSpec(format!(
-                        "disk {index} is an rbd disk without an rbd image"
-                    )));
-                };
-                let mut source = json!({
-                    "driver": "rbd", "pool": rbd.pool, "image": rbd.image, "user": rbd.user,
-                });
-                if let Some(ns) = &rbd.namespace {
-                    source["namespace"] = json!(ns);
-                }
-                if let Some(conf) = &rbd.conf {
-                    source["conf"] = json!(conf);
-                }
-                source
-            }
-        };
         let handle = self.running_handle(id)?;
-        if let Some(opened) = &opened {
-            // 계획 98-6: 켤 때와 같은 라벨(읽고 쓰는 디스크는 이 VM의 범주, backing은 공유)
-            if let Some(ctx) = self.running_label(&handle, !disk.read_only) {
-                crate::selinux::set_fd(std::os::fd::AsFd::as_fd(&opened.file), &ctx)?;
-            }
-            if let Some(ctx) = self.running_label(&handle, false) {
-                for (file, _) in &opened.backing {
-                    crate::selinux::set_fd(std::os::fd::AsFd::as_fd(file), &ctx)?;
-                }
-            }
-        }
         let qmp = &handle.qmp;
-        // cmdline과 같은 두 층(`disk{i}-file` 위에 형식 노드 `disk{i}`)과 장치 `disk{i}-dev`
-        let (file, node) = (format!("disk{index}-file"), format!("disk{index}"));
-        // 앞서 중단된 Task가 붙였으면 그대로 둔다. 장치 없이 남은 노드는 닫고 다시 연다.
+        let node = format!("disk{index}");
+        // 앞서 중단된 Task가 붙였으면 그대로 둔다. 장치 없이 남은 노드는 닫고 다시 연다(옮긴 이름 `-mv`도).
         let devices = qmp_call(qmp.peripheral_ids(), "QMP qom-list").await?;
         if devices.contains(&format!("disk{index}-dev")) {
             return Ok(AddOutcome::AlreadyPresent);
         }
         let nodes = qmp_call(qmp.query_block_nodes(), "QMP query-named-block-nodes").await?;
-        for left in [&node, &file] {
+        let moved = format!("{node}{MOVED_SUFFIX}");
+        for left in [
+            &node,
+            &format!("{node}-file"),
+            &moved,
+            &format!("{moved}-file"),
+        ] {
             if nodes.iter().any(|n| n.node_name == *left) {
                 tracing::info!(%id, node = %left, "closing a block node left by an earlier disk add");
                 qmp_call(qmp.blockdev_del(left), "QMP blockdev-del").await?;
             }
         }
-        source["node-name"] = json!(file);
-        if disk.read_only {
-            source["read-only"] = json!(true);
-        }
-        // cmdline과 같이 공유 LVM 디스크는 두 노드가 게스트 TRIM을 내린다(계획 91 §8.2).
-        if disk.discard {
-            source["discard"] = json!("unmap");
-        }
-        let mut sets = Vec::new();
-        let mut backing = None;
-        if let Some(opened) = opened {
-            match pass_disk(qmp, &node, opened, &disk.secrets.backing, &mut sets).await {
-                Ok((filename, chain)) => {
-                    source["filename"] = json!(filename);
-                    backing = chain;
-                }
-                Err(e) => {
-                    release_fdsets(qmp, id, &sets).await;
-                    return Err(e);
-                }
-            }
-        }
-        if let (Some(rbd), Some(_)) = (&disk.rbd, self.config.user.gid())
-            && matches!(disk.kind, DiskKind::Rbd)
-        {
-            // 내린 QEMU(계획 98-5)는 root만 읽는 키링을 못 읽는다: opld가 키를 읽어 secret 객체로 준다.
-            let secret = format!("{node}-rbd-key");
-            let key = crate::qemu_user::rbd_key(&rbd.user, rbd.conf.as_deref()).await?;
-            let _ = tokio::time::timeout(QMP_TIMEOUT, qmp.object_del(&secret)).await;
-            let add = qmp.execute(
-                "object-add",
-                Some(
-                    json!({ "qom-type": "secret", "id": secret, "data": key, "format": "base64" }),
-                ),
-            );
-            qmp_call(add, "QMP object-add").await?;
-            source["key-secret"] = json!(secret);
-        }
-        if let Err(e) = qmp_call(qmp.blockdev_add(source), "QMP blockdev-add").await {
-            release_fdsets(qmp, id, &sets).await;
-            return Err(e);
-        }
-        let format = match disk.format {
-            ImageFormat::Qcow2 => "qcow2",
-            ImageFormat::Raw => "raw",
-        };
-        let mut opened = vec![file.clone()];
+        self.open_disk_nodes(id, &handle, disk, &node).await?;
         let mut dev = match disk.bus {
             // scsi LUN(계획 88): 루트 포트를 쓰지 않고 디스크 컨트롤러의 LUN = QEMU 번호(cmdline과 같다)
             DiskBus::Scsi => json!({
@@ -3302,45 +3370,35 @@ impl Hypervisor for QemuHypervisor {
         if let Some(order) = disk.boot_order {
             dev["bootindex"] = json!(order);
         }
+        // 공유 디스크(계획 121)는 다른 VM의 QEMU도 쓰기로 연다.
+        if disk.shared {
+            dev["share-rw"] = json!(true);
+        }
         // 기밀 VM(계획 106 §4)의 virtio 장치는 켤 때처럼 IOMMU 뒤다.
         if disk.bus != DiskBus::Scsi && handle.paths.dir.join(CVM_FILE).exists() {
             dev["iommu_platform"] = json!(true);
         }
-        let added = async {
-            let mut layer = json!({ "driver": format, "file": file, "node-name": node });
-            // 계획 103 §4: 암호화 볼륨은 문구 secret을 먼저 만들고 형식 노드에 붙인다.
-            if let Some(secret) = &disk.secrets.image {
-                let id = format!("{node}-sec");
-                qmp_call(qmp.add_secret(&id, secret.expose()), "QMP object-add").await?;
-                encrypt_layer(&mut layer, &id);
-            }
-            if let Some(chain) = backing {
-                layer["backing"] = chain;
-            }
-            if disk.read_only {
-                layer["read-only"] = json!(true);
-            }
-            if disk.discard {
-                layer["discard"] = json!("unmap");
-            }
-            qmp_call(qmp.blockdev_add(layer), "QMP blockdev-add").await?;
-            opened.push(node.clone());
-            qmp_call(qmp.device_add(dev), "QMP device_add").await
-        }
-        .await;
-        // 노드가 넘긴 fd를 복제해 쥐었다(실패했으면 아무도 쓰지 않는다).
-        release_fdsets(qmp, id, &sets).await;
-        if let Err(e) = added {
-            // 연 노드를 거꾸로 닫는다(형식 노드가 파일 노드를 쥔다).
-            for node in opened.iter().rev() {
-                let del = qmp_call(qmp.blockdev_del(node), "QMP blockdev-del").await;
-                if let Err(del) = del {
-                    tracing::warn!(%id, %node, error = %del, "cannot close the block node of a disk not added");
-                }
+        if let Err(e) = qmp_call(qmp.device_add(dev), "QMP device_add").await {
+            if let Err(del) = disk_move::close_disk_nodes(qmp, &node).await {
+                tracing::warn!(%id, %node, error = %del, "cannot close the block nodes of a disk not added");
             }
             return Err(e);
         }
         Ok(AddOutcome::Added)
+    }
+
+    async fn move_disk(
+        &self,
+        id: Uuid,
+        position: usize,
+        target: &RuntimeDisk,
+        opts: &MirrorOptions,
+    ) -> Result<(), DriverError> {
+        self.move_disk_in_place(id, position, target, opts).await
+    }
+
+    async fn settle_disk_move(&self, id: Uuid) -> Result<Option<bool>, DriverError> {
+        self.settle_move(id).await
     }
 
     async fn remove_disk(
@@ -3363,7 +3421,14 @@ impl Hypervisor for QemuHypervisor {
                 return Ok(true);
             }
         };
-        for node in [format!("disk{index}"), format!("disk{index}-file")] {
+        // 옮긴 디스크(계획 121)는 `disk{index}-mv` 이름이다.
+        let moved = format!("disk{index}{MOVED_SUFFIX}");
+        for node in [
+            format!("disk{index}"),
+            format!("disk{index}-file"),
+            moved.clone(),
+            format!("{moved}-file"),
+        ] {
             if nodes.iter().any(|n| n.node_name == node)
                 && let Err(e) = qmp_call(qmp.blockdev_del(&node), "QMP blockdev-del").await
             {
@@ -4102,7 +4167,7 @@ async fn listen_incoming_unix(
     let nbd_path = dir.join(crate::migration::FLEET_NBD_SOCKET);
     remove_if_exists(&migration)?;
     remove_if_exists(&nbd_path)?;
-    hv.setup_migration(qmp, None, None, None, true, false)
+    hv.setup_migration(qmp, None, None, None, true, None, false)
         .await?;
     let mut nbd = None;
     if !exports.is_empty() {
@@ -4176,7 +4241,13 @@ async fn wait_mirrors_ready(
     let (mut most, mut moved) = (0, started);
     // 조회와 이벤트 사이에 바뀌어도 놓치지 않게 먼저 구독한다.
     let mut events = qmp.subscribe();
+    let mut cancel = opts.cancel.clone();
     loop {
+        if cancel.as_ref().is_some_and(|c| *c.borrow()) {
+            return Err(DriverError::Migration(
+                crate::migration::MIRROR_CANCELLED.into(),
+            ));
+        }
         let jobs = query_jobs(qmp).await?;
         let mut progress = MirrorProgress::default();
         let mut ready = true;
@@ -4219,6 +4290,12 @@ async fn wait_mirrors_ready(
             ev = events.recv() => {
                 if let Err(RecvError::Closed) = ev {
                     return Err(QmpError::Disconnected.into());
+                }
+            }
+            // 보내는 쪽이 사라지면(`Err`) 다시 보지 않는다.
+            r = async { cancel.as_mut().expect("checked").changed().await }, if cancel.is_some() => {
+                if r.is_err() {
+                    cancel = None;
                 }
             }
             _ = tokio::time::sleep(JOB_POLL) => {}
@@ -4292,13 +4369,42 @@ fn disk_nodes(nodes: &serde_json::Value) -> Vec<String> {
         .filter_map(|n| n["node-name"].as_str())
         .filter_map(|name| Some((disk_index(name)?, name.to_string())))
         .collect();
+    // 옮기는 중에는 한 디스크에 두 이름이 있다: 장치가 쓰는 쪽(옮기기 전 이름)을 고른다 — 제 이름(`disk{i}`)이 먼저 정렬된다.
     disks.sort();
+    disks.dedup_by_key(|(i, _)| *i);
     disks.into_iter().map(|(_, name)| name).collect()
 }
 
-/// 이름이 `disk{i}`이면 i
+/// 이름이 `disk{i}`(옮긴 뒤 `disk{i}-mv`, 계획 121)이면 i
 fn disk_index(name: &str) -> Option<usize> {
+    let name = name.strip_suffix(MOVED_SUFFIX).unwrap_or(name);
     name.strip_prefix("disk")?.parse().ok()
+}
+
+/// 디스크 형식 노드 이름에서 옮기기 꼬리를 뗀 것(받는 QEMU·cmdline의 이름 `disk{i}`)
+fn base_disk_name(name: &str) -> &str {
+    name.strip_suffix(MOVED_SUFFIX).unwrap_or(name)
+}
+
+/// 노드 이름이 옮기기로 바뀐 디스크가 있으면 마이그레이션 `block-bitmap-mapping`(노드마다 받는 쪽 이름 `disk{i}`, 비트맵은
+/// 같은 이름). 모두 제 이름이면 None(QEMU 기본 — 같은 이름끼리).
+fn bitmap_mapping(disks: &[BlockNode]) -> Option<serde_json::Value> {
+    if disks
+        .iter()
+        .all(|d| base_disk_name(&d.node_name) == d.node_name)
+    {
+        return None;
+    }
+    Some(json!(
+        disks
+            .iter()
+            .map(|d| json!({
+                "node-name": d.node_name,
+                "alias": base_disk_name(&d.node_name),
+                "bitmaps": d.bitmaps.iter().map(|b| json!({ "name": b.name, "alias": b.name })).collect::<Vec<_>>(),
+            }))
+            .collect::<Vec<_>>()
+    ))
 }
 
 /// qdev 경로(`/machine/peripheral/disk{i}-dev`, virtio는 그 아래 `/virtio-backend`)가 디스크 장치면 i
@@ -4322,7 +4428,9 @@ fn disk_block_nodes(nodes: Vec<BlockNode>) -> Vec<BlockNode> {
         .into_iter()
         .filter_map(|n| Some((disk_index(&n.node_name)?, n)))
         .collect();
-    disks.sort_by_key(|(i, _)| *i);
+    // [`disk_nodes`]처럼 한 디스크의 두 이름 가운데 하나만(제 이름 먼저)
+    disks.sort_by(|(i, a), (j, b)| (i, &a.node_name).cmp(&(j, &b.node_name)));
+    disks.dedup_by_key(|(i, _)| *i);
     disks.into_iter().map(|(_, n)| n).collect()
 }
 
@@ -4858,12 +4966,20 @@ async fn clear_fleecing(qmp: &QmpClient, dir: &Path) -> Result<(), DriverError> 
     if !left.is_empty() {
         tracing::warn!(nodes = ?left, "removing the fleecing left by an earlier run");
         let filter = format!("{FLEECE_PREFIX}cbw-");
+        // 옮긴 디스크(계획 121)의 형식 노드는 `disk{i}-mv`일 수 있다: 지금 있는 이름으로 되돌린다.
+        let names: Vec<String> = nodes_now(qmp).await?;
         for (root, qdev, _) in block_devices(qmp).await? {
             if let Some(i) = root
                 .strip_prefix(&filter)
                 .and_then(|i| i.parse::<usize>().ok())
             {
-                let back = qmp.qom_set(&qdev, "drive", json!(format!("disk{i}")));
+                let plain = format!("disk{i}");
+                let node = if names.contains(&plain) {
+                    plain
+                } else {
+                    format!("disk{i}{MOVED_SUFFIX}")
+                };
+                let back = qmp.qom_set(&qdev, "drive", json!(node));
                 qmp_call(back, "QMP qom-set").await?;
             }
         }
@@ -4876,6 +4992,12 @@ async fn clear_fleecing(qmp: &QmpClient, dir: &Path) -> Result<(), DriverError> 
     }
     remove_fleece_files(dir)?;
     Ok(())
+}
+
+/// 지금 열린 블록 노드 이름들
+async fn nodes_now(qmp: &QmpClient) -> Result<Vec<String>, DriverError> {
+    let nodes = qmp_call(qmp.query_block_nodes(), "QMP query-named-block-nodes").await?;
+    Ok(nodes.into_iter().map(|n| n.node_name).collect())
 }
 
 /// VM 상태 디렉터리 `dir`에 남은 플리싱 이미지 파일을 지운다.
@@ -7307,6 +7429,7 @@ time.sleep(60)
     ) -> (MirrorOptions, tokio::sync::watch::Receiver<MirrorProgress>) {
         let (tx, rx) = tokio::sync::watch::channel(MirrorProgress::default());
         let opts = MirrorOptions {
+            cancel: None,
             speed: Some(32 << 20),
             timeout,
             stall,
@@ -10719,6 +10842,7 @@ time.sleep(60)
 
     fn hot_disk(kind: DiskKind) -> RuntimeDisk {
         RuntimeDisk {
+            shared: false,
             secrets: Default::default(),
             read_only: false,
             serial: None,

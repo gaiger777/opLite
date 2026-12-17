@@ -137,6 +137,7 @@ async fn running_vm(env: &Env, admin: &Client, name: &str, pool: &str, shared: b
     let mut volume: Volume = Resource::new(
         format!("{name}-root"),
         VolumeSpec {
+            shared: false,
             encryption: None,
             pool: pool.into(),
             size_bytes: 1 << 20,
@@ -333,6 +334,7 @@ async fn drain_skips_nodes_that_cannot_take_the_vm() {
     assert_eq!(
         migrations,
         [&TaskOp::VmMigrate {
+            pools: Default::default(),
             node: small,
             pool: None
         }]
@@ -381,6 +383,7 @@ async fn drain_picks_the_less_busy_node() {
     assert_eq!(
         migrations,
         [&TaskOp::VmMigrate {
+            pools: Default::default(),
             node: idle,
             pool: None
         }]
@@ -412,6 +415,7 @@ async fn local_disk_vms_go_to_a_node_that_can_use_the_same_pool() {
     assert_eq!(
         migrations,
         [&TaskOp::VmMigrate {
+            pools: Default::default(),
             node: small,
             pool: None
         }]
@@ -594,6 +598,7 @@ async fn vms_with_a_local_iso_are_reported() {
     let mut iso: Volume = Resource::new(
         "installer",
         VolumeSpec {
+            shared: false,
             encryption: None,
             pool: "nas".into(),
             size_bytes: 1 << 20,
