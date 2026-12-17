@@ -2986,6 +2986,7 @@
     "confirmFingerprint": "This matches the CA fingerprint under Settings › Certificates of the remote cluster.",
     "token": "API token",
     "tokenSaved": "A token is saved. Leave this empty to keep it.",
+    "createToken": "Create an API token on the remote cluster",
     "cluster": "Cluster",
     "version": "Version",
     "nodes": "Nodes",

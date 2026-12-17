@@ -37,7 +37,7 @@ it("adds a remote from the quick card: the CA is fetched as you stop typing, the
   const card = await screen.findByRole("form", { name: "Add a remote cluster" });
   await waitFor(() => expect(within(card).getByLabelText("URL")).toHaveFocus());
   // 토큰은 다른 클러스터에서 만든다(안내)
-  expect(card).toHaveTextContent("open Settings › API tokens, create a token");
+  expect(card).toHaveTextContent("open Settings › My API tokens, create a token");
   await user.click(within(card).getByRole("button", { name: /^Create/ }));
   expect(within(card).getByRole("alert")).toHaveTextContent(
     "Enter the URL of a node of the remote cluster.",
@@ -103,6 +103,24 @@ it("shows why the CA could not be fetched and gets it again", async () => {
   // URL을 바꾸면 받은 지문은 낡은 것이다
   await user.type(within(card).getByLabelText("URL"), "x");
   expect(within(card).queryByText(NEW_FP)).not.toBeInTheDocument();
+});
+
+it("links to the token page on the remote cluster once the CA is in", async () => {
+  const user = userEvent.setup();
+  mockRemotes();
+  server.use(
+    http.post(apiUrl("/remotes/probe"), () =>
+      HttpResponse.json({ url: "https://dr.example:8006/", ca_fingerprint: NEW_FP }),
+    ),
+  );
+  renderPage(<RemotesManagePage />, { path: "/remotes/-manage", url: "/remotes/-manage?create=1" });
+  const card = await screen.findByRole("form", { name: "Add a remote cluster" });
+  const name = "Create an API token on the remote cluster";
+  expect(within(card).queryByRole("link", { name })).not.toBeInTheDocument();
+  await user.type(within(card).getByLabelText("URL"), "https://dr.example:8006");
+  const link = await within(card).findByRole("link", { name });
+  expect(link).toHaveAttribute("href", "https://dr.example:8006/settings/tokens?create=1");
+  expect(link).toHaveAttribute("target", "_blank");
 });
 
 it("shows why the server refused the remote, from ?create=1", async () => {
