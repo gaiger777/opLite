@@ -1174,6 +1174,7 @@ async fn resolves_rbd_volumes_to_images() {
         vec![RuntimeDisk {
             secrets: Default::default(),
             read_only: false,
+            shared: false,
             serial: None,
             wwn: None,
             path: PathBuf::new(),
