@@ -1496,7 +1496,7 @@ impl Engine {
     /// 기본 안전 규칙과 겹친 권하는 규칙 걷기: 앞 판의 "SDN 경보 켜기"·SDN 자동 관리가 만든 `sdn-quorum-lost`는
     /// `default-sdn-quorum-lost`(계획 79)와 같은 사건에 한 번 더 울린다([`orbivisor_types::alert::sdn::COVERED_BY_DEFAULT`]).
     /// 권하는 그대로(대상만 다름)이고 같은 조건의 기본 규칙이 켜져 있으면 대상을 기본 규칙에 더하고(16개를 넘으면 둔다) 지운다.
-    /// 손으로 고친 것은 둔다. 저장 자료형은 그대로라 표지 없이 리더 엔진마다 한 번 본다(지운 뒤는 다시 생기지 않는다). 겹친
+    /// 손으로 고친 것은 둔다. 지우면 감사 기록에 시스템 동작으로 남긴다. 저장 자료형은 그대로라 표지 없이 리더 엔진마다 한 번 본다(지운 뒤는 다시 생기지 않는다). 겹친
     /// 규칙만 있고 기본 규칙이 없으면(아직 깔지 않음·지움) 기다린다.
     async fn fold_covered_rules(&mut self) {
         use orbivisor_types::alert::MAX_RULE_TARGETS;
@@ -1557,6 +1557,18 @@ impl Engine {
                 kept = default,
                 "removed an alert rule that the default rule already covers"
             );
+            // 사용자가 보던 규칙이 사라지므로 감사 기록에 남긴다(시스템 동작).
+            self.state.audit.record(crate::audit::system_entry(
+                "alert-rule.fold",
+                orbivisor_types::audit::AuditTarget {
+                    kind: "alert-rules".into(),
+                    key: name.to_string(),
+                },
+                format!(
+                    "removed duplicate alert rule {name}; {default} covers it (targets moved: {})",
+                    dup.spec.targets.join(",")
+                ),
+            ));
         }
         self.covered_folded = !waiting;
     }
