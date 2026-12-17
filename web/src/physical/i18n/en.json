@@ -110,8 +110,7 @@
     "panel": {
       "title": "Details",
       "cluster": "Cluster",
-      "clusterHint_one": "Totals of {{count}} online node. Pick a node, VM, port or network on the map or in the table.",
-      "clusterHint_other": "Totals of {{count}} online nodes. Pick a node, VM, port or network on the map or in the table.",
+      "clusterHint": "Whether Orbivisor runs well on each node. Pick a node, VM, port or network on the map or in the table.",
       "faults": "Physical faults",
       "noFaults": "No link or bond faults.",
       "faultAt": "{{port}} on {{node}}",
@@ -128,7 +127,38 @@
       "stale": "last seen",
       "unreachableAt": "{{network}} is not on {{node}}",
       "staleRefresh": "Could not refresh — showing the last answer.",
-      "maintenance": "maintenance"
+      "maintenance": "maintenance",
+      "orbivisor": {
+        "title": "Orbivisor health",
+        "leader": "Leader {{name}}",
+        "noLeader": "No leader",
+        "voters": "{{online}}/{{voters}} voters answering",
+        "quorum": {
+          "success": "OK",
+          "warning": "Majority held",
+          "danger": "Majority lost"
+        },
+        "table": "Orbivisor by node",
+        "node": "Node",
+        "role": "Role",
+        "version": "Version",
+        "fencing": "HA fencing",
+        "answering": "answering",
+        "silent": "not answering",
+        "roles": {
+          "voter": "voter",
+          "learner": "joining",
+          "observer": "read-only"
+        },
+        "witness": "witness",
+        "isLeader": "leader",
+        "versionDiffers": "differs",
+        "fencingMode": {
+          "watchdog": "watchdog",
+          "process": "process",
+          "off": "off"
+        }
+      }
     },
     "rail": {
       "bridge": "bridge",
