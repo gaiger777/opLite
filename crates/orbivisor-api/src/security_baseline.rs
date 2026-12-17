@@ -46,5 +46,12 @@ pub async fn get_security_baseline(
         cluster_items,
         vms: &vms,
         trust: &trust,
+        tokens_without_expiry: state
+            .cluster
+            .list::<orbivisor_types::auth::ApiTokenSpec>()?
+            .1
+            .iter()
+            .filter(|t| t.spec.expires_at.is_none())
+            .count(),
     })))
 }

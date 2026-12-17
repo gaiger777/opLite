@@ -1133,6 +1133,18 @@ impl Engine {
                         None => continue,
                     }
                 }
+                // 원격 토큰(계획 122 §5): 원격 상태의 `token`. 목록을 읽지 못하면 그대로 둔다.
+                AlertCondition::RemoteTokenExpiring { days } => {
+                    match remote_token_findings(self.cluster(), days, crate::auth::unix_now()) {
+                        Some(f) => self.subject_rule(now, &rule, f, "The remote was deleted."),
+                        None => continue,
+                    }
+                }
+                // 토큰 재사용(계획 122 §3.4): 재사용 표시가 있는 토큰마다.
+                AlertCondition::TokenReuseDetected => match reuse_findings(self.cluster()) {
+                    Some(f) => self.subject_rule(now, &rule, f, "The token was deleted."),
+                    None => continue,
+                },
                 AlertCondition::ApplySetDrift => match drift_findings(self.cluster()) {
                     Some(f) => self.subject_rule(now, &rule, f, "The apply set was deleted."),
                     None => continue,
@@ -1366,9 +1378,9 @@ impl Engine {
             DEFAULT_RULE_LABEL, PLAN79_DEFAULT_RULES, default_safety_rules,
         };
         use orbivisor_types::node::{
-            ALERT_SAFETY, CAPACITY_FORECAST, DISK_ENCRYPTION, DPM, GPU, HA_FLAP, HARDWARE_HEALTH,
-            HOST_TRUST, KERNEL_IPAM, LOCKDOWN, LVM_SHARED_IDENTITY, OVERCOMMIT, RULE_BUILDER,
-            SDN_BUILTIN, all_have,
+            ALERT_SAFETY, API_TOKEN_POLICY, CAPACITY_FORECAST, DISK_ENCRYPTION, DPM, GPU, HA_FLAP,
+            HARDWARE_HEALTH, HOST_TRUST, KERNEL_IPAM, LOCKDOWN, LVM_SHARED_IDENTITY, OVERCOMMIT,
+            RULE_BUILDER, SDN_BUILTIN, all_have,
         };
         if !all_have(nodes, ALERT_SAFETY) {
             return;
@@ -1389,6 +1401,7 @@ impl Engine {
         let host_trust = all_have(nodes, HOST_TRUST);
         let kernel_ipam = all_have(nodes, KERNEL_IPAM);
         let ha_flap = all_have(nodes, HA_FLAP);
+        let token_policy = all_have(nodes, API_TOKEN_POLICY);
         let eligible = |spec: &AlertRuleSpec| {
             (hardware || !spec.condition.is_hardware())
                 && (capacity || !spec.condition.is_capacity())
@@ -1402,6 +1415,7 @@ impl Engine {
                 && (host_trust || !spec.condition.is_host_trust())
                 && (kernel_ipam || !spec.condition.is_kernel_dhcp())
                 && (ha_flap || !spec.condition.is_ha_flap())
+                && (token_policy || !spec.condition.is_token_policy())
         };
         let mark = settings.status.alerts.clone().unwrap_or_default();
         // 쓸 표지: 계획 79·81 표지는 깐 만큼(용량은 모두 알 때만 — 옛 노드는 그 칸을 풀지 못함), 이름 목록은 모두 알 때만.
@@ -2517,6 +2531,82 @@ pub(super) fn token_findings(
                     format!("API token {} expires in {left} day(s); rotate it", t.name)
                 });
                 Some((subject, soon, detail))
+            })
+            .collect(),
+    )
+}
+
+/// 원격마다(계획 122 §5): 저장한 토큰이 `days`일 안에 끝나는데 교체가 안 되거나(교체 불가·실패 중), 자동 교체 계열 끝이
+/// 30일 안이면 참. 아직 토큰 상태를 읽지 않은 원격은 거짓이다.
+pub(super) fn remote_token_findings(
+    c: &Cluster,
+    days: u16,
+    now: u64,
+) -> Option<Vec<(AlertSubject, bool, Option<String>)>> {
+    use orbivisor_types::alert::ROTATION_END_WARN_SECS;
+    let (_, remotes) = c.list::<orbivisor_types::remote::RemoteSpec>().ok()?;
+    let window = u64::from(days) * 86_400;
+    Some(
+        remotes
+            .iter()
+            .map(|r| {
+                let subject = AlertSubject {
+                    kind: SubjectKind::Remote,
+                    id: r.id,
+                    name: r.name.clone(),
+                    node: None,
+                    port: None,
+                    component: None,
+                };
+                let detail = r.status.token.as_ref().and_then(|t| {
+                    let left = |at: u64| at.saturating_sub(now) / 86_400;
+                    let stuck = !t.rotatable || t.error.is_some();
+                    match (t.expires_at, t.rotation_ends_at) {
+                        (Some(at), _) if stuck && at <= now.saturating_add(window) => Some(format!(
+                            "the API token of remote {} expires in {} day(s) and is not rotating{}; get a new token (Edit)",
+                            r.name,
+                            left(at),
+                            t.error.as_deref().map(|e| format!(": {e}")).unwrap_or_default()
+                        )),
+                        (_, Some(end)) if end <= now.saturating_add(ROTATION_END_WARN_SECS) => {
+                            Some(format!(
+                                "the token rotation of remote {} ends in {} day(s); sign in again to get a new token (Edit)",
+                                r.name,
+                                left(end)
+                            ))
+                        }
+                        _ => None,
+                    }
+                });
+                (subject, detail.is_some(), detail)
+            })
+            .collect(),
+    )
+}
+
+/// 재사용 표시(계획 122 §3.4)가 있는 토큰마다 참
+pub(super) fn reuse_findings(c: &Cluster) -> Option<Vec<(AlertSubject, bool, Option<String>)>> {
+    let (_, tokens) = c.list::<orbivisor_types::auth::ApiTokenSpec>().ok()?;
+    Some(
+        tokens
+            .iter()
+            .filter_map(|t| {
+                let r = t.spec.rotation.as_ref()?;
+                let subject = AlertSubject {
+                    kind: SubjectKind::ApiToken,
+                    id: t.id,
+                    name: t.name.clone(),
+                    node: None,
+                    port: None,
+                    component: None,
+                };
+                let detail = r.reused_at.map(|_| {
+                    format!(
+                        "rotated API token {} was used after its grace period; its rotation family {} was revoked — the token may have leaked",
+                        t.name, r.family
+                    )
+                });
+                Some((subject, detail.is_some(), detail))
             })
             .collect(),
     )

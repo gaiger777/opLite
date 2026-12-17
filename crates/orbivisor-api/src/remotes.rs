@@ -205,8 +205,10 @@ pub async fn create_remote(
         .ok_or_else(|| ApiError::bad_request("name is required"))?;
     check_name(&name)?;
     // `/remotes/probe`는 경로가 따로 있어 이 이름으로는 읽을 수 없다.
-    if name == "probe" {
-        return Err(ApiError::bad_request("a remote cannot be named \"probe\""));
+    if name == "probe" || name == "token" {
+        return Err(ApiError::bad_request(format!(
+            "a remote cannot be named {name:?}"
+        )));
     }
     let mut spec = spec_of(&req, None)?;
     // 옛 노드는 새 종류를 풀지 못한다.
@@ -432,7 +434,8 @@ pub async fn probe_remote(
 /// 원격을 돌려준다.
 async fn refresh(state: &AppState, remote: Remote) -> Remote {
     let outcome = crate::fleet_collector::poll_remote(&remote, &Prev::default()).await;
-    let collected = crate::fleet_collector::outcome_status(&outcome);
+    let mut collected = crate::fleet_collector::outcome_status(&outcome);
+    collected.token = remote.status.token.clone();
     state.fleet.apply(
         remote.id,
         &remote.name,

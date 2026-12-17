@@ -122,7 +122,9 @@ mod quota;
 pub mod realms;
 mod recovery_checks;
 pub mod remote_client;
+mod remote_login;
 mod remote_proxy;
+mod remote_tokens;
 mod remotes;
 mod replica_receive;
 mod replication;
@@ -148,6 +150,7 @@ pub mod stores;
 mod subscription;
 mod tasks;
 mod telemetry;
+mod token_rotation;
 mod topology;
 pub mod two_factor;
 mod updates;
@@ -286,6 +289,7 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(users::login))
         .routes(routes!(users::logout))
         .routes(routes!(users::whoami))
+        .routes(routes!(token_rotation::rotate_token))
         .routes(routes!(two_factor::second_factor))
         .routes(routes!(two_factor::get_two_factor))
         .routes(routes!(two_factor::enroll_totp, two_factor::disable_totp))
@@ -311,6 +315,7 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(realms::test_realm))
         .routes(routes!(remotes::list_remotes, remotes::create_remote))
         .routes(routes!(remotes::probe_remote))
+        .routes(routes!(remote_login::remote_token))
         .routes(routes!(
             remotes::get_remote,
             remotes::update_remote,

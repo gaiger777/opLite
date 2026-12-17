@@ -5253,3 +5253,112 @@ async fn silences_hold_notifications_and_release_them_when_they_end() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["items"].as_array().unwrap().len(), 3, "{body}");
 }
+
+/// 계획 122: 원격 토큰이 곧 끝나는데 교체가 안 되면(교체 불가 토큰) `remote_token_expiring`이 그 원격에 울리고, 교체가 되는
+/// 원격은 조용하다. 교체된 토큰이 유예 뒤에 쓰여 재사용 표시가 붙은 토큰에는 `token_reuse_detected`가 울린다.
+#[tokio::test]
+async fn remote_tokens_and_reuse_raise_alerts() {
+    use orbivisor_types::auth::{ApiTokenSpec, TokenRotation};
+    use orbivisor_types::remote::{RemoteSpec, RemoteStatus, RemoteTokenState};
+    let rig = Rig::start().await;
+    rig.target("ops", "slack").await;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let remote = |name: &str, token: RemoteTokenState| {
+        let cluster = rig.env.cluster.clone();
+        let name = name.to_string();
+        async move {
+            let r = Resource::new(
+                name,
+                RemoteSpec {
+                    url: "https://dr.example:8006".into(),
+                    ca_fingerprint: format!("sha256:{}", "a".repeat(64)),
+                    token: "opl_0192f0c15d2e70008000000000000000_x".into(),
+                    ca_pem: String::new(),
+                },
+            );
+            cluster.create(&r).await.unwrap();
+            cluster
+                .update_status::<RemoteSpec>(
+                    r.id,
+                    &RemoteStatus {
+                        reachable: true,
+                        token: Some(token),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap();
+        }
+    };
+    remote(
+        "stuck",
+        RemoteTokenState {
+            expires_at: Some(now + 5 * 86_400),
+            rotatable: false,
+            ..Default::default()
+        },
+    )
+    .await;
+    remote(
+        "fine",
+        RemoteTokenState {
+            expires_at: Some(now + 5 * 86_400),
+            rotatable: true,
+            ..Default::default()
+        },
+    )
+    .await;
+    let owner = rig
+        .env
+        .cluster
+        .get_by_name::<orbivisor_types::auth::UserSpec>("admin")
+        .unwrap()
+        .unwrap()
+        .id;
+    let mut rotation = TokenRotation::start(Uuid::now_v7(), now, None);
+    rotation.reused_at = Some(now);
+    rotation.revoked_at = Some(now);
+    rig.env
+        .cluster
+        .create(&Resource::new(
+            "leaked",
+            ApiTokenSpec {
+                user: owner,
+                secret_hash: "00".into(),
+                scope: None,
+                expires_at: Some(now + 86_400),
+                rotation: Some(rotation),
+            },
+        ))
+        .await
+        .unwrap();
+    rig.rule(
+        "remote-token",
+        json!({"condition": {"kind": "remote_token_expiring"}, "severity": "warning", "targets": ["ops"]}),
+    )
+    .await;
+    rig.rule(
+        "reuse",
+        json!({"condition": {"kind": "token_reuse_detected"}, "severity": "critical", "targets": ["ops"]}),
+    )
+    .await;
+    let engine = rig.engine();
+    let hits = rig.hook.wait(2).await;
+    let texts: Vec<String> = hits
+        .iter()
+        .map(|h| h.json()["text"].as_str().unwrap().to_string())
+        .collect();
+    assert!(
+        texts.iter().any(|t| t.contains("remote-token on stuck")),
+        "{texts:?}"
+    );
+    assert!(
+        texts.iter().any(|t| t.contains("reuse on leaked")),
+        "{texts:?}"
+    );
+    assert!(!texts.iter().any(|t| t.contains("fine")), "{texts:?}");
+    engine.shutdown().await;
+}

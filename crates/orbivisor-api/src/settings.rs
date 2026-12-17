@@ -183,6 +183,12 @@ pub struct SettingsPatch {
     #[serde(default)]
     #[schema(nullable = false, default)]
     pub migration: Option<orbivisor_types::admission::MigrationSettings>,
+    /// API 토큰 정책(계획 122 §1) 전체: `max_days`(1~3650), `allow_no_expiry`, `rotation_max_days`(0~3650, 0은 제한 없음).
+    /// 범위 밖은 400, 모든 노드가 `api-token-policy`를 알아야 한다(409 `cluster_upgrading`). 모두 기본이면 지운다. 이미 있는
+    /// 토큰은 바꾸지 않는다(새로 만들 때·교체할 때 걸린다).
+    #[serde(default)]
+    #[schema(nullable = false, default)]
+    pub api_tokens: Option<orbivisor_types::settings::ApiTokenPolicy>,
 }
 
 /// 이미지 라이브러리 설정에서 바꿀 것(계획 116)
@@ -910,9 +916,10 @@ pub async fn patch_settings(
         && req.host_trust.is_none()
         && req.images.is_none()
         && req.migration.is_none()
+        && req.api_tokens.is_none()
     {
         return Err(ApiError::bad_request(
-            "give updates, telemetry, web_origins, api_names, voters, shutdown_policy, ha_reserve, ha_start_concurrency, ha_flap, placement, prometheus, two_factor, cpu, acme, history, dr_max_parallel, metering, overcommit, energy, gpu_policy, lockdown, host_trust, images or migration",
+            "give updates, telemetry, web_origins, api_names, voters, shutdown_policy, ha_reserve, ha_start_concurrency, ha_flap, placement, prometheus, two_factor, cpu, acme, history, dr_max_parallel, metering, overcommit, energy, gpu_policy, lockdown, host_trust, images, migration or api_tokens",
         ));
     }
     // 옛 노드는 설정 `images`를 풀지 못한다(계획 116, 검증보다 먼저).
@@ -931,6 +938,11 @@ pub async fn patch_settings(
     }
     if let Some(patch) = &req.lockdown {
         check_lockdown(&state.cluster, patch)?;
+    }
+    // 옛 노드는 설정 `api_tokens`를 풀지 못한다(계획 122, 검증보다 먼저).
+    if let Some(p) = &req.api_tokens {
+        crate::cluster::require_feature(&state.cluster, orbivisor_types::node::API_TOKEN_POLICY)?;
+        p.check().map_err(ApiError::bad_request)?;
     }
     if let Some(patch) = &req.host_trust {
         check_host_trust(&state.cluster, patch)?;
@@ -1210,6 +1222,10 @@ pub async fn patch_settings(
             }
             spec.images = (!images.is_default()).then_some(images);
         }
+        // 모두 기본이면 쓰지 않는다(계획 122).
+        if let Some(p) = req.api_tokens {
+            spec.api_tokens = (p != Default::default()).then_some(p);
+        }
         // 모두 기본이면 쓰지 않는다(계획 118).
         if let Some(m) = &req.migration {
             spec.migration = (!m.is_default()).then(|| m.clone());
@@ -1370,6 +1386,13 @@ pub async fn patch_settings(
                 .collect::<Vec<_>>()
                 .join(","),
             if patch.force { " (force)" } else { "" }
+        ));
+    }
+    if req.api_tokens.is_some() {
+        let p = written.spec.api_tokens();
+        audit.detail(format!(
+            "settings api-tokens max_days={} allow_no_expiry={} rotation_max_days={}",
+            p.max_days, p.allow_no_expiry, p.rotation_max_days
         ));
     }
     if req.images.is_some() {

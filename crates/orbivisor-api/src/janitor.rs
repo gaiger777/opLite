@@ -329,6 +329,14 @@ fn expired_tokens(now: u64, tokens: &[ApiToken], limit: usize) -> Vec<Action> {
     tokens
         .iter()
         .filter(|t| t.spec.expired(now))
+        // 재사용 표시(계획 122 §3.4)는 경보 대상이라 기한과 관계없이 30일 남긴다.
+        .filter(|t| {
+            t.spec
+                .rotation
+                .as_ref()
+                .and_then(|r| r.reused_at)
+                .is_none_or(|at| now >= at + orbivisor_types::auth::REUSE_KEEP_SECS)
+        })
         .take(limit)
         .map(|t| Action::DeleteToken {
             id: t.id,
@@ -1359,6 +1367,7 @@ mod tests {
                     secret_hash: String::new(),
                     scope: None,
                     expires_at,
+                    rotation: None,
                 },
             )
         };
