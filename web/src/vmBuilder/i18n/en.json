@@ -506,7 +506,14 @@
       "running": "Creating: {{stage}}",
       "failed": "Some VMs were not created: {{error}}",
       "retry": "Create the {{count}} missing again",
-      "create": "Create {{count}} VMs"
+      "create": "Create {{count}} VMs",
+      "countHelp": "Choose the name pattern and addresses when you click create.",
+      "close": "Close",
+      "code": {
+        "ip_exhausted": "The static range runs out of free addresses. Change the start address. ({{message}})",
+        "spread_rule_skipped": "You cannot write placement rules or the name is taken, so the VMs are spread only when they are created.",
+        "quota_exceeded": "The folder quota would be exceeded: {{message}}"
+      }
     }
   }
 }

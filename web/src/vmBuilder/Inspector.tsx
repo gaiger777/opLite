@@ -2,6 +2,7 @@
 // 계산은 밀대 + 숫자 칸(메모리는 256 MiB 단위·로그 눈금), 디스크·CD·NIC는 그 줄의 칸, cloud-init은 폼의
 // `CloudInitSection` 그대로, 배치·템플릿 바탕은 몇 칸. 그림에 없는 칸(스냅샷 예약·복제·NUMA·QoS·펌웨어 세부)은 "고급 설정에서
 // 더 고치기".
+import { IpMapButton } from "@/sdn/IpMapPicker";
 import { X } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -304,13 +305,20 @@ export function Settings({ id }: { id: string }) {
           {ipam && (
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="vb-ips">{i("ips")}</Label>
-              <Input
-                id="vb-ips"
-                value={n.ips}
-                placeholder={i("auto")}
-                aria-describedby="vb-ips-subnets"
-                onChange={(e) => setNic({ ips: e.target.value })}
-              />
+              <div className="flex gap-2">
+                <Input
+                  id="vb-ips"
+                  value={n.ips}
+                  placeholder={i("auto")}
+                  aria-describedby="vb-ips-subnets"
+                  onChange={(e) => setNic({ ips: e.target.value })}
+                />
+                <IpMapButton
+                  network={n.network}
+                  value={n.ips.split(",")[0]?.trim() || null}
+                  onPick={(ip) => setNic({ ips: ip })}
+                />
+              </div>
               <p id="vb-ips-subnets" className="text-xs text-muted-foreground">
                 {subnetModes(net)
                   .map((m) =>

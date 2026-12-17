@@ -20,7 +20,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { errorMessage } from "@/i18n/errors";
 import { cidrOf } from "@/sdn/ipMap";
-import { IpMapPicker } from "@/sdn/IpMapPicker";
+import { IpMapButton } from "@/sdn/IpMapPicker";
 import { trackTask } from "@/tasks/tasks";
 import { useBuilder } from "@/vmBuilder/context";
 import {
@@ -35,6 +35,9 @@ import {
   type StaticForm,
   type VmBatchCheck,
 } from "@/vmBuilder/model/batch";
+
+/** 번역한 묶음 문제 코드(그 밖은 서버 글 그대로) */
+const BATCH_CODES = ["ip_exhausted", "spread_rule_skipped", "quota_exceeded"];
 
 const EMPTY_STATIC: StaticForm = { start: "", prefix: "24", gateway: "" };
 
@@ -56,7 +59,6 @@ export function BatchDialog({ count, onClose }: { count: number; onClose(): void
   const lan = lanNics(b.s, b.ctx);
   const [check, setCheck] = useState<VmBatchCheck | null>(null);
   const [checkError, setCheckError] = useState<string | null>(null);
-  const [picking, setPicking] = useState<number | null>(null);
   const [taskId, setTaskId] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
@@ -219,16 +221,18 @@ export function BatchDialog({ count, onClose }: { count: number; onClose(): void
                     value={o.statics[i].gateway}
                     onChange={(e) => setStatic(i, { gateway: e.target.value })}
                   />
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={!o.statics[i].start.trim() && !o.statics[i].gateway.trim()}
-                    title={t("ipMap.needAddress")}
-                    onClick={() => setPicking(i)}
-                  >
-                    {t("ipMap.open")}
-                  </Button>
+                  <IpMapButton
+                    needsRange
+                    network={n.network}
+                    cidr={cidrOf(
+                      o.statics[i].start || o.statics[i].gateway,
+                      Number(o.statics[i].prefix),
+                    )}
+                    gateway={o.statics[i].gateway || null}
+                    value={o.statics[i].start || null}
+                    count={names.length}
+                    onPick={(ip) => setStatic(i, { start: ip })}
+                  />
                   <p className="basis-full text-xs" data-level="warn">
                     {t("vmBuilder.batch.lanWarn")}
                   </p>
@@ -251,12 +255,17 @@ export function BatchDialog({ count, onClose }: { count: number; onClose(): void
             {t("vmBuilder.batch.preview")}
           </h2>
           {checkError && <p className="text-sm text-destructive">{checkError}</p>}
-          {(check?.problems ?? []).map((p, k) => (
-            <p key={k} className="text-sm" data-level={p.level === "warn" ? "warn" : "error"}>
-              {p.at}: {p.message}
-            </p>
-          ))}
-          <table className="w-full text-sm">
+          {(check?.problems ?? [])
+            // LAN 고정 범위 경고는 그 칸 밑에 늘 보인다.
+            .filter((p) => p.code !== "lan_unverified")
+            .map((p, k) => (
+              <p key={k} className="text-sm" data-level={p.level === "warn" ? "warn" : "error"}>
+                {BATCH_CODES.includes(p.code)
+                  ? t(`vmBuilder.batch.code.${p.code}`, { message: p.message })
+                  : p.message}
+              </p>
+            ))}
+          <table className="w-full text-sm [&_td]:pr-3 [&_th]:pr-3">
             <thead className="text-left text-xs text-muted-foreground">
               <tr>
                 <th>{t("common.name")}</th>
@@ -268,17 +277,22 @@ export function BatchDialog({ count, onClose }: { count: number; onClose(): void
             <tbody>
               {rows.map((r) => (
                 <tr key={r.name} className="border-t align-top" data-ok={r.ok}>
-                  <td className="py-1 font-medium">{r.name}</td>
-                  <td>
+                  <td className="py-1 font-medium whitespace-nowrap">{r.name}</td>
+                  <td className="whitespace-nowrap tabular-nums">
                     {r.ips
                       .map((ips, i) =>
                         ips.length ? ips.join(", ") : lan[i] ? t("vmBuilder.batch.dhcp") : "—",
                       )
                       .join(" · ")}
                   </td>
-                  <td>{r.node ?? r.start_node ?? "—"}</td>
-                  <td className={r.ok ? "text-muted-foreground" : "text-destructive"}>
-                    {r.problems.map((p) => p.message).join("; ") || "✓"}
+                  <td className="whitespace-nowrap">{r.node ?? r.start_node ?? "—"}</td>
+                  <td
+                    className={r.ok ? "text-muted-foreground" : "text-destructive"}
+                    title={r.problems.map((p) => p.message).join("\n") || undefined}
+                  >
+                    <span className="line-clamp-2">
+                      {r.problems.map((p) => p.message).join("; ") || "✓"}
+                    </span>
                   </td>
                 </tr>
               ))}
@@ -304,7 +318,7 @@ export function BatchDialog({ count, onClose }: { count: number; onClose(): void
         )}
         <DialogFooter>
           <Button type="button" variant="outline" onClick={onClose}>
-            {t("common.close")}
+            {t("vmBuilder.batch.close")}
           </Button>
           {state === "failed" && missing.length > 0 ? (
             <Button type="button" disabled={sending} onClick={() => void send(missing)}>
@@ -320,20 +334,6 @@ export function BatchDialog({ count, onClose }: { count: number; onClose(): void
             </Button>
           )}
         </DialogFooter>
-        {picking !== null && (
-          <IpMapPicker
-            network={b.s.values.nics[picking]?.network ?? ""}
-            cidr={(() => {
-              const f = o.statics[picking];
-              return f ? cidrOf(f.start || f.gateway, Number(f.prefix)) : null;
-            })()}
-            gateway={o.statics[picking]?.gateway || null}
-            value={o.statics[picking]?.start || null}
-            count={names.length}
-            onPick={(ip) => setStatic(picking, { start: ip })}
-            onClose={() => setPicking(null)}
-          />
-        )}
       </DialogContent>
     </Dialog>
   );

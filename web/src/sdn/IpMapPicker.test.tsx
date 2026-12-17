@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { expect, it, vi } from "vitest";
 
-import { IpMapPicker } from "@/sdn/IpMapPicker";
+import { IpMapButton, IpMapPicker } from "@/sdn/IpMapPicker";
 import { apiUrl, server } from "@/test/server";
 
 function serve(seen: string[]) {
@@ -79,4 +79,21 @@ it("highlights the addresses several VMs would take and warns when short", async
       .filter((c) => c.getAttribute("aria-selected") === "true")
       .map((c) => c.textContent),
   ).toEqual(["3", "4", "6", "7"]);
+});
+
+it("the button needs a range on a LAN and opens the map with one", async () => {
+  serve([]);
+  const { rerender } = render(
+    <QueryClientProvider client={new QueryClient()}>
+      <IpMapButton needsRange network="lan" cidr={null} onPick={() => {}} />
+    </QueryClientProvider>,
+  );
+  expect(screen.getByRole("button", { name: "IP map" })).toBeDisabled();
+  rerender(
+    <QueryClientProvider client={new QueryClient()}>
+      <IpMapButton needsRange network="lan" cidr="192.168.10.0/28" onPick={() => {}} />
+    </QueryClientProvider>,
+  );
+  await userEvent.click(screen.getByRole("button", { name: "IP map" }));
+  expect(await screen.findByRole("grid")).toBeInTheDocument();
 });
