@@ -1000,6 +1000,10 @@ async fn dispatch(
     let Some(vm) = cluster.get::<VmSpec>(vm)? else {
         return Ok(Dispatch::Gone);
     };
+    // 공유 디스크가 있는 VM(계획 121)은 백업하지 않는다(여러 VM이 쓰는 디스크의 한 시점을 잡을 수 없다): 건너뛴다.
+    if vm.spec.disks.iter().any(|d| d.shared) {
+        return Ok(Dispatch::Gone);
+    }
     let (_, backups) = cluster.list::<BackupSpec>()?;
     if let Some(made) = backups
         .iter()

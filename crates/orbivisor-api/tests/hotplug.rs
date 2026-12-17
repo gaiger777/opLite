@@ -72,6 +72,7 @@ async fn setup_with(
         let mut volume: Volume = Resource::new(
             name,
             VolumeSpec {
+                shared: false,
                 encryption: None,
                 pool: "local".into(),
                 size_bytes: 1 << 20,
@@ -149,6 +150,7 @@ fn failed(task: &Value) -> String {
 
 fn disk(volume: &str) -> DiskSpec {
     DiskSpec {
+        shared: false,
         read_only: false,
         serial: None,
         wwn: None,
@@ -859,6 +861,7 @@ async fn migration_and_hotplug_exclude_each_other() {
     env.cluster.delete::<TaskSpec>(hot.id, None).await.unwrap();
 
     let op = TaskOp::VmMigrate {
+        pools: Default::default(),
         node: Uuid::now_v7(),
         pool: None,
     };
@@ -1492,6 +1495,7 @@ async fn iso(env: &Env, name: &str) -> Uuid {
     let mut volume: Volume = Resource::new(
         name,
         VolumeSpec {
+            shared: false,
             encryption: None,
             pool: "local".into(),
             size_bytes: 1 << 20,

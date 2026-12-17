@@ -716,6 +716,21 @@ pub trait Hypervisor: Send + Sync {
         port: u8,
     ) -> Result<AddOutcome, DriverError>;
 
+    /// 실행 중인 VM의 디스크 순번 `position`을 같은 노드의 새 사본 `target`(호출자가 만들고 켜 둔다)으로 멈추지 않고
+    /// 옮긴다(계획 121): mirror로 복사한 뒤 장치를 새 노드로 갈아타고 옛 노드를 닫는다. 진행은 `opts.progress`, 취소는
+    /// `opts.cancel`. 실패·취소면 원본에 그대로 두고 오류다(새 사본의 노드는 닫는다 — 파일은 호출자가 지운다).
+    async fn move_disk(
+        &self,
+        id: Uuid,
+        position: usize,
+        target: &RuntimeDisk,
+        opts: &MirrorOptions,
+    ) -> Result<(), DriverError>;
+
+    /// opld가 옮기기 중에 죽은 뒤 남은 것을 맞춘다: 옮기던 것이 없으면 `None`, 장치가 새 사본에 붙어 있었으면 옛 노드를
+    /// 닫고 `Some(true)`, 아니면 새 사본의 노드를 닫고 `Some(false)`.
+    async fn settle_disk_move(&self, id: Uuid) -> Result<Option<bool>, DriverError>;
+
     /// 실행 중 붙인 `index`번째 디스크를 떼고 블록 노드를 닫는다. 게스트가 `timeout` 안에 내려 주지 않으면
     /// 장치를 그대로 두고 false다(요청은 남아 게스트가 나중에 내려 줄 수 있다). `device_del`을 보낸 뒤 QMP가 끊기거나
     /// 답하지 않아도 QEMU가 받았을 수 있으므로 false다. 이미 없으면 true다.

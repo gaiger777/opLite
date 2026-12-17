@@ -161,7 +161,8 @@ pub(crate) fn open_disks(disks: &[RuntimeDisk]) -> Result<OpenedDisks, DriverErr
     for disk in disks {
         let pass = open_disk(disk)?.map(|opened| {
             let fd = keep(&mut out.fds, opened.file);
-            if !disk.read_only {
+            // 공유 디스크(계획 121)는 여러 VM이 열므로 범주 없는 라벨이다.
+            if !disk.read_only && !disk.shared {
                 out.private.push(fd);
             }
             let backing = opened
@@ -383,6 +384,7 @@ mod tests {
 
     fn disk(path: PathBuf, format: ImageFormat, read_only: bool) -> RuntimeDisk {
         RuntimeDisk {
+            shared: false,
             secrets: Default::default(),
             path,
             kind: DiskKind::File,

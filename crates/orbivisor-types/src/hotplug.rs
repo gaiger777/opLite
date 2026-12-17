@@ -1092,6 +1092,7 @@ mod tests {
 
     fn disk(volume: &str) -> DiskSpec {
         DiskSpec {
+            shared: false,
             read_only: false,
             serial: None,
             wwn: None,
@@ -2451,6 +2452,7 @@ mod tests {
         want.cpu.cores = 4;
         want.cdroms[0].iso = Some("alpine".into());
         want.disks.push(DiskSpec {
+            shared: false,
             read_only: false,
             serial: None,
             wwn: None,

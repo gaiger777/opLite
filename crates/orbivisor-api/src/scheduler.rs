@@ -1512,6 +1512,50 @@ pub fn migration_moves(
     Ok(moves)
 }
 
+/// 마이그레이션 디스크별 대상 풀(계획 121 §5.4): `pools`(볼륨 id → 풀 이름)에 적힌 디스크의 대상 풀·형식을 바꾼다(형식은
+/// [`disk_moves`]의 규칙). 복사하지 않는 디스크(공유 풀)나 대상의 복제본으로 옮기는 디스크면, 없는 풀이면 오류다.
+pub fn override_pools(
+    moves: &mut [DiskMove],
+    inv: &Inventory,
+    pools: &BTreeMap<Uuid, String>,
+) -> Result<(), String> {
+    let qcow2_ok = inv.lvm_shared_qcow2();
+    for (volume, name) in pools {
+        let label = inv
+            .volumes
+            .iter()
+            .find(|v| v.id == *volume)
+            .map_or_else(|| volume.to_string(), |v| v.name.clone());
+        let Some(m) = moves.iter_mut().find(|m| m.volume == *volume) else {
+            return Err(format!(
+                "volume {label:?} is not a node-local disk of the VM; only disks that are copied can get a target pool"
+            ));
+        };
+        if m.existing {
+            return Err(format!(
+                "volume {label:?} moves to its replica on the target node; it cannot get another pool"
+            ));
+        }
+        let pool = inv
+            .pools
+            .iter()
+            .find(|p| &p.name == name)
+            .ok_or_else(|| format!("storage pool {name:?} not found"))?;
+        let source = inv
+            .volumes
+            .iter()
+            .find(|v| v.id == *volume)
+            .map(|v| v.spec.format);
+        let formats = pool_formats(&pool.spec.backend, qcow2_ok);
+        m.format = match source {
+            Some(f) if formats.contains(&f) => f,
+            _ => formats[0],
+        };
+        m.pool = pool.name.clone();
+    }
+    Ok(())
+}
+
 /// [`node_fits`]와 같되 노드 로컬 풀 디스크가 있어 그 노드에서 쓸 수 없는 VM은 그 노드에 쓸 수 있는 복제본이 있으면
 /// 그 복제본의 풀로 본다([`replica_moves`]). HA 복구가 쓴다(새로 켜므로 CPU는 스펙을 해석한다). 도는 VM을 옮기는
 /// 되돌아가기·균형 조정기는 [`replica_migration_fits`]다.
@@ -2270,6 +2314,7 @@ mod tests {
         let mut v: Volume = Resource::new(
             name,
             VolumeSpec {
+                shared: false,
                 encryption: None,
                 pool: pool.into(),
                 size_bytes: 1,
@@ -2550,6 +2595,7 @@ mod tests {
         let volume = Resource::new(
             "root",
             VolumeSpec {
+                shared: false,
                 encryption: None,
                 pool: "local".into(),
                 size_bytes: 1,
@@ -2570,6 +2616,7 @@ mod tests {
         };
         let mut me = spec(512, None, PowerState::Running);
         me.disks.push(DiskSpec {
+            shared: false,
             read_only: false,
             serial: None,
             wwn: None,
@@ -2988,6 +3035,7 @@ mod tests {
         let small = node(1024);
         let mut me = spec(512, None, PowerState::Running);
         me.disks.push(DiskSpec {
+            shared: false,
             read_only: false,
             serial: None,
             wwn: None,
@@ -3066,6 +3114,7 @@ mod tests {
         let (a, b) = (node(4096), node(4096));
         let mut me = spec(512, None, PowerState::Running);
         me.disks.push(DiskSpec {
+            shared: false,
             read_only: false,
             serial: None,
             wwn: None,
@@ -3099,6 +3148,7 @@ mod tests {
         };
         let mut me = spec(512, None, PowerState::Running);
         me.disks.push(DiskSpec {
+            shared: false,
             read_only: false,
             serial: None,
             wwn: None,
@@ -3183,6 +3233,7 @@ mod tests {
         let mut me = spec(512, Some(node1.id), PowerState::Running);
         for name in ["root", "data", "shared"] {
             me.disks.push(DiskSpec {
+                shared: false,
                 read_only: false,
                 serial: None,
                 wwn: None,
@@ -3281,6 +3332,7 @@ mod tests {
         target.name = "node2".into();
         let mut me = spec(512, Some(source.id), PowerState::Running);
         me.disks.push(DiskSpec {
+            shared: false,
             read_only: false,
             serial: None,
             wwn: None,
@@ -3333,6 +3385,7 @@ mod tests {
         let other = node(4096);
         let mut me = spec(512, Some(source.id), PowerState::Running);
         me.disks.push(DiskSpec {
+            shared: false,
             read_only: false,
             serial: None,
             wwn: None,
@@ -3823,6 +3876,7 @@ mod tests {
         };
         let mut me = spec(512, None, PowerState::Running);
         me.disks.push(DiskSpec {
+            shared: false,
             read_only: false,
             serial: None,
             wwn: None,

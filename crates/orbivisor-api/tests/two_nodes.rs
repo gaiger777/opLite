@@ -1471,6 +1471,7 @@ async fn task_started_alongside_stops_the_migration() {
         let migrate = put_task(
             &a,
             TaskOp::VmMigrate {
+                pools: Default::default(),
                 node: b.id,
                 pool: None,
             },
@@ -1557,6 +1558,7 @@ async fn running_vm_with_disk(a: &Node, admin: &common::Client) -> (orbivisor_ty
     let mut volume: Volume = Resource::new(
         "root",
         VolumeSpec {
+            shared: false,
             encryption: None,
             pool: "nas".into(),
             size_bytes: 1 << 20,
@@ -1656,6 +1658,7 @@ async fn running_vm_with_local_disk(
     let mut volume: Volume = Resource::new(
         "root",
         VolumeSpec {
+            shared: false,
             encryption: None,
             pool: "local".into(),
             size_bytes: LOCAL_SIZE,
@@ -2190,6 +2193,7 @@ async fn running_vm_on_pool(
     let mut volume: Volume = Resource::new(
         format!("{name}-root"),
         VolumeSpec {
+            shared: false,
             encryption: None,
             pool: pool.into(),
             size_bytes: 1 << 20,
@@ -2302,6 +2306,7 @@ async fn drain_moves_vms_with_local_disks() {
     assert!(tasks.iter().any(|t| t.spec.target == db.id
         && t.spec.op
             == TaskOp::VmMigrate {
+                pools: Default::default(),
                 node: b.id,
                 pool: None
             }));

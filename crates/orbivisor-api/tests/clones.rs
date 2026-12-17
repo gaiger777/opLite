@@ -71,6 +71,7 @@ async fn volume(env: &Env, name: &str) -> Uuid {
     let mut volume = Resource::new(
         name,
         VolumeSpec {
+            shared: false,
             encryption: None,
             pool: "local".into(),
             size_bytes: MIB,

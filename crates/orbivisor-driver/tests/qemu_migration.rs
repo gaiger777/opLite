@@ -142,6 +142,7 @@ fn spec(disk: PathBuf) -> VmRuntimeSpec {
         firmware: Firmware::Uefi,
         machine: Arch::native().machine(),
         disks: vec![RuntimeDisk {
+            shared: false,
             secrets: Default::default(),
             read_only: false,
             serial: None,
@@ -672,6 +673,7 @@ fn mirror_opts(
 ) -> (MirrorOptions, tokio::sync::watch::Receiver<MirrorProgress>) {
     let (tx, rx) = tokio::sync::watch::channel(MirrorProgress::default());
     let opts = MirrorOptions {
+        cancel: None,
         speed,
         timeout: Duration::from_secs(120),
         stall: Duration::from_secs(60),

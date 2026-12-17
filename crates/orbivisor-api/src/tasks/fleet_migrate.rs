@@ -230,6 +230,7 @@ pub(super) async fn run(
     if !targets.is_empty() {
         let (tx, rx) = watch::channel(MirrorProgress::default());
         let opts = MirrorOptions {
+            cancel: None,
             speed: (bandwidth > 0).then(|| bandwidth / targets.len() as u64),
             timeout: ctx.config.migration_disk_timeout,
             stall: DISK_STALL,
@@ -382,6 +383,7 @@ fn plan_copies(
             targets.push(MirrorTarget::unix(i, &path, volume.spec.format));
         }
         copies.push(RecordedVolume {
+            source: false,
             id: volume.id,
             pool: volume.spec.pool.clone(),
             format: volume.spec.format,

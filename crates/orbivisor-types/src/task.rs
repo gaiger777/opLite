@@ -126,6 +126,11 @@ pub enum TaskOp {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
         pool: Option<String>,
+        /// 디스크마다의 대상 풀(계획 121): 볼륨 id → `node`의 풀. 여기 없는 디스크는 `pool`(없으면 같은 이름)이다. 비면 쓰지
+        /// 않아 옛 노드도 읽는다(넣기는 기능 `disk-move` 뒤).
+        #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+        #[cfg_attr(feature = "openapi", schema(default))]
+        pools: std::collections::BTreeMap<Uuid, String>,
     },
     /// 리더의 HA 복구 기록: 노드 `from`이 죽어 대상 VM을 Task의 `node`로 옮겼다. 처음부터 끝난
     /// 상태(Succeeded)로 만들고 실행기는 실행하지 않는다.
@@ -498,6 +503,12 @@ pub enum TaskOp {
     },
     /// 꺼진 암호화 대상 VM을 평문으로 바꾼다(계획 103 §7 — [`TaskOp::VmEncrypt`]의 거꾸로).
     VmDecrypt,
+    /// 대상 볼륨을 풀 `pool`로 옮긴다(계획 121): 켜진 VM이 쓰면 그 노드에서 멈추지 않고(`blockdev-mirror` → 갈아타기), 아니면
+    /// 복사해서(`qemu-img convert`). 볼륨 id·이름은 그대로이고 기록의 풀·형식을 고친 뒤 원본을 지운다. 기능 `disk-move`가 모든
+    /// 노드에 있을 때만 만든다.
+    VolumeMove {
+        pool: String,
+    },
     /// 공개 백업 API 세션(계획 113 §6): 읽기는 대상 VM의 디스크를 한 시점으로 얼려(실행 중이면 fleecing, 꺼졌으면
     /// 읽기 전용 qemu-nbd) 데이터 평면에 내놓고, 쓰기는 대상 볼륨을 쓰기로 연다. 끝내기·닫기 요청·리스 만료까지 기다린 뒤
     /// 닫는다. 세션 id는 Task id다. 이어 가지 않는다. 기능 `backup-api`가 모든 노드에 있을 때만 만든다.
@@ -655,6 +666,16 @@ impl TaskOp {
         )
     }
 
+    /// 디스크 옮기기 기능(계획 121, `node::DISK_MOVE`)을 모르는 노드가 풀지 못하는 Task인지: 볼륨 옮기기와 디스크마다 풀을
+    /// 준 마이그레이션
+    pub fn needs_disk_move(&self) -> bool {
+        match self {
+            TaskOp::VolumeMove { .. } => true,
+            TaskOp::VmMigrate { pools, .. } => !pools.is_empty(),
+            _ => false,
+        }
+    }
+
     /// GPU 기능(계획 94, `node::GPU`)을 모르는 노드가 풀지 못하는 Task인지
     pub fn needs_gpu(&self) -> bool {
         matches!(self, TaskOp::VmMoveCold { .. })
@@ -771,6 +792,19 @@ pub struct TaskProgress {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub eta_secs: Option<u64>,
+}
+
+/// 취소 요청 레이블(계획 121): `POST /tasks/{id}/cancel`이 단다(값 [`CANCEL_REQUESTED`]). 레이블이라 옛 노드도 Task를 그대로 푼다.
+/// 실행기가 보고 디스크 복사를 끊는다.
+pub const CANCEL_LABEL: &str = "orbivisor.io/cancel";
+/// [`CANCEL_LABEL`]의 값
+pub const CANCEL_REQUESTED: &str = "requested";
+
+/// Task에 취소 요청이 붙었는지
+pub fn cancel_requested(task: &Task) -> bool {
+    task.labels
+        .get(CANCEL_LABEL)
+        .is_some_and(|v| v == CANCEL_REQUESTED)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -1223,7 +1257,11 @@ mod tests {
     fn migrate_op_is_tagged_by_kind() {
         let node = Uuid::now_v7();
         // pool이 없으면 옛 노드가 읽는 지금 모양 그대로다.
-        let op = TaskOp::VmMigrate { node, pool: None };
+        let op = TaskOp::VmMigrate {
+            pools: Default::default(),
+            node,
+            pool: None,
+        };
         let json = serde_json::to_value(&op).unwrap();
         assert_eq!(
             json,
@@ -1231,6 +1269,7 @@ mod tests {
         );
         assert_eq!(serde_json::from_value::<TaskOp>(json).unwrap(), op);
         let op = TaskOp::VmMigrate {
+            pools: Default::default(),
             node,
             pool: Some("fast".into()),
         };

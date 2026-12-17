@@ -603,6 +603,7 @@ async fn restore_empties_cdrom_drives_whose_iso_is_gone() {
         let mut iso: Volume = Resource::new(
             name,
             VolumeSpec {
+                shared: false,
                 encryption: None,
                 pool: "local".into(),
                 size_bytes: MIB,
@@ -1216,6 +1217,7 @@ async fn a_disk_added_while_running_makes_the_next_backup_full() {
     assert!(current.status.hardware.as_ref().unwrap().layout.is_some());
     let mut spec = current.spec.clone();
     spec.disks.push(orbivisor_types::vm::DiskSpec {
+        shared: false,
         read_only: false,
         serial: None,
         wwn: None,

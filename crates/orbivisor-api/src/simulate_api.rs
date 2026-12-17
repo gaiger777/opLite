@@ -698,6 +698,7 @@ fn add_vms(
             let volume: Volume = Resource::new(
                 format!("{name}-disk{j}"),
                 VolumeSpec {
+                    shared: false,
                     encryption: None,
                     pool: d.pool.clone(),
                     size_bytes: d.size_bytes,
@@ -707,6 +708,7 @@ fn add_vms(
                 },
             );
             spec.disks.push(DiskSpec {
+                shared: false,
                 read_only: false,
                 serial: None,
                 wwn: None,

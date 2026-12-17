@@ -212,7 +212,14 @@ pub(crate) fn exclusive_values(
             .filter_map(move |item| item[key].as_str().map(|v| (name, v.to_string())))
             .collect::<Vec<_>>()
     };
-    let mut values = field("disks", "volume", "volume");
+    // 공유 디스크 줄(계획 121 — `shared: true`)의 볼륨은 여러 VM이 함께 붙인다.
+    let mut values: Vec<_> = spec["disks"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|d| d["shared"].as_bool() != Some(true))
+        .filter_map(|d| d["volume"].as_str().map(|v| ("volume", v.to_string())))
+        .collect();
     values.extend(field("nics", "mac", "mac"));
     // NIC 주소는 네트워크마다 하나다(폴더가 다른 네트워크는 같은 CIDR을 쓸 수 있다). 템플릿은 주소를 갖지 않는다.
     if spec["template"].as_bool() != Some(true) {
@@ -252,6 +259,17 @@ mod tests {
     }
 
     /// 계획 72: 한 원본 VM은 끝나지 않은 VMware 이전 항목 하나에만 든다. 끝난 항목은 잡지 않는다.
+    #[test]
+    fn shared_disks_are_not_exclusive() {
+        let spec = json!({
+            "disks": [{"volume": "root"}, {"volume": "quorum", "shared": true}, {"volume": "x", "shared": false}],
+        });
+        assert_eq!(
+            values(Kind::Vm, &spec),
+            vec![("volume", "root".to_string()), ("volume", "x".to_string())]
+        );
+    }
+
     #[test]
     fn extracts_vmware_source_vms() {
         let item = json!({ "migration": "m", "source_ref": "vm-1", "instance_uuid": "5003-a", "target_name": "web" });

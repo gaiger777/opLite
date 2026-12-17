@@ -27,7 +27,7 @@ use orbivisor_types::storage::{
     pool_listed_on, pool_usable_on, set_image,
 };
 use orbivisor_types::task::{Task, TaskOp, TaskSpec, TaskStatus};
-use orbivisor_types::vm::{Vm, VmPhase, VmSpec};
+use orbivisor_types::vm::{PowerState, Vm, VmPhase, VmSpec};
 use serde::Deserialize;
 use tokio::io::AsyncWriteExt;
 use utoipa::{IntoParams, ToSchema};
@@ -260,6 +260,13 @@ pub(crate) fn check_new_volume(
         .authz
         .require(principal, Privilege::StorageAllocate, &pool)?;
     check_volume_format(&state.cluster, &pool, req.spec.format)?;
+    // 공유 볼륨(계획 121): 공유 풀의 raw 디스크, 암호화·연결 복제가 아닌 것
+    if req.spec.shared {
+        require_feature(&state.cluster, orbivisor_types::node::SHARED_DISKS)?;
+        if let Some(problem) = orbivisor_types::storage::shared_volume_problem(&req.spec, &pool) {
+            return Err(ApiError::bad_request(problem));
+        }
+    }
     let node = pool_node(state, &pool)?;
     Ok((pool, node))
 }
@@ -624,6 +631,7 @@ pub async fn import_volume(
     let mut volume: Volume = Resource::new(
         q.name,
         VolumeSpec {
+            shared: false,
             encryption: None,
             pool: pool.name.clone(),
             size_bytes: 0,
@@ -809,6 +817,7 @@ pub(crate) async fn start_download(
     let mut volume: Volume = Resource::new(
         name,
         VolumeSpec {
+            shared: false,
             encryption: None,
             pool: pool.name.clone(),
             size_bytes: 0,
@@ -1279,6 +1288,21 @@ pub async fn resize_volume(
             return Err(volume_in_use(vm, &volume.name, String::new()));
         }
         check_not_busy(&state, vm)?;
+    }
+    // 공유 볼륨(계획 121)은 쓰는 VM이 모두 꺼졌을 때만 늘린다(다른 QEMU들이 새 크기를 모른다).
+    if volume.spec.shared
+        && let Some(vm) = vms.iter().find(|vm| {
+            vm_uses_volume(vm, &volume.name)
+                && (vm.spec.power == PowerState::Running || vm.status.phase != VmPhase::Stopped)
+        })
+    {
+        return Err(ApiError::conflict(
+            "shared_disk",
+            format!(
+                "shared volume {:?} is used by running VM {:?}; stop every VM that uses it first",
+                volume.name, vm.name
+            ),
+        ));
     }
     // 붙은 VM의 폴더 할당량(디스크)
     crate::quota::precheck(
