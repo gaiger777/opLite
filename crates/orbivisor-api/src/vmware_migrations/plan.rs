@@ -14,7 +14,8 @@ use orbivisor_types::vm_check::{VmCheckLevel, VmCheckProblem};
 use orbivisor_types::vm_import::{ImportRun, is_windows, propose};
 use orbivisor_types::vmware::{
     VMWARE_VM_LABEL, VmwareCutoverPolicy, VmwareFolderRule, VmwareMigrationMode, VmwarePower,
-    VmwareRules, VmwareShutdown, VmwareSourceStatus, VmwareTransport, VmwareVmSpec,
+    VmwareRules, VmwareShutdown, VmwareSourceStatus, VmwareTransport, VmwareVm, VmwareVmSpec,
+    VmwareVmState,
 };
 use uuid::Uuid;
 
@@ -66,6 +67,8 @@ pub(crate) struct MapInput<'a> {
     pub networks: &'a [String],
     /// 풀의 기본 볼륨 형식(없는 풀은 qcow2 — 만들기 검사가 거절한다)
     pub format: &'a dyn Fn(&str) -> ImageFormat,
+    /// 공유 풀인가(multi-writer 디스크의 공유 볼륨은 공유 풀에만 — 계획 121 §5.6)
+    pub shared_pool: &'a dyn Fn(&str) -> bool,
 }
 
 /// 디스크 `i`의 볼륨 이름 `{대상}-disk{i}`(63자까지)
@@ -96,12 +99,14 @@ pub(crate) fn target_folder(rules: &VmwareRules, item: &VmwareVmSpec) -> Option<
 
 /// 디스크마다 만들 대상 볼륨(`{대상}-disk{i}`, 크기 = 원본 용량, 레이블 [`VMWARE_VM_LABEL`] = 항목 id). 풀은 덮어쓰기(디스크
 /// 순번) > 데이터스토어 규칙 > `default_pool`. 풀이 없는 디스크는 문제다(미리 확인과 첫 동기화가 함께 쓴다).
+/// multi-writer 디스크(계획 121 §5.6)는 공유 raw 볼륨이고, 그 풀이 공유 풀이 아니면 막는다(`vmware_multi_writer_pool`).
 pub(crate) fn disk_volumes(
     rules: &VmwareRules,
     item_id: Uuid,
     item: &VmwareVmSpec,
     vm: &InvVm,
     format: &dyn Fn(&str) -> ImageFormat,
+    shared_pool: &dyn Fn(&str) -> bool,
 ) -> Result<Vec<CreateRequest<VolumeSpec>>, Vec<VmCheckProblem>> {
     let empty = Default::default();
     let o = item.overrides.as_ref().unwrap_or(&empty);
@@ -124,15 +129,31 @@ pub(crate) fn disk_volumes(
             ));
             continue;
         };
+        if d.multi_writer && !shared_pool(pool) {
+            problems.push(blocked(
+                &format!("disks.{i}"),
+                "vmware_multi_writer_pool",
+                format!(
+                    "disk {:?} is shared (multi-writer) but storage pool {pool:?} is not a shared pool; map its datastore to a shared pool",
+                    d.file
+                ),
+            ));
+            continue;
+        }
         volumes.push(CreateRequest {
             name: volume_name(&item.target_name, i),
             labels: BTreeMap::from([(VMWARE_VM_LABEL.to_string(), item_id.to_string())]),
             spec: VolumeSpec {
-                shared: false,
+                shared: d.multi_writer,
                 encryption: None,
                 pool: pool.to_string(),
                 size_bytes: d.capacity,
-                format: format(pool),
+                // 공유 볼륨은 raw다(qcow2 메타데이터는 쓰는 이가 둘일 수 없다).
+                format: if d.multi_writer {
+                    ImageFormat::Raw
+                } else {
+                    format(pool)
+                },
                 content: Default::default(),
                 base: None,
             },
@@ -154,6 +175,7 @@ pub(crate) fn map_vm(input: &MapInput<'_>) -> Result<Mapped, Vec<VmCheckProblem>
         vm,
         networks,
         format,
+        shared_pool,
     } = input;
     let empty = Default::default();
     let o = item.overrides.as_ref().unwrap_or(&empty);
@@ -195,7 +217,7 @@ pub(crate) fn map_vm(input: &MapInput<'_>) -> Result<Mapped, Vec<VmCheckProblem>
         }
     }
 
-    let volumes = match disk_volumes(rules, *item_id, item, vm, format) {
+    let volumes = match disk_volumes(rules, *item_id, item, vm, format, shared_pool) {
         Ok(v) => v,
         Err(p) => {
             problems.extend(p);
@@ -309,6 +331,8 @@ pub(crate) struct SourceContext<'a> {
     pub status: &'a VmwareSourceStatus,
     pub transport: &'a VmwareTransport,
     pub inventory: &'a Inventory,
+    /// 계획에 든(취소되지 않은) 항목의 원본 VM moref — 이 밖의 VM과 함께 쓰는 multi-writer 디스크는 막는다
+    pub plan: &'a [String],
 }
 
 /// VMware 쪽 검사(설계 §8.5 2): 인벤토리 값만 본다. `ours`는 원본에 있는 우리 스냅샷의 moref(사용자 스냅샷이 아니다).
@@ -324,6 +348,7 @@ pub(crate) fn source_problems(
         status: source,
         transport,
         inventory,
+        plan,
     } = *ctx;
     let warm = mode == VmwareMigrationMode::Warm;
     let mut out = Vec::new();
@@ -434,12 +459,36 @@ pub(crate) fn source_problems(
                 ),
             ));
         }
-        if d.multi_writer {
+        // multi-writer 디스크(계획 121 §5.6): 스냅샷이 안 되어 따뜻한 이전은 막고, 차가운 이전은 계획 안 VM끼리만 함께
+        // 쓸 때 공유 볼륨 하나로 옮긴다(계획 밖 VM은 그새 쓰고 있을 수 있다).
+        if d.multi_writer && warm {
             out.push(blocked(
                 &at,
                 "vmware_multi_writer",
-                format!("disk {:?} is shared (multi-writer)", d.file),
+                format!(
+                    "disk {:?} is shared (multi-writer); snapshots are not possible (use a cold migration)",
+                    d.file
+                ),
             ));
+        } else if d.multi_writer {
+            let outside: Vec<&str> = inventory
+                .vms
+                .iter()
+                .filter(|o| o.moref != vm.moref && !plan.contains(&o.moref))
+                .filter(|o| o.disks.iter().any(|x| x.file == d.file))
+                .map(|o| o.name.as_str())
+                .collect();
+            if !outside.is_empty() {
+                out.push(blocked(
+                    &at,
+                    "vmware_multi_writer_outside",
+                    format!(
+                        "disk {:?} is shared with VMs outside this migration ({}); add them to the migration",
+                        d.file,
+                        outside.join(", ")
+                    ),
+                ));
+            }
         }
         if warm && d.independent() {
             out.push(blocked(
@@ -469,6 +518,67 @@ pub(crate) fn source_problems(
         }
     }
     out
+}
+
+/// 계획에 든(취소되지 않은) 항목의 원본 VM moref([`SourceContext::plan`])
+pub(crate) fn plan_refs<'a>(items: impl IntoIterator<Item = &'a VmwareVm>) -> Vec<String> {
+    let mut refs: Vec<String> = items
+        .into_iter()
+        .filter(|i| i.status.state != VmwareVmState::Cancelled)
+        .map(|i| i.spec.source_ref.clone())
+        .collect();
+    refs.sort();
+    refs.dedup();
+    refs
+}
+
+/// 계획 안 multi-writer 디스크(같은 vmdk `file`)의 공유 볼륨을 가진 다른 항목(계획 121 §5.6): 디스크 표에 그 파일과 볼륨이
+/// 적힌 항목과 그 디스크 순번. 복사를 맡은 항목만 볼륨을 적는다(기다리는 항목의 그 칸은 비어 있다).
+pub(crate) fn shared_owner<'a>(
+    items: &'a [VmwareVm],
+    me: Uuid,
+    file: &str,
+) -> Option<(&'a VmwareVm, usize, Uuid)> {
+    items.iter().filter(|i| i.id != me).find_map(|i| {
+        i.status
+            .disks
+            .iter()
+            .enumerate()
+            .find_map(|(n, d)| Some((i, n, d.volume.filter(|_| d.file == file)?)))
+    })
+}
+
+/// 공유 볼륨이 아직 없을 때 복사를 맡을 항목: 그 디스크를 가진 끝나지 않은(실패도 아닌) 항목 가운데 이름이 앞인 것. 맡은
+/// 항목이 실패·취소되면 다음 번에 남은 항목이 맡는다(늘 다시 정한다).
+pub(crate) fn shared_copier<'a>(
+    items: &'a [VmwareVm],
+    inventory: &Inventory,
+    file: &str,
+) -> Option<&'a VmwareVm> {
+    items
+        .iter()
+        .filter(|i| !i.status.state.is_final() && i.status.state != VmwareVmState::Failed)
+        .filter(|i| {
+            inventory
+                .vm(&i.spec.source_ref)
+                .is_some_and(|v| v.disks.iter().any(|d| d.file == file))
+        })
+        .min_by(|a, b| a.name.cmp(&b.name))
+}
+
+/// 복사를 맡은 항목의 공유 볼륨이 붙일 수 있게 되었나: 볼륨이 이미 `ready`이거나, 그 항목이 그 디스크를 한 번 다 복사하고
+/// 동기화를 마쳤다(`ready` 이후 상태).
+pub(crate) fn shared_ready(owner: &VmwareVm, disk: usize, volume_ready: bool) -> bool {
+    volume_ready
+        || (owner.status.disks.get(disk).is_some_and(|d| d.rounds > 0)
+            && matches!(
+                owner.status.state,
+                VmwareVmState::Ready
+                    | VmwareVmState::CuttingOver
+                    | VmwareVmState::Done
+                    | VmwareVmState::Finalized
+                    | VmwareVmState::RolledBack
+            ))
 }
 
 /// 게스트 힌트(설계 §8.5 3·§11 — 모두 경고)
@@ -520,7 +630,7 @@ mod tests {
     use super::*;
     use crate::vmware::inventory::{InvDatastore, InvDisk, InvNic, InvSnapshot};
     use orbivisor_types::vm::{Firmware, NicModel};
-    use orbivisor_types::vmware::{VmwareDevices, VmwareMapping, VmwareOverrides};
+    use orbivisor_types::vmware::{VmwareDevices, VmwareMapping, VmwareOverrides, VmwareSyncDisk};
 
     fn disk(key: i32, ds: &str) -> InvDisk {
         InvDisk {
@@ -638,6 +748,7 @@ mod tests {
             vm,
             networks: &nets,
             format: &raw,
+            shared_pool: &|p| p == "nfs",
         })
     }
 
@@ -771,6 +882,7 @@ mod tests {
             vm: &vm(),
             networks: &nets,
             format: &fmt,
+            shared_pool: &|_| false,
         })
         .unwrap_err();
         assert_eq!(err[0].at, "nics.0");
@@ -836,6 +948,7 @@ mod tests {
             status: &VmwareSourceStatus::default(),
             transport: &VmwareTransport::Folder,
             inventory: &inv,
+            plan: &[],
         };
         source_problems(&ctx, &item(), vm, ours)
             .into_iter()
@@ -885,10 +998,8 @@ mod tests {
         );
         // 차가운 이전(꺼짐)은 스냅샷이 없어 독립 디스크·FT·템플릿·옛 하드웨어를 받는다.
         v.power = Some(VmwarePower::PoweredOff);
-        assert_eq!(
-            codes(cold, &v, &[]),
-            ["disks.1:vmware_rdm", "disks.1:vmware_multi_writer"]
-        );
+        // multi-writer는 차가운 이전에서 공유 볼륨으로 옮긴다(계획 121 §5.6).
+        assert_eq!(codes(cold, &v, &[]), ["disks.1:vmware_rdm"]);
 
         let mut v = vm();
         v.disks[0].datastore = Some("vsanDatastore".into());
@@ -912,11 +1023,156 @@ mod tests {
             status: &restricted,
             transport: &vddk,
             inventory: &inv,
+            plan: &[],
         };
         let got = source_problems(&ctx, &item(), &v, &[]);
         assert!(got.iter().any(|p| p.code == "vmware_restricted"));
         assert!(got.iter().all(|p| p.code != "vmware_needs_vddk"));
         assert!(got.iter().all(|p| p.level == VmCheckLevel::Error));
+    }
+
+    /// 같은 vmdk를 함께 쓰는 원본 VM `name`(moref `vm-{n}`)
+    fn sharing(n: u32, name: &str) -> InvVm {
+        let mut v = vm();
+        v.moref = format!("vm-{n}");
+        v.name = name.into();
+        v.power = Some(VmwarePower::PoweredOff);
+        v.disks[1].file = "[ds2] shared/quorum.vmdk".into();
+        v.disks[1].multi_writer = true;
+        v
+    }
+
+    /// multi-writer 디스크(계획 121 §5.6): 공유 풀이면 공유 raw 볼륨, 아니면 `vmware_multi_writer_pool`
+    #[test]
+    fn multi_writer_disks_map_to_a_shared_raw_volume_in_a_shared_pool() {
+        let v = sharing(1, "web01");
+        let mut r = rules();
+        r.datastores.push(VmwareMapping {
+            from: "ds2".into(),
+            to: "nfs".into(),
+        });
+        let m = map(&r, &item(), &v).unwrap();
+        let got: Vec<_> = m
+            .volumes
+            .iter()
+            .map(|v| (v.spec.pool.as_str(), v.spec.format, v.spec.shared))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("fast", ImageFormat::Qcow2, false),
+                ("nfs", ImageFormat::Raw, true)
+            ]
+        );
+        // `bulk`는 노드 로컬 풀이다.
+        let err = map(&rules(), &item(), &v).unwrap_err();
+        let at: Vec<_> = err
+            .iter()
+            .map(|p| (p.at.as_str(), p.code.as_str()))
+            .collect();
+        assert_eq!(at, [("disks.1", "vmware_multi_writer_pool")]);
+    }
+
+    /// 따뜻한 이전은 막고, 차가운 이전은 계획 밖 VM과 함께 쓸 때만 막는다.
+    #[test]
+    fn multi_writer_disks_are_cold_only_and_within_the_plan() {
+        let me = sharing(1, "web01");
+        let other = sharing(2, "web02");
+        let inv = Inventory {
+            vms: vec![me.clone(), other],
+            ..inv()
+        };
+        let check = |mode, plan: &[String]| -> Vec<String> {
+            let ctx = SourceContext {
+                mode,
+                cutover: &VmwareCutoverPolicy::default(),
+                status: &VmwareSourceStatus::default(),
+                transport: &VmwareTransport::Folder,
+                inventory: &inv,
+                plan,
+            };
+            source_problems(&ctx, &item(), &me, &[])
+                .into_iter()
+                .map(|p| format!("{}:{}", p.at, p.code))
+                .collect()
+        };
+        let both = ["vm-1".to_string(), "vm-2".to_string()];
+        assert_eq!(
+            check(VmwareMigrationMode::Cold, &both[..1]),
+            ["disks.1:vmware_multi_writer_outside"]
+        );
+        assert!(check(VmwareMigrationMode::Cold, &both).is_empty());
+        let mut warm = check(VmwareMigrationMode::Warm, &both);
+        warm.retain(|c| c.starts_with("disks"));
+        assert_eq!(warm, ["disks.1:vmware_multi_writer"]);
+    }
+
+    fn plan_item(n: u128, name: &str, source: &str, state: VmwareVmState) -> VmwareVm {
+        let mut i: VmwareVm = orbivisor_types::resource::Resource::new(name, item());
+        i.id = Uuid::from_u128(n);
+        i.spec.source_ref = source.into();
+        i.status.state = state;
+        i
+    }
+
+    /// 복사를 맡는 항목은 끝나지 않은 같은 디스크 항목 가운데 이름이 앞인 것(늘 다시 정함), 볼륨을 적은 항목이 가진 이다.
+    #[test]
+    fn the_first_unfinished_item_copies_a_shared_disk() {
+        let file = "[ds2] shared/quorum.vmdk";
+        let inv = Inventory {
+            vms: vec![sharing(1, "a"), sharing(2, "b"), sharing(3, "c")],
+            ..inv()
+        };
+        let mut items = vec![
+            plan_item(3, "c", "vm-3", VmwareVmState::Pending),
+            plan_item(2, "b", "vm-2", VmwareVmState::Pending),
+            plan_item(1, "a", "vm-1", VmwareVmState::Failed),
+        ];
+        // 실패한 `a`는 맡지 않는다(다시 하기가 남은 항목 가운데 다시 고른다).
+        assert_eq!(shared_copier(&items, &inv, file).unwrap().name, "b");
+        items[1].status.state = VmwareVmState::Cancelled;
+        assert_eq!(shared_copier(&items, &inv, file).unwrap().name, "c");
+        assert!(shared_copier(&items, &inv, "[ds1] other.vmdk").is_none());
+
+        assert!(shared_owner(&items, Uuid::from_u128(3), file).is_none());
+        let vol = Uuid::from_u128(99);
+        items[2].status.disks = vec![
+            VmwareSyncDisk {
+                key: 2000,
+                file: "[ds1] a/a.vmdk".into(),
+                capacity_bytes: 1,
+                volume: Some(Uuid::from_u128(98)),
+                change_id: None,
+                copied_bytes: 0,
+                rounds: 1,
+                last_delta_bytes: 0,
+                source_mtime: None,
+            },
+            VmwareSyncDisk {
+                key: 2001,
+                file: file.into(),
+                capacity_bytes: 1,
+                volume: Some(vol),
+                change_id: None,
+                copied_bytes: 0,
+                rounds: 0,
+                last_delta_bytes: 0,
+                source_mtime: None,
+            },
+        ];
+        let (owner, n, got) = shared_owner(&items, Uuid::from_u128(3), file).unwrap();
+        assert_eq!((owner.name.as_str(), n, got), ("a", 1, vol));
+        // 가진 항목 자신에게는 다른 가진 이가 없다.
+        assert!(shared_owner(&items, Uuid::from_u128(1), file).is_none());
+        // 다 복사하고(회차) 동기화를 마쳐야(ready 이후) 붙인다 — 볼륨이 이미 ready면 그대로.
+        let owner = items[2].clone();
+        assert!(!shared_ready(&owner, 1, false));
+        assert!(shared_ready(&owner, 1, true));
+        let mut copied = owner.clone();
+        copied.status.disks[1].rounds = 1;
+        assert!(!shared_ready(&copied, 1, false));
+        copied.status.state = VmwareVmState::Ready;
+        assert!(shared_ready(&copied, 1, false));
     }
 
     #[test]
