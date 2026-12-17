@@ -7,14 +7,18 @@ import { usePermissions } from "@/auth/usePermissions";
 import { GUIDE_STEPS, type GuideStep, guideId } from "@/guide/steps";
 import { openHelp } from "@/help/help";
 
-/** 처음 할 일 한 줄: 그 종류 목록으로 저절로 체크, 안 했으면 바로 가는 링크 */
+/** 처음 할 일 한 줄: 그 종류 목록으로 저절로 체크, 안 했으면 바로 가는 링크(갈 곳이 없으면 글로만) */
 function StepRow({ step }: { step: GuideStep }) {
   const { t } = useTranslation();
   const perms = usePermissions();
   const list = useList(step.kind);
   const known = list.isSuccess && perms.lists(step.kind);
   const done = known && step.done(list.data);
-  const label = t(`pageGuide.steps.${step.id}`);
+  const link =
+    typeof step.to === "string" ? { to: step.to } : list.isSuccess ? step.to(list.data) : undefined;
+  const label = link?.name
+    ? t(`pageGuide.steps.${step.id}Named`, { name: link.name })
+    : t(`pageGuide.steps.${step.id}`);
   return (
     <li className="flex items-center gap-2" data-guide-step={step.id} data-done={done || undefined}>
       {done ? (
@@ -26,10 +30,12 @@ function StepRow({ step }: { step: GuideStep }) {
         <span className="line-through decoration-muted-foreground/60">
           {label} <span className="sr-only">{t("pageGuide.done")}</span>
         </span>
-      ) : (
-        <Link to={step.to} className="text-brand underline-offset-4 hover:underline">
+      ) : link ? (
+        <Link to={link.to} className="text-brand underline-offset-4 hover:underline">
           {label}
         </Link>
+      ) : (
+        <span>{label}</span>
       )}
     </li>
   );

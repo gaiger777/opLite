@@ -11,12 +11,21 @@ export function guideId(path: string): string {
   return path === "/" ? "home" : path.slice(1).replace(/\//g, "-");
 }
 
-/** 처음 할 일 하나: 문구 `pageGuide.steps.<id>`, 그 종류 목록으로 했는지 보고, `to`로 바로 간다 */
+/** 바로 가는 곳: 주소와 문구에 붙일 이름(`{{name}}`) — 목록에 따라 정할 때 */
+export interface StepLink {
+  to: string;
+  name?: string;
+}
+
+/**
+ * 처음 할 일 하나: 문구 `pageGuide.steps.<id>`, 그 종류 목록으로 했는지 보고, `to`로 바로 간다. `to`가 목록으로 정하는 것이면
+ * 갈 곳이 없을 때(`undefined`) 링크 없이 글로만 보인다 — 같은 화면을 다시 여는 죽은 링크를 두지 않는다.
+ */
 export interface GuideStep<K extends WatchKind = WatchKind> {
   id: string;
   kind: K;
   done(items: readonly Resources[K][]): boolean;
-  to: string;
+  to: string | ((items: readonly Resources[K][]) => StepLink | undefined);
 }
 
 const step = <K extends WatchKind>(s: GuideStep<K>) => s as unknown as GuideStep;
@@ -59,6 +68,24 @@ const BACKUP_JOB = step({
   to: "/backup-jobs?create=1",
 });
 
+/**
+ * 이미지로 VM 만들기: 준비된 이미지 가운데 가장 최근 것(id가 UUIDv7 — 클수록 나중)으로 VM 만들기를 바로 연다(이미지 목록 줄의
+ * [VM 만들기]와 같은 주소). 준비된 이미지가 없으면 갈 곳이 없다(먼저 올리기).
+ */
+function newestImageVm(volumes: readonly Resources["volume"][]): StepLink | undefined {
+  const ready = volumes.filter((v) => isImage(v) && v.status.phase === "ready");
+  const newest = ready.reduce<(typeof ready)[number] | undefined>(
+    (a, v) => (!a || v.id > a.id ? v : a),
+    undefined,
+  );
+  return (
+    newest && {
+      to: `/vms/-new?purpose=image&image=${encodeURIComponent(newest.name)}`,
+      name: newest.name,
+    }
+  );
+}
+
 /** 화면마다 처음 할 일(없는 화면은 소개와 움직임만) */
 export const GUIDE_STEPS: Record<string, readonly GuideStep[]> = {
   home: [POOL, NETWORK, IMAGE, VM],
@@ -69,7 +96,7 @@ export const GUIDE_STEPS: Record<string, readonly GuideStep[]> = {
       id: "imageVm",
       kind: "volume",
       done: (l) => l.some((v) => !!v.labels?.[FROM_IMAGE_LABEL]),
-      to: "/images",
+      to: newestImageVm,
     }),
   ],
   "storage-pools": [
