@@ -6,6 +6,7 @@ import { alertPhase, subjectText, type AlertView } from "@/alerts/alerts";
 import { severityTone, type Severity } from "@/alerts/severity";
 import { StatusChip } from "@/components/StatusChip";
 import { Button } from "@/components/ui/button";
+import { alertRuleTitle } from "@/dashboard/attentionItems";
 import { AskAiButton } from "@/layout/assistantEntry";
 import { formatStamp, formatTime } from "@/lib/format";
 import { useFailureStrings } from "@/tasks/failures/strings";
@@ -57,7 +58,9 @@ export function AlertList({
             className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2"
           >
             <SeverityBadge severity={alert.severity} />
-            <span className="font-medium">{alert.rule_name}</span>
+            <span className="font-medium" title={alert.rule_name}>
+              {alertRuleTitle(t, alert.rule_name, alert.condition)}
+            </span>
             {subjectHref ? (
               <Link
                 to={subjectHref(alert.subject)}

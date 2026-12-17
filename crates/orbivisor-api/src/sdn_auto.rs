@@ -423,6 +423,7 @@ impl SdnAutoTicker {
     }
 
     /// 자동 관리로 SDN이 준비되면 SDN 경보 묶음(계획 67 "SDN 경보 켜기" 여덟, 대상 없음)을 한 번 깐다. 같은 이름의 규칙은 둔다.
+    /// 기본 안전 규칙이 같은 조건을 맡으면([`orbivisor_types::alert::sdn::COVERED_BY_DEFAULT`]) 그 규칙은 깔지 않는다.
     /// 손으로 세운 SDN에 자동 관리를 켜면 켜는 쪽이 표지를 미리 세운다(계획 92-3 — 지금처럼 버튼).
     async fn install_sdn_rules(&self, sdn: &Sdn) -> bool {
         let installed = sdn
@@ -433,11 +434,22 @@ impl SdnAutoTicker {
         if installed || sdn.status.phase != SdnPhase::Ready || sdn.status.centrals.is_empty() {
             return false;
         }
-        for (name, spec) in orbivisor_types::alert::sdn::default_rules(&[]) {
-            match self.cluster().get_by_name::<AlertRuleSpec>(name) {
-                Ok(Some(_)) => continue,
-                Ok(None) => {}
-                Err(_) => return false,
+        use orbivisor_types::alert::sdn::{COVERED_BY_DEFAULT, default_rules};
+        for (name, spec) in default_rules(&[]) {
+            // 같은 이름, 또는 같은 조건을 맡는 기본 안전 규칙이 있으면 둔다.
+            let covering = COVERED_BY_DEFAULT
+                .iter()
+                .find(|(n, _)| *n == name)
+                .map(|(_, d)| *d);
+            let mut present = false;
+            for n in std::iter::once(name).chain(covering) {
+                match self.cluster().get_by_name::<AlertRuleSpec>(n) {
+                    Ok(found) => present |= found.is_some(),
+                    Err(_) => return false,
+                }
+            }
+            if present {
+                continue;
             }
             let rule = Resource::new(name, spec);
             match self.cluster().create(&rule).await {

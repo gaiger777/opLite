@@ -147,6 +147,7 @@ async fn run(state: Arc<AppState>, config: AlertEngineConfig, mut stop: oneshot:
         last_observed: None,
         events_sent: HashMap::new(),
         defaults_done: !config.install_defaults,
+        covered_folded: !config.install_defaults,
         node_timers: Timers::new(),
         leader_timers: Timers::new(),
         tick_node: None,
@@ -208,6 +209,8 @@ struct Engine {
     events_sent: HashMap<(Uuid, Uuid, Option<String>), i64>,
     /// 기본 안전 규칙(용량 규칙까지)을 깔았거나 이미 깔린 것을 봤다(그 뒤로는 설정을 읽지 않는다).
     defaults_done: bool,
+    /// 기본 안전 규칙과 겹친 앞 판의 권하는 규칙을 걷었다([`Self::fold_covered_rules`] — 리더 엔진마다 한 번).
+    covered_folded: bool,
     /// 조건 트리(계획 82)의 잎 타이머 — 노드 자리·리더 자리(메모리에만, 경보 키마다)
     node_timers: Timers,
     leader_timers: Timers,
@@ -972,6 +975,9 @@ impl Engine {
         if !self.defaults_done {
             self.install_defaults(nodes).await;
         }
+        if !self.covered_folded {
+            self.fold_covered_rules().await;
+        }
         // 끈 규칙의 리더 경보도 지운다(목록에 끈 규칙이 없으므로 따로 읽는다).
         let all = self
             .cluster()
@@ -1485,6 +1491,74 @@ impl Engine {
                 tracing::debug!(error = ?e, "cannot mark the default alert rules as installed")
             }
         }
+    }
+
+    /// 기본 안전 규칙과 겹친 권하는 규칙 걷기: 앞 판의 "SDN 경보 켜기"·SDN 자동 관리가 만든 `sdn-quorum-lost`는
+    /// `default-sdn-quorum-lost`(계획 79)와 같은 사건에 한 번 더 울린다([`orbivisor_types::alert::sdn::COVERED_BY_DEFAULT`]).
+    /// 권하는 그대로(대상만 다름)이고 같은 조건의 기본 규칙이 켜져 있으면 대상을 기본 규칙에 더하고(16개를 넘으면 둔다) 지운다.
+    /// 손으로 고친 것은 둔다. 저장 자료형은 그대로라 표지 없이 리더 엔진마다 한 번 본다(지운 뒤는 다시 생기지 않는다). 겹친
+    /// 규칙만 있고 기본 규칙이 없으면(아직 깔지 않음·지움) 기다린다.
+    async fn fold_covered_rules(&mut self) {
+        use orbivisor_types::alert::MAX_RULE_TARGETS;
+        use orbivisor_types::alert::sdn::{COVERED_BY_DEFAULT, default_rules};
+        // 겹친 규칙이 있는데 기본 규칙이 아직 없으면(깔기 전) 다음 tick에 다시 본다.
+        let mut waiting = false;
+        for (name, default) in COVERED_BY_DEFAULT {
+            let Ok(dup) = self.cluster().get_by_name::<AlertRuleSpec>(name) else {
+                return;
+            };
+            let Some(dup) = dup else { continue };
+            let Ok(keep) = self.cluster().get_by_name::<AlertRuleSpec>(default) else {
+                return;
+            };
+            let Some(keep) = keep else {
+                waiting = true;
+                continue;
+            };
+            let recommended = default_rules(&dup.spec.targets)
+                .into_iter()
+                .find(|(n, _)| n == name)
+                .map(|(_, spec)| spec);
+            if recommended.as_ref() != Some(&dup.spec)
+                || !keep.spec.enabled
+                || keep.spec.condition != dup.spec.condition
+            {
+                continue;
+            }
+            let mut spec = keep.spec.clone();
+            for t in &dup.spec.targets {
+                if !spec.targets.contains(t) {
+                    spec.targets.push(t.clone());
+                }
+            }
+            if spec.targets.len() > MAX_RULE_TARGETS {
+                continue;
+            }
+            if spec != keep.spec {
+                let moved = self
+                    .cluster()
+                    .update_spec(keep.id, Some(keep.revision), keep.labels.clone(), &spec)
+                    .await;
+                if let Err(e) = moved {
+                    tracing::debug!(rule = default, error = %e, "cannot move alert targets to the default rule");
+                    return;
+                }
+            }
+            if let Err(e) = self
+                .cluster()
+                .delete::<AlertRuleSpec>(dup.id, Some(dup.revision))
+                .await
+            {
+                tracing::debug!(rule = name, error = %e, "cannot remove a duplicate alert rule");
+                return;
+            }
+            tracing::info!(
+                rule = name,
+                kept = default,
+                "removed an alert rule that the default rule already covers"
+            );
+        }
+        self.covered_folded = !waiting;
     }
 
     /// HA 관리자의 마지막 N+1 판정(같은 프로세스의 게시판). 아직 없거나 복구 중이거나 낡았으면 `None`이다(경보를 그대로 둔다).

@@ -6,7 +6,7 @@ import { Link } from "react-router";
 
 import { useAlertHistory, useAlerts } from "@/alerts/alerts";
 import { useList } from "@/api/live";
-import { shortReason } from "@/dashboard/attentionItems";
+import { alertRuleTitle, shortReason } from "@/dashboard/attentionItems";
 import { type RecentRow, recentRows } from "@/dashboard/recent";
 import { formatStamp } from "@/lib/format";
 import { failureTitle } from "@/tasks/failures/failure";
@@ -58,9 +58,10 @@ export function Recent24h({ className }: { className?: string }) {
             records: history.data?.records ?? [],
             active: alerts.data?.alerts ?? [],
             now,
+            ruleTitle: (name, condition) => alertRuleTitle(t, name, condition),
           })
         : null,
-    [tasks.data, history.data, alerts.data, now],
+    [tasks.data, history.data, alerts.data, now, t],
   );
   const byId = useMemo(() => new Map((tasks.data ?? []).map((x) => [x.id, x])), [tasks.data]);
   const nodeName = (id: string) => nodes.data?.find((n) => n.id === id)?.name;

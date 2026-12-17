@@ -278,21 +278,31 @@ async fn bootstrap_chassis_and_centrals_without_commands() {
 
     rig.finish(&tasks[0], None).await;
     rig.becomes_central(me, "127.0.0.1").await;
+    // 기본 안전 규칙(계획 79)이 SDN 정족수를 맡으면 같은 조건의 `sdn-quorum-lost`는 깔지 않는다(경보 두 벌).
+    let admin = rig.env.admin().await;
+    let (status, body) = admin
+        .post(
+            "/alert-rules",
+            json!({"name": "default-sdn-quorum-lost", "labels": {"orbivisor.io/default": "true"},
+                   "spec": {"condition": {"kind": "sdn_quorum_lost"}, "severity": "critical", "targets": []}}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
     rig.tick(NOW + 10).await;
     assert_eq!(rig.record(me), None);
     let all: BTreeSet<String> = orbivisor_types::alert::sdn::default_rules(&[])
         .into_iter()
         .map(|(n, _)| n.to_string())
+        .filter(|n| n != "sdn-quorum-lost")
         .collect();
-    assert_eq!(all.len(), 8);
+    assert_eq!(all.len(), 7);
     assert_eq!(sdn_rule_names(&rig.env), all);
     assert!(rig.sdn().status.auto.unwrap().sdn_rules_installed);
     // 지운 경보 규칙은 다시 깔지 않는다.
-    let admin = rig.env.admin().await;
-    let (status, _) = admin.delete("/alert-rules/sdn-quorum-lost").await;
+    let (status, _) = admin.delete("/alert-rules/sdn-chassis-down").await;
     assert_eq!(status, StatusCode::NO_CONTENT);
     rig.tick(NOW + 15).await;
-    assert_eq!(sdn_rule_names(&rig.env).len(), 7);
+    assert_eq!(sdn_rule_names(&rig.env).len(), 6);
 
     // 노드 셋이 들어온다 → chassis 셋(동시 넷까지)
     let n2 = rig.add_node("n2", 2).await;
