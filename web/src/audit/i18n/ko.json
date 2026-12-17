@@ -32,6 +32,7 @@
       "POST /auth/login": "로그인",
       "POST /auth/login/second-factor": "로그인 2단계 인증",
       "POST /auth/logout": "로그아웃",
+      "POST /auth/tokens/self/rotate": "API 토큰 스스로 교체",
       "GET /auth/oidc/callback": "SSO(OIDC) 로그인",
       "POST /backup-jobs": "백업 일정 만들기",
       "DELETE /backup-jobs/{key}": "백업 일정 {{key}} 지우기",
@@ -171,6 +172,7 @@
       "POST /realms/{key}/actions/test": "로그인 영역 {{key}} 연결 시험",
       "POST /remotes": "원격 클러스터 더하기",
       "POST /remotes/probe": "원격 클러스터 연결 확인",
+      "POST /remotes/token": "원격 클러스터 토큰 받기(아이디·암호)",
       "PUT /remotes/{key}": "원격 클러스터 {{key}} 바꾸기",
       "DELETE /remotes/{key}": "원격 클러스터 {{key}} 지우기",
       "POST /remotes/{key}/actions/refresh": "원격 클러스터 {{key}} 다시 읽기",
@@ -347,6 +349,9 @@
       "hotplug": "켠 채로 장치 붙이기"
     },
     "system": {
+      "alert-rule": {
+        "fold": "겹친 경보 규칙 {{key}} 걷기 — 기본 규칙이 같은 일을 함"
+      },
       "placement": {
         "move": "균형 조정기의 자동 옮기기 — VM {{key}}"
       },

@@ -762,6 +762,7 @@ async fn the_evaluator_follows_commits() {
             fence: None,
         }),
         expires_at: None,
+        rotation: None,
     });
     // 리뷰 2 N6: 토큰 만들기는 세대를 올리지 않는다(다른 주체의 색인을 버리지 않는다). 새 토큰은 저장소에서 읽는다.
     let before = authz.generation();
@@ -771,6 +772,7 @@ async fn the_evaluator_follows_commits() {
         secret_hash: String::new(),
         scope: None,
         expires_at: None,
+        rotation: None,
     });
     cluster.create(&unscoped).await.unwrap();
     cluster

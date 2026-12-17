@@ -1008,6 +1008,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/auth/tokens/self/rotate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 요청에 쓴 교체 가능 토큰을 새 토큰으로 바꾼다(계획 122 §3.1). 새 토큰은 같은 주인·같은 범위(울타리 포함)·같은 계열이고,
+         *     기한은 옛 토큰의 수명을 정책 최대와 계열 끝으로 자른 것이다. 옛 토큰은 10분 유예 동안 그대로 쓰이고, 그 뒤에 쓰거나
+         *     그것으로 다시 교체하면 계열 전체가 폐기된다(401 `token_revoked`). 세션은 400 `token_required`, 보통 토큰은 403
+         *     `token_not_rotatable`, 다른 클러스터는 403 `token_cluster_mismatch`, 계열 최대 기간이 지났으면 403 `token_rotation_ended`
+         *     (사람이 다시 인증한다).
+         */
+        post: operations["rotate_token"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/whoami": {
         parameters: {
             query?: never;
@@ -5971,6 +5994,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/remotes/token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 원격 클러스터에 로그인해 이 클러스터가 쓸 API 토큰(`remote-<이 클러스터 이름>`, 자동 교체 가능)을 만든다(계획 122 §4).
+         *     원격의 거절: 틀린 아이디·암호·OTP 400 `remote_login_failed`, 시도 제한 429 `remote_too_many_attempts`, OTP 필요 400
+         *     `remote_otp_required`, 패스키만 있는 계정 400 `remote_passkey_only`(원격 웹에서 토큰을 만든다), 2단계 인증 등록 필요 400
+         *     `remote_second_factor_enroll`. 401에 다시 하지 않는다(시도 제한·잠금은 원격의 일). 30초 제한.
+         */
+        post: operations["remote_token"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/remotes/{key}": {
         parameters: {
             query?: never;
@@ -9803,6 +9848,17 @@ export interface components {
         } | {
             /** @enum {string} */
             kind: "node_unstable";
+        } | {
+            /**
+             * Format: int32
+             * @default 14
+             */
+            days: number;
+            /** @enum {string} */
+            kind: "remote_token_expiring";
+        } | {
+            /** @enum {string} */
+            kind: "token_reuse_detected";
         };
         /**
          * @description 비교
@@ -10002,6 +10058,23 @@ export interface components {
         ApiEndpoints: {
             /** @description 이름 순 */
             items: components["schemas"]["ApiEndpoint"][];
+        };
+        /** @description API 토큰 정책(계획 122 §1) */
+        ApiTokenPolicy: {
+            /** @description 기한 없는 새 토큰을 허용한다 */
+            allow_no_expiry?: boolean;
+            /**
+             * Format: int32
+             * @description 새 토큰의 최대 기한(일, 1~3650)
+             * @default 365
+             */
+            max_days: number;
+            /**
+             * Format: int32
+             * @description 자동 교체 계열이 처음 발급부터 살 수 있는 기간(일, 0~3650 — 0은 제한 없음)
+             * @default 365
+             */
+            rotation_max_days: number;
         };
         /** @description 적용이 만들거나 고친 그룹 */
         AppliedGroup: {
@@ -13027,13 +13100,23 @@ export interface components {
             spec: components["schemas"]["StoreSpecRequest"];
         };
         CreateTokenRequest: {
+            /** @description 교체를 요청할 수 있는 클러스터 ID(CA 지문 16진수 64자, `rotatable`일 때만). 없으면 첫 교체 때 묶는다. */
+            bound_cluster?: string;
             /**
              * Format: int64
-             * @description 만료 시각(유닉스 초, 계획 88 — 기능 `k8s-integration`). 지나면 401 `token_expired`이고 리더가 지운다. 없으면 만료하지
-             *     않는다.
+             * @description 만료 시각(유닉스 초, 계획 88). 지나면 401 `token_expired`이고 리더가 지운다. 노드 기능 `k8s-integration`(계획 88 이후의
+             *     모든 노드)이 모두 있어야 한다 — 섞인 판 동안만 409. 정책 최대 기한(설정 `api_tokens.max_days`, 기본 365일, 하루 여유)보다
+             *     길면 400 `token_expiry_too_long`. 이것도 `no_expiry`도 없으면 90일(정책 최대가 더 짧으면 그것, 계획 122).
              */
             expires_at?: number;
             name: string;
+            /** @description 기한 없는 토큰(계획 122). 정책 `api_tokens.allow_no_expiry`가 꺼져 있으면 400 `token_expiry_required`. */
+            no_expiry?: boolean;
+            /**
+             * @description 자동 교체 가능 토큰(계획 122 §3 — 원격 연결용, 기능 `api-token-policy`): `POST /auth/tokens/self/rotate`로 스스로 바꾼다.
+             *     기한이 있어야 한다.
+             */
+            rotatable?: boolean;
             /**
              * @description 권한 범위(계획 62): 토큰의 권한은 주인 권한과 이 범위(`targets`마다 `privileges`를 건 propagate grant)의
              *     교집합이다. 없으면 주인과 같다.
@@ -21441,6 +21524,8 @@ export interface components {
                 name: string;
                 /** Format: int64 */
                 revision: number;
+                /** @description 자동 교체 계열(계획 122). 없으면 교체할 수 없는 보통 토큰이다. */
+                rotation?: components["schemas"]["TokenRotation"];
                 /** @description 권한 범위(계획 62). 없으면 주인 권한 그대로다. */
                 scope?: components["schemas"]["TokenScope"];
                 /** Format: uuid */
@@ -26500,6 +26585,8 @@ export interface components {
             nodes: components["schemas"]["RemoteNodeCounts"] | null;
             /** @default false */
             reachable: boolean;
+            /** @default null */
+            token: components["schemas"]["RemoteTokenState"] | null;
             /**
              * @description 노드 버전 가운데 가장 낮은 것
              * @default null
@@ -26507,6 +26594,66 @@ export interface components {
             version: string | null;
             /** @default null */
             vms: components["schemas"]["RemoteVmCounts"] | null;
+        };
+        RemoteTokenRequest: {
+            /** @description 사람이 확인한 원격 CA 지문. 받은 CA가 다르면 암호를 보내기 전에 400 `remote_fingerprint_mismatch`. */
+            ca_fingerprint: string;
+            /**
+             * Format: int64
+             * @description 토큰 만료(유닉스 초). 이것도 `no_expiry`도 없으면 원격의 기본(90일).
+             */
+            expires_at?: number;
+            /** @description 기한 없는 토큰(원격 정책이 허락할 때만 — 자동 교체가 꺼진다) */
+            no_expiry?: boolean;
+            /** @description 2단계 인증 코드(TOTP 6자리). 원격 계정이 요구할 때. */
+            otp?: string;
+            /** @description 원격 비밀번호(저장하지 않는다 — 요청이 끝나면 메모리에서 지운다) */
+            password: string;
+            /** @description `https://<호스트>[:포트]` */
+            url: string;
+            /** @description 원격 사용자 이름. LDAP 영역 사용자는 `<이름>@<영역>`. */
+            username: string;
+        };
+        RemoteTokenResponse: {
+            /** Format: int64 */
+            expires_at?: number;
+            /** @description 원격의 토큰 이름 */
+            name: string;
+            /** @description 자동 교체 가능 토큰이다(원격이 `api-token-policy`를 안다). */
+            rotatable: boolean;
+            /** @description 원격에서 만든 API 토큰(`opl_<id>_<비밀>`) — 원격 만들기·고치기의 `token`에 넣는다. 다시 볼 수 없다. */
+            token: string;
+        };
+        /** @description 원격에 저장한 토큰의 상태(계획 122 §2) */
+        RemoteTokenState: {
+            /**
+             * @description 교체하지 못한 까닭(교체 불가·옛 원격·실패). 교체가 되면 지운다.
+             * @default null
+             */
+            error: string | null;
+            /**
+             * Format: int64
+             * @description 토큰의 만료 시각(유닉스 초). 없으면 기한 없는 토큰이다.
+             * @default null
+             */
+            expires_at: number | null;
+            /**
+             * @description 원격이 자동 교체를 허락한 토큰이다.
+             * @default false
+             */
+            rotatable: boolean;
+            /**
+             * Format: int64
+             * @description 이 클러스터가 마지막으로 토큰을 교체한 시각
+             * @default null
+             */
+            rotated_at: number | null;
+            /**
+             * Format: int64
+             * @description 자동 교체 계열이 끝나는 시각(유닉스 초) — 그 뒤에는 사람이 다시 인증한다. 없으면 제한 없음.
+             * @default null
+             */
+            rotation_ends_at: number | null;
         };
         /** @description 응답의 원격. 토큰 대신 토큰의 id만 보인다(원격에서 어느 토큰인지 알아보게). */
         RemoteView: {
@@ -28751,6 +28898,11 @@ export interface components {
                  */
                 api_names?: string[];
                 /**
+                 * @description API 토큰 정책(계획 122 §1): 최대 기한·기한 없는 토큰 허용·자동 교체 최대 기간. 없으면 기본값(365일·끔·365일)이고 쓰지 않아
+                 *     옛 노드도 설정을 계속 푼다(API는 기능 `api-token-policy`가 모두 있을 때만 받는다).
+                 */
+                api_tokens?: components["schemas"]["ApiTokenPolicy"];
+                /**
                  * @description 게스트 CPU 클러스터 기준과 숨김 목록(계획 63). 없으면 기준 없음·숨김 없음이고 쓰지 않아 옛 노드도 설정을 계속
                  *     푼다.
                  */
@@ -29833,6 +29985,13 @@ export interface components {
             /** @enum {string} */
             type: "custom";
         };
+        RotateTokenRequest: {
+            /**
+             * @description 요청하는 클러스터의 ID(CA 지문 16진수 64자). 토큰이 다른 클러스터에 묶여 있으면 403 `token_cluster_mismatch` —
+             *     심층 방어이지 인증이 아니다(ID는 공개 값).
+             */
+            cluster_id: string;
+        };
         /** @description 라우터 인터페이스인 네트워크 하나(`RouterList.routed`) */
         RoutedNetwork: {
             /** @description 그 라우터의 외부(공급자) 네트워크. 외부가 없으면 없고, 부른 사용자가 그 네트워크를 읽을 수 없으면 빈 글이다. */
@@ -30536,6 +30695,12 @@ export interface components {
             /** @description 노드 API 인증서에 더할 이름(DNS 이름·IP) 전체. `[]`는 지워 노드 이름만 쓴다. */
             api_names?: string[];
             /**
+             * @description API 토큰 정책(계획 122 §1) 전체: `max_days`(1~3650), `allow_no_expiry`, `rotation_max_days`(0~3650, 0은 제한 없음).
+             *     범위 밖은 400, 모든 노드가 `api-token-policy`를 알아야 한다(409 `cluster_upgrading`). 모두 기본이면 지운다. 이미 있는
+             *     토큰은 바꾸지 않는다(새로 만들 때·교체할 때 걸린다).
+             */
+            api_tokens?: components["schemas"]["ApiTokenPolicy"];
+            /**
              * @description 게스트 CPU(계획 63): 클러스터 기준 모드·고정 기준·자동 플래그·숨김 목록. 준 칸만 바꾼다. 실행 중 VM은 다음 전원
              *     껐다 켜기까지 그대로이고 응답의 `affected_running_vms`가 그 수다. 모든 노드가 `cpu-models`를 알아야 한다.
              */
@@ -30663,6 +30828,11 @@ export interface components {
              *     비어 있으면 쓰지 않는다.
              */
             api_names?: string[];
+            /**
+             * @description API 토큰 정책(계획 122 §1): 최대 기한·기한 없는 토큰 허용·자동 교체 최대 기간. 없으면 기본값(365일·끔·365일)이고 쓰지 않아
+             *     옛 노드도 설정을 계속 푼다(API는 기능 `api-token-policy`가 모두 있을 때만 받는다).
+             */
+            api_tokens?: components["schemas"]["ApiTokenPolicy"];
             /**
              * @description 게스트 CPU 클러스터 기준과 숨김 목록(계획 63). 없으면 기준 없음·숨김 없음이고 쓰지 않아 옛 노드도 설정을 계속
              *     푼다.
@@ -31855,7 +32025,7 @@ export interface components {
          * @description 경보 대상의 종류
          * @enum {string}
          */
-        SubjectKind: "node" | "vm" | "pool" | "task" | "backup_job" | "sdn" | "router" | "load_balancer" | "backup" | "backup_store" | "certificate" | "apply_set" | "recovery_plan" | "cluster" | "api_token" | "gpu_pool" | "recovery_check";
+        SubjectKind: "node" | "vm" | "pool" | "task" | "backup_job" | "sdn" | "router" | "load_balancer" | "backup" | "backup_store" | "certificate" | "apply_set" | "recovery_plan" | "cluster" | "api_token" | "gpu_pool" | "recovery_check" | "remote";
         /** @description SDN 네트워크의 서브넷: 주소를 Orbivisor IPAM(`NicSpec.ips`)이 정하고 OVN 내장 DHCP가 준다. */
         Subnet: {
             /**
@@ -32890,6 +33060,38 @@ export interface components {
          * @enum {string}
          */
         Tier: "raw5s" | "min1" | "min30" | "hour6";
+        /** @description 자동 교체 계열(계획 122 §3). 계열의 토큰은 모두 같은 `family`·`family_started_at`·`bound_cluster`를 갖는다. */
+        TokenRotation: {
+            /** @description 교체를 요청할 수 있는 클러스터 ID(CA 지문 16진수 — 심층 방어, 인증 아님). 없으면 첫 교체 때 묶는다. */
+            bound_cluster?: string;
+            /**
+             * Format: uuid
+             * @description 계열 id(첫 토큰의 id)
+             */
+            family: string;
+            /**
+             * Format: int64
+             * @description 계열의 첫 발급 시각(유닉스 초). 정책 `rotation_max_days`가 이때부터 센다.
+             */
+            family_started_at: number;
+            /**
+             * Format: int64
+             * @description 이 토큰이 유예 뒤에 다시 쓰여 계열을 폐기한 시각(경보 `token_reuse_detected`의 대상)
+             */
+            reused_at?: number;
+            /**
+             * Format: int64
+             * @description 계열이 폐기된 시각(재사용을 알아챔). 있으면 401 `token_revoked`.
+             */
+            revoked_at?: number;
+            /** Format: int64 */
+            rotated_at?: number;
+            /**
+             * Format: uuid
+             * @description 이 토큰을 바꾼 새 토큰. 있으면 이 토큰은 [`ROTATION_GRACE_SECS`] 뒤에 쓰면 재사용이다.
+             */
+            rotated_to?: string;
+        };
         /** @description API 토큰의 권한 범위(설계 §6.6). `targets`마다 `privileges`를 건 propagate grant로 읽은 천장이다. */
         TokenScope: {
             /**
@@ -32920,6 +33122,8 @@ export interface components {
             name: string;
             /** Format: int64 */
             revision: number;
+            /** @description 자동 교체 계열(계획 122). 없으면 교체할 수 없는 보통 토큰이다. */
+            rotation?: components["schemas"]["TokenRotation"];
             /** @description 권한 범위(계획 62). 없으면 주인 권한 그대로다. */
             scope?: components["schemas"]["TokenScope"];
             /** Format: uuid */
@@ -35926,8 +36130,31 @@ export interface components {
             name: string;
             node?: components["schemas"]["ServingNode"];
             role: components["schemas"]["Role"];
+            /** @description 요청에 쓴 API 토큰(계획 122 §2 — 원격 연결이 기한을 읽는다). 세션이면 없다. */
+            token?: components["schemas"]["WhoAmIToken"];
+            /** @description 토큰 정책(계획 122 §1 — 토큰 만들기 카드가 고르기를 정한다). 설정을 읽지 못하면 없다. */
+            token_policy?: components["schemas"]["ApiTokenPolicy"];
             /** Format: uuid */
             user: string;
+        };
+        /** @description `whoami`의 토큰(비밀·해시 없음) */
+        WhoAmIToken: {
+            /**
+             * Format: int64
+             * @description 만료 시각(유닉스 초). 없으면 기한 없음.
+             */
+            expires_at?: number;
+            /** Format: uuid */
+            id: string;
+            /** @description 자동 교체할 수 있다(`POST /auth/tokens/self/rotate`). */
+            rotatable?: boolean;
+            /** @description 이미 교체된 토큰이다(유예 안). 원격 연결은 이것으로 다시 교체하지 않는다 — 재사용으로 보여 계열이 폐기된다. */
+            rotated?: boolean;
+            /**
+             * Format: int64
+             * @description 자동 교체 계열이 끝나는 시각(정책 `rotation_max_days`). 없으면 제한 없음이거나 교체할 수 없는 토큰.
+             */
+            rotation_ends_at?: number;
         };
         /** @description 대상에 권한이 닿는 것: grant와 전역 역할 사용자 */
         WhoPermissions: {
@@ -38145,6 +38372,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RealmSummary"][];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    rotate_token: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RotateTokenRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedToken"];
                 };
             };
             "4XX": {
@@ -48744,6 +49002,45 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RemoteProbe"];
+                };
+            };
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    remote_token: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RemoteTokenRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemoteTokenResponse"];
                 };
             };
             502: {

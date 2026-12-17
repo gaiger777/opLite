@@ -720,6 +720,16 @@ impl AppState {
             if !constant_time_eq(&sha256_hex(secret), &stored.spec.secret_hash) {
                 return Err(ApiError::unauthorized());
             }
+            // 자동 교체 계열(계획 122 §3.4): 폐기된 토큰, 유예가 지난 교체된 토큰(재사용 — 계열을 폐기한다).
+            if let Some(r) = &stored.spec.rotation {
+                if r.revoked_at.is_some() {
+                    return Err(crate::token_rotation::revoked());
+                }
+                if r.past_grace(unix_now()) {
+                    crate::token_rotation::revoke_family(self, &stored, unix_now()).await;
+                    return Err(crate::token_rotation::revoked());
+                }
+            }
             // 만료(계획 88): 비밀이 맞을 때만 알린다(맞지 않으면 그냥 401).
             if stored.spec.expired(unix_now()) {
                 return Err(ApiError::new(

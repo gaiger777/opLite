@@ -979,6 +979,7 @@ pub const FEATURES: &[&str] = &[
     LICENSE_KEYS,
     DISK_MOVE,
     SHARED_DISKS,
+    API_TOKEN_POLICY,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -1233,6 +1234,11 @@ pub const DISK_MOVE: &str = "disk-move";
 /// 공유 디스크(계획 121): 볼륨·VM 디스크의 `shared`와 Raft 배타 검사의 공유 디스크 예외. 상태 머신이 같은 규칙이어야 하므로 모든
 /// 노드가 알릴 때만 공유 볼륨을 만들고 붙인다(409 `cluster_upgrading`).
 pub const SHARED_DISKS: &str = "shared-disks";
+/// API 토큰 정책과 자동 교체(계획 122): 설정 `api_tokens`, 토큰 `rotation`(교체 가능·계열·재사용 폐기),
+/// `POST /auth/tokens/self/rotate`, 경보 조건 `remote_token_expiring`·`token_reuse_detected`와 대상 종류 `remote`. 옛 노드는 새
+/// 칸·조건을 풀지 못하므로 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`·`feature_unavailable`). 만료 기본값(90일)은
+/// `k8s-integration` 기준이다.
+pub const API_TOKEN_POLICY: &str = "api-token-policy";
 
 /// S3 저장소의 시점 되돌리기(계획 78 §4.2): Task `backup-store-recover`, 저장소 `protection`·`last_recover`. 옛 노드는
 /// 그 Task를 풀지 못하고 새 칸을 버리므로 모든 노드가 알릴 때만 Task를 만들고 칸을 쓴다(계획 78-3에서 알린다).
@@ -2063,6 +2069,7 @@ mod tests {
                 "license-keys",
                 "disk-move",
                 "shared-disks",
+                "api-token-policy",
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
@@ -2346,7 +2353,7 @@ mod tests {
         assert_eq!(CLUSTER_UPGRADE, "cluster-upgrade");
         assert_eq!(DISK_MOVE, "disk-move");
         assert_eq!(SHARED_DISKS, "shared-disks");
-        assert_eq!(FEATURES.last(), Some(&SHARED_DISKS));
+        assert!(FEATURES.contains(&SHARED_DISKS));
     }
 
     /// 계획 119: 라이선스 키 목록을 알린다.
@@ -2354,6 +2361,13 @@ mod tests {
     fn license_keys_feature() {
         assert_eq!(LICENSE_KEYS, "license-keys");
         assert!(FEATURES.contains(&LICENSE_KEYS));
+    }
+
+    /// 계획 122: 토큰 정책·자동 교체를 알린다.
+    #[test]
+    fn api_token_policy_feature() {
+        assert_eq!(API_TOKEN_POLICY, "api-token-policy");
+        assert_eq!(FEATURES.last(), Some(&API_TOKEN_POLICY));
     }
 
     /// 계획 107-1: 내장 DHCP 상태가 없으면 옛 노드 상태 그대로, 있으면 왕복한다(오류가 없으면 쓰지 않는다).

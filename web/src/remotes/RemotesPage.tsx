@@ -16,6 +16,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { errorMessage } from "@/i18n/errors";
+import { tokenProblem, TokenWarning } from "@/remotes/tokenState";
 import { type RemoteView, useRemotes } from "@/remotes/remotes";
 
 /**
@@ -166,6 +167,13 @@ function RemoteCard({
       <CardContent className="flex flex-col gap-3">
         {!status.reachable && status.error && (
           <p className="text-sm break-words text-destructive">{status.error}</p>
+        )}
+        {/* 토큰이 곧 끝나는데 자동 교체가 안 됨(계획 122) — admin은 연결의 고치기로 */}
+        <TokenWarning remote={remote} />
+        {admin && tokenProblem(remote) && (
+          <Link to="/fleet/connections" className="w-fit text-sm underline underline-offset-4">
+            {t("remotes.tokenState.fix")}
+          </Link>
         )}
         <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
           {rows.map(([label, value]) => (

@@ -144,7 +144,7 @@ it("shows why the server refused the remote, from ?create=1", async () => {
   await user.type(within(card).getByLabelText("API token"), TOKEN);
   await user.click(within(card).getByRole("button", { name: /^Create/ }));
   expect(await within(card).findByRole("alert")).toHaveTextContent(
-    "The remote cluster rejected the API token.",
+    "The remote cluster rejected the API token (expired, deleted or revoked).",
   );
 });
 
@@ -213,4 +213,81 @@ it("deletes a remote", async () => {
   await userEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
   expect(await screen.findByText("Deleted remote cluster dr.")).toBeInTheDocument();
   expect(await screen.findByText("No remote clusters.")).toBeInTheDocument();
+});
+
+it("gets the token by signing in to the remote, then adds the remote with it (plan 122)", async () => {
+  const user = userEvent.setup();
+  mockRemotes();
+  let signIn: Record<string, unknown> | undefined;
+  let body: unknown;
+  server.use(
+    http.post(apiUrl("/remotes/probe"), () =>
+      HttpResponse.json({ url: "https://dr.example", ca_fingerprint: NEW_FP }),
+    ),
+    http.post(apiUrl("/remotes/token"), async ({ request }) => {
+      signIn = (await request.json()) as Record<string, unknown>;
+      return HttpResponse.json({ token: TOKEN, name: "remote-prod", rotatable: true });
+    }),
+    http.post(apiUrl("/remotes"), async ({ request }) => {
+      body = await request.json();
+      return HttpResponse.json(remote("dr"), { status: 201 });
+    }),
+  );
+  renderPage(<RemotesManagePage />, { path: "/remotes/-manage", url: "/remotes/-manage?create=1" });
+  const card = await screen.findByRole("form", { name: "Add a remote cluster" });
+  await user.type(within(card).getByLabelText("URL"), "https://dr.example");
+  await user.click(await within(card).findByRole("checkbox"));
+  await user.click(within(card).getByRole("radio", { name: "Sign in to get a token" }));
+  expect(within(card).queryByLabelText("API token")).not.toBeInTheDocument();
+  await user.click(within(card).getByRole("button", { name: /^Create/ }));
+  expect(within(card).getByRole("alert")).toHaveTextContent("Enter the remote username.");
+  await user.type(within(card).getByLabelText("Remote username"), "ops");
+  await user.type(within(card).getByLabelText("Remote password"), "pw-1");
+  await user.type(within(card).getByLabelText("Two-factor code (if any)"), "123456");
+  expect(within(card).getByLabelText("Expires")).toHaveValue("90");
+  await user.click(within(card).getByRole("button", { name: /^Create/ }));
+  await waitFor(() => expect(body).toBeDefined());
+  expect(signIn).toMatchObject({
+    url: "https://dr.example",
+    ca_fingerprint: NEW_FP,
+    username: "ops",
+    password: "pw-1",
+    otp: "123456",
+    expires_at: expect.any(Number),
+  });
+  // 원격 등록에는 받은 토큰만 — 암호는 없다.
+  expect(body).toEqual({
+    name: "dr",
+    url: "https://dr.example",
+    ca_fingerprint: NEW_FP,
+    token: TOKEN,
+  });
+});
+
+it("warns on the list when a remote token will expire without rotating (plan 122)", async () => {
+  const soon = Math.floor(Date.now() / 1000) + 5 * 86_400;
+  mockRemotes(
+    remote("dr", {
+      token: {
+        expires_at: soon,
+        rotatable: false,
+        rotation_ends_at: null,
+        rotated_at: null,
+        error: null,
+      },
+    }),
+    remote("ok", {
+      token: {
+        expires_at: soon,
+        rotatable: true,
+        rotation_ends_at: null,
+        rotated_at: null,
+        error: null,
+      },
+    }),
+  );
+  renderPage(<RemotesManagePage />);
+  const row = (await screen.findByText("dr")).closest("tr")!;
+  expect(row).toHaveTextContent("Token: 5 days left");
+  expect(screen.getByText("ok").closest("tr")).not.toHaveTextContent("days left");
 });

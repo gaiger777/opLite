@@ -350,14 +350,18 @@ impl Authz {
         }
         let built = Arc::new(match subject.token {
             None => EffectiveIndex::build(&shared.snap, subject.user, None, shared.generation),
-            // 지워졌거나 남의 토큰이면 아무 권한도 없다.
+            // 지워졌거나 남의 토큰, 만료·폐기·유예가 지난 교체된 토큰(계획 122)이면 아무 권한도 없다.
             Some(token) => match self.cluster.get::<ApiTokenSpec>(token)? {
-                Some(t) if t.spec.user == subject.user => EffectiveIndex::build(
-                    &shared.snap,
-                    subject.user,
-                    t.spec.scope.as_ref(),
-                    shared.generation,
-                ),
+                Some(t)
+                    if t.spec.user == subject.user && t.spec.usable(crate::auth::unix_now()) =>
+                {
+                    EffectiveIndex::build(
+                        &shared.snap,
+                        subject.user,
+                        t.spec.scope.as_ref(),
+                        shared.generation,
+                    )
+                }
                 _ => EffectiveIndex::empty(shared.generation),
             },
         });

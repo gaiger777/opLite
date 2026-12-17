@@ -553,6 +553,7 @@ pub(crate) fn status_of(summary: &FleetSummary) -> RemoteStatus {
         }),
         cpus: Some(summary.capacity.vcpus_total),
         memory_gib: Some(hosts.iter().map(|n| n.mem_total_mib).sum::<u64>() / 1024),
+        token: None,
     }
 }
 
@@ -1173,6 +1174,7 @@ pub(crate) async fn run(
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut leading = false;
     let mut written: Option<Instant> = None;
+    let mut tokens = crate::remote_tokens::TokenKeeper::default();
     loop {
         tokio::select! {
             _ = &mut shutdown => break,
@@ -1180,7 +1182,7 @@ pub(crate) async fn run(
         }
         tokio::select! {
             _ = &mut shutdown => break,
-            _ = tick(&state, &config, &mut leading, &mut written) => {}
+            _ = tick(&state, &config, &mut leading, &mut written, &mut tokens) => {}
         }
     }
     // 멈출 때 리더였으면 마지막 값을 남긴다(다시 뜬 리더가 읽음).
@@ -1205,6 +1207,7 @@ async fn tick(
     config: &RemotePollerConfig,
     leading: &mut bool,
     written: &mut Option<Instant>,
+    tokens: &mut crate::remote_tokens::TokenKeeper,
 ) {
     let cluster = &state.cluster;
     if cluster.members().leader != Some(cluster.id()) {
@@ -1237,12 +1240,14 @@ async fn tick(
     }
     state.fleet.retain(&remotes);
     let now = Instant::now();
-    let due = state.fleet.due(remotes, now, config);
+    let due = state.fleet.due(remotes.clone(), now, config);
     // 원격들을 동시에 `concurrency`개까지 모은다(각각 10초 제한).
     futures_util::stream::iter(due)
         .for_each_concurrent(config.concurrency.max(1), |(remote, prev)| async move {
             let outcome = poll_remote(&remote, &prev).await;
-            let status = outcome_status(&outcome);
+            let mut status = outcome_status(&outcome);
+            // 토큰 기한은 토큰 관리(계획 122 `remote_tokens`)가 적는다 — 그대로 옮긴다.
+            status.token = remote.status.token.clone();
             state
                 .fleet
                 .apply(remote.id, &remote.name, outcome, Instant::now(), config);
@@ -1251,6 +1256,8 @@ async fn tick(
             }
         })
         .await;
+    // 토큰 기한·자동 교체(계획 122): 원격이 모두 계획 122를 아는지와 관계없이 본다(옛 원격은 `error`에 까닭).
+    crate::remote_tokens::tick(state, tokens, &remotes).await;
     let dropped = state.fleet.enforce_cap(config.cache_bytes);
     if dropped > 0 {
         tracing::warn!(
@@ -1553,6 +1560,7 @@ mod tests {
                 }),
                 cpus: Some(16),
                 memory_gib: Some(33),
+                token: None,
             }
         );
         assert_eq!(

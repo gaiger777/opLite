@@ -3261,7 +3261,9 @@ async fn plan79_marks_become_a_list_without_reinstalling() {
             "default-node-wake-failed",
             "default-overcommit-exceeded",
             "default-pool-lock-host-conflict",
+            "default-remote-token-expiring",
             "default-sdn-auto-failed",
+            "default-token-reuse-detected",
         ]
     );
     // 하나를 지우고 새 리더(새 엔진)가 와도 다시 생기지 않는다.
@@ -3271,7 +3273,7 @@ async fn plan79_marks_become_a_list_without_reinstalling() {
     engine.shutdown().await;
     let engine = rig.engine();
     settle().await;
-    assert_eq!(names(&rig.env).len(), 20);
+    assert_eq!(names(&rig.env).len(), 22);
     engine.shutdown().await;
 }
 
@@ -3327,7 +3329,9 @@ async fn plan81_capacity_mark_is_kept_in_the_list() {
             "default-node-wake-failed",
             "default-overcommit-exceeded",
             "default-pool-lock-host-conflict",
+            "default-remote-token-expiring",
             "default-sdn-auto-failed",
+            "default-token-reuse-detected",
         ]
     );
     let mark = rig
@@ -3374,7 +3378,7 @@ async fn hardware_defaults_wait_for_every_node() {
     };
     // 하드웨어 넷만 기다린다(이 시험의 옛 노드는 `overcommit`·`lvm-shared-identity`·`sdn-builtin`·`dpm`은 안다 — 계획
     // 86·91-4·92·93 규칙 하나씩과 94-6 GPU 다섯·103-4 키 공급자 하나는 깔린다).
-    assert_eq!(default_rules(&rig.env).len(), 28 + host_trust_defaults());
+    assert_eq!(default_rules(&rig.env).len(), 30 + host_trust_defaults());
     assert_eq!(hw(&rig.env), 0);
     assert!(
         !defaults_listed(&rig.env)
@@ -3403,10 +3407,10 @@ async fn hardware_defaults_wait_for_every_node() {
         .await
         .unwrap();
     until("the hardware defaults", || {
-        hw(&rig.env) == 4 && defaults_listed(&rig.env).len() == 32 + host_trust_defaults()
+        hw(&rig.env) == 4 && defaults_listed(&rig.env).len() == 34 + host_trust_defaults()
     })
     .await;
-    assert_eq!(default_rules(&rig.env).len(), 32 + host_trust_defaults());
+    assert_eq!(default_rules(&rig.env).len(), 34 + host_trust_defaults());
     engine.shutdown().await;
 }
 
@@ -3440,7 +3444,7 @@ async fn lockdown_default_waits_for_the_last_node() {
             .count()
     };
     until("the other defaults", || {
-        default_rules(&rig.env).len() == 31 + host_trust_defaults()
+        default_rules(&rig.env).len() == 33 + host_trust_defaults()
     })
     .await;
     assert_eq!(lockdown(&rig.env), 0);
@@ -3458,7 +3462,7 @@ async fn lockdown_default_waits_for_the_last_node() {
         .await
         .unwrap();
     until("the lockdown default", || lockdown(&rig.env) == 1).await;
-    assert_eq!(default_rules(&rig.env).len(), 32 + host_trust_defaults());
+    assert_eq!(default_rules(&rig.env).len(), 34 + host_trust_defaults());
     engine.shutdown().await;
 }
 
@@ -3512,7 +3516,7 @@ async fn host_trust_defaults_wait_for_the_last_node() {
             .filter(|r| r.spec.condition.is_host_trust())
             .count()
     };
-    until("the other defaults", || default_rules(&rig.env).len() == 32).await;
+    until("the other defaults", || default_rules(&rig.env).len() == 34).await;
     assert_eq!(trust(&rig.env), 0);
     let mut status = rig
         .env
@@ -3528,7 +3532,7 @@ async fn host_trust_defaults_wait_for_the_last_node() {
         .await
         .unwrap();
     until("the host trust defaults", || trust(&rig.env) == 2).await;
-    assert_eq!(default_rules(&rig.env).len(), 34);
+    assert_eq!(default_rules(&rig.env).len(), 36);
     let severity = |name: &str| {
         default_rules(&rig.env)
             .into_iter()
@@ -3786,8 +3790,10 @@ async fn default_rules_are_installed_once_after_every_node_knows_alert_safety() 
             "default-node-wake-failed",
             "default-overcommit-exceeded",
             "default-pool-lock-host-conflict",
+            "default-remote-token-expiring",
             "default-sdn-auto-failed",
             "default-sdn-quorum-lost",
+            "default-token-reuse-detected",
         ]
     );
     assert!(rules.iter().all(|r| r.spec.targets.is_empty()));
@@ -3812,7 +3818,7 @@ async fn default_rules_are_installed_once_after_every_node_knows_alert_safety() 
     engine.shutdown().await;
     let engine = rig.engine();
     settle().await;
-    assert_eq!(default_rules(&rig.env).len(), 30 + host_trust_defaults());
+    assert_eq!(default_rules(&rig.env).len(), 32 + host_trust_defaults());
     assert!(
         admin
             .get("/alert-rules/default-node-joined")
@@ -4547,7 +4553,7 @@ async fn capacity_default_rules_are_added_once_after_every_node_knows_capacity_f
     .await;
     // 용량 둘과 하드웨어 넷(계획 82), 오버커밋 하나(계획 86), host_id 겹침 하나(계획 91-4), SDN 자동 관리 하나(계획 92),
     // 깨우기 실패 하나(계획 93), 키 공급자 하나(계획 103-4), 내장 DHCP 하나(계획 107), 노드 불안정 하나(계획 117)
-    assert_eq!(default_rules(&rig.env).len(), 32 + host_trust_defaults());
+    assert_eq!(default_rules(&rig.env).len(), 34 + host_trust_defaults());
     let (_, ha) = admin
         .get("/alert-rules/default-ha-capacity-insufficient")
         .await;
@@ -4570,7 +4576,7 @@ async fn capacity_default_rules_are_added_once_after_every_node_knows_capacity_f
     engine.shutdown().await;
     let engine = rig.engine();
     settle().await;
-    assert_eq!(default_rules(&rig.env).len(), 31 + host_trust_defaults());
+    assert_eq!(default_rules(&rig.env).len(), 33 + host_trust_defaults());
     assert!(!has(&rig.env, "default-capacity-runway"));
     engine.shutdown().await;
 }
@@ -5338,4 +5344,113 @@ async fn silences_hold_notifications_and_release_them_when_they_end() {
     let (status, body) = admin.get("/alert-silences").await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["items"].as_array().unwrap().len(), 3, "{body}");
+}
+
+/// 계획 122: 원격 토큰이 곧 끝나는데 교체가 안 되면(교체 불가 토큰) `remote_token_expiring`이 그 원격에 울리고, 교체가 되는
+/// 원격은 조용하다. 교체된 토큰이 유예 뒤에 쓰여 재사용 표시가 붙은 토큰에는 `token_reuse_detected`가 울린다.
+#[tokio::test]
+async fn remote_tokens_and_reuse_raise_alerts() {
+    use orbivisor_types::auth::{ApiTokenSpec, TokenRotation};
+    use orbivisor_types::remote::{RemoteSpec, RemoteStatus, RemoteTokenState};
+    let rig = Rig::start().await;
+    rig.target("ops", "slack").await;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let remote = |name: &str, token: RemoteTokenState| {
+        let cluster = rig.env.cluster.clone();
+        let name = name.to_string();
+        async move {
+            let r = Resource::new(
+                name,
+                RemoteSpec {
+                    url: "https://dr.example:8006".into(),
+                    ca_fingerprint: format!("sha256:{}", "a".repeat(64)),
+                    token: "opl_0192f0c15d2e70008000000000000000_x".into(),
+                    ca_pem: String::new(),
+                },
+            );
+            cluster.create(&r).await.unwrap();
+            cluster
+                .update_status::<RemoteSpec>(
+                    r.id,
+                    &RemoteStatus {
+                        reachable: true,
+                        token: Some(token),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap();
+        }
+    };
+    remote(
+        "stuck",
+        RemoteTokenState {
+            expires_at: Some(now + 5 * 86_400),
+            rotatable: false,
+            ..Default::default()
+        },
+    )
+    .await;
+    remote(
+        "fine",
+        RemoteTokenState {
+            expires_at: Some(now + 5 * 86_400),
+            rotatable: true,
+            ..Default::default()
+        },
+    )
+    .await;
+    let owner = rig
+        .env
+        .cluster
+        .get_by_name::<orbivisor_types::auth::UserSpec>("admin")
+        .unwrap()
+        .unwrap()
+        .id;
+    let mut rotation = TokenRotation::start(Uuid::now_v7(), now, None);
+    rotation.reused_at = Some(now);
+    rotation.revoked_at = Some(now);
+    rig.env
+        .cluster
+        .create(&Resource::new(
+            "leaked",
+            ApiTokenSpec {
+                user: owner,
+                secret_hash: "00".into(),
+                scope: None,
+                expires_at: Some(now + 86_400),
+                rotation: Some(rotation),
+            },
+        ))
+        .await
+        .unwrap();
+    rig.rule(
+        "remote-token",
+        json!({"condition": {"kind": "remote_token_expiring"}, "severity": "warning", "targets": ["ops"]}),
+    )
+    .await;
+    rig.rule(
+        "reuse",
+        json!({"condition": {"kind": "token_reuse_detected"}, "severity": "critical", "targets": ["ops"]}),
+    )
+    .await;
+    let engine = rig.engine();
+    let hits = rig.hook.wait(2).await;
+    let texts: Vec<String> = hits
+        .iter()
+        .map(|h| h.json()["text"].as_str().unwrap().to_string())
+        .collect();
+    assert!(
+        texts.iter().any(|t| t.contains("remote-token on stuck")),
+        "{texts:?}"
+    );
+    assert!(
+        texts.iter().any(|t| t.contains("reuse on leaked")),
+        "{texts:?}"
+    );
+    assert!(!texts.iter().any(|t| t.contains("fine")), "{texts:?}");
+    engine.shutdown().await;
 }

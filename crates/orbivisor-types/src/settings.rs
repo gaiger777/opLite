@@ -158,6 +158,71 @@ pub struct SettingsSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub migration: Option<crate::admission::MigrationSettings>,
+    /// API 토큰 정책(계획 122 §1): 최대 기한·기한 없는 토큰 허용·자동 교체 최대 기간. 없으면 기본값(365일·끔·365일)이고 쓰지 않아
+    /// 옛 노드도 설정을 계속 푼다(API는 기능 `api-token-policy`가 모두 있을 때만 받는다).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub api_tokens: Option<ApiTokenPolicy>,
+}
+
+/// 새 토큰에 기한을 주지 않을 때의 기본 기한(일, 계획 122 §1)
+pub const DEFAULT_TOKEN_DAYS: u32 = 90;
+
+/// API 토큰 정책(계획 122 §1)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct ApiTokenPolicy {
+    /// 새 토큰의 최대 기한(일, 1~3650)
+    #[serde(default = "default_token_max_days")]
+    #[cfg_attr(
+        feature = "openapi",
+        schema(default = 365, minimum = 1, maximum = 3650)
+    )]
+    pub max_days: u32,
+    /// 기한 없는 새 토큰을 허용한다
+    #[serde(default)]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub allow_no_expiry: bool,
+    /// 자동 교체 계열이 처음 발급부터 살 수 있는 기간(일, 0~3650 — 0은 제한 없음)
+    #[serde(default = "default_token_max_days")]
+    #[cfg_attr(
+        feature = "openapi",
+        schema(default = 365, minimum = 0, maximum = 3650)
+    )]
+    pub rotation_max_days: u32,
+}
+
+fn default_token_max_days() -> u32 {
+    365
+}
+
+impl Default for ApiTokenPolicy {
+    fn default() -> Self {
+        Self {
+            max_days: 365,
+            allow_no_expiry: false,
+            rotation_max_days: 365,
+        }
+    }
+}
+
+impl ApiTokenPolicy {
+    /// 범위 검사(400 문구)
+    pub fn check(&self) -> Result<(), String> {
+        if !(1..=3650).contains(&self.max_days) {
+            return Err("api_tokens.max_days must be 1-3650".into());
+        }
+        if self.rotation_max_days > 3650 {
+            return Err("api_tokens.rotation_max_days must be 0-3650".into());
+        }
+        Ok(())
+    }
+
+    /// 기한을 주지 않은 새 토큰의 기한(일): 90일, 정책 최대가 더 짧으면 그것
+    pub fn default_days(&self) -> u32 {
+        DEFAULT_TOKEN_DAYS.min(self.max_days)
+    }
 }
 
 /// 이미지 라이브러리 설정(계획 116 — 설계 §2 "어디에 저장하나")
@@ -517,6 +582,11 @@ impl SettingsSpec {
     pub fn host_trust(&self) -> crate::host_trust::HostTrustSettings {
         self.host_trust.clone().unwrap_or_default()
     }
+
+    /// API 토큰 정책(계획 122) — 없으면 기본값
+    pub fn api_tokens(&self) -> ApiTokenPolicy {
+        self.api_tokens.unwrap_or_default()
+    }
 }
 
 impl ResourceSpec for SettingsSpec {
@@ -705,6 +775,7 @@ mod tests {
             host_trust: None,
             images: None,
             migration: None,
+            api_tokens: None,
         };
         assert_eq!(
             serde_json::to_value(&spec).unwrap(),

@@ -10,9 +10,11 @@ use axum::response::{AppendHeaders, IntoResponse, Response};
 use orbivisor_cluster::ClusterError;
 use orbivisor_cluster::types::Rejection;
 use orbivisor_types::audit::AuditAuth;
-use orbivisor_types::auth::{ApiToken, ApiTokenSpec, Role, User, UserSpec, external_name};
+use orbivisor_types::auth::{
+    ApiToken, ApiTokenSpec, Role, TokenRotation, User, UserSpec, external_name,
+};
 use orbivisor_types::authz::{MAX_USER_TOKENS, TokenScope};
-use orbivisor_types::node::{FOLDERS, K8S_INTEGRATION, NodeSpec};
+use orbivisor_types::node::{API_TOKEN_POLICY, FOLDERS, K8S_INTEGRATION, NodeSpec};
 use orbivisor_types::realm::{LOCAL_REALM, RealmBackend, RealmSpec};
 use orbivisor_types::resource::{Resource, ResourceSpec, validate_name};
 use orbivisor_types::two_factor::TwoFactorSpec;
@@ -107,6 +109,10 @@ pub struct TokenView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub last_used_at: Option<u64>,
+    /// 자동 교체 계열(계획 122). 없으면 교체할 수 없는 보통 토큰이다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub rotation: Option<TokenRotation>,
 }
 
 impl From<ApiToken> for TokenView {
@@ -119,6 +125,7 @@ impl From<ApiToken> for TokenView {
             scope: t.spec.scope,
             expires_at: t.spec.expires_at,
             last_used_at: t.status.last_used_at,
+            rotation: t.spec.rotation,
         }
     }
 }
@@ -492,6 +499,34 @@ pub struct WhoAmI {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub node: Option<ServingNode>,
+    /// 요청에 쓴 API 토큰(계획 122 §2 — 원격 연결이 기한을 읽는다). 세션이면 없다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub token: Option<WhoAmIToken>,
+    /// 토큰 정책(계획 122 §1 — 토큰 만들기 카드가 고르기를 정한다). 설정을 읽지 못하면 없다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub token_policy: Option<orbivisor_types::settings::ApiTokenPolicy>,
+}
+
+/// `whoami`의 토큰(비밀·해시 없음)
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct WhoAmIToken {
+    pub id: Uuid,
+    /// 만료 시각(유닉스 초). 없으면 기한 없음.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub expires_at: Option<u64>,
+    /// 자동 교체할 수 있다(`POST /auth/tokens/self/rotate`).
+    #[serde(default)]
+    pub rotatable: bool,
+    /// 자동 교체 계열이 끝나는 시각(정책 `rotation_max_days`). 없으면 제한 없음이거나 교체할 수 없는 토큰.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub rotation_ends_at: Option<u64>,
+    /// 이미 교체된 토큰이다(유예 안). 원격 연결은 이것으로 다시 교체하지 않는다 — 재사용으로 보여 계열이 폐기된다.
+    #[serde(default)]
+    pub rotated: bool,
 }
 
 /// 요청을 받은 노드.
@@ -511,11 +546,34 @@ pub async fn whoami(State(state): State<Arc<AppState>>, principal: Principal) ->
         }),
         _ => None,
     };
+    let policy = crate::settings::current(&state.cluster)
+        .ok()
+        .map(|s| s.spec.api_tokens());
+    let token = principal
+        .token
+        .and_then(|id| state.cluster.get::<ApiTokenSpec>(id).ok().flatten())
+        .map(|t| WhoAmIToken {
+            id: t.id,
+            expires_at: t.spec.expires_at,
+            rotatable: t.spec.rotation.is_some(),
+            rotated: t
+                .spec
+                .rotation
+                .as_ref()
+                .is_some_and(|r| r.rotated_to.is_some()),
+            rotation_ends_at: t
+                .spec
+                .rotation
+                .as_ref()
+                .and_then(|r| r.ends_at(policy.unwrap_or_default().rotation_max_days)),
+        });
     Json(WhoAmI {
         user: principal.user,
         name: principal.name,
         role: principal.role,
         node,
+        token,
+        token_policy: policy,
     })
 }
 
@@ -725,11 +783,25 @@ pub struct CreateTokenRequest {
     #[serde(default)]
     #[schema(nullable = false, default)]
     pub scope: Option<TokenScope>,
-    /// 만료 시각(유닉스 초, 계획 88 — 기능 `k8s-integration`). 지나면 401 `token_expired`이고 리더가 지운다. 없으면 만료하지
-    /// 않는다.
+    /// 만료 시각(유닉스 초, 계획 88). 지나면 401 `token_expired`이고 리더가 지운다. 노드 기능 `k8s-integration`(계획 88 이후의
+    /// 모든 노드)이 모두 있어야 한다 — 섞인 판 동안만 409. 정책 최대 기한(설정 `api_tokens.max_days`, 기본 365일, 하루 여유)보다
+    /// 길면 400 `token_expiry_too_long`. 이것도 `no_expiry`도 없으면 90일(정책 최대가 더 짧으면 그것, 계획 122).
     #[serde(default)]
     #[schema(nullable = false)]
     pub expires_at: Option<u64>,
+    /// 기한 없는 토큰(계획 122). 정책 `api_tokens.allow_no_expiry`가 꺼져 있으면 400 `token_expiry_required`.
+    #[serde(default)]
+    #[schema(default)]
+    pub no_expiry: bool,
+    /// 자동 교체 가능 토큰(계획 122 §3 — 원격 연결용, 기능 `api-token-policy`): `POST /auth/tokens/self/rotate`로 스스로 바꾼다.
+    /// 기한이 있어야 한다.
+    #[serde(default)]
+    #[schema(default)]
+    pub rotatable: bool,
+    /// 교체를 요청할 수 있는 클러스터 ID(CA 지문 16진수 64자, `rotatable`일 때만). 없으면 첫 교체 때 묶는다.
+    #[serde(default)]
+    #[schema(nullable = false)]
+    pub bound_cluster: Option<String>,
     /// 토큰 주인(이름 또는 id, 계획 88 — `orbivisorctl k8s credentials`가 구성 요소 사용자의 토큰을 만든다). 없으면 요청한
     /// 사용자다. 다른 사용자의 토큰은 토큰을 관리하는 권한(admin)이 있어야 만든다.
     #[serde(default)]
@@ -761,14 +833,14 @@ pub async fn create_token(
     Json(req): Json<CreateTokenRequest>,
 ) -> Result<(StatusCode, Json<CreatedToken>), ApiError> {
     check_name(&req.name)?;
+    let now = crate::auth::unix_now();
+    let expires_at = token_expiry(&state, &req, now)?;
     // 만료·울타리(계획 88)는 옛 노드가 모른다 — 만료를 지나치거나 울타리 없이 쓴다.
-    if req.expires_at.is_some() || req.scope.as_ref().is_some_and(|s| s.fence.is_some()) {
+    if expires_at.is_some() || req.scope.as_ref().is_some_and(|s| s.fence.is_some()) {
         require_feature(&state.cluster, K8S_INTEGRATION)?;
     }
-    if let Some(at) = req.expires_at
-        && at <= crate::auth::unix_now()
-    {
-        return Err(ApiError::bad_request("expires_at must be in the future"));
+    if req.rotatable {
+        require_feature(&state.cluster, API_TOKEN_POLICY)?;
     }
     if let Some(scope) = &req.scope {
         // 옛 노드는 범위를 모르고 주인 권한 전부를 준다.
@@ -820,9 +892,13 @@ pub async fn create_token(
             user: owner,
             secret_hash: String::new(),
             scope: req.scope,
-            expires_at: req.expires_at,
+            expires_at,
+            rotation: None,
         },
     );
+    if req.rotatable {
+        token.spec.rotation = Some(TokenRotation::start(token.id, now, req.bound_cluster));
+    }
     let (hash, secret) = new_token(token.id);
     token.spec.secret_hash = hash;
     token.revision = state.cluster.create(&token).await?;
@@ -833,6 +909,55 @@ pub async fn create_token(
             secret,
         }),
     ))
+}
+
+/// 만들 토큰의 기한(계획 122 §1). 정책(설정 `api_tokens`)을 지킨다. 둘 다 없으면 모든 노드가 만료를 알 때만 기본 기한을 준다
+/// (섞인 판에서는 옛 동작 — 기한 없음).
+fn token_expiry(
+    state: &AppState,
+    req: &CreateTokenRequest,
+    now: u64,
+) -> Result<Option<u64>, ApiError> {
+    let policy = crate::settings::current(&state.cluster)?.spec.api_tokens();
+    if req.bound_cluster.is_some() && !req.rotatable {
+        return Err(ApiError::bad_request("bound_cluster needs rotatable"));
+    }
+    if let Some(id) = &req.bound_cluster
+        && (id.len() != 64 || !id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
+    {
+        return Err(ApiError::bad_request(
+            "bound_cluster must be a cluster ID (64 lowercase hexadecimal digits)",
+        ));
+    }
+    match (req.expires_at, req.no_expiry) {
+        (Some(_), true) => Err(ApiError::bad_request(
+            "give expires_at or no_expiry, not both",
+        )),
+        (None, true) if req.rotatable => {
+            Err(ApiError::bad_request("a rotatable token needs an expiry"))
+        }
+        (None, true) if !policy.allow_no_expiry => Err(ApiError::bad_request(
+            "the cluster policy requires API tokens to expire",
+        )
+        .with_code("token_expiry_required")),
+        (None, true) => Ok(None),
+        (Some(at), false) if at <= now => {
+            Err(ApiError::bad_request("expires_at must be in the future"))
+        }
+        // 날짜로 고른 기한(그날 끝)을 받게 하루 여유를 둔다.
+        (Some(at), false) if at > now + (u64::from(policy.max_days) + 1) * 86_400 => {
+            Err(ApiError::bad_request(format!(
+                "API tokens can last at most {} days (cluster policy)",
+                policy.max_days
+            ))
+            .with_code("token_expiry_too_long"))
+        }
+        (Some(at), false) => Ok(Some(at)),
+        (None, false) => {
+            let all = crate::cluster::missing_feature(&state.cluster, K8S_INTEGRATION)?.is_empty();
+            Ok(all.then(|| now + u64::from(policy.default_days()) * 86_400))
+        }
+    }
 }
 
 /// 자기 토큰. 관리자는 모든 토큰을 본다.

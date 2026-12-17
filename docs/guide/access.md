@@ -73,8 +73,10 @@ cargo build -p orbivisord --release --features web-ui     # web/dist를 바이�
   `orbivisorctl token list`·`orbivisorctl token delete`(웹: API 토큰 화면)로 따로 지운다. 관리자의 2단계 인증 초기화(`orbivisorctl user
   2fa-reset`)도 세션만 끝내고 토큰은 남긴다. 토큰을 좁게 쓰려면 [범위 토큰](folders.md#api-토큰의-범위)을 만든다. 열려 있는 콘솔(WebSocket)은 연결할
   때 한 번 인증하므로 비밀번호를 바꿔도 끊기지 않는다.
-- **토큰 만료·울타리**(계획 88, 기능 `k8s-integration`). 토큰에 만료(API `expires_at` — CLI는 `k8s credentials create --expires`만)를 줄 수 있고
-  지나면 **401** `token_expired`이며, 경보 조건 `token_expiring`(기본 30일 앞)이 알린다. 범위 토큰의 울타리(`scope.fence` — 레이블 1~4개)는 그 레이블이 붙은 VM·볼륨·볼륨
+- **토큰 만료·울타리**(계획 88, 기능 `k8s-integration`). 토큰에 만료(API `expires_at`, CLI `token create --expires 30d|90d|1y|RFC3339`,
+  웹 API 토큰 만들기의 "만료")를 줄 수 있고 지나면 **401** `token_expired`이며, 경보 조건 `token_expiring`(기본 30일 앞)이 알린다.
+  계획 122부터 새 토큰은 기본 90일이고, 클러스터 정책(관리 › 보안 › API 토큰 — 최대 기한 1년, 기한 없는 토큰 허용 끔)이
+  만들 때 지킨다([만료 정책과 자동 교체](folders.md#만료-정책과-자동-교체)). 범위 토큰의 울타리(`scope.fence` — 레이블 1~4개)는 그 레이블이 붙은 VM·볼륨·볼륨
   스냅샷·부하 분산기만 바꾸게 하고 새로 만드는 것에는 그 레이블을 붙인다. 어기면 **403** `fence_violation`(감사 로그에 남음).
   쿠버네티스 구성 요소의 토큰이 이것을 쓴다 — 같은 풀·SDN을 나눠 쓰는 클러스터끼리 서로의 디스크를 지우거나 붙이지 못한다
   ([토큰의 범위](folders.md#api-토큰의-범위), [쿠버네티스 자격 꾸러미](kubernetes.md#자격-꾸러미)).

@@ -306,7 +306,9 @@ impl AppState {
                 let token = self
                     .cluster
                     .get::<orbivisor_types::auth::ApiTokenSpec>(*id)?
-                    .filter(|t| t.spec.user == caller.user)
+                    .filter(|t| {
+                        t.spec.user == caller.user && t.spec.usable(crate::auth::unix_now())
+                    })
                     .ok_or_else(ApiError::unauthorized)?;
                 principal.token = Some(token.id);
             }

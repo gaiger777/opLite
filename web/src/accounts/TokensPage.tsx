@@ -18,6 +18,7 @@ import { type Column, DataTable } from "@/components/data-table/DataTable";
 import { useTableState } from "@/components/data-table/state";
 import { RowActions } from "@/components/RowActions";
 import { Stamp } from "@/components/Stamp";
+import { StatusChip } from "@/components/StatusChip";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -102,12 +103,29 @@ export function TokensPage() {
       header: t("tokens.expires"),
       // 만료 없음은 맨 뒤
       value: (token) => token.expires_at ?? Number.MAX_SAFE_INTEGER,
-      cell: (token) =>
-        token.expires_at === undefined ? (
-          <span className="text-muted-foreground">{t("tokens.never")}</span>
-        ) : (
-          <Stamp time={new Date(token.expires_at * 1000)} />
-        ),
+      // 기한 없는 토큰은 경고 칩(계획 122 — 새로 만들 때는 정책이 막는다), 자동 교체 토큰·폐기·교체됨은 표시
+      cell: (token) => (
+        <span className="inline-flex flex-wrap items-center gap-1.5">
+          {token.expires_at === undefined ? (
+            <StatusChip tone="warning" title={t("tokens.neverHint")}>
+              {t("tokens.neverChip")}
+            </StatusChip>
+          ) : (
+            <Stamp time={new Date(token.expires_at * 1000)} />
+          )}
+          {token.rotation?.revoked_at ? (
+            <StatusChip tone="danger">{t("tokens.revoked")}</StatusChip>
+          ) : token.rotation?.rotated_to ? (
+            <StatusChip tone="neutral">{t("tokens.rotated")}</StatusChip>
+          ) : (
+            token.rotation && (
+              <StatusChip tone="info" title={t("tokens.rotatingHint")}>
+                {t("tokens.rotating")}
+              </StatusChip>
+            )
+          )}
+        </span>
+      ),
     },
     {
       id: "lastUsed",

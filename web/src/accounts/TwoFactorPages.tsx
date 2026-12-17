@@ -12,6 +12,7 @@ import {
   RecoveryCodes,
   TotpSetup,
 } from "@/accounts/TwoFactorSetup";
+import { TokenPolicyCard } from "@/accounts/TokenPolicyCard";
 import { passkeysSupported } from "@/accounts/webauthn";
 import { api, call } from "@/api/client";
 import { useSettings } from "@/api/live";
@@ -318,10 +319,17 @@ export function SecurityPage() {
           <ListPending error={settings.error} />
         ) : (
           // 저장된 정책이 바뀌면(watch) 줄을 새로 연다. 다른 설정(원격 측정·HA …)이 바뀐 것으로는 고치던 값을 버리지 않는다.
-          <PolicyCard
-            key={JSON.stringify(settings.data.spec.two_factor ?? null)}
-            policy={settings.data.spec.two_factor ?? null}
-          />
+          <>
+            <PolicyCard
+              key={JSON.stringify(settings.data.spec.two_factor ?? null)}
+              policy={settings.data.spec.two_factor ?? null}
+            />
+            {/* API 토큰 정책(계획 122) */}
+            <TokenPolicyCard
+              key={JSON.stringify(settings.data.spec.api_tokens ?? null)}
+              saved={settings.data.spec.api_tokens ?? null}
+            />
+          </>
         )}
         <SaveBar />
       </div>
