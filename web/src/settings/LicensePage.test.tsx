@@ -64,6 +64,29 @@ it("shows the summary, warnings and keys", async () => {
   expect(screen.getByText("ab".repeat(32))).toBeInTheDocument();
 });
 
+it("warns only about shortfalls within 90 days", async () => {
+  const day = 24 * 60 * 60;
+  const now = Math.floor(Date.now() / 1000);
+  server.use(
+    http.get(apiUrl("/license"), () =>
+      HttpResponse.json({
+        ...CORE,
+        state: "active",
+        used: 32,
+        shortfalls: [
+          { at: now + 60 * day, entitled: 16, used: 32 },
+          { at: now + 200 * day, entitled: 0, used: 32 },
+        ],
+      }),
+    ),
+  );
+  renderPage(<LicensePage />);
+  const summary = await screen.findByRole("region", { name: "License" });
+  const alert = await within(summary).findByRole("alert");
+  expect(alert).toHaveTextContent("the license drops to 16 cores");
+  expect(alert).not.toHaveTextContent("the license drops to 0 cores");
+});
+
 it("previews a key before adding it", async () => {
   const sent: { path: string; body: unknown }[] = [];
   server.use(
