@@ -1467,16 +1467,59 @@ mod tests {
     async fn real_swtpm_converts_the_state_between_keys() {
         use std::os::unix::fs::PermissionsExt;
 
-        let cfg = SwtpmConfig::default();
-        let ioctl = ioctl_binary(&cfg);
-        if ![&cfg.swtpm, &cfg.swtpm_setup, &ioctl]
-            .iter()
-            .all(|b| installed(b))
-        {
-            eprintln!("skipped: swtpm, swtpm_setup or swtpm_ioctl is not on PATH");
+        let defaults = SwtpmConfig::default();
+        let ioctl = ioctl_binary(&defaults);
+        let localca = std::env::var_os("PATH").and_then(|path| {
+            std::env::split_paths(&path)
+                .map(|dir| dir.join("swtpm_localca"))
+                .find(|p| p.is_file())
+        });
+        let Some(localca) = localca.filter(|_| {
+            [&defaults.swtpm, &defaults.swtpm_setup, &ioctl]
+                .iter()
+                .all(|b| installed(b))
+        }) else {
+            eprintln!("skipped: swtpm, swtpm_setup, swtpm_ioctl or swtpm_localca is not on PATH");
             return;
-        }
+        };
         let tmp = short_tempdir();
+        // 배포판 기본 설정의 CA 폴더(/var/lib/swtpm-localca, tss:root 0750)는 일반 사용자가 못 쓰므로
+        // 이 시험만의 CA 폴더와 설정을 쓰는 swtpm_setup 감싸개로 돌린다.
+        let ca = tmp.path().join("ca");
+        let localca_conf = tmp.path().join("swtpm-localca.conf");
+        std::fs::write(
+            &localca_conf,
+            format!(
+                "statedir = {0}\nsigningkey = {0}/signkey.pem\nissuercert = {0}/issuercert.pem\ncertserial = {0}/certserial\n",
+                ca.display()
+            ),
+        )
+        .unwrap();
+        let setup_conf = tmp.path().join("swtpm_setup.conf");
+        std::fs::write(
+            &setup_conf,
+            format!(
+                "create_certs_tool = {}\ncreate_certs_tool_config = {}\nactive_pcr_banks = sha256\n",
+                localca.display(),
+                localca_conf.display()
+            ),
+        )
+        .unwrap();
+        let wrapper = tmp.path().join("swtpm_setup");
+        std::fs::write(
+            &wrapper,
+            format!(
+                "#!/bin/sh\nexec {} --config {} \"$@\"\n",
+                defaults.swtpm_setup.display(),
+                setup_conf.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let cfg = SwtpmConfig {
+            swtpm_setup: wrapper,
+            ..defaults
+        };
         let (state, work) = (tmp.path().join("state"), tmp.path().join("run"));
         let id = Uuid::now_v7();
         prepare_state(&cfg, &state, id, fresh(0), false, false, None)
