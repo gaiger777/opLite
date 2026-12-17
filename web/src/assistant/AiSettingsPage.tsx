@@ -11,6 +11,8 @@ import { useList } from "@/api/live";
 import {
   AI_SETTINGS_KEY,
   AI_USAGE_KEY,
+  type AiMcpServer,
+  type AiMcpTest,
   type AiSettings,
   type AiSettingsTest,
   type AiSpec,
@@ -41,12 +43,13 @@ import { UsageBar } from "@/components/UsageBar";
 import { SaveBar, SettingsDraftProvider, useSaveUnit, useSettingsBusy } from "@/settings/draft";
 import { Pill, SettingRow, SettingsCard } from "@/settings/parts";
 
-/** 저장하는 칸들(응답 전용 `has_api_key`·`revision`은 뺀다) */
-type Draft = Omit<AiSettings, "has_api_key" | "revision">;
+/** 저장하는 칸들(응답 전용 `has_api_key`·`mcp_secrets_set`·`revision`은 뺀다) */
+type Draft = Omit<AiSettings, "has_api_key" | "mcp_secrets_set" | "revision">;
 
 function specOf(view: AiSettings): Draft {
-  const copy: Partial<AiSettings> = { ...view };
+  const copy: Partial<AiSettings> = { ...view, mcp_servers: view.mcp_servers ?? [] };
   delete copy.has_api_key;
+  delete copy.mcp_secrets_set;
   delete copy.revision;
   return copy as Draft;
 }
@@ -72,6 +75,8 @@ function Form({ view }: { view: AiSettings }) {
   const [edits, setEdits] = useState<Partial<Draft>>({});
   // API 키는 쓰기 전용이다: 서버가 돌려주지 않고, 이 칸은 저장된 값으로 채워지지 않는다
   const [apiKey, setApiKey] = useState("");
+  // 바깥 MCP 서버의 비밀(이름 → 새 값)도 쓰기 전용이다
+  const [secrets, setSecrets] = useState<Record<string, string>>({});
   const [open, setOpen] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [test, setTest] = useState<AiSettingsTest | null>(null);
@@ -97,6 +102,19 @@ function Form({ view }: { view: AiSettings }) {
   // OpenAI 호환은 키가 선택이라 서버가 저장된 키를 버린다
   const keyNeeded = !local && view.has_api_key && addressChanged && apiKey === "";
   const httpUrl = blank(spec.base_url).toLowerCase().startsWith("http://");
+  const servers = spec.mcp_servers ?? [];
+  const secretsSet = view.mcp_secrets_set ?? [];
+  const newSecrets = Object.fromEntries(Object.entries(secrets).filter(([, v]) => v !== ""));
+  // 저장된 비밀이 있는 서버의 주소·머리를 바꾸면 비밀을 다시 넣어야 한다(서버 400 — API 키와 같은 규칙)
+  const secretNeeded = servers.find((s) => {
+    const old = (saved.mcp_servers ?? []).find((o) => o.name === s.name);
+    return (
+      secretsSet.includes(s.name) &&
+      !newSecrets[s.name] &&
+      old !== undefined &&
+      (blank(old.url) !== blank(s.url) || blank(old.header) !== blank(s.header))
+    );
+  });
   const toggle = (id: string) => (next: boolean) => setOpen(next ? id : null);
   const title = t("assistant.settings.use.title");
 
@@ -108,6 +126,7 @@ function Form({ view }: { view: AiSettings }) {
     changes: [
       ...changedKeys.map((key) => t(`assistant.settings.field.${key}`)),
       ...(apiKey !== "" ? [t("assistant.settings.field.api_key")] : []),
+      ...(Object.keys(newSecrets).length > 0 ? [t("assistant.settings.mcp.secret")] : []),
     ],
     validate() {
       if (local && blank(spec.base_url) === "") {
@@ -125,6 +144,11 @@ function Form({ view }: { view: AiSettings }) {
         setOpen("api_key");
         return false;
       }
+      if (secretNeeded) {
+        setError(t("assistant.settings.mcp.secretNeeded", { name: secretNeeded.name }));
+        setOpen("mcp_servers");
+        return false;
+      }
       return true;
     },
     async save() {
@@ -136,6 +160,12 @@ function Form({ view }: { view: AiSettings }) {
           ...(blank(spec.ca_pem) === "" && { ca_pem: undefined }),
           ...(blank(spec.notice) === "" && { notice: undefined }),
           ...(apiKey !== "" && { api_key: apiKey }),
+          mcp_servers: servers.map((server) => ({
+            ...server,
+            url: server.url.trim(),
+            header: blank(server.header) === "" ? undefined : server.header,
+          })),
+          mcp_secrets: newSecrets,
         };
         const next = await call(
           api.PUT("/ai/settings", {
@@ -149,6 +179,7 @@ function Form({ view }: { view: AiSettings }) {
         void queryClient.invalidateQueries({ queryKey: DISCLOSURE_KEY });
         setEdits({});
         setApiKey("");
+        setSecrets({});
         setOpen(null);
         setTest(null);
       } catch (err) {
@@ -165,6 +196,7 @@ function Form({ view }: { view: AiSettings }) {
     discard() {
       setEdits({});
       setApiKey("");
+      setSecrets({});
       setOpen(null);
       setError(null);
     },
@@ -219,7 +251,7 @@ function Form({ view }: { view: AiSettings }) {
       return { ...old, provider: next, ...swap };
     });
   }
-  const dirty = changedKeys.length > 0 || apiKey !== "";
+  const dirty = changedKeys.length > 0 || apiKey !== "" || Object.keys(newSecrets).length > 0;
   const nodeNames = [
     ...new Set([...(nodes.data ?? []).map((n) => n.name), ...spec.egress_nodes]),
   ].sort();
@@ -720,6 +752,29 @@ function Form({ view }: { view: AiSettings }) {
             }
           />
         )}
+        <SettingRow
+          id="ai-mcp_servers"
+          name={t("assistant.settings.field.mcp_servers")}
+          description={t("assistant.settings.help.mcp_servers")}
+          value={
+            servers.length === 0
+              ? t("assistant.settings.mcp.none")
+              : servers.map((s) => s.name).join(", ")
+          }
+          canChange
+          open={open === "mcp_servers"}
+          onOpenChange={toggle("mcp_servers")}
+        >
+          <McpServers
+            servers={servers}
+            saved={saved.mcp_servers ?? []}
+            secretsSet={secretsSet}
+            secrets={secrets}
+            disabled={disabled}
+            onChange={(next) => set("mcp_servers", next)}
+            onSecret={(name, value) => setSecrets((old) => ({ ...old, [name]: value }))}
+          />
+        </SettingRow>
       </SettingsCard>
 
       <SettingsCard id="ai-limits" title={t("assistant.settings.limits.title")}>
@@ -795,6 +850,209 @@ function Form({ view }: { view: AiSettings }) {
         onConfirm={remove}
       />
     </>
+  );
+}
+
+/** 바깥 MCP 서버 목록(계획 125-3): 서버마다 이름·주소·http 허용·인증 머리·비밀(쓰기 전용)·허용 도구와 연결 시험 */
+function McpServers({
+  servers,
+  saved,
+  secretsSet,
+  secrets,
+  disabled,
+  onChange,
+  onSecret,
+}: {
+  servers: AiMcpServer[];
+  saved: AiMcpServer[];
+  secretsSet: string[];
+  secrets: Record<string, string>;
+  disabled: boolean;
+  onChange(next: AiMcpServer[]): void;
+  onSecret(name: string, value: string): void;
+}) {
+  const { t } = useTranslation();
+  const [tests, setTests] = useState<Record<string, AiMcpTest | string>>({});
+  // 허용 도구 칸의 글 그대로(쉼표를 치는 동안 지워지지 않게) — 목록은 고칠 때마다 다시 나눈다
+  const [toolText, setToolText] = useState<Record<number, string>>({});
+  const update = (i: number, patch: Partial<AiMcpServer>) =>
+    onChange(servers.map((s, j) => (j === i ? { ...s, ...patch } : s)));
+  // 저장된 그대로인 서버만 시험한다(시험은 저장된 설정으로 돈다)
+  const isSaved = (server: AiMcpServer) =>
+    saved.some((s) => same(s, server)) && !secrets[server.name];
+  async function runTest(name: string) {
+    setTests((old) => ({ ...old, [name]: "running" }));
+    try {
+      const result = await call(api.POST("/ai/mcp-servers/test", { body: { name } }));
+      setTests((old) => ({ ...old, [name]: result }));
+    } catch (err) {
+      setTests((old) => ({ ...old, [name]: explainError(t, err) }));
+    }
+  }
+  return (
+    <div className="space-y-3">
+      {servers.map((server, i) => {
+        const id = `ai-mcp-${i}`;
+        const result = tests[server.name];
+        return (
+          <div key={i} className="space-y-3 rounded-lg border p-3" data-testid={id}>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field id={`${id}-name`} label={t("assistant.settings.mcp.name")}>
+                {(a11y) => (
+                  <Input
+                    id={`${id}-name`}
+                    value={server.name}
+                    maxLength={16}
+                    placeholder="wiki"
+                    disabled={disabled}
+                    onChange={(e) => update(i, { name: e.target.value })}
+                    {...a11y}
+                  />
+                )}
+              </Field>
+              <Field id={`${id}-url`} label={t("assistant.settings.mcp.url")}>
+                {(a11y) => (
+                  <Input
+                    id={`${id}-url`}
+                    type="url"
+                    value={server.url}
+                    placeholder="https://mcp.example.com/mcp"
+                    disabled={disabled}
+                    onChange={(e) => update(i, { url: e.target.value })}
+                    {...a11y}
+                  />
+                )}
+              </Field>
+              <Field id={`${id}-header`} label={t("assistant.settings.mcp.header")}>
+                {(a11y) => (
+                  <Input
+                    id={`${id}-header`}
+                    value={server.header ?? ""}
+                    placeholder="Authorization"
+                    disabled={disabled}
+                    onChange={(e) => update(i, { header: e.target.value })}
+                    {...a11y}
+                  />
+                )}
+              </Field>
+              <Field id={`${id}-secret`} label={t("assistant.settings.mcp.secret")}>
+                {(a11y) => (
+                  <Input
+                    id={`${id}-secret`}
+                    type="password"
+                    autoComplete="off"
+                    value={secrets[server.name] ?? ""}
+                    placeholder={
+                      secretsSet.includes(server.name)
+                        ? t("assistant.settings.mcp.secretStored")
+                        : "Bearer …"
+                    }
+                    disabled={disabled}
+                    onChange={(e) => onSecret(server.name, e.target.value)}
+                    {...a11y}
+                  />
+                )}
+              </Field>
+            </div>
+            <Field
+              id={`${id}-tools`}
+              label={t("assistant.settings.mcp.tools")}
+              help={t("assistant.settings.mcp.toolsHelp")}
+            >
+              {(a11y) => (
+                <Input
+                  id={`${id}-tools`}
+                  value={toolText[i] ?? (server.tools ?? []).join(", ")}
+                  placeholder="search, get_page"
+                  disabled={disabled}
+                  onChange={(e) => {
+                    const text = e.target.value;
+                    setToolText((old) => ({ ...old, [i]: text }));
+                    update(i, {
+                      tools: text
+                        .split(",")
+                        .map((tool) => tool.trim())
+                        .filter((tool) => tool !== ""),
+                    });
+                  }}
+                  {...a11y}
+                />
+              )}
+            </Field>
+            <div className="flex flex-wrap items-center gap-3">
+              <label className="flex items-center gap-2 text-[13px]">
+                <Checkbox
+                  checked={server.allow_http ?? false}
+                  disabled={disabled}
+                  onCheckedChange={(next) => update(i, { allow_http: next === true })}
+                />
+                {t("assistant.settings.field.allow_http")}
+              </label>
+              {server.allow_http && (
+                <Pill tone="warning">{t("assistant.settings.http.warning")}</Pill>
+              )}
+              <span className="ml-auto flex gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={disabled || !isSaved(server) || result === "running"}
+                  onClick={() => void runTest(server.name)}
+                >
+                  {t(
+                    result === "running"
+                      ? "assistant.settings.test.running"
+                      : "assistant.settings.test.run",
+                  )}
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="text-destructive"
+                  disabled={disabled}
+                  onClick={() => {
+                    setToolText({});
+                    onChange(servers.filter((_, j) => j !== i));
+                  }}
+                >
+                  {t("assistant.settings.mcp.remove")}
+                </Button>
+              </span>
+            </div>
+            {typeof result === "string" && result !== "running" && (
+              <p className="text-[13px] text-destructive" role="alert">
+                {result}
+              </p>
+            )}
+            {typeof result === "object" && (
+              <p
+                className={`text-[13px] ${result.ok ? "text-muted-foreground" : "text-destructive"}`}
+                role="status"
+              >
+                {result.ok
+                  ? t("assistant.settings.mcp.testOk", {
+                      ms: number(result.latency_ms),
+                      tools: (result.tools ?? []).join(", ") || "-",
+                    })
+                  : t("assistant.settings.mcp.testFailed", { error: result.error ?? "" })}
+              </p>
+            )}
+          </div>
+        );
+      })}
+      {servers.length < 16 && (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={disabled}
+          onClick={() => onChange([...servers, { name: "", url: "https://", tools: [] }])}
+        >
+          {t("assistant.settings.mcp.add")}
+        </Button>
+      )}
+    </div>
   );
 }
 

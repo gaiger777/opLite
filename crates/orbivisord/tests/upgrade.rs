@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 use common::{Daemon, eventually};
 use orbivisor_types::alert::{DEFAULT_RULE_LABEL, default_safety_rules};
 use orbivisor_types::node::{
-    AI_ASSISTANT, AI_MCP_SERVER, AI_OPENAI_COMPATIBLE, ALERT_SAFETY, ALERT_SILENCE,
+    AI_ASSISTANT, AI_MCP_CLIENT, AI_MCP_SERVER, AI_OPENAI_COMPATIBLE, ALERT_SAFETY, ALERT_SILENCE,
     API_TOKEN_POLICY, CAPACITY_FORECAST, CLUSTER_UPGRADE, CONFIDENTIAL_VM, DEPLOY_GPUS,
     DISK_ENCRYPTION, DISK_MOVE, DPM, FEATURES, FOLDER_HOSTS, FOLDER_WORKSPACES,
     FREE_PAGE_REPORTING, GPU, GPU_DEFAULT_POLICY, GUEST_TOOLS, HA_FLAP, HARDENED_VM,
@@ -93,6 +93,8 @@ const MIXED_CHECKED: &[&str] = &[
     AI_OPENAI_COMPATIBLE,
     // 계획 125-2: MCP 서버 켜기가 섞인 판에서 409
     AI_MCP_SERVER,
+    // 계획 125-3: 바깥 MCP 서버 등록이 섞인 판에서 409
+    AI_MCP_CLIENT,
 ];
 
 /// 저장소 개발 키로 서명한 노드 기준 `opl2` 키(1년)
@@ -663,6 +665,7 @@ async fn rolling_upgrade_from_the_previous_build() {
     let vm_batch_is_new = new.contains(&VM_BATCH);
     let ai_openai_is_new = new.contains(&AI_OPENAI_COMPATIBLE);
     let mcp_server_is_new = new.contains(&AI_MCP_SERVER);
+    let mcp_client_is_new = new.contains(&AI_MCP_CLIENT);
     let kept = snapshot(&nodes[0]).await;
     check_reads_and_writes(&nodes, "old", &kept, &token).await;
 
@@ -1166,6 +1169,25 @@ async fn rolling_upgrade_from_the_previous_build() {
                 .put(format!("{}/api/v1/ai/settings", nodes[i].server()))
                 .bearer_auth(&token)
                 .json(&serde_json::json!({ "mcp_server": true }))
+                .send()
+                .await
+                .unwrap();
+            let status = resp.status();
+            let body: Value = resp.json().await.unwrap_or(Value::Null);
+            assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");
+            assert_eq!(body["code"], "cluster_upgrading", "{step}: {body}");
+        }
+        if i + 1 < nodes.len() && mcp_client_is_new {
+            // 섞인 판: 옛 노드는 새 칸 `mcp_servers`를 풀지 못하므로 새 노드가 바깥 MCP 서버 등록을 409
+            // `cluster_upgrading`으로 거절한다(계획 125-3).
+            let resp = reqwest::Client::builder()
+                .tls_danger_accept_invalid_certs(true)
+                .build()
+                .unwrap()
+                .put(format!("{}/api/v1/ai/settings", nodes[i].server()))
+                .bearer_auth(&token)
+                .json(&serde_json::json!({ "mcp_servers": [
+                    { "name": "wiki", "url": "https://wiki.example/mcp", "tools": ["search"] }] }))
                 .send()
                 .await
                 .unwrap();

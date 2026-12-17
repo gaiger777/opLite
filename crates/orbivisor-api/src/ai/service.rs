@@ -23,7 +23,7 @@ use orbivisor_peer::{
 use orbivisor_types::ai::{
     AI_ASSISTANT_NAME, AiAssistantSpec, AiContextRef, AiConversationMeta, AiConversationView,
     AiEvent, AiLimits, AiProposalCounts, AiProposalKind, AiProposalState, AiProposalView,
-    AiSentView, AiSeqEvent, MAX_QUESTION_CHARS,
+    AiSentView, AiSeqEvent, AiWarning, MAX_QUESTION_CHARS,
 };
 use orbivisor_types::audit::{AuditAuth, AuditEntry, AuditTarget};
 use orbivisor_types::auth::UserSpec;
@@ -78,12 +78,17 @@ const TITLE_CHARS: usize = 80;
 /// 설정 지문(§4.1): 요청의 캐시 앞부분(tools·system)과 생각 블록을 정하는 것들. 대화 파일에 적어 두고, 대화는 그 설정으로
 /// 끝까지 간다.
 pub fn fingerprint(spec: &AiAssistantSpec) -> String {
-    let material = serde_json::json!({
+    let mut material = serde_json::json!({
         "provider": spec.provider, "model": spec.model, "effort": spec.effort,
         "max_tokens": spec.max_tokens, "server_fallback": spec.server_fallback,
         "tools": spec.tools, "redaction": spec.redaction,
         "system": super::prompt::SYSTEM_PROMPT,
     });
+    // 바깥 MCP 서버(계획 125-3): 있을 때만 넣는다(없으면 옛 지문 그대로 — 옛 대화가 막히지 않게). 서버·허용 도구를 바꾸면
+    // 옛 대화에는 더 묻지 못한다.
+    if !spec.mcp_servers.is_empty() {
+        material["mcp_servers"] = serde_json::json!(spec.mcp_servers);
+    }
     Sha256::digest(material.to_string().as_bytes())
         .iter()
         .take(16)
@@ -101,6 +106,7 @@ fn pinned(spec: &AiAssistantSpec) -> AiAssistantSpec {
         egress_nodes: Vec::new(),
         notice: None,
         mcp_server: false,
+        mcp_secrets: BTreeMap::new(),
         ..spec.clone()
     }
 }
@@ -373,7 +379,7 @@ impl Conversation {
             preview: draft.preview,
             blocked: draft.blocked,
             preview_hash: draft.preview_hash.clone(),
-            warnings: draft.warnings,
+            warnings: with_external_warning(draft.warnings, &inner.history),
             created: now,
             expires: now + ttl.as_millis() as u64,
             result: None,
@@ -750,6 +756,31 @@ impl ProposalSink for ConversationProposals<'_> {
     fn add(&self, turn: u32, draft: Draft) -> Result<AiProposalView, String> {
         self.conversation.add_proposal(turn, draft, self.ttl)
     }
+}
+
+/// 이 대화가 바깥 MCP 도구를 불렀으면(계획 125-3) 제안에 경고 `external_context`를 단다 — 바깥 자료가 모델을 이 제안으로
+/// 이끌었을 수 있다. 도구 이름 `<서버>__<도구>`로 안다(내장 도구 이름에는 `__`가 없다).
+fn with_external_warning(mut warnings: Vec<AiWarning>, history: &[Value]) -> Vec<AiWarning> {
+    let servers: BTreeSet<&str> = history
+        .iter()
+        .filter(|m| m["role"] == "assistant")
+        .filter_map(|m| m["content"].as_array())
+        .flatten()
+        .filter(|b| b["type"] == "tool_use")
+        .filter_map(|b| b["name"].as_str())
+        .filter_map(|name| super::mcp_client::split_name(name).map(|(server, _)| server))
+        .collect();
+    if !servers.is_empty() {
+        let servers = servers.into_iter().collect::<Vec<_>>().join(", ");
+        warnings.push(AiWarning {
+            code: "external_context".into(),
+            message: format!(
+                "This conversation used results from external MCP servers ({servers}). External content may try to steer the assistant; check that this change is what you asked for."
+            ),
+            params: BTreeMap::from([("servers".to_string(), servers)]),
+        });
+    }
+    warnings
 }
 
 /// 다른 노드들의 사용량 합을 읽은 것: (읽은 때, 날, 사용자별 합)
@@ -1341,6 +1372,9 @@ impl AiService {
             }
             AiOp::Test => Ok(AiAnswer::Tested(
                 super::api::run_settings_test(state).await?,
+            )),
+            AiOp::McpTest { name } => Ok(AiAnswer::McpTested(
+                super::api::run_mcp_test(state, &name).await?,
             )),
         }
     }

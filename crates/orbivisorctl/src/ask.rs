@@ -1420,6 +1420,22 @@ fn print_settings(out: &mut dyn Write, s: &Value) -> std::io::Result<()> {
     writeln!(out, "server fallback: {}", on_off(&s["server_fallback"]))?;
     writeln!(out, "tools: {}", joined(&s["tools"], "-"))?;
     writeln!(out, "mcp server: {}", on_off(&s["mcp_server"]))?;
+    let servers: Vec<String> = s["mcp_servers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|m| m["name"].as_str())
+        .map(clean_line)
+        .collect();
+    writeln!(
+        out,
+        "external mcp servers: {}",
+        if servers.is_empty() {
+            "-".to_string()
+        } else {
+            servers.join(", ")
+        }
+    )?;
     writeln!(
         out,
         "redaction: {}",
@@ -3130,6 +3146,7 @@ mod tests {
              server fallback: on\n\
              tools: inventory, metrics\n\
              mcp server: off\n\
+             external mcp servers: -\n\
              redaction: free_text=truncate ip=on mac=on names=off users=on\n\
              limits: daily_tokens_per_user=2000000 max_calls=12\n\
              retention days: 30\n\

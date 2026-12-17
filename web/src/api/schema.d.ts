@@ -271,6 +271,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/ai/mcp-servers/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 등록한 바깥 MCP 서버를 시험한다(admin, 계획 125-3): egress 노드에서 열고(`initialize`) 도구 목록을 읽는다. 답은 서버가 내놓은
+         *     도구 이름(허용 목록을 고를 때)이거나 오류 글이다. 감사에 남는다.
+         */
+        post: operations["test_mcp_server"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/ai/proposals/{id}": {
         parameters: {
             query?: never;
@@ -9200,10 +9220,22 @@ export interface components {
              */
             max_tokens: number;
             /**
+             * @description 서버 이름 → 인증 머리 값(쓰기 전용 — 응답에는 `mcp_secrets_set`만). `PUT`에서 빼면 저장된 값을 두고, 빈 글이면 지운다.
+             * @default {}
+             */
+            mcp_secrets: {
+                [key: string]: string;
+            };
+            /**
              * @description 참이면 MCP 서버 `POST /api/v1/mcp`를 연다(계획 125-2, 기본 거짓 — API 토큰만, 도구는 토큰 주인의 권한).
              * @default false
              */
             mcp_server: boolean;
+            /**
+             * @description 도우미가 부를 바깥 MCP 서버(계획 125-3 — HTTP만, 허용한 도구만 모델에 보인다)
+             * @default []
+             */
+            mcp_servers: components["schemas"]["AiMcpServer"][];
             /** @default claude-opus-5-5 */
             model: string;
             /** @description 관리자가 쓰는 공개 문구(2000자까지) */
@@ -9473,6 +9505,27 @@ export interface components {
              */
             max_turn_tool_bytes: number;
         };
+        /** @description 도우미가 부를 바깥 MCP 서버 하나(계획 125-3) */
+        AiMcpServer: {
+            allow_http?: boolean;
+            /** @description 비밀을 실을 머리 이름(기본 `Authorization` — 값은 `Bearer …`처럼 통째로 준다) */
+            header?: string;
+            /** @description 이름(`[a-z0-9-]` 1–16자) — 모델에는 도구가 `<이름>__<도구>`로 보인다. */
+            name: string;
+            /** @description 모델에 보일 도구 이름(허용 목록 — 비면 아무것도 보이지 않는다) */
+            tools?: string[];
+            /** @description Streamable HTTP 주소(https, http는 `allow_http`일 때 루프백·사설 IP만 — [`check_endpoint`]) */
+            url: string;
+        };
+        /** @description `POST /ai/mcp-servers/test`의 결과: 등록한 서버를 열고 도구 목록을 읽어 본 것(계획 125-3) */
+        AiMcpTest: {
+            error?: string;
+            /** Format: int64 */
+            latency_ms: number;
+            ok: boolean;
+            /** @description 서버가 내놓은 도구 이름(허용 목록을 고를 때 본다) */
+            tools?: string[];
+        };
         /** @description `POST /ai/conversations/{id}/messages`: 이어 묻기 */
         AiMessage: {
             context?: components["schemas"]["AiContextRef"];
@@ -9659,7 +9712,10 @@ export interface components {
             limits: components["schemas"]["AiLimits"];
             /** Format: int32 */
             max_tokens: number;
+            /** @description 비밀이 저장된 서버 이름 */
+            mcp_secrets_set?: string[];
             mcp_server: boolean;
+            mcp_servers?: components["schemas"]["AiMcpServer"][];
             model: string;
             notice?: string;
             provider: components["schemas"]["AiProvider"];
@@ -22456,6 +22512,10 @@ export interface components {
             text: string;
             /** Format: double */
             value?: number;
+        };
+        McpTestRequest: {
+            /** @description 등록한 서버 이름 */
+            name: string;
         };
         /**
          * @description 멤버의 건강(SB `Service_Monitor`)
@@ -37678,6 +37738,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AiDisclosure"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    test_mcp_server: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["McpTestRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiMcpTest"];
                 };
             };
             "4XX": {

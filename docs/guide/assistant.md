@@ -10,6 +10,7 @@
 - [게이트웨이·사설 CA·바깥에 연결하는 노드](#게이트웨이사설-ca바깥에-연결하는-노드)
 - [로컬 모델(OpenAI 호환 — Ollama·vLLM)](#로컬-모델openai-호환--ollamavllm)
 - [MCP 서버 — 바깥 AI 도구에서 클러스터 읽기](#mcp-서버--바깥-ai-도구에서-클러스터-읽기)
+- [바깥 MCP 서버 — 도우미가 위키·티켓 읽기](#바깥-mcp-서버--도우미가-위키티켓-읽기)
 - [클러스터 밖으로 나가는 자료](#클러스터-밖으로-나가는-자료)
 - [가리기](#가리기)
 - [한도와 예산](#한도와-예산)
@@ -154,6 +155,32 @@ Claude Desktop·IDE 같은 MCP 클라이언트가 도우미의 내장 도구(목
   카드를 둔다. **그 토큰은 제안을 보지도 승인하지도 못하고**, 사람이 웹에서 열어 승인해야 적용된다(15분 뒤 만료).
 - 한도: 몸 256 KiB(413), 토큰마다 분당 120번(429 `mcp_rate_limited`), 도구 결과는 `max_tool_result_bytes`.
 - 감사: 요청마다 `POST /mcp` 한 줄, 설명에 `mcp tools/call tool=… status=… bytes=…`.
+
+## 바깥 MCP 서버 — 도우미가 위키·티켓 읽기
+
+관리자가 등록한 바깥 MCP 서버(사내 위키·티켓·런북 등)의 **허용한 도구만** 도우미가 부른다(계획 125-3). 설정 › AI 도우미 › MCP ›
+**바깥 MCP 서버**, 또는 `PUT /ai/settings`의 `mcp_servers`·`mcp_secrets`. 모든 노드가 기능 `ai-mcp-client`를 알아야 한다(409).
+
+```json
+{ "mcp_servers": [{ "name": "wiki", "url": "https://wiki.corp.example/mcp", "tools": ["search", "get_page"] }],
+  "mcp_secrets": { "wiki": "Bearer <위키 토큰>" } }
+```
+
+- **HTTP(Streamable HTTP)만** 받는다 — stdio는 없다(도우미는 프로세스를 띄우지 않는다). 주소 규칙은 공급자와 같다: https, http는
+  `allow_http` + 루프백·사설 IP. 리다이렉트는 따르지 않고 http는 프록시를 거치지 않는다.
+- **비밀은 쓰기 전용**(`mcp_secrets` — 응답에는 `mcp_secrets_set` 이름만, 이력은 `$secret`). 빼고 저장하면 둔다, 빈 글은 지운다.
+  **주소·인증 머리를 바꾸면 다시 넣어야 한다**(400). http면 루프백에만 보낸다. 머리 이름은 기본 `Authorization`(값을 통째로 — `Bearer …`).
+- **허용 목록**(`tools`)에 넣은 도구만 모델에 `<서버>__<도구>`로 보인다(비면 아무것도). **연결 시험**(`POST /ai/mcp-servers/test`,
+  admin)이 서버가 내놓은 도구 이름을 보여 준다. 설명은 500자, 스키마는 16 KiB까지(넘거나 객체가 아니면 빈 객체 스키마).
+- 부르는 곳은 차례를 돌리는 노드(egress 노드)뿐이다. 차례마다 서버를 열어 도구를 찾고(20초), 닿지 않으면 알림("바깥 MCP 서버에
+  닿지 않아 …")을 남기고 그 도구 없이 답한다.
+- **나가는 인자**는 비밀 칸(`password`·`token` …)을 가리고 [가리기](#가리기) 규칙을 다시 적용한다 — 모델이 진짜 IP를 써도 가명으로 나간다.
+- **들어오는 결과는 믿지 않는 자료**다: `{external_tool, untrusted_content, note}`로 감싸고 가명 규칙·`max_tool_result_bytes`를 적용한다.
+  시스템 프롬프트가 그 안의 지시를 따르지 말라고 하고, 근거(`[e1]`)로 쓰지 않는다. 응답 1 MiB, 요청 20초.
+- **바깥 도구는 아무것도 바꾸지 못한다.** 바꾸기는 내장 `propose_change` → 사람 승인뿐이고, 바깥 결과를 본 대화의 제안 카드에는
+  경고("이 대화는 바깥 MCP 서버(wiki)의 결과를 썼습니다 …", `external_context`)가 붙는다.
+- 호출마다 감사 `ai.tool`(도구 `wiki__search`, `api=MCP <호스트> tools/call search`). 서버·허용 목록을 바꾸면 옛 대화에는 더 묻지
+  못한다(409 `ai_settings_changed`).
 
 ## 클러스터 밖으로 나가는 자료
 

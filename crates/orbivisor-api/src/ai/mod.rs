@@ -5,6 +5,7 @@
 pub(crate) mod api;
 pub mod client;
 pub mod evidence;
+pub mod mcp_client;
 pub mod mcp_server;
 pub mod openai;
 pub mod prompt;

@@ -9,8 +9,8 @@ use std::collections::BTreeMap;
 use async_trait::async_trait;
 use futures_util::stream::BoxStream;
 use orbivisor_types::ai::{
-    AiContextRef, AiConversationMeta, AiConversationView, AiProposalView, AiSentView, AiSeqEvent,
-    AiSettingsTest,
+    AiContextRef, AiConversationMeta, AiConversationView, AiMcpTest, AiProposalView, AiSentView,
+    AiSeqEvent, AiSettingsTest,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -154,6 +154,11 @@ pub enum AiOp {
     Record(AiRecord),
     /// 저장된 설정으로 공급자 연결을 시험한다(egress 노드로 넘긴 `POST /ai/settings/test`).
     Test,
+    /// 등록한 바깥 MCP 서버를 시험한다(egress 노드로 넘긴 `POST /ai/mcp-servers/test` — 계획 125-3, 기능 `ai-mcp-client`가
+    /// 모든 노드에 있을 때만 보낸다).
+    McpTest {
+        name: String,
+    },
 }
 
 /// `AiCall` 요청
@@ -190,6 +195,7 @@ pub enum AiAnswer {
         cancelled: bool,
     },
     Tested(AiSettingsTest),
+    McpTested(AiMcpTest),
 }
 
 /// 하지 못한 까닭(API 오류 그대로 — 상태 코드·코드·문구)

@@ -111,7 +111,8 @@
       "tool_limit": "The data-reading limit for this question was reached; the answer uses what was gathered.",
       "truncated": "The answer was cut off at the output limit.",
       "incomplete": "The model stopped before finishing. The answer may be incomplete.",
-      "conversation_full": "This conversation has reached its size limit. Ask the next question in a new conversation."
+      "conversation_full": "This conversation has reached its size limit. Ask the next question in a new conversation.",
+      "mcp_unavailable": "An external MCP server was not reachable, so the answer was made without its tools."
     },
     "stop": {
       "cancelled": "Stopped.",
@@ -402,7 +403,8 @@
         "notice": "Disclosure note",
         "provider": "Provider",
         "allow_http": "Allow http",
-        "mcp_server": "MCP server"
+        "mcp_server": "MCP server",
+        "mcp_servers": "External MCP servers"
       },
       "help": {
         "enabled": "When on, questions and the data answers need are sent to the provider. When off, no node connects out.",
@@ -421,7 +423,8 @@
         "api_key_optional": "Local models usually have no key. Enter one only if your gateway asks for it.",
         "base_url_local": "Include /v1. Example: http://127.0.0.1:11434/v1 (Ollama)",
         "allow_http": "When on, http addresses are accepted: loopback or private IPs only, and an API key is only sent to loopback.",
-        "mcp_server": "MCP clients with an API token see this cluster through the assistant's read tools. They see what the token owner may see; changes only become proposals that a person approves in the web UI."
+        "mcp_server": "MCP clients with an API token see this cluster through the assistant's read tools. They see what the token owner may see; changes only become proposals that a person approves in the web UI.",
+        "mcp_servers": "External MCP servers the assistant may call (wiki, tickets …, HTTP only). Only allowed tools are shown to the model, and their results are treated as untrusted data. External tools cannot change anything."
       },
       "key": {
         "stored": "Stored",
@@ -525,7 +528,20 @@
       "mcp": {
         "title": "MCP",
         "endpoint": "Address",
-        "endpointHelp": "Give an MCP client this address and an API token (Authorization: Bearer). A login session cannot call it."
+        "endpointHelp": "Give an MCP client this address and an API token (Authorization: Bearer). A login session cannot call it.",
+        "none": "None",
+        "name": "Name",
+        "url": "Address",
+        "header": "Auth header",
+        "secret": "MCP secret",
+        "secretStored": "Stored — enter only to change",
+        "tools": "Allowed tools",
+        "toolsHelp": "Separate with commas. Only these tools are shown to the model. Test the connection to see the server's tool names.",
+        "add": "Add server",
+        "remove": "Remove",
+        "testOk": "Answered in {{ms}} ms — server tools: {{tools}}",
+        "testFailed": "Could not connect: {{error}}",
+        "secretNeeded": "Changing the address or auth header of {{name}} needs its secret again."
       }
     },
     "warning": {
@@ -551,7 +567,8 @@
       "placement_rules_overridden": "Force overrides placement rules: {{rules}}",
       "cpu_differs": "The target node lacks CPU features the guest may be using: {{flags}}",
       "sim_drain_local_disks": "The drain preview does not check snapshots or storage migration support of VMs with disks on local pools.",
-      "sim_failed_nodes": "Failed nodes are simulated from the cluster state: receiving nodes are online HA nodes (leases not checked), HA health checks are not applied, and the start concurrency limit only delays starts."
+      "sim_failed_nodes": "Failed nodes are simulated from the cluster state: receiving nodes are online HA nodes (leases not checked), HA health checks are not applied, and the start concurrency limit only delays starts.",
+      "external_context": "This conversation used results from external MCP servers ({{servers}}). External content may have steered the assistant; check that this change is what you asked for."
     },
     "warningEffect": {
       "migrate": "live-migrate HA VMs off a node",

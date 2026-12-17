@@ -387,3 +387,69 @@ it("turns on the MCP server and shows its address", async () => {
   await waitFor(() => expect(puts).toHaveLength(1));
   expect(puts[0]!.body).toMatchObject({ mcp_server: true });
 });
+
+it("registers an external MCP server with a write-only secret and tests it", async () => {
+  const user = userEvent.setup();
+  const { puts } = show({ ...SETTINGS, revision: 3 });
+  server.use(
+    http.post(apiUrl("/ai/mcp-servers/test"), () =>
+      HttpResponse.json({ ok: true, latency_ms: 12, tools: ["search", "page", "delete_all"] }),
+    ),
+  );
+  await user.click(await screen.findByRole("button", { name: "Change External MCP servers" }));
+  await user.click(screen.getByRole("button", { name: "Add server" }));
+  const box = within(screen.getByTestId("ai-mcp-0"));
+  await user.type(box.getByLabelText("Name"), "wiki");
+  await user.clear(box.getByLabelText("Address"));
+  await user.type(box.getByLabelText("Address"), "http://127.0.0.1:9000/mcp");
+  await user.type(box.getByLabelText("MCP secret"), "Bearer t0ken");
+  await user.type(box.getByLabelText("Allowed tools"), "search, page");
+  await user.click(box.getByRole("checkbox", { name: "Allow http" }));
+  expect(box.getByText("Not encrypted")).toBeInTheDocument();
+  // 저장 전에는 시험하지 않는다(시험은 저장된 설정으로 돈다)
+  expect(box.getByRole("button", { name: "Test connection" })).toBeDisabled();
+  await user.click(save());
+  await waitFor(() => expect(puts).toHaveLength(1));
+  expect(puts[0]!.body).toMatchObject({
+    mcp_servers: [
+      {
+        name: "wiki",
+        url: "http://127.0.0.1:9000/mcp",
+        allow_http: true,
+        tools: ["search", "page"],
+      },
+    ],
+    mcp_secrets: { wiki: "Bearer t0ken" },
+  });
+  expect("mcp_secrets_set" in puts[0]!.body).toBe(false);
+  await user.click(await screen.findByRole("button", { name: "Change External MCP servers" }));
+  const saved = within(screen.getByTestId("ai-mcp-0"));
+  expect(saved.getByLabelText("MCP secret")).toHaveValue("");
+  await user.click(saved.getByRole("button", { name: "Test connection" }));
+  expect(
+    await saved.findByText("Answered in 12 ms — server tools: search, page, delete_all"),
+  ).toBeInTheDocument();
+});
+
+it("asks for the MCP secret again when a server's address changes", async () => {
+  const user = userEvent.setup();
+  const { puts } = show({
+    ...SETTINGS,
+    revision: 3,
+    mcp_servers: [{ name: "wiki", url: "https://wiki.example/mcp", tools: ["search"] }],
+    mcp_secrets_set: ["wiki"],
+  });
+  await user.click(await screen.findByRole("button", { name: "Change External MCP servers" }));
+  const box = within(screen.getByTestId("ai-mcp-0"));
+  expect(box.getByLabelText("MCP secret")).toHaveAttribute(
+    "placeholder",
+    "Stored — enter only to change",
+  );
+  await user.clear(box.getByLabelText("Address"));
+  await user.type(box.getByLabelText("Address"), "https://wiki2.example/mcp");
+  await user.click(save());
+  expect(
+    await screen.findByText("Changing the address or auth header of wiki needs its secret again."),
+  ).toBeInTheDocument();
+  expect(puts).toHaveLength(0);
+});

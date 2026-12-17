@@ -368,7 +368,7 @@ fn secret_paths(kind: Kind) -> &'static [SecretPath] {
             Pointer(&["backend", "iscsi", "chap", "secret"]),
             Pointer(&["backend", "iscsi", "chap", "mutual", "secret"]),
         ],
-        Kind::AiAssistant => &[Pointer(&["api_key"])],
+        Kind::AiAssistant => &[Pointer(&["api_key"]), Values(&["mcp_secrets"])],
         Kind::Settings => &[
             Pointer(&["subscription"]),
             Pointer(&["licenses"]),
