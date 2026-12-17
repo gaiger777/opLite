@@ -2056,6 +2056,8 @@ mod tests {
                 "image-library",
                 "ha-flap",
                 "cluster-upgrade",
+                "disk-move",
+                "shared-disks",
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
