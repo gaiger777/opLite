@@ -18,6 +18,8 @@ import { ClusterUpgradeSection } from "@/settings/ClusterUpgradeSection";
 import { SaveBar, SettingsDraftProvider } from "@/settings/draft";
 import { HaSection } from "@/settings/HaSection";
 import { HostTrustSection } from "@/settings/HostTrustSection";
+import { PDU_FEATURE } from "@/settings/pdu";
+import { PduSection } from "@/settings/PduSection";
 import { LOCKDOWN_FEATURE, LockdownSection } from "@/settings/LockdownSection";
 import { MigrationSection } from "@/settings/MigrationSection";
 import { OvercommitSection } from "@/settings/OvercommitSection";
@@ -105,6 +107,13 @@ function LockdownSlot({ write, order }: { write: boolean; order: number }) {
   return <LockdownSection write={write} order={order} />;
 }
 
+/** 스마트 PDU 카드(계획 123): 관리자이고 모든 노드가 기능 `pdu-power`를 알 때만 */
+function PduSlot({ write }: { write: boolean }) {
+  const nodes = useList("node");
+  if (!write || !clusterHas(nodes.data, PDU_FEATURE)) return null;
+  return <PduSection />;
+}
+
 /** 호스트 신뢰 카드(계획 105): 위트니스 아닌 모든 노드가 기능 `host-trust`를 알 때만 */
 function HostTrustSlot({ write, order }: { write: boolean; order: number }) {
   const nodes = useList("node");
@@ -114,7 +123,7 @@ function HostTrustSlot({ write, order }: { write: boolean; order: number }) {
 
 /** 설정 장(계획 110-9, 설계 D6 — 긴 한 화면을 주제별 짧은 화면으로): 주소 → 그 장의 카드 */
 export const CHAPTERS = {
-  "/settings": ["general", "monitoring", "energy-carbon", "energy-dpm"],
+  "/settings": ["general", "monitoring", "energy-carbon", "energy-dpm", "pdus"],
   // 업데이트 채널과 클러스터 업그레이드(계획 118)
   "/settings/updates": ["updates", "cluster-upgrade"],
   "/settings/ha": ["ha", "quorum"],
@@ -270,6 +279,7 @@ export function SettingsPage() {
           {has("migration") && <MigrationSection write={write} order={11} />}
           {has("monitoring") && <PrometheusSection write={write} order={7} />}
           {has("energy-carbon") && <EnergySlot write={write} order={8} />}
+          {has("pdus") && <PduSlot write={write} />}
           {has("lockdown") && <LockdownSlot write={write} order={9} />}
           {has("host-trust") && <HostTrustSlot write={write} order={10} />}
         </div>

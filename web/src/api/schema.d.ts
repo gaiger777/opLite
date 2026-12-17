@@ -5565,6 +5565,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/pdus": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_pdus"];
+        put?: never;
+        /**
+         * PDU를 등록한다(201). SNMP는 v3 authPriv(SHA-256 이상·AES)가 기본이고 v2c·SHA-1은 `allow_legacy`가 있어야 한다. Redfish는
+         *     서버 인증서 지문이 있어야 한다 — 없으면 재서 409 `untrusted_certificate`(`details.fingerprint`). 연결은 하지 않는다(리더
+         *     폴러가 읽고 `status`에 적는다 — 미리 보려면 `/pdus/{key}/test`). 모든 노드가 `pdu-power`를 알아야 한다(409
+         *     `cluster_upgrading`).
+         */
+        post: operations["create_pdu"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/pdus/probe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Redfish PDU 서버 인증서의 SHA-256 지문을 잰다(자격 증명은 보내지 않는다). 주소마다 5초에 한 번. */
+        post: operations["probe_pdu"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/pdus/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_pdu"];
+        /**
+         * PDU를 바꾼다(스펙 전체). 빠진 비밀번호는 같은 곳이면 저장된 것을 쓴다 — 프로토콜·주소·SNMP 판·인증·지문·사용자를 바꾸면
+         *     다시 줘야 한다(400 `password_required`). 빈 문자열은 지운다. `If-Match`로 revision을 볼 수 있다.
+         */
+        put: operations["put_pdu"];
+        post?: never;
+        /** PDU를 지운다(204). 노드가 그 콘센트를 쓰면 409 `pdu_in_use`. */
+        delete: operations["delete_pdu"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/pdus/{key}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 이 API 노드에서 PDU를 한 번 읽는다(모든 콘센트). 제어 자격 증명이 있으면 그것으로도 한 번 읽어 본다(쓰지는 않는다).
+         *     PDU마다 5초에 한 번(429 `rate_limited`). 읽지 못하면 502 `pdu_unreachable`(일반 이유만).
+         */
+        post: operations["test_pdu"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/permissions/effective": {
         parameters: {
             query?: never;
@@ -12609,6 +12689,40 @@ export interface components {
                 selector?: string;
             };
         };
+        CreateRequest_PduSpec: {
+            labels?: {
+                [key: string]: string;
+            };
+            name: string;
+            /** @description PDU 하나(설계 §3.1) */
+            spec: {
+                /** @description 호스트 이름이나 IP(`:포트` 가능 — SNMP 161, Redfish 443). 스킴·경로·사용자 정보는 받지 않는다. */
+                address: string;
+                /** @description SNMP v2c 커뮤니티·SHA-1 인증을 받는다(평문·약한 해시 — 보안 점검이 경고한다). */
+                allow_legacy?: boolean;
+                /** @description SNMPv3 인증 방식(기본 SHA-256 — SHA-1은 `allow_legacy`). 암호는 늘 AES-128이다. */
+                auth?: components["schemas"]["SnmpAuthProtocol"];
+                /** @description 콘센트 켜기·끄기에 쓰는 쓰기 자격 증명(`read`와 같은 꼴). 없으면 제어하지 않는다(기본) — 깨우기 방법 `pdu`가 쓴다. */
+                control?: components["schemas"]["PduCredential"];
+                /** @description Redfish 서버 인증서의 SHA-256 지문(대문자 콜론 구분). Redfish에 꼭 있어야 한다. */
+                fingerprint?: string;
+                /**
+                 * Format: int32
+                 * @description 리더가 읽는 간격(15~30초, 기본 20)
+                 * @default 20
+                 */
+                poll_secs: number;
+                protocol: components["schemas"]["PduProtocol"];
+                /** @description Redfish `RackPDUs/{id}`의 id(없으면 첫 멤버) */
+                rack_pdu?: string;
+                /** @description 읽기 자격 증명(SNMPv3 사용자·인증·암호 비밀번호, Redfish 계정, v2c면 `password`가 커뮤니티) */
+                read: components["schemas"]["PduCredential"];
+                /** @description SNMP 판(기본 v3 — v2c는 `allow_legacy`가 있어야 한다) */
+                snmp_version?: components["schemas"]["SnmpVersion"];
+                /** @description 제조사 프로필(SNMP — `auto`는 sysObjectID로 찾음). Redfish는 쓰지 않는다. */
+                vendor?: components["schemas"]["PduVendor"];
+            };
+        };
         CreateRequest_PlacementRuleSpec: {
             labels?: {
                 [key: string]: string;
@@ -18135,7 +18249,7 @@ export interface components {
          * @description 클러스터 저장소가 구분하는 리소스 종류.
          * @enum {string}
          */
-        Kind: "vm" | "storage-pool" | "volume" | "node" | "task" | "user" | "api-token" | "cluster" | "join-token" | "network" | "snapshot" | "security-group" | "backup" | "backup-job" | "vm-import" | "settings" | "realm" | "remote" | "session" | "vip-holder" | "ha-group" | "placement-rule" | "node-fence" | "ha-check" | "ceph" | "alert-rule" | "notification-target" | "folder" | "grant" | "access-role" | "group" | "two-factor" | "cpu-catalog" | "sdn" | "router" | "floating-ip" | "load-balancer" | "network-migration" | "backup-store" | "vmware-source" | "vmware-migration" | "vmware-vm" | "vm-export" | "apply-set" | "acme-account" | "acme-dns" | "certificate" | "recovery-plan" | "dr-run" | "node-hardware" | "ai-assistant" | "volume-snapshot" | "flow-watch" | "flow-suggestion" | "node-power" | "gpu-pool" | "node-group" | "key-provider" | "node-trust" | "network-zone" | "recovery-check" | "alert-silence" | "cluster-upgrade";
+        Kind: "vm" | "storage-pool" | "volume" | "node" | "task" | "user" | "api-token" | "cluster" | "join-token" | "network" | "snapshot" | "security-group" | "backup" | "backup-job" | "vm-import" | "settings" | "realm" | "remote" | "session" | "vip-holder" | "ha-group" | "placement-rule" | "node-fence" | "ha-check" | "ceph" | "alert-rule" | "notification-target" | "folder" | "grant" | "access-role" | "group" | "two-factor" | "cpu-catalog" | "sdn" | "router" | "floating-ip" | "load-balancer" | "network-migration" | "backup-store" | "vmware-source" | "vmware-migration" | "vmware-vm" | "vm-export" | "apply-set" | "acme-account" | "acme-dns" | "certificate" | "recovery-plan" | "dr-run" | "node-hardware" | "ai-assistant" | "volume-snapshot" | "flow-watch" | "flow-suggestion" | "node-power" | "gpu-pool" | "node-group" | "key-provider" | "node-trust" | "network-zone" | "recovery-check" | "alert-silence" | "cluster-upgrade" | "pdu";
         /** @description KMIP 서버 연결 */
         KmipConfig: {
             /** @description `host:port`(앞부터 차례로 시도) */
@@ -20220,6 +20334,73 @@ export interface components {
                     updates?: components["schemas"]["NodeUpdates"];
                     /** @description 이 노드에서 도는 orbivisord의 빌드 버전. 노드가 등록할 때 쓴다(옛 버전 노드는 None). */
                     version?: string;
+                };
+            }[];
+            /** Format: int64 */
+            revision: number;
+        };
+        /** @description 목록과 그 목록이 반영하는 revision. `GET /api/v1/watch?since=<revision>`으로 이어서 구독한다. */
+        List_Resource_PduSpecView_PduStatus: {
+            items: {
+                /** Format: uuid */
+                id: string;
+                labels?: {
+                    [key: string]: string;
+                };
+                name: string;
+                /**
+                 * Format: int64
+                 * @description 마지막 수정이 커밋된 Raft 로그 인덱스. 아직 저장되지 않았으면 0.
+                 */
+                revision: number;
+                /** @description 비밀번호를 뺀 PDU 스펙 */
+                spec: {
+                    address: string;
+                    allow_legacy: boolean;
+                    auth: components["schemas"]["SnmpAuthProtocol"];
+                    /** @description 콘센트 제어 자격 증명(없으면 제어하지 않음) */
+                    control?: components["schemas"]["PduCredentialView"];
+                    fingerprint?: string;
+                    /** @description 매핑한 콘센트(노드 이름 → 콘센트 id) */
+                    mapped: {
+                        [key: string]: string[];
+                    };
+                    /** Format: int32 */
+                    poll_secs: number;
+                    protocol: components["schemas"]["PduProtocol"];
+                    rack_pdu?: string;
+                    read: components["schemas"]["PduCredentialView"];
+                    snmp_version: components["schemas"]["SnmpVersion"];
+                    vendor: components["schemas"]["PduVendor"];
+                };
+                /** @description 리더가 바뀔 때만 쓰는 상태(W 값은 없다) */
+                status: {
+                    /**
+                     * @description 읽지 못한 까닭(일반 이유만 — 주소·비밀 없음)
+                     * @default null
+                     */
+                    error: string;
+                    /**
+                     * @description 모델(sysDescr·Redfish `Model` 앞 64자)
+                     * @default null
+                     */
+                    model: string;
+                    /**
+                     * Format: int32
+                     * @description 읽은 콘센트 수
+                     * @default 0
+                     */
+                    outlets: number;
+                    /**
+                     * @description 마지막 회차를 읽었다(없으면 아직 읽지 않음)
+                     * @default null
+                     */
+                    reachable: boolean;
+                    /**
+                     * @description 찾은 제조사 프로필(Redfish면 `redfish`)
+                     * @default null
+                     */
+                    vendor: components["schemas"]["PduVendor"];
                 };
             }[];
             /** Format: int64 */
@@ -23410,6 +23591,8 @@ export interface components {
              * @description 유휴 W(설정 값 또는 배운 값)
              */
             idle_w?: number;
+            /** @description PDU 콘센트 값이 이 노드의 다른 원천과 5분 넘게 크게 어긋남(계획 123 — 잘못 꽂은 콘센트). 어긋남이 시작·끝날 때만 바뀐다. */
+            pdu_check?: components["schemas"]["PduMismatch"];
             /** @description 지금 쓰는 원천(없으면 읽을 원천이 없다 — W를 모른다) */
             source?: components["schemas"]["PowerSource"];
             /** @description 값이 있는 원천(차례 순) */
@@ -24472,6 +24655,30 @@ export interface components {
              */
             weight: number;
         };
+        /** @description 콘센트 하나를 읽은 것 */
+        OutletReading: {
+            /**
+             * Format: double
+             * @description 누적 전력량(Wh — PDU 카운터 그대로)
+             */
+            energy_wh?: number;
+            id: string;
+            name?: string;
+            /** @description 켜짐(모르면 없음) */
+            on?: boolean;
+            /**
+             * Format: double
+             * @description 실효 전력(W)
+             */
+            watts?: number;
+        };
+        /** @description 노드에 전원을 주는 콘센트 하나(`PowerMeterConfig.outlets`) */
+        OutletRef: {
+            /** @description 콘센트 id(PDU가 주는 번호 — Raritan·Eaton의 둘째 장치는 `2.7`처럼, Redfish는 `Outlets/{id}`) */
+            outlet: string;
+            /** @description PDU 이름 */
+            pdu: string;
+        };
         OvaSource: {
             /** @description 올린 파일 이름(표시용) */
             file_name: string;
@@ -24731,6 +24938,147 @@ export interface components {
             /** Format: float */
             p95?: number | null;
         };
+        /** @description 자격 증명 하나. SNMPv3: `user` + `password`(인증) + `priv_password`(AES), v2c: `password`가 커뮤니티, Redfish: `user` + `password`. */
+        PduCredential: {
+            /** @description API는 내보내지 않는다. */
+            password?: string;
+            /** @description SNMPv3 암호(AES) 비밀번호. API는 내보내지 않는다. */
+            priv_password?: string;
+            user?: string;
+        };
+        /** @description 비밀번호를 뺀 자격 증명 */
+        PduCredentialView: {
+            has_password: boolean;
+            has_priv_password?: boolean;
+            user?: string;
+        };
+        /** @description PDU 값이 다른 원천과 어긋남(`NodePowerInfo.pdu_check`) */
+        PduMismatch: {
+            /** @description 견준 원천(없으면 0 W에 가까운 PDU 값 — 켜진 노드인데 빈 콘센트) */
+            other?: components["schemas"]["PowerSource"];
+            /** Format: int32 */
+            other_w?: number;
+            /**
+             * Format: int32
+             * @description 어긋남이 시작될 때의 PDU W
+             */
+            pdu_w: number;
+            /**
+             * Format: int64
+             * @description 어긋남이 시작된 때(유닉스 초)
+             */
+            since: number;
+        };
+        /** @description 지문 재기 본문 */
+        PduProbeRequest: {
+            /** @description 호스트[:포트] (기본 443) */
+            address: string;
+        };
+        /** @description 지문 재기의 답 */
+        PduProbeResult: {
+            /** @description 서버 인증서의 SHA-256 지문(확인하고 `fingerprint`에 넣는다) */
+            fingerprint: string;
+        };
+        /**
+         * @description 프로토콜
+         * @enum {string}
+         */
+        PduProtocol: "snmp" | "redfish";
+        /** @description PDU 하나(설계 §3.1) */
+        PduSpec: {
+            /** @description 호스트 이름이나 IP(`:포트` 가능 — SNMP 161, Redfish 443). 스킴·경로·사용자 정보는 받지 않는다. */
+            address: string;
+            /** @description SNMP v2c 커뮤니티·SHA-1 인증을 받는다(평문·약한 해시 — 보안 점검이 경고한다). */
+            allow_legacy?: boolean;
+            /** @description SNMPv3 인증 방식(기본 SHA-256 — SHA-1은 `allow_legacy`). 암호는 늘 AES-128이다. */
+            auth?: components["schemas"]["SnmpAuthProtocol"];
+            /** @description 콘센트 켜기·끄기에 쓰는 쓰기 자격 증명(`read`와 같은 꼴). 없으면 제어하지 않는다(기본) — 깨우기 방법 `pdu`가 쓴다. */
+            control?: components["schemas"]["PduCredential"];
+            /** @description Redfish 서버 인증서의 SHA-256 지문(대문자 콜론 구분). Redfish에 꼭 있어야 한다. */
+            fingerprint?: string;
+            /**
+             * Format: int32
+             * @description 리더가 읽는 간격(15~30초, 기본 20)
+             * @default 20
+             */
+            poll_secs: number;
+            protocol: components["schemas"]["PduProtocol"];
+            /** @description Redfish `RackPDUs/{id}`의 id(없으면 첫 멤버) */
+            rack_pdu?: string;
+            /** @description 읽기 자격 증명(SNMPv3 사용자·인증·암호 비밀번호, Redfish 계정, v2c면 `password`가 커뮤니티) */
+            read: components["schemas"]["PduCredential"];
+            /** @description SNMP 판(기본 v3 — v2c는 `allow_legacy`가 있어야 한다) */
+            snmp_version?: components["schemas"]["SnmpVersion"];
+            /** @description 제조사 프로필(SNMP — `auto`는 sysObjectID로 찾음). Redfish는 쓰지 않는다. */
+            vendor?: components["schemas"]["PduVendor"];
+        };
+        /** @description 비밀번호를 뺀 PDU 스펙 */
+        PduSpecView: {
+            address: string;
+            allow_legacy: boolean;
+            auth: components["schemas"]["SnmpAuthProtocol"];
+            /** @description 콘센트 제어 자격 증명(없으면 제어하지 않음) */
+            control?: components["schemas"]["PduCredentialView"];
+            fingerprint?: string;
+            /** @description 매핑한 콘센트(노드 이름 → 콘센트 id) */
+            mapped: {
+                [key: string]: string[];
+            };
+            /** Format: int32 */
+            poll_secs: number;
+            protocol: components["schemas"]["PduProtocol"];
+            rack_pdu?: string;
+            read: components["schemas"]["PduCredentialView"];
+            snmp_version: components["schemas"]["SnmpVersion"];
+            vendor: components["schemas"]["PduVendor"];
+        };
+        /** @description 리더가 바뀔 때만 쓰는 상태(W 값은 없다) */
+        PduStatus: {
+            /**
+             * @description 읽지 못한 까닭(일반 이유만 — 주소·비밀 없음)
+             * @default null
+             */
+            error: string;
+            /**
+             * @description 모델(sysDescr·Redfish `Model` 앞 64자)
+             * @default null
+             */
+            model: string;
+            /**
+             * Format: int32
+             * @description 읽은 콘센트 수
+             * @default 0
+             */
+            outlets: number;
+            /**
+             * @description 마지막 회차를 읽었다(없으면 아직 읽지 않음)
+             * @default null
+             */
+            reachable: boolean;
+            /**
+             * @description 찾은 제조사 프로필(Redfish면 `redfish`)
+             * @default null
+             */
+            vendor: components["schemas"]["PduVendor"];
+        };
+        /** @description 연결 시험의 답 */
+        PduTestResult: {
+            /** @description 쓰기 자격 증명으로도 읽었다(제어 자격 증명이 있을 때만 — 쓰기는 하지 않는다) */
+            control_ok?: boolean;
+            /** Format: double */
+            inlet_w?: number;
+            model?: string;
+            outlets: components["schemas"]["OutletReading"][];
+            /** @description 시험한 API 노드 */
+            tested_from: string;
+            /** @description 쓴 프로필 */
+            vendor: components["schemas"]["PduVendor"];
+        };
+        /**
+         * @description 제조사 프로필
+         * @enum {string}
+         */
+        PduVendor: "auto" | "apc" | "raritan" | "eaton" | "vertiv" | "redfish";
         /**
          * @description 풀린 상대의 종류(설계 §6.3)
          * @enum {string}
@@ -25499,6 +25847,11 @@ export interface components {
              */
             max_w?: number;
             /**
+             * @description 이 노드에 전원을 주는 스마트 PDU 콘센트(계획 123, 1~8 — 이중 전원이면 둘 다, W는 합). 비면 쓰지 않아 옛 바이트 그대로이고,
+             *     옛 노드는 이 칸을 거절하므로 모든 노드가 `pdu-power`를 알 때만 받는다.
+             */
+            outlets?: components["schemas"]["OutletRef"][];
+            /**
              * Format: int32
              * @description RAPL 값에 더할 나머지(팬·디스크·NIC·PSU 손실, W)
              */
@@ -25515,7 +25868,7 @@ export interface components {
          * @description 전력 원천. 선언 순서가 차례다(앞이 더 믿을 만하다).
          * @enum {string}
          */
-        PowerSource: "bmc_redfish" | "bmc_ipmi" | "ipmi_inband" | "hwmon_meter" | "rapl" | "model";
+        PowerSource: "pdu" | "bmc_redfish" | "bmc_ipmi" | "ipmi_inband" | "hwmon_meter" | "rapl" | "model";
         /** @description 원천 하나의 지금 값(노드 사이 RPC `ReadHardware` 답의 `power`) */
         PowerSourceLive: {
             /**
@@ -25537,7 +25890,7 @@ export interface components {
          *     가운데 BMC 설정의 것).
          * @enum {string}
          */
-        PowerSourceSetting: "auto" | "bmc" | "ipmi_inband" | "hwmon" | "rapl" | "model" | "none";
+        PowerSourceSetting: "auto" | "pdu" | "bmc" | "ipmi_inband" | "hwmon" | "rapl" | "model" | "none";
         /** @enum {string} */
         PowerState: "running" | "stopped";
         /** @description 미리 확인의 답(문제가 있어도 200) */
@@ -28303,6 +28656,69 @@ export interface components {
                 updates?: components["schemas"]["NodeUpdates"];
                 /** @description 이 노드에서 도는 orbivisord의 빌드 버전. 노드가 등록할 때 쓴다(옛 버전 노드는 None). */
                 version?: string;
+            };
+        };
+        /** @description 모든 리소스가 공유하는 봉투. spec은 API가, status는 reconciler가 쓴다. */
+        Resource_PduSpecView_PduStatus: {
+            /** Format: uuid */
+            id: string;
+            labels?: {
+                [key: string]: string;
+            };
+            name: string;
+            /**
+             * Format: int64
+             * @description 마지막 수정이 커밋된 Raft 로그 인덱스. 아직 저장되지 않았으면 0.
+             */
+            revision: number;
+            /** @description 비밀번호를 뺀 PDU 스펙 */
+            spec: {
+                address: string;
+                allow_legacy: boolean;
+                auth: components["schemas"]["SnmpAuthProtocol"];
+                /** @description 콘센트 제어 자격 증명(없으면 제어하지 않음) */
+                control?: components["schemas"]["PduCredentialView"];
+                fingerprint?: string;
+                /** @description 매핑한 콘센트(노드 이름 → 콘센트 id) */
+                mapped: {
+                    [key: string]: string[];
+                };
+                /** Format: int32 */
+                poll_secs: number;
+                protocol: components["schemas"]["PduProtocol"];
+                rack_pdu?: string;
+                read: components["schemas"]["PduCredentialView"];
+                snmp_version: components["schemas"]["SnmpVersion"];
+                vendor: components["schemas"]["PduVendor"];
+            };
+            /** @description 리더가 바뀔 때만 쓰는 상태(W 값은 없다) */
+            status: {
+                /**
+                 * @description 읽지 못한 까닭(일반 이유만 — 주소·비밀 없음)
+                 * @default null
+                 */
+                error: string;
+                /**
+                 * @description 모델(sysDescr·Redfish `Model` 앞 64자)
+                 * @default null
+                 */
+                model: string;
+                /**
+                 * Format: int32
+                 * @description 읽은 콘센트 수
+                 * @default 0
+                 */
+                outlets: number;
+                /**
+                 * @description 마지막 회차를 읽었다(없으면 아직 읽지 않음)
+                 * @default null
+                 */
+                reachable: boolean;
+                /**
+                 * @description 찾은 제조사 프로필(Redfish면 `redfish`)
+                 * @default null
+                 */
+                vendor: components["schemas"]["PduVendor"];
             };
         };
         /** @description 모든 리소스가 공유하는 봉투. spec은 API가, status는 reconciler가 쓴다. */
@@ -31250,6 +31666,16 @@ export interface components {
             vmstate_bytes: number | null;
         };
         /**
+         * @description SNMPv3 인증 방식(RFC 7860 HMAC-SHA-2, 레거시 HMAC-SHA-96)
+         * @enum {string}
+         */
+        SnmpAuthProtocol: "sha256" | "sha384" | "sha512" | "sha1";
+        /**
+         * @description SNMP 판
+         * @enum {string}
+         */
+        SnmpVersion: "v3" | "v2c";
+        /**
          * @description 실효 비율이 어디서 왔나
          * @enum {string}
          */
@@ -33332,6 +33758,43 @@ export interface components {
                 sdn?: components["schemas"]["NodeSdnConfig"];
                 /** @description 위트니스 노드: Raft 투표만 하고 VM을 돌리지 않는다. 합류할 때 정해지고 바뀌지 않는다. */
                 witness?: boolean;
+            };
+        };
+        UpdateRequest_PduSpec: {
+            /**
+             * @description 바꾼 뒤의 레이블 전체. 없거나 `null`이면 레이블이 없다(GET은 빈 레이블을 빼므로 읽어 다시 쓰는 클라이언트가
+             *     `null`을 보낼 수 있다).
+             */
+            labels?: {
+                [key: string]: string;
+            };
+            /** @description PDU 하나(설계 §3.1) */
+            spec: {
+                /** @description 호스트 이름이나 IP(`:포트` 가능 — SNMP 161, Redfish 443). 스킴·경로·사용자 정보는 받지 않는다. */
+                address: string;
+                /** @description SNMP v2c 커뮤니티·SHA-1 인증을 받는다(평문·약한 해시 — 보안 점검이 경고한다). */
+                allow_legacy?: boolean;
+                /** @description SNMPv3 인증 방식(기본 SHA-256 — SHA-1은 `allow_legacy`). 암호는 늘 AES-128이다. */
+                auth?: components["schemas"]["SnmpAuthProtocol"];
+                /** @description 콘센트 켜기·끄기에 쓰는 쓰기 자격 증명(`read`와 같은 꼴). 없으면 제어하지 않는다(기본) — 깨우기 방법 `pdu`가 쓴다. */
+                control?: components["schemas"]["PduCredential"];
+                /** @description Redfish 서버 인증서의 SHA-256 지문(대문자 콜론 구분). Redfish에 꼭 있어야 한다. */
+                fingerprint?: string;
+                /**
+                 * Format: int32
+                 * @description 리더가 읽는 간격(15~30초, 기본 20)
+                 * @default 20
+                 */
+                poll_secs: number;
+                protocol: components["schemas"]["PduProtocol"];
+                /** @description Redfish `RackPDUs/{id}`의 id(없으면 첫 멤버) */
+                rack_pdu?: string;
+                /** @description 읽기 자격 증명(SNMPv3 사용자·인증·암호 비밀번호, Redfish 계정, v2c면 `password`가 커뮤니티) */
+                read: components["schemas"]["PduCredential"];
+                /** @description SNMP 판(기본 v3 — v2c는 `allow_legacy`가 있어야 한다) */
+                snmp_version?: components["schemas"]["SnmpVersion"];
+                /** @description 제조사 프로필(SNMP — `auto`는 sysObjectID로 찾음). Redfish는 쓰지 않는다. */
+                vendor?: components["schemas"]["PduVendor"];
             };
         };
         UpdateRequest_PlacementRuleSpec: {
@@ -35629,7 +36092,7 @@ export interface components {
          * @description 깨우기 방법의 종류(기록·계획에 쓴다)
          * @enum {string}
          */
-        WakeKind: "wol" | "bmc" | "command";
+        WakeKind: "wol" | "bmc" | "command" | "pdu";
         /** @description 깨우기 방법 하나 */
         WakeMethod: {
             /** @description 대기에 들어갈 때 WoL을 켤 이 노드의 포트(없으면 MAC으로 찾음) */
@@ -35648,6 +36111,9 @@ export interface components {
             on: string;
             /** @description 첫 줄에 `on`이나 `off`를 찍는다. */
             status: string;
+        } | {
+            /** @enum {string} */
+            kind: "pdu";
         };
         /** @description 깨울 노드 */
         WakePlan: {
@@ -47651,6 +48117,254 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OvercommitPreview"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_pdus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["List_Resource_PduSpecView_PduStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    create_pdu: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateRequest_PduSpec"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_PduSpecView_PduStatus"];
+                };
+            };
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    probe_pdu: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PduProbeRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PduProbeResult"];
+                };
+            };
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_pdu: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_PduSpecView_PduStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    put_pdu: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-Match"?: number | null;
+            };
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateRequest_PduSpec"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_PduSpecView_PduStatus"];
+                };
+            };
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_pdu: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-Match"?: number | null;
+            };
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    test_pdu: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PduTestResult"];
+                };
+            };
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
             "4XX": {

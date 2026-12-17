@@ -164,6 +164,10 @@
         "title": "Same confidential VM firmware",
         "fix": "Install the same OVMF/TDVF firmware on every node of one technology. The launch measurement depends on the firmware, so a VM restarted by HA on a node with other firmware gets a different measurement and its verifier rejects it."
       },
+      "pdu-legacy": {
+        "title": "Smart PDU security protocol",
+        "fix": "SNMP v2c sends the community in clear text and SHA-1 is a weak hash. Create an SNMPv3 user (SHA-256 or stronger, AES) on the PDU, switch to it in Settings › General › Smart PDUs and turn off legacy."
+      },
       "vm-confidential": {
         "title": "Confidential VM",
         "fix": "The VM's node can run confidential VMs. Stop the VM and turn on Confidential VM (edit the VM › Security) so the host cannot read its memory."
