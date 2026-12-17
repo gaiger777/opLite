@@ -1308,6 +1308,7 @@ impl QemuHypervisor {
     /// 객체는 파일을 만들 때 읽으므로, 인증서가 바뀌었을 수 있어 매번 지우고 다시 만든다.
     /// `dirty_bitmaps`면 dirty bitmap도 넘긴다. `pause_before_switchover`면 스위치오버 직전에
     /// `pre-switchover`로 기다린다(능력은 QEMU에 남으므로 늘 정한다).
+    #[allow(clippy::too_many_arguments)]
     async fn setup_migration(
         &self,
         qmp: &QmpClient,

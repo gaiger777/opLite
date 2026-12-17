@@ -10386,6 +10386,7 @@ fn removal_warnings(resp: &Value) -> Vec<String> {
 
 /// `vm migrate`: 마이그레이션 Task를 만들고 끝나기를 기다린다. `pool`과 `force`는 줄 때만 보낸다(옛 서버는
 /// 모르는 필드를 거절한다). 기다리는 동안 디스크 복사 진행률과 메모리 단계를 `err`(stderr)에 알린다.
+#[allow(clippy::too_many_arguments)]
 async fn vm_migrate(
     client: &Client,
     vm: &str,
