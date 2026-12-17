@@ -26,7 +26,6 @@ import { PageHeader } from "@/components/PageHeader";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cpuPending } from "@/cpu/cpu";
-import { FirstSteps } from "@/dashboard/FirstSteps";
 import { useVmUsageSupport, type VmUsage } from "@/dashboard/usage";
 import { LockChip } from "@/encryption/LockChip";
 import { folderPath, folderTree, membersOf } from "@/folders/folders";
@@ -504,7 +503,8 @@ export function VmListPage() {
         description={usageOn ? t("vms.liveNote") : undefined}
         actions={
           <>
-            {create && (
+            {/* 목록이 비었으면 만들기 단추는 빈 화면 가운데 하나만 둔다 */}
+            {create && !vms.isPending && !(vms.isSuccess && vms.data.length === 0) && (
               // 머리줄의 "만들기 ▾"(모든 것)와 겹치지 않게 이 화면 단추는 무엇을 만드는지 말한다(계획 77-6).
               <Button asChild>
                 <Link to="/vms/-new">
@@ -516,7 +516,6 @@ export function VmListPage() {
           </>
         }
       />
-      <FirstSteps />
       <DataTable
         id="vms"
         rows={vms.data ?? []}
@@ -537,7 +536,7 @@ export function VmListPage() {
                   <Button asChild>
                     <Link to="/vms/-new">
                       <Plus />
-                      {t("vms.createFirst")}
+                      {t("vms.createVm")}
                     </Link>
                   </Button>
                   <Button asChild variant="outline">

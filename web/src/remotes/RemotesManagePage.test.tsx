@@ -33,7 +33,7 @@ it("adds a remote from the quick card: the CA is fetched as you stop typing, the
   );
   const { container } = renderPage(<RemotesManagePage />);
   await screen.findByText("dr");
-  await user.click(screen.getByRole("button", { name: "Add" }));
+  await user.click(screen.getByRole("button", { name: "Add a remote cluster" }));
   const card = await screen.findByRole("form", { name: "Add a remote cluster" });
   await waitFor(() => expect(within(card).getByLabelText("URL")).toHaveFocus());
   // 토큰은 다른 클러스터에서 만든다(안내)
@@ -90,7 +90,7 @@ it("shows why the CA could not be fetched and gets it again", async () => {
     }),
   );
   renderPage(<RemotesManagePage />);
-  await user.click(await screen.findByRole("button", { name: "Add" }));
+  await user.click(await screen.findByRole("button", { name: "Add a remote cluster" }));
   const card = await screen.findByRole("form", { name: "Add a remote cluster" });
   await user.type(within(card).getByLabelText("URL"), "https://gone.example");
   expect(

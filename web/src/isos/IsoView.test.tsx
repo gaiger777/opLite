@@ -176,7 +176,7 @@ it("explains an empty ISO library with upload and download buttons and more help
   expect(await screen.findByText("No ISO images.")).toBeVisible();
   expect(screen.queryByRole("table")).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Learn more" })).toBeInTheDocument();
-  const [, upload] = screen.getAllByRole("button", { name: "Upload ISO" });
-  await userEvent.click(upload!);
+  // 목록이 비면 올리기 단추는 빈 화면 가운데 하나뿐이다
+  await userEvent.click(screen.getByRole("button", { name: "Upload ISO" }));
   expect(await screen.findByRole("form", { name: "Add an ISO image" })).toBeInTheDocument();
 });

@@ -88,8 +88,8 @@ function newestImageVm(volumes: readonly Resources["volume"][]): StepLink | unde
 
 /** 화면마다 처음 할 일(없는 화면은 소개와 움직임만) */
 export const GUIDE_STEPS: Record<string, readonly GuideStep[]> = {
-  home: [POOL, NETWORK, IMAGE, VM],
-  vms: [NETWORK, IMAGE, VM],
+  // 홈은 첫 걸음 카드가 같은 단계를 단추와 함께 보인다 — 두 벌 두지 않는다
+  vms: [POOL, NETWORK, IMAGE, VM],
   images: [
     step({ id: "image", kind: "volume", done: (l) => l.some(isImage), to: "/images?create=1" }),
     step({

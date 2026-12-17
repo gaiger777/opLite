@@ -241,13 +241,16 @@ export function HaChecksPage() {
                   </Link>
                 </Button>
               )}
-              <Button
-                disabled={!nodes.isSuccess || !pools.isSuccess || !checks.isSuccess}
-                onClick={(e) => opener.from(e.currentTarget, () => setEditing({ check: null }))}
-              >
-                <Plus />
-                {t("haChecks.createTitle")}
-              </Button>
+              {/* 목록이 비었으면 만들기 단추는 빈 화면 가운데 하나만 둔다 */}
+              {!checks.isPending && !(checks.isSuccess && list.length === 0) && (
+                <Button
+                  disabled={!nodes.isSuccess || !pools.isSuccess || !checks.isSuccess}
+                  onClick={(e) => opener.from(e.currentTarget, () => setEditing({ check: null }))}
+                >
+                  <Plus />
+                  {t("haChecks.createTitle")}
+                </Button>
+              )}
             </div>
           )
         }

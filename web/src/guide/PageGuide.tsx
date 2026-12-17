@@ -7,8 +7,11 @@ import { usePermissions } from "@/auth/usePermissions";
 import { GUIDE_STEPS, type GuideStep, guideId } from "@/guide/steps";
 import { openHelp } from "@/help/help";
 
-/** 처음 할 일 한 줄: 그 종류 목록으로 저절로 체크, 안 했으면 바로 가는 링크(갈 곳이 없으면 글로만) */
-function StepRow({ step }: { step: GuideStep }) {
+/**
+ * 처음 할 일 한 줄: 그 종류 목록으로 저절로 체크, 안 했으면 바로 가는 링크(갈 곳이 없으면 글로만). 이 화면 자신의 만들기로
+ * 가는 일(`nav` 또는 `nav/-new`)은 링크 없이 글로만 둔다 — 그 단추는 화면 머리나 빈 화면에 하나만 있다.
+ */
+function StepRow({ step, nav }: { step: GuideStep; nav: string }) {
   const { t } = useTranslation();
   const perms = usePermissions();
   const list = useList(step.kind);
@@ -16,6 +19,8 @@ function StepRow({ step }: { step: GuideStep }) {
   const done = known && step.done(list.data);
   const link =
     typeof step.to === "string" ? { to: step.to } : list.isSuccess ? step.to(list.data) : undefined;
+  const path = link?.to.split("?")[0];
+  const here = path === nav || path === `${nav}/-new`;
   const label = link?.name
     ? t(`pageGuide.steps.${step.id}Named`, { name: link.name })
     : t(`pageGuide.steps.${step.id}`);
@@ -34,6 +39,8 @@ function StepRow({ step }: { step: GuideStep }) {
             {t("pageGuide.done")}
           </span>
         </span>
+      ) : here ? (
+        <span>{label}</span>
       ) : link ? (
         <Link to={link.to} className="text-brand underline-offset-4 hover:underline">
           {label} <span aria-hidden>→</span>
@@ -86,7 +93,7 @@ export function PageGuide({
             <h2 className="mb-0.5 text-xs font-medium text-foreground">{t("pageGuide.first")}</h2>
             <ul className="flex flex-col gap-0.5">
               {steps.map((s) => (
-                <StepRow key={s.id} step={s} />
+                <StepRow key={s.id} step={s} nav={nav} />
               ))}
             </ul>
           </div>

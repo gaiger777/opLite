@@ -18,7 +18,6 @@ import { SplitButton } from "@/components/SplitButton";
 import { type Column, DataTable } from "@/components/data-table/DataTable";
 import { useTableState } from "@/components/data-table/state";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { LockChip } from "@/encryption/LockChip";
 import { isImage } from "@/images/library";
@@ -382,6 +381,32 @@ export function VolumesPage() {
     });
   }
 
+  // 만들기 단추(올리기·내려받기 포함): 목록이 비었으면 빈 화면 가운데에만, 있으면 머리에만 둔다
+  const addButton = write && (
+    <div id="volumes-add">
+      <SplitButton
+        icon={<Plus />}
+        label={t("volumes.createTitle")}
+        onClick={create}
+        items={[
+          {
+            id: "upload",
+            icon: <Upload />,
+            label: t("volumes.uploadData"),
+            onSelect: add,
+          },
+          {
+            id: "download",
+            icon: <Download />,
+            label: t("downloads.open"),
+            onSelect: add,
+          },
+        ]}
+      />
+    </div>
+  );
+  const none = volumes.isSuccess && volumes.data.length === 0;
+
   return (
     <div className="flex flex-col gap-4">
       <PageHeader
@@ -389,31 +414,7 @@ export function VolumesPage() {
         nav="/volumes"
         help="volumes"
         intro={t("help.volumes.intro")}
-        actions={
-          write && (
-            <div id="volumes-add">
-              <SplitButton
-                icon={<Plus />}
-                label={t("volumes.createTitle")}
-                onClick={create}
-                items={[
-                  {
-                    id: "upload",
-                    icon: <Upload />,
-                    label: t("volumes.uploadData"),
-                    onSelect: add,
-                  },
-                  {
-                    id: "download",
-                    icon: <Download />,
-                    label: t("downloads.open"),
-                    onSelect: add,
-                  },
-                ]}
-              />
-            </div>
-          )
-        }
+        actions={!volumes.isPending && !none && addButton}
       />
       {creating !== null && (
         <Suspense fallback={null}>
@@ -452,20 +453,13 @@ export function VolumesPage() {
         empty={t("volumes.empty")}
         emptyState={
           // ISO만 숨겨 비었으면 표(와 "ISO 이미지" 거르기 칩)를 그대로 둔다.
-          volumes.isSuccess && volumes.data.length === 0 ? (
+          none ? (
             <EmptyState
               title={t("volumes.empty")}
               description={t("help.volumes.empty")}
               diagram="storageSharing"
               help="volumes.page"
-              action={
-                write && (
-                  <Button onClick={create}>
-                    <Plus />
-                    {t("volumes.createTitle")}
-                  </Button>
-                )
-              }
+              action={addButton}
             />
           ) : undefined
         }

@@ -44,11 +44,14 @@ export function VmBackups({ vm }: { vm: Vm }) {
             <>
               {/* 풀 목록을 읽어야 백업 풀을 고른다. */}
               {!pools.isSuccess && <ListPending error={pools.error} />}
-              <BackupNowButton
-                vm={vm}
-                size="sm"
-                disabled={busy || !pools.isSuccess || !backups.isSuccess}
-              />
+              {/* 백업이 없으면 [지금 백업] 단추는 빈 화면 가운데 하나만 둔다 */}
+              {!backups.isPending && !(backups.isSuccess && mine.length === 0) && (
+                <BackupNowButton
+                  vm={vm}
+                  size="sm"
+                  disabled={busy || !pools.isSuccess || !backups.isSuccess}
+                />
+              )}
             </>
           )}
         </div>

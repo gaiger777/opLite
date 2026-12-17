@@ -423,7 +423,7 @@ it("explains an empty catalog with an add button and more help", async () => {
   expect(await screen.findByText("No catalog entries.")).toBeVisible();
   expect(screen.queryByRole("table")).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Learn more" })).not.toBeInTheDocument();
-  const [, add] = screen.getAllByRole("button", { name: "Add entry" });
-  await userEvent.click(add!);
+  // 목록이 비면 추가 단추는 빈 화면 가운데 하나뿐이다
+  await userEvent.click(screen.getByRole("button", { name: "Add entry" }));
   expect(await screen.findByRole("form", { name: "Add a catalog entry" })).toBeInTheDocument();
 });

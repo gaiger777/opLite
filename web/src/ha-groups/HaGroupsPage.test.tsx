@@ -313,7 +313,7 @@ it("explains HA groups and offers to create one when there are none", async () =
   expect(await screen.findByText("No HA groups.")).toBeVisible();
   expect(screen.queryByRole("table")).toBeNull();
   expect(screen.queryByRole("button", { name: "Learn more" })).not.toBeInTheDocument();
-  // 머리의 단추(첫째)와 빈 상태 판의 단추(둘째)가 같은 이름이다 — 빈 상태 판의 것을 누른다
-  await userEvent.click(screen.getAllByRole("button", { name: "Create HA group" })[1]!);
+  // 목록이 비면 만들기 단추는 빈 화면 가운데 하나뿐이다(getByRole은 둘이면 실패)
+  await userEvent.click(screen.getByRole("button", { name: "Create HA group" }));
   expect(await screen.findByRole("dialog", { name: "Create HA group" })).toBeVisible();
 });

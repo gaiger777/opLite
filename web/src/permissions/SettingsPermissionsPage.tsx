@@ -188,10 +188,14 @@ export function GrantsPage() {
         help="permissions"
         intro={t("help.permissions.intro")}
         actions={
-          <Button onClick={() => setAdding(true)}>
-            <Plus />
-            {t("permissions.add")}
-          </Button>
+          // 목록이 비었으면 만들기 단추는 빈 화면 가운데 하나만 둔다
+          !grants.isPending &&
+          !(grants.isSuccess && grants.data.length === 0) && (
+            <Button onClick={() => setAdding(true)}>
+              <Plus />
+              {t("permissions.add")}
+            </Button>
+          )
         }
       />
       <DataTable
@@ -347,10 +351,14 @@ export function RolesPage() {
         help="roles"
         intro={t("help.roles.intro")}
         actions={
-          <Button onClick={() => setEditing("new")}>
-            <Plus />
-            {t("roleEditor.createTitle")}
-          </Button>
+          // 목록이 비었으면 만들기 단추는 빈 화면 가운데 하나만 둔다
+          !roles.isPending &&
+          !(roles.isSuccess && roles.data.length === 0) && (
+            <Button onClick={() => setEditing("new")}>
+              <Plus />
+              {t("roleEditor.createTitle")}
+            </Button>
+          )
         }
       />
       {roles.isSuccess && roles.data.length === 0 ? (
@@ -559,10 +567,14 @@ export function GroupsPage() {
         help="groups"
         intro={t("help.groups.intro")}
         actions={
-          <Button ref={opener} aria-expanded={creating} onClick={() => create()}>
-            <Plus />
-            {t("groupEditor.createTitle")}
-          </Button>
+          // 목록이 비었으면 만들기 단추는 빈 화면 가운데 하나만 둔다
+          !groups.isPending &&
+          !(groups.isSuccess && groups.data.length === 0) && (
+            <Button ref={opener} aria-expanded={creating} onClick={() => create()}>
+              <Plus />
+              {t("groupEditor.createTitle")}
+            </Button>
+          )
         }
       />
       {card && (
@@ -605,7 +617,7 @@ export function GroupsPage() {
             description={t("help.groups.empty")}
             help="groups.page"
             action={
-              <Button onClick={() => create()}>
+              <Button ref={opener} onClick={() => create()}>
                 <Plus />
                 {t("groupEditor.createTitle")}
               </Button>

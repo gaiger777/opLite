@@ -150,7 +150,7 @@ it("creates an LDAP realm with a group mapping", async () => {
   const user = userEvent.setup();
   const { container } = renderPage(<RealmsPage />);
   await screen.findByText("corp");
-  await user.click(screen.getByRole("button", { name: "Create an LDAP realm" }));
+  await user.click(screen.getByRole("button", { name: "Create a sign-in realm" }));
   // 작성기 서랍: 종류 카드·이름·연결·바인드·사용자 찾기(고급)·TLS·그룹 → 역할·기본 역할
   const sheet = await screen.findByRole("dialog", { name: "Create an LDAP realm" });
   // 서버의 기본값으로 시작한다(고급 패널은 "자동").
@@ -586,7 +586,7 @@ it("creates an OIDC realm and shows the redirect URI to register", async () => {
   const user = userEvent.setup();
   const { container } = renderPage(<RealmsPage />);
   await screen.findByText("corp");
-  await user.click(screen.getByRole("button", { name: "Create an LDAP realm" }));
+  await user.click(screen.getByRole("button", { name: "Create a sign-in realm" }));
   await screen.findByRole("dialog", { name: "Create an LDAP realm" });
   // 종류 카드
   let pick = await openPanel(user, "Kind");

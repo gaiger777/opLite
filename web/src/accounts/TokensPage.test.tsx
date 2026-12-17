@@ -119,9 +119,9 @@ it("returns focus to the create button after cancelling", async () => {
   const form = await screen.findByRole("form", { name: "New API token" });
   await user.click(within(form).getByRole("button", { name: "Close" }));
   await vi.waitFor(() => expect(form).not.toBeInTheDocument());
-  // 목록이 비어 빈 상태 판에도 같은 단추가 있다 — 누른 것은 머리의 단추(첫째)다
+  // 목록이 비면 만들기 단추는 빈 화면 가운데 하나뿐이다
   await vi.waitFor(() =>
-    expect(screen.getAllByRole("button", { name: "Create an API token" })[0]).toHaveFocus(),
+    expect(screen.getByRole("button", { name: "Create an API token" })).toHaveFocus(),
   );
 });
 
