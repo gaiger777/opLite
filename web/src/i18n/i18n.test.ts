@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
+import type { AlertCondition } from "@/alerts/alerts";
 import { ApiError, NetworkError } from "@/api/client";
 import mapEn from "@/clusterMap/i18n/en.json";
 import mapKo from "@/clusterMap/i18n/ko.json";
@@ -225,6 +226,80 @@ const MOVED_TO_COMMON = [
   ...["vms", "volumes", "nodes"].map((s) => `${s}.state`),
   ...["vms", "volumes"].map((s) => `${s}.node`),
 ];
+
+/** 경보 조건 종류 모두(타입이 빠짐·남음을 잡는다) — 규칙 목록 이름은 `alerts.kind.*`, 없으면 빌더 `rules.kindNames.*` */
+const ALERT_KINDS: Record<Exclude<AlertCondition["kind"], "all" | "any" | "not">, true> = {
+  apply_set_drift: true,
+  backup_job_failed: true,
+  backup_store_unavailable: true,
+  backup_suspicious: true,
+  backup_verify_failed: true,
+  bond_degraded: true,
+  capacity_runway: true,
+  certificate_expiring: true,
+  certificate_renew_failed: true,
+  dhcp_failing: true,
+  dr_rpo_exceeded: true,
+  dr_run_failed: true,
+  dr_source_returned: true,
+  flow_denied: true,
+  gpu_ecc_uncorrectable: true,
+  gpu_missing: true,
+  gpu_pool_exhausted: true,
+  gpu_temperature: true,
+  gpu_xid: true,
+  ha_capacity_insufficient: true,
+  ha_check_observed: true,
+  ha_recovery: true,
+  hw_bmc_unreachable: true,
+  hw_disk_failing: true,
+  hw_event: true,
+  hw_fan_failed: true,
+  hw_memory_errors: true,
+  hw_psu_failed: true,
+  hw_psu_redundancy_lost: true,
+  hw_raid_degraded: true,
+  hw_sensor: true,
+  hw_temperature: true,
+  key_provider_unreachable: true,
+  node_joined: true,
+  node_link_down: true,
+  node_lockdown_overridden: true,
+  node_metric: true,
+  node_offline: true,
+  node_power_off: true,
+  node_trust_unapproved: true,
+  node_unstable: true,
+  node_untrusted: true,
+  node_wake_failed: true,
+  overcommit_exceeded: true,
+  pool_lock_host_conflict: true,
+  pool_usage: true,
+  recovery_check_failed: true,
+  sdn_auto_failed: true,
+  sdn_central_down: true,
+  sdn_chassis_down: true,
+  sdn_gateway_failover: true,
+  sdn_gateway_unavailable: true,
+  sdn_lb_member_down: true,
+  sdn_physnet_not_ready: true,
+  sdn_quorum_lost: true,
+  sdn_sync_failed: true,
+  task_failed: true,
+  token_expiring: true,
+  vm_failed: true,
+  vm_metric: true,
+};
+
+it("names every alert condition kind (main strings or builder strings, as `kindName` looks)", () => {
+  for (const [main, rules] of [
+    [ko, rulesKo],
+    [en, rulesEn],
+  ] as const) {
+    const named = [...Object.keys(main.alerts.kind), ...Object.keys(rules.rules.kindNames)];
+    expect(Object.keys(ALERT_KINDS).filter((k) => !named.includes(k))).toEqual([]);
+  }
+});
 
 it("names the hardware alert kinds and metrics in the main strings (plan 82 review 1)", () => {
   // 규칙 목록·활성 경보·SDN/링크 카드가 `alerts.kind.*`를 바로 쓴다 — 빌더 문구를 받기 전에도 이름이 나오게.
