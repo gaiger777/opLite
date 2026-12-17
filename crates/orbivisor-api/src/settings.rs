@@ -51,6 +51,7 @@ pub fn current(cluster: &Cluster) -> Result<Settings, ClusterError> {
 /// API로 내보내는 설정: 구독 키 문자열을 뺀다.
 pub(crate) fn public(mut settings: Settings) -> Settings {
     settings.spec.subscription = None;
+    settings.spec.licenses.clear();
     settings
 }
 
@@ -1093,15 +1094,15 @@ pub async fn patch_settings(
     if req.placement.is_some() {
         crate::cluster::require_feature(&state.cluster, PLACEMENT)?;
     }
-    let used = if enterprise {
-        crate::subscription::used_nodes(&state.cluster)?
+    let license = if enterprise {
+        Some(crate::subscription::context(&state.cluster)?)
     } else {
-        0
+        None
     };
     let expected = if_match(&headers)?;
     let written = write(&state.cluster, expected, |spec| {
-        if enterprise
-            && crate::subscription::state_of(spec, used).state != SubscriptionState::Active
+        if let Some(ctx) = &license
+            && crate::subscription::status_of(spec, ctx).state != SubscriptionState::Active
         {
             return Err(ApiError::new(
                 StatusCode::BAD_REQUEST,

@@ -1492,6 +1492,7 @@ pub(crate) mod tests {
                 "image-library",
                 "ha-flap",
                 "cluster-upgrade",
+                "license-keys",
                 "disk-move",
                 "shared-disks",
             ])
@@ -1608,6 +1609,7 @@ pub(crate) mod tests {
                 "image-library",
                 "ha-flap",
                 "cluster-upgrade",
+                "license-keys",
                 "disk-move",
                 "shared-disks",
             ])
@@ -1743,6 +1745,7 @@ pub(crate) mod tests {
                 "image-library",
                 "ha-flap",
                 "cluster-upgrade",
+                "license-keys",
                 "disk-move",
                 "shared-disks",
             ])
@@ -2057,6 +2060,7 @@ pub(crate) mod tests {
                     "image-library",
                     "ha-flap",
                     "cluster-upgrade",
+                    "license-keys",
                     "disk-move",
                     "shared-disks",
                 ]),

@@ -125,12 +125,7 @@ it("lists every group's items for admins", async () => {
   expect(names("Protection")).toEqual(["Backups", "Replication & DR"]);
   // 기록은 개요의 "활동"(탭: 시간줄 · 작업 · 변경 기록 · 코드로 관리 · 감사 로그 — 계획 110-8)
   expect(names("Overview")).toEqual(["Dashboard", "Alerts", "Activity"]);
-  expect(names("Administration")).toEqual([
-    "Fleet",
-    "Settings",
-    "Users & permissions",
-    "Subscription",
-  ]);
+  expect(names("Administration")).toEqual(["Fleet", "Settings", "Users & permissions", "License"]);
   // 내 토큰·2단계 인증은 사이드바에 없다(사용자 메뉴).
   expect(within(nav).queryByRole("link", { name: /API tokens|two-step/i })).toBeNull();
   wide.mockRestore();
@@ -264,7 +259,7 @@ it("shows operators only the administration items they can read", async () => {
   expect(links(group(nav, "Administration"))).toEqual([
     ["Fleet", "/fleet"],
     ["Settings", "/settings"],
-    ["Subscription", "/settings/subscription"],
+    ["License", "/settings/license"],
   ]);
   // 설정은 화면 안 탭 대신 왼쪽 목차(`SettingsLayout`)가 화면들을 잇는다(계획 80-8) — 권한은 그 시험이 본다.
   expect(screen.queryByRole("navigation", { name: "Settings pages" })).toBeNull();
@@ -472,7 +467,7 @@ it("names each rail icon in a tooltip on hover and keyboard focus (77-3 review)"
 });
 
 it("keeps the administration items as icons fixed below the rail", async () => {
-  const { container } = shell("/settings/subscription");
+  const { container } = shell("/settings/license");
   const admin = await vi.waitFor(() => {
     const el = container.querySelector<HTMLElement>("[data-sidebar-admin]");
     expect(el).not.toBeNull();
@@ -482,9 +477,9 @@ it("keeps the administration items as icons fixed below the rail", async () => {
     ["", "/fleet"],
     ["", "/settings"],
     ["", "/settings/users"],
-    ["", "/settings/subscription"],
+    ["", "/settings/license"],
   ]);
-  expect(within(admin).getByRole("link", { name: "Subscription" })).toHaveAttribute(
+  expect(within(admin).getByRole("link", { name: "License" })).toHaveAttribute(
     "aria-current",
     "page",
   );

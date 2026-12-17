@@ -1,93 +1,170 @@
-# 구독과 텔레메트리
+# 라이선스와 텔레메트리
 
-구독 키 발급·적용과 텔레메트리. 처음 보는 사람은 [README](../../README.md)의 빠른 시작부터.
+라이선스 키 발급·적용과 텔레메트리. 처음 보는 사람은 [README](../../README.md)의 빠른 시작부터.
 
-## 구독과 텔레메트리
+## 라이선스
 
-구독은 기능을 막지 않는다. 키가 없거나 만료돼도 모든 기능이 돈다. 구독 키는 지원과 `enterprise` 업데이트 채널에
-대한 권리이고, 노드가 빌드에 들어 있는 공개 키로 오프라인 검증한다(어떤 서버에도 묻지 않는다).
+라이선스는 기능을 막지 않는다. 키가 없거나 끝나도 모든 기능이 돌고, **도는 VM이나 VM 조작은 라이선스 때문에 멈추지
+않는다.** 라이선스 키는 지원과 `enterprise` 업데이트 채널에 대한 권리이고, 노드가 빌드에 들어 있는 공개 키로 오프라인
+검증한다(어떤 서버에도 묻지 않는다).
 
 ```bash
-orbivisorctl subscription show                   # state: active, customer, level, nodes: 2/3(사용/한도), expires: 2027-11-05
-orbivisorctl subscription set opl1.eyJpZCI6…     # admin. 키를 넣거나 바꾸고 상태를 보인다
-orbivisorctl subscription set --file key.txt     # 파일에서(끝의 줄바꿈은 다듬는다)
-orbivisorctl subscription set --file - < key.txt  # 표준 입력에서. 키를 명령줄(셸 기록, ps)에 두지 않으려면 --file을 쓴다
-orbivisorctl subscription remove                 # admin
-orbivisorctl settings set updates.channel=enterprise  # admin. 구독이 active일 때만
+orbivisorctl license show                     # 상태(기준, 사용/권리, 끝, 유예, 업데이트 권리, 앞으로의 부족)와 키 표
+orbivisorctl license preview --file key.txt   # admin. 넣으면 무엇이 바뀌는지(저장하지 않는다)
+orbivisorctl license add --file key.txt       # admin. 키를 더한다(--file -는 표준 입력, 키를 셸 기록에 두지 않으려면)
+orbivisorctl license remove acme-2026         # admin. 키 id나 지문(12자)
+orbivisorctl license join-check --sockets 2 --cores 48   # 노드를 더하면 모자라는지
+orbivisorctl license cluster-id               # 키를 이 클러스터에 묶을 때 공급자에게 보낼 값
+orbivisorctl license report --out usage.json  # admin. 서명한 사용 보고서
+orbivisorctl settings set updates.channel=enterprise  # admin. 라이선스가 active일 때만
 ```
 
-- **키.** `opl1.<payload>.<signature>` 한 줄이다. `payload`는 JSON
-  `{"id","customer","level":"standard"|"premium","nodes","issued_at","expires_at"}`(시각은 유닉스 초, 모르는 필드는
-  무시)의 base64url(패딩 없음), `signature`는 `opl1.<payload>` 바이트에 대한 Ed25519 서명의 base64url이다. `id`는
-  영문자·숫자·`.`·`_`·`-`로 된 1~64자(영문자나 숫자로 시작, APT 인증 파일의 로그인이 된다), `customer`는 1~200자,
-  `nodes`(위트니스가 아닌 노드 수 한도)는 1 이상, `expires_at`은 `issued_at`보다 뒤이고 9999-12-31T23:59:59Z
-  (`253402300799`)를 넘지 않는다.
-- **상태.** `GET /api/v1/subscription`(로그인한 누구나)이 읽을 때마다 계산한다: 키가 없으면 `none`, 형식이나 서명이
-  맞지 않으면 `invalid`(공개 키가 다른 빌드로 바꾼 경우), 만료됐으면 `expired`, 위트니스가 아닌 노드가 한도보다 많으면
-  `over_limit`(같으면 괜찮다), 그 밖은 `active`다. 저장소의 개발 키로 검증된 키는 `development: true`이고 orbivisorctl은
-  `state: active (development key)`, 웹은 "개발용 키"로 보인다. `PUT /api/v1/subscription`(`{"key":"opl1.…"}`)과
-  `DELETE /api/v1/subscription`은 admin만 한다. 형식·서명이 틀리거나 이미 만료된 키는 **400**
-  `invalid_subscription_key`이고 이유가 붙는다(`malformed subscription key: …`, `the subscription key signature does
-  not match this build`, `the subscription key expired on 2026-01-01`). 키 문자열은 클러스터 설정
-  (`Settings.spec.subscription`)에 저장하지만 API(`GET`·`PATCH /api/v1/settings`, watch)로는 내보내지 않는다. 감사
-  로그(`detail` `id=<키 id>`, "감사 로그")와 orbivisord 로그에는 키 id만 남는다.
-- **웹.** 관리 › 설정 › 구독(`/settings/subscription` — 설정 목차의 한 항목, 사이드바 "구독"도 이 주소) 화면이 상태·고객·수준·노드(사용/한도)·만료일
-  줄을 보이고, admin은 "구독 키" 줄의 "바꾸기"로 키를 붙여 넣어 아래 저장 막대로 넣거나 "키 지우기"로 지운다.
-  상태가 `active`가 아니거나 만료 30일 전부터 홈 제목 아래에 안내가 보인다(`expired`·`over_limit`는 경고 색,
-  그 밖은 정보 색). "7일 동안 숨기기"를 누르면 그 브라우저에서 그 안내만 7일 동안 숨긴다(예: "구독 없음"을 닫은 뒤
-  구독이 만료되면 만료 안내는 보인다). 웹은 설정이 바뀌거나, 노드가 합류하거나 떠나거나, 다시 연결할 때와 한
-  시간마다 상태를 다시 읽는다. 만료일은 UTC 날짜다.
-- **enterprise 채널.** `updates.channel=enterprise`는 구독이 `active`일 때만 바꿀 수 있다(아니면 **400**
-  `subscription_required`, 이미 enterprise여도 다시 보내면 검사한다). 채널이 enterprise이고 저장된 키의 서명이 맞으면
-  노드마다 orbivisord가 소스 파일(`Components: enterprise`)과 함께 APT 인증 파일 `/etc/apt/auth.conf.d/oplite.conf`(0600)를
-  쓴다:
+옛 `orbivisorctl subscription show|set|remove`도 그대로 된다(`set`은 키 목록을 그 키 하나로 바꾸고, `remove`는 모든 키를 지운다).
 
+### 키
+
+`opl2.<payload>.<signature>` 한 줄이다. `payload`는 JSON의 base64url(패딩 없음), `signature`는 `opl2.<payload>` 바이트에
+대한 Ed25519 서명의 base64url이다. 시각은 유닉스 초이고 모르는 필드는 무시한다.
+
+| 필드 | 뜻 |
+|---|---|
+| `id` | 영문자·숫자·`.`·`_`·`-`로 된 1~64자(영문자나 숫자로 시작, APT 인증 파일의 로그인이 된다) |
+| `customer`, `level` | 고객 이름(1~200자), `standard`·`premium` |
+| `metric`, `quantity` | 세는 기준 `node`(위트니스가 아닌 노드 수) 또는 `core`(물리 코어), 수량(1 이상) |
+| `term` | `subscription`(구독형: `expires_at`이 있어야 한다) 또는 `perpetual`(영구형: `expires_at` 없음, `support_until`이 있어야 한다) |
+| `issued_at`, `starts_at` | 발급 시각, 권리가 시작하는 시각(없으면 `issued_at`) |
+| `expires_at` | 구독형의 끝(시작보다 뒤, 9999-12-31T23:59:59Z를 넘지 않는다) |
+| `support_until` | 업데이트·지원 권리의 끝(구독형은 없으면 `expires_at`) |
+| `cluster_id` | 있으면 이 클러스터에서만 쓴다(아래 "클러스터 ID", `sha256:`을 붙여도 받는다) |
+| `replaces` | 이 키가 시작하는 날 내릴 옛 키 id들(갱신·증설 — 겹친 동안 두 번 세지 않는다, 최대 64개) |
+
+옛 키 `opl1.…`(계획 33)도 그대로 받는다: `metric=node`, `term=subscription`, `starts_at=issued_at`으로 읽는다.
+
+### 권리 계산
+
+- **쌓기.** 키는 여러 개 넣을 수 있고, 권리는 지금 유효한 키 수량의 합이다. 키마다 상태가 있다: `active`(센다),
+  `pending`(아직 시작 전), `expired`(끝남), `replaced`(새 키의 `replaces`로 내려감), `wrong_cluster`(다른 클러스터에 묶임),
+  `wrong_metric`(다른 기준), `invalid`(형식·서명이 맞지 않음 — 공개 키가 다른 빌드로 바꾼 경우).
+- **기준 하나.** 클러스터는 한 기준으로만 센다(처음 넣은 키의 기준). 다른 기준의 키를 넣으면 **409**
+  `license_metric_mismatch`("this cluster counts nodes; the key counts cores"), 같은 id가 이미 있으면 **409**
+  `license_exists`, 형식·서명이 틀리거나 이미 끝났거나 다른 클러스터에 묶인 키는 **400** `invalid_subscription_key`다.
+- **코어 세기.** 위트니스가 아닌 노드마다 `max(물리 코어, 16 × CPU 소켓)`의 합. 물리 코어는 노드 토폴로지의 온라인 CPU에서
+  하이퍼스레드 형제를 뺀 수다. 토폴로지를 모르는 노드(옛 orbivisord 등)는 소켓 1, 논리 CPU 수로 센다.
+- **상태.** 키가 없으면 `none`, 쓸 키가 없으면 `invalid`, 유효한 키가 없고 끝난 키가 있으면 `expired`, 사용이 권리보다
+  많으면 `over_limit`(같으면 괜찮다), 그 밖은 `active`다. 저장소의 개발 키로 검증된 키는 `development: true`다.
+- **앞으로의 부족.** 앞으로 키가 끝나거나 내려가 권리가 지금 사용보다 작아지는 날을 `shortfalls`로 미리 보인다.
+
+### 유예와 막는 것
+
+부족(`over_limit`·`expired`)이 시작된 때부터 **30일은 유예**다. 그 시각은 저장하지 않고 키의 시작·끝·대체 시각과 노드가
+합류한 시각(노드 id의 시각)으로 거꾸로 계산한다(가장 이른 키의 시작보다 앞으로는 가지 않는다). 유예가 지나면 두 가지만 막는다:
+
+1. **노드 더하기.** 위트니스가 아닌 새 노드의 `POST /api/v1/cluster/join`이 **409** `license_exceeded`("the license has been
+   short since … and the 30-day grace period is over; …")다. 위트니스와 다시 합류하는 같은 노드는 막지 않는다.
+   `GET /api/v1/license/join-check?sockets=2&cores=48[&witness=true]`가 미리 알려 준다(`allowed`, `after`, `shortfall`).
+2. **enterprise 업데이트.** 채널이 enterprise이면 APT 인증 파일을 쓰지 않고(있으면 지운다) `POST /api/v1/nodes/{node}/upgrade`가
+   **409** `license_required`다. 영구형만 있으면 `support_until` + 30일 뒤부터 같다. 빌드 날짜가 모든 영구형 키의
+   `support_until`보다 뒤이고 구독형 권리가 없으면 상태에 `build_after_support`(경고)가 선다.
+
+키가 하나도 없는 클러스터는 아무것도 막지 않는다(지금까지와 같다).
+
+### API와 웹
+
+- `GET /api/v1/license`(로그인한 누구나): 상태, 기준, `used`/`entitled`, 고객·수준, 가장 이른 끝 `ends_at`, `over_since`·
+  `grace_until`·`join_blocked`, `updates_until`·`updates_blocked`, `shortfalls`, 키 목록(id·수량·형태·기간·상태·지문 —
+  키 문자열은 돌려주지 않는다), 노드별 세기, `cluster_id`.
+- admin만: `POST /api/v1/license/keys/preview`(`{"key":"opl2.…"}` → `ok`, 넣기 전후 `before`·`after`, 내릴 키 `retires`, 안 되면
+  `code`·`error`), `POST /api/v1/license/keys`(넣기), `DELETE /api/v1/license/keys/{id 또는 지문}`(없으면 404),
+  `GET /api/v1/license/report`.
+- 옛 경로 `GET`·`PUT`·`DELETE /api/v1/subscription`은 그대로다(`GET`은 노드 기준일 때 `nodes`·`used_nodes`를, 코어 기준이면
+  `nodes` 없이 돌려준다).
+- 키 문자열은 클러스터 설정(`Settings.spec.licenses`)에 저장하지만 API(설정 응답, watch, 변경 기록, AI 도구)로는 내보내지
+  않는다. 감사 로그와 orbivisord 로그에는 키 id만 남는다.
+- **웹.** 관리 › 라이선스(`/settings/license` — 설정 목차의 한 항목, 옛 `/settings/subscription`은 넘긴다): 요약(상태·기준·
+  사용/권리·끝·유예·업데이트), 부족 경고, 키 표(admin은 지우기), 키 넣기(붙여 넣기·파일 고르기·끌어 놓기 → "미리 보기"로
+  "이 키를 넣으면" 바뀌는 것을 본 뒤 "키 넣기"), 클러스터 ID 복사, 사용 보고서 내려받기. 상태가 `active`가 아니거나 30일
+  안에 키가 끝나거나 권리가 모자라게 되면 홈의 "살펴볼 것"에 안내가 선다("7일 동안 숨기기").
+- **옛 노드.** 키 넣기·지우기(옛 `PUT`·`DELETE /subscription` 포함)는 모든 노드가 기능 `license-keys`를 알 때만 된다. 아니면
+  **409** `cluster_upgrading` — 롤링 업그레이드를 끝낸 뒤 쓴다. enterprise 채널, 텔레메트리 바꾸기도 옛 노드가 있으면 409다.
+
+### 클러스터 ID와 사용 보고서
+
+- **클러스터 ID**는 클러스터 CA 인증서의 SHA-256 16진수 64자다(`cluster status`의 `ca_fingerprint`에서 `sha256:`을 뺀 것).
+  폐쇄망에서도 공급자에게 이 값을 보내면 그 클러스터에만 쓰는 키(`cluster_id`)를 받는다. CA를 새로 만들면 ID가 바뀌므로 묶인
+  키를 다시 받아야 한다.
+- **사용 보고서**(`GET /api/v1/license/report`, `orbivisorctl license report`)는 `{"payload","signature","certificate"}`다.
+  `payload`는 JSON(`schema` 1, `cluster_id`, `cluster`, `generated_at`, `version`, `state`, `metric`, `used_nodes`, `used_cores`,
+  `entitled`, 키 id·상태, 노드별 소켓·코어)의 base64, `signature`는 그 바이트에 대한 클러스터 CA 키의 ECDSA P-256 SHA-256
+  서명(DER)의 base64, `certificate`는 클러스터 CA 인증서 PEM이다. 공급자는 이렇게 확인한다:
+
+  ```bash
+  jq -r .payload usage.json | base64 -d > payload.json
+  jq -r .signature usage.json | base64 -d > payload.sig
+  jq -r .certificate usage.json | openssl x509 -pubkey -noout > ca.pub
+  openssl dgst -sha256 -verify ca.pub -signature payload.sig payload.json   # Verified OK
   ```
-  # managed by opld; edits are overwritten
-  machine apt.example.com login <구독 id> password <키 문자열의 SHA-256 16진수>
-  ```
 
-  `machine`은 `apt_url`의 호스트(포트가 있으면 `호스트:포트`)다. 프로토콜 없는 `machine` 항목을 apt는 https에만 쓰므로
-  `apt_url`이 `http://`면 인증이 가지 않는다. 다른 채널로 바꾸거나 키를 지우면 orbivisord가 쓴 파일을 지운다(첫 줄의 표시가
-  없는 파일은 소스 파일처럼 건드리지 않고 경고만). 구독이 만료되거나 노드 수를 넘어도 채널과 인증 파일은 그대로다.
-  저장소가 거절하면(401 등) `node updates`의 확인 오류에 보인다. 저장소 쪽에서 인증을 확인하는 일(예: 웹 서버가
-  사용자 이름을 구독 id로, 비밀번호를 발급한 키의 SHA-256으로 확인하고 만료된 구독을 거절)은 Orbivisor 밖이다.
-- **옛 노드.** 구독 넣기·지우기, enterprise 채널, 텔레메트리 바꾸기(`reset-id` 포함)는 모든 노드(위트니스 포함)가 이 orbivisord 빌드와
-  같거나 새 버전일 때만 된다. 아니면 **409** `cluster_upgrading`("some nodes run an older Orbivisor (node3); …"):
-  옛 orbivisord는 이 새 값이 든 설정을 풀지 못한다. 롤링 업그레이드를 끝낸 뒤 쓴다.
+### enterprise 채널
 
-**키 발급.** 발급 도구 `orbivisor-license`는 패키지에 넣지 않는다. 발급하는 쪽에서 저장소를 빌드해 쓴다.
+`updates.channel=enterprise`는 라이선스가 `active`일 때만 바꿀 수 있다(아니면 **400** `subscription_required`, 이미
+enterprise여도 다시 보내면 검사한다). 채널이 enterprise이고 업데이트가 막히지 않았으면 노드마다 orbivisord가 소스 파일
+(`Components: enterprise`)과 함께 APT 인증 파일 `/etc/apt/auth.conf.d/oplite.conf`(0600)를 쓴다:
+
+```
+# managed by opld; edits are overwritten
+machine apt.example.com login <키 id> password <키 문자열의 SHA-256 16진수>
+```
+
+키는 `active`인 첫 키(없으면 끝났거나 시작 전이거나 대체된 키 — 유예 동안)다. `machine`은 `apt_url`의 호스트(포트가 있으면
+`호스트:포트`)다. 프로토콜 없는 `machine` 항목을 apt는 https에만 쓰므로 `apt_url`이 `http://`면 인증이 가지 않는다. 다른 채널로
+바꾸거나 키를 지우거나 유예가 끝나면 orbivisord가 쓴 파일을 지운다(주기 확인 때 다시 맞춘다. 첫 줄의 표시가 없는 파일은
+건드리지 않고 경고만). 저장소가 거절하면(401 등) `node updates`의 확인 오류에 보인다. 저장소 쪽 인증 확인은 Orbivisor 밖이다.
+
+### 키 발급
+
+발급 도구 `orbivisor-license`는 패키지에 넣지 않는다. 발급하는 쪽에서 저장소를 빌드해 쓴다.
 
 ```bash
 cargo build --release -p orbivisor-api --bin orbivisor-license
 # 발급 키 쌍(한 번). 비밀 키(PKCS#8 base64 한 줄)는 --out 파일(0600, 있으면 거절)에, 공개 키 base64는 표준 출력에
 target/release/orbivisor-license keygen --out license.key
-# 키 발급: 표준 출력에 opl1.… 한 줄(--issued-at <유닉스 초>로 발급 시각을 정할 수 있다. 기본은 지금)
+# 노드 기준 구독형 1년
 target/release/orbivisor-license issue --key license.key --id acme-2026 --customer 'Acme Corp' \
-    --level premium --nodes 3 --days 365
+    --level premium --metric node --quantity 3 --days 365
+# 코어 기준 영구형(유지보수 2027-12-31까지), 이 클러스터에만
+target/release/orbivisor-license issue --key license.key --id acme-perp --customer 'Acme Corp' \
+    --metric core --quantity 64 --term perpetual --support-until 2027-12-31 --cluster-id <클러스터 ID>
+# 갱신: 새 키가 2027-01-01에 시작하며 acme-2026을 내린다
+target/release/orbivisor-license issue --key license.key --id acme-2027 --customer 'Acme Corp' \
+    --metric node --quantity 4 --starts-at 2027-01-01 --days 365 --replaces acme-2026
 # 비밀 키 파일의 공개 키(ORBIVISOR_LICENSE_KEYS의 항목)를 다시 보기
 target/release/orbivisor-license pubkey --key license.key
 ```
 
-`issue`는 `--nodes`·`--days`가 1 이상인지 먼저 보고("orbivisor-license: --days must be at least 1"), 내용이 키 규칙에 맞지
-않으면 "orbivisor-license: invalid license: id must be …"처럼 멈춘다. `keygen`은 쓰다가 실패하면 만든 파일을 지운다.
+- `--nodes N`은 `--metric node --quantity N`의 옛 이름이다(이제 opl2를 낸다). 이 판보다 오래된 클러스터에 줄 키는
+  `--format opl1`(노드 기준 구독형만)로 낸다.
+- 시각(`--starts-at`, `--support-until`)은 `YYYY-MM-DD`(UTC 자정)나 유닉스 초, `--days`는 시작부터의 날 수다(구독형은 필수,
+  영구형은 `--support-until` 대신 쓸 수 있다). `--issued-at <유닉스 초>`로 발급 시각을 정한다(기본은 지금). `--replaces`는
+  여러 번 또는 쉼표로 준다.
+- 틀리면 멈춘다: "give --quantity (or --nodes)", "--days must be at least 1", "give --days for a subscription", "give
+  --support-until (or --days) for a perpetual key", 내용이 키 규칙에 맞지 않으면 "invalid license: …".
 
-빌드 값 `ORBIVISOR_LICENSE_KEYS`(base64 공개 키를 쉼표로)를 주고 빌드한 orbivisord만 그 키로 서명한 구독 키를 믿는다. 주지
-않으면 저장소의 개발 키(`crates/orbivisor-types/keys/dev-license.pub`) 하나를 믿는데, 그 비밀 키가 시험 견본
+**빌드 값.** `ORBIVISOR_LICENSE_KEYS`(base64 공개 키를 쉼표로)를 주고 빌드한 orbivisord만 그 키로 서명한 라이선스 키를 믿는다.
+주지 않으면 저장소의 개발 키(`crates/orbivisor-types/keys/dev-license.pub`) 하나를 믿는데, 그 비밀 키가 시험 견본
 (`crates/orbivisor-types/tests/fixtures/dev-license.key`)으로 저장소에 있어 누구나 키를 만들 수 있다. 그래서 정식 패키지는
-반드시 `ORBIVISOR_LICENSE_KEYS`를 주고(위 "저장소 만들기"처럼 `cargo build`와 `build-deb.sh`에 함께), `build-deb.sh`는 이 값이
-없으면 `ORBIVISOR_DEV_LICENSE=1`(개발 패키지, CI의 패키지가 이렇다)이 아닌 한 "build-deb: ORBIVISOR_LICENSE_KEYS is not set; …"로
-멈춘다. 값이 있으면 세 가지를 더 본다: 쉼표로 나눈 항목마다 정규 base64(44자, `=` 끝)로 푼 32바이트 Ed25519 공개
-키인지("build-deb: ORBIVISOR_LICENSE_KEYS entry is not a base64 Ed25519 public key: …")와 그런 항목이 하나 이상인지(공백·쉼표뿐이면
-"build-deb: ORBIVISOR_LICENSE_KEYS has no keys"), 개발 키가 들어 있지 않은지("… contains the development
-key; use ORBIVISOR_DEV_LICENSE=1 for a development package"), orbivisord 바이너리에 그 값이 그대로 들어 있는지(같은 값으로
-빌드했는지, "build-deb: orbivisord was not built with this ORBIVISOR_LICENSE_KEYS"). 그래도 개발 키를 넣고 빌드한 바이너리는 그
-키로 검증한 구독을 개발용으로 보인다. 빌드 값이 공백뿐이면 없는 것과 같지만(개발 키), 쉼표처럼 공백이 아닌 글자가 있는데
-풀리는 키가 없으면 개발 키로 떨어지지 않고 어떤 구독 키도 믿지 않는다. 발급 키를
-바꿀 때는 옛 공개 키와 새 공개 키를 함께 넣으면 이미 낸 키도 계속 풀린다. 이 키를 믿지 않는 빌드로 올리면 저장된 키는
-`invalid`가 된다.
+반드시 `ORBIVISOR_LICENSE_KEYS`를 주고(`cargo build`와 `build-deb.sh`에 함께), `build-deb.sh`는 이 값이 없으면
+`ORBIVISOR_DEV_LICENSE=1`(개발 패키지, CI의 패키지가 이렇다)이 아닌 한 "build-deb: ORBIVISOR_LICENSE_KEYS is not set; …"로
+멈춘다. 값이 있으면 항목마다 정규 base64 32바이트 Ed25519 공개 키인지, 하나 이상인지, 개발 키가 없는지, orbivisord 바이너리에
+그 값이 그대로 들어 있는지 본다. 빌드 값이 공백뿐이면 없는 것과 같지만, 공백이 아닌 글자가 있는데 풀리는 키가 없으면 어떤
+키도 믿지 않는다. 발급 키를 바꿀 때는 옛 공개 키와 새 공개 키를 함께 넣으면 이미 낸 키도 계속 풀린다.
 
-**텔레메트리.** 기본으로 꺼져 있다. 켜면 클러스터 리더가 하루에 한 번 사용 보고(수와 버전만)를 보낸다.
+정식 빌드는 **`ORBIVISOR_BUILD_DATE`**(유닉스 초, 없으면 `SOURCE_DATE_EPOCH`)도 `cargo build`에 준다
+(예: `ORBIVISOR_BUILD_DATE=$(date +%s)`). 영구형 키의 유지보수 기간 뒤에 만든 빌드를 알아보는 데 쓴다. 값이 없는 개발
+빌드는 이 검사를 하지 않는다.
+
+## 텔레메트리
+
+기본으로 꺼져 있다. 켜면 클러스터 리더가 하루에 한 번 사용 보고(수와 버전만)를 보낸다.
 
 ```bash
 orbivisorctl telemetry preview                     # admin. 지금 보낼 JSON 그대로(꺼져 있어도)
@@ -149,7 +226,7 @@ orbivisorctl telemetry reset-id                    # 보고 id를 새로 만든�
   GiB로 내림)는 위트니스를 뺀 노드, `vms.running`은 지금 도는 VM, `vms.ha`는 HA를 켠 VM이다. `pools`는 백엔드 종류
   (`dir`, `nfs`, `lvm-thin`, `zfs`, `rbd`, `lvm-shared`), `networks`는 VXLAN이면 `vxlan`, 아니고 VLAN 태그가 있으면
   `vlan`, 그 밖은 `bridge`, `imports`는 가져오기의 원본 종류(`ova`, `esxi`)별 수다. `subscription`은 서명이 맞는
-  구독 키의 수준(만료돼도), 키가 없거나 서명이 맞지 않으면 `none`이다.
+  라이선스 키의 수준(끝나도), 키가 없거나 서명이 맞지 않으면 `none`이다.
 
 설정(노드마다, 생략하면 아래 기본값):
 

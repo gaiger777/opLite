@@ -358,5 +358,9 @@
 1 4bb36c370e876a7cf75e2fe32d76886345d7ee26e2ad54647a0f457b484de01e
 # 계획 120: 미리보기 응답(BackupJobPreview·PlacementRulePreview·PathCheck)과 요청 스키마, 경보 capacity_runway의 value(남은 날 — 있던 칸) — 저장하지 않는 응답·있던 칸만 → 같은 번호
 1 0fee0d35de6170cb18087105a21e7db6b6ab3658e4b2533ff3ffafc7fae5f7e7
+# 계획 119: 설정 licenses(라이선스 키 목록, 기능 license-keys로 막힘 — 비면 안 씀), 라이선스 API 응답 스키마 — 옛 판이 그대로 읽음
+1 7b5fab9e35e9d479700067c79d89db1086a086a3fa2861afc466205909a5ec17
 # 계획 121: Task volume-move·vm-migrate pools·취소 레이블, 볼륨·VM 디스크·실행 디스크의 shared(거짓이면 안 씀), 정리 기록 역할 move·source, 응답 MovePlan — 새 변형·칸은 기능 disk-move·shared-disks로 막음 → 같은 번호
 1 23b27e37a238943df2d8582e7c9a0e7321fa5bb70f8177a9cd57bd1c76d00503
+# 계획 119와 121을 합침(각각 위 줄) → 같은 번호
+1 1ccf6b320d677f64cafc071491da18365b33315246015eff9736c082346798c2

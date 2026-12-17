@@ -208,8 +208,8 @@
       "settings-roles": {
         "how": "역할은 권한의 묶음입니다. 사용자·그룹에 범위와 함께 줍니다."
       },
-      "settings-subscription": {
-        "how": "구독 키를 넣으면 업데이트와 지원을 받습니다."
+      "settings-license": {
+        "how": "라이선스 키를 넣으면 enterprise 업데이트와 지원을 받습니다. 키는 합해지고, 라이선스 때문에 VM이 멈추지 않습니다."
       },
       "settings-tokens": {
         "how": "API 토큰은 스크립트가 쓰는 키입니다. 권한을 좁히고 만료를 두세요."

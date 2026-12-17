@@ -438,6 +438,7 @@ fn public(mut event: WatchEvent, writer: bool) -> WatchEvent {
             && let Some(spec) = resource.spec.as_object_mut()
         {
             spec.remove("subscription");
+            spec.remove("licenses");
             // 이미지 카탈로그의 URL은 받기 Task의 URL처럼 늘 가린다(관리자는 `GET /image-catalog`로 본다).
             if let Some(images) = spec.get_mut("image_catalog").and_then(|v| v.as_array_mut()) {
                 for image in images {

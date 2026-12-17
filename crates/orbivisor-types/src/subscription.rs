@@ -1,6 +1,6 @@
-//! 구독 키. 오프라인으로 검증하는 서명된 문자열 `opl1.<payload>.<signature>`이다: payload는 JSON의
-//! base64url(패딩 없음), signature는 `opl1.<payload>` 바이트에 대한 Ed25519 서명의 base64url.
-//! 구독은 기능을 막지 않는다. 상태([`status`])는 읽을 때 지금 시각과 노드 수로 계산한다.
+//! 라이선스(구독) 키. 오프라인으로 검증하는 서명된 문자열 `opl2.<payload>.<signature>`(옛 판 `opl1`)이다: payload는
+//! JSON의 base64url(패딩 없음), signature는 `<접두사>.<payload>` 바이트에 대한 Ed25519 서명의 base64url.
+//! 키 하나는 권리 하나(기준 × 형태 × 수량)다. 여러 키를 합한 상태는 [`crate::license`]가 계산한다.
 
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
@@ -9,8 +9,12 @@ use ring::signature::{ED25519, Ed25519KeyPair, KeyPair, UnparsedPublicKey};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-/// 키 문자열의 접두사(형식 판)
+/// 옛 키 문자열의 접두사(형식 판 1)
 const PREFIX: &str = "opl1";
+/// 키 문자열의 접두사(형식 판 2, 계획 119)
+const PREFIX_V2: &str = "opl2";
+/// 한 키가 대체할 수 있는 옛 키 수의 상한
+pub const MAX_REPLACES: usize = 64;
 
 /// 만료 시각의 상한(9999-12-31T23:59:59Z)
 pub const MAX_EXPIRES_AT: u64 = 253_402_300_799;
@@ -36,7 +40,47 @@ impl Level {
     }
 }
 
-/// 키에 서명해 담는 내용. 모르는 필드는 무시한다(나중 판이 더할 수 있게).
+/// 권리를 세는 기준
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema), schema(as = LicenseMetric))]
+#[serde(rename_all = "lowercase")]
+pub enum Metric {
+    /// 위트니스가 아닌 노드 수
+    Node,
+    /// 위트니스가 아닌 노드의 물리 코어 수 합(소켓당 최소 16)
+    Core,
+}
+
+impl Metric {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Metric::Node => "node",
+            Metric::Core => "core",
+        }
+    }
+}
+
+/// 키의 형태
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema), schema(as = LicenseTerm))]
+#[serde(rename_all = "lowercase")]
+pub enum Term {
+    /// 시작·끝 날짜가 있다. 끝까지 기능·지원·업데이트.
+    Subscription,
+    /// 사용 기한이 없다. `support_until`까지 지원·업데이트.
+    Perpetual,
+}
+
+impl Term {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Term::Subscription => "subscription",
+            Term::Perpetual => "perpetual",
+        }
+    }
+}
+
+/// 옛 판(`opl1`) 키에 서명해 담는 내용. 모르는 필드는 무시한다(나중 판이 더할 수 있게).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LicensePayload {
     /// 키 id(1~64자, 영문자·숫자·`.`·`_`·`-`, 영문자나 숫자로 시작)
@@ -52,25 +96,43 @@ pub struct LicensePayload {
     pub expires_at: u64,
 }
 
+/// 키 id가 안전한 모양인지: 1~64자, 영문자·숫자·`.`·`_`·`-`, 영문자나 숫자로 시작.
+/// id는 인증 파일·명령 출력에 그대로 들어가므로 안전한 문자만 받는다.
+pub fn valid_id(id: &str) -> bool {
+    let id = id.as_bytes();
+    id.first().is_some_and(u8::is_ascii_alphanumeric)
+        && id.len() <= 64
+        && id
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+fn check_id_and_customer(id: &str, customer: &str) -> Result<(), KeyError> {
+    if !valid_id(id) {
+        return Err(KeyError::Format(
+            "id must be 1-64 letters, digits, '.', '_' or '-' and start with a letter or digit"
+                .into(),
+        ));
+    }
+    let len = customer.chars().count();
+    if !(1..=200).contains(&len) {
+        return Err(KeyError::Format("customer must be 1-200 characters".into()));
+    }
+    Ok(())
+}
+
+/// 클러스터 ID의 정규 모양: 클러스터 CA 인증서 SHA-256의 16진수 소문자 64자. `sha256:`을 붙인 모양(`cluster status`의
+/// `ca_fingerprint`)과 대문자도 받는다. 모양이 틀리면 None.
+pub fn normalize_cluster_id(text: &str) -> Option<String> {
+    let text = text.trim();
+    let hex = text.strip_prefix("sha256:").unwrap_or(text);
+    (hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
+        .then(|| hex.to_ascii_lowercase())
+}
+
 impl LicensePayload {
     fn validate(&self) -> Result<(), KeyError> {
-        // id는 인증 파일·명령 출력에 그대로 들어가므로 안전한 문자만 받는다.
-        let id = self.id.as_bytes();
-        let safe = id.first().is_some_and(u8::is_ascii_alphanumeric)
-            && id.len() <= 64
-            && id
-                .iter()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'));
-        if !safe {
-            return Err(KeyError::Format(
-                "id must be 1-64 letters, digits, '.', '_' or '-' and start with a letter or digit"
-                    .into(),
-            ));
-        }
-        let len = self.customer.chars().count();
-        if !(1..=200).contains(&len) {
-            return Err(KeyError::Format("customer must be 1-200 characters".into()));
-        }
+        check_id_and_customer(&self.id, &self.customer)?;
         if self.nodes == 0 {
             return Err(KeyError::Format("nodes must be at least 1".into()));
         }
@@ -88,20 +150,161 @@ impl LicensePayload {
     }
 }
 
-/// 서명이 맞는 키의 내용
+/// `opl2` 키에 서명해 담는 내용(계획 119). 시각은 유닉스 초. 모르는 필드는 무시한다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LicensePayloadV2 {
+    pub id: String,
+    pub customer: String,
+    pub level: Level,
+    pub metric: Metric,
+    /// 노드 수나 코어 수(1 이상)
+    pub quantity: u32,
+    pub term: Term,
+    pub issued_at: u64,
+    /// 권리가 시작하는 때. 없으면 `issued_at`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub starts_at: Option<u64>,
+    /// 구독형의 끝(그때부터 권리 없음). 영구형은 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<u64>,
+    /// 영구형의 유지보수 끝(그때까지 만든 빌드로 업데이트). 구독형은 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub support_until: Option<u64>,
+    /// 이 클러스터에서만 유효([`normalize_cluster_id`]). 없으면 어느 클러스터든.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cluster_id: Option<String>,
+    /// 이 키가 시작하는 날 내리는 옛 키의 id
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub replaces: Vec<String>,
+}
+
+impl LicensePayloadV2 {
+    fn validate(&self) -> Result<License, KeyError> {
+        check_id_and_customer(&self.id, &self.customer)?;
+        if self.quantity == 0 {
+            return Err(KeyError::Format("quantity must be at least 1".into()));
+        }
+        let starts_at = self.starts_at.unwrap_or(self.issued_at);
+        let capped = |at: u64, name: &str| {
+            if at > MAX_EXPIRES_AT {
+                Err(KeyError::Format(format!(
+                    "{name} must not be after 9999-12-31T23:59:59Z"
+                )))
+            } else {
+                Ok(())
+            }
+        };
+        capped(starts_at, "starts_at")?;
+        match self.term {
+            Term::Subscription => {
+                let Some(expires_at) = self.expires_at else {
+                    return Err(KeyError::Format(
+                        "a subscription key needs expires_at".into(),
+                    ));
+                };
+                capped(expires_at, "expires_at")?;
+                if expires_at <= starts_at {
+                    return Err(KeyError::Format(
+                        "expires_at must be after starts_at".into(),
+                    ));
+                }
+                if self.support_until.is_some() {
+                    return Err(KeyError::Format(
+                        "support_until is only for perpetual keys".into(),
+                    ));
+                }
+            }
+            Term::Perpetual => {
+                if self.expires_at.is_some() {
+                    return Err(KeyError::Format("a perpetual key has no expires_at".into()));
+                }
+                let Some(support) = self.support_until else {
+                    return Err(KeyError::Format(
+                        "a perpetual key needs support_until".into(),
+                    ));
+                };
+                capped(support, "support_until")?;
+                if support <= starts_at {
+                    return Err(KeyError::Format(
+                        "support_until must be after starts_at".into(),
+                    ));
+                }
+            }
+        }
+        let cluster_id = match &self.cluster_id {
+            None => None,
+            Some(c) => Some(normalize_cluster_id(c).ok_or_else(|| {
+                KeyError::Format("cluster_id must be the 64 hex digits of a cluster ID".into())
+            })?),
+        };
+        if self.replaces.len() > MAX_REPLACES {
+            return Err(KeyError::Format(format!(
+                "replaces may list at most {MAX_REPLACES} keys"
+            )));
+        }
+        for (i, old) in self.replaces.iter().enumerate() {
+            if !valid_id(old) {
+                return Err(KeyError::Format(format!(
+                    "replaces has an invalid key id {old:?}"
+                )));
+            }
+            if *old == self.id || self.replaces[..i].contains(old) {
+                return Err(KeyError::Format(format!(
+                    "replaces must not repeat a key id or name the key itself ({old})"
+                )));
+            }
+        }
+        Ok(License {
+            id: self.id.clone(),
+            customer: self.customer.clone(),
+            level: self.level,
+            metric: self.metric,
+            quantity: self.quantity,
+            term: self.term,
+            issued_at: self.issued_at,
+            starts_at,
+            expires_at: self.expires_at,
+            support_until: self.support_until,
+            cluster_id,
+            replaces: self.replaces.clone(),
+            format: 2,
+            development: false,
+        })
+    }
+}
+
+/// 서명이 맞는 키의 내용(두 판 공통). `opl1`은 `metric=node, term=subscription, starts_at=issued_at`이다.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct License {
     pub id: String,
     pub customer: String,
     pub level: Level,
-    pub nodes: u32,
+    pub metric: Metric,
+    pub quantity: u32,
+    pub term: Term,
     pub issued_at: u64,
-    pub expires_at: u64,
+    pub starts_at: u64,
+    /// 구독형의 끝. 영구형은 None.
+    pub expires_at: Option<u64>,
+    /// 영구형의 유지보수 끝. 구독형은 None.
+    pub support_until: Option<u64>,
+    /// 묶인 클러스터 ID(정규 모양)
+    pub cluster_id: Option<String>,
+    pub replaces: Vec<String>,
+    /// 키 형식 판(1·2)
+    pub format: u8,
     /// 저장소의 개발 키로 검증됨
     pub development: bool,
 }
 
-#[derive(Debug, Error, PartialEq, Eq)]
+impl License {
+    /// 노드 기준 키의 노드 수 한도(옛 `opl1`의 `nodes`). 코어 기준이면 None.
+    pub fn nodes(&self) -> Option<u32> {
+        (self.metric == Metric::Node).then_some(self.quantity)
+    }
+}
+
+#[derive(Debug, Clone, Error, PartialEq, Eq)]
 pub enum KeyError {
     #[error("malformed subscription key: {0}")]
     Format(String),
@@ -164,10 +367,10 @@ pub fn verify(key: &str, keys: &[PublicKey]) -> Result<License, KeyError> {
     let parts: Vec<&str> = key.split('.').collect();
     let [prefix, payload, sig] = parts[..] else {
         return Err(KeyError::Format(
-            "expected opl1.<payload>.<signature>".into(),
+            "expected opl2.<payload>.<signature>".into(),
         ));
     };
-    if prefix != PREFIX {
+    if prefix != PREFIX && prefix != PREFIX_V2 {
         return Err(KeyError::Format(format!("unknown prefix {prefix:?}")));
     }
     let json = URL_SAFE_NO_PAD
@@ -176,7 +379,7 @@ pub fn verify(key: &str, keys: &[PublicKey]) -> Result<License, KeyError> {
     let sig = URL_SAFE_NO_PAD
         .decode(sig)
         .map_err(|_| KeyError::Format("signature is not base64url".into()))?;
-    let signed = &key[..PREFIX.len() + 1 + payload.len()];
+    let signed = &key[..prefix.len() + 1 + payload.len()];
     let signer = keys
         .iter()
         .find(|k| {
@@ -185,40 +388,64 @@ pub fn verify(key: &str, keys: &[PublicKey]) -> Result<License, KeyError> {
                 .is_ok()
         })
         .ok_or(KeyError::Signature)?;
-    let p: LicensePayload = serde_json::from_slice(&json)
-        .map_err(|e| KeyError::Format(format!("payload is not valid JSON: {e}")))?;
-    p.validate()?;
-    Ok(License {
-        id: p.id,
-        customer: p.customer,
-        level: p.level,
-        nodes: p.nodes,
-        issued_at: p.issued_at,
-        expires_at: p.expires_at,
-        development: signer.development,
-    })
+    let bad_json =
+        |e: serde_json::Error| KeyError::Format(format!("payload is not valid JSON: {e}"));
+    let mut license = if prefix == PREFIX {
+        let p: LicensePayload = serde_json::from_slice(&json).map_err(bad_json)?;
+        p.validate()?;
+        License {
+            id: p.id,
+            customer: p.customer,
+            level: p.level,
+            metric: Metric::Node,
+            quantity: p.nodes,
+            term: Term::Subscription,
+            issued_at: p.issued_at,
+            starts_at: p.issued_at,
+            expires_at: Some(p.expires_at),
+            support_until: None,
+            cluster_id: None,
+            replaces: Vec::new(),
+            format: 1,
+            development: false,
+        }
+    } else {
+        let p: LicensePayloadV2 = serde_json::from_slice(&json).map_err(bad_json)?;
+        p.validate()?
+    };
+    license.development = signer.development;
+    Ok(license)
 }
 
-/// 키를 풀고 만료(`now >= expires_at`)까지 확인한다. 새로 넣는 키에 쓴다.
+/// 키를 풀고 만료(구독형의 `now >= expires_at`)까지 확인한다. 새로 넣는 키에 쓴다. 영구형은 만료되지 않는다.
 pub fn parse(key: &str, keys: &[PublicKey], now: u64) -> Result<License, KeyError> {
     let license = verify(key, keys)?;
-    if now >= license.expires_at {
-        return Err(KeyError::Expired(license.expires_at));
+    if let Some(expires_at) = license.expires_at
+        && now >= expires_at
+    {
+        return Err(KeyError::Expired(expires_at));
     }
     Ok(license)
 }
 
-/// PKCS#8(v2) Ed25519 비밀 키로 키 문자열을 만든다. 내용 검사는 [`verify`]와 같다.
+/// PKCS#8(v2) Ed25519 비밀 키로 옛 판(`opl1`) 키 문자열을 만든다. 내용 검사는 [`verify`]와 같다.
 pub fn sign(pkcs8: &[u8], license: &LicensePayload) -> Result<String, KeyError> {
     license.validate()?;
     let json = serde_json::to_vec(license).map_err(|e| KeyError::Format(e.to_string()))?;
-    sign_bytes(pkcs8, &json)
+    sign_bytes(pkcs8, PREFIX, &json)
 }
 
-fn sign_bytes(pkcs8: &[u8], json: &[u8]) -> Result<String, KeyError> {
+/// PKCS#8(v2) Ed25519 비밀 키로 `opl2` 키 문자열을 만든다. 내용 검사는 [`verify`]와 같다.
+pub fn sign_v2(pkcs8: &[u8], license: &LicensePayloadV2) -> Result<String, KeyError> {
+    license.validate()?;
+    let json = serde_json::to_vec(license).map_err(|e| KeyError::Format(e.to_string()))?;
+    sign_bytes(pkcs8, PREFIX_V2, &json)
+}
+
+fn sign_bytes(pkcs8: &[u8], prefix: &str, json: &[u8]) -> Result<String, KeyError> {
     let pair = Ed25519KeyPair::from_pkcs8(pkcs8)
         .map_err(|_| KeyError::Format("not a PKCS#8 Ed25519 private key".into()))?;
-    let signed = format!("{PREFIX}.{}", URL_SAFE_NO_PAD.encode(json));
+    let signed = format!("{prefix}.{}", URL_SAFE_NO_PAD.encode(json));
     let sig = pair.sign(signed.as_bytes());
     Ok(format!("{signed}.{}", URL_SAFE_NO_PAD.encode(sig.as_ref())))
 }
@@ -303,47 +530,6 @@ pub struct SubscriptionInfo {
     pub development: Option<bool>,
 }
 
-/// 저장된 키의 상태. 키 없음 → none, 서명·형식 실패 → invalid, 만료 → expired,
-/// 노드 수 초과 → over_limit, 그 밖 active.
-pub fn status(
-    key: Option<&str>,
-    keys: &[PublicKey],
-    now: u64,
-    used_nodes: u32,
-) -> SubscriptionInfo {
-    let mut info = SubscriptionInfo {
-        state: SubscriptionState::None,
-        id: None,
-        customer: None,
-        level: None,
-        nodes: None,
-        used_nodes,
-        expires_at: None,
-        development: None,
-    };
-    let Some(key) = key else {
-        return info;
-    };
-    let Ok(license) = verify(key, keys) else {
-        info.state = SubscriptionState::Invalid;
-        return info;
-    };
-    info.state = if now >= license.expires_at {
-        SubscriptionState::Expired
-    } else if used_nodes > license.nodes {
-        SubscriptionState::OverLimit
-    } else {
-        SubscriptionState::Active
-    };
-    info.id = Some(license.id);
-    info.customer = Some(license.customer);
-    info.level = Some(license.level);
-    info.nodes = Some(license.nodes);
-    info.expires_at = Some(license.expires_at);
-    info.development = Some(license.development);
-    info
-}
-
 /// 유닉스 초의 UTC 날짜(RFC 3339 full-date, `YYYY-MM-DD`)
 pub fn date(at: u64) -> String {
     let t = time::OffsetDateTime::from_unix_timestamp(at.min(i64::MAX as u64) as i64)
@@ -380,7 +566,212 @@ mod tests {
     }
 
     fn dev_sign_json(json: &str) -> String {
-        sign_bytes(&decode_private_key(DEV_PRIVATE).unwrap(), json.as_bytes()).unwrap()
+        sign_bytes(
+            &decode_private_key(DEV_PRIVATE).unwrap(),
+            PREFIX,
+            json.as_bytes(),
+        )
+        .unwrap()
+    }
+
+    fn dev_sign_json_v2(json: &str) -> String {
+        sign_bytes(
+            &decode_private_key(DEV_PRIVATE).unwrap(),
+            PREFIX_V2,
+            json.as_bytes(),
+        )
+        .unwrap()
+    }
+
+    fn payload_v2() -> LicensePayloadV2 {
+        LicensePayloadV2 {
+            id: "acme-2027-a".into(),
+            customer: "Acme".into(),
+            level: Level::Standard,
+            metric: Metric::Core,
+            quantity: 64,
+            term: Term::Subscription,
+            issued_at: NOW - DAY,
+            starts_at: Some(NOW),
+            expires_at: Some(NOW + 365 * DAY),
+            support_until: None,
+            cluster_id: Some(format!("sha256:{}", "AB".repeat(32))),
+            replaces: vec!["acme-2026-a".into()],
+        }
+    }
+
+    fn dev_sign_v2(p: &LicensePayloadV2) -> String {
+        sign_v2(&decode_private_key(DEV_PRIVATE).unwrap(), p).unwrap()
+    }
+
+    #[test]
+    fn opl2_keys_round_trip() {
+        let key = dev_sign_v2(&payload_v2());
+        assert!(key.starts_with("opl2."));
+        let license = parse(&key, &dev_keys(), NOW).unwrap();
+        assert_eq!(
+            license,
+            License {
+                id: "acme-2027-a".into(),
+                customer: "Acme".into(),
+                level: Level::Standard,
+                metric: Metric::Core,
+                quantity: 64,
+                term: Term::Subscription,
+                issued_at: NOW - DAY,
+                starts_at: NOW,
+                expires_at: Some(NOW + 365 * DAY),
+                support_until: None,
+                // 정규 모양(소문자, 접두사 없음)으로 읽는다.
+                cluster_id: Some("ab".repeat(32)),
+                replaces: vec!["acme-2026-a".into()],
+                format: 2,
+                development: true,
+            }
+        );
+        assert_eq!(license.nodes(), None);
+        // starts_at이 없으면 발급 시각
+        let key = dev_sign_v2(&LicensePayloadV2 {
+            starts_at: None,
+            metric: Metric::Node,
+            quantity: 3,
+            cluster_id: None,
+            replaces: vec![],
+            ..payload_v2()
+        });
+        let license = verify(&key, &dev_keys()).unwrap();
+        assert_eq!(license.starts_at, NOW - DAY);
+        assert_eq!(license.nodes(), Some(3));
+        // 서명은 접두사까지 덮는다: opl2 서명을 opl1로 바꾸면 맞지 않는다.
+        let swapped = key.replacen("opl2.", "opl1.", 1);
+        assert_eq!(verify(&swapped, &dev_keys()), Err(KeyError::Signature));
+    }
+
+    #[test]
+    fn perpetual_keys_need_support_until_and_never_expire() {
+        let p = LicensePayloadV2 {
+            term: Term::Perpetual,
+            expires_at: None,
+            support_until: Some(NOW + 365 * DAY),
+            ..payload_v2()
+        };
+        let key = dev_sign_v2(&p);
+        // 유지보수가 끝나도 키는 유효하다(만료 없음).
+        let license = parse(&key, &dev_keys(), NOW + 3650 * DAY).unwrap();
+        assert_eq!(license.term, Term::Perpetual);
+        assert_eq!(license.expires_at, None);
+        assert_eq!(license.support_until, Some(NOW + 365 * DAY));
+        let pkcs8 = decode_private_key(DEV_PRIVATE).unwrap();
+        for (bad, why) in [
+            (
+                LicensePayloadV2 {
+                    support_until: None,
+                    ..p.clone()
+                },
+                "a perpetual key needs support_until",
+            ),
+            (
+                LicensePayloadV2 {
+                    expires_at: Some(NOW + DAY),
+                    ..p.clone()
+                },
+                "a perpetual key has no expires_at",
+            ),
+            (
+                LicensePayloadV2 {
+                    support_until: Some(NOW),
+                    ..p.clone()
+                },
+                "support_until must be after starts_at",
+            ),
+            (
+                LicensePayloadV2 {
+                    expires_at: None,
+                    ..payload_v2()
+                },
+                "a subscription key needs expires_at",
+            ),
+            (
+                LicensePayloadV2 {
+                    support_until: Some(NOW + DAY),
+                    ..payload_v2()
+                },
+                "support_until is only for perpetual keys",
+            ),
+            (
+                LicensePayloadV2 {
+                    expires_at: Some(NOW),
+                    ..payload_v2()
+                },
+                "expires_at must be after starts_at",
+            ),
+            (
+                LicensePayloadV2 {
+                    quantity: 0,
+                    ..payload_v2()
+                },
+                "quantity must be at least 1",
+            ),
+        ] {
+            assert_eq!(
+                sign_v2(&pkcs8, &bad),
+                Err(KeyError::Format(why.into())),
+                "{bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn opl2_binding_and_replaces_are_checked() {
+        let pkcs8 = decode_private_key(DEV_PRIVATE).unwrap();
+        for cluster in ["abc", &"g".repeat(64), &"a".repeat(63), "sha1:00"] {
+            let p = LicensePayloadV2 {
+                cluster_id: Some(cluster.into()),
+                ..payload_v2()
+            };
+            assert!(
+                matches!(sign_v2(&pkcs8, &p), Err(KeyError::Format(_))),
+                "{cluster}"
+            );
+        }
+        for replaces in [
+            vec!["acme-2027-a".to_string()],
+            vec!["a".into(), "a".into()],
+            vec!["bad id".into()],
+            (0..=MAX_REPLACES).map(|i| format!("k{i}")).collect(),
+        ] {
+            let p = LicensePayloadV2 {
+                replaces: replaces.clone(),
+                ..payload_v2()
+            };
+            assert!(
+                matches!(sign_v2(&pkcs8, &p), Err(KeyError::Format(_))),
+                "{replaces:?}"
+            );
+        }
+        assert_eq!(
+            normalize_cluster_id(&format!(" sha256:{} ", "0F".repeat(32))),
+            Some("0f".repeat(32))
+        );
+        // 서명은 맞지만 내용이 틀림(모르는 기준, 형태)
+        for json in [
+            r#"{"id":"a","customer":"c","level":"standard","metric":"socket","quantity":1,"term":"subscription","issued_at":1,"expires_at":2}"#,
+            r#"{"id":"a","customer":"c","level":"standard","metric":"node","quantity":1,"term":"lease","issued_at":1,"expires_at":2}"#,
+            r#"{"id":"a","customer":"c","level":"standard","nodes":1,"issued_at":1,"expires_at":2}"#,
+        ] {
+            assert!(
+                is_format(verify(&dev_sign_json_v2(json), &dev_keys())),
+                "{json}"
+            );
+        }
+        // 모르는 필드는 무시한다.
+        let json = r#"{"id":"a","customer":"c","level":"premium","metric":"node","quantity":2,"term":"subscription","issued_at":1,"expires_at":2,"support_until":null,"cluster_id":null,"seats":9}"#;
+        assert_eq!(
+            verify(&dev_sign_json_v2(json), &dev_keys())
+                .unwrap()
+                .quantity,
+            2
+        );
     }
 
     fn is_format(r: Result<License, KeyError>) -> bool {
@@ -398,9 +789,16 @@ mod tests {
                 id: "lic-0001".into(),
                 customer: "Example Corp".into(),
                 level: Level::Premium,
-                nodes: 3,
+                metric: Metric::Node,
+                quantity: 3,
+                term: Term::Subscription,
                 issued_at: NOW - DAY,
-                expires_at: NOW + 30 * DAY,
+                starts_at: NOW - DAY,
+                expires_at: Some(NOW + 30 * DAY),
+                support_until: None,
+                cluster_id: None,
+                replaces: vec![],
+                format: 1,
                 development: true,
             }
         );
@@ -468,7 +866,7 @@ mod tests {
             "opl1".into(),
             prefix_payload.to_string(),
             format!("{key}.x"),
-            format!("opl2.{payload_part}.{sig}"),
+            format!("opl3.{payload_part}.{sig}"),
             format!("opl1.{payload_part}!.{sig}"),
             format!("opl1.{payload_part}.{sig}="),
         ] {
@@ -560,7 +958,7 @@ mod tests {
         let json = r#"{"id":"a","customer":"c","level":"standard","nodes":2,"issued_at":1,"expires_at":2,"features":["x"]}"#;
         let license = verify(&dev_sign_json(json), &dev_keys()).unwrap();
         assert_eq!(license.level, Level::Standard);
-        assert_eq!(license.nodes, 2);
+        assert_eq!(license.nodes(), Some(2));
     }
 
     #[test]
@@ -576,56 +974,6 @@ mod tests {
         assert_eq!(
             KeyError::Expired(1_767_225_600).to_string(),
             "the subscription key expired on 2026-01-01"
-        );
-    }
-
-    #[test]
-    fn status_is_computed_from_time_and_nodes() {
-        let key = dev_sign(&payload());
-        let keys = dev_keys();
-
-        let none = status(None, &keys, NOW, 2);
-        assert_eq!(none.state, SubscriptionState::None);
-        assert_eq!(none.used_nodes, 2);
-        assert_eq!(
-            serde_json::to_value(&none).unwrap(),
-            serde_json::json!({ "state": "none", "used_nodes": 2 })
-        );
-
-        let active = status(Some(&key), &keys, NOW, 2);
-        assert_eq!(
-            serde_json::to_value(&active).unwrap(),
-            serde_json::json!({
-                "state": "active", "id": "lic-0001", "customer": "Example Corp",
-                "level": "premium", "nodes": 3, "used_nodes": 2,
-                "expires_at": NOW + 30 * DAY, "development": true,
-            })
-        );
-        // 경계: 한도와 같으면 active
-        assert_eq!(
-            status(Some(&key), &keys, NOW, 3).state,
-            SubscriptionState::Active
-        );
-        let over = status(Some(&key), &keys, NOW, 4);
-        assert_eq!(over.state, SubscriptionState::OverLimit);
-        assert_eq!(over.id.as_deref(), Some("lic-0001"));
-        // 만료가 노드 수 초과보다 먼저다. 만료돼도 내용은 보인다.
-        let expired = status(Some(&key), &keys, NOW + 30 * DAY, 4);
-        assert_eq!(expired.state, SubscriptionState::Expired);
-        assert_eq!(expired.level, Some(Level::Premium));
-
-        let invalid = status(Some(&key), &[], NOW, 1);
-        assert_eq!(
-            serde_json::to_value(&invalid).unwrap(),
-            serde_json::json!({ "state": "invalid", "used_nodes": 1 })
-        );
-        assert_eq!(
-            status(Some("garbage"), &keys, NOW, 1).state,
-            SubscriptionState::Invalid
-        );
-        assert_eq!(
-            serde_json::to_value(SubscriptionState::OverLimit).unwrap(),
-            "over_limit"
         );
     }
 

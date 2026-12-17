@@ -4167,6 +4167,115 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/license": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 라이선스 상태: 기준, 사용/권리, 키 목록, 유예, 업데이트 권리, 앞으로의 부족, 노드별 세기, 클러스터 ID. 로그인한
+         *     누구나 읽는다.
+         */
+        get: operations["get_license"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/license/join-check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 노드를 더하기 전 검사: 더한 뒤의 사용과 권리, 모자라는 양, 합류가 되는지(유예 안의 초과는 경고와 함께 된다). */
+        get: operations["license_join_check"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/license/keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 키를 더한다. 형식·서명이 틀리거나 끝났거나 다른 클러스터에 묶인 키는 400 `invalid_subscription_key`, 클러스터의
+         *     기준과 다르면 409 `license_metric_mismatch`, 같은 id가 있으면 409 `license_exists`. 옛 노드가 있으면 409
+         *     `cluster_upgrading`.
+         */
+        post: operations["add_license_key"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/license/keys/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** "이 키를 넣으면": 넣기 전후의 권리·상태와 내릴 키. 넣을 수 없으면 `ok`가 거짓이고 까닭이 붙는다(저장하지 않는다). */
+        post: operations["preview_license_key"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/license/keys/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** 키 하나를 지운다(`key`는 키 id나 `fingerprint`). 없으면 404. */
+        delete: operations["delete_license_key"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/license/report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 서명한 사용 보고서(admin). 폐쇄망에서 파일로 내려받아 공급자에게 보낸다(감사용). */
+        get: operations["license_report"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/load-balancers": {
         parameters: {
             query?: never;
@@ -6386,15 +6495,15 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 구독 상태. 로그인한 누구나 읽는다. */
+        /** 구독 상태(옛 모양). 로그인한 누구나 읽는다. */
         get: operations["get_subscription"];
         /**
-         * 구독 키를 넣는다(있던 키는 바꾼다). 형식·서명이 맞지 않거나 만료된 키는 400
+         * 키 목록을 이 키 하나로 바꾼다(옛 경로). 형식·서명이 맞지 않거나, 만료됐거나, 다른 클러스터에 묶인 키는 400
          *     `invalid_subscription_key`.
          */
         put: operations["put_subscription"];
         post?: never;
-        /** 구독 키를 지운다. 없으면 그대로 200이다. */
+        /** 모든 키를 지운다(옛 경로). 없으면 그대로 200이다. */
         delete: operations["delete_subscription"];
         options?: never;
         head?: never;
@@ -18353,6 +18462,212 @@ export interface components {
          * @enum {string}
          */
         Level: "standard" | "premium";
+        /** @description 노드를 더하기 전 검사(`GET /license/join-check`) */
+        LicenseJoinCheck: {
+            /**
+             * Format: int32
+             * @description 더한 뒤의 사용
+             */
+            after: number;
+            /** @description 합류가 된다(유예 안의 초과는 경고와 함께 된다). */
+            allowed: boolean;
+            /** Format: int32 */
+            entitled: number;
+            /**
+             * Format: int64
+             * @description 막히기 시작하는 때(넘을 때만)
+             */
+            grace_until?: number;
+            metric?: components["schemas"]["LicenseMetric"];
+            /** @description 합류하면 사용이 권리를 넘는다. */
+            over: boolean;
+            /**
+             * Format: int32
+             * @description 모자라는 양(`after - entitled`, 넘지 않으면 0)
+             */
+            shortfall: number;
+            /** Format: int32 */
+            used: number;
+        };
+        /** @description 키 하나(키 문자열은 담지 않는다) */
+        LicenseKey: {
+            /** @description 이 클러스터에 묶인 키 */
+            bound?: boolean;
+            customer?: string;
+            development?: boolean;
+            /** @description 풀리지 않거나 쓰지 못하는 까닭 */
+            error?: string;
+            /** Format: int64 */
+            expires_at?: number;
+            /** @description 키 문자열 SHA-256의 앞 12자. 풀리지 않는 키도 이것으로 지운다. */
+            fingerprint: string;
+            /**
+             * Format: int32
+             * @description 키 형식 판(1·2)
+             */
+            format?: number;
+            id?: string;
+            level?: components["schemas"]["Level"];
+            metric?: components["schemas"]["LicenseMetric"];
+            /** Format: int32 */
+            quantity?: number;
+            /** @description 이 키를 대체한(또는 시작하면 대체할) 키의 id */
+            replaced_by?: string;
+            replaces?: string[];
+            /** Format: int64 */
+            starts_at?: number;
+            state: components["schemas"]["LicenseKeyState"];
+            /** Format: int64 */
+            support_until?: number;
+            term?: components["schemas"]["LicenseTerm"];
+        };
+        /**
+         * @description 키 하나의 지금 상태
+         * @enum {string}
+         */
+        LicenseKeyState: "active" | "pending" | "expired" | "replaced" | "wrong_cluster" | "wrong_metric" | "invalid";
+        /**
+         * @description 권리를 세는 기준
+         * @enum {string}
+         */
+        LicenseMetric: "node" | "core";
+        /** @description 노드 하나를 센 값 */
+        LicenseNodeCount: {
+            /**
+             * Format: int32
+             * @description 물리 코어
+             */
+            cores: number;
+            /**
+             * Format: int32
+             * @description 코어 기준으로 세는 코어(소켓당 최소 16, 위트니스는 0)
+             */
+            counted_cores: number;
+            name: string;
+            /** Format: int32 */
+            sockets: number;
+            witness?: boolean;
+        };
+        /** @description "이 키를 넣으면" 미리보기 */
+        LicensePreview: {
+            /** @description 넣은 뒤 상태 요약(넣을 수 없으면 `before`와 같다) */
+            after: components["schemas"]["LicenseSummary"];
+            /** @description 넣기 전 상태 요약 */
+            before: components["schemas"]["LicenseSummary"];
+            code?: string;
+            error?: string;
+            /** @description 새 키(풀리면) */
+            key?: components["schemas"]["LicenseKey"];
+            /** @description 넣을 수 있다. 아니면 `error`·`code`. */
+            ok: boolean;
+            /** @description 이 키가 내릴 옛 키 id(지금 목록에 있는 것만) */
+            retires?: string[];
+        };
+        /** @description 앞으로 권리가 사용보다 적어지는 때 */
+        LicenseShortfall: {
+            /**
+             * Format: int64
+             * @description 그때(유닉스 초)
+             */
+            at: number;
+            /**
+             * Format: int32
+             * @description 그때의 권리
+             */
+            entitled: number;
+            /**
+             * Format: int32
+             * @description 지금 사용
+             */
+            used: number;
+        };
+        /** @description 클러스터의 라이선스 상태(`GET /license`) */
+        LicenseStatus: {
+            /** @description 이 빌드가 영구형 유지보수 끝보다 나중에 만들어졌다(구독형 권리 없음). */
+            build_after_support?: boolean;
+            /**
+             * Format: int64
+             * @description 이 빌드를 만든 때(개발 빌드는 없음)
+             */
+            build_date?: number;
+            /** @description 이 클러스터의 ID(키 묶기에 쓴다) */
+            cluster_id: string;
+            customer?: string;
+            /** @description 저장소의 개발 키로 검증된 키가 있다. */
+            development?: boolean;
+            /**
+             * Format: int64
+             * @description 지금 권리에 든 구독형 키 가운데 가장 이른 끝
+             */
+            ends_at?: number;
+            /**
+             * Format: int32
+             * @description 기준 단위의 권리
+             */
+            entitled: number;
+            /**
+             * Format: int64
+             * @description 유예 끝(`over_since` + 30일). 그 뒤 노드 더하기와 enterprise 업데이트를 막는다.
+             */
+            grace_until?: number;
+            /** @description 유예가 지나 새 노드(위트니스 아님)의 합류를 막는다. */
+            join_blocked: boolean;
+            /** @description 키(저장한 순서) */
+            keys: components["schemas"]["LicenseKey"][];
+            level?: components["schemas"]["Level"];
+            /** @description 클러스터의 기준(처음 유효한 키). 키가 없으면 없다. */
+            metric?: components["schemas"]["LicenseMetric"];
+            /** @description 노드마다 센 값(이름 순) */
+            nodes: components["schemas"]["LicenseNodeCount"][];
+            /**
+             * Format: int64
+             * @description 지금까지 이어진 초과(만료 포함)가 시작된 때
+             */
+            over_since?: number;
+            /** @description 키들의 끝 날짜가 달라 앞으로 권리가 사용보다 적어지는 때(시간 순, 지금 사용 기준) */
+            shortfalls?: components["schemas"]["LicenseShortfall"][];
+            /** @description none(키 없음)·active·over_limit(사용 > 권리)·expired(권리 0, 끝난 키)·invalid(쓸 수 있는 키 없음) */
+            state: components["schemas"]["SubscriptionState"];
+            /** @description enterprise 채널의 새 빌드 받기를 막는다(초과 유예 뒤, 또는 영구형 유지보수 끝 + 30일 뒤). */
+            updates_blocked: boolean;
+            /**
+             * Format: int64
+             * @description 업데이트 권리의 끝: 구독형 권리가 있으면 그 가장 늦은 끝, 영구형만 있으면 가장 늦은 `support_until`
+             */
+            updates_until?: number;
+            /**
+             * Format: int32
+             * @description 기준 단위의 사용(기준이 없으면 노드 수)
+             */
+            used: number;
+            /**
+             * Format: int32
+             * @description 위트니스가 아닌 노드의 세는 코어 합
+             */
+            used_cores: number;
+            /**
+             * Format: int32
+             * @description 위트니스가 아닌 노드 수
+             */
+            used_nodes: number;
+        };
+        /** @description 미리보기의 상태 요약 */
+        LicenseSummary: {
+            /** Format: int64 */
+            ends_at?: number;
+            /** Format: int32 */
+            entitled: number;
+            metric?: components["schemas"]["LicenseMetric"];
+            shortfalls?: components["schemas"]["LicenseShortfall"][];
+            state: components["schemas"]["SubscriptionState"];
+            /** Format: int32 */
+            used: number;
+        };
+        /**
+         * @description 키의 형태
+         * @enum {string}
+         */
+        LicenseTerm: "subscription" | "perpetual";
         /** @description 노드 한도의 합(온라인 노드) */
         LimitTotals: {
             /** Format: int64 */
@@ -31612,9 +31927,9 @@ export interface components {
              */
             used_nodes: number;
         };
-        /** @description 넣을 구독 키 */
+        /** @description 넣을 키 */
         SubscriptionKey: {
-            /** @description `opl1.<payload>.<signature>` */
+            /** @description `opl2.<payload>.<signature>`(옛 `opl1`도 된다) */
             key: string;
         };
         /**
@@ -33820,6 +34135,15 @@ export interface components {
             until_ms: number;
             /** @description 사용 칸(UTC 정시 칸)이 덮은 창 */
             window: components["schemas"]["UsageWindow"];
+        };
+        /**
+         * @description 공급자에게 보내는 사용 보고서. `payload`는 보고 JSON의 base64, `signature`는 그 바이트에 대한 클러스터 CA 키의
+         *     ECDSA P-256 SHA-256 서명(DER)의 base64, `certificate`는 클러스터 CA 인증서(PEM)다.
+         */
+        UsageReport: {
+            certificate: string;
+            payload: string;
+            signature: string;
         };
         /** @description 할당 구간 하나(VM 하나 질의) */
         UsageSegment: components["schemas"]["BillingShape"] & {
@@ -44504,6 +44828,186 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["KeyProviderWithRecovery"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_license: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LicenseStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    license_join_check: {
+        parameters: {
+            query?: {
+                /** @description 더할 노드가 위트니스인지(세지 않는다) */
+                witness?: boolean;
+                /** @description 더할 노드의 CPU 소켓 수(기본 1) */
+                sockets?: number;
+                /** @description 더할 노드의 물리 코어 수(모르면 소켓당 최소치로 센다) */
+                cores?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LicenseJoinCheck"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    add_license_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SubscriptionKey"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LicenseStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    preview_license_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SubscriptionKey"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LicensePreview"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_license_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description key id or fingerprint */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LicenseStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    license_report: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UsageReport"];
                 };
             };
             "4XX": {

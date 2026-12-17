@@ -70,7 +70,7 @@ fn stored_key(env: &Env) -> Option<String> {
     env.cluster
         .get_by_name::<SettingsSpec>(SETTINGS_NAME)
         .unwrap()
-        .and_then(|s| s.spec.subscription)
+        .and_then(|s| s.spec.license_keys().into_iter().next())
 }
 
 #[tokio::test]
@@ -174,7 +174,7 @@ async fn bad_keys_are_rejected_with_the_reason() {
     for (body, message) in [
         (
             json!({ "key": "opl1.x" }),
-            "malformed subscription key: expected opl1.<payload>.<signature>".to_string(),
+            "malformed subscription key: expected opl2.<payload>.<signature>".to_string(),
         ),
         (
             json!({ "key": tampered }),

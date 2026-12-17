@@ -66,6 +66,10 @@
     "cluster_upgrading": "클러스터를 업그레이드하는 중입니다: {{message}}",
     "subscription_required": "enterprise 채널에는 유효한(active) 구독이 필요합니다.",
     "invalid_subscription_key": "구독 키가 올바르지 않습니다: {{message}}",
+    "license_metric_mismatch": "이 클러스터는 다른 기준으로 셉니다: {{message}}",
+    "license_exists": "이미 넣은 키입니다: {{message}}",
+    "license_exceeded": "라이선스가 모자랍니다: {{message}}",
+    "license_required": "라이선스가 이 업데이트를 덮지 않습니다: {{message}}",
     "telemetry_endpoint_required": "먼저 텔레메트리 끝점을 정하세요. 이 빌드에는 기본 끝점이 없습니다.",
     "no_role": "디렉터리 계정에 Orbivisor 역할이 없습니다. 관리자에게 그룹의 역할 매핑을 요청하세요.",
     "realm_unavailable": "이 영역의 디렉터리에 연결할 수 없습니다. 잠시 뒤 다시 시도하거나 관리자에게 문의하세요.",
@@ -282,7 +286,7 @@
     "vmList": "VM",
     "replication": "원격 복제",
     "general": "일반",
-    "subscription": "구독",
+    "subscription": "라이선스",
     "new": "새로 만들기",
     "main": "주 메뉴",
     "breadcrumb": "이동 경로",
@@ -3389,12 +3393,18 @@
     "noNodes": "노드가 없습니다.",
     "mixedVersions": "노드들이 서로 다른 Orbivisor 버전({{versions}})을 돌립니다. 모든 노드의 업그레이드를 끝내세요.",
     "subscription": {
-      "none": "이 클러스터에는 구독이 없습니다.",
-      "invalid": "구독 키가 이 빌드와 맞지 않습니다.",
-      "expired": "구독이 {{date}}에 만료되었습니다.",
-      "over_limit": "클러스터의 노드는 {{used}}대인데 구독은 {{limit}}대까지입니다.",
-      "expiring": "구독이 {{date}}에 만료됩니다.",
-      "manage": "구독 설정",
+      "none": "이 클러스터에는 라이선스 키가 없습니다.",
+      "invalid": "라이선스 키를 이 빌드에서 쓸 수 없습니다.",
+      "expired": "라이선스가 {{date}}에 끝났습니다. 30일 뒤에는 노드 더하기와 enterprise 업데이트가 막힙니다.",
+      "over_limit": "라이선스가 모자랍니다: {{unit}} {{used}} 사용, 권리 {{limit}}.",
+      "blocked": "라이선스 부족이 30일을 넘었습니다({{unit}} {{used}} / {{limit}}). 노드 더하기와 enterprise 업데이트가 막혔고, VM은 그대로 돕니다.",
+      "expiring": "라이선스가 {{date}}에 끝납니다.",
+      "shortfall": "{{date}}에 키가 끝나 권리가 {{unit}} {{limit}}로 줄어듭니다(사용 {{used}}).",
+      "units": {
+        "node": "노드",
+        "core": "코어"
+      },
+      "manage": "라이선스 설정",
       "dismiss": "7일 동안 숨기기"
     },
     "health": "클러스터 상태",
@@ -3422,31 +3432,90 @@
     },
     "enterpriseHint": "enterprise(구독)는 유효한 구독 키가 있어야 고를 수 있습니다.",
     "subscription": {
-      "title": "구독",
-      "states": {
-        "none": "구독 없음",
-        "active": "유효",
-        "expired": "만료됨",
-        "invalid": "잘못된 키",
-        "over_limit": "노드 수 초과"
-      },
       "development": "개발용 키",
       "customer": "고객",
       "level": "수준",
       "levels": {
         "standard": "Standard",
         "premium": "Premium"
+      }
+    },
+    "license": {
+      "title": "라이선스",
+      "states": {
+        "none": "라이선스 없음",
+        "active": "유효",
+        "expired": "끝남",
+        "invalid": "잘못된 키",
+        "over_limit": "부족"
       },
-      "nodes": "노드",
-      "expires": "만료일",
-      "key": "구독 키",
-      "keyHint": "구매 뒤 받은 구독 키를 붙여 넣으세요(opl1.로 시작). 넣으면 enterprise 업데이트 채널을 고를 수 있습니다.",
+      "units": {
+        "node": "노드",
+        "core": "코어"
+      },
+      "metric": "세는 기준",
+      "metricShort": {
+        "node": "위트니스가 아닌 노드 수",
+        "core": "위트니스가 아닌 노드의 물리 코어 합(CPU 소켓당 최소 16, 하이퍼스레드 제외)"
+      },
+      "usage": "사용 / 권리({{unit}})",
+      "usageShort": "지금 유효한 키 수량의 합",
+      "ends": "가장 이른 끝",
+      "endsShort": "가장 먼저 끝나는 구독형 키",
+      "grace": "유예",
+      "graceShort": "부족이 30일을 넘으면 노드 더하기와 enterprise 업데이트만 막습니다. 도는 VM은 어떤 경우에도 멈추지 않습니다.",
+      "graceValue": "{{since}}부터 부족 — {{until}}까지",
+      "updates": "업데이트",
+      "updatesShort": "enterprise 채널의 빌드",
+      "updatesUntil": "{{date}}까지",
+      "updatesBlocked": "막힘(유예 끝)",
+      "blocked": "라이선스 부족이 30일을 넘어 노드 더하기와 enterprise 업데이트가 막혔습니다. VM은 그대로 돕니다.",
+      "buildAfterSupport": "이 빌드는 영구형 키의 유지보수 기간 뒤에 만들어졌습니다. 유지보수 갱신 키를 넣으세요.",
+      "shortfall": "{{date}}에 권리가 {{unit}} {{entitled}}로 줄어듭니다(사용 {{used}}).",
+      "keys": "키",
+      "noKeys": "라이선스 키가 없습니다. 키가 없어도 모든 기능을 씁니다.",
+      "keyId": "키",
+      "quantity": "수량",
+      "term": "형태",
+      "terms": {
+        "subscription": "구독형",
+        "perpetual": "영구형"
+      },
+      "period": "기간",
+      "perpetualPeriod": "{{start}} – (유지보수 {{support}}까지)",
+      "bound": "(묶임)",
+      "keyStates": {
+        "active": "유효",
+        "pending": "시작 전",
+        "expired": "끝남",
+        "replaced": "대체됨",
+        "wrong_cluster": "다른 클러스터",
+        "wrong_metric": "다른 기준",
+        "invalid": "잘못된 키"
+      },
+      "replacedBy": "{{id}}가 대체",
+      "remove": "지우기",
+      "removeNamed": "키 {{id}} 지우기",
+      "removeTitle": "키 {{id}}를 지울까요?",
+      "removeDescription": "이 키의 수량을 더 세지 않습니다. 라이선스가 모자라게 되면 30일 유예가 시작됩니다.",
+      "removed": "라이선스 키를 지웠습니다.",
+      "add": "키 넣기",
+      "keyLabel": "라이선스 키",
+      "keyHint": "키(opl2. 또는 opl1.로 시작)를 붙여 넣거나 파일을 고르거나 여기에 끌어 놓은 뒤, 무엇이 바뀌는지 먼저 보세요.",
+      "fromFile": "파일 고르기",
+      "preview": "미리 보기",
       "apply": "키 넣기",
-      "applied": "구독 키를 넣었습니다.",
-      "remove": "키 지우기",
-      "removeTitle": "구독 키를 지울까요?",
-      "removeDescription": "클러스터에 구독이 없어집니다. enterprise 채널의 노드는 업데이트를 받지 못합니다.",
-      "removed": "구독 키를 지웠습니다."
+      "added": "라이선스 키를 넣었습니다.",
+      "previewTitle": "이 키를 넣으면",
+      "previewChange": "{{unit}}: 사용 {{used}}, 권리 {{before}} → {{after}}",
+      "previewKey": "{{id}}: {{unit}} {{quantity}}, {{term}} — {{state}}",
+      "previewRetires": "시작하는 날 {{ids}}를 내립니다.",
+      "clusterId": "클러스터 ID",
+      "clusterIdShort": "이 클러스터에 묶인 키를 받으려면 공급자에게 보냅니다(인터넷 확인 없음).",
+      "copyClusterId": "클러스터 ID 복사",
+      "report": "사용 보고서",
+      "reportShort": "노드·코어 수를 클러스터 CA로 서명한 파일 — 공급자의 감사용입니다.",
+      "download": "내려받기"
     },
     "telemetry": {
       "title": "사용 통계 보내기(텔레메트리)",
@@ -4147,6 +4216,20 @@
       "hw_sensor": "그 밖 센서",
       "hw_event": "하드웨어 이벤트",
       "node_power_off": "노드 전원 꺼짐",
+      "dhcp_failing": "내장 DHCP 실패(노드)",
+      "flow_denied": "막힌 연결(흐름)",
+      "gpu_ecc_uncorrectable": "GPU 고칠 수 없는 ECC 오류",
+      "gpu_missing": "GPU 사라짐",
+      "gpu_pool_exhausted": "GPU 풀 모두 씀",
+      "gpu_temperature": "GPU 온도",
+      "gpu_xid": "GPU 치명 Xid 오류",
+      "key_provider_unreachable": "키 공급자 닿지 않음",
+      "node_lockdown_overridden": "노드 잠금 모드 풀림",
+      "node_trust_unapproved": "노드 호스트 신뢰 승인 전",
+      "node_untrusted": "노드 신뢰 안 됨(TPM 증명)",
+      "node_wake_failed": "노드 깨우기 실패",
+      "pool_lock_host_conflict": "공유 LVM host_id 겹침",
+      "sdn_auto_failed": "SDN 자동 설정 실패",
       "overcommit_exceeded": "오버커밋 한도 넘음"
     },
     "rules": {
@@ -6369,7 +6452,7 @@
       }
     },
     "subscription": {
-      "intro": "구독 키를 넣으면 enterprise(구독) 업데이트 채널과 지원을 쓸 수 있습니다. 구독이 없어도 모든 기능은 그대로 씁니다."
+      "intro": "라이선스 키는 지원과 enterprise 업데이트 채널에 대한 권리입니다. 키는 쌓여서, 지금 유효한 키 수량의 합이 권리입니다. 키가 없어도 모든 기능을 쓰고, 라이선스 때문에 도는 VM이 멈추는 일은 없습니다."
     },
     "sdn": {
       "intro": "노드들 사이에 가상 스위치·라우터를 만들어, VM이 어느 노드에 있든 같은 사설망을 씁니다. (VMware NSX와 비슷)",

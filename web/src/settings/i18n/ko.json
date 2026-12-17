@@ -11,7 +11,7 @@
       "login": "로그인·2단계 인증",
       "certificates": "인증서",
       "ai": "AI 도우미",
-      "subscription": "구독",
+      "subscription": "라이선스",
       "ha": "고가용성",
       "resources": "자원·CPU",
       "hardening": "잠금·호스트 신뢰"
@@ -108,7 +108,7 @@
       "certificatesShort": "ACME로 받는 TLS 인증서",
       "keyProvidersShort": "디스크 암호화 키 공급자: 내장·KMIP, 복구 키, 키 바꾸기",
       "baselineShort": "노드·VM·클러스터 설정의 보안 점수와 고칠 것",
-      "subscriptionShort": "구독 키와 엔터프라이즈 업데이트"
+      "subscriptionShort": "라이선스 키·사용량·enterprise 업데이트"
     },
     "guide": {
       "title": "처음 설정 도우미",
@@ -208,10 +208,6 @@
       "title": "도움말",
       "close": "도움말 닫기",
       "empty": "설정 줄을 고르면 그 설명이 여기에 보입니다. ⓘ를 누르면 자세한 도움말이 이 자리에 열립니다."
-    },
-    "subscription": {
-      "nodesShort": "이 클러스터의 노드 / 구독이 허락하는 노드",
-      "keyShort": "구매 뒤 받은 키(opl1.로 시작). 넣은 키는 다시 보이지 않습니다."
     },
     "lockdown": {
       "title": "잠금 모드",

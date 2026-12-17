@@ -31,9 +31,9 @@ use orbivisor_types::node::{
     AI_ASSISTANT, ALERT_SAFETY, ALERT_SILENCE, CAPACITY_FORECAST, CLUSTER_UPGRADE, CONFIDENTIAL_VM,
     DEPLOY_GPUS, DISK_ENCRYPTION, DPM, FEATURES, FOLDER_HOSTS, FOLDER_WORKSPACES,
     FREE_PAGE_REPORTING, GPU, GPU_DEFAULT_POLICY, GUEST_TOOLS, HA_FLAP, HARDENED_VM,
-    HARDWARE_HEALTH, HOST_TRUST, IMAGE_LIBRARY, KERNEL_IPAM, METRICS_STREAM, NETWORK_ZONES, OVN_CA,
-    POOL_IMPORT_FILES, POWER_METRICS, RECOVERY_CHECK, RULE_BUILDER, SDN_BUILTIN, SPACES_ONLY,
-    USAGE_ENERGY,
+    HARDWARE_HEALTH, HOST_TRUST, IMAGE_LIBRARY, KERNEL_IPAM, LICENSE_KEYS, METRICS_STREAM,
+    NETWORK_ZONES, OVN_CA, POOL_IMPORT_FILES, POWER_METRICS, RECOVERY_CHECK, RULE_BUILDER,
+    SDN_BUILTIN, SPACES_ONLY, USAGE_ENERGY,
 };
 use serde_json::Value;
 
@@ -77,7 +77,41 @@ const MIXED_CHECKED: &[&str] = &[
     HA_FLAP,
     // 계획 118: `/cluster-upgrades`·설정 `migration`이 섞인 판에서 409
     CLUSTER_UPGRADE,
+    // 계획 119: `/license/keys`가 섞인 판에서 409
+    LICENSE_KEYS,
 ];
+
+/// 저장소 개발 키로 서명한 노드 기준 `opl2` 키(1년)
+fn dev_license_key() -> String {
+    use orbivisor_types::subscription::{
+        Level, LicensePayloadV2, Metric, Term, decode_private_key, sign_v2,
+    };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    sign_v2(
+        &decode_private_key(include_str!(
+            "../../orbivisor-types/tests/fixtures/dev-license.key"
+        ))
+        .unwrap(),
+        &LicensePayloadV2 {
+            id: "upgrade-probe".into(),
+            customer: "Upgrade".into(),
+            level: Level::Standard,
+            metric: Metric::Node,
+            quantity: 8,
+            term: Term::Subscription,
+            issued_at: now,
+            starts_at: None,
+            expires_at: Some(now + 365 * 86_400),
+            support_until: None,
+            cluster_id: None,
+            replaces: vec![],
+        },
+    )
+    .unwrap()
+}
 
 /// 기본 안전 규칙은 리더의 경보 평가(5초 간격)가 깐다.
 const SLOW: Duration = Duration::from_secs(60);
@@ -607,6 +641,7 @@ async fn rolling_upgrade_from_the_previous_build() {
     let image_library_is_new = new.contains(&IMAGE_LIBRARY);
     let ha_flap_is_new = new.contains(&HA_FLAP);
     let cluster_upgrade_is_new = new.contains(&CLUSTER_UPGRADE);
+    let license_keys_is_new = new.contains(&LICENSE_KEYS);
     let kept = snapshot(&nodes[0]).await;
     check_reads_and_writes(&nodes, "old", &kept, &token).await;
 
@@ -1024,6 +1059,19 @@ async fn rolling_upgrade_from_the_previous_build() {
                 .unwrap();
             let status = resp.status();
             let body: Value = resp.json().await.unwrap_or(Value::Null);
+            assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");
+            assert_eq!(body["code"], "cluster_upgrading", "{step}: {body}");
+        }
+        if i + 1 < nodes.len() && license_keys_is_new {
+            // 섞인 판: 옛 노드는 키 목록(`licenses`)이 든 설정을 풀지 못하므로 새 노드가 키 더하기를 409
+            // `cluster_upgrading`으로 거절한다(계획 119).
+            let (status, body) = post_api(
+                &nodes[i],
+                &token,
+                "/license/keys",
+                serde_json::json!({ "key": dev_license_key() }),
+            )
+            .await;
             assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");
             assert_eq!(body["code"], "cluster_upgrading", "{step}: {body}");
         }

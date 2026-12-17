@@ -388,7 +388,7 @@ export const GROUPS: NavGroup[] = [
           { to: "/settings/roles", key: "nav.customRoles", admin: true },
         ],
       },
-      one("subscription", "nav.subscription", { to: "/settings/subscription", kind: "settings" }),
+      one("subscription", "nav.subscription", { to: "/settings/license", kind: "settings" }),
     ],
   },
   {
@@ -442,6 +442,8 @@ export const LEGACY_REDIRECTS: LegacyRedirect[] = [
   { from: "/storage-folders", to: "/inventory?kind=storage" },
   // ISO는 이미지 화면의 보기가 되었다(계획 116 — 한 대상 한 집)
   { from: "/isos", to: "/images?tab=iso" },
+  // 설정 › 구독은 설정 › 라이선스가 되었다(계획 119).
+  { from: "/settings/subscription", to: "/settings/license" },
 ];
 
 /** 옛 폴더 상세 주소의 목록 부분(계획 62 `/{종류}-folders/:id`) */

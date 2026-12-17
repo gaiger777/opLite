@@ -61,7 +61,7 @@ cargo run -p orbivisorctl -- login --server https://127.0.0.1:8006 --ca-fingerpr
 | [접근과 보안](docs/guide/access.md) | 웹 UI, 로그인과 세션, LDAP, SSO(OIDC), 감사 로그 |
 | [폴더와 권한](docs/guide/folders.md) | 폴더·공간(팀에 VM·네트워크·스토리지를 묶고 권한 한 번), 권한·역할·그룹·위임, 토큰 범위, 할당량, 2단계 인증 |
 | [선언형 운영](docs/guide/declarative.md) | YAML 매니페스트 apply·diff·plan·export, 적용 묶음·가지치기, 설정 기록과 되돌리기, 드리프트, Terraform/OpenTofu 공급자 |
-| [구독과 텔레메트리](docs/guide/subscription.md) | 구독 키 발급·적용과 텔레메트리 |
+| [라이선스와 텔레메트리](docs/guide/subscription.md) | 라이선스 키(노드·코어, 구독형·영구형) 발급·적용과 텔레메트리 |
 | [개발](docs/guide/development.md) | 빌드와 시험 명령 |
 | [신뢰성](docs/reliability.md) | 장애 주입·장시간 측정·롤링 업그레이드·간헐 실패를 어떻게 재는지와 최근 숫자, 알려진 한계 |
 | [아키텍처](docs/architecture.md) | 구성 요소, Raft 투표·리더 역할, 노드 간 통신, 웹·API, reconciler, 지표 수집, 보안, 규모 |

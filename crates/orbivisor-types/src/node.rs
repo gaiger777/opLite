@@ -976,6 +976,7 @@ pub const FEATURES: &[&str] = &[
     IMAGE_LIBRARY,
     HA_FLAP,
     CLUSTER_UPGRADE,
+    LICENSE_KEYS,
     DISK_MOVE,
     SHARED_DISKS,
 ];
@@ -1223,6 +1224,9 @@ pub const HA_FLAP: &str = "ha-flap";
 /// `migration`. 옛 노드는 새 종류·Task를 풀지 못하고 설정의 새 칸을 모르므로 모든 노드가 알릴
 /// 때만 만들고 쓴다(409 `cluster_upgrading`). 입장 제어 자체(기다리기·몫)는 기능과 상관없이 새 노드의 이동에 늘 걸린다.
 pub const CLUSTER_UPGRADE: &str = "cluster-upgrade";
+/// 라이선스 키 목록(계획 119): 설정 `licenses`(여러 키, `opl2`), `/license/keys` 넣기·지우기, 옛 `PUT·DELETE /subscription`.
+/// 옛 노드는 새 칸이 든 설정을 풀지 못하므로 모든 노드가 알릴 때만 키 목록을 쓴다(409 `cluster_upgrading`).
+pub const LICENSE_KEYS: &str = "license-keys";
 /// 디스크 옮기기(계획 121): Task `volume-move`, 마이그레이션 `pools`, Task 취소(`POST /tasks/{id}/cancel`). 옛 노드는 새 Task·칸을
 /// 풀지 못하고 취소 레이블을 보지 않으므로 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
 pub const DISK_MOVE: &str = "disk-move";
@@ -2056,6 +2060,7 @@ mod tests {
                 "image-library",
                 "ha-flap",
                 "cluster-upgrade",
+                "license-keys",
                 "disk-move",
                 "shared-disks",
             ])
@@ -2335,13 +2340,20 @@ mod tests {
         assert!(FEATURES.contains(&HA_FLAP));
     }
 
-    /// 계획 118: 클러스터 업그레이드는 `FEATURES` 끝에 알린다.
+    /// 계획 118: 클러스터 업그레이드를 알린다.
     #[test]
     fn cluster_upgrade_feature() {
         assert_eq!(CLUSTER_UPGRADE, "cluster-upgrade");
         assert_eq!(DISK_MOVE, "disk-move");
         assert_eq!(SHARED_DISKS, "shared-disks");
         assert_eq!(FEATURES.last(), Some(&SHARED_DISKS));
+    }
+
+    /// 계획 119: 라이선스 키 목록을 알린다.
+    #[test]
+    fn license_keys_feature() {
+        assert_eq!(LICENSE_KEYS, "license-keys");
+        assert!(FEATURES.contains(&LICENSE_KEYS));
     }
 
     /// 계획 107-1: 내장 DHCP 상태가 없으면 옛 노드 상태 그대로, 있으면 왕복한다(오류가 없으면 쓰지 않는다).

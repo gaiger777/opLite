@@ -369,6 +369,7 @@ fn secret_paths(kind: Kind) -> &'static [SecretPath] {
         Kind::AiAssistant => &[Pointer(&["api_key"])],
         Kind::Settings => &[
             Pointer(&["subscription"]),
+            Pointer(&["licenses"]),
             Url(&["image_catalog", "*", "url"], redact_source_url),
             Url(
                 &["image_catalog", "*", "checksum", "url"],

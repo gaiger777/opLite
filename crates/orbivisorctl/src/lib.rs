@@ -30,6 +30,7 @@ mod host_trust;
 mod k8s;
 mod key_provider;
 mod lb;
+mod license;
 mod media;
 mod metrics;
 mod migration;

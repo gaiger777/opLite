@@ -150,11 +150,14 @@ pub(crate) async fn build_report(
         count(&mut imports, kind);
     }
     let settings = crate::settings::current(cluster)?;
-    let used = crate::subscription::used_nodes(cluster)?;
-    let subscription = crate::subscription::state_of(&settings.spec, used)
-        .level
-        .map_or("none", |level| level.as_str())
-        .to_string();
+    let ctx = crate::subscription::context(cluster)?;
+    let subscription = orbivisor_types::license::legacy_info(&crate::subscription::status_of(
+        &settings.spec,
+        &ctx,
+    ))
+    .level
+    .map_or("none", |level| level.as_str())
+    .to_string();
 
     Ok(TelemetryReport {
         schema: SCHEMA,

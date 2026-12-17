@@ -168,10 +168,10 @@ function useEntries(): Entry[] {
     },
     {
       id: "subscription",
-      to: "/settings/subscription",
+      to: "/settings/license",
       name: t("nav.subscription"),
       description: t("settingsUi.pages.subscriptionShort"),
-      keywords: "subscription license key",
+      keywords: "license subscription key core node 라이선스 구독 키 코어",
     },
   ].filter((e) => visible(e.to));
   return [...here, ...pages];
