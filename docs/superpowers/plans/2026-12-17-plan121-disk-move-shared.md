@@ -28,4 +28,17 @@
 
 ## 결과
 
-(구현 뒤 적음)
+- 서버·드라이버·CLI·웹·안내서 구현, B5(VMware multi-writer → 공유 볼륨 하나)는 따로 가지에서 하고 합침.
+- 실험실(svc01, TCG aarch64, 2026-12-17):
+  - 같은 노드 라이브 옮기기: 게스트가 0.2초마다 쓰는 동안 `local`→`p121`(200 MiB qcow2, 0.27초)·3 GiB raw(약 1초). QEMU PID 그대로, fd가 새
+    파일로, 옛 파일 지움. 끈 뒤 게스트 기록 0..1323 모두 있음(두 번의 옮기기를 가로질러 빠짐 없음).
+  - 꺼진 VM 옮기기: `p121`→`local` 오프라인 복사, 표지 그대로.
+  - 취소: 3 GiB 라이브 옮기기 0.5초 뒤 `task cancel` → `failed`/`task_cancelled`, 원본 fd 그대로, 대상 파일 없음. 복사가 1초 안에 끝나면
+    취소 요청이 늦어 그대로 성공한다(실행기가 1초마다 봄 — 한계).
+  - 공유 디스크: 공유 LVM(`labsan`) raw 1 GiB를 VM 둘에 붙여 함께 켬(`cache.direct=on`, `share-rw=on`). 두 게스트가 동시에 600개씩 써서
+    LV에 A 600·B 600, 서로 상대의 마지막 기록을 읽음. 스냅샷·복제는 409 `shared_disk`, 노드 로컬 풀 공유 볼륨은 400.
+  - 실험실에서 찾은 결함: 공유 디스크 fd가 O_DIRECT가 아니라 QEMU가 `cache.direct=on` fdset을 거절 → O_DIRECT로 염(3a81199d).
+- 보안 검토(합치기 전): 공유 볼륨의 주인이 풀이라 풀의 `storage.allocate`만으로 다른 폴더·공간 VM의 공유 디스크를 붙이기·옮기기·공유
+  끄기·늘리기·복원 세션 쓰기가 됐다 → 쓰는 VM마다 `vm.disk`/`vm.config`를 요구(`require_shared_users`), 취소는 옮기기와 같은 권한
+  (볼륨이 없거나 다른 Task면 권한 확인 없이 레이블을 쓰지 않음). 시험 `a_shared_volume_needs_rights_on_the_vms_using_it`.
+- 한계: 암호화 볼륨은 옮기지 않음(409 `volume_encrypted`), 공유 볼륨은 암호화 불가. 실행기 취소 확인 주기 1초.
