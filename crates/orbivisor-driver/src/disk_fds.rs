@@ -198,9 +198,15 @@ pub(crate) fn open_disk(disk: &RuntimeDisk) -> Result<Option<OpenedDisk>, Driver
         },
         _ => Vec::new(),
     };
-    let file = std::fs::OpenOptions::new()
-        .read(true)
-        .write(!disk.read_only)
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true).write(!disk.read_only);
+    // 공유 디스크(계획 121)는 QEMU가 `cache.direct=on`으로 연다 — fdset의 fd도 O_DIRECT여야 QEMU가 받는다(리눅스).
+    #[cfg(target_os = "linux")]
+    if disk.shared {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_DIRECT);
+    }
+    let file = options
         .open(&disk.path)
         .map_err(|e| cannot_open(&disk.path, e))?;
     let mut backing = Vec::with_capacity(chain.len());
