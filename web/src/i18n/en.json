@@ -583,7 +583,8 @@
       "ha-check-observe": "HA check {{check}} on {{target}} observed: {{action}} (not done)",
       "vm-encrypt": "Encrypt {{target}}",
       "vm-decrypt": "Remove encryption from {{target}}",
-      "backup-api-session": "External backup session for {{target}}"
+      "backup-api-session": "External backup session for {{target}}",
+      "volume-move": "Move volume {{target}} to {{pool}}"
     },
     "progress": {
       "copyingDisks": "Copying disks {{percent}}% ({{done}}/{{total}} GiB)",
@@ -783,7 +784,8 @@
       "volume-snapshot": "Snapshot volume",
       "volume-snapshot-delete": "Delete volume snapshot",
       "volume-copy": "Copy volume",
-      "ha-check-observe": "HA check observed"
+      "ha-check-observe": "HA check observed",
+      "volume-move": "Move volume"
     },
     "took": "Took",
     "filter": {
@@ -816,7 +818,9 @@
       "collapse": "Hide each task: {{label}}",
       "span": "From {{from}} to {{to}}",
       "member": "One of {{label}}:"
-    }
+    },
+    "cancel": "Cancel",
+    "cancelled": "Cancel requested — the copy stops and the source stays as it was."
   },
   "pager": {
     "label": "Pages",
@@ -2022,7 +2026,9 @@
     "chooseNode": "Choose a node",
     "cpuCannot": "{{node}} (cannot run the VM's CPU)",
     "numaCannot": "{{node}} (cannot place the VM's CPUs or memory)",
-    "cpuWarning": "The target node lacks CPU features the guest may be using:"
+    "cpuWarning": "The target node lacks CPU features the guest may be using:",
+    "diskPool": "Pool for {{volume}}",
+    "diskPoolDefault": "As above"
   },
   "forms": {
     "name": "Use 1–63 lowercase letters, digits and -, not starting or ending with -.",
@@ -2064,7 +2070,9 @@
       "iso": "ISO images cannot be resized.",
       "template": "It is a disk of a template.",
       "hasClones": "It is the base of linked clones. Delete or flatten them first.",
-      "vmRunning": "Stop the VM using it first."
+      "vmRunning": "Stop the VM using it first.",
+      "sharedPool": "Only raw volumes in a shared pool can be shared.",
+      "sharedRunning": "Stop every VM that uses it first."
     },
     "base": "Clone source (template)",
     "flatten": "Flatten",
@@ -2075,7 +2083,34 @@
     "uploadData": "Upload a data disk",
     "markImage": "Mark as an image",
     "imageBadge": "Image",
-    "markedImage": "Marked {{name}} as an image — it is listed in Images."
+    "markedImage": "Marked {{name}} as an image — it is listed in Images.",
+    "move": "Move to another pool",
+    "moveTitle": "Move volume {{name}}",
+    "moveDescription": "Copies the disk to another storage pool and switches to the copy. The volume keeps its name and id. A disk of a running VM moves without stopping the VM; otherwise it is copied while nothing uses it.",
+    "movePool": "Target pool",
+    "moveChoose": "Choose a pool",
+    "moveChecking": "Checking…",
+    "moveMode": {
+      "live": "Live — the VM keeps running on {{node}}",
+      "offline": "Copy on {{node}} while nothing uses it"
+    },
+    "moveFormat": "Format {{from}} → {{to}}",
+    "moveSpace": "Needs about {{need}} in the target pool",
+    "moveSpaceFree": "Needs about {{need}} in the target pool ({{free}} free)",
+    "moveFlattens": "This linked clone becomes an independent volume (the base data is copied too).",
+    "moveProblems": "Cannot move now",
+    "moveSubmit": "Move",
+    "shared": "Shared",
+    "sharedUsers_one": "{{count}} VM",
+    "sharedUsers_other": "{{count}} VMs",
+    "share": "Share between VMs",
+    "unshare": "Stop sharing",
+    "shareTitle": "Share volume {{name}} between VMs?",
+    "shareDescription": "Several VMs can attach a shared volume at the same time and write to it together (for cluster file systems such as GFS2 or OCFS2). VMs with a shared disk cannot take snapshots, backups, clones or exports. Every VM that uses it must be stopped.",
+    "unshareTitle": "Stop sharing volume {{name}}?",
+    "unshareDescription": "Only one VM may use the volume afterwards. Every VM that uses it must be stopped.",
+    "sharedOn": "Volume {{name}} is shared.",
+    "sharedOff": "Volume {{name}} is no longer shared."
   },
   "uploads": {
     "open": "Upload image",

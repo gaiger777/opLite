@@ -30,6 +30,8 @@ import { errorMessage } from "@/i18n/errors";
 import { useCreateParam } from "@/lib/createParam";
 import { clusterHas, LVM_SHARED_QCOW2, onSharedLvm } from "@/storage/san";
 import { CopyToQcow2Dialog } from "@/storage/SanParts";
+import { MoveVolumeDialog } from "@/storage/MoveVolumeDialog";
+import { isShared } from "@/storage/pools";
 import { useSanStrings } from "@/storage/sanStrings";
 import { trackTask } from "@/tasks/tasks";
 import { isTemplate } from "@/templates/templates";
@@ -74,6 +76,11 @@ export function VolumesPage() {
   // 공유 LVM raw 볼륨 → 같은 풀 qcow2 사본(계획 91 §11). 모든 노드가 LV 위 qcow2를 알 때만.
   const [copying, setCopying] = useState<Volume | null>(null);
   const copies = useSanStrings() && clusterHas(nodes.data, LVM_SHARED_QCOW2);
+  // 다른 풀로 옮기기·공유 볼륨(계획 121): 모든 노드가 알 때만
+  const moves = clusterHas(nodes.data, "disk-move");
+  const shares = clusterHas(nodes.data, "shared-disks");
+  const [moving, setMoving] = useState<Volume | null>(null);
+  const [sharing, setSharing] = useState<Volume | null>(null);
   // 볼륨 id. 대화상자는 살아 있는 목록에서 찾아 지금 크기를 최신으로 보인다.
   const [resizing, setResizing] = useState<string | null>(null);
   const resizingVolume = volumes.data?.find((v) => v.id === resizing);
@@ -83,8 +90,15 @@ export function VolumesPage() {
   const write = perms.anywhere("storage.allocate");
   useCreateParam(create, write);
   // 서버는 VM spec의 디스크와 CD-ROM 매체로 사용 중인지 판단한다(`attached_to`는 마지막으로 실행한 VM이다).
-  const userByVolume = useMemo(() => {
+  const { userByVolume, usersOf } = useMemo(() => {
     const users = new Map<string, Vm>();
+    // 공유 볼륨은 여러 VM이 쓴다 — 디스크로 쓰는 VM 수
+    const counts = new Map<string, number>();
+    for (const vm of vms.data ?? []) {
+      for (const d of vm.spec.disks ?? []) {
+        counts.set(d.volume, (counts.get(d.volume) ?? 0) + 1);
+      }
+    }
     for (const vm of vms.data ?? []) {
       const media = [...(vm.spec.cdroms ?? []), ...(vm.status.hardware?.cdroms ?? [])];
       for (const name of [
@@ -97,7 +111,7 @@ export function VolumesPage() {
         }
       }
     }
-    return users;
+    return { userByVolume: users, usersOf: (name: string) => counts.get(name) ?? 0 };
   }, [vms.data]);
   const shown = (volumes.data ?? []).filter((v) => showIsos || !isIso(v));
   const nameById = useMemo(() => new Map(volumes.data?.map((v) => [v.id, v.name])), [volumes.data]);
@@ -157,6 +171,17 @@ export function VolumesPage() {
         : null;
     return { resizeReason, deleteReason, flattenReason };
   };
+  /** 공유 켜기·끄기를 막는 까닭(서버도 같은 규칙으로 409) */
+  const shareReason = (volume: Volume) => {
+    const pool = pools.data?.find((p) => p.name === volume.spec.pool);
+    if (!volume.spec.shared && (volume.spec.format !== "raw" || (pool && !isShared(pool)))) {
+      return t("volumes.reason.sharedPool");
+    }
+    const running = (vms.data ?? []).some(
+      (vm) => (vm.spec.disks ?? []).some((d) => d.volume === volume.name) && !isStopped(vm),
+    );
+    return running ? t("volumes.reason.sharedRunning") : null;
+  };
   const columns: Column<Volume>[] = [
     {
       id: "name",
@@ -171,6 +196,7 @@ export function VolumesPage() {
           </span>
           {isIso(volume) && <Badge variant="outline">ISO</Badge>}
           {isImage(volume) && <Badge variant="outline">{t("volumes.imageBadge")}</Badge>}
+          {volume.spec.shared && <Badge variant="outline">{t("volumes.shared")}</Badge>}
           <LockChip item={volume} />
           <KubernetesChip labels={volume.labels} compact />
         </span>
@@ -244,13 +270,25 @@ export function VolumesPage() {
       priority: 2,
       cell: (volume) => {
         const vm = userByVolume.get(volume.name);
+        const more = usersOf(volume.name) - 1;
         return vm ? (
-          <Link
-            to={`/vms/${encodeURIComponent(vm.name)}`}
-            className="underline-offset-4 hover:underline"
-          >
-            {vm.name}
-          </Link>
+          <span>
+            <Link
+              to={`/vms/${encodeURIComponent(vm.name)}`}
+              className="underline-offset-4 hover:underline"
+            >
+              {vm.name}
+            </Link>
+            {more > 0 && (
+              <span
+                className="text-muted-foreground"
+                title={t("volumes.sharedUsers", { count: more + 1 })}
+              >
+                {" "}
+                +{more}
+              </span>
+            )}
+          </span>
         ) : (
           "—"
         );
@@ -277,6 +315,26 @@ export function VolumesPage() {
               },
             }}
             items={[
+              moves &&
+                !isIso(volume) && {
+                  id: "move",
+                  label: t("volumes.move"),
+                  reason: volume.status.phase === "ready" ? null : t("volumes.reason.notReady"),
+                  onSelect: (el) => {
+                    opener.current = el;
+                    setMoving(volume);
+                  },
+                },
+              shares &&
+                !isIso(volume) && {
+                  id: "share",
+                  label: volume.spec.shared ? t("volumes.unshare") : t("volumes.share"),
+                  reason: shareReason(volume),
+                  onSelect: (el) => {
+                    opener.current = el;
+                    setSharing(volume);
+                  },
+                },
               copies &&
                 volume.spec.format === "raw" &&
                 !isIso(volume) &&
@@ -429,6 +487,34 @@ export function VolumesPage() {
       {copying && (
         <CopyToQcow2Dialog volume={copying} returnFocus={opener} onClose={() => setCopying(null)} />
       )}
+      {moving && (
+        <MoveVolumeDialog volume={moving} returnFocus={opener} onClose={() => setMoving(null)} />
+      )}
+      <ConfirmDialog
+        open={sharing !== null}
+        onOpenChange={(open) => !open && setSharing(null)}
+        returnFocus={opener}
+        title={t(sharing?.spec.shared ? "volumes.unshareTitle" : "volumes.shareTitle", {
+          name: sharing?.name,
+        })}
+        description={t(
+          sharing?.spec.shared ? "volumes.unshareDescription" : "volumes.shareDescription",
+        )}
+        confirmLabel={sharing?.spec.shared ? t("volumes.unshare") : t("volumes.share")}
+        onConfirm={async () => {
+          const volume = sharing!;
+          const shared = !volume.spec.shared;
+          await call(
+            api.PUT("/volumes/{key}/shared", {
+              params: { path: { key: volume.id } },
+              body: { shared },
+            }),
+          );
+          toast.success(
+            t(shared ? "volumes.sharedOn" : "volumes.sharedOff", { name: volume.name }),
+          );
+        }}
+      />
       {resizingVolume && (
         <ResizeVolumeDialog
           volume={resizingVolume}

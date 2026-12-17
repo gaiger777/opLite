@@ -124,7 +124,7 @@ QEMU 노드 이름: 명령줄이 디스크 i의 형식 노드를 `disk{i}`, 파�
   끝난 Task는 아래 settle로 QEMU를 이미 맞췄다).
 - 라이브: 다시 검사 → 기록(대상, created=false) → `create_volume`(같은 id·크기, 대상 형식) → created=true → `activate_volume` →
   `disk_location`으로 `RuntimeDisk` → `Hypervisor::move_disk(vm, 디스크 순번, &runtime, opts{speed, timeout, stall, progress, cancel})` →
-  `move_volume`(확정) → 원본 끄기·지우기 → 기록 지움. 진행률 단계 `copying-disk`(바이트), 5초에 한 번까지(마이그레이션과 같은 `report_copy`).
+  `move_volume`(확정) → 원본 끄기·지우기 → 기록 지움. 진행률 단계 `copying-disks`(바이트, 마이그레이션과 같은 이름), 5초에 한 번까지(마이그레이션과 같은 `report_copy`).
   속도는 `[migration] bandwidth_mib`, 한도는 `disk_timeout`·10분 정체(마이그레이션과 같은 값).
 - 오프라인: 기록 → `copy_volume`(취소가 오면 복사를 끊고 대상 지움) → `move_volume` → 원본 지움.
 - 끊긴 Task(orbivisord 재시작): 실패로 기록하기 전 정리에서 `Hypervisor::settle_disk_move`로 QEMU를 맞추고, 장치가 새 사본에 있으면 확정

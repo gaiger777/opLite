@@ -218,7 +218,7 @@ pub(super) async fn run(ctx: &Ctx, task: &Task, to_name: &str) -> Result<(), Str
     Ok(())
 }
 
-/// 켜진 VM의 디스크 `position`을 새 사본으로 갈아탄다(진행률 `copying-disk`, 취소되면 원본 그대로).
+/// 켜진 VM의 디스크 `position`을 새 사본으로 갈아탄다(진행률 `copying-disks`, 취소되면 원본 그대로).
 async fn live_copy(
     ctx: &Ctx,
     task: &Task,
@@ -267,7 +267,7 @@ async fn live_copy(
     let vm_id = vm.id;
     // 옮기기가 끝나면 opts(보내는 쪽)가 버려져 진행률 쓰기도 끝난다.
     let moving = async move { ctx.hv.move_disk(vm_id, position, &runtime, &opts).await };
-    let work = async { tokio::join!(moving, report_copy(ctx, task.id, "copying-disk", rx)) };
+    let work = async { tokio::join!(moving, report_copy(ctx, task.id, "copying-disks", rx)) };
     let (moved, _) = tokio::select! {
         r = work => r,
         never = watch_cancel(&ctx.cluster, task.id, cancel_tx) => match never {},
@@ -300,7 +300,7 @@ async fn offline_copy(
     to: &StoragePool,
     format: ImageFormat,
 ) -> Result<(), String> {
-    super::migrate::write_progress(ctx, task.id, "copying-disk", MirrorProgress::default()).await;
+    super::migrate::write_progress(ctx, task.id, "copying-disks", MirrorProgress::default()).await;
     let copy = ctx.storage.copy_volume(
         from,
         volume.id,

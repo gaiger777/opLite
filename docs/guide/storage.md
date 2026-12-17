@@ -4,6 +4,8 @@ NFS, LVM-thin, ZFS, Ceph 자동 구성과 RBD, 공유 LVM(iSCSI). 처음 보는 
 볼륨 암호화(LUKS — 모든 풀 종류, `volume create --encrypt`, 블록 풀로의 암호화 볼륨 복사는 거절)는 [디스크 암호화](encryption.md)에 있다.
 
 - [스토리지 풀과 NFS](#스토리지-풀과-nfs)
+- [디스크 옮기기](#디스크-옮기기)
+- [공유 디스크(여러 VM이 함께 쓰기)](#공유-디스크여러-vm이-함께-쓰기)
 - [LVM-thin 풀](#lvm-thin-풀)
 - [ZFS 풀](#zfs-풀)
 - [Ceph 자동 구성](#ceph-자동-구성)
@@ -109,6 +111,51 @@ orbivisorctl pool get nas                            # 노드별 준비·용량�
   디렉터리가 없는 노드는 첫 확인 뒤 그 풀이 준비되지 않은 것으로 나온다. 공유가 아닌 풀의 VM은 이제 볼륨이 있는
   노드에만 배치된다. 공유 스토리지 위의 디렉터리 풀은 공유여야 VM이 다른 노드로 갈 수 있다. 기존 풀은
   `orbivisorctl pool set POOL --shared`로 바꾼다.
+
+## 디스크 옮기기
+
+계획 121(Storage vMotion·`qm disk move`). 볼륨을 다른 풀로 복사한 뒤 사본으로 갈아탄다. 볼륨의 이름·id·VM 디스크 자리는
+그대로이고 원본은 지운다.
+
+```bash
+orbivisorctl volume move db-data --pool fast --preview   # 서버 판단만(라이브/꺼서 복사, 노드, 형식, 필요한 공간, 막는 까닭)
+orbivisorctl volume move db-data --pool fast             # Task volume-move, 끝날 때까지 진행률
+orbivisorctl vm disk move db-1 db-data --pool fast       # VM 디스크(볼륨 이름)로
+orbivisorctl vm migrate db-1 n2 --disk-pool db-os=nvme --disk-pool db-data=hdd   # 마이그레이션에서 디스크마다 다른 풀
+orbivisorctl task cancel <task id>                       # 복사 중 취소 — 원본 그대로
+```
+
+- **켜진 VM의 디스크**는 같은 노드의 새 볼륨으로 QEMU가 미러(`blockdev-mirror`)한 뒤 갈아탄다(VM은 멈추지 않는다). 대상 풀은
+  VM 노드에서 쓸 수 있어야 한다. **꺼진 VM·붙지 않은 볼륨**은 원본·대상 풀을 함께 쓸 수 있는 노드가 `qemu-img convert`로 복사한다.
+- 형식은 대상 풀이 원본 형식을 담으면 그대로, 아니면 대상 풀의 기본 형식(블록 풀은 raw). 연결 복제는 기반까지 복사해 독립 볼륨이 된다.
+- 막는 것(미리보기 `problems`, 옮기기는 409): ISO, 준비되지 않은 볼륨, 암호화 볼륨, 연결 복제의 기반, 볼륨·VM 스냅샷이 있음,
+  다른 Task(스냅샷·백업·마이그레이션)가 VM에 있음, 공유 볼륨을 공유 풀이 아닌 곳으로, 대상 풀에 자리가 모자람(`no_capacity`).
+- 취소(`POST /api/v1/tasks/{id}/cancel`)는 디스크 옮기기 Task와 마이그레이션의 기다림·디스크 복사 단계만(그 밖은 409
+  `not_cancellable`). 실패 원인 `task_cancelled`. 옮기는 동안 노드가 죽으면 다음 시작에서 표시 파일(`disk-move.json`)과 정리
+  기록으로 어느 쪽이 진짜인지 정해 다른 쪽을 지운다.
+- 같은 노드 옮기기는 망을 쓰지 않아 마이그레이션 입장 제어(계획 118)의 줄에 서지 않는다(VM마다 하나씩, 속도 상한만).
+  디스크마다 풀을 준 마이그레이션과 그 취소는 입장 제어 그대로다.
+- 웹: 볼륨 행 메뉴 "다른 풀로 옮기기"(풀을 고르면 서버 미리보기를 그대로 보임), 마이그레이션 대화상자의 디스크마다 풀,
+  Task 서랍의 "취소". 모든 노드가 기능 `disk-move`를 알아야 한다(섞인 판은 409 `cluster_upgrading`).
+
+## 공유 디스크(여러 VM이 함께 쓰기)
+
+계획 121(VMware multi-writer·OpenStack multiattach). 공유 볼륨은 여러 VM에 동시에 쓰기로 붙는다 — GFS2·OCFS2 같은 클러스터
+파일 시스템이나 공유 디스크 장애 조치 클러스터용이다. 게스트끼리의 잠금은 게스트 소프트웨어의 몫이다.
+
+```bash
+orbivisorctl volume create quorum --pool nas --size 10G --shared   # raw로 만든다
+orbivisorctl volume share data-1        # 있는 볼륨을 공유로(쓰는 VM은 모두 꺼져 있어야)
+orbivisorctl volume share data-1 --off  # 다시 VM 하나만
+```
+
+- 공유 풀(NFS·공유 디렉터리·RBD·공유 LVM)의 **raw** 디스크 볼륨만, 암호화·연결 복제 아님. QEMU는 호스트 캐시 없이
+  (`cache.direct=on`) `share-rw=on`으로 연다. SELinux 레이블은 VM마다의 범주 없이 공유 레이블이다.
+- 공유 디스크가 있는 VM은 VM 스냅샷·백업(작업이 건너뜀)·복제·내보내기·암호화를 할 수 없다(**409** `shared_disk`). 공유 볼륨에는
+  볼륨 스냅샷·볼륨 복사도 없다. 크기 늘리기는 쓰는 VM이 모두 꺼져 있을 때만. 마이그레이션·HA는 그대로다(공유 풀이라 복사하지 않음).
+- 웹: 볼륨 목록의 "공유" 표시와 쓰는 VM 수, 행 메뉴 "여러 VM이 함께 쓰기", 디스크 붙이기는 다른 VM이 쓰는 공유 볼륨도 보인다.
+  모든 노드가 기능 `shared-disks`를 알아야 한다.
+- 하지 않는 것: SCSI 영구 예약(PR), 쿠버네티스 CSI RWX, 암호화 공유 볼륨.
 
 ## 볼륨 스냅샷과 출처 볼륨
 
