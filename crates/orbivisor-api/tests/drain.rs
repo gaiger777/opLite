@@ -91,6 +91,7 @@ async fn add_node(env: &Env, name: &str, edit: impl FnOnce(&mut Node)) -> Uuid {
         qemu_isolation: None,
         started_at: None,
         data_format: None,
+        audit: None,
     };
     edit(&mut node);
     env.cluster.create(&node).await.unwrap();
@@ -500,6 +501,7 @@ async fn a_replication_target_fits_with_its_replica_pool() {
             backups: false,
             folder: None,
             backup_lock_days: None,
+            wipe_on_delete: Default::default(),
         },
     );
     env.cluster.create(&rp).await.unwrap();

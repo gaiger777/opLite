@@ -359,6 +359,7 @@ async fn pool(env: &Env, name: &str, nodes: Vec<Uuid>) {
             backups: false,
             folder: None,
             backup_lock_days: None,
+            wipe_on_delete: Default::default(),
         },
     );
     env.cluster.create(&pool).await.unwrap();

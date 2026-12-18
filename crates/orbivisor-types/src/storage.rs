@@ -38,6 +38,39 @@ pub struct StoragePoolSpec {
         schema(nullable = false, default, minimum = 1, maximum = 3650)
     )]
     pub backup_lock_days: Option<u32>,
+    /// 볼륨을 지울 때 남은 데이터를 지우는 방법(계획 127-5). `none`(기본)이면 쓰지 않아 옛 노드도 풀을 푼다(넣기는 기능
+    /// `volume-wipe` 뒤).
+    #[serde(default, skip_serializing_if = "WipeMode::is_none")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub wipe_on_delete: WipeMode,
+}
+
+/// 볼륨을 지우기 전에 그 내용을 지우는 방법(계획 127-5). 암호화 볼륨은 방법과 상관없이 LUKS 머리를 0으로 덮는다(암호 지우기).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum WipeMode {
+    /// 지우지 않는다(지금까지와 같다).
+    #[default]
+    None,
+    /// 볼륨 전체를 0으로 덮어쓴다(파일은 쓰인 부분만). 크기에 비례해 걸린다.
+    Zero,
+    /// 저장소에 블록을 돌려준다(블록 장치 `BLKDISCARD`, 파일 구멍 뚫기). 빠르지만 물리 매체에서 지워지는지는 저장소에 달렸다.
+    Discard,
+}
+
+impl WipeMode {
+    pub fn is_none(&self) -> bool {
+        *self == WipeMode::None
+    }
+
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            WipeMode::None => "none",
+            WipeMode::Zero => "zero",
+            WipeMode::Discard => "discard",
+        }
+    }
 }
 
 fn is_false(b: &bool) -> bool {
@@ -400,7 +433,7 @@ fn valid_zfs_dataset(name: &str) -> bool {
 
 /// Ceph 이름(풀, 네임스페이스, 클라이언트 id): `A-Za-z0-9_.-`의 1–63자이고 `-`로 시작하지 않는다
 /// (명령 옵션으로 읽히지 않게). QEMU 옵션 문자열에도 그대로 들어간다.
-fn valid_ceph_name(name: &str) -> bool {
+pub fn valid_ceph_name(name: &str) -> bool {
     (1..=63).contains(&name.len())
         && !name.starts_with('-')
         && name
@@ -1278,6 +1311,7 @@ mod pool_identity_tests {
                 backups: false,
                 folder: None,
                 backup_lock_days: None,
+                wipe_on_delete: Default::default(),
             },
         );
         let node = |name: &str, uuid: &str, lock: &str, host: Option<u16>, pool_id: Uuid| {
@@ -1584,6 +1618,7 @@ mod tests {
             backups: false,
             folder: None,
             backup_lock_days: None,
+            wipe_on_delete: Default::default(),
         }
     }
 
@@ -1617,6 +1652,7 @@ mod tests {
             backups: false,
             folder: None,
             backup_lock_days: None,
+            wipe_on_delete: Default::default(),
         };
         assert_eq!(dir("/srv/pool").validate(), Ok(()));
         assert_eq!(
@@ -1702,6 +1738,7 @@ mod tests {
                 backups: false,
                 folder: None,
                 backup_lock_days: None,
+                wipe_on_delete: Default::default(),
             },
         );
         assert!(!is_shared(&pool));
@@ -1744,6 +1781,7 @@ mod tests {
                 backups: false,
                 folder: None,
                 backup_lock_days: None,
+                wipe_on_delete: Default::default(),
             },
         );
         assert!(pool_usable_on(&dir, &node));
@@ -1809,6 +1847,7 @@ mod tests {
             backups: false,
             folder: None,
             backup_lock_days: None,
+            wipe_on_delete: Default::default(),
         }
     }
 
@@ -2065,6 +2104,7 @@ mod tests {
             backups: false,
             folder: None,
             backup_lock_days: None,
+            wipe_on_delete: Default::default(),
         }
     }
 
@@ -2173,6 +2213,7 @@ mod tests {
             backups: false,
             folder: None,
             backup_lock_days: None,
+            wipe_on_delete: Default::default(),
         }
     }
 
@@ -2334,6 +2375,7 @@ mod tests {
             backups: false,
             folder: None,
             backup_lock_days: None,
+            wipe_on_delete: Default::default(),
         }
     }
 
@@ -2722,6 +2764,36 @@ mod tests {
         );
         spec.backups = false;
         assert_eq!(spec.validate(), Err(PoolError::BackupLockWithoutBackups));
+    }
+
+    /// 계획 127-5: 지울 때 지우기는 기본 `none`이면 쓰지 않고(옛 노드가 풂), 다른 값은 그대로 오간다.
+    #[test]
+    fn wipe_on_delete_is_omitted_when_none() {
+        let mut spec: StoragePoolSpec = serde_json::from_value(serde_json::json!({
+            "backend": { "kind": "dir", "path": "/srv/vms" }
+        }))
+        .unwrap();
+        assert_eq!(spec.wipe_on_delete, WipeMode::None);
+        assert!(
+            serde_json::to_value(&spec)
+                .unwrap()
+                .get("wipe_on_delete")
+                .is_none()
+        );
+        for (mode, text) in [(WipeMode::Zero, "zero"), (WipeMode::Discard, "discard")] {
+            spec.wipe_on_delete = mode;
+            let json = serde_json::to_value(&spec).unwrap();
+            assert_eq!(json["wipe_on_delete"], text);
+            assert_eq!(mode.as_str(), text);
+            assert_eq!(
+                serde_json::from_value::<StoragePoolSpec>(json).unwrap(),
+                spec
+            );
+        }
+        let bad = serde_json::from_value::<StoragePoolSpec>(serde_json::json!({
+            "backend": { "kind": "dir", "path": "/srv/vms" }, "wipe_on_delete": "shred"
+        }));
+        assert!(bad.is_err());
     }
 
     #[test]

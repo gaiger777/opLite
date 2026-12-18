@@ -9,7 +9,7 @@ use orbivisor_types::storage::{PoolBackend, SourceFormat, StoragePool, is_shared
 use uuid::Uuid;
 
 use super::{
-    Capacity, Storage, VolumeInfo, VolumeSource, convert_from, create_target, export_to,
+    Capacity, Storage, VolumeInfo, VolumeSource, Wipe, convert_from, create_target, export_to,
     export_vmdk_to, fmt_name, path_str, rbd, require_absolute, run_qemu_img,
 };
 use crate::error::DriverError;
@@ -271,6 +271,18 @@ impl Storage for Storages {
         format: ImageFormat,
     ) -> Result<(), DriverError> {
         self.backend(pool)?.delete_volume(pool, id, format).await
+    }
+
+    async fn wipe_volume(
+        &self,
+        pool: &StoragePool,
+        id: Uuid,
+        format: ImageFormat,
+        wipe: &Wipe,
+    ) -> Result<u64, DriverError> {
+        self.backend(pool)?
+            .wipe_volume(pool, id, format, wipe)
+            .await
     }
 
     async fn activate_volume(
@@ -1127,6 +1139,7 @@ mod tests {
                 backups: false,
                 folder: None,
                 backup_lock_days: None,
+                wipe_on_delete: Default::default(),
             },
         )
     }

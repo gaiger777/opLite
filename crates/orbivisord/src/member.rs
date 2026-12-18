@@ -245,6 +245,8 @@ struct Services {
     host_trust: orbivisor_api::HostTrustKeeper,
     /// 모든 노드가 키 공급자의 KEK를 받아 두고 노드 상태 `crypto`를 쓴다(계획 103).
     keys: orbivisor_api::KeyRingKeeper,
+    /// 모든 노드가 감사 로그 해시 사슬의 닻을 노드 상태 `audit`에 쓰고 자기 로그를 확인한다(계획 127-1).
+    audit_anchor: orbivisor_api::AuditAnchorKeeper,
     /// 리더가 DPM대로 한가한 노드를 대기에 넣고 필요하면 깨운다(계획 93-6).
     power: orbivisor_api::PowerManager,
     pdu: orbivisor_api::pdu::poller::PduPoller,
@@ -350,6 +352,8 @@ impl Services {
         self.gpu_status.shutdown().await;
         self.host_trust.shutdown().await;
         self.keys.shutdown().await;
+        // 감사 로그를 닫은 뒤(위)에 마지막 사슬 머리를 닻으로 남긴다(계획 127-1).
+        self.audit_anchor.shutdown().await;
         self.power.shutdown().await;
         self.pdu.shutdown().await;
         if let Some(h) = self.http01 {
@@ -1419,6 +1423,10 @@ impl Member {
         let keys = on(&rt.work, || {
             orbivisor_api::KeyRingKeeper::spawn(state.clone(), Default::default())
         });
+        // 감사 사슬 닻: 사슬 머리를 노드 상태에 쓰고 켤 때와 1시간마다 자기 로그를 확인한다(계획 127-1).
+        let audit_anchor = on(&rt.work, || {
+            orbivisor_api::AuditAnchorKeeper::spawn(state.clone(), Default::default())
+        });
         // 전원 관리(DPM): 리더가 대기·깨우기 차례를 밀고 끄기·깨우기를 정한다(계획 93-6).
         let power = on(&rt.work, || {
             orbivisor_api::PowerManager::spawn(state.clone(), config.power_manager_config())
@@ -1561,6 +1569,7 @@ impl Member {
                 gpu_status,
                 host_trust,
                 keys,
+                audit_anchor,
                 power,
                 pdu,
                 http01,
@@ -1887,7 +1896,7 @@ fn unix_now() -> u64 {
 /// 이 노드를 비운다(유지보수로 바꾸고 비우기 Task). Task가 끝나거나 [`SHUTDOWN_MIGRATE_LIMIT`]이 될 때까지
 /// 기다린다. 실패하면 경고만 한다.
 async fn migrate_away(state: &AppState, me: Uuid) {
-    let task = match orbivisor_api::start_drain(state, &me.to_string()).await {
+    let task = match orbivisor_api::start_drain(state, &me.to_string(), true).await {
         Ok(task) => task,
         Err(e) => {
             tracing::warn!(error = %e.message, "cannot drain this node before the host shutdown");

@@ -6,6 +6,7 @@ NFS, LVM-thin, ZFS, Ceph 자동 구성과 RBD, 공유 LVM(iSCSI). 처음 보는 
 - [스토리지 풀과 NFS](#스토리지-풀과-nfs)
 - [디스크 옮기기](#디스크-옮기기)
 - [공유 디스크(여러 VM이 함께 쓰기)](#공유-디스크여러-vm이-함께-쓰기)
+- [지울 때 데이터 지우기](#지울-때-데이터-지우기)
 - [LVM-thin 풀](#lvm-thin-풀)
 - [ZFS 풀](#zfs-풀)
 - [Ceph 자동 구성](#ceph-자동-구성)
@@ -159,6 +160,36 @@ orbivisorctl volume share data-1 --off  # 다시 VM 하나만
   `storage.allocate`와 함께 그것을 쓰는 **모든 VM**의 `vm.disk`(또는 `vm.config`)가 있어야 한다(다른 폴더·공간의 디스크를 풀 권한만으로
   열지 못하게). 옮기기·취소는 볼륨의 `storage.allocate`와 대상 풀의 `storage.allocate`.
 - 하지 않는 것: SCSI 영구 예약(PR), 쿠버네티스 CSI RWX, 암호화 공유 볼륨.
+
+## 지울 때 데이터 지우기
+
+계획 127-5. 풀마다 `wipe_on_delete`(웹: 풀 만들기·풀 서랍 › 설정 "지울 때 데이터 지우기", CLI `pool create|set --wipe-on-delete
+none|zero|discard`)를 정하면 볼륨 지우기 Task가 저장소에서 지우기 **전에** 데이터를 지운다. 기본은 `none`(전과 같음). 진행은 Task의
+"데이터 지우는 중 N%"로 보이고, 끝나면 감사 `volume.wiped`(`mode=… bytes=… duration_ms=… pool=…`, 암호화 볼륨이면 `crypto_erase=true`)를
+남긴다. 지우기에 실패하면 Task가 실패하고 볼륨은 남는다 — 까닭을 고치고(또는 모드를 바꾸고) 다시 지운다. 모든 노드가 기능
+`volume-wipe`를 알아야 `none` 밖을 받는다(섞인 판 409 `cluster_upgrading`).
+
+- **암호화 볼륨**([디스크 암호화](encryption.md))은 모드와 상관없이 LUKS 머리(키 슬롯)를 0으로 덮고 감싼 DEK가 든 볼륨 기록을 지운다
+  (암호 지우기). 가장 강한 보장이다 — 남은 블록은 키 없이는 읽을 수 없다. 다만 Raft 로그·스냅샷이 압축되기 전에는 감싼 DEK가 옛
+  기록에 남는다(KEK 없이는 풀 수 없다).
+- 볼륨 지우기, 암호화 변환 뒤의 옛 평문 볼륨, 디스크 옮기기의 원본 사본에 적용한다(원본 풀의 정책). 스토리지 마이그레이션의 원본
+  정리, 실패한 복제·가져오기 정리, 시작 때 고아 정리는 지우지 않는다(남은 일).
+- `zero`는 볼륨 크기만큼 쓰므로 큰 볼륨은 오래 걸린다(취소 없음).
+
+| 백엔드 | `zero` | `discard` | 보장하지 못하는 것 |
+|---|---|---|---|
+| dir·NFS 파일 | 쓰인 구역만 제자리에서 0으로 덮고 fsync(구멍은 그대로) | `PUNCH_HOLE`로 블록을 파일 시스템에 돌려줌(NFS는 v4.2만, v3는 실패) | CoW 파일 시스템(btrfs·XFS reflink)·저장소 쪽 스냅샷·저널에 남은 사본 |
+| LVM-thin | LV 전체를 0으로 덮음(덮은 뒤 thin pool 사용량이 90%를 넘으면 쓰기 전에 거절) | `BLKDISCARD`로 블록을 돌려줌(다른 LV가 0으로 읽는지는 thin pool의 zero 설정) | thin 스냅샷이 함께 가진 블록 |
+| 공유 LVM | 이 노드에서 배타로 켜고 LV 전체를 0으로 덮음 | `BLKDISCARD`(LUN이 모르면 실패) | SAN 쪽 스냅샷·복제 |
+| ZFS zvol | `discard`와 같음(CoW라 0을 써도 제자리를 덮지 못하고 볼륨 크기만큼 자리만 차지한다) | `BLKDISCARD`로 블록을 풂 | ZFS 스냅샷, 풀린 블록의 물리 잔존(autotrim에 따름) |
+| Ceph RBD | `discard`와 같음(노드에 RBD 장치가 없고 BlueStore는 덮어쓰기도 새 자리에 쓴다) | 데이터 객체를 지움(크기 0으로 줄이기, 모든 복제본) | RBD 스냅샷의 객체, 풀린 블록의 물리 잔존 |
+
+CoW·thin 저장소에서는 최선의 노력이다. 백업·복제본·볼륨 스냅샷·내보낸 사본은 지우지 않는다. SSD의 물리 셀까지 지웠다는 보장은 어느
+모드에도 없다(펌웨어의 마모 평준화). 그것이 필요하면 볼륨을 암호화한다.
+
+지우는 동안 볼륨은 붙이기·스냅샷·복사·옮기기·백업을 거절하고, 지운 뒤 저장소에서 지우기 바로 전에 쓰는 VM·스냅샷을 다시 본다. 정책을
+낮추기(`zero`·`discard` → `none` 등)는 루트 `cluster.admin`만 한다(풀의 `storage.config`는 올리기만). 지우기에 실패하면 감사
+`volume.wipe-failed`.
 
 ## 볼륨 스냅샷과 출처 볼륨
 
@@ -451,6 +482,29 @@ Orbivisor 풀 링크, admin의 동작 단추 — 모니터·매니저·OSD·풀�
   Task가 만들다 멈춘 풀로 보고 이어서 하고(size 다시 맞춤·PG 기다림·`rbd pool init`·등록), 그 밖(cephfs·rgw 등, 표시 없는 rbd 풀, 다른
   Orbivisor 풀의 것)은 쓰는 풀의 복제 수를 바꾸지 않도록 실패한다("…already exists for …; Orbivisor does not change it — choose another Ceph
   pool name"). 어느 Orbivisor RBD 풀이든(바깥 conf여도) 이미 그 Ceph 풀 이름을 쓰면 **409** `pool_exists`다.
+- **저장 정책(계획 130-4).** 풀을 만들 때 방식·장치 종류·장애 영역을 고른다(vSAN 저장 정책 같은). 노드가 알리는 기능
+  `ceph-pool-policy`가 모든 노드에 있어야 한다(없으면 **409** `cluster_upgrading`).
+
+  ```bash
+  orbivisorctl ceph pool create big --ec 4+2                      # 이레이저 코딩: 데이터 풀 big-data(4+2), RBD 메타는 big(복제)
+  orbivisorctl ceph pool create fast --device-class ssd           # ssd OSD에만(CRUSH 규칙 opl-rep-ssd-host)
+  orbivisorctl ceph pool create lab --ec 2+1 --failure-domain osd # 시험용: 노드가 적을 때 OSD 단위로 나눠 둠
+  ```
+
+  - **이레이저 코딩 K+M.** 데이터를 K조각과 패리티 M조각으로 나눠 서로 다른 K+M개 자리에 두고(Ceph 풀 `{풀}-data`, 프로필
+    `opl-ec-K-M-{영역}[-{종류}]`, `allow_ec_overwrites`), Ceph 풀 `{풀}`(복제, size min(3, 자리 수))에는 RBD 메타데이터만 둔다. 메타 풀에
+    `rbd config pool set {풀} rbd_default_data_pool {풀}-data`를 걸어 Orbivisor가 만드는 이미지의 데이터가 저절로 EC 풀로 간다(볼륨 쪽은
+    바꿀 것이 없다). K는 2~10, M은 1~4, `--size`와 함께 쓰지 않는다. 노드 M대를 잃어도 데이터가 남고, 읽기·쓰기는 M-1대까지 계속된다
+    (Ceph 기본 min_size K+1). 공간은 데이터의 (K+M)/K배(4+2는 1.5배, 복제 3은 3배)지만 작은 쓰기가 느리고 CPU를 더 쓴다.
+  - **장치 종류.** `--device-class hdd|ssd|nvme`면 그 종류의 OSD에만 둔다(복제는 CRUSH 규칙 `opl-rep-{종류}-{영역}`, EC는 프로필의
+    `crush-device-class`). 같은 규칙·프로필은 다시 쓴다.
+  - **장애 영역.** 기본 `host`(사본·조각이 서로 다른 노드에), `osd`는 시험용이다 — 한 노드에 다 둘 수 있어 노드 하나를 잃으면 데이터를 잃을 수
+    있다.
+  - 자리 수는 장치 종류가 맞는 up OSD의 호스트 수(`osd`면 OSD 수)다. 복제 수나 K+M보다 적으면 **400**, 그 종류의 up OSD가 없으면 **409**
+    `ceph_not_ready`, 데이터 풀 이름을 다른 Orbivisor 풀이 쓰면 **409** `pool_exists`.
+  - 웹 풀 카드(Ceph 화면 "풀 만들기")는 방식·장치 종류·장애 영역 칩과 함께 지금 OSD로 센 **쓸 수 있는 용량**(원래 용량 ÷ 복제 수, EC는
+    × K/(K+M) — Ceph 가득 참 비율 전)과 **견디는 노드 장애 수**를 보인다. 자리가 모자라면 만들기를 막는다.
+  - 이미 있는 풀의 정책은 바꾸지 않는다(규칙 바꾸기는 데이터를 모두 옮긴다 — `ceph osd pool set POOL crush_rule …`로 손으로).
 - **비밀.** Ceph 키(mon·admin·bootstrap-osd·클라이언트)는 API가 만들어 **Raft에 둔다**(펜싱 BMC 비밀번호와 같다 — Raft 저장소와 그
   백업에 키가 있다). API 응답·watch에는 나가지 않는다. 노드의 클라이언트 키 `client.orbivisor`는 `profile rbd`(mon·osd·mgr)뿐이고
   admin 키는 mon·mgr 노드에만 둔다. Ceph 설정을 쓰는 것은 admin뿐이고 상태 읽기는 모든 역할이다.
@@ -507,12 +561,38 @@ Orbivisor 풀 링크, admin의 동작 단추 — 모니터·매니저·OSD·풀�
     가운데 정족수 밖의 것이 있으면 **409** `ceph_not_safe`다. 뺀 mon의 저장소는 지우지 않고 `/var/lib/ceph/mon/ceph-NAME.removed-초`로 옮긴다.
   - mgr: 키(`mgr.NAME`)를 지우고 디렉터리를 `.removed-초`로 옮긴다. mon도 mgr도 남지 않은 노드는 admin 키링을 지운다.
   - 웹: Ceph 상태의 OSD·모니터 표와 매니저 목록 행의 ⋯ 메뉴(디스크 바꾸기·빼기). 이름을 다시 쳐서 확인한다.
-- **업그레이드.** Ceph 꾸러미는 [노드 업그레이드](getting-started.md#업데이트)(`apt-get dist-upgrade`)가 함께 올린다. 데몬 재시작 순서는 사람이 지킨다:
-  mon 노드부터 하나씩 → mgr → OSD(노드마다 `ceph osd set noout` 뒤 재시작, 끝나면 `unset`). 노드끼리 판이 다르면 새 mon·mgr·OSD 더하기를
-  막는다.
-- **넣지 않은 것.** 유지보수·비우기 때 자동 `noout`, CephFS·RGW, 바깥 Ceph 넘겨받기, Ceph 업그레이드
-  지휘, 장치 클래스별 CRUSH 규칙과 풀, 키 교체, Orbivisor 풀을 지울 때 Ceph 풀 지우기, Ceph 클러스터 지우기. 지금은 `ceph` 명령으로
-  손으로 한다(mon 노드의 `/etc/ceph`에 admin 키링이 있다).
+- **유지보수와 Ceph(계획 130-3).** 노드가 알리는 기능 `ceph-maintenance`가 모든 노드에 있을 때 켜진다.
+  - Ceph 데몬(mon·OSD)이 있는 노드를 유지보수로 바꾸거나 비우기 전에 Ceph에 묻는다(`ceph osd ok-to-stop 그 노드의 OSD`,
+    `ceph mon ok-to-stop 그 mon`). 지금 멈추면 PG가 멈추거나 정족수를 잃는다고 하면 **409** `ceph_not_ok_to_stop`(Ceph의 까닭 그대로)이다.
+    Ceph 상태를 읽지 못해도 같은 409다. 복구가 끝나기를 기다리거나 그래도 하려면 `--force`(웹은 대화상자의 "그래도 하기" 상자, 감사
+    기록에 `(force)`). 이미 유지보수 중인 노드의 OSD도 함께 묻는다(둘이 따로는 괜찮아도 함께는 안 될 수 있다). DPM도 묻는다(안 된다고
+    하면 그 노드를 재우지 않는다). 호스트 종료 정책(노드가 어차피 꺼질 때)은 묻지 않는다. `PUT /nodes/{key}?force=true`의 `force`는 호스트
+    자원 확인과 Ceph 확인을 함께 넘긴다.
+
+    ```bash
+    orbivisorctl node maintenance node2 on           # Ceph가 안 된다고 하면 409 ceph_not_ok_to_stop
+    orbivisorctl node maintenance node2 on --force   # 그래도 들어간다
+    orbivisorctl node drain node2 --force
+    ```
+
+  - 유지보수 중인 OSD 노드의 CRUSH 호스트에는 `noout`이 걸린다(`ceph osd set-group noout HOST` — 그 노드의 OSD가 잠시 꺼져도 out 되어
+    데이터를 옮기기 시작하지 않게). 온라인 mon 노드 가운데 하나(id가 가장 작은 것)가 20초마다와 노드가 바뀔 때 맞추고, 유지보수가
+    끝나면 푼다. 들어가는 길(비우기·DPM·클러스터 업그레이드)이 어디든 같다. Orbivisor가 건 것만 `Ceph` 상태(`GET /ceph`의 `noout`)에
+    적고 그것만 푼다 — 사람이 건 noout은 건드리지 않는다. 유지보수가 길어지면 그동안 그 노드의 데이터는 사본이 모자란 채다.
+  - **차례로 다시 시작·올리기.** `orbivisorctl ceph restart [--upgrade]`(웹: Ceph 화면 머리의 "차례로 다시 시작"). mon 노드의 Task 하나가
+    모니터 노드마다(정족수가 다 설 때까지) → 매니저 노드마다 → OSD 노드마다(PG가 모두 active+clean일 때 `noout`을 걸고 그 노드의 OSD를
+    하나씩 다시 켜 up을 기다리고 풀고, 다시 active+clean을 기다림) 한 노드씩 한다. 다른 노드의 일은 그 노드의 하위 Task
+    `ceph-node-restart`가 한다. `--upgrade`면 노드마다 처음 다시 켜기 전에 Ceph 꾸러미(이름이 `ceph`로 시작하는 것 — QEMU·LVM은 올리지
+    않음)를 저장소의 새 판으로 올리고(`apt-get install --only-upgrade`, RHEL은 `dnf upgrade`) 끝나면 `Ceph`의 판을 적는다. 시작할 때
+    HEALTH_ERR이면 **409** `ceph_not_healthy`, 데몬 노드가 꺼져 있으면 **409**, mon·mgr Task와 한 번에 하나(**409** `ceph_busy`). 실패하면
+    그 자리에서 멈추고 걸었던 noout은 푼다. 다시 하면 처음부터 한다(이미 다시 켠 노드도 다시). Task를 돌리던 노드가 그 사이에 죽으면
+    noout이 남을 수 있다 — `ceph osd dump | grep noout`으로 보고 `ceph osd unset-group noout HOST`로 푼다. CLI는 `ceph`를 쳐서
+    확인한다(`--yes`).
+  - mon이 하나뿐이면 그 mon을 다시 켜는 동안 Ceph가 잠시 멈춘다(VM I/O도 잠시 멈춤). 큰 판(예: 18 → 19) 올리기는 저장소 주소부터
+    바꿔야 하고, 끝난 뒤의 `ceph osd require-osd-release`는 사람이 한다. [노드 업그레이드](getting-started.md#업데이트)의
+    `apt-get dist-upgrade`도 Ceph 꾸러미를 올리지만 데몬은 다시 켜지 않는다 — 그 뒤 `orbivisorctl ceph restart`로 다시 켠다.
+- **넣지 않은 것.** CephFS·RGW, 바깥 Ceph 넘겨받기, 장치 클래스별 CRUSH 규칙과 풀, 키 교체, Orbivisor 풀을 지울 때
+  Ceph 풀 지우기, Ceph 클러스터 지우기. 지금은 `ceph` 명령으로 손으로 한다(mon 노드의 `/etc/ceph`에 admin 키링이 있다).
 
 ## Ceph RBD 풀
 

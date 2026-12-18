@@ -386,5 +386,29 @@
 1 8f6882dadbf5859ddda0a8fb4a9a5f474a3cbfb575c715269e97ff2831fa7e37
 # 계획 130-2: TaskOp ceph-osd-remove·ceph-osd-replace·ceph-mon-remove·ceph-mgr-remove(기능 ceph-lifecycle로 막음) → 같은 번호
 1 307222425ebc936e4ea1a25ddff653589735bb02599d12196ec4ab13ded54e8c
+# 계획 130-3: TaskOp ceph-rolling-restart·ceph-node-restart, Ceph 상태 noout(기능 ceph-maintenance로 막음) → 같은 번호
+1 c20f616b86118deb810ba017dc8f205e56f30c23309194ff43de407931330537
+# 계획 126: GPU 장치 vgpu_types[].vfs(AMD·Intel SR-IOV 몫 형식의 VF 수)·vf_schedule(Intel VF 시간 조각) — 없으면 안 씀(NVIDIA·GPU 없는 노드 바이트 그대로), 노드 상태 안의 칸이고 앞 판은 모르는 칸을 버림(몫 형식을 알리지 않는 앞 판 노드에는 자리가 없을 뿐) → 같은 번호
+1 0ce2f5d52a50e3f0c99afad0f97d1d446f9efd84ca1d28e40738fd6d176fbf5c
+# 계획 130-3과 계획 126을 합침 → 같은 번호
+1 6efb8c5838e4c3b8e9f829ad995f4661de91f67e1ad96fa163357dfc062b2d11
+# 계획 127-5: StoragePoolSpec wipe_on_delete(none이면 빠짐 — 기능 volume-wipe로 막음)·PoolPatch wipe_on_delete → 같은 번호
+1 75f35ed5571201775a893dd44c0eebc479d7ab103b363e0f9931be0cb7ee81a8
+# 계획 127-5와 126·130을 합침 → 같은 번호
+1 fb699b86672fd77e98dd74900f240c20dd08bc54b96ee51fda67d2342a2369dc
+# 계획 127-1: AuditEntry seq·prev·hash, NodeStatus.audit, 경보 audit_chain_broken(기능 audit-chain으로 막음) → 같은 번호
+1 5cf2d21d0b04e972de602d84bb750746a26a2d3464c55b1180319ff4c58f4a48
+# 계획 127-1 보안 검토: AuditAnchor oldest_seq(없으면 빠짐) → 같은 번호
+1 7d6910908bb909631fd94483b84af82c6ad2662d3ad6b0980bcbb6689b9c5893
+# 계획 127-1과 126·127-5·130을 합침 → 같은 번호
+1 4d6d52c3d435523a9b55537b47bb63f25df05c6db8332649b6858d8e915bb2d1
+# 계획 130-4: TaskOp ceph-pool-create의 policy(이레이저 코딩·장치 종류·장애 영역, 기능 ceph-pool-policy로 막음) → 같은 번호
+1 c4231bb7562622643422e2dde406744392e136a4ece448c05108e9d5a88db8da
+# 계획 130-4와 127-5를 합침 → 같은 번호
+1 0c1e166ce265d2cd24e0043c7fdc551d17930f357750da33957c061ddb0c8296
+# 계획 130-4와 127-1을 합침 → 같은 번호
+1 d6fd35a00dac854b1b472d60401be44019ec95ee426bc1d710044ce8943ff18d
 # 계획 128: NicSpec.ip_transition·GuestFileOp NetApply·GuestFileAnswer NetApplied·GuestRestoreCaps.net_apply(기능 live-nic-ip로 막음 — 없으면 쓰지 않음) → 같은 번호
 1 70489892cb49d170b678af22e60c52e1d3cb8fd2c2d13f933197bcfa37cce069
+# 계획 128과 126·127·130을 합침 → 같은 번호
+1 ad8d89e8447543f65789155a0a22680bbde9862f20871eef1f577d8c586d92cb

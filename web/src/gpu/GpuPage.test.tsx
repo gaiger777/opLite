@@ -5,7 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 
 import { GpuPage } from "@/gpu/GpuPage";
-import { GPU_NODE, GPU_NODE_B, POOLS, ROWS } from "@/gpu/testFixtures";
+import { FLEX, GPU_NODE, GPU_NODE_B, POOLS, ROWS } from "@/gpu/testFixtures";
 import { expectNoAxeViolations } from "@/test/axe";
 import { folder, folderId } from "@/test/fixtures";
 import { ADMIN, mockLists, renderPage } from "@/test/render";
@@ -336,4 +336,54 @@ it("shows the cluster default move policy read-only to a viewer", async () => {
   const select = await screen.findByRole("combobox", { name: "Cluster default" });
   expect(select).toHaveValue("stop");
   expect(select).toBeDisabled();
+});
+
+// 계획 126: Intel Flex(xe)를 vgpu 풀로 — 형식은 VF 몫(수 순)이고 뜻 한 줄을 보인다.
+it("creates an Intel SR-IOV vGPU pool from the share types", async () => {
+  const user = userEvent.setup();
+  mockGpus([...ROWS, { node: "n2", node_name: "node-b", device: FLEX }]);
+  const bodies: unknown[] = [];
+  server.use(
+    http.post(apiUrl("/gpu-pools"), async ({ request }) => {
+      bodies.push(await request.json());
+      return HttpResponse.json({}, { status: 201 });
+    }),
+  );
+  renderPage(<GpuPage />, { path: "/gpu" });
+  await user.click(await screen.findByRole("button", { name: "Create pool" }));
+  const dialog = await screen.findByRole("dialog", { name: "Create GPU pool" });
+  await user.type(within(dialog).getByLabelText("Name"), "flex");
+  await user.click(within(dialog).getByRole("radio", { name: /^vGPU/ }));
+  expect(
+    within(dialog).getByText(/AMD and Intel split the GPU into SR-IOV VFs/),
+  ).toBeInTheDocument();
+  await user.selectOptions(
+    within(dialog).getByLabelText("GPU or NPU model"),
+    "Intel Data Center GPU Flex 170 (8086:56c0) · 1 device",
+  );
+  expect(within(dialog).getByText(/FLEX170-4 = four/)).toBeInTheDocument();
+  const names = within(dialog)
+    .getAllByRole("checkbox")
+    .map((c) => c.getAttribute("aria-label") ?? c.closest("label")?.textContent);
+  expect(names.filter((n) => n?.startsWith("FLEX170"))).toEqual([
+    "FLEX170-1",
+    "FLEX170-2",
+    "FLEX170-4",
+    "FLEX170-8",
+    "FLEX170-16",
+  ]);
+  await user.click(within(dialog).getByRole("checkbox", { name: "FLEX170-4" }));
+  await user.click(within(dialog).getByRole("button", { name: "Create" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  expect(bodies).toEqual([
+    {
+      name: "flex",
+      spec: {
+        mode: "vgpu",
+        enabled: true,
+        vgpu_types: ["FLEX170-4"],
+        select: { vendor_id: "8086", device_ids: ["56c0"] },
+      },
+    },
+  ]);
 });

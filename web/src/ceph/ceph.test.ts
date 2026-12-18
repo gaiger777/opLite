@@ -1,17 +1,21 @@
 import {
   cephRoles,
   confirmWipe,
+  DEFAULT_POLICY,
   defaultSize,
+  deviceClasses,
   diskChoice,
   healthTone,
   isManagedPool,
   monWarning,
   osdHosts,
   pgSummary,
+  poolEstimate,
   publicNetworkFor,
   sameNodePath,
   sizeWarning,
 } from "@/ceph/ceph";
+import type { OsdReport } from "@/api/types";
 import { CEPH, CEPH_STATUS, DISKS, NET_NODE, NODE, pool } from "@/test/fixtures";
 
 it("maps the Ceph health to a tone", () => {
@@ -125,4 +129,42 @@ it("knows the storage pools of the managed Ceph by their configuration", () => {
   expect(isManagedPool(outside, CEPH)).toBe(false);
   expect(isManagedPool(managed, null)).toBe(false);
   expect(isManagedPool(pool("local"), CEPH)).toBe(false);
+});
+
+// 계획 130-4: 풀 작성기의 셈 — 정책에 맞는 up·in OSD의 자리 수, 쓸 수 있는 용량, 견디는 노드 장애 수
+it("estimates the usable space and the node failures a pool survives", () => {
+  const osd = (id: number, host: string, cls: string, up = true): OsdReport => ({
+    ...CEPH_STATUS.osds[0]!,
+    id,
+    host,
+    class: cls,
+    up,
+    in: true,
+    total_bytes: 100,
+  });
+  const osds = [
+    osd(0, "a", "hdd"),
+    osd(1, "a", "ssd"),
+    osd(2, "b", "ssd"),
+    osd(3, "c", "ssd"),
+    osd(4, "d", "hdd", false),
+  ];
+  expect(deviceClasses(osds)).toEqual(["hdd", "ssd"]);
+  expect(poolEstimate(osds, 3, DEFAULT_POLICY)).toEqual({
+    places: 3,
+    needed: 3,
+    rawBytes: 400,
+    usableBytes: 400 / 3,
+    serving: 1,
+    durable: 2,
+  });
+  const ec = poolEstimate(osds, 3, { ...DEFAULT_POLICY, ec: { k: 2, m: 1 }, deviceClass: "ssd" });
+  expect(ec).toMatchObject({ places: 3, needed: 3, rawBytes: 300, usableBytes: 200 });
+  expect([ec.serving, ec.durable]).toEqual([0, 1]);
+  // 장애 영역 osd는 OSD 수를 세고 노드 장애를 견딘다고 하지 않는다.
+  expect(poolEstimate(osds, 2, { ...DEFAULT_POLICY, domain: "osd" })).toMatchObject({
+    places: 4,
+    serving: 0,
+    durable: 0,
+  });
 });

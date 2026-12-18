@@ -82,6 +82,11 @@
       "POST /ceph/mons": "Add a Ceph monitor (MON)",
       "POST /ceph/osds": "Add a Ceph disk (OSD)",
       "POST /ceph/pools": "Create a Ceph pool",
+      "POST /ceph/osds/{id}/remove": "Remove a Ceph disk (OSD)",
+      "POST /ceph/osds/{id}/replace": "Replace a Ceph disk (OSD)",
+      "DELETE /ceph/mons/{node}": "Remove a Ceph monitor (MON)",
+      "DELETE /ceph/mgrs/{node}": "Remove a Ceph manager (MGR)",
+      "POST /ceph/restart": "Restart Ceph one node at a time",
       "POST /certificates": "Create a certificate",
       "DELETE /certificates/{key}": "Delete certificate {{key}}",
       "PATCH /certificates/{key}": "Change certificate {{key}}",
@@ -375,6 +380,8 @@
         "mig-layout": "Node {{key}}: the MIG layout of a GPU was changed"
       },
       "audit": {
+        "chain-started": "Audit log hash chain started",
+        "chain-broken": "Audit log hash chain broken: possible tampering",
         "dropped": "Audit entries dropped (writer backlog)",
         "suppressed": "Unauthenticated requests summarized"
       },
@@ -431,6 +438,10 @@
         "rule": "Create several VMs: placement rule {{key}} created",
         "volume": "Create several VMs: volume {{key}} created",
         "volume-delete": "Create several VMs: volume {{key}} of a VM not created deleted"
+      },
+      "volume": {
+        "wiped": "Leftover data of volume {{key}} wiped",
+        "wipe-failed": "Could not wipe the leftover data of volume {{key}}"
       }
     },
     "ui": {

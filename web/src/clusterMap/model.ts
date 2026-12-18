@@ -113,6 +113,8 @@ export interface MapNode {
   hardware?: HwStatus;
   /** 네트워크 레이어의 포트 줄·장애(계획 75 — `/topology/physical`을 읽었을 때만, 아니면 `null`) */
   net: NodeNet | null;
+  /** 실시간 작업(계획 133): HA 복구 중(옮긴 수/모두)이나 검사 실패 — `ops.ts`의 `withOps`가 얹는다 */
+  op?: { kind: "recovery" | "check"; done: number; total: number };
 }
 
 export interface MapVm {
@@ -128,17 +130,17 @@ export interface MapVm {
   migration: { to: string; task: string } | null;
 }
 
-/** 화살표 하나: 진행 중 마이그레이션 또는 최적 배치 추천 */
+/** 화살표 하나: 진행 중 마이그레이션, 최적 배치 추천, 실시간 작업(계획 133 — HA 복구·검사 대응·배치 실행의 옮기기) */
 export interface MapMove {
   key: string;
-  kind: "migration" | "recommendation";
+  kind: "migration" | "recommendation" | "op";
   vm: string;
   vmName: string;
   from: string;
   to: string;
   /** 진행률(0~100 정수) — 디스크 복사 단계일 때만(메모리 단계의 바이트 수는 끝난 디스크 복사라 늘 100%) */
   progress: number | null;
-  /** 진행 단계 id(퍼센트가 없을 때 — 글은 `migrationStageText`로 옮긴다) */
+  /** 진행 단계 id(퍼센트가 없을 때 — 글은 `migrationStageText`로 옮긴다). `op`면 `OpStage` */
   stage: string | null;
   /** 마이그레이션 Task id */
   task: string | null;

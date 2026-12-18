@@ -211,6 +211,7 @@ fn dir_pool(name: &str, node: Uuid) -> StoragePool {
             backups: false,
             folder: None,
             backup_lock_days: None,
+            wipe_on_delete: Default::default(),
         },
     )
 }

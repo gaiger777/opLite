@@ -333,6 +333,7 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     ("POST", "/ceph/osds/{id}/replace", Root(ClusterAdmin)),
     ("DELETE", "/ceph/mons/{node}", Root(ClusterAdmin)),
     ("DELETE", "/ceph/mgrs/{node}", Root(ClusterAdmin)),
+    ("POST", "/ceph/restart", Root(ClusterAdmin)),
     ("POST", "/ceph/pools", Root(ClusterAdmin)),
     ("POST", "/ceph/clients", Root(ClusterAdmin)),
     // 풀·네트워크·보안 그룹
@@ -1055,6 +1056,7 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     // 콘솔·watch·감사
     ("GET", "/watch", Handler),
     ("GET", "/audit", Root(ClusterAdmin)),
+    ("GET", "/audit/verify", Root(ClusterAdmin)),
     // 폴더(계획 62)
     ("GET", "/folders", List),
     // 부모 폴더(없으면 루트)의 `inventory.folder`(핸들러)

@@ -1,0 +1,5 @@
+low_gm_size: 128MB
+high_gm_size: 512MB
+fence: 4
+resolution: 1920x1200
+weight: 8

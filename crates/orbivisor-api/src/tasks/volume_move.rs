@@ -211,6 +211,11 @@ pub(super) async fn run(ctx: &Ctx, task: &Task, to_name: &str) -> Result<(), Str
     orbivisor_reconciler::resolve::move_volume(&ctx.cluster, id, &to.name, format, me)
         .await
         .map_err(|e| format!("cannot record the moved volume: {e}"))?;
+    // 원본 사본은 원본 풀의 `wipe_on_delete`대로 남은 데이터를 지운 뒤 지운다(계획 127-5). 옮기기는 이미 확정됐으므로 지우지
+    // 못해도(감사 `volume.wipe-failed`) 사본은 지운다.
+    if let Err(e) = super::wipe_before_delete(ctx, task.id, &volume, &from).await {
+        tracing::warn!(volume = %volume.name, pool = %from.name, error = %e, "cannot wipe the moved volume's old copy");
+    }
     if delete_copy(ctx, &from, id, volume.spec.format).await {
         forget(ctx, task.id).await;
     }

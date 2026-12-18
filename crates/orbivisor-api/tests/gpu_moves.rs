@@ -681,6 +681,7 @@ async fn gpu_backup(env: &Env) {
                 backups,
                 folder: None,
                 backup_lock_days: None,
+                wipe_on_delete: Default::default(),
             },
         );
         env.cluster.create(&pool).await.unwrap();

@@ -589,6 +589,7 @@ fn node_resource(node: &Node, node_ha: Option<NodeHa>) -> Resource<NodeSpec, Nod
         qemu_isolation: None,
         started_at: None,
         data_format: None,
+        audit: None,
     };
     r
 }
@@ -1553,6 +1554,7 @@ async fn running_vm_with_disk(a: &Node, admin: &common::Client) -> (orbivisor_ty
             backups: false,
             folder: None,
             backup_lock_days: None,
+            wipe_on_delete: Default::default(),
         },
     );
     a.cluster.create(&pool).await.unwrap();
@@ -2178,6 +2180,7 @@ async fn dir_pool(a: &Node, pool: &str, shared: bool) {
             backups: false,
             folder: None,
             backup_lock_days: None,
+            wipe_on_delete: Default::default(),
         },
     );
     a.cluster.create(&pool).await.unwrap();
@@ -4105,6 +4108,7 @@ async fn vm_exports_on_another_node_are_relayed() {
             backups: false,
             folder: None,
             backup_lock_days: None,
+            wipe_on_delete: Default::default(),
         },
     );
     a.cluster.create(&pool).await.unwrap();

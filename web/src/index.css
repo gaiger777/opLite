@@ -127,6 +127,15 @@
   --chart-3: var(--chart-io);
   --chart-4: var(--chart-net);
   --chart-5: oklch(0.58 0.21 27);
+  /* 계획 134: 지도의 네트워크 레일 색(범주 8 — 이웃끼리 색약 ΔE ≥ 8, 카드 위 3:1) */
+  --rail-1: oklch(0.592 0.171 254.8);
+  --rail-2: oklch(0.645 0.17 44.8);
+  --rail-3: oklch(0.617 0.119 172.7);
+  --rail-4: oklch(0.643 0.134 78.1);
+  --rail-5: oklch(0.64 0.172 356.3);
+  --rail-6: oklch(0.55 0.18 143.7);
+  --rail-7: oklch(0.537 0.216 285.8);
+  --rail-8: oklch(0.601 0.203 25.5);
   --success: oklch(0.6 0.15 150);
   --success-soft: oklch(0.95 0.04 150);
   --success-fg: oklch(0.42 0.11 150);
@@ -200,6 +209,14 @@
   --chart-3: var(--chart-io);
   --chart-4: var(--chart-net);
   --chart-5: oklch(0.7 0.19 27);
+  --rail-1: oklch(0.636 0.168 253.6);
+  --rail-2: oklch(0.661 0.177 43.7);
+  --rail-3: oklch(0.652 0.126 172.7);
+  --rail-4: oklch(0.698 0.146 74.8);
+  --rail-5: oklch(0.641 0.192 358.4);
+  --rail-6: oklch(0.647 0.209 143.8);
+  --rail-7: oklch(0.683 0.15 289.3);
+  --rail-8: oklch(0.669 0.17 22.4);
   --success: oklch(0.72 0.16 150);
   --success-soft: oklch(0.29 0.06 150);
   --success-fg: oklch(0.86 0.1 150);

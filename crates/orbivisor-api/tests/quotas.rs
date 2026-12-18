@@ -280,6 +280,7 @@ async fn resizing_reserves_the_quota_before_the_disk_grows() {
             backups: false,
             folder: None,
             backup_lock_days: None,
+            wipe_on_delete: Default::default(),
         },
     );
     env.cluster.create(&pool).await.unwrap();
@@ -352,6 +353,7 @@ async fn a_leftover_resize_permit_is_cleared_first() {
             backups: false,
             folder: None,
             backup_lock_days: None,
+            wipe_on_delete: Default::default(),
         },
     );
     env.cluster.create(&pool).await.unwrap();

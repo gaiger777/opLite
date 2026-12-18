@@ -606,7 +606,9 @@
       "vm-decrypt": "Remove encryption from {{target}}",
       "backup-api-session": "External backup session for {{target}}",
       "volume-move": "Move volume {{target}} to {{pool}}",
-      "vm-batch-create": "Create VMs from {{target}}"
+      "vm-batch-create": "Create VMs from {{target}}",
+      "ceph-rolling-restart": "Ceph rolling restart",
+      "ceph-node-restart": "Restart Ceph on {{node}}"
     },
     "progress": {
       "copyingDisks": "Copying disks {{percent}}% ({{done}}/{{total}} GiB)",
@@ -621,7 +623,8 @@
       "guestWriting": "Writing into the guest ({{done}} so far)",
       "checking": "Checking the image",
       "converting": "Converting {{percent}}%",
-      "finishing": "Finishing the volume"
+      "finishing": "Finishing the volume",
+      "wiping": "Wiping data {{percent}}%"
     },
     "detail": {
       "vms": "VMs: {{vms}}.",
@@ -651,7 +654,13 @@
       "removing-monitor": "Removing the monitor",
       "stopping-monitor": "Stopping the monitor",
       "stopping-manager": "Stopping the manager",
-      "removing-manager": "Removing the manager"
+      "removing-manager": "Removing the manager",
+      "upgrading-packages": "Upgrading packages",
+      "restarting-mon": "Restarting the monitor",
+      "restarting-mgr": "Restarting the manager",
+      "restarting-osds": "Restarting OSDs",
+      "waiting-for-clean": "Waiting for clean PGs",
+      "setting-noout": "Setting noout"
     },
     "sdnStage": {
       "checking": "Checking the node",
@@ -822,7 +831,9 @@
       "volume-snapshot-delete": "Delete volume snapshot",
       "volume-copy": "Copy volume",
       "ha-check-observe": "HA check observed",
-      "volume-move": "Move volume"
+      "volume-move": "Move volume",
+      "ceph-rolling-restart": "Ceph rolling restart",
+      "ceph-node-restart": "Restart Ceph on a node"
     },
     "took": "Took",
     "filter": {
@@ -2186,7 +2197,8 @@
     "unshareTitle": "Stop sharing volume {{name}}?",
     "unshareDescription": "Only one VM may use the volume afterwards. Every VM that uses it must be stopped.",
     "sharedOn": "Volume {{name}} is shared.",
-    "sharedOff": "Volume {{name}} is no longer shared."
+    "sharedOff": "Volume {{name}} is no longer shared.",
+    "deleteWipe": "Pool {{pool}} wipes leftover data before deleting it ({{mode}}). Backups are kept."
   },
   "uploads": {
     "open": "Upload image",
@@ -2403,7 +2415,22 @@
       "noBackupKind": "Only directory and NFS pools hold backups.",
       "backupsKeep": "It can't be turned off while backups remain."
     },
-    "notFound": "Storage pool {{name}} was not found."
+    "notFound": "Storage pool {{name}} was not found.",
+    "wipe": {
+      "title": "Wipe on delete",
+      "help": "How leftover data is wiped when a disk is deleted. Best effort on copy-on-write and thin storage; backups, replicas and snapshots are not wiped.",
+      "mode": {
+        "none": "None",
+        "zero": "Overwrite with zeros",
+        "discard": "Discard"
+      },
+      "detail": {
+        "none": "Only deletes the disk.",
+        "zero": "Writes zeros over the whole disk (ZFS uses discard). Takes time in proportion to its size.",
+        "discard": "Hands the blocks back to the storage. Fast, but whether the physical media is cleared depends on the storage."
+      },
+      "changed": "Pool {{name}}: wipe on delete {{mode}}"
+    }
   },
   "networks": {
     "kind": "Type",
@@ -2905,7 +2932,8 @@
       "serving_one": "Answering on {{count}} VM tap",
       "serving_other": "Answering on {{count}} VM taps",
       "hint": "Gives each NIC on a bridge or VXLAN network with a DHCP subnet its assigned address, only on that VM's tap."
-    }
+    },
+    "cephForce": "Go ahead even though Ceph says this node should not stop now (data being recovered may be short of copies for a while)"
   },
   "accounts": {
     "currentPassword": "Current password",
@@ -3771,7 +3799,47 @@
     "unreachable": "No audit entries from these nodes (unreachable): {{nodes}}",
     "disabled": "The audit log is turned off on these nodes: {{nodes}}",
     "truncated": "Showing the newest {{count}} entries. More match; narrow the range or the filters.",
-    "entryTitle": "Audit entry"
+    "entryTitle": "Audit entry",
+    "verify": {
+      "button": "Verify integrity",
+      "title": "Audit log integrity",
+      "description": "Recomputes each node's audit log hash chain from the start to find lines that were changed, deleted or inserted, and compares it with the reference point kept in the cluster.",
+      "again": "Check again",
+      "checking": "Checking… this takes a few seconds for long logs.",
+      "failed": "Could not check. {{error}}",
+      "allOk": "The audit logs of all nodes are intact.",
+      "partlyChecked": "No problems on the nodes that were checked. Not checked: {{nodes}}",
+      "someBroken": "Possible tampering on: {{nodes}}. Compare with the copies sent to syslog or SIEM.",
+      "state": {
+        "ok": "Intact",
+        "broken": "Tampered",
+        "unsupported": "Older version",
+        "unreachable": "Unreachable",
+        "disabled": "Audit log off"
+      },
+      "entries": "Entries",
+      "range": "Sequence",
+      "rangeValue": "{{first}}–{{last}}",
+      "anchor": "Reference",
+      "anchorValue": "#{{seq}}",
+      "checkedAt": "node self-check",
+      "noAnchor": "None yet",
+      "rotated": "Older entries were removed by log rotation (normal).",
+      "unchained": "{{count}} entries from before the upgrade have no hash and were not checked.",
+      "problems": "Problems found",
+      "more": "and {{count}} more",
+      "kind": {
+        "modified": "Changed",
+        "missing": "Lines missing",
+        "reordered": "Out of order",
+        "inserted": "Inserted line",
+        "unparsable": "Unreadable line",
+        "restarted": "Chain restarted",
+        "truncated": "End cut off",
+        "anchor_mismatch": "Differs from reference",
+        "not_a_file": "Not a regular file"
+      }
+    }
   },
   "haGroups": {
     "pageHint": "Decides on which nodes, and in what order, a failed node's VMs are started again. The node with the larger number is used first, and VMs move back when it returns.",
@@ -4064,6 +4132,35 @@
       "title": "No Ceph cluster",
       "admin": "Step by step, join the empty disks of three nodes into one storage every node uses. Orbivisor installs and runs Ceph on the nodes.",
       "start": "Start the Ceph setup"
+    },
+    "restart": {
+      "button": "Rolling restart",
+      "title": "Restart the Ceph daemons one node at a time?",
+      "text": "Monitors, then managers, then OSDs restart one node at a time. After a monitor, it waits until every monitor is in quorum; for an OSD node it sets noout and waits until every PG is active+clean before moving on.",
+      "upgrade": "Also upgrade the packages from the repository (on each node before its restart)",
+      "confirm": "Restart",
+      "confirmUpgrade": "Upgrade and restart",
+      "task": "Ceph rolling restart",
+      "taskUpgrade": "Ceph upgrade and rolling restart"
+    },
+    "noout": "noout (maintenance)",
+    "policy": {
+      "layout": "Layout",
+      "replicated": "Replicated",
+      "ec": "Erasure coding {{k}}+{{m}}",
+      "deviceClass": "Device class",
+      "anyClass": "Any",
+      "domain": "Failure domain",
+      "domains": {
+        "host": "Node",
+        "osd": "OSD (test)"
+      },
+      "usable": "Usable: about {{size}} (before Ceph's full ratio)",
+      "tolerates": "Keeps working with {{serving}} node(s) down; no data lost with {{durable}} node(s) lost",
+      "osdDomain": "Copies may share a node: losing one node can lose data",
+      "notEnough": "Needs {{needed}} places but only {{places}} have matching OSDs",
+      "osdConfirm": "I understand that losing one node can lose data",
+      "osdConfirmNeeded": "Confirm that the failure domain OSD can lose data with one node."
     }
   },
   "downloads": {
@@ -4333,7 +4430,8 @@
       "overcommit_exceeded_memory": "Over the overcommit limit (memory)",
       "node_untrusted": "Node not trusted (TPM attestation)",
       "node_trust_unapproved": "Node not approved for host trust",
-      "dhcp_failing": "Built-in DHCP failing (node)"
+      "dhcp_failing": "Built-in DHCP failing (node)",
+      "audit_chain_broken": "Audit log tampering suspected (node)"
     },
     "metric": {
       "cpu": "CPU %",
@@ -4392,6 +4490,7 @@
       "hw_event": "Hardware event",
       "node_power_off": "Node powered off",
       "dhcp_failing": "Built-in DHCP failing (node)",
+      "audit_chain_broken": "Audit log tampering suspected (node)",
       "flow_denied": "Denied connections (flows)",
       "gpu_ecc_uncorrectable": "GPU uncorrectable ECC errors",
       "gpu_missing": "GPU missing",
@@ -5736,7 +5835,7 @@
     "sdnNotReady": "Load balancers need SDN set up first, under Infrastructure › Networking › SDN status.",
     "empty": {
       "title": "No load balancers",
-      "description": "To put several web servers behind one address, create a load balancer on an SDN network attached to a router."
+      "description": "To put several web servers behind one address, create a load balancer on an SDN network attached to a router. It can stay inside the private network; to open it to the outside, give it an external VIP."
     },
     "create": "Create a load balancer",
     "createTitle": "Create a load balancer",
@@ -5843,7 +5942,7 @@
     "big": "There are many items to show. Pick a network folder or hide VMs to make it easier to read.",
     "hidden_one": "{{count}} item you can't see is left out.",
     "hidden_other": "{{count}} items you can't see are left out.",
-    "keys": "Arrow keys move between items, Enter opens one. Pointing at an item lights up its path to the outside. \"More\" cards unfold a network.",
+    "keys": "Arrow keys move between items, Enter opens one. Pointing at an item lights up its path to the outside. \"More\" cards unfold a network. F shows only that item and its neighbours, Esc goes back. A router's Expand/Collapse button shows or hides its networks.",
     "pictureLabel": "Network topology",
     "listLabel": "Network topology as a list",
     "zoomIn": "Zoom in",
@@ -5900,7 +5999,12 @@
       "more_one": "Show {{count}} more VM on {{network}}",
       "more_other": "Show {{count}} more VMs on {{network}}",
       "lb": "Load balancer {{name}}, VIP {{vip}}, {{online}} of {{total}} members up",
-      "fold": "Fold the VMs on {{network}}"
+      "fold": "Fold the VMs on {{network}}",
+      "routerFolded": "Router {{name}}, collapsed, {{detail}}, {{gateway}}",
+      "groupOpen": "Expand the networks of {{name}}",
+      "groupClose": "Collapse the networks of {{name}}",
+      "shared_one": "on {{count}} router, also {{names}}",
+      "shared_other": "on {{count}} routers, also {{names}}"
     },
     "nicless_one": "{{count}} VM is only on networks you can't see and is not shown.",
     "nicless_other": "{{count}} VMs are only on networks you can't see and are not shown.",
@@ -5934,9 +6038,30 @@
       "fold": "Fold",
       "hostBridge": "host bridge uplink",
       "vip": "VIP {{vip}}",
-      "members": "{{online}}/{{total}} up"
+      "members": "{{online}}/{{total}} up",
+      "expand": "Expand",
+      "collapse": "Collapse",
+      "nets_one": "{{count}} network",
+      "nets_other": "{{count}} networks",
+      "vms_one": "{{count}} VM",
+      "vms_other": "{{count}} VMs",
+      "routers_one": "{{count}} router",
+      "routers_other": "{{count}} routers",
+      "otherRouters": "Also on: {{names}}"
     },
-    "filters": "Filter the diagram"
+    "filters": "Filter the diagram",
+    "center": "Focus on this item",
+    "focus": {
+      "label": "Focus",
+      "all": "Everything",
+      "back": "Show all",
+      "router": "Router {{name}}",
+      "network": "Network {{name}}",
+      "vm": "VM {{name}}",
+      "missing": "The chosen item isn't in the diagram. Showing everything.",
+      "routers_one": "{{count}} router: {{names}}",
+      "routers_other": "{{count}} routers: {{names}}"
+    }
   },
   "migration": {
     "title": "Migrate {{name}} to SDN",

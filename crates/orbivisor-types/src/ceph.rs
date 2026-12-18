@@ -97,6 +97,18 @@ pub struct CephStatus {
     /// 도는(돌) 부트스트랩·mon·mgr Task의 자리(이 Task들은 클러스터 전체에서 한 번에 하나다)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pending: Option<CephPending>,
+    /// Orbivisor가 유지보수 중인 노드에 건 `noout`(CRUSH 호스트 단위, 계획 130-3). 유지보수가 끝나면 이것만 푼다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub noout: Vec<CephNoout>,
+}
+
+/// 유지보수 중인 노드의 CRUSH 호스트에 건 `noout`(계획 130-3)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct CephNoout {
+    pub node: Uuid,
+    /// CRUSH 호스트 이름(노드 이름과 다를 수 있다)
+    pub host: String,
 }
 
 /// 클러스터 전체에서 한 번에 하나만 도는 Ceph Task(부트스트랩·mon·mgr 더하기)의 자리. API가 Task를 만들기 전에
@@ -412,6 +424,10 @@ pub struct CephView {
     pub managed_conf: String,
     /// 끝나지 않은 Ceph Task
     pub tasks: Vec<Uuid>,
+    /// 유지보수라 Orbivisor가 `noout`을 건 노드와 CRUSH 호스트(계획 130-3)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub noout: Vec<CephNoout>,
 }
 
 impl CephView {
@@ -430,6 +446,7 @@ impl CephView {
             last_error: status.last_error.clone(),
             managed_conf,
             tasks,
+            noout: status.noout.clone(),
         }
     }
 }
@@ -501,10 +518,90 @@ pub struct CephPoolRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub pool: Option<String>,
-    /// 복제 수(1~3). 없으면 min(3, OSD가 있는 호스트 수)
+    /// 복제 수(1~3). 없으면 min(3, OSD가 있는 호스트 수). 이레이저 코딩이면 메타 풀의 복제 수다(주지 않는다).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub size: Option<u8>,
+    /// 저장 정책(계획 130-4): 이레이저 코딩·장치 종류·장애 영역. 없으면 복제·모든 장치·호스트.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub policy: Option<CephPoolPolicy>,
+}
+
+/// Ceph 풀의 저장 정책(계획 130-4, vSAN 저장 정책 같은)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct CephPoolPolicy {
+    /// 이레이저 코딩 `k+m`: 데이터를 이레이저 코딩 풀 `{pool}-data`에 두고 `{pool}`(복제)에는 RBD 메타데이터만 둔다.
+    /// 없으면 복제.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub ec: Option<CephEc>,
+    /// 이 장치 종류(`hdd`·`ssd`·`nvme` — OSD의 CRUSH 장치 종류)의 OSD에만 둔다. 없으면 모든 OSD.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub device_class: Option<String>,
+    /// 사본(조각)을 나눠 두는 단위. `host`(기본 — 노드 하나를 잃어도 된다), `osd`(시험용 — 한 노드에 다 둘 수 있다).
+    #[serde(default, skip_serializing_if = "CephFailureDomain::is_host")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub failure_domain: CephFailureDomain,
+}
+
+impl CephPoolPolicy {
+    /// 기본 정책(복제·모든 장치·호스트)인지
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// 값 확인: k 2~10, m 1~4, 장치 종류는 소문자·숫자 1~32자
+    pub fn validate(&self) -> Result<(), String> {
+        if let Some(CephEc { k, m }) = self.ec {
+            if !(2..=10).contains(&k) {
+                return Err(format!("ec k must be 2 to 10 (got {k})"));
+            }
+            if !(1..=4).contains(&m) {
+                return Err(format!("ec m must be 1 to 4 (got {m})"));
+            }
+        }
+        if let Some(class) = &self.device_class
+            && (class.is_empty()
+                || class.len() > 32
+                || !class
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit()))
+        {
+            return Err(format!(
+                "device class {class:?} must be 1 to 32 lowercase letters or digits (hdd, ssd, nvme)"
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// 이레이저 코딩 `k`(데이터 조각)+`m`(패리티 조각)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct CephEc {
+    pub k: u8,
+    pub m: u8,
+}
+
+/// CRUSH 장애 영역(계획 130-4)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum CephFailureDomain {
+    #[default]
+    Host,
+    Osd,
+}
+
+impl CephFailureDomain {
+    pub fn is_host(&self) -> bool {
+        *self == Self::Host
+    }
 }
 
 /// `POST /ceph/osds/{id}/remove`(계획 130-2): OSD를 뺀다 — out, 데이터가 옮겨질 때까지 기다림, 멈춤, purge.
@@ -554,6 +651,30 @@ pub enum CephAdminOp {
     OsdDestroy { id: u32 },
     /// `ceph osd purge ID --yes-i-really-mean-it`
     OsdPurge { id: u32 },
+    /// `ceph osd ok-to-stop ID…` — 멈추면 PG가 멈추면 `ok: false`와 까닭(계획 130-3)
+    OsdOkToStop { ids: Vec<u32> },
+    /// `ceph mon ok-to-stop NAME` — 정족수를 잃으면 `ok: false`와 까닭(계획 130-3)
+    MonOkToStop { name: String },
+}
+
+/// `POST /ceph/restart`의 본문(계획 130-3)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct CephRestartRequest {
+    /// 노드마다 Ceph 꾸러미를 저장소의 새 판으로 올린 뒤 다시 켠다.
+    #[serde(default)]
+    pub upgrade: bool,
+}
+
+/// 차례 재시작에서 노드가 다시 켤 데몬(계획 130-3)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum CephDaemon {
+    Mon,
+    Mgr,
+    Osd,
 }
 
 /// [`CephAdminOp`]의 답. `ok`가 거짓이면 `detail`이 까닭이다(명령 실패는 RPC 오류다).
@@ -738,9 +859,17 @@ mod tests {
                 node: n,
                 task: n,
             }),
+            noout: vec![CephNoout {
+                node: n,
+                host: "node1".into(),
+            }],
         };
         let json = serde_json::to_value(&status).unwrap();
         assert_eq!(json["phase"], "ready");
+        assert_eq!(
+            json["noout"],
+            serde_json::json!([{ "node": n, "host": "node1" }])
+        );
         assert_eq!(
             json["mons"][0],
             serde_json::json!({ "node": n, "name": "node1", "addr": "10.0.0.1" })
@@ -750,6 +879,28 @@ mod tests {
             serde_json::json!({ "op": { "kind": "ceph-mon-add" }, "node": n, "task": n })
         );
         assert_eq!(serde_json::from_value::<CephStatus>(json).unwrap(), status);
+    }
+
+    /// 계획 130-4: 정책 값 확인
+    #[test]
+    fn pool_policy_is_checked() {
+        assert!(CephPoolPolicy::default().is_default());
+        assert!(CephPoolPolicy::default().validate().is_ok());
+        let ec = |k, m| CephPoolPolicy {
+            ec: Some(CephEc { k, m }),
+            ..CephPoolPolicy::default()
+        };
+        assert!(ec(2, 1).validate().is_ok());
+        assert!(ec(1, 1).validate().is_err());
+        assert!(ec(4, 5).validate().is_err());
+        let class = |c: &str| CephPoolPolicy {
+            device_class: Some(c.into()),
+            ..CephPoolPolicy::default()
+        };
+        assert!(class("nvme").validate().is_ok());
+        assert!(class("").validate().is_err());
+        assert!(class("SSD").validate().is_err());
+        assert!(class("--all").validate().is_err());
     }
 
     #[test]

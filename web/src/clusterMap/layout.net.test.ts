@@ -2,6 +2,7 @@
 // 겹치지 않음), 선은 포트에서 레일로.
 import { boxBounds } from "@/components/iso/iso";
 import {
+  laneExtra,
   layoutCluster,
   NODE,
   PORT_D,
@@ -75,7 +76,12 @@ it("lays rails along each slab's front below the grid, deepening the slab by the
   for (const slab of net.slabs.filter((s) => s.kind !== "unplaced")) {
     const before = plain.slabs.find((s) => s.key === slab.key)!;
     expect(slab.rails.map((r) => r.carrier)).toEqual(["underlay", "vmbr0"]);
-    expect(slab.box.d - before.box.d).toBe(railBand(slab.rails.length));
+    // 줄이 둘 이상이면 줄 앞 틈의 레일 길만큼 더(계획 134 — 뒷줄 n3·n4에는 VM이 없어 쌓인 층 0)
+    const rows = new Set(
+      net.nodes.filter((n) => n.slab === slab.key && n.row >= 0).map((n) => n.row),
+    );
+    const lanes = rows.size > 1 ? laneExtra(slab.rails.length, 0) : 0;
+    expect(slab.box.d - before.box.d).toBe(railBand(slab.rails.length) + lanes);
     const front = Math.max(
       ...net.nodes.filter((n) => n.slab === slab.key).map((n) => n.box.y + NODE),
     );
@@ -126,8 +132,12 @@ it("runs a wire from each node's port to its rail, coloured by the node's rail s
     const rail = net.rails.get(w.rail)!;
     expect(w.to).toBe(rail.box.y);
     expect(w.y).toBeLessThan(w.to);
-    expect(w.lane).toBeGreaterThan(rail.box.x);
-    expect(w.lane).toBeLessThan(rail.box.x + rail.box.w);
+    // 뒷줄은 레일 길로, 앞줄은 레일로 곧장(길은 `layout.route.test.ts`)
+    const node = net.byKey.get(w.node)!;
+    const front = Math.max(...net.nodes.filter((n) => n.slab === node.slab).map((n) => n.row));
+    expect(w.lane === null).toBe(node.row === front);
+    expect(w.x).toBeGreaterThan(rail.box.x);
+    expect(w.trunk).toBeLessThan(rail.box.x + rail.box.w);
   }
   // 증인에는 선이 없다
   expect(net.wires.some((w) => net.byKey.get(w.node)!.kind === "witness")).toBe(false);

@@ -774,6 +774,7 @@ async fn creating_a_pool_checks_the_size_against_the_hosts() {
             backups: false,
             folder: None,
             backup_lock_days: None,
+            wipe_on_delete: Default::default(),
         },
     );
     c.env.cluster.create(&used).await.unwrap();
@@ -803,6 +804,7 @@ async fn creating_a_pool_checks_the_size_against_the_hosts() {
             backups: false,
             folder: None,
             backup_lock_days: None,
+            wipe_on_delete: Default::default(),
         },
     );
     c.env.cluster.create(&taken).await.unwrap();
@@ -828,7 +830,8 @@ async fn creating_a_pool_checks_the_size_against_the_hosts() {
             TaskOp::CephPoolCreate {
                 name: "vms".into(),
                 pool: "vmpool".into(),
-                size: 1
+                size: 1,
+                policy: None,
             },
             id,
             c.env.node
@@ -882,6 +885,7 @@ async fn the_status_is_read_from_a_monitor_and_cached() {
             backups: false,
             folder: None,
             backup_lock_days: None,
+            wipe_on_delete: Default::default(),
         },
     );
     c.env.cluster.create(&vms).await.unwrap();
@@ -1269,4 +1273,242 @@ async fn removing_monitors_and_managers() {
         c.audit_detail("DELETE /ceph/mons/{node}").await.as_deref(),
         Some("ceph mon remove node2 (force)")
     );
+}
+
+/// 계획 130-3: Ceph 데몬 노드를 유지보수로 바꾸거나 비우기 전에 Ceph에 멈춰도 되는지 묻는다(`osd ok-to-stop`·`mon ok-to-stop`).
+/// 안 된다면 409 `ceph_not_ok_to_stop`(Ceph의 까닭), `force`면 묻지 않는다. Ceph 데몬이 없는 노드는 묻지 않는다.
+#[tokio::test]
+async fn maintenance_asks_ceph_first() {
+    let c = Ceph::start().await;
+    c.report();
+    let node1 = c.env.node;
+    let node2 = add_node(&c.env, "node2", "127.0.0.2:1", false, true).await;
+    let mut status = c.ready();
+    status.osd_nodes = vec![node1];
+    c.create(status).await;
+    c.fake.reply(
+        "ceph --connect-timeout 10 osd ok-to-stop",
+        CmdOutput::fail(
+            16,
+            "Error EBUSY: unsafe to stop osd(s) at this time (33 PGs are or would become offline)\n",
+        ),
+    );
+    let (status, body) = c
+        .admin
+        .post(
+            &format!("/nodes/{node1}/maintenance"),
+            json!({ "enabled": true }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "ceph_not_ok_to_stop");
+    assert!(message(&body).contains("33 PGs"), "{body}");
+    assert!(message(&body).contains("pass force"), "{body}");
+    let (status, body) = c
+        .admin
+        .post(&format!("/nodes/{node1}/drain"), json!({}))
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "ceph_not_ok_to_stop");
+    let node = c.env.cluster.get::<NodeSpec>(node1).unwrap().unwrap();
+    assert!(!node.spec.maintenance);
+    assert!(
+        c.fake
+            .calls()
+            .contains(&"ceph --connect-timeout 10 osd ok-to-stop 0 1".to_string()),
+        "{:?}",
+        c.fake.calls()
+    );
+    assert_eq!(c.count("ceph --connect-timeout 10 mon ok-to-stop"), 0);
+
+    // Ceph 데몬이 없는 노드는 묻지 않는다.
+    let asked = c.count("ceph --connect-timeout 10 osd ok-to-stop");
+    let (status, body) = c
+        .admin
+        .post(
+            &format!("/nodes/{node2}/maintenance"),
+            json!({ "enabled": true }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(c.count("ceph --connect-timeout 10 osd ok-to-stop"), asked);
+
+    // force면 묻지 않고 들어간다.
+    let (status, body) = c
+        .admin
+        .post(
+            &format!("/nodes/{node1}/maintenance"),
+            json!({ "enabled": true, "force": true }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(c.count("ceph --connect-timeout 10 osd ok-to-stop"), asked);
+
+    // Ceph가 된다고 하면 노드 쓰기(PUT)로도 들어간다 — OSD와 mon 둘 다 묻는다.
+    let (status, body) = c
+        .admin
+        .post(
+            &format!("/nodes/{node1}/maintenance"),
+            json!({ "enabled": false }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    c.fake.reply(
+        "ceph --connect-timeout 10 osd ok-to-stop",
+        CmdOutput::ok(""),
+    );
+    let node = c.env.cluster.get::<NodeSpec>(node1).unwrap().unwrap();
+    let mut spec = serde_json::to_value(&node.spec).unwrap();
+    spec["maintenance"] = json!(true);
+    let (status, body) = c
+        .admin
+        .put(
+            &format!("/nodes/{node1}"),
+            json!({ "labels": node.labels, "spec": spec }),
+            Some(node.revision),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    // 이미 유지보수 중인 node2의 OSD(2·3)도 함께 묻는다.
+    assert!(
+        c.fake
+            .calls()
+            .contains(&"ceph --connect-timeout 10 osd ok-to-stop 0 1 2 3".to_string()),
+        "{:?}",
+        c.fake.calls()
+    );
+    assert!(
+        c.fake
+            .calls()
+            .contains(&"ceph --connect-timeout 10 mon ok-to-stop node1".to_string()),
+        "{:?}",
+        c.fake.calls()
+    );
+}
+
+/// 계획 130-3: 차례 재시작은 mon 노드의 Task 하나다(HEALTH_ERR이면 거절, mon·mgr Task와 한 번에 하나).
+#[tokio::test]
+async fn rolling_restart_runs_on_a_monitor_node() {
+    let c = Ceph::start().await;
+    c.report();
+    c.create(c.ready()).await;
+    let status_err = String::from_utf8(REPORT[0].1.to_vec()).unwrap().replace(
+        r#""health":{"status":"HEALTH_OK""#,
+        r#""health":{"status":"HEALTH_ERR""#,
+    );
+    c.fake.reply(
+        "ceph --connect-timeout 10 status",
+        CmdOutput::ok(status_err),
+    );
+    let (status, body) = c.admin.post("/ceph/restart", json!({})).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "ceph_not_healthy");
+    c.report();
+    let (status, body) = c
+        .admin
+        .post("/ceph/restart", json!({ "upgrade": true }))
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let t = task(&c.env.cluster, &body);
+    assert_eq!(
+        (t.spec.op.clone(), t.spec.node),
+        (TaskOp::CephRollingRestart { upgrade: true }, c.env.node)
+    );
+    assert_eq!(
+        c.audit_detail("POST /ceph/restart").await.as_deref(),
+        Some("ceph restart (upgrade)")
+    );
+    let (status, body) = c.admin.post("/ceph/restart", json!({})).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "ceph_busy");
+    let (status, body) = c.admin.post("/ceph/restart", json!({ "bogus": 1 })).await;
+    assert!(status.is_client_error(), "{body}");
+}
+
+/// 계획 130-4: 저장 정책 — 이레이저 코딩은 k+m개의 자리(장애 영역이 host면 호스트, osd면 OSD)가 있어야 하고, 장치 종류는 그
+/// 종류의 up OSD만 센다. 이레이저 코딩에는 size를 주지 않는다.
+#[tokio::test]
+async fn pool_policies_are_checked_against_the_osds() {
+    let c = Ceph::start().await;
+    c.report();
+    let id = c.create(c.ready()).await;
+    // osd-tree.json: node1에 osd.0(hdd, up)·osd.1(hdd, down), node2에 osd.2(ssd, up)·osd.3(ssd, up이지만 out)
+    let cases = [
+        (
+            json!({ "name": "ec", "policy": { "ec": { "k": 2, "m": 1 } } }),
+            StatusCode::BAD_REQUEST,
+            "erasure coding 2+1 needs OSDs on at least 3 hosts (now 2)",
+        ),
+        (
+            json!({ "name": "ssd", "policy": { "device_class": "ssd" } }),
+            StatusCode::BAD_REQUEST,
+            "only one host has OSDs; pass size 1 to keep a single copy (no redundancy)",
+        ),
+        (
+            json!({ "name": "nv", "policy": { "device_class": "nvme" } }),
+            StatusCode::CONFLICT,
+            "no OSD of device class nvme is up; add one first",
+        ),
+        (
+            json!({ "name": "ec", "size": 2,
+                    "policy": { "ec": { "k": 2, "m": 1 }, "failure_domain": "osd" } }),
+            StatusCode::BAD_REQUEST,
+            "size is for replicated pools; an erasure-coded pool keeps k+m pieces",
+        ),
+        (
+            json!({ "name": "ec", "policy": { "ec": { "k": 2, "m": 1 }, "failure_domain": "osd" } }),
+            StatusCode::BAD_REQUEST,
+            "erasure coding 2+1 needs OSDs on at least 3 OSDs (now 2)",
+        ),
+        (
+            json!({ "name": "ec", "policy": { "ec": { "k": 1, "m": 1 } } }),
+            StatusCode::BAD_REQUEST,
+            "ec k must be 2 to 10 (got 1)",
+        ),
+    ];
+    for (req, code, want) in cases {
+        let (status, body) = c.admin.post("/ceph/pools", req.clone()).await;
+        assert_eq!(status, code, "{req} {body}");
+        assert_eq!(message(&body), want, "{req}");
+    }
+    let (status, body) = c
+        .admin
+        .post(
+            "/ceph/pools",
+            json!({ "name": "lab", "size": 2, "policy": { "failure_domain": "osd" } }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let t = task(&c.env.cluster, &body);
+    assert_eq!(t.spec.target, id);
+    assert_eq!(
+        t.spec.op,
+        TaskOp::CephPoolCreate {
+            name: "lab".into(),
+            pool: "lab".into(),
+            size: 2,
+            policy: Some(orbivisor_types::ceph::CephPoolPolicy {
+                failure_domain: orbivisor_types::ceph::CephFailureDomain::Osd,
+                ..Default::default()
+            }),
+        }
+    );
+    assert_eq!(
+        c.audit_detail("POST /ceph/pools").await.as_deref(),
+        Some("ceph pool create lab size 2 domain osd")
+    );
+    // 기본 정책은 정책 없음과 같다.
+    let (status, body) = c
+        .admin
+        .post(
+            "/ceph/pools",
+            json!({ "name": "plain", "size": 2, "policy": {} }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let t = task(&c.env.cluster, &body);
+    assert!(matches!(
+        t.spec.op,
+        TaskOp::CephPoolCreate { policy: None, .. }
+    ));
 }

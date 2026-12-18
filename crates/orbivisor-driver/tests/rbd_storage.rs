@@ -46,6 +46,7 @@ fn rbd_pool() -> StoragePool {
             shared: true,
             backups: false,
             backup_lock_days: None,
+            wipe_on_delete: Default::default(),
             folder: None,
         },
     )
@@ -62,6 +63,7 @@ fn dir_pool(dir: &Path) -> StoragePool {
             shared: false,
             backups: false,
             backup_lock_days: None,
+            wipe_on_delete: Default::default(),
             folder: None,
         },
     )
@@ -497,6 +499,7 @@ async fn restricted_user_in_a_namespace_with_its_conf() {
             shared: true,
             backups: false,
             backup_lock_days: None,
+            wipe_on_delete: Default::default(),
             folder: None,
         },
     );

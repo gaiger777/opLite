@@ -606,7 +606,9 @@
       "vm-decrypt": "{{target}} 암호화 풀기",
       "backup-api-session": "{{target}} 바깥 백업 세션",
       "volume-move": "볼륨 {{target}}을(를) {{pool}}(으)로 옮기기",
-      "vm-batch-create": "{{target}} 외 VM 여러 대 만들기"
+      "vm-batch-create": "{{target}} 외 VM 여러 대 만들기",
+      "ceph-rolling-restart": "Ceph 차례로 다시 시작",
+      "ceph-node-restart": "{{node}}의 Ceph 다시 시작"
     },
     "progress": {
       "copyingDisks": "디스크 복사 {{percent}}% ({{done}}/{{total}} GiB)",
@@ -621,7 +623,8 @@
       "guestWriting": "게스트에 쓰는 중({{done}})",
       "checking": "이미지 확인 중",
       "converting": "변환 {{percent}}%",
-      "finishing": "볼륨 마무리 중"
+      "finishing": "볼륨 마무리 중",
+      "wiping": "데이터 지우는 중 {{percent}}%"
     },
     "detail": {
       "vms": "VM: {{vms}}.",
@@ -651,7 +654,13 @@
       "removing-monitor": "모니터 빼기",
       "stopping-monitor": "모니터 멈추기",
       "stopping-manager": "매니저 멈추기",
-      "removing-manager": "매니저 빼기"
+      "removing-manager": "매니저 빼기",
+      "upgrading-packages": "꾸러미 올리기",
+      "restarting-mon": "모니터 다시 시작",
+      "restarting-mgr": "매니저 다시 시작",
+      "restarting-osds": "OSD 다시 시작",
+      "waiting-for-clean": "PG 정리 기다리기",
+      "setting-noout": "noout 걸기"
     },
     "sdnStage": {
       "checking": "노드 확인",
@@ -822,7 +831,9 @@
       "volume-snapshot-delete": "볼륨 스냅샷 삭제",
       "volume-copy": "볼륨 복사",
       "ha-check-observe": "HA 검사 관찰 기록",
-      "volume-move": "볼륨 옮기기"
+      "volume-move": "볼륨 옮기기",
+      "ceph-rolling-restart": "Ceph 차례 재시작",
+      "ceph-node-restart": "노드 Ceph 다시 시작"
     },
     "took": "걸림",
     "filter": {
@@ -2186,7 +2197,8 @@
     "unshareTitle": "볼륨 {{name}}의 공유를 끌까요?",
     "unshareDescription": "그 뒤에는 VM 하나만 쓸 수 있습니다. 쓰는 VM은 모두 꺼져 있어야 합니다.",
     "sharedOn": "볼륨 {{name}}을(를) 공유합니다.",
-    "sharedOff": "볼륨 {{name}}의 공유를 껐습니다."
+    "sharedOff": "볼륨 {{name}}의 공유를 껐습니다.",
+    "deleteWipe": "풀 {{pool}}의 설정대로 남은 데이터를 지운 뒤 삭제합니다({{mode}}). 백업은 남습니다."
   },
   "uploads": {
     "open": "이미지 올리기",
@@ -2403,7 +2415,22 @@
       "noBackupKind": "디렉터리·NFS 풀만 백업을 담습니다.",
       "backupsKeep": "백업이 남아 있으면 끌 수 없습니다."
     },
-    "notFound": "스토리지 풀 {{name}}을(를) 찾을 수 없습니다."
+    "notFound": "스토리지 풀 {{name}}을(를) 찾을 수 없습니다.",
+    "wipe": {
+      "title": "지울 때 데이터 지우기",
+      "help": "디스크를 지울 때 남은 데이터를 지우는 방법입니다. CoW·thin 저장소에서는 할 수 있는 만큼만 지우고, 백업·복제본·스냅샷은 지우지 않습니다.",
+      "mode": {
+        "none": "없음",
+        "zero": "0으로 덮기",
+        "discard": "discard"
+      },
+      "detail": {
+        "none": "지우기만 합니다.",
+        "zero": "디스크 전체에 0을 씁니다(ZFS는 discard). 크기만큼 오래 걸립니다.",
+        "discard": "저장소에 블록을 돌려줍니다. 빠르지만 물리 장치에서 지워지는지는 저장소에 달렸습니다."
+      },
+      "changed": "풀 {{name}}: 지울 때 {{mode}}"
+    }
   },
   "networks": {
     "kind": "종류",
@@ -2905,7 +2932,8 @@
       "serving_one": "VM tap {{count}}개에서 답하는 중",
       "serving_other": "VM tap {{count}}개에서 답하는 중",
       "hint": "서브넷에 DHCP를 켠 브리지·VXLAN 네트워크의 NIC에 정해 둔 주소를 그 VM의 tap에서만 줍니다."
-    }
+    },
+    "cephForce": "Ceph가 지금 멈추면 안 된다고 해도 하기(복구 중인 데이터가 잠시 사본이 모자란 채로 남을 수 있습니다)"
   },
   "accounts": {
     "currentPassword": "현재 비밀번호",
@@ -3771,7 +3799,47 @@
     "unreachable": "다음 노드의 감사 기록을 읽지 못했습니다: {{nodes}}",
     "disabled": "다음 노드는 감사 로그가 꺼져 있습니다: {{nodes}}",
     "truncated": "최근 {{count}}개만 보입니다. 더 있으니 범위나 거르기를 좁히세요.",
-    "entryTitle": "감사 항목"
+    "entryTitle": "감사 항목",
+    "verify": {
+      "button": "무결성 확인",
+      "title": "감사 기록 무결성",
+      "description": "노드마다 감사 기록의 해시 사슬을 처음부터 다시 계산해, 고치거나 지우거나 끼워 넣은 줄이 없는지 확인합니다. 클러스터에 남긴 대조 기준과도 견줍니다.",
+      "again": "다시 확인",
+      "checking": "확인하는 중… 기록이 많으면 몇 초 걸립니다.",
+      "failed": "확인하지 못했습니다. {{error}}",
+      "allOk": "모든 노드의 감사 기록이 온전합니다.",
+      "partlyChecked": "확인한 노드는 이상이 없습니다. 확인하지 못한 노드: {{nodes}}",
+      "someBroken": "변조가 의심되는 노드가 있습니다: {{nodes}}. 시스템 로그나 SIEM에 보낸 사본과 비교하세요.",
+      "state": {
+        "ok": "이상 없음",
+        "broken": "변조 의심",
+        "unsupported": "이전 버전",
+        "unreachable": "연결 안 됨",
+        "disabled": "감사 로그 꺼짐"
+      },
+      "entries": "기록 수",
+      "range": "순번",
+      "rangeValue": "{{first}}~{{last}}",
+      "anchor": "대조 기준",
+      "anchorValue": "{{seq}}번",
+      "checkedAt": "노드 자체 확인",
+      "noAnchor": "아직 없음",
+      "rotated": "더 오래된 기록은 보관 한도를 넘어 지워졌습니다(정상).",
+      "unchained": "업그레이드 전 기록 {{count}}줄은 해시가 없어 확인하지 않았습니다.",
+      "problems": "찾은 문제",
+      "more": "외 {{count}}건",
+      "kind": {
+        "modified": "내용 바뀜",
+        "missing": "줄 빠짐",
+        "reordered": "순서 바뀜",
+        "inserted": "끼워 넣은 줄",
+        "unparsable": "읽을 수 없는 줄",
+        "restarted": "사슬 새로 시작",
+        "truncated": "끝부분 잘림",
+        "anchor_mismatch": "대조 기준과 다름",
+        "not_a_file": "보통 파일 아님"
+      }
+    }
   },
   "haGroups": {
     "pageHint": "노드가 죽었을 때 그 VM을 어느 노드에서, 어떤 차례로 다시 켤지 정합니다. 숫자가 큰 노드부터 쓰고, 그 노드가 돌아오면 VM을 되돌립니다.",
@@ -4064,6 +4132,35 @@
       "title": "Ceph 클러스터 없음",
       "admin": "노드 3대의 빈 디스크를 묶어 모든 노드가 같이 쓰는 저장소를 단계별로 만듭니다. 노드에 Ceph를 설치하고 운영하는 일은 Orbivisor가 합니다.",
       "start": "Ceph 설정 시작"
+    },
+    "restart": {
+      "button": "차례로 다시 시작",
+      "title": "Ceph 데몬을 차례로 다시 시작할까요?",
+      "text": "한 노드씩 모니터 → 매니저 → OSD 순서로 다시 켭니다. 모니터는 정족수가 다 설 때까지, OSD 노드는 noout을 걸고 PG가 모두 active+clean이 될 때까지 기다린 뒤 다음 노드로 넘어갑니다.",
+      "upgrade": "꾸러미도 저장소의 새 판으로 올리기(노드마다 다시 켜기 전에)",
+      "confirm": "다시 시작",
+      "confirmUpgrade": "올리고 다시 시작",
+      "task": "Ceph 차례로 다시 시작",
+      "taskUpgrade": "Ceph 올리고 차례로 다시 시작"
+    },
+    "noout": "noout(유지보수)",
+    "policy": {
+      "layout": "방식",
+      "replicated": "복제",
+      "ec": "이레이저 코딩 {{k}}+{{m}}",
+      "deviceClass": "장치 종류",
+      "anyClass": "모두",
+      "domain": "장애 영역",
+      "domains": {
+        "host": "노드",
+        "osd": "OSD(시험용)"
+      },
+      "usable": "쓸 수 있는 용량: 약 {{size}}(Ceph 가득 참 비율 전)",
+      "tolerates": "노드 {{serving}}대가 꺼져도 계속 쓰고, {{durable}}대를 잃어도 데이터는 남습니다",
+      "osdDomain": "사본이 한 노드에 모일 수 있습니다: 노드 하나를 잃으면 데이터를 잃을 수 있습니다",
+      "notEnough": "자리가 {{needed}}개 있어야 하는데 맞는 OSD가 있는 곳은 {{places}}개입니다",
+      "osdConfirm": "노드 하나를 잃으면 데이터를 잃을 수 있음을 압니다",
+      "osdConfirmNeeded": "장애 영역 OSD는 노드 하나로 데이터를 잃을 수 있음을 확인하세요."
     }
   },
   "downloads": {
@@ -4333,7 +4430,8 @@
       "overcommit_exceeded_memory": "오버커밋 한도 넘음(메모리)",
       "node_untrusted": "노드 신뢰 안 됨(TPM 증명)",
       "node_trust_unapproved": "노드 호스트 신뢰 승인 전",
-      "dhcp_failing": "내장 DHCP 실패(노드)"
+      "dhcp_failing": "내장 DHCP 실패(노드)",
+      "audit_chain_broken": "감사 기록 변조 의심(노드)"
     },
     "metric": {
       "cpu": "CPU %",
@@ -4392,6 +4490,7 @@
       "hw_event": "하드웨어 이벤트",
       "node_power_off": "노드 전원 꺼짐",
       "dhcp_failing": "내장 DHCP 실패(노드)",
+      "audit_chain_broken": "감사 기록 변조 의심(노드)",
       "flow_denied": "막힌 연결(흐름)",
       "gpu_ecc_uncorrectable": "GPU 고칠 수 없는 ECC 오류",
       "gpu_missing": "GPU 사라짐",
@@ -5736,7 +5835,7 @@
     "sdnNotReady": "부하 분산기는 먼저 인프라 › 네트워크 › SDN 상태에서 SDN을 설정해야 합니다.",
     "empty": {
       "title": "부하 분산기가 없습니다",
-      "description": "웹 서버 여러 대를 주소 하나로 묶으려면, 라우터에 붙은 SDN 네트워크에 부하 분산기를 만드세요."
+      "description": "웹 서버 여러 대를 주소 하나로 묶으려면, 라우터에 붙은 SDN 네트워크에 부하 분산기를 만드세요. 사설망 안에서만 써도 됩니다. 밖에 열려면 바깥 VIP를 주세요."
     },
     "create": "부하 분산기 만들기",
     "createTitle": "부하 분산기 만들기",
@@ -5843,7 +5942,7 @@
     "big": "표시할 항목이 많습니다. 네트워크 폴더를 고르거나 VM을 감추면 읽기 쉽습니다.",
     "hidden_one": "볼 수 없는 것 {{count}}개는 빠져 있습니다.",
     "hidden_other": "볼 수 없는 것 {{count}}개는 빠져 있습니다.",
-    "keys": "화살표 키로 옮겨 다니고 Enter로 엽니다. 가리키면 바깥까지 이어진 길이 밝아집니다. \"더 보기\" 카드는 그 네트워크를 펼칩니다.",
+    "keys": "화살표 키로 옮겨 다니고 Enter로 엽니다. 가리키면 바깥까지 이어진 길이 밝아집니다. \"더 보기\" 카드는 그 네트워크를 펼칩니다. F는 그 항목과 이웃만 보이고 Esc는 전체로 돌아갑니다. 라우터 옆 \"펼치기\"·\"접기\"는 그 라우터의 네트워크를 보이고 감춥니다.",
     "pictureLabel": "네트워크 토폴로지",
     "listLabel": "네트워크 토폴로지 목록",
     "zoomIn": "확대",
@@ -5900,7 +5999,12 @@
       "more_one": "{{network}}의 VM {{count}}대 더 보기",
       "more_other": "{{network}}의 VM {{count}}대 더 보기",
       "lb": "부하 분산기 {{name}}, VIP {{vip}}, 멤버 {{total}}개 중 {{online}}개 살아 있음",
-      "fold": "{{network}}의 VM 접기"
+      "fold": "{{network}}의 VM 접기",
+      "routerFolded": "라우터 {{name}}, 접힘, {{detail}}, {{gateway}}",
+      "groupOpen": "{{name}}의 네트워크 펼치기",
+      "groupClose": "{{name}}의 네트워크 접기",
+      "shared_one": "라우터 {{count}}개에 붙음, 다른 라우터 {{names}}",
+      "shared_other": "라우터 {{count}}개에 붙음, 다른 라우터 {{names}}"
     },
     "nicless_one": "볼 수 없는 네트워크에만 있는 VM {{count}}대는 표시하지 않습니다.",
     "nicless_other": "볼 수 없는 네트워크에만 있는 VM {{count}}대는 표시하지 않습니다.",
@@ -5934,9 +6038,30 @@
       "fold": "접기",
       "hostBridge": "호스트 브리지 업링크",
       "vip": "VIP {{vip}}",
-      "members": "{{total}}개 중 {{online}}개 살아 있음"
+      "members": "{{total}}개 중 {{online}}개 살아 있음",
+      "expand": "펼치기",
+      "collapse": "접기",
+      "nets_one": "네트워크 {{count}}개",
+      "nets_other": "네트워크 {{count}}개",
+      "vms_one": "VM {{count}}대",
+      "vms_other": "VM {{count}}대",
+      "routers_one": "라우터 {{count}}개",
+      "routers_other": "라우터 {{count}}개",
+      "otherRouters": "함께 붙은 라우터: {{names}}"
     },
-    "filters": "구성도 거르기"
+    "filters": "구성도 거르기",
+    "center": "이 항목 중심으로",
+    "focus": {
+      "label": "보는 범위",
+      "all": "전체",
+      "back": "전체로",
+      "router": "라우터 {{name}}",
+      "network": "네트워크 {{name}}",
+      "vm": "VM {{name}}",
+      "missing": "고른 항목이 구성도에 없습니다. 전체를 표시합니다.",
+      "routers_one": "라우터 {{count}}개: {{names}}",
+      "routers_other": "라우터 {{count}}개: {{names}}"
+    }
   },
   "migration": {
     "title": "{{name}}을(를) SDN으로 옮기기",

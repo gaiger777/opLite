@@ -539,3 +539,24 @@ it("removes an OSD only after its name is typed and blocks hosts that are not no
   await user.click(confirm);
   await waitFor(() => expect(sent).toEqual([["0", { zap: true }]]));
 });
+
+it("restarts the daemons one node at a time from the title row and can upgrade first", async () => {
+  mockLists({ node: [NODE] });
+  ceph(CEPH, CEPH_STATUS);
+  const sent: unknown[] = [];
+  server.use(
+    http.post(apiUrl("/ceph/restart"), async ({ request }) => {
+      sent.push(await request.json());
+      return HttpResponse.json(task("t-rr", "ceph-rolling-restart", "c1"), { status: 202 });
+    }),
+  );
+  renderPage(<CephPage />);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Rolling restart" }));
+  const dialog = await screen.findByRole("alertdialog", {
+    name: "Restart the Ceph daemons one node at a time?",
+  });
+  await user.click(within(dialog).getByRole("checkbox", { name: /Also upgrade the packages/ }));
+  await user.click(within(dialog).getByRole("button", { name: "Upgrade and restart" }));
+  await waitFor(() => expect(sent).toEqual([{ upgrade: true }]));
+});

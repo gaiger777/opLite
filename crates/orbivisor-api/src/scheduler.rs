@@ -2279,6 +2279,7 @@ mod tests {
             qemu_isolation: None,
             started_at: None,
             data_format: None,
+            audit: None,
         };
         n
     }
@@ -2306,6 +2307,7 @@ mod tests {
                 backups: false,
                 folder: None,
                 backup_lock_days: None,
+                wipe_on_delete: Default::default(),
             },
         )
     }
@@ -2588,6 +2590,7 @@ mod tests {
                 backups: false,
                 folder: None,
                 backup_lock_days: None,
+                wipe_on_delete: Default::default(),
             },
         );
         let far = with_pool(node(32000), &pool, true);

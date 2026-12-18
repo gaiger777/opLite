@@ -314,6 +314,23 @@ pub fn owner<'a>(
         .min_by_key(|p| p.id)
 }
 
+/// [`owner`]와 같되 노드의 장치 목록 `gpus`를 보고, PF를 vgpu 풀이 가진 SR-IOV VF는 어느 풀에도 주지 않는다(계획 126 — 그 VF는
+/// vGPU 하나가 되므로 `select.vf` passthrough 풀이 따로 잡으면 같은 VF를 두 번 준다). 노드 설정의 제외 장치는 부르는 쪽이 먼저 뺀다.
+pub fn owner_on<'a>(
+    pools: &[&'a GpuPool],
+    node: &str,
+    groups: &BTreeSet<String>,
+    gpus: &super::node::NodeGpus,
+    device: &GpuDevice,
+) -> Option<&'a GpuPool> {
+    if let Some(pf) = device.vf_of.as_deref().and_then(|a| gpus.device(a))
+        && owner(pools, node, groups, pf).is_some_and(|p| p.spec.mode == GpuMode::Vgpu)
+    {
+        return None;
+    }
+    owner(pools, node, groups, device)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -614,5 +631,60 @@ mod tests {
         assert_eq!(owner(&[&a, &b], "n1", &none, &dev).unwrap().name, "b");
         assert_eq!(owner(&[&a, &b], "n2", &none, &dev).unwrap().name, "a");
         assert!(owner(&[&b], "n2", &none, &dev).is_none());
+    }
+
+    /// 계획 126: PF를 vgpu 풀이 가지면 그 VF는 `select.vf` passthrough 풀에 들지 않는다.
+    #[test]
+    fn vfs_of_a_vgpu_pf_belong_to_no_pool() {
+        let pf = GpuDevice {
+            address: "0000:4d:00.0".into(),
+            vendor_id: "8086".into(),
+            device_id: "56c0".into(),
+            ..Default::default()
+        };
+        let vf = GpuDevice {
+            address: "0000:4d:00.1".into(),
+            vf_of: Some(pf.address.clone()),
+            device_id: "56c0".into(),
+            ..pf.clone()
+        };
+        let gpus = super::super::node::NodeGpus {
+            devices: vec![pf.clone(), vf.clone()],
+            ..Default::default()
+        };
+        let none = BTreeSet::new();
+        let intel = |mode, vf: bool| {
+            let mut s = spec(mode);
+            s.select = Some(GpuSelector {
+                vendor_id: "8086".into(),
+                vf,
+                ..Default::default()
+            });
+            s
+        };
+        let mut vfs = GpuPool::new("vfs", intel(GpuMode::Passthrough, true));
+        vfs.id = Uuid::from_u128(1);
+        assert_eq!(
+            owner_on(&[&vfs], "n1", &none, &gpus, &vf).unwrap().name,
+            "vfs"
+        );
+        let mut share = GpuPool::new("flex", intel(GpuMode::Vgpu, false));
+        share.id = Uuid::from_u128(2);
+        assert!(owner_on(&[&vfs, &share], "n1", &none, &gpus, &vf).is_none());
+        assert_eq!(
+            owner_on(&[&vfs, &share], "n1", &none, &gpus, &pf)
+                .unwrap()
+                .name,
+            "flex"
+        );
+        // PF를 passthrough 풀이 가지면 VF는 그대로 VF 풀의 것
+        let mut whole = GpuPool::new("whole", intel(GpuMode::Passthrough, false));
+        whole.id = Uuid::from_u128(3);
+        assert_eq!(
+            owner_on(&[&vfs, &whole], "n1", &none, &gpus, &vf)
+                .unwrap()
+                .name,
+            "vfs"
+        );
     }
 }

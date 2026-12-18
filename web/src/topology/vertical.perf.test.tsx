@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 
 import i18n from "@/i18n";
-import { countReads, topoId as id } from "@/test/topology";
+import { countReads, scaleGraph, topoId as id } from "@/test/topology";
 import { itemLabels } from "@/topology/labels";
 import type { Topology } from "@/topology/topology";
 import { layoutVertical } from "@/topology/vertical";
@@ -64,7 +64,7 @@ function reads(vms: number): number {
   const counted = countReads(graph.vms);
   const g = { ...graph, vms: counted.items };
   const expanded = new Set(graph.networks.map((n) => n.id));
-  const scene = layoutVertical(g, { width: 1440, expanded });
+  const scene = layoutVertical(g, { width: 1440, expanded, autoFold: false });
   itemLabels(i18n.t, g, scene);
   return counted.reads();
 }
@@ -75,12 +75,17 @@ it("lays out and names 50 networks x 1000 VMs in work proportional to the VMs", 
   expect(big).toBeLessThanOrEqual(10 * 2000);
   // 다 펼쳐도 카드는 NIC 수만큼, 접으면 네트워크마다 많아야 FOLD_AT
   const graph = bigGraph();
-  const folded = layoutVertical(graph, { width: 1440 });
+  const folded = layoutVertical(graph, { width: 1440, autoFold: false });
   expect(folded.items.filter((it) => it.kind === "vm").length).toBeLessThanOrEqual(49 * 24);
+  // 라우터 아래 네트워크 40개 — 라우터 묶음이 저절로 접혀 라우터 카드 10장(계획 132)
+  const groups = layoutVertical(graph, { width: 1440 });
+  expect(groups.items.filter((it) => it.kind === "router" && it.router?.folded)).toHaveLength(10);
+  expect(groups.items.filter((it) => it.kind === "vm").length).toBeLessThanOrEqual(9 * 24);
   const started = performance.now();
   const open = layoutVertical(graph, {
     width: 1440,
     expanded: new Set(graph.networks.map((n) => n.id)),
+    autoFold: false,
   });
   // 넉넉한 벽시계 상한(느린 CI 기계) — 실제는 수십 ms
   expect(performance.now() - started).toBeLessThan(1000);
@@ -88,7 +93,15 @@ it("lays out and names 50 networks x 1000 VMs in work proportional to the VMs", 
 });
 
 it("hovering a 1000-VM picture redraws no cards", { timeout: 30_000 }, () => {
-  render(<VerticalScene graph={bigGraph()} hideSimple={false} hideVms={false} onOpen={() => {}} />);
+  render(
+    <VerticalScene
+      graph={bigGraph()}
+      hideSimple={false}
+      hideVms={false}
+      onOpen={() => {}}
+      autoFold={false}
+    />,
+  );
   const picture = screen.getByRole("group", { name: "Network topology" });
   expect(drawn.shapes).toBeGreaterThan(1000);
   // vm0은 NIC가 둘이라 카드도 둘
@@ -105,4 +118,48 @@ it("hovering a 1000-VM picture redraws no cards", { timeout: 30_000 }, () => {
   fireEvent.pointerLeave(vm!);
   expect(drawn.shapes).toBe(0);
   expect(picture.querySelector("style")!.textContent).toBe("");
+});
+
+// 계획 132: 라우터 40·네트워크 200·VM 2000(띠가 뜨는 크기) — 배치는 VM에 비례하고, 저절로 접힌 그림은 라우터 카드만
+it("lays out 40 routers x 200 networks x 2000 VMs within budget, folded and open", () => {
+  const graph = scaleGraph(40, 5, 2000);
+  const counted = countReads(graph.vms);
+  const g = { ...graph, vms: counted.items };
+  let started = performance.now();
+  const folded = layoutVertical(g, { width: 1440 });
+  const foldedMs = performance.now() - started;
+  expect(counted.reads()).toBeLessThanOrEqual(10 * 2000);
+  expect(folded.items.filter((it) => it.kind === "router")).toHaveLength(40);
+  expect(folded.items.filter((it) => it.kind === "network" || it.kind === "vm")).toHaveLength(0);
+  // 접힌 그림의 높이는 라우터 수에 비례(네트워크·VM 수와 상관없음)
+  expect(folded.height).toBeLessThan(40 * 100 + 400);
+  started = performance.now();
+  const open = layoutVertical(graph, {
+    width: 1440,
+    autoFold: false,
+    expanded: new Set(graph.networks.map((n) => n.id)),
+  });
+  const openMs = performance.now() - started;
+  expect(open.items.filter((it) => it.kind === "vm")).toHaveLength(2000);
+  // 첫 네트워크가 다음 라우터와 함께 쓰여 꼬리표 39개
+  expect(open.items.filter((it) => it.shared?.count === 2)).toHaveLength(39);
+  // 넉넉한 벽시계 상한(느린 CI 기계)
+  expect(foldedMs).toBeLessThan(1000);
+  expect(openMs).toBeLessThan(2000);
+});
+
+it("draws the folded 40-router picture with few shapes", { timeout: 30_000 }, () => {
+  drawn.shapes = 0;
+  render(
+    <VerticalScene
+      graph={scaleGraph(40, 5, 2000)}
+      hideSimple={false}
+      hideVms={false}
+      onOpen={() => {}}
+    />,
+  );
+  const picture = screen.getByRole("group", { name: "Network topology" });
+  // 물리 버스 1 + 라우터 40 + 펼치기 단추 40
+  expect(within(picture).getAllByRole("button")).toHaveLength(81);
+  expect(drawn.shapes).toBeLessThanOrEqual(81 * 2);
 });

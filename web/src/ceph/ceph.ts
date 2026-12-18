@@ -236,3 +236,61 @@ export function isManagedPool(pool: StoragePool, ceph: CephView | null | undefin
   const b = pool.spec.backend;
   return !!ceph && b.kind === "rbd" && !!b.conf && sameNodePath(b.conf, ceph.managed_conf);
 }
+
+/** 풀 작성기의 저장 정책(계획 130-4): 이레이저 코딩(없으면 복제), 장치 종류(빈 값이면 모두), 장애 영역 */
+export interface PoolPolicyForm {
+  ec: { k: number; m: number } | null;
+  deviceClass: string;
+  domain: "host" | "osd";
+}
+
+export const DEFAULT_POLICY: PoolPolicyForm = { ec: null, deviceClass: "", domain: "host" };
+
+/** 작성기가 고르게 하는 이레이저 코딩 */
+export const EC_CHOICES = [
+  { k: 2, m: 1 },
+  { k: 2, m: 2 },
+  { k: 4, m: 2 },
+  { k: 8, m: 3 },
+] as const;
+
+/** 풀의 셈(계획 130-4): 정책에 맞는 up OSD로 본 자리 수, 쓸 수 있는 용량, 견디는 노드 장애 수 */
+export interface PoolEstimate {
+  /** 사본·조각을 둘 수 있는 자리 수(장애 영역 host면 호스트, osd면 OSD) */
+  places: number;
+  /** 필요한 자리 수(복제 수 또는 k+m) */
+  needed: number;
+  /** 정책에 맞는 OSD의 원래 용량 합 */
+  rawBytes: number;
+  /** 쓸 수 있는 용량(원래 용량 ÷ 복제 수, 이레이저 코딩이면 × k/(k+m) — Ceph의 가득 참 비율 전) */
+  usableBytes: number;
+  /** 몇 노드가 꺼져도 읽고 쓰는지(Ceph 기본 min_size) — 장애 영역 osd면 0 */
+  serving: number;
+  /** 몇 노드를 잃어도 데이터를 잃지 않는지 — 장애 영역 osd면 0 */
+  durable: number;
+}
+
+export function poolEstimate(
+  osds: OsdReport[],
+  size: number,
+  policy: PoolPolicyForm,
+): PoolEstimate {
+  const fit = osds.filter(
+    (o) => o.up && o.in && (policy.deviceClass === "" || o.class === policy.deviceClass),
+  );
+  const places = policy.domain === "host" ? new Set(fit.map((o) => o.host)).size : fit.length;
+  const rawBytes = fit.reduce((sum, o) => sum + o.total_bytes, 0);
+  const { ec } = policy;
+  const needed = ec ? ec.k + ec.m : size;
+  const usableBytes = ec ? (rawBytes * ec.k) / (ec.k + ec.m) : rawBytes / Math.max(1, size);
+  // Ceph 기본 min_size: 복제는 size - ⌊size/2⌋, 이레이저 코딩은 k+1
+  const [serving, durable] = ec ? [ec.m - 1, ec.m] : [Math.floor(size / 2), size - 1];
+  return policy.domain === "host"
+    ? { places, needed, rawBytes, usableBytes, serving, durable }
+    : { places, needed, rawBytes, usableBytes, serving: 0, durable: 0 };
+}
+
+/** OSD들의 장치 종류(차례대로, 겹침 없이) */
+export function deviceClasses(osds: OsdReport[]): string[] {
+  return [...new Set(osds.map((o) => o.class).filter((c): c is string => !!c))].sort();
+}

@@ -274,6 +274,12 @@ export function describeProgress(task: Task, t: TFunction): string | null {
       percent: bytePercent(progress.done_bytes, progress.total_bytes),
     });
   }
+  // 볼륨 지우기 전 데이터 지우기(계획 127-5): 지운 양
+  if (progress?.stage === "wiping") {
+    return t("tasks.progress.wiping", {
+      percent: bytePercent(progress.done_bytes, progress.total_bytes),
+    });
+  }
   if (progress?.stage === "checking" || progress?.stage === "finishing") {
     return t(`tasks.progress.${progress.stage}`);
   }

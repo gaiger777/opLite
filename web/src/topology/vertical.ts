@@ -3,8 +3,9 @@
 // 같은 입력이면 같은 그림(이름 순 — 새로 읽어도 흔들리지 않음).
 import type { Topology, TopoLb, TopoNetwork, TopoRouter, TopoVm } from "@/topology/topology";
 
-/** 원소 종류. `more`는 접힌 VM("VM N대 더"), `fold`는 펼친 네트워크의 "접기" */
-export type ItemKind = "provider" | "network" | "simple" | "router" | "vm" | "lb" | "more" | "fold";
+/** 원소 종류. `more`는 접힌 VM("VM N대 더"), `fold`는 펼친 네트워크의 "접기", `group`은 라우터 묶음 펼치기·접기(계획 132) */
+export type ItemKind =
+  "provider" | "network" | "simple" | "router" | "vm" | "lb" | "more" | "fold" | "group";
 
 /** 색의 뜻(그리는 쪽이 디자인 토큰으로 바꾼다) */
 export type Tone =
@@ -29,7 +30,7 @@ export interface VItem {
   /** 그림 안에서 하나뿐인 열쇠(`vm:<네트워크>:<VM>`처럼 — 같은 VM이 NIC마다 카드 하나) */
   key: string;
   kind: ItemKind;
-  /** 가리키는 리소스 id(네트워크·라우터·VM·LB), `more`·`fold`는 그 네트워크 id */
+  /** 가리키는 리소스 id(네트워크·라우터·VM·LB), `more`·`fold`는 그 네트워크 id, `group`은 그 라우터 id */
   id: string;
   label: string;
   tone: Tone;
@@ -61,7 +62,13 @@ export interface VItem {
     fips: number;
     lbs: number;
     interfaces: number;
+    /** 접힌 라우터 묶음: 그 라우터의 네트워크 수와 그 위 VM 수(계획 132) */
+    folded?: { networks: number; vms: number };
   };
+  /** 버스(라우터 둘 이상에 붙은 네트워크): 붙은 라우터 수와 그림에서 이 버스 위가 아닌 라우터 이름(계획 132) */
+  shared?: { count: number; others: string[] };
+  /** `group`: 지금 접혔나 */
+  folded?: boolean;
   /** `more`의 N */
   count?: number;
   warn?: boolean;
@@ -114,6 +121,12 @@ export interface VLayoutOptions {
   hideVms?: boolean;
   /** 접지 않고 다 펼친 네트워크 id */
   expanded?: ReadonlySet<string>;
+  /** 사용자가 고른 라우터 묶음 접기(라우터 id → 접힘). 없는 라우터는 `autoFold`대로 */
+  folds?: ReadonlyMap<string, boolean>;
+  /** 라우터 아래 네트워크가 `GROUP_FOLD_AT`을 넘으면 라우터 묶음을 처음부터 접는다(기본 켬) */
+  autoFold?: boolean;
+  /** "라우터 N개" 꼬리표를 셀 라우터(기본 그림의 라우터 — 초점 보기는 볼 수 있는 전체를 준다) */
+  routersFrom?: readonly TopoRouter[];
 }
 
 /** 휴대폰: 이보다 좁으면 카드 한 열 */
@@ -121,6 +134,9 @@ export const NARROW = 560;
 /** 네트워크마다 이만큼 넘는 VM은 접는다(한 열이면 `FOLD_NARROW`) */
 export const FOLD_AT = 24;
 export const FOLD_NARROW = 8;
+
+/** 라우터 아래 네트워크가 이보다 많고 라우터가 둘 이상이면 라우터 묶음을 처음부터 접는다(계획 132) */
+export const GROUP_FOLD_AT = 12;
 
 export const CARD_W = 192;
 export const CARD_H = 44;
@@ -143,6 +159,9 @@ const TIER_GAP = 18;
 /** 묶음 사이(라우터 묶음, 바깥 → 라우터) */
 const GROUP_GAP = 28;
 const ROUTER_MAX_W = 460;
+/** 라우터 묶음 펼치기·접기 단추(라우터 카드 오른쪽) */
+const GROUP_W = 84;
+const GROUP_H = 28;
 
 const byName = <T extends { name: string }>(a: T, b: T) =>
   a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
@@ -271,17 +290,21 @@ export function layoutVertical(graph: Topology, opts: VLayoutOptions): VScene {
   const providers = networks.filter((n) => n.kind === "provider");
   const providerIndex = new Map(providers.map((p, i) => [p.id, i]));
 
-  // 네트워크마다 VM(이름 순, 한 네트워크에 NIC 둘이어도 한 번)
-  const vmsOn = new Map<string, TopoVm[]>();
-  if (!opts.hideVms) {
-    for (const vm of [...graph.vms].sort(byName)) {
-      for (const id of new Set(vm.nics.map((nic) => nic.network))) {
-        if (netById.has(id)) {
-          vmsOn.set(id, [...(vmsOn.get(id) ?? []), vm]);
+  // 네트워크마다 VM(이름 순, 한 네트워크에 NIC 둘이어도 한 번). 감춰도 접힌 라우터의 VM 수는 센다.
+  const vmsAll = new Map<string, TopoVm[]>();
+  for (const vm of [...graph.vms].sort(byName)) {
+    for (const id of new Set(vm.nics.map((nic) => nic.network))) {
+      if (netById.has(id)) {
+        let list = vmsAll.get(id);
+        if (!list) {
+          list = [];
+          vmsAll.set(id, list);
         }
+        list.push(vm);
       }
     }
   }
+  const vmsOn = opts.hideVms ? new Map<string, TopoVm[]>() : vmsAll;
   const lbsOn = new Map<string, TopoLb[]>();
   for (const lb of [...graph.load_balancers].sort(byName)) {
     lbsOn.set(lb.network, [...(lbsOn.get(lb.network) ?? []), lb]);
@@ -458,10 +481,38 @@ export function layoutVertical(graph: Topology, opts: VLayoutOptions): VScene {
     captions.push({ key: "routers", x: left, y: y + 14 });
     y += CAPTION;
   }
+  // 라우터마다 매달 수 있는 네트워크(물리 빼고), 붙은 라우터(꼬리표 — 볼 수 있는 라우터만 셈)
+  const groupNets = new Map(
+    routers.map((r) => [
+      r.id,
+      [...new Set(r.interfaces)]
+        .map((id) => netById.get(id))
+        .filter((n): n is TopoNetwork => n !== undefined && n.kind !== "provider")
+        .sort(byName),
+    ]),
+  );
+  const routedCount = new Set([...groupNets.values()].flat().map((n) => n.id)).size;
+  const auto = (opts.autoFold ?? true) && routers.length >= 2 && routedCount > GROUP_FOLD_AT;
+  const routersOfNet = new Map<string, TopoRouter[]>();
+  for (const r of [...(opts.routersFrom ?? graph.routers)].sort(byName)) {
+    for (const id of new Set(r.interfaces)) {
+      routersOfNet.set(id, [...(routersOfNet.get(id) ?? []), r]);
+    }
+  }
+  const foldedNets = new Set<string>();
+  const toggleW = GROUP_W + GAP_X / 2;
   for (const r of routers) {
     const nets = new Set(r.interfaces);
     const key = `router:${r.id}`;
     const warn = r.gateway.state === "no-candidate";
+    const mine = groupNets.get(r.id) ?? [];
+    // 접을 것: 앞의 펼친 라우터 밑에 이미 그린 것 말고(모두 그려졌으면 단추가 없다). 수는 그 라우터의 네트워크 모두.
+    const own = mine.filter((n) => !placed.has(n.id));
+    const folded = own.length > 0 && (opts.folds?.get(r.id) ?? auto);
+    const vmsUnder = folded
+      ? new Set(mine.flatMap((n) => (vmsAll.get(n.id) ?? []).map((v) => v.id))).size
+      : 0;
+    const roomW = right - left - (own.length > 0 ? toggleW : 0);
     const card: VItem = {
       key,
       kind: "router",
@@ -470,7 +521,7 @@ export function layoutVertical(graph: Topology, opts: VLayoutOptions): VScene {
       tone: warn ? "warning" : "router",
       x: left,
       y,
-      w: narrow ? right - left : Math.min(ROUTER_MAX_W, right - left),
+      w: narrow ? roomW : Math.min(ROUTER_MAX_W, roomW),
       h: ROUTER_H,
       row: row++,
       router: {
@@ -481,10 +532,28 @@ export function layoutVertical(graph: Topology, opts: VLayoutOptions): VScene {
         ).length,
         lbs: graph.load_balancers.filter((l) => nets.has(l.network)).length,
         interfaces: r.interfaces.length,
+        ...(folded && { folded: { networks: mine.length, vms: vmsUnder } }),
       },
       warn,
     };
     items.push(card);
+    if (own.length > 0) {
+      const toggle: VItem = {
+        key: `group:${r.id}`,
+        kind: "group",
+        id: r.id,
+        label: r.name,
+        tone: "router",
+        x: card.x + card.w + GAP_X / 2,
+        y: y + (ROUTER_H - GROUP_H) / 2,
+        w: GROUP_W,
+        h: GROUP_H,
+        row: card.row,
+        folded,
+      };
+      items.push(toggle);
+      addParent(toggle.key, key);
+    }
     const p = r.external ? providerIndex.get(r.external.network) : undefined;
     if (p !== undefined) {
       const mid = y + ROUTER_H / 2;
@@ -505,16 +574,21 @@ export function layoutVertical(graph: Topology, opts: VLayoutOptions): VScene {
     const top = y + ROUTER_H;
     y = top;
     const trunkX = left + TRUNK;
-    const own = r.interfaces
-      .map((id) => netById.get(id))
-      .filter(
-        (n): n is TopoNetwork => n !== undefined && n.kind !== "provider" && !placed.has(n.id),
-      )
-      .sort(byName);
-    for (const n of own) {
+    if (folded) {
+      own.forEach((n) => foldedNets.add(n.id));
+    }
+    // 여러 라우터에 붙은 네트워크는 펼친 첫 라우터 밑에 한 번(계획 132 — 다른 라우터 수는 꼬리표)
+    for (const n of folded ? [] : own) {
       placed.add(n.id);
       y += TIER_GAP;
       const item = bus(n, trunkX, trunkX + 12);
+      const on = routersOfNet.get(n.id) ?? [];
+      if (on.length > 1) {
+        item.shared = {
+          count: on.length,
+          others: on.filter((x) => x.id !== r.id).map((x) => x.name),
+        };
+      }
       links.push({
         key: `trunk:${r.id}:${n.id}`,
         kind: "trunk",
@@ -552,13 +626,15 @@ export function layoutVertical(graph: Topology, opts: VLayoutOptions): VScene {
     }
     y += GROUP_GAP - TIER_GAP;
   };
+  // 접힌 라우터에만 붙은 네트워크는 그 카드 안에 있다
+  const loose = (n: TopoNetwork) => !placed.has(n.id) && !foldedNets.has(n.id);
   section(
     "unrouted",
-    networks.filter((n) => n.kind === "sdn" && !placed.has(n.id)),
+    networks.filter((n) => n.kind === "sdn" && loose(n)),
   );
   section(
     "simple",
-    networks.filter((n) => isSimple(n) && !placed.has(n.id)),
+    networks.filter((n) => isSimple(n) && loose(n)),
   );
 
   return {
@@ -744,5 +820,99 @@ export function filterGraph(graph: Topology, f: GraphFilter): Topology {
     vms,
     load_balancers: graph.load_balancers.filter((l) => netIds.has(l.network)),
     floating_ips: graph.floating_ips.filter((x) => netIds.has(x.network)),
+  };
+}
+
+/** 초점 보기의 대상(계획 132): 주소 `?focus=router:<id>`처럼 */
+export type FocusKind = "router" | "network" | "vm";
+export interface FocusTarget {
+  kind: FocusKind;
+  id: string;
+}
+
+/** `router:<id>` → 대상. 모르는 꼴이면 null */
+export function parseFocus(value: string | null): FocusTarget | null {
+  const m = /^(router|network|vm):([0-9A-Za-z-]{1,64})$/.exec(value ?? "");
+  return m ? { kind: m[1] as FocusKind, id: m[2]! } : null;
+}
+
+/** 그림 원소 → 초점 대상(라우터·네트워크 버스·VM만) */
+export function focusOf(item: VItem): FocusTarget | null {
+  switch (item.kind) {
+    case "router":
+      return { kind: "router", id: item.id };
+    case "network":
+    case "simple":
+    case "provider":
+      return { kind: "network", id: item.id };
+    case "vm":
+      return { kind: "vm", id: item.id };
+    default:
+      return null;
+  }
+}
+
+/**
+ * 초점 보기: 대상과 바로 이웃만 남긴 그림(계획 132). 라우터 → 그 네트워크와 그 위 VM·LB, 바깥 버스. 네트워크 → 붙은 라우터와
+ * 그 바깥 버스, 그 위 VM·LB(물리 네트워크면 그것을 바깥으로 쓰는 라우터). VM → 그 VM의 네트워크, 그 라우터와 바깥 버스, 그 VM을
+ * 멤버로 둔 LB. 받은 그림(볼 수 있는 것만)에서만 고르므로 새로 드러나는 것은 없다. 대상이 그림에 없으면 null.
+ */
+export function focusGraph(graph: Topology, f: FocusTarget): Topology | null {
+  const netIds = new Set<string>();
+  let routers: TopoRouter[];
+  let vms: TopoVm[];
+  let lbs: TopoLb[];
+  const routersOn = (ids: Set<string>) =>
+    graph.routers.filter((r) => r.interfaces.some((id) => ids.has(id)));
+  const on = (ids: Set<string>) => (v: TopoVm) => v.nics.some((nic) => ids.has(nic.network));
+  if (f.kind === "router") {
+    const r = graph.routers.find((x) => x.id === f.id);
+    if (!r) {
+      return null;
+    }
+    routers = [r];
+    const inner = new Set(r.interfaces);
+    inner.forEach((id) => netIds.add(id));
+    vms = graph.vms.filter(on(inner));
+    lbs = graph.load_balancers.filter((l) => inner.has(l.network));
+  } else if (f.kind === "network") {
+    const n = graph.networks.find((x) => x.id === f.id);
+    if (!n) {
+      return null;
+    }
+    netIds.add(n.id);
+    routers =
+      n.kind === "provider"
+        ? graph.routers.filter((r) => r.external?.network === n.id)
+        : routersOn(netIds);
+    vms = graph.vms.filter(on(netIds));
+    lbs = graph.load_balancers.filter((l) => l.network === n.id);
+  } else {
+    const v = graph.vms.find((x) => x.id === f.id);
+    if (!v) {
+      return null;
+    }
+    v.nics.forEach((nic) => netIds.add(nic.network));
+    routers = routersOn(netIds);
+    vms = [v];
+    lbs = graph.load_balancers.filter(
+      (l) => netIds.has(l.network) && l.members.some((m) => m.vm === v.id),
+    );
+  }
+  for (const r of routers) {
+    if (r.external) {
+      netIds.add(r.external.network);
+    }
+  }
+  const vmIds = new Set(vms.map((v) => v.id));
+  return {
+    ...graph,
+    networks: graph.networks.filter((n) => netIds.has(n.id)),
+    routers,
+    vms,
+    load_balancers: lbs,
+    floating_ips: graph.floating_ips.filter(
+      (x) => netIds.has(x.network) && x.vm !== undefined && vmIds.has(x.vm),
+    ),
   };
 }

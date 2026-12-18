@@ -50,7 +50,7 @@ fn a100_nvml() -> FakeNvml {
 #[test]
 fn discover_matches_fixtures() {
     let a100 = a100_nvml();
-    let cases: [(&str, &dyn Nvml); 7] = [
+    let cases: [(&str, &dyn Nvml); 10] = [
         ("a100-mig", &a100),
         ("l40s-vfio", &NoNvml),
         ("t4-mdev", &NoNvml),
@@ -58,6 +58,10 @@ fn discover_matches_fixtures() {
         ("flex-vf", &NoNvml),
         ("shared-group", &NoNvml),
         ("no-iommu", &NoNvml),
+        // 계획 126: Intel Flex 170 xe SR-IOV·AMD MI300X GIM·Intel GVT-g 내장 GPU
+        ("flex170-xe", &NoNvml),
+        ("mi300x-gim", &NoNvml),
+        ("gvt-igpu", &NoNvml),
     ];
     let update = std::env::var_os("UPDATE_GPU_FIXTURES").is_some();
     for (name, nvml) in cases {

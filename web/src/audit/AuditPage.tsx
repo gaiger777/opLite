@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { FileSearch, RefreshCw } from "lucide-react";
+import { FileSearch, RefreshCw, ShieldCheck } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
@@ -7,6 +7,7 @@ import { Link } from "react-router";
 import { api, call } from "@/api/client";
 import { useList } from "@/api/live";
 import type { AuditEntry, Task } from "@/api/types";
+import { AuditVerifySheet } from "@/audit/AuditVerifySheet";
 import { auditOutcome, auditTarget, describeAudit } from "@/audit/describe";
 import { usePrincipal } from "@/auth/AuthProvider";
 import { CopyButton } from "@/components/CopyButton";
@@ -169,6 +170,8 @@ export function AuditPage() {
   const action = useDebounced(state.q.trim(), SEARCH_WAIT_MS);
   const filter = { user, action };
   const [opened, setOpened] = useState<AuditEntry | null>(null);
+  // 무결성 확인 서랍(계획 127-1)
+  const [verifying, setVerifying] = useState(false);
   const returnFocus = useRef<HTMLElement | null>(null);
   // id로 부른 VM(콘솔 열기 등)·폴더(저장 이름이 id — 화면 이름은 spec.name)를 이름으로
   const vms = useList("vm");
@@ -299,16 +302,23 @@ export function AuditPage() {
         help="audit"
         intro={t("help.audit.intro")}
         actions={
-          <Button
-            variant="outline"
-            disabled={audit.isFetching}
-            onClick={() => void audit.refetch()}
-          >
-            <RefreshCw />
-            {t("audit.refresh")}
-          </Button>
+          <>
+            <Button variant="outline" onClick={() => setVerifying(true)}>
+              <ShieldCheck />
+              {t("audit.verify.button")}
+            </Button>
+            <Button
+              variant="outline"
+              disabled={audit.isFetching}
+              onClick={() => void audit.refetch()}
+            >
+              <RefreshCw />
+              {t("audit.refresh")}
+            </Button>
+          </>
         }
       />
+      {verifying && <AuditVerifySheet onClose={() => setVerifying(false)} />}
       <LogFilters
         label={t("auditOps.ui.filters")}
         state={state}

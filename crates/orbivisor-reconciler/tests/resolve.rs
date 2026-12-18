@@ -239,6 +239,7 @@ fn pool(name: &str, nodes: Vec<Uuid>) -> StoragePool {
             backups: false,
             folder: None,
             backup_lock_days: None,
+            wipe_on_delete: Default::default(),
         },
     )
 }
@@ -1016,6 +1017,7 @@ async fn nfs_vm(
             backups: false,
             folder: None,
             backup_lock_days: None,
+            wipe_on_delete: Default::default(),
         },
     );
     cluster.create(&nas).await.unwrap();
@@ -1076,6 +1078,7 @@ async fn lvm_vm(cluster: &orbivisor_cluster::Cluster, node: Uuid) -> (Volume, Vm
             backups: false,
             folder: None,
             backup_lock_days: None,
+            wipe_on_delete: Default::default(),
         },
     );
     cluster.create(&vg).await.unwrap();
@@ -1123,6 +1126,7 @@ async fn rbd_vm(cluster: &orbivisor_cluster::Cluster, node: Uuid) -> (Volume, Vm
             backups: false,
             folder: None,
             backup_lock_days: None,
+            wipe_on_delete: Default::default(),
         },
     );
     cluster.create(&r).await.unwrap();
@@ -1209,6 +1213,7 @@ async fn lvm_shared_vm(cluster: &orbivisor_cluster::Cluster, node: Uuid) -> (Vol
             backups: false,
             folder: None,
             backup_lock_days: None,
+            wipe_on_delete: Default::default(),
         },
     );
     cluster.create(&s).await.unwrap();
@@ -1277,6 +1282,7 @@ async fn zfs_vm(cluster: &orbivisor_cluster::Cluster, node: Uuid) -> (Volume, Vm
             backups: false,
             folder: None,
             backup_lock_days: None,
+            wipe_on_delete: Default::default(),
         },
     );
     cluster.create(&z).await.unwrap();
@@ -2038,6 +2044,7 @@ async fn cdrom_media_must_be_isos_in_file_pools() {
             backups: false,
             folder: None,
             backup_lock_days: None,
+            wipe_on_delete: Default::default(),
         },
     );
     cluster.create(&vg).await.unwrap();
@@ -2078,6 +2085,7 @@ async fn nfs_isos_follow_the_nfs_rules() {
             backups: false,
             folder: None,
             backup_lock_days: None,
+            wipe_on_delete: Default::default(),
         },
     );
     cluster.create(&nas).await.unwrap();

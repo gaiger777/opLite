@@ -440,7 +440,8 @@ fn all() -> Vec<ToolDef> {
                         "manifest",
                         string(
                             "apply: the manifest documents as JSON text (one document object or an array of \
-                             up to 20).",
+                             up to 20), each like {\"kind\":\"Vm\",\"metadata\":{\"name\":\"web-1\"},\
+                             \"spec\":{\"memory_mib\":4096}} with only the spec fields to change.",
                         ),
                     ),
                     (

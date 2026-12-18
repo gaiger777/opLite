@@ -21,6 +21,7 @@ use super::json::{
     CephVersion, ReportInput, parse_mgr_dump, parse_osd_tree, parse_pg_ls, parse_pool_ls,
     parse_quorum, parse_version, parse_volume_list, report,
 };
+use super::policy::data_pool;
 use super::runner::{Cmd, CmdOutput, CommandRunner};
 use crate::distro::Distro;
 use crate::error::DriverError;
@@ -213,6 +214,8 @@ pub struct PoolPlan {
     pub size: u8,
     /// OSD가 up인 호스트 수
     pub osd_hosts: u32,
+    /// 저장 정책(계획 130-4). 기본이면 Ceph 기본 규칙의 복제 풀이다.
+    pub policy: orbivisor_types::ceph::CephPoolPolicy,
 }
 
 /// 노드 `node`의 Ceph 판 `have`가 클러스터의 판(`CephStatus.release`, `19.2.1 squid`)과 주 판이 같은지.
@@ -1000,6 +1003,10 @@ impl CephHost {
             .await?;
         }
         self.set_pool_size(pool, plan.size).await?;
+        let policy = &plan.policy;
+        let class = policy.device_class.as_deref();
+        self.apply_replicated_rule(pool, class, policy.failure_domain)
+            .await?;
         let target = plan.osd_hosts.clamp(1, 3);
         let mgr_size = parse_pool_ls(&self.ceph_json(&["osd", "pool", "ls", "detail"]).await?)
             .map_err(CephError::Command)?
@@ -1029,6 +1036,17 @@ impl CephHost {
         .await?;
         self.run_ok(&Cmd::new("rbd", &["pool", "init", pool]))
             .await?;
+        if let Some(ec) = policy.ec {
+            self.apply_ec_data_pool(
+                &plan.name,
+                pool,
+                &data_pool(pool),
+                (ec.k, ec.m),
+                class,
+                policy.failure_domain,
+            )
+            .await?;
+        }
         Ok(())
     }
 
@@ -2386,6 +2404,7 @@ mod tests {
             name: "vms".into(),
             size,
             osd_hosts,
+            policy: Default::default(),
         }
     }
 
@@ -2437,6 +2456,86 @@ mod tests {
                 "rbd pool init vmpool",
             ]
         );
+    }
+
+    /// 계획 130-4: 이레이저 코딩 2+1·ssd·osd 장애 영역 — 메타 풀에 규칙을 걸고, `rbd pool init` 뒤 프로필·데이터 풀을 만들어
+    /// 덮어쓰기를 켜고 메타 풀의 기본 데이터 풀로 한다.
+    #[tokio::test]
+    async fn creates_an_erasure_coded_pool_with_a_rule() {
+        use orbivisor_types::ceph::{CephEc, CephFailureDomain, CephPoolPolicy};
+        let env = pool_env();
+        let mut p = plan(2, 2);
+        p.policy = CephPoolPolicy {
+            ec: Some(CephEc { k: 2, m: 1 }),
+            device_class: Some("ssd".into()),
+            failure_domain: CephFailureDomain::Osd,
+        };
+        env.fake().reply(
+            "ceph --connect-timeout 10 osd crush rule dump opl-rep-ssd-osd",
+            CmdOutput::ok(
+                r#"{"steps":[{"op":"take","item_name":"default~ssd"},{"op":"chooseleaf_firstn","type":"osd"},{"op":"emit"}]}"#,
+            ),
+        );
+        env.host.create_pool(&p).await.unwrap();
+        let calls: Vec<String> = env
+            .calls()
+            .into_iter()
+            .filter(|c| {
+                c.contains("crush")
+                    || c.contains("erasure")
+                    || c.contains("vmpool-data")
+                    || c.starts_with("rbd")
+            })
+            .collect();
+        assert_eq!(
+            calls,
+            [
+                "ceph --connect-timeout 10 osd crush rule create-replicated opl-rep-ssd-osd default osd ssd",
+                "ceph --connect-timeout 10 osd crush rule dump opl-rep-ssd-osd --format json",
+                "ceph --connect-timeout 10 osd pool set vmpool crush_rule opl-rep-ssd-osd",
+                "rbd pool init vmpool",
+                "ceph --connect-timeout 10 osd erasure-code-profile set opl-ec-2-1-osd-ssd k=2 m=1 \
+                 crush-failure-domain=osd crush-device-class=ssd",
+                "ceph --connect-timeout 10 osd pool create vmpool-data erasure opl-ec-2-1-osd-ssd",
+                "ceph --connect-timeout 10 osd pool application enable vmpool-data rbd",
+                "ceph --connect-timeout 10 osd pool application set vmpool-data rbd orbivisor-pool vms",
+                "ceph --connect-timeout 10 osd pool set vmpool-data allow_ec_overwrites true",
+                "rbd config pool set vmpool rbd_default_data_pool vmpool-data",
+            ]
+        );
+    }
+
+    /// 계획 130-4 보안 검토: 이미 있는 `{pool}-data`가 남의 것(표시 없는 application)이거나 프로필이 다르면 건드리지 않는다.
+    #[tokio::test]
+    async fn does_not_take_over_another_data_pool() {
+        use orbivisor_types::ceph::{CephEc, CephPoolPolicy};
+        let mut p = plan(2, 2);
+        p.policy = CephPoolPolicy {
+            ec: Some(CephEc { k: 2, m: 1 }),
+            ..CephPoolPolicy::default()
+        };
+        for (detail, want) in [
+            (
+                r#"[{"pool_name":".mgr","size":3},{"pool_name":"vmpool-data","erasure_code_profile":"opl-ec-2-1-host","application_metadata":{"cephfs":{}}}]"#,
+                "Ceph pool vmpool-data already exists for cephfs",
+            ),
+            (
+                r#"[{"pool_name":".mgr","size":3},{"pool_name":"vmpool-data","erasure_code_profile":"other","application_metadata":{}}]"#,
+                "is not erasure-coded with opl-ec-2-1-host",
+            ),
+        ] {
+            let env = pool_env();
+            env.fake().reply(
+                "ceph --connect-timeout 10 osd pool ls detail",
+                CmdOutput::ok(detail),
+            );
+            let err = env.host.create_pool(&p).await.unwrap_err().to_string();
+            assert!(err.contains(want), "{err}");
+            assert!(
+                env.calls_of("ceph --connect-timeout 10 osd pool set vmpool-data")
+                    .is_empty()
+            );
+        }
     }
 
     /// size 2·호스트 2: `.mgr`(3)를 2로 낮춘다(확인 깃발 없음). 호스트가 셋이면 그대로 둔다.

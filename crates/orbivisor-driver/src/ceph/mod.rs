@@ -7,6 +7,8 @@ pub mod host;
 pub mod install;
 pub mod json;
 pub mod lifecycle;
+pub mod maintenance;
+pub mod policy;
 pub mod runner;
 
 pub use conf::{

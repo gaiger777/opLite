@@ -102,6 +102,7 @@ pub async fn backup_pool(cluster: &Cluster, root: &Path, pool: &str, nodes: Vec<
         backups: true,
         folder: None,
         backup_lock_days: None,
+        wipe_on_delete: Default::default(),
     };
     cluster.create(&Resource::new(pool, spec)).await.unwrap();
 }
