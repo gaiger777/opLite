@@ -1993,6 +1993,7 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tokio-tungstenite",
+ "tonic",
  "tower",
  "tracing",
  "utoipa",
