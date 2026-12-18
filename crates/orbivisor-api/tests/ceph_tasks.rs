@@ -246,6 +246,7 @@ async fn init_bootstraps_a_monitor_and_a_manager() {
         [
             "checking",
             "installing-packages",
+            "opening-firewall",
             "writing-config",
             "creating-monitor",
             "starting-monitor",
