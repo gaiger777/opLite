@@ -416,3 +416,5 @@
 1 4dcb8c27fb37de4fd0b0292e6ce445c8362aed38936f91c87412631d3848d65a
 # 계획 130-5와 127(로그인 정책)을 합침 → 같은 번호
 1 9edea84a14786acbdd99fa3ada9bd821e1e35e8159485c723319ad5530189545
+# 계획 135: VmHaStatus protect_pending(없으면 빠짐, 앞 판은 모르는 칸을 버린다)·VmHaRequest(API 요청만) → 같은 번호
+1 07959c2e4f4e41cf1108c6cf39a8b4cfc41ed5262f78f3a4f99dce8f238aab0a

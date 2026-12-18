@@ -484,15 +484,98 @@ it("shows why a VM pinned to a node in maintenance did not start", async () => {
   ).toBeInTheDocument();
 });
 
+/** 펜싱이 켜졌고 계획 135를 아는 노드 */
+const HA_NODE = {
+  ...NODE,
+  status: {
+    ...NODE.status,
+    ha: { fencing: "watchdog" as const, recover_after_secs: 65 },
+    features: ["ha-live-enable"],
+  },
+};
+
 it("marks HA VMs", async () => {
   const ha = vm("app", "running", { spec: { ...vm("app", "running").spec, ha: true } });
-  mockLists({ vm: [web, ha], node: [NODE] });
+  mockLists({
+    vm: [web, ha],
+    node: [{ ...NODE, status: { ...NODE.status, ha: HA_NODE.status.ha } }],
+  });
   renderPage(<VmListPage />);
   await screen.findByRole("link", { name: "app" });
   // HA 열: 켠 VM은 "On", 아닌 VM은 "—"(읽어 주기는 "Off")
   expect(within(rowOf("app")).getByText("On")).toBeInTheDocument();
   expect(within(rowOf("web")).queryByText("On")).not.toBeInTheDocument();
   expect(within(rowOf("web")).getByText("Off")).toHaveClass("sr-only");
+  // 옛 노드가 남은 클러스터에서는 목록에서 켜고 끄지 않는다(서버의 409).
+  expect(within(rowOf("web")).queryByRole("switch")).not.toBeInTheDocument();
+});
+
+it("shows HA protection and why HA can't be turned on (plan 135)", async () => {
+  const pending = vm("app", "running", {
+    spec: { ...vm("app", "running").spec, ha: true },
+    status: { ...vm("app", "running").status, ha: { relocations: [], protect_pending: "0000-1" } },
+  });
+  const tpl = vm("tpl", "stopped", { spec: { ...vm("tpl", "stopped").spec, template: true } });
+  mockLists({ vm: [web, pending, tpl], node: [HA_NODE] });
+  renderPage(<VmListPage />);
+  await screen.findByRole("link", { name: "app" });
+  expect(within(rowOf("app")).getByText("Protection pending")).toBeInTheDocument();
+  expect(within(rowOf("app")).getByRole("switch", { name: "Turn off HA for app" })).toBeChecked();
+  // 템플릿은 켤 수 없다: 스위치를 막고 까닭을 읽어 준다.
+  const tplSwitch = within(rowOf("tpl")).getByRole("switch", { name: "Turn on HA for tpl" });
+  expect(tplSwitch).toBeDisabled();
+  expect(tplSwitch).toHaveAccessibleDescription("Templates can't use HA.");
+  expect(within(rowOf("tpl")).getByText("Unavailable")).toBeInTheDocument();
+});
+
+it("turns HA on from the list and asks before turning it off", async () => {
+  const app = vm("app", "running", { spec: { ...vm("app", "running").spec, ha: true } });
+  mockLists({ vm: [web, app], node: [HA_NODE] });
+  const bodies: { key: string; enabled: boolean }[] = [];
+  server.use(
+    http.post(apiUrl("/vms/:key/ha"), async ({ request, params }) => {
+      const body = (await request.json()) as { enabled: boolean };
+      bodies.push({ key: String(params.key), enabled: body.enabled });
+      return HttpResponse.json(web);
+    }),
+  );
+  renderPage(<VmListPage />);
+  await screen.findByRole("link", { name: "app" });
+  await userEvent.click(within(rowOf("web")).getByRole("switch", { name: "Turn on HA for web" }));
+  await waitFor(() => expect(bodies).toEqual([{ key: web.id, enabled: true }]));
+  // 끄기는 확인한 뒤에
+  await userEvent.click(within(rowOf("app")).getByRole("switch", { name: "Turn off HA for app" }));
+  const dialog = await screen.findByRole("alertdialog", { name: "Turn off HA for app?" });
+  expect(bodies).toHaveLength(1);
+  await userEvent.click(within(dialog).getByRole("button", { name: "Turn off HA" }));
+  await waitFor(() => expect(bodies).toHaveLength(2));
+  expect(bodies[1]).toEqual({ key: app.id, enabled: false });
+});
+
+it("hides the HA switch without vm.config", async () => {
+  mockLists({ vm: [web], node: [HA_NODE] });
+  renderPage(<VmListPage />, { as: { ...ADMIN, role: "viewer" } });
+  await screen.findByRole("link", { name: "web" });
+  expect(within(rowOf("web")).queryByRole("switch")).not.toBeInTheDocument();
+});
+
+it("turns HA on for several VMs and says why some are skipped", async () => {
+  const app = vm("app", "running", { spec: { ...vm("app", "running").spec, ha: true } });
+  mockLists({ vm: [web, app], node: [HA_NODE] });
+  const keys: string[] = [];
+  server.use(
+    http.post(apiUrl("/vms/:key/ha"), ({ params }) => {
+      keys.push(String(params.key));
+      return HttpResponse.json(web);
+    }),
+  );
+  renderPage(<VmListPage />);
+  await screen.findByRole("link", { name: "app" });
+  await userEvent.click(screen.getByRole("checkbox", { name: "Select all" }));
+  const dialog = await openBulk("Turn on HA");
+  expect(within(dialog).getByText("Already on.")).toBeInTheDocument();
+  await confirmBulk(dialog, "Turn on HA");
+  await waitFor(() => expect(keys).toEqual([web.id]));
 });
 
 it("has no accessibility violations", async () => {

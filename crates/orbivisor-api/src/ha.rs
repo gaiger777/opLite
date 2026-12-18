@@ -2319,7 +2319,13 @@ async fn fail_task(ctx: Ctx<'_>, task: &Task, error: &str, node: &str) {
 /// 노드 `node`에서 켜져 있기로 된 HA VM. 이런 VM이 없는 노드는 전원을 끄지 않는다(꺼진 `state: stopped` VM은
 /// `recover_after` 뒤 자리만 옮긴다).
 pub(crate) fn runs_ha(vm: &Vm, node: Uuid) -> bool {
-    vm.spec.node == Some(node) && vm.spec.ha_active() && vm.spec.power == PowerState::Running
+    vm.spec.node == Some(node) && protected(vm) && vm.spec.power == PowerState::Running
+}
+
+/// 활성 HA VM이고 그 노드가 펜싱을 맡았다고 알렸다(계획 135). 켜진 채 HA를 켠 뒤 노드가 아직 알리지 않은 VM(`ha.protect_pending`)은
+/// HA가 아닌 것처럼 다룬다: 그 노드가 끊겨 새 스펙을 받지 못했으면 VM을 끄지 않으므로 다른 노드에서 켜면 두 벌이 돈다.
+pub(crate) fn protected(vm: &Vm) -> bool {
+    vm.spec.ha_active() && !vm.status.ha_pending()
 }
 
 /// 노드 `node`에 배정된 HA VM으로 실행하기로 된 것. `state: stopped`는 꺼져 있어도 노드를 옮긴다.
@@ -2327,7 +2333,7 @@ pub(crate) fn runs_ha(vm: &Vm, node: Uuid) -> bool {
 /// 중인 VM(계획 90)도 건드리지 않는다.
 pub(crate) fn recoverable(vm: &Vm, node: Uuid) -> bool {
     vm.spec.node == Some(node)
-        && vm.spec.ha_active()
+        && protected(vm)
         && vm.status.live_restore.is_none()
         // 계획 90: 다른 클러스터와 주고받는 중인 VM은 아직(또는 더는) 이 클러스터 것이 아니다.
         && !vm.status.fleet_held()
@@ -2670,6 +2676,26 @@ mod tests {
             groups: vec![],
             ..Inventory::default()
         }
+    }
+
+    /// 계획 135: 켜진 채 HA를 켠 뒤 노드가 펜싱을 맡았다고 알리지 않은 VM(`protect_pending`)은 복구하지 않고 그 노드를 그 VM
+    /// 몫으로 끄지 않는다. 노드가 표를 지우면(알림) 다시 HA VM이다. 표가 없으면(계획 135 전부터 돌던 VM) 늘 보호 중이다.
+    #[test]
+    fn unconfirmed_ha_vms_are_not_recovered() {
+        let node = Uuid::now_v7();
+        let mut pending = vm("p", Some(50), node);
+        pending.status.ha = Some(VmHaStatus {
+            protect_pending: Some(Uuid::now_v7()),
+            ..Default::default()
+        });
+        assert!(!protected(&pending));
+        assert!(!recoverable(&pending, node));
+        assert!(!runs_ha(&pending, node));
+        // 노드가 알렸다(표를 지움).
+        pending.status.ha = None;
+        assert!(protected(&pending));
+        assert!(recoverable(&pending, node));
+        assert!(runs_ha(&pending, node));
     }
 
     #[test]

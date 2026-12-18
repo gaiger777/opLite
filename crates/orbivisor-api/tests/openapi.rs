@@ -90,6 +90,7 @@ async fn openapi_document_is_served_without_login() {
         "/vms/{key}/clone",
         "/vms/{key}/migrate",
         "/vms/{key}/cdrom",
+        "/vms/{key}/ha",
         "/vms/{key}/backups",
         "/backups",
         "/backups/{key}",

@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { useList } from "@/api/live";
 import { useApi } from "@/api/client";
 import type { Vm } from "@/api/types";
+import { usePermissions } from "@/auth/usePermissions";
 import { StatusChip } from "@/components/StatusChip";
 import { isEncrypted } from "@/encryption/model";
 import { choosableIsos } from "@/isos/isos";
@@ -27,6 +28,7 @@ import type { FormStep } from "@/vms/form/steps";
 import { updateVm } from "@/vms/form/submit";
 import { HARDENED_VM } from "@/vms/hardened";
 import { haEnabled } from "@/vms/ha";
+import { haToggleReady } from "@/vms/haList";
 import { deviceMode } from "@/vms/hotplug";
 import { firstLocalDisk } from "@/vms/replication";
 import { formSnapshotSupport } from "@/vms/snapshots";
@@ -38,6 +40,7 @@ import { formSnapshotSupport } from "@/vms/snapshots";
  */
 export function useVmEdit(vm: Vm, prepare?: (values: VmFormValues) => VmFormValues) {
   const client = useApi();
+  const perms = usePermissions();
   const nodes = useList("node");
   const pools = useList("storage-pool");
   const networks = useList("network");
@@ -114,6 +117,7 @@ export function useVmEdit(vm: Vm, prepare?: (values: VmFormValues) => VmFormValu
 
   // 활성 HA인데 노드 로컬 풀의 디스크가 있고 복제가 없으면 그 디스크(그 노드가 죽으면 다른 노드에서 켤 수 없다).
   // 볼륨·풀 목록을 다 읽어야 안다.
+  const liveHa = haToggleReady(nodes.data, perms.reads("node"));
   const noReplica =
     haActive(values) && values.replication.length === 0 && volumes.isSuccess && pools.isSuccess
       ? firstLocalDisk(
@@ -170,7 +174,9 @@ export function useVmEdit(vm: Vm, prepare?: (values: VmFormValues) => VmFormValu
             groups={groups.data?.map((g) => g.name).sort()}
             creating={false}
             locked={locked}
-            haLocked={locked && !haEnabled(vm.spec)}
+            // 켜진 VM의 HA 켜기(계획 135)는 모든 노드가 `ha-live-enable`을 알 때만. 켜면 노드가 확인할 때까지 보호 준비 중.
+            haLocked={locked && !haEnabled(vm.spec) && !liveHa}
+            haLive={locked && !haEnabled(vm.spec) && liveHa}
             live={mode === "live" || mode === "restart"}
             autoMachine={false}
             onMachineChosen={() => undefined}

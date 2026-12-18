@@ -730,6 +730,11 @@ impl Worker {
         Some(reason)
     }
 
+    /// 이 노드가 지금 HA VM을 펜싱할 수 있다: 리스가 살아 있고 watchdog를 열었다(`process` 펜싱이면 리스만).
+    fn fencing_ready(&self) -> bool {
+        self.config.ha.as_ref().is_some_and(|g| g.arm().is_ok())
+    }
+
     /// 이 노드에서 HA VM이 도는지 guard에 알린다.
     fn report_running(&mut self, vm: &Vm, running: bool) {
         if let Some(guard) = &self.config.ha {
@@ -895,6 +900,12 @@ impl Worker {
         }
         let mut status = vm.status.clone();
         status.node = Some(self.config.node);
+        // 보호 준비 중 표(계획 135): HA VM의 QEMU가 이 노드에 없으면 뜻이 없다(켤 때 `ha_blocked`가 리스·watchdog를 본다).
+        // 도는 HA VM은 아래 `attach_ha` 뒤 펜싱을 맡았을 때 지운다. HA가 꺼진 VM의 표는 두다(리더가 보지 않는다) — API가 표를
+        // 쓰고 스펙을 쓰기 전에 지우면 스펙 쓰기가 revision 충돌로 끝없이 다시 하게 된다.
+        if actual.is_none() && vm.spec.ha_active() {
+            clear_ha(&mut status, |ha| ha.protect_pending = None);
+        }
         // QEMU가 없으면 실행 중 하드웨어도 없다(다시 켜면 새로 정한다 — 보류가 적용된다).
         if actual.is_none() {
             self.started = None;
@@ -1044,6 +1055,12 @@ impl Worker {
                 }
                 if vm.spec.ha_active() && status.last_error.is_none() {
                     self.attach_ha(&mut status);
+                }
+                // 켜진 채 HA를 켠 VM(계획 135): 도는 HA VM으로 guard에 알렸고(`report_running`) 리스가 살아 있고 watchdog를
+                // 열었으면 펜싱을 맡았다 — 표를 지운다. 이 쓰기는 과반수가 있어야 커밋되므로 리더가 표 없는 VM을 볼 때 이 노드는
+                // 이미 HA인 줄 알고, 끊기면 스스로 끈다.
+                if self.ha_running && self.fencing_ready() {
+                    clear_ha(&mut status, |ha| ha.protect_pending = None);
                 }
                 if self.guest_hung(vm, &state).await {
                     return self.restart_hung(vm, status).await;
@@ -2605,6 +2622,7 @@ impl Worker {
         let keep_guest_tools = status.guest_tools == vm.status.guest_tools;
         let read_ha = vm.status.ha.clone().unwrap_or_default();
         let mine = status.ha.clone().unwrap_or_default();
+        let mut first = true;
         loop {
             status.snapshot = vm.status.snapshot;
             status.schedule_error = vm.status.schedule_error.clone();
@@ -2641,7 +2659,8 @@ impl Worker {
             // 클러스터 사이 옮기기 표시는 옮기기 Task와 받는 쪽 API만 쓴다(계획 90).
             status.fleet_move = vm.status.fleet_move.clone();
             status.incoming = vm.status.incoming.clone();
-            status.ha = merge_ha(&read_ha, &mine, vm.status.ha.clone());
+            status.ha = merge_ha(&read_ha, &mine, vm.status.ha.clone(), first);
+            first = false;
             match self
                 .cluster
                 .update_status_checked::<VmSpec>(self.id, vm.revision, &status)
@@ -2732,8 +2751,15 @@ fn merge_ha(
     read: &VmHaStatus,
     mine: &VmHaStatus,
     stored: Option<VmHaStatus>,
+    first: bool,
 ) -> Option<VmHaStatus> {
     let mut ha = stored.unwrap_or_default();
+    // 보호 준비 중 표(계획 135)는 읽은 revision에 하는 첫 쓰기에서만 지운다. 다시 읽어 쓸 때는 저장된 표를 둔다: 그 사이 HA가
+    // 꺼졌다 다시 켜졌으면 새 표이고, 옛 스펙으로 한 판단으로 지우면 끊긴 노드가 모르는 HA VM이 보호 중으로 보인다. 다음
+    // 단계가 새 스펙으로 다시 본다.
+    if first && mine.protect_pending != read.protect_pending {
+        ha.protect_pending = mine.protect_pending;
+    }
     if mine.relocate_from != read.relocate_from {
         ha.relocate_from = mine.relocate_from;
     }
@@ -2863,6 +2889,7 @@ mod tests {
             error: None,
             evict: None,
             waiting: None,
+            protect_pending: None,
         };
         let mine = VmHaStatus {
             relocate_from: None,
@@ -2875,26 +2902,30 @@ mod tests {
             error: Some("gave up after 1 relocations".into()),
             evict: None,
             waiting: None,
+            protect_pending: None,
         };
         assert_eq!(
-            merge_ha(&read, &mine, Some(leader.clone())),
+            merge_ha(&read, &mine, Some(leader.clone()), false),
             Some(leader.clone())
         );
         // 처음 쓸 때(저장소가 읽은 그대로)는 이 작업자의 값이다.
         assert_eq!(
-            merge_ha(&read, &mine, Some(read.clone())),
+            merge_ha(&read, &mine, Some(read.clone()), true),
             Some(mine.clone())
         );
         // 이 작업자가 바꾸지 않았으면 저장소의 값 그대로다(없으면 없음).
-        assert_eq!(merge_ha(&read, &read, Some(leader.clone())), Some(leader));
-        assert_eq!(merge_ha(&read, &read, None), None);
+        assert_eq!(
+            merge_ha(&read, &read, Some(leader.clone()), false),
+            Some(leader)
+        );
+        assert_eq!(merge_ha(&read, &read, None, false), None);
         // 모두 기본으로 돌아가면 쓰지 않는다.
         let empty = VmHaStatus {
             relocate_from: Some(node),
             ..Default::default()
         };
         assert_eq!(
-            merge_ha(&empty, &VmHaStatus::default(), Some(empty.clone())),
+            merge_ha(&empty, &VmHaStatus::default(), Some(empty.clone()), false),
             None
         );
     }
@@ -2922,7 +2953,7 @@ mod tests {
             ..read.clone()
         };
         assert_eq!(
-            merge_ha(&read, &mine, Some(leader)),
+            merge_ha(&read, &mine, Some(leader), false),
             Some(VmHaStatus {
                 relocate_from: Some(node),
                 error: Some("HA check other failed".into()),
@@ -2930,6 +2961,43 @@ mod tests {
             })
         );
         // 거두지 않았으면 저장소의 요청을 지킨다.
-        assert_eq!(merge_ha(&read, &read, Some(read.clone())), Some(read));
+        assert_eq!(
+            merge_ha(&read, &read, Some(read.clone()), false),
+            Some(read)
+        );
+    }
+
+    /// 계획 135: 보호 준비 중 표는 읽은 revision에 하는 첫 쓰기에서만 지운다. 다시 읽어 쓸 때(그 사이 HA가 꺼졌다 다시 켜져
+    /// 새 표가 생겼을 수 있다) 저장된 표를 둔다 — 지우지도 옛 표로 되돌리지도 않는다.
+    #[test]
+    fn merging_ha_clears_the_protection_mark_only_on_the_first_write() {
+        let old = Uuid::now_v7();
+        let new = Uuid::now_v7();
+        let read = VmHaStatus {
+            protect_pending: Some(old),
+            ..Default::default()
+        };
+        let mine = VmHaStatus::default();
+        // 첫 쓰기: 지운다(모두 기본이면 기록을 뺀다).
+        assert_eq!(merge_ha(&read, &mine, Some(read.clone()), true), None);
+        // 다시 읽어 쓰기: 저장소의 새 표를 둔다.
+        let stored = VmHaStatus {
+            protect_pending: Some(new),
+            ..Default::default()
+        };
+        assert_eq!(
+            merge_ha(&read, &mine, Some(stored.clone()), false),
+            Some(stored)
+        );
+        // 이 작업자가 표를 건드리지 않았으면 저장소의 표 그대로다.
+        assert_eq!(
+            merge_ha(
+                &VmHaStatus::default(),
+                &VmHaStatus::default(),
+                Some(read.clone()),
+                true
+            ),
+            Some(read)
+        );
     }
 }

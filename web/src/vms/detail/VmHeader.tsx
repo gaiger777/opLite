@@ -39,6 +39,7 @@ import {
 } from "@/vms/actions";
 import { techLabel } from "@/vms/confidential";
 import { haEnabled } from "@/vms/ha";
+import { haProtection } from "@/vms/haList";
 import { needsRestart } from "@/vms/hotplug";
 import { fleetReady } from "@/vms/migrate";
 import { useEncryptItem, useTemplateReasons, type VmDialog } from "@/vms/VmMenu";
@@ -199,7 +200,14 @@ export function VmHeader({ vm, onRaw }: { vm: Vm; onRaw(): void }) {
       status={
         <>
           <VmPhaseBadge vm={vm} />
-          {haEnabled(vm.spec) && <Badge variant="outline">{t("vms.ha")}</Badge>}
+          {haEnabled(vm.spec) &&
+            (haProtection(vm) === "pending" ? (
+              <Badge variant="outline" title={t("vms.haList.pendingTitle")}>
+                {t("vms.haPending")}
+              </Badge>
+            ) : (
+              <Badge variant="outline">{t("vms.ha")}</Badge>
+            ))}
           {template && <Badge variant="secondary">{t("vms.template")}</Badge>}
           <LockChip item={vm} />
           {vm.spec.hardened && (

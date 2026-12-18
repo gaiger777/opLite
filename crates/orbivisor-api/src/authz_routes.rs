@@ -545,6 +545,8 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     ("POST", "/vms/{key}/migrate", Object(Vm, VmMigrate)),
     ("POST", "/vms/{key}/move", Object(Vm, VmMigrate)),
     ("POST", "/vms/{key}/cdrom", Object(Vm, VmConfig)),
+    // HA 켜기·끄기(계획 135): 고치기와 같은 권한
+    ("POST", "/vms/{key}/ha", Object(Vm, VmConfig)),
     // 볼륨 붙이기·떼기(계획 88): VM의 `vm.disk` 또는 `vm.config`(핸들러), 붙일 볼륨 풀의 `storage.allocate`(핸들러)
     ("POST", "/vms/{key}/disks", Read(Vm)),
     ("DELETE", "/vms/{key}/disks/{volume}", Read(Vm)),

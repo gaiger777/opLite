@@ -17,8 +17,9 @@ use orbivisor_types::disk_key::Purpose;
 use orbivisor_types::hotplug;
 use orbivisor_types::network::{Network, NetworkSpec, USER_NETWORK};
 use orbivisor_types::node::{
-    AI_ASSISTANT, DISK_ATTACH, DISK_IDS, FAST_HA, FOLDERS, GUEST_AGENT, HA_PLACEMENT, HOTPLUG,
-    INSTALL_MEDIA, NODE_REPLICATION, Node, NodeSpec, PLACEMENT, TEMPLATES, VTPM, ha_capable,
+    AI_ASSISTANT, DISK_ATTACH, DISK_IDS, FAST_HA, FOLDERS, GUEST_AGENT, HA_LIVE_ENABLE,
+    HA_PLACEMENT, HOTPLUG, INSTALL_MEDIA, NODE_REPLICATION, Node, NodeSpec, PLACEMENT, TEMPLATES,
+    VTPM, ha_capable,
 };
 use orbivisor_types::placement::PlacementRuleSpec;
 use orbivisor_types::resource::{
@@ -1787,6 +1788,16 @@ pub async fn create_vm(
 }
 
 /// GPU 청구가 바뀌었으면 감사 설명 `vm.gpu pool[:profile]xN,…`(계획 94 §11 — 비면 `vm.gpu none`)
+/// 감사 설명의 HA 부분(계획 135): 활성 HA를 켜거나 껐으면 `ha=on`·`ha=off`.
+fn ha_note(spec: &VmSpec, before: Option<&VmSpec>) -> Option<String> {
+    let was = before.is_some_and(VmSpec::ha_active);
+    match (was, spec.ha_active()) {
+        (false, true) => Some("ha=on".into()),
+        (true, false) => Some("ha=off".into()),
+        _ => None,
+    }
+}
+
 fn gpu_note(spec: &VmSpec, before: Option<&VmSpec>) -> Option<String> {
     let had = before.map_or(&[][..], |b| &b.gpus[..]);
     if had == &spec.gpus[..] {
@@ -1895,8 +1906,10 @@ fn warning_header(spec: &VmSpec) -> HeaderMap {
     headers
 }
 
-/// spec 전체를 바꾼다. 실행 중인 VM의 `node`는 바꿀 수 없고 `ha`를 켜거나 `guest_watch`를 켜고 끌 수 없다(409
-/// `vm_running`). NIC의 `security_groups`는 곧바로 적용된다.
+/// spec 전체를 바꾼다. 실행 중인 VM의 `node`는 바꿀 수 없고 `guest_watch`를 켜고 끌 수 없다(409 `vm_running`). 실행 중인
+/// VM의 `ha`를 켜면 VM을 돌리는 노드가 펜싱을 맡았다고 알릴 때까지 `status.ha.protect_pending`(보호 준비 중 — 그동안 HA
+/// 복구 없음)이고, 모든 노드가 `ha-live-enable`을 알아야 한다(아니면 409 `vm_running`, 계획 135). NIC의 `security_groups`는
+/// 곧바로 적용된다.
 ///
 /// 모든 노드가 `hotplug`를 알면 실행 중인 VM의 하드웨어(CPU·메모리·상한·펌웨어·머신·디스크·NIC) 변경은 핫플러그
 /// Task(`vm-hotplug`)를 만들고 그 id를 응답 헤더 `orbivisor-task`로 준다. 상한 안의 vCPU(`cpu.cores`)·메모리, 끝에
@@ -1997,6 +2010,7 @@ pub async fn update_vm(
     .chain(orbivisor_types::numa::audit(&vm.spec, before.as_ref()))
     .chain(qos_notes(&vm.spec, before.as_ref()))
     .chain(gpu_note(&vm.spec, before.as_ref()))
+    .chain(ha_note(&vm.spec, before.as_ref()))
     .collect();
     if !notes.is_empty() {
         audit.detail(format!("vm set {} {}", vm.name, notes.join(" ")));
@@ -2117,12 +2131,15 @@ pub(crate) async fn write_spec(
             check_stopping_devices(&current, &spec)?;
             check_no_firmware_reset_task(state, &current)?;
         }
-        // 노드가 과반수와 끊긴 동안 켜면 그 노드는 HA인 줄 모르고 펜싱하지 않는다. 끄기는 언제든.
-        if spec.ha_active() && !current.spec.ha_active() && !is_stopped(&current) {
+        // 켜진 VM의 HA 켜기(계획 135): 노드가 과반수와 끊긴 동안 켜면 그 노드는 HA인 줄 모르고 펜싱하지 않는다. 그래서
+        // 스펙보다 먼저 status에 보호 준비 중 표를 쓰고, 리더는 그 노드가 펜싱을 맡았다고 알려 표를 지울 때까지 VM을 HA가
+        // 아닌 것처럼 다룬다. 옛 노드가 있으면(표를 모름) 지금처럼 멈춘 VM에서만. 끄기는 언제든.
+        let live_enable = spec.ha_active() && !current.spec.ha_active() && !is_stopped(&current);
+        if live_enable && !missing_feature(&state.cluster, HA_LIVE_ENABLE)?.is_empty() {
             return Err(ApiError::conflict(
                 "vm_running",
                 format!(
-                    "cannot turn on HA for VM {:?} while it is running; turn on HA while the VM is stopped",
+                    "cannot turn on HA for VM {:?} while it is running until every node is upgraded; finish the upgrade or turn on HA while the VM is stopped",
                     current.name
                 ),
             ));
@@ -2141,9 +2158,32 @@ pub(crate) async fn write_spec(
         }
         // 폴더 할당량(핫플러그·CPU·메모리·디스크 붙이기, 템플릿 되돌리기)
         crate::quota::precheck_vm(&state.cluster, Some((current.id, &current.spec)), &spec)?;
+        // 보호 준비 중 표를 먼저 쓰고 그 revision에 스펙을 쓴다: 그 사이 누가 쓰면 스펙 쓰기가 실패하고 다시 한다. 스펙만
+        // 실패하면 표가 HA 꺼진 VM에 남는데 뜻이 없다(리더는 HA가 아닌 VM을 복구하지 않는다). 다시 켜면 새 표로 바뀌고, 멈춘
+        // VM에서 켜면 노드가 지운다(QEMU가 없음).
+        let mut revision = current.revision;
+        if live_enable {
+            let mut status = current.status.clone();
+            let mut ha = status.ha.take().unwrap_or_default();
+            ha.protect_pending = Some(Uuid::new_v4());
+            status.ha = Some(ha);
+            match state
+                .cluster
+                .update_status_checked::<VmSpec>(current.id, current.revision, &status)
+                .await
+            {
+                Ok(r) => revision = r,
+                Err(ClusterError::Rejected(Rejection::RevisionMismatch { .. }))
+                    if expected.is_none() =>
+                {
+                    continue;
+                }
+                Err(e) => return Err(e.into()),
+            }
+        }
         match state
             .cluster
-            .update_spec(current.id, Some(current.revision), labels, &spec)
+            .update_spec(current.id, Some(revision), labels, &spec)
             .await
         {
             Ok(_) => {}
@@ -2243,6 +2283,57 @@ pub async fn cdrom_media(
     };
     audit.detail(format!("vm cdrom {} drive {drive}: {what}", vm.name));
     Ok((headers, Json(vm)))
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VmHaRequest {
+    /// 켜면 참, 끄면 거짓
+    pub enabled: bool,
+}
+
+/// VM의 HA를 켜거나 끈다(계획 135 — VM 목록·여러 대). 켜기: 정책이 없으면 기본 정책, `ignored`면 `started`(나머지 값은
+/// 그대로). 끄기: 기본 정책이면 없애고 아니면 `ignored`(우선순위·그룹을 잃지 않음). 이미 그 상태면 그대로 200이다.
+/// `PUT /vms/{key}`와 같은 길로 쓴다(같은 검사 — HA 가능 노드 409 `ha_unsupported`, 템플릿 400). 켜진 VM의 HA를 켜면
+/// 노드가 펜싱을 맡았다고 알릴 때까지 `status.ha.protect_pending`(보호 준비 중)이다. 모든 노드가 `ha-live-enable`을
+/// 알아야 한다(VM을 찾기 전 409 `cluster_upgrading`).
+#[utoipa::path(post, path = "/vms/{key}/ha", tag = "vms",
+    params(("key" = String, Path, description = "id or name")),
+    request_body = VmHaRequest,
+    responses(
+        (status = 200, body = Resource<VmSpec, VmStatus>),
+        (status = "4XX", body = crate::error::ErrorBody),
+    ))]
+pub async fn set_vm_ha(
+    State(state): State<Arc<AppState>>,
+    principal: Principal,
+    audit: AuditNote,
+    Path(key): Path<String>,
+    Json(req): Json<VmHaRequest>,
+) -> Result<Json<Vm>, ApiError> {
+    require_feature(&state.cluster, HA_LIVE_ENABLE)?;
+    let (_, vm) = write_spec(&state, &key, None, false, |current| {
+        let mut spec = current.spec.clone();
+        spec.ha = match (req.enabled, spec.ha.take()) {
+            (true, None) => Some(VmHa::default()),
+            (true, Some(ha)) if ha.state == HaState::Ignored => Some(VmHa {
+                state: HaState::Started,
+                ..ha
+            }),
+            (false, Some(ha)) if ha == VmHa::default() => None,
+            (false, Some(ha)) => Some(VmHa {
+                state: HaState::Ignored,
+                ..ha
+            }),
+            (_, ha) => ha,
+        };
+        Ok((spec, current.labels.clone()))
+    })
+    .await
+    .map_err(|e| hide_node_reasons(&state, &principal, e))?;
+    let what = if req.enabled { "on" } else { "off" };
+    audit.detail(format!("vm ha {} {what}", vm.name));
+    Ok(Json(vm))
 }
 
 /// VM을 템플릿으로 바꾼다(계획 58 §3, Raft 쓰기 하나). 꺼져 있어야 하고(409 `vm_running`), 마이그레이션·스냅샷·
@@ -4142,6 +4233,26 @@ mod tests {
         );
         assert_eq!(host_full(&ApiError::conflict("no_capacity", "full")), None);
         assert_eq!(host_full(&ApiError::conflict("no_node", "none")), None);
+    }
+
+    /// 계획 135: PUT의 감사 설명은 활성 HA를 켜고 끈 것을 남긴다(`ignored`는 꺼짐).
+    #[test]
+    fn audit_notes_ha_on_and_off() {
+        let off: VmSpec = serde_json::from_value(serde_json::json!({
+            "cpu": { "cores": 1 }, "memory_mib": 256, "machine": "virt"
+        }))
+        .unwrap();
+        let mut on = off.clone();
+        on.ha = Some(VmHa::default());
+        assert_eq!(ha_note(&on, Some(&off)).as_deref(), Some("ha=on"));
+        assert_eq!(ha_note(&off, Some(&on)).as_deref(), Some("ha=off"));
+        assert_eq!(ha_note(&on, Some(&on)), None);
+        let mut ignored = on.clone();
+        ignored.ha = Some(VmHa {
+            state: HaState::Ignored,
+            ..VmHa::default()
+        });
+        assert_eq!(ha_note(&ignored, Some(&on)).as_deref(), Some("ha=off"));
     }
 
     /// 미리 확인(`crypt` 거짓)은 평문 비밀번호를 해시하지 않지만 가린 값은 만들기처럼 400이다(리뷰 1 4).

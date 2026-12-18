@@ -27,6 +27,7 @@ import {
 } from "@/vms/facts";
 import { folderPath, folderTree } from "@/folders/folders";
 import { haEnabled } from "@/vms/ha";
+import { haProtection } from "@/vms/haList";
 import { IpText } from "@/vms/IpText";
 import { useVmActionHost } from "@/vms/actionHost";
 import { VmPhaseBadge } from "@/vms/VmPhaseBadge";
@@ -90,7 +91,14 @@ export function VmPeek({ vm, nodeName }: { vm: Vm; nodeName(id?: string | null):
           ...(os ? [[t("vms.os"), os] as [string, ReactNode]] : []),
           ...(folder ? [[t("folders.folder"), folder] as [string, ReactNode]] : []),
           ...(tags.length > 0 ? [[t("vms.tags"), tags.join(", ")] as [string, ReactNode]] : []),
-          [t("vms.ha"), haEnabled(vm.spec) ? t("vms.on") : t("vms.haOff")],
+          [
+            t("vms.ha"),
+            haProtection(vm) === "pending"
+              ? t("vms.haList.pending")
+              : haEnabled(vm.spec)
+                ? t("vms.on")
+                : t("vms.haOff"),
+          ],
           ...(started
             ? [[t("vms.started"), <Stamp key="started" time={started} />] as [string, ReactNode]]
             : []),

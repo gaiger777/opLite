@@ -1048,6 +1048,24 @@
     "noNics": "NIC가 없습니다.",
     "ha": "HA",
     "haOff": "꺼짐",
+    "haList": {
+      "protected": "켜짐",
+      "protectedTitle": "HA로 보호 중: 노드가 죽으면 다른 노드에서 다시 켭니다.",
+      "pending": "보호 준비 중",
+      "pendingTitle": "HA를 켰지만 VM을 돌리는 노드가 아직 확인하지 않았습니다. 확인하기 전에는 노드가 죽어도 다른 노드에서 켜지 않습니다. 보통 몇 초 안에 끝납니다.",
+      "unavailable": "켤 수 없음",
+      "turnOn": "{{name}} HA 켜기",
+      "turnOff": "{{name}} HA 끄기",
+      "offTitle": "{{name}}의 HA를 끌까요?",
+      "offDescription": "끄면 이 VM의 노드가 죽어도 다른 노드에서 다시 켜지 않습니다. HA 정책(우선순위·그룹)은 그대로 남아 다시 켜면 돌아옵니다.",
+      "offConfirm": "HA 끄기",
+      "failed": "{{name}} HA 켜기 실패: {{error}}",
+      "template": "템플릿은 HA를 켤 수 없습니다.",
+      "nodeOff": "이 VM의 노드는 장애 노드 강제 차단이 꺼져 있어 HA를 켤 수 없습니다.",
+      "localIso": "ISO {{iso}}가 노드 로컬 풀 {{pool}}에 있어 HA를 켤 수 없습니다. 공유 풀의 ISO로 바꾸세요.",
+      "alreadyOn": "이미 켜져 있습니다.",
+      "alreadyOff": "이미 꺼져 있습니다."
+    },
     "haState": {
       "started": "켬",
       "stopped": "끔(옮기되 켜지 않음)",
@@ -1295,6 +1313,8 @@
         "reboot": "재시작",
         "snapshot": "스냅샷",
         "migrate": "옮기기",
+        "ha-on": "HA 켜기",
+        "ha-off": "HA 끄기",
         "delete": "지우기"
       },
       "button": "{{action}} (가능 {{able}}, 불가 {{blocked}})",
@@ -1484,7 +1504,8 @@
         "reading": "게스트 에이전트가 알린 주소를 노드에서 읽는 중입니다.",
         "unknown": "VM이 도는 노드에 닿지 못했거나 게스트 정보를 모르는 옛 노드입니다."
       }
-    }
+    },
+    "haPending": "HA 보호 준비 중"
   },
   "snapshots": {
     "created": "만든 시각",
@@ -3356,7 +3377,8 @@
     "haHint": "노드가 죽으면 다른 노드에서 이 VM을 자동으로 다시 켭니다. 장애 노드 강제 차단이 켜진 노드에서만 동작합니다.",
     "haNodeOff": "{{node}}의 장애 노드 강제 차단이 꺼져 있어 HA VM을 돌릴 수 없습니다.",
     "haNoNode": "장애 노드 강제 차단이 켜진 노드가 없어 HA VM을 돌릴 수 없습니다.",
-    "haRunning": "HA는 VM이 멈춰 있을 때 켤 수 있습니다.",
+    "haRunning": "업그레이드하지 않은 노드가 있어 HA는 VM이 멈춰 있을 때만 켤 수 있습니다.",
+    "haLive": "켜진 VM은 노드가 확인하면(보통 몇 초) 보호가 시작됩니다. 그 전에는 \"보호 준비 중\"입니다.",
     "haState": "HA 상태",
     "haStateHint": {
       "started": "노드가 죽으면 HA가 다른 노드에서 VM을 켭니다.",

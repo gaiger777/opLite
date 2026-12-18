@@ -32,10 +32,10 @@ use orbivisor_types::node::{
     API_TOKEN_POLICY, AUDIT_CHAIN, BACKUP_API, CAPACITY_FORECAST, CEPH_LIFECYCLE, CEPH_MAINTENANCE,
     CEPH_POOL_POLICY, CLUSTER_UPGRADE, CONFIDENTIAL_VM, DEPLOY_GPUS, DISK_ENCRYPTION, DISK_MOVE,
     DPM, FEATURES, FOLDER_HOSTS, FOLDER_WORKSPACES, FREE_PAGE_REPORTING, GPU, GPU_DEFAULT_POLICY,
-    GUEST_TOOLS, HA_FLAP, HARDENED_VM, HARDWARE_HEALTH, HOST_TRUST, IMAGE_LIBRARY, KERNEL_IPAM,
-    LICENSE_KEYS, LOCKDOWN, LOGIN_POLICY, METRICS_STREAM, NETWORK_ZONES, OVN_CA, PDU_POWER,
-    POOL_IMPORT_FILES, POWER_METRICS, RECOVERY_CHECK, RULE_BUILDER, SDN_BUILTIN, SHARED_DISKS,
-    SPACES_ONLY, USAGE_ENERGY, VM_BATCH, VOLUME_WIPE,
+    GUEST_TOOLS, HA_FLAP, HA_LIVE_ENABLE, HARDENED_VM, HARDWARE_HEALTH, HOST_TRUST, IMAGE_LIBRARY,
+    KERNEL_IPAM, LICENSE_KEYS, LOCKDOWN, LOGIN_POLICY, METRICS_STREAM, NETWORK_ZONES, OVN_CA,
+    PDU_POWER, POOL_IMPORT_FILES, POWER_METRICS, RECOVERY_CHECK, RULE_BUILDER, SDN_BUILTIN,
+    SHARED_DISKS, SPACES_ONLY, USAGE_ENERGY, VM_BATCH, VOLUME_WIPE,
 };
 use serde_json::Value;
 
@@ -110,6 +110,8 @@ const MIXED_CHECKED: &[&str] = &[
     AUDIT_CHAIN,
     // 계획 127: 비밀번호·세션 정책과 로그인 경고문 설정이 섞인 판에서 409
     LOGIN_POLICY,
+    // 계획 135: 목록의 HA 켜기·끄기(`POST /vms/{key}/ha`)가 섞인 판에서 409(켜진 VM의 HA 켜기는 PUT이 지금처럼 409 `vm_running`)
+    HA_LIVE_ENABLE,
 ];
 
 /// 저장소 개발 키로 서명한 노드 기준 `opl2` 키(1년)
@@ -689,6 +691,7 @@ async fn rolling_upgrade_from_the_previous_build() {
     let volume_wipe_is_new = new.contains(&VOLUME_WIPE);
     let audit_chain_is_new = new.contains(&AUDIT_CHAIN);
     let login_policy_is_new = new.contains(&LOGIN_POLICY);
+    let ha_live_is_new = new.contains(&HA_LIVE_ENABLE);
     let kept = snapshot(&nodes[0]).await;
     check_reads_and_writes(&nodes, "old", &kept, &token).await;
 
@@ -1170,6 +1173,19 @@ async fn rolling_upgrade_from_the_previous_build() {
                 &token,
                 "/settings",
                 serde_json::json!({"passwords": {"min_length": 12}}),
+            )
+            .await;
+            assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");
+            assert_eq!(body["code"], "cluster_upgrading", "{step}: {body}");
+        }
+        if i + 1 < nodes.len() && ha_live_is_new {
+            // 섞인 판: 옛 리더는 보호 준비 중 표를 모르고 옛 노드는 status를 쓸 때 표를 버리므로 새 노드가 HA 켜기·끄기를 VM을
+            // 찾기 전에 409 `cluster_upgrading`으로 거절한다(계획 135).
+            let (status, body) = post_api(
+                &nodes[i],
+                &token,
+                "/vms/web/ha",
+                serde_json::json!({"enabled": true}),
             )
             .await;
             assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");

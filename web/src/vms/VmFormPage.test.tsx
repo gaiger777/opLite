@@ -475,13 +475,28 @@ it("says when no node can run HA VMs but lets an HA VM turn HA off", async () =>
   await waitFor(() => expect(body?.spec.ha).toBe(false));
 });
 
-it("turns HA on only while the VM is stopped and says why not", async () => {
+it("turns HA on for a running VM only after every node is upgraded and says why not", async () => {
   mockLists({ vm: [vm("app", "running")], node: [FENCED] });
   renderPage(<VmEditPage />, { path: "/vms/:name/edit", url: "/vms/app/edit" });
   const ha = await screen.findByRole("switch", { name: "High availability (HA)" });
   expect(ha).not.toBeChecked();
   expect(ha).toBeDisabled();
-  expect(screen.getByText("Turn on HA while the VM is stopped.")).toBeInTheDocument();
+  expect(
+    screen.getByText(
+      "Some nodes still run an older version, so turn on HA while the VM is stopped.",
+    ),
+  ).toBeInTheDocument();
+});
+
+it("turns HA on for a running VM and says protection starts when the node confirms", async () => {
+  const live = { ...FENCED, status: { ...FENCED.status, features: ["ha-live-enable"] } };
+  mockLists({ vm: [vm("app", "running")], node: [live] });
+  renderPage(<VmEditPage />, { path: "/vms/:name/edit", url: "/vms/app/edit" });
+  const ha = await screen.findByRole("switch", { name: "High availability (HA)" });
+  await waitFor(() => expect(ha).toBeEnabled());
+  expect(screen.queryByText(/protection starts once its node confirms/)).not.toBeInTheDocument();
+  await userEvent.click(ha);
+  expect(screen.getByText(/protection starts once its node confirms/)).toBeInTheDocument();
 });
 
 it("turns HA on for a stopped VM", async () => {
@@ -633,9 +648,11 @@ it("keeps a running VM with ignored HA from activating HA", async () => {
   expect(state).toHaveValue("ignored");
   expect(within(state).getByRole("option", { name: "Started" })).toBeDisabled();
   expect(within(state).getByRole("option", { name: "Ignored (paused)" })).toBeEnabled();
-  expect(screen.getByText("Turn on HA while the VM is stopped.")).toHaveClass(
-    "text-muted-foreground",
-  );
+  expect(
+    screen.getByText(
+      "Some nodes still run an older version, so turn on HA while the VM is stopped.",
+    ),
+  ).toHaveClass("text-muted-foreground");
 });
 
 /** VM `app`을 편집하는 화면. 보낸 본문을 모은다. */

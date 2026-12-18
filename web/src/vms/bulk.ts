@@ -2,10 +2,20 @@
 import type { Node, Snapshot, Task, Vm } from "@/api/types";
 import type { Privilege } from "@/auth/permissions";
 import { availability, isBusy, isMigrating } from "@/vms/actions";
+import { haEnabled } from "@/vms/ha";
+import { haBlock } from "@/vms/haList";
 import { migrationTargets } from "@/vms/migrate";
 
 export type BulkAction =
-  "start" | "stop" | "force-stop" | "reboot" | "snapshot" | "migrate" | "delete";
+  | "start"
+  | "stop"
+  | "force-stop"
+  | "reboot"
+  | "snapshot"
+  | "migrate"
+  | "ha-on"
+  | "ha-off"
+  | "delete";
 
 /** 일괄 막대의 순서 */
 export const BULK_ACTIONS: readonly BulkAction[] = [
@@ -15,8 +25,13 @@ export const BULK_ACTIONS: readonly BulkAction[] = [
   "reboot",
   "snapshot",
   "migrate",
+  "ha-on",
+  "ha-off",
   "delete",
 ];
+
+/** HA 켜기·끄기(계획 135): 모든 노드가 `ha-live-enable`을 알 때만 막대에 둔다. */
+export const HA_ACTIONS: readonly BulkAction[] = ["ha-on", "ha-off"];
 
 /** 동작마다 VM에 있어야 하는 권한(계획 62 경로표) */
 export const BULK_PRIVILEGE: Record<BulkAction, Privilege> = {
@@ -26,6 +41,8 @@ export const BULK_PRIVILEGE: Record<BulkAction, Privilege> = {
   reboot: "vm.power",
   snapshot: "vm.snapshot",
   migrate: "vm.migrate",
+  "ha-on": "vm.config",
+  "ha-off": "vm.config",
   delete: "vm.delete",
 };
 
@@ -53,6 +70,21 @@ export function bulkReason(vm: Vm, action: BulkAction, ctx: BulkContext): string
     return "vms.bulk.reason.denied";
   }
   const vmTasks = ctx.tasks.get(vm.id) ?? [];
+  if (action === "ha-on") {
+    if (haEnabled(vm.spec)) {
+      return "vms.haList.alreadyOn";
+    }
+    const block = haBlock(vm, ctx.nodes.length > 0 ? [...ctx.nodes] : undefined);
+    // 노드 이름이 든 까닭은 이름 없는 글로(일괄 목록은 노드 칸이 따로 있다)
+    return block === null
+      ? null
+      : block.key === "vmForm.haNodeOff"
+        ? "vms.haList.nodeOff"
+        : block.key;
+  }
+  if (action === "ha-off") {
+    return haEnabled(vm.spec) ? null : "vms.haList.alreadyOff";
+  }
   if (action === "snapshot") {
     if (isMigrating(vm, vmTasks)) {
       return "vms.reason.migrating";

@@ -46,6 +46,7 @@ export function GeneralSection({
   creating,
   locked,
   haLocked,
+  haLive = false,
   live,
   autoMachine,
   onMachineChosen,
@@ -65,6 +66,8 @@ export function GeneralSection({
   locked: boolean;
   /** 실행 중이고 HA가 활성이 아닌(없거나 `ignored`) VM은 HA를 활성으로 바꾸지 못한다(서버의 409). */
   haLocked: boolean;
+  /** 켜진 VM의 HA를 켤 수 있다(계획 135): 켜면 노드가 확인할 때까지 보호 준비 중임을 알린다. */
+  haLive?: boolean;
   /** 실행 중이고 서버가 하드웨어 변경을 핫플러그 Task로 적용한다(상한 안의 cores·메모리는 바로). */
   live: boolean;
   /** 노드를 바꾸면 그 노드에 맞게 머신 기본값을 다시 정한다. */
@@ -446,6 +449,9 @@ export function GeneralSection({
           >
             {t(noHa.key, noHa.values)}
           </p>
+        )}
+        {haLive && values.ha && !noHa && (
+          <p className="text-sm text-muted-foreground">{t("vmForm.haLive")}</p>
         )}
         {noReplica && (
           <p className="text-sm text-warning-fg">{t("vmForm.haNoReplica", noReplica)}</p>
