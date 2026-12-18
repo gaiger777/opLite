@@ -636,6 +636,12 @@
         "when": "3 is recommended. 2 with two nodes; 1 only for a single test node.",
         "caution": "With 1, a single failed disk loses data. With 2, data can be lost while one copy is down."
       },
+      "poolLayout": {
+        "what": "How data is kept safe: as copies (replicated) or as pieces with parity (erasure coding).",
+        "how": "Replicated keeps whole copies on different nodes. Erasure coding k+m splits data into k pieces plus m parity pieces on k+m different nodes; any k pieces rebuild the data, so m nodes can be lost. It uses less space (4+2 keeps 1.5× the data instead of 3×) but needs more nodes and more CPU, and small writes are slower.",
+        "when": "Replicated for VM disks that need speed. Erasure coding for large, less busy disks when you have at least k+m nodes.",
+        "caution": "The failure domain osd (for tests) may put every copy or piece on one node; losing that node loses data."
+      },
       "networks": {
         "what": "The networks Ceph uses.",
         "how": "Public network: where VMs (clients) and monitors reach Ceph.\nCluster network (optional): where Ceph disks copy data to each other. Kept apart, recovery and rebalancing traffic does not get in the way of VM traffic.",

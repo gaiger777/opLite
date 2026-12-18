@@ -1506,6 +1506,7 @@ pub(crate) mod tests {
                 "ai-mcp-client",
                 "ceph-lifecycle",
                 "ceph-maintenance",
+                "ceph-pool-policy",
                 "volume-wipe",
                 "audit-chain",
             ])
@@ -1633,6 +1634,7 @@ pub(crate) mod tests {
                 "ai-mcp-client",
                 "ceph-lifecycle",
                 "ceph-maintenance",
+                "ceph-pool-policy",
                 "volume-wipe",
                 "audit-chain",
             ])
@@ -1779,6 +1781,7 @@ pub(crate) mod tests {
                 "ai-mcp-client",
                 "ceph-lifecycle",
                 "ceph-maintenance",
+                "ceph-pool-policy",
                 "volume-wipe",
                 "audit-chain",
             ])
@@ -2104,6 +2107,7 @@ pub(crate) mod tests {
                     "ai-mcp-client",
                     "ceph-lifecycle",
                     "ceph-maintenance",
+                    "ceph-pool-policy",
                     "volume-wipe",
                     "audit-chain",
                 ]),

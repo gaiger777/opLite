@@ -267,6 +267,9 @@ pub(crate) async fn create_task_with_id(
         crate::cluster::require_feature(cluster, orbivisor_types::node::GPU)?;
     }
     // Ceph 수명 관리 Task도 옛 노드가 풀지 못한다(계획 130-2).
+    if op.needs_ceph_pool_policy() {
+        crate::cluster::require_feature(cluster, orbivisor_types::node::CEPH_POOL_POLICY)?;
+    }
     if op.needs_ceph_maintenance() {
         crate::cluster::require_feature(cluster, orbivisor_types::node::CEPH_MAINTENANCE)?;
     }

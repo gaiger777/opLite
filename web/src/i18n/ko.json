@@ -4123,7 +4123,25 @@
       "task": "Ceph 차례로 다시 시작",
       "taskUpgrade": "Ceph 올리고 차례로 다시 시작"
     },
-    "noout": "noout(유지보수)"
+    "noout": "noout(유지보수)",
+    "policy": {
+      "layout": "방식",
+      "replicated": "복제",
+      "ec": "이레이저 코딩 {{k}}+{{m}}",
+      "deviceClass": "장치 종류",
+      "anyClass": "모두",
+      "domain": "장애 영역",
+      "domains": {
+        "host": "노드",
+        "osd": "OSD(시험용)"
+      },
+      "usable": "쓸 수 있는 용량: 약 {{size}}(Ceph 가득 참 비율 전)",
+      "tolerates": "노드 {{serving}}대가 꺼져도 계속 쓰고, {{durable}}대를 잃어도 데이터는 남습니다",
+      "osdDomain": "사본이 한 노드에 모일 수 있습니다: 노드 하나를 잃으면 데이터를 잃을 수 있습니다",
+      "notEnough": "자리가 {{needed}}개 있어야 하는데 맞는 OSD가 있는 곳은 {{places}}개입니다",
+      "osdConfirm": "노드 하나를 잃으면 데이터를 잃을 수 있음을 압니다",
+      "osdConfirmNeeded": "장애 영역 OSD는 노드 하나로 데이터를 잃을 수 있음을 확인하세요."
+    }
   },
   "downloads": {
     "open": "URL에서 받기",
