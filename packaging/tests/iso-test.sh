@@ -65,6 +65,72 @@ fi
 parse_args --netinst "$N" --deb "$D" --out "$O"
 if [ "$UNATTENDED" = 0 ]; then ok "인자 기본 unattended=0"; else fail "인자 기본 unattended=$UNATTENDED"; fi
 
+# 응답 파일(계획 114): 값이 있어야 하고, 파일이 있어야 하며, --unattended와 함께 줄 수 없다.
+GOOD_ANSWER="$WORK/answer.cfg"
+cat >"$GOOD_ANSWER" <<'EOF'
+# 견본
+d-i netcfg/get_hostname string node1
+d-i passwd/root-password-crypted password $6$salt$hash
+d-i partman-auto/disk string /dev/sda
+d-i grub-installer/bootdev string /dev/sda
+# d-i passwd/root-password password 주석은 보지 않는다
+EOF
+args_exit "값 없는 --answer-file" 2 --netinst "$N" --deb "$D" --out "$O" --answer-file
+args_exit "없는 응답 파일" 1 --netinst "$N" --deb "$D" --out "$O" --answer-file "$WORK/none.cfg"
+args_exit "--answer-file과 --unattended" 2 --netinst "$N" --deb "$D" --out "$O" --unattended --answer-file "$GOOD_ANSWER"
+args_exit "맞음(--answer-file)" 0 --netinst "$N" --deb "$D" --out "$O" --answer-file "$GOOD_ANSWER"
+parse_args --netinst "$N" --deb "$D" --out "$O" --answer-file "$GOOD_ANSWER"
+if [ "$ANSWER" = "$GOOD_ANSWER" ] && [ "$UNATTENDED" = 0 ]; then ok "인자 값 --answer-file"; else fail "인자 값 --answer-file: $ANSWER"; fi
+
+# answer_exit <이름> <기대 종료 코드> <파일>: check_answer_file을 서브셸에서 돌린다.
+answer_exit() {
+	code=0
+	(check_answer_file "$3") 2>/dev/null || code=$?
+	if [ "$code" -eq "$2" ]; then ok "응답 파일 $1"; else fail "응답 파일 $1: 종료 코드 $code (기대 $2)"; fi
+}
+answer_exit "맞음" 0 "$GOOD_ANSWER"
+# 저장소의 견본은 자리표시 해시(CHANGE.ME) 때문에 그대로는 거절된다.
+answer_exit "견본 그대로" 1 "$ISO_DIR/preseed/answer.example.cfg"
+# 해시 줄만 바꾸면 된다(설명 주석의 CHANGE.ME는 보지 않는다). $6$…는 셸이 아니라 해시 글자다.
+# shellcheck disable=SC2016
+sed 's/^\(d-i passwd\/root-password-crypted password \).*/\1$6$salt$hash/' "$ISO_DIR/preseed/answer.example.cfg" >"$WORK/answer-example.cfg"
+if grep -q 'CHANGE\.ME' "$WORK/answer-example.cfg"; then ok "견본 주석에 CHANGE.ME가 남음"; else fail "견본 주석에 CHANGE.ME가 없음"; fi
+answer_exit "견본의 해시 줄만 바꿈" 0 "$WORK/answer-example.cfg"
+grep -v partman-auto/disk "$GOOD_ANSWER" >"$WORK/a-nodisk.cfg"
+answer_exit "디스크 없음" 1 "$WORK/a-nodisk.cfg"
+grep -v root-password-crypted "$GOOD_ANSWER" >"$WORK/a-nohash.cfg"
+answer_exit "해시 없음" 1 "$WORK/a-nohash.cfg"
+# 값 없는 디스크·해시는 없는 것과 같다.
+sed 's|^d-i partman-auto/disk string /dev/sda$|d-i partman-auto/disk string|' "$GOOD_ANSWER" >"$WORK/a-emptydisk.cfg"
+answer_exit "디스크 값 없음" 1 "$WORK/a-emptydisk.cfg"
+grep -v grub-installer/bootdev "$GOOD_ANSWER" >"$WORK/a-noboot.cfg"
+answer_exit "GRUB 디스크 없음" 1 "$WORK/a-noboot.cfg"
+sed 's|^d-i passwd/root-password-crypted password .*|d-i passwd/root-password-crypted password|' "$GOOD_ANSWER" >"$WORK/a-emptyhash.cfg"
+answer_exit "해시 값 없음" 1 "$WORK/a-emptyhash.cfg"
+sed 's|^d-i passwd/root-password-crypted password .*|d-i passwd/root-password-crypted password !|' "$GOOD_ANSWER" >"$WORK/a-banghash.cfg"
+answer_exit "해시가 !" 1 "$WORK/a-banghash.cfg"
+# 윈도 줄 끝(CRLF)도 같은 파일로 읽는다.
+sed 's/$/\r/' "$GOOD_ANSWER" >"$WORK/a-crlf.cfg"
+answer_exit "CRLF" 0 "$WORK/a-crlf.cfg"
+for line in 'd-i passwd/root-password password pw' 'd-i passwd/user-password-again password pw' \
+	'd-i preseed/include string other.cfg' 'd-i preseed/late_command string sh /x' \
+	'd-i preseed/include_command string echo x.cfg' 'd-i preseed/run string x.sh' \
+	'd-i netcfg/choose_interface select eno1' 'd-i time/zone string Asia/Seoul' \
+	"d-i netcfg/get_domain string \\"; do
+	{
+		cat "$GOOD_ANSWER"
+		echo "$line"
+	} >"$WORK/a-bad.cfg"
+	answer_exit "거절: ${line#d-i }" 1 "$WORK/a-bad.cfg"
+done
+write_answer "$GOOD_ANSWER" "$WORK/answer-out.cfg"
+if [ "$(tail -n1 "$WORK/answer-out.cfg")" = "d-i preseed/include string orbivisor.cfg" ] &&
+	grep -qx 'd-i partman-auto/disk string /dev/sda' "$WORK/answer-out.cfg"; then
+	ok "응답 파일 쓰기(끝에 orbivisor.cfg include)"
+else
+	fail "응답 파일 쓰기: $(cat "$WORK/answer-out.cfg")"
+fi
+
 # 해시: lock과 같으면 통과, 다르거나 lock에 해시가 없으면 실패
 hash=$(sha256_file "$N")
 printf 'DEBIAN_NETINST_URL=https://example.invalid/x.iso\nDEBIAN_NETINST_SHA256=%s\n' "$hash" >"$WORK/good.lock"
@@ -269,6 +335,43 @@ run_main "main(xorriso 실패)" 1
 if [ "$code" -eq 5 ] && ! grep -q 'unbound variable' "$WORK/main.err"; then ok "main xorriso 실패"; else
 	fail "main xorriso 실패: 종료 코드 $code"
 	cat "$WORK/main.err"
+fi
+
+# main --answer-file: 응답 파일과 orbivisor.cfg가 ISO에 들고, 메뉴는 보통 ISO처럼(직렬 isolinux.cfg·timeout 없음) 응답 파일을 부른다.
+# 시험 전용 파일(unattended.cfg·ci-init 유닛)은 넣지 않는다. 거절되는 응답 파일이면 ISO를 만들지 않는다.
+# run_answer <응답 파일>: main을 --answer-file로 돌린다.
+run_answer() {
+	rm -rf "$WORK/tmp" "$WORK/xorriso.log" "$O" "$WORK/isoout"
+	mkdir -p "$WORK/tmp"
+	code=0
+	PATH="$WORK/fakebin:$PATH" TMPDIR="$WORK/tmp" FAKE_XORRISO_LOG="$WORK/xorriso.log" \
+		FAKE_ISO_ROOT="$WORK/isoroot" FAKE_ISO_OUT="$WORK/isoout" \
+		bash "$ISO_DIR/build-iso.sh" --netinst "$N" --deb "$D" --out "$O" --answer-file "$1" \
+		>"$WORK/main.out" 2>"$WORK/main.err" || code=$?
+}
+run_answer "$GOOD_ANSWER"
+if [ "$code" -eq 0 ] && [ -f "$O" ] &&
+	diff -u "$WORK/answer-out.cfg" "$WORK/isoout/preseed/answer.cfg" &&
+	[ -f "$WORK/isoout/preseed/orbivisor.cfg" ] && [ ! -e "$WORK/isoout/preseed/unattended.cfg" ] &&
+	[ ! -e "$WORK/isoout/preseed/orbivisor-ci-init.service" ]; then
+	ok "main --answer-file 파일"
+else
+	fail "main --answer-file 파일: 종료 코드 $code"
+	cat "$WORK/main.err"
+fi
+if grep -qF "$ANSWER_ARGS" "$WORK/isoout/boot/grub/grub.cfg" && grep -qF "$ANSWER_ARGS" "$WORK/isoout/isolinux/txt.cfg" &&
+	diff -q "$ISO_FIXTURES/netinst/isolinux/isolinux.cfg" "$WORK/isoout/isolinux/isolinux.cfg" >/dev/null &&
+	! grep -q '^set timeout' "$WORK/isoout/boot/grub/grub.cfg" &&
+	grep -q "$(md5_file "$WORK/isoout/preseed/answer.cfg")  ./preseed/answer.cfg" "$WORK/isoout/md5sum.txt"; then
+	ok "main --answer-file 메뉴·md5sum.txt"
+else
+	fail "main --answer-file 메뉴·md5sum.txt"
+fi
+run_answer "$ISO_DIR/preseed/answer.example.cfg"
+if [ "$code" -eq 1 ] && [ ! -e "$O" ] && grep -q 'CHANGE.ME' "$WORK/main.err" && [ ! -e "$WORK/xorriso.log" ]; then
+	ok "main --answer-file 견본 그대로 거절"
+else
+	fail "main --answer-file 견본 그대로 거절: 종료 코드 $code"
 fi
 
 if [ "$FAILED" -ne 0 ]; then

@@ -146,6 +146,32 @@ packaging/iso/build-iso.sh --netinst netinst.iso --deb dist/orbivisor_0.1.0_amd6
 설치한 시스템의 root는 SSH로 비밀번호 로그인을 할 수 없다(Debian 기본 `PermitRootLogin prohibit-password`).
 콘솔에서 root로 로그인해 `adduser <이름>`으로 일반 사용자를 만들거나 `/root/.ssh/authorized_keys`에 공개 키를 넣는다.
 
+### 응답 파일로 묻지 않고 설치
+
+서버가 여럿이면 응답 파일(Debian preseed 조각)을 ISO에 넣어 설치 화면이 아무것도 묻지 않게 한다(계획 114). 서버마다 호스트
+이름·주소가 다르면 서버마다 ISO를 만든다.
+
+```bash
+cp packaging/iso/preseed/answer.example.cfg node1.cfg   # 호스트 이름·네트워크·root 비밀번호 해시·설치 디스크를 고친다
+mkpasswd -m sha-512                                      # root 비밀번호 해시(whois 꾸러미) — node1.cfg의 passwd/root-password-crypted에
+packaging/iso/build-iso.sh --netinst netinst.iso --deb dist/orbivisor_0.1.0_amd64.deb --out node1.iso --answer-file node1.cfg
+```
+
+- **반드시 적을 것**: 설치 디스크(`partman-auto/disk`)와 GRUB 디스크(`grub-installer/bootdev`) — 둘 다 `/dev/…` 값, root 비밀번호 crypt
+  해시(`passwd/root-password-crypted`, `$6$…`). 없거나 값이 비면 `build-iso.sh`가 ISO를 만들지 않는다 — 묻지 않는 설치는 디스크를 적지
+  않으면 설치기가 디스크를 고르거나 멈춘다.
+- **받지 않는 것**: 평문 비밀번호(`passwd/root-password`·`passwd/user-password`와 `-again`), `preseed/include`·`include_command`·`run`·
+  `late_command`(ISO가 `orbivisor.cfg`를 붙여 Orbivisor를 설치한다), 줄 잇기(`\`), 견본의 자리표시 해시(`CHANGE.ME`). 주석 줄은 보지 않고
+  윈도 줄 끝(CRLF)은 받는다.
+- 언어·키보드·시간대·인터페이스 고르기(`auto` — 링크가 있는 것)·파티션 방식(LVM 전체 디스크)·미러·꾸러미는 `orbivisor.cfg`가 정한다.
+  include한 그 파일이 나중에 읽혀 같은 키면 이기므로, 응답 파일에 같은 키가 있으면 조용히 무시되는 대신 `build-iso.sh`가 거절한다.
+  NIC가 여럿인 서버는 설치 동안 관리망 NIC만 꽂아 두거나 설치한 뒤 `/etc/network/interfaces`를 고친다.
+- **부트 메뉴는 기다린다.** "Install Orbivisor"가 기본으로 골라져 있지만 시한이 없어 Enter를 한 번 눌러야 시작한다 — 설치 뒤 꽂아 둔
+  USB·가상 CD로 다시 부팅해도 저절로 다시 설치(디스크 지우기)하지 않는다. 그 뒤로는 끝까지 묻지 않고 다시 부팅한다.
+- **ISO를 비밀처럼 다룬다.** 해시는 ISO를 가진 사람이 읽을 수 있다(오프라인으로 맞혀 볼 수 있다). 긴 비밀번호를 쓰고, 설치 뒤
+  `passwd`로 바꾸고, 다 쓴 ISO는 지운다.
+- `--unattended`는 CI 전용(평문 시험 비밀번호, 첫 부팅 `cluster init`)이라 `--answer-file`과 함께 줄 수 없다.
+
 클러스터는 설치한 뒤에 만든다. 첫 노드에서 `cluster init`을 하고, 다른 노드는 그 클러스터에 합류한다.
 
 ```bash
@@ -199,7 +225,9 @@ VM의 QEMU는 VM마다 자기 scope에 있어 orbivisord가 멈추거나 다시 
 - 설치에 인터넷(Debian 미러)이 필요하다. 모든 패키지를 담은 오프라인 ISO는 없다.
 - amd64만 있다(ISO와 패키지).
 - 루트 파일 시스템은 LVM 하나다. ZFS 루트와 소프트웨어 RAID 설치 선택지는 없다.
-- 설치 화면에서 클러스터를 만들거나 합류하지 않는다(설치한 뒤 위 명령으로).
+- 설치 화면에서 클러스터를 만들거나 합류하지 않는다(설치한 뒤 위 명령으로). 응답 파일도 마찬가지다.
+- 응답 파일 설치는 ISO 시험(`iso-test.sh`)으로 파일·메뉴를 보지만, 실제 설치(KVM)까지 돌리는 CI는 시험 전용 `--unattended` 경로다.
+- 설치한 시스템의 시계 맞춤(NTP)은 Debian 기본을 따른다 — 보안 기준 점검의 `time-sync`가 꺼져 있으면 chrony를 켠다.
 
 ## 업데이트
 
