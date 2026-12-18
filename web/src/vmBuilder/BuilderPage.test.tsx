@@ -510,6 +510,68 @@ it("edits the chosen block in the inspector: sliders, numbers and the form's clo
   expect(within(slot("First-boot setup")).getByText("ops")).toBeInTheDocument();
 });
 
+// 계획 129: cloud-init을 켜면 게스트 에이전트 자동 설치가 켜지고, 사용자가 끄면 그대로다.
+it("turns guest agent install on with first-boot setup when the cluster has guest tools", async () => {
+  const tools = (n: Node): Node => ({
+    ...n,
+    status: {
+      ...n.status,
+      features: ["guest-tools"],
+      guest_tools: { version: "1.0.0", sha256: "a".repeat(64) },
+    },
+  });
+  world({ nodes: [tools(NODE_A), tools(NODE_B)] });
+  open("linux");
+  const user = userEvent.setup();
+  await quickVm(user);
+  const ci = await openPicker(
+    user,
+    screen.getByRole("button", { name: /^First-boot setup: / }),
+    "First-boot setup",
+  );
+  await user.click(option(ci, "User and SSH keys"));
+  await user.type(within(ci).getByLabelText("User"), "ops");
+  await user.keyboard("{Escape}");
+  // 화면이 고른 기본값은 "고급 설정에서 고친 칸"이 아니다
+  expect(screen.queryByText(/Changed in advanced settings/)).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Advanced settings" }));
+  const drawer = await screen.findByRole("dialog", { name: "Advanced settings" });
+  const install = within(drawer).getByRole("switch", { name: "Install the guest agent" });
+  expect(install).toBeChecked();
+  expect(within(drawer).getByRole("switch", { name: "QEMU guest agent" })).toBeChecked();
+  expect(
+    within(drawer).getByText(
+      /Installs the distribution's qemu-guest-agent, or the Orbivisor agent/,
+    ),
+  ).toBeInTheDocument();
+  await user.selectOptions(within(drawer).getByLabelText("Agent"), "orbivisor");
+  expect(within(drawer).getByText(/onlining of hot-added vCPUs and memory/)).toBeInTheDocument();
+  await user.click(install);
+  expect(install).not.toBeChecked();
+  await user.keyboard("{Escape}");
+  expect(
+    screen.getByText(/Changed in advanced settings: 1 field \(agent kind\)/),
+  ).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "View requests (JSON, CLI)" }));
+  expect(screen.getByRole("tabpanel")).not.toHaveTextContent('"install": true');
+});
+
+it("leaves guest agent install off when a node does not know guest tools", async () => {
+  world();
+  open("linux");
+  const user = userEvent.setup();
+  await quickVm(user);
+  const ci = await openPicker(
+    user,
+    screen.getByRole("button", { name: /^First-boot setup: / }),
+    "First-boot setup",
+  );
+  await user.click(option(ci, "User and SSH keys"));
+  await user.keyboard("{Escape}");
+  await user.click(screen.getByRole("button", { name: "View requests (JSON, CLI)" }));
+  expect(screen.getByRole("tabpanel")).toHaveTextContent('"guest_agent": { "freeze_fs": true }');
+});
+
 // 계획 102-4: 공간 안에 만들면 공간의 네트워크가 먼저, 폴더 없는 것은 "공용" 묶음
 it("lists a workspace's networks first and the rest under Shared", async () => {
   world();

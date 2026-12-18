@@ -1,0 +1,139 @@
+{
+  "devices": [
+    {
+      "address": "0000:05:00.0",
+      "device_id": "74a1",
+      "driver": "gim",
+      "iommu_group": 20,
+      "isolation": {
+        "state": "isolated"
+      },
+      "model": "AMD Instinct MI300X",
+      "numa_node": 0,
+      "vendor": "amd",
+      "vendor_id": "1002",
+      "vfs": {
+        "enabled": 8,
+        "total": 8
+      },
+      "vgpu_types": [
+        {
+          "framebuffer_mib": 24576,
+          "id": "sriov-8",
+          "max_instances": 8,
+          "name": "MI300X-8",
+          "vfs": 8
+        }
+      ]
+    },
+    {
+      "address": "0000:05:02.0",
+      "device_id": "74b5",
+      "iommu_group": 21,
+      "isolation": {
+        "state": "isolated"
+      },
+      "model": "AMD Instinct MI300X VF",
+      "numa_node": 0,
+      "vendor": "amd",
+      "vendor_id": "1002",
+      "vf_of": "0000:05:00.0"
+    },
+    {
+      "address": "0000:05:02.1",
+      "device_id": "74b5",
+      "iommu_group": 22,
+      "isolation": {
+        "state": "isolated"
+      },
+      "model": "AMD Instinct MI300X VF",
+      "numa_node": 0,
+      "vendor": "amd",
+      "vendor_id": "1002",
+      "vf_of": "0000:05:00.0"
+    },
+    {
+      "address": "0000:05:02.2",
+      "device_id": "74b5",
+      "iommu_group": 23,
+      "isolation": {
+        "state": "isolated"
+      },
+      "model": "AMD Instinct MI300X VF",
+      "numa_node": 0,
+      "vendor": "amd",
+      "vendor_id": "1002",
+      "vf_of": "0000:05:00.0"
+    },
+    {
+      "address": "0000:05:02.3",
+      "device_id": "74b5",
+      "iommu_group": 24,
+      "isolation": {
+        "state": "isolated"
+      },
+      "model": "AMD Instinct MI300X VF",
+      "numa_node": 0,
+      "vendor": "amd",
+      "vendor_id": "1002",
+      "vf_of": "0000:05:00.0"
+    },
+    {
+      "address": "0000:05:02.4",
+      "device_id": "74b5",
+      "iommu_group": 25,
+      "isolation": {
+        "state": "isolated"
+      },
+      "model": "AMD Instinct MI300X VF",
+      "numa_node": 0,
+      "vendor": "amd",
+      "vendor_id": "1002",
+      "vf_of": "0000:05:00.0"
+    },
+    {
+      "address": "0000:05:02.5",
+      "device_id": "74b5",
+      "iommu_group": 26,
+      "isolation": {
+        "state": "isolated"
+      },
+      "model": "AMD Instinct MI300X VF",
+      "numa_node": 0,
+      "vendor": "amd",
+      "vendor_id": "1002",
+      "vf_of": "0000:05:00.0"
+    },
+    {
+      "address": "0000:05:02.6",
+      "device_id": "74b5",
+      "iommu_group": 27,
+      "isolation": {
+        "state": "isolated"
+      },
+      "model": "AMD Instinct MI300X VF",
+      "numa_node": 0,
+      "vendor": "amd",
+      "vendor_id": "1002",
+      "vf_of": "0000:05:00.0"
+    },
+    {
+      "address": "0000:05:02.7",
+      "device_id": "74b5",
+      "iommu_group": 28,
+      "isolation": {
+        "state": "isolated"
+      },
+      "model": "AMD Instinct MI300X VF",
+      "numa_node": 0,
+      "vendor": "amd",
+      "vendor_id": "1002",
+      "vf_of": "0000:05:00.0"
+    }
+  ],
+  "iommu": {
+    "enabled": true,
+    "interrupt_remapping": true
+  },
+  "vfio": false
+}

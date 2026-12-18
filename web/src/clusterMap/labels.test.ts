@@ -169,18 +169,18 @@ it("names ports and rails in both languages", async () => {
     [...scene.rails.values()].find((r) => r.carrier === carrier)!.key;
   const en = mapLabels(i18n.t, model, scene);
   expect(en.get(`port:${n3.id}/eno1`)).toBe(
-    "Port eno1 on n3, down, bond bond0, 10 Gb/s, switch sw1 port Gi1/0/1, " +
+    "Port eno1 on n3, down, bond bond0, Rail vmbr0, 10 Gb/s, switch sw1 port Gi1/0/1, " +
       "cuts off networks 2, VMs 3",
   );
   expect(en.get(`port:${n5.id}/eno3`)).toBe(
-    "Port eno3 on n5, down, 10 Gb/s, cuts off networks 1, VMs 2",
+    "Port eno3 on n5, down, Rail Underlay (VXLAN), 10 Gb/s, cuts off networks 1, VMs 2",
   );
   expect(en.get(rail("vmbr0"))).toBe("Rail vmbr0, 2 networks, 2 nodes, 1 down");
   expect(en.get(`node:${n3.id}`)).toMatch(/, 2 link faults$/);
   await i18n.changeLanguage("ko");
   const ko = mapLabels(i18n.t, model, scene);
   expect(ko.get(`port:${n3.id}/eno2`)).toBe(
-    "노드 n3의 포트 eno2, 끊김, 본딩 bond0, 10 Gb/s, 네트워크 2개·VM 3개 끊김",
+    "노드 n3의 포트 eno2, 끊김, 본딩 bond0, 레일 vmbr0, 10 Gb/s, 네트워크 2개·VM 3개 끊김",
   );
   expect(ko.get(rail("underlay"))).toBe("레일 underlay(VXLAN), 네트워크 1개, 노드 2개, 끊김 1");
   expect(ko.get(`node:${n3.id}`)).toMatch(/, 링크 장애 2$/);

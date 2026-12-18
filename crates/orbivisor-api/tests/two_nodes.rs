@@ -299,6 +299,7 @@ impl Node {
                 var_lib_ceph: work.join("var/lib/ceph"),
                 client_dir: work.join("etc/orbivisor/ceph"),
                 by_id: work.join("dev/disk/by-id"),
+                yum_repos: work.join("etc/yum.repos.d"),
             },
             CephOptions::default(),
         ));
@@ -1553,6 +1554,7 @@ async fn running_vm_with_disk(a: &Node, admin: &common::Client) -> (orbivisor_ty
             backups: false,
             folder: None,
             backup_lock_days: None,
+            wipe_on_delete: Default::default(),
         },
     );
     a.cluster.create(&pool).await.unwrap();
@@ -2178,6 +2180,7 @@ async fn dir_pool(a: &Node, pool: &str, shared: bool) {
             backups: false,
             folder: None,
             backup_lock_days: None,
+            wipe_on_delete: Default::default(),
         },
     );
     a.cluster.create(&pool).await.unwrap();
@@ -4105,6 +4108,7 @@ async fn vm_exports_on_another_node_are_relayed() {
             backups: false,
             folder: None,
             backup_lock_days: None,
+            wipe_on_delete: Default::default(),
         },
     );
     a.cluster.create(&pool).await.unwrap();

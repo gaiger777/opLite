@@ -25,9 +25,9 @@ export interface NavPage {
   keywords?: string;
   /**
    * 그것이 이 클러스터에 있을 때만 사이드바·화면 탭에 보인다(계획 110-4 — 없는 기능의 빈 화면을 메뉴에 두지 않음): `gpu`는 GPU를
-   * 알린 노드, `sdnNetwork`는 SDN 네트워크. 팔레트와 주소로는 늘 열린다(빈 상태가 켜는 길을 알린다).
+   * 알린 노드. 팔레트와 주소로는 늘 열린다(빈 상태가 켜는 길을 알린다).
    */
-  present?: "gpu" | "sdnNetwork";
+  present?: "gpu";
 }
 
 /**
@@ -242,15 +242,10 @@ export const GROUPS: NavGroup[] = [
           { to: "/networks", key: "nav.networks" },
           // 2.5D 토폴로지(계획 67)
           { to: "/networks/topology", key: "nav.topology", keywords: "nav.topologyKeywords" },
-          // 라우터·유동 IP·부하 분산은 SDN 네트워크가 있을 때만 탭에(계획 110-4)
-          { to: "/routers", key: "nav.routers", present: "sdnNetwork" },
-          {
-            to: "/floating-ips",
-            key: "nav.floatingIps",
-            keywords: "nav.floatingIpsKeywords",
-            present: "sdnNetwork",
-          },
-          { to: "/load-balancers", key: "nav.loadBalancers", present: "sdnNetwork" },
+          // 라우터·유동 IP·부하 분산은 SDN 네트워크가 없어도 늘 탭에 — 빈 화면이 SDN을 켜는 길을 알린다
+          { to: "/routers", key: "nav.routers" },
+          { to: "/floating-ips", key: "nav.floatingIps", keywords: "nav.floatingIpsKeywords" },
+          { to: "/load-balancers", key: "nav.loadBalancers" },
           // SDN(OVN) 설정·상태(계획 65)
           { to: "/sdn", key: "nav.sdn", kind: "sdn" },
         ],

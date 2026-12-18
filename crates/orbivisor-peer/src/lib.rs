@@ -43,7 +43,10 @@ pub use ai::{
 };
 pub use alerts::AlertsSource;
 pub use audit::{AuditReply, AuditSource, AuditVerifyOutcome, AuditVerifyRequest};
-pub use ceph::{CephSource, CephStatusReply, CephStatusRequest, NodeDisksReply, NodeDisksRequest};
+pub use ceph::{
+    CephAdminRequest, CephSource, CephStatusReply, CephStatusRequest, NodeDisksReply,
+    NodeDisksRequest,
+};
 pub use client::{ConsoleError, ConsoleReceiver, ConsoleSender, ConsoleStream, GrpcNetwork, Peers};
 pub use fence::{FenceSource, FenceStatusReply, FenceStatusRequest};
 pub use file_restore::{

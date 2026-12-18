@@ -227,6 +227,11 @@ pub struct GpuDevice {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub current_vgpu_type: Option<String>,
+    /// Intel SR-IOV PF의 VF 시간 조각(계획 126 — 첫 VF의 값, xe `sriov_admin/vf1/profile`·i915 `prelim_iov/vf1/gt`). VF가
+    /// 없거나 드라이버가 알리지 않으면 없다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub vf_schedule: Option<VfSchedule>,
     /// 지금 이 장치(또는 그 vGPU·MIG)를 쓰는 VM
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "openapi", schema(default))]
@@ -263,6 +268,17 @@ pub struct SriovVfs {
     pub total: u16,
     /// `sriov_numvfs`
     pub enabled: u16,
+}
+
+/// SR-IOV VF의 GPU 시간 조각(Intel GuC 스케줄러, 계획 126). 0은 "제한 없음"이다.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(default)]
+pub struct VfSchedule {
+    /// 한 번에 GPU를 쥐는 시간(ms)
+    pub exec_quantum_ms: u32,
+    /// 시간이 다 된 뒤 선점을 기다리는 시간(µs)
+    pub preempt_timeout_us: u32,
 }
 
 /// MIG 상태
@@ -314,6 +330,11 @@ pub struct VgpuType {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub mig_profile: Option<String>,
+    /// AMD MxGPU·Intel SR-IOV 몫 형식(계획 126): 이 형식이 GPU에 켜는 VF 수(`FLEX170-4`면 4 — VF 하나 = vGPU 하나,
+    /// framebuffer와 시간 조각을 VF 수로 나눔). NVIDIA 형식은 없다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub vfs: Option<u16>,
 }
 
 impl VgpuType {
@@ -425,8 +446,10 @@ mod tests {
                     framebuffer_mib: 4096,
                     max_instances: 12,
                     mig_profile: None,
+                    vfs: None,
                 }],
                 current_vgpu_type: Some("L40S-4Q".into()),
+                vf_schedule: None,
                 in_use_by: vec![Uuid::from_u128(3)],
             }],
             nvswitches: vec!["0000:05:00.0".into()],

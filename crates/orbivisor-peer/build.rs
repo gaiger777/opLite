@@ -153,6 +153,12 @@ fn main() {
             "crate::ceph::CephStatusReply",
         ))
         .method(json(
+            "ceph_admin",
+            "CephAdmin",
+            "crate::ceph::CephAdminRequest",
+            "orbivisor_types::ceph::CephAdminReply",
+        ))
+        .method(json(
             "read_topology",
             "ReadTopology",
             "crate::topology::TopologyRequest",

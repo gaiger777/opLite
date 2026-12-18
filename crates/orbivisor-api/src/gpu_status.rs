@@ -9,10 +9,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-use orbivisor_types::gpu::pool::owner;
+use orbivisor_types::gpu::pool::owner_on;
 use orbivisor_types::gpu::{
-    GpuAssignment, GpuHost, GpuMode, GpuPool, GpuPoolSpec, GpuPoolStatus, GpuRequest, GroupNode,
-    NodeGroup, NodeGroupSpec, NodeGroupStatus, PoolCapacity, PoolNodeStatus, gpu_fits, members,
+    GpuAssignment, GpuHost, GpuMode, GpuPool, GpuPoolSpec, GpuPoolStatus, GpuRequest, GpuVendor,
+    GroupNode, NodeGroup, NodeGroupSpec, NodeGroupStatus, PoolCapacity, PoolNodeStatus, gpu_fits,
+    members,
 };
 use orbivisor_types::node::{Node, NodeSpec};
 use orbivisor_types::vm::{Vm, VmSpec};
@@ -261,7 +262,7 @@ pub fn compute(
                 if !p.spec.matches(&n.name, groups, d) {
                     continue;
                 }
-                match owner(&pool_refs, &n.name, groups, d) {
+                match owner_on(&pool_refs, &n.name, groups, gpus, d) {
                     Some(o) if o.id == p.id => mine.push(d),
                     Some(o) => status.warnings.push(format!(
                         "device {} on node {:?} also matches gpu pool {:?}, which was created first and owns it",
@@ -279,7 +280,14 @@ pub fn compute(
                     GpuMode::Passthrough => {
                         mine.iter().all(|d| d.driver.as_deref() == Some("vfio-pci"))
                     }
-                    GpuMode::Vgpu => gpus.nvidia.as_ref().is_some_and(|h| h.vgpu_manager),
+                    // NVIDIA는 vGPU 관리자, AMD·Intel은 장치가 형식(SR-IOV 몫·GVT-g)을 냄(계획 126)
+                    GpuMode::Vgpu => mine.iter().all(|d| {
+                        if d.vendor == GpuVendor::Nvidia {
+                            gpus.nvidia.as_ref().is_some_and(|h| h.vgpu_manager)
+                        } else {
+                            d.vgpu_types.iter().any(|t| !t.mig_backed())
+                        }
+                    }),
                     GpuMode::Mig => mine
                         .iter()
                         .all(|d| d.mig.as_ref().is_some_and(|m| m.enabled)),
@@ -527,6 +535,7 @@ mod tests {
                 framebuffer_mib: 4096,
                 max_instances: 12,
                 mig_profile: None,
+                vfs: None,
             },
             VgpuType {
                 id: "2".into(),
@@ -534,6 +543,7 @@ mod tests {
                 framebuffer_mib: 12288,
                 max_instances: 4,
                 mig_profile: None,
+                vfs: None,
             },
         ];
         let a = node("a", vec![d]);

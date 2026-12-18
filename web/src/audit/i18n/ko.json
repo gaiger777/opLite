@@ -433,6 +433,10 @@
         "rule": "VM 여러 대 만들기: 배치 규칙 {{key}} 만듦",
         "volume": "VM 여러 대 만들기: 볼륨 {{key}} 만듦",
         "volume-delete": "VM 여러 대 만들기: 만들지 못한 VM의 볼륨 {{key}} 지움"
+      },
+      "volume": {
+        "wiped": "볼륨 {{key}}의 남은 데이터를 지움",
+        "wipe-failed": "볼륨 {{key}}의 남은 데이터를 지우지 못함"
       }
     },
     "ui": {

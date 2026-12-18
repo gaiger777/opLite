@@ -501,6 +501,7 @@ async fn a_replication_target_fits_with_its_replica_pool() {
             backups: false,
             folder: None,
             backup_lock_days: None,
+            wipe_on_delete: Default::default(),
         },
     );
     env.cluster.create(&rp).await.unwrap();

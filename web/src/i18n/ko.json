@@ -558,6 +558,10 @@
       "ceph-osd-add": "{{node}} {{device}}에 Ceph OSD 추가",
       "ceph-pool-create": "Ceph 풀 {{pool}}을(를) 스토리지 풀 {{name}}(으)로 만들기(size {{size}})",
       "ceph-client-install": "{{node}}에 Ceph 클라이언트 패키지 설치",
+      "ceph-osd-remove": "{{node}}의 Ceph OSD osd.{{osd}} 빼기",
+      "ceph-osd-replace": "{{node}}의 Ceph OSD osd.{{osd}} 디스크를 {{device}}(으)로 바꾸기",
+      "ceph-mon-remove": "{{node}}의 Ceph 모니터 빼기",
+      "ceph-mgr-remove": "{{node}}의 Ceph 매니저 빼기",
       "volume-download": "볼륨 {{target}} 받기",
       "vm-untemplate": "{{target}}을(를) VM으로 되돌리기",
       "volume-flatten": "볼륨 {{target}} 평탄화",
@@ -600,7 +604,9 @@
       "vm-decrypt": "{{target}} 암호화 풀기",
       "backup-api-session": "{{target}} 바깥 백업 세션",
       "volume-move": "볼륨 {{target}}을(를) {{pool}}(으)로 옮기기",
-      "vm-batch-create": "{{target}} 외 VM 여러 대 만들기"
+      "vm-batch-create": "{{target}} 외 VM 여러 대 만들기",
+      "ceph-rolling-restart": "Ceph 차례로 다시 시작",
+      "ceph-node-restart": "{{node}}의 Ceph 다시 시작"
     },
     "progress": {
       "copyingDisks": "디스크 복사 {{percent}}% ({{done}}/{{total}} GiB)",
@@ -615,7 +621,8 @@
       "guestWriting": "게스트에 쓰는 중({{done}})",
       "checking": "이미지 확인 중",
       "converting": "변환 {{percent}}%",
-      "finishing": "볼륨 마무리 중"
+      "finishing": "볼륨 마무리 중",
+      "wiping": "데이터 지우는 중 {{percent}}%"
     },
     "detail": {
       "vms": "VM: {{vms}}.",
@@ -627,6 +634,7 @@
     "cephStage": {
       "checking": "노드 확인",
       "installing-packages": "패키지 설치",
+      "opening-firewall": "방화벽 열기",
       "writing-config": "설정 쓰기",
       "creating-monitor": "모니터 만들기",
       "starting-monitor": "모니터 시작",
@@ -634,7 +642,23 @@
       "creating-manager": "매니저 만들기",
       "preparing-osd": "OSD 준비",
       "creating-pool": "Ceph 풀 만들기",
-      "registering-pool": "스토리지 풀 등록"
+      "registering-pool": "스토리지 풀 등록",
+      "marking-out": "OSD를 out으로",
+      "waiting-for-data": "데이터 옮기기 기다리기",
+      "stopping-osd": "OSD 멈추기",
+      "removing-osd": "OSD 빼기",
+      "wiping-disk": "디스크 지우기",
+      "checking-quorum": "정족수 확인",
+      "removing-monitor": "모니터 빼기",
+      "stopping-monitor": "모니터 멈추기",
+      "stopping-manager": "매니저 멈추기",
+      "removing-manager": "매니저 빼기",
+      "upgrading-packages": "꾸러미 올리기",
+      "restarting-mon": "모니터 다시 시작",
+      "restarting-mgr": "매니저 다시 시작",
+      "restarting-osds": "OSD 다시 시작",
+      "waiting-for-clean": "PG 정리 기다리기",
+      "setting-noout": "noout 걸기"
     },
     "sdnStage": {
       "checking": "노드 확인",
@@ -762,6 +786,10 @@
       "ceph-osd-add": "Ceph OSD 추가",
       "ceph-pool-create": "Ceph 풀 만들기",
       "ceph-client-install": "Ceph 클라이언트 설치",
+      "ceph-osd-remove": "Ceph OSD 빼기",
+      "ceph-osd-replace": "Ceph OSD 디스크 바꾸기",
+      "ceph-mon-remove": "Ceph 모니터 빼기",
+      "ceph-mgr-remove": "Ceph 매니저 빼기",
       "volume-download": "볼륨 받기",
       "vm-untemplate": "VM으로 되돌리기",
       "volume-flatten": "볼륨 평탄화",
@@ -801,7 +829,9 @@
       "volume-snapshot-delete": "볼륨 스냅샷 삭제",
       "volume-copy": "볼륨 복사",
       "ha-check-observe": "HA 검사 관찰 기록",
-      "volume-move": "볼륨 옮기기"
+      "volume-move": "볼륨 옮기기",
+      "ceph-rolling-restart": "Ceph 차례 재시작",
+      "ceph-node-restart": "노드 Ceph 다시 시작"
     },
     "took": "걸림",
     "filter": {
@@ -1027,6 +1057,11 @@
     "pinnedOn": "제외(고정)",
     "restartNeeded": "재시작 필요",
     "withMax": "{{value}} (최대 {{max}})",
+    "guestTook": "게스트가 받음",
+    "guestShort": {
+      "vcpus": "게스트가 아직 못 받음: 켜진 vCPU {{seen}}/{{want}}",
+      "memory": "게스트가 아직 못 받음: 켜진 메모리 {{seen}}/{{want}}"
+    },
     "hotplug": "켠 채로 붙이기",
     "hotplugPorts": "켠 채로 더 붙일 수 있는 장치 {{free}}개 남음({{used}}/{{ports}} 사용)",
     "hotplugOff": "없음(다시 켜야 붙일 수 있음)",
@@ -1193,6 +1228,32 @@
       "kind": {
         "qemu_ga": "QEMU 게스트 에이전트",
         "orbivisor": "Orbivisor 에이전트"
+      },
+      "caps": {
+        "title": "에이전트별로 되는 일",
+        "feature": "기능",
+        "none": "에이전트 없음",
+        "thisVm": "(이 VM)",
+        "yes": "됨",
+        "no": "안 됨",
+        "row": {
+          "info": "게스트 정보(OS·주소·파일 시스템)",
+          "shutdown": "깔끔하게 끄기",
+          "freeze": "스냅샷·백업 때 파일 시스템 얼리기",
+          "password": "게스트 비밀번호 바꾸기",
+          "fileRestore": "백업 파일을 게스트 안으로 되돌리기",
+          "hooks": "얼리기 앞뒤 훅(앱 일관 백업)",
+          "metrics": "게스트 안 지표(메모리·CPU·프로세스)",
+          "health": "앱 건강 검사",
+          "update": "서명 확인 업데이트",
+          "hotplug": "핫플러그한 vCPU·메모리 켜기"
+        },
+        "note": {
+          "acpi": "ACPI 전원 단추로",
+          "crash": "얼리지 않음(크래시 일관)",
+          "rhel": "RHEL 계열은 기본 정책이 막음",
+          "linux": "Linux 게스트"
+        }
       },
       "metrics": {
         "title": "게스트 안 지표",
@@ -2125,7 +2186,8 @@
     "unshareTitle": "볼륨 {{name}}의 공유를 끌까요?",
     "unshareDescription": "그 뒤에는 VM 하나만 쓸 수 있습니다. 쓰는 VM은 모두 꺼져 있어야 합니다.",
     "sharedOn": "볼륨 {{name}}을(를) 공유합니다.",
-    "sharedOff": "볼륨 {{name}}의 공유를 껐습니다."
+    "sharedOff": "볼륨 {{name}}의 공유를 껐습니다.",
+    "deleteWipe": "풀 {{pool}}의 설정대로 남은 데이터를 지운 뒤 삭제합니다({{mode}}). 백업은 남습니다."
   },
   "uploads": {
     "open": "이미지 올리기",
@@ -2342,7 +2404,22 @@
       "noBackupKind": "디렉터리·NFS 풀만 백업을 담습니다.",
       "backupsKeep": "백업이 남아 있으면 끌 수 없습니다."
     },
-    "notFound": "스토리지 풀 {{name}}을(를) 찾을 수 없습니다."
+    "notFound": "스토리지 풀 {{name}}을(를) 찾을 수 없습니다.",
+    "wipe": {
+      "title": "지울 때 데이터 지우기",
+      "help": "디스크를 지울 때 남은 데이터를 지우는 방법입니다. CoW·thin 저장소에서는 할 수 있는 만큼만 지우고, 백업·복제본·스냅샷은 지우지 않습니다.",
+      "mode": {
+        "none": "없음",
+        "zero": "0으로 덮기",
+        "discard": "discard"
+      },
+      "detail": {
+        "none": "지우기만 합니다.",
+        "zero": "디스크 전체에 0을 씁니다(ZFS는 discard). 크기만큼 오래 걸립니다.",
+        "discard": "저장소에 블록을 돌려줍니다. 빠르지만 물리 장치에서 지워지는지는 저장소에 달렸습니다."
+      },
+      "changed": "풀 {{name}}: 지울 때 {{mode}}"
+    }
   },
   "networks": {
     "kind": "종류",
@@ -2844,7 +2921,8 @@
       "serving_one": "VM tap {{count}}개에서 답하는 중",
       "serving_other": "VM tap {{count}}개에서 답하는 중",
       "hint": "서브넷에 DHCP를 켠 브리지·VXLAN 네트워크의 NIC에 정해 둔 주소를 그 VM의 tap에서만 줍니다."
-    }
+    },
+    "cephForce": "Ceph가 지금 멈추면 안 된다고 해도 하기(복구 중인 데이터가 잠시 사본이 모자란 채로 남을 수 있습니다)"
   },
   "accounts": {
     "currentPassword": "현재 비밀번호",
@@ -3378,10 +3456,14 @@
     "agentInstall": "게스트 에이전트 자동 설치",
     "agentInstallHint": "처음 켤 때 게스트 도구 CD를 달고 cloud-init(Windows는 cloudbase-init)으로 에이전트를 깝니다. 망이 끊겨도 CD의 Orbivisor 에이전트가 깔립니다. 설치가 끝나면 CD를 뺍니다.",
     "agentKind": "에이전트 종류",
-    "agentKindHint": "자동은 배포판 qemu-guest-agent를 먼저 깔아 보고, 안 되면 Orbivisor 에이전트를 깝니다.",
+    "agentKindHint": {
+      "auto": "배포판 qemu-guest-agent를 깔고, 못 깔면 도구 CD의 Orbivisor 에이전트를 깝니다. Windows도 앱 일관 스냅샷이 되는 qemu-ga가 먼저입니다.",
+      "qemu_ga": "배포판 qemu-guest-agent만 깝니다(Windows는 virtio-win CD의 것). 주소·OS 보기, 깔끔한 끄기, 스냅샷 때 파일 시스템 얼리기를 합니다.",
+      "orbivisor": "도구 CD의 Orbivisor 에이전트를 깝니다(망 필요 없음). qemu-ga가 하는 일에 게스트 안 지표, 앱 일관 훅, 핫플러그한 vCPU·메모리 자동 켜기를 더합니다. Windows에서는 파일 시스템을 얼리지 못합니다."
+    },
     "agentKindAuto": "자동(권장)",
     "agentKindQemuGa": "배포판 qemu-guest-agent만",
-    "agentKindOrbivisor": "Orbivisor 에이전트(지표·앱 훅)",
+    "agentKindOrbivisor": "Orbivisor 에이전트",
     "steps": "구획",
     "step": {
       "general": "일반",
@@ -3974,13 +4056,33 @@
     "mon": {
       "add": "모니터 추가",
       "limit": "Ceph 클러스터에 모니터가 이미 {{n}}개 있습니다(최대).",
-      "even": "모니터가 홀수(3이나 5)여야 정족수를 가장 잘 지킵니다."
+      "even": "모니터가 홀수(3이나 5)여야 정족수를 가장 잘 지킵니다.",
+      "remove": "빼기",
+      "removeTitle": "{{node}}의 모니터 빼기",
+      "removeText": "Ceph가 남는 모니터로 정족수를 지킬 수 있는지 확인한 뒤 이 모니터를 뺍니다.",
+      "forceWarning": "모니터가 둘만 남아 하나가 꺼지면 정족수를 잃습니다.",
+      "lastOne": "마지막 모니터는 뺄 수 없습니다."
     },
     "mgr": {
-      "add": "매니저 추가"
+      "add": "매니저 추가",
+      "remove": "빼기",
+      "removeTitle": "{{node}}의 매니저 빼기",
+      "removeText": "이 노드의 매니저를 멈추고 지웁니다. 다른 매니저가 있으면 그것이 이어받습니다.",
+      "forceWarning": "마지막 매니저입니다. 빼면 Ceph 상태와 지표가 멈춥니다."
     },
     "osd": {
-      "add": "Ceph 디스크(OSD) 추가"
+      "add": "Ceph 디스크(OSD) 추가",
+      "remove": "빼기",
+      "replace": "디스크 바꾸기",
+      "removeTitle": "{{name}} 빼기",
+      "removeText": "{{node}}의 이 OSD를 out으로 돌리고, 데이터가 다른 OSD로 다 옮겨지면 멈추고 클러스터에서 지웁니다. 데이터를 옮기는 데 시간이 걸릴 수 있습니다.",
+      "zap": "뺀 뒤 디스크 지우기(다시 쓸 때)",
+      "replaceTitle": "{{name}} 디스크 바꾸기",
+      "replaceText": "데이터를 다른 OSD로 옮긴 뒤 이 OSD를 같은 번호로 {{node}}의 새 디스크에 다시 만듭니다. 옛 디스크의 Ceph 데이터는 지웁니다.",
+      "newDisk": "새 디스크",
+      "noFreeDisk": "{{node}}에 쓸 수 있는 디스크가 없습니다.",
+      "replaceWipe": "고른 디스크는 비어 있지 않습니다. 그 디스크의 내용을 지우고 씁니다.",
+      "noNode": "호스트 {{host}}은(는) Orbivisor 노드가 아닙니다."
     },
     "pool": {
       "create": "풀 만들기",
@@ -4010,7 +4112,18 @@
       "title": "Ceph 클러스터 없음",
       "admin": "노드 3대의 빈 디스크를 묶어 모든 노드가 같이 쓰는 저장소를 단계별로 만듭니다. 노드에 Ceph를 설치하고 운영하는 일은 Orbivisor가 합니다.",
       "start": "Ceph 설정 시작"
-    }
+    },
+    "restart": {
+      "button": "차례로 다시 시작",
+      "title": "Ceph 데몬을 차례로 다시 시작할까요?",
+      "text": "한 노드씩 모니터 → 매니저 → OSD 순서로 다시 켭니다. 모니터는 정족수가 다 설 때까지, OSD 노드는 noout을 걸고 PG가 모두 active+clean이 될 때까지 기다린 뒤 다음 노드로 넘어갑니다.",
+      "upgrade": "꾸러미도 저장소의 새 판으로 올리기(노드마다 다시 켜기 전에)",
+      "confirm": "다시 시작",
+      "confirmUpgrade": "올리고 다시 시작",
+      "task": "Ceph 차례로 다시 시작",
+      "taskUpgrade": "Ceph 올리고 차례로 다시 시작"
+    },
+    "noout": "noout(유지보수)"
   },
   "downloads": {
     "open": "URL에서 받기",

@@ -51,8 +51,8 @@ use windows_sys::Win32::System::SystemInformation::{
     OSVERSIONINFOW,
 };
 use windows_sys::Win32::System::Threading::{
-    GetCurrentProcess, GetProcessTimes, GetSystemTimes, OpenProcess, OpenProcessToken,
-    PROCESS_QUERY_LIMITED_INFORMATION,
+    ALL_PROCESSOR_GROUPS, GetActiveProcessorCount, GetCurrentProcess, GetProcessTimes,
+    GetSystemTimes, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows_sys::Win32::System::WindowsProgramming::DRIVE_FIXED;
 
@@ -493,7 +493,9 @@ pub fn metrics(state: &mut MetricsState) -> Result<Value, CmdError> {
         elapsed,
         MAX_PROCESSES,
     );
-    let cpus = std::thread::available_parallelism().map_or(1, |n| n.get());
+    // 켜진 논리 프로세서(모든 그룹 — 핫플러그로 더한 것도 곧바로 셈, 계획 129). 프로세스 친화도는 뜰 때 정해져 늘지 않는다.
+    // SAFETY: 인자만 받는다.
+    let cpus = unsafe { GetActiveProcessorCount(ALL_PROCESSOR_GROUPS) }.max(1);
 
     // SAFETY: 크기 칸을 채운 구조체를 넘긴다.
     let mut mem: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };

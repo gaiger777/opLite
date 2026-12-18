@@ -68,6 +68,10 @@ const MAX_RESULT_BYTES: usize = 4 << 20;
 /// 제안 결과에 적는 오류 문구의 최대 글자 수
 const MAX_MESSAGE_CHARS: usize = 300;
 
+/// 매니페스트 문서 꼴의 보기(도구 설명·오류 문구 — 계획 125-4)
+pub const MANIFEST_EXAMPLE: &str =
+    r#"{"kind":"Vm","metadata":{"name":"web-1"},"spec":{"memory_mib":4096}}"#;
+
 /// `apply`·`history_restore` 제안이 다룰 수 있는 매니페스트 종류(§6.1). 사용자·그룹·역할·grant·realm, 비밀을 담는 종류
 /// (백업 저장소·원격·알림 대상·인증서·ACME), 설정, SDN(네트워크·라우터·유동 IP·보안 그룹·로드 밸런서), 스토리지 풀·
 /// 볼륨·노드 하드웨어는 없다. `AiAssistant`는 매니페스트 종류가 아예 아니다.
@@ -496,8 +500,14 @@ fn documents(text: &str) -> Result<Vec<Value>, Failure> {
         )));
     }
     for (i, doc) in docs.iter().enumerate() {
-        let kind = serde_json::from_value::<ManifestKind>(doc["kind"].clone())
-            .map_err(|_| Failure::input(format!("documents[{i}]: unknown manifest kind")))?;
+        let kind = serde_json::from_value::<ManifestKind>(doc["kind"].clone()).map_err(|_| {
+            // 고칠 길을 함께 준다(계획 125-4: 로컬 모델이 꼴을 몰라 같은 실수를 되풀이했다).
+            Failure::input(format!(
+                "documents[{i}]: unknown manifest kind; a document looks like {MANIFEST_EXAMPLE} \
+                     and kind is one of: {}",
+                ALLOWED_KINDS.map(ManifestKind::as_str).join(", ")
+            ))
+        })?;
         allowed_kind(kind)?;
         check_document(i, kind, doc)?;
     }
@@ -1642,6 +1652,7 @@ mod tests {
             let doc = json!([{ "kind": unknown, "metadata": { "name": "x" } }]).to_string();
             let e = documents(&doc).unwrap_err();
             assert!(e.message.contains("unknown manifest kind"), "{unknown}");
+            assert!(e.message.contains(MANIFEST_EXAMPLE) && e.message.contains("HaGroup"));
         }
         // 한 문서라도 금지 종류면 통째로 거절한다.
         let mixed = json!([

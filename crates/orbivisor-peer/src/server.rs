@@ -28,7 +28,8 @@ use uuid::Uuid;
 use crate::alerts::AlertsSource;
 use crate::audit::{AuditReply, AuditSource, AuditVerifyRequest};
 use crate::ceph::{
-    CephSource, CephStatusReply, CephStatusRequest, NodeDisksReply, NodeDisksRequest,
+    CephAdminRequest, CephSource, CephStatusReply, CephStatusRequest, NodeDisksReply,
+    NodeDisksRequest,
 };
 use crate::fence::{FenceSource, FenceStatusReply, FenceStatusRequest};
 use crate::file_restore::{
@@ -683,6 +684,27 @@ impl Peer for PeerService {
             .await?
             .map_err(Status::failed_precondition)?;
         Ok(Response::new(CephStatusReply { report }))
+    }
+
+    async fn ceph_admin(
+        &self,
+        req: Request<CephAdminRequest>,
+    ) -> Result<Response<orbivisor_types::ceph::CephAdminReply>, Status> {
+        let caller = self.authorize(&req)?;
+        let source = self.ceph()?;
+        let op = req.into_inner().op;
+        tracing::info!(?caller, ?op, "Ceph admin operation asked by another node");
+        let reply = self
+            .offload(async move { source.admin(op).await })
+            .await?
+            .map_err(|e| {
+                if e == "unimplemented" {
+                    Status::unimplemented("this node does not run Ceph admin operations")
+                } else {
+                    Status::failed_precondition(e)
+                }
+            })?;
+        Ok(Response::new(reply))
     }
 
     async fn read_topology(

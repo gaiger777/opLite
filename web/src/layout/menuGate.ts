@@ -6,7 +6,6 @@ import type { Vm } from "@/api/types";
 import { useNavUser } from "@/auth/usePermissions";
 import { hasGpus } from "@/gpu/use/gate";
 import type { Gate } from "@/layout/nav";
-import { isSdnNetwork } from "@/sdn/ips";
 
 /** VM들이 단 레이블 키(메뉴 문 `NavItem.vmLabel`) */
 function labelKeys(list: List<Vm>): string {
@@ -32,8 +31,6 @@ export function useMenuGate(): Gate {
   const readable = gate.reads("node");
   const nodes = useList("node");
   const { data, isError } = nodes;
-  const readsNetworks = gate.reads("network");
-  const networks = useList("network");
   const vmLabels = useQuery({
     queryKey: listKey("vm"),
     queryFn: () => fetchList("vm"),
@@ -61,16 +58,7 @@ export function useMenuGate(): Gate {
       // 위임받은 노드(계획 101): 루트 `cluster.read`가 없는 사람에게 노드 화면은 보일 노드가 있을 때만
       seesNodes: () => (data?.length ?? 0) > 0,
       // 있는 것만 메뉴에(계획 110-4): 목록을 읽을 수 없거나 읽지 못했으면 감추지 않는다, 읽는 중에는 감춘다
-      present: (what) => {
-        if (what === "gpu") {
-          return !readable || isError || (data !== undefined && hasGpus(data));
-        }
-        return (
-          !readsNetworks ||
-          networks.isError ||
-          (networks.data !== undefined && networks.data.some(isSdnNetwork))
-        );
-      },
+      present: () => !readable || isError || (data !== undefined && hasGpus(data)),
     };
-  }, [gate, readable, data, isError, vmLabels, readsNetworks, networks.data, networks.isError]);
+  }, [gate, readable, data, isError, vmLabels]);
 }

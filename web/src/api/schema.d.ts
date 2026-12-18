@@ -1972,6 +1972,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/ceph/mgrs/{node}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * 노드 `key`의 mgr을 빼는 `ceph-mgr-remove` Task(202, 계획 130-2). 마지막 mgr은 `force` 없이는 409 `ceph_limit`(mgr이
+         *     없으면 상태·지표가 멈춘다). 노드에 mgr이 없으면 404. mon·mgr Task는 한 번에 하나(409 `ceph_busy`).
+         */
+        delete: operations["remove_mgr"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/ceph/mons": {
         parameters: {
             query?: never;
@@ -1988,6 +2008,27 @@ export interface paths {
          */
         post: operations["add_mon"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ceph/mons/{node}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * 노드 `key`의 mon을 빼는 `ceph-mon-remove` Task(202, 그 노드에서 돈다, 계획 130-2). 마지막 mon은 409 `ceph_limit`, 셋
+         *     이상에서 셋 아래로 줄이면 `force` 없이는 409 `ceph_limit`, 남는 mon이 모두 정족수에 들지 않으면(빼면 정족수를 잃음) 409
+         *     `ceph_not_safe`. mon·mgr Task는 한 번에 하나(409 `ceph_busy`). 노드에 mon이 없으면 404.
+         */
+        delete: operations["remove_mon"];
         options?: never;
         head?: never;
         patch?: never;
@@ -2015,6 +2056,48 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/ceph/osds/{id}/remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * OSD `id`를 빼는 `ceph-osd-remove` Task(202, 그 OSD의 노드에서 돈다, 계획 130-2): out → 데이터가 옮겨질 때까지 기다림
+         *     (`safe-to-destroy`) → 유닛 멈춤 → purge → `zap`이면 디스크 지우기. 없는 OSD는 404, 빼면 사본을 둘 곳이 없으면 409
+         *     `ceph_not_safe`, 노드가 꺼졌으면 409 `node_offline`, 섞인 판이면 409 `cluster_upgrading`.
+         */
+        post: operations["remove_osd"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ceph/osds/{id}/replace": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * OSD `id`의 디스크를 바꾸는 `ceph-osd-replace` Task(202, 계획 130-2): 빼기(destroy — id·CRUSH 자리 유지)와 옛 디스크 지우기
+         *     뒤 같은 노드의 새 디스크 `device`에 같은 id로 다시 만든다. 새 디스크는 OSD 더하기와 같은 규칙(없으면 400, 쓰는 중 409
+         *     `disk_in_use`, 비었는데 `wipe`가 아니면 409 `disk_not_empty`). 오류는 빼기와 같다.
+         */
+        post: operations["replace_osd"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/ceph/pools": {
         parameters: {
             query?: never;
@@ -2032,6 +2115,27 @@ export interface paths {
          *     409 `ceph_not_ready`, Ceph 상태를 읽지 못하면 503 `ceph_unreachable`.
          */
         post: operations["create_ceph_pool"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ceph/restart": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ceph 데몬 차례 재시작 `ceph-rolling-restart` Task(202, 계획 130-3)를 mon 노드(이 노드가 mon이면 이 노드, 아니면 id가 가장
+         *     작은 온라인 mon 노드)에 만든다. `upgrade`면 노드마다 Ceph 꾸러미를 먼저 올린다. HEALTH_ERR이면 409 `ceph_not_healthy`, mon·mgr
+         *     Task와 한 번에 하나(409 `ceph_busy`), 섞인 판이면 409 `cluster_upgrading`.
+         */
+        post: operations["restart_ceph"];
         delete?: never;
         options?: never;
         head?: never;
@@ -11600,6 +11704,11 @@ export interface components {
             northd_active?: boolean;
             sb: components["schemas"]["RaftRole"];
         };
+        /**
+         * @description 차례 재시작에서 노드가 다시 켤 데몬(계획 130-3)
+         * @enum {string}
+         */
+        CephDaemon: "mon" | "mgr" | "osd";
         CephHealth: {
             /** @default [] */
             checks: components["schemas"]["CephHealthCheck"][];
@@ -11652,6 +11761,28 @@ export interface components {
         CephNodeRequest: {
             /** @description 이름이나 id */
             node: string;
+        };
+        /** @description 유지보수 중인 노드의 CRUSH 호스트에 건 `noout`(계획 130-3) */
+        CephNoout: {
+            /** @description CRUSH 호스트 이름(노드 이름과 다를 수 있다) */
+            host: string;
+            /** Format: uuid */
+            node: string;
+        };
+        /** @description `POST /ceph/osds/{id}/remove`(계획 130-2): OSD를 뺀다 — out, 데이터가 옮겨질 때까지 기다림, 멈춤, purge. */
+        CephOsdRemoveRequest: {
+            /** @description 뺀 뒤 디스크의 LVM·서명을 지운다(`ceph-volume lvm zap --destroy`). 디스크가 이미 없으면 건너뛴다. */
+            zap?: boolean;
+        };
+        /**
+         * @description `POST /ceph/osds/{id}/replace`(계획 130-2): OSD의 디스크를 바꾼다 — 빼기(id·CRUSH 자리 유지) 뒤 새 디스크 `device`에
+         *     같은 id로 다시 만든다. 새 디스크는 같은 노드에 있어야 하고 OSD 더하기와 같은 안전 규칙을 지난다.
+         */
+        CephOsdReplaceRequest: {
+            /** @description `/dev/sdc`나 `/dev/disk/by-id/…` */
+            device: string;
+            /** @description 새 디스크의 파티션·파일 시스템·LVM을 지우고 쓴다. */
+            wipe?: boolean;
         };
         /** @description `POST /ceph/osds` */
         CephOsdRequest: {
@@ -11737,6 +11868,11 @@ export interface components {
              */
             via: string;
         };
+        /** @description `POST /ceph/restart`의 본문(계획 130-3) */
+        CephRestartRequest: {
+            /** @description 노드마다 Ceph 꾸러미를 저장소의 새 판으로 올린 뒤 다시 켠다. */
+            upgrade?: boolean;
+        };
         /** @description `GET /ceph/status`의 응답: 보고서와, 지금 읽지 못해 마지막으로 읽은 보고서를 돌려줄 때의 표시 */
         CephStatusView: components["schemas"]["CephReport"] & {
             /** @description 지금 읽지 못한 이유(`stale`일 때) */
@@ -11757,6 +11893,8 @@ export interface components {
             managed_conf: string;
             mgrs: string[];
             mons: components["schemas"]["CephMon"][];
+            /** @description 유지보수라 Orbivisor가 `noout`을 건 노드와 CRUSH 호스트(계획 130-3) */
+            noout?: components["schemas"]["CephNoout"][];
             osd_nodes: string[];
             phase: components["schemas"]["CephPhase"];
             /** @example 10.0.0.0/24 */
@@ -13313,6 +13451,11 @@ export interface components {
                 nodes?: string[];
                 /** @description 모든 노드가 같은 데이터를 보는 공유 스토리지인지. NFS·RBD·공유 LVM 풀은 늘 공유다(`is_shared`). */
                 shared?: boolean;
+                /**
+                 * @description 볼륨을 지울 때 남은 데이터를 지우는 방법(계획 127-5). `none`(기본)이면 쓰지 않아 옛 노드도 풀을 푼다(넣기는 기능
+                 *     `volume-wipe` 뒤).
+                 */
+                wipe_on_delete?: components["schemas"]["WipeMode"];
             };
         };
         CreateRequest_VmSpec: {
@@ -16448,6 +16591,11 @@ export interface components {
             vendor_id: string;
             /** @description SR-IOV VF면 그 PF 주소(`physfn`) */
             vf_of?: string;
+            /**
+             * @description Intel SR-IOV PF의 VF 시간 조각(계획 126 — 첫 VF의 값, xe `sriov_admin/vf1/profile`·i915 `prelim_iov/vf1/gt`). VF가
+             *     없거나 드라이버가 알리지 않으면 없다.
+             */
+            vf_schedule?: components["schemas"]["VfSchedule"];
             /** @description SR-IOV PF면 VF 수 */
             vfs?: components["schemas"]["SriovVfs"];
             /** @description 이 GPU가 만들 수 있는 vGPU 형식(시분할과 MIG-backed) */
@@ -16743,6 +16891,29 @@ export interface components {
             /** Format: int64 */
             used_bytes?: number;
         };
+        /** @description 게스트 안에서 본 vCPU·메모리 블록(`orbivisor-metrics`의 `hotplug`, 계획 129) */
+        GuestHotplug: {
+            /**
+             * Format: int32
+             * @description 있지만 꺼진 CPU 수(핫플러그로 들어왔는데 켜지 않았거나 사람이 끈 것)
+             */
+            cpus_offline: number;
+            /**
+             * Format: int32
+             * @description 켜진 CPU 수
+             */
+            cpus_online: number;
+            /**
+             * Format: int64
+             * @description 있지만 꺼진 메모리 블록의 바이트
+             */
+            memory_offline: number;
+            /**
+             * Format: int64
+             * @description 켜진 메모리 블록의 바이트(블록 단위라 부팅 메모리가 블록 크기의 배수가 아니면 조금 큼)
+             */
+            memory_online: number;
+        };
         /** @description 게스트 에이전트에서 모은 게스트 정보. 실패한 명령(옛 에이전트, freeze 중)의 칸은 비어 있다. */
         GuestInfo: {
             /** @description 답한 에이전트의 종류(계획 96 §6): `orbivisor-hello`에 답하면 `orbivisor`, 아니면 `qemu_ga` */
@@ -16784,6 +16955,11 @@ export interface components {
             cpu_percent?: number;
             /** Format: int32 */
             cpus: number;
+            /**
+             * @description 게스트가 켠 vCPU·메모리(Linux sysfs, 계획 129) — 핫플러그한 자원을 게스트가 받았는지 견준다. Linux가 아니거나 옛
+             *     에이전트면 없다.
+             */
+            hotplug?: components["schemas"]["GuestHotplug"];
             /** @description 1·5·15분 부하 평균 ×100 */
             load_x100?: number[];
             /** Format: int64 */
@@ -21264,6 +21440,11 @@ export interface components {
                     nodes?: string[];
                     /** @description 모든 노드가 같은 데이터를 보는 공유 스토리지인지. NFS·RBD·공유 LVM 풀은 늘 공유다(`is_shared`). */
                     shared?: boolean;
+                    /**
+                     * @description 볼륨을 지울 때 남은 데이터를 지우는 방법(계획 127-5). `none`(기본)이면 쓰지 않아 옛 노드도 풀을 푼다(넣기는 기능
+                     *     `volume-wipe` 뒤).
+                     */
+                    wipe_on_delete?: components["schemas"]["WipeMode"];
                 };
                 status: {
                     /**
@@ -22329,6 +22510,8 @@ export interface components {
         MaintenanceRequest: {
             /** @description 참이면 유지보수에 들어가고(VM을 옮기지 않는다 — 비우기는 `drain`), 거짓이면 나온다. */
             enabled: boolean;
+            /** @description Ceph가 이 노드의 데몬을 지금 멈춰도 된다고 하지 않아도(409 `ceph_not_ok_to_stop`) 들어간다(계획 130-3). */
+            force?: boolean;
         };
         /**
          * @description 객체를 관리하는 도구(`orbivisor.io/managed-by` 레이블과 설정 이력의 출처)
@@ -25195,6 +25378,8 @@ export interface components {
             lease_s?: number;
         };
         OsdReport: {
+            /** @description OSD의 public 주소(`osd metadata`의 `front_addr`, 계획 130) */
+            addr?: string;
             /** @description 장치 클래스(`hdd`, `ssd`, `nvme`) */
             class?: string;
             /** @description 노드의 장치(예: `/dev/sdb`) */
@@ -25208,6 +25393,8 @@ export interface components {
             id: number;
             /** @default false */
             in: boolean;
+            /** @description 이 OSD가 있는 Orbivisor 노드 이름(CRUSH 호스트 이름이나 주소로 찾음 — API가 채운다, 계획 130) */
+            node?: string;
             /**
              * Format: int64
              * @default 0
@@ -26173,7 +26360,7 @@ export interface components {
         };
         /**
          * @description 풀에서 바꿀 수 있는 값: 디렉터리 풀의 `shared`, dir·NFS 풀의 `backups`, 백업 풀의 잠금 정책 `backup_lock_days`, iSCSI 공유
-         *     LVM 풀의 CHAP·추가 포털(계획 91). 적지 않은 값은 그대로 둔다.
+         *     LVM 풀의 CHAP·추가 포털(계획 91), 지울 때 지우기 `wipe_on_delete`(계획 127-5). 적지 않은 값은 그대로 둔다.
          */
         PoolPatch: {
             /**
@@ -26189,6 +26376,11 @@ export interface components {
              */
             iscsi_portals?: string[];
             shared?: boolean;
+            /**
+             * @description 볼륨을 지울 때 남은 데이터를 지우는 방법(계획 127-5). `none`이 아닌 값은 모든 노드가 `volume-wipe`를 알아야 한다.
+             *     낮추기(`zero` → `discard` → `none`)는 루트 `cluster.admin`만 한다(403).
+             */
+            wipe_on_delete?: components["schemas"]["WipeMode"];
         };
         /** @description 볼륨이 든 풀(그때의 이름·종류) */
         PoolRef: {
@@ -29866,6 +30058,11 @@ export interface components {
                 nodes?: string[];
                 /** @description 모든 노드가 같은 데이터를 보는 공유 스토리지인지. NFS·RBD·공유 LVM 풀은 늘 공유다(`is_shared`). */
                 shared?: boolean;
+                /**
+                 * @description 볼륨을 지울 때 남은 데이터를 지우는 방법(계획 127-5). `none`(기본)이면 쓰지 않아 옛 노드도 풀을 푼다(넣기는 기능
+                 *     `volume-wipe` 뒤).
+                 */
+                wipe_on_delete?: components["schemas"]["WipeMode"];
             };
             status: {
                 /**
@@ -32548,6 +32745,11 @@ export interface components {
             nodes?: string[];
             /** @description 모든 노드가 같은 데이터를 보는 공유 스토리지인지. NFS·RBD·공유 LVM 풀은 늘 공유다(`is_shared`). */
             shared?: boolean;
+            /**
+             * @description 볼륨을 지울 때 남은 데이터를 지우는 방법(계획 127-5). `none`(기본)이면 쓰지 않아 옛 노드도 풀을 푼다(넣기는 기능
+             *     `volume-wipe` 뒤).
+             */
+            wipe_on_delete?: components["schemas"]["WipeMode"];
         };
         StoragePoolStatus: {
             /**
@@ -33388,6 +33590,34 @@ export interface components {
         } | {
             /** @enum {string} */
             kind: "ceph-client-install";
+        } | {
+            /** Format: int32 */
+            id: number;
+            /** @enum {string} */
+            kind: "ceph-osd-remove";
+            zap?: boolean;
+        } | {
+            device: string;
+            /** Format: int32 */
+            id: number;
+            /** @enum {string} */
+            kind: "ceph-osd-replace";
+            wipe?: boolean;
+        } | {
+            /** @enum {string} */
+            kind: "ceph-mon-remove";
+        } | {
+            /** @enum {string} */
+            kind: "ceph-mgr-remove";
+        } | {
+            /** @enum {string} */
+            kind: "ceph-rolling-restart";
+            upgrade?: boolean;
+        } | {
+            daemons: components["schemas"]["CephDaemon"][];
+            /** @enum {string} */
+            kind: "ceph-node-restart";
+            upgrade?: boolean;
         } | {
             /** @enum {string} */
             kind: "vm-untemplate";
@@ -35358,6 +35588,21 @@ export interface components {
             /** @description 이 노드의 orbivisord 빌드 버전 */
             version: string;
         };
+        /** @description SR-IOV VF의 GPU 시간 조각(Intel GuC 스케줄러, 계획 126). 0은 "제한 없음"이다. */
+        VfSchedule: {
+            /**
+             * Format: int32
+             * @description 한 번에 GPU를 쥐는 시간(ms)
+             * @default 0
+             */
+            exec_quantum_ms: number;
+            /**
+             * Format: int32
+             * @description 시간이 다 된 뒤 선점을 기다리는 시간(µs)
+             * @default 0
+             */
+            preempt_timeout_us: number;
+        };
         /**
          * @description vGPU 형식이 드러나는 방식(설계 §2)
          * @enum {string}
@@ -35400,6 +35645,12 @@ export interface components {
              * @default
              */
             name: string;
+            /**
+             * Format: int32
+             * @description AMD MxGPU·Intel SR-IOV 몫 형식(계획 126): 이 형식이 GPU에 켜는 VF 수(`FLEX170-4`면 4 — VF 하나 = vGPU 하나,
+             *     framebuffer와 시간 조각을 VF 수로 나눔). NVIDIA 형식은 없다.
+             */
+            vfs?: number;
         };
         /**
          * @description 옮길 수 없는(또는 고른) VM의 처리
@@ -37045,6 +37296,11 @@ export interface components {
             /** Format: int64 */
             to: number;
         };
+        /**
+         * @description 볼륨을 지우기 전에 그 내용을 지우는 방법(계획 127-5). 암호화 볼륨은 방법과 상관없이 LUKS 머리를 0으로 덮는다(암호 지우기).
+         * @enum {string}
+         */
+        WipeMode: "none" | "zero" | "discard";
         /** @description 물리 이더넷 포트 하나의 Wake-on-LAN(`ethtool IF` — `Supports Wake-on`에 `g`, `Wake-on`에 `g`) */
         WolPort: {
             /** @description 지금 켜져 있다(`Wake-on: g`). */
@@ -41106,6 +41362,39 @@ export interface operations {
             };
         };
     };
+    remove_mgr: {
+        parameters: {
+            query?: {
+                /** @description mon: 셋 이상에서 셋 아래로 줄여도 뺀다. mgr: 마지막 mgr이어도 뺀다. */
+                force?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description node id or name */
+                node: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     add_mon: {
         parameters: {
             query?: never;
@@ -41125,6 +41414,47 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    remove_mon: {
+        parameters: {
+            query?: {
+                /** @description mon: 셋 이상에서 셋 아래로 줄여도 뺀다. mgr: 마지막 mgr이어도 뺀다. */
+                force?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description node id or name */
+                node: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
             "4XX": {
@@ -41176,6 +41506,90 @@ export interface operations {
             };
         };
     };
+    remove_osd: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description OSD id */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CephOsdRemoveRequest"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    replace_osd: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description OSD id */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CephOsdReplaceRequest"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     create_ceph_pool: {
         parameters: {
             query?: never;
@@ -41186,6 +41600,45 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["CephPoolRequest"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    restart_ceph: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CephRestartRequest"];
             };
         };
         responses: {
@@ -47762,7 +48215,10 @@ export interface operations {
     update_node: {
         parameters: {
             query?: {
-                /** @description `host_resources`의 409 `host_cpus_in_use`·`hugepages_in_use`를 넘기고 쓴다(응답 헤더 `orbivisor-warning`). */
+                /**
+                 * @description `host_resources`의 409 `host_cpus_in_use`·`hugepages_in_use`와 유지보수 들어가기의 409 `ceph_not_ok_to_stop`(계획 130-3)을
+                 *     넘기고 쓴다(응답 헤더 `orbivisor-warning`).
+                 */
                 force?: boolean;
             };
             header?: {
@@ -47938,7 +48394,10 @@ export interface operations {
     };
     drain_node: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Ceph가 이 노드의 데몬을 지금 멈춰도 된다고 하지 않아도(409 `ceph_not_ok_to_stop`) 비운다(계획 130-3). */
+                force?: boolean;
+            };
             header?: never;
             path: {
                 /** @description node id or name */

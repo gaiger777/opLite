@@ -834,8 +834,11 @@ export function Chassis() {
   const b = useBuilder();
   const v = b.s.values;
   const template = b.s.base.kind === "template";
-  // 그림 위 칩(설계 §8.6): 템플릿 바탕이면 놓을 때 비운 칸, 아니면 고급에서 고친 칸
-  const carried = template ? (b.s.cleared ?? []) : formOnly(v);
+  // 그림 위 칩(설계 §8.6): 템플릿 바탕이면 놓을 때 비운 칸, 아니면 고급에서 고친 칸. 화면이 고른 에이전트 자동 설치
+  // (계획 129 `agentDefault`)는 사람이 고친 칸이 아니다.
+  const carried = template
+    ? (b.s.cleared ?? [])
+    : formOnly(v).filter((k) => b.s.agentChosen || k !== "agentInstall");
   return (
     <section
       aria-label={t("vmBuilder.pic.title")}

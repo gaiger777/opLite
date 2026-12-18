@@ -19,7 +19,7 @@ use orbivisor_types::vm::{PowerState, VmSpec};
 use super::backup_store::socket_path;
 use super::clone::{made, volume_name};
 use super::snapshot::{get_vm, is_down, ready_disks};
-use super::{Ctx, mark_ready, remove_volume, volume_secret};
+use super::{Ctx, mark_ready, remove_volume_wiping, volume_secret};
 
 /// `provider`가 있으면 그 공급자로 암호화, 없으면 풀기
 pub(super) async fn run(ctx: &Ctx, task: &Task, provider: Option<&str>) -> Result<(), String> {
@@ -156,10 +156,11 @@ pub(super) async fn run(ctx: &Ctx, task: &Task, provider: Option<&str>) -> Resul
         })
         .await?;
     }
-    // 바꿔 끼웠다: 새 볼륨은 VM의 것이다(정리가 지우지 않는다). 옛 볼륨은 지운다.
+    // 바꿔 끼웠다: 새 볼륨은 VM의 것이다(정리가 지우지 않는다). 옛 평문 볼륨은 풀의 `wipe_on_delete`대로 남은 데이터를
+    // 지운 뒤 지운다(계획 127-5).
     ctx.cloned.lock().unwrap().remove(&task.id);
     for (old, _) in &swaps {
-        if let Err(e) = remove_volume(ctx, old.id).await {
+        if let Err(e) = remove_volume_wiping(ctx, old.id, task.id).await {
             tracing::warn!(volume = %old.name, error = ?e, "cannot remove the volume replaced by vm encrypt");
         }
     }

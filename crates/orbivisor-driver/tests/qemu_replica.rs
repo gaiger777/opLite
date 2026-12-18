@@ -129,6 +129,7 @@ async fn nodes(slot: u16) -> Nodes {
             backups: false,
             folder: None,
             backup_lock_days: None,
+            wipe_on_delete: Default::default(),
         },
     );
     let storage = Storages::new(

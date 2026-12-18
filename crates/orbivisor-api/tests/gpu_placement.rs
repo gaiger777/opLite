@@ -325,3 +325,198 @@ async fn rules_ha_groups_and_vm_placement_use_node_groups() {
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert_eq!(body["message"], "node group \"nope\" not found");
 }
+
+/// 계획 126: Intel Flex 170(xe, VF 몫 형식)을 가진 노드와 vgpu 풀 — 리더가 프로필마다 자리를 세고(준비 = 몫 형식을 냄),
+/// `--gpu flex:FLEX170-4` VM은 그 노드로 놓이며, 넷이 차면 다섯째는 409, 다른 형식(`FLEX170-8`)은 GPU가 그 형식에 쓰이는
+/// 동안 막힌다. 준비 점검은 xe 줄을 보이고, 그 VF를 `select.vf` passthrough 풀이 가지지 못한다.
+#[tokio::test]
+async fn intel_share_vgpu_is_placed_like_nvidia_vgpu() {
+    use orbivisor_types::gpu::{GpuVendor, SriovVfs, share_driver, share_types};
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    let flex_node = add_node(&env, "flex1", 0, &[]).await;
+    let mut node = env.cluster.get::<NodeSpec>(flex_node).unwrap().unwrap();
+    let mut pf = GpuDevice {
+        address: "0000:4d:00.0".into(),
+        vendor: GpuVendor::Intel,
+        vendor_id: "8086".into(),
+        device_id: "56c0".into(),
+        model: "Intel Data Center GPU Flex 170".into(),
+        iommu_group: Some(50),
+        isolation: GpuIsolation::Isolated,
+        driver: Some("xe".into()),
+        vfs: Some(SriovVfs {
+            total: 31,
+            enabled: 0,
+        }),
+        ..Default::default()
+    };
+    pf.vgpu_types = share_types(&pf, share_driver(&pf, false).unwrap());
+    let vf = GpuDevice {
+        address: "0000:4d:00.1".into(),
+        vf_of: Some(pf.address.clone()),
+        vgpu_types: vec![],
+        vfs: None,
+        driver: None,
+        ..pf.clone()
+    };
+    node.status.gpus = Some(NodeGpus {
+        iommu: orbivisor_types::gpu::IommuState {
+            enabled: true,
+            interrupt_remapping: true,
+        },
+        vfio: true,
+        devices: vec![pf, vf],
+        ..Default::default()
+    });
+    env.cluster
+        .update_status::<NodeSpec>(flex_node, &node.status)
+        .await
+        .unwrap();
+    let select = |vf: bool| {
+        Some(GpuSelector {
+            vendor_id: "8086".into(),
+            vf,
+            ..Default::default()
+        })
+    };
+    let pool: GpuPool = Resource::new(
+        "flex",
+        GpuPoolSpec {
+            mode: GpuMode::Vgpu,
+            select: select(false),
+            devices: vec![],
+            vgpu_types: vec!["FLEX170-4".into(), "FLEX170-8".into()],
+            mig_layout: vec![],
+            allowed_folders: vec![],
+            description: None,
+            enabled: true,
+        },
+    );
+    env.cluster.create(&pool).await.unwrap();
+    let vfs: GpuPool = Resource::new(
+        "flex-vfs",
+        GpuPoolSpec {
+            mode: GpuMode::Passthrough,
+            select: select(true),
+            devices: vec![],
+            vgpu_types: vec![],
+            mig_layout: vec![],
+            allowed_folders: vec![],
+            description: None,
+            enabled: true,
+        },
+    );
+    env.cluster.create(&vfs).await.unwrap();
+
+    tick(&env).await;
+    let status = env
+        .cluster
+        .get::<GpuPoolSpec>(pool.id)
+        .unwrap()
+        .unwrap()
+        .status;
+    assert_eq!(
+        status.nodes,
+        vec![PoolNodeStatus {
+            node: "flex1".into(),
+            devices: vec!["0000:4d:00.0".into()],
+            ready: true,
+            error: None,
+        }]
+    );
+    assert_eq!(
+        status.capacity,
+        vec![
+            PoolCapacity {
+                profile: Some("FLEX170-4".into()),
+                total: 4,
+                used: 0,
+            },
+            PoolCapacity {
+                profile: Some("FLEX170-8".into()),
+                total: 8,
+                used: 0,
+            },
+        ]
+    );
+    // VF는 vgpu 풀 PF의 것이라 passthrough VF 풀에 들지 않는다.
+    let vf_status = env
+        .cluster
+        .get::<GpuPoolSpec>(vfs.id)
+        .unwrap()
+        .unwrap()
+        .status;
+    assert!(vf_status.nodes.is_empty(), "{vf_status:?}");
+
+    let share_vm = |name: &str, profile: &str| {
+        let mut req = vm_request(name);
+        req["spec"]["power"] = json!("running");
+        req["spec"]["gpus"] = json!([{ "pool": "flex", "profile": profile }]);
+        req
+    };
+    let mut ids = Vec::new();
+    for i in 0..4 {
+        let req = share_vm(&format!("v{i}"), "FLEX170-4");
+        let (status, body) = admin.post("/vms", req).await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        let id: Uuid = serde_json::from_value(body["id"].clone()).unwrap();
+        let mut vm = env.cluster.get::<VmSpec>(id).unwrap().unwrap();
+        assert_eq!(vm.spec.node, Some(flex_node));
+        // 노드가 켠 것처럼 할당을 적는다.
+        vm.status.gpus = vec![GpuAssignment {
+            pool: "flex".into(),
+            profile: Some("FLEX170-4".into()),
+            node: flex_node,
+            address: "0000:4d:00.0".into(),
+            vgpu: Some(orbivisor_types::gpu::VgpuSlot {
+                type_id: "sriov-4".into(),
+                vf: Some(format!("0000:4d:00.{}", i + 1)),
+                ..Default::default()
+            }),
+            mig: None,
+        }];
+        env.cluster
+            .update_status::<VmSpec>(id, &vm.status)
+            .await
+            .unwrap();
+        ids.push(id);
+    }
+    let (status, body) = admin.post("/vms", share_vm("v5", "FLEX170-4")).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "insufficient_gpu", "{body}");
+    assert!(
+        body["message"]
+            .as_str()
+            .unwrap()
+            .contains("FLEX170-4 full on 0000:4d:00.0 (4/4)"),
+        "{body}"
+    );
+    let (status, body) = admin.post("/vms", share_vm("v8", "FLEX170-8")).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(
+        body["message"]
+            .as_str()
+            .unwrap()
+            .contains("GPU types in use: FLEX170-4×4"),
+        "{body}"
+    );
+    // 허용하지 않은 형식은 400
+    let (status, body) = admin.post("/vms", share_vm("v1x", "FLEX170-1")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+
+    let (status, check) = admin.get("/nodes/flex1/gpu-check").await;
+    assert_eq!(status, StatusCode::OK, "{check}");
+    let line = check["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|l| l["item"] == "0000:4d:00.0")
+        .unwrap()
+        .clone();
+    assert_eq!(line["state"], "ok", "{check}");
+    assert_eq!(
+        line["detail"],
+        "vgpu gpu pool flex, Intel SR-IOV (xe), 0 of 31 VFs enabled, profiles FLEX170-1, FLEX170-2, FLEX170-4, FLEX170-8, FLEX170-16"
+    );
+}

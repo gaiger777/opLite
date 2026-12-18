@@ -34,6 +34,13 @@ pub struct Policy {
     /// `guest-file-open`으로 열어도 되는 경로 앞부분(경로 성분 단위). 비면 모두.
     #[serde(default)]
     pub allow_file_paths: Vec<String>,
+    /// 핫플러그로 들어온 vCPU·메모리를 켠다(Linux, 계획 129 — [`crate::online`]). 없으면 켬. Windows·FreeBSD는 쓰지 않는다.
+    #[serde(default = "yes")]
+    pub auto_online: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 impl Policy {
@@ -87,6 +94,7 @@ mod tests {
     fn the_default_policy_opens_only_what_file_restore_uses() {
         let p = Policy::parse(DEFAULT_POLICY).unwrap();
         assert!(p.deny.is_empty());
+        assert!(p.auto_online);
         assert!(p.allows_exec("/bin/mkdir") && p.allows_exec("/usr/bin/mv"));
         assert!(!p.allows_exec("/bin/sh") && !p.allows_exec("mkdir"));
         assert!(p.allows_file("/home/u/restored.txt"));
@@ -121,6 +129,9 @@ allow_file_paths = ["/srv/restore"]
         assert!(!p.denies("guest-ping"), "protocol commands stay open");
         assert!(!p.denies("guest-exec"));
         assert!(p.allow_exec.is_empty() && !p.allows_exec("/bin/mkdir"));
+        assert!(p.auto_online, "on unless the file turns it off");
+        assert!(!Policy::parse("auto_online = false").unwrap().auto_online);
+        assert!(Policy::parse("auto_online = \"no\"").is_err());
         assert!(p.allows_file("/srv/restore/a/b"));
         assert!(p.allows_file("/srv/restore"));
         assert!(

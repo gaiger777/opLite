@@ -12,6 +12,7 @@ pub mod models;
 pub mod node;
 pub mod pool;
 pub mod request;
+pub mod share;
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -26,13 +27,14 @@ pub use list::{GpuBind, GpuCheckReply, GpuList, GpuPoolPreview, GpuRow, GpuUse};
 pub use models::{KnownModel, is_nvswitch, known_model, mig_layout_problem};
 pub use node::{
     AccelKind, GpuDevice, GpuIsolation, GpuVendor, IommuState, MigInstance, MigState,
-    NodeGpuConfig, NodeGpus, NvidiaHost, SriovVfs, VgpuMode, VgpuType,
+    NodeGpuConfig, NodeGpus, NvidiaHost, SriovVfs, VfSchedule, VgpuMode, VgpuType,
 };
 pub use pool::{
     GpuMode, GpuPool, GpuPoolSpec, GpuPoolStatus, GpuSelector, PoolCapacity, PoolDevice,
-    PoolNodeStatus,
+    PoolNodeStatus, owner_on,
 };
 pub use request::{GpuAssignment, GpuMovePolicy, GpuRequest, MigSlot, VgpuSlot};
+pub use share::{ShareDriver, share_current, share_driver, share_types};
 
 /// 한 VM의 GPU 청구 수 상한, 청구 하나의 `count` 상한
 pub const MAX_GPU_REQUESTS: usize = 8;

@@ -558,6 +558,10 @@
       "ceph-osd-add": "Add a Ceph OSD on {{node}} {{device}}",
       "ceph-pool-create": "Create Ceph pool {{pool}} as storage pool {{name}} (size {{size}})",
       "ceph-client-install": "Install Ceph client packages on {{node}}",
+      "ceph-osd-remove": "Remove Ceph OSD osd.{{osd}} on {{node}}",
+      "ceph-osd-replace": "Replace the disk of Ceph OSD osd.{{osd}} on {{node}} with {{device}}",
+      "ceph-mon-remove": "Remove the Ceph monitor on {{node}}",
+      "ceph-mgr-remove": "Remove the Ceph manager on {{node}}",
       "volume-download": "Download volume {{target}}",
       "vm-untemplate": "Convert {{target}} back to a VM",
       "volume-flatten": "Flatten volume {{target}}",
@@ -600,7 +604,9 @@
       "vm-decrypt": "Remove encryption from {{target}}",
       "backup-api-session": "External backup session for {{target}}",
       "volume-move": "Move volume {{target}} to {{pool}}",
-      "vm-batch-create": "Create VMs from {{target}}"
+      "vm-batch-create": "Create VMs from {{target}}",
+      "ceph-rolling-restart": "Ceph rolling restart",
+      "ceph-node-restart": "Restart Ceph on {{node}}"
     },
     "progress": {
       "copyingDisks": "Copying disks {{percent}}% ({{done}}/{{total}} GiB)",
@@ -615,7 +621,8 @@
       "guestWriting": "Writing into the guest ({{done}} so far)",
       "checking": "Checking the image",
       "converting": "Converting {{percent}}%",
-      "finishing": "Finishing the volume"
+      "finishing": "Finishing the volume",
+      "wiping": "Wiping data {{percent}}%"
     },
     "detail": {
       "vms": "VMs: {{vms}}.",
@@ -627,6 +634,7 @@
     "cephStage": {
       "checking": "Checking the node",
       "installing-packages": "Installing packages",
+      "opening-firewall": "Opening the firewall",
       "writing-config": "Writing the configuration",
       "creating-monitor": "Creating the monitor",
       "starting-monitor": "Starting the monitor",
@@ -634,7 +642,23 @@
       "creating-manager": "Creating the manager",
       "preparing-osd": "Preparing the OSD",
       "creating-pool": "Creating the Ceph pool",
-      "registering-pool": "Registering the storage pool"
+      "registering-pool": "Registering the storage pool",
+      "marking-out": "Marking the OSD out",
+      "waiting-for-data": "Waiting for data to move",
+      "stopping-osd": "Stopping the OSD",
+      "removing-osd": "Removing the OSD",
+      "wiping-disk": "Wiping the disk",
+      "checking-quorum": "Checking the quorum",
+      "removing-monitor": "Removing the monitor",
+      "stopping-monitor": "Stopping the monitor",
+      "stopping-manager": "Stopping the manager",
+      "removing-manager": "Removing the manager",
+      "upgrading-packages": "Upgrading packages",
+      "restarting-mon": "Restarting the monitor",
+      "restarting-mgr": "Restarting the manager",
+      "restarting-osds": "Restarting OSDs",
+      "waiting-for-clean": "Waiting for clean PGs",
+      "setting-noout": "Setting noout"
     },
     "sdnStage": {
       "checking": "Checking the node",
@@ -762,6 +786,10 @@
       "ceph-osd-add": "Add Ceph OSD",
       "ceph-pool-create": "Create Ceph pool",
       "ceph-client-install": "Install Ceph client",
+      "ceph-osd-remove": "Remove Ceph OSD",
+      "ceph-osd-replace": "Replace Ceph OSD disk",
+      "ceph-mon-remove": "Remove Ceph monitor",
+      "ceph-mgr-remove": "Remove Ceph manager",
       "volume-download": "Download volume",
       "vm-untemplate": "Convert back to VM",
       "volume-flatten": "Flatten volume",
@@ -801,7 +829,9 @@
       "volume-snapshot-delete": "Delete volume snapshot",
       "volume-copy": "Copy volume",
       "ha-check-observe": "HA check observed",
-      "volume-move": "Move volume"
+      "volume-move": "Move volume",
+      "ceph-rolling-restart": "Ceph rolling restart",
+      "ceph-node-restart": "Restart Ceph on a node"
     },
     "took": "Took",
     "filter": {
@@ -1027,6 +1057,11 @@
     "pinnedOn": "Excluded (pinned)",
     "restartNeeded": "Restart needed",
     "withMax": "{{value}} (max {{max}})",
+    "guestTook": "The guest has it",
+    "guestShort": {
+      "vcpus": "Not in the guest yet: {{seen}}/{{want}} vCPUs online",
+      "memory": "Not in the guest yet: {{seen}}/{{want}} memory online"
+    },
     "hotplug": "Add while running",
     "hotplugPorts": "{{free}} more devices can be added while running ({{used}}/{{ports}} used)",
     "hotplugOff": "None (restart the VM to add devices)",
@@ -1193,6 +1228,32 @@
       "kind": {
         "qemu_ga": "QEMU guest agent",
         "orbivisor": "Orbivisor agent"
+      },
+      "caps": {
+        "title": "What each agent can do",
+        "feature": "Feature",
+        "none": "No agent",
+        "thisVm": "(this VM)",
+        "yes": "Yes",
+        "no": "No",
+        "row": {
+          "info": "Guest info (OS, addresses, file systems)",
+          "shutdown": "Clean shutdown",
+          "freeze": "Freeze file systems for snapshots and backups",
+          "password": "Change guest password",
+          "fileRestore": "Restore backup files into the guest",
+          "hooks": "Freeze hooks (app-consistent backup)",
+          "metrics": "In-guest metrics (memory, CPU, processes)",
+          "health": "App health checks",
+          "update": "Signed updates",
+          "hotplug": "Online hot-added vCPUs and memory"
+        },
+        "note": {
+          "acpi": "ACPI power button",
+          "crash": "No freeze (crash-consistent)",
+          "rhel": "Blocked by default policy on RHEL family",
+          "linux": "Linux guests"
+        }
       },
       "metrics": {
         "title": "Inside the guest",
@@ -2125,7 +2186,8 @@
     "unshareTitle": "Stop sharing volume {{name}}?",
     "unshareDescription": "Only one VM may use the volume afterwards. Every VM that uses it must be stopped.",
     "sharedOn": "Volume {{name}} is shared.",
-    "sharedOff": "Volume {{name}} is no longer shared."
+    "sharedOff": "Volume {{name}} is no longer shared.",
+    "deleteWipe": "Pool {{pool}} wipes leftover data before deleting it ({{mode}}). Backups are kept."
   },
   "uploads": {
     "open": "Upload image",
@@ -2342,7 +2404,22 @@
       "noBackupKind": "Only directory and NFS pools hold backups.",
       "backupsKeep": "It can't be turned off while backups remain."
     },
-    "notFound": "Storage pool {{name}} was not found."
+    "notFound": "Storage pool {{name}} was not found.",
+    "wipe": {
+      "title": "Wipe on delete",
+      "help": "How leftover data is wiped when a disk is deleted. Best effort on copy-on-write and thin storage; backups, replicas and snapshots are not wiped.",
+      "mode": {
+        "none": "None",
+        "zero": "Overwrite with zeros",
+        "discard": "Discard"
+      },
+      "detail": {
+        "none": "Only deletes the disk.",
+        "zero": "Writes zeros over the whole disk (ZFS uses discard). Takes time in proportion to its size.",
+        "discard": "Hands the blocks back to the storage. Fast, but whether the physical media is cleared depends on the storage."
+      },
+      "changed": "Pool {{name}}: wipe on delete {{mode}}"
+    }
   },
   "networks": {
     "kind": "Type",
@@ -2844,7 +2921,8 @@
       "serving_one": "Answering on {{count}} VM tap",
       "serving_other": "Answering on {{count}} VM taps",
       "hint": "Gives each NIC on a bridge or VXLAN network with a DHCP subnet its assigned address, only on that VM's tap."
-    }
+    },
+    "cephForce": "Go ahead even though Ceph says this node should not stop now (data being recovered may be short of copies for a while)"
   },
   "accounts": {
     "currentPassword": "Current password",
@@ -3378,10 +3456,14 @@
     "agentInstall": "Install the guest agent",
     "agentInstallHint": "On first start Orbivisor attaches the guest tools CD and installs an agent with cloud-init (cloudbase-init on Windows). Without network access the Orbivisor agent on the CD is installed. The CD is ejected when the agent answers.",
     "agentKind": "Agent",
-    "agentKindHint": "Automatic tries the distribution's qemu-guest-agent first and falls back to the Orbivisor agent.",
+    "agentKindHint": {
+      "auto": "Installs the distribution's qemu-guest-agent, or the Orbivisor agent from the tools CD when it cannot. Windows also prefers qemu-ga, which takes app-consistent snapshots.",
+      "qemu_ga": "Installs only the distribution's qemu-guest-agent (Windows: the one on the virtio-win CD). Shows addresses and the OS, shuts down cleanly and freezes file systems for snapshots.",
+      "orbivisor": "Installs the Orbivisor agent from the tools CD (no network needed). Adds in-guest metrics, app-consistent hooks and onlining of hot-added vCPUs and memory to what qemu-ga does. It cannot freeze file systems on Windows."
+    },
     "agentKindAuto": "Automatic (recommended)",
     "agentKindQemuGa": "Distribution qemu-guest-agent only",
-    "agentKindOrbivisor": "Orbivisor agent (metrics, app hooks)",
+    "agentKindOrbivisor": "Orbivisor agent",
     "steps": "Sections",
     "step": {
       "general": "General",
@@ -3974,13 +4056,33 @@
     "mon": {
       "add": "Add monitor",
       "limit": "The Ceph cluster already has {{n}} monitors, the most it can have here.",
-      "even": "An odd number of monitors (3 or 5) keeps quorum best."
+      "even": "An odd number of monitors (3 or 5) keeps quorum best.",
+      "remove": "Remove",
+      "removeTitle": "Remove the monitor on {{node}}",
+      "removeText": "Ceph checks that the remaining monitors keep the quorum, then this monitor is removed.",
+      "forceWarning": "Only two monitors remain; if one goes down the quorum is lost.",
+      "lastOne": "The last monitor cannot be removed."
     },
     "mgr": {
-      "add": "Add manager"
+      "add": "Add manager",
+      "remove": "Remove",
+      "removeTitle": "Remove the manager on {{node}}",
+      "removeText": "Stops and removes the manager on this node. Another manager takes over if there is one.",
+      "forceWarning": "This is the last manager; without it the Ceph status and metrics stop."
     },
     "osd": {
-      "add": "Add Ceph disk (OSD)"
+      "add": "Add Ceph disk (OSD)",
+      "remove": "Remove",
+      "replace": "Replace disk",
+      "removeTitle": "Remove {{name}}",
+      "removeText": "Marks this OSD on {{node}} out, waits until its data has moved to other OSDs, then stops it and removes it from the cluster. Moving the data can take a while.",
+      "zap": "Wipe the disk afterwards (to reuse it)",
+      "replaceTitle": "Replace the disk of {{name}}",
+      "replaceText": "Moves the data to other OSDs, then re-creates this OSD with the same id on a new disk of {{node}}. The Ceph data on the old disk is wiped.",
+      "newDisk": "New disk",
+      "noFreeDisk": "{{node}} has no disk that can hold an OSD.",
+      "replaceWipe": "The chosen disk is not empty; its contents will be erased.",
+      "noNode": "Host {{host}} is not an Orbivisor node."
     },
     "pool": {
       "create": "Create pool",
@@ -4010,7 +4112,18 @@
       "title": "No Ceph cluster",
       "admin": "Step by step, join the empty disks of three nodes into one storage every node uses. Orbivisor installs and runs Ceph on the nodes.",
       "start": "Start the Ceph setup"
-    }
+    },
+    "restart": {
+      "button": "Rolling restart",
+      "title": "Restart the Ceph daemons one node at a time?",
+      "text": "Monitors, then managers, then OSDs restart one node at a time. After a monitor, it waits until every monitor is in quorum; for an OSD node it sets noout and waits until every PG is active+clean before moving on.",
+      "upgrade": "Also upgrade the packages from the repository (on each node before its restart)",
+      "confirm": "Restart",
+      "confirmUpgrade": "Upgrade and restart",
+      "task": "Ceph rolling restart",
+      "taskUpgrade": "Ceph upgrade and rolling restart"
+    },
+    "noout": "noout (maintenance)"
   },
   "downloads": {
     "open": "Download from URL",

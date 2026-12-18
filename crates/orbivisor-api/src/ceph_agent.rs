@@ -2,6 +2,10 @@
 //! 설정(`{client_dir}/ceph.conf`·`ceph.client.orbivisor.keyring`)을 쓰고, 이 노드가 데몬 노드(mon·mgr·OSD)면
 //! Orbivisor가 쓴 `/etc/ceph/ceph.conf`의 `mon_host`도 맞춘다. 리소스가 생기거나 바뀌거나 지워질 때마다 다시
 //! 맞추고, 내용이 같으면 쓰지 않는다. 리소스가 없거나 mon이 아직 없으면 아무것도 하지 않는다(이미 쓴 파일은 남김).
+//!
+//! 계획 130-3: 온라인 mon 노드 가운데 id가 가장 작은 노드의 에이전트가 유지보수 중인 OSD 노드의 CRUSH 호스트에 `noout`을
+//! 걸고(`ceph osd set-group noout HOST`) 유지보수가 끝나면 푼다. 건 것은 `Ceph` 상태 `noout`에 적어 Orbivisor가 건 것만
+//! 푼다(사람이 건 noout은 건드리지 않는다). 리소스가 바뀔 때와 [`NOOUT_EVERY`]마다 맞춘다.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -9,7 +13,7 @@ use std::time::Duration;
 use orbivisor_cluster::Cluster;
 use orbivisor_cluster::watch::{Watch, WatchEvent};
 use orbivisor_driver::ceph::{CephHost, is_managed, render_client_conf, render_conf};
-use orbivisor_types::ceph::{CEPH_NAME, CephSpec};
+use orbivisor_types::ceph::{CEPH_NAME, CephNoout, CephPhase, CephSpec};
 use orbivisor_types::node::NodeSpec;
 use orbivisor_types::resource::Kind;
 use tokio::sync::oneshot;
@@ -18,6 +22,9 @@ use uuid::Uuid;
 
 /// 구독이 끊긴 뒤 다시 구독하기까지 기다리는 시간
 const RESUBSCRIBE: Duration = Duration::from_secs(10);
+
+/// 유지보수 표시(노드 리소스)를 보고 `noout`을 맞추는 주기(계획 130-3)
+const NOOUT_EVERY: Duration = Duration::from_secs(20);
 
 /// 이 노드의 Ceph 설정 파일을 `Ceph` 리소스에 맞추는 에이전트. 위트니스가 아닌 노드에서 돈다.
 pub struct CephAgent {
@@ -60,9 +67,11 @@ async fn run(
         if let Err(e) = tokio::task::spawn_blocking(move || sync(&c, node, &h)).await {
             tracing::warn!(error = %e, "the Ceph config sync panicked");
         }
+        sync_noout(&cluster, node, &host).await;
         tokio::select! {
             _ = &mut shutdown => return,
             () = ceph_changed(&mut watch) => {}
+            () = tokio::time::sleep(NOOUT_EVERY) => {}
         }
     }
 }
@@ -152,5 +161,129 @@ fn sync(cluster: &Cluster, node: Uuid, host: &CephHost) {
         Ok(true) => tracing::info!(path = %path.display(), "updated the Ceph monitors"),
         Ok(false) => {}
         Err(e) => tracing::warn!(error = %e, "cannot write the Ceph config"),
+    }
+}
+
+/// 이 노드가 noout을 맞추는 mon 노드(온라인 mon 노드 가운데 id가 가장 작은 노드)면 유지보수 중인 OSD 노드의 CRUSH 호스트에
+/// noout을 걸고, 유지보수가 끝난(또는 빠진) 노드의 것은 푼다. 걸기 전에 상태에 적고(멈춰도 풀 것을 잊지 않게) 푼 뒤에
+/// 지운다. 실패는 로그만 남긴다(다음에 다시 한다). 모든 노드가 `ceph-maintenance`를 알아야 한다(옛 노드는 이 칸을 지운다).
+async fn sync_noout(cluster: &Cluster, me: Uuid, host: &CephHost) {
+    if host.check_platform().is_err() {
+        return;
+    }
+    let Ok(Some(ceph)) = cluster.get_by_name::<CephSpec>(CEPH_NAME) else {
+        return;
+    };
+    if ceph.status.phase != CephPhase::Ready {
+        return;
+    }
+    let Ok((_, nodes)) = cluster.list::<NodeSpec>() else {
+        return;
+    };
+    let leader = ceph
+        .status
+        .mons
+        .iter()
+        .filter(|m| nodes.iter().any(|n| n.id == m.node && n.status.online))
+        .map(|m| m.node)
+        .min();
+    if leader != Some(me) {
+        return;
+    }
+    if !crate::cluster::missing_feature(cluster, orbivisor_types::node::CEPH_MAINTENANCE)
+        .is_ok_and(|old| old.is_empty())
+    {
+        return;
+    }
+    let wanted: Vec<Uuid> = nodes
+        .iter()
+        .filter(|n| n.spec.maintenance && ceph.status.osd_nodes.contains(&n.id))
+        .map(|n| n.id)
+        .collect();
+    let recorded = &ceph.status.noout;
+    // 차례 재시작이 도는 동안은 풀지 않는다(그 Task가 같은 호스트에 건 noout을 풀지 않게, 계획 130-3 보안 검토).
+    let restarting = cluster
+        .list::<orbivisor_types::task::TaskSpec>()
+        .map(|(_, tasks)| {
+            tasks.iter().any(|t| {
+                matches!(
+                    t.spec.op,
+                    orbivisor_types::task::TaskOp::CephRollingRestart { .. }
+                ) && !t.status.state.is_finished()
+            })
+        })
+        .unwrap_or(true);
+    let adding: Vec<Uuid> = wanted
+        .iter()
+        .filter(|id| !recorded.iter().any(|r| r.node == **id))
+        .copied()
+        .collect();
+    let removing: Vec<CephNoout> = recorded
+        .iter()
+        .filter(|r| !wanted.contains(&r.node))
+        .cloned()
+        .collect();
+    if !adding.is_empty() {
+        // 노드의 CRUSH 호스트 이름은 Ceph에서 읽는다(호스트 이름이 노드 이름과 다를 수 있다).
+        let report = match host.report(&[]).await {
+            Ok(r) => r,
+            Err(e) => {
+                tracing::warn!(error = %e, "cannot read the Ceph OSDs to set noout");
+                return;
+            }
+        };
+        let mut add: Vec<CephNoout> = Vec::new();
+        for osd in &report.osds {
+            let Some(node) = crate::ceph::osd_node_of(&nodes, &osd.host, osd.addr) else {
+                continue;
+            };
+            if adding.contains(&node.id) && !add.iter().any(|a| a.host == osd.host) {
+                add.push(CephNoout {
+                    node: node.id,
+                    host: osd.host.clone(),
+                });
+            }
+        }
+        for entry in add {
+            let e2 = entry.clone();
+            if let Err(e) = crate::tasks::update_ceph_status(cluster, move |s| {
+                if s.noout.contains(&e2) {
+                    return false;
+                }
+                s.noout.push(e2.clone());
+                true
+            })
+            .await
+            {
+                tracing::warn!(error = %e, "cannot record noout");
+                continue;
+            }
+            match host.noout_group(&entry.host, true).await {
+                Ok(()) => tracing::info!(host = %entry.host, "set noout for a node in maintenance"),
+                Err(e) => tracing::warn!(host = %entry.host, error = %e, "cannot set noout"),
+            }
+        }
+    }
+    // 적었지만 걸지 못했을 수 있는 것(걸기가 실패한 뒤)은 다시 건다 — 이미 걸렸으면 Ceph가 그대로 성공으로 답한다.
+    for entry in recorded.iter().filter(|r| wanted.contains(&r.node)) {
+        if let Err(e) = host.noout_group(&entry.host, true).await {
+            tracing::warn!(host = %entry.host, error = %e, "cannot set noout");
+        }
+    }
+    for entry in removing.into_iter().filter(|_| !restarting) {
+        if let Err(e) = host.noout_group(&entry.host, false).await {
+            tracing::warn!(host = %entry.host, error = %e, "cannot clear noout");
+            continue;
+        }
+        tracing::info!(host = %entry.host, "cleared noout after maintenance");
+        if let Err(e) = crate::tasks::update_ceph_status(cluster, move |s| {
+            let before = s.noout.len();
+            s.noout.retain(|r| *r != entry);
+            s.noout.len() != before
+        })
+        .await
+        {
+            tracing::warn!(error = %e, "cannot record cleared noout");
+        }
     }
 }

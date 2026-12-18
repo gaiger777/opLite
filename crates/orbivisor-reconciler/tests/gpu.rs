@@ -113,6 +113,7 @@ fn vgpu_type(id: &str, name: &str, max: u32) -> VgpuType {
         framebuffer_mib: 4096,
         max_instances: max,
         mig_profile: None,
+        vfs: None,
     }
 }
 
@@ -646,4 +647,184 @@ async fn a_numa_bound_vm_gets_the_gpu_of_its_host_node() {
     let hw = got.status.hardware.unwrap();
     assert_eq!(hw.host_placement.unwrap().host_nodes, [1]);
     assert_eq!(got.status.gpus[0].address, "0000:c1:00.0");
+}
+
+/// 계획 126 가짜 SR-IOV PF: 드라이버 `driver`, 켜진 VF 수 `enabled`, VF 넷(`.1`~`.4`, IOMMU 그룹, 드라이버 없음)
+fn share_pf(sys: &Sys, pf: &str, driver: &str, enabled: u16) {
+    sys.pci(pf, driver, 0);
+    let d = sys.dev(pf);
+    std::fs::write(d.join("sriov_numvfs"), format!("{enabled}\n")).unwrap();
+    std::fs::write(d.join("sriov_drivers_autoprobe"), "1\n").unwrap();
+    for i in 0..4u32 {
+        let vf = format!("{}.{}", &pf[..10], i + 1);
+        let v = sys.dev(&vf);
+        std::fs::create_dir_all(&v).unwrap();
+        std::os::unix::fs::symlink(
+            format!("../../../../kernel/iommu_groups/{}", 70 + i),
+            v.join("iommu_group"),
+        )
+        .unwrap();
+        std::os::unix::fs::symlink(format!("../{vf}"), d.join(format!("virtfn{i}"))).unwrap();
+    }
+}
+
+fn share_device(
+    pf: &str,
+    vendor: GpuVendor,
+    vendor_id: &str,
+    device_id: &str,
+    driver: &str,
+    total: u16,
+    enabled: u16,
+) -> GpuDevice {
+    let mut d = GpuDevice {
+        vendor,
+        vendor_id: vendor_id.into(),
+        device_id: device_id.into(),
+        driver: Some(driver.into()),
+        vfs: Some(orbivisor_types::gpu::SriovVfs { total, enabled }),
+        ..device(pf)
+    };
+    let kind = orbivisor_types::gpu::share_driver(&d, false).unwrap();
+    d.vgpu_types = orbivisor_types::gpu::share_types(&d, kind);
+    d
+}
+
+/// 계획 126 Intel xe: 빈 GPU의 VF 수를 형식(`FLEX170-4`)에 맞춰 바꾸고(autoprobe 0 → 0 → 4) 첫 VF를 vfio-pci에 묶어 넘긴다.
+/// 둘째 VM은 다음 VF를 받고, 끄면 VF는 그대로 둔다(VF 수도 그대로).
+#[tokio::test]
+async fn intel_vf_count_follows_the_profile() {
+    let sys = Sys::new();
+    let pf = "0000:4d:00.0";
+    share_pf(&sys, pf, "xe", 2);
+    let env = env_with(&sys).await;
+    add_node(
+        &env,
+        vec![share_device(
+            pf,
+            GpuVendor::Intel,
+            "8086",
+            "56c0",
+            "xe",
+            31,
+            2,
+        )],
+        None,
+        &[("flex", GpuMode::Vgpu, &[pf])],
+    )
+    .await;
+    let a = gpu_vm(&env, "a", vec![request("flex", Some("FLEX170-4"))]);
+    env.create(&a).await;
+    let got = running(&env, a.id).await;
+    let dev = "sys/bus/pci/devices/0000:4d:00";
+    assert_eq!(sys.read(&format!("{dev}.0/sriov_drivers_autoprobe")), "0");
+    assert_eq!(sys.read(&format!("{dev}.0/sriov_numvfs")), "4");
+    assert_eq!(sys.read(&format!("{dev}.1/driver_override")), "vfio-pci");
+    assert_eq!(sys.read("sys/bus/pci/drivers_probe"), "0000:4d:00.1");
+    let slot = got.status.gpus[0].vgpu.as_ref().unwrap();
+    assert_eq!(slot.vf.as_deref(), Some("0000:4d:00.1"));
+    assert_eq!(slot.type_id, "sriov-4");
+    assert_eq!(
+        launched(&env, a.id)[0].source,
+        GpuSource::Pci("0000:4d:00.1".into())
+    );
+    let b = gpu_vm(&env, "b", vec![request("flex", Some("FLEX170-4"))]);
+    env.create(&b).await;
+    running(&env, b.id).await;
+    assert_eq!(
+        launched(&env, b.id)[0].source,
+        GpuSource::Pci("0000:4d:00.2".into())
+    );
+    stopped(&env, a.id).await;
+    assert_eq!(sys.read(&format!("{dev}.0/sriov_numvfs")), "4");
+}
+
+/// 계획 126 보안 검토: 노드 설정이 뺀(`exclude`) VF는 주지 않고 다음 VF를 준다.
+#[tokio::test]
+async fn an_excluded_vf_is_not_handed_out() {
+    let sys = Sys::new();
+    let pf = "0000:4d:00.0";
+    share_pf(&sys, pf, "xe", 4);
+    let env = env_with(&sys).await;
+    add_node_with(
+        &env,
+        vec![share_device(
+            pf,
+            GpuVendor::Intel,
+            "8086",
+            "56c0",
+            "xe",
+            31,
+            4,
+        )],
+        None,
+        &[("flex", GpuMode::Vgpu, &[pf])],
+        |n| {
+            n.spec.gpu = Some(orbivisor_types::gpu::NodeGpuConfig {
+                exclude: vec!["0000:4d:00.1".into()],
+                ..Default::default()
+            })
+        },
+    )
+    .await;
+    let a = gpu_vm(&env, "a", vec![request("flex", Some("FLEX170-4"))]);
+    env.create(&a).await;
+    running(&env, a.id).await;
+    assert_eq!(
+        launched(&env, a.id)[0].source,
+        GpuSource::Pci("0000:4d:00.2".into())
+    );
+}
+
+/// 계획 126 AMD GIM: VF 수는 GIM 것 — 켜진 수(8)의 형식이면 VF를 주고 `sriov_numvfs`에 쓰지 않는다. sysfs의 수가 형식과
+/// 다르면(GIM을 다시 올림) 켜지 않고 까닭을 남긴다.
+#[tokio::test]
+async fn amd_gim_vfs_are_used_as_they_are() {
+    let sys = Sys::new();
+    let pf = "0000:05:00.0";
+    share_pf(&sys, pf, "gim", 8);
+    let env = env_with(&sys).await;
+    add_node(
+        &env,
+        vec![share_device(
+            pf,
+            GpuVendor::Amd,
+            "1002",
+            "74a1",
+            "gim",
+            8,
+            8,
+        )],
+        None,
+        &[("mi300x", GpuMode::Vgpu, &[pf])],
+    )
+    .await;
+    let a = gpu_vm(&env, "a", vec![request("mi300x", Some("MI300X-8"))]);
+    env.create(&a).await;
+    running(&env, a.id).await;
+    assert_eq!(
+        launched(&env, a.id)[0].source,
+        GpuSource::Pci("0000:05:00.1".into())
+    );
+    assert_eq!(
+        sys.read("sys/bus/pci/devices/0000:05:00.0/sriov_numvfs"),
+        "8"
+    );
+    assert_eq!(
+        sys.read("sys/bus/pci/devices/0000:05:00.0/sriov_drivers_autoprobe"),
+        "1"
+    );
+    stopped(&env, a.id).await;
+    std::fs::write(sys.dev(pf).join("sriov_numvfs"), "1\n").unwrap();
+    let b = gpu_vm(&env, "b", vec![request("mi300x", Some("MI300X-8"))]);
+    env.create(&b).await;
+    let refused = env
+        .wait(b.id, "refused", |v| {
+            v.status
+                .last_error
+                .as_deref()
+                .is_some_and(|e| e.contains("AMD GIM set 1 VFs"))
+        })
+        .await;
+    assert!(refused.status.gpus.is_empty());
 }

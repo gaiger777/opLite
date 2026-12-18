@@ -1,5 +1,5 @@
-//! 스토리지 풀(`StoragePool`): `nodes`는 노드 이름(저장은 id). 바꿀 수 있는 것은 `shared`·`backups`·`backup_lock_days`와
-//! `backend` 안의 iSCSI CHAP·추가 포털(계획 91)뿐(`PATCH`). 잠금 정책을 줄이거나 끄는 계획은 미리 확인에서 막힘
+//! 스토리지 풀(`StoragePool`): `nodes`는 노드 이름(저장은 id). 바꿀 수 있는 것은 `shared`·`backups`·`backup_lock_days`·
+//! `wipe_on_delete`(계획 127-5)와 `backend` 안의 iSCSI CHAP·추가 포털(계획 91)뿐(`PATCH`). 잠금 정책을 줄이거나 끄는 계획은 미리 확인에서 막힘
 //! (`lock_policy_decrease`, 계획 78). CHAP 비밀은 비밀 칸(`secretRef`) — 포털·타깃·사용자가 바뀌면 다시 달라(`MOVED`).
 
 use std::collections::BTreeMap;
@@ -11,7 +11,7 @@ use orbivisor_types::authz::Privilege;
 use orbivisor_types::folder::FolderKind;
 use orbivisor_types::manifest::{ManifestKind, ManifestState};
 use orbivisor_types::resource::ResourceSpec;
-use orbivisor_types::storage::StoragePoolSpec;
+use orbivisor_types::storage::{StoragePoolSpec, WipeMode};
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -138,7 +138,13 @@ impl Adapter for PoolAdapter {
     }
 
     fn updatable(&self) -> Update {
-        Update::Fields(&["shared", "backups", "backup_lock_days", "backend"])
+        Update::Fields(&[
+            "shared",
+            "backups",
+            "backup_lock_days",
+            "wipe_on_delete",
+            "backend",
+        ])
     }
 
     fn secret_paths(&self) -> &'static [&'static str] {
@@ -253,6 +259,15 @@ impl Adapter for PoolAdapter {
                 }),
                 iscsi_chap: None,
                 iscsi_portals: None,
+                // 빠지면 기본(`none`)이다.
+                wipe_on_delete: if fields.iter().any(|x| x == "wipe_on_delete") {
+                    let mode: Option<WipeMode> =
+                        typed(desired.get("wipe_on_delete").unwrap_or(&Value::Null))
+                            .map_err(bad)?;
+                    Some(mode.unwrap_or_default())
+                } else {
+                    None
+                },
             };
             // `backend`는 CHAP·추가 포털만(미리 확인이 나머지를 막는다 — 여기서도 지킨다).
             if fields.iter().any(|x| x == "backend") {
@@ -276,6 +291,7 @@ impl Adapter for PoolAdapter {
             Box::pin(patch_pool(
                 State(state.clone()),
                 principal.clone(),
+                crate::audit::AuditNote::detached(),
                 Path(live.id.to_string()),
                 super::if_match(live.revision),
                 Json(patch),

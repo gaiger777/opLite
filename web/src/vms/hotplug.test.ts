@@ -3,6 +3,7 @@ import { hardware, vm } from "@/test/fixtures";
 import {
   deviceMode,
   failedChanges,
+  guestUptake,
   hotplugPorts,
   isHotAdded,
   liveRemovable,
@@ -142,4 +143,50 @@ it("names the pending changes of CD-ROM drives and cloud-init", () => {
   expect(pendingFieldLabel("cloud_init", t)).toBe("First-boot setup");
   expect(pendingFieldLabel("cpu.max_vcpus", t)).toBe("Maximum vCPUs");
   expect(pendingFieldLabel("something.new", t)).toBe("something.new");
+});
+
+describe("guestUptake (plan 129)", () => {
+  const metrics = (extra: object = {}) => ({
+    cpus: 2,
+    mem_total: 2 << 30,
+    mem_available: 1 << 30,
+    mem_cached: 0,
+    swap_total: 0,
+    swap_free: 0,
+    ...extra,
+  });
+  const GiB = 1 << 30;
+
+  it("says nothing without metrics or before anything was hot-added", () => {
+    expect(guestUptake(hardware(), undefined)).toEqual({ vcpus: null, memory: null });
+    expect(guestUptake(hardware(), metrics())).toEqual({ vcpus: null, memory: null });
+  });
+
+  it("compares online vCPUs and memory blocks with what runs", () => {
+    const hw = hardware({ layout: { vcpus: 4, plugged_mib: 2048 } });
+    const short = metrics({
+      cpus: 2,
+      hotplug: { cpus_online: 2, cpus_offline: 2, memory_online: 2 * GiB, memory_offline: 2 * GiB },
+    });
+    expect(guestUptake(hw, short)).toEqual({
+      vcpus: { seen: 2, want: 4, ok: false },
+      memory: { seen: 2048, want: 4096, ok: false },
+    });
+    const took = metrics({
+      cpus: 4,
+      hotplug: { cpus_online: 4, cpus_offline: 0, memory_online: 4 * GiB, memory_offline: 0 },
+    });
+    expect(guestUptake(hw, took)).toEqual({
+      vcpus: { seen: 4, want: 4, ok: true },
+      memory: { seen: 4096, want: 4096, ok: true },
+    });
+  });
+
+  it("uses the CPU count without sysfs and does not judge memory (Windows)", () => {
+    const hw = hardware({ layout: { vcpus: 4, plugged_mib: 2048 } });
+    expect(guestUptake(hw, metrics({ cpus: 4, mem_total: 4 * GiB - 1 }))).toEqual({
+      vcpus: { seen: 4, want: 4, ok: true },
+      memory: null,
+    });
+  });
 });
