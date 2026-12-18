@@ -985,6 +985,7 @@ pub const FEATURES: &[&str] = &[
     AI_OPENAI_COMPATIBLE,
     AI_MCP_SERVER,
     AI_MCP_CLIENT,
+    LOGIN_POLICY,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -1244,6 +1245,10 @@ pub const SHARED_DISKS: &str = "shared-disks";
 /// 칸·조건을 풀지 못하므로 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`·`feature_unavailable`). 만료 기본값(90일)은
 /// `k8s-integration` 기준이다.
 pub const API_TOKEN_POLICY: &str = "api-token-policy";
+/// 로그인 정책(계획 127): 설정 `passwords`·`sessions`·`login_notice`, `UserSpec.password`, `UserStatus.lockout`,
+/// `POST /users/{key}/unlock`, `LoginRequest.acknowledge_notice`. 옛 노드는 새 칸을 풀지 못하므로 모든 노드가 알릴 때만 설정을
+/// 받고(409 `cluster_upgrading`) 사용자 칸·잠금을 쓴다. 비밀번호 길이·종류 검사와 유휴 끊기는 기능과 상관없이 새 노드가 건다.
+pub const LOGIN_POLICY: &str = "login-policy";
 /// 스마트 랙 PDU(계획 123): 종류 `Pdu`·`/pdus`, `NodeHardwareSpec.power.outlets`, 원천 `pdu`, 깨우기 방법 `pdu`, 노드 사이 RPC
 /// `PduPower`, `NodePowerInfo.pdu_check`. 옛 노드는 새 종류·칸·변형을 풀지 못하므로 모든 노드가 알릴 때만 받고(409
 /// `cluster_upgrading`), 리더는 그때만 PDU를 읽는다.
@@ -2096,6 +2101,7 @@ mod tests {
                 "ai-openai-compatible",
                 "ai-mcp-server",
                 "ai-mcp-client",
+                "login-policy",
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
@@ -2416,10 +2422,18 @@ mod tests {
         assert_eq!(AI_OPENAI_COMPATIBLE, "ai-openai-compatible");
         assert_eq!(AI_MCP_SERVER, "ai-mcp-server");
         assert_eq!(AI_MCP_CLIENT, "ai-mcp-client");
-        assert_eq!(
-            FEATURES[FEATURES.len() - 3..],
-            [AI_OPENAI_COMPATIBLE, AI_MCP_SERVER, AI_MCP_CLIENT]
+        assert!(
+            FEATURES
+                .windows(3)
+                .any(|w| w == [AI_OPENAI_COMPATIBLE, AI_MCP_SERVER, AI_MCP_CLIENT])
         );
+    }
+
+    /// 계획 127: 로그인 정책(비밀번호·세션·경고문)은 `FEATURES`에 알린다.
+    #[test]
+    fn login_policy_feature() {
+        assert_eq!(LOGIN_POLICY, "login-policy");
+        assert!(FEATURES.contains(&LOGIN_POLICY));
     }
 
     /// 계획 107-1: 내장 DHCP 상태가 없으면 옛 노드 상태 그대로, 있으면 왕복한다(오류가 없으면 쓰지 않는다).

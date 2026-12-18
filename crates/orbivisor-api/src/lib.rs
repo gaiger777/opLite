@@ -87,6 +87,7 @@ pub mod kmip;
 pub mod ldap;
 pub mod limit;
 mod load_balancers;
+pub mod login_policy;
 mod metering;
 mod metrics;
 mod metrics_history;
@@ -306,6 +307,9 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(two_factor::delete_passkey))
         .routes(routes!(two_factor::reset_two_factor))
         .routes(routes!(realms::list_login_realms))
+        .routes(routes!(login_policy::login_notice))
+        .routes(routes!(login_policy::password_policy))
+        .routes(routes!(login_policy::unlock_user))
         .routes(routes!(oidc_login::oidc_start))
         .routes(routes!(oidc_login::oidc_callback))
         .routes(routes!(users::list_users, users::create_user))

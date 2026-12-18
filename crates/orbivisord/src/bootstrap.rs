@@ -161,6 +161,7 @@ pub(crate) async fn write_new_cluster(
             realm: None,
             subject: None,
             external_groups: vec![],
+            password: Default::default(),
         },
     );
     cluster.create(&admin).await?;
@@ -1501,6 +1502,7 @@ pub(crate) mod tests {
                 "ai-openai-compatible",
                 "ai-mcp-server",
                 "ai-mcp-client",
+                "login-policy",
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1624,6 +1626,7 @@ pub(crate) mod tests {
                 "ai-openai-compatible",
                 "ai-mcp-server",
                 "ai-mcp-client",
+                "login-policy",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1766,6 +1769,7 @@ pub(crate) mod tests {
                 "ai-openai-compatible",
                 "ai-mcp-server",
                 "ai-mcp-client",
+                "login-policy",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -2087,6 +2091,7 @@ pub(crate) mod tests {
                     "ai-openai-compatible",
                     "ai-mcp-server",
                     "ai-mcp-client",
+                    "login-policy",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
                 started_at: Some(process_started_at()),

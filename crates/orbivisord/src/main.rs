@@ -124,6 +124,25 @@ enum LockdownCommand {
     Resume,
 }
 
+/// 연속 로그인 실패로 잠긴 로컬 사용자를 푼다(제어 소켓 — 노드 root만 연다, 계획 127). 관리자가 모두 잠겨 API로 풀 수
+/// 없을 때의 길이다. 노드 메모리의 시도 제한(최대 15분)은 그대로 둔다.
+async fn unlock_user(
+    cluster: &orbivisor_cluster::Cluster,
+    name: &str,
+) -> Result<serde_json::Value, ControlError> {
+    use orbivisor_types::auth::{UserSpec, UserStatus};
+    let user = cluster
+        .get_by_name::<UserSpec>(name)
+        .map_err(|e| ControlError::failed(e.into()))?
+        .ok_or_else(|| ControlError::conflict(format!("no user named {name:?}")))?;
+    cluster
+        .update_status::<UserSpec>(user.id, &UserStatus { lockout: None })
+        .await
+        .map_err(|e| ControlError::failed(e.into()))?;
+    tracing::warn!(user = %name, "account unlocked from the node control socket");
+    Ok(json!({ "name": name }))
+}
+
 /// glibc malloc arena 상한(`MALLOC_ARENA_MAX`를 주면 그것을 따른다). glibc는 스레드마다 arena를 늘려(코어 수 × 8까지) 풀린
 /// 메모리를 arena마다 쥐고 있다. tokio 작업자·blocking 스레드가 많은 이 데몬은 그만큼 RSS가 계단처럼 올랐다: 20~40분 soak에서
 /// 기본은 시간당 +160~+390 MiB, arena 2개는 +50~+95 MiB(jemalloc +70 MiB — 남은 것은 redb 캐시가 차는 것, 2026-12-12 svc01).
@@ -414,6 +433,9 @@ async fn run(
                                 let _ = reply.send(Err(ControlError::failed(e)));
                             }
                         },
+                        Some(Request::UnlockUser { name, reply }) => {
+                            let _ = reply.send(unlock_user(member.cluster(), &name).await);
+                        }
                         Some(Request::Init { reply, .. } | Request::Join { reply, .. }) => {
                             let message = format!(
                                 "this node is already a member of cluster {:?}",
@@ -473,7 +495,7 @@ async fn become_member(
     probe: &Arc<dyn RuntimeProbe>,
 ) -> Option<Member> {
     let (bootstrap, tls, reply, cluster) = match req {
-        Request::Leave { reply } => {
+        Request::Leave { reply } | Request::UnlockUser { reply, .. } => {
             let _ = reply.send(Err(ControlError::conflict(
                 "this node is not a member of a cluster",
             )));

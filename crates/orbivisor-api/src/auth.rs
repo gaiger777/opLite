@@ -205,6 +205,8 @@ struct MemorySession {
     user: Uuid,
     epoch: u64,
     expires: Instant,
+    /// 마지막 사용자 활동(계획 127 — 유휴 끊기). 자동 새로 고침(`Orbivisor-Idle: 1`)은 활동이 아니다.
+    last_active: Instant,
     /// 둘째 단계를 기다리는 로그인(계획 62)
     pending: Option<PendingLogin>,
 }
@@ -241,6 +243,7 @@ impl Sessions {
                 user,
                 epoch,
                 expires: now + ttl,
+                last_active: now,
                 pending,
             },
         );
@@ -249,14 +252,21 @@ impl Sessions {
 
     /// (사용자, 만들 때의 세션 세대)
     pub fn get(&self, id: &str) -> Option<(Uuid, u64)> {
-        self.find(id).map(|(user, epoch, _)| (user, epoch))
+        self.find(id).map(|(user, epoch, _, _)| (user, epoch))
     }
 
-    fn find(&self, id: &str) -> Option<(Uuid, u64, Option<PendingLogin>)> {
+    fn find(&self, id: &str) -> Option<(Uuid, u64, Option<PendingLogin>, Instant)> {
         let map = self.inner.lock().unwrap();
         map.get(id)
             .filter(|s| s.expires > Instant::now())
-            .map(|s| (s.user, s.epoch, s.pending.clone()))
+            .map(|s| (s.user, s.epoch, s.pending.clone(), s.last_active))
+    }
+
+    /// 메모리 세션의 마지막 사용자 활동을 지금으로(계획 127)
+    fn touch_active(&self, id: &str) {
+        if let Some(s) = self.inner.lock().unwrap().get_mut(id) {
+            s.last_active = Instant::now();
+        }
     }
 
     /// 대기 세션의 둘째 단계가 끝났다: 정식 세션이 되고 수명이 처음부터 다시 [`SESSION_TTL`]이다.
@@ -268,6 +278,7 @@ impl Sessions {
             Some(s) => {
                 s.pending = None;
                 s.expires = now + SESSION_TTL;
+                s.last_active = now;
                 true
             }
             None => false,
@@ -305,6 +316,18 @@ struct FoundSession {
     shared: Option<Session>,
     /// 둘째 단계를 기다리는 로그인이면 그 내용(계획 62)
     pending: Option<PendingLogin>,
+    /// 유휴 한도보다 오래 사용자 활동이 없었다(계획 127). 쓸 수 없는 세션이다.
+    idle: bool,
+}
+
+/// 요청이 자동 새로 고침이라고 알린다(계획 127): 웹이 사용자가 1분 넘게 입력하지 않았을 때 보내는 요청에 붙인다. 이런
+/// 요청은 세션의 사용자 활동으로 치지 않는다(머리글이 없는 요청 — 옛 웹·CLI — 은 활동이다).
+pub const IDLE_HEADER: &str = "orbivisor-idle";
+
+fn idle_request(headers: &HeaderMap) -> bool {
+    headers
+        .get(IDLE_HEADER)
+        .is_some_and(|v| v.as_bytes() == b"1")
 }
 
 /// 401 `second_factor_required`: 비밀번호는 맞았고 둘째 단계(`POST /auth/login/second-factor`)가 남았다.
@@ -478,7 +501,21 @@ impl AppState {
     /// 쿠키의 세션. 메모리에 없으면 Raft에서 찾는다. 끝난 세션은 없는 것과 같다. 메모리 세션도 같은
     /// 이름의 끝난 Raft 세션(다른 노드의 로그아웃 표시)이 있으면 끝난 것이다.
     fn find_session(&self, cookie: &str) -> Result<Option<FoundSession>, ApiError> {
-        if let Some((user, epoch, pending)) = self.sessions.find(cookie) {
+        Ok(self.find_session_any(cookie)?.filter(|s| !s.idle))
+    }
+
+    /// 유휴 한도(초, 계획 127). 끔이면 None. 설정을 읽지 못하면 기본값이다.
+    fn idle_limit(&self) -> Option<u64> {
+        let minutes = crate::settings::current(&self.cluster)
+            .map(|s| s.spec.sessions().idle_minutes)
+            .unwrap_or_else(|_| orbivisor_types::settings::SessionPolicy::default().idle_minutes);
+        (minutes != 0).then_some(u64::from(minutes) * 60)
+    }
+
+    /// [`AppState::find_session`]과 같되 유휴로 끝난 세션도 `idle`로 돌려준다(부르는 쪽이 지운다).
+    fn find_session_any(&self, cookie: &str) -> Result<Option<FoundSession>, ApiError> {
+        let limit = self.idle_limit();
+        if let Some((user, epoch, pending, last_active)) = self.sessions.find(cookie) {
             if self
                 .cluster
                 .get_by_name::<SessionSpec>(&sha256_hex(cookie))?
@@ -487,11 +524,14 @@ impl AppState {
                 self.sessions.remove(cookie);
                 return Ok(None);
             }
+            let idle = pending.is_none()
+                && limit.is_some_and(|l| last_active.elapsed() > Duration::from_secs(l));
             return Ok(Some(FoundSession {
                 user,
                 epoch,
                 shared: None,
                 pending,
+                idle,
             }));
         }
         let now = unix_now();
@@ -504,6 +544,11 @@ impl AppState {
                 user: s.spec.user,
                 epoch: s.spec.epoch,
                 pending: s.spec.pending.clone(),
+                // 마지막 사용은 노드가 1분에 한 번까지 적으므로 그만큼 늦을 수 있다 — 그만큼 너그럽게 본다.
+                idle: s.spec.pending.is_none()
+                    && limit.is_some_and(|l| {
+                        now > s.status.last_used + l + SESSION_TOUCH_INTERVAL.as_secs()
+                    }),
                 shared: Some(s),
             }))
     }
@@ -531,6 +576,11 @@ impl AppState {
             .cluster
             .get_by_name::<SessionSpec>(hash)?
             .filter(|s| s.spec.expires_at > now && s.spec.pending.is_none())
+            .filter(|s| {
+                self.idle_limit().is_none_or(|l| {
+                    now <= s.status.last_used + l + SESSION_TOUCH_INTERVAL.as_secs()
+                })
+            })
         else {
             return Ok(false);
         };
@@ -541,6 +591,20 @@ impl AppState {
             .cluster
             .get::<UserSpec>(user)?
             .is_some_and(|u| u.spec.session_epoch == found.spec.epoch))
+    }
+
+    /// 유휴로 끝난 세션을 지운다(기다리지 않는다, 지우지 못하면 만료 뒤 정리 작업이 지운다).
+    fn end_idle_session(&self, cookie: &str, found: &FoundSession) {
+        self.sessions.remove(cookie);
+        if let Some(shared) = &found.shared {
+            let cluster = self.cluster.clone();
+            let id = shared.id;
+            tokio::spawn(async move {
+                if let Err(e) = cluster.delete::<SessionSpec>(id, None).await {
+                    tracing::debug!(session = %id, error = %e, "idle session not deleted");
+                }
+            });
+        }
     }
 
     /// 쿠키 세션의 사용자(감사 로그용). 없거나 읽지 못하면 None
@@ -746,13 +810,27 @@ impl AppState {
             self.touch_token(&stored);
             return Ok(principal);
         }
-        let (user, found, _) = self.session_login(parts)?;
+        let (user, found, cookie) = self.session_login(parts)?;
         // 둘째 단계가 남은 세션은 그 경로(`PendingPrincipal`)에서만 쓴다.
         if found.pending.is_some() {
             return Err(second_factor_required());
         }
-        if let Some(shared) = &found.shared {
-            self.touch_session(shared);
+        // 비밀번호를 바꿔야 하는 세션(계획 127)은 나·로그아웃·자기 비밀번호 바꾸기만 쓴다.
+        let passwords = crate::settings::current(&self.cluster)?.spec.passwords();
+        // 섞인 판에서는 바꿔도 기록되지 않으므로(바꾼 때·강제 표시) 막지 않는다.
+        if crate::login_policy::change_required(&user, &passwords, unix_now())
+            && !crate::login_policy::allowed_while_changing(&parts.method, parts.uri.path(), &user)
+            && crate::cluster::missing_feature(&self.cluster, orbivisor_types::node::LOGIN_POLICY)
+                .is_ok_and(|m| m.is_empty())
+        {
+            return Err(crate::login_policy::change_required_error());
+        }
+        // 자동 새로 고침은 사용자 활동이 아니다(계획 127 — 유휴 끊기).
+        if !idle_request(&parts.headers) {
+            match &found.shared {
+                Some(shared) => self.touch_session(shared),
+                None => self.sessions.touch_active(&cookie),
+            }
         }
         Ok(principal_of(user))
     }
@@ -765,9 +843,14 @@ impl AppState {
         let order = session_cookies(&parts.headers);
         let mut chosen = None;
         for cookie in order.into_iter().flatten() {
-            let Some(found) = self.find_session(cookie)? else {
+            let Some(found) = self.find_session_any(cookie)? else {
                 continue;
             };
+            // 유휴로 끝난 세션(계획 127)은 지운다 — 나중에 한도를 늘려도 되살아나지 않게.
+            if found.idle {
+                self.end_idle_session(cookie, &found);
+                continue;
+            }
             let Some(user) = self.cluster.get::<UserSpec>(found.user)? else {
                 continue;
             };
@@ -1157,9 +1240,15 @@ mod tests {
             challenge: None,
         };
         let id = s.create_pending(user, 3, pending.clone());
-        assert_eq!(s.find(&id), Some((user, 3, Some(pending))));
+        assert_eq!(
+            s.find(&id).map(|(u, e, p, _)| (u, e, p)),
+            Some((user, 3, Some(pending)))
+        );
         assert!(s.complete(&id));
-        assert_eq!(s.find(&id), Some((user, 3, None)));
+        assert_eq!(
+            s.find(&id).map(|(u, e, p, _)| (u, e, p)),
+            Some((user, 3, None))
+        );
         s.remove(&id);
         assert!(!s.complete(&id));
     }

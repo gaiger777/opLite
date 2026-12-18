@@ -159,6 +159,15 @@ impl AttemptLimiter {
         }
     }
 
+    /// 이 사용자 이름의 (사용자, IP) 기록을 모두 지운다(관리자가 계정 잠금을 풀었다 — 계획 127). IP 기록은 둔다.
+    pub fn forget_user(&self, user: &str) {
+        let user = user.to_lowercase();
+        self.entries
+            .lock()
+            .unwrap()
+            .retain(|k, _| !matches!(k, Key::User(u, _) if *u == user));
+    }
+
     #[cfg(test)]
     fn len(&self) -> usize {
         self.entries.lock().unwrap().len()

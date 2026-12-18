@@ -424,7 +424,8 @@ async fn admin_resets_password_without_current_password() {
     let (status, body) = admin
         .put(
             "/users/alice",
-            json!({ "password": "reset-password" }),
+            // 다음 로그인에 바꾸게 하지 않는다(그것은 tests/login_policy.rs가 본다).
+            json!({ "password": "reset-password", "must_change_password": false }),
             None,
         )
         .await;
@@ -776,9 +777,19 @@ async fn last_use_is_recorded_in_the_cluster() {
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(sessions(&env)[0].revision, session.revision);
 
-    // 오래전에 쓴 세션이면 다음 요청이 적는다(기다리지 않고 뒤에서).
+    // 1분보다 전에 쓴 세션이면 다음 요청이 적는다(기다리지 않고 뒤에서). 유휴 한도(기본 30분)보다는 가깝게.
+    let two_minutes_ago = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        - 120;
     env.cluster
-        .update_status::<SessionSpec>(session.id, &SessionStatus { last_used: 1 })
+        .update_status::<SessionSpec>(
+            session.id,
+            &SessionStatus {
+                last_used: two_minutes_ago,
+            },
+        )
         .await
         .unwrap();
     assert_eq!(

@@ -7371,6 +7371,15 @@ enum UserCmd {
     TwoFactorReset {
         name: String,
     },
+    /// 연속 로그인 실패로 잠긴 계정을 푼다(admin, 계획 127). `--local`은 로그인 없이 이 노드의 제어 소켓으로(노드 root —
+    /// 관리자가 모두 잠겼을 때).
+    Unlock {
+        name: String,
+        #[arg(long)]
+        local: bool,
+        #[command(flatten)]
+        socket: LocalArgs,
+    },
 }
 
 #[derive(Subcommand)]
@@ -8367,6 +8376,19 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
     {
         return done;
     }
+    if let Cmd::User {
+        cmd:
+            UserCmd::Unlock {
+                name,
+                local: true,
+                socket,
+            },
+    } = &cli.cmd
+    {
+        local(&socket.socket(), "/unlock-user", &json!({ "name": name })).await?;
+        writeln!(out, "user {name} unlocked")?;
+        return Ok(());
+    }
 
     let server = server.context("not logged in; run `orbivisorctl login --server <url>`")?;
     let client = Client::new(&server, config.token.clone(), config.ca_pem.clone())?;
@@ -9069,6 +9091,12 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
                     .delete(&format!("/users/{}/two-factor", seg(&name)))
                     .await?;
                 writeln!(out, "two-factor authentication of {name} reset")?;
+            }
+            UserCmd::Unlock { name, .. } => {
+                client
+                    .post(&format!("/users/{}/unlock", seg(&name)), &json!({}))
+                    .await?;
+                writeln!(out, "user {name} unlocked")?;
             }
         },
         Cmd::Token { cmd } => match cmd {

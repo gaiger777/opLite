@@ -89,6 +89,9 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     ("GET", "/auth/oidc/callback", Public),
     ("GET", "/auth/oidc/{realm}/start", Public),
     ("GET", "/auth/realms", Public),
+    // 로그인 경고문(계획 127)은 로그인 전에 읽는다. 정책은 로그인한 누구나(비밀번호 바꾸기 화면).
+    ("GET", "/auth/login-notice", Public),
+    ("GET", "/auth/password-policy", Handler),
     ("GET", "/auth/whoami", Handler),
     ("POST", "/auth/tokens/self/rotate", Handler),
     // 2단계 인증(계획 62). 대기 세션이 쓰는 경로는 미들웨어가 인증하지 않고(`Public`) 핸들러의 추출기가 본다:
@@ -109,6 +112,7 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     // 자기 비밀번호는 누구나 바꾼다(핸들러가 본다).
     ("PUT", "/users/{key}", Handler),
     ("DELETE", "/users/{key}", Root(ClusterAdmin)),
+    ("POST", "/users/{key}/unlock", Root(ClusterAdmin)),
     ("GET", "/tokens", Handler),
     ("POST", "/tokens", Handler),
     ("DELETE", "/tokens/{key}", Handler),
