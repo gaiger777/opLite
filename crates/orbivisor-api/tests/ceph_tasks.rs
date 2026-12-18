@@ -274,6 +274,8 @@ async fn init_bootstraps_a_monitor_and_a_manager() {
         [
             "dpkg-query -W -f",
             "ceph --version",
+            // firewalld가 돌지 않는다(가짜 실행기의 빈 답).
+            "firewall-cmd --state",
             "monmaptool --create --addv",
             "chown -R ceph:ceph",
             "ceph-mon --mkfs -i",
