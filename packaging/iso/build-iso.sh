@@ -1,6 +1,10 @@
 #!/bin/bash
 # Debian netinst ISO에 orbivisor 패키지와 preseed를 넣고 "Install Orbivisor"를 기본 부트 항목으로 해 다시 묶는다.
-# 쓰는 법: packaging/iso/build-iso.sh --netinst <debian netinst.iso> --deb <orbivisor.deb> --out <orbivisor.iso> [--unattended]
+# 쓰는 법: packaging/iso/build-iso.sh --netinst <debian netinst.iso> --deb <orbivisor.deb> --out <orbivisor.iso>
+#          [--unattended | --answer-file <answer.cfg>]
+#   --answer-file: 운영자 응답 파일(preseed 조각 — 예 preseed/answer.example.cfg)을 넣어 묻지 않고 설치한다(계획 114).
+#                 설치·GRUB 디스크와 root 비밀번호 해시가 있어야 하고, 평문 비밀번호·preseed/include·late_command·
+#                 orbivisor.cfg가 정하는 키는 받지 않는다(check_answer_file). 메뉴는 그대로(Enter 한 번 — 시한 없음).
 #   --unattended: 시험 전용. 묻는 값을 모두 정한 preseed(unattended.cfg)와 첫 부팅 cluster init 유닛을 넣고,
 #                 BIOS는 메뉴 없이(vesamenu 없이 직렬 콘솔로) 바로, UEFI는 메뉴를 1초 뒤에 고르고 직렬 콘솔(ttyS0)을 쓴다.
 # netinst는 debian.lock의 SHA-256과 같아야 한다. Linux에서 xorriso가 필요하다.
@@ -10,6 +14,7 @@ set -euo pipefail
 ISO_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 PRESEED_ARGS="auto=true priority=high preseed/file=/cdrom/preseed/orbivisor.cfg"
 UNATTENDED_ARGS="auto=true priority=critical preseed/file=/cdrom/preseed/unattended.cfg console=ttyS0,115200n8"
+ANSWER_ARGS="auto=true priority=critical preseed/file=/cdrom/preseed/answer.cfg"
 # ISO에서 꺼내 고치는 파일. 다시 묶을 때는 원래 ISO 위에 이 파일들과 새 디렉터리(/orbivisor, /preseed)만
 # 하나씩 -map으로 얹는다(Debian 위키 RepackBootableISO). 부트 이미지와 boot.cat은 원래 것을 그대로 둔다.
 EDIT_FILES=(isolinux/txt.cfg isolinux/gtk.cfg isolinux/isolinux.cfg boot/grub/grub.cfg md5sum.txt)
@@ -17,21 +22,22 @@ EDIT_FILES=(isolinux/txt.cfg isolinux/gtk.cfg isolinux/isolinux.cfg boot/grub/gr
 ISO_WORK=""
 
 usage() {
-	echo "usage: $0 --netinst <debian netinst.iso> --deb <orbivisor.deb> --out <orbivisor.iso> [--unattended]" >&2
+	echo "usage: $0 --netinst <debian netinst.iso> --deb <orbivisor.deb> --out <orbivisor.iso> [--unattended | --answer-file <answer.cfg>]" >&2
 	exit 2
 }
 
-# parse_args <인자...>: NETINST·DEB·OUT·UNATTENDED(0|1)를 정한다. 잘못된 인자는 2, 없는 파일은 1로 끝낸다.
+# parse_args <인자...>: NETINST·DEB·OUT·UNATTENDED(0|1)·ANSWER를 정한다. 잘못된 인자는 2, 없는 파일은 1로 끝낸다.
 parse_args() {
-	NETINST="" DEB="" OUT="" UNATTENDED=0
+	NETINST="" DEB="" OUT="" UNATTENDED=0 ANSWER=""
 	while [ $# -gt 0 ]; do
 		case $1 in
-		--netinst | --deb | --out)
+		--netinst | --deb | --out | --answer-file)
 			[ $# -ge 2 ] || usage
 			case $1 in
 			--netinst) NETINST=$2 ;;
 			--deb) DEB=$2 ;;
 			--out) OUT=$2 ;;
+			--answer-file) ANSWER=$2 ;;
 			esac
 			shift 2
 			;;
@@ -48,6 +54,10 @@ parse_args() {
 	if [ -z "$NETINST" ] || [ -z "$DEB" ] || [ -z "$OUT" ]; then
 		usage
 	fi
+	if [ "$UNATTENDED" = 1 ] && [ -n "$ANSWER" ]; then
+		echo "build-iso: --unattended(시험 전용)와 --answer-file은 함께 줄 수 없다" >&2
+		exit 2
+	fi
 	# 설치는 /cdrom/orbivisor/orbivisor_*.deb를 찾는다. build-deb.sh가 만든 이름이어야 한다(전환 패키지는 새 설치에 필요 없어 받지 않는다).
 	case $(basename "$DEB") in
 	orbivisor_*_amd64.deb) ;;
@@ -56,7 +66,7 @@ parse_args() {
 		exit 2
 		;;
 	esac
-	for f in "$NETINST" "$DEB"; do
+	for f in "$NETINST" "$DEB" ${ANSWER:+"$ANSWER"}; do
 		if [ ! -f "$f" ]; then
 			echo "build-iso: 파일이 없다: $f" >&2
 			exit 1
@@ -101,6 +111,72 @@ verify_netinst() {
 		exit 1
 	fi
 	echo "build-iso: netinst SHA-256 확인 $got"
+}
+
+# answer_lines <answer.cfg>: 주석·빈 줄을 뺀 preseed 줄(<owner> <key> <type> <value>). CR(윈도 줄 끝)은 뗀다.
+answer_lines() {
+	awk '{ sub(/\r$/, "") } $1 !~ /^#/ && NF >= 2' "$1"
+}
+
+# answer_value <answer.cfg> <key>: 그 키의 값(넷째 칸부터, 마지막 줄)
+answer_value() {
+	answer_lines "$1" | awk -v k="$2" '$2 == k { v = ""; for (i = 4; i <= NF; i++) v = v (i > 4 ? " " : "") $i } END { print v }'
+}
+
+# check_answer_file <answer.cfg>: 운영자 응답 파일을 본다. 어기면 까닭을 쓰고 1로 끝낸다.
+# - 지울 디스크(partman-auto/disk)와 GRUB 디스크(grub-installer/bootdev)를 /dev/… 값으로 반드시 적는다: priority=critical에서는
+#   묻지 않으므로 설치기가 디스크를 고르거나 설치가 멈출 수 있다.
+# - root 비밀번호는 crypt 해시(passwd/root-password-crypted, $…$…)로만 받는다: 평문은 ISO를 가진 누구나 읽는다.
+# - preseed/include·include_command·run·late_command는 받지 않는다: orbivisor.cfg를 include하고 그 late_command가 Orbivisor를 설치한다.
+# - orbivisor.cfg가 정하는 키는 받지 않는다: include한 orbivisor.cfg가 나중에 읽혀 조용히 이기기 때문이다.
+# - 줄 잇기(\)는 받지 않는다: 검사가 키를 잘못 읽는다.
+check_answer_file() {
+	local keys key bad=0
+	keys=$(answer_lines "$1" | awk '{ print $2 }')
+	for key in partman-auto/disk grub-installer/bootdev; do
+		if [[ $(answer_value "$1" "$key") != /dev/?* ]]; then
+			echo "build-iso: $1 에 $key 값(d-i $key string /dev/...)이 없다 — 묻지 않는 설치는 디스크를 고르거나 멈춘다" >&2
+			bad=1
+		fi
+	done
+	if ! [[ $(answer_value "$1" passwd/root-password-crypted) =~ ^\$[0-9a-z]+\$[^[:space:]]+$ ]]; then
+		echo "build-iso: $1 에 root 비밀번호 해시(d-i passwd/root-password-crypted password \$6\$...)가 없다" >&2
+		bad=1
+	fi
+	if answer_lines "$1" | grep -q 'CHANGE\.ME'; then
+		echo "build-iso: $1 에 견본 값(CHANGE.ME)이 남아 있다 — mkpasswd -m sha-512로 만든 해시로 바꾼다" >&2
+		bad=1
+	fi
+	if grep -qE '^passwd/(root|user)-password(-again)?$' <<<"$keys"; then
+		echo "build-iso: $1 에 평문 비밀번호가 있다 — passwd/*-password-crypted(mkpasswd -m sha-512)로 바꾼다" >&2
+		bad=1
+	fi
+	if grep -qE '^preseed/(include|include_command|run|late_command)$' <<<"$keys"; then
+		echo "build-iso: $1 에 preseed/include·include_command·run·late_command를 쓸 수 없다(ISO가 orbivisor.cfg를 넣는다)" >&2
+		bad=1
+	fi
+	for key in $(answer_lines "$ISO_DIR/preseed/orbivisor.cfg" | awk '{ print $2 }'); do
+		if grep -qxF "$key" <<<"$keys"; then
+			echo "build-iso: $1 의 $key 는 ISO의 orbivisor.cfg가 정해 바꿀 수 없다 — 그 줄을 뺀다" >&2
+			bad=1
+		fi
+	done
+	if tr -d '\r' <"$1" | grep -q '\\$'; then
+		echo "build-iso: $1 에 줄 잇기(\\)가 있다 — 한 줄로 쓴다" >&2
+		bad=1
+	fi
+	[ "$bad" = 0 ] || exit 1
+}
+
+# write_answer <answer.cfg> <out>: 운영자 응답 파일 뒤에 orbivisor.cfg include를 붙인다(include한 파일이 나중에 읽혀
+# 같은 키면 orbivisor.cfg가 이긴다 — 파티션 방식·late_command는 바꿀 수 없다).
+write_answer() {
+	{
+		echo "# build-iso.sh --answer-file $(basename "$1")"
+		cat "$1"
+		echo
+		echo "d-i preseed/include string orbivisor.cfg"
+	} >"$2"
 }
 
 # patch_isolinux <tree> <커널 인자> <unattended 0|1>: BIOS 메뉴(vesamenu) 맨 위에 Orbivisor 항목을 기본으로 넣는다.
@@ -221,6 +297,9 @@ main() {
 		exit 1
 	fi
 	verify_netinst "$NETINST" "$ISO_DIR/debian.lock"
+	if [ -n "$ANSWER" ]; then
+		check_answer_file "$ANSWER"
+	fi
 
 	local tree args f new=() extract=() map=()
 	trap cleanup EXIT
@@ -253,6 +332,11 @@ main() {
 		cp "$ISO_DIR/preseed/unattended.cfg" "$ISO_DIR/preseed/orbivisor-ci-init.service" "$tree/preseed/"
 		new+=(preseed/unattended.cfg preseed/orbivisor-ci-init.service)
 		args=$UNATTENDED_ARGS
+	fi
+	if [ -n "$ANSWER" ]; then
+		write_answer "$ANSWER" "$tree/preseed/answer.cfg"
+		new+=(preseed/answer.cfg)
+		args=$ANSWER_ARGS
 	fi
 
 	# patch_grub이 원래 install 항목을 읽으므로 먼저 한다.
