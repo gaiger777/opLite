@@ -4141,6 +4141,26 @@
       "notEnough": "Needs {{needed}} places but only {{places}} have matching OSDs",
       "osdConfirm": "I understand that losing one node can lose data",
       "osdConfirmNeeded": "Confirm that the failure domain OSD can lose data with one node."
+    },
+    "latency": "Latency",
+    "recovery": {
+      "title": "Recovery",
+      "degraded": "{{pct}}% degraded",
+      "misplaced": "{{pct}}% misplaced",
+      "unfound": "{{n}} unfound objects",
+      "speed": "{{speed}}/s",
+      "eta": "about {{time}} left"
+    },
+    "time": {
+      "s": "{{n}}s",
+      "m": "{{n}} min",
+      "hm": "{{h}} h {{m}} min"
+    },
+    "nodeLoss": {
+      "prefix": "If one node is lost:",
+      "noRoom": "pools {{pools}} stay degraded because too few nodes are left for all copies.",
+      "full": "losing {{host}} would leave usage at about {{pct}}% after recovery, past the nearfull warning.",
+      "ok": "Losing one node leaves room to recover (losing {{host}} leaves usage at about {{pct}}%)."
     }
   },
   "downloads": {

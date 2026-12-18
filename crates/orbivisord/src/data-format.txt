@@ -408,3 +408,5 @@
 1 0c1e166ce265d2cd24e0043c7fdc551d17930f357750da33957c061ddb0c8296
 # 계획 130-4와 127-1을 합침 → 같은 번호
 1 d6fd35a00dac854b1b472d60401be44019ec95ee426bc1d710044ce8943ff18d
+# 계획 130-5: CephReport recovery(CephRecovery)·OsdReport commit/apply_latency_ms(없으면 빠짐) → 같은 번호
+1 4dcb8c27fb37de4fd0b0292e6ce445c8362aed38936f91c87412631d3848d65a

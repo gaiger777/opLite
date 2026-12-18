@@ -11833,6 +11833,48 @@ export interface components {
              */
             size?: number;
         };
+        /** @description `ceph status`의 `pgmap`에서 읽은 복구 진행(계획 130-5). 남은 것이 없으면 모두 0이다. */
+        CephRecovery: {
+            /**
+             * Format: int64
+             * @description 사본이 모자란 객체 사본 수와 그 분모(`degraded_objects`/`degraded_total`)
+             * @default 0
+             */
+            degraded_objects: number;
+            /**
+             * Format: int64
+             * @default 0
+             */
+            degraded_total: number;
+            /**
+             * Format: int64
+             * @description 자리를 옮겨야 하는 객체 사본 수와 그 분모
+             * @default 0
+             */
+            misplaced_objects: number;
+            /**
+             * Format: int64
+             * @default 0
+             */
+            misplaced_total: number;
+            /**
+             * Format: int64
+             * @description 지금 복구 속도
+             * @default 0
+             */
+            recovering_bytes_per_sec: number;
+            /**
+             * Format: int64
+             * @default 0
+             */
+            recovering_objects_per_sec: number;
+            /**
+             * Format: int64
+             * @description 어느 OSD에도 없는 객체(데이터 잃음)
+             * @default 0
+             */
+            unfound_objects: number;
+        };
         /** @description Ceph에서 읽은 클러스터 상태 */
         CephReport: {
             /**
@@ -11879,6 +11921,19 @@ export interface components {
              * @default 0
              */
             read_at: number;
+            /**
+             * @description 복구 진행(계획 130-5 — 예전 노드의 보고서에는 없어 0)
+             * @default {
+             *       "degraded_objects": 0,
+             *       "degraded_total": 0,
+             *       "misplaced_objects": 0,
+             *       "misplaced_total": 0,
+             *       "recovering_bytes_per_sec": 0,
+             *       "recovering_objects_per_sec": 0,
+             *       "unfound_objects": 0
+             *     }
+             */
+            recovery: components["schemas"]["CephRecovery"];
             /**
              * @default {
              *       "available_bytes": 0,
@@ -25406,8 +25461,15 @@ export interface components {
         OsdReport: {
             /** @description OSD의 public 주소(`osd metadata`의 `front_addr`, 계획 130) */
             addr?: string;
+            /** Format: int32 */
+            apply_latency_ms?: number;
             /** @description 장치 클래스(`hdd`, `ssd`, `nvme`) */
             class?: string;
+            /**
+             * Format: int32
+             * @description `ceph osd perf`의 commit·apply 지연(ms, 계획 130-5 — 못 읽으면 없음)
+             */
+            commit_latency_ms?: number;
             /** @description 노드의 장치(예: `/dev/sdb`) */
             device?: string;
             /** @default  */

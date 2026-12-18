@@ -591,7 +591,17 @@ Orbivisor 풀 링크, admin의 동작 단추 — 모니터·매니저·OSD·풀�
   - mon이 하나뿐이면 그 mon을 다시 켜는 동안 Ceph가 잠시 멈춘다(VM I/O도 잠시 멈춤). 큰 판(예: 18 → 19) 올리기는 저장소 주소부터
     바꿔야 하고, 끝난 뒤의 `ceph osd require-osd-release`는 사람이 한다. [노드 업그레이드](getting-started.md#업데이트)의
     `apt-get dist-upgrade`도 Ceph 꾸러미를 올리지만 데몬은 다시 켜지 않는다 — 그 뒤 `orbivisorctl ceph restart`로 다시 켠다.
-- **넣지 않은 것.** CephFS·RGW, 바깥 Ceph 넘겨받기, 장치 클래스별 CRUSH 규칙과 풀, 키 교체, Orbivisor 풀을 지울 때
+- **복구와 노드 장애 대비(계획 130-5).** 상태(웹·`orbivisorctl ceph status`)는 다음을 함께 보인다.
+  - **복구.** 사본이 모자라거나 자리를 옮길 객체가 있으면 "복구" 막대와 사본 모자람·자리 옮김 비율, 잃은 객체(unfound), 지금 속도,
+    **남은 시간**(남은 객체 ÷ 지금 초당 객체 — 속도가 바뀌면 달라지는 어림)을 보인다. CLI는 `recovery: 5.0% degraded (300/6000),
+    1.0% misplaced, 4.0MiB/s, about 3m left` 줄이다.
+  - **OSD 지연·사용률.** OSD 표의 "지연"은 `ceph osd perf`의 commit 지연(ms), 사용 칸에 비율(%)을 붙인다. `osd perf`를 못 읽으면 지연만
+    "—"이고 상태는 그대로 보인다. CLI `ceph osd list`의 `LATENCY` 칸.
+  - **노드 하나를 잃으면.** 웹 health 아래 한 줄: 원래 용량이 가장 큰 노드를 잃었을 때 다시 맞춘 뒤의 사용률(지금 쓴 양 ÷ 남은 up·in
+    OSD 용량)과, 사본·조각 수(풀 size, EC는 k+m)가 남은 노드 수보다 커서 다시 만들 자리가 없는 풀을 적는다. 사용률이 85%(Ceph 가득 참
+    경고) 이상이거나 그런 풀이 있으면 경고색, 아니면 "다시 맞출 자리가 있습니다"다. 장애 영역 host 기준의 어림이다(장애 영역 osd 풀은
+    남은 노드의 OSD로 다시 맞출 수 있다).
+- **넣지 않은 것.** CephFS·RGW, RBD 미러링 DR, 바깥 Ceph 넘겨받기, 키 교체, 랙 장애 영역, 이미 있는 풀의 정책 바꾸기, Orbivisor 풀을 지울 때
   Ceph 풀 지우기, Ceph 클러스터 지우기. 지금은 `ceph` 명령으로 손으로 한다(mon 노드의 `/etc/ceph`에 admin 키링이 있다).
 
 ## Ceph RBD 풀

@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 
 import { ApiError, call, useApi } from "@/api/client";
 import type {
+  CephRecovery,
   CephReport,
   CephStatusView,
   CephView,
@@ -124,6 +125,71 @@ export function pgSummary(pgs: PgReport): PgPart[] {
       percent: (count * 100) / pgs.total,
       clean: state === "active+clean",
     }));
+}
+
+/** 복구 진행(계획 130-5): 사본 모자람·자리 옮김 비율(%), 잃은 객체, 속도, 지금 속도로 센 남은 시간(초) */
+export interface RecoveryProgress {
+  degraded: number;
+  misplaced: number;
+  unfound: number;
+  bytesPerSec: number;
+  etaSec: number | null;
+}
+
+/** 남은 것이 없으면 null */
+export function recoveryProgress(r: CephRecovery | undefined): RecoveryProgress | null {
+  if (!r || (r.degraded_objects === 0 && r.misplaced_objects === 0 && r.unfound_objects === 0)) {
+    return null;
+  }
+  const pct = (n: number, total: number) => (total > 0 ? (n * 100) / total : 0);
+  return {
+    degraded: pct(r.degraded_objects, r.degraded_total),
+    misplaced: pct(r.misplaced_objects, r.misplaced_total),
+    unfound: r.unfound_objects,
+    bytesPerSec: r.recovering_bytes_per_sec,
+    etaSec:
+      r.recovering_objects_per_sec > 0
+        ? Math.ceil((r.degraded_objects + r.misplaced_objects) / r.recovering_objects_per_sec)
+        : null,
+  };
+}
+
+/** Ceph의 기본 가득 참 경고 비율(`mon_osd_nearfull_ratio`) */
+export const NEARFULL = 0.85;
+
+/**
+ * 노드 하나를 잃으면(계획 130-5): 가장 큰 노드를 잃었을 때 다시 맞춘 뒤의 사용률과, 사본·조각 수(풀 size, EC는 k+m)가 남은
+ * 노드 수보다 커서 다시 만들 자리가 없는 풀. OSD가 up인 호스트가 둘보다 적으면 null(한 노드뿐이면 따로 말하지 않는다).
+ */
+export interface NodeLoss {
+  /** 잃으면 가장 아픈(원래 용량이 가장 큰) 호스트 */
+  host: string;
+  /** 다시 맞춘 뒤의 사용률(0~1, 남은 용량이 없으면 Infinity) */
+  usedAfter: number;
+  /** 남은 노드로는 사본을 다 둘 수 없는 Ceph 풀 */
+  noRoom: string[];
+}
+
+export function nodeLoss(report: CephReport): NodeLoss | null {
+  const totals = new Map<string, number>();
+  for (const o of report.osds) {
+    if (o.up && o.in && o.host) {
+      totals.set(o.host, (totals.get(o.host) ?? 0) + o.total_bytes);
+    }
+  }
+  if (totals.size < 2) {
+    return null;
+  }
+  const [host, lost] = [...totals.entries()].sort(
+    (a, b) => b[1] - a[1] || a[0].localeCompare(b[0]),
+  )[0]!;
+  const total = [...totals.values()].reduce((a, b) => a + b, 0);
+  const left = total - lost;
+  return {
+    host,
+    usedAfter: left > 0 ? report.usage.used_bytes / left : Infinity,
+    noRoom: report.pools.filter((p) => (p.size ?? 0) > totals.size - 1).map((p) => p.name),
+  };
 }
 
 /** 새 풀의 기본 복제 수: min(3, OSD가 up인 호스트 수). 호스트가 없으면 1(서버가 거절한다) */

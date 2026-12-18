@@ -11,10 +11,14 @@ import { usePermissions } from "@/auth/usePermissions";
 import {
   CEPH_KEY,
   healthTone,
+  NEARFULL,
+  nodeLoss,
   osdHosts,
   pgSummary,
+  recoveryProgress,
   useCephStatus,
   type HealthTone,
+  type NodeLoss,
 } from "@/ceph/ceph";
 import { DaemonActions, OsdActions } from "@/ceph/lifecycle";
 import { ListPending } from "@/components/ListPending";
@@ -255,11 +259,41 @@ function Meter({ label, percent }: { label: string; percent: number }) {
   );
 }
 
+/** 남은 시간(초)을 짧게: 45초, 12분, 3시간 5분 */
+function duration(t: (key: string, o?: Record<string, unknown>) => string, sec: number): string {
+  if (sec < 60) {
+    return t("ceph.time.s", { n: sec });
+  }
+  if (sec < 3600) {
+    return t("ceph.time.m", { n: Math.floor(sec / 60) });
+  }
+  return t("ceph.time.hm", { h: Math.floor(sec / 3600), m: Math.floor((sec % 3600) / 60) });
+}
+
+/** "노드 하나를 잃으면" 한 줄(계획 130-5): 다시 만들 자리가 없는 풀, 가득 참에 닿는 사용률, 아니면 견딘다 */
+function NodeLossLine({ loss }: { loss: NodeLoss }) {
+  const { t } = useTranslation();
+  const after = Number.isFinite(loss.usedAfter) ? Math.round(loss.usedAfter * 100) : 100;
+  const problems = [
+    loss.noRoom.length > 0 && t("ceph.nodeLoss.noRoom", { pools: loss.noRoom.join(", ") }),
+    loss.usedAfter >= NEARFULL && t("ceph.nodeLoss.full", { host: loss.host, pct: after }),
+  ].filter((p): p is string => !!p);
+  return (
+    <p className={cn("text-sm", problems.length > 0 ? "text-warning-fg" : "text-muted-foreground")}>
+      {problems.length > 0
+        ? `${t("ceph.nodeLoss.prefix")} ${problems.join(" ")}`
+        : t("ceph.nodeLoss.ok", { host: loss.host, pct: after })}
+    </p>
+  );
+}
+
 function Report({ report, admin }: { report: Status; admin: boolean }) {
   const { t } = useTranslation();
   const tone = healthTone(report.health.status);
   const hosts = osdHosts(report);
   const pgs = pgSummary(report.pgs);
+  const recovery = recoveryProgress(report.recovery);
+  const loss = nodeLoss(report);
   const usage = report.usage;
   const up = report.osds.filter((o) => o.up).length;
   const inside = report.osds.filter((o) => o.in).length;
@@ -284,6 +318,7 @@ function Report({ report, admin }: { report: Status; admin: boolean }) {
             ))}
           </ul>
         )}
+        {loss && <NodeLossLine loss={loss} />}
       </section>
       <section className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <div className="flex flex-col gap-2">
@@ -376,6 +411,30 @@ function Report({ report, admin }: { report: Status; admin: boolean }) {
               ))}
             </ul>
           )}
+          {recovery && (
+            <>
+              <h2 className="font-medium">{t("ceph.recovery.title")}</h2>
+              <div className="flex items-center gap-2 text-sm">
+                <Meter
+                  label={t("ceph.recovery.title")}
+                  percent={Math.round((100 - recovery.degraded) * 10) / 10}
+                />
+                <span className="text-warning-fg">
+                  {[
+                    t("ceph.recovery.degraded", { pct: recovery.degraded.toFixed(1) }),
+                    t("ceph.recovery.misplaced", { pct: recovery.misplaced.toFixed(1) }),
+                    recovery.unfound > 0 && t("ceph.recovery.unfound", { n: recovery.unfound }),
+                    recovery.bytesPerSec > 0 &&
+                      t("ceph.recovery.speed", { speed: formatBytes(recovery.bytesPerSec) }),
+                    recovery.etaSec !== null &&
+                      t("ceph.recovery.eta", { time: duration(t, recovery.etaSec) }),
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </span>
+              </div>
+            </>
+          )}
         </div>
       </section>
       <section className="flex flex-col gap-2">
@@ -390,6 +449,7 @@ function Report({ report, admin }: { report: Status; admin: boolean }) {
               <TableHead>{t("ceph.class")}</TableHead>
               <TableHead>{t("common.state")}</TableHead>
               <TableHead>{t("ceph.used")}</TableHead>
+              <TableHead>{t("ceph.latency")}</TableHead>
               {admin && (
                 <TableHead>
                   <span className="sr-only">{t("vms.actions")}</span>
@@ -400,7 +460,7 @@ function Report({ report, admin }: { report: Status; admin: boolean }) {
           <TableBody>
             {hosts.length === 0 && (
               <TableRow>
-                <TableCell colSpan={admin ? 6 : 5} className="text-center text-muted-foreground">
+                <TableCell colSpan={admin ? 7 : 6} className="text-center text-muted-foreground">
                   {t("ceph.noOsds")}
                 </TableCell>
               </TableRow>
@@ -408,7 +468,7 @@ function Report({ report, admin }: { report: Status; admin: boolean }) {
             {hosts.map((h) => (
               <Fragment key={h.host}>
                 <TableRow>
-                  <TableCell colSpan={admin ? 6 : 5} className="bg-muted/50 font-medium">
+                  <TableCell colSpan={admin ? 7 : 6} className="bg-muted/50 font-medium">
                     {t("ceph.host", { host: h.host, up: h.up, total: h.osds.length })}
                   </TableCell>
                 </TableRow>
@@ -429,8 +489,11 @@ function Report({ report, admin }: { report: Status; admin: boolean }) {
                     </TableCell>
                     <TableCell>
                       {o.total_bytes > 0
-                        ? `${formatBytes(o.used_bytes)} / ${formatBytes(o.total_bytes)}`
+                        ? `${formatBytes(o.used_bytes)} / ${formatBytes(o.total_bytes)} (${Math.round((o.used_bytes * 100) / o.total_bytes)}%)`
                         : "—"}
+                    </TableCell>
+                    <TableCell>
+                      {o.commit_latency_ms === undefined ? "—" : `${o.commit_latency_ms} ms`}
                     </TableCell>
                     {admin && (
                       <TableCell className="text-right">

@@ -74,6 +74,7 @@ export type CephReport = Schemas["CephReport"];
 export type CephStatusView = Schemas["CephStatusView"];
 export type OsdReport = Schemas["OsdReport"];
 export type PgReport = Schemas["PgReport"];
+export type CephRecovery = Schemas["CephRecovery"];
 export type NodeDisk = Schemas["NodeDisk"];
 export type Folder = Schemas["Resource_FolderSpec_FolderStatus"];
 export type FolderKind = Schemas["FolderKind"];
