@@ -812,8 +812,9 @@ fn recovery_line(r: &CephRecovery) -> Option<String> {
     if r.unfound_objects > 0 {
         line.push_str(&format!(", {} unfound", r.unfound_objects));
     }
-    if r.recovering_objects_per_sec > 0 {
-        let left = (r.degraded_objects + r.misplaced_objects) / r.recovering_objects_per_sec;
+    if let Some(left) =
+        (r.degraded_objects + r.misplaced_objects).checked_div(r.recovering_objects_per_sec)
+    {
         line.push_str(&format!(
             ", {}/s, about {} left",
             bytes(&r.recovering_bytes_per_sec.into()),
