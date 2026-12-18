@@ -633,7 +633,7 @@ pub(crate) async fn begin_standby(
             format!("node {:?} is no longer active", node.name),
         ));
     }
-    let task = match crate::drain::start_drain(state, &node.id.to_string()).await {
+    let task = match crate::drain::start_drain(state, &node.id.to_string(), false).await {
         Ok(task) => task,
         Err(e) => {
             let why = e.message.clone();

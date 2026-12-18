@@ -10,6 +10,7 @@ import { CEPH_KEY, diskChoice } from "@/ceph/ceph";
 import { useNodeDisks } from "@/ceph/disks";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { RowActions, useOpener } from "@/components/RowActions";
+import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
@@ -230,6 +231,51 @@ export function DaemonActions({
           await queryClient.invalidateQueries({ queryKey: CEPH_KEY });
         }}
       />
+    </>
+  );
+}
+
+/**
+ * 화면 머리의 "차례로 다시 시작"(계획 130-3): Ceph 데몬을 한 노드씩 다시 켠다(모니터 → 매니저 → OSD, OSD 노드는 noout을 걸고
+ * PG가 모두 active+clean이 될 때까지). 꾸러미도 새 판으로 올릴 수 있다.
+ */
+export function CephRestartButton() {
+  const { t } = useTranslation();
+  const queryClient = useQueryClient();
+  const [open, setOpen] = useState(false);
+  const [upgrade, setUpgrade] = useState(false);
+  const upgradeId = useId();
+  return (
+    <>
+      <Button variant="outline" onClick={() => setOpen(true)}>
+        {t("ceph.restart.button")}
+      </Button>
+      <ConfirmDialog
+        open={open}
+        onOpenChange={(v) => {
+          setOpen(v);
+          if (!v) setUpgrade(false);
+        }}
+        title={t("ceph.restart.title")}
+        description={t("ceph.restart.text")}
+        confirmLabel={t(upgrade ? "ceph.restart.confirmUpgrade" : "ceph.restart.confirm")}
+        onConfirm={async () => {
+          const task = await call(api.POST("/ceph/restart", { body: { upgrade } }));
+          trackTask(task, t(upgrade ? "ceph.restart.taskUpgrade" : "ceph.restart.task"));
+          await queryClient.invalidateQueries({ queryKey: CEPH_KEY });
+        }}
+      >
+        <div className="flex items-start gap-2">
+          <Checkbox
+            id={upgradeId}
+            checked={upgrade}
+            onCheckedChange={(v) => setUpgrade(v === true)}
+          />
+          <Label htmlFor={upgradeId} className="leading-snug">
+            {t("ceph.restart.upgrade")}
+          </Label>
+        </div>
+      </ConfirmDialog>
     </>
   );
 }

@@ -492,6 +492,7 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(ceph::replace_osd))
         .routes(routes!(ceph::remove_mon))
         .routes(routes!(ceph::remove_mgr))
+        .routes(routes!(ceph::restart_ceph))
         .routes(routes!(ceph::create_ceph_pool))
         .routes(routes!(ceph::install_client))
         .routes(routes!(r::list_pools, r::create_pool))

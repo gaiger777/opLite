@@ -5,6 +5,7 @@ import { useSearchParams } from "react-router";
 import { usePermissions } from "@/auth/usePermissions";
 import { useCeph } from "@/ceph/ceph";
 import { CephStatusView } from "@/ceph/CephStatusView";
+import { CephRestartButton } from "@/ceph/lifecycle";
 import { EmptyState } from "@/components/EmptyState";
 import { ListPending } from "@/components/ListPending";
 import { PageHeader } from "@/components/PageHeader";
@@ -34,11 +35,12 @@ export function CephPage() {
         help="ceph"
         intro={t("help.ceph.intro")}
         actions={
-          // 설정 전에만: 세우기를 연다
-          admin &&
-          ceph.data === null &&
-          !inWizard &&
-          !opened && <Button onClick={() => setOpened(true)}>{t("ceph.empty.start")}</Button>
+          // 설정 전에는 세우기를 열고, 준비된 뒤에는 데몬 차례 재시작(계획 130-3)
+          admin && !inWizard && ceph.data === null && !opened ? (
+            <Button onClick={() => setOpened(true)}>{t("ceph.empty.start")}</Button>
+          ) : admin && !inWizard && ceph.data?.phase === "ready" ? (
+            <CephRestartButton />
+          ) : null
         }
       />
       {ceph.data === undefined ? (

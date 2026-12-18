@@ -15,7 +15,7 @@ use orbivisor_driver::ceph::{
     CONF_MARK, CephHost, CephOptions, CephPaths, CmdOutput, DAEMON_PACKAGES, FakeRunner,
 };
 use orbivisor_types::ceph::{
-    CEPH_NAME, CephKeys, CephMon, CephPending, CephPhase, CephSpec, CephStatus,
+    CEPH_NAME, CephKeys, CephMon, CephNoout, CephPending, CephPhase, CephSpec, CephStatus,
 };
 use orbivisor_types::node::{NodeSpec, NodeStatus};
 use orbivisor_types::resource::{Kind, Resource};
@@ -1088,4 +1088,100 @@ async fn removing_a_monitor_and_a_manager() {
     assert_eq!(h.count("ceph --connect-timeout 10 auth del mgr.node1"), 1);
     assert_eq!(c.ceph().mgrs, vec![Uuid::nil()]);
     assert!(!h.path("etc/ceph/ceph.client.admin.keyring").exists());
+}
+
+/// 계획 130-3 차례 재시작(이 노드 하나가 mon·mgr·OSD 노드): 꾸러미를 한 번 올리고 mon → mgr → (noout 걸고) OSD 차례로 다시
+/// 켜고 noout을 푼다. 유지보수로 Orbivisor가 건 noout은 풀지 않는다. 끝나면 판을 적는다.
+#[tokio::test]
+async fn rolling_restart_goes_daemon_by_daemon() {
+    let c = Ceph::start().await;
+    let h = &c.host;
+    let me = c.env.node;
+    let fixture = |name: &str| {
+        std::fs::read(format!("../orbivisor-driver/src/ceph/fixtures/{name}")).unwrap()
+    };
+    for (cmd, file) in [
+        ("status", "status-ok.json"),
+        ("mgr dump", "mgr-dump.json"),
+        ("osd tree", "osd-tree.json"),
+        ("osd df", "osd-df.json"),
+        ("df", "df.json"),
+        ("osd metadata", "osd-metadata.json"),
+        ("osd pool ls detail", "pool-ls-detail.json"),
+    ] {
+        h.fake.reply(
+            &format!("ceph --connect-timeout 10 {cmd}"),
+            CmdOutput::ok(fixture(file)),
+        );
+    }
+    h.fake.reply(
+        "ceph --connect-timeout 10 quorum_status",
+        CmdOutput::ok(
+            r#"{"quorum_names":["node1"],"monmap":{"mons":[{"name":"node1","public_addrs":{"addrvec":[{"type":"v2","addr":"127.0.0.1:3300"}]}}]}}"#,
+        ),
+    );
+    h.fake.reply(
+        "ceph-volume lvm list --format json",
+        CmdOutput::ok(fixture("ceph-volume-list.json")),
+    );
+    h.fake.reply(
+        &format!(
+            "ceph --conf {} --id orbivisor --connect-timeout 10 osd tree",
+            h.path("etc/orbivisor/ceph/ceph.conf").display()
+        ),
+        CmdOutput::ok(OSD_TREE),
+    );
+    h.fake.reply(
+        "ceph --version",
+        CmdOutput::ok("ceph version 19.2.7 (0000) squid (stable)\n"),
+    );
+    let mut ready = c.ready();
+    ready.mons = vec![mon(me, "node1", "127.0.0.1")];
+    ready.mgrs = vec![me];
+    ready.osd_nodes = vec![me];
+    let id = c.create(ready.clone()).await;
+    let task = c
+        .run(TaskOp::CephRollingRestart { upgrade: true }, id)
+        .await;
+    assert_eq!(state(&task), "succeeded", "{task}");
+    let steps = |calls: Vec<String>| -> Vec<String> {
+        calls
+            .into_iter()
+            .filter(|c| {
+                c.starts_with("systemctl restart")
+                    || c.contains("noout")
+                    || c.starts_with("apt-get install")
+            })
+            .collect()
+    };
+    assert_eq!(
+        steps(h.fake.calls()),
+        [
+            "apt-get install -y -q --only-upgrade ceph-mon ceph-mgr ceph-osd ceph-volume ceph-common",
+            "systemctl restart ceph-mon@node1",
+            "systemctl restart ceph-mgr@node1",
+            "ceph --connect-timeout 10 osd set-group noout node1",
+            "systemctl restart ceph-osd@0",
+            "ceph --connect-timeout 10 osd unset-group noout node1",
+        ]
+    );
+    assert_eq!(c.ceph().release.as_deref(), Some("19.2.7 squid"));
+
+    // 유지보수로 건 noout은 그대로 둔다.
+    let mut kept = ready;
+    kept.noout = vec![CephNoout {
+        node: me,
+        host: "node1".into(),
+    }];
+    let before = h.count("ceph --connect-timeout 10 osd unset-group");
+    c.env
+        .cluster
+        .update_status::<CephSpec>(id, &kept)
+        .await
+        .unwrap();
+    let task = c
+        .run(TaskOp::CephRollingRestart { upgrade: false }, id)
+        .await;
+    assert_eq!(state(&task), "succeeded", "{task}");
+    assert_eq!(h.count("ceph --connect-timeout 10 osd unset-group"), before);
 }

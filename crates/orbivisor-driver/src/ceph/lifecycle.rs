@@ -41,6 +41,21 @@ impl CephHost {
                     .await?;
                 Ok(ok(String::new()))
             }
+            CephAdminOp::OsdOkToStop { ids } => {
+                if ids.is_empty() {
+                    return Ok(ok(String::new()));
+                }
+                let ids: Vec<String> = ids.iter().map(u32::to_string).collect();
+                let mut args = vec!["osd", "ok-to-stop"];
+                args.extend(ids.iter().map(String::as_str));
+                self.check(&args).await
+            }
+            CephAdminOp::MonOkToStop { name } => {
+                if !super::maintenance::valid_ceph_name(name) {
+                    return Err(CephError::Command(format!("invalid monitor name {name:?}")));
+                }
+                self.check(&["mon", "ok-to-stop", name]).await
+            }
         }
     }
 

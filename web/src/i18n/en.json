@@ -604,7 +604,9 @@
       "vm-decrypt": "Remove encryption from {{target}}",
       "backup-api-session": "External backup session for {{target}}",
       "volume-move": "Move volume {{target}} to {{pool}}",
-      "vm-batch-create": "Create VMs from {{target}}"
+      "vm-batch-create": "Create VMs from {{target}}",
+      "ceph-rolling-restart": "Ceph rolling restart",
+      "ceph-node-restart": "Restart Ceph on {{node}}"
     },
     "progress": {
       "copyingDisks": "Copying disks {{percent}}% ({{done}}/{{total}} GiB)",
@@ -649,7 +651,13 @@
       "removing-monitor": "Removing the monitor",
       "stopping-monitor": "Stopping the monitor",
       "stopping-manager": "Stopping the manager",
-      "removing-manager": "Removing the manager"
+      "removing-manager": "Removing the manager",
+      "upgrading-packages": "Upgrading packages",
+      "restarting-mon": "Restarting the monitor",
+      "restarting-mgr": "Restarting the manager",
+      "restarting-osds": "Restarting OSDs",
+      "waiting-for-clean": "Waiting for clean PGs",
+      "setting-noout": "Setting noout"
     },
     "sdnStage": {
       "checking": "Checking the node",
@@ -820,7 +828,9 @@
       "volume-snapshot-delete": "Delete volume snapshot",
       "volume-copy": "Copy volume",
       "ha-check-observe": "HA check observed",
-      "volume-move": "Move volume"
+      "volume-move": "Move volume",
+      "ceph-rolling-restart": "Ceph rolling restart",
+      "ceph-node-restart": "Restart Ceph on a node"
     },
     "took": "Took",
     "filter": {
@@ -2894,7 +2904,8 @@
       "serving_one": "Answering on {{count}} VM tap",
       "serving_other": "Answering on {{count}} VM taps",
       "hint": "Gives each NIC on a bridge or VXLAN network with a DHCP subnet its assigned address, only on that VM's tap."
-    }
+    },
+    "cephForce": "Go ahead even though Ceph says this node should not stop now (data being recovered may be short of copies for a while)"
   },
   "accounts": {
     "currentPassword": "Current password",
@@ -4044,7 +4055,18 @@
       "title": "No Ceph cluster",
       "admin": "Step by step, join the empty disks of three nodes into one storage every node uses. Orbivisor installs and runs Ceph on the nodes.",
       "start": "Start the Ceph setup"
-    }
+    },
+    "restart": {
+      "button": "Rolling restart",
+      "title": "Restart the Ceph daemons one node at a time?",
+      "text": "Monitors, then managers, then OSDs restart one node at a time. After a monitor, it waits until every monitor is in quorum; for an OSD node it sets noout and waits until every PG is active+clean before moving on.",
+      "upgrade": "Also upgrade the packages from the repository (on each node before its restart)",
+      "confirm": "Restart",
+      "confirmUpgrade": "Upgrade and restart",
+      "task": "Ceph rolling restart",
+      "taskUpgrade": "Ceph upgrade and rolling restart"
+    },
+    "noout": "noout (maintenance)"
   },
   "downloads": {
     "open": "Download from URL",
