@@ -579,11 +579,18 @@ mod tests {
                 .expect("a leader")
         }
 
+        /// 리더가 자기 임기의 빈 엔트리까지 적용하기를 기다린다. 그래야 그 앞의 첫 멤버십이 커밋되어, 바로 이은 멤버십
+        /// 변경(`add_learner`)이 "already undergoing a configuration change"에 걸리지 않는다.
         async fn settled_leader(&self) -> NodeId {
             wait_until("a leader", || {
-                self.voters
-                    .values()
-                    .any(|c| c.members().leader == Some(c.id()))
+                self.voters.values().any(|c| {
+                    c.members().leader == Some(c.id())
+                        && c.raft().is_some_and(|r| {
+                            let m = r.metrics().borrow().clone();
+                            m.last_applied
+                                .is_some_and(|l| l.leader_id.term == m.current_term)
+                        })
+                })
             })
             .await;
             self.leader().id()
