@@ -274,6 +274,8 @@ pub struct CephReport {
     /// up OSD가 하나 이상 있는 호스트 수
     pub osd_hosts_up: u32,
     pub pgs: PgReport,
+    /// 복구 진행(계획 130-5 — 예전 노드의 보고서에는 없어 0)
+    pub recovery: CephRecovery,
     pub usage: Usage,
     pub pools: Vec<PoolReport>,
     /// 읽은 시각(유닉스 초)
@@ -354,6 +356,13 @@ pub struct OsdReport {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub node: Option<String>,
+    /// `ceph osd perf`의 commit·apply 지연(ms, 계획 130-5 — 못 읽으면 없음)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub commit_latency_ms: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub apply_latency_ms: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -363,6 +372,24 @@ pub struct PgReport {
     pub total: u64,
     /// 상태(`active+clean` 등)와 그 PG 수
     pub states: Vec<(String, u64)>,
+}
+
+/// `ceph status`의 `pgmap`에서 읽은 복구 진행(계획 130-5). 남은 것이 없으면 모두 0이다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(default)]
+pub struct CephRecovery {
+    /// 사본이 모자란 객체 사본 수와 그 분모(`degraded_objects`/`degraded_total`)
+    pub degraded_objects: u64,
+    pub degraded_total: u64,
+    /// 자리를 옮겨야 하는 객체 사본 수와 그 분모
+    pub misplaced_objects: u64,
+    pub misplaced_total: u64,
+    /// 어느 OSD에도 없는 객체(데이터 잃음)
+    pub unfound_objects: u64,
+    /// 지금 복구 속도
+    pub recovering_bytes_per_sec: u64,
+    pub recovering_objects_per_sec: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]

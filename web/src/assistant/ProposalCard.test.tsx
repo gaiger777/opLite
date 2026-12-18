@@ -353,7 +353,7 @@ describe("server warnings by code", () => {
       "HaCheck ping: when this check fails the cluster will power a node off (fencing) — it is not in observe mode.",
     );
     expect(warningText(ko, acts)).toBe(
-      "HaCheck ping: 이 검사가 실패하면 클러스터가 노드의 전원을 끕니다(펜싱) — 관찰 모드가 아닙니다.",
+      "HaCheck ping: 이 검사가 실패하면 클러스터가 노드의 전원을 끕니다(강제 차단) — 관찰 모드가 아닙니다.",
     );
     const already = { code: "already_in_state", params: { power: "stopped" }, message: "m" };
     expect(warningText(ko, already)).toBe(

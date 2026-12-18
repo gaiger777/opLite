@@ -8,10 +8,12 @@ import {
   healthTone,
   isManagedPool,
   monWarning,
+  nodeLoss,
   osdHosts,
   pgSummary,
   poolEstimate,
   publicNetworkFor,
+  recoveryProgress,
   sameNodePath,
   sizeWarning,
 } from "@/ceph/ceph";
@@ -167,4 +169,46 @@ it("estimates the usable space and the node failures a pool survives", () => {
     serving: 0,
     durable: 0,
   });
+});
+
+it("shows recovery progress and time left at the current speed", () => {
+  const none = {
+    degraded_objects: 0,
+    degraded_total: 600,
+    misplaced_objects: 0,
+    misplaced_total: 600,
+    unfound_objects: 0,
+    recovering_bytes_per_sec: 0,
+    recovering_objects_per_sec: 0,
+  };
+  expect(recoveryProgress(none)).toBeNull();
+  expect(recoveryProgress(undefined)).toBeNull();
+  expect(
+    recoveryProgress({
+      ...none,
+      degraded_objects: 30,
+      misplaced_objects: 6,
+      recovering_bytes_per_sec: 1048576,
+      recovering_objects_per_sec: 4,
+    }),
+  ).toEqual({ degraded: 5, misplaced: 1, unfound: 0, bytesPerSec: 1048576, etaSec: 9 });
+  expect(recoveryProgress({ ...none, degraded_objects: 1 })?.etaSec).toBeNull();
+});
+
+it("says what losing the biggest node would do", () => {
+  // node-a·node-b에 up·in OSD가 20 GiB씩, 3 GiB 사용, 풀은 size 2
+  expect(nodeLoss(CEPH_STATUS)).toEqual({
+    host: "node-a",
+    usedAfter: 3221225472 / 21474836480,
+    noRoom: [".mgr", "vmpool"],
+  });
+  const one = { ...CEPH_STATUS, osds: CEPH_STATUS.osds.filter((o) => o.host === "node-a") };
+  expect(nodeLoss(one)).toBeNull();
+  const third = { ...CEPH_STATUS.osds[0]!, id: 9, host: "node-c" };
+  const full = {
+    ...CEPH_STATUS,
+    osds: [...CEPH_STATUS.osds, third],
+    usage: { ...CEPH_STATUS.usage, used_bytes: 40 * 2 ** 30 },
+  };
+  expect(nodeLoss(full)).toMatchObject({ noRoom: [], usedAfter: 1 });
 });

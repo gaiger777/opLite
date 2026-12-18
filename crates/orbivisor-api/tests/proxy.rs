@@ -111,6 +111,17 @@ async fn failed_logins(audit: &AuditLog, n: usize) -> Vec<AuditEntry> {
 #[tokio::test]
 async fn forwarded_for_is_the_client_only_behind_a_trusted_proxy() {
     let env = Env::start().await;
+    // 여기서 보는 것은 주소마다의 로그인 제한이다. 계정 잠금(계획 127 — 주소와 상관없이 계정마다 센다)은 끈다.
+    let (status, body) = env
+        .admin()
+        .await
+        .patch(
+            "/settings",
+            json!({ "passwords": { "lockout_threshold": 0 } }),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
     let (trusting, trusting_audit) = serve(&env, "trusting", &["127.0.0.0/8"]).await;
     let (plain, plain_audit) = serve(&env, "plain", &[]).await;
     // 클라이언트가 지어낸 왼쪽 항목은 믿지 않는다.

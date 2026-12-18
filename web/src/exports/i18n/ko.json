@@ -32,7 +32,7 @@
       "hwVersion": "하드웨어 버전",
       "hwVersionHint": "받는 VMware가 열 수 있는 가상 하드웨어 버전(7–21)입니다. 14는 ESXi 6.7 이상에서 열립니다.",
       "keepMacs": "MAC 주소 그대로",
-      "keepMacsHint": "켜 두면 네트워크 카드의 MAC 주소를 그대로 씁니다. 끄면 받는 제품이 새 MAC을 정합니다.",
+      "keepMacsHint": "켜 두면 NIC의 MAC 주소를 그대로 씁니다. 끄면 받는 제품이 새 MAC을 정합니다.",
       "started": "{{name}}을(를) 내보냅니다.",
       "errors": {
         "pool": "풀을 고르세요.",

@@ -361,7 +361,7 @@
     "vmAction": {
       "start": "켜기",
       "stop": "끄기",
-      "reboot": "다시 시작",
+      "reboot": "재시작",
       "hotplug": "켠 채로 장치 붙이기"
     },
     "system": {
@@ -369,7 +369,7 @@
         "fold": "겹친 경보 규칙 {{key}} 걷기 — 기본 규칙이 같은 일을 함"
       },
       "placement": {
-        "move": "균형 조정기의 자동 옮기기 — VM {{key}}"
+        "move": "최적 배치의 자동 옮기기 — VM {{key}}"
       },
       "cpu": {
         "baseline": "클러스터 CPU 기준 바뀜({{key}})"
@@ -382,8 +382,8 @@
         "mig-layout": "노드 {{key}}: GPU의 MIG 배치를 바꿈"
       },
       "audit": {
-        "chain-started": "감사 기록 해시 사슬 시작",
-        "chain-broken": "감사 기록 해시 사슬 깨짐 — 변조 의심",
+        "chain-started": "감사 로그 해시 사슬 시작",
+        "chain-broken": "감사 로그 해시 사슬 깨짐 — 변조 의심",
         "dropped": "감사 항목 버림(쓰기 밀림)",
         "suppressed": "인증 없는 요청 줄여 적음"
       },

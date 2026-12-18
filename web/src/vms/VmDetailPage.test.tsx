@@ -399,12 +399,12 @@ it("says when the balancer does not move the VM", async () => {
   mockLists({ vm: [web, pinned], node: [NODE] });
   const { unmount } = renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/pinned" });
   expect(await screen.findByRole("heading", { name: "pinned" })).toBeInTheDocument();
-  expect(summary("Automatic moves")).toHaveTextContent("Excluded (pinned)");
+  expect(summary("Optimal placement")).toHaveTextContent("Excluded");
   unmount();
   // 고정하지 않은 VM에는 그 줄이 없다.
   renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/web" });
   expect(await screen.findByRole("heading", { name: "web" })).toBeInTheDocument();
-  expect(screen.queryByText("Automatic moves", { selector: "dt" })).not.toBeInTheDocument();
+  expect(screen.queryByText("Optimal placement", { selector: "dt" })).not.toBeInTheDocument();
 });
 
 it("shows the running hardware, what was added while running and what waits for a restart", async () => {
@@ -450,7 +450,7 @@ it("shows the running hardware, what was added while running and what waits for 
   expect(
     screen.getByText("7 more devices can be added while running (1/8 used)"),
   ).toBeInTheDocument();
-  const pending = screen.getByRole("list", { name: "Applies at the next power cycle" });
+  const pending = screen.getByRole("list", { name: "Changes applied after restart" });
   expect(
     within(pending)
       .getAllByRole("listitem")
@@ -777,11 +777,15 @@ describe("install media", () => {
       screen.getByText("user orbi, 1 SSH key, password set, nic0 10.0.0.5/24 gw 10.0.0.1"),
     ).toBeInTheDocument();
     expect(screen.getByText("instance iid-0123456789abcdef")).toBeInTheDocument();
-    expect(screen.getByText("Changed settings apply at the next restart.")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Changed settings apply at the next power cycle (Reboot, or Stop and Start), not at a reboot inside the guest.",
+      ),
+    ).toBeInTheDocument();
     // 보류 목록(하드웨어 탭)은 CD-ROM 드라이브 번호를 넣어 보인다.
     await userEvent.click(screen.getByRole("tab", { name: "Hardware" }));
     expect(screen.getByText("disk0, cdrom0, cdrom1")).toBeInTheDocument();
-    const pending = screen.getByRole("list", { name: "Applies at the next power cycle" });
+    const pending = screen.getByRole("list", { name: "Changes applied after restart" });
     expect(pending).toHaveTextContent("Boot order of CD-ROM drive 1");
     expect(pending).toHaveTextContent("First-boot setup");
   });

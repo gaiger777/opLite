@@ -672,11 +672,11 @@ function editApp(app: ReturnType<typeof vm>, section = "general") {
   return bodies;
 }
 
-it("pins a running VM so the balancer does not move it", async () => {
+it("pins a running VM so optimal placement does not move it", async () => {
   const bodies = editApp(vm("app", "running"));
   const user = userEvent.setup();
   // 실행 중에도 바꿀 수 있다(장치 변화 없음).
-  const pinned = await screen.findByRole("switch", { name: "Not moved by the balancer" });
+  const pinned = await screen.findByRole("switch", { name: "Excluded from optimal placement" });
   expect(pinned).toBeEnabled();
   expect(pinned).not.toBeChecked();
   await user.click(pinned);
@@ -689,7 +689,7 @@ it("unpins a VM without sending placement", async () => {
   const app = vm("app", "running");
   const bodies = editApp({ ...app, spec: { ...app.spec, placement: { pinned: true } } });
   const user = userEvent.setup();
-  const pinned = await screen.findByRole("switch", { name: "Not moved by the balancer" });
+  const pinned = await screen.findByRole("switch", { name: "Excluded from optimal placement" });
   expect(pinned).toBeChecked();
   await user.click(pinned);
   await user.click(screen.getByRole("button", { name: "Save" }));
@@ -822,7 +822,7 @@ it("asks to restart a VM started without hotplug before changing its devices", a
   renderPage(<VmEditPage />, { path: "/vms/:name/edit", url: "/vms/web/edit?section=nics" });
   expect(
     await screen.findByText(
-      "This VM was started without room for adding devices. Restart it once to attach or detach disks and interfaces while running.",
+      "This VM was started without hotplug slots (by an older version or during a cluster upgrade). Power cycle it once (Reboot, or Stop and Start) to attach or detach disks and NICs while it runs.",
     ),
   ).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Add an interface" })).not.toBeInTheDocument();
@@ -831,7 +831,9 @@ it("asks to restart a VM started without hotplug before changing its devices", a
   expect(screen.queryByRole("button", { name: "Attach a volume" })).not.toBeInTheDocument();
   // vCPU 코어와 메모리는 그대로 고칠 수 있다.
   await showSection("General");
-  expect(screen.getByText(/within the maximums apply right away/)).toBeInTheDocument();
+  expect(
+    screen.getByText(/Applied right away while running: vCPU cores and memory/),
+  ).toBeInTheDocument();
   expect(screen.getByLabelText("vCPU cores")).toBeEnabled();
   expect(screen.getByLabelText("Maximum vCPUs")).toBeEnabled();
 });

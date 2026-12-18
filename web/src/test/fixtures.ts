@@ -682,6 +682,15 @@ export const CEPH_STATUS: CephStatusView = {
       ["active+clean", 120],
     ],
   },
+  recovery: {
+    degraded_objects: 0,
+    degraded_total: 0,
+    misplaced_objects: 0,
+    misplaced_total: 0,
+    unfound_objects: 0,
+    recovering_bytes_per_sec: 0,
+    recovering_objects_per_sec: 0,
+  },
   usage: { total_bytes: 85899345920, used_bytes: 3221225472, available_bytes: 82678120448 },
   pools: [
     {

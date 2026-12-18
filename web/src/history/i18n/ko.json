@@ -150,7 +150,7 @@
       "cpu.max_vcpus": "최대 vCPU",
       "cpu.flags": "CPU 플래그",
       "disks": "디스크",
-      "nics": "네트워크 카드(NIC)",
+      "nics": "NIC",
       "cdroms": "CD-ROM",
       "power": "전원",
       "node": "노드",

@@ -6,7 +6,7 @@ use std::io::{BufRead, Write};
 
 use anyhow::{Context, bail};
 use clap::{Args, Subcommand};
-use orbivisor_types::ceph::{CephReport, CephStatusView, DiskState, NodeDisk};
+use orbivisor_types::ceph::{CephRecovery, CephReport, CephStatusView, DiskState, NodeDisk};
 use serde_json::{Value, json};
 
 use crate::client::{CEPH_WAIT, Client, seg};
@@ -224,7 +224,9 @@ const SIZE_TWO: &str = "size 2 can lose data when one copy is down; 3 is recomme
 const POOL_HEADERS: &[&str] = &["POOL", "CEPH-POOL", "SIZE", "STORED", "AVAIL"];
 
 /// `ceph osd list`의 열
-const OSD_HEADERS: &[&str] = &["ID", "HOST", "DEVICE", "CLASS", "SIZE", "USED", "UP", "IN"];
+const OSD_HEADERS: &[&str] = &[
+    "ID", "HOST", "DEVICE", "CLASS", "SIZE", "USED", "LATENCY", "UP", "IN",
+];
 
 /// `node disks`의 열
 const DISK_HEADERS: &[&str] = &["DEVICE", "BY-ID", "SIZE", "TYPE", "MODEL", "STATE"];
@@ -776,6 +778,9 @@ fn status_lines(r: &CephReport) -> Vec<String> {
             .join(", ")
     };
     lines.push(format!("pgs: {pgs}"));
+    if let Some(line) = recovery_line(&r.recovery) {
+        lines.push(line);
+    }
     lines.push(format!(
         "usage: {} used, {} / {} available",
         bytes(&r.usage.used_bytes.into()),
@@ -783,6 +788,49 @@ fn status_lines(r: &CephReport) -> Vec<String> {
         bytes(&r.usage.total_bytes.into())
     ));
     lines
+}
+
+/// 복구 진행 줄(계획 130-5 — 사본이 모자라거나 옮길 것이 있을 때만): 비율, 속도, 남은 시간(지금 속도로 센 어림)
+fn recovery_line(r: &CephRecovery) -> Option<String> {
+    if r.degraded_objects == 0 && r.misplaced_objects == 0 && r.unfound_objects == 0 {
+        return None;
+    }
+    let pct = |n: u64, total: u64| {
+        if total == 0 {
+            0.0
+        } else {
+            n as f64 * 100.0 / total as f64
+        }
+    };
+    let mut line = format!(
+        "recovery: {:.1}% degraded ({}/{}), {:.1}% misplaced",
+        pct(r.degraded_objects, r.degraded_total),
+        r.degraded_objects,
+        r.degraded_total,
+        pct(r.misplaced_objects, r.misplaced_total)
+    );
+    if r.unfound_objects > 0 {
+        line.push_str(&format!(", {} unfound", r.unfound_objects));
+    }
+    if let Some(left) =
+        (r.degraded_objects + r.misplaced_objects).checked_div(r.recovering_objects_per_sec)
+    {
+        line.push_str(&format!(
+            ", {}/s, about {} left",
+            bytes(&r.recovering_bytes_per_sec.into()),
+            duration(left)
+        ));
+    }
+    Some(line)
+}
+
+/// 남은 시간(`45s`, `12m`, `3h 5m`)
+fn duration(secs: u64) -> String {
+    match secs {
+        0..60 => format!("{secs}s"),
+        60..3600 => format!("{}m", secs / 60),
+        _ => format!("{}h {}m", secs / 3600, secs % 3600 / 60),
+    }
 }
 
 /// `ceph status`의 풀 표
@@ -813,6 +861,8 @@ fn osd_rows(r: &CephReport) -> Vec<Vec<String>> {
                 o.class.clone().unwrap_or_else(|| "-".into()),
                 bytes(&o.total_bytes.into()),
                 bytes(&o.used_bytes.into()),
+                o.commit_latency_ms
+                    .map_or_else(|| "-".into(), |ms| format!("{ms}ms")),
                 if o.up { "up" } else { "down" }.into(),
                 if o.in_ { "in" } else { "out" }.into(),
             ]
@@ -970,6 +1020,7 @@ mod tests {
                 total: 129,
                 states: vec![("active+clean".into(), 120), ("peering".into(), 9)],
             },
+            recovery: CephRecovery::default(),
             usage: Usage {
                 total_bytes: 40 << 30,
                 used_bytes: 1288490189,
@@ -1039,6 +1090,36 @@ mod tests {
         assert_eq!(parse_ec(" 2 + 1 "), Ok((2, 1)));
         assert!(parse_ec("4").is_err());
         assert!(parse_ec("4+x").is_err());
+    }
+
+    /// 계획 130-5: 복구 줄은 남은 것이 있을 때만, 속도가 있으면 남은 시간과 함께
+    #[test]
+    fn recovery_line_shows_progress_and_time_left() {
+        assert_eq!(recovery_line(&CephRecovery::default()), None);
+        let r = CephRecovery {
+            degraded_objects: 300,
+            degraded_total: 6000,
+            misplaced_objects: 60,
+            misplaced_total: 6000,
+            recovering_bytes_per_sec: 4 << 20,
+            recovering_objects_per_sec: 2,
+            ..CephRecovery::default()
+        };
+        assert_eq!(
+            recovery_line(&r).unwrap(),
+            "recovery: 5.0% degraded (300/6000), 1.0% misplaced, 4.0MiB/s, about 3m left"
+        );
+        let stuck = CephRecovery {
+            degraded_objects: 1,
+            degraded_total: 10,
+            unfound_objects: 1,
+            ..CephRecovery::default()
+        };
+        assert_eq!(
+            recovery_line(&stuck).unwrap(),
+            "recovery: 10.0% degraded (1/10), 0.0% misplaced, 1 unfound"
+        );
+        assert_eq!(duration(4000), "1h 6m");
     }
 
     #[test]
@@ -1112,11 +1193,11 @@ mod tests {
         );
         assert_eq!(
             rendered(OSD_HEADERS, &osd_rows(&r)),
-            "ID  HOST    DEVICE    CLASS  SIZE     USED    UP    IN\n\
-             0   host-a  /dev/sdb  hdd    10.0GiB  1.0MiB  up    in\n\
-             1   host-a  /dev/sdc  hdd    10.0GiB  1.0MiB  up    in\n\
-             2   host-b  -         hdd    10.0GiB  1.0MiB  down  in\n\
-             3   host-b  /dev/sdb  hdd    10.0GiB  1.0MiB  up    out\n"
+            "ID  HOST    DEVICE    CLASS  SIZE     USED    LATENCY  UP    IN\n\
+             0   host-a  /dev/sdb  hdd    10.0GiB  1.0MiB  -        up    in\n\
+             1   host-a  /dev/sdc  hdd    10.0GiB  1.0MiB  -        up    in\n\
+             2   host-b  -         hdd    10.0GiB  1.0MiB  -        down  in\n\
+             3   host-b  /dev/sdb  hdd    10.0GiB  1.0MiB  -        up    out\n"
         );
         // 새 OSD는 그 노드(CRUSH 호스트)·장치의 id가 가장 큰 것이다. 호스트 이름이 노드 이름과 다르면 장치만으로.
         assert_eq!(new_osd(&r, "host-a", "/dev/sdb"), Some((0, true)));

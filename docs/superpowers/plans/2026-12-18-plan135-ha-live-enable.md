@@ -45,7 +45,7 @@
 ## 135-3 웹
 
 - `vms/ha.ts`: `haProtection(vm)` = `off`·`pending`(켜짐·보호 준비 중)·`protected`, `haBlock(vm, nodes, upgraded)` = 켤 수
-  없는 까닭(템플릿, 노드 펜싱 꺼짐, HA 가능 노드 없음, 섞인 판에서 켜진 VM).
+  없는 까닭(템플릿, 노드 강제 차단 꺼짐, HA 가능 노드 없음, 섞인 판에서 켜진 VM).
 - VM 목록 HA 칸: 켜짐(보호 중) / 보호 준비 중 / 꺼짐 + 켤 수 없으면 까닭(title·sr-only). `vm.config`가 있으면 칸 안의
   스위치로 켜고(바로), 끄기는 확인 대화상자를 거친다. 여러 대: 일괄 막대에 "HA 켜기"·"HA 끄기"(권한 `vm.config`, VM마다 까닭).
 - VM 상세 머리 배지·개요 줄·미리보기: "HA 보호 준비 중".

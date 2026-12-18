@@ -209,7 +209,7 @@
       "portNoWol": "Wake-on-LAN 안 됨",
       "mac": "MAC 주소",
       "iface": "포트 이름(선택)",
-      "bmcHelp": "하드웨어 감시나 펜싱의 BMC로 켭니다.",
+      "bmcHelp": "하드웨어 감시나 강제 차단의 BMC로 켭니다.",
       "on": "켜기 명령",
       "onHelp": "리더에서 /bin/sh -c로 돕니다. 0이 아닌 종료는 실패입니다.",
       "status": "상태 명령",

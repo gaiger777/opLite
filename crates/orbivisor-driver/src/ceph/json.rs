@@ -5,8 +5,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use orbivisor_types::ceph::{
-    CephHealth, CephHealthCheck, CephReport, MgrReport, MonReport, OsdReport, PgReport, PoolReport,
-    Usage,
+    CephHealth, CephHealthCheck, CephRecovery, CephReport, MgrReport, MonReport, OsdReport,
+    PgReport, PoolReport, Usage,
 };
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -76,6 +76,13 @@ struct OsdmapJson {
 struct PgmapJson {
     pgs_by_state: Vec<PgStateJson>,
     num_pgs: u64,
+    degraded_objects: u64,
+    degraded_total: u64,
+    misplaced_objects: u64,
+    misplaced_total: u64,
+    unfound_objects: u64,
+    recovering_bytes_per_sec: u64,
+    recovering_objects_per_sec: u64,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -97,6 +104,8 @@ pub struct StatusSummary {
     pub num_up_osds: u32,
     pub num_in_osds: u32,
     pub pgs: PgReport,
+    /// 복구 진행(계획 130-5)
+    pub recovery: CephRecovery,
 }
 
 /// `ceph status --format json`
@@ -124,6 +133,15 @@ pub fn parse_status(out: &[u8]) -> Result<StatusSummary, String> {
         num_osds: s.osdmap.num_osds,
         num_up_osds: s.osdmap.num_up_osds,
         num_in_osds: s.osdmap.num_in_osds,
+        recovery: CephRecovery {
+            degraded_objects: s.pgmap.degraded_objects,
+            degraded_total: s.pgmap.degraded_total,
+            misplaced_objects: s.pgmap.misplaced_objects,
+            misplaced_total: s.pgmap.misplaced_total,
+            unfound_objects: s.pgmap.unfound_objects,
+            recovering_bytes_per_sec: s.pgmap.recovering_bytes_per_sec,
+            recovering_objects_per_sec: s.pgmap.recovering_objects_per_sec,
+        },
         pgs: PgReport {
             total: s.pgmap.num_pgs,
             states: s
@@ -269,6 +287,8 @@ pub fn parse_osd_tree(out: &[u8]) -> Result<Vec<OsdReport>, String> {
             used_bytes: 0,
             addr: None,
             node: None,
+            commit_latency_ms: None,
+            apply_latency_ms: None,
         })
         .collect();
     osds.sort_by_key(|o| o.id);
@@ -297,6 +317,34 @@ struct OsdDfNodeJson {
     kind: String,
     kb: u64,
     kb_used: u64,
+}
+
+/// `ceph osd perf --format json`의 OSD별 (commit, apply) 지연(ms). 19.x는 `osdstats.osd_perf_infos`, 예전 판은
+/// `osd_perf_infos`다.
+pub fn parse_osd_perf(out: &[u8]) -> Result<BTreeMap<u32, (u32, u32)>, String> {
+    let v: Value = parse(out, "ceph osd perf")?;
+    let infos = v
+        .get("osdstats")
+        .and_then(|s| s.get("osd_perf_infos"))
+        .or_else(|| v.get("osd_perf_infos"))
+        .and_then(Value::as_array)
+        .ok_or("unexpected ceph osd perf output: no osd_perf_infos")?;
+    let ms = |p: &Value, k: &str| {
+        p.get("perf_stats")
+            .and_then(|s| s.get(k))
+            .and_then(Value::as_u64)
+            .and_then(|n| u32::try_from(n).ok())
+    };
+    Ok(infos
+        .iter()
+        .filter_map(|p| {
+            let id = u32::try_from(p.get("id")?.as_u64()?).ok()?;
+            Some((
+                id,
+                (ms(p, "commit_latency_ms")?, ms(p, "apply_latency_ms")?),
+            ))
+        })
+        .collect())
 }
 
 /// `ceph osd df --format json`(KiB 단위)
@@ -686,6 +734,8 @@ pub struct ReportInput<'a> {
     pub osd_metadata: &'a [u8],
     /// `ceph osd pool ls detail`
     pub pool_ls: &'a [u8],
+    /// `ceph osd perf`(계획 130-5 — 못 읽었으면 없음, 지연 없이 보인다)
+    pub osd_perf: Option<&'a [u8]>,
 }
 
 /// 명령 출력들을 상태 보고서로 합친다. `pools`는 (Orbivisor 풀 이름, Ceph 풀 이름)이다. `read_at`·`via`는
@@ -707,8 +757,16 @@ pub fn report(input: &ReportInput<'_>, pools: &[(String, String)]) -> Result<Cep
         .into_iter()
         .map(|m| (m.id, m))
         .collect();
+    let perf = input
+        .osd_perf
+        .and_then(|p| parse_osd_perf(p).ok())
+        .unwrap_or_default();
     let mut osds = parse_osd_tree(input.osd_tree)?;
     for osd in &mut osds {
+        if let Some(&(commit, apply)) = perf.get(&osd.id) {
+            osd.commit_latency_ms = Some(commit);
+            osd.apply_latency_ms = Some(apply);
+        }
         if let Some(u) = usage.get(&osd.id) {
             osd.total_bytes = u.total_bytes;
             osd.used_bytes = u.used_bytes;
@@ -753,6 +811,7 @@ pub fn report(input: &ReportInput<'_>, pools: &[(String, String)]) -> Result<Cep
         osds,
         osd_hosts_up,
         pgs: status.pgs,
+        recovery: status.recovery,
         usage: df.usage,
         pools,
         read_at: 0,
@@ -1172,6 +1231,7 @@ mod tests {
             df: DF,
             osd_metadata: METADATA,
             pool_ls: POOL_LS_DETAIL,
+            osd_perf: Some(include_bytes!("fixtures/osd-perf.json")),
         }
     }
 
@@ -1216,6 +1276,50 @@ mod tests {
             [(".mgr", Some(2), None), ("vmpool", Some(3), Some("vms"))]
         );
         assert_eq!((r.read_at, r.via), (0, uuid::Uuid::nil()));
+        // 계획 130-5: OSD 지연(osd.1은 `osd perf`에 없음)과 복구 진행(맞는 상태면 0)
+        let lat: Vec<_> = r.osds.iter().map(|o| (o.id, o.commit_latency_ms)).collect();
+        assert_eq!(lat, [(0, Some(12)), (1, None), (2, Some(7)), (3, Some(0))]);
+        assert_eq!(r.recovery, CephRecovery::default());
+        // 못 읽은 `osd perf`는 보고서를 막지 않는다.
+        for perf in [None, Some(&b"garbage"[..])] {
+            let r = report(
+                &ReportInput {
+                    osd_perf: perf,
+                    ..input()
+                },
+                &pools,
+            )
+            .unwrap();
+            assert!(r.osds.iter().all(|o| o.commit_latency_ms.is_none()));
+        }
+    }
+
+    /// 계획 130-5: `pgmap`의 복구 진행과 예전 판의 `osd perf`
+    #[test]
+    fn parses_recovery_and_old_osd_perf() {
+        let s = parse_status(
+            br#"{"pgmap":{"num_pgs":8,"degraded_objects":30,"degraded_total":600,"misplaced_objects":5,
+                "misplaced_total":600,"recovering_bytes_per_sec":1048576,"recovering_objects_per_sec":3}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            s.recovery,
+            CephRecovery {
+                degraded_objects: 30,
+                degraded_total: 600,
+                misplaced_objects: 5,
+                misplaced_total: 600,
+                unfound_objects: 0,
+                recovering_bytes_per_sec: 1 << 20,
+                recovering_objects_per_sec: 3,
+            }
+        );
+        let old = parse_osd_perf(
+            br#"{"osd_perf_infos":[{"id":1,"perf_stats":{"commit_latency_ms":4,"apply_latency_ms":5}}]}"#,
+        )
+        .unwrap();
+        assert_eq!(old.get(&1), Some(&(4, 5)));
+        assert!(parse_osd_perf(b"{}").is_err());
     }
 
     /// down OSD만 있는 호스트는 세지 않는다.

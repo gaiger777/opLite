@@ -19,7 +19,7 @@
     "busy": "Another operation on this VM is in progress. Try again shortly.",
     "no_node": "No node can run this VM: {{message}}",
     "console_unavailable": "The console is not available right now.",
-    "cluster_no_quorum": "The cluster has no quorum. The change may still be applied later.",
+    "cluster_no_quorum": "Could not confirm the change: this node cannot reach a majority of the cluster nodes. The change may still be applied once the majority is back, so reload and check before trying again.",
     "not_leader": "The cluster leader is changing. Try again shortly.",
     "network_in_use": "This network is still in use: {{message}}",
     "vni_in_use": "Another network already uses this VNI.",
@@ -94,8 +94,8 @@
     "rule_conflict": "The rule contradicts other placement rules: {{message}}",
     "group_in_use": "The HA group is in use. Take the VMs out of the group first: {{message}}",
     "ha_capacity": "Starting this HA VM would use memory reserved for HA recovery.",
-    "recommendation_not_found": "The recommendation has changed. The balancer computes new recommendations every run; reload and look again.",
-    "vm_pinned": "The VM is pinned: the balancer does not move it. Turn off \"Not moved by the balancer\" or migrate it yourself.",
+    "recommendation_not_found": "The recommendation has changed. Optimal placement computes new recommendations every run; reload and look again.",
+    "vm_pinned": "The VM is excluded from optimal placement, so it is not moved. Turn off \"Excluded from optimal placement\" under Edit VM › General or migrate it yourself.",
     "recommendation_stale": "The recommendation no longer fits the cluster: {{message}}",
     "placement_busy": "Two migrations are already running. Apply the recommendation when one has finished.",
     "placement_unavailable": "Could not read placement from the cluster leader. Try again shortly.",
@@ -1080,8 +1080,8 @@
     "haPriority": "HA recovery priority",
     "guestWatch": "Guest agent watch",
     "guestWatchSecs": "Restart after {{secs}} s without an answer",
-    "pinned": "Automatic moves",
-    "pinnedOn": "Excluded (pinned)",
+    "pinned": "Optimal placement",
+    "pinnedOn": "Excluded",
     "restartNeeded": "Restart needed",
     "withMax": "{{value}} (max {{max}})",
     "guestTook": "The guest has it",
@@ -1093,7 +1093,7 @@
     "hotplugPorts": "{{free}} more devices can be added while running ({{used}}/{{ports}} used)",
     "hotplugOff": "None (restart the VM to add devices)",
     "hotAdded": "Added while running",
-    "pendingTitle": "Applies at the next power cycle",
+    "pendingTitle": "Changes applied after restart",
     "pendingNote": "These changes could not be applied while the VM runs. Rebooting inside the guest does not apply them; power cycle the VM (Reboot, or Stop and Start).",
     "pendingValue": "{{running}} → {{wanted}}",
     "pendingReason": {
@@ -1154,7 +1154,7 @@
     "ciPassword": "password set",
     "ciNoPassword": "no password",
     "ciInstance": "instance {{id}}",
-    "ciPending": "Changed settings apply at the next restart.",
+    "ciPending": "Changed settings apply at the next power cycle (Reboot, or Stop and Start), not at a reboot inside the guest.",
     "cdrom": {
       "drive": "Drive",
       "media": "Media",
@@ -1453,7 +1453,7 @@
       "node": "Node",
       "restart": "Restart policy",
       "ha": "High availability",
-      "placement": "Balancer pin",
+      "placement": "Excluded from optimal placement",
       "disks": "Disks",
       "nics": "Network cards",
       "cdroms": "CD/DVD",
@@ -2910,7 +2910,7 @@
       "running_one": "{{count}} VM set to run here keeps running on this node.",
       "running_other": "{{count}} VMs set to run here keep running on this node.",
       "noNew": "New and starting VMs go to other nodes. A stopped VM pinned to this node cannot start until maintenance ends.",
-      "stay": "HA recovery and load balancing do not move VMs onto this node either.",
+      "stay": "HA recovery and optimal placement do not move VMs onto this node either.",
       "drainHint": "To move the running VMs off as well, use \"Drain node…\" (it also turns maintenance on)."
     },
     "overview": {
@@ -3280,7 +3280,7 @@
     },
     "createTitle": "Create a virtual machine",
     "editTitle": "Edit {{name}}",
-    "runningNote": "The VM is running: its node, disks, and the number, order and MAC addresses of its interfaces cannot change, and if an interface has security groups, only the groups of the interfaces can change. Security groups apply right away; other changes apply from the next start.",
+    "runningNote": "The VM is running but has no record of the hardware it started with (it was started by an older version). Its node, and the number, order and MAC addresses of its disks and NICs cannot change, and if a NIC has security groups, only the security groups of the NICs can change. Security groups, HA, restart policy and the optimal placement exclusion apply right away; every other saved change applies at the next power cycle (Reboot, or Stop and Start).",
     "general": "General",
     "cores": "vCPU cores",
     "memory": "Memory (MiB)",
@@ -3398,15 +3398,15 @@
     "guestWatchHint": "Asks the guest agent (qemu-guest-agent) whether the guest is alive and force-restarts the VM if it doesn't answer for the time below. Can be turned on or off only while the VM is stopped.",
     "guestWatchSecs": "Seconds without an answer",
     "guestWatchSecsHint": "30–3600 seconds. Shorter recovers faster but may restart a guest that is only briefly busy.",
-    "pinned": "Not moved by the balancer",
-    "pinnedHint": "Automatic load balancing (the balancer) won't move this VM. HA recovery, node evacuation and manual moves still work.",
+    "pinned": "Excluded from optimal placement",
+    "pinnedHint": "Optimal placement neither moves this VM to another node nor recommends moving it. HA recovery, node evacuation and manual migration still move it.",
     "maxVcpus": "Maximum vCPUs",
-    "maxVcpusHint": "(Advanced) Reserves room to add vCPUs up to this number while the VM runs. Empty means none. Applies from the next start.",
+    "maxVcpusHint": "(Advanced) Reserves room to add vCPUs up to this number while the VM runs. Empty means none. On a running VM a change applies at the next power cycle.",
     "maxMemory": "Maximum memory (MiB)",
-    "maxMemoryHint": "(Advanced) Lets you grow memory up to this size while the VM runs (Linux guests). Empty means none. Applies from the next start.",
-    "liveHint": "vCPU cores and memory within the maximums apply right away where the node supports it. Other CPU, memory, firmware and machine changes apply at the next restart.",
-    "runningNoteLive": "The VM is running and its node cannot change. Hardware changes are applied while it runs where possible; the rest are listed on its page and apply at the next restart.",
-    "restartForHotplug": "This VM was started without room for adding devices. Restart it once to attach or detach disks and interfaces while running.",
+    "maxMemoryHint": "(Advanced) Lets you grow memory up to this size while the VM runs (Linux guests). Empty means none. On a running VM a change applies at the next power cycle.",
+    "liveHint": "Applied right away while running: vCPU cores and memory (from the value at power-on up to the maximum vCPUs or memory, where the node supports hotplug), restart policy, exclusion from optimal placement and HA settings. Applied at the next power cycle (Reboot, or Stop and Start): maximum vCPUs, maximum memory, CPU model, CPU flags, firmware, virtual motherboard, CPU placement and NUMA (including sockets). A reboot inside the guest does not apply them.",
+    "runningNoteLive": "The VM is running, so its node cannot change. Applied right away: vCPU cores and memory (up to the maximums), adding disks and NICs at the end and removing ones added while running, CD/DVD media, security groups and NIC rate limits, HA, restart policy and the optimal placement exclusion. Other changes (maximum vCPUs and memory, CPU model and flags, firmware, virtual motherboard, NUMA, TPM, boot order, first-boot setup, guest agent on/off and kind, GPUs) apply at the next power cycle (Reboot, or Stop and Start) and are listed under \"Changes applied after restart\" on the VM page until then.",
+    "restartForHotplug": "This VM was started without hotplug slots (by an older version or during a cluster upgrade). Power cycle it once (Reboot, or Stop and Start) to attach or detach disks and NICs while it runs.",
     "disksLive": "While running you can add disks at the end (virtio-blk only, up to 8) and remove disks added while running, from the end. Disks present at start can't change.",
     "nicsLive": "While the VM runs, interfaces can be added at the end (8 devices at most) and interfaces added while it runs can be removed from the end. The network, model and MAC address of a running interface cannot change; its security groups can.",
     "replication": "Replication",
@@ -3473,7 +3473,7 @@
     "ciVendorDataHint": "Runs together with the generated user-data, for packages and runcmd.",
     "ciUserDataWarning": "The user-data replaces the generated user-data; user, password and SSH keys are not used.",
     "security": "Security",
-    "securityLive": "TPM changes apply at the next restart. Secure Boot can only change while the VM is stopped.",
+    "securityLive": "TPM changes apply at the next power cycle (Reboot, or Stop and Start). Secure Boot can only change while the VM is stopped.",
     "tpm": "TPM 2.0",
     "tpmHint": "Virtual TPM chip (swtpm), needed by Windows 11 and BitLocker. Its state follows the VM between nodes.",
     "secureBoot": "Secure Boot",
@@ -3488,7 +3488,7 @@
     "guestAgent": "Guest agent",
     "guestAgentOn": "QEMU guest agent",
     "guestAgentHint": "Shows the guest's addresses and OS, shuts down cleanly and freezes file systems for snapshots. Install qemu-guest-agent in the guest.",
-    "guestAgentLive": "Adding or removing the agent channel applies at the next restart. The other settings apply right away.",
+    "guestAgentLive": "Turning the QEMU guest agent on or off, the agent kind and automatic install apply at the next power cycle (Reboot, or Stop and Start). Freezing file systems and the shutdown method apply right away.",
     "agentFreeze": "Freeze file systems for snapshots and backups",
     "agentFreezeHint": "Asks the guest to flush and freeze its file systems so disk snapshots, backups and replicas are consistent.",
     "agentShutdown": "Shutdown",
@@ -3972,7 +3972,7 @@
     }
   },
   "placement": {
-    "pageHint": "Every node sends its load (1- and 5-minute CPU, memory) with its heartbeat every 5 seconds. VM start, HA recovery and node evacuation pick the node with the best score. Every 5 minutes the balancer looks at the load difference between nodes and suggests or makes live migrations.",
+    "pageHint": "Every node sends its load (1- and 5-minute CPU, memory) with its heartbeat every 5 seconds. VM start, HA recovery and node evacuation pick the node with the best score. Every 5 minutes optimal placement looks at the load difference between nodes and suggests or makes live migrations.",
     "mode": "Mode",
     "policy": "Policy",
     "threshold": "Move threshold",
@@ -3987,9 +3987,9 @@
       "auto": "Automatic"
     },
     "modeHint": {
-      "off": "The balancer does nothing. Placement still uses load scores.",
-      "recommend": "The balancer only recommends moves; apply them yourself.",
-      "auto": "The balancer starts up to two live migrations at a time by itself."
+      "off": "Optimal placement does nothing. Placement still uses load scores.",
+      "recommend": "Optimal placement only recommends moves; apply them yourself.",
+      "auto": "Optimal placement starts up to two live migrations at a time by itself."
     },
     "policies": {
       "balance": "Balance",
@@ -3997,12 +3997,12 @@
     },
     "policyHint": {
       "balance": "Spread load evenly across nodes.",
-      "pack": "Fills busy nodes first and keeps others empty (to save power or for maintenance). The balancer only fixes broken 'hard' rules."
+      "pack": "Fills busy nodes first and keeps others empty (to save power or for maintenance). Optimal placement only fixes broken 'hard' rules."
     },
     "thresholdHint": "Suggest moves when the load difference between nodes is above this (1–50%). Default 15%. Smaller moves more often; larger waits for a bigger difference.",
     "pausedReasons": {
       "off": "The mode is off.",
-      "pack": "The policy is pack, so the balancer does not move VMs for balance.",
+      "pack": "The policy is pack, so optimal placement does not move VMs for balance.",
       "fewNodes": "Fewer than two nodes have a recent load report."
     },
     "nodes": "Node load",
@@ -4036,7 +4036,7 @@
     "applyNamed": "Apply: move {{vm}} to {{node}}",
     "applyOp": "Move {{vm}} to {{node}}",
     "task": "Task",
-    "settings": "Balancer settings",
+    "settings": "Optimal placement settings",
     "save": "Save",
     "saved": "Placement settings saved.",
     "errors": {
@@ -4044,7 +4044,7 @@
     },
     "thresholdShort": "threshold {{n}}%",
     "imbalanceParts": "CPU {{cpu}} · memory {{mem}}",
-    "settingsDescription": "When and how the balancer moves VMs. Applies to every node.",
+    "settingsDescription": "When and how optimal placement moves VMs. Applies to every node.",
     "settingsButton": "Settings"
   },
   "ceph": {
@@ -4182,6 +4182,26 @@
       "notEnough": "Needs {{needed}} places but only {{places}} have matching OSDs",
       "osdConfirm": "I understand that losing one node can lose data",
       "osdConfirmNeeded": "Confirm that the failure domain OSD can lose data with one node."
+    },
+    "latency": "Latency",
+    "recovery": {
+      "title": "Recovery",
+      "degraded": "{{pct}}% degraded",
+      "misplaced": "{{pct}}% misplaced",
+      "unfound": "{{n}} unfound objects",
+      "speed": "{{speed}}/s",
+      "eta": "about {{time}} left"
+    },
+    "time": {
+      "s": "{{n}}s",
+      "m": "{{n}} min",
+      "hm": "{{h}} h {{m}} min"
+    },
+    "nodeLoss": {
+      "prefix": "If one node is lost:",
+      "noRoom": "pools {{pools}} stay degraded because too few nodes are left for all copies.",
+      "full": "losing {{host}} would leave usage at about {{pct}}% after recovery, past the nearfull warning.",
+      "ok": "Losing one node leaves room to recover (losing {{host}} leaves usage at about {{pct}}%)."
     }
   },
   "downloads": {
@@ -6898,7 +6918,7 @@
       "haGroup": "Set of nodes HA picks from when restarting this VM. Without one, any node is used.",
       "haPriority": "Order when many VMs recover at once (0–100, higher first).",
       "guestWatch": "For VMs with automatic recovery (HA) on: if the guest OS hangs and the guest agent doesn't answer for this long, the VM is force-restarted.",
-      "pinned": "Automatic load balancing won't move this VM. HA recovery and node evacuation still do.",
+      "pinned": "Optimal placement won't move this VM. HA recovery and node evacuation still do.",
       "ruleViolations": "Placement rules (keep together / keep apart) this VM doesn't meet right now — usually because resources forced it onto another node.",
       "haError": "Why HA couldn't restart or move this VM. It clears when you fix the cause and start the VM again.",
       "guest": {
@@ -7006,7 +7026,7 @@
       "empty": "For example 'the two web VMs on different nodes' or 'databases only on SSD nodes'. Without rules, VMs go where the placement policy puts them (by default 'balance' — the least loaded node)."
     },
     "placement": {
-      "intro": "A VM's start node is picked by HA group priority, then 'if possible' rule penalties, then load (the least loaded node with the 'balance' policy, the fullest with 'pack'). Every 5 minutes the balancer looks at the load difference between nodes and, above the move threshold, suggests or makes VM moves."
+      "intro": "A VM's start node is picked by HA group priority, then 'if possible' rule penalties, then load (the least loaded node with the 'balance' policy, the fullest with 'pack'). Every 5 minutes optimal placement looks at the load difference between nodes and, above the move threshold, suggests or makes VM moves."
     },
     "realms": {
       "intro": "Lets people sign in with company accounts (Active Directory, LDAP) or a sign-in service (OIDC — Keycloak, Azure AD, Google and others). Users become <name>@<realm>, and their role is set from their groups at every sign-in.",

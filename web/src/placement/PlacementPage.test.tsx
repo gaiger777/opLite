@@ -187,7 +187,7 @@ it("shows started moves and why the balancer is paused in auto mode", async () =
   expect(summary("Policy")).toHaveTextContent("Pack");
   expect(summary("Load difference between nodes")).toHaveTextContent("threshold 20%");
   expect(summary("Paused")).toHaveTextContent(
-    "The policy is pack, so the balancer does not move VMs for balance.",
+    "The policy is pack, so optimal placement does not move VMs for balance.",
   );
   // 이미 시작한 옮기기는 적용 대신 Task를 보인다.
   expect(cells(moves, "db1")("Task")).toHaveTextContent("019a0f3c-77aa-7000-8000-000000000009");
@@ -226,7 +226,7 @@ it("changes only the balancer settings an admin edited", async () => {
   const user = userEvent.setup();
   // 설정은 머리의 "설정" 서랍(자주 바꾸지 않는다 — 계획 85-7)
   await user.click(await screen.findByRole("button", { name: "Settings" }));
-  const sheet = await screen.findByRole("dialog", { name: "Balancer settings" });
+  const sheet = await screen.findByRole("dialog", { name: "Optimal placement settings" });
   const mode = await within(sheet).findByLabelText("Mode");
   expect(mode).toHaveValue("recommend");
   expect(screen.getByLabelText("Policy")).toHaveValue("balance");
@@ -241,7 +241,7 @@ it("changes only the balancer settings an admin edited", async () => {
   expect(save).toBeDisabled();
   await user.selectOptions(mode, "auto");
   expect(
-    screen.getByText("The balancer starts up to two live migrations at a time by itself."),
+    screen.getByText("Optimal placement starts up to two live migrations at a time by itself."),
   ).toBeInTheDocument();
   await user.clear(threshold);
   await user.type(threshold, "51");

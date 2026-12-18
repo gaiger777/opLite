@@ -286,7 +286,7 @@ it("names the balancer's automatic moves and shows what moved", async () => {
   const cells = within(rows[2]!).getAllByRole("cell");
   expect(cells[3]).toHaveTextContent("The node itself (automatic)");
   expect(cells[1]).toHaveTextContent(
-    "Automatic move by the balancer — VM web-1auto: web-1 node-a -> node-b (balance), imbalance 21.0% -> 12.5%, cost 4096 MiB",
+    "Automatic move by optimal placement — VM web-1auto: web-1 node-a -> node-b (balance), imbalance 21.0% -> 12.5%, cost 4096 MiB",
   );
   expect(cells[0]).toHaveTextContent("—");
 });

@@ -1,27 +1,27 @@
 # 고가용성(HA)
 
-HA VM과 펜싱, 위트니스, 배치 규칙, 상태 검사, 최적 배치, 로컬 디스크 복제. 처음 보는 사람은 [README](../../README.md)의 빠른 시작부터.
+HA VM과 강제 차단, 위트니스, 배치 규칙, 상태 검사, 최적 배치, 로컬 디스크 복제. 처음 보는 사람은 [README](../../README.md)의 빠른 시작부터.
 "어느 노드가 죽어도 HA VM을 다 켤 수 있나"(N+1)와 "노드 X가 죽으면 무엇이 어디로"는 [용량 계획](capacity.md#ha-대비n1)에 있다 — 리더의 미리 고르기와
 같은 함수로 센다.
 
-- [HA VM과 자기 펜싱](#ha-vm과-자기-펜싱)
+- [HA VM과 자기 강제 차단](#ha-vm과-자기-강제-차단)
 - [위트니스 노드](#위트니스-노드)
 - [배치 규칙과 HA 정책](#배치-규칙과-ha-정책)
 - [HA 상태 검사](#ha-상태-검사)
 - [최적 배치](#최적-배치)
 - [로컬 디스크 복제와 HA](#로컬-디스크-복제와-ha)
 
-## HA VM과 자기 펜싱
+## HA VM과 자기 강제 차단
 
-HA VM은 노드가 클러스터 과반수와 끊기면 그 노드가 스스로 끈다(자기 펜싱, Proxmox HA의 watchdog 펜싱과 같은
+HA VM은 노드가 클러스터 과반수와 끊기면 그 노드가 스스로 끈다(자기 강제 차단, Proxmox HA의 watchdog 강제 차단과 같은
 자리). 노드는 리더에게 몇 초마다 **리스**를 갱신하고, 마지막으로 성공한 갱신 뒤 `fence_after_secs`가 지나면 그
 노드의 HA VM을 강제로 끈다. orbivisord 자신이 멈추거나 멈춰 서도 끄도록 Linux watchdog 장치를 쥐고 있다가, 리스를 잃은
-채 HA VM이 돌면 쓰다듬기를 멈춰 노드를 재시작시킨다. 리더는 노드가 스스로 펜싱을 마쳤을 시간(`recover_after_secs`)이
+채 HA VM이 돌면 쓰다듬기를 멈춰 노드를 재시작시킨다. 리더는 노드가 스스로 강제 차단을 마쳤을 시간(`recover_after_secs`)이
 지나도록 리스가 돌아오지 않으면 그 노드의 HA VM을 다른 노드로 옮겨 켠다(**복구**, 아래). 디스크가 노드 로컬 풀에 있는
 HA VM은 복제가 있어야 다른 노드에서 켤 수 있다(아래 "로컬 디스크 복제와 HA").
 GPU VM은 GPU 자리가 있는 노드에서만 다시 켜고, 그런 노드가 없으면 `status.ha.waiting: insufficient_gpu`로 기다린다(HA 옮기기는 GPU VM을 건너뛰고,
 되돌아가기는 이동 정책 `restart`일 때만 꺼서 옮김 — [GPU](gpu.md#옮기기-이동-정책과-꺼서-옮기기)).
-기밀 VM(SEV-SNP·TDX)은 그 기술이 준비된 노드에서만 **다시 켠다**(라이브 이주가 없어 HA 옮기기는 건너뛰고, 비우기·되돌아가기는 같은
+기밀 VM(SEV-SNP·TDX)은 그 기술이 준비된 노드에서만 **다시 켠다**(라이브 마이그레이션이 없어 HA 옮기기는 건너뛰고, 비우기·되돌아가기는 같은
 이동 정책 `gpu_policy`를 따른다 — [보안 › 기밀 VM](security.md#배치이동ha스냅샷)).
 
 ```bash
@@ -32,7 +32,7 @@ orbivisorctl vm list                 # HA 열(true/false)
 orbivisorctl node list               # FENCING 열: watchdog · process · -(꺼짐), FENCE 열: ok · unreachable · -
 orbivisorctl cluster status          # 멤버마다 FENCING 열
 orbivisorctl task list               # 복구 기록: OP "vm-ha-recover (from <죽은 노드 id>)", 전원 끄기 "node-power-off"
-orbivisorctl node fence set node2 -f fence.json   # 전원 끄기 펜싱(아래, admin). -f - 이면 표준 입력
+orbivisorctl node fence set node2 -f fence.json   # 전원 끄기 강제 차단(아래, admin). -f - 이면 표준 입력
 orbivisorctl node fence get node2                 # 방법들(비밀번호는 저장되어 있는지만)
 orbivisorctl node fence delete node2
 orbivisorctl node fence-test node2                # 방법마다 전원 읽기(전원은 건드리지 않음)
@@ -41,12 +41,12 @@ orbivisorctl settings set ha_reserve=nodes:1      # HA 용량 예약: none | nod
 orbivisorctl settings set ha_start_concurrency=8  # 복구 때 대상 노드당 동시 시작(기본 4)
 ```
 
-웹은 VM 만들기·편집의 "고가용성(HA)" 스위치(그 노드의 펜싱이 꺼져 있거나, 실행 중이고 HA가 꺼진 VM이면 이유와
+웹은 VM 만들기·편집의 "고가용성(HA)" 스위치(그 노드의 강제 차단이 꺼져 있거나, 실행 중이고 HA가 꺼진 VM이면 이유와
 함께 켜기를 막는다)와 그 아래 "복구 우선순위"·"게스트가 멈추면 다시 켜기", VM 목록·상세의 HA 배지(상세 요약에 우선순위·게스트
-에이전트 감시), 노드 목록·클러스터 보기의 "펜싱" 열(노드 화면은 그 아래 "N초 뒤 복구"와 "전원 펜싱 닿지 않음" 배지),
-노드 메뉴의 "전원 끄기 펜싱…"(admin, 방법 더하기·빼기·순서, 저장, "시험", "펜싱 지우기"), 관리 › 설정 › 일반·업데이트의 "HA 용량", 작업 목록의
-"web HA 복구 (노드 node-a에서)"·"node-b 전원 끄기(펜싱)"다. API는 VM `spec.ha`(생성·`PUT /api/v1/vms/{key}`),
-Node `status.ha`(`{"fencing": "watchdog"|"process", "recover_after_secs": …, "fence_after_secs": …}`, 펜싱이 꺼져 있으면
+에이전트 감시), 노드 목록·클러스터 보기의 "강제 차단" 열(노드 화면은 그 아래 "N초 뒤 복구"와 "전원 강제 차단 닿지 않음" 배지),
+노드 메뉴의 "장애 노드 강제 차단…"(admin, 방법 더하기·빼기·순서, 저장, "시험", "강제 차단 지우기"), 관리 › 설정 › 일반·업데이트의 "HA 용량", 작업 목록의
+"web HA 복구 (노드 node-a에서)"·"node-b 전원 끄기(강제 차단)"다. API는 VM `spec.ha`(생성·`PUT /api/v1/vms/{key}`),
+Node `status.ha`(`{"fencing": "watchdog"|"process", "recover_after_secs": …, "fence_after_secs": …}`, 강제 차단이 꺼져 있으면
 없다)·`status.fence_check`, `GET|PUT|DELETE /api/v1/nodes/{key}/fence`·`POST /api/v1/nodes/{key}/fence-test`, 설정
 `ha_reserve`·`ha_start_concurrency`, `GET /api/v1/cluster`의 멤버 `fencing`(꺼져 있으면 null)이다. HA 그룹·상태·재시작과 옮기기 횟수·배치 규칙·호스트 종료
 정책은 아래 "배치 규칙과 HA 정책"이다(같은 노드의 크래시 재시작도 거기서 정한다 — 옛 노드가 남은 동안은 `restart`가 정하므로
@@ -60,7 +60,7 @@ fencing = "watchdog"              # watchdog | process | off (기본: Linux watc
 watchdog_device = "/dev/watchdog" # Linux watchdog 장치(하드웨어 또는 softdog)
 # watchdog_timeout_secs = 10      # 장치에 정하는 제한 시간(5~3600초, WDIOC_SETTIMEOUT). 적으면 프로필을 이긴다.
 # fence_after_secs = 10           # 마지막 리스 갱신 뒤 이만큼 지나면 HA VM을 끈다(1초 이상). 적으면 프로필을 이긴다.
-ipmitool = "ipmitool"             # 전원 끄기 펜싱의 IPMI 방법이 부르는 실행 파일(아래)
+ipmitool = "ipmitool"             # 전원 끄기 강제 차단의 IPMI 방법이 부르는 실행 파일(아래)
 ping = "ping"                     # HA 검사의 ping 대상이 부르는 실행 파일(아래 "HA 상태 검사")
 ```
 
@@ -75,28 +75,28 @@ ping = "ping"                     # HA 검사의 ping 대상이 부르는 실행
   wdmd를 거치는 노드(Rocky·RHEL의 sanlock 환경)는 wdmd 시간이 더해진다: `fast` 92초, `safe` 112초(계획 109).
 
   **기본 프로필은 클러스터 링크 수로 정한다(계획 117).** `[ha]`에 `profile`을 적지 않으면 `cluster_addresses`가 둘 이상인
-  노드는 `fast`, 하나뿐인 노드는 `safe`다. 링크가 하나면 스위치 포트 하나의 잠깐 끊김이 곧 펜싱이므로 느슨한 쪽이 기본이다.
+  노드는 `fast`, 하나뿐인 노드는 `safe`다. 링크가 하나면 스위치 포트 하나의 잠깐 끊김이 곧 강제 차단이므로 느슨한 쪽이 기본이다.
   `profile`이나 두 값을 적은 노드는 그대로다. 노드는 고른 프로필과 그것이 기본인지(`status.ha_profile`)를 알린다.
   **업그레이드 영향:** `[ha]`에 아무것도 적지 않은 단일 링크 노드는 10·10초에서 30·30초가 된다(복구 22초 → 62초, wdmd 92초 →
   112초). 계속 `fast`를 원하면 `profile = "fast"`를 적는다(그러면 아래 시작 경고가 뜬다). 링크가 둘 이상인 노드는 바뀌지 않는다.
-  짧은 리스는 잠깐의 망 끊김이나 멈칫한 데몬에도 펜싱한다. 클러스터 망이 불안하거나 아래 경고가 뜨면
-  `profile = "safe"`를 둔다. 실제로 잰 복구 시간(이 Mac, `fast` + process 펜싱, 디스크 없는 VM): kill -9 약 12초, 망 끊기 약
+  짧은 리스는 잠깐의 망 끊김이나 멈칫한 데몬에도 강제 차단한다. 클러스터 망이 불안하거나 아래 경고가 뜨면
+  `profile = "safe"`를 둔다. 실제로 잰 복구 시간(이 Mac, `fast` + process 강제 차단, 디스크 없는 VM): kill -9 약 12초, 망 끊기 약
   12초, SIGSTOP 약 13초(리스 끊김부터 다른 노드의 QEMU 시작까지, 게스트 부팅은 따로). 값을 키워(`fast` → `safe` 등) 다시 띄운
   노드는 새 값을 노드 기록(`status.ha`)에 쓰기 전에는 HA VM을 켜거나 도는 HA VM에 붙지 않는다(리더가 옛 짧은
   `recover_after_secs`로 옮기지 않게). 이 기록은 전체 등록(이름 풀기 등)을 기다리지 않고 `status.ha`만 먼저 쓰며, 쓰지
   못하면 0.5초마다 다시 한다(한 번에 2초까지) — 이전 프로세스가 켜 둔 watchdog이 그 사이 노드를 재시작하지 않게.
-- **시작 경고.** 펜싱이 켜졌고 실제 `fence_after_secs`가 30초 미만인데 (1) 클러스터 링크가 하나뿐이거나(`cluster_addresses`가
+- **시작 경고.** 강제 차단이 켜졌고 실제 `fence_after_secs`가 30초 미만인데 (1) 클러스터 링크가 하나뿐이거나(`cluster_addresses`가
   둘 이상이 아님, 아래 "클러스터 통신 다중 링크") (2) `fencing = "watchdog"`인데 systemd 밖에서 돌면(`NOTIFY_SOCKET` 없음 —
   `Type=notify`·`WatchdogSec`의 데몬 감시가 없음) 시작 로그에 경고하고 `profile = "safe"`를 권한다. 시작은 막지 않는다.
   실행기 격리(위 "제어부 가용성")는 끌 수 없어 늘 켜진 것으로 본다.
 
-- **펜싱 방식.** `watchdog`: orbivisord가 HA VM을 끄고, orbivisord가 멈추면 watchdog가 노드를 재시작한다(운영용). `process`:
+- **강제 차단 방식.** `watchdog`: orbivisord가 HA VM을 끄고, orbivisord가 멈추면 watchdog가 노드를 재시작한다(운영용). `process`:
   orbivisord가 끄는 것만 한다 — orbivisord가 죽거나 멈추면 아무것도 끄지 않으므로 **시험·개발용**이다(macOS 노드도 쓸 수 있다).
   `process`의 여유는 2초다(`recover_after_secs` = `fence_after_secs + 2`, 계획 51 전에는 5초): 리스를 잃은 노드가 그 2초 안에
   HA VM을 끄지 못하면 리더가 옮긴 VM과 함께 돌 수 있다.
   `off`: 이 노드는 HA VM을 돌리지 않는다. Linux가 아니면 `watchdog`는 설정 오류다. 위트니스는 `[ha]`를 쓰지 않는다.
-- **HA 가능 노드.** 위트니스가 아니고 펜싱이 켜진 노드만 HA VM을 돌린다. HA VM의 노드(`--node`, 편집)나
-  마이그레이션 대상이 펜싱이 꺼진 노드면 **409** `ha_unsupported`, 노드를 정하지 않은 HA VM은 스케줄러가 HA 가능
+- **HA 가능 노드.** 위트니스가 아니고 강제 차단이 켜진 노드만 HA VM을 돌린다. HA VM의 노드(`--node`, 편집)나
+  마이그레이션 대상이 강제 차단이 꺼진 노드면 **409** `ha_unsupported`, 노드를 정하지 않은 HA VM은 스케줄러가 HA 가능
   노드만 고른다(없으면 **409** `no_node`). 노드는 등록할 때마다 `[ha]`를 `status.ha`에 쓴다. `recover_after_secs`는
   `fence_after_secs + watchdog_timeout_secs(watchdog일 때) + 2`(기본 22초)로, 리더가 이만큼 기다린 뒤 옮긴다.
 - **켜진 VM의 HA 켜기(계획 135).** 만들 때 `--ha`도, 이미 있는 VM의 HA 켜기(`vm set --ha`, 웹 편집 › 일반, VM 목록의
@@ -137,7 +137,7 @@ ping = "ping"                     # HA 검사의 ping 대상이 부르는 실행
   닫는다(magic close). **도는 HA VM이 있으면 그대로 둔다**(경고 "HA VMs are running; leaving the watchdog armed …") —
   QEMU는 orbivisord 없이도 계속 돌므로, orbivisord가 `watchdog_timeout_secs` 안에 다시 떠 리스를 갱신하지 못하면 노드가
   재시작된다(호스트 재부팅·전원 끄기 때는 종료 정책이 HA VM을 먼저 끈다 — 아래 "배치 규칙과 HA 정책"). 업그레이드·점검으로 orbivisord를 오래 멈출 때는 먼저 HA VM을 끄거나 다른 노드로 옮기거나(`node drain`, 아래 "노드
-  유지보수와 비우기") `vm set --no-ha`를 한다. 펜싱을 `off`로 바꿔 다시 띄운 노드의 이미 도는 HA VM은 끄지 않고
+  유지보수와 비우기") `vm set --no-ha`를 한다. 강제 차단을 `off`로 바꿔 다시 띄운 노드의 이미 도는 HA VM은 끄지 않고
   status에 "HA is not available on this node"만 남긴다(멈춘 HA VM은 켜지 않는다).
 - **watchdog 준비(Linux).** 하드웨어 watchdog(`iTCO_wdt`, IPMI 등)가 없으면 `softdog`를 올린다:
   `echo softdog | sudo tee /etc/modules-load.d/softdog.conf && sudo modprobe softdog`.
@@ -165,15 +165,15 @@ ping = "ping"                     # HA 검사의 ping 대상이 부르는 실행
 **복구.** 리더(위트니스가 아닌 노드)가 1초마다 노드의 리스를 보고 다음 노드의 HA VM을 옮긴다.
 
 - **언제.** 리스를 마지막으로 갱신한 뒤 그 노드의 `recover_after_secs`(기본 22초, process 12초)가 지난 노드, 또는 리더가
-  전원을 끄고 꺼진 것을 확인한 노드(아래 "전원 끄기 펜싱"). 리스는 리더의
+  전원을 끄고 꺼진 것을 확인한 노드(아래 "전원 끄기 강제 차단"). 리스는 리더의
   메모리에만 있으므로 리더가 바뀌면 새 리더는 리더가 된 때부터 다시 센다. 그래서 노드가 죽고 VM이 다른 노드에서
   켜지기까지는 대략 `recover_after_secs` + 1초에 부팅 시간이다. 리더도 함께 죽었으면 선거 시간이 더해지고, 디스크
   잠금이 남아 있으면(아래) 그만큼 더 걸린다. `fencing = "process"`, `fence_after_secs = 2`(recover_after 4초)인
-  자동 시험에서는 수십 초다. 펜싱이 꺼진 노드(`status.ha` 없음)의 VM은 옮기지 않는다.
+  자동 시험에서는 수십 초다. 강제 차단이 꺼진 노드(`status.ha` 없음)의 VM은 옮기지 않는다.
 - **무엇을.** 그 노드에 배정되고(`spec.node`) HA이고 원하는 상태가 running인 VM을 복구 우선순위(`ha.priority`, 0~100,
   기본 50)가 높은 것부터, 같으면 이름 순서로 옮긴다. 게스트가
   스스로 끄거나 사용자가 정지한 VM, HA 아닌 VM은 그 노드에 남는다. 옮기는 동안 리더는 그 노드의 리스 갱신을
-  거부한다(펜싱 중 표시) — 그 노드가 돌아와 낡은 배정을 보고 VM을 켜지 않게 하려는 것이다. 복구 기록의 결과를
+  거부한다(강제 차단 중 표시) — 그 노드가 돌아와 낡은 배정을 보고 VM을 켜지 않게 하려는 것이다. 복구 기록의 결과를
   모르면(시간 초과 — 나중에 커밋될 수 있다) 결과를 알 때까지 같은 기록을 다시 보내며 거부를 이어 가고, 리더가
   바뀌면 푼다.
 - **어디로.** 스케줄러와 같은 규칙(온라인, 유지보수 아님, 위트니스 아님, 아키텍처·디스크 풀·브리지, 부하 점수가 가장
@@ -199,7 +199,7 @@ ping = "ping"                     # HA 검사의 ping 대상이 부르는 실행
   the image`)로 실패하면 실패로 세지 않고 2초마다 다시 켠다(phase starting, "disk image is locked by
   another process; retrying"). **이 규칙은 HA 아닌 VM에도 적용된다** — 다른 프로세스가 이미지를 쥔 동안에는 실패
   (`failed`)로 끝나지 않고 계속 다시 시도하므로, 멈추려면 VM을 정지한다. 공유 LVM은 전부터 다시 시도하는 오류였다.
-- **죽은 노드가 돌아오면.** 펜싱 중 표시가 풀린 뒤의 첫 리스 갱신이 복구 기록까지 적용된 뒤에야 HA VM을 켜므로,
+- **죽은 노드가 돌아오면.** 강제 차단 중 표시가 풀린 뒤의 첫 리스 갱신이 복구 기록까지 적용된 뒤에야 HA VM을 켜므로,
   옮겨 간 VM은 이미 다른 노드의 것으로 보고 켜지 않는다(낡은 기록으로 status를 덮지도 않는다). 그 노드의 실행기는
   실패 처리된 작업을 다시 하지 않는다. 그 노드에 남은 HA 아닌 VM은 평소처럼 그 노드가 다시 맞춘다. 옮긴 VM은
   원래 노드로 되돌아가지 않는다(필요하면 마이그레이션한다). HA 그룹의 VM은 우선순위가 더 높은 그룹 노드로 되돌아간다
@@ -207,15 +207,15 @@ ping = "ping"                     # HA 검사의 ping 대상이 부르는 실행
 - **한계.** 죽은 노드에만 있던 UEFI 변수는 잃는다 — 대상 노드는 변수를 그 노드에서 받으려다 실패하면 경고를 남기고
   자기 노드의 옛 파일(없으면 템플릿)로 켠다. TPM VM은 TPM 상태의 사본이 있는 노드에서만 복구하고, 없으면 켜지 않는다
   (사본은 60초 시점 — [vTPM과 Secure Boot](vms.md#vtpm과-secure-boot)). HA 아닌 VM은 노드가 돌아올 때까지 그 노드에 묶여 있다. Ceph RBD에는
-  디스크 잠금이 없어 펜싱만 믿는다(Orbivisor는 RBD 배타 잠금·blocklist를 쓰지 않는다). NFSv3에서는 죽은 노드의 잠금이
+  디스크 잠금이 없어 강제 차단만 믿는다(Orbivisor는 RBD 배타 잠금·blocklist를 쓰지 않는다). NFSv3에서는 죽은 노드의 잠금이
   그 노드가 돌아올 때까지 남을 수 있고, 그동안 VM은 "disk image is locked …; retrying"으로 기다린다. `process`
-  펜싱 노드는 orbivisord만 멈추면(QEMU는 남음) HA VM을 끄지 못하므로 복구가 VM을 둘 돌게 할 수 있다(시험·개발용).
+  강제 차단 노드는 orbivisord만 멈추면(QEMU는 남음) HA VM을 끄지 못하므로 복구가 VM을 둘 돌게 할 수 있다(시험·개발용).
   복구 도중 리더가 다른 노드로 바뀌면 죽은 노드에 남은 그 VM의 작업 실패 처리와 기록 작업 `vm-ha-recover`가 빠질 수
   있다(VM은 옮겨진다). 끝나지 않은 작업은 그 노드가 돌아오거나 제거될 때 정리된다.
 
-**전원 끄기 펜싱(선택).** 노드마다 BMC나 명령으로 전원을 끄는 방법(1~4개)을 두면, 리더는 그 노드의 리스가 그 노드의
+**전원 끄기 강제 차단(선택).** 노드마다 BMC나 명령으로 전원을 끄는 방법(1~4개)을 두면, 리더는 그 노드의 리스가 그 노드의
 `fence_after_secs`(기본 10초)를 넘게 끊겼을 때 방법을 차례로 써서 전원을 끄고, 꺼진 것을 확인하면 watchdog 제한을
-기다리지 않고 곧바로 HA VM을 옮긴다(Proxmox·Pacemaker의 대역 외 펜싱). 노드가 죽고 다른 노드에서 VM이 켜지기까지 약
+기다리지 않고 곧바로 HA VM을 옮긴다(Proxmox·Pacemaker의 대역 외 강제 차단). 노드가 죽고 다른 노드에서 VM이 켜지기까지 약
 10초 + 끄기·확인 시간이다. 방법 하나에 최대 약 45초(끄기 15초, 확인 15초, 마지막 상태 읽기 15초)가 걸릴 수 있고, 그동안에도
 watchdog 기다림(`recover_after_secs`)은 나란히 흐른다 — 끄기가 그보다 늦으면 watchdog 기다림으로 먼저 옮긴다.
 
@@ -241,7 +241,7 @@ watchdog 기다림(`recover_after_secs`)은 나란히 흐른다 — 끄기가 �
   `off`나 `on`을 찍는다(그 밖은 모름). 명령은 자기 프로세스 그룹에서 돌고 제한 시간을 넘기면 띄운 자식까지 끝낸다. 명령이
   끝나면 백그라운드로 남긴 자식은 기다리지 않는다. PDU의 SNMP, iLO·iDRAC 전용 도구, 가상 환경의 API를 이것으로 부른다.
 - **`command`는 root 명령이다.** `command` 방법은 리더·이웃 노드 등 **모든 노드에서 orbivisord 권한(root)으로 도는 셸 명령**이다.
-  펜싱을 쓸 수 있는 admin은 모든 노드에서 root로 명령을 실행할 수 있는 셈이므로 admin 계정을 그만큼 아낀다.
+  강제 차단을 쓸 수 있는 admin은 모든 노드에서 root로 명령을 실행할 수 있는 셈이므로 admin 계정을 그만큼 아낀다.
 - **오류 문구.** 모든 뷰어가 읽는 오류(작업 `node-power-off`, `status.fence_check`)에는 방법 종류와 일반 이유만 남긴다 —
   `ipmitool`·`command`는 종료 상태, Redfish는 HTTP 상태나 "connection failed"·"timed out", 시간 초과는 "timed out after
   15s". BMC 주소·호스트와 명령 출력(비밀을 담을 수 있다)은 그 노드의 경고 로그에만 남는다(`fence-test`도 같은 문구).
@@ -260,16 +260,16 @@ watchdog 기다림(`recover_after_secs`)은 나란히 흐른다 — 끄기가 �
 - **다른 노드가 BMC에 닿아야 한다.** 끄는 것은 리더(위트니스가 아닌, 그 노드가 아닌 노드)이고, 전원 읽기는 이웃 노드(정기
   확인)·`fence-test`를 받은 API 노드·리더가 한다. 어느 노드가 리더가 될지 모르므로 모든 노드가 BMC에 닿아야 한다. BMC
   관리망이 노드마다 따로라 다른 노드에서 닿지 않으면 쓸 수 없다.
-- **이웃 확인과 `fence_unreachable`.** 각 노드는 등록한 뒤 곧바로, 그 뒤 1시간마다, 자기 펜싱 설정이 바뀌면(1분마다 본다)
+- **이웃 확인과 `fence_unreachable`.** 각 노드는 등록한 뒤 곧바로, 그 뒤 1시간마다, 자기 강제 차단 설정이 바뀌면(1분마다 본다)
   이웃 노드 하나(온라인·위트니스 아님·이 버전인 다른 노드 가운데 id 순으로 다음)에게 노드 간 RPC로 자기 방법들의 전원 읽기를
   부탁해 결과를 `status.fence_check { at, by, error }`에 쓴다. 모든 방법이 읽지 못했으면 `error`가 있고 이것이
-  `fence_unreachable` 경고다(`node list`의 FENCE `unreachable`, 웹의 "전원 펜싱 닿지 않음" 배지 — 마우스를 올리면 이유).
+  `fence_unreachable` 경고다(`node list`의 FENCE `unreachable`, 웹의 "전원 강제 차단 닿지 않음" 배지 — 마우스를 올리면 이유).
   이웃이 답하지 않으면 기록하지 않고 1분 뒤 다시 하고, 3번 이어 답하지 않으면 `error`에 "no neighbour could check the fence:
-  …"를 써 오래된 결과가 남지 않게 한다. 펜싱이 없으면 `fence_check`도 없다.
+  …"를 써 오래된 결과가 남지 않게 한다. 강제 차단이 없으면 `fence_check`도 없다.
 - **`fence-test`.** `orbivisorctl node fence-test <노드>`(웹 "시험", admin)는 저장된 방법마다 전원을 읽기만 한다(끄지 않는다).
   연결한 API 노드가 그 노드가 아니면 스스로, 그 노드면 이웃에게 부탁해 읽는다(이웃이 없으면 **409** `no_fence_checker`, 답하지
   않으면 **502** `fence_check_failed`).
-- **설정과 비밀번호.** 펜싱은 노드마다의 리소스(`node-fence`, 이름 = 노드 이름)이고 읽기·쓰기 모두 admin만, 위트니스는
+- **설정과 비밀번호.** 강제 차단은 노드마다의 리소스(`node-fence`, 이름 = 노드 이름)이고 읽기·쓰기 모두 admin만, 위트니스는
   **400**, 쓰기는 모든 노드가 이 버전이어야 한다(**409** `cluster_upgrading`). `PUT`은 목록을 통째로 둔다. 비밀번호는 클러스터
   저장소에 그대로 두되 API·watch·로그가 내보내지 않고 `has_password`만 보인다. `PUT`에서 `password`를 빼면 같은 종류에 IPMI는
   주소·포트·사용자, Redfish는 `url`·`user`·`ca_pem`·`insecure`가 모두 같은 저장된 방법의 값을 두고(하나라도 바꾸면 다시 줘야
@@ -348,14 +348,14 @@ sudo modprobe -r softdog                                        # 끝나면
 
 | # | 장애 | 일어나는 일 |
 |---|---|---|
-| 1 | 노드 전원 끊김 | 리더가 `recover_after`(22초, wdmd 92초) 뒤 HA VM을 다른 노드에서 켠다. 전원 끄기 펜싱이 있으면 `fence_after`(10초)에 끄고 꺼짐을 확인하는 즉시 옮긴다. HA 아닌 VM은 그 노드가 돌아올 때까지 꺼져 있고, 돌아오면 그 노드가 원하는 상태대로 다시 켠다 |
-| 2 | 관리망 선이 계속 빠짐 | 그 노드가 10초에 자기 HA VM을 끄고(자기 펜싱), 리더가 22초에 다른 노드에서 켠다. HA 아닌 VM은 그 노드에서 계속 돈다. 전원 끄기 펜싱이 있으면 리더가 10초에 노드 전원을 끄고 곧바로 옮긴다(HA 아닌 VM도 꺼진다) |
+| 1 | 노드 전원 끊김 | 리더가 `recover_after`(22초, wdmd 92초) 뒤 HA VM을 다른 노드에서 켠다. 전원 끄기 강제 차단이 있으면 `fence_after`(10초)에 끄고 꺼짐을 확인하는 즉시 옮긴다. HA 아닌 VM은 그 노드가 돌아올 때까지 꺼져 있고, 돌아오면 그 노드가 원하는 상태대로 다시 켠다 |
+| 2 | 관리망 선이 계속 빠짐 | 그 노드가 10초에 자기 HA VM을 끄고(자기 강제 차단), 리더가 22초에 다른 노드에서 켠다. HA 아닌 VM은 그 노드에서 계속 돈다. 전원 끄기 강제 차단이 있으면 리더가 10초에 노드 전원을 끄고 곧바로 옮긴다(HA 아닌 VM도 꺼진다) |
 | 3 | 10초 안에 다시 꽂음 | 아무 일 없다. 다만 리스는 선이 돌아온 뒤 몇 초 더 끊긴다: 끊겼던 노드가 더 높은 임기로 돌아와 다시 뽑기를 일으키고(아래 "선이 돌아온 뒤") 연결을 다시 잇는다(실험실 16초 끊김 → 리스 20초 끊김). 그 합이 `fence_after`를 넘으면 #4다. `fence_after`의 절반(5초) 넘게 끊겼으면 리더가 "리스 N초 끊김" 기록 작업(`node-lease-lost`)을 남겨 홈 "지난 24시간"에 보인다 |
-| 4 | 10~22초 사이에 다시 꽂음 | 노드가 10초에 HA VM을 끄고, 리스가 돌아오면 같은 노드에서 다시 켠다(리더는 아직 옮기지 않았다). 전원 끄기 펜싱이 있으면 10초에 꺼지므로 #2와 같다 |
+| 4 | 10~22초 사이에 다시 꽂음 | 노드가 10초에 HA VM을 끄고, 리스가 돌아오면 같은 노드에서 다시 켠다(리더는 아직 옮기지 않았다). 전원 끄기 강제 차단이 있으면 10초에 꺼지므로 #2와 같다 |
 | 5 | 22초 넘어 다시 꽂음 | 리더가 이미 다른 노드에서 켰다. 돌아온 노드는 옮겨 간 VM을 켜지 않는다(배정이 바뀐 것을 본 뒤에만 켜기 때문) |
 | 6 | 잠깐 끊김이 되풀이(플랩) | 끊김마다 #3과 같고, 10분 안에 3번이면 노드를 "불안정"으로 표시하고 경보 `default-node-unstable`을 낸다(아래 "플랩 감지"). 미리 옮기기를 켜면 그 노드의 HA VM을 라이브로 옮긴다 |
 | 7 | 정상 재부팅·종료 | 설정 `shutdown_policy` 기본 `conditional`: **재부팅이면 freeze**(HA VM을 끄고 그 노드에 묶어 둠 — 돌아오면 그 노드에서 켬, 리더는 옮기지 않음), **전원 끄기면 failover**(HA VM을 끄고 리더가 마지막 갱신 + `recover_after`에 다른 노드에서 켬). `migrate`는 비우기(라이브)부터 한다 |
-| 8 | orbivisord만 죽음 | systemd가 2초 뒤 다시 띄우고(`Restart=on-failure`) 다시 뜬 데몬이 도는 HA VM에 그대로 붙는다 — watchdog 장치를 직접 쓰면 보통 아무 일 없다. **wdmd를 쓰는 노드**(sanlock 공유 LVM 풀, 아래 "wdmd와 함께 쓰기")는 HA VM이 돌고 있었으면 데몬이 다시 떠도 노드가 재시작된다: 죽은 데몬이 wdmd에 남긴 기한을 새 데몬(새 클라이언트)이 풀 수 없어 기한 + `fire_timeout` 안에 watchdog가 노드를 재시작하고(실험실 84초), 노드가 돌아오면 그 노드에서 HA VM을 다시 켠다. watchdog 시간 안에 못 뜨면 노드가 재시작되어 #1이 된다. 다시 등록까지 `fence_after`를 넘기고 전원 끄기 펜싱이 있으면 리더가 전원을 끈다. `process` 펜싱이면 리더가 옮긴 VM과 옛 VM이 함께 돌 수 있다(시험용) |
+| 8 | orbivisord만 죽음 | systemd가 2초 뒤 다시 띄우고(`Restart=on-failure`) 다시 뜬 데몬이 도는 HA VM에 그대로 붙는다 — watchdog 장치를 직접 쓰면 보통 아무 일 없다. **wdmd를 쓰는 노드**(sanlock 공유 LVM 풀, 아래 "wdmd와 함께 쓰기")는 HA VM이 돌고 있었으면 데몬이 다시 떠도 노드가 재시작된다: 죽은 데몬이 wdmd에 남긴 기한을 새 데몬(새 클라이언트)이 풀 수 없어 기한 + `fire_timeout` 안에 watchdog가 노드를 재시작하고(실험실 84초), 노드가 돌아오면 그 노드에서 HA VM을 다시 켠다. watchdog 시간 안에 못 뜨면 노드가 재시작되어 #1이 된다. 다시 등록까지 `fence_after`를 넘기고 전원 끄기 강제 차단이 있으면 리더가 전원을 끈다. `process` 강제 차단이면 리더가 옮긴 VM과 옛 VM이 함께 돌 수 있다(시험용) |
 | 9 | 리더 노드 장애 | 새 리더 선출(실측 3~7초) 뒤 새 리더가 임기 시작부터 리스를 다시 센다: 복구 = 선출 + `recover_after` |
 | 10 | 스토리지망만 끊김 | 리스는 관리망만 본다. 스토리지 역할 HA 검사가 있으면 기다릴 시간(기본 10초) 뒤 그 풀에 디스크가 있는 HA VM을 다른 노드에서 다시 켠다(역할 기본). 검사가 없으면 VM은 I/O 오류인 채 돈다 |
 | 11 | VM망만 끊김 | VM 역할 HA 검사가 있으면 기다릴 시간 뒤 그 망에 NIC가 있는 HA VM을 라이브로 옮긴다(역할 기본). 없으면 VM은 망이 끊긴 채 돈다 |
@@ -363,7 +363,7 @@ sudo modprobe -r softdog                                        # 끝나면
 | 13 | 넷이 2:2로 갈림 | #12와 같다(어느 쪽도 과반수 아님) |
 | 14 | 클러스터 링크 둘 가운데 하나만 끊김 | 0.4초 연속 실패면 다른 링크로 넘어간다(`LINK_DEAD_AFTER`) — 리스는 끊기지 않는다 |
 
-전원 끄기 펜싱은 리더 자신의 리스가 새로울 때만 한다(리더도 HA 노드여야 한다 — 고립된 리더가 남을 끄지 않게).
+전원 끄기 강제 차단은 리더 자신의 리스가 새로울 때만 한다(리더도 HA 노드여야 한다 — 고립된 리더가 남을 끄지 않게).
 
 **선이 돌아온 뒤.** 끊긴 투표 멤버는 끊긴 동안 선거를 되풀이해 임기를 올리므로, 돌아오면 리더가 물러나고 다시 뽑기가 한 번 있다
 (Raft pre-vote가 없다 — 보통 앞 리더가 1~3초에 다시 뽑힌다). 새 임기의 리스 표는 비므로 모든 노드의 리스를 그때부터 다시 센다.
@@ -394,7 +394,7 @@ curl -X PATCH .../api/v1/settings -H 'If-Match: 12' \
 
 `POST /api/v1/ha/simulate`(루트 `cluster.read`, 읽기 전용)는 위 표의 장애 하나를 지금 클러스터 상태의 사본에 넣고, 리더가 실제로 쓰는
 판단 함수(리스 나이·`recover_after`·준비된 노드·전원 끄기 조건과 임기당 한도·복구 차례와 대상 고르기·HA 예비·동시 시작 수·플랩 셈)를
-1초 틱의 모의 시계로 돌려 사건 시간 줄과 VM마다의 결과를 돌려준다. 노드 쪽 동작(자기 펜싱, 리스가 돌아오면 같은 노드에서 다시 켜기,
+1초 틱의 모의 시계로 돌려 사건 시간 줄과 VM마다의 결과를 돌려준다. 노드 쪽 동작(자기 강제 차단, 리스가 돌아오면 같은 노드에서 다시 켜기,
 데몬이 없을 때 watchdog 재시작)은 노드가 알린 `fence_after_secs`·`recover_after_secs`에서 센다.
 
 ```bash
@@ -418,8 +418,8 @@ curl -X POST .../api/v1/ha/simulate -d '{
 - 400: 모르는 노드, `horizon_secs` 30~1800 밖. 409 `cluster_upgrading`: 온라인 노드 가운데 `ha-flap`을 모르는 노드가 있음. 429
   `simulation_busy`: 시뮬레이션이 이미 돌고 있음.
 
-웹 **가용성 → 장애 미리보기**는 노드를 고르면 그 노드의 펜싱 시간으로 경우 카드를 채우고(잠깐 끊김 = `fence_after`의 절반, 펜싱과
-복구 사이 = 둘의 가운데), 시간 줄을 문장으로, VM마다 결과를 칩으로 보인다. "바꿔 보기"의 세 칸(HA 프로필, 전원 끄기 펜싱, 위트니스)을
+웹 **가용성 → 장애 미리보기**는 노드를 고르면 그 노드의 강제 차단 시간으로 경우 카드를 채우고(잠깐 끊김 = `fence_after`의 절반, 강제 차단과
+복구 사이 = 둘의 가운데), 시간 줄을 문장으로, VM마다 결과를 칩으로 보인다. "바꿔 보기"의 세 칸(HA 프로필, 전원 끄기 강제 차단, 위트니스)을
 바꾸면 곧바로 다시 센다.
 
 ## 위트니스 노드
@@ -472,7 +472,7 @@ orbivisorctl cluster status                      # WITNESS 열이 true, 경고 �
 VM을 어느 노드에 둘지 정하는 **배치 규칙**과, HA VM을 어디로 복구하고 몇 번까지 다시 켤지 정하는 **HA 정책**(HA 그룹,
 상태, 재시작·옮기기 횟수)이다(Proxmox HA의 그룹·규칙·`max_restart`/`max_relocate`, vSphere DRS의 VM-VM·VM-호스트 규칙과
 같은 자리). 처음 놓기(만들기·시작), 마이그레이션, 비우기, HA 복구가 같은 조건·점수 함수를 쓴다(점수가 노드의 실제 CPU·메모리
-부하를 보는 것과 켠 뒤 옮기는 균형 조정기는 아래 "최적 배치"). 객체 모양의 `ha`,
+부하를 보는 것과 켠 뒤 옮기는 최적 배치는 아래 "최적 배치"). 객체 모양의 `ha`,
 HA 그룹·배치 규칙 만들기·고치기, 종료 정책 바꾸기는 **모든 노드(위트니스·관찰 노드 포함)가 이 버전**이어야 한다(아니면
 **409** `cluster_upgrading` — 노드가 알리는 기능 `ha-placement`를 본다).
 
@@ -487,7 +487,7 @@ orbivisorctl node label node1 zone=rack-a ssd=true [--rm KEY]   # 노드 태그 
 # HA 그룹과 VM의 HA 정책
 orbivisorctl ha-group create rack-a --node node1:2 --node node2:1 [--restricted] [--nofailback]
 orbivisorctl vm set db --ha-group rack-a --ha-state started --max-restart 2 --max-relocate 1
-orbivisorctl vm migrate db node3 --force          # 관리자만: hard 규칙을 넘어 옮김(감사 기록)
+orbivisorctl vm migrate db node3 --force          # 관리자만: hard 규칙을 넘어 옮김(감사 로그)
 orbivisorctl vm get db                            # status.rule_violations, status.ha
 # 호스트 종료 정책
 orbivisorctl settings set shutdown_policy=conditional|freeze|failover|migrate
@@ -502,12 +502,12 @@ VM `spec.ha`, `status.rule_violations`·`status.ha`, `POST /api/v1/vms/{key}/mig
 Node `status.shutdown`과 `POST /api/v1/nodes/{key}/unfreeze`다.
 
 **규칙 미리보기**(계획 120). 배치 규칙 만들기·고치기 서랍의 오른쪽 요약 아래 "미리보기"는 저장하지 않은 규칙을 지금 VM에 대어 본다 — 규칙이 고르는 VM 가운데
-지금 노드에서 이 규칙을 어기는 VM과, 켜진 hard 규칙 위반이면 균형 조정기(아래 "최적 배치")의 한 회차가 옮길 노드("web1 · svc01 → svc02(추천으로
+지금 노드에서 이 규칙을 어기는 VM과, 켜진 hard 규칙 위반이면 최적 배치(아래 "최적 배치")의 한 회차가 옮길 노드("web1 · svc01 → svc02(추천으로
 나옵니다)"), 옮기지 못하면 그 까닭(고정·전용 CPU·노드 로컬 디스크·최근 옮김·맞는 노드 없음 …)을 말한다. 꺼진 VM은 다음에 켤 때 맞는 노드로 놓이고,
 soft 규칙은 벌점만 붙는다고 말한다. 최적 배치 모드(꺼짐·추천·자동)에 따라 저장한 뒤 무엇이 일어나는지도 한 줄. 저장과 같은 검사를 하므로 모순이면
 미리보기도 **422** `rule_conflict`, 없는 노드는 400이다(고치기는 같은 이름의 규칙을 바꿔 본다). API는 `POST /api/v1/placement-rules/-preview` — 몸
 `{name, spec}`(저장하지 않음, admin) → `{mode, matched, violations: [{vm, vm_name, node, hard, running, move_to?, stays?}], hidden_vms, loads_known}`.
-위반 판정·옮길 노드는 리더와 같은 함수(`hard_violations`·`soft_violations`·균형 조정기 `plan`)이고, 노드 부하 요약을 읽지 못하면(`loads_known`
+위반 판정·옮길 노드는 리더와 같은 함수(`hard_violations`·`soft_violations`·최적 배치 `plan`)이고, 노드 부하 요약을 읽지 못하면(`loads_known`
 거짓) 옮길 노드는 셈하지 않는다. 읽기만 하는 끝점이라 기능 상수가 없다.
 
 **배치 규칙.** 이름(리소스 이름)과 `kind`, VM(`vms` 이름 목록 또는 `vm_tag`), VM과 노드 규칙이면 노드(`nodes` 또는
@@ -546,9 +546,9 @@ HA 그룹도 `nodes: []`와 `node_group`으로 그룹 멤버(우선순위 모두
   (`affinity partner X could not move`). 앞 구성원이 옮겨진 뒤 마이그레이션이 실패한 구성원은 그 노드에 남고(앞 구성원을
   되돌리지 않는다) 갈라진 묶음은 `rule_violations`에 보인다.
 - **`--force`.** 관리자(배치 규칙 쓰기 권한)는 마이그레이션의 `force`로 hard 규칙(restricted 그룹 포함)을 넘을 수 있다.
-  노드 조건과 메모리는 그대로 본다. 다른 역할은 **403**이고, 넘은 규칙은 감사 기록 detail `force rules=<이름들>`에 남는다.
+  노드 조건과 메모리는 그대로 본다. 다른 역할은 **403**이고, 넘은 규칙은 감사 로그 detail `force rules=<이름들>`에 남는다.
 - **`rule_violations`.** 리더가 1초마다 자리 잡은 VM의 hard·soft 위반을 계산해 바뀐 VM의 `status.rule_violations`(규칙
-  이름, restricted 그룹 밖이면 `ha-group:<그룹>`)만 쓴다. 꺼진 VM은 비운다. 위반을 저절로 바로잡는 균형 조정은 아직 없다.
+  이름, restricted 그룹 밖이면 `ha-group:<그룹>`)만 쓴다. 꺼진 VM은 비운다. hard 위반은 아래 "최적 배치"가 맞는 노드로 옮겨 바로잡는다(soft 위반은 옮기지 않음).
 
 **HA 그룹.** `nodes: [{ node, priority }]`(0~1000, 클수록 먼저), `restricted`, `nofailback`. HA VM은 `ha.group`으로 그룹을
 쓴다(없는 그룹이면 **400**, VM이 쓰는 그룹 삭제는 **409** `group_in_use`).
@@ -566,12 +566,12 @@ HA 그룹도 `nodes: []`와 `node_group`으로 그룹 멤버(우선순위 모두
 
 **HA 정책(`ha`).** `ha`는 옛 bool(`true`/`false`)이나 객체 `{ "state": "started"|"stopped"|"ignored", "group": …,
 "max_restart": 1, "max_relocate": 1, "priority": 50, "guest_watch": { "timeout_secs": 60 } }`(빠진 값은 기본, 횟수는 0~10,
-`priority`·`guest_watch`는 위 "HA VM과 자기 펜싱")다. 정책이 기본과 같으면 저장할 때 `true`로 쓰므로 단순
+`priority`·`guest_watch`는 위 "HA VM과 자기 강제 차단")다. 정책이 기본과 같으면 저장할 때 `true`로 쓰므로 단순
 HA VM과 이 버전 전의 VM은 바이트까지 옛 모양이고, `--ha`/`--no-ha`와 웹의 HA 스위치는 그대로다. 기본과 다른 객체는 모든
 노드를 올린 뒤에만 쓸 수 있다.
 
 - **상태.** 켜고 끄기는 지금처럼 `spec.power` 하나다. `started`: 지금의 HA(노드 장애 때 다른 노드에서 켬, 횟수).
-  `stopped`: 노드 장애 때 다른 노드로 옮기기만 하고 켜지 않는다(꺼진 VM도 옮긴다). `ignored`: HA를 잠시 끈다 — 펜싱·복구·횟수를
+  `stopped`: 노드 장애 때 다른 노드로 옮기기만 하고 켜지 않는다(꺼진 VM도 옮긴다). `ignored`: HA를 잠시 끈다 — 강제 차단·복구·횟수를
   하지 않고 HA 가능 노드 조건도 없다(설정은 남는다). 없음·`ignored`에서 `started`·`stopped`로 바꾸는 것은 HA 켜기와 같아 VM이
   멈춰 있을 때만 된다(**409** `vm_running`).
 - **재시작·옮기기 횟수.** `started` HA VM의 크래시는 `restart` 정책과 관계없이 다시 켠다(게스트가 스스로 끄면 꺼진 채 둔다).
@@ -612,7 +612,7 @@ HA VM과 이 버전 전의 VM은 바이트까지 옛 모양이고, `--ha`/`--no-
   옮겨지지 않고 꺼졌다가 노드가 돌아오면 그 노드에서 다시 켜진다**(전에는 리더가 `recover_after_secs` 뒤 다른 노드로 복구했다).
   재부팅 동안 HA VM을 계속 돌리려면 먼저 `node drain`하거나 `shutdown_policy=migrate`, 예전처럼 옮기려면 `failover`로 둔다.
 
-**한계.** 위반을 바로잡는 균형 조정과 묶음 옮기기 API(뒤 계획), 종료 failover의 빠른 복구,
+**한계.** soft 위반 바로잡기와 묶음 옮기기 API(뒤 계획), 종료 failover의 빠른 복구,
 꺼진 `started` HA VM의 노드 옮기기, 호스트 종료 때 HA 아닌 VM의 ACPI 종료는 없다. 리스·`failback` 30초는 리더의 메모리에만
 있으므로 리더가 바뀌면 다시 센다. 스토리지·VM 네트워크 검사가 실패한 노드는 복구·옮기기·되돌아가기의 대상에서 빠진다(아래
 "HA 상태 검사").
@@ -631,7 +631,7 @@ HA VM과 이 버전 전의 VM은 바이트까지 옛 모양이고, `--ha`/`--no-
 orbivisorctl ha-check create nas --role storage --pool nas
 # VM 네트워크: bond1의 링크가 끊기면 그 뒤 브리지에 NIC가 있는 HA VM을 라이브 마이그레이션(역할 기본)
 orbivisorctl ha-check create vmnet --role vm --link bond1 --grace 15 --node node3=link:bond2
-# 관리 네트워크: 게이트웨이 둘 가운데 하나도 답하지 않으면 노드 전원 끄기(전원 끄기 펜싱이 있어야 함)
+# 관리 네트워크: 게이트웨이 둘 가운데 하나도 답하지 않으면 노드 전원 끄기(전원 끄기 강제 차단이 있어야 함)
 orbivisorctl ha-check create mgmt --role management --ping 10.0.0.1,10.0.0.2@eno1 --need 1 --on-fail fence
 orbivisorctl ha-check list | get | delete
 orbivisorctl ha-check set vmnet --on-fail restart-elsewhere --no-node-overrides --disable
@@ -738,14 +738,14 @@ orbivisorctl task list                 # 리더의 대응 "ha-check", 본딩 알
   상태는 그대로다. (3) 리더가 재시작 옮기기와 같은
   길로 다른 노드에서 켠다(`max_relocate`에 셈). (4) 노드가 20초 안에 요청을 거두지 않으면(답 없음, 끄기 실패) 이유를 다시 본다:
   검사가 아직 있고 켜져 있으며 대응이 아직 `restart_elsewhere`이고 그 노드에서 실패하고 공유 실패가 아니면 노드마다 한 번(리더
-  임기 안 — 같은 노드에 뒤에 낸 요청은 다시 넘기지 않는다), 그 노드에 전원 끄기 펜싱이 있으면 전원
+  임기 안 — 같은 노드에 뒤에 낸 요청은 다시 넘기지 않는다), 그 노드에 전원 끄기 강제 차단이 있으면 전원
   끄기를 요청하고(기록 Task "the node did not stop VMs a, b within 20s; requested a power-off of the node") 확인한 뒤 노드 장애처럼
   모든 HA VM을 복구하며, 없으면 경고와 실패 기록 Task "the node did not stop the VM and has no power fencing; leaving it"만 남긴다
   (요청은 남아 노드가 나중에 끄면 이어서 옮긴다). 이유가 사라졌으면(회복, 공유 실패로 바뀜, 검사를 지우거나 끄거나 대응을 바꿈)
   리더가 요청을 거둔다 — 넘긴 뒤에도 틱마다 본다. VM을 끄거나(`spec.power = stopped`) HA를 끄면 요청이 지워진다. 요청이 있는 동안은 되돌아가기가 그 VM을 건드리지 않고
   사용자 마이그레이션은 **409** `vm_busy`("the VM is being restarted elsewhere by an HA check")다. 이 Mac의 `ha-it`에서 carrier를
   끊고 다른 노드에서 VM이 켜지기까지 약 17초였다(grace 10초).
-- `fence`: 그 노드에 전원 끄기 펜싱이 있으면 리스 만료 때와 같은 길(임기마다 노드 수의 소수까지, 리더 자신은 실패 Task)로 끄기를
+- `fence`: 그 노드에 전원 끄기 강제 차단이 있으면 리스 만료 때와 같은 길(임기마다 노드 수의 소수까지, 리더 자신은 실패 Task)로 끄기를
   요청하고(기록 Task "…; requested a power-off of the node"), 확인되면 노드 장애처럼 모든 HA VM을 복구한다 — `max_relocate`에
   세지 않는다. 없으면 실패 기록 Task "no power fencing configured".
 - **대상 거르기.** 노드 장애 복구·재시작 옮기기·되돌아가기·`migrate`는 그 VM에 영향을 주는 켜진 `storage`·`vm` 검사를
@@ -799,7 +799,7 @@ orbivisorctl ha-check set rack-isolation --act     # 관찰을 끝내고 대응�
 | `pool(NAME)`, `pool(NAME, degraded)` — `pool` | 풀 경로 실패(`degraded`를 주면 경로 일부 끊김도) | 노드 | 예 |
 | `cluster_link(N)` — `cluster_link` | 자동 검사 `cluster-link-N` 실패 | 노드 | 예 |
 | `hw.PART`, `hw.PART(level=warning)` — `hardware` | 그 부품이 `level`(기본 critical) 이상. 부품: `psu_redundancy`·`psu`·`fan`·`temperature`·`disk`·`memory`·`raid` | 노드 레코드의 하드웨어 요약([하드웨어 감시](hardware.md)) | **아니오** |
-| `power_off` — `power_off` | 리스가 오래된 노드의 BMC가 전원 꺼짐이라고 답함(리더가 펜싱 설정으로 5초마다 읽음, 방법마다 15초 시한) | 리더 | 예 |
+| `power_off` — `power_off` | 리스가 오래된 노드의 BMC가 전원 꺼짐이라고 답함(리더가 강제 차단 설정으로 5초마다 읽음, 방법마다 15초 시한) | 리더 | 예 |
 
 - **모양.** `{"role":"node","on_fail":"fence","grace_secs":30,"observe":true,"when":{"kind":"any","of":[{"kind":"power_off"},{"kind":"all","of":[{"kind":"link",
   "iface":"bond0"},{"kind":"pool","name":"ceph-rbd"}]}]}}`. `target`과 `when`은 하나만(둘 다·둘 다 없음 **400**), 잎 8개·깊이 3·묶음 2~8개(`not`은
@@ -812,7 +812,7 @@ orbivisorctl ha-check set rack-isolation --act     # 관찰을 끝내고 대응�
   셈하고, 참이면 지금의 "실패"처럼 grace를 잰다. **모름**은 실패가 아니다: 리스가 오래된(갱신을 두 번 넘게 놓친) 노드의 노드 잎, `parts`가 없는 옛
   노드의 보고, 다른 spec 리비전의 보고, 잎 수가 맞지 않는 보고는 모두 모름이고 대응도 대상 막기도 하지 않는다.
 
-**펜싱 안전 규칙.** 다중 조건이 넓게 참이 되어 멀쩡한 노드를 끄는 일(오탐 펜싱)을 막는다. 대응이 `fence`·`restart_elsewhere`(위험 대응)인 검사는:
+**강제 차단 안전 규칙.** 다중 조건이 넓게 참이 되어 멀쩡한 노드를 끄는 일(오탐 강제 차단)을 막는다. 대응이 `fence`·`restart_elsewhere`(위험 대응)인 검사는:
 
 1. **모름은 실패가 아니다** — 맨 위가 모름이면 아무것도 하지 않는다.
 2. **가지마다 직접 증거.** 트리를 가지(`any`를 펼친 `all` 묶음들 — 64개까지)로 펼쳐 가지마다 긍정의 `link`·`ping`·`pool`·`cluster_link`·`power_off`가
@@ -832,7 +832,7 @@ BMC가 꺼짐을 알린 노드(`power_off` 참)는 끄기 명령 없이 꺼짐 �
 
 - 그 노드의 리스가 그 노드의 `fence_after`(알리지 않는 옛 노드는 `recover_after`)보다 오래 끝났다 — 노드의 watchdog이 스스로 끈 뒤다. 그 전이면
   꺼짐 읽기여도 끄지도 복구하지도 않고 기다린다.
-- 모든 펜싱 방법이 오류 없이 꺼짐이라 답했다(한 방법이라도 오류·모름이면 모름, 꺼짐과 켜짐이 엇갈려도 모름).
+- 모든 강제 차단 방법이 오류 없이 꺼짐이라 답했다(한 방법이라도 오류·모름이면 모름, 꺼짐과 켜짐이 엇갈려도 모름).
 - grace가 시작한 **뒤에 시작해** 15초 안에 끝난 읽기다(오래된 읽기, grace 전에 시작해 늦게 끝난 읽기면 다음 읽기를 기다린다).
 
 끄기 요청으로 돌리지 않은 까닭: BMC가 잘못 설정됐으면 끄기 명령이 다른 서버를 끄고, `fence_after` 전에는 끄기에 성공해도 노드가 스스로 꺼졌다는 보장이
@@ -874,7 +874,7 @@ true …") — `power_off or (…)`처럼 따로 둔다.
 ```
 
 즉 다중 조건 검사는 **"리스는 살아 있는데 일부가 망가진 노드"**와 **"BMC가 꺼짐을 알린 노드"**를 위한 것이다(꺼짐 확인도 `fence_after`가 지난
-뒤라, 펜싱 설정과 HA VM이 있는 노드는 대개 리스 경로의 전원 끄기가 먼저 맡는다 — 꺼짐 확인은 그것이 예산에 막혔을 때 등의 보탬이다). 리스를 잃은 노드를
+뒤라, 강제 차단 설정과 HA VM이 있는 노드는 대개 리스 경로의 전원 끄기가 먼저 맡는다 — 꺼짐 확인은 그것이 예산에 막혔을 때 등의 보탬이다). 리스를 잃은 노드를
 끄고 복구하는 일은 바꾸지 않았다.
 
 **웹.** 인프라 › 가용성·배치 › 장애 감지(HA 검사) 목록의 "여러 조건으로 만들기" → 편집기 `/ha-checks/-new`(고치기 `/ha-checks/<이름>`): 역할·실패하면
@@ -884,16 +884,16 @@ true …") — `power_off or (…)`처럼 따로 둔다.
 선언형 `HaCheck`와 Terraform `orbivisor_ha_check`(`when`·`observe`, `target`은 선택)로도 둔다. 앞 판으로 되돌리기 전에는 다중 조건 검사를 지운다
 ([되돌리기 전에 지울 것](cluster.md#되돌리기-전에-지울-것)).
 
-**한계(다중 조건).** 실제 펜싱 경로(IPMI·Redfish 전원 끄기)와 함께 끝까지 돈 것은 HA 시험 틀(FakeStorage·프로세스 펜싱)뿐이고 실험실 확인은 남았다.
+**한계(다중 조건).** 실제 강제 차단 경로(IPMI·Redfish 전원 끄기)와 함께 끝까지 돈 것은 HA 시험 틀(FakeStorage·프로세스 강제 차단)뿐이고 실험실 확인은 남았다.
 노드별 대상 덮기를 함께 쓰지 못한다. 지금 평가는 새 잎을 짐작으로만 본다(저장해야 노드가 잰다). `hardware` 잎은 직접 증거가 아니라 위험 대응을 혼자
 일으키지 못한다. 잎 수(8)·깊이(3)는 경보 규칙(16·4)보다 작다.
 
 ## 최적 배치
 
 노드를 고를 때 할당한 메모리만이 아니라 노드의 **실제 부하**(CPU·메모리)를 보고, 켠 뒤에도 노드 사이 부하가 기울면
-**균형 조정기**가 라이브 마이그레이션을 추천하거나 스스로 옮긴다(VMware DRS, Proxmox VE의 CRS·로드 밸런서와 같은 자리).
+**최적 배치**가 라이브 마이그레이션을 추천하거나 스스로 옮긴다(VMware DRS, Proxmox VE의 CRS·로드 밸런서와 같은 자리).
 처음 놓기·HA 복구·비우기 등 모든 노드 고르기가 같은 점수 함수를 쓰고, 노드 조건과 hard 배치 규칙은 그대로 거르는 쪽이다
-(점수는 순서만 바꾼다). 설정 `placement`, VM 고정, 균형 조정기의 옮기기는 **모든 노드가 이 버전**이어야 한다(아니면
+(점수는 순서만 바꾼다). 설정 `placement`, VM 고정, 최적 배치의 옮기기는 **모든 노드가 이 버전**이어야 한다(아니면
 **409** `cluster_upgrading` — 노드가 알리는 기능 `placement`를 본다).
 
 ```bash
@@ -908,7 +908,7 @@ orbivisorctl placement status
 orbivisorctl placement recommendations       # ID VM FROM TO REASON GAIN COST(ID는 id 끝 12자)
 orbivisorctl placement apply ID              # 추천 적용(표의 ID, 또는 id 전체·앞부분): "vm web: moving from node1 to node2 (task …)"
 orbivisorctl placement set --mode auto --policy balance --threshold 20   # admin, 준 값만 바꾼다
-orbivisorctl vm set db --pinned               # 균형 조정기가 옮기지 않음(--no-pinned로 풂, vm create --pinned도)
+orbivisorctl vm set db --pinned               # 최적 배치가 옮기지 않음(--no-pinned로 풂, vm create --pinned도)
 orbivisorctl settings get                     # placement.mode 등(기본값이면 줄이 없다)
 ```
 
@@ -917,8 +917,8 @@ CPU·메모리 나눔 · 다음 실행(정확한 시각, 아래 마지막 실행
 VM 수, 요약 나이 — 요약이 없으면 "요약 없음"), 추천 표(VM·원래 노드·옮길 노드·이유(균형이면 줄어드는 불균형, 규칙이면 어긴 규칙)·비용과 "적용" 단추 — VM을
 옮길 권한(operator 이상)이 있어야 보이고, 누르면 Task 알림, 추천이 바뀌었으면 "추천이 바뀌었습니다"), auto면 "시작한
 옮기기"와 그 Task, admin은 머리의 **"설정"** 서랍(모드·정책·문턱 1~50 — 바뀐 것만 보낸다)이다. 리더에 묻지 못하면 "클러스터 리더에서 배치 상태를
-읽지 못했습니다"를 보인다. VM 만들기·편집의 "균형 조정기가 옮기지 않음" 스위치(실행 중에도 바꿈), VM 상세 요약의 "자동
-옮기기: 제외(고정)", 감사 화면의 `placement.move`("균형 조정기의 자동 옮기기"와 무엇을 옮겼는지)도 있다. API는
+읽지 못했습니다"를 보인다. VM 만들기·편집의 "최적 배치가 옮기지 않음" 스위치(실행 중에도 바꿈), VM 상세 요약의 "자동
+옮기기: 제외(고정)", 감사 화면의 `placement.move`("최적 배치의 자동 옮기기"와 무엇을 옮겼는지)도 있다. API는
 `GET /api/v1/placement`(상태), `GET /api/v1/placement/recommendations`(추천 목록 — 둘 다 로그인한 누구나, 원격 클러스터 중계로도
 읽는다), `POST /api/v1/placement/recommendations/{id}/apply`(**202** 마이그레이션 Task, 권한은 VM 마이그레이션과 같음),
 설정 `placement`(`PATCH /api/v1/settings`의 `{"placement": {"mode", "policy", "threshold"}}` — 준 값만 바꿈), VM
@@ -931,7 +931,7 @@ VM(다른 노드로 옮겨 간 VM)은 빼고, VM은 RSS가 큰 것부터 256개�
 실려 리더에게 가고(리더가 받지 못하면 다음 갱신이 다시 싣는다), 리더는 노드마다 마지막 요약을 메모리에만 둔다(Raft에 쓰지
 않음). 리더는 30초보다 오래된 요약을 쓰지 않는다(그 노드는 "요약 없음"). VM 20개인 노드의 요약은 약 1.2 KB이고, 규모
 시험에서 노드 300대의 리더가 받는 리스 갱신은 초당 약 10 KB에서 79 KB로 늘었으며 리더 RPC 수와 프로세스 CPU는 그대로였다.
-위트니스도 보내지만 점수·균형 조정 어디에도 쓰지 않는다(리더와 다른 노드의 계산이 같게). 옛 리더는 요약을 버린다.
+위트니스도 보내지만 점수·최적 배치 어디에도 쓰지 않는다(리더와 다른 노드의 계산이 같게). 옛 리더는 요약을 버린다.
 
 **점수.** 놓을 VM을 그 노드에 둔 뒤의 사용률로 매긴다.
 
@@ -957,7 +957,7 @@ API 노드는 노드를 고를 수 있을 때만(노드 없이 켠 채 만들기
 리더 포함) 할당 메모리만 보고 5초 동안 다시 묻지 않는다. 노드가 정해진 VM의 시작·레이블 바꾸기 등은 묻지 않는다. 스냅샷
 되돌리기의 노드 고르기는 부하를 보지 않고, 되돌려도 고정은 지금 것을 지킨다(HA처럼).
 
-**균형 조정기.** 리더가 5분마다(리더가 된 뒤 첫 회차는 1분 뒤) 돈다.
+**최적 배치.** 리더가 5분마다(리더가 된 뒤 첫 회차는 1분 뒤) 돈다.
 
 - **대상 노드**: 위트니스가 아니고 온라인이며 유지보수·종료 표시가 없고 macOS(HVF)가 아니며 신선한 요약이 있는 노드. 둘보다
   적으면 아무것도 하지 않는다. 끝나지 않은 마이그레이션의 VM은 옮겨 갈 노드의 메모리·CPU로 센다(같은 자리를 다시 약속하지
@@ -993,7 +993,7 @@ API 노드는 노드를 고를 수 있을 때만(노드 없이 켠 채 만들기
   메모리·HA 검사·HVF·끄기 요청·affinity 상대도 본다. 리더가 그 노드가 살아 있음을 본 지 10분이 넘으면 HA가 되돌리지 못하는
   것으로 보고 기다리지 않는다), 요약이 신선한 대상 노드가 둘보다 적음, 클러스터에 끝나지 않은 마이그레이션이 2개 이상(누가
   만들었든).
-- 추천 적용(`apply`)은 **리더 노드의 API에서만** 한다(HA 검사 결과와 균형 조정기의 상태가 리더 메모리에 있다). 리더가 아닌
+- 추천 적용(`apply`)은 **리더 노드의 API에서만** 한다(HA 검사 결과와 최적 배치의 상태가 리더 메모리에 있다). 리더가 아닌
   노드에 보내면 **409** `recommendation_stale`("recommendations are applied on the leader node …; send the request to node
   \"…\"")이고, 웹·CLI는 리더로 대신 보내지 않으므로 리더 노드의 웹이나 `--server <리더 API 주소>`로 다시 적용한다. 리더는 상태를 다시 읽어 그
   id가 없으면 **404** `recommendation_not_found`, VM이 고정이면 **409** `vm_pinned`, 끝나지 않은 마이그레이션이 2개 이상이면
@@ -1008,12 +1008,12 @@ API 노드는 노드를 고를 수 있을 때만(노드 없이 켠 채 만들기
 리더는 적지 않는다. 적용 API는 보통의 감사(누가, detail `placement recommendation <id>`)다. 회차 요약(불균형·옮기기 수·쉬는
 이유)은 바뀔 때만 info 로그 한 줄이다.
 
-**업그레이드 중.** 모든 노드가 `placement`를 알아야 설정 `placement`·VM 고정을 쓸 수 있고, 균형 조정기는 그때까지 쉰다
+**업그레이드 중.** 모든 노드가 `placement`를 알아야 설정 `placement`·VM 고정을 쓸 수 있고, 최적 배치는 그때까지 쉰다
 ("some nodes do not support placement yet (…)"). 기능이 모자란 클러스터가 받은 백업의 `placement`는 버리고 저장하고, 복제·
 복원·가져오기로 만든 VM도 고정을 버린다(모든 노드가 알면 복제본은 원본의 고정을 받는다). 점수와
 부하 요약은 기능과 상관없다(옛 노드는 요약을 보내지 않아 "요약 없음", 옛 리더는 요약을 버린다).
 
-**한계.** affinity 묶음은 함께 옮기지 않는다(묶음의 VM은 균형 조정기가 건드리지 않음). `pack`은 넘치는 노드를 덜지 않는다.
+**한계.** affinity 묶음은 함께 옮기지 않는다(묶음의 VM은 최적 배치가 건드리지 않음). `pack`은 넘치는 노드를 덜지 않는다.
 네트워크·디스크 I/O는 보지 않는다. 사용 메모리는 호스트 전체라 ZFS ARC 같은 호스트 캐시가 큰 노드는 늘 바빠 보일 수 있다.
 동시 2개는 부드러운 상한이다(auto와 적용, 사용자 마이그레이션이 겹치면 잠깐 넘을 수 있다). 새 리더는 다음 요약까지(5초쯤) 부하를 모르고, 리더가 바뀌면 받는 노드의 "오래 살아 있음"을
 다시 세므로 1분 반쯤 균형 옮기기를 받는 노드가 없다. 끝난 Task가 1000개를 넘어 지워지면 "1시간 안에 다시 옮기지 않음"은 리더
@@ -1100,7 +1100,7 @@ orbivisorctl vm get web                                                 # 표준
   돌아온 뒤 그 좋은 디스크가 낡은 복제본으로 덮이기 때문이다. 그런 VM은 그 노드를 기다리며 까닭이 남는다("HA cannot find a node
   for this VM: VM is stopped; its newest data is on node \"node1\""). 노드 로컬 풀 볼륨인데 어느 노드에 있는지 모르면(옛 기록) 그
   풀이 한 노드에만 있을 때만 그 노드에서 켜고 복제본으로 옮기거나 승격하지 않는다(복제본이 없을 때와 같은 까닭을 남긴다). 복제본
-  없이(로컬 디스크가 그 노드에 있다) 복제 대상 노드로 옮기면 그 노드는 VM의 노드가 되어 복제 대상에서 빠진다. 펜싱·기다림·우선순위는 지금과
+  없이(로컬 디스크가 그 노드에 있다) 복제 대상 노드로 옮기면 그 노드는 VM의 노드가 되어 복제 대상에서 빠진다. 강제 차단·기다림·우선순위는 지금과
   같다 — 복제본 승격도 리스 만료나 전원 끄기 확인 뒤에만 일어난다. 대상 노드는 VM을 켜기 전에 복제본을 **승격**한다(받다 만
   겹층을 버리고 볼륨의 위치를 자기로 고침 — 쓸 복제본이 없으면 켜지 않고 "disk \"root\" has no complete replica on node
   \"node2\""; 받기 QEMU 끄기·겹층 합치기·클러스터 쓰기 같은 일시 오류면 끄지 않고 잠시 뒤 다시 해 본다). 그리고 **복제 방향을 뒤집는다**: `spec.replication`에서 node2가 옛 원본 node1로 바뀌고 node1은 `stale`(옛
@@ -1122,7 +1122,7 @@ orbivisorctl vm get web                                                 # 표준
   게스트 쓰기는 실패하지 않는다(그 패스와 마이그레이션만 되돌려진다). 따라잡기는 `[migration] disk_timeout`(기본 12h) 안에
   끝나야 하고, 넘기면 작업을 취소하고 플리싱을 뗀 뒤 되돌린다(되돌리기도 남은 플리싱을 치운다). 옛 원본은 확정하기 전에 남길 디스크를 자기 기록에 적어 두므로
   확정 뒤 orbivisord가 죽어도 그 디스크는 옛 복제본으로 알아보고 다음 역방향 회차가 그 위에 보낸다.
-- **배치.** 균형 조정기는 복제가 있는 로컬 디스크 VM을 옮길 수 있고 그 대상은 복제본이 준비된 노드뿐이다. 비우기는 로컬 디스크
+- **배치.** 최적 배치는 복제가 있는 로컬 디스크 VM을 옮길 수 있고 그 대상은 복제본이 준비된 노드뿐이다. 비우기는 로컬 디스크
   VM을 점수가 같으면 복제본 노드로 먼저 옮기고(그러면 바뀐 것만 보낸다), HA 되돌아가기(failback)도 복제본이 준비된 노드로만
   한다.
 - **공간.** 새 복제본(전체)은 원본 디스크의 할당 크기 합이 대상 풀의 남은 공간(노드가 알린 `available_bytes`) 이하여야 하고,

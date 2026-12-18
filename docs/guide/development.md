@@ -29,7 +29,7 @@ cargo test -p orbivisor-api --lib authz                                   # 권�
 cargo test -p orbivisor-cluster --test three_nodes concurrent_creates_on_two_nodes_keep_the_folder_quota  # memnet 세 노드 할당량 경쟁
 cargo test --release -p orbivisor-cluster --features scale-it --lib quota_apply_cost -- --nocapture       # VM 1만 개에서 할당량 apply 시간
 cargo test -p orbivisord --features starve-it --test starve              # E2E: 리더의 API 실행기를 막아도 리스·Raft 리더 그대로
-# 장애 주입(QEMU 없음 — 가짜 qemu-img): 리더 kill·분할(drop-peer)·저장소 가득·느린 저장소·멈춘 프로세스(가짜 HA VM·펜싱 장치)·Raft 파일 손상, 숫자는 CHAOS_REPORT JSON(CI chaos-soak)
+# 장애 주입(QEMU 없음 — 가짜 qemu-img): 리더 kill·분할(drop-peer)·저장소 가득·느린 저장소·멈춘 프로세스(가짜 HA VM·강제 차단 장치)·Raft 파일 손상, 숫자는 CHAOS_REPORT JSON(CI chaos-soak)
 CHAOS_REPORT=/tmp/chaos.json cargo test -p orbivisord --features chaos-it --test chaos -- --nocapture
 # 실험실 장애 주입(계획 109 — 실제 노드: sysrq 전원 끊김·nft 망 끊김·dm 디스크 오류, 클러스터 밖에서 ssh·API로). 결과 JSON, 단언 실패면 끝 상태 1
 scripts/fault-lab.py --ssh-config lab/ssh_config --api svc01=https://127.0.0.1:8101 --api svc02=https://127.0.0.1:8102 --insecure \
@@ -97,11 +97,11 @@ ORBIVISOR_TEST_CLOUD_IMAGE=/tmp/ubuntu-24.04-server-cloudimg-amd64.img \
 cargo test -p orbivisor-types -- sdn ipam network                         # 순수: serde 하위 호환(옛 NetworkSpec·NicSpec·NodeStatus·RuntimeNic 바이트 그대로), 서브넷 검증 표, IPAM allocate(/16에 1만 개)
 cargo test -p orbivisor-driver ovn                                        # OvnHost 단계(가짜 CommandRunner, 실제 출력 고정물 src/ovn/fixtures/), 단위 파일 기대 글, OVSDB 클라이언트(가짜 서버·실제 RPC 고정물)
 cargo test -p orbivisor-cluster --test single_node an_sdn_address_belongs_to_one_nic_per_network   # Raft 주소 겹침 검사
-cargo test -p orbivisor-api --test ovn_sync --test ipam --test sdn --test sdn_tasks   # OvnSync(가짜 NB: 다른 것만·펜싱·나누기·5천 포트), IPAM 경합·복제·복원, /sdn·PATCH·ips·권한, Task
+cargo test -p orbivisor-api --test ovn_sync --test ipam --test sdn --test sdn_tasks   # OvnSync(가짜 NB: 다른 것만·강제 차단·나누기·5천 포트), IPAM 경합·복제·복원, /sdn·PATCH·ips·권한, Task
 cargo test -p orbivisorctl sdn                                            # sdn·network subnet·network ips·--ip 명령
 pnpm -C web test src/sdn src/networks                               # 마법사·상태·서브넷 편집·IP 서랍·NIC 주소(msw)
 # Linux(Ubuntu 24.04), root, OVN이 없는 버려도 되는 기계: orbivisord가 apt로 OVN을 설치하고 노드 하나에 NB·SB·northd와 chassis,
-# mTLS(다른 CA·인증서 없음·평문 거절), 127.0.0.2의 두 번째 ovsdb 합류·떠나기, OvnSync·펜싱, 이름공간 포트의 busybox udhcpc와 ping·위조
+# mTLS(다른 CA·인증서 없음·평문 거절), 127.0.0.2의 두 번째 ovsdb 합류·떠나기, OvnSync·강제 차단, 이름공간 포트의 busybox udhcpc와 ping·위조
 # 막기, SDN NIC VM의 br-int 바인딩(ORBIVISOR_TEST_CLOUD_IMAGE가 있으면 게스트가 OVN DHCP로 IPAM 주소를 받음). OVN 꾸러미와 데몬이 남는다
 # (CI `ovn` 작업). busybox와 QEMU가 필요하다.
 sudo -E env "PATH=$PATH" CARGO_TARGET_DIR=/tmp/opl-root-target \
@@ -246,7 +246,7 @@ sudo -E env "PATH=$PATH" CARGO_TARGET_DIR=/tmp/opl-root-target ORBIVISOR_TEST_LV
 # macOS는 TCG로 돈다). nfs-it·rbd-it·lvm-shared-it와 그 환경 변수를 함께 주면(Linux, root) 그 풀로도 옮기고, lvm-it·zfs-it와
 # 함께 주면 로컬 디스크를 디렉터리 풀 → LVM-thin·ZFS 풀 → 디렉터리 풀로 옮긴다.
 cargo test -p orbivisord --features migration-it --test migration
-# 실제 HA 복구: 한 호스트의 orbivisord 둘(process 펜싱)과 위트니스, 공유 디렉터리 풀(macOS는 TCG로 돈다).
+# 실제 HA 복구: 한 호스트의 orbivisord 둘(process 강제 차단)과 위트니스, 공유 디렉터리 풀(macOS는 TCG로 돈다).
 cargo test -p orbivisord --features ha-it --test ha
 # Linux(Ubuntu·Debian), root: 실제 OpenLDAP. ldap-setup.sh가 이 기계의 slapd 설정과 디렉터리를 지우고 늘 새 데이터베이스로
 # 다시 설정한다(다시 돌려도 된다 — 옛 데이터베이스는 /var/backups로 옮겨짐). 버려도 되는 기계에서만: CI(`CI=true`)가 아니면
@@ -350,7 +350,7 @@ sudo vgcreate --shared oplshared "/dev/disk/by-path/ip-127.0.0.1:3260-iscsi-$IQN
 `sdn chassis install`(API와 orbivisorctl)로 `ovn-central`·`ovn-host`·`openvswitch-switch`를 apt로 깔고, 배포판 중앙 단위를 끄고
 가린 뒤 Orbivisor 단위(`orbivisor-ovn-nb`·`-sb`·`-northd`)를 띄운다. 시험은 NB·SB가 노드 주소의 `pssl`에만 듣는지(`ss -ltn`),
 클러스터 CA 인증서로만 붙는지, SB `Chassis`가 노드 UUID·Geneve·underlay인지, 127.0.0.2의 `ovsdb-server` 한 쌍의 합류·떠나기,
-리더 OvnSync의 NB 행·펜싱·다시 맞추기·지운 노드의 SB chassis 청소, IPAM 주소와 OVN DHCP(이름공간 둘의 OVS 내부 포트에서
+리더 OvnSync의 NB 행·강제 차단·다시 맞추기·지운 노드의 SB chassis 청소, IPAM 주소와 OVN DHCP(이름공간 둘의 OVS 내부 포트에서
 busybox `udhcpc`, 서로 ping, 위조 주소는 막힘), SDN NIC VM의 `br-int` tap·`ovn-installed`·SB 바인딩, `network ips`의 포트 상태,
 orbivisord 다시 띄우기를 본다. 시험은 **호스트에 OVN 꾸러미·데몬·`/var/lib/orbivisor/ovn`을 남긴다** — 그래서 GitHub의 깨끗한 Ubuntu
 24.04 러너에서만 돌린다. CI `ovn` 작업은 QEMU·OVMF·busybox만 미리 깔고 `/etc/ovn`·`/etc/openvswitch`와 OVN 꾸러미가 없는지

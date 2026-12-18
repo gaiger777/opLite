@@ -19,7 +19,7 @@
     "busy": "이 VM에 다른 작업이 진행 중입니다. 잠시 뒤 다시 시도하세요.",
     "no_node": "이 VM을 실행할 노드가 없습니다: {{message}}",
     "console_unavailable": "지금은 콘솔을 열 수 없습니다.",
-    "cluster_no_quorum": "클러스터 과반수가 없습니다. 변경은 나중에 적용될 수 있습니다.",
+    "cluster_no_quorum": "클러스터 노드의 과반수와 닿지 않아 저장됐는지 확인하지 못했습니다. 과반수가 돌아오면 이 변경이 적용될 수도 있으니, 다시 하기 전에 화면을 새로 읽어 적용됐는지 확인하세요.",
     "not_leader": "클러스터 리더가 바뀌는 중입니다. 잠시 뒤 다시 시도하세요.",
     "network_in_use": "네트워크를 아직 쓰고 있습니다: {{message}}",
     "vni_in_use": "다른 네트워크가 이미 이 VNI를 씁니다.",
@@ -46,7 +46,7 @@
     "internal": "서버 오류: {{message}}",
     "ha_unsupported": "노드의 장애 노드 강제 차단(펜싱)이 꺼져 있어 HA VM을 돌릴 수 없습니다.",
     "firewall_unsupported": "노드에 방화벽(nftables)이 없어 보안 그룹을 건 VM을 돌릴 수 없습니다.",
-    "security_group_in_use": "이 보안 그룹을 쓰는 VM 인터페이스가 있습니다. 먼저 VM에서 빼세요.",
+    "security_group_in_use": "이 보안 그룹을 쓰는 VM NIC가 있습니다. 먼저 VM에서 빼세요.",
     "backup_busy": "이 백업의 작업(백업, 복원, 복제, 삭제)이 진행 중입니다. 끝난 뒤 다시 시도하세요.",
     "backup_not_ready": "백업이 준비되지 않았습니다. 다 만든 백업만 복원하거나 복제할 수 있습니다.",
     "backup_in_use": "이 백업은 아직 쓰입니다: {{message}}",
@@ -94,8 +94,8 @@
     "rule_conflict": "다른 배치 규칙과 모순되는 규칙입니다: {{message}}",
     "group_in_use": "VM이 쓰고 있는 HA 그룹입니다. 먼저 VM을 그룹에서 빼세요: {{message}}",
     "ha_capacity": "이 HA VM을 켜면 HA 복구용으로 비워 둔 메모리를 씁니다.",
-    "recommendation_not_found": "추천이 바뀌었습니다. 균형 조정기는 회차마다 추천을 새로 계산합니다. 다시 읽고 확인하세요.",
-    "vm_pinned": "VM이 고정되어 균형 조정기가 옮기지 않습니다. \"균형 조정기가 옮기지 않음\"을 끄거나 직접 마이그레이션하세요.",
+    "recommendation_not_found": "추천이 바뀌었습니다. 최적 배치는 돌 때마다(5분마다) 추천을 새로 계산합니다. 다시 읽고 확인하세요.",
+    "vm_pinned": "VM이 최적 배치에서 제외되어 있어 옮기지 않습니다. VM 편집 › 일반의 \"최적 배치에서 제외\"를 끄거나 직접 마이그레이션하세요.",
     "recommendation_stale": "추천이 지금 클러스터와 맞지 않습니다: {{message}}",
     "placement_busy": "마이그레이션 둘이 이미 진행 중입니다. 하나가 끝난 뒤 적용하세요.",
     "placement_unavailable": "클러스터 리더에서 배치 상태를 읽지 못했습니다. 잠시 뒤 다시 시도하세요.",
@@ -109,7 +109,7 @@
     "disk_in_use": "이 디스크는 Ceph 디스크(OSD)로 쓸 수 없습니다: {{message}}",
     "disk_not_empty": "디스크가 비어 있지 않습니다. 지우기를 고르세요: {{message}}",
     "cdrom_local": "노드 로컬 풀의 ISO가 CD-ROM 드라이브에 있습니다: {{message}}",
-    "restart_required": "먼저 VM을 다시 시작해야 합니다: {{message}}",
+    "restart_required": "먼저 VM을 재시작해야 합니다: {{message}}",
     "vm_is_template": "템플릿에서는 할 수 없습니다. 템플릿에서 VM을 배포하거나 먼저 VM으로 되돌리세요: {{message}}",
     "volume_is_template": "템플릿의 디스크는 바꾸거나 지울 수 없습니다: {{message}}",
     "template_in_use": "연결 복제가 남은 템플릿입니다. 복제를 먼저 지우거나 평탄화하세요: {{message}}",
@@ -187,7 +187,7 @@
     "migration_not_running": "이 네트워크 옮기기는 돌고 있지 않습니다.",
     "migration_bridge_laid": "옮기기의 다리가 켜져 있는 다른 노드에 있습니다. 먼저 옮기기를 끝내거나 되돌리세요.",
     "network_migrating": "이 네트워크에 옮기기 다리가 있습니다. 대신 이 라우터로 옮기기를 끝내세요.",
-    "nic_network_live": "켜진 VM의 인터페이스는 고쳐서 네트워크를 바꿀 수 없습니다. 네트워크 옮기기 마법사를 쓰거나 VM을 먼저 끄세요.",
+    "nic_network_live": "켜진 VM의 NIC는 고쳐서 네트워크를 바꿀 수 없습니다. 네트워크 옮기기 마법사를 쓰거나 VM을 먼저 끄세요.",
     "lockdown_peers_outside": "허용 집합 밖 주소에서 OVN 중앙에 붙은 상대가 있어 끊깁니다. 먼저 확인하고, 그래도 되면 그래도 켜세요.",
     "store_target_in_use": "다른 백업 저장소가 이 풀이나 버킷·접두사를 씁니다.",
     "store_in_use": "저장소에 백업이 남아 있습니다. 먼저 지우세요.",
@@ -555,7 +555,7 @@
       "node-update-check": "{{target}} 업데이트 확인",
       "node-upgrade": "{{target}} 업그레이드",
       "node-drain": "{{target}} 비우기",
-      "node-power-off": "{{target}} 전원 끄기(펜싱)",
+      "node-power-off": "{{target}} 전원 끄기(강제 차단)",
       "node-lease-lost": "{{target}} 클러스터 리스 {{secs}}초 끊김",
       "ha-check": "{{target}}의 HA 검사 {{check}}: {{action}}",
       "bond-degraded": "{{target}}의 본딩 {{bond}} 포트 이상",
@@ -614,8 +614,8 @@
       "backup-api-session": "{{target}} 바깥 백업 세션",
       "volume-move": "볼륨 {{target}}을(를) {{pool}}(으)로 옮기기",
       "vm-batch-create": "{{target}} 외 VM 여러 대 만들기",
-      "ceph-rolling-restart": "Ceph 차례로 다시 시작",
-      "ceph-node-restart": "{{node}}의 Ceph 다시 시작"
+      "ceph-rolling-restart": "Ceph 차례로 재시작",
+      "ceph-node-restart": "{{node}}의 Ceph 재시작"
     },
     "progress": {
       "copyingDisks": "디스크 복사 {{percent}}% ({{done}}/{{total}} GiB)",
@@ -636,8 +636,8 @@
     "detail": {
       "vms": "VM: {{vms}}.",
       "limitedBy": "기준을 낮춘 노드: {{nodes}}.",
-      "runningVms_one": "실행 중 VM {{count}}개가 다음 전원 껐다 켜기 때 바뀝니다.",
-      "runningVms_other": "실행 중 VM {{count}}개가 다음 전원 껐다 켜기 때 바뀝니다.",
+      "runningVms_one": "실행 중 VM {{count}}개가 다음 재시작(전원 껐다 켜기) 때 바뀝니다.",
+      "runningVms_other": "실행 중 VM {{count}}개가 다음 재시작(전원 껐다 켜기) 때 바뀝니다.",
       "branches": "맞은 조건: {{branches}}."
     },
     "cephStage": {
@@ -663,9 +663,9 @@
       "stopping-manager": "매니저 멈추기",
       "removing-manager": "매니저 빼기",
       "upgrading-packages": "꾸러미 올리기",
-      "restarting-mon": "모니터 다시 시작",
-      "restarting-mgr": "매니저 다시 시작",
-      "restarting-osds": "OSD 다시 시작",
+      "restarting-mon": "모니터 재시작",
+      "restarting-mgr": "매니저 재시작",
+      "restarting-osds": "OSD 재시작",
       "waiting-for-clean": "PG 정리 기다리기",
       "setting-noout": "noout 걸기"
     },
@@ -783,7 +783,7 @@
       "node-update-check": "업데이트 확인",
       "node-upgrade": "노드 업그레이드",
       "node-drain": "노드 비우기",
-      "node-power-off": "노드 전원 끄기(펜싱)",
+      "node-power-off": "노드 전원 끄기(강제 차단)",
       "node-lease-lost": "노드 리스 끊김",
       "ha-check": "HA 검사 대응",
       "bond-degraded": "본딩 포트 이상",
@@ -840,7 +840,7 @@
       "ha-check-observe": "HA 검사 관찰 기록",
       "volume-move": "볼륨 옮기기",
       "ceph-rolling-restart": "Ceph 차례 재시작",
-      "ceph-node-restart": "노드 Ceph 다시 시작"
+      "ceph-node-restart": "노드 Ceph 재시작"
     },
     "took": "걸림",
     "filter": {
@@ -1038,14 +1038,14 @@
     "volume": "볼륨",
     "bus": "버스",
     "bootOrder": "부팅 순서",
-    "nics": "네트워크 인터페이스",
+    "nics": "NIC",
     "network": "네트워크",
     "model": "모델",
     "mac": "MAC 주소",
     "openConsole": "콘솔 열기",
     "actionFailed": "{{name}}: {{error}}",
     "noDisks": "디스크가 없습니다.",
-    "noNics": "네트워크 인터페이스가 없습니다.",
+    "noNics": "NIC가 없습니다.",
     "ha": "HA",
     "haOff": "꺼짐",
     "haList": {
@@ -1080,8 +1080,8 @@
     "haPriority": "HA 복구 우선순위",
     "guestWatch": "게스트 에이전트 감시",
     "guestWatchSecs": "{{secs}}초 동안 답이 없으면 다시 켬",
-    "pinned": "자동 옮기기",
-    "pinnedOn": "제외(고정)",
+    "pinned": "최적 배치",
+    "pinnedOn": "제외",
     "restartNeeded": "재시작 필요",
     "withMax": "{{value}} (최대 {{max}})",
     "guestTook": "게스트가 받음",
@@ -1091,9 +1091,9 @@
     },
     "hotplug": "켠 채로 붙이기",
     "hotplugPorts": "켠 채로 더 붙일 수 있는 장치 {{free}}개 남음({{used}}/{{ports}} 사용)",
-    "hotplugOff": "없음(다시 켜야 붙일 수 있음)",
+    "hotplugOff": "없음(재시작해야 붙일 수 있음)",
     "hotAdded": "실행 중 붙임",
-    "pendingTitle": "다음 전원 껐다 켜기 때 적용",
+    "pendingTitle": "재시작 뒤 적용할 변경",
     "pendingNote": "실행 중에 적용하지 못한 변경입니다. 게스트 안에서 재부팅하면 적용되지 않습니다. 재시작, 또는 정지 후 시작으로 전원을 껐다 켜세요.",
     "pendingValue": "{{running}} → {{wanted}}",
     "pendingReason": {
@@ -1154,7 +1154,7 @@
     "ciPassword": "비밀번호 있음",
     "ciNoPassword": "비밀번호 없음",
     "ciInstance": "instance {{id}}",
-    "ciPending": "바꾼 설정은 다음 재시작 때 적용됩니다.",
+    "ciPending": "바꾼 설정은 다음 재시작(전원 껐다 켜기) 때 적용됩니다. 게스트 안 재부팅으로는 적용되지 않습니다.",
     "cdrom": {
       "drive": "드라이브",
       "media": "매체",
@@ -1231,7 +1231,7 @@
       "notRunning": "게스트 비밀번호를 바꾸려면 VM이 실행 중이어야 합니다.",
       "state": {
         "answered": "게스트 에이전트가 답했습니다.",
-        "no_agent": "답하는 게스트 에이전트가 없습니다. VM 설정에서 게스트 에이전트를 켜고, 게스트에 qemu-guest-agent를 설치한 뒤 VM을 다시 시작하세요.",
+        "no_agent": "답하는 게스트 에이전트가 없습니다. VM 설정에서 게스트 에이전트를 켜고, 게스트에 qemu-guest-agent를 설치한 뒤 VM을 재시작하세요.",
         "not_running": "VM이 실행 중이 아닙니다.",
         "unreachable": "VM이 도는 노드에 닿지 못했습니다. 잠시 뒤 다시 시도하세요.",
         "unsupported": "VM이 도는 노드의 Orbivisor가 오래되어 게스트 정보를 읽지 못합니다. 노드를 업그레이드하세요."
@@ -1424,7 +1424,7 @@
       "editNamed": "{{name}} 고치기",
       "editAll": "한꺼번에 고치기",
       "addDisk": "디스크",
-      "addNic": "네트워크 카드",
+      "addNic": "NIC",
       "size": "크기",
       "pool": "스토리지 풀",
       "noCdroms": "CD/DVD 드라이브가 없습니다.",
@@ -1433,7 +1433,7 @@
       "otherErrors": "다른 구획에 고쳐야 할 값이 있습니다. 아래 \"편집 화면에서 고치기\"로 가서 확인하세요.",
       "toEdit": "다른 구획도 함께 바꾸려면 편집 화면에서 이어서 고치기(바꾼 값은 그대로 가져갑니다)",
       "addDiskLabel": "디스크 더하기",
-      "addNicLabel": "네트워크 카드 더하기",
+      "addNicLabel": "NIC 더하기",
       "general": "일반·CPU·메모리",
       "firmwareNote": "펌웨어와 가상 메인보드는 \"일반·CPU·메모리 고치기\"에서 바꿉니다."
     },
@@ -1453,9 +1453,9 @@
       "node": "노드",
       "restart": "재시작 정책",
       "ha": "고가용성(HA)",
-      "placement": "자동 옮기기 제외",
+      "placement": "최적 배치에서 제외",
       "disks": "디스크",
-      "nics": "네트워크 카드",
+      "nics": "NIC",
       "cdroms": "CD/DVD",
       "boot": "부팅 순서",
       "tpm": "TPM 2.0",
@@ -1496,9 +1496,9 @@
         "unknown": "읽을 수 없음"
       },
       "tip": {
-        "noNic": "이 VM에는 네트워크 카드가 없습니다. 편집 › 네트워크에서 NIC를 더하세요.",
+        "noNic": "이 VM에는 NIC가 없습니다. 편집 › 네트워크에서 NIC를 더하세요.",
         "stopped": "주소는 VM이 켜져 있고 게스트 에이전트가 알려 줄 때 보입니다. 꺼져 있어도 보이게 하려면 편집 › cloud-init에서 고정 IP를 두세요.",
-        "noAgent": "게스트 에이전트가 꺼져 있습니다. 편집 › 게스트 에이전트를 켜고 게스트에 qemu-guest-agent를 설치한 뒤 VM을 다시 켜면 주소가 보입니다. 또는 cloud-init으로 고정 IP를 두세요.",
+        "noAgent": "게스트 에이전트가 꺼져 있습니다. 편집 › 게스트 에이전트를 켜고 게스트에 qemu-guest-agent를 설치한 뒤 VM을 재시작(전원 껐다 켜기)하면 주소가 보입니다. 또는 cloud-init으로 고정 IP를 두세요.",
         "silent": "에이전트 채널은 있지만 게스트 안의 qemu-guest-agent가 답하지 않습니다. 게스트에 설치하고 서비스를 켜세요(예: apk add qemu-guest-agent, apt install qemu-guest-agent).",
         "none": "게스트 에이전트가 답했지만 루프백 말고는 주소가 없습니다. 게스트의 DHCP·네트워크 설정을 보거나 cloud-init으로 고정 IP를 두세요.",
         "reading": "게스트 에이전트가 알린 주소를 노드에서 읽는 중입니다.",
@@ -1939,7 +1939,7 @@
     },
     "promote": {
       "title": "{{vm}} 운영으로 넘기기",
-      "description": "VM은 시험 이름 {{vm}}을(를) 그대로 쓰고 꺼진 채로 남습니다. 네트워크 카드를 격리 네트워크에서 아래 네트워크로 옮기고 격리 네트워크는 지웁니다. 준비되면 직접 켭니다.",
+      "description": "VM은 시험 이름 {{vm}}을(를) 그대로 쓰고 꺼진 채로 남습니다. NIC를 격리 네트워크에서 아래 네트워크로 옮기고 격리 네트워크는 지웁니다. 준비되면 직접 켭니다.",
       "networkFor": "{{name}} 자리의 네트워크"
     },
     "boot": {
@@ -2077,7 +2077,7 @@
     "networksHint": "원본 VM이 쓰는 네트워크마다 Orbivisor 네트워크를 고르세요.",
     "chooseNetwork": "네트워크를 고르세요",
     "keepMacs": "원본 MAC 주소 유지",
-    "keepMacsHint": "가져온 VM을 켜기 전에 VMware의 원본 VM을 끄세요. 끄면 인터페이스가 새 MAC 주소를 받습니다.",
+    "keepMacsHint": "가져온 VM을 켜기 전에 VMware의 원본 VM을 끄세요. 끄면 NIC가 새 MAC 주소를 받습니다.",
     "run": "가져오기",
     "deleteNamed": "가져오기 {{name}} 삭제",
     "deleteTitle": "가져오기 {{name}}을(를) 삭제할까요?",
@@ -2106,8 +2106,8 @@
     },
     "esxiSource": "ESXi",
     "diskFileEsxi": "데이터스토어의 파일",
-    "credentialsLost": "ESXi 비밀번호가 이제 이 노드에 없습니다(orbivisord가 다시 시작했거나 요청이 끊겼습니다). 이 가져오기를 지우고 다시 만드세요.",
-    "nicIps": "인터페이스 {{n}}({{network}}) IP 주소"
+    "credentialsLost": "ESXi 비밀번호가 이제 이 노드에 없습니다(orbivisord가 재시작했거나 요청이 끊겼습니다). 이 가져오기를 지우고 다시 만드세요.",
+    "nicIps": "NIC {{n}}({{network}}) IP 주소"
   },
   "migrate": {
     "title": "{{name}} 마이그레이션",
@@ -2192,7 +2192,7 @@
     "markedImage": "{{name}}을(를) 이미지로 표시했습니다 — 이미지 화면에 보입니다.",
     "move": "다른 풀로 옮기기",
     "moveTitle": "볼륨 {{name}} 옮기기",
-    "moveDescription": "디스크를 다른 저장소 풀로 복사한 뒤 사본으로 갈아탑니다. 볼륨 이름과 id는 그대로입니다. 켜진 VM의 디스크는 VM을 끄지 않고 옮기고, 아니면 아무도 쓰지 않는 동안 복사합니다.",
+    "moveDescription": "디스크를 다른 스토리지 풀로 복사한 뒤 사본으로 갈아탑니다. 볼륨 이름과 id는 그대로입니다. 켜진 VM의 디스크는 VM을 끄지 않고 옮기고, 아니면 아무도 쓰지 않는 동안 복사합니다.",
     "movePool": "대상 풀",
     "moveChoose": "풀을 고르세요",
     "moveChecking": "확인하는 중…",
@@ -2485,7 +2485,7 @@
     "deleteTitle": "네트워크 {{name}}을(를) 삭제할까요?",
     "deleteDescription": "노드에 직접 만든 브리지는 바꾸지 않습니다. VXLAN 네트워크는 Orbivisor가 노드에서 그 브리지와 터널 장치를 지웁니다.",
     "deleted": "네트워크 {{name}}을(를) 삭제했습니다.",
-    "inUse": "먼저 VM 인터페이스를 빼세요.",
+    "inUse": "먼저 VM NIC를 빼세요.",
     "errors": {
       "reserved": "user는 NAT에 예약된 이름입니다.",
       "bridge": "/, :, 공백 없이 1–15자로 쓰세요.",
@@ -2531,11 +2531,11 @@
     "descriptionOptional": "설명(선택)",
     "vms": "VM",
     "empty": "보안 그룹이 없습니다.",
-    "inUse": "먼저 VM 인터페이스에서 빼세요.",
+    "inUse": "먼저 VM NIC에서 빼세요.",
     "createTitle": "보안 그룹 만들기",
     "created": "보안 그룹 {{name}}을(를) 만들었습니다.",
     "deleteTitle": "보안 그룹 {{name}}을(를) 삭제할까요?",
-    "deleteDescription": "이 그룹을 쓰는 VM 인터페이스가 없으므로 트래픽은 바뀌지 않습니다.",
+    "deleteDescription": "이 그룹을 쓰는 VM NIC가 없으므로 트래픽은 바뀌지 않습니다.",
     "deleted": "보안 그룹 {{name}}을(를) 삭제했습니다.",
     "notFound": "보안 그룹 {{name}}을(를) 찾을 수 없습니다",
     "saved": "보안 그룹 {{name}}을(를) 저장했습니다.",
@@ -2570,7 +2570,7 @@
       "icmpRemote": "ICMP 규칙에는 IPv4 주소만 씁니다.",
       "icmpv6Remote": "ICMPv6 규칙에는 IPv6 주소만 씁니다."
     },
-    "nics": "인터페이스",
+    "nics": "NIC",
     "nicCounts": "단순 {{simple}} · SDN {{sdn}}",
     "usersUnknown": "이 그룹을 쓰는 VM을 아직 확인하지 못해 지울 수 없습니다."
   },
@@ -2706,7 +2706,7 @@
       "upgrade": "업그레이드",
       "upgrading": "업그레이드 중…",
       "upgradeTitle": "{{name}}을(를) 업그레이드할까요?",
-      "upgradeDescription": "VM은 계속 돌지만 orbivisord가 잠깐 다시 시작합니다. 다른 노드는 이 업그레이드가 끝난 뒤에 하세요.",
+      "upgradeDescription": "VM은 계속 돌지만 orbivisord가 잠깐 재시작합니다. 다른 노드는 이 업그레이드가 끝난 뒤에 하세요.",
       "standby": "대기 노드는 꺼져 있어 업그레이드되지 않습니다: {{nodes}}. 먼저 깨우세요(orbivisorctl node wake --all).",
       "errors": {
         "node_offline": "노드가 오프라인입니다."
@@ -3280,7 +3280,7 @@
     },
     "createTitle": "가상 머신 만들기",
     "editTitle": "{{name}} 편집",
-    "runningNote": "VM이 실행 중이라 노드·디스크와 인터페이스의 개수·순서·MAC은 바꿀 수 없고, 보안 그룹이 걸린 인터페이스가 있으면 인터페이스는 그룹만 바꿀 수 있습니다. 보안 그룹은 곧바로, 다른 변경은 다음 시작부터 적용됩니다.",
+    "runningNote": "VM이 실행 중인데 켤 때의 하드웨어 기록이 없습니다(이전 버전에서 켬). 그래서 노드, 디스크와 NIC의 개수·순서·MAC은 바꿀 수 없고, 보안 그룹이 걸린 NIC가 있으면 NIC는 보안 그룹만 바꿀 수 있습니다. 보안 그룹과 HA·재시작 정책·최적 배치 제외는 곧바로, 그 밖에 저장한 변경은 모두 다음 재시작(전원 껐다 켜기) 때 적용됩니다.",
     "general": "일반",
     "cores": "vCPU 코어",
     "memory": "메모리 (MiB)",
@@ -3293,14 +3293,14 @@
     "removeDisk": "디스크 {{n}} 빼기",
     "addExisting": "볼륨 붙이기",
     "addNew": "새 빈 볼륨",
-    "nicN": "네트워크 인터페이스 {{n}}",
+    "nicN": "NIC {{n}}",
     "userNetwork": "내장 NAT(user, 밖으로만 나감)",
     "macAuto": "자동",
-    "removeNic": "인터페이스 {{n}} 빼기",
-    "addNic": "인터페이스 추가",
-    "nicsRunning": "VM이 실행 중이라 인터페이스를 더하거나 빼거나 MAC을 바꿀 수 없습니다.",
+    "removeNic": "NIC {{n}} 빼기",
+    "addNic": "NIC 추가",
+    "nicsRunning": "VM이 실행 중이라 NIC를 더하거나 빼거나 MAC을 바꿀 수 없습니다.",
     "securityGroups": "보안 그룹",
-    "nicGroups": "인터페이스 {{n}}의 보안 그룹",
+    "nicGroups": "NIC {{n}}의 보안 그룹",
     "noSecurityGroups": "보안 그룹이 없습니다. 보안 그룹 화면에서 만드세요.",
     "startAfter": "만든 뒤 시작",
     "reload": "다시 불러오기",
@@ -3317,7 +3317,7 @@
       "volumeDuplicate": "디스크마다 다른 볼륨이어야 합니다.",
       "volumeExists": "같은 이름의 볼륨이 이미 있습니다.",
       "macMulticast": "멀티캐스트 주소(첫 바이트가 홀수)는 쓸 수 없습니다.",
-      "macDuplicate": "인터페이스마다 다른 MAC 주소여야 합니다.",
+      "macDuplicate": "NIC마다 다른 MAC 주소여야 합니다.",
       "keep": "1에서 100 사이여야 합니다.",
       "securityGroups": "보안 그룹은 8개까지 고를 수 있습니다.",
       "haCount": "0~10입니다.",
@@ -3398,17 +3398,17 @@
     "guestWatchHint": "게스트 OS가 멈췄는지 게스트 에이전트(qemu-guest-agent)에 물어, 아래 시간 동안 답이 없으면 VM을 강제로 다시 켭니다. VM이 꺼져 있을 때만 켜고 끌 수 있습니다.",
     "guestWatchSecs": "답이 없는 시간(초)",
     "guestWatchSecsHint": "30~3600초. 짧으면 빨리 살리지만, 잠깐 바쁜 게스트도 다시 켤 수 있습니다.",
-    "pinned": "균형 조정기가 옮기지 않음",
-    "pinnedHint": "자동 부하 균형(균형 조정기)이 이 VM을 다른 노드로 옮기지 않습니다. HA 복구·노드 비우기·직접 옮기기는 그대로 됩니다.",
+    "pinned": "최적 배치에서 제외",
+    "pinnedHint": "최적 배치가 이 VM을 다른 노드로 옮기지 않고 추천에도 넣지 않습니다. HA 복구·노드 비우기·직접 마이그레이션은 그대로 옮깁니다.",
     "maxVcpus": "최대 vCPU",
-    "maxVcpusHint": "(고급) 켠 채로 vCPU를 이 수까지 늘릴 수 있게 자리를 잡아 둡니다. 비우면 켠 채로 늘릴 수 없습니다. 다음 시작부터 적용됩니다.",
+    "maxVcpusHint": "(고급) 켠 채로 vCPU를 이 수까지 늘릴 수 있게 자리를 잡아 둡니다. 비우면 켠 채로 늘릴 수 없습니다. 이 값을 바꾸면 켜진 VM은 다음 재시작(전원 껐다 켜기) 때 적용됩니다.",
     "maxMemory": "최대 메모리 (MiB)",
-    "maxMemoryHint": "(고급) 켠 채로 메모리를 이 크기까지 늘릴 수 있게 합니다(Linux 게스트). 비우면 켠 채로 늘릴 수 없습니다. 다음 시작부터 적용됩니다.",
-    "liveHint": "최대값 안의 vCPU 코어와 메모리는 노드가 지원하면 곧바로 적용됩니다. 그 밖의 CPU·메모리·펌웨어·머신 변경은 다음 재시작 때 적용됩니다.",
-    "runningNoteLive": "VM이 실행 중이라 노드는 바꿀 수 없습니다. 하드웨어 변경은 되는 것은 실행 중에 적용하고, 나머지는 VM 화면에 보이며 다음 재시작 때 적용됩니다.",
-    "restartForHotplug": "켠 채로 붙이기 없이 켠 VM입니다. 실행 중에 디스크·인터페이스를 붙이고 떼려면 한 번 다시 켜야 합니다.",
+    "maxMemoryHint": "(고급) 켠 채로 메모리를 이 크기까지 늘릴 수 있게 합니다(Linux 게스트). 비우면 켠 채로 늘릴 수 없습니다. 이 값을 바꾸면 켜진 VM은 다음 재시작(전원 껐다 켜기) 때 적용됩니다.",
+    "liveHint": "켜진 채 곧바로 적용: vCPU 코어 수와 메모리(켤 때 값부터 최대 vCPU·최대 메모리까지, 노드가 핫플러그를 지원할 때), 재시작 정책, 최적 배치에서 제외, HA 설정. 재시작(전원 껐다 켜기) 뒤 적용: 최대 vCPU, 최대 메모리, CPU 모델, CPU 플래그, 펌웨어, 가상 메인보드, CPU 배치와 NUMA(소켓 포함). 게스트 안 재부팅으로는 적용되지 않습니다.",
+    "runningNoteLive": "VM이 실행 중이라 노드는 바꿀 수 없습니다. 켜진 채 곧바로 적용되는 것: vCPU 코어 수·메모리(최대값까지), 디스크·NIC를 끝에 붙이기와 실행 중 붙인 것 떼기, CD/DVD 매체, 보안 그룹과 NIC 속도 제한, HA·재시작 정책·최적 배치 제외. 그 밖의 변경(최대 vCPU·최대 메모리, CPU 모델·플래그, 펌웨어, 가상 메인보드, NUMA, TPM, 부팅 순서, 첫 부팅 자동 설정, 게스트 에이전트 켜기·종류, GPU)은 다음 재시작(전원 껐다 켜기) 때 적용되고, 그때까지 VM 화면의 \"재시작 뒤 적용할 변경\"에 보입니다.",
+    "restartForHotplug": "핫플러그 자리 없이 켠 VM입니다(이전 버전에서 켰거나 클러스터 업그레이드 중에 켬). 실행 중에 디스크·NIC를 붙이거나 떼려면 한 번 재시작(전원 껐다 켜기)하세요.",
     "disksLive": "켠 채로 디스크를 끝에 붙이거나(빠른 가상 장치 virtio-blk만, 8개까지) 켠 채로 붙인 디스크를 끝에서부터 뗄 수 있습니다. 켤 때 단 디스크는 바꿀 수 없습니다.",
-    "nicsLive": "실행 중에는 인터페이스를 끝에 붙이고(장치 8개까지) 실행 중 붙인 인터페이스를 끝에서부터 뗄 수 있습니다. 도는 인터페이스의 네트워크·모델·MAC은 바꿀 수 없고 보안 그룹은 바꿀 수 있습니다.",
+    "nicsLive": "실행 중에는 NIC를 끝에 붙이고(장치 8개까지) 실행 중 붙인 NIC를 끝에서부터 뗄 수 있습니다. 도는 NIC의 네트워크·모델·MAC은 바꿀 수 없고 보안 그룹은 바꿀 수 있습니다.",
     "replication": "복제",
     "replicationNote": "노드 로컬 풀의 디스크를 주기마다 다른 노드에 복사해 둡니다. VM의 노드가 죽으면 HA가 그 노드에서 마지막 사본으로 켭니다. 스냅샷과 함께 쓸 수 없습니다.",
     "replicationN": "복제 대상 {{n}}",
@@ -3442,7 +3442,7 @@
     "cloudInit": "첫 부팅 자동 설정",
     "ciEnabled": "첫 부팅 때 게스트 자동 설정(cloud-init)",
     "ciNote": "VM을 처음 켤 때 호스트 이름·사용자·SSH 키·주소를 게스트에 넣습니다. 클라우드 이미지(Ubuntu·Rocky 등)와 Windows의 cloudbase-init이 읽습니다.",
-    "ciRunning": "바꾼 설정은 VM을 다시 시작할 때 적용됩니다. 게스트 안의 재부팅은 옛 설정을 봅니다.",
+    "ciRunning": "바꾼 설정은 VM을 재시작할 때 적용됩니다. 게스트 안의 재부팅은 옛 설정을 봅니다.",
     "ciHostname": "호스트 이름",
     "ciHostnameHint": "비우면 VM 이름({{name}})입니다. FQDN이면 도메인도 정합니다.",
     "ciUser": "사용자",
@@ -3473,22 +3473,22 @@
     "ciVendorDataHint": "만든 user-data와 함께 돕니다. 패키지·runcmd는 여기에.",
     "ciUserDataWarning": "user-data가 만든 user-data를 대신하므로 사용자·비밀번호·SSH 키는 쓰이지 않습니다.",
     "security": "보안",
-    "securityLive": "TPM 변경은 다음 재시작 때 적용됩니다. Secure Boot는 VM이 정지돼 있을 때만 바꿀 수 있습니다.",
+    "securityLive": "TPM 변경은 다음 재시작(전원 껐다 켜기) 때 적용됩니다. Secure Boot는 VM이 정지돼 있을 때만 바꿀 수 있습니다.",
     "tpm": "TPM 2.0",
     "tpmHint": "가상 TPM 칩(swtpm)입니다. Windows 11·BitLocker에 필요하고, 상태는 VM을 따라 노드를 옮겨 다닙니다.",
     "secureBoot": "Secure Boot",
     "secureBootHint": "서명된 부트 로더만 켜지게 하는 UEFI 기능(Microsoft 키 포함)입니다. Windows 11에 권장하고, 서명 안 된 OS는 켜지지 않습니다.",
     "needsUefi": "UEFI 펌웨어가 필요합니다.",
     "tpmNodeOff": "노드 {{node}}는 TPM을 돌릴 수 없습니다(swtpm이 없거나 오래된 노드).",
-    "tpmNoNode": "TPM을 돌릴 수 있는 노드가 없습니다. 노드에 swtpm을 설치하고 orbivisor를 다시 시작하세요.",
+    "tpmNoNode": "TPM을 돌릴 수 있는 노드가 없습니다. 노드에 swtpm을 설치하고 orbivisor를 재시작하세요.",
     "secureBootNodeOff": "노드 {{node}}에 Secure Boot 펌웨어가 없습니다(또는 오래된 노드).",
-    "secureBootNoNode": "Secure Boot 펌웨어가 있는 노드가 없습니다. 노드에 OVMF Secure Boot 펌웨어를 설치하고 orbivisor를 다시 시작하세요.",
+    "secureBootNoNode": "Secure Boot 펌웨어가 있는 노드가 없습니다. 노드에 OVMF Secure Boot 펌웨어를 설치하고 orbivisor를 재시작하세요.",
     "secureBootRunning": "Secure Boot를 바꾸려면 VM을 정지하세요.",
     "secureBootReset": "VM에 이미 UEFI 변수가 있습니다. VM 화면의 \"펌웨어 초기화\"에서 Secure Boot를 바꾸세요.",
     "guestAgent": "게스트 에이전트",
     "guestAgentOn": "QEMU 게스트 에이전트",
     "guestAgentHint": "게스트의 주소·OS를 보이고, 깔끔하게 끄고, 스냅샷 때 파일 시스템을 얼립니다. 게스트에 qemu-guest-agent를 설치하세요.",
-    "guestAgentLive": "에이전트 채널을 붙이거나 떼는 것은 다음 재시작 때 적용됩니다. 다른 설정은 곧바로 적용됩니다.",
+    "guestAgentLive": "QEMU 게스트 에이전트 켜기·끄기, 에이전트 종류, 자동 설치는 다음 재시작(전원 껐다 켜기) 때 적용됩니다. 파일 시스템 얼리기와 끄는 방법은 곧바로 적용됩니다.",
     "agentFreeze": "스냅샷·백업 때 파일 시스템 얼리기",
     "agentFreezeHint": "게스트가 파일 시스템을 비우고 얼리게 해 디스크 스냅샷·백업·복제본이 일관되게 합니다.",
     "agentShutdown": "끄는 방법",
@@ -3523,7 +3523,7 @@
     "totalVcpus": "소켓 {{sockets}} × 코어 = vCPU {{count}}개",
     "nicIps": "IP 주소",
     "nicIpsHint": "IPv4와 IPv6 주소를 하나씩까지, 쉼표로 나눠 씁니다. 비우면 서브넷의 빈 주소를 받습니다.",
-    "nicIpsRunning": "이 인터페이스의 주소를 바꾸려면 VM을 멈추세요.",
+    "nicIpsRunning": "이 NIC의 주소를 바꾸려면 VM을 멈추세요.",
     "nicIpsAuto": "자동",
     "ciManaged": "NIC {{n}}의 주소는 네트워크가 관리합니다(서브넷·IPAM). 주소를 정하려면 NIC의 IP 주소 칸에 적습니다.",
     "nicSubnets": "서브넷: {{subnets}}",
@@ -3531,8 +3531,8 @@
     "subnetDhcp": "DHCP로 줌",
     "subnetStatic": "고정 — cloud-init이 넣음",
     "nicIpsKeepHint": "IPv4와 IPv6 주소를 하나씩까지, 쉼표로 나눠 씁니다. 비우면 지금 주소를 그대로 둡니다.",
-    "nicIpsGiveRunning": "이 인터페이스는 주소가 없어 포트가 꺼져 있습니다. 지금 주소를 줄 수 있고, 게스트는 다음 DHCP 갱신에서 받습니다.",
-    "sdnPortSecurity": "포트 보안이 이 인터페이스의 MAC과 주소로만 보내게 합니다. 서브넷이 있는 네트워크에서 주소가 없는 인터페이스는 주소를 받을 때까지 아무것도 보내지 못합니다.",
+    "nicIpsGiveRunning": "이 NIC는 주소가 없어 포트가 꺼져 있습니다. 지금 주소를 줄 수 있고, 게스트는 다음 DHCP 갱신에서 받습니다.",
+    "sdnPortSecurity": "포트 보안이 이 NIC의 MAC과 주소로만 보내게 합니다. 서브넷이 있는 네트워크에서 주소가 없는 NIC는 주소를 받을 때까지 아무것도 보내지 못합니다.",
     "qos": {
       "title": "QoS(속도 제한, DSCP)",
       "out": "보내기 상한(Mbit/s)",
@@ -3546,8 +3546,8 @@
       "outShort": "↑ {{mbps}} Mbit/s",
       "inShort": "↓ {{mbps}} Mbit/s",
       "dscpShort": "DSCP {{dscp}}",
-      "noTc": "노드 {{node}}는 단순 네트워크 인터페이스의 속도를 제한할 수 없습니다(tc 없음). 그 노드에서는 저장·켜기가 거절됩니다. 속도 제한을 빼거나 다른 노드를 고르세요.",
-      "noTcAnywhere": "단순 네트워크 인터페이스의 속도를 제한할 수 있는 노드가 없습니다(tc 없음). 속도 제한을 빼거나 SDN 네트워크를 쓰세요."
+      "noTc": "노드 {{node}}는 단순 NIC의 속도를 제한할 수 없습니다(tc 없음). 그 노드에서는 저장·켜기가 거절됩니다. 속도 제한을 빼거나 다른 노드를 고르세요.",
+      "noTcAnywhere": "단순 NIC의 속도를 제한할 수 있는 노드가 없습니다(tc 없음). 속도 제한을 빼거나 SDN 네트워크를 쓰세요."
     },
     "nicModelVirtio": "virtio — 빠른 가상 장치(권장)",
     "nicModelE1000e": "e1000e — 호환용 장치(Windows 설치 전)",
@@ -3816,19 +3816,19 @@
     "time": "시각",
     "ip": "IP",
     "refreshFailed": "감사 로그를 다시 읽지 못했습니다. {{error}}",
-    "empty": "이 범위에 감사 기록이 없습니다.",
-    "unreachable": "다음 노드의 감사 기록을 읽지 못했습니다: {{nodes}}",
+    "empty": "이 범위에 감사 로그가 없습니다.",
+    "unreachable": "다음 노드의 감사 로그를 읽지 못했습니다: {{nodes}}",
     "disabled": "다음 노드는 감사 로그가 꺼져 있습니다: {{nodes}}",
     "truncated": "최근 {{count}}개만 보입니다. 더 있으니 범위나 거르기를 좁히세요.",
     "entryTitle": "감사 항목",
     "verify": {
       "button": "무결성 확인",
-      "title": "감사 기록 무결성",
-      "description": "노드마다 감사 기록의 해시 사슬을 처음부터 다시 계산해, 고치거나 지우거나 끼워 넣은 줄이 없는지 확인합니다. 클러스터에 남긴 대조 기준과도 견줍니다.",
+      "title": "감사 로그 무결성",
+      "description": "노드마다 감사 로그의 해시 사슬을 처음부터 다시 계산해, 고치거나 지우거나 끼워 넣은 줄이 없는지 확인합니다. 클러스터에 남긴 대조 기준과도 견줍니다.",
       "again": "다시 확인",
       "checking": "확인하는 중… 기록이 많으면 몇 초 걸립니다.",
       "failed": "확인하지 못했습니다. {{error}}",
-      "allOk": "모든 노드의 감사 기록이 온전합니다.",
+      "allOk": "모든 노드의 감사 로그가 온전합니다.",
       "partlyChecked": "확인한 노드는 이상이 없습니다. 확인하지 못한 노드: {{nodes}}",
       "someBroken": "변조가 의심되는 노드가 있습니다: {{nodes}}. 시스템 로그나 SIEM에 보낸 사본과 비교하세요.",
       "state": {
@@ -3972,7 +3972,7 @@
     }
   },
   "placement": {
-    "pageHint": "모든 노드가 5초마다 부하(1분·5분 CPU, 메모리)를 생존 신호와 함께 보냅니다. VM 시작, HA 복구, 노드 비우기는 점수가 가장 좋은 노드를 고릅니다. 균형 조정기는 5분마다 노드 간 부하 차이를 보고 옮기기를 추천하거나 직접 합니다.",
+    "pageHint": "모든 노드가 5초마다 부하(1분·5분 CPU, 메모리)를 생존 신호와 함께 보냅니다. VM 시작, HA 복구, 노드 비우기는 점수가 가장 좋은 노드를 고릅니다. 최적 배치는 5분마다 노드 간 부하 차이를 보고 옮기기를 추천하거나 직접 합니다.",
     "mode": "모드",
     "policy": "정책",
     "threshold": "옮길 기준",
@@ -3987,9 +3987,9 @@
       "auto": "자동"
     },
     "modeHint": {
-      "off": "균형 조정기가 아무것도 하지 않습니다. 노드 고르기는 여전히 부하 점수를 씁니다.",
-      "recommend": "균형 조정기가 옮기기를 추천만 합니다. 직접 적용하세요.",
-      "auto": "균형 조정기가 한 번에 두 개까지 라이브 마이그레이션을 스스로 시작합니다."
+      "off": "최적 배치가 아무것도 하지 않습니다. 노드 고르기는 여전히 부하 점수를 씁니다.",
+      "recommend": "최적 배치가 옮기기를 추천만 합니다. 직접 적용하세요.",
+      "auto": "최적 배치가 한 번에 두 개까지 라이브 마이그레이션을 스스로 시작합니다."
     },
     "policies": {
       "balance": "고르게",
@@ -3997,7 +3997,7 @@
     },
     "policyHint": {
       "balance": "부하를 노드에 고르게 나눕니다.",
-      "pack": "바쁜 노드부터 채워 다른 노드를 비워 둡니다(전기 절약·정비용). 균형 조정기는 어긴 '반드시' 규칙만 바로잡습니다."
+      "pack": "바쁜 노드부터 채워 다른 노드를 비워 둡니다(전기 절약·정비용). 최적 배치는 어긴 '반드시' 규칙만 바로잡습니다."
     },
     "thresholdHint": "노드 간 부하 차이가 이 값(1~50%)을 넘으면 옮기기를 제안합니다. 기본 15%. 작을수록 자주 옮기고, 크면 차이가 커져야 옮깁니다.",
     "pausedReasons": {
@@ -4036,7 +4036,7 @@
     "applyNamed": "적용: {{vm}}을(를) {{node}}(으)로 옮기기",
     "applyOp": "{{vm}}을(를) {{node}}(으)로 옮기기",
     "task": "Task",
-    "settings": "균형 조정기 설정",
+    "settings": "최적 배치 설정",
     "save": "저장",
     "saved": "배치 설정을 저장했습니다.",
     "errors": {
@@ -4044,7 +4044,7 @@
     },
     "thresholdShort": "기준 {{n}}%",
     "imbalanceParts": "CPU {{cpu}} · 메모리 {{mem}}",
-    "settingsDescription": "균형 조정기가 언제·어떻게 VM을 옮길지 정합니다. 모든 노드에 적용됩니다.",
+    "settingsDescription": "최적 배치가 언제·어떻게 VM을 옮길지 정합니다. 모든 노드에 적용됩니다.",
     "settingsButton": "설정"
   },
   "ceph": {
@@ -4155,14 +4155,14 @@
       "start": "Ceph 설정 시작"
     },
     "restart": {
-      "button": "차례로 다시 시작",
-      "title": "Ceph 데몬을 차례로 다시 시작할까요?",
+      "button": "차례로 재시작",
+      "title": "Ceph 데몬을 차례로 재시작할까요?",
       "text": "한 노드씩 모니터 → 매니저 → OSD 순서로 다시 켭니다. 모니터는 정족수가 다 설 때까지, OSD 노드는 noout을 걸고 PG가 모두 active+clean이 될 때까지 기다린 뒤 다음 노드로 넘어갑니다.",
       "upgrade": "꾸러미도 저장소의 새 판으로 올리기(노드마다 다시 켜기 전에)",
-      "confirm": "다시 시작",
-      "confirmUpgrade": "올리고 다시 시작",
-      "task": "Ceph 차례로 다시 시작",
-      "taskUpgrade": "Ceph 올리고 차례로 다시 시작"
+      "confirm": "재시작",
+      "confirmUpgrade": "올리고 재시작",
+      "task": "Ceph 차례로 재시작",
+      "taskUpgrade": "Ceph 올리고 차례로 재시작"
     },
     "noout": "noout(유지보수)",
     "policy": {
@@ -4182,6 +4182,26 @@
       "notEnough": "자리가 {{needed}}개 있어야 하는데 맞는 OSD가 있는 곳은 {{places}}개입니다",
       "osdConfirm": "노드 하나를 잃으면 데이터를 잃을 수 있음을 압니다",
       "osdConfirmNeeded": "장애 영역 OSD는 노드 하나로 데이터를 잃을 수 있음을 확인하세요."
+    },
+    "latency": "지연",
+    "recovery": {
+      "title": "복구",
+      "degraded": "사본 모자람 {{pct}}%",
+      "misplaced": "자리 옮김 {{pct}}%",
+      "unfound": "잃은 객체 {{n}}개",
+      "speed": "{{speed}}/초",
+      "eta": "약 {{time}} 남음"
+    },
+    "time": {
+      "s": "{{n}}초",
+      "m": "{{n}}분",
+      "hm": "{{h}}시간 {{m}}분"
+    },
+    "nodeLoss": {
+      "prefix": "노드 하나를 잃으면:",
+      "noRoom": "풀 {{pools}}: 사본을 다 둘 노드가 모자라 줄어든 채로 남습니다.",
+      "full": "{{host}} 노드를 잃으면 다시 맞춘 뒤 사용률이 약 {{pct}}%로 가득 참 경고에 닿습니다.",
+      "ok": "노드 하나를 잃어도 다시 맞출 자리가 있습니다({{host}} 노드를 잃으면 사용률 약 {{pct}}%)."
     }
   },
   "downloads": {
@@ -4452,7 +4472,7 @@
       "node_untrusted": "노드 신뢰 안 됨(TPM 증명)",
       "node_trust_unapproved": "노드 호스트 신뢰 승인 전",
       "dhcp_failing": "내장 DHCP 실패(노드)",
-      "audit_chain_broken": "감사 기록 변조 의심(노드)"
+      "audit_chain_broken": "감사 로그 변조 의심(노드)"
     },
     "metric": {
       "cpu": "CPU %",
@@ -4511,7 +4531,7 @@
       "hw_event": "하드웨어 이벤트",
       "node_power_off": "노드 전원 꺼짐",
       "dhcp_failing": "내장 DHCP 실패(노드)",
-      "audit_chain_broken": "감사 기록 변조 의심(노드)",
+      "audit_chain_broken": "감사 로그 변조 의심(노드)",
       "flow_denied": "막힌 연결(흐름)",
       "gpu_ecc_uncorrectable": "GPU 고칠 수 없는 ECC 오류",
       "gpu_missing": "GPU 사라짐",
@@ -5133,7 +5153,7 @@
     "flags": {
       "label": "CPU 플래그",
       "hint": "(고급) 게스트에게 숨기거나 더 켤 CPU 기능입니다. 이름을 쓰고 Enter를 누르면 숨깁니다(예: avx512vbmi). 칩의 −/+를 누르면 바뀝니다. 보통 비워 둡니다.",
-      "liveHint": "CPU 모델과 플래그는 다음 전원 껐다 켜기(재시작, 또는 정지 후 시작) 때 적용됩니다. 게스트 안 재부팅으로는 적용되지 않습니다.",
+      "liveHint": "CPU 모델과 플래그는 다음 재시작(전원 껐다 켜기) 때 적용됩니다. 게스트 안 재부팅으로는 적용되지 않습니다.",
       "hide": "숨기기",
       "show": "켜기",
       "onHide": "{{name}} 켜짐 — 숨기기로 바꾸기",
@@ -5156,8 +5176,8 @@
       "badge": "CPU 변경 대기",
       "filter": "재시작 필요(CPU 설정 바뀜)",
       "view": "CPU 변경 대기",
-      "required": "전원 껐다 켜기 필요: Orbivisor가 VM을 껐다 켤 때 CPU나 그 배치가 바뀝니다. 게스트 안 재부팅이나 라이브 마이그레이션으로는 적용되지 않습니다.",
-      "now": "지금 전원 껐다 켜기"
+      "required": "재시작 필요: Orbivisor가 VM의 전원을 껐다 켤 때(재시작, 또는 정지 후 시작) CPU나 그 배치가 바뀝니다. 게스트 안 재부팅이나 라이브 마이그레이션으로는 적용되지 않습니다.",
+      "now": "지금 재시작"
     },
     "node": {
       "title": "CPU 모델",
@@ -5204,7 +5224,7 @@
       "autoFlags": "공통 플래그 더하기",
       "autoFlagsHint": "고른 모델 밖에 모든 노드가 지원하는 플래그도 켭니다.",
       "mask": "모든 VM에서 숨길 CPU 기능",
-      "maskHint": "이 플래그는 다음 전원 껐다 켜기부터 host VM을 포함한 모든 VM에게 숨겨집니다. 취약점 때문에 CPU 기능을 숨길 때 씁니다.",
+      "maskHint": "이 플래그는 각 VM의 다음 재시작(전원 껐다 켜기)부터 host VM을 포함한 모든 VM에게 숨겨집니다. 취약점 때문에 CPU 기능을 숨길 때 씁니다.",
       "save": "CPU 설정 저장",
       "unsupported": "고정 모델을 켤 수 없는 노드가 있습니다: {{nodes}}",
       "force": "그래도 고정",
@@ -5381,7 +5401,7 @@
       "addReserve": "예약 더하기",
       "removeReserve": "예약 {{n}} 빼기",
       "force": "그래도 저장",
-      "forceHint": "그래도 저장하면 도는 VM은 지금 CPU에 그대로 두고, 다음 전원 껐다 켜기 때 새 CPU로 옮깁니다.",
+      "forceHint": "그래도 저장하면 도는 VM은 지금 CPU에 그대로 두고, 다음 재시작(전원 껐다 켜기) 때 새 CPU로 옮깁니다.",
       "saved": "{{name}}의 호스트 자원 설정을 저장했습니다.",
       "errors": {
         "cpuList": "0-3,8처럼 CPU 목록을 쓰세요.",
@@ -5478,7 +5498,7 @@
       "usedShort": "{{used}}/{{size}}",
       "liveError": "OVN에서 포트 상태를 읽지 못했습니다: {{error}}",
       "vm": "VM",
-      "nic": "인터페이스",
+      "nic": "NIC",
       "nicN": "#{{n}}",
       "addresses": "주소",
       "port": "포트",
@@ -5487,8 +5507,8 @@
       "noAddress": "주소 없음",
       "up": "켜짐",
       "down": "끊김",
-      "hidden_one": "볼 수 없는 VM의 인터페이스 {{count}}개가 더 있습니다. 위 사용량에는 들어 있습니다.",
-      "hidden_other": "볼 수 없는 VM의 인터페이스 {{count}}개가 더 있습니다. 위 사용량에는 들어 있습니다.",
+      "hidden_one": "볼 수 없는 VM의 NIC {{count}}개가 더 있습니다. 위 사용량에는 들어 있습니다.",
+      "hidden_other": "볼 수 없는 VM의 NIC {{count}}개가 더 있습니다. 위 사용량에는 들어 있습니다.",
       "off": "꺼짐: 주소 없음",
       "offHint": "주소를 받을 때까지 이 포트로는 아무것도 오가지 않습니다. 편집에서 주소를 넣거나(VM이 켜져 있어도 됩니다) orbivisorctl network ips NAME --fill을 실행하세요.",
       "router": "라우터 {{name}}",
@@ -5771,7 +5791,7 @@
   "fip": {
     "empty": {
       "title": "유동 IP가 없습니다",
-      "description": "외부 네트워크에서 유동 IP를 만들고, 라우터를 거쳐 밖과 이어진 VM 인터페이스에 붙이세요."
+      "description": "외부 네트워크에서 유동 IP를 만들고, 라우터를 거쳐 밖과 이어진 VM NIC에 붙이세요."
     },
     "create": "유동 IP 만들기",
     "createTitle": "유동 IP 만들기",
@@ -5799,14 +5819,14 @@
     "target": "붙은 곳",
     "unattached": "붙지 않음",
     "hiddenVm": "볼 수 없는 VM",
-    "nic": "인터페이스",
+    "nic": "NIC",
     "attachOptional": "붙일 곳(선택)",
-    "nicHint": "이 외부 네트워크로 나가는 라우터에 붙은 망에 있고 IPv4 주소가 있는 VM 인터페이스만 고를 수 있습니다.",
+    "nicHint": "이 외부 네트워크로 나가는 라우터에 붙은 망에 있고 IPv4 주소가 있는 VM NIC만 고를 수 있습니다.",
     "noAttach": "붙이지 않음",
-    "pickNic": "인터페이스 고르기",
+    "pickNic": "NIC 고르기",
     "nicLabel": "{{vm}} #{{n}} ({{network}})",
     "blockedNic": "{{nic}} — {{reason}}",
-    "noRoutableNic": "이 외부 네트워크로 나가는 인터페이스가 아직 없습니다: VM의 네트워크를 외부가 이 네트워크인 라우터에 붙이세요.",
+    "noRoutableNic": "이 외부 네트워크로 나가는 NIC가 아직 없습니다: VM의 네트워크를 외부가 이 네트워크인 라우터에 붙이세요.",
     "column": "유동 IP",
     "onNic": "유동 IP {{address}}",
     "state": {
@@ -5826,7 +5846,7 @@
     "errors": {
       "network": "외부 네트워크를 고르세요.",
       "address": "IPv4 주소를 쓰세요.",
-      "nic": "인터페이스를 고르세요."
+      "nic": "NIC를 고르세요."
     }
   },
   "routing": {
@@ -5925,10 +5945,10 @@
     "rise": "넣는 성공 수",
     "fall": "빼는 실패 수",
     "members": "멤버",
-    "addNicMember": "VM 인터페이스",
-    "noUsableNic": "이 라우터의 네트워크에 멤버가 될 수 있는 VM 인터페이스가 없습니다.",
+    "addNicMember": "VM NIC",
+    "noUsableNic": "이 라우터의 네트워크에 멤버가 될 수 있는 VM NIC가 없습니다.",
     "nicLabel": "{{vm}} #{{n}} ({{network}}, {{ip}})",
-    "nicMac": "인터페이스 {{mac}}",
+    "nicMac": "NIC {{mac}}",
     "blockedNic": "{{nic}} — {{reason}}",
     "addAddressMember": "주소 더하기",
     "removeMember": "멤버 {{n}} 빼기",
@@ -6086,7 +6106,7 @@
   },
   "migration": {
     "title": "{{name}}을(를) SDN으로 옮기기",
-    "description": "이 단순 네트워크의 VM 인터페이스를 주소 그대로 SDN 네트워크로 옮깁니다. VM마다 끈 채, 라이브(1초 안팎 끊김), 다시 켜며 옮기고, 끝낼 때까지 임시 다리가 두 쪽을 잇습니다.",
+    "description": "이 단순 네트워크의 VM NIC를 주소 그대로 SDN 네트워크로 옮깁니다. VM마다 끈 채, 라이브(1초 안팎 끊김), 다시 켜며 옮기고, 끝낼 때까지 임시 다리가 두 쪽을 잇습니다.",
     "chip": "SDN으로 {{moved}}/{{total}}",
     "chipLabel": "옮기기 {{name}}: {{total}}개 중 {{moved}}개 옮김",
     "steps": "단계",
@@ -6135,11 +6155,11 @@
     "planTable": "옮기기 계획",
     "include": "옮김",
     "includeVm": "{{name}} 옮기기",
-    "vmNic": "VM · 인터페이스",
+    "vmNic": "VM · NIC",
     "address": "주소",
     "notes": "막힘과 경고",
-    "noNics": "이 네트워크에 인터페이스가 있는 VM이 없습니다.",
-    "nicN": "인터페이스 {{n}}",
+    "noNics": "이 네트워크에 NIC가 있는 VM이 없습니다.",
+    "nicN": "NIC {{n}}",
     "newAddress": "새 주소",
     "fixAddress": "{{name}} 인터페이스 {{n}}의 주소",
     "fixAddressPlaceholder": "그대로 두거나 주소 쓰기",
@@ -6183,7 +6203,7 @@
     },
     "progress": "{{total}}개 중 {{moved}}개 옮김",
     "progressLabel": "옮기기 진행",
-    "progressTable": "VM 인터페이스",
+    "progressTable": "VM NIC",
     "pick": "고르기",
     "pickVm": "되돌릴 {{name}} 고르기",
     "pause": "멈추기",
@@ -6223,7 +6243,7 @@
       "template": "템플릿은 옮기지 않음",
       "denied": "이 VM을 바꿀 권한이 없음",
       "busy": "VM이 다른 옮기기에 있음",
-      "onTarget": "VM의 다른 인터페이스가 이미 {{network}}에 있음",
+      "onTarget": "VM의 다른 NIC가 이미 {{network}}에 있음",
       "noMac": "인터페이스에 아직 MAC 주소가 없음",
       "outside": "{{ip}}이(가) {{network}}의 서브넷 밖임",
       "reserved": "{{ip}}은(는) {{network}}에서 예약된 주소(망·브로드캐스트·게이트웨이)",
@@ -6251,7 +6271,7 @@
       "ipamOthers": "IPAM은 원본 네트워크의 다른 장비가 쓰는 주소를 모름: 다리가 있는 동안 그 주소를 대상 풀에서 빼세요",
       "planChanged": "옮기기를 만든 뒤 계획이 바뀌었습니다(방식 {{before}} → {{after}}): VM의 전원이나 노드가 바뀌었습니다",
       "addressChanged": "옮기기를 만든 뒤 계획한 주소가 바뀌었습니다",
-      "nicGone": "인터페이스(MAC {{mac}})가 더는 {{network}}에 없습니다",
+      "nicGone": "NIC(MAC {{mac}})가 더는 {{network}}에 없습니다",
       "changedOutside": "옮기기 밖에서 인터페이스를 바꿨습니다",
       "notLive": "인터페이스를 라이브로 옮기지 못했습니다",
       "startTimeout": "VM이 {{to}}에서 제때 켜지지 않아 {{from}}에서 다시 켰습니다",
@@ -6416,9 +6436,9 @@
       "adminOnly": "복구 키 보기와 escrow는 클러스터 관리자만 할 수 있습니다.",
       "plain": "이 저장소는 암호화하지 않았습니다.",
       "exportTitle": "{{name}}의 복구 키",
-      "exportDescription": "복구 키는 이 저장소의 모든 백업을 엽니다. 키를 보면 감사 기록에 남습니다.",
+      "exportDescription": "복구 키는 이 저장소의 모든 백업을 엽니다. 키를 보면 감사 로그에 남습니다.",
       "exportConfirm": "보기",
-      "exportShown": "클러스터와 떨어진 곳에 보관하세요. 키를 본 일은 감사 기록에 남았습니다.",
+      "exportShown": "클러스터와 떨어진 곳에 보관하세요. 키를 본 일은 감사 로그에 남았습니다.",
       "escrowed": "{{name}}의 키를 저장소에 escrow했습니다.",
       "escrowTitle": "{{name}}의 키 escrow",
       "escrowDescription": "키를 암호 문구(Argon2id)로 감싸 저장소에 씁니다. 앞의 escrow는 바뀝니다. 저장소와 암호 문구만 있으면 이 클러스터 없이 백업을 열 수 있습니다. 암호 문구는 저장하지 않습니다."
@@ -6695,7 +6715,7 @@
       "file_restore_unavailable": "이 백업을 열 수 있는 노드가 없습니다: {{message}}",
       "session_closed": "찾아보기 세션이 닫혔습니다. 백업을 다시 여세요.",
       "session_not_ready": "도우미 VM이 아직 시작하는 중입니다.",
-      "session_not_found": "이 찾아보기 세션이 이제 없습니다(노드가 다시 시작했을 수 있음). 백업을 다시 여세요.",
+      "session_not_found": "이 찾아보기 세션이 이제 없습니다(노드가 재시작했을 수 있음). 백업을 다시 여세요.",
       "volume_not_mountable": "이 볼륨은 찾아볼 수 없습니다: {{message}}",
       "entry_not_found": "백업에서 그 파일이나 폴더를 찾지 못했습니다.",
       "link_expired": "내려받기 링크가 만료됐습니다. 다시 내려받으세요.",
@@ -6739,9 +6759,9 @@
       }
     },
     "networks": {
-      "intro": "VM의 네트워크 카드가 붙을 망입니다. 노드의 브리지에 바로 붙이는 '브리지'가 가장 쉽고(관리자만), 노드가 여럿이면 어느 노드에서든 같은 망을 쓰는 'VXLAN'이나 'SDN'을 고르세요.",
+      "intro": "VM의 NIC가 붙을 망입니다. 노드의 브리지에 바로 붙이는 '브리지'가 가장 쉽고(관리자만), 노드가 여럿이면 어느 노드에서든 같은 망을 쓰는 'VXLAN'이나 'SDN'을 고르세요.",
       "empty": "VM은 지금도 user 네트워크(NAT)로 밖에 나갈 수 있습니다. VM끼리나 회사 망과 통하게 하려면 네트워크를 만드세요.",
-      "name": "VM 네트워크 카드 설정에서 고를 이름입니다. 소문자·숫자·-로 1~63자(-로 시작·끝 안 됨).",
+      "name": "VM NIC 설정에서 고를 이름입니다. 소문자·숫자·-로 1~63자(-로 시작·끝 안 됨).",
       "bridge": "노드에 미리 만들어 둔 Linux 브리지 이름입니다(예: vmbr0). 이 브리지가 있는 노드에서만 이 네트워크의 VM이 켜집니다."
     },
     "backups": {
@@ -6821,7 +6841,7 @@
       "memory": "VM의 메모리 크기(MiB)입니다. 원본 VM에서 가져온 값입니다.",
       "firmware": "원본 VM이 부팅하던 방식입니다. 바꾸면 부팅하지 못할 수 있으니 원본 값을 두세요.",
       "diskBus": "디스크를 붙이는 방식입니다. 원본 OS에 맞춘 제안값을 그대로 두세요: virtio-blk는 빠르지만 게스트에 드라이버가 있어야 하고(Linux는 대부분 있음), SATA는 드라이버 없이 동작합니다(Windows 제안값). 드라이버 없는 Windows를 virtio-blk로 바꾸면 부팅하지 못합니다.",
-      "nicModel": "네트워크 카드 종류입니다. 제안값을 그대로 두세요: virtio는 빠르지만 게스트 드라이버가 필요하고(Linux는 대부분 있음), e1000e는 드라이버 없이 동작합니다(Windows 제안값).",
+      "nicModel": "NIC 종류입니다. 제안값을 그대로 두세요: virtio는 빠르지만 게스트 드라이버가 필요하고(Linux는 대부분 있음), e1000e는 드라이버 없이 동작합니다(Windows 제안값).",
       "network": "원본의 이 네트워크에 붙어 있던 카드를 Orbivisor의 어느 네트워크에 붙일지 고릅니다."
     },
     "volumes": {
@@ -6869,10 +6889,10 @@
       "empty": "알림 받을 곳이 있어야 경보가 메일이나 메신저로 갑니다. 받을 곳을 하나 만드세요."
     },
     "securityGroups": {
-      "intro": "방화벽 규칙 묶음(보안 그룹)입니다. 묶음을 VM 네트워크 카드에 걸면 들어오는 연결은 규칙에 맞는 것만 받고, 나가는 연결은 막는 규칙이 없으면 보냅니다. 켜진 VM에도 곧바로 적용됩니다.",
-      "empty": "VM에 SSH(22)·웹(443)만 열고 나머지를 막으려면 보안 그룹을 만들어 VM 네트워크 카드에 거세요.",
+      "intro": "방화벽 규칙 묶음(보안 그룹)입니다. 묶음을 VM NIC에 걸면 들어오는 연결은 규칙에 맞는 것만 받고, 나가는 연결은 막는 규칙이 없으면 보냅니다. 켜진 VM에도 곧바로 적용됩니다.",
+      "empty": "VM에 SSH(22)·웹(443)만 열고 나머지를 막으려면 보안 그룹을 만들어 VM NIC에 거세요.",
       "rulesEmpty": "이 묶음을 건 카드는 지금 들어오는 새 연결을 모두 막고 나가는 연결은 모두 보냅니다. 열어 줄 것을 규칙으로 더하세요.",
-      "name": "VM 네트워크 카드 설정에서 고를 이름입니다(예: web, ssh). 소문자·숫자·-로 1~63자(-로 시작·끝 안 됨).",
+      "name": "VM NIC 설정에서 고를 이름입니다(예: web, ssh). 소문자·숫자·-로 1~63자(-로 시작·끝 안 됨).",
       "description": "선택. 이 묶음이 무엇을 여는지 적는 메모(200자까지)입니다."
     },
     "fileRestore": {
@@ -6884,7 +6904,7 @@
       "cpu": "가상 CPU 구성(소켓 × 코어)과 CPU 모델입니다. host 모델은 노드 CPU를 그대로 보여 주어 빠르지만, CPU가 다른 노드로는 켠 채로 옮기기 어렵습니다.",
       "vcpus": "VM이 쓰는 가상 CPU 수입니다. 최대값이 함께 보이면 켠 채로 그만큼까지 늘릴 수 있습니다.",
       "memory": "VM에 준 메모리입니다. 최대값이 함께 보이면 켠 채로 그만큼까지 늘릴 수 있습니다.",
-      "hotplug": "VM을 끄지 않고 디스크·네트워크 장치를 더 붙일 수 있는 남은 자리입니다. 켠 채로 붙일 수 있는 디스크는 virtio 디스크뿐입니다. '없음'이면 한 번 다시 켜야 붙일 수 있습니다.",
+      "hotplug": "VM을 끄지 않고 디스크·NIC를 더 붙일 수 있는 남은 자리입니다. 켠 채로 붙일 수 있는 디스크는 virtio 디스크뿐입니다. '없음'이면 한 번 재시작(전원 껐다 켜기)해야 붙일 수 있습니다.",
       "bootOrder": "VM이 켜질 때 차례로 시도하는 장치입니다. OS 설치가 끝나면 디스크가 맨 앞이어야 합니다.",
       "cloudInit": "첫 부팅 때 호스트 이름·사용자·SSH 키·주소를 게스트에 자동으로 넣는 설정(cloud-init)입니다.",
       "template": "이 VM은 템플릿입니다. 켤 수 없고 여기서 새 VM을 복사해 만듭니다. 숫자는 이 템플릿을 바탕으로 만든 연결 복제 수입니다.",
@@ -6898,7 +6918,7 @@
       "haGroup": "HA가 이 VM을 다시 켤 때 고를 노드 묶음입니다. 없으면 아무 노드나 씁니다.",
       "haPriority": "여러 VM을 한꺼번에 복구할 때의 순서입니다(0~100, 높을수록 먼저).",
       "guestWatch": "자동 복구(HA)를 켠 VM에서, 게스트 OS가 멈춰 게스트 에이전트가 이 시간 동안 답하지 않으면 VM을 강제로 다시 켭니다.",
-      "pinned": "자동 부하 균형이 이 VM을 다른 노드로 옮기지 않습니다. HA 복구·노드 비우기는 그대로 옮깁니다.",
+      "pinned": "최적 배치가 이 VM을 다른 노드로 옮기지 않습니다. HA 복구·노드 비우기는 그대로 옮깁니다.",
       "ruleViolations": "이 VM이 지금 지키지 못한 배치 규칙(함께 두기·떨어뜨려 두기)입니다. 자원이 모자라 다른 노드에 놓이면 생깁니다.",
       "haError": "HA가 이 VM을 다시 켜거나 옮기지 못한 까닭입니다. 원인을 고친 뒤 VM을 다시 시작하면 지워집니다.",
       "guest": {
@@ -6942,7 +6962,7 @@
       "empty": "이미지 라이브러리에서 OS 이미지를 받아 템플릿으로 만들거나, 꺼진 VM의 메뉴에서 '템플릿으로 바꾸기'를 고르세요."
     },
     "migration": {
-      "target": "VM 인터페이스를 옮겨 갈 SDN 네트워크입니다. 원본과 같은 서브넷이어야 주소가 그대로 갑니다.",
+      "target": "VM NIC를 옮겨 갈 SDN 네트워크입니다. 원본과 같은 서브넷이어야 주소가 그대로 갑니다.",
       "name": "새로 만들 SDN 네트워크 이름입니다.",
       "parallel": "동시에 옮길 VM 수입니다. 크게 하면 빠르지만 문제가 나면 여러 VM이 함께 끊깁니다. 작게 시작하세요.",
       "bridgeNode": "옮기는 동안 두 네트워크를 잇는 다리를 둘 노드입니다. 두 쪽을 오가는 트래픽이 이 노드를 지납니다."
@@ -6965,7 +6985,7 @@
       "fall": "이만큼 연속 실패하면 뺌.",
       "memberIp": "멤버의 IPv4 주소입니다. 라우터에 붙은 SDN 망의 주소여야 합니다. VM이 아닌 장비도 되지만, 주소로 넣은 멤버는 건강 검사를 하지 않습니다.",
       "memberPort": "멤버가 실제로 듣는 포트입니다.",
-      "pickNic": "이 라우터의 망에 있는 VM 네트워크 카드를 멤버로 더합니다. VM 주소가 바뀌어도 따라갑니다."
+      "pickNic": "이 라우터의 망에 있는 VM NIC를 멤버로 더합니다. VM 주소가 바뀌어도 따라갑니다."
     },
     "haChecks": {
       "intro": "노드마다 5초마다 네트워크·공유 스토리지 연결을 확인합니다. 한 노드에서 기다릴 시간(기본 10초)보다 오래 실패하면, 그 검사가 영향을 주는 HA VM에만 정한 대응(경고·옮기기·다른 노드에서 켜기)을 합니다(관리망 검사의 기본은 경고). 노드 과반이 함께 실패하면 공유 장비 문제로 보고 경고만 합니다.",
@@ -7006,7 +7026,7 @@
       "empty": "예: '웹 2대는 다른 노드에', 'DB는 SSD 노드에만'. 규칙이 없으면 VM은 배치 정책(기본 '고르게' — 부하가 적은 노드)대로 갑니다."
     },
     "placement": {
-      "intro": "VM을 켤 노드는 HA 그룹 우선순위 → '되도록' 규칙 벌점 → 부하 차례로 고릅니다(정책이 '고르게'면 한가한 노드, '모으기'면 찬 노드). 균형 조정기는 5분마다 노드 간 부하 차이를 보고, 옮길 기준을 넘으면 VM 옮기기를 제안하거나 직접 옮깁니다."
+      "intro": "VM을 켤 노드는 HA 그룹 우선순위 → '되도록' 규칙 벌점 → 부하 차례로 고릅니다(정책이 '고르게'면 한가한 노드, '모으기'면 찬 노드). 최적 배치는 5분마다 노드 간 부하 차이를 보고, 옮길 기준을 넘으면 VM 옮기기를 제안하거나 직접 옮깁니다."
     },
     "realms": {
       "intro": "회사 계정(Active Directory·LDAP)이나 로그인 서비스(OIDC — Keycloak·Azure AD·Google 등)로 이 클러스터에 로그인하게 합니다. 사용자는 <이름>@<영역>이 되고, 역할은 로그인할 때마다 그 사람의 그룹으로 정해집니다.",
@@ -7252,7 +7272,7 @@
       "noSpareHint": "한 대만 멈춰도 멈춥니다 · 위트니스 권장",
       "noSpareDown": "한 대만 더 멈추면 멈춥니다",
       "haOff": "HA 꺼짐",
-      "haOffLine": "펜싱이 설정된 노드 없음",
+      "haOffLine": "강제 차단이 설정된 노드 없음",
       "rulesOff": "규칙 꺼짐",
       "rulesOffLine": "경보 규칙이 모두 꺼져 있습니다",
       "alertsSilent_one": "{{count}}개 노드 응답 없음",

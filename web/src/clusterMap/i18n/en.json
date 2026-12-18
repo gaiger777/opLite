@@ -96,7 +96,7 @@
       "recommendations": "Recommendations"
     },
     "recsUnavailable": "(placement summary unavailable)",
-    "recsOff": "(the balancer is off)",
+    "recsOff": "(optimal placement is off)",
     "hideStopped": "Hide stopped VMs",
     "problems": "Problems only",
     "settings": "View settings",

@@ -149,7 +149,7 @@ orbivisorctl simulate fail svc02 --no-load               # 부하 점수 없이(
 
 | 단계 | 하는 일 | 결과 |
 |---|---|---|
-| `add_nodes {like, count, labels}` | `like` 노드(CPU·메모리·토폴로지·아키텍처·브리지·SDN·방화벽·펌웨어 능력·CPU 모델·HA 펜싱)를 본뜬 가짜 노드 `sim-<like>-<n>`. 공유 풀만 따라온다. 위트니스는 본뜨지 못한다. | 더한 노드·CPU·메모리, 따라온 공유 풀 |
+| `add_nodes {like, count, labels}` | `like` 노드(CPU·메모리·토폴로지·아키텍처·브리지·SDN·방화벽·펌웨어 능력·CPU 모델·HA 강제 차단)를 본뜬 가짜 노드 `sim-<like>-<n>`. 공유 풀만 따라온다. 위트니스는 본뜨지 못한다. | 더한 노드·CPU·메모리, 따라온 공유 풀 |
 | `add_vms {count, vcpus, memory_mib, disks, ha, labels, cpu_policy, hugepages, gpus, placement}` | 가짜 VM `sim-vm-<n>`을 하나씩 스케줄러로 놓는다(앞 VM의 자리를 다음 VM이 센다). `gpus`·`placement`(노드 그룹)는 [GPU](gpu.md#vm에-gpu-주기) 청구와 같은 모양이다(수동 `device`는 400). HA VM은 `ha_reserve`도 본다. 디스크는 풀 프로비저닝에 더한다. | 놓은 노드, 못 놓은 VM과 까닭(`ha_capacity` = HA 예약 때문에 거절), 프로비저닝이 풀 전체를 넘는 풀 |
 | `drain {node}` | 그 노드를 유지보수로 두고 비우기 Task와 같은 차례·대상 고르기로 옮긴다. 다음 단계는 그 노드가 없는 클러스터를 본다. | 옮김, 옮기지 못해 남는 VM과 까닭(비우기 Task가 남길 것과 같다) |
 | `fail {nodes}` 또는 `{node_tag: "k=v"}` | 그 노드(들)가 죽는다 — HA 복구와 같은 함수. 여럿이면 노드 차례로, 앞 노드의 복구 자리를 뒤 노드가 센다. | 옮겨 갈 곳, 못 켜는 VM, 꺼진 채 남는 HA가 아닌 VM, 받는 노드의 뒤 상태 |
@@ -228,7 +228,7 @@ GPU VM은 vfio가 메모리를 모두 고정하므로 배율과 관계없이 그
   409 `overcommit_cpu`·`overcommit_memory` — 웹은 "할당 가능한 vCPU가 모자랍니다(오버커밋 한도)…"처럼 쉬운 말로 보인다.
 - 라이브 마이그레이션·vCPU·메모리 핫플러그·**도는 VM의 스펙 늘리기**(다음 껐다 켜기에 적용되는 것도)·껐다 켜기(그때 커질 크기): 409 `overcommit_*`.
   늘리지 않는 고치기는 넘친 노드에서도 받는다.
-- 비우기·균형 조정·되돌아가기·권고 적용: 그 노드를 고르지 않는다. 비우기가 남긴 VM의 까닭은 "가장 여유 있는 노드"를 적는다(hard affinity 묶음은 합).
+- 비우기·최적 배치·되돌아가기·권고 적용: 그 노드를 고르지 않는다. 비우기가 남긴 VM의 까닭은 "가장 여유 있는 노드"를 적는다(hard affinity 묶음은 합).
 - 복제·복원·템플릿 배포 켜기, DR 실행의 켜기: 같은 길로 실패하고 까닭이 남는다. VMware 이전과 `/vm-checks`는 막지 않고 경고(`overcommit`)만 — 꺼진 채
   들여오므로 켤 때 막힌다.
 - HA 용량 예약(`ha_reserve`)은 할당 가능 메모리 기준으로 센다.
@@ -270,7 +270,7 @@ orbivisorctl alert rule create … --condition overcommit_exceeded
 `memory_risk_unacknowledged`로 막힌다 — 매니페스트에 적힌 `memory_ack`은 확인이 아니다.
 
 **섞인 판.** 설정 쓰기와 미리 보기는 모든 노드가 기능 `overcommit`을 알 때만(409 `cluster_upgrading`). 설정을 쓴 뒤 앞 판으로 내려 깔기는 지원하지
-않는다 — `overcommit=off`와 `default-overcommit-exceeded` 규칙 지우기 뒤에는 된다. 설정이 없는 클러스터의 결정(배치·막음·HA·균형 조정·비우기)은 이 판
+않는다 — `overcommit=off`와 `default-overcommit-exceeded` 규칙 지우기 뒤에는 된다. 설정이 없는 클러스터의 결정(배치·막음·HA·최적 배치·비우기)은 이 판
 앞과 같다(동치 시험 — 무작위 클러스터 200개의 결정 26,000여 줄). 응답에는 선택 칸(`limits`·`overcommit_suggested`·`ratio_source` 등)이 더해진다.
 
 ## 한계

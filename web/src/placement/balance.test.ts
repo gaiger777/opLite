@@ -53,7 +53,7 @@ it("shows tenths of a percent", () => {
 
 it("translates fixed pause reasons and keeps the others as the server wrote them", () => {
   expect(pausedText(t, "policy is pack")).toBe(
-    "The policy is pack, so the balancer does not move VMs for balance.",
+    "The policy is pack, so optimal placement does not move VMs for balance.",
   );
   expect(pausedText(t, "mode is off")).toBe("The mode is off.");
   expect(pausedText(t, 'node "node-b" is in maintenance')).toBe('node "node-b" is in maintenance');
