@@ -2100,6 +2100,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/ceph/restart": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ceph 데몬 차례 재시작 `ceph-rolling-restart` Task(202, 계획 130-3)를 mon 노드(이 노드가 mon이면 이 노드, 아니면 id가 가장
+         *     작은 온라인 mon 노드)에 만든다. `upgrade`면 노드마다 Ceph 꾸러미를 먼저 올린다. HEALTH_ERR이면 409 `ceph_not_healthy`, mon·mgr
+         *     Task와 한 번에 하나(409 `ceph_busy`), 섞인 판이면 409 `cluster_upgrading`.
+         */
+        post: operations["restart_ceph"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/ceph/status": {
         parameters: {
             query?: never;
@@ -11577,6 +11598,11 @@ export interface components {
             northd_active?: boolean;
             sb: components["schemas"]["RaftRole"];
         };
+        /**
+         * @description 차례 재시작에서 노드가 다시 켤 데몬(계획 130-3)
+         * @enum {string}
+         */
+        CephDaemon: "mon" | "mgr" | "osd";
         CephHealth: {
             /** @default [] */
             checks: components["schemas"]["CephHealthCheck"][];
@@ -11628,6 +11654,13 @@ export interface components {
         /** @description `POST /ceph/mons`·`/ceph/mgrs`·`/ceph/clients` */
         CephNodeRequest: {
             /** @description 이름이나 id */
+            node: string;
+        };
+        /** @description 유지보수 중인 노드의 CRUSH 호스트에 건 `noout`(계획 130-3) */
+        CephNoout: {
+            /** @description CRUSH 호스트 이름(노드 이름과 다를 수 있다) */
+            host: string;
+            /** Format: uuid */
             node: string;
         };
         /** @description `POST /ceph/osds/{id}/remove`(계획 130-2): OSD를 뺀다 — out, 데이터가 옮겨질 때까지 기다림, 멈춤, purge. */
@@ -11729,6 +11762,11 @@ export interface components {
              */
             via: string;
         };
+        /** @description `POST /ceph/restart`의 본문(계획 130-3) */
+        CephRestartRequest: {
+            /** @description 노드마다 Ceph 꾸러미를 저장소의 새 판으로 올린 뒤 다시 켠다. */
+            upgrade?: boolean;
+        };
         /** @description `GET /ceph/status`의 응답: 보고서와, 지금 읽지 못해 마지막으로 읽은 보고서를 돌려줄 때의 표시 */
         CephStatusView: components["schemas"]["CephReport"] & {
             /** @description 지금 읽지 못한 이유(`stale`일 때) */
@@ -11749,6 +11787,8 @@ export interface components {
             managed_conf: string;
             mgrs: string[];
             mons: components["schemas"]["CephMon"][];
+            /** @description 유지보수라 Orbivisor가 `noout`을 건 노드와 CRUSH 호스트(계획 130-3) */
+            noout?: components["schemas"]["CephNoout"][];
             osd_nodes: string[];
             phase: components["schemas"]["CephPhase"];
             /** @example 10.0.0.0/24 */
@@ -22293,6 +22333,8 @@ export interface components {
         MaintenanceRequest: {
             /** @description 참이면 유지보수에 들어가고(VM을 옮기지 않는다 — 비우기는 `drain`), 거짓이면 나온다. */
             enabled: boolean;
+            /** @description Ceph가 이 노드의 데몬을 지금 멈춰도 된다고 하지 않아도(409 `ceph_not_ok_to_stop`) 들어간다(계획 130-3). */
+            force?: boolean;
         };
         /**
          * @description 객체를 관리하는 도구(`orbivisor.io/managed-by` 레이블과 설정 이력의 출처)
@@ -33367,6 +33409,15 @@ export interface components {
             kind: "ceph-mgr-remove";
         } | {
             /** @enum {string} */
+            kind: "ceph-rolling-restart";
+            upgrade?: boolean;
+        } | {
+            daemons: components["schemas"]["CephDaemon"][];
+            /** @enum {string} */
+            kind: "ceph-node-restart";
+            upgrade?: boolean;
+        } | {
+            /** @enum {string} */
             kind: "vm-untemplate";
         } | {
             /** @enum {string} */
@@ -41323,6 +41374,45 @@ export interface operations {
             };
         };
     };
+    restart_ceph: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CephRestartRequest"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     get_ceph_status: {
         parameters: {
             query?: {
@@ -47870,7 +47960,10 @@ export interface operations {
     update_node: {
         parameters: {
             query?: {
-                /** @description `host_resources`의 409 `host_cpus_in_use`·`hugepages_in_use`를 넘기고 쓴다(응답 헤더 `orbivisor-warning`). */
+                /**
+                 * @description `host_resources`의 409 `host_cpus_in_use`·`hugepages_in_use`와 유지보수 들어가기의 409 `ceph_not_ok_to_stop`(계획 130-3)을
+                 *     넘기고 쓴다(응답 헤더 `orbivisor-warning`).
+                 */
                 force?: boolean;
             };
             header?: {
@@ -48046,7 +48139,10 @@ export interface operations {
     };
     drain_node: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Ceph가 이 노드의 데몬을 지금 멈춰도 된다고 하지 않아도(409 `ceph_not_ok_to_stop`) 비운다(계획 130-3). */
+                force?: boolean;
+            };
             header?: never;
             path: {
                 /** @description node id or name */

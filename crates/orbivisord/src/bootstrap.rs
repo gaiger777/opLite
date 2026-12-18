@@ -1502,6 +1502,7 @@ pub(crate) mod tests {
                 "ai-mcp-server",
                 "ai-mcp-client",
                 "ceph-lifecycle",
+                "ceph-maintenance",
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1626,6 +1627,7 @@ pub(crate) mod tests {
                 "ai-mcp-server",
                 "ai-mcp-client",
                 "ceph-lifecycle",
+                "ceph-maintenance",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1769,6 +1771,7 @@ pub(crate) mod tests {
                 "ai-mcp-server",
                 "ai-mcp-client",
                 "ceph-lifecycle",
+                "ceph-maintenance",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -2091,6 +2094,7 @@ pub(crate) mod tests {
                     "ai-mcp-server",
                     "ai-mcp-client",
                     "ceph-lifecycle",
+                    "ceph-maintenance",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
                 started_at: Some(process_started_at()),

@@ -386,3 +386,5 @@
 1 8f6882dadbf5859ddda0a8fb4a9a5f474a3cbfb575c715269e97ff2831fa7e37
 # 계획 130-2: TaskOp ceph-osd-remove·ceph-osd-replace·ceph-mon-remove·ceph-mgr-remove(기능 ceph-lifecycle로 막음) → 같은 번호
 1 307222425ebc936e4ea1a25ddff653589735bb02599d12196ec4ab13ded54e8c
+# 계획 130-3: TaskOp ceph-rolling-restart·ceph-node-restart, Ceph 상태 noout(기능 ceph-maintenance로 막음) → 같은 번호
+1 c20f616b86118deb810ba017dc8f205e56f30c23309194ff43de407931330537

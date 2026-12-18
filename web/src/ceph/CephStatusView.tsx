@@ -143,6 +143,12 @@ export function CephStatusView({ ceph }: { ceph: CephView }) {
         <Item label={t("ceph.managedConf")}>
           <span className="font-mono text-xs">{ceph.managed_conf}</span>
         </Item>
+        {/* 유지보수라 Orbivisor가 noout을 건 노드(계획 130-3) */}
+        {(ceph.noout ?? []).length > 0 && (
+          <Item label={t("ceph.noout")}>
+            {(ceph.noout ?? []).map((n) => nodeName(n.node)).join(", ")}
+          </Item>
+        )}
       </dl>
       {!ready && (
         <div role="alert" className="flex flex-col gap-2 rounded-md border p-3 text-sm">

@@ -17,12 +17,12 @@ use orbivisor_driver::ceph::{CephHost, CephPaths};
 use orbivisor_types::ceph::{
     CEPH_NAME, CLIENT_ID, CephAdminOp, CephAdminReply, CephCluster, CephInitRequest, CephKeys,
     CephNodeRequest, CephOsdRemoveRequest, CephOsdReplaceRequest, CephOsdRequest, CephPending,
-    CephPhase, CephPoolRequest, CephRemoveQuery, CephReport, CephSpec, CephStatus, CephStatusView,
-    CephView, DiskState, MAX_MONS, NodeDisk, default_public_network, encode_key, mon_addr,
-    node_has_ip,
+    CephPhase, CephPoolRequest, CephRemoveQuery, CephReport, CephRestartRequest, CephSpec,
+    CephStatus, CephStatusView, CephView, DiskState, MAX_MONS, NodeDisk, default_public_network,
+    encode_key, mon_addr, node_has_ip,
 };
 use orbivisor_types::layout;
-use orbivisor_types::node::{CEPH_LIFECYCLE, CEPH_SETUP, Node, NodeSpec};
+use orbivisor_types::node::{CEPH_LIFECYCLE, CEPH_MAINTENANCE, CEPH_SETUP, Node, NodeSpec};
 use orbivisor_types::resource::{Kind, Resource, ResourceSpec};
 use orbivisor_types::security_group::Cidr;
 use orbivisor_types::storage::{PoolBackend, StoragePoolSpec, pool_listed_on};
@@ -187,6 +187,7 @@ fn check_busy(
                 | TaskOp::CephMgrAdd
                 | TaskOp::CephMonRemove
                 | TaskOp::CephMgrRemove
+                | TaskOp::CephRollingRestart { .. }
         ) && Some(t.spec.node) != abandoned
     });
     match running {
@@ -1487,6 +1488,159 @@ pub async fn remove_mgr(
         if q.force { " (force)" } else { "" }
     ));
     let task = create_exclusive(&state, TaskOp::CephMgrRemove, node.id, check, |_| {}).await?;
+    Ok((StatusCode::ACCEPTED, Json(task)))
+}
+
+/// 유지보수 들어가기의 Ceph 확인과 표시 쓰기를 이 API에서 한 번에 하나로 한다(두 노드가 함께 확인을 지나지 않게, 계획 130-3
+/// 보안 검토). [`check_ok_to_stop`]이 돌려주는 잠금을 유지보수 표시를 쓸 때까지 쥔다.
+static STOP_CHECKS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// [`check_ok_to_stop`]의 잠금
+pub(crate) type StopGuard = tokio::sync::MutexGuard<'static, ()>;
+
+/// 노드 `node`가 Ceph 데몬 노드면 지금 멈춰도 되는지 Ceph에 묻는다(계획 130-3 — 유지보수 들어가기·비우기 전). 그 노드와 이미
+/// 유지보수 중인 노드의 OSD를 함께 멈추면 PG가 멈추거나(`ceph osd ok-to-stop`) 그 mon을 멈추면 정족수를 잃으면(`ceph mon
+/// ok-to-stop`) 409 `ceph_not_ok_to_stop`(Ceph의 까닭 그대로). 묻지 못해도 같은 409다(`force`로 넘긴다). Ceph가 없거나 준비되지
+/// 않았거나 그 노드에 데몬이 없거나 아직 `ceph-maintenance`를 모르는 노드가 있으면 묻지 않는다. 돌려주는 잠금은 유지보수 표시를
+/// 쓸 때까지 쥔다.
+pub(crate) async fn check_ok_to_stop(state: &AppState, node: &Node) -> Result<StopGuard, ApiError> {
+    let guard = STOP_CHECKS.lock().await;
+    let Some(ceph) = find_ceph(&state.cluster)? else {
+        return Ok(guard);
+    };
+    if ceph.status.phase != CephPhase::Ready
+        || !crate::cluster::missing_feature(&state.cluster, CEPH_MAINTENANCE)?.is_empty()
+    {
+        return Ok(guard);
+    }
+    let mon = ceph.status.mons.iter().find(|m| m.node == node.id).cloned();
+    if mon.is_none() && !ceph.status.osd_nodes.contains(&node.id) {
+        return Ok(guard);
+    }
+    let refuse = |why: String| {
+        ApiError::conflict(
+            "ceph_not_ok_to_stop",
+            format!(
+                "Ceph says node {:?} should not stop now: {why}; wait until Ceph has recovered \
+                 (ceph status), or pass force to go ahead anyway",
+                node.name
+            ),
+        )
+    };
+    // 노드 사이 오류의 자세한 글은 로그에만 남긴다(위임받은 사람에게 내부 주소를 보이지 않게).
+    let unreadable = |e: &str| {
+        tracing::warn!(node = %node.name, error = %e, "cannot ask Ceph whether the node may stop");
+        refuse("cannot ask the Ceph monitors".into())
+    };
+    // OSD id만 찾으면 되므로 캐시한 상태로 충분하다(멈춰도 되는지는 아래에서 Ceph에 바로 묻는다).
+    let view = status_view(state, &ceph, false)
+        .await
+        .map_err(|e| unreadable(&e.message))?;
+    if view.stale {
+        return Err(unreadable(&view.error.unwrap_or_default()));
+    }
+    // 이미 유지보수 중인 노드의 OSD도 함께 묻는다(둘이 따로따로 괜찮아도 함께는 안 될 수 있다).
+    let (_, nodes) = state.cluster.list::<NodeSpec>()?;
+    let stopping: Vec<&str> = nodes
+        .iter()
+        .filter(|n| n.id == node.id || n.spec.maintenance)
+        .map(|n| n.name.as_str())
+        .collect();
+    let ids: Vec<u32> = view
+        .report
+        .osds
+        .iter()
+        .filter(|o| o.node.as_deref().is_some_and(|n| stopping.contains(&n)))
+        .map(|o| o.id)
+        .collect();
+    let mut ops = Vec::new();
+    if !ids.is_empty() {
+        ops.push(CephAdminOp::OsdOkToStop { ids });
+    }
+    if let Some(mon) = mon {
+        ops.push(CephAdminOp::MonOkToStop { name: mon.name });
+    }
+    for op in ops {
+        let reply = run_admin(
+            &state.cluster,
+            state.node,
+            state.ceph.as_deref(),
+            state.peers.as_deref(),
+            &ceph,
+            &op,
+        )
+        .await
+        .map_err(|e| unreadable(&e))?;
+        if !reply.ok {
+            return Err(refuse(reply.detail));
+        }
+    }
+    Ok(guard)
+}
+
+/// Ceph 데몬 차례 재시작 `ceph-rolling-restart` Task(202, 계획 130-3)를 mon 노드(이 노드가 mon이면 이 노드, 아니면 id가 가장
+/// 작은 온라인 mon 노드)에 만든다. `upgrade`면 노드마다 Ceph 꾸러미를 먼저 올린다. HEALTH_ERR이면 409 `ceph_not_healthy`, mon·mgr
+/// Task와 한 번에 하나(409 `ceph_busy`), 섞인 판이면 409 `cluster_upgrading`.
+#[utoipa::path(post, path = "/ceph/restart", tag = "ceph",
+    request_body = CephRestartRequest,
+    responses((status = 202, body = Resource<TaskSpec, TaskStatus>), (status = "4XX", body = crate::error::ErrorBody),
+        (status = 503, body = crate::error::ErrorBody)))]
+pub async fn restart_ceph(
+    State(state): State<Arc<AppState>>,
+    principal: Principal,
+    audit: AuditNote,
+    Json(req): Json<CephRestartRequest>,
+) -> Result<(StatusCode, Json<Task>), ApiError> {
+    state.authorize(&principal, Action::Write, Kind::Ceph)?;
+    require_feature(&state.cluster, CEPH_MAINTENANCE)?;
+    let ceph = require_ceph(&state.cluster)?;
+    require_ready(&ceph)?;
+    let (_, nodes) = state.cluster.list::<NodeSpec>()?;
+    let online = |id: Uuid| nodes.iter().any(|n| n.id == id && n.status.online);
+    let runner = if ceph.status.mons.iter().any(|m| m.node == state.node) && online(state.node) {
+        state.node
+    } else {
+        ceph.status
+            .mons
+            .iter()
+            .map(|m| m.node)
+            .filter(|id| online(*id))
+            .min()
+            .ok_or_else(|| ApiError::conflict("node_offline", "no Ceph monitor node is online"))?
+    };
+    // 데몬 노드가 모두 온라인이어야 한다(꺼진 노드에서 멈춘다).
+    let daemons = ceph
+        .status
+        .mons
+        .iter()
+        .map(|m| m.node)
+        .chain(ceph.status.mgrs.iter().copied())
+        .chain(ceph.status.osd_nodes.iter().copied());
+    for id in daemons {
+        check_online(&state, id)?;
+    }
+    let view = status_view(&state, &ceph, true).await?;
+    if view.stale {
+        return Err(status_unreachable(&view.error.unwrap_or_default()));
+    }
+    if view.report.health.status == "HEALTH_ERR" {
+        return Err(ApiError::conflict(
+            "ceph_not_healthy",
+            "Ceph is in HEALTH_ERR; fix it before restarting the daemons (ceph health detail)",
+        ));
+    }
+    audit.detail(format!(
+        "ceph restart{}",
+        if req.upgrade { " (upgrade)" } else { "" }
+    ));
+    let check = |ceph: &CephCluster| -> Result<(), ApiError> {
+        require_ready(ceph)?;
+        check_busy(&state.cluster, ceph, None)
+    };
+    let op = TaskOp::CephRollingRestart {
+        upgrade: req.upgrade,
+    };
+    let task = create_exclusive(&state, op, runner, check, |_| {}).await?;
     Ok((StatusCode::ACCEPTED, Json(task)))
 }
 

@@ -97,6 +97,18 @@ pub struct CephStatus {
     /// 도는(돌) 부트스트랩·mon·mgr Task의 자리(이 Task들은 클러스터 전체에서 한 번에 하나다)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pending: Option<CephPending>,
+    /// Orbivisor가 유지보수 중인 노드에 건 `noout`(CRUSH 호스트 단위, 계획 130-3). 유지보수가 끝나면 이것만 푼다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub noout: Vec<CephNoout>,
+}
+
+/// 유지보수 중인 노드의 CRUSH 호스트에 건 `noout`(계획 130-3)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct CephNoout {
+    pub node: Uuid,
+    /// CRUSH 호스트 이름(노드 이름과 다를 수 있다)
+    pub host: String,
 }
 
 /// 클러스터 전체에서 한 번에 하나만 도는 Ceph Task(부트스트랩·mon·mgr 더하기)의 자리. API가 Task를 만들기 전에
@@ -412,6 +424,10 @@ pub struct CephView {
     pub managed_conf: String,
     /// 끝나지 않은 Ceph Task
     pub tasks: Vec<Uuid>,
+    /// 유지보수라 Orbivisor가 `noout`을 건 노드와 CRUSH 호스트(계획 130-3)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub noout: Vec<CephNoout>,
 }
 
 impl CephView {
@@ -430,6 +446,7 @@ impl CephView {
             last_error: status.last_error.clone(),
             managed_conf,
             tasks,
+            noout: status.noout.clone(),
         }
     }
 }
@@ -554,6 +571,30 @@ pub enum CephAdminOp {
     OsdDestroy { id: u32 },
     /// `ceph osd purge ID --yes-i-really-mean-it`
     OsdPurge { id: u32 },
+    /// `ceph osd ok-to-stop ID…` — 멈추면 PG가 멈추면 `ok: false`와 까닭(계획 130-3)
+    OsdOkToStop { ids: Vec<u32> },
+    /// `ceph mon ok-to-stop NAME` — 정족수를 잃으면 `ok: false`와 까닭(계획 130-3)
+    MonOkToStop { name: String },
+}
+
+/// `POST /ceph/restart`의 본문(계획 130-3)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct CephRestartRequest {
+    /// 노드마다 Ceph 꾸러미를 저장소의 새 판으로 올린 뒤 다시 켠다.
+    #[serde(default)]
+    pub upgrade: bool,
+}
+
+/// 차례 재시작에서 노드가 다시 켤 데몬(계획 130-3)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum CephDaemon {
+    Mon,
+    Mgr,
+    Osd,
 }
 
 /// [`CephAdminOp`]의 답. `ok`가 거짓이면 `detail`이 까닭이다(명령 실패는 RPC 오류다).
@@ -738,9 +779,17 @@ mod tests {
                 node: n,
                 task: n,
             }),
+            noout: vec![CephNoout {
+                node: n,
+                host: "node1".into(),
+            }],
         };
         let json = serde_json::to_value(&status).unwrap();
         assert_eq!(json["phase"], "ready");
+        assert_eq!(
+            json["noout"],
+            serde_json::json!([{ "node": n, "host": "node1" }])
+        );
         assert_eq!(
             json["mons"][0],
             serde_json::json!({ "node": n, "name": "node1", "addr": "10.0.0.1" })

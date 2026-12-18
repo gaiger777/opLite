@@ -604,7 +604,9 @@
       "vm-decrypt": "{{target}} 암호화 풀기",
       "backup-api-session": "{{target}} 바깥 백업 세션",
       "volume-move": "볼륨 {{target}}을(를) {{pool}}(으)로 옮기기",
-      "vm-batch-create": "{{target}} 외 VM 여러 대 만들기"
+      "vm-batch-create": "{{target}} 외 VM 여러 대 만들기",
+      "ceph-rolling-restart": "Ceph 차례로 다시 시작",
+      "ceph-node-restart": "{{node}}의 Ceph 다시 시작"
     },
     "progress": {
       "copyingDisks": "디스크 복사 {{percent}}% ({{done}}/{{total}} GiB)",
@@ -649,7 +651,13 @@
       "removing-monitor": "모니터 빼기",
       "stopping-monitor": "모니터 멈추기",
       "stopping-manager": "매니저 멈추기",
-      "removing-manager": "매니저 빼기"
+      "removing-manager": "매니저 빼기",
+      "upgrading-packages": "꾸러미 올리기",
+      "restarting-mon": "모니터 다시 시작",
+      "restarting-mgr": "매니저 다시 시작",
+      "restarting-osds": "OSD 다시 시작",
+      "waiting-for-clean": "PG 정리 기다리기",
+      "setting-noout": "noout 걸기"
     },
     "sdnStage": {
       "checking": "노드 확인",
@@ -820,7 +828,9 @@
       "volume-snapshot-delete": "볼륨 스냅샷 삭제",
       "volume-copy": "볼륨 복사",
       "ha-check-observe": "HA 검사 관찰 기록",
-      "volume-move": "볼륨 옮기기"
+      "volume-move": "볼륨 옮기기",
+      "ceph-rolling-restart": "Ceph 차례 재시작",
+      "ceph-node-restart": "노드 Ceph 다시 시작"
     },
     "took": "걸림",
     "filter": {
@@ -2887,7 +2897,8 @@
       "serving_one": "VM tap {{count}}개에서 답하는 중",
       "serving_other": "VM tap {{count}}개에서 답하는 중",
       "hint": "서브넷에 DHCP를 켠 브리지·VXLAN 네트워크의 NIC에 정해 둔 주소를 그 VM의 tap에서만 줍니다."
-    }
+    },
+    "cephForce": "Ceph가 지금 멈추면 안 된다고 해도 하기(복구 중인 데이터가 잠시 사본이 모자란 채로 남을 수 있습니다)"
   },
   "accounts": {
     "currentPassword": "현재 비밀번호",
@@ -4033,7 +4044,18 @@
       "title": "Ceph 클러스터 없음",
       "admin": "노드 3대의 빈 디스크를 묶어 모든 노드가 같이 쓰는 저장소를 단계별로 만듭니다. 노드에 Ceph를 설치하고 운영하는 일은 Orbivisor가 합니다.",
       "start": "Ceph 설정 시작"
-    }
+    },
+    "restart": {
+      "button": "차례로 다시 시작",
+      "title": "Ceph 데몬을 차례로 다시 시작할까요?",
+      "text": "한 노드씩 모니터 → 매니저 → OSD 순서로 다시 켭니다. 모니터는 정족수가 다 설 때까지, OSD 노드는 noout을 걸고 PG가 모두 active+clean이 될 때까지 기다린 뒤 다음 노드로 넘어갑니다.",
+      "upgrade": "꾸러미도 저장소의 새 판으로 올리기(노드마다 다시 켜기 전에)",
+      "confirm": "다시 시작",
+      "confirmUpgrade": "올리고 다시 시작",
+      "task": "Ceph 차례로 다시 시작",
+      "taskUpgrade": "Ceph 올리고 차례로 다시 시작"
+    },
+    "noout": "noout(유지보수)"
   },
   "downloads": {
     "open": "URL에서 받기",

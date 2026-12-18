@@ -23,21 +23,38 @@ use crate::tasks::create_task;
 /// 위트니스이거나 오프라인이면 409 `node_unavailable`, 그 노드의 비우기 Task가 끝나지 않았으면 409
 /// `node_busy`, 비우기를 모르는 노드가 남았으면 409 `cluster_upgrading`.
 #[utoipa::path(post, path = "/nodes/{key}/drain", tag = "nodes",
-    params(("key" = String, Path, description = "node id or name")),
+    params(("key" = String, Path, description = "node id or name"), DrainQuery),
     responses((status = 202, body = Resource<TaskSpec, TaskStatus>), (status = "4XX", body = crate::error::ErrorBody)))]
 pub async fn drain_node(
     State(state): State<Arc<AppState>>,
     _principal: Principal,
+    audit: crate::audit::AuditNote,
     Path(key): Path<String>,
+    crate::error::Query(query): crate::error::Query<DrainQuery>,
 ) -> Result<(StatusCode, Json<Task>), ApiError> {
     // 경로표가 이 노드의 `node.maintain`을 봤다(계획 101).
-    let task = start_drain(&state, &key).await?;
+    let was = lookup::<NodeSpec>(&state.cluster, &key)?.spec.maintenance;
+    let task = start_drain(&state, &key, query.force).await?;
+    if query.force && !was {
+        audit.detail("node.drain force (Ceph ok-to-stop skipped)");
+    }
     Ok((StatusCode::ACCEPTED, Json(task)))
 }
 
+/// `POST /nodes/{key}/drain`의 질의
+#[derive(Debug, Default, serde::Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+#[serde(deny_unknown_fields)]
+pub struct DrainQuery {
+    /// Ceph가 이 노드의 데몬을 지금 멈춰도 된다고 하지 않아도(409 `ceph_not_ok_to_stop`) 비운다(계획 130-3).
+    #[serde(default)]
+    pub force: bool,
+}
+
 /// 노드 `key`(id나 이름)를 유지보수로 바꾸고 비우기 Task를 만든다. [`drain_node`]의 확인과 오류가 같다
-/// (권한은 보지 않는다). 호스트 종료 정책 `migrate`가 자기 노드에 부른다.
-pub async fn start_drain(state: &AppState, key: &str) -> Result<Task, ApiError> {
+/// (권한은 보지 않는다). 호스트 종료 정책 `migrate`가 자기 노드에 부른다(`force` — 노드는 어차피 꺼진다).
+/// `force`가 아니면 Ceph 데몬 노드는 Ceph가 지금 멈춰도 된다고 해야 한다(409 `ceph_not_ok_to_stop`, 계획 130-3).
+pub async fn start_drain(state: &AppState, key: &str, force: bool) -> Result<Task, ApiError> {
     let node = lookup::<NodeSpec>(&state.cluster, key)?;
     if node.spec.witness {
         return Err(ApiError::conflict(
@@ -69,6 +86,11 @@ pub async fn start_drain(state: &AppState, key: &str) -> Result<Task, ApiError> 
     }
     // 롤링 업그레이드 중(버전이 섞여도) 모든 노드가 비우기 Task를 알면 된다.
     crate::cluster::require_feature(&state.cluster, "node-drain")?;
+    let _stop = if !force && !node.spec.maintenance {
+        Some(crate::ceph::check_ok_to_stop(state, &node).await?)
+    } else {
+        None
+    };
     set_maintenance(state, key).await?;
     create_task(&state.cluster, TaskOp::NodeDrain, node.id, node.id).await
 }
@@ -126,6 +148,9 @@ pub async fn unfreeze_node(
 pub struct MaintenanceRequest {
     /// 참이면 유지보수에 들어가고(VM을 옮기지 않는다 — 비우기는 `drain`), 거짓이면 나온다.
     pub enabled: bool,
+    /// Ceph가 이 노드의 데몬을 지금 멈춰도 된다고 하지 않아도(409 `ceph_not_ok_to_stop`) 들어간다(계획 130-3).
+    #[serde(default)]
+    pub force: bool,
 }
 
 /// 노드 유지보수 들어가기·나오기(계획 101 — 노드의 `node.maintain`, 호스트 폴더로 위임). 들어가기는 표시만 하고 VM을
@@ -152,11 +177,21 @@ pub async fn set_node_maintenance(
             ),
         ));
     }
+    let _stop = if req.enabled && !req.force && !node.spec.maintenance {
+        Some(crate::ceph::check_ok_to_stop(&state, &node).await?)
+    } else {
+        None
+    };
     set_maintenance_to(&state, node.id, req.enabled).await?;
     audit.detail(format!(
-        "node.maintenance {} {}",
+        "node.maintenance {} {}{}",
         node.name,
-        if req.enabled { "on" } else { "off" }
+        if req.enabled { "on" } else { "off" },
+        if req.enabled && req.force {
+            " (force)"
+        } else {
+            ""
+        }
     ));
     Ok(Json(lookup::<NodeSpec>(
         &state.cluster,
