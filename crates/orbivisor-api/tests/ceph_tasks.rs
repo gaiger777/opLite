@@ -291,8 +291,8 @@ async fn init_bootstraps_a_monitor_and_a_manager() {
             "ceph --connect-timeout 10",
         ]
     );
-    assert!(h.fake.calls()[9].contains("auth get-or-create mgr.node1"));
-    assert!(h.fake.calls()[14].contains("mgr stat"));
+    assert!(h.fake.calls()[10].contains("auth get-or-create mgr.node1"));
+    assert!(h.fake.calls()[15].contains("mgr stat"));
 
     let addrv = "[v2:127.0.0.1:3300,v1:127.0.0.1:6789]";
     assert_eq!(
