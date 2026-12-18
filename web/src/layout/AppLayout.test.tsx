@@ -9,7 +9,6 @@ import type { Task } from "@/api/types";
 import { AppLayout } from "@/layout/AppLayout";
 import { expectNoAxeViolations } from "@/test/axe";
 import { task } from "@/test/fixtures";
-import { sdnNetwork } from "@/test/fixtures";
 import { ADMIN, mockLists, renderPage } from "@/test/render";
 import { apiUrl, server } from "@/test/server";
 
@@ -169,8 +168,6 @@ it("does not tell a new user that the menu changed", async () => {
 
 it("marks the item of a tab page and shows its page tabs", async () => {
   const wide = wideScreen();
-  // 라우터·유동 IP·부하 분산은 SDN 네트워크가 있을 때 탭에 보인다(계획 110-4)
-  mockLists({ network: [sdnNetwork("tenant")] });
   shell("/floating-ips");
   const nav = await screen.findByRole("navigation", { name: "Main" });
   const item = within(group(nav, "Infrastructure")).getByRole("link", { name: "Networking" });
@@ -204,16 +201,18 @@ it("marks the item of a tab page and shows its page tabs", async () => {
   wide.mockRestore();
 });
 
-it("leaves out the tabs of features the cluster does not have, except the page you opened (plan 110-4)", async () => {
+it("shows the router, floating IP and load balancer tabs without an SDN network", async () => {
   mockLists({ network: [] });
-  shell("/floating-ips");
+  shell("/networks");
   const tabs = await screen.findByRole("navigation", { name: "Networking pages" });
-  // SDN 네트워크가 없으면 라우터·부하 분산 탭은 없다 — 주소로 연 유동 IP 탭만 남는다
+  // SDN 네트워크가 없어도 라우터·유동 IP·부하 분산 탭은 늘 있다(빈 화면이 SDN을 켜는 길을 알린다)
   await waitFor(() =>
     expect(links(tabs)).toEqual([
       ["Networks", "/networks"],
       ["Network diagram", "/networks/topology"],
+      ["Routers", "/routers"],
       ["Floating IPs", "/floating-ips"],
+      ["Load balancers", "/load-balancers"],
       ["SDN status", "/sdn"],
     ]),
   );
