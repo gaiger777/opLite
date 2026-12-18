@@ -24,7 +24,7 @@ use orbivisor_types::resource::{Resource, ResourceSpec, validate_name};
 use orbivisor_types::security_group::{SecurityGroupSpec, SecurityGroupStatus};
 use orbivisor_types::storage::{
     IscsiChap, PoolBackend, StoragePool, StoragePoolSpec, StoragePoolStatus, VolumeSnapshotSpec,
-    VolumeSnapshotStatus, VolumeSpec, VolumeStatus,
+    VolumeSnapshotStatus, VolumeSpec, VolumeStatus, WipeMode,
 };
 use orbivisor_types::task::{TaskOp, TaskSpec, TaskStatus};
 use orbivisor_types::vm::{VmSpec, VmStatus};
@@ -42,7 +42,7 @@ use crate::cluster::require_feature;
 use crate::error::{ApiError, Json};
 use crate::state::AppState;
 use orbivisor_types::authz::Privilege;
-use orbivisor_types::node::{FOLDERS, ISCSI_CHAP};
+use orbivisor_types::node::{FOLDERS, ISCSI_CHAP, VOLUME_WIPE};
 
 /// 목록의 레이블 거르기(계획 88 §7.4) 문서: `?label=k=v`(여러 번 = 그리고), `?label=k`는 그 키가 있는 것. 읽기는
 /// [`LabelFilter`]가 한다(같은 이름을 여러 번 받으려고 질의를 직접 읽는다).
@@ -705,6 +705,10 @@ pub async fn create_pool(
     {
         require_feature(&state.cluster, ISCSI_CHAP)?;
     }
+    // 지울 때 지우기는 모든 노드가 알아야 받는다(계획 127-5 — 옛 노드는 풀의 새 칸을 풀지 못한다).
+    if !spec.wipe_on_delete.is_none() {
+        require_feature(&state.cluster, VOLUME_WIPE)?;
+    }
     // 백업 잠금 정책은 모든 노드가 알아야 받는다(계획 78).
     crate::backup_locks::check_policy(&state, &principal, "", None, spec.backup_lock_days)?;
     state.authz.require_new(
@@ -816,7 +820,7 @@ pub async fn delete_pool(
 }
 
 /// 풀에서 바꿀 수 있는 값: 디렉터리 풀의 `shared`, dir·NFS 풀의 `backups`, 백업 풀의 잠금 정책 `backup_lock_days`, iSCSI 공유
-/// LVM 풀의 CHAP·추가 포털(계획 91). 적지 않은 값은 그대로 둔다.
+/// LVM 풀의 CHAP·추가 포털(계획 91), 지울 때 지우기 `wipe_on_delete`(계획 127-5). 적지 않은 값은 그대로 둔다.
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PoolPatch {
@@ -840,6 +844,10 @@ pub struct PoolPatch {
     #[serde(default)]
     #[schema(nullable = false, default)]
     pub iscsi_portals: Option<Vec<String>>,
+    /// 볼륨을 지울 때 남은 데이터를 지우는 방법(계획 127-5). `none`이 아닌 값은 모든 노드가 `volume-wipe`를 알아야 한다.
+    #[serde(default)]
+    #[schema(nullable = false, default)]
+    pub wipe_on_delete: Option<WipeMode>,
 }
 
 /// 디렉터리 풀의 `shared`(다른 백엔드는 400, 루트 `cluster.admin`)와 백업 풀 표시 `backups`(dir·NFS 풀만 켤 수
@@ -864,11 +872,15 @@ pub async fn patch_pool(
     if req.shared.is_none()
         && req.backups.is_none()
         && req.backup_lock_days.is_none()
+        && req.wipe_on_delete.is_none()
         && !iscsi_change
     {
         return Err(ApiError::bad_request(
-            "give shared, backups, backup_lock_days, iscsi_chap or iscsi_portals",
+            "give shared, backups, backup_lock_days, iscsi_chap, iscsi_portals or wipe_on_delete",
         ));
+    }
+    if req.wipe_on_delete.is_some_and(|m| !m.is_none()) {
+        require_feature(&state.cluster, VOLUME_WIPE)?;
     }
     // iSCSI 칸(계획 91): 모든 노드가 알아야 하고(기능 검사가 권한 검사보다 먼저다), 노드가 그 자격으로 외부 장치에 붙으므로 풀
     // 만들기와 같은 루트 `cluster.admin`이다.
@@ -929,6 +941,9 @@ pub async fn patch_pool(
         spec.backups = req.backups.unwrap_or(spec.backups);
         if let Some(days) = req.backup_lock_days {
             spec.backup_lock_days = days;
+        }
+        if let Some(mode) = req.wipe_on_delete {
+            spec.wipe_on_delete = mode;
         }
         crate::backup_locks::check_policy(
             &state,

@@ -1497,7 +1497,7 @@ async fn perform(ctx: &Ctx, task: &Task, resume: bool) -> Result<Option<String>,
             ))
             .await
         }
-        TaskOp::VolumeDelete => Box::pin(delete_volume(ctx, id)).await,
+        TaskOp::VolumeDelete => Box::pin(delete_volume(ctx, task.id, id)).await,
         // 게스트 에이전트가 파일 시스템을 얼리지 못했으면 경고로 남긴다(계획 59 §9).
         TaskOp::SnapshotCreate { snapshot } => {
             return Box::pin(snapshot::create(ctx, id, *snapshot)).await;
@@ -2243,7 +2243,7 @@ async fn check_iso_source(source: &Path) -> Result<(), String> {
     Ok(())
 }
 
-async fn delete_volume(ctx: &Ctx, id: Uuid) -> Result<(), String> {
+async fn delete_volume(ctx: &Ctx, task: Uuid, id: Uuid) -> Result<(), String> {
     // 연결 복제의 기반과 템플릿 디스크는 지우지 않는다(계획 58). API가 확인한 뒤 다른 노드의 복제 Task가 그새 기록을
     // 만들었거나 다른 노드의 요청이 템플릿으로 바꿨을 수 있다.
     if let Some(volume) = ctx
@@ -2311,7 +2311,10 @@ async fn delete_volume(ctx: &Ctx, id: Uuid) -> Result<(), String> {
             ));
         }
     }
-    remove_volume(ctx, id).await.map_err(|e| e.to_string())
+    // 풀의 `wipe_on_delete`(계획 127-5)대로 남은 데이터를 지운 뒤 지운다.
+    remove_volume_wiping(ctx, id, Some(task))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 /// 볼륨 크기를 늘린다(설계 §5). 실행 중인 VM이 쓰면 그 QEMU로(`block_resize`, 게스트가 바로
@@ -2505,6 +2508,17 @@ impl From<String> for RemoveError {
 /// 쓴다. 준비되지 않은 볼륨은 API가 붙이지 못하게 하지만, 확인과 생성 사이에 붙었을 수도 있어
 /// 여기서 다시 본다.
 async fn remove_volume(ctx: &Ctx, id: Uuid) -> Result<(), RemoveError> {
+    remove_volume_wiping(ctx, id, None).await
+}
+
+/// 지우기 Task가 남은 데이터를 지우는 진행 단계(계획 127-5)
+pub(crate) const DELETE_WIPING: &str = "wiping";
+/// 지우기 진행을 Task에 쓰는 간격
+const WIPE_PROGRESS_EVERY: Duration = Duration::from_secs(2);
+
+/// [`remove_volume`]과 같되 `task`(지우기 Task)가 있으면 저장소에서 지우기 전에 풀의 `wipe_on_delete`대로 남은 데이터를
+/// 지운다(계획 127-5 — 암호화 볼륨은 늘 LUKS 머리를 덮는다). 지우지 못하면 볼륨을 그대로 두고 실패한다(다시 지울 수 있다).
+async fn remove_volume_wiping(ctx: &Ctx, id: Uuid, task: Option<Uuid>) -> Result<(), RemoveError> {
     let Some(volume) = ctx
         .cluster
         .get::<VolumeSpec>(id)
@@ -2527,6 +2541,9 @@ async fn remove_volume(ctx: &Ctx, id: Uuid) -> Result<(), RemoveError> {
         .get_by_name::<StoragePoolSpec>(&volume.spec.pool)
         .map_err(|e| e.to_string())?
     {
+        if let Some(task) = task {
+            wipe_before_delete(ctx, task, &volume, &pool).await?;
+        }
         match ctx
             .storage
             .delete_volume(&pool, id, volume.spec.format)
@@ -2540,6 +2557,98 @@ async fn remove_volume(ctx: &Ctx, id: Uuid) -> Result<(), RemoveError> {
         Ok(_) | Err(ClusterError::Rejected(_)) => Ok(()),
         Err(e) => Err(e.to_string().into()),
     }
+}
+
+/// 풀의 `wipe_on_delete`대로 볼륨의 남은 데이터를 지운다(계획 127-5). 평문이고 `none`이면 할 일이 없다. 진행을 Task에
+/// [`DELETE_WIPING`]으로 쓰고, 지웠으면 감사 `volume.wiped`(방법·바이트·걸린 시간·풀)를 남긴다. 저장소에 볼륨이 이미
+/// 없으면(앞 시도가 지웠다) 할 일이 없다.
+async fn wipe_before_delete(
+    ctx: &Ctx,
+    task: Uuid,
+    volume: &Volume,
+    pool: &StoragePool,
+) -> Result<(), RemoveError> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    let mode = pool.spec.wipe_on_delete;
+    let encrypted = volume.spec.encryption.is_some();
+    let done = Arc::new((AtomicU64::new(0), AtomicU64::new(0)));
+    let progress: orbivisor_driver::WipeProgress = {
+        let done = done.clone();
+        Arc::new(move |d, t| {
+            done.0.store(d, Ordering::Relaxed);
+            done.1.store(t, Ordering::Relaxed);
+        })
+    };
+    let wipe = orbivisor_driver::Wipe {
+        mode,
+        encrypted,
+        progress,
+    };
+    if !wipe.needed() {
+        return Ok(());
+    }
+    let started = std::time::Instant::now();
+    let stage = |d: u64, t: u64| {
+        migrate::write_progress(
+            ctx,
+            task,
+            DELETE_WIPING,
+            orbivisor_driver::migration::MirrorProgress {
+                done_bytes: d,
+                total_bytes: t,
+            },
+        )
+    };
+    stage(0, volume.spec.size_bytes).await;
+    let work = ctx
+        .storage
+        .wipe_volume(pool, volume.id, volume.spec.format, &wipe);
+    tokio::pin!(work);
+    let mut tick = tokio::time::interval(WIPE_PROGRESS_EVERY);
+    tick.tick().await;
+    let mut written = 0;
+    let wiped = loop {
+        tokio::select! {
+            r = &mut work => break r,
+            _ = tick.tick() => {
+                let now = done.0.load(Ordering::Relaxed);
+                if now != written {
+                    written = now;
+                    stage(now, done.1.load(Ordering::Relaxed)).await;
+                }
+            }
+        }
+    };
+    let bytes = match wiped {
+        Ok(bytes) => bytes,
+        Err(DriverError::VolumeNotFound(_)) => return Ok(()),
+        Err(e) => return Err(RemoveError::Storage(e)),
+    };
+    stage(bytes, bytes).await;
+    let ms = started.elapsed().as_millis();
+    tracing::info!(volume = %volume.name, pool = %pool.name, mode = mode.as_str(), bytes, ms = %ms, encrypted, "wiped volume before deleting it");
+    if let Some(api) = &ctx.config.api {
+        let mut detail = format!(
+            "mode={} bytes={bytes} duration_ms={ms} pool={}",
+            mode.as_str(),
+            pool.name
+        );
+        if encrypted {
+            detail.push_str(" crypto_erase=true");
+        }
+        let mut entry = crate::audit::system_entry(
+            "volume.wiped",
+            orbivisor_types::audit::AuditTarget {
+                kind: "volumes".into(),
+                key: volume.name.clone(),
+            },
+            detail,
+        );
+        entry.task = Some(task);
+        api.audit.record(entry);
+    }
+    Ok(())
 }
 
 /// 볼륨이 끝나지 않은 VMware 이전 항목의 대상 볼륨인가(레이블 `orbivisor.io/vmware-vm`의 항목이 있고 끝나지 않았고 그

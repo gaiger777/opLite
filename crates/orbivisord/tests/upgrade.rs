@@ -35,6 +35,7 @@ use orbivisor_types::node::{
     HARDWARE_HEALTH, HOST_TRUST, IMAGE_LIBRARY, KERNEL_IPAM, LICENSE_KEYS, LOCKDOWN,
     METRICS_STREAM, NETWORK_ZONES, OVN_CA, PDU_POWER, POOL_IMPORT_FILES, POWER_METRICS,
     RECOVERY_CHECK, RULE_BUILDER, SDN_BUILTIN, SHARED_DISKS, SPACES_ONLY, USAGE_ENERGY, VM_BATCH,
+    VOLUME_WIPE,
 };
 use serde_json::Value;
 
@@ -99,6 +100,8 @@ const MIXED_CHECKED: &[&str] = &[
     AI_MCP_SERVER,
     // 계획 125-3: 바깥 MCP 서버 등록이 섞인 판에서 409
     AI_MCP_CLIENT,
+    // 계획 127-5: 풀의 지울 때 지우기가 섞인 판에서 409
+    VOLUME_WIPE,
 ];
 
 /// 저장소 개발 키로 서명한 노드 기준 `opl2` 키(1년)
@@ -672,6 +675,7 @@ async fn rolling_upgrade_from_the_previous_build() {
     let ai_openai_is_new = new.contains(&AI_OPENAI_COMPATIBLE);
     let mcp_server_is_new = new.contains(&AI_MCP_SERVER);
     let mcp_client_is_new = new.contains(&AI_MCP_CLIENT);
+    let volume_wipe_is_new = new.contains(&VOLUME_WIPE);
     let kept = snapshot(&nodes[0]).await;
     check_reads_and_writes(&nodes, "old", &kept, &token).await;
 
@@ -1226,6 +1230,19 @@ async fn rolling_upgrade_from_the_previous_build() {
                 .unwrap();
             let status = resp.status();
             let body: Value = resp.json().await.unwrap_or(Value::Null);
+            assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");
+            assert_eq!(body["code"], "cluster_upgrading", "{step}: {body}");
+        }
+        if i + 1 < nodes.len() && volume_wipe_is_new {
+            // 섞인 판: 옛 노드는 풀의 새 칸 `wipe_on_delete`를 풀지 못하므로 새 노드가 그 값을 409 `cluster_upgrading`으로
+            // 거절한다(계획 127-5).
+            let (status, body) = patch_api(
+                &nodes[i],
+                &token,
+                "/storage-pools/local",
+                serde_json::json!({ "wipe_on_delete": "zero" }),
+            )
+            .await;
             assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");
             assert_eq!(body["code"], "cluster_upgrading", "{step}: {body}");
         }
