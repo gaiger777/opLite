@@ -8,7 +8,11 @@
 - **Orbivisor 게스트 에이전트**(`orbivisor-agent`): qemu-guest-agent와 같은 규약을 말하는 Rust 에이전트다. 지금 기능이 그대로 돌고, 게스트 안
   지표(메모리·CPU·부하·상위 프로세스), 얼리기 앞뒤 훅(앱 일관 백업), 앱 건강 검사, 서명을 확인하는 업데이트를 더한다.
 
-설계는 [게스트 도구 설계](../superpowers/specs/2026-12-10-guest-tools-design.md), 계획은 [계획 96](../superpowers/plans/2026-12-10-plan96-guest-tools.md).
+계획 129는 Windows용 Orbivisor 에이전트 MSI를 도구 ISO에 넣고, 핫플러그로 더한 vCPU·메모리를 게스트 안에서 켜며(VM 상세에
+"게스트가 받음"), 웹 VM 만들기에서 cloud-init을 쓰면 자동 설치를 켜 둔다.
+
+설계는 [게스트 도구 설계](../superpowers/specs/2026-12-10-guest-tools-design.md), 계획은 [계획 96](../superpowers/plans/2026-12-10-plan96-guest-tools.md)·
+[계획 129](../superpowers/plans/2026-12-18-plan129-guest-agent-2.md).
 
 - [쓸 수 있는 때](#쓸-수-있는-때)
 - [자동 설치 켜기](#자동-설치-켜기)
@@ -40,14 +44,23 @@ orbivisorctl vm get web                      # guest agent: on (freeze fs, shutd
 
 - API: `guest_agent: { install: true, kind: "auto" | "qemu_ga" | "orbivisor" }`. 선언형 `VirtualMachine.spec.guest_agent`, Terraform
   `orbivisor_vm.guest_agent`도 같은 칸이다.
-- 웹: VM 만들기·고치기의 **보안 › 게스트 에이전트**에서 "게스트 에이전트 자동 설치"와 "에이전트 종류".
+- 웹: VM 만들기·고치기의 **보안 › 게스트 에이전트**에서 "게스트 에이전트 자동 설치"와 "에이전트 종류"(고른 종류의 한 줄 설명이
+  아래에 보인다). 웹 VM 만들기는 cloud-init(Windows는 cloudbase-init)을 켜면 자동 설치와 에이전트 채널을 **켜 둔다** — 모든
+  노드가 `guest-tools`를 알고 도구 ISO가 있는 노드가 있을 때만, 사용자가 그 칸을 직접 고르기 전까지다. API·CLI·선언형의
+  기본값은 그대로 끔이다(옛 클라이언트·스크립트가 바뀌지 않게).
 - 종류:
 
   | `kind` | 깔기 | 쓰기 |
   |---|---|---|
-  | `auto`(기본) | 배포판 `qemu-guest-agent`를 깔아 보고, 저장소에 못 닿거나 꾸러미가 없으면 CD의 Orbivisor 에이전트 | 둘 다 있으면 Orbivisor 에이전트 |
+  | `auto`(기본) | 배포판 `qemu-guest-agent`를 깔아 보고, 저장소에 못 닿거나 꾸러미가 없으면 CD의 Orbivisor 에이전트(Windows: virtio-win CD의 qemu-ga MSI, 없으면 CD의 Orbivisor 에이전트 MSI) | 둘 다 있으면 Orbivisor 에이전트 |
   | `qemu_ga` | 배포판 `qemu-guest-agent`만(Windows는 virtio-win CD의 MSI) — 못 깔면 실패 | qemu-ga |
-  | `orbivisor` | CD의 Orbivisor 에이전트(망 필요 없음) | Orbivisor 에이전트 |
+  | `orbivisor` | CD의 Orbivisor 에이전트(망 필요 없음, Windows는 CD의 MSI) | Orbivisor 에이전트 |
+
+  무엇을 고르나: qemu-ga는 주소·OS 보기, 깔끔한 끄기, 스냅샷 때 파일 시스템 얼리기, 비밀번호, 파일 복원을 한다. Orbivisor
+  에이전트는 그 위에 게스트 안 지표, 앱 일관 훅·건강 검사, 핫플러그한 vCPU·메모리 자동 켜기(Linux)를 더한다. **Windows는
+  `auto`(= virtio-win을 붙였으면 qemu-ga)를 권한다** — Orbivisor 에이전트는 Windows에서 파일 시스템을 얼리지 못한다(아래 한계).
+  지표·훅이 더 중요하고 스냅샷이 crash-consistent여도 되면 `orbivisor`다. Windows `auto`는 둘을 함께 깔지 않는다(둘 다 있으면
+  호스트가 Orbivisor 포트를 써서 VSS 얼리기를 잃는다).
 
 - 자동 설치나 `orbivisor` 종류는 QEMU에 둘째 virtio-serial 포트 `io.orbivisor.agent.0`을 단다(같은 컨트롤러 — PCI 장치는 늘지 않음). 장치라
   실행 중에 켜거나 끄면 다음 재시작 때 적용된다(보류 `agent_port`).
@@ -111,6 +124,7 @@ CD가 없으면 VM에 `/usr/share/orbivisor/guest-tools/orbivisor-guest-tools-<�
   deny = ["guest-set-user-password"]          # 거절할 명령
   allow_exec = ["/bin/mkdir", "/bin/mv", "/bin/rm", "/usr/bin/mkdir", "/usr/bin/mv", "/usr/bin/rm"]
   allow_file_paths = []                       # guest-file-open 경로 앞부분(비면 모두)
+  auto_online = true                          # 핫플러그한 vCPU·메모리 켜기(Linux, 없으면 켬)
   ```
 
   기본은 `guest-exec`를 파일 복원이 쓰는 프로그램만 연다. `guest-sync*`·`guest-ping`·`guest-info`·`orbivisor-hello`는 막을 수 없다(호스트가
@@ -138,6 +152,23 @@ CD가 없으면 VM에 `/usr/share/orbivisor/guest-tools/orbivisor-guest-tools-<�
   ```
 
   호스트가 보내는 argv는 [네트워크 — 켜진 VM의 주소 바꾸기](network.md#켜진-vm의-주소-바꾸기)에 있다.
+- **핫플러그 자원 켜기**(계획 129, Linux): 실행 중에 더한 vCPU(ACPI)·메모리(virtio-mem)를 커널은 만들기만 하고 켜는 일은 udev
+  규칙이나 커널 기본값(`/sys/devices/system/memory/auto_online_blocks`)에 맡긴다 — 둘 다 없는 게스트는 받은 자원을 쓰지 못하고,
+  virtio-mem은 켜지 않은 블록이 있으면 더 꽂지도 않는다. 에이전트는 2초마다 sysfs를 보고:
+  - **새로 나타난** 꺼진 CPU(`cpuN/online` = 0)를 켠다. 에이전트가 뜰 때 이미 꺼진 CPU(`maxcpus=`·`nosmt`·사람이 끈 것)와 알던
+    CPU가 꺼진 것(호스트가 떼는 중이면 커널이 끈다)은 두고, 사라졌다 다시 나타나면 새것이다.
+  - 꺼진 메모리 블록(`memoryN/state` = offline)을 켠다 — 부팅 메모리는 커널이 늘 켜므로 꺼진 블록은 핫플러그로 들어온 것이다.
+    `online_movable`(다시 뗄 수 있게)로 켜되 옮길 수 있는 메모리가 커널 메모리의 3배를 넘으면(커널 `auto-movable` 비율과 같은
+    생각) `online`이다. 알던 블록이 꺼지면(virtio-mem이 떼는 중) 둔다.
+  - 처음 본 꺼진 것은 한 차례(2초) 기다린다 — udev 규칙·커널이 있으면 그것이 먼저 켜고, 에이전트는 이미 켜진 것을 건드리지 않는다.
+  - 켠 것과 실패는 journal(`orbivisor-agent: onlined hot-added cpu5`)에 남는다. 정책 `auto_online = false`면 하지 않는다.
+  - 게스트가 보는 것은 지표 `hotplug`(켜진·꺼진 CPU 수, 켜진·꺼진 메모리 블록 바이트 — `GET /vms/{key}/guest`의
+    `info.metrics.hotplug`)로 알린다. VM 상세 **하드웨어** 탭의 vCPU·메모리 칸이 실행 중에 더한 뒤 "게스트가 받음" 또는 "게스트가
+    아직 못 받음: 켜진 vCPU 2/4"를 보인다(메모리는 Linux만 — Windows는 펌웨어·커널 몫이 빠진 전체 메모리라 견주지 않는다).
+  - Windows는 켜기가 필요 없다(받는 판이면 OS가 더한 CPU·메모리를 곧바로 쓴다 — CPU 핫플러그는 Windows Server 판만 받는다).
+    지표의 CPU 수는 켜진 논리 프로세서 수다.
+  - vCPU **떼기**는 에이전트가 미리 끄지 않는다: Linux는 ACPI 꺼내기 요청을 받으면 커널이 스스로 CPU를 끄고 내어 준다. 시간 안에
+    끝나지 않는 것은 게스트가 그 CPU를 끌 수 없는 때(CPU 0, 묶인 일)라 미리 꺼도 같고, 에이전트는 호스트가 무엇을 뗄지 모른다.
 - **업데이트**(`orbivisor-update`): 붙은 도구 CD의 `SHA256SUMS`를 박힌 Ed25519 공개 키로 확인하고 바이너리를 바꿔 다시 시작한다. 자동으로 하지는
   않는다.
 
@@ -152,9 +183,15 @@ CD가 없으면 VM에 `/usr/share/orbivisor/guest-tools/orbivisor-guest-tools-<�
 ## 한계
 
 - Windows 에이전트(서비스 `OrbivisorAgent`, `%ProgramFiles%\Orbivisor\orbivisor-agent.exe`, 정책·훅·건강 검사는 `%ProgramData%\Orbivisor`
-  아래 `policy.toml`·`hooks\{pre-freeze,post-thaw}\*.ps1`·`health\*.ps1`)의 MSI는 CI가 만들지만(`orbivisor-agent-{x64,arm64}.msi`, 서명
-  없음) 아직 도구 ISO에 넣지 않는다. FreeBSD 에이전트(`/usr/local/etc/orbivisor-agent`)는 링크할 FreeBSD sysroot가 없어 빌드 확인만
-  한다. 그때까지 Windows·FreeBSD의 `auto`는 qemu-ga 길만 된다.
+  아래 `policy.toml`·`hooks\{pre-freeze,post-thaw}\*.ps1`·`health\*.ps1`)의 MSI(`windows/orbivisor-agent-{x64,arm64}.msi`)는 계획
+  129부터 도구 ISO에 든다. **MSI는 코드 서명(Authenticode)이 없다** — `install.ps1`이 CD의 `SHA256SUMS`와 견준 뒤 깔고,
+  `SHA256SUMS`는 릴리스 키로 서명(`SHA256SUMS.sig`)되지만 Windows 설치 스크립트는 서명을 확인하지 않는다(CD는 노드가 단다).
+  Windows SmartScreen·AppLocker가 서명 없는 MSI를 막는 게스트는 `qemu_ga`를 쓴다. FreeBSD 에이전트(`/usr/local/etc/orbivisor-agent`)는
+  링크할 FreeBSD sysroot가 없어 빌드 확인만 한다 — FreeBSD의 `auto`는 qemu-ga 길만 된다.
+- 핫플러그 메모리 켜기는 가짜 sysfs 시험과 실험실의 aarch64 Ubuntu 24.04 게스트(virtio-mem)로 확인했다. vCPU 켜기는 가짜 sysfs
+  시험뿐이다 — 실험실 aarch64에는 vCPU 핫플러그가 없고 x86 KVM 게스트로는 아직 보지 않았다. 에이전트를 다시 띄우면 그때 꺼진
+  메모리 블록을 켜므로, 메모리를 일부러 내려 두는 게스트는 `auto_online = false`를 쓴다. 에이전트가 뜨기 전(첫 부팅 설치 중)에
+  더한 CPU는 다음 재시작까지 꺼진 채일 수 있다.
 - **Windows에서 Orbivisor 에이전트는 파일 시스템을 얼리지 못한다.** qemu-ga는 자체 VSS 공급자로 스냅샷 동안 쓰기를 붙잡지만, 이 에이전트는
   공급자 없이 볼륨 캐시만 비우고(`FlushFileBuffers`) "얼리지 못함"으로 답한다 — 훅은 돌지만 스냅샷·백업은 crash-consistent 경고가 붙는다.
   앱 일관 스냅샷이 필요한 Windows VM은 virtio-win의 qemu-ga를 쓴다(`kind: qemu_ga`). FreeBSD는 커널에 fsfreeze가 없어 늘 crash-consistent다.

@@ -701,7 +701,8 @@ MOUNT  TYPE  USED    SIZE
 - `refresh=true`는 지금 묻는다(VM마다 5초에 한 번, 다른 노드면 25초 제한). 에이전트가 답하지 않으면 앞 정보를 둔다. VM이
   꺼지거나 노드를 떠나면 정보를 지운다.
 - 웹: VM 요약의 "게스트 에이전트" 카드와 "게스트" 탭(OS·호스트 이름·IP·파일 시스템 사용량, 수집 시각, "새로 고치기"),
-  60초마다 다시 읽는다.
+  60초마다 다시 읽는다. 게스트 탭 아래 "에이전트별로 되는 일" 표가 에이전트 없음·QEMU 게스트 에이전트·Orbivisor 에이전트로 되는 일을
+  견주어 보이고 이 VM이 지금 쓰는 열을 칠한다.
 
 **게스트 비밀번호.** `POST /vms/{key}/guest/password {user, password}`(`Write` Vm — 게스트 root와 같은 무게) → **200**
 `{user}`. 에이전트의 `guest-set-user-password`로 바꾼다. user는 1~64바이트(제어 문자 없음), password는 1~256바이트다
@@ -718,7 +719,8 @@ channel; turn on guest_agent and restart the VM`) 에이전트가 답하지 않�
 모든 노드가 `live-nic-ip`를 알아야 하고(**409** `cluster_upgrading`), 없는 NIC **404**, 서브넷 주소가 없는 NIC **400**, 꺼진 VM
 **409** `vm_not_running`, 채널이 없거나 답이 없으면 **409** `guest_agent_unavailable`, 게스트가 막거나 실패하면 **409**
 `guest_apply_refused`(까닭 — 콘솔에서 한다). 감사 `vm nic apply web nic0 via orbivisor-agent nmcli`. 자세한 것은
-[네트워크 — 켜진 VM의 주소 바꾸기](network.md#켜진-vm의-주소-바꾸기).
+[네트워크 — 켜진 VM의 주소 바꾸기](network.md#켜진-vm의-주소-바꾸기). 게스트 탭의 "에이전트별로 되는 일" 표에 "바꾼 NIC 주소를
+게스트에 적용" 줄(에이전트 없음 안 됨, QEMU 게스트 에이전트는 게스트 정책이 guest-exec를 열 때만, Orbivisor 에이전트 됨)이 있다.
 
 **fs-freeze.** `freeze_fs`(기본 on)인 실행 중 VM은 디스크 스냅샷(메모리 없음)·백업(전체·증분)·[로컬 디스크
 복제](ha.md#로컬-디스크-복제와-ha) 회차가 시점을 고정하는 순간 바로 앞에서 `guest-fsfreeze-freeze`, 바로 뒤에서 `thaw`를
@@ -795,7 +797,10 @@ VM `spec.cpu.max_vcpus`·`spec.max_memory_mib`, `status.hardware`(아래), Node 
 - **vCPU 손잡이는 `cores`.** 상한을 둔 VM은 소켓 `S`개에 소켓마다 `max / S`개 자리로 켜고, 켜진 vCPU는 앞에서부터 찬다.
   실행 중에는 `sockets`를 그대로 두고 `cores`만 바꾼다(소켓을 바꾸면 다음 재시작).
 - **게스트 요건.** 늘린 메모리는 게스트의 virtio-mem 드라이버가 받아야 보인다(Linux 5.8 이상, Windows는 virtio-win
-  드라이버) — 드라이버가 없어도 QEMU는 요청을 받으므로 Task는 성공하고 기록은 요청한 크기다. 메모리 줄이기, x86 vCPU 떼기,
+  드라이버) — 드라이버가 없어도 QEMU는 요청을 받으므로 Task는 성공하고 기록은 요청한 크기다. 더한 vCPU·메모리 블록을 켜는
+  것(online)은 게스트 몫이다 — udev 규칙이나 커널 기본값이 없는 Linux 게스트는 [Orbivisor 게스트 에이전트](guest-tools.md#orbivisor-게스트-에이전트)가
+  켠다(계획 129, 정책 `auto_online`). 그 에이전트가 있으면 하드웨어 탭의 vCPU·메모리 칸이 "게스트가 받음" 또는 "게스트가 아직 못
+  받음: 켜진 vCPU 2/4"를 보인다(실행 중에 더한 것만, 메모리는 Linux 게스트만). 메모리 줄이기, x86 vCPU 떼기,
   q35에서 디스크·NIC 떼기(ACPI PCIe 핫플러그)는 **게스트가 내려 줘야** 끝난다 — 60초 안에 끝나지 않으면 Task가 실패한다
   (아래). QEMU 8.2의 q35는 게스트 OS가 ACPI CPU 핫플러그를 켜기 전에는(OS가 아직 없거나 옛 OS) vCPU 떼기를 곧바로
   거절한다 — vCPU 수는 그대로이고 Task가 실패하며 `failed` 보류("the guest does not support vCPU removal yet; restart the VM

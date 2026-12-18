@@ -930,7 +930,8 @@ async fn running_vms_may_give_an_address_to_an_interface_without_one() {
         body["spec"]["nics"][0]["ip_transition"]["old_ips"],
         json!(["10.30.0.7"])
     );
-    env.without_feature(orbivisor_types::node::LIVE_NIC_IP).await;
+    env.without_feature(orbivisor_types::node::LIVE_NIC_IP)
+        .await;
     let rev = body["revision"].as_u64().unwrap();
     spec["nics"][0]["ips"] = json!(["10.30.0.9"]);
     let (status, body) = admin

@@ -645,15 +645,15 @@ test("SDN is not set up: the empty state and the blocked OVN zone types", async 
   await expect(types.getByRole("link", { name: "Set up SDN" })).toHaveAttribute("href", "/sdn");
 });
 
-// 라우터·유동 IP(계획 66): 네트워크 탭의 보기이고, SDN 설정 전에는 빈 상태와 막힌 만들기다. SDN 네트워크가 없으면 그 탭은
-// 메뉴에 없고(계획 110-4 있는 것만 메뉴에) 주소로 연다 — 주소로 연 지금 화면의 탭은 남는다.
+// 라우터·유동 IP(계획 66): 네트워크 탭의 보기이고, SDN 설정 전에는 빈 상태와 막힌 만들기다. SDN 네트워크가 없어도
+// 그 탭은 메뉴에 늘 있다.
 test("routers and floating IPs before SDN is set up", async ({ page }) => {
   await signIn(page);
   await openItem(page, "Networking");
   const tabs = page.getByRole("navigation", { name: "Networking pages" });
   await expect(tabs.getByRole("link", { name: "Networks", exact: true })).toBeVisible();
-  for (const hidden of ["Routers", "Floating IPs", "Load balancers"]) {
-    await expect(tabs.getByRole("link", { name: hidden, exact: true })).toHaveCount(0);
+  for (const shown of ["Routers", "Floating IPs", "Load balancers"]) {
+    await expect(tabs.getByRole("link", { name: shown, exact: true })).toBeVisible();
   }
   await page.goto("/routers");
   await expect(tabs.getByRole("link", { name: "Routers", exact: true })).toHaveAttribute(

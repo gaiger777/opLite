@@ -4,7 +4,9 @@
 pub mod conf;
 pub mod disks;
 pub mod host;
+pub mod install;
 pub mod json;
+pub mod lifecycle;
 pub mod runner;
 
 pub use conf::{
@@ -18,10 +20,11 @@ pub use host::{
     CLIENT_PACKAGES, CephError, CephHost, CephOptions, CephPaths, DAEMON_PACKAGES, MonInit,
     MonmapSource, PoolPlan, check_release,
 };
+pub use install::{FIREWALL_DAEMONS, FIREWALL_MON, RHEL_REPO_PACKAGES, check_repo, rpm_name};
 pub use json::{
     CephVersion, DfReport, OsdMetadata, OsdUsage, PoolLs, ReportInput, StatusSummary, VolumeOsd,
-    parse_df, parse_mgr_dump, parse_monmap, parse_osd_df, parse_osd_metadata, parse_osd_tree,
-    parse_pg_stat, parse_pool_ls, parse_quorum, parse_status, parse_version, parse_volume_list,
-    report,
+    parse_df, parse_front_ip, parse_mgr_dump, parse_monmap, parse_osd_df, parse_osd_metadata,
+    parse_osd_tree, parse_pg_stat, parse_pool_ls, parse_quorum, parse_status, parse_version,
+    parse_volume_list, report,
 };
 pub use runner::{Cmd, CmdOutput, CommandRunner, DEFAULT_TIMEOUT, FakeRunner, SystemRunner};

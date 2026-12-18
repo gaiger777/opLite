@@ -263,3 +263,42 @@ it("shows the install state, the Orbivisor agent's metrics and installs again", 
   await user.click(screen.getByRole("button", { name: "Install again" }));
   await waitFor(() => expect(reinstalled).toBe(1));
 });
+
+it("shows what each agent kind can do and marks the one this VM uses", async () => {
+  mockLists({ vm: [web], node: [NODE] });
+  guest({ ...ANSWER, info: { ...ANSWER.info, agent_kind: "orbivisor" } } as GuestInfoResponse);
+  renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/web?tab=guest" });
+  const table = (await screen.findByRole("heading", { name: "What each agent can do" }))
+    .nextElementSibling as HTMLElement;
+  const current = await within(table).findByRole("columnheader", { current: true });
+  expect(current).toHaveTextContent("Orbivisor agent(this VM)");
+  const hooks = within(table).getByRole("row", { name: /Freeze hooks/ });
+  // 훅은 Orbivisor 에이전트만 된다.
+  expect(
+    within(hooks)
+      .getAllByRole("img")
+      .map((i) => i.getAttribute("aria-label")),
+  ).toEqual(["No", "No", "Yes"]);
+  // 계획 129: 핫플러그 켜기는 Linux의 Orbivisor 에이전트만
+  const hotplug = within(table).getByRole("row", { name: /Online hot-added/ });
+  expect(hotplug).toHaveTextContent("Linux guests");
+  // 계획 128: 바꾼 NIC 주소 적용은 Orbivisor 에이전트(orbivisor-net-apply), qemu-ga는 guest-exec를 연 때만
+  const netApply = within(table).getByRole("row", { name: /Apply a changed NIC address/ });
+  expect(netApply).toHaveTextContent("Only if the guest policy allows guest-exec");
+  expect(
+    within(netApply)
+      .getAllByRole("img")
+      .map((i) => i.getAttribute("aria-label")),
+  ).toEqual(["No", "Yes"]);
+});
+
+it("marks the no-agent column when the guest has no agent", async () => {
+  mockLists({ vm: [web], node: [NODE] });
+  guest({ state: "no_agent" });
+  renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/web?tab=guest" });
+  await waitFor(() =>
+    expect(screen.getByRole("columnheader", { current: true })).toHaveTextContent(
+      "No agent(this VM)",
+    ),
+  );
+});

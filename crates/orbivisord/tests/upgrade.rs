@@ -29,12 +29,13 @@ use common::{Daemon, eventually};
 use orbivisor_types::alert::{DEFAULT_RULE_LABEL, default_safety_rules};
 use orbivisor_types::node::{
     AI_ASSISTANT, AI_MCP_CLIENT, AI_MCP_SERVER, AI_OPENAI_COMPATIBLE, ALERT_SAFETY, ALERT_SILENCE,
-    API_TOKEN_POLICY, BACKUP_API, CAPACITY_FORECAST, CLUSTER_UPGRADE, CONFIDENTIAL_VM, DEPLOY_GPUS,
-    DISK_ENCRYPTION, DISK_MOVE, DPM, FEATURES, FOLDER_HOSTS, FOLDER_WORKSPACES,
-    FREE_PAGE_REPORTING, GPU, GPU_DEFAULT_POLICY, GUEST_TOOLS, HA_FLAP, HARDENED_VM,
-    HARDWARE_HEALTH, HOST_TRUST, IMAGE_LIBRARY, KERNEL_IPAM, LICENSE_KEYS, LIVE_NIC_IP, LOCKDOWN,
-    METRICS_STREAM, NETWORK_ZONES, OVN_CA, PDU_POWER, POOL_IMPORT_FILES, POWER_METRICS,
-    RECOVERY_CHECK, RULE_BUILDER, SDN_BUILTIN, SHARED_DISKS, SPACES_ONLY, USAGE_ENERGY, VM_BATCH,
+    API_TOKEN_POLICY, BACKUP_API, CAPACITY_FORECAST, CEPH_LIFECYCLE, CLUSTER_UPGRADE,
+    CONFIDENTIAL_VM, DEPLOY_GPUS, DISK_ENCRYPTION, DISK_MOVE, DPM, FEATURES, FOLDER_HOSTS,
+    FOLDER_WORKSPACES, FREE_PAGE_REPORTING, GPU, GPU_DEFAULT_POLICY, GUEST_TOOLS, HA_FLAP,
+    HARDENED_VM, HARDWARE_HEALTH, HOST_TRUST, IMAGE_LIBRARY, KERNEL_IPAM, LICENSE_KEYS,
+    LIVE_NIC_IP, LOCKDOWN, METRICS_STREAM, NETWORK_ZONES, OVN_CA, PDU_POWER, POOL_IMPORT_FILES,
+    POWER_METRICS, RECOVERY_CHECK, RULE_BUILDER, SDN_BUILTIN, SHARED_DISKS, SPACES_ONLY,
+    USAGE_ENERGY, VM_BATCH,
 };
 use serde_json::Value;
 
@@ -101,6 +102,8 @@ const MIXED_CHECKED: &[&str] = &[
     AI_MCP_CLIENT,
     // 계획 128: 에이전트로 적용이 섞인 판에서 409(켜진 VM의 주소 바꾸기는 지금처럼 409 `vm_running`)
     LIVE_NIC_IP,
+    // 계획 130-2: Ceph OSD 빼기·바꾸기, mon·mgr 빼기가 섞인 판에서 409
+    CEPH_LIFECYCLE,
 ];
 
 /// 저장소 개발 키로 서명한 노드 기준 `opl2` 키(1년)
@@ -675,6 +678,7 @@ async fn rolling_upgrade_from_the_previous_build() {
     let mcp_server_is_new = new.contains(&AI_MCP_SERVER);
     let mcp_client_is_new = new.contains(&AI_MCP_CLIENT);
     let live_nic_ip_is_new = new.contains(&LIVE_NIC_IP);
+    let ceph_lifecycle_is_new = new.contains(&CEPH_LIFECYCLE);
     let kept = snapshot(&nodes[0]).await;
     check_reads_and_writes(&nodes, "old", &kept, &token).await;
 
@@ -1239,6 +1243,19 @@ async fn rolling_upgrade_from_the_previous_build() {
                 &nodes[i],
                 &token,
                 "/vms/web/nics/0/guest-apply",
+                serde_json::json!({}),
+            )
+            .await;
+            assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");
+            assert_eq!(body["code"], "cluster_upgrading", "{step}: {body}");
+        }
+        if i + 1 < nodes.len() && ceph_lifecycle_is_new {
+            // 섞인 판: 옛 노드는 Ceph 수명 관리 Task를 풀지 못하므로 새 노드가 OSD 빼기를 409 `cluster_upgrading`으로
+            // 거절한다(계획 130-2, Ceph가 없어도 판 확인이 먼저다).
+            let (status, body) = post_api(
+                &nodes[i],
+                &token,
+                "/ceph/osds/0/remove",
                 serde_json::json!({}),
             )
             .await;

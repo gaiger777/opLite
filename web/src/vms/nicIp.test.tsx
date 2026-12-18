@@ -29,7 +29,7 @@ function running(nic: Vm["spec"]["nics"] extends (infer N)[] | undefined ? N : n
   const v = vm("web", "running");
   return {
     ...v,
-    spec: { ...v.spec, nics: [nic], guest_agent: {} },
+    spec: { ...v.spec, nics: [nic], guest_agent: { freeze_fs: true } },
     status: { ...v.status, started_at: STARTED },
   };
 }

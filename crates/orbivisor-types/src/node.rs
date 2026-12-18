@@ -986,6 +986,7 @@ pub const FEATURES: &[&str] = &[
     AI_MCP_SERVER,
     AI_MCP_CLIENT,
     LIVE_NIC_IP,
+    CEPH_LIFECYCLE,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -1265,6 +1266,9 @@ pub const AI_MCP_CLIENT: &str = "ai-mcp-client";
 /// `NetApply`. 옛 노드는 NIC 스펙의 모르는 칸을 거절하므로 모든 노드가 알릴 때만 켜진 VM의 주소 바꾸기를 받는다(아니면 지금처럼
 /// 409 `vm_running`, 에이전트로 적용은 409 `cluster_upgrading`).
 pub const LIVE_NIC_IP: &str = "live-nic-ip";
+/// Ceph 수명 관리(계획 130-2): Task `ceph-osd-remove`·`ceph-osd-replace`·`ceph-mon-remove`·`ceph-mgr-remove`와 노드 사이 RPC
+/// `CephAdmin`. 옛 노드는 그 Task와 RPC를 모르므로 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
+pub const CEPH_LIFECYCLE: &str = "ceph-lifecycle";
 
 /// S3 저장소의 시점 되돌리기(계획 78 §4.2): Task `backup-store-recover`, 저장소 `protection`·`last_recover`. 옛 노드는
 /// 그 Task를 풀지 못하고 새 칸을 버리므로 모든 노드가 알릴 때만 Task를 만들고 칸을 쓴다(계획 78-3에서 알린다).
@@ -2102,6 +2106,7 @@ mod tests {
                 "ai-mcp-server",
                 "ai-mcp-client",
                 "live-nic-ip",
+                "ceph-lifecycle",
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
@@ -2422,17 +2427,20 @@ mod tests {
         assert_eq!(AI_OPENAI_COMPATIBLE, "ai-openai-compatible");
         assert_eq!(AI_MCP_SERVER, "ai-mcp-server");
         assert_eq!(AI_MCP_CLIENT, "ai-mcp-client");
-        // 뒤 계획이 더한 기능(계획 128 `live-nic-ip`…)이 그 뒤에 온다.
-        let at = FEATURES
-            .iter()
-            .position(|f| *f == AI_OPENAI_COMPATIBLE)
-            .unwrap();
-        assert_eq!(
-            FEATURES[at..at + 3],
-            [AI_OPENAI_COMPATIBLE, AI_MCP_SERVER, AI_MCP_CLIENT]
+        assert!(
+            FEATURES
+                .windows(3)
+                .any(|w| w == [AI_OPENAI_COMPATIBLE, AI_MCP_SERVER, AI_MCP_CLIENT])
         );
         assert_eq!(LIVE_NIC_IP, "live-nic-ip");
         assert!(FEATURES.contains(&LIVE_NIC_IP));
+    }
+
+    /// 계획 130: Ceph 수명 관리는 `FEATURES`에 알린다.
+    #[test]
+    fn ceph_lifecycle_feature() {
+        assert_eq!(CEPH_LIFECYCLE, "ceph-lifecycle");
+        assert!(FEATURES.contains(&CEPH_LIFECYCLE));
     }
 
     /// 계획 107-1: 내장 DHCP 상태가 없으면 옛 노드 상태 그대로, 있으면 왕복한다(오류가 없으면 쓰지 않는다).

@@ -30,7 +30,7 @@ import {
 import { describeResolved, describeSpec } from "@/cpu/cpu";
 import { errorMessage, HOTPLUG_ERROR_CODES, serverErrorMessage } from "@/i18n/errors";
 import { choosableIsos } from "@/isos/isos";
-import { formatBytes, formatStamp } from "@/lib/format";
+import { formatBytes, formatMib, formatStamp } from "@/lib/format";
 import { useNow } from "@/lib/useNow";
 import { VmPlacement } from "@/numa/VmPlacement";
 import { fipOn, isOverlay, refreshRouting, useFloatingIps } from "@/routing/routing";
@@ -42,7 +42,8 @@ import { PendingChanges } from "@/vms/detail/PendingChanges";
 import { changeCdrom, trackHotplug } from "@/vms/form/submit";
 import type { FormStep } from "@/vms/form/steps";
 import { haEnabled } from "@/vms/ha";
-import { isHotAdded } from "@/vms/hotplug";
+import { agentChannel, useGuest } from "@/vms/guest";
+import { guestUptake, isHotAdded, type Uptake } from "@/vms/hotplug";
 import { liveTransition } from "@/vms/nicIp";
 import { VmSecurity } from "@/vms/VmFirmware";
 
@@ -50,6 +51,29 @@ import { VmSecurity } from "@/vms/VmFirmware";
 const HardwareSheet = lazy(async () => ({
   default: (await import("@/vms/detail/HardwareSheet")).HardwareSheet,
 }));
+
+/** 핫플러그한 vCPU·메모리를 게스트가 켰는지(계획 129). 모르면 아무것도 보이지 않는다. */
+function GuestUptake({
+  uptake,
+  format,
+  what,
+}: {
+  uptake: Uptake | null;
+  format: (n: number) => string;
+  what: "vcpus" | "memory";
+}) {
+  const { t } = useTranslation();
+  if (!uptake) {
+    return null;
+  }
+  return uptake.ok ? (
+    <span className="block text-xs text-muted-foreground">{t("vms.guestTook")}</span>
+  ) : (
+    <span className="block text-xs text-warning-fg">
+      {t(`vms.guestShort.${what}`, { seen: format(uptake.seen), want: format(uptake.want) })}
+    </span>
+  );
+}
 
 export function HardwareTab({ vm }: { vm: Vm }) {
   // SDN NIC의 포트가 꺼졌는지 보려고(서브넷이 있는데 주소 없음 — 리뷰 2 웹 I-1)
@@ -60,6 +84,11 @@ export function HardwareTab({ vm }: { vm: Vm }) {
   const write = can("vm.config");
   const size = useSize(vm);
   const hw = vm.status.hardware;
+  // 핫플러그 상한을 둔 실행 중 VM이면 게스트가 자원을 받았는지 본다(계획 129 — Orbivisor 에이전트 지표, 게스트 탭과 같은 질의)
+  const hotpluggable =
+    hw != null && (hw.cpu.max_vcpus != null || hw.layout?.max_memory_mib != null);
+  const guest = useGuest(vm, hotpluggable && agentChannel(vm));
+  const uptake = hw ? guestUptake(hw, guest.data?.info?.metrics) : { vcpus: null, memory: null };
   // 열린 서랍: 구획, "+"로 열었으면 빈 줄을 더해 둘지, 제목(연 단추의 이름 그대로)
   const [sheet, setSheet] = useState<{ step: FormStep; add: boolean; title: string } | null>(null);
   const opener = useOpener();
@@ -134,9 +163,11 @@ export function HardwareTab({ vm }: { vm: Vm }) {
           </Field>
           <Field label={t("vms.vcpus")} help={t("help.vms.vcpus")} info="vmForm.maxVcpus">
             {size.vcpus}
+            <GuestUptake uptake={uptake.vcpus} format={String} what="vcpus" />
           </Field>
           <Field label={t("vms.memory")} help={t("help.vms.memory")} info="vmForm.maxMemory">
             {size.memory}
+            <GuestUptake uptake={uptake.memory} format={formatMib} what="memory" />
           </Field>
           {hw && (
             <Field label={t("vms.hotplug")} help={t("help.vms.hotplug")} info="vms.hotplug">

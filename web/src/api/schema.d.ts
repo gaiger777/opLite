@@ -1951,6 +1951,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/ceph/mgrs/{node}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * 노드 `key`의 mgr을 빼는 `ceph-mgr-remove` Task(202, 계획 130-2). 마지막 mgr은 `force` 없이는 409 `ceph_limit`(mgr이
+         *     없으면 상태·지표가 멈춘다). 노드에 mgr이 없으면 404. mon·mgr Task는 한 번에 하나(409 `ceph_busy`).
+         */
+        delete: operations["remove_mgr"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/ceph/mons": {
         parameters: {
             query?: never;
@@ -1972,6 +1992,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/ceph/mons/{node}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * 노드 `key`의 mon을 빼는 `ceph-mon-remove` Task(202, 그 노드에서 돈다, 계획 130-2). 마지막 mon은 409 `ceph_limit`, 셋
+         *     이상에서 셋 아래로 줄이면 `force` 없이는 409 `ceph_limit`, 남는 mon이 모두 정족수에 들지 않으면(빼면 정족수를 잃음) 409
+         *     `ceph_not_safe`. mon·mgr Task는 한 번에 하나(409 `ceph_busy`). 노드에 mon이 없으면 404.
+         */
+        delete: operations["remove_mon"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/ceph/osds": {
         parameters: {
             query?: never;
@@ -1988,6 +2029,48 @@ export interface paths {
          *     부트스트랩 전이면 409 `ceph_not_ready`.
          */
         post: operations["add_osd"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ceph/osds/{id}/remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * OSD `id`를 빼는 `ceph-osd-remove` Task(202, 그 OSD의 노드에서 돈다, 계획 130-2): out → 데이터가 옮겨질 때까지 기다림
+         *     (`safe-to-destroy`) → 유닛 멈춤 → purge → `zap`이면 디스크 지우기. 없는 OSD는 404, 빼면 사본을 둘 곳이 없으면 409
+         *     `ceph_not_safe`, 노드가 꺼졌으면 409 `node_offline`, 섞인 판이면 409 `cluster_upgrading`.
+         */
+        post: operations["remove_osd"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ceph/osds/{id}/replace": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * OSD `id`의 디스크를 바꾸는 `ceph-osd-replace` Task(202, 계획 130-2): 빼기(destroy — id·CRUSH 자리 유지)와 옛 디스크 지우기
+         *     뒤 같은 노드의 새 디스크 `device`에 같은 id로 다시 만든다. 새 디스크는 OSD 더하기와 같은 규칙(없으면 400, 쓰는 중 409
+         *     `disk_in_use`, 비었는데 `wipe`가 아니면 409 `disk_not_empty`). 오류는 빼기와 같다.
+         */
+        post: operations["replace_osd"];
         delete?: never;
         options?: never;
         head?: never;
@@ -8061,6 +8144,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/vms/{key}/nics/{index}/guest-apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 켜진 VM의 NIC `index` 주소를 게스트 안에서 다시 올린다(계획 128 §6 — "에이전트로 적용"). 서버가 고른 정해진 일만 한다:
+         *     Orbivisor 에이전트가 `orbivisor-net-apply`를 알리면 그것(IPAM 주소·서브넷으로 만든 요청), 아니면 에이전트가 `guest-exec`를
+         *     열어 둔 때만 정해진 argv([`exec_plan`] — 게스트가 알린 인터페이스 이름은 [`valid_ifname`]으로 거름). 사용자 글은 받지 않는다.
+         *     권한은 VM 설정 바꾸기(`vm.config`)와 같고 감사에 남는다. 모든 노드가 `live-nic-ip`를 알아야 하고(409 `cluster_upgrading`), 없는
+         *     NIC는 404, 주소를 관리하지 않는 NIC는 400, VM이 돌지 않으면 409 `vm_not_running`, 채널이 없거나 에이전트가 답하지 않으면 409
+         *     `guest_agent_unavailable`, 게스트가 거절·실패하면 409 `guest_apply_refused`(까닭), 노드가 답하지 않으면 503 `node_unreachable`.
+         */
+        post: operations["guest_apply"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/vms/{key}/numa": {
         parameters: {
             query?: never;
@@ -11546,6 +11653,21 @@ export interface components {
         CephNodeRequest: {
             /** @description 이름이나 id */
             node: string;
+        };
+        /** @description `POST /ceph/osds/{id}/remove`(계획 130-2): OSD를 뺀다 — out, 데이터가 옮겨질 때까지 기다림, 멈춤, purge. */
+        CephOsdRemoveRequest: {
+            /** @description 뺀 뒤 디스크의 LVM·서명을 지운다(`ceph-volume lvm zap --destroy`). 디스크가 이미 없으면 건너뛴다. */
+            zap?: boolean;
+        };
+        /**
+         * @description `POST /ceph/osds/{id}/replace`(계획 130-2): OSD의 디스크를 바꾼다 — 빼기(id·CRUSH 자리 유지) 뒤 새 디스크 `device`에
+         *     같은 id로 다시 만든다. 새 디스크는 같은 노드에 있어야 하고 OSD 더하기와 같은 안전 규칙을 지난다.
+         */
+        CephOsdReplaceRequest: {
+            /** @description `/dev/sdc`나 `/dev/disk/by-id/…` */
+            device: string;
+            /** @description 새 디스크의 파티션·파일 시스템·LVM을 지우고 쓴다. */
+            wipe?: boolean;
         };
         /** @description `POST /ceph/osds` */
         CephOsdRequest: {
@@ -16600,6 +16722,17 @@ export interface components {
             /** @description VM을 끌 때 쓰는 방법 */
             shutdown?: components["schemas"]["AgentShutdown"];
         };
+        /** @description 에이전트로 적용(`POST /vms/{key}/nics/{index}/guest-apply`)의 답 */
+        GuestApplyResponse: {
+            /** @description 돌린 명령(보기용) */
+            commands?: string[];
+            /** @description 게스트 안에서 쓴 방법(`nmcli`·`networkctl`·`dhclient`·`ip`·`netsh`·`ipconfig`) */
+            method: string;
+            /** @description 게스트 설정에 남는지(거짓이면 이번 켜짐에만 — 다시 켜면 게스트 설정·cloud-init이 다시 적용) */
+            persistent: boolean;
+            /** @description 쓴 길: `orbivisor-agent`(`orbivisor-net-apply`) 또는 `guest-exec`(qemu-ga 등) */
+            via: string;
+        };
         /**
          * @description 게스트에 같은 이름이 있을 때
          * @enum {string}
@@ -16613,6 +16746,29 @@ export interface components {
             total_bytes?: number;
             /** Format: int64 */
             used_bytes?: number;
+        };
+        /** @description 게스트 안에서 본 vCPU·메모리 블록(`orbivisor-metrics`의 `hotplug`, 계획 129) */
+        GuestHotplug: {
+            /**
+             * Format: int32
+             * @description 있지만 꺼진 CPU 수(핫플러그로 들어왔는데 켜지 않았거나 사람이 끈 것)
+             */
+            cpus_offline: number;
+            /**
+             * Format: int32
+             * @description 켜진 CPU 수
+             */
+            cpus_online: number;
+            /**
+             * Format: int64
+             * @description 있지만 꺼진 메모리 블록의 바이트
+             */
+            memory_offline: number;
+            /**
+             * Format: int64
+             * @description 켜진 메모리 블록의 바이트(블록 단위라 부팅 메모리가 블록 크기의 배수가 아니면 조금 큼)
+             */
+            memory_online: number;
         };
         /** @description 게스트 에이전트에서 모은 게스트 정보. 실패한 명령(옛 에이전트, freeze 중)의 칸은 비어 있다. */
         GuestInfo: {
@@ -16655,6 +16811,11 @@ export interface components {
             cpu_percent?: number;
             /** Format: int32 */
             cpus: number;
+            /**
+             * @description 게스트가 켠 vCPU·메모리(Linux sysfs, 계획 129) — 핫플러그한 자원을 게스트가 받았는지 견준다. Linux가 아니거나 옛
+             *     에이전트면 없다.
+             */
+            hotplug?: components["schemas"]["GuestHotplug"];
             /** @description 1·5·15분 부하 평균 ×100 */
             load_x100?: number[];
             /** Format: int64 */
@@ -16737,6 +16898,8 @@ export interface components {
             exec: boolean;
             /** @description `guest-file-open`·`guest-file-write`·`guest-file-close` */
             file_write: boolean;
+            /** @description Orbivisor 에이전트의 `orbivisor-net-apply`(계획 128 §6). 옛 노드의 답에는 없다. */
+            net_apply?: boolean;
             os: components["schemas"]["GuestOsKind"];
             /** @description 못 하는 까닭(예: RHEL 에이전트의 기본 막힘) */
             reason?: string;
@@ -23338,6 +23501,31 @@ export interface components {
             /** Format: uuid */
             vm: string;
         };
+        /**
+         * @description 켜진 VM의 NIC 주소를 바꾼 뒤의 전환(계획 128 §1). 포트 보안(OVN·노드 nftables)이 새 주소와 함께 `old_ips`도 받고, IPAM·Raft
+         *     겹침 키가 옛 주소를 잡아 둔다. VM의 `status.started_at`이 `boot`와 같을 때만 살아 있다([`NicSpec::live_transition`]) —
+         *     다시 켠 VM, 복제·복원으로 옮겨 온 칸은 아무 일도 하지 않는다. 리더의 키퍼가 게스트가 새 주소를 쓰거나 VM을 다시 켜거나
+         *     `expires_at`이 지나면 지운다.
+         */
+        NicIpTransition: {
+            /**
+             * Format: int64
+             * @description 전환을 시작할 때 VM의 `status.started_at`(유닉스 ms)
+             */
+            boot: number;
+            /**
+             * Format: int64
+             * @description 이때 끝난다(유닉스 ms)
+             */
+            expires_at: number;
+            /** @description 함께 받는 옛 주소(체계마다 둘까지) */
+            old_ips: string[];
+            /**
+             * Format: int64
+             * @description 시작한 시각(유닉스 ms)
+             */
+            started_at: number;
+        };
         /** @enum {string} */
         NicModel: "virtio" | "e1000e";
         /** @description 옮기기 전 NIC(되돌리기가 되살린다) */
@@ -23371,6 +23559,11 @@ export interface components {
             out_mbps?: number;
         };
         NicSpec: {
+            /**
+             * @description 켜진 VM에서 주소를 바꾼 뒤 옛 주소도 함께 받는 동안(계획 128). API만 쓴다 — 요청의 값은 버린다. 없으면 쓰지 않아 옛
+             *     노드도 VM을 푼다(모든 노드가 `live-nic-ip`를 알릴 때만 쓴다).
+             */
+            ip_transition?: components["schemas"]["NicIpTransition"];
             /**
              * @description SDN 네트워크 NIC의 주소(주소 체계마다 하나까지, 계획 65). 네트워크에 서브넷이 있으면 API가 IPAM으로 채운다(MAC
              *     처럼). 비면 쓰지 않아 옛 노드도 VM을 푼다.
@@ -25056,6 +25249,8 @@ export interface components {
             lease_s?: number;
         };
         OsdReport: {
+            /** @description OSD의 public 주소(`osd metadata`의 `front_addr`, 계획 130) */
+            addr?: string;
             /** @description 장치 클래스(`hdd`, `ssd`, `nvme`) */
             class?: string;
             /** @description 노드의 장치(예: `/dev/sdb`) */
@@ -25069,6 +25264,8 @@ export interface components {
             id: number;
             /** @default false */
             in: boolean;
+            /** @description 이 OSD가 있는 Orbivisor 노드 이름(CRUSH 호스트 이름이나 주소로 찾음 — API가 채운다, 계획 130) */
+            node?: string;
             /**
              * Format: int64
              * @default 0
@@ -33245,6 +33442,25 @@ export interface components {
             /** @enum {string} */
             kind: "ceph-client-install";
         } | {
+            /** Format: int32 */
+            id: number;
+            /** @enum {string} */
+            kind: "ceph-osd-remove";
+            zap?: boolean;
+        } | {
+            device: string;
+            /** Format: int32 */
+            id: number;
+            /** @enum {string} */
+            kind: "ceph-osd-replace";
+            wipe?: boolean;
+        } | {
+            /** @enum {string} */
+            kind: "ceph-mon-remove";
+        } | {
+            /** @enum {string} */
+            kind: "ceph-mgr-remove";
+        } | {
             /** @enum {string} */
             kind: "vm-untemplate";
         } | {
@@ -40935,6 +41151,39 @@ export interface operations {
             };
         };
     };
+    remove_mgr: {
+        parameters: {
+            query?: {
+                /** @description mon: 셋 이상에서 셋 아래로 줄여도 뺀다. mgr: 마지막 mgr이어도 뺀다. */
+                force?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description node id or name */
+                node: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     add_mon: {
         parameters: {
             query?: never;
@@ -40966,6 +41215,47 @@ export interface operations {
             };
         };
     };
+    remove_mon: {
+        parameters: {
+            query?: {
+                /** @description mon: 셋 이상에서 셋 아래로 줄여도 뺀다. mgr: 마지막 mgr이어도 뺀다. */
+                force?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description node id or name */
+                node: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     add_osd: {
         parameters: {
             query?: never;
@@ -40976,6 +41266,90 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["CephOsdRequest"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    remove_osd: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description OSD id */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CephOsdRemoveRequest"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    replace_osd: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description OSD id */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CephOsdReplaceRequest"];
             };
         };
         responses: {
@@ -54037,6 +54411,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    guest_apply: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+                /** @description NIC index */
+                index: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GuestApplyResponse"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
             "4XX": {

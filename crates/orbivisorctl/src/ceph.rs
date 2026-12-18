@@ -14,7 +14,7 @@ use crate::output::{bytes, cell, json as print_json, table};
 
 #[derive(Subcommand)]
 pub(crate) enum CephCmd {
-    /// 노드 NODE에 Ceph 꾸러미를 apt로 설치하고 첫 모니터·매니저를 세운다. 실패하면 같은 노드로 다시 부르면 이어서
+    /// 노드 NODE에 Ceph 꾸러미를 apt(RHEL 계열은 dnf)로 설치하고 첫 모니터·매니저를 세운다. 실패하면 같은 노드로 다시 부르면 이어서
     /// 한다.
     Init {
         node: String,
@@ -66,6 +66,22 @@ pub(crate) enum MonCmd {
         #[arg(long)]
         no_wait: bool,
     },
+    /// 노드의 모니터를 뺀다(정족수를 깨면 거절, 마지막 모니터는 빼지 않음).
+    Remove(DaemonRemove),
+}
+
+#[derive(Args)]
+pub(crate) struct DaemonRemove {
+    pub(crate) node: String,
+    /// 모니터: 셋 아래로 줄여도 뺀다. 매니저: 마지막이어도 뺀다.
+    #[arg(long)]
+    pub(crate) force: bool,
+    /// 묻지 않고 한다(터미널이 아니면 필요하다).
+    #[arg(long)]
+    pub(crate) yes: bool,
+    /// Task를 기다리지 않는다.
+    #[arg(long)]
+    pub(crate) no_wait: bool,
 }
 
 #[derive(Subcommand)]
@@ -77,6 +93,8 @@ pub(crate) enum MgrCmd {
         #[arg(long)]
         no_wait: bool,
     },
+    /// 노드의 매니저를 뺀다(마지막 매니저는 `--force`).
+    Remove(DaemonRemove),
 }
 
 #[derive(Subcommand)]
@@ -85,6 +103,33 @@ pub(crate) enum OsdCmd {
     Add(OsdAdd),
     /// OSD 표(호스트, 장치, 클래스, 크기, 사용량, up·in)
     List,
+    /// OSD를 뺀다: out → 데이터가 다른 OSD로 옮겨질 때까지 기다림 → 멈춤 → purge(→ `--zap`이면 디스크 지우기).
+    Remove {
+        id: u32,
+        /// 뺀 뒤 그 OSD의 LVM을 지운다(디스크를 다시 쓸 때).
+        #[arg(long)]
+        zap: bool,
+        /// 묻지 않고 한다(터미널이 아니면 필요하다).
+        #[arg(long)]
+        yes: bool,
+        /// Task를 기다리지 않는다.
+        #[arg(long)]
+        no_wait: bool,
+    },
+    /// OSD의 디스크를 바꾼다: 빼기(id 유지) 뒤 같은 노드의 새 디스크 DEVICE에 같은 id로 다시 만든다.
+    Replace {
+        id: u32,
+        device: String,
+        /// 새 디스크의 파티션 표·파일 시스템·LVM을 지우고 쓴다.
+        #[arg(long)]
+        wipe: bool,
+        /// 묻지 않고 한다(터미널이 아니면 필요하다).
+        #[arg(long)]
+        yes: bool,
+        /// Task를 기다리지 않는다.
+        #[arg(long)]
+        no_wait: bool,
+    },
 }
 
 #[derive(Args)]
@@ -218,6 +263,69 @@ pub(crate) async fn ceph(
             }
             wait(client, &task, &node, err).await?;
             writeln!(out, "ceph: monitor on {node} is in quorum")?;
+        }
+        CephCmd::Mon {
+            cmd: MonCmd::Remove(args),
+        } => daemon_remove(client, "mon", &args, out, err).await?,
+        CephCmd::Mgr {
+            cmd: MgrCmd::Remove(args),
+        } => daemon_remove(client, "mgr", &args, out, err).await?,
+        CephCmd::Osd {
+            cmd:
+                OsdCmd::Remove {
+                    id,
+                    zap,
+                    yes,
+                    no_wait,
+                },
+        } => {
+            let name = format!("osd.{id}");
+            confirm(
+                &format!("remove {name} (its data moves to other OSDs first)"),
+                &name,
+                yes,
+                err,
+            )?;
+            let task = client
+                .post(&format!("/ceph/osds/{id}/remove"), &json!({ "zap": zap }))
+                .await?;
+            if no_wait {
+                return started(out, &task);
+            }
+            wait(client, &task, &task_node(client, &task).await, err).await?;
+            writeln!(out, "ceph: {name} removed")?;
+        }
+        CephCmd::Osd {
+            cmd:
+                OsdCmd::Replace {
+                    id,
+                    device,
+                    wipe,
+                    yes,
+                    no_wait,
+                },
+        } => {
+            let name = format!("osd.{id}");
+            confirm(
+                &format!(
+                    "replace the disk of {name} with {device}{}",
+                    if wipe { " (erasing it)" } else { "" }
+                ),
+                &name,
+                yes,
+                err,
+            )?;
+            let task = client
+                .post(
+                    &format!("/ceph/osds/{id}/replace"),
+                    &json!({ "device": device, "wipe": wipe }),
+                )
+                .await?;
+            if no_wait {
+                return started(out, &task);
+            }
+            wait(client, &task, &task_node(client, &task).await, err).await?;
+            writeln!(out, "ceph: {name} is back on {device}")?;
         }
         CephCmd::Mgr {
             cmd: MgrCmd::Add { node, no_wait },
@@ -388,6 +496,72 @@ pub(crate) async fn node_disks(
     let disks: Vec<NodeDisk> = serde_json::from_value(list).context("unexpected disk list")?;
     table(out, DISK_HEADERS, &disk_rows(&disks))?;
     Ok(())
+}
+
+/// mon·mgr 빼기(계획 130-2): 이름을 다시 쳐서 확인하고 `DELETE /ceph/{mons,mgrs}/{node}`
+async fn daemon_remove(
+    client: &Client,
+    kind: &str,
+    args: &DaemonRemove,
+    out: &mut (dyn Write + Send),
+    err: &mut (dyn Write + Send),
+) -> anyhow::Result<()> {
+    let node = args.node.as_str();
+    let what = if kind == "mon" { "monitor" } else { "manager" };
+    confirm(
+        &format!("remove the Ceph {what} on {node}"),
+        node,
+        args.yes,
+        err,
+    )?;
+    let mut path = format!("/ceph/{kind}s/{}", seg(node));
+    if args.force {
+        path.push_str("?force=true");
+    }
+    let task = client.delete(&path).await?;
+    if args.no_wait {
+        return started(out, &task);
+    }
+    wait(client, &task, node, err).await?;
+    writeln!(out, "ceph: {what} on {node} removed")?;
+    Ok(())
+}
+
+/// 지우는 일의 확인: `--yes`가 아니면 터미널에서 `name`을 다시 치게 한다(터미널이 아니면 `--yes`가 있어야 한다).
+fn confirm(
+    question: &str,
+    name: &str,
+    yes: bool,
+    err: &mut (dyn Write + Send),
+) -> anyhow::Result<()> {
+    use std::io::IsTerminal;
+    if yes {
+        return Ok(());
+    }
+    let stdin = std::io::stdin();
+    if !stdin.is_terminal() {
+        bail!("{question}: pass --yes to confirm it");
+    }
+    write!(err, "{question}? type {name} to confirm: ")?;
+    err.flush()?;
+    let mut answer = String::new();
+    stdin.lock().read_line(&mut answer)?;
+    if !confirmed(name, &answer) {
+        bail!("cancelled");
+    }
+    Ok(())
+}
+
+fn confirmed(name: &str, answer: &str) -> bool {
+    answer.trim() == name
+}
+
+/// Task를 돌리는 노드의 이름(읽지 못하면 id)
+async fn task_node(client: &Client, task: &Value) -> String {
+    match client.get("/nodes").await {
+        Ok(list) => crate::cli::name_of(&crate::cli::items(&list), &task["spec"]["node"]),
+        Err(_) => cell(&task["spec"]["node"]),
+    }
 }
 
 /// `--no-wait`: 만든 Task를 알린다.
@@ -744,6 +918,7 @@ mod tests {
             device: device.map(str::to_string),
             total_bytes: 10 << 30,
             used_bytes: 1 << 20,
+            ..OsdReport::default()
         }
     }
 
@@ -763,6 +938,14 @@ mod tests {
         let mut out = Vec::new();
         table(&mut out, headers, rows).unwrap();
         String::from_utf8(out).unwrap()
+    }
+
+    #[test]
+    fn removal_needs_the_exact_name() {
+        assert!(confirmed("osd.3", "osd.3\n"));
+        assert!(confirmed("node2", "  node2 "));
+        assert!(!confirmed("osd.3", "3"));
+        assert!(!confirmed("osd.3", ""));
     }
 
     #[test]
