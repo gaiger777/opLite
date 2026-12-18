@@ -360,8 +360,9 @@ journalctl -u soak-lab -f      # 끝 줄: "… N VM state dirs for M VMs", "peak
 앞 판 바이너리(CI: 직전 main — PR이면 기준 가지 끝, main push면 push 전 main 끝 `github.event.before`(없으면 `HEAD^1`), 커밋별
 캐시)로 노드 셋을 띄워 사용자·토큰·dir 풀·백업 풀·볼륨·
 VM·백업·알림 대상·경보 규칙을 만든 뒤, 한 노드씩 SIGTERM → 지금 판으로 다시 켠다. 새 기능은 "이 빌드의 기능 − 앞 판이 알린 기능"으로 구하고,
-섞인 판 단언이 없는 새 기능이 있으면 시험이 실패한다(`upgrade.rs`의 `MIXED_CHECKED`에 단언과 함께 더한다). 범위는 "직전 main → 이 커밋"이다 —
-릴리스에서 릴리스로 커밋 여럿을 건너뛰는 업그레이드는 커밋 둘씩 호환이어도 따로 보지 않는다.
+섞인 판 단언이 없는 새 기능이 있으면 시험이 실패한다(`upgrade.rs`의 `MIXED_CHECKED`에 단언과 함께 더한다). PR·push마다의 범위는 "직전
+main → 이 커밋"이다 — 커밋 여럿을 건너뛰는 업그레이드는 손으로 돌리는 CI(`workflow_dispatch`의 `upgrade_from` — 태그나 커밋)나 아래처럼
+앞 판을 직접 빌드해 본다([판 건너뛰기 업그레이드](support-policy.md#판-건너뛰기-업그레이드)).
 
 - 단계마다: 켜진 모든 노드로 읽기·쓰기(VM 만들기·지우기), 앞 판 자료의 `id`·`spec`과 토큰 그대로, 리더를 멈추면 다른 노드가 리더.
 - 섞인 판: 새 기능에 `alert-safety`(대상 없는 경보 규칙)가 있으면 새 노드에서 409 `cluster_upgrading`, 옛 노드는 "give 1-16 targets, not 0"
@@ -384,6 +385,13 @@ VM·백업·알림 대상·경보 규칙을 만든 뒤, 한 노드씩 SIGTERM �
 **리뷰 1 뒤**(2026-12-01, 이 Mac, 앞 판 = 직전 main `f3faf897`): 새 기능 = `["alert-safety"]`로 섞인 판 단언이 돌았다. 첫 실행은 되돌리기 단계의
 시험 기다림(한 노드에서 만든 VM을 다른 노드에서 곧바로 지움)으로 실패했고, 그 기다림을 고친 뒤 2/2 통과(60초). 앞 판으로 되돌린 노드는 여전히
 켜지고 `GET /settings`가 500이다(앞 판에는 형식 검사가 없다 — 알려진 한계).
+
+**판 건너뛰기**(2026-12-18, 이 Mac, 계획 114): 앞 판 = 계획 100 병합 `c29ed812`(2026-12-13), 지금 판 = `main` `78c39d59` + 계획 114 — 그 사이
+main 첫 부모 커밋 116개, 새 기능 23개(`lockdown`·`backup-api`·`cluster-upgrade`·`license-keys` …)를 한 번에 건너뜀. 첫 실행은 실패했다: 새 기능
+`lockdown`(계획 104)·`backup-api`(계획 113)에 섞인 판 단언이 없었다. 두 병합 때 CI `upgrade` 작업도 실패했지만(계획 104 병합
+`357e96a6`: `new features without a mixed-version check in upgrade.rs: ["lockdown"]`) 고치지 않고 지나갔고, 다음 push부터는 앞 판이 이미 그
+기능을 알아 초록으로 돌아왔다 — **빨간 `upgrade`는 다음 push가 덮는다.** 두 단언(잠금 경보 규칙·백업 세션 열기가 섞인 판에서 409
+`cluster_upgrading`)을 더한 뒤 2/2 통과(53초), 리더를 두 번 멈춤(node1 → node3, node3 → node1).
 
 ## 클러스터 업그레이드 조율(rolling)
 
