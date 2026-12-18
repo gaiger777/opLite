@@ -845,9 +845,19 @@ pub struct PoolPatch {
     #[schema(nullable = false, default)]
     pub iscsi_portals: Option<Vec<String>>,
     /// 볼륨을 지울 때 남은 데이터를 지우는 방법(계획 127-5). `none`이 아닌 값은 모든 노드가 `volume-wipe`를 알아야 한다.
+    /// 낮추기(`zero` → `discard` → `none`)는 루트 `cluster.admin`만 한다(403).
     #[serde(default)]
     #[schema(nullable = false, default)]
     pub wipe_on_delete: Option<WipeMode>,
+}
+
+/// 지우기 방법의 세기: 낮추기에는 루트 `cluster.admin`이 든다.
+fn wipe_strength(mode: WipeMode) -> u8 {
+    match mode {
+        WipeMode::None => 0,
+        WipeMode::Discard => 1,
+        WipeMode::Zero => 2,
+    }
 }
 
 /// 디렉터리 풀의 `shared`(다른 백엔드는 400, 루트 `cluster.admin`)와 백업 풀 표시 `backups`(dir·NFS 풀만 켤 수
@@ -864,6 +874,7 @@ pub struct PoolPatch {
 pub async fn patch_pool(
     State(state): State<Arc<AppState>>,
     principal: Principal,
+    audit: crate::audit::AuditNote,
     Path(key): Path<String>,
     headers: HeaderMap,
     Json(req): Json<PoolPatch>,
@@ -959,6 +970,13 @@ pub async fn patch_pool(
                 .authz
                 .require_root(&principal, Privilege::ClusterAdmin)?;
         }
+        // 지우기(계획 127-5)는 풀의 `storage.config`로 올리기만(`none` → `discard` → `zero`) 된다. 낮추기는 지운 볼륨의
+        // 데이터를 남기는 일이라 루트 `cluster.admin`이다(백업 잠금 정책이 늘리기만 되는 것과 같은 생각).
+        if wipe_strength(spec.wipe_on_delete) < wipe_strength(pool.spec.wipe_on_delete) {
+            state
+                .authz
+                .require_root(&principal, Privilege::ClusterAdmin)?;
+        }
         spec.validate()
             .map_err(|e| ApiError::bad_request(e.to_string()))?;
         if spec == pool.spec {
@@ -986,6 +1004,13 @@ pub async fn patch_pool(
                 continue;
             }
             Err(e) => return Err(e.into()),
+        }
+        if spec.wipe_on_delete != pool.spec.wipe_on_delete {
+            audit.detail(format!(
+                "wipe_on_delete {} -> {}",
+                pool.spec.wipe_on_delete.as_str(),
+                spec.wipe_on_delete.as_str()
+            ));
         }
         let written = lookup::<StoragePoolSpec>(&state.cluster, &pool.id.to_string())?;
         // `vm_lock`은 이 노드의 요청만 막는다. 검사와 쓰기 사이에 다른 노드가 VM을 옮기거나

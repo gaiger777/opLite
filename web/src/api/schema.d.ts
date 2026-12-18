@@ -26060,7 +26060,10 @@ export interface components {
              */
             iscsi_portals?: string[];
             shared?: boolean;
-            /** @description 볼륨을 지울 때 남은 데이터를 지우는 방법(계획 127-5). `none`이 아닌 값은 모든 노드가 `volume-wipe`를 알아야 한다. */
+            /**
+             * @description 볼륨을 지울 때 남은 데이터를 지우는 방법(계획 127-5). `none`이 아닌 값은 모든 노드가 `volume-wipe`를 알아야 한다.
+             *     낮추기(`zero` → `discard` → `none`)는 루트 `cluster.admin`만 한다(403).
+             */
             wipe_on_delete?: components["schemas"]["WipeMode"];
         };
         /** @description 볼륨이 든 풀(그때의 이름·종류) */

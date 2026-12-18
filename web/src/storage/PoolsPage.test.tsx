@@ -1439,7 +1439,7 @@ it("creates a pool that wipes disks on delete, only when every node knows it", a
     "Wipe on delete: None",
   );
   dialog = await openPanel(user, "Wipe on delete");
-  expect(dialog).toHaveTextContent("Encrypted disks always lose their key");
+  expect(dialog).toHaveTextContent("backups, replicas and snapshots are not wiped");
   expect(within(dialog).getByRole("option", { name: /^Discard/ })).toHaveTextContent(
     "Hands the blocks back to the storage.",
   );

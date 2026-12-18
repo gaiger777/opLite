@@ -876,7 +876,7 @@ it("shares a raw volume on a shared pool and marks shared volumes (plan 121)", a
   await waitFor(() => expect(body).toEqual({ shared: true }));
 });
 
-it("tells in the delete confirmation that the pool wipes the data", async () => {
+it("tells in the delete confirmation that the pool wipes leftover data", async () => {
   // 계획 127-5: 풀이 지울 때 데이터를 지우면 그 방법, 아니면 말하지 않는다
   mockLists({
     volume: [volume("data", "local"), volume("other", "plain")],
@@ -887,7 +887,7 @@ it("tells in the delete confirmation that the pool wipes the data", async () => 
   await userEvent.click((await rowMenuItem("data", "Delete"))!);
   let dialog = await screen.findByRole("alertdialog");
   expect(dialog).toHaveTextContent(
-    "Pool local wipes the data before deleting it (Overwrite with zeros).",
+    "Pool local wipes leftover data before deleting it (Overwrite with zeros). Backups are kept.",
   );
   await userEvent.keyboard("{Escape}");
   await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());

@@ -149,6 +149,17 @@ async fn a_failed_wipe_keeps_the_volume_for_a_retry() {
     assert!(!storage.deleted().contains(&id));
     let (status, _) = admin.get("/volumes/v1").await;
     assert_eq!(status, StatusCode::OK);
+    // 지우지 못한 것도 감사에 남는다(방법·풀·까닭).
+    audited(
+        &admin,
+        &[
+            "\"volume.wipe-failed\"",
+            "mode=zero",
+            "pool=local",
+            "injected wipe failure",
+        ],
+    )
+    .await;
 
     let done = delete(&admin, "v1").await;
     assert_eq!(done["status"]["state"], "succeeded", "{done}");
@@ -203,4 +214,91 @@ async fn wipe_policy_waits_for_every_node_to_know_it() {
     // 모르는 값은 400
     let (status, _) = set_wipe(&admin, "shred").await;
     assert!(status.is_client_error());
+}
+
+/// 지우기 Task가 끝나지 않은 동안(남은 데이터를 지우느라 오래 걸린다) 볼륨은 준비된 채지만 붙이기·스냅샷·복사는 409
+/// `volume_in_use`다.
+#[tokio::test]
+async fn a_volume_being_deleted_cannot_be_attached_snapshotted_or_copied() {
+    let (mut env, _) = setup().await;
+    let admin = env.admin().await;
+    set_wipe(&admin, "zero").await;
+    volume(&env, &admin, "v1", None).await;
+    // 실행기가 없으면 지우기 Task가 기다린다.
+    env.stop_runner().await;
+    let (status, task) = admin.delete("/volumes/v1").await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+
+    let mut vm = common::vm_request("web");
+    vm["spec"]["disks"] = json!([{ "volume": "v1", "bus": "virtio-blk" }]);
+    let (status, body) = admin.post("/vms", vm).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "volume_in_use", "{body}");
+    assert!(
+        body["message"].as_str().unwrap().contains("being deleted"),
+        "{body}"
+    );
+    let (status, body) = admin
+        .post("/volume-snapshots", json!({ "name": "s1", "volume": "v1" }))
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "volume_in_use", "{body}");
+    let (status, body) = admin
+        .post(
+            "/volumes",
+            json!({ "name": "copy", "spec": { "pool": "local", "size_bytes": MIB, "format": "qcow2" },
+                    "source": { "volume": "v1" } }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "volume_in_use", "{body}");
+}
+
+/// 지우기를 낮추기(`zero` → `discard` → `none`)는 루트 `cluster.admin`만 한다. 풀의 `storage.config`만 가진 사용자는
+/// 올리기만 한다. 바꾼 값(옛 → 새)은 감사 설명에 남는다.
+#[tokio::test]
+async fn only_cluster_admins_lower_the_wipe_policy() {
+    let (env, _) = setup().await;
+    let admin = env.admin().await;
+    let (status, role) = admin
+        .post(
+            "/access-roles",
+            json!({ "name": "storage", "privileges": ["storage.config"] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{role}");
+    let (status, user) = admin
+        .post(
+            "/users",
+            json!({ "name": "st", "password": "password-1", "role": "viewer" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{user}");
+    let (status, grant) = admin
+        .post(
+            "/grants",
+            json!({
+                "principal": { "type": "user", "id": user["id"] },
+                "role": { "type": "custom", "id": role["id"] },
+                "target": { "type": "root" },
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{grant}");
+    let st = env.login("st", "password-1").await;
+
+    let (status, body) = set_wipe(&st, "discard").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = set_wipe(&st, "zero").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    for lower in ["discard", "none"] {
+        let (status, body) = set_wipe(&st, lower).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{lower}: {body}");
+    }
+    let (_, pool) = admin.get("/storage-pools/local").await;
+    assert_eq!(pool["spec"]["wipe_on_delete"], "zero", "{pool}");
+    let (status, body) = set_wipe(&admin, "none").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    audited(&admin, &["wipe_on_delete discard -> zero"]).await;
+    audited(&admin, &["wipe_on_delete zero -> none"]).await;
 }

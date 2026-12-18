@@ -523,7 +523,7 @@ pub async fn open_restore_session(
     ))
 }
 
-/// 볼륨을 쓰는 VM이 모두 꺼져 있는지(아니면 409 `volume_in_use`)
+/// 볼륨을 쓰는 VM이 모두 꺼져 있고 지우는 중이 아닌지(아니면 409 `volume_in_use`)
 pub(crate) fn check_volume_free(
     state: &AppState,
     volume: &orbivisor_types::storage::Volume,
@@ -541,7 +541,7 @@ pub(crate) fn check_volume_free(
             ),
         ));
     }
-    Ok(())
+    crate::volumes::check_not_deleting(state, volume)
 }
 
 /// 세션 목록의 조건

@@ -291,6 +291,7 @@ impl Adapter for PoolAdapter {
             Box::pin(patch_pool(
                 State(state.clone()),
                 principal.clone(),
+                crate::audit::AuditNote::detached(),
                 Path(live.id.to_string()),
                 super::if_match(live.revision),
                 Json(patch),

@@ -418,6 +418,7 @@ pub async fn move_volume(
     if !problems.is_empty() {
         return Err(problems.remove(0));
     }
+    crate::volumes::check_not_deleting(&state, &volume)?;
     let node = plan.node.expect("a plan without problems has a node");
     // 같은 볼륨의 끝나지 않은 옮기기
     let (_, tasks) = state.cluster.list::<TaskSpec>()?;

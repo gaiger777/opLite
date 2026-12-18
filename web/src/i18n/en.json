@@ -2127,7 +2127,7 @@
     "unshareDescription": "Only one VM may use the volume afterwards. Every VM that uses it must be stopped.",
     "sharedOn": "Volume {{name}} is shared.",
     "sharedOff": "Volume {{name}} is no longer shared.",
-    "deleteWipe": "Pool {{pool}} wipes the data before deleting it ({{mode}})."
+    "deleteWipe": "Pool {{pool}} wipes leftover data before deleting it ({{mode}}). Backups are kept."
   },
   "uploads": {
     "open": "Upload image",
@@ -2347,7 +2347,7 @@
     "notFound": "Storage pool {{name}} was not found.",
     "wipe": {
       "title": "Wipe on delete",
-      "help": "How leftover data is wiped when a disk is deleted. Encrypted disks always lose their key, so their data can no longer be read.",
+      "help": "How leftover data is wiped when a disk is deleted. Best effort on copy-on-write and thin storage; backups, replicas and snapshots are not wiped.",
       "mode": {
         "none": "None",
         "zero": "Overwrite with zeros",
@@ -2355,7 +2355,7 @@
       },
       "detail": {
         "none": "Only deletes the disk.",
-        "zero": "Writes zeros over the whole disk. Takes time in proportion to its size.",
+        "zero": "Writes zeros over the whole disk (ZFS uses discard). Takes time in proportion to its size.",
         "discard": "Hands the blocks back to the storage. Fast, but whether the physical media is cleared depends on the storage."
       },
       "changed": "Pool {{name}}: wipe on delete {{mode}}"
