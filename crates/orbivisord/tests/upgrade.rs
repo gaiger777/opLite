@@ -29,8 +29,8 @@ use common::{Daemon, eventually};
 use orbivisor_types::alert::{DEFAULT_RULE_LABEL, default_safety_rules};
 use orbivisor_types::node::{
     AI_ASSISTANT, AI_MCP_CLIENT, AI_MCP_SERVER, AI_OPENAI_COMPATIBLE, ALERT_SAFETY, ALERT_SILENCE,
-    API_TOKEN_POLICY, BACKUP_API, CAPACITY_FORECAST, CLUSTER_UPGRADE, CONFIDENTIAL_VM, DEPLOY_GPUS,
-    DISK_ENCRYPTION, DISK_MOVE, DPM, FEATURES, FOLDER_HOSTS, FOLDER_WORKSPACES,
+    API_TOKEN_POLICY, AUDIT_CHAIN, BACKUP_API, CAPACITY_FORECAST, CLUSTER_UPGRADE, CONFIDENTIAL_VM,
+    DEPLOY_GPUS, DISK_ENCRYPTION, DISK_MOVE, DPM, FEATURES, FOLDER_HOSTS, FOLDER_WORKSPACES,
     FREE_PAGE_REPORTING, GPU, GPU_DEFAULT_POLICY, GUEST_TOOLS, HA_FLAP, HARDENED_VM,
     HARDWARE_HEALTH, HOST_TRUST, IMAGE_LIBRARY, KERNEL_IPAM, LICENSE_KEYS, LOCKDOWN,
     METRICS_STREAM, NETWORK_ZONES, OVN_CA, PDU_POWER, POOL_IMPORT_FILES, POWER_METRICS,
@@ -99,6 +99,8 @@ const MIXED_CHECKED: &[&str] = &[
     AI_MCP_SERVER,
     // 계획 125-3: 바깥 MCP 서버 등록이 섞인 판에서 409
     AI_MCP_CLIENT,
+    // 계획 127-1: 감사 사슬 경보 규칙이 섞인 판에서 409, 사슬 확인은 옛 노드를 `unsupported`로
+    AUDIT_CHAIN,
 ];
 
 /// 저장소 개발 키로 서명한 노드 기준 `opl2` 키(1년)
@@ -672,6 +674,7 @@ async fn rolling_upgrade_from_the_previous_build() {
     let ai_openai_is_new = new.contains(&AI_OPENAI_COMPATIBLE);
     let mcp_server_is_new = new.contains(&AI_MCP_SERVER);
     let mcp_client_is_new = new.contains(&AI_MCP_CLIENT);
+    let audit_chain_is_new = new.contains(&AUDIT_CHAIN);
     let kept = snapshot(&nodes[0]).await;
     check_reads_and_writes(&nodes, "old", &kept, &token).await;
 
@@ -1228,6 +1231,39 @@ async fn rolling_upgrade_from_the_previous_build() {
             let body: Value = resp.json().await.unwrap_or(Value::Null);
             assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");
             assert_eq!(body["code"], "cluster_upgrading", "{step}: {body}");
+        }
+        if i + 1 < nodes.len() && audit_chain_is_new {
+            // 섞인 판: 옛 노드는 감사 사슬 경보 조건을 풀지 못하므로 새 노드가 그 규칙 만들기를 409 `cluster_upgrading`으로
+            // 거절하고, 사슬 확인은 아직 옛 판인 노드를 `unsupported`로 보인다(계획 127-1).
+            let (status, got) = post_api(
+                &nodes[i],
+                &token,
+                "/alert-rules",
+                serde_json::json!({"name": "audit-chain-probe",
+                    "spec": {"condition": {"kind": "audit_chain_broken"}, "severity": "critical", "targets": []}}),
+            )
+            .await;
+            assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {got}");
+            assert_eq!(got["code"], "cluster_upgrading", "{step}: {got}");
+            let resp = reqwest::Client::builder()
+                .tls_danger_accept_invalid_certs(true)
+                .build()
+                .unwrap()
+                .get(format!("{}/api/v1/audit/verify", nodes[i].server()))
+                .bearer_auth(&token)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), reqwest::StatusCode::OK, "{step}");
+            let body: Value = resp.json().await.unwrap();
+            let last = &nodes[nodes.len() - 1].name;
+            let old = body["nodes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|n| n["node"] == last.as_str())
+                .unwrap_or_else(|| panic!("{step}: {body}"));
+            assert_eq!(old["state"], "unsupported", "{step}: {body}");
         }
         if i + 1 < nodes.len() && disk_move_is_new {
             // 섞인 판: 옛 노드는 볼륨 옮기기 Task를 풀지 못하므로 새 노드가 옮기기를 409 `cluster_upgrading`으로

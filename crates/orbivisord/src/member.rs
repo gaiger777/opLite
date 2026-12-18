@@ -244,6 +244,8 @@ struct Services {
     host_trust: orbivisor_api::HostTrustKeeper,
     /// 모든 노드가 키 공급자의 KEK를 받아 두고 노드 상태 `crypto`를 쓴다(계획 103).
     keys: orbivisor_api::KeyRingKeeper,
+    /// 모든 노드가 감사 로그 해시 사슬의 닻을 노드 상태 `audit`에 쓰고 자기 로그를 확인한다(계획 127-1).
+    audit_anchor: orbivisor_api::AuditAnchorKeeper,
     /// 리더가 DPM대로 한가한 노드를 대기에 넣고 필요하면 깨운다(계획 93-6).
     power: orbivisor_api::PowerManager,
     pdu: orbivisor_api::pdu::poller::PduPoller,
@@ -348,6 +350,7 @@ impl Services {
         self.gpu_status.shutdown().await;
         self.host_trust.shutdown().await;
         self.keys.shutdown().await;
+        self.audit_anchor.shutdown().await;
         self.power.shutdown().await;
         self.pdu.shutdown().await;
         if let Some(h) = self.http01 {
@@ -1410,6 +1413,10 @@ impl Member {
         let keys = on(&rt.work, || {
             orbivisor_api::KeyRingKeeper::spawn(state.clone(), Default::default())
         });
+        // 감사 사슬 닻: 사슬 머리를 노드 상태에 쓰고 켤 때와 1시간마다 자기 로그를 확인한다(계획 127-1).
+        let audit_anchor = on(&rt.work, || {
+            orbivisor_api::AuditAnchorKeeper::spawn(state.clone(), Default::default())
+        });
         // 전원 관리(DPM): 리더가 대기·깨우기 차례를 밀고 끄기·깨우기를 정한다(계획 93-6).
         let power = on(&rt.work, || {
             orbivisor_api::PowerManager::spawn(state.clone(), config.power_manager_config())
@@ -1551,6 +1558,7 @@ impl Member {
                 gpu_status,
                 host_trust,
                 keys,
+                audit_anchor,
                 power,
                 pdu,
                 http01,

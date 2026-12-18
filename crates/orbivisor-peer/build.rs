@@ -90,6 +90,12 @@ fn main() {
             "crate::audit::AuditReply",
         ))
         .method(json(
+            "verify_audit",
+            "VerifyAudit",
+            "crate::audit::AuditVerifyRequest",
+            "orbivisor_types::audit_chain::ChainReport",
+        ))
+        .method(json(
             "read_metrics",
             "ReadMetrics",
             "orbivisor_types::metrics::MetricsQuery",

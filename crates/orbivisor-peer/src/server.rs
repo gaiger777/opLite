@@ -26,7 +26,7 @@ use tonic::{Request, Response, Status, Streaming};
 use uuid::Uuid;
 
 use crate::alerts::AlertsSource;
-use crate::audit::{AuditReply, AuditSource};
+use crate::audit::{AuditReply, AuditSource, AuditVerifyRequest};
 use crate::ceph::{
     CephSource, CephStatusReply, CephStatusRequest, NodeDisksReply, NodeDisksRequest,
 };
@@ -516,6 +516,27 @@ impl Peer for PeerService {
             .await?
             .map_err(Status::internal)?;
         Ok(Response::new(AuditReply { entries }))
+    }
+
+    async fn verify_audit(
+        &self,
+        req: Request<AuditVerifyRequest>,
+    ) -> Result<Response<orbivisor_types::audit_chain::ChainReport>, Status> {
+        self.authorize(&req)?;
+        let source = self
+            .audit
+            .clone()
+            .ok_or_else(|| Status::unimplemented("this node does not keep an audit log"))?;
+        if !source.enabled() {
+            return Err(Status::failed_precondition("audit log disabled"));
+        }
+        let anchor = req.into_inner().anchor;
+        let report = self
+            .offload(async move { source.verify(anchor).await })
+            .await?
+            .ok_or_else(|| Status::unimplemented("this node cannot verify its audit log"))?
+            .map_err(Status::internal)?;
+        Ok(Response::new(report))
     }
 
     async fn read_alerts(

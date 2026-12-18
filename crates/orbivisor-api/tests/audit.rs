@@ -373,6 +373,9 @@ fn seeded(time: u64, user: &str, path: &str) -> AuditEntry {
         outcome: None,
         task: None,
         folders: Vec::new(),
+        seq: None,
+        prev: None,
+        hash: None,
     }
 }
 
@@ -514,4 +517,108 @@ async fn this_node_with_the_audit_log_off_is_listed_as_disabled() {
     assert_eq!(body["disabled"], json!(["node1"]));
     assert_eq!(body["unreachable"], json!([]));
     assert_eq!(body["entries"], json!([]));
+}
+
+/// 계획 127-1: `GET /audit/verify`는 감사 읽기와 같은 권한이고, 노드마다 해시 사슬을 확인해 고친 줄을 찾는다.
+#[tokio::test]
+async fn verify_checks_the_hash_chain_of_each_node() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    seed(&env).await;
+    let (status, body) = admin.get("/audit/verify").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let node = &body["nodes"][0];
+    assert_eq!(body["nodes"].as_array().unwrap().len(), 1, "{body}");
+    assert_eq!(node["node"], "node1");
+    assert_eq!(node["state"], "ok", "{body}");
+    assert_eq!(node["first_seq"], 1, "{body}");
+    assert!(node["entries"].as_u64().unwrap() >= 5, "{body}");
+    assert_eq!(node["problems"], json!([]));
+    assert_eq!(node["problem_count"], 0);
+    for role in ["operator", "viewer"] {
+        let user = env.user(&format!("{role}1"), role).await;
+        let (status, body) = user.get("/audit/verify").await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{role}: {body}");
+    }
+    let (status, _) = env.anonymous().get("/audit/verify").await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // 파일의 줄 하나를 고치면 그 줄이 문제로 나온다(seed한 bob의 줄).
+    let file = env.dir.path().join("audit/audit.log");
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.contains("\"user\":\"bob\""), "{text}");
+    std::fs::write(
+        &file,
+        text.replacen("\"user\":\"bob\"", "\"user\":\"eve\"", 1),
+    )
+    .unwrap();
+    let (status, body) = admin.get("/audit/verify").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let node = &body["nodes"][0];
+    assert_eq!(node["state"], "broken", "{body}");
+    assert_eq!(node["problems"][0]["kind"], "modified", "{body}");
+    assert_eq!(node["problems"][0]["file"], "audit.log", "{body}");
+}
+
+/// 계획 127-1: 닻 루프가 사슬 머리를 노드 상태 `audit`에 쓰고, 자기 확인에서 깨진 것을 찾으면 `broken`과 감사 항목을 남긴다.
+#[tokio::test]
+async fn the_anchor_is_written_and_a_broken_chain_is_marked() {
+    use orbivisor_api::audit_anchor::{AnchorState, sync_once};
+    use orbivisor_types::node::NodeSpec;
+    let env = Env::start().await;
+    seed(&env).await;
+    let mut anchor = AnchorState::default();
+    let wait = std::time::Duration::from_secs(3600);
+    let status = || {
+        env.cluster
+            .get::<NodeSpec>(env.node)
+            .unwrap()
+            .unwrap()
+            .status
+    };
+    // 머리는 fsync한 뒤에 옮기므로 쓰일 때까지 다시 돈다.
+    let start = Instant::now();
+    let written = loop {
+        sync_once(&env.state, &mut anchor, wait).await;
+        if let Some(a) = status().audit
+            && a.seq >= 5
+        {
+            break a;
+        }
+        assert!(start.elapsed() < WAIT, "{:?}", status().audit);
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    };
+    assert!(
+        written.checked_at > 0 && written.broken.is_none(),
+        "{written:?}"
+    );
+    assert_eq!(
+        Some((written.seq, written.hash.clone())),
+        env.state.audit.head()
+    );
+
+    // 로그 꼬리를 잘라 내면 다음 확인이 닻보다 짧다고 적는다.
+    let file = env.dir.path().join("audit/audit.log");
+    let text = std::fs::read_to_string(&file).unwrap();
+    let kept: String = text.lines().take(2).map(|l| format!("{l}\n")).collect();
+    std::fs::write(&file, kept).unwrap();
+    sync_once(&env.state, &mut AnchorState::default(), wait).await;
+    let marked = status().audit.unwrap();
+    let why = marked.broken.unwrap();
+    assert!(why.contains("was anchored"), "{why}");
+    let broken = entry(&env, "audit.chain-broken", 0).await;
+    assert_eq!(broken.detail.as_deref(), Some(why.as_str()));
+    assert_eq!(broken.target, target("nodes", "node1"));
+
+    // 옛 노드가 섞이면 닻을 쓰지 않는다.
+    env.without_feature(orbivisor_types::node::AUDIT_CHAIN)
+        .await;
+    let before = status().audit;
+    sync_once(
+        &env.state,
+        &mut AnchorState::default(),
+        std::time::Duration::ZERO,
+    )
+    .await;
+    assert_eq!(status().audit, before);
 }

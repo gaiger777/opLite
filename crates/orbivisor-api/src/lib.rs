@@ -9,6 +9,7 @@ pub mod ai;
 pub mod alerts;
 mod api_cert;
 pub mod audit;
+pub mod audit_anchor;
 pub mod auth;
 pub mod authz;
 mod authz_routes;
@@ -194,6 +195,7 @@ use utoipa_axum::routes;
 pub use alerts::{ALERTS_DIR, AlertBook, AlertEngine, AlertEngineConfig, SenderConfig};
 pub use api_cert::{ApiCertAgent, ApiCertError};
 pub use audit::{AuditConfig, AuditLog};
+pub use audit_anchor::{AuditAnchorKeeper, AuditAnchorKeeperConfig};
 pub use auth::{Action, Authorizer, Principal, RoleAuthorizer, hash_password};
 pub use backup_jobs::{BackupJobScheduler, BackupJobSchedulerConfig};
 pub use balancer::{Balancer, BalancerConfig};
@@ -907,6 +909,7 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(console::console))
         .routes(routes!(watch::watch))
         .routes(routes!(audit::list_audit))
+        .routes(routes!(audit::verify_audit))
         .routes(routes!(folders::list_folders, folders::create_folder))
         .routes(routes!(
             folders::get_folder,

@@ -588,6 +588,7 @@ fn node_resource(node: &Node, node_ha: Option<NodeHa>) -> Resource<NodeSpec, Nod
         qemu_isolation: None,
         started_at: None,
         data_format: None,
+        audit: None,
     };
     r
 }

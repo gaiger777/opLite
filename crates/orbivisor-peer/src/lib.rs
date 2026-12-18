@@ -42,7 +42,7 @@ pub use ai::{
     AiReply, AiSource, AiStreamFrame, AiStreamRequest,
 };
 pub use alerts::AlertsSource;
-pub use audit::{AuditReply, AuditSource};
+pub use audit::{AuditReply, AuditSource, AuditVerifyOutcome, AuditVerifyRequest};
 pub use ceph::{CephSource, CephStatusReply, CephStatusRequest, NodeDisksReply, NodeDisksRequest};
 pub use client::{ConsoleError, ConsoleReceiver, ConsoleSender, ConsoleStream, GrpcNetwork, Peers};
 pub use fence::{FenceSource, FenceStatusReply, FenceStatusRequest};

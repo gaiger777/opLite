@@ -355,6 +355,8 @@ async fn record_node(
         let attestation = status.attestation.take();
         // 내장 DHCP 상태(계획 107 §5.3)는 DHCP 에이전트가 바뀔 때만 쓴다.
         let dhcp = status.dhcp.take();
+        // 감사 사슬 닻(계획 127-1)은 닻 루프가 쓴다. 켤 때 자기 로그를 지난 닻과 견주므로 지우지 않는다.
+        let audit = status.audit.take();
         *status = NodeStatus {
             crypto: None,
             lockdown,
@@ -363,6 +365,7 @@ async fn record_node(
             // 드라이버가 살핀 기밀 컴퓨팅 능력(계획 106 §3). x86_64 KVM 노드가 아니면(위트니스 포함) 없다.
             confidential: host.confidential.clone(),
             dhcp,
+            audit,
             backup_stores: stores,
             // 파일 복원 도우미(계획 69): 검사한 이미지와 지금 세션 수(검사 전이면 None — 알림 루프가 검사 뒤 쓴다).
             file_restore: file_restore.clone(),
@@ -1501,6 +1504,7 @@ pub(crate) mod tests {
                 "ai-openai-compatible",
                 "ai-mcp-server",
                 "ai-mcp-client",
+                "audit-chain",
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1624,6 +1628,7 @@ pub(crate) mod tests {
                 "ai-openai-compatible",
                 "ai-mcp-server",
                 "ai-mcp-client",
+                "audit-chain",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1766,6 +1771,7 @@ pub(crate) mod tests {
                 "ai-openai-compatible",
                 "ai-mcp-server",
                 "ai-mcp-client",
+                "audit-chain",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -2087,6 +2093,7 @@ pub(crate) mod tests {
                     "ai-openai-compatible",
                     "ai-mcp-server",
                     "ai-mcp-client",
+                    "audit-chain",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
                 started_at: Some(process_started_at()),
