@@ -22,7 +22,7 @@
       "isolation": {
         "state": "isolated"
       },
-      "model": "",
+      "model": "Intel Data Center GPU Flex 170",
       "numa_node": 0,
       "vendor": "intel",
       "vendor_id": "8086",

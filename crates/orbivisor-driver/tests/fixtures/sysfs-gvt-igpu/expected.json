@@ -1,0 +1,37 @@
+{
+  "devices": [
+    {
+      "address": "0000:00:02.0",
+      "boot_vga": true,
+      "device_id": "3e92",
+      "driver": "i915",
+      "iommu_group": 1,
+      "isolation": {
+        "state": "isolated"
+      },
+      "model": "",
+      "numa_node": 0,
+      "vendor": "intel",
+      "vendor_id": "8086",
+      "vgpu_types": [
+        {
+          "framebuffer_mib": 640,
+          "id": "i915-GVTg_V5_4",
+          "max_instances": 4,
+          "name": "GVTg_V5_4"
+        },
+        {
+          "framebuffer_mib": 448,
+          "id": "i915-GVTg_V5_8",
+          "max_instances": 8,
+          "name": "GVTg_V5_8"
+        }
+      ]
+    }
+  ],
+  "iommu": {
+    "enabled": true,
+    "interrupt_remapping": true
+  },
+  "vfio": false
+}

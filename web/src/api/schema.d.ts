@@ -16417,6 +16417,11 @@ export interface components {
             vendor_id: string;
             /** @description SR-IOV VF면 그 PF 주소(`physfn`) */
             vf_of?: string;
+            /**
+             * @description Intel SR-IOV PF의 VF 시간 조각(계획 126 — 첫 VF의 값, xe `sriov_admin/vf1/profile`·i915 `prelim_iov/vf1/gt`). VF가
+             *     없거나 드라이버가 알리지 않으면 없다.
+             */
+            vf_schedule?: components["schemas"]["VfSchedule"];
             /** @description SR-IOV PF면 VF 수 */
             vfs?: components["schemas"]["SriovVfs"];
             /** @description 이 GPU가 만들 수 있는 vGPU 형식(시분할과 MIG-backed) */
@@ -35363,6 +35368,21 @@ export interface components {
             /** @description 이 노드의 orbivisord 빌드 버전 */
             version: string;
         };
+        /** @description SR-IOV VF의 GPU 시간 조각(Intel GuC 스케줄러, 계획 126). 0은 "제한 없음"이다. */
+        VfSchedule: {
+            /**
+             * Format: int32
+             * @description 한 번에 GPU를 쥐는 시간(ms)
+             * @default 0
+             */
+            exec_quantum_ms: number;
+            /**
+             * Format: int32
+             * @description 시간이 다 된 뒤 선점을 기다리는 시간(µs)
+             * @default 0
+             */
+            preempt_timeout_us: number;
+        };
         /**
          * @description vGPU 형식이 드러나는 방식(설계 §2)
          * @enum {string}
@@ -35405,6 +35425,12 @@ export interface components {
              * @default
              */
             name: string;
+            /**
+             * Format: int32
+             * @description AMD MxGPU·Intel SR-IOV 몫 형식(계획 126): 이 형식이 GPU에 켜는 VF 수(`FLEX170-4`면 4 — VF 하나 = vGPU 하나,
+             *     framebuffer와 시간 조각을 VF 수로 나눔). NVIDIA 형식은 없다.
+             */
+            vfs?: number;
         };
         /**
          * @description 옮길 수 없는(또는 고른) VM의 처리
