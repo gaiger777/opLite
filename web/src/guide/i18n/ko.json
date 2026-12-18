@@ -23,9 +23,8 @@
       "backup": "첫 백업 확인하기",
       "backupHint": "백업 일정이 돌면 이 목록에 생깁니다",
       "haGroup": "HA 그룹 만들기",
-      "haVm": "VM에 HA 켜기",
+      "haVm": "VM에 HA 켜기(VM 목록의 HA 칸)",
       "haVmHint": "VM을 만들면 바로 갈 수 있습니다",
-      "haVmNamed": "VM에 HA 켜기 — {{name}}(편집 › 일반)",
       "placementRule": "배치 규칙 만들기",
       "template": "템플릿 하나 두기(VM 목록에서)"
     },
@@ -124,7 +123,7 @@
         "how": "보안 그룹 규칙은 VM NIC에서 들어오고 나가는 연결을 거릅니다. 규칙이 없으면 들어오는 연결은 막힙니다."
       },
       "ha-groups": {
-        "how": "HA 그룹은 HA VM이 다시 켜질 노드와 차례를 정합니다. 그룹 없는 HA VM은 아무 노드에서나 켜집니다. HA는 VM마다 편집 › 일반의 HA 스위치로 켭니다."
+        "how": "HA 그룹은 HA VM이 다시 켜질 노드와 차례를 정합니다. 그룹 없는 HA VM은 아무 노드에서나 켜집니다. HA는 VM 목록의 HA 칸 스위치로 켭니다(VM 편집 › 일반에서도 됩니다)."
       },
       "ha-checks": {
         "how": "HA 검사는 VM 안의 서비스가 죽으면 VM을 다시 켭니다."

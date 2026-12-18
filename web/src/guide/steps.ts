@@ -87,14 +87,9 @@ function newestImageVm(volumes: readonly Resources["volume"][]): StepLink | unde
   );
 }
 
-/** HA는 VM 편집의 일반 칸에서 켠다 — HA가 꺼진 가장 새 VM의 편집으로 간다(VM이 없으면 글로만) */
-function newestVmWithoutHa(vms: readonly Resources["vm"][]): StepLink | undefined {
-  const off = vms.filter((v) => !isTemplate(v) && !haEnabled(v.spec));
-  const newest = off.reduce<(typeof off)[number] | undefined>(
-    (a, v) => (!a || v.id > a.id ? v : a),
-    undefined,
-  );
-  return newest && { to: `/vms/${encodeURIComponent(newest.name)}/edit`, name: newest.name };
+/** HA는 VM 목록의 HA 칸 스위치로 켠다(계획 135) — VM 목록으로 간다(VM이 없으면 글로만) */
+function vmListForHa(vms: readonly Resources["vm"][]): StepLink | undefined {
+  return vms.some((v) => !isTemplate(v)) ? { to: "/vms" } : undefined;
 }
 
 /** 화면마다 처음 할 일(없는 화면은 소개와 움직임만) */
@@ -142,7 +137,7 @@ export const GUIDE_STEPS: Record<string, readonly GuideStep[]> = {
       id: "haVm",
       kind: "vm",
       done: (l) => l.some((v) => !isTemplate(v) && haEnabled(v.spec)),
-      to: newestVmWithoutHa,
+      to: vmListForHa,
     }),
   ],
   "placement-rules": [

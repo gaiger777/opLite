@@ -118,7 +118,7 @@ it("drops the empty state's Learn more when the page header already opens the sa
   expect(within(other).getByRole("button", { name: "Learn more" })).toBeInTheDocument();
 });
 
-it("links the HA step to editing the newest VM without HA, and shows plain text without a VM", async () => {
+it("links the HA step to the VM list, and shows plain text without a VM", async () => {
   const withId = (v: ReturnType<typeof vm>, n: number, ha?: boolean) => ({
     ...v,
     id: `019a0f3c-0000-7000-8000-00000000000${n}`,
@@ -135,9 +135,9 @@ it("links the HA step to editing the newest VM without HA, and shows plain text 
   const guide = await screen.findByRole("region", { name: "About this page" });
   expect(
     await within(guide).findByRole("link", {
-      name: /Turn on HA for a VM — cache \(Edit › General\)/,
+      name: /Turn on HA for a VM \(HA column in the VM list\)/,
     }),
-  ).toHaveAttribute("href", "/vms/cache/edit");
+  ).toHaveAttribute("href", "/vms");
   first.unmount();
 
   // HA가 켜진 VM이 하나라도 있으면 다 한 일이다(옛 `true`도, 정책 객체도)
@@ -152,7 +152,7 @@ it("links the HA step to editing the newest VM without HA, and shows plain text 
   renderPage(<PageHeader nav="/ha-groups" help="ha-groups" intro="HA." />);
   const empty = await screen.findByRole("region", { name: "About this page" });
   const row = empty.querySelector<HTMLElement>('[data-guide-step="haVm"]')!;
-  await within(row).findByText("Turn on HA for a VM");
+  await within(row).findByText("Turn on HA for a VM (HA column in the VM list)");
   expect(within(row).queryByRole("link")).not.toBeInTheDocument();
   expect(row).toHaveTextContent("available after you create a VM");
 });
