@@ -37,6 +37,10 @@ export type LicenseKeyView = Schemas["LicenseKey"];
 export type LicenseKeyState = Schemas["LicenseKeyState"];
 export type TelemetryReport = Schemas["TelemetryReport"];
 export type AuditEntry = Schemas["AuditEntry"];
+/** 감사 로그 해시 사슬 확인(계획 127-1, `GET /audit/verify`) */
+export type AuditVerifyResponse = Schemas["AuditVerifyResponse"];
+export type AuditNodeVerify = Schemas["AuditNodeVerify"];
+export type AuditVerifyState = Schemas["AuditVerifyState"];
 export type HaGroup = Schemas["Resource_HaGroupSpec_HaGroupStatus"];
 export type PlacementRule = Schemas["Resource_PlacementRuleSpec_PlacementRuleStatus"];
 export type RuleKind = Schemas["RuleKind"];

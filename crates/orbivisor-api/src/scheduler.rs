@@ -2279,6 +2279,7 @@ mod tests {
             qemu_isolation: None,
             started_at: None,
             data_format: None,
+            audit: None,
         };
         n
     }

@@ -3779,7 +3779,47 @@
     "unreachable": "다음 노드의 감사 기록을 읽지 못했습니다: {{nodes}}",
     "disabled": "다음 노드는 감사 로그가 꺼져 있습니다: {{nodes}}",
     "truncated": "최근 {{count}}개만 보입니다. 더 있으니 범위나 거르기를 좁히세요.",
-    "entryTitle": "감사 항목"
+    "entryTitle": "감사 항목",
+    "verify": {
+      "button": "무결성 확인",
+      "title": "감사 기록 무결성",
+      "description": "노드마다 감사 기록의 해시 사슬을 처음부터 다시 계산해, 고치거나 지우거나 끼워 넣은 줄이 없는지 확인합니다. 클러스터에 남긴 대조 기준과도 견줍니다.",
+      "again": "다시 확인",
+      "checking": "확인하는 중… 기록이 많으면 몇 초 걸립니다.",
+      "failed": "확인하지 못했습니다. {{error}}",
+      "allOk": "모든 노드의 감사 기록이 온전합니다.",
+      "partlyChecked": "확인한 노드는 이상이 없습니다. 확인하지 못한 노드: {{nodes}}",
+      "someBroken": "변조가 의심되는 노드가 있습니다: {{nodes}}. 시스템 로그나 SIEM에 보낸 사본과 비교하세요.",
+      "state": {
+        "ok": "이상 없음",
+        "broken": "변조 의심",
+        "unsupported": "이전 버전",
+        "unreachable": "연결 안 됨",
+        "disabled": "감사 로그 꺼짐"
+      },
+      "entries": "기록 수",
+      "range": "순번",
+      "rangeValue": "{{first}}~{{last}}",
+      "anchor": "대조 기준",
+      "anchorValue": "{{seq}}번",
+      "checkedAt": "노드 자체 확인",
+      "noAnchor": "아직 없음",
+      "rotated": "더 오래된 기록은 보관 한도를 넘어 지워졌습니다(정상).",
+      "unchained": "업그레이드 전 기록 {{count}}줄은 해시가 없어 확인하지 않았습니다.",
+      "problems": "찾은 문제",
+      "more": "외 {{count}}건",
+      "kind": {
+        "modified": "내용 바뀜",
+        "missing": "줄 빠짐",
+        "reordered": "순서 바뀜",
+        "inserted": "끼워 넣은 줄",
+        "unparsable": "읽을 수 없는 줄",
+        "restarted": "사슬 새로 시작",
+        "truncated": "끝부분 잘림",
+        "anchor_mismatch": "대조 기준과 다름",
+        "not_a_file": "보통 파일 아님"
+      }
+    }
   },
   "haGroups": {
     "pageHint": "노드가 죽었을 때 그 VM을 어느 노드에서, 어떤 차례로 다시 켤지 정합니다. 숫자가 큰 노드부터 쓰고, 그 노드가 돌아오면 VM을 되돌립니다.",
@@ -4352,7 +4392,8 @@
       "overcommit_exceeded_memory": "오버커밋 한도 넘음(메모리)",
       "node_untrusted": "노드 신뢰 안 됨(TPM 증명)",
       "node_trust_unapproved": "노드 호스트 신뢰 승인 전",
-      "dhcp_failing": "내장 DHCP 실패(노드)"
+      "dhcp_failing": "내장 DHCP 실패(노드)",
+      "audit_chain_broken": "감사 기록 변조 의심(노드)"
     },
     "metric": {
       "cpu": "CPU %",
@@ -4411,6 +4452,7 @@
       "hw_event": "하드웨어 이벤트",
       "node_power_off": "노드 전원 꺼짐",
       "dhcp_failing": "내장 DHCP 실패(노드)",
+      "audit_chain_broken": "감사 기록 변조 의심(노드)",
       "flow_denied": "막힌 연결(흐름)",
       "gpu_ecc_uncorrectable": "GPU 고칠 수 없는 ECC 오류",
       "gpu_missing": "GPU 사라짐",

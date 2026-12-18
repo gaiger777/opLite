@@ -250,6 +250,7 @@ impl Env {
             qemu_isolation: None,
             started_at: None,
             data_format: None,
+            audit: None,
         };
         // 이 노드는 지금 빌드를 돌린다.
         me.status.version = Some(BUILD.into());

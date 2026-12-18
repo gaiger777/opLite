@@ -42,7 +42,7 @@ pub use ai::{
     AiReply, AiSource, AiStreamFrame, AiStreamRequest,
 };
 pub use alerts::AlertsSource;
-pub use audit::{AuditReply, AuditSource};
+pub use audit::{AuditReply, AuditSource, AuditVerifyOutcome, AuditVerifyRequest};
 pub use ceph::{
     CephAdminRequest, CephSource, CephStatusReply, CephStatusRequest, NodeDisksReply,
     NodeDisksRequest,

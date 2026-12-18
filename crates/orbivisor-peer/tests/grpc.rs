@@ -328,7 +328,21 @@ impl AuditSource for FakeAudit {
             outcome: None,
             task: None,
             folders: Vec::new(),
+            seq: None,
+            prev: None,
+            hash: None,
         }])
+    }
+
+    /// 닻의 `seq`를 줄 수로 돌려준다(계획 127-1).
+    async fn verify(
+        &self,
+        anchor: Option<orbivisor_types::audit_chain::AuditAnchor>,
+    ) -> Option<Result<orbivisor_types::audit_chain::ChainReport, String>> {
+        Some(Ok(orbivisor_types::audit_chain::ChainReport {
+            entries: anchor.map_or(0, |a| a.seq),
+            ..Default::default()
+        }))
     }
 }
 
@@ -1599,6 +1613,23 @@ async fn audit_logs_are_read_from_a_member() {
         .await
         .unwrap_err();
     assert_eq!(err.code(), tonic::Code::Internal, "{err:?}");
+    // 해시 사슬 확인(계획 127-1)은 닻을 넘긴다.
+    let anchor = orbivisor_types::audit_chain::AuditAnchor {
+        seq: 42,
+        hash: "ab".into(),
+        oldest_seq: Some(7),
+        at: 1,
+        checked_at: 0,
+        broken: None,
+    };
+    let report = peers
+        .verify_audit(target.id(), &target.addr, Some(anchor), WAIT)
+        .await
+        .unwrap();
+    let orbivisor_peer::AuditVerifyOutcome::Report(report) = report else {
+        panic!("{report:?}");
+    };
+    assert_eq!(report.entries, 42);
 
     // 감사 로그가 없는 노드는 거부한다.
     let err = target
@@ -1607,6 +1638,12 @@ async fn audit_logs_are_read_from_a_member() {
         .await
         .unwrap_err();
     assert_eq!(err.code(), tonic::Code::Unimplemented, "{err:?}");
+    let outcome = target
+        .peers
+        .verify_audit(nodes[0].id(), &nodes[0].addr, None, WAIT)
+        .await
+        .unwrap();
+    assert_eq!(outcome, orbivisor_peer::AuditVerifyOutcome::Unsupported);
     // 멤버가 아닌 노드의 요청은 읽는 쪽에 닿지 않는다.
     let outsider = Node::start(&ca, &root).await;
     let err = outsider

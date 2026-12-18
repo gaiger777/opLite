@@ -764,6 +764,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/audit/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 모든 노드의 감사 로그 해시 사슬을 확인한다(계획 127-1). 감사 로그 읽기와 같은 권한(루트의 `cluster.admin`)이다. 노드마다
+         *     Raft 노드 상태의 닻(`audit`)과도 견준다. 확인을 모르는 옛 노드는 `unsupported`, 닿지 않으면 `unreachable`, 감사 로그를
+         *     끈 노드는 `disabled`다. 모든 파일을 읽으므로 몇 초 걸릴 수 있다.
+         */
+        get: operations["verify_audit"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/2fa": {
         parameters: {
             query?: never;
@@ -10214,6 +10235,9 @@ export interface components {
         } | {
             /** @enum {string} */
             kind: "token_reuse_detected";
+        } | {
+            /** @enum {string} */
+            kind: "audit_chain_broken";
         };
         /**
          * @description 비교
@@ -10610,6 +10634,37 @@ export interface components {
             clientDataJSON: string;
         };
         /**
+         * @description 노드가 Raft 노드 상태(`NodeStatus.audit`)에 남기는 닻: 이 노드의 감사 사슬 머리(1분마다, 바뀌었을 때만)와 지난 확인.
+         *     다른 노드에 남으므로 그 노드의 root가 로그를 통째로 다시 써도 닻과 어긋난다.
+         */
+        AuditAnchor: {
+            /**
+             * Format: int64
+             * @description 이 닻을 적은 때(유닉스 밀리초)
+             */
+            at: number;
+            /** @description 마지막 확인에서 사슬이 깨졌으면 그 까닭(경보 `audit_chain_broken`) */
+            broken?: string;
+            /**
+             * Format: int64
+             * @description 노드가 자기 로그 전체를 마지막으로 확인한 때(유닉스 밀리초, 켤 때와 1시간마다). 아직 없으면 0
+             */
+            checked_at?: number;
+            /** @description 그 줄의 해시 */
+            hash: string;
+            /**
+             * Format: int64
+             * @description 그때 남은 가장 오래된 사슬 줄의 `seq`(회전으로 바뀐다). 이보다 뒤에서 시작하는 로그는 앞 줄이 지워진 것이다
+             *     (닻 뒤에 회전했으면 빼고). 옛 닻에는 없다.
+             */
+            oldest_seq?: number;
+            /**
+             * Format: int64
+             * @description 디스크에 쓴(fsync한) 마지막 줄의 `seq`
+             */
+            seq: number;
+        };
+        /**
          * @description 요청을 인증한 방식
          * @enum {string}
          */
@@ -10628,6 +10683,8 @@ export interface components {
              *     폴더, 옮기기의 대상·원본 폴더. 경로 문자열 대신 id로 맞춰 이름을 바꿔도 옛 줄이 남고 같은 이름이 섞이지 않는다.
              */
             folders?: string[];
+            /** @description 이 줄의 SHA-256(소문자 16진): 줄 끝의 이 칸을 뺀 바이트를 덮는다. 늘 줄의 마지막 칸이다. */
+            hash?: string;
             /**
              * Format: uuid
              * @description UUID v7
@@ -10642,7 +10699,14 @@ export interface components {
             outcome?: components["schemas"]["AuditOutcome"];
             /** @description 쿼리를 뺀 경로(`/api/v1` 아래) */
             path: string;
+            /** @description 앞 줄의 `hash`(사슬 첫 줄은 빈 문자열) */
+            prev?: string;
             role?: components["schemas"]["Role"] | null;
+            /**
+             * Format: int64
+             * @description 해시 사슬의 순번(계획 127-1, [`crate::audit_chain`]). 1씩 늘어난다. 사슬 전의 옛 줄은 없다.
+             */
+            seq?: number;
             /**
              * Format: int32
              * @description 응답 상태
@@ -10663,6 +10727,38 @@ export interface components {
             user?: string | null;
             /** Format: uuid */
             user_id?: string | null;
+        };
+        /** @description 노드 하나의 사슬 확인 결과 */
+        AuditNodeVerify: {
+            /** @description 견준 닻(Raft 노드 상태 `audit`). 없으면 닻 없이 확인했다. */
+            anchor?: components["schemas"]["AuditAnchor"];
+            /**
+             * Format: int64
+             * @description 사슬 줄 수
+             */
+            entries: number;
+            /** @description `unreachable`의 까닭 */
+            error?: string;
+            /** Format: int64 */
+            first_seq?: number;
+            /** Format: int64 */
+            last_seq?: number;
+            node: string;
+            /**
+             * Format: int64
+             * @description 찾은 문제의 전체 수
+             */
+            problem_count: number;
+            /** @description 찾은 문제(앞 50개) */
+            problems: components["schemas"]["ChainProblem"][];
+            /** @description 가장 오래된 줄의 앞이 회전으로 지워졌다(정상). */
+            starts_after_rotation: boolean;
+            state: components["schemas"]["AuditVerifyState"];
+            /**
+             * Format: int64
+             * @description 사슬 앞의 해시 없는 옛 줄 수(업그레이드 전 기록)
+             */
+            unchained: number;
         };
         /**
          * @description 상태 번호와 다른 결과
@@ -10687,6 +10783,16 @@ export interface components {
             /** @description 예: `vms` */
             kind: string;
         };
+        /** @description `GET /audit/verify`의 응답(계획 127-1): 노드마다 감사 로그 해시 사슬을 확인한 결과 */
+        AuditVerifyResponse: {
+            /** @description 노드 이름 순 */
+            nodes: components["schemas"]["AuditNodeVerify"][];
+        };
+        /**
+         * @description 노드 하나의 사슬 확인 상태
+         * @enum {string}
+         */
+        AuditVerifyState: "ok" | "broken" | "unsupported" | "unreachable" | "disabled";
         AuthenticatorSelection: {
             residentKey: string;
             userVerification: string;
@@ -11907,6 +12013,29 @@ export interface components {
             max?: (number | null)[];
             min?: (number | null)[];
         };
+        /** @description 사슬 문제 하나 */
+        ChainProblem: {
+            /** @description 파일 이름(`audit.log.2`). 닻 문제는 없다. */
+            file?: string;
+            kind: components["schemas"]["ChainProblemKind"];
+            /**
+             * Format: int64
+             * @description 파일 안의 줄 번호(1부터). 닻 문제는 없다.
+             */
+            line?: number;
+            /** @description 영어 설명 */
+            message: string;
+            /**
+             * Format: int64
+             * @description 그 줄의 `seq`(사슬 줄일 때)
+             */
+            seq?: number;
+        };
+        /**
+         * @description 사슬 문제의 종류
+         * @enum {string}
+         */
+        ChainProblemKind: "modified" | "missing" | "reordered" | "inserted" | "unparsable" | "restarted" | "truncated" | "anchor_mismatch" | "not_a_file";
         ChallengeKind: {
             /** @enum {string} */
             kind: "http01";
@@ -20671,6 +20800,11 @@ export interface components {
                      */
                     attestation?: components["schemas"]["NodeAttestation"];
                     /**
+                     * @description 감사 로그 해시 사슬의 닻(계획 127-1): 이 노드가 1분마다(바뀌었을 때만) 사슬 머리와 지난 확인 결과를 쓴다. 모든 노드가
+                     *     `audit-chain`을 알릴 때만 쓴다. 없으면(옛 노드·감사 로그 꺼짐·위트니스) 닻이 없다. 옛 노드는 무시한다.
+                     */
+                    audit?: components["schemas"]["AuditAnchor"];
+                    /**
                      * @description 이 노드가 쓸 수 있는 백업 저장소마다 닿는지(계획 68 §6 — 60초마다 `store.json` 읽기). 비면 쓰지 않는다(옛 노드·
                      *     저장소 없음). 옛 노드는 무시한다.
                      */
@@ -24585,6 +24719,11 @@ export interface components {
              *     macOS·위트니스·아직 challenge 없음) 답이 없다. 옛 노드는 무시한다.
              */
             attestation?: components["schemas"]["NodeAttestation"];
+            /**
+             * @description 감사 로그 해시 사슬의 닻(계획 127-1): 이 노드가 1분마다(바뀌었을 때만) 사슬 머리와 지난 확인 결과를 쓴다. 모든 노드가
+             *     `audit-chain`을 알릴 때만 쓴다. 없으면(옛 노드·감사 로그 꺼짐·위트니스) 닻이 없다. 옛 노드는 무시한다.
+             */
+            audit?: components["schemas"]["AuditAnchor"];
             /**
              * @description 이 노드가 쓸 수 있는 백업 저장소마다 닿는지(계획 68 §6 — 60초마다 `store.json` 읽기). 비면 쓰지 않는다(옛 노드·
              *     저장소 없음). 옛 노드는 무시한다.
@@ -29135,6 +29274,11 @@ export interface components {
                  *     macOS·위트니스·아직 challenge 없음) 답이 없다. 옛 노드는 무시한다.
                  */
                 attestation?: components["schemas"]["NodeAttestation"];
+                /**
+                 * @description 감사 로그 해시 사슬의 닻(계획 127-1): 이 노드가 1분마다(바뀌었을 때만) 사슬 머리와 지난 확인 결과를 쓴다. 모든 노드가
+                 *     `audit-chain`을 알릴 때만 쓴다. 없으면(옛 노드·감사 로그 꺼짐·위트니스) 닻이 없다. 옛 노드는 무시한다.
+                 */
+                audit?: components["schemas"]["AuditAnchor"];
                 /**
                  * @description 이 노드가 쓸 수 있는 백업 저장소마다 닿는지(계획 68 §6 — 60초마다 `store.json` 읽기). 비면 쓰지 않는다(옛 노드·
                  *     저장소 없음). 옛 노드는 무시한다.
@@ -38972,6 +39116,33 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AuditResponse"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    verify_audit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditVerifyResponse"];
                 };
             };
             "4XX": {

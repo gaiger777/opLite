@@ -109,6 +109,7 @@ async fn node(env: &Env, name: &str) -> Uuid {
         qemu_isolation: None,
         started_at: None,
         data_format: None,
+        audit: None,
     };
     env.cluster.create(&node).await.unwrap();
     node.id

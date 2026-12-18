@@ -944,6 +944,34 @@ impl Peers {
 }
 
 impl Peers {
+    /// 노드 `from`(첫 링크 `addr`)의 감사 로그 해시 사슬을 확인한다(계획 127-1).
+    pub async fn verify_audit(
+        &self,
+        from: NodeId,
+        addr: &str,
+        anchor: Option<orbivisor_types::audit_chain::AuditAnchor>,
+        timeout: Duration,
+    ) -> Result<crate::audit::AuditVerifyOutcome, Status> {
+        use crate::audit::AuditVerifyOutcome as O;
+        let req = crate::audit::AuditVerifyRequest { anchor };
+        let reply = self
+            .send_bulk(addr, |mut client| {
+                let mut req = Request::new(req.clone());
+                req.set_timeout(timeout);
+                addressed(&mut req, Some(from));
+                async move { client.verify_audit(req).await }
+            })
+            .await;
+        match reply {
+            Ok(reply) => Ok(O::Report(reply.into_inner())),
+            Err(s) if s.code() == Code::FailedPrecondition => Ok(O::Disabled),
+            Err(s) if s.code() == Code::Unimplemented => Ok(O::Unsupported),
+            Err(s) => Err(s),
+        }
+    }
+}
+
+impl Peers {
     /// 노드 `from`(첫 링크 `addr`)의 노드 경보와(`query.history`가 있으면) 보낸 기록을 읽는다(계획 60). 그 노드가 이
     /// RPC를 모르면(옛 노드, 경보 소스가 없는 노드) None이다.
     pub async fn read_alerts(

@@ -158,6 +158,10 @@ fn check_rule(state: &AppState, spec: &AlertRuleSpec) -> Result<(), ApiError> {
     if spec.condition.is_token_policy() {
         require_feature(&state.cluster, orbivisor_types::node::API_TOKEN_POLICY)?;
     }
+    // 감사 사슬 조건(계획 127-1)도 옛 노드가 풀지 못한다.
+    if spec.condition.is_audit_chain() {
+        require_feature(&state.cluster, orbivisor_types::node::AUDIT_CHAIN)?;
+    }
     // 불안정 노드 조건(계획 117)도 옛 노드가 풀지 못한다.
     if spec.condition.is_ha_flap() {
         require_feature(&state.cluster, orbivisor_types::node::HA_FLAP)?;

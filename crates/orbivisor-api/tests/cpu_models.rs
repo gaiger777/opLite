@@ -580,6 +580,7 @@ async fn add_x86_node(env: &Env, name: &str, catalog: &str) -> Uuid {
         qemu_isolation: None,
         started_at: None,
         data_format: None,
+        audit: None,
     };
     env.cluster.create(&node).await.unwrap();
     node.id
