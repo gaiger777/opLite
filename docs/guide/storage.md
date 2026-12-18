@@ -367,7 +367,7 @@ orbivisorctl pool get z                              # 노드별 준비·데이�
 
 ## Ceph 자동 구성
 
-Orbivisor가 클러스터 노드에 **Ceph를 설치하고 구성한다**: 노드에 Ceph 꾸러미를 apt로 깔고 모니터(mon)·매니저(mgr)를 세우고,
+Orbivisor가 클러스터 노드에 **Ceph를 설치하고 구성한다**: 노드에 Ceph 꾸러미를 apt(RHEL 계열은 dnf)로 깔고 모니터(mon)·매니저(mgr)를 세우고,
 노드의 디스크 통째에 OSD(ceph-volume LVM 위의 BlueStore)를 만들고, Ceph 풀을 만들어 [Ceph RBD 풀](#ceph-rbd-풀)로 등록한다
 (Proxmox VE의 `pveceph`와 같은 자리). Orbivisor 클러스터 하나에 Orbivisor가 관리하는 Ceph 클러스터 하나다. **이미 있는 바깥
 Ceph는 넘겨받지 않는다** — 바깥 Ceph는 지금처럼 `pool create … --rbd`로 쓴다(아래 "파일 위치"의 거절 참고).
@@ -397,11 +397,13 @@ orbivisorctl ceph osd list                                   # ID HOST DEVICE CL
 Orbivisor 풀 링크, admin의 동작 단추 — 모니터·매니저·OSD·풀·클라이언트는 단추에 붙은 빠른 카드)를 10초마다 새로 읽어 보인다. 풀 화면은 관리 Ceph의 RBD 풀에 "Orbivisor Ceph"
 표시를, 노드 화면은 "Ceph" 칸(mon·mgr·osd)과 메뉴 "디스크…"를 둔다.
 
-- **요구.** Linux 노드(위트니스 빼고), apt로 Ceph를 받을 수 있는 저장소: Ubuntu 24.04 = ceph 19.2(squid), Debian 13 = 18.2(reef).
-  18 미만은 거절("ceph 17.2.7 quincy is too old; Orbivisor sets up Ceph 18 (reef) or newer"). 꾸러미 설치는 아직 Debian·Ubuntu만
-  한다 — RHEL 계열(Rocky·Alma) 노드는 거절한다("Ceph setup supports Debian/Ubuntu only for now"). mon·mgr·OSD 노드는 **모두 같은 판**이어야
+- **요구.** Linux 노드(위트니스 빼고), Ceph를 받을 수 있는 저장소: Ubuntu 24.04 = ceph 19.2(squid), Debian 13 = 18.2(reef),
+  Rocky·Alma 10(과 9) = CentOS Storage SIG의 19.2(squid, 계획 130-1 — 아래 "RHEL 계열"). 18 미만은 거절("ceph 17.2.7 quincy is too old;
+  Orbivisor sets up Ceph 18 (reef) or newer"). 그 밖의 배포판은 거절한다("Ceph setup supports Debian/Ubuntu and the RHEL family (Rocky,
+  Alma) only"). mon·mgr·OSD 노드는 **모두 같은 판**이어야
   한다("node \"node2\" has ceph 18.2.7 reef but the cluster runs 19.2.3 squid; upgrade the packages first"). 노드 시계를 맞추고(NTP — mon
-  정족수가 시계 차이에 민감하고, 한 번에 하나인 Ceph Task의 자리도 노드 시계로 60초 유예를 잰다) 노드 사이에 **3300·6789·6800-7300/tcp**를 연다. OSD 디스크는 통째로 쓰고 5 GiB 이상이어야 한다.
+  정족수가 시계 차이에 민감하고, 한 번에 하나인 Ceph Task의 자리도 노드 시계로 60초 유예를 잰다) 노드 사이에 **3300·6789·6800-7300/tcp**를 연다
+  (firewalld는 Orbivisor가 연다 — 아래 "방화벽"). OSD 디스크는 통째로 쓰고 5 GiB 이상이어야 한다.
   모든 노드가 이 버전이어야 한다(노드가 알리는 기능 `ceph-setup` — 없으면 바꾸는 요청이 **409** `cluster_upgrading`).
 - **흐름.** `ceph init`(첫 mon·mgr) → mon 더하기(셋 권장, 다섯까지 — 여섯째는 **409** `ceph_limit`, 짝수면 CLI·웹이 "an odd
   number of monitors (3 or 5) keeps quorum best"로 경고) → OSD → 풀 → (선택) 클라이언트 꾸러미. 일은 모두 그 노드의 Task(`ceph-init`·
@@ -417,6 +419,17 @@ Orbivisor 풀 링크, admin의 동작 단추 — 모니터·매니저·OSD·풀�
   기본 `ceph-mon ceph-mgr ceph-osd ceph-volume ceph-common lvm2 qemu-block-extra`, 클라이언트는 `client_packages`)는 빠진 것만
   `apt-get install`(설치 하나 30분 한도)이다. apt가 한도를 넘기거나 Task가 끊겨 dpkg가 중간에 멈췄으면(다음 apt가 "dpkg was
   interrupted"로 실패) 그 노드에서 `dpkg --configure -a`를 한다.
+- **RHEL 계열(계획 130-1).** Rocky·Alma는 dnf로 깐다. `[ceph] packages`의 Debian 이름은 그대로 쓰고 `qemu-block-extra`만
+  `qemu-kvm-block-rbd`로 바꿔 `rpm -q`로 빠진 것을 찾는다. 빠진 것이 있으면 먼저 저장소를 갖춘다: 기본은 `[ceph] repo_packages`
+  (`epel-release centos-release-ceph-squid` — 둘 다 Rocky·Alma extras에 있다. Ceph는 Storage SIG에, 그 의존성(tcmalloc·liboath·thrift·arrow)은
+  EPEL에 있다) 가운데 빠진 것을 깔고, 빈 목록이면 저장소를 건드리지 않는다. 다른 저장소(사내 미러, el9의 download.ceph.com)는
+  `repo_url`(https만)과 `repo_gpgkey`(https·`file:///`)를 함께 적으면 `/etc/yum.repos.d/orbivisor-ceph.repo`를 `gpgcheck=1`로 쓴다(키 없는 주소는
+  orbivisord가 시작하지 않는다). EPEL이 CRB를 요구하면 노드에서 `dnf config-manager --set-enabled crb`를 한다. 실험실(Rocky 10.3
+  aarch64)에서 19.2.7 squid가 깔린다.
+- **방화벽.** firewalld가 돌면 데몬 Task(`ceph init`·mon·mgr·OSD 더하기)가 그 노드의 public 망 주소가 있는 인터페이스의 영역(없으면 기본
+  영역)에 firewalld 서비스 `ceph-mon`(mon 노드, 3300·6789/tcp)·`ceph`(mgr·OSD, 6800-7300/tcp)를 영구로, 그리고 지금 연다(단계
+  `opening-firewall` — cephadm과 같다). 영역이 `trusted`이거나 모두 받으면 건드리지 않고, 다른 규칙은 바꾸지 않는다. ufw(Debian·Ubuntu)는
+  건드리지 않으므로 포트는 사람이 연다.
 - **디스크 안전.** 노드가 `lsblk`·`pvs`·`ceph-volume lvm list`로 디스크마다 정한다(API의 확인 뒤 Task가 노드에서 다시 본다).
   **쓰는 중**(지우기로도 못 씀 — **409** `disk_in_use`): 읽기 전용·이동식, 5 GiB 미만, 자기나 파티션·LV에 마운트(`/`·`/boot`면
   "system disk"), 스왑, ZFS 풀 멤버, 소프트웨어 RAID 멤버, Orbivisor LVM 풀의 VG, 이 Ceph의 OSD, 열린 LV가 있는 VG(돌고 있는 남의 OSD

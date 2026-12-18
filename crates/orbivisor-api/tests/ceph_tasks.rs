@@ -78,6 +78,7 @@ impl Host {
             var_lib_ceph: root.join("var/lib/ceph"),
             client_dir: root.join("etc/orbivisor/ceph"),
             by_id: root.join("dev/disk/by-id"),
+            yum_repos: root.join("etc/yum.repos.d"),
         };
         let options = CephOptions {
             wait_step: Duration::from_millis(5),

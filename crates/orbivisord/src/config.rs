@@ -10,7 +10,8 @@ use orbivisor_api::{
     TelemetryConfig, UpdatesConfig, VipAgentConfig,
 };
 use orbivisor_driver::ceph::{
-    CLIENT_PACKAGES, CephHost, CephOptions, CephPaths, DAEMON_PACKAGES, SystemRunner,
+    CLIENT_PACKAGES, CephHost, CephOptions, CephPaths, DAEMON_PACKAGES, RHEL_REPO_PACKAGES,
+    SystemRunner,
 };
 use orbivisor_driver::ovn::{CENTRAL_PACKAGES, HOST_PACKAGES, OvnHost, OvnOptions, OvnPaths};
 use orbivisor_driver::{Distro, NetFs, VipAddress};
@@ -1618,6 +1619,14 @@ pub struct CephSection {
     /// Ceph 상태를 다시 읽지 않고 돌려주는 시간(초). 0이면 늘 다시 읽는다.
     #[serde(default = "default_ceph_status_cache_secs")]
     pub status_cache_secs: u64,
+    /// RHEL 계열: Ceph 꾸러미가 빠졌을 때 먼저 까는 저장소 꾸러미(기본 EPEL과 CentOS Storage SIG Ceph squid). 빈 목록이면
+    /// 저장소를 건드리지 않는다(관리자가 갖춘 저장소).
+    #[serde(default = "default_ceph_repo_packages")]
+    pub repo_packages: Vec<String>,
+    /// RHEL 계열: Ceph 저장소 주소(`https://`). 있으면 `repo_packages` 대신 `/etc/yum.repos.d/orbivisor-ceph.repo`를 쓴다.
+    pub repo_url: Option<String>,
+    /// `repo_url`의 서명 키(`https://`·`file:///`). `repo_url`이 있으면 꼭 있어야 한다(`gpgcheck=1`).
+    pub repo_gpgkey: Option<String>,
 }
 
 impl Default for CephSection {
@@ -1629,6 +1638,9 @@ impl Default for CephSection {
             install_timeout_secs: default_ceph_install_timeout_secs(),
             allow_loop_devices: false,
             status_cache_secs: default_ceph_status_cache_secs(),
+            repo_packages: default_ceph_repo_packages(),
+            repo_url: None,
+            repo_gpgkey: None,
         }
     }
 }
@@ -1646,6 +1658,9 @@ impl CephSection {
             install_timeout: Duration::from_secs(self.install_timeout_secs),
             allow_loop: self.allow_loop_devices,
             distro: Distro::detect(),
+            repo_packages: self.repo_packages.clone(),
+            repo_url: self.repo_url.clone(),
+            repo_gpgkey: self.repo_gpgkey.clone(),
             ..CephOptions::default()
         };
         CephHost::new(Arc::new(SystemRunner), paths, options)
@@ -1664,6 +1679,9 @@ fn default_ceph_packages() -> Vec<String> {
 }
 fn default_ceph_client_packages() -> Vec<String> {
     CLIENT_PACKAGES.iter().map(|p| p.to_string()).collect()
+}
+fn default_ceph_repo_packages() -> Vec<String> {
+    RHEL_REPO_PACKAGES.iter().map(|p| p.to_string()).collect()
 }
 fn default_ceph_install_timeout_secs() -> u64 {
     30 * 60
@@ -2461,6 +2479,11 @@ impl Config {
         if self.ceph.install_timeout_secs == 0 {
             anyhow::bail!("ceph.install_timeout_secs must be at least 1");
         }
+        orbivisor_driver::ceph::check_repo(
+            self.ceph.repo_url.as_deref(),
+            self.ceph.repo_gpgkey.as_deref(),
+        )
+        .map_err(anyhow::Error::msg)?;
         if self.sdn.install_timeout_secs == 0 {
             anyhow::bail!("sdn.install_timeout_secs must be at least 1");
         }
@@ -3150,11 +3173,18 @@ mod tests {
         assert!(!host.options().allow_loop);
         assert!(!host.options().any_os);
         assert_eq!(c.ceph.status_cache(), Duration::from_secs(5));
+        assert_eq!(
+            host.options().repo_packages,
+            ["epel-release", "centos-release-ceph-squid"]
+        );
+        assert_eq!(host.options().repo_url, None);
 
         let c = parse(
             "name = \"n\"\naddress = \"h\"\n[ceph]\nclient_dir = \"/srv/ceph\"\n\
              packages = [\"ceph\"]\nclient_packages = []\ninstall_timeout_secs = 60\n\
-             allow_loop_devices = true\nstatus_cache_secs = 0",
+             allow_loop_devices = true\nstatus_cache_secs = 0\nrepo_packages = []\n\
+             repo_url = \"https://m.example/ceph/el10\"\n\
+             repo_gpgkey = \"file:///etc/pki/rpm-gpg/ceph.asc\"",
         );
         c.validate().unwrap();
         let host = c.ceph.host();
@@ -3164,11 +3194,18 @@ mod tests {
         assert_eq!(host.options().install_timeout, Duration::from_secs(60));
         assert!(host.options().allow_loop);
         assert_eq!(c.ceph.status_cache(), Duration::ZERO);
+        assert!(host.options().repo_packages.is_empty());
+        assert_eq!(
+            host.options().repo_url.as_deref(),
+            Some("https://m.example/ceph/el10")
+        );
 
         for bad in [
             "install_timeout_secs = 0",
             "client_dir = \"etc/ceph\"",
             "client_dir = \"/etc/a:b\"",
+            "repo_url = \"https://m.example/ceph\"",
+            "repo_url = \"http://m.example/ceph\"\nrepo_gpgkey = \"https://k\"",
         ] {
             let c = parse(&format!("name = \"n\"\naddress = \"h\"\n[ceph]\n{bad}"));
             assert!(c.validate().is_err(), "{bad}");
