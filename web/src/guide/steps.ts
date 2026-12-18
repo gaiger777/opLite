@@ -5,6 +5,7 @@ import { FROM_IMAGE_LABEL, isImage } from "@/images/library";
 import { isIso } from "@/isos/isos";
 import { isShared } from "@/storage/pools";
 import { isTemplate } from "@/templates/templates";
+import { haEnabled } from "@/vms/ha";
 
 /** 메뉴 화면 주소 → 안내 id(`/` → `home`, `/settings/ha` → `settings-ha`, `/vms/-new` → `vms--new`) */
 export function guideId(path: string): string {
@@ -86,6 +87,16 @@ function newestImageVm(volumes: readonly Resources["volume"][]): StepLink | unde
   );
 }
 
+/** HA는 VM 편집의 일반 칸에서 켠다 — HA가 꺼진 가장 새 VM의 편집으로 간다(VM이 없으면 글로만) */
+function newestVmWithoutHa(vms: readonly Resources["vm"][]): StepLink | undefined {
+  const off = vms.filter((v) => !isTemplate(v) && !haEnabled(v.spec));
+  const newest = off.reduce<(typeof off)[number] | undefined>(
+    (a, v) => (!a || v.id > a.id ? v : a),
+    undefined,
+  );
+  return newest && { to: `/vms/${encodeURIComponent(newest.name)}/edit`, name: newest.name };
+}
+
 /** 화면마다 처음 할 일(없는 화면은 소개와 움직임만) */
 export const GUIDE_STEPS: Record<string, readonly GuideStep[]> = {
   // 홈은 첫 걸음 카드가 같은 단계를 단추와 함께 보인다 — 두 벌 두지 않는다
@@ -127,7 +138,12 @@ export const GUIDE_STEPS: Record<string, readonly GuideStep[]> = {
   "backup-jobs": [BACKUP_JOB],
   "ha-groups": [
     step({ id: "haGroup", kind: "ha-group", done: (l) => l.some(any), to: "/ha-groups?create=1" }),
-    step({ id: "haVm", kind: "vm", done: (l) => l.some((v) => v.spec.ha === true), to: "/vms" }),
+    step({
+      id: "haVm",
+      kind: "vm",
+      done: (l) => l.some((v) => !isTemplate(v) && haEnabled(v.spec)),
+      to: newestVmWithoutHa,
+    }),
   ],
   "placement-rules": [
     step({
