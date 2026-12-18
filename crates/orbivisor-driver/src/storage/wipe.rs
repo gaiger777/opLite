@@ -5,7 +5,7 @@
 
 use std::fs::File;
 use std::io;
-use std::os::unix::fs::FileExt;
+use std::os::unix::fs::{FileExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -197,12 +197,22 @@ fn wipe_error(what: &str, path: &Path, e: io::Error) -> DriverError {
 pub(crate) async fn wipe_file(path: PathBuf, wipe: &Wipe) -> Result<u64, DriverError> {
     let wipe = wipe.clone();
     tokio::task::spawn_blocking(move || -> Result<u64, DriverError> {
+        // 심볼릭 링크를 따르지 않고(`O_NOFOLLOW`) 열어, 연 것이 보통 파일인지 `fstat`으로 본다 — 풀 디렉터리의 링크가 다른
+        // 파일·장치를 덮게 하지 않는다.
         let file = std::fs::OpenOptions::new()
             .read(true)
             .write(true)
+            .custom_flags(libc::O_NOFOLLOW)
             .open(&path)
             .map_err(|e| wipe_error("open", &path, e))?;
-        let len = file.metadata()?.len();
+        let meta = file.metadata()?;
+        if !meta.file_type().is_file() {
+            return Err(DriverError::InvalidSpec(format!(
+                "cannot wipe {}: not a regular file",
+                path.display()
+            )));
+        }
+        let len = meta.len();
         let progress = &wipe.progress;
         let mut bytes = 0;
         if wipe.encrypted {
@@ -348,6 +358,22 @@ mod tests {
         let seen = seen.lock().unwrap();
         assert_eq!(seen.last(), Some(&(len, len)));
         assert!(seen.windows(2).all(|w| w[0].0 <= w[1].0), "{seen:?}");
+    }
+
+    /// 볼륨 경로가 심볼릭 링크이거나 보통 파일이 아니면 지우지 않는다(링크가 가리키는 파일은 그대로).
+    #[tokio::test]
+    async fn links_and_non_files_are_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("other");
+        std::fs::write(&target, [0xab; 4096]).unwrap();
+        let link = dir.path().join("v.raw");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let wipe = Wipe::new(WipeMode::Zero, true);
+        assert!(wipe_file(link, &wipe).await.is_err());
+        assert_eq!(std::fs::read(&target).unwrap(), vec![0xab; 4096]);
+        let sub = dir.path().join("d");
+        std::fs::create_dir(&sub).unwrap();
+        assert!(wipe_file(sub, &wipe).await.is_err());
     }
 
     /// 암호화 볼륨은 `none`이어도 머리 구역(앞 16 MiB)을 덮고 그 뒤는 두며, 파일이 더 짧으면 그 길이까지다.

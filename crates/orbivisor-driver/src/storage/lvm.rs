@@ -26,6 +26,8 @@ use crate::error::DriverError;
 
 /// LVM 명령 하나를 기다리는 시간. 지나면 `Timeout`(일시 오류)이다.
 const LVM_TIMEOUT: Duration = Duration::from_secs(60);
+/// `zero` 지우기(계획 127-5) 뒤 thin pool 데이터 사용량의 한계(%). 넘을 것이면 쓰기 전에 거절한다.
+const WIPE_THIN_LIMIT_PERCENT: u128 = 90;
 
 /// LV 장치 노드가 놓이는 디렉터리(`/dev/{vg}/{lv}`)
 pub(super) const DEV: &str = "/dev";
@@ -834,8 +836,8 @@ impl Storage for LvmThinStorage {
     }
 
     /// 꺼져 있으면 켜고 장치에 지운다([`wipe::wipe_device`]). `zero`는 쓰이지 않은 블록에도 써서 thin pool의 새 블록을
-    /// 받으므로 thin pool에 그만큼 남은 공간이 없으면 쓰기 전에 거절한다(thin pool이 차면 다른 볼륨도 멈춘다 — `discard`를
-    /// 쓴다). thin 스냅샷 LV가 함께 가진 옛 블록은 덮지 않는다(지울 때 풀에 돌아갈 뿐).
+    /// 받으므로 다 쓴 뒤 thin pool 데이터 사용량이 [`WIPE_THIN_LIMIT_PERCENT`]를 넘으면 쓰기 전에 거절한다(thin pool이 차면
+    /// 다른 볼륨도 멈춘다 — `discard`를 쓴다). thin 스냅샷 LV가 함께 가진 옛 블록은 덮지 않는다(지울 때 풀에 돌아갈 뿐).
     async fn wipe_volume(
         &self,
         pool: &StoragePool,
@@ -848,11 +850,12 @@ impl Storage for LvmThinStorage {
         if wipe.mode == WipeMode::Zero {
             let tp = self.thin_pool(vg, thinpool).await?;
             let need = lv.size_bytes.saturating_sub(lv.used_bytes());
-            let free = tp.size_bytes.saturating_sub(tp.used_bytes());
-            if need > free {
+            let after = u128::from(tp.used_bytes()) + u128::from(need);
+            if after * 100 > u128::from(tp.size_bytes) * WIPE_THIN_LIMIT_PERCENT {
                 return Err(DriverError::InvalidSpec(format!(
-                    "zeroing volume {id} needs {need} free bytes in thin pool {vg}/{thinpool} \
-                     but only {free} are free; use discard"
+                    "zeroing volume {id} would fill thin pool {vg}/{thinpool} beyond \
+                     {WIPE_THIN_LIMIT_PERCENT}% ({after} of {} bytes); use discard",
+                    tp.size_bytes
                 )));
             }
         }
@@ -2928,8 +2931,8 @@ mod tests {
         );
     }
 
-    /// 계획 127-5: 꺼진 thin LV를 켜고 장치 전체를 0으로 덮는다. thin pool에 남은 공간(8 GiB의 75%)보다 쓰이지 않은
-    /// 부분이 크면 쓰기 전에 거절한다(`discard`는 공간이 들지 않는다).
+    /// 계획 127-5: 꺼진 thin LV를 켜고 장치 전체를 0으로 덮는다. 다 쓴 뒤 thin pool(8 GiB, 25% 사용) 사용량이 90%를
+    /// 넘을 것이면(5.5 GiB — 남은 6 GiB 안이어도) 쓰기 전에 거절한다(`discard`는 공간이 들지 않는다).
     #[tokio::test]
     async fn wipe_zeroes_the_thin_lv() {
         let (lvm, storage) = setup("/nonexistent/qemu-img");
@@ -2949,13 +2952,13 @@ mod tests {
         assert_eq!(lvm.taken().len(), 1);
 
         let big = Uuid::now_v7();
-        storage.create_volume(&p, big, 7 << 30, RAW).await.unwrap();
+        storage.create_volume(&p, big, 11 << 29, RAW).await.unwrap();
         lvm.set_active("vg0", &format!("opl-{big}"), false)
             .await
             .unwrap();
         lvm.taken();
         let err = storage.wipe_volume(&p, big, RAW, &zero).await.unwrap_err();
-        assert!(err.to_string().contains("use discard"), "{err}");
+        assert!(err.to_string().contains("beyond 90%"), "{err}");
         assert!(lvm.taken().is_empty());
 
         let gone = Uuid::now_v7();
