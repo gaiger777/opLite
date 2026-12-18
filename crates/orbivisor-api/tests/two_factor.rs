@@ -338,6 +338,8 @@ async fn a_pending_session_is_rejected_on_every_route() {
         "GET /health",
         "POST /cluster/join",
         "POST /auth/login/second-factor",
+        // 계획 127: 로그인 화면이 로그인 전에 읽는 경고문
+        "GET /auth/login-notice",
         // 계획 113: 백업 자료 경로는 세션이 아니라 세션 표(x-backup-ticket)로 인증한다
         "GET /backup-data/{id}",
         "POST /backup-data/{id}/keepalive",
