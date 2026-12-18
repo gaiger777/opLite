@@ -4160,6 +4160,26 @@
       "notEnough": "자리가 {{needed}}개 있어야 하는데 맞는 OSD가 있는 곳은 {{places}}개입니다",
       "osdConfirm": "노드 하나를 잃으면 데이터를 잃을 수 있음을 압니다",
       "osdConfirmNeeded": "장애 영역 OSD는 노드 하나로 데이터를 잃을 수 있음을 확인하세요."
+    },
+    "latency": "지연",
+    "recovery": {
+      "title": "복구",
+      "degraded": "사본 모자람 {{pct}}%",
+      "misplaced": "자리 옮김 {{pct}}%",
+      "unfound": "잃은 객체 {{n}}개",
+      "speed": "{{speed}}/초",
+      "eta": "약 {{time}} 남음"
+    },
+    "time": {
+      "s": "{{n}}초",
+      "m": "{{n}}분",
+      "hm": "{{h}}시간 {{m}}분"
+    },
+    "nodeLoss": {
+      "prefix": "노드 하나를 잃으면:",
+      "noRoom": "풀 {{pools}}: 사본을 다 둘 노드가 모자라 줄어든 채로 남습니다.",
+      "full": "{{host}} 노드를 잃으면 다시 맞춘 뒤 사용률이 약 {{pct}}%로 가득 참 경고에 닿습니다.",
+      "ok": "노드 하나를 잃어도 다시 맞출 자리가 있습니다({{host}} 노드를 잃으면 사용률 약 {{pct}}%)."
     }
   },
   "downloads": {

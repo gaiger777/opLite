@@ -385,6 +385,41 @@ it("shows the health, daemons, OSDs, placement groups and pools", async () => {
   expect(screen.queryByRole("button", { name: "Add monitor" })).not.toBeInTheDocument();
 });
 
+it("shows recovery with time left, OSD latency and what losing a node would do", async () => {
+  mockLists({ node: [NODE] });
+  const [first, ...rest] = CEPH_STATUS.osds;
+  ceph(
+    CEPH,
+    HttpResponse.json({
+      ...CEPH_STATUS,
+      osds: [{ ...first!, commit_latency_ms: 12, apply_latency_ms: 12 }, ...rest],
+      recovery: {
+        degraded_objects: 30,
+        degraded_total: 600,
+        misplaced_objects: 0,
+        misplaced_total: 600,
+        unfound_objects: 0,
+        recovering_bytes_per_sec: 2097152,
+        recovering_objects_per_sec: 1,
+      },
+    }),
+  );
+  renderPage(<CephPage />, { as: VIEWER });
+  expect(
+    await screen.findByText("5.0% degraded · 0.0% misplaced · 2 MiB/s · about 30s left"),
+  ).toBeInTheDocument();
+  expect(screen.getByRole("meter", { name: "Recovery" })).toHaveAttribute("aria-valuenow", "95");
+  const osds = screen.getByRole("table", { name: "OSDs: 3 up, 3 in, 4 total on 2 hosts" });
+  expect(within(osds).getByText("osd.2").closest("tr")).toHaveTextContent(
+    "1 GiB / 20 GiB (5%)12 ms",
+  );
+  expect(
+    screen.getByText(
+      "If one node is lost: pools .mgr, vmpool stay degraded because too few nodes are left for all copies.",
+    ),
+  ).toBeInTheDocument();
+});
+
 it("warns when the status is old and says when it cannot be read at all", async () => {
   mockLists({ node: [NODE] });
   ceph(CEPH, HttpResponse.json({ ...CEPH_STATUS, stale: true, error: "no monitor answered" }));

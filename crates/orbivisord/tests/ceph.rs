@@ -16,7 +16,7 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use common::Daemon;
-use orbivisor_driver::ceph::json::parse_pg_ls;
+use orbivisor_driver::ceph::json::{parse_osd_perf, parse_pg_ls};
 use orbivisor_driver::ceph::{
     LSBLK_COLUMNS, ReportInput, parse_lsblk, parse_mgr_dump, parse_pg_stat, parse_pool_ls,
     parse_version, parse_volume_list, report,
@@ -206,6 +206,9 @@ fn check_real_outputs(loop_dev: &str) {
     let df = ceph_json(&["df"]);
     let metadata = ceph_json(&["osd", "metadata"]);
     let pool_ls = ceph_json(&["osd", "pool", "ls", "detail"]);
+    // 계획 130-5: OSD 지연(mgr가 모으기 전이면 비어 있을 수 있어 모양만 본다)
+    let osd_perf = ceph_json(&["osd", "perf"]);
+    parse_osd_perf(&osd_perf).unwrap();
     let input = ReportInput {
         status: &status,
         quorum_status: &quorum,
@@ -215,6 +218,7 @@ fn check_real_outputs(loop_dev: &str) {
         df: &df,
         osd_metadata: &metadata,
         pool_ls: &pool_ls,
+        osd_perf: Some(&osd_perf),
     };
     let r = report(&input, &[("vmpool".into(), "vmpool".into())]).unwrap();
     assert_eq!(r.quorum, ["node1"], "{r:?}");
@@ -481,6 +485,79 @@ async fn orbivisord_sets_up_ceph_and_runs_a_vm_on_its_pool() {
     assert_eq!(pool["orbivisor_pool"], "vmpool", "{status}");
 
     check_real_outputs(&osd_loop.dev);
+
+    // 계획 130-4: 저장 정책. OSD 셋(한 노드라 장애 영역 osd — 시험용)에 이레이저 코딩 2+1 풀을 만들면 데이터 풀
+    // ecpool-data(프로필 opl-ec-2-1-osd-CLASS, 덮어쓰기 켬)에 이미지 데이터가 간다.
+    let third_loop = Loop::new(&d.path("osd3.img"), false);
+    d.ctl(&["ceph", "osd", "add", "node1", &third_loop.dev])
+        .await
+        .unwrap();
+    let status = d.ctl_json(&["ceph", "status"]).await;
+    let class = status["osds"][0]["class"].as_str().unwrap().to_string();
+    let (status, body) = refused(
+        &c,
+        "/ceph/pools",
+        json!({ "name": "ecpool", "policy": { "ec": { "k": 2, "m": 1 } } }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let out = d
+        .ctl(&[
+            "ceph",
+            "pool",
+            "create",
+            "ecpool",
+            "--ec",
+            "2+1",
+            "--device-class",
+            &class,
+            "--failure-domain",
+            "osd",
+        ])
+        .await
+        .unwrap();
+    assert!(out.contains("storage pool ecpool"), "{out}");
+    let detail = parse_pool_ls(&ceph_json(&["osd", "pool", "ls", "detail"])).unwrap();
+    let data = detail.iter().find(|p| p.name == "ecpool-data").unwrap();
+    let profile = format!("opl-ec-2-1-osd-{class}");
+    assert_eq!(
+        data.erasure_code_profile.as_deref(),
+        Some(profile.as_str()),
+        "{detail:?}"
+    );
+    assert_eq!(data.orbivisor_pool.as_deref(), Some("ecpool"), "{detail:?}");
+    let rule = format!("opl-rep-{class}-osd");
+    let meta_rule = String::from_utf8(run(
+        "ceph",
+        &[
+            "--connect-timeout",
+            "10",
+            "osd",
+            "pool",
+            "get",
+            "ecpool",
+            "crush_rule",
+        ],
+    ))
+    .unwrap();
+    assert!(meta_rule.contains(&rule), "{meta_rule}");
+    wait_for("pool ecpool ready on node1", SLOW_WAIT, || async {
+        let node = c.get("/nodes/node1").await.unwrap();
+        node["status"]["pools"]["ecpool"]["ready"] == true
+    })
+    .await;
+    d.ctl(&[
+        "volume", "create", "ecroot", "--pool", "ecpool", "--size", "64M", "--format", "raw",
+    ])
+    .await
+    .unwrap();
+    let volume = c.get("/volumes/ecroot").await.unwrap();
+    let image = format!("ecpool/opl-{}", volume["id"].as_str().unwrap());
+    let info = String::from_utf8(run("rbd", &["info", &image, "--format", "json"])).unwrap();
+    assert!(info.contains("\"data_pool\":\"ecpool-data\""), "{info}");
+    d.ctl(&["volume", "delete", "ecroot"]).await.unwrap();
+    d.ctl(&["pool", "delete", "ecpool"]).await.unwrap();
+
     d.ctl(&["pool", "delete", "vmpool"]).await.unwrap();
     d.stop();
 }

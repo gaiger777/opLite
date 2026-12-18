@@ -905,15 +905,15 @@ async fn the_status_is_read_from_a_monitor_and_cached() {
         .find(|p| p["name"] == "vmpool")
         .unwrap();
     assert_eq!(pool["orbivisor_pool"], "vms");
-    assert_eq!(c.fake.calls().len(), 8);
+    assert_eq!(c.fake.calls().len(), 9);
 
     // 잠깐 둔 것을 돌려준다. `refresh`면 새로 읽는다.
     let (status, _) = viewer.get("/ceph/status").await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(c.fake.calls().len(), 8);
+    assert_eq!(c.fake.calls().len(), 9);
     let (status, _) = viewer.get("/ceph/status?refresh=true").await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(c.fake.calls().len(), 16);
+    assert_eq!(c.fake.calls().len(), 18);
 
     // 지금 읽지 못하면 마지막 보고서를 `stale`로 준다.
     c.fake.reply(
@@ -957,7 +957,7 @@ async fn the_status_is_read_from_a_monitor_and_cached() {
     assert_eq!(c.fake.calls().len(), before);
     let (status, body) = other.get("/ceph/status?refresh=true").await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(c.fake.calls().len(), before + 8);
+    assert_eq!(c.fake.calls().len(), before + 9);
     // 그 뒤 실패하면 잠깐 동안 마지막 보고서를 `stale`로 준다(다시 읽지 않는다).
     c.fake.reply(
         "ceph --connect-timeout 10 osd tree",
@@ -975,7 +975,7 @@ async fn the_status_is_read_from_a_monitor_and_cached() {
         (StatusCode::OK, &json!(true)),
         "{body}"
     );
-    assert_eq!(c.fake.calls().len(), before + 16);
+    assert_eq!(c.fake.calls().len(), before + 18);
 }
 
 /// 클라이언트 꾸러미 설치: 위트니스는 거절한다.
