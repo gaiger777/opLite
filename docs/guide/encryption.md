@@ -1,7 +1,7 @@
 # 디스크 암호화
 
 VM 디스크와 vTPM 상태를 LUKS로 암호화하고, 디스크 키를 **키 공급자**의 키로 감싸 둔다(계획 103). 암호화 VM도 켜기·라이브
-이주·HA·스냅샷·복제·백업·복원·클론이 그대로 된다. 처음 보는 사람은 [README](../../README.md)의 빠른 시작부터. 설계는
+마이그레이션·HA·스냅샷·복제·백업·복원·클론이 그대로 된다. 처음 보는 사람은 [README](../../README.md)의 빠른 시작부터. 설계는
 [디스크 암호화 설계](../superpowers/specs/2026-12-14-disk-encryption-design.md).
 
 - [무엇을 막고 무엇을 막지 않나](#무엇을-막고-무엇을-막지-않나)
@@ -31,7 +31,7 @@ orbivisorctl key-provider list                      # NAME KIND DEFAULT KEK READ
 - **막는다**: 저장 매체를 가져간 사람이 VM 데이터를 읽기 — 떼어 간 노드 디스크, NFS 공유·SAN LUN·Ceph 풀, 풀 백업 파일,
   Raft DB 사본. 볼륨 파일·장치에는 LUKS 암호문만 있고, 디스크 키(DEK)는 감싼 꼴로만 Raft에 있다.
 - **막지 않는다**: 켜진 노드의 root(QEMU 메모리에 풀린 키가 있다 — 기밀 VM은 보안 로드맵 6번), 게스트 안의 공격, 웹·API의
-  권한을 가진 사람(평문 OVF 내보내기는 `vm.export` 권한으로 된다 — 감사 기록에 "plaintext export of encrypted VM").
+  권한을 가진 사람(평문 OVF 내보내기는 `vm.export` 권한으로 된다 — 감사 로그에 "plaintext export of encrypted VM").
 - **내장 공급자의 한계**: 내장 공급자의 KEK는 각 노드의 `{data_dir}/keys/<kek_id>.key`(0600 root)에 있다. 노드 디스크 **하나를
   통째로** 가져가면 KEK와 감싼 DEK(Raft DB)가 함께 있어 풀 수 있다. 그래서 내장 공급자는 "공유 스토리지·백업·떨어진 디스크"를
   지킨다. 노드 디스크까지 지키려면 KMIP 공급자(KEK는 노드 메모리에만)를 쓴다. KEK를 TPM에 봉인하기는 보안 로드맵 5번(호스트 신뢰).
@@ -49,7 +49,7 @@ orbivisorctl key-provider list                      # NAME KIND DEFAULT KEK READ
 ## 키 공급자: 내장과 KMIP
 
 공급자는 여럿 둘 수 있고 하나가 **기본**이다(첫 공급자는 늘 기본). 암호화를 청하며 공급자를 말하지 않으면 기본을 쓴다.
-보기는 루트 `cluster.read`, 만들기·기본 바꾸기·회전·복원·지우기는 `cluster.admin`이고 모두 감사 기록에 남는다. 모든 노드가
+보기는 루트 `cluster.read`, 만들기·기본 바꾸기·회전·복원·지우기는 `cluster.admin`이고 모두 감사 로그에 남는다. 모든 노드가
 기능 `disk-encryption`을 알 때만 만들 수 있다(409 `cluster_upgrading`).
 
 | | 내장(builtin) | KMIP |
@@ -172,13 +172,13 @@ orbivisorctl vm decrypt db [--no-wait]                    # Task vm-decrypt
 
 | 동작 | 암호화 VM·볼륨에서 |
 |---|---|
-| 켜기·라이브 이주·HA·로컬 디스크 이주 | 된다. 받는 노드가 스스로 DEK를 푼다. 배치기·HA·균형 조정은 KEK가 없는 노드를 거른다 |
+| 켜기·라이브 마이그레이션·HA·로컬 디스크 마이그레이션 | 된다. 받는 노드가 스스로 DEK를 푼다. 배치기·HA·최적 배치는 KEK가 없는 노드를 거른다 |
 | 스냅샷(메모리 포함)·되돌리기·볼륨 늘리기 | 된다(qcow2 내부 스냅샷은 암호화된 이미지 안, 블록 풀은 장치 스냅샷) |
 | 로컬 디스크 복제(HA·DR 안 클러스터) | 된다. 받는 쪽 볼륨이 같은 DEK |
 | 클론·템플릿 배포 | 된다. 파일 풀은 원본 공급자로 새 DEK, 블록 풀 원래 클론은 바탕 볼륨의 키를 함께 쓴다(`shared_from`). 평문 템플릿에서 암호화 클론을 청하는 길은 아직 없다(클론은 원본을 따른다) |
 | **블록 풀로 복사·가져오기** | **안 된다** — LVM-thin·공유 LVM·ZFS·RBD를 대상으로 하는 암호화 볼륨의 복사·전체 복사 클론·풀 백업 복원·백엔드 사이 복사는 거절한다(평문으로 쓰지 않게). 파일 풀(dir·NFS)을 대상으로 쓴다. `vm encrypt|decrypt`는 모든 풀에서 된다 |
 | 다른 클러스터로 옮기기(fleet) | 받는 클러스터의 기본 공급자로 새 DEK(없으면 409 `no_key_provider`). **vTPM이 있는 암호화 VM은 안 된다**(409 `vtpm_encrypted`) |
-| OVF/VMDK 내보내기 | 평문을 만든다(`vm.export`, 감사 기록에 표시) |
+| OVF/VMDK 내보내기 | 평문을 만든다(`vm.export`, 감사 로그에 표시) |
 | 실행 중 저장소 백업·복제의 옛 블록 사본 | 노드 tmpfs(메모리)에 둔다 — 디스크에 평문을 쓰지 않는 대신 메모리를 쓴다 |
 
 ## 백업과 복원

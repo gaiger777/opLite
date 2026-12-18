@@ -71,11 +71,11 @@
       },
       "selinux": {
         "title": "SELinux enforcing",
-        "fix": "노드의 /etc/selinux/config에 SELINUX=enforcing을 두고 다시 시작합니다(Debian·Ubuntu는 AppArmor)."
+        "fix": "노드의 /etc/selinux/config에 SELINUX=enforcing을 두고 재부팅합니다(Debian·Ubuntu는 AppArmor)."
       },
       "qemu-seccomp": {
         "title": "QEMU seccomp 샌드박스",
-        "fix": "노드의 [hypervisor] 설정에서 QEMU seccomp 샌드박스를 다시 켜고 orbivisord를 다시 시작합니다."
+        "fix": "노드의 [hypervisor] 설정에서 QEMU seccomp 샌드박스를 다시 켜고 orbivisord를 재시작합니다."
       },
       "qemu-user": {
         "title": "QEMU를 root 아닌 사용자로",
@@ -95,7 +95,7 @@
       },
       "cpu-vulnerabilities": {
         "title": "CPU 취약점 막음",
-        "fix": "노드의 커널과 CPU 마이크로코드를 업데이트하고 다시 시작합니다."
+        "fix": "노드의 커널과 CPU 마이크로코드를 업데이트하고 재부팅합니다."
       },
       "host-secure-boot": {
         "title": "노드 Secure Boot",

@@ -368,7 +368,7 @@
         "fold": "Removed duplicate alert rule {{key}} — a default rule covers it"
       },
       "placement": {
-        "move": "Automatic move by the balancer — VM {{key}}"
+        "move": "Automatic move by optimal placement — VM {{key}}"
       },
       "cpu": {
         "baseline": "Cluster CPU baseline changed ({{key}})"

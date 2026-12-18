@@ -831,7 +831,7 @@
         "when": "Bring the node back or free resources and automatic balancing fixes it."
       },
       "pinned": {
-        "what": "Automatic balancing (the balancer) moves VMs from busy to quiet nodes when the load difference between nodes grows. This VM is excluded.",
+        "what": "Optimal placement moves VMs from busy to quiet nodes when the load difference between nodes grows. This VM is excluded.",
         "diagram": "placement"
       },
       "linkedClone": {
@@ -914,12 +914,12 @@
         "what": "(Advanced) How far vCPUs can be raised without turning the VM off.",
         "how": "At start the VM gets this many CPU slots with only the current count switched on. Raising vCPUs later in the editor adds them immediately.",
         "when": "For VMs that must get more CPU without downtime. Usually left empty.",
-        "caution": "x86_64 nodes only. A change applies from the next start."
+        "caution": "x86_64 nodes only. On a running VM a change applies at the next power cycle (Reboot, or Stop and Start)."
       },
       "maxMemory": {
         "what": "(Advanced) How far memory can be raised without turning the VM off.",
         "how": "The VM starts with room to grow to this size (virtio-mem); raising memory in the editor adds it immediately.",
-        "caution": "Linux guests only. A change applies from the next start."
+        "caution": "Linux guests only. On a running VM a change applies at the next power cycle (Reboot, or Stop and Start)."
       },
       "firmware": {
         "what": "The first program (firmware) that runs when the VM starts.",
@@ -946,7 +946,7 @@
         "example": "Database 100, web servers 50 → the database starts first."
       },
       "pinned": {
-        "what": "Automatic balancing moves VMs to quieter nodes when the load difference between nodes grows. This excludes the VM.",
+        "what": "Optimal placement moves VMs to quieter nodes when the load difference between nodes grows. This excludes the VM.",
         "when": "VMs whose licence is tied to a node, or that can't tolerate even a brief pause.",
         "diagram": "placement"
       },
@@ -1061,7 +1061,7 @@
       },
       "placement": {
         "what": "Decides the node the VM runs on.",
-        "how": "Automatic: when it starts, the server picks a node by free memory, CPU and placement rules. Node: keeps it on that node (pinned, HA and the balancer do not move it either). Failure zone: only nodes in that zone (the zone label).",
+        "how": "Automatic: when it starts, the server picks a node by free memory, CPU and placement rules. Node: keeps it on that node (pinned, HA and optimal placement do not move it either). Failure zone: only nodes in that zone (the zone label).",
         "when": "Usually automatic. Pick only for a node or zone with a particular device or license."
       }
     },
@@ -1300,20 +1300,20 @@
     },
     "placement": {
       "page": {
-        "what": "Optimal placement shows the node load and the balancer that evens it out between nodes.",
-        "how": "Nodes send their CPU and memory load every 5 seconds. Every 5 minutes the balancer measures the load difference between nodes and, above the move threshold, works out which VMs to move where. It first moves VMs that break a 'hard' rule to a place that fits, and no move may break a 'hard' rule or add 'if possible' penalties.",
+        "what": "Optimal placement evens out load between nodes (recommending VM moves or making them) and shows the current node load.",
+        "how": "Nodes send their CPU and memory load every 5 seconds. Every 5 minutes optimal placement measures the load difference between nodes and, above the move threshold, works out which VMs to move where. It first moves VMs that break a 'hard' rule to a place that fits, and no move may break a 'hard' rule or add 'if possible' penalties.",
         "when": "When load piles up on a few nodes. Start with 'Recommend', check the suggestions, then switch to 'Automatic'.",
         "diagram": "placement",
         "caution": "Moves are live migrations and use the network while memory is copied."
       },
       "mode": {
-        "what": "How much the balancer acts by itself.",
+        "what": "How much optimal placement acts by itself.",
         "how": "Off: moves nothing (choosing a node for a VM start still looks at load).\nRecommend: only suggests moves; a person presses Apply.\nAutomatic: makes up to two moves at a time by itself.",
         "when": "Start with Recommend."
       },
       "policy": {
         "what": "How load is shared out.",
-        "how": "Balance: spread load evenly over all nodes.\nPack: VMs being started go to the fullest node that still fits. Running VMs are not gathered, so use Drain node to empty a node. With this policy the balancer only fixes rule violations.",
+        "how": "Balance: spread load evenly over all nodes.\nPack: VMs being started go to the fullest node that still fits. Running VMs are not gathered, so use Drain node to empty a node. With this policy optimal placement only fixes rule violations.",
         "when": "Usually Balance."
       },
       "threshold": {

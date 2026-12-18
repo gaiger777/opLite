@@ -144,7 +144,7 @@ orbivisorctl network list
 - **바깥 LAN DHCP와 함께.** bridge 영역의 물리 LAN에 이미 DHCP 서버가 있어도 된다. 내장 DHCP NIC는 nftables의 **DHCP 가드**(`udp dport
   67 drop`)가 게스트의 DHCP 요청을 브리지로 넘기지 않으므로 바깥 서버는 그 요청을 보지 못하고 내장 답만 받는다. 서브넷이 없는 NIC
   (관리 안 함)와 고정 서브넷 NIC는 가드가 없어 바깥 DHCP를 지금처럼 쓴다.
-- **수명.** VM 켜기·멈춤·이주·NIC 핫플러그·서브넷 바꾸기마다 대상을 다시 셈하고 60초마다 다시 맞춘다. tap을 만든 직후 에이전트를 깨우므로
+- **수명.** VM 켜기·멈춤·마이그레이션·NIC 핫플러그·서브넷 바꾸기마다 대상을 다시 셈하고 60초마다 다시 맞춘다. tap을 만든 직후 에이전트를 깨우므로
   게스트의 첫 DHCP를 놓치지 않는다. VM을 껐다 켜거나 다른 노드로 옮겨도 같은 주소다.
 - **노드 요구와 상태.** Linux 노드만(`AF_PACKET`) — 노드는 기능 `kernel-dhcp`를 알리고, 스케줄러는 내장 DHCP NIC가 있는 VM을 그 노드에만
   둔다(아니면 409 `no_node`, 까닭 `kernel_dhcp_unsupported` — macOS 노드·옛 노드). `node get`의 `status.dhcp`는 `{serving: 답하는 tap 수,
@@ -688,7 +688,7 @@ refresh_secs = 60             # 에이전트가 다시 맞추는 간격
 `SdnSpec.auto`가 있으면 **리더의 SDN 자동 관리자**(`SdnAutoKeeper`)가 손 명령 없이 OVN을 세우고 맞춘다(Proxmox VE가 8.1부터 SDN 꾸러미를
 기본으로 까는 것과 같은 방향 — 다만 OVN 제어 평면까지 Orbivisor가 맡는다). 자동 관리자는 Raft의 `Sdn`·노드·Task가 바뀌면(2초 모아)
 그리고 30초마다 깨어, 순수 판단(`orbivisor_types::sdn::auto::plan`)이 고른 일을 손 명령과 **같은 Task**(`sdn-init`·`sdn-central-add`·
-`sdn-central-remove`·`sdn-chassis-install` — 같은 검사·같은 409)로 만든다. 감사 기록은 `system`의 `sdn.auto` 줄이다.
+`sdn-central-remove`·`sdn-chassis-install` — 같은 검사·같은 409)로 만든다. 감사 로그는 `system`의 `sdn.auto` 줄이다.
 
 **새 클러스터는 켜진 채로.** `orbivisorctl cluster init`은 기본으로 SDN을 켠다 — 첫 노드에 `Sdn{lockdown: true, auto: 기본값}`과 OVN 전용 CA를
 같은 init에서 만들고, 자동 관리자가 곧 그 노드에 첫 중앙을 세운다. 출력 끝 줄이 결과를 말한다:
@@ -1688,7 +1688,7 @@ API는 Raft만 쓰고 OVN을 부르지 않는다. **리더의 `OvnSync`**가 Raf
 
 - **주인 표시.** Orbivisor가 만든 NB 행은 `external_ids:orbivisor:cluster=<클러스터 태그>`를 갖고, OvnSync는 그런 행만 바꾸고
   지운다. 관리자가 `ovn-nbctl`로 만든 행은 남는다.
-- **펜싱.** 쓰기마다 NB_Global의 토큰 `"<Raft 임기>:<인덱스>"`를 `wait`으로 확인하고 올린다. 더 큰 임기의 토큰을 본 옛 리더는
+- **강제 차단.** 쓰기마다 NB_Global의 토큰 `"<Raft 임기>:<인덱스>"`를 `wait`으로 확인하고 올린다. 더 큰 임기의 토큰을 본 옛 리더는
   쓰지 않는다. 그래서 리더가 바뀌는 순간에도 낡은 상태가 새 리더의 쓰기를 덮지 못한다.
 - **동기화 보기.** `sdn status`의 `sync`(임기·인덱스·시각·오류, `nb_cfg`와 chassis가 따라잡았는지 — "caught up"이면 모든
   chassis가 반영함), 웹 SDN 보기의 "마지막 동기화".

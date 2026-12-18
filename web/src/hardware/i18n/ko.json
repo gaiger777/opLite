@@ -57,7 +57,7 @@
     "alertFor": "{{id}} 부품 경보 만들기",
     "empty": "찾은 부품이 없습니다. 센서가 없는 기계(VM 등)라면 BMC를 설정하세요.",
     "events": "최근 하드웨어 이벤트",
-    "noEvents": "최근 이벤트가 없습니다. 노드가 다시 시작하면 비어 시작합니다.",
+    "noEvents": "최근 이벤트가 없습니다. 노드가 재시작하면 비어 시작합니다.",
     "bmc": {
       "open": "BMC 설정",
       "title": "{{name}}의 BMC 설정",
@@ -67,10 +67,10 @@
         "none": "없음",
         "redfish": "Redfish",
         "ipmi": "IPMI",
-        "from_fence": "펜싱 설정 사용"
+        "from_fence": "강제 차단 설정 사용"
       },
       "fromFenceWarn": "전원 권한이 있는 계정으로 센서를 읽습니다 — 읽기 전용 계정을 권합니다.",
-      "fromFenceMethod": "지금은 펜싱의 {{kind}} 방법을 씁니다.",
+      "fromFenceMethod": "지금은 강제 차단의 {{kind}} 방법을 씁니다.",
       "passwordSaved": "저장됨 — 바꿀 때만 입력",
       "passwordHelp": "비워 두면 저장된 비밀번호를 그대로 둡니다.",
       "passwordAgain": "방법·주소·사용자를 바꿨으니 비밀번호를 다시 넣으세요.",

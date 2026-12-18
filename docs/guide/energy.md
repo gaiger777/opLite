@@ -45,7 +45,7 @@ orbivisorctl node standby svc04 --dry-run        # 손 대기의 판정만
 
 - **기능 셋.** 모든 노드가 이 판이어야 쓴다 — 아니면 **409** `cluster_upgrading`.
   - `power-metrics`: 표본의 전력 칸, `NodeStatus.power`, 기록(`metrics/power/`), `GET /energy*`, `node hardware set --power-…`, 탄소 설정, 경보 지표 `power_w`.
-  - `dpm`: 노드 전원 관리 설정(`NodePower`), DPM 설정, 대기·깨우기 Task, 펜싱 명령 방법의 `on` 칸, 경보 `node_wake_failed`, 리더 전원 관리자.
+  - `dpm`: 노드 전원 관리 설정(`NodePower`), DPM 설정, 대기·깨우기 Task, 강제 차단 명령 방법의 `on` 칸, 경보 `node_wake_failed`, 리더 전원 관리자.
   - `usage-energy`: 계량 장부의 kWh·탄소 칸, 사용량 응답 칸, 내보내기 `include=energy`.
 - **기능을 쓰지 않는 클러스터는 그대로다.** 전력 원천이 없고 탄소 설정이 없고 DPM이 `off`(기본)면 Raft 바이트·기존 RRD 파일·계량 내보내기 바이트·웹 요청이
   계획 93 앞과 같다.
@@ -125,7 +125,7 @@ orbivisorctl pdu list                  # 읽힘·콘센트 수·제어·오류
 - **보안.** SNMP는 v3 authPriv만 기본이다(인증 SHA-256·384·512, 암호 AES-128 — noAuth·DES 없음, 비밀번호 8자 이상). v2c 커뮤니티나 SHA-1은 `--allow-legacy`를 함께
   줄 때만 받고 보안 점검 `pdu-legacy`가 경고한다. Redfish는 HTTPS만이고 인증서 SHA-256 지문을 고정한다(지문이 다르면 TLS 안에서 끊어 Basic 자격 증명을 보내지
   않는다, 리다이렉트 따르지 않음, 답 1 MiB·10초). 지문 없이 더하면 **409** `untrusted_certificate`(`details.fingerprint`)로 알려 준다. 읽기 계정은 읽기 전용을 권한다.
-  비밀번호는 BMC·펜싱 자격 증명과 같이 Raft에만 있고(데이터 디렉터리 0700) 응답·watch·감사·로그에 없다(`has_password`만). 빠진 비밀번호는 같은 곳(프로토콜·주소·판·
+  비밀번호는 BMC·강제 차단 자격 증명과 같이 Raft에만 있고(데이터 디렉터리 0700) 응답·watch·감사·로그에 없다(`has_password`만). 빠진 비밀번호는 같은 곳(프로토콜·주소·판·
   인증·지문·사용자)일 때만 저장된 것을 쓴다 — 주소를 바꾸면 다시 줘야 한다(**400** `password_required`, 저장된 비밀을 다른 곳으로 보내지 못하게). 주소는 호스트[:포트]만
   받는다(URL·경로·사용자 정보 없음). PDU는 읽기도 `cluster.admin`이다. 시험·지문 재기는 PDU·주소마다 5초에 한 번(**429** `rate_limited`). SNMP 비밀번호는 명령 인자로
   넘기지 않는다(외부 `snmpget`을 쓰지 않는 내장 클라이언트).
@@ -256,7 +256,7 @@ orbivisorctl node power-settings delete svc04                    # 끄는·대�
 ```
 
 - `wake`(1~3개, 앞에서부터): `wol{mac, iface?}`(`iface`는 대기에 들어갈 때 WoL을 켤 이 노드의 포트 — 없으면 MAC으로 찾음), `bmc`(하드웨어 감시의 BMC, 없으면
-  펜싱의 첫 Redfish·IPMI 방법 — 둘 다 없으면 400), `command{on, status}`(리더 노드에서 `/bin/sh -c`, 펜싱 명령 방법과 같은 환경 변수, `status`는 첫 줄에
+  강제 차단의 첫 Redfish·IPMI 방법 — 둘 다 없으면 400), `command{on, status}`(리더 노드에서 `/bin/sh -c`, 강제 차단 명령 방법과 같은 환경 변수, `status`는 첫 줄에
   `on`·`off`). 같은 방법 둘·잘못된 MAC(0·FF·멀티캐스트)·제어 문자·1024바이트 넘는 명령은 400.
 - `dpm`: `auto`(조건이 맞으면 후보, 기본) | `exclude`(DPM이 끄지 않음 — 손 대기는 됨). `standby_w`: 대기 중 전력 0~200 W(기본 0 — 재지 못하므로 모름은 0).
 - **깨우기 방법을 바꾸면 깨우기 시험 기록(`wake_verified`)이 지워진다** — 다시 시험해야 auto가 끈다.
@@ -327,8 +327,8 @@ orbivisorctl node power-settings delete svc04                    # 끄는·대�
   (IPv4 먼저, IPv6는 `ff02::1`, 링크 로컬은 쓰지 않음). 같은 서브넷 노드가 없으면 이 방법은 실패한다("no awake node shares a subnet …"). 태그 VLAN이면
   보내는 노드도 그 VLAN에 주소가 있어야 한다. WoL은 닿았는지 알 수 없어 방법마다 5분 기다린다.
 - **BMC 계정.** `bmc` 방법은 리더가 BMC에 켜기를 보낸다(Redfish `ComputerSystem.Reset` `On`, BMC가 `On`을 모르면 `PushPowerButton`, IPMI `chassis power on`).
-  **펜싱의 첫 Redfish·IPMI 방법(전원 권한이 있는 계정)을 먼저 쓰고**, 펜싱이 없을 때만 하드웨어 감시의 BMC 설정을 쓴다 — [하드웨어 감시](hardware.md#bmc-연결)가
-  권하는 읽기 전용 계정(Redfish `ReadOnly`, IPMI `USER`)은 전원을 켤 수 없으니, 펜싱이 없으면 전원 권한이 있는 계정으로 두고 깨우기 시험으로 확인한다.
+  **강제 차단의 첫 Redfish·IPMI 방법(전원 권한이 있는 계정)을 먼저 쓰고**, 강제 차단이 없을 때만 하드웨어 감시의 BMC 설정을 쓴다 — [하드웨어 감시](hardware.md#bmc-연결)가
+  권하는 읽기 전용 계정(Redfish `ReadOnly`, IPMI `USER`)은 전원을 켤 수 없으니, 강제 차단이 없으면 전원 권한이 있는 계정으로 두고 깨우기 시험으로 확인한다.
   리더가 BMC 관리망에 닿아야 한다.
 - **명령.** `command{on, status}`는 리더 노드에서 돈다(PDU·스마트 콘센트 스크립트 등). 0이 아닌 종료는 실패다.
 - **PDU 콘센트.** `pdu`는 [스마트 PDU](#스마트-pdu)의 콘센트를 대기에 들어갈 때 끄고 깨울 때 끄고 켠다(쓰기 계정·BIOS AC 복구 켜짐이 있어야).

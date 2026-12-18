@@ -92,7 +92,7 @@ it("fills the dictionary with the failure values", async () => {
     params: { pool: "local", node: "svc02", need_bytes: "21474836480", free_bytes: "3221225472" },
   });
   const text = failureText(task, i18n.t)!;
-  expect(text.title).toBe("노드 svc02의 저장소 풀 local에 공간이 모자랍니다.");
+  expect(text.title).toBe("노드 svc02의 스토리지 풀 local에 공간이 모자랍니다.");
   expect(text.cause).toBe("필요한 공간은 20 GiB인데 남은 공간은 3 GiB입니다.");
   expect(text.fix).toHaveLength(1);
   expect(failureTitle(task, i18n.t)).toBe(text.title);

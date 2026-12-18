@@ -256,7 +256,7 @@ it("blocks the recommendations layer when the balancer is off", async () => {
   await waitFor(() =>
     expect(screen.getByRole("checkbox", { name: "Recommendations" })).toBeDisabled(),
   );
-  expect(screen.getByText("(the balancer is off)")).toBeVisible();
+  expect(screen.getByText("(optimal placement is off)")).toBeVisible();
 });
 
 it("opens the node drawer with its VMs and node actions, then a VM drawer with Migrate", async () => {

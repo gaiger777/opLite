@@ -34,15 +34,15 @@ it("says which VMs break the rule and where they would move", () => {
   expect(
     screen.getByText("4 of 4 picked VMs break this rule on their node now (1 can move)."),
   ).toBeInTheDocument();
-  expect(screen.getByText("web1 · svc01 → svc02 (the balancer moves it)")).toBeInTheDocument();
+  expect(screen.getByText("web1 · svc01 → svc02 (optimal placement moves it)")).toBeInTheDocument();
   expect(
-    screen.getByText("web2 · svc01 — stays: pinned (the balancer does not move it)."),
+    screen.getByText("web2 · svc01 — stays: pinned (optimal placement does not move it)."),
   ).toBeInTheDocument();
   expect(screen.getByText(/web3 · svc01 — stopped/)).toBeInTheDocument();
   expect(
     screen.getByText(/web4 · svc01 — a preferred rule only adds a penalty/),
   ).toBeInTheDocument();
-  expect(screen.getByText(/the balancer live-migrates them/)).toBeInTheDocument();
+  expect(screen.getByText(/optimal placement live-migrates them/)).toBeInTheDocument();
   expect(screen.getByText("1 VM you cannot see also breaks this rule.")).toBeInTheDocument();
 });
 

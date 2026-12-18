@@ -41,7 +41,7 @@ orbivisorctl settings lockdown off                        # 노드를 처음 상
 
 ## 잠금 모드
 
-설정은 클러스터에 하나(`SettingsSpec.lockdown`)다 — 새 노드가 합류하면 저절로 잠긴다. 바꾸기는 `cluster.admin`이고 감사 기록에
+설정은 클러스터에 하나(`SettingsSpec.lockdown`)다 — 새 노드가 합류하면 저절로 잠긴다. 바꾸기는 `cluster.admin`이고 감사 로그에
 `settings lockdown mode=… except=[…]`로 남는다. 모든 노드(위트니스 포함)가 기능 `lockdown`을 알 때만 `off`가 아닌 값을 받는다
 (409 `feature_unavailable`).
 
@@ -154,10 +154,10 @@ VM 스펙 `hardened: true`(거짓이면 쓰지 않는다 — 옛 노드도 VM을
 `cluster_upgrading`). 정책은 코드의 표로 고정이다(사용자 정의 프로필 없음).
 
 - **요구**(만들기·바꾸기 모두, 400 `hardened_requires`, `details.missing`에 고칠 칸 모두): `firmware: uefi`·`secure_boot`·`tpm`·
-  `encryption`(암호화 VM — 디스크는 모두 암호화 볼륨). **막음**: GPU 통과(`gpus` — 장치를 통째로 넘기고 이주가 안 됨). 강화 VM에서
+  `encryption`(암호화 VM — 디스크는 모두 암호화 볼륨). **막음**: GPU 통과(`gpus` — 장치를 통째로 넘기고 마이그레이션이 안 됨). 강화 VM에서
   이 칸을 끄는 바꾸기도 400이다 — 먼저 `hardened`를 끈다. `vm decrypt`도 400.
 - **배치**: 강화 노드에만 놓는다 — QEMU seccomp 켜짐, QEMU 사용자가 있고 오류 없음, SELinux 라벨 오류 없음, core scheduling
-  `on`·`no_smt`. 스케줄러·HA·이주·DPM·균형 조정기·노드를 정한 켜기가 모두 같다. 맞는 노드가 없으면 409 `no_node`(까닭
+  `on`·`no_smt`. 스케줄러·HA·마이그레이션·DPM·최적 배치·노드를 정한 켜기가 모두 같다. 맞는 노드가 없으면 409 `no_node`(까닭
   `not_hardened`). 이미 그 노드에서 도는 VM은 막지 않는다.
 - **메모리**: 노드가 KSM을 켰어도 강화 VM은 `mem-merge=off` — 다른 VM과 같은 페이지를 나누지 않는다(계획 99의 부채널).
 - 만들기: `vm create … --hardened`는 주지 않은 `--tpm`·`--secure-boot`을 켜고, `--encrypt`가 없으면 기본 키 공급자로 암호화한다
@@ -195,9 +195,9 @@ VM 스펙 `hardened: true`(거짓이면 쓰지 않는다 — 옛 노드도 VM을
 
 - `off`(기본): 확인하지 않는다. 노드의 TPM 사실은 보안 점검에 그대로 나온다.
 - `audit`: 확인하고 경보·점검만 한다. 배치는 바뀌지 않는다.
-- `enforce`: 그리고 `trusted`가 아닌 노드는 **새 VM을 받지 않는다** — 만들기·켜기·옮기기·HA 되살리기·DPM·균형 조정·fleet 받기·
+- `enforce`: 그리고 `trusted`가 아닌 노드는 **새 VM을 받지 않는다** — 만들기·켜기·옮기기·HA 되살리기·DPM·최적 배치·fleet 받기·
   복원이 모두 그 노드를 거른다(409 `no_node`, 까닭 `node … is not trusted: … (node_untrusted: host trust is enforced)`). 이미 도는
-  VM은 그대로 둔다(갑작스런 대량 이주를 피함) — 옮겨 내기는 관리자가 경보를 보고 한다. 합류 자체는 막지 않는다(합류 토큰이 이미
+  VM은 그대로 둔다(갑작스런 대량 마이그레이션을 피함) — 옮겨 내기는 관리자가 경보를 보고 한다. 합류 자체는 막지 않는다(합류 토큰이 이미
   관리자 승인) — 합류한 노드는 승인할 때까지 VM을 받지 않는다.
 - `enforce`로 바꿀 때 VM이 도는 신뢰되지 않은 노드가 있으면 400 `untrusted_nodes`(`details.nodes: [{name, reason}]`) — 먼저
   승인하거나 `--force`.
@@ -336,8 +336,8 @@ TDX의 Secure EPT) 노드 root·하이퍼바이저가 게스트 메모리를 읽
 - **배치**: 그 기술이 `ready`이고 자리가 남은 노드에만 놓는다(처음 놓기·HA·옮기기 대상·DPM·균형·fleet 받기·복원·노드를 정한
   켜기가 모두 같다). 맞는 노드가 없으면 409 `no_node`·`no_capacity`의 까닭 끝에 `(not_confidential_capable)`(능력 없음 — 노드의
   `reason`) 또는 `(confidential_slots_full)`(자리가 참).
-- **라이브 이주 없음**: `vm migrate`·fleet 라이브 옮기기는 409 `confidential_live_migration_unsupported` — 끄고 다른 노드에서 켜거나
-  `vm move --cold`·fleet 꺼서 옮기기를 쓴다. 균형 조정기·DPM은 기밀 VM을 옮기지 않는다.
+- **라이브 마이그레이션 없음**: `vm migrate`·fleet 라이브 옮기기는 409 `confidential_live_migration_unsupported` — 끄고 다른 노드에서 켜거나
+  `vm move --cold`·fleet 꺼서 옮기기를 쓴다. 최적 배치·DPM은 기밀 VM을 옮기지 않는다.
 - **비우기·HA 되돌아가기**: GPU VM과 같은 정책 칸 `gpu_policy`(웹 이름 "라이브로 옮길 수 없을 때")를 쓴다 — `block`(비우기가 "N
   confidential VM(s) block the drain"으로 멈춤), `restart`(정상 종료 뒤 다른 `ready` 노드에서 켬), `stop`(끔). VM마다의 정책이 먼저.
 - **HA**: 노드가 죽으면 다른 `ready` 노드에서 **다시 켠다**(기존 길 — 배치만 거른다). HA 옮기기는 기밀 VM을 건너뛴다.
@@ -352,7 +352,7 @@ TDX의 Secure EPT) 노드 root·하이퍼바이저가 게스트 메모리를 읽
 
 - VM을 켤 때(시작·HA 되살리기·찬 옮기기) 켠 노드가 펌웨어로 셈해 `VmStatus.confidential`에 쓴다: `measurement`(SEV-SNP launch
   digest·TDX MRTD, 48바이트 hex — 셈하지 못하면 빈 값이고 VM은 그대로 켠다), `host_data`(SNP `HOST_DATA`·TDX `MRCONFIGID`),
-  `firmware_sha256`, `vcpus`, SNP `cpu_sig`·`policy`(`0x30000` — SMT 허용, DEBUG·이주 에이전트 끔), `verified`(SNP: QMP `query-sev`가
+  `firmware_sha256`, `vcpus`, SNP `cpu_sig`·`policy`(`0x30000` — SMT 허용, DEBUG·마이그레이션 에이전트 끔), `verified`(SNP: QMP `query-sev`가
   `sev-snp`·`running`이었는지, TDX는 확인 수단이 없어 늘 없음). VM이 꺼지면 지운다.
 - **`host_data`·`mrconfigid`의 뜻**: `SHA-256("orbivisor/cvm/v1" ‖ VM id 16바이트)`(SNP 32바이트)·같은 입력의 `SHA-384`(TDX
   48바이트). PSP·TDX 모듈이 보고서에 넣어 주므로 검증하는 쪽이 "이 보고서가 그 VM의 것"인지 본다. 복제·배포한 VM은 id가 새로워

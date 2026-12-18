@@ -142,7 +142,7 @@
         "node": "노드",
         "role": "역할",
         "version": "버전",
-        "fencing": "HA 펜싱",
+        "fencing": "HA 강제 차단",
         "answering": "응답함",
         "silent": "응답 없음",
         "roles": {

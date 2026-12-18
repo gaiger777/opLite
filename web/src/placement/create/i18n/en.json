@@ -70,7 +70,7 @@
       "move": {
         "off": "{{at}} → {{to}} fits (placement is off, so move it by hand).",
         "recommend": "{{at}} → {{to}} (shown as a recommendation)",
-        "auto": "{{at}} → {{to}} (the balancer moves it)"
+        "auto": "{{at}} → {{to}} (optimal placement moves it)"
       },
       "stays": "{{at}} — stays: {{why}}.",
       "why": {
@@ -83,11 +83,11 @@
         "has disks on a node-local pool": "has disks on a node-local pool",
         "kept together with other VMs by an affinity rule": "kept together with other VMs by an affinity rule",
         "migrated recently": "migrated in the last hour",
-        "moved by the balancer recently": "moved by the balancer recently",
+        "moved by the balancer recently": "moved by optimal placement recently",
         "moving to another cluster": "moving to another cluster",
         "not placed": "not placed on a node",
         "not running": "not running",
-        "pinned": "pinned (the balancer does not move it)",
+        "pinned": "pinned (optimal placement does not move it)",
         "recovered by HA recently": "recovered by HA recently",
         "relocated by HA recently": "relocated by HA recently",
         "template": "template"
@@ -96,7 +96,7 @@
       "mode": {
         "off": "Placement mode is off, so saving moves nothing by itself (turn it on in Infrastructure › Availability › Placement).",
         "recommend": "After saving, the next run (within 5 minutes) shows these moves as recommendations.",
-        "auto": "After saving, the balancer live-migrates them on its next run (within 5 minutes, two at a time)."
+        "auto": "After saving, optimal placement live-migrates them on its next run (within 5 minutes, two at a time)."
       },
       "noLoads": "The leader's load summaries could not be read, so no target nodes were computed.",
       "hidden_one": "{{count}} VM you cannot see also breaks this rule.",

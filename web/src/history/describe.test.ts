@@ -55,7 +55,7 @@ it("sums up a change: before → after where the server sent values, else the fi
   expect(changeSummary(row, ko)).toEqual([
     "메모리 4 GiB → 8 GiB",
     "설명 지움",
-    "네트워크 카드(NIC) 바뀜",
+    "NIC 바뀜",
     "외 2칸",
   ]);
   expect(changeSummary(entry(2, { op: "create", changed: [] }), ko)).toEqual([]);

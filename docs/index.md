@@ -218,5 +218,6 @@
 - [계획 129: 게스트 에이전트 2단계 — Windows 에이전트 MSI를 도구 ISO에·핫플러그한 vCPU·메모리 게스트 안에서 켜기·만들기 때 자동 설치 기본](superpowers/plans/2026-12-18-plan129-guest-agent-2.md)
 - [계획 133: 인프라 지도에서 HA 복구·HA 검사·최적 배치 진행을 실시간으로 — 진행 중 작업 띠·단계 화살표·노드 꼬리표](superpowers/plans/2026-12-18-plan133-live-ops-map.md)
 - [계획 134: 인프라 지도 네트워크 층 — 레일 색·포트 줄무늬·블록에 가려지지 않는 선 길·많을 때 가리켜 보기](superpowers/plans/2026-12-18-plan134-map-network.md)
+- [계획 136: 용어 통일(최적 배치·NIC·강제 차단·감사 로그·재시작 …)과 실행 중 VM 편집의 적용 시점 안내](superpowers/plans/2026-12-18-plan136-terms.md) — 표준 용어표는 [용어집](guide/glossary.md#표준-용어)
 - [계획 132: 네트워크 구성도 — 라우터 묶음 접기·초점 보기·"라우터 N개" 꼬리표·LB 빈 상태 글](superpowers/plans/2026-12-18-plan132-topology-scale.md)
 - [화면 고도화 1: 화면 오류 다시 보기·인프라 지도 고도화(상태·장애 꼬리표, VM 많은 노드)](superpowers/plans/2026-12-04-infra-map-upgrade.md)

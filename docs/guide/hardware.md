@@ -40,7 +40,7 @@ orbivisorctl node hardware ignore svc01 PSU3     # 빈 슬롯·늘 빨간 센서
 | EDAC | 메모리 정정(CE)·정정 불가(UE) 오류 수, DIMM 이름 | `/sys/devices/system/edac/mc/` | 60초(정정 오류는 지난 1시간 창으로 셈) |
 | 호스트 안 IPMI | PSU·팬·온도·전압·이중화 센서, 이벤트 기록(SEL) | `/dev/ipmi0`가 있으면 `ipmitool sdr elist`·`sel elist`(자격 증명 없음) | 센서 60초, 이벤트 기록 5분 |
 | SMART | 전체 판정, ATA 5·197·198(재할당·대기·오프라인 정정 불가 섹터), 온도, NVMe `critical_warning`·마모(`percentage_used`) | `smartctl --scan-open`, 디스크마다 `smartctl --json -a -n standby`(smartmontools 7.0 이상) | 30분 |
-| BMC Redfish | 시스템 롤업·전원 상태·메모리 요약, PSU와 이중화·팬·온도(옛 `Power`/`Thermal`과 새 `PowerSubsystem`/`ThermalSubsystem` 모두), 저장 장치 컨트롤러, 이벤트 기록 | HTTPS Basic(펜싱과 같은 클라이언트) | 롤업 60초, 상세는 10분 또는 롤업이 바뀔 때, 이벤트 기록 5분 |
+| BMC Redfish | 시스템 롤업·전원 상태·메모리 요약, PSU와 이중화·팬·온도(옛 `Power`/`Thermal`과 새 `PowerSubsystem`/`ThermalSubsystem` 모두), 저장 장치 컨트롤러, 이벤트 기록 | HTTPS Basic(강제 차단과 같은 클라이언트) | 롤업 60초, 상세는 10분 또는 롤업이 바뀔 때, 이벤트 기록 5분 |
 | BMC IPMI over LAN | 호스트 안 IPMI와 같음 | `ipmitool -I lanplus … sdr elist`(비밀번호는 `IPMI_PASSWORD` 환경 변수) | 센서 60초, 이벤트 기록 5분 |
 
 - **없으면 조용하다.** 장치·커널 모듈·명령(`smartctl`·`ipmitool`)이 없으면 그 원천은 `unavailable`이고 로그를 남기지 않는다(실험실 VM,
@@ -79,23 +79,23 @@ orbivisorctl node hardware ignore svc01 PSU3     # 빈 슬롯·늘 빨간 센서
 printf '%s\n' "$PW" | orbivisorctl node hardware set svc01 --redfish https://10.0.9.11 --user monitor --password-stdin --insecure
 # IPMI over LAN(포트 기본 623, --no-lanplus면 IPMI 1.5)
 printf '%s\n' "$PW" | orbivisorctl node hardware set svc02 --ipmi 10.0.9.12 --user monitor --password-stdin
-# 펜싱 설정의 첫 Redfish·IPMI 방법을 그대로 씀(따로 계정을 만들기 어려울 때)
+# 강제 차단 설정의 첫 Redfish·IPMI 방법을 그대로 씀(따로 계정을 만들기 어려울 때)
 orbivisorctl node hardware set svc03 --from-fence
 orbivisorctl node hardware set svc03 --no-bmc --smart false   # BMC를 읽지 않고 SMART도 끔(--inband-ipmi false도 있음)
 ```
 
-- **읽기 전용 계정을 권한다**(Redfish `ReadOnly` 역할, IPMI `USER` 권한). 펜싱 계정은 전원 권한이 있다. `--from-fence`를 고르면 웹이 노란 글
-  "전원 권한이 있는 계정으로 센서를 읽습니다"를 보인다. 펜싱 설정에 Redfish·IPMI 방법이 없으면 **400**("from_fence needs an IPMI or Redfish
+- **읽기 전용 계정을 권한다**(Redfish `ReadOnly` 역할, IPMI `USER` 권한). 강제 차단 계정은 전원 권한이 있다. `--from-fence`를 고르면 웹이 노란 글
+  "전원 권한이 있는 계정으로 센서를 읽습니다"를 보인다. 강제 차단 설정에 Redfish·IPMI 방법이 없으면 **400**("from_fence needs an IPMI or Redfish
   power fencing method").
-- **비밀.** 비밀번호는 Raft에만 있고 응답은 `has_password`뿐이며 watch·설정 기록·로그·오류 문구에 나오지 않는다(펜싱과 같은 틀). CLI는
+- **비밀.** 비밀번호는 Raft에만 있고 응답은 `has_password`뿐이며 watch·설정 기록·로그·오류 문구에 나오지 않는다(강제 차단과 같은 틀). CLI는
   `--password-stdin`으로만 받는다. 비밀번호를 빼고 다시 두면 같은 BMC(종류·주소·포트·사용자, Redfish는 CA·`insecure`까지)의 저장된 것을
   쓰고, 종류(Redfish ↔ IPMI)·주소·사용자를 바꾸면서 빼면 **400**("password must be given again …") — 저장된 비밀번호를 다른 BMC로 보내지 않는다.
   선언 적용(`NodeHardware` 문서)의 `secretRef`도 같다 — 대상이 바뀌면 계획이 `secret_target_changed`로 막는다(영역·원격·알림 대상·ACME DNS도 같다).
 - **읽기 규칙(리뷰 1).** 롤업을 읽으면 BMC는 닿는 것이다(상세·기록 실패는 원천 칸에만). 이 노드의 HA 리스가 오래되면 BMC를 읽지
-  않는다. `from_fence`면 원천 칸에 펜싱 계정으로 읽는다고 적는다. 사라진 디스크·팬·PSU는 `warning`·`absent`로 남는다(본 적 없는 빈 PSU 슬롯은 부품이 아니다 — 리뷰 2). 이유 글에는 값이
+  않는다. `from_fence`면 원천 칸에 강제 차단 계정으로 읽는다고 적는다. 사라진 디스크·팬·PSU는 `warning`·`absent`로 남는다(본 적 없는 빈 PSU 슬롯은 부품이 아니다 — 리뷰 2). 이유 글에는 값이
   없다(값만 바뀌면 Raft에 쓰지 않는다). 시한을 넘긴 명령은 SIGTERM 뒤 2초에 SIGKILL, Redfish 응답은 1 MiB까지(JSON이 아닌 GET 200은 실패).
 - **BMC 부하.** 한 BMC에 동시에 요청 하나(연결 시험도 같은 자물쇠), Redfish는 시간당 요청 180개 상한(전력 읽기 60번 포함 — 계획 93, 전력은 회차 끝에 예산 여유가 있을 때만), IPMI LAN은 명령마다 세션을 닫는다
-  (세션이 4~8개뿐인 BMC가 많다 — 펜싱 명령과 겹쳐도 세션을 다 먹지 않게). 실패하면 1분 → 2 → 4 … 10분까지 물러나고, **세 번 이어**
+  (세션이 4~8개뿐인 BMC가 많다 — 강제 차단 명령과 겹쳐도 세션을 다 먹지 않게). 실패하면 1분 → 2 → 4 … 10분까지 물러나고, **세 번 이어**
   실패하면 BMC가 닿지 않음(`hw_bmc_unreachable`)이다.
 - **연결 시험**(`node hardware test`, 웹 "연결 시험")은 저장한 설정으로 **그 노드 자신이** 한 번 읽는다(롤업·전원, IPMI는 센서 목록). BMC
   설정이 없으면 **404**, 노드가 오프라인이면 **409** `node_offline`, 하드웨어를 읽지 않는 노드(macOS·옛 판)는 **409** `hardware_unsupported`,
@@ -177,12 +177,12 @@ orbivisorctl node power svc01                                         # 지금 W
 
 ## 노드가 꺼졌을 때 전원
 
-노드가 오프라인이 되면 리더가 그 노드의 **펜싱 설정**(`NodeFence`, [전원 끄기 펜싱](ha.md#ha-vm과-자기-펜싱))으로 **전원만 읽는다**(끄지
+노드가 오프라인이 되면 리더가 그 노드의 **강제 차단 설정**(`NodeFence`, [전원 끄기 강제 차단](ha.md#ha-vm과-자기-강제-차단))으로 **전원만 읽는다**(끄지
 않는다 — 방법마다 15초 시한, 노드마다 백그라운드로, 오프라인인 동안 5분마다 다시). 결과는:
 
 - `node_offline` 알림의 `detail`: `power: off (BMC — ipmi)` / `power: on — network or OS problem` / `power: unknown (…)`. 당직자가 "꺼졌나,
   망이 끊겼나"를 알림에서 바로 안다.
-- 조건 `node_power_off`(리더 자리): 꺼짐이면 참, 켜짐이면 거짓, 읽지 못하면(펜싱 설정 없음 포함) 모름. 지금 평가에는 "리더만 읽는다"는 덧말이
+- 조건 `node_power_off`(리더 자리): 꺼짐이면 참, 켜짐이면 거짓, 읽지 못하면(강제 차단 설정 없음 포함) 모름. 지금 평가에는 "리더만 읽는다"는 덧말이
   붙는다.
 
 HA 검사의 `power_off` 잎도 같은 읽기를 쓴다(리스가 오래된 노드를 5초마다 — [다중 조건 검사](ha.md#다중-조건-검사)).

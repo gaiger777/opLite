@@ -200,7 +200,7 @@ enum Cmd {
         #[command(subcommand)]
         cmd: PlacementRuleCmd,
     },
-    /// 최적 배치: 노드 부하(리더가 리스로 받은 요약), 점수 정책과 균형 조정기 설정
+    /// 최적 배치: 노드 부하(리더가 리스로 받은 요약), 점수 정책과 최적 배치 설정
     Placement {
         #[command(subcommand)]
         cmd: PlacementCmd,
@@ -672,13 +672,13 @@ enum NodeCmd {
         #[arg(required = true)]
         ports: Vec<String>,
     },
-    /// 노드의 전원 끄기 펜싱(IPMI·Redfish·명령). 리더가 리스를 잃은 노드를 끄고 꺼진 것을 확인하면 watchdog를
+    /// 노드의 전원 끄기 강제 차단(IPMI·Redfish·명령). 리더가 리스를 잃은 노드를 끄고 꺼진 것을 확인하면 watchdog를
     /// 기다리지 않고 HA VM을 옮긴다. admin만 다룬다.
     Fence {
         #[command(subcommand)]
         cmd: FenceCmd,
     },
-    /// 노드의 펜싱 방법마다 전원을 읽는다(전원은 건드리지 않는다). 그 노드에 연결한 API면 이웃 노드가 읽는다.
+    /// 노드의 강제 차단 방법마다 전원을 읽는다(전원은 건드리지 않는다). 그 노드에 연결한 API면 이웃 노드가 읽는다.
     FenceTest {
         node: String,
     },
@@ -749,7 +749,7 @@ enum NodeHardwareCmd {
     /// 전체 단계, 원천(hwmon·EDAC·SMART·mdraid·IPMI)마다 상태, 전원 이중화, 메모리 오류 수, 마지막 하드웨어 이벤트와 부품
     /// 표(나쁜 것 먼저 — 노드에 물은 값이 있으면 값까지)
     Show { node: String },
-    /// BMC 연결과 원천을 둔다(admin). `--redfish URL`·`--ipmi ADDRESS`·`--from-fence`(이 노드 펜싱 설정의 첫 Redfish·IPMI
+    /// BMC 연결과 원천을 둔다(admin). `--redfish URL`·`--ipmi ADDRESS`·`--from-fence`(이 노드 강제 차단 설정의 첫 Redfish·IPMI
     /// 방법 — 전원 권한이 있는 계정이니 읽기 전용 계정을 권한다)·`--no-bmc` 가운데 하나, 주지 않으면 지금 BMC를 그대로 둔다.
     /// 비밀번호는 `--password-stdin`(표준 입력 한 줄)으로만 받고, 주지 않으면 같은 종류·주소·사용자의 저장된 비밀번호를 쓴다.
     Set(crate::hardware::HardwareSetArgs),
@@ -778,7 +778,7 @@ enum FenceCmd {
         #[arg(short = 'f', long = "file", value_name = "FILE")]
         file: PathBuf,
     },
-    /// 펜싱을 지운다(리더는 watchdog만 기다린다).
+    /// 강제 차단을 지운다(리더는 watchdog만 기다린다).
     Delete { node: String },
 }
 
@@ -2726,7 +2726,7 @@ enum VmCmd {
         /// 디스크마다 대상 풀(계획 121): `DISK=POOL`(디스크는 볼륨 이름), 여러 번. 적지 않은 디스크는 `--pool`을 따른다.
         #[arg(long = "disk-pool", value_name = "DISK=POOL", value_parser = crate::disk_move::parse_disk_pool)]
         disk_pools: Vec<(String, String)>,
-        /// hard 배치 규칙을 넘어 옮긴다(관리자만, 감사 기록에 남음). 노드 조건과 메모리는 그대로 본다.
+        /// hard 배치 규칙을 넘어 옮긴다(관리자만, 감사 로그에 남음). 노드 조건과 메모리는 그대로 본다.
         #[arg(long)]
         force: bool,
     },
@@ -2899,12 +2899,12 @@ struct VmCreate {
     /// 만든 뒤 바로 시작하고 실행될 때까지 기다린다.
     #[arg(long)]
     start: bool,
-    /// HA VM: 노드가 펜싱되면 다른 노드에서 켠다. 펜싱이 켜진 노드에서만 돈다.
+    /// HA VM: 노드가 강제 차단되면 다른 노드에서 켠다. 강제 차단이 켜진 노드에서만 돈다.
     #[arg(long)]
     ha: bool,
     #[command(flatten)]
     policy: HaPolicy,
-    /// 균형 조정기가 옮기지 않는다(HA 복구·비우기·직접 옮기기는 그대로).
+    /// 최적 배치가 옮기지 않는다(HA 복구·비우기·직접 옮기기는 그대로).
     #[arg(long)]
     pinned: bool,
     #[command(flatten)]
@@ -3439,7 +3439,7 @@ fn nic_body(nic: &NicArg) -> Value {
 struct VmSet {
     vm: String,
     /// HA VM으로 만든다(이미 HA면 정책은 그대로, 잠시 끈 `ignored`는 `started`로). VM이 멈춰 있어야 하고 VM의
-    /// 노드가 펜싱이 켜진 노드여야 한다.
+    /// 노드가 강제 차단이 켜진 노드여야 한다.
     #[arg(long)]
     ha: bool,
     /// HA를 끈다.
@@ -3450,10 +3450,10 @@ struct VmSet {
     no_ha: bool,
     #[command(flatten)]
     policy: HaPolicy,
-    /// 균형 조정기가 옮기지 않는다. 실행 중이어도 된다.
+    /// 최적 배치가 옮기지 않는다. 실행 중이어도 된다.
     #[arg(long)]
     pinned: bool,
-    /// 균형 조정기가 다시 옮길 수 있다.
+    /// 최적 배치가 다시 옮길 수 있다.
     #[arg(long, conflicts_with = "pinned")]
     no_pinned: bool,
     #[command(flatten)]
@@ -5792,7 +5792,7 @@ enum PlacementCmd {
     Status,
     /// 최적 배치 설정을 바꾼다(admin). 준 값만 바꾼다.
     Set(PlacementSet),
-    /// 균형 조정기의 마지막 회차가 추천한 옮기기(auto면 시작한 옮기기)
+    /// 최적 배치의 마지막 회차가 추천한 옮기기(auto면 시작한 옮기기)
     Recommendations,
     /// 추천을 적용한다: 그 VM을 추천한 노드로 옮기는 마이그레이션 Task를 만들고 그 id를 보인다.
     Apply {
@@ -5803,7 +5803,7 @@ enum PlacementCmd {
 
 #[derive(Debug, Default, Args)]
 struct PlacementSet {
-    /// 균형 조정기: off(계산하지 않음), recommend(추천만, 기본), auto(스스로 옮김)
+    /// 최적 배치: off(계산하지 않음), recommend(추천만, 기본), auto(스스로 옮김)
     #[arg(long, value_enum)]
     mode: Option<PlacementModeArg>,
     /// 점수 정책: balance(고르게, 기본), pack(적은 노드에 모음)
@@ -12516,7 +12516,7 @@ fn node_row(n: &Value, cluster: &Value) -> Vec<String> {
     ]
 }
 
-/// 전원 끄기 펜싱의 이웃 확인: 확인한 적이 없으면(펜싱 없음, 옛 서버) `-`, 모든 방법이 전원을 읽지 못했으면
+/// 전원 끄기 강제 차단의 이웃 확인: 확인한 적이 없으면(강제 차단 없음, 옛 서버) `-`, 모든 방법이 전원을 읽지 못했으면
 /// `unreachable`, 아니면 `ok`다.
 fn node_fence_cell(status: &Value) -> String {
     let check = &status["fence_check"];
