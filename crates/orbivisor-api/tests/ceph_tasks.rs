@@ -78,6 +78,7 @@ impl Host {
             var_lib_ceph: root.join("var/lib/ceph"),
             client_dir: root.join("etc/orbivisor/ceph"),
             by_id: root.join("dev/disk/by-id"),
+            yum_repos: root.join("etc/yum.repos.d"),
         };
         let options = CephOptions {
             wait_step: Duration::from_millis(5),
@@ -245,6 +246,7 @@ async fn init_bootstraps_a_monitor_and_a_manager() {
         [
             "checking",
             "installing-packages",
+            "opening-firewall",
             "writing-config",
             "creating-monitor",
             "starting-monitor",
@@ -272,6 +274,8 @@ async fn init_bootstraps_a_monitor_and_a_manager() {
         [
             "dpkg-query -W -f",
             "ceph --version",
+            // firewalld가 돌지 않는다(가짜 실행기의 빈 답).
+            "firewall-cmd --state",
             "monmaptool --create --addv",
             "chown -R ceph:ceph",
             "ceph-mon --mkfs -i",

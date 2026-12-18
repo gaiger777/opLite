@@ -115,6 +115,8 @@ pub struct CephPaths {
     pub client_dir: PathBuf,
     /// 디스크의 이름 링크(`/dev/disk/by-id`)
     pub by_id: PathBuf,
+    /// dnf 저장소 파일(`/etc/yum.repos.d` — RHEL 계열, `[ceph] repo_url`일 때만 쓴다)
+    pub yum_repos: PathBuf,
 }
 
 impl Default for CephPaths {
@@ -124,6 +126,7 @@ impl Default for CephPaths {
             var_lib_ceph: "/var/lib/ceph".into(),
             client_dir: "/etc/orbivisor/ceph".into(),
             by_id: "/dev/disk/by-id".into(),
+            yum_repos: "/etc/yum.repos.d".into(),
         }
     }
 }
@@ -145,8 +148,14 @@ pub struct CephOptions {
     pub wait_limit: Duration,
     /// Linux가 아닌 곳에서도 단계를 돌린다(시험용 — 명령은 가짜 실행기가 받는다).
     pub any_os: bool,
-    /// 노드의 배포판 계열. 꾸러미 설치는 아직 Debian·Ubuntu(apt)만 한다.
+    /// 노드의 배포판 계열. Debian·Ubuntu는 apt, RHEL 계열은 dnf로 깐다.
     pub distro: Distro,
+    /// RHEL 계열: Ceph 꾸러미가 빠졌을 때 먼저 까는 저장소 꾸러미(`repo_url`이 없을 때)
+    pub repo_packages: Vec<String>,
+    /// RHEL 계열: Ceph 저장소 주소(`https://`). 있으면 `repo_packages` 대신 저장소 파일을 쓴다.
+    pub repo_url: Option<String>,
+    /// `repo_url`의 서명 키 주소(`https://`나 `file:///`)
+    pub repo_gpgkey: Option<String>,
 }
 
 impl Default for CephOptions {
@@ -160,6 +169,12 @@ impl Default for CephOptions {
             wait_limit: Duration::from_secs(5 * 60),
             any_os: false,
             distro: Distro::Debian,
+            repo_packages: super::install::RHEL_REPO_PACKAGES
+                .iter()
+                .map(|p| p.to_string())
+                .collect(),
+            repo_url: None,
+            repo_gpgkey: None,
         }
     }
 }
@@ -225,9 +240,9 @@ pub fn check_release(
 
 /// 노드에서 Ceph를 세우는 단계들
 pub struct CephHost {
-    runner: Arc<dyn CommandRunner>,
-    paths: CephPaths,
-    options: CephOptions,
+    pub(super) runner: Arc<dyn CommandRunner>,
+    pub(super) paths: CephPaths,
+    pub(super) options: CephOptions,
 }
 
 impl CephHost {
@@ -368,35 +383,19 @@ impl CephHost {
         Ok(())
     }
 
-    /// `packages` 가운데 깔리지 않은 것만 apt로 깔고 설치된 Ceph의 판을 돌려준다. Ceph 18(reef) 미만이면
-    /// 실패한다. Debian·Ubuntu가 아닌 노드는 거절한다(RHEL 계열 dnf 설치는 아직 없다).
+    /// `packages` 가운데 깔리지 않은 것만 깔고(Debian·Ubuntu는 apt, RHEL 계열은 dnf — [`dnf_install`](Self::dnf_install))
+    /// 설치된 Ceph의 판을 돌려준다. Ceph 18(reef) 미만이면 실패한다. 그 밖의 배포판은 거절한다.
     pub async fn ensure_packages(&self, packages: &[String]) -> Result<CephVersion, CephError> {
-        if self.options.distro != Distro::Debian {
-            return Err(CephError::Unsupported(format!(
-                "Ceph setup supports Debian/Ubuntu only for now; this node runs {}",
-                self.options.distro.name()
-            )));
-        }
-        let missing = self.missing_packages(packages).await?;
-        if !missing.is_empty() {
-            let apt = |args: Vec<String>| {
-                Cmd::new("apt-get", &args)
-                    .env("DEBIAN_FRONTEND", "noninteractive")
-                    .timeout(self.options.install_timeout)
-            };
-            self.run_ok(&apt(vec![
-                "update".into(),
-                "-q".into(),
-                "-o".into(),
-                APT_LOCK.into(),
-            ]))
-            .await?;
-            let mut args: Vec<String> = ["install", "-y", "-q", "-o", APT_LOCK]
-                .iter()
-                .map(|a| a.to_string())
-                .collect();
-            args.extend(missing);
-            self.run_ok(&apt(args)).await?;
+        match &self.options.distro {
+            Distro::Debian => self.apt_install(packages).await?,
+            Distro::Rhel => self.dnf_install(packages).await?,
+            other => {
+                return Err(CephError::Unsupported(format!(
+                    "Ceph setup supports Debian/Ubuntu and the RHEL family (Rocky, Alma) only; \
+                     this node runs {}",
+                    other.name()
+                )));
+            }
         }
         let out = self.run_ok(&Cmd::new("ceph", &["--version"])).await?;
         let line = String::from_utf8_lossy(&out.stdout).trim().to_string();
@@ -410,6 +409,33 @@ impl CephHost {
             )));
         }
         Ok(version)
+    }
+
+    /// 빠진 꾸러미만 `apt-get update` 뒤 `install`한다(비대화식).
+    async fn apt_install(&self, packages: &[String]) -> Result<(), CephError> {
+        let missing = self.missing_packages(packages).await?;
+        if missing.is_empty() {
+            return Ok(());
+        }
+        let apt = |args: Vec<String>| {
+            Cmd::new("apt-get", &args)
+                .env("DEBIAN_FRONTEND", "noninteractive")
+                .timeout(self.options.install_timeout)
+        };
+        self.run_ok(&apt(vec![
+            "update".into(),
+            "-q".into(),
+            "-o".into(),
+            APT_LOCK.into(),
+        ]))
+        .await?;
+        let mut args: Vec<String> = ["install", "-y", "-q", "-o", APT_LOCK]
+            .iter()
+            .map(|a| a.to_string())
+            .collect();
+        args.extend(missing);
+        self.run_ok(&apt(args)).await?;
+        Ok(())
     }
 
     /// `dpkg-query`가 `install ok installed`로 보이지 않는 꾸러미(차례 그대로)
@@ -877,7 +903,7 @@ impl CephHost {
     /// OSD `id`의 유닛이 active가 되고 그 OSD가 `ceph osd tree`에서 up이 될 때까지 기다린다(유닛이 켜진 뒤에도
     /// OSD가 mon에 올라 up이 되기까지 시간이 걸린다). mon·mgr이 없는 OSD 노드에는 admin 키링이 없으므로
     /// `client.orbivisor`(클라이언트 설정, mon caps `profile rbd`가 osd map을 읽을 수 있다)로 묻는다.
-    async fn wait_osd(&self, id: u32) -> Result<(), CephError> {
+    pub(super) async fn wait_osd(&self, id: u32) -> Result<(), CephError> {
         self.wait_unit(
             &format!("ceph-osd@{id}"),
             "the OSD unit to become active",
@@ -1032,7 +1058,7 @@ impl CephHost {
         self.ceph_with(args, super::runner::DEFAULT_TIMEOUT).await
     }
 
-    async fn ceph_json(&self, args: &[&str]) -> Result<Vec<u8>, CephError> {
+    pub(super) async fn ceph_json(&self, args: &[&str]) -> Result<Vec<u8>, CephError> {
         let mut all = args.to_vec();
         all.extend(["--format", "json"]);
         self.ceph(&all).await
@@ -1049,7 +1075,7 @@ impl CephHost {
     }
 
     /// `client.orbivisor`(클라이언트 설정)로 `ceph … --format json`. admin 키링이 없는 노드에서 읽기만 한다.
-    async fn client_json(&self, args: &[&str]) -> Result<Vec<u8>, CephError> {
+    pub(super) async fn client_json(&self, args: &[&str]) -> Result<Vec<u8>, CephError> {
         let mut all = args.to_vec();
         all.extend(["--format", "json"]);
         let conf = path_str(&self.client_conf());
@@ -1087,7 +1113,7 @@ impl CephHost {
     }
 
     /// `ceph-volume {args}`(루프 장치를 허락하면 `CEPH_VOLUME_ALLOW_LOOP_DEVICES=1`)
-    fn volume(&self, args: &[&str]) -> Cmd {
+    pub(super) fn volume(&self, args: &[&str]) -> Cmd {
         let cmd = Cmd::new("ceph-volume", args);
         if self.options.allow_loop {
             cmd.env("CEPH_VOLUME_ALLOW_LOOP_DEVICES", "1")
@@ -1097,7 +1123,7 @@ impl CephHost {
     }
 
     /// `chown [-R] ceph:ceph {path}`(사용자 `ceph`는 꾸러미가 만든다)
-    async fn chown(&self, path: &Path, recursive: bool) -> Result<(), CephError> {
+    pub(super) async fn chown(&self, path: &Path, recursive: bool) -> Result<(), CephError> {
         let path = path_str(path);
         let mut args = vec![];
         if recursive {
@@ -1108,7 +1134,7 @@ impl CephHost {
     }
 
     /// 명령을 돌린다. 시간이 넘으면 그 명령 줄을 담아 실패한다(명령 줄에는 비밀이 없다 — 키는 파일로 준다).
-    async fn exec(&self, cmd: &Cmd) -> Result<CmdOutput, CephError> {
+    pub(super) async fn exec(&self, cmd: &Cmd) -> Result<CmdOutput, CephError> {
         match self.runner.run(cmd).await {
             Err(DriverError::Timeout(_)) => Err(CephError::Command(format!(
                 "{} timed out after {}s",
@@ -1120,7 +1146,7 @@ impl CephHost {
     }
 
     /// 명령을 돌려 종료 0이 아니면 `{명령 줄} failed: {stderr 끝 줄}`로 실패한다.
-    async fn run_ok(&self, cmd: &Cmd) -> Result<CmdOutput, CephError> {
+    pub(super) async fn run_ok(&self, cmd: &Cmd) -> Result<CmdOutput, CephError> {
         let out = self.exec(cmd).await?;
         if out.success() {
             return Ok(out);
@@ -1134,7 +1160,7 @@ impl CephHost {
     }
 
     /// [`run_ok`](Self::run_ok)와 같되 프로그램이 없으면 `None`이다.
-    async fn run_optional(&self, cmd: &Cmd) -> Result<Option<CmdOutput>, CephError> {
+    pub(super) async fn run_optional(&self, cmd: &Cmd) -> Result<Option<CmdOutput>, CephError> {
         match self.run_ok(cmd).await {
             Err(CephError::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
             other => other.map(Some),
@@ -1142,7 +1168,7 @@ impl CephHost {
     }
 
     /// 유닛 `unit`이 active가 될 때까지 기다린다.
-    async fn wait_unit(
+    pub(super) async fn wait_unit(
         &self,
         unit: &str,
         what: &'static str,
@@ -1159,7 +1185,7 @@ impl CephHost {
 
     /// `check`가 참이 될 때까지 `wait_step`마다 다시 본다. `limit`이 지나면 `Timeout(what)`이다. (`AsyncFnMut`
     /// 클로저의 future는 `tokio::spawn`이 요구하는 `Send`를 갖지 못해 future를 돌려주는 클로저를 받는다.)
-    async fn wait_for<F: Future<Output = bool>>(
+    pub(super) async fn wait_for<F: Future<Output = bool>>(
         &self,
         what: &'static str,
         limit: Duration,
@@ -1198,7 +1224,7 @@ impl CephHost {
     }
 
     /// 장치 경로를 디스크 경로로: by-id 링크면 가리키는 장치, 있는 경로면 실제 경로, 아니면 그대로
-    fn resolve_device(&self, device: &str) -> Result<String, CephError> {
+    pub(super) fn resolve_device(&self, device: &str) -> Result<String, CephError> {
         if let Some((_, target)) = self.by_id_links()?.into_iter().find(|(l, _)| l == device) {
             return Ok(target);
         }
@@ -1221,12 +1247,12 @@ fn normalize(path: &Path) -> PathBuf {
     out
 }
 
-fn path_str(path: &Path) -> String {
+pub(super) fn path_str(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }
 
 /// 비지 않은 끝 `n`줄(모두 비었으면 `None`)
-fn tail(text: &str, n: usize) -> Option<String> {
+pub(super) fn tail(text: &str, n: usize) -> Option<String> {
     let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
     if lines.is_empty() {
         return None;
@@ -1234,7 +1260,7 @@ fn tail(text: &str, n: usize) -> Option<String> {
     Some(lines[lines.len().saturating_sub(n)..].join("\n"))
 }
 
-fn io_at(path: &Path, e: std::io::Error) -> CephError {
+pub(super) fn io_at(path: &Path, e: std::io::Error) -> CephError {
     CephError::Io(std::io::Error::new(
         e.kind(),
         format!("{}: {e}", path.display()),
@@ -1242,7 +1268,7 @@ fn io_at(path: &Path, e: std::io::Error) -> CephError {
 }
 
 /// 파일 내용(없으면 `None`)
-fn read_optional(path: &Path) -> Result<Option<String>, CephError> {
+pub(super) fn read_optional(path: &Path) -> Result<Option<String>, CephError> {
     match std::fs::read_to_string(path) {
         Ok(text) => Ok(Some(text)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -1258,7 +1284,7 @@ fn make_dir(path: &Path, mode: u32) -> Result<(), CephError> {
 }
 
 /// 디렉터리를 통째로 지운다(없으면 그대로).
-fn remove_dir(path: &Path) -> Result<(), CephError> {
+pub(super) fn remove_dir(path: &Path) -> Result<(), CephError> {
     match std::fs::remove_dir_all(path) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(io_at(path, e)),
         _ => Ok(()),
@@ -1280,7 +1306,7 @@ fn temp_path(path: &Path) -> PathBuf {
 
 /// 파일을 임시 파일 → fsync → rename으로 바꾼다(부모 디렉터리도 만든다). 내용과 모드가 같으면 그대로
 /// 두고 `false`다.
-fn write_file(path: &Path, content: &[u8], mode: u32) -> Result<bool, CephError> {
+pub(super) fn write_file(path: &Path, content: &[u8], mode: u32) -> Result<bool, CephError> {
     if let Ok(meta) = std::fs::metadata(path)
         && meta.permissions().mode() & 0o7777 == mode
         && std::fs::read(path).is_ok_and(|old| old == content)
@@ -1384,6 +1410,7 @@ mod tests {
                 var_lib_ceph: root.join("var/lib/ceph"),
                 client_dir: root.join("etc/orbivisor/ceph"),
                 by_id: root.join("dev/disk/by-id"),
+                yum_repos: root.join("etc/yum.repos.d"),
             };
             let mut options = CephOptions {
                 wait_step: Duration::from_millis(1),
@@ -1464,10 +1491,10 @@ mod tests {
         );
     }
 
-    /// Debian·Ubuntu가 아닌 노드는 명령을 부르지 않고 거절한다.
+    /// Debian·Ubuntu·RHEL 계열이 아닌 노드는 명령을 부르지 않고 거절한다.
     #[tokio::test]
     async fn ensure_packages_refuses_other_distributions() {
-        let env = Env::with(|o| o.distro = Distro::Rhel);
+        let env = Env::with(|o| o.distro = Distro::Other("arch".into()));
         let err = env
             .host
             .ensure_packages(&strings(&["ceph-common"]))
@@ -1475,7 +1502,8 @@ mod tests {
             .unwrap_err();
         assert!(
             matches!(&err, CephError::Unsupported(m)
-                if m == "Ceph setup supports Debian/Ubuntu only for now; this node runs RHEL family"),
+                if m == "Ceph setup supports Debian/Ubuntu and the RHEL family (Rocky, Alma) only; \
+                          this node runs arch"),
             "{err}"
         );
         assert!(env.calls().is_empty(), "{:?}", env.calls());

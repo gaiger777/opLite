@@ -9,8 +9,8 @@ use orbivisor_cluster::types::Rejection;
 use orbivisor_cluster::{Cluster, ClusterError};
 use orbivisor_driver::MirrorProgress;
 use orbivisor_driver::ceph::{
-    CephHost, CephVersion, MonInit, MonmapSource, PoolPlan, check_release, parse_osd_tree,
-    render_client_conf, render_conf,
+    CephHost, CephVersion, FIREWALL_DAEMONS, FIREWALL_MON, MonInit, MonmapSource, PoolPlan,
+    check_release, parse_osd_tree, render_client_conf, render_conf,
 };
 use orbivisor_types::ceph::{
     CEPH_NAME, CLIENT_ID, CephCluster, CephMon, CephPhase, CephSpec, CephStatus, MAX_MONS, mon_addr,
@@ -238,6 +238,27 @@ impl Run<'_> {
         Ok(version)
     }
 
+    /// `opening-firewall`: firewalld가 돌면 이 노드의 public 망 영역에 Ceph 서비스(`ceph-mon`·`ceph`)를 연다(계획 130-1).
+    async fn open_firewall(&self, services: &[&str]) -> Result<(), String> {
+        self.stage("opening-firewall").await;
+        // public 망 주소가 없으면(OSD만 있는 노드) 엉뚱한 영역을 열지 않는다 — 포트는 사람이 연다.
+        let Some(addr) = mon_addr(&self.me, &self.spec().public_network) else {
+            tracing::warn!(
+                "this node has no address in the Ceph public network; not opening the firewall"
+            );
+            return Ok(());
+        };
+        let opened = self
+            .host
+            .open_firewall(services, addr)
+            .await
+            .map_err(|e| e.to_string())?;
+        if !opened.is_empty() {
+            tracing::info!(services = ?opened, "opened the Ceph services in firewalld");
+        }
+        Ok(())
+    }
+
     /// 이 노드의 mon(이름 = 노드 이름, 주소 = public 망 안의 주소)
     fn mon(&self) -> Result<CephMon, String> {
         let net = self.spec().public_network;
@@ -292,6 +313,8 @@ impl Run<'_> {
         })
         .await?;
 
+        self.open_firewall(&[FIREWALL_MON, FIREWALL_DAEMONS])
+            .await?;
         self.stage("writing-config").await;
         let mon = self.mon()?;
         self.write_daemon_conf(Some(&mon))?;
@@ -397,6 +420,7 @@ impl Run<'_> {
         }
         self.check().await?;
         self.install_daemon().await?;
+        self.open_firewall(&[FIREWALL_MON]).await?;
         self.stage("writing-config").await;
         let mon = self.mon()?;
         self.write_daemon_conf(Some(&mon))?;
@@ -409,6 +433,7 @@ impl Run<'_> {
         self.require_ready()?;
         self.check().await?;
         self.install_daemon().await?;
+        self.open_firewall(&[FIREWALL_DAEMONS]).await?;
         self.stage("writing-config").await;
         self.write_daemon_conf(None)?;
         self.write_admin_keyring()?;
@@ -421,6 +446,7 @@ impl Run<'_> {
         self.require_ready()?;
         self.check().await?;
         self.install_daemon().await?;
+        self.open_firewall(&[FIREWALL_DAEMONS]).await?;
         self.stage("writing-config").await;
         self.write_daemon_conf(None)?;
         self.host

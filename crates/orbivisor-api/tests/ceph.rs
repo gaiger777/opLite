@@ -84,6 +84,7 @@ impl Ceph {
             var_lib_ceph: root.join("var/lib/ceph"),
             client_dir: root.join("etc/orbivisor/ceph"),
             by_id: root.join("dev/disk/by-id"),
+            yum_repos: root.join("etc/yum.repos.d"),
         };
         let options = CephOptions {
             any_os: true,

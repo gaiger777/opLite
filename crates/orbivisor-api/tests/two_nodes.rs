@@ -299,6 +299,7 @@ impl Node {
                 var_lib_ceph: work.join("var/lib/ceph"),
                 client_dir: work.join("etc/orbivisor/ceph"),
                 by_id: work.join("dev/disk/by-id"),
+                yum_repos: work.join("etc/yum.repos.d"),
             },
             CephOptions::default(),
         ));

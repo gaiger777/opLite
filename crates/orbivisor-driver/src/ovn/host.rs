@@ -2323,7 +2323,7 @@ fn write_file_owned(
 }
 
 /// `ip -o addr show`에서 주소 `ip`를 가진 인터페이스
-fn interface_of(lines: &str, ip: IpAddr) -> Option<String> {
+pub(crate) fn interface_of(lines: &str, ip: IpAddr) -> Option<String> {
     lines.lines().find_map(|line| {
         let fields: Vec<&str> = line.split_whitespace().collect();
         let (iface, family, cidr) = (fields.get(1)?, fields.get(2)?, fields.get(3)?);
