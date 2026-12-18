@@ -1501,6 +1501,7 @@ pub(crate) mod tests {
                 "ai-openai-compatible",
                 "ai-mcp-server",
                 "ai-mcp-client",
+                "live-nic-ip",
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1624,6 +1625,7 @@ pub(crate) mod tests {
                 "ai-openai-compatible",
                 "ai-mcp-server",
                 "ai-mcp-client",
+                "live-nic-ip",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1766,6 +1768,7 @@ pub(crate) mod tests {
                 "ai-openai-compatible",
                 "ai-mcp-server",
                 "ai-mcp-client",
+                "live-nic-ip",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -2087,6 +2090,7 @@ pub(crate) mod tests {
                     "ai-openai-compatible",
                     "ai-mcp-server",
                     "ai-mcp-client",
+                    "live-nic-ip",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
                 started_at: Some(process_started_at()),

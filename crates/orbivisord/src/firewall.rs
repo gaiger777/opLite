@@ -93,7 +93,7 @@ pub fn firewall_nics(
             let Some(mac) = nic.mac else {
                 continue;
             };
-            let port = port_security(nic, network.copied());
+            let port = port_security(nic, network.copied(), vm.status.started_at);
             if nic.security_groups.is_empty() {
                 // 관측만(계획 89 §4.1): 거르지 않고 새 연결을 기록한다.
                 let observe = log.filter(|l| l.allowed).map(|log| Observe {
@@ -143,13 +143,18 @@ pub fn firewall_nics(
 
 /// 단순 NIC의 포트 보안(계획 107 §6): IPAM 주소(`ips`)가 있으면 그 주소만 보낸 주소로 받고, 내장 DHCP NIC
 /// ([`NetworkSpec::kernel_dhcp`])면 DHCP 요청을 브리지로 넘기지 않는다. 주소가 없으면 None(계획 107 전과 같다). 찾지 못한
-/// 네트워크의 주소 NIC도 주소 검사는 한다(막는 쪽).
-fn port_security(nic: &NicSpec, network: Option<&NetworkSpec>) -> Option<PortSecurity> {
+/// 네트워크의 주소 NIC도 주소 검사는 한다(막는 쪽). 켜진 채 주소를 바꾼 NIC(계획 128)는 살아 있고 시한 전인 전환의 옛 주소도
+/// 받는다(`started_at`은 VM의 `status.started_at`). 내장 DHCP는 새 주소만 준다.
+fn port_security(
+    nic: &NicSpec,
+    network: Option<&NetworkSpec>,
+    started_at: Option<u64>,
+) -> Option<PortSecurity> {
     if nic.ips.is_empty() {
         return None;
     }
     Some(PortSecurity {
-        ips: nic.ips.clone(),
+        ips: nic.allowed_ips(started_at, orbivisor_types::task::now_ms()),
         dhcp_guard: network.is_some_and(|n| n.kernel_dhcp(&nic.ips).is_some()),
         only: false,
     })
@@ -457,6 +462,7 @@ pub(crate) mod tests {
             model: NicModel::Virtio,
             mac,
             security_groups: groups.iter().map(|g| g.to_string()).collect(),
+            ip_transition: None,
         }
     }
 

@@ -790,6 +790,7 @@ pub(crate) fn import_spec(
                 model,
                 mac: nic.mac.filter(|_| run.keep_macs),
                 security_groups: vec![],
+                ip_transition: None,
             })
         })
         .collect::<Result<_, String>>()?;

@@ -665,6 +665,7 @@ orbivisorctl vm set web --agent-shutdown acpi             # 끌 때 늘 ACPI(기
 orbivisorctl vm guest web                                 # GET /vms/{key}/guest
 orbivisorctl vm guest web --refresh                       # 지금 묻기(?refresh=true)
 orbivisorctl vm guest password web --user root            # 터미널이면 두 번 묻기, 아니면 표준 입력의 첫 줄
+orbivisorctl vm guest net-apply web --nic 0              # 켜진 채 바꾼 NIC 주소를 게스트 안에서 다시 올리기(계획 128)
 ```
 
 - **스펙**: `guest_agent: { freeze_fs: true, shutdown: "agent" | "acpi" }`, 둘 다 기본값이면 `{}`이다. 끄면(`--guest-agent
@@ -709,6 +710,15 @@ MOUNT  TYPE  USED    SIZE
 channel; turn on guest_agent and restart the VM`) 에이전트가 답하지 않으면 **409** `guest_agent_unavailable`, VM의 노드에
 닿지 않으면 **503** `node_unreachable`. 웹은 "게스트 비밀번호 설정" 창(Windows 게스트면 `Administrator`, 아니면 `root`로
 채움).
+
+**NIC 주소 다시 올리기**(계획 128). `POST /vms/{key}/nics/{index}/guest-apply`(본문 없음, `vm.config` — NIC 바꾸기와 같음) →
+**200** `{via, method, persistent, commands}`. 켜진 채 주소를 바꾼 NIC를 게스트 안에서 다시 올린다 — Orbivisor 에이전트의
+`orbivisor-net-apply`(`via: "orbivisor-agent"`), 아니면 에이전트가 연 `guest-exec`로 정해진 명령(`via: "guest-exec"`, 돈 argv가
+`commands`). 보내는 값은 서버가 IPAM에서 만든다(사용자 글 없음). `persistent: false`면 게스트를 다시 켜면 게스트 설정을 따른다.
+모든 노드가 `live-nic-ip`를 알아야 하고(**409** `cluster_upgrading`), 없는 NIC **404**, 서브넷 주소가 없는 NIC **400**, 꺼진 VM
+**409** `vm_not_running`, 채널이 없거나 답이 없으면 **409** `guest_agent_unavailable`, 게스트가 막거나 실패하면 **409**
+`guest_apply_refused`(까닭 — 콘솔에서 한다). 감사 `vm nic apply web nic0 via orbivisor-agent nmcli`. 자세한 것은
+[네트워크 — 켜진 VM의 주소 바꾸기](network.md#켜진-vm의-주소-바꾸기).
 
 **fs-freeze.** `freeze_fs`(기본 on)인 실행 중 VM은 디스크 스냅샷(메모리 없음)·백업(전체·증분)·[로컬 디스크
 복제](ha.md#로컬-디스크-복제와-ha) 회차가 시점을 고정하는 순간 바로 앞에서 `guest-fsfreeze-freeze`, 바로 뒤에서 `thaw`를

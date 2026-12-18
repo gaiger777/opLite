@@ -222,6 +222,8 @@ pub struct MockGuestFs {
     pub file_write: bool,
     /// `guest-exec`를 허락하는지
     pub exec: bool,
+    /// Orbivisor 에이전트의 `orbivisor-net-apply`를 알리는지(계획 128). 받으면 `nmcli`·이번 켜짐에만으로 답한다.
+    pub net_apply: bool,
     pub files: BTreeMap<String, Vec<u8>>,
     pub dirs: BTreeSet<String>,
     /// 한 일(`open /a`, `write 3`, `exec /bin/mkdir -p -- /a` …)
@@ -245,6 +247,7 @@ impl MockGuestFs {
             os: GuestOsKind::Linux,
             file_write: true,
             exec: true,
+            net_apply: false,
             files: BTreeMap::new(),
             dirs: all,
             ops: Vec::new(),
@@ -286,6 +289,7 @@ impl MockGuestFs {
                     on("guest-file-close", self.file_write),
                     on("guest-exec", self.exec),
                     on("guest-exec-status", self.exec),
+                    on("orbivisor-net-apply", self.net_apply),
                 ];
                 GuestFileAnswer::Caps {
                     caps: guest_restore_caps(self.os, &commands),
@@ -343,6 +347,19 @@ impl MockGuestFs {
                 match self.open.remove(handle) {
                     Some(_) => GuestFileAnswer::Closed,
                     None => Self::refused("handle not found"),
+                }
+            }
+            GuestFileOp::NetApply { request } => {
+                self.ops.push(format!(
+                    "net-apply {}",
+                    serde_json::to_string(request).unwrap_or_default()
+                ));
+                if !self.net_apply {
+                    return Self::refused("command orbivisor-net-apply has been disabled");
+                }
+                GuestFileAnswer::NetApplied {
+                    method: "nmcli".into(),
+                    persistent: false,
                 }
             }
             GuestFileOp::Exec { path, args } => {

@@ -624,6 +624,18 @@ pub fn desired_observed(
                         .chain(ips.iter().map(ToString::to_string))
                         .collect::<Vec<_>>()
                         .join(" ");
+                    // 주소 전환(계획 128): 포트 보안만 옛 주소도 받는다 — `addresses`(DHCP·ARP 응답)는 새 주소만.
+                    let allowed =
+                        nic.allowed_ips(v.status.started_at, orbivisor_types::task::now_ms());
+                    let security = std::iter::once(address.clone())
+                        .chain(
+                            allowed
+                                .iter()
+                                .filter(|ip| !ips.contains(ip))
+                                .map(ToString::to_string),
+                        )
+                        .collect::<Vec<_>>()
+                        .join(" ");
                     let dhcpv4 = ips
                         .iter()
                         .filter(|ip| ip.is_ipv4())
@@ -684,8 +696,8 @@ pub fn desired_observed(
                     PortRow {
                         name: port_name(v.id, mac),
                         kind: String::new(),
-                        addresses: vec![address.clone()],
-                        port_security: vec![address],
+                        addresses: vec![address],
+                        port_security: vec![security],
                         dhcpv4,
                         dhcpv6,
                         enabled: Some(enabled),
@@ -2432,7 +2444,8 @@ impl VmInputs {
                     (
                         n.network.clone(),
                         n.mac.map(|m| m.to_string()),
-                        n.ips.clone(),
+                        // 살아 있는 주소 전환의 옛 주소(계획 128 — 포트 보안)도 칸이다.
+                        n.allowed_ips(status.started_at, 0),
                         n.security_groups.clone(),
                         n.qos,
                     )

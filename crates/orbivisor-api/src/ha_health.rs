@@ -1993,6 +1993,7 @@ mod tests {
                         model: NicModel::Virtio,
                         mac: None,
                         security_groups: vec![],
+                        ip_transition: None,
                     })
                     .collect(),
                 power: PowerState::Running,

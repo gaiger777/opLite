@@ -40,6 +40,7 @@ fn nic(network: &str, mac: u8, ips: &[&str]) -> NicSpec {
         security_groups: Vec::new(),
         ips: ips.iter().map(|s| ip(s)).collect(),
         qos: None,
+        ip_transition: None,
     }
 }
 

@@ -73,6 +73,7 @@ fn vm_with_groups(env: &Env, groups: &[&str]) -> Vm {
         model: NicModel::Virtio,
         mac: Some(MacAddr([0x52, 0x54, 0, 1, 2, 3])),
         security_groups: groups.iter().map(|g| g.to_string()).collect(),
+        ip_transition: None,
     }];
     vm
 }

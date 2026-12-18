@@ -238,6 +238,7 @@ struct Services {
     sdn_auto: orbivisor_api::SdnAutoKeeper,
     /// 리더가 이미 있는 네트워크의 영역을 만든다(계획 107).
     zones: orbivisor_api::ZoneKeeper,
+    ip_transitions: orbivisor_api::IpTransitionKeeper,
     /// 리더가 노드 그룹 멤버·GPU 풀 상태를 셈한다(계획 94).
     gpu_status: orbivisor_api::GpuStatusKeeper,
     /// 리더가 노드 TPM quote를 검증해 호스트 신뢰를 판정한다(계획 105).
@@ -345,6 +346,7 @@ impl Services {
         self.drift.shutdown().await;
         self.sdn_auto.shutdown().await;
         self.zones.shutdown().await;
+        self.ip_transitions.shutdown().await;
         self.gpu_status.shutdown().await;
         self.host_trust.shutdown().await;
         self.keys.shutdown().await;
@@ -1398,6 +1400,13 @@ impl Member {
         let zones = on(&rt.work, || {
             orbivisor_api::ZoneKeeper::spawn(state.clone(), orbivisor_api::ZONE_KEEPER_INTERVAL)
         });
+        // 주소 전환: 리더가 게스트가 새 주소를 쓰거나 VM을 다시 켜거나 시한이 지나면 옛 주소를 놓는다(계획 128).
+        let ip_transitions = on(&rt.work, || {
+            orbivisor_api::IpTransitionKeeper::spawn(
+                state.clone(),
+                orbivisor_api::IP_TRANSITION_INTERVAL,
+            )
+        });
         // GPU 상태: 리더가 노드 그룹 멤버·GPU 풀 상태를 바뀔 때만 쓴다(계획 94-3).
         let gpu_status = on(&rt.work, || {
             orbivisor_api::GpuStatusKeeper::spawn(state.clone(), Default::default())
@@ -1548,6 +1557,7 @@ impl Member {
                 drift,
                 sdn_auto,
                 zones,
+                ip_transitions,
                 gpu_status,
                 host_trust,
                 keys,

@@ -222,10 +222,22 @@ pub(crate) fn exclusive_values(
         .collect();
     values.extend(field("nics", "mac", "mac"));
     // NIC 주소는 네트워크마다 하나다(폴더가 다른 네트워크는 같은 CIDR을 쓸 수 있다). 템플릿은 주소를 갖지 않는다.
+    // 계획 128: 살아 있는 주소 전환(`ip_transition.boot`가 상태의 `started_at`과 같음)의 옛 주소도 그 NIC의 것이다 — 게스트가 아직
+    // 쓰므로 다른 NIC가 잡지 못하게. 시각(`expires_at`)은 보지 않는다(커밋 순서대로 결정적으로 — 리더의 키퍼가 지운다).
     if spec["template"].as_bool() != Some(true) {
+        let started = status["started_at"].as_u64();
         for nic in spec["nics"].as_array().into_iter().flatten() {
             for a in nic["ips"].as_array().into_iter().flatten() {
                 values.extend(ip(&nic["network"], a));
+            }
+            let t = &nic["ip_transition"];
+            if started.is_some() && t["boot"].as_u64() == started {
+                for a in t["old_ips"].as_array().into_iter().flatten() {
+                    let v = ip(&nic["network"], a);
+                    if v.as_ref().is_some_and(|v| !values.contains(v)) {
+                        values.extend(v);
+                    }
+                }
             }
         }
     }
@@ -239,6 +251,31 @@ mod tests {
 
     fn values(kind: Kind, spec: &Value) -> Vec<(&'static str, String)> {
         exclusive_values(kind, spec, &Value::Null)
+    }
+
+    /// 계획 128: 살아 있는 주소 전환(상태의 `started_at`과 같은 `boot`)의 옛 주소도 잡는다. 다시 켠 VM·복제로 옮겨 온 칸은 잡지 않는다.
+    #[test]
+    fn live_address_transitions_hold_the_old_addresses() {
+        let spec = json!({
+            "nics": [{"network": "t", "mac": "52:54:00:00:00:01", "ips": ["10.0.0.9"],
+                "ip_transition": {"old_ips": ["10.0.0.5", "10.0.0.9"], "boot": 7, "started_at": 8, "expires_at": 9}}]
+        });
+        let live = exclusive_values(Kind::Vm, &spec, &json!({"started_at": 7}));
+        assert_eq!(
+            live,
+            vec![
+                ("mac", "52:54:00:00:00:01".to_string()),
+                ("ip", "t/10.0.0.9".to_string()),
+                ("ip", "t/10.0.0.5".to_string()),
+            ]
+        );
+        for status in [json!({"started_at": 8}), json!({}), Value::Null] {
+            assert_eq!(
+                exclusive_values(Kind::Vm, &spec, &status).len(),
+                2,
+                "{status}"
+            );
+        }
     }
 
     #[test]

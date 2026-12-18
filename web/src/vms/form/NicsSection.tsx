@@ -10,9 +10,10 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { NetworkGuideButton } from "@/networks/guide/NetworkGuideButton";
-import { ipamNetwork, isSdnNetwork, subnetModes } from "@/sdn/ips";
+import { ipamNetwork, isSdnNetwork, splitList, subnetModes } from "@/sdn/ips";
 import { hasQos, MAX_NICS, type NicRow, type QosRow, type VmFormValues } from "@/vms/form";
 import { type DeviceMode, liveRemovable, savedCount } from "@/vms/hotplug";
+import { NicIpNotice } from "@/vms/NicIpNotice";
 
 /** 더하기 단추가 넣는 빈 줄(하드웨어 탭의 "+ 네트워크 카드"도 같은 줄을 넣는다) */
 export const NEW_NIC: NicRow = {
@@ -26,7 +27,7 @@ export const NEW_NIC: NicRow = {
 /**
  * 네트워크 카드 행. 실행 중(`live`)에는 끝에 붙이기, 실행 중 붙인 것을 끝에서부터 떼기, 보안 그룹 바꾸기만 한다.
  * SDN 네트워크(계획 65)의 NIC는 주소 칸(비면 자동)이 있고 보안 그룹을 걸 수 없다(포트 보안만, 계획 66에 옴). 켜진 VM의
- * 있던 NIC 주소는 바꿀 수 없다(서버 409 `vm_running`).
+ * 있던 NIC 주소는 모든 노드가 `live-nic-ip`를 알 때만 바꿀 수 있다(`liveIps`, 계획 128 — 아니면 서버 409 `vm_running`).
  */
 export function NicsSection({
   values,
@@ -40,6 +41,7 @@ export function NicsSection({
   boot,
   template = false,
   noTc = null,
+  liveIps = false,
 }: {
   values: VmFormValues;
   errors: Record<string, string>;
@@ -64,6 +66,8 @@ export function NicsSection({
    * 걸 수 있으면 null(리뷰 2 웹 m2 — 서버 409 `qos_unsupported`를 미리 알림).
    */
   noTc?: string | null;
+  /** 켜진 VM의 있던 NIC 주소를 바꿀 수 있다(모든 노드가 `live-nic-ip`, 계획 128). 바꾸면 알림과 게스트 명령을 보인다. */
+  liveIps?: boolean;
 }) {
   const { t } = useTranslation();
   const locked = mode === "locked" || mode === "restart";
@@ -99,14 +103,22 @@ export function NicsSection({
           const sdn = isSdnNetwork(net);
           // 서브넷이 있는 네트워크(SDN이든 아니든 — 계획 107)는 주소를 네트워크가 정한다: 주소 칸이 보인다.
           const ipam = ipamNetwork(net);
-          // 켜진 VM의 저장된 NIC(같은 MAC·네트워크)는 주소를 바꿀 수 없다. 주소가 하나도 없던 NIC에는 줄 수 있다(그 포트는
-          // 꺼져 있었다 — 서버 `check_running_ips`, 리뷰 2 N-4).
+          // 켜진 VM의 저장된 NIC(같은 MAC·네트워크)는 `liveIps`일 때만 주소를 바꿀 수 있다(옛 주소를 함께 받는 전환, 계획
+          // 128). 주소가 하나도 없던 NIC에는 늘 줄 수 있다(그 포트는 꺼져 있었다 — 리뷰 2 N-4).
           const savedNic = saved.find(
             (s) => s.network === nic.network && (s.mac ?? "") === nic.mac.toLowerCase(),
           );
           const stored = savedNic !== undefined;
           const bare = stored && !savedNic.ips?.length;
-          const ipsFixed = mode !== "free" && stored && !bare;
+          const ipsFixed = mode !== "free" && stored && !bare && !liveIps;
+          // 켜진 채 있던 주소를 바꾼다(빈 칸은 지금 주소를 둔다).
+          const changing =
+            mode !== "free" &&
+            stored &&
+            !bare &&
+            liveIps &&
+            splitList(nic.ips).length > 0 &&
+            splitList(nic.ips).join(",") !== (savedNic.ips ?? []).join(",");
           const removable = live ? liveRemovable(i, savedRows, boot) : !locked;
           return (
             <fieldset
@@ -193,11 +205,13 @@ export function NicsSection({
                       help={t(
                         ipsFixed
                           ? "vmForm.nicIpsRunning"
-                          : bare && mode !== "free"
-                            ? "vmForm.nicIpsGiveRunning"
-                            : stored
-                              ? "vmForm.nicIpsKeepHint"
-                              : "vmForm.nicIpsHint",
+                          : mode !== "free" && stored && !bare
+                            ? "vmForm.nicIpsLive"
+                            : bare && mode !== "free"
+                              ? "vmForm.nicIpsGiveRunning"
+                              : stored
+                                ? "vmForm.nicIpsKeepHint"
+                                : "vmForm.nicIpsHint",
                       )}
                     >
                       {(a11y) => (
@@ -212,6 +226,7 @@ export function NicsSection({
                       )}
                     </Field>
                   )}
+                  {changing && !template && <NicIpNotice network={net} ips={splitList(nic.ips)} />}
                   {subnetModes(net).length > 0 && (
                     <p className="text-xs text-muted-foreground">
                       {t("vmForm.nicSubnets", {

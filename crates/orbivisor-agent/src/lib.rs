@@ -7,6 +7,7 @@ compile_error!("orbivisor-agent supports Unix and Windows guests only");
 
 pub mod agent;
 pub mod exec;
+pub mod netapply;
 pub mod parse;
 pub mod policy;
 pub mod proto;

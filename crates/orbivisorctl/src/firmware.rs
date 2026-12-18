@@ -441,6 +441,14 @@ pub(crate) enum GuestCmd {
     },
     /// 게스트 에이전트를 다시 깐다(계획 96): 다음 시작 때 도구 CD와 설치 부분을 단다. `guest_agent.install`인 VM만.
     Reinstall { vm: String },
+    /// 켜진 VM의 NIC 주소를 게스트 안에서 다시 올린다(계획 128 — DHCP 갱신 또는 정적 주소). Orbivisor 에이전트의
+    /// `orbivisor-net-apply`, 아니면 에이전트가 연 `guest-exec`의 정해진 명령만 쓴다. 막히면 까닭이 나온다(콘솔에서).
+    NetApply {
+        vm: String,
+        /// NIC 순번
+        #[arg(long, default_value_t = 0)]
+        nic: usize,
+    },
 }
 
 /// `state`가 `answered`가 아닐 때의 줄
@@ -579,6 +587,30 @@ pub(crate) async fn guest(
             writeln!(
                 out,
                 "vm {vm}: the guest agent will be installed again at the next start"
+            )?;
+            return Ok(());
+        }
+        Some(GuestCmd::NetApply { vm, nic }) => {
+            let r = client
+                .post(
+                    &format!("/vms/{}/nics/{nic}/guest-apply", seg(&vm)),
+                    &json!({}),
+                )
+                .await?;
+            if json_out {
+                print_json(out, &r)?;
+                return Ok(());
+            }
+            let keep = if r["persistent"] == true {
+                ""
+            } else {
+                " (until the guest restarts)"
+            };
+            writeln!(
+                out,
+                "vm {vm}: nic {nic} re-applied in the guest by {} via {}{keep}",
+                r["method"].as_str().unwrap_or("-"),
+                r["via"].as_str().unwrap_or("-")
             )?;
             return Ok(());
         }

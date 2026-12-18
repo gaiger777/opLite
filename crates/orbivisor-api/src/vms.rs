@@ -530,6 +530,20 @@ pub(crate) fn prepare_with(
     let others_list: Vec<&Vm> = others.clone().collect();
     let principal = crate::audit::principal();
     let current = inv.vms.iter().find(|v| v.id == id).map(|v| &v.spec);
+    // 주소 전환(계획 128)은 서버만 정한다: 저장된 같은 NIC(MAC·네트워크)의 것과 다르면 버린다 — 요청이 남의 주소를 옛 주소로
+    // 적어 포트 보안을 여는 길을 막는다. `PUT`은 뒤에서 `ip_transition::apply`가 다시 정한다.
+    for nic in spec.nics.iter_mut() {
+        let stored = current
+            .and_then(|c| {
+                c.nics
+                    .iter()
+                    .find(|n| n.mac.is_some() && n.mac == nic.mac && n.network == nic.network)
+            })
+            .and_then(|n| n.ip_transition.as_ref());
+        if nic.ip_transition.as_ref() != stored {
+            nic.ip_transition = None;
+        }
+    }
     if !crate::ipam::chooses_any_ip(state, principal.as_ref()) {
         crate::ipam::check_provider_ips(spec, current, &inv.networks)?;
     }
@@ -1732,6 +1746,8 @@ pub async fn create_vm(
     crate::numa::check_privilege(&state, &principal, &req.spec, None)?;
     crate::quota::precheck_vm(&state.cluster, None, &req.spec)?;
     let mut vm: Vm = Resource::new(req.name, req.spec);
+    // 주소 전환(계획 128)은 켜진 VM에서 서버가 둔다 — 새 VM은 없다.
+    vm.spec.nics.iter_mut().for_each(|n| n.ip_transition = None);
     vm.labels = req.labels;
     crate::fence::label_new(
         crate::fence::of(&state, &principal)?.as_ref(),
@@ -1991,6 +2007,7 @@ pub async fn update_vm(
     .chain(orbivisor_types::numa::audit(&vm.spec, before.as_ref()))
     .chain(qos_notes(&vm.spec, before.as_ref()))
     .chain(gpu_note(&vm.spec, before.as_ref()))
+    .chain(crate::ip_transition::audit(&vm.spec, before.as_ref()))
     .collect();
     if !notes.is_empty() {
         audit.detail(format!("vm set {} {}", vm.name, notes.join(" ")));
@@ -2064,7 +2081,16 @@ pub(crate) async fn write_spec(
         next.spec = spec;
         next.labels = labels;
         prepare(state, &mut next, &scoring.scorer())?;
-        let (spec, labels) = (next.spec, next.labels);
+        let (mut spec, labels) = (next.spec, next.labels);
+        // 켜진 VM의 NIC 주소 바꾸기(계획 128): 옛 주소를 함께 받는 전환을 서버가 정한다(요청의 칸은 버림). 모든 노드가
+        // `live-nic-ip`를 알지 않으면 지금처럼 409 `vm_running`.
+        crate::ip_transition::apply(
+            &current,
+            &mut spec,
+            is_stopped(&current),
+            missing_feature(&state.cluster, orbivisor_types::node::LIVE_NIC_IP)?.is_empty(),
+            orbivisor_types::task::now_ms(),
+        )?;
         if spec.node != current.spec.node && !is_stopped(&current) {
             return Err(vm_running(&current, "move"));
         }
@@ -2080,7 +2106,6 @@ pub(crate) async fn write_spec(
             ));
         }
         if !is_stopped(&current) {
-            check_running_ips(&current, &spec)?;
             check_running_network(state, &current, &spec)?;
         }
         // Secure Boot는 꺼진 VM에서, UEFI 변수가 없을 때만 바꾼다(변수 초기화와 함께 바꾸기는
@@ -2352,30 +2377,6 @@ fn power_task_running(state: &AppState, vm: &Vm) -> Result<bool, ApiError> {
     }))
 }
 
-/// 켜져 있는 VM의 있던 NIC(같은 MAC·네트워크) 주소는 바꾸지 않는다(409 `vm_running`, 계획 65): OVN 포트 보안이 곧바로
-/// 새 주소만 받으므로 게스트가 아직 쓰는 옛 주소가 막힌다. 주소가 하나도 없던 NIC에 주는 것은 된다(리뷰 2 N-4 — 서브넷이
-/// 있는 네트워크에서 그 포트는 꺼져 있어 잃을 것이 없고, 게스트는 DHCP 갱신에서 받는다). 주소는 핫플러그 장치 변경이
-/// 아니다(`hotplug::plan`은 견주지 않는다) — 그래서 핫플러그 길에서도 여기서 막는다.
-fn check_running_ips(current: &Vm, spec: &VmSpec) -> Result<(), ApiError> {
-    for (i, nic) in spec.nics.iter().enumerate() {
-        let old = current
-            .spec
-            .nics
-            .iter()
-            .find(|n| n.mac.is_some() && n.mac == nic.mac && n.network == nic.network);
-        if old.is_some_and(|old| !old.ips.is_empty() && old.ips != nic.ips) {
-            return Err(ApiError::conflict(
-                "vm_running",
-                format!(
-                    "cannot change the addresses of NIC {i} of VM {:?} while it is running; stop it first",
-                    current.name
-                ),
-            ));
-        }
-    }
-    Ok(())
-}
-
 /// 실행 중인 VM NIC의 네트워크를 단순 ↔ SDN으로 바꾸기(같은 순번·MAC·모델)는 옮기기 도구만 한다(계획 67 §9.4 — tap만
 /// 옮기는 `RelinkNic`은 주소·다리·되돌리기를 함께 다루는 `network-migrate` Task의 몫): 409 `nic_network_live`.
 fn check_running_network(state: &AppState, current: &Vm, spec: &VmSpec) -> Result<(), ApiError> {
@@ -2420,12 +2421,13 @@ fn check_running_devices(current: &Vm, spec: &VmSpec) -> Result<(), ApiError> {
     // 방화벽 규칙은 spec의 NIC 순번·MAC으로 tap을 정한다. 실행 중에 NIC 구성이 바뀌면 도는 tap과
     // 어긋나 막히지 않은 채가 되므로, 방화벽 NIC가 있으면(전이나 뒤) 그룹만 바꿀 수 있다.
     let firewalled = |s: &VmSpec| s.nics.iter().any(|n| !n.security_groups.is_empty());
-    // SDN 주소(`ips`)는 장치가 아니다 — [`check_running_ips`]가 따로 본다(리뷰 2 N-4: 주소 없던 NIC에 주기는 된다).
+    // SDN 주소(`ips`)와 그 전환은 장치가 아니다 — [`crate::ip_transition::apply`]가 따로 본다(계획 128).
     let without_groups = |s: &VmSpec| {
         let mut nics = s.nics.clone();
         nics.iter_mut().for_each(|n| {
             n.security_groups.clear();
             n.ips.clear();
+            n.ip_transition = None;
         });
         nics
     };
@@ -4155,9 +4157,9 @@ mod tests {
         hash_password(&mut spec, None, false).unwrap_err();
     }
 
-    /// 켜진 VM의 있던 NIC 주소는 바꾸지 않는다(핫플러그 장치 변경이 아니라서 따로 막는다, 계획 65).
+    /// NIC 주소와 그 전환은 핫플러그 장치 변경이 아니다(계획 65 — 켜진 VM의 주소 바꾸기는 `ip_transition::apply`, 계획 128).
     #[test]
-    fn running_vms_keep_the_addresses_of_their_nics() {
+    fn addresses_are_not_hotplug_changes() {
         let vm: Vm = Resource::new(
             "web",
             serde_json::from_value(serde_json::json!({
@@ -4167,26 +4169,6 @@ mod tests {
             }))
             .unwrap(),
         );
-        let mut spec = vm.spec.clone();
-        check_running_ips(&vm, &spec).unwrap();
-        // 새로 붙이는 NIC(새 MAC)는 주소를 받아도 된다.
-        let mut added = spec.nics[0].clone();
-        added.mac = Some("52:54:00:00:00:02".parse().unwrap());
-        added.ips = vec!["10.0.0.6".parse().unwrap()];
-        spec.nics.push(added);
-        check_running_ips(&vm, &spec).unwrap();
-        spec.nics[0].ips = vec!["10.0.0.7".parse().unwrap()];
-        let e = check_running_ips(&vm, &spec).unwrap_err();
-        assert_eq!((e.status, e.code), (StatusCode::CONFLICT, "vm_running"));
-        // 주소가 없던 NIC에 주기는 된다(리뷰 2 N-4 — 그 포트는 꺼져 있었다). 있던 주소를 지우기는 안 된다.
-        let mut bare = vm.clone();
-        bare.spec.nics[0].ips.clear();
-        let mut given = bare.spec.clone();
-        given.nics[0].ips = vec!["10.0.0.7".parse().unwrap()];
-        check_running_ips(&bare, &given).unwrap();
-        let e = check_running_ips(&vm, &bare.spec).unwrap_err();
-        assert_eq!(e.code, "vm_running");
-        // 핫플러그 계획은 주소를 장치 변경으로 보지 않는다(그래서 위 검사가 막는다).
         assert!(!hotplug::hardware_changed(&vm.spec, &{
             let mut s = vm.spec.clone();
             s.nics[0].ips.clear();

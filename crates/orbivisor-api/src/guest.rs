@@ -12,7 +12,10 @@ use orbivisor_cluster::types::NodeId;
 use orbivisor_peer::{GuestAgentError, GuestAgentOp, GuestAgentReply, GuestAgentRequest};
 use orbivisor_types::file_restore::{GuestFileAnswer, GuestFileOp, GuestRestoreCaps};
 use orbivisor_types::guest::{GuestInfoResponse, GuestInfoState, validate_guest_password};
-use orbivisor_types::node::{FILE_RESTORE, GUEST_AGENT, NodeSpec};
+use orbivisor_types::guest_net::{GuestApplyResponse, NetApplyRequest, exec_plan, valid_ifname};
+use orbivisor_types::network::NetworkSpec;
+use orbivisor_types::node::{FILE_RESTORE, GUEST_AGENT, LIVE_NIC_IP, NodeSpec};
+use orbivisor_types::router::RouterSpec;
 use orbivisor_types::vm::{Vm, VmPhase, VmSpec};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
@@ -426,6 +429,202 @@ pub async fn restore_caps(
     let vm = lookup::<VmSpec>(&state.cluster, &key)?;
     let (_, caps) = vm_restore_caps(&state, &vm).await?;
     Ok(Json(caps))
+}
+
+/// 에이전트로 적용(계획 128 §6)이 막힘: 409 `guest_apply_refused`(까닭 — 웹은 콘솔 안내를 함께 보인다)
+fn apply_refused(vm: &Vm, why: &str) -> ApiError {
+    ApiError::conflict(
+        "guest_apply_refused",
+        format!(
+            "the guest agent of VM {:?} did not re-apply the address: {why}; reconfigure the network from the console",
+            vm.name
+        ),
+    )
+}
+
+/// NIC `nic`(순번 `index`)의 IPAM 주소로 게스트에 보낼 요청: IPv4 서브넷이 DHCP면 갱신, 아니면 정적 주소·게이트웨이(cloud-init과
+/// 같은 규칙 — [`NetworkSpec::advertised_gateway`])·DNS. 라우터에 붙은 네트워크의 `ipv6_mode` 서브넷 주소는 RA가 주므로 넣지 않는다.
+fn net_apply_request(
+    state: &AppState,
+    index: usize,
+    nic: &orbivisor_types::vm::NicSpec,
+) -> Result<NetApplyRequest, ApiError> {
+    let (_, networks) = state.cluster.list::<NetworkSpec>()?;
+    let net = networks
+        .iter()
+        .find(|n| n.name == nic.network && crate::ipam::managed(&n.spec))
+        .filter(|_| !nic.ips.is_empty())
+        .ok_or_else(|| {
+            ApiError::bad_request(format!(
+                "NIC {index} has no address from a subnet (network {:?})",
+                nic.network
+            ))
+        })?;
+    let mac = nic
+        .mac
+        .ok_or_else(|| ApiError::bad_request(format!("NIC {index} has no MAC address yet")))?;
+    let (_, routers) = state.cluster.list::<RouterSpec>()?;
+    let routed = net.spec.is_provider()
+        || routers
+            .iter()
+            .any(|r| r.spec.interfaces.iter().any(|i| i.network == net.name));
+    let mut req = NetApplyRequest {
+        mac: mac.to_string(),
+        dhcp: false,
+        addresses: Vec::new(),
+        gateways: Vec::new(),
+        dns: Vec::new(),
+    };
+    for ip in nic.ips.iter().map(|ip| ip.to_canonical()) {
+        let Some(subnet) = orbivisor_types::ipam::nic_subnet(&net.spec, ip) else {
+            continue;
+        };
+        if ip.is_ipv4() && net.spec.subnet_dhcp(subnet) {
+            req.dhcp = true;
+            continue;
+        }
+        if !ip.is_ipv4() && routed && subnet.ipv6_mode.is_some() {
+            continue;
+        }
+        req.addresses.push(format!("{ip}/{}", subnet.cidr.prefix));
+        req.gateways
+            .extend(net.spec.advertised_gateway(subnet, routed));
+        for d in &subnet.dns_servers {
+            if !req.dns.contains(d)
+                && req.dns.len() < orbivisor_types::guest_net::MAX_NET_APPLY_ITEMS
+            {
+                req.dns.push(*d);
+            }
+        }
+    }
+    req.validate().map_err(|e| {
+        ApiError::bad_request(format!(
+            "NIC {index}: nothing to re-apply in the guest ({e})"
+        ))
+    })?;
+    Ok(req)
+}
+
+/// 켜진 VM의 NIC `index` 주소를 게스트 안에서 다시 올린다(계획 128 §6 — "에이전트로 적용"). 서버가 고른 정해진 일만 한다:
+/// Orbivisor 에이전트가 `orbivisor-net-apply`를 알리면 그것(IPAM 주소·서브넷으로 만든 요청), 아니면 에이전트가 `guest-exec`를
+/// 열어 둔 때만 정해진 argv([`exec_plan`] — 게스트가 알린 인터페이스 이름은 [`valid_ifname`]으로 거름). 사용자 글은 받지 않는다.
+/// 권한은 VM 설정 바꾸기(`vm.config`)와 같고 감사에 남는다. 모든 노드가 `live-nic-ip`를 알아야 하고(409 `cluster_upgrading`), 없는
+/// NIC는 404, 주소를 관리하지 않는 NIC는 400, VM이 돌지 않으면 409 `vm_not_running`, 채널이 없거나 에이전트가 답하지 않으면 409
+/// `guest_agent_unavailable`, 게스트가 거절·실패하면 409 `guest_apply_refused`(까닭), 노드가 답하지 않으면 503 `node_unreachable`.
+#[utoipa::path(post, path = "/vms/{key}/nics/{index}/guest-apply", tag = "vms",
+    params(("key" = String, Path, description = "id or name"), ("index" = usize, Path, description = "NIC index")),
+    responses((status = 200, body = GuestApplyResponse), (status = "4XX", body = crate::error::ErrorBody),
+        (status = 503, body = crate::error::ErrorBody)))]
+pub async fn guest_apply(
+    State(state): State<Arc<AppState>>,
+    _principal: Principal,
+    audit: AuditNote,
+    Path((key, index)): Path<(String, usize)>,
+) -> Result<Json<GuestApplyResponse>, ApiError> {
+    require_feature(&state.cluster, LIVE_NIC_IP)?;
+    let vm = lookup::<VmSpec>(&state.cluster, &key)?;
+    audit.detail(format!("vm nic apply {} nic{index}", vm.name));
+    let nic = vm
+        .spec
+        .nics
+        .get(index)
+        .ok_or_else(|| ApiError::not_found(format!("VM {:?} has no NIC {index}", vm.name)))?;
+    let request = net_apply_request(&state, index, nic)?;
+    let (node, caps) = vm_restore_caps(&state, &vm).await?;
+    let done = |via: &str, method: String, persistent: bool, commands: Vec<String>| {
+        audit.detail(format!(
+            "vm nic apply {} nic{index} via {via} {method}",
+            vm.name
+        ));
+        Json(GuestApplyResponse {
+            via: via.into(),
+            method,
+            persistent,
+            commands,
+        })
+    };
+    if caps.net_apply {
+        let op = GuestFileOp::NetApply { request };
+        return match guest_file(&state, vm.id, node, op).await {
+            Ok(GuestFileAnswer::NetApplied { method, persistent }) => {
+                Ok(done("orbivisor-agent", method, persistent, Vec::new()))
+            }
+            Ok(GuestFileAnswer::Refused { message }) => Err(apply_refused(&vm, &message)),
+            Ok(other) => Err(ApiError::internal(format!(
+                "unexpected guest agent answer {other:?}"
+            ))),
+            Err(e) => Err(agent_error(&vm, e)),
+        };
+    }
+    if !caps.exec {
+        return Err(apply_refused(
+            &vm,
+            caps.reason
+                .as_deref()
+                .unwrap_or("the guest agent allows neither orbivisor-net-apply nor guest-exec"),
+        ));
+    }
+    // 인터페이스 이름은 게스트가 알린 값(MAC으로 찾음)이다 — 믿지 않고 거른다.
+    let mac = nic.mac.map(|m| m.to_string()).unwrap_or_default();
+    let name = cached_info(&state, &vm)
+        .await
+        .and_then(|info| {
+            info.interfaces.into_iter().find(|g| {
+                g.mac
+                    .as_deref()
+                    .is_some_and(|m| m.eq_ignore_ascii_case(&mac))
+            })
+        })
+        .map(|g| g.name)
+        .filter(|n| valid_ifname(caps.os, n))
+        .ok_or_else(|| {
+            apply_refused(
+                &vm,
+                "the guest agent did not report this NIC (by MAC) with a usable name",
+            )
+        })?;
+    let plan = exec_plan(caps.os, &name, &request);
+    if plan.is_empty() {
+        return Err(apply_refused(
+            &vm,
+            "there is no fixed command for this guest and address mode",
+        ));
+    }
+    let mut errors = Vec::new();
+    'plan: for steps in plan {
+        for argv in &steps {
+            let op = GuestFileOp::Exec {
+                path: argv[0].clone(),
+                args: argv[1..].to_vec(),
+            };
+            match guest_file(&state, vm.id, node, op).await {
+                Ok(GuestFileAnswer::Exited { code: 0, .. }) => {}
+                Ok(GuestFileAnswer::Exited { code, stderr }) => {
+                    errors.push(format!("{} exited with {code}: {stderr}", argv[0]));
+                    continue 'plan;
+                }
+                Ok(GuestFileAnswer::Refused { message }) => {
+                    errors.push(format!("{}: {message}", argv[0]));
+                    continue 'plan;
+                }
+                Ok(other) => {
+                    return Err(ApiError::internal(format!(
+                        "unexpected guest agent answer {other:?}"
+                    )));
+                }
+                Err(e) => return Err(agent_error(&vm, e)),
+            }
+        }
+        let method = steps[0][0]
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or_default()
+            .trim_end_matches(".exe")
+            .to_string();
+        let commands = steps.iter().map(|a| a.join(" ")).collect();
+        return Ok(done("guest-exec", method, false, commands));
+    }
+    Err(apply_refused(&vm, &errors.join("; ")))
 }
 
 #[cfg(test)]

@@ -11167,8 +11167,10 @@ fn nic_qos_lines(vm: &Value) -> Vec<String> {
         .collect()
 }
 
-/// `vm get`의 SDN NIC 주소 줄(계획 65, 주소가 있는 NIC만): `nic 0 (tenant): 10.0.0.5, fd00::5`
-fn nic_ip_lines(vm: &Value) -> Vec<String> {
+/// `vm get`의 SDN NIC 주소 줄(계획 65, 주소가 있는 NIC만): `nic 0 (tenant): 10.0.0.5, fd00::5`. 켜진 채 주소를 바꿔 옛
+/// 주소도 받는 동안(계획 128)은 `(old 10.0.0.4 allowed for 27 min)`을 붙인다(`now_ms`는 지금 — 유닉스 ms).
+fn nic_ip_lines(vm: &Value, now_ms: u64) -> Vec<String> {
+    let started = vm["status"]["started_at"].as_u64();
     vm["spec"]["nics"]
         .as_array()
         .into_iter()
@@ -11176,8 +11178,31 @@ fn nic_ip_lines(vm: &Value) -> Vec<String> {
         .enumerate()
         .filter_map(|(i, n)| {
             let ips: Vec<String> = n["ips"].as_array()?.iter().map(cell).collect();
-            (!ips.is_empty())
-                .then(|| format!("nic {i} ({}): {}", cell(&n["network"]), ips.join(", ")))
+            if ips.is_empty() {
+                return None;
+            }
+            let t = &n["ip_transition"];
+            let old = match (t["boot"].as_u64(), t["expires_at"].as_u64()) {
+                (Some(boot), Some(end)) if started == Some(boot) && end > now_ms => {
+                    let olds: Vec<String> = t["old_ips"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .map(cell)
+                        .collect();
+                    format!(
+                        " (old {} allowed for {} min)",
+                        olds.join(", "),
+                        (end - now_ms).div_ceil(60_000)
+                    )
+                }
+                _ => String::new(),
+            };
+            Some(format!(
+                "nic {i} ({}): {}{old}",
+                cell(&n["network"]),
+                ips.join(", ")
+            ))
         })
         .collect()
 }
@@ -11203,7 +11228,7 @@ async fn vm_get(
             .into_iter()
             .chain(boot_line(&vm))
             .chain(cloud_init_lines(&vm))
-            .chain(nic_ip_lines(&vm))
+            .chain(nic_ip_lines(&vm, now_secs() * 1000))
             .chain(nic_qos_lines(&vm))
         {
             writeln!(err, "{line}")?;
@@ -13357,7 +13382,18 @@ mod tests {
             { "network": "lan" },
             { "network": "t", "ips": ["10.0.0.5", "fd00::5"] }
         ] } });
-        assert_eq!(nic_ip_lines(&vm), ["nic 1 (t): 10.0.0.5, fd00::5"]);
+        assert_eq!(nic_ip_lines(&vm, 0), ["nic 1 (t): 10.0.0.5, fd00::5"]);
+        // 계획 128: 살아 있는 주소 전환은 옛 주소와 남은 분을 붙인다(다시 켠 VM의 칸은 붙이지 않는다).
+        let mut vm = json!({ "status": { "started_at": 7 }, "spec": { "nics": [
+            { "network": "t", "ips": ["10.0.0.9"], "ip_transition": {
+                "old_ips": ["10.0.0.5"], "boot": 7, "started_at": 0, "expires_at": 1_800_000 } }
+        ] } });
+        assert_eq!(
+            nic_ip_lines(&vm, 200_000),
+            ["nic 0 (t): 10.0.0.9 (old 10.0.0.5 allowed for 27 min)"]
+        );
+        vm["status"]["started_at"] = json!(8);
+        assert_eq!(nic_ip_lines(&vm, 200_000), ["nic 0 (t): 10.0.0.9"]);
     }
 
     #[test]

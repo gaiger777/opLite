@@ -209,4 +209,5 @@
 - [계획 123: 스마트 랙 PDU — 콘센트 전력 읽기(SNMPv3·Redfish)·kWh 맞춤·매핑 확인·콘센트로 깨우기](superpowers/plans/2026-12-17-plan123-smart-pdu.md)
 - [계획 124: 여러 VM 한꺼번에 만들기 — 이름 틀·미리 보기 표·LAN 고정 범위·노드에 나누기·IP 지도](superpowers/plans/2026-12-17-plan124-bulk-vm-create.md)
 - [계획 125: 로컬 LLM(OpenAI 호환 — Ollama·vLLM)·MCP 서버·MCP 클라이언트로 AI 도우미 넓히기](superpowers/plans/2026-12-18-plan125-local-llm-mcp.md)
+- [계획 128: 켜진 VM의 NIC 주소 바꾸기 — 옛 주소 함께 받기·끝내기·에이전트로 적용](superpowers/plans/2026-12-18-plan128-live-nic-ip.md)
 - [화면 고도화 1: 화면 오류 다시 보기·인프라 지도 고도화(상태·장애 꼬리표, VM 많은 노드)](superpowers/plans/2026-12-04-infra-map-upgrade.md)

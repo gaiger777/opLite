@@ -115,6 +115,29 @@ CD가 없으면 VM에 `/usr/share/orbivisor/guest-tools/orbivisor-guest-tools-<�
 
   기본은 `guest-exec`를 파일 복원이 쓰는 프로그램만 연다. `guest-sync*`·`guest-ping`·`guest-info`·`orbivisor-hello`는 막을 수 없다(호스트가
   에이전트를 찾는 명령). 정책 파일을 읽지 못하면 에이전트가 켜지지 않는다(오타로 막은 명령이 열리지 않게).
+- **NIC 주소 다시 올리기**(`orbivisor-net-apply`, 계획 128): 켜진 VM의 NIC 주소를 바꾼 뒤 웹의 "에이전트로 적용"·`orbivisorctl vm guest
+  net-apply`가 부른다. 호스트가 보내는 것은 MAC·DHCP 여부·주소/접두사·게이트웨이·DNS뿐이고(IPAM이 정한 값, 사용자 글 없음), 에이전트는
+  다시 검사한 뒤 **MAC으로만** 인터페이스를 찾아 셸 없이 정해진 프로그램을 돈다(단계마다 30초):
+
+  | 게스트 | DHCP | 고정 주소 |
+  | --- | --- | --- |
+  | Linux, NetworkManager가 그 장치를 다룸 | `nmcli device up` | `nmcli device modify`(지금만 — 다시 켜면 연결 설정) |
+  | Linux, systemd-networkd | `networkctl renew` | `ip addr`·`ip route`(지금만) |
+  | Linux, 그 밖 | `dhclient -r` 뒤 `dhclient` | `ip addr`·`ip route`(지금만) |
+  | Windows | `ipconfig /release`·`/renew` | `netsh interface ipv4 set address`·`set dnsservers`(남음) |
+
+  "지금만"인 것은 게스트를 다시 켜면 게스트 설정(cloud-init이면 새 주소)을 따른다. 기본으로 열려 있고, 막으려면 `deny =
+  ["orbivisor-net-apply"]`. 막으면 `guest-info`가 `enabled: false`로 알리고 호스트는 콘솔 안내로 돌아간다.
+- **qemu-ga로 "에이전트로 적용"**: `orbivisor-net-apply`가 없는 에이전트(qemu-ga, 옛 Orbivisor 에이전트)에는 `guest-exec`가 열려 있을 때만
+  정해진 명령을 보낸다(기본 정책은 열지 않는다 — 기본을 넓히지 않는다). 게스트 관리자가 고르면 연다 — qemu-ga는 `/etc/sysconfig/qemu-ga`의
+  `--allow-rpcs`(RHEL·Rocky)나 `--block-rpcs`에서 `guest-exec`·`guest-exec-status`를, 옛 Orbivisor 에이전트면 `allow_exec`에 프로그램을:
+
+  ```toml
+  allow_exec = ["/usr/bin/networkctl", "/usr/bin/nmcli", "/usr/sbin/dhclient"]      # Linux — 쓰는 것만
+  # allow_exec = ['C:\Windows\System32\ipconfig.exe', 'C:\Windows\System32\netsh.exe']   # Windows(정확히 같은 경로)
+  ```
+
+  호스트가 보내는 argv는 [네트워크 — 켜진 VM의 주소 바꾸기](network.md#켜진-vm의-주소-바꾸기)에 있다.
 - **업데이트**(`orbivisor-update`): 붙은 도구 CD의 `SHA256SUMS`를 박힌 Ed25519 공개 키로 확인하고 바이너리를 바꿔 다시 시작한다. 자동으로 하지는
   않는다.
 

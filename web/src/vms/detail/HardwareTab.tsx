@@ -28,9 +28,10 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { describeResolved, describeSpec } from "@/cpu/cpu";
-import { HOTPLUG_ERROR_CODES, serverErrorMessage } from "@/i18n/errors";
+import { errorMessage, HOTPLUG_ERROR_CODES, serverErrorMessage } from "@/i18n/errors";
 import { choosableIsos } from "@/isos/isos";
 import { formatBytes, formatStamp } from "@/lib/format";
+import { useNow } from "@/lib/useNow";
 import { VmPlacement } from "@/numa/VmPlacement";
 import { fipOn, isOverlay, refreshRouting, useFloatingIps } from "@/routing/routing";
 import { PortOffChip } from "@/sdn/chips";
@@ -42,6 +43,7 @@ import { changeCdrom, trackHotplug } from "@/vms/form/submit";
 import type { FormStep } from "@/vms/form/steps";
 import { haEnabled } from "@/vms/ha";
 import { isHotAdded } from "@/vms/hotplug";
+import { liveTransition } from "@/vms/nicIp";
 import { VmSecurity } from "@/vms/VmFirmware";
 
 // 서랍(폼 구획 부품 전부)은 열 때 받는다.
@@ -244,6 +246,7 @@ export function HardwareTab({ vm }: { vm: Vm }) {
                   ) : (
                     formatIps(nic.ips) || "—"
                   )}
+                  <NicTransition vm={vm} nic={nic} index={i} write={write} />
                 </TableCell>
                 <TableCell>
                   {nic.security_groups?.length ? nic.security_groups.join(", ") : "—"}
@@ -406,6 +409,82 @@ function NicFip({ vm, fip }: { vm: Vm; fip: ReturnType<typeof fipOn> }) {
           toast.success(t("fip.detached", { name: fip.spec.address ?? fip.name }));
         }}
       />
+    </span>
+  );
+}
+
+/**
+ * 켜진 채 주소를 바꾼 NIC의 전환(계획 128): "옛 주소 함께 허용 중 · n분 남음"(끝나는 조건은 풀이 글)과, 게스트 에이전트가
+ * 있으면 "에이전트로 적용"(서버가 정한 명령만 — 거절되면 까닭과 콘솔 안내).
+ */
+function NicTransition({
+  vm,
+  nic,
+  index,
+  write,
+}: {
+  vm: Vm;
+  nic: NicSpec;
+  index: number;
+  write: boolean;
+}) {
+  const api = useApi();
+  const { t } = useTranslation();
+  const [busy, setBusy] = useState(false);
+  // 남은 분은 30초마다 다시 센다.
+  const now = useNow(30_000);
+  const live = liveTransition(nic, vm.status.started_at, now);
+  if (!live) {
+    return null;
+  }
+  const n = index + 1;
+  async function apply() {
+    setBusy(true);
+    try {
+      const r = await call(
+        api.POST("/vms/{key}/nics/{index}/guest-apply", {
+          params: { path: { key: vm.id, index } },
+        }),
+      );
+      toast.success(
+        t(r.persistent ? "vms.hw.guestApplied" : "vms.hw.guestAppliedTemporary", {
+          n,
+          method: r.method,
+        }),
+      );
+    } catch (err) {
+      toast.error(
+        t("vms.hw.guestApplyFailed", {
+          n,
+          // 번역(`guest_apply_refused`는 콘솔 안내)에 서버의 까닭을 붙인다.
+          error: errorMessage(t, err),
+        }),
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <span className="mt-1 flex flex-wrap items-center gap-1 font-sans">
+      <Badge
+        variant="outline"
+        className="whitespace-nowrap"
+        title={t("vms.hw.ipTransitionHelp", { ips: formatIps(live.oldIps) })}
+      >
+        {t("vms.hw.ipTransition", { minutes: live.minutes })}
+      </Badge>
+      {write && vm.spec.guest_agent && (
+        <Button
+          variant="outline"
+          size="sm"
+          className="whitespace-nowrap"
+          aria-label={t("vms.hw.guestApplyLabel", { n })}
+          disabled={busy}
+          onClick={() => void apply()}
+        >
+          {t("vms.hw.guestApply")}
+        </Button>
+      )}
     </span>
   );
 }

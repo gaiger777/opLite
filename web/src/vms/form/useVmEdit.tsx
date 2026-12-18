@@ -28,6 +28,7 @@ import { updateVm } from "@/vms/form/submit";
 import { HARDENED_VM } from "@/vms/hardened";
 import { haEnabled } from "@/vms/ha";
 import { deviceMode } from "@/vms/hotplug";
+import { LIVE_NIC_IP } from "@/vms/nicIp";
 import { firstLocalDisk } from "@/vms/replication";
 import { formSnapshotSupport } from "@/vms/snapshots";
 
@@ -208,6 +209,7 @@ export function useVmEdit(vm: Vm, prepare?: (values: VmFormValues) => VmFormValu
             boot={layout?.boot_nics ?? 0}
             template={vm.spec.template === true}
             noTc={noTc}
+            liveIps={clusterHas(nodes.data, LIVE_NIC_IP)}
           />
         );
       case "cdroms":

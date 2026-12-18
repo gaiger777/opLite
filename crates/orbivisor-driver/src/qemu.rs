@@ -3949,6 +3949,9 @@ async fn file_session<'a>(
     Ok((guard, session))
 }
 
+/// `orbivisor-net-apply`의 한도(게스트의 DHCP 클라이언트가 새 주소를 받기까지 — dhclient는 수십 초 걸릴 수 있다)
+const NET_APPLY_TIMEOUT: Duration = Duration::from_secs(45);
+
 /// `Exec`이 아닌 파일 일 하나(잠금을 쥔 세션으로). 에이전트가 오류로 답하면 `Refused`다.
 async fn guest_file_once(
     session: &mut Session,
@@ -3992,6 +3995,26 @@ async fn guest_file_once(
             // 비우기가 실패해도 핸들은 닫는다(에이전트 전역이라 남으면 새지 않게).
             let closed = qga::file_close(session, *handle).await;
             flushed.and(closed).map(|()| GuestFileAnswer::Closed)
+        }
+        GuestFileOp::NetApply { request } => {
+            let args = serde_json::to_value(request).expect("a plain struct");
+            session
+                .execute(
+                    orbivisor_types::guest_net::NET_APPLY_COMMAND,
+                    Some(args),
+                    NET_APPLY_TIMEOUT,
+                )
+                .await
+                .map(|v| GuestFileAnswer::NetApplied {
+                    method: v["method"]
+                        .as_str()
+                        .unwrap_or("unknown")
+                        .chars()
+                        .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
+                        .take(32)
+                        .collect(),
+                    persistent: v["persistent"].as_bool().unwrap_or(false),
+                })
         }
         GuestFileOp::Exec { .. } => unreachable!("exec is handled by guest_file"),
     };

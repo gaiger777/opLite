@@ -2,7 +2,7 @@
 # 고친다 — MSI는 이 파일이 없을 때만 깔고, 다시 깔거나 지워도 덮거나 지우지 않는다.
 # deny에 든 명령은 거절한다. guest-exec·guest-file-*은 파일 복원이 쓰는 것만 열려 있다(allow_exec·allow_file_paths).
 
-# 거절할 명령(예: "guest-set-user-password")
+# 거절할 명령(예: "guest-set-user-password". 웹의 "에이전트로 적용"이 NIC 주소를 다시 올리지 못하게 하려면 "orbivisor-net-apply")
 deny = []
 
 # guest-exec로 돌려도 되는 프로그램(정확히 같은 이름). 파일 복원은 폴더 만들기·덮어쓰기·지우기를

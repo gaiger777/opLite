@@ -278,6 +278,7 @@ fn nic(network: &str, mac: Option<MacAddr>) -> NicSpec {
         model: NicModel::Virtio,
         mac,
         security_groups: Vec::new(),
+        ip_transition: None,
     }
 }
 

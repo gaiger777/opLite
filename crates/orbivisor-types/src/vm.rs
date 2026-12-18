@@ -1227,6 +1227,54 @@ pub struct NicSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub qos: Option<crate::qos::NicQos>,
+    /// 켜진 VM에서 주소를 바꾼 뒤 옛 주소도 함께 받는 동안(계획 128). API만 쓴다 — 요청의 값은 버린다. 없으면 쓰지 않아 옛
+    /// 노드도 VM을 푼다(모든 노드가 `live-nic-ip`를 알릴 때만 쓴다).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub ip_transition: Option<NicIpTransition>,
+}
+
+/// 켜진 VM의 NIC 주소를 바꾼 뒤의 전환(계획 128 §1). 포트 보안(OVN·노드 nftables)이 새 주소와 함께 `old_ips`도 받고, IPAM·Raft
+/// 겹침 키가 옛 주소를 잡아 둔다. VM의 `status.started_at`이 `boot`와 같을 때만 살아 있다([`NicSpec::live_transition`]) —
+/// 다시 켠 VM, 복제·복원으로 옮겨 온 칸은 아무 일도 하지 않는다. 리더의 키퍼가 게스트가 새 주소를 쓰거나 VM을 다시 켜거나
+/// `expires_at`이 지나면 지운다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct NicIpTransition {
+    /// 함께 받는 옛 주소(체계마다 둘까지)
+    #[cfg_attr(feature = "openapi", schema(value_type = Vec<String>))]
+    pub old_ips: Vec<std::net::IpAddr>,
+    /// 전환을 시작할 때 VM의 `status.started_at`(유닉스 ms)
+    pub boot: u64,
+    /// 시작한 시각(유닉스 ms)
+    pub started_at: u64,
+    /// 이때 끝난다(유닉스 ms)
+    pub expires_at: u64,
+}
+
+/// 전환 하나에 둘 수 있는 옛 주소 수(체계마다)
+pub const MAX_TRANSITION_IPS_PER_FAMILY: usize = 2;
+
+impl NicSpec {
+    /// 살아 있는 전환(계획 128 §1): `boot`가 VM의 지금 `started_at`과 같다. 시각은 보지 않는다(Raft 겹침 키처럼 결정적인 곳).
+    pub fn live_transition(&self, started_at: Option<u64>) -> Option<&NicIpTransition> {
+        self.ip_transition
+            .as_ref()
+            .filter(|t| started_at == Some(t.boot))
+    }
+
+    /// 포트 보안이 받는 주소: `ips`와, 살아 있고 `now_ms` 전에 끝나지 않는 전환의 옛 주소
+    pub fn allowed_ips(&self, started_at: Option<u64>, now_ms: u64) -> Vec<std::net::IpAddr> {
+        let mut out = self.ips.clone();
+        if let Some(t) = self
+            .live_transition(started_at)
+            .filter(|t| t.expires_at > now_ms)
+        {
+            out.extend(t.old_ips.iter().filter(|ip| !self.ips.contains(ip)));
+        }
+        out
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

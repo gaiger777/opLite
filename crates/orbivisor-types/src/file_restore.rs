@@ -550,6 +550,10 @@ pub struct GuestRestoreCaps {
     pub file_write: bool,
     /// `guest-exec`·`guest-exec-status`(디렉터리 만들기·덮어쓰기)
     pub exec: bool,
+    /// Orbivisor 에이전트의 `orbivisor-net-apply`(계획 128 §6). 옛 노드의 답에는 없다.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub net_apply: bool,
     /// 못 하는 까닭(예: RHEL 에이전트의 기본 막힘)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
@@ -808,6 +812,10 @@ pub enum GuestFileOp {
     Close { handle: i64 },
     /// 셸 없이 프로그램을 돌려 끝날 때까지 기다린다(`guest-exec` → `guest-exec-status`)
     Exec { path: String, args: Vec<String> },
+    /// NIC 주소를 다시 올린다(Orbivisor 에이전트 `orbivisor-net-apply`, 계획 128 §6). 모든 노드가 `live-nic-ip`를 알 때만 보낸다.
+    NetApply {
+        request: crate::guest_net::NetApplyRequest,
+    },
 }
 
 /// 쓰는 데이터는 길이만 적는다.
@@ -827,6 +835,10 @@ impl fmt::Debug for GuestFileOp {
                 .debug_struct("Exec")
                 .field("path", path)
                 .field("args", args)
+                .finish(),
+            Self::NetApply { request } => f
+                .debug_struct("NetApply")
+                .field("request", request)
                 .finish(),
         }
     }
@@ -853,6 +865,11 @@ pub enum GuestFileAnswer {
     Exited {
         code: i64,
         stderr: String,
+    },
+    /// 주소를 다시 올렸다(`NetApply`): 게스트가 쓴 방법과 게스트 설정에 남는지
+    NetApplied {
+        method: String,
+        persistent: bool,
     },
     Refused {
         message: String,
@@ -890,6 +907,7 @@ pub fn guest_restore_caps(os: GuestOsKind, commands: &[(String, bool)]) -> Guest
         os,
         file_write,
         exec,
+        net_apply: enabled(crate::guest_net::NET_APPLY_COMMAND),
         reason,
     }
 }
@@ -1692,6 +1710,7 @@ mod tests {
             os: GuestOsKind::Windows,
             file_write: true,
             exec: false,
+            net_apply: false,
             reason: None,
         };
         assert_eq!(

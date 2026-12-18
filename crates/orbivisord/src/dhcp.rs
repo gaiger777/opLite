@@ -268,6 +268,7 @@ mod tests {
             security_groups: Vec::new(),
             ips: ips.iter().map(|a| a.parse().unwrap()).collect(),
             qos: None,
+            ip_transition: None,
         }
     }
 

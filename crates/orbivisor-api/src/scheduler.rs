@@ -3013,6 +3013,7 @@ mod tests {
             model: NicModel::Virtio,
             mac: None,
             security_groups: Vec::new(),
+            ip_transition: None,
         }];
         assert_eq!(sched(&me, &inv), Ok(bare.id));
         me.nics[0].security_groups = vec!["web".into()];
@@ -3480,6 +3481,7 @@ mod tests {
             model: NicModel::Virtio,
             mac: None,
             security_groups: Vec::new(),
+            ip_transition: None,
         };
         let mut me = spec(512, None, PowerState::Running);
         me.nics = vec![nic("user"), nic("lan")];
@@ -3527,6 +3529,7 @@ mod tests {
             model: NicModel::Virtio,
             mac: None,
             security_groups: Vec::new(),
+            ip_transition: None,
         }];
         assert_eq!(sched(&me, &inv), Ok(ready.id));
     }
@@ -3568,6 +3571,7 @@ mod tests {
             model: NicModel::Virtio,
             mac: None,
             security_groups: Vec::new(),
+            ip_transition: None,
         }];
         assert_eq!(sched(&me, &inv), Ok(ready.id));
         assert_eq!(
@@ -3632,6 +3636,7 @@ mod tests {
             model: NicModel::Virtio,
             mac: None,
             security_groups: Vec::new(),
+            ip_transition: None,
         };
         let mut me = spec(512, None, PowerState::Running);
         me.nics = vec![nic("tenant")];
@@ -3935,6 +3940,7 @@ mod tests {
             model: NicModel::Virtio,
             mac: None,
             security_groups: Vec::new(),
+            ip_transition: None,
         });
         assert_eq!(
             node_fits(&me, &inv, &ready),
