@@ -1504,6 +1504,7 @@ pub(crate) mod tests {
                 "ceph-lifecycle",
                 "ceph-maintenance",
                 "ceph-pool-policy",
+                "volume-wipe",
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1630,6 +1631,7 @@ pub(crate) mod tests {
                 "ceph-lifecycle",
                 "ceph-maintenance",
                 "ceph-pool-policy",
+                "volume-wipe",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1775,6 +1777,7 @@ pub(crate) mod tests {
                 "ceph-lifecycle",
                 "ceph-maintenance",
                 "ceph-pool-policy",
+                "volume-wipe",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -2099,6 +2102,7 @@ pub(crate) mod tests {
                     "ceph-lifecycle",
                     "ceph-maintenance",
                     "ceph-pool-policy",
+                    "volume-wipe",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
                 started_at: Some(process_started_at()),

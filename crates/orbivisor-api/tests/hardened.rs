@@ -28,6 +28,7 @@ async fn setup() -> (Env, Client) {
             backups: false,
             folder: None,
             backup_lock_days: None,
+            wipe_on_delete: Default::default(),
         },
     );
     env.cluster.create(&p).await.unwrap();

@@ -16,6 +16,7 @@ import {
   zfsDatasetError,
 } from "@/storage/pools";
 import { type ChapInput, chapBody, chapErrors, EMPTY_CHAP } from "@/storage/san";
+import { poolWipe, type WipeMode } from "@/storage/wipe";
 import { validName } from "@/vms/form";
 
 export type PoolKind = StoragePool["spec"]["backend"]["kind"];
@@ -59,6 +60,8 @@ export interface PoolForm {
   nodes: string[];
   /** 폴더 id(루트는 "") */
   folder: string;
+  /** 지울 때 데이터 지우기(계획 127-5 — `none`이면 보내지 않음) */
+  wipe: WipeMode;
 }
 
 /** 종류별 첫 이름 */
@@ -100,6 +103,7 @@ export function emptyPoolForm(taken: Iterable<string> = [], folder = ""): PoolFo
     chap: EMPTY_CHAP,
     nodes: [],
     folder,
+    wipe: "none",
   };
 }
 
@@ -234,6 +238,7 @@ export function poolRequest(
     nodes: form.nodes.filter((id) => known.includes(id)),
     ...(sharedDir && { shared: true }),
     ...(backupPool && { backups: true }),
+    ...(form.wipe !== "none" && { wipe_on_delete: form.wipe }),
   };
   return { name: form.name, spec: { ...spec, ...(form.folder && { folder: form.folder }) } };
 }
@@ -280,6 +285,7 @@ export function poolFormFrom(pool: StoragePool, taken: Iterable<string>): PoolFo
     backups: pool.spec.backups === true,
     nodes: [...(pool.spec.nodes ?? [])],
     folder: pool.spec.folder ?? "",
+    wipe: poolWipe(pool),
   };
   switch (b.kind) {
     case "nfs":

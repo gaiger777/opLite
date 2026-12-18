@@ -852,9 +852,23 @@ pub struct FakeStorage {
     failing_nbd_writes: std::sync::Mutex<usize>,
     /// `create_encrypted_volume`이 받은 LUKS 문구(볼륨마다 — 계획 103-3)
     keys: std::sync::Mutex<std::collections::HashMap<Uuid, String>>,
+    /// `wipe_volume`의 (볼륨, 방법, 암호화)(차례대로 — 계획 127-5)
+    wipes: std::sync::Mutex<Vec<(Uuid, orbivisor_types::storage::WipeMode, bool)>>,
+    /// 남은 횟수만큼 `wipe_volume`이 실패한다.
+    failing_wipes: std::sync::Mutex<usize>,
 }
 
 impl FakeStorage {
+    /// `wipe_volume`의 (볼륨, 방법, 암호화)(차례대로, 실패 포함)
+    pub fn wipes(&self) -> Vec<(Uuid, orbivisor_types::storage::WipeMode, bool)> {
+        self.wipes.lock().unwrap().clone()
+    }
+
+    /// 이후 `n`번의 `wipe_volume`이 실패한다.
+    pub fn fail_wipes(&self, n: usize) {
+        *self.failing_wipes.lock().unwrap() = n;
+    }
+
     /// `create_encrypted_volume`이 받은 문구(평문 볼륨은 없음)
     pub fn key(&self, id: Uuid) -> Option<String> {
         self.keys.lock().unwrap().get(&id).cloned()
@@ -1177,6 +1191,30 @@ impl Storage for FakeStorage {
         self.contents.lock().unwrap().remove(&id);
         self.deleted.lock().unwrap().push(id);
         Ok(())
+    }
+    /// 지운 바이트 수는 `volume_info`의 크기(모르면 0)다.
+    async fn wipe_volume(
+        &self,
+        _: &StoragePool,
+        id: Uuid,
+        _: ImageFormat,
+        wipe: &orbivisor_driver::Wipe,
+    ) -> Result<u64, DriverError> {
+        self.wipes
+            .lock()
+            .unwrap()
+            .push((id, wipe.mode, wipe.encrypted));
+        let mut left = self.failing_wipes.lock().unwrap();
+        if *left > 0 {
+            *left -= 1;
+            return Err(DriverError::Io(std::io::Error::other(
+                "injected wipe failure",
+            )));
+        }
+        drop(left);
+        let size = self.sizes.lock().unwrap().get(&id).copied().unwrap_or(0);
+        (wipe.progress)(size, size);
+        Ok(size)
     }
     async fn volume_info(
         &self,

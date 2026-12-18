@@ -82,6 +82,7 @@ async fn create_pool(env: &Env) {
             backups: false,
             folder: None,
             backup_lock_days: None,
+            wipe_on_delete: Default::default(),
         },
     );
     env.cluster.create(&pool).await.unwrap();
@@ -342,6 +343,7 @@ async fn unfinished_snapshot_tags_are_removed_at_startup() {
                     backups: false,
                     folder: None,
                     backup_lock_days: None,
+                    wipe_on_delete: Default::default(),
                 },
             );
             cluster.create(&pool).await.unwrap();

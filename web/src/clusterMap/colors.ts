@@ -100,5 +100,11 @@ export const LINK_COLOR = {
 /** 네트워크 층(계획 75): 포트·본딩 테두리·레일 선의 상태 색(업링크 띠와 같은 뜻). 저하는 빗금·점선, 끊김은 ×가 함께다. */
 export const PORT_COLOR = UPLINK_COLOR;
 
-/** 레일 띠 */
-export const RAIL_COLOR = "var(--chart-1)";
+/**
+ * 레일 색(계획 134): 레일(브리지·physnet·underlay)마다 하나 — 레일 띠·선·포트 윗면 줄무늬가 같은 색. 모델의 레일 차례대로
+ * 고정(돌려 쓰지 않음 — 판마다 레일은 많아야 8). 두 테마의 값은 `index.css`의 `--rail-1..8`(이웃끼리 색약 ΔE ≥ 8로 검증).
+ */
+export const RAIL_COLORS: readonly string[] = Array.from(
+  { length: 8 },
+  (_, i) => `var(--rail-${i + 1})`,
+);

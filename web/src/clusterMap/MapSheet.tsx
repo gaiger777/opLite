@@ -293,12 +293,16 @@ function MoveSheet({
   const [confirm, setConfirm] = useState(false);
   const from = nodeName(link.ends[0]);
   const to = nodeName(link.ends[1]);
-  if (link.kind === "migration") {
+  // 실시간 작업(계획 133)의 옮기기도 마이그레이션과 같은 꼴(단계 글과 Task 목록 길)
+  if (link.kind !== "recommendation") {
+    const op = link.kind === "op";
     return (
       <>
         <SheetHeader>
           <SheetTitle className="pr-8">
-            {t("clusterMap.sheet.migrationTitle", { vm: link.vmName })}
+            {t(op ? "clusterMap.ops.sheetTitle" : "clusterMap.sheet.migrationTitle", {
+              vm: link.vmName,
+            })}
           </SheetTitle>
         </SheetHeader>
         <PeekFacts
@@ -309,7 +313,9 @@ function MoveSheet({
               t("clusterMap.sheet.progress"),
               link.progress !== null
                 ? `${link.progress}%`
-                : ((link.stage ? migrationStageText(link.stage, t) : null) ?? "—"),
+                : op
+                  ? t(`clusterMap.ops.stage.${link.stage}`)
+                  : ((link.stage ? migrationStageText(link.stage, t) : null) ?? "—"),
             ],
           ]}
         />
