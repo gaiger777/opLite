@@ -350,7 +350,8 @@ export function VmListPage() {
           />
         );
       },
-      priority: pri(5, 4),
+      // 1280px부터 열로(목록에서 켜고 끄는 칸이라 1440 화면에서 보여야 한다)
+      priority: pri(3, 3.5),
     },
     ...(usageOn
       ? (["cpu", "mem", "io", "net"] as const).map((resource): Column<Vm> => ({
