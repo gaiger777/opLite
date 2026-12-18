@@ -68,7 +68,23 @@
 
 ## 실험실 확인
 
-(병합 뒤 채움)
+실험실(Rocky 10 aarch64 svc01, TCG, QEMU 10.1.2 — 노드 `hotplug.memory` 참·`cpu` 거짓)에서 Ubuntu 24.04 arm64 클라우드 이미지로
+본 것이다. 도구 ISO는 이 갈래에서 aarch64 Linux 에이전트만 넣어 만들었다(MSI 없음 — MSI는 CI `package`만 넣는다).
+
+- **자동 설치가 돌지 않던 것을 찾아 고침**: `guest_agent: {install: true, kind: orbivisor}` VM이 20분 뒤 실패했다. 게스트
+  `cloud-init.log`에 vendor-data 셸 스크립트 부분을 쓰다 `UnicodeEncodeError: … surrogates not allowed`로 처리기가 실패한
+  것이 남았다 — 부분 몸통에 든 한국어 주석(8bit UTF-8)을 cloud-init 24.x가 쓰지 못했다(계획 96부터 있던 문제, 실험실에서
+  처음 드러남). 셸 스크립트 부분을 보낼 때 맨 위 주석 줄을 빼 ASCII로 만들고 시험에 `is_ascii`를 더했다. 고친 씨앗으로의
+  첫 부팅 재확인은 병합 뒤 배포에서 한다(아래).
+- **메모리 켜기(실제)**: 게스트에서 udev 규칙(`40-vm-hotadd.rules`)을 `/dev/null`로 가리고 `auto_online_blocks` = offline인
+  채(커널·udev가 켜지 않음)로 에이전트를 도구 CD에서 깐 뒤 메모리를 1024→1536 MiB로 늘렸다(virtio-mem 512 MiB). 에이전트가
+  `memory16`~`memory19`를 `online_movable`로 켰고(저널 "onlined hot-added memory block memoryN (online_movable)") `free -m`
+  합계가 951→1463 MiB가 됐다.
+- **끄기(실제)**: 정책을 `auto_online=false`로 바꿔 에이전트를 다시 띄우고 2048 MiB로 늘리자 `memory20`~`memory23`이 꺼진 채
+  남았다(합계 그대로).
+- **vCPU 켜기는 실험실에서 보지 못함**: aarch64 virt 머신은 vCPU 핫플러그가 없다(노드 `hotplug.cpu` 거짓). 가짜 sysfs 시험만
+  있다. x86 KVM 게스트는 아직이다.
+- Windows MSI·`GetActiveProcessorCount`는 CI(`guest-agent-windows`·`package`)로만 확인한다 — 실험실에 Windows 게스트가 없다.
 
 ## 보안
 
@@ -96,4 +112,14 @@
 
 ## 보안 검토
 
-(병합 전 채움)
+병합 전에 갈래 차이 전체(에이전트·types·웹·CI·패키징)를 위 보안 항목으로 다시 읽었다.
+
+- 막을 것 없음. 새 API 경로·권한·QGA 명령이 없고 `allow_exec`는 그대로다. 에이전트가 새로 쓰는 파일은 sysfs 두 갈래뿐이고
+  경로 숫자는 `u32` 파싱을 거친다.
+- 실패한 켜기(예: `nosmt`가 거절한 SMT 형제, 커널이 거절한 블록)는 알던 것으로 넣어 다시 하지 않는다 — 2초마다 같은 쓰기를
+  되풀이하거나 로그를 채우지 않는다.
+- 에이전트를 다시 띄우면 그때 꺼진 메모리 블록을 켠다(사람이 `offline`으로 내린 블록이면 되살아남). 사람이 메모리를 내려 두는
+  게스트는 `auto_online = false`를 쓴다 — 문서(guest-tools)에 적었다.
+- vendor-data 고침은 우리 셸 스크립트 부분만 ASCII로 만든다. 사용자 vendor-data는 그대로 한 부분으로 넣으므로 사용자 내용의
+  비 ASCII는 사용자 책임으로 남는다(바꾸지 않음).
+- 지표 `hotplug`는 수만 담고 호스트는 범위 밖을 0으로 읽는다. 웹은 판정 글자에만 쓴다.

@@ -165,8 +165,10 @@ CD가 없으면 VM에 `/usr/share/orbivisor/guest-tools/orbivisor-guest-tools-<�
   `SHA256SUMS`는 릴리스 키로 서명(`SHA256SUMS.sig`)되지만 Windows 설치 스크립트는 서명을 확인하지 않는다(CD는 노드가 단다).
   Windows SmartScreen·AppLocker가 서명 없는 MSI를 막는 게스트는 `qemu_ga`를 쓴다. FreeBSD 에이전트(`/usr/local/etc/orbivisor-agent`)는
   링크할 FreeBSD sysroot가 없어 빌드 확인만 한다 — FreeBSD의 `auto`는 qemu-ga 길만 된다.
-- 핫플러그 자원 켜기는 가짜 sysfs 시험과 실험실의 aarch64 게스트로 확인했다(아래 계획 129의 확인 범위). x86 vCPU 핫플러그를 실제
-  KVM 게스트로는 아직 보지 않았다. 에이전트가 뜨기 전(첫 부팅 설치 중)에 더한 CPU는 다음 재시작까지 꺼진 채일 수 있다.
+- 핫플러그 메모리 켜기는 가짜 sysfs 시험과 실험실의 aarch64 Ubuntu 24.04 게스트(virtio-mem)로 확인했다. vCPU 켜기는 가짜 sysfs
+  시험뿐이다 — 실험실 aarch64에는 vCPU 핫플러그가 없고 x86 KVM 게스트로는 아직 보지 않았다. 에이전트를 다시 띄우면 그때 꺼진
+  메모리 블록을 켜므로, 메모리를 일부러 내려 두는 게스트는 `auto_online = false`를 쓴다. 에이전트가 뜨기 전(첫 부팅 설치 중)에
+  더한 CPU는 다음 재시작까지 꺼진 채일 수 있다.
 - **Windows에서 Orbivisor 에이전트는 파일 시스템을 얼리지 못한다.** qemu-ga는 자체 VSS 공급자로 스냅샷 동안 쓰기를 붙잡지만, 이 에이전트는
   공급자 없이 볼륨 캐시만 비우고(`FlushFileBuffers`) "얼리지 못함"으로 답한다 — 훅은 돌지만 스냅샷·백업은 crash-consistent 경고가 붙는다.
   앱 일관 스냅샷이 필요한 Windows VM은 virtio-win의 qemu-ga를 쓴다(`kind: qemu_ga`). FreeBSD는 커널에 fsfreeze가 없어 늘 crash-consistent다.
