@@ -19,6 +19,7 @@ import {
 import { MapScene, type MapOpen } from "@/clusterMap/MapScene";
 import type { DragLogic, SheetTarget } from "@/clusterMap/MapSheet";
 import { type ClusterModel, labelKeys, toModel } from "@/clusterMap/model";
+import type { LiveOps } from "@/clusterMap/ops";
 import { MAP_LAYERS, type MapLayer } from "@/clusterMap/paths";
 import {
   focusOf,
@@ -212,6 +213,16 @@ function InfraMapBody({
       live = false;
     };
   }, []);
+  // 실시간 작업 띠(계획 133)는 그림을 그린 뒤 받는다(지도 칸 예산) — 그 셈이 화살표·꼬리표를 얹는다
+  const [opsUi, setOpsUi] = useState<typeof import("@/clusterMap/OpsStrip") | null>(null);
+  const [ops, setOps] = useState<LiveOps | null>(null);
+  useEffect(() => {
+    let live = true;
+    void import("@/clusterMap/OpsStrip").then((m) => live && setOpsUi(m));
+    return () => {
+      live = false;
+    };
+  }, []);
   const drag = useMapDrag(data.nodes.data, data.vms.data, data.placement.data, logic);
 
   const pref = (key: string) => readUserPref(user, `clusterMap.${key}`);
@@ -267,10 +278,10 @@ function InfraMapBody({
       live = false;
     };
   }, [netShown, netUi]);
-  const full = useMemo(
-    () => (data.input ? toModel({ ...data.input, physical: physicalData }) : null),
-    [data.input, physicalData],
-  );
+  const full = useMemo(() => {
+    const m = data.input ? toModel({ ...data.input, physical: physicalData }) : null;
+    return m && ops && opsUi ? opsUi.withOps(m, ops) : m;
+  }, [data.input, physicalData, ops, opsUi]);
   // 기억한 묶기 레이블·판이 이제 없으면(레이블을 지움) 기본으로 되돌리고 기억도 고친다 — 고르기 상자가 없는 값을 갖지 않게
   if (full && group.kind === "label" && !labelKeys(full.nodes).includes(group.key)) {
     setGroupState({ kind: "zone" });
@@ -325,7 +336,7 @@ function InfraMapBody({
 
   // 그림에 그리는 화살표 — 목록 보기와 노드 서랍의 "마이그레이션과 추천"도 같은 것(키보드·화면 읽기로 화살표 서랍에 닿는 길)
   const showRecs = shown.includes("recommendations");
-  const links = (scene?.links ?? []).filter((l) => l.kind === "migration" || showRecs);
+  const links = (scene?.links ?? []).filter((l) => l.kind !== "recommendation" || showRecs);
 
   const [sheet, setSheet] = useState<SheetTarget | null>(null);
   // 한 번 연 서랍은 닫아도 두어 닫힘·초점 돌려주기가 그대로 돈다
@@ -413,6 +424,7 @@ function InfraMapBody({
         return { kind: "vms", node: id === "unplaced" ? null : id.replace(/^node:/, "") };
       case "move":
       case "rec":
+      case "op":
         return { kind: "move", key };
       case "port": {
         const port = scene?.ports.get(key);
@@ -728,6 +740,26 @@ function InfraMapBody({
         </p>
       )}
       {home && <QuickLegend />}
+      {opsUi && data.nodes.data && data.vms.data && (
+        <opsUi.OpsStrip
+          nodes={data.nodes.data}
+          vms={data.vms.data}
+          placement={data.placement.data}
+          standby={data.input?.standby}
+          onOps={setOps}
+          nodeName={(id) => nodesByKey.get(`node:${id}`)?.name ?? id}
+          onRun={(run, owner) => {
+            if (run.node) {
+              const focus = { kind: "node", key: `node:${run.node}` } as const;
+              setFocusRequest((r) => ({ focus, seq: (r?.seq ?? 0) + 1, dom: false }));
+              onOpen({ key: focus.key, owner });
+            }
+          }}
+          onStep={(step, owner) =>
+            onOpen({ key: links.find((l) => l.vm === step.vm)?.key ?? `vm:${step.vm}`, owner })
+          }
+        />
+      )}
       <Body
         data={data}
         model={model}

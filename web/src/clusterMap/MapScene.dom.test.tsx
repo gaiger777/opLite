@@ -7,6 +7,7 @@ import { mapLabels } from "@/clusterMap/labels";
 import { type DenseView, type Lod, NO_DENSE } from "@/clusterMap/lod";
 import { MapScene, pillWidth } from "@/clusterMap/MapScene";
 import { type ClusterModel, toModel } from "@/clusterMap/model";
+import { liveOps, withOps } from "@/clusterMap/ops";
 import { elementCount, type MapLayer, scenePaths } from "@/clusterMap/paths";
 import { sceneMove } from "@/clusterMap/sceneMove";
 import { topCenter } from "@/components/iso";
@@ -503,4 +504,44 @@ it("tags hardware, fencing and pool faults in the text layer with every layer of
   const problem = (n: (typeof nodes)[number]) =>
     svg.querySelector(`g[role=button][data-key="node:${n.id}"]`)!.hasAttribute("data-problem");
   expect(nodes.map(problem)).toEqual([true, true, true, false]);
+});
+
+it("draws live operations: a pulsing node tag and a staged arrow from the failed node (plan 133)", () => {
+  const nodes = [mapNode(1, "n1"), mapNode(2, "n2", { status: { online: false } })];
+  const vms = [
+    mapVm(1, "web", nodes[0]!.id, "starting", { spec: { ha: true, power: "running" } }),
+    mapVm(2, "db", nodes[1]!.id, "stopped", { spec: { ha: true, power: "running" } }),
+  ];
+  const tasks = [
+    {
+      id: "t1",
+      name: "t1",
+      revision: 1,
+      spec: {
+        op: { kind: "vm-ha-recover" as const, from: nodes[1]!.id },
+        target: vms[0]!.id,
+        node: nodes[0]!.id,
+      },
+      status: { state: "succeeded" as const, error: null, finished_at: Date.now() },
+    },
+  ];
+  const ops = liveOps({ nodes, vms, tasks, placed: [], now: Date.now() });
+  const { svg, count, expected } = draw(withOps(toModel({ nodes, vms }), ops), []);
+  expect(count()).toBe(expected());
+  const tag = [...svg.querySelectorAll("text")].find((t) => t.textContent === "HA recovery 0/2")!;
+  expect(tag).toBeDefined();
+  expect(svg.querySelector("rect.cm-pulse")).not.toBeNull();
+  const link = svg.querySelector(`path[data-link="op:ha:${nodes[1]!.id}:${vms[0]!.id}"]`)!;
+  expect(link.getAttribute("data-stage")).toBe("starting");
+  expect(link.getAttribute("class")).toBe("cm-flow");
+  const label = [...svg.querySelectorAll("text")].find(
+    (t) => t.textContent === "web → n1 · starting",
+  );
+  expect(label).toBeDefined();
+  // "문제만"의 문제 노드
+  expect(
+    svg
+      .querySelector(`g[role=button][data-key="node:${nodes[1]!.id}"]`)!
+      .hasAttribute("data-problem"),
+  ).toBe(true);
 });

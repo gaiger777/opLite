@@ -400,7 +400,8 @@ export function elementCount(
   for (const band of paths) {
     n += band.pieces.length;
   }
-  n += scene.links.filter((l) => l.kind === "migration" || on.has("recommendations")).length * 2;
+  n +=
+    scene.links.filter((l) => l.kind !== "recommendation" || on.has("recommendations")).length * 2;
   if (on.has("network")) {
     n += netElements(scene, lod);
   }

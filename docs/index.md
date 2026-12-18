@@ -94,6 +94,7 @@
 - [API 토큰 만료·자동 교체·원격 토큰 받기 설계 (계획 122)](superpowers/specs/2026-12-17-plan122-remote-token-design.md)
 - [로컬 LLM·MCP 서버·MCP 클라이언트 설계 (계획 125)](superpowers/specs/2026-12-18-plan125-local-llm-mcp-design.md)
 - [AMD·Intel 시분할 vGPU(MxGPU·SR-IOV) 설계 (계획 126)](superpowers/specs/2026-12-18-plan126-amd-intel-vgpu-design.md)
+- [인프라 지도 실시간 작업(HA 복구·HA 검사·최적 배치) 설계 (계획 133)](superpowers/specs/2026-12-18-plan133-live-ops-map-design.md)
 - [계획 1: 워크스페이스, 리소스 모델, QEMU 제어](superpowers/plans/2026-10-20-plan1-workspace-types-qemu.md)
 - [계획 2: 하이퍼바이저·스토리지 드라이버](superpowers/plans/2026-10-20-plan2-opl-driver.md)
 - [계획 3: 클러스터 저장소](superpowers/plans/2026-10-21-plan3-opl-cluster.md)
@@ -212,4 +213,5 @@
 - [계획 125: 로컬 LLM(OpenAI 호환 — Ollama·vLLM)·MCP 서버·MCP 클라이언트로 AI 도우미 넓히기](superpowers/plans/2026-12-18-plan125-local-llm-mcp.md)
 - [계획 126: AMD·Intel 시분할 vGPU — MxGPU·SR-IOV VF 몫 형식(FLEX170-4·MI300X-8)·VF 수 맞추기·준비 점검·GVT-g(옛 길)](superpowers/plans/2026-12-18-plan126-amd-intel-vgpu.md)
 - [계획 129: 게스트 에이전트 2단계 — Windows 에이전트 MSI를 도구 ISO에·핫플러그한 vCPU·메모리 게스트 안에서 켜기·만들기 때 자동 설치 기본](superpowers/plans/2026-12-18-plan129-guest-agent-2.md)
+- [계획 133: 인프라 지도에서 HA 복구·HA 검사·최적 배치 진행을 실시간으로 — 진행 중 작업 띠·단계 화살표·노드 꼬리표](superpowers/plans/2026-12-18-plan133-live-ops-map.md)
 - [화면 고도화 1: 화면 오류 다시 보기·인프라 지도 고도화(상태·장애 꼬리표, VM 많은 노드)](superpowers/plans/2026-12-04-infra-map-upgrade.md)

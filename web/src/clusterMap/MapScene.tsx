@@ -316,6 +316,7 @@ const TAG_TONE: Record<Exclude<MarkTag, "alerts" | "fault" | "hardware">, TagTon
   gateway: "info",
   fence: "danger",
   storage: "danger",
+  op: "warning",
 };
 
 /** 판 하나: 면 셋(스토리지 레이어에 공유 풀이 있으면 앞 가장자리 띠). 이름 글은 글 층에 따로 — 노드·VM 타일이 가리지 않게. */
@@ -378,6 +379,7 @@ function Tags({ at, tags }: { at: Point; tags: { key: string; text: string; tone
               height={15}
               rx={7.5}
               data-tag-tone={tag.tone}
+              className={tag.key === "op" ? "cm-pulse" : undefined}
               // 글 색 테두리: 옅은 바탕의 알약도 어느 바닥 위에서나 가장자리가 보인다
               style={{ fill: tagFill(tag.tone), stroke: tagStroke(tag.tone), strokeWidth: 1 }}
             />
@@ -601,7 +603,9 @@ function nodeLabel(
             ? info?.hardware?.overall === "critical"
               ? "danger"
               : "warning"
-            : TAG_TONE[tag],
+            : tag === "op" && info?.op?.kind === "recovery"
+              ? "danger"
+              : TAG_TONE[tag],
   }));
   const l = info?.load ?? null;
   const c = item.counts;
@@ -686,6 +690,10 @@ function tagLabel(t: Translate, tag: MarkTag, info: MapNode | undefined): string
       return t("hardware.chip", { health: t(`hardware.health.${info?.hardware?.overall}`) });
     case "storage":
       return t("clusterMap.tagPool");
+    case "op":
+      return info?.op?.kind === "recovery"
+        ? t("clusterMap.ops.tagRecovery", { done: info.op.done, total: info.op.total })
+        : t("clusterMap.ops.tagCheck");
     default:
       return t(`clusterMap.label.${tag}`);
   }
@@ -857,21 +865,32 @@ function CellText({ cell, lod, text }: { cell: TileCell; lod: Lod; text: string 
   );
 }
 
-/** 화살표 하나: 휜 선 + 가운데 글(마이그레이션은 흐르는 점선, 추천은 멈춘 회색 점선) */
+/**
+ * 화살표 하나: 휜 선 + 가운데 글(마이그레이션은 흐르는 점선, 추천은 멈춘 회색 점선, 실시간 작업은 진행 중이면 흐르는 주황
+ * 점선·완료 초록·실패 빨강 — 계획 133)
+ */
 function Link({ link, text, defs }: { link: MapLink; text: string; defs: string }) {
-  const migration = link.kind === "migration";
+  const op = link.kind === "op";
+  const ended = op && (link.stage === "done" || link.stage === "failed");
+  const migration = link.kind === "migration" || (op && !ended);
   return (
     <>
       <path
         d={linkPath(link.from, link.to, link.lift)}
         data-link={link.key}
+        data-stage={op ? (link.stage ?? undefined) : undefined}
         className={migration ? "cm-flow" : undefined}
         fill="none"
-        style={{ stroke: LINK_COLOR[link.kind] }}
+        style={{
+          stroke:
+            link.kind === "op"
+              ? `var(--${link.stage === "done" ? "success" : link.stage === "failed" ? "danger" : "warning"})`
+              : LINK_COLOR[link.kind],
+        }}
         strokeWidth={migration ? 2.6 : 1.8}
         strokeLinecap="round"
-        strokeDasharray={migration ? undefined : "4 5"}
-        markerEnd={migration ? `url(#${defs}-arrow)` : undefined}
+        strokeDasharray={migration || ended ? undefined : "4 5"}
+        markerEnd={migration || ended ? `url(#${defs}-arrow)` : undefined}
         pointerEvents="stroke"
         cursor="pointer"
       />
@@ -882,8 +901,8 @@ function Link({ link, text, defs }: { link: MapLink; text: string; defs: string 
         }}
         text={text}
         size={11}
-        strong={migration}
-        muted={!migration}
+        strong={migration || ended}
+        muted={!migration && !ended}
         link={link.key}
       />
     </>
@@ -1443,7 +1462,7 @@ export function MapScene(props: MapSceneProps) {
   const linkEls = useMemo(
     () =>
       scene.links
-        .filter((l) => l.kind === "migration" || showRecs)
+        .filter((l) => l.kind !== "recommendation" || showRecs)
         .map((l) => <Link key={l.key} link={l} text={labels.get(l.key) ?? l.vmName} defs={defs} />),
     [scene.links, showRecs, labels, defs],
   );
@@ -1732,9 +1751,13 @@ const PROBLEM_TAGS: ReadonlySet<NodeItem["tags"][number]> = new Set([
   "hardware",
   "fence",
   "storage",
+  "op",
 ]);
 
-/** "문제만" 거르기의 문제: 오프라인·유지보수·경보·하드웨어 이상·펜스 확인 실패·준비 안 된 풀·부하 90% 이상·실패 VM·링크 장애 */
+/**
+ * "문제만" 거르기의 문제: 오프라인·유지보수·경보·하드웨어 이상·펜스 확인 실패·준비 안 된 풀·HA 복구 중·검사 실패(계획 133)·부하
+ * 90% 이상·실패 VM·링크 장애
+ */
 function problem(n: NodeItem): boolean {
   return (
     n.tags.some((tag) => PROBLEM_TAGS.has(tag)) ||
