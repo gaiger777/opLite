@@ -230,6 +230,7 @@ const MOVED_TO_COMMON = [
 /** 경보 조건 종류 모두(타입이 빠짐·남음을 잡는다) — 규칙 목록 이름은 `alerts.kind.*`, 없으면 빌더 `rules.kindNames.*` */
 const ALERT_KINDS: Record<Exclude<AlertCondition["kind"], "all" | "any" | "not">, true> = {
   apply_set_drift: true,
+  audit_chain_broken: true,
   backup_job_failed: true,
   backup_store_unavailable: true,
   backup_suspicious: true,

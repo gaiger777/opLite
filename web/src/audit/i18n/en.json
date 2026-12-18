@@ -375,6 +375,8 @@
         "mig-layout": "Node {{key}}: the MIG layout of a GPU was changed"
       },
       "audit": {
+        "chain-started": "Audit log hash chain started",
+        "chain-broken": "Audit log hash chain broken: possible tampering",
         "dropped": "Audit entries dropped (writer backlog)",
         "suppressed": "Unauthenticated requests summarized"
       },
