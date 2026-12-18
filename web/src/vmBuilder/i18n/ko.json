@@ -201,7 +201,9 @@
       "snapshotSchedule": "스냅샷 예약",
       "replication": "원격 복제",
       "agentFreeze": "게스트 에이전트 얼리기",
-      "agentShutdown": "게스트 에이전트 끄기"
+      "agentShutdown": "게스트 에이전트 끄기",
+      "agentInstall": "게스트 에이전트 자동 설치",
+      "agentKind": "에이전트 종류"
     },
     "check": {
       "tab": {
