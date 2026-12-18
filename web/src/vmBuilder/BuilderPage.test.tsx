@@ -549,7 +549,9 @@ it("turns guest agent install on with first-boot setup when the cluster has gues
   await user.click(install);
   expect(install).not.toBeChecked();
   await user.keyboard("{Escape}");
-  expect(screen.getByText(/Changed in advanced settings: 1 field \(agent kind\)/)).toBeInTheDocument();
+  expect(
+    screen.getByText(/Changed in advanced settings: 1 field \(agent kind\)/),
+  ).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "View requests (JSON, CLI)" }));
   expect(screen.getByRole("tabpanel")).not.toHaveTextContent('"install": true');
 });
