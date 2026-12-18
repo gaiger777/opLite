@@ -4,8 +4,14 @@ on:
   push:
     branches: [main]
   pull_request:
-  # 탐침 가지(ci-probe/**)에서 손으로 돌리는 작업(k8s-kvm)
+  # 탐침 가지(ci-probe/**)에서 손으로 돌리는 작업(k8s-kvm). upgrade_from을 주면 upgrade 작업이 그 판(태그·커밋)에서
+  # 올린다 — 릴리스를 건너뛰는 업그레이드 확인(계획 114, docs/support-policy.md).
   workflow_dispatch:
+    inputs:
+      upgrade_from:
+        description: "upgrade 작업의 앞 판(태그나 커밋). 비우면 직전 커밋"
+        required: false
+        default: ""
 
 env:
   CARGO_TERM_COLOR: always
@@ -96,7 +102,8 @@ jobs:
   # 롤링 업그레이드(계획 79 §2, `tests/upgrade.rs`): 앞 판 orbivisord로 노드 셋을 띄워 자료를 만들고 한 노드씩 이 커밋의 판으로
   # 바꾼다. 앞 판은 늘 직전 main이다: PR이면 기준 가지의 끝, main에 push면 push 전 main 끝(`github.event.before`). 시험은 새
   # 기능을 "이 빌드의 FEATURES − 앞 판이 알린 기능"으로 구하고, 섞인 판 단언이 없는 새 기능이 있으면 실패한다. 릴리스에서
-  # 릴리스로(커밋 여럿을 건너뛰는) 업그레이드는 보지 않는다. 앞 판은 직전 커밋이라 지금 stable 툴체인으로 빌드된다. 앞 판 바이너리는
+  # 릴리스로(커밋 여럿을 건너뛰는) 업그레이드는 PR·push마다 보지 않고, 손으로 돌릴 때(workflow_dispatch) upgrade_from으로 앞 판을
+  # 고른다(계획 114). 앞 판은 지금 stable 툴체인으로 빌드된다(오래된 판은 빌드되지 않을 수 있다). 앞 판 바이너리는
   # 커밋마다 캐시한다(캐시가 없을 때만 따로 빌드).
   upgrade:
     runs-on: ubuntu-24.04
@@ -123,9 +130,18 @@ jobs:
           sudo apt-get install -y libssl-dev pkg-config qemu-utils
       - name: Pick the previous build
         id: from
+        env:
+          # 손으로 고른 앞 판(입력 글은 셸에 끼워 넣지 않고 환경 변수로만 읽는다)
+          UPGRADE_FROM: ${{ inputs.upgrade_from }}
         run: |
-          # PR: 기준 가지 끝. push: push 전 main 끝(github.event.before — 빨리 감기로 커밋 여럿을 올려도 직전 main),
-          # 새 가지·강제 push처럼 없거나 0이면 HEAD^1.
+          # 손으로 고른 판이 있으면 그것(없는 판이면 실패). PR: 기준 가지 끝. push: push 전 main 끝(github.event.before —
+          # 빨리 감기로 커밋 여럿을 올려도 직전 main), 새 가지·강제 push처럼 없거나 0이면 HEAD^1.
+          if [ -n "$UPGRADE_FROM" ]; then
+            rev=$(git rev-parse --verify --end-of-options "$UPGRADE_FROM^{commit}")
+            echo "upgrading from the chosen build $UPGRADE_FROM ($rev)"
+            echo "rev=$rev" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           base="${{ github.event.pull_request.base.sha || github.event.before }}"
           case "$base" in ''|0000000000000000000000000000000000000000) base=HEAD^1 ;; esac
           git cat-file -e "$base^{commit}" 2>/dev/null || base=HEAD^1
