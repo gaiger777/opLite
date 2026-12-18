@@ -532,6 +532,8 @@ it("turns guest agent install on with first-boot setup when the cluster has gues
   await user.click(option(ci, "User and SSH keys"));
   await user.type(within(ci).getByLabelText("User"), "ops");
   await user.keyboard("{Escape}");
+  // 화면이 고른 기본값은 "고급 설정에서 고친 칸"이 아니다
+  expect(screen.queryByText(/Changed in advanced settings/)).not.toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Advanced settings" }));
   const drawer = await screen.findByRole("dialog", { name: "Advanced settings" });
   const install = within(drawer).getByRole("switch", { name: "Install the guest agent" });
@@ -547,6 +549,7 @@ it("turns guest agent install on with first-boot setup when the cluster has gues
   await user.click(install);
   expect(install).not.toBeChecked();
   await user.keyboard("{Escape}");
+  expect(screen.getByText(/Changed in advanced settings: 1 field \(agent kind\)/)).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "View requests (JSON, CLI)" }));
   expect(screen.getByRole("tabpanel")).not.toHaveTextContent('"install": true');
 });

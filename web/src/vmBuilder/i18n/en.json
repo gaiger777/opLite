@@ -201,7 +201,9 @@
       "snapshotSchedule": "snapshot schedule",
       "replication": "remote replication",
       "agentFreeze": "guest agent freeze",
-      "agentShutdown": "guest agent shutdown"
+      "agentShutdown": "guest agent shutdown",
+      "agentInstall": "guest agent install",
+      "agentKind": "agent kind"
     },
     "check": {
       "tab": {
