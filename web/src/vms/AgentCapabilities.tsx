@@ -29,6 +29,7 @@ const ROWS: [string, Cell, Cell, Cell][] = [
   ["metrics", false, false, true],
   ["health", false, false, true],
   ["update", false, false, true],
+  ["hotplug", false, false, "linux"],
 ];
 
 /**

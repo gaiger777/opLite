@@ -2,7 +2,8 @@ import { useQuery } from "@tanstack/react-query";
 
 import { api, type ApiClient, call, useApi } from "@/api/client";
 import type { components } from "@/api/schema";
-import type { Vm } from "@/api/types";
+import type { Node, Vm } from "@/api/types";
+import { clusterHas } from "@/storage/san";
 import { haPolicy } from "@/vms/ha";
 
 export type GuestInfoResponse = components["schemas"]["GuestInfoResponse"];
@@ -25,6 +26,16 @@ export function agentChannel(vm: Vm): boolean {
     vm.spec.guest_agent != null ||
     haPolicy(vm.spec)?.guest_watch != null ||
     vm.status.hardware?.guest_agent === true
+  );
+}
+
+/**
+ * 게스트 에이전트 자동 설치를 받을 수 있는 클러스터(계획 129): 모든 노드가 기능 `guest-tools`를 알고(아니면 서버가 409
+ * `cluster_upgrading`) 도구 ISO가 있는 노드가 하나라도 있다(없으면 설치가 실패한다). 노드를 읽지 못하면 거짓.
+ */
+export function guestToolsReady(nodes: readonly Node[] | null | undefined): boolean {
+  return (
+    clusterHas(nodes, "guest-tools") && (nodes ?? []).some((n) => n.status.guest_tools != null)
   );
 }
 

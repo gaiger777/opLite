@@ -9,3 +9,6 @@ allow_exec = ["/bin/mkdir", "/bin/mv", "/bin/rm", "/usr/bin/mkdir", "/usr/bin/mv
 
 # guest-file-open으로 쓸 수 있는 경로 앞부분(빈 목록이면 모두). 파일 복원은 사용자가 고른 폴더에 쓴다.
 allow_file_paths = []
+
+# 실행 중에 더한 vCPU·메모리(핫플러그)를 켠다(계획 129). udev 규칙이나 커널이 이미 켜면 그대로 둔다. 끄려면 false.
+auto_online = true

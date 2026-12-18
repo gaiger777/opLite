@@ -7,6 +7,7 @@ import { type Part, parts } from "@/vmBuilder/model/parts";
 import { areaOf, blocking, problems, worst } from "@/vmBuilder/model/problems";
 import { blocks, slotOf, slots } from "@/vmBuilder/model/slots";
 import {
+  agentDefault,
   type BuilderCtx,
   type BuilderState,
   CARRIED_KEYS,
@@ -108,6 +109,31 @@ describe("state", () => {
     const all = Object.keys(emptyForm("q35")).sort();
     expect([...DRAWN_KEYS, ...CARRIED_KEYS].sort()).toEqual(all);
     expect(DRAWN_KEYS.filter((k) => (CARRIED_KEYS as readonly string[]).includes(k))).toEqual([]);
+  });
+
+  it("turns guest agent install on with cloud-init until the user chooses (plan 129)", () => {
+    const s = initialState("q35");
+    expect(agentDefault(s, true)).toBe(s);
+    const ci = {
+      ...s,
+      values: { ...s.values, cloudInit: { ...s.values.cloudInit, enabled: true } },
+    };
+    const on = agentDefault(ci, true);
+    expect(on.values.agentInstall && on.values.guestAgent).toBe(true);
+    expect(agentDefault(on, true)).toBe(on);
+    // 클러스터가 받을 수 없으면 켜지 않고, 켜 둔 것도 끈다(채널은 둔다)
+    expect(agentDefault(ci, false)).toBe(ci);
+    expect(agentDefault(on, false).values).toMatchObject({ agentInstall: false, guestAgent: true });
+    // cloud-init을 끄면 따라 끈다
+    const off = { ...on, values: { ...on.values, cloudInit: s.values.cloudInit } };
+    expect(agentDefault(off, true).values.agentInstall).toBe(false);
+    // 사용자가 고른 것·템플릿 바탕은 그대로
+    expect(agentDefault({ ...ci, agentChosen: true }, true).values.agentInstall).toBe(false);
+    const template = {
+      ...ci,
+      base: { kind: "template" as const, id: "t", linked: null, pool: "" },
+    };
+    expect(agentDefault(template, true)).toBe(template);
   });
 
   it("lists the carried fields changed in the form", () => {
