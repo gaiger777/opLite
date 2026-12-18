@@ -1788,6 +1788,16 @@ pub async fn create_vm(
 }
 
 /// GPU 청구가 바뀌었으면 감사 설명 `vm.gpu pool[:profile]xN,…`(계획 94 §11 — 비면 `vm.gpu none`)
+/// 감사 설명의 HA 부분(계획 135): 활성 HA를 켜거나 껐으면 `ha=on`·`ha=off`.
+fn ha_note(spec: &VmSpec, before: Option<&VmSpec>) -> Option<String> {
+    let was = before.is_some_and(VmSpec::ha_active);
+    match (was, spec.ha_active()) {
+        (false, true) => Some("ha=on".into()),
+        (true, false) => Some("ha=off".into()),
+        _ => None,
+    }
+}
+
 fn gpu_note(spec: &VmSpec, before: Option<&VmSpec>) -> Option<String> {
     let had = before.map_or(&[][..], |b| &b.gpus[..]);
     if had == &spec.gpus[..] {
@@ -2000,6 +2010,7 @@ pub async fn update_vm(
     .chain(orbivisor_types::numa::audit(&vm.spec, before.as_ref()))
     .chain(qos_notes(&vm.spec, before.as_ref()))
     .chain(gpu_note(&vm.spec, before.as_ref()))
+    .chain(ha_note(&vm.spec, before.as_ref()))
     .collect();
     if !notes.is_empty() {
         audit.detail(format!("vm set {} {}", vm.name, notes.join(" ")));
@@ -2148,7 +2159,8 @@ pub(crate) async fn write_spec(
         // 폴더 할당량(핫플러그·CPU·메모리·디스크 붙이기, 템플릿 되돌리기)
         crate::quota::precheck_vm(&state.cluster, Some((current.id, &current.spec)), &spec)?;
         // 보호 준비 중 표를 먼저 쓰고 그 revision에 스펙을 쓴다: 그 사이 누가 쓰면 스펙 쓰기가 실패하고 다시 한다. 스펙만
-        // 실패하면 표가 HA 꺼진 VM에 남는데, 뜻이 없고(리더는 HA가 아닌 VM을 복구하지 않는다) 노드가 status를 쓸 때 지운다.
+        // 실패하면 표가 HA 꺼진 VM에 남는데 뜻이 없다(리더는 HA가 아닌 VM을 복구하지 않는다). 다시 켜면 새 표로 바뀌고, 멈춘
+        // VM에서 켜면 노드가 지운다(QEMU가 없음).
         let mut revision = current.revision;
         if live_enable {
             let mut status = current.status.clone();
@@ -4221,6 +4233,26 @@ mod tests {
         );
         assert_eq!(host_full(&ApiError::conflict("no_capacity", "full")), None);
         assert_eq!(host_full(&ApiError::conflict("no_node", "none")), None);
+    }
+
+    /// 계획 135: PUT의 감사 설명은 활성 HA를 켜고 끈 것을 남긴다(`ignored`는 꺼짐).
+    #[test]
+    fn audit_notes_ha_on_and_off() {
+        let off: VmSpec = serde_json::from_value(serde_json::json!({
+            "cpu": { "cores": 1 }, "memory_mib": 256, "machine": "virt"
+        }))
+        .unwrap();
+        let mut on = off.clone();
+        on.ha = Some(VmHa::default());
+        assert_eq!(ha_note(&on, Some(&off)).as_deref(), Some("ha=on"));
+        assert_eq!(ha_note(&off, Some(&on)).as_deref(), Some("ha=off"));
+        assert_eq!(ha_note(&on, Some(&on)), None);
+        let mut ignored = on.clone();
+        ignored.ha = Some(VmHa {
+            state: HaState::Ignored,
+            ..VmHa::default()
+        });
+        assert_eq!(ha_note(&ignored, Some(&on)).as_deref(), Some("ha=off"));
     }
 
     /// 미리 확인(`crypt` 거짓)은 평문 비밀번호를 해시하지 않지만 가린 값은 만들기처럼 400이다(리뷰 1 4).

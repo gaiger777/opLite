@@ -2140,6 +2140,7 @@ mod tests {
                 "volume-wipe",
                 "audit-chain",
                 "login-policy",
+                "ha-live-enable",
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);

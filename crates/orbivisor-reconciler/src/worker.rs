@@ -900,9 +900,10 @@ impl Worker {
         }
         let mut status = vm.status.clone();
         status.node = Some(self.config.node);
-        // 보호 준비 중 표(계획 135): QEMU가 없으면(켤 때 `ha_blocked`가 리스·watchdog를 본다) 또는 HA가 꺼졌으면 뜻이 없다.
-        // 도는 HA VM은 아래 `attach_ha` 뒤 펜싱을 맡았을 때 지운다.
-        if actual.is_none() || !vm.spec.ha_active() {
+        // 보호 준비 중 표(계획 135): HA VM의 QEMU가 이 노드에 없으면 뜻이 없다(켤 때 `ha_blocked`가 리스·watchdog를 본다).
+        // 도는 HA VM은 아래 `attach_ha` 뒤 펜싱을 맡았을 때 지운다. HA가 꺼진 VM의 표는 두다(리더가 보지 않는다) — API가 표를
+        // 쓰고 스펙을 쓰기 전에 지우면 스펙 쓰기가 revision 충돌로 끝없이 다시 하게 된다.
+        if actual.is_none() && vm.spec.ha_active() {
             clear_ha(&mut status, |ha| ha.protect_pending = None);
         }
         // QEMU가 없으면 실행 중 하드웨어도 없다(다시 켜면 새로 정한다 — 보류가 적용된다).
