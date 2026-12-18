@@ -353,6 +353,30 @@ it("draws exactly the counted elements with the network layer's ports, rails and
   expect(within(off.svg).queryByText("link ✕ 2")).toBeNull();
 });
 
+it("lights the selected rail's wires and ports over a dimmed network floor (plan 134)", async () => {
+  const { model } = netModel();
+  const scene = layoutCluster(model, { rails: true });
+  const rail = [...scene.rails.values()].find((r) => r.carrier === "vmbr0")!;
+  const { svg, unmount } = draw(model, ALL, undefined, undefined, rail.key);
+  await within(svg).findByText("vmbr0");
+  const floor = svg.querySelector('g[opacity="0.35"]');
+  expect(floor).not.toBeNull();
+  // 밝힌 묶음(바닥 묶음 바로 다음): 테두리 → 토막(그 레일 색) → 이음 점 → 포트 둘레
+  const lit = [...floor!.nextElementSibling!.querySelectorAll("path")];
+  expect(lit.length).toBeGreaterThan(2);
+  const strokes = lit.map((p) => p.style.stroke);
+  expect(strokes).toContain(`var(--rail-${rail.color + 1})`);
+  expect(strokes.at(-1)).toBe("var(--foreground)");
+  // 레일을 실은 포트(n1·n2의 bond0 구성 포트 eno1·eno2)마다 둘레 하나
+  expect(lit.at(-1)!.getAttribute("d")!.match(/M/g)).toHaveLength(4);
+  unmount();
+  // 고른 것이 없으면 흐리게 하지 않고 밝힌 묶음은 비었다
+  const plain = draw(model);
+  await within(plain.svg).findByText("vmbr0");
+  expect(plain.svg.querySelector('g[opacity="0.35"]')).toBeNull();
+  expect(plain.count()).toBe(plain.expected());
+});
+
 it("counts the network layer exactly in the summary and tile views of a big cluster", async () => {
   const input = bigCluster(100, 50, 10);
   const model = toModel({ ...input, physical: physicalTopology(input.nodes, { n3: ["eno1"] }) });
@@ -385,7 +409,7 @@ it("walks into a node's ports with p, to the port's rail with ↓ and back out",
   drawn.blocks = 0;
   expect(fireEvent.keyDown(n1, { key: "p" })).toBe(false);
   expect(live()).toBe(
-    "Port eno1 on n1, down, bond bond0, 10 Gb/s, switch sw1 port Gi1/0/1, " +
+    "Port eno1 on n1, down, bond bond0, Rail vmbr0, 10 Gb/s, switch sw1 port Gi1/0/1, " +
       "no redundancy for networks 2, VMs 3",
   );
   fireEvent.keyDown(n1, { key: "ArrowRight" });

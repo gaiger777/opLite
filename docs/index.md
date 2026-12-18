@@ -214,4 +214,5 @@
 - [계획 126: AMD·Intel 시분할 vGPU — MxGPU·SR-IOV VF 몫 형식(FLEX170-4·MI300X-8)·VF 수 맞추기·준비 점검·GVT-g(옛 길)](superpowers/plans/2026-12-18-plan126-amd-intel-vgpu.md)
 - [계획 129: 게스트 에이전트 2단계 — Windows 에이전트 MSI를 도구 ISO에·핫플러그한 vCPU·메모리 게스트 안에서 켜기·만들기 때 자동 설치 기본](superpowers/plans/2026-12-18-plan129-guest-agent-2.md)
 - [계획 133: 인프라 지도에서 HA 복구·HA 검사·최적 배치 진행을 실시간으로 — 진행 중 작업 띠·단계 화살표·노드 꼬리표](superpowers/plans/2026-12-18-plan133-live-ops-map.md)
+- [계획 134: 인프라 지도 네트워크 층 — 레일 색·포트 줄무늬·블록에 가려지지 않는 선 길·많을 때 가리켜 보기](superpowers/plans/2026-12-18-plan134-map-network.md)
 - [화면 고도화 1: 화면 오류 다시 보기·인프라 지도 고도화(상태·장애 꼬리표, VM 많은 노드)](superpowers/plans/2026-12-04-infra-map-upgrade.md)

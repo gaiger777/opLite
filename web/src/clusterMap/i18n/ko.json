@@ -138,7 +138,8 @@
       "portDegraded": "포트 저하(빗금)",
       "portDown": "포트 끊김(×)",
       "bond": "본딩(구성 포트 테두리)",
-      "rail": "네트워크 레일",
+      "railOf": "레일 {{name}}",
+      "joint": "점: 포트·줄기가 레일에 닿는 곳",
       "wireDown": "레일에서 끊김(×)",
       "fault": "링크 장애",
       "wireUnknown": "모름(오프라인 노드)",
@@ -210,8 +211,6 @@
     },
     "net": {
       "underlay": "underlay(VXLAN)",
-      "railTag_one": "{{name}} · 네트워크 {{count}}",
-      "railTag_other": "{{name}} · 네트워크 {{count}}",
       "moreRails_one": "레일 +{{count}}",
       "moreRails_other": "레일 +{{count}}",
       "legacy": "옛 판 — 일부 정보 없음",

@@ -101,12 +101,18 @@ export function speedText(mbps: number | undefined | null): string | null {
   return mbps >= 1000 ? `${Math.round(mbps / 100) / 10} Gb/s` : `${mbps} Mb/s`;
 }
 
-/** "포트 eno1, 노드 n1, 끊김, 본딩 bond0, 10 Gb/s, 영향: 네트워크 2개, VM 12개" */
-function portText(t: Translate, item: PortItem, n: MapNode): string {
+/** "포트 eno1, 노드 n1, 끊김, 본딩 bond0, 레일 vmbr0, 10 Gb/s, 영향: 네트워크 2개, VM 12개" */
+function portText(t: Translate, item: PortItem, n: MapNode, rails: MapScene["rails"]): string {
   const raw = n.net?.raw.ports.find((p) => p.name === item.name);
   const parts = [t(`${L}.port`, { name: item.name, node: n.name }), t(`${L}.link.${item.tone}`)];
   if (item.bond) {
     parts.push(t(`${L}.bond`, { name: item.bond }));
+  }
+  for (const key of item.rails) {
+    const rail = rails.get(key);
+    if (rail) {
+      parts.push(t(`${L}.rail`, { name: railName(t, rail) }));
+    }
   }
   const speed = speedText(raw?.speed_mbps);
   if (speed) {
@@ -279,7 +285,7 @@ export function mapLabels(t: Translate, model: ClusterModel, scene: MapScene): M
   for (const port of scene.ports.values()) {
     const n = nodes.get(scene.byKey.get(port.node)?.id ?? "");
     if (n) {
-      out.set(port.key, portText(t, port, n));
+      out.set(port.key, portText(t, port, n, scene.rails));
     }
   }
   for (const rail of scene.rails.values()) {
