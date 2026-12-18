@@ -354,7 +354,8 @@
       "POST /placement-rules/-preview": "배치 규칙 미리보기",
       "POST /security-groups/-check": "보안 그룹 통신 확인",
       "POST /vm-batches": "VM 여러 대 만들기",
-      "POST /vm-batch-checks": "VM 여러 대 만들기 미리 확인"
+      "POST /vm-batch-checks": "VM 여러 대 만들기 미리 확인",
+      "POST /users/{key}/unlock": "사용자 {{key}}의 잠금 풀기"
     },
     "vmAction": {
       "start": "켜기",
@@ -442,6 +443,9 @@
       "volume": {
         "wiped": "볼륨 {{key}}의 남은 데이터를 지움",
         "wipe-failed": "볼륨 {{key}}의 남은 데이터를 지우지 못함"
+      },
+      "user": {
+        "locked": "{{key}} 계정 잠김(로그인 실패)"
       }
     },
     "ui": {

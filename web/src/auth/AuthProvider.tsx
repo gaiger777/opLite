@@ -29,7 +29,7 @@ interface Auth {
    */
   pending: SecondFactorPrompt | null;
   /** `realm`이 없으면 로컬 사용자로 로그인한다. 둘째 단계가 남으면 `pending`을 두고 끝난다. */
-  login(username: string, password: string, realm?: string): Promise<void>;
+  login(username: string, password: string, realm?: string, acknowledged?: boolean): Promise<void>;
   /** 둘째 단계를 낸다. 틀리면 던진다(`invalid_second_factor` 등). */
   secondFactor(body: components["schemas"]["SecondFactorRequest"]): Promise<void>;
   /** 강제 등록을 마쳤다(같은 쿠키가 정식 세션이 됐다). 로그인을 끝낸다. */
@@ -120,11 +120,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const login = useCallback(
-    async (username: string, password: string, realm?: string) => {
+    async (username: string, password: string, realm?: string, acknowledged?: boolean) => {
       const mine = ++epoch.current;
-      const result = await call(
-        api.POST("/auth/login", { body: { username, password, ...(realm && { realm }) } }),
-      );
+      // 경고문 동의(계획 127)는 요구할 때만 보낸다(옛 서버는 이 칸을 모른다).
+      const body = {
+        username,
+        password,
+        ...(realm && { realm }),
+        ...(acknowledged && { acknowledge_notice: true }),
+      };
+      const result = await call(api.POST("/auth/login", { body }));
       if (result.second_factor) {
         if (epoch.current === mine) {
           setSignedOut(false);

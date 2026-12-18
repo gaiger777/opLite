@@ -33,9 +33,9 @@ use orbivisor_types::node::{
     CEPH_POOL_POLICY, CLUSTER_UPGRADE, CONFIDENTIAL_VM, DEPLOY_GPUS, DISK_ENCRYPTION, DISK_MOVE,
     DPM, FEATURES, FOLDER_HOSTS, FOLDER_WORKSPACES, FREE_PAGE_REPORTING, GPU, GPU_DEFAULT_POLICY,
     GUEST_TOOLS, HA_FLAP, HARDENED_VM, HARDWARE_HEALTH, HOST_TRUST, IMAGE_LIBRARY, KERNEL_IPAM,
-    LICENSE_KEYS, LOCKDOWN, METRICS_STREAM, NETWORK_ZONES, OVN_CA, PDU_POWER, POOL_IMPORT_FILES,
-    POWER_METRICS, RECOVERY_CHECK, RULE_BUILDER, SDN_BUILTIN, SHARED_DISKS, SPACES_ONLY,
-    USAGE_ENERGY, VM_BATCH, VOLUME_WIPE,
+    LICENSE_KEYS, LOCKDOWN, LOGIN_POLICY, METRICS_STREAM, NETWORK_ZONES, OVN_CA, PDU_POWER,
+    POOL_IMPORT_FILES, POWER_METRICS, RECOVERY_CHECK, RULE_BUILDER, SDN_BUILTIN, SHARED_DISKS,
+    SPACES_ONLY, USAGE_ENERGY, VM_BATCH, VOLUME_WIPE,
 };
 use serde_json::Value;
 
@@ -108,6 +108,8 @@ const MIXED_CHECKED: &[&str] = &[
     VOLUME_WIPE,
     // 계획 127-1: 감사 사슬 경보 규칙이 섞인 판에서 409, 사슬 확인은 옛 노드를 `unsupported`로
     AUDIT_CHAIN,
+    // 계획 127: 비밀번호·세션 정책과 로그인 경고문 설정이 섞인 판에서 409
+    LOGIN_POLICY,
 ];
 
 /// 저장소 개발 키로 서명한 노드 기준 `opl2` 키(1년)
@@ -686,6 +688,7 @@ async fn rolling_upgrade_from_the_previous_build() {
     let ceph_pool_policy_is_new = new.contains(&CEPH_POOL_POLICY);
     let volume_wipe_is_new = new.contains(&VOLUME_WIPE);
     let audit_chain_is_new = new.contains(&AUDIT_CHAIN);
+    let login_policy_is_new = new.contains(&LOGIN_POLICY);
     let kept = snapshot(&nodes[0]).await;
     check_reads_and_writes(&nodes, "old", &kept, &token).await;
 
@@ -1154,6 +1157,19 @@ async fn rolling_upgrade_from_the_previous_build() {
                 &token,
                 "/settings",
                 serde_json::json!({"api_tokens": {"max_days": 30}}),
+            )
+            .await;
+            assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");
+            assert_eq!(body["code"], "cluster_upgrading", "{step}: {body}");
+        }
+        if i + 1 < nodes.len() && login_policy_is_new {
+            // 섞인 판: 옛 노드는 설정의 `passwords`를 풀지 못하므로 새 노드가 비밀번호 정책 설정을 409 `cluster_upgrading`으로
+            // 거절한다(계획 127).
+            let (status, body) = patch_api(
+                &nodes[i],
+                &token,
+                "/settings",
+                serde_json::json!({"passwords": {"min_length": 12}}),
             )
             .await;
             assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");

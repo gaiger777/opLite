@@ -21,6 +21,8 @@
 - [기밀 VM(SEV-SNP·TDX)](#기밀-vmsev-snptdx)
 - [CLI·API 요약](#cliapi-요약)
 - [웹](#웹)
+- [노드의 로그인 경고문](#노드의-로그인-경고문)
+- [SBOM(소프트웨어 구성 목록)](#sbom소프트웨어-구성-목록)
 
 ```bash
 orbivisorctl settings lockdown normal --except admin      # SSH는 admin만(root 로그인 꺼짐), Cockpit 꺼짐
@@ -447,3 +449,20 @@ orbivisorctl vm attestation web        # tech·node·started·measurement·host 
 - **GPU › 라이브로 옮길 수 없을 때**: 클러스터 기본 정책(`gpu_policy`) — GPU VM과 기밀 VM에 함께 쓴다.
 - **오류**: `confidential_conflicts`는 칸 이름 목록으로, `no_node`·`no_capacity`의 `not_confidential_capable`·`confidential_slots_full`
   까닭에는 할 일을 덧붙인다.
+
+## 노드의 로그인 경고문
+
+계획 127. 로그인 경고문(관리 › 보안 › 로그인 경고문, 설정 `login_notice` — [접근 › 로그인과 세션](access.md#로그인과-세션))에서
+"노드에도 보이기"(`nodes: true`)를 켜면 노드마다 orbivisord가 잠금 모드와 같은 길로 글을 놓는다: `/etc/issue`(로컬 콘솔 — `\`는
+agetty가 풀지 않게 두 번 적음), `/etc/issue.net`, sshd 드롭인 `/etc/ssh/sshd_config.d/00-orbivisor-banner.conf`(`Banner /etc/issue.net`).
+처음 파일은 `{data_dir}/banner-originals/`에 한 번만 두고, 끄거나 경고문을 지우면 되돌리고 드롭인을 지운다. 드롭인을 쓴 뒤
+`sshd -t`가 실패하면 드롭인을 지우고 sshd를 다시 읽지 않는다. Cockpit 로그인 화면은 `/etc/issue.net`을 따로 보이지 않는다(Cockpit의
+`[Session] Banner`는 범위 밖). 잠금 모드처럼 위트니스에도 놓는다.
+
+## SBOM(소프트웨어 구성 목록)
+
+계획 127. CI의 `sbom` 작업이 커밋마다 CycloneDX 1.5 JSON을 만들어 아티팩트 `orbivisor-sbom`으로 올린다: 크레이트마다
+`<크레이트>.cdx.json`(`cargo cyclonedx --all-features`, Cargo.lock의 판 그대로)과 웹의 `web.cdx.json`(cdxgen이 `pnpm-lock.yaml`만
+읽는다 — 설치·스크립트 없음). 손으로 만들려면 `cargo install cargo-cyclonedx` 뒤 `scripts/sbom.sh <출력 디렉터리>`(Node 22가 있으면
+cdxgen은 npx로 받는다). 권고 검사는 따로 `cargo deny`(CI `deny`)가 한다. 꾸러미에는 넣지 않는다 — 고객에게 줄 때는 그 판 커밋의
+아티팩트를 쓴다.

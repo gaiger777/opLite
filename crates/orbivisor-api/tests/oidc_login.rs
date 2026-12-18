@@ -737,6 +737,7 @@ async fn users_without_a_subject_get_one() {
             realm: Some("okta".into()),
             subject: None,
             external_groups: vec![],
+            password: Default::default(),
         },
     );
     env.cluster.create(&old).await.unwrap();

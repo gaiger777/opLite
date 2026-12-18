@@ -5,9 +5,9 @@ import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
 import { toast } from "sonner";
 
-import { passwordErrors } from "@/accounts/password";
+import { passwordErrors, usePasswordPolicy } from "@/accounts/password";
 import { PasswordFields } from "@/accounts/PasswordFields";
-import { api, call } from "@/api/client";
+import { ApiError, api, call } from "@/api/client";
 import type { components } from "@/api/schema";
 import { usePrincipal } from "@/auth/AuthProvider";
 import { usePermissions } from "@/auth/usePermissions";
@@ -21,7 +21,10 @@ import { useTableState } from "@/components/data-table/state";
 import { RowActions } from "@/components/RowActions";
 import { StatusChip } from "@/components/StatusChip";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { errorMessage } from "@/i18n/errors";
 import { useCreateParam } from "@/lib/createParam";
 
 // 만들기 빠른 카드(만들기 개편 CX-5) — 작성기 조각과 문구는 처음 펼칠 때 받는다.
@@ -96,6 +99,17 @@ export function UsersPage() {
           {user.id === me.user && (
             <span className="ml-2 text-xs font-normal text-muted-foreground">{t("users.you")}</span>
           )}
+          {/* 계획 127: 연속 실패로 잠김, 다음 로그인에 비밀번호 바꾸기 */}
+          {user.locked && (
+            <StatusChip tone="danger" className="ml-2">
+              {t("users.locked")}
+            </StatusChip>
+          )}
+          {user.password_change_required && (
+            <StatusChip tone="warning" className="ml-2">
+              {t("users.mustChange")}
+            </StatusChip>
+          )}
         </>
       ),
     },
@@ -140,6 +154,21 @@ export function UsersPage() {
                 void navigate(`/settings/permissions?q=${encodeURIComponent(user.name)}`),
             }}
             items={[
+              // 잠긴 계정 풀기(계획 127)
+              user.locked && {
+                id: "unlock",
+                label: t("users.unlock"),
+                onSelect: () =>
+                  void call(
+                    api.POST("/users/{key}/unlock", { params: { path: { key: user.id } } }),
+                  ).then(
+                    () => {
+                      toast.success(t("users.unlocked", { name: user.name }));
+                      return changed();
+                    },
+                    (err: unknown) => toast.error(errorMessage(t, err)),
+                  ),
+              },
               {
                 id: "role",
                 label: t("users.changeRole"),
@@ -358,14 +387,37 @@ function ResetPasswordDialog({
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [errors, setErrors] = useState<Record<string, string>>({});
+  // 다음 로그인에 바꾸게 하기(계획 127 — 서버 기본도 켬): 관리자가 아는 비밀번호를 그대로 쓰지 않게.
+  const [mustChange, setMustChange] = useState(true);
+  const policy = usePasswordPolicy();
 
   async function submit() {
-    const found = passwordErrors(password, confirm);
+    const found = passwordErrors(password, confirm, policy);
     setErrors(found);
     if (Object.keys(found).length > 0) {
       return false;
     }
-    await call(api.PUT("/users/{key}", { params: { path: { key: user.id } }, body: { password } }));
+    try {
+      await call(
+        api.PUT("/users/{key}", {
+          params: { path: { key: user.id } },
+          // 끌 때만 보낸다(옛 서버는 이 칸을 모른다)
+          body: { password, ...(!mustChange && { must_change_password: false }) },
+        }),
+      );
+    } catch (err) {
+      if (
+        err instanceof ApiError &&
+        (err.code === "weak_password" || err.code === "password_reused")
+      ) {
+        setErrors({
+          password:
+            err.code === "weak_password" ? "accounts.errors.weak" : "accounts.errors.reused",
+        });
+        return false;
+      }
+      throw err;
+    }
     toast.success(t("users.passwordReset", { name: user.name }));
   }
 
@@ -385,7 +437,16 @@ function ResetPasswordDialog({
         errors={errors}
         onPassword={setPassword}
         onConfirm={setConfirm}
+        policy={policy}
       />
+      <div className="flex items-center gap-2">
+        <Checkbox
+          id="reset-must-change"
+          checked={mustChange}
+          onCheckedChange={(c) => setMustChange(c === true)}
+        />
+        <Label htmlFor="reset-must-change">{t("users.mustChangeCheck")}</Label>
+      </div>
     </FormDialog>
   );
 }

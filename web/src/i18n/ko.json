@@ -258,7 +258,11 @@
     "recovery_check_busy": "이 백업의 다른 시험이 돌고 있거나, 한 번에 돌릴 수 있는 시험이 다 찼습니다. 끝나기를 기다립니다.",
     "recovery_check_not_kept": "시험 VM을 남긴 시험만 뒷정리하거나 운영으로 넘길 수 있습니다.",
     "recovery_check_leftovers": "시험 VM이나 격리 네트워크가 남았거나 시험이 아직 돕니다. 먼저 취소하거나 뒷정리합니다.",
-    "vm_not_found": "그런 VM이 없고, 그 이름을 가진 백업도 없습니다."
+    "vm_not_found": "그런 VM이 없고, 그 이름을 가진 백업도 없습니다.",
+    "weak_password": "비밀번호 규칙에 맞지 않습니다.",
+    "password_reused": "최근에 쓴 비밀번호입니다.",
+    "password_change_required": "비밀번호를 먼저 바꿔야 합니다.",
+    "notice_not_acknowledged": "로그인 경고문에 동의해야 합니다."
   },
   "nav": {
     "vms": "가상 머신",
@@ -468,7 +472,8 @@
     "sso": {
       "signIn": "{{name}}(으)로 로그인",
       "no_role": "IdP 계정에 Orbivisor 역할이 없습니다. 관리자에게 그룹의 역할 매핑을 요청하세요.",
-      "realm_unavailable": "이 영역의 IdP에 연결할 수 없습니다. 잠시 뒤 다시 시도하거나 관리자에게 문의하세요."
+      "realm_unavailable": "이 영역의 IdP에 연결할 수 없습니다. 잠시 뒤 다시 시도하거나 관리자에게 문의하세요.",
+      "notice_not_acknowledged": "로그인 경고문에 동의해야 로그인할 수 있습니다."
     },
     "secondFactor": {
       "hint": "인증 앱의 6자리 코드를 넣으세요.",
@@ -483,7 +488,11 @@
       "reloaded": "화면을 다시 불러와 다른 방법(패스키 등)을 보이지 못합니다. 로그인으로 돌아가면 보입니다.",
       "passkeyDomain": "패스키는 IP 주소가 아니라 도메인 이름으로 이 화면을 열 때만 쓸 수 있습니다."
     },
-    "cluster_upgrading": "2단계 인증을 등록해야 하는데 클러스터가 업그레이드 중이라 받을 수 없습니다. 업그레이드가 끝난 뒤 다시 하세요."
+    "cluster_upgrading": "2단계 인증을 등록해야 하는데 클러스터가 업그레이드 중이라 받을 수 없습니다. 업그레이드가 끝난 뒤 다시 하세요.",
+    "idleLoggedOut": "오래 쓰지 않아 로그아웃했습니다. 다시 로그인하세요.",
+    "noticeTitle": "로그인 경고문",
+    "noticeAck": "위 내용을 읽었고 동의합니다",
+    "notice_not_acknowledged": "로그인 경고문에 동의해야 로그인할 수 있습니다."
   },
   "routeError": {
     "newVersion": "새 버전이 있습니다",
@@ -2936,8 +2945,13 @@
       "password": "8자 이상으로 쓰세요.",
       "mismatch": "두 비밀번호가 다릅니다.",
       "current": "현재 비밀번호를 입력하세요.",
-      "wrongCurrent": "현재 비밀번호가 틀렸습니다."
-    }
+      "wrongCurrent": "현재 비밀번호가 틀렸습니다.",
+      "weak": "비밀번호 규칙에 맞지 않습니다(아래 규칙을 보세요).",
+      "reused": "최근에 쓴 비밀번호입니다. 다른 비밀번호를 쓰세요."
+    },
+    "changeRequired": "비밀번호를 바꾸세요",
+    "changeRequiredDescription": "관리자가 정한 비밀번호이거나 사용 기간이 지났습니다. 바꾸기 전에는 다른 화면을 쓸 수 없습니다. 바꾸면 새 비밀번호로 다시 로그인합니다.",
+    "passwordRule": "{{length}}자 이상, 영대문자·영소문자·숫자·특수문자 가운데 {{classes}}가지 이상. 최근에 쓴 비밀번호는 다시 쓸 수 없습니다."
   },
   "users": {
     "role": "클러스터 역할",
@@ -2970,7 +2984,12 @@
     "reset2faDescription": "인증 앱·패스키·복구 코드를 지우고 세션을 끝냅니다. API 토큰은 남습니다. 정책이 2단계 인증을 요구하면 다음 로그인 때 다시 설정합니다.",
     "reset2faDone": "{{name}}의 2단계 인증을 초기화했습니다.",
     "viewGrants": "권한 보기",
-    "twoFactorOff": "안 씀"
+    "twoFactorOff": "안 씀",
+    "locked": "잠김",
+    "mustChange": "비밀번호 바꾸기 필요",
+    "unlock": "잠금 풀기",
+    "unlocked": "{{name}}의 잠금을 풀었습니다.",
+    "mustChangeCheck": "다음 로그인에 비밀번호를 바꾸게 하기"
   },
   "realms": {
     "adminOnly": "인증 영역은 관리자만 관리할 수 있습니다.",
@@ -7576,5 +7595,82 @@
     "short": "{{count}}대에 빈 주소가 {{short}}개 모자랍니다. 더 앞의 주소를 고르세요.",
     "known": "클러스터가 아는 주소만 보입니다. 다른 장비가 쓰는 주소는 따로 확인하세요.",
     "use": "이 주소 쓰기"
+  },
+  "idle": {
+    "title": "곧 로그아웃됩니다",
+    "description_one": "{{count}}초 동안 아무 입력이 없으면 보안을 위해 로그아웃합니다.",
+    "description_other": "{{count}}초 동안 아무 입력이 없으면 보안을 위해 로그아웃합니다.",
+    "logout": "로그아웃",
+    "stay": "계속 쓰기"
+  },
+  "loginPolicy": {
+    "passwords": "비밀번호",
+    "localOnly": "로컬 사용자에게만 걸립니다. LDAP·SSO 사용자는 그 디렉터리의 정책을 따릅니다. 이미 정한 비밀번호는 다음에 바꿀 때부터 걸립니다.",
+    "sessions": "세션",
+    "sessionsSub": "웹 로그인에만 걸립니다. API 토큰은 만료 정책을 따릅니다.",
+    "badNumber": "범위 안의 숫자를 쓰세요.",
+    "off": "끔",
+    "untilUnlock": "관리자가 풀 때까지",
+    "chars_one": "{{count}}자 이상",
+    "chars_other": "{{count}}자 이상",
+    "kinds_one": "{{count}}가지 이상",
+    "kinds_other": "{{count}}가지 이상",
+    "recent_one": "최근 {{count}}개",
+    "recent_other": "최근 {{count}}개",
+    "days_one": "{{count}}일",
+    "days_other": "{{count}}일",
+    "times_one": "{{count}}번 실패",
+    "times_other": "{{count}}번 실패",
+    "minutes_one": "{{count}}분",
+    "minutes_other": "{{count}}분",
+    "minLength": {
+      "name": "최소 길이",
+      "short": "새 비밀번호의 글자 수",
+      "help": "8~128자. 기본 10자."
+    },
+    "minClasses": {
+      "name": "문자 종류",
+      "short": "영대문자·영소문자·숫자·특수문자 가운데 섞을 수",
+      "help": "1~4가지. 기본 2가지(10자와 함께 KISA 권고를 채웁니다)."
+    },
+    "history": {
+      "name": "다시 쓰기 막기",
+      "short": "최근에 쓴 비밀번호를 다시 쓰지 못하게",
+      "help": "0~24개. 0이면 지금 비밀번호만 막습니다. 기본 5개."
+    },
+    "maxAge": {
+      "name": "사용 기간",
+      "short": "지나면 다음 로그인에 바꿔야 합니다",
+      "help": "0~3650일, 0이면 끔. 기본 90일. 업그레이드 전부터 쓰던 비밀번호는 업그레이드 뒤 첫 로그인부터 셉니다."
+    },
+    "lockout": {
+      "name": "잠금 문턱",
+      "short": "이만큼 이어서 틀리면 계정을 잠급니다",
+      "help": "3~100번, 0이면 끔. 기본 5번. 잠긴 동안은 맞는 비밀번호도 받지 않습니다."
+    },
+    "lockoutMinutes": {
+      "name": "잠금 시간",
+      "short": "잠금이 저절로 풀리기까지",
+      "help": "1~1440분, 0이면 관리자가 사용자 화면에서 풀 때까지. 기본 30분."
+    },
+    "idle": {
+      "name": "유휴 시간 끊기",
+      "short": "아무 입력이 없으면 로그아웃합니다(1분 전에 묻습니다)",
+      "help": "5~1440분, 0이면 끔. 기본 30분. 로그인은 따로 12시간이면 끝납니다."
+    },
+    "notice": {
+      "title": "로그인 경고문",
+      "sub": "로그인 화면에 보이는 사용 경고문입니다.",
+      "text": "경고문",
+      "textShort": "로그인 화면 위에 보일 글",
+      "textHelp": "글 그대로 보입니다(최대 2000자). 비우고 저장하면 끕니다.",
+      "tooLong": "2000자까지 쓸 수 있습니다.",
+      "chars_one": "{{count}}자",
+      "chars_other": "{{count}}자",
+      "ack": "동의 받기",
+      "ackShort": "읽었다고 체크해야 로그인합니다",
+      "nodes": "노드에도 보이기",
+      "nodesShort": "노드의 SSH·콘솔 로그인 앞에도 보입니다"
+    }
   }
 }

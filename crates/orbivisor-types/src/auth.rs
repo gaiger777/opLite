@@ -62,10 +62,39 @@ pub struct UserSpec {
     /// `GroupSpec.external`과 맞춰 그룹 grant를 준다. 비면 쓰지 않는다(옛 노드가 읽을 수 있게).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub external_groups: Vec<String>,
+    /// 로컬 비밀번호 정책의 상태(계획 127): 바꾼 때·이력·다음 로그인에 바꾸기. 비면 쓰지 않는다(옛 노드가 읽을 수 있게 —
+    /// 채우는 쓰기는 모든 노드가 `login-policy`를 알 때만).
+    #[serde(default, skip_serializing_if = "PasswordState::is_empty")]
+    pub password: PasswordState,
+}
+
+/// 로컬 사용자의 비밀번호 정책 상태(계획 127)
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PasswordState {
+    /// 비밀번호를 마지막으로 정한 때(유닉스 초). 0이면 모른다(계획 127 전에 정했다 — 첫 로그인 때 적어 사용 기간을 센다).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub changed_at: u64,
+    /// 앞서 쓴 비밀번호의 argon2 해시(새 것부터, 정책 `history`개까지). 재사용을 막는 데만 쓴다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub history: Vec<String>,
+    /// 다음 로그인에 비밀번호를 바꿔야 한다(관리자가 남의 비밀번호를 정했다).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub must_change: bool,
+}
+
+impl PasswordState {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 fn is_zero(n: &u64) -> bool {
     *n == 0
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 impl ResourceSpec for UserSpec {
@@ -75,7 +104,31 @@ impl ResourceSpec for UserSpec {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(default)]
-pub struct UserStatus {}
+pub struct UserStatus {
+    /// 로컬 로그인 연속 실패와 계정 잠금(계획 127). 없으면 실패가 없다(옛 노드는 이 칸을 버리고 읽는다 — 쓰기는 모든 노드가
+    /// `login-policy`를 알 때만).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lockout: Option<Lockout>,
+}
+
+/// 계정 잠금 상태(계획 127)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct Lockout {
+    /// 마지막 성공 뒤 연속 실패 수
+    pub failures: u32,
+    /// 잠근 때(유닉스 초). 없으면 잠기지 않았다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub locked_at: Option<u64>,
+}
+
+impl Lockout {
+    /// `now`에 잠겨 있나. `minutes`가 0이면 관리자가 풀 때까지다.
+    pub fn locked(&self, now: u64, minutes: u32) -> bool {
+        self.locked_at
+            .is_some_and(|at| minutes == 0 || now < at + u64::from(minutes) * 60)
+    }
+}
 
 /// LDAP 영역의 외부 사용자 이름 규칙: `<사용자>@<영역>`. 마지막 `@`에서 나눈다(영역 이름에는 `@`가
 /// 없다). 사용자 부분은 1~64자의 영문 소문자, 숫자, `.`, `_`, `-`이고 영역 부분은 리소스 이름 규칙이다.
@@ -401,6 +454,7 @@ mod tests {
             realm: None,
             subject: None,
             external_groups: vec![],
+            password: Default::default(),
         };
         let json = serde_json::to_value(&user).unwrap();
         assert_eq!(
@@ -427,6 +481,7 @@ mod tests {
             realm: Some("corp".into()),
             subject: None,
             external_groups: vec![],
+            password: Default::default(),
         };
         let json = serde_json::to_value(&user).unwrap();
         assert_eq!(
@@ -445,6 +500,7 @@ mod tests {
             realm: Some("okta".into()),
             subject: Some("https://idp.example.com u-1".into()),
             external_groups: vec![],
+            password: Default::default(),
         };
         let json = serde_json::to_value(&user).unwrap();
         assert_eq!(

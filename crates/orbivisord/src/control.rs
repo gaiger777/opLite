@@ -34,6 +34,11 @@ pub enum Request {
     Leave {
         reply: Reply,
     },
+    /// 연속 로그인 실패로 잠긴 로컬 사용자를 푼다(계획 127 — API에 들어갈 관리자가 모두 잠겼을 때 노드 root로)
+    UnlockUser {
+        name: String,
+        reply: Reply,
+    },
 }
 
 #[derive(Debug)]
@@ -101,6 +106,12 @@ struct JoinBody {
     url: String,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UnlockBody {
+    name: String,
+}
+
 type Answer = Result<Json<Value>, (StatusCode, Json<Value>)>;
 
 async fn ask(ctx: &Ctx, make: impl FnOnce(Reply) -> Request) -> Answer {
@@ -156,6 +167,18 @@ fn router(ctx: Ctx) -> Router {
             post(|State(ctx): State<Ctx>| async move {
                 ask(&ctx, |reply| Request::Leave { reply }).await
             }),
+        )
+        .route(
+            "/v1/unlock-user",
+            post(
+                |State(ctx): State<Ctx>, Json(b): Json<UnlockBody>| async move {
+                    ask(&ctx, |reply| Request::UnlockUser {
+                        name: b.name,
+                        reply,
+                    })
+                    .await
+                },
+            ),
         );
     #[cfg(feature = "starve-it")]
     let router = router.merge(crate::starve::routes());

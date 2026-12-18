@@ -36,9 +36,22 @@ pub async fn console(
     State(state): State<Arc<AppState>>,
     principal: Principal,
     Path(key): Path<String>,
+    headers: axum::http::HeaderMap,
     crate::h2::WsUpgrade(ws): crate::h2::WsUpgrade,
 ) -> Result<Response, ApiError> {
     let vm = lookup::<VmSpec>(&state.cluster, &key)?;
+    // 쿠키 세션으로 열었으면 그 세션이 끝나도(로그아웃·유휴 끊기 — 계획 127) 닫는다. 토큰은 쿠키가 없다.
+    let cookie = principal
+        .token
+        .is_none()
+        .then(|| {
+            crate::auth::session_cookies(&headers)
+                .into_iter()
+                .flatten()
+                .next()
+        })
+        .flatten()
+        .map(str::to_owned);
     let not_running = || {
         ApiError::conflict(
             "vm_not_running",
@@ -77,7 +90,7 @@ pub async fn console(
                 }
                 ConsoleError::Unavailable(_) => unavailable(),
             })?;
-        let lost = revoked(state.clone(), principal, vm.id);
+        let lost = revoked(state.clone(), principal, vm.id, cookie);
         return Ok(ws.on_upgrade(move |socket| relay(socket, stream, lost)));
     }
     let path = match state.hv.console_endpoint(vm.id).await {
@@ -89,16 +102,28 @@ pub async fn console(
     let vnc = UnixStream::connect(&path)
         .await
         .map_err(|_| not_running())?;
-    let lost = revoked(state.clone(), principal, vm.id);
+    let lost = revoked(state.clone(), principal, vm.id, cookie);
     Ok(ws.on_upgrade(move |socket| bridge(socket, vnc, lost)))
 }
 
 /// 콘솔을 연 사용자가 그 VM의 `vm.console`을 잃으면(grant 빼기, 역할 바꾸기, 다른 폴더로 옮기기, VM 지우기) 끝나는
 /// future(리뷰 2 N7). 권한은 열 때 한 번 보므로 열린 연결은 이것으로 닫는다. VM의 지금 폴더로 [`RECHECK`]마다 다시
-/// 본다(색인은 캐시라 싸다). 저장소를 읽지 못하면 다음 번에 다시 본다.
-async fn revoked(state: Arc<AppState>, principal: Principal, vm: uuid::Uuid) {
+/// 본다(색인은 캐시라 싸다). 저장소를 읽지 못하면 다음 번에 다시 본다. 쿠키 세션이 끝나도 끝난다.
+async fn revoked(
+    state: Arc<AppState>,
+    principal: Principal,
+    vm: uuid::Uuid,
+    cookie: Option<String>,
+) {
     loop {
         tokio::time::sleep(RECHECK).await;
+        if let Some(cookie) = &cookie
+            && state
+                .session_alive(cookie, principal.user)
+                .is_ok_and(|alive| !alive)
+        {
+            return;
+        }
         let allowed = match state.cluster.get::<VmSpec>(vm) {
             Ok(Some(v)) => state
                 .authz
