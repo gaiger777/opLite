@@ -20,7 +20,11 @@
         "viewer": "보기"
       },
       "createdIn": "사용자 {{name}}을(를) 만들어 {{path}}에 넣었습니다.",
-      "spaceFailed": "사용자 {{name}}은(는) 만들었지만 {{path}}에 넣지 못했습니다 — 공간의 구성원 탭에서 다시 넣으세요."
+      "spaceFailed": "사용자 {{name}}은(는) 만들었지만 {{path}}에 넣지 못했습니다 — 공간의 구성원 탭에서 다시 넣으세요.",
+      "mustChange": "첫 로그인",
+      "mustChangeOn": "비밀번호 바꾸기",
+      "mustChangeOff": "그대로 쓰기",
+      "mustChangeCheck": "첫 로그인에 비밀번호를 바꾸게 하기"
     },
     "token": {
       "help": "어디에 쓰는 토큰인지 알 수 있는 이름입니다(예: terraform, prometheus).",

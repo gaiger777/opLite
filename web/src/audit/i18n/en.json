@@ -349,7 +349,8 @@
       "POST /placement-rules/-preview": "Preview a placement rule",
       "POST /security-groups/-check": "Check a connection against security groups",
       "POST /vm-batches": "Create several VMs",
-      "POST /vm-batch-checks": "Preview creating several VMs"
+      "POST /vm-batch-checks": "Preview creating several VMs",
+      "POST /users/{key}/unlock": "Unlock user {{key}}"
     },
     "vmAction": {
       "start": "Start",
@@ -431,6 +432,9 @@
         "rule": "Create several VMs: placement rule {{key}} created",
         "volume": "Create several VMs: volume {{key}} created",
         "volume-delete": "Create several VMs: volume {{key}} of a VM not created deleted"
+      },
+      "user": {
+        "locked": "Account {{key}} locked after failed logins"
       }
     },
     "ui": {
