@@ -103,6 +103,21 @@ orbivisorctl vm create web --memory 1024 --disk root --nic lan --start
 브리지를 쓰는 VM은 그 브리지가 있는 노드에만 배치된다(`--node`로 노드를 직접 정하면 확인하지 않는다).
 노드는 브리지 목록을 시작할 때와 1분마다 알린다.
 
+### QEMU 버전
+
+**최소 QEMU 8.2**다(Ubuntu 24.04의 버전 — CI `linux-kvm`이 이 버전과 실제 KVM으로 돈다). 몇 기능은 더 새 QEMU나
+아키텍처를 탄다. 노드는 시작할 때 QEMU의 장치 목록을 읽어 할 수 있는 것을 알리므로(노드 표 하이퍼바이저 칸 "핫플러그: vCPU
+예/아니오, 메모리 예/아니오", API Node `status.hotplug`), 못 하는 노드에서는 그 변경이 "다음 재시작 때 적용"으로 남을 뿐이다.
+
+| 기능 | x86_64 | aarch64 |
+|---|---|---|
+| 실행 중 메모리 늘리기·줄이기(virtio-mem) | 8.2 그대로 | 8.2 그대로(`virt`의 virtio-mem은 QEMU 7.0부터) |
+| 실행 중 vCPU 늘리기·줄이기 | 8.2 그대로(Linux 노드) | **안 됨** — QEMU `virt`에 CPU 핫플러그가 없다(11.1.2까지 확인). 다음 재시작 때 |
+| GPU 높은 PCIe 창이 512 GiB를 넘을 때 | — | 10.0 이상(`highmem-mmio-size`, [GPU](gpu.md)) |
+
+실험실(Rocky 10 aarch64, TCG, QEMU 10.1.2)에서 실행 중인 Ubuntu 24.04 VM의 메모리를 2048→1536→2048 MiB로 바꿔
+게스트가 512 MiB를 내놓고 다시 받는 것을 확인했다(2026-12-18). x86_64 vCPU 핫플러그는 CI `linux-kvm`의 실제 QEMU 시험이 본다.
+
 ## 설치 (ISO와 패키지)
 
 서버에는 설치 ISO로 Debian 13(trixie)과 Orbivisor를 함께 설치한다. ISO는 Debian netinst에 패키지 `orbivisor`와

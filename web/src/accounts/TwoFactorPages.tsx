@@ -12,6 +12,11 @@ import {
   RecoveryCodes,
   TotpSetup,
 } from "@/accounts/TwoFactorSetup";
+import {
+  LoginNoticeCard,
+  PasswordPolicyCard,
+  SessionPolicyCard,
+} from "@/accounts/LoginPolicyCards";
 import { TokenPolicyCard } from "@/accounts/TokenPolicyCard";
 import { passkeysSupported } from "@/accounts/webauthn";
 import { api, call } from "@/api/client";
@@ -328,6 +333,19 @@ export function SecurityPage() {
             <TokenPolicyCard
               key={JSON.stringify(settings.data.spec.api_tokens ?? null)}
               saved={settings.data.spec.api_tokens ?? null}
+            />
+            {/* 로그인 정책(계획 127) */}
+            <PasswordPolicyCard
+              key={`pw${JSON.stringify(settings.data.spec.passwords ?? null)}`}
+              saved={settings.data.spec.passwords ?? null}
+            />
+            <SessionPolicyCard
+              key={`se${JSON.stringify(settings.data.spec.sessions ?? null)}`}
+              saved={settings.data.spec.sessions ?? null}
+            />
+            <LoginNoticeCard
+              key={`ln${JSON.stringify(settings.data.spec.login_notice ?? null)}`}
+              saved={settings.data.spec.login_notice ?? null}
             />
           </>
         )}

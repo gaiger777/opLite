@@ -1,5 +1,6 @@
 import { useTranslation } from "react-i18next";
 
+import type { PasswordPolicy } from "@/accounts/password";
 import { Field } from "@/components/Field";
 import { Input } from "@/components/ui/input";
 
@@ -11,6 +12,7 @@ export function PasswordFields({
   errors,
   onPassword,
   onConfirm,
+  policy,
 }: {
   id: string;
   password: string;
@@ -18,6 +20,8 @@ export function PasswordFields({
   errors: Record<string, string>;
   onPassword(value: string): void;
   onConfirm(value: string): void;
+  /** 비밀번호 정책(계획 127). 있으면 도움말이 그 규칙이다. */
+  policy?: PasswordPolicy;
 }) {
   const { t } = useTranslation();
   return (
@@ -26,7 +30,14 @@ export function PasswordFields({
         id={`${id}-password`}
         label={t("accounts.newPassword")}
         error={errors.password}
-        help={t("accounts.passwordHint")}
+        help={
+          policy
+            ? t("accounts.passwordRule", {
+                length: policy.min_length,
+                classes: policy.min_classes,
+              })
+            : t("accounts.passwordHint")
+        }
       >
         {(a11y) => (
           <Input

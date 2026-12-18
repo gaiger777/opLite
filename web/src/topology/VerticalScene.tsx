@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 
 import { itemLabels } from "@/topology/labels";
 import { Shape, type ShapeHandlers, TONE_COLOR } from "@/topology/shapes";
-import type { Topology } from "@/topology/topology";
+import type { Topology, TopoRouter } from "@/topology/topology";
 import {
   layoutVertical,
   neighbor,
@@ -33,18 +33,32 @@ const path = (points: VLink["points"]) => `M${points.map((p) => p.join(",")).joi
 /**
  * 세로 층 토폴로지(SVG 하나, 설계 2026-11-30): 폭은 담는 상자에 맞추고 높이는 그림만큼 — 페이지가 세로로 스크롤한다.
  * 원소마다 `role="button"`, 탭 차례는 하나(로빙)이고 화살표가 이웃으로 옮긴다. 가리키거나 초점이 간 원소와 이어진 길을
- * 밝힌다. "VM N대 더"·"접기"는 그 네트워크를 펼치고 접는다.
+ * 밝힌다. "VM N대 더"·"접기"는 그 네트워크를 펼치고 접는다. 라우터 옆 단추는 그 라우터 묶음을 펼치고 접는다(계획 132 — 고른
+ * 것은 라우터 id로 기억해 새로 읽어도 그대로). F 키·과녁 표시는 그 항목 중심으로 보기(`onCenter`), Esc는 전체로(`onBack`).
  */
 export function VerticalScene({
   graph,
   hideSimple,
   hideVms,
   onOpen,
+  onCenter,
+  onBack,
+  autoFold = true,
+  routersFrom,
+  landing,
 }: {
   graph: Topology;
   hideSimple: boolean;
   hideVms: boolean;
   onOpen(item: VItem): void;
+  onCenter?(item: VItem): void;
+  onBack?(): void;
+  /** 라우터 아래 네트워크가 많으면 라우터 묶음을 처음부터 접고, 사용자가 고른 접기를 쓴다(초점 보기는 끔) */
+  autoFold?: boolean;
+  /** "라우터 N개" 꼬리표를 셀 라우터 */
+  routersFrom?: readonly TopoRouter[];
+  /** 초점을 옮길 원소의 리소스 id(초점 보기 들어가기·나오기 — 새 객체일 때 한 번) */
+  landing?: { id: string } | null;
 }) {
   const { t } = useTranslation();
   const svgId = `${useId().replace(/:/g, "")}-vtopo`;
@@ -67,9 +81,22 @@ export function VerticalScene({
     return () => observer.disconnect();
   }, []);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
+  // 라우터 묶음 접기: 전체 그림과 초점 보기가 따로 기억한다(전체에서 접은 라우터가 초점 보기에서 접혀 나오지 않게)
+  const [allFolds, setAllFolds] = useState<ReadonlyMap<string, boolean>>(() => new Map());
+  const [focusFolds, setFocusFolds] = useState<ReadonlyMap<string, boolean>>(() => new Map());
+  const folds = autoFold ? allFolds : focusFolds;
   const scene = useMemo(
-    () => layoutVertical(graph, { width: width || 960, hideSimple, hideVms, expanded }),
-    [graph, width, hideSimple, hideVms, expanded],
+    () =>
+      layoutVertical(graph, {
+        width: width || 960,
+        hideSimple,
+        hideVms,
+        expanded,
+        autoFold,
+        folds,
+        routersFrom,
+      }),
+    [graph, width, hideSimple, hideVms, expanded, autoFold, folds, routersFrom],
   );
   const labels = useMemo(() => itemLabels(t, graph, scene), [t, graph, scene]);
   const [active, setActive] = useState<string | null>(null);
@@ -103,11 +130,26 @@ export function VerticalScene({
       focusKey(to.key);
     }
   }, [scene]);
+  // 초점 보기로 들어가거나 나온 뒤 그 항목으로(한 번 — 새로 읽어도 다시 빼앗지 않는다). 접힌 묶음 안이라 없으면 탭 차례의 원소로.
+  const landed = useRef<{ id: string } | null>(null);
+  useLayoutEffect(() => {
+    if (!landing || landed.current === landing) {
+      return;
+    }
+    landed.current = landing;
+    const to =
+      scene.items.find((it) => it.id === landing.id && it.kind !== "group" && it.kind !== "more") ??
+      scene.items[0];
+    if (to) {
+      focusKey(to.key);
+    }
+  }, [scene, landing]);
 
   // 원소의 손잡이는 열쇠만 받는 한 벌(바뀌지 않음) — 지금 장면·`onOpen`은 참조로 읽는다.
-  const latest = useRef({ scene, onOpen });
+  const setFolds = autoFold ? setAllFolds : setFocusFolds;
+  const latest = useRef({ scene, onOpen, onCenter, onBack, setFolds });
   useLayoutEffect(() => {
-    latest.current = { scene, onOpen };
+    latest.current = { scene, onOpen, onCenter, onBack, setFolds };
   });
   const handlers: ShapeHandlers = useMemo(
     () => ({
@@ -130,7 +172,21 @@ export function VerticalScene({
           refocus.current = more ? { x: item.x, y: item.y } : { key: `more:${item.id}` };
           return;
         }
+        if (item.kind === "group") {
+          latest.current.setFolds((was) => new Map(was).set(item.id, !item.folded));
+          refocus.current = { key: item.key };
+          return;
+        }
         latest.current.onOpen(item);
+      },
+      center(key) {
+        const item = latest.current.scene.items.find((it) => it.key === key);
+        if (item && latest.current.onCenter) {
+          latest.current.onCenter(item);
+        }
+      },
+      back() {
+        latest.current.onBack?.();
       },
       light(key, on) {
         setLit((was) => (on ? key : was === key ? null : was));
@@ -182,6 +238,7 @@ export function VerticalScene({
             label={labels.get(it.key) ?? it.label}
             active={current === it.key}
             handlers={handlers}
+            center={!!onCenter}
           />
         ))}
       </svg>

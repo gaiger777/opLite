@@ -20,6 +20,18 @@ export function apiUrl(path: string) {
  * 기본으로 없다(네트워크 목록·폴더·SDN 화면이 읽는다). 백업 저장소(계획 68)도 기본으로 없다(백업 표·VM 백업 탭·작업 폼이 읽는다).
  */
 export const server = setupServer(
+  // 계획 127: 로그인 경고문은 기본으로 없고(로그인 화면이 읽는다), 비밀번호 정책은 기본값(비밀번호 칸이 읽는다)
+  http.get(apiUrl("/auth/login-notice"), () => HttpResponse.json({ text: "", require_ack: false })),
+  http.get(apiUrl("/auth/password-policy"), () =>
+    HttpResponse.json({
+      min_length: 10,
+      min_classes: 2,
+      history: 5,
+      max_age_days: 90,
+      lockout_threshold: 5,
+      lockout_minutes: 30,
+    }),
+  ),
   http.get(apiUrl("/permissions/mine"), () =>
     HttpResponse.json({ code: "not_found", message: "not found" }, { status: 404 }),
   ),

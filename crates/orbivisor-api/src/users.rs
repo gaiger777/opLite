@@ -34,8 +34,6 @@ use crate::proxy::FromWebOrigin;
 use crate::resources::{List, check_name, lookup};
 use crate::state::AppState;
 
-pub const MIN_PASSWORD_LEN: usize = 8;
-
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
 pub struct UserView {
     pub id: Uuid,
@@ -50,6 +48,18 @@ pub struct UserView {
     #[serde(default, skip_serializing_if = "is_false")]
     #[schema(default)]
     pub two_factor: bool,
+    /// 연속 로그인 실패로 잠겼다(계획 127 — `POST /users/{key}/unlock`으로 푼다)
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[schema(default)]
+    pub locked: bool,
+    /// 다음 로그인에 비밀번호를 바꿔야 한다(관리자가 정했거나 사용 기간이 지났다, 계획 127)
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[schema(default)]
+    pub password_change_required: bool,
+    /// 비밀번호를 마지막으로 정한 때(유닉스 초). 모르면(계획 127 전, 외부 사용자) 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub password_changed_at: Option<u64>,
 }
 
 fn is_false(b: &bool) -> bool {
@@ -65,7 +75,28 @@ impl From<User> for UserView {
             role: u.spec.role,
             realm: u.spec.realm,
             two_factor: false,
+            locked: false,
+            password_change_required: false,
+            password_changed_at: (u.spec.password.changed_at != 0)
+                .then_some(u.spec.password.changed_at),
         }
+    }
+}
+
+/// 사용자 보기에 정책으로 셈한 칸(잠김·비밀번호 바꾸기)을 채운다(계획 127).
+fn with_policy(
+    user: User,
+    two_factor: bool,
+    policy: &orbivisor_types::settings::PasswordPolicy,
+    now: u64,
+) -> UserView {
+    let locked = crate::login_policy::is_locked(&user, policy, now);
+    let change = crate::login_policy::change_required(&user, policy, now);
+    UserView {
+        two_factor,
+        locked,
+        password_change_required: change,
+        ..user.into()
     }
 }
 
@@ -74,10 +105,8 @@ pub(crate) fn view(cluster: &orbivisor_cluster::Cluster, user: User) -> Result<U
     let on = cluster
         .get_by_name::<TwoFactorSpec>(&user.id.to_string())?
         .is_some_and(|t| t.spec.has_factor());
-    Ok(UserView {
-        two_factor: on,
-        ..user.into()
-    })
+    let policy = crate::settings::current(cluster)?.spec.passwords();
+    Ok(with_policy(user, on, &policy, crate::auth::unix_now()))
 }
 
 /// 로그인 응답: 사용자와, 둘째 단계가 남았으면 그 안내(쿠키는 대기 세션이다)
@@ -130,15 +159,6 @@ impl From<ApiToken> for TokenView {
     }
 }
 
-fn check_password(password: &str) -> Result<(), ApiError> {
-    if password.chars().count() < MIN_PASSWORD_LEN {
-        return Err(ApiError::bad_request(format!(
-            "password must be at least {MIN_PASSWORD_LEN} characters"
-        )));
-    }
-    Ok(())
-}
-
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LoginRequest {
@@ -149,6 +169,10 @@ pub struct LoginRequest {
     #[serde(default)]
     #[schema(nullable = false, default)]
     pub realm: Option<String>,
+    /// 로그인 경고문을 읽었다(계획 127). 경고문이 동의를 요구하면 참이어야 한다(아니면 400 `notice_not_acknowledged`).
+    #[serde(default)]
+    #[schema(default)]
+    pub acknowledge_notice: bool,
 }
 
 /// 세션 쿠키를 발급한다. 웹 UI가 쓴다. CLI는 로그인한 뒤 API 토큰을 만들어 쓴다.
@@ -170,6 +194,7 @@ pub async fn login(
     audit: AuditNote,
     Json(req): Json<LoginRequest>,
 ) -> Result<Response, ApiError> {
+    crate::login_policy::check_acknowledged(&state, req.acknowledge_notice)?;
     let user = match req.realm.as_deref() {
         Some(realm) if realm != LOCAL_REALM => login_realm(&state, ip, &audit, &req, realm).await?,
         _ => login_local(&state, ip, &audit, req).await?,
@@ -256,17 +281,38 @@ async fn login_local(
     // 막혀 있으면 해시를 계산하지 않는다. 이 시도는 미리 실패로 센다.
     let attempt = state.attempts.begin(&req.username, ip)?;
     let user = state.cluster.get_by_name::<UserSpec>(&req.username)?;
+    // 잠긴 계정(계획 127)은 비밀번호를 보지 않는다 — 잠긴 동안 맞는 비밀번호를 알아내지 못하게. 응답은 틀린 비밀번호와
+    // 같고(없는 사용자와 구별되지 않게) 시간도 같게 가짜 해시를 비교한다. 잠긴 것은 감사 기록과 사용자 목록에 보인다.
+    let locked = user.as_ref().is_some_and(|u| {
+        crate::login_policy::is_locked(
+            u,
+            &crate::login_policy::policy(state),
+            crate::auth::unix_now(),
+        )
+    });
+    if locked {
+        audit.detail(format!("username={} locked", req.username));
+    }
     // 사용자가 없어도 해시를 비교해 응답 시간으로 사용자 존재 여부를 알 수 없게 한다.
     let hash = match &user {
-        Some(u) => u.spec.password_hash.clone(),
-        None => dummy_hash().await,
+        Some(u) if !locked => u.spec.password_hash.clone(),
+        _ => dummy_hash().await,
     };
     let ok = verify_password(req.password, hash).await;
-    // 없는 사용자도 실패다(begin이 이미 셌다).
-    let Some(user) = user.filter(|_| ok) else {
+    if locked {
         return Err(wrong_credentials());
+    }
+    // 없는 사용자도 실패다(begin이 이미 셌다).
+    let user = match user {
+        Some(u) if ok => u,
+        Some(u) => {
+            crate::login_policy::record_failure(state, &u);
+            return Err(wrong_credentials());
+        }
+        None => return Err(wrong_credentials()),
     };
     state.attempts.success(&req.username, ip, attempt);
+    crate::login_policy::record_success(state, &user);
     Ok(user)
 }
 
@@ -417,6 +463,7 @@ pub(crate) async fn upsert_external(
                         realm: Some(realm.into()),
                         subject: subject.map(str::to_string),
                         external_groups: groups.clone(),
+                        password: Default::default(),
                     },
                 );
                 state
@@ -507,6 +554,19 @@ pub struct WhoAmI {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub token_policy: Option<orbivisor_types::settings::ApiTokenPolicy>,
+    /// 비밀번호를 먼저 바꿔야 한다(계획 127): 그때까지 이 세션은 나·로그아웃·자기 비밀번호 바꾸기만 쓴다(403
+    /// `password_change_required`). 토큰 요청에는 걸지 않는다.
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[schema(default)]
+    pub password_change_required: bool,
+    /// 비밀번호 사용 기간이 끝나는 때(유닉스 초, 계획 127). 정책이 끔이거나 모르면 없다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub password_expires_at: Option<u64>,
+    /// 웹 세션이 이만큼(분) 사용자 활동이 없으면 끝난다(계획 127). 세션 요청이고 정책이 켜졌을 때만 있다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub session_idle_minutes: Option<u32>,
 }
 
 /// `whoami`의 토큰(비밀·해시 없음)
@@ -567,6 +627,25 @@ pub async fn whoami(State(state): State<Arc<AppState>>, principal: Principal) ->
                 .as_ref()
                 .and_then(|r| r.ends_at(policy.unwrap_or_default().rotation_max_days)),
         });
+    let settings = crate::settings::current(&state.cluster).ok();
+    let passwords = settings
+        .as_ref()
+        .map(|s| s.spec.passwords())
+        .unwrap_or_default();
+    let now = crate::auth::unix_now();
+    let user = state.cluster.get::<UserSpec>(principal.user).ok().flatten();
+    let local = user.as_ref().filter(|u| u.spec.realm.is_none());
+    let password_change_required = principal.token.is_none()
+        && local.is_some_and(|u| crate::login_policy::change_required(u, &passwords, now))
+        && crate::login_policy::enabled(&state);
+    let password_expires_at = local
+        .map(|u| u.spec.password.changed_at)
+        .filter(|at| *at != 0 && passwords.max_age_days != 0)
+        .map(|at| at + u64::from(passwords.max_age_days) * 86_400);
+    let session_idle_minutes = settings
+        .as_ref()
+        .map(|s| s.spec.sessions().idle_minutes)
+        .filter(|m| *m != 0 && principal.token.is_none());
     Json(WhoAmI {
         user: principal.user,
         name: principal.name,
@@ -574,6 +653,9 @@ pub async fn whoami(State(state): State<Arc<AppState>>, principal: Principal) ->
         node,
         token,
         token_policy: policy,
+        password_change_required,
+        password_expires_at,
+        session_idle_minutes,
     })
 }
 
@@ -586,13 +668,15 @@ pub async fn list_users(
     state.authorize(&principal, Action::Read, UserSpec::KIND)?;
     let (revision, users) = state.cluster.list::<UserSpec>()?;
     let two_factor = crate::two_factor::enabled_users(&state.cluster)?;
+    let policy = crate::settings::current(&state.cluster)?.spec.passwords();
+    let now = crate::auth::unix_now();
     Ok(Json(List {
         revision,
         items: users
             .into_iter()
-            .map(|u| UserView {
-                two_factor: two_factor.contains(&u.id),
-                ..u.into()
+            .map(|u| {
+                let on = two_factor.contains(&u.id);
+                with_policy(u, on, &policy, now)
             })
             .collect(),
     }))
@@ -604,6 +688,10 @@ pub struct CreateUserRequest {
     pub name: String,
     pub password: String,
     pub role: Role,
+    /// 첫 로그인에 비밀번호를 바꾸게 한다(계획 127). 모든 노드가 `login-policy`를 알 때만 적는다.
+    #[serde(default)]
+    #[schema(default)]
+    pub must_change_password: bool,
 }
 
 #[utoipa::path(post, path = "/users", tag = "auth",
@@ -620,18 +708,19 @@ pub async fn create_user(
         require_feature(&state.cluster, FOLDERS)?;
     }
     check_name(&req.name)?;
-    check_password(&req.password)?;
-    let mut user: User = Resource::new(
-        req.name,
-        UserSpec {
-            password_hash: hash_password(req.password).await?,
-            role: req.role,
-            session_epoch: 0,
-            realm: None,
-            subject: None,
-            external_groups: vec![],
-        },
-    );
+    let policy = crate::login_policy::policy(&state);
+    crate::login_policy::check_new_password(&policy, None, &req.password).await?;
+    let mut spec = UserSpec {
+        password_hash: hash_password(req.password).await?,
+        role: req.role,
+        session_epoch: 0,
+        realm: None,
+        subject: None,
+        external_groups: vec![],
+        password: Default::default(),
+    };
+    crate::login_policy::record_change(&state, &mut spec, "", req.must_change_password);
+    let mut user: User = Resource::new(req.name, spec);
     user.revision = state.cluster.create(&user).await?;
     Ok((StatusCode::CREATED, Json(user.into())))
 }
@@ -646,6 +735,11 @@ pub struct UpdateUserRequest {
     pub current_password: Option<String>,
     #[serde(default)]
     pub role: Option<Role>,
+    /// 관리자가 남의 비밀번호를 정할 때 다음 로그인에 바꾸게 할지(계획 127). 없으면 참이다 — 관리자가 아는 비밀번호를 계속
+    /// 쓰지 않게. 자기 비밀번호에는 쓰지 않는다.
+    #[serde(default)]
+    #[schema(nullable = false)]
+    pub must_change_password: Option<bool>,
 }
 
 /// 관리자는 누구의 비밀번호와 역할이든 바꾼다. 다른 사용자는 자기 비밀번호만 바꾼다.
@@ -685,7 +779,7 @@ pub async fn update_user(
     let mut spec = user.spec.clone();
     let password_changed = req.password.is_some();
     if let Some(password) = req.password {
-        check_password(&password)?;
+        let policy = crate::login_policy::policy(&state);
         if is_self {
             let attempt = state.attempts.begin(&principal.name, ip)?;
             let current = req.current_password.unwrap_or_default();
@@ -698,6 +792,18 @@ pub async fn update_user(
             }
             state.attempts.success(&principal.name, ip, attempt);
         }
+        // 정책(계획 127): 길이·종류와, 자기 비밀번호면 지금·앞선 비밀번호의 재사용(지금 비밀번호를 확인한 뒤에 본다 —
+        // 재사용 여부로 지금 비밀번호를 알아내지 못하게). 관리자가 정할 때는 재사용을 보지 않는다: 남의 옛 비밀번호를
+        // 하나씩 맞춰 보지 못하게(다음 로그인에 바꾸게 하므로 그때 본다).
+        crate::login_policy::check_new_password(&policy, is_self.then_some(&user), &password)
+            .await?;
+        let must_change = !is_self && req.must_change_password.unwrap_or(true);
+        crate::login_policy::record_change(
+            &state,
+            &mut spec,
+            &user.spec.password_hash,
+            must_change,
+        );
         spec.password_hash = hash_password(password).await?;
         // 모든 노드의 옛 세션을 끊는다(쿠키 인증이 세대를 비교한다).
         spec.session_epoch += 1;

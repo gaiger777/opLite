@@ -474,6 +474,7 @@ async fn two_nodes_with(
             realm: None,
             subject: None,
             external_groups: vec![],
+            password: Default::default(),
         },
     );
     a.cluster.create(&admin).await.unwrap();
@@ -511,6 +512,7 @@ async fn three_nodes() -> (TempDir, Node, Node, Node) {
             realm: None,
             subject: None,
             external_groups: vec![],
+            password: Default::default(),
         },
     );
     nodes[0].cluster.create(&admin).await.unwrap();
@@ -4936,6 +4938,7 @@ async fn usage_reads_a_complete_ledger_and_gathers_open_hours() {
             realm: None,
             subject: None,
             external_groups: vec![],
+            password: Default::default(),
         },
     );
     a.cluster.create(&admin).await.unwrap();

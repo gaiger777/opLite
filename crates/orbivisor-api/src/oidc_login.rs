@@ -157,9 +157,10 @@ fn state_key(state: &AppState) -> Result<ring::hmac::Key, Failed> {
 
 /// 영역의 IdP로 로그인을 시작한다. 로그인 상태(state·nonce·PKCE 검증자)를 서명한 쿠키
 /// `orbivisor_oidc`(10분, 옛 이름 `opl_oidc`도)에 넣고 IdP의 authorization endpoint로 보낸다. OIDC 영역이 아니면
-/// `/login?error=sso_failed`, IdP의 discovery 문서를 읽지 못하면 `/login?error=realm_unavailable`로 보낸다.
+/// `/login?error=sso_failed`, IdP의 discovery 문서를 읽지 못하면 `/login?error=realm_unavailable`로 보낸다. 로그인
+/// 경고문에 동의해야 하는데(계획 127) `ack=1`이 없으면 `/login?error=notice_not_acknowledged`로 보낸다.
 #[utoipa::path(get, path = "/auth/oidc/{realm}/start", tag = "auth", security(()),
-    params(("realm" = String, Path, description = "OIDC realm name")),
+    params(("realm" = String, Path, description = "OIDC realm name"), StartQuery),
     responses(
         (status = 302, description = "To the identity provider with the login state cookie, or to /login?error=<code>",
             headers(("location" = String), ("set-cookie" = String))),
@@ -167,9 +168,13 @@ fn state_key(state: &AppState) -> Result<ring::hmac::Key, Failed> {
 pub async fn oidc_start(
     State(state): State<Arc<AppState>>,
     Path(realm): Path<String>,
+    Query(q): Query<StartQuery>,
     proto: Option<Extension<ForwardedProto>>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
+    if crate::login_policy::check_acknowledged(&state, q.ack == Some(1)).is_err() {
+        return Ok(redirect("/login?error=notice_not_acknowledged", []));
+    }
     let proto = proto.map(|Extension(p)| p.0);
     let redirect_uri = redirect_uri(&state, &headers, proto).ok_or_else(no_host)?;
     match begin(&state, &realm, &redirect_uri).await {
@@ -182,6 +187,14 @@ pub async fn oidc_start(
             Ok(redirect(&format!("/login?error={}", f.code.as_str()), []))
         }
     }
+}
+
+/// `oidc_start`의 쿼리
+#[derive(Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct StartQuery {
+    /// 로그인 경고문에 동의했다(1). 동의를 요구하는 경고문이 있으면 있어야 한다(계획 127).
+    ack: Option<u8>,
 }
 
 /// authorization endpoint 주소와 상태 쿠키 값

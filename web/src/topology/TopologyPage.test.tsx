@@ -6,7 +6,7 @@ import { expectNoAxeViolations } from "@/test/axe";
 import { mockLists, renderPage } from "@/test/render";
 import { apiUrl, server } from "@/test/server";
 import { REFRESH_ON } from "@/api/live";
-import { sampleGraph, topoId } from "@/test/topology";
+import { sampleGraph, scaleGraph, topoId } from "@/test/topology";
 import { TopologyPage } from "@/topology/TopologyPage";
 
 // 보기(그림·목록)는 브라우저에 기억한다.
@@ -288,4 +288,136 @@ it("explains an empty topology with a link to create a network and more help", a
     "/networks?create=1",
   );
   expect(screen.queryByRole("button", { name: "Learn more" })).not.toBeInTheDocument();
+});
+
+// 계획 132: 라우터 묶음 접기·초점 보기·"라우터 N개" 꼬리표
+
+it("folds router groups when there are many networks and keeps the choice across live refreshes", async () => {
+  mockLists({});
+  let vms = 30;
+  server.use(http.get(apiUrl("/network-topology"), () => HttpResponse.json(scaleGraph(3, 5, vms))));
+  const { container, queryClient } = renderPage(<TopologyPage />, { path: "/networks/topology" });
+  const picture = await screen.findByRole("group", { name: "Network topology" });
+  // 라우터 아래 네트워크 15개(문턱 12 넘음) → 라우터 카드 셋만
+  expect(within(picture).queryAllByRole("button", { name: /^SDN network/ })).toHaveLength(0);
+  expect(
+    within(picture).getByRole("button", {
+      name: "Router r01, collapsed, 6 networks, 12 VMs, active gateway n2",
+    }),
+  ).toBeVisible();
+  const expand = within(picture).getByRole("button", { name: "Expand the networks of r01" });
+  expect(expand).toHaveAttribute("aria-expanded", "false");
+  expand.focus();
+  fireEvent.keyDown(expand, { key: "Enter" });
+  await waitFor(() =>
+    expect(within(picture).getAllByRole("button", { name: /^SDN network/ })).toHaveLength(6),
+  );
+  // 초점은 같은 단추(이제 "접기")
+  expect(document.activeElement?.getAttribute("aria-label")).toBe("Collapse the networks of r01");
+  // 여러 라우터에 붙은 네트워크: 꼬리표와 다른 라우터 이름(읽어 주기에도)
+  const shared = within(picture).getByRole("button", { name: /^SDN network net-00-00, / });
+  expect(shared.getAttribute("aria-label")).toMatch(/on 2 routers, also r00$/);
+  expect(within(shared).getByText("2 routers")).toBeInTheDocument();
+  await expectNoAxeViolations(container, { disable: ["region"] });
+  // 새로 읽어도(VM 하나 더) 고른 대로
+  vms = 31;
+  await queryClient.invalidateQueries({ queryKey: ["network-topology"] });
+  await waitFor(() =>
+    expect(
+      within(picture).getByRole("button", { name: /^Router r00, collapsed, 5 networks, 11 VMs/ }),
+    ).toBeVisible(),
+  );
+  expect(within(picture).getAllByRole("button", { name: /^SDN network/ })).toHaveLength(6);
+  expect(
+    within(picture).getByRole("button", { name: "Collapse the networks of r01" }),
+  ).toBeVisible();
+});
+
+it("focuses on a network with F, shows its routers and goes back with the breadcrumb", async () => {
+  mockLists({});
+  topology(scaleGraph(3, 5, 30));
+  const { router, container } = renderPage(<TopologyPage />, { path: "/networks/topology" });
+  const picture = await screen.findByRole("group", { name: "Network topology" });
+  const r00 = within(picture).getByRole("button", { name: /^Router r00, collapsed/ });
+  expect(r00).toHaveAttribute("aria-keyshortcuts", "F");
+  fireEvent.keyDown(r00, { key: "f" });
+  await waitFor(() =>
+    expect(new URLSearchParams(router.state.location.search).get("focus")).toBe(
+      `router:${topoId("022", 0)}`,
+    ),
+  );
+  // 초점 보기는 접지 않는다: r00과 그 네트워크 다섯(r01과 함께 쓰는 것은 꼬리표)과 바깥
+  await waitFor(() =>
+    expect(within(picture).getAllByRole("button", { name: /^SDN network/ })).toHaveLength(5),
+  );
+  expect(within(picture).getAllByRole("button", { name: /^Router / })).toHaveLength(1);
+  const crumbs = screen.getByRole("navigation", { name: "Focus" });
+  expect(within(crumbs).getByText("Router r00")).toHaveAttribute("aria-current", "page");
+  expect(screen.getByText("5 networks · 10 VMs")).toBeVisible();
+  // 초점은 그 라우터로
+  expect(document.activeElement?.getAttribute("aria-label")).toMatch(/^Router r00, 5 interfaces/);
+  await expectNoAxeViolations(container, { disable: ["region"] });
+
+  // 네트워크로 옮겨 초점: 붙은 라우터 둘
+  const net = within(picture).getByRole("button", { name: /^SDN network net-00-00, / });
+  fireEvent.keyDown(net, { key: "F" });
+  await waitFor(() => expect(screen.getByText("2 routers: r00, r01")).toBeVisible());
+  expect(within(picture).getAllByRole("button", { name: /^Router / })).toHaveLength(2);
+  // Esc는 전체로, 접힌 그림으로 돌아간다(그 네트워크는 접힌 묶음 안이라 초점은 첫 원소로)
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  await waitFor(() => expect(router.state.location.search).toBe(""));
+  await waitFor(() =>
+    expect(within(picture).getAllByRole("button", { name: /^Router .*collapsed/ })).toHaveLength(3),
+  );
+  expect(screen.queryByRole("navigation", { name: "Focus" })).toBeNull();
+  expect(document.activeElement?.getAttribute("aria-label")).toMatch(/^Physical network wan/);
+});
+
+it("opens a focus view from the address and goes back with Show all", async () => {
+  mockLists({});
+  topology(sampleGraph());
+  const user = userEvent.setup();
+  const WEB_ID = topoId("002", 1);
+  const { router } = renderPage(<TopologyPage />, {
+    path: "/networks/topology",
+    url: `/networks/topology?focus=vm:${WEB_ID}`,
+  });
+  const picture = await screen.findByRole("group", { name: "Network topology" });
+  // VM web과 그 네트워크 둘, 라우터, 바깥 — 다른 VM·단순 네트워크는 없다
+  expect(
+    within(picture)
+      .getAllByRole("button", { name: /^VM / })
+      .map((b) => b.getAttribute("aria-label")),
+  ).toEqual(["VM web, Running, 10.10.0.2", "VM web, Running, 10.20.0.2"]);
+  expect(within(picture).queryByRole("button", { name: /^Simple network/ })).toBeNull();
+  expect(screen.getByText("VM web")).toHaveAttribute("aria-current", "page");
+  // 목록 보기도 같은 범위
+  await user.click(screen.getByRole("radio", { name: "List" }));
+  const list = screen.getByRole("region", { name: "Network topology as a list" });
+  expect(within(list).queryByRole("button", { name: "db" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Show all" }));
+  expect(router.state.location.search).toBe("");
+  expect(within(list).getAllByRole("button", { name: "db" }).length).toBeGreaterThan(0);
+});
+
+it("never names a focus target or router the user can't see", async () => {
+  mockLists({});
+  // 서버는 볼 수 없는 라우터를 빼고 그 수만 준다
+  const graph = sampleGraph();
+  graph.hidden.routers = 1;
+  topology(graph);
+  const HIDDEN = topoId("00a", 9);
+  renderPage(<TopologyPage />, {
+    path: "/networks/topology",
+    url: `/networks/topology?focus=router:${HIDDEN}`,
+  });
+  const picture = await screen.findByRole("group", { name: "Network topology" });
+  expect(
+    screen.getByText("The chosen item isn't in the diagram. Showing everything."),
+  ).toBeVisible();
+  expect(screen.queryByRole("navigation", { name: "Focus" })).toBeNull();
+  // 전체 그림을 그리고, 꼬리표(라우터 하나뿐)는 없다
+  expect(within(picture).getAllByRole("button", { name: /^SDN network/ })).toHaveLength(3);
+  expect(within(picture).queryByText(/^\d+ routers?$/)).toBeNull();
+  expect(screen.getByText("1 item you can't see is left out.")).toBeVisible();
 });

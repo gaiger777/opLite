@@ -416,6 +416,7 @@ async fn seed(
                 realm: None,
                 subject: None,
                 external_groups: vec![],
+                password: Default::default(),
             },
         ))
         .await?;

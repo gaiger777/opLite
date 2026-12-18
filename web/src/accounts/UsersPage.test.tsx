@@ -97,7 +97,12 @@ it("creates a user from the quick card and reads the list again", async () => {
   await user.type(within(card).getByLabelText("Confirm the new password"), "3{Enter}");
   // 토스트와 카드의 알림 줄
   expect(await screen.findAllByText("Created user kim.")).toHaveLength(2);
-  expect(body).toEqual({ name: "kim", role: "operator", password: "secret-123" });
+  expect(body).toEqual({
+    name: "kim",
+    role: "operator",
+    password: "secret-123",
+    must_change_password: true,
+  });
   expect(await screen.findByRole("cell", { name: "kim" })).toBeInTheDocument();
   // 하나 더: 카드는 비워져 다음을 기다린다(비밀번호도 비움)
   expect(within(card).getByLabelText("Name")).toHaveValue("");
@@ -138,7 +143,7 @@ it("generates a password, shows it and keeps the request the same", async () => 
   expect(password).toHaveAttribute("type", "password");
   await user.type(within(card).getByLabelText("Name"), "kim{Enter}");
   await waitFor(() => expect(body.password).toBe(value));
-  expect(body).toEqual({ name: "kim", role: "none", password: value });
+  expect(body).toEqual({ name: "kim", role: "none", password: value, must_change_password: true });
   // 이어 가기: 그 사용자를 구성원으로 담은 새 그룹 카드로(초안에 비밀번호는 없다)
   // (토스트는 앞 시험의 것이 남아 있을 수 있다 — 새것이 맨 앞)
   // (sonner가 누름을 잡는 포인터 캡처는 jsdom에 없다 — 바로 누름)

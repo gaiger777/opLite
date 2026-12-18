@@ -2,6 +2,7 @@ import createClient, { type Middleware } from "openapi-fetch";
 import { createContext, useContext } from "react";
 
 import type { components, paths } from "@/api/schema";
+import { IDLE_HEADER, isIdle } from "@/auth/activity";
 
 /** API가 돌려준 오류(`ErrorBody`). 서버에 닿지 못하면 `NetworkError`다. */
 export class ApiError extends Error {
@@ -69,6 +70,10 @@ const unauthorized: Middleware = {
   onRequest({ request }) {
     if (request.method !== "GET" && request.method !== "HEAD") {
       lastWrite = Date.now();
+    }
+    // 사용자가 1분 넘게 입력하지 않았으면 자동 새로 고침이다 — 서버가 유휴 시간을 그대로 센다(계획 127).
+    if (isIdle()) {
+      request.headers.set(IDLE_HEADER, "1");
     }
     sentAt.set(request, authEpoch());
   },

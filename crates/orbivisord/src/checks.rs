@@ -245,8 +245,8 @@ pub struct State {
 pub struct LockdownWatch {
     env: LockdownEnv,
     rounds: u32,
-    /// 마지막으로 맞출 때의 설정과 비상 해제 표시(한 번도 맞추지 않았으면 None)
-    applied: Option<(Option<LockdownSettings>, bool)>,
+    /// 마지막으로 맞출 때의 설정과 비상 해제 표시, 노드 경고문(계획 127)(한 번도 맞추지 않았으면 None)
+    applied: Option<(Option<LockdownSettings>, bool, Option<String>)>,
     task: Option<JoinHandle<Option<NodeLockdown>>>,
     /// 마지막 맞추기의 결과(한 번도 끝나지 않았으면 None — 노드 상태를 건드리지 않는다)
     report: Option<Option<NodeLockdown>>,
@@ -263,7 +263,7 @@ impl LockdownWatch {
         }
     }
 
-    async fn poll(&mut self, want: Option<LockdownSettings>) {
+    async fn poll(&mut self, want: Option<LockdownSettings>, banner: Option<String>) {
         if let Some(task) = &self.task {
             if !task.is_finished() {
                 return;
@@ -274,15 +274,20 @@ impl LockdownWatch {
             }
         }
         self.rounds += 1;
-        let key = (want, self.env.released());
+        let key = (want, self.env.released(), banner);
         if self.applied.as_ref() == Some(&key) && self.rounds < LOCKDOWN_EVERY {
             return;
         }
         self.rounds = 0;
         let env = self.env.clone();
         let want = key.0.clone();
+        let banner = key.2.clone();
         self.applied = Some(key);
         self.task = Some(tokio::spawn(async move {
+            // 로그인 경고문(계획 127)을 SSH·콘솔에: 잠금 모드와 같은 sshd 드롭인 길이다.
+            for e in crate::lockdown::reconcile_banner(&env, banner.as_deref()).await {
+                tracing::warn!(error = %e, "the login notice is not shown on this node");
+            }
             crate::lockdown::reconcile(&env, want.as_ref()).await
         }));
     }
@@ -1137,8 +1142,10 @@ pub async fn run_once(state: &mut State) -> Vec<CheckReport> {
     }
     if let Some(watch) = &mut state.lockdown {
         // 설정을 읽지 못하면 이번 회차는 건너뛴다(없는 것으로 보고 되돌리지 않게).
-        match crate::lockdown::wanted(&state.cluster) {
-            Ok(want) => watch.poll(want).await,
+        match crate::lockdown::wanted(&state.cluster)
+            .and_then(|w| Ok((w, crate::lockdown::banner_wanted(&state.cluster)?)))
+        {
+            Ok((want, banner)) => watch.poll(want, banner).await,
             Err(e) => tracing::warn!(error = %e, "cannot read the lockdown settings"),
         }
     }
@@ -2818,6 +2825,8 @@ mod tests {
                 .await
                 .unwrap();
             entries.reverse();
+            // 감사 사슬을 여는 항목(계획 127-1)은 본딩 감시가 남긴 것이 아니다.
+            entries.retain(|e| e.action != "audit.chain-started");
             for e in &entries {
                 assert_eq!(
                     e.target,

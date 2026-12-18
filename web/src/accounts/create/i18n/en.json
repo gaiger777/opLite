@@ -20,7 +20,11 @@
         "viewer": "Viewer"
       },
       "createdIn": "Created user {{name}} and added them to {{path}}.",
-      "spaceFailed": "Created user {{name}}, but could not add them to {{path}} — add them again from the workspace’s Members tab."
+      "spaceFailed": "Created user {{name}}, but could not add them to {{path}} — add them again from the workspace’s Members tab.",
+      "mustChange": "First login",
+      "mustChangeOn": "Change password",
+      "mustChangeOff": "Keep password",
+      "mustChangeCheck": "Require a password change at first login"
     },
     "token": {
       "help": "A name that says where the token is used (for example terraform, prometheus).",

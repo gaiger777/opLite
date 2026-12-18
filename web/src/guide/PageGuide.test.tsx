@@ -7,7 +7,7 @@ import { PageHeader } from "@/components/PageHeader";
 import { guideId } from "@/guide/steps";
 import i18n from "@/i18n";
 import { GROUPS } from "@/layout/nav";
-import { pool, volume } from "@/test/fixtures";
+import { pool, vm, volume } from "@/test/fixtures";
 import { mockLists, renderPage } from "@/test/render";
 
 it("has guide text for every menu page in both languages", () => {
@@ -116,4 +116,43 @@ it("drops the empty state's Learn more when the page header already opens the sa
     "[data-slot=empty-state]",
   )!;
   expect(within(other).getByRole("button", { name: "Learn more" })).toBeInTheDocument();
+});
+
+it("links the HA step to editing the newest VM without HA, and shows plain text without a VM", async () => {
+  const withId = (v: ReturnType<typeof vm>, n: number, ha?: boolean) => ({
+    ...v,
+    id: `019a0f3c-0000-7000-8000-00000000000${n}`,
+    spec: { ...v.spec, ha },
+  });
+  mockLists({
+    vm: [
+      withId(vm("db", "running"), 1),
+      withId(vm("web", "running"), 2),
+      withId(vm("cache", "running"), 3, false),
+    ],
+  });
+  const first = renderPage(<PageHeader nav="/ha-groups" help="ha-groups" intro="HA." />);
+  const guide = await screen.findByRole("region", { name: "About this page" });
+  expect(
+    await within(guide).findByRole("link", {
+      name: /Turn on HA for a VM — cache \(Edit › General\)/,
+    }),
+  ).toHaveAttribute("href", "/vms/cache/edit");
+  first.unmount();
+
+  // HA가 켜진 VM이 하나라도 있으면 다 한 일이다(옛 `true`도, 정책 객체도)
+  mockLists({ vm: [withId(vm("db", "running"), 1, true)] });
+  const second = renderPage(<PageHeader nav="/ha-groups" help="ha-groups" intro="HA." />);
+  const doneGuide = await screen.findByRole("region", { name: "About this page" });
+  const doneRow = doneGuide.querySelector<HTMLElement>('[data-guide-step="haVm"]')!;
+  await within(doneRow).findByText("Done");
+  second.unmount();
+
+  mockLists({ vm: [] });
+  renderPage(<PageHeader nav="/ha-groups" help="ha-groups" intro="HA." />);
+  const empty = await screen.findByRole("region", { name: "About this page" });
+  const row = empty.querySelector<HTMLElement>('[data-guide-step="haVm"]')!;
+  await within(row).findByText("Turn on HA for a VM");
+  expect(within(row).queryByRole("link")).not.toBeInTheDocument();
+  expect(row).toHaveTextContent("available after you create a VM");
 });

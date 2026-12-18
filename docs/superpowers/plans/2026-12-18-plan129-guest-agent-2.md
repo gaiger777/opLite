@@ -65,6 +65,9 @@
 - 웹: `guestUptake`·`guestToolsReady`·`agentDefault` 단위, 빌더 화면(cloud-init을 켜면 설치가 켜짐·종류 설명·끄면 그대로·
   `guest-tools` 없는 클러스터는 끔), 하드웨어 탭("게스트가 아직 못 받음: 2/4", "게스트가 받음").
 - CI: `package`가 ISO의 MSI 둘을 확인, `guest-agent-windows`가 Windows 빌드·시험(`GetActiveProcessorCount`).
+- 데이터 형식: `GuestHotplug`가 API 스키마에 들어 `data-format.txt` 지문이 바뀌었는데 이 갈래에서 줄을 더하지 않았다(main CI의
+  `data_format` 실패 하나에 섞임). 같은 날 뒤 병합들이 합친 지문을 적어 main은 지나간다. 판단은 같은 번호 1이다 — 게스트 지표는
+  선택 칸이고 앞 판은 모르는 칸을 무시한다.
 
 ## 실험실 확인
 
@@ -75,13 +78,17 @@
   `cloud-init.log`에 vendor-data 셸 스크립트 부분을 쓰다 `UnicodeEncodeError: … surrogates not allowed`로 처리기가 실패한
   것이 남았다 — 부분 몸통에 든 한국어 주석(8bit UTF-8)을 cloud-init 24.x가 쓰지 못했다(계획 96부터 있던 문제, 실험실에서
   처음 드러남). 셸 스크립트 부분을 보낼 때 맨 위 주석 줄을 빼 ASCII로 만들고 시험에 `is_ascii`를 더했다. 고친 씨앗으로의
-  첫 부팅 재확인은 병합 뒤 배포에서 한다(아래).
+  첫 부팅은 병합·배포 뒤 새 VM(`p129-vm2`, 새 Ubuntu 24.04 디스크, 사람 손 없음)으로 다시 봤다 — 만든 지 약 6분 뒤 설치
+  상태 `done`(`agent: orbivisor`), 게스트 정보에 `metrics.hotplug`가 왔다.
 - **메모리 켜기(실제)**: 게스트에서 udev 규칙(`40-vm-hotadd.rules`)을 `/dev/null`로 가리고 `auto_online_blocks` = offline인
   채(커널·udev가 켜지 않음)로 에이전트를 도구 CD에서 깐 뒤 메모리를 1024→1536 MiB로 늘렸다(virtio-mem 512 MiB). 에이전트가
   `memory16`~`memory19`를 `online_movable`로 켰고(저널 "onlined hot-added memory block memoryN (online_movable)") `free -m`
   합계가 951→1463 MiB가 됐다.
 - **끄기(실제)**: 정책을 `auto_online=false`로 바꿔 에이전트를 다시 띄우고 2048 MiB로 늘리자 `memory20`~`memory23`이 꺼진 채
   남았다(합계 그대로).
+- **화면(배포 뒤)**: 끄기를 켠 VM은 하드웨어 탭 메모리에 "게스트가 아직 못 받음: 켜진 메모리 1536 MiB/2 GiB", 기본 udev 규칙이
+  있는 `p129-vm2`는 1024→1536 MiB 뒤 "게스트가 받음"이 보였다. 만들기 화면은 cloud-init이 켜진 Linux에서 "게스트 에이전트 자동
+  설치"가 켜졌고, 화면이 고른 이 기본값이 "고급 설정에서 고친 칸" 칩에 잡혀 키 이름이 그대로 보이던 것을 고쳤다.
 - **vCPU 켜기는 실험실에서 보지 못함**: aarch64 virt 머신은 vCPU 핫플러그가 없다(노드 `hotplug.cpu` 거짓). 가짜 sysfs 시험만
   있다. x86 KVM 게스트는 아직이다.
 - Windows MSI·`GetActiveProcessorCount`는 CI(`guest-agent-windows`·`package`)로만 확인한다 — 실험실에 Windows 게스트가 없다.

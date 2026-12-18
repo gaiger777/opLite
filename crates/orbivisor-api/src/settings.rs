@@ -189,6 +189,21 @@ pub struct SettingsPatch {
     #[serde(default)]
     #[schema(nullable = false, default)]
     pub api_tokens: Option<orbivisor_types::settings::ApiTokenPolicy>,
+    /// 비밀번호 정책(계획 127) 전체: `min_length`(8~128)·`min_classes`(1~4)·`history`(0~24)·`max_age_days`(0~3650)·
+    /// `lockout_threshold`(0, 3~100)·`lockout_minutes`(0~1440). 범위 밖은 400, 모든 노드가 `login-policy`를 알아야 한다(409
+    /// `cluster_upgrading`). 모두 기본이면 지운다. 이미 정한 비밀번호는 바꾸지 않는다(새로 정할 때 걸린다).
+    #[serde(default)]
+    #[schema(nullable = false, default)]
+    pub passwords: Option<orbivisor_types::settings::PasswordPolicy>,
+    /// 세션 정책(계획 127) 전체: `idle_minutes`(0 = 끔, 5~1440). 범위 밖은 400, 모든 노드가 `login-policy`를 알아야 한다.
+    #[serde(default)]
+    #[schema(nullable = false, default)]
+    pub sessions: Option<orbivisor_types::settings::SessionPolicy>,
+    /// 로그인 경고문(계획 127): `null`이면 지운다. 객체면 통째로 바꾼다(`text` 최대 2000자·제어 문자는 줄바꿈·탭만,
+    /// `require_ack`, `nodes`). 모든 노드가 `login-policy`를 알아야 한다.
+    #[serde(default, deserialize_with = "crate::backup_jobs::present")]
+    #[schema(value_type = Option<orbivisor_types::settings::LoginNotice>, nullable, default)]
+    pub login_notice: Option<Option<orbivisor_types::settings::LoginNotice>>,
 }
 
 /// 이미지 라이브러리 설정에서 바꿀 것(계획 116)
@@ -917,9 +932,12 @@ pub async fn patch_settings(
         && req.images.is_none()
         && req.migration.is_none()
         && req.api_tokens.is_none()
+        && req.passwords.is_none()
+        && req.sessions.is_none()
+        && req.login_notice.is_none()
     {
         return Err(ApiError::bad_request(
-            "give updates, telemetry, web_origins, api_names, voters, shutdown_policy, ha_reserve, ha_start_concurrency, ha_flap, placement, prometheus, two_factor, cpu, acme, history, dr_max_parallel, metering, overcommit, energy, gpu_policy, lockdown, host_trust, images, migration or api_tokens",
+            "give updates, telemetry, web_origins, api_names, voters, shutdown_policy, ha_reserve, ha_start_concurrency, ha_flap, placement, prometheus, two_factor, cpu, acme, history, dr_max_parallel, metering, overcommit, energy, gpu_policy, lockdown, host_trust, images, migration, api_tokens, passwords, sessions or login_notice",
         ));
     }
     // 옛 노드는 설정 `images`를 풀지 못한다(계획 116, 검증보다 먼저).
@@ -946,6 +964,19 @@ pub async fn patch_settings(
     }
     if let Some(patch) = &req.host_trust {
         check_host_trust(&state.cluster, patch)?;
+    }
+    // 옛 노드는 설정 `passwords`·`sessions`·`login_notice`를 풀지 못한다(계획 127, 검증보다 먼저).
+    if req.passwords.is_some() || req.sessions.is_some() || req.login_notice.is_some() {
+        crate::cluster::require_feature(&state.cluster, orbivisor_types::node::LOGIN_POLICY)?;
+    }
+    if let Some(p) = &req.passwords {
+        p.check().map_err(ApiError::bad_request)?;
+    }
+    if let Some(p) = &req.sessions {
+        p.check().map_err(ApiError::bad_request)?;
+    }
+    if let Some(Some(n)) = &req.login_notice {
+        n.check().map_err(ApiError::bad_request)?;
     }
     // 옛 노드는 설정 `migration`을 풀지 못한다(계획 118, 검증보다 먼저).
     if let Some(m) = &req.migration {
@@ -1226,6 +1257,16 @@ pub async fn patch_settings(
         if let Some(p) = req.api_tokens {
             spec.api_tokens = (p != Default::default()).then_some(p);
         }
+        // 모두 기본이면 쓰지 않는다(계획 127).
+        if let Some(p) = req.passwords {
+            spec.passwords = (p != Default::default()).then_some(p);
+        }
+        if let Some(p) = req.sessions {
+            spec.sessions = (p != Default::default()).then_some(p);
+        }
+        if let Some(n) = &req.login_notice {
+            spec.login_notice = n.clone();
+        }
         // 모두 기본이면 쓰지 않는다(계획 118).
         if let Some(m) = &req.migration {
             spec.migration = (!m.is_default()).then(|| m.clone());
@@ -1394,6 +1435,30 @@ pub async fn patch_settings(
             "settings api-tokens max_days={} allow_no_expiry={} rotation_max_days={}",
             p.max_days, p.allow_no_expiry, p.rotation_max_days
         ));
+    }
+    if req.passwords.is_some() {
+        let p = written.spec.passwords();
+        audit.detail(format!(
+            "settings passwords min_length={} min_classes={} history={} max_age_days={} lockout_threshold={} lockout_minutes={}",
+            p.min_length, p.min_classes, p.history, p.max_age_days, p.lockout_threshold, p.lockout_minutes
+        ));
+    }
+    if req.sessions.is_some() {
+        audit.detail(format!(
+            "settings sessions idle_minutes={}",
+            written.spec.sessions().idle_minutes
+        ));
+    }
+    if let Some(n) = &req.login_notice {
+        audit.detail(match n {
+            Some(n) => format!(
+                "settings login-notice chars={} require_ack={} nodes={}",
+                n.text.chars().count(),
+                n.require_ack,
+                n.nodes
+            ),
+            None => "settings login-notice removed".into(),
+        });
     }
     if req.images.is_some() {
         let images = written.spec.images.clone().unwrap_or_default();
