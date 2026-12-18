@@ -793,6 +793,14 @@ vCPU 예/아니오, 메모리 예/아니오"가 있다. API는 `PUT /api/v1/vms/
 `orbivisor-task: <Task id>` — CORS로도 읽힌다), `POST /api/v1/vms/{key}/actions/hotplug`(**202** Task, 운영자 권한),
 VM `spec.cpu.max_vcpus`·`spec.max_memory_mib`, `status.hardware`(아래), Node `status.hotplug`다.
 
+**목록에서 바로(계획 137).** VM 목록 행의 ⋯ 메뉴 **"vCPU·메모리 변경"**(VM의 `vm.config`)은 작은 창에 칸마다 지금 값과
+범위를 보인다: 실행 중이면 "지금 2 · 실행 중 2–8"처럼 켤 때 값부터 상한까지만 받고 저장하면 곧바로 핫플러그 Task로 적용한다
+(재시작 없음). 바로 못 바꾸는 칸은 막고 까닭을 말한다 — 핫플러그 없이 켬, 최대 vCPU·최대 메모리 없이 켬, 노드가 못 함
+(aarch64의 vCPU, virtio-mem 없는 QEMU), 다음 재시작을 기다리는 CPU·상한 변경, 앞의 하드웨어 변경 Task가 아직 돎. 상한 밖의
+값은 보내지 않고 "편집에서 최대를 올리고 재시작"을 알린다(보류로 남기려면 편집을 쓴다). 꺼진 VM은 스펙만 바꾼다(다음에 켤 때,
+스펙의 상한 안·소켓 수의 배수). 길은 편집과 같은 `PUT /vms/{key}`(If-Match, 감사 로그 `vm set`)다. 같은 메뉴에 마이그레이션·
+스냅샷 만들기·최적 배치에서 제외(켜고 끄기)·편집도 있다.
+
 - **상한.** `cpu.max_vcpus`는 `sockets × cores` 이상·`sockets`의 배수·256 이하, `max_memory_mib`는 `memory_mib` 이상·512 GiB
   (524288 MiB) 이하이고 있으면 둘 다 128 MiB 배수다(아니면 **400**). 상한을 두면 QEMU를 그 자리(빈 vCPU 슬롯, virtio-mem 장치)와 함께
   켠다. 배치·용량은 **지금 값으로** 센다(상한을 예약하지 않는다 — VMware의 hot-add와 같다). 그래서 실행 중 메모리를 바로

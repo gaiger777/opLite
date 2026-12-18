@@ -976,6 +976,49 @@
       "restoring": "라이브 복원 중에는 할 수 없습니다. 끝나기를 기다리거나 취소하세요.",
       "confidential": "기밀 VM은 라이브로 옮길 수 없습니다. 끄고 다른 노드에서 켜거나 꺼서 옮깁니다."
     },
+    "quick": {
+      "snapshot": "스냅샷 만들기",
+      "resize": "vCPU·메모리 변경",
+      "exclude": "최적 배치에서 제외",
+      "excluded": "{{name}}: 최적 배치에서 제외했습니다",
+      "included": "{{name}}: 최적 배치에 다시 넣었습니다"
+    },
+    "resize": {
+      "title": "{{name}} vCPU·메모리 변경",
+      "liveNote": "실행 중인 VM에 바로 적용합니다. 재시작하지 않습니다.",
+      "stoppedNote": "꺼진 VM입니다. 다음에 켤 때 적용합니다.",
+      "blockedNote": "지금은 실행 중에 바꿀 수 없습니다. 까닭은 칸 아래에 있습니다.",
+      "memory": "메모리 (MiB)",
+      "apply": "적용",
+      "liveRange": "지금 {{now}} · 실행 중 {{min}}–{{max}}",
+      "bootMax": "지금 {{now}} · 최대 {{max}}",
+      "bootNow": "지금 {{now}}",
+      "blocked": "지금 {{now}} · {{reason}}",
+      "saved": "{{name}}: vCPU·메모리를 바꿨습니다",
+      "savedStopped": "{{name}}: vCPU·메모리를 바꿨습니다. 다음에 켤 때 적용합니다",
+      "reason": {
+        "hotplugPending": "앞의 하드웨어 변경이 아직 진행 중입니다.",
+        "noHardware": "실행 중 하드웨어 기록이 아직 없습니다. 잠시 뒤 다시 여세요.",
+        "noLayout": "핫플러그 없이 켠 VM입니다. 편집에서 바꾸면 다음 재시작(전원 껐다 켜기) 때 적용됩니다.",
+        "cpuRestart": "CPU 변경이 다음 재시작(전원 껐다 켜기)을 기다리고 있어 지금은 vCPU 수를 바꿀 수 없습니다.",
+        "memoryRestart": "최대 메모리 변경이 다음 재시작(전원 껐다 켜기)을 기다리고 있습니다.",
+        "noCpuHotplug": "이 노드는 실행 중 vCPU 추가를 지원하지 않습니다(x86_64 Linux 노드만). 편집에서 바꾸면 다음 재시작 때 적용됩니다.",
+        "noMaxVcpus": "최대 vCPU 없이 켠 VM입니다. 편집에서 최대 vCPU를 정하고 재시작하면 실행 중에 늘릴 수 있습니다.",
+        "noMemoryHotplug": "이 노드의 QEMU는 실행 중 메모리 추가(virtio-mem)를 지원하지 않습니다. 편집에서 바꾸면 다음 재시작 때 적용됩니다.",
+        "noMaxMemory": "최대 메모리 없이 켠 VM입니다. 편집에서 최대 메모리를 정하고 재시작하면 실행 중에 늘릴 수 있습니다."
+      },
+      "error": {
+        "vcpusMin": "{{min}} 이상이어야 합니다.",
+        "memoryMin": "{{min}} MiB 이상이어야 합니다.",
+        "vcpusLive": "실행 중에는 {{min}}–{{max}} 사이로만 바꿉니다. 더 늘리려면 편집에서 최대 vCPU를 올리고 재시작하세요.",
+        "memoryLive": "실행 중에는 {{min}}–{{max}} MiB 사이로만 바꿉니다. 더 늘리려면 편집에서 최대 메모리를 올리고 재시작하세요.",
+        "vcpusMax": "최대 vCPU({{max}})보다 많습니다. 편집에서 최대 vCPU를 올리세요.",
+        "memoryMax": "최대 메모리({{max}} MiB)보다 큽니다. 편집에서 최대 메모리를 올리세요.",
+        "vcpusHigh": "{{max}}개까지입니다.",
+        "vcpusSockets": "소켓 수({{sockets}})의 배수여야 합니다.",
+        "memoryAlign": "{{step}} MiB 단위여야 합니다."
+      }
+    },
     "deleteTitle": "{{name}}을(를) 삭제할까요?",
     "deleteDescription": "VM을 삭제합니다. 볼륨은 남습니다.",
     "deleteSnapshots_one": "스냅샷 {{count}}개도 모두 지우기",

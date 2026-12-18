@@ -1,7 +1,7 @@
 import { MoreHorizontal } from "lucide-react";
 import { lazy, Suspense, useRef, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
-import { useHref } from "react-router";
+import { useHref, useNavigate } from "react-router";
 import { toast } from "sonner";
 
 import { call, useApi } from "@/api/client";
@@ -16,21 +16,26 @@ import { ReasonMenuItem } from "@/components/Reason";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
+  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { encryptionReady, isEncrypted } from "@/encryption/model";
+import { errorMessage } from "@/i18n/errors";
 import {
   ACTIONS,
   availability,
+  isBusy,
+  isMigrating,
   isStopped,
   useVmActions,
   type VmAction,
   type VmOperation,
 } from "@/vms/actions";
 import { useVmActionHost } from "@/vms/actionHost";
+import { isExcluded, putVmSpec, resizeReason, withExcluded } from "@/vms/quick";
 
 // 스냅샷·지우기·복제 대화상자도 열 때 받는다(VM ⋯ 메뉴는 앱 전체의 VM 동작 자리라 첫 화면 묶음에 있다 — 그 안의 VM 폼 검사까지
 // 끌고 오지 않게)
@@ -55,6 +60,10 @@ const VmMigrateDialog = lazy(() =>
 const VmEncryptDialog = lazy(() =>
   import("@/vms/VmEncryptDialog").then((m) => ({ default: m.VmEncryptDialog })),
 );
+// vCPU·메모리 변경(계획 137)도 열 때 받는다(VM 폼의 상수·핫플러그 셈을 첫 화면 묶음에 넣지 않게)
+const VmResizeDialog = lazy(() =>
+  import("@/vms/VmResizeDialog").then((m) => ({ default: m.VmResizeDialog })),
+);
 
 /**
  * 꺼진 VM 메뉴의 "암호화"/"암호화 풀기"(계획 103 §9): 암호화 VM이면 풀기, 아니면 모든 노드가 디스크 암호화를 알 때 암호화.
@@ -74,6 +83,8 @@ export function useEncryptItem(
 /** 목록 행의 동작 메뉴 */
 export function VmMenu({ vm }: { vm: Vm }) {
   const { t } = useTranslation();
+  const api = useApi();
+  const navigate = useNavigate();
   const perms = usePermissions();
   const can = useVmCan(vm);
   const consoleHref = useHref(`/vms/${encodeURIComponent(vm.name)}/console`);
@@ -95,10 +106,30 @@ export function VmMenu({ vm }: { vm: Vm }) {
   const remove = can("vm.delete");
   // 복제는 원본의 vm.clone과 새 VM을 둘 곳의 vm.create다.
   const clone = can("vm.clone") && perms.anywhere("vm.create");
+  // 계획 137: 자주 쓰는 것을 편집 화면에 숨기지 않는다. 권한은 상세 머리·편집과 같다(마이그레이션은 대상 노드를 골라야
+  // 하므로 노드를 읽을 수 있어야 한다).
+  const migrate = can("vm.migrate") && perms.reads("node");
+  const snapshot = can("vm.snapshot");
   const encryptItem = useEncryptItem(vm);
-  if (!operate && !write && !remove && !clone && !can("vm.console")) {
+  if (!operate && !write && !remove && !clone && !snapshot && !migrate && !can("vm.console")) {
     return null;
   }
+  // 스냅샷: 서버의 `check_not_busy`(켜거나 끄는 중·옮기는 중)와 템플릿(일괄 스냅샷과 같은 까닭)
+  const snapshotReason = isMigrating(vm, vmTasks)
+    ? "vms.reason.migrating"
+    : template
+      ? "vms.reason.template"
+      : isBusy(vm)
+        ? "vms.reason.busy"
+        : null;
+  const setExcluded = async (on: boolean) => {
+    try {
+      await putVmSpec(api, vm, withExcluded(vm.spec, on));
+      toast.success(t(on ? "vms.quick.excluded" : "vms.quick.included", { name: vm.name }));
+    } catch (err) {
+      toast.error(t("vms.actionFailed", { name: vm.name, error: errorMessage(t, err) }));
+    }
+  };
   return (
     <>
       {/* 메뉴에서 대화상자를 열므로 모달로 두지 않는다(닫힌 메뉴가 화면 클릭을 막지 않게). */}
@@ -134,6 +165,41 @@ export function VmMenu({ vm }: { vm: Vm }) {
               {t("vms.action.console")}
             </ReasonMenuItem>
           )}
+          {migrate && (
+            <ReasonMenuItem reason={reasonOf("migrate")} onSelect={() => setConfirm("migrate")}>
+              {t("vms.action.migrate")}
+            </ReasonMenuItem>
+          )}
+          {snapshot && (
+            <ReasonMenuItem reason={snapshotReason} onSelect={() => setConfirm("snapshot")}>
+              {t("vms.quick.snapshot")}
+            </ReasonMenuItem>
+          )}
+          {write && (
+            <>
+              {(operate || can("vm.console") || migrate || snapshot) && <DropdownMenuSeparator />}
+              <ReasonMenuItem
+                reason={resizeReason(vm, vmTasks)}
+                onSelect={() => setConfirm("resize")}
+              >
+                {t("vms.quick.resize")}
+              </ReasonMenuItem>
+              {!template && (
+                <DropdownMenuCheckboxItem
+                  checked={isExcluded(vm)}
+                  onSelect={() => void setExcluded(!isExcluded(vm))}
+                >
+                  {t("vms.quick.exclude")}
+                </DropdownMenuCheckboxItem>
+              )}
+              <DropdownMenuItem
+                onSelect={() => void navigate(`/vms/${encodeURIComponent(vm.name)}/edit`)}
+              >
+                {t("vms.action.edit")}
+              </DropdownMenuItem>
+            </>
+          )}
+          {(clone || write) && <DropdownMenuSeparator />}
           {clone && (
             <DropdownMenuItem onSelect={() => setConfirm(template ? "deploy" : "clone")}>
               {template ? t("templates.deploy") : t("vms.action.clone")}
@@ -202,7 +268,9 @@ export type VmDialog =
   | "snapshot"
   // 암호화·풀기(계획 103)
   | "encrypt"
-  | "decrypt";
+  | "decrypt"
+  // vCPU·메모리 변경(계획 137)
+  | "resize";
 
 /** 강제 정지·삭제의 확인과 복제·마이그레이션 대화상자 */
 export function VmConfirm({
@@ -287,6 +355,11 @@ export function VmConfirm({
       {(which === "encrypt" || which === "decrypt") && (
         <Suspense fallback={null}>
           <VmEncryptDialog vm={vm} mode={which} onClose={onClose} returnFocus={returnFocus} />
+        </Suspense>
+      )}
+      {which === "resize" && (
+        <Suspense fallback={null}>
+          <VmResizeDialog vm={vm} onClose={onClose} returnFocus={returnFocus} />
         </Suspense>
       )}
       {which === "deploy" && (

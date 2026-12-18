@@ -976,6 +976,49 @@
       "restoring": "Not available during a live restore. Wait for it or cancel it.",
       "confidential": "A confidential VM cannot be migrated live. Stop it and start it on another node, or move it powered off."
     },
+    "quick": {
+      "snapshot": "Take snapshot",
+      "resize": "Change vCPU and memory",
+      "exclude": "Exclude from optimal placement",
+      "excluded": "{{name}} is excluded from optimal placement",
+      "included": "{{name}} is back in optimal placement"
+    },
+    "resize": {
+      "title": "Change vCPU and memory of {{name}}",
+      "liveNote": "Applies to the running VM right away, without a restart.",
+      "stoppedNote": "The VM is off. The change applies the next time it starts.",
+      "blockedNote": "Nothing can change while it runs right now. The reason is under each field.",
+      "memory": "Memory (MiB)",
+      "apply": "Apply",
+      "liveRange": "Now {{now}} · while running {{min}}–{{max}}",
+      "bootMax": "Now {{now}} · maximum {{max}}",
+      "bootNow": "Now {{now}}",
+      "blocked": "Now {{now}} · {{reason}}",
+      "saved": "Changed vCPU and memory of {{name}}",
+      "savedStopped": "Changed vCPU and memory of {{name}}. It applies the next time the VM starts.",
+      "reason": {
+        "hotplugPending": "A hardware change is still in progress.",
+        "noHardware": "The running hardware is not reported yet. Try again shortly.",
+        "noLayout": "The VM was started without hotplug. Change it in Edit; it applies at the next restart (power cycle).",
+        "cpuRestart": "A CPU change is waiting for the next restart (power cycle), so the vCPU count cannot change now.",
+        "memoryRestart": "A maximum memory change is waiting for the next restart (power cycle).",
+        "noCpuHotplug": "This node cannot add vCPUs while the VM runs (x86_64 Linux nodes only). Change it in Edit; it applies at the next restart.",
+        "noMaxVcpus": "The VM was started without a maximum vCPU count. Set one in Edit and restart to add vCPUs while it runs.",
+        "noMemoryHotplug": "QEMU on this node cannot add memory while the VM runs (no virtio-mem). Change it in Edit; it applies at the next restart.",
+        "noMaxMemory": "The VM was started without a maximum memory. Set one in Edit and restart to add memory while it runs."
+      },
+      "error": {
+        "vcpusMin": "Must be at least {{min}}.",
+        "memoryMin": "Must be at least {{min}} MiB.",
+        "vcpusLive": "While running it can change between {{min}} and {{max}}. To go higher, raise the maximum vCPU count in Edit and restart.",
+        "memoryLive": "While running it can change between {{min}} and {{max}} MiB. To go higher, raise the maximum memory in Edit and restart.",
+        "vcpusMax": "More than the maximum vCPU count ({{max}}). Raise it in Edit.",
+        "memoryMax": "More than the maximum memory ({{max}} MiB). Raise it in Edit.",
+        "vcpusHigh": "At most {{max}}.",
+        "vcpusSockets": "Must be a multiple of the socket count ({{sockets}}).",
+        "memoryAlign": "Must be a multiple of {{step}} MiB."
+      }
+    },
     "deleteTitle": "Delete {{name}}?",
     "deleteDescription": "The VM is deleted. Its volumes are kept.",
     "deleteSnapshots_one": "Also delete its snapshot",
