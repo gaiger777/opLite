@@ -68,13 +68,13 @@ const MAX_RESULT_BYTES: usize = 4 << 20;
 /// 제안 결과에 적는 오류 문구의 최대 글자 수
 const MAX_MESSAGE_CHARS: usize = 300;
 
-/// `apply`·`history_restore` 제안이 다룰 수 있는 매니페스트 종류(§6.1). 사용자·그룹·역할·grant·realm, 비밀을 담는 종류
-/// (백업 저장소·원격·알림 대상·인증서·ACME), 설정, SDN(네트워크·라우터·유동 IP·보안 그룹·로드 밸런서), 스토리지 풀·
-/// 볼륨·노드 하드웨어는 없다. `AiAssistant`는 매니페스트 종류가 아예 아니다.
-/// 매니페스트 문서 꼴의 보기(도구 설명·오류 문구)
+/// 매니페스트 문서 꼴의 보기(도구 설명·오류 문구 — 계획 125-4)
 pub const MANIFEST_EXAMPLE: &str =
     r#"{"kind":"Vm","metadata":{"name":"web-1"},"spec":{"memory_mib":4096}}"#;
 
+/// `apply`·`history_restore` 제안이 다룰 수 있는 매니페스트 종류(§6.1). 사용자·그룹·역할·grant·realm, 비밀을 담는 종류
+/// (백업 저장소·원격·알림 대상·인증서·ACME), 설정, SDN(네트워크·라우터·유동 IP·보안 그룹·로드 밸런서), 스토리지 풀·
+/// 볼륨·노드 하드웨어는 없다. `AiAssistant`는 매니페스트 종류가 아예 아니다.
 pub const ALLOWED_KINDS: [ManifestKind; 7] = [
     ManifestKind::Vm,
     ManifestKind::HaGroup,

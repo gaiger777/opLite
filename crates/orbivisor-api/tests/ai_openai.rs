@@ -199,10 +199,20 @@ async fn a_local_model_that_skips_the_tools_is_asked_once_more() {
     assert_eq!(requests.len(), 3);
     assert!(!last_user(&requests[0].body).contains("called no tool"));
     assert!(last_user(&requests[1].body).contains("called no tool"));
-    // 다시 묻는 호출도 같은(가린) 기록을 보낸다 — 알림 글만 더해진다.
-    assert_eq!(
-        requests[0].body["messages"][0],
-        requests[1].body["messages"][0]
+    // 다시 묻는 호출도 같은(가린) 기록을 보낸다 — 마지막 user 글 끝의 알림만 더해진다.
+    let (first, again) = (
+        requests[0].body["messages"].as_array().unwrap(),
+        requests[1].body["messages"].as_array().unwrap(),
+    );
+    assert_eq!(first.len(), again.len());
+    assert_eq!(first[..first.len() - 1], again[..again.len() - 1]);
+    let (asked, nudged) = (
+        first.last().unwrap()["content"].as_str().unwrap(),
+        again.last().unwrap()["content"].as_str().unwrap(),
+    );
+    assert!(
+        nudged.starts_with(&format!("{asked}\n\n(Your previous reply called no tool")),
+        "{nudged}"
     );
     let third = requests[2].body.to_string();
     assert!(

@@ -898,6 +898,10 @@ pub async fn run(
             return turn.end("refusal", false);
         }
         stream.finish();
+        let context = response.usage.input_tokens
+            + response.usage.cache_creation_input_tokens
+            + response.usage.cache_read_input_tokens;
+        let full = context >= u64::from(settings.limits.max_context_tokens);
         // OpenAI 호환(로컬 모델)이 도구를 하나도 부르지 않고 근거 없는 답을 냈다: 지어낸 답일 때가 많다(실험실 계획
         // 125-4 — 없는 VM 수·예시의 NODE_5). 받은 글을 버리고 한 번만 "도구로 확인하라"는 알림을 붙여 다시 부른다.
         // 같은(가린) 기록을 다시 보내고, 호출·예산 한도 안에서만.
@@ -909,6 +913,7 @@ pub async fn run(
             && !turn.proposed
             && stream.citations.kept == 0
             && turn.report.calls < settings.limits.max_calls
+            && !full
         {
             stream.reset("the answer used no cluster data; asking the model to check first");
             turn.emit(AiEvent::Usage {
@@ -940,10 +945,6 @@ pub async fn run(
             });
         }
         fallback_noticed |= response.served_by_fallback || fallback_seen;
-        let context = response.usage.input_tokens
-            + response.usage.cache_creation_input_tokens
-            + response.usage.cache_read_input_tokens;
-        let full = context >= u64::from(settings.limits.max_context_tokens);
         if full && !full_noticed {
             full_noticed = true;
             turn.emit(AiEvent::Notice {
