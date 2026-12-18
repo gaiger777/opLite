@@ -95,6 +95,7 @@
 - [로컬 LLM·MCP 서버·MCP 클라이언트 설계 (계획 125)](superpowers/specs/2026-12-18-plan125-local-llm-mcp-design.md)
 - [AMD·Intel 시분할 vGPU(MxGPU·SR-IOV) 설계 (계획 126)](superpowers/specs/2026-12-18-plan126-amd-intel-vgpu-design.md)
 - [인프라 지도 실시간 작업(HA 복구·HA 검사·최적 배치) 설계 (계획 133)](superpowers/specs/2026-12-18-plan133-live-ops-map-design.md)
+- [인프라 지도 네트워크 층 다시 그리기(레일 색·포트 줄무늬·선 길) 설계 (계획 134)](superpowers/specs/2026-12-18-plan134-map-network-design.md)
 - [계획 1: 워크스페이스, 리소스 모델, QEMU 제어](superpowers/plans/2026-10-20-plan1-workspace-types-qemu.md)
 - [계획 2: 하이퍼바이저·스토리지 드라이버](superpowers/plans/2026-10-20-plan2-opl-driver.md)
 - [계획 3: 클러스터 저장소](superpowers/plans/2026-10-21-plan3-opl-cluster.md)
