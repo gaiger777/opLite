@@ -64,6 +64,7 @@ import {
   nodeTop,
   portRowShown,
   type NodeItem,
+  type RailItem,
   type SlabItem,
   TILE,
   type TileCell,
@@ -946,7 +947,7 @@ export interface MapSceneProps {
   /** 빈 곳을 누름(홈: 고른 것 풀기) */
   onBlank?(): void;
   /** 레일 이름 글(번역한 것) */
-  railName?(rail: { carrier: string; kind: string; networks: number }): string;
+  railName?(rail: RailItem): string;
   /** 그림 높이(Tailwind 칸) — 홈은 고정 높이 */
   heightClass?: string;
   /** 한 손가락 세로 쓸기를 쪽 스크롤로 넘긴다(홈 — 묻힌 칸이 쪽 스크롤을 막지 않게, 리뷰 1). 기본은 지도가 모든 끌기를 받는다. */
@@ -1325,7 +1326,7 @@ export function MapScene(props: MapSceneProps) {
     layers.includes("storage") && scene.shared.length > 0
       ? t("clusterMap.shared", { names: scene.shared.join(", ") })
       : null;
-  // 글 층의 노드 글(이름·부하 글·꼬리표)과 바닥 글(판·레일 이름)이 피해 갈 상자: 노드 글 하나씩, VM 칸마다(글이 있든 없든
+  // 글 층의 노드 글(이름·부하 글·꼬리표)과 바닥 글(판 이름)이 피해 갈 상자: 노드 글 하나씩, VM 칸마다(글이 있든 없든
   // 이름 앞 8자 너비). 장면·단계·레이어가 바뀔 때만 — 가리키기·끌기에는 그대로.
   const nodeText = useMemo(() => {
     const on = new Set(layers);
@@ -1401,10 +1402,9 @@ export function MapScene(props: MapSceneProps) {
         </Fragment>,
       );
     }
-    return { avoid, els, hits };
+    return { els, hits };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scene, nodes, lod, layersKey, t, sharedText]);
-  const avoid = nodeText.avoid;
   // 장면이 바뀔 때만(가리키기·끌기에는 그대로). 판 그림은 바닥, 판 이름은 글 층(`nodeText`).
   const floor = useMemo(
     () =>
@@ -1439,26 +1439,6 @@ export function MapScene(props: MapSceneProps) {
     [paths, defs, haLayer, lod, dense, props.vmNames, t],
   );
   const railName = props.railName;
-  // 밝힌 레일·포트의 선(원소 하나 — 가리키기마다 블록·경로를 다시 그리지 않음)
-  const litCarrier = lit !== null ? scene.rails.get(lit)?.carrier : undefined;
-  const litWires =
-    netOn && scene.rails.size > 0
-      ? scene.wires
-          .filter(
-            (w) =>
-              lit !== null &&
-              (w.port === lit ||
-                (litCarrier !== undefined && scene.rails.get(w.rail)?.carrier === litCarrier)),
-          )
-          .map((w) => {
-            const a = iso(w.x, w.y, w.z);
-            const b = iso(w.lane, Math.min(w.to, w.y + 4), w.z);
-            const c = iso(w.lane, w.to, w.z);
-            return `M${round(a.x)},${round(a.y)}L${round(b.x)},${round(b.y)}L${round(c.x)},${round(c.y)}`;
-          })
-          .join("")
-      : null;
-
   const linkEls = useMemo(
     () =>
       scene.links
@@ -1622,17 +1602,8 @@ export function MapScene(props: MapSceneProps) {
           {floor}
           {netOn && (
             <Suspense fallback={null}>
-              <NetLayer scene={scene} lod={lod} defs={defs} railName={railName} part="shape" />
+              <NetLayer scene={scene} lod={lod} defs={defs} part="shape" lit={held ? null : lit} />
             </Suspense>
-          )}
-          {litWires !== null && (
-            <path
-              d={litWires}
-              fill="none"
-              stroke="var(--foreground)"
-              strokeWidth={2.4}
-              pointerEvents="none"
-            />
           )}
         </g>
         <g>
@@ -1683,14 +1654,7 @@ export function MapScene(props: MapSceneProps) {
         <g aria-hidden pointerEvents="none">
           {netOn && (
             <Suspense fallback={null}>
-              <NetLayer
-                scene={scene}
-                lod={lod}
-                defs={defs}
-                railName={railName}
-                part="label"
-                avoid={avoid}
-              />
+              <NetLayer scene={scene} lod={lod} defs={defs} railName={railName} part="label" />
             </Suspense>
           )}
           {nodeText.els}

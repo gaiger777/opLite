@@ -809,13 +809,13 @@ it("reads the physical topology only with the network layer on", async () => {
   renderPage(<ClusterMapPage />, { path: "/cluster/map" });
   const net = await picture();
   // 판마다 레일(브리지 vmbr0의 lan·v100, underlay), 장애 꼬리표, 범례의 포트·레일
-  expect(await within(net).findAllByText("vmbr0 · 2 networks")).toHaveLength(2);
-  expect(within(net).getAllByText("Underlay (VXLAN) · 1 network")).toHaveLength(2);
+  expect(await within(net).findAllByText("vmbr0 · lan, v100 (VLAN 100)")).toHaveLength(2);
+  expect(within(net).getAllByText("Underlay (VXLAN) · overlay")).toHaveLength(2);
   expect(within(net).getByText("link ✕ 1")).toBeInTheDocument();
   expect(
     within(net).getByRole("button", { name: /^Node n1, .*, 1 link fault$/ }),
   ).toBeInTheDocument();
-  expect(await openLegend()).toHaveTextContent("Network rail");
+  expect(await openLegend()).toHaveTextContent("Rail vmbr0 · lan, v100 (VLAN 100)");
 });
 
 it("focuses the port named in ?focus=port: and opens its sheet with the impact", async () => {
@@ -858,9 +858,9 @@ it.each([409, 403])(
     const map = await picture();
     await within(map).findByRole("button", { name: /^Node n1,/ });
     await waitFor(() => expect(physicalCalls).toBe(1));
-    expect(within(map).queryByText(/networks?$/)).toBeNull();
+    expect(within(map).queryByText(/^vmbr0 · /)).toBeNull();
     expect(await openLegend()).toHaveTextContent("Uplinks up");
-    expect(screen.getByRole("list", { name: "Legend" })).not.toHaveTextContent("Network rail");
+    expect(screen.getByRole("list", { name: "Legend" })).not.toHaveTextContent("Rail ");
     // 다시 묻지 않는다(403·409)
     await new Promise((r) => setTimeout(r, 50));
     expect(physicalCalls).toBe(1);
@@ -881,7 +881,7 @@ describe("home variant", () => {
     const map = await picture();
     // 홈은 쪽 머리글 없이, 기본 레이어에 네트워크(물리 관계를 읽음)
     expect(screen.queryByRole("heading", { name: "Map" })).toBeNull();
-    expect(await within(map).findAllByText("vmbr0 · 2 networks")).toHaveLength(2);
+    expect(await within(map).findAllByText("vmbr0 · lan, v100 (VLAN 100)")).toHaveLength(2);
     expect(map.getAttribute("class")).toContain("h-[26rem]");
     expect(screen.getByRole("button", { name: "Legend & controls" })).toHaveAttribute(
       "aria-expanded",
@@ -974,7 +974,7 @@ describe("home variant", () => {
       path: "/",
     });
     const map = await picture();
-    await within(map).findAllByText("vmbr0 · 2 networks");
+    await within(map).findAllByText("vmbr0 · lan, v100 (VLAN 100)");
     await expectNoAxeViolations(container, { disable: ["region"] });
   });
 });

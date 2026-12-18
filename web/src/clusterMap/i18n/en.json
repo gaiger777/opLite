@@ -138,7 +138,8 @@
       "portDegraded": "Port degraded (hatched)",
       "portDown": "Port down (×)",
       "bond": "Bond (frame around its ports)",
-      "rail": "Network rail",
+      "railOf": "Rail {{name}}",
+      "joint": "Dot: where a port or trunk meets its rail",
       "wireDown": "Cut off from the rail (×)",
       "fault": "Link fault",
       "wireUnknown": "Unknown (offline node)",
@@ -210,8 +211,6 @@
     },
     "net": {
       "underlay": "Underlay (VXLAN)",
-      "railTag_one": "{{name}} · {{count}} network",
-      "railTag_other": "{{name}} · {{count}} networks",
       "moreRails_one": "+{{count}} rail",
       "moreRails_other": "+{{count}} rails",
       "legacy": "Old version — some details missing",

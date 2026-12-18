@@ -93,6 +93,17 @@ export const RAIL_TOP = 64;
 export const RAIL_STEP = 24;
 export const RAIL_D = 8;
 const RAIL_INSET = 16;
+/**
+ * 포트 → 레일 선의 길(계획 134): 줄이 둘 이상인 판에서 뒷줄 포트는 블록 아래를 지나지 않게 줄 앞 틈의 레일 길(포트 앞
+ * `LANE_Y`부터 레일마다 `LANE_S`)로 내려가 판 오른쪽 여백의 줄기(마지막 열 오른쪽 `TRUNK_PAD`부터 레일마다 `LANE_S`)를 타고
+ * 레일 오른쪽 끝으로 간다. 앞줄 포트는 레일로 곧장. 레일 색은 모델 레일 차례(`RAIL_COLORS`개를 돌지 않음 — 판에 많아야 8).
+ */
+export const LANE_Y = PORT_Y + PORT_D + 8;
+export const LANE_S = 6;
+export const TRUNK_PAD = 14;
+export const RAIL_COLORS = 8;
+/** 그림 범위에 두는 레일 이름 글 너비(화면) */
+const RAIL_LABEL = 190;
 
 export type GroupBy =
   { kind: "zone" } | { kind: "rack" } | { kind: "label"; key: string } | { kind: "none" };
@@ -201,6 +212,8 @@ export interface PortItem {
   bond: string | null;
   /** 이 포트의 장애 무게(위에 작은 표시) */
   fault: "down" | "degraded" | null;
+  /** 이 포트가 실어 나르는 레일 열쇠(판의 레일 차례 — 윗면 줄무늬) */
+  rails: string[];
 }
 
 /** 본딩 묶음 테두리(구성 포트를 두름) */
@@ -226,8 +239,11 @@ export interface RailItem {
   key: string;
   carrier: string;
   kind: MapRail["kind"];
-  /** 이 레일 위 네트워크 수 */
+  /** 이 레일 위 네트워크 수와 그 이름 */
   networks: number;
+  nets: MapRail["networks"];
+  /** 색 번호(0부터 — 모델의 레일 차례) */
+  color: number;
   slab: string;
   index: number;
   box: Box;
@@ -239,17 +255,21 @@ export interface RailItem {
   unknown: number;
 }
 
-/** 노드 포트 → 레일의 바닥 선(세계 y를 따라) */
+/**
+ * 노드 포트 → 레일의 바닥 선(계획 134): 포트 앞 가장자리(`x`·`y`)에서 세계 y를 따라 레일 길(`lane`)까지 내려가 그 길로
+ * 줄기(`trunk`)까지, 줄기를 따라 레일(`to` — 레일 뒤 가장자리)로. 앞줄이면 `lane`이 `null`이고 포트에서 레일로 곧장.
+ */
 export interface RailWire {
   rail: string;
   node: string;
   /** 출발 포트 열쇠(줄에 없으면 `null` — 블록 앞 가운데에서) */
   port: string | null;
   tone: Exclude<RailTone, "absent">;
-  /** 출발점(포트 앞 가장자리)과 꺾어 들어가는 x(포트 사이 틈 — 앞 줄 포트 아래를 지나지 않게), 끝 y(레일 뒤 가장자리) */
+  color: number;
   x: number;
   y: number;
-  lane: number;
+  lane: number | null;
+  trunk: number;
   to: number;
   z: number;
 }
@@ -678,6 +698,7 @@ function portRow(n: MapNode, key: string, b: Box): NodePorts | null {
     tone: p.health,
     bond: p.bond,
     fault: p.fault?.severity ?? null,
+    rails: [],
   }));
   const bonds: BondFrame[] = [];
   for (const bond of net.bonds) {
@@ -721,6 +742,18 @@ export function portRowShown(node: NodeItem, network: boolean, lod: Lod): boolea
 /** 레일 띠가 판 깊이에 더하는 양 */
 export function railBand(count: number): number {
   return count > 0 ? RAIL_TOP + (count - 1) * RAIL_STEP + RAIL_D : 0;
+}
+
+/**
+ * 레일 길이 있는 줄 앞 틈을 넓히는 양: 마지막 길과 다음 줄 블록(쌓인 타일 포함 — 화면에서 뒤 바닥을 `NODE_H` + 타일 높이만큼
+ * 가린다) 사이가 4 넘게 남도록. `layers`는 다음 줄의 가장 높은 층 수.
+ */
+export function laneExtra(rails: number, layers: number): number {
+  if (rails === 0) {
+    return 0;
+  }
+  const hide = NODE_H + Math.max(0, TILE_H * layers - TILE_MARGIN);
+  return Math.max(0, LANE_Y + (rails - 1) * LANE_S + hide + 4 - GAP - ROW_EXTRA * layers);
 }
 
 function nodeTags(n: MapNode): NodeTag[] {
@@ -812,23 +845,27 @@ export function layoutCluster(model: ClusterModel, opts: LayoutOptions = {}): Ma
   const laid = buckets(model.nodes, by, model.name).map((b) => {
     const { rows, cols } = gridRows(b.members, by);
     const used = rows.length > 0 ? slabRails(allRails, b.members) : [];
+    const shownRails = used.slice(0, RAIL_MAX);
+    // 레일 길과 줄기는 줄이 둘 이상일 때만(한 줄이면 포트에서 레일로 곧장)
+    const lanes = rows.length > 1 ? shownRails.length : 0;
     const witnesses = b.members.filter((n) => n.witness);
     const placed: Placed[] = [];
     let y = SLAB_PAD;
     rows.forEach((row, r) => {
       if (r > 0) {
-        y += PITCH + ROW_EXTRA * Math.max(0, ...row.map(layersOf));
+        const layers = Math.max(0, ...row.map(layersOf));
+        y += PITCH + ROW_EXTRA * layers + laneExtra(lanes, layers);
       }
       row.forEach((node, c) => placed.push({ node, row: r, col: c, x: SLAB_PAD + c * PITCH, y }));
     });
     witnesses.forEach((node, i) =>
       placed.push({ node, row: -1, col: i, x: SLAB_PAD + i * WITNESS_STEP, y: 6 }),
     );
+    const gridRight = SLAB_PAD + cols * NODE + (cols - 1) * GAP;
     const w = Math.max(
-      SLAB_PAD * 2 + cols * NODE + (cols - 1) * GAP,
+      gridRight + SLAB_PAD + (lanes > 0 ? TRUNK_PAD + (lanes - 1) * LANE_S : 0),
       SLAB_PAD * 2 + witnesses.length * WITNESS_STEP - (WITNESS_STEP - WITNESS),
     );
-    const shownRails = used.slice(0, RAIL_MAX);
     const d =
       rows.length > 0 ? y + NODE + railBand(shownRails.length) + SLAB_PAD : SLAB_PAD + WITNESS;
     return {
@@ -837,6 +874,8 @@ export function layoutCluster(model: ClusterModel, opts: LayoutOptions = {}): Ma
       w,
       d,
       grid: y + NODE,
+      front: rows.length - 1,
+      trunk: lanes > 0 ? gridRight + TRUNK_PAD : null,
       rails: shownRails,
       railMore: used.length - shownRails.length,
     };
@@ -867,18 +906,22 @@ export function layoutCluster(model: ClusterModel, opts: LayoutOptions = {}): Ma
   let band = 0;
   laid.forEach((l, i) => {
     const o = origins[i]!;
+    // 줄기가 있으면 레일은 제 줄기까지(계단 — 줄기가 앞 레일을 건너지 않음)
+    const trunkX = (index: number) => (l.trunk === null ? null : o.x + l.trunk + index * LANE_S);
     const rails = l.rails.map((r, index): RailItem => ({
       key: `rail:${l.bucket.key}|${r.carrier}`,
       carrier: r.carrier,
       kind: r.kind,
       networks: r.networks.length,
+      nets: r.networks,
+      color: allRails.indexOf(r) % RAIL_COLORS,
       slab: l.bucket.key,
       index,
       box: {
         x: o.x + RAIL_INSET,
         y: o.y + l.grid + RAIL_TOP + index * RAIL_STEP,
         z: SLAB_H,
-        w: l.w - 2 * RAIL_INSET,
+        w: l.trunk === null ? l.w - 2 * RAIL_INSET : trunkX(index)! + LANE_S / 2 - o.x - RAIL_INSET,
         d: RAIL_D,
         h: 0,
       },
@@ -937,32 +980,45 @@ export function layoutCluster(model: ClusterModel, opts: LayoutOptions = {}): Ma
             );
       const c = counts(onNode.get(n.id) ?? []);
       const net = n.witness ? null : portRow(n, key, box);
-      l.rails.forEach((r, ri) => {
-        const tone = r.states.get(n.name) ?? "absent";
-        if (n.witness || tone === "absent") {
-          return;
-        }
-        const rail = rails[ri]!;
+      // 이 노드가 쓰는 레일(판 차례)과 그 레일로 가는 줄의 포트 — 먼저 포트마다 레일을 모아야 선이 제 줄무늬에서 나간다
+      const used = n.witness
+        ? []
+        : l.rails.flatMap((r, ri) => {
+            const tone = r.states.get(n.name) ?? "absent";
+            if (tone === "absent") {
+              return [];
+            }
+            const leaves = n.net?.carriers[r.carrier] ?? [];
+            const on = net?.ports.filter((p) => leaves.includes(p.name)) ?? [];
+            for (const p of on) {
+              p.rails.push(rails[ri]!.key);
+            }
+            return [{ rail: rails[ri]!, ri, tone, port: on[0] ?? null }];
+          });
+      for (const { rail, ri, tone, port } of used) {
         rail.nodes += 1;
         rail.down += tone === "down" ? 1 : 0;
         rail.degraded += tone === "degraded" ? 1 : 0;
         rail.unknown += tone === "unknown" ? 1 : 0;
-        const leaves = n.net?.carriers[r.carrier] ?? [];
-        const port = net?.ports.find((p) => leaves.includes(p.name)) ?? null;
-        const x = port ? port.box.x + PORT_W / 2 : box.x + box.w / 2;
+        // 포트 윗면을 레일마다 나눈 줄무늬의 가운데에서
+        const x = port
+          ? port.box.x + (PORT_W * (port.rails.indexOf(rail.key) + 0.5)) / port.rails.length
+          : box.x + box.w / 2;
+        const front = box.y + box.d;
         wires.push({
           rail: rail.key,
           node: key,
           port: port?.key ?? null,
           tone,
+          color: rail.color,
           x,
-          y: box.y + box.d + PORT_Y + PORT_D,
-          // 포트 사이 틈(앞 줄 같은 자리 포트 아래를 지나지 않게)
-          lane: port ? port.box.x + PORT_W + (PORT_STEP - PORT_W) / 2 : x,
+          y: front + PORT_Y + PORT_D,
+          lane: p.row === l.front ? null : front + LANE_Y + ri * LANE_S,
+          trunk: trunkX(ri) ?? x,
           to: rail.box.y,
           z: SLAB_H,
         });
-      });
+      }
       nodes.push({
         key,
         kind: n.witness ? "witness" : "node",
@@ -1130,6 +1186,11 @@ function sceneBounds(
   };
   for (const s of slabs) {
     add(boxBounds(s.box));
+    // 레일 이름은 레일 왼쪽 끝 바깥에 끝을 맞춘 글(`netUi.tsx`) — 글 너비 몫을 둔다
+    for (const r of s.rails) {
+      const a = iso(r.box.x, r.box.y, r.box.z);
+      add({ minX: a.x - RAIL_LABEL, minY: a.y, maxX: a.x, maxY: a.y });
+    }
   }
   for (const n of nodes) {
     const tall = Math.max(n.stack, ...n.bars.map((bar) => bar.box.h));

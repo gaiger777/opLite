@@ -8,7 +8,7 @@ import {
   NEUTRAL,
   POOL_COLOR,
   PORT_COLOR,
-  RAIL_COLOR,
+  RAIL_COLORS,
   TILE_COLOR,
   UPLINK_COLOR,
 } from "@/clusterMap/colors";
@@ -24,9 +24,12 @@ const hatch = (base: string, line: string): CSSProperties => ({
 export function Legend({
   layers,
   ports = false,
+  rails = [],
 }: {
   layers: readonly MapLayer[];
   ports?: boolean;
+  /** 레일 이름 글(모델 차례 — 색 번호와 같은 차례, 계획 134) */
+  rails?: readonly string[];
 }) {
   const { t } = useTranslation();
   const k = (key: string, values?: Record<string, unknown>) =>
@@ -93,7 +96,11 @@ export function Legend({
         [hatch("var(--danger-soft)", PORT_COLOR.degraded), k("portDegraded")],
         [{ background: PORT_COLOR.down }, k("portDown")],
         [{ borderColor: PORT_COLOR.up, borderWidth: 2 }, k("bond")],
-        [{ background: RAIL_COLOR }, k("rail")],
+        ...rails.map((name, i): [CSSProperties, string] => [
+          { background: RAIL_COLORS[i % RAIL_COLORS.length] },
+          k("railOf", { name }),
+        ]),
+        [{ background: "var(--muted-foreground)", borderRadius: 999 }, k("joint")],
         [{ borderColor: PORT_COLOR.down, borderWidth: 2 }, k("wireDown")],
         [
           { borderColor: "var(--muted-foreground)", borderStyle: "dotted", borderWidth: 2 },

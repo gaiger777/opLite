@@ -18,6 +18,7 @@ import {
 } from "@/clusterMap/layout";
 import { MapScene, type MapOpen } from "@/clusterMap/MapScene";
 import type { DragLogic, SheetTarget } from "@/clusterMap/MapSheet";
+import type { MapRail } from "@/clusterMap/network";
 import { type ClusterModel, labelKeys, toModel } from "@/clusterMap/model";
 import type { LiveOps } from "@/clusterMap/ops";
 import { MAP_LAYERS, type MapLayer } from "@/clusterMap/paths";
@@ -384,9 +385,13 @@ function InfraMapBody({
     setFocusLit(f?.key ?? null);
   }
 
+  // 레일 이름 글(계획 134): "vmbr0 · prod (VLAN 10), dev" — 네트워크가 셋 이상이면 첫 것과 "+n"
   const railTag = useCallback(
-    (r: { carrier: string; kind: string; networks: number }) =>
-      t("clusterMap.net.railTag", { name: railName(t, r), count: r.networks }),
+    (r: { carrier: string; kind: string; nets: MapRail["networks"] }) => {
+      const nets = r.nets.map((n) => (n.vlan !== null ? `${n.name} (VLAN ${n.vlan})` : n.name));
+      const text = nets.length > 2 ? `${nets[0]} +${nets.length - 1}` : nets.join(", ");
+      return text ? `${railName(t, r)} · ${text}` : railName(t, r);
+    },
     [t],
   );
   const slabName = useCallback(
@@ -814,7 +819,11 @@ function InfraMapBody({
                 </Button>
                 {legend && (
                   <Suspense fallback={null}>
-                    <Legend layers={shown} ports={full?.rails != null} />
+                    <Legend
+                      layers={shown}
+                      ports={full?.rails != null}
+                      rails={full?.rails?.map((r) => railTag({ ...r, nets: r.networks }))}
+                    />
                   </Suspense>
                 )}
                 {/* 조작 안내는 그림의 설명(aria-describedby)으로 늘 있고, 범례를 펼치면 보인다 */}
