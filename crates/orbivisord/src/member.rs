@@ -1877,7 +1877,7 @@ fn unix_now() -> u64 {
 /// 이 노드를 비운다(유지보수로 바꾸고 비우기 Task). Task가 끝나거나 [`SHUTDOWN_MIGRATE_LIMIT`]이 될 때까지
 /// 기다린다. 실패하면 경고만 한다.
 async fn migrate_away(state: &AppState, me: Uuid) {
-    let task = match orbivisor_api::start_drain(state, &me.to_string()).await {
+    let task = match orbivisor_api::start_drain(state, &me.to_string(), true).await {
         Ok(task) => task,
         Err(e) => {
             tracing::warn!(error = %e.message, "cannot drain this node before the host shutdown");

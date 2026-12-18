@@ -55,6 +55,18 @@ pub(crate) enum CephCmd {
         #[command(subcommand)]
         cmd: CephClientCmd,
     },
+    /// Ceph 데몬을 한 노드씩 다시 켠다: 모니터 노드마다(정족수가 다 설 때까지) → 매니저 노드마다 → OSD 노드마다(noout을 걸고
+    /// PG가 모두 active+clean이 될 때까지). `--upgrade`면 노드마다 먼저 Ceph 꾸러미를 저장소의 새 판으로 올린다.
+    Restart {
+        #[arg(long)]
+        upgrade: bool,
+        /// 확인을 묻지 않는다(터미널이 아니면 있어야 한다).
+        #[arg(long)]
+        yes: bool,
+        /// Task를 기다리지 않는다.
+        #[arg(long)]
+        no_wait: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -263,6 +275,35 @@ pub(crate) async fn ceph(
             }
             wait(client, &task, &node, err).await?;
             writeln!(out, "ceph: monitor on {node} is in quorum")?;
+        }
+        CephCmd::Restart {
+            upgrade,
+            yes,
+            no_wait,
+        } => {
+            confirm(
+                if upgrade {
+                    "upgrade the Ceph packages and restart every Ceph daemon, one node at a time"
+                } else {
+                    "restart every Ceph daemon, one node at a time"
+                },
+                "ceph",
+                yes,
+                err,
+            )?;
+            let task = client
+                .post("/ceph/restart", &json!({ "upgrade": upgrade }))
+                .await?;
+            if no_wait {
+                return started(out, &task);
+            }
+            wait(client, &task, &task_node(client, &task).await, err).await?;
+            let what = if upgrade {
+                "upgraded and restarted"
+            } else {
+                "restarted"
+            };
+            writeln!(out, "ceph: every daemon {what}")?;
         }
         CephCmd::Mon {
             cmd: MonCmd::Remove(args),

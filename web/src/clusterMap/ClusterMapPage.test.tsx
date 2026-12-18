@@ -1007,3 +1007,18 @@ it("works inside the home's wide drawer: Esc steps out of tiles and inner drawer
   fireEvent.keyDown(n1, { key: "Escape" });
   expect(closed).toHaveBeenCalledTimes(1);
 });
+
+it("shows a live HA recovery over the map: node tag, run line and the failed node's drawer (plan 133)", async () => {
+  mockCluster({
+    vms: [...VMS, mapVm(6, "cache", C.id, "stopped", { spec: { ha: true, power: "running" } })],
+  });
+  const user = userEvent.setup();
+  renderPage(<ClusterMapPage />, { path: "/cluster/map" });
+  const map = await picture();
+  const strip = await screen.findByRole("region", { name: "Operations in progress" });
+  expect(await within(map).findByText("HA recovery 0/1")).toBeInTheDocument();
+  expect(within(strip).getByRole("button", { name: "cache → — · waiting" })).toBeVisible();
+  await user.click(within(strip).getByRole("button", { name: "HA recovery · n3 · 0/1 done" }));
+  const sheet = await screen.findByRole("dialog");
+  expect(within(sheet).getByRole("heading", { name: "n3" })).toBeVisible();
+});

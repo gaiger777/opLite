@@ -538,12 +538,38 @@ Orbivisor 풀 링크, admin의 동작 단추 — 모니터·매니저·OSD·풀�
     가운데 정족수 밖의 것이 있으면 **409** `ceph_not_safe`다. 뺀 mon의 저장소는 지우지 않고 `/var/lib/ceph/mon/ceph-NAME.removed-초`로 옮긴다.
   - mgr: 키(`mgr.NAME`)를 지우고 디렉터리를 `.removed-초`로 옮긴다. mon도 mgr도 남지 않은 노드는 admin 키링을 지운다.
   - 웹: Ceph 상태의 OSD·모니터 표와 매니저 목록 행의 ⋯ 메뉴(디스크 바꾸기·빼기). 이름을 다시 쳐서 확인한다.
-- **업그레이드.** Ceph 꾸러미는 [노드 업그레이드](getting-started.md#업데이트)(`apt-get dist-upgrade`)가 함께 올린다. 데몬 재시작 순서는 사람이 지킨다:
-  mon 노드부터 하나씩 → mgr → OSD(노드마다 `ceph osd set noout` 뒤 재시작, 끝나면 `unset`). 노드끼리 판이 다르면 새 mon·mgr·OSD 더하기를
-  막는다.
-- **넣지 않은 것.** 유지보수·비우기 때 자동 `noout`, CephFS·RGW, 바깥 Ceph 넘겨받기, Ceph 업그레이드
-  지휘, 장치 클래스별 CRUSH 규칙과 풀, 키 교체, Orbivisor 풀을 지울 때 Ceph 풀 지우기, Ceph 클러스터 지우기. 지금은 `ceph` 명령으로
-  손으로 한다(mon 노드의 `/etc/ceph`에 admin 키링이 있다).
+- **유지보수와 Ceph(계획 130-3).** 노드가 알리는 기능 `ceph-maintenance`가 모든 노드에 있을 때 켜진다.
+  - Ceph 데몬(mon·OSD)이 있는 노드를 유지보수로 바꾸거나 비우기 전에 Ceph에 묻는다(`ceph osd ok-to-stop 그 노드의 OSD`,
+    `ceph mon ok-to-stop 그 mon`). 지금 멈추면 PG가 멈추거나 정족수를 잃는다고 하면 **409** `ceph_not_ok_to_stop`(Ceph의 까닭 그대로)이다.
+    Ceph 상태를 읽지 못해도 같은 409다. 복구가 끝나기를 기다리거나 그래도 하려면 `--force`(웹은 대화상자의 "그래도 하기" 상자, 감사
+    기록에 `(force)`). 이미 유지보수 중인 노드의 OSD도 함께 묻는다(둘이 따로는 괜찮아도 함께는 안 될 수 있다). DPM도 묻는다(안 된다고
+    하면 그 노드를 재우지 않는다). 호스트 종료 정책(노드가 어차피 꺼질 때)은 묻지 않는다. `PUT /nodes/{key}?force=true`의 `force`는 호스트
+    자원 확인과 Ceph 확인을 함께 넘긴다.
+
+    ```bash
+    orbivisorctl node maintenance node2 on           # Ceph가 안 된다고 하면 409 ceph_not_ok_to_stop
+    orbivisorctl node maintenance node2 on --force   # 그래도 들어간다
+    orbivisorctl node drain node2 --force
+    ```
+
+  - 유지보수 중인 OSD 노드의 CRUSH 호스트에는 `noout`이 걸린다(`ceph osd set-group noout HOST` — 그 노드의 OSD가 잠시 꺼져도 out 되어
+    데이터를 옮기기 시작하지 않게). 온라인 mon 노드 가운데 하나(id가 가장 작은 것)가 20초마다와 노드가 바뀔 때 맞추고, 유지보수가
+    끝나면 푼다. 들어가는 길(비우기·DPM·클러스터 업그레이드)이 어디든 같다. Orbivisor가 건 것만 `Ceph` 상태(`GET /ceph`의 `noout`)에
+    적고 그것만 푼다 — 사람이 건 noout은 건드리지 않는다. 유지보수가 길어지면 그동안 그 노드의 데이터는 사본이 모자란 채다.
+  - **차례로 다시 시작·올리기.** `orbivisorctl ceph restart [--upgrade]`(웹: Ceph 화면 머리의 "차례로 다시 시작"). mon 노드의 Task 하나가
+    모니터 노드마다(정족수가 다 설 때까지) → 매니저 노드마다 → OSD 노드마다(PG가 모두 active+clean일 때 `noout`을 걸고 그 노드의 OSD를
+    하나씩 다시 켜 up을 기다리고 풀고, 다시 active+clean을 기다림) 한 노드씩 한다. 다른 노드의 일은 그 노드의 하위 Task
+    `ceph-node-restart`가 한다. `--upgrade`면 노드마다 처음 다시 켜기 전에 Ceph 꾸러미(이름이 `ceph`로 시작하는 것 — QEMU·LVM은 올리지
+    않음)를 저장소의 새 판으로 올리고(`apt-get install --only-upgrade`, RHEL은 `dnf upgrade`) 끝나면 `Ceph`의 판을 적는다. 시작할 때
+    HEALTH_ERR이면 **409** `ceph_not_healthy`, 데몬 노드가 꺼져 있으면 **409**, mon·mgr Task와 한 번에 하나(**409** `ceph_busy`). 실패하면
+    그 자리에서 멈추고 걸었던 noout은 푼다. 다시 하면 처음부터 한다(이미 다시 켠 노드도 다시). Task를 돌리던 노드가 그 사이에 죽으면
+    noout이 남을 수 있다 — `ceph osd dump | grep noout`으로 보고 `ceph osd unset-group noout HOST`로 푼다. CLI는 `ceph`를 쳐서
+    확인한다(`--yes`).
+  - mon이 하나뿐이면 그 mon을 다시 켜는 동안 Ceph가 잠시 멈춘다(VM I/O도 잠시 멈춤). 큰 판(예: 18 → 19) 올리기는 저장소 주소부터
+    바꿔야 하고, 끝난 뒤의 `ceph osd require-osd-release`는 사람이 한다. [노드 업그레이드](getting-started.md#업데이트)의
+    `apt-get dist-upgrade`도 Ceph 꾸러미를 올리지만 데몬은 다시 켜지 않는다 — 그 뒤 `orbivisorctl ceph restart`로 다시 켠다.
+- **넣지 않은 것.** CephFS·RGW, 바깥 Ceph 넘겨받기, 장치 클래스별 CRUSH 규칙과 풀, 키 교체, Orbivisor 풀을 지울 때
+  Ceph 풀 지우기, Ceph 클러스터 지우기. 지금은 `ceph` 명령으로 손으로 한다(mon 노드의 `/etc/ceph`에 admin 키링이 있다).
 
 ## Ceph RBD 풀
 

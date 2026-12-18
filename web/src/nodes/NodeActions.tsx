@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { lazy, Suspense, useRef, useState } from "react";
+import { lazy, Suspense, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
@@ -17,8 +17,10 @@ import { Field } from "@/components/Field";
 import { FormDialog } from "@/components/FormDialog";
 import { ReasonMenuItem } from "@/components/Reason";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { vmHasGpu } from "@/gpu/use/gate";
 import { codeMessage, errorMessage } from "@/i18n/errors";
 import { undoToast } from "@/lib/undo";
@@ -121,7 +123,22 @@ export function useNodeActions({ onRemoved }: { onRemoved?(node: Node): void } =
   const readsCluster = perms.has("cluster.read");
   // 노드 배율(계획 86-4)은 클러스터 설정 쓰기다(루트 `cluster.admin`). 모든 노드가 기능 `overcommit`을 알 때만 보인다.
   const overcommit = perms.can("write", "settings") && supportsOvercommit(nodes.data);
-  const close = () => setOpen(null);
+  // 유지보수·비우기가 409 `ceph_not_ok_to_stop`으로 거절됐으면(계획 130-3) 대화상자에 "그래도" 상자를 보인다.
+  const [cephBlocked, setCephBlocked] = useState(false);
+  const [cephForce, setCephForce] = useState(false);
+  const close = () => {
+    setOpen(null);
+    setCephBlocked(false);
+    setCephForce(false);
+  };
+  /** Ceph가 지금 멈추면 안 된다고 거절했으면 "그래도" 상자를 보이고 대화상자에 그 까닭을 보인다. */
+  function cephRefused(err: unknown): boolean {
+    if (err instanceof ApiError && err.code === "ceph_not_ok_to_stop") {
+      setCephBlocked(true);
+      return true;
+    }
+    return false;
+  }
   const show = (dialog: NodeDialog, node: Node) => setOpen({ dialog, node });
   const node = open?.node;
   const opened = (dialog: NodeDialog) => (open?.dialog === dialog ? open.node : null);
@@ -130,7 +147,7 @@ export function useNodeActions({ onRemoved }: { onRemoved?(node: Node): void } =
   const isDraining = (node: Node) =>
     (tasks.get(node.id) ?? []).some((task) => task.spec.op.kind === "node-drain");
 
-  async function setMaintenance(node: Node, maintenance: boolean) {
+  async function setMaintenance(node: Node, maintenance: boolean, force = false) {
     // 서버 Task가 없는 쓰기라 먼저 보이고, 실패하면 되돌린다(설계 §5.5).
     const undo = optimistic(queryClient, "node", node.id, (n) => ({
       ...n,
@@ -141,14 +158,18 @@ export function useNodeActions({ onRemoved }: { onRemoved?(node: Node): void } =
       const updated = write
         ? await call(
             api.PUT("/nodes/{key}", {
-              params: { path: { key: node.id }, header: { "If-Match": node.revision } },
+              params: {
+                path: { key: node.id },
+                header: { "If-Match": node.revision },
+                query: force ? { force } : undefined,
+              },
               body: { labels: node.labels, spec: { ...node.spec, maintenance } },
             }),
           )
         : await call(
             api.POST("/nodes/{key}/maintenance", {
               params: { path: { key: node.id } },
-              body: { enabled: maintenance },
+              body: force ? { enabled: maintenance, force } : { enabled: maintenance },
             }),
           );
       // watch 이벤트보다 먼저 반영한다(곧바로 다시 바꿔도 새 revision으로 보낸다).
@@ -158,6 +179,10 @@ export function useNodeActions({ onRemoved }: { onRemoved?(node: Node): void } =
       );
     } catch (err) {
       undo();
+      // Ceph의 거절은 대화상자가 까닭과 "그래도" 상자를 보인다.
+      if (cephRefused(err)) {
+        throw new Error(errorMessage(t, err), { cause: err });
+      }
       toast.error(t("vms.actionFailed", { name: node.name, error: errorMessage(t, err) }));
     }
   }
@@ -305,10 +330,13 @@ export function useNodeActions({ onRemoved }: { onRemoved?(node: Node): void } =
           const node = draining!;
           try {
             const task = await call(
-              api.POST("/nodes/{key}/drain", { params: { path: { key: node.id } } }),
+              api.POST("/nodes/{key}/drain", {
+                params: { path: { key: node.id }, query: cephForce ? { force: true } : undefined },
+              }),
             );
             trackTask(task, t("tasks.op.node-drain", { target: node.name }));
           } catch (err) {
+            cephRefused(err);
             throw new Error(
               err instanceof ApiError
                 ? codeMessage(t, err.code, err.message, "nodes.drain.errors")
@@ -325,6 +353,7 @@ export function useNodeActions({ onRemoved }: { onRemoved?(node: Node): void } =
           </p>
         )}
         <p className="text-sm text-muted-foreground">{t("nodes.drain.localNote")}</p>
+        {cephBlocked && <CephForce checked={cephForce} onChange={setCephForce} />}
         {draining &&
           vms.isSuccess &&
           vms.data.some(
@@ -348,7 +377,7 @@ export function useNodeActions({ onRemoved }: { onRemoved?(node: Node): void } =
         description={t("nodes.maintenance.description")}
         confirmLabel={t("nodes.startMaintenance")}
         returnFocus={trigger}
-        onConfirm={() => setMaintenance(starting!, true)}
+        onConfirm={() => setMaintenance(starting!, true, cephForce)}
       >
         {/* 유지보수는 VM을 옮기지 않는다 — 도는 VM 수와 옮기는 길(비우기)을 함께 말한다. */}
         {starting && vms.isSuccess && !starting.spec.witness && (
@@ -361,6 +390,7 @@ export function useNodeActions({ onRemoved }: { onRemoved?(node: Node): void } =
           <li>{t("nodes.maintenance.stay")}</li>
           {starting && !starting.spec.witness && <li>{t("nodes.maintenance.drainHint")}</li>}
         </ul>
+        {cephBlocked && <CephForce checked={cephForce} onChange={setCephForce} />}
       </ConfirmDialog>
       <ConfirmDialog
         open={ending !== null}
@@ -383,6 +413,7 @@ export function useNodeActions({ onRemoved }: { onRemoved?(node: Node): void } =
           try {
             await call(api.POST("/nodes/{key}/unfreeze", { params: { path: { key: node.id } } }));
           } catch (err) {
+            cephRefused(err);
             throw new Error(
               err instanceof ApiError
                 ? codeMessage(t, err.code, err.message, "nodes.unfreeze.errors")
@@ -624,5 +655,19 @@ function LabelsDialog({
         )}
       </Field>
     </FormDialog>
+  );
+}
+
+/** Ceph가 지금 이 노드를 멈추면 안 된다고 했을 때(409 `ceph_not_ok_to_stop`) 그래도 하기(계획 130-3) */
+function CephForce({ checked, onChange }: { checked: boolean; onChange(v: boolean): void }) {
+  const { t } = useTranslation();
+  const id = useId();
+  return (
+    <div className="flex items-start gap-2 rounded-md border border-warning p-2">
+      <Checkbox id={id} checked={checked} onCheckedChange={(v) => onChange(v === true)} />
+      <Label htmlFor={id} className="text-sm leading-snug">
+        {t("nodes.cephForce")}
+      </Label>
+    </div>
   );
 }

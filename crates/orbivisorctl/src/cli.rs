@@ -600,6 +600,9 @@ enum NodeCmd {
     Maintenance {
         node: String,
         state: Switch,
+        /// Ceph가 지금 이 노드를 멈추면 안 된다고 해도(`ceph osd ok-to-stop`·`ceph mon ok-to-stop`) 유지보수로 바꾼다.
+        #[arg(long)]
+        force: bool,
     },
     /// 노드의 역할을 바꾼다. `api`(앞단이 부르는 API 노드), `none`(역할 없음), `default`(기본: 위트니스가
     /// 아니면 `api`). API 노드가 아니면 헬스 체크(`GET /api/v1/health`)가 503이다.
@@ -626,6 +629,9 @@ enum NodeCmd {
         /// 비우기 Task가 끝날 때까지 기다린다. 옮기지 못한 VM이 있으면 실패한다.
         #[arg(long)]
         wait: bool,
+        /// Ceph가 지금 이 노드를 멈추면 안 된다고 해도 비운다.
+        #[arg(long)]
+        force: bool,
     },
     /// 노드마다 마지막 사용량 점(CPU, 메모리, 디스크, 네트워크, 데이터 파일 시스템). `-o json`은 남은 모든
     /// 점(1시간)이다. `--range`·`--from`이면 NODE의 기록 요약이고, NODE가 없으면 클러스터 요약(클러스터 열, 노드 줄,
@@ -1041,10 +1047,15 @@ async fn node_maintenance(
     client: &Client,
     node: &str,
     on: bool,
+    force: bool,
     out: &mut (dyn Write + Send),
     err: &mut dyn Write,
 ) -> anyhow::Result<()> {
-    let id = put_node_spec(client, node, "maintenance", json!(on)).await?;
+    let query = if force { "?force=true" } else { "" };
+    let id = put_node_at(client, node, query, |current| {
+        spec_update(current, "maintenance", json!(on))
+    })
+    .await?;
     let state = if on { "on" } else { "off" };
     writeln!(out, "node {node}: maintenance {state}")?;
     if !on {
@@ -1092,12 +1103,22 @@ pub(crate) async fn put_node(
     node: &str,
     body: impl Fn(&Value) -> Value,
 ) -> anyhow::Result<String> {
+    put_node_at(client, node, "", body).await
+}
+
+/// [`put_node`]와 같되 PUT에 쿼리 `query`(`?force=true` 같은)를 붙인다.
+async fn put_node_at(
+    client: &Client,
+    node: &str,
+    query: &str,
+    body: impl Fn(&Value) -> Value,
+) -> anyhow::Result<String> {
     let path = format!("/nodes/{}", seg(node));
     let mut retries = SpecRetries::default();
     loop {
         let current = client.get(&path).await?;
         let r = client
-            .request(Method::PUT, &path)
+            .request(Method::PUT, &format!("{path}{query}"))
             .header(reqwest::header::IF_MATCH, cell(&current["revision"]))
             .json(&body(&current));
         match client.send(r).await {
@@ -1155,10 +1176,12 @@ async fn node_drain(
     client: &Client,
     node: &str,
     wait: bool,
+    force: bool,
     out: &mut (dyn Write + Send),
 ) -> anyhow::Result<()> {
+    let query = if force { "?force=true" } else { "" };
     let task = client
-        .post(&format!("/nodes/{}/drain", seg(node)), &json!({}))
+        .post(&format!("/nodes/{}/drain{query}", seg(node)), &json!({}))
         .await?;
     if wait {
         client.wait_task_for(&task, DRAIN_WAIT).await?;
@@ -8476,11 +8499,12 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
                 node_updates(&client, &node, refresh, json_out, out).await?
             }
             NodeCmd::Upgrade { node, wait } => node_upgrade(&client, &node, wait, out).await?,
-            NodeCmd::Maintenance { node, state } => {
+            NodeCmd::Maintenance { node, state, force } => {
                 node_maintenance(
                     &client,
                     &node,
                     state == Switch::On,
+                    force,
                     out,
                     &mut std::io::stderr(),
                 )
@@ -8495,7 +8519,9 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
                 put_node(&client, &node, |n| node_labels_update(n, &labels, &remove)).await?;
                 writeln!(out, "node {node}: labels updated")?;
             }
-            NodeCmd::Drain { node, wait } => node_drain(&client, &node, wait, out).await?,
+            NodeCmd::Drain { node, wait, force } => {
+                node_drain(&client, &node, wait, force, out).await?
+            }
             NodeCmd::Stats {
                 node: Some(node),
                 stats,
@@ -19496,7 +19522,7 @@ datastore1  db/db.vmx        error: memsize is missing  -          -    -       
     async fn node_maintenance_puts_the_spec() {
         let run = |args: &'static [&'static str], base: String| async move {
             let Cmd::Node {
-                cmd: NodeCmd::Maintenance { node, state },
+                cmd: NodeCmd::Maintenance { node, state, force },
             } = Cli::try_parse_from(args).unwrap().cmd
             else {
                 unreachable!()
@@ -19504,9 +19530,16 @@ datastore1  db/db.vmx        error: memsize is missing  -          -    -       
             let client = Client::new(&base, None, None).unwrap();
             let mut out = Vec::new();
             let mut err = Vec::new();
-            node_maintenance(&client, &node, state == Switch::On, &mut out, &mut err)
-                .await
-                .unwrap();
+            node_maintenance(
+                &client,
+                &node,
+                state == Switch::On,
+                force,
+                &mut out,
+                &mut err,
+            )
+            .await
+            .unwrap();
             assert!(err.is_empty(), "{}", String::from_utf8_lossy(&err));
             String::from_utf8(out).unwrap()
         };
@@ -19753,7 +19786,7 @@ datastore1  db/db.vmx        error: memsize is missing  -          -    -       
         let client = Client::new(&base, None, None).unwrap();
         let mut out = Vec::new();
         let mut err = Vec::new();
-        node_maintenance(&client, "n1", false, &mut out, &mut err)
+        node_maintenance(&client, "n1", false, false, &mut out, &mut err)
             .await
             .unwrap();
         assert_eq!(
@@ -19791,7 +19824,7 @@ datastore1  db/db.vmx        error: memsize is missing  -          -    -       
         .await;
         let mut out = Vec::new();
         let mut err = Vec::new();
-        node_maintenance(&client, "n1", false, &mut out, &mut err)
+        node_maintenance(&client, "n1", false, false, &mut out, &mut err)
             .await
             .unwrap();
         assert_eq!(
@@ -19831,7 +19864,7 @@ datastore1  db/db.vmx        error: memsize is missing  -          -    -       
         })
         .await;
         let mut out = Vec::new();
-        node_maintenance(&client, "n1", true, &mut out, &mut Vec::new())
+        node_maintenance(&client, "n1", true, false, &mut out, &mut Vec::new())
             .await
             .unwrap();
         assert_eq!(String::from_utf8(out).unwrap(), "node n1: maintenance on\n");
@@ -19864,13 +19897,13 @@ datastore1  db/db.vmx        error: memsize is missing  -          -    -       
             let client = client.clone();
             async move {
                 let Cmd::Node {
-                    cmd: NodeCmd::Drain { node, wait },
+                    cmd: NodeCmd::Drain { node, wait, force },
                 } = Cli::try_parse_from(args).unwrap().cmd
                 else {
                     unreachable!()
                 };
                 let mut out = Vec::new();
-                node_drain(&client, &node, wait, &mut out)
+                node_drain(&client, &node, wait, force, &mut out)
                     .await
                     .map(|()| String::from_utf8(out).unwrap())
             }

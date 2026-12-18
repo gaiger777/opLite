@@ -239,6 +239,41 @@
       "members": "Bond ports: {{list}}"
     },
     "tagFault": "link ✕ {{count}}",
-    "legendShow": "Legend & controls"
+    "legendShow": "Legend & controls",
+    "ops": {
+      "title": "Operations in progress",
+      "sheetTitle": "Live operation: {{vm}}",
+      "tagRecovery": "HA recovery {{done}}/{{total}}",
+      "tagCheck": "Check failing",
+      "kind": {
+        "ha": "HA recovery",
+        "check": "HA check failing",
+        "placement": "Placement run"
+      },
+      "action": {
+        "warn": "warning only",
+        "migrate": "live migrate",
+        "restart_elsewhere": "restart elsewhere",
+        "fence": "fence node",
+        "observe": "observe only"
+      },
+      "stage": {
+        "waiting": "waiting",
+        "queued": "queued",
+        "stopping": "stopping",
+        "assigned": "target chosen",
+        "running": "moving",
+        "starting": "starting",
+        "done": "done",
+        "failed": "failed"
+      },
+      "step": "{{vm}} → {{to}} · {{stage}}",
+      "more": "+{{count}} more",
+      "progress": "{{done}}/{{total}} done",
+      "since": "for {{min}} min",
+      "hidden": "{{count}} VMs you cannot see",
+      "failed": "action failed",
+      "ended": "finished"
+    }
   }
 }

@@ -1425,3 +1425,37 @@ it("shows a host trust chip per node unless host trust is off", async () => {
   await waitFor(() => expect(asked).toBe(2));
   expect(within(again).queryByRole("columnheader", { name: "Host trust" })).not.toBeInTheDocument();
 });
+
+// 계획 130-3: Ceph가 지금 멈추면 안 된다고 하면(409 `ceph_not_ok_to_stop`) 대화상자가 까닭과 "그래도" 상자를 보이고 force로 다시 보낸다.
+it("offers to go ahead when Ceph says the node should not stop now", async () => {
+  cluster();
+  mockLists({ node: [DOWN] });
+  const sent: (string | null)[] = [];
+  server.use(
+    http.put(apiUrl("/nodes/n2"), async ({ request }) => {
+      const force = new URL(request.url).searchParams.get("force");
+      sent.push(force);
+      const body = (await request.json()) as { spec: typeof DOWN.spec };
+      return force === "true"
+        ? HttpResponse.json({ ...DOWN, revision: DOWN.revision + 1, spec: body.spec })
+        : HttpResponse.json(
+            {
+              code: "ceph_not_ok_to_stop",
+              message: 'Ceph says node "node-b" should not stop now: 33 PGs would become offline',
+            },
+            { status: 409 },
+          );
+    }),
+  );
+  renderPage(<NodesPage />);
+  await userEvent.click(await screen.findByRole("button", { name: "Maintenance node-b" }));
+  const confirm = await screen.findByRole("alertdialog", { name: "Put node-b into maintenance?" });
+  await userEvent.click(within(confirm).getByRole("button", { name: "Enter maintenance" }));
+  expect(await within(confirm).findByText(/33 PGs would become offline/)).toBeInTheDocument();
+  await userEvent.click(
+    within(confirm).getByRole("checkbox", { name: /Go ahead even though Ceph/ }),
+  );
+  await userEvent.click(within(confirm).getByRole("button", { name: "Enter maintenance" }));
+  await vi.waitFor(() => expect(sent).toEqual([null, "true"]));
+  await vi.waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+});

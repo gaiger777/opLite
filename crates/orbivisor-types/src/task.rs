@@ -301,6 +301,21 @@ pub enum TaskOp {
     CephMonRemove,
     /// 이 노드의 Ceph mgr을 뺀다(계획 130-2). 대상은 `Ceph` 리소스다.
     CephMgrRemove,
+    /// Ceph 데몬 차례 재시작(계획 130-3, mon 노드에서 돈다): mon 노드마다(정족수가 다 설 때까지) → mgr 노드마다 → OSD 노드마다
+    /// (`noout`, PG가 모두 active+clean이 될 때까지) 차례로 다시 켠다. 다른 노드의 일은 그 노드의 `ceph-node-restart` Task가
+    /// 한다. `upgrade`면 노드마다 처음 다시 켜기 전에 Ceph 꾸러미를 올린다. 대상은 `Ceph` 리소스다.
+    CephRollingRestart {
+        #[serde(default, skip_serializing_if = "is_false")]
+        #[cfg_attr(feature = "openapi", schema(default))]
+        upgrade: bool,
+    },
+    /// 이 노드의 Ceph 데몬 `daemons`를 다시 켠다(차례 재시작의 한 걸음, 계획 130-3). `upgrade`면 먼저 꾸러미를 올린다.
+    CephNodeRestart {
+        daemons: Vec<crate::ceph::CephDaemon>,
+        #[serde(default, skip_serializing_if = "is_false")]
+        #[cfg_attr(feature = "openapi", schema(default))]
+        upgrade: bool,
+    },
     /// 템플릿(대상 VM)을 보통 VM으로 되돌린다(계획 58): 디스크마다 기반 스냅샷을 풀고 마지막에 `template: false`를
     /// 쓴다. VM의 노드에서 돈다.
     VmUntemplate,
@@ -571,6 +586,16 @@ impl TaskOp {
                 | TaskOp::CephOsdReplace { .. }
                 | TaskOp::CephMonRemove
                 | TaskOp::CephMgrRemove
+                | TaskOp::CephRollingRestart { .. }
+                | TaskOp::CephNodeRestart { .. }
+        )
+    }
+
+    /// 유지보수 연동·차례 재시작(계획 130-3, `node::CEPH_MAINTENANCE`)을 모르는 노드가 풀지 못하는 Ceph Task인지
+    pub fn needs_ceph_maintenance(&self) -> bool {
+        matches!(
+            self,
+            TaskOp::CephRollingRestart { .. } | TaskOp::CephNodeRestart { .. }
         )
     }
 
@@ -1725,6 +1750,18 @@ mod tests {
             (
                 TaskOp::CephMgrRemove,
                 serde_json::json!({ "kind": "ceph-mgr-remove" }),
+            ),
+            (
+                TaskOp::CephRollingRestart { upgrade: false },
+                serde_json::json!({ "kind": "ceph-rolling-restart" }),
+            ),
+            (
+                TaskOp::CephNodeRestart {
+                    daemons: vec![crate::ceph::CephDaemon::Mon, crate::ceph::CephDaemon::Osd],
+                    upgrade: true,
+                },
+                serde_json::json!({ "kind": "ceph-node-restart", "daemons": ["mon", "osd"],
+                                    "upgrade": true }),
             ),
         ] {
             assert_eq!(serde_json::to_value(&op).unwrap(), json);

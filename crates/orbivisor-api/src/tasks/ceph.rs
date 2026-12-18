@@ -13,13 +13,13 @@ use orbivisor_driver::ceph::{
     check_release, parse_osd_tree, render_client_conf, render_conf,
 };
 use orbivisor_types::ceph::{
-    CEPH_NAME, CLIENT_ID, CephAdminOp, CephAdminReply, CephCluster, CephMon, CephPhase, CephSpec,
-    CephStatus, MAX_MONS, mon_addr,
+    CEPH_NAME, CLIENT_ID, CephAdminOp, CephAdminReply, CephCluster, CephDaemon, CephMon, CephPhase,
+    CephSpec, CephStatus, MAX_MONS, mon_addr,
 };
 use orbivisor_types::node::{Node, NodeSpec};
 use orbivisor_types::resource::Resource;
 use orbivisor_types::storage::{PoolBackend, StoragePoolSpec};
-use orbivisor_types::task::{Task, TaskOp};
+use orbivisor_types::task::{Task, TaskOp, TaskSpec, TaskState};
 use orbivisor_types::task_failure::{TaskFailure, code};
 use uuid::Uuid;
 
@@ -62,6 +62,8 @@ pub(super) async fn perform(ctx: &Ctx, task: &Task) -> Result<(), String> {
         TaskOp::CephOsdReplace { id, device, wipe } => run.replace_osd(*id, device, *wipe).await,
         TaskOp::CephMonRemove => run.remove_mon().await,
         TaskOp::CephMgrRemove => run.remove_mgr().await,
+        TaskOp::CephRollingRestart { upgrade } => run.rolling_restart(*upgrade).await,
+        TaskOp::CephNodeRestart { daemons, upgrade } => run.node_restart(daemons, *upgrade).await,
         op => Err(format!("{op:?} is not a Ceph task")),
     }
 }
@@ -94,7 +96,7 @@ pub(super) async fn finished(ctx: &Ctx, task: &Task, error: Option<&str>) {
 
 /// `Ceph` 리소스의 상태를 `change`로 바꾼다(읽은 revision 확인 — 다른 쓰기와 부딪치면 다시 읽어 바꾼다).
 /// `change`가 거짓이면 쓰지 않는다. 리소스가 없으면 아무것도 하지 않는다.
-pub(super) async fn update_ceph(
+pub(crate) async fn update_ceph(
     cluster: &Cluster,
     mut change: impl FnMut(&mut CephStatus) -> bool,
 ) -> Result<(), String> {
@@ -129,7 +131,6 @@ fn add_node(list: &mut Vec<Uuid>, node: Uuid) -> bool {
     true
 }
 
-/// 도는 Ceph Task 하나
 /// OSD 빼기가 데이터 옮기기를 기다리는 가장 긴 시간(계획 130-2)
 const SAFE_TO_DESTROY_LIMIT: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
 
@@ -142,6 +143,10 @@ fn pg_count(detail: &str) -> Option<u64> {
         .and_then(|w| w[0].parse().ok())
 }
 
+/// 차례 재시작에서 다른 노드의 `ceph-node-restart` Task를 기다리는 가장 긴 시간(꾸러미 올리기 포함, 계획 130-3)
+const NODE_RESTART_LIMIT: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+
+/// 도는 Ceph Task 하나
 struct Run<'a> {
     ctx: &'a Ctx,
     task: Uuid,
@@ -828,4 +833,246 @@ impl Run<'_> {
             .map_err(|e| self.install_failed(e))?;
         Ok(())
     }
+}
+
+/// 차례 재시작(계획 130-3)
+impl Run<'_> {
+    /// `ceph-node-restart`: (`upgrade`면 꾸러미를 올린 뒤) 이 노드의 데몬 `daemons`를 차례로 다시 켠다. OSD는 이 노드의 OSD
+    /// 모두를 하나씩 켜고 Ceph에서 up이 될 때까지 기다린다.
+    async fn node_restart(&self, daemons: &[CephDaemon], upgrade: bool) -> Result<(), String> {
+        self.require_ready()?;
+        self.check().await?;
+        if upgrade {
+            self.stage("upgrading-packages").await;
+            let version = self
+                .host
+                .upgrade_packages(&self.host.options().packages)
+                .await
+                .map_err(|e| self.install_failed(e))?;
+            tracing::info!(release = %version.release(), "Ceph packages upgraded");
+        }
+        let name = self.name().to_string();
+        for daemon in daemons {
+            match daemon {
+                CephDaemon::Mon => {
+                    self.stage("restarting-mon").await;
+                    self.host.restart_daemon(*daemon, &name).await
+                }
+                CephDaemon::Mgr => {
+                    self.stage("restarting-mgr").await;
+                    self.host.restart_daemon(*daemon, &name).await
+                }
+                CephDaemon::Osd => {
+                    self.stage("restarting-osds").await;
+                    let ids = self
+                        .host
+                        .local_osd_ids(self.spec().fsid)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    let mut result = Ok(());
+                    for id in ids {
+                        result = self.host.restart_daemon(*daemon, &id.to_string()).await;
+                        if result.is_err() {
+                            break;
+                        }
+                    }
+                    result
+                }
+            }
+            .map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
+    /// `ceph-rolling-restart`(mon 노드에서 돈다): mon 노드마다 → mgr 노드마다 → OSD 노드마다 한 노드씩 다시 켠다. mon 뒤에는
+    /// 정족수가 다 설 때까지, OSD 노드 뒤에는 PG가 모두 active+clean이 될 때까지 기다린다. OSD 노드는 그동안 그 CRUSH
+    /// 호스트에 `noout`을 건다(유지보수로 Orbivisor가 건 것은 그대로 둔다). 실패하면 그 자리에서 멈춘다 — 다시 하면
+    /// 처음부터(이미 켠 노드도 다시) 한다.
+    async fn rolling_restart(&self, upgrade: bool) -> Result<(), String> {
+        self.require_ready()?;
+        self.stage("checking").await;
+        let (_, _, health) = self.host.pg_clean().await.map_err(|e| e.to_string())?;
+        if health == "HEALTH_ERR" {
+            return Err("Ceph is in HEALTH_ERR; fix it before restarting the daemons".into());
+        }
+        let (_, nodes) = self
+            .ctx
+            .cluster
+            .list::<NodeSpec>()
+            .map_err(|e| e.to_string())?;
+        let report = self.host.report(&[]).await.map_err(|e| e.to_string())?;
+        let status = self.status();
+        let mut mons: Vec<Uuid> = status.mons.iter().map(|m| m.node).collect();
+        let mut mgrs = status.mgrs.clone();
+        let mut osds = status.osd_nodes.clone();
+        mons.sort_unstable();
+        mgrs.sort_unstable();
+        osds.sort_unstable();
+        let steps = mons
+            .into_iter()
+            .map(|n| (n, CephDaemon::Mon))
+            .chain(mgrs.into_iter().map(|n| (n, CephDaemon::Mgr)))
+            .chain(osds.into_iter().map(|n| (n, CephDaemon::Osd)));
+        let mut upgraded: Vec<Uuid> = Vec::new();
+        for (node, daemon) in steps {
+            let first = !upgraded.contains(&node);
+            if first {
+                upgraded.push(node);
+            }
+            let name = nodes
+                .iter()
+                .find(|n| n.id == node)
+                .map_or_else(|| node.to_string(), |n| n.name.clone());
+            tracing::info!(node = %name, ?daemon, "rolling restart");
+            if daemon != CephDaemon::Osd {
+                self.restart_on(node, &name, daemon, upgrade && first)
+                    .await?;
+                if daemon == CephDaemon::Mon {
+                    self.stage("waiting-for-quorum").await;
+                    self.wait_quorum().await?;
+                }
+                continue;
+            }
+            // 이 노드의 CRUSH 호스트(이름이 노드 이름과 다를 수 있다)
+            let mut hosts: Vec<String> = Vec::new();
+            for osd in &report.osds {
+                if crate::ceph::osd_node_of(&nodes, &osd.host, osd.addr)
+                    .is_some_and(|n| n.id == node)
+                    && !hosts.contains(&osd.host)
+                {
+                    hosts.push(osd.host.clone());
+                }
+            }
+            // 앞 노드(또는 시작 전)의 PG가 다 깨끗해진 뒤에 다음 노드를 멈춘다.
+            self.stage("waiting-for-clean").await;
+            self.wait_clean().await?;
+            self.stage("setting-noout").await;
+            for (i, host) in hosts.iter().enumerate() {
+                if let Err(e) = self.host.noout_group(host, true).await {
+                    // 이미 건 것은 풀고 멈춘다(noout이 남으면 그 호스트가 죽어도 데이터를 다시 채우지 않는다).
+                    for done in &hosts[..i] {
+                        let _ = self.host.noout_group(done, false).await;
+                    }
+                    return Err(e.to_string());
+                }
+            }
+            let restarted = self.restart_on(node, &name, daemon, upgrade && first).await;
+            // 유지보수로 Orbivisor가 건 noout은 유지보수가 끝날 때 푼다.
+            let kept = fresh_noout(&self.ctx.cluster);
+            for host in hosts.iter().filter(|h| !kept.contains(h)) {
+                if let Err(e) = self.host.noout_group(host, false).await {
+                    tracing::warn!(host = %host, error = %e, "cannot clear noout after the restart");
+                }
+            }
+            restarted?;
+            self.stage("waiting-for-clean").await;
+            self.wait_clean().await?;
+        }
+        if upgrade {
+            let version = self.host.ceph_version().await.map_err(|e| e.to_string())?;
+            let release = version.release();
+            update_ceph(&self.ctx.cluster, |s| {
+                if s.release.as_deref() == Some(release.as_str()) {
+                    return false;
+                }
+                s.release = Some(release.clone());
+                true
+            })
+            .await?;
+        }
+        tracing::info!(upgrade, "Ceph rolling restart finished");
+        Ok(())
+    }
+
+    /// 노드 `node`의 데몬 `daemon`을 다시 켠다: 이 노드면 바로, 아니면 그 노드에 `ceph-node-restart` Task를 만들어 끝날 때까지
+    /// 기다린다([`NODE_RESTART_LIMIT`]).
+    async fn restart_on(
+        &self,
+        node: Uuid,
+        name: &str,
+        daemon: CephDaemon,
+        upgrade: bool,
+    ) -> Result<(), String> {
+        if node == self.me.id {
+            return self.node_restart(&[daemon], upgrade).await;
+        }
+        let op = TaskOp::CephNodeRestart {
+            daemons: vec![daemon],
+            upgrade,
+        };
+        let task = super::create_task(&self.ctx.cluster, op, self.ceph.id, node)
+            .await
+            .map_err(|e| format!("cannot start the restart on node {name:?}: {}", e.message))?;
+        let deadline = tokio::time::Instant::now() + NODE_RESTART_LIMIT;
+        loop {
+            let current = self
+                .ctx
+                .cluster
+                .get::<TaskSpec>(task.id)
+                .map_err(|e| e.to_string())?;
+            match current.map(|t| t.status) {
+                Some(s) if s.state == TaskState::Succeeded => return Ok(()),
+                Some(s) if s.state == TaskState::Failed => {
+                    return Err(format!(
+                        "restarting Ceph on node {name:?} failed: {}",
+                        s.error.unwrap_or_default()
+                    ));
+                }
+                None => return Err(format!("the restart task on node {name:?} disappeared")),
+                Some(_) if tokio::time::Instant::now() >= deadline => {
+                    return Err(format!(
+                        "the restart on node {name:?} did not finish in time (task {})",
+                        task.id
+                    ));
+                }
+                Some(_) => tokio::time::sleep(self.host.options().wait_step).await,
+            }
+        }
+    }
+
+    /// monmap의 mon이 모두 정족수에 들 때까지 기다린다(기다림 한도).
+    async fn wait_quorum(&self) -> Result<(), String> {
+        let deadline = tokio::time::Instant::now() + self.host.options().wait_limit;
+        loop {
+            match self.host.quorum_complete().await {
+                Ok(true) => return Ok(()),
+                Ok(false) | Err(_) if tokio::time::Instant::now() < deadline => {
+                    tokio::time::sleep(self.host.options().wait_step).await;
+                }
+                Ok(false) => return Err("not every Ceph monitor came back into quorum".into()),
+                Err(e) => return Err(e.to_string()),
+            }
+        }
+    }
+
+    /// PG가 모두 active+clean이 될 때까지 기다린다(기다림 한도의 여섯 배).
+    async fn wait_clean(&self) -> Result<(), String> {
+        let deadline = tokio::time::Instant::now() + self.host.options().wait_limit * 6;
+        loop {
+            let last = match self.host.pg_clean().await {
+                Ok((total, clean, _)) if clean >= total => return Ok(()),
+                Ok((total, clean, _)) => {
+                    format!("{clean} of {total} placement groups active+clean")
+                }
+                Err(e) => e.to_string(),
+            };
+            if tokio::time::Instant::now() >= deadline {
+                return Err(format!(
+                    "placement groups did not become active+clean ({last}); check ceph status, then \
+                     run the restart again"
+                ));
+            }
+            tokio::time::sleep(self.host.options().wait_step).await;
+        }
+    }
+}
+
+/// 유지보수로 Orbivisor가 noout을 건 CRUSH 호스트(지금 상태)
+fn fresh_noout(cluster: &Cluster) -> Vec<String> {
+    cluster
+        .get_by_name::<CephSpec>(CEPH_NAME)
+        .ok()
+        .flatten()
+        .map(|c| c.status.noout.into_iter().map(|n| n.host).collect())
+        .unwrap_or_default()
 }

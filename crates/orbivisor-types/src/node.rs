@@ -986,6 +986,7 @@ pub const FEATURES: &[&str] = &[
     AI_MCP_SERVER,
     AI_MCP_CLIENT,
     CEPH_LIFECYCLE,
+    CEPH_MAINTENANCE,
     VOLUME_WIPE,
 ];
 
@@ -1265,6 +1266,10 @@ pub const AI_MCP_CLIENT: &str = "ai-mcp-client";
 /// Ceph 수명 관리(계획 130-2): Task `ceph-osd-remove`·`ceph-osd-replace`·`ceph-mon-remove`·`ceph-mgr-remove`와 노드 사이 RPC
 /// `CephAdmin`. 옛 노드는 그 Task와 RPC를 모르므로 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
 pub const CEPH_LIFECYCLE: &str = "ceph-lifecycle";
+/// Ceph 유지보수 연동·차례 재시작(계획 130-3): Task `ceph-rolling-restart`·`ceph-node-restart`, `Ceph` 상태 `noout`, 관리 일
+/// `osd-ok-to-stop`·`mon-ok-to-stop`. 옛 노드는 그 Task를 풀지 못하고 `noout`을 버리므로 모든 노드가 알릴 때만 Task를 만들고
+/// noout을 맞추고 유지보수 전 Ceph 확인을 한다.
+pub const CEPH_MAINTENANCE: &str = "ceph-maintenance";
 /// 볼륨을 지울 때 남은 데이터 지우기(계획 127-5): 풀 `wipe_on_delete`. 옛 노드는 풀의 새 칸을 풀지 못하므로 `none`이 아닌 값은
 /// 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
 pub const VOLUME_WIPE: &str = "volume-wipe";
@@ -2105,6 +2110,7 @@ mod tests {
                 "ai-mcp-server",
                 "ai-mcp-client",
                 "ceph-lifecycle",
+                "ceph-maintenance",
                 "volume-wipe",
             ])
         );
@@ -2438,6 +2444,7 @@ mod tests {
     fn ceph_lifecycle_feature() {
         assert_eq!(CEPH_LIFECYCLE, "ceph-lifecycle");
         assert!(FEATURES.contains(&CEPH_LIFECYCLE));
+        assert!(FEATURES.contains(&CEPH_MAINTENANCE));
     }
 
     /// 계획 127-5: 지울 때 지우기는 `FEATURES`에 알린다.

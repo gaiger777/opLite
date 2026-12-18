@@ -1273,3 +1273,153 @@ async fn removing_monitors_and_managers() {
         Some("ceph mon remove node2 (force)")
     );
 }
+
+/// 계획 130-3: Ceph 데몬 노드를 유지보수로 바꾸거나 비우기 전에 Ceph에 멈춰도 되는지 묻는다(`osd ok-to-stop`·`mon ok-to-stop`).
+/// 안 된다면 409 `ceph_not_ok_to_stop`(Ceph의 까닭), `force`면 묻지 않는다. Ceph 데몬이 없는 노드는 묻지 않는다.
+#[tokio::test]
+async fn maintenance_asks_ceph_first() {
+    let c = Ceph::start().await;
+    c.report();
+    let node1 = c.env.node;
+    let node2 = add_node(&c.env, "node2", "127.0.0.2:1", false, true).await;
+    let mut status = c.ready();
+    status.osd_nodes = vec![node1];
+    c.create(status).await;
+    c.fake.reply(
+        "ceph --connect-timeout 10 osd ok-to-stop",
+        CmdOutput::fail(
+            16,
+            "Error EBUSY: unsafe to stop osd(s) at this time (33 PGs are or would become offline)\n",
+        ),
+    );
+    let (status, body) = c
+        .admin
+        .post(
+            &format!("/nodes/{node1}/maintenance"),
+            json!({ "enabled": true }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "ceph_not_ok_to_stop");
+    assert!(message(&body).contains("33 PGs"), "{body}");
+    assert!(message(&body).contains("pass force"), "{body}");
+    let (status, body) = c
+        .admin
+        .post(&format!("/nodes/{node1}/drain"), json!({}))
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "ceph_not_ok_to_stop");
+    let node = c.env.cluster.get::<NodeSpec>(node1).unwrap().unwrap();
+    assert!(!node.spec.maintenance);
+    assert!(
+        c.fake
+            .calls()
+            .contains(&"ceph --connect-timeout 10 osd ok-to-stop 0 1".to_string()),
+        "{:?}",
+        c.fake.calls()
+    );
+    assert_eq!(c.count("ceph --connect-timeout 10 mon ok-to-stop"), 0);
+
+    // Ceph 데몬이 없는 노드는 묻지 않는다.
+    let asked = c.count("ceph --connect-timeout 10 osd ok-to-stop");
+    let (status, body) = c
+        .admin
+        .post(
+            &format!("/nodes/{node2}/maintenance"),
+            json!({ "enabled": true }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(c.count("ceph --connect-timeout 10 osd ok-to-stop"), asked);
+
+    // force면 묻지 않고 들어간다.
+    let (status, body) = c
+        .admin
+        .post(
+            &format!("/nodes/{node1}/maintenance"),
+            json!({ "enabled": true, "force": true }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(c.count("ceph --connect-timeout 10 osd ok-to-stop"), asked);
+
+    // Ceph가 된다고 하면 노드 쓰기(PUT)로도 들어간다 — OSD와 mon 둘 다 묻는다.
+    let (status, body) = c
+        .admin
+        .post(
+            &format!("/nodes/{node1}/maintenance"),
+            json!({ "enabled": false }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    c.fake.reply(
+        "ceph --connect-timeout 10 osd ok-to-stop",
+        CmdOutput::ok(""),
+    );
+    let node = c.env.cluster.get::<NodeSpec>(node1).unwrap().unwrap();
+    let mut spec = serde_json::to_value(&node.spec).unwrap();
+    spec["maintenance"] = json!(true);
+    let (status, body) = c
+        .admin
+        .put(
+            &format!("/nodes/{node1}"),
+            json!({ "labels": node.labels, "spec": spec }),
+            Some(node.revision),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    // 이미 유지보수 중인 node2의 OSD(2·3)도 함께 묻는다.
+    assert!(
+        c.fake
+            .calls()
+            .contains(&"ceph --connect-timeout 10 osd ok-to-stop 0 1 2 3".to_string()),
+        "{:?}",
+        c.fake.calls()
+    );
+    assert!(
+        c.fake
+            .calls()
+            .contains(&"ceph --connect-timeout 10 mon ok-to-stop node1".to_string()),
+        "{:?}",
+        c.fake.calls()
+    );
+}
+
+/// 계획 130-3: 차례 재시작은 mon 노드의 Task 하나다(HEALTH_ERR이면 거절, mon·mgr Task와 한 번에 하나).
+#[tokio::test]
+async fn rolling_restart_runs_on_a_monitor_node() {
+    let c = Ceph::start().await;
+    c.report();
+    c.create(c.ready()).await;
+    let status_err = String::from_utf8(REPORT[0].1.to_vec()).unwrap().replace(
+        r#""health":{"status":"HEALTH_OK""#,
+        r#""health":{"status":"HEALTH_ERR""#,
+    );
+    c.fake.reply(
+        "ceph --connect-timeout 10 status",
+        CmdOutput::ok(status_err),
+    );
+    let (status, body) = c.admin.post("/ceph/restart", json!({})).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "ceph_not_healthy");
+    c.report();
+    let (status, body) = c
+        .admin
+        .post("/ceph/restart", json!({ "upgrade": true }))
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let t = task(&c.env.cluster, &body);
+    assert_eq!(
+        (t.spec.op.clone(), t.spec.node),
+        (TaskOp::CephRollingRestart { upgrade: true }, c.env.node)
+    );
+    assert_eq!(
+        c.audit_detail("POST /ceph/restart").await.as_deref(),
+        Some("ceph restart (upgrade)")
+    );
+    let (status, body) = c.admin.post("/ceph/restart", json!({})).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "ceph_busy");
+    let (status, body) = c.admin.post("/ceph/restart", json!({ "bogus": 1 })).await;
+    assert!(status.is_client_error(), "{body}");
+}

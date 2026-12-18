@@ -1310,7 +1310,8 @@ pub async fn delete_network(
 #[into_params(parameter_in = Query)]
 #[serde(deny_unknown_fields)]
 pub struct UpdateNodeQuery {
-    /// `host_resources`의 409 `host_cpus_in_use`·`hugepages_in_use`를 넘기고 쓴다(응답 헤더 `orbivisor-warning`).
+    /// `host_resources`의 409 `host_cpus_in_use`·`hugepages_in_use`와 유지보수 들어가기의 409 `ceph_not_ok_to_stop`(계획 130-3)을
+    /// 넘기고 쓴다(응답 헤더 `orbivisor-warning`).
     #[serde(default)]
     pub force: bool,
 }
@@ -1417,6 +1418,16 @@ pub async fn update_node(
             note
         }
     };
+    // 유지보수에 들어가면 Ceph 데몬 노드는 Ceph가 지금 멈춰도 된다고 해야 한다(계획 130-3 — `force`면 넘긴다).
+    let entering = spec.maintenance && !node.spec.maintenance;
+    let _stop = if entering && !query.force {
+        Some(crate::ceph::check_ok_to_stop(&state, &node).await?)
+    } else {
+        None
+    };
+    // `force`는 호스트 자원 확인과 함께 Ceph 확인도 넘긴다 — 감사 기록에 남긴다.
+    let ceph_note = (entering && query.force)
+        .then(|| "node.maintenance on (force: Ceph ok-to-stop skipped)".to_string());
     // 호스트 자원 설정(계획 64): 없으면 그대로, `{}`면 지움, 바꾸면 검증과 쓰기 전 확인
     let change =
         crate::numa::host_resources_change(&state, &node, spec.host_resources.take(), query.force)?;
@@ -1430,6 +1441,7 @@ pub async fn update_node(
         .into_iter()
         .chain(sdn_note)
         .chain(gpu_note)
+        .chain(ceph_note)
         .collect();
     if !notes.is_empty() {
         audit.detail(notes.join(", "));
