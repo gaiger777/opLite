@@ -1288,9 +1288,9 @@ async fn tpm_backups_wait_for_vtpm_and_keep_the_tpm_state() {
     let got = get_backup(&env, id).unwrap();
     assert!(got.status.tpm_state);
     assert!(got.spec.vm_spec.tpm);
-    let too_big = vec![0u8; (4 << 20) + 1];
-    let (status, _) = put_file(&admin, id, "tpm2-00.permall", &too_big).await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
+    // 본문을 다 보내면 서버가 읽기 전에 400으로 닫아 보내는 쪽이 연결 끊김(ECONNRESET)을 볼 수 있다 — 길이만 알린다.
+    let (status, body) = put_claiming(&admin, id, "tpm2-00.permall", (4 << 20) + 1).await;
+    assert_eq!(status, 400, "{body}");
     for (file, data) in [
         ("disk0.qcow2", &b"abc"[..]),
         ("disk1.qcow2", b"abcde"),
