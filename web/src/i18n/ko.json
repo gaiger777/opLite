@@ -1027,6 +1027,11 @@
     "pinnedOn": "제외(고정)",
     "restartNeeded": "재시작 필요",
     "withMax": "{{value}} (최대 {{max}})",
+    "guestTook": "게스트가 받음",
+    "guestShort": {
+      "vcpus": "게스트가 아직 못 받음: 켜진 vCPU {{seen}}/{{want}}",
+      "memory": "게스트가 아직 못 받음: 켜진 메모리 {{seen}}/{{want}}"
+    },
     "hotplug": "켠 채로 붙이기",
     "hotplugPorts": "켠 채로 더 붙일 수 있는 장치 {{free}}개 남음({{used}}/{{ports}} 사용)",
     "hotplugOff": "없음(다시 켜야 붙일 수 있음)",
@@ -3378,10 +3383,14 @@
     "agentInstall": "게스트 에이전트 자동 설치",
     "agentInstallHint": "처음 켤 때 게스트 도구 CD를 달고 cloud-init(Windows는 cloudbase-init)으로 에이전트를 깝니다. 망이 끊겨도 CD의 Orbivisor 에이전트가 깔립니다. 설치가 끝나면 CD를 뺍니다.",
     "agentKind": "에이전트 종류",
-    "agentKindHint": "자동은 배포판 qemu-guest-agent를 먼저 깔아 보고, 안 되면 Orbivisor 에이전트를 깝니다.",
+    "agentKindHint": {
+      "auto": "배포판 qemu-guest-agent를 깔고, 못 깔면 도구 CD의 Orbivisor 에이전트를 깝니다. Windows도 앱 일관 스냅샷이 되는 qemu-ga가 먼저입니다.",
+      "qemu_ga": "배포판 qemu-guest-agent만 깝니다(Windows는 virtio-win CD의 것). 주소·OS 보기, 깔끔한 끄기, 스냅샷 때 파일 시스템 얼리기를 합니다.",
+      "orbivisor": "도구 CD의 Orbivisor 에이전트를 깝니다(망 필요 없음). qemu-ga가 하는 일에 게스트 안 지표, 앱 일관 훅, 핫플러그한 vCPU·메모리 자동 켜기를 더합니다. Windows에서는 파일 시스템을 얼리지 못합니다."
+    },
     "agentKindAuto": "자동(권장)",
     "agentKindQemuGa": "배포판 qemu-guest-agent만",
-    "agentKindOrbivisor": "Orbivisor 에이전트(지표·앱 훅)",
+    "agentKindOrbivisor": "Orbivisor 에이전트",
     "steps": "구획",
     "step": {
       "general": "일반",

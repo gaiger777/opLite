@@ -1027,6 +1027,11 @@
     "pinnedOn": "Excluded (pinned)",
     "restartNeeded": "Restart needed",
     "withMax": "{{value}} (max {{max}})",
+    "guestTook": "The guest has it",
+    "guestShort": {
+      "vcpus": "Not in the guest yet: {{seen}}/{{want}} vCPUs online",
+      "memory": "Not in the guest yet: {{seen}}/{{want}} memory online"
+    },
     "hotplug": "Add while running",
     "hotplugPorts": "{{free}} more devices can be added while running ({{used}}/{{ports}} used)",
     "hotplugOff": "None (restart the VM to add devices)",
@@ -3378,10 +3383,14 @@
     "agentInstall": "Install the guest agent",
     "agentInstallHint": "On first start Orbivisor attaches the guest tools CD and installs an agent with cloud-init (cloudbase-init on Windows). Without network access the Orbivisor agent on the CD is installed. The CD is ejected when the agent answers.",
     "agentKind": "Agent",
-    "agentKindHint": "Automatic tries the distribution's qemu-guest-agent first and falls back to the Orbivisor agent.",
+    "agentKindHint": {
+      "auto": "Installs the distribution's qemu-guest-agent, or the Orbivisor agent from the tools CD when it cannot. Windows also prefers qemu-ga, which takes app-consistent snapshots.",
+      "qemu_ga": "Installs only the distribution's qemu-guest-agent (Windows: the one on the virtio-win CD). Shows addresses and the OS, shuts down cleanly and freezes file systems for snapshots.",
+      "orbivisor": "Installs the Orbivisor agent from the tools CD (no network needed). Adds in-guest metrics, app-consistent hooks and onlining of hot-added vCPUs and memory to what qemu-ga does. It cannot freeze file systems on Windows."
+    },
     "agentKindAuto": "Automatic (recommended)",
     "agentKindQemuGa": "Distribution qemu-guest-agent only",
-    "agentKindOrbivisor": "Orbivisor agent (metrics, app hooks)",
+    "agentKindOrbivisor": "Orbivisor agent",
     "steps": "Sections",
     "step": {
       "general": "General",

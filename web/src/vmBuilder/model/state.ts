@@ -48,6 +48,8 @@ export interface BuilderState {
   gpu?: GpuDraft;
   /** 암호화 칸(계획 103 — 빈 VM 바탕만, 없으면 평문). `provider`가 비면 기본 키 공급자 */
   encryption?: { provider: string };
+  /** 사용자가 "게스트 에이전트 자동 설치"를 직접 골랐다 — 그 뒤로는 [`agentDefault`]가 따라가지 않는다(계획 129) */
+  agentChosen?: boolean;
 }
 
 /** 용도 카드가 얹지 못한 것: OS 프리셋(놓기 규칙이 거절), 새 디스크(쓸 풀 없음), NIC(쓸 네트워크 없음 — NAT로) */
@@ -119,6 +121,26 @@ export function renumber(s: BuilderState): BuilderState {
 /** VM 이름을 바꾼다(따라가는 새 디스크 이름도). */
 export function setName(s: BuilderState, name: string): BuilderState {
   return renumber({ ...s, values: { ...s.values, name } });
+}
+
+/**
+ * 게스트 에이전트 자동 설치의 기본값(계획 129): 빈 VM 바탕에서 cloud-init(Windows는 cloudbase-init)을 쓰면 켜고(에이전트
+ * 채널도), 안 쓰면 끈다. `ready`는 클러스터가 받을 수 있는지(모든 노드가 `guest-tools`를 알고 도구 ISO가 있는 노드가 있음 —
+ * 아니면 서버가 409 `cluster_upgrading`이거나 설치가 실패한다). 사용자가 직접 골랐거나 템플릿 바탕이면 그대로다. 바뀔 것이
+ * 없으면 같은 상태를 돌려준다. API의 기본값은 그대로 끔이다(옛 클라이언트 호환).
+ */
+export function agentDefault(s: BuilderState, ready: boolean): BuilderState {
+  if (s.agentChosen || s.base.kind !== "blank") {
+    return s;
+  }
+  const want = ready && s.values.cloudInit.enabled;
+  if (s.values.agentInstall === want) {
+    return s;
+  }
+  return {
+    ...s,
+    values: { ...s.values, agentInstall: want, guestAgent: want || s.values.guestAgent },
+  };
 }
 
 /** 되돌리기 쌓기(설계 §8.3 — 놓기·빼기·순서 바꾸기마다, 20개까지 — 공통 `composer/history`) */

@@ -16614,6 +16614,29 @@ export interface components {
             /** Format: int64 */
             used_bytes?: number;
         };
+        /** @description 게스트 안에서 본 vCPU·메모리 블록(`orbivisor-metrics`의 `hotplug`, 계획 129) */
+        GuestHotplug: {
+            /**
+             * Format: int32
+             * @description 있지만 꺼진 CPU 수(핫플러그로 들어왔는데 켜지 않았거나 사람이 끈 것)
+             */
+            cpus_offline: number;
+            /**
+             * Format: int32
+             * @description 켜진 CPU 수
+             */
+            cpus_online: number;
+            /**
+             * Format: int64
+             * @description 있지만 꺼진 메모리 블록의 바이트
+             */
+            memory_offline: number;
+            /**
+             * Format: int64
+             * @description 켜진 메모리 블록의 바이트(블록 단위라 부팅 메모리가 블록 크기의 배수가 아니면 조금 큼)
+             */
+            memory_online: number;
+        };
         /** @description 게스트 에이전트에서 모은 게스트 정보. 실패한 명령(옛 에이전트, freeze 중)의 칸은 비어 있다. */
         GuestInfo: {
             /** @description 답한 에이전트의 종류(계획 96 §6): `orbivisor-hello`에 답하면 `orbivisor`, 아니면 `qemu_ga` */
@@ -16655,6 +16678,11 @@ export interface components {
             cpu_percent?: number;
             /** Format: int32 */
             cpus: number;
+            /**
+             * @description 게스트가 켠 vCPU·메모리(Linux sysfs, 계획 129) — 핫플러그한 자원을 게스트가 받았는지 견준다. Linux가 아니거나 옛
+             *     에이전트면 없다.
+             */
+            hotplug?: components["schemas"]["GuestHotplug"];
             /** @description 1·5·15분 부하 평균 ×100 */
             load_x100?: number[];
             /** Format: int64 */
