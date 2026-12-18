@@ -1,7 +1,7 @@
 # GPU
 
 노드가 자기 GPU(PCI·IOMMU 그룹·드라이버·NVIDIA vGPU 형식·MIG·SR-IOV)를 찾아 알리고, **GPU 풀**이 같은 종류 GPU를 한 방식(passthrough·vGPU·MIG)으로
-모으며, VM은 풀 이름과 프로필로 GPU를 청한다. 그래서 GPU VM은 그 풀의 장치가 있는 노드면 어디서든 켜지고, 켜기·HA·비우기·DPM·복원 같은 모든 길이
+모으며, VM은 풀 이름과 프로필로 GPU를 청한다. 시분할 vGPU는 NVIDIA vGPU와 **AMD MxGPU·Intel SR-IOV**(GPU를 VF 여럿으로 나눈 몫 — 계획 126)다. 그래서 GPU VM은 그 풀의 장치가 있는 노드면 어디서든 켜지고, 켜기·HA·비우기·DPM·복원 같은 모든 길이
 GPU 자리가 있는 노드로만 간다. GPU VM은 라이브로 옮기지 못하므로 **이동 정책**(`block|restart|stop`)과 **꺼서 옮기기**(`vm move --cold`)를 쓴다.
 **노드 그룹**은 노드를 이름으로 묶어(손 목록·레이블·GPU 자동) 배치 규칙·HA 그룹·GPU 풀·VM 배치에 쓰고, GPU 노드를 GPU VM 몫으로 아낀다(계획 94).
 NPU(Rebellions·FuriosaAI·Intel Gaudi·Huawei Ascend·Tenstorrent 같은 AI 가속기)도 같은 풀로 통째로(passthrough) 준다 — 모델마다 무엇이 되는지는
@@ -22,6 +22,7 @@ NPU(Rebellions·FuriosaAI·Intel Gaudi·Huawei Ascend·Tenstorrent 같은 AI 가
 - [권한·감사](#권한감사)
 - [CLI·API 요약](#cliapi-요약)
 - [모델별 호환](#모델별-호환)
+- [AMD·Intel vGPU](#amdintel-vgpu)
 - [한계](#한계)
 
 ```bash
@@ -91,7 +92,8 @@ MIG에는 vGPU 관리자와 NVML이 둘 다 필요하다.
 ### SR-IOV
 
 - **AMD·Intel**(MI210·Flex 등): `orbivisorctl node gpu set svc05 --vfs 0000:c1:00.0=8`이 `sriov_numvfs`에 쓴다(바꿀 때는 0을 먼저). VF를 VM에 통째로 주려면
-  passthrough 풀의 셀렉터에 `vf: true`를 둔다(`gpu pool create … --vf`).
+  passthrough 풀의 셀렉터에 `vf: true`를 둔다(`gpu pool create … --vf`). 프로필·풀 자리·할당량 단위가 있는 길은 vgpu 풀이다([AMD·Intel vGPU](#amdintel-vgpu)) —
+  vgpu 풀이 가진 PF에는 노드 설정 VF 수를 쓰지 않고(VM 형식이 정함), AMD GIM PF는 VF 수를 GIM이 정한다(`sriov_numvfs`에 쓰지 않음).
 - **NVIDIA**: VF는 벤더 VFIO vGPU용이다(위). 점검의 `<주소> vfs` 줄이 "4 of 8 VFs enabled"처럼 원하는 수와 지금 수를 견준다.
 
 ## 준비 점검 읽기
@@ -123,9 +125,10 @@ orbivisorctl node gpu check svc03
 | `nvml` | available | warn: NVIDIA GPU 지표·MIG 없음 |
 | 장치(passthrough 풀) | `vfio-pci, IOMMU group N` | fail `has no IOMMU group`·`shares its IOMMU group with …`, warn `boot VGA`·`bound to nvidia; the node binds it to vfio-pci …`(곧 묶음) |
 | 장치(vgpu 풀) | `N vGPU types` | warn: 형식을 하나도 내지 않음(관리자·VF 확인) |
+| 장치(vgpu 풀, AMD·Intel) | `Intel SR-IOV (xe), 4 of 31 VFs enabled, profiles …`·`AMD MxGPU (gim, …)`·`Intel GVT-g (legacy)` | fail: GIM 없음(amdgpu)·GIM VF 0·`xe.max_vfs` 0·위 커널 i915·GVT-g 꺼짐 — 고칠 명령([AMD·Intel vGPU](#amdintel-vgpu)), warn `<주소> time slice`(VF 시간 조각 0 = 제한 없음) |
 | 장치(mig 풀) | `N MIG instances` | warn `MIG is off`(GPU가 비면 켬)·`MIG layout differs …`(`layout_pending`)·`MIG mode changed; reset …`(`reset_required`) |
 | 장치(풀 밖·제외) | `not in a gpu pool`·`excluded by node config` | — |
-| `<주소> vfs` | `N VFs enabled` | fail 장치 없음·SR-IOV 없음·지원 수보다 큼, warn 켠 수가 다름 |
+| `<주소> vfs` | `N VFs enabled` | fail 장치 없음·SR-IOV 없음·지원 수보다 큼·GIM PF, warn 켠 수가 다름·vgpu 풀이 VF 수를 정함(`--no-vfs`) |
 
 **GPU가 없는 노드**(또는 아직 GPU를 알리지 않은 노드)는 `warn gpus the node reports no GPUs (none found, not a Linux node, or the node does not know GPUs
 yet)` 한 줄뿐이다 — IOMMU·vfio 줄은 GPU 장치를 찾은 노드에만 나온다.
@@ -142,7 +145,7 @@ yet)` 한 줄뿐이다 — IOMMU·vfio 줄은 GPU 장치를 찾은 노드에만 
 | 방식(`mode`) | VM의 프로필 | 노드가 하는 일 | 자리 |
 |---|---|---|---|
 | `passthrough` | 없음(장치 하나 = 1) | 격리됐고 비었고 호스트 콘솔이 아닌 장치(와 같은 슬롯 함수)를 `vfio-pci`에 묶어 둔다 — VM마다 풀고 묶지 않는다 | 장치 수 |
-| `vgpu` | vGPU 형식 이름(`L40S-4Q`), `vgpu_types`가 비면 노드가 보이는 모든 형식 | 장치는 nvidia 드라이버에. 켤 때 mdev를 만들거나(VM id에서 만든 UUID v5) 빈 VF에 형식 번호를 씀, 끄면 치움 | GPU마다 첫 vGPU가 형식을 정하고 `max_instances`까지 — 같은 형식이 있는 GPU를 먼저 채워 빈 GPU를 아낌 |
+| `vgpu` | vGPU 형식 이름(`L40S-4Q`, AMD·Intel은 VF 몫 `FLEX170-4`·`MI300X-8`), `vgpu_types`가 비면 노드가 보이는 모든 형식 | 장치는 nvidia 드라이버에. 켤 때 mdev를 만들거나(VM id에서 만든 UUID v5) 빈 VF에 형식 번호를 씀, 끄면 치움 | GPU마다 첫 vGPU가 형식을 정하고 `max_instances`까지 — 같은 형식이 있는 GPU를 먼저 채워 빈 GPU를 아낌 |
 | `mig` | **MIG 바탕 vGPU 형식 이름**(`A100D-3-40C`) 또는 MIG 프로필(`3g.40gb` — 그 인스턴스 위의 형식을 고름) | 비었을 때 MIG를 켜고 `mig_layout`대로 인스턴스를 만듦 | 그 프로필의 인스턴스 수 |
 
 ```bash
@@ -155,6 +158,9 @@ orbivisorctl gpu pool create a100 --mode passthrough --vendor 10de --device 20b5
 
 # vgpu: GPU 노드 그룹의 L40S(10de:26b9), 형식 둘만 허용
 orbivisorctl gpu pool create l40s --mode vgpu --vendor 10de --device 26b9 --node-group gpu --vgpu-type L40S-4Q,L40S-12Q
+
+# vgpu: Intel Flex 170(8086:56c0, xe) — GPU를 4·8 VF로 나눈 몫만 허용(AMD는 --vendor 1002)
+orbivisorctl gpu pool create flex --mode vgpu --vendor 8086 --device 56c0 --vgpu-type FLEX170-4,FLEX170-8
 
 # mig: A100마다 3g.40gb 하나와 2g.20gb 둘
 orbivisorctl gpu pool create a100mig --mode mig --vendor 10de --device 20b5 --mig-layout 3g.40gb,2g.20gb,2g.20gb
@@ -495,7 +501,7 @@ VM의 GPU 64비트 BAR 합이 16 GiB를 넘으면 창 = `2^n ≥ 합 × 2`를 �
 | Intel Gaudi(`1da3`) | Gaudi2(`1020`)·Gaudi3(`1060`·`1063`) | 0x1200 | 됨(제조사: passthrough만, SR-IOV·MIG 없음) | 없음 | hwmon 온도·전력 |
 | Tenstorrent(`1e52`) | Grayskull·Wormhole·Blackhole | 0x1200 | 됨 | 없음 | hwmon 온도·전력 |
 | Huawei Ascend(`19e5`) | 이름 없음(pci.ids에 없음 — PCI id로 보임) | 0x1200으로 찾음 | 됨(확인 못함) | 확인 못함 | hwmon 있으면 |
-| AMD Instinct(`1002`) — GPU로 셈 | MI210·MI250(X)·MI300A·MI300X·MI308X·MI325X·MI350X·MI355X | 0x0380(MI2xx)·0x1200(MI3xx) | 됨 | MxGPU SR-IOV(GIM 드라이버) — `select.vf` | sysfs 사용률·VRAM·hwmon |
+| AMD Instinct(`1002`) — GPU로 셈 | MI210·MI250(X)·MI300A·MI300X·MI308X·MI325X·MI350X·MI355X | 0x0380(MI2xx)·0x1200(MI3xx) | 됨 | MxGPU SR-IOV(GIM 드라이버) — vgpu 풀([AMD·Intel vGPU](#amdintel-vgpu)) 또는 `select.vf` | sysfs 사용률·VRAM·hwmon |
 
 - NPU는 GPU 표·노드 GPU 탭에 **NPU** 배지와 함께 보이고(`kind: npu`), 풀은 **passthrough만** 된다 — vgpu·mig 풀이 NPU를 가지면 준비 점검이 그 장치 줄을
   fail로 알린다("only NVIDIA GPUs offer …"). 제조사를 모르는 0x1200 장치도 NPU로 찾는다.
@@ -503,8 +509,53 @@ VM의 GPU 64비트 BAR 합이 16 GiB를 넘으면 창 = `2^n ≥ 합 × 2`를 �
   게스트에서는 VM 안 도구로 본다.
 - 드라이버는 게스트에 깐다(호스트는 vfio-pci로 묶음). 제조사 VM 안내서의 게스트 MMIO 요구는 위 [큰 BAR](#큰-bar8장-vm) 계산으로 덮는다(BAR 합이 16 GiB를 넘을 때).
 
+## AMD·Intel vGPU
+
+계획 126([설계](../superpowers/specs/2026-12-18-plan126-amd-intel-vgpu-design.md)). AMD MxGPU와 Intel SR-IOV GPU는 GPU 하나를 **SR-IOV VF N개**로 나누고
+VF 하나를 VM 하나에 통째로 준다 — 하드웨어(GPU 펌웨어·GuC)가 VF 사이 시간을 나누고(MI300X·MI350 분할 모드는 공간 분할) 장치 메모리를 VF마다 떼어 준다.
+그래서 형식 하나는 "이 GPU를 VF 몇 개로"이고, 나머지는 NVIDIA vGPU와 같다: VM은 `--gpu flex:FLEX170-4`로 청하고, GPU 하나에 형식 하나(첫 vGPU가 정함),
+같은 형식이 있는 GPU를 먼저 채우며, 배치·켜기 검사·할당량(vGPU 하나 = 1)·계량(`gpu_hours_flex_FLEX170-4`)·HA·꺼서 옮기기·시뮬레이션·VM 만들기 GPU 칸이 같은
+길로 돈다. Intel GVT-g(내장 GPU mdev)도 같은 vgpu 풀로 받지만 **옛 길**이다.
+
+| | AMD MxGPU | Intel SR-IOV(xe) | Intel SR-IOV(i915 backports) | Intel GVT-g(옛 길) |
+|---|---|---|---|---|
+| GPU(PCI id) | MI210 `740f`·MI300X `74a1`·MI308X `74a2`·MI325X `74a5`·MI350X `75a0`·MI355X `75a3`·MI350P `75a8`·Radeon PRO V710 `7460` | Arc Pro B50 `e212`·B60 `e211`·B65 `e222`·B70 `e223`(Battlemage), Flex `56c0`·`56c1`·`56c2`(`xe.force_probe`), 내장 Gen12 | Flex 170·140·170V, Max 1550 `0bd5`·`0bd6`·1100 `0bda` | Broadwell~Comet Lake 내장 GPU |
+| 호스트 드라이버(노드가 보는 것) | PF가 `gim`에 묶임(amdgpu는 막음) | PF가 `xe`, `sriov_totalvfs` > 0 | PF가 `i915` + `drm/card*/prelim_iov` | PF가 `i915` + `mdev_supported_types/i915-GVTg_*` |
+| 형식 | `MI300X-8` — **GIM이 켠 VF 수 하나** | `B60-1`·`-2`·`-4`·`-8`·`-16`(≤ 허용 수, 지금 수 더함) | xe와 같음 | `GVTg_V5_4`(끝 수 = GPU당 수) |
+| VF 수 바꾸기 | 사람이: GIM `vf_num`(GPU마다), MI300X·MI350은 `amd-smi set --accelerator-partition`(VM이 없을 때) | 노드가 **GPU가 비었을 때** VM을 켜며 `sriov_drivers_autoprobe=0`, `sriov_numvfs` 0 → N(드라이버가 메모리·시간 조각을 똑같이 나눔) | xe와 같음(`auto_provisioning`) | 없음(mdev를 만듦) |
+| 게스트 | `amdgpu`(ROCm) | Intel GPU 드라이버(xe·i915 VF) | 같음 | i915 |
+
+- **framebuffer**는 장치 메모리 ÷ N(노드가 읽은 값, 없으면 모델 표 — B65·B70·MI308X·MI350P는 모름 0). AMD VF 메모리가 똑같이 나뉘는지는 GIM 설정
+  (`pf_fb_size` 따위)에 달려 있다 — 어림값이다.
+- **VF 고르기**: 노드가 `virtfn0…`에서 안 쓰는 VF(IOMMU 그룹이 있어야 함)를 골라 vfio-pci에 묶어(`amd-vfio-pci` 같은 변형 드라이버면 그대로) QEMU에 PCI 장치로
+  준다. 끄면 VF는 vfio-pci에 남고 VF 수도 그대로다. vgpu 풀이 가진 PF의 VF는 `select.vf` passthrough 풀에 들지 않는다(NVIDIA 벤더 VFIO VF도 같음).
+  노드 설정이 뺀(`--exclude`) VF는 주지 않고 그 VF가 있는 동안 VF 수도 바꾸지 않는다. VF 수를 바꾸기 전 `sriov_drivers_autoprobe`에 0을 쓰고 되돌리지 않는다.
+- **AMD에서 형식이 GIM 수와 다르면**(GIM을 다시 올려 VF 수가 바뀜) VM을 켜지 않고 `last_error`에 "AMD GIM set M VFs on GPU …; this profile needs N"을 남긴다.
+- **VF 시간 조각**(Intel): 노드가 첫 VF의 `exec_quantum_ms`·`preempt_timeout_us`를 읽어(xe `sriov_admin`은 커널 6.19부터, i915 `prelim_iov`) 0(제한 없음)이면
+  점검이 `<주소> time slice` 경고를 낸다 — 한 VM이 GPU를 오래 쥐어 다른 VM을 느리게 할 수 있다. 위 커널 xe는 자동 배정 때 16 ms·16000 µs를 준다. Orbivisor는
+  값을 쓰지 않는다(xe는 값을 바꾸면 "custom" 배정이 되어 다음 VF 수 바꾸기 때 자동 배정이 꺼진다).
+- **준비 점검의 고칠 명령**(커널 인자·모듈은 사람이 바꾼다):
+
+```bash
+# AMD: 호스트 amdgpu를 막고 AMD GIM(github.com/amd/MxGPU-Virtualization)을 설치
+grubby --update-kernel=ALL --args="modprobe.blacklist=amdgpu" && reboot
+# Intel xe: VF 허용 수(0이면 SR-IOV 꺼짐), Flex는 xe.force_probe=<id>와 modprobe.blacklist=i915
+grubby --update-kernel=ALL --args="xe.max_vfs=16" && reboot
+grubby --update-kernel=ALL --args="modprobe.blacklist=i915 xe.force_probe=56c0" && reboot
+# Intel GVT-g(옛 길): 커널이 CONFIG_DRM_I915_GVT_KVMGT로 빌드돼야 한다
+grubby --update-kernel=ALL --args="i915.enable_gvt=1" && echo kvmgt > /etc/modules-load.d/kvmgt.conf && reboot
+```
+
+- **보안.** 같은 GPU의 VF는 하드웨어가 메모리를 떼어 주지만(xe는 VF마다 따로인 LMTT) 캐시·메모리 대역·엔진을 시간으로 나눈다 — 서로 믿지 못하는 테넌트는
+  풀의 `allowed_folders`로 GPU 묶음을 나누거나 passthrough를 쓴다(계획 99 곁채널과 같은 부류). AMD는 VM 사이 공유 레지스터 공지(AMD-SB-6027)를 고친
+  GIM 8.2.0.K 이상을 쓴다. VF를 다시 쓸 때 VF 메모리를 지우는 일은 드라이버·펌웨어의 리셋(vfio FLR)에 맡긴다. 관리자는 풀 `vgpu_types`로 허용 수를 좁혀
+  사용자가 GPU를 1개짜리 형식으로 통째 잡지 못하게 할 수 있다.
+
 ## 한계
 
+- **AMD·Intel vGPU(계획 126)도 실기로 확인하지 않았다** — 가짜 sysfs(Flex 170 xe·MI300X GIM·GVT-g 내장 GPU)와 시험뿐이다. VF 지표는 VM마다 나누지 않고,
+  VF 수·시간 조각·스케줄 정책(AMD `sch_policy`·amd-smi, Intel `sriov_admin`)은 바꾸지 않으며, GPU 하나에 VF 수 하나(섞인 크기 없음), GVT-g는 화면
+  (`display=on`)이 없다.
 - **진짜 GPU·NPU 하드웨어로 확인하지 않았다**([모델별 호환](#모델별-호환)의 "실기 필요"). sysfs·NVML 모양은 NVIDIA·AMD 문서와 가짜 sysfs 트리 일곱(A100 MIG·L40S 벤더 VFIO·T4 mdev·MI210 VF·Flex VF·공유 그룹·IOMMU
   꺼짐)과 계획 95의 모델별 트리 다섯(HGX H100·HGX B300·H200 NVL·NPU 노드·NPU hwmon)으로만 시험했다. vfio 길은 흉내 IOMMU 위 QEMU `edu` 장치로 시험한다(`vfio-it`). 실기에서 모양이 다르면 고쳐야 한다 — 문제가 보이면 `node gpu check`와
   `GET /nodes/{key}`의 `status.gpus`를 함께 알려 달라.
@@ -513,7 +564,7 @@ VM의 GPU 64비트 BAR 합이 16 GiB를 넘으면 창 = `2^n ≥ 합 × 2`를 �
 - **MIG는 정적 배치만**(청구마다 인스턴스를 만들고 지우는 동적 MIG 없음). MIG 풀 청구가 맨 MIG 프로필(`3g.40gb`)이면 그 프로필 위의
   MIG 바탕 vGPU 형식(풀 `vgpu_types` 안, 이름 순 첫째)을 노드가 고른다 — 노드가 그런 형식을 알리지 않으면 그 GPU에는 자리가 없다. MIG-backed vGPU를 어느 GPU 인스턴스에 둘지는 드라이버에 맡긴다. NVML이 없으면 MIG를
   읽지도 맞추지도 않는다(`nvidia-smi mig -lgi`로 대신 읽기는 없음 — 점검의 NVML 줄도 그렇게 알린다).
-- **섞인 크기 vGPU가 없다** — GPU 하나에는 한 형식만(NVIDIA 시분할 규칙), 형식이 정해진 GPU에 다른 형식은 빈 GPU로 간다. VM당 여러 vGPU의 `multi-vGPU` 판정도 없다.
+- **섞인 크기 vGPU가 없다** — GPU 하나에는 한 형식만(NVIDIA 시분할 규칙, AMD·Intel은 VF 수 하나), 형식이 정해진 GPU에 다른 형식은 빈 GPU로 간다. VM당 여러 vGPU의 `multi-vGPU` 판정도 없다.
 - **GPU 핫플러그 없음**(실행 중 바꿈은 다음 켤 때).
 - **지표**: passthrough GPU는 게스트 에이전트를 켠 VM만, Intel 사용률(PMU)·VM 전력 몫의 GPU 몫·팬·PCIe·스로틀·MIG 인스턴스별 메모리·GPM 없음. Xid 수는 노드 프로세스를
   다시 시작하면 0부터. 노드 모델 이름은 NVML 이름, 없으면 [알려진 모델 표](#모델별-호환)의 이름(표에 없으면 비어 `10de:20b5`로 보임 — pci.ids

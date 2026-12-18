@@ -138,7 +138,8 @@
       "portDegraded": "포트 저하(빗금)",
       "portDown": "포트 끊김(×)",
       "bond": "본딩(구성 포트 테두리)",
-      "rail": "네트워크 레일",
+      "railOf": "레일 {{name}}",
+      "joint": "점: 포트·줄기가 레일에 닿는 곳",
       "wireDown": "레일에서 끊김(×)",
       "fault": "링크 장애",
       "wireUnknown": "모름(오프라인 노드)",
@@ -210,8 +211,6 @@
     },
     "net": {
       "underlay": "underlay(VXLAN)",
-      "railTag_one": "{{name}} · 네트워크 {{count}}",
-      "railTag_other": "{{name}} · 네트워크 {{count}}",
       "moreRails_one": "레일 +{{count}}",
       "moreRails_other": "레일 +{{count}}",
       "legacy": "옛 판 — 일부 정보 없음",
@@ -239,6 +238,41 @@
       "members": "구성 포트: {{list}}"
     },
     "tagFault": "링크 ✕ {{count}}",
-    "legendShow": "범례·조작 안내"
+    "legendShow": "범례·조작 안내",
+    "ops": {
+      "title": "진행 중 작업",
+      "sheetTitle": "{{vm}} 작업 진행",
+      "tagRecovery": "HA 복구 {{done}}/{{total}}",
+      "tagCheck": "검사 실패",
+      "kind": {
+        "ha": "HA 복구",
+        "check": "HA 검사 실패",
+        "placement": "최적 배치 실행"
+      },
+      "action": {
+        "warn": "경고만",
+        "migrate": "라이브 마이그레이션",
+        "restart_elsewhere": "다른 노드에서 켬",
+        "fence": "노드 펜싱",
+        "observe": "관찰만"
+      },
+      "stage": {
+        "waiting": "기다림",
+        "queued": "차례 기다림",
+        "stopping": "끄는 중",
+        "assigned": "받을 노드 정함",
+        "running": "옮기는 중",
+        "starting": "시작 중",
+        "done": "완료",
+        "failed": "실패"
+      },
+      "step": "{{vm}} → {{to}} · {{stage}}",
+      "more": "{{count}}개 더",
+      "progress": "{{done}}/{{total}} 완료",
+      "since": "{{min}}분째",
+      "hidden": "볼 수 없는 VM {{count}}개",
+      "failed": "대응 실패",
+      "ended": "끝남"
+    }
   }
 }

@@ -291,6 +291,7 @@ async fn iso_volumes_follow_the_iso_rules() {
             backups: false,
             folder: None,
             backup_lock_days: None,
+            wipe_on_delete: Default::default(),
         },
     );
     env.cluster.create(&thin).await.unwrap();

@@ -1,7 +1,10 @@
 import type { TFunction } from "i18next";
 
+import type { components } from "@/api/schema";
 import type { PendingChange, PendingReason, RunningHardware, Vm } from "@/api/types";
 import { isStopped } from "@/vms/actions";
+
+type GuestMetrics = components["schemas"]["GuestMetrics"];
 
 /**
  * 폼이 디스크·NIC를 바꾸는 방식. `free`: 만들기·멈춘 VM — 무엇이든. `live`: 핫플러그 배치로 켠 실행 중 VM —
@@ -49,6 +52,40 @@ export function runningMemory(hw: RunningHardware): WithMax {
   const now = hw.memory_mib + (hw.layout?.plugged_mib ?? 0);
   const max = hw.layout?.max_memory_mib ?? null;
   return { now, max: max !== null && max > hw.memory_mib ? max : null };
+}
+
+/** 핫플러그한 자원 하나를 게스트가 켰는지: 게스트가 켠 양과 도는 양(vCPU 수 또는 MiB) */
+export interface Uptake {
+  seen: number;
+  want: number;
+  ok: boolean;
+}
+
+/**
+ * 게스트가 핫플러그한 vCPU·메모리를 받았는지(계획 129 — Orbivisor 에이전트 지표). 실행 중에 더한 것만 본다. vCPU는 켜진 CPU
+ * 수(지표 `hotplug.cpus_online`, 없으면 `cpus`), 메모리는 Linux 게스트의 켜진 메모리 블록이다 — 블록이 없는 게스트
+ * (Windows)는 전체 메모리에서 펌웨어·커널 몫이 빠져 견줄 수 없으므로 null이다.
+ */
+export function guestUptake(
+  hw: RunningHardware,
+  metrics: GuestMetrics | undefined,
+): { vcpus: Uptake | null; memory: Uptake | null } {
+  if (!metrics) {
+    return { vcpus: null, memory: null };
+  }
+  const uptake = (seen: number, want: number) => ({ seen, want, ok: seen >= want });
+  const online = metrics.hotplug?.memory_online ?? 0;
+  const vcpus = runningVcpus(hw).now;
+  return {
+    vcpus:
+      vcpus > (hw.cpu.sockets ?? 1) * hw.cpu.cores
+        ? uptake(metrics.hotplug?.cpus_online ?? metrics.cpus, vcpus)
+        : null,
+    memory:
+      (hw.layout?.plugged_mib ?? 0) > 0 && online > 0
+        ? uptake(Math.floor(online / 1048576), runningMemory(hw).now)
+        : null,
+  };
 }
 
 /** 실행 중 붙인 장치가 쓰는 루트 포트 수와 모든 포트 수. 배치가 없으면 null */

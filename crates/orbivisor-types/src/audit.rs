@@ -48,6 +48,18 @@ pub struct AuditEntry {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "openapi", schema(nullable = false))]
     pub folders: Vec<Uuid>,
+    /// 해시 사슬의 순번(계획 127-1, [`crate::audit_chain`]). 1씩 늘어난다. 사슬 전의 옛 줄은 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub seq: Option<u64>,
+    /// 앞 줄의 `hash`(사슬 첫 줄은 빈 문자열)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub prev: Option<String>,
+    /// 이 줄의 SHA-256(소문자 16진): 줄 끝의 이 칸을 뺀 바이트를 덮는다. 늘 줄의 마지막 칸이다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub hash: Option<String>,
 }
 
 /// 상태 번호와 다른 결과
@@ -161,6 +173,112 @@ pub struct AuditResponse {
     pub truncated: bool,
 }
 
+/// `GET /audit/verify`의 응답(계획 127-1): 노드마다 감사 로그 해시 사슬을 확인한 결과
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct AuditVerifyResponse {
+    /// 노드 이름 순
+    pub nodes: Vec<AuditNodeVerify>,
+}
+
+/// 노드 하나의 사슬 확인 상태
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum AuditVerifyState {
+    /// 문제가 없다.
+    Ok,
+    /// 문제가 있다(`problems`).
+    Broken,
+    /// 확인을 모르는 옛 노드
+    Unsupported,
+    /// 닿지 않거나 읽지 못했다(`error`).
+    Unreachable,
+    /// 감사 로그를 껐다.
+    Disabled,
+}
+
+/// 노드 하나의 사슬 확인 결과
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct AuditNodeVerify {
+    pub node: String,
+    pub state: AuditVerifyState,
+    /// 사슬 줄 수
+    pub entries: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub first_seq: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub last_seq: Option<u64>,
+    /// 사슬 앞의 해시 없는 옛 줄 수(업그레이드 전 기록)
+    pub unchained: u64,
+    /// 가장 오래된 줄의 앞이 회전으로 지워졌다(정상).
+    pub starts_after_rotation: bool,
+    /// 견준 닻(Raft 노드 상태 `audit`). 없으면 닻 없이 확인했다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub anchor: Option<crate::audit_chain::AuditAnchor>,
+    /// 찾은 문제(앞 50개)
+    pub problems: Vec<crate::audit_chain::ChainProblem>,
+    /// 찾은 문제의 전체 수
+    pub problem_count: u64,
+    /// `unreachable`의 까닭
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub error: Option<String>,
+}
+
+impl AuditNodeVerify {
+    /// 확인하지 못한 노드(`unsupported`·`unreachable`·`disabled`)
+    pub fn without_report(
+        node: String,
+        state: AuditVerifyState,
+        anchor: Option<crate::audit_chain::AuditAnchor>,
+        error: Option<String>,
+    ) -> Self {
+        Self::from_report(
+            node,
+            crate::audit_chain::ChainReport::default(),
+            anchor,
+            error,
+        )
+        .with_state(state)
+    }
+
+    /// 확인한 결과(문제가 있으면 `broken`)
+    pub fn from_report(
+        node: String,
+        report: crate::audit_chain::ChainReport,
+        anchor: Option<crate::audit_chain::AuditAnchor>,
+        error: Option<String>,
+    ) -> Self {
+        Self {
+            node,
+            state: if report.broken() {
+                AuditVerifyState::Broken
+            } else {
+                AuditVerifyState::Ok
+            },
+            entries: report.entries,
+            first_seq: report.first_seq,
+            last_seq: report.last_seq,
+            unchained: report.unchained,
+            starts_after_rotation: report.starts_after_rotation,
+            anchor,
+            problems: report.problems,
+            problem_count: report.problem_count,
+            error,
+        }
+    }
+
+    fn with_state(mut self, state: AuditVerifyState) -> Self {
+        self.state = state;
+        self
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -185,6 +303,9 @@ mod tests {
             outcome: None,
             task: None,
             folders: Vec::new(),
+            seq: None,
+            prev: None,
+            hash: None,
         }
     }
 

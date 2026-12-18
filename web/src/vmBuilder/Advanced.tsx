@@ -60,6 +60,11 @@ export function Advanced({
   // 기밀 VM을 고르면(계획 106 §7) GPU 청구를 비우고(함께 쓸 수 없음) 디스크 암호화를 켜 둔다(권장 — 키 공급자가 있을 때).
   // 되돌리기에 쌓는다.
   const change = (patch: Partial<VmFormValues>) => {
+    // 게스트 에이전트를 직접 고르면 cloud-init을 따라가는 기본값(계획 129)이 더는 바꾸지 않는다.
+    if ("agentInstall" in patch || "guestAgent" in patch) {
+      b.record({ ...b.s, values: { ...v, ...patch }, agentChosen: true });
+      return;
+    }
     if (!patch.confidential || v.confidential !== "") {
       b.edit(patch);
       return;

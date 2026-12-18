@@ -24,6 +24,7 @@ export const MAX_MONS = 5;
 export const INIT_STAGES = [
   "checking",
   "installing-packages",
+  "opening-firewall",
   "writing-config",
   "creating-monitor",
   "starting-monitor",

@@ -29,12 +29,13 @@ use common::{Daemon, eventually};
 use orbivisor_types::alert::{DEFAULT_RULE_LABEL, default_safety_rules};
 use orbivisor_types::node::{
     AI_ASSISTANT, AI_MCP_CLIENT, AI_MCP_SERVER, AI_OPENAI_COMPATIBLE, ALERT_SAFETY, ALERT_SILENCE,
-    API_TOKEN_POLICY, BACKUP_API, CAPACITY_FORECAST, CLUSTER_UPGRADE, CONFIDENTIAL_VM, DEPLOY_GPUS,
-    DISK_ENCRYPTION, DISK_MOVE, DPM, FEATURES, FOLDER_HOSTS, FOLDER_WORKSPACES,
-    FREE_PAGE_REPORTING, GPU, GPU_DEFAULT_POLICY, GUEST_TOOLS, HA_FLAP, HARDENED_VM,
-    HARDWARE_HEALTH, HOST_TRUST, IMAGE_LIBRARY, KERNEL_IPAM, LICENSE_KEYS, LOCKDOWN, LOGIN_POLICY,
-    METRICS_STREAM, NETWORK_ZONES, OVN_CA, PDU_POWER, POOL_IMPORT_FILES, POWER_METRICS,
-    RECOVERY_CHECK, RULE_BUILDER, SDN_BUILTIN, SHARED_DISKS, SPACES_ONLY, USAGE_ENERGY, VM_BATCH,
+    API_TOKEN_POLICY, AUDIT_CHAIN, BACKUP_API, CAPACITY_FORECAST, CEPH_LIFECYCLE, CEPH_MAINTENANCE,
+    CLUSTER_UPGRADE, CONFIDENTIAL_VM, DEPLOY_GPUS, DISK_ENCRYPTION, DISK_MOVE, DPM, FEATURES,
+    FOLDER_HOSTS, FOLDER_WORKSPACES, FREE_PAGE_REPORTING, GPU, GPU_DEFAULT_POLICY, GUEST_TOOLS,
+    HA_FLAP, HARDENED_VM, HARDWARE_HEALTH, HOST_TRUST, IMAGE_LIBRARY, KERNEL_IPAM, LICENSE_KEYS,
+    LOCKDOWN, LOGIN_POLICY, METRICS_STREAM, NETWORK_ZONES, OVN_CA, PDU_POWER, POOL_IMPORT_FILES,
+    POWER_METRICS, RECOVERY_CHECK, RULE_BUILDER, SDN_BUILTIN, SHARED_DISKS, SPACES_ONLY,
+    USAGE_ENERGY, VM_BATCH, VOLUME_WIPE,
 };
 use serde_json::Value;
 
@@ -99,6 +100,13 @@ const MIXED_CHECKED: &[&str] = &[
     AI_MCP_SERVER,
     // 계획 125-3: 바깥 MCP 서버 등록이 섞인 판에서 409
     AI_MCP_CLIENT,
+    // 계획 130-2: Ceph OSD 빼기·바꾸기, mon·mgr 빼기가 섞인 판에서 409
+    CEPH_LIFECYCLE,
+    CEPH_MAINTENANCE,
+    // 계획 127-5: 풀의 지울 때 지우기가 섞인 판에서 409
+    VOLUME_WIPE,
+    // 계획 127-1: 감사 사슬 경보 규칙이 섞인 판에서 409, 사슬 확인은 옛 노드를 `unsupported`로
+    AUDIT_CHAIN,
     // 계획 127: 비밀번호·세션 정책과 로그인 경고문 설정이 섞인 판에서 409
     LOGIN_POLICY,
 ];
@@ -674,6 +682,10 @@ async fn rolling_upgrade_from_the_previous_build() {
     let ai_openai_is_new = new.contains(&AI_OPENAI_COMPATIBLE);
     let mcp_server_is_new = new.contains(&AI_MCP_SERVER);
     let mcp_client_is_new = new.contains(&AI_MCP_CLIENT);
+    let ceph_lifecycle_is_new = new.contains(&CEPH_LIFECYCLE);
+    let ceph_maintenance_is_new = new.contains(&CEPH_MAINTENANCE);
+    let volume_wipe_is_new = new.contains(&VOLUME_WIPE);
+    let audit_chain_is_new = new.contains(&AUDIT_CHAIN);
     let login_policy_is_new = new.contains(&LOGIN_POLICY);
     let kept = snapshot(&nodes[0]).await;
     check_reads_and_writes(&nodes, "old", &kept, &token).await;
@@ -1244,6 +1256,72 @@ async fn rolling_upgrade_from_the_previous_build() {
             let body: Value = resp.json().await.unwrap_or(Value::Null);
             assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");
             assert_eq!(body["code"], "cluster_upgrading", "{step}: {body}");
+        }
+        if i + 1 < nodes.len() && ceph_lifecycle_is_new {
+            // 섞인 판: 옛 노드는 Ceph 수명 관리 Task를 풀지 못하므로 새 노드가 OSD 빼기를 409 `cluster_upgrading`으로
+            // 거절한다(계획 130-2, Ceph가 없어도 판 확인이 먼저다).
+            let (status, body) = post_api(
+                &nodes[i],
+                &token,
+                "/ceph/osds/0/remove",
+                serde_json::json!({}),
+            )
+            .await;
+            assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");
+            assert_eq!(body["code"], "cluster_upgrading", "{step}: {body}");
+        }
+        if i + 1 < nodes.len() && ceph_maintenance_is_new {
+            // 섞인 판: 옛 노드는 차례 재시작 Task를 풀지 못하므로 새 노드가 409 `cluster_upgrading`으로 거절한다(계획 130-3).
+            let (status, body) =
+                post_api(&nodes[i], &token, "/ceph/restart", serde_json::json!({})).await;
+            assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");
+            assert_eq!(body["code"], "cluster_upgrading", "{step}: {body}");
+        }
+        if i + 1 < nodes.len() && volume_wipe_is_new {
+            // 섞인 판: 옛 노드는 풀의 새 칸 `wipe_on_delete`를 풀지 못하므로 새 노드가 그 값을 409 `cluster_upgrading`으로
+            // 거절한다(계획 127-5).
+            let (status, body) = patch_api(
+                &nodes[i],
+                &token,
+                "/storage-pools/local",
+                serde_json::json!({ "wipe_on_delete": "zero" }),
+            )
+            .await;
+            assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");
+            assert_eq!(body["code"], "cluster_upgrading", "{step}: {body}");
+        }
+        if i + 1 < nodes.len() && audit_chain_is_new {
+            // 섞인 판: 옛 노드는 감사 사슬 경보 조건을 풀지 못하므로 새 노드가 그 규칙 만들기를 409 `cluster_upgrading`으로
+            // 거절하고, 사슬 확인은 아직 옛 판인 노드를 `unsupported`로 보인다(계획 127-1).
+            let (status, got) = post_api(
+                &nodes[i],
+                &token,
+                "/alert-rules",
+                serde_json::json!({"name": "audit-chain-probe",
+                    "spec": {"condition": {"kind": "audit_chain_broken"}, "severity": "critical", "targets": []}}),
+            )
+            .await;
+            assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {got}");
+            assert_eq!(got["code"], "cluster_upgrading", "{step}: {got}");
+            let resp = reqwest::Client::builder()
+                .tls_danger_accept_invalid_certs(true)
+                .build()
+                .unwrap()
+                .get(format!("{}/api/v1/audit/verify", nodes[i].server()))
+                .bearer_auth(&token)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), reqwest::StatusCode::OK, "{step}");
+            let body: Value = resp.json().await.unwrap();
+            let last = &nodes[nodes.len() - 1].name;
+            let old = body["nodes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|n| n["node"] == last.as_str())
+                .unwrap_or_else(|| panic!("{step}: {body}"));
+            assert_eq!(old["state"], "unsupported", "{step}: {body}");
         }
         if i + 1 < nodes.len() && disk_move_is_new {
             // 섞인 판: 옛 노드는 볼륨 옮기기 Task를 풀지 못하므로 새 노드가 옮기기를 409 `cluster_upgrading`으로

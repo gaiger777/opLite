@@ -30,6 +30,7 @@ async fn pool(env: &Env, name: &str, backend: PoolBackend, shared: bool) {
             backups: false,
             folder: None,
             backup_lock_days: None,
+            wipe_on_delete: Default::default(),
         },
     );
     env.cluster.create(&pool).await.unwrap();

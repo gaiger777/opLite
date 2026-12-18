@@ -76,6 +76,7 @@ async fn create_pool(env: &Env, name: &str, backups: bool) {
             backups,
             folder: None,
             backup_lock_days: None,
+            wipe_on_delete: Default::default(),
         },
     );
     env.cluster.create(&pool).await.unwrap();
@@ -664,6 +665,7 @@ async fn restore_into_a_block_pool_writes_raw_volumes() {
             backups: false,
             folder: None,
             backup_lock_days: None,
+            wipe_on_delete: Default::default(),
         },
     );
     env.cluster.create(&thin).await.unwrap();

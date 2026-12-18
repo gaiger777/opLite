@@ -290,6 +290,11 @@ pub struct NodeStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub data_format: Option<u32>,
+    /// 감사 로그 해시 사슬의 닻(계획 127-1): 이 노드가 1분마다(바뀌었을 때만) 사슬 머리와 지난 확인 결과를 쓴다. 모든 노드가
+    /// `audit-chain`을 알릴 때만 쓴다. 없으면(옛 노드·감사 로그 꺼짐·위트니스) 닻이 없다. 옛 노드는 무시한다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub audit: Option<crate::audit_chain::AuditAnchor>,
 }
 
 /// 불안정 표시(`NodeStatus.unstable`, 계획 117 §b)
@@ -985,6 +990,10 @@ pub const FEATURES: &[&str] = &[
     AI_OPENAI_COMPATIBLE,
     AI_MCP_SERVER,
     AI_MCP_CLIENT,
+    CEPH_LIFECYCLE,
+    CEPH_MAINTENANCE,
+    VOLUME_WIPE,
+    AUDIT_CHAIN,
     LOGIN_POLICY,
 ];
 
@@ -1265,6 +1274,20 @@ pub const AI_MCP_SERVER: &str = "ai-mcp-server";
 /// 도우미의 바깥 MCP 서버(계획 125-3): 설정 `mcp_servers`·`mcp_secrets`와 노드 사이 `AiOp::McpTest`. 옛 노드는 새 칸을 풀지
 /// 못하므로 모든 노드가 알릴 때만 등록한다(409 `cluster_upgrading`).
 pub const AI_MCP_CLIENT: &str = "ai-mcp-client";
+/// Ceph 수명 관리(계획 130-2): Task `ceph-osd-remove`·`ceph-osd-replace`·`ceph-mon-remove`·`ceph-mgr-remove`와 노드 사이 RPC
+/// `CephAdmin`. 옛 노드는 그 Task와 RPC를 모르므로 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
+pub const CEPH_LIFECYCLE: &str = "ceph-lifecycle";
+/// Ceph 유지보수 연동·차례 재시작(계획 130-3): Task `ceph-rolling-restart`·`ceph-node-restart`, `Ceph` 상태 `noout`, 관리 일
+/// `osd-ok-to-stop`·`mon-ok-to-stop`. 옛 노드는 그 Task를 풀지 못하고 `noout`을 버리므로 모든 노드가 알릴 때만 Task를 만들고
+/// noout을 맞추고 유지보수 전 Ceph 확인을 한다.
+pub const CEPH_MAINTENANCE: &str = "ceph-maintenance";
+/// 볼륨을 지울 때 남은 데이터 지우기(계획 127-5): 풀 `wipe_on_delete`. 옛 노드는 풀의 새 칸을 풀지 못하므로 `none`이 아닌 값은
+/// 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
+pub const VOLUME_WIPE: &str = "volume-wipe";
+/// 감사 로그 해시 사슬의 확인(계획 127-1): 노드 사이 RPC `VerifyAudit`, 노드 상태 `audit`(닻), 경보 조건 `audit_chain_broken`.
+/// 옛 노드는 새 RPC·칸·조건을 모르므로 확인은 그 노드를 `unsupported`로 보이고, 닻·조건은 모든 노드가 알릴 때만 쓴다. 사슬
+/// 쓰기 자체는 노드 로컬이라 기능과 상관없이 늘 한다.
+pub const AUDIT_CHAIN: &str = "audit-chain";
 
 /// S3 저장소의 시점 되돌리기(계획 78 §4.2): Task `backup-store-recover`, 저장소 `protection`·`last_recover`. 옛 노드는
 /// 그 Task를 풀지 못하고 새 칸을 버리므로 모든 노드가 알릴 때만 Task를 만들고 칸을 쓴다(계획 78-3에서 알린다).
@@ -2101,6 +2124,10 @@ mod tests {
                 "ai-openai-compatible",
                 "ai-mcp-server",
                 "ai-mcp-client",
+                "ceph-lifecycle",
+                "ceph-maintenance",
+                "volume-wipe",
+                "audit-chain",
                 "login-policy",
             ])
         );
@@ -2427,6 +2454,47 @@ mod tests {
                 .windows(3)
                 .any(|w| w == [AI_OPENAI_COMPATIBLE, AI_MCP_SERVER, AI_MCP_CLIENT])
         );
+    }
+
+    /// 계획 130: Ceph 수명 관리는 `FEATURES`에 알린다.
+    #[test]
+    fn ceph_lifecycle_feature() {
+        assert_eq!(CEPH_LIFECYCLE, "ceph-lifecycle");
+        assert!(FEATURES.contains(&CEPH_LIFECYCLE));
+        assert!(FEATURES.contains(&CEPH_MAINTENANCE));
+    }
+
+    /// 계획 127-5: 지울 때 지우기는 `FEATURES`에 알린다.
+    #[test]
+    fn volume_wipe_feature() {
+        assert_eq!(VOLUME_WIPE, "volume-wipe");
+        assert!(FEATURES.contains(&VOLUME_WIPE));
+    }
+
+    /// 계획 127-1: 감사 사슬 확인은 `FEATURES`에 알리고, 닻이 없으면 옛 노드 상태 그대로다.
+    #[test]
+    fn audit_chain_feature_and_anchor() {
+        assert_eq!(AUDIT_CHAIN, "audit-chain");
+        assert!(FEATURES.contains(&AUDIT_CHAIN));
+        let json = serde_json::to_value(NodeStatus::default()).unwrap();
+        assert!(json.get("audit").is_none(), "{json}");
+        let status = NodeStatus {
+            audit: Some(crate::audit_chain::AuditAnchor {
+                seq: 9,
+                hash: "ab".into(),
+                oldest_seq: Some(4),
+                at: 1,
+                checked_at: 2,
+                broken: None,
+            }),
+            ..Default::default()
+        };
+        let json = serde_json::to_value(&status).unwrap();
+        assert_eq!(
+            json["audit"],
+            serde_json::json!({"seq": 9, "hash": "ab", "oldest_seq": 4, "at": 1, "checked_at": 2})
+        );
+        assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
     }
 
     /// 계획 127: 로그인 정책(비밀번호·세션·경고문)은 `FEATURES`에 알린다.

@@ -26,9 +26,10 @@ use tonic::{Request, Response, Status, Streaming};
 use uuid::Uuid;
 
 use crate::alerts::AlertsSource;
-use crate::audit::{AuditReply, AuditSource};
+use crate::audit::{AuditReply, AuditSource, AuditVerifyRequest};
 use crate::ceph::{
-    CephSource, CephStatusReply, CephStatusRequest, NodeDisksReply, NodeDisksRequest,
+    CephAdminRequest, CephSource, CephStatusReply, CephStatusRequest, NodeDisksReply,
+    NodeDisksRequest,
 };
 use crate::fence::{FenceSource, FenceStatusReply, FenceStatusRequest};
 use crate::file_restore::{
@@ -518,6 +519,27 @@ impl Peer for PeerService {
         Ok(Response::new(AuditReply { entries }))
     }
 
+    async fn verify_audit(
+        &self,
+        req: Request<AuditVerifyRequest>,
+    ) -> Result<Response<orbivisor_types::audit_chain::ChainReport>, Status> {
+        self.authorize(&req)?;
+        let source = self
+            .audit
+            .clone()
+            .ok_or_else(|| Status::unimplemented("this node does not keep an audit log"))?;
+        if !source.enabled() {
+            return Err(Status::failed_precondition("audit log disabled"));
+        }
+        let anchor = req.into_inner().anchor;
+        let report = self
+            .offload(async move { source.verify(anchor).await })
+            .await?
+            .ok_or_else(|| Status::unimplemented("this node cannot verify its audit log"))?
+            .map_err(Status::internal)?;
+        Ok(Response::new(report))
+    }
+
     async fn read_alerts(
         &self,
         req: Request<AlertsQuery>,
@@ -662,6 +684,27 @@ impl Peer for PeerService {
             .await?
             .map_err(Status::failed_precondition)?;
         Ok(Response::new(CephStatusReply { report }))
+    }
+
+    async fn ceph_admin(
+        &self,
+        req: Request<CephAdminRequest>,
+    ) -> Result<Response<orbivisor_types::ceph::CephAdminReply>, Status> {
+        let caller = self.authorize(&req)?;
+        let source = self.ceph()?;
+        let op = req.into_inner().op;
+        tracing::info!(?caller, ?op, "Ceph admin operation asked by another node");
+        let reply = self
+            .offload(async move { source.admin(op).await })
+            .await?
+            .map_err(|e| {
+                if e == "unimplemented" {
+                    Status::unimplemented("this node does not run Ceph admin operations")
+                } else {
+                    Status::failed_precondition(e)
+                }
+            })?;
+        Ok(Response::new(reply))
     }
 
     async fn read_topology(

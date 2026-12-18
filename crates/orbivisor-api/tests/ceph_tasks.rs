@@ -15,7 +15,7 @@ use orbivisor_driver::ceph::{
     CONF_MARK, CephHost, CephOptions, CephPaths, CmdOutput, DAEMON_PACKAGES, FakeRunner,
 };
 use orbivisor_types::ceph::{
-    CEPH_NAME, CephKeys, CephMon, CephPending, CephPhase, CephSpec, CephStatus,
+    CEPH_NAME, CephKeys, CephMon, CephNoout, CephPending, CephPhase, CephSpec, CephStatus,
 };
 use orbivisor_types::node::{NodeSpec, NodeStatus};
 use orbivisor_types::resource::{Kind, Resource};
@@ -78,6 +78,7 @@ impl Host {
             var_lib_ceph: root.join("var/lib/ceph"),
             client_dir: root.join("etc/orbivisor/ceph"),
             by_id: root.join("dev/disk/by-id"),
+            yum_repos: root.join("etc/yum.repos.d"),
         };
         let options = CephOptions {
             wait_step: Duration::from_millis(5),
@@ -245,6 +246,7 @@ async fn init_bootstraps_a_monitor_and_a_manager() {
         [
             "checking",
             "installing-packages",
+            "opening-firewall",
             "writing-config",
             "creating-monitor",
             "starting-monitor",
@@ -272,6 +274,8 @@ async fn init_bootstraps_a_monitor_and_a_manager() {
         [
             "dpkg-query -W -f",
             "ceph --version",
+            // firewalld가 돌지 않는다(가짜 실행기의 빈 답).
+            "firewall-cmd --state",
             "monmaptool --create --addv",
             "chown -R ceph:ceph",
             "ceph-mon --mkfs -i",
@@ -287,8 +291,8 @@ async fn init_bootstraps_a_monitor_and_a_manager() {
             "ceph --connect-timeout 10",
         ]
     );
-    assert!(h.fake.calls()[9].contains("auth get-or-create mgr.node1"));
-    assert!(h.fake.calls()[14].contains("mgr stat"));
+    assert!(h.fake.calls()[10].contains("auth get-or-create mgr.node1"));
+    assert!(h.fake.calls()[15].contains("mgr stat"));
 
     let addrv = "[v2:127.0.0.1:3300,v1:127.0.0.1:6789]";
     assert_eq!(
@@ -959,4 +963,225 @@ async fn a_finished_task_releases_its_pending_slot() {
     let task = c.run(TaskOp::CephMgrAdd, id).await;
     assert_eq!(state(&task), "failed", "{task}");
     assert_eq!(c.ceph().pending.map(|p| p.task), Some(other));
+}
+
+/// 계획 130-2 OSD 빼기: out → `safe-to-destroy`가 될 때까지 기다림 → 유닛 멈춤 → purge → (zap) 그 OSD의 LV 지우기.
+/// 이 노드에 OSD가 남지 않으면 `osd_nodes`에서 뺀다. 이 노드가 mon이라 관리 일은 직접 한다.
+#[tokio::test]
+async fn removing_an_osd() {
+    let c = Ceph::start().await;
+    let h = &c.host;
+    let volumes =
+        std::fs::read("../orbivisor-driver/src/ceph/fixtures/ceph-volume-list.json").unwrap();
+    h.fake.reply(
+        "ceph --connect-timeout 10 osd safe-to-destroy 0",
+        CmdOutput::fail(
+            16,
+            "Error EBUSY: OSD(s) 0 have 3 pgs currently mapped to them.\n",
+        ),
+    );
+    h.fake.reply_seq(
+        "ceph-volume lvm list --format json",
+        vec![CmdOutput::ok(volumes), CmdOutput::ok("{}")],
+    );
+    let mut ready = c.ready();
+    ready.mons = vec![mon(c.env.node, "node1", "127.0.0.1")];
+    ready.osd_nodes = vec![c.env.node];
+    let id = c.create(ready).await;
+    let created = Instant::now();
+    let run = c.run(TaskOp::CephOsdRemove { id: 0, zap: true }, id);
+    // 데이터가 옮겨지는 동안 기다린다.
+    let wait = async {
+        while h.count("ceph --connect-timeout 10 osd safe-to-destroy 0") < 2 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert_eq!(h.count("systemctl disable --now ceph-osd@0"), 0);
+        h.fake.reply(
+            "ceph --connect-timeout 10 osd safe-to-destroy 0",
+            CmdOutput::ok("OSD(s) 0 are safe to destroy without reducing data durability.\n"),
+        );
+    };
+    let (task, ()) = tokio::join!(run, wait);
+    assert_eq!(state(&task), "succeeded", "{task}");
+    assert!(created.elapsed() < WAIT);
+    let calls: Vec<String> = h
+        .fake
+        .calls()
+        .into_iter()
+        .filter(|c| {
+            c.starts_with("ceph --connect-timeout 10 osd")
+                || c.starts_with("systemctl")
+                || c.starts_with("ceph-volume lvm zap")
+        })
+        .collect();
+    let mut want = vec!["ceph --connect-timeout 10 osd out 0".to_string()];
+    let checks = calls
+        .iter()
+        .filter(|c| c.contains("safe-to-destroy"))
+        .count();
+    want.extend((0..checks).map(|_| "ceph --connect-timeout 10 osd safe-to-destroy 0".to_string()));
+    want.extend([
+        "systemctl disable --now ceph-osd@0".to_string(),
+        "ceph --connect-timeout 10 osd purge 0 --yes-i-really-mean-it".to_string(),
+        "ceph-volume lvm zap --destroy --osd-id 0 --osd-fsid 0851efa7-c274-4d7d-a734-b3a881914253"
+            .to_string(),
+    ]);
+    assert_eq!(calls, want);
+    assert!(c.ceph().osd_nodes.is_empty());
+
+    // 다시 해도(이미 없는 OSD) 성공한다.
+    h.fake.reply(
+        "ceph --connect-timeout 10 osd out 0",
+        CmdOutput::fail(2, "Error ENOENT: osd.0 does not exist\n"),
+    );
+    h.fake.reply(
+        "ceph --connect-timeout 10 osd purge 0",
+        CmdOutput::fail(2, "Error ENOENT: osd.0 does not exist\n"),
+    );
+    let task = c.run(TaskOp::CephOsdRemove { id: 0, zap: true }, id).await;
+    assert_eq!(state(&task), "succeeded", "{task}");
+}
+
+/// 계획 130-2 mon·mgr 빼기: mon은 `ok-to-rm`을 보고 monmap과 Raft에서 뺀 뒤 유닛을 멈추고 저장소를 옮긴다. mgr은 유닛을
+/// 멈추고 키를 지우고 Raft에서 뺀다. 둘 다 빠지면 admin 키링을 지운다. `ok-to-rm`이 거절하면 아무것도 바꾸지 않는다.
+#[tokio::test]
+async fn removing_a_monitor_and_a_manager() {
+    let c = Ceph::start().await;
+    let h = &c.host;
+    let me = c.env.node;
+    let mut ready = c.ready();
+    ready.mons.push(mon(me, "node1", "127.0.0.1"));
+    ready.mgrs.push(me);
+    let id = c.create(ready).await;
+    std::fs::create_dir_all(h.path("var/lib/ceph/mon/ceph-node1")).unwrap();
+    std::fs::create_dir_all(h.path("etc/ceph")).unwrap();
+    std::fs::write(h.path("etc/ceph/ceph.client.admin.keyring"), "x").unwrap();
+
+    h.fake.reply(
+        "ceph --connect-timeout 10 mon ok-to-rm node1",
+        CmdOutput::fail(16, "Error EBUSY: removing mon.node1 would break quorum\n"),
+    );
+    let task = c.run(TaskOp::CephMonRemove, id).await;
+    assert_eq!(
+        error(&task),
+        "cannot remove monitor node1: removing mon.node1 would break quorum"
+    );
+    assert_eq!(c.ceph().mons.len(), 2);
+    assert_eq!(h.count("ceph --connect-timeout 10 mon remove"), 0);
+
+    h.fake.reply(
+        "ceph --connect-timeout 10 mon ok-to-rm node1",
+        CmdOutput::ok("quorum should be preserved\n"),
+    );
+    let task = c.run(TaskOp::CephMonRemove, id).await;
+    assert_eq!(state(&task), "succeeded", "{task}");
+    assert_eq!(h.count("ceph --connect-timeout 10 mon remove node1"), 1);
+    assert_eq!(h.count("systemctl disable --now ceph-mon@node1"), 1);
+    assert!(!c.ceph().mons.iter().any(|m| m.node == me));
+    assert!(!h.path("var/lib/ceph/mon/ceph-node1").exists());
+    // mgr이 남아 admin 키링은 그대로다.
+    assert!(h.path("etc/ceph/ceph.client.admin.keyring").exists());
+
+    let task = c.run(TaskOp::CephMgrRemove, id).await;
+    assert_eq!(state(&task), "succeeded", "{task}");
+    assert_eq!(h.count("systemctl disable --now ceph-mgr@node1"), 1);
+    assert_eq!(h.count("ceph --connect-timeout 10 auth del mgr.node1"), 1);
+    assert_eq!(c.ceph().mgrs, vec![Uuid::nil()]);
+    assert!(!h.path("etc/ceph/ceph.client.admin.keyring").exists());
+}
+
+/// 계획 130-3 차례 재시작(이 노드 하나가 mon·mgr·OSD 노드): 꾸러미를 한 번 올리고 mon → mgr → (noout 걸고) OSD 차례로 다시
+/// 켜고 noout을 푼다. 유지보수로 Orbivisor가 건 noout은 풀지 않는다. 끝나면 판을 적는다.
+#[tokio::test]
+async fn rolling_restart_goes_daemon_by_daemon() {
+    let c = Ceph::start().await;
+    let h = &c.host;
+    let me = c.env.node;
+    let fixture = |name: &str| {
+        std::fs::read(format!("../orbivisor-driver/src/ceph/fixtures/{name}")).unwrap()
+    };
+    for (cmd, file) in [
+        ("status", "status-ok.json"),
+        ("mgr dump", "mgr-dump.json"),
+        ("osd tree", "osd-tree.json"),
+        ("osd df", "osd-df.json"),
+        ("df", "df.json"),
+        ("osd metadata", "osd-metadata.json"),
+        ("osd pool ls detail", "pool-ls-detail.json"),
+    ] {
+        h.fake.reply(
+            &format!("ceph --connect-timeout 10 {cmd}"),
+            CmdOutput::ok(fixture(file)),
+        );
+    }
+    h.fake.reply(
+        "ceph --connect-timeout 10 quorum_status",
+        CmdOutput::ok(
+            r#"{"quorum_names":["node1"],"monmap":{"mons":[{"name":"node1","public_addrs":{"addrvec":[{"type":"v2","addr":"127.0.0.1:3300"}]}}]}}"#,
+        ),
+    );
+    h.fake.reply(
+        "ceph-volume lvm list --format json",
+        CmdOutput::ok(fixture("ceph-volume-list.json")),
+    );
+    h.fake.reply(
+        &format!(
+            "ceph --conf {} --id orbivisor --connect-timeout 10 osd tree",
+            h.path("etc/orbivisor/ceph/ceph.conf").display()
+        ),
+        CmdOutput::ok(OSD_TREE),
+    );
+    h.fake.reply(
+        "ceph --version",
+        CmdOutput::ok("ceph version 19.2.7 (0000) squid (stable)\n"),
+    );
+    let mut ready = c.ready();
+    ready.mons = vec![mon(me, "node1", "127.0.0.1")];
+    ready.mgrs = vec![me];
+    ready.osd_nodes = vec![me];
+    let id = c.create(ready.clone()).await;
+    let task = c
+        .run(TaskOp::CephRollingRestart { upgrade: true }, id)
+        .await;
+    assert_eq!(state(&task), "succeeded", "{task}");
+    let steps = |calls: Vec<String>| -> Vec<String> {
+        calls
+            .into_iter()
+            .filter(|c| {
+                c.starts_with("systemctl restart")
+                    || c.contains("noout")
+                    || c.starts_with("apt-get install")
+            })
+            .collect()
+    };
+    assert_eq!(
+        steps(h.fake.calls()),
+        [
+            "apt-get install -y -q --only-upgrade ceph-mon ceph-mgr ceph-osd ceph-volume ceph-common",
+            "systemctl restart ceph-mon@node1",
+            "systemctl restart ceph-mgr@node1",
+            "ceph --connect-timeout 10 osd set-group noout node1",
+            "systemctl restart ceph-osd@0",
+            "ceph --connect-timeout 10 osd unset-group noout node1",
+        ]
+    );
+    assert_eq!(c.ceph().release.as_deref(), Some("19.2.7 squid"));
+
+    // 유지보수로 건 noout은 그대로 둔다.
+    let mut kept = ready;
+    kept.noout = vec![CephNoout {
+        node: me,
+        host: "node1".into(),
+    }];
+    let before = h.count("ceph --connect-timeout 10 osd unset-group");
+    c.env
+        .cluster
+        .update_status::<CephSpec>(id, &kept)
+        .await
+        .unwrap();
+    let task = c
+        .run(TaskOp::CephRollingRestart { upgrade: false }, id)
+        .await;
+    assert_eq!(state(&task), "succeeded", "{task}");
+    assert_eq!(h.count("ceph --connect-timeout 10 osd unset-group"), before);
 }

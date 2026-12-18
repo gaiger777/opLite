@@ -56,6 +56,25 @@ export const L40S: GpuDevice = {
   ],
 };
 
+/** 계획 126: xe에 묶인 Intel Flex 170 — VF 몫 형식(노드가 1·2·4·8·16을 냄) */
+export const FLEX: GpuDevice = {
+  address: "0000:4d:00.0",
+  vendor_id: "8086",
+  device_id: "56c0",
+  vendor: "intel",
+  model: "Intel Data Center GPU Flex 170",
+  isolation: { state: "isolated" },
+  driver: "xe",
+  vfs: { total: 31, enabled: 4 },
+  vgpu_types: [1, 2, 4, 8, 16].map((n) => ({
+    id: `sriov-${n}`,
+    name: `FLEX170-${n}`,
+    framebuffer_mib: 16384 / n,
+    max_instances: n,
+    vfs: n,
+  })),
+};
+
 const HOST: NodeGpus = {
   iommu: { enabled: true, interrupt_remapping: true },
   vfio: true,

@@ -507,3 +507,56 @@ it("does not add a sixth monitor", async () => {
   expect(await screen.findByText(/already has 5 monitors/)).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /^Create ↵/ })).not.toBeInTheDocument();
 });
+
+it("removes an OSD only after its name is typed and blocks hosts that are not nodes", async () => {
+  mockLists({ node: [NODE] });
+  const osds = CEPH_STATUS.osds.map((o) => (o.host === "node-a" ? { ...o, node: "node-a" } : o));
+  ceph(CEPH, { ...CEPH_STATUS, osds });
+  const sent: unknown[] = [];
+  server.use(
+    http.post(apiUrl("/ceph/osds/:id/remove"), async ({ request, params }) => {
+      sent.push([params.id, await request.json()]);
+      return HttpResponse.json(task("t-rm", "ceph-osd-remove", "c1"), { status: 202 });
+    }),
+  );
+  renderPage(<CephPage />);
+  const user = userEvent.setup();
+  const table = await screen.findByRole("table", { name: /^OSDs:/ });
+  // node-b는 Orbivisor 노드로 찾지 못한 호스트다.
+  await user.click(within(table).getByRole("button", { name: "Actions for osd.2" }));
+  expect(await screen.findByRole("menuitem", { name: /^Remove/ })).toHaveAttribute(
+    "aria-disabled",
+    "true",
+  );
+  await user.keyboard("{Escape}");
+  await user.click(within(table).getByRole("button", { name: "Actions for osd.0" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Remove" }));
+  const dialog = await screen.findByRole("alertdialog", { name: "Remove osd.0" });
+  const confirm = within(dialog).getByRole("button", { name: "Remove" });
+  expect(confirm).toBeDisabled();
+  await user.type(within(dialog).getByRole("textbox"), "osd.0");
+  await user.click(within(dialog).getByRole("checkbox", { name: /Wipe the disk/ }));
+  await user.click(confirm);
+  await waitFor(() => expect(sent).toEqual([["0", { zap: true }]]));
+});
+
+it("restarts the daemons one node at a time from the title row and can upgrade first", async () => {
+  mockLists({ node: [NODE] });
+  ceph(CEPH, CEPH_STATUS);
+  const sent: unknown[] = [];
+  server.use(
+    http.post(apiUrl("/ceph/restart"), async ({ request }) => {
+      sent.push(await request.json());
+      return HttpResponse.json(task("t-rr", "ceph-rolling-restart", "c1"), { status: 202 });
+    }),
+  );
+  renderPage(<CephPage />);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Rolling restart" }));
+  const dialog = await screen.findByRole("alertdialog", {
+    name: "Restart the Ceph daemons one node at a time?",
+  });
+  await user.click(within(dialog).getByRole("checkbox", { name: /Also upgrade the packages/ }));
+  await user.click(within(dialog).getByRole("button", { name: "Upgrade and restart" }));
+  await waitFor(() => expect(sent).toEqual([{ upgrade: true }]));
+});

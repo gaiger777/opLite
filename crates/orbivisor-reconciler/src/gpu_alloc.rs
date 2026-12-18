@@ -17,8 +17,8 @@ use orbivisor_driver::Hypervisor;
 use orbivisor_driver::gpu::SysWrite;
 use orbivisor_driver::gpu::vgpu;
 use orbivisor_types::gpu::{
-    GpuAssignment, GpuHost, GpuMode, GpuPool, GpuPoolSpec, GroupNode, NodeGroupSpec, VgpuMode,
-    gpu_fits, members,
+    GpuAssignment, GpuHost, GpuMode, GpuPool, GpuPoolSpec, GpuVendor, GroupNode, NodeGroupSpec,
+    VgpuMode, gpu_fits, members,
 };
 use orbivisor_types::node::NodeSpec;
 use orbivisor_types::runtime::{GpuSource, RuntimeGpu};
@@ -150,10 +150,28 @@ impl GpuAllocator {
             }
         };
         let vendor_vfio = gpus.nvidia.as_ref().and_then(|n| n.mode) == Some(VgpuMode::VendorVfio);
+        let nvidia = |address: &str| {
+            gpus.device(address)
+                .is_some_and(|d| d.vendor == GpuVendor::Nvidia)
+        };
+        // AMD·Intel SR-IOV 몫 형식의 VF 수(계획 126)
+        let share = |address: &str, type_id: &str| {
+            gpus.device(address)?
+                .vgpu_types
+                .iter()
+                .find(|t| t.id == type_id)?
+                .vfs
+        };
         // 다른 VM이 쓰는(또는 이번에 고른) VF
+        // (passthrough로 VF를 통째로 쓰는 할당의 주소도 — 계획 126 VF 수 바꾸기가 그 VF를 없애지 않게)
         let mut used_vfs: BTreeSet<String> = all
             .iter()
             .filter_map(|a| a.vgpu.as_ref()?.vf.clone())
+            .chain(
+                all.iter()
+                    .filter(|a| a.vgpu.is_none())
+                    .map(|a| a.address.clone()),
+            )
             .collect();
         let mut claim = GpuClaim::default();
         for (k, pick) in picks.iter().enumerate() {
@@ -165,7 +183,21 @@ impl GpuAllocator {
                 .map(|p| p.spec.mode);
             let made = match (mode, &pick.vgpu_type) {
                 (Some(GpuMode::Passthrough), _) => self.passthrough(gpus, &pick.address, display),
-                (_, Some(type_id)) if vendor_vfio => self
+                (_, Some(type_id)) if share(&pick.address, type_id).is_some() => {
+                    let count = share(&pick.address, type_id).unwrap_or_default();
+                    // 노드 설정이 뺀 VF는 쓰는 것으로 센다(주지도, VF 수를 바꿔 없애지도 않음).
+                    let mut taken = used_vfs.clone();
+                    taken.extend(exclude.iter().cloned());
+                    self.share_vf(gpus, &pick.address, count, &taken, display)
+                        .map(|(dev, vf, writes)| {
+                            used_vfs.insert(vf.clone());
+                            if let Some(v) = &mut a.vgpu {
+                                v.vf = Some(vf);
+                            }
+                            (dev, writes)
+                        })
+                }
+                (_, Some(type_id)) if vendor_vfio && nvidia(&pick.address) => self
                     .vendor_vf(gpus, &pick.address, type_id, &used_vfs, display)
                     .map(|(dev, vf, writes)| {
                         used_vfs.insert(vf.clone());
@@ -296,6 +328,72 @@ impl GpuAllocator {
                 bar_bytes: vgpu::bar_bytes(&self.root, vf),
             },
             vf.to_string(),
+            writes,
+        ))
+    }
+
+    /// AMD·Intel SR-IOV vGPU(계획 126): PF `pf`의 VF 수가 `count`가 아니면(GPU가 비었을 때만 — 자리 셈이 다른 형식이 있는
+    /// GPU를 고르지 않음) 바꾸고, 안 쓰는 VF 하나를 vfio-pci에 묶어 통째로 준다. AMD GIM은 VF 수를 바꾸지 못한다.
+    fn share_vf(
+        &self,
+        gpus: &orbivisor_types::gpu::NodeGpus,
+        pf: &str,
+        count: u16,
+        used: &BTreeSet<String>,
+        display: bool,
+    ) -> Result<(RuntimeGpu, String, Vec<SysWrite>), CpuRefusal> {
+        let mut writes = Vec::new();
+        let now = vgpu::numvfs(&self.root, pf);
+        if now != count {
+            let busy = vgpu::virtfns(&self.root, pf)
+                .iter()
+                .filter(|v| used.contains(*v))
+                .count();
+            if busy > 0 {
+                return Err(CpuRefusal::Cannot(format!(
+                    "GPU {pf} has {busy} of {now} VFs in use; it changes to {count} VFs when it is free"
+                )));
+            }
+            if gpus.device(pf).and_then(|d| d.driver.as_deref()) == Some("gim") {
+                return Err(CpuRefusal::Cannot(format!(
+                    "AMD GIM set {now} VFs on GPU {pf}; this profile needs {count} (change vf_num or the amd-smi partition)"
+                )));
+            }
+            writes = vgpu::set_share_vfs(&self.root, pf, count).map_err(|e| {
+                CpuRefusal::Cannot(format!("cannot enable {count} VFs on GPU {pf}: {e}"))
+            })?;
+        }
+        let vf = vgpu::virtfns(&self.root, pf)
+            .into_iter()
+            .take(usize::from(count))
+            .find(|v| !used.contains(v))
+            .ok_or_else(|| CpuRefusal::Cannot(format!("GPU {pf} has no free VF")))?;
+        if !vgpu::has_iommu_group(&self.root, &vf) {
+            return Err(CpuRefusal::Cannot(format!(
+                "VF {vf} of GPU {pf} has no IOMMU group (IOMMU off)"
+            )));
+        }
+        // 노드가 알린 VF가 그룹을 다른 장치와 나누면 주지 않는다(passthrough와 같은 규칙).
+        if let Some(orbivisor_types::gpu::GpuIsolation::Shared { others }) =
+            gpus.device(&vf).map(|d| &d.isolation)
+        {
+            return Err(CpuRefusal::Cannot(format!(
+                "VF {vf} of GPU {pf} shares its IOMMU group with {}",
+                others.join(", ")
+            )));
+        }
+        writes
+            .extend(vgpu::bind_vf(&self.root, &vf).map_err(|e| {
+                CpuRefusal::Cannot(format!("cannot bind VF {vf} to vfio-pci: {e}"))
+            })?);
+        Ok((
+            RuntimeGpu {
+                source: GpuSource::Pci(vf.clone()),
+                functions: Vec::new(),
+                display,
+                bar_bytes: vgpu::bar_bytes(&self.root, &vf),
+            },
+            vf,
             writes,
         ))
     }

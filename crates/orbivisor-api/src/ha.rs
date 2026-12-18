@@ -2954,6 +2954,7 @@ mod tests {
                 backups: false,
                 folder: None,
                 backup_lock_days: None,
+                wipe_on_delete: Default::default(),
             },
         );
         let mut root: orbivisor_types::storage::Volume = Resource::new(

@@ -4,11 +4,13 @@
 //! 항목은 미들웨어 [`layer`]가 바꾸는 요청마다 만든다. 인증 추출기와 핸들러는 요청의
 //! [`AuditSlot`]에 주체와 짧은 설명을 남긴다. `GET /api/v1/audit`는 모든 노드의 감사 로그를
 //! 노드 사이 RPC(`ReadAudit`)로 읽어 합친다.
+//! 줄마다 해시 사슬(`seq`·`prev`·`hash`, 계획 127-1 — [`orbivisor_types::audit_chain`])을 둬 고치거나 지운 줄이 드러난다.
+//! `GET /api/v1/audit/verify`는 모든 노드의 사슬을 노드 사이 RPC(`VerifyAudit`)로 확인한다.
 
 use std::collections::HashSet;
 use std::convert::Infallible;
 use std::fs::{File, OpenOptions};
-use std::io::{self, Write};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -25,10 +27,12 @@ use axum::middleware::Next;
 use axum::response::Response;
 use orbivisor_cluster::ChangeContext;
 use orbivisor_cluster::types::NodeId;
-use orbivisor_peer::AuditSource;
+use orbivisor_peer::{AuditSource, AuditVerifyOutcome};
 use orbivisor_types::audit::{
-    AuditAuth, AuditEntry, AuditOutcome, AuditQuery, AuditResponse, AuditTarget,
+    AuditAuth, AuditEntry, AuditNodeVerify, AuditOutcome, AuditQuery, AuditResponse, AuditTarget,
+    AuditVerifyResponse, AuditVerifyState,
 };
+use orbivisor_types::audit_chain::{self, AuditAnchor, ChainLine, ChainReport};
 use orbivisor_types::history::{Actor, ActorAuth, ChangeMeta, ChangeSource, clean_reason};
 use orbivisor_types::node::NodeSpec;
 use serde::Deserialize;
@@ -61,6 +65,10 @@ const PEER_READ_TIMEOUT: Duration = Duration::from_secs(5);
 /// 읽기 API의 기본 범위(`until`부터 거슬러)
 const DEFAULT_RANGE_MS: u64 = 24 * 60 * 60 * 1000;
 const DEFAULT_LIMIT: u32 = 200;
+/// 다른 노드의 사슬 확인을 기다리는 최대 시간(모든 파일을 읽는다)
+const PEER_VERIFY_TIMEOUT: Duration = Duration::from_secs(60);
+/// 열 때 마지막 사슬 줄을 찾으려고 읽는 파일 끝의 크기
+const RESUME_TAIL_BYTES: u64 = 1 << 20;
 
 /// 감사 로그 설정
 #[derive(Debug, Clone)]
@@ -90,7 +98,22 @@ struct Inner {
     unauthenticated: Arc<std::sync::Mutex<Unauthenticated>>,
     /// 쓰기 스레드가 끝난 뒤의 기록을 이미 경고했다.
     stopped: std::sync::atomic::AtomicBool,
+    /// 디스크에 쓰고 fsync한 마지막 사슬 줄 — 노드가 닻으로 Raft에 쓴다.
+    head: Head,
+    /// 사슬 확인은 한 번에 하나만(모든 파일을 읽으므로 API·노드 사이 RPC·닻이 겹쳐 디스크를 붙잡지 않게)
+    verifying: tokio::sync::Mutex<()>,
 }
+
+/// 디스크에 쓰고 fsync한 마지막 사슬 줄과 그때 남은 가장 오래된 사슬 줄
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChainHead {
+    pub seq: u64,
+    pub hash: String,
+    /// 남은 파일의 첫 사슬 줄 `seq`(쓰기 스레드가 회전 때 센다 — 바깥에서 파일을 고쳐도 바뀌지 않는다)
+    pub oldest: u64,
+}
+
+type Head = Arc<Mutex<Option<ChainHead>>>;
 
 enum Msg {
     Entry(Box<AuditEntry>),
@@ -122,6 +145,7 @@ impl AuditLog {
         // 이미 있던 디렉터리도 0700으로 맞춘다.
         std::fs::set_permissions(&config.dir, std::fs::Permissions::from_mode(0o700))?;
         let writer = Writer::open(&config)?;
+        let head = writer.head.clone();
         let (tx, rx) = sync_channel(capacity);
         let dropped = Arc::new(AtomicU64::new(0));
         let counter = dropped.clone();
@@ -144,8 +168,43 @@ impl AuditLog {
                 dropped,
                 unauthenticated,
                 stopped: Default::default(),
+                head,
+                verifying: Default::default(),
             }),
         })
+    }
+
+    /// 디스크에 쓰고 fsync한 마지막 사슬 줄. 꺼져 있거나 아직 없으면 None
+    pub fn head(&self) -> Option<ChainHead> {
+        self.inner.as_ref()?.head.lock().unwrap().clone()
+    }
+
+    /// 이 노드의 감사 로그 해시 사슬을 확인한다(계획 127-1). `anchor`가 있으면 로그가 그 줄을 같은 해시로 담는지도 본다.
+    /// 읽는 사이에 회전하면 줄이 빠져 보일 수 있어, 문제가 있으면 한 번 더 읽어 그 결과를 돌려준다. 한 번에 하나만 확인하고
+    /// 뒤에 온 것은 앞 것이 끝나기를 기다린다. 꺼져 있으면 None
+    pub async fn verify(&self, anchor: Option<&AuditAnchor>) -> Option<io::Result<ChainReport>> {
+        let inner = self.inner.as_ref()?;
+        let _one = inner.verifying.lock().await;
+        let anchor = anchor.map(audit_chain::ChainAnchor::from);
+        let mut report = None;
+        for attempt in 0..2 {
+            if attempt > 0 {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+            let (dir, anchor) = (inner.dir.clone(), anchor.clone());
+            let read = tokio::task::spawn_blocking(move || {
+                audit_chain::verify_files(&audit_chain::log_files(&dir)?, anchor)
+            })
+            .await
+            .map_err(io::Error::other)
+            .and_then(|r| r);
+            let broken = read.as_ref().is_ok_and(ChainReport::broken);
+            report = Some(read);
+            if !broken {
+                break;
+            }
+        }
+        report
     }
 
     /// 항목을 적는다(기다리지 않음). `node`는 이 노드의 이름으로 바꾸고 긴 필드는 자른다.
@@ -225,6 +284,11 @@ impl AuditSource for AuditLog {
 
     fn enabled(&self) -> bool {
         self.is_enabled()
+    }
+
+    async fn verify(&self, anchor: Option<AuditAnchor>) -> Option<Result<ChainReport, String>> {
+        let report = AuditLog::verify(self, anchor.as_ref()).await?;
+        Some(report.map_err(|e| e.to_string()))
     }
 }
 
@@ -395,6 +459,100 @@ pub async fn list_audit(
         disabled,
         truncated,
     }))
+}
+
+/// 모든 노드의 감사 로그 해시 사슬을 확인한다(계획 127-1). 감사 로그 읽기와 같은 권한(루트의 `cluster.admin`)이다. 노드마다
+/// Raft 노드 상태의 닻(`audit`)과도 견준다. 확인을 모르는 옛 노드는 `unsupported`, 닿지 않으면 `unreachable`, 감사 로그를
+/// 끈 노드는 `disabled`다. 모든 파일을 읽으므로 몇 초 걸릴 수 있다.
+#[utoipa::path(get, path = "/audit/verify", tag = "audit",
+    responses((status = 200, body = AuditVerifyResponse), (status = "4XX", body = crate::error::ErrorBody)))]
+pub async fn verify_audit(
+    State(state): State<Arc<AppState>>,
+    principal: Principal,
+) -> Result<Json<AuditVerifyResponse>, ApiError> {
+    state
+        .authz
+        .require_root(&principal, orbivisor_types::authz::Privilege::ClusterAdmin)?;
+    let nodes = state.cluster.list::<NodeSpec>()?.1;
+    let members = state.cluster.members();
+    let checks = members
+        .voters
+        .iter()
+        .chain(&members.learners)
+        .chain(&members.observers)
+        .filter_map(|(id, addr)| {
+            let node = nodes.iter().find(|n| n.id == id.0);
+            if node.is_some_and(|n| n.spec.witness) {
+                return None;
+            }
+            let name = node.map_or_else(|| id.0.to_string(), |n| n.name.clone());
+            let anchor = node.and_then(|n| n.status.audit.clone());
+            let supported = id.0 == state.node
+                || node.is_some_and(|n| {
+                    n.status
+                        .features
+                        .iter()
+                        .any(|f| f == orbivisor_types::node::AUDIT_CHAIN)
+                });
+            let state = &state;
+            Some(async move {
+                if !supported {
+                    return AuditNodeVerify::without_report(
+                        name,
+                        AuditVerifyState::Unsupported,
+                        anchor,
+                        None,
+                    );
+                }
+                verify_node(state, *id, addr, name, anchor).await
+            })
+        });
+    let mut nodes = crate::fan_out::gather(checks.collect()).await;
+    nodes.sort_by(|a, b| a.node.cmp(&b.node));
+    Ok(Json(AuditVerifyResponse { nodes }))
+}
+
+/// 노드 하나의 사슬 확인. 이 노드면 파일을 직접, 다른 노드면 노드 사이 RPC로 확인한다.
+async fn verify_node(
+    state: &AppState,
+    id: NodeId,
+    addr: &str,
+    name: String,
+    anchor: Option<AuditAnchor>,
+) -> AuditNodeVerify {
+    use AuditVerifyState as S;
+    let unreachable = |name, anchor, e: String| {
+        tracing::warn!(node = %name, error = %e, "cannot verify the audit log of a node");
+        AuditNodeVerify::without_report(name, S::Unreachable, anchor, Some(e))
+    };
+    if id.0 == state.node {
+        return match state.audit.verify(anchor.as_ref()).await {
+            None => AuditNodeVerify::without_report(name, S::Disabled, anchor, None),
+            Some(Ok(report)) => AuditNodeVerify::from_report(name, report, anchor, None),
+            Some(Err(e)) => unreachable(name, anchor, e.to_string()),
+        };
+    }
+    let Some(peers) = &state.peers else {
+        return unreachable(name, anchor, "no node-to-node connection".into());
+    };
+    let read = tokio::time::timeout(
+        PEER_VERIFY_TIMEOUT,
+        peers.verify_audit(id, addr, anchor.clone(), PEER_VERIFY_TIMEOUT),
+    )
+    .await;
+    match read {
+        Ok(Ok(AuditVerifyOutcome::Report(report))) => {
+            AuditNodeVerify::from_report(name, report, anchor, None)
+        }
+        Ok(Ok(AuditVerifyOutcome::Disabled)) => {
+            AuditNodeVerify::without_report(name, S::Disabled, anchor, None)
+        }
+        Ok(Ok(AuditVerifyOutcome::Unsupported)) => {
+            AuditNodeVerify::without_report(name, S::Unsupported, anchor, None)
+        }
+        Ok(Err(status)) => unreachable(name, anchor, status.message().to_string()),
+        Err(_) => unreachable(name, anchor, "timed out".into()),
+    }
 }
 
 /// 폴더 칸을 모르는 옛 노드가 최대로 읽어 준 것을 `query`로 다시 거른다. 최대만큼 돌려줬으면 걸러진 것 밖에 더
@@ -807,6 +965,9 @@ pub(crate) async fn layer(
         outcome: data.outcome,
         task: data.task,
         folders: data.folders,
+        seq: None,
+        prev: None,
+        hash: None,
     });
     response
 }
@@ -875,6 +1036,9 @@ pub(crate) fn record_action(
         outcome: None,
         task: None,
         folders: Vec::new(),
+        seq: None,
+        prev: None,
+        hash: None,
     });
 }
 
@@ -968,6 +1132,9 @@ fn write_dropped(writer: &mut Writer, dropped: &AtomicU64, node: &str) {
         outcome: None,
         task: None,
         folders: Vec::new(),
+        seq: None,
+        prev: None,
+        hash: None,
     });
 }
 
@@ -993,6 +1160,9 @@ pub fn system_entry(action: &str, target: AuditTarget, detail: impl Into<String>
         outcome: None,
         task: None,
         folders: Vec::new(),
+        seq: None,
+        prev: None,
+        hash: None,
     }
 }
 
@@ -1088,6 +1258,9 @@ fn suppressed_entry(s: Suppressed) -> AuditEntry {
         outcome: None,
         task: None,
         folders: Vec::new(),
+        seq: None,
+        prev: None,
+        hash: None,
     }
 }
 
@@ -1197,41 +1370,150 @@ fn file_path(dir: &Path, n: usize) -> PathBuf {
     }
 }
 
-/// 지금 파일과 회전
+/// 지금 파일과 회전, 해시 사슬
 struct Writer {
     dir: PathBuf,
+    node: String,
     max_file_size: u64,
     max_files: usize,
     /// 열지 못했으면 없다(다음 쓰기에서 다시 연다).
     file: Option<File>,
     size: u64,
     dirty: bool,
+    /// 마지막으로 쓴 사슬 줄의 `seq`와 해시(새 사슬이면 0과 빈 문자열)
+    seq: u64,
+    prev: String,
+    /// 남은 파일의 첫 사슬 줄 `seq`(열 때와 회전 때 센다). 아직 사슬 줄이 없으면 None
+    oldest: Option<u64>,
+    /// 썼지만 아직 fsync하지 않은 마지막 줄. `sync`가 `head`로 옮긴다.
+    pending: Option<ChainHead>,
+    head: Head,
 }
 
 impl Writer {
     fn open(config: &AuditConfig) -> io::Result<Self> {
         let mut writer = Self {
             dir: config.dir.clone(),
+            node: config.node.clone(),
             max_file_size: config.max_file_size,
             max_files: config.max_files.max(1),
             file: None,
             size: 0,
             dirty: false,
+            seq: 0,
+            prev: String::new(),
+            oldest: None,
+            pending: None,
+            head: Arc::default(),
         };
         // `max_files`를 줄였으면 남은 오래된 파일(`audit.log.N`, N ≥ max_files)을 지운다.
-        let prefix = format!("{FILE_NAME}.");
         for item in std::fs::read_dir(&config.dir)? {
             let name = item?.file_name();
-            let n = name
-                .to_str()
-                .and_then(|n| n.strip_prefix(&prefix))
-                .and_then(|n| n.parse::<usize>().ok());
+            let n = name.to_str().and_then(audit_chain::log_file_number);
             if let Some(n) = n.filter(|n| *n >= writer.max_files) {
                 remove(&file_path(&config.dir, n))?;
             }
         }
+        writer.cut_torn_tail()?;
         writer.reopen()?;
+        writer.count_oldest();
+        writer.resume()?;
         Ok(writer)
+    }
+
+    /// 지금 파일 끝의 줄바꿈 없는 조각(쓰다가 멈춘 줄 — 전원이 나간 때)을 잘라 낸다. 다 쓰지 못한 줄은 기록이 아니고, 남기면
+    /// 다음 줄과 붙어 사슬 중간의 망가진 줄이 된다.
+    fn cut_torn_tail(&self) -> io::Result<()> {
+        let mut file = match OpenOptions::new()
+            .read(true)
+            .write(true)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(file_path(&self.dir, 0))
+        {
+            Ok(f) => f,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(e),
+        };
+        let (start, tail) = read_tail(&mut file)?;
+        if tail.is_empty() || tail.ends_with(b"\n") {
+            return Ok(());
+        }
+        let keep = match tail.iter().rposition(|b| *b == b'\n') {
+            Some(i) => start + i as u64 + 1,
+            None if start == 0 => 0,
+            // 끝 조각이 읽은 범위보다 길다(그런 줄은 쓰지 않는다) — 건드리지 않는다.
+            None => return Ok(()),
+        };
+        tracing::warn!(
+            bytes = file.metadata()?.len() - keep,
+            "cutting an unfinished line off the end of the audit log"
+        );
+        file.set_len(keep)
+    }
+
+    /// 남은 파일의 첫 사슬 줄을 센다(열 때와 회전 뒤).
+    fn count_oldest(&mut self) {
+        let files = audit_chain::log_files(&self.dir).unwrap_or_default();
+        self.oldest = audit_chain::first_chained_seq(&files);
+    }
+
+    /// 마지막 사슬 줄(가장 새 비지 않은 파일의 마지막 줄)에서 `seq`·해시를 이어받는다. 없거나 해시 없는 옛 줄(업그레이드 전)이면
+    /// 새 사슬을 `audit.chain-started` 항목으로 시작한다. 회전한 파일 자리의 보통 파일이 아닌 것(심볼릭 링크 등)이나 읽지
+    /// 못하는 파일은 경고하고 건너뛴다(켜기를 막지 않는다 — 확인이 문제로 알린다).
+    fn resume(&mut self) -> io::Result<()> {
+        let mut last = None;
+        for n in 0..self.max_files {
+            let path = file_path(&self.dir, n);
+            let mut file = match audit_chain::open_log(&path) {
+                Ok(audit_chain::LogFile::File(f)) => f,
+                Ok(audit_chain::LogFile::Missing) => continue,
+                Ok(audit_chain::LogFile::NotAFile) => {
+                    tracing::warn!(path = %path.display(), "skipping an audit log file that is not a regular file");
+                    continue;
+                }
+                Err(e) => {
+                    tracing::warn!(path = %path.display(), error = %e, "cannot read an audit log file");
+                    continue;
+                }
+            };
+            let tail = match read_tail(&mut file) {
+                Ok((_, tail)) => tail,
+                Err(e) => {
+                    tracing::warn!(path = %path.display(), error = %e, "cannot read an audit log file");
+                    continue;
+                }
+            };
+            if let Some(line) = tail
+                .split(|b| *b == b'\n')
+                .rev()
+                .find(|l| !l.iter().all(u8::is_ascii_whitespace))
+            {
+                last = Some(audit_chain::classify(line));
+                break;
+            }
+        }
+        let detail = match last {
+            Some(ChainLine::Chained { seq, hash, .. }) => {
+                self.seq = seq;
+                self.prev = hash.clone();
+                let oldest = *self.oldest.get_or_insert(seq);
+                *self.head.lock().unwrap() = Some(ChainHead { seq, hash, oldest });
+                return Ok(());
+            }
+            None => "new audit chain (empty log)",
+            Some(_) => "new audit chain after entries without a hash",
+        };
+        let mut started = system_entry(
+            "audit.chain-started",
+            AuditTarget {
+                kind: "nodes".into(),
+                key: self.node.clone(),
+            },
+            detail,
+        );
+        started.node.clone_from(&self.node);
+        self.write(&started);
+        Ok(())
     }
 
     fn reopen(&mut self) -> io::Result<()> {
@@ -1249,14 +1531,24 @@ impl Writer {
         Ok(())
     }
 
-    /// 한 줄을 덧붙인다. 실패하면 경고만 남긴다(요청은 이미 끝났다).
+    /// 사슬 칸을 넣어 한 줄을 덧붙인다. 붙인 뒤에 tracing(`opl_audit` — journald·rsyslog로 나감)에도 같은 줄을 내보내 바깥
+    /// 사본이 그대로 증거가 된다. 실패하면 경고만 남기고 사슬을 잇지 않는다(요청은 이미 끝났다).
     fn write(&mut self, entry: &AuditEntry) {
-        let Ok(json) = serde_json::to_string(entry) else {
+        let mut entry = entry.clone();
+        let seq = self.seq + 1;
+        let Ok(json) = audit_chain::seal(&mut entry, seq, self.prev.clone()) else {
             return;
         };
-        tracing::info!(target: "opl_audit", "{json}");
-        if let Err(e) = self.append(&json) {
-            tracing::warn!("cannot write the audit log: {e}");
+        match self.append(&json) {
+            Ok(()) => {
+                tracing::info!(target: "opl_audit", "{json}");
+                let hash = entry.hash.unwrap_or_default();
+                self.seq = seq;
+                self.prev.clone_from(&hash);
+                let oldest = *self.oldest.get_or_insert(seq);
+                self.pending = Some(ChainHead { seq, hash, oldest });
+            }
+            Err(e) => tracing::warn!("cannot write the audit log: {e}"),
         }
     }
 
@@ -1267,10 +1559,19 @@ impl Writer {
             self.rotate()?;
         }
         if self.file.is_none() {
+            // 앞 쓰기가 줄을 다 쓰지 못하고 자르지도 못했으면 그 조각을 먼저 잘라 낸다.
+            self.cut_torn_tail()?;
             self.reopen()?;
         }
         let file = self.file.as_mut().expect("opened above");
-        file.write_all(line.as_bytes())?;
+        if let Err(e) = file.write_all(line.as_bytes()) {
+            // 디스크가 차는 등으로 일부만 썼으면 잘라 낸다 — 남기면 다음 줄과 붙어 사슬 중간의 망가진 줄이 된다.
+            if let Err(cut) = file.set_len(self.size) {
+                tracing::warn!("cannot cut a partly written audit line: {cut}");
+                self.file = None;
+            }
+            return Err(e);
+        }
         self.size += len;
         self.dirty = true;
         Ok(())
@@ -1290,7 +1591,9 @@ impl Writer {
             }
             rename(&file_path(&self.dir, 0), &file_path(&self.dir, 1))?;
         }
-        self.reopen()
+        self.reopen()?;
+        self.count_oldest();
+        Ok(())
     }
 
     fn sync(&mut self) {
@@ -1301,9 +1604,30 @@ impl Writer {
             && let Err(e) = file.sync_data()
         {
             tracing::warn!("cannot sync the audit log: {e}");
+            return;
         }
         self.dirty = false;
+        if let Some(head) = self.pending.take() {
+            *self.head.lock().unwrap() = Some(head);
+        }
     }
+}
+
+/// 파일 끝 `RESUME_TAIL_BYTES`를 읽는다(읽기 시작 자리와 바이트). 중간에서 시작했으면 첫 조각 줄은 뺀다.
+fn read_tail(file: &mut File) -> io::Result<(u64, Vec<u8>)> {
+    let len = file.metadata()?.len();
+    let start = len.saturating_sub(RESUME_TAIL_BYTES);
+    file.seek(SeekFrom::Start(start))?;
+    let mut tail = Vec::new();
+    file.read_to_end(&mut tail)?;
+    if start == 0 {
+        return Ok((0, tail));
+    }
+    let cut = tail
+        .iter()
+        .position(|b| *b == b'\n')
+        .map_or(tail.len(), |i| i + 1);
+    Ok((start + cut as u64, tail.split_off(cut)))
 }
 
 fn remove(path: &Path) -> io::Result<()> {
@@ -1335,8 +1659,13 @@ fn read_dir(dir: &Path, query: &AuditQuery) -> io::Result<Vec<AuditEntry>> {
             Err(e) => return Err(e),
         };
         let lines: Vec<&str> = text.lines().collect();
+        // 사슬 시작 줄(계획 127-1)은 열 때의 시각이라 파일의 첫 시각으로 보지 않는다(뒤에 이어 받은 줄이 더 이를 수 있다).
         let (Some(first), Some(last)) = (
-            lines.iter().find_map(|l| parse(l)),
+            lines
+                .iter()
+                .filter_map(|l| parse(l))
+                .find(|e| e.action != "audit.chain-started")
+                .or_else(|| lines.iter().find_map(|l| parse(l))),
             lines.iter().rev().find_map(|l| parse(l)),
         ) else {
             continue;
@@ -1403,6 +1732,9 @@ mod tests {
             outcome: None,
             task: None,
             folders: Vec::new(),
+            seq: None,
+            prev: None,
+            hash: None,
         }
     }
 
@@ -1418,24 +1750,44 @@ mod tests {
         }
     }
 
-    fn times(entries: &[AuditEntry]) -> Vec<u64> {
-        entries.iter().map(|e| e.time).collect()
-    }
-
-    fn lines(path: &Path) -> Vec<AuditEntry> {
-        std::fs::read_to_string(path)
-            .unwrap()
-            .lines()
-            .map(|l| serde_json::from_str(l).unwrap())
+    /// 사슬 시작 항목(`audit.chain-started` — 열 때 쓴다)을 뺀 것
+    fn logged(entries: Vec<AuditEntry>) -> Vec<AuditEntry> {
+        entries
+            .into_iter()
+            .filter(|e| e.action != "audit.chain-started")
             .collect()
     }
 
-    /// 한 줄의 크기(시각이 같은 자릿수면 같다)
+    /// 사슬 시작 항목을 뺀 시각
+    fn times(entries: &[AuditEntry]) -> Vec<u64> {
+        logged(entries.to_vec()).iter().map(|e| e.time).collect()
+    }
+
+    /// 파일의 항목(사슬 시작 항목은 뺀다)
+    fn lines(path: &Path) -> Vec<AuditEntry> {
+        logged(
+            std::fs::read_to_string(path)
+                .unwrap()
+                .lines()
+                .map(|l| serde_json::from_str(l).unwrap())
+                .collect(),
+        )
+    }
+
+    /// 한 줄의 크기의 위 한도(두 자리 `seq`, 사슬 칸 포함)
     fn line_len(time: u64) -> u64 {
-        serde_json::to_string(&entry(time, "alice", "POST /vms"))
-            .unwrap()
-            .len() as u64
-            + 1
+        let mut e = entry(time, "alice", "POST /vms");
+        audit_chain::seal(&mut e, 10, "0".repeat(64)).unwrap().len() as u64 + 1
+    }
+
+    /// 디렉터리의 사슬을 확인한다.
+    fn verify_dir(dir: &Path, head: Option<ChainHead>) -> ChainReport {
+        let anchor = head.map(|h| audit_chain::ChainAnchor {
+            seq: h.seq,
+            hash: h.hash,
+            oldest_seq: Some(h.oldest),
+        });
+        audit_chain::verify_files(&audit_chain::log_files(dir).unwrap(), anchor).unwrap()
     }
 
     /// 다른 클러스터 중계의 `X-Orbivisor-On-Behalf-Of`는 보이는 ASCII만 200바이트까지 남긴다(계획 90-3).
@@ -1503,7 +1855,7 @@ mod tests {
         let mode = std::fs::metadata(&file).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
 
-        let read = log.read(all(10)).await.unwrap();
+        let read = logged(log.read(all(10)).await.unwrap());
         assert_eq!(times(&read), [2_000, 1_000]);
         assert_eq!(read[1].node, "n1");
         assert_eq!(read[1].id, first.id);
@@ -1531,7 +1883,7 @@ mod tests {
         );
         log.record(entry);
         log.shutdown().await;
-        let read = log.read(all(10)).await.unwrap();
+        let read = logged(log.read(all(10)).await.unwrap());
         assert_eq!(read.len(), 1);
         assert_eq!(read[0].action, "node.bond-degraded");
         assert_eq!(read[0].target, Some(target));
@@ -1560,15 +1912,11 @@ mod tests {
         }
         writer.sync();
         let dir = &config.dir;
-        assert_eq!(times(&lines(&dir.join("audit.log"))), [1_009]);
-        assert_eq!(
-            times(&lines(&dir.join("audit.log.1"))),
-            [1_006, 1_007, 1_008]
-        );
-        assert_eq!(
-            times(&lines(&dir.join("audit.log.2"))),
-            [1_003, 1_004, 1_005]
-        );
+        assert_eq!(times(&lines(&dir.join("audit.log"))).last(), Some(&1_009));
+        for n in 0..3 {
+            let len = std::fs::metadata(file_path(dir, n)).unwrap().len();
+            assert!(len <= line * 3, "audit.log.{n}: {len} bytes");
+        }
         assert!(!dir.join("audit.log.3").exists());
         let mode = std::fs::metadata(dir.join("audit.log"))
             .unwrap()
@@ -1576,9 +1924,18 @@ mod tests {
             .mode();
         assert_eq!(mode & 0o777, 0o600);
 
-        // 회전한 파일까지 새 것부터 읽는다.
-        let read = read_dir(dir, &all(100)).unwrap();
-        assert_eq!(times(&read), (1_003..1_010).rev().collect::<Vec<_>>());
+        // 회전한 파일까지 새 것부터 읽고, 가장 오래된 파일은 지워졌다.
+        let read = times(&read_dir(dir, &all(100)).unwrap());
+        let oldest = *read.last().unwrap();
+        assert!(oldest > 1_000, "{read:?}");
+        assert_eq!(read, (oldest..1_010).rev().collect::<Vec<_>>());
+        // 사슬은 회전을 건너 이어지고, 지워진 앞은 정상이다(계획 127-1).
+        let head = writer.head.lock().unwrap().clone();
+        let report = verify_dir(dir, head);
+        assert!(
+            !report.broken() && report.starts_after_rotation,
+            "{report:?}"
+        );
     }
 
     #[test]
@@ -1592,8 +1949,246 @@ mod tests {
             writer.write(&entry(t, "alice", "POST /vms"));
         }
         let dir = &config.dir;
-        assert_eq!(times(&lines(&dir.join("audit.log"))), [1_004]);
+        let left = times(&lines(&dir.join("audit.log")));
+        assert!(left.len() <= 2 && left.last() == Some(&1_004), "{left:?}");
         assert!(!dir.join("audit.log.1").exists());
+    }
+
+    /// 계획 127-1: 다시 열어도 사슬을 이어 가고(사슬 시작은 처음 한 번), 머리는 fsync한 뒤에 옮긴다.
+    #[test]
+    fn the_chain_resumes_after_a_restart_and_the_head_follows_sync() {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = config(tmp.path(), 1 << 20, 4);
+        std::fs::create_dir_all(&config.dir).unwrap();
+        let mut writer = Writer::open(&config).unwrap();
+        writer.sync();
+        assert_eq!(writer.head.lock().unwrap().as_ref().map(|h| h.seq), Some(1));
+        writer.write(&entry(1, "alice", "POST /vms"));
+        // 아직 fsync하지 않은 줄은 닻이 되지 않는다.
+        assert_eq!(writer.head.lock().unwrap().as_ref().map(|h| h.seq), Some(1));
+        writer.sync();
+        assert_eq!(writer.head.lock().unwrap().as_ref().map(|h| h.seq), Some(2));
+        writer.write(&entry(2, "alice", "POST /vms"));
+        writer.sync();
+        drop(writer);
+        let mut writer = Writer::open(&config).unwrap();
+        assert_eq!(writer.head.lock().unwrap().as_ref().map(|h| h.seq), Some(3));
+        writer.write(&entry(3, "alice", "POST /vms"));
+        writer.rotate().unwrap();
+        writer.write(&entry(4, "alice", "POST /vms"));
+        writer.sync();
+        let written: Vec<AuditEntry> = [1, 0]
+            .iter()
+            .flat_map(|n| {
+                std::fs::read_to_string(file_path(&config.dir, *n))
+                    .unwrap()
+                    .lines()
+                    .map(|l| serde_json::from_str(l).unwrap())
+                    .collect::<Vec<AuditEntry>>()
+            })
+            .collect();
+        let seqs: Vec<_> = written.iter().map(|e| e.seq.unwrap()).collect();
+        assert_eq!(seqs, [1, 2, 3, 4, 5]);
+        assert_eq!(written[0].action, "audit.chain-started");
+        assert_eq!(
+            written[0].detail.as_deref(),
+            Some("new audit chain (empty log)")
+        );
+        assert_eq!(
+            (written[0].prev.as_deref(), written[0].node.as_str()),
+            (Some(""), "n1")
+        );
+        assert_eq!(written[1].prev, written[0].hash);
+        let head = writer.head.lock().unwrap().clone();
+        assert_eq!(
+            head,
+            Some(ChainHead {
+                seq: 5,
+                hash: written[4].hash.clone().unwrap(),
+                oldest: 1
+            })
+        );
+        let report = verify_dir(&config.dir, head);
+        assert!(
+            !report.broken() && !report.starts_after_rotation,
+            "{report:?}"
+        );
+        assert_eq!(report.entries, 5);
+    }
+
+    /// 계획 127-1: 해시 없는 옛 로그(업그레이드 전) 뒤에는 새 사슬을 시작하고, 옛 줄은 문제가 아니다.
+    /// 계획 127-1: 머리는 남은 가장 오래된 사슬 줄을 회전 때 세어 담고, 그보다 앞 줄을 지우면 확인이 찾는다.
+    #[test]
+    fn the_oldest_entry_follows_rotation_and_a_removed_start_is_found() {
+        let tmp = tempfile::tempdir().unwrap();
+        let line = line_len(1_000);
+        let config = config(tmp.path(), line * 3, 2);
+        std::fs::create_dir_all(&config.dir).unwrap();
+        let mut writer = Writer::open(&config).unwrap();
+        for t in 1_000..1_010 {
+            writer.write(&entry(t, "alice", "POST /vms"));
+        }
+        writer.sync();
+        let head = writer.head.lock().unwrap().clone().unwrap();
+        let rotated = config.dir.join("audit.log.1");
+        let first: AuditEntry = serde_json::from_str(
+            std::fs::read_to_string(&rotated)
+                .unwrap()
+                .lines()
+                .next()
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(head.oldest, first.seq.unwrap());
+        assert!(head.oldest > 1, "{head:?}");
+        let report = verify_dir(&config.dir, Some(head.clone()));
+        assert!(
+            !report.broken() && report.starts_after_rotation,
+            "{report:?}"
+        );
+        // 가장 오래된 파일의 첫 줄을 지움: 회전처럼 보이지만 머리의 가장 오래된 줄과 어긋난다.
+        let text = std::fs::read_to_string(&rotated).unwrap();
+        let rest: String = text.lines().skip(1).map(|l| format!("{l}\n")).collect();
+        std::fs::write(&rotated, rest).unwrap();
+        let report = verify_dir(&config.dir, Some(head.clone()));
+        assert_eq!(
+            report.problems.iter().map(|p| p.kind).collect::<Vec<_>>(),
+            [audit_chain::ChainProblemKind::Missing],
+            "{report:?}"
+        );
+        // 바깥에서 고쳐도 쓰기 스레드가 센 가장 오래된 줄은 그대로다(다음 닻도 어긋난다).
+        writer.write(&entry(1_010, "alice", "POST /vms"));
+        writer.sync();
+        assert_eq!(
+            writer.head.lock().unwrap().as_ref().unwrap().oldest,
+            head.oldest
+        );
+    }
+
+    /// 계획 127-1: 회전한 파일 자리의 심볼릭 링크는 켜기를 막지 않고 따라가지도 않는다(확인이 문제로 알린다).
+    #[test]
+    fn a_symlink_in_place_of_a_rotated_file_does_not_stop_opening() {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = config(tmp.path(), 1 << 20, 4);
+        std::fs::create_dir_all(&config.dir).unwrap();
+        let elsewhere = tmp.path().join("elsewhere");
+        let mut e = entry(1, "alice", "POST /vms");
+        let forged = audit_chain::seal(&mut e, 41, "ab".repeat(32)).unwrap();
+        std::fs::write(&elsewhere, format!("{forged}\n")).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, config.dir.join("audit.log.1")).unwrap();
+        let mut writer = Writer::open(&config).unwrap();
+        writer.sync();
+        // 링크 너머의 사슬을 잇지 않고 새 사슬을 시작했다.
+        assert_eq!(writer.head.lock().unwrap().as_ref().map(|h| h.seq), Some(1));
+        let report = verify_dir(&config.dir, None);
+        assert_eq!(
+            report.problems.iter().map(|p| p.kind).collect::<Vec<_>>(),
+            [audit_chain::ChainProblemKind::NotAFile],
+            "{report:?}"
+        );
+    }
+
+    #[test]
+    fn a_legacy_log_is_followed_by_a_new_chain() {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = config(tmp.path(), 1 << 20, 4);
+        write_files(
+            &config.dir,
+            &[&[entry(1, "alice", "POST /vms"), entry(2, "bob", "POST /vms")]],
+        );
+        let mut writer = Writer::open(&config).unwrap();
+        writer.write(&entry(3, "alice", "POST /vms"));
+        writer.sync();
+        let text = std::fs::read_to_string(config.dir.join("audit.log")).unwrap();
+        let started: AuditEntry = serde_json::from_str(text.lines().nth(2).unwrap()).unwrap();
+        assert_eq!(started.action, "audit.chain-started");
+        assert_eq!(
+            started.detail.as_deref(),
+            Some("new audit chain after entries without a hash")
+        );
+        assert_eq!((started.seq, started.prev.as_deref()), (Some(1), Some("")));
+        let report = verify_dir(&config.dir, None);
+        assert!(!report.broken(), "{report:?}");
+        assert_eq!((report.unchained, report.entries), (2, 2));
+        // 읽기는 옛 줄과 새 줄을 함께 돌려준다.
+        assert_eq!(times(&read_dir(&config.dir, &all(10)).unwrap()), [3, 2, 1]);
+    }
+
+    /// 계획 127-1: 전원이 나가 다 쓰지 못한 끝 줄은 열 때 잘라 내고 사슬을 앞 줄에서 잇는다.
+    #[test]
+    fn an_unfinished_last_line_is_cut_when_opening() {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = config(tmp.path(), 1 << 20, 4);
+        std::fs::create_dir_all(&config.dir).unwrap();
+        let mut writer = Writer::open(&config).unwrap();
+        writer.write(&entry(1, "alice", "POST /vms"));
+        writer.sync();
+        drop(writer);
+        let file = config.dir.join("audit.log");
+        let whole = std::fs::read(&file).unwrap();
+        let mut torn = whole.clone();
+        torn.extend_from_slice(b"{\"id\":\"0190");
+        std::fs::write(&file, &torn).unwrap();
+        let mut writer = Writer::open(&config).unwrap();
+        assert!(std::fs::read(&file).unwrap().starts_with(&whole));
+        writer.write(&entry(2, "alice", "POST /vms"));
+        writer.sync();
+        let report = verify_dir(&config.dir, None);
+        assert!(!report.broken(), "{report:?}");
+        assert_eq!(report.entries, 3);
+        // 줄 하나뿐인 조각도 자른다.
+        std::fs::write(&file, b"{\"id\"").unwrap();
+        drop(Writer::open(&config).unwrap());
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(
+            text.starts_with("{\"id\":") && text.contains("audit.chain-started"),
+            "{text}"
+        );
+    }
+
+    /// 계획 127-1: 고친 줄·지운 꼬리를 찾는다(닻과 견줌).
+    #[tokio::test]
+    async fn verify_finds_an_edit_and_a_cut_tail() {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = config(tmp.path(), 1 << 20, 8);
+        let log = AuditLog::open(config.clone()).unwrap();
+        for t in 1..=3 {
+            log.record(entry(t, "alice", "POST /vms"));
+        }
+        log.shutdown().await;
+        let head = log.head().unwrap();
+        assert_eq!(head.seq, 4);
+        let anchor = AuditAnchor {
+            seq: head.seq,
+            hash: head.hash.clone(),
+            oldest_seq: Some(head.oldest),
+            at: 0,
+            checked_at: 0,
+            broken: None,
+        };
+        let report = log.verify(Some(&anchor)).await.unwrap().unwrap();
+        assert!(!report.broken(), "{report:?}");
+        let file = config.dir.join("audit.log");
+        let text = std::fs::read_to_string(&file).unwrap();
+        std::fs::write(
+            &file,
+            text.replacen("\"bob\"", "\"x\"", 1)
+                .replacen("\"alice\"", "\"mallory\"", 1),
+        )
+        .unwrap();
+        let report = log.verify(Some(&anchor)).await.unwrap().unwrap();
+        assert_eq!(
+            report.problems.iter().map(|p| p.kind).collect::<Vec<_>>(),
+            [audit_chain::ChainProblemKind::Modified]
+        );
+        let kept: String = text.lines().take(3).map(|l| format!("{l}\n")).collect();
+        std::fs::write(&file, kept).unwrap();
+        let report = log.verify(Some(&anchor)).await.unwrap().unwrap();
+        assert_eq!(
+            report.problems.iter().map(|p| p.kind).collect::<Vec<_>>(),
+            [audit_chain::ChainProblemKind::Truncated]
+        );
+        assert!(AuditLog::disabled().verify(None).await.is_none());
     }
 
     /// 파일들을 직접 만든다(각 목록은 오래된 것부터).

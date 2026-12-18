@@ -586,9 +586,30 @@ async fn schedule_store(
         }
     }
     if status != store.status {
-        cluster
-            .update_status_checked::<BackupStoreSpec>(store.id, store.revision, &status)
-            .await?;
+        // 위에서 만든 Task(GC·검증)가 곧바로 저장소 상태를 쓰면 읽은 리비전이 낡는다. 그때 다음 시각을 잃으면 다음
+        // 회차가 지난 시각을 다시 보고 같은 Task를 또 만드므로, 다시 읽어 다음 시각만 옮겨 쓴다.
+        let (mut revision, mut current) = (store.revision, store.status.clone());
+        for _ in 0..10 {
+            current.next_gc = status.next_gc;
+            current.next_verify = status.next_verify;
+            match cluster
+                .update_status_checked::<BackupStoreSpec>(store.id, revision, &current)
+                .await
+            {
+                Ok(_) => return Ok(()),
+                Err(ClusterError::Rejected(Rejection::RevisionMismatch { .. })) => {
+                    let Some(now) = cluster.get::<BackupStoreSpec>(store.id)? else {
+                        return Ok(());
+                    };
+                    (revision, current) = (now.revision, now.status);
+                }
+                Err(e) => return Err(e.into()),
+            }
+        }
+        return Err(ApiError::conflict(
+            "busy",
+            "the backup store kept changing while being scheduled",
+        ));
     }
     Ok(())
 }

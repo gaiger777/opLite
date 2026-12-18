@@ -376,6 +376,8 @@
         "mig-layout": "Node {{key}}: the MIG layout of a GPU was changed"
       },
       "audit": {
+        "chain-started": "Audit log hash chain started",
+        "chain-broken": "Audit log hash chain broken: possible tampering",
         "dropped": "Audit entries dropped (writer backlog)",
         "suppressed": "Unauthenticated requests summarized"
       },
@@ -432,6 +434,10 @@
         "rule": "Create several VMs: placement rule {{key}} created",
         "volume": "Create several VMs: volume {{key}} created",
         "volume-delete": "Create several VMs: volume {{key}} of a VM not created deleted"
+      },
+      "volume": {
+        "wiped": "Leftover data of volume {{key}} wiped",
+        "wipe-failed": "Could not wipe the leftover data of volume {{key}}"
       },
       "user": {
         "locked": "Account {{key}} locked after failed logins"

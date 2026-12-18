@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use orbivisor_types::gpu::{
     AccelKind, GpuDevice, GpuIsolation, GpuVendor, IommuState, NodeGpus, NvidiaHost, SriovVfs,
-    VgpuMode, VgpuType, is_nvswitch, known_model, same_slot,
+    VfSchedule, VgpuMode, VgpuType, is_nvswitch, known_model, same_slot, share_driver, share_types,
 };
 
 use super::nvidia::{
@@ -156,7 +156,7 @@ pub fn discover_with(root: &Path, nvml: &dyn Nvml, known: &mut VendorTypes) -> N
                 .map(|m| m.name.to_string())
                 .unwrap_or_default(),
         };
-        devices.push(GpuDevice {
+        let mut device = GpuDevice {
             address: address.clone(),
             vendor,
             kind: AccelKind::of(vendor, &class),
@@ -175,13 +175,22 @@ pub fn discover_with(root: &Path, nvml: &dyn Nvml, known: &mut VendorTypes) -> N
             mig,
             vgpu_types,
             current_vgpu_type,
+            vf_schedule: None,
             in_use_by: Vec::new(),
-        });
+        };
+        // 계획 126: AMD MxGPU(GIM)·Intel SR-IOV(xe, i915 backports) PF의 몫 형식과 VF 시간 조각
+        if device.vgpu_types.is_empty()
+            && let Some(driver) = share_driver(&device, i915_iov(&dir))
+        {
+            device.vgpu_types = share_types(&device, driver);
+            device.vf_schedule = vf_schedule(&dir);
+        }
+        devices.push(device);
     }
     let vendor_vfio = vendor_vfio_types(root, &mut devices, known);
     let mdev = devices
         .iter()
-        .any(|d| d.vf_of.is_none() && !d.vgpu_types.is_empty())
+        .any(|d| d.vendor == GpuVendor::Nvidia && d.vf_of.is_none() && !d.vgpu_types.is_empty())
         && !vendor_vfio;
     let nvidia = read(&root.join("proc/driver/nvidia/version"))
         .and_then(|t| parse_driver_version(&t))
@@ -215,6 +224,51 @@ pub fn discover_with(root: &Path, nvml: &dyn Nvml, known: &mut VendorTypes) -> N
     }
 }
 
+/// Intel i915 backports의 SR-IOV PF 디렉터리(`drm/card*/prelim_iov`, 옛 이름 `iov`)가 있다.
+fn i915_iov(dir: &Path) -> bool {
+    names(&dir.join("drm"))
+        .iter()
+        .filter(|c| c.starts_with("card"))
+        .any(|c| {
+            let card = dir.join("drm").join(c);
+            card.join("prelim_iov").is_dir() || card.join("iov").is_dir()
+        })
+}
+
+/// 첫 VF의 시간 조각: xe `sriov_admin/vf1/profile/*`(커널 6.19부터), i915 backports `drm/card*/prelim_iov/vf1/gt[0]/*`
+fn vf_schedule(dir: &Path) -> Option<VfSchedule> {
+    let read_pair = |base: &Path| {
+        Some(VfSchedule {
+            exec_quantum_ms: read(&base.join("exec_quantum_ms"))?.parse().ok()?,
+            preempt_timeout_us: read(&base.join("preempt_timeout_us"))?.parse().ok()?,
+        })
+    };
+    if let Some(s) = read_pair(&dir.join("sriov_admin/vf1/profile")) {
+        return Some(s);
+    }
+    names(&dir.join("drm"))
+        .iter()
+        .filter(|c| c.starts_with("card"))
+        .find_map(|c| {
+            let vf = dir.join("drm").join(c).join("prelim_iov/vf1");
+            read_pair(&vf.join("gt")).or_else(|| read_pair(&vf.join("gt0")))
+        })
+}
+
+/// Intel GVT-g mdev 형식(계획 126, 옛 길): 이름 파일이 없어 형식 id(`i915-GVTg_V5_4`)에서 `GVTg_V5_4`, 자리는 이름 끝 수,
+/// framebuffer는 `description`의 `low_gm_size`+`high_gm_size`(MB)
+fn gvt_type(id: &str, description: &str) -> Option<(String, u64, u32)> {
+    let name = id.strip_prefix("i915-")?;
+    let max = name.rsplit_once('_')?.1.parse().ok()?;
+    let fb = description
+        .lines()
+        .filter_map(|l| l.split_once(':'))
+        .filter(|(k, _)| matches!(k.trim(), "low_gm_size" | "high_gm_size"))
+        .filter_map(|(_, v)| v.trim().trim_end_matches("MB").parse::<u64>().ok())
+        .sum();
+    Some((name.to_string(), fb, max))
+}
+
 /// mdev 형식(`mdev_supported_types/*/{name,description}`)과 지금 형식(만든 mdev가 있는 형식)
 fn mdev_types(dir: &Path) -> (Vec<VgpuType>, Option<String>) {
     let types_dir = dir.join("mdev_supported_types");
@@ -222,15 +276,24 @@ fn mdev_types(dir: &Path) -> (Vec<VgpuType>, Option<String>) {
     let mut current = None;
     for id in names(&types_dir) {
         let t = types_dir.join(&id);
-        let name = type_name(&read(&t.join("name")).unwrap_or_default());
-        let (framebuffer_mib, max_instances) =
-            parse_mdev_description(&read(&t.join("description")).unwrap_or_default());
+        let description = read(&t.join("description")).unwrap_or_default();
+        let (name, framebuffer_mib, max_instances) = match read(&t.join("name")) {
+            Some(name) if !name.is_empty() => {
+                let (fb, max) = parse_mdev_description(&description);
+                (type_name(&name), fb, max)
+            }
+            _ => match gvt_type(&id, &description) {
+                Some(gvt) => gvt,
+                None => continue,
+            },
+        };
         if !names(&t.join("devices")).is_empty() {
             current = Some(name.clone());
         }
         types.push(VgpuType {
             id,
             mig_profile: mig_profile_of(&name),
+            vfs: None,
             name,
             framebuffer_mib,
             max_instances,
@@ -283,6 +346,7 @@ fn vendor_vfio_types(root: &Path, devices: &mut [GpuDevice], known: &mut VendorT
                     framebuffer_mib: fb,
                     max_instances: u32::try_from(max).unwrap_or(u32::MAX),
                     mig_profile: mig_profile_of(name),
+                    vfs: None,
                 }
             })
             .collect();

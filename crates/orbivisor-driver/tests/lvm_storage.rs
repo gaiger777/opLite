@@ -44,6 +44,7 @@ fn lvm_pool() -> StoragePool {
             shared: false,
             backups: false,
             backup_lock_days: None,
+            wipe_on_delete: Default::default(),
             folder: None,
         },
     )
@@ -60,6 +61,7 @@ fn dir_pool(dir: &Path) -> StoragePool {
             shared: false,
             backups: false,
             backup_lock_days: None,
+            wipe_on_delete: Default::default(),
             folder: None,
         },
     )

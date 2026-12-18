@@ -24,6 +24,7 @@ import { UsageBar } from "@/components/UsageBar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -41,6 +42,7 @@ import { PoolStatus } from "@/storage/PoolStatus";
 import { PoolHealthChip } from "@/storage/PoolHealthChip";
 import { LockHostClash, SanNodeFacts, SanSettings } from "@/storage/SanParts";
 import { useSanStrings } from "@/storage/sanStrings";
+import { poolWipe, VOLUME_WIPE, WIPE_MODES, type WipeMode } from "@/storage/wipe";
 
 /** 풀 상세 서랍의 주소 키(`/storage-pools?pool=local`) */
 export const POOL_PARAM = "pool";
@@ -269,6 +271,11 @@ function PoolOverview({ pool }: { pool: StoragePool }) {
                 : null,
             },
             {
+              label: t("pools.wipe.title"),
+              showLabel: true,
+              value: t(`pools.wipe.mode.${poolWipe(pool)}`),
+            },
+            {
               label: t("pools.importFolder"),
               showLabel: true,
               value:
@@ -407,6 +414,26 @@ function PoolSettings({ pool }: { pool: StoragePool }) {
   const [locking, setLocking] = useState(false);
   const dir = pool.spec.backend.kind === "dir";
   const san = useSanStrings();
+  const nodes = useList("node");
+  const wipe = poolWipe(pool);
+  const wipeKnown = clusterHas(nodes.data, VOLUME_WIPE);
+
+  // 지울 때 데이터 지우기(계획 127-5)는 확인 없이 바꾼다(앞으로 지우는 디스크에만 쓰인다).
+  async function setWipe(mode: WipeMode) {
+    try {
+      await call(
+        api.PATCH("/storage-pools/{key}", {
+          params: { path: { key: pool.id } },
+          body: { wipe_on_delete: mode },
+        }),
+      );
+      toast.success(
+        t("pools.wipe.changed", { name: pool.name, mode: t(`pools.wipe.mode.${mode}`) }),
+      );
+    } catch (err) {
+      toast.error(errorMessage(t, err));
+    }
+  }
 
   // 백업 표시는 확인 없이 바꾼다. 백업이 남은 풀은 끌 수 없다(서버가 409).
   async function setBackups(on: boolean) {
@@ -513,6 +540,33 @@ function PoolSettings({ pool }: { pool: StoragePool }) {
           }
         />
       )}
+      <SettingRow
+        id="pool-wipe"
+        title={t("pools.wipe.title")}
+        description={t("pools.wipe.help")}
+        control={
+          // `none`이 아닌 값은 모든 노드가 알아야 받는다(서버 409) — 모르면 지금 값만 보인다.
+          writes && (wipeKnown || wipe !== "none") ? (
+            <NativeSelect
+              aria-labelledby="pool-wipe"
+              value={wipe}
+              onChange={(e) => void setWipe(e.target.value as WipeMode)}
+            >
+              {WIPE_MODES.filter((m) => wipeKnown || m === "none" || m === wipe).map((m) => (
+                <NativeSelectOption key={m} value={m}>
+                  {t(`pools.wipe.mode.${m}`)}
+                </NativeSelectOption>
+              ))}
+            </NativeSelect>
+          ) : (
+            <span className="text-sm">{t(`pools.wipe.mode.${wipe}`)}</span>
+          )
+        }
+      >
+        {wipe !== "none" && (
+          <p className="text-xs text-muted-foreground">{t(`pools.wipe.detail.${wipe}`)}</p>
+        )}
+      </SettingRow>
       {san && <SanSettings pool={pool} />}
       {locking && <PoolLockDialog pool={pool} onClose={() => setLocking(false)} />}
       <ConfirmDialog

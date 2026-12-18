@@ -97,6 +97,18 @@ pub struct CephStatus {
     /// 도는(돌) 부트스트랩·mon·mgr Task의 자리(이 Task들은 클러스터 전체에서 한 번에 하나다)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pending: Option<CephPending>,
+    /// Orbivisor가 유지보수 중인 노드에 건 `noout`(CRUSH 호스트 단위, 계획 130-3). 유지보수가 끝나면 이것만 푼다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub noout: Vec<CephNoout>,
+}
+
+/// 유지보수 중인 노드의 CRUSH 호스트에 건 `noout`(계획 130-3)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct CephNoout {
+    pub node: Uuid,
+    /// CRUSH 호스트 이름(노드 이름과 다를 수 있다)
+    pub host: String,
 }
 
 /// 클러스터 전체에서 한 번에 하나만 도는 Ceph Task(부트스트랩·mon·mgr 더하기)의 자리. API가 Task를 만들기 전에
@@ -149,6 +161,23 @@ pub fn valid_key(s: &str) -> bool {
     STANDARD
         .decode(s)
         .is_ok_and(|b| b.len() == 28 && b[0..2] == [1, 0] && b[10..12] == [16, 0])
+}
+
+/// 노드가 주소 `ip`를 갖는지(노드 주소·클러스터 주소의 IP, 인터페이스 주소) — Ceph가 알리는 OSD 주소로 노드를 찾는다
+pub fn node_has_ip(node: &Node, ip: IpAddr) -> bool {
+    address_ip(&node.spec.address) == Some(ip)
+        || node
+            .status
+            .cluster_addresses
+            .iter()
+            .any(|a| address_ip(a) == Some(ip) || a.parse::<IpAddr>().ok() == Some(ip))
+        || node
+            .status
+            .interfaces
+            .iter()
+            .flat_map(|i| &i.addresses)
+            .filter_map(|a| interface_address(a))
+            .any(|(a, _)| a == ip)
 }
 
 /// 노드 주소(`host:port`·`[v6]:port`)의 호스트가 IP면 그 IP
@@ -317,6 +346,14 @@ pub struct OsdReport {
     pub device: Option<String>,
     pub total_bytes: u64,
     pub used_bytes: u64,
+    /// OSD의 public 주소(`osd metadata`의 `front_addr`, 계획 130)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(value_type = String, nullable = false, default))]
+    pub addr: Option<IpAddr>,
+    /// 이 OSD가 있는 Orbivisor 노드 이름(CRUSH 호스트 이름이나 주소로 찾음 — API가 채운다, 계획 130)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub node: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -387,6 +424,10 @@ pub struct CephView {
     pub managed_conf: String,
     /// 끝나지 않은 Ceph Task
     pub tasks: Vec<Uuid>,
+    /// 유지보수라 Orbivisor가 `noout`을 건 노드와 CRUSH 호스트(계획 130-3)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub noout: Vec<CephNoout>,
 }
 
 impl CephView {
@@ -405,6 +446,7 @@ impl CephView {
             last_error: status.last_error.clone(),
             managed_conf,
             tasks,
+            noout: status.noout.clone(),
         }
     }
 }
@@ -480,6 +522,87 @@ pub struct CephPoolRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub size: Option<u8>,
+}
+
+/// `POST /ceph/osds/{id}/remove`(계획 130-2): OSD를 뺀다 — out, 데이터가 옮겨질 때까지 기다림, 멈춤, purge.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct CephOsdRemoveRequest {
+    /// 뺀 뒤 디스크의 LVM·서명을 지운다(`ceph-volume lvm zap --destroy`). 디스크가 이미 없으면 건너뛴다.
+    #[serde(default)]
+    pub zap: bool,
+}
+
+/// `POST /ceph/osds/{id}/replace`(계획 130-2): OSD의 디스크를 바꾼다 — 빼기(id·CRUSH 자리 유지) 뒤 새 디스크 `device`에
+/// 같은 id로 다시 만든다. 새 디스크는 같은 노드에 있어야 하고 OSD 더하기와 같은 안전 규칙을 지난다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct CephOsdReplaceRequest {
+    /// `/dev/sdc`나 `/dev/disk/by-id/…`
+    pub device: String,
+    /// 새 디스크의 파티션·파일 시스템·LVM을 지우고 쓴다.
+    #[serde(default)]
+    pub wipe: bool,
+}
+
+/// `DELETE /ceph/mons/{node}`·`/ceph/mgrs/{node}`의 질의(계획 130-2)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "openapi", derive(utoipa::IntoParams))]
+#[cfg_attr(feature = "openapi", into_params(parameter_in = Query))]
+#[serde(deny_unknown_fields)]
+pub struct CephRemoveQuery {
+    /// mon: 셋 이상에서 셋 아래로 줄여도 뺀다. mgr: 마지막 mgr이어도 뺀다.
+    #[serde(default)]
+    pub force: bool,
+}
+
+/// mon 노드에 부탁하는 Ceph 관리 일(노드 사이 RPC `CephAdmin`, 계획 130). admin 키가 없는 노드(OSD만 있는 노드)와 다른
+/// 노드의 API가 쓴다. 정해 둔 일만 있고 인자는 숫자 id와 이름뿐이다(명령 줄을 받지 않는다).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "kebab-case")]
+pub enum CephAdminOp {
+    /// `ceph osd out ID`
+    OsdOut { id: u32 },
+    /// `ceph osd safe-to-destroy ID` — 안전하지 않으면 `ok: false`와 까닭
+    OsdSafeToDestroy { id: u32 },
+    /// `ceph osd destroy ID --yes-i-really-mean-it`(id·CRUSH 자리 유지)
+    OsdDestroy { id: u32 },
+    /// `ceph osd purge ID --yes-i-really-mean-it`
+    OsdPurge { id: u32 },
+    /// `ceph osd ok-to-stop ID…` — 멈추면 PG가 멈추면 `ok: false`와 까닭(계획 130-3)
+    OsdOkToStop { ids: Vec<u32> },
+    /// `ceph mon ok-to-stop NAME` — 정족수를 잃으면 `ok: false`와 까닭(계획 130-3)
+    MonOkToStop { name: String },
+}
+
+/// `POST /ceph/restart`의 본문(계획 130-3)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct CephRestartRequest {
+    /// 노드마다 Ceph 꾸러미를 저장소의 새 판으로 올린 뒤 다시 켠다.
+    #[serde(default)]
+    pub upgrade: bool,
+}
+
+/// 차례 재시작에서 노드가 다시 켤 데몬(계획 130-3)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum CephDaemon {
+    Mon,
+    Mgr,
+    Osd,
+}
+
+/// [`CephAdminOp`]의 답. `ok`가 거짓이면 `detail`이 까닭이다(명령 실패는 RPC 오류다).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct CephAdminReply {
+    pub ok: bool,
+    #[serde(default)]
+    pub detail: String,
 }
 
 fn is_false(b: &bool) -> bool {
@@ -656,9 +779,17 @@ mod tests {
                 node: n,
                 task: n,
             }),
+            noout: vec![CephNoout {
+                node: n,
+                host: "node1".into(),
+            }],
         };
         let json = serde_json::to_value(&status).unwrap();
         assert_eq!(json["phase"], "ready");
+        assert_eq!(
+            json["noout"],
+            serde_json::json!([{ "node": n, "host": "node1" }])
+        );
         assert_eq!(
             json["mons"][0],
             serde_json::json!({ "node": n, "name": "node1", "addr": "10.0.0.1" })

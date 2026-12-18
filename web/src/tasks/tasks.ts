@@ -138,7 +138,10 @@ export function describeTask(
   const kicked = op.kind === "sdn-central-kick" ? (nodeName(op.node) ?? op.address) : undefined;
   // 단순 → SDN 옮기기(계획 67)의 걸음(start·rollback·finish — 번역한 낱말)
   const step = op.kind === "network-migrate" ? t(`migration.taskStep.${op.step}`) : undefined;
-  const device = op.kind === "ceph-osd-add" ? op.device : undefined;
+  const device =
+    op.kind === "ceph-osd-add" || op.kind === "ceph-osd-replace" ? op.device : undefined;
+  // OSD 빼기·바꾸기(계획 130-2)의 OSD id
+  const osd = op.kind === "ceph-osd-remove" || op.kind === "ceph-osd-replace" ? op.id : undefined;
   // Ceph 풀 만들기, 볼륨 옮기기(계획 121)의 대상 풀
   const pool = op.kind === "ceph-pool-create" || op.kind === "volume-move" ? op.pool : undefined;
   const name = op.kind === "ceph-pool-create" ? op.name : undefined;
@@ -165,6 +168,7 @@ export function describeTask(
     kicked,
     step,
     device,
+    osd,
     pool,
     name,
     size,
@@ -267,6 +271,12 @@ export function describeProgress(task: Task, t: TFunction): string | null {
   // 바이트는 원본 파일(압축된 qcow2·vmdk) 크기라 쓰는 양과 달라 퍼센트만 보인다(리뷰 77-8 S8).
   if (progress?.stage === "converting") {
     return t("tasks.progress.converting", {
+      percent: bytePercent(progress.done_bytes, progress.total_bytes),
+    });
+  }
+  // 볼륨 지우기 전 데이터 지우기(계획 127-5): 지운 양
+  if (progress?.stage === "wiping") {
+    return t("tasks.progress.wiping", {
       percent: bytePercent(progress.done_bytes, progress.total_bytes),
     });
   }

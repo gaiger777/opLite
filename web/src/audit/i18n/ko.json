@@ -376,6 +376,8 @@
         "mig-layout": "노드 {{key}}: GPU의 MIG 배치를 바꿈"
       },
       "audit": {
+        "chain-started": "감사 기록 해시 사슬 시작",
+        "chain-broken": "감사 기록 해시 사슬 깨짐 — 변조 의심",
         "dropped": "감사 항목 버림(쓰기 밀림)",
         "suppressed": "인증 없는 요청 줄여 적음"
       },
@@ -432,6 +434,10 @@
         "rule": "VM 여러 대 만들기: 배치 규칙 {{key}} 만듦",
         "volume": "VM 여러 대 만들기: 볼륨 {{key}} 만듦",
         "volume-delete": "VM 여러 대 만들기: 만들지 못한 VM의 볼륨 {{key}} 지움"
+      },
+      "volume": {
+        "wiped": "볼륨 {{key}}의 남은 데이터를 지움",
+        "wipe-failed": "볼륨 {{key}}의 남은 데이터를 지우지 못함"
       },
       "user": {
         "locked": "{{key}} 계정 잠김(로그인 실패)"

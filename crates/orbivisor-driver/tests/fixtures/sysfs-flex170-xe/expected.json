@@ -1,0 +1,120 @@
+{
+  "devices": [
+    {
+      "address": "0000:4d:00.0",
+      "device_id": "56c0",
+      "driver": "xe",
+      "iommu_group": 50,
+      "isolation": {
+        "state": "isolated"
+      },
+      "model": "Intel Data Center GPU Flex 170",
+      "numa_node": 0,
+      "vendor": "intel",
+      "vendor_id": "8086",
+      "vf_schedule": {
+        "exec_quantum_ms": 16,
+        "preempt_timeout_us": 16000
+      },
+      "vfs": {
+        "enabled": 4,
+        "total": 31
+      },
+      "vgpu_types": [
+        {
+          "framebuffer_mib": 16384,
+          "id": "sriov-1",
+          "max_instances": 1,
+          "name": "FLEX170-1",
+          "vfs": 1
+        },
+        {
+          "framebuffer_mib": 8192,
+          "id": "sriov-2",
+          "max_instances": 2,
+          "name": "FLEX170-2",
+          "vfs": 2
+        },
+        {
+          "framebuffer_mib": 4096,
+          "id": "sriov-4",
+          "max_instances": 4,
+          "name": "FLEX170-4",
+          "vfs": 4
+        },
+        {
+          "framebuffer_mib": 2048,
+          "id": "sriov-8",
+          "max_instances": 8,
+          "name": "FLEX170-8",
+          "vfs": 8
+        },
+        {
+          "framebuffer_mib": 1024,
+          "id": "sriov-16",
+          "max_instances": 16,
+          "name": "FLEX170-16",
+          "vfs": 16
+        }
+      ]
+    },
+    {
+      "address": "0000:4d:00.1",
+      "device_id": "56c0",
+      "driver": "vfio-pci",
+      "iommu_group": 51,
+      "isolation": {
+        "state": "isolated"
+      },
+      "model": "Intel Data Center GPU Flex 170",
+      "numa_node": 0,
+      "vendor": "intel",
+      "vendor_id": "8086",
+      "vf_of": "0000:4d:00.0"
+    },
+    {
+      "address": "0000:4d:00.2",
+      "device_id": "56c0",
+      "iommu_group": 52,
+      "isolation": {
+        "state": "isolated"
+      },
+      "model": "Intel Data Center GPU Flex 170",
+      "numa_node": 0,
+      "vendor": "intel",
+      "vendor_id": "8086",
+      "vf_of": "0000:4d:00.0"
+    },
+    {
+      "address": "0000:4d:00.3",
+      "device_id": "56c0",
+      "iommu_group": 53,
+      "isolation": {
+        "state": "isolated"
+      },
+      "model": "Intel Data Center GPU Flex 170",
+      "numa_node": 0,
+      "vendor": "intel",
+      "vendor_id": "8086",
+      "vf_of": "0000:4d:00.0"
+    },
+    {
+      "address": "0000:4d:00.4",
+      "device_id": "56c0",
+      "iommu_group": 54,
+      "isolation": {
+        "state": "isolated"
+      },
+      "model": "Intel Data Center GPU Flex 170",
+      "numa_node": 0,
+      "vendor": "intel",
+      "vendor_id": "8086",
+      "vf_of": "0000:4d:00.0"
+    }
+  ],
+  "iommu": {
+    "enabled": true,
+    "interrupt_remapping": true
+  },
+  "vfio": true
+}

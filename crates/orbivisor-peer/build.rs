@@ -90,6 +90,12 @@ fn main() {
             "crate::audit::AuditReply",
         ))
         .method(json(
+            "verify_audit",
+            "VerifyAudit",
+            "crate::audit::AuditVerifyRequest",
+            "orbivisor_types::audit_chain::ChainReport",
+        ))
+        .method(json(
             "read_metrics",
             "ReadMetrics",
             "orbivisor_types::metrics::MetricsQuery",
@@ -145,6 +151,12 @@ fn main() {
             "CephStatus",
             "crate::ceph::CephStatusRequest",
             "crate::ceph::CephStatusReply",
+        ))
+        .method(json(
+            "ceph_admin",
+            "CephAdmin",
+            "crate::ceph::CephAdminRequest",
+            "orbivisor_types::ceph::CephAdminReply",
         ))
         .method(json(
             "read_topology",

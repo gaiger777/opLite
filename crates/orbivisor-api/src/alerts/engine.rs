@@ -1052,6 +1052,11 @@ impl Engine {
                     let f = unstable_findings(&rule.spec, nodes);
                     self.subject_rule(now, &rule, f, "The node was removed from the cluster.")
                 }
+                // 감사 로그 해시 사슬이 깨진 노드(계획 127-1): 노드 상태 `audit.broken`
+                AlertCondition::AuditChainBroken => {
+                    let f = audit_chain_findings(&rule.spec, nodes);
+                    self.subject_rule(now, &rule, f, "The node was removed from the cluster.")
+                }
                 // 내장 DHCP가 tap에 붙지 못한 노드(계획 107): 노드 상태 `dhcp.errors`
                 AlertCondition::DhcpFailing => {
                     let f = dhcp_findings(&rule.spec, nodes);
@@ -1384,9 +1389,9 @@ impl Engine {
             DEFAULT_RULE_LABEL, PLAN79_DEFAULT_RULES, default_safety_rules,
         };
         use orbivisor_types::node::{
-            ALERT_SAFETY, API_TOKEN_POLICY, CAPACITY_FORECAST, DISK_ENCRYPTION, DPM, GPU, HA_FLAP,
-            HARDWARE_HEALTH, HOST_TRUST, KERNEL_IPAM, LOCKDOWN, LVM_SHARED_IDENTITY, OVERCOMMIT,
-            RULE_BUILDER, SDN_BUILTIN, all_have,
+            ALERT_SAFETY, API_TOKEN_POLICY, AUDIT_CHAIN, CAPACITY_FORECAST, DISK_ENCRYPTION, DPM,
+            GPU, HA_FLAP, HARDWARE_HEALTH, HOST_TRUST, KERNEL_IPAM, LOCKDOWN, LVM_SHARED_IDENTITY,
+            OVERCOMMIT, RULE_BUILDER, SDN_BUILTIN, all_have,
         };
         if !all_have(nodes, ALERT_SAFETY) {
             return;
@@ -1408,6 +1413,7 @@ impl Engine {
         let kernel_ipam = all_have(nodes, KERNEL_IPAM);
         let ha_flap = all_have(nodes, HA_FLAP);
         let token_policy = all_have(nodes, API_TOKEN_POLICY);
+        let audit_chain = all_have(nodes, AUDIT_CHAIN);
         let eligible = |spec: &AlertRuleSpec| {
             (hardware || !spec.condition.is_hardware())
                 && (capacity || !spec.condition.is_capacity())
@@ -1422,6 +1428,7 @@ impl Engine {
                 && (kernel_ipam || !spec.condition.is_kernel_dhcp())
                 && (ha_flap || !spec.condition.is_ha_flap())
                 && (token_policy || !spec.condition.is_token_policy())
+                && (audit_chain || !spec.condition.is_audit_chain())
         };
         let mark = settings.status.alerts.clone().unwrap_or_default();
         // 쓸 표지: 계획 79·81 표지는 깐 만큼(용량은 모두 알 때만 — 옛 노드는 그 칸을 풀지 못함), 이름 목록은 모두 알 때만.
@@ -3092,6 +3099,36 @@ pub(super) fn unstable_findings(
                 component: None,
             };
             (subject, n.status.unstable.is_some(), detail)
+        })
+        .collect()
+}
+
+/// 감사 로그 해시 사슬이 깨졌다고 적은 노드(계획 127-1 — 노드가 켤 때와 1시간마다 확인해 `audit.broken`에 적는다). 꺼진
+/// 노드도 마지막 확인 결과대로 본다(깨진 로그는 노드가 꺼져도 그대로다).
+pub(super) fn audit_chain_findings(
+    spec: &AlertRuleSpec,
+    nodes: &[Node],
+) -> Vec<(AlertSubject, bool, Option<String>)> {
+    nodes
+        .iter()
+        .filter(|n| !n.spec.witness && spec.applies_to_node(&n.name))
+        .map(|n| {
+            let broken = n.status.audit.as_ref().and_then(|a| a.broken.as_deref());
+            let detail = broken.map(|why| {
+                format!(
+                    "The audit log hash chain of node {} is broken: {why}. Audit entries may have been changed or deleted; compare with the copies sent to syslog or SIEM.",
+                    n.name
+                )
+            });
+            let subject = AlertSubject {
+                kind: SubjectKind::Node,
+                id: n.id,
+                name: n.name.clone(),
+                node: Some(n.name.clone()),
+                port: None,
+                component: None,
+            };
+            (subject, broken.is_some(), detail)
         })
         .collect()
 }

@@ -14,6 +14,7 @@ import {
   withGpu,
 } from "@/gpu/use/model";
 import { gpuNode, gpuPool, gpuRow } from "@/gpu/use/fixtures";
+import { FLEX } from "@/gpu/testFixtures";
 import { NODE, vm } from "@/test/fixtures";
 
 const SPEC = { cpu: { cores: 2 }, memory_mib: 2048, machine: "q35" } as VmSpec;
@@ -154,6 +155,15 @@ it("gates GPU cells on data already in the lists and writes short labels", () =>
   expect(nodeGpuChip(node)).toBe("2× A100 80GB");
   const mig = gpuNode("n2", "gpu-b", 1, { mig: true });
   expect(nodeGpuChip(mig)).toBe("1× A100 80GB · MIG");
+  // 계획 126: VF 몫 형식을 내는 Intel GPU도 vGPU
+  const flex: Node = {
+    ...NODE,
+    status: {
+      ...NODE.status,
+      gpus: { iommu: { enabled: true, interrupt_remapping: true }, vfio: true, devices: [FLEX] },
+    },
+  };
+  expect(nodeGpuChip(flex)).toBe("1× Flex 170 · vGPU");
   const plain: Vm = vm("plain", "stopped");
   expect(vmHasGpu(plain)).toBe(false);
   const g = vm("ml", "stopped", {

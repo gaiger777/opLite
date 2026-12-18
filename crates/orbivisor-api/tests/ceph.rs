@@ -84,6 +84,7 @@ impl Ceph {
             var_lib_ceph: root.join("var/lib/ceph"),
             client_dir: root.join("etc/orbivisor/ceph"),
             by_id: root.join("dev/disk/by-id"),
+            yum_repos: root.join("etc/yum.repos.d"),
         };
         let options = CephOptions {
             any_os: true,
@@ -773,6 +774,7 @@ async fn creating_a_pool_checks_the_size_against_the_hosts() {
             backups: false,
             folder: None,
             backup_lock_days: None,
+            wipe_on_delete: Default::default(),
         },
     );
     c.env.cluster.create(&used).await.unwrap();
@@ -802,6 +804,7 @@ async fn creating_a_pool_checks_the_size_against_the_hosts() {
             backups: false,
             folder: None,
             backup_lock_days: None,
+            wipe_on_delete: Default::default(),
         },
     );
     c.env.cluster.create(&taken).await.unwrap();
@@ -881,6 +884,7 @@ async fn the_status_is_read_from_a_monitor_and_cached() {
             backups: false,
             folder: None,
             backup_lock_days: None,
+            wipe_on_delete: Default::default(),
         },
     );
     c.env.cluster.create(&vms).await.unwrap();
@@ -1144,4 +1148,278 @@ async fn removing_a_ceph_node_forgets_its_daemons() {
 
     let (code, body) = c.admin.delete("/nodes/other").await;
     assert_eq!(code, StatusCode::NO_CONTENT, "{body}");
+}
+
+/// 계획 130-2: OSD 빼기·바꾸기는 지금 읽은 상태에서 OSD와 그 노드(CRUSH 호스트 이름 = 노드 이름)를 찾고, 빼면 사본을 둘
+/// 호스트가 모자라면 거절한다. 만든 Task는 OSD 노드에서 돈다.
+#[tokio::test]
+async fn removing_and_replacing_osds() {
+    let c = Ceph::start().await;
+    c.report();
+    let node2 = add_node(&c.env, "node2", "127.0.0.2:1", false, true).await;
+    c.create(c.ready()).await;
+    let (status, body) = c.admin.post("/ceph/osds/9/remove", json!({})).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert_eq!(message(&body), "osd.9 not found");
+
+    // osd.0은 node1의 유일한 up OSD(osd.1은 down)이고, 빼면 up OSD가 있는 호스트는 node2뿐인데 vmpool은 사본 셋이다.
+    let (status, body) = c.admin.post("/ceph/osds/0/remove", json!({})).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "ceph_not_safe");
+    assert!(
+        message(&body).contains("pool vmpool keeps 3 copies"),
+        "{body}"
+    );
+
+    // node2에는 up OSD가 둘이라 하나를 빼도 된다.
+    let (status, body) = c
+        .admin
+        .post("/ceph/osds/3/remove", json!({ "zap": true }))
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let t = task(&c.env.cluster, &body);
+    assert_eq!(t.spec.op, TaskOp::CephOsdRemove { id: 3, zap: true });
+    assert_eq!(t.spec.node, node2);
+    assert_eq!(
+        c.audit_detail("POST /ceph/osds/{id}/remove")
+            .await
+            .as_deref(),
+        Some("ceph osd remove 3 on node2 (zap)")
+    );
+    // 같은 OSD의 Task가 끝나지 않았으면 다시 받지 않는다.
+    let (status, body) = c.admin.post("/ceph/osds/3/remove", json!({})).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "ceph_busy");
+
+    // 바꾸기는 새 디스크를 그 노드의 디스크 목록으로 확인한다(node2는 RPC로 읽으므로 여기서는 이 노드의 OSD로 본다).
+    c.fake.reply("lsblk", CmdOutput::ok(LSBLK));
+    c.fake.reply("pvs", CmdOutput::ok(PVS));
+    c.fake
+        .reply("lvs", CmdOutput::ok(r#"{"report":[{"lv":[]}]}"#));
+    c.fake
+        .reply("ceph-volume lvm list --format json", CmdOutput::ok("{}"));
+    let (status, body) = c
+        .admin
+        .post("/ceph/osds/1/replace", json!({ "device": "/dev/sdz" }))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(message(&body), "node \"node1\" has no disk \"/dev/sdz\"");
+    let (status, body) = c
+        .admin
+        .post("/ceph/osds/1/replace", json!({ "device": "/dev/sda" }))
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "disk_in_use");
+}
+
+/// 계획 130-2: mon 빼기 — 마지막 mon은 빼지 않고, 셋에서 둘로는 force가 있어야 하고, 정족수 밖의 mon이 남으면 거절한다.
+/// mgr 빼기 — 마지막 mgr은 force가 있어야 한다. 둘 다 그 노드의 Task다.
+#[tokio::test]
+async fn removing_monitors_and_managers() {
+    let c = Ceph::start().await;
+    c.report();
+    let node2 = add_node(&c.env, "node2", "127.0.0.2:1", false, true).await;
+    let node3 = add_node(&c.env, "node3", "127.0.0.3:1", false, true).await;
+    c.create(c.ready()).await;
+    let (status, body) = c.admin.delete("/ceph/mons/node1").await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "ceph_limit");
+    let (status, body) = c.admin.delete("/ceph/mons/node2").await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    let (status, body) = c.admin.delete("/ceph/mgrs/node1").await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(
+        message(&body).starts_with("this is the last manager"),
+        "{body}"
+    );
+
+    let mut three = c.ready();
+    three.mons.push(mon(node2, "node2", "127.0.0.2"));
+    three.mons.push(mon(node3, "node3", "127.0.0.3"));
+    three.mgrs.push(node2);
+    c.set_status(three).await;
+    c.monmap(&["node1", "node2", "node3"]);
+    let (status, body) = c.admin.delete("/ceph/mons/node2").await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "ceph_limit");
+    assert!(message(&body).contains("pass force"), "{body}");
+    // node3이 정족수 밖이면 force여도 거절한다.
+    let status_ok = String::from_utf8(REPORT[0].1.to_vec()).unwrap();
+    c.fake.reply(
+        "ceph --connect-timeout 10 status",
+        CmdOutput::ok(status_ok.replace(
+            r#""quorum_names":["node1","node2","node3"]"#,
+            r#""quorum_names":["node1","node2"]"#,
+        )),
+    );
+    let (status, body) = c.admin.delete("/ceph/mons/node2?force=true").await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "ceph_not_safe");
+    c.report();
+    c.monmap(&["node1", "node2", "node3"]);
+    let (status, body) = c.admin.delete("/ceph/mons/node2?force=true").await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let t = task(&c.env.cluster, &body);
+    assert_eq!(
+        (t.spec.op.clone(), t.spec.node),
+        (TaskOp::CephMonRemove, node2)
+    );
+    // mon·mgr Task는 한 번에 하나
+    let (status, body) = c.admin.delete("/ceph/mgrs/node2").await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "ceph_busy");
+    assert_eq!(
+        c.audit_detail("DELETE /ceph/mons/{node}").await.as_deref(),
+        Some("ceph mon remove node2 (force)")
+    );
+}
+
+/// 계획 130-3: Ceph 데몬 노드를 유지보수로 바꾸거나 비우기 전에 Ceph에 멈춰도 되는지 묻는다(`osd ok-to-stop`·`mon ok-to-stop`).
+/// 안 된다면 409 `ceph_not_ok_to_stop`(Ceph의 까닭), `force`면 묻지 않는다. Ceph 데몬이 없는 노드는 묻지 않는다.
+#[tokio::test]
+async fn maintenance_asks_ceph_first() {
+    let c = Ceph::start().await;
+    c.report();
+    let node1 = c.env.node;
+    let node2 = add_node(&c.env, "node2", "127.0.0.2:1", false, true).await;
+    let mut status = c.ready();
+    status.osd_nodes = vec![node1];
+    c.create(status).await;
+    c.fake.reply(
+        "ceph --connect-timeout 10 osd ok-to-stop",
+        CmdOutput::fail(
+            16,
+            "Error EBUSY: unsafe to stop osd(s) at this time (33 PGs are or would become offline)\n",
+        ),
+    );
+    let (status, body) = c
+        .admin
+        .post(
+            &format!("/nodes/{node1}/maintenance"),
+            json!({ "enabled": true }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "ceph_not_ok_to_stop");
+    assert!(message(&body).contains("33 PGs"), "{body}");
+    assert!(message(&body).contains("pass force"), "{body}");
+    let (status, body) = c
+        .admin
+        .post(&format!("/nodes/{node1}/drain"), json!({}))
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "ceph_not_ok_to_stop");
+    let node = c.env.cluster.get::<NodeSpec>(node1).unwrap().unwrap();
+    assert!(!node.spec.maintenance);
+    assert!(
+        c.fake
+            .calls()
+            .contains(&"ceph --connect-timeout 10 osd ok-to-stop 0 1".to_string()),
+        "{:?}",
+        c.fake.calls()
+    );
+    assert_eq!(c.count("ceph --connect-timeout 10 mon ok-to-stop"), 0);
+
+    // Ceph 데몬이 없는 노드는 묻지 않는다.
+    let asked = c.count("ceph --connect-timeout 10 osd ok-to-stop");
+    let (status, body) = c
+        .admin
+        .post(
+            &format!("/nodes/{node2}/maintenance"),
+            json!({ "enabled": true }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(c.count("ceph --connect-timeout 10 osd ok-to-stop"), asked);
+
+    // force면 묻지 않고 들어간다.
+    let (status, body) = c
+        .admin
+        .post(
+            &format!("/nodes/{node1}/maintenance"),
+            json!({ "enabled": true, "force": true }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(c.count("ceph --connect-timeout 10 osd ok-to-stop"), asked);
+
+    // Ceph가 된다고 하면 노드 쓰기(PUT)로도 들어간다 — OSD와 mon 둘 다 묻는다.
+    let (status, body) = c
+        .admin
+        .post(
+            &format!("/nodes/{node1}/maintenance"),
+            json!({ "enabled": false }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    c.fake.reply(
+        "ceph --connect-timeout 10 osd ok-to-stop",
+        CmdOutput::ok(""),
+    );
+    let node = c.env.cluster.get::<NodeSpec>(node1).unwrap().unwrap();
+    let mut spec = serde_json::to_value(&node.spec).unwrap();
+    spec["maintenance"] = json!(true);
+    let (status, body) = c
+        .admin
+        .put(
+            &format!("/nodes/{node1}"),
+            json!({ "labels": node.labels, "spec": spec }),
+            Some(node.revision),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    // 이미 유지보수 중인 node2의 OSD(2·3)도 함께 묻는다.
+    assert!(
+        c.fake
+            .calls()
+            .contains(&"ceph --connect-timeout 10 osd ok-to-stop 0 1 2 3".to_string()),
+        "{:?}",
+        c.fake.calls()
+    );
+    assert!(
+        c.fake
+            .calls()
+            .contains(&"ceph --connect-timeout 10 mon ok-to-stop node1".to_string()),
+        "{:?}",
+        c.fake.calls()
+    );
+}
+
+/// 계획 130-3: 차례 재시작은 mon 노드의 Task 하나다(HEALTH_ERR이면 거절, mon·mgr Task와 한 번에 하나).
+#[tokio::test]
+async fn rolling_restart_runs_on_a_monitor_node() {
+    let c = Ceph::start().await;
+    c.report();
+    c.create(c.ready()).await;
+    let status_err = String::from_utf8(REPORT[0].1.to_vec()).unwrap().replace(
+        r#""health":{"status":"HEALTH_OK""#,
+        r#""health":{"status":"HEALTH_ERR""#,
+    );
+    c.fake.reply(
+        "ceph --connect-timeout 10 status",
+        CmdOutput::ok(status_err),
+    );
+    let (status, body) = c.admin.post("/ceph/restart", json!({})).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "ceph_not_healthy");
+    c.report();
+    let (status, body) = c
+        .admin
+        .post("/ceph/restart", json!({ "upgrade": true }))
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let t = task(&c.env.cluster, &body);
+    assert_eq!(
+        (t.spec.op.clone(), t.spec.node),
+        (TaskOp::CephRollingRestart { upgrade: true }, c.env.node)
+    );
+    assert_eq!(
+        c.audit_detail("POST /ceph/restart").await.as_deref(),
+        Some("ceph restart (upgrade)")
+    );
+    let (status, body) = c.admin.post("/ceph/restart", json!({})).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "ceph_busy");
+    let (status, body) = c.admin.post("/ceph/restart", json!({ "bogus": 1 })).await;
+    assert!(status.is_client_error(), "{body}");
 }

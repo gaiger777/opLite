@@ -1,4 +1,4 @@
-//! Linux: 파일 시스템 목록·얼리기(FIFREEZE/FITHAW)·지표(/proc)·끄기·비밀번호(chpasswd).
+//! Linux: 파일 시스템 목록·얼리기(FIFREEZE/FITHAW)·지표(/proc, 켜진 vCPU·메모리는 sysfs)·끄기·비밀번호(chpasswd).
 
 use std::collections::HashMap;
 use std::fs::File;
@@ -224,6 +224,7 @@ pub fn metrics(state: &mut MetricsState) -> Result<Value, CmdError> {
         "load": load,
         "filesystems": filesystems,
         "top": top,
+        "hotplug": crate::online::summary(Path::new(crate::online::SYSFS)),
     }))
 }
 
@@ -298,6 +299,8 @@ mod tests {
         assert!(m["mem"]["total"].as_u64().unwrap() > 0);
         assert!(m["top"].as_array().unwrap().len() <= MAX_PROCESSES);
         assert_eq!(m["load"].as_array().unwrap().len(), 3);
+        // /proc/stat의 CPU는 켜진 CPU다(sysfs와 같은 수)
+        assert_eq!(m["hotplug"]["cpus_online"], m["cpus"]);
         assert!(fsinfo().unwrap().is_array());
     }
 }

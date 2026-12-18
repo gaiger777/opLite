@@ -106,11 +106,10 @@ it("opens with ⌘K or Ctrl+K and gives focus back on Escape", async () => {
 });
 
 it("still finds pages the menu leaves out because the cluster lacks the feature (plan 110-4)", async () => {
-  mockLists({ network: [] });
   shell();
   await screen.findByRole("button", { name: "Account (admin)" });
-  // SDN 네트워크가 없어 탭에는 없는 라우터 화면도 팔레트로는 연다
-  await search("Routers", /Networking › Routers/);
+  // GPU를 알린 노드가 없어 탭에는 없는 GPU 화면도 팔레트로는 연다
+  await search("GPU", /Nodes & cluster › GPU/);
 });
 
 it("moves with the arrow keys and opens a VM with Enter", async () => {

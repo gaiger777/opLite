@@ -78,6 +78,25 @@ pub struct GuestMetrics {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub top: Vec<GuestProcess>,
+    /// 게스트가 켠 vCPU·메모리(Linux sysfs, 계획 129) — 핫플러그한 자원을 게스트가 받았는지 견준다. Linux가 아니거나 옛
+    /// 에이전트면 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub hotplug: Option<GuestHotplug>,
+}
+
+/// 게스트 안에서 본 vCPU·메모리 블록(`orbivisor-metrics`의 `hotplug`, 계획 129)
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct GuestHotplug {
+    /// 켜진 CPU 수
+    pub cpus_online: u32,
+    /// 있지만 꺼진 CPU 수(핫플러그로 들어왔는데 켜지 않았거나 사람이 끈 것)
+    pub cpus_offline: u32,
+    /// 켜진 메모리 블록의 바이트(블록 단위라 부팅 메모리가 블록 크기의 배수가 아니면 조금 큼)
+    pub memory_online: u64,
+    /// 있지만 꺼진 메모리 블록의 바이트
+    pub memory_offline: u64,
 }
 
 /// [`GuestMetrics::top`]의 프로세스
@@ -132,6 +151,12 @@ impl GuestMetrics {
             swap_free: u(&mem["swap_free"]),
             load_x100: [load_at(0), load_at(1), load_at(2)],
             top,
+            hotplug: v["hotplug"].as_object().map(|h| GuestHotplug {
+                cpus_online: u32::try_from(u(&h["cpus_online"])).unwrap_or(0),
+                cpus_offline: u32::try_from(u(&h["cpus_offline"])).unwrap_or(0),
+                memory_online: u(&h["memory_online"]),
+                memory_offline: u(&h["memory_offline"]),
+            }),
         }
     }
 }
@@ -455,6 +480,23 @@ mod tests {
         assert_eq!(m.top.len(), MAX_GUEST_PROCESSES);
         assert_eq!(m.top[0].name.len(), MAX_GUEST_STRING);
         assert_eq!(m.top[0].cpu_percent, 2);
+        assert_eq!(
+            m.hotplug, None,
+            "no hotplug section — not Linux or an old agent"
+        );
+        // 계획 129: 게스트가 켠 vCPU·메모리
+        let v = serde_json::json!({ "cpus": 4, "hotplug": {
+            "cpus_online": 4, "cpus_offline": 2, "memory_online": 4u64 << 30, "memory_offline": -1
+        } });
+        assert_eq!(
+            GuestMetrics::from_agent(&v).hotplug,
+            Some(GuestHotplug {
+                cpus_online: 4,
+                cpus_offline: 2,
+                memory_online: 4 << 30,
+                memory_offline: 0
+            })
+        );
         // 칸이 없거나 이상하면 0·없음
         let empty = GuestMetrics::from_agent(&serde_json::json!({ "cpus": "two" }));
         assert_eq!(empty, GuestMetrics::default());

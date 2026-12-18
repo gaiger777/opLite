@@ -111,6 +111,8 @@ tokio.workspace = true
 tokio-rustls.workspace = true
 # 원격 클러스터 watch·콘솔 WebSocket 중계(계획 90-3)
 tokio-tungstenite.workspace = true
+# 노드 사이 RPC 오류 코드(Ceph 관리 일, 계획 130)
+tonic.workspace = true
 tower.workspace = true
 tracing.workspace = true
 utoipa.workspace = true

@@ -60,6 +60,7 @@ async fn pool(env: &Env, name: &str, nodes: Vec<Uuid>) {
             backups: false,
             folder: None,
             backup_lock_days: None,
+            wipe_on_delete: Default::default(),
         },
     );
     env.cluster.create(&pool).await.unwrap();
@@ -991,6 +992,7 @@ async fn clone_between_lvm_and_file_pools_takes_the_target_format() {
             backups: false,
             folder: None,
             backup_lock_days: None,
+            wipe_on_delete: Default::default(),
         },
     );
     env.cluster.create(&thin).await.unwrap();

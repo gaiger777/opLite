@@ -171,6 +171,7 @@ async fn node_with(
         qemu_isolation: None,
         started_at: None,
         data_format: None,
+        audit: None,
     };
     tweak(&mut node);
     env.cluster.create(&node).await.unwrap();
@@ -433,6 +434,7 @@ async fn replicated_vm(env: &Env, name: &str, on: Uuid, targets: &[(Uuid, Option
                 backups: false,
                 folder: None,
                 backup_lock_days: None,
+                wipe_on_delete: Default::default(),
             },
         );
         env.cluster.create(&pool).await.unwrap();
@@ -3231,6 +3233,7 @@ async fn nas(env: &Env, vms: &[&str]) {
             backups: false,
             folder: None,
             backup_lock_days: None,
+            wipe_on_delete: Default::default(),
         },
     );
     env.cluster.create(&pool).await.unwrap();
