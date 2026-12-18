@@ -1194,6 +1194,30 @@
         "qemu_ga": "QEMU 게스트 에이전트",
         "orbivisor": "Orbivisor 에이전트"
       },
+      "caps": {
+        "title": "에이전트별로 되는 일",
+        "feature": "기능",
+        "none": "에이전트 없음",
+        "thisVm": "(이 VM)",
+        "yes": "됨",
+        "no": "안 됨",
+        "row": {
+          "info": "게스트 정보(OS·주소·파일 시스템)",
+          "shutdown": "깔끔하게 끄기",
+          "freeze": "스냅샷·백업 때 파일 시스템 얼리기",
+          "password": "게스트 비밀번호 바꾸기",
+          "fileRestore": "백업 파일을 게스트 안으로 되돌리기",
+          "hooks": "얼리기 앞뒤 훅(앱 일관 백업)",
+          "metrics": "게스트 안 지표(메모리·CPU·프로세스)",
+          "health": "앱 건강 검사",
+          "update": "서명 확인 업데이트"
+        },
+        "note": {
+          "acpi": "ACPI 전원 단추로",
+          "crash": "얼리지 않음(크래시 일관)",
+          "rhel": "RHEL 계열은 기본 정책이 막음"
+        }
+      },
       "metrics": {
         "title": "게스트 안 지표",
         "cpu": "CPU",
