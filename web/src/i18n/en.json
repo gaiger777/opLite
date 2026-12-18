@@ -260,7 +260,11 @@
     "recovery_check_busy": "Another check is running on this backup, or the most checks are already running. Wait for them to finish.",
     "recovery_check_not_kept": "Only a check that kept its test VM can be cleaned up or moved to production.",
     "recovery_check_leftovers": "The check still has its test VM or isolated networks, or is still running. Cancel or clean it up first.",
-    "vm_not_found": "No such VM, and no backups carry that name."
+    "vm_not_found": "No such VM, and no backups carry that name.",
+    "weak_password": "The password does not meet the password rules.",
+    "password_reused": "This password was used recently.",
+    "password_change_required": "Change your password first.",
+    "notice_not_acknowledged": "Agree to the login notice first."
   },
   "nav": {
     "vms": "Virtual machines",
@@ -470,7 +474,8 @@
     "sso": {
       "signIn": "Sign in with {{name}}",
       "no_role": "Your account at the identity provider has no role in Orbivisor. Ask an administrator to map one of your groups.",
-      "realm_unavailable": "Cannot reach the identity provider of this realm. Try again later or ask an administrator."
+      "realm_unavailable": "Cannot reach the identity provider of this realm. Try again later or ask an administrator.",
+      "notice_not_acknowledged": "Agree to the login notice to sign in."
     },
     "secondFactor": {
       "hint": "Enter the 6-digit code from your authenticator app.",
@@ -485,7 +490,11 @@
       "reloaded": "The page was reloaded, so other ways to sign in (such as a passkey) are not shown. Go back to sign in to see them.",
       "passkeyDomain": "Your passkey works only when you open this page by its domain name, not an IP address."
     },
-    "cluster_upgrading": "You must set up two-factor sign-in, but the cluster cannot accept it while it is being upgraded. Try again after the upgrade."
+    "cluster_upgrading": "You must set up two-factor sign-in, but the cluster cannot accept it while it is being upgraded. Try again after the upgrade.",
+    "idleLoggedOut": "You were signed out after a period of inactivity. Sign in again.",
+    "noticeTitle": "Login notice",
+    "noticeAck": "I have read and agree to the notice above",
+    "notice_not_acknowledged": "Agree to the login notice to sign in."
   },
   "routeError": {
     "newVersion": "A new version is available",
@@ -2947,8 +2956,13 @@
       "password": "Use at least 8 characters.",
       "mismatch": "The passwords do not match.",
       "current": "Enter your current password.",
-      "wrongCurrent": "The current password is wrong."
-    }
+      "wrongCurrent": "The current password is wrong.",
+      "weak": "The password does not meet the rules below.",
+      "reused": "This password was used recently. Choose another one."
+    },
+    "changeRequired": "Change your password",
+    "changeRequiredDescription": "Your password was set by an administrator or has expired. Change it before using anything else; then sign in again with the new password.",
+    "passwordRule": "At least {{length}} characters mixing {{classes}} or more of upper-case, lower-case, digits and symbols. Recently used passwords are not allowed."
   },
   "users": {
     "role": "Cluster role",
@@ -2981,7 +2995,12 @@
     "reset2faDescription": "Their authenticator app, passkeys and recovery codes are removed and their sessions end. API tokens stay. If a policy requires two-step verification, they set it up again at the next sign-in.",
     "reset2faDone": "Two-step verification of {{name}} was reset.",
     "viewGrants": "View permissions",
-    "twoFactorOff": "Not set up"
+    "twoFactorOff": "Not set up",
+    "locked": "Locked",
+    "mustChange": "Must change password",
+    "unlock": "Unlock",
+    "unlocked": "Unlocked {{name}}.",
+    "mustChangeCheck": "Require a password change at next login"
   },
   "realms": {
     "adminOnly": "Only administrators can manage realms.",
@@ -7596,5 +7615,82 @@
     "short": "{{short}} of the {{count}} addresses are missing. Pick an earlier address.",
     "known": "Only addresses the cluster knows are shown. Check addresses other devices use yourself.",
     "use": "Use this address"
+  },
+  "idle": {
+    "title": "You will be signed out soon",
+    "description_one": "For security you will be signed out in {{count}} second unless you continue.",
+    "description_other": "For security you will be signed out in {{count}} seconds unless you continue.",
+    "logout": "Sign out",
+    "stay": "Stay signed in"
+  },
+  "loginPolicy": {
+    "passwords": "Passwords",
+    "localOnly": "Applies to local users only; LDAP and SSO users follow their directory. Existing passwords are checked the next time they are changed.",
+    "sessions": "Sessions",
+    "sessionsSub": "Applies to web sign-ins. API tokens follow the token expiry policy.",
+    "badNumber": "Enter a number in range.",
+    "off": "Off",
+    "untilUnlock": "Until an admin unlocks",
+    "chars_one": "{{count}}+ character",
+    "chars_other": "{{count}}+ characters",
+    "kinds_one": "{{count}}+ kind",
+    "kinds_other": "{{count}}+ kinds",
+    "recent_one": "Last {{count}}",
+    "recent_other": "Last {{count}}",
+    "days_one": "{{count}} day",
+    "days_other": "{{count}} days",
+    "times_one": "{{count}} failure",
+    "times_other": "{{count}} failures",
+    "minutes_one": "{{count}} minute",
+    "minutes_other": "{{count}} minutes",
+    "minLength": {
+      "name": "Minimum length",
+      "short": "Characters in a new password",
+      "help": "8-128 characters. Default 10."
+    },
+    "minClasses": {
+      "name": "Character kinds",
+      "short": "How many of upper-case, lower-case, digits, symbols to mix",
+      "help": "1-4. Default 2 (with 10 characters this meets the KISA guideline)."
+    },
+    "history": {
+      "name": "Reuse prevention",
+      "short": "Block recently used passwords",
+      "help": "0-24. With 0 only the current password is blocked. Default 5."
+    },
+    "maxAge": {
+      "name": "Maximum age",
+      "short": "After this the password must be changed at next login",
+      "help": "0-3650 days, 0 turns it off. Default 90. Passwords from before the upgrade count from the first login after it."
+    },
+    "lockout": {
+      "name": "Lockout threshold",
+      "short": "Lock the account after this many failures in a row",
+      "help": "3-100, 0 turns it off. Default 5. While locked even the right password is refused."
+    },
+    "lockoutMinutes": {
+      "name": "Lockout duration",
+      "short": "Until the lock lifts by itself",
+      "help": "1-1440 minutes, 0 keeps it until an admin unlocks it on the Users page. Default 30."
+    },
+    "idle": {
+      "name": "Idle timeout",
+      "short": "Sign out after no input (asks one minute before)",
+      "help": "5-1440 minutes, 0 turns it off. Default 30. Sessions also end 12 hours after sign-in."
+    },
+    "notice": {
+      "title": "Login notice",
+      "sub": "A usage warning shown on the sign-in page.",
+      "text": "Notice",
+      "textShort": "Text shown above the sign-in form",
+      "textHelp": "Shown as plain text (up to 2000 characters). Save it empty to turn it off.",
+      "tooLong": "Use at most 2000 characters.",
+      "chars_one": "{{count}} character",
+      "chars_other": "{{count}} characters",
+      "ack": "Require agreement",
+      "ackShort": "Users must tick that they have read it",
+      "nodes": "Show on nodes",
+      "nodesShort": "Also shown before SSH and console logins on nodes"
+    }
   }
 }

@@ -7,9 +7,11 @@ import { getAssertion, passkeysSupported } from "@/accounts/webauthn";
 import { api, ApiError, call } from "@/api/client";
 import type { SecondFactorPrompt } from "@/api/types";
 import { isUnknownPrompt, useAuth } from "@/auth/AuthProvider";
+import { IDLE_LOGOUT_KEY } from "@/auth/IdleGuard";
 import { safeNext } from "@/auth/RequireAuth";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
@@ -21,7 +23,13 @@ const EnrollStep = lazy(async () => ({
 }));
 
 /** SSO 콜백이 `/login?error=<code>`로 돌려보내는 코드(`oidc_login`). 모르는 코드는 `sso_failed`로 보인다. */
-const SSO_ERRORS = ["sso_failed", "no_role", "realm_unavailable", "too_many_attempts"];
+const SSO_ERRORS = [
+  "sso_failed",
+  "no_role",
+  "realm_unavailable",
+  "too_many_attempts",
+  "notice_not_acknowledged",
+];
 
 export function LoginPage() {
   const { t } = useTranslation();
@@ -53,6 +61,21 @@ export function LoginPage() {
     queryKey: ["login-realms"],
     queryFn: () => call(api.GET("/auth/realms")),
     retry: false,
+  });
+  // 로그인 경고문(계획 127)도 로그인 없이 읽는다. 읽지 못하면(옛 서버) 없다.
+  const notice = useQuery({
+    queryKey: ["login-notice"],
+    queryFn: () => call(api.GET("/auth/login-notice")),
+    retry: false,
+  });
+  const noticeText = notice.data?.text ?? "";
+  const needAck = noticeText !== "" && notice.data?.require_ack === true;
+  const [ack, setAck] = useState(false);
+  // 오래 쓰지 않아 로그아웃했다(`IdleGuard`) — 한 번만 알린다.
+  const [idleOut] = useState(() => {
+    const was = sessionStorage.getItem(IDLE_LOGOUT_KEY) === "1";
+    sessionStorage.removeItem(IDLE_LOGOUT_KEY);
+    return was;
   });
   // 비밀번호로 로그인하는 영역은 고르고, OIDC 영역은 IdP로 가는 버튼이다.
   const choices = (realms.data ?? []).filter((r) => r.kind !== "oidc");
@@ -99,7 +122,7 @@ export function LoginPage() {
     setError(null);
     setSsoError(null);
     try {
-      await login(username, password, realm === "local" ? undefined : realm);
+      await login(username, password, realm === "local" ? undefined : realm, needAck && ack);
     } catch (err) {
       // 로그인 전용 문구(`login.<code>`, 예: 업그레이드 중이라 2단계 인증 등록을 받을 수 없다)를 먼저 찾는다.
       setError(
@@ -121,6 +144,19 @@ export function LoginPage() {
           </CardTitle>
         </CardHeader>
         <CardContent>
+          {idleOut && (
+            <p role="status" className="mb-4 text-sm text-muted-foreground">
+              {t("login.idleLoggedOut")}
+            </p>
+          )}
+          {noticeText !== "" && (
+            <div
+              aria-label={t("login.noticeTitle")}
+              className="mb-4 max-h-60 overflow-y-auto rounded-md border bg-muted/40 p-3 text-sm whitespace-pre-wrap"
+            >
+              {noticeText}
+            </div>
+          )}
           {ssoError && (
             <p role="alert" className="mb-4 text-sm text-destructive">
               {ssoError}
@@ -168,12 +204,22 @@ export function LoginPage() {
                 onChange={(e) => setPassword(e.target.value)}
               />
             </div>
+            {needAck && (
+              <div className="flex items-center gap-2">
+                <Checkbox
+                  id="notice-ack"
+                  checked={ack}
+                  onCheckedChange={(c) => setAck(c === true)}
+                />
+                <Label htmlFor="notice-ack">{t("login.noticeAck")}</Label>
+              </div>
+            )}
             {error && (
               <p id="login-error" role="alert" className="text-sm text-destructive">
                 {error}
               </p>
             )}
-            <Button type="submit" disabled={busy}>
+            <Button type="submit" disabled={busy || (needAck && !ack)}>
               {t("login.submit")}
             </Button>
           </form>
@@ -185,13 +231,22 @@ export function LoginPage() {
                 <span className="h-px flex-1 bg-border" />
               </div>
               {/* 전체 페이지로 이동한다(IdP에 갔다가 콜백이 `/`로 돌려보낸다). */}
-              {sso.map((r) => (
-                <Button key={r.name} variant="outline" asChild>
-                  <a href={`/api/v1/auth/oidc/${encodeURIComponent(r.name)}/start`}>
+              {/* 경고문에 동의해야 하면 그 뒤에만 IdP로 간다(계획 127). */}
+              {sso.map((r) =>
+                needAck && !ack ? (
+                  <Button key={r.name} variant="outline" disabled>
                     {t("login.sso.signIn", { name: r.display ?? r.name })}
-                  </a>
-                </Button>
-              ))}
+                  </Button>
+                ) : (
+                  <Button key={r.name} variant="outline" asChild>
+                    <a
+                      href={`/api/v1/auth/oidc/${encodeURIComponent(r.name)}/start${needAck ? "?ack=1" : ""}`}
+                    >
+                      {t("login.sso.signIn", { name: r.display ?? r.name })}
+                    </a>
+                  </Button>
+                ),
+              )}
             </div>
           )}
         </CardContent>

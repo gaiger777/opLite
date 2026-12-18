@@ -7,14 +7,16 @@ import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
 import { toast } from "sonner";
 
-import { passwordErrors } from "@/accounts/password";
+import { type PasswordPolicy, passwordErrors, usePasswordPolicy } from "@/accounts/password";
 import { api, call } from "@/api/client";
 import { useList } from "@/api/live";
 import type { components } from "@/api/schema";
 import { usePermissions } from "@/auth/usePermissions";
 import { Field } from "@/components/Field";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { putDraft } from "@/composer/draft";
 import { QuickCreate } from "@/composer/QuickCreate";
@@ -39,6 +41,8 @@ export interface UserValues {
   /** 넣을 공간(빈 글이면 넣지 않음)과 그 역할 */
   space: string;
   spaceRole: SpaceRole;
+  /** 첫 로그인에 비밀번호를 바꾸게 한다(계획 127 — 기본 켬) */
+  mustChange: boolean;
 }
 
 export const initialUser = (): UserValues => ({
@@ -50,6 +54,7 @@ export const initialUser = (): UserValues => ({
   password: "",
   confirm: "",
   show: false,
+  mustChange: true,
 });
 
 /** 헷갈리는 글자(0·O·1·l·I)를 뺀 글자 */
@@ -66,14 +71,15 @@ export const userRequest = (v: UserValues) => ({
   name: v.name,
   role: v.role,
   password: v.password,
+  ...(v.mustChange && { must_change_password: true }),
 });
 
 /** 만들 수 없는 까닭(번역 키) */
-export function userProblem(v: UserValues): string | null {
+export function userProblem(v: UserValues, policy?: PasswordPolicy): string | null {
   if (!validName(v.name)) {
     return "forms.name";
   }
-  const errors = passwordErrors(v.password, v.confirm);
+  const errors = passwordErrors(v.password, v.confirm, policy);
   return errors.password ?? errors.confirm ?? null;
 }
 
@@ -89,6 +95,7 @@ export function QuickUser({
   const { t } = useTranslation();
   const navigate = useNavigate();
   const perms = usePermissions();
+  const policy = usePasswordPolicy();
   const folders = useList("folder");
   const path = useFolderPaths();
   // 구성원을 더할 수 있는 공간(경로순)
@@ -123,7 +130,14 @@ export function QuickUser({
           <Field
             id="user-password"
             label={t("accounts.newPassword")}
-            help={t("accounts.passwordHint")}
+            help={
+              policy
+                ? t("accounts.passwordRule", {
+                    length: policy.min_length,
+                    classes: policy.min_classes,
+                  })
+                : t("accounts.passwordHint")
+            }
           >
             {(a11y) => (
               <div className="flex items-center gap-1">
@@ -182,6 +196,21 @@ export function QuickUser({
         </>
       )}
       chips={(v, set) => [
+        {
+          id: "must-change",
+          label: t("create.user.mustChange"),
+          value: v.mustChange ? t("create.user.mustChangeOn") : t("create.user.mustChangeOff"),
+          field: (
+            <div className="flex items-center gap-2">
+              <Checkbox
+                id="user-must-change"
+                checked={v.mustChange}
+                onCheckedChange={(c) => set({ mustChange: c === true })}
+              />
+              <Label htmlFor="user-must-change">{t("create.user.mustChangeCheck")}</Label>
+            </div>
+          ),
+        },
         {
           id: "role",
           label: t("users.role"),
@@ -264,7 +293,7 @@ export function QuickUser({
           : []),
       ]}
       problem={(v) => {
-        const key = userProblem(v);
+        const key = userProblem(v, policy);
         return key && t(key);
       }}
       onCreate={async (v) => {

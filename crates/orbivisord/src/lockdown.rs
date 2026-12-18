@@ -10,6 +10,7 @@
 //!
 //! 명령과 뿌리 경로는 [`LockdownEnv`]로 바꿀 수 있다(시험은 가짜 `systemctl`·`sshd`·`getent` 셸 스크립트).
 
+use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -22,6 +23,10 @@ use serde::{Deserialize, Serialize};
 
 /// `{etc}` 아래 sshd 드롭인. `00-`이라 sshd가 먼저 읽는다(sshd는 처음 값이 이긴다).
 const DROP_IN: &str = "ssh/sshd_config.d/00-orbivisor-lockdown.conf";
+/// 로그인 경고문 sshd 드롭인(계획 127)
+const BANNER_DROP_IN: &str = "ssh/sshd_config.d/00-orbivisor-banner.conf";
+/// 경고문을 쓰기 전의 `/etc/issue`·`/etc/issue.net`을 두는 곳(`{data_dir}` 아래, 끄면 되돌린다)
+const BANNER_ORIGINALS: &str = "banner-originals";
 /// 처음 상태 기록(`{data_dir}` 아래)
 const STATE_FILE: &str = "lockdown.json";
 /// 비상 해제 표시(`{data_dir}` 아래)
@@ -82,6 +87,150 @@ impl LockdownEnv {
         std::fs::read_link(self.etc.join("systemd/system").join(template))
             .is_ok_and(|t| t == Path::new("/dev/null"))
     }
+}
+
+/// 로그인 경고문을 노드의 SSH·콘솔 로그인 앞에 둔다(계획 127): `Some`이면 `/etc/issue`(콘솔 — agetty가 `\`를 풀어
+/// 쓰므로 두 번 적는다)·`/etc/issue.net`(SSH)을 쓰고 sshd 드롭인 `Banner /etc/issue.net`을 둔 뒤 `sshd -t`가 통과하면 reload,
+/// `None`이면 드롭인을 지우고 처음 파일로 되돌린다. 처음 파일은 처음 쓸 때 한 번 남긴다. 오류는 글로 돌려준다.
+pub async fn reconcile_banner(env: &LockdownEnv, text: Option<&str>) -> Vec<String> {
+    let mut node = Node::new(env);
+    let drop_in = env.etc.join(BANNER_DROP_IN);
+    let originals = env.data_dir.join(BANNER_ORIGINALS);
+    let files = [("issue", true), ("issue.net", false)];
+    match text {
+        Some(text) => {
+            let mut body = text.replace("\r\n", "\n");
+            if !body.ends_with('\n') {
+                body.push('\n');
+            }
+            if !originals.exists() {
+                let kept = std::fs::create_dir_all(&originals).and_then(|()| {
+                    for (name, _) in files {
+                        let path = env.etc.join(name);
+                        // 꾸러미 파일을 가리키는 링크면 링크를 남긴다(그 파일을 덮지 않고 링크를 되살린다).
+                        if let Ok(target) = std::fs::read_link(&path) {
+                            write_private(
+                                &originals.join(format!("{name}.link")),
+                                target.as_os_str().as_encoded_bytes(),
+                            )?;
+                            continue;
+                        }
+                        match std::fs::read(&path) {
+                            Ok(bytes) => write_private(&originals.join(name), &bytes)?,
+                            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                            Err(e) => return Err(e),
+                        }
+                    }
+                    Ok(())
+                });
+                if let Err(e) = kept {
+                    node.errors
+                        .push(format!("cannot keep the original issue files: {e}"));
+                    return node.errors;
+                }
+            }
+            for (name, console) in files {
+                let shown = if console {
+                    body.replace('\\', "\\\\")
+                } else {
+                    body.clone()
+                };
+                let path = env.etc.join(name);
+                if std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file())
+                    && std::fs::read_to_string(&path).is_ok_and(|t| t == shown)
+                {
+                    continue;
+                }
+                if let Err(e) = replace_file(&path, shown.as_bytes()) {
+                    node.errors
+                        .push(format!("cannot write {}: {e}", path.display()));
+                }
+            }
+            let conf = format!(
+                "# Managed by orbivisord (login notice). Do not edit: it is rewritten and removed by orbivisord.\n\
+                 Banner {}\n",
+                env.etc.join("issue.net").display()
+            );
+            if std::fs::read_to_string(&drop_in).is_ok_and(|t| t == conf) {
+                return node.errors;
+            }
+            let written = drop_in
+                .parent()
+                .map_or(Ok(()), std::fs::create_dir_all)
+                .and_then(|()| std::fs::write(&drop_in, &conf));
+            if let Err(e) = written {
+                node.errors
+                    .push(format!("cannot write {}: {e}", drop_in.display()));
+                return node.errors;
+            }
+            if let Err(e) = run(&env.sshd, &["-t"]).await {
+                let _ = std::fs::remove_file(&drop_in);
+                node.errors.push(format!(
+                    "sshd rejects the banner drop-in, so it was removed: {e}"
+                ));
+                return node.errors;
+            }
+            node.reload_ssh().await;
+        }
+        None => {
+            let had = match std::fs::remove_file(&drop_in) {
+                Ok(()) => true,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+                Err(e) => {
+                    node.errors
+                        .push(format!("cannot remove {}: {e}", drop_in.display()));
+                    false
+                }
+            };
+            if originals.exists() {
+                for (name, _) in files {
+                    let kept = originals.join(name);
+                    let path = env.etc.join(name);
+                    let link = std::fs::read(originals.join(format!("{name}.link")));
+                    let restored = match (link, std::fs::read(&kept)) {
+                        (Ok(target), _) => {
+                            let target = std::ffi::OsString::from_vec(target);
+                            let tmp = tmp_beside(&path);
+                            let _ = std::fs::remove_file(&tmp);
+                            std::os::unix::fs::symlink(&target, &tmp)
+                                .and_then(|()| std::fs::rename(&tmp, &path))
+                        }
+                        (_, Ok(bytes)) => replace_file(&path, &bytes),
+                        (_, Err(e)) if e.kind() == std::io::ErrorKind::NotFound => {
+                            std::fs::remove_file(&path).or_else(|e| {
+                                if e.kind() == std::io::ErrorKind::NotFound {
+                                    Ok(())
+                                } else {
+                                    Err(e)
+                                }
+                            })
+                        }
+                        (_, Err(e)) => Err(e),
+                    };
+                    if let Err(e) = restored {
+                        node.errors
+                            .push(format!("cannot restore {}: {e}", path.display()));
+                    }
+                }
+                if node.errors.is_empty() {
+                    let _ = std::fs::remove_dir_all(&originals);
+                }
+            }
+            if had {
+                node.reload_ssh().await;
+            }
+        }
+    }
+    node.errors
+}
+
+/// 클러스터 설정의 로그인 경고문 가운데 노드에도 보일 글(계획 127). 읽지 못하면 Err.
+pub fn banner_wanted(cluster: &Cluster) -> anyhow::Result<Option<String>> {
+    Ok(cluster
+        .get_by_name::<SettingsSpec>(SETTINGS_NAME)?
+        .and_then(|s| s.spec.login_notice)
+        .filter(|n| n.nodes)
+        .map(|n| n.text))
 }
 
 /// 맞추기 전 상태(`lockdown.json`)
@@ -550,6 +699,28 @@ impl<'a> Node<'a> {
     }
 }
 
+/// 같은 디렉터리의 임시 이름(rename이 한 파일 시스템 안에서 일어나게)
+fn tmp_beside(path: &Path) -> PathBuf {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    path.with_file_name(format!(".{name}.orbivisor-tmp"))
+}
+
+/// 0644 파일로 바꾼다: 옆에 쓰고 rename(반쯤 쓴 파일이 남지 않게, 링크면 링크 자리를 바꾸고 가리키던 파일은 그대로).
+fn replace_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let tmp = tmp_beside(path);
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o644)
+        .open(&tmp)?;
+    f.write_all(bytes)?;
+    f.sync_all()?;
+    std::fs::rename(&tmp, path)
+}
+
 /// 0600 파일로 쓴다(이미 있으면 덮어쓴다).
 fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
@@ -620,6 +791,14 @@ pub async fn witness_pass(cluster: &Cluster, env: &LockdownEnv) {
             return;
         }
     };
+    match banner_wanted(cluster) {
+        Ok(banner) => {
+            for e in reconcile_banner(env, banner.as_deref()).await {
+                tracing::warn!(error = %e, "the login notice is not shown on this node");
+            }
+        }
+        Err(e) => tracing::warn!(error = %e, "cannot read the login notice"),
+    }
     let report = reconcile(env, want.as_ref()).await;
     let written = crate::bootstrap::update_node_status(cluster, |status| {
         if status.lockdown == report {
@@ -1109,5 +1288,60 @@ case "$2" in admin|ops) echo "$2:x:1000:1000::/home/$2:/bin/sh" ;; *) exit 2 ;; 
         assert!(r.error.unwrap().contains("systemd"));
         assert!(f.log().is_empty());
         assert!(!f.env.state_file().exists());
+    }
+
+    /// 계획 127: 경고문을 `/etc/issue`(콘솔 — `\`를 두 번)·`issue.net`·sshd 드롭인으로 두고, 끄면 처음 파일로 되돌린다.
+    #[tokio::test]
+    async fn banner_is_written_and_restored() {
+        let fake = Fake::new();
+        fake.debian();
+        let etc = &fake.env.etc;
+        std::fs::write(etc.join("issue"), "Debian \\n \\l\n").unwrap();
+        let errors = reconcile_banner(&fake.env, Some("Authorized use only. C:\\x")).await;
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(
+            std::fs::read_to_string(etc.join("issue.net")).unwrap(),
+            "Authorized use only. C:\\x\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(etc.join("issue")).unwrap(),
+            "Authorized use only. C:\\\\x\n"
+        );
+        let conf = std::fs::read_to_string(etc.join(BANNER_DROP_IN)).unwrap();
+        assert!(conf.contains(&format!("Banner {}", etc.join("issue.net").display())));
+        assert!(fake.log().iter().any(|l| l == "reload ssh.service"));
+        // sshd가 드롭인을 받지 않으면 지운다.
+        std::fs::write(fake.dir.join("sshd-t-fail"), "").unwrap();
+        std::fs::remove_file(etc.join(BANNER_DROP_IN)).unwrap();
+        let errors = reconcile_banner(&fake.env, Some("x")).await;
+        assert!(errors[0].contains("sshd rejects the banner drop-in"));
+        assert!(!etc.join(BANNER_DROP_IN).exists());
+        // 끄면 처음 파일로(없던 issue.net은 지운다)
+        let errors = reconcile_banner(&fake.env, None).await;
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(
+            std::fs::read_to_string(etc.join("issue")).unwrap(),
+            "Debian \\n \\l\n"
+        );
+        assert!(!etc.join("issue.net").exists());
+        assert!(!fake.env.data_dir.join(BANNER_ORIGINALS).exists());
+        // 꾸러미 파일을 가리키는 링크는 따라가 덮지 않고, 끄면 링크로 되돌린다.
+        std::fs::remove_file(fake.dir.join("sshd-t-fail")).unwrap();
+        let packaged = fake.dir.join("packaged-issue.net");
+        std::fs::write(&packaged, "from the package\n").unwrap();
+        std::os::unix::fs::symlink(&packaged, etc.join("issue.net")).unwrap();
+        let errors = reconcile_banner(&fake.env, Some("y")).await;
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(
+            std::fs::read_to_string(etc.join("issue.net")).unwrap(),
+            "y\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&packaged).unwrap(),
+            "from the package\n"
+        );
+        let errors = reconcile_banner(&fake.env, None).await;
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(std::fs::read_link(etc.join("issue.net")).unwrap(), packaged);
     }
 }

@@ -355,7 +355,8 @@
       "POST /placement-rules/-preview": "Preview a placement rule",
       "POST /security-groups/-check": "Check a connection against security groups",
       "POST /vm-batches": "Create several VMs",
-      "POST /vm-batch-checks": "Preview creating several VMs"
+      "POST /vm-batch-checks": "Preview creating several VMs",
+      "POST /users/{key}/unlock": "Unlock user {{key}}"
     },
     "vmAction": {
       "start": "Start",
@@ -443,6 +444,9 @@
       "volume": {
         "wiped": "Leftover data of volume {{key}} wiped",
         "wipe-failed": "Could not wipe the leftover data of volume {{key}}"
+      },
+      "user": {
+        "locked": "Account {{key}} locked after failed logins"
       }
     },
     "ui": {

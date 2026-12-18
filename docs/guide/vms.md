@@ -750,7 +750,7 @@ hot-add와 같은 자리). 따로 명령이 있는 것이 아니라 실행 중�
 | 바꾸는 것 | 실행 중에 바로 | 다음 재시작 때 |
 |---|---|---|
 | vCPU | x86_64 Linux 노드에서 상한(`cpu.max_vcpus`) 안의 `cpu.cores` — 켤 때 수 아래로는 못 줄임 | aarch64 노드(QEMU `virt`에 CPU 핫플러그가 없다), macOS 노드, 소켓 수·CPU 모델·상한 바꾸기 |
-| 메모리 | virtio-mem이 있는 Linux 노드에서 상한(`max_memory_mib`) 안, 128 MiB 단위 — 켤 때 크기 아래로는 못 줄임 | macOS 노드, svc01 같은 aarch64 QEMU 8.2(virtio-mem은 aarch64에서 QEMU 9.0부터), 상한 바꾸기 |
+| 메모리 | virtio-mem이 있는 Linux 노드에서 상한(`max_memory_mib`) 안, 128 MiB 단위 — 켤 때 크기 아래로는 못 줄임 | macOS 노드, virtio-mem이 없는 QEMU(최소 버전은 [시작하기](getting-started.md#qemu-버전)), 상한 바꾸기 |
 | 디스크 | 끝에 붙이기(virtio-blk만)·실행 중 붙인 것 끝에서부터 떼기 — 디스크·NIC 합쳐 8개까지 | 하지 않는다: 켤 때 단 디스크 떼기·가운데 떼기·순서·버스·부팅 순서 바꾸기는 **409** `vm_running`(먼저 끈다) |
 | NIC | 끝에 붙이기·실행 중 붙인 것 끝에서부터 떼기, 보안 그룹 바꾸기 | 하지 않는다: 켤 때 단 NIC 떼기·네트워크·모델·MAC·순서 바꾸기는 **409** `vm_running` |
 | 펌웨어·머신 | — | 늘 |

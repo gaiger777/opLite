@@ -949,6 +949,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/auth/login-notice": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 로그인 경고문. 로그인 전에 읽는다(로그인 화면에 보이는 글이라 비밀이 아니다). */
+        get: operations["login_notice"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/login/second-factor": {
         parameters: {
             query?: never;
@@ -1023,9 +1040,27 @@ export interface paths {
         /**
          * 영역의 IdP로 로그인을 시작한다. 로그인 상태(state·nonce·PKCE 검증자)를 서명한 쿠키
          *     `orbivisor_oidc`(10분, 옛 이름 `opl_oidc`도)에 넣고 IdP의 authorization endpoint로 보낸다. OIDC 영역이 아니면
-         *     `/login?error=sso_failed`, IdP의 discovery 문서를 읽지 못하면 `/login?error=realm_unavailable`로 보낸다.
+         *     `/login?error=sso_failed`, IdP의 discovery 문서를 읽지 못하면 `/login?error=realm_unavailable`로 보낸다. 로그인
+         *     경고문에 동의해야 하는데(계획 127) `ack=1`이 없으면 `/login?error=notice_not_acknowledged`로 보낸다.
          */
         get: operations["oidc_start"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/password-policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 비밀번호 정책(로그인한 누구나 — 비밀번호 바꾸기 화면이 규칙을 보인다) */
+        get: operations["password_policy"];
         put?: never;
         post?: never;
         delete?: never;
@@ -7201,6 +7236,23 @@ export interface paths {
          *     `cannot_reset_self`(자기 요소는 `/auth/2fa`에서 뺀다).
          */
         delete: operations["reset_two_factor"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/users/{key}/unlock": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 잠긴 계정을 푼다(관리자). 잠기지 않았어도 실패 수를 지우고 200이다. */
+        post: operations["unlock_user"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -13736,6 +13788,8 @@ export interface components {
             user?: string;
         };
         CreateUserRequest: {
+            /** @description 첫 로그인에 비밀번호를 바꾸게 한다(계획 127). 모든 노드가 `login-policy`를 알 때만 적는다. */
+            must_change_password?: boolean;
             name: string;
             password: string;
             role: components["schemas"]["Role"];
@@ -22290,7 +22344,16 @@ export interface components {
             items: {
                 /** Format: uuid */
                 id: string;
+                /** @description 연속 로그인 실패로 잠겼다(계획 127 — `POST /users/{key}/unlock`으로 푼다) */
+                locked?: boolean;
                 name: string;
+                /** @description 다음 로그인에 비밀번호를 바꿔야 한다(관리자가 정했거나 사용 기간이 지났다, 계획 127) */
+                password_change_required?: boolean;
+                /**
+                 * Format: int64
+                 * @description 비밀번호를 마지막으로 정한 때(유닉스 초). 모르면(계획 127 전, 외부 사용자) 없다.
+                 */
+                password_changed_at?: number;
                 /** @description 외부 사용자의 영역. 로컬 사용자는 없다. */
                 realm?: string;
                 /** Format: int64 */
@@ -22540,7 +22603,24 @@ export interface components {
             /** @description 막힌(그리고 기록만 그룹에서 막힐 뻔한) 새 연결 */
             denied?: boolean;
         };
+        /** @description 로그인 경고문(계획 127 — CC FTA_TAB, CSAP "사용 경고문") */
+        LoginNotice: {
+            /** @description 노드의 SSH·콘솔 로그인 앞에도 보인다(`/etc/issue`·`/etc/issue.net`·sshd `Banner`) */
+            nodes?: boolean;
+            /** @description 로그인 전에 읽었다고 체크해야 한다 */
+            require_ack?: boolean;
+            /** @description 로그인 화면에 보일 글(글 그대로 — HTML 아님, 최대 2000자) */
+            text: string;
+        };
+        /** @description 로그인 화면의 경고문. 없으면 `text`가 빈 값이다. */
+        LoginNoticeView: {
+            /** @description 로그인 전에 읽었다고 체크해야 한다(`LoginRequest.acknowledge_notice`) */
+            require_ack: boolean;
+            text: string;
+        };
         LoginRequest: {
+            /** @description 로그인 경고문을 읽었다(계획 127). 경고문이 동의를 요구하면 참이어야 한다(아니면 400 `notice_not_acknowledged`). */
+            acknowledge_notice?: boolean;
             password: string;
             /** @description 없거나 `local`이면 로컬 사용자 */
             realm?: string;
@@ -25725,6 +25805,48 @@ export interface components {
             id: string;
             name: string;
             rp_id: string;
+        };
+        /**
+         * @description 로컬 사용자의 비밀번호 정책(계획 127). 새로 정하는 비밀번호에 건다 — 이미 있는 비밀번호로는 그대로 로그인한다.
+         *     기본값은 KISA 권고 "2종류 이상 10자 이상"을 채운다.
+         */
+        PasswordPolicy: {
+            /**
+             * Format: int32
+             * @description 다시 쓰지 못하는 앞선 비밀번호 수(0~24, 0은 끔). 지금 비밀번호는 늘 다시 쓰지 못한다.
+             * @default 5
+             */
+            history: number;
+            /**
+             * Format: int32
+             * @description 잠금이 저절로 풀리기까지(분, 0은 관리자가 풀 때까지, ~1440)
+             * @default 30
+             */
+            lockout_minutes: number;
+            /**
+             * Format: int32
+             * @description 이만큼 연속 실패하면 계정을 잠근다(0은 끔, 3~100)
+             * @default 5
+             */
+            lockout_threshold: number;
+            /**
+             * Format: int32
+             * @description 최대 사용 기간(일, 0은 끔, 1~3650). 지나면 다음 로그인에 바꿔야 한다.
+             * @default 90
+             */
+            max_age_days: number;
+            /**
+             * Format: int32
+             * @description 들어 있어야 할 문자 종류 수(1~4 — 영대문자·영소문자·숫자·특수문자)
+             * @default 2
+             */
+            min_classes: number;
+            /**
+             * Format: int32
+             * @description 최소 길이(글자, 8~128)
+             * @default 10
+             */
+            min_length: number;
         };
         PathCheck: {
             /** @description 보낸 쪽·받는 쪽 주소(VM NIC는 스펙의 `ips` — SDN NIC만 있다) */
@@ -30000,6 +30122,8 @@ export interface components {
                  *     기능 `lockdown`이 모두 있을 때만 받는다).
                  */
                 lockdown?: components["schemas"]["LockdownSettings"];
+                /** @description 로그인 경고문(계획 127). 없으면 보이지 않는다. */
+                login_notice?: components["schemas"]["LoginNotice"];
                 /**
                  * @description VM 사용량 계량(계획 87): 켜짐·보존. 없으면 아직 켜지 않은 것이다 — 리더가 모든 노드가 기능 `metering`을 알 때 한 번
                  *     켠다(설계 §8.2). 없으면 쓰지 않아 옛 노드도 설정을 계속 푼다(API는 기능이 모두 있을 때만 받는다).
@@ -30016,12 +30140,19 @@ export interface components {
                  */
                 overcommit?: components["schemas"]["OvercommitSettings"];
                 /**
+                 * @description 로컬 사용자의 비밀번호 정책과 계정 잠금(계획 127). 없으면 기본값([`PasswordPolicy::default`])이고 쓰지 않아 옛 노드도
+                 *     설정을 계속 푼다(API는 기능 `login-policy`가 모두 있을 때만 받는다).
+                 */
+                passwords?: components["schemas"]["PasswordPolicy"];
+                /**
                  * @description 최적 배치(계획 53): 점수 정책과 균형 조정기. 없으면 기본값(`balance`, `recommend`, 15%)이고 쓰지 않아 옛
                  *     노드도 설정을 계속 푼다.
                  */
                 placement?: components["schemas"]["PlacementSettings"];
                 /** @description Prometheus 끝점 `GET /api/v1/metrics`(계획 60). 없으면 꺼짐이고 쓰지 않아 옛 노드도 설정을 계속 푼다. */
                 prometheus?: components["schemas"]["PrometheusSettings"];
+                /** @description 웹 세션 정책(계획 127): 유휴 시간 끊기. 없으면 기본값(30분). */
+                sessions?: components["schemas"]["SessionPolicy"];
                 /**
                  * @description 호스트가 꺼지는 중(재부팅·전원 끄기)일 때 노드가 HA VM을 다루는 방법. 없으면 `conditional`이고, 쓰지 않아
                  *     옛 노드도 설정을 계속 푼다.
@@ -31695,6 +31826,15 @@ export interface components {
          * @enum {string}
          */
         SessionPhase: "booting" | "ready" | "failed" | "closed";
+        /** @description 웹 세션 정책(계획 127) */
+        SessionPolicy: {
+            /**
+             * Format: int32
+             * @description 사용자 활동이 이만큼 없으면 세션을 끝낸다(분, 0은 끔, 5~1440). API 토큰에는 걸지 않는다.
+             * @default 30
+             */
+            idle_minutes: number;
+        };
         /**
          * @description 세션 상태(제어 평면이 Task에서 셈한다)
          * @enum {string}
@@ -31805,6 +31945,7 @@ export interface components {
              *     `confirmation_required`). `off`가 아니면 모든 노드가 `lockdown`을 알아야 한다(409 `feature_unavailable`).
              */
             lockdown?: components["schemas"]["LockdownPatch"];
+            login_notice?: components["schemas"]["LoginNotice"] | null;
             /**
              * @description VM 사용량 계량(계획 87): 켜기·끄기와 보존(시간 칸 31~1100일, 날 합·사건 1~10년). 준 칸만 바꾼다. 끄면 그동안의
              *     사용은 장부에 없다. 모든 노드가 `metering`을 알아야 한다.
@@ -31816,10 +31957,18 @@ export interface components {
              */
             migration?: components["schemas"]["MigrationSettings"];
             overcommit?: components["schemas"]["OvercommitPatch"] | null;
+            /**
+             * @description 비밀번호 정책(계획 127) 전체: `min_length`(8~128)·`min_classes`(1~4)·`history`(0~24)·`max_age_days`(0~3650)·
+             *     `lockout_threshold`(0, 3~100)·`lockout_minutes`(0~1440). 범위 밖은 400, 모든 노드가 `login-policy`를 알아야 한다(409
+             *     `cluster_upgrading`). 모두 기본이면 지운다. 이미 정한 비밀번호는 바꾸지 않는다(새로 정할 때 걸린다).
+             */
+            passwords?: components["schemas"]["PasswordPolicy"];
             /** @description 최적 배치: 점수 정책, 균형 조정기의 동작, 불균형 문턱. 준 값만 바꾼다. */
             placement?: components["schemas"]["PlacementPatch"];
             /** @description Prometheus 끝점(`GET /api/v1/metrics`). 모든 노드가 `metrics-history`를 알아야 한다. */
             prometheus?: components["schemas"]["PrometheusPatch"];
+            /** @description 세션 정책(계획 127) 전체: `idle_minutes`(0 = 끔, 5~1440). 범위 밖은 400, 모든 노드가 `login-policy`를 알아야 한다. */
+            sessions?: components["schemas"]["SessionPolicy"];
             /**
              * @description 호스트가 꺼지는 중(재부팅·전원 끄기)일 때 노드가 HA VM을 다루는 방법. `conditional`(기본: 재부팅이면
              *     `freeze`, 끄기면 `failover`), `freeze`, `failover`, `migrate`. `systemctl stop`에는 쓰지 않는다.
@@ -31936,6 +32085,8 @@ export interface components {
              *     기능 `lockdown`이 모두 있을 때만 받는다).
              */
             lockdown?: components["schemas"]["LockdownSettings"];
+            /** @description 로그인 경고문(계획 127). 없으면 보이지 않는다. */
+            login_notice?: components["schemas"]["LoginNotice"];
             /**
              * @description VM 사용량 계량(계획 87): 켜짐·보존. 없으면 아직 켜지 않은 것이다 — 리더가 모든 노드가 기능 `metering`을 알 때 한 번
              *     켠다(설계 §8.2). 없으면 쓰지 않아 옛 노드도 설정을 계속 푼다(API는 기능이 모두 있을 때만 받는다).
@@ -31952,12 +32103,19 @@ export interface components {
              */
             overcommit?: components["schemas"]["OvercommitSettings"];
             /**
+             * @description 로컬 사용자의 비밀번호 정책과 계정 잠금(계획 127). 없으면 기본값([`PasswordPolicy::default`])이고 쓰지 않아 옛 노드도
+             *     설정을 계속 푼다(API는 기능 `login-policy`가 모두 있을 때만 받는다).
+             */
+            passwords?: components["schemas"]["PasswordPolicy"];
+            /**
              * @description 최적 배치(계획 53): 점수 정책과 균형 조정기. 없으면 기본값(`balance`, `recommend`, 15%)이고 쓰지 않아 옛
              *     노드도 설정을 계속 푼다.
              */
             placement?: components["schemas"]["PlacementSettings"];
             /** @description Prometheus 끝점 `GET /api/v1/metrics`(계획 60). 없으면 꺼짐이고 쓰지 않아 옛 노드도 설정을 계속 푼다. */
             prometheus?: components["schemas"]["PrometheusSettings"];
+            /** @description 웹 세션 정책(계획 127): 유휴 시간 끊기. 없으면 기본값(30분). */
+            sessions?: components["schemas"]["SessionPolicy"];
             /**
              * @description 호스트가 꺼지는 중(재부팅·전원 끄기)일 때 노드가 HA VM을 다루는 방법. 없으면 `conditional`이고, 쓰지 않아
              *     옛 노드도 설정을 계속 푼다.
@@ -35084,6 +35242,11 @@ export interface components {
         UpdateUserRequest: {
             /** @description 자기 비밀번호를 바꿀 때 필요하다. */
             current_password?: string | null;
+            /**
+             * @description 관리자가 남의 비밀번호를 정할 때 다음 로그인에 바꾸게 할지(계획 127). 없으면 참이다 — 관리자가 아는 비밀번호를 계속
+             *     쓰지 않게. 자기 비밀번호에는 쓰지 않는다.
+             */
+            must_change_password?: boolean;
             password?: string | null;
             role?: components["schemas"]["Role"] | null;
         };
@@ -35590,7 +35753,16 @@ export interface components {
         UserView: {
             /** Format: uuid */
             id: string;
+            /** @description 연속 로그인 실패로 잠겼다(계획 127 — `POST /users/{key}/unlock`으로 푼다) */
+            locked?: boolean;
             name: string;
+            /** @description 다음 로그인에 비밀번호를 바꿔야 한다(관리자가 정했거나 사용 기간이 지났다, 계획 127) */
+            password_change_required?: boolean;
+            /**
+             * Format: int64
+             * @description 비밀번호를 마지막으로 정한 때(유닉스 초). 모르면(계획 127 전, 외부 사용자) 없다.
+             */
+            password_changed_at?: number;
             /** @description 외부 사용자의 영역. 로컬 사용자는 없다. */
             realm?: string;
             /** Format: int64 */
@@ -37346,7 +37518,22 @@ export interface components {
         WhoAmI: {
             name: string;
             node?: components["schemas"]["ServingNode"];
+            /**
+             * @description 비밀번호를 먼저 바꿔야 한다(계획 127): 그때까지 이 세션은 나·로그아웃·자기 비밀번호 바꾸기만 쓴다(403
+             *     `password_change_required`). 토큰 요청에는 걸지 않는다.
+             */
+            password_change_required?: boolean;
+            /**
+             * Format: int64
+             * @description 비밀번호 사용 기간이 끝나는 때(유닉스 초, 계획 127). 정책이 끔이거나 모르면 없다.
+             */
+            password_expires_at?: number;
             role: components["schemas"]["Role"];
+            /**
+             * Format: int32
+             * @description 웹 세션이 이만큼(분) 사용자 활동이 없으면 끝난다(계획 127). 세션 요청이고 정책이 켜졌을 때만 있다.
+             */
+            session_idle_minutes?: number;
             /** @description 요청에 쓴 API 토큰(계획 122 §2 — 원격 연결이 기한을 읽는다). 세션이면 없다. */
             token?: components["schemas"]["WhoAmIToken"];
             /** @description 토큰 정책(계획 122 §1 — 토큰 만들기 카드가 고르기를 정한다). 설정을 읽지 못하면 없다. */
@@ -39517,6 +39704,33 @@ export interface operations {
             };
         };
     };
+    login_notice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LoginNoticeView"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     second_factor: {
         parameters: {
             query?: never;
@@ -39607,7 +39821,10 @@ export interface operations {
     };
     oidc_start: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 로그인 경고문에 동의했다(1). 동의를 요구하는 경고문이 있으면 있어야 한다(계획 127). */
+                ack?: number;
+            };
             header?: never;
             path: {
                 /** @description OIDC realm name */
@@ -39628,6 +39845,33 @@ export interface operations {
             };
             /** @description The request has no valid Host header */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    password_policy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasswordPolicy"];
+                };
+            };
+            "4XX": {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -53128,6 +53372,36 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    unlock_user: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserView"];
+                };
             };
             "4XX": {
                 headers: {

@@ -163,6 +163,255 @@ pub struct SettingsSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub api_tokens: Option<ApiTokenPolicy>,
+    /// 로컬 사용자의 비밀번호 정책과 계정 잠금(계획 127). 없으면 기본값([`PasswordPolicy::default`])이고 쓰지 않아 옛 노드도
+    /// 설정을 계속 푼다(API는 기능 `login-policy`가 모두 있을 때만 받는다).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub passwords: Option<PasswordPolicy>,
+    /// 웹 세션 정책(계획 127): 유휴 시간 끊기. 없으면 기본값(30분).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub sessions: Option<SessionPolicy>,
+    /// 로그인 경고문(계획 127). 없으면 보이지 않는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub login_notice: Option<LoginNotice>,
+}
+
+/// 로컬 사용자의 비밀번호 정책(계획 127). 새로 정하는 비밀번호에 건다 — 이미 있는 비밀번호로는 그대로 로그인한다.
+/// 기본값은 KISA 권고 "2종류 이상 10자 이상"을 채운다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct PasswordPolicy {
+    /// 최소 길이(글자, 8~128)
+    #[serde(default = "default_min_length")]
+    #[cfg_attr(feature = "openapi", schema(default = 10, minimum = 8, maximum = 128))]
+    pub min_length: u32,
+    /// 들어 있어야 할 문자 종류 수(1~4 — 영대문자·영소문자·숫자·특수문자)
+    #[serde(default = "default_min_classes")]
+    #[cfg_attr(feature = "openapi", schema(default = 2, minimum = 1, maximum = 4))]
+    pub min_classes: u32,
+    /// 다시 쓰지 못하는 앞선 비밀번호 수(0~24, 0은 끔). 지금 비밀번호는 늘 다시 쓰지 못한다.
+    #[serde(default = "default_history")]
+    #[cfg_attr(feature = "openapi", schema(default = 5, minimum = 0, maximum = 24))]
+    pub history: u32,
+    /// 최대 사용 기간(일, 0은 끔, 1~3650). 지나면 다음 로그인에 바꿔야 한다.
+    #[serde(default = "default_max_age_days")]
+    #[cfg_attr(feature = "openapi", schema(default = 90, minimum = 0, maximum = 3650))]
+    pub max_age_days: u32,
+    /// 이만큼 연속 실패하면 계정을 잠근다(0은 끔, 3~100)
+    #[serde(default = "default_lockout_threshold")]
+    #[cfg_attr(feature = "openapi", schema(default = 5, minimum = 0, maximum = 100))]
+    pub lockout_threshold: u32,
+    /// 잠금이 저절로 풀리기까지(분, 0은 관리자가 풀 때까지, ~1440)
+    #[serde(default = "default_lockout_minutes")]
+    #[cfg_attr(feature = "openapi", schema(default = 30, minimum = 0, maximum = 1440))]
+    pub lockout_minutes: u32,
+}
+
+fn default_min_length() -> u32 {
+    10
+}
+fn default_min_classes() -> u32 {
+    2
+}
+fn default_history() -> u32 {
+    5
+}
+fn default_max_age_days() -> u32 {
+    90
+}
+fn default_lockout_threshold() -> u32 {
+    5
+}
+fn default_lockout_minutes() -> u32 {
+    30
+}
+
+impl Default for PasswordPolicy {
+    fn default() -> Self {
+        Self {
+            min_length: default_min_length(),
+            min_classes: default_min_classes(),
+            history: default_history(),
+            max_age_days: default_max_age_days(),
+            lockout_threshold: default_lockout_threshold(),
+            lockout_minutes: default_lockout_minutes(),
+        }
+    }
+}
+
+/// 비밀번호의 문자 종류: 영대문자·영소문자·숫자·그 밖(특수문자)
+pub fn password_classes(password: &str) -> u32 {
+    let mut classes = [false; 4];
+    for c in password.chars() {
+        let i = if c.is_ascii_uppercase() {
+            0
+        } else if c.is_ascii_lowercase() {
+            1
+        } else if c.is_ascii_digit() {
+            2
+        } else {
+            3
+        };
+        classes[i] = true;
+    }
+    classes.iter().filter(|c| **c).count() as u32
+}
+
+/// 비밀번호 정책을 어긴 까닭
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PasswordProblem {
+    TooShort { min: u32 },
+    TooLong,
+    TooFewClasses { min: u32 },
+}
+
+impl std::fmt::Display for PasswordProblem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::TooShort { min } => write!(f, "the password must be at least {min} characters"),
+            Self::TooLong => write!(
+                f,
+                "the password must be at most {MAX_PASSWORD_LEN} characters"
+            ),
+            Self::TooFewClasses { min } => write!(
+                f,
+                "the password must mix at least {min} of: upper-case letters, lower-case letters, digits, symbols"
+            ),
+        }
+    }
+}
+
+/// 비밀번호의 최대 길이(글자). argon2에 아주 긴 입력을 넣지 못하게.
+pub const MAX_PASSWORD_LEN: usize = 1024;
+
+impl PasswordPolicy {
+    /// 범위 검사(400 문구)
+    pub fn check(&self) -> Result<(), String> {
+        if !(8..=128).contains(&self.min_length) {
+            return Err("passwords.min_length must be 8-128".into());
+        }
+        if !(1..=4).contains(&self.min_classes) {
+            return Err("passwords.min_classes must be 1-4".into());
+        }
+        if self.history > 24 {
+            return Err("passwords.history must be 0-24".into());
+        }
+        if self.max_age_days > 3650 {
+            return Err("passwords.max_age_days must be 0-3650".into());
+        }
+        if self.lockout_threshold != 0 && !(3..=100).contains(&self.lockout_threshold) {
+            return Err("passwords.lockout_threshold must be 0 or 3-100".into());
+        }
+        if self.lockout_minutes > 1440 {
+            return Err("passwords.lockout_minutes must be 0-1440".into());
+        }
+        Ok(())
+    }
+
+    /// 새 비밀번호의 길이·종류를 본다.
+    pub fn check_password(&self, password: &str) -> Result<(), PasswordProblem> {
+        let len = password.chars().count();
+        if len < self.min_length as usize {
+            return Err(PasswordProblem::TooShort {
+                min: self.min_length,
+            });
+        }
+        if len > MAX_PASSWORD_LEN {
+            return Err(PasswordProblem::TooLong);
+        }
+        if password_classes(password) < self.min_classes {
+            return Err(PasswordProblem::TooFewClasses {
+                min: self.min_classes,
+            });
+        }
+        Ok(())
+    }
+
+    /// `changed_at`(0은 모름)에 정한 비밀번호가 `now`에 기간이 지났나
+    pub fn expired(&self, changed_at: u64, now: u64) -> bool {
+        self.max_age_days != 0
+            && changed_at != 0
+            && now >= changed_at + u64::from(self.max_age_days) * 86_400
+    }
+}
+
+/// 웹 세션 정책(계획 127)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct SessionPolicy {
+    /// 사용자 활동이 이만큼 없으면 세션을 끝낸다(분, 0은 끔, 5~1440). API 토큰에는 걸지 않는다.
+    #[serde(default = "default_idle_minutes")]
+    #[cfg_attr(feature = "openapi", schema(default = 30, minimum = 0, maximum = 1440))]
+    pub idle_minutes: u32,
+}
+
+fn default_idle_minutes() -> u32 {
+    30
+}
+
+impl Default for SessionPolicy {
+    fn default() -> Self {
+        Self {
+            idle_minutes: default_idle_minutes(),
+        }
+    }
+}
+
+impl SessionPolicy {
+    pub fn check(&self) -> Result<(), String> {
+        if self.idle_minutes != 0 && !(5..=1440).contains(&self.idle_minutes) {
+            return Err("sessions.idle_minutes must be 0 or 5-1440".into());
+        }
+        Ok(())
+    }
+}
+
+/// 로그인 경고문의 최대 길이(글자)
+pub const MAX_LOGIN_NOTICE: usize = 2000;
+
+/// 로그인 경고문(계획 127 — CC FTA_TAB, CSAP "사용 경고문")
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct LoginNotice {
+    /// 로그인 화면에 보일 글(글 그대로 — HTML 아님, 최대 2000자)
+    pub text: String,
+    /// 로그인 전에 읽었다고 체크해야 한다
+    #[serde(default)]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub require_ack: bool,
+    /// 노드의 SSH·콘솔 로그인 앞에도 보인다(`/etc/issue`·`/etc/issue.net`·sshd `Banner`)
+    #[serde(default)]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub nodes: bool,
+}
+
+impl LoginNotice {
+    pub fn check(&self) -> Result<(), String> {
+        if self.text.trim().is_empty() {
+            return Err(
+                "login_notice.text must not be empty (send null to remove the notice)".into(),
+            );
+        }
+        if self.text.chars().count() > MAX_LOGIN_NOTICE {
+            return Err(format!(
+                "login_notice.text must be at most {MAX_LOGIN_NOTICE} characters"
+            ));
+        }
+        // 제어 문자는 줄바꿈·탭만(콘솔·SSH 배너로도 나간다)
+        if self
+            .text
+            .chars()
+            .any(|c| c.is_control() && c != '\n' && c != '\t')
+        {
+            return Err("login_notice.text must not contain control characters other than line breaks and tabs".into());
+        }
+        Ok(())
+    }
 }
 
 /// 새 토큰에 기한을 주지 않을 때의 기본 기한(일, 계획 122 §1)
@@ -587,6 +836,16 @@ impl SettingsSpec {
     pub fn api_tokens(&self) -> ApiTokenPolicy {
         self.api_tokens.unwrap_or_default()
     }
+
+    /// 비밀번호 정책(계획 127) — 없으면 기본값
+    pub fn passwords(&self) -> PasswordPolicy {
+        self.passwords.unwrap_or_default()
+    }
+
+    /// 세션 정책(계획 127) — 없으면 기본값
+    pub fn sessions(&self) -> SessionPolicy {
+        self.sessions.unwrap_or_default()
+    }
 }
 
 impl ResourceSpec for SettingsSpec {
@@ -776,6 +1035,9 @@ mod tests {
             images: None,
             migration: None,
             api_tokens: None,
+            passwords: None,
+            sessions: None,
+            login_notice: None,
         };
         assert_eq!(
             serde_json::to_value(&spec).unwrap(),
