@@ -290,6 +290,11 @@ pub struct NodeStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub data_format: Option<u32>,
+    /// 감사 로그 해시 사슬의 닻(계획 127-1): 이 노드가 1분마다(바뀌었을 때만) 사슬 머리와 지난 확인 결과를 쓴다. 모든 노드가
+    /// `audit-chain`을 알릴 때만 쓴다. 없으면(옛 노드·감사 로그 꺼짐·위트니스) 닻이 없다. 옛 노드는 무시한다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub audit: Option<crate::audit_chain::AuditAnchor>,
 }
 
 /// 불안정 표시(`NodeStatus.unstable`, 계획 117 §b)
@@ -989,6 +994,7 @@ pub const FEATURES: &[&str] = &[
     CEPH_MAINTENANCE,
     CEPH_POOL_POLICY,
     VOLUME_WIPE,
+    AUDIT_CHAIN,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -1277,6 +1283,10 @@ pub const CEPH_POOL_POLICY: &str = "ceph-pool-policy";
 /// 볼륨을 지울 때 남은 데이터 지우기(계획 127-5): 풀 `wipe_on_delete`. 옛 노드는 풀의 새 칸을 풀지 못하므로 `none`이 아닌 값은
 /// 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
 pub const VOLUME_WIPE: &str = "volume-wipe";
+/// 감사 로그 해시 사슬의 확인(계획 127-1): 노드 사이 RPC `VerifyAudit`, 노드 상태 `audit`(닻), 경보 조건 `audit_chain_broken`.
+/// 옛 노드는 새 RPC·칸·조건을 모르므로 확인은 그 노드를 `unsupported`로 보이고, 닻·조건은 모든 노드가 알릴 때만 쓴다. 사슬
+/// 쓰기 자체는 노드 로컬이라 기능과 상관없이 늘 한다.
+pub const AUDIT_CHAIN: &str = "audit-chain";
 
 /// S3 저장소의 시점 되돌리기(계획 78 §4.2): Task `backup-store-recover`, 저장소 `protection`·`last_recover`. 옛 노드는
 /// 그 Task를 풀지 못하고 새 칸을 버리므로 모든 노드가 알릴 때만 Task를 만들고 칸을 쓴다(계획 78-3에서 알린다).
@@ -2117,6 +2127,7 @@ mod tests {
                 "ceph-maintenance",
                 "ceph-pool-policy",
                 "volume-wipe",
+                "audit-chain",
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
@@ -2458,6 +2469,32 @@ mod tests {
     fn volume_wipe_feature() {
         assert_eq!(VOLUME_WIPE, "volume-wipe");
         assert!(FEATURES.contains(&VOLUME_WIPE));
+    }
+
+    /// 계획 127-1: 감사 사슬 확인은 `FEATURES`에 알리고, 닻이 없으면 옛 노드 상태 그대로다.
+    #[test]
+    fn audit_chain_feature_and_anchor() {
+        assert_eq!(AUDIT_CHAIN, "audit-chain");
+        assert!(FEATURES.contains(&AUDIT_CHAIN));
+        let json = serde_json::to_value(NodeStatus::default()).unwrap();
+        assert!(json.get("audit").is_none(), "{json}");
+        let status = NodeStatus {
+            audit: Some(crate::audit_chain::AuditAnchor {
+                seq: 9,
+                hash: "ab".into(),
+                oldest_seq: Some(4),
+                at: 1,
+                checked_at: 2,
+                broken: None,
+            }),
+            ..Default::default()
+        };
+        let json = serde_json::to_value(&status).unwrap();
+        assert_eq!(
+            json["audit"],
+            serde_json::json!({"seq": 9, "hash": "ab", "oldest_seq": 4, "at": 1, "checked_at": 2})
+        );
+        assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
     }
 
     /// 계획 107-1: 내장 DHCP 상태가 없으면 옛 노드 상태 그대로, 있으면 왕복한다(오류가 없으면 쓰지 않는다).

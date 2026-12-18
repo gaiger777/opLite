@@ -1050,6 +1050,7 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     // 콘솔·watch·감사
     ("GET", "/watch", Handler),
     ("GET", "/audit", Root(ClusterAdmin)),
+    ("GET", "/audit/verify", Root(ClusterAdmin)),
     // 폴더(계획 62)
     ("GET", "/folders", List),
     // 부모 폴더(없으면 루트)의 `inventory.folder`(핸들러)

@@ -428,7 +428,7 @@ enum Cmd {
         #[command(subcommand)]
         cmd: MetricsCmd,
     },
-    /// 감사 로그(admin만): 모든 노드의 바꾸는 요청·로그인·콘솔 열기를 새 것부터
+    /// 감사 로그(admin만): 모든 노드의 바꾸는 요청·로그인·콘솔 열기를 새 것부터. `audit verify`는 해시 사슬 확인
     Audit(AuditArgs),
     /// 원격 클러스터: 다른 Orbivisor 클러스터를 등록해 상태를 모아 보고, 그 클러스터의 API를 이 클러스터를
     /// 거쳐 부른다(저장한 그 클러스터의 API 토큰으로).
@@ -6800,7 +6800,10 @@ async fn remote(
 }
 
 #[derive(Args)]
+#[command(args_conflicts_with_subcommands = true)]
 struct AuditArgs {
+    #[command(subcommand)]
+    cmd: Option<AuditCmd>,
     /// 이 시각부터: `30m`·`1h`·`7d`(지금에서 뺌)나 RFC 3339. 기본은 `--until`의 24시간 전
     #[arg(long)]
     since: Option<String>,
@@ -6819,6 +6822,16 @@ struct AuditArgs {
     /// 최대 개수(1~5000, 기본 200)
     #[arg(long)]
     limit: Option<u32>,
+}
+
+#[derive(Subcommand)]
+enum AuditCmd {
+    /// 감사 로그 해시 사슬 확인(계획 127-1): 모든 노드의 사슬과 닻을 견준다. 깨진 노드가 있으면 끝 코드 1
+    Verify {
+        /// 서버 없이 이 감사 로그 파일이나 디렉터리(`audit.log`, `audit.log.N`)를 확인한다(복사본·SIEM 사본)
+        #[arg(long, value_name = "PATH")]
+        path: Option<PathBuf>,
+    },
 }
 
 /// `--since`: 기간(`30m`·`1h`·`7d`, 초 `s`도)이면 지금(`now_ms`)에서 뺀 유닉스 밀리초, 아니면
@@ -8426,6 +8439,15 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
         return done;
     }
 
+    // 서버 없이 복사한 감사 로그를 확인한다(계획 127-1).
+    if let Cmd::Audit(AuditArgs {
+        cmd: Some(AuditCmd::Verify { path: Some(path) }),
+        ..
+    }) = &cli.cmd
+    {
+        return crate::audit_verify::verify_path(path, cli.output == Output::Json, out);
+    }
+
     let server = server.context("not logged in; run `orbivisorctl login --server <url>`")?;
     let client = Client::new(&server, config.token.clone(), config.ca_pem.clone())?;
     let json_out = cli.output == Output::Json;
@@ -9251,6 +9273,10 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
         Cmd::Metrics {
             cmd: MetricsCmd::Vms(args),
         } => metrics_vms(&client, &args, json_out, out, &mut std::io::stderr()).await?,
+        Cmd::Audit(AuditArgs {
+            cmd: Some(AuditCmd::Verify { .. }),
+            ..
+        }) => crate::audit_verify::verify(&client, json_out, out).await?,
         Cmd::Audit(args) => audit(&client, args, json_out, out, &mut std::io::stderr()).await?,
         Cmd::Remote { cmd } => remote(&client, cmd, json_out, out).await?,
         Cmd::Fleet { cmd } => crate::fleet::fleet(&client, cmd, json_out, out).await?,
@@ -22183,6 +22209,16 @@ datastore1  db/db.vmx        error: memsize is missing  -          -    -       
             "a relative --since cannot be combined with --until; give a time"
         );
         assert_eq!(seen.lock().unwrap().len(), 2);
+
+        // `audit verify`는 하위 명령이고(계획 127-1), 목록 거르기와 함께 줄 수 없다.
+        let Cmd::Audit(a) = Cli::try_parse_from(["oplctl", "audit", "verify", "--path", "/x"])
+            .unwrap()
+            .cmd
+        else {
+            unreachable!()
+        };
+        assert!(matches!(a.cmd, Some(AuditCmd::Verify { path: Some(p) }) if p == Path::new("/x")));
+        assert!(Cli::try_parse_from(["oplctl", "audit", "--user", "a", "verify"]).is_err());
     }
 
     /// `fake_api_bodies`가 남긴 요청

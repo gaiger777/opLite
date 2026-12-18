@@ -3779,7 +3779,47 @@
     "unreachable": "No audit entries from these nodes (unreachable): {{nodes}}",
     "disabled": "The audit log is turned off on these nodes: {{nodes}}",
     "truncated": "Showing the newest {{count}} entries. More match; narrow the range or the filters.",
-    "entryTitle": "Audit entry"
+    "entryTitle": "Audit entry",
+    "verify": {
+      "button": "Verify integrity",
+      "title": "Audit log integrity",
+      "description": "Recomputes each node's audit log hash chain from the start to find lines that were changed, deleted or inserted, and compares it with the reference point kept in the cluster.",
+      "again": "Check again",
+      "checking": "Checking… this takes a few seconds for long logs.",
+      "failed": "Could not check. {{error}}",
+      "allOk": "The audit logs of all nodes are intact.",
+      "partlyChecked": "No problems on the nodes that were checked. Not checked: {{nodes}}",
+      "someBroken": "Possible tampering on: {{nodes}}. Compare with the copies sent to syslog or SIEM.",
+      "state": {
+        "ok": "Intact",
+        "broken": "Tampered",
+        "unsupported": "Older version",
+        "unreachable": "Unreachable",
+        "disabled": "Audit log off"
+      },
+      "entries": "Entries",
+      "range": "Sequence",
+      "rangeValue": "{{first}}–{{last}}",
+      "anchor": "Reference",
+      "anchorValue": "#{{seq}}",
+      "checkedAt": "node self-check",
+      "noAnchor": "None yet",
+      "rotated": "Older entries were removed by log rotation (normal).",
+      "unchained": "{{count}} entries from before the upgrade have no hash and were not checked.",
+      "problems": "Problems found",
+      "more": "and {{count}} more",
+      "kind": {
+        "modified": "Changed",
+        "missing": "Lines missing",
+        "reordered": "Out of order",
+        "inserted": "Inserted line",
+        "unparsable": "Unreadable line",
+        "restarted": "Chain restarted",
+        "truncated": "End cut off",
+        "anchor_mismatch": "Differs from reference",
+        "not_a_file": "Not a regular file"
+      }
+    }
   },
   "haGroups": {
     "pageHint": "Decides on which nodes, and in what order, a failed node's VMs are started again. The node with the larger number is used first, and VMs move back when it returns.",
@@ -4370,7 +4410,8 @@
       "overcommit_exceeded_memory": "Over the overcommit limit (memory)",
       "node_untrusted": "Node not trusted (TPM attestation)",
       "node_trust_unapproved": "Node not approved for host trust",
-      "dhcp_failing": "Built-in DHCP failing (node)"
+      "dhcp_failing": "Built-in DHCP failing (node)",
+      "audit_chain_broken": "Audit log tampering suspected (node)"
     },
     "metric": {
       "cpu": "CPU %",
@@ -4429,6 +4470,7 @@
       "hw_event": "Hardware event",
       "node_power_off": "Node powered off",
       "dhcp_failing": "Built-in DHCP failing (node)",
+      "audit_chain_broken": "Audit log tampering suspected (node)",
       "flow_denied": "Denied connections (flows)",
       "gpu_ecc_uncorrectable": "GPU uncorrectable ECC errors",
       "gpu_missing": "GPU missing",

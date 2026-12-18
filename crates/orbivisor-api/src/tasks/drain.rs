@@ -92,7 +92,12 @@ pub(super) async fn drain(ctx: &Ctx, node: Uuid) -> Result<(), String> {
     let mut planned: HashMap<Uuid, Uuid> = HashMap::new();
     let mut inflight: FuturesUnordered<Moving<'_>> = FuturesUnordered::new();
     loop {
-        in_maintenance(ctx, node)?;
+        if let Err(e) = in_maintenance(ctx, node) {
+            // 이미 낸 마이그레이션은 멈추지 않으므로 끝나기를 기다린 뒤 멈춘다(Task가 끝났는데 VM이 아직 옮겨 가는
+            // 중이지 않게).
+            while inflight.next().await.is_some() {}
+            return Err(e);
+        }
         // 끝난 옮기기를 거둔다.
         while let Some(Some(done)) = inflight.next().now_or_never() {
             settle_outcome(done, &mut planned, &mut moved, &mut gone, &mut not_moved);
@@ -173,10 +178,12 @@ pub(super) async fn drain(ctx: &Ctx, node: Uuid) -> Result<(), String> {
                     &planned,
                     inflight.is_empty(),
                 )
-                .await?
+                .await
                 {
-                    Begin::Done(outcome) => outcome,
-                    Begin::Deferred => {
+                    // 유지보수가 끝났다(그 오류뿐이다) — 맨 위에서 도는 옮기기를 기다린 뒤 멈춘다.
+                    Err(_) => continue,
+                    Ok(Begin::Done(outcome)) => outcome,
+                    Ok(Begin::Deferred) => {
                         if let Some(done) = inflight.next().await {
                             settle_outcome(
                                 done,
@@ -188,7 +195,7 @@ pub(super) async fn drain(ctx: &Ctx, node: Uuid) -> Result<(), String> {
                         }
                         continue;
                     }
-                    Begin::Started { task, target, wait } => {
+                    Ok(Begin::Started { task, target, wait }) => {
                         planned.insert(vm.id, target);
                         let (id, name) = (vm.id, vm.name.clone());
                         inflight.push(Box::pin(async move {

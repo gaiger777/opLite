@@ -2194,6 +2194,7 @@ dependencies = [
  "base64 0.22.1",
  "data-encoding",
  "jiff",
+ "libc",
  "proptest",
  "ring",
  "serde",

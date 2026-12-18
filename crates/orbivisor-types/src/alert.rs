@@ -596,6 +596,9 @@ pub enum AlertCondition {
     /// 교체된 API 토큰이 유예 뒤에 다시 쓰여 그 계열을 폐기함(계획 122 §3.4 — 기능 `api-token-policy`, 리더, 대상 토큰): 토큰이
     /// 새어 나갔을 수 있다. 표시는 30일 남고, 사람이 토큰 목록에서 지우면 풀린다.
     TokenReuseDetected,
+    /// 노드의 감사 로그 해시 사슬이 깨짐(계획 127-1 — 기능 `audit-chain`, 리더가 노드 상태 `audit.broken`으로 평가, 대상 노드):
+    /// 노드가 켤 때와 1시간마다 자기 로그를 확인해 고친·지운·끼워 넣은 줄이나 닻보다 짧은 로그를 찾았다. 값 글은 까닭.
+    AuditChainBroken,
 }
 
 /// 자동 교체 계열 끝을 미리 알리는 기간(초, `remote_token_expiring`)
@@ -870,6 +873,7 @@ impl AlertCondition {
             Self::NodeUnstable => "node_unstable",
             Self::RemoteTokenExpiring { .. } => "remote_token_expiring",
             Self::TokenReuseDetected => "token_reuse_detected",
+            Self::AuditChainBroken => "audit_chain_broken",
         }
     }
 
@@ -1120,6 +1124,16 @@ impl AlertCondition {
         )
     }
 
+    /// 계획 127-1 조건(기능 `audit-chain`)인지. 트리면 잎 가운데 하나라도
+    pub fn is_audit_chain(&self) -> bool {
+        if self.is_tree() {
+            return tree::leaves(self)
+                .iter()
+                .any(|(_, t)| t.condition.is_audit_chain());
+        }
+        matches!(self, Self::AuditChainBroken)
+    }
+
     /// 계획 94-6 조건(기능 `gpu`)인지. 트리에는 들지 않는다.
     pub fn is_gpu(&self) -> bool {
         matches!(
@@ -1170,7 +1184,8 @@ impl AlertCondition {
             | Self::RecoveryCheckFailed
             | Self::NodeUnstable
             | Self::RemoteTokenExpiring { .. }
-            | Self::TokenReuseDetected => Evaluator::Leader,
+            | Self::TokenReuseDetected
+            | Self::AuditChainBroken => Evaluator::Leader,
             Self::CertificateRenewFailed { .. } | Self::ApplySetDrift => Evaluator::Leader,
             c if c.is_sdn()
                 || c.is_backup_store()
@@ -1225,7 +1240,8 @@ impl AlertCondition {
             | Self::NodeUntrusted
             | Self::NodeTrustUnapproved
             | Self::DhcpFailing
-            | Self::NodeUnstable => SubjectKind::Node,
+            | Self::NodeUnstable
+            | Self::AuditChainBroken => SubjectKind::Node,
             Self::GpuPoolExhausted => SubjectKind::GpuPool,
             Self::RecoveryCheckFailed => SubjectKind::RecoveryCheck,
             // 노드·풀의 예측도 울리지만(대상 종류는 경보마다) 규칙의 대표 대상은 클러스터다.
@@ -2935,6 +2951,12 @@ pub fn default_safety_rules() -> Vec<(&'static str, AlertRuleSpec)> {
             "default-token-reuse-detected",
             rule(AlertCondition::TokenReuseDetected, Severity::Critical, 0),
         ),
+        // 계획 127-1: 감사 로그 해시 사슬이 깨진 노드(critical — 기능 `audit-chain`, 모든 노드가 알 때 깐다). 노드가 확인할 때만
+        // 바뀌므로 곧바로 울린다.
+        (
+            "default-audit-chain-broken",
+            rule(AlertCondition::AuditChainBroken, Severity::Critical, 0),
+        ),
     ]
 }
 
@@ -2942,6 +2964,28 @@ pub fn default_safety_rules() -> Vec<(&'static str, AlertRuleSpec)> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// 계획 127-1: 감사 사슬 조건은 리더가 노드마다 평가하고 기능 `audit-chain`이며, 기본 규칙은 critical이다.
+    #[test]
+    fn audit_chain_condition() {
+        let c: AlertCondition =
+            serde_json::from_value(json!({ "kind": "audit_chain_broken" })).unwrap();
+        assert_eq!(c, AlertCondition::AuditChainBroken);
+        assert_eq!(c.kind(), "audit_chain_broken");
+        assert_eq!(c.evaluator(), Evaluator::Leader);
+        assert_eq!(c.subject_kind(), SubjectKind::Node);
+        assert!(c.is_audit_chain() && !c.is_event() && !c.is_token_policy());
+        assert!(!AlertCondition::NodeOffline.is_audit_chain());
+        let rules = default_safety_rules();
+        let (_, spec) = rules
+            .iter()
+            .find(|(n, _)| *n == "default-audit-chain-broken")
+            .unwrap();
+        assert_eq!(
+            (spec.condition.clone(), spec.severity),
+            (c, Severity::Critical)
+        );
+    }
 
     /// 계획 122: 원격 토큰·재사용 조건은 리더가 평가하고 기능 `api-token-policy`이며, 기본 규칙은 warning·critical이다.
     #[test]
@@ -3297,7 +3341,7 @@ mod tests {
             );
             assert!(names.insert(*name));
         }
-        assert_eq!(rules.len(), 36);
+        assert_eq!(rules.len(), 37);
         assert_eq!(
             rules
                 .iter()
@@ -3317,6 +3361,7 @@ mod tests {
             || s.condition.is_kernel_dhcp()
             || s.condition.is_ha_flap()
             || s.condition.is_token_policy()
+            || s.condition.is_audit_chain()
             || PLAN79_DEFAULT_RULES.contains(n)
             || (s.condition.is_capacity() && PLAN81_DEFAULT_RULES.contains(n))));
         let sev = |n: &str| rules.iter().find(|(x, _)| *x == n).unwrap().1.severity;

@@ -7,6 +7,7 @@ pub mod alert;
 pub mod apply_set;
 pub mod attest;
 pub mod audit;
+pub mod audit_chain;
 pub mod auth;
 pub mod authz;
 pub mod authz_eval;

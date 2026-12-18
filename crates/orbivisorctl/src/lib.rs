@@ -3,6 +3,7 @@
 mod access;
 mod alerts;
 mod ask;
+mod audit_verify;
 mod backup_store;
 mod ceph;
 mod cert;
