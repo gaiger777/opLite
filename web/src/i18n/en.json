@@ -615,7 +615,8 @@
       "guestWriting": "Writing into the guest ({{done}} so far)",
       "checking": "Checking the image",
       "converting": "Converting {{percent}}%",
-      "finishing": "Finishing the volume"
+      "finishing": "Finishing the volume",
+      "wiping": "Wiping data {{percent}}%"
     },
     "detail": {
       "vms": "VMs: {{vms}}.",
@@ -2125,7 +2126,8 @@
     "unshareTitle": "Stop sharing volume {{name}}?",
     "unshareDescription": "Only one VM may use the volume afterwards. Every VM that uses it must be stopped.",
     "sharedOn": "Volume {{name}} is shared.",
-    "sharedOff": "Volume {{name}} is no longer shared."
+    "sharedOff": "Volume {{name}} is no longer shared.",
+    "deleteWipe": "Pool {{pool}} wipes the data before deleting it ({{mode}})."
   },
   "uploads": {
     "open": "Upload image",
@@ -2342,7 +2344,22 @@
       "noBackupKind": "Only directory and NFS pools hold backups.",
       "backupsKeep": "It can't be turned off while backups remain."
     },
-    "notFound": "Storage pool {{name}} was not found."
+    "notFound": "Storage pool {{name}} was not found.",
+    "wipe": {
+      "title": "Wipe on delete",
+      "help": "How leftover data is wiped when a disk is deleted. Encrypted disks always lose their key, so their data can no longer be read.",
+      "mode": {
+        "none": "None",
+        "zero": "Overwrite with zeros",
+        "discard": "Discard"
+      },
+      "detail": {
+        "none": "Only deletes the disk.",
+        "zero": "Writes zeros over the whole disk. Takes time in proportion to its size.",
+        "discard": "Hands the blocks back to the storage. Fast, but whether the physical media is cleared depends on the storage."
+      },
+      "changed": "Pool {{name}}: wipe on delete {{mode}}"
+    }
   },
   "networks": {
     "kind": "Type",

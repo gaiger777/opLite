@@ -1412,3 +1412,77 @@ it("keeps the row-opened state when the table writes the address, so closing goe
   // 닫기는 "뒤로"였다 — 서랍을 열기 전의 주소
   expect(router.state.location.search).toBe("");
 });
+
+/** 계획 127-5: 모든 노드가 `volume-wipe`를 아는 노드 */
+const WIPE_NODE = {
+  ...NODE,
+  status: { ...NODE.status, features: [...(NODE.status.features ?? []), "volume-wipe"] },
+};
+
+it("creates a pool that wipes disks on delete, only when every node knows it", async () => {
+  mockLists({ node: [WIPE_NODE] });
+  let body: unknown;
+  server.use(
+    http.post(apiUrl("/storage-pools"), async ({ request }) => {
+      body = await request.json();
+      return HttpResponse.json(pool("thin"), { status: 201 });
+    }),
+  );
+  const user = userEvent.setup();
+  renderPage(<PoolsPage />);
+  await openCreate(user);
+  await name(user, "wiped");
+  let dialog = await connection(user, [["Directory", "/srv/wiped"]]);
+  await apply(user, dialog);
+  // 기본은 없음
+  expect(screen.getByRole("button", { name: /^Wipe on delete/ })).toHaveAccessibleName(
+    "Wipe on delete: None",
+  );
+  dialog = await openPanel(user, "Wipe on delete");
+  expect(dialog).toHaveTextContent("Encrypted disks always lose their key");
+  expect(within(dialog).getByRole("option", { name: /^Discard/ })).toHaveTextContent(
+    "Hands the blocks back to the storage.",
+  );
+  await choose(user, dialog, "Overwrite with zeros");
+  expect(screen.getByRole("button", { name: /^Wipe on delete/ })).toHaveAccessibleName(
+    "Wipe on delete: Overwrite with zeros",
+  );
+  await create(user);
+  await vi.waitFor(() => expect(body).toBeDefined());
+  expect(body).toEqual({
+    name: "wiped",
+    spec: {
+      backend: { kind: "dir", path: "/srv/wiped" },
+      nodes: [],
+      wipe_on_delete: "zero",
+    },
+  });
+});
+
+it("hides the wipe choice while a node does not know it", async () => {
+  mockLists({ node: [NODE] });
+  const user = userEvent.setup();
+  renderPage(<PoolsPage />);
+  await openCreate(user);
+  expect(screen.getByRole("button", { name: /^Kind/ })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /^Wipe on delete/ })).toBeNull();
+});
+
+it("shows and changes the wipe on delete of a pool", async () => {
+  mockLists({ "storage-pool": [pool("local", { wipe_on_delete: "zero" })], node: [WIPE_NODE] });
+  let body: unknown;
+  server.use(
+    http.patch(apiUrl("/storage-pools/:key"), async ({ request }) => {
+      body = await request.json();
+      return HttpResponse.json(pool("local", { wipe_on_delete: "discard" }));
+    }),
+  );
+  renderPage(<PoolsPage />, { path: "/storage-pools", url: "/storage-pools?pool=local" });
+  const sheet = await screen.findByRole("dialog", { name: "local" });
+  expect(await within(sheet).findByText("Overwrite with zeros")).toBeInTheDocument();
+  await userEvent.click(within(sheet).getByRole("tab", { name: "Settings" }));
+  const select = within(sheet).getByRole("combobox", { name: "Wipe on delete" });
+  expect(select).toHaveValue("zero");
+  await userEvent.selectOptions(select, "discard");
+  await vi.waitFor(() => expect(body).toEqual({ wipe_on_delete: "discard" }));
+});

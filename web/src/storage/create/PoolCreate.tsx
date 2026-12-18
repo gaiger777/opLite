@@ -36,6 +36,7 @@ import {
 import { LocalForm, only } from "@/storage/create/parts";
 import { clusterHas, ISCSI_CHAP } from "@/storage/san";
 import { ChapFields, PortalList } from "@/storage/SanParts";
+import { VOLUME_WIPE, WIPE_MODES } from "@/storage/wipe";
 
 interface World {
   nodes: Node[] | undefined;
@@ -44,6 +45,8 @@ interface World {
   folders: ReturnType<typeof useNewFolder>["options"];
   /** 모든 노드가 `iscsi-chap`을 앎(계획 91 — 추가 포털·CHAP 칸) */
   san: boolean;
+  /** 모든 노드가 `volume-wipe`를 앎(계획 127-5 — 지울 때 데이터 지우기 칸) */
+  wipe: boolean;
 }
 
 /** 칸 → 패널·요소 id */
@@ -115,6 +118,7 @@ export function PoolCreate({
     taken: (pools.data ?? []).map((p) => p.name),
     folders: folder.options,
     san: clusterHas(nodes.data, ISCSI_CHAP),
+    wipe: clusterHas(nodes.data, VOLUME_WIPE),
   };
   const ctx: CreateCtx<World> = { world, perms, folder: folder.value, ready: !pools.isPending };
   const spec = useMemo(() => poolSpec(api, t, from, preset), [api, t, from, preset]);
@@ -255,6 +259,29 @@ function poolSpec(
         ) : (
           <p className="text-sm text-muted-foreground">{t("storageCreate.pool.onlyDisks")}</p>
         ),
+    },
+    {
+      // 계획 127-5: 디스크를 지울 때 남은 데이터를 지우는 방법(모든 노드가 알 때만 — 비슷하게 만들기로 온 값은 보인다)
+      id: "wipe",
+      title: t("pools.wipe.title"),
+      at: { col: 1, row: 4 },
+      visible: (v, ctx) => ctx.world.wipe || v.wipe !== "none",
+      summary: (v) => t(`pools.wipe.mode.${v.wipe}`),
+      picker: ({ v, choose }) => (
+        <div className="flex flex-col gap-2">
+          <ChoiceList
+            label={t("pools.wipe.title")}
+            choices={WIPE_MODES.map((mode) => ({
+              id: mode,
+              label: t(`pools.wipe.mode.${mode}`),
+              detail: t(`pools.wipe.detail.${mode}`),
+              current: v.wipe === mode,
+              onChoose: () => choose({ ...v, wipe: mode }),
+            }))}
+          />
+          <p className="text-xs text-muted-foreground">{t("pools.wipe.help")}</p>
+        </div>
+      ),
     },
     {
       id: "folder",

@@ -13184,6 +13184,11 @@ export interface components {
                 nodes?: string[];
                 /** @description 모든 노드가 같은 데이터를 보는 공유 스토리지인지. NFS·RBD·공유 LVM 풀은 늘 공유다(`is_shared`). */
                 shared?: boolean;
+                /**
+                 * @description 볼륨을 지울 때 남은 데이터를 지우는 방법(계획 127-5). `none`(기본)이면 쓰지 않아 옛 노드도 풀을 푼다(넣기는 기능
+                 *     `volume-wipe` 뒤).
+                 */
+                wipe_on_delete?: components["schemas"]["WipeMode"];
             };
         };
         CreateRequest_VmSpec: {
@@ -21130,6 +21135,11 @@ export interface components {
                     nodes?: string[];
                     /** @description 모든 노드가 같은 데이터를 보는 공유 스토리지인지. NFS·RBD·공유 LVM 풀은 늘 공유다(`is_shared`). */
                     shared?: boolean;
+                    /**
+                     * @description 볼륨을 지울 때 남은 데이터를 지우는 방법(계획 127-5). `none`(기본)이면 쓰지 않아 옛 노드도 풀을 푼다(넣기는 기능
+                     *     `volume-wipe` 뒤).
+                     */
+                    wipe_on_delete?: components["schemas"]["WipeMode"];
                 };
                 status: {
                     /**
@@ -26034,7 +26044,7 @@ export interface components {
         };
         /**
          * @description 풀에서 바꿀 수 있는 값: 디렉터리 풀의 `shared`, dir·NFS 풀의 `backups`, 백업 풀의 잠금 정책 `backup_lock_days`, iSCSI 공유
-         *     LVM 풀의 CHAP·추가 포털(계획 91). 적지 않은 값은 그대로 둔다.
+         *     LVM 풀의 CHAP·추가 포털(계획 91), 지울 때 지우기 `wipe_on_delete`(계획 127-5). 적지 않은 값은 그대로 둔다.
          */
         PoolPatch: {
             /**
@@ -26050,6 +26060,8 @@ export interface components {
              */
             iscsi_portals?: string[];
             shared?: boolean;
+            /** @description 볼륨을 지울 때 남은 데이터를 지우는 방법(계획 127-5). `none`이 아닌 값은 모든 노드가 `volume-wipe`를 알아야 한다. */
+            wipe_on_delete?: components["schemas"]["WipeMode"];
         };
         /** @description 볼륨이 든 풀(그때의 이름·종류) */
         PoolRef: {
@@ -29722,6 +29734,11 @@ export interface components {
                 nodes?: string[];
                 /** @description 모든 노드가 같은 데이터를 보는 공유 스토리지인지. NFS·RBD·공유 LVM 풀은 늘 공유다(`is_shared`). */
                 shared?: boolean;
+                /**
+                 * @description 볼륨을 지울 때 남은 데이터를 지우는 방법(계획 127-5). `none`(기본)이면 쓰지 않아 옛 노드도 풀을 푼다(넣기는 기능
+                 *     `volume-wipe` 뒤).
+                 */
+                wipe_on_delete?: components["schemas"]["WipeMode"];
             };
             status: {
                 /**
@@ -32404,6 +32421,11 @@ export interface components {
             nodes?: string[];
             /** @description 모든 노드가 같은 데이터를 보는 공유 스토리지인지. NFS·RBD·공유 LVM 풀은 늘 공유다(`is_shared`). */
             shared?: boolean;
+            /**
+             * @description 볼륨을 지울 때 남은 데이터를 지우는 방법(계획 127-5). `none`(기본)이면 쓰지 않아 옛 노드도 풀을 푼다(넣기는 기능
+             *     `volume-wipe` 뒤).
+             */
+            wipe_on_delete?: components["schemas"]["WipeMode"];
         };
         StoragePoolStatus: {
             /**
@@ -36901,6 +36923,11 @@ export interface components {
             /** Format: int64 */
             to: number;
         };
+        /**
+         * @description 볼륨을 지우기 전에 그 내용을 지우는 방법(계획 127-5). 암호화 볼륨은 방법과 상관없이 LUKS 머리를 0으로 덮는다(암호 지우기).
+         * @enum {string}
+         */
+        WipeMode: "none" | "zero" | "discard";
         /** @description 물리 이더넷 포트 하나의 Wake-on-LAN(`ethtool IF` — `Supports Wake-on`에 `g`, `Wake-on`에 `g`) */
         WolPort: {
             /** @description 지금 켜져 있다(`Wake-on: g`). */

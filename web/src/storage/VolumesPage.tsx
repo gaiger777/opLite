@@ -32,6 +32,7 @@ import { CopyToQcow2Dialog } from "@/storage/SanParts";
 import { MoveVolumeDialog } from "@/storage/MoveVolumeDialog";
 import { isShared } from "@/storage/pools";
 import { useSanStrings } from "@/storage/sanStrings";
+import { poolWipe } from "@/storage/wipe";
 import { trackTask } from "@/tasks/tasks";
 import { isTemplate } from "@/templates/templates";
 import { isStopped } from "@/vms/actions";
@@ -545,8 +546,24 @@ export function VolumesPage() {
         }}
       >
         {deleting && <KubernetesDeleteWarning labels={deleting.labels} what="volume" />}
+        {deleting && <DeleteWipeNote volume={deleting} />}
       </ConfirmDialog>
     </div>
+  );
+}
+
+/** 지우기 확인의 한 줄: 풀이 지울 때 데이터를 지우면 그 방법(계획 127-5) */
+function DeleteWipeNote({ volume }: { volume: Volume }) {
+  const { t } = useTranslation();
+  const pools = useList("storage-pool");
+  const mode = poolWipe(pools.data?.find((p) => p.name === volume.spec.pool));
+  if (mode === "none") {
+    return null;
+  }
+  return (
+    <p data-delete-wipe className="text-sm text-muted-foreground">
+      {t("volumes.deleteWipe", { pool: volume.spec.pool, mode: t(`pools.wipe.mode.${mode}`) })}
+    </p>
   );
 }
 
