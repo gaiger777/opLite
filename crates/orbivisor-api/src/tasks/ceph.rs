@@ -241,7 +241,13 @@ impl Run<'_> {
     /// `opening-firewall`: firewalld가 돌면 이 노드의 public 망 영역에 Ceph 서비스(`ceph-mon`·`ceph`)를 연다(계획 130-1).
     async fn open_firewall(&self, services: &[&str]) -> Result<(), String> {
         self.stage("opening-firewall").await;
-        let addr = mon_addr(&self.me, &self.spec().public_network);
+        // public 망 주소가 없으면(OSD만 있는 노드) 엉뚱한 영역을 열지 않는다 — 포트는 사람이 연다.
+        let Some(addr) = mon_addr(&self.me, &self.spec().public_network) else {
+            tracing::warn!(
+                "this node has no address in the Ceph public network; not opening the firewall"
+            );
+            return Ok(());
+        };
         let opened = self
             .host
             .open_firewall(services, addr)

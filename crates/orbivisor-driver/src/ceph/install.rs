@@ -29,12 +29,12 @@ pub fn rpm_name(package: &str) -> &str {
 pub fn render_repo(url: &str, gpgkey: &str) -> String {
     format!(
         "# managed by orbivisord; edits are overwritten\n[orbivisor-ceph]\nname=Ceph for Orbivisor\n\
-         baseurl={url}\nenabled=1\ngpgcheck=1\ngpgkey={gpgkey}\n"
+         baseurl={url}\nenabled=1\ngpgcheck=1\nsslverify=1\ngpgkey={gpgkey}\n"
     )
 }
 
 /// `[ceph] repo_url`·`repo_gpgkey`가 쓸 만한지: 주소는 `https://`, 키는 `https://`나 `file:///`이고 줄바꿈·빈칸이 없다.
-/// 키 없는 주소는 받지 않는다.
+/// 키 없는 주소와 사용자 정보(`user:pass@`)가 든 주소는 받지 않는다(저장소 파일은 누구나 읽고 오류에 주소가 보인다).
 pub fn check_repo(url: Option<&str>, gpgkey: Option<&str>) -> Result<(), String> {
     let clean = |s: &str| !s.is_empty() && !s.chars().any(|c| c.is_whitespace() || c.is_control());
     match (url, gpgkey) {
@@ -46,6 +46,14 @@ pub fn check_repo(url: Option<&str>, gpgkey: Option<&str>) -> Result<(), String>
         (Some(u), Some(k)) => {
             if !(u.starts_with("https://") && clean(u)) {
                 return Err(format!("ceph.repo_url must be an https:// URL (got {u:?})"));
+            }
+            let authority = u["https://".len()..].split('/').next().unwrap_or_default();
+            if authority.contains('@') {
+                return Err(
+                    "ceph.repo_url must not carry a user name or password; use a mirror that \
+                     needs no login"
+                        .into(),
+                );
             }
             if !((k.starts_with("https://") || k.starts_with("file:///")) && clean(k)) {
                 return Err(format!(
@@ -122,13 +130,15 @@ impl CephHost {
         Ok(())
     }
 
-    /// firewalld가 돌면 `addr`(이 노드의 Ceph public 망 주소 — 모르면 기본 영역)가 있는 인터페이스의 영역(없으면 기본 영역)에 서비스
+    /// firewalld가 돌면 `addr`(이 노드의 Ceph public 망 주소)가 있는 인터페이스의 영역(인터페이스에 영역이 없으면 그것이 쓰는 기본
+    /// 영역)에 서비스
     /// `services`(`ceph-mon`·`ceph`)를 영구로, 그리고 지금 연다. 이미 열려 있거나 firewalld가 없거나 돌지 않거나 영역이
-    /// 모두 받으면(`trusted`·`ACCEPT`) 아무것도 하지 않는다. 연 서비스를 돌려준다. 다른 규칙은 건드리지 않는다.
+    /// 모두 받으면(`trusted`·`ACCEPT`) 아무것도 하지 않는다. 그 주소의 인터페이스가 없으면 엉뚱한(바깥) 영역을 열지 않도록
+    /// 아무것도 하지 않는다. 연 서비스를 돌려준다. 다른 규칙은 건드리지 않는다.
     pub async fn open_firewall(
         &self,
         services: &[&str],
-        addr: Option<IpAddr>,
+        addr: IpAddr,
     ) -> Result<Vec<String>, CephError> {
         let running = self
             .runner
@@ -138,7 +148,9 @@ impl CephHost {
         if !running {
             return Ok(Vec::new());
         }
-        let zone = self.firewall_zone(addr).await?;
+        let Some(zone) = self.firewall_zone(addr).await? else {
+            return Ok(Vec::new());
+        };
         let zone_arg = format!("--zone={zone}");
         let target = self
             .exec(&Cmd::new(
@@ -188,24 +200,21 @@ impl CephHost {
         Ok(opened)
     }
 
-    /// `addr`가 있는 인터페이스의 firewalld 영역. 인터페이스나 그 영역이 없으면 기본 영역
-    async fn firewall_zone(&self, addr: Option<IpAddr>) -> Result<String, CephError> {
-        let iface = match addr {
-            Some(addr) => {
-                let addrs = self.exec(&Cmd::new("ip", &["-o", "addr", "show"])).await?;
-                crate::ovn::host::interface_of(&String::from_utf8_lossy(&addrs.stdout), addr)
-            }
-            None => None,
+    /// `addr`가 있는 인터페이스의 firewalld 영역(영역이 없는 인터페이스는 기본 영역). 그런 인터페이스가 없으면 None
+    async fn firewall_zone(&self, addr: IpAddr) -> Result<Option<String>, CephError> {
+        let addrs = self.exec(&Cmd::new("ip", &["-o", "addr", "show"])).await?;
+        let Some(iface) =
+            crate::ovn::host::interface_of(&String::from_utf8_lossy(&addrs.stdout), addr)
+        else {
+            return Ok(None);
         };
-        if let Some(iface) = iface {
-            let arg = format!("--get-zone-of-interface={iface}");
-            let out = self
-                .exec(&Cmd::new("firewall-cmd", &[arg.as_str()]))
-                .await?;
-            let zone = String::from_utf8_lossy(&out.stdout).trim().to_string();
-            if out.success() && !zone.is_empty() {
-                return Ok(zone);
-            }
+        let arg = format!("--get-zone-of-interface={iface}");
+        let out = self
+            .exec(&Cmd::new("firewall-cmd", &[arg.as_str()]))
+            .await?;
+        let zone = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        if out.success() && !zone.is_empty() {
+            return Ok(Some(zone));
         }
         let out = self
             .run_ok(&Cmd::new("firewall-cmd", &["--get-default-zone"]))
@@ -216,7 +225,7 @@ impl CephHost {
                 "firewall-cmd --get-default-zone printed nothing".into(),
             ));
         }
-        Ok(zone)
+        Ok(Some(zone))
     }
 
     /// 저장소 파일 경로(시험용)
@@ -364,7 +373,7 @@ mod tests {
         let text =
             std::fs::read_to_string(e.root.join("etc/yum.repos.d/orbivisor-ceph.repo")).unwrap();
         assert!(text.contains("baseurl=https://download.ceph.com/rpm-squid/el9/$basearch\n"));
-        assert!(text.contains("gpgcheck=1\ngpgkey=https://download.ceph.com/keys/release.asc\n"));
+        assert!(text.contains("gpgcheck=1\nsslverify=1\ngpgkey=https://download.ceph.com/keys/release.asc\n"));
         assert_eq!(
             e.host.repo_file(),
             e.root
@@ -449,6 +458,11 @@ mod tests {
             ),
             (Some("https://x"), Some("http://k"), "repo_gpgkey must be"),
             (
+                Some("https://user:secret@mirror/ceph"),
+                Some("https://k"),
+                "must not carry a user name",
+            ),
+            (
                 Some("https://x\nexclude=*"),
                 Some("https://k"),
                 "must be an https:// URL",
@@ -500,7 +514,7 @@ mod tests {
             .host
             .open_firewall(
                 &[FIREWALL_MON, FIREWALL_DAEMONS],
-                Some("192.168.0.181".parse().unwrap()),
+                "192.168.0.181".parse().unwrap(),
             )
             .await
             .unwrap();
@@ -524,7 +538,7 @@ mod tests {
         let e = env(|_| {});
         e.fake
             .reply("firewall-cmd --state", CmdOutput::fail(252, "not running"));
-        let addr = Some("10.0.0.1".parse().unwrap());
+        let addr = "10.0.0.1".parse().unwrap();
         assert!(
             e.host
                 .open_firewall(&[FIREWALL_MON], addr)
@@ -536,6 +550,19 @@ mod tests {
         let e = env(|_| {});
         e.fake
             .reply("firewall-cmd --state", CmdOutput::ok("running\n"));
+        // 그 주소의 인터페이스가 없으면 아무 영역도 열지 않는다.
+        assert!(
+            e.host
+                .open_firewall(&[FIREWALL_MON], addr)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert!(!e.fake.calls().iter().any(|c| c.contains("zone")));
+        e.fake.reply(
+            "ip -o addr show",
+            CmdOutput::ok("2: eth1    inet 10.0.0.1/24 brd 10.0.0.255 scope global eth1\n"),
+        );
         e.fake.reply(
             "firewall-cmd --get-default-zone",
             CmdOutput::ok("trusted\n"),

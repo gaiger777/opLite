@@ -423,13 +423,15 @@ Orbivisor 풀 링크, admin의 동작 단추 — 모니터·매니저·OSD·풀�
   `qemu-kvm-block-rbd`로 바꿔 `rpm -q`로 빠진 것을 찾는다. 빠진 것이 있으면 먼저 저장소를 갖춘다: 기본은 `[ceph] repo_packages`
   (`epel-release centos-release-ceph-squid` — 둘 다 Rocky·Alma extras에 있다. Ceph는 Storage SIG에, 그 의존성(tcmalloc·liboath·thrift·arrow)은
   EPEL에 있다) 가운데 빠진 것을 깔고, 빈 목록이면 저장소를 건드리지 않는다. 다른 저장소(사내 미러, el9의 download.ceph.com)는
-  `repo_url`(https만)과 `repo_gpgkey`(https·`file:///`)를 함께 적으면 `/etc/yum.repos.d/orbivisor-ceph.repo`를 `gpgcheck=1`로 쓴다(키 없는 주소는
-  orbivisord가 시작하지 않는다). EPEL이 CRB를 요구하면 노드에서 `dnf config-manager --set-enabled crb`를 한다. 실험실(Rocky 10.3
+  `repo_url`(https만, `user:pass@` 없이)과 `repo_gpgkey`(https·`file:///`)를 함께 적으면 `/etc/yum.repos.d/orbivisor-ceph.repo`를
+  `gpgcheck=1`·`sslverify=1`로 쓴다(키 없는 주소는 orbivisord가 시작하지 않는다). 깐 EPEL·Storage SIG 저장소는 그 뒤로도 켜져 있다. EPEL이 CRB를 요구하면 노드에서 `dnf config-manager --set-enabled crb`를 한다. 실험실(Rocky 10.3
   aarch64)에서 19.2.7 squid가 깔린다.
 - **방화벽.** firewalld가 돌면 데몬 Task(`ceph init`·mon·mgr·OSD 더하기)가 그 노드의 public 망 주소가 있는 인터페이스의 영역(없으면 기본
   영역)에 firewalld 서비스 `ceph-mon`(mon 노드, 3300·6789/tcp)·`ceph`(mgr·OSD, 6800-7300/tcp)를 영구로, 그리고 지금 연다(단계
-  `opening-firewall` — cephadm과 같다). 영역이 `trusted`이거나 모두 받으면 건드리지 않고, 다른 규칙은 바꾸지 않는다. ufw(Debian·Ubuntu)는
-  건드리지 않으므로 포트는 사람이 연다.
+  `opening-firewall` — cephadm과 같다). 영역이 `trusted`이거나 모두 받으면 건드리지 않고, 다른 규칙은 바꾸지 않는다. 노드에 public 망
+  주소가 없으면(OSD만 있는 노드 등) 엉뚱한 바깥 영역을 열지 않도록 아무것도 하지 않는다. 출발지 주소로 영역을 나눈 설정(`--add-source`)은
+  보지 않으며, 연 서비스는 데몬을 빼도 닫지 않는다(같은 노드에 다른 데몬이 남을 수 있다 — 필요하면 `firewall-cmd --remove-service`).
+  ufw(Debian·Ubuntu)는 건드리지 않으므로 포트는 사람이 연다.
 - **디스크 안전.** 노드가 `lsblk`·`pvs`·`ceph-volume lvm list`로 디스크마다 정한다(API의 확인 뒤 Task가 노드에서 다시 본다).
   **쓰는 중**(지우기로도 못 씀 — **409** `disk_in_use`): 읽기 전용·이동식, 5 GiB 미만, 자기나 파티션·LV에 마운트(`/`·`/boot`면
   "system disk"), 스왑, ZFS 풀 멤버, 소프트웨어 RAID 멤버, Orbivisor LVM 풀의 VG, 이 Ceph의 OSD, 열린 LV가 있는 VG(돌고 있는 남의 OSD

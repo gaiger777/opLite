@@ -2484,6 +2484,19 @@ impl Config {
             self.ceph.repo_gpgkey.as_deref(),
         )
         .map_err(anyhow::Error::msg)?;
+        // 꾸러미 이름은 apt·dnf·rpm의 인자다(옵션으로 읽히지 않게).
+        for (key, list) in [
+            ("packages", &self.ceph.packages),
+            ("client_packages", &self.ceph.client_packages),
+            ("repo_packages", &self.ceph.repo_packages),
+        ] {
+            if let Some(bad) = list
+                .iter()
+                .find(|p| p.is_empty() || p.starts_with('-') || p.chars().any(char::is_whitespace))
+            {
+                anyhow::bail!("ceph.{key} has an invalid package name {bad:?}");
+            }
+        }
         if self.sdn.install_timeout_secs == 0 {
             anyhow::bail!("sdn.install_timeout_secs must be at least 1");
         }
@@ -3206,6 +3219,7 @@ mod tests {
             "client_dir = \"/etc/a:b\"",
             "repo_url = \"https://m.example/ceph\"",
             "repo_url = \"http://m.example/ceph\"\nrepo_gpgkey = \"https://k\"",
+            "packages = [\"ceph-mon\", \"--nogpgcheck\"]",
         ] {
             let c = parse(&format!("name = \"n\"\naddress = \"h\"\n[ceph]\n{bad}"));
             assert!(c.validate().is_err(), "{bad}");
