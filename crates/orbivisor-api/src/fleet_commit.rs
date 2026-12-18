@@ -264,9 +264,11 @@ pub(crate) async fn release(cluster: &Cluster, id: Uuid, task: Uuid) -> Result<(
     }
 }
 
-/// 확정 뒤 원본 클러스터의 기록을 지운다(설계 §8.8 — VM 지우기 Task를 쓰지 않는다: 그것은 디스크를 지운다): VM 기록(IPAM이
-/// 함께 풀린다) 뒤 디스크의 볼륨 기록. 이미 없으면 건너뛴다(멱등). 디스크 파일은 지우지 않는다 — 복사한 원본은 원본 노드의
-/// 기록 파일(`source`)대로 그 노드가 지우고, 같은 저장소 모드 이미지는 대상이 쓴다.
+/// 확정 뒤 원본 클러스터의 기록을 지운다(설계 §8.8 — VM 지우기 Task를 쓰지 않는다: 그것은 디스크를 지운다): 디스크의 볼륨
+/// 기록 뒤 VM 기록(IPAM이 함께 풀린다). 이미 없으면 건너뛴다(멱등). 디스크 파일은 지우지 않는다 — 복사한 원본은 원본 노드의
+/// 기록 파일(`source`)대로 그 노드가 지우고, 같은 저장소 모드 이미지는 대상이 쓴다. 볼륨 기록을 먼저 지운다: VM 기록이
+/// 먼저 사라지면 그 사이 노드 정리가 이 노드에 아직 기록된 볼륨을 진짜 디스크로 보고 기록 파일만 잊어 복사한 원본
+/// 이미지가 영영 남았다(VM이 있는 동안은 표시의 Task가 기록을 붙든다). 도중에 멈춰도 다시 부르면 남은 VM 기록을 지운다.
 pub(crate) async fn remove_records(cluster: &Cluster, vm: &Vm) -> Result<(), String> {
     let gone = |e: &ClusterError| matches!(e, ClusterError::Rejected(Rejection::NotFound { .. }));
     let volumes: Vec<_> = vm
@@ -275,10 +277,6 @@ pub(crate) async fn remove_records(cluster: &Cluster, vm: &Vm) -> Result<(), Str
         .iter()
         .filter_map(|d| cluster.get_by_name::<VolumeSpec>(&d.volume).ok().flatten())
         .collect();
-    match cluster.delete::<VmSpec>(vm.id, None).await {
-        Err(e) if !gone(&e) => return Err(format!("cannot remove the moved VM record: {e}")),
-        _ => {}
-    }
     for v in volumes {
         match cluster.delete::<VolumeSpec>(v.id, None).await {
             Err(e) if !gone(&e) => {
@@ -289,6 +287,10 @@ pub(crate) async fn remove_records(cluster: &Cluster, vm: &Vm) -> Result<(), Str
             }
             _ => {}
         }
+    }
+    match cluster.delete::<VmSpec>(vm.id, None).await {
+        Err(e) if !gone(&e) => return Err(format!("cannot remove the moved VM record: {e}")),
+        _ => {}
     }
     Ok(())
 }

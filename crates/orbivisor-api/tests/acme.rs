@@ -24,12 +24,27 @@ use tokio::process::{Child, Command};
 
 const LONG: Duration = Duration::from_secs(120);
 
+/// Pebble·challtestsrv에 줄 빈 포트. 임시 포트 범위(리눅스 32768~, macOS 49152~) 밖에서 차례로 고른다: `127.0.0.1:0`으로
+/// 받은 포트를 닫고 넘기면, 자식이 그 포트를 열기 전에 같은 시험 프로세스의 다른 시험이 `:0`으로 같은 포트를 받을 수
+/// 있다(그러면 challtestsrv가 뜨지 못하고 훅의 curl이 남의 서버에 닿아 빈 응답(exit 52)을 받았다).
 fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
+    use std::sync::atomic::{AtomicU32, Ordering};
+    const FIRST: u32 = 20_000;
+    const SPAN: u32 = 12_000;
+    // 함께 도는 다른 시험 프로세스(잇단 pid)와 겹치지 않게 프로세스마다 1009칸씩 떨어진 곳에서 시작한다.
+    static NEXT: AtomicU32 = AtomicU32::new(u32::MAX);
+    let _ = NEXT.compare_exchange(
+        u32::MAX,
+        std::process::id().wrapping_mul(1009) % SPAN,
+        Ordering::SeqCst,
+        Ordering::SeqCst,
+    );
+    loop {
+        let port = (FIRST + NEXT.fetch_add(1, Ordering::SeqCst) % SPAN) as u16;
+        if std::net::TcpListener::bind(("127.0.0.1", port)).is_ok() {
+            return port;
+        }
+    }
 }
 
 fn free_udp_port() -> u16 {
@@ -163,6 +178,24 @@ impl Pebble {
             );
             tokio::time::sleep(Duration::from_millis(100)).await;
         };
+        // challtestsrv도 관리 API가 답할 때까지 기다린다(훅이 처음 부를 때 아직 뜨는 중이지 않게).
+        let mgmt = format!("http://127.0.0.1:{cts_port}/clear-txt");
+        loop {
+            let ready = reqwest::Client::new()
+                .post(&mgmt)
+                .body(r#"{"host":"ready.test."}"#)
+                .send()
+                .await
+                .is_ok_and(|r| r.status().is_success());
+            if ready {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "pebble-challtestsrv did not start"
+            );
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
         Pebble {
             directory,
             wfe_ca: ca.pem,
