@@ -13,8 +13,8 @@ use orbivisor_driver::DriverError;
 use orbivisor_reconciler::ha::LeaseRenewer;
 use orbivisor_reconciler::{HaConfig, HaGuard};
 use orbivisor_types::node::{
-    FAST_HA, FEATURES, Fencing, HA_PLACEMENT, HOTPLUG, NODE_REPLICATION, Node, NodeHa, NodeSpec,
-    NodeStatus, PLACEMENT,
+    FAST_HA, FEATURES, Fencing, HA_LIVE_ENABLE, HA_PLACEMENT, HOTPLUG, NODE_REPLICATION, Node,
+    NodeHa, NodeSpec, NodeStatus, PLACEMENT,
 };
 use orbivisor_types::placement::{LoadSummary, PlacementRule, PlacementRuleSpec, RuleKind};
 use orbivisor_types::replication::ReplicaStatus;
@@ -760,7 +760,8 @@ async fn a_maintenance_node_cannot_be_chosen() {
     assert_eq!(status, StatusCode::OK, "{body}");
 }
 
-/// HA VM은 HA 가능 노드(펜싱이 켜진 노드)에서만 돈다. HA는 멈춘 VM에서만 켤 수 있다(끄기는 언제든).
+/// HA VM은 HA 가능 노드(펜싱이 켜진 노드)에서만 돈다. 실행 중인 VM의 HA도 켤 수 있고(계획 135 — 노드가 펜싱을 맡았다고 알릴
+/// 때까지 보호 준비 중), 옛 노드가 남은 클러스터에서는 멈춘 VM에서만 켠다. 끄기는 언제든.
 #[tokio::test]
 async fn ha_vms_need_an_ha_capable_node() {
     // reconciler는 `process` 펜싱으로 HA VM을 켠다(리스는 늘 갱신된다).
@@ -835,7 +836,8 @@ async fn ha_vms_need_an_ha_capable_node() {
     let (_, vm) = admin.get("/vms/web").await;
     assert_eq!(vm["spec"]["node"], env.node.to_string());
 
-    // 실행 중인 VM의 HA는 끌 수 있지만 켤 수는 없다. 멈춘 뒤에는 켤 수 있다.
+    // 실행 중인 VM의 HA는 언제든 끄고, 다시 켤 수 있다(계획 135). 노드가 펜싱을 맡았다고 알리면(리스가 살아 있음) 보호
+    // 준비 중 표가 지워진다.
     let mut spec = vm["spec"].clone();
     spec["ha"] = json!(false);
     let (code, body) = admin.put("/vms/web", json!({ "spec": spec }), None).await;
@@ -846,12 +848,38 @@ async fn ha_vms_need_an_ha_capable_node() {
     let (code, body) = admin
         .put("/vms/web", json!({ "spec": spec.clone() }), None)
         .await;
+    assert_eq!(code, StatusCode::OK, "{body}");
+    assert_eq!(body["spec"]["ha"], true);
+    protected_soon(&env, "web").await;
+    // 옛 노드가 남은 클러스터(이 노드가 `ha-live-enable`을 알리지 않음)에서는 멈춘 VM에서만 켠다.
+    spec["ha"] = json!(false);
+    let (code, body) = admin
+        .put("/vms/web", json!({ "spec": spec.clone() }), None)
+        .await;
+    assert_eq!(code, StatusCode::OK, "{body}");
+    status.features.retain(|f| f != HA_LIVE_ENABLE);
+    env.cluster
+        .update_status::<NodeSpec>(env.node, &status)
+        .await
+        .unwrap();
+    spec["ha"] = json!(true);
+    let (code, body) = admin
+        .put("/vms/web", json!({ "spec": spec.clone() }), None)
+        .await;
     assert_eq!(code, StatusCode::CONFLICT, "{body}");
     assert_eq!(body["code"], "vm_running");
     assert_eq!(
         body["message"],
-        "cannot turn on HA for VM \"web\" while it is running; turn on HA while the VM is stopped"
+        "cannot turn on HA for VM \"web\" while it is running until every node is upgraded; finish the upgrade or turn on HA while the VM is stopped"
     );
+    let (code, body) = admin.post("/vms/web/ha", json!({ "enabled": true })).await;
+    assert_eq!(code, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "cluster_upgrading");
+    status.features.push(HA_LIVE_ENABLE.into());
+    env.cluster
+        .update_status::<NodeSpec>(env.node, &status)
+        .await
+        .unwrap();
     let task = admin.act("web", "stop").await;
     assert_eq!(task["status"]["state"], "succeeded", "{task}");
     let (_, vm) = admin.get("/vms/web").await;
@@ -877,6 +905,163 @@ async fn ha_vms_need_an_ha_capable_node() {
     let (code, body) = admin.put("/vms/web", json!({ "spec": spec }), None).await;
     assert_eq!(code, StatusCode::CONFLICT, "{body}");
     assert_eq!(body["code"], "ha_unsupported");
+}
+
+/// VM `name`의 보호 준비 중 표(`status.ha.protect_pending`, 계획 135)가 곧 지워진다(노드가 펜싱을 맡음).
+async fn protected_soon(env: &Env, name: &str) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let vm = env.cluster.get_by_name::<VmSpec>(name).unwrap().unwrap();
+        if !vm.status.ha_pending() {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the node never confirmed HA protection: {:?}",
+            vm.status.ha
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// 리스를 갱신하지 못하는 노드(과반수와 끊긴 노드 흉내)
+struct Partitioned;
+#[async_trait]
+impl LeaseRenewer for Partitioned {
+    async fn renew_lease(&self, _timeout: Duration) -> Result<(), ClusterError> {
+        Err(ClusterError::Timeout)
+    }
+}
+
+/// 계획 135: `POST /vms/{key}/ha`로 켜진 VM의 HA를 켜고 끈다. 리스가 살아 있지 않은 노드(끊긴 노드)는 펜싱을 맡았다고 알리지
+/// 않으므로 보호 준비 중 표가 남는다(리더는 그 VM을 HA가 아닌 것처럼 다룬다). 권한은 `vm.config`, 감사 기록이 남는다.
+#[tokio::test]
+async fn ha_turned_on_for_a_running_vm_stays_pending_until_the_node_confirms() {
+    let env = Env::start_with(
+        |c| {
+            c.ha = Some(HaGuard::spawn(
+                Arc::new(Partitioned),
+                HaConfig {
+                    fence_after: Duration::from_secs(60),
+                    renew_interval: Duration::from_secs(1),
+                    watchdog: None,
+                },
+            ))
+        },
+        |_| async {},
+    )
+    .await;
+    let mut status = env
+        .cluster
+        .get::<NodeSpec>(env.node)
+        .unwrap()
+        .unwrap()
+        .status;
+    status.ha = Some(NodeHa {
+        fencing: Fencing::Process,
+        recover_after_secs: 7,
+        fence_after_secs: None,
+    });
+    env.cluster
+        .update_status::<NodeSpec>(env.node, &status)
+        .await
+        .unwrap();
+    let admin = env.admin().await;
+    let mut req = vm_request("web");
+    req["spec"]["node"] = json!(env.node);
+    let (code, body) = admin.post("/vms", req).await;
+    assert_eq!(code, StatusCode::CREATED, "{body}");
+    // HA가 아닌 VM은 리스 없이도 켠다.
+    let task = admin.act("web", "start").await;
+    assert_eq!(task["status"]["state"], "succeeded", "{task}");
+
+    // 읽기만 하는 사용자는 바꾸지 못한다.
+    let viewer = env.user("v", "viewer").await;
+    let (code, body) = viewer.post("/vms/web/ha", json!({ "enabled": true })).await;
+    assert_eq!(code, StatusCode::FORBIDDEN, "{body}");
+
+    let (code, body) = admin.post("/vms/web/ha", json!({ "enabled": true })).await;
+    assert_eq!(code, StatusCode::OK, "{body}");
+    assert_eq!(body["spec"]["ha"], true);
+    // 노드는 리스가 없어 펜싱을 맡지 못한다: 표가 남는다(그 노드가 죽어도 다른 노드에서 켜지 않는다).
+    let token = body["status"]["ha"]["protect_pending"].clone();
+    assert!(token.is_string(), "{body}");
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let vm = env.cluster.get_by_name::<VmSpec>("web").unwrap().unwrap();
+    assert!(vm.status.ha_pending(), "{:?}", vm.status.ha);
+    assert_eq!(
+        vm.status
+            .ha
+            .as_ref()
+            .unwrap()
+            .protect_pending
+            .map(|t| t.to_string()),
+        token.as_str().map(str::to_owned)
+    );
+    // 이미 켜졌으면 그대로(새 표를 만들지 않는다).
+    let (code, body) = admin.post("/vms/web/ha", json!({ "enabled": true })).await;
+    assert_eq!(code, StatusCode::OK, "{body}");
+    assert_eq!(body["status"]["ha"]["protect_pending"], token);
+
+    // 끄기는 언제든. 기본 정책이면 없앤다(`false`). 표는 HA가 꺼진 VM에서 뜻이 없고 노드가 지운다.
+    let (code, body) = admin.post("/vms/web/ha", json!({ "enabled": false })).await;
+    assert_eq!(code, StatusCode::OK, "{body}");
+    assert_eq!(body["spec"]["ha"], false);
+    protected_soon(&env, "web").await;
+
+    // 정책이 기본이 아니면 끌 때 `ignored`로 남기고, 켜면 `started`로 돌아온다.
+    let (_, vm) = admin.get("/vms/web").await;
+    let mut spec = vm["spec"].clone();
+    spec["ha"] = json!({ "state": "ignored", "max_restart": 1, "max_relocate": 1, "priority": 80 });
+    let (code, body) = admin.put("/vms/web", json!({ "spec": spec }), None).await;
+    assert_eq!(code, StatusCode::OK, "{body}");
+    let (code, body) = admin.post("/vms/web/ha", json!({ "enabled": true })).await;
+    assert_eq!(code, StatusCode::OK, "{body}");
+    assert_eq!(body["spec"]["ha"]["state"], "started");
+    assert_eq!(body["spec"]["ha"]["priority"], 80);
+    let (code, body) = admin.post("/vms/web/ha", json!({ "enabled": false })).await;
+    assert_eq!(code, StatusCode::OK, "{body}");
+    assert_eq!(body["spec"]["ha"]["state"], "ignored");
+    assert_eq!(body["spec"]["ha"]["priority"], 80);
+
+    // 감사: 라우트 항목과 켜기·끄기 설명
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let entries = env
+            .state
+            .audit
+            .read(orbivisor_types::audit::AuditQuery {
+                since: 0,
+                until: u64::MAX,
+                user: None,
+                action: None,
+                limit: 1000,
+                folders: None,
+                folder_paths: Vec::new(),
+            })
+            .await
+            .unwrap();
+        let mut details: Vec<String> = entries
+            .iter()
+            .filter(|e| e.action == "POST /vms/{key}/ha" && e.status == 200)
+            .filter_map(|e| e.detail.clone())
+            .collect();
+        details.sort();
+        if details.len() == 5 || std::time::Instant::now() > deadline {
+            assert_eq!(
+                details,
+                [
+                    "vm ha web off",
+                    "vm ha web off",
+                    "vm ha web on",
+                    "vm ha web on",
+                    "vm ha web on"
+                ]
+            );
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
 }
 
 /// 배치 규칙을 저장소에 바로 만든다(시험 노드는 `ha-placement`를 알리지 않는다).

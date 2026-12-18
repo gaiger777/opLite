@@ -7593,8 +7593,10 @@ export interface paths {
         };
         get: operations["get_vm"];
         /**
-         * spec 전체를 바꾼다. 실행 중인 VM의 `node`는 바꿀 수 없고 `ha`를 켜거나 `guest_watch`를 켜고 끌 수 없다(409
-         *     `vm_running`). NIC의 `security_groups`는 곧바로 적용된다.
+         * spec 전체를 바꾼다. 실행 중인 VM의 `node`는 바꿀 수 없고 `guest_watch`를 켜고 끌 수 없다(409 `vm_running`). 실행 중인
+         *     VM의 `ha`를 켜면 VM을 돌리는 노드가 펜싱을 맡았다고 알릴 때까지 `status.ha.protect_pending`(보호 준비 중 — 그동안 HA
+         *     복구 없음)이고, 모든 노드가 `ha-live-enable`을 알아야 한다(아니면 409 `vm_running`, 계획 135). NIC의 `security_groups`는
+         *     곧바로 적용된다.
          * @description 모든 노드가 `hotplug`를 알면 실행 중인 VM의 하드웨어(CPU·메모리·상한·펌웨어·머신·디스크·NIC) 변경은 핫플러그
          *     Task(`vm-hotplug`)를 만들고 그 id를 응답 헤더 `orbivisor-task`로 준다. 상한 안의 vCPU(`cpu.cores`)·메모리, 끝에
          *     붙이는 virtio-blk·scsi 디스크·NIC, 실행 중 붙인 것을 끝에서 떼기는 바로 하고, 나머지는 `status.hardware.pending`(다음
@@ -8105,6 +8107,29 @@ export interface paths {
          *     `cluster_upgrading`).
          */
         post: operations["reinstall_guest_tools"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/vms/{key}/ha": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * VM의 HA를 켜거나 끈다(계획 135 — VM 목록·여러 대). 켜기: 정책이 없으면 기본 정책, `ignored`면 `started`(나머지 값은
+         *     그대로). 끄기: 기본 정책이면 없애고 아니면 `ignored`(우선순위·그룹을 잃지 않음). 이미 그 상태면 그대로 200이다.
+         *     `PUT /vms/{key}`와 같은 길로 쓴다(같은 검사 — HA 가능 노드 409 `ha_unsupported`, 템플릿 400). 켜진 VM의 HA를 켜면
+         *     노드가 펜싱을 맡았다고 알릴 때까지 `status.ha.protect_pending`(보호 준비 중)이다. 모든 노드가 `ha-live-enable`을
+         *     알아야 한다(VM을 찾기 전 409 `cluster_upgrading`).
+         */
+        post: operations["set_vm_ha"];
         delete?: never;
         options?: never;
         head?: never;
@@ -36155,6 +36180,10 @@ export interface components {
             /** @default started */
             state: components["schemas"]["HaState"];
         };
+        VmHaRequest: {
+            /** @description 켜면 참, 끄면 거짓 */
+            enabled: boolean;
+        };
         /** @description HA 재시작·옮기기 기록 */
         VmHaStatus: {
             /** @description HA가 이 VM을 놓거나 옮기지 못한 이유. */
@@ -36164,6 +36193,14 @@ export interface components {
              *     끈 뒤 지우고 `relocate_from`을 쓴다. 옛 노드는 이 필드를 무시한다.
              */
             evict?: components["schemas"]["HaEvict"];
+            /**
+             * Format: uuid
+             * @description 켜진 VM의 HA를 켰는데(계획 135) VM을 돌리는 노드가 아직 그 VM의 펜싱을 맡았다고 알리지 않았다(보호 준비 중). 값은
+             *     켤 때마다 API가 새로 만든 표다. 이 표가 있는 동안 리더는 VM을 HA가 아닌 것처럼 다룬다(다른 노드에서 켜지 않음 —
+             *     그 노드가 끊겨 HA인 줄 모르면 두 벌이 돈다). 노드는 리스가 살아 있고 watchdog를 연 뒤 status를 쓰며 지운다. 없으면
+             *     보호 중이다(계획 135 전부터 돌던 HA VM 포함). 옛 노드는 이 칸을 모르므로 기능 `ha-live-enable`이 모든 노드에 있을 때만 쓴다.
+             */
+            protect_pending?: string;
             /**
              * Format: uuid
              * @description 재시작 횟수를 넘겨 이 노드에서 다른 노드로 옮겨 달라는 요청. reconciler가 쓴다.
@@ -54782,6 +54819,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["GuestToolsStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    set_vm_ha: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VmHaRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_VmSpec_VmStatus"];
                 };
             };
             "4XX": {

@@ -996,6 +996,7 @@ pub const FEATURES: &[&str] = &[
     VOLUME_WIPE,
     AUDIT_CHAIN,
     LOGIN_POLICY,
+    HA_LIVE_ENABLE,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -1301,6 +1302,11 @@ pub const STORE_RECOVER: &str = "store-recover";
 /// 다른 노드가 여는 경로(RBD 풀의 관리 conf)를 새 이름으로 적고 ACME 훅 경로에 새 디렉터리를 받는 것은 모든 노드가
 /// 알릴 때만이다(그 전에는 옛 이름 — [`crate::layout::to_legacy`]).
 pub const ORBIVISOR_LAYOUT: &str = "orbivisor-layout";
+
+/// 켜진 VM의 HA 켜기(계획 135): `VmHaStatus.protect_pending`(보호 준비 중 표)과 `POST /vms/{key}/ha`. 옛 리더는 표를 모르고
+/// 그 VM을 복구하며 옛 노드는 status를 쓸 때 표를 버리므로 모든 노드가 알릴 때만 켜진 VM의 HA를 켠다(아니면 지금처럼 409
+/// `vm_running`).
+pub const HA_LIVE_ENABLE: &str = "ha-live-enable";
 
 /// 배치 규칙·HA 그룹·HA 정책 객체·종료 정책(계획 50). 모든 노드가 알릴 때만 쓴다.
 pub const HA_PLACEMENT: &str = "ha-placement";
@@ -2508,6 +2514,13 @@ mod tests {
     fn login_policy_feature() {
         assert_eq!(LOGIN_POLICY, "login-policy");
         assert!(FEATURES.contains(&LOGIN_POLICY));
+    }
+
+    /// 계획 135: 켜진 VM의 HA 켜기는 `FEATURES`에 알린다.
+    #[test]
+    fn ha_live_enable_feature() {
+        assert_eq!(HA_LIVE_ENABLE, "ha-live-enable");
+        assert!(FEATURES.contains(&HA_LIVE_ENABLE));
     }
 
     /// 계획 107-1: 내장 DHCP 상태가 없으면 옛 노드 상태 그대로, 있으면 왕복한다(오류가 없으면 쓰지 않는다).

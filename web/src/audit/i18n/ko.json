@@ -244,6 +244,7 @@
       "POST /vms/{key}/actions/{action}": "VM {{key}} {{verb}}",
       "POST /vms/{key}/backups": "VM {{key}} 백업",
       "POST /vms/{key}/cdrom": "VM {{key}} ISO 넣기·빼기",
+      "POST /vms/{key}/ha": "VM {{key}} HA 켜기·끄기",
       "POST /vms/{key}/clone": "VM {{key}} 복제",
       "GET /vms/{key}/console": "VM {{key}} 콘솔 열기",
       "POST /vms/{key}/export": "VM {{key}} 내보내기",

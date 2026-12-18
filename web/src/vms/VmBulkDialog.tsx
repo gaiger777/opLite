@@ -144,6 +144,12 @@ export function VmBulkDialog({
         return call(
           api.POST("/vms/{key}/migrate", { params: { path }, body: { node: ctx.target! } }),
         );
+      case "ha-on":
+      case "ha-off":
+        await call(
+          api.POST("/vms/{key}/ha", { params: { path }, body: { enabled: action === "ha-on" } }),
+        );
+        return null;
       case "delete":
         await call(api.DELETE("/vms/{key}", { params: { path } }));
         return null;

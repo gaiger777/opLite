@@ -39,6 +39,7 @@ import { ConfidentialCard } from "@/vms/detail/ConfidentialCard";
 import { CloudInitLine, Row, TemplateRow, bootLine, useSize } from "@/vms/detail/facts";
 import { BACKUPS_HASH } from "@/vms/detail/tabs";
 import { haPolicy } from "@/vms/ha";
+import { haProtection } from "@/vms/haList";
 import { needsRestart } from "@/vms/hotplug";
 import { VmConsole } from "@/vms/lazyConsole";
 import { useListUsage } from "@/vms/listUsage";
@@ -403,6 +404,9 @@ function Settings({ vm }: { vm: Vm }) {
         </Row>
         <Row label={t("vms.haPolicy")} help={t("help.vms.haPolicy")} info="vms.haPolicy">
           {ha ? t(`vms.haState.${ha.state}`) : t("vms.haOff")}
+          {haProtection(vm) === "pending" && (
+            <span className="block text-xs text-warning-fg">{t("vms.haList.pendingTitle")}</span>
+          )}
           {ha && (
             <span className="block text-xs text-muted-foreground">
               {t("vms.haCounts", { restart: ha.max_restart, relocate: ha.max_relocate })}

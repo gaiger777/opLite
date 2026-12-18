@@ -1368,6 +1368,14 @@ impl VmStatus {
     pub fn fleet_held(&self) -> bool {
         self.phase == VmPhase::Incoming || self.incoming.is_some() || self.fleet_move.is_some()
     }
+
+    /// HA를 켰지만 VM을 돌리는 노드가 아직 펜싱을 맡았다고 알리지 않았다(`ha.protect_pending`, 계획 135). 리더는 이 VM을
+    /// HA가 아닌 것처럼 다룬다.
+    pub fn ha_pending(&self) -> bool {
+        self.ha
+            .as_ref()
+            .is_some_and(|ha| ha.protect_pending.is_some())
+    }
 }
 
 fn is_zero(n: &u32) -> bool {
@@ -1525,6 +1533,13 @@ pub struct VmHaStatus {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub evict: Option<HaEvict>,
+    /// 켜진 VM의 HA를 켰는데(계획 135) VM을 돌리는 노드가 아직 그 VM의 펜싱을 맡았다고 알리지 않았다(보호 준비 중). 값은
+    /// 켤 때마다 API가 새로 만든 표다. 이 표가 있는 동안 리더는 VM을 HA가 아닌 것처럼 다룬다(다른 노드에서 켜지 않음 —
+    /// 그 노드가 끊겨 HA인 줄 모르면 두 벌이 돈다). 노드는 리스가 살아 있고 watchdog를 연 뒤 status를 쓰며 지운다. 없으면
+    /// 보호 중이다(계획 135 전부터 돌던 HA VM 포함). 옛 노드는 이 칸을 모르므로 기능 `ha-live-enable`이 모든 노드에 있을 때만 쓴다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub protect_pending: Option<Uuid>,
 }
 
 /// 리더가 노드에 VM을 끄라고 한 요청(HA 검사 `restart_elsewhere`)
@@ -2938,6 +2953,7 @@ mod tests {
                 error: Some("gave up after 1 relocations".into()),
                 waiting: None,
                 evict: None,
+                protect_pending: None,
             }),
             ..Default::default()
         };
@@ -2976,6 +2992,17 @@ mod tests {
             } })
         );
         assert_eq!(serde_json::from_value::<VmHaStatus>(json).unwrap(), ha);
+        // 계획 135: 보호 준비 중 표는 있을 때만 쓰고, 없으면 보호 중이다.
+        let mut status = VmStatus::default();
+        assert!(!status.ha_pending());
+        let token = Uuid::from_u128(7);
+        status.ha = Some(VmHaStatus {
+            protect_pending: Some(token),
+            ..Default::default()
+        });
+        assert!(status.ha_pending());
+        let json = serde_json::to_value(status.ha.as_ref().unwrap()).unwrap();
+        assert_eq!(json, serde_json::json!({ "protect_pending": token }));
     }
 
     #[test]

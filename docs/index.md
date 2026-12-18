@@ -219,4 +219,5 @@
 - [계획 133: 인프라 지도에서 HA 복구·HA 검사·최적 배치 진행을 실시간으로 — 진행 중 작업 띠·단계 화살표·노드 꼬리표](superpowers/plans/2026-12-18-plan133-live-ops-map.md)
 - [계획 134: 인프라 지도 네트워크 층 — 레일 색·포트 줄무늬·블록에 가려지지 않는 선 길·많을 때 가리켜 보기](superpowers/plans/2026-12-18-plan134-map-network.md)
 - [계획 132: 네트워크 구성도 — 라우터 묶음 접기·초점 보기·"라우터 N개" 꼬리표·LB 빈 상태 글](superpowers/plans/2026-12-18-plan132-topology-scale.md)
+- [계획 135: 켜진 VM의 HA 켜기(보호 준비 중 → 보호 중)와 VM 목록의 HA 칸·켜기·끄기](superpowers/plans/2026-12-18-plan135-ha-live-enable.md)
 - [화면 고도화 1: 화면 오류 다시 보기·인프라 지도 고도화(상태·장애 꼬리표, VM 많은 노드)](superpowers/plans/2026-12-04-infra-map-upgrade.md)

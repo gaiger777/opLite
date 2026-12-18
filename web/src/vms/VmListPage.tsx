@@ -48,9 +48,17 @@ import {
   useGuestInfos,
 } from "@/vms/facts";
 import { agentChannel } from "@/vms/guest";
-import { type BulkAction, BULK_ACTIONS, BULK_PRIVILEGE, bulkReason, snapshotVms } from "@/vms/bulk";
+import {
+  type BulkAction,
+  BULK_ACTIONS,
+  BULK_PRIVILEGE,
+  bulkReason,
+  HA_ACTIONS,
+  snapshotVms,
+} from "@/vms/bulk";
 import { techLabel } from "@/vms/confidential";
-import { haEnabled } from "@/vms/ha";
+import { HaCell } from "@/vms/HaCell";
+import { haBlock, haCaution, haProtection, haToggleReady } from "@/vms/haList";
 import { USAGE_SORT, useListUsage, useUsageRank } from "@/vms/listUsage";
 import { IpText } from "@/vms/IpText";
 import { UsageCell } from "@/vms/UsageCell";
@@ -72,6 +80,8 @@ const MoveDialog = lazy(async () => {
 });
 
 const PHASES = ["running", "stopped", "failed", "starting", "stopping", "migrating"] as const;
+/** HA 칸 정렬: 꺼짐 < 보호 준비 중 < 보호 중 */
+const HA_ORDER = { off: 0, pending: 1, protected: 2 } as const;
 /** 한 쪽에 보일 VM 수(계획 77-6 — 131행을 한 쪽 5600px로 그리던 것) */
 const PAGE_SIZE = 50;
 /** 주소 쿼리의 거름 키 */
@@ -107,6 +117,8 @@ export function VmListPage() {
     [pins],
   );
   const volumes = useList("volume");
+  // HA 칸(계획 135): 로컬 풀의 ISO(켤 수 없음)·복제 없는 로컬 디스크(알림)
+  const pools = useList("storage-pool");
   const volumeSize = useMemo(
     () => new Map((volumes.data ?? []).map((v) => [v.name, v.spec.size_bytes])),
     [volumes.data],
@@ -153,6 +165,9 @@ export function VmListPage() {
   const anyGpu = (vms.data ?? []).some(vmHasGpu);
   // 열의 폭 단계: 사용 열을 켜면 정적인 열이 일찍 접혀 사용 열에 자리를 내준다(1440에서 표 안 가로 스크롤 없이)
   const pri = (off: Priority, on: Priority): Priority => (usageOn ? on : off);
+
+  // 목록의 HA 켜기·끄기(계획 135)는 모든 노드가 `ha-live-enable`을 알 때만
+  const haReady = haToggleReady(nodes.data, perms.reads("node"));
 
   const nodeName = useMemo(() => {
     const names = new Map(nodes.data?.map((n) => [n.id, n.name]));
@@ -318,19 +333,23 @@ export function VmListPage() {
           } satisfies Column<Vm>,
         ]
       : []),
+    // HA(계획 135): 보호 중·보호 준비 중·꺼짐과 켤 수 없는 까닭. `vm.config`가 있으면 칸에서 켜고 끈다.
     {
       id: "ha",
       header: t("vms.ha"),
-      value: (vm) => (haEnabled(vm.spec) ? 1 : 0),
-      cell: (vm) =>
-        haEnabled(vm.spec) ? (
-          <Badge variant="outline">{t("vms.on")}</Badge>
-        ) : (
-          <span className="text-muted-foreground">
-            <span aria-hidden>—</span>
-            <span className="sr-only">{t("vms.haOff")}</span>
-          </span>
-        ),
+      value: (vm) => HA_ORDER[haProtection(vm)],
+      cell: (vm) => {
+        const block = haBlock(vm, nodes.data, volumes.data, pools.data);
+        const caution = haCaution(vm, volumes.data, pools.data);
+        return (
+          <HaCell
+            vm={vm}
+            block={block && t(block.key, block.values)}
+            caution={caution && t(caution.key, caution.values)}
+            canToggle={haReady && allowed(vm, "vm.config")}
+          />
+        );
+      },
       priority: pri(5, 4),
     },
     ...(usageOn
@@ -450,7 +469,10 @@ export function VmListPage() {
   const ctx = { tasks: taskIndex, nodes: nodes.data ?? [], snapshotVms: withSnapshots, allowed };
   // 노드를 읽을 수 없으면(폴더 사용자) 옮길 노드를 고를 수 없다.
   const actions = BULK_ACTIONS.filter(
-    (a) => perms.anywhere(BULK_PRIVILEGE[a]) && (a !== "migrate" || perms.reads("node")),
+    (a) =>
+      perms.anywhere(BULK_PRIVILEGE[a]) &&
+      (a !== "migrate" || perms.reads("node")) &&
+      (!HA_ACTIONS.includes(a) || haReady),
   );
   const mover = perms.anywhere("inventory.move") && tree.folders.length > 0;
   const bulkBar = (chosen: Vm[], clear: () => void) => [

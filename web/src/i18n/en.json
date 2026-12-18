@@ -1048,6 +1048,24 @@
     "noNics": "No network interfaces.",
     "ha": "HA",
     "haOff": "Off",
+    "haList": {
+      "protected": "On",
+      "protectedTitle": "Protected by HA: if the node fails, the VM is restarted on another node.",
+      "pending": "Protection pending",
+      "pendingTitle": "HA is on, but the node running the VM hasn't confirmed it yet. Until it does, the VM isn't restarted elsewhere if the node fails. This usually takes a few seconds.",
+      "unavailable": "Unavailable",
+      "turnOn": "Turn on HA for {{name}}",
+      "turnOff": "Turn off HA for {{name}}",
+      "offTitle": "Turn off HA for {{name}}?",
+      "offDescription": "With HA off, the VM isn't restarted on another node if its node fails. The HA policy (priority, group) is kept and comes back when you turn HA on again.",
+      "offConfirm": "Turn off HA",
+      "failed": "Couldn't turn on HA for {{name}}: {{error}}",
+      "template": "Templates can't use HA.",
+      "nodeOff": "This VM's node has failed-node isolation (fencing) off, so HA can't be turned on.",
+      "localIso": "ISO {{iso}} is in node-local pool {{pool}}, so HA can't be turned on. Use an ISO from a shared pool.",
+      "alreadyOn": "Already on.",
+      "alreadyOff": "Already off."
+    },
     "haState": {
       "started": "Started",
       "stopped": "Stopped (moves, stays off)",
@@ -1295,6 +1313,8 @@
         "reboot": "Reboot",
         "snapshot": "Snapshot",
         "migrate": "Migrate",
+        "ha-on": "Turn on HA",
+        "ha-off": "Turn off HA",
         "delete": "Delete"
       },
       "button": "{{action}} ({{able}} possible, {{blocked}} not possible)",
@@ -1484,7 +1504,8 @@
         "reading": "Reading the addresses the guest agent reported from the node.",
         "unknown": "The node running this VM did not answer, or it is an older node that does not know guest info."
       }
-    }
+    },
+    "haPending": "HA protection pending"
   },
   "snapshots": {
     "created": "Created",
@@ -3356,7 +3377,8 @@
     "haHint": "If the node fails, the VM is restarted on another node automatically. Works only on nodes with failed-node isolation (fencing) on.",
     "haNodeOff": "{{node}} has failed-node isolation (fencing) off, so it can't run HA VMs.",
     "haNoNode": "No node has failed-node isolation (fencing) on, so HA VMs can't run.",
-    "haRunning": "Turn on HA while the VM is stopped.",
+    "haRunning": "Some nodes still run an older version, so turn on HA while the VM is stopped.",
+    "haLive": "For a running VM, protection starts once its node confirms (usually a few seconds). Until then it shows \"Protection pending\".",
     "haState": "HA state",
     "haStateHint": {
       "started": "If its node fails, HA starts the VM on another node.",

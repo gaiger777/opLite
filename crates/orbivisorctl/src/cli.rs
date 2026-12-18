@@ -3438,8 +3438,9 @@ fn nic_body(nic: &NicArg) -> Value {
 ])))]
 struct VmSet {
     vm: String,
-    /// HA VM으로 만든다(이미 HA면 정책은 그대로, 잠시 끈 `ignored`는 `started`로). VM이 멈춰 있어야 하고 VM의
-    /// 노드가 펜싱이 켜진 노드여야 한다.
+    /// HA VM으로 만든다(이미 HA면 정책은 그대로, 잠시 끈 `ignored`는 `started`로). VM의 노드가 펜싱이 켜진 노드여야
+    /// 한다. 켜진 VM이면 그 노드가 확인할 때까지 "보호 준비 중"이다(`vm get`의 `status.ha.protect_pending`, 계획 135 —
+    /// 옛 노드가 남은 클러스터에서는 멈춘 VM에서만).
     #[arg(long)]
     ha: bool,
     /// HA를 끈다.
@@ -14822,9 +14823,9 @@ mod tests {
         // 다른 오류는 다시 하지 않는다.
         let mut r = SpecRetries::default();
         assert_eq!(r.next("VM web not found (not_found)"), None);
-        // 실행 중인 VM의 HA 켜기는 서버의 409 문구를 그대로 보인다.
+        // 옛 노드가 남은 클러스터에서 실행 중인 VM의 HA 켜기는 서버의 409 문구를 그대로 보인다(계획 135).
         assert_eq!(
-            r.next("cannot turn on HA for VM \"web\" while it is running; turn on HA while the VM is stopped (vm_running)"),
+            r.next("cannot turn on HA for VM \"web\" while it is running until every node is upgraded; finish the upgrade or turn on HA while the VM is stopped (vm_running)"),
             None
         );
     }

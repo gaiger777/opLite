@@ -244,6 +244,7 @@
       "POST /vms/{key}/actions/{action}": "{{verb}} VM {{key}}",
       "POST /vms/{key}/backups": "Back up VM {{key}}",
       "POST /vms/{key}/cdrom": "Change the ISO of VM {{key}}",
+      "POST /vms/{key}/ha": "Turn HA on or off for VM {{key}}",
       "POST /vms/{key}/clone": "Clone VM {{key}}",
       "GET /vms/{key}/console": "Open the console of VM {{key}}",
       "POST /vms/{key}/export": "Export VM {{key}}",

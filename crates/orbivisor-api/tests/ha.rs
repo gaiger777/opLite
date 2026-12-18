@@ -1646,6 +1646,7 @@ async fn relocates_a_vm_that_failed_too_often_then_gives_up() {
             error: Some("gave up after 1 relocations".into()),
             waiting: None,
             evict: None,
+            protect_pending: None,
         }
     );
 

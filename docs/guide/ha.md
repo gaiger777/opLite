@@ -27,7 +27,7 @@ GPU VM은 GPU 자리가 있는 노드에서만 다시 켜고, 그런 노드가 �
 ```bash
 orbivisorctl vm create web --memory 1024 --disk root --ha --restart on-failure --start
 orbivisorctl vm set web --no-ha      # 끄기. 실행 중이어도 된다.
-orbivisorctl vm set web --ha         # 켜기. VM이 멈춰 있을 때만 된다(실행 중이면 409 vm_running).
+orbivisorctl vm set web --ha         # 켜기. 실행 중이어도 된다(노드가 확인할 때까지 보호 준비 중 — 아래).
 orbivisorctl vm list                 # HA 열(true/false)
 orbivisorctl node list               # FENCING 열: watchdog · process · -(꺼짐), FENCE 열: ok · unreachable · -
 orbivisorctl cluster status          # 멤버마다 FENCING 열
@@ -99,12 +99,24 @@ ping = "ping"                     # HA 검사의 ping 대상이 부르는 실행
   마이그레이션 대상이 펜싱이 꺼진 노드면 **409** `ha_unsupported`, 노드를 정하지 않은 HA VM은 스케줄러가 HA 가능
   노드만 고른다(없으면 **409** `no_node`). 노드는 등록할 때마다 `[ha]`를 `status.ha`에 쓴다. `recover_after_secs`는
   `fence_after_secs + watchdog_timeout_secs(watchdog일 때) + 2`(기본 22초)로, 리더가 이만큼 기다린 뒤 옮긴다.
-- **HA는 멈춘 VM에서만 켠다.** 만들 때 `--ha`는 그대로 되지만, 이미 있는 VM의 HA를 켜는 수정(`vm set --ha`, 웹
-  편집, `PUT`의 `ha` false → true)은 VM이 멈춰 있을 때만 된다(원하는 상태가 stopped이고 phase가 stopped·failed).
-  아니면 **409** `vm_running`("cannot turn on HA for VM "web" while it is running; turn on HA while the VM is
-  stopped"). 끄기는 언제든 된다. 노드가 과반수와 끊긴 동안 실행 중인 VM의 HA를 켜면 그 노드는 HA인 줄 모르고
-  끄지 않는데 리더는 그 VM을 다른 노드에서 켜 둘이 함께 돌 수 있기 때문이다. 실행 중인 VM은 정지하고 HA를 켠 뒤
-  다시 시작한다.
+- **켜진 VM의 HA 켜기(계획 135).** 만들 때 `--ha`도, 이미 있는 VM의 HA 켜기(`vm set --ha`, 웹 편집 › 일반, VM 목록의
+  HA 칸 스위치·여러 대 "HA 켜기", `PUT`의 `ha` false → true, `POST /vms/{key}/ha`)도 VM이 돌고 있어도 된다. 끄기는 언제든.
+  - **보호 준비 중.** 실행 중에 켜면 VM은 곧바로 보호되지 않는다. API가 스펙보다 먼저 `status.ha.protect_pending`(표)을 쓰고,
+    VM을 돌리는 노드가 리스가 살아 있고 watchdog를 연 뒤(도는 HA VM으로 맡은 뒤) status를 쓰며 표를 지운다(보통 몇 초,
+    웹 "보호 준비 중" → "켜짐"). 그 쓰기는 과반수가 있어야 커밋되므로 표가 지워진 뒤에는 노드가 HA인 줄 알고 끊기면
+    스스로 끈다. 표가 있는 동안 리더는 그 VM을 HA가 아닌 VM처럼 다룬다 — 노드가 죽어도 다른 노드에서 켜지 않고 그 VM
+    몫으로 노드 전원을 끄지 않는다.
+  - **왜.** 노드가 과반수와 끊긴 동안 HA를 켜면 그 노드는 새 스펙을 받지 못해 HA인 줄 모르고 VM을 끄지 않는다. 리더가 그
+    VM을 다른 노드에서 켜면 같은 디스크로 둘이 함께 돈다. 끊긴 노드는 확인하지 못하므로 표가 남아 리더가 켜지 않는다.
+  - **창.** 켠 순간부터 노드가 확인할 때까지는 보호되지 않는다. 그 사이 노드가 죽으면 VM은 다른 노드에서 켜지지 않는다
+    (노드가 돌아오면 그 노드에서 다시 켠다). 노드에 watchdog가 열리지 않으면(장치 없음·제한 시간 거절) 표가 남고 status에
+    까닭이 남는다. 계획 135 전부터 돌던 HA VM은 표가 없으므로 그대로 보호 중이다.
+  - **옛 노드.** 모든 노드가 기능 `ha-live-enable`을 알려야 한다. 옛 노드가 남은 클러스터에서는 지금처럼 멈춘 VM에서만
+    켜고(**409** `vm_running` "cannot turn on HA for VM "web" while it is running until every node is upgraded; finish
+    the upgrade or turn on HA while the VM is stopped"), `POST /vms/{key}/ha`는 **409** `cluster_upgrading`이다.
+  - `POST /vms/{key}/ha` 본문 `{"enabled": true|false}`(권한 `vm.config`, 감사 `vm ha web on|off`): 켜기는 정책이 없으면 기본
+    정책, `ignored`면 `started`(나머지 값 그대로), 끄기는 기본 정책이면 없애고 아니면 `ignored`(우선순위·그룹을 지킨다).
+  - 게스트 감시(`guest_watch`)는 그대로 멈춘 VM에서만 켜고 끈다(아래).
 - **리스.** 갱신 간격은 `fence_after_secs`의 10분의 1(0.2초 이상 2초 이하, 기본 1초, `safe`는 2초)이다. 리더는 아직 과반수의
   리더인지 확인한 뒤에만 갱신을 받아 준다. 그래서 과반수와 끊긴 노드는 물론, 고립된 리더 자신도 갱신하지 못한다.
   리스는 orbivisord가 시작한 때부터 센다(다시 시작한 직후 곧바로 끄지 않는다).
