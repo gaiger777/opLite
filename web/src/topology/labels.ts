@@ -18,18 +18,38 @@ export function itemLabels(t: Translate, graph: Topology, scene: VScene): Map<st
     switch (item.kind) {
       case "network":
       case "simple":
-      case "provider":
-        return t(`topology.aria.${item.kind}`, {
+      case "provider": {
+        const text = t(`topology.aria.${item.kind}`, {
           name: item.label,
           detail:
             (item.net && networkDetail(item.net)) ?? t(`topology.kind.${item.net?.kind ?? "sdn"}`),
           count: perNet.get(item.id) ?? 0,
         });
-      case "router":
-        return t("topology.aria.router", {
+        return item.shared
+          ? `${text}, ${t("topology.aria.shared", {
+              count: item.shared.count,
+              names: item.shared.others.join(", "),
+            })}`
+          : text;
+      }
+      case "router": {
+        const gateway = item.router ? gatewayText(t, item.router.gateway) : "";
+        const folded = item.router?.folded;
+        return folded
+          ? t("topology.aria.routerFolded", {
+              name: item.label,
+              detail: `${t("topology.v.nets", { count: folded.networks })}, ${t("topology.v.vms", { count: folded.vms })}`,
+              gateway,
+            })
+          : t("topology.aria.router", {
+              name: item.label,
+              count: item.router?.interfaces ?? 0,
+              gateway,
+            });
+      }
+      case "group":
+        return t(item.folded ? "topology.aria.groupOpen" : "topology.aria.groupClose", {
           name: item.label,
-          count: item.router?.interfaces ?? 0,
-          gateway: item.router ? gatewayText(t, item.router.gateway) : "",
         });
       case "vm":
         return t("topology.aria.vm", {

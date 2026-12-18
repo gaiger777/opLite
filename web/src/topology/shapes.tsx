@@ -1,6 +1,6 @@
 // 세로 토폴로지의 원소 그림(SVG): 버스·라우터 카드·VM 카드·LB 카드·접기 카드. 원소마다 `memo` — 가리키기·초점은 원소를
 // 다시 그리지 않는다(밝히기는 장면의 `<style>` 한 줄).
-import { Cable, Globe, Network, Router, Scale } from "lucide-react";
+import { Cable, ChevronDown, ChevronRight, Globe, Network, Router, Scale } from "lucide-react";
 import { memo } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -39,7 +39,14 @@ export interface ShapeHandlers {
   light(key: string, on: boolean): void;
   focus(key: string): void;
   move(key: string, dir: Direction, el: SVGGElement): void;
+  /** 이 항목 중심으로(계획 132) */
+  center(key: string): void;
+  /** 초점 보기에서 전체로 */
+  back(): void;
 }
+
+/** 초점 보기로 볼 수 있는 원소(라우터·네트워크 버스·VM) */
+const CENTERED = new Set<VItem["kind"]>(["router", "network", "simple", "provider", "vm"]);
 
 const KEYS: Record<string, Direction> = {
   ArrowLeft: "left",
@@ -97,12 +104,16 @@ export const Shape = memo(function Shape({
   label,
   active,
   handlers: h,
+  center = false,
 }: {
   item: VItem;
   label: string;
   active: boolean;
   handlers: ShapeHandlers;
+  /** 과녁 표시와 F 키(초점 보기) */
+  center?: boolean;
 }) {
+  const centered = center && CENTERED.has(item.kind);
   const ring =
     item.busY === undefined
       ? { x: item.x - 3, y: item.y - 3, w: item.w + 6, h: item.h + 6, r: 10 }
@@ -113,6 +124,8 @@ export const Shape = memo(function Shape({
       role="button"
       tabIndex={active ? 0 : -1}
       aria-label={label}
+      aria-keyshortcuts={centered ? "F" : undefined}
+      aria-expanded={item.kind === "group" ? !item.folded : undefined}
       className="group cursor-pointer outline-none motion-safe:transition-opacity"
       onClick={() => h.open(item.key)}
       onKeyDown={(e) => {
@@ -122,6 +135,11 @@ export const Shape = memo(function Shape({
         } else if (KEYS[e.key]) {
           e.preventDefault();
           h.move(item.key, KEYS[e.key]!, e.currentTarget);
+        } else if (centered && (e.key === "f" || e.key === "F") && !e.ctrlKey && !e.metaKey) {
+          e.preventDefault();
+          h.center(item.key);
+        } else if (e.key === "Escape") {
+          h.back();
         }
       }}
       onFocus={() => {
@@ -134,6 +152,7 @@ export const Shape = memo(function Shape({
     >
       <title>{label}</title>
       <Body item={item} />
+      {centered && <CenterMark item={item} onCenter={() => h.center(item.key)} />}
       <rect
         x={ring.x}
         y={ring.y}
@@ -164,7 +183,87 @@ function Body({ item }: { item: VItem }) {
     case "more":
     case "fold":
       return <FoldCard item={item} />;
+    case "group":
+      return <GroupToggle item={item} />;
   }
+}
+
+/**
+ * 과녁 표시(가리키거나 초점이 가면 보임): 누르면 그 항목 중심으로. 원소 안의 둘째 단추가 되지 않게 읽어 주기에서 빼고(키보드는
+ * F 키 — `aria-keyshortcuts`), 누름이 원소의 "열기"로 번지지 않게 막는다.
+ */
+function CenterMark({ item, onCenter }: { item: VItem; onCenter(): void }) {
+  const { t } = useTranslation();
+  const size = item.kind === "router" ? 24 : 22;
+  const x = item.x + item.w - size - (item.kind === "router" ? 6 : 2);
+  const y = item.y + (item.kind === "router" ? 6 : item.busY !== undefined ? 0 : 3);
+  const c = size / 2;
+  return (
+    <g
+      aria-hidden
+      className="opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100"
+      onClick={(e) => {
+        e.stopPropagation();
+        onCenter();
+      }}
+    >
+      <title>{t("topology.center")}</title>
+      <rect
+        x={x}
+        y={y}
+        width={size}
+        height={size}
+        rx={6}
+        fill="var(--card)"
+        stroke="var(--border)"
+        className="hover:stroke-ring"
+      />
+      <circle
+        cx={x + c}
+        cy={y + c}
+        r={c - 6}
+        fill="none"
+        stroke="var(--foreground)"
+        strokeWidth={1.5}
+      />
+      <path
+        d={`M${x + c},${y + 3}V${y + 7}M${x + c},${y + size - 7}V${y + size - 3}M${x + 3},${y + c}H${x + 7}M${x + size - 7},${y + c}H${x + size - 3}`}
+        stroke="var(--foreground)"
+        strokeWidth={1.5}
+        strokeLinecap="round"
+      />
+    </g>
+  );
+}
+
+/** 라우터 묶음 펼치기·접기 단추 */
+function GroupToggle({ item }: { item: VItem }) {
+  const { t } = useTranslation();
+  const Icon = item.folded ? ChevronRight : ChevronDown;
+  const text = t(item.folded ? "topology.v.expand" : "topology.v.collapse");
+  return (
+    <>
+      <rect
+        x={item.x}
+        y={item.y}
+        width={item.w}
+        height={item.h}
+        rx={8}
+        fill="var(--card)"
+        stroke="var(--border)"
+        className="transition-colors group-hover:stroke-ring"
+      />
+      <Icon x={item.x + 8} y={item.y + 7} width={14} height={14} aria-hidden />
+      <text
+        x={item.x + 26}
+        y={item.y + 18}
+        className="fill-foreground font-medium"
+        style={{ fontSize: 12 }}
+      >
+        {clip(text, item.w - 32, 12)}
+      </text>
+    </>
+  );
 }
 
 function Bus({ item }: { item: VItem }) {
@@ -177,7 +276,10 @@ function Bus({ item }: { item: VItem }) {
   const by = item.busY!;
   const Icon = item.kind === "provider" ? Globe : item.kind === "simple" ? Cable : Network;
   const name = clip(item.label, Math.max(right - tx - 40, 40), 13);
-  const nameEnd = tx + 20 + textWidth(name, 13) + 10;
+  const badge = item.shared ? t("topology.v.routers", { count: item.shared.count }) : "";
+  const badgeX = tx + 20 + textWidth(name, 13) + 8;
+  const badgeW = badge ? textWidth(badge, 10) + 12 : 0;
+  const nameEnd = badge ? badgeX + badgeW + 8 : tx + 20 + textWidth(name, 13) + 10;
   const detail = networkDetail(n);
   const parts: Part[] = [
     { text: t(`topology.kind.${n.kind}`) },
@@ -207,7 +309,31 @@ function Bus({ item }: { item: VItem }) {
       >
         {name}
       </text>
-      <Parts x={nameEnd} y={item.y + 16} parts={parts} px={right - nameEnd - 4} size={11} />
+      {badge && (
+        // "라우터 N개": 이 버스는 처음(펼친) 라우터 밑에만 — 가리키면 다른 라우터 이름(볼 수 있는 것만)
+        <g>
+          <title>{t("topology.v.otherRouters", { names: item.shared!.others.join(", ") })}</title>
+          <rect
+            x={badgeX}
+            y={item.y + 4}
+            width={badgeW}
+            height={16}
+            rx={8}
+            fill={`color-mix(in oklab, ${TONE_COLOR.router} 14%, var(--card))`}
+            stroke={TONE_COLOR.router}
+            strokeWidth={1}
+          />
+          <text
+            x={badgeX + 6}
+            y={item.y + 15.5}
+            className="fill-foreground font-medium"
+            style={{ fontSize: 10 }}
+          >
+            {badge}
+          </text>
+        </g>
+      )}
+      <Parts x={nameEnd} y={item.y + 16} parts={parts} px={right - nameEnd - 28} size={11} />
       <line
         x1={bx}
         y1={by}
@@ -233,6 +359,15 @@ function RouterCard({ item }: { item: VItem }) {
   const color = TONE_COLOR[item.tone];
   const g = r.gateway;
   const parts: Part[] = [
+    ...(r.folded
+      ? [
+          {
+            text: t("topology.v.nets", { count: r.folded.networks }),
+            className: "fill-foreground",
+          },
+          { text: t("topology.v.vms", { count: r.folded.vms }), className: "fill-foreground" },
+        ]
+      : []),
     g.state === "active"
       ? { text: g.node ? t("topology.gatewayOn", { node: g.node }) : t("topology.gatewayActive") }
       : g.state === "no-candidate"
@@ -270,7 +405,7 @@ function RouterCard({ item }: { item: VItem }) {
         className="fill-foreground font-semibold"
         style={{ fontSize: 13 }}
       >
-        {clip(item.label, item.w - 62, 13)}
+        {clip(item.label, item.w - 62 - 28, 13)}
       </text>
       <Parts x={item.x + 52} y={item.y + 42} parts={parts} px={item.w - 62} size={11} />
     </>

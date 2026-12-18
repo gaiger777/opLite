@@ -101,3 +101,53 @@ export function countReads<T>(items: T[]): { items: T[]; reads: () => number } {
   });
   return { items: proxy, reads: () => reads };
 }
+
+/**
+ * 라우터가 많은 그림(계획 132): 공급자 `wan`, 라우터 `routers`개(r00…, 바깥 wan)마다 SDN `perRouter`개, VM `vms`대(네트워크마다
+ * 고르게), 라우터 묶음마다 첫 네트워크는 다음 라우터에도 붙는다(꼬리표 "라우터 2개").
+ */
+export function scaleGraph(routers: number, perRouter: number, vms: number): Topology {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const WAN = topoId("020", 999);
+  const g: Topology = {
+    networks: [
+      { id: WAN, name: "wan", kind: "provider", cidrs: ["203.0.113.0/24"], physnet: "p1" },
+    ],
+    routers: [],
+    load_balancers: [],
+    floating_ips: [],
+    vms: [],
+    hidden: { networks: 0, routers: 0, load_balancers: 0, floating_ips: 0, vms: 0 },
+  };
+  const nets = routers * perRouter;
+  for (let n = 0; n < nets; n++) {
+    g.networks.push({
+      id: topoId("021", n),
+      name: `net-${pad(Math.floor(n / perRouter))}-${pad(n % perRouter)}`,
+      kind: "sdn",
+      cidrs: [`10.${Math.floor(n / 250)}.${n % 250}.0/24`],
+    });
+  }
+  for (let r = 0; r < routers; r++) {
+    const own = Array.from({ length: perRouter }, (_, k) => topoId("021", r * perRouter + k));
+    // 앞 라우터의 첫 네트워크도 이 라우터에 붙는다(r00의 첫 것은 r01에도)
+    const shared = r > 0 ? [topoId("021", (r - 1) * perRouter)] : [];
+    g.routers.push({
+      id: topoId("022", r),
+      name: `r${pad(r)}`,
+      interfaces: [...own, ...shared],
+      external: { network: WAN, ips: [`203.0.113.${(r % 250) + 2}`] },
+      gateway: { state: "active", node: `n${(r % 3) + 1}` },
+    });
+  }
+  for (let v = 0; v < vms; v++) {
+    g.vms.push({
+      id: topoId("023", v),
+      name: `vm-${String(v).padStart(4, "0")}`,
+      power: v % 9 === 0 ? "stopped" : "running",
+      node: `n${(v % 3) + 1}`,
+      nics: [{ network: topoId("021", v % nets), ips: [`10.0.${v % 250}.${(v % 200) + 10}`] }],
+    });
+  }
+  return g;
+}
