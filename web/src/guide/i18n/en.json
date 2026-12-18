@@ -24,6 +24,8 @@
       "backupHint": "appears in this list after a backup schedule runs",
       "haGroup": "Create an HA group",
       "haVm": "Turn on HA for a VM",
+      "haVmHint": "available after you create a VM",
+      "haVmNamed": "Turn on HA for a VM — {{name}} (Edit › General)",
       "placementRule": "Create a placement rule",
       "template": "Keep a template (from the VM list)"
     },
@@ -122,7 +124,7 @@
         "how": "Security group rules filter traffic in and out of VM NICs. Without a rule, incoming traffic is blocked."
       },
       "ha-groups": {
-        "how": "HA groups set which nodes, in which order, HA VMs restart on. HA VMs without a group restart anywhere."
+        "how": "HA groups set which nodes, in which order, HA VMs restart on. HA VMs without a group restart anywhere. Turn HA on per VM with the HA switch in Edit › General."
       },
       "ha-checks": {
         "how": "HA checks restart a VM when a service inside it stops answering."
