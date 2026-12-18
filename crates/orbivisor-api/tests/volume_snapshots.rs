@@ -37,6 +37,7 @@ async fn setup() -> (Env, Arc<FakeStorage>) {
                 backups: false,
                 folder: None,
                 backup_lock_days: None,
+                wipe_on_delete: Default::default(),
             },
         );
         env.cluster.create(&p).await.unwrap();

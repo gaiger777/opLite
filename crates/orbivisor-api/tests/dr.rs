@@ -72,6 +72,7 @@ async fn pool(env: &Env, name: &str, backups: bool) {
             backups,
             folder: None,
             backup_lock_days: None,
+            wipe_on_delete: Default::default(),
         },
     );
     env.cluster.create(&pool).await.unwrap();
@@ -1350,6 +1351,7 @@ async fn ready_pool(env: &Env, name: &str, backups: bool) {
             backups,
             folder: None,
             backup_lock_days: None,
+            wipe_on_delete: Default::default(),
         },
     );
     env.cluster.create(&pool).await.unwrap();

@@ -11,12 +11,13 @@ use std::time::Duration;
 use async_trait::async_trait;
 use orbivisor_types::disk_key::DiskSecret;
 use orbivisor_types::runtime::ImageFormat;
-use orbivisor_types::storage::{PoolBackend, SourceFormat, StoragePool};
+use orbivisor_types::storage::{PoolBackend, SourceFormat, StoragePool, WipeMode};
 use serde_json::Value;
 use uuid::Uuid;
 
 use super::blockcmd::BlockTool;
 use super::luks;
+use super::wipe::{self, Wipe};
 use super::{
     Capacity, Image, ImportSource, Storage, VolumeInfo, VolumeSource, check_image, convert_from,
     fmt_name, path_str, run_qemu_img, source_virtual_size,
@@ -830,6 +831,36 @@ impl Storage for LvmThinStorage {
             return Err(DriverError::VolumeNotFound(id));
         }
         Ok(())
+    }
+
+    /// 꺼져 있으면 켜고 장치에 지운다([`wipe::wipe_device`]). `zero`는 쓰이지 않은 블록에도 써서 thin pool의 새 블록을
+    /// 받으므로 thin pool에 그만큼 남은 공간이 없으면 쓰기 전에 거절한다(thin pool이 차면 다른 볼륨도 멈춘다 — `discard`를
+    /// 쓴다). thin 스냅샷 LV가 함께 가진 옛 블록은 덮지 않는다(지울 때 풀에 돌아갈 뿐).
+    async fn wipe_volume(
+        &self,
+        pool: &StoragePool,
+        id: Uuid,
+        format: ImageFormat,
+        wipe: &Wipe,
+    ) -> Result<u64, DriverError> {
+        let (vg, thinpool) = Self::target(pool, format)?;
+        let lv = self.existing(vg, id).await?;
+        if wipe.mode == WipeMode::Zero {
+            let tp = self.thin_pool(vg, thinpool).await?;
+            let need = lv.size_bytes.saturating_sub(lv.used_bytes());
+            let free = tp.size_bytes.saturating_sub(tp.used_bytes());
+            if need > free {
+                return Err(DriverError::InvalidSpec(format!(
+                    "zeroing volume {id} needs {need} free bytes in thin pool {vg}/{thinpool} \
+                     but only {free} are free; use discard"
+                )));
+            }
+        }
+        if !lv.is_active() {
+            self.ops.set_active(vg, &volume_lv(id), true).await?;
+        }
+        let device = volume_device(&self.dev, vg, id)?;
+        wipe::wipe_device(device, lv.size_bytes, wipe).await
     }
 
     /// 비활성인 볼륨 LV를 활성화한다.
@@ -1806,6 +1837,27 @@ impl Storage for LvmSharedStorage {
         }
     }
 
+    /// 이 노드에서 배타로 켜고(다른 노드가 켜 두었으면 일시 오류) 두꺼운 LV의 장치에 지운 뒤 다시 끈다
+    /// ([`wipe::wipe_device`]).
+    async fn wipe_volume(
+        &self,
+        pool: &StoragePool,
+        id: Uuid,
+        format: ImageFormat,
+        wipe: &Wipe,
+    ) -> Result<u64, DriverError> {
+        let vg = Self::target(pool, format)?;
+        let lv = self.activate_ready(vg, id).await?;
+        let wiped = match device_node(&self.dev, vg, &volume_lv(id)) {
+            Ok(device) => wipe::wipe_device(device, lv.size_bytes, wipe).await,
+            Err(e) => Err(e),
+        };
+        if let Err(e) = self.deactivate_volume(pool, id, format).await {
+            tracing::warn!(volume = %id, error = %e, "cannot deactivate the wiped volume");
+        }
+        wiped
+    }
+
     /// 이 노드에서 꺼져 있으면 배타 활성화한다. 다른 노드가 켜 두었으면 일시 오류다. 크기 늘리기가
     /// 남긴 0 채우기를 마친 뒤 돌아온다([`activate_ready`](Self::activate_ready)).
     async fn activate_volume(
@@ -2576,6 +2628,7 @@ mod tests {
                 backups: false,
                 folder: None,
                 backup_lock_days: None,
+                wipe_on_delete: Default::default(),
             },
         )
     }
@@ -2742,6 +2795,7 @@ mod tests {
                 backups: false,
                 folder: None,
                 backup_lock_days: None,
+                wipe_on_delete: Default::default(),
             },
         );
         let id = Uuid::now_v7();
@@ -2871,6 +2925,44 @@ mod tests {
                 .await
                 .unwrap_err(),
             "absolute",
+        );
+    }
+
+    /// 계획 127-5: 꺼진 thin LV를 켜고 장치 전체를 0으로 덮는다. thin pool에 남은 공간(8 GiB의 75%)보다 쓰이지 않은
+    /// 부분이 크면 쓰기 전에 거절한다(`discard`는 공간이 들지 않는다).
+    #[tokio::test]
+    async fn wipe_zeroes_the_thin_lv() {
+        let (lvm, storage) = setup("/nonexistent/qemu-img");
+        let p = lvm_pool();
+        let id = Uuid::now_v7();
+        let lv = format!("opl-{id}");
+        storage.create_volume(&p, id, 1 << 20, RAW).await.unwrap();
+        lvm.set_active("vg0", &lv, false).await.unwrap();
+        lvm.taken();
+        let zero = Wipe::new(WipeMode::Zero, false);
+        assert_eq!(
+            storage.wipe_volume(&p, id, RAW, &zero).await.unwrap(),
+            1 << 20
+        );
+        assert!(lvm.lv(&lv).unwrap().active);
+        assert_eq!(std::fs::read(lvm.node(&lv)).unwrap(), vec![0; 1 << 20]);
+        assert_eq!(lvm.taken().len(), 1);
+
+        let big = Uuid::now_v7();
+        storage.create_volume(&p, big, 7 << 30, RAW).await.unwrap();
+        lvm.set_active("vg0", &format!("opl-{big}"), false)
+            .await
+            .unwrap();
+        lvm.taken();
+        let err = storage.wipe_volume(&p, big, RAW, &zero).await.unwrap_err();
+        assert!(err.to_string().contains("use discard"), "{err}");
+        assert!(lvm.taken().is_empty());
+
+        let gone = Uuid::now_v7();
+        let err = storage.wipe_volume(&p, gone, RAW, &zero).await.unwrap_err();
+        assert!(
+            matches!(err, DriverError::VolumeNotFound(v) if v == gone),
+            "{err:?}"
         );
     }
 
@@ -3652,6 +3744,7 @@ mod tests {
                 backups: false,
                 folder: None,
                 backup_lock_days: None,
+                wipe_on_delete: Default::default(),
             },
         )
     }
@@ -3663,6 +3756,32 @@ mod tests {
             ..LvmSharedStorage::new(qemu_img, lvm.clone())
         };
         (lvm, storage)
+    }
+
+    /// 계획 127-5: 공유 LVM의 두꺼운 LV는 배타로 켜 덮은 뒤 다시 끈다. 다른 노드가 켜 두었으면 덮지 않고 일시 오류다.
+    #[tokio::test]
+    async fn shared_wipe_zeroes_and_deactivates() {
+        let (lvm, storage) = setup_shared("/nonexistent/qemu-img");
+        let (p, id) = (shared_pool(), Uuid::now_v7());
+        let lv = format!("opl-{id}");
+        storage.create_volume(&p, id, 1 << 20, RAW).await.unwrap();
+        lvm.taken();
+        let zero = Wipe::new(WipeMode::Zero, true);
+        assert_eq!(
+            storage.wipe_volume(&p, id, RAW, &zero).await.unwrap(),
+            1 << 20
+        );
+        assert_eq!(
+            lvm.taken(),
+            [
+                format!("activate-ex vg0/{lv}"),
+                format!("deactivate vg0/{lv}")
+            ]
+        );
+        assert!(!lvm.lv(&lv).unwrap().active);
+
+        lvm.held.lock().unwrap().push(lv.clone());
+        held(storage.wipe_volume(&p, id, RAW, &zero).await.unwrap_err());
     }
 
     /// 다른 노드가 켜 두어 거절된 일시 오류

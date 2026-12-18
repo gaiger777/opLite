@@ -67,6 +67,7 @@ async fn ready_volume(env: &Env, name: &str, format: ImageFormat) {
                 backups: false,
                 folder: None,
                 backup_lock_days: None,
+                wipe_on_delete: Default::default(),
             },
         );
         env.cluster.create(&pool).await.unwrap();

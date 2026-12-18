@@ -52,6 +52,7 @@ async fn pool_with(env: &Env, name: &str, backend: PoolBackend, shared: bool, ba
             backups,
             folder: None,
             backup_lock_days: None,
+            wipe_on_delete: Default::default(),
         },
     );
     env.cluster.create(&pool).await.unwrap();
@@ -338,6 +339,7 @@ async fn backup_validates_the_request() {
             backups: true,
             folder: None,
             backup_lock_days: None,
+            wipe_on_delete: Default::default(),
         },
     );
     env.cluster.create(&far).await.unwrap();
@@ -470,6 +472,7 @@ async fn stopped_vms_without_a_node_run_where_the_disks_and_the_backup_pool_are(
             backups: true,
             folder: None,
             backup_lock_days: None,
+            wipe_on_delete: Default::default(),
         },
     );
     env.cluster.create(&only_a).await.unwrap();
@@ -714,6 +717,7 @@ async fn restore_validates_the_request() {
             backups: false,
             folder: None,
             backup_lock_days: None,
+            wipe_on_delete: Default::default(),
         },
     );
     env.cluster.create(&far).await.unwrap();
@@ -1003,6 +1007,7 @@ async fn backups_in_local_pools_are_handled_on_their_node() {
             backups: false,
             folder: None,
             backup_lock_days: None,
+            wipe_on_delete: Default::default(),
         },
     );
     env.cluster.create(&here).await.unwrap();

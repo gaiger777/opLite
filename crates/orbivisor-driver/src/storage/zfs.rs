@@ -8,11 +8,12 @@ use std::time::Duration;
 use async_trait::async_trait;
 use orbivisor_types::disk_key::DiskSecret;
 use orbivisor_types::runtime::ImageFormat;
-use orbivisor_types::storage::{BASE_TAG, PoolBackend, SourceFormat, StoragePool};
+use orbivisor_types::storage::{BASE_TAG, PoolBackend, SourceFormat, StoragePool, WipeMode};
 use uuid::Uuid;
 
 use super::blockcmd::BlockTool;
 use super::luks;
+use super::wipe::{self, Wipe};
 use super::{
     Capacity, ImportSource, Storage, VolumeInfo, VolumeSource, check_image, convert_from, path_str,
     run_qemu_img, source_virtual_size,
@@ -850,6 +851,32 @@ impl Storage for ZfsStorage {
         Ok(())
     }
 
+    /// zvol 장치에 지운다([`wipe::wipe_device`]). ZFS는 CoW라 0쓰기도 옛 블록을 제자리에서 덮지 않고 새 블록에 쓴 뒤 옛
+    /// 블록을 풀어 준다(압축이 켜져 있으면 0은 구멍이 된다) — 스냅샷이 가진 블록은 남는다. `zero`는 압축이 꺼져 있으면 쓰이지
+    /// 않은 부분만큼 공간을 받으므로 데이터셋에 그만큼 남은 공간이 없으면 쓰기 전에 거절한다.
+    async fn wipe_volume(
+        &self,
+        pool: &StoragePool,
+        id: Uuid,
+        format: ImageFormat,
+        wipe: &Wipe,
+    ) -> Result<u64, DriverError> {
+        let dataset = Self::dataset(pool, format)?;
+        let zvol = self.existing(dataset, id).await?;
+        if wipe.mode == WipeMode::Zero {
+            let need = zvol.size_bytes.saturating_sub(zvol.used_bytes);
+            let free = self.ops.space(dataset).await?.available_bytes;
+            if need > free {
+                return Err(DriverError::InvalidSpec(format!(
+                    "zeroing volume {id} needs {need} free bytes in dataset {dataset} \
+                     but only {free} are free; use discard"
+                )));
+            }
+        }
+        let device = volume_device(&self.dev, dataset, id)?;
+        wipe::wipe_device(device, zvol.size_bytes, wipe).await
+    }
+
     /// zvol은 늘 활성이다. 볼륨이 있고 장치 노드가 있는지만 본다.
     async fn activate_volume(
         &self,
@@ -1644,6 +1671,7 @@ mod tests {
                 backups: false,
                 folder: None,
                 backup_lock_days: None,
+                wipe_on_delete: Default::default(),
             },
         )
     }
@@ -2171,6 +2199,34 @@ mod tests {
             "{names:?}"
         );
         not_found(storage.delete_volume(&p, b, RAW).await.unwrap_err(), b);
+    }
+
+    /// 계획 127-5: zvol 장치 전체를 0으로 덮는다. 데이터셋에 남은 공간(6 GiB)보다 쓰이지 않은 부분(가짜는 크기의 3/4)이
+    /// 크면 쓰기 전에 거절한다.
+    #[tokio::test]
+    async fn wipe_zeroes_the_zvol() {
+        let (zfs, storage) = setup("/nonexistent/qemu-img");
+        let (p, id) = (pool(), Uuid::now_v7());
+        storage.create_volume(&p, id, MIB, RAW).await.unwrap();
+        zfs.taken();
+        let zero = Wipe::new(WipeMode::Zero, false);
+        assert_eq!(storage.wipe_volume(&p, id, RAW, &zero).await.unwrap(), MIB);
+        assert_eq!(
+            std::fs::read(zfs.node(&zvol(id), None)).unwrap(),
+            vec![0; MIB as usize]
+        );
+        assert!(zfs.taken().is_empty());
+
+        let big = Uuid::now_v7();
+        storage.create_volume(&p, big, 9 << 30, RAW).await.unwrap();
+        let err = storage.wipe_volume(&p, big, RAW, &zero).await.unwrap_err();
+        assert!(err.to_string().contains("use discard"), "{err}");
+        let gone = Uuid::now_v7();
+        let err = storage.wipe_volume(&p, gone, RAW, &zero).await.unwrap_err();
+        assert!(
+            matches!(err, DriverError::VolumeNotFound(v) if v == gone),
+            "{err:?}"
+        );
     }
 
     #[tokio::test]

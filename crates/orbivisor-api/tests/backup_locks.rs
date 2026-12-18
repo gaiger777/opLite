@@ -57,6 +57,7 @@ async fn backup_pool(env: &Env, name: &str, days: Option<u32>) {
             backups: true,
             folder: None,
             backup_lock_days: days,
+            wipe_on_delete: Default::default(),
         },
     );
     env.cluster.create(&pool).await.unwrap();

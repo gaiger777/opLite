@@ -16,6 +16,7 @@ use uuid::Uuid;
 
 use super::blockcmd::BlockTool;
 use super::luks;
+use super::wipe::Wipe;
 use super::{
     Capacity, ImportSource, Storage, VolumeInfo, VolumeSource, check_image, convert_from,
     run_qemu_img, source_virtual_size,
@@ -81,6 +82,9 @@ pub trait RbdOps: Send + Sync {
     async fn remove_snapshot(&self, image: &RbdTarget, tag: &str) -> Result<(), DriverError>;
     /// 이미지 크기를 `size_bytes`(MiB 배수)로 늘린다(`rbd resize`, 줄이지 않는다).
     async fn resize(&self, image: &RbdTarget, size_bytes: u64) -> Result<(), DriverError>;
+    /// 이미지의 데이터 객체를 모두 지운다(`rbd resize --allow-shrink --size 0` — 모든 복제본에서, 계획 127-5). 스냅샷이
+    /// 가진 객체는 남는다.
+    async fn discard(&self, image: &RbdTarget) -> Result<(), DriverError>;
     /// 이미지를 바꾸는 명령이 아직 돌고 있는지(시간을 넘겨 뒤에서 도는 중)
     fn changing(&self, image: &RbdTarget) -> bool;
     /// 이미지를 연 클라이언트(watcher) 수(`rbd status`)
@@ -445,6 +449,12 @@ impl RbdOps for SystemRbd {
         let (spec, size) = (image_spec(image), mib_arg(size_bytes));
         self.change(image, &["resize", "--size", &size, &spec], RBD_TIMEOUT)
             .await
+    }
+
+    async fn discard(&self, image: &RbdTarget) -> Result<(), DriverError> {
+        let spec = image_spec(image);
+        let args = ["resize", "--allow-shrink", "--size", "0", &spec];
+        self.change(image, &args, RBD_LONG_TIMEOUT).await
     }
 
     fn changing(&self, image: &RbdTarget) -> bool {
@@ -847,6 +857,27 @@ impl Storage for RbdStorage {
         self.ops.remove(&image).await
     }
 
+    /// 데이터 객체를 모두 지운다([`RbdOps::discard`]). QEMU가 librbd로 여는 이미지라 노드에 장치가 없고, Ceph(BlueStore)는
+    /// 덮어쓰기도 새 자리에 쓰므로 `zero`도 같은 일이다 — 객체를 지우면 모든 복제본에서 사라진다. 암호화 볼륨의 LUKS 머리도
+    /// 첫 객체와 함께 사라진다. 이미지를 연 클라이언트가 있으면 일시 오류다. 지운 바이트 수는 이미지 크기다.
+    async fn wipe_volume(
+        &self,
+        pool: &StoragePool,
+        id: Uuid,
+        format: ImageFormat,
+        wipe: &Wipe,
+    ) -> Result<u64, DriverError> {
+        let image = Self::target(pool, id, format)?;
+        let size = self.existing(&image, id).await?;
+        if !wipe.needed() {
+            return Ok(0);
+        }
+        self.unwatched(&image).await?;
+        self.ops.discard(&image).await?;
+        (wipe.progress)(size, size);
+        Ok(size)
+    }
+
     /// QEMU가 이미지를 직접 연다. 이미지가 있는지만 본다. 그 이미지를 바꾸는 명령(시간을 넘긴
     /// 되돌리기 등)이 아직 돌고 있으면 일시 오류다. 이미지를 연 클라이언트는 보지 않는다(다시 붙는
     /// VM의 QEMU가 그 클라이언트다).
@@ -1164,7 +1195,7 @@ mod tests {
     use std::sync::Mutex;
 
     use orbivisor_types::resource::Resource;
-    use orbivisor_types::storage::StoragePoolSpec;
+    use orbivisor_types::storage::{StoragePoolSpec, WipeMode};
 
     use super::*;
 
@@ -1304,6 +1335,14 @@ mod tests {
             }
             let removed = self.images.lock().unwrap().remove(&spec);
             removed.map(drop).ok_or_else(|| Self::missing(&spec))
+        }
+
+        async fn discard(&self, image: &RbdTarget) -> Result<(), DriverError> {
+            let spec = image_spec(image);
+            self.call(format!("discard {spec}"))?;
+            self.image(&spec)
+                .map(drop)
+                .ok_or_else(|| Self::missing(&spec))
         }
 
         async fn snapshots(&self, image: &RbdTarget) -> Result<Vec<RbdSnapshot>, DriverError> {
@@ -1491,6 +1530,7 @@ mod tests {
                 backups: false,
                 folder: None,
                 backup_lock_days: None,
+                wipe_on_delete: Default::default(),
             },
         )
     }
@@ -1659,6 +1699,35 @@ mod tests {
         let err = storage.delete_volume(&p, id, RAW).await.unwrap_err();
         assert!(matches!(err, DriverError::Timeout(RBD_BUSY)), "{err:?}");
         assert!(err.is_transient());
+        assert!(rbd.taken().is_empty());
+    }
+
+    /// 계획 127-5: RBD는 모드와 상관없이 데이터 객체를 모두 지운다(크기 0으로 줄이기). 평문 `none`이면 할 일이 없고, 이미지를
+    /// 연 클라이언트가 있으면 지우지 않고 일시 오류다.
+    #[tokio::test]
+    async fn wipe_discards_all_objects() {
+        let (rbd, storage) = setup("/nonexistent/qemu-img");
+        let (p, id) = (pool(), Uuid::now_v7());
+        storage.create_volume(&p, id, MIB, RAW).await.unwrap();
+        rbd.taken();
+        for wipe in [
+            Wipe::new(WipeMode::Zero, false),
+            Wipe::new(WipeMode::Discard, false),
+            Wipe::new(WipeMode::None, true),
+        ] {
+            assert_eq!(storage.wipe_volume(&p, id, RAW, &wipe).await.unwrap(), MIB);
+            assert_eq!(rbd.taken(), [format!("discard {}", spec(id))]);
+        }
+        let none = Wipe::new(WipeMode::None, false);
+        assert_eq!(storage.wipe_volume(&p, id, RAW, &none).await.unwrap(), 0);
+        assert!(rbd.taken().is_empty());
+
+        rbd.watched.lock().unwrap().push(spec(id));
+        let err = storage
+            .wipe_volume(&p, id, RAW, &Wipe::new(WipeMode::Zero, false))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, DriverError::Timeout(RBD_WATCHED)), "{err:?}");
         assert!(rbd.taken().is_empty());
     }
 
@@ -1878,6 +1947,7 @@ mod tests {
                 backups: false,
                 folder: None,
                 backup_lock_days: None,
+                wipe_on_delete: Default::default(),
             },
         );
         storage.capacity(&custom).await.unwrap();
@@ -2204,6 +2274,7 @@ mod tests {
                 backups: false,
                 folder: None,
                 backup_lock_days: None,
+                wipe_on_delete: Default::default(),
             },
         );
         invalid(

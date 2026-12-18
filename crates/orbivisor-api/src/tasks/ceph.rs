@@ -462,6 +462,7 @@ impl Run<'_> {
             backups: false,
             folder: None,
             backup_lock_days: None,
+            wipe_on_delete: Default::default(),
         };
         check_name(name).map_err(|e| e.message)?;
         check_pool_spec(&self.ctx.cluster, &mut spec, true).map_err(|e| e.message)?;
