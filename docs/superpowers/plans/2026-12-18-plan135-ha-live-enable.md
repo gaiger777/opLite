@@ -63,7 +63,15 @@
 
 ## 실험실 확인
 
-(병합 뒤 채운다)
+2026-12-18, main a015ee7d를 svc01·svc02(둘 다 watchdog 강제 차단)에 깔고 확인했다. 그림은 `opLite-wt/shots-p135/`.
+
+- 두 노드 모두 `ha-live-enable`을 알린다.
+- svc02에서 도는 `san-vm`(SAN 디스크)에 `POST /vms/san-vm/ha {"enabled":true}`: 응답에 `status.ha.protect_pending`이 있고, 0.16초 뒤
+  읽으면 표가 없다(노드가 `arm()` 뒤 지움 — 보호 중). 끄기는 `spec.ha=false`.
+- 목록(1440px): HA 칸에 `san-vm` "—" → 스위치 켜기 → "켜짐", `test-vm`은 "켤 수 없음"과 까닭(ISO가 노드 로컬 풀). 끄기는
+  확인 창을 거친다. 노드가 너무 빨리 확인해 "보호 준비 중"은 화면에 잡히지 않았다(API 응답과 시험으로 확인).
+- 처음 깔았을 때 HA 칸이 1920px부터만 열이라 1440 화면에서는 펼침 행에 숨었다 → 1280px부터 열로 고쳤다(a015ee7d).
+- 감사 로그: `POST /vms/{key}/ha` 200, 세부 `vm ha san-vm on` / `off`.
 
 ## 보안
 
