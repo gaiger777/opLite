@@ -1501,6 +1501,7 @@ pub(crate) mod tests {
                 "ai-openai-compatible",
                 "ai-mcp-server",
                 "ai-mcp-client",
+                "ceph-lifecycle",
                 "volume-wipe",
             ])
         );
@@ -1625,6 +1626,7 @@ pub(crate) mod tests {
                 "ai-openai-compatible",
                 "ai-mcp-server",
                 "ai-mcp-client",
+                "ceph-lifecycle",
                 "volume-wipe",
             ])
         );
@@ -1768,6 +1770,7 @@ pub(crate) mod tests {
                 "ai-openai-compatible",
                 "ai-mcp-server",
                 "ai-mcp-client",
+                "ceph-lifecycle",
                 "volume-wipe",
             ])
         );
@@ -2090,6 +2093,7 @@ pub(crate) mod tests {
                     "ai-openai-compatible",
                     "ai-mcp-server",
                     "ai-mcp-client",
+                    "ceph-lifecycle",
                     "volume-wipe",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],

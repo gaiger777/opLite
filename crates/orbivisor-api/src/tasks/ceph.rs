@@ -9,11 +9,12 @@ use orbivisor_cluster::types::Rejection;
 use orbivisor_cluster::{Cluster, ClusterError};
 use orbivisor_driver::MirrorProgress;
 use orbivisor_driver::ceph::{
-    CephHost, CephVersion, MonInit, MonmapSource, PoolPlan, check_release, parse_osd_tree,
-    render_client_conf, render_conf,
+    CephHost, CephVersion, FIREWALL_DAEMONS, FIREWALL_MON, MonInit, MonmapSource, PoolPlan,
+    check_release, parse_osd_tree, render_client_conf, render_conf,
 };
 use orbivisor_types::ceph::{
-    CEPH_NAME, CLIENT_ID, CephCluster, CephMon, CephPhase, CephSpec, CephStatus, MAX_MONS, mon_addr,
+    CEPH_NAME, CLIENT_ID, CephAdminOp, CephAdminReply, CephCluster, CephMon, CephPhase, CephSpec,
+    CephStatus, MAX_MONS, mon_addr,
 };
 use orbivisor_types::node::{Node, NodeSpec};
 use orbivisor_types::resource::Resource;
@@ -57,6 +58,10 @@ pub(super) async fn perform(ctx: &Ctx, task: &Task) -> Result<(), String> {
         TaskOp::CephOsdAdd { device, wipe } => run.add_osd(device, *wipe).await,
         TaskOp::CephPoolCreate { name, pool, size } => run.create_pool(name, pool, *size).await,
         TaskOp::CephClientInstall => run.install_client().await,
+        TaskOp::CephOsdRemove { id, zap } => run.remove_osd(*id, *zap, false).await,
+        TaskOp::CephOsdReplace { id, device, wipe } => run.replace_osd(*id, device, *wipe).await,
+        TaskOp::CephMonRemove => run.remove_mon().await,
+        TaskOp::CephMgrRemove => run.remove_mgr().await,
         op => Err(format!("{op:?} is not a Ceph task")),
     }
 }
@@ -125,6 +130,18 @@ fn add_node(list: &mut Vec<Uuid>, node: Uuid) -> bool {
 }
 
 /// 도는 Ceph Task 하나
+/// OSD 빼기가 데이터 옮기기를 기다리는 가장 긴 시간(계획 130-2)
+const SAFE_TO_DESTROY_LIMIT: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+
+/// `safe-to-destroy`의 까닭에서 PG 수(`OSD(s) 3 have 12 pgs currently mapped to them`의 12)
+fn pg_count(detail: &str) -> Option<u64> {
+    let words: Vec<&str> = detail.split_whitespace().collect();
+    words
+        .windows(2)
+        .find(|w| w[1] == "pgs")
+        .and_then(|w| w[0].parse().ok())
+}
+
 struct Run<'a> {
     ctx: &'a Ctx,
     task: Uuid,
@@ -238,6 +255,27 @@ impl Run<'_> {
         Ok(version)
     }
 
+    /// `opening-firewall`: firewalld가 돌면 이 노드의 public 망 영역에 Ceph 서비스(`ceph-mon`·`ceph`)를 연다(계획 130-1).
+    async fn open_firewall(&self, services: &[&str]) -> Result<(), String> {
+        self.stage("opening-firewall").await;
+        // public 망 주소가 없으면(OSD만 있는 노드) 엉뚱한 영역을 열지 않는다 — 포트는 사람이 연다.
+        let Some(addr) = mon_addr(&self.me, &self.spec().public_network) else {
+            tracing::warn!(
+                "this node has no address in the Ceph public network; not opening the firewall"
+            );
+            return Ok(());
+        };
+        let opened = self
+            .host
+            .open_firewall(services, addr)
+            .await
+            .map_err(|e| e.to_string())?;
+        if !opened.is_empty() {
+            tracing::info!(services = ?opened, "opened the Ceph services in firewalld");
+        }
+        Ok(())
+    }
+
     /// 이 노드의 mon(이름 = 노드 이름, 주소 = public 망 안의 주소)
     fn mon(&self) -> Result<CephMon, String> {
         let net = self.spec().public_network;
@@ -292,6 +330,8 @@ impl Run<'_> {
         })
         .await?;
 
+        self.open_firewall(&[FIREWALL_MON, FIREWALL_DAEMONS])
+            .await?;
         self.stage("writing-config").await;
         let mon = self.mon()?;
         self.write_daemon_conf(Some(&mon))?;
@@ -397,6 +437,7 @@ impl Run<'_> {
         }
         self.check().await?;
         self.install_daemon().await?;
+        self.open_firewall(&[FIREWALL_MON]).await?;
         self.stage("writing-config").await;
         let mon = self.mon()?;
         self.write_daemon_conf(Some(&mon))?;
@@ -409,6 +450,7 @@ impl Run<'_> {
         self.require_ready()?;
         self.check().await?;
         self.install_daemon().await?;
+        self.open_firewall(&[FIREWALL_DAEMONS]).await?;
         self.stage("writing-config").await;
         self.write_daemon_conf(None)?;
         self.write_admin_keyring()?;
@@ -421,6 +463,7 @@ impl Run<'_> {
         self.require_ready()?;
         self.check().await?;
         self.install_daemon().await?;
+        self.open_firewall(&[FIREWALL_DAEMONS]).await?;
         self.stage("writing-config").await;
         self.write_daemon_conf(None)?;
         self.host
@@ -511,6 +554,267 @@ impl Run<'_> {
             )),
             Err(e) => Err(e.to_string()),
         }
+    }
+
+    /// mon 노드에 관리 일을 부탁한다(이 노드가 mon이면 직접 — 계획 130).
+    async fn admin(&self, op: CephAdminOp) -> Result<CephAdminReply, String> {
+        crate::ceph::run_admin(
+            &self.ctx.cluster,
+            self.me.id,
+            Some(self.host),
+            self.ctx.config.peers.as_deref(),
+            &self.ceph,
+            &op,
+        )
+        .await
+    }
+
+    /// 지우는 관리 일(`out`·`destroy`·`purge` — OSD `id`): Ceph가 그 OSD가 없다고 답하면(`osd.ID does not exist`) 된 것으로
+    /// 본다(다시 하기). OSD가 아직 down이 아니라는 거절(유닛을 멈춘 직후)은 잠시 뒤 다시 한다.
+    async fn admin_retry(&self, id: u32, op: CephAdminOp) -> Result<(), String> {
+        let deadline = tokio::time::Instant::now() + self.host.options().wait_limit;
+        let absent = format!("osd.{id} does not exist");
+        loop {
+            match self.admin(op.clone()).await {
+                Ok(_) => return Ok(()),
+                Err(e) if e.contains(&absent) => return Ok(()),
+                Err(e)
+                    if (e.contains("not down")
+                        || e.contains("still up")
+                        || e.contains("EBUSY"))
+                        && tokio::time::Instant::now() < deadline =>
+                {
+                    tokio::time::sleep(self.host.options().wait_step).await;
+                }
+                Err(e) => return Err(e),
+            }
+        }
+    }
+
+    /// `ceph-osd-remove`(계획 130-2): OSD `id`를 out하고 데이터가 옮겨질 때까지(`safe-to-destroy`) 기다린 뒤 유닛을 멈추고
+    /// purge(`keep_id`면 destroy — id·CRUSH 자리 유지)한다. `zap`(바꾸기는 늘)이면 이 노드의 그 OSD LV를 지운다. 데이터가
+    /// 30분(기다림 한도의 여섯 배) 동안 더 옮겨지지 않으면 실패한다 — 다시 부르면 이어서 기다린다.
+    async fn remove_osd(&self, id: u32, zap: bool, keep_id: bool) -> Result<(), String> {
+        self.require_ready()?;
+        self.check().await?;
+        let fsid = self.spec().fsid;
+        self.stage("marking-out").await;
+        self.admin_retry(id, CephAdminOp::OsdOut { id }).await?;
+        self.stage("waiting-for-data").await;
+        self.wait_safe_to_destroy(id).await?;
+        self.stage("stopping-osd").await;
+        self.host.stop_osd(id).await.map_err(|e| e.to_string())?;
+        self.stage("removing-osd").await;
+        let op = if keep_id {
+            CephAdminOp::OsdDestroy { id }
+        } else {
+            CephAdminOp::OsdPurge { id }
+        };
+        self.admin_retry(id, op).await?;
+        if zap || keep_id {
+            self.stage("wiping-disk").await;
+            let wiped = self
+                .host
+                .zap_osd(id, fsid)
+                .await
+                .map_err(|e| e.to_string())?;
+            if !wiped {
+                tracing::info!(
+                    osd = id,
+                    "no logical volume of the OSD left on this node to wipe"
+                );
+            }
+        }
+        if !keep_id
+            && !self
+                .host
+                .has_local_osds(fsid)
+                .await
+                .map_err(|e| e.to_string())?
+        {
+            let node = self.me.id;
+            update_ceph(&self.ctx.cluster, |s| {
+                let before = s.osd_nodes.len();
+                s.osd_nodes.retain(|n| *n != node);
+                s.osd_nodes.len() != before
+            })
+            .await?;
+        }
+        tracing::info!(osd = id, keep_id, "Ceph OSD removed");
+        Ok(())
+    }
+
+    /// `safe-to-destroy`가 될 때까지 기다린다. Ceph의 까닭(옮길 PG 수)이 기다림 한도의 여섯 배 동안 줄지 않거나(바뀌기만 하고
+    /// 줄지 않아도) 모두 24시간이 지나면 실패한다. mon 노드에 잠시 닿지 못하는 것(다섯 번 연달아까지)은 다시 묻는다.
+    async fn wait_safe_to_destroy(&self, id: u32) -> Result<(), String> {
+        let stall = self.host.options().wait_limit * 6;
+        let started = tokio::time::Instant::now();
+        let mut best: Option<u64> = None;
+        let mut last = String::new();
+        let mut since = started;
+        let mut errors = 0;
+        loop {
+            let reply = match self.admin(CephAdminOp::OsdSafeToDestroy { id }).await {
+                Ok(reply) => {
+                    errors = 0;
+                    reply
+                }
+                Err(e) if errors < 5 => {
+                    errors += 1;
+                    tracing::warn!(osd = id, error = %e, "cannot ask whether the OSD is safe to destroy; retrying");
+                    tokio::time::sleep(self.host.options().wait_step).await;
+                    continue;
+                }
+                Err(e) => return Err(e),
+            };
+            if reply.ok {
+                return Ok(());
+            }
+            // 까닭의 첫 수(옮길 PG 수)가 줄면 진행이다. 수가 없는 까닭은 글이 바뀌면 진행으로 본다.
+            let pgs = pg_count(&reply.detail);
+            let progressed = match (pgs, best) {
+                (Some(n), Some(b)) => n < b,
+                (Some(_), None) => true,
+                (None, _) => reply.detail != last,
+            };
+            if progressed {
+                tracing::info!(osd = id, detail = %reply.detail, "waiting for data to move off the OSD");
+                if pgs.is_some() {
+                    best = pgs;
+                }
+                since = tokio::time::Instant::now();
+            }
+            last = reply.detail;
+            if since.elapsed() >= stall || started.elapsed() >= SAFE_TO_DESTROY_LIMIT {
+                return Err(format!(
+                    "data is not moving off osd.{id} ({last}); check that other OSDs have room and \
+                     enough hosts for every pool's copies, then run the removal again"
+                ));
+            }
+            tokio::time::sleep(self.host.options().wait_step).await;
+        }
+    }
+
+    /// `ceph-osd-replace`(계획 130-2): OSD `id`를 destroy(id 유지)하고 옛 디스크의 LV를 지운 뒤 `device`에 같은 id로 다시
+    /// 만든다. 그 id의 OSD가 이미 `device`에 있으면(다시 하기) 빼기를 건너뛰고 켜기만 한다.
+    async fn replace_osd(&self, id: u32, device: &str, wipe: bool) -> Result<(), String> {
+        self.require_ready()?;
+        let fsid = self.spec().fsid;
+        let done = self
+            .host
+            .osd_on_device(id, fsid, device)
+            .await
+            .map_err(|e| e.to_string())?;
+        if !done {
+            // 옛 OSD를 빼기 전에 새 디스크를 본다(API 확인 뒤 디스크가 쓰이게 됐으면 옛 OSD를 건드리지 않는다).
+            let pool_vgs = crate::ceph::pool_vgs(&self.ctx.cluster, self.me.id)?;
+            self.host
+                .check_osd_disk(device, wipe, fsid, &pool_vgs)
+                .await
+                .map_err(|e| e.to_string())?;
+            self.remove_osd(id, false, true).await?;
+        }
+        self.install_daemon().await?;
+        self.stage("writing-config").await;
+        self.write_daemon_conf(None)?;
+        self.host
+            .write_bootstrap_osd(&self.spec().keys.bootstrap_osd)
+            .await
+            .map_err(|e| e.to_string())?;
+        self.write_client_conf(&self.status().mons)?;
+        self.stage("preparing-osd").await;
+        let pool_vgs = crate::ceph::pool_vgs(&self.ctx.cluster, self.me.id)?;
+        let made = self
+            .host
+            .create_osd_as(device, wipe, fsid, &pool_vgs, Some(id))
+            .await
+            .map_err(|e| e.to_string())?;
+        tracing::info!(osd = made, device, "Ceph OSD replaced");
+        let node = self.me.id;
+        update_ceph(&self.ctx.cluster, |s| add_node(&mut s.osd_nodes, node)).await
+    }
+
+    /// `ceph-mon-remove`(계획 130-2): 남는 mon으로 정족수가 서는지(`ceph mon ok-to-rm`) 보고 monmap에서 뺀 뒤 Raft `mons`에서
+    /// 빼고(에이전트가 모든 노드의 conf를 고친다) 이 노드의 유닛을 멈추고 저장소를 옮긴다.
+    async fn remove_mon(&self) -> Result<(), String> {
+        self.require_ready()?;
+        self.check().await?;
+        let name = self.name().to_string();
+        let listed = self.status().mons.iter().any(|m| m.node == self.me.id);
+        if listed {
+            self.stage("checking-quorum").await;
+            let ok = self
+                .host
+                .check(&["mon", "ok-to-rm", &name])
+                .await
+                .map_err(|e| e.to_string())?;
+            if !ok.ok {
+                return Err(format!("cannot remove monitor {name}: {}", ok.detail));
+            }
+            self.stage("removing-monitor").await;
+            self.host
+                .ceph(&["mon", "remove", &name])
+                .await
+                .map_err(|e| e.to_string())?;
+            let node = self.me.id;
+            update_ceph(&self.ctx.cluster, |s| {
+                let before = s.mons.len();
+                s.mons.retain(|m| m.node != node);
+                s.mons.len() != before
+            })
+            .await?;
+        }
+        self.stage("stopping-monitor").await;
+        self.host
+            .remove_monitor(&name)
+            .await
+            .map_err(|e| e.to_string())?;
+        self.drop_admin_keyring()?;
+        Ok(())
+    }
+
+    /// `ceph-mgr-remove`(계획 130-2): 이 노드의 mgr 유닛을 멈추고 디렉터리를 옮기고 키(`mgr.NAME`)를 지운 뒤 Raft `mgrs`에서
+    /// 뺀다.
+    async fn remove_mgr(&self) -> Result<(), String> {
+        self.require_ready()?;
+        self.check().await?;
+        let name = self.name().to_string();
+        self.stage("stopping-manager").await;
+        self.host
+            .remove_manager(&name)
+            .await
+            .map_err(|e| e.to_string())?;
+        self.stage("removing-manager").await;
+        let entity = format!("mgr.{name}");
+        // 없는 키를 지우는 것은 Ceph가 성공으로 답한다.
+        self.host
+            .ceph(&["auth", "del", &entity])
+            .await
+            .map_err(|e| e.to_string())?;
+        let node = self.me.id;
+        update_ceph(&self.ctx.cluster, |s| {
+            let before = s.mgrs.len();
+            s.mgrs.retain(|n| *n != node);
+            s.mgrs.len() != before
+        })
+        .await?;
+        self.drop_admin_keyring()?;
+        Ok(())
+    }
+
+    /// mon도 mgr도 남지 않은 노드면 admin 키링을 지운다(admin 키는 mon·mgr 노드에만 둔다).
+    fn drop_admin_keyring(&self) -> Result<(), String> {
+        let ceph = self
+            .ctx
+            .cluster
+            .get_by_name::<CephSpec>(CEPH_NAME)
+            .map_err(|e| e.to_string())?
+            .ok_or("no Ceph cluster is set up")?;
+        let me = self.me.id;
+        if ceph.status.mons.iter().any(|m| m.node == me) || ceph.status.mgrs.contains(&me) {
+            return Ok(());
+        }
+        self.host.remove_admin_keyring().map_err(|e| e.to_string())
     }
 
     /// `ceph-client-install`: 클라이언트 꾸러미만 깐다(클라이언트 설정은 에이전트가 쓴다).

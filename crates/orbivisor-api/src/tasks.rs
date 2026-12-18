@@ -265,6 +265,10 @@ pub(crate) async fn create_task_with_id(
     if op.needs_gpu() {
         crate::cluster::require_feature(cluster, orbivisor_types::node::GPU)?;
     }
+    // Ceph 수명 관리 Task도 옛 노드가 풀지 못한다(계획 130-2).
+    if op.needs_ceph_lifecycle() {
+        crate::cluster::require_feature(cluster, orbivisor_types::node::CEPH_LIFECYCLE)?;
+    }
     // 묶음 만들기 Task도 옛 노드가 풀지 못한다(계획 124).
     if op.needs_vm_batch() {
         crate::cluster::require_feature(cluster, orbivisor_types::node::VM_BATCH)?;
@@ -1610,7 +1614,11 @@ async fn perform(ctx: &Ctx, task: &Task, resume: bool) -> Result<Option<String>,
         | TaskOp::CephMgrAdd
         | TaskOp::CephOsdAdd { .. }
         | TaskOp::CephPoolCreate { .. }
-        | TaskOp::CephClientInstall => Box::pin(ceph::perform(ctx, task)).await,
+        | TaskOp::CephClientInstall
+        | TaskOp::CephOsdRemove { .. }
+        | TaskOp::CephOsdReplace { .. }
+        | TaskOp::CephMonRemove
+        | TaskOp::CephMgrRemove => Box::pin(ceph::perform(ctx, task)).await,
         // SDN 설치·구성(계획 65). `br-int`의 남의 포트·짝수 중앙은 경고로 남긴다.
         TaskOp::SdnInit { .. }
         | TaskOp::SdnCentralAdd

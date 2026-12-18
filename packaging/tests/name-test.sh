@@ -69,6 +69,8 @@ RULES=(
 	'docs/guide/getting-started.md|sudo apt install \./orbivisor_0\.1\.0_amd64\.deb \./oplite_0\.1\.0_amd64\.deb'
 	'docs/guide/getting-started.md|"opLite cluster X CA"'
 	'docs/guide/getting-started.md|apt\.example\.com/oplite'
+	# 지원 정책(계획 114)이 꼽는 꾸러미 가운데 전환 꾸러미
+	'docs/support-policy.md|전환 꾸러미 `oplite`'
 )
 
 # 전환 패키지 oplite(소문자 패키지 이름)를 만들고 넘기고 시험하는 파일에서 패키지 이름으로 쓰는 모양

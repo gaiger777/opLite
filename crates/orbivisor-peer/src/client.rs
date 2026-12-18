@@ -36,7 +36,7 @@ use tonic::transport::{Certificate, Channel, ClientTlsConfig, Endpoint, Identity
 use tonic::{Code, Request, Status, Streaming};
 use uuid::Uuid;
 
-use crate::ceph::{CephStatusRequest, NodeDisksRequest};
+use crate::ceph::{CephAdminRequest, CephStatusRequest, NodeDisksRequest};
 use crate::fence::FenceStatusRequest;
 use crate::file_restore::{
     DownloadHead, DownloadPiece, DownloadStream, FileRestoreCallRequest, FileRestoreChunk,
@@ -1455,6 +1455,30 @@ impl Peers {
             .await;
         match reply {
             Ok(reply) => Ok(Some(reply.into_inner().report)),
+            Err(s) if s.code() == Code::Unimplemented => Ok(None),
+            Err(s) => Err(s),
+        }
+    }
+
+    /// mon 노드 `node`(첫 링크 `addr`)에 Ceph 관리 일 `op`를 부탁한다(계획 130). 그 노드가 이 RPC를 모르면(옛 노드) None,
+    /// 명령이 실패하면 `failed_precondition`이다.
+    pub async fn ceph_admin(
+        &self,
+        node: NodeId,
+        addr: &str,
+        op: &orbivisor_types::ceph::CephAdminOp,
+        timeout: Duration,
+    ) -> Result<Option<orbivisor_types::ceph::CephAdminReply>, Status> {
+        let reply = self
+            .send_bulk(addr, |mut client| {
+                let mut req = Request::new(CephAdminRequest { op: op.clone() });
+                req.set_timeout(timeout);
+                addressed(&mut req, Some(node));
+                async move { within(timeout, client.ceph_admin(req)).await }
+            })
+            .await;
+        match reply {
+            Ok(reply) => Ok(Some(reply.into_inner())),
             Err(s) if s.code() == Code::Unimplemented => Ok(None),
             Err(s) => Err(s),
         }

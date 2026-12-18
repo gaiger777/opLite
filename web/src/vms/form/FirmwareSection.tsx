@@ -384,7 +384,7 @@ export function GuestAgentSection({
             <Field
               id="vm-agent-kind"
               label={t("vmForm.agentKind")}
-              help={t("vmForm.agentKindHint")}
+              help={t(`vmForm.agentKindHint.${values.agentKind}`)}
             >
               {(a11y) => (
                 <NativeSelect

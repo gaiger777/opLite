@@ -384,5 +384,9 @@
 1 eaab192de35f189c2f2538ef068c94cc48107a1e6680277d460a7367ebff6a42
 # 계획 125-3: 보기 AiDisclosure mcp_servers(비면 빠짐, 저장하지 않음) → 같은 번호
 1 8f6882dadbf5859ddda0a8fb4a9a5f474a3cbfb575c715269e97ff2831fa7e37
+# 계획 130-2: TaskOp ceph-osd-remove·ceph-osd-replace·ceph-mon-remove·ceph-mgr-remove(기능 ceph-lifecycle로 막음) → 같은 번호
+1 307222425ebc936e4ea1a25ddff653589735bb02599d12196ec4ab13ded54e8c
 # 계획 127-5: StoragePoolSpec wipe_on_delete(none이면 빠짐 — 기능 volume-wipe로 막음)·PoolPatch wipe_on_delete → 같은 번호
 1 75f35ed5571201775a893dd44c0eebc479d7ab103b363e0f9931be0cb7ee81a8
+# 계획 127-5와 130-2를 합침 → 같은 번호
+1 aed0aa7c82516802a43006ed9e6efce3fdb9f24599d12daf664219e40728dc40

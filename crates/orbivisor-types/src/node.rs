@@ -985,6 +985,7 @@ pub const FEATURES: &[&str] = &[
     AI_OPENAI_COMPATIBLE,
     AI_MCP_SERVER,
     AI_MCP_CLIENT,
+    CEPH_LIFECYCLE,
     VOLUME_WIPE,
 ];
 
@@ -1261,6 +1262,9 @@ pub const AI_MCP_SERVER: &str = "ai-mcp-server";
 /// 도우미의 바깥 MCP 서버(계획 125-3): 설정 `mcp_servers`·`mcp_secrets`와 노드 사이 `AiOp::McpTest`. 옛 노드는 새 칸을 풀지
 /// 못하므로 모든 노드가 알릴 때만 등록한다(409 `cluster_upgrading`).
 pub const AI_MCP_CLIENT: &str = "ai-mcp-client";
+/// Ceph 수명 관리(계획 130-2): Task `ceph-osd-remove`·`ceph-osd-replace`·`ceph-mon-remove`·`ceph-mgr-remove`와 노드 사이 RPC
+/// `CephAdmin`. 옛 노드는 그 Task와 RPC를 모르므로 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
+pub const CEPH_LIFECYCLE: &str = "ceph-lifecycle";
 /// 볼륨을 지울 때 남은 데이터 지우기(계획 127-5): 풀 `wipe_on_delete`. 옛 노드는 풀의 새 칸을 풀지 못하므로 `none`이 아닌 값은
 /// 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
 pub const VOLUME_WIPE: &str = "volume-wipe";
@@ -2100,6 +2104,7 @@ mod tests {
                 "ai-openai-compatible",
                 "ai-mcp-server",
                 "ai-mcp-client",
+                "ceph-lifecycle",
                 "volume-wipe",
             ])
         );
@@ -2421,14 +2426,18 @@ mod tests {
         assert_eq!(AI_OPENAI_COMPATIBLE, "ai-openai-compatible");
         assert_eq!(AI_MCP_SERVER, "ai-mcp-server");
         assert_eq!(AI_MCP_CLIENT, "ai-mcp-client");
-        let at = FEATURES
-            .iter()
-            .position(|f| *f == AI_OPENAI_COMPATIBLE)
-            .unwrap();
-        assert_eq!(
-            FEATURES[at..at + 3],
-            [AI_OPENAI_COMPATIBLE, AI_MCP_SERVER, AI_MCP_CLIENT]
+        assert!(
+            FEATURES
+                .windows(3)
+                .any(|w| w == [AI_OPENAI_COMPATIBLE, AI_MCP_SERVER, AI_MCP_CLIENT])
         );
+    }
+
+    /// 계획 130: Ceph 수명 관리는 `FEATURES`에 알린다.
+    #[test]
+    fn ceph_lifecycle_feature() {
+        assert_eq!(CEPH_LIFECYCLE, "ceph-lifecycle");
+        assert!(FEATURES.contains(&CEPH_LIFECYCLE));
     }
 
     /// 계획 127-5: 지울 때 지우기는 `FEATURES`에 알린다.

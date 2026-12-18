@@ -321,6 +321,52 @@ describe("hardware tab", () => {
     return bodies;
   }
 
+  // 계획 129: 실행 중에 더한 vCPU·메모리를 게스트가 켰는지(Orbivisor 에이전트 지표)
+  it("says whether the guest took the hot-added vCPUs and memory", async () => {
+    const base = runningVm();
+    const web = {
+      ...base,
+      spec: { ...base.spec, guest_agent: { freeze_fs: true } },
+      status: {
+        ...base.status,
+        hardware: hardware({
+          disks: base.spec.disks,
+          nics: base.spec.nics,
+          layout: { vcpus: 4, plugged_mib: 2048 },
+        }),
+      },
+    };
+    lists(web);
+    const GiB = 1024 ** 3;
+    server.use(
+      http.get(apiUrl(`/vms/${web.id}/guest`), () =>
+        HttpResponse.json({
+          state: "answered",
+          info: {
+            collected_at: 1,
+            metrics: {
+              cpus: 2,
+              mem_total: 3 * GiB,
+              mem_available: GiB,
+              mem_cached: 0,
+              swap_total: 0,
+              swap_free: 0,
+              hotplug: {
+                cpus_online: 2,
+                cpus_offline: 2,
+                memory_online: 4 * GiB,
+                memory_offline: 0,
+              },
+            },
+          },
+        }),
+      ),
+    );
+    at("/vms/web?tab=hardware");
+    expect(await screen.findByText("Not in the guest yet: 2/4 vCPUs online")).toBeInTheDocument();
+    expect(screen.getByText("The guest has it")).toBeInTheDocument();
+  });
+
   it("adds a disk from the hardware tab in four clicks and says it applies right away", async () => {
     const web = runningVm();
     lists(web);

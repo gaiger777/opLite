@@ -748,9 +748,13 @@ pub fn add_guest_tools(seed: &mut CloudInitSeed, kind: crate::vm::AgentKind, win
         );
         seed.user_data = multipart(Some(&seed.user_data), "orbivisor-guest-tools.ps1", &script);
     } else {
-        let body = TOOLS_BOOTSTRAP
-            .split_once('\n')
-            .map_or(TOOLS_BOOTSTRAP, |(_, rest)| rest);
+        // 맨 위 주석 줄(`#!`·설명)은 빼고 보낸다: 설명이 한국어(UTF-8)라 8bit 부분이면 cloud-init 24.x가 셸 스크립트를 쓰다
+        // `UnicodeEncodeError`(surrogates)로 건너뛴다(계획 129 실험실 — Ubuntu 24.04). 남는 몸통은 ASCII다.
+        let body: String = TOOLS_BOOTSTRAP
+            .lines()
+            .skip_while(|l| l.starts_with('#'))
+            .map(|l| format!("{l}\n"))
+            .collect();
         let script = format!("#!/bin/sh\nset -- {}\n{body}", kind.as_str());
         let user = seed.vendor_data.take();
         seed.vendor_data = Some(multipart(
@@ -1797,9 +1801,11 @@ mod guest_tools_tests {
         assert!(v.starts_with("Content-Type: multipart/mixed; boundary=\"==orbivisor-guest-tools==\"\nMIME-Version: 1.0\n\n--==orbivisor-guest-tools==\nContent-Type: text/x-shellscript;"), "{v}");
         assert!(v.contains("\nkind=${1:-auto}\n"), "{v}");
         assert!(
-            v.contains("\n\n#!/bin/sh\nset -- auto\n# cloud-init vendor-data"),
+            v.contains("\n\n#!/bin/sh\nset -- auto\nkind=${1:-auto}\n"),
             "{v}"
         );
+        // 계획 129: 8bit 부분은 ASCII여야 cloud-init이 셸 스크립트를 쓴다(한국어 주석은 뺌)
+        assert!(v.is_ascii(), "{v}");
         assert!(v.contains("blkid -L OBVTOOLS"), "{v}");
         assert!(v.ends_with("\n--==orbivisor-guest-tools==--\n"), "{v}");
         assert_eq!(v.matches("--==orbivisor-guest-tools==\n").count(), 1);
