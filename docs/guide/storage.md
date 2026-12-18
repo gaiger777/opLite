@@ -485,10 +485,32 @@ Orbivisor 풀 링크, admin의 동작 단추 — 모니터·매니저·OSD·풀�
 - **노드 빼기.** mon·mgr·OSD가 있던 노드를 `cluster remove-node`(웹 "클러스터에서 빼기")로 빼면 Orbivisor의 Ceph 기록(mon·mgr·OSD 노드)
   에서도 빠진다. Ceph 쪽은 바꾸지 않으므로 응답(CLI는 stderr의 `warning:`, 웹은 알림)이 알리는 대로 손으로 치운다: `ceph mon remove
   NAME`, `ceph osd purge ID --yes-i-really-mean-it`, `ceph auth del mgr.NAME`.
+- **빼기와 디스크 바꾸기(계획 130-2).** 모두 admin만, 그 노드의 Task로 돌고 다시 불러도 이어진다(이미 된 단계는 건너뜀). 노드가 알리는
+  기능 `ceph-lifecycle`이 모든 노드에 있어야 한다(없으면 **409** `cluster_upgrading`).
+
+  ```bash
+  orbivisorctl ceph osd remove 3            # out → 데이터가 다 옮겨질 때까지(safe-to-destroy) → 멈춤 → purge. 터미널이면 osd.3을 쳐서 확인
+  orbivisorctl ceph osd remove 3 --zap      # 뺀 뒤 그 OSD의 LV를 지운다(디스크를 다시 쓸 때)
+  orbivisorctl ceph osd replace 3 /dev/sdd  # 데이터를 옮긴 뒤 destroy(번호 유지) → 옛 LV 지움 → 새 디스크에 osd.3으로 다시 만듦
+  orbivisorctl ceph mon remove node3        # 남는 mon으로 정족수가 서는지 Ceph(mon ok-to-rm)가 본 뒤 뺀다
+  orbivisorctl ceph mgr remove node2        # 마지막 mgr은 --force
+  ```
+
+  - OSD는 지금 읽은 Ceph 상태에서 찾고(없으면 **404**) 그 노드는 CRUSH 호스트 이름이 노드 이름이거나 OSD 주소가 노드 주소인 것이다(아니면,
+    또는 둘이 다른 노드를 가리키거나 그 주소를 여러 노드가 가지면 **409** `ceph_unknown_host`). 바꾸기는 옛 OSD를 빼기 전에 새 디스크를
+    다시 본다. 그 OSD가 호스트의 마지막 up OSD이고 남는 호스트 수가 어느 풀의 복제 수보다 적으면 데이터가 영영 옮겨지지
+    않으므로 **409** `ceph_not_safe`다. 데이터가 30분(기다림 한도의 여섯 배) 동안 더 옮겨지지 않으면 Task가 실패하고 다시 부르면 이어서
+    기다린다. out·purge 같은 관리 일은 admin 키가 있는 mon 노드가 한다(OSD 노드는 노드 사이 RPC `CephAdmin`으로 부탁한다 — 정해진 일만 받고
+    admin 키는 mon·mgr 노드를 떠나지 않는다). 지우기는 그 OSD의 id·fsid로만 한다(`ceph-volume lvm zap --destroy --osd-id N --osd-fsid F`).
+    바꾸기의 새 디스크는 OSD 더하기와 같은 규칙이다(비어 있지 않으면 `--wipe`, 터미널이면 확인).
+  - mon: 마지막 mon은 빼지 않는다(**409** `ceph_limit`). 셋 이상에서 셋 아래로 줄이면 `--force`가 있어야 하고(**409** `ceph_limit`), 남는 mon
+    가운데 정족수 밖의 것이 있으면 **409** `ceph_not_safe`다. 뺀 mon의 저장소는 지우지 않고 `/var/lib/ceph/mon/ceph-NAME.removed-초`로 옮긴다.
+  - mgr: 키(`mgr.NAME`)를 지우고 디렉터리를 `.removed-초`로 옮긴다. mon도 mgr도 남지 않은 노드는 admin 키링을 지운다.
+  - 웹: Ceph 상태의 OSD·모니터 표와 매니저 목록 행의 ⋯ 메뉴(디스크 바꾸기·빼기). 이름을 다시 쳐서 확인한다.
 - **업그레이드.** Ceph 꾸러미는 [노드 업그레이드](getting-started.md#업데이트)(`apt-get dist-upgrade`)가 함께 올린다. 데몬 재시작 순서는 사람이 지킨다:
   mon 노드부터 하나씩 → mgr → OSD(노드마다 `ceph osd set noout` 뒤 재시작, 끝나면 `unset`). 노드끼리 판이 다르면 새 mon·mgr·OSD 더하기를
   막는다.
-- **넣지 않은 것.** mon·mgr·OSD 빼기와 디스크 교체, 유지보수·비우기 때 자동 `noout`, CephFS·RGW, 바깥 Ceph 넘겨받기, Ceph 업그레이드
+- **넣지 않은 것.** 유지보수·비우기 때 자동 `noout`, CephFS·RGW, 바깥 Ceph 넘겨받기, Ceph 업그레이드
   지휘, 장치 클래스별 CRUSH 규칙과 풀, 키 교체, Orbivisor 풀을 지울 때 Ceph 풀 지우기, Ceph 클러스터 지우기. 지금은 `ceph` 명령으로
   손으로 한다(mon 노드의 `/etc/ceph`에 admin 키링이 있다).
 

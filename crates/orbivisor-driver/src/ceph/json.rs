@@ -267,6 +267,8 @@ pub fn parse_osd_tree(out: &[u8]) -> Result<Vec<OsdReport>, String> {
             device: None,
             total_bytes: 0,
             used_bytes: 0,
+            addr: None,
+            node: None,
         })
         .collect();
     osds.sort_by_key(|o| o.id);
@@ -385,6 +387,24 @@ pub struct OsdMetadata {
     pub devices: Vec<String>,
     /// 장치 식별자(`sdb=QEMU_HARDDISK_drive-scsi1`의 `=` 뒤)
     pub device_ids: Vec<String>,
+    /// public 주소(`front_addr`의 첫 주소)
+    pub addr: Option<std::net::IpAddr>,
+}
+
+/// `front_addr`(`[v2:10.0.0.1:6802/123,v1:10.0.0.1:6803/123]`, 옛 모양 `10.0.0.1:6801/123`)의 첫 IP
+pub fn parse_front_ip(s: &str) -> Option<std::net::IpAddr> {
+    let first = s.trim().trim_start_matches('[').split(',').next()?;
+    let addr = first
+        .trim_end_matches(']')
+        .trim_start_matches("v2:")
+        .trim_start_matches("v1:")
+        .trim_start_matches("any:");
+    let addr = addr.split_once('/').map_or(addr, |(a, _)| a);
+    let (host, _) = addr.rsplit_once(':')?;
+    host.trim_start_matches('[')
+        .trim_end_matches(']')
+        .parse()
+        .ok()
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -394,6 +414,7 @@ struct MetadataJson {
     hostname: String,
     devices: String,
     device_ids: String,
+    front_addr: String,
 }
 
 /// 쉼표로 이은 값(빈 값은 뺀다)
@@ -416,6 +437,7 @@ pub fn parse_osd_metadata(out: &[u8]) -> Result<Vec<OsdMetadata>, String> {
             device_ids: comma_list(&m.device_ids)
                 .map(|d| d.split_once('=').map_or(d, |(_, id)| id).to_string())
                 .collect(),
+            addr: parse_front_ip(&m.front_addr),
         })
         .collect())
 }
@@ -683,8 +705,11 @@ pub fn report(input: &ReportInput<'_>, pools: &[(String, String)]) -> Result<Cep
             osd.total_bytes = u.total_bytes;
             osd.used_bytes = u.used_bytes;
         }
-        if let Some(m) = metadata.get(&osd.id).filter(|m| !m.devices.is_empty()) {
-            osd.device = Some(m.devices.join(","));
+        if let Some(m) = metadata.get(&osd.id) {
+            if !m.devices.is_empty() {
+                osd.device = Some(m.devices.join(","));
+            }
+            osd.addr = m.addr;
         }
     }
     let osd_hosts_up = osds
@@ -745,6 +770,21 @@ mod tests {
     const PG_STAT: &[u8] = include_bytes!("fixtures/pg-stat.json");
     const PG_LS: &[u8] = include_bytes!("fixtures/pg-ls-by-pool.json");
     const VOLUME_LIST: &[u8] = include_bytes!("fixtures/ceph-volume-list.json");
+
+    #[test]
+    fn front_addresses() {
+        for (s, want) in [
+            (
+                "[v2:192.168.0.181:6802/1925463718,v1:192.168.0.181:6803/1925463718]",
+                Some("192.168.0.181"),
+            ),
+            ("10.0.0.5:6801/12", Some("10.0.0.5")),
+            ("[v2:[fd00::5]:6802/1,v1:[fd00::5]:6803/1]", Some("fd00::5")),
+            ("", None),
+        ] {
+            assert_eq!(parse_front_ip(s), want.map(|w| w.parse().unwrap()), "{s}");
+        }
+    }
 
     #[test]
     fn parses_a_healthy_status() {
@@ -952,6 +992,7 @@ mod tests {
                 hostname: "node1".into(),
                 devices: vec!["/dev/sdb".into()],
                 device_ids: vec!["QEMU_HARDDISK_drive-scsi1".into()],
+                addr: None,
             }
         );
         assert!(all[1].device_ids.is_empty());

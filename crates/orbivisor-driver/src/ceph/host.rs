@@ -46,7 +46,7 @@ const CONNECT_TIMEOUT: &str = "10";
 /// 상태 보고서 명령 하나의 시간 한도
 const REPORT_TIMEOUT: Duration = Duration::from_secs(15);
 /// `ceph-volume lvm zap --destroy`의 시간 한도
-const ZAP_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+pub(super) const ZAP_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 /// `ceph-volume lvm create`의 시간 한도
 const OSD_CREATE_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 /// 새 OSD 유닛이 active가 되기를 기다리는 시간의 상한
@@ -813,6 +813,19 @@ impl CephHost {
         fsid: Uuid,
         pool_vgs: &[(String, String)],
     ) -> Result<u32, CephError> {
+        self.create_osd_as(device, wipe, fsid, pool_vgs, None).await
+    }
+
+    /// [`create_osd`](Self::create_osd)와 같되 `osd_id`가 있으면 그 id(`ceph osd destroy`로 비운 id — 디스크 바꾸기,
+    /// 계획 130-2)로 만든다.
+    pub async fn create_osd_as(
+        &self,
+        device: &str,
+        wipe: bool,
+        fsid: Uuid,
+        pool_vgs: &[(String, String)],
+        osd_id: Option<u32>,
+    ) -> Result<u32, CephError> {
         let disks = self.disks(pool_vgs, Some(fsid)).await?;
         let path = self.resolve_device(device)?;
         let disk = disks
@@ -859,12 +872,13 @@ impl CephHost {
             }
             DiskState::Available => {}
         }
-        self.run_ok(
-            &self
-                .volume(&["lvm", "create", "--bluestore", "--data", &path])
-                .timeout(OSD_CREATE_TIMEOUT),
-        )
-        .await?;
+        let id_arg = osd_id.map(|id| id.to_string());
+        let mut args = vec!["lvm", "create", "--bluestore", "--data", path.as_str()];
+        if let Some(id) = &id_arg {
+            args.extend(["--osd-id", id.as_str()]);
+        }
+        self.run_ok(&self.volume(&args).timeout(OSD_CREATE_TIMEOUT))
+            .await?;
         let out = self
             .run_ok(&self.volume(&["lvm", "list", &path, "--format", "json"]))
             .await?;

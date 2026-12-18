@@ -373,7 +373,9 @@ mod tests {
         let text =
             std::fs::read_to_string(e.root.join("etc/yum.repos.d/orbivisor-ceph.repo")).unwrap();
         assert!(text.contains("baseurl=https://download.ceph.com/rpm-squid/el9/$basearch\n"));
-        assert!(text.contains("gpgcheck=1\nsslverify=1\ngpgkey=https://download.ceph.com/keys/release.asc\n"));
+        assert!(text.contains(
+            "gpgcheck=1\nsslverify=1\ngpgkey=https://download.ceph.com/keys/release.asc\n"
+        ));
         assert_eq!(
             e.host.repo_file(),
             e.root

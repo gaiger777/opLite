@@ -15,12 +15,14 @@ use orbivisor_cluster::types::{NodeId, Rejection};
 use orbivisor_cluster::{Cluster, ClusterError};
 use orbivisor_driver::ceph::{CephHost, CephPaths};
 use orbivisor_types::ceph::{
-    CEPH_NAME, CLIENT_ID, CephCluster, CephInitRequest, CephKeys, CephNodeRequest, CephOsdRequest,
-    CephPending, CephPhase, CephPoolRequest, CephReport, CephSpec, CephStatus, CephStatusView,
+    CEPH_NAME, CLIENT_ID, CephAdminOp, CephAdminReply, CephCluster, CephInitRequest, CephKeys,
+    CephNodeRequest, CephOsdRemoveRequest, CephOsdReplaceRequest, CephOsdRequest, CephPending,
+    CephPhase, CephPoolRequest, CephRemoveQuery, CephReport, CephSpec, CephStatus, CephStatusView,
     CephView, DiskState, MAX_MONS, NodeDisk, default_public_network, encode_key, mon_addr,
+    node_has_ip,
 };
 use orbivisor_types::layout;
-use orbivisor_types::node::{CEPH_SETUP, Node, NodeSpec};
+use orbivisor_types::node::{CEPH_LIFECYCLE, CEPH_SETUP, Node, NodeSpec};
 use orbivisor_types::resource::{Kind, Resource, ResourceSpec};
 use orbivisor_types::security_group::Cidr;
 use orbivisor_types::storage::{PoolBackend, StoragePoolSpec, pool_listed_on};
@@ -180,7 +182,11 @@ fn check_busy(
     let running = tasks.iter().find(|t| {
         matches!(
             t.spec.op,
-            TaskOp::CephInit | TaskOp::CephMonAdd | TaskOp::CephMgrAdd
+            TaskOp::CephInit
+                | TaskOp::CephMonAdd
+                | TaskOp::CephMgrAdd
+                | TaskOp::CephMonRemove
+                | TaskOp::CephMgrRemove
         ) && Some(t.spec.node) != abandoned
     });
     match running {
@@ -411,6 +417,19 @@ impl orbivisor_peer::CephSource for CephPeerSource {
     async fn status(&self) -> Result<CephReport, String> {
         local_report(&self.cluster, self.node, &self.host).await
     }
+
+    /// mon 노드만 한다(admin 키링이 mon·mgr 노드에만 있다 — 계획 130).
+    async fn admin(&self, op: CephAdminOp) -> Result<CephAdminReply, String> {
+        let ceph = self
+            .cluster
+            .get_by_name::<CephSpec>(CEPH_NAME)
+            .map_err(|e| e.to_string())?
+            .ok_or("no Ceph cluster is set up")?;
+        if !ceph.status.mons.iter().any(|m| m.node == self.node) {
+            return Err("this node runs no Ceph monitor".into());
+        }
+        self.host.admin(&op).await.map_err(|e| e.to_string())
+    }
 }
 
 /// 노드 `node`의 디스크 목록: 이 노드면 직접, 아니면 노드 사이 RPC로. 위트니스·Ceph 단계가 없는 노드면 409
@@ -564,8 +583,10 @@ async fn status_view(
     }
     let error = match (&cache.error, &cache.report) {
         (None, Some(report)) => {
+            let mut report = report.clone();
+            fill_osd_nodes(&state.cluster, &mut report);
             return Ok(CephStatusView {
-                report: report.clone(),
+                report,
                 stale: false,
                 error: None,
             });
@@ -577,11 +598,15 @@ async fn status_view(
         (None, None) => "the Ceph status was not read yet".to_string(),
     };
     match &cache.report {
-        Some(report) => Ok(CephStatusView {
-            report: report.clone(),
-            stale: true,
-            error: Some(error),
-        }),
+        Some(report) => {
+            let mut report = report.clone();
+            fill_osd_nodes(&state.cluster, &mut report);
+            Ok(CephStatusView {
+                report,
+                stale: true,
+                error: Some(error),
+            })
+        }
         None => Err(status_unreachable(&error)),
     }
 }
@@ -950,33 +975,7 @@ pub async fn add_osd(
     let node = daemon_node(&state, &req.node)?;
     require_feature(&state.cluster, CEPH_SETUP)?;
     require_ready(&ceph)?;
-    let disks = read_disks(&state, &node).await?;
-    let disk = disks
-        .into_iter()
-        .find(|d| d.path == req.device || d.by_id.as_deref() == Some(req.device.as_str()))
-        .ok_or_else(|| {
-            ApiError::bad_request(format!("node {:?} has no disk {:?}", node.name, req.device))
-        })?;
-    match &disk.state {
-        DiskState::Available => {}
-        DiskState::InUse { reason } => {
-            return Err(ApiError::conflict(
-                "disk_in_use",
-                format!("{} cannot hold an OSD: {reason}", disk.path),
-            ));
-        }
-        DiskState::Wipeable { reasons } if !req.wipe => {
-            return Err(ApiError::conflict(
-                "disk_not_empty",
-                format!(
-                    "{} is not empty ({}); pass wipe to erase it",
-                    disk.path,
-                    reasons.join(", ")
-                ),
-            ));
-        }
-        DiskState::Wipeable { .. } => {}
-    }
+    let disk = check_new_disk(&state, &node, &req.device, req.wipe).await?;
     audit.detail(format!(
         "ceph osd add {} {}{}",
         node.name,
@@ -1089,6 +1088,405 @@ pub async fn create_ceph_pool(
         size,
     };
     let task = create_task(&state.cluster, op, ceph.id, node).await?;
+    Ok((StatusCode::ACCEPTED, Json(task)))
+}
+
+/// OSD마다 그 OSD가 있는 Orbivisor 노드 이름을 채운다(계획 130): CRUSH 호스트 이름이 노드 이름이면 그 노드, 아니면 OSD의
+/// public 주소를 가진 노드.
+pub(crate) fn fill_osd_nodes(cluster: &Cluster, report: &mut CephReport) {
+    let Ok((_, nodes)) = cluster.list::<NodeSpec>() else {
+        return;
+    };
+    for osd in &mut report.osds {
+        osd.node = osd_node_of(&nodes, &osd.host, osd.addr).map(|n| n.name.clone());
+    }
+}
+
+/// CRUSH 호스트 `host`(주소 `addr`)의 Orbivisor 노드
+pub(crate) fn osd_node_of<'a>(
+    nodes: &'a [Node],
+    host: &str,
+    addr: Option<std::net::IpAddr>,
+) -> Option<&'a Node> {
+    let by_name = nodes.iter().find(|n| !host.is_empty() && n.name == host);
+    // 주소는 그 IP를 가진 노드가 하나뿐일 때만 믿는다(같은 사설 브리지 주소를 여러 노드가 가질 수 있다).
+    let by_ip = addr.and_then(|ip| {
+        let mut owners = nodes.iter().filter(|n| node_has_ip(n, ip));
+        let first = owners.next()?;
+        owners.next().is_none().then_some(first)
+    });
+    match (by_name, by_ip) {
+        // 이름과 주소가 다른 노드를 가리키면 어느 쪽도 믿지 않는다(엉뚱한 노드의 디스크를 건드리지 않게).
+        (Some(a), Some(b)) if a.id != b.id => None,
+        (a, b) => a.or(b),
+    }
+}
+
+/// Ceph 관리 일 `op`를 mon 노드에서 한다(계획 130): 이 노드(`me`)가 mon이고 Ceph 단계가 있으면 직접, 아니면 온라인 mon
+/// 노드에 id 순으로 노드 사이 RPC `CephAdmin`으로 부탁해 첫 답을 쓴다(닿지 않는 노드는 건너뛴다).
+pub(crate) async fn run_admin(
+    cluster: &Cluster,
+    me: Uuid,
+    host: Option<&CephHost>,
+    peers: Option<&orbivisor_peer::Peers>,
+    ceph: &CephCluster,
+    op: &CephAdminOp,
+) -> Result<CephAdminReply, String> {
+    let mons = &ceph.status.mons;
+    if let Some(host) = host
+        && mons.iter().any(|m| m.node == me)
+    {
+        return host.admin(op).await.map_err(|e| e.to_string());
+    }
+    let mut nodes: Vec<Node> = Vec::new();
+    for mon in mons {
+        if let Some(node) = cluster
+            .get::<NodeSpec>(mon.node)
+            .map_err(|e| e.to_string())?
+            && node.status.online
+        {
+            nodes.push(node);
+        }
+    }
+    nodes.sort_by_key(|n| n.id);
+    let peers = peers.ok_or("no node-to-node connection")?;
+    let members = cluster.members();
+    let mut last = "no monitor node is online".to_string();
+    for node in nodes {
+        let Some(addr) = members.addr(NodeId(node.id)) else {
+            last = format!("node {:?} is not reachable", node.name);
+            continue;
+        };
+        match peers
+            .ceph_admin(NodeId(node.id), addr, op, PEER_TIMEOUT)
+            .await
+        {
+            Ok(Some(reply)) => return Ok(reply),
+            Ok(None) => {
+                last = format!(
+                    "node {:?} does not support Ceph lifecycle operations yet; upgrade it first",
+                    node.name
+                )
+            }
+            // 명령이 실패했으면(답이 있음) 다른 mon에 다시 묻지 않는다. 그 노드가 아직 mon이 아니라고 보면(Raft를 늦게
+            // 본 노드) 다음 mon에 묻는다.
+            Err(status)
+                if status.code() == tonic::Code::FailedPrecondition
+                    && !status.message().contains("runs no Ceph monitor") =>
+            {
+                return Err(status.message().to_string());
+            }
+            Err(status) => last = format!("node {:?}: {}", node.name, status.message()),
+        }
+    }
+    Err(last)
+}
+
+/// 이 API에 함께 온 OSD 빼기·바꾸기가 둘 다 확인을 지나 같은 OSD의 Task 둘을 만들지 않게 한다(다른 노드의 API로 함께 온
+/// 요청은 Ceph의 `safe-to-destroy`가 데이터를 지킨다).
+static OSD_REQUESTS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// 이 클러스터의 OSD `id`(지금 읽은 상태에서)와 그 노드. 없으면 404, 노드를 모르면 409 `ceph_unknown_host`, 꺼졌으면 409
+/// `node_offline`. 이 OSD의 Ceph Task가 끝나지 않았으면 409 `ceph_busy`.
+async fn osd_and_node(
+    state: &AppState,
+    ceph: &CephCluster,
+    id: u32,
+) -> Result<(CephReport, Node), ApiError> {
+    let view = status_view(state, ceph, true).await?;
+    if view.stale {
+        return Err(status_unreachable(&view.error.unwrap_or_default()));
+    }
+    let report = view.report;
+    let osd = report
+        .osds
+        .iter()
+        .find(|o| o.id == id)
+        .ok_or_else(|| ApiError::not_found(format!("osd.{id} not found")))?;
+    let (_, nodes) = state.cluster.list::<NodeSpec>()?;
+    let node = osd_node_of(&nodes, &osd.host, osd.addr)
+        .cloned()
+        .ok_or_else(|| {
+            ApiError::conflict(
+                "ceph_unknown_host",
+                format!(
+                    "osd.{id} is on host {:?}, which is not an Orbivisor node; remove it by hand",
+                    osd.host
+                ),
+            )
+        })?;
+    check_online(state, node.id)?;
+    if let Some(t) = unfinished(&state.cluster, ceph.id)?.into_iter().find(|t| {
+        matches!(&t.spec.op, TaskOp::CephOsdRemove { id: x, .. } | TaskOp::CephOsdReplace { id: x, .. } if *x == id)
+    }) {
+        return Err(busy(&state.cluster, t.id, t.spec.node)?);
+    }
+    Ok((report, node))
+}
+
+/// OSD `id`를 빼면(destroy·purge) 사본을 다시 둘 곳이 없는 풀이 있으면 409 `ceph_not_safe`: 그 OSD가 호스트의 마지막
+/// up OSD이고 남는 호스트 수가 어느 풀의 복제 수보다 적다(복제가 영영 모자라 데이터가 옮겨지지 않는다).
+fn check_osd_removable(report: &CephReport, id: u32) -> Result<(), ApiError> {
+    let Some(osd) = report.osds.iter().find(|o| o.id == id) else {
+        return Ok(());
+    };
+    let last_on_host = !report
+        .osds
+        .iter()
+        .any(|o| o.id != id && o.host == osd.host && o.up && o.in_);
+    if !last_on_host {
+        return Ok(());
+    }
+    let hosts: std::collections::BTreeSet<&str> = report
+        .osds
+        .iter()
+        .filter(|o| o.id != id && o.up && o.in_)
+        .map(|o| o.host.as_str())
+        .collect();
+    if let Some(pool) = report
+        .pools
+        .iter()
+        .filter(|p| p.size.is_some_and(|s| s as usize > hosts.len()))
+        .max_by_key(|p| p.size)
+    {
+        return Err(ApiError::conflict(
+            "ceph_not_safe",
+            format!(
+                "osd.{id} is the last OSD on host {:?}; without it {} host(s) hold OSDs but pool {} \
+                 keeps {} copies on different hosts — add OSDs on another host first",
+                osd.host,
+                hosts.len(),
+                pool.name,
+                pool.size.unwrap_or_default()
+            ),
+        ));
+    }
+    Ok(())
+}
+
+/// OSD `id`를 빼는 `ceph-osd-remove` Task(202, 그 OSD의 노드에서 돈다, 계획 130-2): out → 데이터가 옮겨질 때까지 기다림
+/// (`safe-to-destroy`) → 유닛 멈춤 → purge → `zap`이면 디스크 지우기. 없는 OSD는 404, 빼면 사본을 둘 곳이 없으면 409
+/// `ceph_not_safe`, 노드가 꺼졌으면 409 `node_offline`, 섞인 판이면 409 `cluster_upgrading`.
+#[utoipa::path(post, path = "/ceph/osds/{id}/remove", tag = "ceph",
+    params(("id" = u32, Path, description = "OSD id")),
+    request_body = CephOsdRemoveRequest,
+    responses((status = 202, body = Resource<TaskSpec, TaskStatus>), (status = "4XX", body = crate::error::ErrorBody),
+        (status = 503, body = crate::error::ErrorBody)))]
+pub async fn remove_osd(
+    State(state): State<Arc<AppState>>,
+    principal: Principal,
+    audit: AuditNote,
+    Path(id): Path<u32>,
+    Json(req): Json<CephOsdRemoveRequest>,
+) -> Result<(StatusCode, Json<Task>), ApiError> {
+    state.authorize(&principal, Action::Write, Kind::Ceph)?;
+    require_feature(&state.cluster, CEPH_LIFECYCLE)?;
+    let ceph = require_ceph(&state.cluster)?;
+    require_ready(&ceph)?;
+    let _guard = OSD_REQUESTS.lock().await;
+    let (report, node) = osd_and_node(&state, &ceph, id).await?;
+    check_osd_removable(&report, id)?;
+    audit.detail(format!(
+        "ceph osd remove {id} on {}{}",
+        node.name,
+        if req.zap { " (zap)" } else { "" }
+    ));
+    let op = TaskOp::CephOsdRemove { id, zap: req.zap };
+    let task = create_task(&state.cluster, op, ceph.id, node.id).await?;
+    Ok((StatusCode::ACCEPTED, Json(task)))
+}
+
+/// OSD `id`의 디스크를 바꾸는 `ceph-osd-replace` Task(202, 계획 130-2): 빼기(destroy — id·CRUSH 자리 유지)와 옛 디스크 지우기
+/// 뒤 같은 노드의 새 디스크 `device`에 같은 id로 다시 만든다. 새 디스크는 OSD 더하기와 같은 규칙(없으면 400, 쓰는 중 409
+/// `disk_in_use`, 비었는데 `wipe`가 아니면 409 `disk_not_empty`). 오류는 빼기와 같다.
+#[utoipa::path(post, path = "/ceph/osds/{id}/replace", tag = "ceph",
+    params(("id" = u32, Path, description = "OSD id")),
+    request_body = CephOsdReplaceRequest,
+    responses((status = 202, body = Resource<TaskSpec, TaskStatus>), (status = "4XX", body = crate::error::ErrorBody),
+        (status = 503, body = crate::error::ErrorBody)))]
+pub async fn replace_osd(
+    State(state): State<Arc<AppState>>,
+    principal: Principal,
+    audit: AuditNote,
+    Path(id): Path<u32>,
+    Json(req): Json<CephOsdReplaceRequest>,
+) -> Result<(StatusCode, Json<Task>), ApiError> {
+    state.authorize(&principal, Action::Write, Kind::Ceph)?;
+    require_feature(&state.cluster, CEPH_LIFECYCLE)?;
+    let ceph = require_ceph(&state.cluster)?;
+    require_ready(&ceph)?;
+    let _guard = OSD_REQUESTS.lock().await;
+    let (_, node) = osd_and_node(&state, &ceph, id).await?;
+    let disk = check_new_disk(&state, &node, &req.device, req.wipe).await?;
+    audit.detail(format!(
+        "ceph osd replace {id} on {} with {}{}",
+        node.name,
+        disk.path,
+        if req.wipe { " (wipe)" } else { "" }
+    ));
+    let op = TaskOp::CephOsdReplace {
+        id,
+        device: disk.by_id.unwrap_or(disk.path),
+        wipe: req.wipe,
+    };
+    let task = create_task(&state.cluster, op, ceph.id, node.id).await?;
+    Ok((StatusCode::ACCEPTED, Json(task)))
+}
+
+/// 새 OSD 디스크 확인(더하기·바꾸기): 노드의 디스크 목록에 있고(400) 쓰는 중이 아니고(409 `disk_in_use`) 비었거나 `wipe`다
+/// (409 `disk_not_empty`).
+async fn check_new_disk(
+    state: &AppState,
+    node: &Node,
+    device: &str,
+    wipe: bool,
+) -> Result<NodeDisk, ApiError> {
+    let disks = read_disks(state, node).await?;
+    let disk = disks
+        .into_iter()
+        .find(|d| d.path == device || d.by_id.as_deref() == Some(device))
+        .ok_or_else(|| {
+            ApiError::bad_request(format!("node {:?} has no disk {:?}", node.name, device))
+        })?;
+    match &disk.state {
+        DiskState::Available => {}
+        DiskState::InUse { reason } => {
+            return Err(ApiError::conflict(
+                "disk_in_use",
+                format!("{} cannot hold an OSD: {reason}", disk.path),
+            ));
+        }
+        DiskState::Wipeable { reasons } if !wipe => {
+            return Err(ApiError::conflict(
+                "disk_not_empty",
+                format!(
+                    "{} is not empty ({}); pass wipe to erase it",
+                    disk.path,
+                    reasons.join(", ")
+                ),
+            ));
+        }
+        DiskState::Wipeable { .. } => {}
+    }
+    Ok(disk)
+}
+
+/// 노드 `key`의 mon을 빼는 `ceph-mon-remove` Task(202, 그 노드에서 돈다, 계획 130-2). 마지막 mon은 409 `ceph_limit`, 셋
+/// 이상에서 셋 아래로 줄이면 `force` 없이는 409 `ceph_limit`, 남는 mon이 모두 정족수에 들지 않으면(빼면 정족수를 잃음) 409
+/// `ceph_not_safe`. mon·mgr Task는 한 번에 하나(409 `ceph_busy`). 노드에 mon이 없으면 404.
+#[utoipa::path(delete, path = "/ceph/mons/{node}", tag = "ceph",
+    params(("node" = String, Path, description = "node id or name"), CephRemoveQuery),
+    responses((status = 202, body = Resource<TaskSpec, TaskStatus>), (status = "4XX", body = crate::error::ErrorBody),
+        (status = 503, body = crate::error::ErrorBody)))]
+pub async fn remove_mon(
+    State(state): State<Arc<AppState>>,
+    principal: Principal,
+    audit: AuditNote,
+    Path(key): Path<String>,
+    Query(q): Query<CephRemoveQuery>,
+) -> Result<(StatusCode, Json<Task>), ApiError> {
+    state.authorize(&principal, Action::Write, Kind::Ceph)?;
+    require_feature(&state.cluster, CEPH_LIFECYCLE)?;
+    let ceph = require_ceph(&state.cluster)?;
+    let node = lookup::<NodeSpec>(&state.cluster, &key)?;
+    check_online(&state, node.id)?;
+    let check = |ceph: &CephCluster| -> Result<(), ApiError> {
+        require_ready(ceph)?;
+        let mons = &ceph.status.mons;
+        if !mons.iter().any(|m| m.node == node.id) {
+            return Err(ApiError::not_found(format!(
+                "node {:?} runs no monitor",
+                node.name
+            )));
+        }
+        if mons.len() == 1 {
+            return Err(ApiError::conflict(
+                "ceph_limit",
+                "this is the last monitor; Orbivisor does not remove it",
+            ));
+        }
+        if mons.len() >= 3 && mons.len() - 1 < 3 && !q.force {
+            return Err(ApiError::conflict(
+                "ceph_limit",
+                format!(
+                    "removing it leaves {} monitors, which cannot survive losing one; pass force to \
+                     remove it anyway",
+                    mons.len() - 1
+                ),
+            ));
+        }
+        check_busy(&state.cluster, ceph, None)
+    };
+    check(&ceph)?;
+    // 남는 mon이 모두 정족수에 들어야 한다(빠진 mon과 함께 정족수가 깨지지 않게).
+    let view = status_view(&state, &ceph, true).await?;
+    if view.stale {
+        return Err(status_unreachable(&view.error.unwrap_or_default()));
+    }
+    if let Some(out) = view
+        .report
+        .mons
+        .iter()
+        .find(|m| m.name != node.name && !m.in_quorum)
+    {
+        return Err(ApiError::conflict(
+            "ceph_not_safe",
+            format!(
+                "monitor {} is out of quorum; removing {} could lose the quorum — bring {} back first",
+                out.name, node.name, out.name
+            ),
+        ));
+    }
+    audit.detail(format!(
+        "ceph mon remove {}{}",
+        node.name,
+        if q.force { " (force)" } else { "" }
+    ));
+    let task = create_exclusive(&state, TaskOp::CephMonRemove, node.id, check, |_| {}).await?;
+    Ok((StatusCode::ACCEPTED, Json(task)))
+}
+
+/// 노드 `key`의 mgr을 빼는 `ceph-mgr-remove` Task(202, 계획 130-2). 마지막 mgr은 `force` 없이는 409 `ceph_limit`(mgr이
+/// 없으면 상태·지표가 멈춘다). 노드에 mgr이 없으면 404. mon·mgr Task는 한 번에 하나(409 `ceph_busy`).
+#[utoipa::path(delete, path = "/ceph/mgrs/{node}", tag = "ceph",
+    params(("node" = String, Path, description = "node id or name"), CephRemoveQuery),
+    responses((status = 202, body = Resource<TaskSpec, TaskStatus>), (status = "4XX", body = crate::error::ErrorBody)))]
+pub async fn remove_mgr(
+    State(state): State<Arc<AppState>>,
+    principal: Principal,
+    audit: AuditNote,
+    Path(key): Path<String>,
+    Query(q): Query<CephRemoveQuery>,
+) -> Result<(StatusCode, Json<Task>), ApiError> {
+    state.authorize(&principal, Action::Write, Kind::Ceph)?;
+    require_feature(&state.cluster, CEPH_LIFECYCLE)?;
+    let ceph = require_ceph(&state.cluster)?;
+    let node = lookup::<NodeSpec>(&state.cluster, &key)?;
+    check_online(&state, node.id)?;
+    let check = |ceph: &CephCluster| -> Result<(), ApiError> {
+        require_ready(ceph)?;
+        if !ceph.status.mgrs.contains(&node.id) {
+            return Err(ApiError::not_found(format!(
+                "node {:?} runs no manager",
+                node.name
+            )));
+        }
+        if ceph.status.mgrs.len() == 1 && !q.force {
+            return Err(ApiError::conflict(
+                "ceph_limit",
+                "this is the last manager; without one the Ceph status and metrics stop — add \
+                 another manager first, or pass force",
+            ));
+        }
+        check_busy(&state.cluster, ceph, None)
+    };
+    check(&ceph)?;
+    audit.detail(format!(
+        "ceph mgr remove {}{}",
+        node.name,
+        if q.force { " (force)" } else { "" }
+    ));
+    let task = create_exclusive(&state, TaskOp::CephMgrRemove, node.id, check, |_| {}).await?;
     Ok((StatusCode::ACCEPTED, Json(task)))
 }
 
@@ -1229,4 +1627,53 @@ pub async fn list_node_disks(
     state.authorize(&principal, Action::Read, NodeSpec::KIND)?;
     let node = lookup::<NodeSpec>(&state.cluster, &key)?;
     Ok(Json(read_disks(&state, &node).await?))
+}
+
+#[cfg(test)]
+mod tests {
+    use orbivisor_types::node::{NodeSpec, NodeStatus};
+    use orbivisor_types::resource::Resource;
+
+    use super::*;
+
+    fn node(name: &str, address: &str) -> Node {
+        Resource::<NodeSpec, NodeStatus>::new(
+            name,
+            NodeSpec {
+                folder: None,
+                sdn: None,
+                host_resources: None,
+                address: address.into(),
+                maintenance: false,
+                witness: false,
+                roles: None,
+                gpu: None,
+            },
+        )
+    }
+
+    /// OSD의 노드: CRUSH 호스트 이름이나 주소. 둘이 다른 노드를 가리키거나 여러 노드가 가진 주소는 믿지 않는다.
+    #[test]
+    fn osd_hosts_map_to_nodes() {
+        let nodes = vec![
+            node("svc01", "192.168.0.181:8101"),
+            node("svc02", "192.168.0.182:8101"),
+            node("b", "192.168.0.183:8101"),
+        ];
+        let ip = |s: &str| Some(s.parse().unwrap());
+        let name = |n: Option<&Node>| n.map(|n| n.name.clone());
+        assert_eq!(
+            name(osd_node_of(&nodes, "svc01", None)),
+            Some("svc01".into())
+        );
+        assert_eq!(
+            name(osd_node_of(&nodes, "ms-kim-vm-2", ip("192.168.0.182"))),
+            Some("svc02".into())
+        );
+        assert_eq!(name(osd_node_of(&nodes, "b", ip("192.168.0.181"))), None);
+        assert_eq!(name(osd_node_of(&nodes, "x", ip("10.9.9.9"))), None);
+        let mut shared = nodes.clone();
+        shared.push(node("svc04", "192.168.0.182:8102"));
+        assert_eq!(name(osd_node_of(&shared, "x", ip("192.168.0.182"))), None);
+    }
 }
