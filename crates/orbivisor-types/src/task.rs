@@ -280,6 +280,27 @@ pub enum TaskOp {
     },
     /// 이 노드에 Ceph 클라이언트 꾸러미를 설치한다. 대상은 `Ceph` 리소스다.
     CephClientInstall,
+    /// 이 노드의 OSD `id`를 뺀다(계획 130-2): out → 데이터가 옮겨질 때까지(`safe-to-destroy`) → 유닛 멈춤 → purge →
+    /// `zap`이면 디스크를 지운다. 대상은 `Ceph` 리소스다. 기능 `ceph-lifecycle`.
+    CephOsdRemove {
+        id: u32,
+        #[serde(default, skip_serializing_if = "is_false")]
+        #[cfg_attr(feature = "openapi", schema(default))]
+        zap: bool,
+    },
+    /// 이 노드의 OSD `id`의 디스크를 바꾼다(계획 130-2): 빼기(destroy — id·CRUSH 자리 유지)와 옛 디스크 지우기 뒤 `device`에
+    /// 같은 id로 다시 만든다. `wipe`면 새 디스크를 먼저 지운다. 대상은 `Ceph` 리소스다.
+    CephOsdReplace {
+        id: u32,
+        device: String,
+        #[serde(default, skip_serializing_if = "is_false")]
+        #[cfg_attr(feature = "openapi", schema(default))]
+        wipe: bool,
+    },
+    /// 이 노드의 Ceph mon을 뺀다(계획 130-2). 대상은 `Ceph` 리소스다.
+    CephMonRemove,
+    /// 이 노드의 Ceph mgr을 뺀다(계획 130-2). 대상은 `Ceph` 리소스다.
+    CephMgrRemove,
     /// 템플릿(대상 VM)을 보통 VM으로 되돌린다(계획 58): 디스크마다 기반 스냅샷을 풀고 마지막에 `template: false`를
     /// 쓴다. VM의 노드에서 돈다.
     VmUntemplate,
@@ -546,6 +567,21 @@ impl TaskOp {
                 | TaskOp::CephOsdAdd { .. }
                 | TaskOp::CephPoolCreate { .. }
                 | TaskOp::CephClientInstall
+                | TaskOp::CephOsdRemove { .. }
+                | TaskOp::CephOsdReplace { .. }
+                | TaskOp::CephMonRemove
+                | TaskOp::CephMgrRemove
+        )
+    }
+
+    /// 수명 관리(계획 130-2, `node::CEPH_LIFECYCLE`)를 모르는 노드가 풀지 못하는 Ceph Task인지
+    pub fn needs_ceph_lifecycle(&self) -> bool {
+        matches!(
+            self,
+            TaskOp::CephOsdRemove { .. }
+                | TaskOp::CephOsdReplace { .. }
+                | TaskOp::CephMonRemove
+                | TaskOp::CephMgrRemove
         )
     }
 
@@ -1664,6 +1700,31 @@ mod tests {
             (
                 TaskOp::CephClientInstall,
                 serde_json::json!({ "kind": "ceph-client-install" }),
+            ),
+            (
+                TaskOp::CephOsdRemove { id: 3, zap: false },
+                serde_json::json!({ "kind": "ceph-osd-remove", "id": 3 }),
+            ),
+            (
+                TaskOp::CephOsdRemove { id: 3, zap: true },
+                serde_json::json!({ "kind": "ceph-osd-remove", "id": 3, "zap": true }),
+            ),
+            (
+                TaskOp::CephOsdReplace {
+                    id: 3,
+                    device: "/dev/sdc".into(),
+                    wipe: true,
+                },
+                serde_json::json!({ "kind": "ceph-osd-replace", "id": 3, "device": "/dev/sdc",
+                                    "wipe": true }),
+            ),
+            (
+                TaskOp::CephMonRemove,
+                serde_json::json!({ "kind": "ceph-mon-remove" }),
+            ),
+            (
+                TaskOp::CephMgrRemove,
+                serde_json::json!({ "kind": "ceph-mgr-remove" }),
             ),
         ] {
             assert_eq!(serde_json::to_value(&op).unwrap(), json);

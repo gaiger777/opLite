@@ -16,6 +16,7 @@ import {
   useCephStatus,
   type HealthTone,
 } from "@/ceph/ceph";
+import { DaemonActions, OsdActions } from "@/ceph/lifecycle";
 import { ListPending } from "@/components/ListPending";
 import { UsageMeter } from "@/components/UsageMeter";
 import { Badge } from "@/components/ui/badge";
@@ -213,7 +214,7 @@ export function CephStatusView({ ceph }: { ceph: CephView }) {
       {!report ? (
         ceph.mons.length > 0 && <ListPending error={status.error} />
       ) : (
-        <Report report={report} />
+        <Report report={report} admin={admin && ready} />
       )}
     </div>
   );
@@ -247,7 +248,7 @@ function Meter({ label, percent }: { label: string; percent: number }) {
   );
 }
 
-function Report({ report }: { report: Status }) {
+function Report({ report, admin }: { report: Status; admin: boolean }) {
   const { t } = useTranslation();
   const tone = healthTone(report.health.status);
   const hosts = osdHosts(report);
@@ -255,6 +256,7 @@ function Report({ report }: { report: Status }) {
   const usage = report.usage;
   const up = report.osds.filter((o) => o.up).length;
   const inside = report.osds.filter((o) => o.in).length;
+  const managers = [report.mgr.active, ...report.mgr.standbys].filter((n): n is string => !!n);
   return (
     <>
       <section className="flex flex-col gap-2">
@@ -287,6 +289,11 @@ function Report({ report }: { report: Status }) {
                 <TableHead>{t("common.name")}</TableHead>
                 <TableHead>{t("ceph.address")}</TableHead>
                 <TableHead>{t("ceph.quorum")}</TableHead>
+                {admin && (
+                  <TableHead>
+                    <span className="sr-only">{t("vms.actions")}</span>
+                  </TableHead>
+                )}
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -299,6 +306,11 @@ function Report({ report }: { report: Status }) {
                       {t(m.in_quorum ? "ceph.inQuorum" : "ceph.outOfQuorum")}
                     </Badge>
                   </TableCell>
+                  {admin && (
+                    <TableCell className="text-right">
+                      <DaemonActions kind="mon" node={m.name} count={report.mons.length} />
+                    </TableCell>
+                  )}
                 </TableRow>
               ))}
             </TableBody>
@@ -313,6 +325,16 @@ function Report({ report }: { report: Status }) {
             {report.mgr.standbys.length > 0 &&
               ` · ${t("ceph.mgrStandbys", { names: report.mgr.standbys.join(", ") })}`}
           </p>
+          {admin && managers.length > 0 && (
+            <ul aria-label={t("ceph.managers")} className="flex flex-col gap-1 text-sm">
+              {managers.map((name) => (
+                <li key={name} className="flex items-center justify-between gap-2">
+                  <span>{name}</span>
+                  <DaemonActions kind="mgr" node={name} count={managers.length} />
+                </li>
+              ))}
+            </ul>
+          )}
           <h2 className="font-medium">{t("ceph.usage")}</h2>
           <div className="max-w-md">
             <UsageMeter
@@ -361,12 +383,17 @@ function Report({ report }: { report: Status }) {
               <TableHead>{t("ceph.class")}</TableHead>
               <TableHead>{t("common.state")}</TableHead>
               <TableHead>{t("ceph.used")}</TableHead>
+              {admin && (
+                <TableHead>
+                  <span className="sr-only">{t("vms.actions")}</span>
+                </TableHead>
+              )}
             </TableRow>
           </TableHeader>
           <TableBody>
             {hosts.length === 0 && (
               <TableRow>
-                <TableCell colSpan={5} className="text-center text-muted-foreground">
+                <TableCell colSpan={admin ? 6 : 5} className="text-center text-muted-foreground">
                   {t("ceph.noOsds")}
                 </TableCell>
               </TableRow>
@@ -374,7 +401,7 @@ function Report({ report }: { report: Status }) {
             {hosts.map((h) => (
               <Fragment key={h.host}>
                 <TableRow>
-                  <TableCell colSpan={5} className="bg-muted/50 font-medium">
+                  <TableCell colSpan={admin ? 6 : 5} className="bg-muted/50 font-medium">
                     {t("ceph.host", { host: h.host, up: h.up, total: h.osds.length })}
                   </TableCell>
                 </TableRow>
@@ -398,6 +425,11 @@ function Report({ report }: { report: Status }) {
                         ? `${formatBytes(o.used_bytes)} / ${formatBytes(o.total_bytes)}`
                         : "—"}
                     </TableCell>
+                    {admin && (
+                      <TableCell className="text-right">
+                        <OsdActions osd={o} />
+                      </TableCell>
+                    )}
                   </TableRow>
                 ))}
               </Fragment>

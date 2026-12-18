@@ -1951,6 +1951,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/ceph/mgrs/{node}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * 노드 `key`의 mgr을 빼는 `ceph-mgr-remove` Task(202, 계획 130-2). 마지막 mgr은 `force` 없이는 409 `ceph_limit`(mgr이
+         *     없으면 상태·지표가 멈춘다). 노드에 mgr이 없으면 404. mon·mgr Task는 한 번에 하나(409 `ceph_busy`).
+         */
+        delete: operations["remove_mgr"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/ceph/mons": {
         parameters: {
             query?: never;
@@ -1972,6 +1992,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/ceph/mons/{node}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * 노드 `key`의 mon을 빼는 `ceph-mon-remove` Task(202, 그 노드에서 돈다, 계획 130-2). 마지막 mon은 409 `ceph_limit`, 셋
+         *     이상에서 셋 아래로 줄이면 `force` 없이는 409 `ceph_limit`, 남는 mon이 모두 정족수에 들지 않으면(빼면 정족수를 잃음) 409
+         *     `ceph_not_safe`. mon·mgr Task는 한 번에 하나(409 `ceph_busy`). 노드에 mon이 없으면 404.
+         */
+        delete: operations["remove_mon"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/ceph/osds": {
         parameters: {
             query?: never;
@@ -1988,6 +2029,48 @@ export interface paths {
          *     부트스트랩 전이면 409 `ceph_not_ready`.
          */
         post: operations["add_osd"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ceph/osds/{id}/remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * OSD `id`를 빼는 `ceph-osd-remove` Task(202, 그 OSD의 노드에서 돈다, 계획 130-2): out → 데이터가 옮겨질 때까지 기다림
+         *     (`safe-to-destroy`) → 유닛 멈춤 → purge → `zap`이면 디스크 지우기. 없는 OSD는 404, 빼면 사본을 둘 곳이 없으면 409
+         *     `ceph_not_safe`, 노드가 꺼졌으면 409 `node_offline`, 섞인 판이면 409 `cluster_upgrading`.
+         */
+        post: operations["remove_osd"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ceph/osds/{id}/replace": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * OSD `id`의 디스크를 바꾸는 `ceph-osd-replace` Task(202, 계획 130-2): 빼기(destroy — id·CRUSH 자리 유지)와 옛 디스크 지우기
+         *     뒤 같은 노드의 새 디스크 `device`에 같은 id로 다시 만든다. 새 디스크는 OSD 더하기와 같은 규칙(없으면 400, 쓰는 중 409
+         *     `disk_in_use`, 비었는데 `wipe`가 아니면 409 `disk_not_empty`). 오류는 빼기와 같다.
+         */
+        post: operations["replace_osd"];
         delete?: never;
         options?: never;
         head?: never;
@@ -11546,6 +11629,21 @@ export interface components {
         CephNodeRequest: {
             /** @description 이름이나 id */
             node: string;
+        };
+        /** @description `POST /ceph/osds/{id}/remove`(계획 130-2): OSD를 뺀다 — out, 데이터가 옮겨질 때까지 기다림, 멈춤, purge. */
+        CephOsdRemoveRequest: {
+            /** @description 뺀 뒤 디스크의 LVM·서명을 지운다(`ceph-volume lvm zap --destroy`). 디스크가 이미 없으면 건너뛴다. */
+            zap?: boolean;
+        };
+        /**
+         * @description `POST /ceph/osds/{id}/replace`(계획 130-2): OSD의 디스크를 바꾼다 — 빼기(id·CRUSH 자리 유지) 뒤 새 디스크 `device`에
+         *     같은 id로 다시 만든다. 새 디스크는 같은 노드에 있어야 하고 OSD 더하기와 같은 안전 규칙을 지난다.
+         */
+        CephOsdReplaceRequest: {
+            /** @description `/dev/sdc`나 `/dev/disk/by-id/…` */
+            device: string;
+            /** @description 새 디스크의 파티션·파일 시스템·LVM을 지우고 쓴다. */
+            wipe?: boolean;
         };
         /** @description `POST /ceph/osds` */
         CephOsdRequest: {
@@ -25056,6 +25154,8 @@ export interface components {
             lease_s?: number;
         };
         OsdReport: {
+            /** @description OSD의 public 주소(`osd metadata`의 `front_addr`, 계획 130) */
+            addr?: string;
             /** @description 장치 클래스(`hdd`, `ssd`, `nvme`) */
             class?: string;
             /** @description 노드의 장치(예: `/dev/sdb`) */
@@ -25069,6 +25169,8 @@ export interface components {
             id: number;
             /** @default false */
             in: boolean;
+            /** @description 이 OSD가 있는 Orbivisor 노드 이름(CRUSH 호스트 이름이나 주소로 찾음 — API가 채운다, 계획 130) */
+            node?: string;
             /**
              * Format: int64
              * @default 0
@@ -33245,6 +33347,25 @@ export interface components {
             /** @enum {string} */
             kind: "ceph-client-install";
         } | {
+            /** Format: int32 */
+            id: number;
+            /** @enum {string} */
+            kind: "ceph-osd-remove";
+            zap?: boolean;
+        } | {
+            device: string;
+            /** Format: int32 */
+            id: number;
+            /** @enum {string} */
+            kind: "ceph-osd-replace";
+            wipe?: boolean;
+        } | {
+            /** @enum {string} */
+            kind: "ceph-mon-remove";
+        } | {
+            /** @enum {string} */
+            kind: "ceph-mgr-remove";
+        } | {
             /** @enum {string} */
             kind: "vm-untemplate";
         } | {
@@ -40935,6 +41056,39 @@ export interface operations {
             };
         };
     };
+    remove_mgr: {
+        parameters: {
+            query?: {
+                /** @description mon: 셋 이상에서 셋 아래로 줄여도 뺀다. mgr: 마지막 mgr이어도 뺀다. */
+                force?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description node id or name */
+                node: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     add_mon: {
         parameters: {
             query?: never;
@@ -40966,6 +41120,47 @@ export interface operations {
             };
         };
     };
+    remove_mon: {
+        parameters: {
+            query?: {
+                /** @description mon: 셋 이상에서 셋 아래로 줄여도 뺀다. mgr: 마지막 mgr이어도 뺀다. */
+                force?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description node id or name */
+                node: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     add_osd: {
         parameters: {
             query?: never;
@@ -40976,6 +41171,90 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["CephOsdRequest"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    remove_osd: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description OSD id */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CephOsdRemoveRequest"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    replace_osd: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description OSD id */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CephOsdReplaceRequest"];
             };
         };
         responses: {
