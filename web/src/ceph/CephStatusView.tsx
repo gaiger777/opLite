@@ -200,6 +200,7 @@ export function CephStatusView({ ceph }: { ceph: CephView }) {
             {(close) => (
               <PoolCard
                 hosts={report && !report.stale ? report.osd_hosts_up : undefined}
+                osds={report && !report.stale ? report.osds : undefined}
                 onClose={close}
               />
             )}

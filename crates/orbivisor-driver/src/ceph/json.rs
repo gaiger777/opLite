@@ -453,6 +453,8 @@ pub struct PoolLs {
     /// 이 풀을 만든 Orbivisor RBD 풀 이름(`application_metadata.rbd` 의 [`ORBIVISOR_POOL_KEY`] 표시, `ls detail`일
     /// 때만)
     pub orbivisor_pool: Option<String>,
+    /// 이레이저 코딩 풀의 프로필(`ls detail`일 때만, 복제 풀은 없음 — 계획 130-4)
+    pub erasure_code_profile: Option<String>,
 }
 
 /// Orbivisor가 만든 Ceph 풀에 다는 rbd application 메타데이터 키(값은 Orbivisor RBD 풀 이름)
@@ -469,6 +471,7 @@ pub fn parse_pool_ls(out: &[u8]) -> Result<Vec<PoolLs>, String> {
                 size: None,
                 applications: Vec::new(),
                 orbivisor_pool: None,
+                erasure_code_profile: None,
             }),
             Value::Object(o) => Some(PoolLs {
                 name: o.get("pool_name")?.as_str()?.to_string(),
@@ -486,6 +489,11 @@ pub fn parse_pool_ls(out: &[u8]) -> Result<Vec<PoolLs>, String> {
                     .and_then(|m| m.get("rbd"))
                     .and_then(|m| m.get(ORBIVISOR_POOL_KEY))
                     .and_then(Value::as_str)
+                    .map(str::to_string),
+                erasure_code_profile: o
+                    .get("erasure_code_profile")
+                    .and_then(Value::as_str)
+                    .filter(|p| !p.is_empty())
                     .map(str::to_string),
             }),
             _ => None,
@@ -1008,6 +1016,7 @@ mod tests {
             size,
             applications: apps.iter().map(|a| a.to_string()).collect(),
             orbivisor_pool: None,
+            erasure_code_profile: None,
         };
         assert_eq!(
             parse_pool_ls(POOL_LS).unwrap(),

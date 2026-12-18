@@ -15,14 +15,16 @@ use orbivisor_cluster::types::{NodeId, Rejection};
 use orbivisor_cluster::{Cluster, ClusterError};
 use orbivisor_driver::ceph::{CephHost, CephPaths};
 use orbivisor_types::ceph::{
-    CEPH_NAME, CLIENT_ID, CephAdminOp, CephAdminReply, CephCluster, CephInitRequest, CephKeys,
-    CephNodeRequest, CephOsdRemoveRequest, CephOsdReplaceRequest, CephOsdRequest, CephPending,
-    CephPhase, CephPoolRequest, CephRemoveQuery, CephReport, CephRestartRequest, CephSpec,
-    CephStatus, CephStatusView, CephView, DiskState, MAX_MONS, NodeDisk, default_public_network,
-    encode_key, mon_addr, node_has_ip,
+    CEPH_NAME, CLIENT_ID, CephAdminOp, CephAdminReply, CephCluster, CephEc, CephFailureDomain,
+    CephInitRequest, CephKeys, CephNodeRequest, CephOsdRemoveRequest, CephOsdReplaceRequest,
+    CephOsdRequest, CephPending, CephPhase, CephPoolPolicy, CephPoolRequest, CephRemoveQuery,
+    CephReport, CephRestartRequest, CephSpec, CephStatus, CephStatusView, CephView, DiskState,
+    MAX_MONS, NodeDisk, OsdReport, default_public_network, encode_key, mon_addr, node_has_ip,
 };
 use orbivisor_types::layout;
-use orbivisor_types::node::{CEPH_LIFECYCLE, CEPH_MAINTENANCE, CEPH_SETUP, Node, NodeSpec};
+use orbivisor_types::node::{
+    CEPH_LIFECYCLE, CEPH_MAINTENANCE, CEPH_POOL_POLICY, CEPH_SETUP, Node, NodeSpec,
+};
 use orbivisor_types::resource::{Kind, Resource, ResourceSpec};
 use orbivisor_types::security_group::Cidr;
 use orbivisor_types::storage::{PoolBackend, StoragePoolSpec, pool_listed_on};
@@ -992,6 +994,29 @@ pub async fn add_osd(
     Ok((StatusCode::ACCEPTED, Json(task)))
 }
 
+/// Ceph 풀 이름 `pool`(이레이저 코딩의 데이터 풀)이 맞는 이름이고 다른 Orbivisor 풀이 쓰지 않는지(계획 130-4)
+fn check_ceph_pool_free(cluster: &Cluster, pool: &str) -> Result<(), ApiError> {
+    if !orbivisor_types::storage::valid_ceph_name(pool) {
+        return Err(ApiError::bad_request(format!(
+            "the data pool name {pool:?} is not a valid Ceph pool name; choose a shorter Ceph pool name"
+        )));
+    }
+    let (_, pools) = cluster.list::<StoragePoolSpec>()?;
+    if let Some(other) = pools
+        .iter()
+        .find(|p| matches!(&p.spec.backend, PoolBackend::Rbd { pool: used, .. } if used == pool))
+    {
+        return Err(ApiError::conflict(
+            "pool_exists",
+            format!(
+                "storage pool {:?} already uses the Ceph pool {pool}; choose another Ceph pool name",
+                other.name
+            ),
+        ));
+    }
+    Ok(())
+}
+
 /// Ceph 풀을 만들어 Orbivisor RBD 풀 `name`(사용자 `orbivisor`, 관리 conf)으로 등록하는 `ceph-pool-create` Task(202,
 /// 온라인 mon 노드 가운데 id가 가장 작은 노드에서 돈다). `pool`이 없으면 Ceph 풀 이름은 `name`, `size`가 없으면
 /// min(3, OSD가 up인 호스트 수)다(호스트가 하나면 size 1을 적어야 한다). size는 1~3이고 호스트 수보다 클 수
@@ -1009,6 +1034,10 @@ pub async fn create_ceph_pool(
 ) -> Result<(StatusCode, Json<Task>), ApiError> {
     // Ceph 쓰기(`cluster.admin`)는 루트의 풀 설정(`storage.config`)을 품는다. 풀은 루트에 만든다.
     state.authorize(&principal, Action::Write, Kind::Ceph)?;
+    // 옛 노드는 정책을 버리므로 판 확인이 먼저다(Ceph가 없어도 409 `cluster_upgrading`).
+    if req.policy.as_ref().is_some_and(|p| !p.is_default()) {
+        require_feature(&state.cluster, CEPH_POOL_POLICY)?;
+    }
     let ceph = require_ceph(&state.cluster)?;
     require_feature(&state.cluster, CEPH_SETUP)?;
     require_ready(&ceph)?;
@@ -1062,32 +1091,106 @@ pub async fn create_ceph_pool(
     {
         return Err(ApiError::bad_request("size must be 1, 2 or 3"));
     }
+    // 저장 정책(계획 130-4). 기본 정책은 정책 없음과 같다(옛 노드도 푼다).
+    let policy = req.policy.clone().filter(|p| !p.is_default());
+    if let Some(p) = &policy {
+        p.validate().map_err(ApiError::bad_request)?;
+        if p.ec.is_some() && req.size.is_some() {
+            return Err(ApiError::bad_request(
+                "size is for replicated pools; an erasure-coded pool keeps k+m pieces",
+            ));
+        }
+    }
+    let data = policy
+        .as_ref()
+        .and_then(|p| p.ec)
+        .map(|_| orbivisor_driver::ceph::policy::data_pool(&pool));
+    if let Some(data) = &data {
+        check_ceph_pool_free(&state.cluster, data)?;
+    }
     let view = status_view(&state, &ceph, false).await?;
     if view.stale {
         return Err(status_unreachable(&view.error.unwrap_or_default()));
     }
-    let hosts = view.report.osd_hosts_up;
-    let size = match (req.size, hosts) {
-        (_, 0) => return Err(not_ready("add OSDs first")),
+    let defaults = CephPoolPolicy::default();
+    let p = policy.as_ref().unwrap_or(&defaults);
+    // 사본(조각)을 나눠 둘 수 있는 곳: 장치 종류가 맞는 up OSD의 호스트 수(장애 영역 osd면 OSD 수)
+    let up: Vec<&OsdReport> = view
+        .report
+        .osds
+        .iter()
+        .filter(|o| {
+            o.up && o.in_
+                && p.device_class
+                    .as_deref()
+                    .is_none_or(|c| o.class.as_deref() == Some(c))
+        })
+        .collect();
+    // 호스트를 모르는 OSD는 호스트로 세지 않는다.
+    let mut hosts: Vec<&str> = up
+        .iter()
+        .map(|o| o.host.as_str())
+        .filter(|h| !h.is_empty())
+        .collect();
+    hosts.sort_unstable();
+    hosts.dedup();
+    let (units, unit) = match p.failure_domain {
+        CephFailureDomain::Host => (hosts.len() as u32, "hosts"),
+        CephFailureDomain::Osd => (up.len() as u32, "OSDs"),
+    };
+    if units == 0 {
+        return Err(not_ready(match &p.device_class {
+            Some(c) => format!("no OSD of device class {c} is up; add one first"),
+            None => "add OSDs first".into(),
+        }));
+    }
+    if let Some(CephEc { k, m }) = p.ec
+        && u32::from(k + m) > units
+    {
+        return Err(ApiError::bad_request(format!(
+            "erasure coding {k}+{m} needs OSDs on at least {} {unit} (now {units})",
+            k + m
+        )));
+    }
+    let size = match (req.size, units) {
+        // 이레이저 코딩의 메타 풀은 늘 min(3, 자리 수)
+        (None, u) if p.ec.is_some() => u.min(3) as u8,
         (None, 1) => {
-            return Err(ApiError::bad_request(
-                "only one host has OSDs; pass size 1 to keep a single copy (no redundancy)",
-            ));
-        }
-        (None, h) => h.min(3) as u8,
-        (Some(s), h) if u32::from(s) > h => {
+            let one = match p.failure_domain {
+                CephFailureDomain::Host => "only one host has OSDs",
+                CephFailureDomain::Osd => "only one OSD is up",
+            };
             return Err(ApiError::bad_request(format!(
-                "size {s} needs OSDs on at least {s} hosts (now {h})"
+                "{one}; pass size 1 to keep a single copy (no redundancy)"
+            )));
+        }
+        (None, u) => u.min(3) as u8,
+        (Some(s), u) if u32::from(s) > u => {
+            return Err(ApiError::bad_request(format!(
+                "size {s} needs OSDs on at least {s} {unit} (now {u})"
             )));
         }
         (Some(s), _) => s,
     };
     let node = pool_node(&state, &ceph)?;
-    audit.detail(format!("ceph pool create {} size {size}", req.name));
+    let mut detail = format!("ceph pool create {} size {size}", req.name);
+    if let Some(p) = &policy {
+        if let Some(CephEc { k, m }) = p.ec {
+            detail.push_str(&format!(" ec {k}+{m}"));
+        }
+        if let Some(c) = &p.device_class {
+            detail.push_str(&format!(" class {c}"));
+        }
+        if p.failure_domain == CephFailureDomain::Osd {
+            detail.push_str(" domain osd");
+        }
+    }
+    audit.detail(detail);
     let op = TaskOp::CephPoolCreate {
         name: req.name,
         pool,
         size,
+        policy,
     };
     let task = create_task(&state.cluster, op, ceph.id, node).await?;
     Ok((StatusCode::ACCEPTED, Json(task)))

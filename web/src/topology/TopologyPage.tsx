@@ -1,7 +1,7 @@
 import { Plus } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link, useNavigate } from "react-router";
+import { Link, useNavigate, useSearchParams } from "react-router";
 
 import { useList } from "@/api/live";
 import { objectTarget } from "@/auth/permissions";
@@ -21,8 +21,16 @@ import { isProvider } from "@/routing/routing";
 import { NetworkSheet } from "@/sdn/NetworkSheet";
 import { TONE_COLOR } from "@/topology/shapes";
 import { type OpenTarget, TopologyList } from "@/topology/TopologyList";
-import { useTopology } from "@/topology/topology";
-import { filterGraph, type PowerGroup, type VItem } from "@/topology/vertical";
+import { type Topology, useTopology } from "@/topology/topology";
+import {
+  filterGraph,
+  focusGraph,
+  focusOf,
+  type FocusTarget,
+  parseFocus,
+  type PowerGroup,
+  type VItem,
+} from "@/topology/vertical";
 import { VerticalScene } from "@/topology/VerticalScene";
 
 /** 이만큼 넘으면 폴더로 거르기를 권한다(§12.1 크기) */
@@ -56,17 +64,47 @@ export function TopologyPage() {
   const topology = useTopology(folder || null);
   const [sheet, setSheet] = useState<string | null>(null);
   const all = topology.data;
+  // 초점 보기(계획 132): `?focus=router:<id>` — 주소로 바로 열고, 뒤로 가기가 전체로 돌아간다
+  const [params, setParams] = useSearchParams();
+  const focusParam = params.get("focus");
+  const target = useMemo(() => parseFocus(focusParam), [focusParam]);
+  // 초점 보기를 오가면 옮길 원소 — 주소가 바뀐 뒤의 그림에서만 쓴다(주소는 늦게 바뀐다)
+  const [landing, setLanding] = useState<{ id: string; focus: string | null } | null>(null);
+  const focused = useMemo(() => (all && target ? focusGraph(all, target) : null), [all, target]);
   const graph = useMemo(
     () =>
       all &&
-      filterGraph(all, {
+      filterGraph(focused ?? all, {
         query,
         network: network || undefined,
         node: node || undefined,
         power: power || undefined,
       }),
-    [all, query, network, node, power],
+    [all, focused, query, network, node, power],
   );
+  const center = (item: VItem) => {
+    const to = focusOf(item);
+    if (!to) {
+      return;
+    }
+    setParams((was) => {
+      const next = new URLSearchParams(was);
+      next.set("focus", `${to.kind}:${to.id}`);
+      return next;
+    });
+    setLanding({ id: to.id, focus: `${to.kind}:${to.id}` });
+  };
+  const back = () => {
+    if (!target) {
+      return;
+    }
+    setParams((was) => {
+      const next = new URLSearchParams(was);
+      next.delete("focus");
+      return next;
+    });
+    setLanding({ id: target.id, focus: null });
+  };
   const nodes = useMemo(
     () =>
       [...new Set((all?.vms ?? []).flatMap((v) => (v.node ? [v.node] : [])))].sort((a, b) =>
@@ -237,6 +275,7 @@ export function TopologyPage() {
             if (value === "picture" || value === "list") {
               setMode(value);
               writePref("topology.mode", value);
+              setLanding(null);
             }
           }}
         >
@@ -244,10 +283,13 @@ export function TopologyPage() {
           <ToggleGroupItem value="list">{t("topology.list")}</ToggleGroupItem>
         </ToggleGroup>
       </LogFilters>
-      {big && (
+      {big && !focused && (
         <p role="status" className="rounded-md bg-warning-soft px-3 py-2 text-sm text-warning-fg">
           {t("topology.big")}
         </p>
+      )}
+      {all && target && (
+        <FocusBar all={all} target={target} found={focused !== null} onBack={back} />
       )}
       {!all || !graph ? (
         <ListPending error={topology.error} />
@@ -273,6 +315,11 @@ export function TopologyPage() {
             hideSimple={hideSimple}
             hideVms={hideVms}
             onOpen={openItem}
+            onCenter={center}
+            onBack={back}
+            autoFold={!focused}
+            routersFrom={all.routers}
+            landing={landing?.focus === focusParam ? landing : null}
           />
           <p className="text-xs text-muted-foreground">{t("topology.keys")}</p>
         </>
@@ -297,6 +344,83 @@ export function TopologyPage() {
           onClose={() => setSheet(null)}
         />
       )}
+    </div>
+  );
+}
+
+/**
+ * 초점 보기 줄(계획 132): 위치("전체 › 라우터 r1"), 그 항목의 요약(네트워크면 붙은 라우터 — 볼 수 있는 것만), "전체로". 대상이
+ * 받은 그림에 없으면(볼 수 없거나 없어진 것) 이름 없이 알리고 전체를 그린다.
+ */
+function FocusBar({
+  all,
+  target,
+  found,
+  onBack,
+}: {
+  all: Topology;
+  target: FocusTarget;
+  found: boolean;
+  onBack(): void;
+}) {
+  const { t } = useTranslation();
+  if (!found) {
+    return (
+      <p role="status" className="rounded-md border px-3 py-2 text-sm text-muted-foreground">
+        {t("topology.focus.missing")}
+      </p>
+    );
+  }
+  let name: string;
+  let summary: string;
+  if (target.kind === "router") {
+    const r = all.routers.find((x) => x.id === target.id)!;
+    name = r.name;
+    const nets = new Set(r.interfaces);
+    summary = [
+      t("topology.v.nets", { count: all.networks.filter((n) => nets.has(n.id)).length }),
+      t("topology.v.vms", {
+        count: all.vms.filter((v) => v.nics.some((nic) => nets.has(nic.network))).length,
+      }),
+    ].join(" · ");
+  } else if (target.kind === "network") {
+    name = all.networks.find((x) => x.id === target.id)!.name;
+    const on = all.routers
+      .filter((r) => r.interfaces.includes(target.id))
+      .map((r) => r.name)
+      .sort((a, b) => a.localeCompare(b));
+    summary =
+      on.length > 0 ? t("topology.focus.routers", { count: on.length, names: on.join(", ") }) : "";
+  } else {
+    const v = all.vms.find((x) => x.id === target.id)!;
+    name = v.name;
+    summary = t("topology.v.nets", { count: new Set(v.nics.map((n) => n.network)).size });
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-md border bg-card px-3 py-2 text-sm">
+      <nav aria-label={t("topology.focus.label")}>
+        <ol className="flex flex-wrap items-center gap-1.5">
+          <li>
+            <button
+              type="button"
+              className="text-muted-foreground underline-offset-4 hover:underline"
+              onClick={onBack}
+            >
+              {t("topology.focus.all")}
+            </button>
+          </li>
+          <li aria-hidden className="text-muted-foreground">
+            ›
+          </li>
+          <li aria-current="page" className="font-medium">
+            {t(`topology.focus.${target.kind}`, { name })}
+          </li>
+        </ol>
+      </nav>
+      {summary && <span className="text-muted-foreground">{summary}</span>}
+      <Button variant="outline" size="sm" className="ml-auto" onClick={onBack}>
+        {t("topology.focus.back")}
+      </Button>
     </div>
   );
 }

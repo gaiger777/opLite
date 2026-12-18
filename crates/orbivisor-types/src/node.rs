@@ -992,6 +992,7 @@ pub const FEATURES: &[&str] = &[
     AI_MCP_CLIENT,
     CEPH_LIFECYCLE,
     CEPH_MAINTENANCE,
+    CEPH_POOL_POLICY,
     VOLUME_WIPE,
     AUDIT_CHAIN,
     LOGIN_POLICY,
@@ -1281,6 +1282,9 @@ pub const CEPH_LIFECYCLE: &str = "ceph-lifecycle";
 /// `osd-ok-to-stop`·`mon-ok-to-stop`. 옛 노드는 그 Task를 풀지 못하고 `noout`을 버리므로 모든 노드가 알릴 때만 Task를 만들고
 /// noout을 맞추고 유지보수 전 Ceph 확인을 한다.
 pub const CEPH_MAINTENANCE: &str = "ceph-maintenance";
+/// Ceph 풀 저장 정책(계획 130-4): Task `ceph-pool-create`의 `policy`(이레이저 코딩·장치 종류·장애 영역). 옛 노드는 정책을 버리고
+/// 복제 풀을 만들므로 모든 노드가 알릴 때만 받는다.
+pub const CEPH_POOL_POLICY: &str = "ceph-pool-policy";
 /// 볼륨을 지울 때 남은 데이터 지우기(계획 127-5): 풀 `wipe_on_delete`. 옛 노드는 풀의 새 칸을 풀지 못하므로 `none`이 아닌 값은
 /// 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
 pub const VOLUME_WIPE: &str = "volume-wipe";
@@ -2126,6 +2130,7 @@ mod tests {
                 "ai-mcp-client",
                 "ceph-lifecycle",
                 "ceph-maintenance",
+                "ceph-pool-policy",
                 "volume-wipe",
                 "audit-chain",
                 "login-policy",
@@ -2462,6 +2467,7 @@ mod tests {
         assert_eq!(CEPH_LIFECYCLE, "ceph-lifecycle");
         assert!(FEATURES.contains(&CEPH_LIFECYCLE));
         assert!(FEATURES.contains(&CEPH_MAINTENANCE));
+        assert!(FEATURES.contains(&CEPH_POOL_POLICY));
     }
 
     /// 계획 127-5: 지울 때 지우기는 `FEATURES`에 알린다.

@@ -168,12 +168,35 @@ pub(crate) enum CephPoolCmd {
         #[arg(long)]
         ceph_pool: Option<String>,
         /// 복제 수 1~3(기본: min(3, OSD가 있는 호스트 수)). 1은 사본이 하나뿐이다.
-        #[arg(long, value_parser = clap::value_parser!(u8).range(1..=3))]
+        #[arg(long, value_parser = clap::value_parser!(u8).range(1..=3), conflicts_with = "ec")]
         size: Option<u8>,
+        /// 이레이저 코딩 K+M(예: 4+2): 데이터를 K조각과 패리티 M조각으로 나눠 둔다(데이터 풀 `{Ceph 풀}-data`).
+        /// 자리(호스트, `--failure-domain osd`면 OSD)가 K+M개 있어야 한다.
+        #[arg(long, value_parser = parse_ec)]
+        ec: Option<(u8, u8)>,
+        /// 이 장치 종류(hdd, ssd, nvme)의 OSD에만 둔다.
+        #[arg(long)]
+        device_class: Option<String>,
+        /// 사본·조각을 나눠 두는 단위: host(기본 — 노드 하나를 잃어도 된다), osd(시험용 — 한 노드에 다 둘 수 있다)
+        #[arg(long, value_parser = ["host", "osd"])]
+        failure_domain: Option<String>,
         /// Task를 기다리지 않는다.
         #[arg(long)]
         no_wait: bool,
     },
+}
+
+/// `K+M`(예: `4+2`)
+fn parse_ec(s: &str) -> Result<(u8, u8), String> {
+    let (k, m) = s
+        .split_once('+')
+        .ok_or_else(|| format!("{s:?} is not K+M (for example 4+2)"))?;
+    let num = |v: &str| {
+        v.trim()
+            .parse::<u8>()
+            .map_err(|_| format!("{s:?} is not K+M (for example 4+2)"))
+    };
+    Ok((num(k)?, num(m)?))
 }
 
 #[derive(Subcommand)]
@@ -399,6 +422,9 @@ pub(crate) async fn ceph(
                     name,
                     ceph_pool,
                     size,
+                    ec,
+                    device_class,
+                    failure_domain,
                     no_wait,
                 },
         } => {
@@ -409,11 +435,37 @@ pub(crate) async fn ceph(
             if let Some(size) = size {
                 body["size"] = json!(size);
             }
+            // 저장 정책(계획 130-4)
+            let mut policy = serde_json::Map::new();
+            if let Some((k, m)) = ec {
+                policy.insert("ec".into(), json!({ "k": k, "m": m }));
+            }
+            if let Some(class) = &device_class {
+                policy.insert("device_class".into(), json!(class));
+            }
+            if let Some(domain) = &failure_domain {
+                policy.insert("failure_domain".into(), json!(domain));
+            }
+            if !policy.is_empty() {
+                body["policy"] = Value::Object(policy);
+            }
             let task = client.post("/ceph/pools", &body).await?;
             // 서버가 고른 size(주지 않았으면 min(3, 호스트 수))
             let op = &task["spec"]["op"];
-            if op["size"] == 2 {
+            if op["size"] == 2 && ec.is_none() {
                 writeln!(err, "warning: {SIZE_TWO}")?;
+            }
+            if failure_domain.as_deref() == Some("osd") {
+                writeln!(
+                    err,
+                    "warning: failure domain osd may keep every copy on one node; losing that node can lose data"
+                )?;
+            }
+            if let Some((_, 1)) = ec {
+                writeln!(
+                    err,
+                    "warning: with m=1 reads and writes stop while any node holding a piece is down (min_size k+1)"
+                )?;
             }
             if no_wait {
                 return started(out, &task);
@@ -979,6 +1031,14 @@ mod tests {
         let mut out = Vec::new();
         table(&mut out, headers, rows).unwrap();
         String::from_utf8(out).unwrap()
+    }
+
+    #[test]
+    fn ec_is_k_plus_m() {
+        assert_eq!(parse_ec("4+2"), Ok((4, 2)));
+        assert_eq!(parse_ec(" 2 + 1 "), Ok((2, 1)));
+        assert!(parse_ec("4").is_err());
+        assert!(parse_ec("4+x").is_err());
     }
 
     #[test]

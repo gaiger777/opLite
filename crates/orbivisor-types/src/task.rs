@@ -272,11 +272,14 @@ pub enum TaskOp {
         wipe: bool,
     },
     /// Ceph 풀 `pool`을 복제 수 `size`로 만들어 Orbivisor RBD 풀 `name`으로 등록한다. mon 노드에서 돈다.
-    /// 대상은 `Ceph` 리소스다.
+    /// 대상은 `Ceph` 리소스다. `policy`(계획 130-4, 기능 `ceph-pool-policy`)는 이레이저 코딩·장치 종류·장애 영역이다.
     CephPoolCreate {
         name: String,
         pool: String,
         size: u8,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+        policy: Option<crate::ceph::CephPoolPolicy>,
     },
     /// 이 노드에 Ceph 클라이언트 꾸러미를 설치한다. 대상은 `Ceph` 리소스다.
     CephClientInstall,
@@ -596,6 +599,18 @@ impl TaskOp {
         matches!(
             self,
             TaskOp::CephRollingRestart { .. } | TaskOp::CephNodeRestart { .. }
+        )
+    }
+
+    /// 저장 정책(계획 130-4, `node::CEPH_POOL_POLICY`)을 모르는 노드가 바르게 풀지 못하는 Task인지(옛 노드는 정책을 버리고
+    /// 복제 풀을 만든다)
+    pub fn needs_ceph_pool_policy(&self) -> bool {
+        matches!(
+            self,
+            TaskOp::CephPoolCreate {
+                policy: Some(_),
+                ..
+            }
         )
     }
 
@@ -1718,9 +1733,25 @@ mod tests {
                     name: "vmpool".into(),
                     pool: "rbd-vm".into(),
                     size: 3,
+                    policy: None,
                 },
                 serde_json::json!({ "kind": "ceph-pool-create", "name": "vmpool",
                                     "pool": "rbd-vm", "size": 3 }),
+            ),
+            (
+                TaskOp::CephPoolCreate {
+                    name: "ec".into(),
+                    pool: "ec".into(),
+                    size: 2,
+                    policy: Some(crate::ceph::CephPoolPolicy {
+                        ec: Some(crate::ceph::CephEc { k: 2, m: 1 }),
+                        device_class: Some("ssd".into()),
+                        failure_domain: crate::ceph::CephFailureDomain::Osd,
+                    }),
+                },
+                serde_json::json!({ "kind": "ceph-pool-create", "name": "ec", "pool": "ec",
+                                    "size": 2, "policy": { "ec": { "k": 2, "m": 1 },
+                                    "device_class": "ssd", "failure_domain": "osd" } }),
             ),
             (
                 TaskOp::CephClientInstall,

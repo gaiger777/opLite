@@ -313,20 +313,29 @@ fn parse_parent(out: &[u8]) -> Result<Option<String>, DriverError> {
 }
 
 /// `ceph df detail --format json`에서 풀 `pool`의 `max_avail`·`stored`(없는 값은 0). 풀이 없으면 오류.
+/// 이레이저 코딩 데이터 풀 `{pool}-data`(계획 130-4 — 데이터는 그 풀에 간다)가 있으면 남은 공간은 그 풀의 것이고 담긴 데이터는
+/// 둘을 더한다.
 pub fn parse_ceph_df(out: &[u8], pool: &str) -> Result<RbdSpace, DriverError> {
     let v = json(out)?;
-    let stats = v
-        .get("pools")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .find(|p| p.get("name").and_then(Value::as_str) == Some(pool))
-        .and_then(|p| p.get("stats"))
+    let stats_of = |name: &str| {
+        v.get("pools")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .find(|p| p.get("name").and_then(Value::as_str) == Some(name))
+            .and_then(|p| p.get("stats"))
+    };
+    let stats = stats_of(pool)
         .ok_or_else(|| DriverError::Rbd(format!("ceph pool {pool} not found in ceph df")))?;
     let field = |k: &str| stats.get(k).and_then(Value::as_u64).unwrap_or(0);
     // 풀에 바이트 쿼터(`quota_bytes`, 0이면 없음)가 있으면 남은 공간은 쿼터에서 `stored`를 뺀 것까지다.
-    let (stored, quota) = (field("stored"), field("quota_bytes"));
+    let (mut stored, quota) = (field("stored"), field("quota_bytes"));
     let mut available = field("max_avail");
+    if let Some(data) = stats_of(&format!("{pool}-data")) {
+        let data_field = |k: &str| data.get(k).and_then(Value::as_u64).unwrap_or(0);
+        stored = stored.saturating_add(data_field("stored"));
+        available = data_field("max_avail");
+    }
     if quota > 0 {
         available = available.min(quota.saturating_sub(stored));
     }
@@ -2398,6 +2407,21 @@ mod tests {
         assert!(
             matches!(err, DriverError::Rbd(ref m) if m == "/bin/sh: rbd: error"),
             "{err:?}"
+        );
+    }
+
+    /// 계획 130-4: 이레이저 코딩 데이터 풀 `{pool}-data`가 있으면 남은 공간은 그 풀의 것, 담긴 데이터는 합
+    #[test]
+    fn ceph_df_counts_the_erasure_coded_data_pool() {
+        let out = br#"{"pools":[
+            {"name":"ec","stats":{"stored":10,"max_avail":700}},
+            {"name":"ec-data","stats":{"stored":300,"max_avail":1000}}]}"#;
+        assert_eq!(
+            parse_ceph_df(out, "ec").unwrap(),
+            RbdSpace {
+                available_bytes: 1000,
+                stored_bytes: 310
+            }
         );
     }
 

@@ -131,6 +131,12 @@ it("shows the empty state before SDN is set up", async () => {
   mockLists({ node: [N1] });
   const { container } = renderPage(<LoadBalancersPage />);
   expect(await screen.findByText("No load balancers")).toBeVisible();
+  // 사설망 안에서만 써도 되고, 밖에 열 때만 바깥 VIP(계획 132)
+  expect(
+    screen.getByText(
+      /It can stay inside the private network; to open it to the outside, give it an external VIP\.$/,
+    ),
+  ).toBeVisible();
   expect(
     await screen.findByText(
       "Load balancers need SDN set up first, under Infrastructure › Networking › SDN status.",

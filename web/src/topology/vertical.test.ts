@@ -1,11 +1,15 @@
-import { sampleGraph, topoId as id } from "@/test/topology";
+import { sampleGraph, scaleGraph, topoId as id } from "@/test/topology";
 import type { Topology } from "@/topology/topology";
 import {
   clip,
   FOLD_AT,
   FOLD_NARROW,
   filterGraph,
+  focusGraph,
+  focusOf,
+  GROUP_FOLD_AT,
   layoutVertical,
+  parseFocus,
   neighbor,
   related,
   textWidth,
@@ -282,4 +286,151 @@ it("clips text to a width with an ellipsis", () => {
   expect(clip("x".repeat(253), 120, 12).length).toBeLessThan(253);
   // 한글은 글자 크기만큼
   expect(textWidth("가나", 10)).toBe(20);
+});
+
+// 계획 132: 라우터 묶음 접기·초점 보기·"라우터 N개" 꼬리표
+
+const R = (r: number) => id("022", r);
+const N = (n: number) => id("021", n);
+const routerCard = (s: VScene, r: number) => at(s, `router:${R(r)}`);
+const buses = (s: VScene) => s.items.filter((it) => it.kind === "network");
+
+it("folds router groups on its own only past the threshold and when there are two routers", () => {
+  // 라우터 3 × 4 = 12(문턱과 같음) → 펼친 채, 13 → 접음
+  expect(GROUP_FOLD_AT).toBe(12);
+  const at12 = wide(scaleGraph(3, 4, 30));
+  expect(buses(at12)).toHaveLength(12);
+  expect(at(at12, `group:${R(0)}`).folded).toBe(false);
+  const many = scaleGraph(3, 5, 30);
+  const folded = wide(many);
+  expect(buses(folded)).toHaveLength(0);
+  expect(folded.items.some((it) => it.kind === "vm")).toBe(false);
+  // 접힌 카드: 네트워크 수(다른 라우터와 함께 쓰는 것 포함)와 그 위 VM 수
+  expect(routerCard(folded, 0).router?.folded).toEqual({ networks: 5, vms: 10 });
+  expect(routerCard(folded, 1).router?.folded).toEqual({ networks: 6, vms: 12 });
+  expect(at(folded, `group:${R(1)}`)).toMatchObject({
+    folded: true,
+    row: routerCard(folded, 1).row,
+  });
+  // 접힌 라우터의 네트워크는 "라우터 없는 SDN"으로 새지 않는다
+  expect(folded.captions.map((c) => c.key)).toEqual(["outside", "routers"]);
+  // 라우터 하나면 네트워크가 많아도 접지 않는다
+  expect(buses(wide(scaleGraph(1, 20, 0)))).toHaveLength(20);
+  // 끄면 접지 않는다
+  expect(buses(wide(many, { autoFold: false }))).toHaveLength(15);
+});
+
+it("lets the user open one folded group and keeps the choice for a new graph object", () => {
+  const folds = new Map([[R(1), false]]);
+  const scene = wide(scaleGraph(3, 5, 30), { folds });
+  // r01만 펼침: 제 네트워크 5개 + r00과 함께 쓰는 net-00-00(펼친 첫 라우터 밑, 이름 순)
+  expect(buses(scene).map((b) => b.label)).toEqual([
+    "net-00-00",
+    "net-01-00",
+    "net-01-01",
+    "net-01-02",
+    "net-01-03",
+    "net-01-04",
+  ]);
+  expect(at(scene, `net:${N(0)}`).shared).toEqual({ count: 2, others: ["r00"] });
+  expect(routerCard(scene, 1).router?.folded).toBeUndefined();
+  expect(routerCard(scene, 0).router?.folded).toBeDefined();
+  // 새로 읽은 그림(같은 id, VM 하나 더)에도 같은 고름이면 같은 묶음이 펼쳐진다
+  const fresh = scaleGraph(3, 5, 31);
+  expect(buses(wide(fresh, { folds })).map((b) => b.id)).toEqual(buses(scene).map((b) => b.id));
+  // 사용자가 접은 것은 문턱 아래에서도 접힌다
+  const closed = wide(sampleGraph(), { folds: new Map([[id("00a", 1), true]]) });
+  expect(closed.items.some((it) => it.key === `net:${T1}`)).toBe(false);
+  expect(at(closed, `router:${id("00a", 1)}`).router?.folded).toEqual({ networks: 2, vms: 2 });
+});
+
+it("puts a router group toggle beside the router card without overlaps", () => {
+  for (const width of [1440, 390]) {
+    const scene = layoutVertical(scaleGraph(3, 5, 30), { width });
+    const card = routerCard(scene, 0);
+    const toggle = at(scene, `group:${R(0)}`);
+    expect(toggle.x).toBeGreaterThan(card.x + card.w);
+    expect(toggle.x + toggle.w).toBeLessThanOrEqual(width);
+    expect(toggle.y).toBeGreaterThanOrEqual(card.y);
+    expect(toggle.y + toggle.h).toBeLessThanOrEqual(card.y + card.h);
+    // 화살표 오른쪽이 단추로
+    expect(neighbor(scene.items, card.key, "right")).toBe(toggle.key);
+  }
+  // 네트워크가 없거나 모두 앞 라우터 밑에 그려진 라우터에는 단추가 없다
+  const g = sampleGraph();
+  g.routers[0]!.interfaces = [];
+  expect(wide(g).items.some((it) => it.kind === "group")).toBe(false);
+  const both = sampleGraph();
+  both.routers.push({ ...both.routers[0]!, id: id("00a", 2), name: "r2", interfaces: [T1] });
+  const twice = wide(both);
+  expect(twice.items.filter((it) => it.kind === "group").map((it) => it.id)).toEqual([
+    id("00a", 1),
+  ]);
+  expect(at(twice, `net:${T1}`).shared).toEqual({ count: 2, others: ["r2"] });
+});
+
+it("badges a network on several routers with the count and the other router names", () => {
+  const scene = wide(scaleGraph(3, 4, 0));
+  const shared = at(scene, `net:${N(0)}`);
+  expect(shared.shared).toEqual({ count: 2, others: ["r01"] });
+  expect(scene.items.filter((it) => it.key === `net:${N(0)}`)).toHaveLength(1);
+  expect(at(scene, `net:${N(1)}`).shared).toBeUndefined();
+  // 가리키면 다른 라우터도 밝힌다
+  expect(related(scene, shared.key)).toContain(`router:${R(1)}`);
+  // 꼬리표는 받은(볼 수 있는) 라우터만 센다 — 서버가 감춘 라우터의 이름·수는 그림에 없다
+  const g = scaleGraph(3, 4, 0);
+  g.routers = g.routers.filter((r) => r.id !== R(1));
+  g.hidden.routers = 1;
+  expect(at(wide(g), `net:${N(0)}`).shared).toBeUndefined();
+  // 초점 보기처럼 라우터를 줄인 그림이어도 `routersFrom`으로 센다
+  const only = focusGraph(scaleGraph(3, 4, 0), { kind: "router", id: R(0) })!;
+  const counted = wide(only, { routersFrom: scaleGraph(3, 4, 0).routers });
+  expect(at(counted, `net:${N(0)}`).shared).toEqual({ count: 2, others: ["r01"] });
+});
+
+it("focuses a router, a network or a VM on its direct neighbours", () => {
+  const g = scaleGraph(3, 4, 24);
+  const names = (t: ReturnType<typeof focusGraph>) => ({
+    nets: t!.networks.map((n) => n.name).sort(),
+    routers: t!.routers.map((r) => r.name),
+    vms: t!.vms.length,
+  });
+  expect(names(focusGraph(g, { kind: "router", id: R(1) }))).toEqual({
+    nets: ["net-00-00", "net-01-00", "net-01-01", "net-01-02", "net-01-03", "wan"],
+    routers: ["r01"],
+    vms: 10,
+  });
+  expect(names(focusGraph(g, { kind: "network", id: N(0) }))).toEqual({
+    nets: ["net-00-00", "wan"],
+    routers: ["r00", "r01"],
+    vms: 2,
+  });
+  // 물리 네트워크: 그것을 바깥으로 쓰는 라우터, 그 아래 네트워크는 빼고
+  expect(names(focusGraph(g, { kind: "network", id: id("020", 999) }))).toEqual({
+    nets: ["wan"],
+    routers: ["r00", "r01", "r02"],
+    vms: 0,
+  });
+  expect(names(focusGraph(g, { kind: "vm", id: id("023", 0) }))).toEqual({
+    nets: ["net-00-00", "wan"],
+    routers: ["r00", "r01"],
+    vms: 1,
+  });
+  // 초점 그림은 접지 않아도 읽힌다(라우터 둘 · 네트워크 하나)
+  const scene = wide(focusGraph(g, { kind: "network", id: N(0) })!, { autoFold: false });
+  expect(buses(scene).map((b) => b.label)).toEqual(["net-00-00"]);
+  // 그림에 없는 것(볼 수 없거나 걸러진 것)은 null — 이름을 새로 드러내지 않는다
+  expect(focusGraph(g, { kind: "router", id: id("022", 99) })).toBeNull();
+  expect(focusGraph(g, { kind: "vm", id: R(0) })).toBeNull();
+});
+
+it("reads and writes focus targets", () => {
+  expect(parseFocus(`router:${R(0)}`)).toEqual({ kind: "router", id: R(0) });
+  expect(parseFocus("lb:x")).toBeNull();
+  expect(parseFocus("router:<script>")).toBeNull();
+  expect(parseFocus(null)).toBeNull();
+  const scene = wide(sampleGraph());
+  expect(focusOf(at(scene, `vm:${T1}:${WEB}`))).toEqual({ kind: "vm", id: WEB });
+  expect(focusOf(at(scene, `net:${EXT}`))).toEqual({ kind: "network", id: EXT });
+  expect(focusOf(at(scene, `lb:${id("00c", 1)}`))).toBeNull();
 });

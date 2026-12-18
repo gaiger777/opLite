@@ -433,7 +433,7 @@ fn valid_zfs_dataset(name: &str) -> bool {
 
 /// Ceph 이름(풀, 네임스페이스, 클라이언트 id): `A-Za-z0-9_.-`의 1–63자이고 `-`로 시작하지 않는다
 /// (명령 옵션으로 읽히지 않게). QEMU 옵션 문자열에도 그대로 들어간다.
-fn valid_ceph_name(name: &str) -> bool {
+pub fn valid_ceph_name(name: &str) -> bool {
     (1..=63).contains(&name.len())
         && !name.starts_with('-')
         && name

@@ -11761,6 +11761,18 @@ export interface components {
          * @enum {string}
          */
         CephDaemon: "mon" | "mgr" | "osd";
+        /** @description 이레이저 코딩 `k`(데이터 조각)+`m`(패리티 조각) */
+        CephEc: {
+            /** Format: int32 */
+            k: number;
+            /** Format: int32 */
+            m: number;
+        };
+        /**
+         * @description CRUSH 장애 영역(계획 130-4)
+         * @enum {string}
+         */
+        CephFailureDomain: "host" | "osd";
         CephHealth: {
             /** @default [] */
             checks: components["schemas"]["CephHealthCheck"][];
@@ -11847,15 +11859,29 @@ export interface components {
         };
         /** @enum {string} */
         CephPhase: "bootstrapping" | "ready";
+        /** @description Ceph 풀의 저장 정책(계획 130-4, vSAN 저장 정책 같은) */
+        CephPoolPolicy: {
+            /** @description 이 장치 종류(`hdd`·`ssd`·`nvme` — OSD의 CRUSH 장치 종류)의 OSD에만 둔다. 없으면 모든 OSD. */
+            device_class?: string;
+            /**
+             * @description 이레이저 코딩 `k+m`: 데이터를 이레이저 코딩 풀 `{pool}-data`에 두고 `{pool}`(복제)에는 RBD 메타데이터만 둔다.
+             *     없으면 복제.
+             */
+            ec?: components["schemas"]["CephEc"];
+            /** @description 사본(조각)을 나눠 두는 단위. `host`(기본 — 노드 하나를 잃어도 된다), `osd`(시험용 — 한 노드에 다 둘 수 있다). */
+            failure_domain?: components["schemas"]["CephFailureDomain"];
+        };
         /** @description `POST /ceph/pools`: Ceph 풀을 만들어 Orbivisor RBD 풀 `name`으로 등록한다. */
         CephPoolRequest: {
             /** @description Orbivisor 스토리지 풀 이름 */
             name: string;
+            /** @description 저장 정책(계획 130-4): 이레이저 코딩·장치 종류·장애 영역. 없으면 복제·모든 장치·호스트. */
+            policy?: components["schemas"]["CephPoolPolicy"];
             /** @description Ceph 풀 이름. 없으면 `name` */
             pool?: string;
             /**
              * Format: int32
-             * @description 복제 수(1~3). 없으면 min(3, OSD가 있는 호스트 수)
+             * @description 복제 수(1~3). 없으면 min(3, OSD가 있는 호스트 수). 이레이저 코딩이면 메타 풀의 복제 수다(주지 않는다).
              */
             size?: number;
         };
@@ -33742,6 +33768,7 @@ export interface components {
             /** @enum {string} */
             kind: "ceph-pool-create";
             name: string;
+            policy?: components["schemas"]["CephPoolPolicy"];
             pool: string;
             /** Format: int32 */
             size: number;
