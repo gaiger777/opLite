@@ -158,6 +158,8 @@
     "ip_in_use": "이 네트워크의 다른 인터페이스가 그 IP 주소를 씁니다: {{message}}",
     "ip_exhausted": "서브넷에 남은 주소가 없습니다: {{message}}",
     "ips_without_subnet": "IP 주소는 서브넷이 있는 네트워크에서만 줄 수 있습니다: {{message}}",
+    "ip_transition_busy": "옛 주소가 너무 많습니다. 게스트가 새 주소를 쓰거나 시한이 지난 뒤 바꾸세요: {{message}}",
+    "guest_apply_refused": "게스트 에이전트로 적용할 수 없습니다. 콘솔에서 네트워크를 다시 올리세요: {{message}}",
     "cloud_init_managed_nic": "주소를 네트워크가 관리하는 NIC에는 cloud-init 주소를 넣을 수 없습니다: {{message}}",
     "zone_in_use": "이 영역에 아직 네트워크가 있습니다. 네트워크를 먼저 지우거나 옮깁니다: {{message}}",
     "zone_immutable": "영역의 뒷받침(브리지·VXLAN·오버레이·물리망)은 만든 뒤 바꿀 수 없습니다. 새 영역을 만듭니다.",
@@ -1273,13 +1275,15 @@
           "metrics": "게스트 안 지표(메모리·CPU·프로세스)",
           "health": "앱 건강 검사",
           "update": "서명 확인 업데이트",
-          "hotplug": "핫플러그한 vCPU·메모리 켜기"
+          "hotplug": "핫플러그한 vCPU·메모리 켜기",
+          "netApply": "바꾼 NIC 주소를 게스트에 적용"
         },
         "note": {
           "acpi": "ACPI 전원 단추로",
           "crash": "얼리지 않음(크래시 일관)",
           "rhel": "RHEL 계열은 기본 정책이 막음",
-          "linux": "Linux 게스트"
+          "linux": "Linux 게스트",
+          "exec": "게스트 정책이 guest-exec를 열 때만"
         }
       },
       "metrics": {
@@ -1423,6 +1427,13 @@
       "edit": "고치기",
       "editNamed": "{{name}} 고치기",
       "editAll": "한꺼번에 고치기",
+      "ipTransition": "옛 주소 함께 허용 중 · {{minutes}}분 남음",
+      "ipTransitionHelp": "옛 주소 {{ips}}도 받습니다. 게스트 에이전트가 새 주소를 알리거나, VM을 다시 켜거나 끄거나, 시한이 지나면 끝납니다.",
+      "guestApply": "에이전트로 적용",
+      "guestApplyLabel": "NIC {{n}}의 새 주소를 게스트 에이전트로 적용",
+      "guestApplied": "NIC {{n}}의 주소를 게스트에서 다시 올렸습니다({{method}}).",
+      "guestAppliedTemporary": "NIC {{n}}의 주소를 게스트에서 다시 올렸습니다({{method}}). 게스트를 다시 켜면 게스트 설정을 따릅니다.",
+      "guestApplyFailed": "NIC {{n}}: {{error}}",
       "addDisk": "디스크",
       "addNic": "NIC",
       "size": "크기",
@@ -3524,6 +3535,15 @@
     "nicIps": "IP 주소",
     "nicIpsHint": "IPv4와 IPv6 주소를 하나씩까지, 쉼표로 나눠 씁니다. 비우면 서브넷의 빈 주소를 받습니다.",
     "nicIpsRunning": "이 NIC의 주소를 바꾸려면 VM을 멈추세요.",
+    "nicIpsLive": "켜진 채 바꿀 수 있습니다. 바꾸는 동안 옛 주소도 함께 받습니다.",
+    "nicIpLive": {
+      "notice": "저장하면 이 NIC가 새 주소를 받고, 옛 주소도 30분 동안 함께 받습니다. 게스트가 새 주소를 쓰기 시작하거나 VM을 다시 켜면 옛 주소를 놓습니다.",
+      "console": "콘솔에서 네트워크를 다시 올리세요.",
+      "dhcp": "DHCP 서브넷 — 주소 갱신:",
+      "static": "고정 서브넷 — 새 주소를 직접 적기:",
+      "cloudInit": "cloud-init은 다시 켤 때 새 주소를 다시 적습니다(인스턴스 id가 바뀝니다).",
+      "ifName": "<if>·<conn>·<name>은 게스트의 인터페이스·연결 이름으로 바꾸세요."
+    },
     "nicIpsAuto": "자동",
     "ciManaged": "NIC {{n}}의 주소는 네트워크가 관리합니다(서브넷·IPAM). 주소를 정하려면 NIC의 IP 주소 칸에 적습니다.",
     "nicSubnets": "서브넷: {{subnets}}",

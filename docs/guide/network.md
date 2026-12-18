@@ -162,8 +162,8 @@ orbivisorctl network list
   테이블은 보안 그룹과 같은 `bridge opl_<태그>`의 `o_<tap>`·`i_<tap>` 체인이다.
 - 그래서 **주소가 있는 커널 NIC의 VM은 방화벽이 되는 노드(`status.firewall: true`)에만 간다**(그룹을 건 VM과 같다 — 노드를 정해 두었으면 409
   `firewall_unsupported`). 켜기 직전에 규칙을 넣고, 넣지 못하면 켜지 않는다.
-- 주소를 바꾸면 포트 보안도 바뀌므로 켜진 VM의 주소는 바꿀 수 없다(409 `vm_running`, SDN과 같다). 서브넷이 없는 NIC는 지금과 바이트까지 같다
-  (검사 없음).
+- 켜진 VM의 주소 바꾸기는 SDN과 같다 — 바꾸는 동안 포트 보안이 옛 주소도 받고, 내장 DHCP는 새 주소만 준다([켜진 VM의 주소
+  바꾸기](#켜진-vm의-주소-바꾸기)). 서브넷이 없는 NIC는 지금과 바이트까지 같다(검사 없음).
 
 ### 요구와 버전이 섞인 클러스터
 
@@ -888,9 +888,9 @@ orbivisorctl import run esx-db --ip 10.10.0.40                # 가져오기도 
   고름). 복제·배포가 NIC를 SDN 네트워크로 옮기면(배포의 네트워크 바꾸기) 그 NIC의 보안 그룹과 cloud-init 주소 항목을
   빼고 Task 경고에 적는다. 복제·가져오기의 `--ip`는 권한(새 VM의 폴더·네트워크)을 본 뒤에 본다. 백업 복원은 원래 주소가 비어 있으면 그대로, 아니면 새로 받고 Task 경고에 적는다. 스냅샷 되돌리기는 주소도
   되돌리고, 그 사이 다른 VM이 그 주소를 잡았으면 409 `ip_in_use`(몰래 바꾸지 않는다). 라이브 마이그레이션·HA는 그대로.
-- **켜진 VM의 주소는 바꿀 수 없다**(409 `vm_running`). 포트 보안이 새 주소만 받아 게스트의 옛 주소가 곧바로 막히기 때문이다.
-  켜진 VM에 새로 붙이는 NIC는 주소를 받는다(핫플러그). 주소가 하나도 없던 NIC에 주기는 켜진 채로 된다 — 그 포트는 꺼져
-  있어 잃을 것이 없고 게스트는 DHCP 갱신에서 받는다.
+- **켜진 VM의 주소도 바꿀 수 있다**(계획 128 — 모든 노드가 `live-nic-ip`를 알 때). 바꾸는 동안 옛 주소도 함께 받는다 —
+  [켜진 VM의 주소 바꾸기](#켜진-vm의-주소-바꾸기). 켜진 VM에 새로 붙이는 NIC는 주소를 받는다(핫플러그). 주소가 하나도 없던 NIC에
+  주기는 늘 켜진 채로 된다 — 그 포트는 꺼져 있어 잃을 것이 없고 게스트는 DHCP 갱신에서 받는다.
 - **템플릿 되돌리기**가 서브넷에 빈 주소가 없어 주소 없이 끝나면 Task 경고에 적는다(그 NIC의 포트는 꺼져 있다).
 - **게스트 쪽.** IPv4 서브넷의 DHCP가 켜져 있으면 게스트가 DHCP로 받는다(cloud-init이 없는 이미지도). cloud-init이 있는 VM은
   network-config에 SDN NIC를 IPv4 `dhcp`(DHCP를 끈 서브넷이면 `static` 주소/접두사·DNS), IPv6 `static`(`ipv6-mode`가 있고
@@ -902,6 +902,59 @@ orbivisorctl import run esx-db --ip 10.10.0.40                # 가져오기도 
 - **보안 그룹.** SDN NIC에도 건다(`--nic tenant-a,sg=web`, 계획 66 — [SDN NIC의 보안 그룹](#sdn-nic의-보안-그룹)). 그룹을
   걸지 않은 SDN NIC는 포트 보안이 위조만 막고 들어오는 것을 거르지 않으니, 같은 SDN 네트워크의 VM끼리, 라우터를 지나 다른
   네트워크와 유동 IP로 밖에서도 닿는다.
+
+### 켜진 VM의 주소 바꾸기
+
+계획 128. 켜진 VM의 NIC 주소(`ips`)를 바꾸면 그 NIC가 **옛 주소도 함께 받는 전환**에 든다. 게스트는 아직 옛 주소를 쓰므로,
+포트 보안이 새 주소만 받으면 연결이 곧바로 끊긴다. 전환 동안:
+
+- **포트 보안**(OVN `port_security`, 커널 NIC의 nftables)은 MAC과 새 주소, 옛 주소를 받는다. OVN `addresses`(DHCP·ARP 응답)와
+  내장 DHCP는 **새 주소만** 준다 — 게스트가 갱신하면 새 주소를 받고, 옛 주소를 달라는 요청은 거절(NAK)한다.
+- **IPAM은 옛 주소를 잡아 둔다.** 다른 NIC가 그 주소를 달라면 409 `ip_in_use`다(API 검사와 Raft 겹침 키 둘 다 — 동시 요청도 하나만
+  된다). 같은 VM의 다른 NIC에도 주지 않는다.
+- 전환은 VM 스펙의 `nics[i].ip_transition`(`old_ips`, 시작한 켜짐 `boot` = `status.started_at`, `started_at`, `expires_at`, 유닉스 ms)에
+  남는다(Raft). 서버만 쓴다 — 요청의 값은 무시한다.
+
+**끝나는 때**(리더가 15초마다 보고, 끝내면 감사 `vm.ip-transition.end`에 까닭을 남긴다):
+
+| 까닭 | 언제 |
+| --- | --- |
+| `guest` | 게스트 에이전트가 그 MAC의 인터페이스에 새 주소를 모두 알림(60초마다 모으는 게스트 정보) |
+| `restarted` | VM을 끄거나 다시 켬, HA가 다른 노드에서 켬(`started_at`이 바뀜 — 그 순간부터 옛 주소는 받지 않는다) |
+| `timeout` | 30분이 지남(리더가 15초 안에 지운다 — 그 사이 다시 적는 포트 보안도 시한이 지난 주소는 넣지 않는다) |
+
+**함께 쓰기:**
+
+- **전환 중 또 바꾸기**: 옛 주소를 모으고 시한을 30분으로 되돌린다. 체계(IPv4·IPv6)마다 옛 주소가 둘을 넘으면 409
+  `ip_transition_busy`. 옛 주소로 되돌리면 그 주소는 옛 목록에서 빠진다. 주소를 더하기만 하면(옛 것이 모두 남음) 전환이 없다.
+- **라이브 마이그레이션**은 전환을 그대로 가져간다(`started_at`이 같다). **스냅샷 되돌리기·백업 복원·복제·템플릿**은 전환 칸을
+  복사해도 쓰지 않는다(켜짐이 다르다) — 리더가 곧 지운다. 네트워크 옮기기·템플릿 바꾸기는 전환을 지운다.
+- **NIC 빼기·VM 지우기**는 옛 주소도 곧바로 놓는다.
+- **버전이 섞인 클러스터**(어느 노드든 `live-nic-ip`를 모름)는 지금처럼 409 `vm_running`이다.
+- 한계: 유동 IP의 NAT와 보안 그룹의 원격 그룹 주소는 새 주소만 본다.
+
+**게스트에서 주소 다시 올리기.** 웹의 고치기 화면은 바꾼 NIC 아래에 할 일과 명령을 보인다. 콘솔에서 네트워크를 다시 올린다:
+
+| 서브넷 | 명령 |
+| --- | --- |
+| DHCP | `sudo networkctl renew <if>` · `sudo nmcli device reapply <if>` · `sudo dhclient -r <if> && sudo dhclient <if>` · Windows `ipconfig /renew` |
+| 고정 | netplan(`addresses:`를 고치고 `sudo netplan apply`) · `sudo nmcli connection modify <conn> ipv4.addresses A/P ipv4.gateway G && sudo nmcli connection up <conn>` · ifupdown(`/etc/network/interfaces`를 고치고 `ifdown`·`ifup`) · Windows `netsh interface ipv4 set address name="<name>" static IP MASK GW` |
+
+cloud-init은 다음 켤 때 새 주소를 다시 적는다(주소가 바뀌면 instance-id가 바뀐다).
+
+**에이전트로 적용**(`POST /vms/{key}/nics/{index}/guest-apply`, `vm.config`, 웹 VM 상세 NIC 표의 "에이전트로 적용", `orbivisorctl vm
+guest net-apply VM --nic N`): 서버가 IPAM에서 만든 요청만 게스트 에이전트로 보낸다.
+
+1. Orbivisor 에이전트가 `orbivisor-net-apply`를 알리면 그것(MAC으로 NIC를 찾아 DHCP 갱신이나 고정 주소 — [게스트 도구](guest-tools.md#orbivisor-게스트-에이전트)).
+2. 아니면 에이전트가 `guest-exec`를 열어 두었을 때 정해진 명령만: Linux DHCP `/usr/bin/networkctl renew IF` → `/usr/bin/nmcli
+   device up IF` → `/usr/sbin/dhclient -r IF` 뒤 `/usr/sbin/dhclient IF`(앞 것이 실패하면 다음), Linux 고정 `/usr/bin/nmcli device
+   modify IF ipv4.method manual ipv4.addresses A/P …`(다시 켜면 연결 설정을 따른다), Windows `ipconfig.exe /release`·`/renew`, `netsh.exe
+   interface ipv4 set address`·`set dnsservers`. `IF`는 게스트 에이전트가 그 MAC에 알린 이름이고 맞지 않는 이름이면 돌리지 않는다.
+   셸을 거치지 않는다.
+3. 둘 다 안 되면 409 `guest_apply_refused`(까닭) — 콘솔에서 한다.
+
+결과(`via`·`method`·`persistent`)와 함께 감사 `vm nic apply VM nicN via … …`에 남는다. qemu-ga로 쓰려면 게스트 관리자가 정책에서
+그 프로그램을 연다(RHEL·Rocky qemu-ga는 기본으로 `guest-exec`를 막는다 — [게스트 도구](guest-tools.md#orbivisor-게스트-에이전트)).
 
 ### 켜기·마이그레이션·HA
 

@@ -282,6 +282,14 @@ it("shows what each agent kind can do and marks the one this VM uses", async () 
   // 계획 129: 핫플러그 켜기는 Linux의 Orbivisor 에이전트만
   const hotplug = within(table).getByRole("row", { name: /Online hot-added/ });
   expect(hotplug).toHaveTextContent("Linux guests");
+  // 계획 128: 바꾼 NIC 주소 적용은 Orbivisor 에이전트(orbivisor-net-apply), qemu-ga는 guest-exec를 연 때만
+  const netApply = within(table).getByRole("row", { name: /Apply a changed NIC address/ });
+  expect(netApply).toHaveTextContent("Only if the guest policy allows guest-exec");
+  expect(
+    within(netApply)
+      .getAllByRole("img")
+      .map((i) => i.getAttribute("aria-label")),
+  ).toEqual(["No", "Yes"]);
 });
 
 it("marks the no-agent column when the guest has no agent", async () => {

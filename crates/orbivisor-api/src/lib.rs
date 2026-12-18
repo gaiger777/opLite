@@ -101,6 +101,7 @@ mod node_hardware;
 // 노드 그룹(계획 94-7)
 mod node_groups;
 // 노드 전원 관리(계획 93-5 — DPM 대기·깨우기)
+mod ip_transition;
 pub mod node_power;
 mod numa;
 pub mod oidc;
@@ -218,6 +219,9 @@ pub use ha::{HaManager, HaManagerConfig, LEASE_EXPIRED, RecoveryWriter};
 pub use health::RuntimeProbe;
 pub use host_trust::{HostTrustKeeper, HostTrustKeeperConfig, HostTrustTicker, TrustTiming};
 pub use incoming::{IncomingConfig, IncomingMigrations};
+pub use ip_transition::{
+    EndReason, IP_TRANSITION_INTERVAL, IpTransitionKeeper, IpTransitionTicker, TRANSITION_TIMEOUT,
+};
 pub use janitor::{ClusterJanitor, ClusterJanitorConfig};
 pub use key_ring::{KeyRing, KeyRingKeeper, KeyRingKeeperConfig};
 pub use overcommit_api::install_new_cluster_overcommit;
@@ -707,6 +711,7 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(guest::reinstall_guest_tools))
         .routes(routes!(guest::list_guest_tools))
         .routes(routes!(guest::restore_caps))
+        .routes(routes!(guest::guest_apply))
         .routes(routes!(metrics::get_vm_metrics))
         .routes(routes!(metrics_history::get_vm_history))
         .routes(routes!(snapshots::list_snapshots))

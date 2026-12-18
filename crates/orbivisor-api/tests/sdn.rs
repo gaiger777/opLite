@@ -874,7 +874,8 @@ async fn adding_subnets_fills_interfaces_without_addresses() {
     assert_eq!(c["spec"]["nics"][0]["ips"], json!(["10.20.0.4", "fd20::4"]));
 }
 
-/// 리뷰 2 N-4: 켜진 VM에서도 주소가 없던 NIC에는 주소를 줄 수 있다(있던 주소 바꾸기는 여전히 409 `vm_running`).
+/// 리뷰 2 N-4: 켜진 VM에서도 주소가 없던 NIC에는 주소를 줄 수 있다(전환 없음). 있던 주소 바꾸기는 모든 노드가
+/// `live-nic-ip`를 알면 옛 주소를 함께 받는 전환이고(계획 128 — `live_nic_ip.rs`), 아니면 409 `vm_running`이다.
 #[tokio::test]
 async fn running_vms_may_give_an_address_to_an_interface_without_one() {
     let env = Env::start().await;
@@ -918,8 +919,21 @@ async fn running_vms_may_give_an_address_to_an_interface_without_one() {
         .put("/vms/a", json!({ "spec": spec }), Some(rev))
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body["spec"]["nics"][0]["ip_transition"].is_null(), "{body}");
     let rev = body["revision"].as_u64().unwrap();
     spec["nics"][0]["ips"] = json!(["10.30.0.8"]);
+    let (status, body) = admin
+        .put("/vms/a", json!({ "spec": spec.clone() }), Some(rev))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body["spec"]["nics"][0]["ip_transition"]["old_ips"],
+        json!(["10.30.0.7"])
+    );
+    env.without_feature(orbivisor_types::node::LIVE_NIC_IP)
+        .await;
+    let rev = body["revision"].as_u64().unwrap();
+    spec["nics"][0]["ips"] = json!(["10.30.0.9"]);
     let (status, body) = admin
         .put("/vms/a", json!({ "spec": spec }), Some(rev))
         .await;

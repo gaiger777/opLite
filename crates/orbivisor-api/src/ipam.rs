@@ -213,6 +213,18 @@ fn ipam_network<'a>(networks: &'a [Network], name: &str) -> Option<&'a Network> 
     networks.iter().find(|n| n.name == name && managed(&n.spec))
 }
 
+/// VM `vm`의 NIC `nic`이 쥔 주소: `ips`와 살아 있는 주소 전환의 옛 주소(계획 128 — 게스트가 아직 쓴다. Raft 겹침 키와 같다)
+fn nic_held<'a>(
+    vm: &Vm,
+    nic: &'a orbivisor_types::vm::NicSpec,
+) -> impl Iterator<Item = IpAddr> + 'a {
+    let old = nic
+        .live_transition(vm.status.started_at)
+        .map(|t| t.old_ips.as_slice())
+        .unwrap_or_default();
+    nic.ips.iter().chain(old).map(|ip| ip.to_canonical())
+}
+
 /// 네트워크 `network`(이름)에서 VM들 `vms`(템플릿은 주소를 갖지 않는다)와 라우터·유동 IP(`held`)가 쓰는 주소
 fn used_ips<'a>(
     vms: impl IntoIterator<Item = &'a Vm>,
@@ -222,9 +234,13 @@ fn used_ips<'a>(
     let mut used: BTreeSet<IpAddr> = vms
         .into_iter()
         .filter(|v| !v.spec.template)
-        .flat_map(|v| v.spec.nics.iter())
-        .filter(|n| n.network == network)
-        .flat_map(|n| n.ips.iter().map(|ip| ip.to_canonical()))
+        .flat_map(|v| {
+            v.spec
+                .nics
+                .iter()
+                .filter(|n| n.network == network)
+                .flat_map(move |n| nic_held(v, n))
+        })
         .collect();
     used.extend(held.get(network).into_iter().flatten().copied());
     used
@@ -237,7 +253,7 @@ fn holder<'a>(vms: &[&'a Vm], network: &str, ip: IpAddr) -> Option<&'a Vm> {
             && v.spec
                 .nics
                 .iter()
-                .any(|n| n.network == network && n.ips.iter().any(|a| a.to_canonical() == ip))
+                .any(|n| n.network == network && nic_held(v, n).any(|a| a == ip))
     })
 }
 
@@ -296,7 +312,10 @@ pub(crate) fn assign(
         }
     }
     if spec.template {
-        spec.nics.iter_mut().for_each(|n| n.ips.clear());
+        spec.nics.iter_mut().for_each(|n| {
+            n.ips.clear();
+            n.ip_transition = None;
+        });
         return Ok(());
     }
     let current = current.filter(|c| !c.template);
@@ -318,6 +337,15 @@ pub(crate) fn assign(
                 .iter()
                 .filter(|n| n.network == net.name)
                 .flat_map(|n| n.ips.iter().copied()),
+        );
+        // 이 VM의 다른 NIC가 주소 전환으로 아직 받는 옛 주소(계획 128)
+        used.extend(
+            current
+                .into_iter()
+                .flat_map(|c| c.nics.iter())
+                .filter(|n| n.network == net.name && n.mac != nic.mac)
+                .filter_map(|n| n.ip_transition.as_ref())
+                .flat_map(|t| t.old_ips.iter().map(|ip| ip.to_canonical())),
         );
         let mac = nic.mac;
         let mut ips: Vec<IpAddr> = if nic.ips.is_empty() {
@@ -568,6 +596,8 @@ pub(crate) fn assign_new(
     held: &HeldIps,
 ) -> Result<Vec<String>, String> {
     let mut warnings = Vec::new();
+    // 새 VM에는 주소 전환이 없다(계획 128 — 복제·복원이 옮겨 온 칸)
+    spec.nics.iter_mut().for_each(|n| n.ip_transition = None);
     if spec.template {
         spec.nics.iter_mut().for_each(|n| n.ips.clear());
         return Ok(warnings);

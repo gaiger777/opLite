@@ -990,6 +990,7 @@ pub const FEATURES: &[&str] = &[
     AI_OPENAI_COMPATIBLE,
     AI_MCP_SERVER,
     AI_MCP_CLIENT,
+    LIVE_NIC_IP,
     CEPH_LIFECYCLE,
     CEPH_MAINTENANCE,
     CEPH_POOL_POLICY,
@@ -1276,6 +1277,10 @@ pub const AI_MCP_SERVER: &str = "ai-mcp-server";
 /// 도우미의 바깥 MCP 서버(계획 125-3): 설정 `mcp_servers`·`mcp_secrets`와 노드 사이 `AiOp::McpTest`. 옛 노드는 새 칸을 풀지
 /// 못하므로 모든 노드가 알릴 때만 등록한다(409 `cluster_upgrading`).
 pub const AI_MCP_CLIENT: &str = "ai-mcp-client";
+/// 켜진 VM의 NIC 주소 바꾸기(계획 128): `NicSpec.ip_transition`, `POST /vms/{key}/nics/{index}/guest-apply`, 게스트 파일 일
+/// `NetApply`. 옛 노드는 NIC 스펙의 모르는 칸을 거절하므로 모든 노드가 알릴 때만 켜진 VM의 주소 바꾸기를 받는다(아니면 지금처럼
+/// 409 `vm_running`, 에이전트로 적용은 409 `cluster_upgrading`).
+pub const LIVE_NIC_IP: &str = "live-nic-ip";
 /// Ceph 수명 관리(계획 130-2): Task `ceph-osd-remove`·`ceph-osd-replace`·`ceph-mon-remove`·`ceph-mgr-remove`와 노드 사이 RPC
 /// `CephAdmin`. 옛 노드는 그 Task와 RPC를 모르므로 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
 pub const CEPH_LIFECYCLE: &str = "ceph-lifecycle";
@@ -2134,6 +2139,7 @@ mod tests {
                 "ai-openai-compatible",
                 "ai-mcp-server",
                 "ai-mcp-client",
+                "live-nic-ip",
                 "ceph-lifecycle",
                 "ceph-maintenance",
                 "ceph-pool-policy",
@@ -2466,6 +2472,8 @@ mod tests {
                 .windows(3)
                 .any(|w| w == [AI_OPENAI_COMPATIBLE, AI_MCP_SERVER, AI_MCP_CLIENT])
         );
+        assert_eq!(LIVE_NIC_IP, "live-nic-ip");
+        assert!(FEATURES.contains(&LIVE_NIC_IP));
     }
 
     /// 계획 130: Ceph 수명 관리는 `FEATURES`에 알린다.

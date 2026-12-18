@@ -42,6 +42,7 @@ pub const COMMANDS: &[&str] = &[
     "orbivisor-hooks",
     "orbivisor-health",
     "orbivisor-update",
+    "orbivisor-net-apply",
 ];
 
 /// 얼어 있는 동안 받는 명령(qemu-ga의 얼림 허용 목록과 같은 생각 — 파일 시스템을 건드리지 않는 것)
@@ -258,6 +259,8 @@ impl Agent {
             }).collect::<Vec<_>>() })),
             "orbivisor-health" => Ok(self.health()),
             "orbivisor-update" => self.update(a, after),
+            // 계획 128: 이 VM NIC에 Orbivisor IPAM 주소를 다시 올린다(MAC으로 찾고 정해진 argv만 — `netapply`)
+            "orbivisor-net-apply" => crate::netapply::apply(a),
             _ => Err(CmdError::not_found(cmd)),
         }
     }
@@ -728,6 +731,36 @@ mod tests {
                 .contains(&json!("guest-get-host-name"))
         );
         assert_eq!(hello["policy_sha256"], "x");
+    }
+
+    /// 계획 128: `orbivisor-net-apply`는 기본으로 열려 있고(guest-info에 알림) 정책으로 막는다. 인자가 틀리면 아무것도 돌리지 않는다.
+    #[test]
+    fn net_apply_is_announced_checked_and_deniable() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut a = agent("", dir.path());
+        let info = call(&mut a, r#"{"execute":"guest-info"}"#)["return"].clone();
+        let list = info["supported_commands"].as_array().unwrap();
+        let on = list
+            .iter()
+            .find(|c| c["name"] == "orbivisor-net-apply")
+            .unwrap();
+        assert_eq!(on["enabled"], true);
+        let e = call(
+            &mut a,
+            r#"{"execute":"orbivisor-net-apply","arguments":{"mac":"52:54:00:00:00:01; reboot","dhcp":true}}"#,
+        );
+        assert_eq!(e["error"]["desc"], "Invalid parameter 'mac'");
+        let mut a = agent(r#"deny = ["orbivisor-net-apply"]"#, dir.path());
+        let e = call(
+            &mut a,
+            r#"{"execute":"orbivisor-net-apply","arguments":{"mac":"52:54:00:00:00:01","dhcp":true}}"#,
+        );
+        assert!(
+            e["error"]["desc"]
+                .as_str()
+                .unwrap()
+                .contains("denied by the agent policy")
+        );
     }
 
     #[test]

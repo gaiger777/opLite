@@ -393,6 +393,7 @@ impl TemplateDraft {
                 model: NicModel::Virtio,
                 mac: None,
                 security_groups: Vec::new(),
+                ip_transition: None,
             }],
             power: PowerState::Stopped,
             restart: RestartPolicy::default(),

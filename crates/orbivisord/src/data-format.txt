@@ -418,3 +418,11 @@
 1 9edea84a14786acbdd99fa3ada9bd821e1e35e8159485c723319ad5530189545
 # 계획 135: VmHaStatus protect_pending(없으면 빠짐, 앞 판은 모르는 칸을 버린다)·VmHaRequest(API 요청만) → 같은 번호
 1 07959c2e4f4e41cf1108c6cf39a8b4cfc41ed5262f78f3a4f99dce8f238aab0a
+# 계획 128: NicSpec.ip_transition·GuestFileOp NetApply·GuestFileAnswer NetApplied·GuestRestoreCaps.net_apply(기능 live-nic-ip로 막음 — 없으면 쓰지 않음) → 같은 번호
+1 70489892cb49d170b678af22e60c52e1d3cb8fd2c2d13f933197bcfa37cce069
+# 계획 128과 126·127·130을 합침 → 같은 번호
+1 ad8d89e8447543f65789155a0a22680bbde9862f20871eef1f577d8c586d92cb
+# 계획 128과 127(로그인 정책)을 합침 → 같은 번호
+1 1d9fa14ba28cee3424637ac2cce668ff104924e47c1787aeca29ea18d31e51d7
+# 계획 128과 130-5·127·135·136을 합침 → 같은 번호
+1 302981f244d6e56ef0dc5be9374dfee1db4b8bd601115f05472ceaa99a2bacbb

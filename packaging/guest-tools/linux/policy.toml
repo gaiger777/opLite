@@ -1,7 +1,7 @@
 # Orbivisor 게스트 에이전트 정책(계획 96 설계 §5.4). 게스트 주인이 고친다 — 도구를 다시 깔아도 덮지 않는다.
 # deny에 든 명령은 거절한다. guest-exec·guest-file-*은 파일 복원이 쓰는 것만 열려 있다(allow_exec·allow_file_paths).
 
-# 거절할 명령(예: "guest-set-user-password")
+# 거절할 명령(예: "guest-set-user-password". 웹의 "에이전트로 적용"이 NIC 주소를 다시 올리지 못하게 하려면 "orbivisor-net-apply")
 deny = []
 
 # guest-exec로 돌려도 되는 프로그램(파일 복원 — 디렉터리 만들기·덮어쓰기)

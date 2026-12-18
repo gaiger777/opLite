@@ -8263,6 +8263,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/vms/{key}/nics/{index}/guest-apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 켜진 VM의 NIC `index` 주소를 게스트 안에서 다시 올린다(계획 128 §6 — "에이전트로 적용"). 서버가 고른 정해진 일만 한다:
+         *     Orbivisor 에이전트가 `orbivisor-net-apply`를 알리면 그것(IPAM 주소·서브넷으로 만든 요청), 아니면 에이전트가 `guest-exec`를
+         *     열어 둔 때만 정해진 argv([`exec_plan`] — 게스트가 알린 인터페이스 이름은 [`valid_ifname`]으로 거름). 사용자 글은 받지 않는다.
+         *     권한은 VM 설정 바꾸기(`vm.config`)와 같고 감사에 남는다. 모든 노드가 `live-nic-ip`를 알아야 하고(409 `cluster_upgrading`), 없는
+         *     NIC는 404, 주소를 관리하지 않는 NIC는 400, VM이 돌지 않으면 409 `vm_not_running`, 채널이 없거나 에이전트가 답하지 않으면 409
+         *     `guest_agent_unavailable`, 게스트가 거절·실패하면 409 `guest_apply_refused`(까닭), 노드가 답하지 않으면 503 `node_unreachable`.
+         */
+        post: operations["guest_apply"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/vms/{key}/numa": {
         parameters: {
             query?: never;
@@ -17037,6 +17061,17 @@ export interface components {
             /** @description VM을 끌 때 쓰는 방법 */
             shutdown?: components["schemas"]["AgentShutdown"];
         };
+        /** @description 에이전트로 적용(`POST /vms/{key}/nics/{index}/guest-apply`)의 답 */
+        GuestApplyResponse: {
+            /** @description 돌린 명령(보기용) */
+            commands?: string[];
+            /** @description 게스트 안에서 쓴 방법(`nmcli`·`networkctl`·`dhclient`·`ip`·`netsh`·`ipconfig`) */
+            method: string;
+            /** @description 게스트 설정에 남는지(거짓이면 이번 켜짐에만 — 다시 켜면 게스트 설정·cloud-init이 다시 적용) */
+            persistent: boolean;
+            /** @description 쓴 길: `orbivisor-agent`(`orbivisor-net-apply`) 또는 `guest-exec`(qemu-ga 등) */
+            via: string;
+        };
         /**
          * @description 게스트에 같은 이름이 있을 때
          * @enum {string}
@@ -17202,6 +17237,8 @@ export interface components {
             exec: boolean;
             /** @description `guest-file-open`·`guest-file-write`·`guest-file-close` */
             file_write: boolean;
+            /** @description Orbivisor 에이전트의 `orbivisor-net-apply`(계획 128 §6). 옛 노드의 답에는 없다. */
+            net_apply?: boolean;
             os: components["schemas"]["GuestOsKind"];
             /** @description 못 하는 까닭(예: RHEL 에이전트의 기본 막힘) */
             reason?: string;
@@ -23841,6 +23878,31 @@ export interface components {
             /** Format: uuid */
             vm: string;
         };
+        /**
+         * @description 켜진 VM의 NIC 주소를 바꾼 뒤의 전환(계획 128 §1). 포트 보안(OVN·노드 nftables)이 새 주소와 함께 `old_ips`도 받고, IPAM·Raft
+         *     겹침 키가 옛 주소를 잡아 둔다. VM의 `status.started_at`이 `boot`와 같을 때만 살아 있다([`NicSpec::live_transition`]) —
+         *     다시 켠 VM, 복제·복원으로 옮겨 온 칸은 아무 일도 하지 않는다. 리더의 키퍼가 게스트가 새 주소를 쓰거나 VM을 다시 켜거나
+         *     `expires_at`이 지나면 지운다.
+         */
+        NicIpTransition: {
+            /**
+             * Format: int64
+             * @description 전환을 시작할 때 VM의 `status.started_at`(유닉스 ms)
+             */
+            boot: number;
+            /**
+             * Format: int64
+             * @description 이때 끝난다(유닉스 ms)
+             */
+            expires_at: number;
+            /** @description 함께 받는 옛 주소(체계마다 둘까지) */
+            old_ips: string[];
+            /**
+             * Format: int64
+             * @description 시작한 시각(유닉스 ms)
+             */
+            started_at: number;
+        };
         /** @enum {string} */
         NicModel: "virtio" | "e1000e";
         /** @description 옮기기 전 NIC(되돌리기가 되살린다) */
@@ -23874,6 +23936,11 @@ export interface components {
             out_mbps?: number;
         };
         NicSpec: {
+            /**
+             * @description 켜진 VM에서 주소를 바꾼 뒤 옛 주소도 함께 받는 동안(계획 128). API만 쓴다 — 요청의 값은 버린다. 없으면 쓰지 않아 옛
+             *     노드도 VM을 푼다(모든 노드가 `live-nic-ip`를 알릴 때만 쓴다).
+             */
+            ip_transition?: components["schemas"]["NicIpTransition"];
             /**
              * @description SDN 네트워크 NIC의 주소(주소 체계마다 하나까지, 계획 65). 네트워크에 서브넷이 있으면 API가 IPAM으로 채운다(MAC
              *     처럼). 비면 쓰지 않아 옛 노드도 VM을 푼다.
@@ -55101,6 +55168,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    guest_apply: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+                /** @description NIC index */
+                index: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GuestApplyResponse"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
             "4XX": {

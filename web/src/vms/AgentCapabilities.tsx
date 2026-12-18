@@ -30,6 +30,7 @@ const ROWS: [string, Cell, Cell, Cell][] = [
   ["health", false, false, true],
   ["update", false, false, true],
   ["hotplug", false, false, "linux"],
+  ["netApply", false, "exec", true],
 ];
 
 /**

@@ -570,6 +570,12 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     ),
     // 되돌려 쓰기 능력(계획 69 §13): VM 읽기(`system.read`)
     ("GET", "/vms/{key}/guest/restore-caps", Read(Vm)),
+    // 계획 128: 게스트 안에서 NIC 주소를 다시 올림 — NIC 설정 바꾸기와 같은 무게
+    (
+        "POST",
+        "/vms/{key}/nics/{index}/guest-apply",
+        Object(Vm, VmConfig),
+    ),
     ("GET", "/vms/{key}/console", Object(Vm, VmConsole)),
     ("POST", "/vms/{key}/backups", Object(Vm, BackupCreate)),
     ("GET", "/snapshots", List),

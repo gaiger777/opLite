@@ -1885,6 +1885,7 @@ mod tests {
                         security_groups: vec![],
                         ips: vec![],
                         qos: None,
+                        ip_transition: None,
                     })
                     .collect(),
                 power: Default::default(),

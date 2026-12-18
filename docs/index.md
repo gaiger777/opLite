@@ -215,6 +215,7 @@
 - [계획 125: 로컬 LLM(OpenAI 호환 — Ollama·vLLM)·MCP 서버·MCP 클라이언트로 AI 도우미 넓히기](superpowers/plans/2026-12-18-plan125-local-llm-mcp.md)
 - [계획 126: AMD·Intel 시분할 vGPU — MxGPU·SR-IOV VF 몫 형식(FLEX170-4·MI300X-8)·VF 수 맞추기·준비 점검·GVT-g(옛 길)](superpowers/plans/2026-12-18-plan126-amd-intel-vgpu.md)
 - [계획 127: 인증 준비의 빈 곳 — 감사 기록 해시 사슬·비밀번호 정책·계정 잠금·유휴 끊기·로그인 경고문·지울 때 데이터 지우기·SBOM](superpowers/plans/2026-12-18-plan127-compliance-gaps.md)
+- [계획 128: 켜진 VM의 NIC 주소 바꾸기 — 옛 주소 함께 받기·끝내기·에이전트로 적용](superpowers/plans/2026-12-18-plan128-live-nic-ip.md)
 - [계획 129: 게스트 에이전트 2단계 — Windows 에이전트 MSI를 도구 ISO에·핫플러그한 vCPU·메모리 게스트 안에서 켜기·만들기 때 자동 설치 기본](superpowers/plans/2026-12-18-plan129-guest-agent-2.md)
 - [계획 133: 인프라 지도에서 HA 복구·HA 검사·최적 배치 진행을 실시간으로 — 진행 중 작업 띠·단계 화살표·노드 꼬리표](superpowers/plans/2026-12-18-plan133-live-ops-map.md)
 - [계획 134: 인프라 지도 네트워크 층 — 레일 색·포트 줄무늬·블록에 가려지지 않는 선 길·많을 때 가리켜 보기](superpowers/plans/2026-12-18-plan134-map-network.md)
