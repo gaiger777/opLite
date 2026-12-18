@@ -774,6 +774,7 @@ async fn creating_a_pool_checks_the_size_against_the_hosts() {
             backups: false,
             folder: None,
             backup_lock_days: None,
+            wipe_on_delete: Default::default(),
         },
     );
     c.env.cluster.create(&used).await.unwrap();
@@ -803,6 +804,7 @@ async fn creating_a_pool_checks_the_size_against_the_hosts() {
             backups: false,
             folder: None,
             backup_lock_days: None,
+            wipe_on_delete: Default::default(),
         },
     );
     c.env.cluster.create(&taken).await.unwrap();
@@ -882,6 +884,7 @@ async fn the_status_is_read_from_a_monitor_and_cached() {
             backups: false,
             folder: None,
             backup_lock_days: None,
+            wipe_on_delete: Default::default(),
         },
     );
     c.env.cluster.create(&vms).await.unwrap();

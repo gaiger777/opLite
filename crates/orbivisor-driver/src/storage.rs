@@ -18,6 +18,7 @@ pub mod luks;
 mod lvm;
 mod rbd;
 mod storages;
+mod wipe;
 mod zfs;
 
 pub use luks::{VolumeKeys, add_volume_keys, set_secret_dir, with_source_key, with_volume_keys};
@@ -29,6 +30,7 @@ pub use rbd::{
     parse_ceph_df, parse_ceph_fsid,
 };
 pub use storages::Storages;
+pub use wipe::{LUKS_HEADER_BYTES, Wipe, WipeProgress};
 pub use zfs::{
     SystemZfs, ZfsDataset, ZfsOps, ZfsSnapshot, ZfsSpace, ZfsStorage, ZvolInfo, parse_zfs_dataset,
 };
@@ -166,6 +168,20 @@ pub trait Storage: Send + Sync {
         id: Uuid,
         format: ImageFormat,
     ) -> Result<(), DriverError>;
+
+    /// 지우기 전에 볼륨 내용을 지운다(계획 127-5 — 풀 `wipe_on_delete`, [`Wipe`]). 지운 바이트 수를 돌려준다. 볼륨이 없으면
+    /// `VolumeNotFound`. 실패하면 볼륨은 그대로라 다시 지울 수 있다. 기본은 지원하지 않는다.
+    async fn wipe_volume(
+        &self,
+        _pool: &StoragePool,
+        _id: Uuid,
+        _format: ImageFormat,
+        _wipe: &Wipe,
+    ) -> Result<u64, DriverError> {
+        Err(DriverError::InvalidSpec(
+            "this storage cannot wipe volumes".into(),
+        ))
+    }
 
     /// VM이 볼륨을 디스크로 쓸 수 있게 한다([`disk_location`]의 장치를 만든다). 이미 쓸 수 있으면
     /// 아무것도 하지 않는다. 파일 볼륨은 할 일이 없다.
@@ -2165,6 +2181,19 @@ impl Storage for DirStorage {
         }
     }
 
+    /// 파일에서 쓰인 부분을 0으로 덮거나 구멍을 뚫는다([`wipe::wipe_file`]). 파일 시스템이 제자리에 쓰지 않으면(CoW·스냅샷)
+    /// 옛 블록은 남을 수 있다.
+    async fn wipe_volume(
+        &self,
+        pool: &StoragePool,
+        id: Uuid,
+        format: ImageFormat,
+        wipe: &Wipe,
+    ) -> Result<u64, DriverError> {
+        let path = self.existing_path(pool, id, format).await?;
+        wipe::wipe_file(path, wipe).await
+    }
+
     /// 볼륨 파일을 열어 `fsync`한다(NFS는 이 노드의 더러운 페이지를 서버에 보낸다). 파일이 없으면 할 일이 없다.
     /// 마운트를 확인하지 않는다(마운트가 풀렸으면 내보낼 것도 없다).
     async fn sync_volume(
@@ -2647,6 +2676,7 @@ pub(crate) mod tests {
                 backups: false,
                 folder: None,
                 backup_lock_days: None,
+                wipe_on_delete: Default::default(),
             },
         )
     }
@@ -2771,6 +2801,7 @@ pub(crate) mod tests {
                 backups: false,
                 folder: None,
                 backup_lock_days: None,
+                wipe_on_delete: Default::default(),
             },
         )
     }
@@ -2788,6 +2819,35 @@ pub(crate) mod tests {
             DirStorage::volume_path(&nfs, mnt, Uuid::nil(), ImageFormat::Qcow2),
             mnt.join(nfs.id.to_string())
                 .join("00000000-0000-0000-0000-000000000000.qcow2")
+        );
+    }
+
+    /// 계획 127-5: 파일 풀의 볼륨 파일을 제자리에서 0으로 덮는다(길이는 그대로). 없는 볼륨은 `VolumeNotFound`
+    #[tokio::test]
+    async fn dir_wipe_zeroes_the_volume_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = pool(dir.path().to_str().unwrap());
+        let storage = dir_storage("/nonexistent/qemu-img");
+        let id = Uuid::now_v7();
+        let path = DirStorage::volume_path(&p, Path::new(MNT), id, ImageFormat::Qcow2);
+        std::fs::write(&path, vec![0x42; 70_000]).unwrap();
+        let zero = Wipe::new(orbivisor_types::storage::WipeMode::Zero, false);
+        assert_eq!(
+            storage
+                .wipe_volume(&p, id, ImageFormat::Qcow2, &zero)
+                .await
+                .unwrap(),
+            70_000
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), vec![0; 70_000]);
+        let gone = Uuid::now_v7();
+        let err = storage
+            .wipe_volume(&p, gone, ImageFormat::Qcow2, &zero)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, DriverError::VolumeNotFound(v) if v == gone),
+            "{err:?}"
         );
     }
 
@@ -2833,6 +2893,7 @@ pub(crate) mod tests {
                 backups: false,
                 folder: None,
                 backup_lock_days: None,
+                wipe_on_delete: Default::default(),
             },
         )
     }
@@ -2873,6 +2934,7 @@ pub(crate) mod tests {
                 backups: false,
                 folder: None,
                 backup_lock_days: None,
+                wipe_on_delete: Default::default(),
             },
         );
         assert_eq!(
@@ -2909,6 +2971,7 @@ pub(crate) mod tests {
                 backups: false,
                 folder: None,
                 backup_lock_days: None,
+                wipe_on_delete: Default::default(),
             },
         );
         assert_eq!(pool_root(&p, mnt.path()), PathBuf::new());
@@ -2956,6 +3019,7 @@ pub(crate) mod tests {
                 backups: false,
                 folder: None,
                 backup_lock_days: None,
+                wipe_on_delete: Default::default(),
             },
         )
     }
@@ -3006,6 +3070,7 @@ pub(crate) mod tests {
                         backups: false,
                         folder: None,
                         backup_lock_days: None,
+                        wipe_on_delete: Default::default(),
                     },
                 )
             };
@@ -3055,6 +3120,7 @@ pub(crate) mod tests {
                 backups: false,
                 folder: None,
                 backup_lock_days: None,
+                wipe_on_delete: Default::default(),
             },
         );
         let id = Uuid::nil();

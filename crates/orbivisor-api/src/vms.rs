@@ -600,7 +600,18 @@ pub(crate) fn prepare_with(
             .any(|v| v.name == disk.volume && v.spec.shared);
     }
     // CD 매체는 읽기 전용이라 여러 VM이 같은 ISO를 함께 넣는다("볼륨은 VM 하나" 검사는 디스크만).
-    let deleting = deleting_isos(state, spec)?;
+    let deleting = deleting_volumes(state, spec)?;
+    // 지우는 중인 디스크(계획 127-5 — 남은 데이터를 지우는 동안 볼륨은 준비된 채다)는 붙이지 않는다.
+    for disk in &spec.disks {
+        if let Some(task) = inv
+            .volumes
+            .iter()
+            .find(|v| v.name == disk.volume)
+            .and_then(|v| deleting.get(&v.id))
+        {
+            return Err(crate::volumes::deleting_error(&disk.volume, *task));
+        }
+    }
     for iso in cdrom_isos(spec) {
         let volume = cdrom_volume(&inv, iso)?;
         if let Some(task) = deleting.get(&volume.id) {
@@ -863,18 +874,13 @@ fn cdrom_isos(spec: &VmSpec) -> impl Iterator<Item = &String> {
     spec.cdroms.iter().filter_map(|c| c.iso.as_ref())
 }
 
-/// 끝나지 않은 볼륨 지우기 Task의 대상(볼륨 id → Task id). 스펙의 CD에 매체가 없으면 Task를 읽지 않는다. 지우기
-/// API의 확인 뒤 넣은 ISO를 지우기 Task가 지우지 않게 그런 ISO는 넣지 않는다(409 `volume_in_use`).
-fn deleting_isos(state: &AppState, spec: &VmSpec) -> Result<BTreeMap<Uuid, Uuid>, ApiError> {
-    if cdrom_isos(spec).next().is_none() {
+/// 끝나지 않은 볼륨 지우기 Task의 대상(볼륨 id → Task id). 스펙에 디스크도 CD 매체도 없으면 Task를 읽지 않는다. 지우기
+/// API의 확인 뒤 넣은 ISO·디스크를 지우기 Task가 지우지 않게 그런 볼륨은 넣지 않는다(409 `volume_in_use`).
+fn deleting_volumes(state: &AppState, spec: &VmSpec) -> Result<BTreeMap<Uuid, Uuid>, ApiError> {
+    if cdrom_isos(spec).next().is_none() && spec.disks.is_empty() {
         return Ok(BTreeMap::new());
     }
-    let (_, tasks) = state.cluster.list::<TaskSpec>()?;
-    Ok(tasks
-        .iter()
-        .filter(|t| t.spec.op == TaskOp::VolumeDelete && !t.status.state.is_finished())
-        .map(|t| (t.spec.target, t.id))
-        .collect())
+    crate::volumes::deleting_volumes(&state.cluster)
 }
 
 /// CD에 넣을 ISO 볼륨: 있고(400) 준비됐고(409 `volume_not_ready`) ISO여야(400) 한다.

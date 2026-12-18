@@ -24,7 +24,7 @@ use orbivisor_types::resource::{Resource, ResourceSpec, validate_name};
 use orbivisor_types::security_group::{SecurityGroupSpec, SecurityGroupStatus};
 use orbivisor_types::storage::{
     IscsiChap, PoolBackend, StoragePool, StoragePoolSpec, StoragePoolStatus, VolumeSnapshotSpec,
-    VolumeSnapshotStatus, VolumeSpec, VolumeStatus,
+    VolumeSnapshotStatus, VolumeSpec, VolumeStatus, WipeMode,
 };
 use orbivisor_types::task::{TaskOp, TaskSpec, TaskStatus};
 use orbivisor_types::vm::{VmSpec, VmStatus};
@@ -42,7 +42,7 @@ use crate::cluster::require_feature;
 use crate::error::{ApiError, Json};
 use crate::state::AppState;
 use orbivisor_types::authz::Privilege;
-use orbivisor_types::node::{FOLDERS, ISCSI_CHAP};
+use orbivisor_types::node::{FOLDERS, ISCSI_CHAP, VOLUME_WIPE};
 
 /// 목록의 레이블 거르기(계획 88 §7.4) 문서: `?label=k=v`(여러 번 = 그리고), `?label=k`는 그 키가 있는 것. 읽기는
 /// [`LabelFilter`]가 한다(같은 이름을 여러 번 받으려고 질의를 직접 읽는다).
@@ -705,6 +705,10 @@ pub async fn create_pool(
     {
         require_feature(&state.cluster, ISCSI_CHAP)?;
     }
+    // 지울 때 지우기는 모든 노드가 알아야 받는다(계획 127-5 — 옛 노드는 풀의 새 칸을 풀지 못한다).
+    if !spec.wipe_on_delete.is_none() {
+        require_feature(&state.cluster, VOLUME_WIPE)?;
+    }
     // 백업 잠금 정책은 모든 노드가 알아야 받는다(계획 78).
     crate::backup_locks::check_policy(&state, &principal, "", None, spec.backup_lock_days)?;
     state.authz.require_new(
@@ -816,7 +820,7 @@ pub async fn delete_pool(
 }
 
 /// 풀에서 바꿀 수 있는 값: 디렉터리 풀의 `shared`, dir·NFS 풀의 `backups`, 백업 풀의 잠금 정책 `backup_lock_days`, iSCSI 공유
-/// LVM 풀의 CHAP·추가 포털(계획 91). 적지 않은 값은 그대로 둔다.
+/// LVM 풀의 CHAP·추가 포털(계획 91), 지울 때 지우기 `wipe_on_delete`(계획 127-5). 적지 않은 값은 그대로 둔다.
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PoolPatch {
@@ -840,6 +844,20 @@ pub struct PoolPatch {
     #[serde(default)]
     #[schema(nullable = false, default)]
     pub iscsi_portals: Option<Vec<String>>,
+    /// 볼륨을 지울 때 남은 데이터를 지우는 방법(계획 127-5). `none`이 아닌 값은 모든 노드가 `volume-wipe`를 알아야 한다.
+    /// 낮추기(`zero` → `discard` → `none`)는 루트 `cluster.admin`만 한다(403).
+    #[serde(default)]
+    #[schema(nullable = false, default)]
+    pub wipe_on_delete: Option<WipeMode>,
+}
+
+/// 지우기 방법의 세기: 낮추기에는 루트 `cluster.admin`이 든다.
+fn wipe_strength(mode: WipeMode) -> u8 {
+    match mode {
+        WipeMode::None => 0,
+        WipeMode::Discard => 1,
+        WipeMode::Zero => 2,
+    }
 }
 
 /// 디렉터리 풀의 `shared`(다른 백엔드는 400, 루트 `cluster.admin`)와 백업 풀 표시 `backups`(dir·NFS 풀만 켤 수
@@ -856,6 +874,7 @@ pub struct PoolPatch {
 pub async fn patch_pool(
     State(state): State<Arc<AppState>>,
     principal: Principal,
+    audit: crate::audit::AuditNote,
     Path(key): Path<String>,
     headers: HeaderMap,
     Json(req): Json<PoolPatch>,
@@ -864,11 +883,15 @@ pub async fn patch_pool(
     if req.shared.is_none()
         && req.backups.is_none()
         && req.backup_lock_days.is_none()
+        && req.wipe_on_delete.is_none()
         && !iscsi_change
     {
         return Err(ApiError::bad_request(
-            "give shared, backups, backup_lock_days, iscsi_chap or iscsi_portals",
+            "give shared, backups, backup_lock_days, iscsi_chap, iscsi_portals or wipe_on_delete",
         ));
+    }
+    if req.wipe_on_delete.is_some_and(|m| !m.is_none()) {
+        require_feature(&state.cluster, VOLUME_WIPE)?;
     }
     // iSCSI 칸(계획 91): 모든 노드가 알아야 하고(기능 검사가 권한 검사보다 먼저다), 노드가 그 자격으로 외부 장치에 붙으므로 풀
     // 만들기와 같은 루트 `cluster.admin`이다.
@@ -930,6 +953,9 @@ pub async fn patch_pool(
         if let Some(days) = req.backup_lock_days {
             spec.backup_lock_days = days;
         }
+        if let Some(mode) = req.wipe_on_delete {
+            spec.wipe_on_delete = mode;
+        }
         crate::backup_locks::check_policy(
             &state,
             &principal,
@@ -940,6 +966,13 @@ pub async fn patch_pool(
         // `shared`는 모든 노드가 같은 파일을 본다는 호스트 구성의 주장이라(마이그레이션·HA가 믿는다) 풀 만들기처럼
         // 루트 `cluster.admin`이다(리뷰 2 N11). `backups`는 그 풀의 `storage.config`(경로표)로 충분하다.
         if spec.shared != pool.spec.shared {
+            state
+                .authz
+                .require_root(&principal, Privilege::ClusterAdmin)?;
+        }
+        // 지우기(계획 127-5)는 풀의 `storage.config`로 올리기만(`none` → `discard` → `zero`) 된다. 낮추기는 지운 볼륨의
+        // 데이터를 남기는 일이라 루트 `cluster.admin`이다(백업 잠금 정책이 늘리기만 되는 것과 같은 생각).
+        if wipe_strength(spec.wipe_on_delete) < wipe_strength(pool.spec.wipe_on_delete) {
             state
                 .authz
                 .require_root(&principal, Privilege::ClusterAdmin)?;
@@ -971,6 +1004,13 @@ pub async fn patch_pool(
                 continue;
             }
             Err(e) => return Err(e.into()),
+        }
+        if spec.wipe_on_delete != pool.spec.wipe_on_delete {
+            audit.detail(format!(
+                "wipe_on_delete {} -> {}",
+                pool.spec.wipe_on_delete.as_str(),
+                spec.wipe_on_delete.as_str()
+            ));
         }
         let written = lookup::<StoragePoolSpec>(&state.cluster, &pool.id.to_string())?;
         // `vm_lock`은 이 노드의 요청만 막는다. 검사와 쓰기 사이에 다른 노드가 VM을 옮기거나

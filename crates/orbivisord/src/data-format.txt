@@ -392,3 +392,7 @@
 1 0ce2f5d52a50e3f0c99afad0f97d1d446f9efd84ca1d28e40738fd6d176fbf5c
 # 계획 130-3과 계획 126을 합침 → 같은 번호
 1 6efb8c5838e4c3b8e9f829ad995f4661de91f67e1ad96fa163357dfc062b2d11
+# 계획 127-5: StoragePoolSpec wipe_on_delete(none이면 빠짐 — 기능 volume-wipe로 막음)·PoolPatch wipe_on_delete → 같은 번호
+1 75f35ed5571201775a893dd44c0eebc479d7ab103b363e0f9931be0cb7ee81a8
+# 계획 127-5와 126·130을 합침 → 같은 번호
+1 fb699b86672fd77e98dd74900f240c20dd08bc54b96ee51fda67d2342a2369dc

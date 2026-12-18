@@ -621,7 +621,8 @@
       "guestWriting": "게스트에 쓰는 중({{done}})",
       "checking": "이미지 확인 중",
       "converting": "변환 {{percent}}%",
-      "finishing": "볼륨 마무리 중"
+      "finishing": "볼륨 마무리 중",
+      "wiping": "데이터 지우는 중 {{percent}}%"
     },
     "detail": {
       "vms": "VM: {{vms}}.",
@@ -2185,7 +2186,8 @@
     "unshareTitle": "볼륨 {{name}}의 공유를 끌까요?",
     "unshareDescription": "그 뒤에는 VM 하나만 쓸 수 있습니다. 쓰는 VM은 모두 꺼져 있어야 합니다.",
     "sharedOn": "볼륨 {{name}}을(를) 공유합니다.",
-    "sharedOff": "볼륨 {{name}}의 공유를 껐습니다."
+    "sharedOff": "볼륨 {{name}}의 공유를 껐습니다.",
+    "deleteWipe": "풀 {{pool}}의 설정대로 남은 데이터를 지운 뒤 삭제합니다({{mode}}). 백업은 남습니다."
   },
   "uploads": {
     "open": "이미지 올리기",
@@ -2402,7 +2404,22 @@
       "noBackupKind": "디렉터리·NFS 풀만 백업을 담습니다.",
       "backupsKeep": "백업이 남아 있으면 끌 수 없습니다."
     },
-    "notFound": "스토리지 풀 {{name}}을(를) 찾을 수 없습니다."
+    "notFound": "스토리지 풀 {{name}}을(를) 찾을 수 없습니다.",
+    "wipe": {
+      "title": "지울 때 데이터 지우기",
+      "help": "디스크를 지울 때 남은 데이터를 지우는 방법입니다. CoW·thin 저장소에서는 할 수 있는 만큼만 지우고, 백업·복제본·스냅샷은 지우지 않습니다.",
+      "mode": {
+        "none": "없음",
+        "zero": "0으로 덮기",
+        "discard": "discard"
+      },
+      "detail": {
+        "none": "지우기만 합니다.",
+        "zero": "디스크 전체에 0을 씁니다(ZFS는 discard). 크기만큼 오래 걸립니다.",
+        "discard": "저장소에 블록을 돌려줍니다. 빠르지만 물리 장치에서 지워지는지는 저장소에 달렸습니다."
+      },
+      "changed": "풀 {{name}}: 지울 때 {{mode}}"
+    }
   },
   "networks": {
     "kind": "종류",

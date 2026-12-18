@@ -1682,7 +1682,7 @@ fn chap_body(args: &ChapArgs, input: &mut dyn std::io::BufRead) -> anyhow::Resul
 }
 
 #[derive(Args)]
-#[command(group(ArgGroup::new("change").required(true).multiple(true).args(["shared", "no_shared", "backups", "backup_lock_days", "chap_user", "no_chap", "iscsi_extra_portal", "no_iscsi_extra_portals"])))]
+#[command(group(ArgGroup::new("change").required(true).multiple(true).args(["shared", "no_shared", "backups", "backup_lock_days", "chap_user", "no_chap", "iscsi_extra_portal", "no_iscsi_extra_portals", "wipe_on_delete"])))]
 struct PoolSet {
     pool: String,
     /// 모든 노드가 이 경로에서 같은 파일을 보는 공유 스토리지다.
@@ -1719,6 +1719,27 @@ struct PoolSet {
     /// 추가 iSCSI 포털을 모두 뺀다.
     #[arg(long)]
     no_iscsi_extra_portals: bool,
+    /// 볼륨을 지울 때 남은 데이터를 지우는 방법(계획 127-5): none(지우지 않음), zero(0으로 덮기), discard(블록 돌려주기)
+    #[arg(long, value_enum, value_name = "MODE")]
+    wipe_on_delete: Option<WipeOnDelete>,
+}
+
+/// `--wipe-on-delete`의 값(API `wipe_on_delete`)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum WipeOnDelete {
+    None,
+    Zero,
+    Discard,
+}
+
+impl WipeOnDelete {
+    fn as_str(self) -> &'static str {
+        match self {
+            WipeOnDelete::None => "none",
+            WipeOnDelete::Zero => "zero",
+            WipeOnDelete::Discard => "discard",
+        }
+    }
 }
 
 /// `pool set`의 요청 본문(`PATCH /storage-pools/{key}`). 주지 않은 값은 보내지 않는다. CHAP 자격(비밀을 읽어야 함)은
@@ -1739,6 +1760,9 @@ fn pool_set_body(set: &PoolSet) -> Value {
     }
     if let Some(days) = set.backup_lock_days {
         body["backup_lock_days"] = json!(days);
+    }
+    if let Some(mode) = set.wipe_on_delete {
+        body["wipe_on_delete"] = json!(mode.as_str());
     }
     body
 }
@@ -1773,6 +1797,10 @@ fn pool_set_summary(set: &PoolSet) -> String {
         }
     });
     parts.extend(portals.as_deref());
+    let wipe = set
+        .wipe_on_delete
+        .map(|m| format!("wipe on delete {}", m.as_str()));
+    parts.extend(wipe.as_deref());
     parts.join(", ")
 }
 
@@ -1837,6 +1865,9 @@ struct PoolCreate {
     /// 넣을 폴더(경로 `/teamA/prod`나 id). 없으면 트리의 맨 위다(루트에 만들 권한이 없으면 400 `folder_required`).
     #[arg(long)]
     folder: Option<String>,
+    /// 볼륨을 지울 때 남은 데이터를 지우는 방법(계획 127-5): none(기본), zero(0으로 덮기), discard(블록 돌려주기)
+    #[arg(long, value_enum, value_name = "MODE")]
+    wipe_on_delete: Option<WipeOnDelete>,
 }
 
 /// `pool create`의 요청 본문. NFS·RBD·공유 LVM 풀의 `shared`는 적지 않는다(서버가 늘 공유로 둔다). CHAP 자격(비밀을 읽어야
@@ -1862,6 +1893,7 @@ fn pool_create_body(args: PoolCreate) -> Value {
         backups,
         backup_lock_days,
         folder: _,
+        wipe_on_delete,
     } = args;
     let backend = match (nfs, lvm_thin, zfs, rbd, lvm_shared) {
         (Some(n), _, _, _, _) => json!({
@@ -1897,6 +1929,9 @@ fn pool_create_body(args: PoolCreate) -> Value {
     }
     if let Some(days) = backup_lock_days {
         spec["backup_lock_days"] = json!(days);
+    }
+    if let Some(mode) = wipe_on_delete.filter(|m| *m != WipeOnDelete::None) {
+        spec["wipe_on_delete"] = json!(mode.as_str());
     }
     json!({ "name": name, "spec": spec })
 }
@@ -14904,6 +14939,20 @@ mod tests {
             json!({ "backup_lock_days": 7 })
         );
         assert!(set(&["--shared", "--confirm", "nas"]).is_err());
+        // 지울 때 지우기(계획 127-5)도 그것만 줄 수 있다.
+        assert_eq!(
+            set(&["--wipe-on-delete", "zero"]).unwrap(),
+            (
+                "nas".into(),
+                json!({ "wipe_on_delete": "zero" }),
+                "wipe on delete zero".into()
+            )
+        );
+        assert_eq!(
+            set(&["--wipe-on-delete", "none"]).unwrap().1,
+            json!({ "wipe_on_delete": "none" })
+        );
+        assert!(set(&["--wipe-on-delete", "shred"]).is_err());
     }
 
     #[test]
@@ -14933,6 +14982,16 @@ mod tests {
             json!(14)
         );
         assert!(body(&["--path", "/srv/bk", "--backup-lock-days", "14"]).is_err());
+        // 지울 때 지우기(계획 127-5): `none`(기본)은 보내지 않는다.
+        assert_eq!(
+            body(&["--lvm-thin", "vg0/tp", "--wipe-on-delete", "discard"]).unwrap()["spec"]["wipe_on_delete"],
+            json!("discard")
+        );
+        assert!(
+            body(&["--path", "/srv/bk", "--wipe-on-delete", "none"]).unwrap()["spec"]
+                .get("wipe_on_delete")
+                .is_none()
+        );
         // 끈 풀은 보내지 않는다.
         assert!(body(&["--path", "/srv/bk"]).unwrap()["spec"]["backups"].is_null());
         // 블록 풀은 백업을 담지 못한다.

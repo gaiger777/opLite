@@ -108,6 +108,7 @@ async fn orphans_on_an_unmounted_pool_are_removed_later() {
             backups: false,
             folder: None,
             backup_lock_days: None,
+            wipe_on_delete: Default::default(),
         },
     );
     env.cluster.create(&pool).await.unwrap();
@@ -215,6 +216,7 @@ async fn a_task_deleted_while_running_does_not_block_its_queue() {
             backups: false,
             folder: None,
             backup_lock_days: None,
+            wipe_on_delete: Default::default(),
         },
     );
     env.cluster.create(&pool).await.unwrap();
@@ -338,6 +340,7 @@ async fn volumes_left_active_are_deactivated() {
                 backups: false,
                 folder: None,
                 backup_lock_days: None,
+                wipe_on_delete: Default::default(),
             },
         );
         env.cluster.create(&pool).await.unwrap();
@@ -519,6 +522,7 @@ async fn a_volume_taken_up_during_the_sweep_is_not_deactivated() {
             backups: false,
             folder: None,
             backup_lock_days: None,
+            wipe_on_delete: Default::default(),
         },
     );
     env.cluster.create(&pool).await.unwrap();

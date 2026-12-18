@@ -526,6 +526,7 @@ async fn vm_paused_without_space_names_the_disk_and_volume_group() {
             backups: false,
             folder: None,
             backup_lock_days: None,
+            wipe_on_delete: Default::default(),
         },
     );
     env.cluster.create(&pool).await.unwrap();
@@ -601,6 +602,7 @@ async fn disk_io_errors_name_the_disk_and_pool_while_the_vm_runs() {
             backups: false,
             folder: None,
             backup_lock_days: None,
+            wipe_on_delete: Default::default(),
         },
     );
     env.cluster.create(&pool).await.unwrap();
@@ -1092,6 +1094,7 @@ async fn nfs_disk_on_a_node_without_nfs_powers_off() {
             backups: false,
             folder: None,
             backup_lock_days: None,
+            wipe_on_delete: Default::default(),
         },
     );
     env.cluster.create(&pool).await.unwrap();
@@ -1173,6 +1176,7 @@ async fn unavailable_pool_is_retried_without_powering_off() {
             backups: false,
             folder: None,
             backup_lock_days: None,
+            wipe_on_delete: Default::default(),
         },
     );
     env.cluster.create(&pool).await.unwrap();
@@ -1613,6 +1617,7 @@ async fn disk_vm_with(
             backups: false,
             folder: None,
             backup_lock_days: None,
+            wipe_on_delete: Default::default(),
         },
     );
     env.cluster.create(&pool).await.unwrap();

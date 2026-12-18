@@ -2574,6 +2574,7 @@ mod tests {
             backups: false,
             folder: None,
             backup_lock_days: None,
+            wipe_on_delete: Default::default(),
         };
         s.cluster
             .create(&Resource::new("nas", pool(vec![])))
@@ -2650,6 +2651,7 @@ mod tests {
                     backups: false,
                     folder: None,
                     backup_lock_days: None,
+                    wipe_on_delete: Default::default(),
                 },
             ))
             .await

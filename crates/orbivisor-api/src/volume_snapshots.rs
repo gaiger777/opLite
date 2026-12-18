@@ -147,6 +147,7 @@ pub async fn create_volume_snapshot(
             format!("volume {:?} is still being created", volume.name),
         ));
     }
+    crate::volumes::check_not_deleting(&state, &volume)?;
     let pool = find_pool(&state, &volume.spec.pool)?;
     check_snapshot_support(&pool, &volume)?;
     // 공유 LVM qcow2(계획 91-3): 그것을 아는 노드만 찍고, 스냅샷 자리를 잡을 공간이 VG에 없으면 507.

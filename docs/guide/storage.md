@@ -6,6 +6,7 @@ NFS, LVM-thin, ZFS, Ceph 자동 구성과 RBD, 공유 LVM(iSCSI). 처음 보는 
 - [스토리지 풀과 NFS](#스토리지-풀과-nfs)
 - [디스크 옮기기](#디스크-옮기기)
 - [공유 디스크(여러 VM이 함께 쓰기)](#공유-디스크여러-vm이-함께-쓰기)
+- [지울 때 데이터 지우기](#지울-때-데이터-지우기)
 - [LVM-thin 풀](#lvm-thin-풀)
 - [ZFS 풀](#zfs-풀)
 - [Ceph 자동 구성](#ceph-자동-구성)
@@ -159,6 +160,36 @@ orbivisorctl volume share data-1 --off  # 다시 VM 하나만
   `storage.allocate`와 함께 그것을 쓰는 **모든 VM**의 `vm.disk`(또는 `vm.config`)가 있어야 한다(다른 폴더·공간의 디스크를 풀 권한만으로
   열지 못하게). 옮기기·취소는 볼륨의 `storage.allocate`와 대상 풀의 `storage.allocate`.
 - 하지 않는 것: SCSI 영구 예약(PR), 쿠버네티스 CSI RWX, 암호화 공유 볼륨.
+
+## 지울 때 데이터 지우기
+
+계획 127-5. 풀마다 `wipe_on_delete`(웹: 풀 만들기·풀 서랍 › 설정 "지울 때 데이터 지우기", CLI `pool create|set --wipe-on-delete
+none|zero|discard`)를 정하면 볼륨 지우기 Task가 저장소에서 지우기 **전에** 데이터를 지운다. 기본은 `none`(전과 같음). 진행은 Task의
+"데이터 지우는 중 N%"로 보이고, 끝나면 감사 `volume.wiped`(`mode=… bytes=… duration_ms=… pool=…`, 암호화 볼륨이면 `crypto_erase=true`)를
+남긴다. 지우기에 실패하면 Task가 실패하고 볼륨은 남는다 — 까닭을 고치고(또는 모드를 바꾸고) 다시 지운다. 모든 노드가 기능
+`volume-wipe`를 알아야 `none` 밖을 받는다(섞인 판 409 `cluster_upgrading`).
+
+- **암호화 볼륨**([디스크 암호화](encryption.md))은 모드와 상관없이 LUKS 머리(키 슬롯)를 0으로 덮고 감싼 DEK가 든 볼륨 기록을 지운다
+  (암호 지우기). 가장 강한 보장이다 — 남은 블록은 키 없이는 읽을 수 없다. 다만 Raft 로그·스냅샷이 압축되기 전에는 감싼 DEK가 옛
+  기록에 남는다(KEK 없이는 풀 수 없다).
+- 볼륨 지우기, 암호화 변환 뒤의 옛 평문 볼륨, 디스크 옮기기의 원본 사본에 적용한다(원본 풀의 정책). 스토리지 마이그레이션의 원본
+  정리, 실패한 복제·가져오기 정리, 시작 때 고아 정리는 지우지 않는다(남은 일).
+- `zero`는 볼륨 크기만큼 쓰므로 큰 볼륨은 오래 걸린다(취소 없음).
+
+| 백엔드 | `zero` | `discard` | 보장하지 못하는 것 |
+|---|---|---|---|
+| dir·NFS 파일 | 쓰인 구역만 제자리에서 0으로 덮고 fsync(구멍은 그대로) | `PUNCH_HOLE`로 블록을 파일 시스템에 돌려줌(NFS는 v4.2만, v3는 실패) | CoW 파일 시스템(btrfs·XFS reflink)·저장소 쪽 스냅샷·저널에 남은 사본 |
+| LVM-thin | LV 전체를 0으로 덮음(덮은 뒤 thin pool 사용량이 90%를 넘으면 쓰기 전에 거절) | `BLKDISCARD`로 블록을 돌려줌(다른 LV가 0으로 읽는지는 thin pool의 zero 설정) | thin 스냅샷이 함께 가진 블록 |
+| 공유 LVM | 이 노드에서 배타로 켜고 LV 전체를 0으로 덮음 | `BLKDISCARD`(LUN이 모르면 실패) | SAN 쪽 스냅샷·복제 |
+| ZFS zvol | `discard`와 같음(CoW라 0을 써도 제자리를 덮지 못하고 볼륨 크기만큼 자리만 차지한다) | `BLKDISCARD`로 블록을 풂 | ZFS 스냅샷, 풀린 블록의 물리 잔존(autotrim에 따름) |
+| Ceph RBD | `discard`와 같음(노드에 RBD 장치가 없고 BlueStore는 덮어쓰기도 새 자리에 쓴다) | 데이터 객체를 지움(크기 0으로 줄이기, 모든 복제본) | RBD 스냅샷의 객체, 풀린 블록의 물리 잔존 |
+
+CoW·thin 저장소에서는 최선의 노력이다. 백업·복제본·볼륨 스냅샷·내보낸 사본은 지우지 않는다. SSD의 물리 셀까지 지웠다는 보장은 어느
+모드에도 없다(펌웨어의 마모 평준화). 그것이 필요하면 볼륨을 암호화한다.
+
+지우는 동안 볼륨은 붙이기·스냅샷·복사·옮기기·백업을 거절하고, 지운 뒤 저장소에서 지우기 바로 전에 쓰는 VM·스냅샷을 다시 본다. 정책을
+낮추기(`zero`·`discard` → `none` 등)는 루트 `cluster.admin`만 한다(풀의 `storage.config`는 올리기만). 지우기에 실패하면 감사
+`volume.wipe-failed`.
 
 ## 볼륨 스냅샷과 출처 볼륨
 

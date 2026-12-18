@@ -43,6 +43,7 @@ async fn backup_pool(env: &Env, name: &str) {
             backups: true,
             folder: None,
             backup_lock_days: None,
+            wipe_on_delete: Default::default(),
         },
     );
     env.cluster.create(&pool).await.unwrap();
@@ -1684,6 +1685,7 @@ async fn a_locked_copy_on_the_remote_outlives_its_source() {
         .unwrap();
     let spec = StoragePoolSpec {
         backup_lock_days: Some(3650),
+        wipe_on_delete: Default::default(),
         ..dr.spec.clone()
     };
     r.env

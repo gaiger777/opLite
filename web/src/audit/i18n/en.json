@@ -431,6 +431,10 @@
         "rule": "Create several VMs: placement rule {{key}} created",
         "volume": "Create several VMs: volume {{key}} created",
         "volume-delete": "Create several VMs: volume {{key}} of a VM not created deleted"
+      },
+      "volume": {
+        "wiped": "Leftover data of volume {{key}} wiped",
+        "wipe-failed": "Could not wipe the leftover data of volume {{key}}"
       }
     },
     "ui": {

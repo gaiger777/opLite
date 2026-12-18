@@ -35,6 +35,7 @@ async fn pool_and_root(env: &Env) {
             backups: false,
             folder: None,
             backup_lock_days: None,
+            wipe_on_delete: Default::default(),
         },
     );
     env.cluster.create(&pool).await.unwrap();
@@ -1022,6 +1023,7 @@ async fn block_volumes(
             backups: false,
             folder: None,
             backup_lock_days: None,
+            wipe_on_delete: Default::default(),
         };
         env.cluster
             .create(&Resource::new(*pool, spec))
@@ -1523,6 +1525,7 @@ async fn backup_fails_before_exporting_when_the_paused_vm_cannot_resume() {
         backups: true,
         folder: None,
         backup_lock_days: None,
+        wipe_on_delete: Default::default(),
     };
     env.cluster.create(&Resource::new("bk", bk)).await.unwrap();
     env.pool_ready("bk").await;

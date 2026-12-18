@@ -333,6 +333,7 @@ pub(crate) fn check_source(
         }
         CreateVolumeSource::Volume(key) => {
             let volume = lookup::<VolumeSpec>(&state.cluster, key)?;
+            check_not_deleting(state, &volume)?;
             let size = volume.spec.size_bytes;
             (volume, None, size)
         }
@@ -1070,6 +1071,33 @@ pub async fn delete_volume(
     let node = volume_node(&state, &volume)?;
     let task = create_task(&state.cluster, TaskOp::VolumeDelete, volume.id, node).await?;
     Ok((StatusCode::ACCEPTED, Json(task)))
+}
+
+/// 끝나지 않은 지우기 Task(`volume-delete`)의 대상(볼륨 id → Task id). 지우기 Task는 남은 데이터를 지우느라(계획 127-5)
+/// 오래 걸릴 수 있고 그동안 볼륨은 준비된 채이므로, 붙이기·스냅샷·복사·옮기기·복원은 이것으로 막는다.
+pub(crate) fn deleting_volumes(cluster: &Cluster) -> Result<BTreeMap<Uuid, Uuid>, ApiError> {
+    let (_, tasks) = cluster.list::<TaskSpec>()?;
+    Ok(tasks
+        .iter()
+        .filter(|t| t.spec.op == TaskOp::VolumeDelete && !t.status.state.is_finished())
+        .map(|t| (t.spec.target, t.id))
+        .collect())
+}
+
+/// 볼륨에 끝나지 않은 지우기 Task가 있으면 409 `volume_in_use`
+pub(crate) fn check_not_deleting(state: &AppState, volume: &Volume) -> Result<(), ApiError> {
+    match deleting_volumes(&state.cluster)?.get(&volume.id) {
+        Some(task) => Err(deleting_error(&volume.name, *task)),
+        None => Ok(()),
+    }
+}
+
+/// 지우는 중인 볼륨의 409 `volume_in_use`
+pub(crate) fn deleting_error(volume: &str, task: Uuid) -> ApiError {
+    ApiError::conflict(
+        "volume_in_use",
+        format!("volume {volume:?} is being deleted (task {task})"),
+    )
 }
 
 /// 스펙이 볼륨을 디스크나 CD-ROM 매체로 가리키는지(스냅샷 되돌리기가 그것으로 켠다)
