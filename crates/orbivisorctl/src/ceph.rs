@@ -14,7 +14,7 @@ use crate::output::{bytes, cell, json as print_json, table};
 
 #[derive(Subcommand)]
 pub(crate) enum CephCmd {
-    /// 노드 NODE에 Ceph 꾸러미를 apt로 설치하고 첫 모니터·매니저를 세운다. 실패하면 같은 노드로 다시 부르면 이어서
+    /// 노드 NODE에 Ceph 꾸러미를 apt(RHEL 계열은 dnf)로 설치하고 첫 모니터·매니저를 세운다. 실패하면 같은 노드로 다시 부르면 이어서
     /// 한다.
     Init {
         node: String,

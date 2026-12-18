@@ -1199,6 +1199,30 @@
         "qemu_ga": "QEMU guest agent",
         "orbivisor": "Orbivisor agent"
       },
+      "caps": {
+        "title": "What each agent can do",
+        "feature": "Feature",
+        "none": "No agent",
+        "thisVm": "(this VM)",
+        "yes": "Yes",
+        "no": "No",
+        "row": {
+          "info": "Guest info (OS, addresses, file systems)",
+          "shutdown": "Clean shutdown",
+          "freeze": "Freeze file systems for snapshots and backups",
+          "password": "Change guest password",
+          "fileRestore": "Restore backup files into the guest",
+          "hooks": "Freeze hooks (app-consistent backup)",
+          "metrics": "In-guest metrics (memory, CPU, processes)",
+          "health": "App health checks",
+          "update": "Signed updates"
+        },
+        "note": {
+          "acpi": "ACPI power button",
+          "crash": "No freeze (crash-consistent)",
+          "rhel": "Blocked by default policy on RHEL family"
+        }
+      },
       "metrics": {
         "title": "Inside the guest",
         "cpu": "CPU",

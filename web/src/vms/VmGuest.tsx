@@ -35,6 +35,7 @@ import {
   guestPasswordErrors,
   useGuest,
 } from "@/vms/guest";
+import { AgentCapabilities } from "@/vms/AgentCapabilities";
 import { PendingNote } from "@/vms/VmFirmware";
 
 /** 한 칸. `help`(한 줄)를 주면 이름 옆 ⓘ가 도움말 패널(주제 `info`)을 연다(계획 77-4). */
@@ -220,6 +221,11 @@ export function VmGuestTab({ vm }: { vm: Vm }) {
       <ToolsStatus vm={vm} write={write} />
       {data && data.state !== "answered" && <StateMessage state={data.state} />}
       {info && <GuestDetails info={info} />}
+      <AgentCapabilities
+        current={
+          info ? (info.agent_kind ?? "qemu_ga") : data?.state === "no_agent" ? "none" : undefined
+        }
+      />
       {password && <GuestPasswordDialog vm={vm} info={info} onClose={() => setPassword(false)} />}
     </section>
   );
