@@ -336,17 +336,43 @@ fn first_existing(paths: &[&str]) -> Option<String> {
         .map(|p| (*p).to_string())
 }
 
-/// Linux: MAC이 같은 장치 이름(`/sys/class/net`)
+/// Linux: MAC이 같은 장치 이름(`/sys/class/net`). VLAN·bridge·bond는 MAC을 같이 쓰므로 그중 실제 장치(`device` 링크가 있는 것)를
+/// 고르고, 그래도 둘 이상이면 고르지 않는다(엉뚱한 장치의 주소를 바꾸지 않게).
 #[cfg(target_os = "linux")]
-fn device_by_mac(mac: &str) -> Option<String> {
-    std::fs::read_dir("/sys/class/net")
-        .ok()?
+fn device_by_mac(mac: &str) -> Result<String, String> {
+    let found: Vec<(String, bool)> = std::fs::read_dir("/sys/class/net")
+        .map_err(|e| format!("/sys/class/net: {e}"))?
         .flatten()
-        .find_map(|e| {
-            let name = e.file_name().to_string_lossy().into_owned();
+        .filter_map(|e| {
             let addr = std::fs::read_to_string(e.path().join("address")).ok()?;
-            (addr.trim().eq_ignore_ascii_case(mac)).then_some(name)
+            addr.trim().eq_ignore_ascii_case(mac).then(|| {
+                (
+                    e.file_name().to_string_lossy().into_owned(),
+                    e.path().join("device").exists(),
+                )
+            })
         })
+        .collect();
+    pick_device(mac, &found)
+}
+
+/// MAC이 맞은 장치들(이름, 실제 장치인지)에서 하나를 고른다.
+#[cfg(any(target_os = "linux", test))]
+fn pick_device(mac: &str, found: &[(String, bool)]) -> Result<String, String> {
+    let physical: Vec<&String> = found.iter().filter(|(_, p)| *p).map(|(n, _)| n).collect();
+    match (found, physical.as_slice()) {
+        ([], _) => Err(format!("no network device with MAC {mac}")),
+        ([(only, _)], _) => Ok(only.clone()),
+        (_, [only]) => Ok((*only).clone()),
+        _ => Err(format!(
+            "several network devices share MAC {mac} ({}); change the address inside the guest",
+            found
+                .iter()
+                .map(|(n, _)| n.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        )),
+    }
 }
 
 /// Linux: 이 장치를 다루는 도구를 찾는다. NetworkManager는 `nmcli -g GENERAL.STATE device show`가 관리 상태(30 이상)일 때,
@@ -397,8 +423,7 @@ pub fn apply(a: &Value) -> Result<Value, CmdError> {
 
 #[cfg(target_os = "linux")]
 fn apply_os(req: &Request) -> Result<Value, CmdError> {
-    let dev = device_by_mac(&req.mac)
-        .ok_or_else(|| CmdError::generic(format!("no network device with MAC {}", req.mac)))?;
+    let dev = device_by_mac(&req.mac).map_err(CmdError::generic)?;
     let plan = plan_linux(&dev, req, &linux_tools(&dev)).map_err(CmdError::generic)?;
     for step in &plan.steps {
         run(step).map_err(CmdError::generic)?;
@@ -562,5 +587,23 @@ mod tests {
         );
         assert_eq!(p.method, "ipconfig");
         assert_eq!(p.steps[1][1], "/renew");
+    }
+
+    #[test]
+    fn pick_device_prefers_the_one_real_device_and_refuses_ambiguity() {
+        let m = "52:54:00:00:00:01";
+        let d = |n: &str, p: bool| (n.to_string(), p);
+        assert!(pick_device(m, &[]).is_err());
+        assert_eq!(pick_device(m, &[d("eth0", true)]).unwrap(), "eth0");
+        // bridge·VLAN이 MAC을 같이 써도 실제 장치를 고른다
+        assert_eq!(
+            pick_device(m, &[d("br0", false), d("eth0", true), d("eth0.100", false)]).unwrap(),
+            "eth0"
+        );
+        // 실제 장치가 하나뿐인 VM에 가상 장치 하나만 맞으면 그것(드라이버 없는 장치)
+        assert_eq!(pick_device(m, &[d("bond0", false)]).unwrap(), "bond0");
+        // 가릴 수 없으면 고르지 않는다
+        assert!(pick_device(m, &[d("br0", false), d("eth0.100", false)]).is_err());
+        assert!(pick_device(m, &[d("eth0", true), d("eth1", true)]).is_err());
     }
 }

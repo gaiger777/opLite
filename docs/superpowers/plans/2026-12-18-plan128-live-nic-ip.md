@@ -132,4 +132,14 @@ IPAM·서브넷에서 서버가 정한다. 감사 `vm nic apply VM nicN via … 
 | S6 | 권한·감사 | `guest-apply`는 `vm.config`(authz 표, 읽기 사용자 403 시험), 감사 `vm nic apply … via … 방법`. 주소 바꾸기 감사에 `old … allowed for 30 min`, 끝내기는 시스템 감사 `vm.ip-transition.end`(까닭) |
 | S7 | 섞인 판 | `live-nic-ip`가 없으면 전환을 만들지 않으므로(409 `vm_running`) 옛 노드가 `deny_unknown_fields`로 NIC를 못 푸는 일이 없다. `guest-apply`는 409 `cluster_upgrading`(upgrade 시험) |
 | S8 | 에이전트 정적 주소(`ip` 길)가 장치의 다른 전역 IPv4를 지움 | 받아들임 — `vm.config`(게스트 설정과 같은 무게)이고 이번 켜짐에만. guest-tools 문서에 "지금만"으로 적음 |
+| S9 | 같은 MAC 장치가 여럿(본딩·VLAN)일 때 첫 것을 고름 | **고침**: `pick_device`가 실제 장치(`/sys/class/net/X/device`) 하나를 고르고, 여럿이면 거절(시험 `pick_device_prefers_the_one_real_device_and_refuses_ambiguity`) |
+
+알려진 한계(낮음, 문서로 둠):
+
+- 어느 노드가 `live-nic-ip`를 알리지 않으면 키퍼가 멈춰 전환 칸이 30분을 넘어 남는다(포트 보안·OVN은 시각을 보므로 30분 뒤 옛 주소를
+  막는다). 옛 판으로 되돌리기 전에는 전환이 모두 끝나기를 기다린다 — 옛 노드는 `deny_unknown_fields`로 칸이 남은 NIC를 풀지 못한다.
+- 전환을 끝낼 때 IPAM 반납과 방화벽 갱신 사이에 몇 초 틈이 있다(옛 주소를 잠깐 더 받을 뿐, 다른 VM이 잡아도 그쪽 포트 보안이 먼저다).
+- 게스트가 거절한 까닭(`Refused`)을 409 본문에 길이 제한 없이 싣는다(게스트 에이전트가 이미 stderr 512바이트로 자름).
+- `dhclient` 길은 두 단계에 60초까지 걸릴 수 있어 호스트 시한 45초(`NET_APPLY_TIMEOUT`)보다 길다 — 시한이 지나면 호스트는 실패로 알리고
+  게스트에서는 끝까지 돈다.
 

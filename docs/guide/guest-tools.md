@@ -142,6 +142,9 @@ CD가 없으면 VM에 `/usr/share/orbivisor/guest-tools/orbivisor-guest-tools-<�
 
   "지금만"인 것은 게스트를 다시 켜면 게스트 설정(cloud-init이면 새 주소)을 따른다. 기본으로 열려 있고, 막으려면 `deny =
   ["orbivisor-net-apply"]`. 막으면 `guest-info`가 `enabled: false`로 알리고 호스트는 콘솔 안내로 돌아간다.
+  주의: 고정 주소 적용은 그 NIC의 IPv4 주소를 **통째로 바꾼다** — 게스트가 손으로 더 올린 주소(VIP 등)도 지워진다. 그런 게스트는
+  `orbivisor-net-apply`를 막고 게스트 안에서 바꾼다. 같은 MAC의 장치가 여럿이면(본딩·VLAN 하위 장치) 실제 장치(`/sys/class/net/<이름>/device`가
+  있는 것) 하나만 고르고, 그래도 여럿이면 거절한다.
 - **qemu-ga로 "에이전트로 적용"**: `orbivisor-net-apply`가 없는 에이전트(qemu-ga, 옛 Orbivisor 에이전트)에는 `guest-exec`가 열려 있을 때만
   정해진 명령을 보낸다(기본 정책은 열지 않는다 — 기본을 넓히지 않는다). 게스트 관리자가 고르면 연다 — qemu-ga는 `/etc/sysconfig/qemu-ga`의
   `--allow-rpcs`(RHEL·Rocky)나 `--block-rpcs`에서 `guest-exec`·`guest-exec-status`를, 옛 Orbivisor 에이전트면 `allow_exec`에 프로그램을:
