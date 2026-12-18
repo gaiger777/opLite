@@ -9,6 +9,8 @@
 //!   `tool_result` 메시지 끝에 [`LIMIT_NOTE`]를 붙이고 `tool_choice: none`으로 한 번 더 부른다.
 //! - 공급자에게 가는 글(질문·맥락·도구 결과)은 기록에 들어가기 **전에** 가리고, 사용자에게 가는 글(답·진행 요약)은 가명을
 //!   풀어 보낸다. 답의 인용 `[e7]`은 흐름에서 검사해 없는 근거 id를 지운다([`Citations`]).
+//! - OpenAI 호환(로컬 모델, 계획 125-4): 맥락에 "도구부터" 줄을 넣고, 도구 없이 근거 없는 답이면 그 글을 버리고 한 번만
+//!   [`GROUNDING_NUDGE`]를 붙여 다시 부르며, 도구를 부르며 쓴 글은 답에서 버린다.
 
 use crate::ai::Locked;
 use std::sync::Arc;
@@ -24,7 +26,7 @@ use super::client::{
     ToolChoice, ToolDef,
 };
 use super::mcp_client;
-use super::prompt::{EXTERNAL_PROMPT, LIMIT_NOTE, SYSTEM_PROMPT, user_text};
+use super::prompt::{EXTERNAL_PROMPT, GROUNDING_NUDGE, LIMIT_NOTE, SYSTEM_PROMPT, user_text};
 use super::redact::{StreamRestorer, mask_secrets, truncate_chars};
 use super::service::{AiService, Conversation, ConversationProposals, is_admin};
 use super::store;
@@ -396,6 +398,21 @@ fn tool_defs(settings: &AiAssistantSpec) -> Vec<ToolDef> {
         .collect()
 }
 
+/// 이번 호출에만 마지막 user 메시지 끝에 [`GROUNDING_NUDGE`]를 붙인다(API 기록에는 남기지 않는다).
+fn with_nudge(messages: &mut [Value]) {
+    let Some(last) = messages.last_mut() else {
+        return;
+    };
+    match &mut last["content"] {
+        Value::String(text) => {
+            text.push_str("\n\n");
+            text.push_str(GROUNDING_NUDGE);
+        }
+        Value::Array(blocks) => blocks.push(json!({ "type": "text", "text": GROUNDING_NUDGE })),
+        _ => {}
+    }
+}
+
 /// 도구 호출 하나의 `tool_result` 블록
 fn tool_result(id: &str, content: &str, is_error: bool) -> Value {
     let mut block = json!({ "type": "tool_result", "tool_use_id": id, "content": content });
@@ -720,6 +737,8 @@ pub async fn run(
     let n = input.turn;
     let settings = &input.settings;
     let rules = &settings.redaction;
+    // OpenAI 호환(로컬 모델)에만 쓰는 대책(계획 125-4): 맥락의 "도구부터" 줄, 근거 없는 답에 한 번 다시 묻기, 도구 앞 글 버리기
+    let local = settings.provider == orbivisor_types::ai::AiProvider::OpenaiCompatible;
     turn.emit(AiEvent::TurnStart { turn: n });
     turn.emit(AiEvent::User {
         text: input.question.clone(),
@@ -755,6 +774,7 @@ pub async fn run(
             input.context.as_ref(),
             &notes,
             &input.question,
+            local,
         )
     };
     conversation.save_pseudonyms();
@@ -789,16 +809,22 @@ pub async fn run(
     };
     let turn_bytes = AtomicU64::new(0);
     let mut choice = ToolChoice::Auto;
+    // 도구 없이 근거 없는 답을 낸 OpenAI 호환 모델에 한 번 다시 묻기(계획 125-4): 다음 호출에만 붙이는 알림
+    let mut nudge = false;
+    let mut nudged = false;
     let mut fallback_noticed = false;
     let mut full_noticed = false;
     loop {
-        let request = ModelRequest {
+        let mut request = ModelRequest {
             system: system.clone(),
             tools: tools.clone(),
             tool_choice: choice,
             messages: conversation.history(),
             ..ModelRequest::new(settings)
         };
+        if std::mem::take(&mut nudge) {
+            with_nudge(&mut request.messages);
+        }
         let request_bytes;
         match client.wire_body(&request) {
             Ok(body) => {
@@ -872,6 +898,33 @@ pub async fn run(
             return turn.end("refusal", false);
         }
         stream.finish();
+        // OpenAI 호환(로컬 모델)이 도구를 하나도 부르지 않고 근거 없는 답을 냈다: 지어낸 답일 때가 많다(실험실 계획
+        // 125-4 — 없는 VM 수·예시의 NODE_5). 받은 글을 버리고 한 번만 "도구로 확인하라"는 알림을 붙여 다시 부른다.
+        // 같은(가린) 기록을 다시 보내고, 호출·예산 한도 안에서만.
+        if local
+            && response.stop_reason == StopReason::EndTurn
+            && !nudged
+            && !tools.is_empty()
+            && turn.report.tools == 0
+            && !turn.proposed
+            && stream.citations.kept == 0
+            && turn.report.calls < settings.limits.max_calls
+        {
+            stream.reset("the answer used no cluster data; asking the model to check first");
+            turn.emit(AiEvent::Usage {
+                usage: response.usage.clone(),
+            });
+            nudge = true;
+            nudged = true;
+            continue;
+        }
+        // OpenAI 호환 모델이 도구를 부르며 쓴 글("I'll check …", 때로 지어낸 값)은 답이 아니다: 화면에서 버리고 기록에도
+        // 남기지 않는다(계획 125-4).
+        let narration =
+            local && response.stop_reason == StopReason::ToolUse && !response.text().is_empty();
+        if narration {
+            stream.reset("notes written before tool calls are not part of the answer");
+        }
         let (kept, removed, fallback_seen) = (
             stream.citations.kept,
             stream.citations.removed,
@@ -910,7 +963,11 @@ pub async fn run(
                         "error",
                     );
                 }
-                conversation.push_message(n, scrubbed(response.assistant_message()));
+                let mut message = scrubbed(response.assistant_message());
+                if narration && let Some(blocks) = message["content"].as_array_mut() {
+                    blocks.retain(|b| b["type"] != "text");
+                }
+                conversation.push_message(n, message);
                 let Some(mut blocks) = turn.run_tools(&calls, &turn_bytes).await else {
                     return turn.fail(
                         "ai_session_ended",

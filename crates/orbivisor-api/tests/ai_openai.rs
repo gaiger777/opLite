@@ -117,6 +117,10 @@ async fn a_local_model_answers_through_tools() {
     assert_eq!(first["messages"][0]["role"], "system");
     assert_eq!(first["messages"][1]["role"], "user");
     assert!(first.get("thinking").is_none() && first.get("output_config").is_none());
+    // 계획 125-4: 답 언어와 "도구부터" 줄을 맥락에 넣는다.
+    let asked = first["messages"][1]["content"].as_str().unwrap();
+    assert!(asked.contains("answer language: Korean\n"), "{asked}");
+    assert!(asked.contains("call the tools to look up"), "{asked}");
     let tools: Vec<&str> = first["tools"]
         .as_array()
         .unwrap()
@@ -138,6 +142,125 @@ async fn a_local_model_answers_through_tools() {
     let (status, sent) = admin.get(&format!("/ai/conversations/{id}/sent")).await;
     assert_eq!(status, StatusCode::OK, "{sent}");
     assert!(sent.to_string().contains("stream_options"), "{sent}");
+}
+
+/// `stream_reset` 규칙대로 이은 답 글(마지막 `usage` 뒤의 글을 버린다)
+fn answer(events: &[Value]) -> String {
+    let (mut text, mut pending) = (String::new(), String::new());
+    for e in events {
+        match e["type"].as_str().unwrap() {
+            "text" => pending.push_str(e["text"].as_str().unwrap()),
+            "usage" => text.push_str(&std::mem::take(&mut pending)),
+            "notice" if e["code"] == "stream_reset" => pending.clear(),
+            _ => {}
+        }
+    }
+    text + &pending
+}
+
+fn last_user(request: &Value) -> String {
+    let messages = request["messages"].as_array().unwrap();
+    messages
+        .iter()
+        .rev()
+        .find(|m| m["role"] == "user")
+        .map(|m| m["content"].to_string())
+        .unwrap()
+}
+
+/// 계획 125-4: 로컬 모델이 도구 없이 근거 없는 답을 내면 그 글을 버리고 한 번만 "도구로 확인하라"고 다시 묻는다. 알림은
+/// 그 호출에만 붙고 API 기록에는 남지 않으며, 버린 답도 남지 않는다. 다시 물어도 도구가 없으면 그 답을 낸다(한 번뿐).
+#[tokio::test]
+async fn a_local_model_that_skips_the_tools_is_asked_once_more() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    let fake = FakeOpenAi::start().await;
+    let (status, view) = admin
+        .put("/ai/settings", local(&fake, json!({})), None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+
+    fake.push(Reply::text("VM은 12대입니다."));
+    fake.push(Reply::tools(&[("call_1", "cluster_overview", json!({}))]));
+    fake.push(Reply::text("VM은 없습니다."));
+    let (status, got) = admin
+        .post("/ai/conversations", json!({ "question": "VM 몇 대야?" }))
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{got}");
+    let id = got["id"].as_str().unwrap().to_string();
+    let view = finished(&admin, &id).await;
+    let got = events(&view);
+    assert_eq!(answer(&got), "VM은 없습니다.", "{got:?}");
+    assert!(
+        got.iter()
+            .any(|e| e["type"] == "notice" && e["code"] == "stream_reset")
+    );
+    let requests = fake.requests();
+    assert_eq!(requests.len(), 3);
+    assert!(!last_user(&requests[0].body).contains("called no tool"));
+    assert!(last_user(&requests[1].body).contains("called no tool"));
+    // 다시 묻는 호출도 같은(가린) 기록을 보낸다 — 알림 글만 더해진다.
+    assert_eq!(
+        requests[0].body["messages"][0],
+        requests[1].body["messages"][0]
+    );
+    let third = requests[2].body.to_string();
+    assert!(
+        !third.contains("called no tool") && !third.contains("12대"),
+        "{third}"
+    );
+
+    // 다음 질문: 다시 물어도 도구 없이 답하면 그 답을 낸다(한 번뿐 — 호출 둘).
+    fake.push(Reply::text("모릅니다."));
+    fake.push(Reply::text("여전히 모릅니다."));
+    let (status, got) = admin
+        .post(
+            &format!("/ai/conversations/{id}/messages"),
+            json!({ "text": "고마워" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{got}");
+    let view = finished(&admin, &id).await;
+    let turn: Vec<Value> = events(&view)
+        .into_iter()
+        .skip_while(|e| e["type"] != "turn_start" || e["turn"] != 2)
+        .collect();
+    assert_eq!(answer(&turn), "여전히 모릅니다.", "{turn:?}");
+    assert!(
+        turn.iter()
+            .any(|e| e["type"] == "notice" && e["code"] == "no_evidence")
+    );
+    assert_eq!(fake.requests().len(), 5);
+}
+
+/// 계획 125-4: 로컬 모델이 도구를 부르며 쓴 글("I'll check …" — 때로 지어낸 값)은 답이 아니다: 화면·기록에서 버린다.
+#[tokio::test]
+async fn notes_before_tool_calls_are_not_the_answer() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    let fake = FakeOpenAi::start().await;
+    let (status, view) = admin
+        .put("/ai/settings", local(&fake, json!({})), None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    let Reply::Stream(mut chunks) = Reply::tools(&[("call_1", "cluster_overview", json!({}))])
+    else {
+        unreachable!()
+    };
+    chunks[0]["choices"][0]["delta"]["content"] = json!("I'll check. NODE_5 has 128 GB.");
+    fake.push(Reply::Stream(chunks));
+    fake.push(Reply::text("VM은 없습니다 [e1]."));
+    let (status, got) = admin
+        .post("/ai/conversations", json!({ "question": "VM 몇 대야?" }))
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{got}");
+    let view = finished(&admin, got["id"].as_str().unwrap()).await;
+    let events = events(&view);
+    assert_eq!(answer(&events), "VM은 없습니다 [e1].", "{events:?}");
+    let requests = fake.requests();
+    assert_eq!(requests.len(), 2);
+    let second = requests[1].body.to_string();
+    assert!(!second.contains("NODE_5"), "{second}");
 }
 
 fn assert_error(got: &(StatusCode, Value), status: StatusCode, code: &str) {
