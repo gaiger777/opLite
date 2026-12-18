@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 
 use super::node::{AccelKind, GpuIsolation, GpuVendor, NodeGpuConfig, NodeGpus};
-use super::pool::{GpuMode, GpuPool, owner};
+use super::pool::{GpuMode, GpuPool, owner_on};
 
 /// 점검 줄의 상태
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -104,7 +104,7 @@ pub fn gpu_check(
         .iter()
         .map(|d| {
             let pool = (!config.exclude.contains(&d.address))
-                .then(|| owner(pools, node, groups, d))
+                .then(|| owner_on(pools, node, groups, gpus, d))
                 .flatten();
             (d, pool)
         })
@@ -242,6 +242,12 @@ pub fn gpu_check(
                     }
                 }
             },
+            // 계획 126: AMD MxGPU·Intel SR-IOV(VF 하나 = vGPU 하나)와 Intel GVT-g(mdev, 옛 길)
+            GpuMode::Vgpu
+                if matches!(d.vendor, GpuVendor::Amd | GpuVendor::Intel) && d.kind.is_gpu() =>
+            {
+                share_line(name, d)
+            }
             GpuMode::Vgpu | GpuMode::Mig if d.vendor != GpuVendor::Nvidia => (
                 CheckState::Fail,
                 format!(
@@ -294,6 +300,21 @@ pub fn gpu_check(
             },
         };
         push(a, state, detail, fix);
+        // Intel VF 시간 조각이 "제한 없음"이면 한 VM이 GPU를 오래 쥘 수 있다(계획 126 보안).
+        if pool.spec.mode == GpuMode::Vgpu
+            && let Some(s) = d.vf_schedule
+            && s.exec_quantum_ms == 0
+        {
+            push(
+                &format!("{a} time slice"),
+                CheckState::Warn,
+                "VFs have no time-slice limit (exec_quantum_ms 0 = unlimited); one VM can hold the GPU \
+                 and slow the others — the xe driver sets 16 ms on its own when it provisions VFs \
+                 automatically"
+                    .to_string(),
+                None,
+            );
+        }
         // MIG 배치가 이 모델에서 될 수 있는지(계획 95 — MIG 안내서 표가 있는 모델만)
         if pool.spec.mode == GpuMode::Mig
             && let Some(problem) = super::known_model(&d.vendor_id, &d.device_id)
@@ -309,6 +330,32 @@ pub fn gpu_check(
     }
     for (address, want) in &config.vfs {
         let item = format!("{address} vfs");
+        let share_pool = gpus.device(address).and_then(|d| {
+            owner_on(pools, node, groups, gpus, d)
+                .filter(|p| p.spec.mode == GpuMode::Vgpu && d.vendor != GpuVendor::Nvidia)
+        });
+        if let Some(p) = share_pool {
+            push(
+                &item,
+                CheckState::Warn,
+                format!(
+                    "the VF count of this GPU follows the vGPU profile of vgpu gpu pool {}; the node ignores this setting",
+                    p.name
+                ),
+                Some(format!("orbivisorctl node gpu set {node} --no-vfs")),
+            );
+            continue;
+        }
+        if gpus.device(address).and_then(|d| d.driver.as_deref()) == Some("gim") {
+            push(
+                &item,
+                CheckState::Fail,
+                "AMD GIM sets the VF count (module parameter vf_num, or amd-smi partitions on MI300X/MI350), not sriov_numvfs"
+                    .into(),
+                Some(format!("orbivisorctl node gpu set {node} --no-vfs")),
+            );
+            continue;
+        }
         let (state, detail) = match gpus.device(address).map(|d| d.vfs) {
             None => (CheckState::Fail, "no such GPU on this node".to_string()),
             Some(None) => (CheckState::Fail, "the device has no SR-IOV".to_string()),
@@ -338,6 +385,85 @@ pub fn gpu_check(
         }
     }
     out
+}
+
+/// AMD 호스트에서 amdgpu를 막는 커널 인자(AMD MxGPU 호스트 설정 안내 — GIM이 PF를 가져야 함)
+pub const FIX_AMDGPU_BLACKLIST: &str = "grubby --update-kernel=ALL --args=\"modprobe.blacklist=amdgpu\" && reboot  # then install AMD GIM (github.com/amd/MxGPU-Virtualization)";
+/// Intel GVT-g(옛 길): i915 인자와 kvmgt 모듈
+pub const FIX_GVT: &str = "grubby --update-kernel=ALL --args=\"i915.enable_gvt=1\" && echo kvmgt > /etc/modules-load.d/kvmgt.conf && reboot";
+
+/// vgpu 풀의 AMD·Intel 장치 줄(계획 126): 몫 형식(SR-IOV) 또는 GVT-g mdev 형식이 있으면 ok, 없으면 드라이버마다 까닭과 고칠 명령
+fn share_line(pool: &str, d: &super::node::GpuDevice) -> (CheckState, String, Option<String>) {
+    let share: Vec<&str> = d
+        .vgpu_types
+        .iter()
+        .filter(|t| t.vfs.is_some())
+        .map(|t| t.name.as_str())
+        .collect();
+    let vfs = d.vfs.unwrap_or_default();
+    if !share.is_empty() {
+        let label = match d.driver.as_deref() {
+            Some("gim") => "AMD MxGPU (gim, VF count set by GIM)",
+            Some("xe") => "Intel SR-IOV (xe)",
+            _ => "Intel SR-IOV (i915)",
+        };
+        return (
+            CheckState::Ok,
+            format!(
+                "vgpu gpu pool {pool}, {label}, {} of {} VFs enabled, profiles {}",
+                vfs.enabled,
+                vfs.total,
+                share.join(", ")
+            ),
+            None,
+        );
+    }
+    let mdev = d.vgpu_types.iter().filter(|t| !t.mig_backed()).count();
+    if mdev > 0 {
+        return (
+            CheckState::Ok,
+            format!("vgpu gpu pool {pool}, Intel GVT-g (legacy), {mdev} vGPU types"),
+            None,
+        );
+    }
+    let driver = d.driver.as_deref().unwrap_or("no driver");
+    match (d.vendor, driver) {
+        (GpuVendor::Amd, "gim") => (
+            CheckState::Fail,
+            "AMD GIM has enabled no VFs on this GPU; set vf_num (or the amd-smi partition) while no VM uses it"
+                .to_string(),
+            None,
+        ),
+        (GpuVendor::Amd, _) => (
+            CheckState::Fail,
+            format!(
+                "bound to {driver}; AMD MxGPU needs the AMD GIM host driver on the PF (amdgpu blacklisted on the host)"
+            ),
+            Some(FIX_AMDGPU_BLACKLIST.to_string()),
+        ),
+        (_, "xe") => (
+            CheckState::Fail,
+            "the xe driver allows no VFs on this GPU (sriov_totalvfs is 0): xe.max_vfs is 0, or this GPU or kernel has no SR-IOV PF mode"
+                .to_string(),
+            Some("grubby --update-kernel=ALL --args=\"xe.max_vfs=16\" && reboot".to_string()),
+        ),
+        (_, _) if d.vfs.is_some() => (
+            CheckState::Fail,
+            format!(
+                "bound to {driver}; upstream i915 has no SR-IOV PF — use the xe driver (or Intel's i915 backports with i915.max_vfs)"
+            ),
+            Some(format!(
+                "grubby --update-kernel=ALL --args=\"modprobe.blacklist=i915 xe.force_probe={}\" && reboot",
+                d.device_id
+            )),
+        ),
+        (_, _) => (
+            CheckState::Fail,
+            "offers no vGPU types: Intel GVT-g (legacy, Broadwell to Comet Lake iGPUs) needs i915.enable_gvt=1 and the kvmgt module"
+                .to_string(),
+            Some(FIX_GVT.to_string()),
+        ),
+    }
 }
 
 /// 점검 글의 장치 이름
@@ -722,5 +848,124 @@ mod tests {
             lines.iter().all(|l| !l.item.starts_with("nvidia")),
             "{lines:#?}"
         );
+    }
+
+    /// 계획 126: AMD·Intel vgpu 풀의 장치 줄 — 몫 형식이 있으면 ok, 드라이버마다 까닭과 고칠 명령, 시간 조각 경고, 노드 설정 VF 수
+    #[test]
+    fn amd_and_intel_vgpu_lines() {
+        use crate::gpu::node::VfSchedule;
+        use crate::gpu::share::{ShareDriver, share_types};
+        let none = BTreeSet::new();
+        let intel = |driver: &str, total: u16, enabled: u16| {
+            let mut d = device("0000:4d:00.0", "56c0");
+            d.vendor_id = "8086".into();
+            d.vendor = GpuVendor::Intel;
+            d.driver = Some(driver.into());
+            d.vfs = Some(SriovVfs { total, enabled });
+            d
+        };
+        let vgpu = |vendor: &str| {
+            let mut p = pool("flex", GpuMode::Vgpu, "56c0");
+            p.spec.select.as_mut().unwrap().vendor_id = vendor.into();
+            p.spec.select.as_mut().unwrap().device_ids = vec![];
+            p
+        };
+        let run = |d: GpuDevice, cfg: &NodeGpuConfig, vendor: &str| {
+            let node = ready_node(vec![d], &[]);
+            lines_from(
+                &gpu_check("n1", &none, &node, cfg, &[&vgpu(vendor)]),
+                "0000:4d",
+            )
+        };
+        let cfg = NodeGpuConfig::default();
+        let mut xe = intel("xe", 8, 2);
+        xe.vgpu_types = share_types(&xe, ShareDriver::Xe);
+        xe.vf_schedule = Some(VfSchedule {
+            exec_quantum_ms: 16,
+            preempt_timeout_us: 16000,
+        });
+        assert_eq!(
+            run(xe.clone(), &cfg, "8086"),
+            [line(
+                "0000:4d:00.0",
+                CheckState::Ok,
+                "vgpu gpu pool flex, Intel SR-IOV (xe), 2 of 8 VFs enabled, profiles FLEX170-1, FLEX170-2, FLEX170-4, FLEX170-8",
+                None
+            )]
+        );
+        xe.vf_schedule = Some(VfSchedule::default());
+        let lines = run(xe.clone(), &cfg, "8086");
+        assert_eq!(lines[1].item, "0000:4d:00.0 time slice");
+        assert_eq!(lines[1].state, CheckState::Warn);
+        // 노드 설정 VF 수는 풀이 이긴다
+        let vfs_cfg = NodeGpuConfig {
+            vfs: [("0000:4d:00.0".to_string(), 4)].into(),
+            ..Default::default()
+        };
+        let node = ready_node(vec![xe.clone()], &[]);
+        let all = gpu_check("n1", &none, &node, &vfs_cfg, &[&vgpu("8086")]);
+        let vfs_line = all.iter().find(|l| l.item == "0000:4d:00.0 vfs").unwrap();
+        assert_eq!(vfs_line.state, CheckState::Warn);
+        assert_eq!(
+            vfs_line.fix.as_deref(),
+            Some("orbivisorctl node gpu set n1 --no-vfs")
+        );
+        // xe가 VF를 막음, 위 i915, GVT-g 없는 내장 GPU
+        let lines = run(intel("xe", 0, 0), &cfg, "8086");
+        assert_eq!(lines[0].state, CheckState::Fail);
+        assert!(lines[0].fix.as_deref().unwrap().contains("xe.max_vfs="));
+        let lines = run(intel("i915", 31, 0), &cfg, "8086");
+        assert!(lines[0].detail.contains("upstream i915 has no SR-IOV PF"));
+        assert!(
+            lines[0]
+                .fix
+                .as_deref()
+                .unwrap()
+                .contains("xe.force_probe=56c0")
+        );
+        let mut igpu = intel("i915", 0, 0);
+        igpu.vfs = None;
+        assert_eq!(
+            run(igpu.clone(), &cfg, "8086")[0].fix.as_deref(),
+            Some(FIX_GVT)
+        );
+        igpu.vgpu_types = vec![crate::gpu::node::VgpuType {
+            id: "i915-GVTg_V5_4".into(),
+            name: "GVTg_V5_4".into(),
+            framebuffer_mib: 512,
+            max_instances: 4,
+            mig_profile: None,
+            vfs: None,
+        }];
+        assert_eq!(
+            run(igpu, &cfg, "8086")[0].detail,
+            "vgpu gpu pool flex, Intel GVT-g (legacy), 1 vGPU types"
+        );
+        // AMD: amdgpu면 GIM 안내, gim이면 켜진 VF 수
+        let mut mi = device("0000:4d:00.0", "74a1");
+        mi.vendor_id = "1002".into();
+        mi.vendor = GpuVendor::Amd;
+        mi.driver = Some("amdgpu".into());
+        mi.vfs = Some(SriovVfs {
+            total: 8,
+            enabled: 0,
+        });
+        let lines = run(mi.clone(), &cfg, "1002");
+        assert_eq!(lines[0].fix.as_deref(), Some(FIX_AMDGPU_BLACKLIST));
+        mi.driver = Some("gim".into());
+        mi.vfs = Some(SriovVfs {
+            total: 8,
+            enabled: 8,
+        });
+        mi.vgpu_types = share_types(&mi, ShareDriver::Gim);
+        assert_eq!(
+            run(mi.clone(), &cfg, "1002")[0].detail,
+            "vgpu gpu pool flex, AMD MxGPU (gim, VF count set by GIM), 8 of 8 VFs enabled, profiles MI300X-8"
+        );
+        // GIM PF의 노드 설정 VF 수는 실패(풀 밖이어도)
+        let node = ready_node(vec![mi], &[]);
+        let all = gpu_check("n1", &none, &node, &vfs_cfg, &[]);
+        let vfs_line = all.iter().find(|l| l.item == "0000:4d:00.0 vfs").unwrap();
+        assert_eq!(vfs_line.state, CheckState::Fail);
     }
 }

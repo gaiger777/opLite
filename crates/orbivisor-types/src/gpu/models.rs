@@ -19,6 +19,9 @@ pub struct KnownModel {
     pub mig: &'static [(&'static str, u8)],
     /// HGX Blackwell(B200·B300 SXM): NVSwitch가 PCI에 보이지 않고 Fabric Manager와 NVLSM이 NVLink를 맞춘다.
     pub nvlink5_hgx: bool,
+    /// AMD MxGPU·Intel SR-IOV vGPU(계획 126): 몫 형식 이름의 앞말(`FLEX170` → `FLEX170-4`)과 장치 메모리(GiB, 0이면 모름 —
+    /// framebuffer를 VF 수로 나눌 때). 없으면 앞말은 `INTEL-E20B`처럼 제조사와 장치 id다.
+    pub share: Option<(&'static str, u64)>,
 }
 
 /// MIG GPU 하나의 계산 조각 수(A100·H100·H200·B200·B300 모두 7)
@@ -86,6 +89,25 @@ const fn m(
         name,
         mig,
         nvlink5_hgx: false,
+        share: None,
+    }
+}
+
+/// SR-IOV vGPU를 내는 AMD·Intel 모델(계획 126): 이름, 몫 형식 앞말, 메모리 GiB(0 = 모름)
+const fn sr(
+    vendor_id: &'static str,
+    device_id: &'static str,
+    name: &'static str,
+    prefix: &'static str,
+    memory_gib: u64,
+) -> KnownModel {
+    KnownModel {
+        vendor_id,
+        device_id,
+        name,
+        mig: &[],
+        nvlink5_hgx: false,
+        share: Some((prefix, memory_gib)),
     }
 }
 
@@ -100,23 +122,30 @@ const fn hgx5(
         name,
         mig,
         nvlink5_hgx: true,
+        share: None,
     }
 }
 
 /// 알려진 모델(제조사·장치 id 순)
 pub const KNOWN_MODELS: &[KnownModel] = &[
-    // AMD Instinct(MI210·MI250은 클래스 0x0380, MI300 이후는 0x1200 — 모두 GPU로 본다)
+    // AMD Instinct(MI210·MI250은 클래스 0x0380, MI300 이후는 0x1200 — 모두 GPU로 본다). MxGPU(GIM) 지원 모델(AMD Instinct
+    // virtualization 문서 — MI210·MI300X·MI325X·MI350X·MI355X·MI350P·Radeon PRO V710)은 몫 형식 앞말과 메모리를 단다(계획 126).
     m("1002", "7408", "AMD Instinct MI250X", &[]),
     m("1002", "740c", "AMD Instinct MI250X/MI250", &[]),
-    m("1002", "740f", "AMD Instinct MI210", &[]),
+    sr("1002", "740f", "AMD Instinct MI210", "MI210", 64),
+    sr("1002", "7460", "AMD Radeon PRO V710", "V710", 28),
+    m("1002", "7461", "AMD Radeon PRO V710 VF", &[]),
     m("1002", "74a0", "AMD Instinct MI300A", &[]),
-    m("1002", "74a1", "AMD Instinct MI300X", &[]),
-    m("1002", "74a2", "AMD Instinct MI308X", &[]),
-    m("1002", "74a5", "AMD Instinct MI325X", &[]),
+    sr("1002", "74a1", "AMD Instinct MI300X", "MI300X", 192),
+    sr("1002", "74a2", "AMD Instinct MI308X", "MI308X", 0),
+    sr("1002", "74a5", "AMD Instinct MI325X", "MI325X", 256),
     m("1002", "74b5", "AMD Instinct MI300X VF", &[]),
     m("1002", "74b9", "AMD Instinct MI325X VF", &[]),
-    m("1002", "75a0", "AMD Instinct MI350X", &[]),
-    m("1002", "75a3", "AMD Instinct MI355X", &[]),
+    sr("1002", "75a0", "AMD Instinct MI350X", "MI350X", 288),
+    sr("1002", "75a3", "AMD Instinct MI355X", "MI355X", 288),
+    sr("1002", "75a8", "AMD Instinct MI350P", "MI350P", 0),
+    m("1002", "75b0", "AMD Instinct MI350X VF", &[]),
+    m("1002", "75b3", "AMD Instinct MI355X VF", &[]),
     // NVIDIA Ampere
     m("10de", "20b0", "NVIDIA A100 SXM4 40GB", MIG_A100_40GB),
     m("10de", "20b1", "NVIDIA A100 PCIe 40GB", MIG_A100_40GB),
@@ -172,6 +201,54 @@ pub const KNOWN_MODELS: &[KnownModel] = &[
     m("1eff", "2130", "Rebellions RBLN-CR13", &[]),
     m("1eff", "2230", "Rebellions RBLN-CR23", &[]),
     // Huawei Ascend는 pci.ids에 없어 이름이 없다(클래스 0x1200으로 NPU로 찾음).
+    // Intel 데이터센터·워크스테이션 GPU(계획 126 — 이름 pci.ids, id 커널 `include/drm/intel/pciids.h` ATS-M·PVC·BMG):
+    // Flex(ATS-M)·Max(PVC)는 Intel i915 backports, Battlemage는 커널 xe가 SR-IOV PF다.
+    sr(
+        "8086",
+        "0bd5",
+        "Intel Data Center GPU Max 1550",
+        "MAX1550",
+        128,
+    ),
+    sr(
+        "8086",
+        "0bd6",
+        "Intel Data Center GPU Max 1550",
+        "MAX1550",
+        128,
+    ),
+    sr(
+        "8086",
+        "0bda",
+        "Intel Data Center GPU Max 1100",
+        "MAX1100",
+        48,
+    ),
+    sr(
+        "8086",
+        "56c0",
+        "Intel Data Center GPU Flex 170",
+        "FLEX170",
+        16,
+    ),
+    sr(
+        "8086",
+        "56c1",
+        "Intel Data Center GPU Flex 140",
+        "FLEX140",
+        6,
+    ),
+    sr(
+        "8086",
+        "56c2",
+        "Intel Data Center GPU Flex 170V",
+        "FLEX170V",
+        16,
+    ),
+    sr("8086", "e211", "Intel Arc Pro B60", "B60", 24),
+    sr("8086", "e212", "Intel Arc Pro B50", "B50", 16),
+    sr("8086", "e222", "Intel Arc Pro B65", "B65", 0),
+    sr("8086", "e223", "Intel Arc Pro B70", "B70", 0),
 ];
 
 /// PCI vendor·device id(16진 소문자)의 알려진 모델

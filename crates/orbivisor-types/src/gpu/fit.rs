@@ -17,7 +17,7 @@ use uuid::Uuid;
 
 use super::Strictness;
 use super::node::{GpuDevice, GpuIsolation, NodeGpus};
-use super::pool::{GpuMode, GpuPool, owner};
+use super::pool::{GpuMode, GpuPool, owner_on};
 use super::request::{GpuAssignment, GpuRequest, MigSlot, VgpuSlot};
 
 /// 자리를 셀 노드
@@ -143,7 +143,7 @@ pub fn gpu_fits(
         .devices
         .iter()
         .filter(|d| !host.exclude.contains(&d.address))
-        .filter_map(|d| owner(pools, host.name, host.groups, d).map(|p| (d, p)))
+        .filter_map(|d| owner_on(pools, host.name, host.groups, host.gpus, d).map(|p| (d, p)))
         .collect();
     devices.sort_by(|a, b| a.0.address.cmp(&b.0.address));
     let mut picks = Vec::new();
@@ -491,6 +491,7 @@ mod tests {
                     framebuffer_mib: 4096,
                     max_instances: 12,
                     mig_profile: None,
+                    vfs: None,
                 },
                 VgpuType {
                     id: "nvidia-1157".into(),
@@ -498,6 +499,7 @@ mod tests {
                     framebuffer_mib: 12288,
                     max_instances: 4,
                     mig_profile: None,
+                    vfs: None,
                 },
             ],
             ..dev(address, "26b9")
@@ -535,6 +537,7 @@ mod tests {
                 framebuffer_mib: 20480,
                 max_instances: 1,
                 mig_profile: Some("2g.20gb".into()),
+                vfs: None,
             }],
             ..dev(address, "20b5")
         }

@@ -61,7 +61,7 @@ pub(crate) enum GpuPoolCmd {
 pub(crate) enum ModeArg {
     /// 장치를 통째로(vfio-pci). 프로필이 없다.
     Passthrough,
-    /// 시분할 NVIDIA vGPU(형식 이름 `L40S-4Q`)
+    /// 시분할 vGPU: NVIDIA 형식(`L40S-4Q`), AMD MxGPU·Intel SR-IOV는 GPU를 VF N개로 나눈 몫(`FLEX170-4`·`MI300X-8`)
     Vgpu,
     /// MIG 인스턴스 위의 vGPU(형식 이름 `A100-3-20C`, `--mig-layout`이 필요)
     Mig,

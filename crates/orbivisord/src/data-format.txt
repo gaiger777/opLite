@@ -384,3 +384,5 @@
 1 eaab192de35f189c2f2538ef068c94cc48107a1e6680277d460a7367ebff6a42
 # 계획 125-3: 보기 AiDisclosure mcp_servers(비면 빠짐, 저장하지 않음) → 같은 번호
 1 8f6882dadbf5859ddda0a8fb4a9a5f474a3cbfb575c715269e97ff2831fa7e37
+# 계획 126: GPU 장치 vgpu_types[].vfs(AMD·Intel SR-IOV 몫 형식의 VF 수)·vf_schedule(Intel VF 시간 조각) — 없으면 안 씀(NVIDIA·GPU 없는 노드 바이트 그대로), 노드 상태 안의 칸이고 앞 판은 모르는 칸을 버림(몫 형식을 알리지 않는 앞 판 노드에는 자리가 없을 뿐) → 같은 번호
+1 0ed93b7f2a87cbafea5eae29f0be7f22a307fa4cb0a36fc87cc596e0244e636d

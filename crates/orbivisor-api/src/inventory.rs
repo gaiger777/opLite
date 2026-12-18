@@ -191,6 +191,8 @@ fn node_gpu_text(gpus: Option<&orbivisor_types::gpu::NodeGpus>) -> Option<String
                 break;
             }
         }
+        // Intel `Data Center GPU Flex 170` → `Flex 170`(웹 `shortModel`과 같음)
+        let model = model.strip_prefix("Data Center GPU ").unwrap_or(model);
         let short = model
             .split_whitespace()
             .take(2)
@@ -215,7 +217,11 @@ fn node_gpu_text(gpus: Option<&orbivisor_types::gpu::NodeGpus>) -> Option<String
         .any(|d| d.mig.as_ref().is_some_and(|m| m.enabled))
     {
         parts.push("MIG".into());
-    } else if gpus.nvidia.as_ref().is_some_and(|n| n.vgpu_manager) {
+    } else if gpus.nvidia.as_ref().is_some_and(|n| n.vgpu_manager)
+        || devices.iter().any(|d| {
+            d.vendor != orbivisor_types::gpu::GpuVendor::Nvidia && !d.vgpu_types.is_empty()
+        })
+    {
         parts.push("vGPU".into());
     }
     Some(parts.join(" · "))
