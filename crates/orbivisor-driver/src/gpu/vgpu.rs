@@ -119,6 +119,53 @@ pub fn clear_vf(root: &Path, vf: &str) -> io::Result<Vec<SysWrite>> {
     Ok(log)
 }
 
+/// SR-IOV PF의 VF 주소(`virtfn0`, `virtfn1` … 차례 — 계획 126). 없으면 빈 목록.
+pub fn virtfns(root: &Path, pf: &str) -> Vec<String> {
+    let dir = root.join(dev(pf));
+    let mut out: Vec<(u32, String)> = super::discover::names(&dir)
+        .into_iter()
+        .filter_map(|n| {
+            let i = n.strip_prefix("virtfn")?.parse().ok()?;
+            Some((i, link_name(&dir.join(&n))?))
+        })
+        .collect();
+    out.sort();
+    out.into_iter().map(|(_, a)| a).collect()
+}
+
+/// PF의 켜진 VF 수(`sriov_numvfs`, 못 읽으면 0)
+pub fn numvfs(root: &Path, pf: &str) -> u16 {
+    read(&root.join(dev(pf)).join("sriov_numvfs"))
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(0)
+}
+
+/// AMD·Intel SR-IOV vGPU(계획 126): PF의 VF 수를 `count`로. 새 VF를 호스트 드라이버(xe·amdgpu)가 잡지 않게
+/// `sriov_drivers_autoprobe`에 0을 먼저 쓰고(이미 0이면 쓰지 않음), `sriov_numvfs`는 0을 거쳐 바꾼다([`super::set_numvfs`]).
+/// 드라이버(xe·i915 backports)가 새 VF에 메모리·문맥·시간 조각을 똑같이 나눠 준다(자동 배정). 쓰는 VF가 없는지는 부르는 쪽이 본다.
+pub fn set_share_vfs(root: &Path, pf: &str, count: u16) -> io::Result<Vec<SysWrite>> {
+    let mut log = Vec::new();
+    let autoprobe = format!("{}/sriov_drivers_autoprobe", dev(pf));
+    if read(&root.join(&autoprobe)).is_some_and(|v| v != "0") {
+        write(root, autoprobe, "0", &mut log)?;
+    }
+    log.extend(super::set_numvfs(root, pf, count)?);
+    Ok(log)
+}
+
+/// VF를 vfio 드라이버에 묶는다. `vfio-pci`나 그 변형(`amd-vfio-pci` 따위)이면 그대로 둔다.
+pub fn bind_vf(root: &Path, vf: &str) -> io::Result<Vec<SysWrite>> {
+    if link_name(&root.join(dev(vf)).join("driver")).is_some_and(|d| d.ends_with("vfio-pci")) {
+        return Ok(Vec::new());
+    }
+    super::bind_vfio(root, vf, &[])
+}
+
+/// 장치에 IOMMU 그룹이 있다(`iommu_group` 링크).
+pub fn has_iommu_group(root: &Path, address: &str) -> bool {
+    link_name(&root.join(dev(address)).join("iommu_group")).is_some()
+}
+
 /// 장치가 `vfio-pci`에 묶였다.
 pub fn on_vfio(root: &Path, address: &str) -> bool {
     link_name(&root.join(dev(address)).join("driver")).as_deref() == Some("vfio-pci")

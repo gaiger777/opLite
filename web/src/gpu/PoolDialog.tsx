@@ -53,6 +53,9 @@ interface Draft {
 const deviceKey = (d: { node: string; address: string }) => `${d.node}/${d.address}`;
 
 /** 셀렉터의 모델 키(장치 id가 하나일 때만 — 여럿이면 고르기 없이 그대로 둔다) */
+/** VF 몫 vGPU를 내는 제조사(AMD MxGPU·Intel SR-IOV, 계획 126) */
+const SHARE_VENDORS = ["1002", "8086"];
+
 function modelKey(spec: GpuPoolSpec): string {
   const s = spec.select;
   return s && s.device_ids?.length === 1 ? `${s.vendor_id}:${s.device_ids[0]}` : "";
@@ -485,6 +488,11 @@ export function PoolDialog({
         <fieldset className="flex min-w-0 flex-col gap-2">
           <legend className="text-sm font-medium">{t("gpu.form.vgpuTypes")}</legend>
           <p className="text-xs text-muted-foreground">{t("gpu.form.vgpuTypesHint")}</p>
+          {draft.mode === "vgpu" && model && SHARE_VENDORS.includes(model.vendorId) && (
+            <p className="text-xs text-muted-foreground">
+              {t(model.vendorId === "1002" ? "gpu.form.shareHintAmd" : "gpu.form.shareHintIntel")}
+            </p>
+          )}
           {types.length === 0 ? (
             <p className="text-sm text-muted-foreground">{t("gpu.form.noTypes")}</p>
           ) : (

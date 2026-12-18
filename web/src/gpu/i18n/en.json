@@ -26,7 +26,7 @@
     },
     "modeHint": {
       "passthrough": "A VM gets a whole GPU (or an SR-IOV VF) bound to vfio-pci.",
-      "vgpu": "VMs share a GPU through NVIDIA vGPU types. Needs the NVIDIA vGPU manager.",
+      "vgpu": "VMs share a GPU. NVIDIA uses vGPU types (needs the vGPU manager); AMD and Intel split the GPU into SR-IOV VFs (MxGPU, SR-IOV).",
       "mig": "The GPU is split into MIG instances; VMs get MIG-backed vGPU types."
     },
     "table": {
@@ -80,6 +80,8 @@
       "allNodes": "All nodes",
       "vgpuTypes": "Allowed vGPU types",
       "vgpuTypesHint": "None checked allows every type the nodes offer.",
+      "shareHintIntel": "A type is how many VFs the GPU is split into (FLEX170-4 = four: each VM gets 1/4 of the memory and a time slice). The node sets the VF count when the GPU is free.",
+      "shareHintAmd": "A type is the VF count GIM enabled (MI300X-8 = eight: each VM gets 1/8 of the memory). Change it with the node's GIM settings (vf_num, amd-smi partitions).",
       "noTypes": "The nodes report no types for this model.",
       "layout": "MIG layout per GPU",
       "layoutHint": "MIG profiles separated by commas, for example 3g.40gb, 2g.20gb, 2g.20gb.",

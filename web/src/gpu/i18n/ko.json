@@ -26,7 +26,7 @@
     },
     "modeHint": {
       "passthrough": "VM이 vfio-pci에 묶인 GPU 하나(또는 SR-IOV VF)를 통째로 받습니다.",
-      "vgpu": "VM들이 NVIDIA vGPU 형식으로 GPU를 나눠 씁니다. NVIDIA vGPU 관리자가 있어야 합니다.",
+      "vgpu": "VM들이 GPU 하나를 나눠 씁니다. NVIDIA는 vGPU 형식(vGPU 관리자 필요), AMD·Intel은 GPU를 VF 여럿으로 나눈 몫(MxGPU·SR-IOV)입니다.",
       "mig": "GPU를 MIG 인스턴스로 쪼개고 VM은 MIG 바탕 vGPU 형식을 받습니다."
     },
     "table": {
@@ -80,6 +80,8 @@
       "allNodes": "모든 노드",
       "vgpuTypes": "허용할 vGPU 형식",
       "vgpuTypesHint": "하나도 고르지 않으면 노드가 보이는 모든 형식을 허용합니다.",
+      "shareHintIntel": "형식은 GPU를 몇 VF로 나눌지입니다(FLEX170-4 = 넷으로 — VM마다 메모리 1/4과 시간 몫). 노드가 GPU가 비었을 때 VF 수를 형식에 맞춥니다.",
+      "shareHintAmd": "형식은 GIM이 켠 VF 수입니다(MI300X-8 = 여덟으로 — VM마다 메모리 1/8). VF 수는 노드의 GIM 설정(vf_num·amd-smi 분할)으로 바꿉니다.",
       "noTypes": "노드가 이 모델의 형식을 알리지 않았습니다.",
       "layout": "GPU마다 MIG 배치",
       "layoutHint": "MIG 프로필을 쉼표로 나눠 적습니다. 예: 3g.40gb, 2g.20gb, 2g.20gb",

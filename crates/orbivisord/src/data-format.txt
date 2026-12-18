@@ -386,7 +386,9 @@
 1 8f6882dadbf5859ddda0a8fb4a9a5f474a3cbfb575c715269e97ff2831fa7e37
 # 계획 130-2: TaskOp ceph-osd-remove·ceph-osd-replace·ceph-mon-remove·ceph-mgr-remove(기능 ceph-lifecycle로 막음) → 같은 번호
 1 307222425ebc936e4ea1a25ddff653589735bb02599d12196ec4ab13ded54e8c
+# 계획 126: GPU 장치 vgpu_types[].vfs(AMD·Intel SR-IOV 몫 형식의 VF 수)·vf_schedule(Intel VF 시간 조각) — 없으면 안 씀(NVIDIA·GPU 없는 노드 바이트 그대로), 노드 상태 안의 칸이고 앞 판은 모르는 칸을 버림(몫 형식을 알리지 않는 앞 판 노드에는 자리가 없을 뿐) → 같은 번호
+1 0ce2f5d52a50e3f0c99afad0f97d1d446f9efd84ca1d28e40738fd6d176fbf5c
 # 계획 127-5: StoragePoolSpec wipe_on_delete(none이면 빠짐 — 기능 volume-wipe로 막음)·PoolPatch wipe_on_delete → 같은 번호
 1 75f35ed5571201775a893dd44c0eebc479d7ab103b363e0f9931be0cb7ee81a8
-# 계획 127-5와 130-2를 합침 → 같은 번호
-1 aed0aa7c82516802a43006ed9e6efce3fdb9f24599d12daf664219e40728dc40
+# 계획 127-5와 126·130-2를 합침 → 같은 번호
+1 30982a351efb49c10c7f1f88274b3deccee4006ed10189b4e1e1fd911f38acb1

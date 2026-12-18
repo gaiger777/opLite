@@ -43,7 +43,7 @@ it("groups found devices by PCI id with their types and MIG profiles", () => {
       // VF는 세지 않는다
       count: 1,
       nodes: ["node-b"],
-      vgpuTypes: ["L40S-12Q", "L40S-4Q"],
+      vgpuTypes: ["L40S-4Q", "L40S-12Q"],
       migTypes: [],
       migProfiles: [],
       mig: false,
