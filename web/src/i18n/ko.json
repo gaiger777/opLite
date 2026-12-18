@@ -3734,7 +3734,8 @@
         "unparsable": "읽을 수 없는 줄",
         "restarted": "사슬 새로 시작",
         "truncated": "끝부분 잘림",
-        "anchor_mismatch": "대조 기준과 다름"
+        "anchor_mismatch": "대조 기준과 다름",
+        "not_a_file": "보통 파일 아님"
       }
     }
   },

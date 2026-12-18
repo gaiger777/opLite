@@ -592,9 +592,10 @@ async fn the_anchor_is_written_and_a_broken_chain_is_marked() {
         written.checked_at > 0 && written.broken.is_none(),
         "{written:?}"
     );
+    let head = env.state.audit.head().unwrap();
     assert_eq!(
-        Some((written.seq, written.hash.clone())),
-        env.state.audit.head()
+        (written.seq, &written.hash, written.oldest_seq),
+        (head.seq, &head.hash, Some(1))
     );
 
     // 로그 꼬리를 잘라 내면 다음 확인이 닻보다 짧다고 적는다.
@@ -602,13 +603,21 @@ async fn the_anchor_is_written_and_a_broken_chain_is_marked() {
     let text = std::fs::read_to_string(&file).unwrap();
     let kept: String = text.lines().take(2).map(|l| format!("{l}\n")).collect();
     std::fs::write(&file, kept).unwrap();
-    sync_once(&env.state, &mut AnchorState::default(), wait).await;
+    let mut after = AnchorState::default();
+    sync_once(&env.state, &mut after, wait).await;
     let marked = status().audit.unwrap();
-    let why = marked.broken.unwrap();
+    let why = marked.broken.clone().unwrap();
     assert!(why.contains("was anchored"), "{why}");
+    // 닻은 뒤로 가지 않는다(기준 줄을 그대로 둔다).
+    assert_eq!((marked.seq, &marked.hash), (written.seq, &written.hash));
     let broken = entry(&env, "audit.chain-broken", 0).await;
     assert_eq!(broken.detail.as_deref(), Some(why.as_str()));
     assert_eq!(broken.target, target("nodes", "node1"));
+    // 다음 확인에서도(새 머리로 닻을 덮어써 저절로 풀리지 않고) 깨진 채다.
+    sync_once(&env.state, &mut after, std::time::Duration::ZERO).await;
+    let still = status().audit.unwrap();
+    assert!(still.broken.is_some(), "{still:?}");
+    assert_eq!((still.seq, &still.hash), (written.seq, &written.hash));
 
     // 옛 노드가 섞이면 닻을 쓰지 않는다.
     env.without_feature(orbivisor_types::node::AUDIT_CHAIN)

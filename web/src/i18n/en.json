@@ -3734,7 +3734,8 @@
         "unparsable": "Unreadable line",
         "restarted": "Chain restarted",
         "truncated": "End cut off",
-        "anchor_mismatch": "Differs from reference"
+        "anchor_mismatch": "Differs from reference",
+        "not_a_file": "Not a regular file"
       }
     }
   },

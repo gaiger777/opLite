@@ -350,6 +350,7 @@ impl Services {
         self.gpu_status.shutdown().await;
         self.host_trust.shutdown().await;
         self.keys.shutdown().await;
+        // 감사 로그를 닫은 뒤(위)에 마지막 사슬 머리를 닻으로 남긴다(계획 127-1).
         self.audit_anchor.shutdown().await;
         self.power.shutdown().await;
         self.pdu.shutdown().await;

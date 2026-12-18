@@ -2444,6 +2444,7 @@ mod tests {
             audit: Some(crate::audit_chain::AuditAnchor {
                 seq: 9,
                 hash: "ab".into(),
+                oldest_seq: Some(4),
                 at: 1,
                 checked_at: 2,
                 broken: None,
@@ -2453,7 +2454,7 @@ mod tests {
         let json = serde_json::to_value(&status).unwrap();
         assert_eq!(
             json["audit"],
-            serde_json::json!({"seq": 9, "hash": "ab", "at": 1, "checked_at": 2})
+            serde_json::json!({"seq": 9, "hash": "ab", "oldest_seq": 4, "at": 1, "checked_at": 2})
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
     }

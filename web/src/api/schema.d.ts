@@ -10550,6 +10550,12 @@ export interface components {
             hash: string;
             /**
              * Format: int64
+             * @description 그때 남은 가장 오래된 사슬 줄의 `seq`(회전으로 바뀐다). 이보다 뒤에서 시작하는 로그는 앞 줄이 지워진 것이다
+             *     (닻 뒤에 회전했으면 빼고). 옛 닻에는 없다.
+             */
+            oldest_seq?: number;
+            /**
+             * Format: int64
              * @description 디스크에 쓴(fsync한) 마지막 줄의 `seq`
              */
             seq: number;
@@ -11891,7 +11897,7 @@ export interface components {
          * @description 사슬 문제의 종류
          * @enum {string}
          */
-        ChainProblemKind: "modified" | "missing" | "reordered" | "inserted" | "unparsable" | "restarted" | "truncated" | "anchor_mismatch";
+        ChainProblemKind: "modified" | "missing" | "reordered" | "inserted" | "unparsable" | "restarted" | "truncated" | "anchor_mismatch" | "not_a_file";
         ChallengeKind: {
             /** @enum {string} */
             kind: "http01";

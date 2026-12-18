@@ -1,6 +1,7 @@
 //! 감사 로그 해시 사슬의 닻(계획 127-1): 모든 노드에서 돌며 1분마다 자기 사슬 머리(`seq`·해시)를 Raft 노드 상태
 //! `audit`에 쓴다(바뀌었을 때만). 켤 때와 1시간마다 자기 로그 전체를 확인하고(지난 닻과도 견줌) 깨졌으면 `broken`에 까닭을
-//! 적고 `audit.chain-broken` 항목을 남긴다 — 리더의 경보 조건 `audit_chain_broken`이 그것을 본다. 닻은 다른 노드에도 남으므로
+//! 적고 `audit.chain-broken` 항목을 남긴다 — 리더의 경보 조건 `audit_chain_broken`이 그것을 본다. 닻은 뒤로 가지 않고
+//! 깨진 동안 기준을 바꾸지 않는다. 끌 때(감사 로그를 닫은 뒤) 마지막 머리를 한 번 더 쓴다. 닻은 다른 노드에도 남으므로
 //! 이 노드의 root가 로그를 통째로 다시 써도 어긋난다. 모든 노드가 `audit-chain`을 알릴 때만 쓴다(옛 리더가 노드 상태를 다시
 //! 쓰며 칸을 버리지 않게).
 
@@ -58,23 +59,43 @@ impl AuditAnchorKeeper {
             let mut anchor = AnchorState::default();
             loop {
                 tokio::select! {
-                    _ = &mut rx => return,
+                    _ = &mut rx => break,
                     _ = interval.tick() => {}
                 }
                 sync_once(&state, &mut anchor, config.check_every).await;
+            }
+            // 감사 로그를 닫은 뒤(member가 먼저 닫는다) 마지막 머리를 닻으로 남긴다 — 꺼져 있는 동안 꼬리를 잘라도 다음에 켤 때
+            // 닻과 어긋난다.
+            let last = sync(&state, &mut anchor, None);
+            if tokio::time::timeout(FINAL_WRITE_TIMEOUT, last)
+                .await
+                .is_err()
+            {
+                tracing::debug!("cannot write the last audit chain anchor in time");
             }
         });
         Self { shutdown, task }
     }
 
+    /// 돌기를 멈추고 마지막 닻을 쓴다. 감사 로그를 닫은 뒤에 부른다.
     pub async fn shutdown(self) {
         let _ = self.shutdown.send(());
         let _ = self.task.await;
     }
 }
 
+/// 끌 때 마지막 닻을 쓰는 데 기다리는 최대 시간
+const FINAL_WRITE_TIMEOUT: Duration = Duration::from_secs(5);
+/// 닻 쓰기가 리비전이 어긋나 다시 시도하는 최대 수
+const WRITE_ATTEMPTS: usize = 5;
+
 /// 한 회차(시험이 직접 부른다): 확인할 때가 되었으면 지난 닻과 견주어 확인하고, 사슬 머리·확인 결과가 바뀌었으면 쓴다.
 pub async fn sync_once(state: &AppState, s: &mut AnchorState, check_every: Duration) {
+    sync(state, s, Some(check_every)).await;
+}
+
+/// `check_every`가 없으면 확인하지 않고 닻만 쓴다(끌 때).
+async fn sync(state: &AppState, s: &mut AnchorState, check_every: Option<Duration>) {
     if !state.audit.is_enabled() {
         return;
     }
@@ -88,7 +109,14 @@ pub async fn sync_once(state: &AppState, s: &mut AnchorState, check_every: Durat
         return;
     };
     let stored = me.status.audit.clone();
-    if s.last_check.is_none_or(|t| t.elapsed() >= check_every) {
+    let head = state.audit.head();
+    // 로그 머리가 닻보다 뒤다(꼬리를 잘라 냄 — 켤 때 흔히 본다): 확인 때를 기다리지 않는다.
+    let behind = stored
+        .as_ref()
+        .is_some_and(|a| head.as_ref().is_none_or(|h| h.seq < a.seq));
+    if let Some(every) = check_every
+        && (s.last_check.is_none_or(|t| t.elapsed() >= every) || (behind && s.broken.is_none()))
+    {
         s.last_check = Some(Instant::now());
         match state.audit.verify(stored.as_ref()).await {
             Some(Ok(report)) => {
@@ -115,21 +143,31 @@ pub async fn sync_once(state: &AppState, s: &mut AnchorState, check_every: Durat
             None => return,
         }
     }
-    let Some((seq, hash)) = state.audit.head() else {
+    let Some(head) = head else {
         return;
     };
-    let same_head = stored
-        .as_ref()
-        .is_some_and(|a| a.seq == seq && a.hash == hash);
-    let next = AuditAnchor {
-        at: match &stored {
-            Some(a) if same_head => a.at,
-            _ => now_ms(),
+    // 깨진 동안이나 로그 머리가 닻보다 뒤면 닻의 기준(줄·가장 오래된 줄)을 그대로 둔다: 닻을 덮어써 깨짐이 저절로 풀리거나
+    // 닻이 뒤로 가지 않게. 깨짐은 그 기준과 견준 확인이 다시 맞을 때(예: 회전으로 그 줄이 지워짐) 풀린다.
+    let next = match stored
+        .clone()
+        .filter(|a| s.broken.is_some() || head.seq < a.seq)
+    {
+        Some(kept) => AuditAnchor {
+            checked_at: s.checked_at,
+            broken: s.broken.clone(),
+            ..kept
         },
-        seq,
-        hash,
-        checked_at: s.checked_at,
-        broken: s.broken.clone(),
+        None => AuditAnchor {
+            at: match &stored {
+                Some(a) if a.seq == head.seq && a.hash == head.hash => a.at,
+                _ => now_ms(),
+            },
+            seq: head.seq,
+            hash: head.hash,
+            oldest_seq: Some(head.oldest),
+            checked_at: s.checked_at,
+            broken: s.broken.clone(),
+        },
     };
     if stored.as_ref() == Some(&next) {
         return;
@@ -139,8 +177,9 @@ pub async fn sync_once(state: &AppState, s: &mut AnchorState, check_every: Durat
     }
 }
 
+/// 리비전이 어긋나면 [`WRITE_ATTEMPTS`]번까지 다시 읽어 쓴다(그래도 안 되면 다음 회차에).
 async fn write_anchor(state: &AppState, anchor: AuditAnchor) -> Result<(), ClusterError> {
-    loop {
+    for _ in 0..WRITE_ATTEMPTS {
         let Some(node) = state.cluster.get::<NodeSpec>(state.node)? else {
             return Ok(());
         };
@@ -159,4 +198,8 @@ async fn write_anchor(state: &AppState, anchor: AuditAnchor) -> Result<(), Clust
             Err(e) => return Err(e),
         }
     }
+    tracing::debug!(
+        "the node status kept changing; the audit chain anchor waits for the next round"
+    );
+    Ok(())
 }

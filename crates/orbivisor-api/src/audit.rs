@@ -98,12 +98,22 @@ struct Inner {
     unauthenticated: Arc<std::sync::Mutex<Unauthenticated>>,
     /// 쓰기 스레드가 끝난 뒤의 기록을 이미 경고했다.
     stopped: std::sync::atomic::AtomicBool,
-    /// 디스크에 쓰고 fsync한 마지막 사슬 줄(`seq`, 해시) — 노드가 닻으로 Raft에 쓴다.
+    /// 디스크에 쓰고 fsync한 마지막 사슬 줄 — 노드가 닻으로 Raft에 쓴다.
     head: Head,
+    /// 사슬 확인은 한 번에 하나만(모든 파일을 읽으므로 API·노드 사이 RPC·닻이 겹쳐 디스크를 붙잡지 않게)
+    verifying: tokio::sync::Mutex<()>,
 }
 
-/// 디스크에 쓰고 fsync한 마지막 사슬 줄
-type Head = Arc<Mutex<Option<(u64, String)>>>;
+/// 디스크에 쓰고 fsync한 마지막 사슬 줄과 그때 남은 가장 오래된 사슬 줄
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChainHead {
+    pub seq: u64,
+    pub hash: String,
+    /// 남은 파일의 첫 사슬 줄 `seq`(쓰기 스레드가 회전 때 센다 — 바깥에서 파일을 고쳐도 바뀌지 않는다)
+    pub oldest: u64,
+}
+
+type Head = Arc<Mutex<Option<ChainHead>>>;
 
 enum Msg {
     Entry(Box<AuditEntry>),
@@ -159,20 +169,23 @@ impl AuditLog {
                 unauthenticated,
                 stopped: Default::default(),
                 head,
+                verifying: Default::default(),
             }),
         })
     }
 
-    /// 디스크에 쓰고 fsync한 마지막 사슬 줄(`seq`, 해시). 꺼져 있거나 아직 없으면 None
-    pub fn head(&self) -> Option<(u64, String)> {
+    /// 디스크에 쓰고 fsync한 마지막 사슬 줄. 꺼져 있거나 아직 없으면 None
+    pub fn head(&self) -> Option<ChainHead> {
         self.inner.as_ref()?.head.lock().unwrap().clone()
     }
 
     /// 이 노드의 감사 로그 해시 사슬을 확인한다(계획 127-1). `anchor`가 있으면 로그가 그 줄을 같은 해시로 담는지도 본다.
-    /// 읽는 사이에 회전하면 줄이 빠져 보일 수 있어, 문제가 있으면 한 번 더 읽어 그 결과를 돌려준다. 꺼져 있으면 None
+    /// 읽는 사이에 회전하면 줄이 빠져 보일 수 있어, 문제가 있으면 한 번 더 읽어 그 결과를 돌려준다. 한 번에 하나만 확인하고
+    /// 뒤에 온 것은 앞 것이 끝나기를 기다린다. 꺼져 있으면 None
     pub async fn verify(&self, anchor: Option<&AuditAnchor>) -> Option<io::Result<ChainReport>> {
         let inner = self.inner.as_ref()?;
-        let anchor = anchor.map(|a| (a.seq, a.hash.clone()));
+        let _one = inner.verifying.lock().await;
+        let anchor = anchor.map(audit_chain::ChainAnchor::from);
         let mut report = None;
         for attempt in 0..2 {
             if attempt > 0 {
@@ -1370,8 +1383,10 @@ struct Writer {
     /// 마지막으로 쓴 사슬 줄의 `seq`와 해시(새 사슬이면 0과 빈 문자열)
     seq: u64,
     prev: String,
+    /// 남은 파일의 첫 사슬 줄 `seq`(열 때와 회전 때 센다). 아직 사슬 줄이 없으면 None
+    oldest: Option<u64>,
     /// 썼지만 아직 fsync하지 않은 마지막 줄. `sync`가 `head`로 옮긴다.
-    pending: Option<(u64, String)>,
+    pending: Option<ChainHead>,
     head: Head,
 }
 
@@ -1387,23 +1402,21 @@ impl Writer {
             dirty: false,
             seq: 0,
             prev: String::new(),
+            oldest: None,
             pending: None,
             head: Arc::default(),
         };
         // `max_files`를 줄였으면 남은 오래된 파일(`audit.log.N`, N ≥ max_files)을 지운다.
-        let prefix = format!("{FILE_NAME}.");
         for item in std::fs::read_dir(&config.dir)? {
             let name = item?.file_name();
-            let n = name
-                .to_str()
-                .and_then(|n| n.strip_prefix(&prefix))
-                .and_then(|n| n.parse::<usize>().ok());
+            let n = name.to_str().and_then(audit_chain::log_file_number);
             if let Some(n) = n.filter(|n| *n >= writer.max_files) {
                 remove(&file_path(&config.dir, n))?;
             }
         }
         writer.cut_torn_tail()?;
         writer.reopen()?;
+        writer.count_oldest();
         writer.resume()?;
         Ok(writer)
     }
@@ -1438,21 +1451,38 @@ impl Writer {
         file.set_len(keep)
     }
 
+    /// 남은 파일의 첫 사슬 줄을 센다(열 때와 회전 뒤).
+    fn count_oldest(&mut self) {
+        let files = audit_chain::log_files(&self.dir).unwrap_or_default();
+        self.oldest = audit_chain::first_chained_seq(&files);
+    }
+
     /// 마지막 사슬 줄(가장 새 비지 않은 파일의 마지막 줄)에서 `seq`·해시를 이어받는다. 없거나 해시 없는 옛 줄(업그레이드 전)이면
-    /// 새 사슬을 `audit.chain-started` 항목으로 시작한다.
+    /// 새 사슬을 `audit.chain-started` 항목으로 시작한다. 회전한 파일 자리의 보통 파일이 아닌 것(심볼릭 링크 등)이나 읽지
+    /// 못하는 파일은 경고하고 건너뛴다(켜기를 막지 않는다 — 확인이 문제로 알린다).
     fn resume(&mut self) -> io::Result<()> {
         let mut last = None;
         for n in 0..self.max_files {
-            let mut file = match OpenOptions::new()
-                .read(true)
-                .custom_flags(libc::O_NOFOLLOW)
-                .open(file_path(&self.dir, n))
-            {
-                Ok(f) => f,
-                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
-                Err(e) => return Err(e),
+            let path = file_path(&self.dir, n);
+            let mut file = match audit_chain::open_log(&path) {
+                Ok(audit_chain::LogFile::File(f)) => f,
+                Ok(audit_chain::LogFile::Missing) => continue,
+                Ok(audit_chain::LogFile::NotAFile) => {
+                    tracing::warn!(path = %path.display(), "skipping an audit log file that is not a regular file");
+                    continue;
+                }
+                Err(e) => {
+                    tracing::warn!(path = %path.display(), error = %e, "cannot read an audit log file");
+                    continue;
+                }
             };
-            let (_, tail) = read_tail(&mut file)?;
+            let tail = match read_tail(&mut file) {
+                Ok((_, tail)) => tail,
+                Err(e) => {
+                    tracing::warn!(path = %path.display(), error = %e, "cannot read an audit log file");
+                    continue;
+                }
+            };
             if let Some(line) = tail
                 .split(|b| *b == b'\n')
                 .rev()
@@ -1466,7 +1496,8 @@ impl Writer {
             Some(ChainLine::Chained { seq, hash, .. }) => {
                 self.seq = seq;
                 self.prev = hash.clone();
-                *self.head.lock().unwrap() = Some((seq, hash));
+                let oldest = *self.oldest.get_or_insert(seq);
+                *self.head.lock().unwrap() = Some(ChainHead { seq, hash, oldest });
                 return Ok(());
             }
             None => "new audit chain (empty log)",
@@ -1500,21 +1531,22 @@ impl Writer {
         Ok(())
     }
 
-    /// 사슬 칸을 넣어 한 줄을 덧붙인다. tracing(`opl_audit` — journald·rsyslog로 나감)에도 같은 줄을 내보내 바깥 사본이
-    /// 그대로 증거가 된다. 실패하면 경고만 남기고 사슬을 잇지 않는다(요청은 이미 끝났다).
+    /// 사슬 칸을 넣어 한 줄을 덧붙인다. 붙인 뒤에 tracing(`opl_audit` — journald·rsyslog로 나감)에도 같은 줄을 내보내 바깥
+    /// 사본이 그대로 증거가 된다. 실패하면 경고만 남기고 사슬을 잇지 않는다(요청은 이미 끝났다).
     fn write(&mut self, entry: &AuditEntry) {
         let mut entry = entry.clone();
         let seq = self.seq + 1;
         let Ok(json) = audit_chain::seal(&mut entry, seq, self.prev.clone()) else {
             return;
         };
-        tracing::info!(target: "opl_audit", "{json}");
         match self.append(&json) {
             Ok(()) => {
+                tracing::info!(target: "opl_audit", "{json}");
                 let hash = entry.hash.unwrap_or_default();
                 self.seq = seq;
                 self.prev.clone_from(&hash);
-                self.pending = Some((seq, hash));
+                let oldest = *self.oldest.get_or_insert(seq);
+                self.pending = Some(ChainHead { seq, hash, oldest });
             }
             Err(e) => tracing::warn!("cannot write the audit log: {e}"),
         }
@@ -1527,10 +1559,19 @@ impl Writer {
             self.rotate()?;
         }
         if self.file.is_none() {
+            // 앞 쓰기가 줄을 다 쓰지 못하고 자르지도 못했으면 그 조각을 먼저 잘라 낸다.
+            self.cut_torn_tail()?;
             self.reopen()?;
         }
         let file = self.file.as_mut().expect("opened above");
-        file.write_all(line.as_bytes())?;
+        if let Err(e) = file.write_all(line.as_bytes()) {
+            // 디스크가 차는 등으로 일부만 썼으면 잘라 낸다 — 남기면 다음 줄과 붙어 사슬 중간의 망가진 줄이 된다.
+            if let Err(cut) = file.set_len(self.size) {
+                tracing::warn!("cannot cut a partly written audit line: {cut}");
+                self.file = None;
+            }
+            return Err(e);
+        }
         self.size += len;
         self.dirty = true;
         Ok(())
@@ -1550,7 +1591,9 @@ impl Writer {
             }
             rename(&file_path(&self.dir, 0), &file_path(&self.dir, 1))?;
         }
-        self.reopen()
+        self.reopen()?;
+        self.count_oldest();
+        Ok(())
     }
 
     fn sync(&mut self) {
@@ -1738,7 +1781,12 @@ mod tests {
     }
 
     /// 디렉터리의 사슬을 확인한다.
-    fn verify_dir(dir: &Path, anchor: Option<(u64, String)>) -> ChainReport {
+    fn verify_dir(dir: &Path, head: Option<ChainHead>) -> ChainReport {
+        let anchor = head.map(|h| audit_chain::ChainAnchor {
+            seq: h.seq,
+            hash: h.hash,
+            oldest_seq: Some(h.oldest),
+        });
         audit_chain::verify_files(&audit_chain::log_files(dir).unwrap(), anchor).unwrap()
     }
 
@@ -1914,17 +1962,17 @@ mod tests {
         std::fs::create_dir_all(&config.dir).unwrap();
         let mut writer = Writer::open(&config).unwrap();
         writer.sync();
-        assert_eq!(writer.head.lock().unwrap().as_ref().map(|h| h.0), Some(1));
+        assert_eq!(writer.head.lock().unwrap().as_ref().map(|h| h.seq), Some(1));
         writer.write(&entry(1, "alice", "POST /vms"));
         // 아직 fsync하지 않은 줄은 닻이 되지 않는다.
-        assert_eq!(writer.head.lock().unwrap().as_ref().map(|h| h.0), Some(1));
+        assert_eq!(writer.head.lock().unwrap().as_ref().map(|h| h.seq), Some(1));
         writer.sync();
-        assert_eq!(writer.head.lock().unwrap().as_ref().map(|h| h.0), Some(2));
+        assert_eq!(writer.head.lock().unwrap().as_ref().map(|h| h.seq), Some(2));
         writer.write(&entry(2, "alice", "POST /vms"));
         writer.sync();
         drop(writer);
         let mut writer = Writer::open(&config).unwrap();
-        assert_eq!(writer.head.lock().unwrap().as_ref().map(|h| h.0), Some(3));
+        assert_eq!(writer.head.lock().unwrap().as_ref().map(|h| h.seq), Some(3));
         writer.write(&entry(3, "alice", "POST /vms"));
         writer.rotate().unwrap();
         writer.write(&entry(4, "alice", "POST /vms"));
@@ -1952,7 +2000,14 @@ mod tests {
         );
         assert_eq!(written[1].prev, written[0].hash);
         let head = writer.head.lock().unwrap().clone();
-        assert_eq!(head, Some((5, written[4].hash.clone().unwrap())));
+        assert_eq!(
+            head,
+            Some(ChainHead {
+                seq: 5,
+                hash: written[4].hash.clone().unwrap(),
+                oldest: 1
+            })
+        );
         let report = verify_dir(&config.dir, head);
         assert!(
             !report.broken() && !report.starts_after_rotation,
@@ -1962,6 +2017,77 @@ mod tests {
     }
 
     /// 계획 127-1: 해시 없는 옛 로그(업그레이드 전) 뒤에는 새 사슬을 시작하고, 옛 줄은 문제가 아니다.
+    /// 계획 127-1: 머리는 남은 가장 오래된 사슬 줄을 회전 때 세어 담고, 그보다 앞 줄을 지우면 확인이 찾는다.
+    #[test]
+    fn the_oldest_entry_follows_rotation_and_a_removed_start_is_found() {
+        let tmp = tempfile::tempdir().unwrap();
+        let line = line_len(1_000);
+        let config = config(tmp.path(), line * 3, 2);
+        std::fs::create_dir_all(&config.dir).unwrap();
+        let mut writer = Writer::open(&config).unwrap();
+        for t in 1_000..1_010 {
+            writer.write(&entry(t, "alice", "POST /vms"));
+        }
+        writer.sync();
+        let head = writer.head.lock().unwrap().clone().unwrap();
+        let rotated = config.dir.join("audit.log.1");
+        let first: AuditEntry = serde_json::from_str(
+            std::fs::read_to_string(&rotated)
+                .unwrap()
+                .lines()
+                .next()
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(head.oldest, first.seq.unwrap());
+        assert!(head.oldest > 1, "{head:?}");
+        let report = verify_dir(&config.dir, Some(head.clone()));
+        assert!(
+            !report.broken() && report.starts_after_rotation,
+            "{report:?}"
+        );
+        // 가장 오래된 파일의 첫 줄을 지움: 회전처럼 보이지만 머리의 가장 오래된 줄과 어긋난다.
+        let text = std::fs::read_to_string(&rotated).unwrap();
+        let rest: String = text.lines().skip(1).map(|l| format!("{l}\n")).collect();
+        std::fs::write(&rotated, rest).unwrap();
+        let report = verify_dir(&config.dir, Some(head.clone()));
+        assert_eq!(
+            report.problems.iter().map(|p| p.kind).collect::<Vec<_>>(),
+            [audit_chain::ChainProblemKind::Missing],
+            "{report:?}"
+        );
+        // 바깥에서 고쳐도 쓰기 스레드가 센 가장 오래된 줄은 그대로다(다음 닻도 어긋난다).
+        writer.write(&entry(1_010, "alice", "POST /vms"));
+        writer.sync();
+        assert_eq!(
+            writer.head.lock().unwrap().as_ref().unwrap().oldest,
+            head.oldest
+        );
+    }
+
+    /// 계획 127-1: 회전한 파일 자리의 심볼릭 링크는 켜기를 막지 않고 따라가지도 않는다(확인이 문제로 알린다).
+    #[test]
+    fn a_symlink_in_place_of_a_rotated_file_does_not_stop_opening() {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = config(tmp.path(), 1 << 20, 4);
+        std::fs::create_dir_all(&config.dir).unwrap();
+        let elsewhere = tmp.path().join("elsewhere");
+        let mut e = entry(1, "alice", "POST /vms");
+        let forged = audit_chain::seal(&mut e, 41, "ab".repeat(32)).unwrap();
+        std::fs::write(&elsewhere, format!("{forged}\n")).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, config.dir.join("audit.log.1")).unwrap();
+        let mut writer = Writer::open(&config).unwrap();
+        writer.sync();
+        // 링크 너머의 사슬을 잇지 않고 새 사슬을 시작했다.
+        assert_eq!(writer.head.lock().unwrap().as_ref().map(|h| h.seq), Some(1));
+        let report = verify_dir(&config.dir, None);
+        assert_eq!(
+            report.problems.iter().map(|p| p.kind).collect::<Vec<_>>(),
+            [audit_chain::ChainProblemKind::NotAFile],
+            "{report:?}"
+        );
+    }
+
     #[test]
     fn a_legacy_log_is_followed_by_a_new_chain() {
         let tmp = tempfile::tempdir().unwrap();
@@ -2031,10 +2157,11 @@ mod tests {
         }
         log.shutdown().await;
         let head = log.head().unwrap();
-        assert_eq!(head.0, 4);
+        assert_eq!(head.seq, 4);
         let anchor = AuditAnchor {
-            seq: head.0,
-            hash: head.1.clone(),
+            seq: head.seq,
+            hash: head.hash.clone(),
+            oldest_seq: Some(head.oldest),
             at: 0,
             checked_at: 0,
             broken: None,

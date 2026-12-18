@@ -1617,6 +1617,7 @@ async fn audit_logs_are_read_from_a_member() {
     let anchor = orbivisor_types::audit_chain::AuditAnchor {
         seq: 42,
         hash: "ab".into(),
+        oldest_seq: Some(7),
         at: 1,
         checked_at: 0,
         broken: None,
