@@ -16,6 +16,7 @@ import {
   type ClusterModel,
   heatTone,
   type Heat,
+  type MapMove,
   type MapNode,
   type MapVm,
   naturalCompare,
@@ -124,7 +125,8 @@ export type NodeTag =
   | "overcommit"
   | "hardware"
   | "fence"
-  | "storage";
+  | "storage"
+  | "op";
 
 export interface TileCell {
   /**
@@ -296,7 +298,7 @@ export interface SlabItem {
 
 export interface MapLink {
   key: string;
-  kind: "migration" | "recommendation";
+  kind: MapMove["kind"];
   vm: string;
   vmName: string;
   /** 두 끝의 노드 열쇠 */
@@ -752,6 +754,9 @@ function nodeTags(n: MapNode): NodeTag[] {
   }
   if (n.pools.some((p) => !p.ready)) {
     tags.push("storage");
+  }
+  if (n.op) {
+    tags.push("op");
   }
   return tags;
 }

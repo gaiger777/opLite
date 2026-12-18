@@ -200,6 +200,12 @@ export function linkText(t: Translate, link: MapLink, nodeName: (key: string) =>
   if (link.kind === "recommendation") {
     return t(`${L}.recommendation`, { vm: link.vmName, from, to });
   }
+  if (link.kind === "op") {
+    // 실시간 작업(계획 133): "web → n3 · 시작 중"·"web → n3 · 41%"
+    const stage =
+      link.progress !== null ? `${link.progress}%` : t(`clusterMap.ops.stage.${link.stage}`);
+    return t(`${L}.migrationStage`, { vm: link.vmName, to, stage });
+  }
   if (link.progress !== null) {
     return t(`${L}.migrationPct`, { vm: link.vmName, to, progress: link.progress });
   }
