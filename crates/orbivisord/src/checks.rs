@@ -2825,6 +2825,8 @@ mod tests {
                 .await
                 .unwrap();
             entries.reverse();
+            // 감사 사슬을 여는 항목(계획 127-1)은 본딩 감시가 남긴 것이 아니다.
+            entries.retain(|e| e.action != "audit.chain-started");
             for e in &entries {
                 assert_eq!(
                     e.target,
