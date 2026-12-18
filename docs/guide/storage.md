@@ -505,7 +505,7 @@ Orbivisor 풀 링크, admin의 동작 단추 — 모니터·매니저·OSD·풀�
   - 웹 풀 카드(Ceph 화면 "풀 만들기")는 방식·장치 종류·장애 영역 칩과 함께 지금 OSD로 센 **쓸 수 있는 용량**(원래 용량 ÷ 복제 수, EC는
     × K/(K+M) — Ceph 가득 참 비율 전)과 **견디는 노드 장애 수**를 보인다. 자리가 모자라면 만들기를 막는다.
   - 이미 있는 풀의 정책은 바꾸지 않는다(규칙 바꾸기는 데이터를 모두 옮긴다 — `ceph osd pool set POOL crush_rule …`로 손으로).
-- **비밀.** Ceph 키(mon·admin·bootstrap-osd·클라이언트)는 API가 만들어 **Raft에 둔다**(펜싱 BMC 비밀번호와 같다 — Raft 저장소와 그
+- **비밀.** Ceph 키(mon·admin·bootstrap-osd·클라이언트)는 API가 만들어 **Raft에 둔다**(강제 차단 BMC 비밀번호와 같다 — Raft 저장소와 그
   백업에 키가 있다). API 응답·watch에는 나가지 않는다. 노드의 클라이언트 키 `client.orbivisor`는 `profile rbd`(mon·osd·mgr)뿐이고
   admin 키는 mon·mgr 노드에만 둔다. Ceph 설정을 쓰는 것은 admin뿐이고 상태 읽기는 모든 역할이다.
 - **파일 위치.** 모든 비위트니스 노드에 클라이언트 설정 `/etc/orbivisor/ceph/ceph.conf`와 `ceph.client.orbivisor.keyring`(0600,
@@ -632,7 +632,7 @@ orbivisorctl pool get ceph                           # 노드별 준비·Ceph �
 - **노드별 상태.** orbivisord는 먼저 VM을 띄우는 QEMU에 rbd 블록 드라이버가 있는지 한 번 본다(없으면 `"qemu has no rbd
   block driver"` — Ubuntu는 `qemu-block-extra`). 그다음 15초마다 `rbd ls`로 풀(네임스페이스)에 닿는지 보고
   `ceph df detail`에서 그 풀의 `max_avail`+`stored`를 크기로, `max_avail`을 남은 공간으로 알린다(Ceph 풀에 바이트
-  쿼터가 있으면 남은 공간은 쿼터에서 `stored`를 뺀 것까지다. 같은 Ceph 풀을 네임스페이스만 달리해 여러 Orbivisor 풀이
+  할당량이 있으면 남은 공간은 할당량에서 `stored`를 뺀 것까지다. 같은 Ceph 풀을 네임스페이스만 달리해 여러 Orbivisor 풀이
   나눠 쓰면 각 풀이 Ceph 풀 전체의 크기·남은 공간을 보인다. 합쳐 10초 제한,
   넘으면 `"rbd timed out"`). 실패하면 `rbd`·`ceph`의 오류 첫 줄이 이유로 남고, 준비됐다고 알린 노드에만 VM과
   볼륨 작업이 간다. RBD 명령은 `LC_ALL=C`로 부르고 하나에 60초(이미지를 지우는 `rbd snap purge`·`rbd rm`과 되돌리는
@@ -744,7 +744,7 @@ orbivisorctl pool set san --no-chap                  # CHAP 끄기(세션은 끊
   베끼고, 바꿀 때 다시 넣게 한다. 바꾸기는 `PATCH /storage-pools/{key}`의 `iscsi_chap`(통째, `null`이면 끄기)·
   `iscsi_portals`(목록 통째)이고 루트 `cluster.admin`이다(웹: 풀 서랍 설정 탭 "CHAP 인증 — 바꾸기·끄기", "추가 포털 — 고치기").
   **자격을 바꾸거나 끄거나 포털을 빼도 세션은 끊지 않는다** — 노드는 다음 다시 로그인부터 새 자격을 쓴다(타깃이 옛·새 비밀을 함께
-  받지 못하면 노드를 하나씩 유지 보수로; 뺀 포털은 손으로 `iscsiadm -m node -T T -p P --logout`). CHAP이나 추가 포털이 있으면
+  받지 못하면 노드를 하나씩 유지보수로; 뺀 포털은 손으로 `iscsiadm -m node -T T -p P --logout`). CHAP이나 추가 포털이 있으면
   노드는 발견(sendtargets) 없이 포털마다 정적 노드 기록(`-m node -o new`)을 만들고, 자격의 SHA-256이 `{data_dir}/iscsi/{풀 id}.applied`
   (0600)와 다를 때만 인증 칸을 쓰며(`-o update` — 비밀이 그 짧은 동안 그 노드의 `iscsiadm` 인자에 보인다), 세션이 포털보다 적으면
   포털마다 `--login`한다. 인증 실패(종료 코드 24)는 `"iscsi login to P failed: CHAP authentication rejected (check the chap user and

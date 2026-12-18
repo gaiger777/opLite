@@ -179,7 +179,7 @@
       "removeGroup": "보안 그룹 {{name}} 빼기",
       "zoneHard": "영역 안 노드에서만",
       "zoneSoft": "되도록 영역 안 노드에서",
-      "pinned": "이 노드에 고정(균형 조정기가 옮기지 않음)",
+      "pinned": "이 노드에 고정(최적 배치가 옮기지 않음)",
       "haGroup": "HA 그룹",
       "copy": "디스크 복사",
       "copyAuto": "되면 연결 복제",
@@ -427,9 +427,9 @@
       "diskTo": "{{from}} → {{to}}",
       "nicNetwork": "nic{{n}} 네트워크",
       "keepNetwork": "그대로({{network}})",
-      "nicHint": "이 인터페이스를 붙일 네트워크입니다. 그대로 두면 지금 네트워크를 씁니다.",
-      "nicRequiredHint": "이 인터페이스가 붙을 네트워크입니다. 복제한 VM도 처음엔 여기에 붙습니다.",
-      "nicIps": "인터페이스 {{n}} IP 주소",
+      "nicHint": "이 NIC를 붙일 네트워크입니다. 그대로 두면 지금 네트워크를 씁니다.",
+      "nicRequiredHint": "이 NIC가 붙을 네트워크입니다. 복제한 VM도 처음엔 여기에 붙습니다.",
+      "nicIps": "NIC {{n}} IP 주소",
       "ciOff": "끔",
       "ciOn": "켬",
       "ciDefault": "이미지의 사용자",
@@ -530,7 +530,7 @@
         "quota_exceeded": "할당량 초과"
       },
       "rowHelp": {
-        "no_node": "이 VM을 켤 수 있는 노드가 없습니다. 노드는 온라인이고 유지보수·증인 노드가 아니어야 하며, 머신 형식의 아키텍처가 같고, 디스크 풀과 네트워크 브리지에 닿아야 합니다. SDN 네트워크면 OVN 노드, 보안 그룹이 있으면 방화벽(nftables), GPU VM이면 빈 GPU, HA VM이면 펜싱이 있어야 합니다. CPU 모델·전용 CPU·hugepages·NUMA를 받을 수 있고, 노드 그룹 조건에도 맞아야 합니다."
+        "no_node": "이 VM을 켤 수 있는 노드가 없습니다. 노드는 온라인이고 유지보수·위트니스 노드가 아니어야 하며, 머신 형식의 아키텍처가 같고, 디스크 풀과 네트워크 브리지에 닿아야 합니다. SDN 네트워크면 OVN 노드, 보안 그룹이 있으면 방화벽(nftables), GPU VM이면 빈 GPU, HA VM이면 강제 차단이 있어야 합니다. CPU 모델·전용 CPU·hugepages·NUMA를 받을 수 있고, 노드 그룹 조건에도 맞아야 합니다."
       }
     }
   }

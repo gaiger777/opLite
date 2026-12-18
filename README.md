@@ -13,7 +13,7 @@ Rust로 작성하는 온프레미스 가상화·클라우드 플랫폼 (Proxmox 
 | 가상 머신 | 스냅샷·복제·예약 스냅샷, 설치 ISO와 cloud-init, 템플릿·링크드 클론·이미지 라이브러리, vTPM·Secure Boot·게스트 에이전트, 게스트 CPU 모델·플래그 숨기기, NUMA·전용 CPU 고정·hugepages, 무중단 유형 변경(CPU·메모리·디스크·NIC), 라이브 마이그레이션(로컬 디스크 포함) |
 | 스토리지 | 디렉터리, NFS, LVM-thin, ZFS, Ceph RBD(자동 구성 포함), 공유 LVM(iSCSI) |
 | 네트워크 | 브리지·VLAN, VXLAN 오버레이, VM 방화벽(보안 그룹), SDN(OVN 자동 설치, 논리 스위치·서브넷·IPAM·DHCP, 외부 네트워크·분산 라우터·게이트웨이 HA·SNAT·유동 IP·IPv6 RA/DHCPv6·SDN 보안 그룹, 부하 분산·NIC QoS·세로 층 토폴로지·단순 → SDN 옮기기·OVN 접근 잠금·SDN 경보) |
-| 고가용성 | HA VM과 watchdog·전원 펜싱, 위트니스 노드, 배치 규칙·HA 정책, 상태 검사, 최적 배치, 로컬 디스크 복제 HA |
+| 고가용성 | HA VM과 watchdog·전원 강제 차단, 위트니스 노드, 배치 규칙·HA 정책, 상태 검사, 최적 배치, 로컬 디스크 복제 HA |
 | 클러스터 | 제어부 가용성, 헬스 체크·내장 VIP, 수백 노드 규모, 다중 링크, 노드 유지보수, 클러스터 CPU 기준(EVC), 지표 기록·대시보드·알림·Prometheus |
 | 백업·DR | 전체·증분 백업, 백업 작업, 백업 저장소(중복 제거·암호화·S3·검증·라이브 복원·읽기 전용 DR 붙이기), 파일 단위 복원(도우미 VM으로 찾아보기·zip·tar.gz·게스트로 되돌려 쓰기), 원격 클러스터·원격 복제, VMware 가져오기와 vCenter 일괄 이전(CBT 따뜻한 이전·전환·자동 되돌림)·OVA 내보내기 |
 | 웹 UI | 묶음 9개+관리의 2단 사이드바(좁은 화면은 아이콘 레일, 휴대폰은 서랍), ⌘K 명령 팔레트(이름·IP·동작), 저장 보기·일괄 동작 목록, 작업·알림 센터, 단축키, 휴대폰 당직 보기, 2.5D 클러스터 지도(zone·rack 판, 부하 색, 라이브 마이그레이션 화살표, VM 끌어 옮기기), 끌어 놓기 VM 빌더(서버 미리 확인, JSON·CLI 미리 보기) |
@@ -49,7 +49,7 @@ cargo run -p orbivisorctl -- login --server https://127.0.0.1:8006 --ca-fingerpr
 | [스토리지](docs/guide/storage.md) | NFS, LVM-thin, ZFS, Ceph 자동 구성과 RBD, 공유 LVM(iSCSI) |
 | [디스크 암호화](docs/guide/encryption.md) | 키 공급자(내장·KMIP), 암호화 VM·볼륨, 복구 키, 키 바꾸기 |
 | [네트워크](docs/guide/network.md) | VXLAN 네트워크, VM 방화벽, SDN(OVN) — 라우터·유동 IP·게이트웨이 HA, 부하 분산·QoS·옮기기·OVN 잠금 |
-| [고가용성(HA)](docs/guide/ha.md) | HA VM과 펜싱, 위트니스, 배치 규칙, 상태 검사, 최적 배치, 로컬 디스크 복제 |
+| [고가용성(HA)](docs/guide/ha.md) | HA VM과 강제 차단, 위트니스, 배치 규칙, 상태 검사, 최적 배치, 로컬 디스크 복제 |
 | [용량 계획](docs/guide/capacity.md) | 용량 예측(언제 가득 차나), HA 대비(N+1, 노드가 죽으면), 시뮬레이션(노드·VM 더하기, 비우기, 장애) |
 | [클러스터 운영](docs/guide/cluster.md) | 제어부 가용성, 앞단 프록시·VIP, 대규모 클러스터, 다중 링크, 노드 유지보수, 클러스터 CPU 기준, 호스트 준비(예약·전용 CPU와 hugepages), 지표 기록·대시보드, 알림(메일·webhook, 여러 조건 규칙), Prometheus |
 | [하드웨어 감시](docs/guide/hardware.md) | PSU·팬·온도·메모리 ECC·디스크 SMART·RAID·BMC(Redfish·IPMI) 읽기, 하드웨어 경보, 꺼진 노드의 전원 확인 |
@@ -57,7 +57,7 @@ cargo run -p orbivisorctl -- login --server https://127.0.0.1:8006 --ca-fingerpr
 | [백업·복제·가져오기](docs/guide/backup.md) | 백업과 복원, 백업 저장소(중복 제거·암호화·S3·검증·라이브 복원), 파일 단위 복원, 원격 클러스터, 원격 복제(DR), VMware 가져오기 |
 | [여러 클러스터(fleet)](docs/guide/fleet.md) | 허브 한 화면·신선함, 모든 클러스터 찾기, 원격 화면 들어가기, 클러스터 사이 라이브·꺼서 옮기기, `in_doubt` 풀기, 토큰 구성·앞단 프록시 |
 | [웹 화면 둘러보기](docs/guide/web-ui.md) | 2단 사이드바 메뉴, 명령 팔레트, 목록·일괄 동작, 알림 센터, 단축키, 휴대폰 보기, 클러스터 지도, VM 빌더 |
-| [용어집](docs/guide/glossary.md) | 화면 낱말(다이어그램·구성도·인프라 맵, 할당·사용, 원본·전환 …)의 한국어·영어 |
+| [용어집](docs/guide/glossary.md) | 표준 용어(한 개념 한 낱말)와 화면 낱말(다이어그램·구성도·인프라 맵, 할당·사용, 원본·전환 …)의 한국어·영어 |
 | [접근과 보안](docs/guide/access.md) | 웹 UI, 로그인과 세션, LDAP, SSO(OIDC), 감사 로그 |
 | [폴더와 권한](docs/guide/folders.md) | 폴더·공간(팀에 VM·네트워크·스토리지를 묶고 권한 한 번), 권한·역할·그룹·위임, 토큰 범위, 할당량, 2단계 인증 |
 | [선언형 운영](docs/guide/declarative.md) | YAML 매니페스트 apply·diff·plan·export, 적용 묶음·가지치기, 설정 기록과 되돌리기, 드리프트, Terraform/OpenTofu 공급자 |

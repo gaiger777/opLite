@@ -645,7 +645,7 @@ it("offers a power cycle for a pending CPU change and says a guest reboot does n
   renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/web?tab=hardware" });
   expect(await screen.findByText(/Power cycle required/)).toBeInTheDocument();
   expect(
-    screen.getByRole("heading", { name: "Applies at the next power cycle" }),
+    screen.getByRole("heading", { name: "Changes applied after restart" }),
   ).toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: "Power cycle now" }));
   const dialog = await screen.findByRole("alertdialog", { name: "Reboot web?" });

@@ -131,7 +131,7 @@ grant가 있는 사용자 — 직접이나 그룹으로)은 grant 없이 공용 
 | 공용 자원 | 구성원이 하는 것 |
 |---|---|
 | 네트워크 | 보기, VM NIC 붙이기(`network.assign`) |
-| 스토리지 풀 | 보기, **VM 디스크** 만들기(VM 만들기·복제·배포·복원·가져오기·이주 대상). 그 풀의 ISO 보기·CD-ROM에 넣기 |
+| 스토리지 풀 | 보기, **VM 디스크** 만들기(VM 만들기·복제·배포·복원·가져오기·마이그레이션 대상). 그 풀의 ISO 보기·CD-ROM에 넣기 |
 | 템플릿 | 보기, 그것으로 VM 배포(`vm.clone`) — 배포한 VM은 자기 공간에 둔다 |
 | 보안 그룹 | 보기, VM NIC에 걸기(`network.assign`) |
 | 이미지 카탈로그 | 목록 보기 |
@@ -175,7 +175,7 @@ grant가 없는 `none` 사용자에게는 공용 자원도 보이지 않는다.
 | `node.power` | 대기(`standby`)·깨우기(`wake`)·전원 시험 | admin |
 | `node_group.assign` | VM `placement.node_group`을 이 그룹으로 넣기·바꾸기(바꾼 때만 본다) | operator·admin |
 
-- **루트에만 남는 것.** 노드 넣기·빼기, 투표자, 펜싱·하드웨어 설정, 노드 설정(`PUT /nodes` — 역할·CPU 예약·SDN·GPU), 업그레이드,
+- **루트에만 남는 것.** 노드 넣기·빼기, 투표자, 강제 차단·하드웨어 설정, 노드 설정(`PUT /nodes` — 역할·CPU 예약·SDN·GPU), 업그레이드,
   전원 설정·DPM, 노드 그룹 만들기·바꾸기·지우기(멤버 편집).
 - **공간 전용 그룹.** 그룹을 공간(이나 호스트 폴더)에 넣고 `reserve {for: folder, mode: hard}`(웹 "이 공간 전용")로 두면 그 폴더
   하위 트리의 VM만 그 노드에 놓인다. 다른 VM은 **409**(`node … is dedicated by node group … to VMs in its folder`)이고 soft면
@@ -428,7 +428,7 @@ orbivisorctl token list                        # SCOPE 열
   상한 합이 부모를 넘어도 된다(미리 떼어 두지 않는다). 자식 상한이 부모 때문에 의미가 없으면 사용량에 "부모가 묶음"(`bound by
   /teamA`)으로 보인다.
 - **줄이기.** 사용량보다 낮게 둘 수 있다. 그때는 "상한 넘음"으로 보이고 **늘리는 쓰기만** 막는다. HA 복구·마이그레이션·비우기·
-  균형 조정(노드만 바꿈), 이름 바꾸기, 끄기는 막히지 않는다.
+  최적 배치(노드만 바꿈), 이름 바꾸기, 끄기는 막히지 않는다.
 - **노드 사이 경쟁에도 지킨다.** 확인은 Raft 상태 머신에서 커밋 순서대로 한다. 두 노드에서 동시에 만들어도 뒤에 커밋된 쪽만
   거절된다. 그 전에 API가 요청 때 같은 계산으로 먼저 거절한다: **409** `quota_exceeded` "folder /teamA would use 34 of 32 vCPUs",
   `details`에 `folder`·`dimension`(`vcpus`·`memory_mib`·`disk_bytes`·`vms`·`dedicated_vcpus`)·`limit`·`used`. 미리 확인하는 곳: VM 만들기, 스펙

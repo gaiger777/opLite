@@ -179,7 +179,7 @@
       "removeGroup": "Remove security group {{name}}",
       "zoneHard": "Only nodes in the zone",
       "zoneSoft": "Prefer nodes in the zone",
-      "pinned": "Keep on this node (the balancer does not move it)",
+      "pinned": "Keep on this node (optimal placement does not move it)",
       "haGroup": "HA group",
       "copy": "Disk copies",
       "copyAuto": "Linked where possible",

@@ -623,6 +623,14 @@ it("calls no screen element a picture or a map in Korean (plan 80 terms)", () =>
   expect(old).toEqual([]);
 });
 
+it("uses one standard Korean term per concept (plan 136 terms)", () => {
+  // 표준 용어표: docs/guide/glossary.md "표준 용어". 팔레트가 옛 낱말로도 찾도록 `…Keywords`에만 옛 낱말이 남는다.
+  const old =
+    /균형 조정|자동 부하 균형|자동 균형|라이브 이주|유지 보수|저장소 풀|네트워크 카드|감사 기록|증인 노드|(?<!강제 차단\()펜싱|알람|쿼터|자동 옮기기 제외|VM 인터페이스/;
+  const found = koStrings().filter(([key, text]) => !/Keywords$/.test(key) && old.test(text));
+  expect(found).toEqual([]);
+});
+
 // 계획 86-5: 오버커밋 오류는 쉬운 말 + 서버의 까닭(어느 노드에 몇 남았나)을 "자세히"로 — VM 만들기·켜기·옮기기 토스트와 설정
 it("translates the overcommit error codes in both languages with the server's reason", () => {
   const cpu = new ApiError(

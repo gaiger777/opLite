@@ -47,7 +47,7 @@ orbivisorctl iso delete alpine
   주소에서는 받지 않는다(이름이 그런 주소로 풀려도, 리디렉션의 어느 단계여도, IPv4를 담은 IPv6 — `::ffff:a.b.c.d`·`::a.b.c.d`·
   NAT64 `64:ff9b::/96`·6to4 `2002::/16` — 여도 — `address 10.0.0.9 is loopback, link-local or private`). 사내 미러가 사설 주소면 orbivisord 설정 `[download]`의
   `allow_private = true`로 켠다. 프록시를 쓰면 대상 주소는 프록시가 푼다.
-  URL의 `user:password@`는 `***@`로, 쿼리 문자열(서명·토큰)은 `?***`로 감사 기록·오류 문구·Task 응답(`GET /tasks`, watch)에서
+  URL의 `user:password@`는 `***@`로, 쿼리 문자열(서명·토큰)은 `?***`로 감사 로그·오류 문구·Task 응답(`GET /tasks`, watch)에서
   가린다(저장소의 Task에는 원래 URL이 남는다 — 아래 한계).
 - **여러 VM이 함께 쓴다**: CD 매체는 늘 읽기 전용으로 열므로 한 ISO를 여러 VM에 넣을 수 있다. 디스크로는 붙이지 못한다
   (400 `attach it as a CD-ROM`). 크기를 바꾸지 못한다.
@@ -90,7 +90,7 @@ CD-ROM은 가장 큰 값 뒤에 선다. 빈 디스크는 펌웨어가 건너뛰�
 순서와 겹치면 409 `vm_running`(`boot_order 2 is already used by cdrom0 in the running VM …`)이다. `-boot once=d`는
 SeaBIOS만 따르므로 쓰지 않는다.
 
-**노드 로컬 풀의 ISO는 VM을 그 노드에 묶는다.** 스케줄러·균형 조정기·비우기는 그 노드에만 둔다. 실행 중 마이그레이션은
+**노드 로컬 풀의 ISO는 VM을 그 노드에 묶는다.** 스케줄러·최적 배치·비우기는 그 노드에만 둔다. 실행 중 마이그레이션은
 **409** `cdrom_local`(`… eject it or keep ISOs in a shared pool`)이고, 노드 비우기는 그 VM에서 같은 이유로 실패한다 — 매체를
 몰래 빼지 않는다. HA VM과 복제(계획 55) VM에는 처음부터 공유 풀 ISO만 넣는다(400, 다른 노드에서 켜지 못하는 일을 막음).
 공유 풀(NFS, `shared` 디렉터리 풀) ISO는 어디서나 쓰고 마이그레이션 양쪽 QEMU가 같은 파일을 함께 읽는다.
@@ -204,7 +204,7 @@ orbivisorctl template delete ubuntu-base         # 되돌리기 Task를 기다�
   as a regular VM …; make it a template again`). 끝나지 않은 되돌리기 Task가 있으면 켜기·PUT·CD·둘째 되돌리기는 **409**
   `vm_busy`다. 빠진 노드의 로컬 풀에 묶인 템플릿도 되돌려 지울 수 있다(그 디스크의 기반 풀기를 건너뜀).
 - reconciler는 템플릿을 켜지 않는다(`power: running`이어도 `phase: stopped`와 오류 `TEMPLATE_NOT_STARTED`). 스케줄러·
-  균형 조정기·HA·노드 비우기는 템플릿을 후보에서 뺀다.
+  최적 배치·HA·노드 비우기는 템플릿을 후보에서 뺀다.
 
 **배포.** `template deploy`(`POST /vms/{key}/clone`을 넓힌 것 — 새 경로는 없다)가 새 VM을 만든다.
 
@@ -426,7 +426,7 @@ orbivisorctl volume download noble --pool nas --source-format qcow2 \
   받지 않는다). 그 밖(vmdk 등, 형식을 바꾸는 것, 블록·RBD 풀)은 업로드 디렉터리에
   받아 Task가 변환하며, 진행은 Task 진행 `checking` → `converting`(qemu-img `-p`) → `finishing`이다. 24시간 조각이 오지
   않은 업로드는 지운다 — 받는 풀이 마운트되지 않았거나 응답하지 않으면(NFS) 지우지 않고 다음에 다시 본다. 풀 경로 호출은
-  30초 제한 시간을 두고(멈춘 NFS는 503 `pool_not_responding`), 감사 기록에는 열기·끝내기·버리기만 적는다(조각은 적지 않음).
+  30초 제한 시간을 두고(멈춘 NFS는 503 `pool_not_responding`), 감사 로그에는 열기·끝내기·버리기만 적는다(조각은 적지 않음).
   웹은 업로드 창과 작업·알림 센터에 단계(올리는 중 → 확인 → 변환 → 마무리 → 끝)·올린 양·속도·남은 시간·일시정지·취소를
   보이고, 실패했지만 서버에 받은 것이 남았으면 "이어 올리기"·"업로드 버리기"를,
   끝나면 "이 이미지로 VM 만들기"(`/vms/-new?purpose=image&disk=` — ISO는 `?purpose=iso&iso=`)로 간다. 기능이 없는 노드에
@@ -468,7 +468,7 @@ LUKS의 TPM 봉인, 서명된 부트로더만 켜기에 쓴다(Proxmox VE의 `tp
 - **노드 능력**: orbivisord가 시작할 때 노드 기록에 `firmware_caps { tpm, secure_boot }`를 쓴다. `tpm`은 swtpm이 TPM 2.0을
   알리고(`swtpm socket --print-capabilities`), QEMU에 `-tpmdev emulator`가 있고, 실제 상태·실행 디렉터리에서 swtpm을 VM과
   같은 인자로 띄워 볼 수 있을 때다. 아니면 이유를 경고 `TPM is off on this node: …`로 남긴다. `secure_boot`는 찾은
-  펌웨어 파일이 있을 때다. 스케줄러·HA 대상·균형 조정기·마이그레이션 대상은 능력 없는 노드를 거른다(`node "x" has no
+  펌웨어 파일이 있을 때다. 스케줄러·HA 대상·최적 배치·마이그레이션 대상은 능력 없는 노드를 거른다(`node "x" has no
   swtpm for the VM's TPM (install swtpm and swtpm-tools)`, `node "x" has no Secure Boot firmware for the VM (install ovmf
   with Secure Boot keys)`). 능력을 알리지 않은 노드(옛 노드)는 능력 없음이다. `node list`의 `TPM`·`SB` 열, `node get`
   stderr의 `firmware: tpm yes, secure boot no`, 웹 노드 목록의 "펌웨어" 열로 본다.
@@ -590,7 +590,7 @@ TPM 상태를 얻지 못하면 **켜지 않는다**.
   사본을 두지 않는다.** `vm get`의 `tpm:` 줄과 웹 VM 요약의 "보안" 카드가 상태와 사본 노드를 보인다.
 - **HA**: `tpm_node`가 죽은 TPM VM은 **사본 노드에서만** 복구한다. 사본 노드가 없거나 모두 오프라인이면 켜지 않고 위 문구를
   남긴다 — 새 TPM으로 몰래 켜면 게스트가 복구 키를 묻고 멈추므로 사람이 고르게 한다(노드가 돌아오기를 기다리거나 `vm
-  firmware reset --tpm`). [HA VM과 자기 펜싱](ha.md#ha-vm과-자기-펜싱)의 "죽은 노드에만 있던 UEFI 변수는 잃는다"는 TPM VM에선
+  firmware reset --tpm`). [HA VM과 자기 강제 차단](ha.md#ha-vm과-자기-강제-차단)의 "죽은 노드에만 있던 UEFI 변수는 잃는다"는 TPM VM에선
   사본으로 줄어든다.
 - **라이브 마이그레이션·로컬 디스크 마이그레이션**: QEMU가 swtpm 상태를 마이그레이션 스트림에 실어 대상 노드의 새 swtpm에
   넣는다(대상에 TPM 능력이 없으면 거른다). Secure Boot의 pflash도 함께 간다. 확정이 `tpm_node`를 대상으로 바꾸고 사본을
@@ -742,7 +742,11 @@ hot-add와 같은 자리). 따로 명령이 있는 것이 아니라 실행 중�
 | 메모리 | virtio-mem이 있는 Linux 노드에서 상한(`max_memory_mib`) 안, 128 MiB 단위 — 켤 때 크기 아래로는 못 줄임 | macOS 노드, virtio-mem이 없는 QEMU(최소 버전은 [시작하기](getting-started.md#qemu-버전)), 상한 바꾸기 |
 | 디스크 | 끝에 붙이기(virtio-blk만)·실행 중 붙인 것 끝에서부터 떼기 — 디스크·NIC 합쳐 8개까지 | 하지 않는다: 켤 때 단 디스크 떼기·가운데 떼기·순서·버스·부팅 순서 바꾸기는 **409** `vm_running`(먼저 끈다) |
 | NIC | 끝에 붙이기·실행 중 붙인 것 끝에서부터 떼기, 보안 그룹 바꾸기 | 하지 않는다: 켤 때 단 NIC 떼기·네트워크·모델·MAC·순서 바꾸기는 **409** `vm_running` |
-| 펌웨어·머신 | — | 늘 |
+| 펌웨어·가상 메인보드(머신) | — | 늘 |
+| CPU 모델·CPU 플래그·NUMA(소켓·CPU 배치)·TPM·부팅 순서·첫 부팅 자동 설정·게스트 에이전트 켜기와 종류·GPU | — | 늘 |
+
+"다음 재시작"은 Orbivisor가 VM의 **전원을 껐다 켜는 것**(VM 동작 "재시작", 또는 정지 뒤 시작)이다. 게스트 안에서 재부팅하면
+QEMU가 그대로라 보류가 적용되지 않는다.
 
 ```bash
 orbivisorctl vm create web --cores 2 --max-vcpus 8 --memory 4096 --max-memory 16384 --disk root --nic lan --start
@@ -769,10 +773,10 @@ orbivisorctl vm get web                           # 표준 출력은 JSON, 하�
 바꾸고 다음 시작부터 쓴다.
 
 웹은 VM 만들기·편집의 일반 절에 "최대 vCPU"·"최대 메모리 (MiB)"(비우면 없음)가 있고, 실행 중인 VM의 편집은 vCPU 코어·
-메모리·상한을 그대로 열어 두며("최대값 안의 vCPU 코어와 메모리는 노드가 지원하면 곧바로…") 디스크·NIC 절은 끝에 붙이기와
-실행 중 붙인 마지막 것 떼기만 연다(켤 때 단 장치는 잠금, 핫플러그 없이 켠 VM이면 "한 번 다시 켜야" 안내). 저장하면
+메모리·상한을 그대로 열어 두며(일반 절 위 안내가 켜진 채 곧바로 적용되는 항목과 재시작 뒤 적용되는 항목을 이름으로 나열한다) 디스크·NIC 절은 끝에 붙이기와
+실행 중 붙인 마지막 것 떼기만 연다(켤 때 단 장치는 잠금, 핫플러그 없이 켠 VM이면 "한 번 재시작(전원 껐다 켜기)하세요" 안내). 저장하면
 "<VM> 하드웨어 바꾸기" Task 알림이 뜬다(보류가 있으면 경고와 함께 끝난다). VM 상세는 머리에 "재시작 필요" 배지, 요약에
-vCPU `4 (최대 8)`·메모리 `8 GiB (최대 16 GiB)`·핫플러그 포트, "다음 재시작 때 적용" 목록(항목·지금 값 → 바랄 값·이유,
+vCPU `4 (최대 8)`·메모리 `8 GiB (최대 16 GiB)`·핫플러그 포트, "재시작 뒤 적용할 변경" 목록(항목·지금 값 → 바랄 값·이유,
 실패면 그 까닭과 "다시 적용" 단추), 하드웨어 탭의 "실행 중 붙임" 표시를 보인다. 노드 표의 하이퍼바이저 칸에 "핫플러그:
 vCPU 예/아니오, 메모리 예/아니오"가 있다. API는 `PUT /api/v1/vms/{key}`(**200** VM, Task를 만들었으면 응답 헤더
 `orbivisor-task: <Task id>` — CORS로도 읽힌다), `POST /api/v1/vms/{key}/actions/hotplug`(**202** Task, 운영자 권한),
@@ -822,11 +826,11 @@ VM `spec.cpu.max_vcpus`·`spec.max_memory_mib`, `status.hardware`(아래), Node 
 - **마이그레이션.** 대상 노드는 원본의 **도는 하드웨어**(`status.hardware` — 켤 때 CPU·메모리·펌웨어·머신과 붙인 장치)로
   QEMU를 켜므로 실행 중에 바꾼 VM도 옮길 수 있다. 대상이 그 하드웨어를 못 돌리면(핫플러그 배치로 켰는데 `hotplug`를 모름,
   붙인 vCPU·CPU 상한인데 CPU 핫플러그 없음, virtio-mem인데 없음) **409** `migration_unsupported`("cannot migrate VM \"web\":
-  node \"node2\" has no virtio-mem")이고, 균형 조정기·비우기도 그런 노드를 고르지 않는다. 핫플러그 Task가 끝나지 않았거나
+  node \"node2\" has no virtio-mem")이고, 최적 배치·비우기도 그런 노드를 고르지 않는다. 핫플러그 Task가 끝나지 않았거나
   스펙의 디스크·NIC가 도는 장치와 다르면(게스트가 아직 내려 주지 않은 장치) 마이그레이션은 **409** `vm_busy`("…; run `vm
   hotplug` or restart it"), 옮기는 중의 하드웨어 바꾸기도 **409** `vm_busy`다. 원본 노드는 보내기 전에 도는 QEMU의 장치
   (`/machine/peripheral`)를 기록과 견주고 다르면 대상 QEMU를 켜거나 디스크를 복사하기 전에 멈춘다("the running QEMU devices
-  do not match the VM's hardware record: …"). 균형 조정기는 하드웨어 변경이 끝나지 않은 VM을 옮기지 않고, 대상의 미할당
+  do not match the VM's hardware record: …"). 최적 배치는 하드웨어 변경이 끝나지 않은 VM을 옮기지 않고, 대상의 미할당
   메모리를 도는 메모리(줄이기가 실패했으면 스펙보다 큼)와 견준다.
 - **메모리 스냅샷.** 메모리를 담은 스냅샷은 되돌릴 때 같은 장치로 켜야 한다. 그래서 실행 중에 바꾼 하드웨어나 보류가
   있거나 핫플러그 Task가 끝나지 않은 VM은 `memory`를 주지 않은 스냅샷과 예약 스냅샷을 디스크만 찍고, `memory: true`는
@@ -904,7 +908,7 @@ VM `spec.cpu.max_vcpus`·`spec.max_memory_mib`, `status.hardware`(아래), Node 
   폴더 사용자가 켜지 못하게. 숨기기(`-`)는 누구나 아무 이름이나 된다. 이미 저장된 플래그는 다시 보지 않으므로 관리자가 켠
   플래그가 든 VM도 사용자가 고칠 수 있다(VM 만들기·고치기·복제·템플릿 배포·가져오기·이미지 템플릿이 같다). 관리자가 켠
   `+invtsc`(QEMU가 `tsc-frequency` 없이 마이그레이션을 막음)로 도는 VM은 라이브 마이그레이션할 수 없다: `vm migrate`는 **409**
-  `migration_unsupported`이고 비우기·균형 조정·HA 검사·호스트 종료의 옮기기는 그 VM을 건너뛰며 까닭을 적는다(전원을 껐다
+  `migration_unsupported`이고 비우기·최적 배치·HA 검사·호스트 종료의 옮기기는 그 VM을 건너뛰며 까닭을 적는다(전원을 껐다
   다른 노드에서 켜는 HA 복구는 된다). `cpu flags`의 NOTE와 `/cpu/flags`의 `restricted`·`blocks_migration`이 그 플래그를 알린다.
   모델을 못 쓰는 까닭이 플래그 하나뿐이면 그 플래그를 숨겨서 켤 수 있다
   (`Icelake-Server-v7 -avx512vbmi`). 클러스터 숨김 목록(설정 `cpu.mask`, 아래 따라 하기)은 `host`를 포함한 모든 VM에 걸리고
@@ -926,7 +930,7 @@ VM `spec.cpu.max_vcpus`·`spec.max_memory_mib`, `status.hardware`(아래), Node 
 - **`host`·`max` VM의 마이그레이션.** 오늘처럼 어디로든 옮긴다. 원본 노드가 주는 플래그 가운데 대상 노드에 없는 것이 있으면
   막지 않고 경고한다(`target node "n3" lacks avx512vbmi, amx-tile that the guest may be using`): `vm migrate`가 먼저
   `warning:`으로 찍고, 웹 마이그레이션 대화상자가 띠로 보이고, 감사 detail에 `cpu-warning: …`이 남는다. 그 밖의 모델은
-  대상 노드가 VM의 **켤 때 기록된** CPU를 켤 수 있어야 옮긴다(아니면 **409** `no_capacity`와 까닭). 비우기·균형 조정·HA
+  대상 노드가 VM의 **켤 때 기록된** CPU를 켤 수 있어야 옮긴다(아니면 **409** `no_capacity`와 까닭). 비우기·최적 배치·HA
   되돌아가기도 같은 확인으로 대상을 고른다.
 
 ```bash
@@ -1119,11 +1123,11 @@ CPU를 전용으로 둘지, hugepages 예약)는 [호스트 준비: 예약·전�
   the VM needs 4 on one`, `node "n2" has no 1G hugepages`, `node "n3" cannot pin vCPUs (no topology)`). 두 API 노드가 같은 노드의
   마지막 전용 CPU에 동시에 VM을 놓으면 Raft가 커밋 순서로 하나만 받고(**409** `no_capacity`, `details {node, resource, limit,
   used}`), 켜기는 그 노드를 빼고 한 번 다시 고른다. macOS 노드는 토폴로지가 없어 공유 vNUMA VM만 켠다.
-- **마이그레이션·HA·균형 조정.** 라이브 마이그레이션은 게스트 모양·페이지 크기·거리를 **켤 때 기록 그대로** 두고 대상 노드가
+- **마이그레이션·HA·최적 배치.** 라이브 마이그레이션은 게스트 모양·페이지 크기·거리를 **켤 때 기록 그대로** 두고 대상 노드가
   pCPU·호스트 노드만 새로 고른다. 받는 QEMU가 메모리를 모두 미리 잡은 뒤 받으므로 옮기는 중 hugepages가 모자라 게스트가 죽는
   일은 없다(대신 받는 쪽 준비가 길다). 대상에 자리가 없으면 **409** `migration_unsupported`(`node "n2" cannot place the VM: …`)이고
   `vm migrate`는 대상의 까닭을 `warning:`으로 먼저 찍는다. 비우기·호스트 종료의 옮기기도 같은 확인으로 대상을 고르고, 모든 후보가
-  안 되면 첫 까닭을 적는다. **HA 복구는 다시 켜기**라 스펙으로 새로 모양을 정한다(`auto`·`any`도 다시 고름). **균형 조정기는 전용
+  안 되면 첫 까닭을 적는다. **HA 복구는 다시 켜기**라 스펙으로 새로 모양을 정한다(`auto`·`any`도 다시 고름). **최적 배치는 전용
   VM을 옮기지 않는다**(자기 pCPU에서 돌아 다른 VM과 다투지 않으므로 옮겨 얻는 것이 없다) — 공유 vNUMA VM은 지금처럼 옮긴다.
   배치 규칙(계획 50)은 그대로 먼저 거른다. 메모리 스냅샷 되돌리기는 찍을 때의 모양 그대로 켠다.
 
@@ -1448,7 +1452,7 @@ orbivisorctl vm create web --count 10 --pad 2 --new-disk local:8 --nic tenant --
   `vm_batch_expired`. 감사에는 요청 한 줄(`POST /vm-batches`)과 대마다 `vm-batch.create`·`vm-batch.failed`, 새 볼륨마다 `vm-batch.volume`, 지운 볼륨
   `vm-batch.volume-delete`, 남긴 나누기 규칙 `vm-batch.rule`이 남는다(모두 만든 사용자와 Task id).
 - **나누기.** 켜진 채 노드 없이 만드는 대는 묶음의 soft anti-affinity(메모리)를 얹어 스케줄러가 서로 다른 노드를 고른다. 배치 규칙을 쓸 수
-  있으면(클러스터 관리자) 끝난 뒤 만든 대가 둘 이상이면 그 대들로 규칙 `<첫 이름>-spread`를 남겨 HA·균형 조정도 따르게 하고, 아니면 미리 보기에 경고 `spread_rule_skipped`가 나온다.
+  있으면(클러스터 관리자) 끝난 뒤 만든 대가 둘 이상이면 그 대들로 규칙 `<첫 이름>-spread`를 남겨 HA·최적 배치도 따르게 하고, 아니면 미리 보기에 경고 `spread_rule_skipped`가 나온다.
   로컬 풀의 새 디스크는 API 노드에 생기므로 다른 노드로 나누려면 공유 풀을 쓴다.
 - **권한.** 대마다 한 대 만들기와 같다(폴더 `vm.create`, NIC `network.assign`, 풀 `storage.allocate`). 섞인 판(기능 `vm-batch`를 모르는 노드가
   있음)이면 두 경로 모두 409 `cluster_upgrading`.
@@ -1505,15 +1509,15 @@ VM마다 QEMU 프로세스 하나가 돈다. 게스트가 QEMU의 결함을 뚫�
 - 설정한 사용자가 노드에 없거나 그 QEMU가 사용자를 내릴 수 없으면 **그 노드에서 VM을 켜지 않는다**(몰래 root로 돌리지 않는다).
   노드 화면에 까닭이 빨갛게 보이고 켜기는 `qemu_user_unavailable`로 실패한다. 꾸러미로 설치하지 않은 노드는
   `useradd --system --user-group --no-create-home --shell /usr/sbin/nologin orbivisor-qemu`로 만든다.
-- 이미 돌던 VM은 업그레이드 뒤에도 root로 남고, 다시 켜거나 다른 노드로 옮길 때 바뀐다. 섞인 판 클러스터에서도 이주는
+- 이미 돌던 VM은 업그레이드 뒤에도 root로 남고, 다시 켜거나 다른 노드로 옮길 때 바뀐다. 섞인 판 클러스터에서도 마이그레이션은
   그대로 된다(받는 노드가 자기 설정대로 띄운다).
-- 내린 QEMU가 켠 뒤에 경로로 읽는 것만 그 그룹에 연다: 이주·NBD TLS 자격 증명은 실행 디렉터리의 `qemu-tls`(0750)에 복사하고,
+- 내린 QEMU가 켠 뒤에 경로로 읽는 것만 그 그룹에 연다: 마이그레이션·NBD TLS 자격 증명은 실행 디렉터리의 `qemu-tls`(0750)에 복사하고,
   클러스터 사이 통로 소켓과 받는 소켓 디렉터리는 그룹에 연다. 데이터 디렉터리(CA 개인 키)는 그대로 root만 연다.
 - 실행 중 붙이는 Ceph RBD 디스크는 orbivisord가 키링에서 키를 읽어 QEMU `secret` 객체로 준다(`ceph-conf`가 있어야 한다).
   GPU VM은 메모리 잠금 한도(`RLIMIT_MEMLOCK`)를 없앤 채 띄운다.
 - **SELinux 가르기**(계획 98-6):
   - 범주는 VM id에서 셈하고, 그 노드에서 도는 다른 VM과 겹치면 다음 쌍을 쓴다(다시 켜도 같은 범주). `ps -eZ | grep qemu`로 본다.
-  - 여러 VM이 읽는 것(읽기 전용 디스크, 연결 복제의 기반 이미지, CD·도구 ISO, 이주 TLS·통로 소켓 디렉터리)은 범주 없는
+  - 여러 VM이 읽는 것(읽기 전용 디스크, 연결 복제의 기반 이미지, CD·도구 ISO, 마이그레이션 TLS·통로 소켓 디렉터리)은 범주 없는
     `svirt_image_t:s0`이다. 공유 LVM·zvol 디스크는 장치 노드에 라벨을 붙인다. NFS처럼 라벨을 두지 못하는 파일 시스템은 그대로 두고,
     거기 접근은 SELinux 불리언(`virt_use_nfs`)이 정한다.
   - 꾸러미 postinst가 정책 모듈 `/usr/share/orbivisor/selinux/orbivisor.cil`을 `semodule -i`로 넣는다(넘긴 fd 쓰기, swtpm 소켓,

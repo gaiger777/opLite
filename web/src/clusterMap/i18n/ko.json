@@ -96,7 +96,7 @@
       "recommendations": "추천"
     },
     "recsUnavailable": "(배치 요약을 읽지 못함)",
-    "recsOff": "(균형 조정기 꺼짐)",
+    "recsOff": "(최적 배치 꺼짐)",
     "hideStopped": "꺼진 VM 감추기",
     "problems": "문제만",
     "settings": "보기 설정",
@@ -253,7 +253,7 @@
         "warn": "경고만",
         "migrate": "라이브 마이그레이션",
         "restart_elsewhere": "다른 노드에서 켬",
-        "fence": "노드 펜싱",
+        "fence": "노드 강제 차단",
         "observe": "관찰만"
       },
       "stage": {

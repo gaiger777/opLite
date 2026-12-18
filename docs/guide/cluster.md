@@ -17,7 +17,7 @@ GPU 노드 준비(IOMMU·vfio·NVIDIA vGPU·MIG)·GPU 풀·노드 그룹은 [GPU
 
 ## 제어부 가용성
 
-API·작업·느린 디스크가 Raft 하트비트와 HA 리스 갱신을 늦춰 멀쩡한 노드가 펜싱되지 않게, orbivisord는 한
+API·작업·느린 디스크가 Raft 하트비트와 HA 리스 갱신을 늦춰 멀쩡한 노드가 강제 차단되지 않게, orbivisord는 한
 프로세스 안에서 일을 서로 다른 스레드에 나눈다([설계 문서](../superpowers/specs/2026-11-11-availability-scale-design.md) §3·§11).
 
 | 실행기·스레드 | 스레드 이름 | 도는 것 |
@@ -66,7 +66,7 @@ API·작업·느린 디스크가 Raft 하트비트와 HA 리스 갱신을 늦춰
   reconciler가 도는 HA VM에 붙으며 하는 arm. `fast`에서는 `RestartSec`을 빼면 약 8초가 남고 나머지가 그 안에 들어야 하므로 HA VM이
   많은 노드는 배포 뒤 이
   시간을 재 보고, 넘으면 `profile = "safe"`(또는 `watchdog_timeout_secs`만 늘림)를 둔다. systemd의 `WatchdogSec=30s`는 그대로다 —
-  `core`가 `fence_after_secs`(10초)보다 오래 막히면 리스가 먼저 끝나 HA VM 펜싱(장치 제한 10초 뒤 노드 재시작)이 데몬 재시작보다
+  `core`가 `fence_after_secs`(10초)보다 오래 막히면 리스가 먼저 끝나 HA VM 강제 차단(장치 제한 10초 뒤 노드 재시작)이 데몬 재시작보다
   먼저 온다.
 - **Raft가 멈추면.** 저장소 쓰기가 실패하거나 저장소 스레드가 멈춰 Raft(openraft)가 멈추면 orbivisord는
   "Raft stopped: …"로 0이 아닌 코드로 끝나고 systemd가 다시 띄운다(API만 답하는 채로 남지 않는다).
@@ -129,7 +129,7 @@ curl -s --cacert ca.pem 'https://node1:8006/api/v1/health?live'
 |---|---|
 | `quorum` | 리더를 모르거나, 리더인데 과반수가 5초 넘게 답하지 않았다 |
 | `apply_lag` | 이 노드가 받은 로그를 5초 넘게 적용하지 못했다(어림: 리더보다 뒤처져 아직 받지 못한 로그는 보지 못한다) |
-| `lease` | HA 펜싱(`[ha] fencing`)을 쓰는데 리스가 fresh가 아니다 |
+| `lease` | HA 강제 차단(`[ha] fencing`)을 쓰는데 리스가 fresh가 아니다 |
 | `runtimes` | 마지막 실행기 확인(10초마다)에서 `core`나 `api`가 늦었다("제어부 가용성"). 한 번 늦으면 다음 확인까지 10초 동안 503이다 |
 | `maintenance` | 노드가 유지보수(비우기) 중이다 |
 | `role` | 노드가 `api` 역할이 아니다 |
@@ -634,7 +634,7 @@ zone = "rack-a"   # 장애 영역(랙·전원·방). 노드 레이블 zone으로
   공백은 잘라 적는다. 웹의 클러스터 지도(홈 대시보드와 큰 지도 서랍 `/?map=1`)는 레이블 `zone`마다 바닥 판, 그 안에서 `rack`마다 줄로 노드를
   늘어놓는다([클러스터 지도 화면](web-ui.md#클러스터-지도-화면)).
 - **리스로 노드 감시.** 노드의 `online`은 리더가 리스 표로 정한다(마지막 갱신에서 10초 넘으면 오프라인). 모든 노드는
-  2초마다 리더에 리스를 갱신한다: HA 펜싱을 켠 노드는 `HaGuard`가, `[ha] fencing = "off"`인 노드와 위트니스는 펜싱 없이
+  2초마다 리더에 리스를 갱신한다: HA 강제 차단을 켠 노드는 `HaGuard`가, `[ha] fencing = "off"`인 노드와 위트니스는 강제 차단 없이
   생존 표시만 갱신한다. 새 리더는 한 리스(10초)를 기다린 뒤 판단한다. 옛 노드가 남아 있으면 예전의 ping 감시를 쓴다
   (클러스터에서 빠진 노드의 남은 기록은 보지 않고, 막는 노드는 임기마다 한 번 경고한다).
 - **리더 확인 묶기와 모으기 상한.** 리스 갱신(HA·VIP)마다 하던 리더 확인(과반 왕복)을 같은 때에 온 갱신끼리 나눠 쓴다.
@@ -670,7 +670,7 @@ zone = "rack-a"   # 장애 영역(랙·전원·방). 노드 레이블 zone으로
     learner로 들어와 따라잡은 뒤 내려간다.
   - 헬스 체크(`GET /api/v1/health`)에서 관찰 노드는 붙은 투표 멤버의 진행이 5초 안에 왔고 리더를 알면 `quorum`이다.
     웹의 노드 목록 역할 열("읽기 전용 멤버")과 `orbivisorctl cluster status`의 역할에 `observer`로 보인다.
-  - 예외: HA·VIP 리스 갱신은 펜싱 안전 때문에 관찰 노드도 리더로 보낸다. 리더에는 노드당 초당 약 0.5 RPC(2초마다
+  - 예외: HA·VIP 리스 갱신은 강제 차단 안전 때문에 관찰 노드도 리더로 보낸다. 리더에는 노드당 초당 약 0.5 RPC(2초마다
     갱신)와 그 리더 확인(묶임)이 남는다.
   - 내리기 주의: 관찰 노드의 `cluster.redb`는 Raft 로그가 비어 있다(모드 `observer`). 계획 48 전 orbivisord는 이 모드를
     몰라 빈 로그로 Raft를 시작하므로 관찰 노드를 옛 버전으로 내리지 않는다. 내려야 하면 먼저 그 노드를 클러스터에서
@@ -800,7 +800,7 @@ orbivisorctl node maintenance node1 on   # VM은 옮기지 않고 배치만 막�
    옮기지 못한 VM과 이유가 나온다 — 그 VM을 끄거나 손으로 옮긴 뒤 다시 `drain`한다.
 2. 노드를 손본다(업그레이드 `orbivisorctl node upgrade <노드> --wait` — 다른 노드에 로그인해서, 커널 업데이트, 재부팅,
    하드웨어). 비우기가 성공했으면 그 노드에 HA VM이 없으므로 orbivisord를 멈춰도 watchdog이 꺼져 재시작되지 않는다(위
-   "HA VM과 자기 펜싱").
+   "HA VM과 자기 강제 차단").
 3. `orbivisorctl node list`에서 ONLINE을 확인하고 `orbivisorctl node maintenance <노드> off`. 옮긴 VM은 돌아오지 않는다(필요하면
    `vm migrate`).
 
@@ -818,7 +818,7 @@ orbivisorctl node maintenance node1 on   # VM은 옮기지 않고 배치만 막�
   기다린다. 대상은 VM 만들기의 스케줄러와 같은 규칙(온라인, 유지보수·위트니스 아님, 아키텍처·디스크 풀·브리지·방화벽, HA
   VM이면 HA 가능 노드)을 지나고 macOS(HVF) 노드가 아니며 남은 메모리가 VM 메모리 이상인 노드 가운데 부하 점수가 가장 좋은
   노드(옮기는 VM 자신의 부하는 모름, 같으면 미할당 메모리가 많은 노드, 그다음 id가 작은 노드 — 위 "최적 배치")다. 비우기
-  중에는 균형 조정기가 쉰다. 로컬 디스크 VM은 그 디스크의 같은 이름의 풀을 쓸 수 있는 노드만 고르고 디스크를
+  중에는 최적 배치가 쉰다. 로컬 디스크 VM은 그 디스크의 같은 이름의 풀을 쓸 수 있는 노드만 고르고 디스크를
   그 풀에 복사한다("라이브 마이그레이션"의 "로컬 디스크 복사" — 비우기는 `pool`을 고르지 않는다). 마이그레이션은 `vm
   migrate`와 같은 확인을 거친 보통의 `vm-migrate` 작업이고(작업 목록에 하나씩 보인다), 비우기는 그것이 끝나기를 기다린
   뒤(`[migration] timeout`의 두 배와 1분까지, 디스크를 복사하면 `disk_timeout`을 더해서 — 넘으면 `migration task did not
@@ -909,7 +909,7 @@ orbivisorctl cluster upgrade list
   `systemd-run`으로 2초 뒤 `systemctl restart orbivisord` 또는 `systemctl reboot`) → 건강 확인(노드가 온라인이고 다시 켜진 시각
   `status.started_at`이 바뀌었고 판과 기능을 다시 알림 — 연달아 두 번) → 유지보수 풀기 → (고르면) 되돌리기. 한 단계가 실패하면 그
   노드에서 멈추고(`blocked`) 사람을 기다린다 — 고친 뒤 다시 시도하거나 건너뛰거나 중단한다. 중단은 하던 단계를 끝내고 지금 노드의
-  유지보수를 푼다. 끝나면 감사 기록 `cluster-upgrade.finish`에 한 줄 요약("3 node(s) upgraded, … VM(s) moved")이 남는다.
+  유지보수를 푼다. 끝나면 감사 로그 `cluster-upgrade.finish`에 한 줄 요약("3 node(s) upgraded, … VM(s) moved")이 남는다.
 - **섞인 판.** 업그레이드는 모든 노드가 기능 `cluster-upgrade`를 알릴 때만 시작한다(아니면 **409** `cluster_upgrading`) — 이 기능이 처음
   들어간 판으로는 손으로(`node drain`·`node upgrade`) 올린다.
 - **한계.** 위트니스는 실행기가 없어 지휘하지 않는다 — 판만 보고 건너뛰므로 직접 올린다. 리더가 다시 켜기 Task를 낸 직후 바뀌면 드물게
@@ -987,7 +987,7 @@ orbivisorctl vm create app --cpu-model cluster ...       # 기준을 쓰는 VM
   플래그를 끄면 그 노드도 켤 수 있으므로 409가 아니다.
 - **마이그레이션·HA·배치가 기준을 쓰는 법.** 켜기·배치·복제 배치·HA 복구는 **새로 켜는 것**이라 스펙을 대상 노드에서 지금
   기준·숨김 목록으로 해석해 그 노드의 카탈로그로 켤 수 있는지 본다 — 기준이 내려가도 HA 복구는 새 기준으로 어디서든 켠다.
-  라이브 마이그레이션·비우기·균형 조정·HA 되돌아가기는 **도는 VM을 옮기는 것**이라 켤 때 기록한 CPU를 대상이 켤 수 있어야
+  라이브 마이그레이션·비우기·최적 배치·HA 되돌아가기는 **도는 VM을 옮기는 것**이라 켤 때 기록한 CPU를 대상이 켤 수 있어야
   한다. 비우기는 갈 곳이 없는 VM을 지금처럼 "옮길 곳 없음"으로 남기되, 모든 후보가 CPU 때문에 받지 못하면 "no node with
   capacity" 대신 그 CPU 까닭을 적는다(라이브 마이그레이션을 막는 `+invtsc`로 도는 VM은 `the VM runs with the CPU flags +invtsc
   that QEMU cannot live-migrate; power cycle it on another node instead`). 꺼진 VM이 고정된 노드가 그 CPU를 켤 수 없으면 켜기가
@@ -1429,7 +1429,7 @@ orbivisorctl -o json capacity    # 응답 그대로(NUMA 노드별·hugepages·�
   범위가 된다(노드 부하는 지난 홈에만). 넣지 못한 노드는 차트 아래 한 줄로 알린다(답하지 않음·옛 버전·시계가 어긋남). 홈의 배치는
   [웹 화면 둘러보기](web-ui.md#홈과-첫-걸음)에 있다.
 - **노드 상세**(인프라 › 노드·클러스터 › 노드, `/nodes/{이름}`, 노드 목록·노드 부하 위젯의 이름을 누름). 머리(상태, "유지보수"·"비우기" 단추,
-  나머지 업데이트·인터페이스·디스크·레이블·펜싱·지우기는 동작 메뉴 ⋯), 요약 카드,
+  나머지 업데이트·인터페이스·디스크·레이블·강제 차단·지우기는 동작 메뉴 ⋯), 요약 카드,
   차트 넷(범위 고르기), 그 노드의 VM 표다. 위트니스는 기록이 없다고 안내한다.
 - **VM "모니터" 탭**(`/vms/{이름}?tab=monitor`, 상위 VM 위젯의 이름을 누름 — 옛 주소 `?tab=metrics`도 이 탭으로 넘어간다). CPU·메모리(RSS)·디스크(읽기·쓰기)·네트워크 차트
   넷이다. IOPS는 차트에 없고 CLI·API와 경보 규칙에서 쓴다.
@@ -1456,7 +1456,7 @@ orbivisorctl -o json capacity    # 응답 그대로(NUMA 노드별·hugepages·�
 ## 알림
 
 **경보 규칙**(무엇을 언제)과 **알림 대상**(어디로)을 따로 만든다. 규칙이 참인 채 정한 시간이 지나면 그 규칙의 대상들로
-알림을 보내고, 풀리면 해제 알림을 보낸다(Proxmox VE의 알림 대상·매처, vSphere의 알람·동작과 같은 자리). 모든 노드가 이
+알림을 보내고, 풀리면 해제 알림을 보낸다(Proxmox VE의 알림 대상·매처, vSphere의 경보·동작과 같은 자리). 모든 노드가 이
 버전이어야 한다(노드가 알리는 기능 `notifications` — 아니면 규칙·대상 만들기·바꾸기·지우기는 **409** `cluster_upgrading`,
 목록에 노드 이름). 옛 노드가 섞인 동안 그 노드의 노드 경보는 비어 보인다.
 
@@ -1555,7 +1555,7 @@ orbivisorctl alert rule delete cpu-hot           # 그 규칙의 활성 경보�
 | `dr_rpo_exceeded`(API) | 복구 계획에 복구 지점이 없거나(검증 실패 포함 — RPO 목표가 0이어도) RPO 목표보다 오래된 VM이 있음(계획 76, [DR 계획](backup.md#보호-상태와-rpo-경보) — 계획마다 하나, `plans`로 거름) | **리더** | 복구 계획 |
 | `dr_run_failed`(API) | DR 실행(시험·장애 조치·뒷정리)이 `failed`·`partial`로 끝남, 또는 도는 실행이 30분 넘게 나아가지 않음("stalled", 이벤트) | **리더** | 복구 계획 |
 | `dr_source_returned`(API) | 재해 장애 조치 뒤 운영 클러스터가 다시 닿는데 되살린 VM이 운영 쪽에서 아직 멈추지 않음(두 벌 위험 — [fence-source](backup.md#재해-뒤-prod가-돌아올-때두-벌-막기)) | **리더** | 복구 계획 |
-| `node_joined`(API) | 노드가 클러스터에 합류함(계획 79 — 합류 토큰은 노드 루트와 같으므로 모르는 합류를 알아차리게). 합류를 받은 API가 노드 라벨 `orbivisor.io/joined-at`과 감사 줄을 남기고, 합류 뒤 1시간 참이라 한 번 울리고 풀린다(클러스터를 만든 첫 노드와 이 판 전에 합류한 노드는 울리지 않음). **실수 합류**(모르는 사이 토큰을 쓴 합류)를 알리는 장치다 — 악의 있는 합류자는 멤버가 된 뒤 리더가 보기(5초) 전에 자기 노드 라벨이나 규칙을 지울 수 있다. 그런 경우는 감사 기록(`node join …`)으로 본다. 노드를 PUT으로 고칠 때 라벨을 비워 보내도 경보가 조용히 풀린다 | **리더** | 노드 |
+| `node_joined`(API) | 노드가 클러스터에 합류함(계획 79 — 합류 토큰은 노드 루트와 같으므로 모르는 합류를 알아차리게). 합류를 받은 API가 노드 라벨 `orbivisor.io/joined-at`과 감사 줄을 남기고, 합류 뒤 1시간 참이라 한 번 울리고 풀린다(클러스터를 만든 첫 노드와 이 판 전에 합류한 노드는 울리지 않음). **실수 합류**(모르는 사이 토큰을 쓴 합류)를 알리는 장치다 — 악의 있는 합류자는 멤버가 된 뒤 리더가 보기(5초) 전에 자기 노드 라벨이나 규칙을 지울 수 있다. 그런 경우는 감사 로그(`node join …`)으로 본다. 노드를 PUT으로 고칠 때 라벨을 비워 보내도 경보가 조용히 풀린다 | **리더** | 노드 |
 | `--condition ha_capacity_insufficient [--level insufficient\|degraded]` | HA 대비(N+1)가 모자람(계획 81): 이 노드가 죽으면 켜지 못하는 HA VM이 있음(`insufficient`, 기본), `degraded`면 그에 더해 옮겨 받은 노드의 메모리 넘침·95 % 넘는 추정 사용·`ha_may_violate` 규칙 위반에도. 리더 HA 관리자가 10초마다 미리 고른 결과(`ha readiness`와 같음)로 보고, 문구에 "If svc02 fails, 2 HA VMs cannot start (db1: 이유; web4: 이유)"처럼 무엇이 왜 못 켜지는지 적는다. 리더가 복구 중이거나 결과가 낡았으면 그대로 둔다 | **리더** | 노드(죽는 쪽) |
 | `--condition capacity_runway [--days 30] [--resource R]…` | 용량 예측(계획 81 `forecast`, 기본 창 28일)의 80 % 구간 이른 끝이 `--days`일 안이거나 이미 가득 참. 자원은 `cpu`·`memory`·`vcpus-alloc`·`memory-alloc`·`pool-used`·`pool-provisioned`(없으면 실제 셋 `cpu`·`memory`·`pool-used` — 할당·프로비전은 넘쳐도 실패가 아니다). `low_confidence`(자료 7~13일·노드가 빠진 클러스터)·`insufficient_data`·`no_baseline`(기준 0)은 울리지 않는다. 리더가 1시간마다 예측을 받고(`GET /forecast`와 같은 15분 캐시), 대상마다 경보 하나에 울린 자원을 모두 적는다("pool ceph used may be full in 21 days (2026-12-22; 80 % range 2026-12-15 ~ 2027-01-09)"). `--node`를 주면 그 노드의 예측만 보고 클러스터·풀은 보지 않는다. 예측에서 빠진(닿지 않은) 노드·풀의 경보와 노드가 빠진 예측의 클러스터 경보는 그대로 둔다. 경보 값(`value`)은 울린 자원 가운데 가장 이른 "may be full in N days"의 N(이미 가득이면 0 — 홈 "약 N일 남음", 계획 120) | **리더** | 클러스터·노드·풀 |
 | `hw_*`·`node_power_off`(`--when`·웹·API) | 노드 하드웨어(계획 82): PSU 이중화 상실·PSU·팬 고장·온도·디스크 고장 징후·메모리 오류·RAID 저하·BMC 닿지 않음·그 밖 센서·하드웨어 이벤트, 오프라인 노드의 BMC 전원 꺼짐 — [하드웨어 경보](hardware.md#하드웨어-경보) | **리더**(하나짜리는 부품마다), 여러 조건 안에서는 노드도 | 노드(의 부품) |
@@ -1791,8 +1791,8 @@ orbivisorctl alert history --since 1h   # 보낸 알림(새 것부터, 기본 �
 
 ### 경보 무음
 
-정한 시간 동안 맞는 경보의 **알림만** 보내지 않는다(계획 111-2 — Alertmanager의 silence, vSphere의 "알람 동작 끄기"). 평가는
-그대로이고 경보는 화면·`alert list`에 보이며 `silenced_by`(무음 이름)가 붙는다. 유지 보수 모드(노드의 평가를 끔)와 달리 규칙·대상을
+정한 시간 동안 맞는 경보의 **알림만** 보내지 않는다(계획 111-2 — Alertmanager의 silence, vSphere의 "경보 동작 끄기"). 평가는
+그대로이고 경보는 화면·`alert list`에 보이며 `silenced_by`(무음 이름)가 붙는다. 유지보수 모드(노드의 평가를 끔)와 달리 규칙·대상을
 골라 막고, 끝나는 때가 있어 잊고 둬도 풀린다.
 
 ```bash
