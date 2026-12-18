@@ -224,3 +224,34 @@ it("hides the GPU slot without pools, without gpu.use and on clusters without GP
   expect(screen.queryByRole("button", { name: /^GPU: / })).toBeNull();
   expect(plain).toEqual([]);
 });
+
+// 계획 126: Intel SR-IOV vGPU 풀 — VF 몫 프로필이 남은 자리와 함께 보이고 같은 청구로 간다.
+it("offers the VF share profiles of an Intel vGPU pool with their free slots", async () => {
+  const flex = gpuPool("flex", { mode: "vgpu", select: { vendor_id: "8086" } });
+  flex.status = {
+    capacity: [
+      { profile: "FLEX170-4", total: 4, used: 1 },
+      { profile: "FLEX170-8", total: 8, used: 0 },
+    ],
+  };
+  const seen = world({ pools: [flex] });
+  open();
+  const user = userEvent.setup();
+  await user.click(await gpuButton());
+  const dialog = await screen.findByRole("dialog", { name: "GPU" });
+  await user.selectOptions(within(dialog).getByLabelText("GPU pool"), "flex");
+  expect(within(dialog).getByLabelText("Profile")).toHaveValue("FLEX170-4");
+  expect(
+    within(dialog).getByRole("option", { name: "FLEX170-4 — 3 of 4 free" }),
+  ).toBeInTheDocument();
+  expect(
+    within(dialog).getByRole("option", { name: "FLEX170-8 — 8 of 8 free" }),
+  ).toBeInTheDocument();
+  await user.selectOptions(within(dialog).getByLabelText("Profile"), "FLEX170-8");
+  await user.click(within(dialog).getByRole("button", { name: "Done" }));
+  await user.type(screen.getByLabelText("Name"), "ml");
+  await user.click(screen.getByRole("button", { name: "Create" }));
+  await waitFor(() => expect(seen.some((r) => r.path === "/vms")).toBe(true));
+  const body = seen.find((r) => r.path === "/vms")!.body as { spec: Record<string, unknown> };
+  expect(body.spec.gpus).toEqual([{ pool: "flex", profile: "FLEX170-8", count: 1 }]);
+});

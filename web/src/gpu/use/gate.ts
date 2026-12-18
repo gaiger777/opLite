@@ -23,6 +23,7 @@ export function vmGpuText(vm: Vm): string {
 function shortModel(model: string, id: string): string {
   const words = model
     .replace(/^(NVIDIA|AMD|Intel(\(R\))?)\s+/i, "")
+    .replace(/^Data Center GPU\s+/i, "")
     .split(/\s+/)
     .filter(Boolean);
   return words.slice(0, 2).join(" ") || id;
@@ -41,7 +42,8 @@ export function nodeGpuChip(node: Node): string {
   }
   const mode = devices.some((d) => d.mig?.enabled)
     ? "MIG"
-    : node.status.gpus?.nvidia?.vgpu_manager
+    : node.status.gpus?.nvidia?.vgpu_manager ||
+        devices.some((d) => d.vendor !== "nvidia" && (d.vgpu_types?.length ?? 0) > 0)
       ? "vGPU"
       : "";
   return [...[...count].map(([name, n]) => `${n}× ${name}`), mode].filter(Boolean).join(" · ");

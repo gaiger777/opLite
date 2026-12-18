@@ -23,7 +23,8 @@ use orbivisor_driver::gpu::{
 use orbivisor_reconciler::GpuAllocator;
 use orbivisor_reconciler::gpu_alloc::node_groups;
 use orbivisor_types::gpu::{
-    GpuIsolation, GpuMode, GpuPool, GpuPoolSpec, GpuVendor, NodeGpuConfig, NodeGpus, pool::owner,
+    GpuIsolation, GpuMode, GpuPool, GpuPoolSpec, GpuVendor, NodeGpuConfig, NodeGpus,
+    pool::owner_on, share_current,
 };
 use orbivisor_types::node::{GPU, NodeSpec};
 use orbivisor_types::resource::Kind;
@@ -280,6 +281,10 @@ impl Keeper {
                 d.in_use_by.sort();
                 d.in_use_by.dedup();
             }
+            // AMD·Intel SR-IOV vGPU(계획 126): VM이 VF를 쓰면 켜진 VF 수의 형식이 지금 형식이다.
+            if d.vgpu_types.iter().any(|t| t.vfs.is_some()) {
+                d.current_vgpu_type = share_current(d);
+            }
         }
         gpus
     }
@@ -301,6 +306,15 @@ impl Keeper {
                 continue;
             };
             let Some(vfs) = d.vfs else { continue };
+            // 계획 126: GIM PF의 VF 수는 GIM이 정하고, vgpu 풀이 가진 AMD·Intel PF의 VF 수는 VM을 켤 때 형식이 정한다
+            // (준비 점검이 알림).
+            let share_pool = (!config.exclude.contains(address))
+                .then(|| owner_on(pools, node, groups, gpus, d))
+                .flatten()
+                .is_some_and(|p| p.spec.mode == GpuMode::Vgpu);
+            if d.driver.as_deref() == Some("gim") || (share_pool && d.vendor != GpuVendor::Nvidia) {
+                continue;
+            }
             let busy = !d.in_use_by.is_empty()
                 || gpus
                     .devices
@@ -329,7 +343,7 @@ impl Keeper {
             .collect();
         for d in &gpus.devices {
             let pool = (!config.exclude.contains(&d.address))
-                .then(|| owner(pools, node, groups, d))
+                .then(|| owner_on(pools, node, groups, gpus, d))
                 .flatten();
             let passthrough = pool.is_some_and(|p| p.spec.mode == GpuMode::Passthrough);
             let in_use = !d.in_use_by.is_empty();
@@ -878,5 +892,57 @@ mod tests {
         std::fs::write(s.root.join(remove), "").unwrap();
         s.keeper.round().await;
         assert_eq!(s.read(remove), "", "only at start");
+    }
+
+    /// 계획 126: vgpu 풀이 가진 Intel PF는 노드 설정 VF 수를 쓰지 않고(VF 수는 VM 켜기가 형식대로 맞춤), 몫 형식을 알리며, VM이
+    /// VF를 쓰면 지금 형식이 켜진 VF 수의 형식이다. 풀이 아니면 노드 설정대로 쓴다.
+    #[tokio::test]
+    async fn intel_share_pf_follows_the_vgpu_pool() {
+        let cfg = NodeGpuConfig {
+            vfs: BTreeMap::from([("0000:4d:00.0".to_string(), 2)]),
+            ..Default::default()
+        };
+        let mut s = setup(
+            &[GPU],
+            Some("flex170-xe"),
+            Some(cfg.clone()),
+            Arc::new(NoNvml),
+        )
+        .await;
+        let pool = GpuPool::new(
+            "flex",
+            GpuPoolSpec {
+                mode: GpuMode::Vgpu,
+                select: Some(GpuSelector {
+                    vendor_id: "8086".into(),
+                    ..Default::default()
+                }),
+                devices: vec![],
+                vgpu_types: vec![],
+                mig_layout: vec![],
+                allowed_folders: vec![],
+                description: None,
+                enabled: true,
+            },
+        );
+        s.cluster.create(&pool).await.unwrap();
+        let vm = s.vm_on("0000:4d:00.0").await;
+        s.keeper.round().await;
+        let numvfs = "sys/bus/pci/devices/0000:4d:00.0/sriov_numvfs";
+        assert_eq!(s.read(numvfs).trim(), "4");
+        let gpus = s.gpus().unwrap();
+        let pf = gpus.device("0000:4d:00.0").unwrap();
+        assert_eq!(pf.vgpu_types.len(), 5);
+        assert_eq!(pf.current_vgpu_type.as_deref(), Some("FLEX170-4"));
+        assert_eq!(pf.in_use_by, vec![vm]);
+        // 풀 없는 노드: 노드 설정대로 0 → 2
+        let mut plain = setup(&[GPU], Some("flex170-xe"), Some(cfg), Arc::new(NoNvml)).await;
+        plain.keeper.round().await;
+        assert_eq!(plain.read(numvfs).trim(), "2");
+        let pf_plain = plain.gpus().unwrap();
+        assert_eq!(
+            pf_plain.device("0000:4d:00.0").unwrap().current_vgpu_type,
+            None
+        );
     }
 }

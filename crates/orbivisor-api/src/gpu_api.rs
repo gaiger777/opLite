@@ -8,7 +8,7 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use orbivisor_types::folder::{FolderKind, FolderSpec};
-use orbivisor_types::gpu::pool::owner;
+use orbivisor_types::gpu::pool::owner_on;
 use orbivisor_types::gpu::{
     CheckLine, CheckState, GpuBind, GpuCheckReply, GpuDevice, GpuIsolation, GpuList, GpuMode,
     GpuPool, GpuPoolPreview, GpuPoolSpec, GpuPoolStatus, GpuRow, GpuUse, NodeGpuConfig, NodeGroup,
@@ -177,7 +177,8 @@ fn preview(world: &World, pool: &GpuPool) -> GpuPoolPreview {
     pools.push(pool);
     let mut out = GpuPoolPreview::default();
     for (n, groups, d) in devices(world) {
-        if owner(&pools, &n.name, &groups, d).is_none_or(|o| o.id != pool.id) {
+        let gpus = n.status.gpus.as_ref().expect("devices come from gpus");
+        if owner_on(&pools, &n.name, &groups, gpus, d).is_none_or(|o| o.id != pool.id) {
             continue;
         }
         out.devices.push(PoolDevice {
@@ -408,8 +409,9 @@ pub async fn list_gpus(
         devices.sort_by(|a, b| a.address.cmp(&b.address));
         for d in devices {
             let pool = (!excluded(n).contains(&d.address))
-                .then(|| owner(&pools, &n.name, &groups, d))
+                .then_some(n.status.gpus.as_ref())
                 .flatten()
+                .and_then(|g| owner_on(&pools, &n.name, &groups, g, d))
                 .map(|p| p.name.clone());
             let uses = world
                 .vms

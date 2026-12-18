@@ -786,7 +786,10 @@ VM `spec.cpu.max_vcpus`·`spec.max_memory_mib`, `status.hardware`(아래), Node 
 - **vCPU 손잡이는 `cores`.** 상한을 둔 VM은 소켓 `S`개에 소켓마다 `max / S`개 자리로 켜고, 켜진 vCPU는 앞에서부터 찬다.
   실행 중에는 `sockets`를 그대로 두고 `cores`만 바꾼다(소켓을 바꾸면 다음 재시작).
 - **게스트 요건.** 늘린 메모리는 게스트의 virtio-mem 드라이버가 받아야 보인다(Linux 5.8 이상, Windows는 virtio-win
-  드라이버) — 드라이버가 없어도 QEMU는 요청을 받으므로 Task는 성공하고 기록은 요청한 크기다. 메모리 줄이기, x86 vCPU 떼기,
+  드라이버) — 드라이버가 없어도 QEMU는 요청을 받으므로 Task는 성공하고 기록은 요청한 크기다. 더한 vCPU·메모리 블록을 켜는
+  것(online)은 게스트 몫이다 — udev 규칙이나 커널 기본값이 없는 Linux 게스트는 [Orbivisor 게스트 에이전트](guest-tools.md#orbivisor-게스트-에이전트)가
+  켠다(계획 129, 정책 `auto_online`). 그 에이전트가 있으면 하드웨어 탭의 vCPU·메모리 칸이 "게스트가 받음" 또는 "게스트가 아직 못
+  받음: 켜진 vCPU 2/4"를 보인다(실행 중에 더한 것만, 메모리는 Linux 게스트만). 메모리 줄이기, x86 vCPU 떼기,
   q35에서 디스크·NIC 떼기(ACPI PCIe 핫플러그)는 **게스트가 내려 줘야** 끝난다 — 60초 안에 끝나지 않으면 Task가 실패한다
   (아래). QEMU 8.2의 q35는 게스트 OS가 ACPI CPU 핫플러그를 켜기 전에는(OS가 아직 없거나 옛 OS) vCPU 떼기를 곧바로
   거절한다 — vCPU 수는 그대로이고 Task가 실패하며 `failed` 보류("the guest does not support vCPU removal yet; restart the VM

@@ -124,7 +124,8 @@ export function modelsOf(rows: readonly GpuRow[]): GpuModel[] {
     .map(({ nodeSet, v, m, p, ...model }) => ({
       ...model,
       nodes: sorted(nodeSet),
-      vgpuTypes: sorted(v),
+      // 숫자는 수로(`FLEX170-2` 뒤에 `FLEX170-16` — 계획 126)
+      vgpuTypes: [...v].sort((a, b) => a.localeCompare(b, undefined, { numeric: true })),
       migTypes: sorted(m),
       migProfiles: [...p].sort((a, b) => migSlices(b) - migSlices(a) || a.localeCompare(b)),
     }))

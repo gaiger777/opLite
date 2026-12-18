@@ -4,6 +4,7 @@
 //! 인자: `--device PATH`(기본: [`PORTS`]의 `io.orbivisor.agent.0`, 없으면 `org.qemu.guest_agent.0`),
 //! `--socket PATH`(유닉스, 시험용 — 유닉스 소켓에 클라이언트로 연결), `--policy PATH`, `--config-dir DIR`, `--version`,
 //! `--console`(Windows: 서비스 관리자 없이 콘솔에서 돎).
+//! Linux에서 게스트 포트로 돌면 핫플러그로 들어온 vCPU·메모리를 켜는 스레드를 함께 돌린다(정책 `auto_online`, 계획 129).
 
 use std::fs::{File, OpenOptions};
 #[cfg(unix)]
@@ -164,6 +165,22 @@ fn run(opts: Opts) -> ! {
         eprintln!("orbivisor-agent: {e}");
         std::process::exit(1);
     });
+    // 핫플러그로 들어온 vCPU·메모리 켜기(계획 129) — 게스트 포트로 돌 때만(시험용 `--socket`은 그 기계의 sysfs를 건드리지 않음)
+    #[cfg(target_os = "linux")]
+    if policy.auto_online && matches!(opts.port, Port::Device(_)) {
+        std::thread::spawn(|| {
+            let mut watcher = orbivisor_agent::online::Watcher::new(orbivisor_agent::online::SYSFS);
+            loop {
+                for done in watcher.tick() {
+                    eprintln!(
+                        "orbivisor-agent: {}",
+                        orbivisor_agent::online::describe(&done)
+                    );
+                }
+                std::thread::sleep(orbivisor_agent::online::INTERVAL);
+            }
+        });
+    }
     let mut agent = Agent::new(Config::new(policy, sha, opts.config_dir.clone()));
     let mut last_error = String::new();
     loop {

@@ -1,10 +1,12 @@
-import { hardware, vm } from "@/test/fixtures";
+import type { Node } from "@/api/types";
+import { hardware, NODE, vm } from "@/test/fixtures";
 import {
   agentChannel,
   type GuestInfo,
   guestAddresses,
   guestOs,
   guestPasswordErrors,
+  guestToolsReady,
 } from "@/vms/guest";
 
 it("knows when a VM has a guest agent channel", () => {
@@ -83,4 +85,26 @@ it("checks guest passwords like the server", () => {
     user: "vms.guest.errors.user",
   });
   expect(guestPasswordErrors("root", "pw", "pW")).toEqual({ again: "vms.guest.errors.again" });
+});
+
+describe("guestToolsReady (plan 129)", () => {
+  const withTools = (features: string[], tools: boolean): Node => ({
+    ...NODE,
+    status: {
+      ...NODE.status,
+      features,
+      ...(tools && { guest_tools: { version: "1.0.0", sha256: "a".repeat(64) } }),
+    },
+  });
+
+  it("needs the feature on every node and an ISO on one", () => {
+    expect(guestToolsReady(null)).toBe(false);
+    expect(guestToolsReady([])).toBe(false);
+    expect(guestToolsReady([withTools(["guest-tools"], true)])).toBe(true);
+    expect(guestToolsReady([withTools(["guest-tools"], true), withTools([], false)])).toBe(false);
+    expect(guestToolsReady([withTools(["guest-tools"], false)])).toBe(false);
+    expect(
+      guestToolsReady([withTools(["guest-tools"], false), withTools(["guest-tools"], true)]),
+    ).toBe(true);
+  });
 });

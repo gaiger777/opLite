@@ -50,6 +50,7 @@ import {
 import { parts } from "@/vmBuilder/model/parts";
 import { listOf, slotOf } from "@/vmBuilder/model/slots";
 import {
+  agentDefault,
   type BuilderCtx,
   type BuilderState,
   type History,
@@ -64,6 +65,7 @@ import { BatchDialog } from "@/vmBuilder/BatchDialog";
 import { CodeSheet, CreateBar, focusProblem, NameFields, Summary } from "@/vmBuilder/Summary";
 import { useServerCheck } from "@/vmBuilder/useServerCheck";
 import { defaultMachine, type VmFormValues } from "@/vms/form";
+import { guestToolsReady } from "@/vms/guest";
 import { postVolume } from "@/vms/form/submit";
 
 /** 서버 미리 확인 기능(`orbivisor_types::node::VM_CHECK`) */
@@ -290,6 +292,12 @@ function Builder({ machine, folder }: { machine: VmFormValues["machine"]; folder
       perms,
     ],
   );
+  // 계획 129: cloud-init을 쓰는 새 VM은 게스트 에이전트 자동 설치를 켜 둔다(클러스터가 받을 수 있을 때, 사용자가 고르기 전까지).
+  // CPU 모델처럼 화면이 스스로 고른 값이라 되돌리기에 쌓지 않는다.
+  const withAgent = agentDefault(s, guestToolsReady(ctx.nodes));
+  if (withAgent !== s) {
+    setHist((h) => ({ ...h, present: agentDefault(h.present, guestToolsReady(ctx.nodes)) }));
+  }
 
   // 세상(풀·네트워크·템플릿)을 다 읽었는지 — 용도를 얹을 때 기본 풀·네트워크를 고르려면 필요하다(그 전에는 카드도 못 누름).
   const loaded = [pools, volumes, networks, vms].every((q) => q.data !== undefined);

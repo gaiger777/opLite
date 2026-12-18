@@ -16457,6 +16457,11 @@ export interface components {
             vendor_id: string;
             /** @description SR-IOV VF면 그 PF 주소(`physfn`) */
             vf_of?: string;
+            /**
+             * @description Intel SR-IOV PF의 VF 시간 조각(계획 126 — 첫 VF의 값, xe `sriov_admin/vf1/profile`·i915 `prelim_iov/vf1/gt`). VF가
+             *     없거나 드라이버가 알리지 않으면 없다.
+             */
+            vf_schedule?: components["schemas"]["VfSchedule"];
             /** @description SR-IOV PF면 VF 수 */
             vfs?: components["schemas"]["SriovVfs"];
             /** @description 이 GPU가 만들 수 있는 vGPU 형식(시분할과 MIG-backed) */
@@ -16752,6 +16757,29 @@ export interface components {
             /** Format: int64 */
             used_bytes?: number;
         };
+        /** @description 게스트 안에서 본 vCPU·메모리 블록(`orbivisor-metrics`의 `hotplug`, 계획 129) */
+        GuestHotplug: {
+            /**
+             * Format: int32
+             * @description 있지만 꺼진 CPU 수(핫플러그로 들어왔는데 켜지 않았거나 사람이 끈 것)
+             */
+            cpus_offline: number;
+            /**
+             * Format: int32
+             * @description 켜진 CPU 수
+             */
+            cpus_online: number;
+            /**
+             * Format: int64
+             * @description 있지만 꺼진 메모리 블록의 바이트
+             */
+            memory_offline: number;
+            /**
+             * Format: int64
+             * @description 켜진 메모리 블록의 바이트(블록 단위라 부팅 메모리가 블록 크기의 배수가 아니면 조금 큼)
+             */
+            memory_online: number;
+        };
         /** @description 게스트 에이전트에서 모은 게스트 정보. 실패한 명령(옛 에이전트, freeze 중)의 칸은 비어 있다. */
         GuestInfo: {
             /** @description 답한 에이전트의 종류(계획 96 §6): `orbivisor-hello`에 답하면 `orbivisor`, 아니면 `qemu_ga` */
@@ -16793,6 +16821,11 @@ export interface components {
             cpu_percent?: number;
             /** Format: int32 */
             cpus: number;
+            /**
+             * @description 게스트가 켠 vCPU·메모리(Linux sysfs, 계획 129) — 핫플러그한 자원을 게스트가 받았는지 견준다. Linux가 아니거나 옛
+             *     에이전트면 없다.
+             */
+            hotplug?: components["schemas"]["GuestHotplug"];
             /** @description 1·5·15분 부하 평균 ×100 */
             load_x100?: number[];
             /** Format: int64 */
@@ -35386,6 +35419,21 @@ export interface components {
             /** @description 이 노드의 orbivisord 빌드 버전 */
             version: string;
         };
+        /** @description SR-IOV VF의 GPU 시간 조각(Intel GuC 스케줄러, 계획 126). 0은 "제한 없음"이다. */
+        VfSchedule: {
+            /**
+             * Format: int32
+             * @description 한 번에 GPU를 쥐는 시간(ms)
+             * @default 0
+             */
+            exec_quantum_ms: number;
+            /**
+             * Format: int32
+             * @description 시간이 다 된 뒤 선점을 기다리는 시간(µs)
+             * @default 0
+             */
+            preempt_timeout_us: number;
+        };
         /**
          * @description vGPU 형식이 드러나는 방식(설계 §2)
          * @enum {string}
@@ -35428,6 +35476,12 @@ export interface components {
              * @default
              */
             name: string;
+            /**
+             * Format: int32
+             * @description AMD MxGPU·Intel SR-IOV 몫 형식(계획 126): 이 형식이 GPU에 켜는 VF 수(`FLEX170-4`면 4 — VF 하나 = vGPU 하나,
+             *     framebuffer와 시간 조각을 VF 수로 나눔). NVIDIA 형식은 없다.
+             */
+            vfs?: number;
         };
         /**
          * @description 옮길 수 없는(또는 고른) VM의 처리
