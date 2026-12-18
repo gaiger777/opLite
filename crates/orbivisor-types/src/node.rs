@@ -987,6 +987,7 @@ pub const FEATURES: &[&str] = &[
     AI_MCP_CLIENT,
     CEPH_LIFECYCLE,
     CEPH_MAINTENANCE,
+    CEPH_POOL_POLICY,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -1269,6 +1270,9 @@ pub const CEPH_LIFECYCLE: &str = "ceph-lifecycle";
 /// `osd-ok-to-stop`·`mon-ok-to-stop`. 옛 노드는 그 Task를 풀지 못하고 `noout`을 버리므로 모든 노드가 알릴 때만 Task를 만들고
 /// noout을 맞추고 유지보수 전 Ceph 확인을 한다.
 pub const CEPH_MAINTENANCE: &str = "ceph-maintenance";
+/// Ceph 풀 저장 정책(계획 130-4): Task `ceph-pool-create`의 `policy`(이레이저 코딩·장치 종류·장애 영역). 옛 노드는 정책을 버리고
+/// 복제 풀을 만들므로 모든 노드가 알릴 때만 받는다.
+pub const CEPH_POOL_POLICY: &str = "ceph-pool-policy";
 
 /// S3 저장소의 시점 되돌리기(계획 78 §4.2): Task `backup-store-recover`, 저장소 `protection`·`last_recover`. 옛 노드는
 /// 그 Task를 풀지 못하고 새 칸을 버리므로 모든 노드가 알릴 때만 Task를 만들고 칸을 쓴다(계획 78-3에서 알린다).
@@ -2107,6 +2111,7 @@ mod tests {
                 "ai-mcp-client",
                 "ceph-lifecycle",
                 "ceph-maintenance",
+                "ceph-pool-policy",
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
@@ -2440,6 +2445,7 @@ mod tests {
         assert_eq!(CEPH_LIFECYCLE, "ceph-lifecycle");
         assert!(FEATURES.contains(&CEPH_LIFECYCLE));
         assert!(FEATURES.contains(&CEPH_MAINTENANCE));
+        assert!(FEATURES.contains(&CEPH_POOL_POLICY));
     }
 
     /// 계획 107-1: 내장 DHCP 상태가 없으면 옛 노드 상태 그대로, 있으면 왕복한다(오류가 없으면 쓰지 않는다).

@@ -753,6 +753,7 @@ async fn creating_a_pool_registers_an_rbd_storage_pool() {
         name: name.into(),
         pool: "vmpool".into(),
         size: 2,
+        policy: None,
     };
     let task = c.run(op("vmpool"), id).await;
     assert_eq!(state(&task), "succeeded", "{task}");

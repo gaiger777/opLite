@@ -828,7 +828,8 @@ async fn creating_a_pool_checks_the_size_against_the_hosts() {
             TaskOp::CephPoolCreate {
                 name: "vms".into(),
                 pool: "vmpool".into(),
-                size: 1
+                size: 1,
+                policy: None,
             },
             id,
             c.env.node
@@ -1419,4 +1420,92 @@ async fn rolling_restart_runs_on_a_monitor_node() {
     assert_eq!(body["code"], "ceph_busy");
     let (status, body) = c.admin.post("/ceph/restart", json!({ "bogus": 1 })).await;
     assert!(status.is_client_error(), "{body}");
+}
+
+/// 계획 130-4: 저장 정책 — 이레이저 코딩은 k+m개의 자리(장애 영역이 host면 호스트, osd면 OSD)가 있어야 하고, 장치 종류는 그
+/// 종류의 up OSD만 센다. 이레이저 코딩에는 size를 주지 않는다.
+#[tokio::test]
+async fn pool_policies_are_checked_against_the_osds() {
+    let c = Ceph::start().await;
+    c.report();
+    let id = c.create(c.ready()).await;
+    // osd-tree.json: node1에 osd.0(hdd, up)·osd.1(hdd, down), node2에 osd.2(ssd, up)·osd.3(ssd, up이지만 out)
+    let cases = [
+        (
+            json!({ "name": "ec", "policy": { "ec": { "k": 2, "m": 1 } } }),
+            StatusCode::BAD_REQUEST,
+            "erasure coding 2+1 needs OSDs on at least 3 hosts (now 2)",
+        ),
+        (
+            json!({ "name": "ssd", "policy": { "device_class": "ssd" } }),
+            StatusCode::BAD_REQUEST,
+            "only one host has OSDs; pass size 1 to keep a single copy (no redundancy)",
+        ),
+        (
+            json!({ "name": "nv", "policy": { "device_class": "nvme" } }),
+            StatusCode::CONFLICT,
+            "no OSD of device class nvme is up; add one first",
+        ),
+        (
+            json!({ "name": "ec", "size": 2,
+                    "policy": { "ec": { "k": 2, "m": 1 }, "failure_domain": "osd" } }),
+            StatusCode::BAD_REQUEST,
+            "size is for replicated pools; an erasure-coded pool keeps k+m pieces",
+        ),
+        (
+            json!({ "name": "ec", "policy": { "ec": { "k": 2, "m": 1 }, "failure_domain": "osd" } }),
+            StatusCode::BAD_REQUEST,
+            "erasure coding 2+1 needs OSDs on at least 3 OSDs (now 2)",
+        ),
+        (
+            json!({ "name": "ec", "policy": { "ec": { "k": 1, "m": 1 } } }),
+            StatusCode::BAD_REQUEST,
+            "ec k must be 2 to 10 (got 1)",
+        ),
+    ];
+    for (req, code, want) in cases {
+        let (status, body) = c.admin.post("/ceph/pools", req.clone()).await;
+        assert_eq!(status, code, "{req} {body}");
+        assert_eq!(message(&body), want, "{req}");
+    }
+    let (status, body) = c
+        .admin
+        .post(
+            "/ceph/pools",
+            json!({ "name": "lab", "size": 2, "policy": { "failure_domain": "osd" } }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let t = task(&c.env.cluster, &body);
+    assert_eq!(t.spec.target, id);
+    assert_eq!(
+        t.spec.op,
+        TaskOp::CephPoolCreate {
+            name: "lab".into(),
+            pool: "lab".into(),
+            size: 2,
+            policy: Some(orbivisor_types::ceph::CephPoolPolicy {
+                failure_domain: orbivisor_types::ceph::CephFailureDomain::Osd,
+                ..Default::default()
+            }),
+        }
+    );
+    assert_eq!(
+        c.audit_detail("POST /ceph/pools").await.as_deref(),
+        Some("ceph pool create lab size 2 domain osd")
+    );
+    // 기본 정책은 정책 없음과 같다.
+    let (status, body) = c
+        .admin
+        .post(
+            "/ceph/pools",
+            json!({ "name": "plain", "size": 2, "policy": {} }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let t = task(&c.env.cluster, &body);
+    assert!(matches!(
+        t.spec.op,
+        TaskOp::CephPoolCreate { policy: None, .. }
+    ));
 }

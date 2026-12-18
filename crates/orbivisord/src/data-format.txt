@@ -392,3 +392,5 @@
 1 0ce2f5d52a50e3f0c99afad0f97d1d446f9efd84ca1d28e40738fd6d176fbf5c
 # 계획 130-3과 계획 126을 합침 → 같은 번호
 1 6efb8c5838e4c3b8e9f829ad995f4661de91f67e1ad96fa163357dfc062b2d11
+# 계획 130-4: TaskOp ceph-pool-create의 policy(이레이저 코딩·장치 종류·장애 영역, 기능 ceph-pool-policy로 막음) → 같은 번호
+1 c4231bb7562622643422e2dde406744392e136a4ece448c05108e9d5a88db8da

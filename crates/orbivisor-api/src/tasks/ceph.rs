@@ -56,7 +56,15 @@ pub(super) async fn perform(ctx: &Ctx, task: &Task) -> Result<(), String> {
         TaskOp::CephMonAdd => run.add_mon().await,
         TaskOp::CephMgrAdd => run.add_mgr().await,
         TaskOp::CephOsdAdd { device, wipe } => run.add_osd(device, *wipe).await,
-        TaskOp::CephPoolCreate { name, pool, size } => run.create_pool(name, pool, *size).await,
+        TaskOp::CephPoolCreate {
+            name,
+            pool,
+            size,
+            policy,
+        } => {
+            run.create_pool(name, pool, *size, policy.clone().unwrap_or_default())
+                .await
+        }
         TaskOp::CephClientInstall => run.install_client().await,
         TaskOp::CephOsdRemove { id, zap } => run.remove_osd(*id, *zap, false).await,
         TaskOp::CephOsdReplace { id, device, wipe } => run.replace_osd(*id, device, *wipe).await,
@@ -490,7 +498,13 @@ impl Run<'_> {
     }
 
     /// `ceph-pool-create`: Ceph 풀을 만들어 Orbivisor RBD 풀 `name`(사용자 `orbivisor`, 관리 conf)으로 등록한다.
-    async fn create_pool(&self, name: &str, pool: &str, size: u8) -> Result<(), String> {
+    async fn create_pool(
+        &self,
+        name: &str,
+        pool: &str,
+        size: u8,
+        policy: orbivisor_types::ceph::CephPoolPolicy,
+    ) -> Result<(), String> {
         self.require_ready()?;
         self.stage("checking").await;
         self.host.check_platform().map_err(|e| e.to_string())?;
@@ -542,6 +556,7 @@ impl Run<'_> {
                 name: name.to_string(),
                 size,
                 osd_hosts: hosts.len() as u32,
+                policy,
             })
             .await
             .map_err(|e| e.to_string())?;

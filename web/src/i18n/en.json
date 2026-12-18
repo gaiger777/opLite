@@ -4066,7 +4066,25 @@
       "task": "Ceph rolling restart",
       "taskUpgrade": "Ceph upgrade and rolling restart"
     },
-    "noout": "noout (maintenance)"
+    "noout": "noout (maintenance)",
+    "policy": {
+      "layout": "Layout",
+      "replicated": "Replicated",
+      "ec": "Erasure coding {{k}}+{{m}}",
+      "deviceClass": "Device class",
+      "anyClass": "Any",
+      "domain": "Failure domain",
+      "domains": {
+        "host": "Node",
+        "osd": "OSD (test)"
+      },
+      "usable": "Usable: about {{size}} (before Ceph's full ratio)",
+      "tolerates": "Keeps working with {{serving}} node(s) down; no data lost with {{durable}} node(s) lost",
+      "osdDomain": "Copies may share a node: losing one node can lose data",
+      "notEnough": "Needs {{needed}} places but only {{places}} have matching OSDs",
+      "osdConfirm": "I understand that losing one node can lose data",
+      "osdConfirmNeeded": "Confirm that the failure domain OSD can lose data with one node."
+    }
   },
   "downloads": {
     "open": "Download from URL",

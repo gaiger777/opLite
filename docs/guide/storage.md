@@ -451,6 +451,29 @@ Orbivisor 풀 링크, admin의 동작 단추 — 모니터·매니저·OSD·풀�
   Task가 만들다 멈춘 풀로 보고 이어서 하고(size 다시 맞춤·PG 기다림·`rbd pool init`·등록), 그 밖(cephfs·rgw 등, 표시 없는 rbd 풀, 다른
   Orbivisor 풀의 것)은 쓰는 풀의 복제 수를 바꾸지 않도록 실패한다("…already exists for …; Orbivisor does not change it — choose another Ceph
   pool name"). 어느 Orbivisor RBD 풀이든(바깥 conf여도) 이미 그 Ceph 풀 이름을 쓰면 **409** `pool_exists`다.
+- **저장 정책(계획 130-4).** 풀을 만들 때 방식·장치 종류·장애 영역을 고른다(vSAN 저장 정책 같은). 노드가 알리는 기능
+  `ceph-pool-policy`가 모든 노드에 있어야 한다(없으면 **409** `cluster_upgrading`).
+
+  ```bash
+  orbivisorctl ceph pool create big --ec 4+2                      # 이레이저 코딩: 데이터 풀 big-data(4+2), RBD 메타는 big(복제)
+  orbivisorctl ceph pool create fast --device-class ssd           # ssd OSD에만(CRUSH 규칙 opl-rep-ssd-host)
+  orbivisorctl ceph pool create lab --ec 2+1 --failure-domain osd # 시험용: 노드가 적을 때 OSD 단위로 나눠 둠
+  ```
+
+  - **이레이저 코딩 K+M.** 데이터를 K조각과 패리티 M조각으로 나눠 서로 다른 K+M개 자리에 두고(Ceph 풀 `{풀}-data`, 프로필
+    `opl-ec-K-M-{영역}[-{종류}]`, `allow_ec_overwrites`), Ceph 풀 `{풀}`(복제, size min(3, 자리 수))에는 RBD 메타데이터만 둔다. 메타 풀에
+    `rbd config pool set {풀} rbd_default_data_pool {풀}-data`를 걸어 Orbivisor가 만드는 이미지의 데이터가 저절로 EC 풀로 간다(볼륨 쪽은
+    바꿀 것이 없다). K는 2~10, M은 1~4, `--size`와 함께 쓰지 않는다. 노드 M대를 잃어도 데이터가 남고, 읽기·쓰기는 M-1대까지 계속된다
+    (Ceph 기본 min_size K+1). 공간은 데이터의 (K+M)/K배(4+2는 1.5배, 복제 3은 3배)지만 작은 쓰기가 느리고 CPU를 더 쓴다.
+  - **장치 종류.** `--device-class hdd|ssd|nvme`면 그 종류의 OSD에만 둔다(복제는 CRUSH 규칙 `opl-rep-{종류}-{영역}`, EC는 프로필의
+    `crush-device-class`). 같은 규칙·프로필은 다시 쓴다.
+  - **장애 영역.** 기본 `host`(사본·조각이 서로 다른 노드에), `osd`는 시험용이다 — 한 노드에 다 둘 수 있어 노드 하나를 잃으면 데이터를 잃을 수
+    있다.
+  - 자리 수는 장치 종류가 맞는 up OSD의 호스트 수(`osd`면 OSD 수)다. 복제 수나 K+M보다 적으면 **400**, 그 종류의 up OSD가 없으면 **409**
+    `ceph_not_ready`, 데이터 풀 이름을 다른 Orbivisor 풀이 쓰면 **409** `pool_exists`.
+  - 웹 풀 카드(Ceph 화면 "풀 만들기")는 방식·장치 종류·장애 영역 칩과 함께 지금 OSD로 센 **쓸 수 있는 용량**(원래 용량 ÷ 복제 수, EC는
+    × K/(K+M) — Ceph 가득 참 비율 전)과 **견디는 노드 장애 수**를 보인다. 자리가 모자라면 만들기를 막는다.
+  - 이미 있는 풀의 정책은 바꾸지 않는다(규칙 바꾸기는 데이터를 모두 옮긴다 — `ceph osd pool set POOL crush_rule …`로 손으로).
 - **비밀.** Ceph 키(mon·admin·bootstrap-osd·클라이언트)는 API가 만들어 **Raft에 둔다**(펜싱 BMC 비밀번호와 같다 — Raft 저장소와 그
   백업에 키가 있다). API 응답·watch에는 나가지 않는다. 노드의 클라이언트 키 `client.orbivisor`는 `profile rbd`(mon·osd·mgr)뿐이고
   admin 키는 mon·mgr 노드에만 둔다. Ceph 설정을 쓰는 것은 admin뿐이고 상태 읽기는 모든 역할이다.

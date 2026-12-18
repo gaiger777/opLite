@@ -8,7 +8,7 @@ import { toast } from "sonner";
 import type { Node } from "@/api/types";
 import { ClientsCard, OsdCard, PoolCard } from "@/ceph/create/quick";
 import { resetTasks } from "@/tasks/tasks";
-import { CEPH, DISKS, NODE, pool, task } from "@/test/fixtures";
+import { CEPH, CEPH_STATUS, DISKS, NODE, pool, task } from "@/test/fixtures";
 import { mockLists, renderPage } from "@/test/render";
 import { apiUrl, server } from "@/test/server";
 
@@ -198,4 +198,30 @@ it("installs the client packages on the nodes without daemons, one task each", a
   await user.click(screen.getByRole("button", { name: /^Create/ }));
   await waitFor(() => expect(onClose).toHaveBeenCalled());
   expect(sent).toEqual([{ node: "n6" }]);
+});
+
+// 계획 130-4: 저장 정책 — 이레이저 코딩을 고르면 복제 수 칩이 사라지고 쓸 수 있는 용량·견디는 장애를 보이며 정책만 보낸다.
+it("creates an erasure-coded pool and shows what it costs and survives", async () => {
+  mockLists({ "storage-pool": [pool("ceph")] });
+  const sent = accept("/ceph/pools");
+  const osds = ["a", "b", "c"].map((host, id) => ({
+    ...CEPH_STATUS.osds[0]!,
+    id,
+    host,
+    class: "ssd",
+    up: true,
+    in: true,
+    total_bytes: 3 * 2 ** 40,
+  }));
+  renderPage(<PoolCard hosts={3} osds={osds} onClose={() => {}} />);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: /^Layout/ }));
+  await user.selectOptions(screen.getByLabelText("Layout"), "2+1");
+  expect(screen.queryByRole("button", { name: /^Copies \(size\)/ })).not.toBeInTheDocument();
+  expect(screen.getByText("Usable: about 6 TiB (before Ceph's full ratio)")).toBeInTheDocument();
+  expect(
+    screen.getByText("Keeps working with 0 node(s) down; no data lost with 1 node(s) lost"),
+  ).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: /^Create/ }));
+  await waitFor(() => expect(sent).toEqual([{ name: "ceph-2", policy: { ec: { k: 2, m: 1 } } }]));
 });
