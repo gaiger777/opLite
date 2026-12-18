@@ -1215,12 +1215,14 @@
           "hooks": "Freeze hooks (app-consistent backup)",
           "metrics": "In-guest metrics (memory, CPU, processes)",
           "health": "App health checks",
-          "update": "Signed updates"
+          "update": "Signed updates",
+          "hotplug": "Online hot-added vCPUs and memory"
         },
         "note": {
           "acpi": "ACPI power button",
           "crash": "No freeze (crash-consistent)",
-          "rhel": "Blocked by default policy on RHEL family"
+          "rhel": "Blocked by default policy on RHEL family",
+          "linux": "Linux guests"
         }
       },
       "metrics": {
