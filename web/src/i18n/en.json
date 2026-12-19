@@ -1083,7 +1083,7 @@
       "refresh": "Refresh",
       "download": "Download",
       "truncated": "Only the end is shown. The download has the same text.",
-      "noSerial": "This VM has no serial port, so there is no console log.",
+      "noSerial": "This VM does not record its serial console: it has no serial port, or it is an encrypted or confidential VM.",
       "none": "No log yet.",
       "empty": "The log is empty."
     },

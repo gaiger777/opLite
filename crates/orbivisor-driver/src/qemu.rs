@@ -812,11 +812,18 @@ impl QemuHypervisor {
         // 디스크·매체·tap은 opld가 열어 넘긴다(계획 98-2·98-3·98-4). 자식을 띄울 때까지 쥔다.
         let mut opened = crate::disk_fds::open_launch(vm, paths, &live)?;
         opened.open_taps(self.config.net.as_deref(), &vm.nics)?;
-        // 직렬 콘솔 기록(계획 138-2): 보드에 PL011이 늘 있는 virt VM만. 지난 실행은 `serial.log.1`로 남긴다.
-        if vm.machine == orbivisor_types::vm::MachineType::Virt {
-            let state = self.state_dir(vm.id);
+        // 직렬 콘솔 기록(계획 138-2): 보드에 PL011이 늘 있는 virt VM만. 지난 실행은 `serial.log.1`로 남긴다. 암호화 VM·기밀
+        // VM은 콘솔 글이 노드 디스크에 평문으로 남지 않게 기록하지 않고, 전에 남은 기록도 지운다.
+        let state = self.state_dir(vm.id);
+        if vm.machine == orbivisor_types::vm::MachineType::Virt
+            && secrets.is_none()
+            && vm.confidential.is_none()
+        {
             vm_log::rotate(&state, SERIAL_LOG)?;
             opened.keep_serial_log(vm_log::create(&state.join(SERIAL_LOG))?);
+        } else {
+            remove_if_exists(&state.join(SERIAL_LOG))?;
+            remove_if_exists(&state.join(format!("{SERIAL_LOG}.1")))?;
         }
         // 계획 98-6: 이 VM의 범주로 실행·상태 디렉터리와 넘길 파일에 라벨을 붙인다.
         let mcs = if self.config.mcs.is_on() {

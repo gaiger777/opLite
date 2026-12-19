@@ -36807,7 +36807,7 @@ export interface components {
              * @description 로그가 있는 노드(VM이 놓인 노드). 아직 어느 노드에도 놓이지 않았으면 없다.
              */
             node?: string | null;
-            /** @description VM에 직렬 포트가 있다(virt 보드의 PL011). 없으면 직렬 콘솔 기록이 없다. */
+            /** @description 직렬 콘솔을 기록하는 VM이다(virt 보드의 PL011이 있고 암호화·기밀 VM이 아님). 거짓이면 직렬 콘솔 기록이 없다. */
             serial_port: boolean;
             /**
              * Format: int64

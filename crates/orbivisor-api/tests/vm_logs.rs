@@ -9,6 +9,7 @@ use common::{Env, vm_request};
 use orbivisor_types::audit::AuditQuery;
 use orbivisor_types::node::{FEATURES, NodeSpec, NodeStatus, VM_SERIAL_LOG};
 use orbivisor_types::resource::Resource;
+use orbivisor_types::vm::VmSpec;
 use orbivisor_types::vm_log::VmLogKind;
 use reqwest::StatusCode;
 use uuid::Uuid;
@@ -122,6 +123,29 @@ async fn a_q35_vm_has_no_serial_port() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["serial_port"], false);
     assert_eq!(body["exists"], false);
+}
+
+#[tokio::test]
+async fn a_confidential_vm_does_not_record_its_serial_console() {
+    let env = Env::start().await;
+    let id = create_vm(&env, "cvm", env.node, "virt").await;
+    // 제어기가 상태를 바꾸는 사이에 판이 오를 수 있어 될 때까지 다시 한다.
+    loop {
+        let current = env.cluster.get::<VmSpec>(id).unwrap().unwrap();
+        let mut spec = current.spec.clone();
+        spec.confidential = Some(orbivisor_types::cvm::CvmTech::SevSnp);
+        if env
+            .cluster
+            .update_spec(id, Some(current.revision), current.labels.clone(), &spec)
+            .await
+            .is_ok()
+        {
+            break;
+        }
+    }
+    let (status, body) = env.admin().await.get("/vms/cvm/logs?kind=serial").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["serial_port"], false);
 }
 
 #[tokio::test]

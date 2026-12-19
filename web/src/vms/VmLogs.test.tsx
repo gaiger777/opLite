@@ -56,7 +56,7 @@ it("says when the VM has no serial port or no log yet", async () => {
   expect(screen.getByRole("button", { name: "Download" })).toBeDisabled();
   await userEvent.click(screen.getByRole("button", { name: "Serial console (this run)" }));
   expect(
-    await screen.findByText("This VM has no serial port, so there is no console log."),
+    await screen.findByText("This VM does not record its serial console: it has no serial port, or it is an encrypted or confidential VM.",),
   ).toBeInTheDocument();
 });
 
