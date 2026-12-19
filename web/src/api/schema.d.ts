@@ -43693,7 +43693,7 @@ export interface operations {
                 kind: components["schemas"]["DiagnoseKind"];
                 /** @description 대상 id 또는 이름. 경보는 경보 키(`<규칙 id>/<대상 종류>/<대상 id>[/…]`) */
                 id: string;
-                /** @description 사건 시각: 유닉스 밀리초나 RFC 3339. 없으면 경보 시작·작업 끝·지금 */
+                /** @description 사건 시각: 유닉스 밀리초나 RFC 3339. 없으면 경보 시작·작업 끝·VM의 마지막 작업이 실패면 그 끝·지금 */
                 at?: string;
             };
             header?: never;

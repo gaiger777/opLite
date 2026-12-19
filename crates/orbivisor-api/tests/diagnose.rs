@@ -349,3 +349,54 @@ async fn bad_requests_are_refused() {
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn a_vm_without_time_is_seen_at_its_last_failed_task() {
+    let w = world().await;
+    // 켜기 실패가 2시간 전이면 '지금' 앞뒤 15분에는 없다 — 그래도 VM의 마지막 작업이 실패면 그 시각을 본다.
+    let hours_ago = now_ms() - 2 * 60 * 60 * 1000;
+    let mut task = w.env.cluster.get::<TaskSpec>(w.task).unwrap().unwrap();
+    task.status.finished_at = Some(hours_ago);
+    w.env
+        .cluster
+        .update_status::<TaskSpec>(task.id, &task.status)
+        .await
+        .unwrap();
+    let (status, body) = w.alice.get("/diagnose?kind=vm&id=web").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["at"], hours_ago, "{body}");
+    assert_eq!(body["symptom"], "vm_wont_start");
+    assert_eq!(check(&body, "task_failure")["state"], "problem", "{body}");
+    assert!(sources(&body).contains(&"task".to_string()), "{body}");
+    // 사건 시각을 주면 그대로 쓴다
+    let (_, body) = w.alice.get("/diagnose?kind=vm&id=web&at=1000").await;
+    assert_eq!(body["at"], 1000);
+
+    // 그 뒤에 성공한 작업이 있으면 실패는 지난 일이다 — '지금'을 본다.
+    let mut ok: Task = Resource::new(
+        "",
+        TaskSpec {
+            op: TaskOp::VmStart,
+            target: task.spec.target,
+            node: w.env.node,
+        },
+    );
+    ok.id = Uuid::now_v7();
+    ok.name = ok.id.to_string();
+    w.env.cluster.create(&ok).await.unwrap();
+    w.env
+        .cluster
+        .update_status::<TaskSpec>(
+            ok.id,
+            &TaskStatus {
+                state: TaskState::Succeeded,
+                finished_at: Some(now_ms() - 60 * 60 * 1000),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let before = now_ms();
+    let (_, body) = w.alice.get("/diagnose?kind=vm&id=web").await;
+    assert!(body["at"].as_u64().unwrap() >= before, "{body}");
+}
