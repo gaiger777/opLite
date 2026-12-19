@@ -725,16 +725,10 @@ fn write_error(e: ClusterError) -> ApiError {
 }
 
 /// 예약의 기록(VM·볼륨)을 지운다. 볼륨 기록만 지운다 — 백엔드 이미지는 대상 노드가 지운다(복사 모드만, 90-7).
-/// 같은 저장소 모드의 이미지는 어떤 길에서도 지우지 않는다.
+/// 같은 저장소 모드의 이미지는 어떤 길에서도 지우지 않는다. 볼륨 기록을 먼저 지운다: VM 기록이 먼저 사라지면 그 사이
+/// 대상 노드의 정리가 이 노드·풀이 적힌 받는 볼륨을 진짜 디스크로 보고 기록 파일만 잊어 복사한 사본이 영영 남았다(VM
+/// 예약이 있는 동안은 그 Task가 기록을 붙든다 — `fleet_commit::remove_records`와 같은 순서).
 async fn remove_records(cluster: &Cluster, vm: Uuid, volumes: &[Uuid]) -> Result<(), ApiError> {
-    if let Some(v) = cluster.get::<VmSpec>(vm)?
-        && v.status.incoming.is_some()
-    {
-        match cluster.delete::<VmSpec>(vm, Some(v.revision)).await {
-            Ok(_) | Err(ClusterError::Rejected(Rejection::NotFound { .. })) => {}
-            Err(e) => return Err(e.into()),
-        }
-    }
     for id in volumes {
         if let Some(v) = cluster.get::<VolumeSpec>(*id)?
             && v.status.incoming
@@ -743,6 +737,14 @@ async fn remove_records(cluster: &Cluster, vm: Uuid, volumes: &[Uuid]) -> Result
                 Ok(_) | Err(ClusterError::Rejected(Rejection::NotFound { .. })) => {}
                 Err(e) => return Err(e.into()),
             }
+        }
+    }
+    if let Some(v) = cluster.get::<VmSpec>(vm)?
+        && v.status.incoming.is_some()
+    {
+        match cluster.delete::<VmSpec>(vm, Some(v.revision)).await {
+            Ok(_) | Err(ClusterError::Rejected(Rejection::NotFound { .. })) => {}
+            Err(e) => return Err(e.into()),
         }
     }
     Ok(())
