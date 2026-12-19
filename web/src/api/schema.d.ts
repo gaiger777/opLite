@@ -2694,7 +2694,8 @@ export interface paths {
         /**
          * 원인 찾기: 증상(대상과 상태로 고름), 점검 순서(문제·정상·모름·건너뜀), 사건 시각 앞뒤 15분 시간표(이른 것부터). 대상을 볼 수
          *     없으면 404. 시간표에는 부르는 사람이 볼 수 있는 것만 넣고, 감사와 노드 로그 오류 줄(많아야 50줄, 가림)은 루트
-         *     `cluster.admin`만 받는다. 아무것도 쓰지 않는다(노드 로그를 읽으면 감사 `node.logs.read` 한 줄).
+         *     `cluster.admin`만 받는다. 아무것도 쓰지 않는다(노드 로그를 읽으면 감사 `node.logs.read` 한 줄). 사용자마다 로그 읽기와 함께
+         *     초당 5번(넘으면 429 `rate_limited`).
          */
         get: operations["get_diagnose"];
         put?: never;

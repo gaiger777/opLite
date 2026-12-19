@@ -64,7 +64,8 @@ pub struct DiagnoseParams {
 
 /// 원인 찾기: 증상(대상과 상태로 고름), 점검 순서(문제·정상·모름·건너뜀), 사건 시각 앞뒤 15분 시간표(이른 것부터). 대상을 볼 수
 /// 없으면 404. 시간표에는 부르는 사람이 볼 수 있는 것만 넣고, 감사와 노드 로그 오류 줄(많아야 50줄, 가림)은 루트
-/// `cluster.admin`만 받는다. 아무것도 쓰지 않는다(노드 로그를 읽으면 감사 `node.logs.read` 한 줄).
+/// `cluster.admin`만 받는다. 아무것도 쓰지 않는다(노드 로그를 읽으면 감사 `node.logs.read` 한 줄). 사용자마다 로그 읽기와 함께
+/// 초당 5번(넘으면 429 `rate_limited`).
 #[utoipa::path(get, path = "/diagnose", tag = "diagnose",
     params(DiagnoseParams),
     responses((status = 200, body = Diagnosis), (status = "4XX", body = crate::error::ErrorBody)))]
@@ -86,6 +87,8 @@ pub async fn get_diagnose(
         .as_deref()
         .map(|s| parse_time("at", s))
         .transpose()?;
+    // 한 번에 모든 노드에 경보·알림 기록을 묻고 로그를 읽으므로 로그 읽기와 같은 사용자별 제한(초당 5번)에 센다.
+    state.log_reads.check(principal.user)?;
     let subject = resolve(&state, &principal, params.kind, &params.id).await?;
     let at = at.or(subject.at).unwrap_or_else(now_ms);
     let window = DiagnoseWindow::around(at);
