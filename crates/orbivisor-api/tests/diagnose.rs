@@ -14,6 +14,7 @@ use orbivisor_types::audit::AuditQuery;
 use orbivisor_types::resource::Resource;
 use orbivisor_types::task::{Task, TaskOp, TaskSpec, TaskState, TaskStatus};
 use orbivisor_types::task_failure::TaskFailure;
+use orbivisor_types::vm_log::VmLogKind;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -101,6 +102,12 @@ async fn world() -> World {
             .unwrap();
         if vm["name"] == "web" {
             task = t.id;
+            // 켜기에 실패한 실행의 QEMU 오류 출력(계획 138-2 — 실패한 실행도 `qemu.log`에 쓴다)
+            env.hv.set_log(
+                t.spec.target,
+                VmLogKind::Qemu,
+                "qemu-system-aarch64: -drive file=/x,secret=abc: Could not open '/x'\nwarning: slow\n",
+            );
         }
     }
 
@@ -166,8 +173,15 @@ async fn a_failed_start_is_diagnosed_as_wont_start() {
     assert_eq!(first["state"], "problem");
     assert_eq!(first["params"]["code"], "node_memory_short");
     assert_eq!(first["text"], "not enough memory on node1");
-    // QEMU 로그 점검은 138-2 전까지 모름(admin은 vm.console이 있다)
-    assert_eq!(check(&body, "qemu_log")["state"], "unknown");
+    // QEMU 로그 점검: 마지막 실행의 오류 줄(가림 뒤, admin은 vm.console이 있다)
+    let qemu = check(&body, "qemu_log");
+    assert_eq!(qemu["state"], "problem", "{qemu}");
+    assert_eq!(qemu["params"]["kind"], "qemu");
+    assert_eq!(qemu["params"]["count"], "1");
+    assert_eq!(
+        qemu["text"],
+        "qemu-system-aarch64: -drive file=/x,secret=•••• Could not open '/x'"
+    );
     assert_eq!(check(&body, "node_state")["state"], "ok");
     let w0 = body["window"]["from"].as_u64().unwrap();
     let w1 = body["window"]["to"].as_u64().unwrap();

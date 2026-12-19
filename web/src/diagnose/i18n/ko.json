@@ -59,8 +59,8 @@
       "not_vm": "VM이 아니라 보지 않습니다.",
       "no_log_permission": "로그를 볼 권한이 없습니다.",
       "vm_logs_not_available": "VM 로그를 아직 읽을 수 없습니다.",
-      "no_log_errors": "로그에 오류 줄이 없습니다.",
-      "log_errors": "로그에 오류 줄 {{count}}개가 있습니다.",
+      "no_log_errors": "QEMU 로그에 오류 줄이 없습니다.",
+      "log_errors": "QEMU 로그에 오류 줄 {{count}}개가 있습니다.",
       "schedule_error": "놓을 노드를 찾지 못했습니다.",
       "node_unknown": "어느 노드인지 모릅니다.",
       "target_unknown": "대상 노드를 모릅니다.",
@@ -109,7 +109,10 @@
       "pools_not_ready": "준비되지 않은 풀 {{count}}개: {{names}}",
       "failed_tasks": "실패한 작업 {{count}}개가 있습니다.",
       "no_firing_alerts": "울리는 경보가 없습니다.",
-      "firing": "울리는 경보 {{count}}개: {{names}}"
+      "firing": "울리는 경보 {{count}}개: {{names}}",
+      "vm_log_missing": "QEMU 로그 파일이 없습니다(이 판에서 켠 적 없음).",
+      "vm_logs_unreadable": "VM 로그를 읽지 못했습니다(노드 꺼짐·옛 판).",
+      "vm_never_placed": "VM이 아직 어느 노드에도 놓이지 않았습니다."
     },
     "filter": {
       "label": "보일 종류",
@@ -137,7 +140,7 @@
     "notes": {
       "node_logs_unavailable": "노드 로그를 읽지 못했습니다.",
       "node_logs_rate_limited": "로그 읽기가 잦아 노드 로그를 빼었습니다. 잠시 뒤 새로 읽으세요.",
-      "audit_unavailable": "감사 기록을 읽지 못했습니다.",
+      "audit_unavailable": "감사 로그를 읽지 못했습니다.",
       "config_history_unavailable": "설정 기록을 읽지 못했습니다."
     }
   }

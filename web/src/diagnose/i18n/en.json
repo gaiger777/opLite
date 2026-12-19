@@ -59,8 +59,8 @@
       "not_vm": "Not a VM, not checked.",
       "no_log_permission": "You may not read the logs.",
       "vm_logs_not_available": "VM logs cannot be read yet.",
-      "no_log_errors": "No error lines in the log.",
-      "log_errors": "{{count}} error lines in the log.",
+      "no_log_errors": "No error lines in the QEMU log.",
+      "log_errors": "{{count}} error lines in the QEMU log.",
       "schedule_error": "No node could take the VM.",
       "node_unknown": "The node is not known.",
       "target_unknown": "The target node is not known.",
@@ -109,7 +109,10 @@
       "pools_not_ready": "{{count}} pools not ready: {{names}}",
       "failed_tasks": "{{count}} failed tasks.",
       "no_firing_alerts": "No firing alerts.",
-      "firing": "{{count}} firing alerts: {{names}}"
+      "firing": "{{count}} firing alerts: {{names}}",
+      "vm_log_missing": "No QEMU log file (never started on this version).",
+      "vm_logs_unreadable": "Could not read the VM logs (node offline or older version).",
+      "vm_never_placed": "The VM has not been placed on a node yet."
     },
     "filter": {
       "label": "Show",

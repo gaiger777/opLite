@@ -30,6 +30,7 @@ use orbivisor_types::storage::{StoragePoolSpec, VolumeSpec};
 use orbivisor_types::subscription::SubscriptionState;
 use orbivisor_types::task::{Task, TaskOp, TaskSpec, TaskState};
 use orbivisor_types::vm::{PowerState, Vm, VmPhase, VmSpec};
+use orbivisor_types::vm_log::VmLogKind;
 use serde::Deserialize;
 use utoipa::IntoParams;
 use uuid::Uuid;
@@ -92,7 +93,14 @@ pub async fn get_diagnose(
         .authz
         .allows(&principal, Privilege::ClusterAdmin, AuthzTarget::Root);
 
-    let facts = gather(&state, &principal, subject, window).await?;
+    let mut facts = gather(&state, &principal, subject, window).await?;
+    // QEMU 로그는 `vm.console`이 있을 때만 읽는다(없으면 점검이 건너뜀).
+    if facts.can_read_vm_logs
+        && let Some(vm) = facts.vm.clone()
+    {
+        let node = facts.node.as_ref().map(|n| n.id);
+        facts.qemu_log = Some(read_qemu_log(&state, &principal, ip, started, &vm, node).await);
+    }
     let symptom = select_symptom(&facts.symptom_facts());
     let checks = checks_for(symptom)
         .iter()
@@ -331,6 +339,19 @@ pub(crate) struct Facts {
     license: Option<SubscriptionState>,
     voters: Vec<Uuid>,
     can_read_vm_logs: bool,
+    /// QEMU 로그(가림 뒤)의 오류 줄. None이면 읽지 않음(권한·VM 없음), `Err`면 읽지 못함(까닭 코드).
+    qemu_log: Option<Result<QemuLog, String>>,
+}
+
+/// 읽은 QEMU 로그
+#[derive(Debug, Clone, Default)]
+pub(crate) struct QemuLog {
+    /// 읽은 파일(`qemu`·`qemu_previous`)
+    kind: &'static str,
+    /// 파일이 있었다
+    exists: bool,
+    /// 오류로 보이는 줄(많아야 [`MAX_QEMU_LINES`])
+    errors: Vec<String>,
 }
 
 async fn gather(
@@ -489,6 +510,7 @@ async fn gather(
             .ok()
             .map(|s| s.state),
         can_read_vm_logs,
+        qemu_log: None,
     })
 }
 
@@ -704,12 +726,26 @@ pub(crate) fn check(id: CheckId, f: &Facts) -> DiagnoseCheck {
             if !f.can_read_vm_logs {
                 return new(Skipped, "no_log_permission");
             }
-            match qemu_log_errors(vm) {
-                None => new(Unknown, "vm_logs_not_available"),
-                Some(lines) if lines.is_empty() => new(Ok, "no_log_errors"),
-                Some(lines) => new(Problem, "log_errors")
-                    .param("count", lines.len())
-                    .text(first_line(&lines[0])),
+            let href = format!("/vms/{}?tab=logs", vm.name);
+            match &f.qemu_log {
+                None | Some(Err(_)) => {
+                    let why = match &f.qemu_log {
+                        Some(Err(code)) => code.as_str(),
+                        _ => "vm_logs_not_available",
+                    };
+                    new(Unknown, why)
+                }
+                Some(Result::Ok(log)) if !log.exists => {
+                    new(Unknown, "vm_log_missing").param("kind", log.kind)
+                }
+                Some(Result::Ok(log)) if log.errors.is_empty() => {
+                    new(Ok, "no_log_errors").param("kind", log.kind).href(href)
+                }
+                Some(Result::Ok(log)) => new(Problem, "log_errors")
+                    .param("kind", log.kind)
+                    .param("count", log.errors.len())
+                    .text(log.errors.join("\n"))
+                    .href(href),
             }
         }
         CheckId::NodeCapacity => {
@@ -1126,11 +1162,77 @@ fn link_check(
     }
 }
 
-/// QEMU 로그 지난 실행의 오류 줄(계획 138-2 VM 로그). 지금은 VM 로그를 읽는 길이 없어 늘 None(점검은 `unknown`)이다.
-// TODO(138-2 merge): 138-2의 VM 로그 읽기(qemu.log, 가림 뒤)로 그 VM의 마지막 실행 오류 줄을 돌려준다. 읽기 권한은 부르는
-// 쪽이 이미 `vm.console`로 봤다.
-fn qemu_log_errors(_vm: &Vm) -> Option<Vec<String>> {
-    None
+/// QEMU 로그에서 보이는 오류 줄의 최대 수
+const MAX_QEMU_LINES: usize = 20;
+/// QEMU 로그 끝에서 읽는 바이트
+const QEMU_TAIL_BYTES: u64 = 16 << 10;
+
+/// QEMU 오류 출력에서 오류로 보이는 줄(가린 글에서 고른다). QEMU의 오류 출력은 대개 `qemu-system-…: 까닭` 꼴이다.
+fn error_lines(text: &str) -> Vec<String> {
+    const WORDS: [&str; 8] = [
+        "error",
+        "fail",
+        "cannot",
+        "could not",
+        "unable",
+        "denied",
+        "abort",
+        "qemu-system",
+    ];
+    text.lines()
+        .filter(|l| {
+            let lower = l.to_lowercase();
+            WORDS.iter().any(|w| lower.contains(w))
+        })
+        .map(first_line)
+        .take(MAX_QEMU_LINES)
+        .collect()
+}
+
+/// 그 VM의 마지막 실행 QEMU 오류 출력(계획 138-2 `GET /vms/{key}/logs`와 같은 길 — 이 노드면 하이퍼바이저, 아니면
+/// `ReadVmLog`). 켜기에 실패한 실행도 `qemu.log`에 쓰고(켤 때 앞 것을 `qemu.log.1`로 돌림), 지금 도는 VM이면 이번 실행은
+/// 멀쩡하므로 지난 실행(`qemu_previous`)을 본다. 부르는 쪽이 `vm.console`을 봤다. 읽으면 감사 `vm.logs.read` 한 줄.
+async fn read_qemu_log(
+    state: &Arc<AppState>,
+    principal: &Principal,
+    ip: std::net::IpAddr,
+    started: Instant,
+    vm: &Vm,
+    node: Option<Uuid>,
+) -> Result<QemuLog, String> {
+    let Some(node) = vm.status.node.or(vm.spec.node).or(node) else {
+        return Err("vm_never_placed".into());
+    };
+    let kind = if matches!(vm.status.phase, VmPhase::Running | VmPhase::Migrating) {
+        VmLogKind::QemuPrevious
+    } else {
+        VmLogKind::Qemu
+    };
+    let tail = crate::vm_logs::read(state, vm.id, node, kind, QEMU_TAIL_BYTES)
+        .await
+        .map_err(|e| {
+            tracing::debug!(vm = %vm.name, error = %e.message, "diagnose: cannot read the QEMU log");
+            "vm_logs_unreadable".to_string()
+        })?;
+    record_action(
+        state,
+        principal,
+        ip,
+        "vm.logs.read".into(),
+        Some(AuditTarget {
+            kind: "vms".into(),
+            key: vm.id.to_string(),
+        }),
+        "/diagnose".into(),
+        200,
+        started,
+        format!("vm={} kind={} via=diagnose", vm.name, kind.as_str()),
+    );
+    Ok(QemuLog {
+        kind: kind.as_str(),
+        exists: tail.exists,
+        errors: error_lines(&crate::vm_logs::mask_text(&tail.text)),
+    })
 }
 
 /// 설정 기록(대상과 그 노드). 노드의 유지보수를 바꾼 줄은 노드 상태로 둔다.
@@ -1648,13 +1750,45 @@ mod tests {
     }
 
     #[test]
-    fn qemu_log_is_unknown_until_vm_logs_merge() {
+    fn qemu_log_check_reads_error_lines() {
         let mut f = facts();
         f.can_read_vm_logs = true;
         assert_eq!(
             state_of(CheckId::QemuLog, &f),
             (DiagnoseCheckState::Unknown, "vm_logs_not_available".into())
         );
+        f.qemu_log = Some(Err("vm_logs_unreadable".into()));
+        assert_eq!(
+            state_of(CheckId::QemuLog, &f),
+            (DiagnoseCheckState::Unknown, "vm_logs_unreadable".into())
+        );
+        f.qemu_log = Some(Ok(QemuLog {
+            kind: "qemu",
+            exists: false,
+            errors: vec![],
+        }));
+        assert_eq!(check(CheckId::QemuLog, &f).detail_code, "vm_log_missing");
+        f.qemu_log = Some(Ok(QemuLog {
+            kind: "qemu",
+            exists: true,
+            errors: error_lines(
+                "warning: host doesn't support x\nqemu-system-aarch64: -drive file=x: Could not open 'x'\n",
+            ),
+        }));
+        let c = check(CheckId::QemuLog, &f);
+        assert_eq!(c.state, DiagnoseCheckState::Problem);
+        assert_eq!(c.params["count"], "1");
+        assert_eq!(
+            c.text.as_deref(),
+            Some("qemu-system-aarch64: -drive file=x: Could not open 'x'")
+        );
+        assert_eq!(c.href.as_deref(), Some("/vms/web?tab=logs"));
+        f.qemu_log = Some(Ok(QemuLog {
+            kind: "qemu_previous",
+            exists: true,
+            errors: error_lines("warning: only a warning\n"),
+        }));
+        assert_eq!(check(CheckId::QemuLog, &f).state, DiagnoseCheckState::Ok);
         f.can_read_vm_logs = false;
         assert_eq!(
             state_of(CheckId::QemuLog, &f),

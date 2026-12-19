@@ -80,7 +80,9 @@ function CheckRow({ check, index, open }: { check: Check; index: number; open: b
         <div className="mt-1 ml-7 flex flex-col gap-1">
           <p className="break-keep">{detail}</p>
           {check.text && (
-            <p className="font-mono text-xs break-words text-muted-foreground">{check.text}</p>
+            <p className="font-mono text-xs break-words whitespace-pre-wrap text-muted-foreground">
+              {check.text}
+            </p>
           )}
           {check.href && (
             <Link to={check.href} className="text-xs underline-offset-4 hover:underline">
