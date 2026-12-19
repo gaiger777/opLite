@@ -588,6 +588,8 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
         Object(Vm, VmConfig),
     ),
     ("GET", "/vms/{key}/console", Object(Vm, VmConsole)),
+    // VM 로그(계획 138-2): 직렬 콘솔 기록은 콘솔 화면과 같은 내용이라 콘솔과 같은 권한
+    ("GET", "/vms/{key}/logs", Object(Vm, VmConsole)),
     ("POST", "/vms/{key}/backups", Object(Vm, BackupCreate)),
     ("GET", "/snapshots", List),
     ("GET", "/vms/{key}/snapshots", Read(Vm)),

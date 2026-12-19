@@ -6,6 +6,7 @@ import { useList } from "@/api/live";
 import { useApiScope } from "@/api/client";
 import type { Vm } from "@/api/types";
 import { objectTarget } from "@/auth/permissions";
+import { useVmCan } from "@/auth/usePermissions";
 import { LiveRestoreStrip } from "@/backups/LiveRestoreStrip";
 import { VmBackups } from "@/backups/VmBackups";
 import { CopyButton } from "@/components/CopyButton";
@@ -35,6 +36,7 @@ import {
 } from "@/vms/detail/tabs";
 import { VmHeader } from "@/vms/detail/VmHeader";
 import { VmGuestCard, VmGuestTab } from "@/vms/VmGuest";
+import { VmLogs } from "@/vms/VmLogs";
 import { VmMetrics } from "@/vms/VmMetrics";
 import { VmSnapshots } from "@/vms/VmSnapshots";
 
@@ -48,7 +50,7 @@ export function useVmByName(name: string): Vm | null | undefined {
 }
 
 /**
- * VM 상세(계획 85-2 틀 T2): 머리(사실 한 줄·주 동작) + 탭 일곱 — 개요 · 모니터 · 하드웨어 · 스냅샷·백업 · 게스트 · 기록 · 권한.
+ * VM 상세(계획 85-2 틀 T2): 머리(사실 한 줄·주 동작) + 탭 여덟 — 개요 · 모니터 · 하드웨어 · 스냅샷·백업 · 게스트 · 로그 · 기록 · 권한.
  * 탭마다의 화면은 `vms/detail/*`에 있다. 옛 `?tab=` 값(요약·지표·스냅샷·백업·작업·JSON·콘솔)은 새 자리로 넘긴다
  * (`detail/tabs.ts`). 원본(JSON)은 케밥의 "원본 보기" 서랍(`?raw=1`)이다.
  */
@@ -62,7 +64,11 @@ export function VmDetailPage() {
   const moved = legacyTarget(name, search);
   // 원격 들어가기(계획 90-4)에서는 권한 탭이 없다(원격의 grant — 원격 웹으로)
   const local = useApiScope() === null;
-  const base = local ? VM_TABS : VM_TABS.filter((id) => REMOTE_VM_TABS.includes(id));
+  // 로그 탭(계획 138-2)은 콘솔 권한(`vm.console`)이 있을 때만 — 직렬 콘솔 기록은 콘솔 화면과 같은 내용이다.
+  const canConsole = useVmCan(vm)("vm.console");
+  const base = (local ? VM_TABS : VM_TABS.filter((id) => REMOTE_VM_TABS.includes(id))).filter(
+    (id) => id !== "logs" || canConsole,
+  );
   // GPU 탭(계획 94-8a)은 VM이 GPU를 청하거나 쓸 때만 하드웨어 뒤에 있다(원격 들어가기에는 없다)
   const gpu = local && !!vm && !!(vm.spec.gpus?.length || vm.status.gpus?.length);
   const tabs: readonly string[] = gpu
@@ -143,6 +149,12 @@ export function VmDetailPage() {
             </div>
           )}
         </TabsContent>
+        {canConsole && (
+          <TabsContent value="logs">
+            {/* 탭을 열 때만 읽는다. */}
+            {tab === "logs" && <VmLogs vm={vm} />}
+          </TabsContent>
+        )}
         <TabsContent value="history">
           <HistoryTab key={vm.id} vm={vm} />
         </TabsContent>

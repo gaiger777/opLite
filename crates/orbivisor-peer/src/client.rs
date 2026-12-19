@@ -972,6 +972,31 @@ impl Peers {
 }
 
 impl Peers {
+    /// 노드 `from`(첫 링크 `addr`)에 있는 VM 로그의 끝을 읽는다(계획 138-2). 그 노드가 이 RPC를 모르면(옛 노드) None이다.
+    pub async fn read_vm_log(
+        &self,
+        from: NodeId,
+        addr: &str,
+        query: orbivisor_types::vm_log::VmLogQuery,
+        timeout: Duration,
+    ) -> Result<Option<orbivisor_types::vm_log::VmLogTail>, Status> {
+        let reply = self
+            .send_bulk(addr, |mut client| {
+                let mut req = Request::new(query.clone());
+                req.set_timeout(timeout);
+                addressed(&mut req, Some(from));
+                async move { within(timeout, client.read_vm_log(req)).await }
+            })
+            .await;
+        match reply {
+            Ok(reply) => Ok(Some(reply.into_inner())),
+            Err(s) if s.code() == Code::Unimplemented => Ok(None),
+            Err(s) => Err(s),
+        }
+    }
+}
+
+impl Peers {
     /// 노드 `from`(첫 링크 `addr`)의 노드 경보와(`query.history`가 있으면) 보낸 기록을 읽는다(계획 60). 그 노드가 이
     /// RPC를 모르면(옛 노드, 경보 소스가 없는 노드) None이다.
     pub async fn read_alerts(

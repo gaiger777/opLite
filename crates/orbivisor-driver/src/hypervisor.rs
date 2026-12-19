@@ -828,6 +828,18 @@ pub trait Hypervisor: Send + Sync {
         let _ = id;
     }
 
+    /// 이 노드에 있는 VM 로그(계획 138-2)의 끝 `tail_bytes`(많아야 1 MiB)를 읽는다. 파일은 VM id와 `kind`의 고정 이름으로만
+    /// 찾는다. 없으면 `exists: false`. 로그를 남기지 않는 하이퍼바이저는 늘 없음이다.
+    async fn read_log(
+        &self,
+        id: Uuid,
+        kind: orbivisor_types::vm_log::VmLogKind,
+        tail_bytes: u64,
+    ) -> Result<orbivisor_types::vm_log::VmLogTail, DriverError> {
+        let _ = (id, kind, tail_bytes);
+        Ok(Default::default())
+    }
+
     /// 파일 복원 도우미 VM(계획 69 §7)을 띄우고 에이전트 `Hello`까지 기다린다. 끝은
     /// [`stop_helper`](crate::file_restore::stop_helper). 실제 드라이버는 이 노드의 QEMU·가속기로
     /// [`start_helper`](crate::file_restore::start_helper), 가짜 하이퍼바이저는 에이전트 몸통 + 메모리 나무

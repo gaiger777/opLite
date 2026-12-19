@@ -179,7 +179,9 @@ mod vm_disks;
 mod vm_encrypt;
 pub mod vm_exports;
 mod vm_firmware;
+// VM 로그 읽기(계획 138-2)
 pub mod vm_imports;
+mod vm_logs;
 mod vms;
 pub mod vmware;
 pub mod vmware_migrations;
@@ -727,6 +729,7 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(guest::list_guest_tools))
         .routes(routes!(guest::restore_caps))
         .routes(routes!(guest::guest_apply))
+        .routes(routes!(vm_logs::get_vm_logs))
         .routes(routes!(metrics::get_vm_metrics))
         .routes(routes!(metrics_history::get_vm_history))
         .routes(routes!(snapshots::list_snapshots))

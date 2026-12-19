@@ -1064,11 +1064,28 @@
       "snapshots": "Snapshots",
       "backups": "Backups",
       "guest": "Guest",
+      "logs": "Logs",
       "permissions": "Permissions",
       "overview": "Overview",
       "monitor": "Monitor",
       "recovery": "Snapshots & backups",
       "history": "History"
+    },
+    "logs": {
+      "kind": "Log",
+      "kinds": {
+        "qemu": "QEMU (this run)",
+        "qemu_previous": "QEMU (last run)",
+        "serial": "Serial console (this run)",
+        "serial_previous": "Serial console (last run)"
+      },
+      "follow": "Follow",
+      "refresh": "Refresh",
+      "download": "Download",
+      "truncated": "Only the end is shown. The download has the same text.",
+      "noSerial": "This VM does not record its serial console: it has no serial port, or it is an encrypted or confidential VM.",
+      "none": "No log yet.",
+      "empty": "The log is empty."
     },
     "cpu": "CPU",
     "cpuValue": "{{sockets}} × {{cores}} cores ({{model}})",

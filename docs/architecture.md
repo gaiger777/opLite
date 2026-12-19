@@ -240,7 +240,7 @@ HA watchdog(노드 재부팅)과 systemd watchdog(데몬 재시작)의 관계는
 | `pki/` | `ca.crt`, `node.crt`, `node.key`(0600) | `crates/orbivisor-peer/src/pki.rs:31-35` |
 | `cluster/cluster.redb` | Raft 로그 + 상태 머신 + 스냅샷 | `crates/orbivisor-cluster/src/cluster.rs:46` |
 | `migration-tls/` | QEMU 마이그레이션용 인증서 사본(시작마다 다시 씀) | `crates/orbivisor-driver/src/migration.rs:144-185` |
-| `vm/<id>/` | VM의 영속 파일(UEFI 변수 `uefi-vars.fd`, `tpm/`), 복제·저장소 백업의 플리싱 `fleece-{i}.img`와 `backup.sock`, 라이브 복원 배선 `live-restore.json`·오버레이 `lr-disk{i}.qcow2`(계획 68) | `crates/orbivisor-driver/src/qemu.rs:144-150`, `qemu/live_restore.rs` |
+| `vm/<id>/` | VM의 영속 파일(UEFI 변수 `uefi-vars.fd`, `tpm/`), 복제·저장소 백업의 플리싱 `fleece-{i}.img`와 `backup.sock`, 라이브 복원 배선 `live-restore.json`·오버레이 `lr-disk{i}.qcow2`(계획 68), QEMU 오류 출력 `qemu.log`·`qemu.log.1`과 virt 직렬 콘솔 기록 `serial.log`·`serial.log.1`(0600, 켤 때 돌림, 직렬은 4 MiB 넘으면 끝 2 MiB — 계획 138-2) | `crates/orbivisor-driver/src/qemu.rs:144-150`, `qemu/live_restore.rs` |
 | `backup-run/` | 저장소 백업·복원·옮기기의 NBD 소켓, 라이브 복원 헬퍼의 소켓·pid·로그(`lr-<vm>.*`)(계획 68) | `crates/orbivisord/src/member.rs:81` |
 | `file-restore/<세션 id>/` | 파일 복원 도우미의 디스크 덮개 `ov{i}.qcow2`·`console.log`·`qemu.log`(0700, 세션이 끝나면·시작 때 지움 — 계획 69) | `crates/orbivisor-driver/src/file_restore.rs`의 `HelperPaths` |
 | `pools/<id>` | 풀 마운트 지점 | `member.rs:457` |
