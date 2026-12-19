@@ -364,6 +364,12 @@
         "stay": "잠깐 멈춤",
         "skip": "건너뛰기(노드 그대로)"
       },
+      "vmReason": {
+        "hvf": "hvf 노드라 옮길 수 없음",
+        "gpu": "GPU가 있어 라이브로 옮기지 않음",
+        "confidential": "기밀 VM이라 라이브로 옮기지 않음",
+        "local_cdrom": "노드 로컬 풀 {{pool}}의 ISO {{iso}}가 CD-ROM에 있음 — 빼거나 ISO를 공유 풀에 두세요"
+      },
       "state": {
         "running": "진행 중",
         "paused": "일시정지",

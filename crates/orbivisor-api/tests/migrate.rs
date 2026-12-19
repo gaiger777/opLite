@@ -857,6 +857,22 @@ async fn cdroms_with_local_isos_do_not_migrate() {
         body["message"],
         "VM \"web\" has ISO \"installer\" from node-local pool \"local\" in a CD-ROM drive; eject it or keep ISOs in a shared pool"
     );
+    // 업그레이드 계획도 같은 까닭을 갈래·값과 함께 준다(화면이 제 말로 옮긴다).
+    let (status, plan) = admin.get("/cluster-upgrades/check").await;
+    assert_eq!(status, StatusCode::OK, "{plan}");
+    let web = plan["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|n| n["vms"].as_array().unwrap())
+        .find(|v| v["name"] == "web")
+        .unwrap();
+    assert_eq!(web["reason_code"], "local_cdrom", "{plan}");
+    assert_eq!(
+        web["reason_params"],
+        json!({"iso": "installer", "pool": "local"}),
+        "{plan}"
+    );
     let (status, headers, body) = admin
         .send_headers(
             reqwest::Method::POST,
