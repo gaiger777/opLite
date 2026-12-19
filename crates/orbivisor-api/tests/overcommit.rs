@@ -658,6 +658,12 @@ async fn vm_checks_warn_when_no_node_has_room_within_the_limits() {
             .contains("most room: node"),
         "{warn}"
     );
+    // 화면이 제 말로 옮길 값
+    assert_eq!(warn["params"]["need_vcpus"], "8", "{warn}");
+    assert_eq!(warn["params"]["need_mib"], "512", "{warn}");
+    for key in ["node", "left_vcpus", "vcpus", "left_mib", "total_mib"] {
+        assert!(warn["params"][key].is_string(), "{key}: {warn}");
+    }
     // 들면 경고가 없다.
     let (_, check) = admin
         .post(

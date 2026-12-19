@@ -1,5 +1,5 @@
 // Task 실패 원인·해결 사전과 경보 원인·해결(계획 77-2): 첫 화면 묶음에 넣지 않고 실패한 Task나 경보를 처음 그릴 때 두 언어를
-// 함께 더한다(`help/strings.ts`와 같은 규약 — 맨 위 키 `taskErrors`·`alertRunbook`이라 얕게 더한다). 시험은 `test/setup.ts`가
+// 함께 더한다(`help/strings.ts`와 같은 규약 — 맨 위 키 `taskErrors`·`taskReasons`·`alertRunbook`이라 얕게 더한다). 시험은 `test/setup.ts`가
 // 미리 더한다.
 import { useQuery } from "@tanstack/react-query";
 

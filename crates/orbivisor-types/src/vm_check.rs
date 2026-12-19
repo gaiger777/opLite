@@ -1,6 +1,7 @@
 //! VM 만들기 미리 확인(계획 71 §9): `POST /vm-checks`의 응답. 만들기(`POST /vms`)와 같은 검사를 쓰지 않고 돌려 문제를
 //! 자리(빌더의 칸 — 폼 오류 열쇠와 같은 꼴)마다 모은다. 저장하는 것이 없어 지금 리소스 타입은 그대로다.
 
+use std::collections::BTreeMap;
 use std::net::IpAddr;
 
 use serde::{Deserialize, Serialize};
@@ -30,6 +31,10 @@ pub struct VmCheckProblem {
     pub code: String,
     pub message: String,
     pub level: VmCheckLevel,
+    /// 화면이 제 말로 옮길 때 넣을 값(코드마다 다름 — 예: `ha_capacity`의 `need_mib`, `overcommit`의 `node`). 없으면 비었다.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub params: BTreeMap<String, String>,
 }
 
 /// 미리 확인의 답. 문제가 있어도 200이다(문제 목록이 답).
@@ -70,6 +75,7 @@ mod tests {
                 code: "pool_space".into(),
                 message: "m".into(),
                 level: VmCheckLevel::Warn,
+                params: BTreeMap::new(),
             }],
             node: None,
             start_node: Some("node2".into()),

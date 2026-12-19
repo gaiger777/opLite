@@ -38,6 +38,7 @@ pub(crate) fn problem(
         code: code.into(),
         message,
         level,
+        params: Default::default(),
     }
 }
 

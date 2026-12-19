@@ -37,8 +37,15 @@ export function failureText(task: Task, t: TFunction): FailureText | null {
   if (!t(`${base}.title`, { defaultValue: "" })) {
     return null;
   }
+  const filled = values(failure);
+  // 까닭 원문(`reason`)은 서버가 그 오류 코드(`reason_code`)를 달았고 사전에 있으면 짧은 말로(`taskReasons`)
+  const reason = failure.params?.reason_code;
+  const short = reason ? t(`taskReasons.${reason}`, { defaultValue: "" }) : "";
+  if (short) {
+    filled.reason = short;
+  }
   // 값이 없는 자리는 비우지 않고 "?"로(옛 서버가 값을 덜 보냈을 때)
-  const opts = { ...values(failure), interpolation: { escapeValue: false }, defaultValue: "" };
+  const opts = { ...filled, interpolation: { escapeValue: false }, defaultValue: "" };
   const fill = (key: string) => t(`${base}.${key}`, opts).replace(/\{\{\w+\}\}/g, "?");
   return {
     code: failure.code,

@@ -31,6 +31,14 @@ async fn precheck_and_plan() {
     let blocking = codes(&plan, "blocking");
     assert!(blocking.contains(&"quorum_margin".to_string()), "{plan}");
     assert!(blocking.contains(&"updates".to_string()), "{plan}");
+    // 화면이 제 말로 옮길 값: 투표 노드 수
+    let margin = plan["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["code"] == "quorum_margin")
+        .unwrap();
+    assert_eq!(margin["params"]["voters"], "1", "{plan}");
     // 꾸러미 단계를 건너뛰고 과반수 여유 없음을 받으면 시작할 수 있다.
     let (status, plan) = admin
         .post(

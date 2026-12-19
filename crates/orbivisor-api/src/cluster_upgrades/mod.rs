@@ -49,6 +49,7 @@ fn check(code: &str, level: CheckLevel, message: impl Into<String>) -> UpgradeCh
         message: message.into(),
         nodes: Vec::new(),
         vms: Vec::new(),
+        params: BTreeMap::new(),
     }
 }
 
@@ -145,11 +146,13 @@ pub(crate) fn build_plan(
         .iter()
         .find(|u| !u.status.state.is_finished())
     {
-        checks.push(check(
+        let mut k = check(
             "upgrade_running",
             CheckLevel::Blocking,
             format!("cluster upgrade {:?} has not finished", u.name),
-        ));
+        );
+        k.params.insert("name".into(), u.name.clone());
+        checks.push(k);
     }
     // 과반수 여유: 투표 노드 하나가 다시 켜지는 동안에도 과반수가 남아야 한다.
     let voters = members.voters.len();
@@ -159,13 +162,15 @@ pub(crate) fn build_plan(
         } else {
             CheckLevel::Blocking
         };
-        checks.push(check(
+        let mut k = check(
             "quorum_margin",
             level,
             format!(
                 "the cluster has {voters} voting node(s); while one restarts there is no quorum (writes stop for seconds and HA leases may lapse) — add a witness, or allow it"
             ),
-        ));
+        );
+        k.params.insert("voters".into(), voters.to_string());
+        checks.push(k);
     }
     let offline: Vec<String> = nodes
         .iter()
@@ -248,14 +253,16 @@ pub(crate) fn build_plan(
         .into_iter()
         .collect();
     if !busy.is_empty() {
-        checks.push(check(
+        let mut k = check(
             "busy",
             CheckLevel::Blocking,
             format!(
                 "migrations, drains or upgrades are running ({}); wait for them to finish",
                 busy.join(", ")
             ),
-        ));
+        );
+        k.params.insert("kinds".into(), busy.join(", "));
+        checks.push(k);
     }
     let backups = tasks
         .iter()
@@ -264,11 +271,13 @@ pub(crate) fn build_plan(
         })
         .count();
     if backups > 0 {
-        checks.push(check(
+        let mut k = check(
             "backups",
             CheckLevel::Warning,
             format!("{backups} backup(s) are running; their VMs move after the backup finishes"),
-        ));
+        );
+        k.params.insert("count".into(), backups.to_string());
+        checks.push(k);
     }
     // 판
     let from_version = nodes

@@ -1387,7 +1387,9 @@ orbivisorctl -o json vm create web --disk web-disk0 --nic lan --dry-run   # 응�
 
   `ok`는 `level: "error"`인 문제가 없다는 뜻이다(경고 `warn`은 있어도 된다 — 지금 경고는 만들 볼륨의 노드가 알린 풀 남은 용량이 새 디스크보다
   적은 `pool_space` 하나). `code`는 만들기가 낼 오류 코드(`forbidden`·`quota_exceeded`·`no_node`·`placement_rule`·`name_taken` 등)이고
-  `message`는 그 글이다. `node`는 준 노드나 켜진 채 노드 없이 만들 때 스케줄러가 고를 노드의 이름이고(**예상** — 확인과 만들기 사이 부하가
+  `message`는 그 글이다. `params`(있을 때만)는 화면이 제 말로 옮길 값이다 — `ha_capacity`의 `need_mib`·`capacity_mib`·`reserve_mib`·
+  `used_mib`, `placement_rule`의 `rules`, `quota_exceeded`의 `dimension`·`limit`·`used`, 경고 `overcommit`의 `need_vcpus`·`need_mib`·`node`·
+  `left_vcpus`·`vcpus`·`left_mib`·`total_mib`. `node`는 준 노드나 켜진 채 노드 없이 만들 때 스케줄러가 고를 노드의 이름이고(**예상** — 확인과 만들기 사이 부하가
   바뀌면 다르게 고를 수 있고, 꺼진 채 만드는 VM에도 나올 수 있다 — 켤 때 다시 고른다), 준비 단계를 지나지 못했거나 노드가 정해지지 않았거나 루트
   `cluster.read`가 없으면 `null`이다. `start_node`는 **꺼진 채 노드 없이** 만들 때 지금 켜면 스케줄러가 고를 노드다(계획 77-5 — 웹 만들기
   화면의 "놓일 노드"와 여유 막대가 쓴다, 예상이고 잡아 두지 않는다). 켜진 채이거나 노드를 줬거나 놓을 노드가 없거나(만들기는 받는다 — 켤 때

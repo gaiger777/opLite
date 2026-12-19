@@ -140,6 +140,13 @@ it("words the checks by code and falls back to the server text for unknown codes
           { code: "version_skip", level: "warning", message: "0.9.0 -> 0.10.0 skips versions" },
           { code: "offline", level: "blocking", message: "some nodes are offline", nodes: ["n9"] },
           { code: "new_check", level: "warning", message: "a check this page does not know" },
+          {
+            code: "quorum_margin",
+            level: "blocking",
+            message: "the cluster has 2 voting node(s)",
+            params: { voters: "2" },
+          },
+          { code: "backups", level: "warning", message: "1 backup(s) are running" },
         ],
       }),
     ),
@@ -156,6 +163,11 @@ it("words the checks by code and falls back to the server text for unknown codes
     "Some nodes are offline. Bring them back or remove them first. (n9)",
   );
   expect(plan).toHaveTextContent("a check this page does not know");
+  // 서버가 단 값은 문구에 넣고, 값이 없으면(옛 서버) 값 없는 문구
+  expect(plan).toHaveTextContent(
+    "The cluster has 2 voting node(s): while one restarts there is no quorum",
+  );
+  expect(plan).toHaveTextContent("Backups are running. Their VMs move after the backup finishes.");
 });
 
 it("shows each node's steps and offers retry and skip when the upgrade stopped", async () => {

@@ -517,6 +517,9 @@
         "spread_rule_skipped": "배치 규칙을 쓸 권한이 없거나 같은 이름이 있어, 만들 때만 노드에 나눕니다.",
         "quota_exceeded": "폴더 할당량을 넘습니다: {{message}}"
       },
+      "codeWith": {
+        "quota_exceeded": "폴더 할당량을 넘습니다: {{dim}} {{used}} / 한도 {{limit}}"
+      },
       "row": {
         "no_node": "놓을 노드 없음",
         "placement_rule": "배치 규칙 때문에 놓을 노드 없음",
@@ -528,10 +531,28 @@
         "ip_in_use": "주소가 이미 쓰임",
         "mac_in_use": "MAC이 이미 쓰임",
         "pool_space": "풀 공간 부족",
-        "quota_exceeded": "할당량 초과"
+        "quota_exceeded": "할당량 초과",
+        "overcommit": "오버커밋 한도로 못 켬"
       },
       "rowHelp": {
-        "no_node": "이 VM을 켤 수 있는 노드가 없습니다. 노드는 온라인이고 유지보수·위트니스 노드가 아니어야 하며, 머신 형식의 아키텍처가 같고, 디스크 풀과 네트워크 브리지에 닿아야 합니다. SDN 네트워크면 OVN 노드, 보안 그룹이 있으면 방화벽(nftables), GPU VM이면 빈 GPU, HA VM이면 강제 차단이 있어야 합니다. CPU 모델·전용 CPU·hugepages·NUMA를 받을 수 있고, 노드 그룹 조건에도 맞아야 합니다."
+        "no_node": "이 VM을 켤 수 있는 노드가 없습니다. 노드는 온라인이고 유지보수·위트니스 노드가 아니어야 하며, 머신 형식의 아키텍처가 같고, 디스크 풀과 네트워크 브리지에 닿아야 합니다. SDN 네트워크면 OVN 노드, 보안 그룹이 있으면 방화벽(nftables), GPU VM이면 빈 GPU, HA VM이면 강제 차단이 있어야 합니다. CPU 모델·전용 CPU·hugepages·NUMA를 받을 수 있고, 노드 그룹 조건에도 맞아야 합니다.",
+        "placement_rule": "꼭 지켜야 하는 배치 규칙 때문에 이 VM을 놓을 노드가 없습니다.",
+        "insufficient_gpu": "이 VM의 GPU 풀에 빈 GPU가 모자랍니다.",
+        "no_capacity": "노드에 이 VM을 받을 자원(CPU·메모리·전용 CPU·hugepages)이 모자랍니다.",
+        "ha_capacity": "이 HA VM을 켜면 HA 복구용으로 남겨 둔 용량을 씁니다.",
+        "node_unavailable": "고른 노드를 지금 쓸 수 없습니다(오프라인·유지보수 등).",
+        "name_taken": "같은 이름의 VM이 이미 있습니다.",
+        "ip_in_use": "이 주소를 다른 VM이 이미 씁니다.",
+        "mac_in_use": "이 MAC 주소를 다른 VM이 이미 씁니다.",
+        "pool_space": "디스크 풀의 남은 공간이 새 디스크보다 적습니다.",
+        "quota_exceeded": "폴더 할당량을 넘습니다.",
+        "overcommit": "오버커밋 한도 때문에 이 VM을 켤 노드가 없습니다. 만들기는 되지만 켤 때 막힙니다."
+      },
+      "rowHelpWith": {
+        "placement_rule": "배치 규칙 {{rules}} 때문에 이 VM을 놓을 노드가 없습니다.",
+        "ha_capacity": "이 HA VM({{need}})을 켜면 HA 복구용으로 남겨 둔 용량을 씁니다. 전체 {{capacity}} 가운데 {{reserve}}를 남겨 두고 {{used}}를 씁니다.",
+        "quota_exceeded": "폴더 할당량을 넘습니다: {{dim}} {{used}} / 한도 {{limit}}",
+        "overcommit": "오버커밋 한도 때문에 이 VM을 켤 노드가 없습니다(vCPU {{need_vcpus}}개, 메모리 {{need}} 필요). 가장 여유 있는 노드 {{node}}에 vCPU {{left_vcpus}}/{{vcpus}}개, 메모리 {{left}}/{{total}}가 남았습니다. 만들기는 되지만 켤 때 막힙니다."
       }
     }
   }

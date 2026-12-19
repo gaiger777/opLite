@@ -1024,12 +1024,35 @@ pub fn room_receives(vm: &Vm, inv: &Inventory, node: &Node) -> Result<(), RoomRe
 /// 한도가 있고, 이 VM을 받을 노드가 한도만 아니면 있을 때의 사람 말 까닭(가장 여유 있는 노드): `/vm-checks` 경고와 비우기의
 /// 까닭. 도는 VM이면 옮기기(노드 `from` 빼고), 아니면 켜기로 본다. 한도 말고도 막는 것이 있으면 None이다(다른 까닭).
 pub fn overcommit_hint(vm: &Vm, inv: &Inventory, from: Option<Uuid>) -> Option<String> {
+    overcommit_shortfall(vm, inv, from).map(|s| s.message)
+}
+
+/// [`overcommit_hint`]의 글과 그 값(화면이 제 말로 옮길 때 — `/vm-checks`의 `overcommit` 경고 `params`)
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OvercommitShortfall {
+    pub message: String,
+    /// 몫(`need_vcpus`·`need_mib`)과 가장 여유 있는 노드(`node`)의 남은 자리(`left_vcpus`/`vcpus`, `left_mib`/`total_mib`)
+    pub params: BTreeMap<String, String>,
+}
+
+/// [`overcommit_hint`]와 같되 값도 함께
+pub fn overcommit_shortfall(
+    vm: &Vm,
+    inv: &Inventory,
+    from: Option<Uuid>,
+) -> Option<OvercommitShortfall> {
     inv.limits.as_ref()?;
     let unlimited = Inventory {
         limits: None,
         ..inv.clone()
     };
-    overcommit_hint_with(vm, inv, &unlimited, from, &Assign::default())
+    overcommit_hint_for(
+        std::slice::from_ref(vm),
+        inv,
+        &unlimited,
+        from,
+        &Assign::default(),
+    )
 }
 
 /// [`overcommit_hint`]와 같되 한도 없는 사본 `unlimited`(`inv`와 같은 것에 `limits`만 없음)와 자리 `assign`을 부르는 쪽이
@@ -1041,7 +1064,7 @@ pub fn overcommit_hint_with(
     from: Option<Uuid>,
     assign: &Assign,
 ) -> Option<String> {
-    overcommit_hint_for(std::slice::from_ref(vm), inv, unlimited, from, assign)
+    overcommit_hint_for(std::slice::from_ref(vm), inv, unlimited, from, assign).map(|s| s.message)
 }
 
 /// 함께 옮기는 묶음(비우기 — 첫째와 그 hard `affinity` 상대, 리뷰 M6)의 [`overcommit_hint`]: 한 노드가 묶음 전체를 받아야
@@ -1056,7 +1079,7 @@ pub fn overcommit_bundle_hint(
         limits: None,
         ..inv.clone()
     };
-    overcommit_hint_for(bundle, inv, &unlimited, from, &Assign::default())
+    overcommit_hint_for(bundle, inv, &unlimited, from, &Assign::default()).map(|s| s.message)
 }
 
 fn overcommit_hint_for(
@@ -1065,7 +1088,7 @@ fn overcommit_hint_for(
     unlimited: &Inventory,
     from: Option<Uuid>,
     assign: &Assign,
-) -> Option<String> {
+) -> Option<OvercommitShortfall> {
     inv.limits.as_ref()?;
     let lead = vms.first()?;
     let running = from.is_some();
@@ -1126,7 +1149,7 @@ fn overcommit_hint_for(
     } else {
         "it needs"
     };
-    Some(format!(
+    let message = format!(
         "no node has room for {who} within the overcommit limits ({it} {} vCPUs and {} MiB); most room: node {:?} with {} of {} vCPUs and {} of {} MiB left",
         need.vcpus,
         need.memory_mib,
@@ -1135,7 +1158,20 @@ fn overcommit_hint_for(
         a.vcpus,
         room.memory_mib.max(0),
         a.memory_mib
-    ))
+    );
+    let params = [
+        ("need_vcpus", need.vcpus.to_string()),
+        ("need_mib", need.memory_mib.to_string()),
+        ("node", node.name.clone()),
+        ("left_vcpus", room.vcpus.max(0).to_string()),
+        ("vcpus", a.vcpus.to_string()),
+        ("left_mib", room.memory_mib.max(0).to_string()),
+        ("total_mib", a.memory_mib.to_string()),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_string(), v))
+    .collect();
+    Some(OvercommitShortfall { message, params })
 }
 
 /// HA 복구가 VM을 놓을 곳이 없을 때(계획 86 §5.3), 한도가 아니었으면 받았을 노드(`eligible`이고 한도 말고 노드 조건에

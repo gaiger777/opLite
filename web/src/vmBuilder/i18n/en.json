@@ -517,6 +517,9 @@
         "spread_rule_skipped": "You cannot write placement rules or the name is taken, so the VMs are spread only when they are created.",
         "quota_exceeded": "The folder quota would be exceeded: {{message}}"
       },
+      "codeWith": {
+        "quota_exceeded": "The folder quota would be exceeded: {{dim}} {{used}} of {{limit}}"
+      },
       "row": {
         "no_node": "No node can run it",
         "placement_rule": "Placement rules leave no node",
@@ -528,10 +531,28 @@
         "ip_in_use": "Address in use",
         "mac_in_use": "MAC in use",
         "pool_space": "Pool out of space",
-        "quota_exceeded": "Quota exceeded"
+        "quota_exceeded": "Quota exceeded",
+        "overcommit": "Over the overcommit limit"
       },
       "rowHelp": {
-        "no_node": "No node can run this VM. A node must be online, not a witness or in maintenance, match the machine type's architecture and reach its disk pools and network bridges. SDN networks need an OVN node, security groups need a firewall (nftables), GPU VMs need free GPUs and HA VMs need fencing. The node must also fit the CPU model, dedicated CPUs, hugepages, NUMA layout and node group."
+        "no_node": "No node can run this VM. A node must be online, not a witness or in maintenance, match the machine type's architecture and reach its disk pools and network bridges. SDN networks need an OVN node, security groups need a firewall (nftables), GPU VMs need free GPUs and HA VMs need fencing. The node must also fit the CPU model, dedicated CPUs, hugepages, NUMA layout and node group.",
+        "placement_rule": "Hard placement rules leave no node for this VM.",
+        "insufficient_gpu": "The GPU pools of this VM do not have enough free GPUs.",
+        "no_capacity": "No node has enough resources (CPU, memory, dedicated CPUs, hugepages) for this VM.",
+        "ha_capacity": "Starting this HA VM would use the capacity kept for HA recovery.",
+        "node_unavailable": "The chosen node cannot be used now (offline, in maintenance or similar).",
+        "name_taken": "A VM with this name already exists.",
+        "ip_in_use": "Another VM already uses this address.",
+        "mac_in_use": "Another VM already uses this MAC address.",
+        "pool_space": "The disk pool has less free space than the new disk.",
+        "quota_exceeded": "The folder quota would be exceeded.",
+        "overcommit": "The overcommit limits leave no node to start this VM. It is created, but starting it is refused."
+      },
+      "rowHelpWith": {
+        "placement_rule": "Placement rules {{rules}} leave no node for this VM.",
+        "ha_capacity": "Starting this HA VM ({{need}}) would use the capacity kept for HA recovery: {{reserve}} kept and {{used}} used of {{capacity}}.",
+        "quota_exceeded": "The folder quota would be exceeded: {{dim}} {{used}} of {{limit}}",
+        "overcommit": "The overcommit limits leave no node to start this VM (it needs {{need_vcpus}} vCPUs and {{need}}). Most room: node {{node}} with {{left_vcpus}} of {{vcpus}} vCPUs and {{left}} of {{total}} left. It is created, but starting it is refused."
       }
     }
   }

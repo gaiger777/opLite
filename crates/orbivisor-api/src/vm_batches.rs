@@ -180,6 +180,7 @@ fn problem(at: &str, level: VmCheckLevel, code: &str, message: String) -> VmChec
         code: code.into(),
         message,
         level,
+        params: Default::default(),
     }
 }
 
@@ -527,7 +528,10 @@ async fn check_batch(
         if !e.status.is_client_error() {
             return Err(e);
         }
-        problems.push(problem("quota", VmCheckLevel::Error, e.code, e.message));
+        let params = crate::vm_checks::params_of(&e);
+        let mut p = problem("quota", VmCheckLevel::Error, e.code, e.message);
+        p.params = params;
+        problems.push(p);
     }
     let ok = !problems.iter().any(|p| p.level == VmCheckLevel::Error) && rows.iter().all(|r| r.ok);
     Ok(Checked {

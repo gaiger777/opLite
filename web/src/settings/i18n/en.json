@@ -423,6 +423,12 @@
         "evacuation": "Some VMs have nowhere to go while their node is upgraded. Free capacity, or choose stop and move, pause in place or skip for them.",
         "ha_reserve": "Emptying these nodes breaks the HA reserve. Free capacity or lower the reserve.",
         "unmovable_vms": "Some VMs cannot migrate live. Choose stop and move, pause in place (with the node) or skip (leave the node as is)."
+      },
+      "checkWith": {
+        "upgrade_running": "Cluster upgrade {{name}} has not finished.",
+        "quorum_margin": "The cluster has {{voters}} voting node(s): while one restarts there is no quorum (writes stop for seconds and HA may lose nodes). Add a witness, or allow it.",
+        "busy": "Migrations, drains or upgrades are running ({{kinds}}). Wait for them to finish.",
+        "backups": "{{count}} backup(s) are running. Their VMs move after the backup finishes."
       }
     },
     "migration": {
