@@ -78,10 +78,8 @@ it("lists migrations and imports of every source in one table, newest first", as
     "href",
     "/migrations/-new",
   );
-  expect(screen.getByRole("link", { name: "Source connections" })).toHaveAttribute(
-    "href",
-    "/migrations/sources",
-  );
+  // 원본 연결은 화면 머리의 탭이라 오른쪽 위에 같은 단추를 또 두지 않는다
+  expect(screen.queryByRole("link", { name: "Source connections" })).toBeNull();
   await expectNoAxeViolations(container);
 });
 

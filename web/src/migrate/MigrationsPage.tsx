@@ -1,4 +1,4 @@
-import { ArrowLeftRight, Plug, Plus } from "lucide-react";
+import { ArrowLeftRight, Plus } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate, useSearchParams } from "react-router";
 
@@ -250,21 +250,7 @@ export function MigrationsPage() {
         id="migrations-title"
         nav="/migrations"
         intro={total > 0 ? t("migrations.list.intro") : undefined}
-        actions={
-          (perms.reads("vmware-source") || newButton) && (
-            <div className="flex flex-wrap gap-2">
-              {perms.reads("vmware-source") && (
-                <Button variant="outline" asChild>
-                  <Link to="/migrations/sources">
-                    <Plug />
-                    {t("nav.migrationSources")}
-                  </Link>
-                </Button>
-              )}
-              {newButton}
-            </div>
-          )
-        }
+        actions={newButton}
       />
       {loading ? (
         <ListPending error={imports.error ?? migrations.error} />
