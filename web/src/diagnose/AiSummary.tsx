@@ -2,7 +2,7 @@
 // 보이는 조건: 루트 `assistant.use` + 도우미가 켜짐(`GET /ai/disclosure`가 답함 — 꺼지면 404) + 공개의 도구 묶음에 `logs`
 // (`diagnose`·`read_logs`가 든 묶음 — 기본으로 꺼짐). 질문의 대상은 주소가 아니라 서버가 푼 대상(`target.kind`·`target.id`)이고
 // 이름·id 꼴(빈칸·줄바꿈 없음)이 아니면 단추를 보이지 않는다(꾸민 주소의 글이 사용자 지시로 보내지지 않게). 옆에는 로그가 어디로
-// 가는지: 공급자가 이 노드(루프백)의 OpenAI 호환이면 "클러스터 밖으로 나가지 않음", 그 밖은 모두 "로그 일부가 {호스트}(으)로
+// 가는지: 공급자가 이 노드(루프백)의 OpenAI 호환이고 바깥 MCP 서버가 없으면 "클러스터 밖으로 나가지 않음", 그 밖은 모두 "로그 일부가 {호스트}(으)로
 // 갑니다"(판별하지 못하면 바깥 쪽 — 사설 주소도 노드 밖이다).
 import { useQuery } from "@tanstack/react-query";
 import { Sparkles } from "lucide-react";
@@ -24,9 +24,13 @@ export function isLoopbackHost(hostPort: string): boolean {
   return host === "localhost" || host === "::1" || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host);
 }
 
-/** 로그가 클러스터 밖으로 나가지 않는 공급자인가(이 노드의 OpenAI 호환 — Ollama 등) */
-export function staysInCluster(d: Pick<AiDisclosure, "provider" | "host">): boolean {
-  return d.provider === "openai_compatible" && isLoopbackHost(d.host);
+/** 자료가 클러스터 밖으로 나가지 않는가: 공급자가 이 노드의 OpenAI 호환(Ollama 등)이고 바깥 MCP 서버가 없다 */
+export function staysInCluster(
+  d: Pick<AiDisclosure, "provider" | "host" | "mcp_servers">,
+): boolean {
+  return (
+    d.provider === "openai_compatible" && isLoopbackHost(d.host) && !(d.mcp_servers ?? []).length
+  );
 }
 
 /** 서버가 푼 원인 찾기 대상(`Diagnosis.target`)과 사건 시각 */
