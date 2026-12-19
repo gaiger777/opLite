@@ -298,7 +298,11 @@ export function PlanView({
                 {t(`settingsUi.upgrade.level.${c.level}`)}
               </StatusChip>
               <span className="min-w-0 flex-1">
-                {c.message}
+                {t(`settingsUi.upgrade.check.${c.code}`, {
+                  defaultValue: c.message,
+                  from: plan.from_version ?? "?",
+                  to: plan.to_version ?? "?",
+                })}
                 {[...(c.nodes ?? []), ...(c.vms ?? [])].length > 0 && (
                   <span className="text-muted-foreground">
                     {" "}

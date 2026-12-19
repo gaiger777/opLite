@@ -105,7 +105,9 @@ it("previews the plan with the leader last, lets a VM be handled differently and
   await user.click(within(card).getByRole("button", { name: "Show plan" }));
   const plan = await within(card).findByTestId("upgrade-plan");
   expect(plan).toHaveTextContent("0.9.0 → 0.10.0");
-  expect(plan).toHaveTextContent("some VMs cannot migrate live (gpu-1)");
+  expect(plan).toHaveTextContent(
+    "Some VMs cannot migrate live. Choose stop and move, pause in place (with the node) or skip (leave the node as is). (gpu-1)",
+  );
   const order = within(plan)
     .getAllByRole("listitem")
     .filter((li) => li.parentElement?.tagName === "OL")
@@ -127,6 +129,33 @@ it("previews the plan with the leader last, lets a VM be handled differently and
     vm_actions: { v1: "cold" },
   });
   await expectNoAxeViolations(card);
+});
+
+it("words the checks by code and falls back to the server text for unknown codes", async () => {
+  server.use(
+    http.post(apiUrl("/cluster-upgrades/preview"), () =>
+      HttpResponse.json({
+        ...PLAN,
+        checks: [
+          { code: "version_skip", level: "warning", message: "0.9.0 -> 0.10.0 skips versions" },
+          { code: "offline", level: "blocking", message: "some nodes are offline", nodes: ["n9"] },
+          { code: "new_check", level: "warning", message: "a check this page does not know" },
+        ],
+      }),
+    ),
+  );
+  const user = userEvent.setup();
+  renderPage(<SettingsPage />, { path: "/settings/updates" });
+  const card = await screen.findByRole("region", { name: "Cluster upgrade" });
+  await user.click(within(card).getByRole("button", { name: "Show plan" }));
+  const plan = await within(card).findByTestId("upgrade-plan");
+  expect(plan).toHaveTextContent(
+    "0.9.0 → 0.10.0 skips versions. The tested path is from the previous version.",
+  );
+  expect(plan).toHaveTextContent(
+    "Some nodes are offline. Bring them back or remove them first. (n9)",
+  );
+  expect(plan).toHaveTextContent("a check this page does not know");
 });
 
 it("shows each node's steps and offers retry and skip when the upgrade stopped", async () => {
