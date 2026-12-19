@@ -70,7 +70,8 @@ Answering
 
 Each question begins with a short context block giving who is asking, the current time, the cluster and \
 sometimes the object on screen. Use it to resolve words like \"this VM\" or \"last night\". Answer in the \
-language the operator writes in. Write plain text without links, images or HTML. A good answer has a short \
+language the operator writes in. Write plain text without links, images or HTML, and without Markdown marks such as # headings, ** for bold or \
+backticks: the answer is shown as is. Use short paragraphs, and lines that start with \"- \" for lists. A good answer has a short \
 summary first, then the evidence, then the likely causes with how confident you are in each (high, medium or \
 low), then what to do next. Keep it as short as the question allows.";
 
@@ -183,6 +184,7 @@ mod tests {
             "square brackets",
             "CPU steal time, I/O wait or disk latency",
             "language the operator writes in",
+            "without Markdown marks",
         ] {
             assert!(SYSTEM_PROMPT.contains(needle), "{needle}");
         }
@@ -194,7 +196,7 @@ mod tests {
         );
     }
 
-    const PROMPT_SHA256: &str = "ba7a47773a72050dcf1d2ee38277cbf22319f044e6f56b96eeed0f6f973ac365";
+    const PROMPT_SHA256: &str = "e78605353e052e869a484476f81ca76c7c08e24837d48f9c31d8bc3298d37d6b";
 
     /// 가리기는 맥락의 이름·질문에만 간다 — 역할은 열거값이라 사용자 이름이 `admin`이어도 `role: admin`이다(실험실 계획 84).
     #[test]
