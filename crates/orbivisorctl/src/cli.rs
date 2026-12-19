@@ -5477,6 +5477,8 @@ enum SettingsCmd {
     /// `voters`(투표 멤버 상한 3|5|7, 위트니스도 센다), `shutdown_policy`(호스트가 꺼질 때 HA VM:
     /// conditional|freeze|failover|migrate), `ha_reserve`(HA 복구 자리로 비워 둘 용량:
     /// none|nodes:N|percent:P), `ha_start_concurrency`(HA 복구 때 대상 노드당 동시 시작 수 1~32, 기본 4),
+    /// `ha_flap.count`·`ha_flap.window_secs`·`ha_flap.premigrate`(불안정 노드 판단: 창 60~86400초 안에 리스 끊김
+    /// 2~20번이면 불안정, 기본 600초에 3번 — 준 칸만 바꾸고 나머지는 지금 값, `premigrate=true`면 켜진 HA VM을 미리 옮김),
     /// `dr_max_parallel`(DR 실행 하나의 동시 복원·시작 수 1~32, 기본 4 — 새 실행부터),
     /// `cpu.baseline`(클러스터 CPU 기준 off|auto), `cpu.pinned`(아키텍처마다 고정 기준 `x86_64:Haswell-v4,-hle`, `;`로 여럿,
     /// 비우면 없음), `cpu.auto_flags`(true|false), `cpu.mask`(모든 VM에서 숨길 플래그, 쉼표로 여럿, 비우면 없음 — 다음 전원
@@ -5486,7 +5488,7 @@ enum SettingsCmd {
     Set {
         /// 예: `updates.channel=testing`, `web_origins=https://portal.example.com`,
         /// `api_names=orbivisor.example.com,192.168.0.200`, `voters=3`, `shutdown_policy=migrate`,
-        /// `ha_reserve=nodes:1`, `ha_start_concurrency=8`, `dr_max_parallel=8`, `overcommit.cpu=4`
+        /// `ha_reserve=nodes:1`, `ha_start_concurrency=8`, `ha_flap.count=5`, `dr_max_parallel=8`, `overcommit.cpu=4`
         #[arg(required = true, value_name = "KEY=VALUE")]
         values: Vec<String>,
         /// 메모리 배수 1.0 초과의 위험(메모리를 되찾는 장치가 없어 실제로 넘치면 VM이 강제 종료될 수 있음)을 안다고 확인한다.
@@ -5529,6 +5531,9 @@ const SETTING_KEYS: &[&str] = &[
     "shutdown_policy",
     "ha_reserve",
     "ha_start_concurrency",
+    "ha_flap.count",
+    "ha_flap.window_secs",
+    "ha_flap.premigrate",
     "dr_max_parallel",
     "two_factor",
     "two_factor.roles",
@@ -5654,6 +5659,26 @@ fn settings_set_body(values: &[String], current_two_factor: &Value) -> anyhow::R
                 })?;
                 body["ha_start_concurrency"] = json!(n);
             }
+            "ha_flap.count" | "ha_flap.window_secs" => {
+                let n: u64 = v.trim().parse().map_err(|_| {
+                    anyhow::anyhow!(
+                        "{key} must be a number ({}; got {v:?})",
+                        if key == "ha_flap.count" {
+                            "2-20"
+                        } else {
+                            "60-86400 seconds"
+                        }
+                    )
+                })?;
+                body["ha_flap"][&key["ha_flap.".len()..]] = json!(n);
+            }
+            "ha_flap.premigrate" => {
+                let on: bool = v
+                    .trim()
+                    .parse()
+                    .map_err(|_| anyhow::anyhow!("{key} must be true or false (got {v:?})"))?;
+                body["ha_flap"]["premigrate"] = json!(on);
+            }
             "dr_max_parallel" => {
                 let n: u8 = v.trim().parse().map_err(|_| {
                     anyhow::anyhow!("dr_max_parallel must be a number 1-32 (got {v:?})")
@@ -5716,6 +5741,18 @@ fn settings_set_body(values: &[String], current_two_factor: &Value) -> anyhow::R
     Ok(body)
 }
 
+/// 서버는 `ha_flap`을 통째로 바꾸므로(빠진 칸은 기본값) 준 칸 밖은 지금 값(`current`, 없으면 null)으로 채운다.
+fn fill_ha_flap(body: &mut Value, current: &Value) {
+    if let (Some(flap), Some(current)) = (
+        body.get_mut("ha_flap").and_then(Value::as_object_mut),
+        current.as_object(),
+    ) {
+        for (k, v) in current {
+            flap.entry(k.clone()).or_insert_with(|| v.clone());
+        }
+    }
+}
+
 /// 객체의 값들을 `a.b: 값` 줄로 펼친다.
 fn setting_lines(prefix: &str, value: &Value, lines: &mut Vec<String>) {
     match value.as_object() {
@@ -5756,12 +5793,16 @@ async fn settings(
             values,
             acknowledge_memory_risk,
         } => {
-            let current = if values.iter().any(|v| v.starts_with("two_factor.")) {
-                client.get("/settings").await?["spec"]["two_factor"].clone()
+            let current = if values
+                .iter()
+                .any(|v| v.starts_with("two_factor.") || v.starts_with("ha_flap."))
+            {
+                client.get("/settings").await?["spec"].clone()
             } else {
                 Value::Null
             };
-            let mut body = settings_set_body(&values, &current)?;
+            let mut body = settings_set_body(&values, &current["two_factor"])?;
+            fill_ha_flap(&mut body, &current["ha_flap"]);
             if acknowledge_memory_risk {
                 body["acknowledge_memory_risk"] = json!(true);
             }
@@ -21325,13 +21366,50 @@ datastore1  db/db.vmx        error: memsize is missing  -          -    -       
         let err = settings_set_body(&["updates.mirror=x".into()], &Value::Null).unwrap_err();
         assert_eq!(
             err.to_string(),
-            "unknown setting updates.mirror; known: updates.channel, web_origins, api_names, voters, shutdown_policy, ha_reserve, ha_start_concurrency, dr_max_parallel, two_factor, two_factor.roles, two_factor.realms, two_factor.rp_id, cpu.baseline, cpu.pinned, cpu.auto_flags, cpu.mask, cpu.force, overcommit, overcommit.cpu, overcommit.memory"
+            "unknown setting updates.mirror; known: updates.channel, web_origins, api_names, voters, shutdown_policy, ha_reserve, ha_start_concurrency, ha_flap.count, ha_flap.window_secs, ha_flap.premigrate, dr_max_parallel, two_factor, two_factor.roles, two_factor.realms, two_factor.rp_id, cpu.baseline, cpu.pinned, cpu.auto_flags, cpu.mask, cpu.force, overcommit, overcommit.cpu, overcommit.memory"
         );
         let err = settings_set_body(&["updates.channel".into()], &Value::Null).unwrap_err();
         assert_eq!(
             err.to_string(),
             "expected KEY=VALUE, got \"updates.channel\""
         );
+    }
+
+    /// 플랩 설정(계획 117)은 통째로 보내므로 준 칸 밖은 지금 값으로 채운다. 범위는 API가 본다.
+    #[test]
+    fn settings_set_ha_flap() {
+        let mut body = settings_set_body(
+            &["ha_flap.count=5".into(), "ha_flap.premigrate=true".into()],
+            &Value::Null,
+        )
+        .unwrap();
+        assert_eq!(
+            body,
+            json!({ "ha_flap": { "count": 5, "premigrate": true } })
+        );
+        fill_ha_flap(
+            &mut body,
+            &json!({ "count": 3, "window_secs": 1200, "premigrate": false }),
+        );
+        assert_eq!(
+            body,
+            json!({ "ha_flap": { "count": 5, "window_secs": 1200, "premigrate": true } })
+        );
+        // 저장된 값이 없으면(기본) 빠진 칸은 서버의 기본값이 된다.
+        let mut body =
+            settings_set_body(&["ha_flap.window_secs=900".into()], &Value::Null).unwrap();
+        fill_ha_flap(&mut body, &Value::Null);
+        assert_eq!(body, json!({ "ha_flap": { "window_secs": 900 } }));
+        let err = settings_set_body(&["ha_flap.count=many".into()], &Value::Null).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "ha_flap.count must be a number (2-20; got \"many\")"
+        );
+        assert!(settings_set_body(&["ha_flap.premigrate=yes".into()], &Value::Null).is_err());
+        // 다른 키만 주면 손대지 않는다.
+        let mut body = settings_set_body(&["voters=3".into()], &Value::Null).unwrap();
+        fill_ha_flap(&mut body, &json!({ "count": 4 }));
+        assert_eq!(body, json!({ "voters": 3 }));
     }
 
     /// 2단계 인증 정책은 통째로 보내므로 지금 정책에 준 칸만 덮는다. `two_factor=off`는 지운다.

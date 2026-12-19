@@ -655,6 +655,54 @@ it("reserves HA capacity, sets the concurrent starts and refuses bad input", asy
   await vi.waitFor(() => expect(reserveRow).toHaveTextContent("1 node's worth"));
 });
 
+// 계획 117 남은 일: 플랩 설정 칸 — 없으면 기본(10분에 3번), 범위 밖은 막고, 세 칸을 모두 보낸다.
+it("sets unstable node detection and refuses bad input", async () => {
+  const sent: unknown[] = [];
+  server.use(
+    http.get(apiUrl("/settings"), () => HttpResponse.json(DEFAULT)),
+    http.patch(apiUrl("/settings"), async ({ request }) => {
+      const body = (await request.json()) as { ha_flap: unknown };
+      sent.push(body);
+      return HttpResponse.json({
+        ...DEFAULT,
+        revision: 5,
+        spec: { ...DEFAULT.spec, ha_flap: body.ha_flap },
+      });
+    }),
+  );
+  renderPage(<SettingsPage />, { path: "/settings/ha" });
+  const ha = await card("High availability");
+  const row = ha.querySelector<HTMLElement>('[data-setting="haFlap"]')!;
+  expect(row).toHaveTextContent("3 times in 10 min");
+  expect(within(row).getByText("Default")).toBeInTheDocument();
+  await userEvent.click(within(ha).getByRole("button", { name: "Change Unstable node detection" }));
+  const minutes = within(ha).getByLabelText("Time (minutes, 1–1440)");
+  const count = within(ha).getByLabelText("Drops (2–20)");
+  expect(minutes).toHaveValue(10);
+  expect(count).toHaveValue(3);
+  await userEvent.clear(count);
+  await userEvent.type(count, "1");
+  await userEvent.clear(minutes);
+  await userEvent.type(minutes, "0");
+  await saveAll();
+  expect(within(ha).getByText("From 2 to 20.")).toBeInTheDocument();
+  expect(within(ha).getByText("From 1 to 1440 minutes.")).toBeInTheDocument();
+  expect(sent).toEqual([]);
+  await userEvent.clear(count);
+  await userEvent.type(count, "5");
+  await userEvent.clear(minutes);
+  await userEvent.type(minutes, "30");
+  await userEvent.click(
+    within(ha).getByLabelText("Live-migrate running HA VMs off an unstable node early"),
+  );
+  await saveAll();
+  await vi.waitFor(() =>
+    expect(sent).toEqual([{ ha_flap: { count: 5, window_secs: 1800, premigrate: true } }]),
+  );
+  await vi.waitFor(() => expect(row).toHaveTextContent("5 times in 30 min · moves HA VMs early"));
+  expect(row).toHaveAttribute("data-setting-changed");
+});
+
 it("clears the HA capacity reserve with none and sends only that", async () => {
   const sent: unknown[] = [];
   const saved = { ...DEFAULT, spec: { ...DEFAULT.spec, ha_reserve: { percent: 25 } } };
