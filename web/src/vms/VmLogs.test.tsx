@@ -116,6 +116,22 @@ it("downloads the text it received", async () => {
   click.mockRestore();
 });
 
+it("shows serial text without terminal control codes but downloads it as received", async () => {
+  mockLists({ vm: [web], node: [NODE] });
+  const raw =
+    "\x1b[2J\x1b[01;01H\x1b[=3hGNU GRUB  version 2.14\r\n\x1b[0m\x1b[30m\x1b[47mLinux virt\x1b]0;title\x07\x1bc ok\n";
+  logs(() => ({ text: raw }));
+  const created = vi.fn<(blob: Blob) => string>(() => "blob:x");
+  Object.assign(URL, { createObjectURL: created, revokeObjectURL: vi.fn() });
+  const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/web?tab=logs" });
+  const pre = await screen.findByText(/GNU GRUB/);
+  expect(pre.textContent).toBe("GNU GRUB  version 2.14\nLinux virt ok\n");
+  await userEvent.click(screen.getByRole("button", { name: "Download" }));
+  expect(await created.mock.calls[0]![0].text()).toBe(raw);
+  click.mockRestore();
+});
+
 it("hides the logs tab without the console privilege", async () => {
   const viewer: Principal = {
     user: "00000000-0000-0000-0000-000000000003",
