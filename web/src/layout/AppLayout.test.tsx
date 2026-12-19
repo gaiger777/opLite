@@ -522,6 +522,17 @@ it.each(["Open menu", "Menu"])("opens the menu in a sheet from the %s button", a
   await vi.waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 });
 
+it("takes the menu sheet title back home and closes the sheet", async () => {
+  const user = userEvent.setup();
+  shell("/vms");
+  await user.click(await screen.findByRole("button", { name: "Open menu" }));
+  const sheet = await screen.findByRole("dialog", { name: "Orbivisor" });
+  const home = within(sheet).getByRole("link", { name: "Orbivisor" });
+  expect(home).toHaveAttribute("href", "/");
+  await user.click(home);
+  await vi.waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+});
+
 it("has a tab bar for phones with home, VMs, alerts, activity and the menu", async () => {
   shell("/vms/web");
   const bar = await screen.findByRole("navigation", { name: "Quick navigation" });
