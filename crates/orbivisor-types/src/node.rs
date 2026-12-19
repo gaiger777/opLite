@@ -1006,6 +1006,7 @@ pub const FEATURES: &[&str] = &[
     CEPH_POOL_CHANGE,
     CEPH_CRUSH_TOPOLOGY,
     CEPH_KEY_ROTATION,
+    NODE_LOGS,
     VM_SERIAL_LOG,
 ];
 
@@ -1309,6 +1310,9 @@ pub const CEPH_CRUSH_TOPOLOGY: &str = "ceph-crush-topology";
 /// Ceph 클라이언트 키 교체(계획 131-3): `CephKeys`의 새 칸(옛 노드는 모르는 칸을 거절한다), 노드 상태 `ceph_key_gen`, Task
 /// `ceph-key-rotate`·`ceph-key-revoke`. 모든 노드가 알릴 때만 받는다.
 pub const CEPH_KEY_ROTATION: &str = "ceph-key-rotation";
+/// 노드 로그(계획 138-1): 노드 사이 RPC `ReadLogs`·`LogSources`와 `GET /nodes/{key}/logs`. 옛 노드는 그 RPC를 모르므로 이 기능을
+/// 알리지 않는 노드의 로그는 묻지 않는다(409 `node_too_old`). 저장하는 것은 없다.
+pub const NODE_LOGS: &str = "node-logs";
 /// VM 로그(계획 138-2): QEMU 로그·직렬 콘솔 기록을 VM 상태 디렉터리에 돌려 쓰고(이번·지난 실행) 노드 사이 RPC `ReadVmLog`로
 /// 읽어 준다. 옛 노드는 그 RPC를 모르므로 옛 노드에 있는 VM의 로그 읽기는 409 `node_too_old`다(새 칸·Task는 없다).
 pub const VM_SERIAL_LOG: &str = "vm-serial-log";
@@ -2050,7 +2054,7 @@ mod tests {
         let json = serde_json::to_value(&status).unwrap();
         assert_eq!(
             json["features"],
-            serde_json::json!([
+            serde_json::Value::from(vec![
                 "node-drain",
                 "incremental-backup",
                 "incremental-replication",
@@ -2171,6 +2175,7 @@ mod tests {
                 "ceph-pool-change",
                 "ceph-crush-topology",
                 "ceph-key-rotation",
+                "node-logs",
                 "vm-serial-log",
             ])
         );
@@ -2566,6 +2571,8 @@ mod tests {
         assert!(FEATURES.contains(&CEPH_CRUSH_TOPOLOGY));
         assert_eq!(CEPH_KEY_ROTATION, "ceph-key-rotation");
         assert!(FEATURES.contains(&CEPH_KEY_ROTATION));
+        assert_eq!(NODE_LOGS, "node-logs");
+        assert!(FEATURES.contains(&NODE_LOGS));
         // 계획 138-2: VM 로그
         assert_eq!(VM_SERIAL_LOG, "vm-serial-log");
         assert!(FEATURES.contains(&VM_SERIAL_LOG));

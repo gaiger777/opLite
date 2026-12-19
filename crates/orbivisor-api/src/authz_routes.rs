@@ -185,6 +185,9 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     // 노드 하드웨어(계획 82): 부품 건강·센서 값은 루트 `cluster.read`
     ("GET", "/nodes/{key}/hardware", Read(Node)),
     ("GET", "/nodes/{key}/power", Read(Node)),
+    // 노드 로그(계획 138-1): 다른 사용자의 VM 이름·IP·경로가 섞이므로 노드 설정 바꾸기(`PUT /nodes/{key}`)와 같은 루트 `cluster.admin`
+    ("GET", "/nodes/{key}/logs", Root(ClusterAdmin)),
+    ("GET", "/nodes/{key}/logs/sources", Root(ClusterAdmin)),
     // 호스트 신뢰(계획 105): 읽기는 노드 읽기, 승인·취소는 루트 `cluster.admin`
     ("GET", "/nodes/{key}/trust", Read(Node)),
     ("GET", "/node-trust", List),

@@ -62,6 +62,8 @@ pub mod legacy;
 pub mod license;
 pub mod load_balancer;
 pub mod lockdown;
+pub mod log_mask;
+pub mod logs;
 pub mod manifest;
 pub mod metering;
 pub mod metrics;

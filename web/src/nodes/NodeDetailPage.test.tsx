@@ -55,6 +55,7 @@ it("shows the node's charts with AVG, MAX, MIN and exact percentiles", async () 
     "CPU",
     "NUMA",
     "Network",
+    "Logs",
     "VMs",
     "History",
   ]);

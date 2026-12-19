@@ -91,6 +91,7 @@ pub mod kmip;
 pub mod ldap;
 pub mod limit;
 mod load_balancers;
+pub mod log_reads;
 pub mod login_policy;
 mod metering;
 mod metrics;
@@ -101,6 +102,7 @@ mod network_migrations;
 mod network_zones;
 mod node_fence;
 mod node_hardware;
+pub mod node_logs;
 // 노드 그룹(계획 94-7)
 mod node_groups;
 // 노드 전원 관리(계획 93-5 — DPM 대기·깨우기)
@@ -381,6 +383,8 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         // 노드 하드웨어(계획 82)
         .routes(routes!(node_hardware::get_node_hardware))
         .routes(routes!(node_hardware::get_node_power))
+        .routes(routes!(node_logs::get_node_logs))
+        .routes(routes!(node_logs::get_node_log_sources))
         .routes(routes!(
             node_hardware::get_hardware_settings,
             node_hardware::put_hardware_settings,

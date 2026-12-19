@@ -390,7 +390,10 @@
         "bond-down": "노드 {{key}}: 본딩 모두 끊김",
         "bond-recovered": "노드 {{key}}: 본딩 되살아남",
         "gpu-bind": "노드 {{key}}: GPU를 풀에 쓰려고 vfio-pci에 묶음",
-        "mig-layout": "노드 {{key}}: GPU의 MIG 배치를 바꿈"
+        "mig-layout": "노드 {{key}}: GPU의 MIG 배치를 바꿈",
+        "logs": {
+          "read": "노드 {{key}} 로그 보기"
+        }
       },
       "audit": {
         "chain-started": "감사 로그 해시 사슬 시작",

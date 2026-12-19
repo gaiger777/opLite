@@ -2,7 +2,6 @@
 //! 있으면 하이퍼바이저가 읽고, 다른 노드면 노드 사이 RPC `ReadVmLog`로 묻는다. 권한은 `vm.console`(직렬 콘솔 글은 콘솔
 //! 화면과 같은 내용 — authz_routes), 감사 `vm.logs.read`(종류만, 글은 넣지 않음). 보내는 글은 줄마다 비밀 같은 값을 가린다.
 
-use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -11,6 +10,7 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use orbivisor_cluster::types::NodeId;
 use orbivisor_types::audit::AuditTarget;
+use orbivisor_types::log_mask::{MASK, mask_secrets};
 use orbivisor_types::node::{NodeSpec, VM_SERIAL_LOG};
 use orbivisor_types::vm::{MachineType, VmSpec};
 use orbivisor_types::vm_log::{
@@ -27,14 +27,10 @@ use crate::state::AppState;
 
 /// 다른 노드에서 읽는 한도
 const PEER_READ_TIMEOUT: Duration = Duration::from_secs(5);
-/// 사용자마다 1초에 읽을 수 있는 수(따라 보기 2초 주기 여럿을 견딘다 — 설계 §보안)
-const READS_PER_SECOND: u32 = 5;
 /// 같은 사용자·VM·종류의 읽기를 다시 감사에 적기까지(따라 보기는 처음 한 번 — 설계 §보안)
 const AUDIT_AGAIN_AFTER: Duration = Duration::from_secs(5 * 60);
 /// 속도 제한·감사 기억의 최대 항목(넘으면 지난 것을 비운다)
 const MAX_REMEMBERED: usize = 10_000;
-/// 가린 값 자리
-const MASK: &str = "••••";
 
 /// 읽을 로그와 끝 크기
 #[derive(Debug, Deserialize, IntoParams)]
@@ -87,13 +83,7 @@ pub async fn get_vm_logs(
             "tail_bytes must be between 1 and {MAX_TAIL_BYTES}"
         )));
     }
-    if !allow_read(principal.user, Instant::now()) {
-        return Err(ApiError::new(
-            StatusCode::TOO_MANY_REQUESTS,
-            "rate_limited",
-            "too many log reads; try again in a second",
-        ));
-    }
+    state.log_reads.check(principal.user)?;
     let vm = lookup::<VmSpec>(&state.cluster, &key)?;
     let node = vm.status.node.or(vm.spec.node);
     let tail = match node {
@@ -191,22 +181,6 @@ async fn read(
     }
 }
 
-/// 사용자 `user`의 읽기를 1초 칸마다 [`READS_PER_SECOND`]번까지 받는다.
-fn allow_read(user: Uuid, now: Instant) -> bool {
-    static READS: Mutex<Option<HashMap<Uuid, (Instant, u32)>>> = Mutex::new(None);
-    let mut guard = READS.lock().unwrap();
-    let reads = guard.get_or_insert_with(HashMap::new);
-    if reads.len() > MAX_REMEMBERED {
-        reads.retain(|_, (at, _)| now.duration_since(*at) < Duration::from_secs(1));
-    }
-    let slot = reads.entry(user).or_insert((now, 0));
-    if now.duration_since(slot.0) >= Duration::from_secs(1) {
-        *slot = (now, 0);
-    }
-    slot.1 += 1;
-    slot.1 <= READS_PER_SECOND
-}
-
 /// 같은 사용자·VM·종류의 읽기를 [`AUDIT_AGAIN_AFTER`] 안에 처음 하는지(따라 보기의 되풀이는 감사에 적지 않는다)
 fn first_read(user: Uuid, vm: Uuid, kind: VmLogKind, now: Instant) -> bool {
     type Seen = HashMap<(Uuid, Uuid, VmLogKind), Instant>;
@@ -225,15 +199,8 @@ fn first_read(user: Uuid, vm: Uuid, kind: VmLogKind, now: Instant) -> bool {
     }
 }
 
-// TODO(138 merge): 138-1 mask와 합치기 — 아래 가리기는 138-1(노드 로그)이 따로 만드는 공용 가리기와 같은 규칙(설계 §보안)이다.
-
-/// 값을 가리는 열쇠 말(소문자). 뒤에 `=`·`:`(따옴표·빈칸 허용)가 오면 그 값을 가린다.
-const SECRET_KEYS: &[&str] = &[
-    "password", "passwd", "token", "secret", "api_key", "api-key", "apikey",
-];
-
-/// 글 전체를 줄마다 가린다. PEM 개인 키 덩어리(`-----BEGIN … PRIVATE KEY-----` ~ `-----END … PRIVATE KEY-----`)는 머리·꼬리
-/// 줄만 남기고 몸통 줄을 가린다. 끝만 읽어 머리 줄이 잘려 나갔으면(첫 표가 꼬리) 처음부터 꼬리까지 가린다.
+/// 글 전체를 줄마다 공용 가리기([`mask_secrets`])로 가린다. 파일 글이라 여러 줄에 걸친 PEM 개인 키 덩어리
+/// (`-----BEGIN … PRIVATE KEY-----` ~ `-----END … PRIVATE KEY-----`)는 머리·꼬리 줄만 남기고 몸통 줄을 가린다. 끝만 읽어 머리 줄이 잘려 나갔으면(첫 표가 꼬리) 처음부터 꼬리까지 가린다.
 fn mask_text(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut in_key = text
@@ -259,81 +226,11 @@ fn mask_text(text: &str) -> String {
             in_key = true;
             out.push_str(body);
         } else {
-            out.push_str(&mask_line(body));
+            out.push_str(&mask_secrets(body));
         }
         out.push_str(end);
     }
     out
-}
-
-/// 한 줄의 비밀 같은 값을 `••••`로 바꾼다: [`SECRET_KEYS`] 뒤의 값, `Authorization:` 뒤 줄 끝까지, cephx 키
-/// (`AQ` + base64 38자 + `==`).
-fn mask_line(line: &str) -> Cow<'_, str> {
-    let lower = line.to_ascii_lowercase();
-    let bytes = line.as_bytes();
-    let mut ranges: Vec<(usize, usize)> = Vec::new();
-    let skip = |mut j: usize, set: &[u8]| {
-        while j < bytes.len() && set.contains(&bytes[j]) {
-            j += 1;
-        }
-        j
-    };
-    for key in SECRET_KEYS.iter().copied().chain(["authorization"]) {
-        for (at, _) in lower.match_indices(key) {
-            let mut j = skip(at + key.len(), b"\"' \t");
-            if j >= bytes.len() || !matches!(bytes[j], b'=' | b':') {
-                continue;
-            }
-            j = skip(j + 1, b" \t");
-            if key == "authorization" {
-                ranges.push((j, bytes.len()));
-                continue;
-            }
-            let quote = bytes.get(j).copied().filter(|b| matches!(b, b'"' | b'\''));
-            if quote.is_some() {
-                j += 1;
-            }
-            let end = (j..bytes.len())
-                .find(|&k| match quote {
-                    Some(q) => bytes[k] == q,
-                    None => matches!(
-                        bytes[k],
-                        b' ' | b'\t' | b',' | b';' | b'&' | b'"' | b'\'' | b'}' | b')'
-                    ),
-                })
-                .unwrap_or(bytes.len());
-            ranges.push((j, end));
-        }
-    }
-    // cephx 키: `AQ` + [A-Za-z0-9+/] 38자 + `==`
-    let b64 = |b: u8| b.is_ascii_alphanumeric() || b == b'+' || b == b'/';
-    for (at, _) in line.match_indices("AQ") {
-        let end = at + 42;
-        if end <= bytes.len()
-            && bytes[at + 2..at + 40].iter().all(|b| b64(*b))
-            && &bytes[at + 40..end] == b"=="
-        {
-            ranges.push((at, end));
-        }
-    }
-    ranges.retain(|(s, e)| s < e);
-    if ranges.is_empty() {
-        return Cow::Borrowed(line);
-    }
-    ranges.sort_unstable();
-    let mut out = String::with_capacity(line.len());
-    let mut copied = 0;
-    for (start, end) in ranges {
-        if end <= copied {
-            continue;
-        }
-        let start = start.max(copied);
-        out.push_str(&line[copied..start]);
-        out.push_str(MASK);
-        copied = end;
-    }
-    out.push_str(&line[copied..]);
-    Cow::Owned(out)
 }
 
 #[cfg(test)]
@@ -341,47 +238,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn masks_values_after_secret_keys() {
-        for (line, want) in [
-            ("login password=hunter2 ok", "login password=•••• ok"),
-            ("PASSWD: s3cr3t", "PASSWD: ••••"),
-            ("url?token=abc&x=1", "url?token=••••&x=1"),
-            (
-                "client_secret = 'a b c' tail",
-                "client_secret = '••••' tail",
-            ),
-            (
-                r#"{"api_key": "k-123", "n": 1}"#,
-                r#"{"api_key": "••••", "n": 1}"#,
-            ),
-            ("API-KEY=zz", "API-KEY=••••"),
-            ("Authorization: Bearer abc.def", "Authorization: ••••"),
-            ("two password=a passwd=b", "two password=•••• passwd=••••"),
-        ] {
-            assert_eq!(mask_line(line), want, "{line}");
-        }
-    }
-
-    #[test]
-    fn leaves_ordinary_lines_alone() {
-        for line in [
-            "[    0.000000] Booting Linux on physical CPU 0x0",
-            "tokens: 5 tokenizer=x",
-            "password_hash is set",
-            "qemu-system-aarch64: -device foo: Property not found",
-            "",
-        ] {
-            assert!(matches!(mask_line(line), Cow::Borrowed(_)), "{line}");
-        }
-    }
-
-    #[test]
-    fn masks_cephx_keys() {
+    fn masks_each_line_with_the_shared_rules() {
         let key = format!("AQ{}==", "B".repeat(38));
-        assert_eq!(mask_line(&format!("key = {key} end")), "key = •••• end");
-        // 길이가 다르면 키가 아니다.
-        let short = format!("AQ{}==", "B".repeat(30));
-        assert_eq!(mask_line(&short), short);
+        assert_eq!(
+            mask_text(&format!("ok\nlogin password=hunter2\nkey {key}\n")),
+            "ok\nlogin password=••••\nkey ••••\n"
+        );
     }
 
     #[test]
@@ -397,17 +259,6 @@ mod tests {
             mask_text("AAAA\nBBBB\n-----END RSA PRIVATE KEY-----\nok\n"),
             "••••\n••••\n-----END RSA PRIVATE KEY-----\nok\n"
         );
-    }
-
-    #[test]
-    fn rate_limit_allows_five_reads_a_second() {
-        let user = Uuid::now_v7();
-        let t0 = Instant::now();
-        for _ in 0..READS_PER_SECOND {
-            assert!(allow_read(user, t0));
-        }
-        assert!(!allow_read(user, t0));
-        assert!(allow_read(user, t0 + Duration::from_secs(1)));
     }
 
     #[test]

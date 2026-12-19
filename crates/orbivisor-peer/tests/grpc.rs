@@ -2622,6 +2622,84 @@ async fn the_live_hardware_is_read_from_another_node() {
     assert_eq!(none, None);
 }
 
+/// 다른 노드의 로그(계획 138-1): 그 노드의 journald 읽기(가짜 실행기)가 답하고, 소스가 없는 노드는 Unavailable이다.
+#[tokio::test]
+async fn node_logs_are_read_from_another_node() {
+    use orbivisor_driver::ceph::runner::{CmdOutput, FakeRunner};
+    use orbivisor_types::logs::{LogsError, NodeLogQuery, NodeLogSource};
+    let (ca, root, nodes) = start(1).await;
+    let fake = Arc::new(FakeRunner::new());
+    fake.reply(
+        "journalctl",
+        CmdOutput::ok(
+            r#"{"__CURSOR":"c1","__REALTIME_TIMESTAMP":"2000","PRIORITY":"3","_SYSTEMD_UNIT":"orbivisord.service","MESSAGE":"secret=abc boom"}"#,
+        ),
+    );
+    fake.reply(
+        "systemctl",
+        CmdOutput::ok("orbivisord.service loaded active running x\n"),
+    );
+    let journal: Arc<dyn orbivisor_peer::NodeLogsSource> =
+        Arc::new(orbivisor_driver::journal::Journal::new(fake.clone()));
+    let target = Node::start_serving(&ca, &root, move |s| s.with_logs(journal)).await;
+    nodes[0]
+        .cluster
+        .request(LeaderRequest::AddLearner {
+            id: target.id(),
+            addr: target.addr.clone(),
+            addrs: vec![],
+        })
+        .await
+        .unwrap();
+    let deadline = Instant::now() + WAIT;
+    while !target.cluster.members().contains(nodes[0].id()) {
+        assert!(
+            Instant::now() < deadline,
+            "membership never reached the target"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let got = nodes[0]
+        .peers
+        .read_logs(
+            target.id(),
+            &target.addr,
+            NodeLogQuery::new(NodeLogSource::Orbivisord),
+            WAIT,
+        )
+        .await
+        .unwrap();
+    assert_eq!(got.lines.len(), 1);
+    assert_eq!(got.lines[0].message, "secret=•••• boom");
+    let sources = nodes[0]
+        .peers
+        .log_sources(target.id(), &target.addr, WAIT)
+        .await
+        .unwrap();
+    assert!(sources[0].available);
+    // 잘못된 질의는 그 노드가 Invalid로 거절한다.
+    let mut bad = NodeLogQuery::new(NodeLogSource::Kernel);
+    bad.limit = 0;
+    let err = nodes[0]
+        .peers
+        .read_logs(target.id(), &target.addr, bad, WAIT)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, LogsError::Invalid(_)), "{err:?}");
+    // 소스가 없는 노드(옛 노드·macOS)
+    let err = target
+        .peers
+        .read_logs(
+            nodes[0].id(),
+            &nodes[0].addr,
+            NodeLogQuery::new(NodeLogSource::Kernel),
+            WAIT,
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(err, LogsError::Unavailable(_)), "{err:?}");
+}
+
 /// 정해 둔 칸 가운데 물은 VM의 것만 돌려주는 계량기(계획 87-3)
 struct FakeOpenUsage(Vec<orbivisor_types::metering::UsageSlot>);
 

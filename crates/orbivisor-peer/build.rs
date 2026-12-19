@@ -178,6 +178,18 @@ fn main() {
             "orbivisor_types::hardware::HardwareLive",
         ))
         .method(json(
+            "read_logs",
+            "ReadLogs",
+            "orbivisor_types::logs::NodeLogQuery",
+            "orbivisor_types::logs::NodeLogs",
+        ))
+        .method(json(
+            "log_sources",
+            "LogSources",
+            "crate::logs::LogSourcesRequest",
+            "crate::logs::LogSourcesReply",
+        ))
+        .method(json(
             "test_bmc",
             "TestBmc",
             "crate::hardware::BmcTestRequest",

@@ -820,6 +820,14 @@ impl Member {
                         .unwrap_or_default(),
                 }) as Arc<dyn orbivisor_peer::HardwareSource>
             });
+        // 노드 로그(계획 138-1): API와 다른 노드(`ReadLogs`)가 이 노드의 journald를 읽는다. Linux만(macOS 개발 노드에는
+        // journald가 없다 — 409 `logs_unavailable`).
+        let logs_source: Option<Arc<dyn orbivisor_peer::NodeLogsSource>> =
+            cfg!(target_os = "linux").then(|| {
+                Arc::new(orbivisor_driver::journal::Journal::new(Arc::new(
+                    orbivisor_driver::ceph::runner::SystemRunner,
+                ))) as Arc<dyn orbivisor_peer::NodeLogsSource>
+            });
         // 게스트 정보 캐시(계획 59): reconciler가 모아 넣고 API와 다른 노드가 읽는다.
         let guest = Arc::new(GuestInfoStore::new(cluster.clone(), hv.clone()));
         // 파일 복원 세션 등록부(계획 69): 세션 Task·API·노드 사이 RPC가 함께 쓴다. 세션 디렉터리는 QEMU 드라이버의
@@ -905,6 +913,9 @@ impl Member {
         if let Some(source) = &hardware_source {
             service = service.with_hardware(source.clone());
         }
+        if let Some(source) = &logs_source {
+            service = service.with_logs(source.clone());
+        }
         let peer = on(&rt.core, || {
             serve_peer(peer_listener, &tls, service, exited_tx.clone())
         });
@@ -952,6 +963,7 @@ impl Member {
             state.ai = ai.clone();
             state.topology = topology_source.clone();
             state.hardware = hardware_source.clone();
+            state.node_logs = logs_source.clone();
             state.dpm_history = config.dpm_history();
             state.dpm_minute_secs = config.dpm_minute_secs();
             state.fence = fence;

@@ -5,6 +5,7 @@ import { Link, Navigate, useLocation, useParams, useSearchParams } from "react-r
 import { useList } from "@/api/live";
 import { useApiScope } from "@/api/client";
 import type { Node } from "@/api/types";
+import { usePermissions } from "@/auth/usePermissions";
 import { MetricCharts } from "@/charts/MetricChart";
 import { NODE_CHARTS, useNodeHistory } from "@/charts/metrics";
 import { NodePressure } from "@/charts/Pressure";
@@ -83,11 +84,12 @@ export const NODE_TABS = [
   "cpu",
   "numa",
   "network",
+  "logs",
   "vms",
   "history",
 ] as const;
 
-/** 원격 들어가기(계획 90-4 — `fleet/remoteRoutes.ts`)의 탭: CPU·NUMA·네트워크 탭은 중계 허용 목록 밖의 경로를 읽는다 */
+/** 원격 들어가기(계획 90-4 — `fleet/remoteRoutes.ts`)의 탭: CPU·NUMA·네트워크·로그 탭은 중계 허용 목록 밖의 경로를 읽는다 */
 const REMOTE_NODE_TABS: readonly (typeof NODE_TABS)[number][] = [
   "overview",
   "monitor",
@@ -119,6 +121,15 @@ const HardwareTab = lazy(async () => {
   return { default: m.HardwareTab };
 });
 
+/** 로그 탭(계획 138-1)도 늦게 읽는 조각이다(문구도 그때 받는다). */
+const NodeLogsTab = lazy(async () => {
+  const [m] = await Promise.all([
+    import("@/nodeLogs/NodeLogsTab"),
+    import("@/nodeLogs/strings").then((s) => s.loadNodeLogsStrings()),
+  ]);
+  return { default: m.NodeLogsTab };
+});
+
 /**
  * 탭은 주소 `?tab=`에 둔다. 닫힌 탭은 그리지 않으므로 하드웨어 탭의 10초 폴링은 그 탭이 열려 있을 때만 돈다. 위트니스는 VM을
  * 돌리지 않아 하드웨어·CPU·NUMA·VM 탭이 뜻이 없지만 탭 자리는 같게 둔다(각 탭이 까닭을 말한다).
@@ -128,7 +139,11 @@ function NodeTabs({ node }: { node: Node }) {
   const [params, setParams] = useSearchParams();
   // 원격 들어가기(계획 90-4)에서는 중계 허용 목록 밖을 읽는 탭(CPU·NUMA·네트워크)이 없다
   const local = useApiScope() === null;
-  const base = local ? NODE_TABS : NODE_TABS.filter((id) => REMOTE_NODE_TABS.includes(id));
+  // 로그 탭(계획 138-1)은 노드 설정을 바꿀 수 있는 사람(루트 `cluster.admin`)만 — 다른 사용자의 VM 이름·IP가 섞인다
+  const admin = usePermissions().has("cluster.admin");
+  const base = (local ? NODE_TABS : NODE_TABS.filter((id) => REMOTE_NODE_TABS.includes(id))).filter(
+    (id) => id !== "logs" || admin,
+  );
   // GPU 탭(계획 94-8a)은 노드가 GPU를 알릴 때만 하드웨어 뒤에 있다(원격 들어가기는 중계 허용 목록 밖이라 없다)
   const tabs: readonly string[] =
     local && node.status.gpus
@@ -180,6 +195,13 @@ function NodeTabs({ node }: { node: Node }) {
         <NodeSdnSection node={node} />
         <NodeDhcpSection node={node} />
       </TabsContent>
+      {tabs.includes("logs") && (
+        <TabsContent value="logs">
+          <Suspense fallback={<ListPending error={null} />}>
+            <NodeLogsTab node={node} />
+          </Suspense>
+        </TabsContent>
+      )}
       <TabsContent value="vms">
         <NodeVms node={node} />
       </TabsContent>

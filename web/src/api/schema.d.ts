@@ -5536,6 +5536,48 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/nodes/{key}/logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 노드 로그: 출처 하나의 journald 줄(새 것부터, 비밀 같은 값은 `••••`로 가림, 글은 8 KiB까지 — 넘으면 `truncated`).
+         *     커서 없이는 `until`(기본 지금)부터 앞으로 `limit`줄, `before_cursor`면 그 줄 앞으로(더 앞 보기), `after_cursor`면 그 줄 뒤로
+         *     (따라 보기). 답의 `cursor`는 그 방향으로 마지막에 본 줄(찾기로 걸러진 줄 포함)이고 `more`면 더 있을 수 있다. 오류는 출처 목록과
+         *     같고, 사용자마다 초당 5번을 넘으면 429 `rate_limited`.
+         */
+        get: operations["get_node_logs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/nodes/{key}/logs/sources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 노드 로그의 출처 목록과 그 노드가 출처의 유닛을 가졌는지(`available` — 커널은 늘). 그 노드가 `node-logs`를 모르면 409
+         *     `node_too_old`, journald가 없으면(macOS 개발 노드) 409 `logs_unavailable`, 꺼져 있으면 503 `node_unreachable`.
+         */
+        get: operations["get_node_log_sources"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/nodes/{key}/maintenance": {
         parameters: {
             query?: never;
@@ -22933,6 +22975,11 @@ export interface components {
             /** @description 중앙을 바꾸는 중이다. */
             pending?: boolean;
         };
+        /**
+         * @description 로그 수준. 질의에서는 "이 수준 이상"이다.
+         * @enum {string}
+         */
+        LogLevel: "error" | "warning" | "info" | "debug";
         /** @description 무엇을 기록하나. 허용만 끄면 막힌 것만(적용 뒤 지켜보기 — 계획 89 §9.4). */
         LogPolicy: {
             /** @description 허용된 새 연결 */
@@ -24790,6 +24837,52 @@ export interface components {
             /** @description 비상 해제(`orbivisord lockdown release`) 중이라 설정을 따르지 않는다. */
             overridden?: boolean;
             ssh: components["schemas"]["SshState"];
+        };
+        /** @description 로그 한 줄(비밀 같은 값은 가린 뒤) */
+        NodeLogLine: {
+            /**
+             * Format: int64
+             * @description 시각(유닉스 밀리초)
+             */
+            at: number;
+            /** @description 이 줄의 journald 커서(따라 보기·더 앞 보기) */
+            cursor: string;
+            level: components["schemas"]["LogLevel"];
+            message: string;
+            /** Format: int32 */
+            pid?: number;
+            /** @description 글이 8 KiB를 넘어 잘렸다. */
+            truncated?: boolean;
+            /** @description systemd 유닛(없으면 syslog 이름 — 커널은 `kernel`) */
+            unit: string;
+        };
+        /**
+         * @description 노드 로그 출처(고정 목록 — 요청이 유닛 이름을 정하지 못한다)
+         * @enum {string}
+         */
+        NodeLogSource: "orbivisord" | "kernel" | "network" | "storage" | "ceph" | "system";
+        /** @description 출처 하나와 이 노드가 그 유닛을 가졌는지 */
+        NodeLogSourceInfo: {
+            available: boolean;
+            id: components["schemas"]["NodeLogSource"];
+        };
+        /** @description `GET /nodes/{key}/logs/sources` */
+        NodeLogSourcesInfo: {
+            /** @description 노드 이름 */
+            node: string;
+            sources: components["schemas"]["NodeLogSourceInfo"][];
+        };
+        /** @description 노드 로그 읽기의 답 */
+        NodeLogs: {
+            /**
+             * @description 읽은 방향으로 마지막에 훑은 줄의 커서(찾기로 걸러진 줄 포함). 더 앞 보기는 이것을 `before_cursor`로, 따라 보기는
+             *     `after_cursor`로 넘긴다. 훑은 줄이 없으면 없다.
+             */
+            cursor?: string;
+            /** @description 새 것부터 */
+            lines: components["schemas"]["NodeLogLine"][];
+            /** @description 훑은 줄이 상한에 닿았다 — 그 방향으로 더 있을 수 있다. */
+            more?: boolean;
         };
         /** @description `GET /metrics/nodes`의 응답 */
         NodeMetricsResponse: {
@@ -49763,6 +49856,99 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BmcTestResult"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_node_logs: {
+        parameters: {
+            query: {
+                /** @description 출처(정해 둔 목록) */
+                source: components["schemas"]["NodeLogSource"];
+                /** @description 이 수준 이상(기본 `debug` — 전부) */
+                level?: components["schemas"]["LogLevel"];
+                /** @description 이 시각부터: 유닉스 밀리초나 RFC 3339 */
+                since?: string;
+                /** @description 이 시각까지: 유닉스 밀리초나 RFC 3339(기본 지금) */
+                until?: string;
+                /** @description 최대 줄 수(1~1000, 기본 200) */
+                limit?: number;
+                /** @description 글에 이 글자가 그대로 든 줄만(대소문자 무시, 200자까지 — 정규식 아님) */
+                search?: string;
+                /** @description 더 앞 보기: 앞 답의 `cursor`(이 줄보다 앞, 새 것부터) */
+                before_cursor?: string;
+                /** @description 따라 보기: 가장 새 줄의 커서(이 줄 뒤). 이 요청은 감사에 적지 않는다. */
+                after_cursor?: string;
+            };
+            header?: never;
+            path: {
+                /** @description node id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeLogs"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_node_log_sources: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description node id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeLogSourcesInfo"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
             "4XX": {

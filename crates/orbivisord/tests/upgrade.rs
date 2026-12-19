@@ -34,8 +34,8 @@ use orbivisor_types::node::{
     CLUSTER_UPGRADE, CONFIDENTIAL_VM, DEPLOY_GPUS, DISK_ENCRYPTION, DISK_MOVE, DPM, FEATURES,
     FOLDER_HOSTS, FOLDER_WORKSPACES, FREE_PAGE_REPORTING, GPU, GPU_DEFAULT_POLICY, GUEST_TOOLS,
     HA_FLAP, HA_LIVE_ENABLE, HARDENED_VM, HARDWARE_HEALTH, HOST_TRUST, IMAGE_LIBRARY, KERNEL_IPAM,
-    LICENSE_KEYS, LIVE_NIC_IP, LOCKDOWN, LOGIN_POLICY, METRICS_STREAM, NETWORK_ZONES, OVN_CA,
-    PDU_POWER, POOL_IMPORT_FILES, POWER_METRICS, RECOVERY_CHECK, RULE_BUILDER, SDN_BUILTIN,
+    LICENSE_KEYS, LIVE_NIC_IP, LOCKDOWN, LOGIN_POLICY, METRICS_STREAM, NETWORK_ZONES, NODE_LOGS,
+    OVN_CA, PDU_POWER, POOL_IMPORT_FILES, POWER_METRICS, RECOVERY_CHECK, RULE_BUILDER, SDN_BUILTIN,
     SHARED_DISKS, SPACES_ONLY, USAGE_ENERGY, VM_BATCH, VM_SERIAL_LOG, VOLUME_WIPE,
 };
 use serde_json::Value;
@@ -121,6 +121,8 @@ const MIXED_CHECKED: &[&str] = &[
     CEPH_CRUSH_TOPOLOGY,
     // 계획 131-3: 클라이언트 키 바꾸기·옛 키 지우기가 섞인 판에서 409
     CEPH_KEY_ROTATION,
+    // 계획 138-1: 새 노드에서 옛 노드의 로그를 읽으면 409 `node_too_old`
+    NODE_LOGS,
     // 계획 138-2: 옛 노드에 놓인 VM의 로그 읽기가 409 `node_too_old`
     VM_SERIAL_LOG,
 ];
@@ -722,6 +724,7 @@ async fn rolling_upgrade_from_the_previous_build() {
     let ceph_pool_change_is_new = new.contains(&CEPH_POOL_CHANGE);
     let ceph_crush_is_new = new.contains(&CEPH_CRUSH_TOPOLOGY);
     let ceph_key_is_new = new.contains(&CEPH_KEY_ROTATION);
+    let node_logs_is_new = new.contains(&NODE_LOGS);
     let vm_log_is_new = new.contains(&VM_SERIAL_LOG);
     let kept = snapshot(&nodes[0]).await;
     check_reads_and_writes(&nodes, "old", &kept, &token).await;
@@ -1344,6 +1347,25 @@ async fn rolling_upgrade_from_the_previous_build() {
             .await;
             assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");
             assert_eq!(body["code"], "cluster_upgrading", "{step}: {body}");
+        }
+        if i + 1 < nodes.len() && node_logs_is_new {
+            // 섞인 판: 옛 노드는 `ReadLogs`를 모르므로 새 노드가 그 노드의 로그를 묻지 않고 409 `node_too_old`(계획 138-1)
+            let old = &nodes[i + 1].name;
+            let resp = reqwest::Client::builder()
+                .tls_danger_accept_invalid_certs(true)
+                .build()
+                .unwrap()
+                .get(format!(
+                    "{}/api/v1/nodes/{old}/logs?source=kernel",
+                    nodes[i].server()
+                ))
+                .bearer_auth(&token)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), reqwest::StatusCode::CONFLICT, "{step}");
+            let body: Value = resp.json().await.unwrap();
+            assert_eq!(body["code"], "node_too_old", "{step}: {body}");
         }
         if i + 1 < nodes.len() && vm_log_is_new {
             // 섞인 판: 옛 노드는 `ReadVmLog`를 모르므로 옛 노드에 놓인 VM의 로그 읽기는 409 `node_too_old`다(계획 138-2).
