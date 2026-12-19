@@ -36,4 +36,5 @@ export const TOOL_GROUPS: readonly AiToolGroup[] = [
   "history",
   "backup_dr",
   "proposals",
+  "logs",
 ];

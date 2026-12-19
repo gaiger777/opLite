@@ -15,6 +15,7 @@ import { StatusChip, type StatusTone } from "@/components/StatusChip";
 import { Button } from "@/components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { formatStamp } from "@/lib/format";
+import { AiSummary } from "@/diagnose/AiSummary";
 import type { DiagnoseKind } from "@/diagnose/link";
 
 type Check = components["schemas"]["DiagnoseCheck"];
@@ -194,15 +195,18 @@ export function DiagnosePage() {
         description={description}
         actions={
           ready && (
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={query.isFetching}
-              onClick={() => void query.refetch()}
-            >
-              <RefreshCw />
-              {t("diagnoseUi.refresh")}
-            </Button>
+            <>
+              {data && <AiSummary target={data.target} at={data.at} />}
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={query.isFetching}
+                onClick={() => void query.refetch()}
+              >
+                <RefreshCw />
+                {t("diagnoseUi.refresh")}
+              </Button>
+            </>
           )
         }
       />

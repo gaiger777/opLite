@@ -2,6 +2,13 @@
   "diagnoseUi": {
     "title": "Diagnose",
     "refresh": "Refresh",
+    "ai": {
+      "button": "Summarize & likely cause",
+      "local": "Stays inside the cluster",
+      "remote": "Some log lines go to {{host}}",
+      "question": "Summarize this incident and tell me the most likely cause and where to look next",
+      "target": "Diagnose target: kind={{kind}}, id={{id}}, at={{at}}"
+    },
     "missing": "Nothing to diagnose in the address. Open Diagnose from an alert, task, node or VM.",
     "kind": {
       "vm": "VM",

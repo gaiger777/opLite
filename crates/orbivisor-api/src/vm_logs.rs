@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use axum::Extension;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use orbivisor_cluster::types::NodeId;
@@ -20,6 +21,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
+use crate::ai::tools::dispatch::AiCallTag;
 use crate::auth::Principal;
 use crate::error::{ApiError, Json, Query};
 use crate::resources::lookup;
@@ -74,6 +76,7 @@ pub async fn get_vm_logs(
     crate::limit::ClientIp(ip): crate::limit::ClientIp,
     Path(key): Path<String>,
     Query(params): Query<VmLogParams>,
+    ai: Option<Extension<AiCallTag>>,
 ) -> Result<Json<VmLogResponse>, ApiError> {
     let started = Instant::now();
     let kind = params.kind.unwrap_or(VmLogKind::Qemu);
@@ -90,7 +93,8 @@ pub async fn get_vm_logs(
         None => VmLogTail::default(),
         Some(node) => read(&state, vm.id, node, kind, tail_bytes).await?,
     };
-    if first_read(principal.user, vm.id, kind, Instant::now()) {
+    // 도우미가 읽은 것은 늘 적는다(대화와 잇는다 — 계획 138-4).
+    if ai.is_some() || first_read(principal.user, vm.id, kind, Instant::now()) {
         crate::audit::record_action(
             &state,
             &principal,
@@ -103,7 +107,12 @@ pub async fn get_vm_logs(
             format!("/vms/{}/logs", vm.id),
             200,
             started,
-            format!("vm={} kind={}", vm.name, kind.as_str()),
+            format!(
+                "vm={} kind={}{}",
+                vm.name,
+                kind.as_str(),
+                crate::audit::via_assistant(ai.as_ref())
+            ),
         );
     }
     Ok(Json(VmLogResponse {

@@ -1519,6 +1519,7 @@ pub(crate) mod tests {
                 "ceph-key-rotation",
                 "node-logs",
                 "vm-serial-log",
+                "ai-log-tools",
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1655,6 +1656,7 @@ pub(crate) mod tests {
                 "ceph-key-rotation",
                 "node-logs",
                 "vm-serial-log",
+                "ai-log-tools",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1810,6 +1812,7 @@ pub(crate) mod tests {
                 "ceph-key-rotation",
                 "node-logs",
                 "vm-serial-log",
+                "ai-log-tools",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -2144,6 +2147,7 @@ pub(crate) mod tests {
                     "ceph-key-rotation",
                     "node-logs",
                     "vm-serial-log",
+                    "ai-log-tools",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
                 started_at: Some(process_started_at()),

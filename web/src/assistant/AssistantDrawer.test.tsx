@@ -173,6 +173,26 @@ describe("disclosure", () => {
     expect(dialog).toHaveTextContent("gateway.corp.example");
   });
 
+  // 계획 138-4 보안 검토: 묶음은 그대로여도 그 묶음이 보내는 자료 글이 바뀌면 다시 묻는다
+  it("asks again when what a tool group sends changes", async () => {
+    acknowledge(ADMIN.user, DISCLOSURE);
+    server.use(
+      http.get(apiUrl("/ai/disclosure"), () =>
+        HttpResponse.json({
+          ...DISCLOSURE,
+          tools: DISCLOSURE.tools.map((tool, i) =>
+            i === 0 ? { ...tool, sends: `${tool.sends} and log lines` } : tool,
+          ),
+        }),
+      ),
+    );
+    open(ADMIN, { acked: false });
+    expect(
+      await screen.findByRole("dialog", { name: "What leaves the cluster" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "I understand" })).toBeInTheDocument();
+  });
+
   it("names the external MCP servers and asks again when they change (plan 125-3)", async () => {
     acknowledge(ADMIN.user, DISCLOSURE);
     server.use(
@@ -548,6 +568,32 @@ describe("asking", () => {
         { question: "why is it slow?", context: { kind: "vm", name: "web-1" } },
       ]),
     );
+  });
+
+  // 계획 138-4: 원인 찾기의 "요약·원인 추정"은 질문을 바로 보낸다 — 공개를 확인한 뒤에만
+  it("sends a question it was asked to send once the disclosure is acknowledged", async () => {
+    const user = userEvent.setup();
+    const asked: unknown[] = [];
+    server.use(
+      http.post(apiUrl("/ai/conversations"), async ({ request }) => {
+        asked.push(await request.json());
+        return HttpResponse.json({ id: CONV, turn: 1 }, { status: 202 });
+      }),
+      http.get(apiUrl("/ai/conversations"), () => HttpResponse.json({ conversations: [] })),
+      http.get(apiUrl(`/ai/conversations/${CONV}`), () => view(TYPICAL)),
+    );
+    openAssistant({ question: "summarize\nDiagnose target: kind=vm, id=web", send: true });
+    renderPage(<AssistantDrawer />, { path: "*", url: "/", as: ADMIN });
+    const dialog = await screen.findByRole("dialog", { name: "What leaves the cluster" });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(asked).toEqual([]);
+    await user.click(within(dialog).getByRole("button", { name: "I understand" }));
+    await waitFor(() =>
+      expect(asked).toEqual([{ question: "summarize\nDiagnose target: kind=vm, id=web" }]),
+    );
+    // 한 번만 보낸다
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(asked).toHaveLength(1);
   });
 });
 

@@ -705,6 +705,14 @@ async fn hidden_objects_never_show_in_any_tool_result() {
             json!({ "kind": "vm_action", "vm": "secret-db", "action": "stop" }),
             true,
         ),
+        // 계획 138-4
+        ("diagnose", json!({ "kind": "vm", "id": "secret-db" }), true),
+        ("diagnose", json!({ "kind": "vm", "id": secret }), true),
+        (
+            "read_logs",
+            json!({ "kind": "vm", "name": "secret-db" }),
+            true,
+        ),
     ];
     for who in [&w.alice, &w.ci] {
         let convo = Convo::new();
@@ -889,6 +897,10 @@ async fn running_every_tool_changes_nothing() {
             "data_protection",
             json!({ "view": "dr_report", "plan": "nope" }),
         ),
+        // 원인 찾기·로그(계획 138-4) — 사용자별 로그 읽기 제한(초당 5번) 안에서
+        ("diagnose", json!({ "kind": "vm", "id": "web-alpha" })),
+        ("read_logs", json!({ "kind": "node", "name": "node1" })),
+        ("read_logs", json!({ "kind": "vm", "name": "web-alpha" })),
         // 제안은 미리 보기만 돌린다(쓰는 끝점은 `dry_run=true`로만) — 종류마다.
         (
             "propose_change",

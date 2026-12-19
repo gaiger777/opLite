@@ -1,15 +1,17 @@
 //! 도구마다 부르는 길과 투영(계획 84 §5.1 표). 여기서 하는 일은 입력을 질의로 옮기고, [`Api`]로 읽고, 투영하는 것뿐이다 —
 //! 권한·숨기기는 라우터가 한다. 여러 길을 읽는 도구는 길마다 결과를 따로 싣는다(한 길이 403이어도 나머지는 보인다).
 
+use orbivisor_types::logs::NodeLogSource;
 use serde_json::{Value, json};
 
 use super::dispatch::{Api, Done, Failure, Reply};
 use super::project::*;
 use super::{
     AlertsInput, AuditSearchInput, CapacityInput, CapacityView, ConfigHistoryInput,
-    DataProtectionInput, FindKind, FindObjectsInput, FlowsInput, FlowsView, GetObjectInput,
-    MetricsInput, MetricsKind, MetricsMode, ObjectKind, ProtectionView, Range, TasksInput,
-    ToolCall, TopSort, TopologyInput, TopologyView, Window,
+    DataProtectionInput, DiagnoseInput, FindKind, FindObjectsInput, FlowsInput, FlowsView,
+    GetObjectInput, LogsKind, LogsRun, MetricsInput, MetricsKind, MetricsMode, ObjectKind,
+    ProtectionView, Range, ReadLogsInput, TasksInput, ToolCall, TopSort, TopologyInput,
+    TopologyView, Window,
 };
 use crate::ai::evidence::{EvidenceDraft, EvidenceTarget};
 
@@ -130,6 +132,8 @@ pub(super) async fn run(api: &Api<'_>, call: ToolCall, now: u64) -> Outcome {
         }
         ToolCall::ConfigHistory(input) => config_history(api, input, now).await,
         ToolCall::DataProtection(input) => data_protection(api, input).await,
+        ToolCall::Diagnose(input) => diagnose(api, input).await,
+        ToolCall::ReadLogs(input) => read_logs(api, input, now).await,
         // 제안은 `dispatch::run_tool`이 `proposal.rs`로 보낸다(대화에 저장해야 한다) — 여기로 오지 않는다.
         ToolCall::ProposeChange(_) => Err(Failure::input("proposals are not available here")),
     }
@@ -734,6 +738,123 @@ async fn data_protection(api: &Api<'_>, input: DataProtectionInput) -> Outcome {
         }
     }
 }
+
+/// 원인 찾기(계획 138-4): `GET /diagnose`를 그 사용자로 — 권한·거르기·로그 가림·속도 제한·감사는 처리기가 한다.
+async fn diagnose(api: &Api<'_>, input: DiagnoseInput) -> Outcome {
+    let kind = input.kind.as_str();
+    let q = query([
+        pair("kind", Some(kind)),
+        pair("id", Some(input.id.as_str())),
+        pair("at", input.at.as_deref()),
+    ]);
+    let v = body(api.get("/diagnose", &[], &q).await)?;
+    let name = v["target"]["name"]
+        .as_str()
+        .unwrap_or(&input.id)
+        .to_string();
+    let target_id = v["target"]["id"].as_str().map(str::to_string);
+    let at = v["at"].as_u64();
+    done(
+        project_diagnosis(&v),
+        EvidenceDraft::new(
+            "diagnose",
+            format!("Diagnosis of {kind} {name}"),
+            EvidenceTarget::Diagnose {
+                kind,
+                id: input.id,
+                at,
+            },
+        )
+        .param("kind", kind)
+        .param("name", name)
+        .range(v["window"]["from"].as_u64(), v["window"]["to"].as_u64())
+        .object(target_id.as_deref()),
+    )
+}
+
+/// 로그 줄(계획 138-4): 노드는 `GET /nodes/{key}/logs`(루트 `cluster.admin` — 경로표), VM은 `GET /vms/{key}/logs`의 QEMU
+/// 로그만(`vm.console` — 직렬 콘솔은 고를 수 없다). 가림·속도 제한·감사는 처리기가 한다. 많아야 200줄.
+async fn read_logs(api: &Api<'_>, input: ReadLogsInput, now: u64) -> Outcome {
+    let max = limit(input.limit, 100, MAX_LOG_LINES);
+    match input.kind {
+        LogsKind::Node => {
+            if input.run.is_some() {
+                return Err(Failure::input("run is only for kind=vm"));
+            }
+            let w = Window {
+                range: input.range,
+                since: input.since,
+                until: input.until,
+            };
+            let (from, until) = window(&w, None, now)?;
+            let source = input.source.unwrap_or(NodeLogSource::Orbivisord).as_str();
+            let level = input.level.unwrap_or_default().as_str();
+            let q = query([
+                pair("source", Some(source)),
+                pair("level", Some(level)),
+                pair("since", from),
+                pair("until", until),
+                pair("limit", Some(max)),
+                pair("search", input.search.as_deref().filter(|s| !s.is_empty())),
+            ]);
+            let v = body(
+                api.get("/nodes/{key}/logs", &[input.name.as_str()], &q)
+                    .await,
+            )?;
+            let node = v["node"].as_str().unwrap_or(&input.name).to_string();
+            done(
+                project_node_logs(&v, &node, source, max),
+                EvidenceDraft::new(
+                    "node_logs",
+                    format!("Logs of node {node} ({source})"),
+                    EvidenceTarget::NodeLogs {
+                        node: node.clone(),
+                        source,
+                    },
+                )
+                .param("node", node)
+                .param("source", source)
+                .range(from, until),
+            )
+        }
+        LogsKind::Vm => {
+            if input.source.is_some()
+                || input.level.is_some()
+                || input.search.is_some()
+                || input.range.is_some()
+                || input.since.is_some()
+                || input.until.is_some()
+            {
+                return Err(Failure::input(
+                    "kind=vm takes only name, run and limit (source, level, search and time are for nodes)",
+                ));
+            }
+            let kind = match input.run.unwrap_or_default() {
+                LogsRun::Current => "qemu",
+                LogsRun::Previous => "qemu_previous",
+            };
+            let q = query([
+                pair("kind", Some(kind)),
+                pair("tail_bytes", Some(VM_LOG_TAIL_BYTES)),
+            ]);
+            let v = body(api.get("/vms/{key}/logs", &[input.name.as_str()], &q).await)?;
+            done(
+                project_vm_log(&v, &input.name, max),
+                EvidenceDraft::new(
+                    "vm_logs",
+                    format!("QEMU log of VM {}", input.name),
+                    EvidenceTarget::VmLogs {
+                        vm: input.name.clone(),
+                    },
+                )
+                .param("vm", input.name),
+            )
+        }
+    }
+}
+
+/// VM QEMU 로그에서 읽는 끝 바이트(200줄에 넉넉하다 — 결과 크기는 `max_tool_result_bytes`가 다시 줄인다)
+const VM_LOG_TAIL_BYTES: u64 = 64 << 10;
 
 #[cfg(test)]
 mod tests {

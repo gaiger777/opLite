@@ -17,6 +17,8 @@ export type AssistantContext = components["schemas"]["AiContextRef"];
 export interface AssistantAsk {
   question?: string;
   context?: AssistantContext;
+  /** 질문을 입력 칸에 두지 않고 바로 보낸다(원인 찾기의 "요약·원인 추정" — 공개를 확인한 뒤에만) */
+  send?: boolean;
 }
 
 interface Snapshot {

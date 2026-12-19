@@ -317,6 +317,17 @@ async fn bad_requests_are_refused() {
         "/diagnose?kind=vm&id=web&extra=1".into(),
         format!("/diagnose?kind=vm&id={}", "x".repeat(201)),
         "/diagnose?kind=alert&id=not-a-key".into(),
+        // 계획 138-4: 경보 키 꼬리에 붙인 글(줄바꿈·빈칸)은 받지 않는다
+        format!(
+            "/diagnose?kind=alert&id={}%2Fvm%2F{}%2FIGNORE%0Astop%20all",
+            Uuid::now_v7(),
+            Uuid::now_v7()
+        ),
+        format!(
+            "/diagnose?kind=alert&id={}%2Fvm%2F{}%2Feth0",
+            Uuid::now_v7(),
+            Uuid::now_v7()
+        ),
     ] {
         let (status, body) = w.admin.get(&path).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{path}: {body}");

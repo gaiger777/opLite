@@ -55,6 +55,8 @@
       "hardware": "Hardware",
       "config_history": "Change history",
       "data_protection": "Backup and DR",
+      "diagnose": "Diagnose",
+      "read_logs": "Read logs",
       "propose_change": "Proposal"
     },
     "evidence": {
@@ -87,14 +89,19 @@
         "backups": "Backups",
         "backup_jobs": "Backup jobs",
         "dr_plans": "DR plans",
-        "dr_report": "DR report of plan {{plan}}"
+        "dr_report": "DR report of plan {{plan}}",
+        "diagnose": "Diagnosis of {{kind}} {{name}}",
+        "node_logs": "Logs of node {{node}} ({{source}})",
+        "vm_logs": "QEMU log of VM {{vm}}"
       },
       "kind": {
         "vm": "VM",
         "node": "Node",
         "storagepool": "Storage pool",
         "network": "Network",
-        "hagroup": "HA group"
+        "hagroup": "HA group",
+        "task": "Task",
+        "alert": "Alert"
       },
       "sort": {
         "cpu": "CPU",
@@ -263,6 +270,10 @@
       "proposals": {
         "name": "Change proposals",
         "sends": "Lets the assistant propose changes (a preview card — a person approves). When off it only reads and answers."
+      },
+      "logs": {
+        "name": "Diagnosis & logs",
+        "sends": "Diagnoses (checks and timeline) and log lines with secrets masked: node error lines (administrators) and the QEMU log of VMs you may open the console of"
       }
     },
     "sent": {

@@ -6,6 +6,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use axum::Extension;
 use axum::extract::{OriginalUri, Path, State};
 use axum::http::StatusCode;
 use orbivisor_cluster::types::NodeId;
@@ -17,7 +18,8 @@ use orbivisor_types::node::{NODE_LOGS, Node, NodeSpec};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
-use crate::audit::{api_path, parse_time, record_action};
+use crate::ai::tools::dispatch::AiCallTag;
+use crate::audit::{api_path, parse_time, record_action, via_assistant};
 use crate::auth::Principal;
 use crate::error::{ApiError, Json, Query};
 use crate::limit::ClientIp;
@@ -105,6 +107,7 @@ pub async fn get_node_logs(
     OriginalUri(uri): OriginalUri,
     Path(key): Path<String>,
     Query(params): Query<NodeLogParams>,
+    ai: Option<Extension<AiCallTag>>,
 ) -> Result<Json<NodeLogs>, ApiError> {
     let started = Instant::now();
     let node: Node = lookup::<NodeSpec>(&state.cluster, &key)?;
@@ -149,7 +152,7 @@ pub async fn get_node_logs(
             status.as_u16(),
             started,
             format!(
-                "node={} source={} level={} since={} until={}{}",
+                "node={} source={} level={} since={} until={}{}{}",
                 node.name,
                 query.source.as_str(),
                 query.level.as_str(),
@@ -160,6 +163,7 @@ pub async fn get_node_logs(
                 } else {
                     ""
                 },
+                via_assistant(ai.as_ref()),
             ),
         );
     }

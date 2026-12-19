@@ -464,10 +464,12 @@ pub enum AiToolGroup {
     History,
     BackupDr,
     Proposals,
+    /// 원인 찾기와 로그 줄(계획 138-4 — 기본으로 끔, 기능 `ai-log-tools`)
+    Logs,
 }
 
 impl AiToolGroup {
-    pub const ALL: [AiToolGroup; 11] = [
+    pub const ALL: [AiToolGroup; 12] = [
         AiToolGroup::Inventory,
         AiToolGroup::Metrics,
         AiToolGroup::Alerts,
@@ -479,13 +481,14 @@ impl AiToolGroup {
         AiToolGroup::History,
         AiToolGroup::BackupDr,
         AiToolGroup::Proposals,
+        AiToolGroup::Logs,
     ];
 
-    /// 기본 허용 묶음: 감사 로그(`audit`)만 뺀다.
+    /// 기본 허용 묶음: 감사 로그(`audit`)와 로그 줄(`logs` — 계획 138-4, 관리자가 켜야 공급자에게 로그가 간다)을 뺀다.
     pub fn defaults() -> Vec<AiToolGroup> {
         Self::ALL
             .into_iter()
-            .filter(|g| *g != AiToolGroup::Audit)
+            .filter(|g| !matches!(g, AiToolGroup::Audit | AiToolGroup::Logs))
             .collect()
     }
 
@@ -502,6 +505,7 @@ impl AiToolGroup {
             Self::History => "history",
             Self::BackupDr => "backup_dr",
             Self::Proposals => "proposals",
+            Self::Logs => "logs",
         }
     }
 
@@ -528,6 +532,9 @@ impl AiToolGroup {
             Self::BackupDr => "Backups, backup jobs and DR plans: last success, failures, RPO/RTO",
             Self::Proposals => {
                 "Server previews (dry runs) of changes the assistant proposes; nothing is applied without your approval"
+            }
+            Self::Logs => {
+                "Diagnoses (checks and timeline) and log lines with secrets masked: node error lines (administrators) and the QEMU log of VMs you may open the console of"
             }
         }
     }
@@ -1328,7 +1335,9 @@ mod tests {
         assert_eq!(s.max_tokens, 16000);
         assert!(s.server_fallback);
         assert!(!s.tools.contains(&AiToolGroup::Audit));
-        assert_eq!(s.tools.len(), AiToolGroup::ALL.len() - 1);
+        // 계획 138-4: 로그 묶음도 기본으로 끔
+        assert!(!s.tools.contains(&AiToolGroup::Logs));
+        assert_eq!(s.tools.len(), AiToolGroup::ALL.len() - 2);
         assert_eq!(
             s.redaction,
             AiRedaction {

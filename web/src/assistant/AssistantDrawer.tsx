@@ -191,6 +191,8 @@ export function AssistantDrawer() {
   const [, setAcked] = useState(0);
   // 마지막으로 받아들인 요청(팔레트의 질문·상세 화면의 맥락)
   const [seenAsk, setSeenAsk] = useState<AssistantAsk | null>(null);
+  // 바로 보낼 요청(`send` — 원인 찾기의 "요약·원인 추정"): 공개를 확인해 쓸 수 있게 되면 한 번 보낸다
+  const [autoSend, setAutoSend] = useState<AssistantAsk | null>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const end = useRef<HTMLDivElement>(null);
   const disclosure = useQuery({
@@ -257,12 +259,22 @@ export function AssistantDrawer() {
     setAskError(null);
     setContext(ask.context ?? null);
     setDraft(ask.question ?? "");
+    setAutoSend(ask.send && ask.question ? ask : null);
   }
   useEffect(() => {
     if (open && ask) {
       takeAssistantAsk();
     }
   }, [open, ask]);
+  useEffect(() => {
+    if (autoSend && usable && !busy && conversation === null) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setAutoSend(null);
+      void send(autoSend.question ?? "", autoSend.context ?? null);
+    }
+    // `send`는 그리기마다 새 함수다 — 요청과 쓸 수 있음이 바뀔 때만 본다.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoSend, usable]);
 
   // 새 글이 오면 아래로
   const tail = state.turns.at(-1);
