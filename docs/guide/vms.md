@@ -1467,7 +1467,7 @@ orbivisorctl vm create web --count 10 --pad 2 --new-disk local:8 --nic tenant --
   2개면 409 `too_many_batches`(미리 보기·만들기 검사는 사용자마다 한 번에 하나씩 돈다). 통과하면 cloud-init 평문 비밀번호를 대마다 crypt 해시로 바꾼 계획을 받은 노드 메모리에 두고(30분, 평문은 Task·감사에
   남지 않음) Task가 만든 사용자의 권한으로 대마다 만든다. 만들기 직전에 그 대의 LAN 고정 주소를 다시 보고(그사이 다른 VM이 가져갔으면 그 대는 `ip_in_use`로 실패),
   한 대가 실패하면 그 묶음이 만든 그 대의 새 볼륨만(id로, 만든 사용자의 `storage.allocate`를 보고) 지우고 다음 대로 간다. 끝에 실패한 대가 있으면
-  Task는 `vm_batch_partial`(`created`·`failed`·`total`·`reason`)로 실패하고 만든 대는 남는다. 노드가 다시 시작해 계획이 사라지면
+  Task는 `vm_batch_partial`(`created`·`failed`·`total`·`reason`, 그 오류 코드 `reason_code`)로 실패하고 만든 대는 남는다. 노드가 다시 시작해 계획이 사라지면
   `vm_batch_expired`. 감사에는 요청 한 줄(`POST /vm-batches`)과 대마다 `vm-batch.create`·`vm-batch.failed`, 새 볼륨마다 `vm-batch.volume`, 지운 볼륨
   `vm-batch.volume-delete`, 남긴 나누기 규칙 `vm-batch.rule`이 남는다(모두 만든 사용자와 Task id).
 - **나누기.** 켜진 채 노드 없이 만드는 대는 묶음의 soft anti-affinity(메모리)를 얹어 스케줄러가 서로 다른 노드를 고른다. 배치 규칙을 쓸 수

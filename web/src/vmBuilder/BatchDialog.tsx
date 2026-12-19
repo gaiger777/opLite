@@ -144,6 +144,16 @@ export function BatchDialog({ count, onClose }: { count: number; onClose(): void
   const rows = check?.rows ?? [];
   const missing = state === "failed" ? missingNames(names, b.ctx) : [];
   const progress = task?.status.progress?.stage;
+  // 첫 실패의 까닭은 서버가 단 코드(`reason_code`)로 짧게 번역하고, 모르는 코드면 서버 글 그대로
+  const failedText = () => {
+    const p = task?.status.failure?.params;
+    return p?.reason_code && ROW_CODES.includes(p.reason_code)
+      ? t("vmBuilder.batch.failedWhy", {
+          names: p.failed ?? "",
+          reason: t(`vmBuilder.batch.row.${p.reason_code}`),
+        })
+      : (task?.status.error ?? "");
+  };
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent size="xl" className="max-h-[90dvh] overflow-y-auto">
@@ -334,7 +344,7 @@ export function BatchDialog({ count, onClose }: { count: number; onClose(): void
         {taskId && (
           <p className="text-sm" aria-live="polite">
             {state === "failed"
-              ? t("vmBuilder.batch.failed", { error: task?.status.error ?? "" })
+              ? t("vmBuilder.batch.failed", { error: failedText() })
               : t("vmBuilder.batch.running", { stage: progress ?? "…" })}
           </p>
         )}

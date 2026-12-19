@@ -507,6 +507,7 @@
       "rule": "Placement rule {{rule}} (soft anti-affinity) is created with them.",
       "running": "Creating: {{stage}}",
       "failed": "Some VMs were not created: {{error}}",
+      "failedWhy": "{{names}} — {{reason}}",
       "retry": "Create the {{count}} missing again",
       "create": "Create {{count}} VMs",
       "countHelp": "Choose the name pattern and addresses when you click create.",
