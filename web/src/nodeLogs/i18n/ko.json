@@ -1,0 +1,53 @@
+{
+  "nodeLogsUi": {
+    "title": "노드 로그",
+    "masked": "비밀번호·토큰 같은 값은 ••••로 가려 보입니다.",
+    "source": "출처",
+    "sources": {
+      "orbivisord": "Orbivisor",
+      "kernel": "커널",
+      "network": "네트워크",
+      "storage": "저장소",
+      "ceph": "Ceph",
+      "system": "시스템"
+    },
+    "sourceHint": {
+      "orbivisord": "Orbivisor 데몬",
+      "kernel": "커널 메시지",
+      "network": "OVN·OVS",
+      "storage": "잠금·iSCSI·다중 경로",
+      "ceph": "이 노드의 Ceph 데몬",
+      "system": "부팅·systemd·NetworkManager·chronyd"
+    },
+    "notHere": "이 노드에 없음",
+    "level": "수준",
+    "levels": {
+      "error": "오류",
+      "warning": "주의 이상",
+      "info": "정보 이상",
+      "debug": "전부"
+    },
+    "badge": {
+      "error": "오류",
+      "warning": "주의",
+      "info": "정보",
+      "debug": "디버그"
+    },
+    "range": "시간",
+    "ranges": {
+      "15m": "15분",
+      "1h": "1시간",
+      "6h": "6시간",
+      "24h": "24시간"
+    },
+    "search": "찾기",
+    "searchHint": "글자 그대로 찾기(대소문자 무시)",
+    "follow": "따라 보기",
+    "refresh": "새로 읽기",
+    "older": "더 앞 보기",
+    "empty": "이 시간에 이 수준 이상의 로그가 없습니다.",
+    "lines": "로그 줄",
+    "truncated": "8 KiB에서 잘림",
+    "copy": "글 복사"
+  }
+}

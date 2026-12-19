@@ -94,6 +94,8 @@ pub struct PeerService {
     topology: Option<Arc<dyn TopologySource>>,
     /// 이 노드 하드웨어의 지금 값(계획 82). 없으면 `unimplemented`로 거부한다(옛 노드·macOS·위트니스와 같다).
     hardware: Option<Arc<dyn HardwareSource>>,
+    /// 이 노드의 journald 읽기(계획 138-1). 없으면 `unimplemented`로 거부한다(옛 노드·macOS와 같다).
+    logs: Option<Arc<dyn crate::logs::NodeLogsSource>>,
     /// 이 노드가 가진 디스크 암호화 KEK(계획 103). 없으면 `unimplemented`로 거부한다(옛 노드·위트니스와 같다).
     keks: Option<Arc<dyn KekSource>>,
     /// 드라이버의 `state_dir`. UEFI 변수·TPM 상태 파일을 여기서 찾아 보낸다.
@@ -136,6 +138,7 @@ impl PeerService {
             ceph: None,
             topology: None,
             hardware: None,
+            logs: None,
             keks: None,
             state_dir: None,
             firmware_copies: None,
@@ -285,11 +288,23 @@ impl PeerService {
         self
     }
 
+    /// 이 노드의 로그를 `source`가 읽어 준다(계획 138-1 `ReadLogs`·`LogSources`). 없으면 `unimplemented`로 거부한다.
+    pub fn with_logs(mut self, source: Arc<dyn crate::logs::NodeLogsSource>) -> Self {
+        self.logs = Some(source);
+        self
+    }
+
     /// 이 노드가 가진 KEK를 `source`가 다른 멤버에게 준다(계획 103 `KekFetch`). 없으면 `unimplemented`로 거부한다(옛 노드와
     /// 같다).
     pub fn with_keks(mut self, source: Arc<dyn KekSource>) -> Self {
         self.keks = Some(source);
         self
+    }
+
+    fn logs(&self) -> Result<Arc<dyn crate::logs::NodeLogsSource>, Status> {
+        self.logs
+            .clone()
+            .ok_or_else(|| Status::unimplemented("this node does not read its logs"))
     }
 
     fn ceph(&self) -> Result<Arc<dyn CephSource>, Status> {
@@ -737,6 +752,33 @@ impl Peer for PeerService {
             .await?
             .map_err(Status::failed_precondition)?;
         Ok(Response::new(live))
+    }
+
+    async fn read_logs(
+        &self,
+        req: Request<orbivisor_types::logs::NodeLogQuery>,
+    ) -> Result<Response<orbivisor_types::logs::NodeLogs>, Status> {
+        self.authorize(&req)?;
+        let source = self.logs()?;
+        let query = req.into_inner();
+        let logs = self
+            .offload(async move { source.read(query).await })
+            .await?
+            .map_err(crate::logs::to_status)?;
+        Ok(Response::new(logs))
+    }
+
+    async fn log_sources(
+        &self,
+        req: Request<crate::logs::LogSourcesRequest>,
+    ) -> Result<Response<crate::logs::LogSourcesReply>, Status> {
+        self.authorize(&req)?;
+        let source = self.logs()?;
+        let sources = self
+            .offload(async move { source.sources().await })
+            .await?
+            .map_err(crate::logs::to_status)?;
+        Ok(Response::new(crate::logs::LogSourcesReply { sources }))
     }
 
     async fn kek_fetch(

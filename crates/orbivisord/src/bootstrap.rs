@@ -1517,6 +1517,7 @@ pub(crate) mod tests {
                 "ceph-pool-change",
                 "ceph-crush-topology",
                 "ceph-key-rotation",
+                "node-logs",
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1651,6 +1652,7 @@ pub(crate) mod tests {
                 "ceph-pool-change",
                 "ceph-crush-topology",
                 "ceph-key-rotation",
+                "node-logs",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1804,6 +1806,7 @@ pub(crate) mod tests {
                 "ceph-pool-change",
                 "ceph-crush-topology",
                 "ceph-key-rotation",
+                "node-logs",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -2136,6 +2139,7 @@ pub(crate) mod tests {
                     "ceph-pool-change",
                     "ceph-crush-topology",
                     "ceph-key-rotation",
+                    "node-logs",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
                 started_at: Some(process_started_at()),

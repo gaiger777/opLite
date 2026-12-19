@@ -149,3 +149,9 @@ it("shows the target only when the action's name does not already say it", () =>
   expect(auditTarget({ ...e, target: { kind: "vms", key: "web" } }, "VM web 켜기")).toBeNull();
   expect(auditTarget({ ...BASE, target: null }, null)).toBeNull();
 });
+
+it("names node log reads (plan 138-1)", () => {
+  const t = i18n.getFixedT("ko");
+  const read = { ...BASE, action: "node.logs.read", target: { kind: "nodes", key: "node-a" } };
+  expect(describeAudit(read, t)).toBe("노드 node-a 로그 보기");
+});

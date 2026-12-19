@@ -1,0 +1,53 @@
+{
+  "nodeLogsUi": {
+    "title": "Node logs",
+    "masked": "Passwords, tokens and similar values are shown as ••••.",
+    "source": "Source",
+    "sources": {
+      "orbivisord": "Orbivisor",
+      "kernel": "Kernel",
+      "network": "Network",
+      "storage": "Storage",
+      "ceph": "Ceph",
+      "system": "System"
+    },
+    "sourceHint": {
+      "orbivisord": "Orbivisor daemon",
+      "kernel": "Kernel messages",
+      "network": "OVN and OVS",
+      "storage": "Locking, iSCSI and multipath",
+      "ceph": "Ceph daemons on this node",
+      "system": "Boot, systemd, NetworkManager and chronyd"
+    },
+    "notHere": "not on this node",
+    "level": "Level",
+    "levels": {
+      "error": "Errors",
+      "warning": "Warnings and up",
+      "info": "Info and up",
+      "debug": "All"
+    },
+    "badge": {
+      "error": "Error",
+      "warning": "Warning",
+      "info": "Info",
+      "debug": "Debug"
+    },
+    "range": "Time",
+    "ranges": {
+      "15m": "15 min",
+      "1h": "1 hour",
+      "6h": "6 hours",
+      "24h": "24 hours"
+    },
+    "search": "Search",
+    "searchHint": "Plain text match, any case",
+    "follow": "Follow",
+    "refresh": "Refresh",
+    "older": "Show earlier",
+    "empty": "No logs at this level or above in this time.",
+    "lines": "Log lines",
+    "truncated": "cut at 8 KiB",
+    "copy": "Copy text"
+  }
+}

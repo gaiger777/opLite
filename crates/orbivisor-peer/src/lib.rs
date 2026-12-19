@@ -24,6 +24,7 @@ pub mod guest;
 pub mod hardware;
 pub mod history;
 pub mod keys;
+pub mod logs;
 pub mod metering;
 pub mod metrics;
 pub mod migration;
@@ -68,6 +69,7 @@ pub use guest::{
 };
 pub use hardware::{BmcTestRequest, HardwareRequest, HardwareSource};
 pub use keys::{KekFetchReply, KekFetchRequest, KekSource};
+pub use logs::{LogSourcesReply, LogSourcesRequest, NodeLogsSource};
 pub use metering::{
     MAX_METERING_PAGE_BYTES, MeteringRangeRequest, OpenUsageReply, OpenUsageRequest,
     OpenUsageSource,
