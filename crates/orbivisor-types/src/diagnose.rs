@@ -207,6 +207,8 @@ pub struct SymptomFacts {
     pub vm_failed: bool,
     /// VM 대상: 켜 두기로 했는지(`power: on`)
     pub vm_wants_running: bool,
+    /// VM 대상: 상태 오류가 켜기 실패(`failed to start: …` — 작업 없이 설정으로 켠 때도 남는다)인지
+    pub vm_start_error: bool,
 }
 
 /// 작업 op 종류와 실패로 고른 증상(맞는 것이 없으면 None)
@@ -271,7 +273,7 @@ pub fn select_symptom(f: &SymptomFacts) -> Symptom {
             .iter()
             .any(|(op, fail)| ops.contains(&op.as_str()) && (*fail || !failed))
     };
-    if f.vm_stopped && has(&["vm-start"], true) {
+    if f.vm_stopped && (has(&["vm-start"], true) || f.vm_start_error) {
         return Symptom::VmWontStart;
     }
     if has(&["vm-migrate", "vm-fleet-migrate"], true) {
@@ -546,6 +548,16 @@ mod tests {
             Symptom::NetworkProblem
         );
         assert_eq!(select_symptom(&node(true, false, false)), Symptom::General);
+
+        // 작업 없이(설정으로) 켜다 실패: 상태 오류만 남는다
+        let start_error = SymptomFacts {
+            vm_stopped: true,
+            vm_failed: true,
+            vm_wants_running: true,
+            vm_start_error: true,
+            ..Default::default()
+        };
+        assert_eq!(select_symptom(&start_error), Symptom::VmWontStart);
 
         let vm = |tasks: &[(&str, bool)], stopped, failed, wants| SymptomFacts {
             vm_tasks: tasks.iter().map(|(o, f)| (o.to_string(), *f)).collect(),
