@@ -26,6 +26,8 @@ use orbivisor_types::diagnose::{
 use orbivisor_types::logs::{LogLevel, NodeLogQuery, NodeLogSource};
 use orbivisor_types::network::{NetworkSpec, USER_NETWORK};
 use orbivisor_types::node::{NODE_LOGS, Node, NodeSpec};
+use orbivisor_types::resource::ResourceSpec;
+use orbivisor_types::settings::SettingsSpec;
 use orbivisor_types::storage::{StoragePoolSpec, VolumeSpec};
 use orbivisor_types::subscription::SubscriptionState;
 use orbivisor_types::task::{Task, TaskOp, TaskSpec, TaskState};
@@ -36,7 +38,7 @@ use utoipa::IntoParams;
 use uuid::Uuid;
 
 use crate::audit::{api_path, parse_time, record_action};
-use crate::auth::Principal;
+use crate::auth::{Action, Principal};
 use crate::authz::Found;
 use crate::authz_routes::{Obj, Rule};
 use crate::error::{ApiError, Json, Query};
@@ -509,8 +511,11 @@ async fn gather(
         volumes,
         pools,
         networks,
-        license: crate::subscription::status(&state.cluster)
+        // 라이선스 상태는 설정 읽기(`GET /license`와 같은 권한)가 있을 때만 — 폴더 범위 VM 보기 사용자에게는 "읽지 못함"
+        license: state
+            .authorize(principal, Action::Read, SettingsSpec::KIND)
             .ok()
+            .and_then(|()| crate::subscription::status(&state.cluster).ok())
             .map(|s| s.state),
         can_read_vm_logs,
         qemu_log: None,

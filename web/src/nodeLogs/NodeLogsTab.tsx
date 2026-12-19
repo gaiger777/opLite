@@ -7,6 +7,7 @@ import { RefreshCw } from "lucide-react";
 import { ToggleGroup } from "radix-ui";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useSearchParams } from "react-router";
 
 import { call, useApi } from "@/api/client";
 import type { components } from "@/api/schema";
@@ -38,6 +39,10 @@ const RANGE_IDS = Object.keys(RANGE_MINUTES) as RangeId[];
 
 /** 따라 보기 주기 */
 export const FOLLOW_MS = 2000;
+/** 본 줄이 아직 없을 때 따라 보기가 처음 읽기를 다시 하는 주기(처음 읽기는 감사에 적힌다 — 2초마다 적지 않게) */
+export const EMPTY_FOLLOW_MS = 30_000;
+/** 원인 찾기에서 온 시각(`?until=`) 뒤로 더 읽는 폭 */
+const AROUND_AFTER_MS = 60_000;
 
 /** 수준 글자의 색(색만으로 알리지 않는다 — 글자가 함께) */
 const TONE: Record<Level, string> = {
@@ -67,7 +72,14 @@ export function NodeLogsTab({ node }: { node: Node }) {
   const { t } = useTranslation();
   const api = useApi();
   const searchId = useId();
-  const [source, setSource] = useState<Source>("orbivisord");
+  // 원인 찾기 시간표의 로그 줄은 `?tab=logs&source=&until=`로 연다 — 그 출처의 그 시각 무렵을 먼저 보인다.
+  const [params, setParams] = useSearchParams();
+  const linked = params.get("source");
+  const [source, setSource] = useState<Source>(SOURCES.find((s) => s === linked) ?? "orbivisord");
+  const linkedAt = Number(params.get("until"));
+  const [around, setAround] = useState<number | null>(
+    Number.isSafeInteger(linkedAt) && linkedAt > 0 ? linkedAt : null,
+  );
   const [level, setLevel] = useState<Level>("warning");
   const [range, setRange] = useState<RangeId>("1h");
   const [draft, setDraft] = useState("");
@@ -88,7 +100,7 @@ export function NodeLogsTab({ node }: { node: Node }) {
   const available = new Map(sources.data?.sources.map((s) => [s.id, s.available]));
 
   const ask = useCallback(
-    (more: { since?: string; before_cursor?: string; after_cursor?: string }) =>
+    (more: { since?: string; until?: string; before_cursor?: string; after_cursor?: string }) =>
       call(
         api.GET("/nodes/{key}/logs", {
           params: {
@@ -102,9 +114,15 @@ export function NodeLogsTab({ node }: { node: Node }) {
 
   // 처음 읽기: 조건마다(새로 읽기는 다시 묻기). 감사에 적히는 읽기라 저절로 다시 묻지 않는다.
   const first = useQuery({
-    queryKey: ["node-logs", node.name, source, level, range, search],
+    queryKey: ["node-logs", node.name, source, level, range, search, around],
     queryFn: async () => {
-      const since = Date.now() - RANGE_MINUTES[range] * 60_000;
+      const span = RANGE_MINUTES[range] * 60_000;
+      if (around !== null) {
+        const since = around - span;
+        const until = String(around + AROUND_AFTER_MS);
+        return { logs: await ask({ since: String(since), until }), since };
+      }
+      const since = Date.now() - span;
       return { logs: await ask({ since: String(since) }), since };
     },
     retry: false,
@@ -121,7 +139,7 @@ export function NodeLogsTab({ node }: { node: Node }) {
   const shownError = error ?? first.error;
 
   // 따라 보기: 2초마다 가장 새 줄 뒤를 묻는다(앞 물음이 끝나지 않았거나 문서가 숨었으면 건너뛴다). 아직 본 줄이 없으면
-  // 처음 읽기를 다시 한다.
+  // 30초마다 처음 읽기를 다시 한다.
   const latest = useRef({ newest, base: first.dataUpdatedAt, refetch: first.refetch });
   useEffect(() => {
     latest.current = { newest, base: first.dataUpdatedAt, refetch: first.refetch };
@@ -132,6 +150,7 @@ export function NodeLogsTab({ node }: { node: Node }) {
     }
     let live = true;
     let inFlight = false;
+    let lastFirst = Date.now();
     const tick = async () => {
       const now = latest.current;
       if (inFlight || document.hidden) {
@@ -140,7 +159,10 @@ export function NodeLogsTab({ node }: { node: Node }) {
       inFlight = true;
       try {
         if (!now.newest) {
-          await now.refetch();
+          if (Date.now() - lastFirst >= EMPTY_FOLLOW_MS) {
+            lastFirst = Date.now();
+            await now.refetch();
+          }
           return;
         }
         const r = await ask({ after_cursor: now.newest });
@@ -197,6 +219,19 @@ export function NodeLogsTab({ node }: { node: Node }) {
   function pick(change: () => void) {
     setError(null);
     change();
+  }
+
+  /** 원인 찾기에서 온 시각을 놓고 지금 로그로 */
+  function toNow() {
+    setAround(null);
+    setParams(
+      (p) => {
+        p.delete("until");
+        p.delete("source");
+        return p;
+      },
+      { replace: true },
+    );
   }
 
   function refresh() {
@@ -290,7 +325,14 @@ export function NodeLogsTab({ node }: { node: Node }) {
           />
         </form>
         <label className="flex items-center gap-2 text-sm whitespace-nowrap">
-          <Switch checked={follow} onCheckedChange={setFollow} />
+          <Switch
+            checked={follow}
+            onCheckedChange={(on) => {
+              // 따라 보기는 지금 로그 뒤를 잇는다.
+              if (on && around !== null) toNow();
+              setFollow(on);
+            }}
+          />
           {t("nodeLogsUi.follow")}
         </label>
         <Button variant="outline" size="sm" disabled={busy || first.isFetching} onClick={refresh}>
@@ -299,6 +341,14 @@ export function NodeLogsTab({ node }: { node: Node }) {
         </Button>
         <p className="text-xs text-muted-foreground">{t("nodeLogsUi.masked")}</p>
       </div>
+      {around !== null && (
+        <p className="flex flex-wrap items-center gap-2 text-sm">
+          {t("nodeLogsUi.around", { at: formatStamp(new Date(around)) })}
+          <Button variant="link" size="sm" className="h-auto p-0" onClick={toNow}>
+            {t("nodeLogsUi.toNow")}
+          </Button>
+        </p>
+      )}
       {shownError !== null && (
         <p role="alert" className="text-sm text-destructive">
           {errorMessage(t, shownError)}

@@ -48,6 +48,8 @@
     "empty": "No logs at this level or above in this time.",
     "lines": "Log lines",
     "truncated": "cut at 8 KiB",
+    "around": "Showing logs around {{at}}.",
+    "toNow": "Show latest",
     "copy": "Copy text"
   }
 }

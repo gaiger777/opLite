@@ -164,16 +164,18 @@ fn parse_units(out: &str) -> Vec<String> {
 
 /// journalctl 인자(셸 없이 그대로 넘긴다)
 pub fn journal_args(query: &NodeLogQuery, units: &[String]) -> Vec<String> {
-    let mut args: Vec<String> = vec![
-        "--no-pager".into(),
-        "-o".into(),
-        "json".into(),
-        // 4 KiB가 넘는 칸도 싣는다(자르기는 받은 뒤 8 KiB로).
-        "--all".into(),
+    let searching = query.search.as_deref().is_some_and(|s| !s.is_empty());
+    let mut args: Vec<String> = vec!["--no-pager".into(), "-o".into(), "json".into()];
+    // 4 KiB가 넘는 칸도 싣는다(자르기는 받은 뒤 8 KiB로). 찾기는 5000줄을 훑으므로 싣지 않는다 — journalctl이 4 KiB가 넘는
+    // 칸을 null로 보내 한 번 읽는 크기가 줄 수 × 4 KiB 남짓으로 묶인다(긴 줄은 찾기에서 빠진다).
+    if !searching {
+        args.push("--all".into());
+    }
+    args.extend([
         FIELDS.into(),
         "-p".into(),
         query.level.max_priority().to_string(),
-    ];
+    ]);
     match query.source {
         // `-k`는 이번 부팅만이라 지난 부팅의 커널 줄(멈춤 직전)을 보려고 전송 방식으로 고른다.
         NodeLogSource::Kernel => args.push("_TRANSPORT=kernel".into()),
@@ -363,7 +365,10 @@ mod tests {
         );
         // 찾기가 있으면 더 많이 훑는다.
         q.search = Some("fail".into());
-        assert!(journal_args(&q, &units).join(" ").ends_with("-n 5000"));
+        let args = journal_args(&q, &units).join(" ");
+        assert!(args.ends_with("-n 5000"));
+        // 찾기 훑기는 4 KiB가 넘는 칸을 싣지 않는다(한 번 읽는 크기 묶기).
+        assert!(!args.contains("--all"));
         // 커널은 전송 방식(지난 부팅도), 유닛 없음
         let k = journal_args(&query(NodeLogSource::Kernel), &[]);
         assert!(k.contains(&"_TRANSPORT=kernel".to_string()), "{k:?}");

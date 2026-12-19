@@ -4,6 +4,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 
+import { FOLLOW_MS } from "@/nodeLogs/NodeLogsTab";
 import { NodeDetailPage } from "@/nodes/NodeDetailPage";
 import { expectNoAxeViolations } from "@/test/axe";
 import { NODE } from "@/test/fixtures";
@@ -96,6 +97,40 @@ it("says when there are no lines and searches by plain text", async () => {
   ).toBeInTheDocument();
   await user.type(screen.getByRole("searchbox", { name: "Search" }), "disk full{Enter}");
   await waitFor(() => expect(asked.at(-1)!.get("search")).toBe("disk full"));
+});
+
+it("does not read again every tick while following with no lines yet", async () => {
+  mockLists({ node: [NODE], vm: [] });
+  const asked = mockLogs(() => ({ lines: [], more: false }));
+  const user = userEvent.setup();
+  renderPage(<NodeDetailPage />, at);
+  await screen.findByText("No logs at this level or above in this time.");
+  await user.click(screen.getByRole("switch", { name: "Follow" }));
+  // 처음 읽기는 감사에 적힌다 — 2초 틱마다 다시 묻지 않는다(30초마다).
+  await new Promise((r) => setTimeout(r, FOLLOW_MS + 500));
+  expect(asked).toHaveLength(1);
+});
+
+it("opens a diagnose timeline link at its source and time, then goes back to now", async () => {
+  mockLists({ node: [NODE], vm: [] });
+  const asked = mockLogs(() => ({ lines: LINES, cursor: "c1", more: false }));
+  const user = userEvent.setup();
+  const when = Date.UTC(2026, 11, 19, 3, 0, 2);
+  renderPage(<NodeDetailPage />, {
+    ...at,
+    url: `/nodes/node-a?tab=logs&source=kernel&until=${when}`,
+  });
+  await screen.findByRole("list", { name: "Log lines" });
+  // 그 출처의 그 시각 무렵: 1시간 앞부터 1분 뒤까지
+  expect(asked[0]!.get("source")).toBe("kernel");
+  expect(Number(asked[0]!.get("until"))).toBe(when + 60_000);
+  expect(Number(asked[0]!.get("since"))).toBe(when - 3_600_000);
+  expect(screen.getByRole("radio", { name: "Kernel" })).toHaveAttribute("data-state", "on");
+  expect(screen.getByText(/Showing logs around/)).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Show latest" }));
+  await waitFor(() => expect(asked.at(-1)!.has("until")).toBe(false));
+  expect(asked.at(-1)!.get("source")).toBe("kernel");
+  expect(screen.queryByText(/Showing logs around/)).not.toBeInTheDocument();
 });
 
 it("shows earlier lines and follows new ones after the newest cursor", async () => {
