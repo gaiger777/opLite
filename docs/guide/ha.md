@@ -380,8 +380,15 @@ sudo modprobe -r softdog                                        # 끝나면
 losses }`가 생기고, 창 하나 동안 끊김이 없어 문턱 아래로 내려가면 지운다. 경보 조건 `node_unstable`(리더 평가)과 기본 안전 규칙
 `default-node-unstable`(warning)이 있다.
 
+웹에서는 **설정 → 고가용성**의 "불안정 노드 판단" 줄에서 시간(분, 1~1440)·끊긴 횟수(2~20)·미리 옮기기를 바꾼다(저장하지
+않았으면 "10분에 3번"과 기본값 배지). 바꾸려면 설정 쓰기 권한(admin)이 있어야 한다.
+
 ```bash
-# 문턱·창·미리 옮기기(기본: 3번, 600초, 끔 — 기본값은 저장하지 않는다)
+# 문턱·창·미리 옮기기(기본: 3번, 600초, 끔 — 기본값은 저장하지 않는다). 준 칸만 바꾸고 나머지는 지금 값
+orbivisorctl settings set ha_flap.count=5 ha_flap.window_secs=1800 ha_flap.premigrate=true
+orbivisorctl settings get | grep ha_flap   # 저장된 값(기본이면 줄이 없다)
+
+# API로는 통째로 바꾼다(빠진 칸은 기본값)
 curl -X PATCH .../api/v1/settings -H 'If-Match: 12' \
   -d '{"ha_flap": {"count": 3, "window_secs": 600, "premigrate": true}}'
 ```

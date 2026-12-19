@@ -74,7 +74,19 @@
         "migrate": "미리 옮기기"
       },
       "concurrency": "복구 때 한 노드에서 동시에 켤 VM",
-      "concurrencyShort": "많으면 빠르지만 부하가 급증합니다(1~32)."
+      "concurrencyShort": "많으면 빠르지만 부하가 급증합니다(1~32).",
+      "flap": "불안정 노드 판단",
+      "flapShort": "노드 연결이 짧은 사이에 여러 번 끊기면 불안정으로 보고 경보를 냅니다.",
+      "flapValue": "{{minutes}}분에 {{count}}번",
+      "flapValueMove": "{{minutes}}분에 {{count}}번 · HA VM 미리 옮김",
+      "flapHint": "이 시간 안에 연결이 이만큼 끊기면 불안정입니다. 기본 10분에 3번.",
+      "flapMinutes": "시간(분, 1~1440)",
+      "flapCount": "끊긴 횟수(2~20)",
+      "flapPremigrate": "불안정 노드의 켜진 HA VM을 다른 노드로 미리 옮기기",
+      "flapErrors": {
+        "minutes": "1~1440분.",
+        "count": "2~20."
+      }
     },
     "voters": {
       "title": "클러스터 정족수",

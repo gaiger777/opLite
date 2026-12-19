@@ -31,6 +31,7 @@ export const ROW_CHAPTER: Record<string, string> = {
   haReserve: "/settings/ha",
   shutdown: "/settings/ha",
   haConcurrency: "/settings/ha",
+  haFlap: "/settings/ha",
   voters: "/settings/ha",
   overcommit: "/settings/resources",
   ocCpu: "/settings/resources",
@@ -84,6 +85,12 @@ function useEntries(): Entry[] {
       name: t("settingsUi.ha.concurrency"),
       description: t("settingsUi.ha.concurrencyShort"),
       keywords: `${t("settings.ha.title")} HA concurrency`,
+    },
+    {
+      id: "haFlap",
+      name: t("settingsUi.ha.flap"),
+      description: t("settingsUi.ha.flapShort"),
+      keywords: "HA flap unstable lease",
     },
     {
       id: "voters",

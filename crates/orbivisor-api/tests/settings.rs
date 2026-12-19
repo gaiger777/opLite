@@ -3,7 +3,7 @@
 mod common;
 
 use common::Env;
-use orbivisor_types::node::{FAST_HA, NodeSpec, PLACEMENT};
+use orbivisor_types::node::{FAST_HA, HA_FLAP, NodeSpec, PLACEMENT};
 use orbivisor_types::resource::Resource;
 use orbivisor_types::settings::{
     Channel, HaReserve, PlacementMode, PlacementPolicy, PlacementSettings, SETTINGS_NAME,
@@ -408,6 +408,80 @@ async fn ha_reserve_and_start_concurrency_are_checked_and_wait_for_the_feature()
         );
     }
     assert_eq!(stored().ha_reserve, None);
+}
+
+/// 플랩 감지(계획 117): 끊김 2~20번·창 60~86400초 밖은 400, 기본값은 적지 않고, 운영자는 바꾸지 못하며, `ha-flap`을
+/// 모르는 노드가 있으면 409다.
+#[tokio::test]
+async fn ha_flap_is_checked_and_admin_only() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    for bad in [
+        json!({ "ha_flap": { "count": 1 } }),
+        json!({ "ha_flap": { "count": 21 } }),
+        json!({ "ha_flap": { "window_secs": 59 } }),
+        json!({ "ha_flap": { "window_secs": 86_401 } }),
+    ] {
+        let got = admin.patch("/settings", bad.clone(), None).await;
+        assert_error(&got, StatusCode::BAD_REQUEST, "invalid_request");
+    }
+    let stored = || {
+        env.cluster
+            .get_by_name::<SettingsSpec>(SETTINGS_NAME)
+            .unwrap()
+            .unwrap()
+            .spec
+    };
+    let (status, got) = admin
+        .patch(
+            "/settings",
+            json!({ "ha_flap": { "count": 5, "window_secs": 1800, "premigrate": true } }),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    assert_eq!(
+        got["spec"]["ha_flap"],
+        json!({ "count": 5, "window_secs": 1800, "premigrate": true })
+    );
+    assert_eq!(stored().ha_flap().count, 5);
+    // 기본값(3번, 600초, 끔)은 필드를 뺀다.
+    let (status, got) = admin
+        .patch(
+            "/settings",
+            json!({ "ha_flap": { "count": 3, "window_secs": 600, "premigrate": false } }),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    assert!(got["spec"].get("ha_flap").is_none(), "{got}");
+    assert_eq!(stored().ha_flap, None);
+
+    let operator = env.user("op", "operator").await;
+    assert_error(
+        &operator
+            .patch("/settings", json!({ "ha_flap": { "count": 5 } }), None)
+            .await,
+        StatusCode::FORBIDDEN,
+        "forbidden",
+    );
+
+    let mut status = env
+        .cluster
+        .get::<NodeSpec>(env.node)
+        .unwrap()
+        .unwrap()
+        .status;
+    status.features.retain(|f| f != HA_FLAP);
+    env.cluster
+        .update_status::<NodeSpec>(env.node, &status)
+        .await
+        .unwrap();
+    let got = admin
+        .patch("/settings", json!({ "ha_flap": { "count": 5 } }), None)
+        .await;
+    assert_error(&got, StatusCode::CONFLICT, "cluster_upgrading");
+    assert_eq!(stored().ha_flap, None);
 }
 
 /// 최적 배치: 준 값만 바꾸고, 모두 기본이면 적지 않으며, 문턱은 1~50이고, `placement`를 모르는 노드가 있으면 409, admin만

@@ -74,7 +74,19 @@
         "migrate": "Move first"
       },
       "concurrency": "VMs started at once per node during recovery",
-      "concurrencyShort": "More is faster but causes a load spike (1–32)."
+      "concurrencyShort": "More is faster but causes a load spike (1–32).",
+      "flap": "Unstable node detection",
+      "flapShort": "Marks a node unstable and raises an alert when its connection drops several times in a short time.",
+      "flapValue": "{{count}} times in {{minutes}} min",
+      "flapValueMove": "{{count}} times in {{minutes}} min · moves HA VMs early",
+      "flapHint": "A node is unstable when its connection drops this many times within this time. Default 3 times in 10 min.",
+      "flapMinutes": "Time (minutes, 1–1440)",
+      "flapCount": "Drops (2–20)",
+      "flapPremigrate": "Live-migrate running HA VMs off an unstable node early",
+      "flapErrors": {
+        "minutes": "From 1 to 1440 minutes.",
+        "count": "From 2 to 20."
+      }
     },
     "voters": {
       "title": "Cluster quorum",
