@@ -51,7 +51,7 @@ fn time_props() -> [(&'static str, Value); 3] {
         ),
         (
             "until",
-            json!({ "type": "string", "description": "End of the window, RFC 3339. Needs since; defaults to now." }),
+            json!({ "type": "string", "description": "End of the window, RFC 3339; defaults to now. Without since the window ends here." }),
         ),
     ]
 }
