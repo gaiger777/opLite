@@ -23,6 +23,11 @@ const INVISIBLE =
 
 const CITATION = /\[(e\d{1,6})\]/g;
 
+/** 답은 평문으로 그리므로, 모델이 말을 어기고 쓴 마크다운 표시(굵게 `**`·머리 `#`·백틱)는 지운다. */
+function dropMarks(text: string): string {
+  return text.replace(/^([ \t]*)#{1,6}[ \t]+/gm, "$1").replace(/\*\*|`/g, "");
+}
+
 /**
  * 근거의 이름을 이 화면의 언어로: 아는 `code`면 번역(값은 `params` — 객체 종류·정렬은 낱말로), 모르는 `code`·옛 서버(`code`
  * 없음)·값이 모자라면 서버의 영어 이름(`label`) 그대로.
@@ -101,7 +106,7 @@ export function AnswerText({
   evidence: ReadonlyMap<string, AiEvidence>;
   onNavigate?(): void;
 }) {
-  const clean = cleanText(text);
+  const clean = dropMarks(cleanText(text));
   const parts: React.ReactNode[] = [];
   let at = 0;
   for (const match of clean.matchAll(CITATION)) {
