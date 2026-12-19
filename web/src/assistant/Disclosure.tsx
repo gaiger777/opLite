@@ -30,7 +30,8 @@ export function disclosureMark(d: AiDisclosure): string {
     d.redaction,
     d.retention_days,
     d.admin_transcripts,
-    d.tools.map((tool) => tool.group),
+    // 묶음이 보내는 자료 글이 바뀌어도 다시 묻는다(계획 138-4 보안 검토)
+    d.tools.map((tool) => [tool.group, tool.sends]),
     d.notice ?? "",
     (d.mcp_servers ?? []).map((m) => [m.name, m.host, m.tools]),
   ]);

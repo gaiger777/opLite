@@ -566,3 +566,33 @@ async fn endpoints_wait_for_every_node() {
     );
     assert_eq!(stored(&env), None);
 }
+
+/// 계획 138-4: 로그 묶음(`logs`)은 기본으로 꺼져 있고, 옛 노드가 새 값을 풀지 못하므로 모든 노드가 `ai-log-tools`를 알릴 때만 켠다.
+#[tokio::test]
+async fn the_logs_group_is_off_by_default_and_waits_for_every_node() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    let (status, body) = admin.put("/ai/settings", json!({}), None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let tools: Vec<&str> = body["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert!(
+        !tools.contains(&"logs") && !tools.contains(&"audit"),
+        "{tools:?}"
+    );
+    env.without_feature(orbivisor_types::node::AI_LOG_TOOLS)
+        .await;
+    let (status, body) = admin
+        .put(
+            "/ai/settings",
+            json!({ "tools": ["inventory", "logs"] }),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "cluster_upgrading");
+}

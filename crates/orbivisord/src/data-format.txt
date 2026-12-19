@@ -445,3 +445,5 @@
 1 835ca02070b5e31ba3212d8cf06018372b3a19b9d6789a549f849a7b84c69320
 # 계획 138-3: 원인 찾기 응답 형식(Diagnosis·DiagnoseCheck·TimelineEntry 등 — API 응답만, 저장하는 칸·노드 사이 RPC·기능 상수 없음) — 같은 번호
 1 e10a54dafc7715d5540ba84efe366a3e2864df762426d280c2bcb7fa75a66047
+# 계획 138-4: 도구 묶음 AiToolGroup::Logs(기본 묶음에서 빠짐 — 설정 tools에 넣으려면 기능 ai-log-tools를 모든 노드가 알려야 함), 기능 상수 ai-log-tools → 같은 번호
+1 9583d98cd10f6537e65561ef77ecc8653cbe315d794374f1a1cbd1815186c657

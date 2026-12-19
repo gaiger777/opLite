@@ -411,7 +411,7 @@ fn all() -> Vec<ToolDef> {
         },
         ToolDef {
             name: "diagnose",
-            group: Tasks,
+            group: Logs,
             description: "Start here when something failed or broke: a VM that will not start or stopped, a failed \
                 migration or backup, a node that went offline, an alert. Runs the same diagnosis as the \
                 Diagnose page for one VM, node, task or alert: the symptom, an ordered list of checks with their \
@@ -445,7 +445,7 @@ fn all() -> Vec<ToolDef> {
         },
         ToolDef {
             name: "read_logs",
-            group: Tasks,
+            group: Logs,
             description: "Read log lines after diagnose when you need more detail, at most 200 lines. \
                 kind=node: the error (or warning) lines of one fixed log source of a node (administrators \
                 only), newest first. kind=vm: the end of the QEMU error output of a VM's current or previous \
@@ -1102,8 +1102,14 @@ mod tests {
     #[test]
     fn groups_filter_the_list() {
         let defaults = definitions(&AiToolGroup::defaults());
-        assert_eq!(defaults.len(), 15);
+        assert_eq!(defaults.len(), 13);
         assert!(defaults.iter().all(|d| d.name != "audit_search"));
+        // 로그 묶음(계획 138-4)은 기본으로 끔
+        assert!(
+            defaults
+                .iter()
+                .all(|d| d.name != "diagnose" && d.name != "read_logs")
+        );
         let some = definitions(&[AiToolGroup::Metrics, AiToolGroup::Inventory]);
         let names: Vec<&str> = some.iter().map(|d| d.name).collect();
         assert_eq!(

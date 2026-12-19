@@ -173,6 +173,26 @@ describe("disclosure", () => {
     expect(dialog).toHaveTextContent("gateway.corp.example");
   });
 
+  // 계획 138-4 보안 검토: 묶음은 그대로여도 그 묶음이 보내는 자료 글이 바뀌면 다시 묻는다
+  it("asks again when what a tool group sends changes", async () => {
+    acknowledge(ADMIN.user, DISCLOSURE);
+    server.use(
+      http.get(apiUrl("/ai/disclosure"), () =>
+        HttpResponse.json({
+          ...DISCLOSURE,
+          tools: DISCLOSURE.tools.map((tool, i) =>
+            i === 0 ? { ...tool, sends: `${tool.sends} and log lines` } : tool,
+          ),
+        }),
+      ),
+    );
+    open(ADMIN, { acked: false });
+    expect(
+      await screen.findByRole("dialog", { name: "What leaves the cluster" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "I understand" })).toBeInTheDocument();
+  });
+
   it("names the external MCP servers and asks again when they change (plan 125-3)", async () => {
     acknowledge(ADMIN.user, DISCLOSURE);
     server.use(

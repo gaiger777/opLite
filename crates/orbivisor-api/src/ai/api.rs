@@ -25,7 +25,7 @@ use orbivisor_types::ai::{
 };
 use orbivisor_types::auth::UserSpec;
 use orbivisor_types::node::{
-    AI_ASSISTANT, AI_MCP_CLIENT, AI_MCP_SERVER, AI_OPENAI_COMPATIBLE, NodeSpec,
+    AI_ASSISTANT, AI_LOG_TOOLS, AI_MCP_CLIENT, AI_MCP_SERVER, AI_OPENAI_COMPATIBLE, NodeSpec,
 };
 use orbivisor_types::resource::{Resource, ResourceSpec};
 use serde::Deserialize;
@@ -218,6 +218,10 @@ pub async fn put_ai_settings(
     // 옛 노드는 `mcp_servers`·`mcp_secrets`를 풀지 못한다(계획 125-3).
     if !req.mcp_servers.is_empty() || !req.mcp_secrets.is_empty() {
         require_feature(&state.cluster, AI_MCP_CLIENT)?;
+    }
+    // 옛 노드는 묶음 `logs`를 풀지 못한다(계획 138-4).
+    if req.tools.contains(&orbivisor_types::ai::AiToolGroup::Logs) {
+        require_feature(&state.cluster, AI_LOG_TOOLS)?;
     }
     let spec = settings_of(&state, req, old.as_ref().map(|s| &s.spec))?;
     match old {

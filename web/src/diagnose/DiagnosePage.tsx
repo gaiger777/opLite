@@ -196,7 +196,7 @@ export function DiagnosePage() {
         actions={
           ready && (
             <>
-              {data && <AiSummary kind={kind} id={id} at={data.at} />}
+              {data && <AiSummary target={data.target} at={data.at} />}
               <Button
                 variant="outline"
                 size="sm"

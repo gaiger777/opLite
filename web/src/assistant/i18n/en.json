@@ -55,6 +55,8 @@
       "hardware": "Hardware",
       "config_history": "Change history",
       "data_protection": "Backup and DR",
+      "diagnose": "Diagnose",
+      "read_logs": "Read logs",
       "propose_change": "Proposal"
     },
     "evidence": {
@@ -239,7 +241,7 @@
       },
       "tasks": {
         "name": "Tasks",
-        "sends": "Tasks: kind, target, requester, times, result and the first line of an error; diagnoses (checks and timeline) and masked log lines (node error lines, VM QEMU log) you may read"
+        "sends": "Tasks: kind, target, requester, times, result and the first line of an error"
       },
       "audit": {
         "name": "Audit log",
@@ -268,6 +270,10 @@
       "proposals": {
         "name": "Change proposals",
         "sends": "Lets the assistant propose changes (a preview card — a person approves). When off it only reads and answers."
+      },
+      "logs": {
+        "name": "Diagnosis & logs",
+        "sends": "Diagnoses (checks and timeline) and log lines with secrets masked: node error lines (administrators) and the QEMU log of VMs you may open the console of"
       }
     },
     "sent": {

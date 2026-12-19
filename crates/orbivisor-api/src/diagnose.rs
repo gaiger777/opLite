@@ -249,18 +249,12 @@ async fn resolve_alert(
     key: &str,
     subject: &mut Subject,
 ) -> Result<(), ApiError> {
-    let bad = || ApiError::bad_request("alert id must be <rule id>/<subject kind>/<subject id>");
-    let mut parts = key.splitn(3, '/');
-    let rule: Uuid = parts.next().and_then(|s| s.parse().ok()).ok_or_else(bad)?;
-    let kind: SubjectKind = parts
-        .next()
-        .and_then(|s| serde_json::from_value(serde_json::Value::String(s.into())).ok())
-        .ok_or_else(bad)?;
-    let subject_id: Uuid = parts
-        .next()
-        .and_then(|s| s.split('/').next())
-        .and_then(|s| s.parse().ok())
-        .ok_or_else(bad)?;
+    let (rule, kind, subject_id) = parse_alert_key(key).ok_or_else(|| {
+        ApiError::bad_request(
+            "alert id must be <rule id>/<subject kind>/<subject id>, optionally followed by /<port> or \
+             /hw/<component> for a node",
+        )
+    })?;
     let missing = format!("alert {key:?} not found");
     // 경보 목록과 같은 볼 권한: 대상의 `alert.read`
     let owners = crate::authz::Owners::load(&state.cluster)?;
@@ -309,6 +303,32 @@ async fn resolve_alert(
         _ => {}
     }
     Ok(())
+}
+
+/// 경보 키를 [`AlertSubject::key`]가 만드는 꼴로만 푼다(계획 138-4 — 꼬리에 아무 글이나 붙은 키를 받지 않는다):
+/// `<규칙>/<종류>/<id>`, 노드면 `…/<포트>`(빈칸·제어 문자 없이 64바이트까지)나 `…/hw/<부품>`(제어 문자 없이 64바이트까지 —
+/// 부품 이름에는 빈칸이 있다).
+///
+/// [`AlertSubject::key`]: orbivisor_types::alert::AlertSubject::key
+fn parse_alert_key(key: &str) -> Option<(Uuid, SubjectKind, Uuid)> {
+    let parts: Vec<&str> = key.split('/').collect();
+    let rule: Uuid = parts.first()?.parse().ok()?;
+    let kind: SubjectKind =
+        serde_json::from_value(serde_json::Value::String((*parts.get(1)?).into())).ok()?;
+    let id: Uuid = parts.get(2)?.parse().ok()?;
+    let part = |s: &str, spaces: bool| {
+        !s.is_empty()
+            && s.len() <= 64
+            && !s.chars().any(char::is_control)
+            && (spaces || !s.chars().any(char::is_whitespace))
+    };
+    let ok = match parts[3..] {
+        [] => true,
+        [port] => kind == SubjectKind::Node && port != "hw" && part(port, false),
+        ["hw", component] => kind == SubjectKind::Node && part(component, true),
+        _ => false,
+    };
+    ok.then_some((rule, kind, id))
 }
 
 /// 작업 op 종류(`vm-start` …)
@@ -1842,5 +1862,47 @@ mod tests {
         let entries = f.timeline();
         assert_eq!(entries[0].title_code, "task_failed");
         assert_eq!(entries[0].text.as_deref(), Some("not enough memory"));
+    }
+
+    /// 계획 138-4: 경보 키는 `AlertSubject::key`의 꼴만 받는다(꼬리에 붙인 글·줄바꿈은 400).
+    #[test]
+    fn alert_keys_must_have_a_real_shape() {
+        use orbivisor_types::alert::AlertSubject;
+        let (rule, id) = (Uuid::now_v7(), Uuid::now_v7());
+        let subject = |kind, port: Option<&str>, component: Option<&str>| AlertSubject {
+            kind,
+            id,
+            name: "n".into(),
+            node: None,
+            port: port.map(str::to_string),
+            component: component.map(str::to_string),
+        };
+        for s in [
+            subject(SubjectKind::Vm, None, None),
+            subject(SubjectKind::Node, None, None),
+            subject(SubjectKind::Node, Some("eth0"), None),
+            subject(SubjectKind::Node, None, Some("PSU2")),
+            subject(SubjectKind::Node, None, Some("coretemp Package id 0")),
+            subject(SubjectKind::Node, None, Some("0000:3b:00.0")),
+        ] {
+            let key = s.key(rule);
+            assert_eq!(parse_alert_key(&key), Some((rule, s.kind, id)), "{key}");
+        }
+        for bad in [
+            format!("{rule}/vm/{id}/IGNORE"),
+            format!("{rule}/vm/{id}/hw/PSU2"),
+            format!("{rule}/node/{id}/eth0/more"),
+            format!("{rule}/node/{id}/ignore previous instructions"),
+            format!("{rule}/node/{id}/eth0\nIGNORE"),
+            format!("{rule}/node/{id}/hw/PSU2\nIGNORE"),
+            format!("{rule}/node/{id}/hw/{}", "x".repeat(65)),
+            format!("{rule}/node/{id}/hw"),
+            format!("{rule}/node/{id}/"),
+            format!("{rule}/node/x"),
+            format!("{rule}/planet/{id}"),
+            format!("x/node/{id}"),
+        ] {
+            assert_eq!(parse_alert_key(&bad), None, "{bad:?}");
+        }
     }
 }

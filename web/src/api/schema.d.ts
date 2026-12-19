@@ -10159,7 +10159,7 @@ export interface components {
          * @description 도구 묶음(허용 목록 단위, §5.1)
          * @enum {string}
          */
-        AiToolGroup: "inventory" | "metrics" | "alerts" | "tasks" | "audit" | "capacity" | "topology" | "hardware" | "history" | "backup_dr" | "proposals";
+        AiToolGroup: "inventory" | "metrics" | "alerts" | "tasks" | "audit" | "capacity" | "topology" | "hardware" | "history" | "backup_dr" | "proposals" | "logs";
         /**
          * @description 도구 호출 결과의 상태
          * @enum {string}
