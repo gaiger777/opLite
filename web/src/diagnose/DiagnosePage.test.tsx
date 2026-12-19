@@ -274,5 +274,13 @@ describe("summarize with the AI assistant", () => {
     expect(staysInCluster({ provider: "openai_compatible", host: "localhost:11434" })).toBe(true);
     // Anthropic은 주소가 루프백이어도(게이트웨이) 바깥으로 본다
     expect(staysInCluster({ provider: "anthropic", host: "localhost:8080" })).toBe(false);
+    // 바깥 MCP 서버가 있으면 도구 인자가 밖으로 간다
+    expect(
+      staysInCluster({
+        provider: "openai_compatible",
+        host: "localhost:11434",
+        mcp_servers: [{ name: "x", host: "mcp.example.com", tools: [] }],
+      }),
+    ).toBe(false);
   });
 });

@@ -173,6 +173,22 @@ describe("disclosure", () => {
     expect(dialog).toHaveTextContent("gateway.corp.example");
   });
 
+  it("says nothing leaves the cluster for a local model on this node", async () => {
+    server.use(
+      http.get(apiUrl("/ai/disclosure"), () =>
+        HttpResponse.json({
+          ...DISCLOSURE,
+          provider: "openai_compatible",
+          host: "127.0.0.1:11434",
+        }),
+      ),
+    );
+    open(ADMIN, { acked: false });
+    const dialog = await screen.findByRole("dialog", { name: "What leaves the cluster" });
+    expect(dialog).toHaveTextContent("to a local model on this node. Nothing leaves the cluster.");
+    expect(dialog).not.toHaveTextContent("provider outside the cluster");
+  });
+
   // 계획 138-4 보안 검토: 묶음은 그대로여도 그 묶음이 보내는 자료 글이 바뀌면 다시 묻는다
   it("asks again when what a tool group sends changes", async () => {
     acknowledge(ADMIN.user, DISCLOSURE);

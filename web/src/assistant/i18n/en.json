@@ -188,6 +188,8 @@
       "title": "What leaves the cluster",
       "description": "What the AI assistant sends out of the cluster to answer.",
       "first": "Read this before the first use. To answer, the AI assistant sends the data below to a provider outside the cluster.",
+      "firstLocal": "Read this before the first use. To answer, the AI assistant sends the data below to a local model on this node. Nothing leaves the cluster.",
+      "descriptionLocal": "What the AI assistant sends to the local model on this node to answer. Nothing leaves the cluster.",
       "accept": "I understand",
       "where": "Where",
       "whereBody": "Your question and the data below go to the {{provider}} API.",

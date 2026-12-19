@@ -9,6 +9,7 @@ import type { AiDisclosure } from "@/assistant/api";
 import { explainError } from "@/assistant/errors";
 import { cleanText } from "@/assistant/text";
 import { Button } from "@/components/ui/button";
+import { staysInCluster } from "@/diagnose/AiSummary";
 import {
   Dialog,
   DialogContent,
@@ -170,7 +171,9 @@ export function DisclosureDialog({
         <DialogHeader>
           <DialogTitle>{t("assistant.disclosure.title")}</DialogTitle>
           <DialogDescription>
-            {t(onAccept ? "assistant.disclosure.first" : "assistant.disclosure.description")}
+            {t(
+              `assistant.disclosure.${onAccept ? "first" : "description"}${staysInCluster(disclosure) ? "Local" : ""}`,
+            )}
           </DialogDescription>
         </DialogHeader>
         <DisclosureBody disclosure={disclosure} />
