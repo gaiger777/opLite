@@ -419,6 +419,26 @@ pub struct PoolReport {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub orbivisor_pool: Option<String>,
+    /// I/O를 받는 가장 적은 사본 수(계획 131-1)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub min_size: Option<u32>,
+    /// CRUSH 규칙 이름(계획 131-1)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub crush_rule: Option<String>,
+    /// 규칙이 고르는 장치 종류(없으면 모든 장치, 계획 131-1)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub device_class: Option<String>,
+    /// 규칙의 장애 영역(`host`·`osd`·`rack`… — 규칙을 못 읽었거나 모르는 모양이면 없음, 계획 131-1)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub failure_domain: Option<String>,
+    /// 이레이저 코딩 풀(계획 131-1)
+    #[serde(skip_serializing_if = "is_false")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub erasure: bool,
 }
 
 /// `GET /ceph`의 응답. 키는 담지 않는다.
@@ -604,6 +624,102 @@ impl CephPoolPolicy {
         }
         Ok(())
     }
+}
+
+/// 풀의 새 자리(계획 131-1): 장치 종류(없으면 모든 OSD)와 장애 영역. 둘 다 새 값이다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct CephPlacement {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub device_class: Option<String>,
+    #[serde(default, skip_serializing_if = "CephFailureDomain::is_host")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub failure_domain: CephFailureDomain,
+}
+
+/// `POST /ceph/pools/{pool}/preview`·`/policy`(계획 131-1): 이미 있는 Ceph 풀의 정책 바꾸기. 준 것만 바꾼다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct CephPoolChangeRequest {
+    /// 새 복제 수(1~3). min_size를 주지 않으면 Ceph 기본 셈(`size - size/2`)으로 함께 맞춘다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub size: Option<u8>,
+    /// 새 min_size(1~size): 사본이 이만큼 있어야 읽고 쓴다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub min_size: Option<u8>,
+    /// 새 자리(장치 종류·장애 영역). 바꾸면 풀의 데이터 거의 모두가 옮겨진다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub placement: Option<CephPlacement>,
+    /// min_size 1(사본 하나만 남아도 쓰기를 받음 — 그 사본을 잃으면 데이터를 잃는다)을 알고 한다.
+    #[serde(default)]
+    pub allow_min_size_one: bool,
+}
+
+/// `ceph-pool-change` Task가 할 일(계획 131-1). API가 확인한 값이다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct CephPoolChange {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub size: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub min_size: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub placement: Option<CephPlacement>,
+}
+
+/// 풀 정책 값(계획 131-1)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct CephPoolSettings {
+    pub size: u32,
+    pub min_size: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub device_class: Option<String>,
+    /// 장애 영역(모르면 없음)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub failure_domain: Option<String>,
+    /// CRUSH 규칙 이름
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub rule: Option<String>,
+}
+
+/// 정책 바꾸기의 미리 보기(계획 131-1). 바이트는 어림이다(쓴 양 기준, Ceph의 압축·가득 참 비율 전).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct CephPoolChangePreview {
+    /// Ceph 풀
+    pub pool: String,
+    /// 이 풀을 쓰는 Orbivisor 스토리지 풀
+    pub storage_pool: String,
+    pub before: CephPoolSettings,
+    pub after: CephPoolSettings,
+    /// 새 자리(장치 종류가 맞는 up·in OSD)의 장애 영역 수
+    pub places: u32,
+    /// 규칙이 바뀌어 풀의 데이터 거의 모두가 다른 OSD로 옮겨진다.
+    pub moves_data: bool,
+    /// 새로 써야 할 바이트(옮김·늘어난 사본)
+    pub written_bytes: u64,
+    /// 줄어든 사본으로 비는 바이트
+    pub freed_bytes: u64,
+    /// 장애 영역 하나를 잃으면 이 풀의 읽기·쓰기가 멈춘다(`size - 1 < min_size`).
+    pub loss_blocks_io: bool,
+    /// 장애 영역 하나를 잃어도 남은 곳에 사본을 다시 채울 자리가 있다(`places > size`).
+    pub refill: bool,
+    /// 경고 코드: `min-size-one`·`loss-blocks-io`·`no-refill`·`osd-domain`·`moves-data`
+    pub warnings: Vec<String>,
 }
 
 /// 이레이저 코딩 `k`(데이터 조각)+`m`(패리티 조각)

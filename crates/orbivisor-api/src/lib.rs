@@ -26,6 +26,7 @@ mod balancer;
 mod bubble;
 mod ceph;
 mod ceph_agent;
+mod ceph_pools;
 pub mod cluster;
 pub mod cluster_upgrades;
 mod console;
@@ -504,6 +505,8 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(ceph::remove_mgr))
         .routes(routes!(ceph::restart_ceph))
         .routes(routes!(ceph::create_ceph_pool))
+        .routes(routes!(ceph_pools::preview_pool_change))
+        .routes(routes!(ceph_pools::change_pool))
         .routes(routes!(ceph::install_client))
         .routes(routes!(r::list_pools, r::create_pool))
         .routes(routes!(r::get_pool, r::patch_pool, r::delete_pool))

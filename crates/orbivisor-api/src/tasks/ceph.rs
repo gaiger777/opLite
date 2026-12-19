@@ -72,6 +72,7 @@ pub(super) async fn perform(ctx: &Ctx, task: &Task) -> Result<(), String> {
         TaskOp::CephMgrRemove => run.remove_mgr().await,
         TaskOp::CephRollingRestart { upgrade } => run.rolling_restart(*upgrade).await,
         TaskOp::CephNodeRestart { daemons, upgrade } => run.node_restart(daemons, *upgrade).await,
+        TaskOp::CephPoolChange { pool, change } => run.change_pool(pool, change).await,
         op => Err(format!("{op:?} is not a Ceph task")),
     }
 }
@@ -574,6 +575,24 @@ impl Run<'_> {
             )),
             Err(e) => Err(e.to_string()),
         }
+    }
+
+    /// `ceph-pool-change`(계획 131-1): 이미 있는 Ceph 풀의 자리·size·min_size를 바꾼다(API가 확인한 값). 재조정은 기다리지 않는다.
+    async fn change_pool(
+        &self,
+        pool: &str,
+        change: &orbivisor_types::ceph::CephPoolChange,
+    ) -> Result<(), String> {
+        self.require_ready()?;
+        self.stage("checking").await;
+        self.host.check_platform().map_err(|e| e.to_string())?;
+        self.stage("changing-pool").await;
+        self.host
+            .change_pool(pool, change)
+            .await
+            .map_err(|e| e.to_string())?;
+        tracing::info!(pool, ?change, "changed the Ceph pool policy");
+        Ok(())
     }
 
     /// mon 노드에 관리 일을 부탁한다(이 노드가 mon이면 직접 — 계획 130).

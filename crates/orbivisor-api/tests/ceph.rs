@@ -905,15 +905,15 @@ async fn the_status_is_read_from_a_monitor_and_cached() {
         .find(|p| p["name"] == "vmpool")
         .unwrap();
     assert_eq!(pool["orbivisor_pool"], "vms");
-    assert_eq!(c.fake.calls().len(), 9);
+    assert_eq!(c.fake.calls().len(), 10);
 
     // 잠깐 둔 것을 돌려준다. `refresh`면 새로 읽는다.
     let (status, _) = viewer.get("/ceph/status").await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(c.fake.calls().len(), 9);
+    assert_eq!(c.fake.calls().len(), 10);
     let (status, _) = viewer.get("/ceph/status?refresh=true").await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(c.fake.calls().len(), 18);
+    assert_eq!(c.fake.calls().len(), 20);
 
     // 지금 읽지 못하면 마지막 보고서를 `stale`로 준다.
     c.fake.reply(
@@ -957,7 +957,7 @@ async fn the_status_is_read_from_a_monitor_and_cached() {
     assert_eq!(c.fake.calls().len(), before);
     let (status, body) = other.get("/ceph/status?refresh=true").await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(c.fake.calls().len(), before + 9);
+    assert_eq!(c.fake.calls().len(), before + 10);
     // 그 뒤 실패하면 잠깐 동안 마지막 보고서를 `stale`로 준다(다시 읽지 않는다).
     c.fake.reply(
         "ceph --connect-timeout 10 osd tree",
@@ -975,7 +975,7 @@ async fn the_status_is_read_from_a_monitor_and_cached() {
         (StatusCode::OK, &json!(true)),
         "{body}"
     );
-    assert_eq!(c.fake.calls().len(), before + 18);
+    assert_eq!(c.fake.calls().len(), before + 20);
 }
 
 /// 클라이언트 꾸러미 설치: 위트니스는 거절한다.
@@ -1511,4 +1511,145 @@ async fn pool_policies_are_checked_against_the_osds() {
         t.spec.op,
         TaskOp::CephPoolCreate { policy: None, .. }
     ));
+}
+
+/// 계획 131-1: 이미 있는 풀의 정책 바꾸기. 미리 보기(읽기)는 바꾸지 않고, 바꾸기는 같은 확인 뒤 mon 노드의 `ceph-pool-change`
+/// Task를 만든다. 남의 풀·자리 모자람·확인 없는 min_size 1은 거절한다.
+#[tokio::test]
+async fn changing_a_pool_policy_previews_and_checks_first() {
+    let c = Ceph::start().await;
+    c.report();
+    c.fake.reply(
+        "ceph --connect-timeout 10 osd crush rule dump",
+        CmdOutput::ok(
+            &include_bytes!("../../orbivisor-driver/src/ceph/fixtures/crush-rule-dump.json")[..],
+        ),
+    );
+    let id = c.create(c.ready()).await;
+    // vmpool(size 3·min 2)을 쓰는 관리 RBD 풀 vms. osd-tree.json의 up·in OSD는 node1(hdd)·node2(ssd) — 자리 둘
+    let vms = Resource::new(
+        "vms",
+        StoragePoolSpec {
+            backend: PoolBackend::Rbd {
+                pool: "vmpool".into(),
+                namespace: None,
+                user: Some("orbivisor".into()),
+                conf: Some(c.host.client_conf().to_string_lossy().into_owned()),
+            },
+            nodes: vec![],
+            shared: true,
+            backups: false,
+            folder: None,
+            backup_lock_days: None,
+            wipe_on_delete: Default::default(),
+        },
+    );
+    c.env.cluster.create(&vms).await.unwrap();
+    let cases = [
+        (
+            "/ceph/pools/.mgr/preview",
+            json!({ "size": 2 }),
+            StatusCode::CONFLICT,
+            "ceph_pool_foreign",
+        ),
+        (
+            "/ceph/pools/nope/preview",
+            json!({ "size": 2 }),
+            StatusCode::NOT_FOUND,
+            "not_found",
+        ),
+        (
+            "/ceph/pools/vmpool/preview",
+            json!({ "min_size": 1 }),
+            StatusCode::CONFLICT,
+            "ceph_min_size_one",
+        ),
+        (
+            "/ceph/pools/vmpool/policy",
+            json!({ "size": 2 }),
+            StatusCode::CONFLICT,
+            "ceph_min_size_one",
+        ),
+    ];
+    for (path, req, code, want) in cases {
+        let (status, body) = c.admin.post(path, req.clone()).await;
+        assert_eq!(status, code, "{path} {req} {body}");
+        assert_eq!(body["code"], want, "{path} {req} {body}");
+    }
+    // ssd OSD는 node2에만 있다: size 3을 ssd로 옮길 수 없다.
+    let (status, body) = c
+        .admin
+        .post(
+            "/ceph/pools/vmpool/preview",
+            json!({ "placement": { "device_class": "ssd" } }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(
+        message(&body),
+        "size 3 needs OSDs on at least 3 hosts (now 1)"
+    );
+    // min_size만 바꾸면 이미 자리가 모자란 풀(size 3, 호스트 둘)도 된다.
+    let (status, body) = c
+        .admin
+        .post("/ceph/pools/vmpool/preview", json!({ "min_size": 3 }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["after"]["min_size"], 3);
+
+    let (status, body) = c
+        .admin
+        .post(
+            "/ceph/pools/vmpool/preview",
+            json!({ "size": 2, "min_size": 2 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["storage_pool"], "vms");
+    assert_eq!(body["before"]["rule"], "replicated_rule");
+    assert_eq!(body["before"]["failure_domain"], "host");
+    assert_eq!(body["after"]["size"], 2);
+    assert_eq!(body["loss_blocks_io"], true);
+    assert_eq!(body["warnings"], json!(["loss-blocks-io", "no-refill"]));
+    // 미리 보기는 Task를 만들지 않는다.
+    assert!(c.env.cluster.list::<TaskSpec>().unwrap().1.is_empty());
+
+    let (status, body) = c
+        .admin
+        .post(
+            "/ceph/pools/vmpool/policy",
+            json!({ "size": 2, "allow_min_size_one": true }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let t = task(&c.env.cluster, &body);
+    assert_eq!(t.spec.target, id);
+    assert_eq!(t.spec.node, c.env.node);
+    assert_eq!(
+        t.spec.op,
+        TaskOp::CephPoolChange {
+            pool: "vmpool".into(),
+            change: orbivisor_types::ceph::CephPoolChange {
+                size: Some(2),
+                min_size: Some(1),
+                placement: None,
+            },
+        }
+    );
+    assert_eq!(
+        c.audit_detail("POST /ceph/pools/{pool}/policy")
+            .await
+            .as_deref(),
+        Some("ceph pool policy vmpool size 2 min_size 1")
+    );
+    // 같은 풀의 바꾸기가 끝나지 않았으면 409 `ceph_busy`
+    let (status, body) = c
+        .admin
+        .post(
+            "/ceph/pools/vmpool/policy",
+            json!({ "size": 2, "min_size": 2 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "ceph_busy", "{body}");
 }

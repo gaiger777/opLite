@@ -379,7 +379,7 @@ it("shows the health, daemons, OSDs, placement groups and pools", async () => {
     "/storage-pools",
   );
   expect(within(pools).getByText("vmpool").closest("tr")).toHaveTextContent(
-    "vmpoolvms21 GiB (3.8%)25 GiB",
+    "vmpoolvms21Node1 GiB (3.8%)25 GiB",
   );
   // 뷰어는 바꾸지 못한다.
   expect(screen.queryByRole("button", { name: "Add monitor" })).not.toBeInTheDocument();
@@ -594,4 +594,79 @@ it("restarts the daemons one node at a time from the title row and can upgrade f
   await user.click(within(dialog).getByRole("checkbox", { name: /Also upgrade the packages/ }));
   await user.click(within(dialog).getByRole("button", { name: "Upgrade and restart" }));
   await waitFor(() => expect(sent).toEqual([{ upgrade: true }]));
+});
+
+it("changes a pool policy after a preview and the typed name, and blocks foreign pools", async () => {
+  mockLists({ node: [NODE] });
+  ceph(CEPH, CEPH_STATUS);
+  const previews: unknown[] = [];
+  const sent: unknown[] = [];
+  server.use(
+    http.post(apiUrl("/ceph/pools/:pool/preview"), async ({ request }) => {
+      const body = (await request.json()) as { size?: number; allow_min_size_one?: boolean };
+      previews.push(body);
+      if (body.size === 3) {
+        return HttpResponse.json(
+          {
+            code: "bad_request",
+            message: "size 3 needs OSDs on at least 3 hosts (now 2)",
+          },
+          { status: 400 },
+        );
+      }
+      return HttpResponse.json({
+        pool: "vmpool",
+        storage_pool: "vms",
+        before: { size: 2, min_size: 1, failure_domain: "host", rule: "replicated_rule" },
+        after: { size: 2, min_size: 2, failure_domain: "host", rule: "replicated_rule" },
+        places: 2,
+        moves_data: false,
+        written_bytes: 0,
+        freed_bytes: 0,
+        loss_blocks_io: true,
+        refill: false,
+        warnings: ["loss-blocks-io", "no-refill"],
+      });
+    }),
+    http.post(apiUrl("/ceph/pools/:pool/policy"), async ({ request, params }) => {
+      sent.push([params.pool, await request.json()]);
+      return HttpResponse.json(task("t-pc", "ceph-pool-change", "c1"), { status: 202 });
+    }),
+  );
+  renderPage(<CephPage />);
+  const user = userEvent.setup();
+  const table = await screen.findByRole("table", { name: "Pools" });
+  expect(
+    within(table).getByRole("columnheader", { name: "Minimum copies (min_size)" }),
+  ).toBeVisible();
+  // .mgr는 Orbivisor 풀이 아니다.
+  await user.click(within(table).getByRole("button", { name: "Actions for .mgr" }));
+  expect(await screen.findByRole("menuitem", { name: /^Change policy/ })).toHaveAttribute(
+    "aria-disabled",
+    "true",
+  );
+  await user.keyboard("{Escape}");
+  await user.click(within(table).getByRole("button", { name: "Actions for vmpool" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Change policy" }));
+  const dialog = await screen.findByRole("alertdialog", { name: "Change the policy of vmpool" });
+  const confirm = within(dialog).getByRole("button", { name: "Change" });
+  await user.type(within(dialog).getByRole("textbox"), "vmpool");
+  // 아무것도 고르지 않으면 바꿀 수 없다.
+  expect(confirm).toBeDisabled();
+  await user.selectOptions(within(dialog).getByLabelText("Copies (size)"), "3");
+  expect(
+    await within(dialog).findByText("size 3 needs OSDs on at least 3 hosts (now 2)"),
+  ).toBeVisible();
+  expect(confirm).toBeDisabled();
+  await user.selectOptions(within(dialog).getByLabelText("Copies (size)"), "");
+  await user.selectOptions(within(dialog).getByLabelText("Minimum copies (min_size)"), "2");
+  const preview = await within(dialog).findByRole("list", { name: "Preview" });
+  expect(within(preview).getByText("Copies/min_size: 2/1 → 2/2")).toBeVisible();
+  expect(
+    within(preview).getByText("Losing one failure domain stops reads and writes on this pool"),
+  ).toBeVisible();
+  await waitFor(() => expect(confirm).toBeEnabled());
+  await user.click(confirm);
+  await waitFor(() => expect(sent).toEqual([["vmpool", { min_size: 2 }]]));
+  expect(previews).toContainEqual({ min_size: 2 });
 });

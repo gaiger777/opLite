@@ -319,6 +319,12 @@ pub enum TaskOp {
         #[cfg_attr(feature = "openapi", schema(default))]
         upgrade: bool,
     },
+    /// Ceph 풀 `pool`의 정책을 바꾼다(계획 131-1, mon 노드에서 돈다): 자리(CRUSH 규칙)·size·min_size. 대상은 `Ceph` 리소스다.
+    /// 기능 `ceph-pool-change`.
+    CephPoolChange {
+        pool: String,
+        change: crate::ceph::CephPoolChange,
+    },
     /// 템플릿(대상 VM)을 보통 VM으로 되돌린다(계획 58): 디스크마다 기반 스냅샷을 풀고 마지막에 `template: false`를
     /// 쓴다. VM의 노드에서 돈다.
     VmUntemplate,
@@ -591,7 +597,13 @@ impl TaskOp {
                 | TaskOp::CephMgrRemove
                 | TaskOp::CephRollingRestart { .. }
                 | TaskOp::CephNodeRestart { .. }
+                | TaskOp::CephPoolChange { .. }
         )
+    }
+
+    /// 풀 정책 바꾸기(계획 131-1, `node::CEPH_POOL_CHANGE`)를 모르는 노드가 풀지 못하는 Task인지
+    pub fn needs_ceph_pool_change(&self) -> bool {
+        matches!(self, TaskOp::CephPoolChange { .. })
     }
 
     /// 유지보수 연동·차례 재시작(계획 130-3, `node::CEPH_MAINTENANCE`)을 모르는 노드가 풀지 못하는 Ceph Task인지
@@ -1793,6 +1805,22 @@ mod tests {
                 },
                 serde_json::json!({ "kind": "ceph-node-restart", "daemons": ["mon", "osd"],
                                     "upgrade": true }),
+            ),
+            (
+                TaskOp::CephPoolChange {
+                    pool: "vms".into(),
+                    change: crate::ceph::CephPoolChange {
+                        size: Some(3),
+                        min_size: Some(2),
+                        placement: Some(crate::ceph::CephPlacement {
+                            device_class: Some("ssd".into()),
+                            failure_domain: crate::ceph::CephFailureDomain::Host,
+                        }),
+                    },
+                },
+                serde_json::json!({ "kind": "ceph-pool-change", "pool": "vms",
+                                    "change": { "size": 3, "min_size": 2,
+                                                "placement": { "device_class": "ssd" } } }),
             ),
         ] {
             assert_eq!(serde_json::to_value(&op).unwrap(), json);

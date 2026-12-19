@@ -504,7 +504,29 @@ Orbivisor 풀 링크, admin의 동작 단추 — 모니터·매니저·OSD·풀�
     `ceph_not_ready`, 데이터 풀 이름을 다른 Orbivisor 풀이 쓰면 **409** `pool_exists`.
   - 웹 풀 카드(Ceph 화면 "풀 만들기")는 방식·장치 종류·장애 영역 칩과 함께 지금 OSD로 센 **쓸 수 있는 용량**(원래 용량 ÷ 복제 수, EC는
     × K/(K+M) — Ceph 가득 참 비율 전)과 **견디는 노드 장애 수**를 보인다. 자리가 모자라면 만들기를 막는다.
-  - 이미 있는 풀의 정책은 바꾸지 않는다(규칙 바꾸기는 데이터를 모두 옮긴다 — `ceph osd pool set POOL crush_rule …`로 손으로).
+  - 이미 있는 풀의 정책은 아래 "정책 바꾸기"(계획 131-1)로 바꾼다.
+- **이미 있는 풀의 정책 바꾸기(계획 131-1).** Orbivisor 스토리지 풀의 Ceph 풀(복제)의 사본 수(size)·최소 사본(min_size)·장치 종류·장애
+  영역을 바꾼다. 노드가 알리는 기능 `ceph-pool-change`가 모든 노드에 있어야 한다(없으면 **409** `cluster_upgrading`).
+
+  ```bash
+  orbivisorctl ceph pool policy vms --size 3 --preview          # 무엇이 일어나는지만 본다
+  orbivisorctl ceph pool policy vms --device-class ssd          # ssd OSD로 옮긴다(장애 영역은 host) — 풀 이름을 쳐서 확인
+  orbivisorctl ceph pool policy lab --size 2 --allow-min-size-one --yes
+  ```
+
+  - 먼저 미리 보기(`POST /api/v1/ceph/pools/{pool}/preview` — 읽기 권한, 바꾸지 않음)가 지금·바뀐 값, 자리 수(장치 종류가 맞는 up·in OSD의
+    장애 영역 수), 데이터 옮김(규칙이 바뀌면 풀의 거의 모든 데이터 — 사본 수만큼 다시 씀, size를 늘리면 늘어난 사본, 줄이면 비는 양 —
+    쓴 양 기준 어림), 장애 영역 하나를 잃을 때 읽기·쓰기가 멈추는지(`size - 1 < min_size`), 다시 채울 자리가 있는지(`자리 수 > size`)를
+    보인다. 웹: Ceph 화면 풀 표의 행 ⋯ "정책 바꾸기"(값을 고르면 미리 보기, 풀 이름을 쳐서 확인). 풀 표에 min_size·장애 영역 칸이 있다.
+  - 바꾸기(`POST /api/v1/ceph/pools/{pool}/policy`, admin)는 같은 확인 뒤 mon 노드의 Task `ceph-pool-change`가 한다: 자리가 바뀌면 규칙
+    (`opl-rep-{종류}-{영역}`, 기본은 Ceph의 `replicated_rule` — 사람이 바꾼 같은 이름의 규칙은 쓰지 않음)을 걸고, size, min_size 차례로 건다
+    (Ceph는 size를 바꿀 때 min_size를 기본 셈으로 다시 맞추므로 min_size는 늘 나중). size만 주면 min_size는 Ceph 기본 셈(`size - size/2` —
+    3이면 2, 2면 1)이다. 재조정은 기다리지 않는다 — 상태 화면의 복구 진행으로 본다.
+  - 거절: Orbivisor 스토리지 풀이 아닌 Ceph 풀 **409** `ceph_pool_foreign`, 이레이저 코딩 풀(데이터 풀, 또는 EC 풀의 자리 바꾸기 — 메타 풀의
+    size·min_size는 바꿀 수 있다) **409** `ceph_pool_erasure`, 바꿀 것이 없음·size 1~3 밖·min_size 1~size 밖·size가 자리 수보다 큼 **400**,
+    그 장치 종류의 up OSD 없음 **409** `ceph_not_ready`, 같은 풀의 바꾸기가 돌고 있음 **409** `ceph_busy`. min_size가 새로 1이 되면(size 2의
+    기본 셈 포함) `allow_min_size_one`(CLI `--allow-min-size-one`, 웹 확인 상자)이 있어야 한다(**409** `ceph_min_size_one`) — 사본 하나만
+    남아도 쓰기를 받아 그 사본을 잃으면 데이터를 잃는다.
 - **비밀.** Ceph 키(mon·admin·bootstrap-osd·클라이언트)는 API가 만들어 **Raft에 둔다**(강제 차단 BMC 비밀번호와 같다 — Raft 저장소와 그
   백업에 키가 있다). API 응답·watch에는 나가지 않는다. 노드의 클라이언트 키 `client.orbivisor`는 `profile rbd`(mon·osd·mgr)뿐이고
   admin 키는 mon·mgr 노드에만 둔다. Ceph 설정을 쓰는 것은 admin뿐이고 상태 읽기는 모든 역할이다.
@@ -601,7 +623,7 @@ Orbivisor 풀 링크, admin의 동작 단추 — 모니터·매니저·OSD·풀�
     OSD 용량)과, 사본·조각 수(풀 size, EC는 k+m)가 남은 노드 수보다 커서 다시 만들 자리가 없는 풀을 적는다. 사용률이 85%(Ceph 가득 참
     경고) 이상이거나 그런 풀이 있으면 경고색, 아니면 "다시 맞출 자리가 있습니다"다. 장애 영역 host 기준의 어림이다(장애 영역 osd 풀은
     남은 노드의 OSD로 다시 맞출 수 있다).
-- **넣지 않은 것.** CephFS·RGW, RBD 미러링 DR, 바깥 Ceph 넘겨받기, 키 교체, 랙 장애 영역, 이미 있는 풀의 정책 바꾸기, Orbivisor 풀을 지울 때
+- **넣지 않은 것.** CephFS·RGW, RBD 미러링 DR, 바깥 Ceph 넘겨받기, 키 교체, 랙 장애 영역, 이레이저 코딩 풀의 k+m·자리 바꾸기, Orbivisor 풀을 지울 때
   Ceph 풀 지우기, Ceph 클러스터 지우기. 지금은 `ceph` 명령으로 손으로 한다(mon 노드의 `/etc/ceph`에 admin 키링이 있다).
 
 ## Ceph RBD 풀

@@ -1059,10 +1059,10 @@ impl CephHost {
         self.ceph(&args).await.map(drop)
     }
 
-    /// 상태 보고서. 명령 아홉을 함께 돌리고 `osd perf`(지연, 계획 130-5) 밖의 하나라도 실패하면 실패다. `pools`는 (Orbivisor 풀 이름, Ceph
+    /// 상태 보고서. 명령 열을 함께 돌리고 `osd perf`(지연, 계획 130-5)·`osd crush rule dump`(계획 131-1) 밖의 하나라도 실패하면 실패다. `pools`는 (Orbivisor 풀 이름, Ceph
     /// 풀 이름)이다. `read_at`·`via`는 부르는 쪽이 채운다.
     pub async fn report(&self, pools: &[(String, String)]) -> Result<CephReport, CephError> {
-        let (status, quorum, mgr, tree, osd_df, df, metadata, pool_ls, perf) = tokio::join!(
+        let (status, quorum, mgr, tree, osd_df, df, metadata, pool_ls, perf, rules) = tokio::join!(
             self.ceph_read(&["status"]),
             self.ceph_read(&["quorum_status"]),
             self.ceph_read(&["mgr", "dump"]),
@@ -1072,8 +1072,10 @@ impl CephHost {
             self.ceph_read(&["osd", "metadata"]),
             self.ceph_read(&["osd", "pool", "ls", "detail"]),
             self.ceph_read(&["osd", "perf"]),
+            self.ceph_read(&["osd", "crush", "rule", "dump"]),
         );
         let perf = perf.ok();
+        let rules = rules.ok();
         let input = ReportInput {
             status: &status?,
             quorum_status: &quorum?,
@@ -1084,6 +1086,7 @@ impl CephHost {
             osd_metadata: &metadata?,
             pool_ls: &pool_ls?,
             osd_perf: perf.as_deref(),
+            crush_rules: rules.as_deref(),
         };
         report(&input, pools).map_err(CephError::Command)
     }
@@ -2633,6 +2636,7 @@ mod tests {
                 "osd metadata" => include_bytes!("fixtures/osd-metadata.json"),
                 "osd pool ls detail" => include_bytes!("fixtures/pool-ls-detail.json"),
                 "osd perf" => include_bytes!("fixtures/osd-perf.json"),
+                "osd crush rule dump" => include_bytes!("fixtures/crush-rule-dump.json"),
                 other => panic!("unexpected {other}"),
             };
             Ok(CmdOutput::ok(out))
@@ -2642,7 +2646,7 @@ mod tests {
     #[tokio::test]
     async fn report_runs_the_commands_together() {
         let gate = Arc::new(Gate {
-            barrier: tokio::sync::Barrier::new(9),
+            barrier: tokio::sync::Barrier::new(10),
             calls: Mutex::default(),
         });
         let host = CephHost::new(gate.clone(), CephPaths::default(), CephOptions::default());
@@ -2660,7 +2664,7 @@ mod tests {
         );
         let mut calls = gate.calls.lock().unwrap().clone();
         calls.sort();
-        assert_eq!(calls.len(), 9);
+        assert_eq!(calls.len(), 10);
         assert_eq!(calls[0], "ceph --connect-timeout 10 df --format json");
     }
 
@@ -2681,7 +2685,7 @@ mod tests {
             "ceph osd tree --format json: [errno 110] RADOS timed out (error connecting to the \
              cluster)"
         );
-        assert_eq!(env.calls().len(), 9);
+        assert_eq!(env.calls().len(), 10);
     }
 
     /// 앞 Task가 만들다 멈춘 풀(application이 없거나 이 Orbivisor 풀의 표시가 있음)은 만들지 않고 이어서 한다:

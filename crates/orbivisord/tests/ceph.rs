@@ -209,6 +209,8 @@ fn check_real_outputs(loop_dev: &str) {
     // 계획 130-5: OSD 지연(mgr가 모으기 전이면 비어 있을 수 있어 모양만 본다)
     let osd_perf = ceph_json(&["osd", "perf"]);
     parse_osd_perf(&osd_perf).unwrap();
+    // 계획 131-1: 풀의 규칙(장치 종류·장애 영역)
+    let rules = ceph_json(&["osd", "crush", "rule", "dump"]);
     let input = ReportInput {
         status: &status,
         quorum_status: &quorum,
@@ -219,6 +221,7 @@ fn check_real_outputs(loop_dev: &str) {
         osd_metadata: &metadata,
         pool_ls: &pool_ls,
         osd_perf: Some(&osd_perf),
+        crush_rules: Some(&rules),
     };
     let r = report(&input, &[("vmpool".into(), "vmpool".into())]).unwrap();
     assert_eq!(r.quorum, ["node1"], "{r:?}");
@@ -233,6 +236,9 @@ fn check_real_outputs(loop_dev: &str) {
     let pool = r.pools.iter().find(|p| p.name == "vmpool").unwrap();
     assert_eq!(pool.size, Some(1), "{r:?}");
     assert_eq!(pool.orbivisor_pool.as_deref(), Some("vmpool"), "{r:?}");
+    assert_eq!(pool.min_size, Some(1), "{r:?}");
+    assert_eq!(pool.crush_rule.as_deref(), Some("replicated_rule"), "{r:?}");
+    assert_eq!(pool.failure_domain.as_deref(), Some("host"), "{r:?}");
     assert!(r.usage.total_bytes > 0, "{r:?}");
 
     let mgr = parse_mgr_dump(&ceph_json(&["mgr", "stat"])).unwrap();
@@ -557,6 +563,50 @@ async fn orbivisord_sets_up_ceph_and_runs_a_vm_on_its_pool() {
     assert!(info.contains("\"data_pool\":\"ecpool-data\""), "{info}");
     d.ctl(&["volume", "delete", "ecroot"]).await.unwrap();
     d.ctl(&["pool", "delete", "ecpool"]).await.unwrap();
+
+    // 계획 131-1: 이미 있는 풀 vmpool(size 1, host)을 size 2·장애 영역 osd로 바꾼다(OSD 셋이 한 노드). size 2의 기본
+    // min_size 1은 확인이 있어야 하고, 규칙 opl-rep-any-osd가 걸린다.
+    let (status, body) = refused(
+        &c,
+        "/ceph/pools/vmpool/policy",
+        json!({ "size": 2, "placement": { "failure_domain": "osd" } }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "ceph_min_size_one", "{body}");
+    let out = d
+        .ctl(&[
+            "ceph",
+            "pool",
+            "policy",
+            "vmpool",
+            "--size",
+            "2",
+            "--failure-domain",
+            "osd",
+            "--allow-min-size-one",
+            "--yes",
+        ])
+        .await
+        .unwrap();
+    assert!(out.contains("policy of vmpool changed"), "{out}");
+    let detail = parse_pool_ls(&ceph_json(&["osd", "pool", "ls", "detail"])).unwrap();
+    let vm = detail.iter().find(|p| p.name == "vmpool").unwrap();
+    assert_eq!((vm.size, vm.min_size), (Some(2), Some(1)), "{detail:?}");
+    let rule = String::from_utf8(run(
+        "ceph",
+        &[
+            "--connect-timeout",
+            "10",
+            "osd",
+            "pool",
+            "get",
+            "vmpool",
+            "crush_rule",
+        ],
+    ))
+    .unwrap();
+    assert!(rule.contains("opl-rep-any-osd"), "{rule}");
 
     d.ctl(&["pool", "delete", "vmpool"]).await.unwrap();
     d.stop();

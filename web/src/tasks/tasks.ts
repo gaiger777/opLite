@@ -143,7 +143,10 @@ export function describeTask(
   // OSD 빼기·바꾸기(계획 130-2)의 OSD id
   const osd = op.kind === "ceph-osd-remove" || op.kind === "ceph-osd-replace" ? op.id : undefined;
   // Ceph 풀 만들기, 볼륨 옮기기(계획 121)의 대상 풀
-  const pool = op.kind === "ceph-pool-create" || op.kind === "volume-move" ? op.pool : undefined;
+  const pool =
+    op.kind === "ceph-pool-create" || op.kind === "ceph-pool-change" || op.kind === "volume-move"
+      ? op.pool
+      : undefined;
   const name = op.kind === "ceph-pool-create" ? op.name : undefined;
   const size = op.kind === "ceph-pool-create" ? op.size : undefined;
   // 클러스터 CPU 기준 기록(계획 63): 아키텍처와 앞·새 모델(없으면 "없음")

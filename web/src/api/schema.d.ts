@@ -2156,6 +2156,48 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/ceph/pools/{pool}/policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 이미 있는 Ceph 풀 `pool`(Orbivisor 스토리지 풀)의 정책을 바꾸는 `ceph-pool-change` Task(202, 온라인 mon 노드 가운데 id가
+         *     가장 작은 노드). size 1~3, min_size 1~size, size가 자리 수보다 크면 400. min_size 1이 되면 `allow_min_size_one`이 있어야
+         *     한다(409 `ceph_min_size_one`). 남의 풀 409 `ceph_pool_foreign`, 이레이저 코딩 409 `ceph_pool_erasure`, 같은 풀의 바꾸기가
+         *     돌면 409 `ceph_busy`.
+         */
+        post: operations["change_pool"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ceph/pools/{pool}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 이미 있는 Ceph 풀 `pool`의 정책을 바꾸면 무엇이 일어나는지(바꾸지 않는다): 지금·바뀐 값, 자리 수, 데이터 옮김, 장애 영역 하나를
+         *     잃을 때 I/O 멈춤·다시 채울 자리, 경고. 바꾸기와 같은 확인을 해 거절도 같다.
+         */
+        post: operations["preview_pool_change"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/ceph/restart": {
         parameters: {
             query?: never;
@@ -11908,6 +11950,68 @@ export interface components {
         };
         /** @enum {string} */
         CephPhase: "bootstrapping" | "ready";
+        /** @description 풀의 새 자리(계획 131-1): 장치 종류(없으면 모든 OSD)와 장애 영역. 둘 다 새 값이다. */
+        CephPlacement: {
+            device_class?: string;
+            failure_domain?: components["schemas"]["CephFailureDomain"];
+        };
+        /** @description `ceph-pool-change` Task가 할 일(계획 131-1). API가 확인한 값이다. */
+        CephPoolChange: {
+            /** Format: int32 */
+            min_size?: number;
+            placement?: components["schemas"]["CephPlacement"];
+            /** Format: int32 */
+            size?: number;
+        };
+        /** @description 정책 바꾸기의 미리 보기(계획 131-1). 바이트는 어림이다(쓴 양 기준, Ceph의 압축·가득 참 비율 전). */
+        CephPoolChangePreview: {
+            after: components["schemas"]["CephPoolSettings"];
+            before: components["schemas"]["CephPoolSettings"];
+            /**
+             * Format: int64
+             * @description 줄어든 사본으로 비는 바이트
+             */
+            freed_bytes: number;
+            /** @description 장애 영역 하나를 잃으면 이 풀의 읽기·쓰기가 멈춘다(`size - 1 < min_size`). */
+            loss_blocks_io: boolean;
+            /** @description 규칙이 바뀌어 풀의 데이터 거의 모두가 다른 OSD로 옮겨진다. */
+            moves_data: boolean;
+            /**
+             * Format: int32
+             * @description 새 자리(장치 종류가 맞는 up·in OSD)의 장애 영역 수
+             */
+            places: number;
+            /** @description Ceph 풀 */
+            pool: string;
+            /** @description 장애 영역 하나를 잃어도 남은 곳에 사본을 다시 채울 자리가 있다(`places > size`). */
+            refill: boolean;
+            /** @description 이 풀을 쓰는 Orbivisor 스토리지 풀 */
+            storage_pool: string;
+            /** @description 경고 코드: `min-size-one`·`loss-blocks-io`·`no-refill`·`osd-domain`·`moves-data` */
+            warnings: string[];
+            /**
+             * Format: int64
+             * @description 새로 써야 할 바이트(옮김·늘어난 사본)
+             */
+            written_bytes: number;
+        };
+        /** @description `POST /ceph/pools/{pool}/preview`·`/policy`(계획 131-1): 이미 있는 Ceph 풀의 정책 바꾸기. 준 것만 바꾼다. */
+        CephPoolChangeRequest: {
+            /** @description min_size 1(사본 하나만 남아도 쓰기를 받음 — 그 사본을 잃으면 데이터를 잃는다)을 알고 한다. */
+            allow_min_size_one?: boolean;
+            /**
+             * Format: int32
+             * @description 새 min_size(1~size): 사본이 이만큼 있어야 읽고 쓴다.
+             */
+            min_size?: number;
+            /** @description 새 자리(장치 종류·장애 영역). 바꾸면 풀의 데이터 거의 모두가 옮겨진다. */
+            placement?: components["schemas"]["CephPlacement"];
+            /**
+             * Format: int32
+             * @description 새 복제 수(1~3). min_size를 주지 않으면 Ceph 기본 셈(`size - size/2`)으로 함께 맞춘다.
+             */
+            size?: number;
+        };
         /** @description Ceph 풀의 저장 정책(계획 130-4, vSAN 저장 정책 같은) */
         CephPoolPolicy: {
             /** @description 이 장치 종류(`hdd`·`ssd`·`nvme` — OSD의 CRUSH 장치 종류)의 OSD에만 둔다. 없으면 모든 OSD. */
@@ -11933,6 +12037,18 @@ export interface components {
              * @description 복제 수(1~3). 없으면 min(3, OSD가 있는 호스트 수). 이레이저 코딩이면 메타 풀의 복제 수다(주지 않는다).
              */
             size?: number;
+        };
+        /** @description 풀 정책 값(계획 131-1) */
+        CephPoolSettings: {
+            device_class?: string;
+            /** @description 장애 영역(모르면 없음) */
+            failure_domain?: string;
+            /** Format: int32 */
+            min_size: number;
+            /** @description CRUSH 규칙 이름 */
+            rule?: string;
+            /** Format: int32 */
+            size: number;
         };
         /** @description `ceph status`의 `pgmap`에서 읽은 복구 진행(계획 130-5). 남은 것이 없으면 모두 0이다. */
         CephRecovery: {
@@ -26696,6 +26812,14 @@ export interface components {
             name: string;
         };
         PoolReport: {
+            /** @description CRUSH 규칙 이름(계획 131-1) */
+            crush_rule?: string;
+            /** @description 규칙이 고르는 장치 종류(없으면 모든 장치, 계획 131-1) */
+            device_class?: string;
+            /** @description 이레이저 코딩 풀(계획 131-1) */
+            erasure?: boolean;
+            /** @description 규칙의 장애 영역(`host`·`osd`·`rack`… — 규칙을 못 읽었거나 모르는 모양이면 없음, 계획 131-1) */
+            failure_domain?: string;
             /**
              * Format: int64
              * @default 0
@@ -26706,6 +26830,11 @@ export interface components {
              * @default 0
              */
             max_available_bytes: number;
+            /**
+             * Format: int32
+             * @description I/O를 받는 가장 적은 사본 수(계획 131-1)
+             */
+            min_size?: number;
             /** @default  */
             name: string;
             /** @description 이 Ceph 풀을 쓰는 Orbivisor 스토리지 풀 */
@@ -33957,6 +34086,11 @@ export interface components {
             /** @enum {string} */
             kind: "ceph-node-restart";
             upgrade?: boolean;
+        } | {
+            change: components["schemas"]["CephPoolChange"];
+            /** @enum {string} */
+            kind: "ceph-pool-change";
+            pool: string;
         } | {
             /** @enum {string} */
             kind: "vm-untemplate";
@@ -42046,6 +42180,90 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    change_pool: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Ceph 풀 이름 */
+                pool: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CephPoolChangeRequest"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    preview_pool_change: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Ceph 풀 이름 */
+                pool: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CephPoolChangeRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CephPoolChangePreview"];
                 };
             };
             503: {

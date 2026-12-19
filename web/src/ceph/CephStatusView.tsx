@@ -21,6 +21,7 @@ import {
   type NodeLoss,
 } from "@/ceph/ceph";
 import { DaemonActions, OsdActions } from "@/ceph/lifecycle";
+import { PoolActions } from "@/ceph/poolPolicy";
 import { ListPending } from "@/components/ListPending";
 import { UsageMeter } from "@/components/UsageMeter";
 import { Badge } from "@/components/ui/badge";
@@ -517,8 +518,15 @@ function Report({ report, admin }: { report: Status; admin: boolean }) {
               <TableHead>{t("ceph.pool.cephPool")}</TableHead>
               <TableHead>{t("ceph.pool.storagePool")}</TableHead>
               <TableHead>{t("ceph.pool.size")}</TableHead>
+              <TableHead>{t("ceph.poolChange.minSize")}</TableHead>
+              <TableHead>{t("ceph.policy.domain")}</TableHead>
               <TableHead>{t("ceph.pool.stored")}</TableHead>
               <TableHead>{t("ceph.pool.available")}</TableHead>
+              {admin && (
+                <TableHead>
+                  <span className="sr-only">{t("vms.actions")}</span>
+                </TableHead>
+              )}
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -535,10 +543,30 @@ function Report({ report, admin }: { report: Status; admin: boolean }) {
                   )}
                 </TableCell>
                 <TableCell>{p.size ?? "—"}</TableCell>
+                <TableCell>{p.min_size ?? "—"}</TableCell>
+                <TableCell>
+                  {[
+                    p.failure_domain
+                      ? t(`ceph.policy.domains.${p.failure_domain}`, {
+                          defaultValue: p.failure_domain,
+                        })
+                      : p.erasure
+                        ? t("ceph.poolChange.ec")
+                        : "—",
+                    p.device_class,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </TableCell>
                 <TableCell>
                   {`${formatBytes(p.stored_bytes)} (${(p.percent_used * 100).toFixed(1)}%)`}
                 </TableCell>
                 <TableCell>{formatBytes(p.max_available_bytes)}</TableCell>
+                {admin && (
+                  <TableCell className="text-right">
+                    <PoolActions pool={p} osds={report.osds} />
+                  </TableCell>
+                )}
               </TableRow>
             ))}
           </TableBody>

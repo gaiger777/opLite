@@ -1513,6 +1513,7 @@ pub(crate) mod tests {
                 "audit-chain",
                 "login-policy",
                 "ha-live-enable",
+                "ceph-pool-change",
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1644,6 +1645,7 @@ pub(crate) mod tests {
                 "audit-chain",
                 "login-policy",
                 "ha-live-enable",
+                "ceph-pool-change",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1794,6 +1796,7 @@ pub(crate) mod tests {
                 "audit-chain",
                 "login-policy",
                 "ha-live-enable",
+                "ceph-pool-change",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -2123,6 +2126,7 @@ pub(crate) mod tests {
                     "audit-chain",
                     "login-policy",
                     "ha-live-enable",
+                    "ceph-pool-change",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
                 started_at: Some(process_started_at()),

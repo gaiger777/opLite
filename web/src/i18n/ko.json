@@ -617,7 +617,8 @@
       "volume-move": "볼륨 {{target}}을(를) {{pool}}(으)로 옮기기",
       "vm-batch-create": "{{target}} 외 VM 여러 대 만들기",
       "ceph-rolling-restart": "Ceph 차례로 재시작",
-      "ceph-node-restart": "{{node}}의 Ceph 재시작"
+      "ceph-node-restart": "{{node}}의 Ceph 재시작",
+      "ceph-pool-change": "Ceph 풀 {{pool}} 정책 바꾸기"
     },
     "progress": {
       "copyingDisks": "디스크 복사 {{percent}}% ({{done}}/{{total}} GiB)",
@@ -4265,6 +4266,29 @@
       "noRoom": "풀 {{pools}}: 사본을 다 둘 노드가 모자라 줄어든 채로 남습니다.",
       "full": "{{host}} 노드를 잃으면 다시 맞춘 뒤 사용률이 약 {{pct}}%로 가득 참 경고에 닿습니다.",
       "ok": "노드 하나를 잃어도 다시 맞출 자리가 있습니다({{host}} 노드를 잃으면 사용률 약 {{pct}}%)."
+    },
+    "poolChange": {
+      "action": "정책 바꾸기",
+      "title": "{{pool}} 정책 바꾸기",
+      "text": "사본 수·min_size·장치 종류·장애 영역을 바꿉니다. 값을 고르면 무엇이 일어나는지 먼저 보입니다.",
+      "confirm": "바꾸기",
+      "keep": "그대로({{value}})",
+      "auto": "자동(지금 {{value}})",
+      "minSize": "최소 사본(min_size)",
+      "allowOne": "min_size 1이 되어도 바꿉니다(사본 하나만 남아도 쓰기를 받아 그 사본을 잃으면 데이터를 잃습니다)",
+      "preview": "미리 보기",
+      "sizes": "사본 수/min_size: {{before}} → {{after}}",
+      "moves": "규칙이 바뀌어 풀의 데이터 거의 모두가 다른 OSD로 옮겨집니다(약 {{size}} 쓰기)",
+      "writes": "늘어난 사본 약 {{size}}를 새로 씁니다",
+      "frees": "약 {{size}}가 빕니다",
+      "lossBlocks": "장애 영역 하나를 잃으면 이 풀의 읽기·쓰기가 멈춥니다",
+      "lossServes": "장애 영역 하나를 잃어도 읽기·쓰기는 계속됩니다",
+      "refill": "남은 곳에 사본을 다시 채울 자리가 있습니다(자리 {{places}}개)",
+      "noRefill": "하나를 잃으면 사본을 다시 채울 자리가 없습니다(자리 {{places}}개)",
+      "minOne": "min_size 1: 사본 하나만 남아도 쓰기를 받습니다. 그 사본을 잃으면 데이터를 잃습니다.",
+      "erasure": "이레이저 코딩 풀은 바꿀 수 없습니다",
+      "foreign": "Orbivisor 스토리지 풀이 아닙니다",
+      "ec": "이레이저 코딩"
     }
   },
   "downloads": {

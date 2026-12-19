@@ -617,7 +617,8 @@
       "volume-move": "Move volume {{target}} to {{pool}}",
       "vm-batch-create": "Create VMs from {{target}}",
       "ceph-rolling-restart": "Ceph rolling restart",
-      "ceph-node-restart": "Restart Ceph on {{node}}"
+      "ceph-node-restart": "Restart Ceph on {{node}}",
+      "ceph-pool-change": "Change the policy of Ceph pool {{pool}}"
     },
     "progress": {
       "copyingDisks": "Copying disks {{percent}}% ({{done}}/{{total}} GiB)",
@@ -4265,6 +4266,29 @@
       "noRoom": "pools {{pools}} stay degraded because too few nodes are left for all copies.",
       "full": "losing {{host}} would leave usage at about {{pct}}% after recovery, past the nearfull warning.",
       "ok": "Losing one node leaves room to recover (losing {{host}} leaves usage at about {{pct}}%)."
+    },
+    "poolChange": {
+      "action": "Change policy",
+      "title": "Change the policy of {{pool}}",
+      "text": "Changes the copies, min_size, device class and failure domain. Pick values to see what happens first.",
+      "confirm": "Change",
+      "keep": "Keep ({{value}})",
+      "auto": "Automatic (now {{value}})",
+      "minSize": "Minimum copies (min_size)",
+      "allowOne": "Change even if min_size becomes 1 (writes are accepted on a single copy; losing it loses data)",
+      "preview": "Preview",
+      "sizes": "Copies/min_size: {{before}} → {{after}}",
+      "moves": "The rule changes, so almost all of the pool's data moves to other OSDs (about {{size}} written)",
+      "writes": "Writes about {{size}} of new copies",
+      "frees": "Frees about {{size}}",
+      "lossBlocks": "Losing one failure domain stops reads and writes on this pool",
+      "lossServes": "Reads and writes continue with one failure domain lost",
+      "refill": "There is room to make the copies again ({{places}} places)",
+      "noRefill": "After losing one there is no room to make the copies again ({{places}} places)",
+      "minOne": "min_size 1: writes are accepted on a single copy. Losing it loses data.",
+      "erasure": "Erasure-coded pools cannot change",
+      "foreign": "Not an Orbivisor storage pool",
+      "ec": "Erasure coding"
     }
   },
   "downloads": {

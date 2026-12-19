@@ -998,6 +998,7 @@ pub const FEATURES: &[&str] = &[
     AUDIT_CHAIN,
     LOGIN_POLICY,
     HA_LIVE_ENABLE,
+    CEPH_POOL_CHANGE,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -1291,6 +1292,9 @@ pub const CEPH_MAINTENANCE: &str = "ceph-maintenance";
 /// Ceph 풀 저장 정책(계획 130-4): Task `ceph-pool-create`의 `policy`(이레이저 코딩·장치 종류·장애 영역). 옛 노드는 정책을 버리고
 /// 복제 풀을 만들므로 모든 노드가 알릴 때만 받는다.
 pub const CEPH_POOL_POLICY: &str = "ceph-pool-policy";
+/// 이미 있는 Ceph 풀의 정책 바꾸기(계획 131-1): Task `ceph-pool-change`와 `POST /ceph/pools/{pool}/preview`·`/policy`. 옛 노드는 그
+/// Task를 풀지 못하므로 모든 노드가 알릴 때만 받는다.
+pub const CEPH_POOL_CHANGE: &str = "ceph-pool-change";
 /// 볼륨을 지울 때 남은 데이터 지우기(계획 127-5): 풀 `wipe_on_delete`. 옛 노드는 풀의 새 칸을 풀지 못하므로 `none`이 아닌 값은
 /// 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
 pub const VOLUME_WIPE: &str = "volume-wipe";
