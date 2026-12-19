@@ -24,7 +24,7 @@ export interface RecentRow {
 }
 
 /**
- * 지난 `RECENT_WINDOW_MS`의 사건, 새 것부터:
+ * `since`(기본: 지난 `RECENT_WINDOW_MS`)부터의 사건, 새 것부터:
  * - 작업: 실패(같은 종류·같은 대상의 작업이 뒤에 성공했으면 복구됨), HA 복구·본딩 포트 이상·노드 리스 끊김(끝난 것). 대상이 지워진 실패도 넣는다
  *   ("지금 처리할 것"에서 뺀 것은 여기에만 있다).
  * - 경보: 보낸 알림 기록의 울림(같은 규칙·대상의 풀림이 뒤에 있으면 복구됨)·풀림(울림이 창 밖이면 풀림 한 줄)·사건, 그리고 창
@@ -35,16 +35,18 @@ export function recentRows({
   records,
   active,
   now,
+  since = now - RECENT_WINDOW_MS,
   ruleTitle = (name) => name,
 }: {
   tasks: readonly Task[];
   records: readonly NotificationRecord[];
   active: readonly AlertView[];
   now: number;
+  /** 창의 시작(밀리초). 없으면 지난 24시간 — "마지막 접속 이후"는 그 앞 로그인 때다. */
+  since?: number;
   /** 경보 줄의 규칙 이름(규칙 이름, 지금 울리면 조건 종류) — 화면은 `alertRuleTitle` */
   ruleTitle?: (name: string, condition?: string) => string;
 }): RecentRow[] {
-  const since = now - RECENT_WINDOW_MS;
   const rows: RecentRow[] = [];
 
   const inWindow = tasks.filter((task) => uuidTime(task.id).getTime() >= since);

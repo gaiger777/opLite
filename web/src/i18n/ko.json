@@ -7460,7 +7460,15 @@
       "quiet": "지난 24시간 동안 문제가 없었습니다.",
       "recovered": "→ 복구",
       "more_one": "{{count}}건 더 — 활동에서 보기",
-      "more_other": "{{count}}건 더 — 활동에서 보기"
+      "more_other": "{{count}}건 더 — 활동에서 보기",
+      "titleLogin": "마지막 접속 이후",
+      "quietLogin": "마지막 접속 이후 문제가 없었습니다.",
+      "since": "기간",
+      "sinceOptions": {
+        "24h": "24시간",
+        "login": "접속 이후"
+      },
+      "lastLoginAt": "지난 접속: {{at}}"
     }
   },
   "hardware": {

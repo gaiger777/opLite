@@ -7460,7 +7460,15 @@
       "quiet": "Nothing went wrong in the last 24 hours.",
       "recovered": "→ recovered",
       "more_one": "{{count}} more in Activity",
-      "more_other": "{{count}} more in Activity"
+      "more_other": "{{count}} more in Activity",
+      "titleLogin": "Since last login",
+      "quietLogin": "Nothing went wrong since your last login.",
+      "since": "Period",
+      "sinceOptions": {
+        "24h": "24 hours",
+        "login": "Since login"
+      },
+      "lastLoginAt": "Last login: {{at}}"
     }
   },
   "hardware": {

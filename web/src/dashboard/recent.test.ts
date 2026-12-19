@@ -153,3 +153,29 @@ it("names alert rules with the given title, from the condition when the alert is
   ]);
   expect(seen).toContainEqual(["default-pool-usage", "pool_usage"]);
 });
+
+it("starts the window at the given time (since the login before this one)", () => {
+  const tasks = [
+    task(30 * HOUR, 1, "vm-start", "a", "failed"),
+    task(3 * HOUR, 2, "volume-create", "v1", "failed"),
+    task(50 * HOUR, 3, "vm-stop", "b", "failed"),
+  ];
+  const since = NOW - 40 * HOUR;
+  const rows = recentRows({
+    tasks,
+    records: [rec(35 * HOUR, "firing"), rec(45 * HOUR, "firing", "pool-full")],
+    active: [alert(NOW - 39 * HOUR), alert(NOW - 41 * HOUR, "warning", "disk-full")],
+    now: NOW,
+    since,
+  });
+  expect(rows.map((r) => r.task?.slice(-1) ?? r.title)).toEqual([
+    "2",
+    "1",
+    "node-offline · svc02",
+    "pool-full · local",
+  ]);
+  // 창을 주지 않으면 지난 24시간
+  expect(
+    recentRows({ tasks, records: [], active: [], now: NOW }).map((r) => r.task?.slice(-1)),
+  ).toEqual(["2"]);
+});
