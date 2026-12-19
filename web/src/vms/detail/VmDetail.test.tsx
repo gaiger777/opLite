@@ -114,7 +114,8 @@ describe("old tab addresses", () => {
     const { router } = at(`/vms/web${search}`);
     expect(await screen.findByRole("tab", { name: tab })).toHaveAttribute("aria-selected", "true");
     expect(router.state.location.search).toBe(now);
-    expect(screen.getAllByRole("tab")).toHaveLength(7);
+    // 계획 138-2: admin은 로그 탭도 본다(vm.console)
+    expect(screen.getAllByRole("tab")).toHaveLength(8);
   });
 
   it("opens the raw JSON drawer for ?tab=json and closes back to the overview", async () => {

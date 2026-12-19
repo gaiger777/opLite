@@ -1596,10 +1596,21 @@ async fn rolling_upgrade_from_the_previous_build() {
         ])
         .await
         .unwrap();
-    nodes[1]
-        .ctl(&["alert", "rule", "attach-defaults", "--target", "hook"])
-        .await
-        .unwrap();
+    // 기본 규칙을 그사이 누가(올린 노드의 기본 규칙 손질) 바꾸면 409다 — 설계대로 다시 부르면 남은 것만 더한다.
+    let mut tries = 0;
+    loop {
+        match nodes[1]
+            .ctl(&["alert", "rule", "attach-defaults", "--target", "hook"])
+            .await
+        {
+            Ok(_) => break,
+            Err(e) if tries < 5 && e.to_string().contains("revision_mismatch") => {
+                tries += 1;
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+            Err(e) => panic!("attach-defaults: {e}"),
+        }
+    }
     let rule = nodes[0]
         .ctl_json(&["alert", "rule", "get", "default-node-offline"])
         .await;
