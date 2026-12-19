@@ -218,6 +218,14 @@ it("shows the router, floating IP and load balancer tabs without an SDN network"
   );
 });
 
+it("takes the logo back home", async () => {
+  const wide = wideScreen();
+  shell("/vms/web");
+  await screen.findByRole("navigation", { name: "Main" });
+  expect(screen.getByRole("link", { name: "Orbivisor" })).toHaveAttribute("href", "/");
+  wide.mockRestore();
+});
+
 it("keeps the item of a detail page and names the resource", async () => {
   shell("/vms/web");
   const crumbs = await screen.findByRole("navigation", { name: "Breadcrumb" });

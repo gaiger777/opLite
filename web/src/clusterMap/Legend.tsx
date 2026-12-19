@@ -78,6 +78,12 @@ export function Legend({
       t("dashboard.nodeOffline"),
     ],
   );
+  // 실시간 작업의 옮기기 화살표(HA 복구·검사 대응·최적 배치 — 계획 133)는 레이어와 상관없이 그린다
+  rows.push(
+    [{ background: "var(--warning)" }, k("opRunning")],
+    [{ background: "var(--success)" }, k("opDone")],
+    [{ background: "var(--danger)" }, k("opFailed")],
+  );
   if (layers.includes("storage")) {
     rows.push(
       [{ background: POOL_COLOR.cool }, k("pool")],
