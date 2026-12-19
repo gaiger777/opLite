@@ -28,6 +28,8 @@ pub(crate) struct OpenedDisks {
     pub live_chains: Vec<Option<Vec<RawFd>>>,
     /// tap NIC마다 opld가 연 tap 큐의 fd(계획 98-4)
     pub taps: Vec<Option<RawFd>>,
+    /// 직렬 콘솔 기록 파일의 fd(계획 138-2, virt VM만)
+    pub serial_log: Option<RawFd>,
     fds: Vec<OwnedFd>,
     /// 이 VM만 쓰는 fd(읽고 쓰는 디스크 — 계획 98-6 라벨). 나머지(backing·매체·읽기 전용 디스크)는 여러 VM이 읽는다.
     private: Vec<RawFd>,
@@ -42,7 +44,15 @@ impl OpenedDisks {
             live_chains: &self.live_chains,
             taps: &self.taps,
             secrets: None,
+            serial_log: self.serial_log,
         }
+    }
+
+    /// 직렬 콘솔 기록 파일(계획 138-2)을 자식을 띄울 때까지 쥐고 넘긴다. 이 VM만 쓰는 파일이다(범주 라벨).
+    pub fn keep_serial_log(&mut self, file: File) {
+        let fd = keep(&mut self.fds, file.into());
+        self.private.push(fd);
+        self.serial_log = Some(fd);
     }
 
     /// NIC `nics`의 tap을 연다(`net`이 tap을 만든 뒤 — 계획 98-4). 사용자 NIC와 여는 법이 없는 `net`(시험의 가짜)은

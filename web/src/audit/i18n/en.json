@@ -371,6 +371,11 @@
       "hotplug": "Hot-plug devices into"
     },
     "system": {
+      "vm": {
+        "logs": {
+          "read": "Viewed logs of VM {{key}}"
+        }
+      },
       "alert-rule": {
         "fold": "Removed duplicate alert rule {{key}} — a default rule covers it"
       },

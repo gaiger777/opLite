@@ -36,7 +36,7 @@ use orbivisor_types::node::{
     HA_FLAP, HA_LIVE_ENABLE, HARDENED_VM, HARDWARE_HEALTH, HOST_TRUST, IMAGE_LIBRARY, KERNEL_IPAM,
     LICENSE_KEYS, LIVE_NIC_IP, LOCKDOWN, LOGIN_POLICY, METRICS_STREAM, NETWORK_ZONES, NODE_LOGS,
     OVN_CA, PDU_POWER, POOL_IMPORT_FILES, POWER_METRICS, RECOVERY_CHECK, RULE_BUILDER, SDN_BUILTIN,
-    SHARED_DISKS, SPACES_ONLY, USAGE_ENERGY, VM_BATCH, VOLUME_WIPE,
+    SHARED_DISKS, SPACES_ONLY, USAGE_ENERGY, VM_BATCH, VM_SERIAL_LOG, VOLUME_WIPE,
 };
 use serde_json::Value;
 
@@ -123,6 +123,8 @@ const MIXED_CHECKED: &[&str] = &[
     CEPH_KEY_ROTATION,
     // 계획 138-1: 새 노드에서 옛 노드의 로그를 읽으면 409 `node_too_old`
     NODE_LOGS,
+    // 계획 138-2: 옛 노드에 놓인 VM의 로그 읽기가 409 `node_too_old`
+    VM_SERIAL_LOG,
 ];
 
 /// 저장소 개발 키로 서명한 노드 기준 `opl2` 키(1년)
@@ -460,6 +462,21 @@ async fn post_api(
     (status, resp.json().await.unwrap_or(Value::Null))
 }
 
+/// `d`에 GET(계획 138-2)
+async fn get_api(d: &Daemon, secret: &str, path: &str) -> (reqwest::StatusCode, Value) {
+    let resp = reqwest::Client::builder()
+        .tls_danger_accept_invalid_certs(true)
+        .build()
+        .unwrap()
+        .get(format!("{}/api/v1{path}", d.server()))
+        .bearer_auth(secret)
+        .send()
+        .await
+        .unwrap();
+    let status = resp.status();
+    (status, resp.json().await.unwrap_or(Value::Null))
+}
+
 /// `d`에 PATCH(계획 116 — 설정)
 async fn patch_api(
     d: &Daemon,
@@ -708,6 +725,7 @@ async fn rolling_upgrade_from_the_previous_build() {
     let ceph_crush_is_new = new.contains(&CEPH_CRUSH_TOPOLOGY);
     let ceph_key_is_new = new.contains(&CEPH_KEY_ROTATION);
     let node_logs_is_new = new.contains(&NODE_LOGS);
+    let vm_log_is_new = new.contains(&VM_SERIAL_LOG);
     let kept = snapshot(&nodes[0]).await;
     check_reads_and_writes(&nodes, "old", &kept, &token).await;
 
@@ -1347,6 +1365,26 @@ async fn rolling_upgrade_from_the_previous_build() {
                 .unwrap();
             assert_eq!(resp.status(), reqwest::StatusCode::CONFLICT, "{step}");
             let body: Value = resp.json().await.unwrap();
+            assert_eq!(body["code"], "node_too_old", "{step}: {body}");
+        }
+        if i + 1 < nodes.len() && vm_log_is_new {
+            // 섞인 판: 옛 노드는 `ReadVmLog`를 모르므로 옛 노드에 놓인 VM의 로그 읽기는 409 `node_too_old`다(계획 138-2).
+            let old_node = &nodes[nodes.len() - 1];
+            let (status, node) =
+                get_api(&nodes[i], &token, &format!("/nodes/{}", old_node.name)).await;
+            assert_eq!(status, reqwest::StatusCode::OK, "{step}: {node}");
+            let vm = format!("logs-{step}");
+            let (status, body) = post_api(
+                &nodes[i],
+                &token,
+                "/vms",
+                serde_json::json!({ "name": vm, "spec": {
+                    "cpu": { "cores": 1 }, "memory_mib": 128, "node": node["id"] } }),
+            )
+            .await;
+            assert_eq!(status, reqwest::StatusCode::CREATED, "{step}: {body}");
+            let (status, body) = get_api(&nodes[i], &token, &format!("/vms/{vm}/logs")).await;
+            assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");
             assert_eq!(body["code"], "node_too_old", "{step}: {body}");
         }
         if i + 1 < nodes.len() && ceph_key_is_new {

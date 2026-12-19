@@ -555,6 +555,23 @@ impl Peer for PeerService {
         Ok(Response::new(report))
     }
 
+    async fn read_vm_log(
+        &self,
+        req: Request<orbivisor_types::vm_log::VmLogQuery>,
+    ) -> Result<Response<orbivisor_types::vm_log::VmLogTail>, Status> {
+        self.authorize(&req)?;
+        let hv = self
+            .hv
+            .clone()
+            .ok_or_else(|| Status::unimplemented("this node does not run VMs"))?;
+        let q = req.into_inner();
+        let tail = self
+            .offload(async move { hv.read_log(q.vm, q.kind, q.tail_bytes).await })
+            .await?
+            .map_err(|e| Status::internal(e.to_string()))?;
+        Ok(Response::new(tail))
+    }
+
     async fn read_alerts(
         &self,
         req: Request<AlertsQuery>,

@@ -109,4 +109,5 @@ pub mod vm_batch;
 pub mod vm_check;
 pub mod vm_export;
 pub mod vm_import;
+pub mod vm_log;
 pub mod vmware;

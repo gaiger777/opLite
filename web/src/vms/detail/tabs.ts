@@ -1,4 +1,4 @@
-// VM 상세의 탭(계획 85-2 틀 T2): 개요 → 모니터 → 구성 → 기록 → 권한, 일곱 개. 옛 `?tab=` 값은 새 탭으로 넘긴다 — 저장해 둔
+// VM 상세의 탭(계획 85-2 틀 T2): 개요 → 모니터 → 구성 → 기록 → 권한, 여덟 개(계획 138-2 로그 — 게스트 다음). 옛 `?tab=` 값은 새 탭으로 넘긴다 — 저장해 둔
 // 링크·작업 알림의 주소가 그대로 열린다.
 
 export const VM_TABS = [
@@ -7,6 +7,7 @@ export const VM_TABS = [
   "hardware",
   "recovery",
   "guest",
+  "logs",
   "history",
   "permissions",
 ] as const;
@@ -19,6 +20,7 @@ export const REMOTE_VM_TABS: readonly VmTab[] = [
   "hardware",
   "recovery",
   "guest",
+  "logs",
   "history",
 ];
 

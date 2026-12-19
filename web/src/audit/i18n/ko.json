@@ -371,6 +371,11 @@
       "hotplug": "켠 채로 장치 붙이기"
     },
     "system": {
+      "vm": {
+        "logs": {
+          "read": "VM {{key}} 로그 보기"
+        }
+      },
       "alert-rule": {
         "fold": "겹친 경보 규칙 {{key}} 걷기 — 기본 규칙이 같은 일을 함"
       },

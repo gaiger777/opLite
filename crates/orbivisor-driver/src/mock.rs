@@ -643,6 +643,8 @@ struct MockState {
     catching_up: HashMap<Uuid, CatchUpState>,
     /// `set_guest_info`로 정한 VM별 게스트 정보. 다시 켜도 남는다.
     guest_infos: HashMap<Uuid, GuestInfo>,
+    /// `set_log`로 정한 VM 로그(계획 138-2)
+    logs: HashMap<(Uuid, orbivisor_types::vm_log::VmLogKind), String>,
     /// `guest_info` 호출(실패 포함)
     guest_info_calls: Vec<Uuid>,
     /// `set_user_password` 호출의 (VM, 사용자). 비밀번호는 남기지 않는다.
@@ -895,6 +897,15 @@ impl MockHypervisor {
     pub fn guest_pings(&self, id: Uuid) -> usize {
         let st = self.state.lock().unwrap();
         st.guest_pings.iter().filter(|vm| **vm == id).count()
+    }
+
+    /// 이후 이 VM의 `read_log(kind)`가 이 글의 끝을 돌려준다(계획 138-2).
+    pub fn set_log(&self, id: Uuid, kind: orbivisor_types::vm_log::VmLogKind, text: &str) {
+        self.state
+            .lock()
+            .unwrap()
+            .logs
+            .insert((id, kind), text.to_string());
     }
 
     /// 이후 이 VM의 `guest_info`가 이 정보를 돌려준다(에이전트가 `Ok`로 답할 때, 다시 켜도 그대로).
@@ -3558,6 +3569,34 @@ impl Hypervisor for MockHypervisor {
 
     fn forget_pinning(&self, id: Uuid) {
         self.state.lock().unwrap().pinned.remove(&id);
+    }
+
+    async fn read_log(
+        &self,
+        id: Uuid,
+        kind: orbivisor_types::vm_log::VmLogKind,
+        tail_bytes: u64,
+    ) -> Result<orbivisor_types::vm_log::VmLogTail, DriverError> {
+        let st = self.state.lock().unwrap();
+        let Some(text) = st.logs.get(&(id, kind)) else {
+            return Ok(Default::default());
+        };
+        let want = tail_bytes.min(orbivisor_types::vm_log::MAX_TAIL_BYTES) as usize;
+        let truncated = text.len() > want;
+        let mut start = text.len().saturating_sub(want);
+        while !text.is_char_boundary(start) {
+            start += 1;
+        }
+        let mut tail = &text[start..];
+        if truncated {
+            tail = tail.split_once('\n').map_or("", |(_, rest)| rest);
+        }
+        Ok(orbivisor_types::vm_log::VmLogTail {
+            exists: true,
+            text: tail.to_string(),
+            size: text.len() as u64,
+            truncated,
+        })
     }
 
     async fn start_restore_helper(
