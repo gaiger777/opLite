@@ -652,6 +652,9 @@ const EVIDENCE_KO: &[(&str, &str)] = &[
     ("backup_jobs", "백업 작업"),
     ("dr_plans", "DR 계획"),
     ("dr_report", "DR 계획 {plan} 보고서"),
+    ("diagnose", "{kind} {name} 원인 찾기"),
+    ("node_logs", "노드 {node} 로그({source})"),
+    ("vm_logs", "VM {vm} QEMU 로그"),
 ];
 
 /// 근거 하나의 이름: 한국어 터미널이면 아는 `code`를 한국어로(값은 `params` — 객체 종류·정렬은 낱말로), 그 밖에는
