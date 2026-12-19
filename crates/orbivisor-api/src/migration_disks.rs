@@ -572,6 +572,11 @@ mod tests {
             decide(&target, me, Some(&current), |_| Some(v.clone()), None),
             Cleanup::Keep
         );
+        // 되돌리는 중(볼륨 기록을 먼저 지움): 예약이 남은 동안은 그대로 둔다.
+        assert_eq!(
+            decide(&target, me, Some(&current), |_| None, None),
+            Cleanup::Keep
+        );
         // 확정됨: 볼륨이 이 노드의 진짜 디스크다.
         current.status.incoming = None;
         assert_eq!(
