@@ -2684,6 +2684,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/diagnose": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 원인 찾기: 증상(대상과 상태로 고름), 점검 순서(문제·정상·모름·건너뜀), 사건 시각 앞뒤 15분 시간표(이른 것부터). 대상을 볼 수
+         *     없으면 404. 시간표에는 부르는 사람이 볼 수 있는 것만 넣고, 감사와 노드 로그 오류 줄(많아야 50줄, 가림)은 루트
+         *     `cluster.admin`만 받는다. 아무것도 쓰지 않는다(노드 로그를 읽으면 감사 `node.logs.read` 한 줄). 사용자마다 로그 읽기와 함께
+         *     초당 5번(넘으면 429 `rate_limited`).
+         */
+        get: operations["get_diagnose"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/dpm": {
         parameters: {
             query?: never;
@@ -12598,6 +12620,11 @@ export interface components {
             vm_id?: string;
         };
         /**
+         * @description 점검 하나(순서는 [`checks_for`])
+         * @enum {string}
+         */
+        CheckId: "task_failure" | "qemu_log" | "node_capacity" | "disk_pools" | "networks" | "node_state" | "license" | "last_seen" | "quorum" | "other_node_alerts" | "node_power" | "link_alerts" | "target_capacity" | "migration_network" | "cpu_compat" | "migration_blockers" | "ha_status" | "backup_target" | "pool_state" | "recent_failures" | "firing_alerts";
+        /**
          * @description 점검 결과의 무게
          * @enum {string}
          */
@@ -14369,6 +14396,63 @@ export interface components {
              * @default 0
              */
             serving: number;
+        };
+        /** @description 점검 하나의 결과 */
+        DiagnoseCheck: {
+            /** @description 한 줄 까닭 문구 코드(`node_offline`·`memory_short` …) */
+            detail_code: string;
+            /** @description "보기" 링크(웹 주소) */
+            href?: string;
+            id: components["schemas"]["CheckId"];
+            params?: {
+                [key: string]: string;
+            };
+            state: components["schemas"]["DiagnoseCheckState"];
+            /** @description 원문(작업 오류 첫 줄 등) */
+            text?: string;
+            /** @description 제목 문구 코드(지금은 `id`와 같다) */
+            title_code: string;
+        };
+        /**
+         * @description 점검 결과
+         * @enum {string}
+         */
+        DiagnoseCheckState: "ok" | "problem" | "unknown" | "skipped";
+        /**
+         * @description 원인 찾기 대상의 종류
+         * @enum {string}
+         */
+        DiagnoseKind: "vm" | "node" | "task" | "alert";
+        /** @description 원인 찾기 대상 */
+        DiagnoseTarget: {
+            /** @description 대상 id(경보는 경보 키) */
+            id: string;
+            kind: components["schemas"]["DiagnoseKind"];
+            name: string;
+        };
+        /** @description 보는 창(유닉스 ms, 둘 다 포함) */
+        DiagnoseWindow: {
+            /** Format: int64 */
+            from: number;
+            /** Format: int64 */
+            to: number;
+        };
+        /** @description `GET /diagnose`의 답 */
+        Diagnosis: {
+            /**
+             * Format: int64
+             * @description 사건 시각(유닉스 ms)
+             */
+            at: number;
+            /** @description 점검 순서대로 */
+            checks: components["schemas"]["DiagnoseCheck"][];
+            /** @description 읽지 못한 시간표 출처(`node_logs_rate_limited` …) */
+            notes?: string[];
+            symptom: components["schemas"]["Symptom"];
+            target: components["schemas"]["DiagnoseTarget"];
+            /** @description 이른 것부터 */
+            timeline: components["schemas"]["TimelineEntry"][];
+            window: components["schemas"]["DiagnoseWindow"];
         };
         /** @enum {string} */
         Direction: "in" | "out";
@@ -34036,6 +34120,11 @@ export interface components {
             /** @description 사람이 읽는 까닭 */
             reason: string;
         };
+        /**
+         * @description 대상과 상태로 고른 증상
+         * @enum {string}
+         */
+        Symptom: "vm_wont_start" | "vm_stopped_unexpectedly" | "migration_failed" | "node_offline" | "ha_restart" | "backup_failed" | "storage_problem" | "network_problem" | "general";
         /** @description 태그 범위(양 끝 포함) */
         TagRange: {
             /** Format: int32 */
@@ -34820,6 +34909,31 @@ export interface components {
          * @enum {string}
          */
         Tier: "raw5s" | "min1" | "min30" | "hour6";
+        /** @description 시간표 한 줄. 문구는 웹이 `title_code`·`params`로 만든다(`text`는 원문 — 로그 줄·작업 오류 첫 줄·감사 동작). */
+        TimelineEntry: {
+            /**
+             * Format: int64
+             * @description 유닉스 ms
+             */
+            at: number;
+            /** @description 웹 주소(작업 서랍·노드 로그 탭의 그 시각 …) */
+            href?: string;
+            level: components["schemas"]["TimelineLevel"];
+            params?: {
+                [key: string]: string;
+            };
+            source: components["schemas"]["TimelineSource"];
+            text?: string;
+            /** @description 문구 코드(`task_failed`·`alert_firing`·`config_changed` …) */
+            title_code: string;
+        };
+        /** @enum {string} */
+        TimelineLevel: "error" | "warning" | "info";
+        /**
+         * @description 시간표 줄의 출처(웹 갈래: 경보·작업·변경(감사·설정)·노드·로그)
+         * @enum {string}
+         */
+        TimelineSource: "alert" | "task" | "audit" | "config" | "node_state" | "log";
         /** @description 자동 교체 계열(계획 122 §3). 계열의 토큰은 모두 같은 `family`·`family_started_at`·`bound_cluster`를 갖는다. */
         TokenRotation: {
             /** @description 교체를 요청할 수 있는 클러스터 ID(CA 지문 16진수 — 심층 방어, 인증 아님). 없으면 첫 교체 때 묶는다. */
@@ -43560,6 +43674,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CpuModels"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_diagnose: {
+        parameters: {
+            query: {
+                /** @description 대상 종류 */
+                kind: components["schemas"]["DiagnoseKind"];
+                /** @description 대상 id 또는 이름. 경보는 경보 키(`<규칙 id>/<대상 종류>/<대상 id>[/…]`) */
+                id: string;
+                /** @description 사건 시각: 유닉스 밀리초나 RFC 3339. 없으면 경보 시작·작업 끝·지금 */
+                at?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Diagnosis"];
                 };
             };
             "4XX": {

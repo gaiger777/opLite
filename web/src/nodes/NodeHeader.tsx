@@ -3,13 +3,15 @@ import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
 
 import { useCluster, useList } from "@/api/live";
+import { diagnoseHref } from "@/diagnose/link";
 import type { Node } from "@/api/types";
 import { useVisit } from "@/components/PinButton";
-import { AskAiMenuItem, useAssistantAllowed } from "@/layout/assistantEntry";
+import { AskAiMenuItem } from "@/layout/assistantEntry";
 import { ReasonButton, ReasonList } from "@/components/Reason";
 import { ResourceHeader } from "@/components/ResourceHeader";
 import { StatusChip } from "@/components/StatusChip";
 import { Button } from "@/components/ui/button";
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { usePowerPhases } from "@/energy/api";
 import { PhaseChip } from "@/energy/PhaseChip";
 import { loadEnergyStrings } from "@/energy/strings";
@@ -49,12 +51,6 @@ export function NodeHeader({ node, vms }: { node: Node; vms?: number }) {
   // 유지보수·비우기는 그 노드의 `node.maintain`(계획 101 — 루트 admin이거나 호스트 폴더로 위임받은 사람)
   const maintains = actions.maintains(node);
   const drain = maintains && !witness ? actions.drainReason(node) : null;
-  const askAi = useAssistantAllowed();
-  const menu =
-    actions.write ||
-    maintains ||
-    (actions.readsCluster && (node.status.updates || !witness)) ||
-    askAi;
   return (
     <>
       <ResourceHeader
@@ -103,13 +99,15 @@ export function NodeHeader({ node, vms }: { node: Node; vms?: number }) {
             </>
           )
         }
+        // 원인 찾기(계획 138-3)는 노드를 볼 수 있으면 늘 있으므로 케밥도 늘 있다
         menu={
-          menu ? (
-            <>
-              {actions.items(node, { maintenance: false, drain: false })}
-              <AskAiMenuItem context={{ kind: "node", name: node.name }} />
-            </>
-          ) : undefined
+          <>
+            <DropdownMenuItem onSelect={() => void navigate(diagnoseHref("node", node.id))}>
+              {t("diagnoseEntry.open")}
+            </DropdownMenuItem>
+            {actions.items(node, { maintenance: false, drain: false })}
+            <AskAiMenuItem context={{ kind: "node", name: node.name }} />
+          </>
         }
         menuTrigger={{
           onPointerDown: actions.rememberTrigger,

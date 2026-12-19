@@ -7587,6 +7587,10 @@
   "logFilters": {
     "status": "상태로 거르기"
   },
+  "diagnoseEntry": {
+    "open": "원인 찾기",
+    "openOf": "{{name}}의 원인 찾기"
+  },
   "assistantEntry": {
     "open": "AI 도우미",
     "ask": "AI에게 묻기",

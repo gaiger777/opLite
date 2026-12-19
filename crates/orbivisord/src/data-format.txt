@@ -443,3 +443,5 @@
 1 6bdc29e2813f4d174b50bf39efe8d415d329dc9c9401ba28926b75540a5a2e52
 # 계획 138-2: 기능 상수 vm-serial-log(노드가 알리는 기능 목록에 더함, 옛 노드는 모르는 기능 이름을 그대로 둠), 새 저장 칸·Task 없음(VM 로그 타입은 노드 사이 RPC ReadVmLog·API 응답만)과 138-1 노드 로그를 합침 — 같은 번호
 1 835ca02070b5e31ba3212d8cf06018372b3a19b9d6789a549f849a7b84c69320
+# 계획 138-3: 원인 찾기 응답 형식(Diagnosis·DiagnoseCheck·TimelineEntry 등 — API 응답만, 저장하는 칸·노드 사이 RPC·기능 상수 없음) — 같은 번호
+1 e10a54dafc7715d5540ba84efe366a3e2864df762426d280c2bcb7fa75a66047

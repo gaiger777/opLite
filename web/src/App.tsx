@@ -379,6 +379,18 @@ export const appRoutes: RouteObject[] = [
                 },
               },
               { path: "alerts", lazy: page(() => import("@/alerts/AlertsPage"), "AlertsPage") },
+              // 원인 찾기(계획 138-3): 문구(첫 화면 묶음 밖)를 더한 뒤 그린다
+              {
+                path: "diagnose",
+                lazy: async () => {
+                  const [m, s] = await Promise.all([
+                    import("@/diagnose/DiagnosePage"),
+                    import("@/diagnose/strings"),
+                  ]);
+                  await s.loadDiagnoseStrings();
+                  return { Component: m.DiagnosePage };
+                },
+              },
               // 미리 채운 새 경보 규칙(계획 82-6 — 하드웨어 탭 "이 부품 경보 만들기")
               {
                 path: "alerts/rules/-new",

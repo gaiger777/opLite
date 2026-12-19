@@ -94,6 +94,11 @@ it("lists active alerts and nodes that did not answer", async () => {
     screen.getByText(/did not answer, so their alerts are missing: node-b/),
   ).toBeInTheDocument();
   expect(screen.getByText(/older version without alerts: node-c/)).toBeInTheDocument();
+  // 원인 찾기(계획 138-3): 경보 키로 연다
+  expect(within(list).getByRole("link", { name: "Diagnose cpu-hot" })).toHaveAttribute(
+    "href",
+    "/diagnose?kind=alert&id=r1%2Fnode%2Fn1",
+  );
   // AI 도우미(계획 84): 이 경보를 맥락으로 연다
   await userEvent.click(within(list).getByRole("button", { name: "Ask AI about cpu-hot" }));
   expect(assistantState()).toEqual({

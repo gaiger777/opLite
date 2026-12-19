@@ -156,6 +156,8 @@ it("opens the node dialogs from the header menu", async () => {
   );
   renderPage(<NodeDetailPage />, at);
   await userEvent.click(await screen.findByRole("button", { name: "Actions for node-a" }));
+  // 원인 찾기(계획 138-3)
+  expect(screen.getByRole("menuitem", { name: "Diagnose" })).toBeInTheDocument();
   await userEvent.click(await screen.findByRole("menuitem", { name: /interfaces/i }));
   expect(
     await screen.findByRole("dialog", { name: "Network interfaces of node-a" }),

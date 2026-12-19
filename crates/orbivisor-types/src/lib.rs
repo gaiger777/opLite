@@ -26,6 +26,7 @@ pub mod cluster;
 pub mod cpu;
 pub mod crypt;
 pub mod cvm;
+pub mod diagnose;
 pub mod disk_key;
 pub mod dpm;
 pub mod dr;

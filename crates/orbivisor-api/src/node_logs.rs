@@ -166,7 +166,11 @@ pub async fn get_node_logs(
     result.map(Json)
 }
 
-async fn read(state: &AppState, node: &Node, query: NodeLogQuery) -> Result<NodeLogs, ApiError> {
+pub(crate) async fn read(
+    state: &AppState,
+    node: &Node,
+    query: NodeLogQuery,
+) -> Result<NodeLogs, ApiError> {
     knows_logs(node)?;
     if node.id == state.node {
         return match state.node_logs.clone() {

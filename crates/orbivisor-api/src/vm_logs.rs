@@ -121,7 +121,7 @@ pub async fn get_vm_logs(
 }
 
 /// 노드 `node`에 있는 VM `vm`의 로그 끝: 이 노드면 하이퍼바이저, 아니면 `ReadVmLog`.
-async fn read(
+pub(crate) async fn read(
     state: &AppState,
     vm: Uuid,
     node: Uuid,
@@ -204,7 +204,7 @@ fn first_read(user: Uuid, vm: Uuid, kind: VmLogKind, now: Instant) -> bool {
 
 /// 글 전체를 줄마다 공용 가리기([`mask_secrets`])로 가린다. 파일 글이라 여러 줄에 걸친 PEM 개인 키 덩어리
 /// (`-----BEGIN … PRIVATE KEY-----` ~ `-----END … PRIVATE KEY-----`)는 머리·꼬리 줄만 남기고 몸통 줄을 가린다. 끝만 읽어 머리 줄이 잘려 나갔으면(첫 표가 꼬리) 처음부터 꼬리까지 가린다.
-fn mask_text(text: &str) -> String {
+pub(crate) fn mask_text(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut in_key = text
         .lines()
