@@ -57,13 +57,18 @@ mod agent;
 mod disk_move;
 mod live_restore;
 mod store_backup;
+// VM 로그 파일 돌리기·줄이기·읽기(계획 138-2)
+mod vm_log;
 
 use agent::Freezer;
 
 const START_TIMEOUT: Duration = Duration::from_secs(30);
 const ATTACH_TIMEOUT: Duration = Duration::from_secs(5);
-/// VM 실행 디렉터리에서 QEMU의 오류 출력(계획 98-1 — `-daemonize`가 없어 opld가 파일로 받는다)
+/// VM 상태 디렉터리에서 QEMU의 오류 출력(계획 98-1 — `-daemonize`가 없어 opld가 파일로 받는다). 실행 디렉터리는 QEMU가
+/// 끝나면 지워지므로 지난 실행(`qemu.log.1`)을 남기려고 상태 디렉터리에 둔다(계획 138-2).
 const QEMU_LOG: &str = "qemu.log";
+/// VM 상태 디렉터리에서 직렬 콘솔 기록(계획 138-2, virt VM만)
+const SERIAL_LOG: &str = "serial.log";
 /// QMP 명령 하나의 응답을 기다리는 한도. 멈춘(SIGSTOP 등) QEMU에서 호출자가 묶이지 않게 한다.
 const QMP_TIMEOUT: Duration = Duration::from_secs(5);
 /// CD-ROM 매체 바꾸기(QMP 명령 여럿 — 남은 노드 닫기, 노드 열기, 트레이 열기·빼기·넣기·닫기) 전체의 한도. 넘기면
@@ -466,6 +471,21 @@ impl QemuHypervisor {
             store_reads: Mutex::default(),
         };
         hv.remove_dead_receiver_dirs();
+        // 직렬 콘솔 기록의 크기를 본다(계획 138-2). 드라이버를 버리면(시험) 멈춘다.
+        let vm_state = hv.config.state_dir.join("vm");
+        let alive = Arc::downgrade(&hv.vms);
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(vm_log::TRIM_EVERY);
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                tick.tick().await;
+                if alive.strong_count() == 0 {
+                    return;
+                }
+                let dir = vm_state.clone();
+                let _ = tokio::task::spawn_blocking(move || vm_log::trim_all(&dir)).await;
+            }
+        });
         for entry in std::fs::read_dir(&vm_run_dir)? {
             let entry = entry?;
             let Some(id) = entry
@@ -610,10 +630,13 @@ impl QemuHypervisor {
         vm: &VmRuntimeSpec,
         paths: &RuntimePaths,
     ) -> Result<(), DriverError> {
-        let log = paths.dir.join(QEMU_LOG);
+        // 지난 실행의 오류 출력은 `qemu.log.1`로 남긴다(계획 138-2).
+        let state = self.state_dir(vm.id);
+        vm_log::rotate(&state, QEMU_LOG)?;
+        let log = state.join(QEMU_LOG);
         cmd.stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(std::fs::File::create(&log)?);
+            .stderr(vm_log::create(&log)?);
         // 계획 99 §2: QEMU(와 그 모든 스레드)가 이 VM만의 core scheduling 쿠키를 물려받는다. 못 만들어도 VM은 띄운다(노드
         // 판정이 이미 된다고 했다 — 드문 실패).
         let core_sched = self.config.core_sched;
@@ -789,6 +812,12 @@ impl QemuHypervisor {
         // 디스크·매체·tap은 opld가 열어 넘긴다(계획 98-2·98-3·98-4). 자식을 띄울 때까지 쥔다.
         let mut opened = crate::disk_fds::open_launch(vm, paths, &live)?;
         opened.open_taps(self.config.net.as_deref(), &vm.nics)?;
+        // 직렬 콘솔 기록(계획 138-2): 보드에 PL011이 늘 있는 virt VM만. 지난 실행은 `serial.log.1`로 남긴다.
+        if vm.machine == orbivisor_types::vm::MachineType::Virt {
+            let state = self.state_dir(vm.id);
+            vm_log::rotate(&state, SERIAL_LOG)?;
+            opened.keep_serial_log(vm_log::create(&state.join(SERIAL_LOG))?);
+        }
         // 계획 98-6: 이 VM의 범주로 실행·상태 디렉터리와 넘길 파일에 라벨을 붙인다.
         let mcs = if self.config.mcs.is_on() {
             let c = crate::selinux::categories(vm.id, &self.running_categories(vm.id));
@@ -3811,6 +3840,19 @@ impl Hypervisor for QemuHypervisor {
             write_pinning(&handle.paths.dir, pin)?;
         }
         Ok(changed)
+    }
+
+    async fn read_log(
+        &self,
+        id: Uuid,
+        kind: orbivisor_types::vm_log::VmLogKind,
+        tail_bytes: u64,
+    ) -> Result<orbivisor_types::vm_log::VmLogTail, DriverError> {
+        let path = self.state_dir(id).join(kind.file_name());
+        tokio::task::spawn_blocking(move || vm_log::read_tail(&path, tail_bytes))
+            .await
+            .map_err(|e| DriverError::Io(std::io::Error::other(e)))?
+            .map_err(DriverError::Io)
     }
 
     fn forget_pinning(&self, id: Uuid) {

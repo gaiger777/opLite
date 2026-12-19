@@ -439,3 +439,5 @@
 1 c68d0ec55bfc8a0c07d9319f2aacd6b1321ae0054d2890b553e74016501daae5
 # 업그레이드 계획 PlanVm.reason_code·reason_params(비면 쓰지 않음, 옛 판은 모르는 칸을 버림) — 같은 번호
 1 95d139905ed4256769bd5f957efac8672370fd068e06e3bd1d08438f8240ab36
+# 계획 138-2: 기능 상수 vm-serial-log(노드가 알리는 기능 목록에 더함 — 옛 노드는 모르는 기능 이름을 그대로 둠), 새 저장 칸·Task 없음(VM 로그 타입은 노드 사이 RPC ReadVmLog·API 응답만) — 같은 번호
+1 fd837f98b67cf7119635196664d8249c96d18e2857a44ae449d355c9d11bd9e9

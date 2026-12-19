@@ -8260,6 +8260,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/vms/{key}/logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_vm_logs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/vms/{key}/metrics": {
         parameters: {
             query?: never;
@@ -36683,6 +36699,33 @@ export interface components {
              */
             warnings: string[];
         };
+        /**
+         * @description 읽을 로그
+         * @enum {string}
+         */
+        VmLogKind: "qemu" | "qemu_previous" | "serial" | "serial_previous";
+        /** @description VM 로그의 끝 */
+        VmLogResponse: {
+            /** @description 파일이 있다(VM을 이 판에서 켠 적이 없거나 직렬 포트가 없으면 거짓). */
+            exists: boolean;
+            kind: components["schemas"]["VmLogKind"];
+            /**
+             * Format: uuid
+             * @description 로그가 있는 노드(VM이 놓인 노드). 아직 어느 노드에도 놓이지 않았으면 없다.
+             */
+            node?: string | null;
+            /** @description VM에 직렬 포트가 있다(virt 보드의 PL011). 없으면 직렬 콘솔 기록이 없다. */
+            serial_port: boolean;
+            /**
+             * Format: int64
+             * @description 파일 전체 크기(바이트)
+             */
+            size: number;
+            /** @description 끝 글(비밀 같은 값은 `••••`). 앞을 잘랐으면 첫 줄 조각은 뺐다. */
+            text: string;
+            /** @description 앞을 잘랐다. */
+            truncated: boolean;
+        };
         /** @description `GET /vms/{key}/metrics`의 응답 */
         VmMetricsResponse: {
             /** @description 모든 노드에서 잰 점을 시각 순으로 합친 것(마이그레이션 앞뒤가 이어진다) */
@@ -55538,6 +55581,49 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_vm_logs: {
+        parameters: {
+            query?: {
+                /** @description 로그 종류(기본 `qemu`) */
+                kind?: components["schemas"]["VmLogKind"];
+                /** @description 끝에서 읽을 바이트(기본 64 KiB, 1~1048576) */
+                tail_bytes?: number;
+            };
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VmLogResponse"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
             "4XX": {

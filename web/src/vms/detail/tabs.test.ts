@@ -1,12 +1,13 @@
 import { legacyTarget, tabOf, VM_TABS } from "@/vms/detail/tabs";
 
-it("has seven tabs in the T2 order", () => {
+it("has eight tabs in the T2 order", () => {
   expect(VM_TABS).toEqual([
     "overview",
     "monitor",
     "hardware",
     "recovery",
     "guest",
+    "logs",
     "history",
     "permissions",
   ]);

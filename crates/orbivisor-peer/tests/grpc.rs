@@ -1655,6 +1655,77 @@ async fn audit_logs_are_read_from_a_member() {
     assert_eq!(audit.queries.lock().unwrap().len(), 2);
 }
 
+/// 계획 138-2: VM이 있는 노드의 로그 끝을 `ReadVmLog`로 읽는다(받는 쪽 하이퍼바이저의 `read_log`). 멤버가 아니면 거부한다.
+#[tokio::test]
+async fn vm_logs_are_read_from_a_member() {
+    use orbivisor_types::vm_log::{VmLogKind, VmLogQuery};
+    let (ca, root, nodes) = start(1).await;
+    let target = Node::start(&ca, &root).await;
+    nodes[0]
+        .cluster
+        .request(LeaderRequest::AddLearner {
+            id: target.id(),
+            addr: target.addr.clone(),
+            addrs: vec![],
+        })
+        .await
+        .unwrap();
+    let source = nodes[0].id();
+    let deadline = Instant::now() + WAIT;
+    while !target.cluster.members().contains(source) {
+        assert!(
+            Instant::now() < deadline,
+            "membership never reached the target"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let vm = Uuid::now_v7();
+    target.hv.set_log(vm, VmLogKind::Serial, "boot\nlogin: \n");
+    let query = |kind, tail_bytes| VmLogQuery {
+        vm,
+        kind,
+        tail_bytes,
+    };
+    let peers = &nodes[0].peers;
+    let tail = peers
+        .read_vm_log(
+            target.id(),
+            &target.addr,
+            query(VmLogKind::Serial, 64),
+            WAIT,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(tail.exists);
+    assert_eq!(tail.text, "boot\nlogin: \n");
+    let tail = peers
+        .read_vm_log(target.id(), &target.addr, query(VmLogKind::Serial, 9), WAIT)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(tail.text, "login: \n");
+    assert!(tail.truncated);
+    let none = peers
+        .read_vm_log(target.id(), &target.addr, query(VmLogKind::Qemu, 64), WAIT)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!none.exists);
+    let outsider = Node::start(&ca, &root).await;
+    let err = outsider
+        .peers
+        .read_vm_log(
+            target.id(),
+            &target.addr,
+            query(VmLogKind::Serial, 64),
+            WAIT,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), tonic::Code::PermissionDenied, "{err:?}");
+}
+
 /// 받은 조건을 적고 경보 하나와 기록 하나를 돌려주는 경보 장부
 #[derive(Default)]
 struct FakeAlerts {

@@ -1006,6 +1006,7 @@ pub const FEATURES: &[&str] = &[
     CEPH_POOL_CHANGE,
     CEPH_CRUSH_TOPOLOGY,
     CEPH_KEY_ROTATION,
+    VM_SERIAL_LOG,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -1308,6 +1309,9 @@ pub const CEPH_CRUSH_TOPOLOGY: &str = "ceph-crush-topology";
 /// Ceph 클라이언트 키 교체(계획 131-3): `CephKeys`의 새 칸(옛 노드는 모르는 칸을 거절한다), 노드 상태 `ceph_key_gen`, Task
 /// `ceph-key-rotate`·`ceph-key-revoke`. 모든 노드가 알릴 때만 받는다.
 pub const CEPH_KEY_ROTATION: &str = "ceph-key-rotation";
+/// VM 로그(계획 138-2): QEMU 로그·직렬 콘솔 기록을 VM 상태 디렉터리에 돌려 쓰고(이번·지난 실행) 노드 사이 RPC `ReadVmLog`로
+/// 읽어 준다. 옛 노드는 그 RPC를 모르므로 옛 노드에 있는 VM의 로그 읽기는 409 `node_too_old`다(새 칸·Task는 없다).
+pub const VM_SERIAL_LOG: &str = "vm-serial-log";
 /// 볼륨을 지울 때 남은 데이터 지우기(계획 127-5): 풀 `wipe_on_delete`. 옛 노드는 풀의 새 칸을 풀지 못하므로 `none`이 아닌 값은
 /// 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
 pub const VOLUME_WIPE: &str = "volume-wipe";
@@ -2167,6 +2171,7 @@ mod tests {
                 "ceph-pool-change",
                 "ceph-crush-topology",
                 "ceph-key-rotation",
+                "vm-serial-log",
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
@@ -2561,6 +2566,9 @@ mod tests {
         assert!(FEATURES.contains(&CEPH_CRUSH_TOPOLOGY));
         assert_eq!(CEPH_KEY_ROTATION, "ceph-key-rotation");
         assert!(FEATURES.contains(&CEPH_KEY_ROTATION));
+        // 계획 138-2: VM 로그
+        assert_eq!(VM_SERIAL_LOG, "vm-serial-log");
+        assert!(FEATURES.contains(&VM_SERIAL_LOG));
     }
 
     /// 계획 107-1: 내장 DHCP 상태가 없으면 옛 노드 상태 그대로, 있으면 왕복한다(오류가 없으면 쓰지 않는다).

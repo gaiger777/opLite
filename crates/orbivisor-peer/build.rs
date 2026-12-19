@@ -95,6 +95,13 @@ fn main() {
             "crate::audit::AuditVerifyRequest",
             "orbivisor_types::audit_chain::ChainReport",
         ))
+        // VM 로그 읽기(계획 138-2): VM이 있는 노드의 QEMU·직렬 로그 끝
+        .method(json(
+            "read_vm_log",
+            "ReadVmLog",
+            "orbivisor_types::vm_log::VmLogQuery",
+            "orbivisor_types::vm_log::VmLogTail",
+        ))
         .method(json(
             "read_metrics",
             "ReadMetrics",

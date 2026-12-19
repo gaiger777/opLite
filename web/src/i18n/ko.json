@@ -1060,11 +1060,28 @@
       "snapshots": "스냅샷",
       "backups": "백업",
       "guest": "게스트",
+      "logs": "로그",
       "permissions": "권한",
       "overview": "개요",
       "monitor": "모니터",
       "recovery": "스냅샷·백업",
       "history": "기록"
+    },
+    "logs": {
+      "kind": "로그 종류",
+      "kinds": {
+        "qemu": "QEMU 이번 실행",
+        "qemu_previous": "QEMU 지난 실행",
+        "serial": "직렬 콘솔 이번",
+        "serial_previous": "직렬 콘솔 지난"
+      },
+      "follow": "따라 보기",
+      "refresh": "새로 읽기",
+      "download": "내려받기",
+      "truncated": "끝 부분만 보입니다. 앞은 내려받아도 없습니다.",
+      "noSerial": "이 VM에는 직렬 포트가 없어 콘솔 기록이 없습니다.",
+      "none": "아직 기록이 없습니다.",
+      "empty": "기록이 비어 있습니다."
     },
     "cpu": "CPU",
     "cpuValue": "{{sockets}} × {{cores}}코어 ({{model}})",

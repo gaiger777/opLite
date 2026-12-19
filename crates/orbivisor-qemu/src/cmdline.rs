@@ -74,6 +74,8 @@ pub enum CmdlineError {
 
 /// 켤 때 넘기는 매체의 fd 묶음 번호 시작(디스크 묶음 `(n+1)*100 + k` 뒤)
 const MEDIA_FDSETS: usize = 100_000;
+/// 직렬 콘솔 기록 파일의 fd 묶음 번호(디스크 묶음 `(n+1)*100` 앞, 계획 138-2)
+const SERIAL_LOG_FDSET: usize = 90;
 
 /// 라이브 복원 NBD 백업이 끊겼을 때 QEMU가 요청을 붙잡고 다시 붙는 시간(초, §11.4). 넘기면 읽기 오류 → VM 멈춤.
 pub const LIVE_RESTORE_RECONNECT_SECS: u32 = 300;
@@ -119,6 +121,9 @@ pub struct PassedFds<'a> {
     pub taps: &'a [Option<i32>],
     /// 암호화 디스크의 봉한 문구와 마스터 키 파일(계획 103 §5). 없으면 평문 디스크만 있다(명령줄이 그대로다).
     pub secrets: Option<&'a crate::secret::LaunchSecrets>,
+    /// 직렬 콘솔 기록 파일(계획 138-2 — opld가 `O_APPEND`로 연 `serial.log`)의 fd. `virt` VM만 쓴다(보드에 늘 있는 PL011에
+    /// 백엔드만 단다). q35는 직렬 포트가 없으므로 무시한다(`-serial`이 새 장치를 만든다). 없으면 명령줄이 그대로다.
+    pub serial_log: Option<i32>,
 }
 
 /// VM QEMU의 인자(드라이버가 쓰는 입구): [`build_cmdline`]·[`build_live_restore_cmdline`](`live`가 비지 않으면)·
@@ -842,6 +847,20 @@ fn build(
             "-device",
             "virtio-balloon-pci,id=balloon0,free-page-reporting=on".to_string(),
         );
+    }
+
+    // 직렬 콘솔 기록(계획 138-2): virt 보드의 PL011(`-nodefaults`여도 있다)에 기록만 하는 백엔드를 단다 — 게스트가 보는 장치는
+    // 그대로이고 chardev는 마이그레이션 스트림에 없다. 덧붙여 쓰기라 드라이버가 크기를 줄여도 파일 끝에 이어 쓴다.
+    if let (Some(fd), MachineType::Virt) = (passed.serial_log, spec.machine) {
+        a.opt(
+            "-add-fd",
+            format!("fd={fd},set={SERIAL_LOG_FDSET},opaque=serial-log"),
+        );
+        a.opt(
+            "-chardev",
+            format!("null,id=serial0,logfile=/dev/fdset/{SERIAL_LOG_FDSET},logappend=on"),
+        );
+        a.opt("-serial", "chardev:serial0".into());
     }
 
     a.opt("-vnc", format!("unix:{}", esc_path(&paths.vnc_socket)));
@@ -2053,6 +2072,51 @@ mod tests {
         assert_eq!(chain["file"]["filename"], "/dev/fdset/150");
         assert_eq!(chain["backing"]["file"]["filename"], "/dev/fdset/151");
         assert_eq!(chain["backing"]["backing"], serde_json::Value::Null);
+    }
+
+    /// 계획 138-2: virt VM에 기록 fd를 주면 PL011 백엔드 셋(`-add-fd`·`-chardev null,logfile=`·`-serial`)이 `-vnc` 바로 앞에
+    /// 붙고 나머지는 그대로다. q35는 직렬 포트가 없으므로(새 `isa-serial`을 만들지 않게) 주어도 그대로다.
+    #[test]
+    fn serial_log_backs_the_virt_uart_only() {
+        let spec = mac_spec();
+        let host = mac_host();
+        let without =
+            build_vm_cmdline(&spec, &host, &paths(), &[], &PassedFds::default(), false).unwrap();
+        let fds = PassedFds {
+            serial_log: Some(33),
+            ..Default::default()
+        };
+        let with = build_vm_cmdline(&spec, &host, &paths(), &[], &fds, false).unwrap();
+        let at = without.iter().position(|a| a == "-vnc").unwrap();
+        let mut want = without.clone();
+        want.splice(
+            at..at,
+            [
+                "-add-fd",
+                "fd=33,set=90,opaque=serial-log",
+                "-chardev",
+                "null,id=serial0,logfile=/dev/fdset/90,logappend=on",
+                "-serial",
+                "chardev:serial0",
+            ]
+            .map(String::from),
+        );
+        assert_eq!(with, want);
+        assert!(!without.iter().any(|a| a == "-serial"));
+
+        let x86 = x86_spec();
+        assert_eq!(
+            build_vm_cmdline(&x86, &x86_host(), &paths(), &[], &fds, false).unwrap(),
+            build_vm_cmdline(
+                &x86,
+                &x86_host(),
+                &paths(),
+                &[],
+                &PassedFds::default(),
+                false
+            )
+            .unwrap()
+        );
     }
 
     /// 넘긴 tap(계획 98-4)은 `fd=`로만 연다(QEMU는 fd와 ifname·script를 함께 받지 않는다). 넘기지 않은 tap은 이름이다.
