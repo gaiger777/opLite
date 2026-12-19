@@ -1042,6 +1042,16 @@ pub(crate) fn record_action(
     });
 }
 
+/// 도우미 도구가 부른 읽기(요청 확장 [`AiCallTag`] — 데몬 안에서만 붙는다)면 [`record_action`]의 detail 끝에 붙일 글
+/// ` assistant conversation=… turn=… call=…`(계획 138-4 — 로그 읽기 감사 줄에서 도우미가 읽은 것을 가린다). 아니면 빈 글.
+///
+/// [`AiCallTag`]: crate::ai::tools::dispatch::AiCallTag
+pub(crate) fn via_assistant(
+    tag: Option<&axum::Extension<crate::ai::tools::dispatch::AiCallTag>>,
+) -> String {
+    tag.map_or_else(String::new, |t| format!(" {}", t.audit_detail()))
+}
+
 /// `/api/v1` 아래의 경로
 pub(crate) fn api_path(path: &str) -> &str {
     path.strip_prefix("/api/v1").unwrap_or(path)

@@ -87,14 +87,19 @@
         "backups": "백업",
         "backup_jobs": "백업 작업",
         "dr_plans": "DR 계획",
-        "dr_report": "DR 계획 {{plan}} 보고서"
+        "dr_report": "DR 계획 {{plan}} 보고서",
+        "diagnose": "{{kind}} {{name}} 원인 찾기",
+        "node_logs": "노드 {{node}} 로그({{source}})",
+        "vm_logs": "VM {{vm}} QEMU 로그"
       },
       "kind": {
         "vm": "VM",
         "node": "노드",
         "storagepool": "스토리지 풀",
         "network": "네트워크",
-        "hagroup": "HA 그룹"
+        "hagroup": "HA 그룹",
+        "task": "작업",
+        "alert": "경보"
       },
       "sort": {
         "cpu": "CPU",
@@ -233,7 +238,7 @@
       },
       "tasks": {
         "name": "작업",
-        "sends": "작업의 종류·대상·요청자·시각·결과와 오류 첫 줄"
+        "sends": "작업의 종류·대상·요청자·시각·결과와 오류 첫 줄, 볼 수 있는 원인 찾기 결과(점검·시간표)와 가린 로그 줄(노드 오류 줄·VM QEMU 로그)"
       },
       "audit": {
         "name": "감사 로그",

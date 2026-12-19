@@ -102,6 +102,10 @@ pub const AI_ROUTES: &[AiRoute] = &[
     get("/backup-jobs"),
     get("/dr-plans"),
     get("/dr-plans/{key}/report"),
+    // 원인 찾기·로그(계획 138-4): 처리기가 권한(경로표)·가림·사용자별 속도 제한·감사를 REST와 같이 한다.
+    get("/diagnose"),
+    get("/nodes/{key}/logs"),
+    get("/vms/{key}/logs"),
     preview("/simulate", None),
     // 제안의 미리 보기(§6.1): 쓰는 끝점은 `dry_run=true`를 꼭 지닌다.
     preview("/apply", Some("dry_run=true")),

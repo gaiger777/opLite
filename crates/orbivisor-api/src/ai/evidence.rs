@@ -65,6 +65,21 @@ pub enum EvidenceTarget {
     DrPlan {
         name: String,
     },
+    /// 원인 찾기 화면(계획 138-4): 대상 종류·id(경보는 경보 키)·사건 시각
+    Diagnose {
+        kind: &'static str,
+        id: String,
+        at: Option<u64>,
+    },
+    /// 노드 로그 탭(출처)
+    NodeLogs {
+        node: String,
+        source: &'static str,
+    },
+    /// VM 로그 탭
+    VmLogs {
+        vm: String,
+    },
 }
 
 /// 도구가 만든 근거의 내용(id는 성공이 정해진 뒤 [`EvidenceIds::assign`]이 붙인다)
@@ -221,6 +236,25 @@ pub fn href(target: &EvidenceTarget, from: Option<u64>, until: Option<u64>) -> S
         BackupJobs => "/backup-jobs".into(),
         DrPlans => "/dr-plans".into(),
         DrPlan { name } => format!("/dr-plans/{}", encode(name)),
+        Diagnose { kind, id, at } => with_query(
+            "/diagnose".into(),
+            &[
+                ("kind", Some(kind.to_string())),
+                ("id", Some(id.clone())),
+                ("at", at.map(|t| t.to_string())),
+            ],
+        ),
+        NodeLogs { node, source } => with_query(
+            format!("/nodes/{}", encode(node)),
+            &[
+                ("tab", Some("logs".into())),
+                ("source", Some(source.to_string())),
+            ],
+        ),
+        VmLogs { vm } => with_query(
+            format!("/vms/{}", encode(vm)),
+            &[("tab", Some("logs".into()))],
+        ),
     }
 }
 
@@ -449,6 +483,36 @@ mod tests {
                 None,
                 "/dr-plans/web-tier",
             ),
+            (
+                Diagnose {
+                    kind: "alert",
+                    id: s("r1/vm/x"),
+                    at: Some(5),
+                },
+                from,
+                until,
+                "/diagnose?kind=alert&id=r1%2Fvm%2Fx&at=5",
+            ),
+            (
+                Diagnose {
+                    kind: "vm",
+                    id: s("web"),
+                    at: None,
+                },
+                None,
+                None,
+                "/diagnose?kind=vm&id=web",
+            ),
+            (
+                NodeLogs {
+                    node: s("svc01"),
+                    source: "kernel",
+                },
+                None,
+                None,
+                "/nodes/svc01?tab=logs&source=kernel",
+            ),
+            (VmLogs { vm: s("web-1") }, None, None, "/vms/web-1?tab=logs"),
         ];
         for (target, from, until, want) in table {
             assert_eq!(href(&target, from, until), want, "{target:?}");
@@ -470,6 +534,16 @@ mod tests {
             },
             Hardware { node: evil.into() },
             DrPlan { name: evil.into() },
+            Diagnose {
+                kind: "vm",
+                id: evil.into(),
+                at: None,
+            },
+            NodeLogs {
+                node: evil.into(),
+                source: "kernel",
+            },
+            VmLogs { vm: evil.into() },
             Task { id: evil.into() },
             History {
                 kind: Some(evil.into()),

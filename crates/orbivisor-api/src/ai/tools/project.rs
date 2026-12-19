@@ -823,6 +823,97 @@ pub fn project_dr_report(v: &Value) -> Value {
     compact(v)
 }
 
+// ---- 원인 찾기·로그(계획 138-4) ----
+
+/// 원인 찾기 시간표에서 모델에게 주는 최대 줄 수(이른 것부터 — 나머지는 `more`)
+pub const MAX_DIAGNOSE_TIMELINE: usize = 80;
+/// `read_logs`의 최대 줄 수
+pub const MAX_LOG_LINES: usize = 200;
+
+/// `GET /diagnose`: 링크(`href`)는 빼고(근거가 화면 링크다), 코드는 `data`에 남는 칸 이름(`id`·`code`·`kind`)으로, 점검 글과
+/// 로그 줄은 `text` 칸(늘 `untrusted_text`)으로.
+pub fn project_diagnosis(v: &Value) -> Value {
+    let checks = list(&v["checks"])
+        .iter()
+        .map(|c| {
+            obj([
+                ("id", c["id"].clone()),
+                ("state", c["state"].clone()),
+                ("code", c["detail_code"].clone()),
+                ("params", c["params"].clone()),
+                ("text", c["text"].clone()),
+            ])
+        })
+        .collect();
+    let timeline = list(&v["timeline"])
+        .iter()
+        .map(|e| {
+            obj([
+                ("at", e["at"].clone()),
+                ("source", e["source"].clone()),
+                ("level", e["level"].clone()),
+                ("kind", e["title_code"].clone()),
+                ("params", e["params"].clone()),
+                ("text", e["text"].clone()),
+            ])
+        })
+        .collect();
+    obj([
+        ("target", v["target"].clone()),
+        // 열거값이 `data`에 남게 `code` 칸에
+        ("symptom", obj([("code", v["symptom"].clone())])),
+        ("at", v["at"].clone()),
+        ("window", v["window"].clone()),
+        ("checks", Value::Array(checks)),
+        ("timeline", capped(timeline, MAX_DIAGNOSE_TIMELINE)),
+        ("notes", v["notes"].clone()),
+    ])
+}
+
+/// `GET /nodes/{key}/logs`: 줄마다 시각·수준·유닛·글(`message` — 늘 `untrusted_text`), 새 것부터 `limit`줄
+pub fn project_node_logs(v: &Value, node: &str, source: &str, limit: usize) -> Value {
+    let lines: Vec<Value> = list(&v["lines"])
+        .iter()
+        .take(limit)
+        .map(|l| {
+            obj([
+                ("at", l["at"].clone()),
+                ("level", l["level"].clone()),
+                ("unit", l["unit"].clone()),
+                ("message", l["message"].clone()),
+            ])
+        })
+        .collect();
+    let more = v["more"].as_bool() == Some(true) || list(&v["lines"]).len() > limit;
+    obj([
+        ("node", json!(node)),
+        ("source", json!(source)),
+        ("lines", Value::Array(lines)),
+        ("more", if more { json!(true) } else { Value::Null }),
+    ])
+}
+
+/// `GET /vms/{key}/logs`(QEMU): 끝 `limit`줄(`text` — 늘 `untrusted_text`)
+pub fn project_vm_log(v: &Value, vm: &str, limit: usize) -> Value {
+    let text = v["text"].as_str().unwrap_or_default();
+    let all: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+    let start = all.len().saturating_sub(limit);
+    let truncated = start > 0 || v["truncated"].as_bool() == Some(true);
+    obj([
+        ("vm", json!(vm)),
+        ("kind", v["kind"].clone()),
+        ("exists", v["exists"].clone()),
+        (
+            "text",
+            Value::Array(all[start..].iter().map(|l| json!(l)).collect()),
+        ),
+        (
+            "truncated",
+            if truncated { json!(true) } else { Value::Null },
+        ),
+    ])
+}
+
 // ---- 크기 상한 ----
 
 const HINT: &str = "narrow the time range, filter, or ask for fewer rows";
@@ -923,6 +1014,58 @@ pub fn envelope(evidence: &str, data: Value, texts: Vec<Value>, max: usize) -> S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn diagnosis_keeps_codes_and_drops_links() {
+        let v = json!({
+            "target": { "kind": "vm", "id": "1", "name": "web" }, "symptom": "vm_wont_start", "at": 5,
+            "window": { "from": 1, "to": 9 },
+            "checks": [{ "id": "qemu_log", "title_code": "qemu_log", "state": "problem", "detail_code": "qemu_errors",
+                "params": { "count": "1" }, "text": "qemu: could not open disk", "href": "/vms/web?tab=logs" }],
+            "timeline": (0..90).map(|i| json!({ "at": i, "source": "log", "level": "error", "title_code": "log_error",
+                "params": { "unit": "orbivisord.service" }, "text": "boom", "href": "/nodes/n1" })).collect::<Vec<_>>(),
+            "notes": ["node_logs_rate_limited"],
+        });
+        let out = project_diagnosis(&v);
+        assert!(!out.to_string().contains("href"), "{out}");
+        assert_eq!(out["checks"][0]["code"], "qemu_errors");
+        assert_eq!(out["symptom"]["code"], "vm_wont_start");
+        assert_eq!(out["checks"][0]["text"], "qemu: could not open disk");
+        assert_eq!(out["timeline"]["items"][0]["kind"], "log_error");
+        assert_eq!(
+            out["timeline"]["items"].as_array().unwrap().len(),
+            MAX_DIAGNOSE_TIMELINE
+        );
+        assert_eq!(out["timeline"]["more"], 10);
+        assert_eq!(out["notes"][0], "node_logs_rate_limited");
+        // 글은 모두 자유 글로 꺼낸다.
+        let mut data = out;
+        let texts =
+            crate::ai::redact::split_free_text(orbivisor_types::ai::AiFreeText::Keep, &mut data);
+        assert!(texts.contains(&"qemu: could not open disk".to_string()));
+        assert!(!data.to_string().contains("could not"), "{data}");
+        assert_eq!(data["symptom"]["code"], "vm_wont_start");
+        assert_eq!(data["checks"][0]["state"], "problem");
+    }
+
+    #[test]
+    fn logs_are_capped_and_kept_as_free_text() {
+        let v = json!({ "lines": (0..5).map(|i| json!({ "at": i, "level": "error", "unit": "u", "pid": 1,
+            "message": format!("line {i}"), "cursor": "c" })).collect::<Vec<_>>(), "more": false });
+        let out = project_node_logs(&v, "n1", "orbivisord", 3);
+        assert_eq!(out["lines"].as_array().unwrap().len(), 3);
+        assert_eq!(out["more"], true);
+        assert!(out["lines"][0].get("cursor").is_none());
+        let v =
+            json!({ "kind": "qemu", "exists": true, "text": "a\n\nb\nc\n", "truncated": false });
+        let out = project_vm_log(&v, "web", 2);
+        assert_eq!(out["text"], json!(["b", "c"]));
+        assert_eq!(out["truncated"], true);
+        let mut data = out;
+        let texts =
+            crate::ai::redact::split_free_text(orbivisor_types::ai::AiFreeText::Keep, &mut data);
+        assert_eq!(texts, ["b", "c"]);
+    }
 
     #[test]
     fn compact_drops_noise_and_caps_lists() {

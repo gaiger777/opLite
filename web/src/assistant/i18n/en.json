@@ -87,14 +87,19 @@
         "backups": "Backups",
         "backup_jobs": "Backup jobs",
         "dr_plans": "DR plans",
-        "dr_report": "DR report of plan {{plan}}"
+        "dr_report": "DR report of plan {{plan}}",
+        "diagnose": "Diagnosis of {{kind}} {{name}}",
+        "node_logs": "Logs of node {{node}} ({{source}})",
+        "vm_logs": "QEMU log of VM {{vm}}"
       },
       "kind": {
         "vm": "VM",
         "node": "Node",
         "storagepool": "Storage pool",
         "network": "Network",
-        "hagroup": "HA group"
+        "hagroup": "HA group",
+        "task": "Task",
+        "alert": "Alert"
       },
       "sort": {
         "cpu": "CPU",
@@ -234,7 +239,7 @@
       },
       "tasks": {
         "name": "Tasks",
-        "sends": "Tasks: kind, target, requester, times, result and the first line of an error"
+        "sends": "Tasks: kind, target, requester, times, result and the first line of an error; diagnoses (checks and timeline) and masked log lines (node error lines, VM QEMU log) you may read"
       },
       "audit": {
         "name": "Audit log",

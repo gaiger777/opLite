@@ -516,7 +516,7 @@ impl AiToolGroup {
             }
             Self::Alerts => "Active alerts and alert history: rule, target, severity, time",
             Self::Tasks => {
-                "Tasks: kind, target, requester, times, result and the first line of an error"
+                "Tasks: kind, target, requester, times, result and the first line of an error; diagnoses (checks and timeline) and masked log lines (node error lines, VM QEMU log) you may read"
             }
             Self::Audit => {
                 "Audit log entries: time, user, action, target, status (details shortened)"

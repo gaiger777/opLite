@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Instant;
 
+use axum::Extension;
 use axum::extract::{OriginalUri, State};
 use orbivisor_types::alert::{
     AlertRuleSpec, AlertState, AlertView, NotificationState, Severity, SubjectKind,
@@ -35,6 +36,7 @@ use serde::Deserialize;
 use utoipa::IntoParams;
 use uuid::Uuid;
 
+use crate::ai::tools::dispatch::AiCallTag;
 use crate::audit::{api_path, parse_time, record_action};
 use crate::auth::Principal;
 use crate::authz::Found;
@@ -75,8 +77,11 @@ pub async fn get_diagnose(
     ClientIp(ip): ClientIp,
     OriginalUri(uri): OriginalUri,
     Query(params): Query<DiagnoseParams>,
+    ai: Option<Extension<AiCallTag>>,
 ) -> Result<Json<Diagnosis>, ApiError> {
     let started = Instant::now();
+    // 도우미 도구가 부른 것이면 로그 읽기 감사 줄에 대화를 붙인다(계획 138-4).
+    let via = crate::audit::via_assistant(ai.as_ref());
     if params.id.is_empty() || params.id.len() > MAX_ID {
         return Err(ApiError::bad_request(format!(
             "id must be 1 to {MAX_ID} characters"
@@ -102,7 +107,8 @@ pub async fn get_diagnose(
         && let Some(vm) = facts.vm.clone()
     {
         let node = facts.node.as_ref().map(|n| n.id);
-        facts.qemu_log = Some(read_qemu_log(&state, &principal, ip, started, &vm, node).await);
+        facts.qemu_log =
+            Some(read_qemu_log(&state, &principal, ip, started, &vm, node, &via).await);
     }
     let symptom = select_symptom(&facts.symptom_facts());
     let checks = checks_for(symptom)
@@ -119,7 +125,7 @@ pub async fn get_diagnose(
         if let Some(node) = &facts.node {
             timeline.extend(
                 log_entries(
-                    &state, &principal, ip, &uri, started, node, window, &mut notes,
+                    &state, &principal, ip, &uri, started, node, window, &via, &mut notes,
                 )
                 .await,
             );
@@ -1194,7 +1200,8 @@ fn error_lines(text: &str) -> Vec<String> {
 
 /// 그 VM의 마지막 실행 QEMU 오류 출력(계획 138-2 `GET /vms/{key}/logs`와 같은 길 — 이 노드면 하이퍼바이저, 아니면
 /// `ReadVmLog`). 켜기에 실패한 실행도 `qemu.log`에 쓰고(켤 때 앞 것을 `qemu.log.1`로 돌림), 지금 도는 VM이면 이번 실행은
-/// 멀쩡하므로 지난 실행(`qemu_previous`)을 본다. 부르는 쪽이 `vm.console`을 봤다. 읽으면 감사 `vm.logs.read` 한 줄.
+/// 멀쩡하므로 지난 실행(`qemu_previous`)을 본다. 부르는 쪽이 `vm.console`을 봤다. 읽으면 감사 `vm.logs.read` 한 줄(`via`는
+/// 도우미 표시 — [`crate::audit::via_assistant`]).
 async fn read_qemu_log(
     state: &Arc<AppState>,
     principal: &Principal,
@@ -1202,6 +1209,7 @@ async fn read_qemu_log(
     started: Instant,
     vm: &Vm,
     node: Option<Uuid>,
+    via: &str,
 ) -> Result<QemuLog, String> {
     let Some(node) = vm.status.node.or(vm.spec.node).or(node) else {
         return Err("vm_never_placed".into());
@@ -1229,7 +1237,7 @@ async fn read_qemu_log(
         "/diagnose".into(),
         200,
         started,
-        format!("vm={} kind={} via=diagnose", vm.name, kind.as_str()),
+        format!("vm={} kind={} via=diagnose{via}", vm.name, kind.as_str()),
     );
     Ok(QemuLog {
         kind: kind.as_str(),
@@ -1464,6 +1472,7 @@ async fn log_entries(
     started: Instant,
     node: &Node,
     window: DiagnoseWindow,
+    via: &str,
     notes: &mut Vec<String>,
 ) -> Vec<TimelineEntry> {
     if !node.status.features.iter().any(|f| f == NODE_LOGS) {
@@ -1516,7 +1525,7 @@ async fn log_entries(
         200,
         started,
         format!(
-            "node={} source=orbivisord,storage,network level=error since={} until={} via=diagnose",
+            "node={} source=orbivisord,storage,network level=error since={} until={} via=diagnose{via}",
             node.name, window.from, window.to
         ),
     );

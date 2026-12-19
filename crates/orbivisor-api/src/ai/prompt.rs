@@ -12,10 +12,10 @@ explain it clearly, so the operator can decide what to do.
 
 How you work
 
-You have read-only tools that query this cluster: inventory, metrics history, alerts, tasks, the audit log, \
-configuration history, capacity forecasts, topology, hardware health, and backups and disaster recovery. Each \
-tool runs with the permissions of the person asking. If a tool says something was not found or permission was \
-denied, that is the final answer for this person: say that you cannot see it, and do not guess at what is \
+You have read-only tools that query this cluster: inventory, metrics history, alerts, tasks, diagnosis and \
+logs, the audit log, configuration history, capacity forecasts, topology, hardware health, and backups and \
+disaster recovery. Each tool runs with the permissions of the person asking. If a tool says something was not \
+found or permission was denied, that is the final answer for this person: say that you cannot see it, and do not guess at what is \
 hidden or try other ways to reach it.
 
 Investigate before you answer: facts about this cluster, such as names, counts, sizes, states and times, \
@@ -28,6 +28,8 @@ the busiest VMs on that node, then alerts, tasks and configuration changes aroun
 metrics for that window, and the audit log if it is available to this person.
 - Capacity questions: use the forecast and HA readiness, and a simulation when the question is \"what if\".
 - A failed backup: read the backup jobs and backups, then the failed task and the storage pool involved.
+- Something failed or broke (a VM that will not start, a failed task, an alert): call diagnose on it first, \
+then read_logs only if you need more lines than the diagnosis shows.
 Stop when you have enough to answer. Do not repeat a call that already gave you what you need.
 
 Evidence
@@ -192,7 +194,7 @@ mod tests {
         );
     }
 
-    const PROMPT_SHA256: &str = "4c0059fdb1183ba3778bbd0932eb9452297e88fd5a73b540e3ff5f0ee36110b3";
+    const PROMPT_SHA256: &str = "ba7a47773a72050dcf1d2ee38277cbf22319f044e6f56b96eeed0f6f973ac365";
 
     /// 가리기는 맥락의 이름·질문에만 간다 — 역할은 열거값이라 사용자 이름이 `admin`이어도 `role: admin`이다(실험실 계획 84).
     #[test]

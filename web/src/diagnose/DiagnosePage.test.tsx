@@ -1,10 +1,15 @@
 // 계획 138-3 원인 찾기 화면: 머리(대상·증상), 점검 순서(첫 문제 펼침·상태 글자), 시간표 고르기, 전부 정상 글, 주소 없음.
+// 계획 138-4: "요약·원인 추정" 단추의 보이기 조건·로그가 가는 곳 알림·도우미에 건네는 질문.
 import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 
+import type { Principal } from "@/api/types";
+import { DISCLOSURE } from "@/assistant/fixtures";
+import { isLoopbackHost, staysInCluster } from "@/diagnose/AiSummary";
 import { DiagnosePage } from "@/diagnose/DiagnosePage";
 import { alertKey, diagnoseHref } from "@/diagnose/link";
+import { assistantState, resetAssistantEntry } from "@/layout/assistantEntry";
 import { expectNoAxeViolations } from "@/test/axe";
 import { mockLists, renderPage } from "@/test/render";
 import { apiUrl, server } from "@/test/server";
@@ -148,4 +153,105 @@ it("builds alert keys like the server", () => {
     "r/node/n1/hw/PSU2",
   );
   expect(diagnoseHref("alert", "r/node/n1")).toBe("/diagnose?kind=alert&id=r%2Fnode%2Fn1");
+});
+
+// 계획 138-4: "요약·원인 추정" — 도우미를 쓸 수 있고 켜져 있고 `tasks` 묶음(도구 `diagnose`)이 있을 때만, 옆에 로그가 가는 곳
+describe("summarize with the AI assistant", () => {
+  const VIEWER: Principal = {
+    user: "00000000-0000-0000-0000-000000000009",
+    name: "v",
+    role: "viewer",
+  };
+  const TASKS = [...DISCLOSURE.tools, { group: "tasks" as const, sends: "Tasks" }];
+  const BUTTON = "Summarize & likely cause";
+
+  function mockDisclosure(response: Response | object) {
+    server.use(
+      http.get(apiUrl("/ai/disclosure"), () =>
+        response instanceof Response ? response : HttpResponse.json(response),
+      ),
+    );
+  }
+
+  afterEach(() => resetAssistantEntry());
+
+  it("opens the assistant and sends the question about this target", async () => {
+    mockLists({});
+    mockDiagnose(diagnosis(PROBLEM));
+    mockDisclosure({ ...DISCLOSURE, tools: TASKS });
+    const user = userEvent.setup();
+    renderPage(<DiagnosePage />, at);
+    const button = await screen.findByRole("button", { name: BUTTON });
+    // 바깥 공급자: 로그가 어디로 가는지
+    expect(screen.getByText("Some log lines go to api.anthropic.com")).toBeInTheDocument();
+    // 제목 줄 오른쪽 위(새로 읽기 앞)
+    expect(button.nextElementSibling).toHaveTextContent("Refresh");
+    await user.click(button);
+    expect(assistantState()).toEqual({
+      open: true,
+      ask: {
+        question:
+          "Summarize this incident and tell me the most likely cause and where to look next\n" +
+          "Diagnose target: kind=vm, id=vm-1, at=2026-12-19T03:00:00.000Z",
+        send: true,
+      },
+    });
+  });
+
+  it("says logs stay inside the cluster for a provider on this node", async () => {
+    mockLists({});
+    mockDiagnose(diagnosis(PROBLEM));
+    mockDisclosure({
+      ...DISCLOSURE,
+      provider: "openai_compatible",
+      host: "127.0.0.1:11434",
+      tools: TASKS,
+    });
+    renderPage(<DiagnosePage />, at);
+    await screen.findByRole("button", { name: BUTTON });
+    expect(screen.getByText("Stays inside the cluster")).toBeInTheDocument();
+    expect(screen.queryByText(/Some log lines go to/)).toBeNull();
+  });
+
+  it.each([
+    [
+      "the assistant is off",
+      () =>
+        mockDisclosure(HttpResponse.json({ code: "ai_disabled", message: "off" }, { status: 404 })),
+      undefined,
+    ],
+    ["the tasks tools are not allowed", () => mockDisclosure(DISCLOSURE), undefined],
+    [
+      "the user may not use the assistant",
+      () => mockDisclosure({ ...DISCLOSURE, tools: TASKS }),
+      VIEWER,
+    ],
+  ])("has no button when %s", async (_why, mock, as) => {
+    mockLists({});
+    mockDiagnose(diagnosis(PROBLEM));
+    mock();
+    renderPage(<DiagnosePage />, { ...at, ...(as ? { as } : {}) });
+    await screen.findByRole("region", { name: "Checks" });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(screen.queryByRole("button", { name: BUTTON })).toBeNull();
+    expect(screen.queryByText(/Some log lines go to|Stays inside the cluster/)).toBeNull();
+  });
+
+  it("treats only this node's own address as inside the cluster", () => {
+    for (const host of ["localhost", "localhost:11434", "127.0.0.1:11434", "[::1]:11434"]) {
+      expect(isLoopbackHost(host)).toBe(true);
+    }
+    for (const host of [
+      "192.168.0.10:11434",
+      "10.0.0.5",
+      "api.anthropic.com",
+      "localhost.evil.example",
+      "",
+    ]) {
+      expect(isLoopbackHost(host)).toBe(false);
+    }
+    expect(staysInCluster({ provider: "openai_compatible", host: "localhost:11434" })).toBe(true);
+    // Anthropic은 주소가 루프백이어도(게이트웨이) 바깥으로 본다
+    expect(staysInCluster({ provider: "anthropic", host: "localhost:8080" })).toBe(false);
+  });
 });
