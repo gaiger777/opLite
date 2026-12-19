@@ -29,12 +29,13 @@ use common::{Daemon, eventually};
 use orbivisor_types::alert::{DEFAULT_RULE_LABEL, default_safety_rules};
 use orbivisor_types::node::{
     AI_ASSISTANT, AI_MCP_CLIENT, AI_MCP_SERVER, AI_OPENAI_COMPATIBLE, ALERT_SAFETY, ALERT_SILENCE,
-    API_TOKEN_POLICY, AUDIT_CHAIN, BACKUP_API, CAPACITY_FORECAST, CEPH_LIFECYCLE, CEPH_MAINTENANCE,
-    CEPH_POOL_POLICY, CLUSTER_UPGRADE, CONFIDENTIAL_VM, DEPLOY_GPUS, DISK_ENCRYPTION, DISK_MOVE,
-    DPM, FEATURES, FOLDER_HOSTS, FOLDER_WORKSPACES, FREE_PAGE_REPORTING, GPU, GPU_DEFAULT_POLICY,
-    GUEST_TOOLS, HA_FLAP, HA_LIVE_ENABLE, HARDENED_VM, HARDWARE_HEALTH, HOST_TRUST, IMAGE_LIBRARY,
-    KERNEL_IPAM, LICENSE_KEYS, LIVE_NIC_IP, LOCKDOWN, LOGIN_POLICY, METRICS_STREAM, NETWORK_ZONES,
-    OVN_CA, PDU_POWER, POOL_IMPORT_FILES, POWER_METRICS, RECOVERY_CHECK, RULE_BUILDER, SDN_BUILTIN,
+    API_TOKEN_POLICY, AUDIT_CHAIN, BACKUP_API, CAPACITY_FORECAST, CEPH_CRUSH_TOPOLOGY,
+    CEPH_KEY_ROTATION, CEPH_LIFECYCLE, CEPH_MAINTENANCE, CEPH_POOL_CHANGE, CEPH_POOL_POLICY,
+    CLUSTER_UPGRADE, CONFIDENTIAL_VM, DEPLOY_GPUS, DISK_ENCRYPTION, DISK_MOVE, DPM, FEATURES,
+    FOLDER_HOSTS, FOLDER_WORKSPACES, FREE_PAGE_REPORTING, GPU, GPU_DEFAULT_POLICY, GUEST_TOOLS,
+    HA_FLAP, HA_LIVE_ENABLE, HARDENED_VM, HARDWARE_HEALTH, HOST_TRUST, IMAGE_LIBRARY, KERNEL_IPAM,
+    LICENSE_KEYS, LIVE_NIC_IP, LOCKDOWN, LOGIN_POLICY, METRICS_STREAM, NETWORK_ZONES, OVN_CA,
+    PDU_POWER, POOL_IMPORT_FILES, POWER_METRICS, RECOVERY_CHECK, RULE_BUILDER, SDN_BUILTIN,
     SHARED_DISKS, SPACES_ONLY, USAGE_ENERGY, VM_BATCH, VOLUME_WIPE,
 };
 use serde_json::Value;
@@ -114,6 +115,12 @@ const MIXED_CHECKED: &[&str] = &[
     LOGIN_POLICY,
     // 계획 135: 목록의 HA 켜기·끄기(`POST /vms/{key}/ha`)가 섞인 판에서 409(켜진 VM의 HA 켜기는 PUT이 지금처럼 409 `vm_running`)
     HA_LIVE_ENABLE,
+    // 계획 131-1: 이미 있는 Ceph 풀의 정책 바꾸기가 섞인 판에서 409
+    CEPH_POOL_CHANGE,
+    // 계획 131-2: CRUSH 맞추기와 랙 장애 영역이 섞인 판에서 409
+    CEPH_CRUSH_TOPOLOGY,
+    // 계획 131-3: 클라이언트 키 바꾸기·옛 키 지우기가 섞인 판에서 409
+    CEPH_KEY_ROTATION,
 ];
 
 /// 저장소 개발 키로 서명한 노드 기준 `opl2` 키(1년)
@@ -695,6 +702,9 @@ async fn rolling_upgrade_from_the_previous_build() {
     let audit_chain_is_new = new.contains(&AUDIT_CHAIN);
     let login_policy_is_new = new.contains(&LOGIN_POLICY);
     let ha_live_is_new = new.contains(&HA_LIVE_ENABLE);
+    let ceph_pool_change_is_new = new.contains(&CEPH_POOL_CHANGE);
+    let ceph_crush_is_new = new.contains(&CEPH_CRUSH_TOPOLOGY);
+    let ceph_key_is_new = new.contains(&CEPH_KEY_ROTATION);
     let kept = snapshot(&nodes[0]).await;
     check_reads_and_writes(&nodes, "old", &kept, &token).await;
 
@@ -1316,6 +1326,43 @@ async fn rolling_upgrade_from_the_previous_build() {
             .await;
             assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");
             assert_eq!(body["code"], "cluster_upgrading", "{step}: {body}");
+        }
+        if i + 1 < nodes.len() && ceph_key_is_new {
+            // 섞인 판: 옛 노드는 키 교체 칸(`CephKeys`)과 Task를 풀지 못하므로 409 `cluster_upgrading`(계획 131-3)
+            for path in ["/ceph/keys/rotate", "/ceph/keys/revoke"] {
+                let (status, body) = post_api(&nodes[i], &token, path, serde_json::json!({})).await;
+                assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");
+                assert_eq!(body["code"], "cluster_upgrading", "{step}: {body}");
+            }
+        }
+        if i + 1 < nodes.len() && ceph_crush_is_new {
+            // 섞인 판: 옛 노드는 CRUSH 맞추기 Task와 랙 장애 영역을 풀지 못하므로 409 `cluster_upgrading`(계획 131-2)
+            for (path, body) in [
+                ("/ceph/crush", serde_json::json!({})),
+                (
+                    "/ceph/pools",
+                    serde_json::json!({ "name": "racked", "policy": { "failure_domain": "rack" } }),
+                ),
+            ] {
+                let (status, body) = post_api(&nodes[i], &token, path, body).await;
+                assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");
+                assert_eq!(body["code"], "cluster_upgrading", "{step}: {body}");
+            }
+        }
+        if i + 1 < nodes.len() && ceph_pool_change_is_new {
+            // 섞인 판: 옛 노드는 정책 바꾸기 Task를 풀지 못하므로 새 노드가 미리 보기·바꾸기를 409 `cluster_upgrading`으로
+            // 거절한다(계획 131-1, Ceph가 없어도 판 확인이 먼저다).
+            for what in ["preview", "policy"] {
+                let (status, body) = post_api(
+                    &nodes[i],
+                    &token,
+                    &format!("/ceph/pools/vmpool/{what}"),
+                    serde_json::json!({ "size": 3 }),
+                )
+                .await;
+                assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");
+                assert_eq!(body["code"], "cluster_upgrading", "{step}: {body}");
+            }
         }
         if i + 1 < nodes.len() && ceph_maintenance_is_new {
             // 섞인 판: 옛 노드는 차례 재시작 Task를 풀지 못하므로 새 노드가 409 `cluster_upgrading`으로 거절한다(계획 130-3).

@@ -12,6 +12,7 @@ import {
   osdHosts,
   pgSummary,
   poolEstimate,
+  topologyDomains,
   publicNetworkFor,
   recoveryProgress,
   sameNodePath,
@@ -168,6 +169,15 @@ it("estimates the usable space and the node failures a pool survives", () => {
     places: 4,
     serving: 0,
     durable: 0,
+  });
+  // 계획 131-2: 랙은 랙 아래 OSD의 랙 수(랙 밖 호스트는 세지 않는다)
+  const racked = osds.map((o) => (o.host === "c" ? o : { ...o, crush: { rack: `r-${o.host}` } }));
+  expect(topologyDomains(osds)).toEqual([]);
+  expect(topologyDomains(racked)).toEqual(["rack"]);
+  expect(poolEstimate(racked, 2, { ...DEFAULT_POLICY, domain: "rack" })).toMatchObject({
+    places: 2,
+    serving: 1,
+    durable: 1,
   });
 });
 

@@ -217,6 +217,7 @@ impl Env {
             memory_mib: 8192,
             memory_installed_mib: None,
             memory_kdump_mib: None,
+            ceph_key_gen: None,
             hypervisor: "mock".into(),
             bridges: vec![],
             // 테스트 VM은 virt(aarch64) 머신이다.

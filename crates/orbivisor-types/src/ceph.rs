@@ -18,8 +18,18 @@ pub type CephCluster = Resource<CephSpec, CephStatus>;
 
 /// `CephCluster` 리소스의 이름(클러스터에 하나뿐)
 pub const CEPH_NAME: &str = "ceph";
-/// 노드가 RBD 풀에 붙는 Ceph 사용자(`client.orbivisor`)의 id
+/// 노드가 RBD 풀에 붙는 Ceph 사용자(`client.orbivisor`)의 id(0세대 — 키를 바꾸면 [`client_id`])
 pub const CLIENT_ID: &str = "orbivisor";
+
+/// 세대 `generation`의 클라이언트 id(계획 131-3): 0은 `orbivisor`, N은 `orbivisor-N`. 한 Ceph 이름에는 키가 하나라 키를 바꿀
+/// 때마다 새 이름을 쓴다(켜진 QEMU는 옛 이름·키로 그대로 돈다).
+pub fn client_id(generation: u32) -> String {
+    if generation == 0 {
+        CLIENT_ID.to_string()
+    } else {
+        format!("{CLIENT_ID}-{generation}")
+    }
+}
 /// mon 수의 상한
 pub const MAX_MONS: usize = 5;
 /// OSD를 둘 수 있는 디스크의 최소 크기(5 GiB)
@@ -47,7 +57,7 @@ impl ResourceSpec for CephSpec {
 }
 
 /// Ceph 비밀 키(base64, `ceph-authtool --gen-print-key` 모양)
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 pub struct CephKeys {
     /// `mon.`
@@ -56,8 +66,43 @@ pub struct CephKeys {
     pub admin: String,
     /// `client.bootstrap-osd`
     pub bootstrap_osd: String,
-    /// `client.orbivisor`
+    /// 지금 클라이언트 키(`client.{client_id(client_gen)}`)
     pub client: String,
+    /// 지금 클라이언트 키의 세대(계획 131-3 — 0이면 `client.orbivisor`). 옛 노드는 이 칸을 풀지 못하므로 기능
+    /// `ceph-key-rotation`이 모든 노드에 있을 때만 바뀐다.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub client_gen: u32,
+    /// 바꾸는 중인 다음 세대(`client_gen + 1`)의 키: Ceph에 넣었고 노드 키링에도 쓰지만 아직 풀이 쓰지 않는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_next: Option<String>,
+    /// 바꾼 뒤 아직 지우지 않은 옛 키(켜진 VM이 쓸 수 있다)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub client_old: Vec<CephOldKey>,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
+impl CephKeys {
+    /// 노드 키링에 쓸 클라이언트 키들(세대, 키): 지금, 다음, 옛 키
+    pub fn client_keys(&self) -> Vec<(u32, &str)> {
+        let mut keys = vec![(self.client_gen, self.client.as_str())];
+        if let Some(next) = &self.client_next {
+            keys.push((self.client_gen + 1, next.as_str()));
+        }
+        keys.extend(
+            self.client_old
+                .iter()
+                .map(|o| (o.generation, o.key.as_str())),
+        );
+        keys
+    }
+
+    /// 키링에 든 가장 새 세대(교체 중이면 다음 세대)
+    pub fn newest_gen(&self) -> u32 {
+        self.client_gen + u32::from(self.client_next.is_some())
+    }
 }
 
 // 키가 로그에 나가지 않게 가린다.
@@ -68,7 +113,80 @@ impl fmt::Debug for CephKeys {
             .field("admin", &"***")
             .field("bootstrap_osd", &"***")
             .field("client", &"***")
+            .field("client_gen", &self.client_gen)
+            .field("client_next", &self.client_next.as_ref().map(|_| "***"))
+            .field("client_old", &self.client_old)
             .finish()
+    }
+}
+
+/// 바꾼 뒤 아직 지우지 않은 클라이언트 키(계획 131-3)
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CephOldKey {
+    /// 세대(`client.{client_id(generation)}`)
+    pub generation: u32,
+    pub key: String,
+    /// 바꾼 때(유닉스 초)
+    pub retired_at: u64,
+}
+
+impl fmt::Debug for CephOldKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CephOldKey")
+            .field("generation", &self.generation)
+            .field("key", &"***")
+            .field("retired_at", &self.retired_at)
+            .finish()
+    }
+}
+
+/// `POST /ceph/keys/revoke`(계획 131-3)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct CephKeyRevokeRequest {
+    /// 옛 이름으로 붙은 mon 세션을 확인하지 않고 지운다(그 이름으로 도는 VM은 다음 mon 다시 붙기에서 디스크를 잃는다).
+    #[serde(default)]
+    pub force: bool,
+}
+
+/// `GET /ceph`의 클라이언트 키(계획 131-3 — 키는 싣지 않는다)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct CephClientView {
+    /// 지금 id(`orbivisor`, `orbivisor-1` …)
+    pub id: String,
+    pub generation: u32,
+    /// 다음 키로 바꾸는 중이다.
+    pub rotating: bool,
+    /// 아직 지우지 않은 옛 id와 바꾼 때
+    pub old: Vec<CephOldClient>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct CephOldClient {
+    pub id: String,
+    /// 바꾼 때(유닉스 초)
+    pub retired_at: u64,
+}
+
+impl CephClientView {
+    pub fn new(keys: &CephKeys) -> Self {
+        Self {
+            id: client_id(keys.client_gen),
+            generation: keys.client_gen,
+            rotating: keys.client_next.is_some(),
+            old: keys
+                .client_old
+                .iter()
+                .map(|o| CephOldClient {
+                    id: client_id(o.generation),
+                    retired_at: o.retired_at,
+                })
+                .collect(),
+        }
     }
 }
 
@@ -363,6 +481,10 @@ pub struct OsdReport {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub apply_latency_ms: Option<u32>,
+    /// 호스트 위의 CRUSH 자리(`osd tree`의 조상 — 계획 131-2)
+    #[serde(skip_serializing_if = "CephCrushPlace::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub crush: CephCrushPlace,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -419,6 +541,26 @@ pub struct PoolReport {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub orbivisor_pool: Option<String>,
+    /// I/O를 받는 가장 적은 사본 수(계획 131-1)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub min_size: Option<u32>,
+    /// CRUSH 규칙 이름(계획 131-1)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub crush_rule: Option<String>,
+    /// 규칙이 고르는 장치 종류(없으면 모든 장치, 계획 131-1)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub device_class: Option<String>,
+    /// 규칙의 장애 영역(`host`·`osd`·`rack`… — 규칙을 못 읽었거나 모르는 모양이면 없음, 계획 131-1)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub failure_domain: Option<String>,
+    /// 이레이저 코딩 풀(계획 131-1)
+    #[serde(skip_serializing_if = "is_false")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub erasure: bool,
 }
 
 /// `GET /ceph`의 응답. 키는 담지 않는다.
@@ -455,6 +597,8 @@ pub struct CephView {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub noout: Vec<CephNoout>,
+    /// 노드가 RBD 풀에 붙는 클라이언트 이름(계획 131-3 — 키 없이)
+    pub client: CephClientView,
 }
 
 impl CephView {
@@ -474,6 +618,7 @@ impl CephView {
             managed_conf,
             tasks,
             noout: status.noout.clone(),
+            client: CephClientView::new(&spec.keys),
         }
     }
 }
@@ -606,6 +751,102 @@ impl CephPoolPolicy {
     }
 }
 
+/// 풀의 새 자리(계획 131-1): 장치 종류(없으면 모든 OSD)와 장애 영역. 둘 다 새 값이다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct CephPlacement {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub device_class: Option<String>,
+    #[serde(default, skip_serializing_if = "CephFailureDomain::is_host")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub failure_domain: CephFailureDomain,
+}
+
+/// `POST /ceph/pools/{pool}/preview`·`/policy`(계획 131-1): 이미 있는 Ceph 풀의 정책 바꾸기. 준 것만 바꾼다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct CephPoolChangeRequest {
+    /// 새 복제 수(1~3). min_size를 주지 않으면 Ceph 기본 셈(`size - size/2`)으로 함께 맞춘다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub size: Option<u8>,
+    /// 새 min_size(1~size): 사본이 이만큼 있어야 읽고 쓴다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub min_size: Option<u8>,
+    /// 새 자리(장치 종류·장애 영역). 바꾸면 풀의 데이터 거의 모두가 옮겨진다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub placement: Option<CephPlacement>,
+    /// min_size 1(사본 하나만 남아도 쓰기를 받음 — 그 사본을 잃으면 데이터를 잃는다)을 알고 한다.
+    #[serde(default)]
+    pub allow_min_size_one: bool,
+}
+
+/// `ceph-pool-change` Task가 할 일(계획 131-1). API가 확인한 값이다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct CephPoolChange {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub size: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub min_size: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub placement: Option<CephPlacement>,
+}
+
+/// 풀 정책 값(계획 131-1)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct CephPoolSettings {
+    pub size: u32,
+    pub min_size: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub device_class: Option<String>,
+    /// 장애 영역(모르면 없음)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub failure_domain: Option<String>,
+    /// CRUSH 규칙 이름
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub rule: Option<String>,
+}
+
+/// 정책 바꾸기의 미리 보기(계획 131-1). 바이트는 어림이다(쓴 양 기준, Ceph의 압축·가득 참 비율 전).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct CephPoolChangePreview {
+    /// Ceph 풀
+    pub pool: String,
+    /// 이 풀을 쓰는 Orbivisor 스토리지 풀
+    pub storage_pool: String,
+    pub before: CephPoolSettings,
+    pub after: CephPoolSettings,
+    /// 새 자리(장치 종류가 맞는 up·in OSD)의 장애 영역 수
+    pub places: u32,
+    /// 규칙이 바뀌어 풀의 데이터 거의 모두가 다른 OSD로 옮겨진다.
+    pub moves_data: bool,
+    /// 새로 써야 할 바이트(옮김·늘어난 사본)
+    pub written_bytes: u64,
+    /// 줄어든 사본으로 비는 바이트
+    pub freed_bytes: u64,
+    /// 장애 영역 하나를 잃으면 이 풀의 읽기·쓰기가 멈춘다(`size - 1 < min_size`).
+    pub loss_blocks_io: bool,
+    /// 장애 영역 하나를 잃어도 남은 곳에 사본을 다시 채울 자리가 있다(`places > size`).
+    pub refill: bool,
+    /// 경고 코드: `min-size-one`·`loss-blocks-io`·`no-refill`·`osd-domain`·`moves-data`
+    pub warnings: Vec<String>,
+}
+
 /// 이레이저 코딩 `k`(데이터 조각)+`m`(패리티 조각)
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -623,12 +864,116 @@ pub enum CephFailureDomain {
     #[default]
     Host,
     Osd,
+    /// 노드 레이블 `rack`으로 지은 CRUSH 버킷(계획 131-2 — 기능 `ceph-crush-topology`)
+    Rack,
+    /// 노드 레이블 `row`(계획 131-2)
+    Row,
+    /// 노드 레이블 `room`(계획 131-2)
+    Room,
 }
 
 impl CephFailureDomain {
     pub fn is_host(&self) -> bool {
         *self == Self::Host
     }
+
+    /// 노드 레이블로 지은 층(랙·줄·방 — 계획 131-2)인지
+    pub fn is_topology(&self) -> bool {
+        matches!(self, Self::Rack | Self::Row | Self::Room)
+    }
+
+    /// CRUSH 버킷 종류 이름(`host`, `osd`, `rack`, `row`, `room`)
+    pub fn crush_type(&self) -> &'static str {
+        match self {
+            Self::Host => "host",
+            Self::Osd => "osd",
+            Self::Rack => "rack",
+            Self::Row => "row",
+            Self::Room => "room",
+        }
+    }
+}
+
+/// CRUSH에서 호스트 위의 자리(계획 131-2): 방·줄·랙 이름(없으면 그 층 없음). 노드 레이블 `room`·`row`·`rack`과 같다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(default, deny_unknown_fields)]
+pub struct CephCrushPlace {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub room: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub row: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub rack: Option<String>,
+}
+
+impl CephCrushPlace {
+    pub fn is_empty(&self) -> bool {
+        self.room.is_none() && self.row.is_none() && self.rack.is_none()
+    }
+
+    /// 있는 층을 위에서 아래로: `(종류, 이름)`
+    pub fn levels(&self) -> impl Iterator<Item = (&'static str, &str)> {
+        [
+            ("room", &self.room),
+            ("row", &self.row),
+            ("rack", &self.rack),
+        ]
+        .into_iter()
+        .filter_map(|(kind, name)| name.as_deref().map(|n| (kind, n)))
+    }
+
+    /// 장애 영역 층 `domain`의 이름(랙·줄·방이 아니면 없음)
+    pub fn of(&self, domain: CephFailureDomain) -> Option<&str> {
+        match domain {
+            CephFailureDomain::Rack => self.rack.as_deref(),
+            CephFailureDomain::Row => self.row.as_deref(),
+            CephFailureDomain::Room => self.room.as_deref(),
+            CephFailureDomain::Host | CephFailureDomain::Osd => None,
+        }
+    }
+}
+
+/// `ceph-crush-sync` Task가 옮길 호스트 하나(계획 131-2)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct CephCrushMove {
+    /// CRUSH 호스트 이름
+    pub host: String,
+    /// 새 자리(비면 `root=default` 바로 아래)
+    #[serde(default)]
+    pub place: CephCrushPlace,
+}
+
+/// `GET /ceph/crush`의 호스트 하나(계획 131-2)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct CephCrushHost {
+    /// CRUSH 호스트 이름
+    pub host: String,
+    /// 이 호스트의 Orbivisor 노드 이름(찾지 못하면 없음 — 그대로 둔다)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub node: Option<String>,
+    /// 지금 자리(`osd tree`)
+    pub now: CephCrushPlace,
+    /// 노드 레이블이 원하는 자리
+    pub want: CephCrushPlace,
+    /// 옮겨야 한다(`now != want`).
+    pub moves: bool,
+}
+
+/// `GET /ceph/crush`(계획 131-2): OSD가 있는 호스트마다 지금·원하는 자리와 레이블대로 짓지 못하는 까닭
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct CephCrushView {
+    pub hosts: Vec<CephCrushHost>,
+    /// 까닭이 하나라도 있으면 맞추기를 거절한다(409 `ceph_crush_invalid`).
+    pub problems: Vec<String>,
 }
 
 /// `POST /ceph/osds/{id}/remove`(계획 130-2): OSD를 뺀다 — out, 데이터가 옮겨질 때까지 기다림, 멈춤, purge.
@@ -730,6 +1075,7 @@ mod tests {
             admin: DOC_KEY.into(),
             bootstrap_osd: "AQBHCbtT6APDHhAAAAAAAAAAAAAAAAAAAAAAAA==".into(),
             client: "AQBHCbtT6APDHhAA//////////////////////8=".into(),
+            ..Default::default()
         }
     }
 
@@ -778,6 +1124,45 @@ mod tests {
 
     fn ip(s: &str) -> IpAddr {
         s.parse().unwrap()
+    }
+
+    /// 계획 131-3: 세대마다 새 클라이언트 이름. 교체 칸은 비면 쓰지 않아 옛 자료와 같고, Debug와 보기에 키가 없다.
+    #[test]
+    fn client_generations_and_rotation_fields() {
+        assert_eq!(client_id(0), "orbivisor");
+        assert_eq!(client_id(3), "orbivisor-3");
+        let old = keys();
+        let json = serde_json::to_value(&old).unwrap();
+        assert_eq!(
+            json.as_object().unwrap().keys().collect::<Vec<_>>(),
+            ["admin", "bootstrap_osd", "client", "mon"]
+        );
+        assert_eq!(serde_json::from_value::<CephKeys>(json).unwrap(), old);
+        let rotating = CephKeys {
+            client_gen: 1,
+            client_next: Some("NEXTKEY".into()),
+            client_old: vec![CephOldKey {
+                generation: 0,
+                key: "OLDKEY".into(),
+                retired_at: 7,
+            }],
+            ..keys()
+        };
+        assert_eq!(rotating.newest_gen(), 2);
+        assert_eq!(
+            rotating.client_keys(),
+            [(1, old.client.as_str()), (2, "NEXTKEY"), (0, "OLDKEY")]
+        );
+        let debug = format!("{rotating:?}");
+        assert!(
+            !debug.contains("NEXTKEY") && !debug.contains("OLDKEY"),
+            "{debug}"
+        );
+        let view = serde_json::to_string(&CephClientView::new(&rotating)).unwrap();
+        assert_eq!(
+            view,
+            r#"{"id":"orbivisor-1","generation":1,"rotating":true,"old":[{"id":"orbivisor","retired_at":7}]}"#
+        );
     }
 
     /// 알려진 키를 풀어 그 값으로 다시 만들면 같다.

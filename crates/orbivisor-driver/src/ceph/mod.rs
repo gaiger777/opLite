@@ -2,10 +2,12 @@
 //! Ceph를 세우는 단계들.
 
 pub mod conf;
+pub mod crush;
 pub mod disks;
 pub mod host;
 pub mod install;
 pub mod json;
+pub mod keys;
 pub mod lifecycle;
 pub mod maintenance;
 pub mod policy;

@@ -223,4 +223,5 @@
 - [계획 132: 네트워크 구성도 — 라우터 묶음 접기·초점 보기·"라우터 N개" 꼬리표·LB 빈 상태 글](superpowers/plans/2026-12-18-plan132-topology-scale.md)
 - [계획 135: 켜진 VM의 HA 켜기(보호 준비 중 → 보호 중)와 VM 목록의 HA 칸·켜기·끄기](superpowers/plans/2026-12-18-plan135-ha-live-enable.md)
 - [계획 137: VM 목록 행 ⋯ 메뉴의 빠른 동작 — vCPU·메모리 바로 변경·마이그레이션·스냅샷·최적 배치에서 제외·편집](superpowers/plans/2026-12-18-plan137-list-quick-actions.md)
+- [계획 131: Ceph 3단계 — 이미 있는 풀의 정책 바꾸기·노드 꼬리표로 랙·줄·방 장애 영역·클라이언트 키 교체](superpowers/plans/2026-12-19-plan131-ceph-3.md)
 - [화면 고도화 1: 화면 오류 다시 보기·인프라 지도 고도화(상태·장애 꼬리표, VM 많은 노드)](superpowers/plans/2026-12-04-infra-map-upgrade.md)

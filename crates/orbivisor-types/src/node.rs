@@ -97,6 +97,11 @@ pub struct NodeStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub memory_kdump_mib: Option<u64>,
+    /// 이 노드의 Ceph 클라이언트 키링에 쓴 가장 새 키 세대(계획 131-3 — Ceph 에이전트가 쓴다). 키 교체 Task는 온라인 노드가 모두
+    /// 새 세대를 알린 뒤에 풀 사용자를 바꾼다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub ceph_key_gen: Option<u32>,
     /// 예: `qemu-hvf`, `qemu-kvm`, `qemu-tcg`
     pub hypervisor: String,
     /// 이 노드에 있는 Linux 브리지. 스케줄러가 브리지 네트워크를 쓰는 VM을 배치할 때 본다.
@@ -998,6 +1003,9 @@ pub const FEATURES: &[&str] = &[
     AUDIT_CHAIN,
     LOGIN_POLICY,
     HA_LIVE_ENABLE,
+    CEPH_POOL_CHANGE,
+    CEPH_CRUSH_TOPOLOGY,
+    CEPH_KEY_ROTATION,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -1291,6 +1299,15 @@ pub const CEPH_MAINTENANCE: &str = "ceph-maintenance";
 /// Ceph 풀 저장 정책(계획 130-4): Task `ceph-pool-create`의 `policy`(이레이저 코딩·장치 종류·장애 영역). 옛 노드는 정책을 버리고
 /// 복제 풀을 만들므로 모든 노드가 알릴 때만 받는다.
 pub const CEPH_POOL_POLICY: &str = "ceph-pool-policy";
+/// 이미 있는 Ceph 풀의 정책 바꾸기(계획 131-1): Task `ceph-pool-change`와 `POST /ceph/pools/{pool}/preview`·`/policy`. 옛 노드는 그
+/// Task를 풀지 못하므로 모든 노드가 알릴 때만 받는다.
+pub const CEPH_POOL_CHANGE: &str = "ceph-pool-change";
+/// 노드 레이블로 짓는 CRUSH 계층과 랙·줄·방 장애 영역(계획 131-2): Task `ceph-crush-sync`, `POST /ceph/crush`, 풀 만들기·정책
+/// 바꾸기의 장애 영역 `rack`·`row`·`room`. 옛 노드는 그 Task와 값을 풀지 못하므로 모든 노드가 알릴 때만 받는다.
+pub const CEPH_CRUSH_TOPOLOGY: &str = "ceph-crush-topology";
+/// Ceph 클라이언트 키 교체(계획 131-3): `CephKeys`의 새 칸(옛 노드는 모르는 칸을 거절한다), 노드 상태 `ceph_key_gen`, Task
+/// `ceph-key-rotate`·`ceph-key-revoke`. 모든 노드가 알릴 때만 받는다.
+pub const CEPH_KEY_ROTATION: &str = "ceph-key-rotation";
 /// 볼륨을 지울 때 남은 데이터 지우기(계획 127-5): 풀 `wipe_on_delete`. 옛 노드는 풀의 새 칸을 풀지 못하므로 `none`이 아닌 값은
 /// 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
 pub const VOLUME_WIPE: &str = "volume-wipe";
@@ -2147,6 +2164,9 @@ mod tests {
                 "audit-chain",
                 "login-policy",
                 "ha-live-enable",
+                "ceph-pool-change",
+                "ceph-crush-topology",
+                "ceph-key-rotation",
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
@@ -2530,6 +2550,17 @@ mod tests {
     fn ha_live_enable_feature() {
         assert_eq!(HA_LIVE_ENABLE, "ha-live-enable");
         assert!(FEATURES.contains(&HA_LIVE_ENABLE));
+    }
+
+    /// 계획 131: 풀 정책 바꾸기와 CRUSH 계층은 `FEATURES`에 알린다.
+    #[test]
+    fn ceph_131_features() {
+        assert_eq!(CEPH_POOL_CHANGE, "ceph-pool-change");
+        assert_eq!(CEPH_CRUSH_TOPOLOGY, "ceph-crush-topology");
+        assert!(FEATURES.contains(&CEPH_POOL_CHANGE));
+        assert!(FEATURES.contains(&CEPH_CRUSH_TOPOLOGY));
+        assert_eq!(CEPH_KEY_ROTATION, "ceph-key-rotation");
+        assert!(FEATURES.contains(&CEPH_KEY_ROTATION));
     }
 
     /// 계획 107-1: 내장 DHCP 상태가 없으면 옛 노드 상태 그대로, 있으면 왕복한다(오류가 없으면 쓰지 않는다).

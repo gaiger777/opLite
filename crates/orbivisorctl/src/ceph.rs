@@ -67,6 +67,110 @@ pub(crate) enum CephCmd {
         #[arg(long)]
         no_wait: bool,
     },
+    /// CRUSH 계층을 노드 레이블 `room`·`row`·`rack`대로(계획 131-2). 명령이 없으면 호스트마다 지금 자리 → 레이블이 원하는 자리를
+    /// 보인다.
+    Crush {
+        #[command(subcommand)]
+        cmd: Option<CephCrushCmd>,
+    },
+    /// 노드가 RBD 풀에 붙는 클라이언트 키(계획 131-3). 명령이 없으면 지금 이름과 지우지 않은 옛 이름을 보인다.
+    Key {
+        #[command(subcommand)]
+        cmd: Option<CephKeyCmd>,
+    },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum CephKeyCmd {
+    /// 지금 클라이언트 이름과 지우지 않은 옛 이름
+    Show,
+    /// 새 이름·키(`client.orbivisor-N`)로 바꾼다. 켜진 VM은 옛 이름으로 그대로 돈다.
+    Rotate {
+        /// 확인을 묻지 않는다(터미널이 아니면 있어야 한다).
+        #[arg(long)]
+        yes: bool,
+        /// Task를 기다리지 않는다.
+        #[arg(long)]
+        no_wait: bool,
+    },
+    /// 옛 이름·키를 Ceph에서 지운다. 옛 이름으로 붙은 VM이 있으면 실패한다.
+    Revoke {
+        /// 붙은 세션을 보지 않고 지운다(그 VM은 디스크를 잃을 수 있다).
+        #[arg(long)]
+        force: bool,
+        /// 확인을 묻지 않는다(터미널이 아니면 있어야 한다).
+        #[arg(long)]
+        yes: bool,
+        /// Task를 기다리지 않는다.
+        #[arg(long)]
+        no_wait: bool,
+    },
+}
+
+/// `GET /ceph`의 클라이언트 키 줄들(키는 오지 않는다)
+fn key_lines(view: &Value) -> Vec<String> {
+    let client = &view["client"];
+    let mut lines = vec![format!("client: client.{}", cell(&client["id"]))];
+    if client["rotating"].as_bool() == Some(true) {
+        lines.push("rotating: a new key is being added".into());
+    }
+    for old in client["old"].as_array().into_iter().flatten() {
+        lines.push(format!("old: client.{} (not revoked)", cell(&old["id"])));
+    }
+    lines
+}
+
+#[derive(Subcommand)]
+pub(crate) enum CephCrushCmd {
+    /// 호스트마다 지금 자리와 레이블이 원하는 자리, 레이블대로 짓지 못하는 까닭
+    Show,
+    /// 레이블대로 호스트를 옮긴다(버킷을 만들고 옮김 — 그 층을 장애 영역으로 쓰는 풀의 데이터가 다시 놓인다).
+    Apply {
+        /// 확인을 묻지 않는다(터미널이 아니면 있어야 한다).
+        #[arg(long)]
+        yes: bool,
+        /// Task를 기다리지 않는다.
+        #[arg(long)]
+        no_wait: bool,
+    },
+}
+
+/// CRUSH 자리 한 줄(`room=hall/rack=r1`, 비면 `default`)
+fn crush_place(p: &Value) -> String {
+    let parts: Vec<String> = ["room", "row", "rack"]
+        .iter()
+        .filter_map(|k| p[*k].as_str().map(|v| format!("{k}={v}")))
+        .collect();
+    if parts.is_empty() {
+        "default".into()
+    } else {
+        parts.join("/")
+    }
+}
+
+/// `ceph crush`의 표와 까닭
+fn crush_lines(view: &Value) -> (Vec<Vec<String>>, Vec<String>) {
+    let rows = view["hosts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|h| {
+            vec![
+                cell(&h["host"]),
+                cell(&h["node"]),
+                crush_place(&h["now"]),
+                crush_place(&h["want"]),
+                if h["moves"] == true { "move" } else { "ok" }.to_string(),
+            ]
+        })
+        .collect();
+    let problems = view["problems"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|p| format!("problem: {}", p.as_str().unwrap_or_default()))
+        .collect();
+    (rows, problems)
 }
 
 #[derive(Subcommand)]
@@ -177,13 +281,127 @@ pub(crate) enum CephPoolCmd {
         /// 이 장치 종류(hdd, ssd, nvme)의 OSD에만 둔다.
         #[arg(long)]
         device_class: Option<String>,
-        /// 사본·조각을 나눠 두는 단위: host(기본 — 노드 하나를 잃어도 된다), osd(시험용 — 한 노드에 다 둘 수 있다)
-        #[arg(long, value_parser = ["host", "osd"])]
+        /// 사본·조각을 나눠 두는 단위: host(기본 — 노드 하나를 잃어도 된다), osd(시험용 — 한 노드에 다 둘 수 있다),
+        /// rack·row·room(노드 레이블로 지은 CRUSH 층 — `ceph crush`, 계획 131-2)
+        #[arg(long, value_parser = ["host", "osd", "rack", "row", "room"])]
         failure_domain: Option<String>,
         /// Task를 기다리지 않는다.
         #[arg(long)]
         no_wait: bool,
     },
+    /// 이미 있는 Ceph 풀 POOL의 정책을 바꾼다(계획 131-1): 복제 수·min_size·장치 종류·장애 영역. 먼저 무엇이 일어나는지
+    /// (데이터 옮김, 장애 영역 하나를 잃을 때 I/O 멈춤)를 보이고 풀 이름을 다시 쳐서 확인한다.
+    Policy(PoolPolicy),
+}
+
+#[derive(Args)]
+pub(crate) struct PoolPolicy {
+    /// Ceph 풀 이름(`ceph status`의 CEPH-POOL)
+    pub(crate) pool: String,
+    /// 새 복제 수 1~3(min_size를 주지 않으면 Ceph 기본 셈으로 함께 맞춤)
+    #[arg(long, value_parser = clap::value_parser!(u8).range(1..=3))]
+    pub(crate) size: Option<u8>,
+    /// 새 min_size(1~size): 사본이 이만큼 있어야 읽고 쓴다.
+    #[arg(long, value_parser = clap::value_parser!(u8).range(1..=3))]
+    pub(crate) min_size: Option<u8>,
+    /// 새 장치 종류(hdd, ssd, nvme, 모든 OSD는 any). 주면 장애 영역도 새 값이다(기본 host).
+    #[arg(long)]
+    pub(crate) device_class: Option<String>,
+    /// 새 장애 영역(host, osd, rack, row, room). 주면 장치 종류도 새 값이다(기본 any).
+    #[arg(long, value_parser = ["host", "osd", "rack", "row", "room"])]
+    pub(crate) failure_domain: Option<String>,
+    /// min_size 1(사본 하나만 남아도 쓰기를 받음)을 알고 한다.
+    #[arg(long)]
+    pub(crate) allow_min_size_one: bool,
+    /// 미리 보기만 한다(바꾸지 않음).
+    #[arg(long)]
+    pub(crate) preview: bool,
+    /// 묻지 않고 한다(터미널이 아니면 필요하다).
+    #[arg(long)]
+    pub(crate) yes: bool,
+    /// Task를 기다리지 않는다.
+    #[arg(long)]
+    pub(crate) no_wait: bool,
+}
+
+/// `ceph pool policy`의 본문
+fn policy_body(args: &PoolPolicy) -> Value {
+    let mut body = json!({});
+    if let Some(size) = args.size {
+        body["size"] = json!(size);
+    }
+    if let Some(min) = args.min_size {
+        body["min_size"] = json!(min);
+    }
+    if args.device_class.is_some() || args.failure_domain.is_some() {
+        let mut placement = serde_json::Map::new();
+        if let Some(class) = args.device_class.as_deref().filter(|c| *c != "any") {
+            placement.insert("device_class".into(), json!(class));
+        }
+        if let Some(domain) = &args.failure_domain {
+            placement.insert("failure_domain".into(), json!(domain));
+        }
+        body["placement"] = Value::Object(placement);
+    }
+    if args.allow_min_size_one {
+        body["allow_min_size_one"] = json!(true);
+    }
+    body
+}
+
+/// 정책 바꾸기 미리 보기의 줄들
+fn preview_lines(p: &Value) -> Vec<String> {
+    let settings = |s: &Value| {
+        format!(
+            "size {} min_size {} class {} domain {}",
+            cell(&s["size"]),
+            cell(&s["min_size"]),
+            s["device_class"].as_str().unwrap_or("any"),
+            s["failure_domain"].as_str().unwrap_or("?")
+        )
+    };
+    let mut lines = vec![
+        format!(
+            "pool {} (storage pool {})",
+            cell(&p["pool"]),
+            cell(&p["storage_pool"])
+        ),
+        format!("  now:   {}", settings(&p["before"])),
+        format!("  after: {}", settings(&p["after"])),
+        format!("  places: {}", cell(&p["places"])),
+    ];
+    let written = p["written_bytes"].as_u64().unwrap_or(0);
+    let freed = p["freed_bytes"].as_u64().unwrap_or(0);
+    if p["moves_data"] == true {
+        lines.push(format!(
+            "  moves almost all of the pool's data (about {} to write)",
+            bytes(&json!(written))
+        ));
+    } else if written > 0 {
+        lines.push(format!(
+            "  writes about {} of new copies",
+            bytes(&json!(written))
+        ));
+    }
+    if freed > 0 {
+        lines.push(format!("  frees about {}", bytes(&json!(freed))));
+    }
+    for w in p["warnings"].as_array().into_iter().flatten() {
+        let text = match w.as_str().unwrap_or_default() {
+            "min-size-one" => {
+                "min_size 1: writes are accepted on a single copy; losing it loses data"
+            }
+            "loss-blocks-io" => "losing one failure domain stops reads and writes on this pool",
+            "no-refill" => {
+                "after losing one failure domain there is no room to make the copies again"
+            }
+            "osd-domain" => "failure domain osd may keep every copy on one node",
+            "moves-data" => "the pool's data moves to other OSDs (recovery traffic for a while)",
+            other => other,
+        };
+        lines.push(format!("  warning: {text}"));
+    }
+    lines
 }
 
 /// `K+M`(예: `4+2`)
@@ -300,6 +518,102 @@ pub(crate) async fn ceph(
             }
             wait(client, &task, &node, err).await?;
             writeln!(out, "ceph: monitor on {node} is in quorum")?;
+        }
+        CephCmd::Crush {
+            cmd: None | Some(CephCrushCmd::Show),
+        } => {
+            let view = client.get("/ceph/crush").await?;
+            if json_out {
+                return Ok(print_json(out, &view)?);
+            }
+            let (rows, problems) = crush_lines(&view);
+            table(out, &["HOST", "NODE", "NOW", "LABELS", "STATE"], &rows)?;
+            for p in problems {
+                writeln!(out, "{p}")?;
+            }
+        }
+        CephCmd::Crush {
+            cmd: Some(CephCrushCmd::Apply { yes, no_wait }),
+        } => {
+            let view = client.get("/ceph/crush").await?;
+            let (rows, problems) = crush_lines(&view);
+            for r in rows.iter().filter(|r| r[4] == "move") {
+                writeln!(err, "{}: {} -> {}", r[0], r[2], r[3])?;
+            }
+            for p in problems {
+                writeln!(err, "{p}")?;
+            }
+            confirm(
+                "move the Ceph hosts to where their node labels put them",
+                "crush",
+                yes,
+                err,
+            )?;
+            let task = client.post("/ceph/crush", &json!({})).await?;
+            if no_wait {
+                return started(out, &task);
+            }
+            wait(client, &task, &task_node(client, &task).await, err).await?;
+            writeln!(out, "ceph: CRUSH hosts moved")?;
+        }
+        CephCmd::Key {
+            cmd: None | Some(CephKeyCmd::Show),
+        } => {
+            let view = client.get("/ceph").await?;
+            if json_out {
+                return Ok(print_json(out, &view["client"])?);
+            }
+            for line in key_lines(&view) {
+                writeln!(out, "{line}")?;
+            }
+        }
+        CephCmd::Key {
+            cmd: Some(CephKeyCmd::Rotate { yes, no_wait }),
+        } => {
+            confirm(
+                "add a new Ceph client name and key and switch the storage pools to it",
+                "key",
+                yes,
+                err,
+            )?;
+            let task = client.post("/ceph/keys/rotate", &json!({})).await?;
+            if no_wait {
+                return started(out, &task);
+            }
+            wait(client, &task, &task_node(client, &task).await, err).await?;
+            let view = client.get("/ceph").await?;
+            writeln!(
+                out,
+                "ceph: client key rotated (now client.{})",
+                cell(&view["client"]["id"])
+            )?;
+        }
+        CephCmd::Key {
+            cmd:
+                Some(CephKeyCmd::Revoke {
+                    force,
+                    yes,
+                    no_wait,
+                }),
+        } => {
+            confirm(
+                if force {
+                    "delete the old Ceph client keys without checking who still uses them"
+                } else {
+                    "delete the old Ceph client keys"
+                },
+                "key",
+                yes,
+                err,
+            )?;
+            let task = client
+                .post("/ceph/keys/revoke", &json!({ "force": force }))
+                .await?;
+            if no_wait {
+                return started(out, &task);
+            }
+            wait(client, &task, &task_node(client, &task).await, err).await?;
+            writeln!(out, "ceph: old client keys revoked")?;
         }
         CephCmd::Restart {
             upgrade,
@@ -481,6 +795,38 @@ pub(crate) async fn ceph(
                 cell(&op["pool"]),
                 cell(&op["size"])
             )?;
+        }
+        CephCmd::Pool {
+            cmd: CephPoolCmd::Policy(args),
+        } => {
+            let pool = args.pool.clone();
+            let path = |what: &str| format!("/ceph/pools/{}/{what}", seg(&pool));
+            let body = policy_body(&args);
+            let preview = client.post(&path("preview"), &body).await?;
+            if json_out && args.preview {
+                return Ok(print_json(out, &preview)?);
+            }
+            if args.preview {
+                for line in preview_lines(&preview) {
+                    writeln!(out, "{line}")?;
+                }
+                return Ok(());
+            }
+            for line in preview_lines(&preview) {
+                writeln!(err, "{line}")?;
+            }
+            confirm(
+                &format!("change the policy of the Ceph pool {pool}"),
+                &pool,
+                args.yes,
+                err,
+            )?;
+            let task = client.post(&path("policy"), &body).await?;
+            if args.no_wait {
+                return started(out, &task);
+            }
+            wait(client, &task, &task_node(client, &task).await, err).await?;
+            writeln!(out, "ceph: policy of {pool} changed")?;
         }
         CephCmd::Client {
             cmd:
@@ -1035,6 +1381,7 @@ mod tests {
                     max_available_bytes: 12 << 30,
                     percent_used: 0.0,
                     orbivisor_pool: None,
+                    ..Default::default()
                 },
                 PoolReport {
                     name: "vmpool".into(),
@@ -1044,6 +1391,7 @@ mod tests {
                     max_available_bytes: 12 << 30,
                     percent_used: 0.08,
                     orbivisor_pool: Some("vms".into()),
+                    ..Default::default()
                 },
             ],
             read_at: 1_000,
@@ -1082,6 +1430,81 @@ mod tests {
         let mut out = Vec::new();
         table(&mut out, headers, rows).unwrap();
         String::from_utf8(out).unwrap()
+    }
+
+    /// 계획 131-1: 정책 바꾸기의 본문(`any`는 장치 종류 없음)과 미리 보기 줄
+    #[test]
+    fn pool_policy_body_and_preview() {
+        let args = PoolPolicy {
+            pool: "vms".into(),
+            size: Some(2),
+            min_size: None,
+            device_class: Some("any".into()),
+            failure_domain: Some("osd".into()),
+            allow_min_size_one: true,
+            preview: false,
+            yes: false,
+            no_wait: false,
+        };
+        assert_eq!(
+            policy_body(&args),
+            json!({ "size": 2, "placement": { "failure_domain": "osd" }, "allow_min_size_one": true })
+        );
+        let lines = preview_lines(&json!({
+            "pool": "vms", "storage_pool": "vms",
+            "before": { "size": 3, "min_size": 2, "failure_domain": "host" },
+            "after": { "size": 2, "min_size": 1, "failure_domain": "osd" },
+            "places": 5, "moves_data": true, "written_bytes": 2048, "freed_bytes": 0,
+            "warnings": ["min-size-one"]
+        }));
+        assert_eq!(
+            lines,
+            [
+                "pool vms (storage pool vms)",
+                "  now:   size 3 min_size 2 class any domain host",
+                "  after: size 2 min_size 1 class any domain osd",
+                "  places: 5",
+                "  moves almost all of the pool's data (about 2.0KiB to write)",
+                "  warning: min_size 1: writes are accepted on a single copy; losing it loses data",
+            ]
+        );
+    }
+
+    /// 계획 131-2: `ceph crush`의 표(자리는 `room=…/rack=…`, 비면 default)와 까닭
+    #[test]
+    fn key_view_lines() {
+        let view = json!({ "client": { "id": "orbivisor-2", "generation": 2, "rotating": true,
+                                       "old": [{ "id": "orbivisor-1", "retired_at": 5 }] } });
+        assert_eq!(
+            key_lines(&view),
+            [
+                "client: client.orbivisor-2",
+                "rotating: a new key is being added",
+                "old: client.orbivisor-1 (not revoked)",
+            ]
+        );
+    }
+
+    #[test]
+    fn crush_view_lines() {
+        let (rows, problems) = crush_lines(&json!({
+            "hosts": [
+                { "host": "node1", "node": "node1", "now": {}, "want": { "room": "hall", "rack": "r1" }, "moves": true },
+                { "host": "far", "now": { "rack": "r9" }, "want": { "rack": "r9" }, "moves": false }
+            ],
+            "problems": ["rack \"node2\" has the name of a Ceph host"]
+        }));
+        assert_eq!(
+            rows,
+            [
+                ["node1", "node1", "default", "room=hall/rack=r1", "move"],
+                ["far", "-", "rack=r9", "rack=r9", "ok"],
+            ]
+        );
+        assert_eq!(
+            problems,
+            ["problem: rack \"node2\" has the name of a Ceph host"]
+        );
     }
 
     #[test]

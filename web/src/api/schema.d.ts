@@ -1987,6 +1987,67 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/ceph/crush": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** OSD가 있는 CRUSH 호스트마다 지금 자리(`room`·`row`·`rack`)와 노드 레이블이 원하는 자리, 옮길지, 레이블대로 짓지 못하는 까닭. */
+        get: operations["get_crush"];
+        put?: never;
+        /**
+         * CRUSH 호스트를 노드 레이블대로 옮기는 `ceph-crush-sync` Task(202, mon 노드). 레이블이 어긋나면 409 `ceph_crush_invalid`,
+         *     옮길 것이 없으면 409 `ceph_crush_in_sync`. 옮기면 그 호스트의 데이터가 새 자리 규칙에 따라 다시 놓일 수 있다.
+         */
+        post: operations["sync_crush"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ceph/keys/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 바꾼 뒤 남은 옛 클라이언트 키를 지우는 `ceph-key-revoke` Task(202, mon 노드). mon마다 옛 이름으로 붙은 세션이 있으면 그 Task가
+         *     실패한다(그 VM을 다시 켜거나 옮긴 뒤 다시). `force`는 세션 확인을 넘긴다(감사 기록). 옛 키가 없으면 409 `ceph_no_old_key`.
+         */
+        post: operations["revoke_key"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ceph/keys/rotate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Orbivisor 클라이언트 키를 새 세대(`client.orbivisor-N`)로 바꾸는 `ceph-key-rotate` Task(202, mon 노드). 새 키를 Ceph에 넣고
+         *     온라인 노드가 모두 키링에 쓴 뒤 바꾸며 관리 RBD 풀의 사용자를 새 이름으로 바꾼다. 켜져 있는 VM은 옛 이름으로 그대로 돈다.
+         */
+        post: operations["rotate_key"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/ceph/mgrs": {
         parameters: {
             query?: never;
@@ -2150,6 +2211,48 @@ export interface paths {
          *     409 `ceph_not_ready`, Ceph 상태를 읽지 못하면 503 `ceph_unreachable`.
          */
         post: operations["create_ceph_pool"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ceph/pools/{pool}/policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 이미 있는 Ceph 풀 `pool`(Orbivisor 스토리지 풀)의 정책을 바꾸는 `ceph-pool-change` Task(202, 온라인 mon 노드 가운데 id가
+         *     가장 작은 노드). size 1~3, min_size 1~size, size가 자리 수보다 크면 400. min_size 1이 되면 `allow_min_size_one`이 있어야
+         *     한다(409 `ceph_min_size_one`). 남의 풀 409 `ceph_pool_foreign`, 이레이저 코딩 409 `ceph_pool_erasure`, 같은 풀의 바꾸기가
+         *     돌면 409 `ceph_busy`.
+         */
+        post: operations["change_pool"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ceph/pools/{pool}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 이미 있는 Ceph 풀 `pool`의 정책을 바꾸면 무엇이 일어나는지(바꾸지 않는다): 지금·바뀐 값, 자리 수, 데이터 옮김, 장애 영역 하나를
+         *     잃을 때 I/O 멈춤·다시 채울 자리, 경고. 바꾸기와 같은 확인을 해 거절도 같다.
+         */
+        post: operations["preview_pool_change"];
         delete?: never;
         options?: never;
         head?: never;
@@ -11805,6 +11908,49 @@ export interface components {
             northd_active?: boolean;
             sb: components["schemas"]["RaftRole"];
         };
+        /** @description `GET /ceph`의 클라이언트 키(계획 131-3 — 키는 싣지 않는다) */
+        CephClientView: {
+            /** Format: int32 */
+            generation: number;
+            /** @description 지금 id(`orbivisor`, `orbivisor-1` …) */
+            id: string;
+            /** @description 아직 지우지 않은 옛 id와 바꾼 때 */
+            old: components["schemas"]["CephOldClient"][];
+            /** @description 다음 키로 바꾸는 중이다. */
+            rotating: boolean;
+        };
+        /** @description `GET /ceph/crush`의 호스트 하나(계획 131-2) */
+        CephCrushHost: {
+            /** @description CRUSH 호스트 이름 */
+            host: string;
+            /** @description 옮겨야 한다(`now != want`). */
+            moves: boolean;
+            /** @description 이 호스트의 Orbivisor 노드 이름(찾지 못하면 없음 — 그대로 둔다) */
+            node?: string;
+            /** @description 지금 자리(`osd tree`) */
+            now: components["schemas"]["CephCrushPlace"];
+            /** @description 노드 레이블이 원하는 자리 */
+            want: components["schemas"]["CephCrushPlace"];
+        };
+        /** @description `ceph-crush-sync` Task가 옮길 호스트 하나(계획 131-2) */
+        CephCrushMove: {
+            /** @description CRUSH 호스트 이름 */
+            host: string;
+            /** @description 새 자리(비면 `root=default` 바로 아래) */
+            place?: components["schemas"]["CephCrushPlace"];
+        };
+        /** @description CRUSH에서 호스트 위의 자리(계획 131-2): 방·줄·랙 이름(없으면 그 층 없음). 노드 레이블 `room`·`row`·`rack`과 같다. */
+        CephCrushPlace: {
+            rack?: string;
+            room?: string;
+            row?: string;
+        };
+        /** @description `GET /ceph/crush`(계획 131-2): OSD가 있는 호스트마다 지금·원하는 자리와 레이블대로 짓지 못하는 까닭 */
+        CephCrushView: {
+            hosts: components["schemas"]["CephCrushHost"][];
+            /** @description 까닭이 하나라도 있으면 맞추기를 거절한다(409 `ceph_crush_invalid`). */
+            problems: string[];
+        };
         /**
          * @description 차례 재시작에서 노드가 다시 켤 데몬(계획 130-3)
          * @enum {string}
@@ -11821,7 +11967,7 @@ export interface components {
          * @description CRUSH 장애 영역(계획 130-4)
          * @enum {string}
          */
-        CephFailureDomain: "host" | "osd";
+        CephFailureDomain: "host" | "osd" | "rack" | "row" | "room";
         CephHealth: {
             /** @default [] */
             checks: components["schemas"]["CephHealthCheck"][];
@@ -11859,6 +12005,11 @@ export interface components {
             /** @description mon과 클라이언트의 망(CIDR). 없으면 노드 주소가 든 인터페이스의 망 */
             public_network?: string;
         };
+        /** @description `POST /ceph/keys/revoke`(계획 131-3) */
+        CephKeyRevokeRequest: {
+            /** @description 옛 이름으로 붙은 mon 세션을 확인하지 않고 지운다(그 이름으로 도는 VM은 다음 mon 다시 붙기에서 디스크를 잃는다). */
+            force?: boolean;
+        };
         /** @description mon 하나. 이름은 노드 이름이다. */
         CephMon: {
             /**
@@ -11881,6 +12032,14 @@ export interface components {
             host: string;
             /** Format: uuid */
             node: string;
+        };
+        CephOldClient: {
+            id: string;
+            /**
+             * Format: int64
+             * @description 바꾼 때(유닉스 초)
+             */
+            retired_at: number;
         };
         /** @description `POST /ceph/osds/{id}/remove`(계획 130-2): OSD를 뺀다 — out, 데이터가 옮겨질 때까지 기다림, 멈춤, purge. */
         CephOsdRemoveRequest: {
@@ -11908,6 +12067,68 @@ export interface components {
         };
         /** @enum {string} */
         CephPhase: "bootstrapping" | "ready";
+        /** @description 풀의 새 자리(계획 131-1): 장치 종류(없으면 모든 OSD)와 장애 영역. 둘 다 새 값이다. */
+        CephPlacement: {
+            device_class?: string;
+            failure_domain?: components["schemas"]["CephFailureDomain"];
+        };
+        /** @description `ceph-pool-change` Task가 할 일(계획 131-1). API가 확인한 값이다. */
+        CephPoolChange: {
+            /** Format: int32 */
+            min_size?: number;
+            placement?: components["schemas"]["CephPlacement"];
+            /** Format: int32 */
+            size?: number;
+        };
+        /** @description 정책 바꾸기의 미리 보기(계획 131-1). 바이트는 어림이다(쓴 양 기준, Ceph의 압축·가득 참 비율 전). */
+        CephPoolChangePreview: {
+            after: components["schemas"]["CephPoolSettings"];
+            before: components["schemas"]["CephPoolSettings"];
+            /**
+             * Format: int64
+             * @description 줄어든 사본으로 비는 바이트
+             */
+            freed_bytes: number;
+            /** @description 장애 영역 하나를 잃으면 이 풀의 읽기·쓰기가 멈춘다(`size - 1 < min_size`). */
+            loss_blocks_io: boolean;
+            /** @description 규칙이 바뀌어 풀의 데이터 거의 모두가 다른 OSD로 옮겨진다. */
+            moves_data: boolean;
+            /**
+             * Format: int32
+             * @description 새 자리(장치 종류가 맞는 up·in OSD)의 장애 영역 수
+             */
+            places: number;
+            /** @description Ceph 풀 */
+            pool: string;
+            /** @description 장애 영역 하나를 잃어도 남은 곳에 사본을 다시 채울 자리가 있다(`places > size`). */
+            refill: boolean;
+            /** @description 이 풀을 쓰는 Orbivisor 스토리지 풀 */
+            storage_pool: string;
+            /** @description 경고 코드: `min-size-one`·`loss-blocks-io`·`no-refill`·`osd-domain`·`moves-data` */
+            warnings: string[];
+            /**
+             * Format: int64
+             * @description 새로 써야 할 바이트(옮김·늘어난 사본)
+             */
+            written_bytes: number;
+        };
+        /** @description `POST /ceph/pools/{pool}/preview`·`/policy`(계획 131-1): 이미 있는 Ceph 풀의 정책 바꾸기. 준 것만 바꾼다. */
+        CephPoolChangeRequest: {
+            /** @description min_size 1(사본 하나만 남아도 쓰기를 받음 — 그 사본을 잃으면 데이터를 잃는다)을 알고 한다. */
+            allow_min_size_one?: boolean;
+            /**
+             * Format: int32
+             * @description 새 min_size(1~size): 사본이 이만큼 있어야 읽고 쓴다.
+             */
+            min_size?: number;
+            /** @description 새 자리(장치 종류·장애 영역). 바꾸면 풀의 데이터 거의 모두가 옮겨진다. */
+            placement?: components["schemas"]["CephPlacement"];
+            /**
+             * Format: int32
+             * @description 새 복제 수(1~3). min_size를 주지 않으면 Ceph 기본 셈(`size - size/2`)으로 함께 맞춘다.
+             */
+            size?: number;
+        };
         /** @description Ceph 풀의 저장 정책(계획 130-4, vSAN 저장 정책 같은) */
         CephPoolPolicy: {
             /** @description 이 장치 종류(`hdd`·`ssd`·`nvme` — OSD의 CRUSH 장치 종류)의 OSD에만 둔다. 없으면 모든 OSD. */
@@ -11933,6 +12154,18 @@ export interface components {
              * @description 복제 수(1~3). 없으면 min(3, OSD가 있는 호스트 수). 이레이저 코딩이면 메타 풀의 복제 수다(주지 않는다).
              */
             size?: number;
+        };
+        /** @description 풀 정책 값(계획 131-1) */
+        CephPoolSettings: {
+            device_class?: string;
+            /** @description 장애 영역(모르면 없음) */
+            failure_domain?: string;
+            /** Format: int32 */
+            min_size: number;
+            /** @description CRUSH 규칙 이름 */
+            rule?: string;
+            /** Format: int32 */
+            size: number;
         };
         /** @description `ceph status`의 `pgmap`에서 읽은 복구 진행(계획 130-5). 남은 것이 없으면 모두 0이다. */
         CephRecovery: {
@@ -12064,6 +12297,8 @@ export interface components {
         };
         /** @description `GET /ceph`의 응답. 키는 담지 않는다. */
         CephView: {
+            /** @description 노드가 RBD 풀에 붙는 클라이언트 이름(계획 131-3 — 키 없이) */
+            client: components["schemas"]["CephClientView"];
             /** @example 10.1.0.0/24 */
             cluster_network?: string;
             /** Format: uuid */
@@ -21011,6 +21246,12 @@ export interface components {
                      * @default []
                      */
                     bridges: components["schemas"]["BridgeInfo"][];
+                    /**
+                     * Format: int32
+                     * @description 이 노드의 Ceph 클라이언트 키링에 쓴 가장 새 키 세대(계획 131-3 — Ceph 에이전트가 쓴다). 키 교체 Task는 온라인 노드가 모두
+                     *     새 세대를 알린 뒤에 풀 사용자를 바꾼다.
+                     */
+                    ceph_key_gen?: number;
                     /** @description 이 노드의 HA 검사 결과(화면용, 바뀔 때만 쓴다). 리더는 리스 갱신에 실린 결과로 판단한다. */
                     checks?: components["schemas"]["CheckReport"][];
                     /**
@@ -24987,6 +25228,12 @@ export interface components {
              * @default []
              */
             bridges: components["schemas"]["BridgeInfo"][];
+            /**
+             * Format: int32
+             * @description 이 노드의 Ceph 클라이언트 키링에 쓴 가장 새 키 세대(계획 131-3 — Ceph 에이전트가 쓴다). 키 교체 Task는 온라인 노드가 모두
+             *     새 세대를 알린 뒤에 풀 사용자를 바꾼다.
+             */
+            ceph_key_gen?: number;
             /** @description 이 노드의 HA 검사 결과(화면용, 바뀔 때만 쓴다). 리더는 리스 갱신에 실린 결과로 판단한다. */
             checks?: components["schemas"]["CheckReport"][];
             /**
@@ -25642,6 +25889,8 @@ export interface components {
              * @description `ceph osd perf`의 commit·apply 지연(ms, 계획 130-5 — 못 읽으면 없음)
              */
             commit_latency_ms?: number;
+            /** @description 호스트 위의 CRUSH 자리(`osd tree`의 조상 — 계획 131-2) */
+            crush?: components["schemas"]["CephCrushPlace"];
             /** @description 노드의 장치(예: `/dev/sdb`) */
             device?: string;
             /** @default  */
@@ -26696,6 +26945,14 @@ export interface components {
             name: string;
         };
         PoolReport: {
+            /** @description CRUSH 규칙 이름(계획 131-1) */
+            crush_rule?: string;
+            /** @description 규칙이 고르는 장치 종류(없으면 모든 장치, 계획 131-1) */
+            device_class?: string;
+            /** @description 이레이저 코딩 풀(계획 131-1) */
+            erasure?: boolean;
+            /** @description 규칙의 장애 영역(`host`·`osd`·`rack`… — 규칙을 못 읽었거나 모르는 모양이면 없음, 계획 131-1) */
+            failure_domain?: string;
             /**
              * Format: int64
              * @default 0
@@ -26706,6 +26963,11 @@ export interface components {
              * @default 0
              */
             max_available_bytes: number;
+            /**
+             * Format: int32
+             * @description I/O를 받는 가장 적은 사본 수(계획 131-1)
+             */
+            min_size?: number;
             /** @default  */
             name: string;
             /** @description 이 Ceph 풀을 쓰는 Orbivisor 스토리지 풀 */
@@ -29591,6 +29853,12 @@ export interface components {
                  * @default []
                  */
                 bridges: components["schemas"]["BridgeInfo"][];
+                /**
+                 * Format: int32
+                 * @description 이 노드의 Ceph 클라이언트 키링에 쓴 가장 새 키 세대(계획 131-3 — Ceph 에이전트가 쓴다). 키 교체 Task는 온라인 노드가 모두
+                 *     새 세대를 알린 뒤에 풀 사용자를 바꾼다.
+                 */
+                ceph_key_gen?: number;
                 /** @description 이 노드의 HA 검사 결과(화면용, 바뀔 때만 쓴다). 리더는 리스 갱신에 실린 결과로 판단한다. */
                 checks?: components["schemas"]["CheckReport"][];
                 /**
@@ -33957,6 +34225,24 @@ export interface components {
             /** @enum {string} */
             kind: "ceph-node-restart";
             upgrade?: boolean;
+        } | {
+            change: components["schemas"]["CephPoolChange"];
+            /** @enum {string} */
+            kind: "ceph-pool-change";
+            pool: string;
+        } | {
+            /** @enum {string} */
+            kind: "ceph-crush-sync";
+            moves: components["schemas"]["CephCrushMove"][];
+        } | {
+            /** Format: int32 */
+            generation: number;
+            /** @enum {string} */
+            kind: "ceph-key-rotate";
+        } | {
+            force?: boolean;
+            /** @enum {string} */
+            kind: "ceph-key-revoke";
         } | {
             /** @enum {string} */
             kind: "vm-untemplate";
@@ -41786,6 +42072,134 @@ export interface operations {
             };
         };
     };
+    get_crush: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CephCrushView"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    sync_crush: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    revoke_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CephKeyRevokeRequest"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    rotate_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     add_mgr: {
         parameters: {
             query?: never;
@@ -42064,6 +42478,90 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    change_pool: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Ceph 풀 이름 */
+                pool: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CephPoolChangeRequest"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    preview_pool_change: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Ceph 풀 이름 */
+                pool: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CephPoolChangeRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CephPoolChangePreview"];
                 };
             };
             503: {

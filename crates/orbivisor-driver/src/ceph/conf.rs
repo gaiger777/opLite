@@ -3,7 +3,7 @@
 
 use std::net::IpAddr;
 
-use orbivisor_types::ceph::{CLIENT_ID, CephMon, CephSpec};
+use orbivisor_types::ceph::{CephMon, CephSpec};
 
 /// Orbivisor가 쓴 설정 파일의 첫 줄. 이 줄이 없는 `/etc/ceph/ceph.conf`는 남의 것이라 건드리지 않는다.
 pub const CONF_MARK: &str = "# managed by orbivisord; edits are overwritten";
@@ -56,12 +56,13 @@ pub fn render_conf(spec: &CephSpec, mons: &[CephMon], extra: Option<&CephMon>) -
     text
 }
 
-/// 노드가 RBD 풀에 붙는 클라이언트 설정(`{client_dir}/ceph.conf`). `keyring`은 `client.orbivisor` 키링의
-/// 경로다.
+/// 노드가 RBD 풀에 붙는 클라이언트 설정(`{client_dir}/ceph.conf`). `keyring`은 클라이언트 키링의 경로다. 키를 바꾸면
+/// 세대마다 이름이 달라(`client.orbivisor`, `client.orbivisor-1` … — 계획 131-3) 모든 클라이언트 이름이 같은 키링을 보게
+/// `[client]` 칸에 쓴다.
 pub fn render_client_conf(spec: &CephSpec, mons: &[CephMon], keyring: &str) -> String {
     let mut text = global(spec, mons, None);
     text.push_str(AUTH);
-    text.push_str(&format!("[client.{CLIENT_ID}]\nkeyring = {keyring}\n"));
+    text.push_str(&format!("[client]\nkeyring = {keyring}\n"));
     text
 }
 
@@ -104,6 +105,7 @@ mod tests {
                 admin: "a".into(),
                 bootstrap_osd: "b".into(),
                 client: "c".into(),
+                ..Default::default()
             },
         }
     }
@@ -212,7 +214,7 @@ mod tests {
              auth_cluster_required = cephx\n\
              auth_service_required = cephx\n\
              auth_client_required = cephx\n\
-             [client.orbivisor]\n\
+             [client]\n\
              keyring = /etc/orbivisor/ceph/ceph.client.orbivisor.keyring\n"
         );
     }

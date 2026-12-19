@@ -209,6 +209,8 @@ fn check_real_outputs(loop_dev: &str) {
     // 계획 130-5: OSD 지연(mgr가 모으기 전이면 비어 있을 수 있어 모양만 본다)
     let osd_perf = ceph_json(&["osd", "perf"]);
     parse_osd_perf(&osd_perf).unwrap();
+    // 계획 131-1: 풀의 규칙(장치 종류·장애 영역)
+    let rules = ceph_json(&["osd", "crush", "rule", "dump"]);
     let input = ReportInput {
         status: &status,
         quorum_status: &quorum,
@@ -219,6 +221,7 @@ fn check_real_outputs(loop_dev: &str) {
         osd_metadata: &metadata,
         pool_ls: &pool_ls,
         osd_perf: Some(&osd_perf),
+        crush_rules: Some(&rules),
     };
     let r = report(&input, &[("vmpool".into(), "vmpool".into())]).unwrap();
     assert_eq!(r.quorum, ["node1"], "{r:?}");
@@ -233,6 +236,9 @@ fn check_real_outputs(loop_dev: &str) {
     let pool = r.pools.iter().find(|p| p.name == "vmpool").unwrap();
     assert_eq!(pool.size, Some(1), "{r:?}");
     assert_eq!(pool.orbivisor_pool.as_deref(), Some("vmpool"), "{r:?}");
+    assert_eq!(pool.min_size, Some(1), "{r:?}");
+    assert_eq!(pool.crush_rule.as_deref(), Some("replicated_rule"), "{r:?}");
+    assert_eq!(pool.failure_domain.as_deref(), Some("host"), "{r:?}");
     assert!(r.usage.total_bytes > 0, "{r:?}");
 
     let mgr = parse_mgr_dump(&ceph_json(&["mgr", "stat"])).unwrap();
@@ -557,6 +563,119 @@ async fn orbivisord_sets_up_ceph_and_runs_a_vm_on_its_pool() {
     assert!(info.contains("\"data_pool\":\"ecpool-data\""), "{info}");
     d.ctl(&["volume", "delete", "ecroot"]).await.unwrap();
     d.ctl(&["pool", "delete", "ecpool"]).await.unwrap();
+
+    // 계획 131-1: 이미 있는 풀 vmpool(size 1, host)을 size 2·장애 영역 osd로 바꾼다(OSD 셋이 한 노드). size 2의 기본
+    // min_size 1은 확인이 있어야 하고, 규칙 opl-rep-any-osd가 걸린다.
+    let (status, body) = refused(
+        &c,
+        "/ceph/pools/vmpool/policy",
+        json!({ "size": 2, "placement": { "failure_domain": "osd" } }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "ceph_min_size_one", "{body}");
+    let out = d
+        .ctl(&[
+            "ceph",
+            "pool",
+            "policy",
+            "vmpool",
+            "--size",
+            "2",
+            "--failure-domain",
+            "osd",
+            "--allow-min-size-one",
+            "--yes",
+        ])
+        .await
+        .unwrap();
+    assert!(out.contains("policy of vmpool changed"), "{out}");
+    let detail = parse_pool_ls(&ceph_json(&["osd", "pool", "ls", "detail"])).unwrap();
+    let vm = detail.iter().find(|p| p.name == "vmpool").unwrap();
+    assert_eq!((vm.size, vm.min_size), (Some(2), Some(1)), "{detail:?}");
+    let rule = String::from_utf8(run(
+        "ceph",
+        &[
+            "--connect-timeout",
+            "10",
+            "osd",
+            "pool",
+            "get",
+            "vmpool",
+            "crush_rule",
+        ],
+    ))
+    .unwrap();
+    assert!(rule.contains("opl-rep-any-osd"), "{rule}");
+
+    // 계획 131-2: 노드 레이블 rack=r1로 CRUSH를 맞추면 osd tree에 rack 버킷 r1이 생기고 node1이 그 아래로 간다. 그 뒤 OSD는
+    // 랙을 알고, 랙 하나뿐이라 장애 영역 rack의 size 2는 거절된다.
+    d.ctl(&["node", "label", "node1", "rack=r1"]).await.unwrap();
+    let out = d.ctl(&["ceph", "crush"]).await.unwrap();
+    assert!(out.contains("rack=r1"), "{out}");
+    let out = d.ctl(&["ceph", "crush", "apply", "--yes"]).await.unwrap();
+    assert!(out.contains("CRUSH hosts moved"), "{out}");
+    let tree = String::from_utf8(ceph_json(&["osd", "tree"])).unwrap();
+    let osds = orbivisor_driver::ceph::parse_osd_tree(tree.as_bytes()).unwrap();
+    assert!(
+        osds.iter().all(|o| o.crush.rack.as_deref() == Some("r1")),
+        "{tree}"
+    );
+    // 잠깐 둔 상태 보고서를 새로 읽게 한다.
+    let status = c.get("/ceph/status?refresh=true").await.unwrap();
+    assert_eq!(status["osds"][0]["crush"]["rack"], "r1", "{status}");
+    let (status, body) = refused(
+        &c,
+        "/ceph/pools/vmpool/preview",
+        json!({ "placement": { "failure_domain": "rack" } }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(
+        body["message"].as_str().unwrap().contains("racks (now 1)"),
+        "{body}"
+    );
+    let (status, body) = refused(&c, "/ceph/crush", json!({})).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "ceph_crush_in_sync", "{body}");
+
+    // 계획 131-3: 클라이언트 키를 바꾸면 Ceph에 client.orbivisor-1이 생기고 vmpool이 그 이름을 쓴다. 새 이름으로 볼륨을
+    // 만들 수 있고, 옛 이름으로 붙은 세션이 없으므로 옛 키를 지울 수 있다(그 뒤 Ceph에 client.orbivisor가 없다).
+    let out = d.ctl(&["ceph", "key", "rotate", "--yes"]).await.unwrap();
+    assert!(out.contains("now client.orbivisor-1"), "{out}");
+    run(
+        "ceph",
+        &[
+            "--connect-timeout",
+            "10",
+            "auth",
+            "get",
+            "client.orbivisor-1",
+        ],
+    );
+    let pool = c.get("/storage-pools/vmpool").await.unwrap();
+    assert_eq!(pool["spec"]["backend"]["user"], "orbivisor-1", "{pool}");
+    let keyring = std::fs::read_to_string("/etc/orbivisor/ceph/ceph.client.orbivisor.keyring")
+        .unwrap_or_default();
+    assert!(
+        keyring.contains("[client.orbivisor-1]"),
+        "no new key in the keyring"
+    );
+    d.ctl(&[
+        "volume", "create", "rotated", "--pool", "vmpool", "--size", "64M", "--format", "raw",
+    ])
+    .await
+    .unwrap();
+    d.ctl(&["volume", "delete", "rotated"]).await.unwrap();
+    let out = d.ctl(&["ceph", "key", "revoke", "--yes"]).await.unwrap();
+    assert!(out.contains("old client keys revoked"), "{out}");
+    let gone = Command::new("ceph")
+        .args(["--connect-timeout", "10", "auth", "get", "client.orbivisor"])
+        .output()
+        .unwrap();
+    assert!(!gone.status.success(), "client.orbivisor is still in Ceph");
+    let out = d.ctl(&["ceph", "key"]).await.unwrap();
+    assert_eq!(out.trim(), "client: client.orbivisor-1", "{out}");
 
     d.ctl(&["pool", "delete", "vmpool"]).await.unwrap();
     d.stop();

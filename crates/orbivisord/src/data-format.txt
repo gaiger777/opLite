@@ -429,3 +429,11 @@
 # 홈 "마지막 접속 이후": whoami 응답 last_login_at·previous_login_at(응답만 — 저장하는 UserStatus의 같은 칸은 API 스키마 밖이고, UserStatus는
 # 처음부터 모르는 칸을 버리고 읽어 앞 판이 푼다) → 같은 번호
 1 ac5b63914b02751b6eb8fbb7a997bc297d602fa8af3d47a8c9044d653795e647
+# 계획 131-1: 풀 보고서의 min_size·규칙·장애 영역 칸(응답만), Task ceph-pool-change(기능 상수 ceph-pool-change로 막혀 섞인 판에서 쓰이지 않음 — 같은 번호)
+1 dd6251126c4a61605839bcbb79e51c9813cdbff383333c4db49cad80f67e3de5
+# 계획 131-2: OsdReport.crush·장애 영역 rack·row·room·Task ceph-crush-sync·CRUSH 보기(기능 상수 ceph-crush-topology로 막혀 섞인 판에서 쓰이지 않음 — 같은 번호)
+1 bf62ad8a4a65378f25f5b7ad2d61a64e020dab6204f0cf79ffe900a7fe85804b
+# 계획 131-3: CephKeys.client_gen·client_next·client_old(비면 쓰지 않음, 기능 ceph-key-rotation으로만 채움), NodeStatus.ceph_key_gen(옛 노드는 모르는 칸을 버림), Task ceph-key-rotate·ceph-key-revoke — 같은 번호
+1 d2322df9f4bc0be3298bb5cfa91972a173dcc5eeef7afbbdbae3f9eb6dde5d55
+# 한국어 점검 글(UpgradeCheck·VmCheckProblem.params — 비면 쓰지 않고 두 타입 모두 모르는 칸을 버리고 읽음)과 계획 131·홈 접속 이후를 합침 → 같은 번호
+1 c68d0ec55bfc8a0c07d9319f2aacd6b1321ae0054d2890b553e74016501daae5

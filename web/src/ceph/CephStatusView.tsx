@@ -21,6 +21,9 @@ import {
   type NodeLoss,
 } from "@/ceph/ceph";
 import { DaemonActions, OsdActions } from "@/ceph/lifecycle";
+import { ClientKey } from "@/ceph/clientKey";
+import { CrushSection } from "@/ceph/crush";
+import { PoolActions } from "@/ceph/poolPolicy";
 import { ListPending } from "@/components/ListPending";
 import { UsageMeter } from "@/components/UsageMeter";
 import { Badge } from "@/components/ui/badge";
@@ -146,6 +149,10 @@ export function CephStatusView({ ceph }: { ceph: CephView }) {
         <Item label={t("ceph.clusterNetwork")}>{ceph.cluster_network ?? "—"}</Item>
         <Item label={t("ceph.managedConf")}>
           <span className="font-mono text-xs">{ceph.managed_conf}</span>
+        </Item>
+        {/* 노드가 RBD 풀에 붙는 이름(계획 131-3) */}
+        <Item label={t("ceph.key.title")}>
+          <ClientKey ceph={ceph} admin={admin && ready} />
         </Item>
         {/* 유지보수라 Orbivisor가 noout을 건 노드(계획 130-3) */}
         {(ceph.noout ?? []).length > 0 && (
@@ -507,6 +514,7 @@ function Report({ report, admin }: { report: Status; admin: boolean }) {
           </TableBody>
         </Table>
       </section>
+      <CrushSection admin={admin} />
       <section className="flex flex-col gap-2">
         <h2 id="ceph-pools" className="font-medium">
           {t("ceph.pools")}
@@ -517,8 +525,15 @@ function Report({ report, admin }: { report: Status; admin: boolean }) {
               <TableHead>{t("ceph.pool.cephPool")}</TableHead>
               <TableHead>{t("ceph.pool.storagePool")}</TableHead>
               <TableHead>{t("ceph.pool.size")}</TableHead>
+              <TableHead>{t("ceph.poolChange.minSize")}</TableHead>
+              <TableHead>{t("ceph.policy.domain")}</TableHead>
               <TableHead>{t("ceph.pool.stored")}</TableHead>
               <TableHead>{t("ceph.pool.available")}</TableHead>
+              {admin && (
+                <TableHead>
+                  <span className="sr-only">{t("vms.actions")}</span>
+                </TableHead>
+              )}
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -535,10 +550,30 @@ function Report({ report, admin }: { report: Status; admin: boolean }) {
                   )}
                 </TableCell>
                 <TableCell>{p.size ?? "—"}</TableCell>
+                <TableCell>{p.min_size ?? "—"}</TableCell>
+                <TableCell>
+                  {[
+                    p.failure_domain
+                      ? t(`ceph.policy.domains.${p.failure_domain}`, {
+                          defaultValue: p.failure_domain,
+                        })
+                      : p.erasure
+                        ? t("ceph.poolChange.ec")
+                        : "—",
+                    p.device_class,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </TableCell>
                 <TableCell>
                   {`${formatBytes(p.stored_bytes)} (${(p.percent_used * 100).toFixed(1)}%)`}
                 </TableCell>
                 <TableCell>{formatBytes(p.max_available_bytes)}</TableCell>
+                {admin && (
+                  <TableCell className="text-right">
+                    <PoolActions pool={p} osds={report.osds} />
+                  </TableCell>
+                )}
               </TableRow>
             ))}
           </TableBody>

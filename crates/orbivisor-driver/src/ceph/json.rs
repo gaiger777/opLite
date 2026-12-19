@@ -5,8 +5,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use orbivisor_types::ceph::{
-    CephHealth, CephHealthCheck, CephRecovery, CephReport, MgrReport, MonReport, OsdReport,
-    PgReport, PoolReport, Usage,
+    CephCrushPlace, CephHealth, CephHealthCheck, CephRecovery, CephReport, MgrReport, MonReport,
+    OsdReport, PgReport, PoolReport, Usage,
 };
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -271,6 +271,29 @@ pub fn parse_osd_tree(out: &[u8]) -> Result<Vec<OsdReport>, String> {
         .filter(|n| n.kind == "host")
         .flat_map(|h| h.children.iter().map(|c| (*c, h.name.as_str())))
         .collect();
+    // 계획 131-2: 버킷마다 부모, 호스트 위의 방·줄·랙
+    let parent: BTreeMap<i64, &TreeNodeJson> = tree
+        .nodes
+        .iter()
+        .flat_map(|b| b.children.iter().map(move |c| (*c, b)))
+        .collect();
+    let place_of = |osd: i64| {
+        let mut place = CephCrushPlace::default();
+        let mut at = osd;
+        // 고리가 있는 출력에도 끝나게 깊이를 묶는다.
+        for _ in 0..16 {
+            let Some(up) = parent.get(&at) else { break };
+            let name = Some(up.name.clone());
+            match up.kind.as_str() {
+                "rack" => place.rack = name,
+                "row" => place.row = name,
+                "room" => place.room = name,
+                _ => {}
+            }
+            at = up.id;
+        }
+        place
+    };
     let mut osds: Vec<OsdReport> = tree
         .nodes
         .iter()
@@ -289,6 +312,7 @@ pub fn parse_osd_tree(out: &[u8]) -> Result<Vec<OsdReport>, String> {
             node: None,
             commit_latency_ms: None,
             apply_latency_ms: None,
+            crush: place_of(n.id),
         })
         .collect();
     osds.sort_by_key(|o| o.id);
@@ -421,6 +445,7 @@ pub fn parse_df(out: &[u8]) -> Result<DfReport, String> {
                 max_available_bytes: p.stats.max_avail,
                 percent_used: p.stats.percent_used,
                 orbivisor_pool: None,
+                ..Default::default()
             })
             .collect(),
     })
@@ -503,6 +528,61 @@ pub struct PoolLs {
     pub orbivisor_pool: Option<String>,
     /// 이레이저 코딩 풀의 프로필(`ls detail`일 때만, 복제 풀은 없음 — 계획 130-4)
     pub erasure_code_profile: Option<String>,
+    /// min_size(`ls detail`일 때만, 계획 131-1)
+    pub min_size: Option<u32>,
+    /// CRUSH 규칙 id(`ls detail`일 때만, 계획 131-1)
+    pub crush_rule: Option<u32>,
+}
+
+/// CRUSH 규칙 하나(`ceph osd crush rule dump`, 계획 131-1)
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CrushRule {
+    pub id: u32,
+    pub name: String,
+    /// `take`의 루트가 `ROOT~CLASS`면 그 장치 종류
+    pub device_class: Option<String>,
+    /// `choose*`의 단위(`host`·`osd`·`rack`…). 고르는 단계가 하나가 아니면 없음(모르는 모양)
+    pub failure_domain: Option<String>,
+    /// 이레이저 코딩 규칙(`type` 3)
+    pub erasure: bool,
+}
+
+/// `ceph osd crush rule dump --format json`(규칙 배열)
+pub fn parse_crush_rules(out: &[u8]) -> Result<Vec<CrushRule>, String> {
+    let all: Vec<Value> = parse(out, "ceph osd crush rule dump")?;
+    Ok(all
+        .iter()
+        .filter_map(|r| {
+            let steps = r.get("steps").and_then(Value::as_array);
+            let steps = steps.map(Vec::as_slice).unwrap_or_default();
+            let take = steps
+                .iter()
+                .find(|s| s.get("op").and_then(Value::as_str) == Some("take"))
+                .and_then(|s| s.get("item_name"))
+                .and_then(Value::as_str);
+            let chooses: Vec<&str> = steps
+                .iter()
+                .filter(|s| {
+                    s.get("op")
+                        .and_then(Value::as_str)
+                        .is_some_and(|op| op.starts_with("choose"))
+                })
+                .filter_map(|s| s.get("type").and_then(Value::as_str))
+                .collect();
+            Some(CrushRule {
+                id: u32::try_from(r.get("rule_id")?.as_u64()?).ok()?,
+                name: r.get("rule_name")?.as_str()?.to_string(),
+                device_class: take
+                    .and_then(|t| t.split_once('~'))
+                    .map(|(_, c)| c.to_string()),
+                failure_domain: match chooses.as_slice() {
+                    [one] => Some(one.to_string()),
+                    _ => None,
+                },
+                erasure: r.get("type").and_then(Value::as_u64) == Some(3),
+            })
+        })
+        .collect())
 }
 
 /// Orbivisor가 만든 Ceph 풀에 다는 rbd application 메타데이터 키(값은 Orbivisor RBD 풀 이름)
@@ -520,6 +600,8 @@ pub fn parse_pool_ls(out: &[u8]) -> Result<Vec<PoolLs>, String> {
                 applications: Vec::new(),
                 orbivisor_pool: None,
                 erasure_code_profile: None,
+                min_size: None,
+                crush_rule: None,
             }),
             Value::Object(o) => Some(PoolLs {
                 name: o.get("pool_name")?.as_str()?.to_string(),
@@ -543,6 +625,14 @@ pub fn parse_pool_ls(out: &[u8]) -> Result<Vec<PoolLs>, String> {
                     .and_then(Value::as_str)
                     .filter(|p| !p.is_empty())
                     .map(str::to_string),
+                min_size: o
+                    .get("min_size")
+                    .and_then(Value::as_u64)
+                    .and_then(|s| u32::try_from(s).ok()),
+                crush_rule: o
+                    .get("crush_rule")
+                    .and_then(Value::as_u64)
+                    .and_then(|s| u32::try_from(s).ok()),
             }),
             _ => None,
         })
@@ -736,6 +826,8 @@ pub struct ReportInput<'a> {
     pub pool_ls: &'a [u8],
     /// `ceph osd perf`(계획 130-5 — 못 읽었으면 없음, 지연 없이 보인다)
     pub osd_perf: Option<&'a [u8]>,
+    /// `ceph osd crush rule dump`(계획 131-1 — 없거나 못 읽으면 풀의 장치 종류·장애 영역 없음)
+    pub crush_rules: Option<&'a [u8]>,
 }
 
 /// 명령 출력들을 상태 보고서로 합친다. `pools`는 (Orbivisor 풀 이름, Ceph 풀 이름)이다. `read_at`·`via`는
@@ -785,16 +877,32 @@ pub fn report(input: &ReportInput<'_>, pools: &[(String, String)]) -> Result<Cep
         .collect::<BTreeSet<_>>()
         .len() as u32;
 
-    let sizes: BTreeMap<String, Option<u32>> = parse_pool_ls(input.pool_ls)?
+    let details: BTreeMap<String, PoolLs> = parse_pool_ls(input.pool_ls)?
         .into_iter()
-        .map(|p| (p.name, p.size))
+        .map(|p| (p.name.clone(), p))
+        .collect();
+    let rules: BTreeMap<u32, CrushRule> = input
+        .crush_rules
+        .and_then(|r| parse_crush_rules(r).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .map(|r| (r.id, r))
         .collect();
     let df = parse_df(input.df)?;
     let pools = df
         .pools
         .into_iter()
         .map(|mut p| {
-            p.size = sizes.get(&p.name).copied().flatten();
+            if let Some(d) = details.get(&p.name) {
+                p.size = d.size;
+                p.min_size = d.min_size;
+                p.erasure = d.erasure_code_profile.is_some();
+                if let Some(rule) = d.crush_rule.and_then(|id| rules.get(&id)) {
+                    p.crush_rule = Some(rule.name.clone());
+                    p.device_class = rule.device_class.clone();
+                    p.failure_domain = rule.failure_domain.clone();
+                }
+            }
             p.orbivisor_pool = pools
                 .iter()
                 .find(|(_, ceph)| *ceph == p.name)
@@ -1076,6 +1184,8 @@ mod tests {
             applications: apps.iter().map(|a| a.to_string()).collect(),
             orbivisor_pool: None,
             erasure_code_profile: None,
+            min_size: None,
+            crush_rule: None,
         };
         assert_eq!(
             parse_pool_ls(POOL_LS).unwrap(),
@@ -1084,8 +1194,16 @@ mod tests {
         assert_eq!(
             parse_pool_ls(POOL_LS_DETAIL).unwrap(),
             [
-                pool(".mgr", Some(2), &["mgr"]),
-                pool("vmpool", Some(3), &["rbd"])
+                PoolLs {
+                    min_size: Some(1),
+                    crush_rule: Some(0),
+                    ..pool(".mgr", Some(2), &["mgr"])
+                },
+                PoolLs {
+                    min_size: Some(2),
+                    crush_rule: Some(0),
+                    ..pool("vmpool", Some(3), &["rbd"])
+                }
             ]
         );
         // application이 없는(막 만든) 풀과 여럿인 풀
@@ -1232,6 +1350,7 @@ mod tests {
             osd_metadata: METADATA,
             pool_ls: POOL_LS_DETAIL,
             osd_perf: Some(include_bytes!("fixtures/osd-perf.json")),
+            crush_rules: Some(include_bytes!("fixtures/crush-rule-dump.json")),
         }
     }
 
@@ -1276,6 +1395,27 @@ mod tests {
             [(".mgr", Some(2), None), ("vmpool", Some(3), Some("vms"))]
         );
         assert_eq!((r.read_at, r.via), (0, uuid::Uuid::nil()));
+        // 계획 131-1: min_size와 규칙의 장치 종류·장애 영역
+        let vmpool = r.pools.iter().find(|p| p.name == "vmpool").unwrap();
+        assert_eq!(vmpool.min_size, Some(2));
+        assert_eq!(vmpool.crush_rule.as_deref(), Some("replicated_rule"));
+        assert_eq!(vmpool.failure_domain.as_deref(), Some("host"));
+        assert_eq!(vmpool.device_class, None);
+        assert!(!vmpool.erasure);
+        // 규칙을 못 읽으면 규칙 칸만 빈다.
+        let r2 = report(
+            &ReportInput {
+                crush_rules: None,
+                ..input()
+            },
+            &pools,
+        )
+        .unwrap();
+        let vmpool = r2.pools.iter().find(|p| p.name == "vmpool").unwrap();
+        assert_eq!(
+            (vmpool.min_size, vmpool.crush_rule.as_ref()),
+            (Some(2), None)
+        );
         // 계획 130-5: OSD 지연(osd.1은 `osd perf`에 없음)과 복구 진행(맞는 상태면 0)
         let lat: Vec<_> = r.osds.iter().map(|o| (o.id, o.commit_latency_ms)).collect();
         assert_eq!(lat, [(0, Some(12)), (1, None), (2, Some(7)), (3, Some(0))]);
@@ -1292,6 +1432,33 @@ mod tests {
             .unwrap();
             assert!(r.osds.iter().all(|o| o.commit_latency_ms.is_none()));
         }
+    }
+
+    /// 계획 131-1: 규칙의 루트(장치 종류)·고르는 단위·이레이저 코딩
+    #[test]
+    fn parses_crush_rules() {
+        let rules = parse_crush_rules(include_bytes!("fixtures/crush-rule-dump.json")).unwrap();
+        let got: Vec<_> = rules
+            .iter()
+            .map(|r| {
+                (
+                    r.id,
+                    r.name.as_str(),
+                    r.device_class.as_deref(),
+                    r.failure_domain.as_deref(),
+                    r.erasure,
+                )
+            })
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (0, "replicated_rule", None, Some("host"), false),
+                (1, "opl-rep-ssd-rack", Some("ssd"), Some("rack"), false),
+                (2, "ecpool-data", None, Some("osd"), true),
+            ]
+        );
+        assert!(parse_crush_rules(b"{}").is_err());
     }
 
     /// 계획 130-5: `pgmap`의 복구 진행과 예전 판의 `osd perf`
@@ -1320,6 +1487,30 @@ mod tests {
         .unwrap();
         assert_eq!(old.get(&1), Some(&(4, 5)));
         assert!(parse_osd_perf(b"{}").is_err());
+    }
+
+    /// 계획 131-2: OSD 위의 방·줄·랙(호스트 위 조상). 랙 없이 root 바로 아래의 호스트는 비어 있다.
+    #[test]
+    fn osds_know_their_rack_row_and_room() {
+        let tree = br#"{"nodes":[
+            {"id":-1,"name":"default","type":"root","children":[-9,-3]},
+            {"id":-9,"name":"hall","type":"room","children":[-8]},
+            {"id":-8,"name":"r1","type":"rack","children":[-2]},
+            {"id":-2,"name":"node1","type":"host","children":[0]},
+            {"id":-3,"name":"node2","type":"host","children":[1]},
+            {"id":0,"name":"osd.0","type":"osd","status":"up","reweight":1},
+            {"id":1,"name":"osd.1","type":"osd","status":"up","reweight":1}]}"#;
+        let osds = parse_osd_tree(tree).unwrap();
+        assert_eq!(
+            osds[0].crush,
+            CephCrushPlace {
+                room: Some("hall".into()),
+                row: None,
+                rack: Some("r1".into()),
+            }
+        );
+        assert_eq!(osds[0].host, "node1");
+        assert!(osds[1].crush.is_empty());
     }
 
     /// down OSD만 있는 호스트는 세지 않는다.

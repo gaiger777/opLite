@@ -319,6 +319,29 @@ pub enum TaskOp {
         #[cfg_attr(feature = "openapi", schema(default))]
         upgrade: bool,
     },
+    /// Ceph 풀 `pool`의 정책을 바꾼다(계획 131-1, mon 노드에서 돈다): 자리(CRUSH 규칙)·size·min_size. 대상은 `Ceph` 리소스다.
+    /// 기능 `ceph-pool-change`.
+    CephPoolChange {
+        pool: String,
+        change: crate::ceph::CephPoolChange,
+    },
+    /// CRUSH 호스트들을 노드 레이블이 원하는 자리로 옮긴다(계획 131-2, mon 노드에서 돈다): 버킷 만들기·옮기기. 대상은 `Ceph`
+    /// 리소스다. 기능 `ceph-crush-topology`.
+    CephCrushSync {
+        moves: Vec<crate::ceph::CephCrushMove>,
+    },
+    /// Ceph 클라이언트 키를 세대 `generation`(`client.orbivisor-N`)으로 바꾼다(계획 131-3, mon 노드에서 돈다): 새 키를 Raft에 적고
+    /// Ceph에 넣은 뒤 온라인 노드가 모두 키링에 쓰면 지금 키로 하고 관리 RBD 풀의 사용자를 바꾼다. 대상은 `Ceph` 리소스다. 기능
+    /// `ceph-key-rotation`.
+    CephKeyRotate {
+        generation: u32,
+    },
+    /// 바꾼 뒤 남은 옛 클라이언트 키를 지운다(계획 131-3): 옛 이름으로 붙은 mon 세션이 있으면 실패(`force`면 보지 않음).
+    CephKeyRevoke {
+        #[serde(default, skip_serializing_if = "is_false")]
+        #[cfg_attr(feature = "openapi", schema(default))]
+        force: bool,
+    },
     /// 템플릿(대상 VM)을 보통 VM으로 되돌린다(계획 58): 디스크마다 기반 스냅샷을 풀고 마지막에 `template: false`를
     /// 쓴다. VM의 노드에서 돈다.
     VmUntemplate,
@@ -591,7 +614,40 @@ impl TaskOp {
                 | TaskOp::CephMgrRemove
                 | TaskOp::CephRollingRestart { .. }
                 | TaskOp::CephNodeRestart { .. }
+                | TaskOp::CephPoolChange { .. }
+                | TaskOp::CephCrushSync { .. }
+                | TaskOp::CephKeyRotate { .. }
+                | TaskOp::CephKeyRevoke { .. }
         )
+    }
+
+    /// 클라이언트 키 교체(계획 131-3, `node::CEPH_KEY_ROTATION`)를 모르는 노드가 풀지 못하는 Task인지
+    pub fn needs_ceph_key_rotation(&self) -> bool {
+        matches!(
+            self,
+            TaskOp::CephKeyRotate { .. } | TaskOp::CephKeyRevoke { .. }
+        )
+    }
+
+    /// CRUSH 계층(계획 131-2, `node::CEPH_CRUSH_TOPOLOGY`)을 모르는 노드가 풀지 못하는 Task인지: 맞추기, 장애 영역이 랙·줄·방인
+    /// 풀 만들기·정책 바꾸기
+    pub fn needs_ceph_crush_topology(&self) -> bool {
+        match self {
+            TaskOp::CephCrushSync { .. } => true,
+            TaskOp::CephPoolCreate {
+                policy: Some(p), ..
+            } => p.failure_domain.is_topology(),
+            TaskOp::CephPoolChange { change, .. } => change
+                .placement
+                .as_ref()
+                .is_some_and(|p| p.failure_domain.is_topology()),
+            _ => false,
+        }
+    }
+
+    /// 풀 정책 바꾸기(계획 131-1, `node::CEPH_POOL_CHANGE`)를 모르는 노드가 풀지 못하는 Task인지
+    pub fn needs_ceph_pool_change(&self) -> bool {
+        matches!(self, TaskOp::CephPoolChange { .. })
     }
 
     /// 유지보수 연동·차례 재시작(계획 130-3, `node::CEPH_MAINTENANCE`)을 모르는 노드가 풀지 못하는 Ceph Task인지
@@ -1794,6 +1850,43 @@ mod tests {
                 serde_json::json!({ "kind": "ceph-node-restart", "daemons": ["mon", "osd"],
                                     "upgrade": true }),
             ),
+            (
+                TaskOp::CephPoolChange {
+                    pool: "vms".into(),
+                    change: crate::ceph::CephPoolChange {
+                        size: Some(3),
+                        min_size: Some(2),
+                        placement: Some(crate::ceph::CephPlacement {
+                            device_class: Some("ssd".into()),
+                            failure_domain: crate::ceph::CephFailureDomain::Host,
+                        }),
+                    },
+                },
+                serde_json::json!({ "kind": "ceph-pool-change", "pool": "vms",
+                                    "change": { "size": 3, "min_size": 2,
+                                                "placement": { "device_class": "ssd" } } }),
+            ),
+            (
+                TaskOp::CephCrushSync {
+                    moves: vec![crate::ceph::CephCrushMove {
+                        host: "node1".into(),
+                        place: crate::ceph::CephCrushPlace {
+                            rack: Some("r1".into()),
+                            ..Default::default()
+                        },
+                    }],
+                },
+                serde_json::json!({ "kind": "ceph-crush-sync",
+                                    "moves": [{ "host": "node1", "place": { "rack": "r1" } }] }),
+            ),
+            (
+                TaskOp::CephKeyRotate { generation: 2 },
+                serde_json::json!({ "kind": "ceph-key-rotate", "generation": 2 }),
+            ),
+            (
+                TaskOp::CephKeyRevoke { force: false },
+                serde_json::json!({ "kind": "ceph-key-revoke" }),
+            ),
         ] {
             assert_eq!(serde_json::to_value(&op).unwrap(), json);
             assert_eq!(serde_json::from_value::<TaskOp>(json).unwrap(), op);
@@ -1801,6 +1894,20 @@ mod tests {
         }
         assert!(!TaskOp::VmHotplug.is_ceph());
         assert!(!TaskOp::NodeUpgrade.is_ceph());
+        // 계획 131-2: 랙·줄·방 장애 영역은 옛 노드가 풀지 못한다.
+        let change = |domain| TaskOp::CephPoolChange {
+            pool: "vms".into(),
+            change: crate::ceph::CephPoolChange {
+                placement: Some(crate::ceph::CephPlacement {
+                    device_class: None,
+                    failure_domain: domain,
+                }),
+                ..Default::default()
+            },
+        };
+        assert!(change(crate::ceph::CephFailureDomain::Rack).needs_ceph_crush_topology());
+        assert!(!change(crate::ceph::CephFailureDomain::Osd).needs_ceph_crush_topology());
+        assert!(TaskOp::CephCrushSync { moves: vec![] }.needs_ceph_crush_topology());
     }
 
     /// SDN Task 네 가지(계획 65). `sdn-init`의 주소는 없으면 쓰지 않는다.

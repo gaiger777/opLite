@@ -15,11 +15,11 @@ use orbivisor_cluster::types::{NodeId, Rejection};
 use orbivisor_cluster::{Cluster, ClusterError};
 use orbivisor_driver::ceph::{CephHost, CephPaths};
 use orbivisor_types::ceph::{
-    CEPH_NAME, CLIENT_ID, CephAdminOp, CephAdminReply, CephCluster, CephEc, CephFailureDomain,
+    CEPH_NAME, CephAdminOp, CephAdminReply, CephCluster, CephEc, CephFailureDomain,
     CephInitRequest, CephKeys, CephNodeRequest, CephOsdRemoveRequest, CephOsdReplaceRequest,
     CephOsdRequest, CephPending, CephPhase, CephPoolPolicy, CephPoolRequest, CephRemoveQuery,
     CephReport, CephRestartRequest, CephSpec, CephStatus, CephStatusView, CephView, DiskState,
-    MAX_MONS, NodeDisk, OsdReport, default_public_network, encode_key, mon_addr, node_has_ip,
+    MAX_MONS, NodeDisk, client_id, default_public_network, encode_key, mon_addr, node_has_ip,
 };
 use orbivisor_types::layout;
 use orbivisor_types::node::{
@@ -70,19 +70,19 @@ fn find_ceph(cluster: &Cluster) -> Result<Option<CephCluster>, ApiError> {
 }
 
 /// `Ceph` 리소스. 없으면 404다.
-fn require_ceph(cluster: &Cluster) -> Result<CephCluster, ApiError> {
+pub(crate) fn require_ceph(cluster: &Cluster) -> Result<CephCluster, ApiError> {
     find_ceph(cluster)?.ok_or_else(|| ApiError::not_found("no Ceph cluster is set up"))
 }
 
 /// 부트스트랩이 끝났어야 한다(409 `ceph_not_ready`).
-fn require_ready(ceph: &CephCluster) -> Result<(), ApiError> {
+pub(crate) fn require_ready(ceph: &CephCluster) -> Result<(), ApiError> {
     if ceph.status.phase != CephPhase::Ready {
         return Err(not_ready("the Ceph cluster is not ready yet"));
     }
     Ok(())
 }
 
-fn not_ready(message: impl Into<String>) -> ApiError {
+pub(crate) fn not_ready(message: impl Into<String>) -> ApiError {
     ApiError::conflict("ceph_not_ready", message)
 }
 
@@ -92,7 +92,7 @@ fn unreachable(message: impl Into<String>) -> ApiError {
 
 /// Ceph 상태를 어느 mon 노드에서도 읽지 못했다(503 `ceph_unreachable`). 막 더한 mon이 다른 mon에 닿지 못하면 mon
 /// 둘의 정족수를 잃으므로 그 힌트를 붙인다.
-fn status_unreachable(error: &str) -> ApiError {
+pub(crate) fn status_unreachable(error: &str) -> ApiError {
     unreachable(format!(
         "cannot read the Ceph status from any monitor node: {error} (if a monitor was just added, \
          check that ports 3300 and 6789 are open between the monitor nodes — a monitor that \
@@ -141,7 +141,7 @@ fn parse_cidr(field: &str, s: &str) -> Result<Cidr, ApiError> {
 }
 
 /// Ceph 리소스 `ceph`의 끝나지 않은 Task
-fn unfinished(cluster: &Cluster, ceph: Uuid) -> Result<Vec<Task>, ApiError> {
+pub(crate) fn unfinished(cluster: &Cluster, ceph: Uuid) -> Result<Vec<Task>, ApiError> {
     Ok(cluster
         .list::<TaskSpec>()?
         .1
@@ -152,7 +152,7 @@ fn unfinished(cluster: &Cluster, ceph: Uuid) -> Result<Vec<Task>, ApiError> {
 
 /// 다른 Ceph Task `task`(노드 `node`)가 끝나지 않았다(409 `ceph_busy`). 그 노드가 꺼져 있거나 없으면 그 Task는
 /// 노드가 돌아오거나 빠질 때까지 끝나지 않으므로 그것을 알린다.
-fn busy(cluster: &Cluster, task: Uuid, node: Uuid) -> Result<ApiError, ApiError> {
+pub(crate) fn busy(cluster: &Cluster, task: Uuid, node: Uuid) -> Result<ApiError, ApiError> {
     let mut message = format!("another Ceph task is running (task {task})");
     match cluster.get::<NodeSpec>(node)? {
         Some(n) if n.status.online => {}
@@ -302,7 +302,7 @@ pub(crate) async fn release_pending(cluster: &Cluster, task: Uuid) {
 }
 
 /// 새 Ceph 비밀 키(`ceph-authtool --gen-print-key` 모양)
-fn new_key() -> String {
+pub(crate) fn new_key() -> String {
     let mut secret = [0u8; 16];
     getrandom::fill(&mut secret).expect("system random source");
     let now = SystemTime::now()
@@ -312,7 +312,7 @@ fn new_key() -> String {
 }
 
 /// 노드가 관리 Ceph에 붙는 클라이언트 conf(`[ceph] client_dir`) — RBD 풀 spec에 적는 값([`stored_conf`])
-fn managed_conf(state: &AppState) -> String {
+pub(crate) fn managed_conf(state: &AppState) -> String {
     let path = match &state.ceph {
         Some(host) => host.client_conf(),
         None => CephPaths::default().client_dir.join("ceph.conf"),
@@ -564,7 +564,7 @@ async fn read_report(state: &AppState, ceph: &CephCluster) -> Result<CephReport,
 /// Ceph 상태(캐시를 거침): `refresh`가 아니고 마지막으로 읽어 본 지 `ceph_status_ttl`이 지나지 않았으면 그 결과를,
 /// 아니면 새로 읽는다. 마지막 결과가 실패면 마지막 보고서를 `stale`로, 그것도 없으면 503 `ceph_unreachable`(옛
 /// 노드뿐이면 409 `cluster_upgrading`)이다.
-async fn status_view(
+pub(crate) async fn status_view(
     state: &AppState,
     ceph: &CephCluster,
     refresh: bool,
@@ -676,6 +676,7 @@ pub async fn init_ceph(
                 admin: new_key(),
                 bootstrap_osd: new_key(),
                 client: new_key(),
+                ..Default::default()
             },
         },
     );
@@ -1038,6 +1039,14 @@ pub async fn create_ceph_pool(
     if req.policy.as_ref().is_some_and(|p| !p.is_default()) {
         require_feature(&state.cluster, CEPH_POOL_POLICY)?;
     }
+    // 랙·줄·방 장애 영역(계획 131-2)
+    if req
+        .policy
+        .as_ref()
+        .is_some_and(|p| p.failure_domain.is_topology())
+    {
+        require_feature(&state.cluster, orbivisor_types::node::CEPH_CRUSH_TOPOLOGY)?;
+    }
     let ceph = require_ceph(&state.cluster)?;
     require_feature(&state.cluster, CEPH_SETUP)?;
     require_ready(&ceph)?;
@@ -1047,7 +1056,7 @@ pub async fn create_ceph_pool(
         backend: PoolBackend::Rbd {
             pool: pool.clone(),
             namespace: None,
-            user: Some(CLIENT_ID.to_string()),
+            user: Some(client_id(ceph.spec.keys.client_gen)),
             conf: Some(managed_conf(&state)),
         },
         nodes: Vec::new(),
@@ -1115,29 +1124,12 @@ pub async fn create_ceph_pool(
     let defaults = CephPoolPolicy::default();
     let p = policy.as_ref().unwrap_or(&defaults);
     // 사본(조각)을 나눠 둘 수 있는 곳: 장치 종류가 맞는 up OSD의 호스트 수(장애 영역 osd면 OSD 수)
-    let up: Vec<&OsdReport> = view
-        .report
-        .osds
-        .iter()
-        .filter(|o| {
-            o.up && o.in_
-                && p.device_class
-                    .as_deref()
-                    .is_none_or(|c| o.class.as_deref() == Some(c))
-        })
-        .collect();
-    // 호스트를 모르는 OSD는 호스트로 세지 않는다.
-    let mut hosts: Vec<&str> = up
-        .iter()
-        .map(|o| o.host.as_str())
-        .filter(|h| !h.is_empty())
-        .collect();
-    hosts.sort_unstable();
-    hosts.dedup();
-    let (units, unit) = match p.failure_domain {
-        CephFailureDomain::Host => (hosts.len() as u32, "hosts"),
-        CephFailureDomain::Osd => (up.len() as u32, "OSDs"),
-    };
+    let units = crate::ceph_pools::places(
+        &view.report.osds,
+        p.device_class.as_deref(),
+        p.failure_domain,
+    );
+    let unit = crate::ceph_pools::unit_name(p.failure_domain);
     if units == 0 {
         return Err(not_ready(match &p.device_class {
             Some(c) => format!("no OSD of device class {c} is up; add one first"),
@@ -1157,8 +1149,9 @@ pub async fn create_ceph_pool(
         (None, u) if p.ec.is_some() => u.min(3) as u8,
         (None, 1) => {
             let one = match p.failure_domain {
-                CephFailureDomain::Host => "only one host has OSDs",
-                CephFailureDomain::Osd => "only one OSD is up",
+                CephFailureDomain::Host => "only one host has OSDs".to_string(),
+                CephFailureDomain::Osd => "only one OSD is up".to_string(),
+                other => format!("only one {} has OSDs", other.crush_type()),
             };
             return Err(ApiError::bad_request(format!(
                 "{one}; pass size 1 to keep a single copy (no redundancy)"
@@ -1181,8 +1174,8 @@ pub async fn create_ceph_pool(
         if let Some(c) = &p.device_class {
             detail.push_str(&format!(" class {c}"));
         }
-        if p.failure_domain == CephFailureDomain::Osd {
-            detail.push_str(" domain osd");
+        if !p.failure_domain.is_host() {
+            detail.push_str(&format!(" domain {}", p.failure_domain.crush_type()));
         }
     }
     audit.detail(detail);
@@ -1798,7 +1791,7 @@ pub(crate) async fn forget_node(state: &AppState, node: &Node) -> Result<Vec<Str
 }
 
 /// 풀 Task를 돌릴 노드: 온라인 mon 노드 가운데 id가 가장 작은 것(없으면 409 `node_offline`)
-fn pool_node(state: &AppState, ceph: &CephCluster) -> Result<Uuid, ApiError> {
+pub(crate) fn pool_node(state: &AppState, ceph: &CephCluster) -> Result<Uuid, ApiError> {
     let mut online = Vec::new();
     for mon in &ceph.status.mons {
         if state

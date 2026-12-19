@@ -557,6 +557,7 @@ fn node_resource(node: &Node, node_ha: Option<NodeHa>) -> Resource<NodeSpec, Nod
         memory_mib: 8192,
         memory_installed_mib: None,
         memory_kdump_mib: None,
+        ceph_key_gen: None,
         hypervisor: "mock".into(),
         bridges: vec![],
         // 테스트 VM은 virt(aarch64) 머신이다.
@@ -3774,6 +3775,7 @@ async fn ceph_status_and_disks_are_read_from_the_other_node() {
                 admin: "AQadmin".into(),
                 bootstrap_osd: "AQosd".into(),
                 client: "AQclient".into(),
+                ..Default::default()
             },
         },
     );
@@ -3854,6 +3856,7 @@ async fn ceph_daemon_tasks_take_turns_across_nodes() {
                 admin: "AQadmin".into(),
                 bootstrap_osd: "AQosd".into(),
                 client: "AQclient".into(),
+                ..Default::default()
             },
         },
     );

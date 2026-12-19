@@ -386,6 +386,7 @@ async fn record_node(
             memory_mib,
             memory_installed_mib: crate::host::memory_installed_mib(),
             memory_kdump_mib: crate::host::memory_kdump_mib(),
+            ceph_key_gen: None,
             hypervisor: host.hypervisor_name(),
             // 브리지 목록을 얻지 못하면 기록된 목록을 그대로 둔다.
             bridges: bridges.clone().unwrap_or_else(|| status.bridges.clone()),
@@ -1513,6 +1514,9 @@ pub(crate) mod tests {
                 "audit-chain",
                 "login-policy",
                 "ha-live-enable",
+                "ceph-pool-change",
+                "ceph-crush-topology",
+                "ceph-key-rotation",
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1644,6 +1648,9 @@ pub(crate) mod tests {
                 "audit-chain",
                 "login-policy",
                 "ha-live-enable",
+                "ceph-pool-change",
+                "ceph-crush-topology",
+                "ceph-key-rotation",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1794,6 +1801,9 @@ pub(crate) mod tests {
                 "audit-chain",
                 "login-policy",
                 "ha-live-enable",
+                "ceph-pool-change",
+                "ceph-crush-topology",
+                "ceph-key-rotation",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -2123,6 +2133,9 @@ pub(crate) mod tests {
                     "audit-chain",
                     "login-policy",
                     "ha-live-enable",
+                    "ceph-pool-change",
+                    "ceph-crush-topology",
+                    "ceph-key-rotation",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
                 started_at: Some(process_started_at()),

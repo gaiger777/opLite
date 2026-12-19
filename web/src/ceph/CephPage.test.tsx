@@ -379,7 +379,7 @@ it("shows the health, daemons, OSDs, placement groups and pools", async () => {
     "/storage-pools",
   );
   expect(within(pools).getByText("vmpool").closest("tr")).toHaveTextContent(
-    "vmpoolvms21 GiB (3.8%)25 GiB",
+    "vmpoolvms21Node1 GiB (3.8%)25 GiB",
   );
   // 뷰어는 바꾸지 못한다.
   expect(screen.queryByRole("button", { name: "Add monitor" })).not.toBeInTheDocument();
@@ -594,4 +594,161 @@ it("restarts the daemons one node at a time from the title row and can upgrade f
   await user.click(within(dialog).getByRole("checkbox", { name: /Also upgrade the packages/ }));
   await user.click(within(dialog).getByRole("button", { name: "Upgrade and restart" }));
   await waitFor(() => expect(sent).toEqual([{ upgrade: true }]));
+});
+
+it("changes a pool policy after a preview and the typed name, and blocks foreign pools", async () => {
+  mockLists({ node: [NODE] });
+  ceph(CEPH, CEPH_STATUS);
+  const previews: unknown[] = [];
+  const sent: unknown[] = [];
+  server.use(
+    http.post(apiUrl("/ceph/pools/:pool/preview"), async ({ request }) => {
+      const body = (await request.json()) as { size?: number; allow_min_size_one?: boolean };
+      previews.push(body);
+      if (body.size === 3) {
+        return HttpResponse.json(
+          {
+            code: "bad_request",
+            message: "size 3 needs OSDs on at least 3 hosts (now 2)",
+          },
+          { status: 400 },
+        );
+      }
+      return HttpResponse.json({
+        pool: "vmpool",
+        storage_pool: "vms",
+        before: { size: 2, min_size: 1, failure_domain: "host", rule: "replicated_rule" },
+        after: { size: 2, min_size: 2, failure_domain: "host", rule: "replicated_rule" },
+        places: 2,
+        moves_data: false,
+        written_bytes: 0,
+        freed_bytes: 0,
+        loss_blocks_io: true,
+        refill: false,
+        warnings: ["loss-blocks-io", "no-refill"],
+      });
+    }),
+    http.post(apiUrl("/ceph/pools/:pool/policy"), async ({ request, params }) => {
+      sent.push([params.pool, await request.json()]);
+      return HttpResponse.json(task("t-pc", "ceph-pool-change", "c1"), { status: 202 });
+    }),
+  );
+  renderPage(<CephPage />);
+  const user = userEvent.setup();
+  const table = await screen.findByRole("table", { name: "Pools" });
+  expect(
+    within(table).getByRole("columnheader", { name: "Minimum copies (min_size)" }),
+  ).toBeVisible();
+  // .mgr는 Orbivisor 풀이 아니다.
+  await user.click(within(table).getByRole("button", { name: "Actions for .mgr" }));
+  expect(await screen.findByRole("menuitem", { name: /^Change policy/ })).toHaveAttribute(
+    "aria-disabled",
+    "true",
+  );
+  await user.keyboard("{Escape}");
+  await user.click(within(table).getByRole("button", { name: "Actions for vmpool" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Change policy" }));
+  const dialog = await screen.findByRole("alertdialog", { name: "Change the policy of vmpool" });
+  const confirm = within(dialog).getByRole("button", { name: "Change" });
+  await user.type(within(dialog).getByRole("textbox"), "vmpool");
+  // 아무것도 고르지 않으면 바꿀 수 없다.
+  expect(confirm).toBeDisabled();
+  await user.selectOptions(within(dialog).getByLabelText("Copies (size)"), "3");
+  expect(
+    await within(dialog).findByText("size 3 needs OSDs on at least 3 hosts (now 2)"),
+  ).toBeVisible();
+  expect(confirm).toBeDisabled();
+  await user.selectOptions(within(dialog).getByLabelText("Copies (size)"), "");
+  await user.selectOptions(within(dialog).getByLabelText("Minimum copies (min_size)"), "2");
+  const preview = await within(dialog).findByRole("list", { name: "Preview" });
+  expect(within(preview).getByText("Copies/min_size: 2/1 → 2/2")).toBeVisible();
+  expect(
+    within(preview).getByText("Losing one failure domain stops reads and writes on this pool"),
+  ).toBeVisible();
+  await waitFor(() => expect(confirm).toBeEnabled());
+  await user.click(confirm);
+  await waitFor(() => expect(sent).toEqual([["vmpool", { min_size: 2 }]]));
+  expect(previews).toContainEqual({ min_size: 2 });
+});
+
+it("shows where the node labels put the Ceph hosts and matches them after a confirm", async () => {
+  mockLists({ node: [NODE] });
+  ceph(CEPH, CEPH_STATUS);
+  const sent: unknown[] = [];
+  server.use(
+    http.get(apiUrl("/ceph/crush"), () =>
+      HttpResponse.json({
+        hosts: [
+          {
+            host: "node-a",
+            node: "node-a",
+            now: {},
+            want: { room: "hall", rack: "r1" },
+            moves: true,
+          },
+          { host: "far", now: { rack: "r9" }, want: { rack: "r9" }, moves: false },
+        ],
+        problems: [],
+      }),
+    ),
+    http.post(apiUrl("/ceph/crush"), () => {
+      sent.push("crush");
+      return HttpResponse.json(task("t-crush", "ceph-crush-sync", "c1"), { status: 202 });
+    }),
+  );
+  renderPage(<CephPage />);
+  const user = userEvent.setup();
+  const table = await screen.findByRole("table", { name: "Rack layout" });
+  const row = within(table).getByText("node-a").closest("tr")!;
+  expect(row).toHaveTextContent("node-aDefaulthall / r1To move");
+  expect(within(table).getByText("far").closest("tr")).toHaveTextContent("farr9—In place");
+  await user.click(screen.getByRole("button", { name: "Match the labels" }));
+  const dialog = await screen.findByRole("alertdialog", {
+    name: "Match CRUSH to the node labels?",
+  });
+  expect(dialog).toHaveTextContent("Moves 1 host(s)");
+  await user.click(within(dialog).getByRole("button", { name: "Match the labels" }));
+  await waitFor(() => expect(sent).toEqual(["crush"]));
+});
+
+it("shows the client key name and rotates or revokes it after a confirm", async () => {
+  mockLists({ node: [NODE] });
+  ceph(
+    {
+      ...CEPH,
+      client: {
+        id: "orbivisor-1",
+        generation: 1,
+        rotating: false,
+        old: [{ id: "orbivisor", retired_at: 5 }],
+      },
+    },
+    CEPH_STATUS,
+  );
+  const sent: unknown[] = [];
+  server.use(
+    http.post(apiUrl("/ceph/keys/rotate"), () => {
+      sent.push("rotate");
+      return HttpResponse.json(task("t-rot", "ceph-key-rotate", "c1"), { status: 202 });
+    }),
+    http.post(apiUrl("/ceph/keys/revoke"), async ({ request }) => {
+      sent.push(await request.json());
+      return HttpResponse.json(task("t-rev", "ceph-key-revoke", "c1"), { status: 202 });
+    }),
+  );
+  renderPage(<CephPage />);
+  const user = userEvent.setup();
+  expect(await screen.findByText("client.orbivisor-1")).toBeInTheDocument();
+  expect(screen.getByText("Old keys not revoked: client.orbivisor")).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Rotate key" }));
+  let dialog = await screen.findByRole("alertdialog", { name: "Rotate the client key?" });
+  await user.click(within(dialog).getByRole("button", { name: "Rotate key" }));
+  await waitFor(() => expect(sent).toEqual(["rotate"]));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+  await user.click(screen.getByRole("button", { name: "Revoke old keys" }));
+  dialog = await screen.findByRole("alertdialog", { name: "Revoke the old client keys?" });
+  expect(dialog).toHaveTextContent("Deletes client.orbivisor from Ceph");
+  await user.click(within(dialog).getByRole("checkbox"));
+  await user.click(within(dialog).getByRole("button", { name: "Revoke old keys" }));
+  await waitFor(() => expect(sent).toEqual(["rotate", { force: true }]));
 });

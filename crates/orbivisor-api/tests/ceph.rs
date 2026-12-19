@@ -140,6 +140,7 @@ impl Ceph {
                     admin: "AQadmin".into(),
                     bootstrap_osd: "AQosd".into(),
                     client: "AQclient".into(),
+                    ..Default::default()
                 },
             },
         );
@@ -905,15 +906,15 @@ async fn the_status_is_read_from_a_monitor_and_cached() {
         .find(|p| p["name"] == "vmpool")
         .unwrap();
     assert_eq!(pool["orbivisor_pool"], "vms");
-    assert_eq!(c.fake.calls().len(), 9);
+    assert_eq!(c.fake.calls().len(), 10);
 
     // 잠깐 둔 것을 돌려준다. `refresh`면 새로 읽는다.
     let (status, _) = viewer.get("/ceph/status").await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(c.fake.calls().len(), 9);
+    assert_eq!(c.fake.calls().len(), 10);
     let (status, _) = viewer.get("/ceph/status?refresh=true").await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(c.fake.calls().len(), 18);
+    assert_eq!(c.fake.calls().len(), 20);
 
     // 지금 읽지 못하면 마지막 보고서를 `stale`로 준다.
     c.fake.reply(
@@ -957,7 +958,7 @@ async fn the_status_is_read_from_a_monitor_and_cached() {
     assert_eq!(c.fake.calls().len(), before);
     let (status, body) = other.get("/ceph/status?refresh=true").await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(c.fake.calls().len(), before + 9);
+    assert_eq!(c.fake.calls().len(), before + 10);
     // 그 뒤 실패하면 잠깐 동안 마지막 보고서를 `stale`로 준다(다시 읽지 않는다).
     c.fake.reply(
         "ceph --connect-timeout 10 osd tree",
@@ -975,7 +976,7 @@ async fn the_status_is_read_from_a_monitor_and_cached() {
         (StatusCode::OK, &json!(true)),
         "{body}"
     );
-    assert_eq!(c.fake.calls().len(), before + 18);
+    assert_eq!(c.fake.calls().len(), before + 20);
 }
 
 /// 클라이언트 꾸러미 설치: 위트니스는 거절한다.
@@ -1511,4 +1512,267 @@ async fn pool_policies_are_checked_against_the_osds() {
         t.spec.op,
         TaskOp::CephPoolCreate { policy: None, .. }
     ));
+}
+
+/// 계획 131-1: 이미 있는 풀의 정책 바꾸기. 미리 보기(읽기)는 바꾸지 않고, 바꾸기는 같은 확인 뒤 mon 노드의 `ceph-pool-change`
+/// Task를 만든다. 남의 풀·자리 모자람·확인 없는 min_size 1은 거절한다.
+#[tokio::test]
+async fn changing_a_pool_policy_previews_and_checks_first() {
+    let c = Ceph::start().await;
+    c.report();
+    c.fake.reply(
+        "ceph --connect-timeout 10 osd crush rule dump",
+        CmdOutput::ok(
+            &include_bytes!("../../orbivisor-driver/src/ceph/fixtures/crush-rule-dump.json")[..],
+        ),
+    );
+    let id = c.create(c.ready()).await;
+    // vmpool(size 3·min 2)을 쓰는 관리 RBD 풀 vms. osd-tree.json의 up·in OSD는 node1(hdd)·node2(ssd) — 자리 둘
+    let vms = Resource::new(
+        "vms",
+        StoragePoolSpec {
+            backend: PoolBackend::Rbd {
+                pool: "vmpool".into(),
+                namespace: None,
+                user: Some("orbivisor".into()),
+                conf: Some(c.host.client_conf().to_string_lossy().into_owned()),
+            },
+            nodes: vec![],
+            shared: true,
+            backups: false,
+            folder: None,
+            backup_lock_days: None,
+            wipe_on_delete: Default::default(),
+        },
+    );
+    c.env.cluster.create(&vms).await.unwrap();
+    let cases = [
+        (
+            "/ceph/pools/.mgr/preview",
+            json!({ "size": 2 }),
+            StatusCode::CONFLICT,
+            "ceph_pool_foreign",
+        ),
+        (
+            "/ceph/pools/nope/preview",
+            json!({ "size": 2 }),
+            StatusCode::NOT_FOUND,
+            "not_found",
+        ),
+        (
+            "/ceph/pools/vmpool/preview",
+            json!({ "min_size": 1 }),
+            StatusCode::CONFLICT,
+            "ceph_min_size_one",
+        ),
+        (
+            "/ceph/pools/vmpool/policy",
+            json!({ "size": 2 }),
+            StatusCode::CONFLICT,
+            "ceph_min_size_one",
+        ),
+    ];
+    for (path, req, code, want) in cases {
+        let (status, body) = c.admin.post(path, req.clone()).await;
+        assert_eq!(status, code, "{path} {req} {body}");
+        assert_eq!(body["code"], want, "{path} {req} {body}");
+    }
+    // ssd OSD는 node2에만 있다: size 3을 ssd로 옮길 수 없다.
+    let (status, body) = c
+        .admin
+        .post(
+            "/ceph/pools/vmpool/preview",
+            json!({ "placement": { "device_class": "ssd" } }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(
+        message(&body),
+        "size 3 needs OSDs on at least 3 hosts (now 1)"
+    );
+    // min_size만 바꾸면 이미 자리가 모자란 풀(size 3, 호스트 둘)도 된다.
+    let (status, body) = c
+        .admin
+        .post("/ceph/pools/vmpool/preview", json!({ "min_size": 3 }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["after"]["min_size"], 3);
+
+    let (status, body) = c
+        .admin
+        .post(
+            "/ceph/pools/vmpool/preview",
+            json!({ "size": 2, "min_size": 2 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["storage_pool"], "vms");
+    assert_eq!(body["before"]["rule"], "replicated_rule");
+    assert_eq!(body["before"]["failure_domain"], "host");
+    assert_eq!(body["after"]["size"], 2);
+    assert_eq!(body["loss_blocks_io"], true);
+    assert_eq!(body["warnings"], json!(["loss-blocks-io", "no-refill"]));
+    // 미리 보기는 Task를 만들지 않는다.
+    assert!(c.env.cluster.list::<TaskSpec>().unwrap().1.is_empty());
+
+    let (status, body) = c
+        .admin
+        .post(
+            "/ceph/pools/vmpool/policy",
+            json!({ "size": 2, "allow_min_size_one": true }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let t = task(&c.env.cluster, &body);
+    assert_eq!(t.spec.target, id);
+    assert_eq!(t.spec.node, c.env.node);
+    assert_eq!(
+        t.spec.op,
+        TaskOp::CephPoolChange {
+            pool: "vmpool".into(),
+            change: orbivisor_types::ceph::CephPoolChange {
+                size: Some(2),
+                min_size: Some(1),
+                placement: None,
+            },
+        }
+    );
+    assert_eq!(
+        c.audit_detail("POST /ceph/pools/{pool}/policy")
+            .await
+            .as_deref(),
+        Some("ceph pool policy vmpool size 2 min_size 1")
+    );
+    // 같은 풀의 바꾸기가 끝나지 않았으면 409 `ceph_busy`
+    let (status, body) = c
+        .admin
+        .post(
+            "/ceph/pools/vmpool/policy",
+            json!({ "size": 2, "min_size": 2 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "ceph_busy", "{body}");
+}
+
+/// 노드 `id`에 레이블 `labels`를 붙인다.
+async fn label_node(env: &Env, id: Uuid, labels: &[(&str, &str)]) {
+    let node = env.cluster.get::<NodeSpec>(id).unwrap().unwrap();
+    let labels = labels
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+    env.cluster
+        .update_spec(id, Some(node.revision), labels, &node.spec)
+        .await
+        .unwrap();
+}
+
+/// 계획 131-2: 노드 레이블 `rack`으로 CRUSH 맞추기. 읽기로 계획을 보고, 레이블이 어긋나면 409 `ceph_crush_invalid`, 맞으면
+/// mon 노드의 `ceph-crush-sync` Task. 랙 장애 영역의 자리는 랙 아래 OSD로만 센다.
+#[tokio::test]
+async fn crush_follows_node_labels() {
+    let c = Ceph::start().await;
+    c.report();
+    let id = c.create(c.ready()).await;
+    let node2 = add_node(&c.env, "node2", "127.0.0.2:1", false, true).await;
+    // 레이블이 없으면 옮길 것이 없다.
+    let (status, view) = c.admin.get("/ceph/crush").await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    assert_eq!(view["problems"], json!([]));
+    assert_eq!(view["hosts"].as_array().unwrap().len(), 2, "{view}");
+    let (status, body) = c.admin.post("/ceph/crush", json!({})).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "ceph_crush_in_sync");
+
+    // 랙 이름이 다른 호스트 이름과 겹치면 하나도 옮기지 않는다.
+    label_node(&c.env, c.env.node, &[("rack", "node2")]).await;
+    let (status, body) = c.admin.post("/ceph/crush", json!({})).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "ceph_crush_invalid");
+    assert!(
+        message(&body).contains("has the name of a Ceph host"),
+        "{body}"
+    );
+
+    label_node(&c.env, c.env.node, &[("rack", "r1")]).await;
+    label_node(&c.env, node2, &[("rack", "r2"), ("room", "hall")]).await;
+    let (status, view) = c.admin.get("/ceph/crush").await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    assert_eq!(view["hosts"][0]["host"], "node1");
+    assert_eq!(view["hosts"][0]["want"], json!({ "rack": "r1" }));
+    assert_eq!(view["hosts"][0]["moves"], true);
+    // 아직 옮기지 않았으므로 랙 장애 영역의 자리가 없다.
+    let (status, body) = c
+        .admin
+        .post(
+            "/ceph/pools",
+            json!({ "name": "racked", "policy": { "failure_domain": "rack" } }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "ceph_not_ready", "{body}");
+
+    let (status, body) = c.admin.post("/ceph/crush", json!({})).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let t = task(&c.env.cluster, &body);
+    assert_eq!((t.spec.target, t.spec.node), (id, c.env.node));
+    let TaskOp::CephCrushSync { moves } = &t.spec.op else {
+        panic!("{:?}", t.spec.op);
+    };
+    assert_eq!(moves.len(), 2);
+    assert_eq!(
+        c.audit_detail("POST /ceph/crush").await.as_deref(),
+        Some("ceph crush sync node1 rack=r1, node2 room=hall/rack=r2")
+    );
+    // 맞추기가 끝나지 않았으면 409 `ceph_busy`
+    let (status, body) = c.admin.post("/ceph/crush", json!({})).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "ceph_busy", "{body}");
+
+    // 보는 사람은 읽기만
+    let viewer = c.here(c.env.user("crush-viewer", "viewer").await);
+    let (status, _) = viewer.get("/ceph/crush").await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = viewer.post("/ceph/crush", json!({})).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+/// 계획 131-3: 키 바꾸기는 다음 세대의 `ceph-key-rotate` Task(mon 노드), 옛 키가 없으면 지우기는 409, `GET /ceph`에는 이름만
+/// 나오고 키는 없다. 보는 사람은 못 한다.
+#[tokio::test]
+async fn client_key_rotation_routes() {
+    let c = Ceph::start().await;
+    let id = c.create(c.ready()).await;
+    let (status, view) = c.admin.get("/ceph").await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    assert_eq!(
+        view["client"],
+        json!({ "id": "orbivisor", "generation": 0, "rotating": false, "old": [] })
+    );
+    assert!(!view.to_string().contains("AQclient"), "{view}");
+
+    let (status, body) = c.admin.post("/ceph/keys/revoke", json!({})).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "ceph_no_old_key");
+
+    let viewer = c.here(c.env.user("key-viewer", "viewer").await);
+    let (status, _) = viewer.post("/ceph/keys/rotate", json!({})).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = viewer.post("/ceph/keys/revoke", json!({})).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    let (status, body) = c.admin.post("/ceph/keys/rotate", json!({})).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let t = task(&c.env.cluster, &body);
+    assert_eq!((t.spec.target, t.spec.node), (id, c.env.node));
+    assert_eq!(t.spec.op, TaskOp::CephKeyRotate { generation: 1 });
+    assert_eq!(
+        c.audit_detail("POST /ceph/keys/rotate").await.as_deref(),
+        Some("ceph key rotate client.orbivisor-1")
+    );
+    // 키 Task가 돌고 있으면 409 `ceph_busy`
+    let (status, body) = c.admin.post("/ceph/keys/rotate", json!({})).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "ceph_busy", "{body}");
 }

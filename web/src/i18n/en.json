@@ -617,7 +617,11 @@
       "volume-move": "Move volume {{target}} to {{pool}}",
       "vm-batch-create": "Create VMs from {{target}}",
       "ceph-rolling-restart": "Ceph rolling restart",
-      "ceph-node-restart": "Restart Ceph on {{node}}"
+      "ceph-node-restart": "Restart Ceph on {{node}}",
+      "ceph-pool-change": "Change the policy of Ceph pool {{pool}}",
+      "ceph-crush-sync": "Match Ceph CRUSH to the node labels",
+      "ceph-key-rotate": "Rotate the Ceph client key",
+      "ceph-key-revoke": "Revoke old Ceph client keys"
     },
     "progress": {
       "copyingDisks": "Copying disks {{percent}}% ({{done}}/{{total}} GiB)",
@@ -4237,14 +4241,18 @@
       "domain": "Failure domain",
       "domains": {
         "host": "Node",
-        "osd": "OSD (test)"
+        "osd": "OSD (test)",
+        "rack": "Rack",
+        "row": "Row",
+        "room": "Room"
       },
       "usable": "Usable: about {{size}} (before Ceph's full ratio)",
       "tolerates": "Keeps working with {{serving}} node(s) down; no data lost with {{durable}} node(s) lost",
       "osdDomain": "Copies may share a node: losing one node can lose data",
       "notEnough": "Needs {{needed}} places but only {{places}} have matching OSDs",
       "osdConfirm": "I understand that losing one node can lose data",
-      "osdConfirmNeeded": "Confirm that the failure domain OSD can lose data with one node."
+      "osdConfirmNeeded": "Confirm that the failure domain OSD can lose data with one node.",
+      "toleratesIn": "Keeps working with {{serving}} {{domain}}(s) down; no data lost with {{durable}} lost"
     },
     "latency": "Latency",
     "recovery": {
@@ -4265,6 +4273,55 @@
       "noRoom": "pools {{pools}} stay degraded because too few nodes are left for all copies.",
       "full": "losing {{host}} would leave usage at about {{pct}}% after recovery, past the nearfull warning.",
       "ok": "Losing one node leaves room to recover (losing {{host}} leaves usage at about {{pct}}%)."
+    },
+    "poolChange": {
+      "action": "Change policy",
+      "title": "Change the policy of {{pool}}",
+      "text": "Changes the copies, min_size, device class and failure domain. Pick values to see what happens first.",
+      "confirm": "Change",
+      "keep": "Keep ({{value}})",
+      "auto": "Automatic (now {{value}})",
+      "minSize": "Minimum copies (min_size)",
+      "allowOne": "Change even if min_size becomes 1 (writes are accepted on a single copy; losing it loses data)",
+      "preview": "Preview",
+      "sizes": "Copies/min_size: {{before}} → {{after}}",
+      "moves": "The rule changes, so almost all of the pool's data moves to other OSDs (about {{size}} written)",
+      "writes": "Writes about {{size}} of new copies",
+      "frees": "Frees about {{size}}",
+      "lossBlocks": "Losing one failure domain stops reads and writes on this pool",
+      "lossServes": "Reads and writes continue with one failure domain lost",
+      "refill": "There is room to make the copies again ({{places}} places)",
+      "noRefill": "After losing one there is no room to make the copies again ({{places}} places)",
+      "minOne": "min_size 1: writes are accepted on a single copy. Losing it loses data.",
+      "erasure": "Erasure-coded pools cannot change",
+      "foreign": "Not an Orbivisor storage pool",
+      "ec": "Erasure coding"
+    },
+    "crush": {
+      "title": "Rack layout",
+      "now": "Now",
+      "want": "Labels",
+      "state": "State",
+      "moves": "To move",
+      "same": "In place",
+      "root": "Default",
+      "apply": "Match the labels",
+      "applyTitle": "Match CRUSH to the node labels?",
+      "applyText": "Moves {{n}} host(s) to where their node labels room, row and rack put them. Pools that use that level as failure domain place their data again.",
+      "problems": "Why the labels cannot build the tree",
+      "node": "Node"
+    },
+    "key": {
+      "title": "Client key",
+      "rotating": "Switching to a new key",
+      "old": "Old keys not revoked: {{names}}",
+      "rotate": "Rotate key",
+      "rotateTitle": "Rotate the client key?",
+      "rotateText": "Creates a new name and key, writes it on every node, then switches the storage pools to the new name. Running VMs keep using the old key. Revoke the old key after those VMs restart or move.",
+      "revoke": "Revoke old keys",
+      "revokeTitle": "Revoke the old client keys?",
+      "revokeText": "Deletes {{names}} from Ceph. Fails without deleting if a VM is still connected with one of them.",
+      "force": "Revoke without checking connected VMs (those VMs may lose their disks)"
     }
   },
   "downloads": {

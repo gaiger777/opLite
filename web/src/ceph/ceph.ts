@@ -307,7 +307,23 @@ export function isManagedPool(pool: StoragePool, ceph: CephView | null | undefin
 export interface PoolPolicyForm {
   ec: { k: number; m: number } | null;
   deviceClass: string;
-  domain: "host" | "osd";
+  domain: PoolDomain;
+}
+
+/** 장애 영역: 노드·OSD와 노드 레이블로 지은 CRUSH 층(계획 131-2) */
+export type PoolDomain = "host" | "osd" | "rack" | "row" | "room";
+
+/** 노드 레이블로 짓는 CRUSH 층(위에서 아래로) */
+export const TOPOLOGY_DOMAINS = ["room", "row", "rack"] as const;
+
+/** OSD가 놓인 장애 영역 `domain`의 이름(그 층 아래에 있지 않으면 없음) */
+function placeOf(o: OsdReport, domain: PoolDomain): string | undefined {
+  return domain === "host" || domain === "osd" ? o.host : o.crush?.[domain];
+}
+
+/** CRUSH에 지어진 층(랙·줄·방) 가운데 OSD가 있는 것 */
+export function topologyDomains(osds: OsdReport[]): PoolDomain[] {
+  return TOPOLOGY_DOMAINS.filter((d) => osds.some((o) => o.crush?.[d]));
 }
 
 export const DEFAULT_POLICY: PoolPolicyForm = { ec: null, deviceClass: "", domain: "host" };
@@ -322,7 +338,7 @@ export const EC_CHOICES = [
 
 /** 풀의 셈(계획 130-4): 정책에 맞는 up OSD로 본 자리 수, 쓸 수 있는 용량, 견디는 노드 장애 수 */
 export interface PoolEstimate {
-  /** 사본·조각을 둘 수 있는 자리 수(장애 영역 host면 호스트, osd면 OSD) */
+  /** 사본·조각을 둘 수 있는 자리 수(장애 영역 host면 호스트, osd면 OSD, 랙·줄·방이면 그 층 이름 수) */
   places: number;
   /** 필요한 자리 수(복제 수 또는 k+m) */
   needed: number;
@@ -330,9 +346,9 @@ export interface PoolEstimate {
   rawBytes: number;
   /** 쓸 수 있는 용량(원래 용량 ÷ 복제 수, 이레이저 코딩이면 × k/(k+m) — Ceph의 가득 참 비율 전) */
   usableBytes: number;
-  /** 몇 노드가 꺼져도 읽고 쓰는지(Ceph 기본 min_size) — 장애 영역 osd면 0 */
+  /** 장애 영역 몇 개가 꺼져도 읽고 쓰는지(Ceph 기본 min_size) — 장애 영역 osd면 0 */
   serving: number;
-  /** 몇 노드를 잃어도 데이터를 잃지 않는지 — 장애 영역 osd면 0 */
+  /** 장애 영역 몇 개를 잃어도 데이터를 잃지 않는지 — 장애 영역 osd면 0 */
   durable: number;
 }
 
@@ -344,16 +360,19 @@ export function poolEstimate(
   const fit = osds.filter(
     (o) => o.up && o.in && (policy.deviceClass === "" || o.class === policy.deviceClass),
   );
-  const places = policy.domain === "host" ? new Set(fit.map((o) => o.host)).size : fit.length;
+  const places =
+    policy.domain === "osd"
+      ? fit.length
+      : new Set(fit.map((o) => placeOf(o, policy.domain)).filter(Boolean)).size;
   const rawBytes = fit.reduce((sum, o) => sum + o.total_bytes, 0);
   const { ec } = policy;
   const needed = ec ? ec.k + ec.m : size;
   const usableBytes = ec ? (rawBytes * ec.k) / (ec.k + ec.m) : rawBytes / Math.max(1, size);
   // Ceph 기본 min_size: 복제는 size - ⌊size/2⌋, 이레이저 코딩은 k+1
   const [serving, durable] = ec ? [ec.m - 1, ec.m] : [Math.floor(size / 2), size - 1];
-  return policy.domain === "host"
-    ? { places, needed, rawBytes, usableBytes, serving, durable }
-    : { places, needed, rawBytes, usableBytes, serving: 0, durable: 0 };
+  return policy.domain === "osd"
+    ? { places, needed, rawBytes, usableBytes, serving: 0, durable: 0 }
+    : { places, needed, rawBytes, usableBytes, serving, durable };
 }
 
 /** OSD들의 장치 종류(차례대로, 겹침 없이) */

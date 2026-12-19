@@ -617,7 +617,11 @@
       "volume-move": "볼륨 {{target}}을(를) {{pool}}(으)로 옮기기",
       "vm-batch-create": "{{target}} 외 VM 여러 대 만들기",
       "ceph-rolling-restart": "Ceph 차례로 재시작",
-      "ceph-node-restart": "{{node}}의 Ceph 재시작"
+      "ceph-node-restart": "{{node}}의 Ceph 재시작",
+      "ceph-pool-change": "Ceph 풀 {{pool}} 정책 바꾸기",
+      "ceph-crush-sync": "Ceph CRUSH를 노드 레이블대로 맞추기",
+      "ceph-key-rotate": "Ceph 클라이언트 키 바꾸기",
+      "ceph-key-revoke": "Ceph 옛 클라이언트 키 지우기"
     },
     "progress": {
       "copyingDisks": "디스크 복사 {{percent}}% ({{done}}/{{total}} GiB)",
@@ -4237,14 +4241,18 @@
       "domain": "장애 영역",
       "domains": {
         "host": "노드",
-        "osd": "OSD(시험용)"
+        "osd": "OSD(시험용)",
+        "rack": "랙",
+        "row": "줄",
+        "room": "방"
       },
       "usable": "쓸 수 있는 용량: 약 {{size}}(Ceph 가득 참 비율 전)",
       "tolerates": "노드 {{serving}}대가 꺼져도 계속 쓰고, {{durable}}대를 잃어도 데이터는 남습니다",
       "osdDomain": "사본이 한 노드에 모일 수 있습니다: 노드 하나를 잃으면 데이터를 잃을 수 있습니다",
       "notEnough": "자리가 {{needed}}개 있어야 하는데 맞는 OSD가 있는 곳은 {{places}}개입니다",
       "osdConfirm": "노드 하나를 잃으면 데이터를 잃을 수 있음을 압니다",
-      "osdConfirmNeeded": "장애 영역 OSD는 노드 하나로 데이터를 잃을 수 있음을 확인하세요."
+      "osdConfirmNeeded": "장애 영역 OSD는 노드 하나로 데이터를 잃을 수 있음을 확인하세요.",
+      "toleratesIn": "{{domain}} {{serving}}개가 꺼져도 계속 쓰고, {{durable}}개를 잃어도 데이터는 남습니다"
     },
     "latency": "지연",
     "recovery": {
@@ -4265,6 +4273,55 @@
       "noRoom": "풀 {{pools}}: 사본을 다 둘 노드가 모자라 줄어든 채로 남습니다.",
       "full": "{{host}} 노드를 잃으면 다시 맞춘 뒤 사용률이 약 {{pct}}%로 가득 참 경고에 닿습니다.",
       "ok": "노드 하나를 잃어도 다시 맞출 자리가 있습니다({{host}} 노드를 잃으면 사용률 약 {{pct}}%)."
+    },
+    "poolChange": {
+      "action": "정책 바꾸기",
+      "title": "{{pool}} 정책 바꾸기",
+      "text": "사본 수·min_size·장치 종류·장애 영역을 바꿉니다. 값을 고르면 무엇이 일어나는지 먼저 보입니다.",
+      "confirm": "바꾸기",
+      "keep": "그대로({{value}})",
+      "auto": "자동(지금 {{value}})",
+      "minSize": "최소 사본(min_size)",
+      "allowOne": "min_size 1이 되어도 바꿉니다(사본 하나만 남아도 쓰기를 받아 그 사본을 잃으면 데이터를 잃습니다)",
+      "preview": "미리 보기",
+      "sizes": "사본 수/min_size: {{before}} → {{after}}",
+      "moves": "규칙이 바뀌어 풀의 데이터 거의 모두가 다른 OSD로 옮겨집니다(약 {{size}} 쓰기)",
+      "writes": "늘어난 사본 약 {{size}}를 새로 씁니다",
+      "frees": "약 {{size}}가 빕니다",
+      "lossBlocks": "장애 영역 하나를 잃으면 이 풀의 읽기·쓰기가 멈춥니다",
+      "lossServes": "장애 영역 하나를 잃어도 읽기·쓰기는 계속됩니다",
+      "refill": "남은 곳에 사본을 다시 채울 자리가 있습니다(자리 {{places}}개)",
+      "noRefill": "하나를 잃으면 사본을 다시 채울 자리가 없습니다(자리 {{places}}개)",
+      "minOne": "min_size 1: 사본 하나만 남아도 쓰기를 받습니다. 그 사본을 잃으면 데이터를 잃습니다.",
+      "erasure": "이레이저 코딩 풀은 바꿀 수 없습니다",
+      "foreign": "Orbivisor 스토리지 풀이 아닙니다",
+      "ec": "이레이저 코딩"
+    },
+    "crush": {
+      "title": "랙 배치",
+      "now": "지금 자리",
+      "want": "레이블 자리",
+      "state": "상태",
+      "moves": "옮길 것",
+      "same": "맞음",
+      "root": "기본",
+      "apply": "레이블대로 맞추기",
+      "applyTitle": "CRUSH를 노드 레이블대로 맞출까요?",
+      "applyText": "호스트 {{n}}개를 노드 레이블 room·row·rack이 가리키는 자리로 옮깁니다. 그 층을 장애 영역으로 쓰는 풀의 데이터가 다시 놓입니다.",
+      "problems": "레이블대로 지을 수 없는 까닭",
+      "node": "노드"
+    },
+    "key": {
+      "title": "클라이언트 키",
+      "rotating": "새 키로 바꾸는 중",
+      "old": "지우지 않은 옛 키: {{names}}",
+      "rotate": "키 바꾸기",
+      "rotateTitle": "클라이언트 키를 바꿀까요?",
+      "rotateText": "새 이름과 키를 만들어 모든 노드에 쓴 뒤 스토리지 풀을 새 이름으로 바꿉니다. 켜져 있는 VM은 옛 키로 그대로 돕니다. 옛 키는 그 VM을 다시 켜거나 옮긴 뒤 지우세요.",
+      "revoke": "옛 키 지우기",
+      "revokeTitle": "옛 클라이언트 키를 지울까요?",
+      "revokeText": "{{names}}를 Ceph에서 지웁니다. 이 이름으로 붙은 VM이 있으면 지우지 않고 실패합니다.",
+      "force": "붙은 VM을 확인하지 않고 지우기(그 VM은 디스크를 잃을 수 있습니다)"
     }
   },
   "downloads": {

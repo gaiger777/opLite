@@ -608,6 +608,7 @@ export const CEPH: CephView = {
   init_node: "n1",
   managed_conf: "/etc/orbivisor/ceph/ceph.conf",
   tasks: [],
+  client: { id: "orbivisor", generation: 0, rotating: false, old: [] },
 };
 
 /** Ceph 상태: HEALTH_WARN(검사 둘, 하나는 muted), OSD 넷(하나 down, 하나 out), 풀 둘 */
@@ -709,6 +710,9 @@ export const CEPH_STATUS: CephStatusView = {
       max_available_bytes: 26843545600,
       percent_used: 0.0384,
       orbivisor_pool: "vms",
+      min_size: 1,
+      crush_rule: "replicated_rule",
+      failure_domain: "host",
     },
   ],
   read_at: 1_793_761_200,
