@@ -140,7 +140,6 @@
       "alert_notified": "Notified: {{rule}}",
       "alert_resolved": "Alert resolved: {{rule}}",
       "config_changed": "Config changed: {{name}}",
-      "node_maintenance_changed": "Maintenance changed: {{name}}",
       "audit": "Request: {{user}}",
       "log_error": "Log error: {{unit}}"
     },

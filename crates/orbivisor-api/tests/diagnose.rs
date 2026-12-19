@@ -202,6 +202,8 @@ async fn a_failed_start_is_diagnosed_as_wont_start() {
         .collect();
     assert!(times.windows(2).all(|p| p[0] <= p[1]), "{times:?}");
     assert!(sources(&body).contains(&"task".to_string()), "{body}");
+    // 노드는 설정 기록이 없는 종류다 — 그것을 읽으려다 "설정 기록을 읽지 못함"을 달지 않는다(실험실에서 찾음)
+    assert!(body.get("notes").is_none(), "{body}");
     // admin은 노드 로그 오류 줄(가림)을 받고, 그 읽기는 감사에 적힌다.
     let log = body["timeline"]
         .as_array()

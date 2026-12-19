@@ -140,7 +140,6 @@
       "alert_notified": "알림: {{rule}}",
       "alert_resolved": "경보 풀림: {{rule}}",
       "config_changed": "설정 바뀜: {{name}}",
-      "node_maintenance_changed": "유지보수 바뀜: {{name}}",
       "audit": "요청: {{user}}",
       "log_error": "로그 오류: {{unit}}"
     },
