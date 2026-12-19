@@ -538,6 +538,8 @@ it("stacks the widgets in layout order on a phone while upgrading", async () => 
     server.use(cluster("n1"), upgrading());
     renderPage(<DashboardPage />);
     await nodesLoaded(1, 1);
+    // 자원 줄은 늦게 읽어 들이는 조각이다 — 뜰 때까지 기다린 뒤 차례를 본다.
+    await screen.findByRole("region", { name: "Resources" });
     const names = screen.getAllByRole("region").map((r) => {
       const id = r.getAttribute("aria-labelledby");
       return r.getAttribute("aria-label") ?? (id ? document.getElementById(id)?.textContent : "");
