@@ -246,6 +246,8 @@ pub struct QemuHypervisor {
     store_reads: Mutex<HashMap<Uuid, store_backup::StoreRead>>,
     /// 기밀 VM을 켤 노드 쪽 값(계획 106). 처음은 설정의 `host.confidential`, [`Hypervisor::confidential_caps`]가 바꾼다.
     cvm: Mutex<orbivisor_qemu::HostCvm>,
+    /// 직렬 콘솔 기록 정리 작업을 멈춘다 — 드라이버를 버리면 닫혀 작업이 바로 끝난다(다음 틱까지 남지 않게).
+    _trim_stop: tokio::sync::oneshot::Sender<()>,
 }
 
 /// [`QemuHypervisor::busy`]가 돌려주는 표시. 버리면(작업이 끝나거나 실패하거나 취소되면) 메모리의 표시와 표시 파일
@@ -459,6 +461,7 @@ impl QemuHypervisor {
         std::fs::create_dir_all(&vm_run_dir)?;
         std::fs::create_dir_all(config.state_dir.join("vm"))?;
         let cvm = Mutex::new(config.host.confidential.clone());
+        let (trim_stop, mut trim_stopped) = tokio::sync::oneshot::channel::<()>();
         let hv = Self {
             config,
             cvm,
@@ -469,18 +472,18 @@ impl QemuHypervisor {
             receivers: Mutex::default(),
             busy: Mutex::default(),
             store_reads: Mutex::default(),
+            _trim_stop: trim_stop,
         };
         hv.remove_dead_receiver_dirs();
-        // 직렬 콘솔 기록의 크기를 본다(계획 138-2). 드라이버를 버리면(시험) 멈춘다.
+        // 직렬 콘솔 기록의 크기를 본다(계획 138-2). 드라이버를 버리면(닫기·시험) 바로 멈춘다.
         let vm_state = hv.config.state_dir.join("vm");
-        let alive = Arc::downgrade(&hv.vms);
         tokio::spawn(async move {
             let mut tick = tokio::time::interval(vm_log::TRIM_EVERY);
             tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             loop {
-                tick.tick().await;
-                if alive.strong_count() == 0 {
-                    return;
+                tokio::select! {
+                    _ = &mut trim_stopped => return,
+                    _ = tick.tick() => {}
                 }
                 let dir = vm_state.clone();
                 let _ = tokio::task::spawn_blocking(move || vm_log::trim_all(&dir)).await;
