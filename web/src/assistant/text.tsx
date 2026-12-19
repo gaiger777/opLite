@@ -21,7 +21,8 @@ export function cleanText(text: string): string {
 const INVISIBLE =
   /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]|\udb40[\udc00-\udc7f]/g;
 
-const CITATION = /\[(e\d{1,6})\]/g;
+// `[e3]` 또는 묶음 `[e1, e2]`
+const CITATION = /\[(e\d{1,6}(?:,[ \t]*e\d{1,6}){0,9})\]/g;
 
 /** 답은 평문으로 그리므로, 모델이 말을 어기고 쓴 마크다운 표시(굵게 `**`·머리 `#`·백틱)는 지운다. */
 function dropMarks(text: string): string {
@@ -94,7 +95,7 @@ export function EvidenceChip({
 }
 
 /**
- * 답 글. 줄바꿈은 그대로 두고(`pre-wrap`), `[e3]`가 아는 근거면 칩으로, 모르는 것이면 글자 그대로 둔다. 그 밖의 어떤
+ * 답 글. 줄바꿈은 그대로 두고(`pre-wrap`), `[e3]`·`[e1, e2]`가 아는 근거면 칩으로, 모르는 것이면 글자 그대로 둔다. 그 밖의 어떤
  * 글도(`<img>`·`[글](주소)`·`javascript:`·`https://…`) 글자다.
  */
 export function AnswerText({
@@ -110,12 +111,17 @@ export function AnswerText({
   const parts: React.ReactNode[] = [];
   let at = 0;
   for (const match of clean.matchAll(CITATION)) {
-    const found = evidence.get(match[1]!);
-    if (!found) {
+    const found = match[1]!.split(/,[ \t]*/).map((id) => evidence.get(id));
+    // 하나라도 모르는 근거면 묶음 전체를 글자로 둔다
+    if (found.some((e) => !e)) {
       continue;
     }
     parts.push(clean.slice(at, match.index));
-    parts.push(<EvidenceChip key={`${match.index}`} evidence={found} onNavigate={onNavigate} />);
+    for (const e of found) {
+      parts.push(
+        <EvidenceChip key={`${match.index}-${e!.id}`} evidence={e!} onNavigate={onNavigate} />,
+      );
+    }
     at = match.index + match[0].length;
   }
   parts.push(clean.slice(at));

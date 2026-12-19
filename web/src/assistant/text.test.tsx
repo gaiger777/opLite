@@ -199,3 +199,17 @@ it("drops Markdown marks the model was told not to use: bold, headings, backtick
     "장애 요약\n- 디스크 파일이 없음 (diag-fail) e1\n  2 x  3",
   );
 });
+
+it("turns a grouped citation into one chip per known evidence, and leaves it as text if any is unknown", () => {
+  const { container } = render(
+    <MemoryRouter>
+      <AnswerText
+        text="a [e1, e2] b [e1,e9] c"
+        evidence={evidence(E1, { ...E1, id: "e2", href: "/vms/web-2" })}
+      />
+    </MemoryRouter>,
+  );
+  const links = [...container.querySelectorAll("a")];
+  expect(links.map((a) => a.textContent)).toEqual(["e1", "e2"]);
+  expect(container.textContent).toBe("a e1e2 b [e1,e9] c");
+});
