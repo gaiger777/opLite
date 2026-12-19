@@ -12,7 +12,7 @@ import type {
   OsdReport,
   PoolReport,
 } from "@/api/types";
-import { CEPH_KEY, deviceClasses } from "@/ceph/ceph";
+import { CEPH_KEY, deviceClasses, topologyDomains, type PoolDomain } from "@/ceph/ceph";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { RowActions, useOpener } from "@/components/RowActions";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -21,10 +21,6 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { errorMessage } from "@/i18n/errors";
 import { formatBytes } from "@/lib/format";
 import { trackTask } from "@/tasks/tasks";
-
-/** 고르는 장애 영역(계획 131-2가 랙·줄·방을 더한다) */
-export const POOL_DOMAINS = ["host", "osd"] as const;
-export type PoolDomain = (typeof POOL_DOMAINS)[number];
 
 /** 대화상자의 값: 빈 문자열은 "그대로" */
 export interface PoolPolicyForm {
@@ -212,7 +208,7 @@ function PoolPolicyDialog({
                 : "—",
             })}
           </NativeSelectOption>
-          {POOL_DOMAINS.map((d) => (
+          {(["host", "osd", ...topologyDomains(osds)] as PoolDomain[]).map((d) => (
             <NativeSelectOption key={d} value={d}>
               {t(`ceph.policy.domains.${d}`)}
             </NativeSelectOption>

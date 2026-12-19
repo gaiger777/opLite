@@ -21,6 +21,7 @@ import {
   type NodeLoss,
 } from "@/ceph/ceph";
 import { DaemonActions, OsdActions } from "@/ceph/lifecycle";
+import { CrushSection } from "@/ceph/crush";
 import { PoolActions } from "@/ceph/poolPolicy";
 import { ListPending } from "@/components/ListPending";
 import { UsageMeter } from "@/components/UsageMeter";
@@ -508,6 +509,7 @@ function Report({ report, admin }: { report: Status; admin: boolean }) {
           </TableBody>
         </Table>
       </section>
+      <CrushSection admin={admin} />
       <section className="flex flex-col gap-2">
         <h2 id="ceph-pools" className="font-medium">
           {t("ceph.pools")}

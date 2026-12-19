@@ -81,6 +81,7 @@
       "POST /ceph/mgrs": "Add a Ceph manager (MGR)",
       "POST /ceph/mons": "Add a Ceph monitor (MON)",
       "POST /ceph/osds": "Add a Ceph disk (OSD)",
+      "POST /ceph/crush": "Match Ceph CRUSH to the node labels",
       "POST /ceph/pools": "Create a Ceph pool",
       "POST /ceph/pools/{pool}/preview": "Preview a Ceph pool policy change",
       "POST /ceph/pools/{pool}/policy": "Change a Ceph pool policy",

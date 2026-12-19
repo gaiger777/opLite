@@ -10,7 +10,7 @@ use orbivisor_types::ceph::{
     CephFailureDomain, CephPlacement, CephPoolChange, CephPoolChangePreview, CephPoolChangeRequest,
     CephPoolPolicy, CephPoolSettings, CephReport, OsdReport, PoolReport,
 };
-use orbivisor_types::node::CEPH_POOL_CHANGE;
+use orbivisor_types::node::{CEPH_CRUSH_TOPOLOGY, CEPH_POOL_CHANGE};
 use orbivisor_types::resource::{Kind, Resource};
 use orbivisor_types::task::{Task, TaskOp, TaskSpec, TaskStatus};
 
@@ -27,10 +27,7 @@ use crate::tasks::create_task;
 
 /// 장애 영역의 CRUSH 이름(규칙의 `choose` 단위)
 pub(crate) fn domain_name(domain: CephFailureDomain) -> &'static str {
-    match domain {
-        CephFailureDomain::Host => "host",
-        CephFailureDomain::Osd => "osd",
-    }
+    domain.crush_type()
 }
 
 /// 자리 수를 알리는 단위(영어 오류 글)
@@ -38,6 +35,9 @@ pub(crate) fn unit_name(domain: CephFailureDomain) -> &'static str {
     match domain {
         CephFailureDomain::Host => "hosts",
         CephFailureDomain::Osd => "OSDs",
+        CephFailureDomain::Rack => "racks",
+        CephFailureDomain::Row => "rows",
+        CephFailureDomain::Room => "rooms",
     }
 }
 
@@ -47,18 +47,16 @@ pub(crate) fn places(osds: &[OsdReport], class: Option<&str>, domain: CephFailur
     let fit = osds
         .iter()
         .filter(|o| o.up && o.in_ && class.is_none_or(|c| o.class.as_deref() == Some(c)));
-    match domain {
-        CephFailureDomain::Osd => fit.count() as u32,
-        CephFailureDomain::Host => {
-            let mut hosts: Vec<&str> = fit
-                .map(|o| o.host.as_str())
-                .filter(|h| !h.is_empty())
-                .collect();
-            hosts.sort_unstable();
-            hosts.dedup();
-            hosts.len() as u32
-        }
-    }
+    // 랙·줄·방은 그 층 아래에 있는 OSD만 센다(계획 131-2 — root 바로 아래의 호스트는 CRUSH가 고르지 않는다).
+    let mut names: Vec<&str> = match domain {
+        CephFailureDomain::Osd => return fit.count() as u32,
+        CephFailureDomain::Host => fit.map(|o| o.host.as_str()).collect(),
+        topology => fit.filter_map(|o| o.crush.of(topology)).collect(),
+    };
+    names.retain(|n| !n.is_empty());
+    names.sort_unstable();
+    names.dedup();
+    names.len() as u32
 }
 
 /// Ceph 기본 min_size 셈(`osd_pool_default_min_size` 0 — size에서 size의 절반을 뺀다)
@@ -147,6 +145,9 @@ pub(crate) fn plan_change(
     // 장애 영역을 모르면(사람이 만든 규칙) 호스트로 센다.
     let count_domain = domain.unwrap_or(match before.failure_domain.as_deref() {
         Some("osd") => CephFailureDomain::Osd,
+        Some("rack") => CephFailureDomain::Rack,
+        Some("row") => CephFailureDomain::Row,
+        Some("room") => CephFailureDomain::Room,
         _ => CephFailureDomain::Host,
     });
     let places = places(&report.osds, class.as_deref(), count_domain);
@@ -255,6 +256,13 @@ async fn checked(
     req: &CephPoolChangeRequest,
 ) -> Result<(CephPoolChange, CephPoolChangePreview), ApiError> {
     require_feature(&state.cluster, CEPH_POOL_CHANGE)?;
+    if req
+        .placement
+        .as_ref()
+        .is_some_and(|p| p.failure_domain.is_topology())
+    {
+        require_feature(&state.cluster, CEPH_CRUSH_TOPOLOGY)?;
+    }
     let ceph = require_ceph(&state.cluster)?;
     require_ready(&ceph)?;
     let view = status_view(state, &ceph, false).await?;
@@ -401,6 +409,19 @@ mod tests {
     fn refused(pool: &str, v: serde_json::Value) -> (StatusCode, String, String) {
         let e = plan_change(&report(), pool, &req(v)).unwrap_err();
         (e.status, e.code.to_string(), e.message)
+    }
+
+    /// 계획 131-2: 랙 장애 영역의 자리는 랙 아래 OSD의 랙 수다.
+    #[test]
+    fn counts_racks_only_under_racks() {
+        let mut osds = report().osds;
+        osds[0].crush.rack = Some("r1".into());
+        osds[1].crush.rack = Some("r1".into());
+        osds[2].crush.rack = Some("r2".into());
+        assert_eq!(places(&osds, None, CephFailureDomain::Rack), 2);
+        assert_eq!(places(&osds, Some("ssd"), CephFailureDomain::Rack), 0);
+        assert_eq!(places(&osds, None, CephFailureDomain::Row), 0);
+        assert_eq!(places(&osds, None, CephFailureDomain::Host), 3);
     }
 
     #[test]

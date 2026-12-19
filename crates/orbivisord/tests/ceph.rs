@@ -608,6 +608,34 @@ async fn orbivisord_sets_up_ceph_and_runs_a_vm_on_its_pool() {
     .unwrap();
     assert!(rule.contains("opl-rep-any-osd"), "{rule}");
 
+    // 계획 131-2: 노드 레이블 rack=r1로 CRUSH를 맞추면 osd tree에 rack 버킷 r1이 생기고 node1이 그 아래로 간다. 그 뒤 OSD는
+    // 랙을 알고, 랙 하나뿐이라 장애 영역 rack의 size 2는 거절된다.
+    d.ctl(&["node", "label", "node1", "rack=r1"]).await.unwrap();
+    let out = d.ctl(&["ceph", "crush"]).await.unwrap();
+    assert!(out.contains("rack=r1"), "{out}");
+    let out = d.ctl(&["ceph", "crush", "apply", "--yes"]).await.unwrap();
+    assert!(out.contains("CRUSH hosts moved"), "{out}");
+    let tree = String::from_utf8(ceph_json(&["osd", "tree"])).unwrap();
+    let osds = orbivisor_driver::ceph::parse_osd_tree(tree.as_bytes()).unwrap();
+    assert!(
+        osds.iter().all(|o| o.crush.rack.as_deref() == Some("r1")),
+        "{tree}"
+    );
+    // 잠깐 둔 상태 보고서를 새로 읽게 한다.
+    let status = c.get("/ceph/status?refresh=true").await.unwrap();
+    assert_eq!(status["osds"][0]["crush"]["rack"], "r1", "{status}");
+    let (status, body) = refused(
+        &c,
+        "/ceph/pools/vmpool/preview",
+        json!({ "placement": { "failure_domain": "rack" } }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body["message"].as_str().unwrap().contains("racks (now 1)"), "{body}");
+    let (status, body) = refused(&c, "/ceph/crush", json!({})).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "ceph_crush_in_sync", "{body}");
+
     d.ctl(&["pool", "delete", "vmpool"]).await.unwrap();
     d.stop();
 }

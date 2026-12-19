@@ -73,6 +73,7 @@ pub(super) async fn perform(ctx: &Ctx, task: &Task) -> Result<(), String> {
         TaskOp::CephRollingRestart { upgrade } => run.rolling_restart(*upgrade).await,
         TaskOp::CephNodeRestart { daemons, upgrade } => run.node_restart(daemons, *upgrade).await,
         TaskOp::CephPoolChange { pool, change } => run.change_pool(pool, change).await,
+        TaskOp::CephCrushSync { moves } => run.crush_sync(moves).await,
         op => Err(format!("{op:?} is not a Ceph task")),
     }
 }
@@ -592,6 +593,23 @@ impl Run<'_> {
             .await
             .map_err(|e| e.to_string())?;
         tracing::info!(pool, ?change, "changed the Ceph pool policy");
+        Ok(())
+    }
+
+    /// 계획 131-2: CRUSH 호스트들을 노드 레이블이 원하는 자리로 옮긴다(API가 확인한 이름).
+    async fn crush_sync(
+        &self,
+        moves: &[orbivisor_types::ceph::CephCrushMove],
+    ) -> Result<(), String> {
+        self.require_ready()?;
+        self.stage("checking").await;
+        self.host.check_platform().map_err(|e| e.to_string())?;
+        self.stage("moving-hosts").await;
+        self.host
+            .crush_sync(moves)
+            .await
+            .map_err(|e| e.to_string())?;
+        tracing::info!(hosts = moves.len(), "moved Ceph hosts in the CRUSH tree");
         Ok(())
     }
 

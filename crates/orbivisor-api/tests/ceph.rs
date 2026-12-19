@@ -1653,3 +1653,86 @@ async fn changing_a_pool_policy_previews_and_checks_first() {
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(body["code"], "ceph_busy", "{body}");
 }
+
+/// 노드 `id`에 레이블 `labels`를 붙인다.
+async fn label_node(env: &Env, id: Uuid, labels: &[(&str, &str)]) {
+    let node = env.cluster.get::<NodeSpec>(id).unwrap().unwrap();
+    let labels = labels
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+    env.cluster
+        .update_spec(id, Some(node.revision), labels, &node.spec)
+        .await
+        .unwrap();
+}
+
+/// 계획 131-2: 노드 레이블 `rack`으로 CRUSH 맞추기. 읽기로 계획을 보고, 레이블이 어긋나면 409 `ceph_crush_invalid`, 맞으면
+/// mon 노드의 `ceph-crush-sync` Task. 랙 장애 영역의 자리는 랙 아래 OSD로만 센다.
+#[tokio::test]
+async fn crush_follows_node_labels() {
+    let c = Ceph::start().await;
+    c.report();
+    let id = c.create(c.ready()).await;
+    let node2 = add_node(&c.env, "node2", "127.0.0.2:1", false, true).await;
+    // 레이블이 없으면 옮길 것이 없다.
+    let (status, view) = c.admin.get("/ceph/crush").await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    assert_eq!(view["problems"], json!([]));
+    assert_eq!(view["hosts"].as_array().unwrap().len(), 2, "{view}");
+    let (status, body) = c.admin.post("/ceph/crush", json!({})).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "ceph_crush_in_sync");
+
+    // 랙 이름이 다른 호스트 이름과 겹치면 하나도 옮기지 않는다.
+    label_node(&c.env, c.env.node, &[("rack", "node2")]).await;
+    let (status, body) = c.admin.post("/ceph/crush", json!({})).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "ceph_crush_invalid");
+    assert!(
+        message(&body).contains("has the name of a Ceph host"),
+        "{body}"
+    );
+
+    label_node(&c.env, c.env.node, &[("rack", "r1")]).await;
+    label_node(&c.env, node2, &[("rack", "r2"), ("room", "hall")]).await;
+    let (status, view) = c.admin.get("/ceph/crush").await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    assert_eq!(view["hosts"][0]["host"], "node1");
+    assert_eq!(view["hosts"][0]["want"], json!({ "rack": "r1" }));
+    assert_eq!(view["hosts"][0]["moves"], true);
+    // 아직 옮기지 않았으므로 랙 장애 영역의 자리가 없다.
+    let (status, body) = c
+        .admin
+        .post(
+            "/ceph/pools",
+            json!({ "name": "racked", "policy": { "failure_domain": "rack" } }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "ceph_not_ready", "{body}");
+
+    let (status, body) = c.admin.post("/ceph/crush", json!({})).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let t = task(&c.env.cluster, &body);
+    assert_eq!((t.spec.target, t.spec.node), (id, c.env.node));
+    let TaskOp::CephCrushSync { moves } = &t.spec.op else {
+        panic!("{:?}", t.spec.op);
+    };
+    assert_eq!(moves.len(), 2);
+    assert_eq!(
+        c.audit_detail("POST /ceph/crush").await.as_deref(),
+        Some("ceph crush sync node1 rack=r1, node2 room=hall/rack=r2")
+    );
+    // 맞추기가 끝나지 않았으면 409 `ceph_busy`
+    let (status, body) = c.admin.post("/ceph/crush", json!({})).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "ceph_busy", "{body}");
+
+    // 보는 사람은 읽기만
+    let viewer = c.here(c.env.user("crush-viewer", "viewer").await);
+    let (status, _) = viewer.get("/ceph/crush").await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = viewer.post("/ceph/crush", json!({})).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}

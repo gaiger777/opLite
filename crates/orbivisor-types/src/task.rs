@@ -325,6 +325,11 @@ pub enum TaskOp {
         pool: String,
         change: crate::ceph::CephPoolChange,
     },
+    /// CRUSH 호스트들을 노드 레이블이 원하는 자리로 옮긴다(계획 131-2, mon 노드에서 돈다): 버킷 만들기·옮기기. 대상은 `Ceph`
+    /// 리소스다. 기능 `ceph-crush-topology`.
+    CephCrushSync {
+        moves: Vec<crate::ceph::CephCrushMove>,
+    },
     /// 템플릿(대상 VM)을 보통 VM으로 되돌린다(계획 58): 디스크마다 기반 스냅샷을 풀고 마지막에 `template: false`를
     /// 쓴다. VM의 노드에서 돈다.
     VmUntemplate,
@@ -598,7 +603,24 @@ impl TaskOp {
                 | TaskOp::CephRollingRestart { .. }
                 | TaskOp::CephNodeRestart { .. }
                 | TaskOp::CephPoolChange { .. }
+                | TaskOp::CephCrushSync { .. }
         )
+    }
+
+    /// CRUSH 계층(계획 131-2, `node::CEPH_CRUSH_TOPOLOGY`)을 모르는 노드가 풀지 못하는 Task인지: 맞추기, 장애 영역이 랙·줄·방인
+    /// 풀 만들기·정책 바꾸기
+    pub fn needs_ceph_crush_topology(&self) -> bool {
+        match self {
+            TaskOp::CephCrushSync { .. } => true,
+            TaskOp::CephPoolCreate {
+                policy: Some(p), ..
+            } => p.failure_domain.is_topology(),
+            TaskOp::CephPoolChange { change, .. } => change
+                .placement
+                .as_ref()
+                .is_some_and(|p| p.failure_domain.is_topology()),
+            _ => false,
+        }
     }
 
     /// 풀 정책 바꾸기(계획 131-1, `node::CEPH_POOL_CHANGE`)를 모르는 노드가 풀지 못하는 Task인지
@@ -1822,6 +1844,19 @@ mod tests {
                                     "change": { "size": 3, "min_size": 2,
                                                 "placement": { "device_class": "ssd" } } }),
             ),
+            (
+                TaskOp::CephCrushSync {
+                    moves: vec![crate::ceph::CephCrushMove {
+                        host: "node1".into(),
+                        place: crate::ceph::CephCrushPlace {
+                            rack: Some("r1".into()),
+                            ..Default::default()
+                        },
+                    }],
+                },
+                serde_json::json!({ "kind": "ceph-crush-sync",
+                                    "moves": [{ "host": "node1", "place": { "rack": "r1" } }] }),
+            ),
         ] {
             assert_eq!(serde_json::to_value(&op).unwrap(), json);
             assert_eq!(serde_json::from_value::<TaskOp>(json).unwrap(), op);
@@ -1829,6 +1864,20 @@ mod tests {
         }
         assert!(!TaskOp::VmHotplug.is_ceph());
         assert!(!TaskOp::NodeUpgrade.is_ceph());
+        // 계획 131-2: 랙·줄·방 장애 영역은 옛 노드가 풀지 못한다.
+        let change = |domain| TaskOp::CephPoolChange {
+            pool: "vms".into(),
+            change: crate::ceph::CephPoolChange {
+                placement: Some(crate::ceph::CephPlacement {
+                    device_class: None,
+                    failure_domain: domain,
+                }),
+                ..Default::default()
+            },
+        };
+        assert!(change(crate::ceph::CephFailureDomain::Rack).needs_ceph_crush_topology());
+        assert!(!change(crate::ceph::CephFailureDomain::Osd).needs_ceph_crush_topology());
+        assert!(TaskOp::CephCrushSync { moves: vec![] }.needs_ceph_crush_topology());
     }
 
     /// SDN Task 네 가지(계획 65). `sdn-init`의 주소는 없으면 쓰지 않는다.

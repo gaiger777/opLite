@@ -618,7 +618,8 @@
       "vm-batch-create": "{{target}} 외 VM 여러 대 만들기",
       "ceph-rolling-restart": "Ceph 차례로 재시작",
       "ceph-node-restart": "{{node}}의 Ceph 재시작",
-      "ceph-pool-change": "Ceph 풀 {{pool}} 정책 바꾸기"
+      "ceph-pool-change": "Ceph 풀 {{pool}} 정책 바꾸기",
+      "ceph-crush-sync": "Ceph CRUSH를 노드 레이블대로 맞추기"
     },
     "progress": {
       "copyingDisks": "디스크 복사 {{percent}}% ({{done}}/{{total}} GiB)",
@@ -4238,14 +4239,18 @@
       "domain": "장애 영역",
       "domains": {
         "host": "노드",
-        "osd": "OSD(시험용)"
+        "osd": "OSD(시험용)",
+        "rack": "랙",
+        "row": "줄",
+        "room": "방"
       },
       "usable": "쓸 수 있는 용량: 약 {{size}}(Ceph 가득 참 비율 전)",
       "tolerates": "노드 {{serving}}대가 꺼져도 계속 쓰고, {{durable}}대를 잃어도 데이터는 남습니다",
       "osdDomain": "사본이 한 노드에 모일 수 있습니다: 노드 하나를 잃으면 데이터를 잃을 수 있습니다",
       "notEnough": "자리가 {{needed}}개 있어야 하는데 맞는 OSD가 있는 곳은 {{places}}개입니다",
       "osdConfirm": "노드 하나를 잃으면 데이터를 잃을 수 있음을 압니다",
-      "osdConfirmNeeded": "장애 영역 OSD는 노드 하나로 데이터를 잃을 수 있음을 확인하세요."
+      "osdConfirmNeeded": "장애 영역 OSD는 노드 하나로 데이터를 잃을 수 있음을 확인하세요.",
+      "toleratesIn": "{{domain}} {{serving}}개가 꺼져도 계속 쓰고, {{durable}}개를 잃어도 데이터는 남습니다"
     },
     "latency": "지연",
     "recovery": {
@@ -4289,6 +4294,20 @@
       "erasure": "이레이저 코딩 풀은 바꿀 수 없습니다",
       "foreign": "Orbivisor 스토리지 풀이 아닙니다",
       "ec": "이레이저 코딩"
+    },
+    "crush": {
+      "title": "랙 배치",
+      "now": "지금 자리",
+      "want": "레이블 자리",
+      "state": "상태",
+      "moves": "옮길 것",
+      "same": "맞음",
+      "root": "기본",
+      "apply": "레이블대로 맞추기",
+      "applyTitle": "CRUSH를 노드 레이블대로 맞출까요?",
+      "applyText": "호스트 {{n}}개를 노드 레이블 room·row·rack이 가리키는 자리로 옮깁니다. 그 층을 장애 영역으로 쓰는 풀의 데이터가 다시 놓입니다.",
+      "problems": "레이블대로 지을 수 없는 까닭",
+      "node": "노드"
     }
   },
   "downloads": {

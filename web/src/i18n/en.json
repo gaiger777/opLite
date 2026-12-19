@@ -618,7 +618,8 @@
       "vm-batch-create": "Create VMs from {{target}}",
       "ceph-rolling-restart": "Ceph rolling restart",
       "ceph-node-restart": "Restart Ceph on {{node}}",
-      "ceph-pool-change": "Change the policy of Ceph pool {{pool}}"
+      "ceph-pool-change": "Change the policy of Ceph pool {{pool}}",
+      "ceph-crush-sync": "Match Ceph CRUSH to the node labels"
     },
     "progress": {
       "copyingDisks": "Copying disks {{percent}}% ({{done}}/{{total}} GiB)",
@@ -4238,14 +4239,18 @@
       "domain": "Failure domain",
       "domains": {
         "host": "Node",
-        "osd": "OSD (test)"
+        "osd": "OSD (test)",
+        "rack": "Rack",
+        "row": "Row",
+        "room": "Room"
       },
       "usable": "Usable: about {{size}} (before Ceph's full ratio)",
       "tolerates": "Keeps working with {{serving}} node(s) down; no data lost with {{durable}} node(s) lost",
       "osdDomain": "Copies may share a node: losing one node can lose data",
       "notEnough": "Needs {{needed}} places but only {{places}} have matching OSDs",
       "osdConfirm": "I understand that losing one node can lose data",
-      "osdConfirmNeeded": "Confirm that the failure domain OSD can lose data with one node."
+      "osdConfirmNeeded": "Confirm that the failure domain OSD can lose data with one node.",
+      "toleratesIn": "Keeps working with {{serving}} {{domain}}(s) down; no data lost with {{durable}} lost"
     },
     "latency": "Latency",
     "recovery": {
@@ -4289,6 +4294,20 @@
       "erasure": "Erasure-coded pools cannot change",
       "foreign": "Not an Orbivisor storage pool",
       "ec": "Erasure coding"
+    },
+    "crush": {
+      "title": "Rack layout",
+      "now": "Now",
+      "want": "Labels",
+      "state": "State",
+      "moves": "To move",
+      "same": "In place",
+      "root": "Default",
+      "apply": "Match the labels",
+      "applyTitle": "Match CRUSH to the node labels?",
+      "applyText": "Moves {{n}} host(s) to where their node labels room, row and rack put them. Pools that use that level as failure domain place their data again.",
+      "problems": "Why the labels cannot build the tree",
+      "node": "Node"
     }
   },
   "downloads": {

@@ -363,6 +363,10 @@ pub struct OsdReport {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub apply_latency_ms: Option<u32>,
+    /// 호스트 위의 CRUSH 자리(`osd tree`의 조상 — 계획 131-2)
+    #[serde(skip_serializing_if = "CephCrushPlace::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub crush: CephCrushPlace,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -739,12 +743,116 @@ pub enum CephFailureDomain {
     #[default]
     Host,
     Osd,
+    /// 노드 레이블 `rack`으로 지은 CRUSH 버킷(계획 131-2 — 기능 `ceph-crush-topology`)
+    Rack,
+    /// 노드 레이블 `row`(계획 131-2)
+    Row,
+    /// 노드 레이블 `room`(계획 131-2)
+    Room,
 }
 
 impl CephFailureDomain {
     pub fn is_host(&self) -> bool {
         *self == Self::Host
     }
+
+    /// 노드 레이블로 지은 층(랙·줄·방 — 계획 131-2)인지
+    pub fn is_topology(&self) -> bool {
+        matches!(self, Self::Rack | Self::Row | Self::Room)
+    }
+
+    /// CRUSH 버킷 종류 이름(`host`, `osd`, `rack`, `row`, `room`)
+    pub fn crush_type(&self) -> &'static str {
+        match self {
+            Self::Host => "host",
+            Self::Osd => "osd",
+            Self::Rack => "rack",
+            Self::Row => "row",
+            Self::Room => "room",
+        }
+    }
+}
+
+/// CRUSH에서 호스트 위의 자리(계획 131-2): 방·줄·랙 이름(없으면 그 층 없음). 노드 레이블 `room`·`row`·`rack`과 같다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(default, deny_unknown_fields)]
+pub struct CephCrushPlace {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub room: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub row: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub rack: Option<String>,
+}
+
+impl CephCrushPlace {
+    pub fn is_empty(&self) -> bool {
+        self.room.is_none() && self.row.is_none() && self.rack.is_none()
+    }
+
+    /// 있는 층을 위에서 아래로: `(종류, 이름)`
+    pub fn levels(&self) -> impl Iterator<Item = (&'static str, &str)> {
+        [
+            ("room", &self.room),
+            ("row", &self.row),
+            ("rack", &self.rack),
+        ]
+        .into_iter()
+        .filter_map(|(kind, name)| name.as_deref().map(|n| (kind, n)))
+    }
+
+    /// 장애 영역 층 `domain`의 이름(랙·줄·방이 아니면 없음)
+    pub fn of(&self, domain: CephFailureDomain) -> Option<&str> {
+        match domain {
+            CephFailureDomain::Rack => self.rack.as_deref(),
+            CephFailureDomain::Row => self.row.as_deref(),
+            CephFailureDomain::Room => self.room.as_deref(),
+            CephFailureDomain::Host | CephFailureDomain::Osd => None,
+        }
+    }
+}
+
+/// `ceph-crush-sync` Task가 옮길 호스트 하나(계획 131-2)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct CephCrushMove {
+    /// CRUSH 호스트 이름
+    pub host: String,
+    /// 새 자리(비면 `root=default` 바로 아래)
+    #[serde(default)]
+    pub place: CephCrushPlace,
+}
+
+/// `GET /ceph/crush`의 호스트 하나(계획 131-2)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct CephCrushHost {
+    /// CRUSH 호스트 이름
+    pub host: String,
+    /// 이 호스트의 Orbivisor 노드 이름(찾지 못하면 없음 — 그대로 둔다)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub node: Option<String>,
+    /// 지금 자리(`osd tree`)
+    pub now: CephCrushPlace,
+    /// 노드 레이블이 원하는 자리
+    pub want: CephCrushPlace,
+    /// 옮겨야 한다(`now != want`).
+    pub moves: bool,
+}
+
+/// `GET /ceph/crush`(계획 131-2): OSD가 있는 호스트마다 지금·원하는 자리와 레이블대로 짓지 못하는 까닭
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct CephCrushView {
+    pub hosts: Vec<CephCrushHost>,
+    /// 까닭이 하나라도 있으면 맞추기를 거절한다(409 `ceph_crush_invalid`).
+    pub problems: Vec<String>,
 }
 
 /// `POST /ceph/osds/{id}/remove`(계획 130-2): OSD를 뺀다 — out, 데이터가 옮겨질 때까지 기다림, 멈춤, purge.

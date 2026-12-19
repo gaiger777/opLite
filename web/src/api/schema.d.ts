@@ -1987,6 +1987,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/ceph/crush": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** OSD가 있는 CRUSH 호스트마다 지금 자리(`room`·`row`·`rack`)와 노드 레이블이 원하는 자리, 옮길지, 레이블대로 짓지 못하는 까닭. */
+        get: operations["get_crush"];
+        put?: never;
+        /**
+         * CRUSH 호스트를 노드 레이블대로 옮기는 `ceph-crush-sync` Task(202, mon 노드). 레이블이 어긋나면 409 `ceph_crush_invalid`,
+         *     옮길 것이 없으면 409 `ceph_crush_in_sync`. 옮기면 그 호스트의 데이터가 새 자리 규칙에 따라 다시 놓일 수 있다.
+         */
+        post: operations["sync_crush"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/ceph/mgrs": {
         parameters: {
             query?: never;
@@ -11847,6 +11868,38 @@ export interface components {
             northd_active?: boolean;
             sb: components["schemas"]["RaftRole"];
         };
+        /** @description `GET /ceph/crush`의 호스트 하나(계획 131-2) */
+        CephCrushHost: {
+            /** @description CRUSH 호스트 이름 */
+            host: string;
+            /** @description 옮겨야 한다(`now != want`). */
+            moves: boolean;
+            /** @description 이 호스트의 Orbivisor 노드 이름(찾지 못하면 없음 — 그대로 둔다) */
+            node?: string;
+            /** @description 지금 자리(`osd tree`) */
+            now: components["schemas"]["CephCrushPlace"];
+            /** @description 노드 레이블이 원하는 자리 */
+            want: components["schemas"]["CephCrushPlace"];
+        };
+        /** @description `ceph-crush-sync` Task가 옮길 호스트 하나(계획 131-2) */
+        CephCrushMove: {
+            /** @description CRUSH 호스트 이름 */
+            host: string;
+            /** @description 새 자리(비면 `root=default` 바로 아래) */
+            place?: components["schemas"]["CephCrushPlace"];
+        };
+        /** @description CRUSH에서 호스트 위의 자리(계획 131-2): 방·줄·랙 이름(없으면 그 층 없음). 노드 레이블 `room`·`row`·`rack`과 같다. */
+        CephCrushPlace: {
+            rack?: string;
+            room?: string;
+            row?: string;
+        };
+        /** @description `GET /ceph/crush`(계획 131-2): OSD가 있는 호스트마다 지금·원하는 자리와 레이블대로 짓지 못하는 까닭 */
+        CephCrushView: {
+            hosts: components["schemas"]["CephCrushHost"][];
+            /** @description 까닭이 하나라도 있으면 맞추기를 거절한다(409 `ceph_crush_invalid`). */
+            problems: string[];
+        };
         /**
          * @description 차례 재시작에서 노드가 다시 켤 데몬(계획 130-3)
          * @enum {string}
@@ -11863,7 +11916,7 @@ export interface components {
          * @description CRUSH 장애 영역(계획 130-4)
          * @enum {string}
          */
-        CephFailureDomain: "host" | "osd";
+        CephFailureDomain: "host" | "osd" | "rack" | "row" | "room";
         CephHealth: {
             /** @default [] */
             checks: components["schemas"]["CephHealthCheck"][];
@@ -25758,6 +25811,8 @@ export interface components {
              * @description `ceph osd perf`의 commit·apply 지연(ms, 계획 130-5 — 못 읽으면 없음)
              */
             commit_latency_ms?: number;
+            /** @description 호스트 위의 CRUSH 자리(`osd tree`의 조상 — 계획 131-2) */
+            crush?: components["schemas"]["CephCrushPlace"];
             /** @description 노드의 장치(예: `/dev/sdb`) */
             device?: string;
             /** @default  */
@@ -34093,6 +34148,10 @@ export interface components {
             pool: string;
         } | {
             /** @enum {string} */
+            kind: "ceph-crush-sync";
+            moves: components["schemas"]["CephCrushMove"][];
+        } | {
+            /** @enum {string} */
             kind: "vm-untemplate";
         } | {
             /** @enum {string} */
@@ -41890,6 +41949,76 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_crush: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CephCrushView"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    sync_crush: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
             "4XX": {

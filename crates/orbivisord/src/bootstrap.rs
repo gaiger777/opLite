@@ -1514,6 +1514,7 @@ pub(crate) mod tests {
                 "login-policy",
                 "ha-live-enable",
                 "ceph-pool-change",
+                "ceph-crush-topology",
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1646,6 +1647,7 @@ pub(crate) mod tests {
                 "login-policy",
                 "ha-live-enable",
                 "ceph-pool-change",
+                "ceph-crush-topology",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1797,6 +1799,7 @@ pub(crate) mod tests {
                 "login-policy",
                 "ha-live-enable",
                 "ceph-pool-change",
+                "ceph-crush-topology",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -2127,6 +2130,7 @@ pub(crate) mod tests {
                     "login-policy",
                     "ha-live-enable",
                     "ceph-pool-change",
+                    "ceph-crush-topology",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
                 started_at: Some(process_started_at()),

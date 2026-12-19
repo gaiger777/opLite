@@ -17,10 +17,7 @@ pub const DEFAULT_RULE: &str = "replicated_rule";
 
 /// 장애 영역의 CRUSH 이름
 fn domain_name(domain: CephFailureDomain) -> &'static str {
-    match domain {
-        CephFailureDomain::Host => "host",
-        CephFailureDomain::Osd => "osd",
-    }
+    domain.crush_type()
 }
 
 /// 복제 풀의 CRUSH 규칙 이름(`opl-rep-ssd-host`, 장치 종류가 없으면 `any`). 기본(장치 종류 없음·호스트)이면 없다 —
@@ -412,6 +409,11 @@ mod tests {
         assert_eq!(
             ec_profile(4, 2, None, CephFailureDomain::Host),
             "opl-ec-4-2-host"
+        );
+        // 계획 131-2: 랙 장애 영역
+        assert_eq!(
+            replicated_rule(None, CephFailureDomain::Rack).as_deref(),
+            Some("opl-rep-any-rack")
         );
         assert_eq!(
             ec_profile(2, 1, Some("nvme"), CephFailureDomain::Osd),

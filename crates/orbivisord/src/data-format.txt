@@ -428,3 +428,5 @@
 1 302981f244d6e56ef0dc5be9374dfee1db4b8bd601115f05472ceaa99a2bacbb
 # 계획 131-1: 풀 보고서의 min_size·규칙·장애 영역 칸(응답만), Task ceph-pool-change(기능 상수 ceph-pool-change로 막혀 섞인 판에서 쓰이지 않음 — 같은 번호)
 1 dd6251126c4a61605839bcbb79e51c9813cdbff383333c4db49cad80f67e3de5
+# 계획 131-2: OsdReport.crush·장애 영역 rack·row·room·Task ceph-crush-sync·CRUSH 보기(기능 상수 ceph-crush-topology로 막혀 섞인 판에서 쓰이지 않음 — 같은 번호)
+1 bf62ad8a4a65378f25f5b7ad2d61a64e020dab6204f0cf79ffe900a7fe85804b

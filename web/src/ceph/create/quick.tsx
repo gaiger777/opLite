@@ -21,6 +21,8 @@ import {
   monWarning,
   type PoolEstimate,
   poolEstimate,
+  topologyDomains,
+  type PoolDomain,
   type PoolPolicyForm,
   sizeWarning,
 } from "@/ceph/ceph";
@@ -390,18 +392,17 @@ export function PoolCard({
                     value={v.policy.domain}
                     onChange={(e) =>
                       set({
-                        policy: { ...v.policy, domain: e.target.value === "osd" ? "osd" : "host" },
+                        policy: { ...v.policy, domain: e.target.value as PoolDomain },
                         size: null,
                       })
                     }
                     {...a11y}
                   >
-                    <NativeSelectOption value="host">
-                      {t("ceph.policy.domains.host")}
-                    </NativeSelectOption>
-                    <NativeSelectOption value="osd">
-                      {t("ceph.policy.domains.osd")}
-                    </NativeSelectOption>
+                    {(["host", "osd", ...topologyDomains(osds ?? [])] as PoolDomain[]).map((d) => (
+                      <NativeSelectOption key={d} value={d}>
+                        {t(`ceph.policy.domains.${d}`)}
+                      </NativeSelectOption>
+                    ))}
                   </NativeSelect>
                 )}
               </Field>
@@ -484,7 +485,7 @@ export function PoolCard({
         const policy = {
           ...(ec && { ec }),
           ...(deviceClass !== "" && { device_class: deviceClass }),
-          ...(domain === "osd" && { failure_domain: domain }),
+          ...(domain !== "host" && { failure_domain: domain }),
         };
         const task = await call(
           api.POST("/ceph/pools", {
@@ -599,7 +600,13 @@ function PoolEstimateText({
       <p className={domain === "osd" || estimate.durable === 0 ? "text-warning-fg" : undefined}>
         {domain === "osd"
           ? t("ceph.policy.osdDomain")
-          : t("ceph.policy.tolerates", { serving: estimate.serving, durable: estimate.durable })}
+          : domain === "host"
+            ? t("ceph.policy.tolerates", { serving: estimate.serving, durable: estimate.durable })
+            : t("ceph.policy.toleratesIn", {
+                domain: t(`ceph.policy.domains.${domain}`),
+                serving: estimate.serving,
+                durable: estimate.durable,
+              })}
       </p>
     </div>
   );

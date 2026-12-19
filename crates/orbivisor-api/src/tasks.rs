@@ -273,6 +273,9 @@ pub(crate) async fn create_task_with_id(
     if op.needs_ceph_pool_change() {
         crate::cluster::require_feature(cluster, orbivisor_types::node::CEPH_POOL_CHANGE)?;
     }
+    if op.needs_ceph_crush_topology() {
+        crate::cluster::require_feature(cluster, orbivisor_types::node::CEPH_CRUSH_TOPOLOGY)?;
+    }
     if op.needs_ceph_maintenance() {
         crate::cluster::require_feature(cluster, orbivisor_types::node::CEPH_MAINTENANCE)?;
     }
@@ -1631,7 +1634,8 @@ async fn perform(ctx: &Ctx, task: &Task, resume: bool) -> Result<Option<String>,
         | TaskOp::CephMgrRemove
         | TaskOp::CephRollingRestart { .. }
         | TaskOp::CephNodeRestart { .. }
-        | TaskOp::CephPoolChange { .. } => Box::pin(ceph::perform(ctx, task)).await,
+        | TaskOp::CephPoolChange { .. }
+        | TaskOp::CephCrushSync { .. } => Box::pin(ceph::perform(ctx, task)).await,
         // SDN 설치·구성(계획 65). `br-int`의 남의 포트·짝수 중앙은 경고로 남긴다.
         TaskOp::SdnInit { .. }
         | TaskOp::SdnCentralAdd

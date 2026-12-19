@@ -623,7 +623,28 @@ Orbivisor 풀 링크, admin의 동작 단추 — 모니터·매니저·OSD·풀�
     OSD 용량)과, 사본·조각 수(풀 size, EC는 k+m)가 남은 노드 수보다 커서 다시 만들 자리가 없는 풀을 적는다. 사용률이 85%(Ceph 가득 참
     경고) 이상이거나 그런 풀이 있으면 경고색, 아니면 "다시 맞출 자리가 있습니다"다. 장애 영역 host 기준의 어림이다(장애 영역 osd 풀은
     남은 노드의 OSD로 다시 맞출 수 있다).
-- **넣지 않은 것.** CephFS·RGW, RBD 미러링 DR, 바깥 Ceph 넘겨받기, 키 교체, 랙 장애 영역, 이레이저 코딩 풀의 k+m·자리 바꾸기, Orbivisor 풀을 지울 때
+- **랙·줄·방 장애 영역(계획 131-2).** 노드 레이블 `room`·`row`·`rack`(클러스터 맵이 쓰는 그 레이블 — `orbivisorctl node label NODE rack=r1`)으로
+  CRUSH 계층 `default → room → row → rack → host`를 짓는다(레이블이 있는 층만). 노드가 알리는 기능 `ceph-crush-topology`가 모든 노드에 있어야 한다.
+
+  ```bash
+  orbivisorctl node label node1 rack=r1
+  orbivisorctl ceph crush               # 호스트마다 지금 자리 → 레이블이 원하는 자리, 짓지 못하는 까닭
+  orbivisorctl ceph crush apply         # 맞추기(확인) — Task ceph-crush-sync
+  orbivisorctl ceph pool create db --failure-domain rack
+  ```
+
+  - `GET /api/v1/ceph/crush`(읽기): OSD가 있는 CRUSH 호스트마다 노드, 지금 자리(`osd tree`의 조상), 원하는 자리, 옮길지, 그리고 짓지 못하는
+    까닭(레이블 값이 Ceph 버킷 이름 규칙 `[A-Za-z0-9._-]` 1~64자 밖, 같은 이름이 다른 층이나 CRUSH 호스트 이름과 겹침, 같은 버킷이 다른 부모 아래).
+    Orbivisor 노드로 찾지 못한 호스트는 그대로 둔다.
+  - `POST /api/v1/ceph/crush`(admin): 까닭이 하나라도 있으면 **409** `ceph_crush_invalid`(하나도 바꾸지 않음), 옮길 것이 없으면 **409**
+    `ceph_crush_in_sync`, 아니면 mon 노드의 Task `ceph-crush-sync`가 버킷을 만들고(`ceph osd crush add-bucket NAME TYPE`) 위에서 아래로 바로 위
+    부모 밑에 둔 뒤(`ceph osd crush move NAME TYPE=PARENT`, 맨 위는 `root=default`) 호스트를 옮긴다. 레이블을 지운 호스트는 `root=default`로
+    돌아간다. 빈 버킷은 지우지 않는다. 호스트를 옮기면 그 위 층을 장애 영역으로 쓰는 풀의 데이터가 다시 놓인다.
+  - 장애 영역 `rack`·`row`·`room`은 풀 만들기(`--failure-domain rack`)와 정책 바꾸기에 쓸 수 있다. 자리 수는 장치 종류가 맞는 up·in OSD가 있는 그
+    층 버킷 수다(그 층 아래에 있지 않은 호스트의 OSD는 세지 않는다). 섞인 판에서는 409 `cluster_upgrading`.
+  - 웹: Ceph 화면 "랙 배치" 칸(호스트마다 지금 → 레이블, 까닭, "레이블대로 맞추기"), 풀 만들기·정책 바꾸기의 장애 영역에 랙·줄·방.
+  - OSD를 더할 때 Ceph(`osd_crush_update_on_start`)는 새 호스트를 `root=default`에 둔다. 상태가 어긋남은 "랙 배치"에 보이고 맞추기로 옮긴다.
+- **넣지 않은 것.** CephFS·RGW, RBD 미러링 DR, 바깥 Ceph 넘겨받기, 키 교체, 빈 CRUSH 버킷 지우기, 이레이저 코딩 풀의 k+m·자리 바꾸기, Orbivisor 풀을 지울 때
   Ceph 풀 지우기, Ceph 클러스터 지우기. 지금은 `ceph` 명령으로 손으로 한다(mon 노드의 `/etc/ceph`에 admin 키링이 있다).
 
 ## Ceph RBD 풀

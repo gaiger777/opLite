@@ -670,3 +670,43 @@ it("changes a pool policy after a preview and the typed name, and blocks foreign
   await waitFor(() => expect(sent).toEqual([["vmpool", { min_size: 2 }]]));
   expect(previews).toContainEqual({ min_size: 2 });
 });
+
+it("shows where the node labels put the Ceph hosts and matches them after a confirm", async () => {
+  mockLists({ node: [NODE] });
+  ceph(CEPH, CEPH_STATUS);
+  const sent: unknown[] = [];
+  server.use(
+    http.get(apiUrl("/ceph/crush"), () =>
+      HttpResponse.json({
+        hosts: [
+          {
+            host: "node-a",
+            node: "node-a",
+            now: {},
+            want: { room: "hall", rack: "r1" },
+            moves: true,
+          },
+          { host: "far", now: { rack: "r9" }, want: { rack: "r9" }, moves: false },
+        ],
+        problems: [],
+      }),
+    ),
+    http.post(apiUrl("/ceph/crush"), () => {
+      sent.push("crush");
+      return HttpResponse.json(task("t-crush", "ceph-crush-sync", "c1"), { status: 202 });
+    }),
+  );
+  renderPage(<CephPage />);
+  const user = userEvent.setup();
+  const table = await screen.findByRole("table", { name: "Rack layout" });
+  const row = within(table).getByText("node-a").closest("tr")!;
+  expect(row).toHaveTextContent("node-aDefaulthall / r1To move");
+  expect(within(table).getByText("far").closest("tr")).toHaveTextContent("farr9—In place");
+  await user.click(screen.getByRole("button", { name: "Match the labels" }));
+  const dialog = await screen.findByRole("alertdialog", {
+    name: "Match CRUSH to the node labels?",
+  });
+  expect(dialog).toHaveTextContent("Moves 1 host(s)");
+  await user.click(within(dialog).getByRole("button", { name: "Match the labels" }));
+  await waitFor(() => expect(sent).toEqual(["crush"]));
+});

@@ -78,6 +78,7 @@ export type CephRecovery = Schemas["CephRecovery"];
 export type PoolReport = Schemas["PoolReport"];
 export type CephPoolChangeRequest = Schemas["CephPoolChangeRequest"];
 export type CephPoolChangePreview = Schemas["CephPoolChangePreview"];
+export type CephCrushPlace = Schemas["CephCrushPlace"];
 export type NodeDisk = Schemas["NodeDisk"];
 export type Folder = Schemas["Resource_FolderSpec_FolderStatus"];
 export type FolderKind = Schemas["FolderKind"];

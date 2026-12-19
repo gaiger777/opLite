@@ -5,8 +5,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use orbivisor_types::ceph::{
-    CephHealth, CephHealthCheck, CephRecovery, CephReport, MgrReport, MonReport, OsdReport,
-    PgReport, PoolReport, Usage,
+    CephCrushPlace, CephHealth, CephHealthCheck, CephRecovery, CephReport, MgrReport, MonReport,
+    OsdReport, PgReport, PoolReport, Usage,
 };
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -271,6 +271,29 @@ pub fn parse_osd_tree(out: &[u8]) -> Result<Vec<OsdReport>, String> {
         .filter(|n| n.kind == "host")
         .flat_map(|h| h.children.iter().map(|c| (*c, h.name.as_str())))
         .collect();
+    // 계획 131-2: 버킷마다 부모, 호스트 위의 방·줄·랙
+    let parent: BTreeMap<i64, &TreeNodeJson> = tree
+        .nodes
+        .iter()
+        .flat_map(|b| b.children.iter().map(move |c| (*c, b)))
+        .collect();
+    let place_of = |osd: i64| {
+        let mut place = CephCrushPlace::default();
+        let mut at = osd;
+        // 고리가 있는 출력에도 끝나게 깊이를 묶는다.
+        for _ in 0..16 {
+            let Some(up) = parent.get(&at) else { break };
+            let name = Some(up.name.clone());
+            match up.kind.as_str() {
+                "rack" => place.rack = name,
+                "row" => place.row = name,
+                "room" => place.room = name,
+                _ => {}
+            }
+            at = up.id;
+        }
+        place
+    };
     let mut osds: Vec<OsdReport> = tree
         .nodes
         .iter()
@@ -289,6 +312,7 @@ pub fn parse_osd_tree(out: &[u8]) -> Result<Vec<OsdReport>, String> {
             node: None,
             commit_latency_ms: None,
             apply_latency_ms: None,
+            crush: place_of(n.id),
         })
         .collect();
     osds.sort_by_key(|o| o.id);
@@ -1463,6 +1487,30 @@ mod tests {
         .unwrap();
         assert_eq!(old.get(&1), Some(&(4, 5)));
         assert!(parse_osd_perf(b"{}").is_err());
+    }
+
+    /// 계획 131-2: OSD 위의 방·줄·랙(호스트 위 조상). 랙 없이 root 바로 아래의 호스트는 비어 있다.
+    #[test]
+    fn osds_know_their_rack_row_and_room() {
+        let tree = br#"{"nodes":[
+            {"id":-1,"name":"default","type":"root","children":[-9,-3]},
+            {"id":-9,"name":"hall","type":"room","children":[-8]},
+            {"id":-8,"name":"r1","type":"rack","children":[-2]},
+            {"id":-2,"name":"node1","type":"host","children":[0]},
+            {"id":-3,"name":"node2","type":"host","children":[1]},
+            {"id":0,"name":"osd.0","type":"osd","status":"up","reweight":1},
+            {"id":1,"name":"osd.1","type":"osd","status":"up","reweight":1}]}"#;
+        let osds = parse_osd_tree(tree).unwrap();
+        assert_eq!(
+            osds[0].crush,
+            CephCrushPlace {
+                room: Some("hall".into()),
+                row: None,
+                rack: Some("r1".into()),
+            }
+        );
+        assert_eq!(osds[0].host, "node1");
+        assert!(osds[1].crush.is_empty());
     }
 
     /// down OSD만 있는 호스트는 세지 않는다.

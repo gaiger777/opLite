@@ -67,6 +67,65 @@ pub(crate) enum CephCmd {
         #[arg(long)]
         no_wait: bool,
     },
+    /// CRUSH 계층을 노드 레이블 `room`·`row`·`rack`대로(계획 131-2). 명령이 없으면 호스트마다 지금 자리 → 레이블이 원하는 자리를
+    /// 보인다.
+    Crush {
+        #[command(subcommand)]
+        cmd: Option<CephCrushCmd>,
+    },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum CephCrushCmd {
+    /// 호스트마다 지금 자리와 레이블이 원하는 자리, 레이블대로 짓지 못하는 까닭
+    Show,
+    /// 레이블대로 호스트를 옮긴다(버킷을 만들고 옮김 — 그 층을 장애 영역으로 쓰는 풀의 데이터가 다시 놓인다).
+    Apply {
+        /// 확인을 묻지 않는다(터미널이 아니면 있어야 한다).
+        #[arg(long)]
+        yes: bool,
+        /// Task를 기다리지 않는다.
+        #[arg(long)]
+        no_wait: bool,
+    },
+}
+
+/// CRUSH 자리 한 줄(`room=hall/rack=r1`, 비면 `default`)
+fn crush_place(p: &Value) -> String {
+    let parts: Vec<String> = ["room", "row", "rack"]
+        .iter()
+        .filter_map(|k| p[*k].as_str().map(|v| format!("{k}={v}")))
+        .collect();
+    if parts.is_empty() {
+        "default".into()
+    } else {
+        parts.join("/")
+    }
+}
+
+/// `ceph crush`의 표와 까닭
+fn crush_lines(view: &Value) -> (Vec<Vec<String>>, Vec<String>) {
+    let rows = view["hosts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|h| {
+            vec![
+                cell(&h["host"]),
+                cell(&h["node"]),
+                crush_place(&h["now"]),
+                crush_place(&h["want"]),
+                if h["moves"] == true { "move" } else { "ok" }.to_string(),
+            ]
+        })
+        .collect();
+    let problems = view["problems"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|p| format!("problem: {}", p.as_str().unwrap_or_default()))
+        .collect();
+    (rows, problems)
 }
 
 #[derive(Subcommand)]
@@ -177,8 +236,9 @@ pub(crate) enum CephPoolCmd {
         /// 이 장치 종류(hdd, ssd, nvme)의 OSD에만 둔다.
         #[arg(long)]
         device_class: Option<String>,
-        /// 사본·조각을 나눠 두는 단위: host(기본 — 노드 하나를 잃어도 된다), osd(시험용 — 한 노드에 다 둘 수 있다)
-        #[arg(long, value_parser = ["host", "osd"])]
+        /// 사본·조각을 나눠 두는 단위: host(기본 — 노드 하나를 잃어도 된다), osd(시험용 — 한 노드에 다 둘 수 있다),
+        /// rack·row·room(노드 레이블로 지은 CRUSH 층 — `ceph crush`, 계획 131-2)
+        #[arg(long, value_parser = ["host", "osd", "rack", "row", "room"])]
         failure_domain: Option<String>,
         /// Task를 기다리지 않는다.
         #[arg(long)]
@@ -202,8 +262,8 @@ pub(crate) struct PoolPolicy {
     /// 새 장치 종류(hdd, ssd, nvme, 모든 OSD는 any). 주면 장애 영역도 새 값이다(기본 host).
     #[arg(long)]
     pub(crate) device_class: Option<String>,
-    /// 새 장애 영역(host, osd). 주면 장치 종류도 새 값이다(기본 any).
-    #[arg(long, value_parser = ["host", "osd"])]
+    /// 새 장애 영역(host, osd, rack, row, room). 주면 장치 종류도 새 값이다(기본 any).
+    #[arg(long, value_parser = ["host", "osd", "rack", "row", "room"])]
     pub(crate) failure_domain: Option<String>,
     /// min_size 1(사본 하나만 남아도 쓰기를 받음)을 알고 한다.
     #[arg(long)]
@@ -413,6 +473,43 @@ pub(crate) async fn ceph(
             }
             wait(client, &task, &node, err).await?;
             writeln!(out, "ceph: monitor on {node} is in quorum")?;
+        }
+        CephCmd::Crush {
+            cmd: None | Some(CephCrushCmd::Show),
+        } => {
+            let view = client.get("/ceph/crush").await?;
+            if json_out {
+                return Ok(print_json(out, &view)?);
+            }
+            let (rows, problems) = crush_lines(&view);
+            table(out, &["HOST", "NODE", "NOW", "LABELS", "STATE"], &rows)?;
+            for p in problems {
+                writeln!(out, "{p}")?;
+            }
+        }
+        CephCmd::Crush {
+            cmd: Some(CephCrushCmd::Apply { yes, no_wait }),
+        } => {
+            let view = client.get("/ceph/crush").await?;
+            let (rows, problems) = crush_lines(&view);
+            for r in rows.iter().filter(|r| r[4] == "move") {
+                writeln!(err, "{}: {} -> {}", r[0], r[2], r[3])?;
+            }
+            for p in problems {
+                writeln!(err, "{p}")?;
+            }
+            confirm(
+                "move the Ceph hosts to where their node labels put them",
+                "crush",
+                yes,
+                err,
+            )?;
+            let task = client.post("/ceph/crush", &json!({})).await?;
+            if no_wait {
+                return started(out, &task);
+            }
+            wait(client, &task, &task_node(client, &task).await, err).await?;
+            writeln!(out, "ceph: CRUSH hosts moved")?;
         }
         CephCmd::Restart {
             upgrade,
@@ -1266,6 +1363,29 @@ mod tests {
                 "  moves almost all of the pool's data (about 2.0KiB to write)",
                 "  warning: min_size 1: writes are accepted on a single copy; losing it loses data",
             ]
+        );
+    }
+
+    /// 계획 131-2: `ceph crush`의 표(자리는 `room=…/rack=…`, 비면 default)와 까닭
+    #[test]
+    fn crush_view_lines() {
+        let (rows, problems) = crush_lines(&json!({
+            "hosts": [
+                { "host": "node1", "node": "node1", "now": {}, "want": { "room": "hall", "rack": "r1" }, "moves": true },
+                { "host": "far", "now": { "rack": "r9" }, "want": { "rack": "r9" }, "moves": false }
+            ],
+            "problems": ["rack \"node2\" has the name of a Ceph host"]
+        }));
+        assert_eq!(
+            rows,
+            [
+                ["node1", "node1", "default", "room=hall/rack=r1", "move"],
+                ["far", "-", "rack=r9", "rack=r9", "ok"],
+            ]
+        );
+        assert_eq!(
+            problems,
+            ["problem: rack \"node2\" has the name of a Ceph host"]
         );
     }
 

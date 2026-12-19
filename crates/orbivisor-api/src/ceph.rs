@@ -1038,6 +1038,14 @@ pub async fn create_ceph_pool(
     if req.policy.as_ref().is_some_and(|p| !p.is_default()) {
         require_feature(&state.cluster, CEPH_POOL_POLICY)?;
     }
+    // 랙·줄·방 장애 영역(계획 131-2)
+    if req
+        .policy
+        .as_ref()
+        .is_some_and(|p| p.failure_domain.is_topology())
+    {
+        require_feature(&state.cluster, orbivisor_types::node::CEPH_CRUSH_TOPOLOGY)?;
+    }
     let ceph = require_ceph(&state.cluster)?;
     require_feature(&state.cluster, CEPH_SETUP)?;
     require_ready(&ceph)?;
@@ -1140,8 +1148,9 @@ pub async fn create_ceph_pool(
         (None, u) if p.ec.is_some() => u.min(3) as u8,
         (None, 1) => {
             let one = match p.failure_domain {
-                CephFailureDomain::Host => "only one host has OSDs",
-                CephFailureDomain::Osd => "only one OSD is up",
+                CephFailureDomain::Host => "only one host has OSDs".to_string(),
+                CephFailureDomain::Osd => "only one OSD is up".to_string(),
+                other => format!("only one {} has OSDs", other.crush_type()),
             };
             return Err(ApiError::bad_request(format!(
                 "{one}; pass size 1 to keep a single copy (no redundancy)"
@@ -1164,8 +1173,8 @@ pub async fn create_ceph_pool(
         if let Some(c) = &p.device_class {
             detail.push_str(&format!(" class {c}"));
         }
-        if p.failure_domain == CephFailureDomain::Osd {
-            detail.push_str(" domain osd");
+        if !p.failure_domain.is_host() {
+            detail.push_str(&format!(" domain {}", p.failure_domain.crush_type()));
         }
     }
     audit.detail(detail);
