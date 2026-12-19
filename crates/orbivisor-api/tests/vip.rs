@@ -115,11 +115,16 @@ async fn gives_each_vip_to_a_different_node_and_moves_only_expired_holders() {
     tokio::time::sleep(LEASE * 2).await;
     assert_eq!(owners(&env.cluster), first);
 
-    // node1이 멈추면 리스가 끝난 뒤 A만 node3(VIP가 없는 노드)으로 간다.
-    let stopped = Instant::now();
+    // node1이 멈추면 리스가 끝난 뒤 A만 node3(VIP가 없는 노드)으로 간다. 리스는 리더가 받은 마지막 갱신부터 센다(멈춘
+    // 때부터 세면 바쁜 CI에서 밀린 갱신 간격만큼 일찍 옮긴 것처럼 보인다).
     r1.stop().await;
+    let last = env.cluster.vip_leases().renewed[&NodeId(n1)].at;
     wait_for("A moved", || owners(&env.cluster)[A] != n1).await;
-    assert!(stopped.elapsed() >= LEASE - Duration::from_millis(150));
+    assert!(
+        last.elapsed() >= LEASE,
+        "moved {:?} after the last renewal",
+        last.elapsed()
+    );
     let moved = owners(&env.cluster);
     assert_eq!(moved[A], n3);
     assert_eq!(moved[B], n2);
