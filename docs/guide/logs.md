@@ -119,7 +119,7 @@ GET /nodes/{key}/logs?source=orbivisord&level=warning&limit=200
 #   더 앞 보기: before_cursor=<답의 cursor>   따라 보기: after_cursor=<답의 cursor>
 # VM 로그: kind=qemu|qemu_previous|serial|serial_previous, tail_bytes 1~1048576(기본 65536)
 GET /vms/{key}/logs?kind=serial
-# 원인 찾기: kind=vm|node|task|alert, id=이름·id(경보는 <규칙>/<대상 종류>/<대상 id>[/…]), at=사건 시각(없으면 경보 시작·작업 끝·지금)
+# 원인 찾기: kind=vm|node|task|alert, id=이름·id(경보는 <규칙>/<대상 종류>/<대상 id>[/…]), at=사건 시각(없으면 경보 시작·작업 끝·VM의 마지막 작업이 실패면 그 끝·지금)
 GET /diagnose?kind=vm&id=web-1
 ```
 

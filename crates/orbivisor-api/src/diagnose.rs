@@ -63,7 +63,7 @@ pub struct DiagnoseParams {
     pub kind: DiagnoseKind,
     /// 대상 id 또는 이름. 경보는 경보 키(`<규칙 id>/<대상 종류>/<대상 id>[/…]`)
     pub id: String,
-    /// 사건 시각: 유닉스 밀리초나 RFC 3339. 없으면 경보 시작·작업 끝·지금
+    /// 사건 시각: 유닉스 밀리초나 RFC 3339. 없으면 경보 시작·작업 끝·VM의 마지막 작업이 실패면 그 끝·지금
     pub at: Option<String>,
 }
 
@@ -160,7 +160,7 @@ struct Subject {
     task: Option<Task>,
     /// 경보 조건 종류(경보 대상)
     condition: Option<String>,
-    /// 사건 시각(경보 시작·작업 끝)
+    /// 사건 시각(경보 시작·작업 끝·VM의 마지막 실패 작업)
     at: Option<u64>,
 }
 
@@ -198,6 +198,29 @@ fn task_time(task: &Task) -> Option<u64> {
         .or_else(|| uuid_time_ms(task.id))
 }
 
+/// VM의 (볼 수 있는) 마지막 작업이 실패였으면 그 시각 — 지난 실패도 '지금' 앞뒤 15분 밖에서 놓치지 않게. 그 뒤에 다른
+/// 작업이 있었으면 None(지금을 본다).
+fn last_failed_task_time(
+    state: &AppState,
+    principal: &Principal,
+    vm: Uuid,
+) -> Result<Option<u64>, ApiError> {
+    let owners = crate::authz::Owners::load(&state.cluster)?;
+    let tasks = state
+        .authz
+        .filter_by(principal, state.cluster.list::<TaskSpec>()?.1, |t| {
+            owners.task(&t.spec)
+        })?;
+    let last = tasks
+        .iter()
+        .filter(|t| t.spec.target == vm)
+        .filter_map(|t| Some((task_time(t)?, t)))
+        .max_by_key(|(at, _)| *at);
+    Ok(last
+        .filter(|(_, t)| t.status.state == TaskState::Failed)
+        .map(|(at, _)| at))
+}
+
 async fn resolve(
     state: &Arc<AppState>,
     principal: &Principal,
@@ -222,6 +245,7 @@ async fn resolve(
             let vm = lookup::<VmSpec>(&state.cluster, id)?;
             subject.target.id = vm.id.to_string();
             subject.target.name = vm.name.clone();
+            subject.at = last_failed_task_time(state, principal, vm.id)?;
             subject.vm = Some(vm);
         }
         DiagnoseKind::Node => {

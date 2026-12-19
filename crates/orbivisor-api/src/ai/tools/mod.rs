@@ -436,7 +436,7 @@ fn all() -> Vec<ToolDef> {
                         "at",
                         string(
                             "Time of the incident, RFC 3339 or unix milliseconds. Omit for the alert start, the \
-                             task end or now.",
+                             task end, the VM's last task if it failed, or now.",
                         ),
                     ),
                 ],
