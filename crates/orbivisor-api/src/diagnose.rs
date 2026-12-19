@@ -1286,24 +1286,15 @@ async fn read_qemu_log(
     })
 }
 
-/// 설정 기록(대상과 그 노드). 노드의 유지보수를 바꾼 줄은 노드 상태로 둔다.
+/// 설정 기록(대상 VM). 노드는 설정 기록이 없는 종류라 묻지 않는다 — 노드 유지보수 바꾸기는 감사 줄로 들어온다.
 async fn config_entries(
     state: &Arc<AppState>,
     principal: &Principal,
     f: &Facts,
     notes: &mut Vec<String>,
 ) -> Vec<TimelineEntry> {
-    let mut keys: Vec<(&str, String)> = Vec::new();
-    if let Some(vm) = &f.vm {
-        keys.push(("vm", vm.id.to_string()));
-    }
-    if let Some(node) = &f.node
-        && f.node_visible
-    {
-        keys.push(("node", node.id.to_string()));
-    }
     let mut out = Vec::new();
-    for (kind, key) in keys {
+    for (kind, key) in f.vm.iter().map(|vm| ("vm", vm.id.to_string())) {
         let q = crate::history::HistoryQuery {
             kind: Some(kind.into()),
             key: Some(key),
@@ -1315,8 +1306,6 @@ async fn config_entries(
         match crate::history::timeline(State(state.clone()), principal.clone(), Query(q)).await {
             Ok(Json(list)) => {
                 for e in list.items {
-                    let maintenance =
-                        kind == "node" && e.changed.iter().any(|c| c == "maintenance");
                     let mut params = BTreeMap::from([
                         ("kind".to_string(), kind.to_string()),
                         ("name".to_string(), e.name.clone()),
@@ -1338,17 +1327,9 @@ async fn config_entries(
                     }
                     out.push(TimelineEntry {
                         at: e.at_ms,
-                        source: if maintenance {
-                            TimelineSource::NodeState
-                        } else {
-                            TimelineSource::Config
-                        },
+                        source: TimelineSource::Config,
                         level: TimelineLevel::Info,
-                        title_code: if maintenance {
-                            "node_maintenance_changed".into()
-                        } else {
-                            "config_changed".into()
-                        },
+                        title_code: "config_changed".into(),
                         params,
                         text: e.reason.clone(),
                         href: Some(format!("/history?kind={kind}&key={}", e.name)),
