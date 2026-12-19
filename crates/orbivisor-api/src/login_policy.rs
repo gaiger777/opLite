@@ -160,6 +160,7 @@ pub(crate) fn record_failure(state: &AppState, user: &User) {
             }
             let status = UserStatus {
                 lockout: Some(lockout),
+                ..current.status.clone()
             };
             match cluster
                 .update_status_checked::<UserSpec>(id, current.revision, &status)
@@ -205,29 +206,107 @@ pub(crate) fn record_success(state: &AppState, user: &User) {
     let cluster = state.cluster.clone();
     let user = user.clone();
     tokio::spawn(async move {
-        let mut revision = user.revision;
-        if user.status.lockout.is_some() {
-            match cluster
-                .update_status::<UserSpec>(user.id, &UserStatus { lockout: None })
-                .await
-            {
-                Ok(r) => revision = r,
-                Err(e) => {
-                    tracing::warn!(user = %user.name, error = %e, "failed login count not cleared");
+        if user.status.lockout.is_some()
+            && let Err(e) = update_status(&cluster, user.id, |s| s.lockout.take().is_some()).await
+        {
+            tracing::warn!(user = %user.name, error = %e, "failed login count not cleared");
+        }
+        // 같은 로그인의 로그인 때 쓰기(`record_login`)가 revision을 올릴 수 있으므로 어긋나면 다시 읽는다. 그사이 비밀번호가 바뀌었으면
+        // 그 바꾸기가 바꾼 때를 적었다.
+        if start_age {
+            for _ in 0..8 {
+                let current = match cluster.get::<UserSpec>(user.id) {
+                    Ok(Some(u)) => u,
+                    _ => return,
+                };
+                if current.spec.password.changed_at != 0
+                    || current.spec.password_hash != user.spec.password_hash
+                {
+                    return;
+                }
+                let mut spec = current.spec.clone();
+                spec.password.changed_at = unix_now();
+                match cluster
+                    .update_spec(
+                        user.id,
+                        Some(current.revision),
+                        current.labels.clone(),
+                        &spec,
+                    )
+                    .await
+                {
+                    Err(ClusterError::Rejected(Rejection::RevisionMismatch { .. })) => {
+                        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                    }
+                    Err(e) => {
+                        tracing::debug!(user = %user.name, error = %e, "password age not started");
+                        return;
+                    }
+                    Ok(_) => return,
                 }
             }
         }
-        if start_age {
-            let mut spec = user.spec.clone();
-            spec.password.changed_at = unix_now();
-            if let Err(e) = cluster
-                .update_spec(user.id, Some(revision), user.labels.clone(), &spec)
-                .await
-            {
-                tracing::debug!(user = %user.name, error = %e, "password age not started");
+    });
+}
+
+/// 사용자 상태를 읽어 `change`로 고쳐 revision을 보고 쓴다(어긋나면 다시 읽어 다시). 상태 칸 하나만 고치는 쓰기가 다른
+/// 칸(잠금·로그인 때)을 옛 값으로 덮지 않게 한다. `change`가 거짓이면 쓰지 않고 `None`이다. 사용자가 없어도 `None`이다.
+pub(crate) async fn update_status(
+    cluster: &orbivisor_cluster::Cluster,
+    id: uuid::Uuid,
+    change: impl Fn(&mut UserStatus) -> bool,
+) -> Result<Option<u64>, ClusterError> {
+    for _ in 0..8 {
+        let Some(current) = cluster.get::<UserSpec>(id)? else {
+            return Ok(None);
+        };
+        let mut status = current.status.clone();
+        if !change(&mut status) {
+            return Ok(None);
+        }
+        match cluster
+            .update_status_checked::<UserSpec>(id, current.revision, &status)
+            .await
+        {
+            Ok(r) => return Ok(Some(r)),
+            Err(ClusterError::Rejected(Rejection::RevisionMismatch { .. })) => {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
             }
+            Err(e) => return Err(e),
+        }
+    }
+    Err(ClusterError::Timeout)
+}
+
+/// 대화형 로그인(비밀번호·LDAP·OIDC, 2단계까지 마침)을 마쳤다: 앞 로그인 때를 `previous_login_at`으로 옮기고
+/// `last_login_at`을 지금으로 적는다(홈 화면의 "마지막 접속 이후"). API 토큰 요청은 부르지 않는다. 로그인 바로 뒤의
+/// whoami가 새 값을 보게 잠깐(2초) 기다리되, 정족수가 없거나 쓰지 못해도 로그인은 그대로다(기록만 남긴다 — 다음 로그인에 다시).
+pub(crate) async fn record_login(state: &AppState, user: &User) {
+    if !state.cluster.health().quorum {
+        tracing::debug!(user = %user.name, "the cluster has no quorum; the login time is not recorded");
+        return;
+    }
+    let cluster = state.cluster.clone();
+    let id = user.id;
+    let name = user.name.clone();
+    let write = tokio::spawn(async move {
+        let now = unix_now();
+        let result = update_status(&cluster, id, |s| {
+            s.previous_login_at = s.last_login_at;
+            s.last_login_at = Some(now);
+            true
+        })
+        .await;
+        if let Err(e) = result {
+            tracing::warn!(user = %name, error = %e, "the login time is not recorded");
         }
     });
+    if tokio::time::timeout(std::time::Duration::from_secs(2), write)
+        .await
+        .is_err()
+    {
+        tracing::debug!(user = %user.name, "the login time is still being written");
+    }
 }
 
 /// 잠긴 계정을 푼다(관리자). 잠기지 않았어도 실패 수를 지우고 200이다.
@@ -245,7 +324,13 @@ pub async fn unlock_user(
     if user.status.lockout.is_some() {
         state
             .cluster
-            .update_status::<UserSpec>(user.id, &UserStatus { lockout: None })
+            .update_status::<UserSpec>(
+                user.id,
+                &UserStatus {
+                    lockout: None,
+                    ..user.status.clone()
+                },
+            )
             .await?;
     }
     state.attempts.forget_user(&user.name);

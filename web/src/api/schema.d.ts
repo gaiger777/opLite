@@ -37615,6 +37615,11 @@ export interface components {
          *     화면이 "이 노드"를 안다). 옛 응답과 같은 칸에 `node`만 더해진다(노드 기록을 읽지 못하면 빠진다).
          */
         WhoAmI: {
+            /**
+             * Format: int64
+             * @description 마지막 대화형 로그인 때(유닉스 초) — 대개 지금 세션의 로그인이다. 적힌 적이 없으면 없다. 자기 것만 보인다.
+             */
+            last_login_at?: number;
             name: string;
             node?: components["schemas"]["ServingNode"];
             /**
@@ -37627,6 +37632,11 @@ export interface components {
              * @description 비밀번호 사용 기간이 끝나는 때(유닉스 초, 계획 127). 정책이 끔이거나 모르면 없다.
              */
             password_expires_at?: number;
+            /**
+             * Format: int64
+             * @description 그 앞 로그인 때(유닉스 초) — 홈 화면이 "마지막 접속 이후"를 셀 기준이다. 처음 로그인했거나 모르면 없다.
+             */
+            previous_login_at?: number;
             role: components["schemas"]["Role"];
             /**
              * Format: int32

@@ -109,6 +109,13 @@ pub struct UserStatus {
     /// `login-policy`를 알 때만).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lockout: Option<Lockout>,
+    /// 마지막으로 대화형 로그인(비밀번호·LDAP·OIDC, 2단계까지 마침)을 한 때(유닉스 초). API 토큰 사용은 세지 않는다.
+    /// 옛 노드는 이 칸을 버리고 읽는다(`UserStatus`는 처음부터 모르는 칸을 받았다).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_login_at: Option<u64>,
+    /// 그 앞 로그인 때 — 지금 세션이 "마지막 접속 이후"를 셀 기준이다(로그인할 때 `last_login_at`을 여기로 옮긴다).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub previous_login_at: Option<u64>,
 }
 
 /// 계정 잠금 상태(계획 127)

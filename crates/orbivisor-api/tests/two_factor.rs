@@ -207,13 +207,26 @@ async fn totp_login_rejects_reuse_and_recovery_codes_work_once() {
         .unwrap();
     assert_eq!(alice["two_factor"], true);
 
-    // 다시 로그인하면 대기 세션이다.
+    // 다시 로그인하면 대기 세션이다. 로그인 때(홈 "마지막 접속 이후")는 둘째 단계를 마쳐야 적는다.
+    let status_of = || {
+        env.cluster
+            .get_by_name::<orbivisor_types::auth::UserSpec>("alice")
+            .unwrap()
+            .unwrap()
+            .status
+    };
+    let first = status_of();
+    assert!(
+        first.last_login_at.is_some() && first.previous_login_at.is_none(),
+        "{first:?}"
+    );
     let mut b = Browser::new(&env);
     let body = b.login("alice", "password-1").await;
     assert_eq!(
         body["second_factor"]["methods"],
         json!(["totp", "recovery"])
     );
+    assert_eq!(status_of(), first);
     assert_eq!(body["second_factor"]["enroll"], false);
     let (status, err) = b.get("/auth/whoami").await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
@@ -237,6 +250,11 @@ async fn totp_login_rejects_reuse_and_recovery_codes_work_once() {
     assert_eq!(
         (status, who["name"].clone()),
         (StatusCode::OK, json!("alice"))
+    );
+    assert_eq!(
+        who["previous_login_at"],
+        json!(first.last_login_at),
+        "{who}"
     );
     // 이미 끝난 세션으로 둘째 단계를 다시 하지 않는다.
     let (status, _) = b
