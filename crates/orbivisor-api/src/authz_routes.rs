@@ -343,6 +343,8 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     ("POST", "/ceph/pools/{pool}/policy", Root(ClusterAdmin)),
     ("GET", "/ceph/crush", Root(ClusterRead)),
     ("POST", "/ceph/crush", Root(ClusterAdmin)),
+    ("POST", "/ceph/keys/rotate", Root(ClusterAdmin)),
+    ("POST", "/ceph/keys/revoke", Root(ClusterAdmin)),
     ("POST", "/ceph/clients", Root(ClusterAdmin)),
     // 풀·네트워크·보안 그룹
     ("GET", "/storage-pools", List),

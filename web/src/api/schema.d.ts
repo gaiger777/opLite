@@ -2008,6 +2008,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/ceph/keys/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 바꾼 뒤 남은 옛 클라이언트 키를 지우는 `ceph-key-revoke` Task(202, mon 노드). mon마다 옛 이름으로 붙은 세션이 있으면 그 Task가
+         *     실패한다(그 VM을 다시 켜거나 옮긴 뒤 다시). `force`는 세션 확인을 넘긴다(감사 기록). 옛 키가 없으면 409 `ceph_no_old_key`.
+         */
+        post: operations["revoke_key"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ceph/keys/rotate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Orbivisor 클라이언트 키를 새 세대(`client.orbivisor-N`)로 바꾸는 `ceph-key-rotate` Task(202, mon 노드). 새 키를 Ceph에 넣고
+         *     온라인 노드가 모두 키링에 쓴 뒤 바꾸며 관리 RBD 풀의 사용자를 새 이름으로 바꾼다. 켜져 있는 VM은 옛 이름으로 그대로 돈다.
+         */
+        post: operations["rotate_key"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/ceph/mgrs": {
         parameters: {
             query?: never;
@@ -11868,6 +11908,17 @@ export interface components {
             northd_active?: boolean;
             sb: components["schemas"]["RaftRole"];
         };
+        /** @description `GET /ceph`의 클라이언트 키(계획 131-3 — 키는 싣지 않는다) */
+        CephClientView: {
+            /** Format: int32 */
+            generation: number;
+            /** @description 지금 id(`orbivisor`, `orbivisor-1` …) */
+            id: string;
+            /** @description 아직 지우지 않은 옛 id와 바꾼 때 */
+            old: components["schemas"]["CephOldClient"][];
+            /** @description 다음 키로 바꾸는 중이다. */
+            rotating: boolean;
+        };
         /** @description `GET /ceph/crush`의 호스트 하나(계획 131-2) */
         CephCrushHost: {
             /** @description CRUSH 호스트 이름 */
@@ -11954,6 +12005,11 @@ export interface components {
             /** @description mon과 클라이언트의 망(CIDR). 없으면 노드 주소가 든 인터페이스의 망 */
             public_network?: string;
         };
+        /** @description `POST /ceph/keys/revoke`(계획 131-3) */
+        CephKeyRevokeRequest: {
+            /** @description 옛 이름으로 붙은 mon 세션을 확인하지 않고 지운다(그 이름으로 도는 VM은 다음 mon 다시 붙기에서 디스크를 잃는다). */
+            force?: boolean;
+        };
         /** @description mon 하나. 이름은 노드 이름이다. */
         CephMon: {
             /**
@@ -11976,6 +12032,14 @@ export interface components {
             host: string;
             /** Format: uuid */
             node: string;
+        };
+        CephOldClient: {
+            id: string;
+            /**
+             * Format: int64
+             * @description 바꾼 때(유닉스 초)
+             */
+            retired_at: number;
         };
         /** @description `POST /ceph/osds/{id}/remove`(계획 130-2): OSD를 뺀다 — out, 데이터가 옮겨질 때까지 기다림, 멈춤, purge. */
         CephOsdRemoveRequest: {
@@ -12233,6 +12297,8 @@ export interface components {
         };
         /** @description `GET /ceph`의 응답. 키는 담지 않는다. */
         CephView: {
+            /** @description 노드가 RBD 풀에 붙는 클라이언트 이름(계획 131-3 — 키 없이) */
+            client: components["schemas"]["CephClientView"];
             /** @example 10.1.0.0/24 */
             cluster_network?: string;
             /** Format: uuid */
@@ -21180,6 +21246,12 @@ export interface components {
                      * @default []
                      */
                     bridges: components["schemas"]["BridgeInfo"][];
+                    /**
+                     * Format: int32
+                     * @description 이 노드의 Ceph 클라이언트 키링에 쓴 가장 새 키 세대(계획 131-3 — Ceph 에이전트가 쓴다). 키 교체 Task는 온라인 노드가 모두
+                     *     새 세대를 알린 뒤에 풀 사용자를 바꾼다.
+                     */
+                    ceph_key_gen?: number;
                     /** @description 이 노드의 HA 검사 결과(화면용, 바뀔 때만 쓴다). 리더는 리스 갱신에 실린 결과로 판단한다. */
                     checks?: components["schemas"]["CheckReport"][];
                     /**
@@ -25156,6 +25228,12 @@ export interface components {
              * @default []
              */
             bridges: components["schemas"]["BridgeInfo"][];
+            /**
+             * Format: int32
+             * @description 이 노드의 Ceph 클라이언트 키링에 쓴 가장 새 키 세대(계획 131-3 — Ceph 에이전트가 쓴다). 키 교체 Task는 온라인 노드가 모두
+             *     새 세대를 알린 뒤에 풀 사용자를 바꾼다.
+             */
+            ceph_key_gen?: number;
             /** @description 이 노드의 HA 검사 결과(화면용, 바뀔 때만 쓴다). 리더는 리스 갱신에 실린 결과로 판단한다. */
             checks?: components["schemas"]["CheckReport"][];
             /**
@@ -29775,6 +29853,12 @@ export interface components {
                  * @default []
                  */
                 bridges: components["schemas"]["BridgeInfo"][];
+                /**
+                 * Format: int32
+                 * @description 이 노드의 Ceph 클라이언트 키링에 쓴 가장 새 키 세대(계획 131-3 — Ceph 에이전트가 쓴다). 키 교체 Task는 온라인 노드가 모두
+                 *     새 세대를 알린 뒤에 풀 사용자를 바꾼다.
+                 */
+                ceph_key_gen?: number;
                 /** @description 이 노드의 HA 검사 결과(화면용, 바뀔 때만 쓴다). 리더는 리스 갱신에 실린 결과로 판단한다. */
                 checks?: components["schemas"]["CheckReport"][];
                 /**
@@ -34150,6 +34234,15 @@ export interface components {
             /** @enum {string} */
             kind: "ceph-crush-sync";
             moves: components["schemas"]["CephCrushMove"][];
+        } | {
+            /** Format: int32 */
+            generation: number;
+            /** @enum {string} */
+            kind: "ceph-key-rotate";
+        } | {
+            force?: boolean;
+            /** @enum {string} */
+            kind: "ceph-key-revoke";
         } | {
             /** @enum {string} */
             kind: "vm-untemplate";
@@ -42019,6 +42112,64 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    revoke_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CephKeyRevokeRequest"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    rotate_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
                 };
             };
             "4XX": {

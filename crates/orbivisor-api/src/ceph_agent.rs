@@ -6,6 +6,9 @@
 //! 계획 130-3: 온라인 mon 노드 가운데 id가 가장 작은 노드의 에이전트가 유지보수 중인 OSD 노드의 CRUSH 호스트에 `noout`을
 //! 걸고(`ceph osd set-group noout HOST`) 유지보수가 끝나면 푼다. 건 것은 `Ceph` 상태 `noout`에 적어 Orbivisor가 건 것만
 //! 푼다(사람이 건 noout은 건드리지 않는다). 리소스가 바뀔 때와 [`NOOUT_EVERY`]마다 맞춘다.
+//!
+//! 계획 131-3: 클라이언트 키링에는 지금·다음·옛 세대의 키를 모두 쓰고, 쓴 가장 새 세대를 노드 상태 `ceph_key_gen`에 알린다(키
+//! 교체 Task가 모든 온라인 노드의 키링을 기다린다). 다른 쓰기가 상태를 덮어도 다음 맞추기에서 다시 알린다.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -64,8 +67,10 @@ async fn run(
         }
         // 파일 읽기·쓰기·fsync는 막는 I/O라 블로킹 스레드에서 한다.
         let (c, h) = (cluster.clone(), host.clone());
-        if let Err(e) = tokio::task::spawn_blocking(move || sync(&c, node, &h)).await {
-            tracing::warn!(error = %e, "the Ceph config sync panicked");
+        match tokio::task::spawn_blocking(move || sync(&c, node, &h)).await {
+            Ok(Some(generation)) => report_key_gen(&cluster, node, generation).await,
+            Ok(None) => {}
+            Err(e) => tracing::warn!(error = %e, "the Ceph config sync panicked"),
         }
         sync_noout(&cluster, node, &host).await;
         tokio::select! {
@@ -101,46 +106,71 @@ async fn ceph_changed(watch: &mut Option<Watch>) {
     }
 }
 
-/// 이 노드의 파일을 지금 리소스에 맞춘다. 실패는 로그만 남긴다(다음 변경 때 다시 한다).
-fn sync(cluster: &Cluster, node: Uuid, host: &CephHost) {
+/// 노드 상태 `ceph_key_gen`을 `generation`으로 알린다(같으면 쓰지 않음 — 읽은 revision 확인, 부딪치면 다음 맞추기에서).
+async fn report_key_gen(cluster: &Cluster, node: Uuid, generation: u32) {
+    let Ok(Some(me)) = cluster.get::<NodeSpec>(node) else {
+        return;
+    };
+    // 키를 한 번도 바꾸지 않았으면(0세대) 알릴 것이 없다.
+    if me.status.ceph_key_gen.unwrap_or(0) == generation {
+        return;
+    }
+    let mut status = me.status;
+    status.ceph_key_gen = Some(generation);
+    if let Err(e) = cluster
+        .update_status_checked::<NodeSpec>(node, me.revision, &status)
+        .await
+    {
+        tracing::debug!(error = %e, "cannot report the Ceph client key generation");
+    }
+}
+
+/// 이 노드의 파일을 지금 리소스에 맞춘다. 실패는 로그만 남긴다(다음 변경 때 다시 한다). 클라이언트 키링을 썼으면(같아서
+/// 쓰지 않았어도) 그 키링의 가장 새 키 세대를 돌려준다.
+fn sync(cluster: &Cluster, node: Uuid, host: &CephHost) -> Option<u32> {
     // Ceph는 Linux 노드에만 세운다.
     if host.check_platform().is_err() {
-        return;
+        return None;
     }
     let ceph = match cluster.get_by_name::<CephSpec>(CEPH_NAME) {
         Ok(Some(ceph)) => ceph,
-        Ok(None) => return,
+        Ok(None) => return None,
         Err(e) => {
             tracing::warn!(error = %e, "cannot read the Ceph cluster");
-            return;
+            return None;
         }
     };
     let status = &ceph.status;
     if status.mons.is_empty() {
-        return;
+        return None;
     }
     match cluster.get::<NodeSpec>(node) {
         Ok(Some(me)) if !me.spec.witness => {}
-        Ok(_) => return,
+        Ok(_) => return None,
         Err(e) => {
             tracing::warn!(error = %e, "cannot read this node");
-            return;
+            return None;
         }
     }
     let keyring = host.client_keyring().to_string_lossy().into_owned();
     let client = render_client_conf(&ceph.spec, &status.mons, &keyring);
-    match host.write_client(&client, &ceph.spec.keys.client) {
-        Ok(true) => {
-            tracing::info!(path = %host.client_conf().display(), "wrote the Ceph client config")
+    let written = match host.write_client(&client, &ceph.spec.keys) {
+        Ok(changed) => {
+            if changed {
+                tracing::info!(path = %host.client_conf().display(), "wrote the Ceph client config");
+            }
+            Some(ceph.spec.keys.newest_gen())
         }
-        Ok(false) => {}
-        Err(e) => tracing::warn!(error = %e, "cannot write the Ceph client config"),
-    }
+        Err(e) => {
+            tracing::warn!(error = %e, "cannot write the Ceph client config");
+            None
+        }
+    };
     let daemon = status.mons.iter().any(|m| m.node == node)
         || status.mgrs.contains(&node)
         || status.osd_nodes.contains(&node);
     if !daemon {
-        return;
+        return written;
     }
     // 데몬 설정은 Orbivisor가 쓴 파일만 다시 쓴다(처음 쓰는 것은 Task다). 이 노드에 mon을 더하는 Task가
     // 도는 동안(이 노드가 이미 mgr·OSD 노드면) 여기서 쓰는 conf에는 아직 정족수에 들지 않은 그 mon이 없다. mon
@@ -153,15 +183,16 @@ fn sync(cluster: &Cluster, node: Uuid, host: &CephHost) {
                 path = %path.display(),
                 "not updating a Ceph config that Orbivisor did not write"
             );
-            return;
+            return written;
         }
-        Err(_) => return,
+        Err(_) => return written,
     }
     match host.write_conf(&render_conf(&ceph.spec, &status.mons, None)) {
         Ok(true) => tracing::info!(path = %path.display(), "updated the Ceph monitors"),
         Ok(false) => {}
         Err(e) => tracing::warn!(error = %e, "cannot write the Ceph config"),
     }
+    written
 }
 
 /// 이 노드가 noout을 맞추는 mon 노드(온라인 mon 노드 가운데 id가 가장 작은 노드)면 유지보수 중인 OSD 노드의 CRUSH 호스트에

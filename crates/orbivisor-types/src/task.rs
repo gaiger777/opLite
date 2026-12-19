@@ -330,6 +330,18 @@ pub enum TaskOp {
     CephCrushSync {
         moves: Vec<crate::ceph::CephCrushMove>,
     },
+    /// Ceph 클라이언트 키를 세대 `generation`(`client.orbivisor-N`)으로 바꾼다(계획 131-3, mon 노드에서 돈다): 새 키를 Raft에 적고
+    /// Ceph에 넣은 뒤 온라인 노드가 모두 키링에 쓰면 지금 키로 하고 관리 RBD 풀의 사용자를 바꾼다. 대상은 `Ceph` 리소스다. 기능
+    /// `ceph-key-rotation`.
+    CephKeyRotate {
+        generation: u32,
+    },
+    /// 바꾼 뒤 남은 옛 클라이언트 키를 지운다(계획 131-3): 옛 이름으로 붙은 mon 세션이 있으면 실패(`force`면 보지 않음).
+    CephKeyRevoke {
+        #[serde(default, skip_serializing_if = "is_false")]
+        #[cfg_attr(feature = "openapi", schema(default))]
+        force: bool,
+    },
     /// 템플릿(대상 VM)을 보통 VM으로 되돌린다(계획 58): 디스크마다 기반 스냅샷을 풀고 마지막에 `template: false`를
     /// 쓴다. VM의 노드에서 돈다.
     VmUntemplate,
@@ -604,6 +616,16 @@ impl TaskOp {
                 | TaskOp::CephNodeRestart { .. }
                 | TaskOp::CephPoolChange { .. }
                 | TaskOp::CephCrushSync { .. }
+                | TaskOp::CephKeyRotate { .. }
+                | TaskOp::CephKeyRevoke { .. }
+        )
+    }
+
+    /// 클라이언트 키 교체(계획 131-3, `node::CEPH_KEY_ROTATION`)를 모르는 노드가 풀지 못하는 Task인지
+    pub fn needs_ceph_key_rotation(&self) -> bool {
+        matches!(
+            self,
+            TaskOp::CephKeyRotate { .. } | TaskOp::CephKeyRevoke { .. }
         )
     }
 
@@ -1856,6 +1878,14 @@ mod tests {
                 },
                 serde_json::json!({ "kind": "ceph-crush-sync",
                                     "moves": [{ "host": "node1", "place": { "rack": "r1" } }] }),
+            ),
+            (
+                TaskOp::CephKeyRotate { generation: 2 },
+                serde_json::json!({ "kind": "ceph-key-rotate", "generation": 2 }),
+            ),
+            (
+                TaskOp::CephKeyRevoke { force: false },
+                serde_json::json!({ "kind": "ceph-key-revoke" }),
             ),
         ] {
             assert_eq!(serde_json::to_value(&op).unwrap(), json);

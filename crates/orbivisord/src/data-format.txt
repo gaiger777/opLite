@@ -430,3 +430,5 @@
 1 dd6251126c4a61605839bcbb79e51c9813cdbff383333c4db49cad80f67e3de5
 # 계획 131-2: OsdReport.crush·장애 영역 rack·row·room·Task ceph-crush-sync·CRUSH 보기(기능 상수 ceph-crush-topology로 막혀 섞인 판에서 쓰이지 않음 — 같은 번호)
 1 bf62ad8a4a65378f25f5b7ad2d61a64e020dab6204f0cf79ffe900a7fe85804b
+# 계획 131-3: CephKeys.client_gen·client_next·client_old(비면 쓰지 않음, 기능 ceph-key-rotation으로만 채움), NodeStatus.ceph_key_gen(옛 노드는 모르는 칸을 버림), Task ceph-key-rotate·ceph-key-revoke — 같은 번호
+1 d2322df9f4bc0be3298bb5cfa91972a173dcc5eeef7afbbdbae3f9eb6dde5d55

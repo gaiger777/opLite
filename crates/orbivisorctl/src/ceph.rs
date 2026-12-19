@@ -73,6 +73,51 @@ pub(crate) enum CephCmd {
         #[command(subcommand)]
         cmd: Option<CephCrushCmd>,
     },
+    /// 노드가 RBD 풀에 붙는 클라이언트 키(계획 131-3). 명령이 없으면 지금 이름과 지우지 않은 옛 이름을 보인다.
+    Key {
+        #[command(subcommand)]
+        cmd: Option<CephKeyCmd>,
+    },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum CephKeyCmd {
+    /// 지금 클라이언트 이름과 지우지 않은 옛 이름
+    Show,
+    /// 새 이름·키(`client.orbivisor-N`)로 바꾼다. 켜진 VM은 옛 이름으로 그대로 돈다.
+    Rotate {
+        /// 확인을 묻지 않는다(터미널이 아니면 있어야 한다).
+        #[arg(long)]
+        yes: bool,
+        /// Task를 기다리지 않는다.
+        #[arg(long)]
+        no_wait: bool,
+    },
+    /// 옛 이름·키를 Ceph에서 지운다. 옛 이름으로 붙은 VM이 있으면 실패한다.
+    Revoke {
+        /// 붙은 세션을 보지 않고 지운다(그 VM은 디스크를 잃을 수 있다).
+        #[arg(long)]
+        force: bool,
+        /// 확인을 묻지 않는다(터미널이 아니면 있어야 한다).
+        #[arg(long)]
+        yes: bool,
+        /// Task를 기다리지 않는다.
+        #[arg(long)]
+        no_wait: bool,
+    },
+}
+
+/// `GET /ceph`의 클라이언트 키 줄들(키는 오지 않는다)
+fn key_lines(view: &Value) -> Vec<String> {
+    let client = &view["client"];
+    let mut lines = vec![format!("client: client.{}", cell(&client["id"]))];
+    if client["rotating"].as_bool() == Some(true) {
+        lines.push("rotating: a new key is being added".into());
+    }
+    for old in client["old"].as_array().into_iter().flatten() {
+        lines.push(format!("old: client.{} (not revoked)", cell(&old["id"])));
+    }
+    lines
 }
 
 #[derive(Subcommand)]
@@ -510,6 +555,65 @@ pub(crate) async fn ceph(
             }
             wait(client, &task, &task_node(client, &task).await, err).await?;
             writeln!(out, "ceph: CRUSH hosts moved")?;
+        }
+        CephCmd::Key {
+            cmd: None | Some(CephKeyCmd::Show),
+        } => {
+            let view = client.get("/ceph").await?;
+            if json_out {
+                return Ok(print_json(out, &view["client"])?);
+            }
+            for line in key_lines(&view) {
+                writeln!(out, "{line}")?;
+            }
+        }
+        CephCmd::Key {
+            cmd: Some(CephKeyCmd::Rotate { yes, no_wait }),
+        } => {
+            confirm(
+                "add a new Ceph client name and key and switch the storage pools to it",
+                "key",
+                yes,
+                err,
+            )?;
+            let task = client.post("/ceph/keys/rotate", &json!({})).await?;
+            if no_wait {
+                return started(out, &task);
+            }
+            wait(client, &task, &task_node(client, &task).await, err).await?;
+            let view = client.get("/ceph").await?;
+            writeln!(
+                out,
+                "ceph: client key rotated (now client.{})",
+                cell(&view["client"]["id"])
+            )?;
+        }
+        CephCmd::Key {
+            cmd:
+                Some(CephKeyCmd::Revoke {
+                    force,
+                    yes,
+                    no_wait,
+                }),
+        } => {
+            confirm(
+                if force {
+                    "delete the old Ceph client keys without checking who still uses them"
+                } else {
+                    "delete the old Ceph client keys"
+                },
+                "key",
+                yes,
+                err,
+            )?;
+            let task = client
+                .post("/ceph/keys/revoke", &json!({ "force": force }))
+                .await?;
+            if no_wait {
+                return started(out, &task);
+            }
+            wait(client, &task, &task_node(client, &task).await, err).await?;
+            writeln!(out, "ceph: old client keys revoked")?;
         }
         CephCmd::Restart {
             upgrade,
@@ -1367,6 +1471,20 @@ mod tests {
     }
 
     /// 계획 131-2: `ceph crush`의 표(자리는 `room=…/rack=…`, 비면 default)와 까닭
+    #[test]
+    fn key_view_lines() {
+        let view = json!({ "client": { "id": "orbivisor-2", "generation": 2, "rotating": true,
+                                       "old": [{ "id": "orbivisor-1", "retired_at": 5 }] } });
+        assert_eq!(
+            key_lines(&view),
+            [
+                "client: client.orbivisor-2",
+                "rotating: a new key is being added",
+                "old: client.orbivisor-1 (not revoked)",
+            ]
+        );
+    }
+
     #[test]
     fn crush_view_lines() {
         let (rows, problems) = crush_lines(&json!({

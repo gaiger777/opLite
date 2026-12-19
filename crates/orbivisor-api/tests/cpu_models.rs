@@ -545,6 +545,7 @@ async fn add_x86_node(env: &Env, name: &str, catalog: &str) -> Uuid {
         memory_mib: 16384,
         memory_installed_mib: None,
         memory_kdump_mib: None,
+        ceph_key_gen: None,
         hypervisor: "qemu-kvm".into(),
         bridges: vec![],
         arch: Some(Arch::X86_64),

@@ -140,6 +140,7 @@ impl Ceph {
                     admin: "AQadmin".into(),
                     bootstrap_osd: "AQosd".into(),
                     client: "AQclient".into(),
+                    ..Default::default()
                 },
             },
         );
@@ -1735,4 +1736,43 @@ async fn crush_follows_node_labels() {
     assert_eq!(status, StatusCode::OK);
     let (status, _) = viewer.post("/ceph/crush", json!({})).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+/// 계획 131-3: 키 바꾸기는 다음 세대의 `ceph-key-rotate` Task(mon 노드), 옛 키가 없으면 지우기는 409, `GET /ceph`에는 이름만
+/// 나오고 키는 없다. 보는 사람은 못 한다.
+#[tokio::test]
+async fn client_key_rotation_routes() {
+    let c = Ceph::start().await;
+    let id = c.create(c.ready()).await;
+    let (status, view) = c.admin.get("/ceph").await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    assert_eq!(
+        view["client"],
+        json!({ "id": "orbivisor", "generation": 0, "rotating": false, "old": [] })
+    );
+    assert!(!view.to_string().contains("AQclient"), "{view}");
+
+    let (status, body) = c.admin.post("/ceph/keys/revoke", json!({})).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "ceph_no_old_key");
+
+    let viewer = c.here(c.env.user("key-viewer", "viewer").await);
+    let (status, _) = viewer.post("/ceph/keys/rotate", json!({})).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = viewer.post("/ceph/keys/revoke", json!({})).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    let (status, body) = c.admin.post("/ceph/keys/rotate", json!({})).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let t = task(&c.env.cluster, &body);
+    assert_eq!((t.spec.target, t.spec.node), (id, c.env.node));
+    assert_eq!(t.spec.op, TaskOp::CephKeyRotate { generation: 1 });
+    assert_eq!(
+        c.audit_detail("POST /ceph/keys/rotate").await.as_deref(),
+        Some("ceph key rotate client.orbivisor-1")
+    );
+    // 키 Task가 돌고 있으면 409 `ceph_busy`
+    let (status, body) = c.admin.post("/ceph/keys/rotate", json!({})).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "ceph_busy", "{body}");
 }

@@ -15,11 +15,11 @@ use orbivisor_cluster::types::{NodeId, Rejection};
 use orbivisor_cluster::{Cluster, ClusterError};
 use orbivisor_driver::ceph::{CephHost, CephPaths};
 use orbivisor_types::ceph::{
-    CEPH_NAME, CLIENT_ID, CephAdminOp, CephAdminReply, CephCluster, CephEc, CephFailureDomain,
+    CEPH_NAME, CephAdminOp, CephAdminReply, CephCluster, CephEc, CephFailureDomain,
     CephInitRequest, CephKeys, CephNodeRequest, CephOsdRemoveRequest, CephOsdReplaceRequest,
     CephOsdRequest, CephPending, CephPhase, CephPoolPolicy, CephPoolRequest, CephRemoveQuery,
     CephReport, CephRestartRequest, CephSpec, CephStatus, CephStatusView, CephView, DiskState,
-    MAX_MONS, NodeDisk, default_public_network, encode_key, mon_addr, node_has_ip,
+    MAX_MONS, NodeDisk, client_id, default_public_network, encode_key, mon_addr, node_has_ip,
 };
 use orbivisor_types::layout;
 use orbivisor_types::node::{
@@ -302,7 +302,7 @@ pub(crate) async fn release_pending(cluster: &Cluster, task: Uuid) {
 }
 
 /// 새 Ceph 비밀 키(`ceph-authtool --gen-print-key` 모양)
-fn new_key() -> String {
+pub(crate) fn new_key() -> String {
     let mut secret = [0u8; 16];
     getrandom::fill(&mut secret).expect("system random source");
     let now = SystemTime::now()
@@ -676,6 +676,7 @@ pub async fn init_ceph(
                 admin: new_key(),
                 bootstrap_osd: new_key(),
                 client: new_key(),
+                ..Default::default()
             },
         },
     );
@@ -1055,7 +1056,7 @@ pub async fn create_ceph_pool(
         backend: PoolBackend::Rbd {
             pool: pool.clone(),
             namespace: None,
-            user: Some(CLIENT_ID.to_string()),
+            user: Some(client_id(ceph.spec.keys.client_gen)),
             conf: Some(managed_conf(&state)),
         },
         nodes: Vec::new(),

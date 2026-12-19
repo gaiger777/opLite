@@ -13,8 +13,8 @@ use orbivisor_driver::ceph::{
     check_release, parse_osd_tree, render_client_conf, render_conf,
 };
 use orbivisor_types::ceph::{
-    CEPH_NAME, CLIENT_ID, CephAdminOp, CephAdminReply, CephCluster, CephDaemon, CephMon, CephPhase,
-    CephSpec, CephStatus, MAX_MONS, mon_addr,
+    CEPH_NAME, CephAdminOp, CephAdminReply, CephCluster, CephDaemon, CephMon, CephPhase, CephSpec,
+    CephStatus, MAX_MONS, client_id, mon_addr,
 };
 use orbivisor_types::node::{Node, NodeSpec};
 use orbivisor_types::resource::Resource;
@@ -26,6 +26,8 @@ use uuid::Uuid;
 use super::Ctx;
 use super::migrate::write_progress;
 use crate::resources::{check_name, check_pool_spec};
+
+mod keys;
 
 /// Ceph Task를 돌린다.
 pub(super) async fn perform(ctx: &Ctx, task: &Task) -> Result<(), String> {
@@ -74,6 +76,8 @@ pub(super) async fn perform(ctx: &Ctx, task: &Task) -> Result<(), String> {
         TaskOp::CephNodeRestart { daemons, upgrade } => run.node_restart(daemons, *upgrade).await,
         TaskOp::CephPoolChange { pool, change } => run.change_pool(pool, change).await,
         TaskOp::CephCrushSync { moves } => run.crush_sync(moves).await,
+        TaskOp::CephKeyRotate { generation } => run.rotate_key(*generation).await,
+        TaskOp::CephKeyRevoke { force } => run.revoke_key(*force).await,
         op => Err(format!("{op:?} is not a Ceph task")),
     }
 }
@@ -319,7 +323,7 @@ impl Run<'_> {
         let keyring = self.host.client_keyring().to_string_lossy().into_owned();
         let client = render_client_conf(self.spec(), mons, &keyring);
         self.host
-            .write_client(&client, &self.spec().keys.client)
+            .write_client(&client, &self.spec().keys)
             .map_err(|e| e.to_string())?;
         Ok(())
     }
@@ -515,7 +519,7 @@ impl Run<'_> {
             backend: PoolBackend::Rbd {
                 pool: pool.to_string(),
                 namespace: None,
-                user: Some(CLIENT_ID.to_string()),
+                user: Some(client_id(self.spec().keys.client_gen)),
                 conf: Some(crate::ceph::stored_conf(
                     &self.ctx.cluster,
                     &self.host.client_conf(),
@@ -565,13 +569,18 @@ impl Run<'_> {
             .map_err(|e| e.to_string())?;
 
         self.stage("registering-pool").await;
+        // 그사이 클라이언트 키를 바꿨으면(계획 131-3) 새 이름으로 등록한다.
+        let user = client_id(self.current_client_gen());
+        if let PoolBackend::Rbd { user: u, .. } = &mut spec.backend {
+            *u = Some(user.clone());
+        }
         let resource = Resource::new(name, spec);
         match self.ctx.cluster.create(&resource).await {
             Ok(_) => Ok(()),
             // 그사이 같은 이름의 풀을 만들었다. Ceph 풀은 남긴다.
             Err(ClusterError::Rejected(Rejection::NameTaken { .. })) => Err(format!(
                 "storage pool {name:?} already exists; the Ceph pool {pool} was created — register \
-                 it with: pool create NAME --rbd {pool} --rbd-user {CLIENT_ID} --rbd-conf {}",
+                 it with: pool create NAME --rbd {pool} --rbd-user {user} --rbd-conf {}",
                 self.host.client_conf().display()
             )),
             Err(e) => Err(e.to_string()),

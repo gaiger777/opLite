@@ -39,6 +39,7 @@ fn keys() -> CephKeys {
         admin: "AQadmin".into(),
         bootstrap_osd: "AQosd".into(),
         client: "AQclient".into(),
+        ..Default::default()
     }
 }
 
@@ -317,7 +318,7 @@ async fn init_bootstraps_a_monitor_and_a_manager() {
         format!(
             "{CONF_MARK}\n[global]\nfsid = {FSID}\nmon_host = {addrv}\n\
              auth_cluster_required = cephx\nauth_service_required = cephx\nauth_client_required = cephx\n\
-             [client.orbivisor]\nkeyring = {}\n",
+             [client]\nkeyring = {}\n",
             keyring.display()
         )
     );
@@ -1185,4 +1186,142 @@ async fn rolling_restart_goes_daemon_by_daemon() {
         .await;
     assert_eq!(state(&task), "succeeded", "{task}");
     assert_eq!(h.count("ceph --connect-timeout 10 osd unset-group"), before);
+}
+
+/// 계획 131-3 키 교체: 새 세대 키를 Raft에 적고 `ceph auth import`(키는 0600 임시 파일 — 명령 줄에 없음)로 넣은 뒤 에이전트가
+/// 키링에 쓰고 세대를 알리면 지금 키로 바꾸고 관리 RBD 풀의 사용자를 새 이름으로 한다. 옛 키 지우기는 옛 이름으로 붙은 mon
+/// 세션이 있으면 실패하고, 없으면 `ceph auth del` 뒤 Raft에서 뺀다.
+#[tokio::test]
+async fn rotating_the_client_key_switches_pools_and_revoke_waits_for_sessions() {
+    let c = Ceph::start().await;
+    let h = &c.host;
+    h.fake.reply(
+        "ceph --connect-timeout 10 osd pool ls --format json",
+        CmdOutput::ok(r#"[".mgr"]"#),
+    );
+    h.fake.reply(
+        "ceph --connect-timeout 10 osd tree",
+        CmdOutput::ok(OSD_TREE),
+    );
+    h.fake.reply(
+        "ceph --connect-timeout 10 osd pool ls detail",
+        CmdOutput::ok(r#"[{"pool_name":".mgr","size":3},{"pool_name":"vmpool","size":2}]"#),
+    );
+    h.fake.reply(
+        "ceph --connect-timeout 10 pg ls-by-pool vmpool",
+        CmdOutput::ok(r#"{"pg_ready":true,"pg_stats":[{"pgid":"2.0","state":"active+clean"}]}"#),
+    );
+    let id = c.create(c.ready()).await;
+    let task = c
+        .run(
+            TaskOp::CephPoolCreate {
+                name: "vmpool".into(),
+                pool: "vmpool".into(),
+                size: 2,
+                policy: None,
+            },
+            id,
+        )
+        .await;
+    assert_eq!(state(&task), "succeeded", "{task}");
+    let agent = CephAgent::spawn(c.env.cluster.clone(), c.env.node, h.host.clone());
+    let keyring = h.path("etc/orbivisor/ceph/ceph.client.orbivisor.keyring");
+    wait_file(&keyring, "[client.orbivisor]").await;
+
+    let task = c.run(TaskOp::CephKeyRotate { generation: 1 }, id).await;
+    assert_eq!(state(&task), "succeeded", "{task}");
+    let ceph = c
+        .env
+        .cluster
+        .get_by_name::<CephSpec>(CEPH_NAME)
+        .unwrap()
+        .unwrap();
+    let keys = &ceph.spec.keys;
+    assert_eq!(keys.client_gen, 1);
+    assert!(keys.client_next.is_none());
+    assert_eq!(keys.client_old.len(), 1);
+    assert_eq!(keys.client_old[0].generation, 0);
+    assert_eq!(keys.client_old[0].key, "AQclient");
+    assert_ne!(keys.client, "AQclient");
+    let imports: Vec<String> = h
+        .fake
+        .calls()
+        .into_iter()
+        .filter(|l| l.contains("auth import"))
+        .collect();
+    assert_eq!(imports.len(), 1, "{imports:?}");
+    let tmp = h.path("var/lib/ceph/tmp/opl-client-key.keyring");
+    assert!(
+        imports[0].ends_with(&format!("auth import -i {}", tmp.display())),
+        "{imports:?}"
+    );
+    assert!(!imports[0].contains(&keys.client));
+    assert!(!tmp.exists());
+    let node = c.env.cluster.get::<NodeSpec>(c.env.node).unwrap().unwrap();
+    assert_eq!(node.status.ceph_key_gen, Some(1));
+    let text = wait_file(&keyring, "[client.orbivisor-1]").await;
+    assert!(
+        text.contains("[client.orbivisor]\n\tkey = AQclient\n"),
+        "{text}"
+    );
+    let pool = c
+        .env
+        .cluster
+        .get_by_name::<StoragePoolSpec>("vmpool")
+        .unwrap()
+        .unwrap();
+    let PoolBackend::Rbd { user, .. } = &pool.spec.backend else {
+        panic!("{:?}", pool.spec.backend);
+    };
+    assert_eq!(user.as_deref(), Some("orbivisor-1"));
+    // 다시 해도 같다(이미 그 세대).
+    let task = c.run(TaskOp::CephKeyRotate { generation: 1 }, id).await;
+    assert_eq!(state(&task), "succeeded", "{task}");
+    assert_eq!(h.count("ceph --connect-timeout 10 auth import"), 1);
+
+    // 옛 이름으로 붙은 세션이 있으면 지우지 않는다.
+    h.fake.reply(
+        "ceph --connect-timeout 10 tell mon.node0 sessions",
+        CmdOutput::ok(
+            r#"[{"entity_name":"client.orbivisor","addrs":{"addrvec":[{"addr":"10.0.0.5:0"}]}}]"#,
+        ),
+    );
+    let task = c.run(TaskOp::CephKeyRevoke { force: false }, id).await;
+    assert_eq!(state(&task), "failed", "{task}");
+    assert!(
+        error(&task).contains("client.orbivisor (10.0.0.5:0)"),
+        "{task}"
+    );
+    assert_eq!(h.count("ceph --connect-timeout 10 auth del"), 0);
+    // 세션이 없으면 지운다.
+    h.fake.reply(
+        "ceph --connect-timeout 10 tell mon.node0 sessions",
+        CmdOutput::ok("[]"),
+    );
+    let task = c.run(TaskOp::CephKeyRevoke { force: false }, id).await;
+    assert_eq!(state(&task), "succeeded", "{task}");
+    assert_eq!(
+        h.count("ceph --connect-timeout 10 auth del client.orbivisor"),
+        1
+    );
+    let ceph = c
+        .env
+        .cluster
+        .get_by_name::<CephSpec>(CEPH_NAME)
+        .unwrap()
+        .unwrap();
+    assert!(ceph.spec.keys.client_old.is_empty());
+    // 에이전트가 옛 키를 키링에서 뺀다.
+    let deadline = Instant::now() + WAIT;
+    while std::fs::read_to_string(&keyring)
+        .unwrap()
+        .contains("AQclient")
+    {
+        assert!(
+            Instant::now() < deadline,
+            "the old key stays in the keyring"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    agent.shutdown().await;
 }

@@ -608,6 +608,7 @@ export const CEPH: CephView = {
   init_node: "n1",
   managed_conf: "/etc/orbivisor/ceph/ceph.conf",
   tasks: [],
+  client: { id: "orbivisor", generation: 0, rotating: false, old: [] },
 };
 
 /** Ceph 상태: HEALTH_WARN(검사 둘, 하나는 muted), OSD 넷(하나 down, 하나 out), 풀 둘 */

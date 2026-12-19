@@ -619,7 +619,9 @@
       "ceph-rolling-restart": "Ceph rolling restart",
       "ceph-node-restart": "Restart Ceph on {{node}}",
       "ceph-pool-change": "Change the policy of Ceph pool {{pool}}",
-      "ceph-crush-sync": "Match Ceph CRUSH to the node labels"
+      "ceph-crush-sync": "Match Ceph CRUSH to the node labels",
+      "ceph-key-rotate": "Rotate the Ceph client key",
+      "ceph-key-revoke": "Revoke old Ceph client keys"
     },
     "progress": {
       "copyingDisks": "Copying disks {{percent}}% ({{done}}/{{total}} GiB)",
@@ -4308,6 +4310,18 @@
       "applyText": "Moves {{n}} host(s) to where their node labels room, row and rack put them. Pools that use that level as failure domain place their data again.",
       "problems": "Why the labels cannot build the tree",
       "node": "Node"
+    },
+    "key": {
+      "title": "Client key",
+      "rotating": "Switching to a new key",
+      "old": "Old keys not revoked: {{names}}",
+      "rotate": "Rotate key",
+      "rotateTitle": "Rotate the client key?",
+      "rotateText": "Creates a new name and key, writes it on every node, then switches the storage pools to the new name. Running VMs keep using the old key. Revoke the old key after those VMs restart or move.",
+      "revoke": "Revoke old keys",
+      "revokeTitle": "Revoke the old client keys?",
+      "revokeText": "Deletes {{names}} from Ceph. Fails without deleting if a VM is still connected with one of them.",
+      "force": "Revoke without checking connected VMs (those VMs may lose their disks)"
     }
   },
   "downloads": {

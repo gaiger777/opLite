@@ -18,8 +18,18 @@ pub type CephCluster = Resource<CephSpec, CephStatus>;
 
 /// `CephCluster` 리소스의 이름(클러스터에 하나뿐)
 pub const CEPH_NAME: &str = "ceph";
-/// 노드가 RBD 풀에 붙는 Ceph 사용자(`client.orbivisor`)의 id
+/// 노드가 RBD 풀에 붙는 Ceph 사용자(`client.orbivisor`)의 id(0세대 — 키를 바꾸면 [`client_id`])
 pub const CLIENT_ID: &str = "orbivisor";
+
+/// 세대 `generation`의 클라이언트 id(계획 131-3): 0은 `orbivisor`, N은 `orbivisor-N`. 한 Ceph 이름에는 키가 하나라 키를 바꿀
+/// 때마다 새 이름을 쓴다(켜진 QEMU는 옛 이름·키로 그대로 돈다).
+pub fn client_id(generation: u32) -> String {
+    if generation == 0 {
+        CLIENT_ID.to_string()
+    } else {
+        format!("{CLIENT_ID}-{generation}")
+    }
+}
 /// mon 수의 상한
 pub const MAX_MONS: usize = 5;
 /// OSD를 둘 수 있는 디스크의 최소 크기(5 GiB)
@@ -47,7 +57,7 @@ impl ResourceSpec for CephSpec {
 }
 
 /// Ceph 비밀 키(base64, `ceph-authtool --gen-print-key` 모양)
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 pub struct CephKeys {
     /// `mon.`
@@ -56,8 +66,43 @@ pub struct CephKeys {
     pub admin: String,
     /// `client.bootstrap-osd`
     pub bootstrap_osd: String,
-    /// `client.orbivisor`
+    /// 지금 클라이언트 키(`client.{client_id(client_gen)}`)
     pub client: String,
+    /// 지금 클라이언트 키의 세대(계획 131-3 — 0이면 `client.orbivisor`). 옛 노드는 이 칸을 풀지 못하므로 기능
+    /// `ceph-key-rotation`이 모든 노드에 있을 때만 바뀐다.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub client_gen: u32,
+    /// 바꾸는 중인 다음 세대(`client_gen + 1`)의 키: Ceph에 넣었고 노드 키링에도 쓰지만 아직 풀이 쓰지 않는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_next: Option<String>,
+    /// 바꾼 뒤 아직 지우지 않은 옛 키(켜진 VM이 쓸 수 있다)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub client_old: Vec<CephOldKey>,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
+impl CephKeys {
+    /// 노드 키링에 쓸 클라이언트 키들(세대, 키): 지금, 다음, 옛 키
+    pub fn client_keys(&self) -> Vec<(u32, &str)> {
+        let mut keys = vec![(self.client_gen, self.client.as_str())];
+        if let Some(next) = &self.client_next {
+            keys.push((self.client_gen + 1, next.as_str()));
+        }
+        keys.extend(
+            self.client_old
+                .iter()
+                .map(|o| (o.generation, o.key.as_str())),
+        );
+        keys
+    }
+
+    /// 키링에 든 가장 새 세대(교체 중이면 다음 세대)
+    pub fn newest_gen(&self) -> u32 {
+        self.client_gen + u32::from(self.client_next.is_some())
+    }
 }
 
 // 키가 로그에 나가지 않게 가린다.
@@ -68,7 +113,80 @@ impl fmt::Debug for CephKeys {
             .field("admin", &"***")
             .field("bootstrap_osd", &"***")
             .field("client", &"***")
+            .field("client_gen", &self.client_gen)
+            .field("client_next", &self.client_next.as_ref().map(|_| "***"))
+            .field("client_old", &self.client_old)
             .finish()
+    }
+}
+
+/// 바꾼 뒤 아직 지우지 않은 클라이언트 키(계획 131-3)
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CephOldKey {
+    /// 세대(`client.{client_id(generation)}`)
+    pub generation: u32,
+    pub key: String,
+    /// 바꾼 때(유닉스 초)
+    pub retired_at: u64,
+}
+
+impl fmt::Debug for CephOldKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CephOldKey")
+            .field("generation", &self.generation)
+            .field("key", &"***")
+            .field("retired_at", &self.retired_at)
+            .finish()
+    }
+}
+
+/// `POST /ceph/keys/revoke`(계획 131-3)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct CephKeyRevokeRequest {
+    /// 옛 이름으로 붙은 mon 세션을 확인하지 않고 지운다(그 이름으로 도는 VM은 다음 mon 다시 붙기에서 디스크를 잃는다).
+    #[serde(default)]
+    pub force: bool,
+}
+
+/// `GET /ceph`의 클라이언트 키(계획 131-3 — 키는 싣지 않는다)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct CephClientView {
+    /// 지금 id(`orbivisor`, `orbivisor-1` …)
+    pub id: String,
+    pub generation: u32,
+    /// 다음 키로 바꾸는 중이다.
+    pub rotating: bool,
+    /// 아직 지우지 않은 옛 id와 바꾼 때
+    pub old: Vec<CephOldClient>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct CephOldClient {
+    pub id: String,
+    /// 바꾼 때(유닉스 초)
+    pub retired_at: u64,
+}
+
+impl CephClientView {
+    pub fn new(keys: &CephKeys) -> Self {
+        Self {
+            id: client_id(keys.client_gen),
+            generation: keys.client_gen,
+            rotating: keys.client_next.is_some(),
+            old: keys
+                .client_old
+                .iter()
+                .map(|o| CephOldClient {
+                    id: client_id(o.generation),
+                    retired_at: o.retired_at,
+                })
+                .collect(),
+        }
     }
 }
 
@@ -479,6 +597,8 @@ pub struct CephView {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub noout: Vec<CephNoout>,
+    /// 노드가 RBD 풀에 붙는 클라이언트 이름(계획 131-3 — 키 없이)
+    pub client: CephClientView,
 }
 
 impl CephView {
@@ -498,6 +618,7 @@ impl CephView {
             managed_conf,
             tasks,
             noout: status.noout.clone(),
+            client: CephClientView::new(&spec.keys),
         }
     }
 }
@@ -954,6 +1075,7 @@ mod tests {
             admin: DOC_KEY.into(),
             bootstrap_osd: "AQBHCbtT6APDHhAAAAAAAAAAAAAAAAAAAAAAAA==".into(),
             client: "AQBHCbtT6APDHhAA//////////////////////8=".into(),
+            ..Default::default()
         }
     }
 
@@ -1002,6 +1124,45 @@ mod tests {
 
     fn ip(s: &str) -> IpAddr {
         s.parse().unwrap()
+    }
+
+    /// 계획 131-3: 세대마다 새 클라이언트 이름. 교체 칸은 비면 쓰지 않아 옛 자료와 같고, Debug와 보기에 키가 없다.
+    #[test]
+    fn client_generations_and_rotation_fields() {
+        assert_eq!(client_id(0), "orbivisor");
+        assert_eq!(client_id(3), "orbivisor-3");
+        let old = keys();
+        let json = serde_json::to_value(&old).unwrap();
+        assert_eq!(
+            json.as_object().unwrap().keys().collect::<Vec<_>>(),
+            ["admin", "bootstrap_osd", "client", "mon"]
+        );
+        assert_eq!(serde_json::from_value::<CephKeys>(json).unwrap(), old);
+        let rotating = CephKeys {
+            client_gen: 1,
+            client_next: Some("NEXTKEY".into()),
+            client_old: vec![CephOldKey {
+                generation: 0,
+                key: "OLDKEY".into(),
+                retired_at: 7,
+            }],
+            ..keys()
+        };
+        assert_eq!(rotating.newest_gen(), 2);
+        assert_eq!(
+            rotating.client_keys(),
+            [(1, old.client.as_str()), (2, "NEXTKEY"), (0, "OLDKEY")]
+        );
+        let debug = format!("{rotating:?}");
+        assert!(
+            !debug.contains("NEXTKEY") && !debug.contains("OLDKEY"),
+            "{debug}"
+        );
+        let view = serde_json::to_string(&CephClientView::new(&rotating)).unwrap();
+        assert_eq!(
+            view,
+            r#"{"id":"orbivisor-1","generation":1,"rotating":true,"old":[{"id":"orbivisor","retired_at":7}]}"#
+        );
     }
 
     /// 알려진 키를 풀어 그 값으로 다시 만들면 같다.

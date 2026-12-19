@@ -21,6 +21,7 @@ import {
   type NodeLoss,
 } from "@/ceph/ceph";
 import { DaemonActions, OsdActions } from "@/ceph/lifecycle";
+import { ClientKey } from "@/ceph/clientKey";
 import { CrushSection } from "@/ceph/crush";
 import { PoolActions } from "@/ceph/poolPolicy";
 import { ListPending } from "@/components/ListPending";
@@ -148,6 +149,10 @@ export function CephStatusView({ ceph }: { ceph: CephView }) {
         <Item label={t("ceph.clusterNetwork")}>{ceph.cluster_network ?? "—"}</Item>
         <Item label={t("ceph.managedConf")}>
           <span className="font-mono text-xs">{ceph.managed_conf}</span>
+        </Item>
+        {/* 노드가 RBD 풀에 붙는 이름(계획 131-3) */}
+        <Item label={t("ceph.key.title")}>
+          <ClientKey ceph={ceph} admin={admin && ready} />
         </Item>
         {/* 유지보수라 Orbivisor가 noout을 건 노드(계획 130-3) */}
         {(ceph.noout ?? []).length > 0 && (

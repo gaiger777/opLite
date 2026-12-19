@@ -11,11 +11,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use orbivisor_types::ceph::{CLIENT_ID, CephKeys, CephReport, DiskState, MIN_MAJOR, NodeDisk};
+use orbivisor_types::ceph::{
+    CLIENT_ID, CephKeys, CephReport, DiskState, MIN_MAJOR, NodeDisk, client_id,
+};
 use thiserror::Error;
 use uuid::Uuid;
 
-use super::conf::{is_managed, mon_addrv, render_keyring};
+use super::conf::{KeyringEntry, is_managed, mon_addrv, render_keyring};
 use super::disks::{DiskContext, LSBLK_COLUMNS, classify, parse_lsblk, parse_open_vgs, parse_pvs};
 use super::json::{
     CephVersion, ReportInput, parse_mgr_dump, parse_osd_tree, parse_pg_ls, parse_pool_ls,
@@ -70,8 +72,8 @@ const ADMIN_CAPS: &[(&str, &str)] = &[
 const MON_CAPS: &[(&str, &str)] = &[("mon", "allow *")];
 /// `client.bootstrap-osd`의 caps(ceph-volume이 OSD를 등록하는 데 쓴다)
 const BOOTSTRAP_OSD_CAPS: &[(&str, &str)] = &[("mon", "profile bootstrap-osd"), ("mgr", "allow r")];
-/// `client.orbivisor`의 caps(모든 RBD 풀)
-const CLIENT_CAPS: &[(&str, &str)] = &[
+/// `client.orbivisor`(와 다음 세대들)의 caps(모든 RBD 풀)
+pub(super) const CLIENT_CAPS: &[(&str, &str)] = &[
     ("mon", "profile rbd"),
     ("osd", "profile rbd"),
     ("mgr", "profile rbd"),
@@ -246,6 +248,8 @@ pub struct CephHost {
     pub(super) runner: Arc<dyn CommandRunner>,
     pub(super) paths: CephPaths,
     pub(super) options: CephOptions,
+    /// 클라이언트 설정으로 부를 때의 id(계획 131-3 — 지금 세대, [`write_client`](Self::write_client)가 맞춘다)
+    client_id: std::sync::Mutex<String>,
 }
 
 impl CephHost {
@@ -254,6 +258,7 @@ impl CephHost {
             runner,
             paths,
             options,
+            client_id: std::sync::Mutex::new(CLIENT_ID.to_string()),
         }
     }
 
@@ -483,13 +488,22 @@ impl CephHost {
         write_file(&path, text.as_bytes(), 0o644)
     }
 
-    /// 클라이언트 설정(`conf`는 [`render_client_conf`](super::render_client_conf)의 결과)과
-    /// `client.orbivisor` 키링(0600)을 쓴다. 둘 다 같으면 `false`다.
-    pub fn write_client(&self, conf: &str, key: &str) -> Result<bool, CephError> {
-        let entity = format!("client.{CLIENT_ID}");
-        let keyring = render_keyring(&[(entity.as_str(), key, &[])]);
+    /// 클라이언트 설정(`conf`는 [`render_client_conf`](super::render_client_conf)의 결과)과 클라이언트
+    /// 키링(0600 — 지금·다음·옛 세대의 키를 모두, 계획 131-3)을 쓴다. 둘 다 같으면 `false`다.
+    pub fn write_client(&self, conf: &str, keys: &CephKeys) -> Result<bool, CephError> {
+        let entries: Vec<(String, &str)> = keys
+            .client_keys()
+            .into_iter()
+            .map(|(generation, key)| (format!("client.{}", client_id(generation)), key))
+            .collect();
+        let entries: Vec<KeyringEntry<'_>> = entries
+            .iter()
+            .map(|(entity, key)| (entity.as_str(), *key, &[] as &[(&str, &str)]))
+            .collect();
+        let keyring = render_keyring(&entries);
         let a = write_file(&self.client_keyring(), keyring.as_bytes(), 0o600)?;
         let b = write_file(&self.client_conf(), conf.as_bytes(), 0o644)?;
+        *self.client_id.lock().unwrap_or_else(|e| e.into_inner()) = client_id(keys.client_gen);
         Ok(a || b)
     }
 
@@ -1129,8 +1143,14 @@ impl CephHost {
         timeout: Duration,
     ) -> Result<Vec<u8>, CephError> {
         let mut all = vec![];
+        let id;
         if let Some(conf) = conf {
-            all.extend(["--conf", conf, "--id", CLIENT_ID]);
+            id = self
+                .client_id
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone();
+            all.extend(["--conf", conf, "--id", id.as_str()]);
         }
         all.extend(["--connect-timeout", CONNECT_TIMEOUT]);
         all.extend(args);
@@ -1405,6 +1425,7 @@ mod tests {
             admin: "AQadmin".into(),
             bootstrap_osd: "AQosd".into(),
             client: "AQclient".into(),
+            ..Default::default()
         }
     }
 
@@ -1771,8 +1792,8 @@ mod tests {
         assert_eq!(mode(&env.path("etc/ceph/ceph.conf")), 0o644);
 
         let client = render_client_conf(&spec, &mons, &path_str(&env.host.client_keyring()));
-        assert!(env.host.write_client(&client, "AQclient").unwrap());
-        assert!(!env.host.write_client(&client, "AQclient").unwrap());
+        assert!(env.host.write_client(&client, &keys()).unwrap());
+        assert!(!env.host.write_client(&client, &keys()).unwrap());
         assert_eq!(
             env.host.client_conf(),
             env.path("etc/orbivisor/ceph/ceph.conf")
@@ -1783,7 +1804,25 @@ mod tests {
             "[client.orbivisor]\n\tkey = AQclient\n"
         );
         assert_eq!(mode(&env.host.client_keyring()), 0o600);
-        assert!(env.host.write_client(&client, "AQother").unwrap());
+        // 계획 131-3: 교체 중이면 다음·옛 세대의 키도 같은 키링에, `--id`는 지금 세대
+        let rotating = CephKeys {
+            client: "AQnew".into(),
+            client_gen: 1,
+            client_next: Some("AQnext".into()),
+            client_old: vec![orbivisor_types::ceph::CephOldKey {
+                generation: 0,
+                key: "AQclient".into(),
+                retired_at: 1,
+            }],
+            ..keys()
+        };
+        assert!(env.host.write_client(&client, &rotating).unwrap());
+        assert_eq!(
+            std::fs::read_to_string(env.host.client_keyring()).unwrap(),
+            "[client.orbivisor-1]\n\tkey = AQnew\n[client.orbivisor-2]\n\tkey = AQnext\n\
+             [client.orbivisor]\n\tkey = AQclient\n"
+        );
+        assert_eq!(*env.host.client_id.lock().unwrap(), "orbivisor-1");
 
         assert!(env.host.write_admin_keyring("AQadmin").unwrap());
         assert_eq!(

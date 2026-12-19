@@ -619,7 +619,9 @@
       "ceph-rolling-restart": "Ceph 차례로 재시작",
       "ceph-node-restart": "{{node}}의 Ceph 재시작",
       "ceph-pool-change": "Ceph 풀 {{pool}} 정책 바꾸기",
-      "ceph-crush-sync": "Ceph CRUSH를 노드 레이블대로 맞추기"
+      "ceph-crush-sync": "Ceph CRUSH를 노드 레이블대로 맞추기",
+      "ceph-key-rotate": "Ceph 클라이언트 키 바꾸기",
+      "ceph-key-revoke": "Ceph 옛 클라이언트 키 지우기"
     },
     "progress": {
       "copyingDisks": "디스크 복사 {{percent}}% ({{done}}/{{total}} GiB)",
@@ -4308,6 +4310,18 @@
       "applyText": "호스트 {{n}}개를 노드 레이블 room·row·rack이 가리키는 자리로 옮깁니다. 그 층을 장애 영역으로 쓰는 풀의 데이터가 다시 놓입니다.",
       "problems": "레이블대로 지을 수 없는 까닭",
       "node": "노드"
+    },
+    "key": {
+      "title": "클라이언트 키",
+      "rotating": "새 키로 바꾸는 중",
+      "old": "지우지 않은 옛 키: {{names}}",
+      "rotate": "키 바꾸기",
+      "rotateTitle": "클라이언트 키를 바꿀까요?",
+      "rotateText": "새 이름과 키를 만들어 모든 노드에 쓴 뒤 스토리지 풀을 새 이름으로 바꿉니다. 켜져 있는 VM은 옛 키로 그대로 돕니다. 옛 키는 그 VM을 다시 켜거나 옮긴 뒤 지우세요.",
+      "revoke": "옛 키 지우기",
+      "revokeTitle": "옛 클라이언트 키를 지울까요?",
+      "revokeText": "{{names}}를 Ceph에서 지웁니다. 이 이름으로 붙은 VM이 있으면 지우지 않고 실패합니다.",
+      "force": "붙은 VM을 확인하지 않고 지우기(그 VM은 디스크를 잃을 수 있습니다)"
     }
   },
   "downloads": {

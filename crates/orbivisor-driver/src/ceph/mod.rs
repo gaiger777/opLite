@@ -7,6 +7,7 @@ pub mod disks;
 pub mod host;
 pub mod install;
 pub mod json;
+pub mod keys;
 pub mod lifecycle;
 pub mod maintenance;
 pub mod policy;

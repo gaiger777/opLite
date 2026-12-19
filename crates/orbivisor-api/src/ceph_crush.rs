@@ -298,7 +298,8 @@ mod tests {
             ],
             ..Default::default()
         };
-        let cases: [(&[(&str, &str)], &[(&str, &str)], &str); 4] = [
+        type Labels<'a> = &'a [(&'a str, &'a str)];
+        let cases: [(Labels, Labels, &str); 4] = [
             (&[("rack", "a b")], &[], "label rack=\"a b\" is not a valid"),
             (&[("rack", "node3")], &[], "has the name of a Ceph host"),
             (&[("rack", "x")], &[("row", "x")], "used both as a"),

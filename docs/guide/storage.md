@@ -644,7 +644,30 @@ Orbivisor 풀 링크, admin의 동작 단추 — 모니터·매니저·OSD·풀�
     층 버킷 수다(그 층 아래에 있지 않은 호스트의 OSD는 세지 않는다). 섞인 판에서는 409 `cluster_upgrading`.
   - 웹: Ceph 화면 "랙 배치" 칸(호스트마다 지금 → 레이블, 까닭, "레이블대로 맞추기"), 풀 만들기·정책 바꾸기의 장애 영역에 랙·줄·방.
   - OSD를 더할 때 Ceph(`osd_crush_update_on_start`)는 새 호스트를 `root=default`에 둔다. 상태가 어긋남은 "랙 배치"에 보이고 맞추기로 옮긴다.
-- **넣지 않은 것.** CephFS·RGW, RBD 미러링 DR, 바깥 Ceph 넘겨받기, 키 교체, 빈 CRUSH 버킷 지우기, 이레이저 코딩 풀의 k+m·자리 바꾸기, Orbivisor 풀을 지울 때
+- **클라이언트 키 교체(계획 131-3).** 노드가 RBD 풀에 붙는 Orbivisor 클라이언트 키를 바꾼다. 한 Ceph 이름에는 키가 하나뿐이고 켜져 있는 QEMU는
+  켤 때 읽은 키를 메모리에 두므로, 세대마다 새 이름을 쓴다: `client.orbivisor`(처음) → `client.orbivisor-1` → … (같은 caps `profile rbd`).
+  노드가 알리는 기능 `ceph-key-rotation`이 모든 노드에 있어야 한다.
+
+  ```bash
+  orbivisorctl ceph key rotate          # 새 이름·키로 바꾼다(확인)
+  orbivisorctl ceph key                 # client: client.orbivisor-1, old: client.orbivisor (not revoked)
+  orbivisorctl ceph key revoke          # 옛 이름으로 붙은 세션이 없으면 옛 키를 지운다
+  ```
+
+  - `POST /api/v1/ceph/keys/rotate`(admin) → mon 노드의 Task `ceph-key-rotate`: ① 새 키를 만들어 Raft에 적고 Ceph에 넣는다(`ceph auth import -i`
+    0600 임시 파일 — 명령 줄에 키가 없다) ② 모든 노드의 에이전트가 키링(`/etc/orbivisor/ceph/ceph.client.orbivisor.keyring` — 지금·새·옛 키가
+    모두 들어 있고 conf는 `[client]` 칸 하나)에 새 키를 쓰고 노드 상태 `ceph_key_gen`으로 알릴 때까지 기다린다(온라인 비위트니스 노드, 10분 —
+    넘으면 그 노드를 알리고 실패, 다시 부르면 같은 키로 이어서 한다) ③ 지금 키를 새 키로 바꾸고 옛 키를 "옛 키"로 남기며, 관리 conf를 쓰는 RBD
+    풀의 사용자(옛 이름)를 새 이름으로 바꾼다. 이 뒤로 켜는 VM·라이브 마이그레이션의 받는 쪽·볼륨 명령은 새 이름을 쓴다. 이미 켜진 VM은 옛 이름으로
+    그대로 돈다.
+  - `POST /api/v1/ceph/keys/revoke {force}`(admin) → Task `ceph-key-revoke`: mon마다 `ceph tell mon.NAME sessions`로 옛 이름으로 붙은 클라이언트가
+    있는지 보고, 있으면 그 주소를 담아 실패한다(그 VM을 다시 켜거나 다른 노드로 옮긴 뒤 다시). 없으면 `ceph auth del`로 지우고 노드 키링에서도
+    뺀다. `force`는 세션 확인을 넘긴다(감사 기록에 남음 — 옛 이름으로 도는 VM은 다음 mon 다시 붙기에서 디스크를 잃는다). 옛 키가 없으면 **409**
+    `ceph_no_old_key`, 키 Task가 돌고 있으면 **409** `ceph_busy`.
+  - 옛 키는 지우기 전까지 유효하다(노드 키링에도 있다) — 키가 샜다면 VM을 옮기거나 다시 켠 뒤 바로 지운다. `GET /ceph`는 키 없이 지금 이름·세대와
+    옛 이름·바꾼 시각만 보인다. 웹: Ceph 화면 "클라이언트 키" 줄(키 바꾸기, 옛 키 지우기).
+  - admin·mon·bootstrap-osd 키는 바꾸지 않는다.
+- **넣지 않은 것.** CephFS·RGW, RBD 미러링 DR, 바깥 Ceph 넘겨받기, admin·mon 키 교체, 빈 CRUSH 버킷 지우기, 이레이저 코딩 풀의 k+m·자리 바꾸기, Orbivisor 풀을 지울 때
   Ceph 풀 지우기, Ceph 클러스터 지우기. 지금은 `ceph` 명령으로 손으로 한다(mon 노드의 `/etc/ceph`에 admin 키링이 있다).
 
 ## Ceph RBD 풀

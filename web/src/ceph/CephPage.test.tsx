@@ -710,3 +710,45 @@ it("shows where the node labels put the Ceph hosts and matches them after a conf
   await user.click(within(dialog).getByRole("button", { name: "Match the labels" }));
   await waitFor(() => expect(sent).toEqual(["crush"]));
 });
+
+it("shows the client key name and rotates or revokes it after a confirm", async () => {
+  mockLists({ node: [NODE] });
+  ceph(
+    {
+      ...CEPH,
+      client: {
+        id: "orbivisor-1",
+        generation: 1,
+        rotating: false,
+        old: [{ id: "orbivisor", retired_at: 5 }],
+      },
+    },
+    CEPH_STATUS,
+  );
+  const sent: unknown[] = [];
+  server.use(
+    http.post(apiUrl("/ceph/keys/rotate"), () => {
+      sent.push("rotate");
+      return HttpResponse.json(task("t-rot", "ceph-key-rotate", "c1"), { status: 202 });
+    }),
+    http.post(apiUrl("/ceph/keys/revoke"), async ({ request }) => {
+      sent.push(await request.json());
+      return HttpResponse.json(task("t-rev", "ceph-key-revoke", "c1"), { status: 202 });
+    }),
+  );
+  renderPage(<CephPage />);
+  const user = userEvent.setup();
+  expect(await screen.findByText("client.orbivisor-1")).toBeInTheDocument();
+  expect(screen.getByText("Old keys not revoked: client.orbivisor")).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Rotate key" }));
+  let dialog = await screen.findByRole("alertdialog", { name: "Rotate the client key?" });
+  await user.click(within(dialog).getByRole("button", { name: "Rotate key" }));
+  await waitFor(() => expect(sent).toEqual(["rotate"]));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+  await user.click(screen.getByRole("button", { name: "Revoke old keys" }));
+  dialog = await screen.findByRole("alertdialog", { name: "Revoke the old client keys?" });
+  expect(dialog).toHaveTextContent("Deletes client.orbivisor from Ceph");
+  await user.click(within(dialog).getByRole("checkbox"));
+  await user.click(within(dialog).getByRole("button", { name: "Revoke old keys" }));
+  await waitFor(() => expect(sent).toEqual(["rotate", { force: true }]));
+});
