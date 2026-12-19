@@ -134,13 +134,22 @@ async fn pid(c: &Client, name: &str) -> u64 {
     vm(c, name).await["status"]["pid"].as_u64().unwrap()
 }
 
-/// 노드가 토폴로지를 알릴 때까지 기다리고 돌려준다.
+/// 노드가 토폴로지를 알릴 때까지 기다리고 돌려준다. 노드 상태는 검사 회차가 끝날 때 쓰이고, 바쁜 CI에서는 한 회차가
+/// 공용 대기(30초)보다 길 수 있어 90초까지 기다린다.
 async fn topology(c: &Client, node: &str, ok: impl Fn(&Value) -> bool) -> Value {
-    eventually("node topology", || async {
+    let start = std::time::Instant::now();
+    loop {
         let n = c.get(&format!("/nodes/{node}")).await.unwrap();
-        n["status"]["topology"].is_object() && ok(&n["status"]["topology"])
-    })
-    .await;
+        if n["status"]["topology"].is_object() && ok(&n["status"]["topology"]) {
+            break;
+        }
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(90),
+            "timed out waiting for node topology: {}",
+            n["status"]["topology"]
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    }
     c.get(&format!("/nodes/{node}")).await.unwrap()["status"]["topology"].clone()
 }
 
