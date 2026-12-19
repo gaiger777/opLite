@@ -110,7 +110,8 @@ pub async fn rotate_token(
         .spec
         .expires_at
         .map_or(FALLBACK_DAYS * 86_400, |at| at.saturating_sub(issued))
-        .clamp(3600, u64::from(policy.max_days) * 86_400);
+        // 교체가 수명을 늘리지 않는다: 짧게 만든 토큰은 짧게 남는다(바닥 1분은 0초 토큰만 막는다).
+        .clamp(60, u64::from(policy.max_days) * 86_400);
     let expires_at = ends.map_or(now + lifetime, |end| (now + lifetime).min(end));
     let mut token: ApiToken = Resource::new(
         rotation_name(&old.name, &chrono_stamp(now)),

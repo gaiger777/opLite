@@ -196,6 +196,32 @@ async fn the_policy_shapes_new_tokens() {
     assert_eq!(status, StatusCode::CONFLICT);
 }
 
+/// 교체는 수명을 늘리지 않는다 — 2분짜리 토큰을 바꾸면 새 토큰도 2분이다(전에는 1시간으로 늘었다).
+#[tokio::test]
+async fn rotation_does_not_lengthen_a_short_token() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    let scope = json!({ "privileges": ["vm.power"], "targets": [{ "type": "root" }] });
+    let (status, body) = admin
+        .post(
+            "/tokens",
+            json!({ "name": "short", "rotatable": true, "bound_cluster": CLUSTER_A,
+                     "expires_at": now() + 120, "scope": scope }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let old = client(&env, body["secret"].as_str().unwrap());
+    let (status, body) = old
+        .post(
+            "/auth/tokens/self/rotate",
+            json!({ "cluster_id": CLUSTER_A }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let at = body["token"]["expires_at"].as_u64().unwrap();
+    assert!(at <= now() + 125, "새 토큰이 원래 수명보다 길다: {at}");
+}
+
 /// 교체 가능 토큰을 만들고 교체한다: 새 토큰은 같은 범위·같은 계열·잘린 기한·새 이름이고, 옛 토큰은 유예 동안 쓰인다.
 /// 보통 토큰·세션·다른 클러스터·계열 끝은 거절한다.
 #[tokio::test]
