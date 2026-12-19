@@ -3809,7 +3809,7 @@ async fn ceph_status_and_disks_are_read_from_the_other_node() {
     assert_eq!(status, StatusCode::OK, "{report}");
     assert_eq!(report["health"]["status"], "HEALTH_OK");
     assert_eq!(report["via"], b.id.to_string());
-    assert_eq!(b.ceph.calls().len(), 9);
+    assert_eq!(b.ceph.calls().len(), 10);
     assert!(a.ceph.calls().is_empty(), "{:?}", a.ceph.calls());
 
     let (status, disks) = admin.get(&format!("/nodes/{}/disks", b.name)).await;

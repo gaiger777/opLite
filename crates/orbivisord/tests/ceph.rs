@@ -564,16 +564,8 @@ async fn orbivisord_sets_up_ceph_and_runs_a_vm_on_its_pool() {
     d.ctl(&["volume", "delete", "ecroot"]).await.unwrap();
     d.ctl(&["pool", "delete", "ecpool"]).await.unwrap();
 
-    // 계획 131-1: 이미 있는 풀 vmpool(size 1, host)을 size 2·장애 영역 osd로 바꾼다(OSD 셋이 한 노드). size 2의 기본
-    // min_size 1은 확인이 있어야 하고, 규칙 opl-rep-any-osd가 걸린다.
-    let (status, body) = refused(
-        &c,
-        "/ceph/pools/vmpool/policy",
-        json!({ "size": 2, "placement": { "failure_domain": "osd" } }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::CONFLICT, "{body}");
-    assert_eq!(body["code"], "ceph_min_size_one", "{body}");
+    // 계획 131-1: 이미 있는 풀 vmpool(size 1, host)을 size 2·장애 영역 osd로 바꾼다(OSD 셋이 한 노드). 원래 min_size 1이라
+    // 확인 없이도 받지만(새로 1이 되는 것이 아님 — 거절은 API 시험이 본다) CLI 쓰임새대로 확인을 넘기고, 규칙 opl-rep-any-osd가 걸린다.
     let out = d
         .ctl(&[
             "ceph",

@@ -26,6 +26,7 @@ const ALLOWED: Record<string, number> = {
   "/src/declarative/ApplySetPage.tsx": 2, // YAML 묶음 상세: 비교·대상
   "/src/vmware/MigrationPage.tsx": 1, // VMware 이전 하나의 VM(고르기는 화면이 가짐 — 실패한 것은 고른 채 남김)
   "/src/ceph/CephStatusView.tsx": 3, // Ceph 상태: MON·OSD·풀
+  "/src/ceph/crush.tsx": 1, // Ceph 상태: 노드별 랙·줄·방 배치(계획 131)
   "/src/sdn/SdnStatusView.tsx": 2, // SDN 상태: 중앙·섀시
   "/src/sdn/LockdownCard.tsx": 1, // SDN 잠금 카드
   "/src/assistant/AiSettingsPage.tsx": 1, // 설정 › AI 도우미 사용량
