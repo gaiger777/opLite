@@ -385,7 +385,10 @@
         "bond-down": "Node {{key}}: all bonded ports went down",
         "bond-recovered": "Node {{key}}: bonding recovered",
         "gpu-bind": "Node {{key}}: a GPU was bound to vfio-pci for its pool",
-        "mig-layout": "Node {{key}}: the MIG layout of a GPU was changed"
+        "mig-layout": "Node {{key}}: the MIG layout of a GPU was changed",
+        "logs": {
+          "read": "Read the logs of node {{key}}"
+        }
       },
       "audit": {
         "chain-started": "Audit log hash chain started",

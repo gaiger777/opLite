@@ -264,7 +264,11 @@
     "weak_password": "The password does not meet the password rules.",
     "password_reused": "This password was used recently.",
     "password_change_required": "Change your password first.",
-    "notice_not_acknowledged": "Agree to the login notice first."
+    "notice_not_acknowledged": "Agree to the login notice first.",
+    "node_too_old": "This node runs an older version that cannot show its logs. Upgrade it first.",
+    "logs_unavailable": "Logs cannot be read on this node (no journald).",
+    "logs_failed": "The node could not read its logs: {{message}}",
+    "rate_limited": "Too many requests. Try again in a moment."
   },
   "nav": {
     "vms": "Virtual machines",
@@ -2940,6 +2944,7 @@
       "cpu": "CPU",
       "numa": "NUMA",
       "network": "Network",
+      "logs": "Logs",
       "vms": "VMs",
       "history": "History"
     },

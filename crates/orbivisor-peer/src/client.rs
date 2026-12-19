@@ -1246,6 +1246,45 @@ impl Peers {
         }
     }
 
+    /// 노드 `node`(첫 링크 `addr`)의 로그를 읽는다(계획 138-1). 그 노드가 이 RPC를 모르거나 journald가 없으면 Unavailable,
+    /// 묻지 못하면 Unreachable이다.
+    pub async fn read_logs(
+        &self,
+        node: NodeId,
+        addr: &str,
+        query: orbivisor_types::logs::NodeLogQuery,
+        timeout: Duration,
+    ) -> Result<orbivisor_types::logs::NodeLogs, orbivisor_types::logs::LogsError> {
+        self.send_bulk(addr, |mut client| {
+            let mut req = Request::new(query.clone());
+            req.set_timeout(timeout);
+            addressed(&mut req, Some(node));
+            async move { within(timeout, client.read_logs(req)).await }
+        })
+        .await
+        .map(tonic::Response::into_inner)
+        .map_err(crate::logs::from_status)
+    }
+
+    /// 노드 `node`(첫 링크 `addr`)의 로그 출처 목록(계획 138-1). 오류는 [`Self::read_logs`]와 같다.
+    pub async fn log_sources(
+        &self,
+        node: NodeId,
+        addr: &str,
+        timeout: Duration,
+    ) -> Result<Vec<orbivisor_types::logs::NodeLogSourceInfo>, orbivisor_types::logs::LogsError>
+    {
+        self.send_bulk(addr, |mut client| {
+            let mut req = Request::new(crate::logs::LogSourcesRequest {});
+            req.set_timeout(timeout);
+            addressed(&mut req, Some(node));
+            async move { within(timeout, client.log_sources(req)).await }
+        })
+        .await
+        .map(|r| r.into_inner().sources)
+        .map_err(crate::logs::from_status)
+    }
+
     /// 노드 `node`(첫 링크 `addr`)에게서 KEK `kek_id`를 받는다(계획 103). 그 노드가 이 RPC를 모르거나(옛 노드·위트니스) 그
     /// KEK가 없으면 None이다.
     pub async fn kek_fetch(

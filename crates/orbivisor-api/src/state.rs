@@ -71,6 +71,10 @@ pub struct AppState {
     /// 이 노드 하드웨어의 지금 값(opld 하드웨어 수집기의 캐시, 계획 82 `ReadHardware`와 같은 것). 없으면(macOS·위트니스)
     /// 노드 하드웨어 응답이 `live_missing: unsupported`다.
     pub hardware: Option<Arc<dyn orbivisor_peer::HardwareSource>>,
+    /// 이 노드의 journald 읽기(계획 138-1 `ReadLogs`와 같은 것). 없으면(macOS) 노드 로그가 409 `logs_unavailable`이다.
+    pub node_logs: Option<Arc<dyn orbivisor_peer::NodeLogsSource>>,
+    /// 로그 읽기의 사용자별 속도 제한(계획 138 — 노드·VM 로그가 함께)
+    pub(crate) log_reads: crate::log_reads::LogReadLimiter,
     /// 기록된 흐름을 읽는 출처(흐름 제안 셈 — 계획 89-6). opld가 [`crate::RecordedFlows`](노드 `flows.redb`·`ReadFlows`, 계획 89-5)를 넣는다. 없으면 제안
     /// 셈 Task가 실패한다(`flow_source_missing`).
     pub flow_source: Option<Arc<dyn crate::flow_suggestions::SuggestSource>>,
@@ -211,6 +215,8 @@ impl AppState {
             guest: None,
             topology: None,
             hardware: None,
+            node_logs: None,
+            log_reads: Default::default(),
             flow_source: None,
             oidc: OidcCache::default(),
             receiving_files: Default::default(),
