@@ -26697,6 +26697,12 @@ export interface components {
             name: string;
             /** @description 라이브로 옮길 수 없는 까닭(GPU·기밀·로컬 ISO·HVF), 또는 옮길 곳이 없는 까닭 */
             reason?: string;
+            /** @description `reason`의 갈래(화면이 제 말로 옮긴다): `hvf`·`gpu`·`confidential`·`local_cdrom`. 옮길 곳이 없는 까닭이면 없다. */
+            reason_code?: string;
+            /** @description `reason_code`의 값(`local_cdrom`의 `iso`·`pool`). 없으면 비었다. */
+            reason_params?: {
+                [key: string]: string;
+            };
             /** Format: uuid */
             to?: string;
             to_name?: string;

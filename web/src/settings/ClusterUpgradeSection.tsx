@@ -382,7 +382,14 @@ export function PlanView({
                         {v.memory_mib} MiB
                         {v.eta_secs !== undefined ? ` · ${formatDuration(v.eta_secs)}` : ""}
                       </td>
-                      <td className="px-3 py-1.5 text-muted-foreground">{v.reason ?? ""}</td>
+                      <td className="px-3 py-1.5 text-muted-foreground">
+                        {v.reason_code
+                          ? t(`settingsUi.upgrade.vmReason.${v.reason_code}`, {
+                              ...v.reason_params,
+                              defaultValue: v.reason ?? "",
+                            })
+                          : (v.reason ?? "")}
+                      </td>
                     </tr>
                   ))}
                 </tbody>

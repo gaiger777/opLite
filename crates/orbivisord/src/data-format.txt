@@ -437,3 +437,5 @@
 1 d2322df9f4bc0be3298bb5cfa91972a173dcc5eeef7afbbdbae3f9eb6dde5d55
 # 한국어 점검 글(UpgradeCheck·VmCheckProblem.params — 비면 쓰지 않고 두 타입 모두 모르는 칸을 버리고 읽음)과 계획 131·홈 접속 이후를 합침 → 같은 번호
 1 c68d0ec55bfc8a0c07d9319f2aacd6b1321ae0054d2890b553e74016501daae5
+# 업그레이드 계획 PlanVm.reason_code·reason_params(비면 쓰지 않음, 옛 판은 모르는 칸을 버림) — 같은 번호
+1 95d139905ed4256769bd5f957efac8672370fd068e06e3bd1d08438f8240ab36

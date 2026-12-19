@@ -73,19 +73,26 @@ pub(crate) fn kernel_update(node: &Node) -> bool {
     })
 }
 
+/// 라이브로 옮길 수 없는 까닭: 영어 한 줄·갈래(`hvf`·`gpu`·`confidential`·`local_cdrom`)·값
+type Unmovable = (String, &'static str, BTreeMap<String, String>);
+
 /// VM이 고를 수 있는 처리와 기본, 라이브로 옮길 수 없는 까닭
 fn classify(
     vm: &Vm,
     node: &Node,
     inv: &Inventory,
     gpu_default: Option<orbivisor_types::gpu::GpuMovePolicy>,
-) -> (Vec<VmAction>, VmAction, Option<String>) {
+) -> (Vec<VmAction>, VmAction, Option<Unmovable>) {
     use orbivisor_types::gpu::GpuMovePolicy;
     if node.status.hypervisor == HVF {
         return (
             vec![VmAction::Stay, VmAction::Skip],
             VmAction::Stay,
-            Some("hvf node (VMs cannot migrate)".into()),
+            Some((
+                "hvf node (VMs cannot migrate)".into(),
+                "hvf",
+                BTreeMap::new(),
+            )),
         );
     }
     if let Some(why) = crate::scheduler::cold_only(vm) {
@@ -93,17 +100,26 @@ fn classify(
             GpuMovePolicy::Restart => VmAction::Cold,
             _ => VmAction::Stay,
         };
+        let code = if crate::scheduler::gpu_vm(vm) {
+            "gpu"
+        } else {
+            "confidential"
+        };
         return (
             vec![VmAction::Cold, VmAction::Stay, VmAction::Skip],
             default,
-            Some(format!("{why} (not migrated live)")),
+            Some((format!("{why} (not migrated live)"), code, BTreeMap::new())),
         );
     }
-    if let Some(reason) = crate::vms::local_cdrom(vm, inv) {
+    if let (Some(reason), Some((iso, pool))) = (
+        crate::vms::local_cdrom(vm, inv),
+        crate::vms::local_cdrom_iso(vm, inv),
+    ) {
+        let params = BTreeMap::from([("iso".to_string(), iso), ("pool".to_string(), pool)]);
         return (
             vec![VmAction::Stay, VmAction::Skip],
             VmAction::Stay,
-            Some(reason),
+            Some((reason, "local_cdrom", params)),
         );
     }
     (
@@ -423,6 +439,10 @@ pub(crate) fn build_plan(
                 .filter_map(|m| inv0.volumes.iter().find(|v| v.id == m.volume))
                 .map(|v| v.spec.size_bytes)
                 .sum();
+            let (reason, reason_code, reason_params) = match reason {
+                Some((text, code, params)) => (Some(text), Some(code.to_string()), params),
+                None => (None, None, BTreeMap::new()),
+            };
             pn.vms.push(PlanVm {
                 vm: vm.id,
                 name: vm.name.clone(),
@@ -431,6 +451,8 @@ pub(crate) fn build_plan(
                 action,
                 choices,
                 reason,
+                reason_code,
+                reason_params,
                 to: None,
                 to_name: None,
                 eta_secs: None,
