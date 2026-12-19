@@ -24,6 +24,14 @@ export const FOLLOW_MS = 2000;
 
 const SERIAL: readonly VmLogKind[] = ["serial", "serial_previous"];
 
+/** 터미널 제어 글자(GRUB·부팅 화면의 ANSI·VT100 이스케이프, OSC 제목, `\r`)를 걷어 화면에 보일 글만 남긴다. */
+const CONTROL =
+  // eslint-disable-next-line no-control-regex
+  /\x1b\[[0-9;?=<>]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[ -/]*[0-~]|\r/g;
+export function visibleText(text: string): string {
+  return text.replace(CONTROL, "");
+}
+
 /**
  * VM 로그 탭(계획 138-2): QEMU 오류 출력과 직렬 콘솔 기록의 끝(서버가 64 KiB까지 주고 비밀 같은 값은 가린다). 새로 읽기,
  * 도는 VM의 따라 보기(2초), 받은 글 그대로 .txt 내려받기.
@@ -141,7 +149,7 @@ export function VmLogs({ vm }: { vm: Vm }) {
             tabIndex={0}
             className="max-h-[60vh] overflow-auto rounded-md border bg-muted/40 p-3 font-mono text-xs whitespace-pre-wrap break-all"
           >
-            {text}
+            {visibleText(text)}
           </pre>
         )
       )}
