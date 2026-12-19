@@ -508,11 +508,15 @@ export function SidebarSearch({ rail = false, onOpen }: { rail?: boolean; onOpen
   );
 }
 
-/** 사이드바 머리의 제품 표시(로고 + 이름) */
+/** 사이드바 머리의 제품 표시(로고 + 이름). 누르면 홈(대시보드)으로 간다. */
 function Brand({ rail }: { rail: boolean }) {
   return (
-    <div
-      className={cn("flex h-14 shrink-0 items-center gap-2.5 px-4", rail && "justify-center px-0")}
+    <Link
+      to="/"
+      className={cn(
+        "flex h-14 shrink-0 items-center gap-2.5 px-4 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+        rail && "justify-center px-0",
+      )}
     >
       <span
         aria-hidden
@@ -525,7 +529,7 @@ function Brand({ rail }: { rail: boolean }) {
       ) : (
         <span className="text-[15px] font-semibold text-foreground">Orbivisor</span>
       )}
-    </div>
+    </Link>
   );
 }
 

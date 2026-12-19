@@ -1003,10 +1003,12 @@ async fn ha_turned_on_for_a_running_vm_stays_pending_until_the_node_confirms() {
     assert_eq!(code, StatusCode::OK, "{body}");
     assert_eq!(body["status"]["ha"]["protect_pending"], token);
 
-    // 끄기는 언제든. 기본 정책이면 없앤다(`false`). 남은 표는 HA가 꺼진 VM이라 뜻이 없다(다시 켜면 새 표).
+    // 끄기는 언제든. 기본 정책이면 없앤다(`false`). 스펙을 쓴 뒤 보호 준비 중 표도 지운다(노드는 HA 아닌 VM의 표를
+    // 지우지 않으므로 남아 있었다).
     let (code, body) = admin.post("/vms/web/ha", json!({ "enabled": false })).await;
     assert_eq!(code, StatusCode::OK, "{body}");
     assert_eq!(body["spec"]["ha"], false);
+    assert!(body["status"]["ha"]["protect_pending"].is_null(), "{body}");
 
     // 정책이 기본이 아니면 끌 때 `ignored`로 남기고, 켜면 `started`로 돌아온다.
     let (_, vm) = admin.get("/vms/web").await;
