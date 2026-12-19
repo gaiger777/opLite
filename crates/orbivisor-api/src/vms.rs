@@ -32,7 +32,7 @@ use orbivisor_types::storage::{
 use orbivisor_types::task::{Task, TaskOp, TaskSpec, TaskStatus};
 use orbivisor_types::vm::{
     Arch, CdromSpec, HaState, MacAddr, MachineType, PowerState, RunningHardware, ValidationError,
-    Vm, VmHa, VmPhase, VmSpec, VmStatus,
+    Vm, VmHa, VmHaStatus, VmPhase, VmSpec, VmStatus,
 };
 use serde::Deserialize;
 use utoipa::{IntoParams, ToSchema};
@@ -1805,6 +1805,41 @@ pub async fn create_vm(
 
 /// GPU 청구가 바뀌었으면 감사 설명 `vm.gpu pool[:profile]xN,…`(계획 94 §11 — 비면 `vm.gpu none`)
 /// 감사 설명의 HA 부분(계획 135): 활성 HA를 켜거나 껐으면 `ha=on`·`ha=off`.
+/// 보호 준비 중 표(계획 135)를 뺀 status. 표가 없으면 None.
+fn without_protect_pending(status: &VmStatus) -> Option<VmStatus> {
+    status.ha.as_ref()?.protect_pending?;
+    let mut status = status.clone();
+    if let Some(ha) = status.ha.as_mut() {
+        ha.protect_pending = None;
+        if *ha == VmHaStatus::default() {
+            status.ha = None;
+        }
+    }
+    Some(status)
+}
+
+/// PUT의 감사 설명에 크기 바꾼 것을 남긴다(`vcpus=2→4 memory_mib=1024→2048`): 목록 ⋯ 메뉴의 vCPU·메모리 바꾸기만
+/// 하면 설명이 비었다. 상한(`max_vcpus`·`max_memory_mib`)도 바뀌면 적는다. 같으면 None.
+fn size_note(spec: &VmSpec, before: Option<&VmSpec>) -> Option<String> {
+    let b = before?;
+    let mut out = Vec::new();
+    let mut note = |name: &str, old: Option<u32>, new: Option<u32>| {
+        if old != new {
+            let show = |v: Option<u32>| v.map_or("none".to_string(), |v| v.to_string());
+            out.push(format!("{name}={}→{}", show(old), show(new)));
+        }
+    };
+    note("vcpus", Some(b.cpu.vcpus()), Some(spec.cpu.vcpus()));
+    note(
+        "max_vcpus",
+        b.cpu.max_vcpus.map(u32::from),
+        spec.cpu.max_vcpus.map(u32::from),
+    );
+    note("memory_mib", Some(b.memory_mib), Some(spec.memory_mib));
+    note("max_memory_mib", b.max_memory_mib, spec.max_memory_mib);
+    (!out.is_empty()).then(|| out.join(" "))
+}
+
 fn ha_note(spec: &VmSpec, before: Option<&VmSpec>) -> Option<String> {
     let was = before.is_some_and(VmSpec::ha_active);
     match (was, spec.ha_active()) {
@@ -2026,6 +2061,7 @@ pub async fn update_vm(
     .chain(orbivisor_types::numa::audit(&vm.spec, before.as_ref()))
     .chain(qos_notes(&vm.spec, before.as_ref()))
     .chain(gpu_note(&vm.spec, before.as_ref()))
+    .chain(size_note(&vm.spec, before.as_ref()))
     .chain(ha_note(&vm.spec, before.as_ref()))
     .chain(crate::ip_transition::audit(&vm.spec, before.as_ref()))
     .collect();
@@ -2211,7 +2247,20 @@ pub(crate) async fn write_spec(
             .update_spec(current.id, Some(revision), labels, &spec)
             .await
         {
-            Ok(_) => {}
+            Ok(written) => {
+                // HA를 끄면(노드가 아직 알리지 않았어도) 보호 준비 중 표를 지운다: 스펙을 먼저 썼으므로 리더는 이미 이 VM을
+                // 보지 않는다. 노드는 HA 아닌 VM의 표를 지우지 않으므로 그대로 두면 멈춘 채 다시 켤 때까지 남았다. 그새
+                // 다른 쓰기가 있으면 두고 간다(남아도 안전한 쪽).
+                if !spec.ha_active()
+                    && let Some(cleared) = without_protect_pending(&current.status)
+                    && let Err(e) = state
+                        .cluster
+                        .update_status_checked::<VmSpec>(current.id, written, &cleared)
+                        .await
+                {
+                    tracing::debug!(vm = %current.id, error = %e, "left the HA protect-pending mark after turning HA off");
+                }
+            }
             Err(ClusterError::Rejected(Rejection::RevisionMismatch { .. }))
                 if expected.is_none() =>
             {
@@ -4255,6 +4304,29 @@ mod tests {
             ..VmHa::default()
         });
         assert_eq!(ha_note(&ignored, Some(&on)).as_deref(), Some("ha=off"));
+    }
+
+    /// 목록 ⋯ 메뉴의 vCPU·메모리만 바꾼 PUT도 감사 설명이 남는다.
+    #[test]
+    fn audit_notes_size_changes() {
+        let small: VmSpec = serde_json::from_value(serde_json::json!({
+            "cpu": { "cores": 1 }, "memory_mib": 256, "machine": "virt"
+        }))
+        .unwrap();
+        let mut big = small.clone();
+        big.memory_mib = 512;
+        assert_eq!(
+            size_note(&big, Some(&small)).as_deref(),
+            Some("memory_mib=256→512")
+        );
+        big.cpu.cores = 2;
+        big.max_memory_mib = Some(1024);
+        assert_eq!(
+            size_note(&big, Some(&small)).as_deref(),
+            Some("vcpus=1→2 memory_mib=256→512 max_memory_mib=none→1024")
+        );
+        assert_eq!(size_note(&small, Some(&small)), None);
+        assert_eq!(size_note(&small, None), None);
     }
 
     /// 미리 확인(`crypt` 거짓)은 평문 비밀번호를 해시하지 않지만 가린 값은 만들기처럼 400이다(리뷰 1 4).
