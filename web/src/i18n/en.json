@@ -7570,6 +7570,10 @@
   "logFilters": {
     "status": "Filter by status"
   },
+  "diagnoseEntry": {
+    "open": "Diagnose",
+    "openOf": "Diagnose {{name}}"
+  },
   "assistantEntry": {
     "open": "AI assistant",
     "ask": "Ask AI",

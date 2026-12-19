@@ -11,6 +11,7 @@ import { usePermissions } from "@/auth/usePermissions";
 import { CopyButton } from "@/components/CopyButton";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
+import { diagnoseHref } from "@/diagnose/link";
 import { serverSkew } from "@/fileRestore/fileRestore";
 import { formatTime, uuidTime } from "@/lib/format";
 import { CENTER_BUTTON, setTaskOpener, TASK_PARAM } from "@/tasks/center";
@@ -191,6 +192,12 @@ export function TaskDetail({ task }: { task: Task }) {
           · {t("tasks.drawer.requestedBy", { name: requesterName(task, t, lookup.named) })}
         </span>
         <CancelButton task={task} />
+        {/* 원인 찾기(계획 138-3) — 실패한 작업만 */}
+        {state === "failed" && (
+          <Button asChild size="sm" variant="outline" className="ml-auto">
+            <Link to={diagnoseHref("task", task.id)}>{t("diagnoseEntry.open")}</Link>
+          </Button>
+        )}
       </div>
       {explain && <FailureExplain task={task} text={explain} />}
       {error && explain && (

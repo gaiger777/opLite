@@ -64,6 +64,8 @@ it("shows a VM, its hardware and its tasks", async () => {
   );
   expect(screen.getByRole("menuitem", { name: "Edit" })).toBeInTheDocument();
   expect(screen.getByRole("menuitem", { name: "Clone" })).toBeInTheDocument();
+  // 원인 찾기(계획 138-3)는 그 VM의 진단 화면을 연다
+  expect(screen.getByRole("menuitem", { name: "Diagnose" })).toBeInTheDocument();
   await userEvent.keyboard("{Escape}");
 
   await userEvent.click(screen.getByRole("tab", { name: "Hardware" }));

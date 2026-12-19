@@ -977,7 +977,7 @@ pub async fn list_alerts(
 
 /// 경보 대상(종류와 id 또는 이름)의 주인. 볼 권한은 그 대상의 `alert.read`다. 노드·백업 작업·SDN·백업 저장소·GPU 풀·
 /// 모르는 대상은 루트다.
-pub(super) fn subject_owner(
+pub(crate) fn subject_owner(
     state: &AppState,
     owners: &crate::authz::Owners,
     kind: SubjectKind,

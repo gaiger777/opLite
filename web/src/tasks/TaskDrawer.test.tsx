@@ -324,6 +324,11 @@ it("explains a coded failure: what, why, what to do, related pages and the raw t
   );
   // 다시 할 수 있는 시작은 단추가 있다.
   expect(within(explain).getByRole("button", { name: "Retry" })).toBeInTheDocument();
+  // 실패한 작업은 원인 찾기(계획 138-3)를 연다
+  expect(within(drawer).getByRole("link", { name: "Diagnose" })).toHaveAttribute(
+    "href",
+    `/diagnose?kind=task&id=${CODED}`,
+  );
   // 원문은 "자세히(원문)"에 접혀 있고 코드와 복사가 함께 있다.
   const raw = within(drawer).getByText("Details (raw message)").closest("details")!;
   expect(raw).not.toHaveAttribute("open");

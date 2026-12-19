@@ -35,7 +35,9 @@ mod console;
 mod cpu;
 mod cpu_baseline;
 mod dashboard;
+// 원인 찾기(계획 138-3)
 mod declarative;
+mod diagnose;
 mod disk_move;
 mod dpm_api;
 pub mod dr;
@@ -383,6 +385,7 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(node_hardware::get_node_power))
         .routes(routes!(node_logs::get_node_logs))
         .routes(routes!(node_logs::get_node_log_sources))
+        .routes(routes!(diagnose::get_diagnose))
         .routes(routes!(
             node_hardware::get_hardware_settings,
             node_hardware::put_hardware_settings,

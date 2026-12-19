@@ -1,0 +1,1700 @@
+//! 원인 찾기(계획 138-3): `GET /diagnose?kind=vm|node|task|alert&id=&at=` — 대상과 상태로 증상을 고르고(`select_symptom`),
+//! 증상의 점검 순서(`checks_for` — 규칙 표)대로 지금 클러스터 상태만 읽어 점검하고, 사건 시각 앞뒤 15분의 시간표(경보·작업·설정
+//! 기록·감사·노드 상태·노드 로그 오류 줄)를 모은다. 새 측정·새 쓰기는 없다(노드 로그를 읽으면 감사 줄 하나뿐).
+//!
+//! 권한: 대상을 볼 수 있어야 한다(경로표 `Read(Vm|Node|Task)`와 같은 검사 — 볼 수 없으면 404, 경보는 대상의 `alert.read`).
+//! 시간표는 기존 목록 API의 거르기를 그대로 지난 것만(작업·경보·설정 기록), 감사와 노드 로그 줄은 루트 `cluster.admin`만
+//! (`GET /audit`·`GET /nodes/{key}/logs`와 같다). QEMU 로그 점검은 그 VM의 `vm.console`이 없으면 건너뛴다.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+use std::time::Instant;
+
+use axum::extract::{OriginalUri, State};
+use orbivisor_types::alert::{
+    AlertRuleSpec, AlertState, AlertView, NotificationState, Severity, SubjectKind,
+};
+use orbivisor_types::audit::AuditTarget;
+use orbivisor_types::authz::Privilege;
+use orbivisor_types::authz_eval::AuthzTarget;
+use orbivisor_types::clock::{Clock, SystemClock};
+use orbivisor_types::diagnose::{
+    CheckId, DiagnoseCheck, DiagnoseCheckState, DiagnoseKind, DiagnoseTarget, DiagnoseWindow,
+    Diagnosis, MAX_LOG_LINES, MAX_PER_SOURCE, SymptomFacts, TimelineEntry, TimelineLevel,
+    TimelineSource, checks_for, select_symptom, uuid_time_ms,
+};
+use orbivisor_types::logs::{LogLevel, NodeLogQuery, NodeLogSource};
+use orbivisor_types::network::{NetworkSpec, USER_NETWORK};
+use orbivisor_types::node::{NODE_LOGS, Node, NodeSpec};
+use orbivisor_types::storage::{StoragePoolSpec, VolumeSpec};
+use orbivisor_types::subscription::SubscriptionState;
+use orbivisor_types::task::{Task, TaskOp, TaskSpec, TaskState};
+use orbivisor_types::vm::{PowerState, Vm, VmPhase, VmSpec};
+use serde::Deserialize;
+use utoipa::IntoParams;
+use uuid::Uuid;
+
+use crate::audit::{api_path, parse_time, record_action};
+use crate::auth::Principal;
+use crate::authz::Found;
+use crate::authz_routes::{Obj, Rule};
+use crate::error::{ApiError, Json, Query};
+use crate::limit::ClientIp;
+use crate::resources::lookup;
+use crate::state::AppState;
+
+/// 원문 첫 줄의 최대 글자 수
+const MAX_TEXT: usize = 300;
+/// `id`의 최대 길이
+const MAX_ID: usize = 200;
+
+/// `GET /diagnose`의 조건
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+#[serde(deny_unknown_fields)]
+pub struct DiagnoseParams {
+    /// 대상 종류
+    pub kind: DiagnoseKind,
+    /// 대상 id 또는 이름. 경보는 경보 키(`<규칙 id>/<대상 종류>/<대상 id>[/…]`)
+    pub id: String,
+    /// 사건 시각: 유닉스 밀리초나 RFC 3339. 없으면 경보 시작·작업 끝·지금
+    pub at: Option<String>,
+}
+
+/// 원인 찾기: 증상(대상과 상태로 고름), 점검 순서(문제·정상·모름·건너뜀), 사건 시각 앞뒤 15분 시간표(이른 것부터). 대상을 볼 수
+/// 없으면 404. 시간표에는 부르는 사람이 볼 수 있는 것만 넣고, 감사와 노드 로그 오류 줄(많아야 50줄, 가림)은 루트
+/// `cluster.admin`만 받는다. 아무것도 쓰지 않는다(노드 로그를 읽으면 감사 `node.logs.read` 한 줄).
+#[utoipa::path(get, path = "/diagnose", tag = "diagnose",
+    params(DiagnoseParams),
+    responses((status = 200, body = Diagnosis), (status = "4XX", body = crate::error::ErrorBody)))]
+pub async fn get_diagnose(
+    State(state): State<Arc<AppState>>,
+    principal: Principal,
+    ClientIp(ip): ClientIp,
+    OriginalUri(uri): OriginalUri,
+    Query(params): Query<DiagnoseParams>,
+) -> Result<Json<Diagnosis>, ApiError> {
+    let started = Instant::now();
+    if params.id.is_empty() || params.id.len() > MAX_ID {
+        return Err(ApiError::bad_request(format!(
+            "id must be 1 to {MAX_ID} characters"
+        )));
+    }
+    let at = params
+        .at
+        .as_deref()
+        .map(|s| parse_time("at", s))
+        .transpose()?;
+    let subject = resolve(&state, &principal, params.kind, &params.id).await?;
+    let at = at.or(subject.at).unwrap_or_else(now_ms);
+    let window = DiagnoseWindow::around(at);
+    let admin = state
+        .authz
+        .allows(&principal, Privilege::ClusterAdmin, AuthzTarget::Root);
+
+    let facts = gather(&state, &principal, subject, window).await?;
+    let symptom = select_symptom(&facts.symptom_facts());
+    let checks = checks_for(symptom)
+        .iter()
+        .map(|id| facts.redact(check(*id, &facts)))
+        .collect();
+
+    let mut notes = Vec::new();
+    let mut timeline = facts.timeline();
+    timeline.extend(config_entries(&state, &principal, &facts, &mut notes).await);
+    timeline.extend(alert_history_entries(&state, &principal, &facts).await);
+    if admin {
+        timeline.extend(audit_entries(&state, &principal, &facts, &mut notes).await);
+        if let Some(node) = &facts.node {
+            timeline.extend(
+                log_entries(
+                    &state, &principal, ip, &uri, started, node, window, &mut notes,
+                )
+                .await,
+            );
+        }
+    }
+    timeline.retain(|e| window.contains(e.at));
+    timeline.sort_by(|a, b| a.at.cmp(&b.at).then(a.title_code.cmp(&b.title_code)));
+
+    Ok(Json(Diagnosis {
+        target: facts.target.clone(),
+        symptom,
+        at,
+        window,
+        timeline,
+        checks,
+        notes,
+    }))
+}
+
+fn now_ms() -> u64 {
+    u64::try_from(SystemClock.now_ms()).unwrap_or_default()
+}
+
+/// 풀어 낸 대상
+struct Subject {
+    target: DiagnoseTarget,
+    vm: Option<Vm>,
+    node: Option<Node>,
+    task: Option<Task>,
+    /// 경보 조건 종류(경보 대상)
+    condition: Option<String>,
+    /// 사건 시각(경보 시작·작업 끝)
+    at: Option<u64>,
+}
+
+/// 경로표의 `Read(obj)`와 같은 검사(없는 객체는 404)
+fn require_read(
+    state: &AppState,
+    principal: &Principal,
+    obj: Obj,
+    key: &str,
+) -> Result<(), ApiError> {
+    crate::authz_routes::check(state, principal, Rule::Read(obj), Some(key))
+}
+
+/// 볼 수 있으면 Some(객체를 읽지 못하는 것은 오류)
+fn readable<S: orbivisor_types::resource::ResourceSpec>(
+    state: &AppState,
+    principal: &Principal,
+    obj: Obj,
+    id: Uuid,
+) -> Result<Option<orbivisor_cluster::Typed<S>>, ApiError> {
+    let Some(found) = state.cluster.get::<S>(id)? else {
+        return Ok(None);
+    };
+    match require_read(state, principal, obj, &id.to_string()) {
+        Ok(()) => Ok(Some(found)),
+        Err(e) if e.status.is_client_error() => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+fn task_time(task: &Task) -> Option<u64> {
+    task.status
+        .finished_at
+        .or(task.status.started_at)
+        .or_else(|| uuid_time_ms(task.id))
+}
+
+async fn resolve(
+    state: &Arc<AppState>,
+    principal: &Principal,
+    kind: DiagnoseKind,
+    id: &str,
+) -> Result<Subject, ApiError> {
+    let mut subject = Subject {
+        target: DiagnoseTarget {
+            kind,
+            id: String::new(),
+            name: String::new(),
+        },
+        vm: None,
+        node: None,
+        task: None,
+        condition: None,
+        at: None,
+    };
+    match kind {
+        DiagnoseKind::Vm => {
+            require_read(state, principal, Obj::Vm, id)?;
+            let vm = lookup::<VmSpec>(&state.cluster, id)?;
+            subject.target.id = vm.id.to_string();
+            subject.target.name = vm.name.clone();
+            subject.vm = Some(vm);
+        }
+        DiagnoseKind::Node => {
+            require_read(state, principal, Obj::Node, id)?;
+            let node = lookup::<NodeSpec>(&state.cluster, id)?;
+            subject.target.id = node.id.to_string();
+            subject.target.name = node.name.clone();
+            subject.node = Some(node);
+        }
+        DiagnoseKind::Task => {
+            require_read(state, principal, Obj::Task, id)?;
+            let task = lookup::<TaskSpec>(&state.cluster, id)?;
+            subject.target.id = task.id.to_string();
+            subject.target.name = op_kind(&task.spec.op);
+            subject.at = task_time(&task);
+            subject.vm = readable::<VmSpec>(state, principal, Obj::Vm, task.spec.target)?;
+            subject.task = Some(task);
+        }
+        DiagnoseKind::Alert => resolve_alert(state, principal, id, &mut subject).await?,
+    }
+    Ok(subject)
+}
+
+/// 경보 키 `<규칙 id>/<대상 종류>/<대상 id>[/…]`
+async fn resolve_alert(
+    state: &Arc<AppState>,
+    principal: &Principal,
+    key: &str,
+    subject: &mut Subject,
+) -> Result<(), ApiError> {
+    let bad = || ApiError::bad_request("alert id must be <rule id>/<subject kind>/<subject id>");
+    let mut parts = key.splitn(3, '/');
+    let rule: Uuid = parts.next().and_then(|s| s.parse().ok()).ok_or_else(bad)?;
+    let kind: SubjectKind = parts
+        .next()
+        .and_then(|s| serde_json::from_value(serde_json::Value::String(s.into())).ok())
+        .ok_or_else(bad)?;
+    let subject_id: Uuid = parts
+        .next()
+        .and_then(|s| s.split('/').next())
+        .and_then(|s| s.parse().ok())
+        .ok_or_else(bad)?;
+    let missing = format!("alert {key:?} not found");
+    // 경보 목록과 같은 볼 권한: 대상의 `alert.read`
+    let owners = crate::authz::Owners::load(&state.cluster)?;
+    let owned = crate::alerts::subject_owner(state, &owners, kind, Some(subject_id), None);
+    state.authz.require(
+        principal,
+        Privilege::AlertRead,
+        &Found {
+            owned,
+            missing: missing.clone(),
+        },
+    )?;
+    let rule = state
+        .cluster
+        .get::<AlertRuleSpec>(rule)?
+        .ok_or_else(|| ApiError::not_found(missing.clone()))?;
+    let condition = rule.spec.condition.kind().to_string();
+    // 지금 울리는 경보면 그 시작 시각(지난 경보면 지금)
+    let active = crate::alerts::list_alerts(State(state.clone()), principal.clone())
+        .await?
+        .0
+        .alerts
+        .into_iter()
+        .find(|a| a.subject.key(a.rule) == key);
+    subject.target.id = key.to_string();
+    subject.target.name = match &active {
+        Some(a) => format!("{} · {}", rule.name, a.subject.label()),
+        None => rule.name.clone(),
+    };
+    subject.at = active.as_ref().and_then(|a| u64::try_from(a.since).ok());
+    subject.condition = Some(condition);
+    match kind {
+        SubjectKind::Vm => {
+            subject.vm = readable::<VmSpec>(state, principal, Obj::Vm, subject_id)?;
+        }
+        SubjectKind::Node => {
+            subject.node = readable::<NodeSpec>(state, principal, Obj::Node, subject_id)?;
+        }
+        SubjectKind::Task => {
+            let task = readable::<TaskSpec>(state, principal, Obj::Task, subject_id)?;
+            if let Some(t) = &task {
+                subject.vm = readable::<VmSpec>(state, principal, Obj::Vm, t.spec.target)?;
+            }
+            subject.task = task;
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+/// 작업 op 종류(`vm-start` …)
+fn op_kind(op: &TaskOp) -> String {
+    serde_json::to_value(op)
+        .ok()
+        .and_then(|v| v.get("kind").and_then(|k| k.as_str()).map(str::to_string))
+        .unwrap_or_default()
+}
+
+/// 점검과 시간표에 드는 사실(모두 지금 상태). 점검 함수는 이것만 본다(단위 시험).
+#[derive(Default)]
+pub(crate) struct Facts {
+    target: DiagnoseTarget,
+    window: DiagnoseWindow,
+    vm: Option<Vm>,
+    /// 대상 노드(VM이면 도는·놓인·켜기를 해 본 노드)
+    node: Option<Node>,
+    /// 부르는 사람이 대상 노드를 볼 수 있는지(아니면 노드 이름·여유를 점검 값에서 뺀다)
+    node_visible: bool,
+    nodes: Vec<Node>,
+    /// 증상의 작업(작업 대상이거나 창 안의 실패한 켜기·옮기기·백업)
+    task: Option<Task>,
+    /// 대상·대상 노드의 볼 수 있는 작업(창 안)
+    tasks: Vec<Task>,
+    /// 볼 수 있는 활성 경보(모두)
+    alerts: Vec<AlertView>,
+    condition: Option<String>,
+    /// 대상 노드 메모리를 쓰는 VM들(id, 노드, 메모리 MiB, 도는지)
+    vm_memory: Vec<(Uuid, Option<Uuid>, u64)>,
+    /// VM 디스크 볼륨(이름 → 풀 이름, 없으면 None)
+    volumes: BTreeMap<String, Option<String>>,
+    /// 풀 이름 → 공유 풀인지
+    pools: BTreeMap<String, bool>,
+    /// 네트워크 이름 → 브리지
+    networks: BTreeMap<String, Option<String>>,
+    license: Option<SubscriptionState>,
+    voters: Vec<Uuid>,
+    can_read_vm_logs: bool,
+}
+
+async fn gather(
+    state: &Arc<AppState>,
+    principal: &Principal,
+    subject: Subject,
+    window: DiagnoseWindow,
+) -> Result<Facts, ApiError> {
+    let nodes = state.cluster.list::<NodeSpec>()?.1;
+    let vms = state.cluster.list::<VmSpec>()?.1;
+    // 볼 수 있는 작업(작업 목록과 같은 거르기)
+    let owners = crate::authz::Owners::load(&state.cluster)?;
+    let all_tasks = state
+        .authz
+        .filter_by(principal, state.cluster.list::<TaskSpec>()?.1, |t| {
+            owners.task(&t.spec)
+        })?;
+    let in_window = |t: &Task| task_time(t).is_some_and(|ms| window.contains(ms));
+    let vm_id = subject.vm.as_ref().map(|v| v.id);
+    // VM의 창 안 작업(새 것 먼저) — 증상의 작업과 노드를 고르는 데 쓴다
+    let mut vm_tasks: Vec<&Task> = all_tasks
+        .iter()
+        .filter(|t| Some(t.spec.target) == vm_id && in_window(t))
+        .collect();
+    vm_tasks.sort_by_key(|t| std::cmp::Reverse(task_time(t)));
+    let failed_of = |ops: &[&str]| {
+        vm_tasks
+            .iter()
+            .find(|t| {
+                t.status.state == TaskState::Failed && ops.contains(&op_kind(&t.spec.op).as_str())
+            })
+            .map(|t| (*t).clone())
+    };
+    let task = subject.task.clone().or_else(|| {
+        failed_of(&["vm-start"])
+            .or_else(|| failed_of(&["vm-migrate", "vm-fleet-migrate"]))
+            .or_else(|| {
+                vm_tasks
+                    .iter()
+                    .find(|t| matches!(t.spec.op, TaskOp::VmHaRecover { .. }))
+                    .map(|t| (*t).clone())
+            })
+            .or_else(|| {
+                failed_of(&[
+                    "vm-backup",
+                    "backup-copy",
+                    "backup-replicate",
+                    "backup-restore",
+                ])
+            })
+    });
+    // 대상 노드: 노드 대상, VM이 도는·놓인 노드, 증상 작업의 노드
+    let node = subject.node.clone().or_else(|| {
+        let id = subject
+            .vm
+            .as_ref()
+            .and_then(|v| v.status.node.or(v.spec.node))
+            .or_else(|| task.as_ref().map(|t| t.spec.node))?;
+        nodes.iter().find(|n| n.id == id).cloned()
+    });
+    let node_visible = match &node {
+        Some(n) => require_read(state, principal, Obj::Node, &n.id.to_string()).is_ok(),
+        None => false,
+    };
+    let node_id = node.as_ref().map(|n| n.id);
+    let mut tasks: Vec<Task> = all_tasks
+        .into_iter()
+        .filter(|t| {
+            in_window(t)
+                && (Some(t.spec.target) == vm_id
+                    || subject.task.as_ref().is_some_and(|s| s.id == t.id)
+                    || (subject.vm.is_none() && Some(t.spec.node) == node_id))
+        })
+        .take(MAX_PER_SOURCE)
+        .collect();
+    tasks.sort_by_key(task_time);
+    let alerts = crate::alerts::list_alerts(State(state.clone()), principal.clone())
+        .await?
+        .0
+        .alerts;
+
+    let mut volumes = BTreeMap::new();
+    let mut networks = BTreeMap::new();
+    if let Some(vm) = &subject.vm {
+        let names = vm
+            .spec
+            .disks
+            .iter()
+            .map(|d| d.volume.clone())
+            .chain(vm.spec.cdroms.iter().filter_map(|c| c.iso.clone()));
+        for name in names {
+            let pool = state
+                .cluster
+                .get_by_name::<VolumeSpec>(&name)?
+                .map(|v| v.spec.pool);
+            volumes.insert(name, pool);
+        }
+        for nic in &vm.spec.nics {
+            if nic.network == USER_NETWORK {
+                continue;
+            }
+            if let Some(n) = state.cluster.get_by_name::<NetworkSpec>(&nic.network)? {
+                networks.insert(nic.network.clone(), n.spec.bridge);
+            }
+        }
+    }
+    let pools = state
+        .cluster
+        .list::<StoragePoolSpec>()?
+        .1
+        .into_iter()
+        .map(|p| (p.name, p.spec.shared))
+        .collect();
+    let can_read_vm_logs = subject.vm.as_ref().is_some_and(|v| {
+        state.authz.allows(
+            principal,
+            Privilege::VmConsole,
+            crate::authz::AuthzObject::authz_target(v),
+        )
+    });
+    let busy = |p: VmPhase| {
+        matches!(
+            p,
+            VmPhase::Running | VmPhase::Starting | VmPhase::Migrating | VmPhase::Stopping
+        )
+    };
+    Ok(Facts {
+        target: subject.target,
+        window,
+        vm_memory: vms
+            .iter()
+            .map(|v| {
+                let node = busy(v.status.phase).then_some(v.status.node).flatten();
+                (v.id, node, u64::from(v.spec.memory_mib))
+            })
+            .collect(),
+        vm: subject.vm,
+        node,
+        node_visible,
+        voters: state
+            .cluster
+            .members()
+            .voters
+            .keys()
+            .map(|id| id.0)
+            .collect(),
+        nodes,
+        task,
+        tasks,
+        alerts,
+        condition: subject.condition,
+        volumes,
+        pools,
+        networks,
+        license: crate::subscription::status(&state.cluster)
+            .ok()
+            .map(|s| s.state),
+        can_read_vm_logs,
+    })
+}
+
+/// 원문의 첫 줄(많아야 [`MAX_TEXT`]자)
+fn first_line(s: &str) -> String {
+    s.lines()
+        .next()
+        .unwrap_or_default()
+        .chars()
+        .take(MAX_TEXT)
+        .collect()
+}
+
+fn task_href(id: Uuid) -> String {
+    format!("/tasks?task={id}")
+}
+
+fn node_href(name: &str) -> String {
+    format!("/nodes/{name}")
+}
+
+/// 노드 경보인지(대상 노드의 것 — 노드 대상이거나 일어난 노드)
+fn on_node(a: &AlertView, node: &Node) -> bool {
+    (a.subject.kind == SubjectKind::Node && a.subject.id == node.id)
+        || a.subject.node.as_deref() == Some(node.name.as_str())
+}
+
+const LINK_CONDITIONS: [&str; 2] = ["node_link_down", "bond_degraded"];
+const NODE_STATE_CONDITIONS: [&str; 3] = ["node_offline", "node_power_off", "node_joined"];
+
+impl Facts {
+    fn symptom_facts(&self) -> SymptomFacts {
+        let task_fact = |t: &Task| (op_kind(&t.spec.op), t.status.state == TaskState::Failed);
+        let target_task = matches!(self.target.kind, DiagnoseKind::Task)
+            || self.condition.as_deref() == Some("task_failed");
+        SymptomFacts {
+            task: if target_task {
+                self.task.as_ref().map(task_fact)
+            } else {
+                None
+            },
+            alert: self.condition.clone(),
+            node_online: (self.target.kind == DiagnoseKind::Node
+                || (self.target.kind == DiagnoseKind::Alert && self.vm.is_none()))
+            .then(|| self.node.as_ref().map(|n| n.status.online))
+            .flatten(),
+            node_pool_problem: self.node.as_ref().is_some_and(|n| {
+                n.status
+                    .pools
+                    .values()
+                    .any(|p| !p.ready || p.error.is_some())
+            }),
+            node_link_alert: self.node.as_ref().is_some_and(|n| {
+                self.alerts
+                    .iter()
+                    .any(|a| on_node(a, n) && LINK_CONDITIONS.contains(&a.condition.as_str()))
+            }),
+            vm_tasks: self
+                .tasks
+                .iter()
+                .filter(|t| Some(t.spec.target) == self.vm.as_ref().map(|v| v.id))
+                .map(task_fact)
+                .collect(),
+            vm_stopped: self
+                .vm
+                .as_ref()
+                .is_some_and(|v| matches!(v.status.phase, VmPhase::Stopped | VmPhase::Failed)),
+            vm_failed: self
+                .vm
+                .as_ref()
+                .is_some_and(|v| v.status.phase == VmPhase::Failed),
+            vm_wants_running: self
+                .vm
+                .as_ref()
+                .is_some_and(|v| v.spec.power == PowerState::Running),
+        }
+    }
+
+    /// 대상 노드를 볼 수 없으면 노드 이름·여유·링크를 뺀다(상태만 남긴다).
+    fn redact(&self, mut c: DiagnoseCheck) -> DiagnoseCheck {
+        if !self.node_visible {
+            for key in ["node", "free_mib", "total_mib", "ports", "nodes"] {
+                c.params.remove(key);
+            }
+            if c.href.as_deref().is_some_and(|h| h.starts_with("/nodes/")) {
+                c.href = None;
+            }
+        }
+        c
+    }
+
+    /// 노드의 메모리 여유(MiB): 쓸 수 있는 메모리 − 그 노드에서 도는 VM(`except` 빼고)의 메모리
+    fn free_mib(&self, node: &Node, except: Option<Uuid>) -> Option<u64> {
+        let total = node.status.memory_mib;
+        if total == 0 {
+            return None;
+        }
+        let used: u64 = self
+            .vm_memory
+            .iter()
+            .filter(|(id, on, _)| Some(*id) != except && *on == Some(node.id))
+            .map(|(_, _, mib)| mib)
+            .sum();
+        Some(total.saturating_sub(used))
+    }
+
+    fn failure_code(&self) -> Option<&str> {
+        self.task
+            .as_ref()
+            .and_then(|t| t.status.failure.as_ref())
+            .map(|f| f.code.as_str())
+    }
+
+    /// 작업·경보·노드 상태 시간표 줄(설정 기록·감사·로그는 따로 읽는다)
+    fn timeline(&self) -> Vec<TimelineEntry> {
+        let mut out = Vec::new();
+        for t in &self.tasks {
+            let Some(at) = task_time(t) else { continue };
+            let (level, code) = match t.status.state {
+                TaskState::Failed => (TimelineLevel::Error, "task_failed"),
+                TaskState::Succeeded => (TimelineLevel::Info, "task_succeeded"),
+                TaskState::Pending | TaskState::Running => (TimelineLevel::Info, "task_running"),
+            };
+            out.push(TimelineEntry {
+                at,
+                source: TimelineSource::Task,
+                level,
+                title_code: code.into(),
+                params: BTreeMap::from([("op".into(), op_kind(&t.spec.op))]),
+                text: t.status.error.as_deref().map(first_line),
+                href: Some(task_href(t.id)),
+            });
+        }
+        let vm_id = self.vm.as_ref().map(|v| v.id);
+        for a in &self.alerts {
+            let related = Some(a.subject.id) == vm_id
+                || self.node.as_ref().is_some_and(|n| on_node(a, n))
+                || self.target.id == a.subject.key(a.rule);
+            let Ok(since) = u64::try_from(a.since) else {
+                continue;
+            };
+            if !related {
+                continue;
+            }
+            let node_state = NODE_STATE_CONDITIONS.contains(&a.condition.as_str());
+            out.push(TimelineEntry {
+                at: since,
+                source: if node_state {
+                    TimelineSource::NodeState
+                } else {
+                    TimelineSource::Alert
+                },
+                level: match a.severity {
+                    Severity::Critical => TimelineLevel::Error,
+                    Severity::Warning => TimelineLevel::Warning,
+                    Severity::Info => TimelineLevel::Info,
+                },
+                title_code: if a.state == AlertState::Firing {
+                    "alert_firing".into()
+                } else {
+                    "alert_pending".into()
+                },
+                params: BTreeMap::from([
+                    ("rule".into(), a.rule_name.clone()),
+                    ("subject".into(), a.subject.label()),
+                    ("condition".into(), a.condition.clone()),
+                ]),
+                text: None,
+                href: Some("/alerts".into()),
+            });
+        }
+        out
+    }
+}
+
+/// 점검 하나(규칙 표의 각 줄 — 지금 상태에서 바로 읽는다)
+pub(crate) fn check(id: CheckId, f: &Facts) -> DiagnoseCheck {
+    use DiagnoseCheckState::*;
+    let new = |state, code: &str| DiagnoseCheck::new(id, state, code);
+    let node_unknown = || new(Unknown, "node_unknown");
+    match id {
+        CheckId::TaskFailure => {
+            let failed = f
+                .task
+                .as_ref()
+                .filter(|t| t.status.state == TaskState::Failed)
+                .or_else(|| {
+                    f.tasks
+                        .iter()
+                        .rev()
+                        .find(|t| t.status.state == TaskState::Failed)
+                });
+            match failed {
+                None => new(Ok, "no_failed_task"),
+                Some(t) => {
+                    let mut c = new(Problem, "task_failed")
+                        .param("op", op_kind(&t.spec.op))
+                        .href(task_href(t.id));
+                    if let Some(failure) = &t.status.failure {
+                        c = c.param("code", &failure.code);
+                    }
+                    if let Some(e) = &t.status.error {
+                        c = c.text(first_line(e));
+                    }
+                    c
+                }
+            }
+        }
+        CheckId::QemuLog => {
+            let Some(vm) = &f.vm else {
+                return new(Skipped, "not_vm");
+            };
+            if !f.can_read_vm_logs {
+                return new(Skipped, "no_log_permission");
+            }
+            match qemu_log_errors(vm) {
+                None => new(Unknown, "vm_logs_not_available"),
+                Some(lines) if lines.is_empty() => new(Ok, "no_log_errors"),
+                Some(lines) => new(Problem, "log_errors")
+                    .param("count", lines.len())
+                    .text(first_line(&lines[0])),
+            }
+        }
+        CheckId::NodeCapacity => {
+            if let Some(e) = f.vm.as_ref().and_then(|v| v.status.schedule_error.as_ref()) {
+                return new(Problem, "schedule_error")
+                    .param("code", &e.code)
+                    .text(first_line(&e.message));
+            }
+            let Some(node) = &f.node else {
+                return node_unknown();
+            };
+            capacity(new, f, node)
+        }
+        CheckId::TargetCapacity => {
+            let target = f.task.as_ref().and_then(|t| match &t.spec.op {
+                TaskOp::VmMigrate { node, .. } => f.nodes.iter().find(|n| n.id == *node),
+                _ => None,
+            });
+            let Some(node) = target else {
+                return new(Unknown, "target_unknown");
+            };
+            if !node.status.online {
+                return new(Problem, "node_offline")
+                    .param("node", &node.name)
+                    .href(node_href(&node.name));
+            }
+            capacity(new, f, node)
+        }
+        CheckId::DiskPools => {
+            let Some(vm) = &f.vm else {
+                return new(Skipped, "not_vm");
+            };
+            let Some(node) = &f.node else {
+                return node_unknown();
+            };
+            for disk in &vm.spec.disks {
+                let Some(Some(pool)) = f.volumes.get(&disk.volume) else {
+                    return new(Problem, "volume_missing").param("volume", &disk.volume);
+                };
+                let Some(p) = node.status.pools.get(pool) else {
+                    return new(Problem, "pool_not_on_node")
+                        .param("pool", pool)
+                        .param("node", &node.name);
+                };
+                if !p.ready || p.error.is_some() {
+                    let mut c = new(Problem, "pool_not_ready")
+                        .param("pool", pool)
+                        .href(format!("/storage-pools?pool={pool}"));
+                    if let Some(e) = &p.error {
+                        c = c.text(first_line(e));
+                    }
+                    return c;
+                }
+                if p.total_bytes > 0 && p.available_bytes == 0 {
+                    return new(Problem, "pool_full").param("pool", pool);
+                }
+            }
+            new(Ok, "pools_ready").param("count", vm.spec.disks.len())
+        }
+        CheckId::Networks => {
+            let Some(vm) = &f.vm else {
+                return new(Skipped, "not_vm");
+            };
+            for nic in &vm.spec.nics {
+                if nic.network == USER_NETWORK {
+                    continue;
+                }
+                let Some(bridge) = f.networks.get(&nic.network) else {
+                    return new(Problem, "network_missing").param("network", &nic.network);
+                };
+                if let (Some(bridge), Some(node)) = (bridge, &f.node)
+                    && !node.status.bridges.iter().any(|b| &b.name == bridge)
+                {
+                    return new(Problem, "bridge_missing")
+                        .param("network", &nic.network)
+                        .param("bridge", bridge)
+                        .param("node", &node.name);
+                }
+            }
+            new(Ok, "networks_ok").param("count", vm.spec.nics.len())
+        }
+        CheckId::NodeState => {
+            let Some(node) = &f.node else {
+                return node_unknown();
+            };
+            let c = if !node.status.online {
+                new(Problem, "node_offline")
+            } else if node.spec.maintenance {
+                new(Problem, "node_maintenance")
+            } else {
+                new(Ok, "node_online")
+            };
+            c.param("node", &node.name).href(node_href(&node.name))
+        }
+        CheckId::License => match f.license {
+            None => new(Unknown, "license_unreadable"),
+            Some(SubscriptionState::OverLimit) => new(Problem, "license_over_limit"),
+            Some(SubscriptionState::Expired) => new(Problem, "license_expired"),
+            Some(SubscriptionState::Invalid) => new(Problem, "license_invalid"),
+            Some(SubscriptionState::Active | SubscriptionState::None) => new(Ok, "license_ok"),
+        }
+        .href("/settings/license"),
+        CheckId::LastSeen => {
+            let Some(node) = &f.node else {
+                return node_unknown();
+            };
+            let fenced = f
+                .tasks
+                .iter()
+                .filter(|t| {
+                    t.spec.node == node.id
+                        && matches!(
+                            t.spec.op,
+                            TaskOp::NodeLeaseLost { .. } | TaskOp::NodePowerOff { .. }
+                        )
+                })
+                .count();
+            let c = if node.status.online {
+                new(Ok, "node_online")
+            } else {
+                new(Problem, "node_offline")
+            };
+            c.param("node", &node.name)
+                .param("fenced", fenced)
+                .href(node_href(&node.name))
+        }
+        CheckId::Quorum => {
+            if f.voters.is_empty() {
+                return new(Unknown, "no_voters");
+            }
+            let online = f
+                .nodes
+                .iter()
+                .filter(|n| f.voters.contains(&n.id) && n.status.online)
+                .count();
+            let c = if online * 2 > f.voters.len() {
+                new(Ok, "quorum_ok")
+            } else {
+                new(Problem, "quorum_lost")
+            };
+            c.param("online", online).param("voters", f.voters.len())
+        }
+        CheckId::OtherNodeAlerts => {
+            let Some(node) = &f.node else {
+                return node_unknown();
+            };
+            let others: BTreeSet<&str> = f
+                .alerts
+                .iter()
+                .filter(|a| {
+                    a.subject.kind == SubjectKind::Node
+                        && a.subject.id != node.id
+                        && u64::try_from(a.since).is_ok_and(|s| f.window.contains(s))
+                })
+                .map(|a| a.subject.name.as_str())
+                .collect();
+            if others.is_empty() {
+                new(Ok, "no_other_alerts")
+            } else {
+                new(Problem, "other_nodes_alerting")
+                    .param("count", others.len())
+                    .param(
+                        "names",
+                        others.into_iter().take(5).collect::<Vec<_>>().join(", "),
+                    )
+                    .href("/alerts")
+            }
+        }
+        CheckId::NodePower => {
+            let Some(node) = &f.node else {
+                return node_unknown();
+            };
+            if let Some(s) = &node.status.shutdown {
+                return new(Problem, "node_shutdown")
+                    .param("action", format!("{:?}", s.action).to_lowercase());
+            }
+            if let Some(t) = f.tasks.iter().rev().find(|t| {
+                t.spec.node == node.id
+                    && matches!(
+                        t.spec.op,
+                        TaskOp::NodePowerOff { .. }
+                            | TaskOp::NodeStandby
+                            | TaskOp::NodeRestart { .. }
+                    )
+            }) {
+                return new(Problem, "power_task")
+                    .param("op", op_kind(&t.spec.op))
+                    .href(task_href(t.id));
+            }
+            if f.alerts
+                .iter()
+                .any(|a| on_node(a, node) && a.condition == "node_power_off")
+            {
+                return new(Problem, "power_off_alert").href("/alerts");
+            }
+            new(Ok, "power_ok")
+        }
+        CheckId::LinkAlerts => {
+            let Some(node) = &f.node else {
+                return node_unknown();
+            };
+            link_check(new, f, &[node])
+        }
+        CheckId::MigrationNetwork => {
+            let target = f.task.as_ref().and_then(|t| match &t.spec.op {
+                TaskOp::VmMigrate { node, .. } => f.nodes.iter().find(|n| n.id == *node),
+                _ => None,
+            });
+            let nodes: Vec<&Node> = f.node.iter().chain(target).collect();
+            if nodes.is_empty() {
+                return node_unknown();
+            }
+            link_check(new, f, &nodes)
+        }
+        CheckId::CpuCompat => match f.failure_code() {
+            None => new(Unknown, "no_failure_code"),
+            Some(code) if code.contains("cpu") => {
+                new(Problem, "cpu_incompatible").param("code", code)
+            }
+            Some(_) => new(Ok, "cpu_ok"),
+        },
+        CheckId::MigrationBlockers => {
+            let Some(vm) = &f.vm else {
+                return new(Skipped, "not_vm");
+            };
+            let mut found = Vec::new();
+            if !vm.spec.gpus.is_empty() {
+                found.push("gpu");
+            }
+            if vm.spec.confidential.is_some() {
+                found.push("confidential");
+            }
+            let local_iso = vm
+                .spec
+                .cdroms
+                .iter()
+                .filter_map(|c| c.iso.as_ref())
+                .any(|iso| {
+                    f.volumes
+                        .get(iso)
+                        .and_then(|p| p.as_ref())
+                        .is_some_and(|pool| !f.pools.get(pool).copied().unwrap_or(false))
+                });
+            if local_iso {
+                found.push("local_iso");
+            }
+            if found.is_empty() {
+                new(Ok, "no_blockers")
+            } else {
+                new(Problem, "blockers").param("list", found.join(","))
+            }
+        }
+        CheckId::HaStatus => {
+            let Some(vm) = &f.vm else {
+                return new(Skipped, "not_vm");
+            };
+            if vm.spec.ha.is_none() {
+                return new(Skipped, "no_ha");
+            }
+            let ha = vm.status.ha.as_ref();
+            let moves = ha.map_or(0, |h| h.relocations.len());
+            match ha.and_then(|h| h.error.as_ref()) {
+                Some(e) => new(Problem, "ha_error")
+                    .param("moves", moves)
+                    .text(first_line(e)),
+                None => new(Ok, "ha_ok").param("moves", moves),
+            }
+        }
+        CheckId::BackupTarget => {
+            let stores: BTreeSet<&str> = f
+                .alerts
+                .iter()
+                .filter(|a| a.condition == "backup_store_unavailable")
+                .map(|a| a.subject.name.as_str())
+                .collect();
+            if !stores.is_empty() {
+                return new(Problem, "store_unavailable")
+                    .param(
+                        "names",
+                        stores.into_iter().take(5).collect::<Vec<_>>().join(", "),
+                    )
+                    .href("/backup-stores");
+            }
+            match f.failure_code() {
+                Some(code) if code.contains("store") => {
+                    new(Problem, "store_failure").param("code", code)
+                }
+                _ => new(Ok, "store_ok"),
+            }
+        }
+        CheckId::PoolState => {
+            let nodes: Vec<&Node> = match &f.node {
+                Some(n) => vec![n],
+                None => f.nodes.iter().collect(),
+            };
+            let mut bad = Vec::new();
+            let mut any = false;
+            for n in &nodes {
+                for (name, p) in &n.status.pools {
+                    any = true;
+                    if !p.ready
+                        || p.error.is_some()
+                        || (p.total_bytes > 0 && p.available_bytes == 0)
+                    {
+                        bad.push(if f.node.is_some() {
+                            name.clone()
+                        } else {
+                            format!("{}/{name}", n.name)
+                        });
+                    }
+                }
+            }
+            if !any {
+                return new(Unknown, "no_pools");
+            }
+            if bad.is_empty() {
+                new(Ok, "pools_ready")
+            } else {
+                new(Problem, "pools_not_ready")
+                    .param("count", bad.len())
+                    .param(
+                        "names",
+                        bad.into_iter().take(5).collect::<Vec<_>>().join(", "),
+                    )
+                    .href("/storage-pools")
+            }
+        }
+        CheckId::RecentFailures => {
+            let failed = f
+                .tasks
+                .iter()
+                .filter(|t| t.status.state == TaskState::Failed)
+                .count();
+            if failed == 0 {
+                new(Ok, "no_failed_task")
+            } else {
+                new(Problem, "failed_tasks")
+                    .param("count", failed)
+                    .href("/tasks")
+            }
+        }
+        CheckId::FiringAlerts => {
+            let vm_id = f.vm.as_ref().map(|v| v.id);
+            let firing: BTreeSet<&str> = f
+                .alerts
+                .iter()
+                .filter(|a| {
+                    a.state == AlertState::Firing
+                        && (Some(a.subject.id) == vm_id
+                            || f.node.as_ref().is_some_and(|n| on_node(a, n))
+                            || f.target.id == a.subject.key(a.rule))
+                })
+                .map(|a| a.rule_name.as_str())
+                .collect();
+            if firing.is_empty() {
+                new(Ok, "no_firing_alerts")
+            } else {
+                new(Problem, "firing")
+                    .param("count", firing.len())
+                    .param(
+                        "names",
+                        firing.into_iter().take(5).collect::<Vec<_>>().join(", "),
+                    )
+                    .href("/alerts")
+            }
+        }
+    }
+}
+
+fn capacity(
+    new: impl Fn(DiagnoseCheckState, &str) -> DiagnoseCheck,
+    f: &Facts,
+    node: &Node,
+) -> DiagnoseCheck {
+    let vm = f.vm.as_ref();
+    let Some(free) = f.free_mib(node, vm.map(|v| v.id)) else {
+        return new(DiagnoseCheckState::Unknown, "memory_unknown").param("node", &node.name);
+    };
+    let need = vm.map_or(0, |v| u64::from(v.spec.memory_mib));
+    let c = if need > free {
+        new(DiagnoseCheckState::Problem, "memory_short").param("need_mib", need)
+    } else {
+        new(DiagnoseCheckState::Ok, "memory_ok")
+    };
+    c.param("node", &node.name)
+        .param("free_mib", free)
+        .param("total_mib", node.status.memory_mib)
+        .href(node_href(&node.name))
+}
+
+fn link_check(
+    new: impl Fn(DiagnoseCheckState, &str) -> DiagnoseCheck,
+    f: &Facts,
+    nodes: &[&Node],
+) -> DiagnoseCheck {
+    let ports: BTreeSet<String> = f
+        .alerts
+        .iter()
+        .filter(|a| {
+            LINK_CONDITIONS.contains(&a.condition.as_str()) && nodes.iter().any(|n| on_node(a, n))
+        })
+        .map(|a| a.subject.label())
+        .collect();
+    if ports.is_empty() {
+        new(DiagnoseCheckState::Ok, "links_ok")
+    } else {
+        new(DiagnoseCheckState::Problem, "link_down")
+            .param("count", ports.len())
+            .param(
+                "ports",
+                ports.into_iter().take(5).collect::<Vec<_>>().join(", "),
+            )
+            .href("/alerts")
+    }
+}
+
+/// QEMU 로그 지난 실행의 오류 줄(계획 138-2 VM 로그). 지금은 VM 로그를 읽는 길이 없어 늘 None(점검은 `unknown`)이다.
+// TODO(138-2 merge): 138-2의 VM 로그 읽기(qemu.log, 가림 뒤)로 그 VM의 마지막 실행 오류 줄을 돌려준다. 읽기 권한은 부르는
+// 쪽이 이미 `vm.console`로 봤다.
+fn qemu_log_errors(_vm: &Vm) -> Option<Vec<String>> {
+    None
+}
+
+/// 설정 기록(대상과 그 노드). 노드의 유지보수를 바꾼 줄은 노드 상태로 둔다.
+async fn config_entries(
+    state: &Arc<AppState>,
+    principal: &Principal,
+    f: &Facts,
+    notes: &mut Vec<String>,
+) -> Vec<TimelineEntry> {
+    let mut keys: Vec<(&str, String)> = Vec::new();
+    if let Some(vm) = &f.vm {
+        keys.push(("vm", vm.id.to_string()));
+    }
+    if let Some(node) = &f.node
+        && f.node_visible
+    {
+        keys.push(("node", node.id.to_string()));
+    }
+    let mut out = Vec::new();
+    for (kind, key) in keys {
+        let q = crate::history::HistoryQuery {
+            kind: Some(kind.into()),
+            key: Some(key),
+            since: Some(f.window.from.to_string()),
+            until: Some(f.window.to.to_string()),
+            limit: Some(MAX_PER_SOURCE),
+            ..Default::default()
+        };
+        match crate::history::timeline(State(state.clone()), principal.clone(), Query(q)).await {
+            Ok(Json(list)) => {
+                for e in list.items {
+                    let maintenance =
+                        kind == "node" && e.changed.iter().any(|c| c == "maintenance");
+                    let mut params = BTreeMap::from([
+                        ("kind".to_string(), kind.to_string()),
+                        ("name".to_string(), e.name.clone()),
+                        ("op".to_string(), format!("{:?}", e.op).to_lowercase()),
+                    ]);
+                    if let Some(user) = &e.actor.user {
+                        params.insert("user".into(), user.clone());
+                    }
+                    if !e.changed.is_empty() {
+                        params.insert(
+                            "fields".into(),
+                            e.changed
+                                .iter()
+                                .take(5)
+                                .cloned()
+                                .collect::<Vec<_>>()
+                                .join(", "),
+                        );
+                    }
+                    out.push(TimelineEntry {
+                        at: e.at_ms,
+                        source: if maintenance {
+                            TimelineSource::NodeState
+                        } else {
+                            TimelineSource::Config
+                        },
+                        level: TimelineLevel::Info,
+                        title_code: if maintenance {
+                            "node_maintenance_changed".into()
+                        } else {
+                            "config_changed".into()
+                        },
+                        params,
+                        text: e.reason.clone(),
+                        href: Some(format!("/history?kind={kind}&key={}", e.name)),
+                    });
+                }
+            }
+            Err(e) => {
+                tracing::debug!(error = %e.message, "diagnose: cannot read the config history");
+                notes.push("config_history_unavailable".into());
+            }
+        }
+    }
+    notes.dedup();
+    out
+}
+
+/// 알림 기록(대상 이름·노드 이름이 같은 줄)
+async fn alert_history_entries(
+    state: &Arc<AppState>,
+    principal: &Principal,
+    f: &Facts,
+) -> Vec<TimelineEntry> {
+    let names: BTreeSet<String> =
+        f.vm.iter()
+            .map(|v| v.name.clone())
+            .chain(
+                f.node
+                    .iter()
+                    .filter(|_| f.node_visible)
+                    .map(|n| n.name.clone()),
+            )
+            .collect();
+    if names.is_empty() {
+        return Vec::new();
+    }
+    let params = crate::alerts::AlertHistoryParams {
+        since: Some(f.window.from.to_string()),
+        until: Some(f.window.to.to_string()),
+        limit: Some(500),
+    };
+    let Ok(Json(history)) =
+        crate::alerts::list_alert_history(State(state.clone()), principal.clone(), Query(params))
+            .await
+    else {
+        return Vec::new();
+    };
+    // 같은 경보를 여러 대상에 보낸 줄은 하나로
+    let mut seen = BTreeSet::new();
+    history
+        .records
+        .into_iter()
+        .filter(|r| r.subject.as_ref().is_some_and(|s| names.contains(s)) && r.rule.is_some())
+        .filter(|r| seen.insert((r.at, r.rule.clone(), r.subject.clone())))
+        .filter_map(|r| {
+            let at = u64::try_from(r.at).ok()?;
+            let (level, code) = match r.state {
+                NotificationState::Resolved => (TimelineLevel::Info, "alert_resolved"),
+                NotificationState::Firing | NotificationState::Event => {
+                    (TimelineLevel::Warning, "alert_notified")
+                }
+                NotificationState::Test => return None,
+            };
+            Some(TimelineEntry {
+                at,
+                source: TimelineSource::Alert,
+                level,
+                title_code: code.into(),
+                params: BTreeMap::from([
+                    ("rule".into(), r.rule.unwrap_or_default()),
+                    ("subject".into(), r.subject.unwrap_or_default()),
+                ]),
+                text: None,
+                href: Some("/alerts?tab=history".into()),
+            })
+        })
+        .take(MAX_PER_SOURCE)
+        .collect()
+}
+
+/// 감사 기록(admin만): 대상·그 노드에 관한 쓰기 요청
+async fn audit_entries(
+    state: &Arc<AppState>,
+    principal: &Principal,
+    f: &Facts,
+    notes: &mut Vec<String>,
+) -> Vec<TimelineEntry> {
+    let mut keys: BTreeSet<String> = BTreeSet::new();
+    for (id, name) in
+        f.vm.iter()
+            .map(|v| (v.id, &v.name))
+            .chain(f.node.iter().map(|n| (n.id, &n.name)))
+    {
+        keys.insert(id.to_string());
+        keys.insert(name.clone());
+    }
+    if keys.is_empty() {
+        return Vec::new();
+    }
+    let params = crate::audit::AuditParams {
+        since: Some(f.window.from.to_string()),
+        until: Some(f.window.to.to_string()),
+        user: None,
+        node: None,
+        action: None,
+        limit: Some(1000),
+        folder: None,
+        deep: false,
+    };
+    let entries = match crate::audit::list_audit(
+        State(state.clone()),
+        principal.clone(),
+        Query(params),
+    )
+    .await
+    {
+        Ok(Json(r)) => r.entries,
+        Err(e) => {
+            tracing::debug!(error = %e.message, "diagnose: cannot read the audit log");
+            notes.push("audit_unavailable".into());
+            return Vec::new();
+        }
+    };
+    entries
+        .into_iter()
+        .filter(|e| e.method != "GET")
+        .filter(|e| {
+            e.target.as_ref().is_some_and(|t| keys.contains(&t.key))
+                || e.path.split('/').any(|seg| keys.contains(seg))
+        })
+        .take(MAX_PER_SOURCE)
+        .map(|e| {
+            let mut params = BTreeMap::from([("status".to_string(), e.status.to_string())]);
+            if let Some(user) = &e.user {
+                params.insert("user".into(), user.clone());
+            }
+            TimelineEntry {
+                at: e.time,
+                source: TimelineSource::Audit,
+                level: if e.status >= 400 {
+                    TimelineLevel::Warning
+                } else {
+                    TimelineLevel::Info
+                },
+                title_code: "audit".into(),
+                params,
+                text: Some(first_line(&e.action)),
+                href: Some(format!("/audit?id={}", e.id)),
+            }
+        })
+        .collect()
+}
+
+/// 노드 로그 오류 줄(admin만 — 부르는 쪽이 봤다): orbivisord·storage·network, 창 안, 사건 시각에 가까운 50줄. 읽으면 감사
+/// `node.logs.read` 한 줄. 속도 제한·옛 노드·꺼진 노드는 줄 없이 `notes`에.
+#[allow(clippy::too_many_arguments)]
+async fn log_entries(
+    state: &Arc<AppState>,
+    principal: &Principal,
+    ip: std::net::IpAddr,
+    uri: &axum::http::Uri,
+    started: Instant,
+    node: &Node,
+    window: DiagnoseWindow,
+    notes: &mut Vec<String>,
+) -> Vec<TimelineEntry> {
+    if !node.status.features.iter().any(|f| f == NODE_LOGS) {
+        notes.push("node_logs_unavailable".into());
+        return Vec::new();
+    }
+    if state.log_reads.check(principal.user).is_err() {
+        notes.push("node_logs_rate_limited".into());
+        return Vec::new();
+    }
+    const SOURCES: [NodeLogSource; 3] = [
+        NodeLogSource::Orbivisord,
+        NodeLogSource::Storage,
+        NodeLogSource::Network,
+    ];
+    let mut lines = Vec::new();
+    let mut failed = false;
+    for source in SOURCES {
+        let query = NodeLogQuery {
+            source,
+            level: LogLevel::Error,
+            since_ms: Some(window.from),
+            until_ms: Some(window.to),
+            limit: MAX_LOG_LINES as u32,
+            search: None,
+            before_cursor: None,
+            after_cursor: None,
+        };
+        match crate::node_logs::read(state, node, query).await {
+            Ok(read) => lines.extend(read.lines.into_iter().map(|l| (source, l))),
+            Err(e) => {
+                tracing::debug!(node = %node.name, error = %e.message, "diagnose: cannot read the node logs");
+                failed = true;
+            }
+        }
+    }
+    if failed {
+        notes.push("node_logs_unavailable".into());
+    }
+    record_action(
+        state,
+        principal,
+        ip,
+        "node.logs.read".into(),
+        Some(AuditTarget {
+            kind: "nodes".into(),
+            key: node.name.clone(),
+        }),
+        api_path(uri.path()).to_string(),
+        200,
+        started,
+        format!(
+            "node={} source=orbivisord,storage,network level=error since={} until={} via=diagnose",
+            node.name, window.from, window.to
+        ),
+    );
+    // 사건 시각(창 가운데)에 가까운 줄부터 50줄
+    let middle = window.from + (window.to - window.from) / 2;
+    lines.sort_by_key(|(_, l)| l.at.abs_diff(middle));
+    lines.truncate(MAX_LOG_LINES);
+    lines
+        .into_iter()
+        .map(|(source, l)| TimelineEntry {
+            at: l.at,
+            source: TimelineSource::Log,
+            level: TimelineLevel::Error,
+            title_code: "log_error".into(),
+            params: BTreeMap::from([
+                ("source".into(), source.as_str().to_string()),
+                ("unit".into(), l.unit.clone()),
+            ]),
+            text: Some(l.message),
+            href: Some(format!(
+                "{}?tab=logs&source={}&until={}",
+                node_href(&node.name),
+                source.as_str(),
+                l.at
+            )),
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use orbivisor_types::node::{BridgeInfo, NodeStatus, PoolState};
+    use orbivisor_types::resource::Resource;
+    use orbivisor_types::task::TaskStatus;
+    use orbivisor_types::task_failure::TaskFailure;
+
+    use super::*;
+
+    fn node(name: &str, online: bool, memory_mib: u64) -> Node {
+        let mut n: Node = Resource::new(
+            name,
+            serde_json::from_value(serde_json::json!({ "address": "10.0.0.1:8006" })).unwrap(),
+        );
+        n.status = NodeStatus {
+            online,
+            memory_mib,
+            ..Default::default()
+        };
+        n
+    }
+
+    fn vm(memory_mib: u32) -> Vm {
+        Resource::new(
+            "web",
+            serde_json::from_value(serde_json::json!({
+                "cpu": { "cores": 1 }, "memory_mib": memory_mib, "machine": "virt",
+                "disks": [{ "volume": "web-root", "bus": "virtio-blk" }],
+                "nics": [{ "network": "lan", "model": "virtio" }],
+                "power": "running",
+            }))
+            .unwrap(),
+        )
+    }
+
+    fn failed_start(node: Uuid, vm: Uuid) -> Task {
+        let mut t: Task = Resource::new(
+            "t",
+            TaskSpec {
+                op: TaskOp::VmStart,
+                target: vm,
+                node,
+            },
+        );
+        t.id = Uuid::now_v7();
+        t.status = TaskStatus {
+            state: TaskState::Failed,
+            error: Some("not enough memory\nmore".into()),
+            failure: Some(TaskFailure::new("node_memory_short")),
+            finished_at: Some(1000),
+            ..Default::default()
+        };
+        t
+    }
+
+    fn facts() -> Facts {
+        let n = node("n1", true, 4096);
+        let v = vm(1024);
+        let mut n = n;
+        n.status.pools.insert(
+            "local".into(),
+            PoolState {
+                ready: true,
+                total_bytes: 100,
+                available_bytes: 50,
+                ..Default::default()
+            },
+        );
+        n.status.bridges.push(BridgeInfo {
+            name: "br0".into(),
+            vlan_filtering: false,
+        });
+        Facts {
+            target: DiagnoseTarget {
+                kind: DiagnoseKind::Vm,
+                id: v.id.to_string(),
+                name: "web".into(),
+            },
+            window: DiagnoseWindow::around(1000),
+            vm_memory: vec![(Uuid::now_v7(), Some(n.id), 2048)],
+            voters: vec![n.id],
+            node_visible: true,
+            nodes: vec![n.clone()],
+            node: Some(n),
+            vm: Some(v),
+            volumes: BTreeMap::from([("web-root".into(), Some("local".into()))]),
+            networks: BTreeMap::from([("lan".into(), Some("br0".into()))]),
+            license: Some(SubscriptionState::Active),
+            ..Default::default()
+        }
+    }
+
+    fn state_of(id: CheckId, f: &Facts) -> (DiagnoseCheckState, String) {
+        let c = check(id, f);
+        (c.state, c.detail_code)
+    }
+
+    #[test]
+    fn healthy_vm_checks_are_ok() {
+        let f = facts();
+        for id in checks_for(orbivisor_types::diagnose::Symptom::VmWontStart) {
+            let c = check(*id, &f);
+            match id {
+                // 로그 권한이 없다
+                CheckId::QemuLog => assert_eq!(c.state, DiagnoseCheckState::Skipped),
+                _ => assert_eq!(c.state, DiagnoseCheckState::Ok, "{c:?}"),
+            }
+        }
+        assert_eq!(check(CheckId::NodeCapacity, &f).params["free_mib"], "2048");
+    }
+
+    #[test]
+    fn task_failure_reports_the_code_and_first_line() {
+        let mut f = facts();
+        let vm = f.vm.as_ref().unwrap().id;
+        let node = f.node.as_ref().unwrap().id;
+        f.task = Some(failed_start(node, vm));
+        let c = check(CheckId::TaskFailure, &f);
+        assert_eq!(c.state, DiagnoseCheckState::Problem);
+        assert_eq!(c.params["code"], "node_memory_short");
+        assert_eq!(c.params["op"], "vm-start");
+        assert_eq!(c.text.as_deref(), Some("not enough memory"));
+        assert!(c.href.unwrap().starts_with("/tasks?task="));
+    }
+
+    #[test]
+    fn memory_short_pool_and_network_problems() {
+        let mut f = facts();
+        f.vm_memory
+            .push((Uuid::now_v7(), f.node.as_ref().map(|n| n.id), 1500));
+        assert_eq!(
+            state_of(CheckId::NodeCapacity, &f),
+            (DiagnoseCheckState::Problem, "memory_short".into())
+        );
+
+        let mut f = facts();
+        f.node
+            .as_mut()
+            .unwrap()
+            .status
+            .pools
+            .get_mut("local")
+            .unwrap()
+            .ready = false;
+        assert_eq!(
+            state_of(CheckId::DiskPools, &f),
+            (DiagnoseCheckState::Problem, "pool_not_ready".into())
+        );
+        f.volumes.insert("web-root".into(), None);
+        assert_eq!(
+            state_of(CheckId::DiskPools, &f),
+            (DiagnoseCheckState::Problem, "volume_missing".into())
+        );
+
+        let mut f = facts();
+        f.networks.clear();
+        assert_eq!(
+            state_of(CheckId::Networks, &f),
+            (DiagnoseCheckState::Problem, "network_missing".into())
+        );
+        let mut f = facts();
+        f.node.as_mut().unwrap().status.bridges.clear();
+        assert_eq!(
+            state_of(CheckId::Networks, &f),
+            (DiagnoseCheckState::Problem, "bridge_missing".into())
+        );
+    }
+
+    #[test]
+    fn node_state_quorum_and_unknowns() {
+        let mut f = facts();
+        f.node.as_mut().unwrap().spec.maintenance = true;
+        assert_eq!(
+            state_of(CheckId::NodeState, &f),
+            (DiagnoseCheckState::Problem, "node_maintenance".into())
+        );
+        f.node.as_mut().unwrap().status.online = false;
+        assert_eq!(
+            state_of(CheckId::NodeState, &f),
+            (DiagnoseCheckState::Problem, "node_offline".into())
+        );
+        let other = node("n2", false, 0);
+        let mut f = facts();
+        f.voters.push(other.id);
+        f.nodes.push(other);
+        // 둘 가운데 하나만 온라인이면 절반을 넘지 못한다
+        assert_eq!(
+            state_of(CheckId::Quorum, &f),
+            (DiagnoseCheckState::Problem, "quorum_lost".into())
+        );
+        let mut f = facts();
+        f.node = None;
+        for id in [
+            CheckId::NodeState,
+            CheckId::NodeCapacity,
+            CheckId::DiskPools,
+        ] {
+            assert_eq!(check(id, &f).state, DiagnoseCheckState::Unknown, "{id:?}");
+        }
+        f.license = None;
+        assert_eq!(
+            check(CheckId::License, &f).state,
+            DiagnoseCheckState::Unknown
+        );
+    }
+
+    #[test]
+    fn qemu_log_is_unknown_until_vm_logs_merge() {
+        let mut f = facts();
+        f.can_read_vm_logs = true;
+        assert_eq!(
+            state_of(CheckId::QemuLog, &f),
+            (DiagnoseCheckState::Unknown, "vm_logs_not_available".into())
+        );
+        f.can_read_vm_logs = false;
+        assert_eq!(
+            state_of(CheckId::QemuLog, &f),
+            (DiagnoseCheckState::Skipped, "no_log_permission".into())
+        );
+        f.vm = None;
+        assert_eq!(
+            state_of(CheckId::QemuLog, &f),
+            (DiagnoseCheckState::Skipped, "not_vm".into())
+        );
+        assert_eq!(
+            check(CheckId::HaStatus, &f).state,
+            DiagnoseCheckState::Skipped
+        );
+    }
+
+    #[test]
+    fn hidden_nodes_are_redacted() {
+        let mut f = facts();
+        f.node_visible = false;
+        let c = f.redact(check(CheckId::NodeCapacity, &f));
+        assert_eq!(c.state, DiagnoseCheckState::Ok);
+        assert!(!c.params.contains_key("node"), "{c:?}");
+        assert!(!c.params.contains_key("free_mib"), "{c:?}");
+        assert_eq!(c.href, None);
+    }
+
+    #[test]
+    fn symptom_facts_from_a_failed_start() {
+        let mut f = facts();
+        let vm = f.vm.as_ref().unwrap().id;
+        let node = f.node.as_ref().unwrap().id;
+        f.vm.as_mut().unwrap().status.phase = VmPhase::Stopped;
+        f.tasks.push(failed_start(node, vm));
+        assert_eq!(
+            select_symptom(&f.symptom_facts()),
+            orbivisor_types::diagnose::Symptom::VmWontStart
+        );
+        let entries = f.timeline();
+        assert_eq!(entries[0].title_code, "task_failed");
+        assert_eq!(entries[0].text.as_deref(), Some("not enough memory"));
+    }
+}

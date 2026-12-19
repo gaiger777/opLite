@@ -7,6 +7,7 @@ import { severityTone, type Severity } from "@/alerts/severity";
 import { StatusChip } from "@/components/StatusChip";
 import { Button } from "@/components/ui/button";
 import { alertRuleTitle } from "@/dashboard/attentionItems";
+import { alertKey, diagnoseHref } from "@/diagnose/link";
 import { AskAiButton } from "@/layout/assistantEntry";
 import { formatStamp, formatTime } from "@/lib/format";
 import { useFailureStrings } from "@/tasks/failures/strings";
@@ -112,6 +113,17 @@ export function AlertList({
               >
                 <BellOff />
                 {t("alerts.silenceAction")}
+              </Button>
+            )}
+            {/* 원인 찾기(계획 138-3) — 짧은 목록(홈·종)에는 두지 않는다 */}
+            {!compact && (
+              <Button asChild size="sm" variant="ghost">
+                <Link
+                  to={diagnoseHref("alert", alertKey(alert))}
+                  aria-label={t("diagnoseEntry.openOf", { name: alert.rule_name })}
+                >
+                  {t("diagnoseEntry.open")}
+                </Link>
               </Button>
             )}
             {/* 이 경보를 맥락으로 AI 도우미를 연다(계획 84) — 짧은 목록(홈·종)에는 두지 않는다 */}

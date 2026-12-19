@@ -1,0 +1,320 @@
+//! 원인 찾기(계획 138-3): `GET /diagnose` — 켜기 실패 작업에서 증상·첫 문제, 볼 수 없는 대상 404, 시간표의 숨은 것(감사·노드 로그·
+//! 노드 값) 빼기, 노드 로그 오류 줄은 admin만(가림), 잘못된 요청 400. 실행기는 멈추고 작업을 저장소에 직접 넣는다(CI check 일에는
+//! qemu-img·journald가 없다 — journalctl은 가짜 실행기).
+
+mod common;
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use common::{Client, Env, WAIT, vm_request};
+use orbivisor_driver::ceph::runner::{CmdOutput, FakeRunner};
+use orbivisor_driver::journal::Journal;
+use orbivisor_types::audit::AuditQuery;
+use orbivisor_types::resource::Resource;
+use orbivisor_types::task::{Task, TaskOp, TaskSpec, TaskState, TaskStatus};
+use orbivisor_types::task_failure::TaskFailure;
+use reqwest::StatusCode;
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64
+}
+
+struct World {
+    env: Env,
+    admin: Client,
+    /// 역할 없음 + 폴더 `team-a`의 viewer grant
+    alice: Client,
+    fake: Arc<FakeRunner>,
+    task: Uuid,
+}
+
+async fn world() -> World {
+    let fake = Arc::new(FakeRunner::new());
+    let at_us = now_ms() * 1000;
+    fake.reply(
+        "journalctl",
+        CmdOutput::ok(
+            json!({
+                "__CURSOR": "c1",
+                "__REALTIME_TIMESTAMP": at_us.to_string(),
+                "PRIORITY": "3",
+                "_SYSTEMD_UNIT": "orbivisord.service",
+                "MESSAGE": "qemu failed: password=hunter2",
+            })
+            .to_string(),
+        ),
+    );
+    let journal = Arc::new(Journal::new(fake.clone()));
+    let mut env = Env::start_with_state(|s| s.node_logs = Some(journal)).await;
+    // 실행기가 직접 넣은 작업을 돌리지 않게 멈춘다.
+    env.stop_runner().await;
+    let admin = env.admin().await;
+    let (status, folder) = admin
+        .post(
+            "/folders",
+            json!({ "name": "team-a", "kind": "vm", "parent": null }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{folder}");
+    let team = folder["id"].as_str().unwrap().to_string();
+    let mut web = vm_request("web");
+    web["spec"]["folder"] = json!(team);
+    let (status, web) = admin.post("/vms", web).await;
+    assert_eq!(status, StatusCode::CREATED, "{web}");
+    let (status, secret) = admin.post("/vms", vm_request("secret")).await;
+    assert_eq!(status, StatusCode::CREATED, "{secret}");
+
+    // 켜기 실패 작업(web)과 숨은 VM의 실패 작업
+    let mut task = Uuid::nil();
+    for vm in [&web, &secret] {
+        let mut t: Task = Resource::new(
+            "",
+            TaskSpec {
+                op: TaskOp::VmStart,
+                target: vm["id"].as_str().unwrap().parse().unwrap(),
+                node: env.node,
+            },
+        );
+        t.id = Uuid::now_v7();
+        t.name = t.id.to_string();
+        env.cluster.create(&t).await.unwrap();
+        let mut failure = TaskFailure::new("node_memory_short");
+        failure.params.insert("node".into(), "node1".into());
+        env.cluster
+            .update_status::<TaskSpec>(
+                t.id,
+                &TaskStatus {
+                    state: TaskState::Failed,
+                    error: Some("not enough memory on node1\ndetails".into()),
+                    finished_at: Some(now_ms()),
+                    failure: Some(failure),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        if vm["name"] == "web" {
+            task = t.id;
+        }
+    }
+
+    let (status, user) = admin
+        .post(
+            "/users",
+            json!({ "name": "alice", "password": "password-1", "role": "none" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{user}");
+    let (status, grant) = admin
+        .post(
+            "/grants",
+            json!({
+                "principal": { "type": "user", "id": user["id"] },
+                "role": { "type": "builtin", "role": "viewer" },
+                "target": { "type": "folder", "id": team },
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{grant}");
+    let alice = env.login("alice", "password-1").await;
+    World {
+        env,
+        admin,
+        alice,
+        fake,
+        task,
+    }
+}
+
+fn check<'a>(body: &'a Value, id: &str) -> &'a Value {
+    body["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == id)
+        .unwrap_or_else(|| panic!("no check {id}: {body}"))
+}
+
+fn sources(body: &Value) -> Vec<String> {
+    body["timeline"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["source"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[tokio::test]
+async fn a_failed_start_is_diagnosed_as_wont_start() {
+    let w = world().await;
+    // 작업에서 연다
+    let (status, body) = w
+        .admin
+        .get(&format!("/diagnose?kind=task&id={}", w.task))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["symptom"], "vm_wont_start");
+    assert_eq!(body["target"]["kind"], "task");
+    let first = &body["checks"][0];
+    assert_eq!(first["id"], "task_failure");
+    assert_eq!(first["state"], "problem");
+    assert_eq!(first["params"]["code"], "node_memory_short");
+    assert_eq!(first["text"], "not enough memory on node1");
+    // QEMU 로그 점검은 138-2 전까지 모름(admin은 vm.console이 있다)
+    assert_eq!(check(&body, "qemu_log")["state"], "unknown");
+    assert_eq!(check(&body, "node_state")["state"], "ok");
+    let w0 = body["window"]["from"].as_u64().unwrap();
+    let w1 = body["window"]["to"].as_u64().unwrap();
+    assert_eq!(w1 - w0, 30 * 60 * 1000);
+    let at = body["at"].as_u64().unwrap();
+    assert!((w0..=w1).contains(&at));
+
+    // VM에서 열어도 같은 증상(창 안 실패한 켜기 + 꺼진 VM). 시간표는 이른 것부터, 작업 줄이 있다.
+    let (status, body) = w.admin.get("/diagnose?kind=vm&id=web").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["symptom"], "vm_wont_start");
+    assert_eq!(body["target"]["name"], "web");
+    let times: Vec<u64> = body["timeline"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["at"].as_u64().unwrap())
+        .collect();
+    assert!(times.windows(2).all(|p| p[0] <= p[1]), "{times:?}");
+    assert!(sources(&body).contains(&"task".to_string()), "{body}");
+    // admin은 노드 로그 오류 줄(가림)을 받고, 그 읽기는 감사에 적힌다.
+    let log = body["timeline"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["source"] == "log")
+        .unwrap_or_else(|| panic!("no log line: {body}"));
+    assert_eq!(log["text"], "qemu failed: password=••••");
+    assert!(
+        w.fake
+            .calls()
+            .iter()
+            .any(|c| c.contains("-p 3 -u orbivisord.service")),
+        "{:?}",
+        w.fake.calls()
+    );
+    let start = Instant::now();
+    loop {
+        let entries = w
+            .env
+            .state
+            .audit
+            .read(AuditQuery {
+                since: 0,
+                until: u64::MAX,
+                user: None,
+                action: None,
+                limit: 1000,
+                folders: None,
+                folder_paths: Vec::new(),
+            })
+            .await
+            .unwrap();
+        if let Some(e) = entries.iter().find(|e| e.action == "node.logs.read") {
+            assert!(
+                e.detail.as_deref().unwrap().ends_with("via=diagnose"),
+                "{e:?}"
+            );
+            assert_eq!(e.path, "/diagnose");
+            break;
+        }
+        assert!(start.elapsed() < WAIT, "{entries:#?}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+#[tokio::test]
+async fn hidden_targets_and_objects_stay_hidden() {
+    let w = world().await;
+    let calls = w.fake.calls().len();
+    // 볼 수 없는 VM·노드·작업은 404(경로표와 같은 규약)
+    for path in [
+        "/diagnose?kind=vm&id=secret".to_string(),
+        "/diagnose?kind=node&id=node1".to_string(),
+        "/diagnose?kind=vm&id=nope".to_string(),
+    ] {
+        let (status, body) = w.alice.get(&path).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{path}: {body}");
+    }
+    let (_, tasks) = w.admin.get("/tasks").await;
+    let secret_task = tasks["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["id"] != w.task.to_string())
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let (status, _) = w
+        .alice
+        .get(&format!("/diagnose?kind=task&id={secret_task}"))
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // 볼 수 있는 VM: 증상과 점검은 같지만 감사·노드 로그 줄이 없고, 노드 이름·여유는 빠진다.
+    let (status, body) = w.alice.get("/diagnose?kind=vm&id=web").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["symptom"], "vm_wont_start");
+    let srcs = sources(&body);
+    assert!(!srcs.iter().any(|s| s == "log" || s == "audit"), "{srcs:?}");
+    assert_eq!(w.fake.calls().len(), calls, "journalctl must not run");
+    let capacity = check(&body, "node_capacity");
+    assert!(capacity["params"].get("node").is_none(), "{capacity}");
+    assert!(capacity["params"].get("free_mib").is_none(), "{capacity}");
+    // 숨은 VM의 작업은 시간표에 없다.
+    assert!(
+        !body.to_string().contains(&secret_task),
+        "secret task leaked: {body}"
+    );
+    // QEMU 로그는 vm.console이 없어 건너뜀
+    assert_eq!(check(&body, "qemu_log")["state"], "skipped");
+    assert_eq!(check(&body, "qemu_log")["detail_code"], "no_log_permission");
+
+    // admin의 노드 진단은 노드의 작업을 모두 본다.
+    let (status, body) = w.admin.get("/diagnose?kind=node&id=node1").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["symptom"], "general");
+    assert!(body.to_string().contains(&secret_task));
+}
+
+#[tokio::test]
+async fn bad_requests_are_refused() {
+    let w = world().await;
+    for path in [
+        "/diagnose?kind=vm".to_string(),
+        "/diagnose?kind=pool&id=x".into(),
+        "/diagnose?kind=vm&id=web&at=yesterday".into(),
+        "/diagnose?kind=vm&id=web&extra=1".into(),
+        format!("/diagnose?kind=vm&id={}", "x".repeat(201)),
+        "/diagnose?kind=alert&id=not-a-key".into(),
+    ] {
+        let (status, body) = w.admin.get(&path).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{path}: {body}");
+    }
+    assert_eq!(
+        w.env.anonymous().get("/diagnose?kind=vm&id=web").await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    // 없는 규칙의 경보는 404
+    let (status, _) = w
+        .admin
+        .get(&format!(
+            "/diagnose?kind=alert&id={}/vm/{}",
+            Uuid::now_v7(),
+            Uuid::now_v7()
+        ))
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}

@@ -20,6 +20,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { TerraformChip, useConfigMenu } from "@/declarative/ConfigMenu";
+import { diagnoseHref } from "@/diagnose/link";
 import { LockChip } from "@/encryption/LockChip";
 import { exportReason } from "@/exports/exports";
 import { folderPath, folderTree } from "@/folders/folders";
@@ -175,6 +176,10 @@ export function VmHeader({ vm, onRaw }: { vm: Vm; onRaw(): void }) {
           {t("vms.action.export")}
         </ReasonMenuItem>
       )}
+      {/* 원인 찾기(계획 138-3) — VM을 볼 수 있으면 늘 */}
+      <DropdownMenuItem onSelect={() => void navigate(diagnoseHref("vm", vm.id))}>
+        {t("diagnoseEntry.open")}
+      </DropdownMenuItem>
       {config.items}
       <DropdownMenuItem onSelect={onRaw}>{t("vms.raw.open")}</DropdownMenuItem>
       {/* 이 VM을 맥락으로 AI 도우미를 연다(계획 84) — `assistant.use`가 없으면 없다 */}
