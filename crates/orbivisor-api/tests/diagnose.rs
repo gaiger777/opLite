@@ -295,6 +295,10 @@ async fn hidden_targets_and_objects_stay_hidden() {
     // QEMU 로그는 vm.console이 없어 건너뜀
     assert_eq!(check(&body, "qemu_log")["state"], "skipped");
     assert_eq!(check(&body, "qemu_log")["detail_code"], "no_log_permission");
+    // 라이선스 상태는 설정 읽기 권한이 없으면 싣지 않는다(admin은 받는다 — 아래).
+    assert_eq!(check(&body, "license")["state"], "unknown", "{body}");
+    let (_, mine) = w.admin.get("/diagnose?kind=vm&id=web").await;
+    assert_eq!(check(&mine, "license")["state"], "ok", "{mine}");
 
     // admin의 노드 진단은 노드의 작업을 모두 본다.
     let (status, body) = w.admin.get("/diagnose?kind=node&id=node1").await;
