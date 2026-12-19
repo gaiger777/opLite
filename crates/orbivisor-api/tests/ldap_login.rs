@@ -136,10 +136,13 @@ async fn the_first_login_creates_the_external_user_and_later_logins_do_not_write
     assert_eq!(user.spec.password_hash, "");
     assert_eq!((user.spec.role, user.spec.session_epoch), (Role::Admin, 0));
 
-    // 다시 로그인해도(대문자도 같은 사용자) 쓰지 않는다.
+    // 다시 로그인해도(대문자도 같은 사용자) 사용자(spec)를 쓰지 않는다 — 상태의 로그인 때만 옮긴다.
     let (body, _) = corp_login(&env, "Alice", "alice-pw").await;
     assert_eq!(body["name"], "alice@corp");
-    assert_eq!(stored(&env, "alice@corp").unwrap().revision, user.revision);
+    let again = stored(&env, "alice@corp").unwrap();
+    assert_eq!(again.spec, user.spec);
+    assert!(user.status.last_login_at.is_some());
+    assert_eq!(again.status.previous_login_at, user.status.last_login_at);
 
     // 사용자 목록에 영역이 보인다(로컬 사용자에는 없다).
     let (_, users) = env.admin().await.get("/users").await;

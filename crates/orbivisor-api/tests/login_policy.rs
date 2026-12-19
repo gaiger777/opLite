@@ -225,6 +225,7 @@ async fn failed_logins_lock_the_account_until_unlocked() {
                     failures: 3,
                     locked_at: Some(now() - 31 * 60),
                 }),
+                ..carol.status.clone()
             },
         )
         .await
@@ -233,6 +234,75 @@ async fn failed_logins_lock_the_account_until_unlocked() {
     // 잠금을 감사에 남긴다.
     let (_, audit) = admin.get("/audit?action=user.locked").await;
     assert!(audit.to_string().contains("user.locked"), "{audit}");
+}
+
+/// 대화형 로그인마다 사용자 상태에 로그인 때를 적고 앞 값을 `previous_login_at`으로 옮긴다(홈 "마지막 접속 이후"). `whoami`가 자기
+/// 것만 내주고 사용자 목록에는 없다. API 토큰 요청은 세지 않는다. 실패 수를 지우는 쓰기가 로그인 때를 지우지 않는다.
+#[tokio::test]
+async fn logins_are_recorded_for_the_user_alone() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    let (status, body) = admin
+        .patch(
+            "/settings",
+            json!({ "passwords": { "lockout_threshold": 5 } }),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    env.user("erin", "viewer").await;
+    let first = user(&env, "erin").status;
+    let at = first.last_login_at.expect("the first login is recorded");
+    assert!(at + 60 >= now(), "{first:?}");
+    assert_eq!(first.previous_login_at, None);
+
+    let erin = web(&env, "erin", "password-1").await;
+    let (status, who) = erin.get("/auth/whoami").await;
+    assert_eq!(status, StatusCode::OK, "{who}");
+    assert_eq!(who["previous_login_at"], json!(at), "{who}");
+    assert!(who["last_login_at"].as_u64().unwrap() >= at, "{who}");
+
+    // 남의 로그인 때는 사용자 목록·보기에 나오지 않는다.
+    let (_, list) = admin.get("/users").await;
+    assert!(!list.to_string().contains("login_at"), "{list}");
+    let (_, one) = admin.get("/users/erin").await;
+    assert!(!one.to_string().contains("login_at"), "{one}");
+
+    // API 토큰 요청은 로그인이 아니다.
+    let (status, token) = erin
+        .send(
+            erin.http
+                .post(format!("{}/api/v1/tokens", erin.base))
+                .json(&json!({ "name": "t1" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{token}");
+    let before = user(&env, "erin").status;
+    let resp = reqwest::Client::new()
+        .get(format!("{}/api/v1/auth/whoami", env.base))
+        .bearer_auth(token["secret"].as_str().unwrap())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let who: Value = resp.json().await.unwrap();
+    assert_eq!(who["previous_login_at"], json!(at), "{who}");
+    assert_eq!(user(&env, "erin").status, before);
+
+    // 틀린 뒤 맞은 로그인: 실패 수를 지워도 로그인 때는 남는다.
+    let (status, _, _) = login(
+        &env,
+        json!({ "username": "erin", "password": "wrong-pass-9" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    until(|| user(&env, "erin").status.lockout.is_some()).await;
+    let last = user(&env, "erin").status.last_login_at;
+    web(&env, "erin", "password-1").await;
+    until(|| user(&env, "erin").status.lockout.is_none()).await;
+    let status = user(&env, "erin").status;
+    assert_eq!(status.previous_login_at, last, "{status:?}");
+    assert!(status.last_login_at.is_some(), "{status:?}");
 }
 
 /// 관리자가 정한 비밀번호(기본)와 사용 기간이 지난 비밀번호는 바꾸기 전에는 나·로그아웃·자기 비밀번호만 쓴다. API 토큰은 걸지

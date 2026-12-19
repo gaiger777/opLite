@@ -213,7 +213,11 @@ pub async fn login(
         Some((pending, prompt)) => (Some(pending), Some(prompt)),
         None => (None, None),
     };
+    let done = pending.is_none();
     let session = state.create_session(&user, pending).await?;
+    if done {
+        crate::login_policy::record_login(&state, &user).await;
+    }
     let cookies = session_set_cookie(&state, &session, SESSION_TTL.as_secs(), web_origin)?;
     let mut response = Json(LoginResponse {
         user: view(&state.cluster, user)?,
@@ -226,14 +230,15 @@ pub async fn login(
     Ok(response)
 }
 
-/// 사용자의 세션을 만들고 그 세션 쿠키(Set-Cookie 값 둘)를 돌려준다. `web_origin`은 요청이 허용 출처에서
-/// 왔다는 뜻이다([`session_set_cookie`]).
+/// 사용자의 세션을 만들고(로그인 때를 적는다) 그 세션 쿠키(Set-Cookie 값 둘)를 돌려준다. `web_origin`은 요청이 허용
+/// 출처에서 왔다는 뜻이다([`session_set_cookie`]).
 pub(crate) async fn new_session(
     state: &AppState,
     user: &User,
     web_origin: bool,
 ) -> Result<[HeaderValue; 2], ApiError> {
     let session = state.create_session(user, None).await?;
+    crate::login_policy::record_login(state, user).await;
     session_set_cookie(state, &session, SESSION_TTL.as_secs(), web_origin)
 }
 
@@ -567,6 +572,14 @@ pub struct WhoAmI {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub session_idle_minutes: Option<u32>,
+    /// 마지막 대화형 로그인 때(유닉스 초) — 대개 지금 세션의 로그인이다. 적힌 적이 없으면 없다. 자기 것만 보인다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub last_login_at: Option<u64>,
+    /// 그 앞 로그인 때(유닉스 초) — 홈 화면이 "마지막 접속 이후"를 셀 기준이다. 처음 로그인했거나 모르면 없다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub previous_login_at: Option<u64>,
 }
 
 /// `whoami`의 토큰(비밀·해시 없음)
@@ -656,6 +669,8 @@ pub async fn whoami(State(state): State<Arc<AppState>>, principal: Principal) ->
         password_change_required,
         password_expires_at,
         session_idle_minutes,
+        last_login_at: user.as_ref().and_then(|u| u.status.last_login_at),
+        previous_login_at: user.as_ref().and_then(|u| u.status.previous_login_at),
     })
 }
 

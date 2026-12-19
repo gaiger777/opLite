@@ -892,9 +892,12 @@ impl AppState {
         self.end_session(&login.cookie, ip).await
     }
 
+    /// 둘째 단계를 마친 대기 세션을 정식 세션으로 바꾼다. 이 요청이 바꿨을 때만 로그인 때를 적는다(같이 온 요청이 먼저
+    /// 끝냈으면 적지 않는다 — 한 로그인을 두 번 세지 않게).
     pub(crate) async fn complete_login(&self, login: &PendingPrincipal) -> Result<(), ApiError> {
         let Some(shared) = &login.shared else {
             return if self.sessions.complete(&login.cookie) {
+                crate::login_policy::record_login(self, &login.user).await;
                 Ok(())
             } else {
                 Err(ApiError::unauthorized())
@@ -913,7 +916,10 @@ impl AppState {
             )
             .await
         {
-            Ok(_) => Ok(()),
+            Ok(_) => {
+                crate::login_policy::record_login(self, &login.user).await;
+                Ok(())
+            }
             Err(ClusterError::Rejected(Rejection::RevisionMismatch { .. })) => {
                 match self.cluster.get::<SessionSpec>(shared.id)? {
                     Some(s) if s.spec.pending.is_none() && s.spec.expires_at > unix_now() => Ok(()),

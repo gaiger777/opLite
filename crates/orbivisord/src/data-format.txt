@@ -426,3 +426,6 @@
 1 1d9fa14ba28cee3424637ac2cce668ff104924e47c1787aeca29ea18d31e51d7
 # 계획 128과 130-5·127·135·136을 합침 → 같은 번호
 1 302981f244d6e56ef0dc5be9374dfee1db4b8bd601115f05472ceaa99a2bacbb
+# 홈 "마지막 접속 이후": whoami 응답 last_login_at·previous_login_at(응답만 — 저장하는 UserStatus의 같은 칸은 API 스키마 밖이고, UserStatus는
+# 처음부터 모르는 칸을 버리고 읽어 앞 판이 푼다) → 같은 번호
+1 ac5b63914b02751b6eb8fbb7a997bc297d602fa8af3d47a8c9044d653795e647

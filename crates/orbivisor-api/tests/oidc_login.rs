@@ -275,9 +275,11 @@ async fn a_login_goes_through_the_identity_provider() {
     assert_eq!(form["code_verifier"].len(), 43);
     assert_eq!(idp.hits("userinfo"), 0);
 
-    // 두 번째 로그인은 쓰지 않는다. discovery·JWKS는 캐시에서.
+    // 두 번째 로그인은 사용자(spec)를 쓰지 않는다 — 상태의 로그인 때만 옮긴다. discovery·JWKS는 캐시에서.
     signed_in(&env, &idp).await;
-    assert_eq!(stored(&env, "alice@okta").unwrap().revision, user.revision);
+    let again = stored(&env, "alice@okta").unwrap();
+    assert_eq!(again.spec, user.spec);
+    assert_eq!(again.status.previous_login_at, user.status.last_login_at);
     assert_eq!((idp.hits("discovery"), idp.hits("jwks")), (1, 1));
 }
 
@@ -721,7 +723,7 @@ async fn users_are_bound_to_their_subject() {
     // 같은 sub면 된다.
     idp.set_claims(json!({ "sub": SUBJECT, "groups": ["opl-admins"] }));
     signed_in(&env, &idp).await;
-    assert_eq!(stored(&env, "alice@okta").unwrap().revision, user.revision);
+    assert_eq!(stored(&env, "alice@okta").unwrap().spec, user.spec);
 }
 
 /// subject 없이 만든 사용자(옛 데이터)는 이번 로그인의 subject를 적는다(역할이 같으면 세션은 그대로).

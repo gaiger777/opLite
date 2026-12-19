@@ -136,7 +136,13 @@ async fn unlock_user(
         .map_err(|e| ControlError::failed(e.into()))?
         .ok_or_else(|| ControlError::conflict(format!("no user named {name:?}")))?;
     cluster
-        .update_status::<UserSpec>(user.id, &UserStatus { lockout: None })
+        .update_status::<UserSpec>(
+            user.id,
+            &UserStatus {
+                lockout: None,
+                ..user.status.clone()
+            },
+        )
         .await
         .map_err(|e| ControlError::failed(e.into()))?;
     tracing::warn!(user = %name, "account unlocked from the node control socket");
