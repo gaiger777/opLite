@@ -70,7 +70,12 @@ fn window(
         (Some(_), Some(_), _) | (Some(_), _, Some(_)) => {
             Err(Failure::input("use either range or since/until, not both"))
         }
-        (None, None, Some(_)) => Err(Failure::input("until needs since")),
+        (None, None, Some(until)) => {
+            // since를 빠뜨린 끝 시각: 거기서 끝나는 기본 길이의 창(작은 모델이 자주 이렇게 부른다)
+            let until = time("until", until)?;
+            let span = default.unwrap_or(Range::Hour).millis();
+            Ok((Some(until.saturating_sub(span)), Some(until)))
+        }
         (Some(range), None, None) => Ok((Some(now.saturating_sub(range.millis())), Some(now))),
         (None, Some(since), until) => {
             let from = time("since", since)?;
@@ -904,10 +909,27 @@ mod tests {
             .message,
             "since must be before until"
         );
+        // until만 주면 거기서 끝나는 창: 도구의 기본 길이, 없으면 한 시간(작은 모델이 since를 자주 빠뜨림)
+        assert_eq!(
+            window(&w(None, None, Some("2026-12-01T00:00:00Z")), None, NOW).unwrap(),
+            (Some(1_796_083_200_000 - 3_600_000), Some(1_796_083_200_000))
+        );
+        assert_eq!(
+            window(
+                &w(None, None, Some("2026-12-01T00:00:00Z")),
+                Some(Range::Day),
+                NOW
+            )
+            .unwrap(),
+            (
+                Some(1_796_083_200_000 - 86_400_000),
+                Some(1_796_083_200_000)
+            )
+        );
         for bad in [
+            w(None, None, Some("tomorrow")),
             w(Some(Range::Hour), Some("2026-12-01T00:00:00Z"), None),
             w(Some(Range::Hour), None, Some("2026-12-01T00:00:00Z")),
-            w(None, None, Some("2026-12-01T00:00:00Z")),
             w(None, Some("yesterday"), None),
         ] {
             let f = window(&bad, None, NOW).unwrap_err();
