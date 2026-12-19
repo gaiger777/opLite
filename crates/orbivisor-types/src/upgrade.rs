@@ -973,7 +973,7 @@ pub enum CheckLevel {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct UpgradeCheck {
-    /// `quorum_margin`·`evacuation`·`unmovable_vms`·`busy`·`version_skip`·`data_format`·`updates`·`offline`·`maintenance`
+    /// `quorum_margin`·`evacuation`·`unmovable_vms`·`busy`·`version_skip`·`data_format`·`updates`·`offline`·`maintenance` 등
     pub code: String,
     pub level: CheckLevel,
     /// 영어 한 줄(화면은 code로 제 말을 고른다)
@@ -984,6 +984,10 @@ pub struct UpgradeCheck {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub vms: Vec<String>,
+    /// 화면이 제 말로 옮길 때 넣을 값(예: `quorum_margin`의 `voters`, `backups`의 `count`). 없으면 비었다.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub params: BTreeMap<String, String>,
 }
 
 /// 계획의 VM 하나

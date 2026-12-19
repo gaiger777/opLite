@@ -904,7 +904,8 @@ orbivisorctl cluster upgrade list
   노드 업그레이드(`busy`), VM이 갈 곳 없음(`evacuation`), 비우면 HA 예비(`ha_reserve`)가 깨짐. 주의: 이미 유지보수인 노드, 지난 업데이트
   확인 실패, 도는 백업, 판 건너뛰기(`version_skip`), 노드마다 다른 데이터 형식(`data_format` — 지난 업그레이드가 덜 끝남), 라이브로 못 옮기는
   VM(`unmovable_vms` — GPU·기밀·노드 로컬 ISO·macOS HVF 노드: 처리를 고른다). 막는 점검이 있으면 시작은 **409**
-  `upgrade_precheck_failed`(`details.checks`에 점검 목록)다.
+  `upgrade_precheck_failed`(`details.checks`에 점검 목록)다. 점검마다 `code`·`level`·영어 `message`와, 화면이 제 말로 옮길 값
+  `params`(있을 때만 — `upgrade_running`의 `name`, `quorum_margin`의 `voters`, `busy`의 `kinds`, `backups`의 `count`)가 있다.
 - **노드마다.** 유지보수 → 비우기(위 "노드 유지보수와 비우기" — VM별 처리를 따른다) → 패키지 → 다시 켜기(Task `node-restart`:
   `systemd-run`으로 2초 뒤 `systemctl restart orbivisord` 또는 `systemctl reboot`) → 건강 확인(노드가 온라인이고 다시 켜진 시각
   `status.started_at`이 바뀌었고 판과 기능을 다시 알림 — 연달아 두 번) → 유지보수 풀기 → (고르면) 되돌리기. 한 단계가 실패하면 그

@@ -180,6 +180,7 @@ fn problem(at: &str, level: VmCheckLevel, code: &str, message: String) -> VmChec
         code: code.into(),
         message,
         level,
+        params: Default::default(),
     }
 }
 
@@ -527,7 +528,10 @@ async fn check_batch(
         if !e.status.is_client_error() {
             return Err(e);
         }
-        problems.push(problem("quota", VmCheckLevel::Error, e.code, e.message));
+        let params = crate::vm_checks::params_of(&e);
+        let mut p = problem("quota", VmCheckLevel::Error, e.code, e.message);
+        p.params = params;
+        problems.push(p);
     }
     let ok = !problems.iter().any(|p| p.level == VmCheckLevel::Error) && rows.iter().all(|r| r.ok);
     Ok(Checked {
@@ -739,7 +743,7 @@ async fn execute(state: &Arc<AppState>, task: Uuid, plan: Plan) -> Result<(), St
         record(state, &plan.owner, task, action, "vm", &vm.name, detail);
         if let Err(e) = result {
             failed.push(vm.name.clone());
-            first_error.get_or_insert(e.message);
+            first_error.get_or_insert((e.code, e.message));
         }
     }
     // 나누기 규칙은 만든 대가 둘 이상일 때 그 대들로만 남긴다(만들 때는 메모리 규칙으로 나눴다 — 보안 리뷰 7: 없는 VM 이름의
@@ -784,13 +788,14 @@ async fn execute(state: &Arc<AppState>, task: Uuid, plan: Plan) -> Result<(), St
     if failed.is_empty() {
         return Ok(());
     }
-    let reason = first_error.unwrap_or_default();
+    let (reason_code, reason) = first_error.unwrap_or_default();
     Err(coded(
         TaskFailure::new(code::VM_BATCH_PARTIAL)
             .param("created", total - failed.len())
             .param("failed", failed.join(", "))
             .param("total", total)
-            .param("reason", &reason),
+            .param("reason", &reason)
+            .param("reason_code", reason_code),
         format!(
             "{} of {total} VMs were not created ({}): {reason}",
             failed.len(),

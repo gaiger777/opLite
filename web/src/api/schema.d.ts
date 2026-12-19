@@ -35339,12 +35339,16 @@ export interface components {
         };
         /** @description 사전 점검 하나 */
         UpgradeCheck: {
-            /** @description `quorum_margin`·`evacuation`·`unmovable_vms`·`busy`·`version_skip`·`data_format`·`updates`·`offline`·`maintenance` */
+            /** @description `quorum_margin`·`evacuation`·`unmovable_vms`·`busy`·`version_skip`·`data_format`·`updates`·`offline`·`maintenance` 등 */
             code: string;
             level: components["schemas"]["CheckLevel"];
             /** @description 영어 한 줄(화면은 code로 제 말을 고른다) */
             message: string;
             nodes?: string[];
+            /** @description 화면이 제 말로 옮길 때 넣을 값(예: `quorum_margin`의 `voters`, `backups`의 `count`). 없으면 비었다. */
+            params?: {
+                [key: string]: string;
+            };
             vms?: string[];
         };
         /** @description 차례의 노드 하나 */
@@ -36126,6 +36130,10 @@ export interface components {
             code: string;
             level: components["schemas"]["VmCheckLevel"];
             message: string;
+            /** @description 화면이 제 말로 옮길 때 넣을 값(코드마다 다름 — 예: `ha_capacity`의 `need_mib`, `overcommit`의 `node`). 없으면 비었다. */
+            params?: {
+                [key: string]: string;
+            };
         };
         /** @description 미리 확인할 VM 만들기와 그 앞에 만들 것 */
         VmCheckRequest: {

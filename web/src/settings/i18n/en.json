@@ -420,6 +420,27 @@
           "title": "",
           "text": ""
         }
+      },
+      "check": {
+        "upgrade_running": "A cluster upgrade has not finished.",
+        "quorum_margin": "Fewer than three voting nodes: while one restarts there is no quorum (writes stop for seconds and HA may lose nodes). Add a witness, or allow it.",
+        "offline": "Some nodes are offline. Bring them back or remove them first.",
+        "maintenance": "Some nodes are already in maintenance. The upgrade takes them out when it is done.",
+        "updates": "Some nodes do not check for updates (no apt). Upgrade them by hand or skip the package step.",
+        "updates_failed": "The last update check failed on some nodes.",
+        "busy": "Migrations, drains or upgrades are running. Wait for them to finish.",
+        "backups": "Backups are running. Their VMs move after the backup finishes.",
+        "version_skip": "{{from}} → {{to}} skips versions. The tested path is from the previous version.",
+        "data_format": "Nodes report different data formats. A previous upgrade may not have finished (new nodes read old data, old nodes may not read new data).",
+        "evacuation": "Some VMs have nowhere to go while their node is upgraded. Free capacity, or choose stop and move, pause in place or skip for them.",
+        "ha_reserve": "Emptying these nodes breaks the HA reserve. Free capacity or lower the reserve.",
+        "unmovable_vms": "Some VMs cannot migrate live. Choose stop and move, pause in place (with the node) or skip (leave the node as is)."
+      },
+      "checkWith": {
+        "upgrade_running": "Cluster upgrade {{name}} has not finished.",
+        "quorum_margin": "The cluster has {{voters}} voting node(s): while one restarts there is no quorum (writes stop for seconds and HA may lose nodes). Add a witness, or allow it.",
+        "busy": "Migrations, drains or upgrades are running ({{kinds}}). Wait for them to finish.",
+        "backups": "{{count}} backup(s) are running. Their VMs move after the backup finishes."
       }
     },
     "migration": {

@@ -362,6 +362,7 @@ async fn a_failed_vm_does_not_stop_the_others() {
     assert_eq!(failure["params"]["created"], "2");
     assert_eq!(failure["params"]["failed"], "web-02");
     assert_eq!(failure["params"]["total"], "3");
+    assert_eq!(failure["params"]["reason_code"], "name_taken");
     // 만든 대는 남고, 실패한 대의 볼륨은 지웠다.
     for name in ["web-01", "web-03"] {
         let (status, _) = admin.get(&format!("/vms/{name}")).await;

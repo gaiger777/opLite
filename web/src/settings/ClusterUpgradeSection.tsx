@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { cn } from "cn";
 import { Check, Circle, X } from "lucide-react";
 import { useState } from "react";
+import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 
 import { ApiError, call, useApi } from "@/api/client";
@@ -13,6 +14,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { formatDuration } from "@/dr/model";
+import i18n from "@/i18n";
 import { Pill, SettingsCard } from "@/settings/parts";
 
 type Schemas = components["schemas"];
@@ -266,6 +268,22 @@ function LastLine({ upgrade }: { upgrade: ClusterUpgrade }) {
 
 const LEVEL_TONE = { ok: "success", warning: "warning", blocking: "danger" } as const;
 
+/**
+ * 점검 하나의 글: 서버가 값(`params`)을 달았으면 그 값을 넣은 문구, 아니면 code의 문구(버전 건너뛰기는 계획의 버전),
+ * 모르는 code면 서버 글 그대로
+ */
+function checkText(t: TFunction, c: UpgradePlan["checks"][number], plan: UpgradePlan): string {
+  const params = c.params ?? {};
+  if (Object.keys(params).length > 0 && i18n.exists(`settingsUi.upgrade.checkWith.${c.code}`)) {
+    return t(`settingsUi.upgrade.checkWith.${c.code}`, params);
+  }
+  return t(`settingsUi.upgrade.check.${c.code}`, {
+    defaultValue: c.message,
+    from: plan.from_version ?? "?",
+    to: plan.to_version ?? "?",
+  });
+}
+
 /** 사전 점검과 노드 차례·VM 이동 계획 */
 export function PlanView({
   plan,
@@ -298,7 +316,7 @@ export function PlanView({
                 {t(`settingsUi.upgrade.level.${c.level}`)}
               </StatusChip>
               <span className="min-w-0 flex-1">
-                {c.message}
+                {checkText(t, c, plan)}
                 {[...(c.nodes ?? []), ...(c.vms ?? [])].length > 0 && (
                   <span className="text-muted-foreground">
                     {" "}

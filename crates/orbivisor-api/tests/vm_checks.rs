@@ -614,6 +614,11 @@ async fn planned_zone_rules_steer_the_node() {
             problem("placement", "placement_rule", "error")
         ]
     );
+    // 화면이 제 말로 옮길 값: 어긴 규칙 이름
+    assert_eq!(
+        answer["problems"][1]["params"]["rules"], "web-zone",
+        "{answer}"
+    );
     assert_eq!(count::<PlacementRuleSpec>(&env), 0);
 
     // 규칙을 쓸 권한(admin)이 없으면 배치 칸

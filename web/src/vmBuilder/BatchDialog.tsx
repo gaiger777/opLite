@@ -2,6 +2,7 @@
 // 서버 미리 보기 표(대마다 이름·주소·놓일 노드·문제 — `POST /vm-batch-checks`). 문제가 없으면 만들기(`POST /vm-batches` — Task 하나)
 // 뒤 진행을 보이고, 끝나면 VM 목록으로 간다. 일부가 실패하면 빠진 대만 다시 만든다.
 import { useEffect, useMemo, useState } from "react";
+import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
 
@@ -18,7 +19,9 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import i18n from "@/i18n";
 import { errorMessage } from "@/i18n/errors";
+import { formatBytes, formatMib } from "@/lib/format";
 import { cidrOf } from "@/sdn/ipMap";
 import { IpMapButton } from "@/sdn/IpMapPicker";
 import { trackTask } from "@/tasks/tasks";
@@ -52,7 +55,45 @@ const ROW_CODES = [
   "mac_in_use",
   "pool_space",
   "quota_exceeded",
+  "overcommit",
 ];
+
+/** 서버가 단 값(`params`)을 문구에 넣을 모양으로: `*_mib`는 사람 단위로(`need_mib` → `need`), 할당량은 차원 이름과 단위로 */
+function shown(t: TFunction, params: Record<string, string>): Record<string, string> {
+  const out: Record<string, string> = { ...params };
+  for (const [key, value] of Object.entries(params)) {
+    if (key.endsWith("_mib") && /^\d+$/.test(value)) {
+      out[key.slice(0, -"_mib".length)] = formatMib(Number(value));
+    }
+  }
+  const dim = params.dimension;
+  if (dim) {
+    out.dim = t(`folders.dim.${dim}`, { defaultValue: dim });
+    const unit = dim.endsWith("_mib") ? formatMib : dim.endsWith("_bytes") ? formatBytes : String;
+    for (const key of ["limit", "used"]) {
+      if (/^\d+$/.test(params[key] ?? "")) {
+        out[key] = unit(Number(params[key]));
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * 문제 하나의 자세한 설명(표 칸에 마우스를 올리면): 서버가 값을 달았으면 그 값을 넣은 문구, 아니면 코드의 문구, 모르는
+ * 코드면 서버 글 그대로
+ */
+function problemHelp(t: TFunction, p: VmBatchCheck["problems"][number]): string {
+  const params = p.params ?? {};
+  const base = "vmBuilder.batch";
+  if (Object.keys(params).length > 0 && i18n.exists(`${base}.rowHelpWith.${p.code}`)) {
+    return t(`${base}.rowHelpWith.${p.code}`, shown(t, params));
+  }
+  if (i18n.exists(`${base}.rowHelp.${p.code}`)) {
+    return t(`${base}.rowHelp.${p.code}`);
+  }
+  return p.message;
+}
 
 const EMPTY_STATIC: StaticForm = { start: "", prefix: "24", gateway: "" };
 
@@ -144,6 +185,16 @@ export function BatchDialog({ count, onClose }: { count: number; onClose(): void
   const rows = check?.rows ?? [];
   const missing = state === "failed" ? missingNames(names, b.ctx) : [];
   const progress = task?.status.progress?.stage;
+  // 첫 실패의 까닭은 서버가 단 코드(`reason_code`)로 짧게 번역하고, 모르는 코드면 서버 글 그대로
+  const failedText = () => {
+    const p = task?.status.failure?.params;
+    return p?.reason_code && ROW_CODES.includes(p.reason_code)
+      ? t("vmBuilder.batch.failedWhy", {
+          names: p.failed ?? "",
+          reason: t(`vmBuilder.batch.row.${p.reason_code}`),
+        })
+      : (task?.status.error ?? "");
+  };
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent size="xl" className="max-h-[90dvh] overflow-y-auto">
@@ -275,9 +326,13 @@ export function BatchDialog({ count, onClose }: { count: number; onClose(): void
             .filter((p) => p.code !== "lan_unverified")
             .map((p, k) => (
               <p key={k} className="text-sm" data-level={p.level === "warn" ? "warn" : "error"}>
-                {BATCH_CODES.includes(p.code)
-                  ? t(`vmBuilder.batch.code.${p.code}`, { message: p.message })
-                  : p.message}
+                {p.params &&
+                Object.keys(p.params).length > 0 &&
+                i18n.exists(`vmBuilder.batch.codeWith.${p.code}`)
+                  ? t(`vmBuilder.batch.codeWith.${p.code}`, shown(t, p.params))
+                  : BATCH_CODES.includes(p.code)
+                    ? t(`vmBuilder.batch.code.${p.code}`, { message: p.message })
+                    : p.message}
               </p>
             ))}
           <table className="w-full text-sm [&_td]:pr-3 [&_th]:pr-3 [&_th]:whitespace-nowrap">
@@ -303,13 +358,7 @@ export function BatchDialog({ count, onClose }: { count: number; onClose(): void
                   <td className="whitespace-nowrap">{r.node ?? r.start_node ?? "—"}</td>
                   <td
                     className={r.ok ? "text-muted-foreground" : "text-destructive"}
-                    title={
-                      r.problems
-                        .map((p) =>
-                          p.code === "no_node" ? t("vmBuilder.batch.rowHelp.no_node") : p.message,
-                        )
-                        .join("\n") || undefined
-                    }
+                    title={r.problems.map((p) => problemHelp(t, p)).join("\n") || undefined}
                   >
                     <span className="line-clamp-2">
                       {r.problems
@@ -334,7 +383,7 @@ export function BatchDialog({ count, onClose }: { count: number; onClose(): void
         {taskId && (
           <p className="text-sm" aria-live="polite">
             {state === "failed"
-              ? t("vmBuilder.batch.failed", { error: task?.status.error ?? "" })
+              ? t("vmBuilder.batch.failed", { error: failedText() })
               : t("vmBuilder.batch.running", { stage: progress ?? "…" })}
           </p>
         )}

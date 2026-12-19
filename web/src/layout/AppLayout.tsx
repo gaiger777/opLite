@@ -308,7 +308,16 @@ function MobileNav({ open, onOpenChange }: { open: boolean; onOpenChange(v: bool
         className="flex w-72 flex-col gap-0 bg-sidebar p-0"
         aria-describedby={undefined}
       >
-        <SheetTitle className="flex h-14 shrink-0 items-center px-4 text-lg">Orbivisor</SheetTitle>
+        <SheetTitle className="flex h-14 shrink-0 text-lg">
+          {/* 사이드바 머리처럼 누르면 홈으로 가고 서랍을 닫는다. */}
+          <Link
+            to="/"
+            onClick={() => onOpenChange(false)}
+            className="flex flex-1 items-center px-4 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+          >
+            Orbivisor
+          </Link>
+        </SheetTitle>
         <NavTree onNavigate={() => onOpenChange(false)} />
       </SheetContent>
     </Sheet>

@@ -106,6 +106,28 @@ it("fills the dictionary with the failure values", async () => {
   await i18n.changeLanguage("en");
 });
 
+it("words the first reason of a batch by its code, and keeps unknown reasons as sent", async () => {
+  await i18n.changeLanguage("ko");
+  const params = {
+    created: "1",
+    failed: "web-2",
+    total: "2",
+    reason: "no node can run this VM (...)",
+  };
+  const coded = failed({ code: "vm_batch_partial", params: { ...params, reason_code: "no_node" } });
+  expect(failureText(coded, i18n.t)!.cause).toBe("만든 1대는 남았습니다. 첫 까닭: 놓을 노드 없음");
+  const unknown = failed({
+    code: "vm_batch_partial",
+    params: { ...params, reason_code: "new_code" },
+  });
+  expect(failureText(unknown, i18n.t)!.cause).toContain("no node can run this VM (...)");
+  // 옛 서버(코드 없음)도 원문
+  expect(failureText(failed({ code: "vm_batch_partial", params }), i18n.t)!.cause).toContain(
+    "no node can run this VM",
+  );
+  await i18n.changeLanguage("en");
+});
+
 it("links to the pages the failure values name", () => {
   expect(failureLinks({ code: "pool_full", params: { pool: "local", node: "svc02" } })).toEqual([
     { kind: "storage-pool", name: "local", href: "/storage-pools?pool=local" },

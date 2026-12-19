@@ -130,6 +130,41 @@ fn slot_of(e: &ApiError, spec: &VmSpec) -> String {
         .unwrap_or_else(|| area_of(e.code).into())
 }
 
+/// 화면이 제 말로 옮길 때 넣을 거절의 값: 코드마다 정한 `details` 칸만(글자·수는 그대로, 글자 목록은 `, `로 이음). 노드
+/// id·폴더 id처럼 글에 없는 값은 싣지 않는다.
+pub(crate) fn params_of(e: &ApiError) -> BTreeMap<String, String> {
+    let keys: &[&str] = match e.code {
+        "ha_capacity" => &[
+            "capacity_mib",
+            "reserve_mib",
+            "used_mib",
+            "need_mib",
+            "group",
+        ],
+        "placement_rule" => &["rules"],
+        "quota_exceeded" => &["dimension", "limit", "used"],
+        _ => &[],
+    };
+    let Some(details) = &e.details else {
+        return BTreeMap::new();
+    };
+    keys.iter()
+        .filter_map(|k| {
+            let v = match details.get(*k)? {
+                serde_json::Value::String(s) => s.clone(),
+                serde_json::Value::Number(n) => n.to_string(),
+                serde_json::Value::Array(a) => a
+                    .iter()
+                    .map(|x| x.as_str().map(str::to_string))
+                    .collect::<Option<Vec<_>>>()?
+                    .join(", "),
+                _ => return None,
+            };
+            Some((k.to_string(), v))
+        })
+        .collect()
+}
+
 /// 모은 문제(같은 자리·코드는 하나로)
 #[derive(Default)]
 struct Problems {
@@ -141,6 +176,17 @@ struct Problems {
 
 impl Problems {
     fn push(&mut self, at: &str, level: VmCheckLevel, code: &str, message: String) {
+        self.push_with(at, level, code, message, BTreeMap::new());
+    }
+
+    fn push_with(
+        &mut self,
+        at: &str,
+        level: VmCheckLevel,
+        code: &str,
+        message: String,
+        params: BTreeMap<String, String>,
+    ) {
         if self.found.iter().any(|p| p.at == at && p.code == code) {
             return;
         }
@@ -149,6 +195,7 @@ impl Problems {
             code: code.into(),
             message,
             level,
+            params,
         });
     }
 
@@ -158,7 +205,8 @@ impl Problems {
             return Err(e);
         }
         self.refused |= is_refusal(&e);
-        self.push(at, VmCheckLevel::Error, e.code, e.message);
+        let params = params_of(&e);
+        self.push_with(at, VmCheckLevel::Error, e.code, e.message, params);
         Ok(())
     }
 
@@ -474,7 +522,13 @@ pub(crate) async fn check_planned_in(
                 let (picked, hint) = start_node(state, &vm, &scoring.scorer(), &planned)?;
                 // 계획 86: 켜면 놓을 노드가 오버커밋 한도 때문에만 없으면 경고(만들기는 받는다 — 켤 때 막힌다)
                 if let Some(hint) = hint {
-                    found.push("placement", VmCheckLevel::Warn, "overcommit", hint);
+                    found.push_with(
+                        "placement",
+                        VmCheckLevel::Warn,
+                        "overcommit",
+                        hint.message,
+                        hint.params,
+                    );
                 }
                 start = picked;
                 name(picked)?
@@ -507,7 +561,7 @@ fn start_node(
     vm: &Vm,
     scorer: &score::Scorer,
     planned: &Planned,
-) -> Result<(Option<Uuid>, Option<String>), ApiError> {
+) -> Result<(Option<Uuid>, Option<crate::scheduler::OvercommitShortfall>), ApiError> {
     let mut inv = crate::scheduler::Inventory::load(&state.cluster)?;
     inv.volumes.extend(planned.volumes.iter().cloned());
     inv.rules.extend(planned.rules.iter().cloned());
@@ -516,7 +570,10 @@ fn start_node(
     on.spec.power = PowerState::Running;
     match crate::scheduler::schedule_with(&on, &inv, scorer) {
         Ok(node) => Ok((Some(node), None)),
-        Err(_) => Ok((None, crate::scheduler::overcommit_hint(&on, &inv, None))),
+        Err(_) => Ok((
+            None,
+            crate::scheduler::overcommit_shortfall(&on, &inv, None),
+        )),
     }
 }
 
