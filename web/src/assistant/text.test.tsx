@@ -185,3 +185,17 @@ describe("evidence labels by code", () => {
     }
   });
 });
+
+it("drops Markdown marks the model was told not to use: bold, headings, backticks", () => {
+  const { container } = render(
+    <MemoryRouter>
+      <AnswerText
+        text={"### 장애 요약\n- **디스크 파일이 없음** (`diag-fail`) [e1]\n  ## 2 x ** 3"}
+        evidence={evidence(E1)}
+      />
+    </MemoryRouter>,
+  );
+  expect(container.querySelector("[data-answer]")!.textContent).toBe(
+    "장애 요약\n- 디스크 파일이 없음 (diag-fail) e1\n  2 x  3",
+  );
+});
