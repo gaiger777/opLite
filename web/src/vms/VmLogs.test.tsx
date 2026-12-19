@@ -48,15 +48,15 @@ it("shows the QEMU log first and switches kinds", async () => {
 
 it("says when the VM has no serial port or no log yet", async () => {
   mockLists({ vm: [web], node: [NODE] });
-  logs((kind) =>
-    kind === "serial" ? { exists: false, serial_port: false } : { exists: false },
-  );
+  logs((kind) => (kind === "serial" ? { exists: false, serial_port: false } : { exists: false }));
   renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/web?tab=logs" });
   expect(await screen.findByText("No log yet.")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Download" })).toBeDisabled();
   await userEvent.click(screen.getByRole("button", { name: "Serial console (this run)" }));
   expect(
-    await screen.findByText("This VM does not record its serial console: it has no serial port, or it is an encrypted or confidential VM.",),
+    await screen.findByText(
+      "This VM does not record its serial console: it has no serial port, or it is an encrypted or confidential VM.",
+    ),
   ).toBeInTheDocument();
 });
 
