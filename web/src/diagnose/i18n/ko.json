@@ -55,6 +55,7 @@
     },
     "detail": {
       "no_failed_task": "이 시간에 실패한 작업이 없습니다.",
+      "vm_start_failed": "VM을 켜지 못했습니다.",
       "task_failed": "작업 {{op}}이 실패했습니다.",
       "not_vm": "VM이 아니라 보지 않습니다.",
       "no_log_permission": "로그를 볼 권한이 없습니다.",

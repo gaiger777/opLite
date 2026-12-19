@@ -55,6 +55,7 @@
     },
     "detail": {
       "no_failed_task": "No task failed in this time.",
+      "vm_start_failed": "The VM failed to start.",
       "task_failed": "Task {{op}} failed.",
       "not_vm": "Not a VM, not checked.",
       "no_log_permission": "You may not read the logs.",

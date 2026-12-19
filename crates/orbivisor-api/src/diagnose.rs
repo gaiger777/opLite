@@ -23,6 +23,7 @@ use orbivisor_types::diagnose::{
     Diagnosis, MAX_LOG_LINES, MAX_PER_SOURCE, SymptomFacts, TimelineEntry, TimelineLevel,
     TimelineSource, checks_for, select_symptom, uuid_time_ms,
 };
+use orbivisor_types::log_mask::mask_secrets;
 use orbivisor_types::logs::{LogLevel, NodeLogQuery, NodeLogSource};
 use orbivisor_types::network::{NetworkSpec, USER_NETWORK};
 use orbivisor_types::node::{NODE_LOGS, Node, NodeSpec};
@@ -522,6 +523,14 @@ async fn gather(
     })
 }
 
+/// 꺼진 VM에 reconciler가 남긴 켜기 실패 오류(`failed to start: …`)
+fn start_error(vm: &Vm) -> Option<&str> {
+    matches!(vm.status.phase, VmPhase::Stopped | VmPhase::Failed)
+        .then_some(vm.status.last_error.as_deref())
+        .flatten()
+        .filter(|e| e.starts_with("failed to start: "))
+}
+
 /// 원문의 첫 줄(많아야 [`MAX_TEXT`]자)
 fn first_line(s: &str) -> String {
     s.lines()
@@ -594,6 +603,7 @@ impl Facts {
                 .vm
                 .as_ref()
                 .is_some_and(|v| v.spec.power == PowerState::Running),
+            vm_start_error: self.vm.as_ref().is_some_and(|v| start_error(v).is_some()),
         }
     }
 
@@ -712,7 +722,12 @@ pub(crate) fn check(id: CheckId, f: &Facts) -> DiagnoseCheck {
                         .find(|t| t.status.state == TaskState::Failed)
                 });
             match failed {
-                None => new(Ok, "no_failed_task"),
+                // 작업 없이 설정으로 켜다 실패한 VM은 reconciler가 남긴 상태 오류가 원인이다.
+                None => match f.vm.as_ref().and_then(start_error) {
+                    // QEMU 명령줄 조각이 섞일 수 있어 가린 뒤 보인다.
+                    Some(e) => new(Problem, "vm_start_failed").text(first_line(&mask_secrets(e))),
+                    None => new(Ok, "no_failed_task"),
+                },
                 Some(t) => {
                     let mut c = new(Problem, "task_failed")
                         .param("op", op_kind(&t.spec.op))
@@ -1674,6 +1689,38 @@ mod tests {
         assert_eq!(c.params["op"], "vm-start");
         assert_eq!(c.text.as_deref(), Some("not enough memory"));
         assert!(c.href.unwrap().starts_with("/tasks?task="));
+    }
+
+    /// 작업 없이 설정(`power: running`)으로 켜다 실패하면 reconciler의 상태 오류가 첫 문제다(랩에서 찾음).
+    #[test]
+    fn a_start_failure_without_a_task_comes_from_the_vm_status() {
+        let mut f = facts();
+        let vm = f.vm.as_mut().unwrap();
+        vm.status.phase = VmPhase::Failed;
+        vm.status.last_error = Some(
+            "failed to start: QEMU failed to start: -drive file=/x.qcow2,password=hunter2: No such file"
+                .into(),
+        );
+        assert_eq!(
+            orbivisor_types::diagnose::select_symptom(&f.symptom_facts()),
+            orbivisor_types::diagnose::Symptom::VmWontStart
+        );
+        let c = check(CheckId::TaskFailure, &f);
+        assert_eq!(c.state, DiagnoseCheckState::Problem);
+        assert_eq!(c.detail_code, "vm_start_failed");
+        assert_eq!(
+            c.text.as_deref(),
+            Some(
+                "failed to start: QEMU failed to start: -drive file=/x.qcow2,password=•••• No such file"
+            )
+        );
+        // 다시 돌고 있으면 지난 오류는 원인이 아니다
+        let vm = f.vm.as_mut().unwrap();
+        vm.status.phase = VmPhase::Running;
+        assert_eq!(
+            check(CheckId::TaskFailure, &f).detail_code,
+            "no_failed_task"
+        );
     }
 
     #[test]
