@@ -25,6 +25,7 @@
       "backup_failed": "Backup failed",
       "storage_problem": "Storage problem",
       "network_problem": "Network problem",
+      "capacity_runway": "Capacity running out",
       "general": "General check"
     },
     "checks": "Checks",
@@ -58,7 +59,8 @@
       "backup_target": "Backup store",
       "pool_state": "Pool state",
       "recent_failures": "Failed tasks",
-      "firing_alerts": "Firing alerts"
+      "firing_alerts": "Firing alerts",
+      "capacity_forecast": "Capacity forecast"
     },
     "detail": {
       "no_failed_task": "No task failed in this time.",
@@ -120,7 +122,15 @@
       "firing": "{{count}} firing alerts: {{names}}",
       "vm_log_missing": "No QEMU log file (never started on this version).",
       "vm_logs_unreadable": "Could not read the VM logs (node offline or older version).",
-      "vm_never_placed": "The VM has not been placed on a node yet."
+      "vm_never_placed": "The VM has not been placed on a node yet.",
+      "not_capacity_alert": "Not a capacity forecast alert.",
+      "no_forecast_permission": "No permission to see the capacity forecast.",
+      "forecast_unavailable": "Could not read the capacity forecast.",
+      "forecast_already_full": "{{resource}}: already full.",
+      "forecast_full_soon": "{{resource}}: may be full in about {{days}} days ({{date}}). {{used_pct}} % used now.",
+      "forecast_unsteady": "{{resource}}: {{used_pct}} % used now, and usage swings up and down (R² {{r2}}), so the trend is not reliable. The alert fires only above 80 %.",
+      "forecast_full_later": "{{resource}}: may be full around {{date}}, so there is still room.",
+      "forecast_ok": "No resource is about to fill up."
     },
     "filter": {
       "label": "Show",

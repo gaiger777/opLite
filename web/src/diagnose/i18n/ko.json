@@ -25,6 +25,7 @@
       "backup_failed": "백업 실패",
       "storage_problem": "스토리지 문제",
       "network_problem": "네트워크 문제",
+      "capacity_runway": "용량 부족 예상",
       "general": "일반 점검"
     },
     "checks": "점검 순서",
@@ -58,7 +59,8 @@
       "backup_target": "백업 저장소",
       "pool_state": "풀 상태",
       "recent_failures": "실패한 작업",
-      "firing_alerts": "울리는 경보"
+      "firing_alerts": "울리는 경보",
+      "capacity_forecast": "용량 예측"
     },
     "detail": {
       "no_failed_task": "이 시간에 실패한 작업이 없습니다.",
@@ -120,7 +122,15 @@
       "firing": "울리는 경보 {{count}}개: {{names}}",
       "vm_log_missing": "QEMU 로그 파일이 없습니다(이 판에서 켠 적 없음).",
       "vm_logs_unreadable": "VM 로그를 읽지 못했습니다(노드 꺼짐·옛 판).",
-      "vm_never_placed": "VM이 아직 어느 노드에도 놓이지 않았습니다."
+      "vm_never_placed": "VM이 아직 어느 노드에도 놓이지 않았습니다.",
+      "not_capacity_alert": "용량 예측 경보가 아니라 보지 않습니다.",
+      "no_forecast_permission": "용량 예측을 볼 권한이 없습니다.",
+      "forecast_unavailable": "용량 예측을 읽지 못했습니다.",
+      "forecast_already_full": "{{resource}}: 이미 가득 찼습니다.",
+      "forecast_full_soon": "{{resource}}: 약 {{days}}일 뒤({{date}}) 가득 찰 것으로 보입니다. 지금 {{used_pct}} % 사용.",
+      "forecast_unsteady": "{{resource}}: 지금 {{used_pct}} % 사용이고 사용량이 오르내려(R² {{r2}}) 추세를 믿기 어렵습니다. 80 %를 넘어야 경보가 울립니다.",
+      "forecast_full_later": "{{resource}}: {{date}}쯤 가득 찰 것으로 보여 아직 여유가 있습니다.",
+      "forecast_ok": "곧 가득 찰 자원이 없습니다."
     },
     "filter": {
       "label": "보일 종류",
