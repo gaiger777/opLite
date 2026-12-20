@@ -165,6 +165,32 @@ orbivisorctl network list
 - 켜진 VM의 주소 바꾸기는 SDN과 같다 — 바꾸는 동안 포트 보안이 옛 주소도 받고, 내장 DHCP는 새 주소만 준다([켜진 VM의 주소
   바꾸기](#켜진-vm의-주소-바꾸기)). 서브넷이 없는 NIC는 지금과 바이트까지 같다(검사 없음).
 
+#### 허용 주소 (라우터·방화벽 VM)
+
+남의 패킷을 넘겨주는 VM(라우터·방화벽·VPN 같은 VNF)은 제 주소가 아닌 보낸 주소로 내보낸다. 포트 보안은 이것을 버리므로
+그런 NIC에는 **허용 주소**(`allowed_addresses`, 계획 139-2)를 준다 — 포트 보안이 NIC 주소와 함께 받는 대역이다.
+
+```sh
+orbivisorctl vm nic add fw lan --allowed-address 10.20.0.0/16 --allowed-address 0.0.0.0/0
+orbivisorctl vm nic set fw 1 --allowed-address 0.0.0.0/0      # 준 것으로 바꿈
+orbivisorctl vm nic set fw 1 --no-allowed-addresses           # 모두 뺌
+orbivisorctl vm get fw                                        # stderr: nic 1 (lan): allowed 0.0.0.0/0
+```
+
+- 대역은 NIC마다 16개까지, 서로 겹치지 않게(같은 대역 포함), **주소(`ips`)가 있는 NIC에만** 준다(아니면 400 `invalid_nic` — 주소가
+  없으면 포트 보안도 없다). `0.0.0.0/0`·`::/0`도 된다(모든 곳으로 가는 라우터).
+- MAC 검사는 그대로다(VNF도 제 MAC으로 보낸다). 보안 그룹 규칙도 그대로 걸린다. 내장 DHCP·ARP 응답·IPAM은 NIC 주소만 쓴다 —
+  허용 주소에는 DHCP 임대도 ARP 응답도 주지 않는다.
+- 켜진 VM에서도 바꿀 수 있고 곧바로 적용된다(장치가 아니다). 웹은 VM 편집의 NIC 주소 칸 아래 [허용 주소] 칸(쉼표로 여럿)이고,
+  값이 있으면 "이 NIC가 다른 주소로 보낼 수 있습니다(라우터·방화벽 VM용)"를 보인다.
+- **보안.** 허용 주소는 같은 네트워크의 다른 VM 주소로 보내기(흉내)를 연다. 그래서 VM 설정 권한(`vm.config`)이나 NIC 붙이기
+  (`network.assign`)로는 안 되고, **그 NIC 네트워크의 `network.config`**가 있어야 넣거나 넓힌다(403). VM 만들기·고치기·NIC 더하기뿐
+  아니라 복제·템플릿 배포(원본의 허용 주소를 가져올 때), 스냅샷 되돌리기(지금보다 넓은 목록을 되살릴 때), 백업 복원, 다른 클러스터에서
+  옮겨 오기, 네트워크 옮기기(허용 주소 NIC가 있으면 대상 네트워크의), 복구 시험 넘기기도 같다. 그대로 두거나 빼기만 하는 편집은 권한을
+  보지 않는다. 바꾼 것은 VM 편집 감사 설명에 `nic[0].allowed=0.0.0.0/0`으로 남는다. 꼭 필요한 대역만 주고, 넓은 대역을 준 VM은
+  보안 그룹으로 좁힌다.
+- 모든 노드가 `nic-allowed-addresses`를 알릴 때만 받는다(버전이 섞인 클러스터는 409 `cluster_upgrading`).
+
 ### 요구와 버전이 섞인 클러스터
 
 - **노드.** 커널 네트워크의 내장 DHCP·포트 보안은 Linux 노드와 nftables(`status.firewall: true`)가 필요하다. 위트니스·macOS 노드에는 그런
@@ -525,6 +551,9 @@ ML2/OVN이 하는 자리(OVN에 원하는 상태를 쓰는 관리 시스템)를 
   포트는 **꺼 둔다**(`enabled=false` — 아무것도 오가지 않음). MAC만인 포트 보안은 어느 IP든 보내게 두기 때문이다. 주소를
   받으면(VM 편집 — 켜진 VM도 된다, `network ips --fill`) 다음 동기화에 켜진다. 웹의 VM 상세·IP 표는 이 NIC를 "꺼짐: 주소
   없음"으로 보인다. 서브넷이 없는 SDN 네트워크는 L2만이라 MAC만으로 켠다.
+- **허용 주소.** 라우터·방화벽 VM의 NIC는 [허용 주소](#허용-주소-라우터방화벽-vm)의 대역을 `port_security` 끝에 `IP/plen`으로
+  붙인다(`addresses`는 그대로 — DHCP·ARP 응답은 NIC 주소만). OVN은 들어오는 쪽 목적지도 같은 목록으로 보므로, 라우터 정책이나 정적
+  경로로 이 VM에 보낸 남의 목적지 패킷도 들어간다. 그 네트워크의 `network.config`가 있어야 준다.
 
 ### 설정하기
 
