@@ -107,6 +107,19 @@ async fn audit(env: &Env) -> Vec<AuditEntry> {
         .unwrap()
 }
 
+/// 감사 쓰기는 기다리지 않는다(쓰기 스레드) — `found`가 맞을 때까지 다시 읽는다.
+async fn audit_until(env: &Env, found: impl Fn(&[AuditEntry]) -> bool) -> Vec<AuditEntry> {
+    let start = Instant::now();
+    loop {
+        let entries = audit(env).await;
+        if found(&entries) {
+            return entries;
+        }
+        assert!(start.elapsed() < WAIT, "audit entries: {entries:#?}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
 /// 아이디·암호로 받은 토큰은 원격에서 `remote-<이 클러스터>` 이름의 교체 가능 토큰(이 클러스터에 묶임)이고, 그대로 원격
 /// 등록에 쓴다. 감사에는 사용자 이름만 있고 암호는 없다. 같은 이름이 있으면 `-2`. 원격의 세션은 닫는다.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -163,9 +176,8 @@ async fn a_password_sign_in_gets_a_rotatable_token() {
     assert_eq!(again["name"], "remote-test-2");
 
     // 이 클러스터 감사: 사용자 이름은 있고 암호·토큰은 없다.
-    let entries = audit(&local).await;
+    let entries = audit_until(&local, |e| format!("{e:?}").contains("as user ops")).await;
     let text = format!("{entries:?}");
-    assert!(text.contains("as user ops"), "{text}");
     assert!(!text.contains(PASSWORD), "{text}");
     assert!(!text.contains(token.rsplit('_').next().unwrap()), "{text}");
     // 원격 감사에도 암호가 없다.
@@ -192,15 +204,16 @@ async fn refusals_are_clear() {
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert_eq!(body["code"], "remote_fingerprint_mismatch");
     // 지문이 다르면 로그인하지 않았다(원격 시도 기록 없음 — 원격 감사에 로그인 줄이 없다).
-    let logins = audit(&r.env)
+    let is_login = |e: &AuditEntry| {
+        e.path.ends_with("/auth/login")
+            && e.detail
+                .as_deref()
+                .is_some_and(|d| d.contains("username=ops"))
+    };
+    let logins = audit_until(&r.env, |es| es.iter().any(is_login))
         .await
         .into_iter()
-        .filter(|e| {
-            e.path.ends_with("/auth/login")
-                && e.detail
-                    .as_deref()
-                    .is_some_and(|d| d.contains("username=ops"))
-        })
+        .filter(is_login)
         .count();
     assert_eq!(
         logins, 1,
@@ -357,11 +370,10 @@ async fn the_leader_records_expiry_and_rotates() {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     // 감사(이 클러스터)
-    let entries = audit(&local).await;
-    assert!(
-        entries.iter().any(|e| e.action == "remote.token_rotated"),
-        "{entries:#?}"
-    );
+    let entries = audit_until(&local, |es| {
+        es.iter().any(|e| e.action == "remote.token_rotated")
+    })
+    .await;
     assert!(!format!("{entries:?}").contains(dr.spec.token.rsplit('_').next().unwrap()));
     poller.shutdown().await;
 }
