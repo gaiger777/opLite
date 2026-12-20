@@ -21592,6 +21592,11 @@ export interface components {
                     updates?: components["schemas"]["NodeUpdates"];
                     /** @description 이 노드에서 도는 orbivisord의 빌드 버전. 노드가 등록할 때 쓴다(옛 버전 노드는 None). */
                     version?: string;
+                    /**
+                     * @description 이 노드가 virtio NIC에 vhost-net을 쓴다(계획 139-1): 가속이 KVM이고 시작할 때 `/dev/vhost-net`을 열어 보았다. 거짓이면
+                     *     QEMU가 패킷을 나른다(TCG·장치 없음·옛 노드·macOS·위트니스). 옛 노드는 무시한다.
+                     */
+                    vhost_net?: boolean;
                 };
             }[];
             /** Format: int64 */
@@ -24343,6 +24348,12 @@ export interface components {
              *     노드도 VM을 푼다.
              */
             qos?: components["schemas"]["NicQos"];
+            /**
+             * Format: int32
+             * @description virtio NIC의 큐 수(계획 139-1, 2~[`MAX_NIC_QUEUES`], VM 최대 vCPU 이하). 없거나 1이면 큐 하나(지금 그대로). 둘 이상이면
+             *     노드가 tap을 `multi_queue`로 만들고 virtio 장치를 `mq=on`으로 단다. 모든 노드가 `nic-multiqueue`를 알릴 때만 쓴다.
+             */
+            queues?: number;
             /** @description 이 NIC에 거는 보안 그룹 이름(8개 이하, 겹치지 않게). 비어 있지 않으면 방화벽이 켜진다. */
             security_groups?: string[];
         };
@@ -25625,6 +25636,11 @@ export interface components {
             updates?: components["schemas"]["NodeUpdates"];
             /** @description 이 노드에서 도는 orbivisord의 빌드 버전. 노드가 등록할 때 쓴다(옛 버전 노드는 None). */
             version?: string;
+            /**
+             * @description 이 노드가 virtio NIC에 vhost-net을 쓴다(계획 139-1): 가속이 KVM이고 시작할 때 `/dev/vhost-net`을 열어 보았다. 거짓이면
+             *     QEMU가 패킷을 나른다(TCG·장치 없음·옛 노드·macOS·위트니스). 옛 노드는 무시한다.
+             */
+            vhost_net?: boolean;
         };
         /**
          * @description 노드 하나가 본 저장소(§6 — `NodeStatus.backup_stores`). 이 노드가 그 저장소를 쓸 수 있을 때만 60초마다
@@ -30256,6 +30272,11 @@ export interface components {
                 updates?: components["schemas"]["NodeUpdates"];
                 /** @description 이 노드에서 도는 orbivisord의 빌드 버전. 노드가 등록할 때 쓴다(옛 버전 노드는 None). */
                 version?: string;
+                /**
+                 * @description 이 노드가 virtio NIC에 vhost-net을 쓴다(계획 139-1): 가속이 KVM이고 시작할 때 `/dev/vhost-net`을 열어 보았다. 거짓이면
+                 *     QEMU가 패킷을 나른다(TCG·장치 없음·옛 노드·macOS·위트니스). 옛 노드는 무시한다.
+                 */
+                vhost_net?: boolean;
             };
         };
         /** @description 모든 리소스가 공유하는 봉투. spec은 API가, status는 reconciler가 쓴다. */

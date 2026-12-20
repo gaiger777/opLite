@@ -1030,6 +1030,11 @@
         "how": "virtio: 빠른 가상 장치(권장). Linux는 바로 됩니다.\ne1000e: 호환용. Windows 설치 프로그램처럼 VirtIO 드라이버가 없을 때만.",
         "when": "Windows는 설치 뒤 VirtIO 드라이버를 넣고 virtio로 바꾸면 더 빠릅니다."
       },
+      "nicQueues": {
+        "what": "virtio NIC 하나가 갖는 보내기·받기 큐의 수입니다. 비우면 1입니다.",
+        "how": "큐마다 다른 vCPU가 패킷을 나눠 처리합니다. 게스트 Linux는 vCPU 수까지 저절로 켭니다(ethtool -L로 바꿀 수 있음).",
+        "when": "방화벽·라우터 같은 VNF VM이나 트래픽이 많은 VM에서 vCPU 수만큼 줍니다. VM의 vCPU 수보다 많을 수 없고, VM을 끈 뒤에만 바꿉니다."
+      },
       "nicMac": {
         "what": "NIC의 하드웨어 주소입니다. 비우면 자동으로 정합니다.",
         "when": "DHCP 예약이나 라이선스가 특정 MAC에 묶였을 때만 직접 씁니다."

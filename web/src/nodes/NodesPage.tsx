@@ -499,6 +499,10 @@ export function NodesPage() {
               })}
             </span>
           )}
+          {/* KVM 노드가 /dev/vhost-net을 열 수 있으면(계획 139-1). 없으면 QEMU가 패킷을 나른다. */}
+          {node.status.vhost_net && (
+            <span className="block text-xs text-muted-foreground">{t("nodes.vhostNet")}</span>
+          )}
         </>
       ),
     },
