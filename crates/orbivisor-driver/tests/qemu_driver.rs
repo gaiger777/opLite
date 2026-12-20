@@ -1314,6 +1314,7 @@ fn user_nic() -> RuntimeNic {
     RuntimeNic {
         mac: "52:54:00:12:34:57".parse().unwrap(),
         model: NicModel::Virtio,
+        queues: 1,
         backend: NicBackend::User,
     }
 }

@@ -6,10 +6,11 @@ use std::io::{Read, Seek, SeekFrom};
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd, RawFd};
 use std::path::{Path, PathBuf};
 
-use orbivisor_qemu::{PassedDisk, PassedFds, PassedImage, RuntimePaths};
+use orbivisor_qemu::{PassedDisk, PassedFds, PassedImage, PassedTap, RuntimePaths};
 use orbivisor_types::runtime::{
     DiskKind, ImageFormat, LiveRestoreDisk, LiveRestoreSource, RuntimeDisk, VmRuntimeSpec,
 };
+use orbivisor_types::vm::NicModel;
 
 use crate::DriverError;
 
@@ -26,13 +27,15 @@ pub(crate) struct OpenedDisks {
     pub media: Vec<(String, RawFd)>,
     /// 라이브 복원 원본이 옛 qcow2 백업 체인인 디스크마다 그 파일들의 fd(계획 98-3)
     pub live_chains: Vec<Option<Vec<RawFd>>>,
-    /// tap NIC마다 opld가 연 tap 큐의 fd(계획 98-4)
-    pub taps: Vec<Option<RawFd>>,
+    /// tap NIC마다 opld가 연 tap 큐와 vhost-net의 fd(계획 98-4·139-1)
+    pub taps: Vec<Option<PassedTap>>,
     /// 직렬 콘솔 기록 파일의 fd(계획 138-2, virt VM만)
     pub serial_log: Option<RawFd>,
     fds: Vec<OwnedFd>,
     /// 이 VM만 쓰는 fd(읽고 쓰는 디스크 — 계획 98-6 라벨). 나머지(backing·매체·읽기 전용 디스크)는 여러 VM이 읽는다.
     private: Vec<RawFd>,
+    /// 파일이 아니라 장치인 fd(tap 큐·vhost-net — 라벨을 붙이지 않는다)
+    devices: Vec<RawFd>,
 }
 
 impl OpenedDisks {
@@ -55,32 +58,46 @@ impl OpenedDisks {
         self.serial_log = Some(fd);
     }
 
-    /// NIC `nics`의 tap을 연다(`net`이 tap을 만든 뒤 — 계획 98-4). 사용자 NIC와 여는 법이 없는 `net`(시험의 가짜)은
-    /// None이다.
+    /// NIC `nics`의 tap을 큐마다 연다(`net`이 tap을 만든 뒤 — 계획 98-4·139-1). 사용자 NIC와 여는 법이 없는 `net`(시험의
+    /// 가짜)은 None이다. `vhost`(가속이 KVM)면 tap을 연 virtio NIC에 큐마다 vhost-net fd도 연다(못 열면 그 NIC는 vhost 없이).
     pub fn open_taps(
         &mut self,
         net: Option<&dyn crate::HostNet>,
         nics: &[orbivisor_types::runtime::RuntimeNic],
+        vhost: bool,
     ) -> Result<(), DriverError> {
         for nic in nics {
-            let fd = match (&nic.backend, net) {
+            let tap = match (&nic.backend, net) {
                 (orbivisor_types::runtime::NicBackend::Tap { ifname, .. }, Some(net)) => {
-                    net.open_tap(ifname)?.map(|fd| keep(&mut self.fds, fd))
+                    let fds = net.open_tap(ifname, nic.queues)?;
+                    let vhostfds = if vhost && !fds.is_empty() && nic.model == NicModel::Virtio {
+                        crate::net::open_vhosts(net, fds.len(), ifname)
+                    } else {
+                        Vec::new()
+                    };
+                    let mut keep_device = |fd| {
+                        let fd = keep(&mut self.fds, fd);
+                        self.devices.push(fd);
+                        fd
+                    };
+                    let fds: Vec<RawFd> = fds.into_iter().map(&mut keep_device).collect();
+                    let vhostfds = vhostfds.into_iter().map(&mut keep_device).collect();
+                    (!fds.is_empty()).then_some(PassedTap { fds, vhostfds })
                 }
                 _ => None,
             };
-            self.taps.push(fd);
+            self.taps.push(tap);
         }
         Ok(())
     }
 
-    /// 넘길 파일에 SELinux 문맥을 붙인다(계획 98-6): 이 VM만 쓰는 디스크는 범주 `c`, 나머지는 범주 없는 공유 문맥. tap은
-    /// 파일이 아니라 장치(`/dev/net/tun`)이므로 두지 않는다.
+    /// 넘길 파일에 SELinux 문맥을 붙인다(계획 98-6): 이 VM만 쓰는 디스크는 범주 `c`, 나머지는 범주 없는 공유 문맥. tap과
+    /// vhost-net은 파일이 아니라 장치(`/dev/net/tun`·`/dev/vhost-net`)이므로 두지 않는다.
     pub fn label(&self, c: crate::selinux::Categories) -> std::io::Result<()> {
         let private = crate::selinux::private(c);
         for fd in &self.fds {
             let raw = fd.as_raw_fd();
-            if self.taps.contains(&Some(raw)) {
+            if self.devices.contains(&raw) {
                 continue;
             }
             let ctx = if self.private.contains(&raw) {

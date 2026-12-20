@@ -10,6 +10,8 @@
 
 ; opld가 열어 넘긴 디스크·매체·tap·듣는 소켓(-add-fd·fd=, QMP add-fd·getfd)
 (allow orbivisor_qemu_domain unconfined_service_t (fd (use)))
+; opld가 열어 넘긴 vhost-net fd(계획 139-1 — vhostfd=·getfd). 쓰기만 열고 장치를 여는 open은 주지 않는다.
+(allow orbivisor_qemu_domain vhost_device_t (chr_file (getattr read write ioctl)))
 ; opld가 띄운 swtpm(tpm.sock)과 클러스터 사이 통로(계획 90-7)의 소켓에 붙는다.
 (allow orbivisor_qemu_domain unconfined_service_t (unix_stream_socket (connectto)))
 ; 켠 뒤 권한 없는 사용자로 내린다(-run-with user=uid:gid, 계획 98-5).

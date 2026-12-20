@@ -1881,6 +1881,7 @@ mod tests {
                     .map(|n| NicSpec {
                         network: n.to_string(),
                         model: NicModel::Virtio,
+                        queues: None,
                         mac: None,
                         security_groups: vec![],
                         ips: vec![],

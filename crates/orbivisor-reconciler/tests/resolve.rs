@@ -277,6 +277,7 @@ fn nic(network: &str, mac: Option<MacAddr>) -> NicSpec {
         qos: None,
         network: network.into(),
         model: NicModel::Virtio,
+        queues: None,
         mac,
         security_groups: Vec::new(),
         ip_transition: None,
@@ -321,6 +322,7 @@ async fn resolves_volumes_to_pool_paths_and_user_network() {
         vec![RuntimeNic {
             mac,
             model: NicModel::Virtio,
+            queues: 1,
             backend: NicBackend::User,
         }]
     );

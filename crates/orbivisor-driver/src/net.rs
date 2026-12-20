@@ -31,6 +31,8 @@ pub struct Tap {
     pub ovn: Option<OvnPort>,
     /// Linux 브리지 tap의 속도 제한(계획 67 §8.2 — tc). SDN tap은 늘 None이다(OVN `QoS` 행).
     pub qos: Option<NicQos>,
+    /// 큐 수(계획 139-1). 둘 이상이면 `multi_queue` tap으로 만든다.
+    pub queues: u8,
 }
 
 /// OVS 통합 브리지에 붙이는 SDN tap의 OVN 칸(`Interface.external_ids`)
@@ -68,6 +70,7 @@ impl Tap {
                     mtu: *mtu,
                 }),
                 qos: *qos,
+                queues: nic.queues,
             }),
             NicBackend::User => None,
         }
@@ -100,9 +103,10 @@ pub struct OverlayChanges {
 }
 
 /// 있는 tap `ifname`에 붙은 큐 하나를 연다(QEMU가 이름으로 열 때와 같은 깃발: `IFF_TAP|IFF_NO_PI`, 커널이 되면
-/// `IFF_VNET_HDR` — 계획 98-4, 실험실에서 `-netdev tap,fd=`·`getfd`로 확인). `O_CLOEXEC`로 연다.
+/// `IFF_VNET_HDR` — 계획 98-4, 실험실에서 `-netdev tap,fd=`·`getfd`로 확인). `multi_queue`면 `IFF_MULTI_QUEUE`로 연다(계획
+/// 139-1 — `multi_queue`로 만든 tap에 열 때마다 큐 하나가 붙는다, QEMU `fds=`와 같다). `O_CLOEXEC`로 연다.
 #[cfg(target_os = "linux")]
-pub fn open_tap_device(ifname: &str) -> std::io::Result<std::os::fd::OwnedFd> {
+pub fn open_tap_device(ifname: &str, multi_queue: bool) -> std::io::Result<std::os::fd::OwnedFd> {
     use std::os::fd::AsRawFd;
 
     let name = ifname.as_bytes();
@@ -123,6 +127,9 @@ pub fn open_tap_device(ifname: &str) -> std::io::Result<std::os::fd::OwnedFd> {
     if features & libc::IFF_VNET_HDR as libc::c_uint != 0 {
         flags |= libc::IFF_VNET_HDR;
     }
+    if multi_queue {
+        flags |= libc::IFF_MULTI_QUEUE;
+    }
     // struct ifreq: 이름(IFNAMSIZ) 뒤 short 깃발(나머지는 0)
     let mut ifr = [0u8; 40];
     ifr[..name.len()].copy_from_slice(name);
@@ -135,6 +142,37 @@ pub fn open_tap_device(ifname: &str) -> std::io::Result<std::os::fd::OwnedFd> {
     Ok(tun.into())
 }
 
+/// vhost-net 장치(`/dev/vhost-net`)를 읽고 쓰기로 하나 연다(계획 139-1 — tap 큐 하나에 하나, QEMU `vhostfd=`). `O_CLOEXEC`로 연다.
+#[cfg(target_os = "linux")]
+pub fn open_vhost_net() -> std::io::Result<std::os::fd::OwnedFd> {
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open("/dev/vhost-net")?;
+    Ok(file.into())
+}
+
+/// tap `ifname`의 큐 `queues`개에 붙일 vhost-net fd를 연다(계획 139-1). 이 호스트 네트워크가 vhost를 주지 않거나 하나라도
+/// 열지 못하면 빈 목록이다(그 NIC는 vhost 없이 — 열지 못했으면 경고). VM 켜기·NIC 붙이기를 막지 않는다.
+pub(crate) fn open_vhosts(
+    net: &dyn HostNet,
+    queues: usize,
+    ifname: &str,
+) -> Vec<std::os::fd::OwnedFd> {
+    let mut out = Vec::with_capacity(queues);
+    for _ in 0..queues {
+        match net.open_vhost() {
+            Ok(Some(fd)) => out.push(fd),
+            Ok(None) => return Vec::new(),
+            Err(e) => {
+                tracing::warn!(tap = %ifname, error = %e, "the NIC runs without vhost-net (slower)");
+                return Vec::new();
+            }
+        }
+    }
+    out
+}
+
 /// 호스트 네트워크 조작. 테스트에서 바꿔 끼울 수 있게 트레이트로 둔다.
 #[async_trait]
 pub trait HostNet: Send + Sync + std::fmt::Debug {
@@ -142,9 +180,18 @@ pub trait HostNet: Send + Sync + std::fmt::Debug {
     async fn bridges(&self) -> Result<Vec<BridgeInfo>, DriverError>;
     /// tap을 만들어 브리지에 붙이고 올린다. 같은 이름이 남아 있으면 지우고 다시 만든다.
     async fn create_tap(&self, tap: &Tap) -> Result<(), DriverError>;
-    /// 만든 tap `ifname`을 열어(`/dev/net/tun`의 `TUNSETIFF`) QEMU에 넘길 fd를 돌려준다(계획 98-4 — QEMU가 이름으로
-    /// 열려면 `CAP_NET_ADMIN`이 든다). 기본(시험의 가짜)은 None: QEMU가 이름으로 연다.
-    fn open_tap(&self, _ifname: &str) -> Result<Option<std::os::fd::OwnedFd>, DriverError> {
+    /// 만든 tap `ifname`을 큐 `queues`개만큼 열어(`/dev/net/tun`의 `TUNSETIFF`) QEMU에 넘길 fd를 돌려준다(계획 98-4 — QEMU가
+    /// 이름으로 열려면 `CAP_NET_ADMIN`이 든다, 큐가 둘 이상이면 계획 139-1 `IFF_MULTI_QUEUE`). 기본(시험의 가짜)은 빈 목록:
+    /// QEMU가 이름으로 연다.
+    fn open_tap(
+        &self,
+        _ifname: &str,
+        _queues: u8,
+    ) -> Result<Vec<std::os::fd::OwnedFd>, DriverError> {
+        Ok(Vec::new())
+    }
+    /// vhost-net 장치를 하나 연다(계획 139-1). None이면 이 호스트 네트워크는 vhost를 주지 않는다(기본 — 시험의 가짜·macOS).
+    fn open_vhost(&self) -> Result<Option<std::os::fd::OwnedFd>, DriverError> {
         Ok(None)
     }
     /// VM의 tap을 모두 지운다. 없으면 아무것도 하지 않는다.
@@ -367,10 +414,21 @@ impl IpRoute {
 #[async_trait]
 impl HostNet for IpRoute {
     #[cfg(target_os = "linux")]
-    fn open_tap(&self, ifname: &str) -> Result<Option<std::os::fd::OwnedFd>, DriverError> {
-        open_tap_device(ifname)
+    fn open_tap(&self, ifname: &str, queues: u8) -> Result<Vec<std::os::fd::OwnedFd>, DriverError> {
+        (0..queues.max(1))
+            .map(|_| {
+                open_tap_device(ifname, queues > 1).map_err(|e| {
+                    DriverError::StartFailed(format!("could not open tap {ifname}: {e}"))
+                })
+            })
+            .collect()
+    }
+
+    #[cfg(target_os = "linux")]
+    fn open_vhost(&self) -> Result<Option<std::os::fd::OwnedFd>, DriverError> {
+        open_vhost_net()
             .map(Some)
-            .map_err(|e| DriverError::StartFailed(format!("could not open tap {ifname}: {e}")))
+            .map_err(|e| DriverError::StartFailed(format!("could not open /dev/vhost-net: {e}")))
     }
 
     async fn bridges(&self) -> Result<Vec<BridgeInfo>, DriverError> {
@@ -945,12 +1003,21 @@ fn stale_devices(
     (stale, errors)
 }
 
+/// tap 장치를 만드는 `ip` 인자. 큐가 둘 이상이면 `multi_queue`(계획 139-1 — 큐마다 `IFF_MULTI_QUEUE`로 연다).
+fn tuntap_add(tap: &Tap) -> Vec<String> {
+    let mut cmd = args(&["tuntap", "add", "dev", &tap.ifname, "mode", "tap"]);
+    if tap.queues > 1 {
+        cmd.push("multi_queue".into());
+    }
+    cmd
+}
+
 /// tap을 만들고 브리지에 붙여 올리는 명령. 브리지 MTU를 알면 붙이기 전에 tap도 같게 맞춘다
 /// (VXLAN 브리지의 MTU가 tap 기본값 1500으로 바뀌지 않게). VLAN이면 브리지 기본 VLAN 대신
 /// 그 VLAN만 태그 없이 주고받게 한다.
 fn tap_commands(tap: &Tap, default_pvid: u16, mtu: Option<u32>) -> Vec<Command> {
     let dev = tap.ifname.as_str();
-    let mut cmds = vec![("ip", args(&["tuntap", "add", "dev", dev, "mode", "tap"]))];
+    let mut cmds = vec![("ip", tuntap_add(tap))];
     if let Some(mtu) = mtu {
         let mtu = mtu.to_string();
         cmds.push(("ip", args(&["link", "set", "dev", dev, "mtu", &mtu])));
@@ -980,7 +1047,7 @@ fn tap_commands(tap: &Tap, default_pvid: u16, mtu: Option<u32>) -> Vec<Command> 
 /// 다시 쓴다.
 fn ovs_tap_commands(tap: &Tap, ovn: &OvnPort, tag: Option<&str>) -> Vec<Command> {
     let dev = tap.ifname.as_str();
-    let mut cmds = vec![("ip", args(&["tuntap", "add", "dev", dev, "mode", "tap"]))];
+    let mut cmds = vec![("ip", tuntap_add(tap))];
     if let Some(mtu) = ovn.mtu {
         let mtu = mtu.to_string();
         cmds.push(("ip", args(&["link", "set", "dev", dev, "mtu", &mtu])));
@@ -1256,6 +1323,7 @@ mod tests {
             vlan,
             ovn: None,
             qos: None,
+            queues: 1,
         }
     }
 
@@ -1343,6 +1411,7 @@ filter protocol all pref 49152 matchall chain 0 handle 0x1 \n\
         let nic = RuntimeNic {
             mac,
             model: orbivisor_types::vm::NicModel::Virtio,
+            queues: 1,
             backend: NicBackend::Tap {
                 ifname: "op6789abcdefn1".into(),
                 bridge: "br-int".into(),
@@ -1383,6 +1452,7 @@ filter protocol all pref 49152 matchall chain 0 handle 0x1 \n\
             vlan: Some(10),
             ovn: None,
             qos: None,
+            queues: 1,
         };
         let sdn = Tap {
             bridge: "br-int".into(),
@@ -1431,6 +1501,49 @@ filter protocol all pref 49152 matchall chain 0 handle 0x1 \n\
         );
     }
 
+    /// 큐가 둘 이상이면 tap을 `multi_queue`로 만든다(Linux 브리지·OVS 모두, 계획 139-1). 큐 하나는 지금 명령 그대로다.
+    #[test]
+    fn multi_queue_taps() {
+        let mq = Tap {
+            queues: 4,
+            ..tap(None)
+        };
+        assert_eq!(
+            joined(tap_commands(&mq, 1, None))[0],
+            "ip tuntap add dev op0123456789n0 mode tap multi_queue"
+        );
+        assert_eq!(
+            joined(tap_commands(&tap(None), 1, None))[0],
+            "ip tuntap add dev op0123456789n0 mode tap"
+        );
+        let vm = Uuid::nil();
+        let ovn = OvnPort {
+            iface_id: "p".into(),
+            mac: "52:54:00:12:34:56".parse().unwrap(),
+            vm,
+            mtu: None,
+        };
+        assert_eq!(
+            joined(ovs_tap_commands(&mq, &ovn, None))[0],
+            "ip tuntap add dev op0123456789n0 mode tap multi_queue"
+        );
+        // 런타임 NIC의 큐 수가 tap으로 온다.
+        let nic = RuntimeNic {
+            mac: ovn.mac,
+            model: orbivisor_types::vm::NicModel::Virtio,
+            queues: 4,
+            backend: NicBackend::Tap {
+                ifname: "op0123456789n0".into(),
+                bridge: "vmbr0".into(),
+                vlan: None,
+                mtu: None,
+                ovn_port: None,
+                qos: None,
+            },
+        };
+        assert_eq!(Tap::from_nic(vm, &nic), Some(mq));
+    }
+
     #[test]
     fn plain_taps_have_no_ovn_port() {
         // 계획 65 전의 런타임 NIC(브리지·VXLAN)는 OVN 칸이 없는 tap이다 — tap 명령도 그대로다.
@@ -1438,6 +1551,7 @@ filter protocol all pref 49152 matchall chain 0 handle 0x1 \n\
         let nic = RuntimeNic {
             mac: "52:54:00:12:34:56".parse().unwrap(),
             model: orbivisor_types::vm::NicModel::Virtio,
+            queues: 1,
             backend: NicBackend::Tap {
                 ifname: "op0123456789n0".into(),
                 bridge: "vmbr0".into(),

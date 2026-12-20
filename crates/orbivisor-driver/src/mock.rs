@@ -5079,6 +5079,7 @@ mod tests {
             nics: vec![RuntimeNic {
                 mac: "52:54:00:12:34:56".parse().unwrap(),
                 model: orbivisor_types::vm::NicModel::Virtio,
+                queues: 1,
                 backend: orbivisor_types::runtime::NicBackend::User,
             }],
             hotplug: Some(orbivisor_types::runtime::HotplugLayout {

@@ -107,6 +107,33 @@ pub struct PassedImage {
     pub format: ImageFormat,
 }
 
+/// tap NIC 하나에 opld가 연 fd(계획 98-4·139-1): 큐마다 tap fd 하나, vhost-net을 쓰면 큐마다 vhost fd 하나(비면 vhost 없이).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PassedTap {
+    pub fds: Vec<i32>,
+    pub vhostfds: Vec<i32>,
+}
+
+impl PassedTap {
+    /// `-netdev tap`(그리고 QMP `netdev_add`)의 fd 칸 값: 큐 하나면 `fd`·`vhostfd`, 여럿이면 `fds`·`vhostfds`(`:`로 잇는다).
+    /// 같은 꼴로 fd 대신 이름(`getfd`)도 넘긴다. vhost가 있으면 `vhost=on`이 앞선다.
+    pub fn netdev_args<T: ToString>(fds: &[T], vhostfds: &[T]) -> Vec<(&'static str, String)> {
+        let join = |v: &[T]| {
+            v.iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(":")
+        };
+        let single = fds.len() <= 1;
+        let mut out = vec![(if single { "fd" } else { "fds" }, join(fds))];
+        if !vhostfds.is_empty() {
+            out.push(("vhost", "on".into()));
+            out.push((if single { "vhostfd" } else { "vhostfds" }, join(vhostfds)));
+        }
+        out
+    }
+}
+
 /// 켤 때 opld가 열어 넘기는 것들(계획 98-2·98-3). 비면 경로로 연다.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct PassedFds<'a> {
@@ -117,8 +144,8 @@ pub struct PassedFds<'a> {
     pub media: &'a [(String, i32)],
     /// 라이브 복원 원본이 옛 qcow2 백업 체인인 디스크마다 그 파일들의 fd(체인 순서 — 자식부터)
     pub live_chains: &'a [Option<Vec<i32>>],
-    /// tap NIC마다(NIC 순서) opld가 연 tap 큐의 fd(계획 98-4). 없으면 QEMU가 이름으로 연다.
-    pub taps: &'a [Option<i32>],
+    /// tap NIC마다(NIC 순서) opld가 연 tap 큐와 vhost-net의 fd(계획 98-4·139-1). 없으면 QEMU가 이름으로 연다.
+    pub taps: &'a [Option<PassedTap>],
     /// 암호화 디스크의 봉한 문구와 마스터 키 파일(계획 103 §5). 없으면 평문 디스크만 있다(명령줄이 그대로다).
     pub secrets: Option<&'a crate::secret::LaunchSecrets>,
     /// 직렬 콘솔 기록 파일(계획 138-2 — opld가 `O_APPEND`로 연 `serial.log`)의 fd. `virt` VM만 쓴다(보드에 늘 있는 PL011에
@@ -638,8 +665,20 @@ fn build(
         let netdev = match &nic.backend {
             NicBackend::User => format!("user,id=net{i}"),
             // `fd=`에는 ifname·script를 함께 줄 수 없다(QEMU).
-            NicBackend::Tap { ifname, .. } => match passed.taps.get(i).copied().flatten() {
-                Some(fd) => format!("tap,id=net{i},fd={fd}"),
+            NicBackend::Tap { ifname, .. } => match passed.taps.get(i).and_then(Option::as_ref) {
+                Some(tap) => {
+                    let mut netdev = format!("tap,id=net{i}");
+                    for (k, v) in PassedTap::netdev_args(&tap.fds, &tap.vhostfds) {
+                        netdev.push_str(&format!(",{k}={v}"));
+                    }
+                    netdev
+                }
+                // 이름으로 열면 QEMU가 큐마다 연다(`multi_queue`로 만든 tap, 계획 139-1).
+                None if nic.queues > 1 => format!(
+                    "tap,id=net{i},ifname={},script=no,downscript=no,queues={}",
+                    esc(ifname),
+                    nic.queues
+                ),
                 None => format!(
                     "tap,id=net{i},ifname={},script=no,downscript=no",
                     esc(ifname)
@@ -664,6 +703,10 @@ fn build(
         }
         if nic.model == NicModel::Virtio {
             dev.push_str(iommu);
+        }
+        // 멀티큐(계획 139-1): 큐마다 받기·보내기 MSI-X 벡터 둘과 설정·제어 둘(`2N+2`, libvirt와 같다).
+        if let (NicModel::Virtio, q @ 2..) = (nic.model, nic.queues) {
+            dev.push_str(&format!(",mq=on,vectors={}", 2 * u32::from(q) + 2));
         }
         a.opt("-device", dev);
     }
@@ -1702,6 +1745,7 @@ mod tests {
                 RuntimeNic {
                     mac: "52:54:00:12:34:56".parse().unwrap(),
                     model: NicModel::Virtio,
+                    queues: 1,
                     backend: NicBackend::Tap {
                         ifname: "tap0i0".into(),
                         bridge: "vmbr0".into(),
@@ -1714,6 +1758,7 @@ mod tests {
                 RuntimeNic {
                     mac: "52:54:00:12:34:57".parse().unwrap(),
                     model: NicModel::E1000e,
+                    queues: 1,
                     backend: NicBackend::User,
                 },
             ],
@@ -1759,6 +1804,7 @@ mod tests {
             nics: vec![RuntimeNic {
                 mac: "52:54:00:12:34:56".parse().unwrap(),
                 model: NicModel::Virtio,
+                queues: 1,
                 backend: NicBackend::User,
             }],
             ..x86_spec()
@@ -2133,24 +2179,114 @@ mod tests {
             qos: None,
         };
         spec.nics.push(second);
-        let taps = [Some(60), None, None];
+        let taps = [
+            Some(PassedTap {
+                fds: vec![60],
+                vhostfds: vec![],
+            }),
+            None,
+            None,
+        ];
         let fds = PassedFds {
             taps: &taps,
             ..Default::default()
         };
         let args = build_vm_cmdline(&spec, &x86_host(), &paths(), &[], &fds, false).unwrap();
-        let netdevs: Vec<&String> = args
-            .windows(2)
-            .filter(|w| w[0] == "-netdev")
-            .map(|w| &w[1])
-            .collect();
         assert_eq!(
-            netdevs,
+            opts(&args, "-netdev"),
             [
                 "tap,id=net0,fd=60",
                 "user,id=net1",
                 "tap,id=net2,ifname=tap0i1,script=no,downscript=no"
             ]
+        );
+    }
+
+    /// `flag` 다음 인자들
+    fn opts<'a>(args: &'a [String], flag: &str) -> Vec<&'a str> {
+        args.windows(2)
+            .filter(|w| w[0] == flag)
+            .map(|w| w[1].as_str())
+            .collect()
+    }
+
+    /// 계획 139-1: 큐 하나는 `fd=`·`vhostfd=`, 여럿은 `fds=`·`vhostfds=`와 virtio `mq=on,vectors=2N+2`. fd 없이 이름으로 열면
+    /// `queues=N`. 큐 하나인 NIC의 장치 인자는 그대로다.
+    #[test]
+    fn multi_queue_and_vhost_netdevs() {
+        let mut spec = x86_spec();
+        let tap = |name: &str| NicBackend::Tap {
+            ifname: name.into(),
+            bridge: "vmbr0".into(),
+            vlan: None,
+            mtu: None,
+            ovn_port: None,
+            qos: None,
+        };
+        spec.nics[0].backend = tap("tap0i0");
+        spec.nics[0].queues = 1;
+        let mut second = spec.nics[0].clone();
+        second.backend = tap("tap0i1");
+        second.queues = 4;
+        let mut third = second.clone();
+        third.backend = tap("tap0i2");
+        third.queues = 2;
+        spec.nics.truncate(1);
+        spec.nics.extend([second, third]);
+        let taps = [
+            Some(PassedTap {
+                fds: vec![60],
+                vhostfds: vec![61],
+            }),
+            Some(PassedTap {
+                fds: vec![62, 63, 64, 65],
+                vhostfds: vec![66, 67, 68, 69],
+            }),
+            None,
+        ];
+        let fds = PassedFds {
+            taps: &taps,
+            ..Default::default()
+        };
+        let args = build_vm_cmdline(&spec, &x86_host(), &paths(), &[], &fds, false).unwrap();
+        assert_eq!(
+            opts(&args, "-netdev"),
+            [
+                "tap,id=net0,fd=60,vhost=on,vhostfd=61",
+                "tap,id=net1,fds=62:63:64:65,vhost=on,vhostfds=66:67:68:69",
+                "tap,id=net2,ifname=tap0i2,script=no,downscript=no,queues=2",
+            ]
+        );
+        let devices = opts(&args, "-device");
+        let nics: Vec<&&str> = devices
+            .iter()
+            .filter(|d| d.starts_with("virtio-net-pci"))
+            .collect();
+        assert!(!nics[0].contains("mq="), "{}", nics[0]);
+        assert!(nics[1].ends_with(",mq=on,vectors=10"), "{}", nics[1]);
+        assert!(nics[2].ends_with(",mq=on,vectors=6"), "{}", nics[2]);
+        // vhost 없이 여러 큐
+        let taps = [
+            None,
+            Some(PassedTap {
+                fds: vec![62, 63],
+                vhostfds: vec![],
+            }),
+            None,
+        ];
+        let fds = PassedFds {
+            taps: &taps,
+            ..Default::default()
+        };
+        let args = build_vm_cmdline(&spec, &x86_host(), &paths(), &[], &fds, false).unwrap();
+        assert_eq!(opts(&args, "-netdev")[1], "tap,id=net1,fds=62:63");
+        // e1000e는 큐가 하나뿐이라 mq를 달지 않는다(스펙 검사가 막지만 명령 줄도 지킨다).
+        spec.nics[1].model = NicModel::E1000e;
+        let args = build_vm_cmdline(&spec, &x86_host(), &paths(), &[], &fds, false).unwrap();
+        assert!(
+            !args
+                .iter()
+                .any(|a| a.starts_with("e1000e") && a.contains("mq="))
         );
     }
 
@@ -2489,6 +2625,7 @@ mod tests {
         spec.nics.push(RuntimeNic {
             mac: "52:54:00:12:34:58".parse().unwrap(),
             model: NicModel::Virtio,
+            queues: 1,
             backend: NicBackend::User,
         });
         spec.hotplug = Some(HotplugLayout {

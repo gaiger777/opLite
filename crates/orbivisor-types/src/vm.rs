@@ -449,6 +449,9 @@ pub const MAX_NICS: usize = 16;
 /// NIC 하나에 거는 보안 그룹의 최대 수.
 pub const MAX_NIC_SECURITY_GROUPS: usize = 8;
 
+/// virtio NIC 하나의 최대 큐 수(계획 139-1)
+pub const MAX_NIC_QUEUES: u8 = 16;
+
 /// 예약 스냅샷 보관 개수의 최댓값.
 pub const MAX_SCHEDULE_KEEP: u32 = 100;
 
@@ -576,6 +579,14 @@ impl VmSpec {
             if let Some(qos) = &nic.qos {
                 qos.validate()
                     .map_err(|e| ValidationError::NicQos(i, e.to_string()))?;
+            }
+            if let Some(q) = nic.queues {
+                nic_queues(
+                    i,
+                    nic.model,
+                    q,
+                    self.cpu.max_vcpus.map_or(self.cpu.vcpus(), u32::from),
+                )?;
             }
         }
         if let Some(schedule) = &self.snapshot_schedule
@@ -801,6 +812,28 @@ fn validate_disk_ids(disks: &[DiskSpec]) -> Result<(), ValidationError> {
     Ok(())
 }
 
+/// NIC `i`의 큐 수 `queues` 검사(계획 139-1): 1~[`MAX_NIC_QUEUES`], 둘 이상은 virtio만, VM 최대 vCPU `max_vcpus` 이하.
+fn nic_queues(
+    i: usize,
+    model: NicModel,
+    queues: u8,
+    max_vcpus: u32,
+) -> Result<(), ValidationError> {
+    let error = |why: String| Err(ValidationError::NicQueues(i, why));
+    if !(1..=MAX_NIC_QUEUES).contains(&queues) {
+        return error(format!("queues must be between 1 and {MAX_NIC_QUEUES}"));
+    }
+    if queues > 1 && model != NicModel::Virtio {
+        return error("only virtio NICs can have more than one queue".into());
+    }
+    if u32::from(queues) > max_vcpus {
+        return error(format!(
+            "queues ({queues}) must not be more than the VM's vCPUs ({max_vcpus}, cpu.max_vcpus when set)"
+        ));
+    }
+    Ok(())
+}
+
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum ValidationError {
     #[error("cpu.sockets must be at least 1")]
@@ -857,6 +890,9 @@ pub enum ValidationError {
     NicIps(usize),
     #[error("nics[{0}]: {1}")]
     NicQos(usize, String),
+    /// NIC 큐 수(계획 139-1, API 400 `invalid_nic`)
+    #[error("nics[{0}]: {1}")]
+    NicQueues(usize, String),
     #[error("ha.max_restart and ha.max_relocate must be between 0 and {MAX_HA_COUNT}")]
     HaCount,
     #[error("ha.priority must be between 0 and {MAX_HA_PRIORITY}")]
@@ -1211,6 +1247,14 @@ pub struct NicSpec {
     /// Network 리소스 이름
     pub network: String,
     pub model: NicModel,
+    /// virtio NIC의 큐 수(계획 139-1, 2~[`MAX_NIC_QUEUES`], VM 최대 vCPU 이하). 없거나 1이면 큐 하나(지금 그대로). 둘 이상이면
+    /// 노드가 tap을 `multi_queue`로 만들고 virtio 장치를 `mq=on`으로 단다. 모든 노드가 `nic-multiqueue`를 알릴 때만 쓴다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        feature = "openapi",
+        schema(nullable = false, default, minimum = 1, maximum = 16)
+    )]
+    pub queues: Option<u8>,
     /// None이면 생성 시 자동 할당한다.
     #[serde(default)]
     pub mac: Option<MacAddr>,
@@ -2132,6 +2176,45 @@ mod tests {
             nic.mac = None;
         }
         assert_eq!(s.validate(), Err(ValidationError::TooManyNics));
+    }
+
+    /// 계획 139-1: NIC 큐는 1~16, 둘 이상은 virtio만, VM 최대 vCPU(`max_vcpus`가 있으면 그것) 이하. 없거나 1이면 쓰지 않는다.
+    #[test]
+    fn nic_queues() {
+        let mut s = sample();
+        s.cpu.sockets = 1;
+        s.cpu.cores = 4;
+        s.nics.truncate(1);
+        let with = |q: u8, model: NicModel| {
+            let mut s = s.clone();
+            s.nics[0].queues = Some(q);
+            s.nics[0].model = model;
+            s.validate()
+        };
+        assert_eq!(with(1, NicModel::Virtio), Ok(()));
+        assert_eq!(with(1, NicModel::E1000e), Ok(()));
+        assert_eq!(with(4, NicModel::Virtio), Ok(()));
+        for (q, model) in [
+            (0, NicModel::Virtio),
+            (5, NicModel::Virtio),
+            (17, NicModel::Virtio),
+            (2, NicModel::E1000e),
+        ] {
+            assert!(
+                matches!(with(q, model), Err(ValidationError::NicQueues(0, _))),
+                "{q} {model:?}"
+            );
+        }
+        s.cpu.max_vcpus = Some(16);
+        s.nics[0].queues = Some(16);
+        assert_eq!(s.validate(), Ok(()));
+
+        // 없음은 쓰지 않아 옛 모양 그대로, 있으면 `queues`
+        let mut nic = s.nics[0].clone();
+        nic.queues = None;
+        assert!(serde_json::to_value(&nic).unwrap().get("queues").is_none());
+        nic.queues = Some(4);
+        assert_eq!(serde_json::to_value(&nic).unwrap()["queues"], 4);
     }
 
     #[test]

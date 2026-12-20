@@ -391,6 +391,7 @@ impl TemplateDraft {
                 qos: None,
                 network: self.network.clone(),
                 model: NicModel::Virtio,
+                queues: None,
                 mac: None,
                 security_groups: Vec::new(),
                 ip_transition: None,

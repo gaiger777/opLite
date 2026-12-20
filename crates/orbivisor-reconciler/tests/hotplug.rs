@@ -59,6 +59,7 @@ fn hot_vm(node: Uuid) -> Vm {
         qos: None,
         network: "user".into(),
         model: NicModel::Virtio,
+        queues: None,
         mac: Some(MacAddr::generate()),
         security_groups: Vec::new(),
         ip_transition: None,

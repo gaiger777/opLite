@@ -788,6 +788,7 @@ pub(crate) fn import_spec(
                 qos: None,
                 network: network.clone(),
                 model,
+                queues: None,
                 mac: nic.mac.filter(|_| run.keep_macs),
                 security_groups: vec![],
                 ip_transition: None,

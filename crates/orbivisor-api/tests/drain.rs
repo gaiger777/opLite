@@ -56,6 +56,7 @@ async fn add_node(env: &Env, name: &str, edit: impl FnOnce(&mut Node)) -> Uuid {
         dhcp: None,
         sdn: None,
         qos: false,
+        vhost_net: false,
         topology: None,
         cpu: None,
         online: true,
