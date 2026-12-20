@@ -5192,7 +5192,7 @@ export interface paths {
          * 네트워크를 그 네트워크가 인터페이스인 라우터에서 뗀다(리뷰 2 I-2): 그 네트워크의 `network.config`(경로표)면 라우터를
          *     읽을 수 없어도 된다 — 다른 폴더의 라우터가 권한을 거둔 뒤에도 내 네트워크의 기본 경로를 쥐고 있을 때 주인이 되찾는
          *     길이다. 라우터가 없으면 404, 이 길로 라우팅되는 유동 IP가 있으면 409 `fip_in_use`, 이 네트워크에 VIP가 있는 부하
-         *     분산기가 있으면 409 `lb_in_use`(계획 67 §7.1).
+         *     분산기가 있으면 409 `lb_in_use`(계획 67 §7.1). 이 네트워크에서 들어온 것을 고르던 라우터 정책은 함께 빠진다(계획 139-3).
          */
         delete: operations["detach_network_router"];
         options?: never;
@@ -6565,7 +6565,7 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * 라우터의 설명·외부·인터페이스·경로를 바꾼다(`If-Match`로 리비전 확인, 없으면 읽은 리비전에 쓰고 그새 바뀌었으면 다시
+         * 라우터의 설명·외부·인터페이스·경로·정책을 바꾼다(`If-Match`로 리비전 확인, 없으면 읽은 리비전에 쓰고 그새 바뀌었으면 다시
          *     읽는다). 라우터의 `network.config`(경로표), 새로 잇는 인터페이스 네트워크의 `network.config`, 새 외부 네트워크의
          *     `network.assign`. 유동 IP가 이
          *     라우터로 라우팅되는 인터페이스를 빼거나 외부를 바꾸면 409 `fip_in_use`(먼저 떼라), 부하 분산기의 VIP 네트워크
@@ -26974,11 +26974,29 @@ export interface components {
         };
         /** @enum {string} */
         PointVerdict: "clean" | "dismissed" | "after-suspicion" | "suspicious" | "verify-failed" | "boot-failed" | "broken-chain";
+        /** @description 정책의 동작 */
+        PolicyAction: {
+            /** Format: ip */
+            nexthop: string;
+            /** @enum {string} */
+            type: "reroute";
+        } | {
+            /** @enum {string} */
+            type: "drop";
+        } | {
+            /** @enum {string} */
+            type: "allow";
+        };
         /** @description 돌려 볼 바뀜: 그룹(이름으로 — 있으면 스펙을 바꾸고 없으면 새로)과 NIC의 그룹 목록(통째) */
         PolicyChange: {
             groups?: components["schemas"]["GroupChange"][];
             nics?: components["schemas"]["NicChange"][];
         };
+        /**
+         * @description 정책의 프로토콜. `icmp`는 체계를 따른다(IPv4면 ICMP, IPv6이면 ICMPv6, 모르면 둘 다).
+         * @enum {string}
+         */
+        PolicyProtocol: "tcp" | "udp" | "icmp";
         PoolBackend: {
             /** @enum {string} */
             kind: "dir";
@@ -30575,6 +30593,11 @@ export interface components {
                 folder?: string;
                 /** @description 잇는 오버레이 SDN 네트워크(16개까지). 그 네트워크의 서브넷 게이트웨이가 라우터 포트 주소다. */
                 interfaces?: components["schemas"]["RouterInterface"][];
+                /**
+                 * @description 정책(계획 139-3, 64개까지): 들어온 네트워크·주소·프로토콜로 고른 트래픽을 다른 다음 홉(VNF)으로 돌리거나 버리거나
+                 *     그대로 보낸다. 기능 `router-policies`.
+                 */
+                policies?: components["schemas"]["RouterPolicy"][];
                 /** @description 정적 경로(64개까지). 외부가 있으면 기본 경로는 외부 서브넷 게이트웨이로 저절로 생긴다. */
                 routes?: components["schemas"]["StaticRoute"][];
             };
@@ -31809,8 +31832,42 @@ export interface components {
             external?: components["schemas"]["RouterExternal"] | null;
             /** @description 인터페이스 전체 */
             interfaces?: components["schemas"]["RouterInterface"][];
+            /** @description 정책 전체(계획 139-3, 기능 `router-policies`) */
+            policies?: components["schemas"]["RouterPolicy"][];
             /** @description 정적 경로 전체 */
             routes?: components["schemas"]["StaticRoute"][];
+        };
+        /**
+         * @description 라우터 정책 하나(계획 139-3). 조건은 모두 맞아야 한다(그리고). 사용자는 OVN 조건식을 쓰지 않고, 서버가 이 칸들로
+         *     `match`를 만든다.
+         */
+        RouterPolicy: {
+            action: components["schemas"]["PolicyAction"];
+            /** @description 200자 이하 */
+            description?: string;
+            /**
+             * @description 받는 주소(CIDR)
+             * @example 0.0.0.0/0
+             */
+            destination?: string;
+            /** @description 이 네트워크(이 라우터의 인터페이스)에서 들어온 트래픽만 */
+            from_network?: string;
+            /**
+             * @description 목적지 포트 `"80"` 또는 `"80-443"`. tcp·udp에서만.
+             * @example 80-443
+             */
+            ports?: string;
+            /**
+             * Format: int32
+             * @description 1~32767, 클수록 먼저. 라우터 안에서 겹치지 않는다.
+             */
+            priority: number;
+            protocol?: components["schemas"]["PolicyProtocol"];
+            /**
+             * @description 보낸 주소(CIDR)
+             * @example 10.10.0.0/24
+             */
+            source?: string;
         };
         RouterSpec: {
             /** @description 200자 이하 */
@@ -31824,6 +31881,11 @@ export interface components {
             folder?: string;
             /** @description 잇는 오버레이 SDN 네트워크(16개까지). 그 네트워크의 서브넷 게이트웨이가 라우터 포트 주소다. */
             interfaces?: components["schemas"]["RouterInterface"][];
+            /**
+             * @description 정책(계획 139-3, 64개까지): 들어온 네트워크·주소·프로토콜로 고른 트래픽을 다른 다음 홉(VNF)으로 돌리거나 버리거나
+             *     그대로 보낸다. 기능 `router-policies`.
+             */
+            policies?: components["schemas"]["RouterPolicy"][];
             /** @description 정적 경로(64개까지). 외부가 있으면 기본 경로는 외부 서브넷 게이트웨이로 저절로 생긴다. */
             routes?: components["schemas"]["StaticRoute"][];
         };

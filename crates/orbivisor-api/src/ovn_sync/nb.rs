@@ -23,7 +23,7 @@ use orbivisor_types::flow_watch::{LogPolicy, NicRef};
 use orbivisor_types::ipam;
 use orbivisor_types::network::{Ipv6Mode, Network, Subnet};
 use orbivisor_types::node::Node;
-use orbivisor_types::router::{Router, RouterExternal};
+use orbivisor_types::router::{PolicyAction, PolicyProtocol, Router, RouterExternal, RouterPolicy};
 use orbivisor_types::sdn::{gateway_ranking, router_mac};
 use orbivisor_types::security_group::{SecurityGroup, nic_policy};
 use orbivisor_types::vm::{PowerState, Vm, VmPhase};
@@ -129,6 +129,8 @@ pub struct RouterRow {
     pub external_ids: BTreeMap<String, String>,
     pub ports: Vec<RouterPortRow>,
     pub routes: Vec<RouteRow>,
+    /// 정책(계획 139-3, 우선순위 순)
+    pub policies: Vec<PolicyRow>,
     pub nat: Vec<NatRow>,
     /// 게이트웨이 후보가 있을 때만
     pub ha: Option<HaGroupRow>,
@@ -156,6 +158,62 @@ pub struct RouteRow {
     pub ip_prefix: String,
     pub nexthop: String,
     pub external_ids: BTreeMap<String, String>,
+}
+
+/// 라우터 정책 하나(계획 139-3, `Logical_Router_Policy`)
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PolicyRow {
+    pub priority: i64,
+    pub r#match: String,
+    /// `reroute`·`drop`·`allow`
+    pub action: String,
+    /// `reroute`의 다음 홉(하나)
+    pub nexthops: Vec<String>,
+    pub external_ids: BTreeMap<String, String>,
+}
+
+/// 정책 하나의 `match` 글(계획 139-3). 사용자 글은 들어가지 않는다: `inport`는 서버가 정한 라우터 포트 이름, 주소는 검증된
+/// [`Cidr`](orbivisor_types::security_group::Cidr), 포트는 숫자, 프로토콜은 enum이다. 접두사 0이면 그 체계 전체(`ip4`·`ip6`),
+/// 출발·목적지가 없어도 다음 홉으로 체계를 알면 그 체계만 고른다(IPv4 다음 홉으로 IPv6 패킷을 돌리지 않게).
+pub fn policy_match(p: &RouterPolicy, inport: Option<&str>) -> String {
+    let v4 = p.family_v4();
+    let ip = if v4 == Some(false) { "ip6" } else { "ip4" };
+    let mut parts = Vec::new();
+    if let Some(port) = inport {
+        parts.push(format!("inport == \"{port}\""));
+    }
+    let mut family_said = false;
+    for (field, cidr) in [("src", p.source), ("dst", p.destination)] {
+        if let Some(c) = cidr {
+            if c.prefix == 0 {
+                continue;
+            }
+            parts.push(format!("{ip}.{field} == {c}"));
+            family_said = true;
+        }
+    }
+    let l4 = match p.protocol {
+        Some(PolicyProtocol::Tcp) => Some("tcp"),
+        Some(PolicyProtocol::Udp) => Some("udp"),
+        Some(PolicyProtocol::Icmp) => Some(match v4 {
+            Some(true) => "icmp4",
+            Some(false) => "icmp6",
+            None => "icmp",
+        }),
+        None => None,
+    };
+    if !family_said && v4.is_some() {
+        parts.push(ip.to_string());
+    }
+    parts.extend(l4.map(str::to_string));
+    if let (Some(ports), Some(l4)) = (p.ports, l4) {
+        parts.push(if ports.start == ports.end {
+            format!("{l4}.dst == {}", ports.start)
+        } else {
+            format!("{l4}.dst >= {} && {l4}.dst <= {}", ports.start, ports.end)
+        });
+    }
+    parts.join(" && ")
 }
 
 /// NAT 하나(`snat`·`dnat_and_snat`)
@@ -929,6 +987,35 @@ fn router_row(
             external_ids: ours(),
         })
         .collect();
+    // 정책(계획 139-3): 들어온 네트워크가 라우터 포트가 되지 못한 인터페이스(서브넷 없음 등)면 그 정책은 쓰지 않는다.
+    let mut policies: Vec<PolicyRow> = r
+        .spec
+        .policies
+        .iter()
+        .filter_map(|p| {
+            let inport = match &p.from_network {
+                Some(name) => Some(router_port_name(
+                    plan.interfaces.iter().find(|n| &n.name == name)?.id,
+                )),
+                None => None,
+            };
+            let (action, nexthops) = match p.action {
+                PolicyAction::Reroute { nexthop } => {
+                    ("reroute", vec![nexthop.to_canonical().to_string()])
+                }
+                PolicyAction::Drop {} => ("drop", Vec::new()),
+                PolicyAction::Allow {} => ("allow", Vec::new()),
+            };
+            Some(PolicyRow {
+                priority: i64::from(p.priority),
+                r#match: policy_match(p, inport.as_deref()),
+                action: action.to_string(),
+                nexthops,
+                external_ids: ours(),
+            })
+        })
+        .collect();
+    policies.sort_by_key(|p| std::cmp::Reverse(p.priority));
     let mut nat = Vec::new();
     let mut ha = None;
     if let Some(e) = &plan.external {
@@ -985,6 +1072,7 @@ fn router_row(
         external_ids,
         ports,
         routes,
+        policies,
         nat,
         ha,
         load_balancers: Vec::new(),
@@ -1126,6 +1214,8 @@ pub struct ActualRouter {
     pub external_ids: BTreeMap<String, String>,
     pub ports: Vec<String>,
     pub static_routes: Vec<String>,
+    /// 붙은 `Logical_Router_Policy`(누구 것이든, 계획 139-3)
+    pub policies: Vec<String>,
     pub nat: Vec<String>,
     /// 붙은 `Load_Balancer`(누구 것이든, 계획 67)
     pub load_balancers: Vec<String>,
@@ -1152,6 +1242,13 @@ pub struct ActualRoute {
     pub ip_prefix: String,
     pub nexthop: String,
     pub external_ids: BTreeMap<String, String>,
+}
+
+/// 우리 `Logical_Router_Policy` 행(계획 139-3)
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActualPolicy {
+    pub uuid: String,
+    pub row: PolicyRow,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1205,10 +1302,12 @@ pub struct NbActual {
     /// 계획 89-4: 우리 `Meter`·`Meter_Band`(기록 상한)
     pub meters: Vec<ActualMeter>,
     pub meter_bands: Vec<ActualMeterBand>,
+    /// 계획 139-3: 우리 `Logical_Router_Policy`
+    pub policies: Vec<ActualPolicy>,
 }
 
 /// 우리 행을 읽는 연산들(한 트랜잭션): 스위치·포트·DHCP(태그 조건)와 `NB_Global`, 라우터·라우터 포트·경로·NAT·HA 그룹·
-/// HA chassis, Port_Group·ACL, 부하 분산·건강 검사·QoS, 원격 그룹 Address_Set, 기록 Meter·Meter_Band(태그 조건)
+/// HA chassis, Port_Group·ACL, 부하 분산·건강 검사·QoS, 원격 그룹 Address_Set, 기록 Meter·Meter_Band, 라우터 정책(태그 조건)
 pub fn read_ops(tag: &str) -> Vec<Value> {
     let ours = || {
         vec![cond(
@@ -1232,7 +1331,7 @@ pub fn read_ops(tag: &str) -> Vec<Value> {
                "columns": ["_uuid", "external_ids", "nb_cfg", "hv_cfg"]}),
         json!({"op": "select", "table": "Logical_Router", "where": ours(),
                "columns": ["_uuid", "name", "options", "external_ids", "ports", "static_routes", "nat",
-                           "load_balancer"]}),
+                           "load_balancer", "policies"]}),
         json!({"op": "select", "table": "Logical_Router_Port", "where": ours(),
                "columns": ["_uuid", "name", "mac", "networks", "enabled", "ha_chassis_group", "options",
                            "ipv6_ra_configs", "status", "external_ids"]}),
@@ -1263,6 +1362,8 @@ pub fn read_ops(tag: &str) -> Vec<Value> {
                "columns": ["_uuid", "name", "unit", "fair", "bands", "external_ids"]}),
         json!({"op": "select", "table": "Meter_Band", "where": ours(),
                "columns": ["_uuid", "action", "rate", "burst_size"]}),
+        json!({"op": "select", "table": "Logical_Router_Policy", "where": ours(),
+               "columns": ["_uuid", "priority", "match", "action", "nexthops", "external_ids"]}),
     ]
 }
 
@@ -1387,6 +1488,7 @@ pub fn parse_actual(results: &[Value]) -> NbActual {
             external_ids: parse_map(&r["external_ids"]),
             ports: sorted(parse_uuids(&r["ports"])),
             static_routes: sorted(parse_uuids(&r["static_routes"])),
+            policies: sorted(r.get("policies").map(parse_uuids).unwrap_or_default()),
             nat: sorted(parse_uuids(&r["nat"])),
             load_balancers: sorted(r.get("load_balancer").map(parse_uuids).unwrap_or_default()),
         })
@@ -1544,7 +1646,21 @@ pub fn parse_actual(results: &[Value]) -> NbActual {
             burst: parse_int(&r["burst_size"]).unwrap_or(0),
         })
         .collect();
+    let policies = at(18)
+        .iter()
+        .map(|r| ActualPolicy {
+            uuid: uuid_of(r),
+            row: PolicyRow {
+                priority: parse_int(&r["priority"]).unwrap_or(0),
+                r#match: text(r, "match"),
+                action: text(r, "action"),
+                nexthops: sorted(r.get("nexthops").map(parse_strings).unwrap_or_default()),
+                external_ids: parse_map(&r["external_ids"]),
+            },
+        })
+        .collect();
     NbActual {
+        policies,
         address_sets,
         meters,
         meter_bands,
@@ -2209,6 +2325,38 @@ fn plan_router(n: usize, r: &RouterRow, have: &NbActual) -> Vec<Value> {
         .filter(|a| !kept_routes.contains(a.uuid.as_str()))
         .map(|a| uuid_value(&a.uuid))
         .collect();
+    // 정책(계획 139-3, 내용으로 짝짓기 — 경로와 같다)
+    let policies: Vec<&ActualPolicy> = have
+        .policies
+        .iter()
+        .filter(|a| current.is_some_and(|c| c.policies.contains(&a.uuid)))
+        .collect();
+    let (mut kept_policies, mut add_policies) = (BTreeSet::new(), Vec::new());
+    for (i, w) in r.policies.iter().enumerate() {
+        match policies
+            .iter()
+            .find(|a| a.row == *w && !kept_policies.contains(a.uuid.as_str()))
+        {
+            Some(a) => {
+                kept_policies.insert(a.uuid.as_str());
+            }
+            None => {
+                let name_p = format!("rp{n}_{i}");
+                ops.push(
+                    json!({"op": "insert", "table": "Logical_Router_Policy", "uuid-name": name_p,
+                    "row": {"priority": w.priority, "match": w.r#match, "action": w.action,
+                            "nexthops": string_set(&w.nexthops),
+                            "external_ids": map_value(&w.external_ids)}}),
+                );
+                add_policies.push(named_uuid(&name_p));
+            }
+        }
+    }
+    let remove_policies: Vec<Value> = policies
+        .iter()
+        .filter(|a| !kept_policies.contains(a.uuid.as_str()))
+        .map(|a| uuid_value(&a.uuid))
+        .collect();
     let nats: Vec<&ActualNat> = have
         .nat
         .iter()
@@ -2255,6 +2403,10 @@ fn plan_router(n: usize, r: &RouterRow, have: &NbActual) -> Vec<Value> {
             if !lbs.is_empty() {
                 row["load_balancer"] = set_value(lbs);
             }
+            // 계획 139-3: 정책도 비면 쓰지 않는다.
+            if !add_policies.is_empty() {
+                row["policies"] = set_value(add_policies);
+            }
             ops.push(
                 json!({"op": "insert", "table": "Logical_Router", "uuid-name": format!("lr{n}"),
                 "row": row}),
@@ -2281,6 +2433,14 @@ fn plan_router(n: usize, r: &RouterRow, have: &NbActual) -> Vec<Value> {
                 "nat",
                 remove_nat,
                 add_nat,
+            );
+            mutate_set(
+                &mut ops,
+                "Logical_Router",
+                &c.uuid,
+                "policies",
+                remove_policies,
+                add_policies,
             );
             let (lb_add, lb_remove) =
                 lb::attach_changes(&r.load_balancers, &c.load_balancers, have);

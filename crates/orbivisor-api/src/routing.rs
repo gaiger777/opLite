@@ -23,9 +23,11 @@ use orbivisor_types::ipam;
 use orbivisor_types::load_balancer::{LoadBalancer, LoadBalancerSpec};
 use orbivisor_types::network::{Network, NetworkSpec};
 use orbivisor_types::network_migration::{NetworkMigration, NetworkMigrationSpec};
-use orbivisor_types::node::{Node, NodeSpec, SDN_ROUTING};
+use orbivisor_types::node::{Node, NodeSpec, ROUTER_POLICIES, SDN_ROUTING};
 use orbivisor_types::resource::{Kind, Resource};
-use orbivisor_types::router::{Router, RouterExternal, RouterInterface, RouterSpec, StaticRoute};
+use orbivisor_types::router::{
+    PolicyAction, Router, RouterExternal, RouterInterface, RouterPolicy, RouterSpec, StaticRoute,
+};
 use orbivisor_types::sdn::gateway_ranking;
 use orbivisor_types::vm::{Vm, VmSpec};
 use serde::{Deserialize, Serialize};
@@ -54,6 +56,15 @@ fn invalid_router(message: impl Into<String>) -> ApiError {
 fn require_routing(state: &AppState) -> Result<(), ApiError> {
     require_feature(&state.cluster, SDN_ROUTING)?;
     crate::sdn::require_ready(&state.cluster)?;
+    Ok(())
+}
+
+/// 정책을 쓰는 요청(`policies`가 빈 목록이 아님)은 모든 노드가 `router-policies`를 알아야 한다(계획 139-3 — 옛 노드는 라우터
+/// 스펙의 모르는 칸을 거절한다). 409 `cluster_upgrading`, SDN 확인보다 먼저.
+fn require_policies(state: &AppState, policies: Option<&[RouterPolicy]>) -> Result<(), ApiError> {
+    if policies.is_some_and(|p| !p.is_empty()) {
+        require_feature(&state.cluster, ROUTER_POLICIES)?;
+    }
     Ok(())
 }
 
@@ -268,7 +279,7 @@ fn auto_picked(filled: &RouterExternal, given: &[IpAddr], old: Option<&RouterExt
 
 /// 라우터 스펙을 네트워크와 함께 본다(§6·§9.1): 스펙 검증(400 `invalid_router`), 인터페이스는 서브넷이 있는 오버레이 SDN
 /// 네트워크(400)이고 다른 라우터가 갖지 않음(409 `network_in_use`), 외부는 공급자 네트워크(400), 인터페이스·외부 서브넷
-/// CIDR이 서로 겹치지 않음(400), 경로의 다음 홉은 붙은 서브넷 안(400).
+/// CIDR이 서로 겹치지 않음(400), 경로와 정책(계획 139-3)의 다음 홉은 붙은 서브넷 안(400).
 fn check_router(
     world: &World,
     spec: &RouterSpec,
@@ -348,6 +359,18 @@ fn check_router(
                 "route {}: the nexthop {hop} is not in a subnet attached to the router",
                 r.destination
             )));
+        }
+    }
+    // 정책의 다음 홉도 정적 경로와 같다(계획 139-3).
+    for p in &spec.policies {
+        if let PolicyAction::Reroute { nexthop } = p.action {
+            let hop = nexthop.to_canonical();
+            if !cidrs.iter().any(|(c, _)| c.contains(hop)) {
+                return Err(invalid_router(format!(
+                    "policy {}: the nexthop {hop} is not in a subnet attached to the router",
+                    p.priority
+                )));
+            }
         }
     }
     Ok(())
@@ -810,6 +833,7 @@ pub async fn create_router(
     audit: AuditNote,
     Json(req): Json<CreateRouter>,
 ) -> Result<(StatusCode, HeaderMap, Json<Router>), ApiError> {
+    require_policies(&state, Some(&req.spec.policies))?;
     require_routing(&state)?;
     check_name(&req.name)?;
     state.authz.require_new(
@@ -852,6 +876,9 @@ pub async fn create_router(
         let mut detail = format!("router create {}", router.name);
         for i in &router.spec.interfaces {
             detail.push_str(&format!(" --interface {}", i.network));
+        }
+        if !router.spec.policies.is_empty() {
+            detail.push_str(&format!(" --policies {}", router.spec.policies.len()));
         }
         let mut warnings = Vec::new();
         if let Some(e) = &router.spec.external {
@@ -904,9 +931,13 @@ pub struct RouterPatch {
     #[serde(default)]
     #[schema(nullable = false, default)]
     pub routes: Option<Vec<StaticRoute>>,
+    /// 정책 전체(계획 139-3, 기능 `router-policies`)
+    #[serde(default)]
+    #[schema(nullable = false, default)]
+    pub policies: Option<Vec<RouterPolicy>>,
 }
 
-/// 라우터의 설명·외부·인터페이스·경로를 바꾼다(`If-Match`로 리비전 확인, 없으면 읽은 리비전에 쓰고 그새 바뀌었으면 다시
+/// 라우터의 설명·외부·인터페이스·경로·정책을 바꾼다(`If-Match`로 리비전 확인, 없으면 읽은 리비전에 쓰고 그새 바뀌었으면 다시
 /// 읽는다). 라우터의 `network.config`(경로표), 새로 잇는 인터페이스 네트워크의 `network.config`, 새 외부 네트워크의
 /// `network.assign`. 유동 IP가 이
 /// 라우터로 라우팅되는 인터페이스를 빼거나 외부를 바꾸면 409 `fip_in_use`(먼저 떼라), 부하 분산기의 VIP 네트워크
@@ -925,6 +956,7 @@ pub async fn patch_router(
     headers: HeaderMap,
     Json(req): Json<RouterPatch>,
 ) -> Result<(HeaderMap, Json<Router>), ApiError> {
+    require_policies(&state, req.policies.as_deref())?;
     require_routing(&state)?;
     let expected = if_match(&headers)?;
     for _ in 0..RETRIES * 2 {
@@ -944,6 +976,9 @@ pub async fn patch_router(
         if let Some(r) = &req.routes {
             spec.routes.clone_from(r);
         }
+        if let Some(p) = &req.policies {
+            spec.policies.clone_from(p);
+        }
         // 새 인터페이스 네트워크는 `network.config`(리뷰 1 #1), 새 외부 네트워크는 `network.assign`.
         state.authz.require_networks_with(
             &principal,
@@ -960,10 +995,11 @@ pub async fn patch_router(
                 .filter(|e| old.external.as_ref().map(|o| &o.network) != Some(&e.network))
                 .map(|e| e.network.as_str()),
         )?;
-        // 라우터의 경로와 외부는 그 라우터의 모든 인터페이스 네트워크의 길을 바꾼다: 바꾸면 그 네트워크들 모두의
+        // 라우터의 경로·정책과 외부는 그 라우터의 모든 인터페이스 네트워크의 길을 바꾼다: 바꾸면 그 네트워크들 모두의
         // `network.config`(리뷰 2 I-2 — 권한을 거둔 뒤나 네트워크를 다른 폴더로 옮긴 뒤에도 남의 네트워크 기본 경로를
         // 돌리지 못하게).
         if spec.routes != old.routes
+            || spec.policies != old.policies
             || external_changes(req.external.as_ref(), old.external.as_ref())
         {
             state.authz.require_networks_with(
@@ -1122,7 +1158,7 @@ fn check_lost_lbs(
 /// 네트워크를 그 네트워크가 인터페이스인 라우터에서 뗀다(리뷰 2 I-2): 그 네트워크의 `network.config`(경로표)면 라우터를
 /// 읽을 수 없어도 된다 — 다른 폴더의 라우터가 권한을 거둔 뒤에도 내 네트워크의 기본 경로를 쥐고 있을 때 주인이 되찾는
 /// 길이다. 라우터가 없으면 404, 이 길로 라우팅되는 유동 IP가 있으면 409 `fip_in_use`, 이 네트워크에 VIP가 있는 부하
-/// 분산기가 있으면 409 `lb_in_use`(계획 67 §7.1).
+/// 분산기가 있으면 409 `lb_in_use`(계획 67 §7.1). 이 네트워크에서 들어온 것을 고르던 라우터 정책은 함께 빠진다(계획 139-3).
 #[utoipa::path(delete, path = "/networks/{key}/router", tag = "routers",
     params(("key" = String, Path, description = "network id or name")),
     responses((status = 204, description = "Detached"), (status = "4XX", body = crate::error::ErrorBody)))]
@@ -1144,6 +1180,11 @@ pub async fn detach_network_router(
         };
         let mut spec = router.spec.clone();
         spec.interfaces.retain(|i| i.network != network.name);
+        // 이 네트워크에서 들어온 것을 고르던 정책은 뜻이 없어진다(계획 139-3 — 남기면 라우터 스펙이 검사를 넘지 못한다).
+        let policies = spec.policies.len();
+        spec.policies
+            .retain(|p| p.from_network.as_deref() != Some(network.name.as_str()));
+        let dropped = policies - spec.policies.len();
         check_lost_fips(&state, &principal, &world, &router, &spec)?;
         check_lost_lbs(&state, &principal, &world, &router, &spec)?;
         match state
@@ -1157,10 +1198,14 @@ pub async fn detach_network_router(
             .await
         {
             Ok(_) => {
-                audit.detail(format!(
+                let mut detail = format!(
                     "router interface remove {} {} (by the network)",
                     router.name, network.name
-                ));
+                );
+                if dropped > 0 {
+                    detail.push_str(&format!(", {dropped} policies from it removed"));
+                }
+                audit.detail(detail);
                 return Ok(StatusCode::NO_CONTENT);
             }
             Err(ClusterError::Rejected(Rejection::RevisionMismatch { .. })) => {}
@@ -1198,6 +1243,9 @@ fn router_change(world: &World, name: &str, old: &RouterSpec, new: &RouterSpec) 
     }
     if old.routes != new.routes {
         parts.push(format!("router routes {name} ({})", new.routes.len()));
+    }
+    if old.policies != new.policies {
+        parts.push(format!("router policies {name} ({})", new.policies.len()));
     }
     if parts.is_empty() {
         parts.push(format!("router update {name}"));

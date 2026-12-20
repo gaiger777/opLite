@@ -70,6 +70,8 @@ fn columns(table: &str) -> Option<&'static [(&'static str, Ty)]> {
             ("name", Str),
             ("ports", Ref("Logical_Router_Port", true)),
             ("static_routes", Ref("Logical_Router_Static_Route", true)),
+            // 계획 139-3: 라우터 정책(강한 참조 — 정책 행은 뿌리가 아님)
+            ("policies", Ref("Logical_Router_Policy", true)),
             ("nat", Ref("NAT", true)),
             ("load_balancer", Ref("Load_Balancer", false)),
             ("enabled", Set),
@@ -95,6 +97,15 @@ fn columns(table: &str) -> Option<&'static [(&'static str, Ty)]> {
             ("policy", Set),
             ("output_port", Set),
             ("route_table", Str),
+            ("options", Map),
+            ("external_ids", Map),
+        ],
+        "Logical_Router_Policy" => &[
+            ("priority", Int),
+            ("match", Str),
+            ("action", Str),
+            ("nexthop", Set),
+            ("nexthops", Set),
             ("options", Map),
             ("external_ids", Map),
         ],
@@ -216,6 +227,7 @@ fn is_root(table: &str) -> bool {
             | "Encap"
             | "Logical_Router_Port"
             | "Logical_Router_Static_Route"
+            | "Logical_Router_Policy"
             | "NAT"
             | "HA_Chassis"
             | "ACL"

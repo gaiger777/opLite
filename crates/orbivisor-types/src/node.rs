@@ -1012,6 +1012,7 @@ pub const FEATURES: &[&str] = &[
     CEPH_POOL_CHANGE,
     CEPH_CRUSH_TOPOLOGY,
     CEPH_KEY_ROTATION,
+    ROUTER_POLICIES,
     NODE_LOGS,
     VM_SERIAL_LOG,
     AI_LOG_TOOLS,
@@ -1321,6 +1322,9 @@ pub const CEPH_CRUSH_TOPOLOGY: &str = "ceph-crush-topology";
 /// Ceph 클라이언트 키 교체(계획 131-3): `CephKeys`의 새 칸(옛 노드는 모르는 칸을 거절한다), 노드 상태 `ceph_key_gen`, Task
 /// `ceph-key-rotate`·`ceph-key-revoke`. 모든 노드가 알릴 때만 받는다.
 pub const CEPH_KEY_ROTATION: &str = "ceph-key-rotation";
+/// 라우터 정책(계획 139-3): `RouterSpec.policies`. 옛 노드는 라우터 스펙의 모르는 칸을 거절하므로 정책이 든 스펙은 모든 노드가
+/// 알릴 때만 받는다(409 `cluster_upgrading`).
+pub const ROUTER_POLICIES: &str = "router-policies";
 /// 노드 로그(계획 138-1): 노드 사이 RPC `ReadLogs`·`LogSources`와 `GET /nodes/{key}/logs`. 옛 노드는 그 RPC를 모르므로 이 기능을
 /// 알리지 않는 노드의 로그는 묻지 않는다(409 `node_too_old`). 저장하는 것은 없다.
 pub const NODE_LOGS: &str = "node-logs";
@@ -2193,6 +2197,7 @@ mod tests {
                 "ceph-pool-change",
                 "ceph-crush-topology",
                 "ceph-key-rotation",
+                "router-policies",
                 "node-logs",
                 "vm-serial-log",
                 "ai-log-tools",

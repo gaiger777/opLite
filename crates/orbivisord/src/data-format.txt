@@ -455,3 +455,7 @@
 1 5aa42f8bde87ccce704a18d6dd6272e2ac5d1485219142a748f8aee068b281b2
 # 계획 139-1 + 139-2 병합(NicSpec.queues·allowed_addresses 둘 다, 각각 기능 상수로 막힘) — 같은 번호
 1 bc06a43d34d27b5bc37181c1901d4909d4adff9a0a82e14d28a3c27757ae01c1
+# 계획 139-3: 라우터 정책 RouterSpec.policies(RouterPolicy·PolicyProtocol·PolicyAction — 빈 목록은 쓰지 않음, 정책이 든 스펙은 기능 router-policies로 막혀 섞인 판에서 쓰이지 않음) — 같은 번호
+1 16dbd7a744eada57e40b99ca665607cbe1bd3054dc5f957920e0eb0d5b27a083
+# 계획 139-1·139-2 + 139-3 병합(NicSpec 두 칸과 RouterSpec.policies, 모두 기능 상수로 막힘) — 같은 번호
+1 b263d01de5e444f3d783b3fd9a38c9097970b2aad8d0d0ee369af844d4e68e62

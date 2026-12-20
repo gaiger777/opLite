@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::resource::{Kind, Resource, ResourceSpec};
-use crate::security_group::Cidr;
+use crate::security_group::{Cidr, PortRange};
 
 pub type Router = Resource<RouterSpec, RouterStatus>;
 
@@ -19,6 +19,10 @@ pub const MAX_INTERFACES: usize = 16;
 pub const MAX_ROUTES: usize = 64;
 /// 설명의 길이 상한(글자)
 pub const MAX_DESCRIPTION: usize = 200;
+/// 라우터 하나의 정책 수 상한(계획 139-3)
+pub const MAX_POLICIES: usize = 64;
+/// 정책 우선순위의 가장 큰 값(OVN `Logical_Router_Policy.priority`)
+pub const MAX_POLICY_PRIORITY: u16 = 32767;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -44,6 +48,11 @@ pub struct RouterSpec {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub routes: Vec<StaticRoute>,
+    /// 정책(계획 139-3, 64개까지): 들어온 네트워크·주소·프로토콜로 고른 트래픽을 다른 다음 홉(VNF)으로 돌리거나 버리거나
+    /// 그대로 보낸다. 기능 `router-policies`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub policies: Vec<RouterPolicy>,
 }
 
 impl ResourceSpec for RouterSpec {
@@ -102,6 +111,137 @@ pub struct StaticRoute {
     pub nexthop: IpAddr,
 }
 
+/// 라우터 정책 하나(계획 139-3). 조건은 모두 맞아야 한다(그리고). 사용자는 OVN 조건식을 쓰지 않고, 서버가 이 칸들로
+/// `match`를 만든다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct RouterPolicy {
+    /// 1~32767, 클수록 먼저. 라우터 안에서 겹치지 않는다.
+    pub priority: u16,
+    /// 이 네트워크(이 라우터의 인터페이스)에서 들어온 트래픽만
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub from_network: Option<String>,
+    /// 보낸 주소(CIDR)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        feature = "openapi",
+        schema(nullable = false, default, value_type = String, example = "10.10.0.0/24")
+    )]
+    pub source: Option<Cidr>,
+    /// 받는 주소(CIDR)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        feature = "openapi",
+        schema(nullable = false, default, value_type = String, example = "0.0.0.0/0")
+    )]
+    pub destination: Option<Cidr>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub protocol: Option<PolicyProtocol>,
+    /// 목적지 포트 `"80"` 또는 `"80-443"`. tcp·udp에서만.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        feature = "openapi",
+        schema(nullable = false, default, value_type = String, example = "80-443")
+    )]
+    pub ports: Option<PortRange>,
+    pub action: PolicyAction,
+    /// 200자 이하
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub description: Option<String>,
+}
+
+/// 정책의 프로토콜. `icmp`는 체계를 따른다(IPv4면 ICMP, IPv6이면 ICMPv6, 모르면 둘 다).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "lowercase")]
+pub enum PolicyProtocol {
+    Tcp,
+    Udp,
+    Icmp,
+}
+
+/// 정책의 동작
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(tag = "type", rename_all = "lowercase", deny_unknown_fields)]
+pub enum PolicyAction {
+    /// 다음 홉(붙은 서브넷 안의 주소 — 보통 VNF VM)으로 돌린다.
+    Reroute {
+        #[cfg_attr(feature = "openapi", schema(value_type = String, format = "ip"))]
+        nexthop: IpAddr,
+    },
+    /// 버린다. (빈 칸 모양은 모르는 칸을 거절하려고 — 꼬리표 enum의 단위 변형은 남는 칸을 버린다)
+    Drop {},
+    /// 보통 경로로 보낸다(낮은 우선순위의 정책을 건너뛴다).
+    Allow {},
+}
+
+impl RouterPolicy {
+    /// 출발·목적지·다음 홉으로 정해진 주소 체계(IPv4면 참). 셋 다 없으면 None.
+    pub fn family_v4(&self) -> Option<bool> {
+        self.families().into_iter().flatten().next()
+    }
+
+    /// 출발·목적지·다음 홉 각각의 체계(IPv4면 참)
+    fn families(&self) -> [Option<bool>; 3] {
+        let hop = match self.action {
+            PolicyAction::Reroute { nexthop } => Some(nexthop.to_canonical().is_ipv4()),
+            _ => None,
+        };
+        [
+            self.source.map(|c| c.addr.is_ipv4()),
+            self.destination.map(|c| c.addr.is_ipv4()),
+            hop,
+        ]
+    }
+
+    fn validate(&self, interfaces: &[RouterInterface]) -> Result<(), RouterError> {
+        let p = self.priority;
+        if p == 0 || p > MAX_POLICY_PRIORITY {
+            return Err(RouterError::PolicyPriority(p));
+        }
+        if self
+            .description
+            .as_ref()
+            .is_some_and(|d| d.chars().count() > MAX_DESCRIPTION)
+        {
+            return Err(RouterError::LongDescription);
+        }
+        if self.from_network.is_none()
+            && self.source.is_none()
+            && self.destination.is_none()
+            && self.protocol.is_none()
+        {
+            return Err(RouterError::PolicyNoCondition(p));
+        }
+        if let Some(n) = &self.from_network
+            && !interfaces.iter().any(|i| &i.network == n)
+        {
+            return Err(RouterError::PolicyNotInterface(p, n.clone()));
+        }
+        if self.ports.is_some()
+            && !matches!(
+                self.protocol,
+                Some(PolicyProtocol::Tcp | PolicyProtocol::Udp)
+            )
+        {
+            return Err(RouterError::PolicyPortsNeedTcpOrUdp(p));
+        }
+        let families = self.families();
+        let mut known = families.iter().flatten();
+        if let Some(first) = known.next()
+            && known.any(|f| f != first)
+        {
+            return Err(RouterError::PolicyFamily(p));
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum RouterError {
     #[error("a router can have at most {MAX_INTERFACES} interfaces")]
@@ -122,6 +262,22 @@ pub enum RouterError {
     ExternalIps,
     #[error("description must be at most {MAX_DESCRIPTION} characters")]
     LongDescription,
+    #[error("a router can have at most {MAX_POLICIES} policies")]
+    TooManyPolicies,
+    #[error("policy priority {0} must be between 1 and {MAX_POLICY_PRIORITY}")]
+    PolicyPriority(u16),
+    #[error("policy priority {0} is given twice")]
+    DuplicatePolicy(u16),
+    #[error(
+        "policy {0}: give at least one condition (from network, source, destination or protocol); to match everything use destination 0.0.0.0/0"
+    )]
+    PolicyNoCondition(u16),
+    #[error("policy {0}: network {1:?} is not an interface of this router")]
+    PolicyNotInterface(u16, String),
+    #[error("policy {0}: ports need protocol tcp or udp")]
+    PolicyPortsNeedTcpOrUdp(u16),
+    #[error("policy {0}: source, destination and nexthop must be of the same address family")]
+    PolicyFamily(u16),
 }
 
 impl RouterSpec {
@@ -158,6 +314,15 @@ impl RouterSpec {
             }
             if self.external.is_some() && r.destination.prefix == 0 {
                 return Err(RouterError::DefaultRouteWithExternal(r.destination));
+            }
+        }
+        if self.policies.len() > MAX_POLICIES {
+            return Err(RouterError::TooManyPolicies);
+        }
+        for (i, p) in self.policies.iter().enumerate() {
+            p.validate(&self.interfaces)?;
+            if self.policies[..i].iter().any(|o| o.priority == p.priority) {
+                return Err(RouterError::DuplicatePolicy(p.priority));
             }
         }
         if let Some(ext) = &self.external {
@@ -260,6 +425,115 @@ mod tests {
         assert_eq!(
             spec(serde_json::json!({ "routes": routes })).validate(),
             Err(RouterError::TooManyRoutes)
+        );
+    }
+
+    #[test]
+    fn policies_round_trip_and_validate() {
+        let json = serde_json::json!({
+            "interfaces": [{ "network": "t1" }, { "network": "svc1" }],
+            "policies": [
+                { "priority": 100, "from_network": "t1", "source": "10.10.0.0/24",
+                  "destination": "0.0.0.0/0", "protocol": "tcp", "ports": "80-443",
+                  "action": { "type": "reroute", "nexthop": "10.30.0.5" }, "description": "fw" },
+                { "priority": 90, "destination": "2001:db8::/32", "action": { "type": "drop" } },
+                { "priority": 80, "protocol": "icmp", "action": { "type": "allow" } }
+            ]
+        });
+        let r = spec(json.clone());
+        assert_eq!(serde_json::to_value(&r).unwrap(), json);
+        assert_eq!(r.validate(), Ok(()));
+        assert_eq!(r.policies[0].family_v4(), Some(true));
+        assert_eq!(r.policies[1].family_v4(), Some(false));
+        assert_eq!(r.policies[2].family_v4(), None);
+        // 빈 목록은 쓰지 않는다(옛 자료와 같은 모양).
+        assert!(
+            !serde_json::to_string(&spec(serde_json::json!({ "routes": [] })))
+                .unwrap()
+                .contains("policies")
+        );
+        // OVN 조건식이나 모르는 칸·동작은 받지 않는다.
+        for bad in [
+            serde_json::json!({ "priority": 1, "match": "1", "action": { "type": "drop" } }),
+            serde_json::json!({ "priority": 1, "protocol": "sctp", "action": { "type": "drop" } }),
+            serde_json::json!({ "priority": 1, "protocol": "tcp", "action": { "type": "next" } }),
+            serde_json::json!({ "priority": 1, "protocol": "tcp", "action": { "type": "drop", "nexthop": "10.0.0.1" } }),
+            serde_json::json!({ "priority": 1, "source": "10.0.0.1/8", "action": { "type": "drop" } }),
+            serde_json::json!({ "priority": 1, "protocol": "tcp", "ports": "0-5", "action": { "type": "drop" } }),
+        ] {
+            assert!(
+                serde_json::from_value::<RouterPolicy>(bad.clone()).is_err(),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn policies_are_checked() {
+        let with = |policies: serde_json::Value| {
+            spec(serde_json::json!({ "interfaces": [{ "network": "t1" }], "policies": policies }))
+                .validate()
+        };
+        let drop = serde_json::json!({ "type": "drop" });
+        let cases = [
+            (
+                serde_json::json!([{ "priority": 0, "protocol": "tcp", "action": drop }]),
+                RouterError::PolicyPriority(0),
+            ),
+            (
+                serde_json::json!([{ "priority": 32768, "protocol": "tcp", "action": drop }]),
+                RouterError::PolicyPriority(32768),
+            ),
+            (
+                serde_json::json!([
+                    { "priority": 5, "protocol": "tcp", "action": drop },
+                    { "priority": 5, "protocol": "udp", "action": drop }
+                ]),
+                RouterError::DuplicatePolicy(5),
+            ),
+            (
+                serde_json::json!([{ "priority": 5, "action": drop }]),
+                RouterError::PolicyNoCondition(5),
+            ),
+            (
+                serde_json::json!([{ "priority": 5, "from_network": "t9", "action": drop }]),
+                RouterError::PolicyNotInterface(5, "t9".into()),
+            ),
+            (
+                serde_json::json!([{ "priority": 5, "protocol": "icmp", "ports": "80", "action": drop }]),
+                RouterError::PolicyPortsNeedTcpOrUdp(5),
+            ),
+            (
+                serde_json::json!([{ "priority": 5, "source": "10.0.0.0/8", "destination": "::/0", "action": drop }]),
+                RouterError::PolicyFamily(5),
+            ),
+            (
+                serde_json::json!([{ "priority": 5, "destination": "10.0.0.0/8",
+                    "action": { "type": "reroute", "nexthop": "2001:db8::1" } }]),
+                RouterError::PolicyFamily(5),
+            ),
+            (
+                serde_json::json!([{ "priority": 5, "protocol": "tcp", "action": drop,
+                    "description": "x".repeat(201) }]),
+                RouterError::LongDescription,
+            ),
+        ];
+        for (v, err) in cases {
+            assert_eq!(with(v.clone()), Err(err), "{v}");
+        }
+        let many = (1..=65)
+            .map(|i| serde_json::json!({ "priority": i, "protocol": "tcp", "action": drop }))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            with(serde_json::json!(many)),
+            Err(RouterError::TooManyPolicies)
+        );
+        assert_eq!(
+            with(
+                serde_json::json!([{ "priority": 32767, "from_network": "t1",
+                "action": { "type": "reroute", "nexthop": "10.10.0.5" } }])
+            ),
+            Ok(())
         );
     }
 }
