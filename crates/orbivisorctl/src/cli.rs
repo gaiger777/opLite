@@ -12269,7 +12269,7 @@ fn schedule_is_on(vm: &Value) -> bool {
 
 /// VM 수정 PUT을 다시 할 횟수
 #[derive(Default)]
-struct SpecRetries {
+pub(crate) struct SpecRetries {
     mismatch: u32,
     busy: u32,
 }
@@ -12277,7 +12277,7 @@ struct SpecRetries {
 impl SpecRetries {
     /// 오류 `error`면 얼마 뒤에 다시 할지. 읽은 뒤 status만 바뀌어도 revision이 달라지므로
     /// `revision_mismatch`는 바로 세 번까지, 스냅샷·복제 Task 중이면(`vm_busy`) 1초마다 30번까지.
-    fn next(&mut self, error: &str) -> Option<std::time::Duration> {
+    pub(crate) fn next(&mut self, error: &str) -> Option<std::time::Duration> {
         if error.ends_with("(revision_mismatch)") && self.mismatch < 3 {
             self.mismatch += 1;
             return Some(std::time::Duration::ZERO);

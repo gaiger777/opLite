@@ -8,6 +8,7 @@ use clap::{Args, Subcommand};
 use reqwest::Method;
 use serde_json::{Value, json};
 
+use crate::cli::SpecRetries;
 use crate::client::{Client, seg};
 use crate::output::{cell, json as print_json, table};
 
@@ -716,9 +717,11 @@ pub(crate) async fn node_sdn(
     err: &mut (dyn Write + Send),
 ) -> anyhow::Result<()> {
     let path = format!("/nodes/{}", seg(&args.node));
-    let current = client.get(&path).await?;
-    let mut node = current.clone();
-    if args.given() {
+    let mut node = client.get(&path).await?;
+    // 읽은 뒤 status만 바뀌어도(에이전트가 SDN 상태를 쓴다) revision이 달라지므로 `revision_mismatch`면 다시 읽어 쓴다.
+    let mut retries = SpecRetries::default();
+    while args.given() {
+        let current = node;
         let mut spec = current["spec"].clone();
         spec["sdn"] = node_sdn_after(&current["spec"]["sdn"], args)?;
         // GET은 빈 레이블을 빼므로 그대로 옮기면 `null`이다.
@@ -727,9 +730,20 @@ pub(crate) async fn node_sdn(
             .request(Method::PUT, &path)
             .header("if-match", current["revision"].to_string())
             .json(&json!({ "spec": spec, "labels": labels }));
-        let (headers, updated) = client.send_with_headers(req).await?;
-        warn(err, &headers)?;
-        node = updated;
+        match client.send_with_headers(req).await {
+            Ok((headers, updated)) => {
+                warn(err, &headers)?;
+                node = updated;
+                break;
+            }
+            Err(e) => match retries.next(&e.to_string()) {
+                Some(delay) => {
+                    tokio::time::sleep(delay).await;
+                    node = client.get(&path).await?;
+                }
+                None => return Err(e),
+            },
+        }
     }
     if json_out {
         return Ok(print_json(out, &node["spec"]["sdn"])?);
@@ -938,6 +952,45 @@ mod tests {
         assert!(node_sdn_after(&now, &parse(&["--no-physnet", "lab"])).is_err());
         assert!(node_sdn_after(&now, &parse(&["--physnet", "ext"])).is_err());
         assert!(!parse(&[]).given());
+    }
+
+    /// 읽은 뒤 status만 바뀌어 PUT이 `revision_mismatch`면 다시 읽어 쓴다(에이전트가 SDN 상태를 쓰는 사이).
+    #[tokio::test]
+    async fn node_sdn_retries_a_revision_mismatch() {
+        let calls = std::sync::atomic::AtomicUsize::new(0);
+        let (client, seen) = crate::fake_api::fake_api(move |_, _| {
+            // GET, PUT(409), GET, PUT 차례다.
+            match calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
+                1 => (
+                    409,
+                    json!({ "code": "revision_mismatch", "message": "node n1 changed" }),
+                ),
+                n => (
+                    200,
+                    json!({ "id": "id-1", "name": "n1", "revision": n,
+                        "spec": { "sdn": { "gateway": 100 } } }),
+                ),
+            }
+        })
+        .await;
+        let args = T::try_parse_from(["t", "n1", "--gateway"]).unwrap().args;
+        let mut out = Vec::new();
+        node_sdn(&client, &args, false, &mut out, &mut Vec::new())
+            .await
+            .unwrap();
+        let seen = seen.lock().unwrap();
+        let lines: Vec<_> = seen.iter().map(|s| s.line.as_str()).collect();
+        assert_eq!(
+            lines,
+            [
+                "GET /api/v1/nodes/n1 HTTP/1.1",
+                "PUT /api/v1/nodes/n1 HTTP/1.1",
+                "GET /api/v1/nodes/n1 HTTP/1.1",
+                "PUT /api/v1/nodes/n1 HTTP/1.1",
+            ]
+        );
+        // 다시 쓸 때는 새로 읽은 revision으로
+        assert_eq!(seen[3].if_match.as_deref(), Some("2"));
     }
 
     #[test]
