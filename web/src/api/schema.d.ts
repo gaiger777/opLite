@@ -12623,7 +12623,7 @@ export interface components {
          * @description 점검 하나(순서는 [`checks_for`])
          * @enum {string}
          */
-        CheckId: "task_failure" | "qemu_log" | "node_capacity" | "disk_pools" | "networks" | "node_state" | "license" | "last_seen" | "quorum" | "other_node_alerts" | "node_power" | "link_alerts" | "target_capacity" | "migration_network" | "cpu_compat" | "migration_blockers" | "ha_status" | "backup_target" | "pool_state" | "recent_failures" | "firing_alerts";
+        CheckId: "task_failure" | "qemu_log" | "node_capacity" | "disk_pools" | "networks" | "node_state" | "license" | "last_seen" | "quorum" | "other_node_alerts" | "node_power" | "link_alerts" | "target_capacity" | "migration_network" | "cpu_compat" | "migration_blockers" | "ha_status" | "backup_target" | "pool_state" | "recent_failures" | "firing_alerts" | "capacity_forecast";
         /**
          * @description 점검 결과의 무게
          * @enum {string}
@@ -34124,7 +34124,7 @@ export interface components {
          * @description 대상과 상태로 고른 증상
          * @enum {string}
          */
-        Symptom: "vm_wont_start" | "vm_stopped_unexpectedly" | "migration_failed" | "node_offline" | "ha_restart" | "backup_failed" | "storage_problem" | "network_problem" | "general";
+        Symptom: "vm_wont_start" | "vm_stopped_unexpectedly" | "migration_failed" | "node_offline" | "ha_restart" | "backup_failed" | "storage_problem" | "network_problem" | "capacity_runway" | "general";
         /** @description 태그 범위(양 끝 포함) */
         TagRange: {
             /** Format: int32 */

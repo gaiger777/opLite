@@ -50,11 +50,19 @@ const LEVEL_TONE: Record<Entry["level"], StatusTone> = {
   info: "neutral",
 };
 
-/** 문구 값: 빈 자리는 "?"(서버가 값을 덜 보냈을 때) */
+/** 문구 값: 빈 자리는 "?"(서버가 값을 덜 보냈을 때). 자원 코드(`pool_used` …)는 경보 규칙의 자원 이름으로 보인다. */
 function useFill() {
   const { t } = useTranslation();
-  return (key: string, params?: Record<string, string>) =>
-    t(key, { ...params, interpolation: { escapeValue: false } }).replace(/\{\{\w+\}\}/g, "?");
+  return (key: string, params?: Record<string, string>) => {
+    const resource = params?.resource;
+    const named = resource
+      ? { resource: t(`alerts.rules.resources.${resource}`, { defaultValue: resource }) }
+      : {};
+    return t(key, { ...params, ...named, interpolation: { escapeValue: false } }).replace(
+      /\{\{\w+\}\}/g,
+      "?",
+    );
+  };
 }
 
 function CheckRow({ check, index, open }: { check: Check; index: number; open: boolean }) {

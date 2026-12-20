@@ -137,6 +137,40 @@ it("says so when every check is fine", async () => {
   expect(await screen.findByText(/automatic checks found no problem/)).toBeInTheDocument();
 });
 
+it("explains a capacity forecast alert with the resource name and a forecast link", async () => {
+  mockLists({});
+  mockDiagnose({
+    ...diagnosis([
+      {
+        id: "capacity_forecast",
+        title_code: "capacity_forecast",
+        state: "ok",
+        detail_code: "forecast_unsteady",
+        params: {
+          resource: "pool_used",
+          used_pct: "18",
+          r2: "0.25",
+          days: "20",
+          date: "2027-01-09",
+        },
+        href: "/capacity-planning?scope=pool:p1",
+      },
+    ]),
+    symptom: "capacity_runway",
+  });
+  renderPage(<DiagnosePage />, at);
+  const checks = await screen.findByRole("region", { name: "Checks" });
+  expect(screen.getByText(/Capacity running out/)).toBeInTheDocument();
+  const row = within(checks).getByRole("listitem");
+  expect(row).toHaveTextContent("Capacity forecast");
+  expect(row).toHaveTextContent("Pool used: 18 % used now");
+  expect(row).toHaveTextContent("R² 0.25");
+  expect(within(row).getByRole("link", { name: "View" })).toHaveAttribute(
+    "href",
+    "/capacity-planning?scope=pool:p1",
+  );
+});
+
 it("asks for nothing without a target", async () => {
   mockLists({});
   const asked = mockDiagnose(diagnosis(PROBLEM));

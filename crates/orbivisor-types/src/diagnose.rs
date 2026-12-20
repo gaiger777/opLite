@@ -52,6 +52,8 @@ pub enum Symptom {
     BackupFailed,
     StorageProblem,
     NetworkProblem,
+    /// 용량 예측 경보(`capacity_runway` — 가득 찰 날이 가까움)
+    CapacityRunway,
     /// 모름 — 일반 점검
     General,
 }
@@ -67,6 +69,7 @@ impl Symptom {
             Self::BackupFailed => "backup_failed",
             Self::StorageProblem => "storage_problem",
             Self::NetworkProblem => "network_problem",
+            Self::CapacityRunway => "capacity_runway",
             Self::General => "general",
         }
     }
@@ -119,6 +122,8 @@ pub enum CheckId {
     RecentFailures,
     /// 지금 울리는 경보
     FiringAlerts,
+    /// 경보 대상(클러스터·노드·풀)의 용량 예측 — 가장 먼저 가득 차는 자원
+    CapacityForecast,
 }
 
 impl CheckId {
@@ -145,6 +150,7 @@ impl CheckId {
             Self::PoolState => "pool_state",
             Self::RecentFailures => "recent_failures",
             Self::FiringAlerts => "firing_alerts",
+            Self::CapacityForecast => "capacity_forecast",
         }
     }
 }
@@ -182,6 +188,7 @@ pub fn checks_for(symptom: Symptom) -> &'static [CheckId] {
         Symptom::BackupFailed => &[TaskFailure, BackupTarget, DiskPools, NodeState],
         Symptom::StorageProblem => &[PoolState, TaskFailure, FiringAlerts, NodeState],
         Symptom::NetworkProblem => &[Networks, LinkAlerts, FiringAlerts, NodeState],
+        Symptom::CapacityRunway => &[CapacityForecast, PoolState, FiringAlerts],
         Symptom::General => &[NodeState, FiringAlerts, RecentFailures, PoolState],
     }
 }
@@ -241,6 +248,7 @@ fn alert_symptom(condition: &str) -> Option<Symptom> {
             Symptom::StorageProblem
         }
         "node_link_down" | "bond_degraded" | "dhcp_failing" => Symptom::NetworkProblem,
+        "capacity_runway" => Symptom::CapacityRunway,
         c if c.starts_with("sdn_") => Symptom::NetworkProblem,
         _ => return None,
     })
@@ -510,6 +518,7 @@ mod tests {
             ("pool_usage", Symptom::StorageProblem),
             ("node_link_down", Symptom::NetworkProblem),
             ("sdn_central_down", Symptom::NetworkProblem),
+            ("capacity_runway", Symptom::CapacityRunway),
             ("certificate_expiring", Symptom::General),
         ] {
             let f = SymptomFacts {
@@ -612,6 +621,7 @@ mod tests {
             Symptom::BackupFailed,
             Symptom::StorageProblem,
             Symptom::NetworkProblem,
+            Symptom::CapacityRunway,
             Symptom::General,
         ] {
             let checks = checks_for(s);

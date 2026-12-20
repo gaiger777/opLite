@@ -13,7 +13,8 @@ use std::time::Instant;
 use axum::Extension;
 use axum::extract::{OriginalUri, State};
 use orbivisor_types::alert::{
-    AlertRuleSpec, AlertState, AlertView, NotificationState, Severity, SubjectKind,
+    AlertCondition, AlertRuleSpec, AlertState, AlertView, NotificationState, RunwayResource,
+    Severity, SubjectKind,
 };
 use orbivisor_types::audit::AuditTarget;
 use orbivisor_types::authz::Privilege;
@@ -24,6 +25,7 @@ use orbivisor_types::diagnose::{
     Diagnosis, MAX_LOG_LINES, MAX_PER_SOURCE, SymptomFacts, TimelineEntry, TimelineLevel,
     TimelineSource, checks_for, select_symptom, uuid_time_ms,
 };
+use orbivisor_types::forecast::{ForecastResponse, Trend, TrendStatus};
 use orbivisor_types::log_mask::mask_secrets;
 use orbivisor_types::logs::{LogLevel, NodeLogQuery, NodeLogSource};
 use orbivisor_types::network::{NetworkSpec, USER_NETWORK};
@@ -162,6 +164,16 @@ struct Subject {
     condition: Option<String>,
     /// 사건 시각(경보 시작·작업 끝·VM의 마지막 실패 작업)
     at: Option<u64>,
+    /// `capacity_runway` 경보의 규칙 값과 대상
+    runway: Option<Runway>,
+}
+
+/// `capacity_runway` 경보: 규칙의 날 수·자원과 대상(클러스터·노드·풀)
+struct Runway {
+    days: u16,
+    resources: Vec<RunwayResource>,
+    kind: SubjectKind,
+    id: Uuid,
 }
 
 /// 경로표의 `Read(obj)`와 같은 검사(없는 객체는 404)
@@ -238,6 +250,7 @@ async fn resolve(
         task: None,
         condition: None,
         at: None,
+        runway: None,
     };
     match kind {
         DiagnoseKind::Vm => {
@@ -313,6 +326,14 @@ async fn resolve_alert(
     };
     subject.at = active.as_ref().and_then(|a| u64::try_from(a.since).ok());
     subject.condition = Some(condition);
+    if let AlertCondition::CapacityRunway { days, resources } = &rule.spec.condition {
+        subject.runway = Some(Runway {
+            days: *days,
+            resources: resources.clone(),
+            kind,
+            id: subject_id,
+        });
+    }
     match kind {
         SubjectKind::Vm => {
             subject.vm = readable::<VmSpec>(state, principal, Obj::Vm, subject_id)?;
@@ -328,6 +349,13 @@ async fn resolve_alert(
             subject.task = task;
         }
         _ => {}
+    }
+    // 풀·링크 같은 노드 밖 대상은 경보가 일어난 노드(이름)로 노드를 찾는다(없으면 노드 점검이 "모름"뿐이었다).
+    if subject.node.is_none()
+        && let Some(name) = active.as_ref().and_then(|a| a.subject.node.as_deref())
+        && let Some(n) = state.cluster.get_by_name::<NodeSpec>(name)?
+    {
+        subject.node = readable::<NodeSpec>(state, principal, Obj::Node, n.id)?;
     }
     Ok(())
 }
@@ -395,8 +423,106 @@ pub(crate) struct Facts {
     license: Option<SubscriptionState>,
     voters: Vec<Uuid>,
     can_read_vm_logs: bool,
+    /// `capacity_runway` 경보 대상의 용량 예측(다른 대상이면 None)
+    runway: Option<RunwayFacts>,
     /// QEMU 로그(가림 뒤)의 오류 줄. None이면 읽지 않음(권한·VM 없음), `Err`면 읽지 못함(까닭 코드).
     qemu_log: Option<Result<QemuLog, String>>,
+}
+
+/// `capacity_runway` 경보 대상의 용량 예측(점검 `capacity_forecast`)
+#[derive(Debug, Clone, Default)]
+pub(crate) struct RunwayFacts {
+    /// 규칙의 날 수(이 안에 가득 차면 문제)
+    days: u16,
+    /// 용량 계획 화면의 범위(`pool:<id>`·`node:<id>`·`cluster`)
+    scope: String,
+    /// 예측을 만든 때(유닉스 ms)
+    generated_at: i64,
+    /// 규칙이 보는 자원과 추세. None이면 볼 권한 없음, 비었으면 예측을 읽지 못했거나 대상이 예측에 없음.
+    trends: Option<Vec<(RunwayResource, Trend)>>,
+}
+
+/// 경보 대상의 용량 예측. `GET /forecast`와 같은 권한(루트 `cluster.read`, 풀이면 그 풀을 볼 수 있어야)과 캐시를 쓴다.
+async fn runway_facts(
+    state: &AppState,
+    principal: &Principal,
+    r: Runway,
+) -> Result<RunwayFacts, ApiError> {
+    let scope = match r.kind {
+        SubjectKind::Pool => format!("pool:{}", r.id),
+        SubjectKind::Node => format!("node:{}", r.id),
+        _ => "cluster".into(),
+    };
+    let mut out = RunwayFacts {
+        days: r.days,
+        scope,
+        ..Default::default()
+    };
+    let allowed = state
+        .authz
+        .allows(principal, Privilege::ClusterRead, AuthzTarget::Root)
+        && (r.kind != SubjectKind::Pool
+            || readable::<StoragePoolSpec>(state, principal, Obj::StoragePool, r.id)?.is_some());
+    if !allowed {
+        return Ok(out);
+    }
+    let forecast = match crate::forecast::require_forecast(&state.cluster) {
+        Ok(()) => {
+            crate::forecast::effective(state, orbivisor_types::forecast::DEFAULT_WINDOW, None)
+                .await
+                .ok()
+        }
+        Err(_) => None,
+    };
+    out.trends = Some(Vec::new());
+    if let Some(f) = forecast {
+        out.generated_at = f.generated_at;
+        out.trends = Some(runway_trends(&f, &r));
+    }
+    Ok(out)
+}
+
+/// 대상의 추세 가운데 규칙이 보는 자원(비었으면 실제 셋 — 경보 엔진과 같다)
+fn runway_trends(f: &ForecastResponse, r: &Runway) -> Vec<(RunwayResource, Trend)> {
+    let wanted: &[RunwayResource] = if r.resources.is_empty() {
+        &RunwayResource::DEFAULTS
+    } else {
+        &r.resources
+    };
+    let compute = |cpu: &Trend, memory: &Trend, vcpus: &Trend, alloc: &Trend| {
+        vec![
+            (RunwayResource::Cpu, cpu.clone()),
+            (RunwayResource::Memory, memory.clone()),
+            (RunwayResource::VcpusAlloc, vcpus.clone()),
+            (RunwayResource::MemoryAlloc, alloc.clone()),
+        ]
+    };
+    let all = match r.kind {
+        SubjectKind::Pool => f
+            .pools
+            .iter()
+            .find(|p| p.id == r.id)
+            .map(|p| {
+                vec![
+                    (RunwayResource::PoolUsed, p.used.clone()),
+                    (RunwayResource::PoolProvisioned, p.provisioned.clone()),
+                ]
+            })
+            .unwrap_or_default(),
+        SubjectKind::Node => f
+            .nodes
+            .iter()
+            .find(|n| n.id == r.id)
+            .map(|n| compute(&n.cpu, &n.memory, &n.vcpus_alloc, &n.memory_alloc))
+            .unwrap_or_default(),
+        _ => {
+            let c = &f.cluster;
+            compute(&c.cpu, &c.memory, &c.vcpus_alloc, &c.memory_alloc)
+        }
+    };
+    all.into_iter()
+        .filter(|(r, _)| wanted.contains(r))
+        .collect()
 }
 
 /// 읽은 QEMU 로그
@@ -521,6 +647,10 @@ async fn gather(
         .into_iter()
         .map(|p| (p.name, p.spec.shared))
         .collect();
+    let runway = match subject.runway {
+        Some(r) => Some(runway_facts(state, principal, r).await?),
+        None => None,
+    };
     let can_read_vm_logs = subject.vm.as_ref().is_some_and(|v| {
         state.authz.allows(
             principal,
@@ -569,6 +699,7 @@ async fn gather(
             .and_then(|()| crate::subscription::status(&state.cluster).ok())
             .map(|s| s.state),
         can_read_vm_logs,
+        runway,
         qemu_log: None,
     })
 }
@@ -1160,6 +1291,19 @@ pub(crate) fn check(id: CheckId, f: &Facts) -> DiagnoseCheck {
                     .href("/tasks")
             }
         }
+        CheckId::CapacityForecast => {
+            let Some(r) = &f.runway else {
+                return new(Skipped, "not_capacity_alert");
+            };
+            let Some(trends) = &r.trends else {
+                return new(Skipped, "no_forecast_permission");
+            };
+            let href = format!("/capacity-planning?scope={}", r.scope);
+            if trends.is_empty() {
+                return new(Unknown, "forecast_unavailable").href(href);
+            }
+            runway_check(new, r, trends).href(href)
+        }
         CheckId::FiringAlerts => {
             let vm_id = f.vm.as_ref().map(|v| v.id);
             let firing: BTreeSet<&str> = f
@@ -1185,6 +1329,65 @@ pub(crate) fn check(id: CheckId, f: &Facts) -> DiagnoseCheck {
                     .href("/alerts")
             }
         }
+    }
+}
+
+/// 용량 예측 점검: 이미 가득 → 규칙의 날 안에 가득(흔들리는 추세는 80 % 아래면 빼고 — 경보 엔진과 같은 판단) → 가장 이른
+/// 가득 날(흔들림·여유) → 가득 찰 자원 없음
+fn runway_check(
+    new: impl Fn(DiagnoseCheckState, &str) -> DiagnoseCheck,
+    r: &RunwayFacts,
+    trends: &[(RunwayResource, Trend)],
+) -> DiagnoseCheck {
+    use DiagnoseCheckState::*;
+    use orbivisor_types::forecast::{DAY_MS, WARN_RATIO};
+    let today = r.generated_at.div_euclid(DAY_MS) * DAY_MS;
+    let date = |ms: i64| {
+        time::OffsetDateTime::from_unix_timestamp(ms.div_euclid(1000))
+            .map(|t| t.date().to_string())
+            .unwrap_or_default()
+    };
+    let shaky = |t: &Trend| t.unsteady && t.current.is_some_and(|c| c < t.capacity * WARN_RATIO);
+    let within = |t: &Trend| {
+        t.full_range
+            .as_ref()
+            .is_some_and(|range| range.early - today < i64::from(r.days) * DAY_MS)
+    };
+    let with_values = |c: DiagnoseCheck, res: RunwayResource, t: &Trend| {
+        let mut c = c.param("resource", res.as_str());
+        if let Some(cur) = t.current.filter(|_| t.capacity > 0.0) {
+            c = c.param("used_pct", (cur / t.capacity * 100.0).round());
+        }
+        if let Some(full) = t.full_at {
+            c = c
+                .param("date", date(full))
+                .param("days", (full - today).div_euclid(DAY_MS).max(0));
+        }
+        if let Some(r2) = t.r2 {
+            c = c.param("r2", format!("{r2:.2}"));
+        }
+        c
+    };
+    if let Some((res, t)) = trends
+        .iter()
+        .find(|(_, t)| t.status == TrendStatus::AlreadyFull)
+    {
+        return with_values(new(Problem, "forecast_already_full"), *res, t);
+    }
+    let dated = trends
+        .iter()
+        .filter(|(_, t)| t.status == TrendStatus::Ok && t.full_at.is_some());
+    if let Some((res, t)) = dated
+        .clone()
+        .filter(|(_, t)| within(t) && !shaky(t))
+        .min_by_key(|(_, t)| t.full_at)
+    {
+        return with_values(new(Problem, "forecast_full_soon"), *res, t);
+    }
+    match dated.min_by_key(|(_, t)| t.full_at) {
+        Some((res, t)) if shaky(t) => with_values(new(Ok, "forecast_unsteady"), *res, t),
+        Some((res, t)) => with_values(new(Ok, "forecast_full_later"), *res, t),
+        None => new(Ok, "forecast_ok"),
     }
 }
 
@@ -1961,5 +2164,169 @@ mod tests {
         ] {
             assert_eq!(parse_alert_key(&bad), None, "{bad:?}");
         }
+    }
+
+    /// 용량 예측 점검: 흔들리는 추세(18 %)는 정상, 꾸준한 추세는 문제, 이미 가득은 문제, 권한 없음·예측 없음(계획 138 뒤 —
+    /// 사용자 2026-12-20 "용량 가득 예상" 경보의 원인 찾기가 비었다)
+    #[test]
+    fn capacity_forecast_check_explains_the_runway() {
+        use orbivisor_types::forecast::{DAY_MS, FullRange, TrendUnit};
+        let now = 1_766_000_000_000_i64;
+        let today = now.div_euclid(DAY_MS) * DAY_MS;
+        let trend = |status, used: f64, full_in: Option<i64>, unsteady: bool| Trend {
+            status,
+            unit: TrendUnit::Mib,
+            current: Some(used),
+            capacity: 100.0,
+            slope_per_day: None,
+            intercept: None,
+            r2: unsteady.then_some(0.25),
+            unsteady,
+            days_used: 28,
+            days_missing: 0,
+            days_needed: 0,
+            horizon_days: 84,
+            warn_at: None,
+            full_at: full_in.map(|d| today + d * DAY_MS),
+            full_range: full_in.map(|d| FullRange {
+                early: today + (d - 2) * DAY_MS,
+                late: None,
+            }),
+            daily: vec![],
+        };
+        let facts = |trends: Option<Vec<(RunwayResource, Trend)>>| Facts {
+            runway: Some(RunwayFacts {
+                days: 30,
+                scope: "pool:p1".into(),
+                generated_at: now,
+                trends,
+            }),
+            ..Default::default()
+        };
+        let used = RunwayResource::PoolUsed;
+        let shaky = facts(Some(vec![(
+            used,
+            trend(TrendStatus::Ok, 18.0, Some(20), true),
+        )]));
+        let c = check(CheckId::CapacityForecast, &shaky);
+        assert_eq!(c.state, DiagnoseCheckState::Ok);
+        assert_eq!(c.detail_code, "forecast_unsteady");
+        assert_eq!(c.params["used_pct"], "18");
+        assert_eq!(c.params["days"], "20");
+        assert_eq!(c.params["r2"], "0.25");
+        assert_eq!(c.href.as_deref(), Some("/capacity-planning?scope=pool:p1"));
+
+        let steady = facts(Some(vec![
+            (used, trend(TrendStatus::Ok, 50.0, Some(20), false)),
+            (
+                RunwayResource::PoolProvisioned,
+                trend(TrendStatus::Ok, 90.0, Some(5), true),
+            ),
+        ]));
+        let c = check(CheckId::CapacityForecast, &steady);
+        assert_eq!(
+            (c.state, c.detail_code.as_str()),
+            (DiagnoseCheckState::Problem, "forecast_full_soon")
+        );
+        assert_eq!(c.params["resource"], "pool_provisioned");
+
+        let later = facts(Some(vec![(
+            used,
+            trend(TrendStatus::Ok, 50.0, Some(90), false),
+        )]));
+        assert_eq!(
+            check(CheckId::CapacityForecast, &later).detail_code,
+            "forecast_full_later"
+        );
+        let full = facts(Some(vec![(
+            used,
+            trend(TrendStatus::AlreadyFull, 100.0, None, false),
+        )]));
+        assert_eq!(
+            check(CheckId::CapacityForecast, &full).detail_code,
+            "forecast_already_full"
+        );
+        let flat = facts(Some(vec![(
+            used,
+            trend(TrendStatus::NoGrowth, 10.0, None, false),
+        )]));
+        assert_eq!(
+            check(CheckId::CapacityForecast, &flat).detail_code,
+            "forecast_ok"
+        );
+        let c = check(CheckId::CapacityForecast, &facts(Some(vec![])));
+        assert_eq!(
+            (c.state, c.detail_code.as_str()),
+            (DiagnoseCheckState::Unknown, "forecast_unavailable")
+        );
+        let c = check(CheckId::CapacityForecast, &facts(None));
+        assert_eq!(
+            (c.state, c.detail_code.as_str(), c.href),
+            (DiagnoseCheckState::Skipped, "no_forecast_permission", None)
+        );
+        assert_eq!(
+            check(CheckId::CapacityForecast, &Facts::default()).detail_code,
+            "not_capacity_alert"
+        );
+    }
+
+    #[test]
+    fn runway_trends_follow_the_rule_resources() {
+        use orbivisor_types::forecast::TrendUnit;
+        let t = |current: f64| Trend {
+            status: TrendStatus::NoGrowth,
+            unit: TrendUnit::Mib,
+            current: Some(current),
+            capacity: 100.0,
+            slope_per_day: None,
+            intercept: None,
+            r2: None,
+            unsteady: false,
+            days_used: 1,
+            days_missing: 0,
+            days_needed: 0,
+            horizon_days: 3,
+            warn_at: None,
+            full_at: None,
+            full_range: None,
+            daily: vec![],
+        };
+        let pool = Uuid::now_v7();
+        let f: ForecastResponse = serde_json::from_value(serde_json::json!({
+            "generated_at": 0, "window_days": 28, "vcpu_ratio": 4.0, "revision": 0,
+            "cluster": { "cpu": t(1.0), "memory": t(2.0), "vcpus_alloc": t(3.0), "memory_alloc": t(4.0) },
+            "nodes": [],
+            "pools": [{ "id": pool, "pool": "bk", "shared": false, "node": "svc01",
+                        "used": t(5.0), "provisioned": t(6.0) }],
+            "partial": { "unreachable": [], "unsupported": [], "unknown_pools": [] },
+        }))
+        .unwrap();
+        let runway = |kind, id, resources| Runway {
+            days: 30,
+            resources,
+            kind,
+            id,
+        };
+        let names = |v: Vec<(RunwayResource, Trend)>| {
+            v.into_iter()
+                .map(|(r, t)| (r.as_str(), t.current.unwrap()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            names(runway_trends(&f, &runway(SubjectKind::Pool, pool, vec![]))),
+            [("pool_used", 5.0)]
+        );
+        assert_eq!(
+            names(runway_trends(
+                &f,
+                &runway(
+                    SubjectKind::Cluster,
+                    Uuid::nil(),
+                    vec![RunwayResource::VcpusAlloc]
+                )
+            )),
+            [("vcpus_alloc", 3.0)]
+        );
+        assert!(runway_trends(&f, &runway(SubjectKind::Pool, Uuid::nil(), vec![])).is_empty());
     }
 }
