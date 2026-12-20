@@ -451,3 +451,7 @@
 1 0d22634fa9a9277f8f948b436f8bfced4fe96a8e767f63bd177536d0b552984c
 # 계획 139-1: NicSpec.queues(기능 상수 nic-multiqueue로 막혀 섞인 판에서 쓰이지 않음 — 1은 없음으로 저장), NodeStatus.vhost_net(선택 칸, 앞 판은 모르는 칸을 무시) → 같은 번호
 1 be10ffb39262141a7fac8f2b2db6404e4c95ad353cec09e80bb55e21e1a972b2
+# 계획 139-2: NIC 허용 주소 NicSpec.allowed_addresses(비면 쓰지 않음 — 옛 VM 바이트 그대로, 기능 상수 nic-allowed-addresses로 막혀 섞인 판에서 쓰이지 않음) — 같은 번호
+1 5aa42f8bde87ccce704a18d6dd6272e2ac5d1485219142a748f8aee068b281b2
+# 계획 139-1 + 139-2 병합(NicSpec.queues·allowed_addresses 둘 다, 각각 기능 상수로 막힘) — 같은 번호
+1 bc06a43d34d27b5bc37181c1901d4909d4adff9a0a82e14d28a3c27757ae01c1

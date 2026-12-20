@@ -68,7 +68,10 @@ pub(crate) fn validation_error(e: ValidationError) -> ApiError {
         e @ ValidationError::NicQos(..) => {
             ApiError::bad_request(e.to_string()).with_code("invalid_qos")
         }
-        e @ ValidationError::NicQueues(..) => {
+        e @ (ValidationError::NicQueues(..)
+        | ValidationError::TooManyAllowedAddresses(..)
+        | ValidationError::AllowedAddressOverlap(..)
+        | ValidationError::AllowedAddressesNeedIps(..)) => {
             ApiError::bad_request(e.to_string()).with_code("invalid_nic")
         }
         e @ ValidationError::DiskIdConflict(..) => {

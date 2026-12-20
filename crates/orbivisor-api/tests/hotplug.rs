@@ -164,6 +164,7 @@ fn disk(volume: &str) -> DiskSpec {
 fn user_nic(last: u8) -> NicSpec {
     NicSpec {
         ips: Vec::new(),
+        allowed_addresses: Vec::new(),
         qos: None,
         network: "user".into(),
         model: NicModel::Virtio,

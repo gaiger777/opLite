@@ -9,9 +9,18 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { objectTarget } from "@/auth/permissions";
+import { usePermissions } from "@/auth/usePermissions";
 import { NetworkGuideButton } from "@/networks/guide/NetworkGuideButton";
 import { ipamNetwork, isSdnNetwork, splitList, subnetModes } from "@/sdn/ips";
-import { hasQos, MAX_NICS, type NicRow, type QosRow, type VmFormValues } from "@/vms/form";
+import {
+  allowedAddresses,
+  hasQos,
+  MAX_NICS,
+  type NicRow,
+  type QosRow,
+  type VmFormValues,
+} from "@/vms/form";
 import { type DeviceMode, liveRemovable, savedCount } from "@/vms/hotplug";
 import { NicIpNotice } from "@/vms/NicIpNotice";
 
@@ -70,6 +79,7 @@ export function NicsSection({
   liveIps?: boolean;
 }) {
   const { t } = useTranslation();
+  const perms = usePermissions();
   const locked = mode === "locked" || mode === "restart";
   const live = mode === "live";
   const savedRows = live
@@ -252,6 +262,16 @@ export function NicsSection({
                     </Field>
                   )}
                   {changing && !template && <NicIpNotice network={net} ips={splitList(nic.ips)} />}
+                  {!template && (
+                    <NicAllowed
+                      index={i}
+                      nic={nic}
+                      // 넣거나 넓히려면 그 네트워크의 `network.config`(계획 139-2 — 서버 403). 없으면 값만 보인다.
+                      writable={!!net && perms.has("network.config", objectTarget("network", net))}
+                      error={errors[`nics.${i}.allowedAddresses`]}
+                      onChange={(allowed) => setNic(i, { allowedAddresses: allowed })}
+                    />
+                  )}
                   {subnetModes(net).length > 0 && (
                     <p className="text-xs text-muted-foreground">
                       {t("vmForm.nicSubnets", {
@@ -306,6 +326,54 @@ export function NicsSection({
         )}
       </CardContent>
     </Card>
+  );
+}
+
+/**
+ * NIC 하나의 허용 주소(계획 139-2): 포트 보안이 제 주소 밖에서 더 받는 대역(쉼표로 여럿). 값이 있으면 경고 글을 보인다. 그
+ * 네트워크의 `network.config`가 없으면 칸을 막는다(서버도 403).
+ */
+function NicAllowed({
+  index,
+  nic,
+  writable,
+  error,
+  onChange,
+}: {
+  index: number;
+  nic: NicRow;
+  writable: boolean;
+  error: string | undefined;
+  onChange: (allowed: string) => void;
+}) {
+  const { t } = useTranslation();
+  const id = `nic-${index}-allowed`;
+  return (
+    <>
+      <Field
+        id={id}
+        label={t("vmForm.nicAllowed")}
+        error={error}
+        help={t(writable ? "vmForm.nicAllowedHint" : "vmForm.nicAllowedNoPermission")}
+      >
+        {(a11y) => (
+          <Input
+            id={id}
+            {...a11y}
+            autoComplete="off"
+            placeholder={writable ? "10.0.0.0/8, 0.0.0.0/0" : undefined}
+            disabled={!writable}
+            value={nic.allowedAddresses ?? ""}
+            onChange={(e) => onChange(e.target.value)}
+          />
+        )}
+      </Field>
+      {allowedAddresses(nic).length > 0 && (
+        <p role="status" className="text-xs text-warning-fg">
+          {t("vmForm.nicAllowedWarning")}
+        </p>
+      )}
+    </>
   );
 }
 

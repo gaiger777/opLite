@@ -785,6 +785,7 @@ pub(crate) fn import_spec(
                 .ok_or_else(|| format!("no network mapping for {:?}", nic.network))?;
             Ok(NicSpec {
                 ips: run.ips.get(i).cloned().unwrap_or_default(),
+                allowed_addresses: Vec::new(),
                 qos: None,
                 network: network.clone(),
                 model,

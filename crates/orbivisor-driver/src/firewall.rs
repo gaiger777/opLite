@@ -7,7 +7,7 @@ use std::net::IpAddr;
 use async_trait::async_trait;
 use orbivisor_types::flow::{FlowDir, LogTag, RuleRef, Verdict, group_prefix};
 use orbivisor_types::flow_watch::LogPolicy;
-use orbivisor_types::security_group::{Action, Direction, Protocol, Rule};
+use orbivisor_types::security_group::{Action, Cidr, Direction, Protocol, Rule};
 use orbivisor_types::vm::MacAddr;
 use tokio::io::AsyncWriteExt;
 use uuid::Uuid;
@@ -41,6 +41,8 @@ pub struct FirewallNic {
 pub struct PortSecurity {
     /// NIC의 IPAM 주소(비지 않음)
     pub ips: Vec<IpAddr>,
+    /// 주소와 함께 받는 보낸 주소 대역(계획 139-2 — NIC 허용 주소). 비면 계획 139-2 전과 같은 글이다.
+    pub prefixes: Vec<Cidr>,
     /// 내장 DHCP NIC: 게스트의 `udp dport 67`을 브리지로 넘기지 않는다(노드 DHCP가 tap에서 먼저 받는다 — §5.1).
     pub dhcp_guard: bool,
     /// 보안 그룹이 없는 NIC: 규칙 체인 없이 위 검사만 하고 받아들인다.
@@ -374,36 +376,67 @@ fn wants(log: LogPolicy, verdict: Verdict) -> bool {
 
 /// 포트 보안 줄(계획 107 §6, 나가기 체인의 MAC 검사 다음): 보낸 주소가 IPAM 주소가 아니면 버린다 — IPv4(0.0.0.0은 DHCP
 /// DISCOVER), ARP(0.0.0.0은 ARP 탐침), IPv6(링크 로컬·`::`는 이웃 찾기·DAD). 주소 체계는 다른 줄처럼 `meta protocol`로 본다.
-/// 내장 DHCP NIC는 DHCP 요청(`udp dport 67`)도 브리지로 넘기지 않는다.
+/// 내장 DHCP NIC는 DHCP 요청(`udp dport 67`)도 브리지로 넘기지 않는다. 허용 주소 대역(`prefixes`, 계획 139-2)은 같은 집합에
+/// 주소 다음에 든다. 익명 집합의 원소가 겹치면 nft가 거절하므로 다른 원소에 덮이는 원소(같은 것은 뒤의 것)는 뺀다.
 fn port_lines(out: &mut String, port: Option<&PortSecurity>) {
     let Some(port) = port else {
         return;
     };
-    let list = |v4: bool, extra: &[&str]| -> String {
-        let mut items: Vec<String> = port
+    let list = |v4: bool, extra: &[Cidr]| -> String {
+        let host = |a: IpAddr| Cidr {
+            addr: a,
+            prefix: if a.is_ipv4() { 32 } else { 128 },
+        };
+        let mut items: Vec<Cidr> = port
             .ips
             .iter()
             .map(|a| a.to_canonical())
             .filter(|a| a.is_ipv4() == v4)
             .collect::<BTreeSet<_>>()
             .into_iter()
-            .map(|a| a.to_string())
+            .map(host)
             .collect();
-        items.extend(extra.iter().map(|e| e.to_string()));
-        items.join(", ")
+        items.extend(
+            port.prefixes
+                .iter()
+                .filter(|c| c.addr.is_ipv4() == v4)
+                .collect::<BTreeSet<_>>(),
+        );
+        items.extend(extra);
+        let covers =
+            |big: &Cidr, small: &Cidr| big.prefix <= small.prefix && big.contains(small.addr);
+        let kept: Vec<String> = items
+            .iter()
+            .enumerate()
+            .filter(|(i, c)| {
+                !items
+                    .iter()
+                    .enumerate()
+                    .any(|(j, o)| j != *i && covers(o, c) && (o != *c || j < *i))
+            })
+            .map(|(_, c)| {
+                if c.prefix == if c.addr.is_ipv4() { 32 } else { 128 } {
+                    c.addr.to_string()
+                } else {
+                    c.to_string()
+                }
+            })
+            .collect();
+        kept.join(", ")
     };
+    let any = |s: &str| -> Cidr { s.parse().expect("fixed address") };
     for line in [
         format!(
             "meta protocol ip ip saddr != {{ {} }} drop",
-            list(true, &["0.0.0.0"])
+            list(true, &[any("0.0.0.0")])
         ),
         format!(
             "meta protocol arp arp saddr ip != {{ {} }} drop",
-            list(true, &["0.0.0.0"])
+            list(true, &[any("0.0.0.0")])
         ),
         format!(
             "meta protocol ip6 ip6 saddr != {{ {} }} drop",
-            list(false, &["fe80::/10", "::"])
+            list(false, &[any("fe80::/10"), any("::")])
         ),
     ] {
         out.push_str(&format!("\t\t{line}\n"));
@@ -1145,9 +1178,58 @@ mod tests {
     fn port(ips: &[&str], dhcp_guard: bool, only: bool) -> Option<PortSecurity> {
         Some(PortSecurity {
             ips: ips.iter().map(|a| a.parse().unwrap()).collect(),
+            prefixes: Vec::new(),
             dhcp_guard,
             only,
         })
+    }
+
+    /// 계획 139-2: 허용 주소 대역은 세 집합에 주소 다음으로 든다. 다른 원소에 덮이는 원소는 빠진다(nft의 익명 집합은 겹침을
+    /// 거절할 수 있다). MAC 검사는 그대로다.
+    #[test]
+    fn allowed_prefixes_join_the_source_sets() {
+        let mut n = nic("op0n0", "52:54:00:aa:bb:cc", vec![]);
+        let mut p = port(&["10.0.0.5", "2001:db8::5"], false, true).unwrap();
+        p.prefixes = vec![
+            "192.168.0.0/16".parse().unwrap(),
+            "10.10.0.0/16".parse().unwrap(),
+            "fd00::/8".parse().unwrap(),
+        ];
+        n.port = Some(p.clone());
+        let text = ruleset("abc", std::slice::from_ref(&n), &[]);
+        assert!(
+            text.contains(
+                "\t\tether saddr != 52:54:00:aa:bb:cc drop\n\
+                 \t\tmeta protocol ip ip saddr != { 10.0.0.5, 10.10.0.0/16, 192.168.0.0/16, 0.0.0.0 } drop\n\
+                 \t\tmeta protocol arp arp saddr ip != { 10.0.0.5, 10.10.0.0/16, 192.168.0.0/16, 0.0.0.0 } drop\n\
+                 \t\tmeta protocol ip6 ip6 saddr != { 2001:db8::5, fd00::/8, fe80::/10, :: } drop\n"
+            ),
+            "{text}"
+        );
+        // 모든 주소(라우터 VNF): 덮인 주소·0.0.0.0·링크 로컬은 빠진다.
+        p.prefixes = vec!["0.0.0.0/0".parse().unwrap(), "::/0".parse().unwrap()];
+        n.port = Some(p.clone());
+        let text = ruleset("abc", std::slice::from_ref(&n), &[]);
+        assert!(
+            text.contains(
+                "\t\tether saddr != 52:54:00:aa:bb:cc drop\n\
+                 \t\tmeta protocol ip ip saddr != { 0.0.0.0/0 } drop\n\
+                 \t\tmeta protocol arp arp saddr ip != { 0.0.0.0/0 } drop\n\
+                 \t\tmeta protocol ip6 ip6 saddr != { ::/0 } drop\n"
+            ),
+            "{text}"
+        );
+        // 주소를 덮는 대역과 주소 하나짜리 대역
+        p.prefixes = vec![
+            "10.0.0.0/24".parse().unwrap(),
+            "10.0.1.7/32".parse().unwrap(),
+        ];
+        n.port = Some(p);
+        let text = ruleset("abc", &[n], &[]);
+        assert!(
+            text.contains("ip saddr != { 10.0.0.0/24, 10.0.1.7, 0.0.0.0 } drop"),
+            "{text}"
+        );
     }
 
     /// 계획 107 §6: 그룹 있는 NIC의 포트 보안 — MAC 검사 다음, ARP `return` 앞에 IPv4·ARP·IPv6 보낸 주소 검사와 DHCP 가드.

@@ -1,8 +1,8 @@
 import type { components } from "@/api/schema";
 import type { Node, NicSpec, Vm, VmSpec } from "@/api/types";
 import { emptyNuma, numaErrors, numaFrom, numaSpec, type NumaValues } from "@/numa/numa";
-import { MAX_NIC_SECURITY_GROUPS } from "@/security-groups/rules";
-import { formatIps, parseIps } from "@/sdn/ips";
+import { cidrFamily, MAX_NIC_SECURITY_GROUPS } from "@/security-groups/rules";
+import { formatIps, parseIps, splitList } from "@/sdn/ips";
 import { effectiveBoot, MAX_BOOT_ORDER } from "@/vms/boot";
 import {
   cloudInitErrors,
@@ -84,6 +84,11 @@ export interface NicRow {
    * 서버가 지금 주소를 그대로 둔다.
    */
   ips: string;
+  /**
+   * 허용 주소(계획 139-2, 쉼표로 나눈 대역 — 라우터·방화벽 VM이 제 주소 밖에서 보내기). 비면 보내지 않는다. 넣거나 넓히려면
+   * 그 네트워크의 `network.config`가 있어야 한다(서버 403).
+   */
+  allowedAddresses?: string;
   /** 속도 제한·DSCP(계획 67, 글 입력 그대로). 없거나 모두 비면 보내지 않는다. */
   qos?: QosRow;
   /** virtio NIC의 큐 수(계획 139-1, 글 입력 그대로). 없거나 비거나 1이면 큐 하나라 보내지 않는다. */
@@ -100,6 +105,9 @@ function nicQueues(n: NicRow): number | undefined {
     ? q
     : undefined;
 }
+
+/** NIC 하나의 허용 주소 수(서버 `MAX_ALLOWED_ADDRESSES`) */
+export const MAX_ALLOWED_ADDRESSES = 16;
 
 /** NIC QoS 입력: 보내기·받기 Mbit/s, 버스트 kbit, DSCP(SDN NIC만) */
 export interface QosRow {
@@ -361,6 +369,7 @@ export function fromVm(vm: Vm): VmFormValues {
       mac: n.mac ?? "",
       securityGroups: n.security_groups ?? [],
       ips: formatIps(n.ips),
+      ...(n.allowed_addresses?.length && { allowedAddresses: n.allowed_addresses.join(", ") }),
       ...(n.qos && { qos: qosRow(n.qos) }),
       ...(n.queues != null && n.queues > 1 && { queues: String(n.queues) }),
     })),
@@ -627,6 +636,15 @@ export function validate(
     if ("error" in ips) {
       errors[`nics.${i}.ips`] = ips.error;
     }
+    const allowed = allowedAddresses(n);
+    if (
+      allowed.length > MAX_ALLOWED_ADDRESSES ||
+      new Set(allowed).size !== allowed.length ||
+      allowed.some((c) => cidrFamily(c) === undefined)
+    ) {
+      // 겹침·호스트 비트는 서버가 본다(400 `invalid_nic`).
+      errors[`nics.${i}.allowedAddresses`] = "vmForm.errors.allowedAddresses";
+    }
     for (const [key, error] of Object.entries(qosErrors(n.qos, n.network, sdn[i] !== false))) {
       errors[`nics.${i}.qos.${key}`] = error;
     }
@@ -800,6 +818,11 @@ function maxErrors(v: VmFormValues): Record<string, string> {
   return errors;
 }
 
+/** NIC 행의 허용 주소 목록(쉼표·공백으로 나눔) */
+export function allowedAddresses(n: NicRow): string[] {
+  return splitList(n.allowedAddresses ?? "");
+}
+
 /** NIC 행의 주소(틀린 입력은 검사가 막으므로 빈 목록) */
 function nicIps(n: NicRow): string[] {
   const parsed = parseIps(n.ips);
@@ -857,6 +880,8 @@ export function toSpec(
       // `cluster_upgrading`이다.
       ...(n.securityGroups.length > 0 && { security_groups: n.securityGroups }),
       ...(sdn[i] !== false && nicIps(n).length > 0 && { ips: nicIps(n) }),
+      // 허용 주소가 없으면 보내지 않는다(옛 클러스터는 이 필드를 모른다).
+      ...(allowedAddresses(n).length > 0 && { allowed_addresses: allowedAddresses(n) }),
       ...(hasQos(n.qos) && { qos: toQos(n.qos) }),
       // 큐 하나(빈 칸·1)는 보내지 않는다(옛 클러스터는 이 칸을 모른다 — 계획 139-1).
       ...(nicQueues(n) !== undefined && { queues: nicQueues(n) }),

@@ -68,6 +68,7 @@ fn vm_with_groups(env: &Env, groups: &[&str]) -> Vm {
     let mut vm = vm("web", env.node);
     vm.spec.nics = vec![NicSpec {
         ips: Vec::new(),
+        allowed_addresses: Vec::new(),
         qos: None,
         network: "lan".into(),
         model: NicModel::Virtio,

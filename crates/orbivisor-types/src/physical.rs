@@ -1885,6 +1885,7 @@ mod tests {
                         mac: None,
                         security_groups: vec![],
                         ips: vec![],
+                        allowed_addresses: Vec::new(),
                         qos: None,
                         ip_transition: None,
                     })

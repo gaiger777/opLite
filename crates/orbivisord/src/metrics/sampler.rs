@@ -1029,6 +1029,7 @@ mod tests {
             .iter()
             .map(|network| NicSpec {
                 ips: Vec::new(),
+                allowed_addresses: Vec::new(),
                 qos: None,
                 network: network.to_string(),
                 model: NicModel::Virtio,

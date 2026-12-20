@@ -268,6 +268,7 @@ mod tests {
             mac: Some(MacAddr([0x52, 0x54, 0, 0, 0, last])),
             security_groups: Vec::new(),
             ips: ips.iter().map(|a| a.parse().unwrap()).collect(),
+            allowed_addresses: Vec::new(),
             qos: None,
             ip_transition: None,
         }

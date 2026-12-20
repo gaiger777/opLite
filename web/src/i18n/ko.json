@@ -3415,6 +3415,7 @@
       "macMulticast": "멀티캐스트 주소(첫 바이트가 홀수)는 쓸 수 없습니다.",
       "nicQueues": "큐는 1~16입니다.",
       "nicQueuesVcpus": "큐는 VM의 vCPU 수(상한이 있으면 상한)보다 많을 수 없습니다.",
+      "allowedAddresses": "대역은 10.0.0.0/8 꼴로 16개까지, 겹치지 않게 씁니다.",
       "macDuplicate": "NIC마다 다른 MAC 주소여야 합니다.",
       "keep": "1에서 100 사이여야 합니다.",
       "securityGroups": "보안 그룹은 8개까지 고를 수 있습니다.",
@@ -3639,6 +3640,10 @@
     "subnetStatic": "고정 — cloud-init이 넣음",
     "nicIpsKeepHint": "IPv4와 IPv6 주소를 하나씩까지, 쉼표로 나눠 씁니다. 비우면 지금 주소를 그대로 둡니다.",
     "nicIpsGiveRunning": "이 NIC는 주소가 없어 포트가 꺼져 있습니다. 지금 주소를 줄 수 있고, 게스트는 다음 DHCP 갱신에서 받습니다.",
+    "nicAllowed": "허용 주소",
+    "nicAllowedHint": "제 주소 밖에서 보낼 수 있는 대역을 쉼표로 나눠 씁니다(16개까지). 비우면 제 주소로만 보냅니다.",
+    "nicAllowedNoPermission": "허용 주소는 이 네트워크의 network.config 권한이 있어야 바꿀 수 있습니다.",
+    "nicAllowedWarning": "이 NIC가 다른 주소로 보낼 수 있습니다(라우터·방화벽 VM용)",
     "sdnPortSecurity": "포트 보안이 이 NIC의 MAC과 주소로만 보내게 합니다. 서브넷이 있는 네트워크에서 주소가 없는 NIC는 주소를 받을 때까지 아무것도 보내지 못합니다.",
     "qos": {
       "title": "QoS(속도 제한, DSCP)",

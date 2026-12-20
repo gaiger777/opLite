@@ -447,6 +447,10 @@ pub(crate) fn prepare_with(
         require_feature(&state.cluster, orbivisor_types::node::KERNEL_IPAM)?;
     }
     check_nic_queues(state, spec)?;
+    // 허용 주소(계획 139-2)는 옛 노드가 풀지 못한다(NIC의 모르는 칸 — 검증보다 먼저).
+    if spec.nics.iter().any(|n| !n.allowed_addresses.is_empty()) {
+        require_feature(&state.cluster, orbivisor_types::node::NIC_ALLOWED_ADDRESSES)?;
+    }
     // NIC 주소는 표준 꼴로 저장한다(IPv4 대응 IPv6 → IPv4, 리뷰 1 I-3).
     spec.nics
         .iter_mut()
@@ -557,6 +561,9 @@ pub(crate) fn prepare_with(
         &crate::ipam::load_held(&state.cluster)?,
         &crate::ipam::readable(state, principal.as_ref()),
     )?;
+    // 허용 주소는 주소 있는 NIC에만(계획 139-2 — IPAM이 채운 뒤)
+    spec.check_allowed_addresses_have_ips()
+        .map_err(crate::cpu::validation_error)?;
     check_nic_qos(state, spec)?;
     check_security_groups(state, spec)?;
     if spec.template {
@@ -1120,7 +1127,100 @@ pub(crate) fn check_attachments(
         }
     }
     check_gpu_use(state, principal, spec, current)?;
-    check_node_group_use(state, principal, spec, current)
+    check_node_group_use(state, principal, spec, current)?;
+    check_allowed_addresses(state, principal, spec, current)
+}
+
+/// 허용 주소(계획 139-2)를 넣거나 넓힌 NIC: 허용 주소가 비지 않고, `before`의 같은 NIC(같은 MAC·같은 네트워크)의 목록에 없는
+/// 대역이 하나라도 있다. 새 NIC(`before`에 없음 — MAC이 없거나 네트워크를 바꾼 NIC 포함)는 늘 넓힌 것이다. 그대로 두거나
+/// 빼기만 하면 아니다(흉내 범위가 넓어지지 않는다).
+pub(crate) fn widened_allowed_addresses<'a>(
+    spec: &'a VmSpec,
+    before: Option<&'a VmSpec>,
+) -> impl Iterator<Item = (usize, &'a orbivisor_types::vm::NicSpec)> + 'a {
+    spec.nics.iter().enumerate().filter(move |(_, nic)| {
+        if nic.allowed_addresses.is_empty() {
+            return false;
+        }
+        let stored = before.and_then(|b| {
+            b.nics
+                .iter()
+                .find(|n| n.mac.is_some() && n.mac == nic.mac && n.network == nic.network)
+        });
+        !stored.is_some_and(|s| {
+            nic.allowed_addresses
+                .iter()
+                .all(|a| s.allowed_addresses.contains(a))
+        })
+    })
+}
+
+/// NIC가 네트워크 `network`에서 남의 주소로 보내게 하는 권한(계획 139-2): 그 네트워크의 `network.config`(403). 허용 주소는 같은
+/// 네트워크의 다른 VM 주소를 흉내 낼 수 있게 하므로 VM 설정이나 NIC 붙이기(`network.assign`)보다 크다. 없는 네트워크는 보지
+/// 않는다(검증이 400을 낸다).
+pub(crate) fn require_allowed_addresses(
+    state: &AppState,
+    principal: &Principal,
+    network: &str,
+) -> Result<(), ApiError> {
+    let Some(net) = state.cluster.get_by_name::<NetworkSpec>(network)? else {
+        return Ok(());
+    };
+    if state.authz.allows(
+        principal,
+        Privilege::NetworkConfig,
+        crate::authz::AuthzObject::authz_target(&net),
+    ) {
+        return Ok(());
+    }
+    Err(ApiError::new(
+        StatusCode::FORBIDDEN,
+        "forbidden",
+        format!(
+            "permission denied: allowed addresses on network {network:?} need network.config on it"
+        ),
+    ))
+}
+
+/// 허용 주소를 넣거나 넓힌 NIC마다([`widened_allowed_addresses`]) 그 네트워크의 `network.config`(403). 첫 거절에서 멈춘다.
+pub(crate) fn check_allowed_addresses(
+    state: &AppState,
+    principal: &Principal,
+    spec: &VmSpec,
+    before: Option<&VmSpec>,
+) -> Result<(), ApiError> {
+    for (_, nic) in widened_allowed_addresses(spec, before) {
+        require_allowed_addresses(state, principal, &nic.network)?;
+    }
+    Ok(())
+}
+
+/// 감사 설명의 허용 주소 부분(계획 139-2): 바뀐 NIC마다 `nic[i].allowed=10.0.0.0/8+0.0.0.0/0`(비우면 `none`). 같은 NIC는 MAC으로
+/// 찾는다.
+pub(crate) fn allowed_address_notes(spec: &VmSpec, before: Option<&VmSpec>) -> Vec<String> {
+    spec.nics
+        .iter()
+        .enumerate()
+        .filter_map(|(i, nic)| {
+            let old = before
+                .and_then(|b| b.nics.iter().find(|n| n.mac.is_some() && n.mac == nic.mac))
+                .map(|n| n.allowed_addresses.as_slice())
+                .unwrap_or_default();
+            if old == nic.allowed_addresses.as_slice() {
+                return None;
+            }
+            let list = if nic.allowed_addresses.is_empty() {
+                "none".to_string()
+            } else {
+                nic.allowed_addresses
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join("+")
+            };
+            Some(format!("nic[{i}].allowed={list}"))
+        })
+        .collect()
 }
 
 /// 노드 그룹 배치를 넣거나 바꾸면(계획 101 §3.2) 그 그룹의 `node_group.assign`(403)을 본다. 그대로이거나 빼기만 하면 보지
@@ -1324,6 +1424,12 @@ pub(crate) fn attachment_problems(
             })(),
         };
         note("replication".into(), r)?;
+    }
+    for (i, nic) in widened_allowed_addresses(spec, current) {
+        note(
+            format!("nics.{i}.allowed_addresses"),
+            require_allowed_addresses(state, principal, &nic.network),
+        )?;
     }
     Ok(found)
 }
@@ -1833,6 +1939,7 @@ pub async fn create_vm(
         .chain(orbivisor_types::numa::audit(&vm.spec, None))
         .chain(qos_notes(&vm.spec, None))
         .chain(gpu_note(&vm.spec, None))
+        .chain(allowed_address_notes(&vm.spec, None))
         .collect();
     if !notes.is_empty() {
         audit.detail(format!("vm create {} {}", vm.name, notes.join(" ")));
@@ -2102,6 +2209,7 @@ pub async fn update_vm(
     .chain(size_note(&vm.spec, before.as_ref()))
     .chain(ha_note(&vm.spec, before.as_ref()))
     .chain(crate::ip_transition::audit(&vm.spec, before.as_ref()))
+    .chain(allowed_address_notes(&vm.spec, before.as_ref()))
     .collect();
     if !notes.is_empty() {
         audit.detail(format!("vm set {} {}", vm.name, notes.join(" ")));
@@ -2616,6 +2724,8 @@ fn check_running_devices(current: &Vm, spec: &VmSpec) -> Result<(), ApiError> {
             n.security_groups.clear();
             n.ips.clear();
             n.ip_transition = None;
+            // 허용 주소(계획 139-2)도 장치가 아니다 — 포트 보안이 곧바로 따른다.
+            n.allowed_addresses.clear();
         });
         nics
     };

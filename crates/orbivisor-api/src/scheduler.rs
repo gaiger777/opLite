@@ -3049,6 +3049,7 @@ mod tests {
         let mut me = spec(512, None, PowerState::Running);
         me.nics = vec![NicSpec {
             ips: Vec::new(),
+            allowed_addresses: Vec::new(),
             qos: None,
             network: "lan".into(),
             model: NicModel::Virtio,
@@ -3518,6 +3519,7 @@ mod tests {
         };
         let nic = |network: &str| NicSpec {
             ips: Vec::new(),
+            allowed_addresses: Vec::new(),
             qos: None,
             network: network.into(),
             model: NicModel::Virtio,
@@ -3567,6 +3569,7 @@ mod tests {
         let mut me = spec(512, None, PowerState::Running);
         me.nics = vec![NicSpec {
             ips: Vec::new(),
+            allowed_addresses: Vec::new(),
             qos: None,
             network: "overlay".into(),
             model: NicModel::Virtio,
@@ -3610,6 +3613,7 @@ mod tests {
         assert_eq!(sched(&me, &inv), Ok(none.id));
         me.nics = vec![NicSpec {
             ips: Vec::new(),
+            allowed_addresses: Vec::new(),
             qos: None,
             network: "tenant".into(),
             model: NicModel::Virtio,
@@ -3676,6 +3680,7 @@ mod tests {
         };
         let nic = |network: &str| NicSpec {
             ips: Vec::new(),
+            allowed_addresses: Vec::new(),
             qos: None,
             network: network.into(),
             model: NicModel::Virtio,
@@ -3981,6 +3986,7 @@ mod tests {
         );
         me.nics.push(NicSpec {
             ips: Vec::new(),
+            allowed_addresses: Vec::new(),
             qos: None,
             network: "lan".into(),
             model: NicModel::Virtio,
