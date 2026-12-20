@@ -1,4 +1,4 @@
-//! 라우터(`Router`): 외부 네트워크·인터페이스 네트워크를 이름으로 가리킨다. 설명·외부·인터페이스·경로를 바꾼다(`PATCH`).
+//! 라우터(`Router`): 외부 네트워크·인터페이스 네트워크를 이름으로 가리킨다. 설명·외부·인터페이스·경로·정책을 바꾼다(`PATCH`).
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -53,7 +53,13 @@ impl Adapter for RouterAdapter {
     }
 
     fn updatable(&self) -> Update {
-        Update::Fields(&["description", "external", "interfaces", "routes"])
+        Update::Fields(&[
+            "description",
+            "external",
+            "interfaces",
+            "routes",
+            "policies",
+        ])
     }
 
     fn refs(&self, spec: &Value) -> Vec<(ManifestKind, String)> {
