@@ -3791,6 +3791,10 @@ enum VmNicCmd {
         /// 생략하면 서버가 정한다.
         #[arg(long)]
         mac: Option<String>,
+        /// 이 NIC가 제 주소 밖에서 보낼 수 있는 대역(계획 139-2 — 라우터·방화벽 VM, 여러 번, 16개까지). 주소 있는 NIC에만, 그
+        /// 네트워크의 `network.config`가 있어야 한다.
+        #[arg(long = "allowed-address", value_name = "CIDR", value_parser = parse_allowed_address)]
+        allowed_address: Vec<String>,
         /// 실행 중인 VM의 핫플러그 Task를 기다리지 않는다.
         #[arg(long)]
         no_wait: bool,
@@ -3804,6 +3808,50 @@ enum VmNicCmd {
         #[arg(long)]
         no_wait: bool,
     },
+    /// NIC의 허용 주소(계획 139-2 — 포트 보안이 제 주소 밖에서 더 받는 대역)를 준 것으로 바꾼다. 실행 중에도 곧바로 적용된다.
+    /// 넣거나 넓히려면 그 네트워크의 `network.config`가 있어야 한다.
+    Set {
+        vm: String,
+        /// NIC 번호(0부터, `vm get`의 nics 순서)
+        index: usize,
+        /// 보낼 수 있는 대역(여러 번, 예: `10.0.0.0/8`, `0.0.0.0/0`)
+        #[arg(
+            long = "allowed-address",
+            value_name = "CIDR",
+            value_parser = parse_allowed_address,
+            required_unless_present = "no_allowed_addresses"
+        )]
+        allowed_address: Vec<String>,
+        /// 허용 주소를 모두 뺀다.
+        #[arg(long, conflicts_with = "allowed_address")]
+        no_allowed_addresses: bool,
+    },
+}
+
+/// `--allowed-address` 하나: 대역(`10.0.0.0/8`, 주소만이면 /32·/128). 개수·겹침은 서버가 본다.
+fn parse_allowed_address(s: &str) -> Result<String, String> {
+    s.parse::<orbivisor_types::security_group::Cidr>()
+        .map(|c| c.to_string())
+        .map_err(|e| e.to_string())
+}
+
+/// VM 수정 본문: NIC `index`의 허용 주소를 `list`로 바꾼다(비면 칸을 뺀다).
+fn nic_allowed_update(vm: &Value, index: usize, list: &[String]) -> anyhow::Result<Value> {
+    let mut nics = vm["spec"]["nics"].as_array().cloned().unwrap_or_default();
+    let count = nics.len();
+    let Some(nic) = nics.get_mut(index) else {
+        bail!(
+            "VM {} has no NIC {index} ({count} NICs, numbered from 0)",
+            cell(&vm["name"])
+        );
+    };
+    match nic.as_object_mut() {
+        Some(o) if list.is_empty() => {
+            o.remove("allowed_addresses");
+        }
+        _ => nic["allowed_addresses"] = json!(list),
+    }
+    Ok(spec_update(vm, "nics", Value::Array(nics)))
 }
 
 /// VM 수정 본문: 볼륨 `volume`을 디스크 목록 끝에 붙인다.
@@ -11324,6 +11372,30 @@ fn nic_qos_lines(vm: &Value) -> Vec<String> {
         .collect()
 }
 
+/// `vm get`의 허용 주소 줄(계획 139-2, 있는 NIC만): `nic 0 (lan): allowed 10.0.0.0/8, 0.0.0.0/0`
+fn nic_allowed_lines(vm: &Value) -> Vec<String> {
+    vm["spec"]["nics"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+        .filter_map(|(i, n)| {
+            let list: Vec<String> = n["allowed_addresses"]
+                .as_array()?
+                .iter()
+                .map(cell)
+                .collect();
+            (!list.is_empty()).then(|| {
+                format!(
+                    "nic {i} ({}): allowed {}",
+                    cell(&n["network"]),
+                    list.join(", ")
+                )
+            })
+        })
+        .collect()
+}
+
 /// `vm get`의 SDN NIC 주소 줄(계획 65, 주소가 있는 NIC만): `nic 0 (tenant): 10.0.0.5, fd00::5`. 켜진 채 주소를 바꿔 옛
 /// 주소도 받는 동안(계획 128)은 `(old 10.0.0.4 allowed for 27 min)`을 붙인다(`now_ms`는 지금 — 유닉스 ms).
 fn nic_ip_lines(vm: &Value, now_ms: u64) -> Vec<String> {
@@ -11387,6 +11459,7 @@ async fn vm_get(
             .chain(cloud_init_lines(&vm))
             .chain(nic_ip_lines(&vm, now_secs() * 1000))
             .chain(nic_qos_lines(&vm))
+            .chain(nic_allowed_lines(&vm))
         {
             writeln!(err, "{line}")?;
         }
@@ -11811,10 +11884,19 @@ async fn vm(
                 nic,
                 model,
                 mac,
+                allowed_address,
                 no_wait,
             } => {
                 let task = put_spec(client, &vm, |current| {
-                    Ok(nic_add_spec(current, &nic, model, mac.as_deref()))
+                    let mut body = nic_add_spec(current, &nic, model, mac.as_deref());
+                    if let Some(added) = body["spec"]["nics"]
+                        .as_array_mut()
+                        .and_then(|n| n.last_mut())
+                        .filter(|_| !allowed_address.is_empty())
+                    {
+                        added["allowed_addresses"] = json!(allowed_address);
+                    }
+                    Ok(body)
                 })
                 .await?;
                 let done = format!("vm {vm}: NIC on network {} added", nic.network);
@@ -11824,6 +11906,26 @@ async fn vm(
                 let task = put_spec(client, &vm, |current| nic_remove_spec(current, &nic)).await?;
                 let done = format!("vm {vm}: NIC {nic} removed");
                 hotplug_result(client, &vm, task, no_wait, &done, out).await?;
+            }
+            VmNicCmd::Set {
+                vm,
+                index,
+                allowed_address,
+                no_allowed_addresses: _,
+            } => {
+                put_spec(client, &vm, |current| {
+                    nic_allowed_update(current, index, &allowed_address)
+                })
+                .await?;
+                if allowed_address.is_empty() {
+                    writeln!(out, "vm {vm}: NIC {index} has no allowed addresses")?;
+                } else {
+                    writeln!(
+                        out,
+                        "vm {vm}: NIC {index} allowed addresses {}",
+                        allowed_address.join(", ")
+                    )?;
+                }
             }
         },
         VmCmd::Hotplug { vm, no_wait } => {
@@ -20888,6 +20990,115 @@ datastore1  db/db.vmx        error: memsize is missing  -          -    -       
             } } } if nic.network == "lan" && nic.security_groups == ["web"]
         ));
         assert!(Cli::try_parse_from(["oplctl", "vm", "nic", "add", "web", "lan,x"]).is_err());
+    }
+
+    /// 계획 139-2: `vm nic add --allowed-address`(여러 번)와 `vm nic set --allowed-address … | --no-allowed-addresses`,
+    /// `vm get`의 허용 주소 줄.
+    #[test]
+    fn nic_allowed_addresses_commands() {
+        let cli = Cli::try_parse_from([
+            "oplctl",
+            "vm",
+            "nic",
+            "add",
+            "fw",
+            "lan",
+            "--allowed-address",
+            "10.0.0.0/8",
+            "--allowed-address",
+            "0.0.0.0/0",
+        ])
+        .unwrap();
+        assert!(matches!(
+            cli.cmd,
+            Cmd::Vm { cmd: VmCmd::Nic { cmd: VmNicCmd::Add { allowed_address, .. } } }
+                if allowed_address == ["10.0.0.0/8", "0.0.0.0/0"]
+        ));
+        // 호스트 비트·틀린 꼴은 보내기 전에 거절한다.
+        assert!(
+            Cli::try_parse_from([
+                "oplctl",
+                "vm",
+                "nic",
+                "add",
+                "fw",
+                "lan",
+                "--allowed-address",
+                "10.0.0.5/8"
+            ])
+            .is_err()
+        );
+        let cli = Cli::try_parse_from([
+            "oplctl",
+            "vm",
+            "nic",
+            "set",
+            "fw",
+            "1",
+            "--allowed-address",
+            "10.1.0.0/16",
+        ])
+        .unwrap();
+        assert!(matches!(
+            cli.cmd,
+            Cmd::Vm { cmd: VmCmd::Nic { cmd: VmNicCmd::Set { index: 1, allowed_address, no_allowed_addresses: false, .. } } }
+                if allowed_address == ["10.1.0.0/16"]
+        ));
+        let cli = Cli::try_parse_from([
+            "oplctl",
+            "vm",
+            "nic",
+            "set",
+            "fw",
+            "1",
+            "--no-allowed-addresses",
+        ])
+        .unwrap();
+        assert!(matches!(
+            cli.cmd,
+            Cmd::Vm { cmd: VmCmd::Nic { cmd: VmNicCmd::Set { allowed_address, no_allowed_addresses: true, .. } } }
+                if allowed_address.is_empty()
+        ));
+        // 하나는 주어야 하고, 둘을 함께 주지 못한다.
+        assert!(Cli::try_parse_from(["oplctl", "vm", "nic", "set", "fw", "1"]).is_err());
+        assert!(
+            Cli::try_parse_from([
+                "oplctl",
+                "vm",
+                "nic",
+                "set",
+                "fw",
+                "1",
+                "--allowed-address",
+                "10.0.0.0/8",
+                "--no-allowed-addresses"
+            ])
+            .is_err()
+        );
+
+        let vm = json!({ "name": "fw", "spec": { "nics": [
+            { "network": "user", "model": "virtio" },
+            { "network": "lan", "model": "virtio", "ips": ["10.0.0.5"], "allowed_addresses": ["10.9.0.0/16"] }
+        ] } });
+        let list = ["0.0.0.0/0".to_string()];
+        let body = nic_allowed_update(&vm, 1, &list).unwrap();
+        assert_eq!(
+            body["spec"]["nics"][1]["allowed_addresses"],
+            json!(["0.0.0.0/0"])
+        );
+        let body = nic_allowed_update(&vm, 1, &[]).unwrap();
+        assert!(
+            body["spec"]["nics"][1].get("allowed_addresses").is_none(),
+            "{body}"
+        );
+        assert_eq!(
+            nic_allowed_update(&vm, 2, &list).unwrap_err().to_string(),
+            "VM fw has no NIC 2 (2 NICs, numbered from 0)"
+        );
+        assert_eq!(
+            nic_allowed_lines(&vm),
+            ["nic 1 (lan): allowed 10.9.0.0/16".to_string()]
+        );
     }
 
     /// `vm get`의 하드웨어 줄: 배치가 있으면 vCPU·메모리·포트, 없으면 핫플러그 없이 켰다는 줄, 꺼지면 없음.
