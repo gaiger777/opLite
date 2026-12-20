@@ -93,7 +93,7 @@ unsteady, days_used, days_missing, days_needed, horizon_days, warn_at, full_at, 
 
 리더는 10초마다 HA 가능 노드마다 "그 노드가 지금 죽으면 그 노드의 HA VM을 어디로" 미리 고른다(빠른 HA — [고가용성](ha.md)). 그 결과를 버리지 않고
 **N+1 판정**으로 남긴다. 셈은 실제 HA 복구가 쓰는 **같은 함수**다(HA 그룹 우선순위·restricted·배치 규칙·`ha_may_violate`·전용 CPU·hugepages·NUMA·
-로컬 디스크 복제본·TPM 사본·`state: stopped`·풀 접근을 모두 본다). GPU VM은 GPU 자리(풀·프로필)까지 세므로 GPU 노드의 N+1도 여기서 본다([GPU](gpu.md#옮기기-이동-정책과-꺼서-옮기기)).
+로컬 디스크 복제본·TPM 사본·`state: stopped`·풀 접근을 모두 본다). GPU VM은 GPU 자리(풀·프로필)까지 세므로 GPU 노드의 N+1도 여기서 본다([GPU](gpu.md#옮기기-이동-정책과-콜드-마이그레이션)).
 
 ```bash
 orbivisorctl ha readiness

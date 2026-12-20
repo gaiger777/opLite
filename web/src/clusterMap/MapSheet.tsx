@@ -37,7 +37,7 @@ import { NodePeek } from "@/nodes/NodePeek";
 import type { useNodeActions } from "@/nodes/NodeActions";
 import { moveReasonText, PLACEMENT_KEY } from "@/placement/balance";
 import { migrationStageText, trackTask } from "@/tasks/tasks";
-import { availability } from "@/vms/actions";
+import { moveAvailability } from "@/vms/actions";
 import { useVmActionHost } from "@/vms/actionHost";
 import { localDisks } from "@/vms/migrate";
 import { VmMenu } from "@/vms/VmMenu";
@@ -94,7 +94,8 @@ function VmSheet({ vm, nodeName }: { vm: Vm; nodeName(id?: string | null): strin
   const tasks = useTaskIndex().get(vm.id) ?? [];
   const reasons = useId();
   const trigger = useRef<HTMLButtonElement>(null);
-  const able = availability(vm, "migrate", tasks);
+  // 라이브든 콜드든 되면 연다(대화상자가 방식을 고른다)
+  const able = moveAvailability(vm, tasks);
   const reason = able.ok ? null : able.reason;
   return (
     <>

@@ -346,7 +346,7 @@
       "POST /network-zones": "Create a network zone",
       "PUT /network-zones/{key}": "Change network zone {{key}}",
       "DELETE /network-zones/{key}": "Delete network zone {{key}}",
-      "POST /vms/{key}/move": "Move VM {{key}} to another node",
+      "POST /vms/{key}/move": "Cold-migrate VM {{key}} to another node",
       "POST /key-providers": "Create a key provider",
       "POST /key-providers/restore": "Restore a key provider from its recovery key",
       "PUT /key-providers/{key}": "Make key provider {{key}} the default",

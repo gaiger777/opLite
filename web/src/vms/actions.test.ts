@@ -1,6 +1,14 @@
 import type { Task, Vm } from "@/api/types";
 import { task, vm } from "@/test/fixtures";
-import { ACTIONS, availability, isBusy, isMigrating, isReverting, isStopped } from "@/vms/actions";
+import {
+  ACTIONS,
+  availability,
+  isBusy,
+  isMigrating,
+  isReverting,
+  isStopped,
+  moveAvailability,
+} from "@/vms/actions";
 
 function allowed(v: ReturnType<typeof vm>, vmTasks: Task[] = []) {
   return ACTIONS.filter((action) => availability(v, action, vmTasks).ok);
@@ -256,4 +264,32 @@ it("does not migrate a confidential VM live", () => {
     reason: "vms.reason.confidential",
   });
   expect(availability(cvm, "stop", []).ok).toBe(true);
+});
+
+it("cold-migrates a stopped or running VM, and opens the move menu when either way works", () => {
+  const stopped = vm("a", "stopped");
+  const running = vm("b", "running");
+  const stopping = vm("c", "stopping");
+  expect(availability(stopped, "move", [])).toEqual({ ok: true });
+  expect(availability(running, "move", [])).toEqual({ ok: true });
+  expect(availability(stopping, "move", [])).toEqual({ ok: false, reason: "vms.reason.busy" });
+  // 콜드 마이그레이션이 끝나지 않았으면 다른 전원 동작도 옮기기도 막는다
+  const moving = pendingOf(stopped, "vm-move-cold");
+  expect(availability(stopped, "start", [moving])).toEqual({
+    ok: false,
+    reason: "vms.reason.powerPending",
+  });
+  expect(moveAvailability(stopped, [moving])).toEqual({
+    ok: false,
+    reason: "vms.reason.powerPending",
+  });
+  // 꺼진 VM은 라이브로 못 옮기지만 메뉴는 연다(콜드)
+  expect(availability(stopped, "migrate", [])).toEqual({
+    ok: false,
+    reason: "vms.reason.stopped",
+  });
+  expect(moveAvailability(stopped, [])).toEqual({ ok: true });
+  // 템플릿은 어느 쪽으로도 옮기지 않는다
+  const template = { ...stopped, spec: { ...stopped.spec, template: true } };
+  expect(moveAvailability(template, [])).toEqual({ ok: false, reason: "vms.reason.template" });
 });

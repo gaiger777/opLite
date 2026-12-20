@@ -244,7 +244,7 @@
     "confidential_conflicts": "A confidential VM can't use these settings: {{message}}",
     "confidentialConflictsFields": "A confidential VM can't use: {{fields}}. Change them, or turn off the confidential VM.",
     "confidential_unavailable": "No node can run this confidential VM: {{message}}",
-    "confidential_live_migration_unsupported": "A confidential VM cannot be migrated live. Stop it and start it on another node, or move it powered off.",
+    "confidential_live_migration_unsupported": "A confidential VM cannot be migrated live. Use cold migration.",
     "confidential_state_not_savable": "A confidential VM's memory cannot be saved or restored. Take or use a disk-only snapshot.",
     "confirmation_required": "Confirm the change first.",
     "feature_unavailable": "Not every node supports this yet; upgrade the nodes first.",
@@ -550,7 +550,8 @@
       "vm-clone": "Clone {{target}}",
       "vm-migrate": "Migrate {{target}}",
       "vm-fleet-migrate": "Move {{target}} to another cluster",
-      "vm-fleet-move": "Move {{target}} to another cluster powered off",
+      "vm-fleet-move": "Cold-migrate {{target}} to another cluster",
+      "vm-move-cold": "Cold-migrate {{target}}",
       "vm-ha-recover": "HA recovery of {{target}} (from node {{from}})",
       "vm-backup": "Back up {{target}}",
       "backup-delete": "Delete backup {{target}}",
@@ -782,7 +783,8 @@
       "vm-clone": "Clone VM",
       "vm-migrate": "Migrate",
       "vm-fleet-migrate": "Move to another cluster",
-      "vm-fleet-move": "Move to another cluster (off)",
+      "vm-fleet-move": "Cold migration to another cluster",
+      "vm-move-cold": "Cold migration",
       "vm-ha-recover": "HA recovery",
       "vm-backup": "Back up",
       "backup-delete": "Delete backup",
@@ -982,7 +984,7 @@
       "snapshotPending": "Not available while a snapshot or clone task is in progress.",
       "template": "A template cannot be started, migrated or deleted.",
       "restoring": "Not available during a live restore. Wait for it or cancel it.",
-      "confidential": "A confidential VM cannot be migrated live. Stop it and start it on another node, or move it powered off."
+      "confidential": "A confidential VM cannot be migrated live. Use cold migration."
     },
     "quick": {
       "snapshot": "Take snapshot",
@@ -2213,7 +2215,20 @@
     "numaCannot": "{{node}} (cannot place the VM's CPUs or memory)",
     "cpuWarning": "The target node lacks CPU features the guest may be using:",
     "diskPool": "Pool for {{volume}}",
-    "diskPoolDefault": "As above"
+    "diskPoolDefault": "As above",
+    "mode": "How",
+    "modes": {
+      "live": "Live",
+      "liveHint": "Keeps the VM running.",
+      "cold": "Cold",
+      "coldHint": "Moves the VM powered off. Works for GPU and confidential VMs."
+    },
+    "descriptionCold": "Moves the VM to another node while it is powered off. Disks on shared pools stay where they are and are not copied.",
+    "submitCold": "Cold migrate",
+    "opCold": "Cold-migrate {{vm}} to {{node}}",
+    "coldStopped": "Only the node changes. The VM stays powered off.",
+    "coldRunning": "The VM is stopped, moved, and started again on the target node. The guest is down meanwhile.",
+    "coldLocalDisks": "Disks on node-local pools cannot be cold-migrated ({{disks}}). Move the disks to a shared pool, or start the VM and migrate it live."
   },
   "forms": {
     "name": "Use 1–63 lowercase letters, digits and -, not starting or ending with -.",

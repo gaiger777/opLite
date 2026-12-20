@@ -34,6 +34,7 @@ import { useVmAddresses } from "@/vms/addresses";
 import {
   availability,
   isStopped,
+  moveAvailability,
   useVmActions,
   type VmAction,
   type VmOperation,
@@ -104,9 +105,11 @@ export function VmHeader({ vm, onRaw }: { vm: Vm; onRaw(): void }) {
   const migrate = (can("vm.migrate") && perms.reads("node")) || fleetMove;
   const operate = can("vm.power");
   const write = can("vm.config");
-  // Task 목록을 아직 모르면 Task 때문에는 막지 않는다(서버에 맡긴다). 멈춘 VM도 다른 클러스터로는 옮길 수 있다.
+  // Task 목록을 아직 모르면 Task 때문에는 막지 않는다(서버에 맡긴다). 옮기기는 이 클러스터 안에서 라이브든 콜드든
+  // 되면 연다(대화상자가 방식을 고른다). 멈춘 VM도 다른 클러스터로는 옮길 수 있다.
   const reasonOf = (action: VmOperation) => {
-    const able = availability(vm, action, vmTasks);
+    const able =
+      action === "migrate" ? moveAvailability(vm, vmTasks) : availability(vm, action, vmTasks);
     if (!able.ok && action === "migrate" && fleetMove && able.reason === "vms.reason.stopped") {
       return null;
     }

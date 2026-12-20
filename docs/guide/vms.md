@@ -1210,8 +1210,8 @@ VM 노드를 대상으로 바꾸는 순간 확정된다. 그 뒤에만 대상에
 볼륨으로 복사한다(`qm migrate --online --with-local-disks`·Storage vMotion — 아래 "로컬 디스크 복사").
 대상 노드에 VM의 복제본이 있으면 마지막 복제 뒤 바뀐 것만 보낸다(아래 "로컬 디스크 복제와 HA").
 CD-ROM에 노드 로컬 풀의 ISO가 있으면 옮기지 않는다(409 `cdrom_local` — "설치 매체와 cloud-init").
-GPU를 단 VM은 라이브로 옮기지 못한다(409 `gpu_live_migration_unsupported`) — 꺼서 옮기기 `orbivisorctl vm move VM NODE --cold`와 이동 정책은
-[GPU](gpu.md#옮기기-이동-정책과-꺼서-옮기기)에. VM에 GPU를 주는 법(`--gpu POOL[:PROFILE][xN][@DEVICE]`)도 거기에 있다.
+GPU를 단 VM은 라이브로 옮기지 못한다(409 `gpu_live_migration_unsupported`) — 콜드 마이그레이션 `orbivisorctl vm move VM NODE --cold`와 이동 정책은
+[GPU](gpu.md#옮기기-이동-정책과-콜드-마이그레이션)에. VM에 GPU를 주는 법(`--gpu POOL[:PROFILE][xN][@DEVICE]`)도 거기에 있다.
 
 ```bash
 orbivisorctl vm migrate web node2        # 끝날 때까지 기다린다: "vm web: migrated to node2"
@@ -1219,10 +1219,16 @@ orbivisorctl vm migrate web node2 --pool fast  # 로컬 디스크를 node2의 �
 orbivisorctl vm list                     # 옮기는 동안 PHASE migrating, NODE "원본 -> 대상"
 ```
 
-웹은 VM 상세의 "마이그레이션"(실행 중일 때)에서 대상 노드를 고른다(로컬 디스크가 있으면 복사할 디스크 목록과
+웹은 VM 상세의 "마이그레이션"에서 방식(라이브·콜드)과 대상 노드를 고른다(로컬 디스크가 있으면 복사할 디스크 목록과
 "대상 풀" — 고른 노드에 같은 이름의 풀이 없으면 대상 풀을 고르게 한다). 클러스터 지도에서 켜진 VM 타일을 노드로 끌거나 `m`으로
 고르면 그 노드를 고른 같은 대화상자가 열린다([클러스터 지도 화면](web-ui.md#클러스터-지도-화면)). API는 `POST /api/v1/vms/{key}/migrate`(`{"node": "이름 또는 id", "pool"?: "풀"}`, 운영자 권한, 202와
 작업)다.
+
+**콜드 마이그레이션.** 같은 대화상자의 방식 "콜드"는 VM을 끈 채로 옮긴다(`POST /api/v1/vms/{key}/move`
+`{"node": …, "cold": true}`, 권한 `vm.migrate`, Task `vm-move-cold` — CLI `orbivisorctl vm move VM NODE --cold`). 꺼진 VM은
+노드만 바꾸고 켜지 않는다. 켜진 VM은 끄고 옮긴 뒤 대상에서 다시 켜고, 대상에서 켜지 못하면 원래 노드에서 다시 켠다.
+꺼진 VM과 라이브로 못 옮기는 VM(GPU·기밀 VM)의 길이다. 공유 풀 디스크만 옮긴다 — 노드 로컬 풀 디스크가 있으면 대화상자가
+그렇다고 말하고 막는다(**409** `migration_unsupported` — 디스크를 공유 풀로 옮기거나 켜서 라이브로 옮긴다).
 
 ```toml
 # /etc/orbivisor/orbivisord.toml (노드마다, 생략하면 아래 기본값)

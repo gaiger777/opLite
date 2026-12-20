@@ -68,14 +68,23 @@ export function isMigrating(vm: Vm, vmTasks: readonly Task[]): boolean {
 /** 할 수 있는지, 없으면 그 이유(번역 키) */
 export type Availability = { ok: true } | { ok: false; reason: string };
 
-/** 끝나지 않으면 다른 시작·정지·재시작을 막는 전원 Task */
-const POWER_KINDS: readonly string[] = ["vm-start", "vm-stop", "vm-force-stop", "vm-reboot"];
+/** 끝나지 않으면 다른 시작·정지·재시작을 막는 전원 Task(콜드 마이그레이션도 끄고 켠다) */
+const POWER_KINDS: readonly string[] = [
+  "vm-start",
+  "vm-stop",
+  "vm-force-stop",
+  "vm-reboot",
+  "vm-move-cold",
+];
 
 /** 끝나지 않으면 마이그레이션을 막는 스냅샷 Task(서버의 `check_no_snapshot_task`) */
 const SNAPSHOT_KINDS: readonly string[] = ["snapshot-create", "snapshot-revert", "vm-clone"];
 
-/** 막힌 이유를 따지는 동작: 전원 동작, 콘솔, 삭제, 마이그레이션 */
-export type VmOperation = VmAction | "console" | "delete" | "migrate";
+/**
+ * 막힌 이유를 따지는 동작: 전원 동작, 콘솔, 삭제, 마이그레이션(라이브), 콜드 마이그레이션(`POST /vms/{key}/move` — 꺼진 VM은
+ * 노드만 바꾸고, 켜진 VM은 끄고 옮겨 다시 켠다)
+ */
+export type VmOperation = VmAction | "console" | "delete" | "migrate" | "move";
 
 /** 상태만 보고 할 수 있는 동작인지. 서버도 확인하지만 할 수 없는 버튼은 막아 둔다. */
 function allowedByState(vm: Vm, action: VmOperation): boolean {
@@ -101,6 +110,8 @@ function allowedByState(vm: Vm, action: VmOperation): boolean {
     case "migrate":
       // 서버는 노드에 놓여 켜져 실행 중인 VM만 옮긴다(vm_not_running).
       return powerOn && phase === "running" && vm.spec.node != null;
+    case "move":
+      return isStopped(vm) || (powerOn && phase === "running");
   }
 }
 
@@ -129,7 +140,7 @@ export function availability(vm: Vm, action: VmOperation, vmTasks: readonly Task
   // 이어 간다), 지우려면 복원을 취소한다.
   if (
     vm.status.live_restore &&
-    (action === "stop" || action === "delete" || action === "migrate")
+    (action === "stop" || action === "delete" || action === "migrate" || action === "move")
   ) {
     return { ok: false, reason: "vms.reason.restoring" };
   }
@@ -139,6 +150,7 @@ export function availability(vm: Vm, action: VmOperation, vmTasks: readonly Task
     (action === "start" ||
       action === "reboot" ||
       action === "migrate" ||
+      action === "move" ||
       action === "delete" ||
       action === "console")
   ) {
@@ -150,7 +162,11 @@ export function availability(vm: Vm, action: VmOperation, vmTasks: readonly Task
     return { ok: false, reason: "vms.reason.confidential" };
   }
   const power =
-    action === "start" || action === "stop" || action === "reboot" || action === "migrate";
+    action === "start" ||
+    action === "stop" ||
+    action === "reboot" ||
+    action === "migrate" ||
+    action === "move";
   if (
     power &&
     vmTasks.some(
@@ -169,7 +185,7 @@ export function availability(vm: Vm, action: VmOperation, vmTasks: readonly Task
     return { ok: false, reason: "vms.reason.reverting" };
   }
   if (
-    action === "migrate" &&
+    (action === "migrate" || action === "move") &&
     vmTasks.some(
       (task) =>
         SNAPSHOT_KINDS.includes(task.spec.op.kind) &&
@@ -180,6 +196,15 @@ export function availability(vm: Vm, action: VmOperation, vmTasks: readonly Task
     return { ok: false, reason: "vms.reason.snapshotPending" };
   }
   return { ok: true };
+}
+
+/**
+ * 이 클러스터 안 옮기기 메뉴의 막힌 이유: 라이브로든 콜드로든 옮길 수 있으면 없다(대화상자가 방식을 고른다). 둘 다
+ * 막히면 라이브의 이유다.
+ */
+export function moveAvailability(vm: Vm, vmTasks: readonly Task[]): Availability {
+  const live = availability(vm, "migrate", vmTasks);
+  return live.ok || !availability(vm, "move", vmTasks).ok ? live : { ok: true };
 }
 
 export function useVmActions() {

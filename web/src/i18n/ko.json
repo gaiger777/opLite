@@ -244,7 +244,7 @@
     "confidential_conflicts": "기밀 VM은 이 설정을 쓸 수 없습니다: {{message}}",
     "confidentialConflictsFields": "기밀 VM은 다음을 쓸 수 없습니다: {{fields}}. 바꾸거나 기밀 VM을 끕니다.",
     "confidential_unavailable": "이 기밀 VM을 실행할 수 있는 노드가 없습니다: {{message}}",
-    "confidential_live_migration_unsupported": "기밀 VM은 라이브로 옮길 수 없습니다. 끄고 다른 노드에서 켜거나 꺼서 옮깁니다.",
+    "confidential_live_migration_unsupported": "기밀 VM은 라이브 마이그레이션할 수 없습니다. 콜드 마이그레이션을 쓰세요.",
     "confidential_state_not_savable": "기밀 VM의 메모리는 저장하거나 되돌릴 수 없습니다. 디스크만 담은 스냅샷을 씁니다.",
     "confirmation_required": "먼저 바꾸기를 확인합니다.",
     "feature_unavailable": "아직 모든 노드가 이 기능을 알지 못합니다. 먼저 노드를 업그레이드합니다.",
@@ -550,7 +550,8 @@
       "vm-clone": "{{target}} 복제",
       "vm-migrate": "{{target}} 마이그레이션",
       "vm-fleet-migrate": "{{target}} 다른 클러스터로 옮기기",
-      "vm-fleet-move": "{{target}} 꺼서 다른 클러스터로 옮기기",
+      "vm-fleet-move": "{{target}} 다른 클러스터로 콜드 마이그레이션",
+      "vm-move-cold": "{{target}} 콜드 마이그레이션",
       "vm-ha-recover": "{{target}} HA 복구 (노드 {{from}}에서)",
       "vm-backup": "{{target}} 백업",
       "backup-delete": "백업 {{target}} 삭제",
@@ -782,7 +783,8 @@
       "vm-clone": "VM 복제",
       "vm-migrate": "마이그레이션",
       "vm-fleet-migrate": "다른 클러스터로 옮기기",
-      "vm-fleet-move": "꺼서 다른 클러스터로 옮기기",
+      "vm-fleet-move": "다른 클러스터로 콜드 마이그레이션",
+      "vm-move-cold": "콜드 마이그레이션",
       "vm-ha-recover": "HA 복구",
       "vm-backup": "백업",
       "backup-delete": "백업 삭제",
@@ -982,7 +984,7 @@
       "snapshotPending": "스냅샷이나 복제 작업 중에는 할 수 없습니다.",
       "template": "템플릿은 켜거나 옮기거나 지울 수 없습니다.",
       "restoring": "라이브 복원 중에는 할 수 없습니다. 끝나기를 기다리거나 취소하세요.",
-      "confidential": "기밀 VM은 라이브로 옮길 수 없습니다. 끄고 다른 노드에서 켜거나 꺼서 옮깁니다."
+      "confidential": "기밀 VM은 라이브 마이그레이션할 수 없습니다. 콜드 마이그레이션을 쓰세요."
     },
     "quick": {
       "snapshot": "스냅샷 만들기",
@@ -1079,7 +1081,7 @@
         "serial": "직렬 콘솔 이번",
         "serial_previous": "직렬 콘솔 지난"
       },
-      "follow": "따라 보기",
+      "follow": "실시간",
       "refresh": "새로 읽기",
       "download": "내려받기",
       "truncated": "끝 부분만 보입니다. 앞은 내려받아도 없습니다.",
@@ -2213,7 +2215,20 @@
     "numaCannot": "{{node}}(VM의 CPU·메모리를 둘 수 없음)",
     "cpuWarning": "대상 노드에는 게스트가 쓰고 있을 수 있는 CPU 기능이 없습니다:",
     "diskPool": "{{volume}}의 풀",
-    "diskPoolDefault": "위와 같음"
+    "diskPoolDefault": "위와 같음",
+    "mode": "방식",
+    "modes": {
+      "live": "라이브",
+      "liveHint": "VM을 끄지 않고 옮깁니다.",
+      "cold": "콜드",
+      "coldHint": "VM을 끄고 옮깁니다. GPU·기밀 VM도 됩니다."
+    },
+    "descriptionCold": "VM을 끈 채로 다른 노드로 옮깁니다. 공유 풀 디스크는 그대로 쓰므로 복사하지 않습니다.",
+    "submitCold": "콜드 마이그레이션",
+    "opCold": "{{vm}}을(를) {{node}}(으)로 콜드 마이그레이션",
+    "coldStopped": "노드만 바꿉니다. VM은 꺼진 채로 둡니다.",
+    "coldRunning": "VM을 끄고 옮긴 뒤 대상 노드에서 다시 켭니다. 그동안 게스트가 멈춥니다.",
+    "coldLocalDisks": "노드 로컬 풀에 디스크가 있어 콜드 마이그레이션할 수 없습니다({{disks}}). 디스크를 공유 풀로 옮기거나, VM을 켜서 라이브 마이그레이션하세요."
   },
   "forms": {
     "name": "소문자·숫자·-로 1–63자, -로 시작하거나 끝날 수 없습니다.",

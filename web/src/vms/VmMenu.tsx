@@ -30,6 +30,7 @@ import {
   isBusy,
   isMigrating,
   isStopped,
+  moveAvailability,
   useVmActions,
   type VmAction,
   type VmOperation,
@@ -100,6 +101,9 @@ export function VmMenu({ vm }: { vm: Vm }) {
     const able = availability(vm, action, vmTasks);
     return able.ok ? null : able.reason;
   };
+  // 옮기기는 라이브든 콜드든 되면 연다(대화상자가 방식을 고른다).
+  const movable = moveAvailability(vm, vmTasks);
+  const moveReason = movable.ok ? null : movable.reason;
   // 이 VM의 권한(폴더·객체 grant). 없는 동작은 보이지 않는다.
   const operate = can("vm.power");
   const write = can("vm.config");
@@ -166,7 +170,7 @@ export function VmMenu({ vm }: { vm: Vm }) {
             </ReasonMenuItem>
           )}
           {migrate && (
-            <ReasonMenuItem reason={reasonOf("migrate")} onSelect={() => setConfirm("migrate")}>
+            <ReasonMenuItem reason={moveReason} onSelect={() => setConfirm("migrate")}>
               {t("vms.action.migrate")}
             </ReasonMenuItem>
           )}

@@ -20,7 +20,7 @@ import { numaInUse, useVmNuma } from "@/numa/numa";
 import { poolsUsableOn } from "@/storage/pools";
 import { clusterHas } from "@/storage/san";
 import { trackTask } from "@/tasks/tasks";
-import { availability } from "@/vms/actions";
+import { availability, isStopped, moveAvailability } from "@/vms/actions";
 import { fleetReady, localDisks, migrationTargets } from "@/vms/migrate";
 
 // 다른 클러스터로 옮기기(계획 90-9): 고를 때 부품과 문구(`fleet/i18n`)를 함께 받는다. 칸이 많아 옆 서랍이다.
@@ -35,8 +35,7 @@ type Where = "here" | "remote";
 
 /**
  * VM 옮기기 대화상자. 열 때만 그린다. 다른 클러스터로 옮길 수 있으면(이 VM의 `vm.fleet_move` + 이 클러스터의 모든 노드가
- * `fleet-migrate`) 위에 "이 클러스터 / 다른 클러스터"를 고른다(설계 §7.6) — 이 클러스터로는 실행 중인 VM의 라이브
- * 마이그레이션, 다른 클러스터로는 라이브·꺼서 옮기기다.
+ * `fleet-migrate`) 위에 "이 클러스터 / 다른 클러스터"를 고른다(설계 §7.6) — 어느 쪽이든 라이브·콜드 마이그레이션이다.
  */
 export function VmMigrateDialog({
   vm,
@@ -65,7 +64,7 @@ export function VmMigrateDialog({
   const fleet = can("vm.fleet_move") && fleetReady(nodes.data);
   // 이 클러스터 안으로 옮기기는 `vm.migrate`(노드를 고르려면 노드 읽기도 — 대화상자가 그렇다고 말한다)
   const local = can("vm.migrate");
-  const localOk = local && availability(vm, "migrate", vmTasks).ok;
+  const localOk = local && moveAvailability(vm, vmTasks).ok;
   const [chosen, setWhere] = useState<Where | null>(initialWhere ?? null);
   const where = chosen ?? (!localOk && fleet ? "remote" : "here");
   // 고르기 문구는 `fleet/i18n`에 있다(첫 화면 문구 묶음 밖) — 옮길 수 있을 때만 받는다.
@@ -119,7 +118,12 @@ export function VmMigrateDialog({
   );
 }
 
-/** 실행 중인 VM을 이 클러스터의 다른 노드로 라이브 마이그레이션 */
+type Mode = "live" | "cold";
+
+/**
+ * VM을 이 클러스터의 다른 노드로: 라이브 마이그레이션(실행 중인 VM, `POST /vms/{key}/migrate`)이나 콜드 마이그레이션(`POST
+ * /vms/{key}/move` — 꺼진 VM은 노드만 바꾸고, 켜진 VM은 끄고 옮겨 다시 켠다. 공유 풀 디스크만 옮긴다)
+ */
 function LocalMigrateDialog({
   vm,
   initialNode,
@@ -169,13 +173,19 @@ function LocalMigrateDialog({
   const fit = target && fitOf(target);
   const numaFit = target && numaFitOf(target);
   // 대화상자를 연 사이 VM이 멈추거나 옮기기 시작했을 수 있다.
-  const able = availability(vm, "migrate", vmTasks);
+  const liveAble = availability(vm, "migrate", vmTasks);
+  const coldAble = availability(vm, "move", vmTasks);
+  // 처음에는 라이브(되면), 아니면 콜드
+  const [mode, setMode] = useState<Mode>(liveAble.ok || !coldAble.ok ? "live" : "cold");
+  const live = mode === "live";
+  const able = live ? liveAble : coldAble;
   // 복사할 디스크와 스냅샷을 알 때까지 보내지 않는다.
   const loaded = Boolean(volumes.data && pools.data && snapshots.data);
   const disks = localDisks(vm, volumes.data ?? [], pools.data ?? []);
   const copySize = disks.reduce((sum, d) => sum + d.volume.spec.size_bytes, 0);
   // 스냅샷은 복사하지 않으므로 서버가 거절한다(migration_unsupported).
-  const snapshotted = disks.length > 0 && (snapshots.data ?? []).some((s) => s.spec.vm === vm.id);
+  const snapshotted =
+    live && disks.length > 0 && (snapshots.data ?? []).some((s) => s.spec.vm === vm.id);
   // 고른 노드에서 쓸 수 있는 풀. 비우면(같은 이름의 풀) `pool`을 보내지 않는다.
   const usable = poolsUsableOn(pools.data ?? [], nodes.data ?? [], target?.id);
   // 디스크가 모두 한 풀에 있으면 그 이름의 풀은 기본(같은 이름의 풀)과 같으므로 목록에서 뺀다.
@@ -209,6 +219,16 @@ function LocalMigrateDialog({
     if (!target) {
       return false;
     }
+    if (!live) {
+      const task = await call(
+        api.POST("/vms/{key}/move", {
+          params: { path: { key: vm.id } },
+          body: { node: target.id, cold: true },
+        }),
+      );
+      trackTask(task, t("migrate.opCold", { vm: vm.name, node: target.name }));
+      return;
+    }
     const task = await call(
       api.POST("/vms/{key}/migrate", {
         params: { path: { key: vm.id } },
@@ -226,14 +246,15 @@ function LocalMigrateDialog({
   return (
     <FormDialog
       title={t("migrate.title", { name: vm.name })}
-      description={t("migrate.description")}
-      submitLabel={t("migrate.submit")}
+      description={t(live ? "migrate.description" : "migrate.descriptionCold")}
+      submitLabel={t(live ? "migrate.submit" : "migrate.submitCold")}
       submitDisabled={
         !able.ok ||
         !target ||
         !loaded ||
         snapshotted ||
-        missingPool !== undefined ||
+        (!live && disks.length > 0) ||
+        (live && missingPool !== undefined) ||
         // CPU 확인을 읽는 동안은 보내지 않는다(읽지 못하면 서버가 정한다 — 리뷰 1 웹 #9).
         cpu.isPending ||
         fit?.can_run === false ||
@@ -245,7 +266,41 @@ function LocalMigrateDialog({
       onSubmit={submit}
     >
       {where}
+      <fieldset className="flex flex-col gap-1.5">
+        <legend className="mb-1 text-sm font-medium">{t("migrate.mode")}</legend>
+        <div className="grid gap-2 sm:grid-cols-2">
+          {(["live", "cold"] as const).map((m) => {
+            const mAble = m === "live" ? liveAble : coldAble;
+            return (
+              <label
+                key={m}
+                className="flex items-start gap-2 rounded-md border px-3 py-2 text-sm has-[:checked]:border-brand has-[:disabled]:opacity-60"
+              >
+                <input
+                  type="radio"
+                  name="migrate-mode"
+                  className="mt-1"
+                  checked={mode === m}
+                  disabled={!mAble.ok && mode !== m}
+                  onChange={() => setMode(m)}
+                />
+                <span className="flex min-w-0 flex-col">
+                  <span className="font-medium">{t(`migrate.modes.${m}`)}</span>
+                  <span className="text-xs text-muted-foreground">
+                    {mAble.ok ? t(`migrate.modes.${m}Hint`) : t(mAble.reason)}
+                  </span>
+                </span>
+              </label>
+            );
+          })}
+        </div>
+      </fieldset>
       {!able.ok && <p className="text-sm text-muted-foreground">{t(able.reason)}</p>}
+      {!live && able.ok && (
+        <p className="text-sm text-muted-foreground">
+          {t(isStopped(vm) ? "migrate.coldStopped" : "migrate.coldRunning")}
+        </p>
+      )}
       {!perms.reads("node") ? (
         // 노드 목록은 루트 `cluster.read`다. 없으면 목록이 오지 않으니 기다리지 않고 그렇다고 말한다.
         <p className="text-sm text-muted-foreground">{t("migrate.needsClusterRead")}</p>
@@ -314,7 +369,12 @@ function LocalMigrateDialog({
           </ul>
         </div>
       )}
-      {disks.length > 0 && (
+      {!live && disks.length > 0 && (
+        <p role="alert" className="text-sm text-destructive">
+          {t("migrate.coldLocalDisks", { disks: disks.map((d) => d.volume.name).join(", ") })}
+        </p>
+      )}
+      {live && disks.length > 0 && (
         <>
           <div className="flex flex-col gap-1 text-sm">
             <p className="font-medium">{t("migrate.localDisks")}</p>
@@ -398,7 +458,7 @@ function LocalMigrateDialog({
           </p>
         </>
       )}
-      {mayForce && (
+      {live && mayForce && (
         <div className="flex flex-col gap-1.5">
           <div className="flex items-center gap-2">
             <Checkbox

@@ -337,7 +337,7 @@ TDX의 Secure EPT) 노드 root·하이퍼바이저가 게스트 메모리를 읽
   켜기가 모두 같다). 맞는 노드가 없으면 409 `no_node`·`no_capacity`의 까닭 끝에 `(not_confidential_capable)`(능력 없음 — 노드의
   `reason`) 또는 `(confidential_slots_full)`(자리가 참).
 - **라이브 마이그레이션 없음**: `vm migrate`·fleet 라이브 옮기기는 409 `confidential_live_migration_unsupported` — 끄고 다른 노드에서 켜거나
-  `vm move --cold`·fleet 꺼서 옮기기를 쓴다. 최적 배치·DPM은 기밀 VM을 옮기지 않는다.
+  `vm move --cold`·fleet 콜드 마이그레이션을 쓴다. 최적 배치·DPM은 기밀 VM을 옮기지 않는다.
 - **비우기·HA 되돌아가기**: GPU VM과 같은 정책 칸 `gpu_policy`(웹 이름 "라이브로 옮길 수 없을 때")를 쓴다 — `block`(비우기가 "N
   confidential VM(s) block the drain"으로 멈춤), `restart`(정상 종료 뒤 다른 `ready` 노드에서 켬), `stop`(끔). VM마다의 정책이 먼저.
 - **HA**: 노드가 죽으면 다른 `ready` 노드에서 **다시 켠다**(기존 길 — 배치만 거른다). HA 옮기기는 기밀 VM을 건너뛴다.
@@ -442,7 +442,7 @@ orbivisorctl vm attestation web        # tech·node·started·measurement·host 
 - **VM 칩**: 목록·머리에 "기밀(SEV-SNP)"·"기밀(TDX)". **VM 개요 › 기밀 VM** 카드: 기술과 "계산값 — 실기 검증 전" 배지, 켠 노드·
   시각, measurement·HOST_DATA(TDX는 MRCONFIGID)·펌웨어 SHA-256(앞뒤 8자, 복사 단추로 전체), vCPU·정책, QEMU 확인. 꺼져 있으면
   "켜면 계산됩니다". ⓘ는 게스트에서 확인하는 법.
-- **옮기기**: 기밀 VM은 이 클러스터로의 라이브 옮기기가 막히고 까닭을 보이며, 다른 클러스터로는 꺼서 옮기기만. 스냅샷 카드는 메모리
+- **옮기기**: 기밀 VM은 이 클러스터로의 라이브 옮기기가 막히고 까닭을 보이며, 다른 클러스터로는 콜드 마이그레이션만. 스냅샷 카드는 메모리
   칸 대신 "기밀 VM의 메모리는 저장할 수 없음".
 - **노드 › 개요 › 기밀 컴퓨팅** 카드(능력을 알린 노드): SEV-SNP·TDX마다 상태 칩(준비됨·설정 안 됨·지원 안 함), 자리 수, 펌웨어 경로와
   해시, 설정 안 됨의 까닭, TDX가 준비됐는데 QGS가 없으면 경고.
