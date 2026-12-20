@@ -4542,6 +4542,7 @@
     },
     "valueThreshold": "value {{value}} · threshold {{threshold}}",
     "value": "value {{value}}",
+    "seeForecast": "See the forecast",
     "since": "since {{time}}",
     "tab": {
       "active": "Active",

@@ -6,7 +6,7 @@ import { alertPhase, subjectText, type AlertView } from "@/alerts/alerts";
 import { severityTone, type Severity } from "@/alerts/severity";
 import { StatusChip } from "@/components/StatusChip";
 import { Button } from "@/components/ui/button";
-import { alertRuleTitle } from "@/dashboard/attentionItems";
+import { alertRuleTitle, runwayDays } from "@/dashboard/attentionItems";
 import { alertKey, diagnoseHref } from "@/diagnose/link";
 import { AskAiButton } from "@/layout/assistantEntry";
 import { formatStamp, formatTime } from "@/lib/format";
@@ -85,12 +85,15 @@ export function AlertList({
             )}
             {!compact && alert.value !== undefined && (
               <span className="text-xs tabular-nums">
-                {alert.threshold !== undefined
-                  ? t("alerts.valueThreshold", {
-                      value: num(alert.value),
-                      threshold: num(alert.threshold),
-                    })
-                  : t("alerts.value", { value: num(alert.value) })}
+                {runwayDays(alert) !== undefined
+                  ? // 용량 예측(계획 81): 값은 가득 차기까지 남은 날
+                    t("home.attentionList.daysLeft", { count: runwayDays(alert) })
+                  : alert.threshold !== undefined
+                    ? t("alerts.valueThreshold", {
+                        value: num(alert.value),
+                        threshold: num(alert.threshold),
+                      })
+                    : t("alerts.value", { value: num(alert.value) })}
               </span>
             )}
             {/* 짧은 목록(홈·종 서랍)은 짧고 정확한 시각(`2026-12-02 20:41:07` — 올리면 시간대까지), 경보 화면은 온 시각 */}
@@ -149,6 +152,14 @@ export function AlertList({
                 </summary>
                 <p className="mt-1 break-words">{t(`alertRunbook.${alert.condition}.cause`)}</p>
                 <p className="mt-0.5 break-words">{t(`alertRunbook.${alert.condition}.fix`)}</p>
+                {alert.condition === "capacity_runway" && (
+                  <Link
+                    to={forecastHref(alert.subject)}
+                    className="mt-0.5 inline-block text-primary underline-offset-4 hover:underline"
+                  >
+                    {t("alerts.seeForecast")}
+                  </Link>
+                )}
               </details>
             )}
           </li>
@@ -156,4 +167,10 @@ export function AlertList({
       })}
     </ul>
   );
+}
+
+/** 용량 예측 경보 대상의 예측(용량 계획 › 예측 탭의 그 범위 — 노드·풀, 아니면 클러스터) */
+function forecastHref(subject: AlertView["subject"]): string {
+  if (subject.kind !== "node" && subject.kind !== "pool") return "/capacity-planning";
+  return `/capacity-planning?${new URLSearchParams({ scope: `${subject.kind}:${subject.id}` })}`;
 }

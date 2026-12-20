@@ -484,7 +484,7 @@
       "fix": "See which VMs and why on the HA readiness tab of Capacity planning. Add a node, widen restricted HA groups or placement rules, or turn off HA on less important VMs. A simulation shows the result before you change anything."
     },
     "capacity_runway": {
-      "cause": "At the trend of the last weeks this resource fills up soon (or is already full).",
+      "cause": "At the trend of the last weeks this resource fills up soon (or is already full). A pool whose usage swings (tests, backups) has an unsteady trend and only alerts once it is over 80 % used.",
       "fix": "See the trend and range on the Forecast tab of Capacity planning. Add nodes or disks, or delete unused VMs, snapshots and volumes. An add-node simulation shows the effect first."
     },
     "overcommit_exceeded": {

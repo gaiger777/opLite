@@ -175,7 +175,8 @@ readiness?, capacity_after, warnings}`. 클러스터를 바꾸지 않지만(Raft
 - `ha_capacity_insufficient {level: insufficient|degraded}`(기본 규칙 `default-ha-capacity-insufficient`, 300초 지속): 대상은 죽는 쪽 노드, 문구에 무엇이 왜
   못 켜지는지("If svc02 fails, 3 HA VMs cannot start (db1: …)"). 비우기·재시작 중 잠깐 모자란 것으로는 울리지 않는다.
 - `capacity_runway {days: 30, resources}`(기본 규칙 `default-capacity-runway`): 80 % 구간 이른 끝이 `days`일 안이거나 이미 가득. 낮은 신뢰·자료 모자람·
-  기준 없음은 울리지 않는다. 대상 클러스터·노드·풀 — 웹 경보의 대상 링크는 용량 계획 화면이다. 예측에서 빠진 노드·풀의 경보, 그리고 노드가 빠진
+  기준 없음은 울리지 않는다. 추세가 흔들리면(R² < 0.3) 지금 사용이 주의 선(80 %)을 넘었을 때만 울린다 — 시험·백업으로 오르내린 풀이
+  18 %인데 "20일 뒤 가득"으로 울리지 않게. 대상 클러스터·노드·풀 — 웹 경보의 대상 링크는 용량 계획 화면이다. 예측에서 빠진 노드·풀의 경보, 그리고 노드가 빠진
   예측(클러스터 추세가 낮은 신뢰가 됨)의 클러스터 경보는 그대로 둔다(노드가 잠깐 답하지 않을 때마다 풀었다 다시 울리지 않게).
 
 ## 전원(DPM)
