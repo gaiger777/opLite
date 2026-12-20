@@ -208,9 +208,59 @@ it("shows the source from status.node while migrating", async () => {
   expect(screen.queryByText(/→/)).not.toBeInTheDocument();
 });
 
-it("does not offer migration to a stopped VM or a viewer", async () => {
+it("cold-migrates a stopped VM: only the node changes", async () => {
   const stopped = served(vm("web", "stopped"));
   mockLists({ vm: [stopped], node: NODES });
+  const bodies: unknown[] = [];
+  server.use(
+    http.post(apiUrl(`/vms/${stopped.id}/move`), async ({ request }) => {
+      bodies.push(await request.json());
+      return HttpResponse.json(task("t1", "vm-move-cold", stopped.id), { status: 202 });
+    }),
+  );
+  openDetail();
+  await userEvent.click(await screen.findByRole("button", { name: "Migrate" }));
+  const dialog = await screen.findByRole("dialog", { name: "Migrate web" });
+  // 꺼진 VM은 라이브로 옮기지 못하고 콜드가 골라져 있다
+  expect(within(dialog).getByRole("radio", { name: /^Live/ })).toBeDisabled();
+  expect(within(dialog).getByRole("radio", { name: /^Cold/ })).toBeChecked();
+  expect(
+    within(dialog).getByText("Only the node changes. The VM stays powered off."),
+  ).toBeInTheDocument();
+  await userEvent.selectOptions(within(dialog).getByLabelText("Target node"), "n7");
+  await userEvent.click(within(dialog).getByRole("button", { name: "Cold migrate" }));
+  expect(await screen.findByText("Cold-migrate web to node-g")).toBeInTheDocument();
+  expect(bodies).toEqual([{ node: "n7", cold: true }]);
+});
+
+it("cold-migrates a running VM when chosen", async () => {
+  mockLists({ vm: [web], node: NODES });
+  const bodies: unknown[] = [];
+  server.use(
+    http.post(apiUrl(`/vms/${web.id}/move`), async ({ request }) => {
+      bodies.push(await request.json());
+      return HttpResponse.json(task("t1", "vm-move-cold", web.id), { status: 202 });
+    }),
+  );
+  renderPage(<VmMigrateDialog vm={web} onClose={() => {}} />, { as: OPERATOR });
+  const dialog = await screen.findByRole("dialog", { name: "Migrate web" });
+  expect(within(dialog).getByRole("radio", { name: /^Live/ })).toBeChecked();
+  await userEvent.click(within(dialog).getByRole("radio", { name: /^Cold/ }));
+  expect(
+    within(dialog).getByText(
+      "The VM is stopped, moved, and started again on the target node. The guest is down meanwhile.",
+    ),
+  ).toBeInTheDocument();
+  const submit = within(dialog).getByRole("button", { name: "Cold migrate" });
+  await waitFor(() => expect(submit).toBeEnabled());
+  await userEvent.click(submit);
+  await waitFor(() => expect(bodies).toEqual([{ node: "n2", cold: true }]));
+});
+
+it("does not offer migration to a template or a viewer", async () => {
+  const template = served(vm("web", "stopped"));
+  template.spec = { ...template.spec, template: true };
+  mockLists({ vm: [template], node: NODES });
   const { unmount } = openDetail();
   const button = await screen.findByRole("button", { name: "Migrate" });
   expect(button).toHaveAttribute("aria-disabled", "true");
@@ -259,6 +309,26 @@ const local = served(
   }),
 );
 const POOLS = [pool("local"), pool("fast"), pool("nas", { shared: true })];
+
+it("does not cold-migrate a VM with disks on node-local pools", async () => {
+  mockLists({
+    vm: [local],
+    node: NODES,
+    volume: [volume("web-root", "local")],
+    "storage-pool": POOLS,
+  });
+  renderPage(<VmMigrateDialog vm={local} onClose={() => {}} />, { as: OPERATOR });
+  const dialog = await screen.findByRole("dialog", { name: "Migrate web" });
+  await userEvent.click(within(dialog).getByRole("radio", { name: /^Cold/ }));
+  expect(
+    await within(dialog).findByText(
+      "Disks on node-local pools cannot be cold-migrated (web-root). Move the disks to a shared pool, or start the VM and migrate it live.",
+    ),
+  ).toBeInTheDocument();
+  expect(within(dialog).getByRole("button", { name: "Cold migrate" })).toBeDisabled();
+  // 풀 고르기·배치 규칙 무시는 라이브에만
+  expect(within(dialog).queryByLabelText("Target pool")).not.toBeInTheDocument();
+});
 
 it("copies disks on node-local pools to the chosen pool", async () => {
   const nodes = [

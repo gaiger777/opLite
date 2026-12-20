@@ -123,7 +123,7 @@
       "modes": {
         "live": "라이브",
         "liveHint": "게스트가 계속 돌고 MAC·IP가 같습니다.",
-        "cold": "꺼서",
+        "cold": "콜드",
         "coldHint": "QEMU 판·CPU가 달라도 됩니다. 옮기는 동안 VM이 꺼져 있습니다."
       },
       "liveNeedsRunning": "실행 중인 VM만 라이브로 옮깁니다.",
@@ -160,8 +160,8 @@
       "ipsChange": "대상 클러스터에서 새 주소를 받는 NIC가 있습니다.",
       "warnings": "경고",
       "blockedTitle": "이 옮기기를 시작할 수 없습니다",
-      "coldHint": "꺼서 옮기기는 QEMU 판·CPU가 같지 않아도 됩니다.",
-      "useCold": "대신 꺼서 옮기기",
+      "coldHint": "콜드 마이그레이션은 QEMU 판·CPU가 같지 않아도 됩니다.",
+      "useCold": "대신 콜드 마이그레이션",
       "codes": {
         "migration_incompatible": "대상 노드의 QEMU 판이 달라 라이브로 옮길 수 없습니다.",
         "cpu_incompatible": "대상 노드가 이 VM의 CPU 모델을 라이브로 받을 수 없습니다.",
@@ -177,7 +177,7 @@
         "same_volume_group": "대상 풀이 같은 볼륨 그룹이지만 복사 없이 넘길 수 없습니다(dlm 잠금이거나 host_id를 모름). 모든 호스트에 host_id가 있는 sanlock 볼륨 그룹을 쓰세요."
       },
       "submitLive": "라이브로 옮기기",
-      "submitCold": "꺼서 옮기기",
+      "submitCold": "콜드 마이그레이션",
       "op": "{{vm}}을(를) {{cluster}}(으)로 옮기기",
       "where": {
         "label": "옮길 곳",

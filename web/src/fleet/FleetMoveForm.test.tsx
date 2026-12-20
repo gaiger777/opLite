@@ -184,8 +184,8 @@ it("suggests a powered-off move when the target refuses a live one and sends it 
   ).toBeInTheDocument();
   expect(within(dialog).getByRole("button", { name: "Move live" })).toBeDisabled();
   expect(alert).toBeInTheDocument();
-  await userEvent.click(within(dialog).getByRole("button", { name: "Move powered off instead" }));
-  expect(within(dialog).getByRole("radio", { name: /^Powered off/ })).toBeChecked();
+  await userEvent.click(within(dialog).getByRole("button", { name: "Cold migrate instead" }));
+  expect(within(dialog).getByRole("radio", { name: /^Cold/ })).toBeChecked();
   expect(
     within(dialog).getByText("The VM is running: it is shut down (ACPI) before the move."),
   ).toBeInTheDocument();
@@ -196,39 +196,44 @@ it("suggests a powered-off move when the target refuses a live one and sends it 
   expect(cold.at(-1)!.url.searchParams.get("dry_run")).toBe("true");
   // 꺼서 옮기기는 옮긴 뒤 켜기(켜진 VM이면 기본 켬)
   expect(cold.at(-1)!.body).toEqual({ remote: "b", start: true });
-  expect(within(dialog).getByRole("button", { name: "Move powered off" })).toBeEnabled();
+  expect(within(dialog).getByRole("button", { name: "Cold migrate" })).toBeEnabled();
 });
 
-it("opens a stopped VM on the other-cluster side with only the powered-off move", async () => {
+it("opens a stopped VM on this cluster with cold migration, and offers only the cold move to another cluster", async () => {
   const off = vm("off", "stopped");
   mockLists({ vm: [off], node: NODES, volume: [], "storage-pool": [] });
   remoteLists();
   renderPage(<VmMigrateDialog vm={off} onClose={() => {}} />);
-  // 노드를 읽으면 다른 클러스터 쪽 옆 서랍으로 바뀐다
-  expect(await screen.findByRole("radio", { name: "Another cluster" })).toBeChecked();
-  const dialog = screen.getByRole("dialog", { name: "Migrate off" });
-  expect(dialog).toHaveAttribute("data-slot", "create-sheet");
+  // 이 클러스터 안에서도 콜드 마이그레이션할 수 있다
+  expect(await screen.findByRole("radio", { name: "This cluster" })).toBeChecked();
+  expect(screen.getByRole("radio", { name: /^Live/ })).toBeDisabled();
+  expect(screen.getByRole("radio", { name: /^Cold/ })).toBeChecked();
+  await userEvent.click(screen.getByRole("radio", { name: "Another cluster" }));
+  const dialog = await screen.findByRole("dialog", { name: "Migrate off" });
+  await waitFor(() => expect(dialog).toHaveAttribute("data-slot", "create-sheet"));
   expect(within(dialog).getByRole("radio", { name: /^Live/ })).toBeDisabled();
-  expect(within(dialog).getByRole("radio", { name: /^Powered off/ })).toBeChecked();
+  expect(within(dialog).getByRole("radio", { name: /^Cold/ })).toBeChecked();
 });
 
-// 계획 106: 기밀 VM은 이 클러스터로 라이브 옮기기가 막혀 다른 클러스터 쪽으로 열리고, 거기서도 꺼서 옮기기만
-it("opens a running confidential VM on the other-cluster side without the live move", async () => {
+// 계획 106: 기밀 VM은 라이브로 옮기지 않는다 — 이 클러스터에서도 다른 클러스터로도 콜드 마이그레이션만
+it("offers a running confidential VM only the cold move, here and to another cluster", async () => {
   const cvm: Vm = { ...web, spec: { ...web.spec, confidential: "sev-snp" } };
   mockLists({ vm: [cvm], node: NODES, volume: VOLUMES, "storage-pool": [] });
   remoteLists();
   renderPage(<VmMigrateDialog vm={cvm} onClose={() => {}} />);
-  expect(await screen.findByRole("radio", { name: "Another cluster" })).toBeChecked();
-  const dialog = screen.getByRole("dialog", { name: "Migrate web" });
-  expect(within(dialog).getByRole("radio", { name: /^Live/ })).toBeDisabled();
-  expect(within(dialog).getByText("A confidential VM cannot move live.")).toBeInTheDocument();
-  expect(within(dialog).getByRole("radio", { name: /^Powered off/ })).toBeChecked();
-  await userEvent.setup().click(screen.getByRole("radio", { name: "This cluster" }));
+  expect(await screen.findByRole("radio", { name: "This cluster" })).toBeChecked();
+  expect(screen.getByRole("radio", { name: /^Live/ })).toBeDisabled();
   expect(
-    await screen.findByText(
-      "A confidential VM cannot be migrated live. Stop it and start it on another node, or move it powered off.",
-    ),
+    screen.getByText("A confidential VM cannot be migrated live. Use cold migration."),
   ).toBeInTheDocument();
+  expect(screen.getByRole("radio", { name: /^Cold/ })).toBeChecked();
+  await userEvent.click(screen.getByRole("radio", { name: "Another cluster" }));
+  const dialog = await screen.findByRole("dialog", { name: "Migrate web" });
+  expect(
+    await within(dialog).findByText("A confidential VM cannot move live."),
+  ).toBeInTheDocument();
+  expect(within(dialog).getByRole("radio", { name: /^Live/ })).toBeDisabled();
+  expect(within(dialog).getByRole("radio", { name: /^Cold/ })).toBeChecked();
 });
 
 it("hides the other cluster without vm.fleet_move or on a cluster that doesn't know moves", async () => {

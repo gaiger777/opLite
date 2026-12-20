@@ -123,7 +123,7 @@
       "modes": {
         "live": "Live",
         "liveHint": "Keeps the guest running; same MAC and IPs.",
-        "cold": "Powered off",
+        "cold": "Cold",
         "coldHint": "Works across QEMU versions and CPUs; the VM is off while it moves."
       },
       "liveNeedsRunning": "Only a running VM moves live.",
@@ -161,7 +161,7 @@
       "warnings": "Warnings",
       "blockedTitle": "This move can't start",
       "coldHint": "A powered-off move doesn't need the same QEMU version or CPU.",
-      "useCold": "Move powered off instead",
+      "useCold": "Cold migrate instead",
       "codes": {
         "migration_incompatible": "The target node runs a different QEMU version, so a live move isn't possible.",
         "cpu_incompatible": "The target node can't run this VM's CPU model live.",
@@ -177,7 +177,7 @@
         "same_volume_group": "The target pool is the same volume group, but its disks can't be handed over without copying (dlm lock or unknown host_id). Use a sanlock volume group with a host_id on every host."
       },
       "submitLive": "Move live",
-      "submitCold": "Move powered off",
+      "submitCold": "Cold migrate",
       "op": "Move {{vm}} to {{cluster}}",
       "where": {
         "label": "Move to",

@@ -281,5 +281,5 @@
 | 노드 그룹 | Node group | 이름 있는 노드 집합(`NodeGroup`) — 손 목록 ∪ 레이블 ∪ GPU 자동. 배치 규칙·HA 그룹·GPU 풀·VM 배치가 가리킴 |
 | 아끼기 | Reserve | 그룹 노드를 GPU VM(또는 레이블 VM) 몫으로 남김 — 느슨하게(soft, 벌점)·엄격하게(hard, 못 들어감) |
 | 이동 정책 | Move policy | 노드를 비울 때 GPU VM에 할 일(`gpu_policy`): 비우기를 멈춤(`block`, 기본)·다른 GPU 노드에서 다시 켬(`restart`)·VM을 끔(`stop`) |
-| 꺼서 옮기기 | Cold move | VM을 끄고 다른 노드로 옮겨 켬(`vm move --cold`, Task `vm-move-cold`) — GPU VM의 옮기는 길 |
+| 콜드 마이그레이션 | Cold move | VM을 끄고 다른 노드로 옮겨 다시 켬, 꺼진 VM은 노드만 바꿈(웹 옮기기 대화상자의 "콜드", `vm move --cold`, Task `vm-move-cold`) — GPU·기밀 VM의 옮기는 길. 공유 풀 디스크만 |
 | 게스트 지표 | Guest metrics | 패스스루 GPU의 사용률을 게스트 에이전트(`nvidia-smi`)로 읽음(`gpu_guest_metrics`, 기본 꺼짐) |

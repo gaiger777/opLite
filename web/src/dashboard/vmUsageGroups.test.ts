@@ -1,5 +1,5 @@
 import type { Node, Vm } from "@/api/types";
-import { groupByNode, hostsOf } from "@/dashboard/VmUsageWidget";
+import { groupByNode, hostsOf, withUnplaced } from "@/dashboard/VmUsageWidget";
 import { NODE, vm } from "@/test/fixtures";
 import { CAP_B } from "@/test/physical";
 
@@ -163,4 +163,20 @@ it("groups VMs under every node — nodes without VMs too — with counts from t
   expect(n1!.host?.alloc).toEqual({ vcpus: 2, memMib: 768, vcpusOn: 1, memOnMib: 512 });
   expect(n3!.host?.online).toBe(false);
   expect([gone!.host, none!.host]).toEqual([undefined, undefined]);
+});
+
+// "노드 없음" 묶음이 깜빡이지 않게(사용자 2026-12-20): 늦춘 값이 참일 때만 두고, 그새 없어졌으면 빈 묶음으로 자리를 지킨다
+it("keeps the no-node group steady while VMs come and go", () => {
+  const placed = { id: "n1", name: "node-a", vms: [], running: 1, stopped: 0, failed: 0 };
+  const none = { id: "", name: "", vms: [], running: 1, stopped: 0, failed: 0 };
+  // 막 나타난 묶음은 아직 두지 않는다
+  expect(withUnplaced([placed, none], false)).toEqual([placed]);
+  // 자리를 잡은 묶음은 VM이 잠깐 빠져도 빈 묶음으로 남는다
+  expect(withUnplaced([placed, none], true)).toEqual([placed, none]);
+  expect(withUnplaced([placed], true)).toEqual([
+    placed,
+    { id: "", name: "", vms: [], running: 0, stopped: 0, failed: 0 },
+  ]);
+  expect(withUnplaced([placed], false)).toEqual([placed]);
+  expect(withUnplaced([], true)).toEqual([]);
 });

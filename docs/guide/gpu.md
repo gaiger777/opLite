@@ -2,7 +2,7 @@
 
 노드가 자기 GPU(PCI·IOMMU 그룹·드라이버·NVIDIA vGPU 형식·MIG·SR-IOV)를 찾아 알리고, **GPU 풀**이 같은 종류 GPU를 한 방식(passthrough·vGPU·MIG)으로
 모으며, VM은 풀 이름과 프로필로 GPU를 청한다. 시분할 vGPU는 NVIDIA vGPU와 **AMD MxGPU·Intel SR-IOV**(GPU를 VF 여럿으로 나눈 몫 — 계획 126)다. 그래서 GPU VM은 그 풀의 장치가 있는 노드면 어디서든 켜지고, 켜기·HA·비우기·DPM·복원 같은 모든 길이
-GPU 자리가 있는 노드로만 간다. GPU VM은 라이브로 옮기지 못하므로 **이동 정책**(`block|restart|stop`)과 **꺼서 옮기기**(`vm move --cold`)를 쓴다.
+GPU 자리가 있는 노드로만 간다. GPU VM은 라이브로 옮기지 못하므로 **이동 정책**(`block|restart|stop`)과 **콜드 마이그레이션**(`vm move --cold`)을 쓴다.
 **노드 그룹**은 노드를 이름으로 묶어(손 목록·레이블·GPU 자동) 배치 규칙·HA 그룹·GPU 풀·VM 배치에 쓰고, GPU 노드를 GPU VM 몫으로 아낀다(계획 94).
 NPU(Rebellions·FuriosaAI·Intel Gaudi·Huawei Ascend·Tenstorrent 같은 AI 가속기)도 같은 풀로 통째로(passthrough) 준다 — 모델마다 무엇이 되는지는
 [모델별 호환](#모델별-호환)(계획 95).
@@ -15,7 +15,7 @@ NPU(Rebellions·FuriosaAI·Intel Gaudi·Huawei Ascend·Tenstorrent 같은 AI 가
 - [GPU 풀](#gpu-풀)
 - [VM에 GPU 주기](#vm에-gpu-주기)
 - [노드 그룹과 GPU 노드 아끼기](#노드-그룹과-gpu-노드-아끼기)
-- [옮기기: 이동 정책과 꺼서 옮기기](#옮기기-이동-정책과-꺼서-옮기기)
+- [옮기기: 이동 정책과 콜드 마이그레이션](#옮기기-이동-정책과-콜드-마이그레이션)
 - [복원·DR·fleet](#복원drfleet)
 - [모니터링](#모니터링)
 - [할당량·계량](#할당량계량)
@@ -281,7 +281,7 @@ soft 벌점은 배치 규칙의 soft 벌점과 같이 더해지고, [최적 배�
 **웹** 인프라 › 노드·클러스터 › **노드 그룹**(`/node-groups`): 표(멤버·조건 칩·아끼기·멤버 노드에서 도는 VM 수·멤버 노드의 GPU 합), 만들기·고치기 서랍, 지우기
 409는 무엇이 쓰는지 보인다.
 
-## 옮기기: 이동 정책과 꺼서 옮기기
+## 옮기기: 이동 정책과 콜드 마이그레이션
 
 GPU VM은 라이브로 옮기지 않는다. 그래서 "라이브로 옮겨 비우는" 길에는 VM마다 **이동 정책**(`gpu_policy`)을 쓴다. VM에 없으면 클러스터 기본
 (설정 `gpu_policy` — `orbivisorctl gpu policy restart`, admin, 모든 노드가 `gpu-default-policy`를 알아야 함, 아니면 **409** `cluster_upgrading`),
@@ -291,7 +291,7 @@ VM 만들기 GPU 칸의 "클러스터 기본"은 VM에 정책을 적지 않는�
 | 정책 | 비우기·유지보수 | HA 되돌아가기(failback) |
 |---|---|---|
 | `block`(기본) | 남기고 비우기 Task가 끝에 "N GPU VM(s) block the drain: train (gpu_policy block: …)"로 실패 | 하지 않음 |
-| `restart` | 켤 조건으로 대상을 골라 꺼서 옮기기(다운타임) | 꺼서 옮겨 돌아감 |
+| `restart` | 켤 조건으로 대상을 골라 콜드 마이그레이션(다운타임) | 콜드 마이그레이션으로 옮겨 돌아감 |
 | `stop` | 끄고 둔다 | 하지 않음 |
 
 ```bash
@@ -301,7 +301,7 @@ orbivisorctl gpu policy restart             # 정책 없는 GPU VM 모두
 orbivisorctl vm move train svc04 --cold     # 끔(15분) → 대상 다시 확인 → 노드 바꾸고 켬 → 5분 안에 못 켜면 원래 노드에서 다시 켬
 ```
 
-- **꺼서 옮기기**(`POST /vms/{key}/move {node, cold: true}`, 권한 `vm.migrate`, Task `vm-move-cold`): 꺼진 VM은 노드만 바꾼다. 대상에 GPU 자리가 없으면 **409**
+- **콜드 마이그레이션**(`POST /vms/{key}/move {node, cold: true}`, 권한 `vm.migrate`, Task `vm-move-cold`): 꺼진 VM은 노드만 바꾼다. 대상에 GPU 자리가 없으면 **409**
   `insufficient_gpu`, hard 규칙이면 `placement_rule`. **공유 풀 디스크만** 옮긴다 — 노드 로컬 디스크 VM은 **409** `migration_unsupported`(먼저 공유 풀로 옮긴다).
   GPU가 없는 VM에도 쓸 수 있다.
 - **비우기 대화상자**(웹 "노드 비우기…")에는 그 노드에 GPU VM이 있을 때 VM·청구·지금 정책과 "모두의 정책을 이것으로" + 적용이 붙는다. 비우기 미리 보기는 GPU VM을
@@ -335,7 +335,7 @@ orbivisorctl vm fleet-move train --remote dc2 --gpu-pool a100=b-a100            
 - **복원**(`RestoreRequest.gpu_pools`·`no_gpu`): 맵 뒤 풀이 이 클러스터에 없으면 **400** `gpu_pool_missing`, 백업에 없는 풀을 맵에 적으면 400.
 - **DR 계획**(`RecoveryPlanSpec.gpu_pools`): 장애 조치 준비(보고서·실행)에 풀이 없으면 `gpu-pool` 항목으로 보이고, 실행의 복원 요청에는 그 VM이 쓰는 풀의 맵만
   싣는다. CLI 옵션은 없다(DR 계획 API의 `gpu_pools`로 둔다). 계획 확인(`check`)은 GPU를 보지 않는다.
-- **fleet**: 라이브(`vm fleet-migrate`)는 GPU VM이면 **409** `gpu_live_migration_unsupported`. 꺼서 옮기기(`vm fleet-move`)는 풀 맵을 받고, 받는 클러스터가 `gpu`를
+- **fleet**: 라이브(`vm fleet-migrate`)는 GPU VM이면 **409** `gpu_live_migration_unsupported`. 콜드 마이그레이션(`vm fleet-move`)은 풀 맵을 받고, 받는 클러스터가 `gpu`를
   모르면 **409** `remote_upgrading`.
 
 ## 모니터링
@@ -514,7 +514,7 @@ VM의 GPU 64비트 BAR 합이 16 GiB를 넘으면 창 = `2^n ≥ 합 × 2`를 �
 계획 126([설계](../superpowers/specs/2026-12-18-plan126-amd-intel-vgpu-design.md)). AMD MxGPU와 Intel SR-IOV GPU는 GPU 하나를 **SR-IOV VF N개**로 나누고
 VF 하나를 VM 하나에 통째로 준다 — 하드웨어(GPU 펌웨어·GuC)가 VF 사이 시간을 나누고(MI300X·MI350 분할 모드는 공간 분할) 장치 메모리를 VF마다 떼어 준다.
 그래서 형식 하나는 "이 GPU를 VF 몇 개로"이고, 나머지는 NVIDIA vGPU와 같다: VM은 `--gpu flex:FLEX170-4`로 청하고, GPU 하나에 형식 하나(첫 vGPU가 정함),
-같은 형식이 있는 GPU를 먼저 채우며, 배치·켜기 검사·할당량(vGPU 하나 = 1)·계량(`gpu_hours_flex_FLEX170-4`)·HA·꺼서 옮기기·시뮬레이션·VM 만들기 GPU 칸이 같은
+같은 형식이 있는 GPU를 먼저 채우며, 배치·켜기 검사·할당량(vGPU 하나 = 1)·계량(`gpu_hours_flex_FLEX170-4`)·HA·콜드 마이그레이션·시뮬레이션·VM 만들기 GPU 칸이 같은
 길로 돈다. Intel GVT-g(내장 GPU mdev)도 같은 vgpu 풀로 받지만 **옛 길**이다.
 
 | | AMD MxGPU | Intel SR-IOV(xe) | Intel SR-IOV(i915 backports) | Intel GVT-g(옛 길) |
@@ -559,7 +559,7 @@ grubby --update-kernel=ALL --args="i915.enable_gvt=1" && echo kvmgt > /etc/modul
 - **진짜 GPU·NPU 하드웨어로 확인하지 않았다**([모델별 호환](#모델별-호환)의 "실기 필요"). sysfs·NVML 모양은 NVIDIA·AMD 문서와 가짜 sysfs 트리 일곱(A100 MIG·L40S 벤더 VFIO·T4 mdev·MI210 VF·Flex VF·공유 그룹·IOMMU
   꺼짐)과 계획 95의 모델별 트리 다섯(HGX H100·HGX B300·H200 NVL·NPU 노드·NPU hwmon)으로만 시험했다. vfio 길은 흉내 IOMMU 위 QEMU `edu` 장치로 시험한다(`vfio-it`). 실기에서 모양이 다르면 고쳐야 한다 — 문제가 보이면 `node gpu check`와
   `GET /nodes/{key}`의 `status.gpus`를 함께 알려 달라.
-- **GPU VM 라이브 마이그레이션이 없다**(vGPU 라이브 마이그레이션도 막음). 비우기·DPM은 정책, 손으로는 `vm move --cold`. 꺼서 옮기기는 공유 풀 디스크만 — 노드 로컬
+- **GPU VM 라이브 마이그레이션이 없다**(vGPU 라이브 마이그레이션도 막음). 비우기·DPM은 정책, 손으로는 `vm move --cold`. 콜드 마이그레이션은 공유 풀 디스크만 — 노드 로컬
   디스크 GPU VM은 먼저 디스크를 공유 풀로 옮긴다.
 - **MIG는 정적 배치만**(청구마다 인스턴스를 만들고 지우는 동적 MIG 없음). MIG 풀 청구가 맨 MIG 프로필(`3g.40gb`)이면 그 프로필 위의
   MIG 바탕 vGPU 형식(풀 `vgpu_types` 안, 이름 순 첫째)을 노드가 고른다 — 노드가 그런 형식을 알리지 않으면 그 GPU에는 자리가 없다. MIG-backed vGPU를 어느 GPU 인스턴스에 둘지는 드라이버에 맡긴다. NVML이 없으면 MIG를

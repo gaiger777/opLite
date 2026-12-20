@@ -863,7 +863,7 @@ orbivisorctl node maintenance node1 on   # VM은 옮기지 않고 배치만 막�
   넣은 대기만 깨움). 업그레이드 Task가 도는 동안 DPM은 끄기를 멈춘다. 관리자가 유지보수로 둔 노드(`node drain`·`maintenance on`)는 DPM이 끄지 않는다. 자세한 것은
   [에너지와 전원 관리](energy.md#손으로-대기깨우기).
 - **GPU VM(계획 94).** 라이브로 옮기지 못하므로 VM의 이동 정책대로 한다 — `block`(기본)이면 남기고 "N GPU VM(s) block the drain: …"로 실패, `restart`면
-  꺼서 옮겨(`vm-move-cold`) 다른 GPU 노드에서 켬, `stop`이면 끔. 비우기 대화상자에서 그 노드 GPU VM의 정책을 한 번에 바꾼다([GPU](gpu.md#옮기기-이동-정책과-꺼서-옮기기)).
+  콜드 마이그레이션으로 옮겨(`vm-move-cold`) 다른 GPU 노드에서 켬, `stop`이면 끔. 비우기 대화상자에서 그 노드 GPU VM의 정책을 한 번에 바꾼다([GPU](gpu.md#옮기기-이동-정책과-콜드-마이그레이션)).
 - **함께 옮기기(계획 118).** 비우기는 노드당 보내기 수(설정 `migration.send`, 기본 2)만큼 함께 옮긴다. 차례는 HA 우선순위가
   높은 VM, 그다음 메모리가 작은 VM이다. 친화 묶음·GPU·기밀 VM은 혼자 옮긴다. 각 이동은 [이동 입장 제어](vms.md#이동-입장-제어)를
   거친다 — 몫이 모자라면 줄을 서고, 줄 선 이동이 받을 노드의 자리를 미리 잡아 두 VM이 한 노드의 같은 자리를 노리지 않는다.
@@ -897,7 +897,7 @@ orbivisorctl cluster upgrade list
 - **고를 것.** 패키지 `apt`(기본 — 노드 업그레이드 Task와 같은 `apt-get dist-upgrade`) 또는 `skip`(패키지는 이미 다른 방법으로
   깔았다 — RPM·바이너리 복사 노드, 다시 켜기와 확인만). 다시 켜기 `auto`(기본 — 커널 패키지가 있으면 재부팅, 아니면 orbivisord만),
   `daemon`, `reboot`. `--move-back`이면 노드를 올린 뒤 그 노드에서 옮겼던 VM을 되돌린다. VM별 처리(`--vm VM=…`): `live`(라이브 이동 —
-  기본), `cold`(꺼서 옮기기), `stay`(옮기지 않음 — 노드가 다시 켜지는 동안 그대로·재부팅이면 멈춤), `skip`(그 VM이 있는 노드를 올리지
+  기본), `cold`(콜드 마이그레이션), `stay`(옮기지 않음 — 노드가 다시 켜지는 동안 그대로·재부팅이면 멈춤), `skip`(그 VM이 있는 노드를 올리지
   않음).
 - **사전 점검.** 막음: 끝나지 않은 업그레이드(`upgrade_running`), 투표 노드가 셋보다 적음(`quorum_margin` — 다시 켜는 동안 과반이
   없다, `--allow-no-quorum-margin`이면 주의로), 오프라인 노드, 업데이트 확인을 못 하는 노드(`apt`일 때), 도는 마이그레이션·비우기·

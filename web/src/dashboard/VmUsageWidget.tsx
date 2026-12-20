@@ -16,6 +16,7 @@ import type { Node, Vm } from "@/api/types";
 import { usePrincipal } from "@/auth/AuthProvider";
 import { usePermissions } from "@/auth/usePermissions";
 import { useClusterHistory } from "@/charts/metrics";
+import { CALM_ADD_MS } from "@/components/data-table/calm";
 import { Stamp } from "@/components/Stamp";
 import { StatusChip, type StatusTone } from "@/components/StatusChip";
 import { Bar, meterLevel, percentText } from "@/components/UsageMeter";
@@ -61,6 +62,7 @@ import { errorMessage } from "@/i18n/errors";
 import { formatBytes, formatCapacity, formatMib, formatStamp } from "@/lib/format";
 import { useNarrow } from "@/dashboard/useNarrow";
 import { readUserPref, writeUserPref } from "@/lib/prefs";
+import { useDebounced } from "@/lib/useDebounced";
 import type { NodeLimits } from "@/overcommit/model";
 import { type NodeCapacity, useCapacity } from "@/physical/api";
 import {
@@ -680,6 +682,18 @@ export function groupByNode(
   );
 }
 
+/**
+ * "노드 없음" 묶음을 `show`일 때만 둔다(없어졌으면 빈 묶음으로 자리를 지킨다). 막 만든 VM은 노드가 정해지기 전 잠깐 이 묶음에
+ * 들므로, VM을 잇달아 만들면 줄이 나타났다 사라지기를 되풀이해 깜빡인다(실험실 soak — 사용자 2026-12-20: "눈이 아프다").
+ * `show`는 묶음이 있는지를 몇 초 늦춘 값이다.
+ */
+export function withUnplaced(groups: NodeGroup[], show: boolean): NodeGroup[] {
+  const has = groups.some((g) => g.id === "");
+  if (!show) return has ? groups.filter((g) => g.id !== "") : groups;
+  if (has || groups.length === 0) return groups;
+  return [...groups, { id: "", name: "", vms: [], running: 0, stopped: 0, failed: 0 }];
+}
+
 /** 노드의 VM 수 — 실패가 없으면 그 칸은 뺀다(좁은 이름 열에 들게), VM이 없으면 "VM 없음" */
 function countsText(t: TFunction, g: Pick<NodeGroup, "running" | "stopped" | "failed">) {
   if (g.running + g.stopped + g.failed === 0) return t("home.nodeNoVms");
@@ -1054,12 +1068,18 @@ export function VmUsageWidget({ phone, clusterRead }: { phone: boolean; clusterR
   const hosts = hostsOf(nodes.data ?? [], capacity.data?.nodes, allVms ? vmList.data : undefined);
   const [chosenNode, setFocus] = useFocusNode();
   const focus = hosts.some((h) => h.id === chosenNode) ? chosenNode : "";
-  const groups =
+  const grouped =
     nodesView && data
       ? groupByNode(data.vms, vmList.data ?? [], hosts, nodeName).filter(
           (g) => !focus || g.id === focus,
         )
       : [];
+  // "노드 없음" 묶음은 몇 초 그대로일 때만 드나든다(`withUnplaced`)
+  const unplaced = useDebounced(
+    grouped.some((g) => g.id === ""),
+    CALM_ADD_MS,
+  );
+  const groups = focus ? grouped : withUnplaced(grouped, unplaced);
   // 노드마다 보이는 VM 수: 모든 노드면 NODE_TOP_VMS, 한 노드를 고르면 전체 보기만큼
   const perNode = focus ? TOP_VMS : NODE_TOP_VMS;
   // 보이는 줄: 전체 = 상위 8, 노드별 = 노드마다 상위 perNode
