@@ -406,6 +406,34 @@ revision), VM NIC의 `security_groups: ["web"]`, Node `status.firewall`이다.
 맞는 규칙, 기본 정책, 늘 허용되는 것)은 같고 OVN ACL이 집행한다 — 다른 점 셋은 [SDN NIC의 보안 그룹](#sdn-nic의-보안-그룹)에
 있다. 그룹 목록의 "인터페이스" 칸은 그룹을 쓰는 NIC를 "단순 n · SDN n"으로 센다.
 
+## vhost-net과 멀티큐
+
+방화벽·라우터 같은 VNF VM이나 트래픽이 많은 VM의 NIC 성능을 올리는 두 가지다(계획 139-1). 둘 다 virtio NIC에만 걸리고, tap이 없는
+`user` 네트워크와 e1000e는 지금 그대로다.
+
+- **vhost-net은 칸 없이 저절로.** 가속이 KVM인 노드는 VM을 켤 때(또는 NIC를 붙일 때) tap이 있는 virtio NIC의 큐마다
+  `/dev/vhost-net`을 열어 QEMU에 넘긴다 — 패킷을 QEMU가 아니라 커널이 나른다. TCG 노드(랩의 aarch64 노드 포함)는 쓰지 않는다.
+  장치를 열지 못하면 VM은 vhost 없이 켜지고 노드 로그에 경고가 남는다. 노드 목록의 하이퍼바이저 칸에 "vhost-net"이 보이면
+  그 노드가 켤 때 열어 본 것이다(`NodeStatus.vhost_net`). 노드마다 달라도 게스트에는 보이지 않아 마이그레이션에 상관없다.
+- **멀티큐.** `queues`(2~16)를 주면 NIC 하나가 보내기·받기 큐를 그만큼 갖는다 — 큐마다 다른 vCPU가 패킷을 처리한다. 노드는
+  tap을 `multi_queue`로 만들고(SDN NIC의 OVS tap도 같다) virtio 장치를 `mq=on`으로 단다. 게스트 Linux는 vCPU 수까지 저절로
+  켠다(`ethtool -L eth0 combined N`으로 바꿈). 큐 수는 VM의 vCPU 수(`max_vcpus`가 있으면 그것)보다 많을 수 없고, 없거나 1이면
+  큐 하나라 지금과 같다.
+
+```sh
+orbivisorctl vm nic add fw lan --queues 4      # 붙일 때(켜진 VM이면 핫플러그)
+orbivisorctl vm nic set fw 0 --queues 8        # 있는 NIC — 꺼진 VM만
+orbivisorctl vm get fw                         # stderr에 "nic 0 (lan): queues 8"
+```
+
+API는 VM 스펙의 `nics[i].queues`다. 큐가 범위 밖이거나 e1000e·`user` 네트워크이거나 vCPU보다 많으면 **400** `invalid_nic`,
+켜진 VM의 큐 바꾸기는 **409** `vm_running`, 모든 노드가 이 버전이 아니면(노드가 알리는 기능 `nic-multiqueue`) **409**
+`cluster_upgrading`이다. 웹은 NIC 편집의 "큐" 칸(virtio일 때만)이다.
+
+**보안.** 새 권한은 없다 — 큐 수는 VM 스펙을 바꿀 수 있는 사용자만 바꾸고 16과 vCPU 수로 묶인다(VM 하나가 노드에 여는 fd의
+상한). 장치는 orbivisord가 열어 그 VM의 QEMU에만 넘기며(`O_CLOEXEC`), SELinux 정책은 넘긴 vhost fd의 읽기·쓰기만 허용하고
+QEMU가 `/dev/vhost-net`을 스스로 여는 것은 허용하지 않는다.
+
 ## 물리 네트워크: 포트·본딩·LLDP
 
 Orbivisor는 호스트의 NIC·본딩·VLAN을 설정하지 않는다(그대로 Debian `ifupdown`·NetworkManager 몫). 노드는 있는 것을 **읽어서** 알리고,

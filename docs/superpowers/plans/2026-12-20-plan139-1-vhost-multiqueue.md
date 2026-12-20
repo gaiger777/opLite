@@ -30,7 +30,7 @@
    켜진 VM의 큐 바꾸기 409 `vm_running`. OpenAPI·`web/src/api/schema.d.ts` 다시 만들기, data-format 줄.
 7. **CLI(orbivisorctl)** — `vm nic add … --queues N`, `vm nic set VM NIC --queues N`(꺼진 VM만 — 서버가 409), `vm get`의 NIC 줄에
    `queues=N`.
-8. **웹** — NIC 편집에 "큐" 숫자 칸(virtio일 때만, 1~16, 도움말: 게스트 Linux는 vCPU 수까지 저절로 켠다), 노드 상세에 vhost-net.
+8. **웹** — NIC 편집에 "큐" 숫자 칸(virtio일 때만, 1~16, 도움말: 게스트 Linux는 vCPU 수까지 저절로 켠다), 노드 목록 하이퍼바이저 칸에 vhost-net.
    ko·en.
 9. **문서** — `docs/guide/network.md` "vhost-net과 멀티큐" 절(보안 포함).
 
