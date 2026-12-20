@@ -446,6 +446,7 @@ pub(crate) fn prepare_with(
     if spec.nics.iter().any(|n| !n.ips.is_empty() && !sdn_nic(n)) {
         require_feature(&state.cluster, orbivisor_types::node::KERNEL_IPAM)?;
     }
+    check_nic_queues(state, spec)?;
     // NIC 주소는 표준 꼴로 저장한다(IPv4 대응 IPv6 → IPv4, 리뷰 1 I-3).
     spec.nics
         .iter_mut()
@@ -1428,6 +1429,43 @@ pub(crate) fn qos_notes(spec: &VmSpec, before: Option<&VmSpec>) -> Vec<String> {
     out
 }
 
+/// NIC 큐 수(계획 139-1, 검증보다 먼저): 1은 없음으로 둔다(큐 하나 — 저장 모양이 지금과 같아 옛 노드도 푼다). 둘 이상이면
+/// 모든 노드가 `nic-multiqueue`를 알아야 하고(409 `cluster_upgrading` — 옛 노드는 이 칸을 풀지 못한다), `user` 네트워크
+/// NIC는 tap이 없어 400 `invalid_nic`이다. 범위·모델·vCPU 수는 스펙 검증(400 `invalid_nic`)이 본다.
+fn check_nic_queues(state: &AppState, spec: &mut VmSpec) -> Result<(), ApiError> {
+    for nic in &mut spec.nics {
+        if nic.queues == Some(1) {
+            nic.queues = None;
+        }
+    }
+    if spec.nics.iter().all(|n| n.queues.is_none()) {
+        return Ok(());
+    }
+    require_feature(&state.cluster, orbivisor_types::node::NIC_MULTIQUEUE)?;
+    if let Some(i) = spec
+        .nics
+        .iter()
+        .position(|n| n.network == USER_NETWORK && n.queues.is_some())
+    {
+        return Err(ApiError::bad_request(format!(
+            "nics[{i}]: the user network has no tap device; queues need a bridge, VXLAN or SDN network"
+        ))
+        .with_code("invalid_nic"));
+    }
+    Ok(())
+}
+
+/// 켜진 VM에서 같은 MAC NIC의 큐 수가 바뀌는지(계획 139-1 — tap과 장치 모양은 켤 때 정해진다)
+fn nic_queues_changed(current: &VmSpec, spec: &VmSpec) -> bool {
+    spec.nics.iter().any(|n| {
+        current
+            .nics
+            .iter()
+            .find(|c| c.mac.is_some() && c.mac == n.mac)
+            .is_some_and(|c| c.queues.unwrap_or(1) != n.queues.unwrap_or(1))
+    })
+}
+
 /// NIC `qos`(계획 67 §8): 모든 노드가 `sdn-services`를 알아야 하고(409 `cluster_upgrading` — 옛 노드는 이 칸을 풀지
 /// 못한다), `user` 네트워크 NIC에는 tap이 없어 걸 수 없으며(400 `invalid_qos`), DSCP는 SDN NIC만(400 `qos_dscp_needs_sdn`
 /// — 단순 NIC는 tc 속도 제한뿐).
@@ -2153,6 +2191,10 @@ pub(crate) async fn write_spec(
         // 게스트 OS는 화면·CD 장치를 바꾼다(virt) — 도는 QEMU와 마이그레이션 대상이 어긋나지 않게 꺼진 VM에서만.
         if spec.guest_os != current.spec.guest_os && !is_stopped(&current) {
             return Err(vm_running(&current, "change the guest OS of"));
+        }
+        // NIC 큐 수(계획 139-1)는 tap·장치 모양이라 꺼진 VM에서만 바꾼다.
+        if !is_stopped(&current) && nic_queues_changed(&current.spec, &spec) {
+            return Err(vm_running(&current, "change the NIC queues of"));
         }
         // 기밀 VM(계획 106 §2)은 켤 때 메모리 암호화가 정해진다 — 꺼진 VM에서만 켜고 끄고 바꾼다.
         if spec.confidential != current.spec.confidential && !is_stopped(&current) {

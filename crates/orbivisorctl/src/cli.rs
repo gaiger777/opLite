@@ -3791,9 +3791,21 @@ enum VmNicCmd {
         /// 생략하면 서버가 정한다.
         #[arg(long)]
         mac: Option<String>,
+        /// virtio NIC의 큐 수(2~16, VM vCPU 수 이하). 생략하면 큐 하나다.
+        #[arg(long, value_parser = clap::value_parser!(u8).range(1..=16))]
+        queues: Option<u8>,
         /// 실행 중인 VM의 핫플러그 Task를 기다리지 않는다.
         #[arg(long)]
         no_wait: bool,
+    },
+    /// 있는 NIC를 바꾼다. 큐 수는 꺼진 VM에서만 바꾼다.
+    Set {
+        vm: String,
+        /// NIC 번호(0부터, `vm get`의 nics 순서)나 MAC 주소
+        nic: String,
+        /// virtio NIC의 큐 수(1~16, VM vCPU 수 이하). 1이면 큐 하나다.
+        #[arg(long, value_parser = clap::value_parser!(u8).range(1..=16))]
+        queues: u8,
     },
     /// NIC를 뗀다. 실행 중이면 실행 중 붙인 NIC만 끝에서부터 뗄 수 있다.
     Remove {
@@ -3823,21 +3835,52 @@ fn disk_remove_spec(vm: &Value, volume: &str) -> anyhow::Result<Value> {
     Ok(spec_update(vm, "disks", Value::Array(disks)))
 }
 
-/// VM 수정 본문: NIC를 목록 끝에 붙인다. MAC을 주지 않으면 서버가 정한다.
-fn nic_add_spec(vm: &Value, nic: &NicArg, model: NicModel, mac: Option<&str>) -> Value {
+/// VM 수정 본문: NIC를 목록 끝에 붙인다. MAC을 주지 않으면 서버가 정한다. 큐 수(계획 139-1)는 둘 이상일 때만 싣는다.
+fn nic_add_spec(
+    vm: &Value,
+    nic: &NicArg,
+    model: NicModel,
+    mac: Option<&str>,
+    queues: Option<u8>,
+) -> Value {
     let mut body = nic_body(nic);
     body["model"] = json!(value_name(model));
     if let Some(mac) = mac {
         body["mac"] = json!(mac);
+    }
+    if let Some(q) = queues.filter(|&q| q > 1) {
+        body["queues"] = json!(q);
     }
     let mut nics = vm["spec"]["nics"].as_array().cloned().unwrap_or_default();
     nics.push(body);
     spec_update(vm, "nics", Value::Array(nics))
 }
 
+/// VM 수정 본문: 번호(0부터)나 MAC(대소문자 무시)으로 찾은 NIC의 큐 수를 `queues`로 둔다(1이면 칸을 지운다 — 계획 139-1).
+fn nic_queues_spec(vm: &Value, nic: &str, queues: u8) -> anyhow::Result<Value> {
+    let mut nics = vm["spec"]["nics"].as_array().cloned().unwrap_or_default();
+    let index = nic_index(vm, &nics, nic)?;
+    let entry = nics[index]
+        .as_object_mut()
+        .context("NIC entry is not an object")?;
+    if queues > 1 {
+        entry.insert("queues".into(), json!(queues));
+    } else {
+        entry.remove("queues");
+    }
+    Ok(spec_update(vm, "nics", Value::Array(nics)))
+}
+
 /// VM 수정 본문: 번호(0부터)나 MAC(대소문자 무시)으로 찾은 NIC를 뺀다.
 fn nic_remove_spec(vm: &Value, nic: &str) -> anyhow::Result<Value> {
     let mut nics = vm["spec"]["nics"].as_array().cloned().unwrap_or_default();
+    let index = nic_index(vm, &nics, nic)?;
+    nics.remove(index);
+    Ok(spec_update(vm, "nics", Value::Array(nics)))
+}
+
+/// 번호(0부터)나 MAC(대소문자 무시)으로 VM `vm`의 NIC `nics` 가운데 하나를 찾는다.
+fn nic_index(vm: &Value, nics: &[Value], nic: &str) -> anyhow::Result<usize> {
     let name = cell(&vm["name"]);
     let index = match nic.parse::<usize>() {
         Ok(i) if i < nics.len() => i,
@@ -3854,8 +3897,7 @@ fn nic_remove_spec(vm: &Value, nic: &str) -> anyhow::Result<Value> {
             })
             .with_context(|| format!("VM {name} has no NIC with MAC {nic}"))?,
     };
-    nics.remove(index);
-    Ok(spec_update(vm, "nics", Value::Array(nics)))
+    Ok(index)
 }
 
 /// `vm get`의 실행 중 하드웨어 줄: `hardware: vcpus 4/8, memory 4096/16384 MiB, hotplug ports 2/8 used`.
@@ -11314,6 +11356,20 @@ fn nic_qos_line(vm: &Value, index: usize) -> Option<String> {
     Some(format!("qos {}", qos.text()))
 }
 
+/// `vm get`의 NIC 큐 줄(계획 139-1, 큐가 둘 이상인 NIC만): `nic 0 (lan): queues 4`
+fn nic_queue_lines(vm: &Value) -> Vec<String> {
+    vm["spec"]["nics"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+        .filter_map(|(i, n)| {
+            let q = n["queues"].as_u64().filter(|&q| q > 1)?;
+            Some(format!("nic {i} ({}): queues {q}", cell(&n["network"])))
+        })
+        .collect()
+}
+
 /// `vm get`의 NIC QoS 줄(계획 67, QoS가 있는 NIC만): `nic 0 (lan): qos out=100 in=200`
 fn nic_qos_lines(vm: &Value) -> Vec<String> {
     let nics = vm["spec"]["nics"].as_array().cloned().unwrap_or_default();
@@ -11387,6 +11443,7 @@ async fn vm_get(
             .chain(cloud_init_lines(&vm))
             .chain(nic_ip_lines(&vm, now_secs() * 1000))
             .chain(nic_qos_lines(&vm))
+            .chain(nic_queue_lines(&vm))
         {
             writeln!(err, "{line}")?;
         }
@@ -11811,14 +11868,22 @@ async fn vm(
                 nic,
                 model,
                 mac,
+                queues,
                 no_wait,
             } => {
                 let task = put_spec(client, &vm, |current| {
-                    Ok(nic_add_spec(current, &nic, model, mac.as_deref()))
+                    Ok(nic_add_spec(current, &nic, model, mac.as_deref(), queues))
                 })
                 .await?;
                 let done = format!("vm {vm}: NIC on network {} added", nic.network);
                 hotplug_result(client, &vm, task, no_wait, &done, out).await?;
+            }
+            VmNicCmd::Set { vm, nic, queues } => {
+                put_spec(client, &vm, |current| {
+                    nic_queues_spec(current, &nic, queues)
+                })
+                .await?;
+                writeln!(out, "vm {vm}: NIC {nic} queues {queues}")?;
             }
             VmNicCmd::Remove { vm, nic, no_wait } => {
                 let task = put_spec(client, &vm, |current| nic_remove_spec(current, &nic)).await?;
@@ -20843,16 +20908,53 @@ datastore1  db/db.vmx        error: memsize is missing  -          -    -       
         });
         let nic = parse_nic("lan,sg=web+db").unwrap();
         assert_eq!(
-            nic_add_spec(&vm, &nic, NicModel::E1000e, Some("52:54:00:aa:bb:03"))["spec"]["nics"][2],
+            nic_add_spec(&vm, &nic, NicModel::E1000e, Some("52:54:00:aa:bb:03"), None)["spec"]["nics"]
+                [2],
             json!({
                 "network": "lan", "model": "e1000e", "mac": "52:54:00:aa:bb:03",
                 "security_groups": ["web", "db"],
             })
         );
         assert_eq!(
-            nic_add_spec(&vm, &parse_nic("user").unwrap(), NicModel::Virtio, None)["spec"]["nics"]
-                [2],
+            nic_add_spec(
+                &vm,
+                &parse_nic("user").unwrap(),
+                NicModel::Virtio,
+                None,
+                Some(1)
+            )["spec"]["nics"][2],
             json!({ "network": "user", "model": "virtio" })
+        );
+        // 계획 139-1: 큐 수는 둘 이상일 때만 싣고, `vm nic set --queues`는 칸을 두거나(1이면) 지운다.
+        assert_eq!(
+            nic_add_spec(
+                &vm,
+                &parse_nic("lan").unwrap(),
+                NicModel::Virtio,
+                None,
+                Some(4)
+            )["spec"]["nics"][2],
+            json!({ "network": "lan", "model": "virtio", "queues": 4 })
+        );
+        let four = nic_queues_spec(&vm, "52:54:00:AA:BB:01", 4).unwrap();
+        assert_eq!(four["spec"]["nics"][0]["queues"], 4);
+        let one = nic_queues_spec(&four, "0", 1).unwrap();
+        assert!(one["spec"]["nics"][0].get("queues").is_none());
+        assert_eq!(nic_queue_lines(&four), ["nic 0 (lan): queues 4"]);
+        assert!(nic_queue_lines(&vm).is_empty());
+        let cli = Cli::try_parse_from(["oplctl", "vm", "nic", "set", "web", "0", "--queues", "8"])
+            .unwrap();
+        assert!(matches!(
+            cli.cmd,
+            Cmd::Vm {
+                cmd: VmCmd::Nic {
+                    cmd: VmNicCmd::Set { queues: 8, .. }
+                }
+            }
+        ));
+        assert!(
+            Cli::try_parse_from(["oplctl", "vm", "nic", "add", "web", "lan", "--queues", "17"])
+                .is_err()
         );
         let dmz = json!([{ "network": "dmz", "model": "e1000e", "mac": "52:54:00:aa:bb:02" }]);
         assert_eq!(nic_remove_spec(&vm, "0").unwrap()["spec"]["nics"], dmz);
