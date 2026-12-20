@@ -449,3 +449,5 @@
 1 9583d98cd10f6537e65561ef77ecc8653cbe315d794374f1a1cbd1815186c657
 # 원인 찾기 capacity_runway 증상·capacity_forecast 점검(진단 응답만, 저장 자료형 변경 없음 — 같은 번호)
 1 0d22634fa9a9277f8f948b436f8bfced4fe96a8e767f63bd177536d0b552984c
+# 계획 139-3: 라우터 정책 RouterSpec.policies(RouterPolicy·PolicyProtocol·PolicyAction — 빈 목록은 쓰지 않음, 정책이 든 스펙은 기능 router-policies로 막혀 섞인 판에서 쓰이지 않음) — 같은 번호
+1 16dbd7a744eada57e40b99ca665607cbe1bd3054dc5f957920e0eb0d5b27a083

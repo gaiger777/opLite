@@ -35,8 +35,9 @@ use orbivisor_types::node::{
     FOLDER_HOSTS, FOLDER_WORKSPACES, FREE_PAGE_REPORTING, GPU, GPU_DEFAULT_POLICY, GUEST_TOOLS,
     HA_FLAP, HA_LIVE_ENABLE, HARDENED_VM, HARDWARE_HEALTH, HOST_TRUST, IMAGE_LIBRARY, KERNEL_IPAM,
     LICENSE_KEYS, LIVE_NIC_IP, LOCKDOWN, LOGIN_POLICY, METRICS_STREAM, NETWORK_ZONES, NODE_LOGS,
-    OVN_CA, PDU_POWER, POOL_IMPORT_FILES, POWER_METRICS, RECOVERY_CHECK, RULE_BUILDER, SDN_BUILTIN,
-    SHARED_DISKS, SPACES_ONLY, USAGE_ENERGY, VM_BATCH, VM_SERIAL_LOG, VOLUME_WIPE,
+    OVN_CA, PDU_POWER, POOL_IMPORT_FILES, POWER_METRICS, RECOVERY_CHECK, ROUTER_POLICIES,
+    RULE_BUILDER, SDN_BUILTIN, SHARED_DISKS, SPACES_ONLY, USAGE_ENERGY, VM_BATCH, VM_SERIAL_LOG,
+    VOLUME_WIPE,
 };
 use serde_json::Value;
 
@@ -121,6 +122,8 @@ const MIXED_CHECKED: &[&str] = &[
     CEPH_CRUSH_TOPOLOGY,
     // 계획 131-3: 클라이언트 키 바꾸기·옛 키 지우기가 섞인 판에서 409
     CEPH_KEY_ROTATION,
+    // 계획 139-3: 정책이 든 라우터 만들기가 섞인 판에서 409
+    ROUTER_POLICIES,
     // 계획 138-1: 새 노드에서 옛 노드의 로그를 읽으면 409 `node_too_old`
     NODE_LOGS,
     // 계획 138-2: 옛 노드에 놓인 VM의 로그 읽기가 409 `node_too_old`
@@ -724,6 +727,7 @@ async fn rolling_upgrade_from_the_previous_build() {
     let ceph_pool_change_is_new = new.contains(&CEPH_POOL_CHANGE);
     let ceph_crush_is_new = new.contains(&CEPH_CRUSH_TOPOLOGY);
     let ceph_key_is_new = new.contains(&CEPH_KEY_ROTATION);
+    let router_policies_is_new = new.contains(&ROUTER_POLICIES);
     let node_logs_is_new = new.contains(&NODE_LOGS);
     let vm_log_is_new = new.contains(&VM_SERIAL_LOG);
     let kept = snapshot(&nodes[0]).await;
@@ -1394,6 +1398,20 @@ async fn rolling_upgrade_from_the_previous_build() {
                 assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");
                 assert_eq!(body["code"], "cluster_upgrading", "{step}: {body}");
             }
+        }
+        if i + 1 < nodes.len() && router_policies_is_new {
+            // 섞인 판: 옛 노드는 라우터 스펙의 `policies`를 풀지 못하므로 새 노드가 정책 있는 라우터를 409
+            // `cluster_upgrading`으로 거절한다(계획 139-3, SDN이 없어도 판 확인이 먼저다).
+            let (status, body) = post_api(
+                &nodes[i],
+                &token,
+                "/routers",
+                serde_json::json!({ "name": "policy-probe", "spec": { "policies": [
+                    { "priority": 100, "protocol": "tcp", "action": { "type": "drop" } }] } }),
+            )
+            .await;
+            assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");
+            assert_eq!(body["code"], "cluster_upgrading", "{step}: {body}");
         }
         if i + 1 < nodes.len() && ceph_crush_is_new {
             // 섞인 판: 옛 노드는 CRUSH 맞추기 Task와 랙 장애 영역을 풀지 못하므로 409 `cluster_upgrading`(계획 131-2)
