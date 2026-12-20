@@ -694,6 +694,17 @@ export function withUnplaced(groups: NodeGroup[], show: boolean): NodeGroup[] {
   return [...groups, { id: "", name: "", vms: [], running: 0, stopped: 0, failed: 0 }];
 }
 
+/**
+ * 이름 열의 폭: 클러스터의 VM 이름 길이에 맞춘다(보이는 VM이 바뀌어도 그대로 — 표가 움직이지 않게). 18~24글자. 늘기만 한다 —
+ * 긴 이름의 VM을 잇달아 만들고 지우면 폭이 오가며 표가 좌우로 흔들렸다(실험실 soak — 사용자 2026-12-20: "어지럽다").
+ */
+export function useNameCol(names: string[]): string {
+  const longest = Math.max(0, ...names.map((name) => name.length));
+  const [widest, setWidest] = useState(longest);
+  if (longest > widest) setWidest(longest);
+  return `${Math.min(24, Math.max(18, Math.max(widest, longest) + 3))}ch`;
+}
+
 /** 노드의 VM 수 — 실패가 없으면 그 칸은 뺀다(좁은 이름 열에 들게), VM이 없으면 "VM 없음" */
 function countsText(t: TFunction, g: Pick<NodeGroup, "running" | "stopped" | "failed">) {
   if (g.running + g.stopped + g.failed === 0) return t("home.nodeNoVms");
@@ -1086,9 +1097,7 @@ export function VmUsageWidget({ phone, clusterRead }: { phone: boolean; clusterR
   const shown = nodesView ? groups.flatMap((g) => g.vms.slice(0, perNode)) : (data?.vms ?? []);
   const guest = useGuestInfos(shown.flatMap((vm) => byId.get(vm.vm) ?? []));
   const peaks = peaksOf(shown);
-  // 이름 열의 폭: 클러스터의 VM 이름 길이에 맞춘다(보이는 VM이 바뀌어도 그대로 — 표가 움직이지 않게). 12~24글자
-  const longest = Math.max(0, ...(vmList.data ?? []).map((vm) => vm.name.length));
-  const nameCol = `${Math.min(24, Math.max(18, longest + 3))}ch`;
+  const nameCol = useNameCol((vmList.data ?? []).map((vm) => vm.name));
 
   const sortPicker = (
     <ToggleGroup
