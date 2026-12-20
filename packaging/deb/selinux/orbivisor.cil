@@ -12,6 +12,9 @@
 (allow orbivisor_qemu_domain unconfined_service_t (fd (use)))
 ; opld가 열어 넘긴 vhost-net fd(계획 139-1 — vhostfd=·getfd). 쓰기만 열고 장치를 여는 open은 주지 않는다.
 (allow orbivisor_qemu_domain vhost_device_t (chr_file (getattr read write ioctl)))
+; 게스트가 NIC 큐를 켜고 끌 때 opld가 만든 다중 큐 tap(계획 139-1)의 큐를 다시 붙인다(TUNSETQUEUE IFF_ATTACH_QUEUE).
+; 없으면 EACCES로 QEMU가 virtio_net_set_queue_pairs 단언에서 죽는다(실험실 svc01, svirt_tcg_t).
+(allow orbivisor_qemu_domain unconfined_service_t (tun_socket (attach_queue)))
 ; opld가 띄운 swtpm(tpm.sock)과 클러스터 사이 통로(계획 90-7)의 소켓에 붙는다.
 (allow orbivisor_qemu_domain unconfined_service_t (unix_stream_socket (connectto)))
 ; 켠 뒤 권한 없는 사용자로 내린다(-run-with user=uid:gid, 계획 98-5).
