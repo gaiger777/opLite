@@ -42,6 +42,7 @@ const ALLOWED: Record<string, number> = {
   "/src/sdn/NetworkSheet.tsx": 2, // 네트워크 서랍: 서브넷·IP
   "/src/lb/LoadBalancersPage.tsx": 1, // 부하 분산 서랍: 리스너 뒤 대상
   "/src/routing/RoutersPage.tsx": 3, // 라우터 서랍: 인터페이스·경로·게이트웨이
+  "/src/routing/PoliciesSection.tsx": 1, // 라우터 서랍: 정책(계획 139-3)
   "/src/vmware/VmDrawer.tsx": 1, // VMware 이전 VM 서랍: 디스크
   "/src/history/ChangeTable.tsx": 1, // 변경 기록 서랍: 전·후 표
   "/src/fileRestore/FileBrowser.tsx": 1, // 백업 파일 찾아보기
