@@ -57,6 +57,76 @@ pub(crate) enum RouterCmd {
         #[command(subcommand)]
         cmd: ExternalCmd,
     },
+    /// 정책(들어온 네트워크·주소·프로토콜로 고른 트래픽을 다른 다음 홉으로 돌리기·버리기·보내기)
+    Policy {
+        #[command(subcommand)]
+        cmd: PolicyCmd,
+    },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum PolicyCmd {
+    /// 정책을 더한다(조건 하나 이상과 동작 하나).
+    Add(PolicyAddArgs),
+    /// 우선순위로 정책을 뺀다.
+    Remove { router: String, priority: u16 },
+}
+
+#[derive(Args)]
+#[command(group(clap::ArgGroup::new("action").required(true).args(["reroute", "drop", "allow"])))]
+pub(crate) struct PolicyAddArgs {
+    router: String,
+    /// 1-32767, 클수록 먼저
+    #[arg(long)]
+    priority: u16,
+    /// 이 인터페이스 네트워크에서 들어온 트래픽만
+    #[arg(long = "from", value_name = "NET")]
+    from_network: Option<String>,
+    #[arg(long, value_name = "CIDR")]
+    source: Option<String>,
+    #[arg(long, value_name = "CIDR")]
+    destination: Option<String>,
+    #[arg(long, value_parser = ["tcp", "udp", "icmp"])]
+    protocol: Option<String>,
+    /// 목적지 포트 `A` 또는 `A-B`(tcp·udp)
+    #[arg(long, value_name = "A[-B]")]
+    ports: Option<String>,
+    /// 이 다음 홉(붙은 서브넷 안의 주소)으로 돌린다.
+    #[arg(long, value_name = "IP")]
+    reroute: Option<String>,
+    /// 버린다.
+    #[arg(long)]
+    drop: bool,
+    /// 보통 경로로 보낸다.
+    #[arg(long)]
+    allow: bool,
+    #[arg(long)]
+    description: Option<String>,
+}
+
+impl PolicyAddArgs {
+    /// `RouterPolicy` 꼴(검증은 서버가 한다)
+    fn policy(&self) -> Value {
+        let action = match &self.reroute {
+            Some(hop) => json!({ "type": "reroute", "nexthop": hop }),
+            None if self.drop => json!({ "type": "drop" }),
+            None => json!({ "type": "allow" }),
+        };
+        let mut p = json!({ "priority": self.priority, "action": action });
+        for (key, v) in [
+            ("from_network", &self.from_network),
+            ("source", &self.source),
+            ("destination", &self.destination),
+            ("protocol", &self.protocol),
+            ("ports", &self.ports),
+            ("description", &self.description),
+        ] {
+            if let Some(v) = v {
+                p[key] = json!(v);
+            }
+        }
+        p
+    }
 }
 
 #[derive(Subcommand)]
@@ -193,7 +263,38 @@ fn warn(err: &mut (dyn Write + Send), headers: &reqwest::header::HeaderMap) -> a
 
 const ROUTER_HEADERS: &[&str] = &["NAME", "EXTERNAL", "SNAT", "INTERFACES", "GATEWAY"];
 const GATEWAY_HEADERS: &[&str] = &["NODE", "PRIORITY", "NODE-PRIORITY", "ACTIVE"];
+const POLICY_HEADERS: &[&str] = &[
+    "PRIORITY",
+    "FROM",
+    "SOURCE",
+    "DESTINATION",
+    "PROTOCOL",
+    "ACTION",
+];
 const FIP_HEADERS: &[&str] = &["NAME", "ADDRESS", "NETWORK", "VM", "STATE"];
+
+/// `router get`의 정책 한 줄
+fn policy_row(p: &Value) -> Vec<String> {
+    let or_any = |v: &Value| if v.is_null() { "-".into() } else { cell(v) };
+    let protocol = match (p["protocol"].as_str(), p["ports"].as_str()) {
+        (Some(proto), Some(ports)) => format!("{proto}/{ports}"),
+        (Some(proto), None) => proto.to_string(),
+        _ => "-".into(),
+    };
+    let action = match p["action"]["type"].as_str() {
+        Some("reroute") => format!("reroute {}", cell(&p["action"]["nexthop"])),
+        Some(a) => a.to_string(),
+        None => "-".into(),
+    };
+    vec![
+        cell(&p["priority"]),
+        or_any(&p["from_network"]),
+        or_any(&p["source"]),
+        or_any(&p["destination"]),
+        protocol,
+        action,
+    ]
+}
 
 fn router_row(r: &Value) -> Vec<String> {
     let s = &r["spec"];
@@ -423,6 +524,36 @@ pub(crate) async fn router(
             let what = if add { "added to" } else { "removed from" };
             writeln!(out, "route {destination} {what} router {router}")?;
         }
+        RouterCmd::Policy { cmd } => {
+            let (router, priority, add) = match &cmd {
+                PolicyCmd::Add(a) => (a.router.clone(), a.priority, Some(a.policy())),
+                PolicyCmd::Remove { router, priority } => (router.clone(), *priority, None),
+            };
+            let adding = add.is_some();
+            patch_router(
+                client,
+                &router,
+                |spec| {
+                    let mut list = arr(&spec["policies"]);
+                    let pos = list.iter().position(|p| p["priority"] == priority);
+                    match (add, pos) {
+                        (Some(_), Some(_)) => {
+                            bail!("{router} already has a policy with priority {priority}")
+                        }
+                        (Some(p), None) => list.push(p),
+                        (None, None) => bail!("{router} has no policy with priority {priority}"),
+                        (None, Some(i)) => {
+                            list.remove(i);
+                        }
+                    }
+                    Ok(json!({ "policies": list }))
+                },
+                err,
+            )
+            .await?;
+            let what = if adding { "added to" } else { "removed from" };
+            writeln!(out, "policy {priority} {what} router {router}")?;
+        }
         RouterCmd::External { cmd } => {
             let (router, external) = match cmd {
                 ExternalCmd::Set { router, external } => (router, external),
@@ -488,6 +619,12 @@ fn print_router(
             cell(&route["destination"]),
             cell(&route["nexthop"])
         )?;
+    }
+    let policies: Vec<Vec<String>> = arr(&s["policies"]).iter().map(policy_row).collect();
+    if !policies.is_empty() {
+        writeln!(out)?;
+        table(out, POLICY_HEADERS, &policies)?;
+        writeln!(out)?;
     }
     if let Some(e) = r["gateway_error"].as_str() {
         writeln!(err, "warning: {e}; the external gateway is off")?;
@@ -914,6 +1051,67 @@ mod tests {
     struct T {
         #[command(flatten)]
         args: NodeSdnArgs,
+    }
+
+    #[derive(Parser)]
+    struct P {
+        #[command(flatten)]
+        args: PolicyAddArgs,
+    }
+
+    #[test]
+    fn policy_flags_parse() {
+        let parse = |argv: &[&str]| {
+            let mut all = vec!["t", "r1"];
+            all.extend_from_slice(argv);
+            P::try_parse_from(all).map(|p| p.args.policy())
+        };
+        assert_eq!(
+            parse(&[
+                "--priority",
+                "100",
+                "--from",
+                "t1",
+                "--destination",
+                "0.0.0.0/0",
+                "--protocol",
+                "tcp",
+                "--ports",
+                "80-443",
+                "--reroute",
+                "10.30.0.5",
+            ])
+            .unwrap(),
+            json!({ "priority": 100, "from_network": "t1", "destination": "0.0.0.0/0",
+                "protocol": "tcp", "ports": "80-443",
+                "action": { "type": "reroute", "nexthop": "10.30.0.5" } })
+        );
+        assert_eq!(
+            parse(&[
+                "--priority",
+                "5",
+                "--source",
+                "10.0.0.0/8",
+                "--drop",
+                "--description",
+                "x"
+            ])
+            .unwrap(),
+            json!({ "priority": 5, "source": "10.0.0.0/8", "action": { "type": "drop" }, "description": "x" })
+        );
+        assert_eq!(
+            parse(&["--priority", "5", "--protocol", "icmp", "--allow"]).unwrap()["action"],
+            json!({ "type": "allow" })
+        );
+        // 동작은 꼭 하나
+        assert!(parse(&["--priority", "5", "--protocol", "tcp"]).is_err());
+        assert!(parse(&["--priority", "5", "--drop", "--allow"]).is_err());
+        assert!(parse(&["--priority", "5", "--protocol", "sctp", "--drop"]).is_err());
+        assert_eq!(
+            policy_row(&json!({ "priority": 5, "protocol": "tcp", "ports": "22",
+                "action": { "type": "reroute", "nexthop": "10.0.0.9" } })),
+            ["5", "-", "-", "-", "tcp/22", "reroute 10.0.0.9"]
+        );
     }
 
     #[test]
