@@ -578,6 +578,52 @@ it("checks, round-trips and sends NIC QoS (plan 67)", () => {
   });
 });
 
+it("checks, round-trips and sends NIC queues only for virtio tap NICs (plan 139-1)", () => {
+  const web = vm("web", "stopped", {
+    spec: {
+      ...vm("web", "stopped").spec,
+      cpu: { sockets: 1, cores: 4, model: "host" },
+      nics: [
+        { network: "lan", model: "virtio", mac: "52:54:00:12:34:56", queues: 4 },
+        { network: "lan", model: "virtio", mac: "52:54:00:12:34:57" },
+      ],
+    },
+  });
+  const v = fromVm(web);
+  expect(v.nics[0]!.queues).toBe("4");
+  expect(v.nics[1]).not.toHaveProperty("queues");
+  expect(toSpec(v, "stopped", [false, false]).nics).toEqual([
+    { network: "lan", model: "virtio", mac: "52:54:00:12:34:56", queues: 4 },
+    { network: "lan", model: "virtio", mac: "52:54:00:12:34:57" },
+  ]);
+  // 1·빈 칸·e1000e·user 네트워크는 보내지 않는다.
+  const one = {
+    ...v,
+    nics: [
+      { ...v.nics[0]!, queues: "1" },
+      { ...v.nics[1]!, queues: "" },
+      { ...v.nics[1]!, mac: "", model: "e1000e" as const, queues: "4" },
+      { ...v.nics[1]!, mac: "", network: "user", queues: "4" },
+    ],
+  };
+  for (const nic of toSpec(one, "stopped", [false, false, false, false]).nics ?? []) {
+    expect(nic).not.toHaveProperty("queues");
+  }
+  const bad = {
+    ...v,
+    nics: [
+      { ...v.nics[0]!, queues: "17" },
+      { ...v.nics[1]!, queues: "5" },
+    ],
+  };
+  expect(validate(bad, false, [], [false, false])).toEqual({
+    "nics.0.queues": "vmForm.errors.nicQueues",
+    "nics.1.queues": "vmForm.errors.nicQueuesVcpus",
+  });
+  // 핫플러그 상한까지는 된다.
+  expect(validate({ ...bad, maxVcpus: "8", nics: [bad.nics[1]!] }, false, [], [false])).toEqual({});
+});
+
 it("says where simple-NIC rate limits can't run (review 2 m2, server qos_unsupported)", () => {
   const withTc = { ...NODE, id: "n1", name: "node-a", status: { ...NODE.status, qos: true } };
   const noTc = { ...NODE, id: "n2", name: "node-b", status: { ...NODE.status, qos: false } };

@@ -614,9 +614,12 @@ pub fn hardware_changed(old: &VmSpec, new: &VmSpec) -> bool {
         || old.gpus != new.gpus
 }
 
-/// 같은 NIC 장치인지(보안 그룹은 방화벽 규칙이라 견주지 않는다)
+/// 같은 NIC 장치인지(보안 그룹은 방화벽 규칙이라 견주지 않는다). 큐 수(계획 139-1)는 장치 모양이라 본다(없음 = 1).
 fn same_nic(a: &NicSpec, b: &NicSpec) -> bool {
-    a.network == b.network && a.model == b.model && a.mac == b.mac
+    a.network == b.network
+        && a.model == b.model
+        && a.mac == b.mac
+        && a.queues.unwrap_or(1) == b.queues.unwrap_or(1)
 }
 
 /// 디스크나 NIC 목록의 변경: 뗄 순번(큰 것부터)과 붙일 순번(작은 것부터)
@@ -1108,6 +1111,7 @@ mod tests {
             qos: None,
             network: "lan".into(),
             model: NicModel::Virtio,
+            queues: None,
             mac: Some(MacAddr([0x52, 0x54, 0, 0, 0, last])),
             security_groups: vec![],
             ip_transition: None,
@@ -2339,6 +2343,8 @@ mod tests {
         t.ha = Some(Default::default());
         t.nics[0].security_groups = vec!["web".into()];
         t.restart = crate::vm::RestartPolicy::OnFailure;
+        // 큐 1은 없음과 같다.
+        t.nics[0].queues = Some(1);
         assert!(!hardware_changed(&s, &t));
         for f in [
             (|t: &mut VmSpec| t.cpu.cores = 3) as fn(&mut VmSpec),
@@ -2349,6 +2355,8 @@ mod tests {
             |t| t.machine = MachineType::Virt,
             |t| t.disks.push(disk("data")),
             |t| t.nics[0].network = "wan".into(),
+            // 큐 수는 장치 모양이다(계획 139-1).
+            |t| t.nics[0].queues = Some(2),
             |t| t.nics.clear(),
         ] {
             let mut t = s.clone();

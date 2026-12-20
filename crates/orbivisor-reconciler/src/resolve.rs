@@ -706,6 +706,7 @@ pub fn runtime_nic(cluster: &Cluster, vm: &Vm, index: usize) -> Result<RuntimeNi
     Ok(RuntimeNic {
         mac: mac()?,
         model: nic.model,
+        queues: nic.queues.unwrap_or(1),
         backend,
     })
 }

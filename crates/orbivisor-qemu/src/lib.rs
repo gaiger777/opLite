@@ -15,9 +15,9 @@ pub mod secret;
 pub use cmdline::{
     CmdlineError, HELPER_PROTO, HELPER_SANDBOX, HELPER_SANDBOX_DROPPED, HelperDisk, HelperDrop,
     LIVE_RESTORE_RECONNECT_SECS, LiveRestoreDisk, LiveRestoreSource, MAX_HELPER_DISKS, PassedDisk,
-    PassedFds, PassedImage, RestoreHelperArgs, VM_SANDBOX, build_cmdline, build_incoming_cmdline,
-    build_live_restore_cmdline, build_replica_receiver_cmdline, build_restore_helper_cmdline,
-    build_vm_cmdline,
+    PassedFds, PassedImage, PassedTap, RestoreHelperArgs, VM_SANDBOX, build_cmdline,
+    build_incoming_cmdline, build_live_restore_cmdline, build_replica_receiver_cmdline,
+    build_restore_helper_cmdline, build_vm_cmdline,
 };
 pub use cpu::{CpuProbe, CpuProbeError, CpuProbeReplies};
 pub use firmware::FirmwarePair;

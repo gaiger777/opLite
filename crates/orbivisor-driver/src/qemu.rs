@@ -11,7 +11,7 @@ use orbivisor_qemu::paths::MAX_SOCKET_PATH;
 use orbivisor_qemu::qga::{self, Session};
 use orbivisor_qemu::{
     BackupSync, BlockNode, HostProfile, JobInfo, MigrationInfo, MigrationParameters,
-    MigrationState, NbdBlockdev, QmpClient, QmpError, QmpEvent, RunState, RuntimePaths,
+    MigrationState, NbdBlockdev, PassedTap, QmpClient, QmpError, QmpEvent, RunState, RuntimePaths,
     TlsEndpoint, TransactionAction, build_replica_receiver_cmdline, build_vm_cmdline,
 };
 use orbivisor_types::backup::{BITMAP_PREFIX, is_backup_bitmap};
@@ -814,7 +814,9 @@ impl QemuHypervisor {
         drop(master);
         // 디스크·매체·tap은 opld가 열어 넘긴다(계획 98-2·98-3·98-4). 자식을 띄울 때까지 쥔다.
         let mut opened = crate::disk_fds::open_launch(vm, paths, &live)?;
-        opened.open_taps(self.config.net.as_deref(), &vm.nics)?;
+        // vhost-net(계획 139-1)은 KVM에서만 뜻이 있다(TCG는 게스트 메모리를 커널이 직접 읽지 못한다).
+        let vhost = self.config.host.accel == orbivisor_qemu::Accel::Kvm;
+        opened.open_taps(self.config.net.as_deref(), &vm.nics, vhost)?;
         // 직렬 콘솔 기록(계획 138-2): 보드에 PL011이 늘 있는 virt VM만. 지난 실행은 `serial.log.1`로 남긴다. 암호화 VM·기밀
         // VM은 콘솔 글이 노드 디스크에 평문으로 남지 않게 기록하지 않고, 전에 남은 기록도 지운다.
         let state = self.state_dir(vm.id);
@@ -3512,29 +3514,57 @@ impl Hypervisor for QemuHypervisor {
             }
             None => None,
         };
-        // tap은 opld가 열어 이름 붙여 넘긴다(계획 98-4 — `netdev_add`가 그 fd를 가져간다).
-        let fdname = format!("{netdev}-tap");
-        let mut passed = false;
+        // tap은 opld가 큐마다 열어 이름 붙여 넘긴다(계획 98-4·139-1 — `netdev_add`가 그 fd를 가져간다). KVM이면 virtio NIC의
+        // 큐마다 vhost-net fd도 넘긴다(못 열면 vhost 없이).
+        let vhost =
+            self.config.host.accel == orbivisor_qemu::Accel::Kvm && nic.model == NicModel::Virtio;
+        let mut given_names: Vec<String> = Vec::new();
+        let mut names = (Vec::new(), Vec::new());
         if let Some((net, ifname)) = &tap {
             let given = async {
-                if let Some(fd) = net.open_tap(ifname)? {
-                    qmp_call(qmp.getfd(&fdname, fd), "QMP getfd").await?;
-                    passed = true;
+                let fds = net.open_tap(ifname, nic.queues)?;
+                let vhostfds = if vhost && !fds.is_empty() {
+                    crate::net::open_vhosts(net.as_ref(), fds.len(), ifname)
+                } else {
+                    Vec::new()
+                };
+                names = hotplug_fd_names(&netdev, fds.len(), vhostfds.len());
+                for (name, fd) in names
+                    .0
+                    .iter()
+                    .chain(&names.1)
+                    .zip(fds.into_iter().chain(vhostfds))
+                {
+                    qmp_call(qmp.getfd(name, fd), "QMP getfd").await?;
+                    given_names.push(name.clone());
                 }
                 Ok::<_, DriverError>(())
             };
             if let Err(e) = given.await {
+                for name in &given_names {
+                    let _ = qmp.closefd(name).await;
+                }
                 if let Err(del) = net.delete_tap(ifname).await {
                     tracing::warn!(%id, %ifname, error = %del, "cannot delete the tap of a NIC not added");
                 }
                 return Err(e);
             }
         }
+        let passed = !given_names.is_empty();
         let backend = match &nic.backend {
             NicBackend::User => json!({ "type": "user", "id": netdev }),
             NicBackend::Tap { .. } if passed => {
-                json!({ "type": "tap", "id": netdev, "fd": fdname })
+                let mut backend = json!({ "type": "tap", "id": netdev });
+                for (k, v) in PassedTap::netdev_args(&names.0, &names.1) {
+                    // QMP `vhost`는 참거짓이다.
+                    backend[k] = if k == "vhost" { json!(true) } else { json!(v) };
+                }
+                backend
             }
+            NicBackend::Tap { ifname, .. } if nic.queues > 1 => json!({
+                "type": "tap", "id": netdev, "ifname": ifname, "script": "no", "downscript": "no",
+                "queues": nic.queues,
+            }),
             NicBackend::Tap { ifname, .. } => json!({
                 "type": "tap", "id": netdev, "ifname": ifname, "script": "no", "downscript": "no",
             }),
@@ -3555,6 +3585,11 @@ impl Hypervisor for QemuHypervisor {
         }
         if nic.model == NicModel::Virtio && handle.paths.dir.join(CVM_FILE).exists() {
             dev["iommu_platform"] = json!(true);
+        }
+        // 멀티큐(계획 139-1): 켤 때의 명령 줄과 같다.
+        if nic.model == NicModel::Virtio && nic.queues > 1 {
+            dev["mq"] = json!(true);
+            dev["vectors"] = json!(2 * u32::from(nic.queues) + 2);
         }
         let mut backend_added = false;
         let added = async {
@@ -3579,9 +3614,11 @@ impl Hypervisor for QemuHypervisor {
             {
                 tracing::warn!(%id, %netdev, error = %del, "cannot remove the backend of a NIC not added");
             }
-            // 백엔드가 가져가지 않은 tap fd
-            if passed && !backend_added {
-                let _ = qmp.closefd(&fdname).await;
+            // 백엔드가 가져가지 않은 tap·vhost fd
+            if !backend_added {
+                for name in &given_names {
+                    let _ = qmp.closefd(name).await;
+                }
             }
             if let Some((net, ifname)) = tap
                 && let Err(del) = net.delete_tap(&ifname).await
@@ -6381,6 +6418,19 @@ fn remove_if_exists(path: &Path) -> std::io::Result<()> {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
         _ => Ok(()),
     }
+}
+
+/// 실행 중 붙이는 NIC 백엔드 `netdev`의 tap·vhost fd에 붙일 `getfd` 이름(계획 98-4·139-1): 큐 하나면 `{netdev}-tap`·
+/// `{netdev}-vhost`(옛 이름 그대로), 여럿이면 큐 번호를 붙인다(`{netdev}-tap0`…).
+fn hotplug_fd_names(netdev: &str, taps: usize, vhosts: usize) -> (Vec<String>, Vec<String>) {
+    let names = |kind: &str, n: usize| -> Vec<String> {
+        match (n, taps) {
+            (0, _) => Vec::new(),
+            (_, 1) => vec![format!("{netdev}-{kind}")],
+            _ => (0..n).map(|q| format!("{netdev}-{kind}{q}")).collect(),
+        }
+    };
+    (names("tap", taps), names("vhost", vhosts))
 }
 
 #[cfg(test)]
@@ -10548,6 +10598,7 @@ time.sleep(60)
         vm.nics.push(RuntimeNic {
             mac: "52:54:00:12:34:56".parse().unwrap(),
             model: NicModel::Virtio,
+            queues: 1,
             backend: NicBackend::Tap {
                 ifname: orbivisor_types::network::tap_name(vm.id, 0),
                 bridge: "vmbr0".into(),
@@ -10572,6 +10623,7 @@ time.sleep(60)
         vm.nics.push(RuntimeNic {
             mac: "52:54:00:12:34:56".parse().unwrap(),
             model: NicModel::Virtio,
+            queues: 1,
             backend: NicBackend::Tap {
                 ifname: "eth0".into(),
                 bridge: "vmbr0".into(),
@@ -10613,6 +10665,8 @@ time.sleep(60)
         ovn_down: Mutex<bool>,
         /// 참이면 tap을 연다(`/dev/null`을 tap 대신 — 계획 98-4). 거짓이면 QEMU가 이름으로 연다.
         open_taps: Mutex<bool>,
+        /// vhost-net(계획 139-1): None이면 주지 않음, 참이면 연다(`/dev/null`), 거짓이면 열기가 실패한다.
+        vhost: Mutex<Option<bool>>,
     }
 
     #[async_trait]
@@ -10620,12 +10674,29 @@ time.sleep(60)
         async fn bridges(&self) -> Result<Vec<orbivisor_types::node::BridgeInfo>, DriverError> {
             Ok(vec![])
         }
-        fn open_tap(&self, ifname: &str) -> Result<Option<std::os::fd::OwnedFd>, DriverError> {
+        fn open_tap(
+            &self,
+            ifname: &str,
+            queues: u8,
+        ) -> Result<Vec<std::os::fd::OwnedFd>, DriverError> {
             if !*self.open_taps.lock().unwrap() {
-                return Ok(None);
+                return Ok(Vec::new());
             }
-            self.calls.lock().unwrap().push(format!("open {ifname}"));
-            Ok(Some(std::fs::File::open("/dev/null")?.into()))
+            let mut call = format!("open {ifname}");
+            if queues > 1 {
+                call.push_str(&format!(" x{queues}"));
+            }
+            self.calls.lock().unwrap().push(call);
+            (0..queues)
+                .map(|_| Ok(std::fs::File::open("/dev/null")?.into()))
+                .collect()
+        }
+        fn open_vhost(&self) -> Result<Option<std::os::fd::OwnedFd>, DriverError> {
+            match *self.vhost.lock().unwrap() {
+                None => Ok(None),
+                Some(true) => Ok(Some(std::fs::File::open("/dev/null")?.into())),
+                Some(false) => Err(DriverError::StartFailed("no vhost-net".into())),
+            }
         }
         async fn create_tap(&self, tap: &Tap) -> Result<(), DriverError> {
             let mut call = format!("create {} {} {:?}", tap.ifname, tap.bridge, tap.vlan);
@@ -11179,6 +11250,7 @@ time.sleep(60)
         RuntimeNic {
             mac,
             model: NicModel::Virtio,
+            queues: 1,
             backend: NicBackend::Tap {
                 ifname: tap_name(id, index),
                 bridge: "br-int".into(),
@@ -11337,6 +11409,7 @@ time.sleep(60)
         RuntimeNic {
             mac: "52:54:00:12:34:57".parse().unwrap(),
             model: NicModel::Virtio,
+            queues: 1,
             backend: NicBackend::Tap {
                 ifname: tap_name(id, index),
                 bridge: "br0".into(),
@@ -11464,6 +11537,89 @@ time.sleep(60)
         );
     }
 
+    /// 계획 139-1: KVM 노드에서 큐 넷인 virtio NIC를 붙이면 큐마다 tap·vhost fd를 이름 붙여 넘기고(`netI-tapQ`·`netI-vhostQ`)
+    /// `fds`·`vhostfds`로 백엔드를 만들며 장치는 `mq`·`vectors`다. vhost를 열지 못하면 vhost 없이 붙인다. 백엔드를 만들지
+    /// 못하면 넘긴 이름을 모두 닫는다.
+    #[tokio::test]
+    async fn multi_queue_nics_pass_a_tap_and_vhost_fd_per_queue() {
+        let tmp = short_tempdir();
+        let net = Arc::new(RecordingNet::default());
+        *net.open_taps.lock().unwrap() = true;
+        *net.vhost.lock().unwrap() = Some(true);
+        let mut cfg = config(tmp.path(), PathBuf::from("/nonexistent/qemu"));
+        cfg.net = Some(net.clone());
+        cfg.host.accel = Accel::Kvm;
+        let vm = spec();
+        let dir = cfg.run_dir.join("vm").join(vm.id.to_string());
+        let _qemu = hold_pidfile(&dir).await;
+        let fake = fake_qmp(&dir, "running").await;
+        let hv = QemuHypervisor::new(cfg).await.unwrap();
+        let id = vm.id;
+
+        let mut nic = tap_nic(id, 1);
+        nic.queues = 2;
+        hv.add_nic(id, 1, &nic, 1).await.unwrap();
+        let names: Vec<serde_json::Value> = sent(&fake, &["getfd"])
+            .into_iter()
+            .map(|(_, a)| a["fdname"].clone())
+            .collect();
+        assert_eq!(
+            names,
+            ["net1-tap0", "net1-tap1", "net1-vhost0", "net1-vhost1"].map(|n| serde_json::json!(n))
+        );
+        let added = sent(&fake, &["netdev_add", "device_add"]);
+        assert_eq!(
+            added[0].1,
+            serde_json::json!({ "type": "tap", "id": "net1", "fds": "net1-tap0:net1-tap1",
+                "vhost": true, "vhostfds": "net1-vhost0:net1-vhost1" })
+        );
+        assert_eq!(added[1].1["mq"], true);
+        assert_eq!(added[1].1["vectors"], 6);
+
+        // 큐 하나·vhost 열기 실패: 옛 이름 그대로 vhost 없이
+        *net.vhost.lock().unwrap() = Some(false);
+        hv.add_nic(id, 2, &tap_nic(id, 2), 2).await.unwrap();
+        let added = sent(&fake, &["netdev_add", "device_add"]);
+        assert_eq!(
+            added[2].1,
+            serde_json::json!({ "type": "tap", "id": "net2", "fd": "net2-tap" })
+        );
+        assert_eq!(added[3].1.get("mq"), None);
+
+        // 백엔드 실패: 넘긴 이름(tap 둘·vhost 둘)을 모두 닫는다.
+        *net.vhost.lock().unwrap() = Some(true);
+        fake.failing.lock().unwrap().push("netdev_add");
+        let mut nic = tap_nic(id, 3);
+        nic.queues = 2;
+        assert!(hv.add_nic(id, 3, &nic, 3).await.is_err());
+        let closed: Vec<serde_json::Value> = sent(&fake, &["closefd"])
+            .into_iter()
+            .map(|(_, a)| a["fdname"].clone())
+            .collect();
+        assert_eq!(
+            closed,
+            ["net3-tap0", "net3-tap1", "net3-vhost0", "net3-vhost1"].map(|n| serde_json::json!(n))
+        );
+        assert!(
+            net.calls
+                .lock()
+                .unwrap()
+                .contains(&format!("open {} x2", tap_name(id, 1)))
+        );
+    }
+
+    /// TCG 노드는 vhost-net을 열지 않는다(계획 139-1).
+    #[tokio::test]
+    async fn tcg_nodes_do_not_pass_vhost() {
+        let tmp = short_tempdir();
+        let net = Arc::new(RecordingNet::default());
+        *net.open_taps.lock().unwrap() = true;
+        *net.vhost.lock().unwrap() = Some(true);
+        let (hv, id, fake, _qemu) = running_vm_with_net(tmp.path(), net.clone()).await;
+        hv.add_nic(id, 1, &tap_nic(id, 1), 1).await.unwrap();
+        assert_eq!(sent(&fake, &["getfd"]).len(), 1);
+    }
+
     /// user NIC는 tap 없이 붙고(e1000e는 `host_mtu`가 없다), 다른 VM 이름의 tap과 호스트 네트워크가 없는 노드의
     /// 브리지 NIC는 거절한다. 게스트가 내려 주지 않으면 백엔드를 지우지 않는다.
     #[tokio::test]
@@ -11473,6 +11629,7 @@ time.sleep(60)
         let user = RuntimeNic {
             mac: "52:54:00:12:34:58".parse().unwrap(),
             model: NicModel::E1000e,
+            queues: 1,
             backend: NicBackend::User,
         };
         hv.add_nic(id, 1, &user, 0).await.unwrap();

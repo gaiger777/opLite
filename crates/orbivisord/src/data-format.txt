@@ -449,3 +449,5 @@
 1 9583d98cd10f6537e65561ef77ecc8653cbe315d794374f1a1cbd1815186c657
 # 원인 찾기 capacity_runway 증상·capacity_forecast 점검(진단 응답만, 저장 자료형 변경 없음 — 같은 번호)
 1 0d22634fa9a9277f8f948b436f8bfced4fe96a8e767f63bd177536d0b552984c
+# 계획 139-1: NicSpec.queues(기능 상수 nic-multiqueue로 막혀 섞인 판에서 쓰이지 않음 — 1은 없음으로 저장), NodeStatus.vhost_net(선택 칸, 앞 판은 모르는 칸을 무시) → 같은 번호
+1 be10ffb39262141a7fac8f2b2db6404e4c95ad353cec09e80bb55e21e1a972b2

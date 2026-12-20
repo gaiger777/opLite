@@ -74,6 +74,7 @@ async fn node(env: &Env, name: &str) -> Uuid {
         dhcp: None,
         sdn: None,
         qos: false,
+        vhost_net: false,
         topology: None,
         cpu: None,
         online: true,

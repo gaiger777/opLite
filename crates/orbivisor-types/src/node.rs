@@ -202,6 +202,11 @@ pub struct NodeStatus {
     #[serde(default, skip_serializing_if = "is_false")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub qos: bool,
+    /// 이 노드가 virtio NIC에 vhost-net을 쓴다(계획 139-1): 가속이 KVM이고 시작할 때 `/dev/vhost-net`을 열어 보았다. 거짓이면
+    /// QEMU가 패킷을 나른다(TCG·장치 없음·옛 노드·macOS·위트니스). 옛 노드는 무시한다.
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub vhost_net: bool,
     /// 이 노드가 쓸 수 있는 백업 저장소마다 닿는지(계획 68 §6 — 60초마다 `store.json` 읽기). 비면 쓰지 않는다(옛 노드·
     /// 저장소 없음). 옛 노드는 무시한다.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -996,6 +1001,7 @@ pub const FEATURES: &[&str] = &[
     AI_MCP_SERVER,
     AI_MCP_CLIENT,
     LIVE_NIC_IP,
+    NIC_MULTIQUEUE,
     CEPH_LIFECYCLE,
     CEPH_MAINTENANCE,
     CEPH_POOL_POLICY,
@@ -1292,6 +1298,9 @@ pub const AI_MCP_CLIENT: &str = "ai-mcp-client";
 /// `NetApply`. 옛 노드는 NIC 스펙의 모르는 칸을 거절하므로 모든 노드가 알릴 때만 켜진 VM의 주소 바꾸기를 받는다(아니면 지금처럼
 /// 409 `vm_running`, 에이전트로 적용은 409 `cluster_upgrading`).
 pub const LIVE_NIC_IP: &str = "live-nic-ip";
+/// virtio NIC 멀티큐(계획 139-1): `NicSpec.queues`. 옛 노드는 NIC 스펙의 모르는 칸을 거절하므로 모든 노드가 알릴 때만
+/// 받는다(409 `cluster_upgrading`). vhost-net은 노드 안의 일이라 상수가 없다(`NodeStatus.vhost_net`).
+pub const NIC_MULTIQUEUE: &str = "nic-multiqueue";
 /// Ceph 수명 관리(계획 130-2): Task `ceph-osd-remove`·`ceph-osd-replace`·`ceph-mon-remove`·`ceph-mgr-remove`와 노드 사이 RPC
 /// `CephAdmin`. 옛 노드는 그 Task와 RPC를 모르므로 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
 pub const CEPH_LIFECYCLE: &str = "ceph-lifecycle";
@@ -2169,6 +2178,7 @@ mod tests {
                 "ai-mcp-server",
                 "ai-mcp-client",
                 "live-nic-ip",
+                "nic-multiqueue",
                 "ceph-lifecycle",
                 "ceph-maintenance",
                 "ceph-pool-policy",
@@ -2509,6 +2519,8 @@ mod tests {
         );
         assert_eq!(LIVE_NIC_IP, "live-nic-ip");
         assert!(FEATURES.contains(&LIVE_NIC_IP));
+        assert_eq!(NIC_MULTIQUEUE, "nic-multiqueue");
+        assert!(FEATURES.contains(&NIC_MULTIQUEUE));
     }
 
     /// 계획 130: Ceph 수명 관리는 `FEATURES`에 알린다.

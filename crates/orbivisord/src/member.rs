@@ -560,6 +560,7 @@ impl Member {
         host.detect_firewall(&tag).await;
         host.detect_sandbox(config).await;
         host.detect_qos().await;
+        host.detect_vhost_net();
         // 워커와 마이그레이션 받기가 VM을 켜기 직전에 규칙을 넣는다. 에이전트는 아래에서 띄운다.
         let firewall = FirewallRules::new(cluster.clone(), config, &host, tag.clone());
         let gate = firewall.clone().map(|f| f as Arc<dyn FirewallGate>);

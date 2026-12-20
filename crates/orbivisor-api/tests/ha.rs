@@ -132,6 +132,7 @@ async fn node_with(
         dhcp: None,
         sdn: None,
         qos: false,
+        vhost_net: false,
         topology: None,
         cpu: None,
         online: true,

@@ -460,6 +460,7 @@ pub(crate) mod tests {
             qos: None,
             network: "lan".into(),
             model: NicModel::Virtio,
+            queues: None,
             mac,
             security_groups: groups.iter().map(|g| g.to_string()).collect(),
             ip_transition: None,

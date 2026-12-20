@@ -109,6 +109,7 @@ fn spec(bridge: &str) -> VmRuntimeSpec {
         nics: vec![RuntimeNic {
             mac: "52:54:00:12:34:56".parse().unwrap(),
             model: NicModel::Virtio,
+            queues: 1,
             backend: NicBackend::Tap {
                 ifname: tap_name(id, 0),
                 bridge: bridge.into(),
@@ -200,6 +201,7 @@ async fn missing_bridge_fails_the_start_without_leftovers() {
     vm.nics.push(RuntimeNic {
         mac: "52:54:00:12:34:57".parse().unwrap(),
         model: NicModel::Virtio,
+        queues: 1,
         backend: NicBackend::Tap {
             ifname: tap_name(vm.id, 1),
             bridge: "oplq-missing".into(),

@@ -550,6 +550,7 @@ fn node_resource(node: &Node, node_ha: Option<NodeHa>) -> Resource<NodeSpec, Nod
         dhcp: None,
         sdn: None,
         qos: false,
+        vhost_net: false,
         topology: None,
         cpu: None,
         online: true,

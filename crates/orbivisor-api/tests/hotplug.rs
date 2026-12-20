@@ -167,6 +167,7 @@ fn user_nic(last: u8) -> NicSpec {
         qos: None,
         network: "user".into(),
         model: NicModel::Virtio,
+        queues: None,
         mac: Some(MacAddr([0x52, 0x54, 0, 0, 0, last])),
         security_groups: vec![],
         ip_transition: None,

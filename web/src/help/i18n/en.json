@@ -1030,6 +1030,11 @@
         "how": "virtio: fast virtual device (recommended); works out of the box on Linux.\ne1000e: compatible; only without VirtIO drivers, such as during Windows setup.",
         "when": "For Windows, install the VirtIO drivers after setup and switch to virtio for speed."
       },
+      "nicQueues": {
+        "what": "Number of send and receive queues of one virtio network card; empty means 1.",
+        "how": "Each queue lets another vCPU handle packets. A Linux guest turns on up to one queue per vCPU by itself (change it with ethtool -L).",
+        "when": "Give firewall, router and other VNF VMs or busy VMs as many queues as vCPUs. It cannot be more than the VM's vCPUs and changes only while the VM is stopped."
+      },
       "nicMac": {
         "what": "Hardware address of the network card; empty picks one automatically.",
         "when": "Set it only when a DHCP reservation or licence is tied to a specific MAC."

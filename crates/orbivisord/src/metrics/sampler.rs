@@ -1032,6 +1032,7 @@ mod tests {
                 qos: None,
                 network: network.to_string(),
                 model: NicModel::Virtio,
+                queues: None,
                 mac: None,
                 security_groups: vec![],
                 ip_transition: None,

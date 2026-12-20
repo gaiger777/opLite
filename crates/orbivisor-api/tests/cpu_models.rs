@@ -530,6 +530,7 @@ async fn add_x86_node(env: &Env, name: &str, catalog: &str) -> Uuid {
         dhcp: None,
         sdn: None,
         qos: false,
+        vhost_net: false,
         topology: None,
         cpu: Some(NodeCpu {
             catalog: catalog.into(),

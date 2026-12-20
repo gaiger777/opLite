@@ -398,6 +398,17 @@ pub struct RuntimeNic {
     pub mac: MacAddr,
     pub model: NicModel,
     pub backend: NicBackend,
+    /// 큐 수(계획 139-1, 스펙 `queues` — 없으면 1). 1이면 쓰지 않아 옛 정의와 바이트까지 같다.
+    #[serde(default = "one_queue", skip_serializing_if = "is_one_queue")]
+    pub queues: u8,
+}
+
+fn one_queue() -> u8 {
+    1
+}
+
+fn is_one_queue(q: &u8) -> bool {
+    *q == 1
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -454,6 +465,21 @@ mod tests {
         let json = serde_json::to_value(&trim).unwrap();
         assert_eq!(json["discard"], true);
         assert_eq!(serde_json::from_value::<RuntimeDisk>(json).unwrap(), trim);
+    }
+
+    /// 계획 139-1: 큐 하나인 런타임 NIC는 옛 정의와 바이트까지 같고, 큐 칸이 없는 옛 정의는 큐 하나다.
+    #[test]
+    fn nic_queues_default_to_one() {
+        let nic: RuntimeNic = serde_json::from_value(serde_json::json!({
+            "mac": "52:54:00:12:34:56", "model": "virtio", "backend": { "kind": "user" }
+        }))
+        .unwrap();
+        assert_eq!(nic.queues, 1);
+        assert!(serde_json::to_value(&nic).unwrap().get("queues").is_none());
+        let mq = RuntimeNic { queues: 4, ..nic };
+        let json = serde_json::to_value(&mq).unwrap();
+        assert_eq!(json["queues"], 4);
+        assert_eq!(serde_json::from_value::<RuntimeNic>(json).unwrap(), mq);
     }
 
     #[test]
@@ -565,6 +591,7 @@ mod tests {
         let sdn = RuntimeNic {
             mac: "52:54:00:12:34:56".parse().unwrap(),
             model: NicModel::Virtio,
+            queues: 1,
             backend: NicBackend::Tap {
                 ifname: "op0123456789n0".into(),
                 bridge: "br-int".into(),

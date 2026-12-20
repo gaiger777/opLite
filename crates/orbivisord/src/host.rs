@@ -20,6 +20,9 @@ pub struct Host {
     /// tap에 tc 속도 제한을 걸 수 있다(계획 67 §8.2, `NodeStatus.qos`). Linux에서 `clsact`를 만들어 볼 수 있을 때만
     /// 참이다([`Host::detect_qos`]).
     pub qos: bool,
+    /// virtio NIC에 vhost-net을 쓴다(계획 139-1, `NodeStatus.vhost_net`): KVM이고 `/dev/vhost-net`을 열어 보았을 때만 참이다
+    /// ([`Host::detect_vhost_net`]). 드라이버는 켤 때마다 다시 열어 보고, 못 열면 vhost 없이 켠다.
+    pub vhost_net: bool,
     pub systemd_scope: bool,
     /// VM QEMU에 seccomp를 건다(계획 98-1). 설정을 켰고 QEMU가 할 수 있을 때만 참이다([`Host::detect_sandbox`]).
     pub sandbox: bool,
@@ -77,6 +80,7 @@ impl Host {
             net,
             firewall: None,
             qos: false,
+            vhost_net: false,
             systemd_scope: config.hypervisor.systemd_scope,
             sandbox: false,
             qemu_user: orbivisor_driver::QemuUser::Root,
@@ -151,6 +155,25 @@ impl Host {
         if let Some(net) = &self.net {
             self.qos = net.probe_qos().await;
         }
+    }
+
+    /// KVM 노드에서 `/dev/vhost-net`을 열 수 있는지 본다(열어 보고 바로 닫는다 — 계획 139-1). 못 열면 경고하고 virtio NIC의
+    /// 패킷을 QEMU가 나른다(VM은 그대로 켜진다).
+    pub fn detect_vhost_net(&mut self) {
+        let Some(net) = self
+            .net
+            .as_ref()
+            .filter(|_| self.profile.accel == Accel::Kvm)
+        else {
+            return;
+        };
+        self.vhost_net = match net.open_vhost() {
+            Ok(fd) => fd.is_some(),
+            Err(e) => {
+                tracing::warn!(error = %e, "cannot open /dev/vhost-net; virtio NICs run without vhost-net (slower)");
+                false
+            }
+        };
     }
 
     /// `NodeStatus.qemu_isolation`(계획 98). Linux가 아니면 없다.

@@ -68,6 +68,9 @@ pub(crate) fn validation_error(e: ValidationError) -> ApiError {
         e @ ValidationError::NicQos(..) => {
             ApiError::bad_request(e.to_string()).with_code("invalid_qos")
         }
+        e @ ValidationError::NicQueues(..) => {
+            ApiError::bad_request(e.to_string()).with_code("invalid_nic")
+        }
         e @ ValidationError::DiskIdConflict(..) => {
             ApiError::bad_request(e.to_string()).with_code("disk_id_conflict")
         }

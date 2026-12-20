@@ -86,6 +86,19 @@ export interface NicRow {
   ips: string;
   /** 속도 제한·DSCP(계획 67, 글 입력 그대로). 없거나 모두 비면 보내지 않는다. */
   qos?: QosRow;
+  /** virtio NIC의 큐 수(계획 139-1, 글 입력 그대로). 없거나 비거나 1이면 큐 하나라 보내지 않는다. */
+  queues?: string;
+}
+
+/** 서버 `MAX_NIC_QUEUES` */
+export const MAX_NIC_QUEUES = 16;
+
+/** 보낼 큐 수(둘 이상일 때만, virtio만) */
+function nicQueues(n: NicRow): number | undefined {
+  const q = Number(n.queues ?? "");
+  return n.model === "virtio" && n.network !== "user" && Number.isInteger(q) && q > 1
+    ? q
+    : undefined;
 }
 
 /** NIC QoS 입력: 보내기·받기 Mbit/s, 버스트 kbit, DSCP(SDN NIC만) */
@@ -349,6 +362,7 @@ export function fromVm(vm: Vm): VmFormValues {
       securityGroups: n.security_groups ?? [],
       ips: formatIps(n.ips),
       ...(n.qos && { qos: qosRow(n.qos) }),
+      ...(n.queues != null && n.queues > 1 && { queues: String(n.queues) }),
     })),
     cloudInit: cloudInitFrom(s.cloud_init),
     node: s.node ?? "",
@@ -616,6 +630,10 @@ export function validate(
     for (const [key, error] of Object.entries(qosErrors(n.qos, n.network, sdn[i] !== false))) {
       errors[`nics.${i}.qos.${key}`] = error;
     }
+    const queues = queuesError(v, n);
+    if (queues) {
+      errors[`nics.${i}.queues`] = queues;
+    }
     if (n.mac === "") {
       return;
     }
@@ -738,6 +756,22 @@ function replicationErrors(v: VmFormValues): Record<string, string> {
   return errors;
 }
 
+/**
+ * NIC 큐 수의 오류(계획 139-1, 서버 `VmSpec::validate`와 같은 규칙): 1~16, VM 최대 vCPU(상한이 있으면 그것) 이하. e1000e·user
+ * 네트워크는 칸이 보이지 않으므로 보지 않는다(보내지도 않는다).
+ */
+function queuesError(v: VmFormValues, n: NicRow): string | undefined {
+  const text = (n.queues ?? "").trim();
+  if (text === "" || n.model !== "virtio" || n.network === "user") {
+    return undefined;
+  }
+  if (!intIn(text, 1, MAX_NIC_QUEUES)) {
+    return "vmForm.errors.nicQueues";
+  }
+  const vcpus = v.maxVcpus !== "" ? Number(v.maxVcpus) : v.sockets * Number(v.cores);
+  return Number(text) > vcpus ? "vmForm.errors.nicQueuesVcpus" : undefined;
+}
+
 /** 핫플러그 상한의 오류: 서버의 `VmSpec::validate`와 같은 규칙. 비운 상한은 없음이다. */
 function maxErrors(v: VmFormValues): Record<string, string> {
   const errors: Record<string, string> = {};
@@ -824,6 +858,8 @@ export function toSpec(
       ...(n.securityGroups.length > 0 && { security_groups: n.securityGroups }),
       ...(sdn[i] !== false && nicIps(n).length > 0 && { ips: nicIps(n) }),
       ...(hasQos(n.qos) && { qos: toQos(n.qos) }),
+      // 큐 하나(빈 칸·1)는 보내지 않는다(옛 클러스터는 이 칸을 모른다 — 계획 139-1).
+      ...(nicQueues(n) !== undefined && { queues: nicQueues(n) }),
     })),
     ...(v.cloudInit.enabled && { cloud_init: toCloudInit(v.cloudInit, v.nics.length, sdn) }),
     node: v.node === "" ? null : v.node,

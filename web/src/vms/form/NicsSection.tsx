@@ -194,6 +194,31 @@ export function NicsSection({
               >
                 <X />
               </Button>
+              {/* 멀티큐(계획 139-1): tap이 있는 virtio NIC만. 큐 수는 켤 때 정해지므로 켜진 VM의 저장된 NIC는 바꾸지 못한다. */}
+              {nic.model === "virtio" && nic.network !== "user" && (
+                <Field
+                  id={`nic-${i}-queues`}
+                  label={t("vmForm.nicQueues")}
+                  error={errors[`nics.${i}.queues`]}
+                  help={t(
+                    mode !== "free" && stored ? "vmForm.nicQueuesRunning" : "vmForm.nicQueuesHint",
+                  )}
+                  info="vmForm.nicQueues"
+                >
+                  {(a11y) => (
+                    <Input
+                      id={`nic-${i}-queues`}
+                      {...a11y}
+                      inputMode="numeric"
+                      autoComplete="off"
+                      placeholder="1"
+                      disabled={locked || (mode !== "free" && stored)}
+                      value={nic.queues ?? ""}
+                      onChange={(e) => setNic(i, { queues: e.target.value })}
+                    />
+                  )}
+                </Field>
+              )}
               {ipam && (
                 <div className="col-span-full flex flex-col gap-1.5">
                   {!template && (
