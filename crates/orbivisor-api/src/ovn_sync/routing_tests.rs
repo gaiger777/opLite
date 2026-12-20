@@ -885,3 +885,189 @@ async fn the_hosting_read_selects_only_gateway_ports() {
     assert_eq!(read(Some(r.id)).await, all);
     assert!(read(Some(Uuid::new_v4())).await.is_empty());
 }
+
+/// 계획 139-3: 정책의 `match`는 구조화된 칸에서만 만든다(들어온 포트, 체계, 접두사 0, 프로토콜·포트).
+#[test]
+fn policy_matches_are_built_from_fields() {
+    let p =
+        |v: Value| -> orbivisor_types::router::RouterPolicy { serde_json::from_value(v).unwrap() };
+    let cases = [
+        (
+            json!({"priority": 100, "from_network": "t1", "source": "10.10.0.0/24", "destination": "0.0.0.0/0",
+                   "protocol": "tcp", "ports": "80-443", "action": {"type": "reroute", "nexthop": "10.30.0.5"}}),
+            Some("opl-lrp-x"),
+            r#"inport == "opl-lrp-x" && ip4.src == 10.10.0.0/24 && tcp && tcp.dst >= 80 && tcp.dst <= 443"#,
+        ),
+        (
+            json!({"priority": 100, "destination": "0.0.0.0/0", "action": {"type": "drop"}}),
+            None,
+            "ip4",
+        ),
+        (
+            json!({"priority": 100, "from_network": "t1", "action": {"type": "reroute", "nexthop": "2001:db8::5"}}),
+            Some("p"),
+            r#"inport == "p" && ip6"#,
+        ),
+        (
+            json!({"priority": 100, "destination": "2001:db8::/32", "protocol": "icmp", "action": {"type": "allow"}}),
+            None,
+            "ip6.dst == 2001:db8::/32 && icmp6",
+        ),
+        (
+            json!({"priority": 100, "protocol": "icmp", "action": {"type": "drop"}}),
+            None,
+            "icmp",
+        ),
+        (
+            json!({"priority": 100, "from_network": "t1", "protocol": "udp", "ports": "53", "action": {"type": "drop"}}),
+            Some("p"),
+            r#"inport == "p" && udp && udp.dst == 53"#,
+        ),
+        (
+            json!({"priority": 100, "source": "10.0.0.5", "action": {"type": "allow"}}),
+            None,
+            "ip4.src == 10.0.0.5/32",
+        ),
+    ];
+    for (v, inport, want) in cases {
+        assert_eq!(policy_match(&p(v.clone()), inport), want, "{v}");
+    }
+}
+
+/// 계획 139-3: 체이닝 정책(t1 → 방화벽, svc1 → IDS)이 `Logical_Router_Policy`로 가고, 다시 맞추면 연산이 없고, 바꾸면 바뀐
+/// 행만 넣고 빼며, 관리자가 넣은 정책은 남는다. 정책이 없는 라우터의 넣기 연산에는 `policies` 칸이 없다.
+#[tokio::test]
+async fn router_policies_reach_the_nb() {
+    let nb = Nb::new().await;
+    let w = world();
+    let svc1 = net(
+        "svc1",
+        json!({"sdn": {}, "subnets": [{"cidr": "10.30.0.0/24"}]}),
+    );
+    let mut networks = w.networks.clone();
+    networks.retain(|n| n.name != "t3");
+    networks.push(svc1.clone());
+    // 정책이 없으면 넣기 연산에 칸이 없다(옛 NB와 같은 연산).
+    let plain = router("r0", json!({"interfaces": [{"network": "t1"}]}));
+    let want = desired_routing(
+        &networks,
+        &[],
+        &w.nodes,
+        std::slice::from_ref(&plain),
+        &[],
+        TAG,
+    );
+    let have = nb.read().await;
+    let insert = plan(&want, &have)
+        .into_iter()
+        .flat_map(|b| b.ops)
+        .find(|o| o["table"] == "Logical_Router" && o["op"] == "insert")
+        .unwrap();
+    assert!(insert["row"].get("policies").is_none(), "{insert}");
+
+    let mut r = router(
+        "r1",
+        json!({
+            "interfaces": [{"network": "t1"}, {"network": "svc1"}, {"network": "t2"}],
+            "policies": [
+                {"priority": 100, "from_network": "t1", "destination": "0.0.0.0/0",
+                 "action": {"type": "reroute", "nexthop": "10.30.0.5"}},
+                {"priority": 90, "from_network": "svc1", "source": "10.10.0.0/24",
+                 "action": {"type": "reroute", "nexthop": "10.20.0.9"}},
+                {"priority": 80, "protocol": "tcp", "ports": "23", "action": {"type": "drop"}}
+            ]
+        }),
+    );
+    let want = desired_routing(&networks, &[], &w.nodes, std::slice::from_ref(&r), &[], TAG);
+    let row = want.routers.iter().find(|x| x.router == r.id).unwrap();
+    assert_eq!(
+        row.policies.iter().map(|p| p.priority).collect::<Vec<_>>(),
+        [100, 90, 80]
+    );
+    assert_eq!(
+        row.policies[0],
+        PolicyRow {
+            priority: 100,
+            r#match: format!("inport == \"{}\" && ip4", router_port_name(w.t1.id)),
+            action: "reroute".into(),
+            nexthops: vec!["10.30.0.5".into()],
+            external_ids: ids(&[(CLUSTER_KEY, TAG), (ROUTER_KEY, &r.id.to_string())]),
+        }
+    );
+    assert_eq!(
+        row.policies[1].r#match,
+        format!(
+            "inport == \"{}\" && ip4.src == 10.10.0.0/24",
+            router_port_name(svc1.id)
+        )
+    );
+    assert_eq!(row.policies[2].action, "drop");
+    assert!(row.policies[2].nexthops.is_empty());
+    nb.sync(&want, "1:1").await;
+    assert!(plan(&want, &nb.read().await).is_empty());
+    let lr = nb_router(&nb.rows("Logical_Router"), &router_name(r.id)).clone();
+    assert_eq!(parse_uuids(&lr["policies"]).len(), 3);
+    let rows = nb.rows("Logical_Router_Policy");
+    let first = rows
+        .iter()
+        .find(|p| parse_int(&p["priority"]) == Some(100))
+        .unwrap();
+    assert_eq!(first["action"], "reroute");
+    assert_eq!(parse_strings(&first["nexthops"]), ["10.30.0.5"]);
+
+    // 관리자가 우리 라우터에 넣은 정책(주인 표시 없음)은 남는다.
+    nb.fake.with(|s| {
+        let admin = s.insert(
+            "Logical_Router_Policy",
+            json!({"priority": 5, "match": "ip4", "action": "allow"}),
+        );
+        for lr in s.tables.get_mut("Logical_Router").unwrap().values_mut() {
+            if lr["name"] == router_name(r.id) {
+                let mut list = parse_uuids(&lr["policies"]);
+                list.push(admin.clone());
+                lr.insert(
+                    "policies".into(),
+                    json!([
+                        "set",
+                        list.iter().map(|u| json!(["uuid", u])).collect::<Vec<_>>()
+                    ]),
+                );
+            }
+        }
+    });
+
+    // 하나를 바꾸고 하나를 뺀다: 바뀐 행만 넣고 뺀다.
+    let kept = rows
+        .iter()
+        .find(|p| parse_int(&p["priority"]) == Some(90))
+        .unwrap()["_uuid"]
+        .clone();
+    r.spec.policies.retain(|p| p.priority != 80);
+    r.spec.policies[0].action = serde_json::from_value(json!({"type": "drop"})).unwrap();
+    let want = desired_routing(&networks, &[], &w.nodes, std::slice::from_ref(&r), &[], TAG);
+    assert_eq!(nb.sync(&want, "1:2").await, 1);
+    assert!(plan(&want, &nb.read().await).is_empty());
+    let rows = nb.rows("Logical_Router_Policy");
+    assert_eq!(rows.len(), 3, "{rows:?}");
+    assert!(rows.iter().any(|p| p["_uuid"] == kept));
+    assert!(rows.iter().any(|p| parse_int(&p["priority"]) == Some(5)));
+    let first = rows
+        .iter()
+        .find(|p| parse_int(&p["priority"]) == Some(100))
+        .unwrap();
+    assert_eq!(first["action"], "drop");
+
+    // 들어온 네트워크가 라우터 포트가 되지 못하면(인터페이스를 뺌) 그 정책은 쓰지 않는다.
+    r.spec.interfaces.retain(|i| i.network != "svc1");
+    let want = desired_routing(&networks, &[], &w.nodes, std::slice::from_ref(&r), &[], TAG);
+    let row = want.routers.iter().find(|x| x.router == r.id).unwrap();
+    assert_eq!(
+        row.policies.iter().map(|p| p.priority).collect::<Vec<_>>(),
+        [100]
+    );
+
+    // 라우터를 지우면 정책도 사라진다(강한 참조).
+    let want = desired_routing(&networks, &[], &w.nodes, &[], &[], TAG);
+    nb.sync(&want, "1:3").await;
+    assert!(nb.rows("Logical_Router_Policy").is_empty());
+}
