@@ -51,6 +51,7 @@ import { cidrFamily } from "@/security-groups/rules";
 import { ipFamily } from "@/sdn/ips";
 import { callWarned, sdnReady, useSdn } from "@/sdn/sdn";
 import { useAttachable } from "@/routing/attachable";
+import { PoliciesSection } from "@/routing/PoliciesSection";
 
 /** 외부 칸(네트워크 + 주소)·게이트웨이 칸(이름 + 안내)이 두 줄이다 */
 const FIT = { rowHeight: 52 };
@@ -482,6 +483,7 @@ function RouterSheet({
           <InterfacesSection router={router} writes={writes} busy={busy} patch={patch} />
           <ExternalSection router={router} writes={writes} busy={busy} patch={patch} />
           <RoutesSection router={router} writes={writes} busy={busy} patch={patch} />
+          <PoliciesSection router={router} writes={writes} busy={busy} patch={patch} />
           <GatewaysSection router={router} live={live} />
         </div>
       </SheetContent>

@@ -5944,7 +5944,47 @@
     "preferredGateway": "Preferred gateway",
     "gatewayDown": "down — a standby takes over",
     "activeUnknown": "Unknown: OVN could not be read",
-    "gatewayErrorAsk": "No gateway node has the physical network of {{network}} ready, so the router's outside port stays off (no SNAT or floating IPs). Ask an administrator to give a gateway node that physical network."
+    "gatewayErrorAsk": "No gateway node has the physical network of {{network}} ready, so the router's outside port stays off (no SNAT or floating IPs). Ask an administrator to give a gateway node that physical network.",
+    "policy": {
+      "title": "Policies",
+      "add": "Add policy",
+      "empty": "No policies. All traffic follows the routes.",
+      "priority": "Priority",
+      "priorityHint": "1-32767; higher is checked first.",
+      "condition": "Match",
+      "action": "Action",
+      "description": "Description",
+      "from": "Coming from network",
+      "anyNetwork": "Any",
+      "source": "Source (CIDR)",
+      "destination": "Destination (CIDR)",
+      "protocol": "Protocol",
+      "anyProtocol": "Any",
+      "ports": "Destination ports",
+      "nexthopHint": "An address in an attached subnet (usually a VNF VM such as a firewall)",
+      "fromNetwork": "from {{network}}",
+      "fromSource": "source {{cidr}}",
+      "toDestination": "destination {{cidr}}",
+      "rerouteTo": "reroute to {{nexthop}}",
+      "actions": {
+        "reroute": "Reroute to another next hop",
+        "drop": "Drop",
+        "allow": "Allow"
+      },
+      "remove": "Remove policy with priority {{priority}}",
+      "hint": "Chain policies by the network traffic comes from to send it through a firewall, then an IDS, and so on.",
+      "errors": {
+        "priority": "Enter a number from 1 to 32767.",
+        "priorityTaken": "A policy with this priority already exists.",
+        "condition": "Choose at least one condition. For all traffic, use destination 0.0.0.0/0.",
+        "cidr": "Enter a CIDR such as 10.10.0.0/24.",
+        "portsProtocol": "Ports need TCP or UDP.",
+        "ports": "Enter 80 or 80-443.",
+        "nexthop": "Enter the next hop address.",
+        "family": "Source, destination and next hop must be the same family (IPv4 or IPv6)."
+      },
+      "nexthop": "Reroute next hop"
+    }
   },
   "fip": {
     "empty": {

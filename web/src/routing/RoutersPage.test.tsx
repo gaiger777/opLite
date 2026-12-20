@@ -220,6 +220,59 @@ it("adds a static route after checking it", async () => {
   expect(sent[0]).toEqual({ routes: [{ destination: "10.30.0.0/16", nexthop: "10.10.0.254" }] });
 });
 
+it("adds and removes router policies", async () => {
+  sdnIsReady();
+  mockLists({ node: [N1], network: [EXT, T1] });
+  const r1 = {
+    ...R1,
+    spec: {
+      ...R1.spec,
+      policies: [
+        { priority: 50, protocol: "tcp" as const, ports: "23", action: { type: "drop" as const } },
+      ],
+    },
+  };
+  routers([r1]);
+  const sent: unknown[] = [];
+  server.use(
+    http.patch(apiUrl(`/routers/${R1.id}`), async ({ request }) => {
+      sent.push(await request.json());
+      return HttpResponse.json(r1);
+    }),
+  );
+  renderPage(<RoutersPage />);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Open router r1" }));
+  const sheet = await screen.findByRole("dialog", { name: "Router r1" });
+  const table = within(sheet).getByRole("table", { name: "Policies" });
+  expect(within(table).getByText("tcp 23")).toBeVisible();
+  expect(within(table).getByText("Drop")).toBeVisible();
+  await user.click(within(sheet).getByRole("button", { name: "Add policy" }));
+  await user.type(within(sheet).getByLabelText("Priority"), "100");
+  await user.click(within(sheet).getByRole("button", { name: "Add" }));
+  expect(within(sheet).getByRole("alert")).toHaveTextContent("Choose at least one condition");
+  await user.selectOptions(within(sheet).getByLabelText("Coming from network"), "t1");
+  await user.type(within(sheet).getByLabelText("Destination (CIDR)"), "0.0.0.0/0");
+  await user.type(within(sheet).getByLabelText("Reroute next hop"), "10.10.0.5");
+  await user.click(within(sheet).getByRole("button", { name: "Add" }));
+  await waitFor(() => expect(sent).toHaveLength(1));
+  expect(sent[0]).toEqual({
+    policies: [
+      r1.spec.policies[0],
+      {
+        priority: 100,
+        from_network: "t1",
+        destination: "0.0.0.0/0",
+        action: { type: "reroute", nexthop: "10.10.0.5" },
+      },
+    ],
+  });
+  await user.click(within(table).getByRole("button", { name: "Remove policy with priority 50" }));
+  await waitFor(() => expect(sent).toHaveLength(2));
+  expect(sent[1]).toEqual({ policies: [] });
+  await expectNoAxeViolations(sheet);
+});
+
 it("creates a router with an external network, SNAT off and interfaces", async () => {
   sdnIsReady();
   mockLists({ node: [N1], network: [EXT, T1, T2] });
