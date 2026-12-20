@@ -55,6 +55,40 @@ async function pickCondition(user: User, kind: string) {
   return pop;
 }
 
+// 용량 예측 경보(계획 81)는 값 대신 남은 날을 말하고, 원인·해결에서 그 대상의 예측으로 간다(사용자 2026-12-20: "값 20"으로는
+// 무엇인지·어떻게 고칠지 몰랐다).
+it("tells how many days a capacity runway alert has left and links its forecast", async () => {
+  server.use(
+    http.get(apiUrl("/alerts"), () =>
+      HttpResponse.json({
+        alerts: [
+          {
+            rule: "r9",
+            rule_name: "default-capacity-runway",
+            severity: "warning",
+            condition: "capacity_runway",
+            subject: { kind: "pool", id: "p1", name: "bk", node: "svc01" },
+            state: "firing",
+            since: 1_800_000_000_000,
+            value: 20,
+          },
+        ],
+        unreachable: [],
+        unsupported: [],
+      }),
+    ),
+  );
+  renderPage(<AlertsPage />, { path: "/alerts" });
+  const list = await screen.findByRole("list", { name: "Active" });
+  expect(list).toHaveTextContent("about 20 days left");
+  expect(list).not.toHaveTextContent("value 20");
+  await userEvent.click(within(list).getByText("Cause and fix", { selector: "summary" }));
+  expect(within(list).getByRole("link", { name: "See the forecast" })).toHaveAttribute(
+    "href",
+    "/capacity-planning?scope=pool%3Ap1",
+  );
+});
+
 it("lists active alerts and nodes that did not answer", async () => {
   server.use(
     http.get(apiUrl("/alerts"), () =>

@@ -3526,7 +3526,7 @@ fn runway_left(
     f: &ForecastResponse,
     cluster: Option<(Uuid, String)>,
 ) -> Vec<(AlertSubject, bool, Option<String>, Option<i64>)> {
-    use orbivisor_types::forecast::{DAY_MS, Trend, TrendStatus};
+    use orbivisor_types::forecast::{DAY_MS, Trend, TrendStatus, WARN_RATIO};
     let wanted: std::collections::BTreeSet<RunwayResource> = if resources.is_empty() {
         RunwayResource::DEFAULTS.into_iter().collect()
     } else {
@@ -3538,12 +3538,15 @@ fn runway_left(
             .map(|t| t.date().to_string())
             .unwrap_or_default()
     };
+    // 흔들리는 추세(R² < 0.3 — 시험·백업으로 오르내린 사용)는 지금 사용이 주의 선(80 %) 아래면 믿지 않는다: 18 %인
+    // 풀이 "20일 뒤 가득"으로 울렸다(사용자 2026-12-20). 지금 값을 모르면 예전처럼 본다.
+    let shaky = |t: &Trend| t.unsteady && t.current.is_some_and(|c| c < t.capacity * WARN_RATIO);
     // 한 자원의 문구와 남은 날(울리지 않으면 None)
     let check = |label: String, t: &Trend| -> Option<(String, i64)> {
         match (t.status, t.full_at, t.full_range) {
             (TrendStatus::AlreadyFull, ..) => Some((format!("{label} is already full"), 0)),
             (TrendStatus::Ok, Some(full), Some(range))
-                if range.early - today < i64::from(days) * DAY_MS =>
+                if range.early - today < i64::from(days) * DAY_MS && !shaky(t) =>
             {
                 let late = range.late.map_or_else(|| "over a year".to_string(), date);
                 let left = (full - today).div_euclid(DAY_MS).max(0);
@@ -4502,6 +4505,29 @@ mod tests {
         let got = seen(&only, 50, &[]);
         assert_eq!(got.len(), 1);
         assert_eq!((got[0].0, got[0].2), (SubjectKind::Node, true), "{got:?}");
+    }
+
+    /// 흔들리는 추세(`unsteady` — 시험 자료로 오르내린 풀)는 지금 사용이 주의 선(80 %) 아래면 울리지 않는다: 실험실
+    /// 풀이 18 %인데 "20일 뒤 가득"으로 사흘째 울렸다(사용자 2026-12-20). 주의 선을 넘었으면 울린다.
+    #[test]
+    fn an_unsteady_trend_fires_only_above_the_warn_line() {
+        let cluster = Some((Uuid::from_u128(1), "lab".into()));
+        let rule = capacity_rule(json!({"kind": "capacity_runway"}));
+        let pool_fires = |current: f64| {
+            let mut f = forecast();
+            let used = &mut f.pools[0].used;
+            used.unsteady = true;
+            used.current = Some(current);
+            runway_findings(&rule, 30, &[], &f, cluster.clone())
+                .into_iter()
+                .find(|(s, ..)| s.kind == SubjectKind::Pool)
+                .unwrap()
+                .1
+        };
+        // 용량 2.0의 50 %
+        assert!(!pool_fires(1.0));
+        // 85 %
+        assert!(pool_fires(1.7));
     }
 
     /// 리뷰 1: 노드가 빠진 예측은 클러스터 경보를 그대로 둔다(풀었다 다시 울리지 않게). 빠진 노드·풀도 그대로.

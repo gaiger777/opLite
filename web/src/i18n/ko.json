@@ -4542,6 +4542,7 @@
     },
     "valueThreshold": "값 {{value}} · 기준 {{threshold}}",
     "value": "값 {{value}}",
+    "seeForecast": "예측 보기",
     "since": "{{time}}부터",
     "tab": {
       "active": "활성",
