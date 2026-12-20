@@ -1126,6 +1126,67 @@ orbivisorctl router delete r1                                     # 인터페이
   포트 하나). 루트 `cluster.read`가 없는 사용자(폴더 테넌트)에게는 게이트웨이 노드 이름(`gateways[].node`·`hosting`)이 빈 글이다
   — 순위·우선순위·주인 표시는 보인다. `If-Match` 없이 지워도 읽은 리비전으로 지워, 그사이 인터페이스가 더해졌으면 지우지 않는다.
 
+### 라우터 정책과 서비스 체이닝
+
+라우터 정책(계획 139-3)은 "이 네트워크에서 들어온, 이런 주소·프로토콜의 트래픽은 저 VNF로 돌려라(또는 버려라·그대로 보내라)"를
+라우터에 적는다. 경로는 받는 주소만 보지만 정책은 **들어온 네트워크·보낸 주소·받는 주소·프로토콜·받는 포트**를 함께 본다. OVN
+`Logical_Router_Policy`를 그대로 쓰고(Neutron·NSX의 정책 경로와 같은 쓰임), 경로보다 먼저 본다.
+
+```bash
+orbivisorctl router policy add r1 --priority 100 --from t1 --destination 0.0.0.0/0 --reroute 10.30.0.5
+orbivisorctl router policy add r1 --priority 50 --protocol tcp --ports 23 --drop --description "텔넷 막기"
+orbivisorctl router policy add r1 --priority 40 --source 10.10.0.0/24 --destination 10.20.0.0/24 --allow
+orbivisorctl router policy remove r1 50
+orbivisorctl router get r1
+# ...
+# PRIORITY  FROM  SOURCE        DESTINATION   PROTOCOL  ACTION
+# 100       t1    -             0.0.0.0/0     -         reroute 10.30.0.5
+# 40        -     10.10.0.0/24  10.20.0.0/24  -         allow
+```
+
+- **칸.** 우선순위 1~32767(클수록 먼저, 라우터 안에서 겹치지 않음), 들어온 네트워크(`--from` — 이 라우터의 인터페이스만), 보낸
+  주소·받는 주소(CIDR), 프로토콜 `tcp`·`udp`·`icmp`(icmp는 주소 체계를 따라 ICMP·ICMPv6), 받는 포트(`80`·`80-443`, tcp·udp만),
+  동작(`--reroute IP` 다른 다음 홉으로 돌림 · `--drop` 버림 · `--allow` 그대로 보냄 — 낮은 정책을 건너뜀), 설명 200자. 조건이 하나도
+  없으면 400이다(모든 트래픽을 잡는 정책은 실수이기 쉽다 — 정말 모두면 `--destination 0.0.0.0/0`). 라우터 하나에 64개까지.
+- **다음 홉.** 정적 경로와 같다: 붙은 서브넷 안의 주소(보통 VNF VM의 NIC 주소), 보낸·받는 주소와 같은 체계. VNF VM은 남의 주소를
+  보내고 받으므로 그 NIC에 허용 주소(계획 139-2)를 준다.
+- **조건식은 쓰지 않는다.** 서버가 칸에서 OVN `match`를 만든다. 예: `inport == "opl-lrp-<t1 id>" && ip4 && tcp && tcp.dst >= 80 &&
+  tcp.dst <= 443`(접두사 0인 주소는 그 체계 전체 `ip4`로).
+- **웹.** 라우터 서랍의 **정책** 표(우선순위 순 — 조건·동작·설명, 빼기)와 "정책 더하기" 폼.
+- **API.** `RouterSpec.policies`(목록) — 만들기와 `PATCH /api/v1/routers/{name}`의 `policies`(목록 통째로, `If-Match`). 한 정책은
+  `{"priority": 100, "from_network": "t1", "destination": "0.0.0.0/0", "protocol": "tcp", "ports": "80-443", "action": {"type":
+  "reroute", "nexthop": "10.30.0.5"}, "description": "..."}`이고 동작은 `{"type": "drop"}`·`{"type": "allow"}`도 된다. 정책이 든
+  요청은 모든 노드가 기능 `router-policies`를 알려야 한다(아니면 409 `cluster_upgrading`).
+
+**체이닝(방화벽 → IDS).** "체인" 리소스는 따로 없다. 정책을 **들어온 네트워크**로 이어 건다. t1의 VM이 바깥으로 나가는 트래픽을
+방화벽 VNF(svc1 망의 10.30.0.5)에, 방화벽을 나온 것을 IDS VNF(svc2 망의 10.40.0.5)에 지나게 하려면:
+
+```text
+ t1 VM ──▶ r1 ──(정책 100: from t1 → 10.30.0.5)──▶ 방화벽 VNF (svc1)
+                                                     │ 걸러 r1로 돌려보냄
+ r1 ◀────────────────────────────────────────────────┘
+ r1 ──(정책 90: from svc1 → 10.40.0.5)──▶ IDS VNF (svc2)
+                                             │ 살펴 r1로 돌려보냄
+ r1 ◀────────────────────────────────────────┘
+ r1 ──(svc2에서 온 것: 정책 없음, 보통 경로)──▶ 바깥(ext)
+```
+
+```bash
+orbivisorctl router create r1 --external ext --interface t1 --interface svc1 --interface svc2
+orbivisorctl router policy add r1 --priority 100 --from t1 --destination 0.0.0.0/0 --reroute 10.30.0.5 --description 방화벽
+orbivisorctl router policy add r1 --priority 90 --from svc1 --destination 0.0.0.0/0 --reroute 10.40.0.5 --description IDS
+```
+
+VNF는 받은 패킷을 걸러 자기 기본 경로(그 망의 라우터 주소)로 돌려보내기만 하면 된다. 안쪽 네트워크끼리(동서) 트래픽을 체인에서
+빼려면 그 목적지를 `--allow`로 더 높은 우선순위에 둔다. 정책은 한 방향이다: 바깥에서 돌아오는 응답은 VNF를 거치지 않는다.
+체인의 돌리기 정책에는 늘 `--from`을 준다 — `--from` 없이 주소로만 고른 돌리기는 VNF가 라우터로 돌려보낸 패킷도 다시 잡아 그
+VNF로 돌려 고리가 된다.
+
+**보안.** 정책은 그 라우터를 지나는 트래픽만 바꾼다(들어온 네트워크는 그 라우터의 인터페이스만). 권한은 라우터 편집과 같고, 정책을
+바꾸면 경로처럼 **그 라우터의 모든 인터페이스 네트워크의 `network.config`**가 있어야 한다. 사용자 글은 OVN에 들어가지 않는다(주소·
+포트는 숫자로 검사한 값, 포트 이름은 서버가 정함). 정책 바꾸기는 감사에 `router policies r1 (N)`으로 남는다. 네트워크 주인이
+`router detach`로 자기 네트워크를 떼면 그 네트워크에서 들어온 것을 고르던 정책도 함께 빠진다.
+
 ### 게이트웨이 HA
 
 라우터의 바깥 포트(OVN 분산 게이트웨이 포트)는 **한 번에 한 게이트웨이 노드**에 있다. SNAT, 중앙 유동 IP, 물리 망에 대한 ARP
@@ -1709,6 +1770,7 @@ orbivisorctl alert rule create gw --condition sdn_gateway_unavailable --for 30s 
 | 방화벽 뜻 | 허용만·순서 없음(그룹의 합집합) | pve-firewall(SDN과 따로, 순서 있는 규칙) | 분산 방화벽: 범주별 순서대로 처음 맞는 규칙 | 보안 그룹 그대로(순서대로 처음 맞는 규칙, drop 규칙) — 단순 NIC와 같은 리소스·뜻 |
 | 테넌트·할당량 | 프로젝트, 라우터·유동 IP 할당량 | 없음 | 프로젝트·VPC | 네트워크 폴더, 할당량 `routers`·`floating_ips` |
 | 설치·운영 | 배포 도구가 따로 | 내장(SDN은 FRR 따로) | NSX Manager·Edge VM | orbivisord가 OVN 설치, physnet·게이트웨이는 노드 설정 한 줄 |
+| 정책 경로·서비스 삽입 | 정책 경로 없음(포트 쌍 SFC는 networking-sfc, ML2/OVN 지원 적음) | 없음 | 정책 기반 라우팅·서비스 삽입(Partner SVM) | 라우터 정책(계획 139-3): 들어온 네트워크·주소·프로토콜로 reroute·drop·allow, 들어온 네트워크로 이어 체이닝 |
 
 ### 부하 분산·QoS·옮기기: Octavia·Proxmox·NSX와 견주기
 
@@ -1859,7 +1921,8 @@ ovn-nbctl --db=unix:/run/orbivisor/ovn/nb.sock --no-leader-only lsp-list opl-<�
 - SDN → 단순 옮기기(되돌리기만), VXLAN 장치를 통째로 OVN으로 바꾸기, 실행 중 단순 ↔ 단순 NIC 네트워크 바꾸기.
 - OVN 잠금 다음: `Port_Binding` 주인 견주기 경보, 클러스터 CA 바꾸기·인증서 폐기, Geneve IPsec, NB 읽기 전용 원격.
 - 토폴로지에서 끌어 놓아 잇기(라우터 인터페이스 만들기 따위), 노드·랙 배치(계획 70의 2.5D 클러스터 보기).
-- 라우터끼리 잇기, 공급자 네트워크를 인터페이스로, 바깥 게이트웨이 여럿·ECMP, 정책 경로, 포트 포워딩.
+- 라우터끼리 잇기, 공급자 네트워크를 인터페이스로, 바깥 게이트웨이 여럿·ECMP, 포트 포워딩. (정책 경로는 계획 139-3 —
+  [라우터 정책과 서비스 체이닝](#라우터-정책과-서비스-체이닝). 정책의 ECMP·L2 투명 서비스 삽입·체인 리소스는 아직 없다.)
 - 보안 그룹을 폴더에(테넌트가 자기 그룹을 만듦), 관리자 정책 층. (다른 그룹을 원격으로 가리키는 규칙과 ACL 로그·맞은 수는 계획 89 —
   [흐름 관측과 보안 그룹 제안](flows.md).)
 - 서브넷 `default_route: false`(SDN NIC 여럿인 VM), DNS 이름, 접두사 위임, BGP·EVPN 광고, OVN 연동(IC), physnet에 물리 NIC를
