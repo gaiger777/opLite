@@ -51,7 +51,8 @@ fn require_services(state: &AppState) -> Result<(), ApiError> {
     Ok(())
 }
 
-/// 원본 네트워크의 `network.config`와 대상 네트워크의 `network.assign`(없는 네트워크는 엔진이 400을 낸다)
+/// 원본 네트워크의 `network.config`와 대상 네트워크의 `network.assign`(없는 네트워크는 엔진이 400을 낸다). 원본에 허용 주소
+/// NIC가 있으면(계획 139-2 — 옮긴 NIC가 대상에서 남의 주소로 보내게 된다) 대상의 `network.config`도.
 fn require_networks(
     state: &AppState,
     principal: &Principal,
@@ -64,7 +65,17 @@ fn require_networks(
     )?;
     state
         .authz
-        .require_networks(principal, [spec.target.as_str()])
+        .require_networks(principal, [spec.target.as_str()])?;
+    let (_, vms) = state.cluster.list::<VmSpec>()?;
+    if vms.iter().any(|v| {
+        v.spec
+            .nics
+            .iter()
+            .any(|n| n.network == spec.source && !n.allowed_addresses.is_empty())
+    }) {
+        crate::vms::require_allowed_addresses(state, principal, &spec.target)?;
+    }
+    Ok(())
 }
 
 /// 부른 사용자가 VM의 `vm.config`를 가졌는지(계획의 "권한 없음")

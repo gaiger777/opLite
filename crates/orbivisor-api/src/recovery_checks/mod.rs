@@ -502,6 +502,22 @@ pub async fn promote_check(
     state
         .authz
         .require_networks(&principal, map.values().map(String::as_str))?;
+    // 시험 VM의 허용 주소 NIC(계획 139-2, 백업에서 온 것)를 운영 네트워크로 넘기면 그 네트워크의 `network.config`
+    for id in current.status.attempts.iter().filter_map(|a| a.vm_id) {
+        let Some(vm) = c.get::<orbivisor_types::vm::VmSpec>(id)? else {
+            continue;
+        };
+        for nic in vm
+            .spec
+            .nics
+            .iter()
+            .filter(|n| !n.allowed_addresses.is_empty())
+        {
+            if let Some(to) = map.get(&nic.network) {
+                crate::vms::require_allowed_addresses(&state, &principal, to)?;
+            }
+        }
+    }
     let check = mark(&state, &key, |k| {
         if k.status.promote.is_some() {
             return Ok(None);

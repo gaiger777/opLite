@@ -627,6 +627,7 @@ pub fn desired_observed(
                     // 주소 전환(계획 128): 포트 보안만 옛 주소도 받는다 — `addresses`(DHCP·ARP 응답)는 새 주소만.
                     let allowed =
                         nic.allowed_ips(v.status.started_at, orbivisor_types::task::now_ms());
+                    // 허용 주소(계획 139-2): 대역(`IP/plen`)을 끝에 붙인다 — 보낸 주소와 들어오는 목적지 검사가 함께 받는다.
                     let security = std::iter::once(address.clone())
                         .chain(
                             allowed
@@ -634,6 +635,7 @@ pub fn desired_observed(
                                 .filter(|ip| !ips.contains(ip))
                                 .map(ToString::to_string),
                         )
+                        .chain(nic.allowed_addresses.iter().map(ToString::to_string))
                         .collect::<Vec<_>>()
                         .join(" ");
                     let dhcpv4 = ips
@@ -2410,13 +2412,14 @@ pub fn fence(
     (ops, ids)
 }
 
-/// NIC 하나의 칸(네트워크, MAC, 주소, 보안 그룹, QoS — 계획 67)
+/// NIC 하나의 칸(네트워크, MAC, 주소, 보안 그룹, QoS — 계획 67, 허용 주소 — 계획 139-2)
 type NicInputs = (
     String,
     Option<String>,
     Vec<std::net::IpAddr>,
     Vec<String>,
     Option<orbivisor_types::qos::NicQos>,
+    Vec<orbivisor_types::security_group::Cidr>,
 );
 
 /// 논리 포트([`desired`])에 쓰이는 VM의 칸: 템플릿인지, NIC(네트워크·MAC·주소·보안 그룹), 전원·배정 노드, 실행 단계·노드·
@@ -2448,6 +2451,8 @@ impl VmInputs {
                         n.allowed_ips(status.started_at, 0),
                         n.security_groups.clone(),
                         n.qos,
+                        // 허용 주소(계획 139-2 — 포트 보안)
+                        n.allowed_addresses.clone(),
                     )
                 })
                 .collect(),

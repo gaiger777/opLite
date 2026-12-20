@@ -392,6 +392,52 @@ async fn ports_and_dhcp_reach_the_nb_and_follow_spec_changes() {
     assert!(nb.rows("DHCP_Options").is_empty());
 }
 
+/// 계획 139-2: 허용 주소는 `port_security` 끝에 대역으로 붙고 `addresses`(DHCP·ARP 응답)는 그대로다. 바꾸면 포트만 다시 쓴다.
+#[tokio::test]
+async fn allowed_addresses_extend_port_security_only() {
+    let nb = Nb::new().await;
+    let mut net = sdn_net("tenant");
+    net.spec.subnets = serde_json::from_value(json!([{ "cidr": "10.0.0.0/24" }])).unwrap();
+    let mut vm = vm_on(
+        "fw",
+        json!([{ "network": "tenant", "model": "virtio", "mac": "52:54:00:00:00:01",
+                 "ips": ["10.0.0.5"], "allowed_addresses": ["0.0.0.0/0", "2001:db8::/32"] }]),
+    );
+    let want = desired(
+        std::slice::from_ref(&net),
+        std::slice::from_ref(&vm),
+        &[],
+        TAG,
+    );
+    let p = &want.switches[0].ports[0];
+    assert_eq!(p.addresses, ["52:54:00:00:00:01 10.0.0.5"]);
+    assert_eq!(
+        p.port_security,
+        ["52:54:00:00:00:01 10.0.0.5 0.0.0.0/0 2001:db8::/32"]
+    );
+    assert_eq!(nb.sync(&want, "1:1").await, 1);
+    assert_eq!(
+        parse_strings(&nb.rows("Logical_Switch_Port")[0]["port_security"]),
+        ["52:54:00:00:00:01 10.0.0.5 0.0.0.0/0 2001:db8::/32"]
+    );
+    assert_eq!(nb.sync(&want, "1:2").await, 0);
+    // 빼면 주소만의 포트 보안으로 돌아간다. VM 칸(`VmInputs`)도 바뀐 것으로 본다.
+    let before = VmInputs::of(&vm.spec, &vm.status);
+    vm.spec.nics[0].allowed_addresses.clear();
+    assert_ne!(before, VmInputs::of(&vm.spec, &vm.status));
+    let want = desired(
+        std::slice::from_ref(&net),
+        std::slice::from_ref(&vm),
+        &[],
+        TAG,
+    );
+    assert_eq!(nb.sync(&want, "1:3").await, 1);
+    assert_eq!(
+        parse_strings(&nb.rows("Logical_Switch_Port")[0]["port_security"]),
+        ["52:54:00:00:00:01 10.0.0.5"]
+    );
+}
+
 #[test]
 fn tokens_parse() {
     assert_eq!(parse_token("3:17"), Some((3, 17)));

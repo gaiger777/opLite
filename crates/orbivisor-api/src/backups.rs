@@ -955,6 +955,8 @@ pub(crate) async fn start_restore(
         state
             .authz
             .require_networks(principal, remapped.nics.iter().map(|n| n.network.as_str()))?;
+        // 되살릴 VM의 허용 주소(계획 139-2): 새 VM이라 백업에 있던 것도 그 네트워크의 `network.config`
+        crate::vms::check_allowed_addresses(&state, principal, &remapped, None)?;
     }
     // 폴더 할당량: 되살릴 VM과 디스크(백업한 가상 크기)
     let bytes = backup

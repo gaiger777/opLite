@@ -1105,6 +1105,7 @@ mod tests {
     fn nic(last: u8) -> NicSpec {
         NicSpec {
             ips: Vec::new(),
+            allowed_addresses: Vec::new(),
             qos: None,
             network: "lan".into(),
             model: NicModel::Virtio,

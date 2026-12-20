@@ -144,7 +144,7 @@ pub fn firewall_nics(
 /// 단순 NIC의 포트 보안(계획 107 §6): IPAM 주소(`ips`)가 있으면 그 주소만 보낸 주소로 받고, 내장 DHCP NIC
 /// ([`NetworkSpec::kernel_dhcp`])면 DHCP 요청을 브리지로 넘기지 않는다. 주소가 없으면 None(계획 107 전과 같다). 찾지 못한
 /// 네트워크의 주소 NIC도 주소 검사는 한다(막는 쪽). 켜진 채 주소를 바꾼 NIC(계획 128)는 살아 있고 시한 전인 전환의 옛 주소도
-/// 받는다(`started_at`은 VM의 `status.started_at`). 내장 DHCP는 새 주소만 준다.
+/// 받는다(`started_at`은 VM의 `status.started_at`). 내장 DHCP는 새 주소만 준다. 허용 주소(계획 139-2)는 대역으로 함께 받는다.
 fn port_security(
     nic: &NicSpec,
     network: Option<&NetworkSpec>,
@@ -155,6 +155,7 @@ fn port_security(
     }
     Some(PortSecurity {
         ips: nic.allowed_ips(started_at, orbivisor_types::task::now_ms()),
+        prefixes: nic.allowed_addresses.clone(),
         dhcp_guard: network.is_some_and(|n| n.kernel_dhcp(&nic.ips).is_some()),
         only: false,
     })
@@ -457,6 +458,7 @@ pub(crate) mod tests {
     fn nic(mac: Option<MacAddr>, groups: &[&str]) -> NicSpec {
         NicSpec {
             ips: Vec::new(),
+            allowed_addresses: Vec::new(),
             qos: None,
             network: "lan".into(),
             model: NicModel::Virtio,
@@ -703,6 +705,7 @@ pub(crate) mod tests {
         let port = |ip: &str, dhcp_guard, only| {
             Some(PortSecurity {
                 ips: vec![ip.parse().unwrap()],
+                prefixes: Vec::new(),
                 dhcp_guard,
                 only,
             })
@@ -735,6 +738,33 @@ pub(crate) mod tests {
         let nics = firewall_nics(&[a], &groups, &networks, &observed);
         assert!(nics[0].observe.as_ref().unwrap().only, "{nics:?}");
         assert_eq!(nics[0].port, port("10.0.0.5", true, true));
+    }
+
+    /// 계획 139-2: 커널 NIC의 허용 주소는 포트 보안의 대역이 된다(주소는 `ips` 그대로, DHCP 가드도 `ips`로).
+    #[test]
+    fn allowed_addresses_become_port_security_prefixes() {
+        let networks = [Resource::new(
+            "lan",
+            serde_json::from_value(
+                serde_json::json!({ "vxlan": { "vni": 10 }, "subnets": [{ "cidr": "10.0.0.0/24" }] }),
+            )
+            .unwrap(),
+        )];
+        let mut n = nic(Some(mac(1)), &[]);
+        n.network = "lan".into();
+        n.ips = vec!["10.0.0.5".parse().unwrap()];
+        n.allowed_addresses = vec!["0.0.0.0/0".parse().unwrap()];
+        let a = vm("a", None, vec![n]);
+        let nics = firewall_nics(&[a], &[], &networks, &none());
+        assert_eq!(
+            nics[0].port,
+            Some(PortSecurity {
+                ips: vec!["10.0.0.5".parse().unwrap()],
+                prefixes: vec!["0.0.0.0/0".parse().unwrap()],
+                dhcp_guard: true,
+                only: true,
+            })
+        );
     }
 
     /// 스펙에서 뺐지만 도는 QEMU에 아직 붙은 NIC(게스트가 내려 주지 않음)는 기록된 보안 그룹으로 계속 막는다.

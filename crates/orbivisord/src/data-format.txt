@@ -449,3 +449,5 @@
 1 9583d98cd10f6537e65561ef77ecc8653cbe315d794374f1a1cbd1815186c657
 # 원인 찾기 capacity_runway 증상·capacity_forecast 점검(진단 응답만, 저장 자료형 변경 없음 — 같은 번호)
 1 0d22634fa9a9277f8f948b436f8bfced4fe96a8e767f63bd177536d0b552984c
+# 계획 139-2: NIC 허용 주소 NicSpec.allowed_addresses(비면 쓰지 않음 — 옛 VM 바이트 그대로, 기능 상수 nic-allowed-addresses로 막혀 섞인 판에서 쓰이지 않음) — 같은 번호
+1 5aa42f8bde87ccce704a18d6dd6272e2ac5d1485219142a748f8aee068b281b2

@@ -577,6 +577,14 @@ impl VmSpec {
                 qos.validate()
                     .map_err(|e| ValidationError::NicQos(i, e.to_string()))?;
             }
+            if nic.allowed_addresses.len() > MAX_ALLOWED_ADDRESSES {
+                return Err(ValidationError::TooManyAllowedAddresses(i));
+            }
+            for (j, a) in nic.allowed_addresses.iter().enumerate() {
+                if let Some(b) = nic.allowed_addresses[..j].iter().find(|b| a.overlaps(b)) {
+                    return Err(ValidationError::AllowedAddressOverlap(i, *b, *a));
+                }
+            }
         }
         if let Some(schedule) = &self.snapshot_schedule
             && !(1..=MAX_SCHEDULE_KEEP).contains(&schedule.keep)
@@ -857,6 +865,20 @@ pub enum ValidationError {
     NicIps(usize),
     #[error("nics[{0}]: {1}")]
     NicQos(usize, String),
+    /// 허용 주소가 너무 많다(계획 139-2, 400 `invalid_nic`)
+    #[error("nics[{0}]: a NIC can have at most {MAX_ALLOWED_ADDRESSES} allowed addresses")]
+    TooManyAllowedAddresses(usize),
+    /// 허용 주소 둘이 겹친다(같은 대역 포함, 400 `invalid_nic`)
+    #[error("nics[{0}]: allowed addresses {1} and {2} overlap")]
+    AllowedAddressOverlap(
+        usize,
+        crate::security_group::Cidr,
+        crate::security_group::Cidr,
+    ),
+    /// 주소(`ips`) 없는 NIC의 허용 주소(400 `invalid_nic` — 주소가 없으면 포트 보안도 없다). IPAM이 주소를 채운 뒤
+    /// [`VmSpec::check_allowed_addresses_have_ips`]가 본다.
+    #[error("nics[{0}]: allowed addresses need NIC addresses (ips)")]
+    AllowedAddressesNeedIps(usize),
     #[error("ha.max_restart and ha.max_relocate must be between 0 and {MAX_HA_COUNT}")]
     HaCount,
     #[error("ha.priority must be between 0 and {MAX_HA_PRIORITY}")]
@@ -1222,6 +1244,13 @@ pub struct NicSpec {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "openapi", schema(value_type = Vec<String>, default))]
     pub ips: Vec<std::net::IpAddr>,
+    /// 포트 보안이 `ips` 밖에서 더 받는 보낸 주소 대역(계획 139-2 — 남의 패킷을 넘겨주는 라우터·방화벽 VM). 들어오는 쪽(SDN
+    /// 목적지 검사)도 이 대역을 받는다. [`MAX_ALLOWED_ADDRESSES`]개까지, 서로 겹치지 않게, 주소(`ips`)가 있는 NIC에만. 넣거나
+    /// 넓히려면 그 네트워크의 `network.config`가 있어야 한다(API). DHCP·ARP 응답·IPAM은 `ips`만 쓴다. 비면 쓰지 않아 옛 노드도
+    /// VM을 푼다(모든 노드가 `nic-allowed-addresses`를 알릴 때만 쓴다).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(value_type = Vec<String>, default))]
+    pub allowed_addresses: Vec<crate::security_group::Cidr>,
     /// 보내기·받기 속도 제한과 DSCP(계획 67). SDN NIC는 OVN `QoS` 행, 단순 NIC는 tap의 tc(속도만). 없으면 쓰지 않아 옛
     /// 노드도 VM을 푼다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1255,6 +1284,24 @@ pub struct NicIpTransition {
 
 /// 전환 하나에 둘 수 있는 옛 주소 수(체계마다)
 pub const MAX_TRANSITION_IPS_PER_FAMILY: usize = 2;
+
+/// NIC 하나의 허용 주소 대역 수(계획 139-2)
+pub const MAX_ALLOWED_ADDRESSES: usize = 16;
+
+impl VmSpec {
+    /// 허용 주소(계획 139-2)가 있는 NIC는 주소(`ips`)도 있어야 한다. 주소는 API가 IPAM으로 채우므로 [`VmSpec::validate`]가 아니라
+    /// 채운 뒤에 부른다.
+    pub fn check_allowed_addresses_have_ips(&self) -> Result<(), ValidationError> {
+        match self
+            .nics
+            .iter()
+            .position(|n| !n.allowed_addresses.is_empty() && n.ips.is_empty())
+        {
+            Some(i) => Err(ValidationError::AllowedAddressesNeedIps(i)),
+            None => Ok(()),
+        }
+    }
+}
 
 impl NicSpec {
     /// 살아 있는 전환(계획 128 §1): `boot`가 VM의 지금 `started_at`과 같다. 시각은 보지 않는다(Raft 겹침 키처럼 결정적인 곳).
@@ -3611,6 +3658,71 @@ mod tests {
         assert_eq!(
             s.validate().unwrap_err().to_string(),
             "nics[0]: qos needs out_mbps, in_mbps or dscp (leave qos out for none)"
+        );
+    }
+
+    /// 계획 139-2: 허용 주소가 없는 NIC는 옛 JSON 그대로, 있으면 왕복하고 16개까지·겹침 없이·주소 있는 NIC에만이다.
+    #[test]
+    fn nic_allowed_addresses_round_trip_and_are_checked() {
+        let old = r#"{"network":"t","model":"virtio","mac":null,"ips":["10.0.0.5"]}"#;
+        let nic: NicSpec = serde_json::from_str(old).unwrap();
+        assert!(nic.allowed_addresses.is_empty());
+        assert_eq!(serde_json::to_string(&nic).unwrap(), old);
+        let json = serde_json::json!({
+            "network": "t",
+            "model": "virtio",
+            "mac": null,
+            "ips": ["10.0.0.5"],
+            "allowed_addresses": ["0.0.0.0/0", "2001:db8::/32"]
+        });
+        let nic: NicSpec = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(nic.allowed_addresses.len(), 2);
+        assert_eq!(serde_json::to_value(&nic).unwrap(), json);
+        // 호스트 비트가 켜진 대역은 풀지 않는다.
+        let mut bad = json.clone();
+        bad["allowed_addresses"] = serde_json::json!(["10.0.0.5/8"]);
+        assert!(serde_json::from_value::<NicSpec>(bad).is_err());
+
+        let with = |list: &[&str]| {
+            let mut s = sample();
+            s.nics[0].ips = vec!["10.0.0.5".parse().unwrap()];
+            s.nics[0].allowed_addresses = list.iter().map(|c| c.parse().unwrap()).collect();
+            s.validate()?;
+            s.check_allowed_addresses_have_ips()
+        };
+        assert_eq!(with(&[]), Ok(()));
+        assert_eq!(with(&["0.0.0.0/0", "::/0"]), Ok(()));
+        assert_eq!(with(&["10.1.0.0/16", "10.2.0.0/16"]), Ok(()));
+        let sixteen: Vec<String> = (0..16).map(|i| format!("10.{i}.0.0/16")).collect();
+        let refs: Vec<&str> = sixteen.iter().map(String::as_str).collect();
+        assert_eq!(with(&refs), Ok(()));
+        let seventeen: Vec<String> = (0..17).map(|i| format!("10.{i}.0.0/16")).collect();
+        let refs: Vec<&str> = seventeen.iter().map(String::as_str).collect();
+        assert_eq!(
+            with(&refs),
+            Err(ValidationError::TooManyAllowedAddresses(0))
+        );
+        assert_eq!(
+            with(&["10.0.0.0/8", "10.1.0.0/16"])
+                .unwrap_err()
+                .to_string(),
+            "nics[0]: allowed addresses 10.0.0.0/8 and 10.1.0.0/16 overlap"
+        );
+        assert!(matches!(
+            with(&["10.1.0.0/16", "10.1.0.0/16"]),
+            Err(ValidationError::AllowedAddressOverlap(0, ..))
+        ));
+        assert!(matches!(
+            with(&["192.168.0.0/24", "0.0.0.0/0"]),
+            Err(ValidationError::AllowedAddressOverlap(0, ..))
+        ));
+        // 주소 없는 NIC
+        let mut s = sample();
+        s.nics[0].allowed_addresses = vec!["0.0.0.0/0".parse().unwrap()];
+        assert_eq!(s.validate(), Ok(()));
+        assert_eq!(
+            s.check_allowed_addresses_have_ips(),
+            Err(ValidationError::AllowedAddressesNeedIps(0))
         );
     }
 

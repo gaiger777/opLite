@@ -1988,6 +1988,7 @@ mod tests {
                     .iter()
                     .map(|n| NicSpec {
                         ips: Vec::new(),
+                        allowed_addresses: Vec::new(),
                         qos: None,
                         network: n.to_string(),
                         model: NicModel::Virtio,
