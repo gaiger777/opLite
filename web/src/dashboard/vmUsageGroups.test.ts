@@ -1,5 +1,7 @@
+import { renderHook } from "@testing-library/react";
+
 import type { Node, Vm } from "@/api/types";
-import { groupByNode, hostsOf, withUnplaced } from "@/dashboard/VmUsageWidget";
+import { groupByNode, hostsOf, useNameCol, withUnplaced } from "@/dashboard/VmUsageWidget";
 import { NODE, vm } from "@/test/fixtures";
 import { CAP_B } from "@/test/physical";
 
@@ -179,4 +181,20 @@ it("keeps the no-node group steady while VMs come and go", () => {
   ]);
   expect(withUnplaced([placed], false)).toEqual([placed]);
   expect(withUnplaced([], true)).toEqual([]);
+});
+
+// 이름 열 폭은 늘기만 한다 — 긴 이름의 VM을 잇달아 만들고 지우면(실험실 soak) 폭이 오가며 표가 좌우로 흔들렸다(사용자 2026-12-20)
+test("the name column only grows", () => {
+  const { result, rerender } = renderHook(({ names }) => useNameCol(names), {
+    initialProps: { names: ["test-vm", "san-vm"] },
+  });
+  expect(result.current).toBe("18ch");
+  rerender({ names: ["test-vm", "san-vm", "soak-12200813-15340"] });
+  expect(result.current).toBe("22ch");
+  // 긴 이름의 VM이 지워져도 그대로
+  rerender({ names: ["test-vm", "san-vm"] });
+  expect(result.current).toBe("22ch");
+  // 24글자까지
+  rerender({ names: ["a".repeat(40)] });
+  expect(result.current).toBe("24ch");
 });
