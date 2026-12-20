@@ -591,3 +591,47 @@ it("says where simple-NIC rate limits can't run (review 2 m2, server qos_unsuppo
   expect(tcMissing([withTc, noTc], "")).toBeNull();
   expect(tcMissing([noTc, old], "")).toBe("");
 });
+
+it("round-trips, checks and sends NIC allowed addresses (plan 139-2)", () => {
+  const fw = vm("fw", "stopped", {
+    spec: {
+      ...vm("fw", "stopped").spec,
+      nics: [
+        {
+          network: "t1",
+          model: "virtio",
+          mac: "52:54:00:12:34:56",
+          ips: ["10.0.0.5"],
+          allowed_addresses: ["10.0.0.0/8", "0.0.0.0/0"],
+        },
+        { network: "lan", model: "virtio", mac: "52:54:00:12:34:57" },
+      ],
+    },
+  });
+  const v = fromVm(fw);
+  expect(v.nics[0]!.allowedAddresses).toBe("10.0.0.0/8, 0.0.0.0/0");
+  // 없는 NIC는 칸이 없다(옛 폼 그대로)
+  expect(v.nics[1]).not.toHaveProperty("allowedAddresses");
+  const nics = toSpec(v, "stopped", [true, false]).nics;
+  // 다른 칸을 고쳐도 허용 주소를 잃지 않는다.
+  expect(nics?.[0]?.allowed_addresses).toEqual(["10.0.0.0/8", "0.0.0.0/0"]);
+  expect(nics?.[1]).not.toHaveProperty("allowed_addresses");
+  const cleared = { ...v, nics: [{ ...v.nics[0]!, allowedAddresses: " " }] };
+  expect(toSpec(cleared, "stopped", [true]).nics?.[0]).not.toHaveProperty("allowed_addresses");
+
+  const many = Array.from({ length: 17 }, (_, i) => `10.${i}.0.0/16`).join(", ");
+  const bad = {
+    ...v,
+    nics: [
+      { ...v.nics[0]!, allowedAddresses: "10.0.0.0/33" },
+      { ...v.nics[0]!, mac: "", allowedAddresses: "10.0.0.0/8, 10.0.0.0/8" },
+      { ...v.nics[0]!, mac: "", allowedAddresses: many },
+      { ...v.nics[0]!, mac: "", allowedAddresses: "2001:db8::/32, 192.168.0.0/16" },
+    ],
+  };
+  expect(validate(bad, false, [], [true, true, true, true])).toEqual({
+    "nics.0.allowedAddresses": "vmForm.errors.allowedAddresses",
+    "nics.1.allowedAddresses": "vmForm.errors.allowedAddresses",
+    "nics.2.allowedAddresses": "vmForm.errors.allowedAddresses",
+  });
+});

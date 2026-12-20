@@ -24325,6 +24325,13 @@ export interface components {
         };
         NicSpec: {
             /**
+             * @description 포트 보안이 `ips` 밖에서 더 받는 보낸 주소 대역(계획 139-2 — 남의 패킷을 넘겨주는 라우터·방화벽 VM). 들어오는 쪽(SDN
+             *     목적지 검사)도 이 대역을 받는다. [`MAX_ALLOWED_ADDRESSES`]개까지, 서로 겹치지 않게, 주소(`ips`)가 있는 NIC에만. 넣거나
+             *     넓히려면 그 네트워크의 `network.config`가 있어야 한다(API). DHCP·ARP 응답·IPAM은 `ips`만 쓴다. 비면 쓰지 않아 옛 노드도
+             *     VM을 푼다(모든 노드가 `nic-allowed-addresses`를 알릴 때만 쓴다).
+             */
+            allowed_addresses?: string[];
+            /**
              * @description 켜진 VM에서 주소를 바꾼 뒤 옛 주소도 함께 받는 동안(계획 128). API만 쓴다 — 요청의 값은 버린다. 없으면 쓰지 않아 옛
              *     노드도 VM을 푼다(모든 노드가 `live-nic-ip`를 알릴 때만 쓴다).
              */

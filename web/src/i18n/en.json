@@ -3412,6 +3412,7 @@
       "volumeDuplicate": "Each disk needs a different volume.",
       "volumeExists": "A volume with this name already exists.",
       "macMulticast": "A multicast address (odd first byte) cannot be used.",
+      "allowedAddresses": "Write up to 16 ranges like 10.0.0.0/8 that do not overlap.",
       "macDuplicate": "Each interface needs a different MAC address.",
       "keep": "From 1 to 100.",
       "securityGroups": "Choose at most 8 security groups.",
@@ -3636,6 +3637,10 @@
     "subnetStatic": "static — set by cloud-init",
     "nicIpsKeepHint": "One IPv4 and one IPv6 address at most, separated by commas. Leave empty to keep the current addresses.",
     "nicIpsGiveRunning": "This interface has no address, so its port is off. You can give it one now; the guest picks it up at its next DHCP renewal.",
+    "nicAllowed": "Allowed addresses",
+    "nicAllowedHint": "Ranges this interface may also send from, separated by commas (16 at most). Leave empty to send only from its own addresses.",
+    "nicAllowedNoPermission": "Changing allowed addresses needs network.config on this network.",
+    "nicAllowedWarning": "This interface can send from other addresses (for router and firewall VMs).",
     "sdnPortSecurity": "Port security lets this interface send only from its MAC and addresses. On a network with subnets, an interface without an address sends nothing until it gets one.",
     "qos": {
       "title": "QoS (rate limit, DSCP)",
