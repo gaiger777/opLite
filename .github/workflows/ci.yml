@@ -1,9 +1,8 @@
 name: CI
 
+# 2026-12-20부터 손으로만 돈다: push·PR마다 돌던 시험은 배포 장비(실험실 노드)에서 scripts/test-all.sh로 돌린다. x86 시험 장비가
+# 들어오면 그곳으로 옮긴다(docs/guide/development.md "시험을 돌리는 곳").
 on:
-  push:
-    branches: [main]
-  pull_request:
   # 탐침 가지(ci-probe/**)에서 손으로 돌리는 작업(k8s-kvm). upgrade_from을 주면 upgrade 작업이 그 판(태그·커밋)에서
   # 올린다 — 릴리스를 건너뛰는 업그레이드 확인(계획 114, docs/support-policy.md).
   workflow_dispatch:

@@ -8,6 +8,13 @@ Linux에서 빌드하려면 `libssl-dev`와 `pkg-config`가 필요하다(클라�
 
 시험·빌드 환경 변수는 계획 74에서 이름이 바뀌었다(`ORBIVISOR_TEST_*` 등 — 옛 이름은 받지 않으므로 시험 서버의 셸 설정도 바꾼다).
 
+### 시험을 돌리는 곳
+
+2026-12-20부터 GitHub Actions는 손으로만 돈다(`workflow_dispatch` — push·PR·주간 일정으로는 돌지 않는다). 커밋마다의 시험은 배포 장비의
+실험실 Linux 노드에서 `scripts/test-all.sh`로 돌린다: CI의 check(fmt·clippy·작업 공간 시험·starve·metrics·가짜 vSphere·노드 100개 규모·
+qemu-img 스토리지)·web·shell·deny 단계와 같다. 시스템을 바꾸는 작업(linux-kvm·ldap·package·ceph·ovn·install-media …)은 x86 시험 장비가
+들어오면 그곳에서 돌리고, 그때까지는 필요할 때 GitHub에서 손으로 돌린다(`gh workflow run ci.yml`).
+
 ```bash
 cargo test --workspace                                              # 단위 테스트
 scripts/flaky.sh -p orbivisor-api --test vms failed_start_fails_the_task -- --test-threads 8 -- 50   # 간헐 실패 확인: 같은 시험 N번, 실패 수·첫 실패 로그

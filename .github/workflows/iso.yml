@@ -4,13 +4,9 @@ name: ISO
 # 디스크로 부팅 → 첫 부팅 cluster init 출력(직렬 콘솔)으로 orbivisorctl login·node list(VERSION이 빌드 버전)·node get.
 # BIOS(isolinux 메뉴)와 UEFI(OVMF, grub 메뉴) 두 경로를 따로 돌린다. UEFI 경로는 먼저 Secure Boot(MS 키)로 설치기까지 켜 본다.
 # 오래 걸리므로(설치에 미러가 필요하다) PR마다 돌리지 않는다.
+# 2026-12-20부터 손으로만 돈다(ci.yml 머리 참고).
 on:
   workflow_dispatch:
-  schedule:
-    - cron: "0 3 * * 1"
-  push:
-    branches: ["ci-probe/**"]
-    tags: ["v*"]
 
 env:
   CARGO_TERM_COLOR: always
