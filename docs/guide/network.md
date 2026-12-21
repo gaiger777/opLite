@@ -178,7 +178,10 @@ orbivisorctl vm get fw                                        # stderr: nic 1 (l
 ```
 
 - 대역은 NIC마다 16개까지, 서로 겹치지 않게(같은 대역 포함), **주소(`ips`)가 있는 NIC에만** 준다(아니면 400 `invalid_nic` — 주소가
-  없으면 포트 보안도 없다). `0.0.0.0/0`·`::/0`도 된다(모든 곳으로 가는 라우터).
+  없으면 포트 보안도 없다). `0.0.0.0/0`·`::/0`도 된다(모든 곳으로 가는 라우터). IPv4 대응 IPv6(`::ffff:10.0.0.0/104`)는 선 위의
+  패킷과 맞지 않으므로 400 `invalid_nic`이다 — IPv4(`10.0.0.0/8`)로 쓴다.
+- **템플릿.** 허용 주소가 있는 VM도 템플릿이 된다(템플릿은 주소를 지우지만 허용 주소는 지닌다). 배포한 VM은 주소를 새로 받고
+  허용 주소를 그대로 가져가며, 배포하는 사용자에게 `network.config`가 있어야 한다(아래).
 - MAC 검사는 그대로다(VNF도 제 MAC으로 보낸다). 보안 그룹 규칙도 그대로 걸린다. 내장 DHCP·ARP 응답·IPAM은 NIC 주소만 쓴다 —
   허용 주소에는 DHCP 임대도 ARP 응답도 주지 않는다.
 - 켜진 VM에서도 바꿀 수 있고 곧바로 적용된다(장치가 아니다). 웹은 VM 편집의 NIC 주소 칸 아래 [허용 주소] 칸(쉼표로 여럿)이고,
@@ -1213,7 +1216,8 @@ orbivisorctl router get r1
 - **API.** `RouterSpec.policies`(목록) — 만들기와 `PATCH /api/v1/routers/{name}`의 `policies`(목록 통째로, `If-Match`). 한 정책은
   `{"priority": 100, "from_network": "t1", "destination": "0.0.0.0/0", "protocol": "tcp", "ports": "80-443", "action": {"type":
   "reroute", "nexthop": "10.30.0.5"}, "description": "..."}`이고 동작은 `{"type": "drop"}`·`{"type": "allow"}`도 된다. 정책이 든
-  요청은 모든 노드가 기능 `router-policies`를 알려야 한다(아니면 409 `cluster_upgrading`).
+  요청은 모든 노드가 기능 `router-policies`를 알려야 한다(아니면 409 `cluster_upgrading`). 다음 홉은 NB `Logical_Router_Policy`의
+  `nexthops` 열(OVN 20.06부터)에 쓴다 — 지원하는 배포판(Debian 13, Rocky·Alma 소스 빌드)의 OVN은 모두 그 뒤다.
 
 **체이닝(방화벽 → IDS).** "체인" 리소스는 따로 없다. 정책을 **들어온 네트워크**로 이어 건다. t1의 VM이 바깥으로 나가는 트래픽을
 방화벽 VNF(svc1 망의 10.30.0.5)에, 방화벽을 나온 것을 IDS VNF(svc2 망의 10.40.0.5)에 지나게 하려면:

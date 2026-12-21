@@ -71,6 +71,7 @@ pub(crate) fn validation_error(e: ValidationError) -> ApiError {
         e @ (ValidationError::NicQueues(..)
         | ValidationError::TooManyAllowedAddresses(..)
         | ValidationError::AllowedAddressOverlap(..)
+        | ValidationError::AllowedAddressMapped(..)
         | ValidationError::AllowedAddressesNeedIps(..)) => {
             ApiError::bad_request(e.to_string()).with_code("invalid_nic")
         }

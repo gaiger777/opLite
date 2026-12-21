@@ -28,7 +28,7 @@
 - **멀티큐 칸.** `NicSpec.queues: Option<u8>` — 없음·1 = 큐 하나(지금과 바이트까지 같다). 2~16, virtio만(e1000e면 400
   `invalid_nic`), VM 최대 vCPU 이하(400). 큐가 둘 이상이면 tap을 `multi_queue`로 만들고(`ip tuntap add … multi_queue`, OVS tap도
   같은 tuntap으로 만든 뒤 붙이므로 같다) `IFF_MULTI_QUEUE`로 큐마다 연다. virtio 장치는 `mq=on,vectors=2N+2`.
-- **핫플러그.** NIC 더하기는 큐마다 `getfd`(`tapI_q0`…·`vhostI_q0`…) 뒤 `netdev_add {type:tap, fds:"a:b", vhostfds:"c:d"}`.
+- **핫플러그.** NIC 더하기는 큐마다 `getfd`(`netI-tap0`…·`netI-vhost0`… — 큐 하나면 옛 이름 `netI-tap`·`netI-vhost`) 뒤 `netdev_add {type:tap, fds:"a:b", vhostfds:"c:d"}`.
   실패하면 넘긴 이름을 `closefd`.
 - **마이그레이션.** 큐 수는 스펙이라 양쪽이 같다. vhost 여부는 노드마다 달라도 된다(게스트에 보이지 않음).
 - **기능 상수** `nic-multiqueue`: 모든 노드가 알릴 때만 `queues`를 받는다(옛 노드는 NIC 스펙의 모르는 칸을 거절 — 409

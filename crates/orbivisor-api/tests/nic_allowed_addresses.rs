@@ -258,6 +258,12 @@ async fn allowed_addresses_are_validated() {
         body["message"].as_str().unwrap().contains("bits set after"),
         "{body}"
     );
+    // IPv4 대응 IPv6는 IPv4로 쓰게 한다.
+    let (status, body) = t
+        .admin
+        .post("/vms", request("v", &["::ffff:10.0.0.0/104"]))
+        .await;
+    invalid(status, &body, "IPv4-mapped");
     // 16개는 된다.
     let (status, body) = t.admin.post("/vms", request("v", &many[..16])).await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
@@ -273,4 +279,32 @@ async fn a_mixed_version_cluster_refuses_allowed_addresses() {
     // 허용 주소가 없는 VM은 그대로 된다.
     let (status, body) = t.admin.post("/vms", request("app", &[])).await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
+}
+
+/// 허용 주소가 있는 VM도 템플릿이 된다(템플릿은 주소를 두지 않는다 — 허용 주소는 그대로). 배포는 원본의 허용 주소를
+/// 가져오므로 `network.config`를 본다.
+#[tokio::test]
+async fn a_template_keeps_allowed_addresses() {
+    let t = T::start().await;
+    let (status, vm) = t.admin.post("/vms", request("fw", &["0.0.0.0/0"])).await;
+    assert_eq!(status, StatusCode::CREATED, "{vm}");
+    let (status, body) = t.admin.post("/vms/fw/template", json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let nic = &body["spec"]["nics"][0];
+    assert!(nic.get("ips").is_none(), "{body}");
+    assert_eq!(nic["allowed_addresses"], json!(["0.0.0.0/0"]), "{body}");
+    let (status, body) = t
+        .alice
+        .post("/vms/fw/clone", json!({ "name": "fw-2" }))
+        .await;
+    forbidden(status, &body);
+    let (status, task) = t.bob.post("/vms/fw/clone", json!({ "name": "fw-2" })).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+    let done = t.admin.wait_task(&task).await;
+    assert_eq!(done["status"]["state"], "succeeded", "{done}");
+    // 배포한 VM은 주소를 받고 허용 주소를 지닌다.
+    let (_, vm) = t.admin.get("/vms/fw-2").await;
+    let nic = &vm["spec"]["nics"][0];
+    assert_eq!(nic["ips"].as_array().map(Vec::len), Some(1), "{vm}");
+    assert_eq!(nic["allowed_addresses"], json!(["0.0.0.0/0"]), "{vm}");
 }
