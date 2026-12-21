@@ -1188,6 +1188,7 @@ impl Peer for PeerService {
                         info: Some(source.info(vm, refresh).await),
                         error: None,
                         file: None,
+                        update: None,
                     },
                     GuestAgentOp::SetPassword { user, password } => {
                         let error =
@@ -1200,6 +1201,7 @@ impl Peer for PeerService {
                             info: None,
                             error,
                             file: None,
+                            update: None,
                         }
                     }
                     GuestAgentOp::File { file } => match source.file(vm, file).await {
@@ -1207,13 +1209,27 @@ impl Peer for PeerService {
                             info: None,
                             error: None,
                             file: Some(answer),
+                            update: None,
                         },
                         Err(e) => GuestAgentReply {
                             info: None,
                             error: Some(e),
                             file: None,
+                            update: None,
                         },
                     },
+                    GuestAgentOp::UpdateAgent { dry_run } => {
+                        let (update, error) = match source.update_agent(vm, dry_run).await {
+                            Ok(u) => (Some(u), None),
+                            Err(e) => (None, Some(e)),
+                        };
+                        GuestAgentReply {
+                            info: None,
+                            error,
+                            file: None,
+                            update,
+                        }
+                    }
                 }
             })
             .await?;

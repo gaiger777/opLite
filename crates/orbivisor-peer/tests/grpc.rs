@@ -3843,6 +3843,24 @@ impl GuestAgentSource for FakeGuest {
             _ => Err(GuestAgentError::NotRunning),
         }
     }
+
+    async fn update_agent(
+        &self,
+        _vm: Uuid,
+        dry_run: bool,
+    ) -> Result<orbivisor_types::guest_tools::AgentUpdate, GuestAgentError> {
+        use orbivisor_types::guest_tools::{AgentUpdate, AgentUpdateRefusal};
+        self.calls.lock().unwrap().push(format!("update {dry_run}"));
+        if dry_run {
+            return Ok(AgentUpdate {
+                from: Some("0.1.0".into()),
+                to: Some("0.1.1".into()),
+            });
+        }
+        Err(GuestAgentError::UpdateRefused(
+            AgentUpdateRefusal::Unsigned("orbivisor-guest-tools-0.1.1.iso".into()),
+        ))
+    }
 }
 
 #[tokio::test]
@@ -3886,7 +3904,8 @@ async fn guest_agent_requests_reach_the_node_running_the_vm() {
         GuestAgentReply {
             info: None,
             error: None,
-            file: None
+            file: None,
+            update: None,
         }
     );
     let reply = peers
@@ -3934,6 +3953,26 @@ async fn guest_agent_requests_reach_the_node_running_the_vm() {
         .await
         .unwrap();
     assert_eq!(reply.error, Some(GuestAgentError::NotRunning));
+    // 에이전트 업데이트(계획 140): 판과 거절 까닭이 그대로 온다.
+    let update = |dry_run| ask(GuestAgentOp::UpdateAgent { dry_run });
+    let reply = peers
+        .guest_agent(target.id(), &target.addr, update(true), WAIT)
+        .await
+        .unwrap();
+    assert_eq!(reply.update.unwrap().to.as_deref(), Some("0.1.1"));
+    let reply = peers
+        .guest_agent(target.id(), &target.addr, update(false), WAIT)
+        .await
+        .unwrap();
+    assert!(
+        matches!(
+            reply.error,
+            Some(GuestAgentError::UpdateRefused(
+                orbivisor_types::guest_tools::AgentUpdateRefusal::Unsigned(_)
+            ))
+        ),
+        "{reply:?}"
+    );
     assert_eq!(
         *guest.calls.lock().unwrap(),
         [
@@ -3941,7 +3980,9 @@ async fn guest_agent_requests_reach_the_node_running_the_vm() {
             "password Administrator".into(),
             "password nobody".into(),
             "file Write { handle: 1, base64_len: 4 }".into(),
-            "file Caps".into()
+            "file Caps".into(),
+            "update true".into(),
+            "update false".into()
         ]
     );
     // 게스트 에이전트를 모르는 노드는 Unsupported다.

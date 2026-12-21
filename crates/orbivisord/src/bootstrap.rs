@@ -1526,6 +1526,7 @@ pub(crate) mod tests {
                 "ai-log-tools",
                 "nic-allowed-addresses",
                 "single-voter",
+                "guest-agent-update",
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1667,6 +1668,7 @@ pub(crate) mod tests {
                 "ai-log-tools",
                 "nic-allowed-addresses",
                 "single-voter",
+                "guest-agent-update",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1827,6 +1829,7 @@ pub(crate) mod tests {
                 "ai-log-tools",
                 "nic-allowed-addresses",
                 "single-voter",
+                "guest-agent-update",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -2166,6 +2169,7 @@ pub(crate) mod tests {
                     "ai-log-tools",
                     "nic-allowed-addresses",
                     "single-voter",
+                    "guest-agent-update",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
                 started_at: Some(process_started_at()),

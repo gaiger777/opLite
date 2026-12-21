@@ -579,6 +579,12 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
         "/vms/{key}/guest/tools/reinstall",
         Object(Vm, VmConfig),
     ),
+    // 에이전트 업데이트(계획 140): 다시 깔기와 같은 VM 설정 쓰기
+    (
+        "POST",
+        "/vms/{key}/guest/tools/update",
+        Object(Vm, VmConfig),
+    ),
     // 되돌려 쓰기 능력(계획 69 §13): VM 읽기(`system.read`)
     ("GET", "/vms/{key}/guest/restore-caps", Read(Vm)),
     // 계획 128: 게스트 안에서 NIC 주소를 다시 올림 — NIC 설정 바꾸기와 같은 무게

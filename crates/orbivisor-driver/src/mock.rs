@@ -224,6 +224,9 @@ pub struct MockGuestFs {
     pub exec: bool,
     /// Orbivisor 에이전트의 `orbivisor-net-apply`를 알리는지(계획 128). 받으면 `nmcli`·이번 켜짐에만으로 답한다.
     pub net_apply: bool,
+    /// `orbivisor-update`(계획 140): None이면 경로의 `SHA256SUMS`·`SHA256SUMS.sig`·`VERSION`을 보고 바꾼다(게스트 정보의
+    /// 에이전트 판이 `VERSION`이 됨), Some이면 그 문구로 거절한다(키 없는 빌드·정책 `deny`).
+    pub agent_update_refusal: Option<String>,
     pub files: BTreeMap<String, Vec<u8>>,
     pub dirs: BTreeSet<String>,
     /// 한 일(`open /a`, `write 3`, `exec /bin/mkdir -p -- /a` …)
@@ -248,6 +251,7 @@ impl MockGuestFs {
             file_write: true,
             exec: true,
             net_apply: false,
+            agent_update_refusal: None,
             files: BTreeMap::new(),
             dirs: all,
             ops: Vec::new(),
@@ -361,6 +365,27 @@ impl MockGuestFs {
                     method: "nmcli".into(),
                     persistent: false,
                 }
+            }
+            // 에이전트처럼: 서명·체크섬 목록을 읽지 못하면 "cannot read …"로 거절하고, 바꾸면 `VERSION` 첫 줄을 답한다.
+            GuestFileOp::AgentUpdate { path } => {
+                self.ops.push(format!("agent-update {path}"));
+                if let Some(why) = &self.agent_update_refusal {
+                    return Self::refused(why);
+                }
+                for f in ["SHA256SUMS", "SHA256SUMS.sig"] {
+                    if !self.files.contains_key(&format!("{path}/{f}")) {
+                        return Self::refused(&format!(
+                            "cannot read {path}/{f}: No such file or directory (os error 2)"
+                        ));
+                    }
+                }
+                let version = self.files.get(&format!("{path}/VERSION")).and_then(|v| {
+                    String::from_utf8_lossy(v)
+                        .lines()
+                        .next()
+                        .map(|l| l.trim().to_string())
+                });
+                GuestFileAnswer::AgentUpdated { version }
             }
             GuestFileOp::Exec { path, args } => {
                 self.ops.push(format!("exec {path} {}", args.join(" ")));
@@ -2768,7 +2793,15 @@ impl Hypervisor for MockHypervisor {
             exec: false,
             ..MockGuestFs::linux(&[])
         });
-        Ok(fs.run(op))
+        let answer = fs.run(op);
+        // 바뀐 에이전트는 다시 떠서 새 판을 알린다(계획 140).
+        if let GuestFileAnswer::AgentUpdated {
+            version: Some(v), ..
+        } = &answer
+        {
+            st.guest_infos.entry(id).or_default().agent_version = Some(v.clone());
+        }
+        Ok(answer)
     }
 
     /// `set_guest_exec`로 정한 출력(없으면 에이전트가 거절)

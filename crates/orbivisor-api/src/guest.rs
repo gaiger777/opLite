@@ -13,9 +13,11 @@ use orbivisor_peer::{GuestAgentError, GuestAgentOp, GuestAgentReply, GuestAgentR
 use orbivisor_types::file_restore::{GuestFileAnswer, GuestFileOp, GuestRestoreCaps};
 use orbivisor_types::guest::{GuestInfoResponse, GuestInfoState, validate_guest_password};
 use orbivisor_types::guest_net::{GuestApplyResponse, NetApplyRequest, exec_plan, valid_ifname};
+use orbivisor_types::guest_tools::{AgentUpdate, AgentUpdateRefusal};
 use orbivisor_types::network::NetworkSpec;
-use orbivisor_types::node::{FILE_RESTORE, GUEST_AGENT, LIVE_NIC_IP, NodeSpec};
+use orbivisor_types::node::{FILE_RESTORE, GUEST_AGENT, GUEST_AGENT_UPDATE, LIVE_NIC_IP, NodeSpec};
 use orbivisor_types::router::RouterSpec;
+use orbivisor_types::task::{Task, TaskOp};
 use orbivisor_types::vm::{Vm, VmPhase, VmSpec};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
@@ -33,6 +35,10 @@ const GUEST_READ_TIMEOUT: Duration = Duration::from_secs(3);
 const GUEST_REFRESH_TIMEOUT: Duration = Duration::from_secs(25);
 /// 비밀번호 설정의 한도(에이전트 동기화 2초 + 명령 5초, 앞 요청을 기다리는 시간)
 const GUEST_PASSWORD_TIMEOUT: Duration = Duration::from_secs(15);
+/// 에이전트 업데이트 미리 보기의 한도(도구 ISO 읽기 + 에이전트 잠금 기다림 30초 + 묻기)
+const AGENT_UPDATE_CHECK_TIMEOUT: Duration = Duration::from_secs(60);
+/// 에이전트 업데이트의 한도(바이너리 쓰기 + `orbivisor-update` 120초 + 다시 답하기 120초, 넉넉히)
+const AGENT_UPDATE_TIMEOUT: Duration = Duration::from_secs(600);
 
 /// 게스트 정보 읽기의 조건
 #[derive(Debug, Deserialize, IntoParams)]
@@ -96,6 +102,7 @@ async fn ask(
         info,
         error: None,
         file,
+        update: None,
     };
     if node == state.node {
         let Some(source) = &state.guest else {
@@ -109,6 +116,15 @@ async fn ask(
                 .map(|()| reply(None, None)),
             GuestAgentOp::File { file } => {
                 source.file(vm, file).await.map(|a| reply(None, Some(a)))
+            }
+            GuestAgentOp::UpdateAgent { dry_run } => {
+                source
+                    .update_agent(vm, dry_run)
+                    .await
+                    .map(|u| GuestAgentReply {
+                        update: Some(u),
+                        ..reply(None, None)
+                    })
             }
         };
     }
@@ -192,7 +208,8 @@ fn info_state(e: &GuestAgentError) -> GuestInfoState {
         GuestAgentError::Unsupported => GuestInfoState::Unsupported,
         GuestAgentError::Unavailable(_)
         | GuestAgentError::Invalid(_)
-        | GuestAgentError::Unreachable(_) => GuestInfoState::Unreachable,
+        | GuestAgentError::Unreachable(_)
+        | GuestAgentError::UpdateRefused(_) => GuestInfoState::Unreachable,
     }
 }
 
@@ -261,6 +278,28 @@ pub(crate) fn agent_error(vm: &Vm, e: GuestAgentError) -> ApiError {
             "node_unreachable",
             format!("the node running VM {:?} did not answer: {why}", vm.name),
         ),
+        GuestAgentError::UpdateRefused(why) => {
+            let code = match why {
+                AgentUpdateRefusal::NoTools => "guest_tools_missing",
+                AgentUpdateRefusal::Unsigned(_) => "guest_tools_unsigned",
+                AgentUpdateRefusal::NotOrbivisor | AgentUpdateRefusal::Unsupported(_) => {
+                    "agent_update_unsupported"
+                }
+            };
+            let hint = match why {
+                AgentUpdateRefusal::NotOrbivisor => {
+                    "update qemu-guest-agent with the guest's package manager"
+                }
+                _ => "reinstall the guest tools and restart the VM instead",
+            };
+            ApiError::conflict(
+                code,
+                format!(
+                    "cannot update the guest agent of VM {:?}: {why}; {hint}",
+                    vm.name
+                ),
+            )
+        }
     }
 }
 
@@ -361,6 +400,132 @@ pub async fn reinstall_guest_tools(
             Err(e) => return Err(e.into()),
         }
     }
+}
+
+/// 게스트가 알린 판을 기록·작업 문구에 넣을 꼴로(보이는 ASCII만, 64자까지)
+fn shown_version(v: Option<&str>) -> String {
+    match v {
+        Some(v) => v.chars().filter(char::is_ascii_graphic).take(64).collect(),
+        None => "?".into(),
+    }
+}
+
+/// VM이 도는 노드 `node`에 에이전트 업데이트(`dry_run`이면 미리 보기)를 보낸다(계획 140).
+async fn agent_update(
+    state: &AppState,
+    vm: uuid::Uuid,
+    node: uuid::Uuid,
+    dry_run: bool,
+) -> Result<AgentUpdate, GuestAgentError> {
+    let timeout = if dry_run {
+        AGENT_UPDATE_CHECK_TIMEOUT
+    } else {
+        AGENT_UPDATE_TIMEOUT
+    };
+    let reply = Box::pin(ask(
+        state,
+        vm,
+        node,
+        GuestAgentOp::UpdateAgent { dry_run },
+        timeout,
+    ))
+    .await?;
+    reply.update.ok_or(GuestAgentError::Unsupported)
+}
+
+/// 켜진 VM의 Orbivisor 게스트 에이전트를 VM이 도는 노드의 도구 ISO 판으로 바꾼다(계획 140 — 다시 켜지 않음). 그 노드가
+/// ISO의 서명 배치(`SHA256SUMS`·`SHA256SUMS.sig`·바이너리)를 게스트의 고정 디렉터리에 쓰고 `orbivisor-update`를 부르면, 에이전트가
+/// 박힌 릴리스 키로 확인해 바꾸고 다시 시작한다. 먼저 할 수 있는지 보고 Task(`vm-guest-agent-update`)를 만든다. 권한은 다시
+/// 깔기와 같고 감사에 남는다(`vm guest tools update <vm> <옛 판> → <새 판>`). 모든 노드가 `guest-agent-update`를 알아야 하고
+/// (409 `cluster_upgrading`), VM이 돌지 않으면 409 `vm_not_running`, 채널이 없거나 에이전트가 답하지 않으면 409
+/// `guest_agent_unavailable`, 그 노드에 도구 ISO가 없으면 409 `guest_tools_missing`, 서명이 없으면 409 `guest_tools_unsigned`,
+/// qemu-ga·키 없는 에이전트·정책이 막은 에이전트·Linux가 아니면 409 `agent_update_unsupported`(다시 깔기 + 다시 시작을 쓴다),
+/// 노드가 답하지 않으면 503 `node_unreachable`이다.
+#[utoipa::path(post, path = "/vms/{key}/guest/tools/update", tag = "vms",
+    params(("key" = String, Path, description = "id or name")),
+    responses((status = 202, body = Task), (status = "4XX", body = crate::error::ErrorBody),
+        (status = 503, body = crate::error::ErrorBody)))]
+pub async fn update_guest_tools(
+    State(state): State<Arc<AppState>>,
+    _principal: Principal,
+    audit: AuditNote,
+    Path(key): Path<String>,
+) -> Result<(StatusCode, Json<Task>), ApiError> {
+    require_feature(&state.cluster, GUEST_AGENT_UPDATE)?;
+    let vm = lookup::<VmSpec>(&state.cluster, &key)?;
+    audit.detail(format!("vm guest tools update {}", vm.name));
+    let Some(node) = running_node(&vm) else {
+        return Err(not_running(&vm));
+    };
+    if !has_channel(&vm) {
+        return Err(no_channel(&vm));
+    }
+    let plan = agent_update(&state, vm.id, node, true)
+        .await
+        .map_err(|e| agent_error(&vm, e))?;
+    audit.detail(format!(
+        "vm guest tools update {} {} → {}",
+        vm.name,
+        shown_version(plan.from.as_deref()),
+        shown_version(plan.to.as_deref())
+    ));
+    let task = crate::tasks::create_task(
+        &state.cluster,
+        TaskOp::VmGuestAgentUpdate,
+        vm.id,
+        state.node,
+    )
+    .await?;
+    Ok((StatusCode::ACCEPTED, Json(task)))
+}
+
+/// 에이전트 업데이트 Task(계획 140): VM이 도는 노드에 업데이트를 보내고, 끝나면 옛 판 → 새 판을 결과 문구로 남긴다. 자동
+/// 설치 상태(`guest_tools`)가 있으면 그 판도 새 판으로 고친다.
+pub(crate) async fn run_agent_update(
+    state: &AppState,
+    vm: uuid::Uuid,
+) -> Result<Option<String>, String> {
+    let current = state
+        .cluster
+        .get::<VmSpec>(vm)
+        .map_err(|e| e.to_string())?
+        .ok_or("the VM was deleted")?;
+    let node =
+        running_node(&current).ok_or_else(|| format!("VM {:?} is not running", current.name))?;
+    let done = agent_update(state, vm, node, false).await.map_err(|e| {
+        format!(
+            "cannot update the guest agent of VM {:?}: {e}",
+            current.name
+        )
+    })?;
+    if let Some(to) = &done.to {
+        let mut v = current;
+        while let Some(tools) = v.status.guest_tools.as_mut() {
+            tools.version = Some(to.clone());
+            match state
+                .cluster
+                .update_status_checked::<VmSpec>(v.id, v.revision, &v.status)
+                .await
+            {
+                Ok(_) => break,
+                Err(orbivisor_cluster::ClusterError::Rejected(
+                    orbivisor_cluster::types::Rejection::RevisionMismatch { .. },
+                )) => match state.cluster.get::<VmSpec>(vm) {
+                    Ok(Some(fresh)) => v = fresh,
+                    _ => break,
+                },
+                Err(e) => {
+                    tracing::warn!(%vm, error = %e, "cannot record the updated agent version");
+                    break;
+                }
+            }
+        }
+    }
+    Ok(Some(format!(
+        "guest agent {} → {}",
+        shown_version(done.from.as_deref()),
+        shown_version(done.to.as_deref())
+    )))
 }
 
 /// 노드마다 가진 게스트 도구 ISO(계획 96 §7): 판과 SHA-256, 없으면 `null`.

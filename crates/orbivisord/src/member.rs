@@ -830,7 +830,10 @@ impl Member {
                 ))) as Arc<dyn orbivisor_peer::NodeLogsSource>
             });
         // 게스트 정보 캐시(계획 59): reconciler가 모아 넣고 API와 다른 노드가 읽는다.
-        let guest = Arc::new(GuestInfoStore::new(cluster.clone(), hv.clone()));
+        let guest = Arc::new(
+            GuestInfoStore::new(cluster.clone(), hv.clone())
+                .with_tools(crate::guest_tools::find(&config.guest_tools_dir()).map(|t| t.path)),
+        );
         // 파일 복원 세션 등록부(계획 69): 세션 Task·API·노드 사이 RPC가 함께 쓴다. 세션 디렉터리는 QEMU 드라이버의
         // run_dir·state_dir(시작 때 `sweep_restore_helpers`가 치우는 자리)이다.
         let file_sessions = Arc::new(orbivisor_api::FileRestoreSessions::new(

@@ -726,6 +726,7 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(guest::get_guest))
         .routes(routes!(guest::set_guest_password))
         .routes(routes!(guest::reinstall_guest_tools))
+        .routes(routes!(guest::update_guest_tools))
         .routes(routes!(guest::list_guest_tools))
         .routes(routes!(guest::restore_caps))
         .routes(routes!(guest::guest_apply))

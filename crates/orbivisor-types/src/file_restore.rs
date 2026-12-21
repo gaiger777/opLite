@@ -816,6 +816,9 @@ pub enum GuestFileOp {
     NetApply {
         request: crate::guest_net::NetApplyRequest,
     },
+    /// 게스트 디렉터리 `path`의 도구 CD 배치로 에이전트를 바꾼다(Orbivisor 에이전트 `orbivisor-update`, 계획 140). 노드 안에서만
+    /// 쓴다(`GuestAgentOp::UpdateAgent`) — 경로는 [`crate::guest_tools::AGENT_UPDATE_DIR`] 같은 고정 값이다.
+    AgentUpdate { path: String },
 }
 
 /// 쓰는 데이터는 길이만 적는다.
@@ -840,6 +843,9 @@ impl fmt::Debug for GuestFileOp {
                 .debug_struct("NetApply")
                 .field("request", request)
                 .finish(),
+            Self::AgentUpdate { path } => {
+                f.debug_struct("AgentUpdate").field("path", path).finish()
+            }
         }
     }
 }
@@ -870,6 +876,11 @@ pub enum GuestFileAnswer {
     NetApplied {
         method: String,
         persistent: bool,
+    },
+    /// 에이전트가 새 판을 확인해 바꿨고 다시 시작한다(`AgentUpdate`): 도구 CD의 `VERSION`(있으면)
+    AgentUpdated {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        version: Option<String>,
     },
     Refused {
         message: String,

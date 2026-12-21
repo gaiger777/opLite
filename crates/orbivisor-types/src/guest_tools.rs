@@ -72,6 +72,39 @@ pub struct NodeGuestTools {
     pub sha256: String,
 }
 
+/// 라이브 에이전트 업데이트(계획 140)가 게스트에 도구 CD 배치(`VERSION`·`SHA256SUMS`·`SHA256SUMS.sig`·
+/// `linux/orbivisor-agent.<arch>`)를 쓰는 고정 디렉터리. 사용자 입력은 경로에 들지 않는다.
+pub const AGENT_UPDATE_DIR: &str = "/var/lib/orbivisor-agent/update";
+/// 호스트가 게스트로 보내는 에이전트 바이너리 크기 상한(에이전트의 `MAX_BINARY_BYTES` 256 MiB보다 작다)
+pub const MAX_AGENT_BINARY_BYTES: u64 = 64 << 20;
+
+/// 라이브 에이전트 업데이트를 하지 못하는 까닭(API 409 — 다시 깔기 + 다시 시작을 쓰라고 알린다)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
+#[serde(tag = "reason", content = "detail", rename_all = "snake_case")]
+pub enum AgentUpdateRefusal {
+    /// VM이 도는 노드에 도구 ISO가 없다(`guest_tools_missing`).
+    #[error("the node running the VM has no guest tools ISO")]
+    NoTools,
+    /// 도구 ISO에 `SHA256SUMS.sig`가 없다(`guest_tools_unsigned` — 에이전트도 거절한다).
+    #[error("the guest tools ISO {0} is not signed (no SHA256SUMS.sig)")]
+    Unsigned(String),
+    /// 답한 에이전트가 Orbivisor 에이전트가 아니다(qemu-guest-agent 등 — `agent_update_unsupported`).
+    #[error("the guest runs qemu-guest-agent, not the Orbivisor agent")]
+    NotOrbivisor,
+    /// Orbivisor 에이전트가 스스로 바꾸지 못한다: 키 없는 빌드, 정책 `deny`, Linux가 아님(`agent_update_unsupported`).
+    #[error("the Orbivisor agent cannot update itself: {0}")]
+    Unsupported(String),
+}
+
+/// 라이브 에이전트 업데이트의 판: 게스트가 알린 옛 판과 새 판(미리 보기는 도구 ISO의 `VERSION`, 끝난 뒤는 새 에이전트가 알린 판)
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentUpdate {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
+}
+
 /// 글을 `max` 바이트 안으로 자른다(문자 경계).
 pub fn clip(s: &str, max: usize) -> String {
     if s.len() <= max {

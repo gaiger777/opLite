@@ -663,6 +663,7 @@ orbivisorctl vm set web --guest-agent on                  # 채널(virtio-serial
 orbivisorctl vm set web --agent-freeze off                # 스냅샷·백업·복제 때 얼리지 않기(기본 on)
 orbivisorctl vm set web --agent-shutdown acpi             # 끌 때 늘 ACPI(기본 agent)
 orbivisorctl vm guest web                                 # GET /vms/{key}/guest
+orbivisorctl vm guest update web                          # Orbivisor 에이전트를 노드 도구 ISO 판으로(다시 켜지 않음, 계획 140)
 orbivisorctl vm guest web --refresh                       # 지금 묻기(?refresh=true)
 orbivisorctl vm guest password web --user root            # 터미널이면 두 번 묻기, 아니면 표준 입력의 첫 줄
 orbivisorctl vm guest net-apply web --nic 0              # 켜진 채 바꾼 NIC 주소를 게스트 안에서 다시 올리기(계획 128)

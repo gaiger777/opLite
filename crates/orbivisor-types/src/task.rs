@@ -595,6 +595,10 @@ pub enum TaskOp {
         batch: Uuid,
         names: Vec<String>,
     },
+    /// 켜진 대상 VM의 Orbivisor 게스트 에이전트를 VM이 도는 노드의 도구 ISO 판으로 바꾼다(계획 140 — 다시 켜지 않음). 요청
+    /// 노드에서 돌고 VM의 노드에 노드 사이 `GuestAgentOp::UpdateAgent`를 보낸다. 이어 가지 않는다. 기능 `guest-agent-update`가
+    /// 모든 노드에 있을 때만 만든다.
+    VmGuestAgentUpdate,
 }
 
 impl TaskOp {
@@ -818,6 +822,11 @@ impl TaskOp {
     /// 묶음 만들기(계획 124, `node::VM_BATCH`)를 모르는 노드가 풀지 못하는 Task인지
     pub fn needs_vm_batch(&self) -> bool {
         matches!(self, TaskOp::VmBatchCreate { .. })
+    }
+
+    /// 에이전트 업데이트(계획 140, `node::GUEST_AGENT_UPDATE`)를 모르는 노드가 풀지 못하는 Task인지
+    pub fn needs_guest_agent_update(&self) -> bool {
+        matches!(self, TaskOp::VmGuestAgentUpdate)
     }
 
     /// GPU 기능(계획 94, `node::GPU`)을 모르는 노드가 풀지 못하는 Task인지
@@ -2017,6 +2026,18 @@ mod tests {
         assert_eq!(TaskStatus::default().state, TaskState::Pending);
         assert!(!TaskState::Running.is_finished());
         assert!(TaskState::Failed.is_finished());
+    }
+
+    #[test]
+    fn guest_agent_update_round_trips_and_needs_its_feature() {
+        let json = serde_json::to_value(TaskOp::VmGuestAgentUpdate).unwrap();
+        assert_eq!(json, serde_json::json!({ "kind": "vm-guest-agent-update" }));
+        assert_eq!(
+            serde_json::from_value::<TaskOp>(json).unwrap(),
+            TaskOp::VmGuestAgentUpdate
+        );
+        assert!(TaskOp::VmGuestAgentUpdate.needs_guest_agent_update());
+        assert!(!TaskOp::VmDecrypt.needs_guest_agent_update());
     }
 
     #[test]

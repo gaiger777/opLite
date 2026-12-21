@@ -460,3 +460,5 @@
 # 계획 139-1·139-2 + 139-3 병합(NicSpec 두 칸과 RouterSpec.policies, 모두 기능 상수로 막힘) — 같은 번호
 1 b263d01de5e444f3d783b3fd9a38c9097970b2aad8d0d0ee369af844d4e68e62
 1 fa017d0e1c5623583f659338d8c69c50778eb97f4dc9554f675084c298439184
+# 계획 140: Task vm-guest-agent-update(기능 guest-agent-update로 막음 — 옛 판은 만들지 않음), GuestFileOp AgentUpdate·GuestFileAnswer AgentUpdated·AgentUpdate·AgentUpdateRefusal(노드 사이 RPC·API 응답만, 저장 칸 없음) → 같은 번호
+1 66685e19f08b3270e5383bdac434a6f4d5b7af00dca3edd5ec8fed5e7fc13251

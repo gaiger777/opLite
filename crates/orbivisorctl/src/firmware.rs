@@ -441,6 +441,9 @@ pub(crate) enum GuestCmd {
     },
     /// 게스트 에이전트를 다시 깐다(계획 96): 다음 시작 때 도구 CD와 설치 부분을 단다. `guest_agent.install`인 VM만.
     Reinstall { vm: String },
+    /// 켜진 Linux VM의 Orbivisor 에이전트를 VM이 도는 노드의 도구 ISO 판으로 바꾼다(계획 140 — 다시 켜지 않음). 에이전트가
+    /// 서명을 확인한다. 서명 없는 ISO·키 없는 에이전트·qemu-ga는 거절한다(그때는 `reinstall` 뒤 다시 시작).
+    Update { vm: String },
     /// 켜진 VM의 NIC 주소를 게스트 안에서 다시 올린다(계획 128 — DHCP 갱신 또는 정적 주소). Orbivisor 에이전트의
     /// `orbivisor-net-apply`, 아니면 에이전트가 연 `guest-exec`의 정해진 명령만 쓴다. 막히면 까닭이 나온다(콘솔에서).
     NetApply {
@@ -587,6 +590,20 @@ pub(crate) async fn guest(
             writeln!(
                 out,
                 "vm {vm}: the guest agent will be installed again at the next start"
+            )?;
+            return Ok(());
+        }
+        Some(GuestCmd::Update { vm }) => {
+            let task = client
+                .post(&format!("/vms/{}/guest/tools/update", seg(&vm)), &json!({}))
+                .await?;
+            let task = client.wait_task(&task).await?;
+            writeln!(
+                out,
+                "vm {vm}: {}",
+                task["status"]["error"]
+                    .as_str()
+                    .unwrap_or("guest agent updated")
             )?;
             return Ok(());
         }

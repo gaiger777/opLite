@@ -1018,6 +1018,7 @@ pub const FEATURES: &[&str] = &[
     AI_LOG_TOOLS,
     NIC_ALLOWED_ADDRESSES,
     SINGLE_VOTER,
+    GUEST_AGENT_UPDATE,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -1341,6 +1342,10 @@ pub const NIC_ALLOWED_ADDRESSES: &str = "nic-allowed-addresses";
 /// 투표 멤버 상한 1(2026-12-21): 설정 `voters` 1. 옛 노드는 1을 고를 수 없는 값으로 보고 기본(5)을 쓰므로 모든 노드가 알릴
 /// 때만 받는다(409 `cluster_upgrading`).
 pub const SINGLE_VOTER: &str = "single-voter";
+/// 게스트 에이전트를 호스트에서 업데이트(계획 140): `POST /vms/{key}/guest/tools/update`, Task `vm-guest-agent-update`, 노드 사이
+/// `GuestAgentOp::UpdateAgent`·게스트 파일 일 `AgentUpdate`. 옛 노드는 그 Task·RPC를 풀지 못하므로 모든 노드가 알릴 때만
+/// 받는다(409 `cluster_upgrading`).
+pub const GUEST_AGENT_UPDATE: &str = "guest-agent-update";
 /// 볼륨을 지울 때 남은 데이터 지우기(계획 127-5): 풀 `wipe_on_delete`. 옛 노드는 풀의 새 칸을 풀지 못하므로 `none`이 아닌 값은
 /// 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
 pub const VOLUME_WIPE: &str = "volume-wipe";
@@ -2207,6 +2212,7 @@ mod tests {
                 "ai-log-tools",
                 "nic-allowed-addresses",
                 "single-voter",
+                "guest-agent-update",
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
@@ -2625,6 +2631,13 @@ mod tests {
     fn single_voter_feature() {
         assert_eq!(SINGLE_VOTER, "single-voter");
         assert!(FEATURES.contains(&SINGLE_VOTER));
+    }
+
+    /// 계획 140: 에이전트 업데이트를 알린다.
+    #[test]
+    fn guest_agent_update_feature() {
+        assert_eq!(GUEST_AGENT_UPDATE, "guest-agent-update");
+        assert!(FEATURES.contains(&GUEST_AGENT_UPDATE));
     }
 
     /// 계획 107-1: 내장 DHCP 상태가 없으면 옛 노드 상태 그대로, 있으면 왕복한다(오류가 없으면 쓰지 않는다).

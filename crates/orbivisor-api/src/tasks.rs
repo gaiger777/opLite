@@ -289,6 +289,10 @@ pub(crate) async fn create_task_with_id(
     if op.needs_vm_batch() {
         crate::cluster::require_feature(cluster, orbivisor_types::node::VM_BATCH)?;
     }
+    // 에이전트 업데이트 Task도 옛 노드가 풀지 못한다(계획 140).
+    if op.needs_guest_agent_update() {
+        crate::cluster::require_feature(cluster, orbivisor_types::node::GUEST_AGENT_UPDATE)?;
+    }
     let mut task: Task = Resource::new("", TaskSpec { op, target, node });
     task.id = id;
     task.name = task.id.to_string();
@@ -1020,6 +1024,7 @@ fn queue(ctx: &Ctx, task: &Task) -> Option<Uuid> {
                 | TaskOp::VmFleetMigrate { .. }
                 | TaskOp::VmFleetMove { .. }
                 | TaskOp::VmMoveCold { .. }
+                | TaskOp::VmGuestAgentUpdate
         );
         let backup_queue = matches!(
             task.spec.op,
@@ -1811,6 +1816,11 @@ async fn perform(ctx: &Ctx, task: &Task, resume: bool) -> Result<Option<String>,
             Box::pin(encrypt::run(ctx, task, Some(provider.as_str()))).await
         }
         TaskOp::VmDecrypt => Box::pin(encrypt::run(ctx, task, None)).await,
+        // 에이전트 업데이트(계획 140): 옛 판 → 새 판을 결과 문구로 남긴다.
+        TaskOp::VmGuestAgentUpdate => {
+            let api = ctx.config.api.clone().ok_or("this node runs no API")?;
+            return Box::pin(crate::guest::run_agent_update(&api, id)).await;
+        }
     };
     done.map(|()| None)
 }

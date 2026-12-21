@@ -20,6 +20,7 @@
 - [설치 상태와 문제 풀기](#설치-상태와-문제-풀기)
 - [손으로 깔기](#손으로-깔기)
 - [Orbivisor 게스트 에이전트](#orbivisor-게스트-에이전트)
+- [에이전트 업데이트](#에이전트-업데이트)
 - [노드의 도구 ISO](#노드의-도구-iso)
 - [한계](#한계)
 
@@ -176,7 +177,25 @@ CD가 없으면 VM에 `/usr/share/orbivisor/guest-tools/orbivisor-guest-tools-<�
   - vCPU **떼기**는 에이전트가 미리 끄지 않는다: Linux는 ACPI 꺼내기 요청을 받으면 커널이 스스로 CPU를 끄고 내어 준다. 시간 안에
     끝나지 않는 것은 게스트가 그 CPU를 끌 수 없는 때(CPU 0, 묶인 일)라 미리 꺼도 같고, 에이전트는 호스트가 무엇을 뗄지 모른다.
 - **업데이트**(`orbivisor-update`): 붙은 도구 CD의 `SHA256SUMS`를 박힌 Ed25519 공개 키로 확인하고 바이너리를 바꿔 다시 시작한다. 자동으로 하지는
-  않는다.
+  않는다 — 호스트에서 부르는 길은 [에이전트 업데이트](#에이전트-업데이트).
+
+## 에이전트 업데이트
+
+켜진 Linux VM의 Orbivisor 에이전트를 **다시 켜지 않고** VM이 도는 노드의 도구 ISO 판으로 바꾼다(계획 140).
+
+- 웹: VM의 **게스트** 탭 "Orbivisor 에이전트 업데이트" 줄 — 노드 도구 ISO의 판이 에이전트가 알린 판과 다르면 "새 판 있음 <판>", 쓰기 권한이면
+  "에이전트 업데이트"(확인 창). CLI `orbivisorctl vm guest update web`, API `POST /vms/{key}/guest/tools/update`(202, Task
+  `vm-guest-agent-update`).
+- 하는 일: VM이 도는 노드가 자기 도구 ISO에서 `VERSION`·`SHA256SUMS`·`SHA256SUMS.sig`·`linux/orbivisor-agent.<arch>`를 읽어
+  (바이너리 체크섬은 `SHA256SUMS`와 견줌, 64 MiB 상한) 게스트 파일 API로 고정 경로 `/var/lib/orbivisor-agent/update/`에 같은 배치로
+  쓰고 `orbivisor-update`를 부른다. 에이전트가 **박힌 릴리스 키로 서명과 체크섬을 확인**한 뒤 바이너리를 바꾸고 다시 시작한다. 노드는
+  새 에이전트의 첫 답(2분 안)을 기다리고 쓴 파일을 지운다. Task 결과는 `guest agent <옛 판> → <새 판>`이고, 자동 설치 상태의 판도 고친다.
+  감사 기록 `vm guest tools update <vm> <옛 판> → <새 판>`.
+- 먼저 할 수 있는지 보고 안 되면 Task 없이 409로 알린다: 노드에 도구 ISO가 없으면 `guest_tools_missing`, `SHA256SUMS.sig`가 없으면
+  `guest_tools_unsigned`, qemu-ga·키 없이 빌드한 에이전트·`deny = ["orbivisor-update"]` 정책·Linux가 아닌 게스트는
+  `agent_update_unsupported`(그때는 [다시 깔기](#설치-상태와-문제-풀기) + 다시 시작). 모든 노드가 기능 `guest-agent-update`를 알아야
+  한다(아니면 409 `cluster_upgrading`). 권한은 다시 깔기와 같은 VM 설정 쓰기.
+- 게스트 정책의 `allow_exec`(`/bin/mkdir`·`/bin/rm`)·`allow_file_paths`가 그 경로를 막으면 Task가 그 까닭으로 실패한다(에이전트는 그대로).
 
 ## 노드의 도구 ISO
 
@@ -204,5 +223,8 @@ CD가 없으면 VM에 `/usr/share/orbivisor/guest-tools/orbivisor-guest-tools-<�
 - Windows 기본 정책은 파일 복원이 보내는 `powershell.exe`를 `allow_exec`로 연다(사실상 모든 PowerShell 명령). 막으려면 빈 목록으로
   고친다(그러면 파일 복원의 새 폴더 만들기·덮어쓰기가 실패한다). `orbivisor-update`는 Windows·FreeBSD에 없다(MSI·CD로 다시 깐다).
 - cloud-init 없는 Linux 템플릿에 에이전트를 미리 넣는 일(계획 96-8)은 아직 없다.
+- 에이전트 업데이트·다시 깔기의 바이너리 바꾸기는 Linux만이다. FreeBSD 에이전트는 ISO에 없고, Windows는 MSI로 다시 깐다. "새 판 있음"은
+  판 번호만 견주므로 판 번호가 같은 개발 빌드는 표시하지 못한다(업데이트 단추는 그래도 쓸 수 있다). 쓴 디렉터리
+  `/var/lib/orbivisor-agent/update/linux`는 빈 채 남는다.
 - Windows·FreeBSD 게스트의 실제 설치는 CI가 아니라 실험실에서 확인한다.
 - 게스트 지표는 기록(RRD)·차트가 없다 — 지금 값만(게스트 정보 60초마다).

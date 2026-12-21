@@ -21,6 +21,8 @@ pub enum GuestAgentOp {
     /// 게스트 파일 일 하나(되돌려 쓰기 — `FileOpen`·`FileWrite`·`FileClose`·`FileExists`·`Exec`·능력). 그 노드가 일마다
     /// 에이전트 잠금을 쥐고 놓는다.
     File { file: GuestFileOp },
+    /// Orbivisor 에이전트를 이 노드의 도구 ISO 판으로 바꾼다(계획 140). `dry_run`이면 바꾸지 않고 할 수 있는지와 판만 본다.
+    UpdateAgent { dry_run: bool },
 }
 
 /// 비밀번호는 적지 않는다.
@@ -34,6 +36,10 @@ impl fmt::Debug for GuestAgentOp {
                 .field("password", &"<redacted>")
                 .finish(),
             Self::File { file } => f.debug_struct("File").field("file", file).finish(),
+            Self::UpdateAgent { dry_run } => f
+                .debug_struct("UpdateAgent")
+                .field("dry_run", dry_run)
+                .finish(),
         }
     }
 }
@@ -67,6 +73,9 @@ pub enum GuestAgentError {
     /// 그 노드에 닿지 못했다. 보내는 쪽에서만 생긴다.
     #[error("cannot reach the node: {0}")]
     Unreachable(String),
+    /// 에이전트 업데이트를 할 수 없다(계획 140 — API는 409, 까닭마다 코드)
+    #[error("{0}")]
+    UpdateRefused(orbivisor_types::guest_tools::AgentUpdateRefusal),
 }
 
 /// `GuestAgent`의 답: 정보 읽기면 `info`, 비밀번호 설정이 됐으면 둘 다 None이다.
@@ -79,6 +88,9 @@ pub struct GuestAgentReply {
     /// 파일 일의 답
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file: Option<GuestFileAnswer>,
+    /// 에이전트 업데이트의 판(계획 140)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub update: Option<orbivisor_types::guest_tools::AgentUpdate>,
 }
 
 /// 이 노드에서 도는 VM의 게스트 에이전트를 다루는 처리(opld의 게스트 정보 캐시)
@@ -98,6 +110,16 @@ pub trait GuestAgentSource: Send + Sync {
     /// VM의 게스트 에이전트에 파일 일 하나를 한다(계획 69 §12). 기본은 하지 않는다(`Unsupported`).
     async fn file(&self, vm: Uuid, op: GuestFileOp) -> Result<GuestFileAnswer, GuestAgentError> {
         let _ = (vm, op);
+        Err(GuestAgentError::Unsupported)
+    }
+
+    /// VM의 Orbivisor 에이전트를 이 노드의 도구 ISO 판으로 바꾼다(계획 140). 기본은 하지 않는다(`Unsupported`).
+    async fn update_agent(
+        &self,
+        vm: Uuid,
+        dry_run: bool,
+    ) -> Result<orbivisor_types::guest_tools::AgentUpdate, GuestAgentError> {
+        let _ = (vm, dry_run);
         Err(GuestAgentError::Unsupported)
     }
 }
@@ -147,6 +169,7 @@ mod tests {
             info: None,
             error: None,
             file: Some(GuestFileAnswer::Written { count: 6 }),
+            update: None,
         };
         let json = serde_json::to_string(&reply).unwrap();
         assert_eq!(json, r#"{"file":{"answer":"written","count":6}}"#);
@@ -154,6 +177,51 @@ mod tests {
             serde_json::from_str::<GuestAgentReply>(&json).unwrap(),
             reply
         );
+    }
+
+    /// 에이전트 업데이트 요청·판·거절이 JSON으로 오간다(계획 140).
+    #[test]
+    fn agent_updates_round_trip_as_json() {
+        use orbivisor_types::guest_tools::{AgentUpdate, AgentUpdateRefusal};
+        let req = GuestAgentRequest {
+            vm: Uuid::nil(),
+            op: GuestAgentOp::UpdateAgent { dry_run: true },
+        };
+        let json = serde_json::to_value(&req).unwrap();
+        assert_eq!(
+            json["op"],
+            serde_json::json!({ "op": "update_agent", "dry_run": true })
+        );
+        assert_eq!(
+            serde_json::from_value::<GuestAgentRequest>(json).unwrap(),
+            req
+        );
+        for reply in [
+            GuestAgentReply {
+                info: None,
+                error: None,
+                file: None,
+                update: Some(AgentUpdate {
+                    from: Some("0.1.0".into()),
+                    to: Some("0.1.1".into()),
+                }),
+            },
+            GuestAgentReply {
+                info: None,
+                error: Some(GuestAgentError::UpdateRefused(
+                    AgentUpdateRefusal::Unsupported("no key".into()),
+                )),
+                file: None,
+                update: None,
+            },
+        ] {
+            let json = serde_json::to_string(&reply).unwrap();
+            assert_eq!(
+                serde_json::from_str::<GuestAgentReply>(&json).unwrap(),
+                reply,
+                "{json}"
+            );
+        }
     }
 
     #[test]
@@ -172,6 +240,7 @@ mod tests {
             info: None,
             error: Some(GuestAgentError::Unavailable("timed out".into())),
             file: None,
+            update: None,
         };
         let json = serde_json::to_string(&reply).unwrap();
         assert_eq!(

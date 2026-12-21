@@ -4038,6 +4038,9 @@ async fn file_session<'a>(
     Ok((guard, session))
 }
 
+/// `orbivisor-update`의 한도(에이전트가 새 바이너리를 읽어 해시를 재고 옆에 써서 바꾼다 — TCG 게스트는 느리다)
+const AGENT_UPDATE_TIMEOUT: Duration = Duration::from_secs(120);
+
 /// `orbivisor-net-apply`의 한도(게스트의 DHCP 클라이언트가 새 주소를 받기까지 — dhclient는 수십 초 걸릴 수 있다)
 const NET_APPLY_TIMEOUT: Duration = Duration::from_secs(45);
 
@@ -4105,6 +4108,22 @@ async fn guest_file_once(
                     persistent: v["persistent"].as_bool().unwrap_or(false),
                 })
         }
+        // 계획 140: 에이전트가 서명·체크섬을 확인하고 바꾼 뒤 답하고 다시 시작한다(바이너리를 읽고 써서 몇 초 걸린다).
+        GuestFileOp::AgentUpdate { path } => session
+            .execute(
+                "orbivisor-update",
+                Some(serde_json::json!({ "path": path })),
+                AGENT_UPDATE_TIMEOUT,
+            )
+            .await
+            .map(|v| GuestFileAnswer::AgentUpdated {
+                version: v["version"].as_str().map(|s| {
+                    orbivisor_types::guest_tools::clip(
+                        s,
+                        orbivisor_types::guest_tools::MAX_VERSION_BYTES,
+                    )
+                }),
+            }),
         GuestFileOp::Exec { .. } => unreachable!("exec is handled by guest_file"),
     };
     match answer {
