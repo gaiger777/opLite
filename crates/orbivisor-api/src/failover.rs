@@ -212,6 +212,17 @@ impl Failover {
             None => format!("took over from {peer} ({})", mark.how),
         };
         tracing::warn!(peer = %peer, how = %mark.how, "this node took over as the only voter");
+        // 넘겨받기 전 스냅숏(옛 주 노드가 단독 투표)을 새 멤버십의 것으로 바꾼다: 빈 저장소로 돌아오는 옛 주 노드가 옛
+        // 멤버십을 받아 혼자 이기지 않게(돌아오는 중 표시가 없을 때도).
+        let cluster = self.cluster.clone();
+        tokio::spawn(async move {
+            if let Err(e) = cluster
+                .snapshot_after_takeover(std::time::Duration::from_secs(300))
+                .await
+            {
+                tracing::warn!(error = %e, "could not take a snapshot after the takeover");
+            }
+        });
         self.audit.record(system_entry(
             "cluster.takeover",
             AuditTarget {

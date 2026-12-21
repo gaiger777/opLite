@@ -47,6 +47,19 @@ pub async fn guard(dir: &Path, me: NodeId, peers: &Peers) -> anyhow::Result<Boot
     // 저장소를 옆으로 옮기고 돌아오는 중: 받을 스냅숏이 옛 멤버십(이 노드가 단독 투표)을 담을 수 있으니 선거를 끈 채 연다.
     // 지킴이가 learner로 리더를 따르는 것을 본 뒤 켠다.
     if twonode::rejoining(dir) {
+        // 표시를 쓴 뒤 옮기기 전에 끊겼으면(옛 저장소가 그대로) 마저 옮긴다 — 옛 저장소는 커밋된 자기 투표로 리더가 된다.
+        match twonode::finish_set_aside(dir, me, unix_now()) {
+            Ok(Some(to)) => tracing::warn!(
+                old = %to.display(),
+                "two-node: the store still names this node the only voter; moved it aside again"
+            ),
+            Ok(None) => {}
+            Err(e) => {
+                // 옮기지 못하면 적어도 리더로 돌아오지 않게 투표를 낮춘다.
+                tracing::error!(error = %e, "two-node: cannot move the old store aside; starting held");
+                return hold(dir, me);
+            }
+        }
         tracing::info!(
             "two-node: rejoining the other node; elections stay off until this node follows it"
         );

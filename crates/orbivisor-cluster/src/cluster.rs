@@ -165,6 +165,8 @@ pub struct Cluster {
     lease_load: std::sync::Mutex<LeaseLoad>,
     /// 선거를 꺼 두었다(계획 142 켜질 때 지킴, [`Cluster::set_elect`])
     elect_held: std::sync::atomic::AtomicBool,
+    /// 저장소 디렉터리(메모리 저장소면 None). 돌아오는 중 표시를 본다([`Cluster::failover_view`]).
+    data_dir: Option<PathBuf>,
 }
 
 /// 노드의 부하 요약과 보낸 정도. `seq`는 `set_lease_load`마다 오르고, `sent`는 리더가 받은 마지막 `seq`다.
@@ -410,6 +412,7 @@ impl Cluster {
             lease_checks: Default::default(),
             lease_load: Default::default(),
             elect_held: std::sync::atomic::AtomicBool::new(!config.raft.enable_elect),
+            data_dir: (!config.in_memory).then(|| config.data_dir.clone()),
         }
     }
 
@@ -1356,7 +1359,35 @@ impl Cluster {
             term,
             held: self.elect_held.load(std::sync::atomic::Ordering::Relaxed),
             membership,
+            rejoining: self
+                .data_dir
+                .as_deref()
+                .is_some_and(crate::twonode::rejoining),
         }
+    }
+
+    /// 넘겨받은 주 노드(계획 142)가 새 멤버십을 적용한 뒤 스냅숏을 새로 만든다. 넘겨받기 전 스냅숏에는 옛 멤버십(옛 주
+    /// 노드가 단독 투표)이 들어 있어, 빈 저장소로 돌아오는 옛 주 노드가 그것을 받으면 혼자 이길 수 있다. 리더가 되어
+    /// 지금 멤버십을 적용할 때까지(`timeout`) 기다린다.
+    pub async fn snapshot_after_takeover(&self, timeout: Duration) -> Result<(), ClusterError> {
+        let raft = self.member()?;
+        let id = self.id;
+        raft.wait(Some(timeout))
+            .metrics(
+                |m| {
+                    m.current_leader == Some(id)
+                        && m.membership_config.membership().voter_ids().eq([id])
+                        && m.last_applied.as_ref().map(|l| l.index)
+                            >= m.membership_config.log_id().map(|l| l.index)
+                },
+                "takeover membership applied",
+            )
+            .await
+            .map_err(|_| ClusterError::Timeout)?;
+        raft.trigger()
+            .snapshot()
+            .await
+            .map_err(|e| ClusterError::Raft(e.to_string()))
     }
 
     /// 이 노드가 아는 멤버십과 리더

@@ -793,4 +793,8 @@ pub struct FailoverView {
     /// 지금 멤버십이 든 로그 위치(옛 버전은 보내지 않는다). 돌아오는 노드가 리더의 멤버십까지 따라잡았는지 본다.
     #[serde(default)]
     pub membership: Option<u64>,
+    /// 저장소를 옆으로 옮기고 돌아오는 중(선거 꺼짐, 리더가 될 수 없음). 옛 멤버십 스냅숏으로 잠깐 단독 투표 노드처럼
+    /// 보여도 주 노드가 아니다.
+    #[serde(default)]
+    pub rejoining: bool,
 }

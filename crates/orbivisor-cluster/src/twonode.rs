@@ -129,6 +129,11 @@ pub enum HeldStep {
 /// 높은 쪽, 같으면 node id가 작은 쪽이 이긴다(양쪽이 같은 규칙으로 서로 반대 답을 낸다).
 pub fn held_step(me: NodeId, my_term: u64, view: &FailoverView) -> HeldStep {
     let peer = view.node;
+    // 돌아오는 중인 상대는 선거를 끈 채라 리더가 될 수 없다. 넘겨받기 전 스냅숏을 받아 잠깐 단독 투표 노드처럼 보여도
+    // 물러나면 넘겨받은 뒤의 데이터가 든 유일한 저장소를 옆으로 치우게 된다(보안 검토).
+    if view.rejoining {
+        return HeldStep::Release;
+    }
     if view.voters == [peer] {
         if view.held {
             return if (my_term, std::cmp::Reverse(me)) > (view.term, std::cmp::Reverse(peer)) {
@@ -257,13 +262,51 @@ pub const REJOIN_FILE: &str = "rejoin";
 pub fn set_aside(dir: &Path, now: u64) -> std::io::Result<PathBuf> {
     let db = dir.join(DB_FILE);
     let to = db.with_extension(format!("redb.before-rejoin-{now}"));
-    // 표시를 먼저 쓴다: 옮긴 뒤 표시가 없으면 빈 저장소가 선거를 켠 채 열린다. 옮기지 못하면 표시를 거둔다.
-    std::fs::write(dir.join(REJOIN_FILE), now.to_string())?;
+    // 표시를 먼저 디스크에 쓴다: 옮긴 뒤 표시가 없으면 빈 저장소가 선거를 켠 채 열린다. 옮기지 못하면 표시를 거둔다.
+    write_rejoin(dir, now)?;
     if let Err(e) = std::fs::rename(&db, &to) {
         rejoined(dir);
         return Err(e);
     }
+    sync_dir(dir)?;
     Ok(to)
+}
+
+fn write_rejoin(dir: &Path, now: u64) -> std::io::Result<()> {
+    let tmp = dir.join(format!("{REJOIN_FILE}.tmp"));
+    {
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let mut file = options.open(&tmp)?;
+        file.write_all(now.to_string().as_bytes())?;
+        file.sync_all()?;
+    }
+    std::fs::rename(&tmp, dir.join(REJOIN_FILE))?;
+    sync_dir(dir)
+}
+
+fn sync_dir(dir: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    std::fs::File::open(dir)?.sync_all()?;
+    Ok(())
+}
+
+/// 돌아오는 중 표시가 있는데 저장소가 이 노드를 단독 투표 노드로 알면(표시를 쓴 뒤 옮기기 전에 끊겼거나, 넘겨받기 전
+/// 스냅숏을 받던 중 다시 켜짐) 저장소를 다시 옆으로 옮긴다 — 그 저장소로 열면 커밋된 자기 투표로 리더가 되거나(갈라짐)
+/// 새 주 노드가 커밋된 꼬리를 자르려다 멈춘다. 옮겼으면 옮긴 곳.
+pub fn finish_set_aside(dir: &Path, me: NodeId, now: u64) -> Result<Option<PathBuf>, StoreError> {
+    match pair_in(dir, me)? {
+        Some(pair) if pair.sole_voter => {}
+        _ => return Ok(None),
+    }
+    let io = |e: std::io::Error| StoreError::Recover(e.to_string());
+    let db = dir.join(DB_FILE);
+    let to = db.with_extension(format!("redb.before-rejoin-{now}"));
+    std::fs::rename(&db, &to).map_err(io)?;
+    sync_dir(dir).map_err(io)?;
+    Ok(Some(to))
 }
 
 /// 돌아오는 중이다(선거를 끈 채 열고, learner로 리더를 따르는 것을 본 뒤에만 켠다).
@@ -362,6 +405,7 @@ mod tests {
             term,
             held,
             membership: None,
+            rejoining: false,
         }
     }
 
@@ -431,6 +475,12 @@ mod tests {
             held_step(id(1), 5, &view(2, &[1, 2], &[], 5, false)),
             HeldStep::Wait
         );
+        // 돌아오는 중인 상대가 넘겨받기 전 스냅숏으로 잠깐 단독 투표처럼 보여도(같은 임기, 더 작은 id) 물러나지 않는다.
+        let stale = FailoverView {
+            rejoining: true,
+            ..view(1, &[1], &[2], 5, true)
+        };
+        assert_eq!(held_step(id(2), 5, &stale), HeldStep::Release);
     }
 
     #[test]

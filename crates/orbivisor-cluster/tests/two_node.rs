@@ -7,8 +7,8 @@ use common::{TestCluster, addr, node, volume};
 use std::time::Duration;
 
 use orbivisor_cluster::twonode::{
-    PromoteMark, apply_promote, hold_leadership, pair_in, rejoin_done, rejoined, rejoining,
-    set_aside, take_promoted, write_promote,
+    PromoteMark, apply_promote, finish_set_aside, hold_leadership, pair_in, rejoin_done, rejoined,
+    rejoining, set_aside, take_promoted, write_promote,
 };
 use orbivisor_types::storage::VolumeSpec;
 
@@ -200,4 +200,110 @@ async fn a_rejoining_old_primary_never_elects_from_a_stale_snapshot() {
     ));
     rejoined(&tc.dir(primary));
     assert!(!rejoining(&tc.dir(primary)));
+}
+
+#[tokio::test]
+async fn an_interrupted_set_aside_moves_only_a_sole_voter_store() {
+    let (primary, standby) = (node(1), node(2));
+    let mut tc = TestCluster::start(1).await;
+    tc.open(standby).await;
+    tc.get(primary).add_learner(standby, addr(2)).await.unwrap();
+    let rev = tc.get(primary).create(&volume("disk-a")).await.unwrap();
+    tc.wait_applied(standby, rev).await;
+    tc.stop(primary).await;
+    tc.stop(standby).await;
+
+    // learner 저장소(따라잡은 돌아오는 노드)는 그대로 둔다.
+    assert_eq!(
+        finish_set_aside(&tc.dir(standby), standby, 9).unwrap(),
+        None
+    );
+    assert!(tc.dir(standby).join("cluster.redb").exists());
+    // 단독 투표 저장소(표시를 쓴 뒤 옮기기 전에 끊김)는 마저 옮긴다.
+    let to = finish_set_aside(&tc.dir(primary), primary, 9)
+        .unwrap()
+        .unwrap();
+    assert!(to.ends_with("cluster.redb.before-rejoin-9"));
+    assert!(!tc.dir(primary).join("cluster.redb").exists());
+    assert_eq!(
+        finish_set_aside(&tc.dir(primary), primary, 10).unwrap(),
+        None
+    );
+}
+
+#[tokio::test]
+async fn after_a_takeover_snapshot_an_empty_old_primary_never_sees_itself_a_voter() {
+    let (primary, standby) = (node(1), node(2));
+    let mut tc = TestCluster::start(1).await;
+    tc.open(standby).await;
+    tc.get(primary).add_learner(standby, addr(2)).await.unwrap();
+    let rev = tc.get(primary).create(&volume("disk-a")).await.unwrap();
+    tc.wait_applied(standby, rev).await;
+    // 넘겨받기 전 스냅숏(옛 멤버십: 주 노드가 단독 투표)
+    let raft = tc.get(standby).raft().unwrap();
+    raft.trigger().snapshot().await.unwrap();
+    raft.wait(Some(Duration::from_secs(10)))
+        .metrics(|m| m.snapshot.is_some(), "stale snapshot")
+        .await
+        .unwrap();
+    drop(raft);
+    tc.stop(primary).await;
+    tc.stop(standby).await;
+    write_promote(
+        &tc.dir(standby),
+        &PromoteMark {
+            peer: primary,
+            how: "power:ipmi".into(),
+            by: None,
+            at: 1,
+        },
+    )
+    .unwrap();
+    apply_promote(&tc.dir(standby), standby).unwrap();
+    tc.open(standby).await;
+    tc.get(standby)
+        .snapshot_after_takeover(Duration::from_secs(10))
+        .await
+        .unwrap();
+    let raft = tc.get(standby).raft().unwrap();
+    let applied = raft.metrics().borrow().last_applied;
+    raft.wait(Some(Duration::from_secs(10)))
+        .metrics(
+            |m| m.snapshot.is_some() && m.snapshot >= applied,
+            "fresh snapshot",
+        )
+        .await
+        .unwrap();
+    raft.trigger()
+        .purge_log(applied.unwrap().index)
+        .await
+        .unwrap();
+    let rev_b = tc.get(standby).create(&volume("disk-b")).await.unwrap();
+
+    // 표시 없이(운영자가 저장소를 지움 등) 빈 저장소로, 선거를 켠 채 연다. 받는 스냅숏은 새 멤버십이다.
+    std::fs::remove_file(tc.dir(primary).join("cluster.redb")).unwrap();
+    tc.open(primary).await;
+    let mut metrics = tc.get(primary).raft().unwrap().metrics();
+    let watch = tokio::spawn(async move {
+        loop {
+            if metrics
+                .borrow_and_update()
+                .membership_config
+                .membership()
+                .voter_ids()
+                .any(|v| v == primary)
+            {
+                return true;
+            }
+            if metrics.changed().await.is_err() {
+                return false;
+            }
+        }
+    });
+    tc.wait_applied(primary, rev_b).await;
+    tc.stop(primary).await;
+    assert!(
+        !watch.await.unwrap(),
+        "the old primary never saw a membership naming it a voter"
+    );
 }
