@@ -136,7 +136,7 @@ CD가 없으면 VM에 `/usr/share/orbivisor/guest-tools/orbivisor-guest-tools-<�
   | 게스트 | DHCP | 고정 주소 |
   | --- | --- | --- |
   | Linux, NetworkManager가 그 장치를 다룸 | `nmcli device up` | `nmcli device modify`(지금만 — 다시 켜면 연결 설정) |
-  | Linux, systemd-networkd | `networkctl renew` | `ip addr`·`ip route`(지금만) |
+  | Linux, systemd-networkd | `networkctl reconfigure`(DHCP를 처음부터 다시) | `ip addr`·`ip route`(지금만) |
   | Linux, 그 밖 | `dhclient -r` 뒤 `dhclient` | `ip addr`·`ip route`(지금만) |
   | Windows | `ipconfig /release`·`/renew` | `netsh interface ipv4 set address`·`set dnsservers`(남음) |
 

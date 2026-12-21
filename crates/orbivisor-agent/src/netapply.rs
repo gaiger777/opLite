@@ -2,7 +2,8 @@
 //! MAC으로만 찾고, 셸 없이 정해진 프로그램을 argv로 돌린다. 값은 여기서 다시 검사한다(주소 꼴·수, MAC). 정책 파일의
 //! `deny = ["orbivisor-net-apply"]`로 막는다.
 //!
-//! - Linux DHCP: NetworkManager가 그 장치를 다루면 `nmcli device up`, systemd-networkd면 `networkctl renew`, 아니면 `dhclient`.
+//! - Linux DHCP: NetworkManager가 그 장치를 다루면 `nmcli device up`, systemd-networkd면 `networkctl reconfigure`
+//!   (DHCP를 다시 시작해 브로드캐스트로 묻는다 — `renew`는 옛 임대의 갱신이라 바뀐 주소를 받지 못함), 아니면 `dhclient`.
 //! - Linux 정적: NetworkManager면 `nmcli device modify`(이번 켜짐에만), 아니면 `ip`(이번 켜짐에만 — 다시 켜면 게스트 설정·cloud-init).
 //! - Windows: DHCP `ipconfig /release`·`/renew`, 정적 `netsh interface ipv4 set address`·`set dnsservers`.
 
@@ -140,7 +141,7 @@ pub fn plan_linux(dev: &str, req: &Request, t: &LinuxTools) -> Result<Plan, Stri
             return Ok(Plan {
                 method: "networkctl",
                 persistent: true,
-                steps: vec![s(&[nc, "renew", dev])],
+                steps: vec![s(&[nc, "reconfigure", dev])],
             });
         }
         if let Some(dh) = &t.dhclient {
@@ -541,7 +542,14 @@ mod tests {
             ip: Some("/usr/sbin/ip".into()),
             ..Default::default()
         };
-        assert_eq!(plan_linux("eth0", &dhcp, &nd).unwrap().method, "networkctl");
+        // renew는 지금 임대의 갱신(서버에 유니캐스트)이라 주소가 바뀐 것을 받지 못하고, 라우터 없는 OVN 서브넷에서는
+        // 서버 주소의 ARP에 답이 없어 나가지도 않는다(실험실 2026-12-21) — DHCP를 다시 시작한다.
+        let p = plan_linux("eth0", &dhcp, &nd).unwrap();
+        assert_eq!(p.method, "networkctl");
+        assert_eq!(
+            p.steps,
+            [s(&["/usr/bin/networkctl", "reconfigure", "eth0"])]
+        );
         let p = plan_linux("eth0", &fixed, &nd).unwrap();
         assert_eq!(p.method, "ip");
         assert_eq!(

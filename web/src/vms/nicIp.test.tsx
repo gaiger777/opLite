@@ -50,7 +50,7 @@ it("counts the minutes left only for a transition of this boot", () => {
 it("gives renew commands for DHCP subnets and set commands for static ones", () => {
   const dhcp = renewGuide(TENANT, ["10.10.0.9"]);
   expect(dhcp?.dhcp).toBe(true);
-  expect(dhcp?.commands.map((c) => c.command)).toContain("sudo networkctl renew <if>");
+  expect(dhcp?.commands.map((c) => c.command)).toContain("sudo networkctl reconfigure <if>");
   expect(dhcp?.commands.map((c) => c.command)).toContain("ipconfig /renew");
   const fixed = renewGuide(STATIC, ["10.20.0.9", "fd00::9"]);
   expect(fixed?.dhcp).toBe(false);
@@ -94,7 +94,7 @@ it("lets a running VM change an address when every node can, and says what to do
   const note = screen.getByRole("note");
   expect(note).toHaveTextContent("the old one is also accepted for 30 minutes");
   expect(note).toHaveTextContent("Bring the network up again from the console.");
-  expect(note).toHaveTextContent("sudo networkctl renew <if>");
+  expect(note).toHaveTextContent("sudo networkctl reconfigure <if>");
   expect(note).toHaveTextContent("ipconfig /renew");
   await user.click(screen.getByRole("button", { name: "Save" }));
   await vi.waitFor(() => expect(body).toBeDefined());

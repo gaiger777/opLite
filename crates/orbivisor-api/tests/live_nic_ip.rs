@@ -333,7 +333,10 @@ async fn applying_the_address_through_the_guest_agent() {
     assert_eq!(body["via"], "guest-exec");
     assert_eq!(body["method"], "networkctl");
     let ops = t.env.hv.guest_fs(id).unwrap().ops;
-    assert_eq!(ops.last().unwrap(), "exec /usr/bin/networkctl renew eth0");
+    assert_eq!(
+        ops.last().unwrap(),
+        "exec /usr/bin/networkctl reconfigure eth0"
+    );
     // 게스트가 이상한 이름을 알리면 돌리지 않는다.
     let mut nics = t.guest.nics.lock().unwrap().get(&id).cloned().unwrap();
     nics[0].name = "-x;reboot".into();
