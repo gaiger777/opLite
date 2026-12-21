@@ -8,13 +8,14 @@ import { useCluster, useList, useSettings } from "@/api/live";
 import type { components } from "@/api/schema";
 import { usePermissions } from "@/auth/usePermissions";
 import { useSaveUnit, useSettingsBusy } from "@/settings/draft";
+import { FailoverPanel } from "@/settings/FailoverPanel";
 import { SettingRow, SettingsCard } from "@/settings/parts";
 import { patchSettings, settingsError } from "@/settings/save";
 
 type Member = components["schemas"]["MemberView"];
 
-/** 서버가 받는 투표 멤버 상한(홀수)과 기본값 — `VOTER_LIMITS`·`DEFAULT_VOTERS`(옛 7은 서버가 5로 본다) */
-const LIMITS = [1, 3, 5] as const;
+/** 서버가 받는 투표 멤버 상한(홀수)과 기본값 — `VOTER_LIMITS`·`DEFAULT_VOTERS`(옛 7은 서버가 5로, 옛 1은 3으로 본다) */
+const LIMITS = [3, 5] as const;
 const DEFAULT_VOTERS = 5;
 
 /** 실제 투표 멤버 수: 상한과 노드 수 가운데 작은 것 이하의 가장 큰 홀수 — 서버 `voters::odd_limit` */
@@ -30,7 +31,7 @@ export function roleCounts(members: readonly Pick<Member, "role">[]) {
 }
 
 /**
- * 클러스터 정족수 카드(계획 47 투표 멤버 상한): 1·3·5 가운데 고르고, 견디는 장애·과반을 잃으면 생기는 일·역할·권장
+ * 클러스터 정족수 카드(계획 47 투표 멤버 상한): 3·5 가운데 고르고(노드 2대 이하는 저절로 1 — 계획 142), 견디는 장애·과반을 잃으면 생기는 일·역할·권장
  * 구성을 적는다(사용자 2026-12-21 — learner·관찰 노드가 무엇이고 어떻게 정해야 하는지 몰랐다). 옆에 지금 투표 멤버·
  * learner·관찰 노드 수와 투표 멤버(zone). 실제 투표 멤버가 상한보다 적으면(늘 홀수) 알린다. 리더의 `VoterKeeper`가 맞춘다.
  */
@@ -45,7 +46,8 @@ export function VotersSection({ write, order }: { write: boolean; order: number 
   const [chosen, setChosen] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const stored = settings.data?.spec.voters ?? DEFAULT_VOTERS;
-  const current = (LIMITS as readonly number[]).includes(stored) ? stored : DEFAULT_VOTERS;
+  const current =
+    stored === 1 ? 3 : (LIMITS as readonly number[]).includes(stored) ? stored : DEFAULT_VOTERS;
   const voters = chosen ?? current;
   const name = t("settingsUi.voters.name");
   const title = t("settingsUi.voters.title");
@@ -75,6 +77,8 @@ export function VotersSection({ write, order }: { write: boolean; order: number 
     return null;
   }
   const members = cluster.data?.members;
+  // 노드 2대 이하(위트니스 없이)는 상한과 상관없이 투표 멤버 1 — 고를 것이 없다(계획 142)
+  const auto = members !== undefined && members.length <= 2;
   const zoneOf = (id: string) => nodes.data?.find((n) => n.id === id)?.labels?.zone;
   return (
     <SettingsCard
@@ -93,52 +97,61 @@ export function VotersSection({ write, order }: { write: boolean; order: number 
         id="voters"
         name={name}
         description={t("settingsUi.voters.short")}
-        value={t("settingsUi.voters.value", { count: voters })}
+        value={
+          auto ? t("settingsUi.voters.valueAuto") : t("settingsUi.voters.value", { count: voters })
+        }
         badge={voters === DEFAULT_VOTERS ? "default" : "changed"}
       >
-        {/* 분할 단추(1·3·5): 라디오라 화살표 키로 옮겨 다닌다. 첫 화면 조각을 흔들지 않게 ToggleGroup 대신 쓴다. */}
-        <div
-          role="radiogroup"
-          aria-labelledby="setting-voters-name"
-          aria-describedby="settings-voters-hint"
-          className="flex w-fit gap-0.5 rounded-lg bg-muted p-0.5"
-        >
-          {LIMITS.map((n) => (
-            <label
-              key={n}
-              className={cn(
-                "inline-flex h-8 w-12 cursor-pointer items-center justify-center rounded-md border border-transparent px-3 text-sm font-medium tabular-nums has-focus-visible:outline-2 has-focus-visible:outline-ring",
-                // 고른 것: 선택 카드(`ChoiceCards`)와 같은 테두리
-                "has-checked:border-brand has-checked:ring-3 has-checked:ring-brand/20",
-                (!write || busy) && "cursor-not-allowed opacity-60",
-              )}
-            >
-              <input
-                type="radio"
-                name="settings-voters"
-                value={n}
-                checked={voters === n}
-                disabled={!write || busy}
-                onChange={() => setChosen(n === current ? null : n)}
-                className="sr-only"
-              />
-              {n}
-            </label>
-          ))}
-        </div>
+        {/* 분할 단추(3·5): 라디오라 화살표 키로 옮겨 다닌다. 첫 화면 조각을 흔들지 않게 ToggleGroup 대신 쓴다. */}
+        {auto ? (
+          <p data-voters-auto className="text-sm">
+            {t("settingsUi.voters.auto")}
+          </p>
+        ) : (
+          <div
+            role="radiogroup"
+            aria-labelledby="setting-voters-name"
+            aria-describedby="settings-voters-hint"
+            className="flex w-fit gap-0.5 rounded-lg bg-muted p-0.5"
+          >
+            {LIMITS.map((n) => (
+              <label
+                key={n}
+                className={cn(
+                  "inline-flex h-8 w-12 cursor-pointer items-center justify-center rounded-md border border-transparent px-3 text-sm font-medium tabular-nums has-focus-visible:outline-2 has-focus-visible:outline-ring",
+                  // 고른 것: 선택 카드(`ChoiceCards`)와 같은 테두리
+                  "has-checked:border-brand has-checked:ring-3 has-checked:ring-brand/20",
+                  (!write || busy) && "cursor-not-allowed opacity-60",
+                )}
+              >
+                <input
+                  type="radio"
+                  name="settings-voters"
+                  value={n}
+                  checked={voters === n}
+                  disabled={!write || busy}
+                  onChange={() => setChosen(n === current ? null : n)}
+                  className="sr-only"
+                />
+                {n}
+              </label>
+            ))}
+          </div>
+        )}
         <div
           id="settings-voters-hint"
           className="flex flex-col gap-1 text-xs text-muted-foreground"
         >
           <p className="font-medium text-foreground">
-            {voters === 1
-              ? t("settingsUi.voters.toleratesOne")
+            {auto
+              ? t("settingsUi.voters.autoPair")
               : t("settingsUi.voters.tolerates", { voters, failures: (voters - 1) / 2 })}
           </p>
           <p>{t("settingsUi.voters.quorumLost")}</p>
           <p>{t("settingsUi.voters.tradeoff")}</p>
           <p>{t("settingsUi.voters.gradual")}</p>
         </div>
+        <FailoverPanel />
         <Guide />
         {members && (
           <LiveMembers
@@ -223,7 +236,7 @@ function LiveMembers({
           );
         })}
       </ul>
-      {oddVoters(voters, members.length) < voters && (
+      {members.length > 2 && oddVoters(voters, members.length) < voters && (
         <p data-voters-warning className="flex items-start gap-1 text-warning-fg">
           <TriangleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0" />
           {t("settingsUi.voters.fewer", {

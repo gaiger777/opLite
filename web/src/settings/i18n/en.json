@@ -100,7 +100,6 @@
       "counts": "Voters {{voters}} · standby members (learners) {{learners}} · observers {{observers}}",
       "leader": "leader",
       "witness": "witness",
-      "toleratesOne": "1 voter — the leader node alone decides every change. Other nodes may go down, but if the leader node goes down, cluster management stops.",
       "quorumLost": "If a majority goes down (e.g. 2 of 3), running regular VMs keep running, but creating, changing and moving VMs and HA restarts stop, and HA VMs on the remaining nodes stop themselves so the same VM never runs in two places.",
       "fewer": "With {{count}} nodes there are {{actual}} voters (always odd, limit {{limit}}). Voters grow as nodes join.",
       "rolesTitle": "Roles",
@@ -109,10 +108,35 @@
       "roleObserver": "Observer — every other node. It receives saved cluster state from one non-leader voter into its own copy, runs VMs and serves the API like any node. The leader sends to fewer nodes, so tens or hundreds of nodes do not slow it. When fewer than 2 standby members remain, an observer becomes one automatically. Losing it does not affect the quorum.",
       "roleWitness": "Witness — a small vote-only node that runs no VMs. With 2 nodes it is the third vote, so one node can fail. It is always a voter.",
       "recommendTitle": "Recommended",
-      "recommendSmall": "1–2 nodes: 1 (to survive one failure with 2 nodes, add a witness and pick 3)",
+      "recommendSmall": "1–2 nodes: 1, automatic (the standby takes over if the primary goes down — needs fencing; with a witness, 3)",
       "recommendMid": "3–6 nodes: 3",
       "recommendLarge": "7 or more nodes, or 3 or more racks/zones: 5",
-      "recommendAuto": "You do not set the number of standby members or observers: 2 nodes outside the voters become standby members, the rest observers."
+      "recommendAuto": "You do not set the number of standby members or observers: 2 nodes outside the voters become standby members, the rest observers.",
+      "auto": "With 2 nodes or fewer there is always 1 voter. From 3 nodes on, the limit below (3 or 5) applies.",
+      "autoPair": "1 voter (the primary) and 1 standby — if the primary goes down, the standby powers it off and takes over. This needs fencing (a power-off method).",
+      "valueAuto": "1, automatic"
+    },
+    "failover": {
+      "title": "Two-node takeover",
+      "role": {
+        "primary": "This node is the primary (the voter); {{peer}} is the standby.",
+        "standby": "This node is the standby and takes over if the primary {{peer}} goes down.",
+        "held": "This node holds back as primary until it can confirm the state of {{peer}}."
+      },
+      "peer": {
+        "answers": "{{peer}} answers.",
+        "silent": "{{peer}} does not answer.",
+        "unknown": "{{peer}} has not been asked yet."
+      },
+      "silentFor": "{{peer}} has not answered for {{secs}}s.",
+      "after": "Takes over when the primary has not answered for {{secs}}s.",
+      "problem": {
+        "no_fencing": "{{peer}} has no fencing (power-off method), so the standby cannot take over on its own. Set fencing on the Nodes page.",
+        "fence_failed": "Could not power off {{peer}} or confirm it is off, so the standby did not take over."
+      },
+      "promote": "Take over on this node",
+      "promoteTitle": "Make this node the primary?",
+      "promoteWarn": "Do this only after you have checked that {{peer}} is off. If {{peer}} is actually running, both nodes may act as primary and the cluster state can split. A standby restarts orbivisord, so this page disconnects for a few seconds."
     },
     "cpu": {
       "title": "CPU & compatibility",

@@ -466,3 +466,5 @@
 1 9e41b337ebb1e75e2f3e6996bdcdccc7eb665046176691ce31a80426f0205269
 # 계획 142: failover 타입(FailoverStatus·PromoteRequest — API 응답·요청일 뿐 저장하지 않음) 추가 → 같은 번호
 1 9f27bf893ad0d23080be070807dd94ac3c10b7764e9fcc72853c4013b4795a13
+# 계획 142-4: SettingsSpec.voters 스키마 최소 1 → 3(같은 u8, 저장된 1은 3으로 읽음) → 같은 번호
+1 aff63c32ccd5b32117c3b78526aa47bc207b1a97e3f388cfba39c62a6e498d58

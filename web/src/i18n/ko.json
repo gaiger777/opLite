@@ -1,5 +1,6 @@
 {
   "errors": {
+    "failover_not_now": "지금은 이 노드로 넘겨받을 수 없습니다.",
     "network": "서버에 연결할 수 없습니다.",
     "simulation_busy": "다른 시뮬레이션이 돌고 있습니다. 잠시 뒤 다시 시도하세요.",
     "simulation_timeout": "시뮬레이션이 너무 오래 걸렸습니다. 단계나 VM 수를 줄여 다시 시도하세요.",

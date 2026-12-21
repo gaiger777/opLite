@@ -1,5 +1,6 @@
 {
   "errors": {
+    "failover_not_now": "This node cannot take over now.",
     "network": "Cannot reach the server.",
     "simulation_busy": "Other simulations are running. Try again in a moment.",
     "simulation_timeout": "The simulation took too long. Try fewer steps or VMs.",

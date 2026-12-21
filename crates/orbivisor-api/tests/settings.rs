@@ -225,13 +225,14 @@ async fn settings_wait_until_every_node_is_upgraded() {
     assert_eq!(status, StatusCode::OK, "{got}");
 }
 
-/// 투표 멤버 상한은 1·3·5만 받고(7은 뺐다), 준 값을 적는다(없으면 적지 않는다).
+/// 투표 멤버 상한은 3·5만 받고(7·1은 뺐다), 준 값을 적는다(없으면 적지 않는다).
 #[tokio::test]
-async fn voters_are_one_three_or_five() {
+async fn voters_are_three_or_five() {
     let env = Env::start().await;
     let admin = env.admin().await;
     for bad in [
         json!(0),
+        json!(1),
         json!(4),
         json!(7),
         json!(9),
@@ -243,9 +244,6 @@ async fn voters_are_one_three_or_five() {
             .await;
         assert_error(&got, StatusCode::BAD_REQUEST, "invalid_request");
     }
-    let (status, got) = admin.patch("/settings", json!({ "voters": 1 }), None).await;
-    assert_eq!(status, StatusCode::OK, "{got}");
-    assert_eq!(got["spec"]["voters"], 1);
     let (status, got) = admin.patch("/settings", json!({ "voters": 3 }), None).await;
     assert_eq!(status, StatusCode::OK, "{got}");
     assert_eq!(got["spec"]["voters"], 3);

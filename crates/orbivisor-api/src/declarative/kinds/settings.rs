@@ -10,7 +10,7 @@ use axum::extract::State;
 use orbivisor_cluster::Cluster;
 use orbivisor_types::manifest::{ACK_MEMORY_RISK_ANNOTATION, ManifestKind, ManifestState};
 use orbivisor_types::resource::Resource;
-use orbivisor_types::settings::{DEFAULT_VOTERS, SETTINGS_NAME, SettingsSpec};
+use orbivisor_types::settings::{SETTINGS_NAME, SettingsSpec};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
@@ -64,7 +64,7 @@ fn patch_body(spec: &SettingsSpec, fields: &[String]) -> Value {
             }),
             "web_origins" => json!(spec.web_origins),
             "api_names" => json!(spec.api_names),
-            "voters" => json!(spec.voters.unwrap_or(DEFAULT_VOTERS)),
+            "voters" => json!(spec.voter_limit()),
             "shutdown_policy" => json!(spec.shutdown_policy()),
             "ha_reserve" => spec.ha_reserve.map_or(json!("none"), |r| json!(r)),
             "ha_start_concurrency" => json!(spec.ha_start_concurrency()),

@@ -114,23 +114,76 @@ it("shows the limit with live membership and saves a new limit", async () => {
   expect(patches).toEqual([{ voters: 3 }]);
 });
 
-it("tells how many voters there really are — always odd, 1 with two nodes", async () => {
+it("tells how many voters there really are — always odd", async () => {
   setup({
-    settings: { ...SETTINGS, spec: { ...SETTINGS.spec, voters: 3 } },
-    members: [member("n1", "node-a", "voter"), member("n2", "node-b", "learner")],
+    members: [
+      member("n1", "node-a", "voter"),
+      member("n2", "node-b", "voter"),
+      member("n3", "node-c", "voter"),
+      member("n4", "node-d", "learner"),
+    ],
   });
   renderPage(<SettingsPage />, { path: "/settings/ha" });
   const quorum = await card();
-  expect(within(quorum).getByRole("radio", { name: "3" })).toBeChecked();
+  expect(within(quorum).getByRole("radio", { name: "5" })).toBeChecked();
   expect(
     await within(quorum).findByText(
-      "With 2 nodes there are 1 voters (always odd, limit 3). Voters grow as nodes join.",
+      "With 4 nodes there are 3 voters (always odd, limit 5). Voters grow as nodes join.",
     ),
   ).toBeInTheDocument();
-  // 1을 고르면 알림이 사라지고, 리더 노드 하나가 정한다고 알린다
-  await userEvent.click(within(quorum).getByRole("radio", { name: "1" }));
+  await userEvent.click(within(quorum).getByRole("radio", { name: "3" }));
   expect(within(quorum).queryByText(/always odd/)).not.toBeInTheDocument();
-  expect(within(quorum).getByText(/^1 voter — the leader node alone decides/)).toBeInTheDocument();
+});
+
+// 계획 142: 노드 2대 이하는 고를 것 없이 투표 멤버 1, 대기 노드가 넘겨받는다. 이 노드의 넘겨받기 자리를 보인다.
+it("has nothing to choose with two nodes and shows the takeover state", async () => {
+  setup({
+    settings: { ...SETTINGS, spec: { ...SETTINGS.spec, voters: 1 } },
+    members: [member("n1", "node-a", "voter"), member("n2", "node-b", "learner")],
+  });
+  let promoted: unknown = null;
+  server.use(
+    http.get(apiUrl("/cluster/failover"), () =>
+      HttpResponse.json({
+        role: "standby",
+        peer: "node-a",
+        peer_reachable: false,
+        unreachable_secs: 75,
+        takeover_after_secs: 60,
+        problem: "no_fencing",
+        can_promote: true,
+      }),
+    ),
+    http.post(apiUrl("/cluster/promote"), async ({ request }) => {
+      promoted = await request.json();
+      return new HttpResponse(null, { status: 202 });
+    }),
+  );
+  renderPage(<SettingsPage />, { path: "/settings/ha" });
+  const quorum = await card();
+  expect(await within(quorum).findByText("1, automatic")).toBeInTheDocument();
+  expect(within(quorum).queryByRole("radio")).not.toBeInTheDocument();
+  expect(
+    within(quorum).getByText(/^With 2 nodes or fewer there is always 1 voter/),
+  ).toBeInTheDocument();
+  expect(within(quorum).queryByText(/always odd/)).not.toBeInTheDocument();
+  const takeover = await within(quorum).findByRole("group", { name: "Two-node takeover" });
+  expect(takeover).toHaveTextContent(
+    "This node is the standby and takes over if the primary node-a goes down.",
+  );
+  expect(takeover).toHaveTextContent("node-a has not answered for 75s.");
+  expect(takeover).toHaveTextContent("Takes over when the primary has not answered for 60s.");
+  expect(takeover).toHaveTextContent(/node-a has no fencing/);
+  await expectNoAxeViolations(quorum);
+
+  // 손으로 올리기: 상대 이름을 써야 한다
+  await userEvent.click(within(takeover).getByRole("button", { name: "Take over on this node" }));
+  const dialog = await screen.findByRole("alertdialog");
+  const confirm = within(dialog).getByRole("button", { name: "Take over on this node" });
+  expect(confirm).toBeDisabled();
+  await userEvent.type(within(dialog).getByRole("textbox"), "node-a");
+  await userEvent.click(confirm);
+  await vi.waitFor(() => expect(promoted).toEqual({ confirm: "node-a" }));
 });
 
 it("shows an old stored 7 as 5, the limit the server uses", async () => {
@@ -141,11 +194,19 @@ it("shows an old stored 7 as 5, the limit the server uses", async () => {
   expect(within(quorum).queryByRole("radio", { name: "7" })).not.toBeInTheDocument();
 });
 
+it("shows an old stored 1 as 3 when there are more than two nodes", async () => {
+  setup({ settings: { ...SETTINGS, spec: { ...SETTINGS.spec, voters: 1 } } });
+  renderPage(<SettingsPage />, { path: "/settings/ha" });
+  const quorum = await card();
+  expect(within(quorum).getByRole("radio", { name: "3" })).toBeChecked();
+  expect(within(quorum).queryByRole("radio", { name: "1" })).not.toBeInTheDocument();
+});
+
 it("is read-only for users who cannot change settings", async () => {
   setup();
   renderPage(<SettingsPage />, { path: "/settings/ha", as: VIEWER });
   const quorum = await card();
-  for (const n of ["1", "3", "5"]) {
+  for (const n of ["3", "5"]) {
     expect(within(quorum).getByRole("radio", { name: n })).toBeDisabled();
   }
 });
@@ -154,20 +215,20 @@ it("shows the server's validation error on the card", async () => {
   const patches = setup({
     patch: () =>
       HttpResponse.json(
-        { code: "bad_request", message: "voters must be 1, 3 or 5 (got 4)" },
+        { code: "bad_request", message: "voters must be 3 or 5 (got 4)" },
         { status: 400 },
       ),
   });
   renderPage(<SettingsPage />, { path: "/settings/ha" });
   const quorum = await card();
-  await userEvent.click(within(quorum).getByRole("radio", { name: "1" }));
+  await userEvent.click(within(quorum).getByRole("radio", { name: "3" }));
   await saveAll();
   expect(await within(quorum).findByRole("alert")).toHaveTextContent(
-    "voters must be 1, 3 or 5 (got 4)",
+    "voters must be 3 or 5 (got 4)",
   );
-  expect(patches).toEqual([{ voters: 1 }]);
+  expect(patches).toEqual([{ voters: 3 }]);
   // 고른 값은 남는다(다시 저장할 수 있게)
-  expect(within(quorum).getByRole("radio", { name: "1" })).toBeChecked();
+  expect(within(quorum).getByRole("radio", { name: "3" })).toBeChecked();
 });
 
 it("finds the row from the settings search", async () => {

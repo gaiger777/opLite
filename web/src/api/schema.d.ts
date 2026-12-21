@@ -30873,9 +30873,9 @@ export interface components {
                 updates?: components["schemas"]["UpdateSettings"];
                 /**
                  * Format: int32
-                 * @description 투표 멤버 상한: 1, 3, 5 가운데 하나. 없으면 5이고, 쓰지 않아 옛 노드도 설정을 계속 푼다. 위트니스도
+                 * @description 투표 멤버 상한: 3 또는 5. 없으면 5이고, 쓰지 않아 옛 노드도 설정을 계속 푼다. 위트니스도
                  *     센다. 투표 멤버는 늘 홀수다: 노드가 이보다 적으면 노드 수 이하의 가장 큰 홀수만큼이다(노드 2대면 1).
-                 *     옛 값 7은 5로 본다.
+                 *     옛 값 7은 5로, 1은 3으로 본다(계획 142).
                  */
                 voters?: number;
                 /**
@@ -32732,8 +32732,8 @@ export interface components {
             updates?: components["schemas"]["UpdateSettingsPatch"];
             /**
              * Format: int32
-             * @description 투표 멤버 상한: 1, 3, 5 가운데 하나(위트니스도 센다). 리더가 learner를 올리거나 투표 멤버를 learner로 내려
-             *     맞춘다. 투표 멤버는 늘 홀수다(노드 2대면 1). 1은 모든 노드가 `single-voter`를 알 때만 받는다.
+             * @description 투표 멤버 상한: 3 또는 5(위트니스도 센다). 리더가 learner를 올리거나 투표 멤버를 learner로 내려 맞춘다.
+             *     투표 멤버는 늘 홀수다(노드 2대 이하면 상한과 상관없이 1 — 대기 노드가 넘겨받는다, 계획 142).
              */
             voters?: number;
             /**
@@ -32876,9 +32876,9 @@ export interface components {
             updates?: components["schemas"]["UpdateSettings"];
             /**
              * Format: int32
-             * @description 투표 멤버 상한: 1, 3, 5 가운데 하나. 없으면 5이고, 쓰지 않아 옛 노드도 설정을 계속 푼다. 위트니스도
+             * @description 투표 멤버 상한: 3 또는 5. 없으면 5이고, 쓰지 않아 옛 노드도 설정을 계속 푼다. 위트니스도
              *     센다. 투표 멤버는 늘 홀수다: 노드가 이보다 적으면 노드 수 이하의 가장 큰 홀수만큼이다(노드 2대면 1).
-             *     옛 값 7은 5로 본다.
+             *     옛 값 7은 5로, 1은 3으로 본다(계획 142).
              */
             voters?: number;
             /**

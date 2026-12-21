@@ -37,6 +37,8 @@ export const server = setupServer(
   ),
   http.get(apiUrl("/folders"), () => HttpResponse.json({ revision: 1, items: [] })),
   http.get(apiUrl("/tasks"), () => HttpResponse.json({ revision: 1, items: [] })),
+  // 노드 2대 넘겨받기(계획 142)는 기본으로 꺼짐(노드 2대가 아님) — 설정의 정족수 카드가 읽는다
+  http.get(apiUrl("/cluster/failover"), () => HttpResponse.json({ role: "off" })),
   // 설정은 기본으로 비어 있다(이미지 화면 등 — 계획 116)
   http.get(apiUrl("/settings"), () =>
     HttpResponse.json({
