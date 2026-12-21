@@ -7,8 +7,8 @@ use common::{TestCluster, addr, node, volume};
 use std::time::Duration;
 
 use orbivisor_cluster::twonode::{
-    PromoteMark, apply_promote, hold_leadership, pair_in, rejoined, rejoining, set_aside,
-    take_promoted, write_promote,
+    PromoteMark, apply_promote, hold_leadership, pair_in, rejoin_done, rejoined, rejoining,
+    set_aside, take_promoted, write_promote,
 };
 use orbivisor_types::storage::VolumeSpec;
 
@@ -175,6 +175,10 @@ async fn a_rejoining_old_primary_never_elects_from_a_stale_snapshot() {
         openraft::ServerState::Leader,
         "a rejoining node does not elect itself from a stale snapshot"
     );
+    assert!(!rejoin_done(
+        &tc.get(primary).failover_view(),
+        &tc.get(standby).failover_view()
+    ));
     tc.router.heal(primary);
     tc.wait_applied(primary, rev_b).await;
     for _ in 0..30 {
@@ -190,6 +194,10 @@ async fn a_rejoining_old_primary_never_elects_from_a_stale_snapshot() {
     assert_eq!(members.leader, Some(standby));
     assert!(members.voters.len() == 1 && members.voters.contains_key(&standby));
     assert!(members.learners.contains_key(&primary));
+    assert!(rejoin_done(
+        &tc.get(primary).failover_view(),
+        &tc.get(standby).failover_view()
+    ));
     rejoined(&tc.dir(primary));
     assert!(!rejoining(&tc.dir(primary)));
 }

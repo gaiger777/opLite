@@ -423,7 +423,7 @@ async fn a_primary_restarts_when_the_peer_took_over() {
 }
 
 /// 저장소를 옆으로 옮기고 돌아오는 노드: 옛 멤버십(단독 투표)으로 보여도 끄거나 물러나지 않고, 다른 노드를 리더로
-/// 따르는 learner가 되면 표시를 지운다.
+/// 따르는 learner로 리더의 멤버십까지 따라잡으면 표시를 지운다.
 #[tokio::test]
 async fn a_rejoining_node_does_nothing_until_it_follows() {
     let pair = Pair::start(true).await;
@@ -443,6 +443,11 @@ async fn a_rejoining_node_does_nothing_until_it_follows() {
         pair.nodes[1].members().leader == Some(id(1))
     })
     .await;
+    // 리더가 답하지 않으면 모른다.
+    b.failover.tick().await;
+    assert!(pair.dirs[1].path().join(REJOIN_FILE).exists());
+    // 리더의 멤버십 로그 위치까지 왔다.
+    *b.ask.answer.lock().unwrap() = Some(pair.nodes[0].failover_view());
     b.failover.tick().await;
     assert!(!pair.dirs[1].path().join(REJOIN_FILE).exists());
 }

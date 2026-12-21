@@ -1338,9 +1338,15 @@ impl Cluster {
     /// 넘겨받기 판단(계획 142)에 쓰는 이 노드의 Raft 자리. 상대가 피어 gRPC `failover_view`로 묻는다.
     pub fn failover_view(&self) -> FailoverView {
         let members = self.members();
-        let term = match self.node.backend() {
-            Backend::Member { raft, .. } => raft.metrics().borrow().current_term,
-            Backend::Observer(_) => 0,
+        let (term, membership) = match self.node.backend() {
+            Backend::Member { raft, .. } => {
+                let m = raft.metrics().borrow().clone();
+                (
+                    m.current_term,
+                    m.membership_config.log_id().map(|l| l.index),
+                )
+            }
+            Backend::Observer(_) => (0, None),
         };
         FailoverView {
             node: self.id,
@@ -1349,6 +1355,7 @@ impl Cluster {
             learners: members.learners.keys().copied().collect(),
             term,
             held: self.elect_held.load(std::sync::atomic::Ordering::Relaxed),
+            membership,
         }
     }
 

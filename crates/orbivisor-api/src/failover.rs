@@ -298,7 +298,7 @@ impl Failover {
             return;
         }
         if twonode::rejoining(&self.dir) {
-            self.tick_rejoin();
+            self.tick_rejoin().await;
             return;
         }
         let (role, peer) = self.role();
@@ -397,13 +397,23 @@ impl Failover {
     }
 
     /// 저장소를 옆으로 옮기고 돌아오는 중(선거 꺼짐): 옛 멤버십 스냅숏으로 잠깐 단독 투표 노드처럼 보여도 아무것도 하지
-    /// 않는다(끄기·물러나기 없음). 다른 노드를 리더로 따르고 멤버십이 이 노드만 투표 멤버라고 하지 않으면(옛 스냅숏 뒤의
-    /// 로그까지 받음) 표시를 지우고 선거를 켠다.
-    fn tick_rejoin(&self) {
-        let me = self.cluster.id();
-        let members = self.cluster.members();
-        let sole = members.voters.len() == 1 && members.voters.contains_key(&me);
-        if !sole && members.leader.is_some_and(|l| l != me) {
+    /// 않는다(끄기·물러나기 없음). 리더에게 물어 그 멤버십 로그 위치까지 learner로 따라잡았으면
+    /// ([`twonode::rejoin_done`]) 표시를 지우고 선거를 켠다.
+    async fn tick_rejoin(&self) {
+        let mine = self.cluster.failover_view();
+        let Some(leader) = mine.leader.filter(|l| *l != mine.node) else {
+            return;
+        };
+        let addr = self
+            .cluster
+            .members()
+            .addr(leader)
+            .unwrap_or_default()
+            .to_string();
+        let Ok(view) = self.ask.view(leader, &addr).await else {
+            return;
+        };
+        if twonode::rejoin_done(&mine, &view) {
             twonode::rejoined(&self.dir);
             self.cluster.set_elect(true);
             tracing::info!("rejoined the other node as a standby; elections on");

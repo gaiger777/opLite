@@ -151,6 +151,22 @@ pub fn held_step(me: NodeId, my_term: u64, view: &FailoverView) -> HeldStep {
     HeldStep::Wait
 }
 
+/// 돌아오는 노드(`mine`)가 리더(`leader`가 알린 자리)를 따라잡았는지: 리더가 붙잡히지 않은 채 스스로 리더이고, 이 노드가
+/// 그 멤버십의 learner이며, 이 노드의 멤버십이 리더의 멤버십 로그 위치까지 왔다. 내용만 같아서는 안 된다 — 로그를 처음부터
+/// 다시 받으면 같은 내용의 옛 멤버십 뒤에 이 노드가 단독 투표인 멤버십이 아직 올 수 있다.
+pub fn rejoin_done(mine: &FailoverView, leader: &FailoverView) -> bool {
+    let me = mine.node;
+    mine.leader == Some(leader.node)
+        && leader.node != me
+        && leader.leader == Some(leader.node)
+        && !leader.held
+        && mine.learners.contains(&me)
+        && !mine.voters.contains(&me)
+        && mine.voters == leader.voters
+        && mine.learners == leader.learners
+        && matches!((mine.membership, leader.membership), (Some(a), Some(b)) if a >= b)
+}
+
 /// 올라감 표시를 쓴다(임시 파일에 쓰고 옮김, 0600).
 pub fn write_promote(dir: &Path, mark: &PromoteMark) -> std::io::Result<()> {
     write_mark(dir, PROMOTE_FILE, mark)
@@ -345,7 +361,35 @@ mod tests {
             learners: learners.iter().map(|&n| id(n)).collect(),
             term,
             held,
+            membership: None,
         }
+    }
+
+    #[test]
+    fn a_rejoining_node_is_done_only_at_the_leaders_membership() {
+        let at = |mut v: FailoverView, leader: Option<u64>, m: Option<u64>| {
+            v.leader = leader.map(id);
+            v.membership = m;
+            v
+        };
+        let leader = at(view(1, &[1], &[2], 7, false), Some(1), Some(40));
+        let done = |mine: FailoverView| rejoin_done(&mine, &leader);
+        assert!(done(at(view(2, &[1], &[2], 7, false), Some(1), Some(40))));
+        // 빈 저장소(멤버십 없음)
+        assert!(!done(at(view(2, &[], &[], 7, false), Some(1), None)));
+        // 옛 스냅숏: 이 노드가 단독 투표
+        assert!(!done(at(view(2, &[2], &[1], 7, false), Some(1), Some(30))));
+        // 내용은 같지만 더 앞의 옛 멤버십(뒤에 단독 투표 멤버십이 아직 올 수 있다)
+        assert!(!done(at(view(2, &[1], &[2], 7, false), Some(1), Some(3))));
+        // 붙잡힌 리더, 옛 버전 리더
+        assert!(!rejoin_done(
+            &at(view(2, &[1], &[2], 7, false), Some(1), Some(40)),
+            &at(view(1, &[1], &[2], 7, true), Some(1), Some(40))
+        ));
+        assert!(!rejoin_done(
+            &at(view(2, &[1], &[2], 7, false), Some(1), Some(40)),
+            &at(view(1, &[1], &[2], 7, false), Some(1), None)
+        ));
     }
 
     #[test]

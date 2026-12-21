@@ -790,4 +790,7 @@ pub struct FailoverView {
     pub term: u64,
     /// 선거를 꺼 두고 상대를 확인하는 중
     pub held: bool,
+    /// 지금 멤버십이 든 로그 위치(옛 버전은 보내지 않는다). 돌아오는 노드가 리더의 멤버십까지 따라잡았는지 본다.
+    #[serde(default)]
+    pub membership: Option<u64>,
 }
