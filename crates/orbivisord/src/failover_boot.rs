@@ -1,9 +1,12 @@
 //! 노드 2대 넘겨받기(계획 142)의 켜질 때 지킴. 클러스터 저장소를 열기 전에 돈다.
 //!
 //! 1. 대기 노드가 남긴 올라감 표시가 있으면 이 노드만 투표 멤버로 고친다.
-//! 2. 노드가 둘인 멤버십에서 이 노드가 단독 투표 노드면 상대에게 자리를 묻는다. 상대가 따르면 그대로 열고, 상대가 주 노드면
-//!    저장소를 옆으로 옮겨 빈 저장소로 연다(커밋된 갈라진 꼬리는 Raft가 잘라 내지 못한다). 답이 없거나 아직 모르면 투표를
-//!    낮추고 선거를 끈 채 연다 — 그 뒤는 `orbivisor_api::failover::Failover`가 이어 간다.
+//! 2. 저장소를 옆으로 옮기고 돌아오는 중(표시)이면 묻지 않고 선거를 끈 채 연다. 새 주 노드가 보낼 스냅숏은 넘겨받기 전에
+//!    만든 것일 수 있어 옛 멤버십(이 노드가 단독 투표)을 담는다 — 선거를 켜 두면 그 틈에 혼자 이겨 새 주 노드를 무너뜨린다
+//!    (실험실에서 찾음). 지킴이가 learner로 따르는 것을 본 뒤 켠다.
+//! 3. 노드가 둘인 멤버십에서 이 노드가 단독 투표 노드면 상대에게 자리를 묻는다. 상대가 따르면 그대로 열고, 상대가 주 노드면
+//!    저장소를 옆으로 옮겨 빈 저장소로(선거를 끈 채, 2처럼) 연다(커밋된 갈라진 꼬리는 Raft가 잘라 내지 못한다). 답이 없거나
+//!    아직 모르면 투표를 낮추고 선거를 끈 채 연다 — 그 뒤는 `orbivisor_api::failover::Failover`가 이어 간다.
 
 use std::path::Path;
 use std::time::Duration;
@@ -40,6 +43,14 @@ pub async fn guard(dir: &Path, me: NodeId, peers: &Peers) -> anyhow::Result<Boot
         }
         Ok(None) => {}
         Err(e) => tracing::error!(error = %e, "two-node takeover: cannot apply the takeover mark"),
+    }
+    // 저장소를 옆으로 옮기고 돌아오는 중: 받을 스냅숏이 옛 멤버십(이 노드가 단독 투표)을 담을 수 있으니 선거를 끈 채 연다.
+    // 지킴이가 learner로 리더를 따르는 것을 본 뒤 켠다.
+    if twonode::rejoining(dir) {
+        tracing::info!(
+            "two-node: rejoining the other node; elections stay off until this node follows it"
+        );
+        return Ok(Boot::Held);
     }
     let pair = match twonode::pair_in(dir, me) {
         Ok(Some(pair)) if pair.sole_voter => pair,
@@ -81,7 +92,7 @@ pub async fn guard(dir: &Path, me: NodeId, peers: &Peers) -> anyhow::Result<Boot
                     old = %to.display(),
                     "two-node: the other node took over; joining it with an empty store (the old store is kept)"
                 );
-                Ok(Boot::Open)
+                Ok(Boot::Held)
             }
             Err(e) => {
                 tracing::error!(error = %e, "two-node: cannot move the store aside; starting held");

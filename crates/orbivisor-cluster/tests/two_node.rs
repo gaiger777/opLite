@@ -7,7 +7,8 @@ use common::{TestCluster, addr, node, volume};
 use std::time::Duration;
 
 use orbivisor_cluster::twonode::{
-    PromoteMark, apply_promote, hold_leadership, pair_in, set_aside, take_promoted, write_promote,
+    PromoteMark, apply_promote, hold_leadership, pair_in, rejoined, rejoining, set_aside,
+    take_promoted, write_promote,
 };
 use orbivisor_types::storage::VolumeSpec;
 
@@ -100,4 +101,95 @@ async fn a_held_sole_voter_does_not_elect_until_released() {
     assert!(!view.held);
     assert_eq!((view.leader, view.voters), (Some(me), vec![me]));
     assert_eq!(take_promoted(&tc.dir(me)), None);
+}
+
+/// 실험실에서 찾음(2026-12-22): 새 주 노드가 넘겨받기 전에 만든 스냅숏에는 옛 멤버십(옛 주 노드가 단독 투표)이 들어 있다.
+/// 빈 저장소로 돌아온 옛 주 노드가 그 스냅숏을 받으면 잠깐 자기가 단독 투표 노드라 믿는다 — 선거를 켠 채면 혼자 이겨 새 주
+/// 노드를 무너뜨린다. 돌아오는 노드는 선거를 끈 채 열고, learner로 리더를 따르는 것을 본 뒤에만 켠다.
+#[tokio::test]
+async fn a_rejoining_old_primary_never_elects_from_a_stale_snapshot() {
+    let raft = openraft::Config {
+        snapshot_policy: openraft::SnapshotPolicy::Never,
+        max_in_snapshot_log_to_keep: 0,
+        purge_batch_size: 1,
+        ..common::raft_config()
+    };
+    let (primary, standby) = (node(1), node(2));
+    let mut tc = TestCluster::start_with(1, raft, Duration::from_secs(5)).await;
+    tc.open(standby).await;
+    tc.get(primary).add_learner(standby, addr(2)).await.unwrap();
+    // 대기 노드가 옛 멤버십으로 스냅숏을 만들고 그 앞 로그를 지운다.
+    let mut rev = 0;
+    for i in 0..5 {
+        rev = tc
+            .get(primary)
+            .create(&volume(&format!("disk-{i}")))
+            .await
+            .unwrap();
+    }
+    tc.wait_applied(standby, rev).await;
+    let raft = tc.get(standby).raft().unwrap();
+    raft.trigger().snapshot().await.unwrap();
+    raft.wait(Some(Duration::from_secs(10)))
+        .metrics(|m| m.purged.is_some(), "snapshot and purge")
+        .await
+        .unwrap();
+    tc.stop(primary).await;
+    tc.stop(standby).await;
+    let mark = PromoteMark {
+        peer: primary,
+        how: "power:ipmi".into(),
+        by: None,
+        at: 1,
+    };
+    write_promote(&tc.dir(standby), &mark).unwrap();
+    apply_promote(&tc.dir(standby), standby).unwrap();
+    tc.open(standby).await;
+    assert_eq!(tc.leader_among(&[standby]).await, standby);
+    let b = volume("disk-b");
+    let rev_b = tc.get(standby).create(&b).await.unwrap();
+
+    // 옛 주 노드: 저장소를 옆으로 옮기고(돌아오는 중 표시) 선거를 끈 채 연다.
+    set_aside(&tc.dir(primary), 2).unwrap();
+    assert!(rejoining(&tc.dir(primary)));
+    tc.witnesses.insert(primary);
+    tc.open(primary).await;
+    // 옛 멤버십 스냅숏을 받은 바로 그때 끊는다(실험실에서는 큰 스냅숏 전송이 길어 다음 로그가 오기 전에 선거 시간이 지났다).
+    let raft = tc.get(primary).raft().unwrap();
+    raft.wait(Some(Duration::from_secs(10)))
+        .metrics(
+            |m| {
+                m.membership_config
+                    .membership()
+                    .voter_ids()
+                    .any(|v| v == primary)
+            },
+            "the stale snapshot",
+        )
+        .await
+        .unwrap();
+    tc.router.block_raft(primary);
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_ne!(
+        raft.metrics().borrow().state,
+        openraft::ServerState::Leader,
+        "a rejoining node does not elect itself from a stale snapshot"
+    );
+    tc.router.heal(primary);
+    tc.wait_applied(primary, rev_b).await;
+    for _ in 0..30 {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let m = tc.get(standby).raft().unwrap().metrics().borrow().clone();
+        assert_eq!(
+            m.current_leader,
+            Some(standby),
+            "the standby stays the leader"
+        );
+    }
+    let members = tc.get(primary).members();
+    assert_eq!(members.leader, Some(standby));
+    assert!(members.voters.len() == 1 && members.voters.contains_key(&standby));
+    assert!(members.learners.contains_key(&primary));
+    rejoined(&tc.dir(primary));
+    assert!(!rejoining(&tc.dir(primary)));
 }

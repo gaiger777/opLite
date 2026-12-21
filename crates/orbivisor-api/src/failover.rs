@@ -297,6 +297,10 @@ impl Failover {
         if self.inner.lock().unwrap().restarting {
             return;
         }
+        if twonode::rejoining(&self.dir) {
+            self.tick_rejoin();
+            return;
+        }
         let (role, peer) = self.role();
         let Some((peer, addr)) = peer else {
             *self.inner.lock().unwrap() = Inner::default();
@@ -389,6 +393,20 @@ impl Failover {
                 self.fence_and_take_over(role, peer).await;
             }
             _ => {}
+        }
+    }
+
+    /// 저장소를 옆으로 옮기고 돌아오는 중(선거 꺼짐): 옛 멤버십 스냅숏으로 잠깐 단독 투표 노드처럼 보여도 아무것도 하지
+    /// 않는다(끄기·물러나기 없음). 다른 노드를 리더로 따르고 멤버십이 이 노드만 투표 멤버라고 하지 않으면(옛 스냅숏 뒤의
+    /// 로그까지 받음) 표시를 지우고 선거를 켠다.
+    fn tick_rejoin(&self) {
+        let me = self.cluster.id();
+        let members = self.cluster.members();
+        let sole = members.voters.len() == 1 && members.voters.contains_key(&me);
+        if !sole && members.leader.is_some_and(|l| l != me) {
+            twonode::rejoined(&self.dir);
+            self.cluster.set_elect(true);
+            tracing::info!("rejoined the other node as a standby; elections on");
         }
     }
 

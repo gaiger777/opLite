@@ -9,7 +9,7 @@ use orbivisor_api::audit::AuditLog;
 use orbivisor_api::failover::{AskError, Failover, FailoverTiming, PeerAsk, PromoteRefusal};
 use orbivisor_api::power_fence::PowerFence;
 use orbivisor_cluster::memnet::MemRouter;
-use orbivisor_cluster::twonode::{PROMOTE_FILE, PromoteMark};
+use orbivisor_cluster::twonode::{PROMOTE_FILE, PromoteMark, REJOIN_FILE};
 use orbivisor_cluster::types::{FailoverView, NodeId, OrbNode};
 use orbivisor_cluster::{Cluster, ClusterConfig};
 use orbivisor_types::failover::{FailoverProblem, FailoverRole};
@@ -420,4 +420,29 @@ async fn a_primary_restarts_when_the_peer_took_over() {
     *k.ask.answer.lock().unwrap() = Some(took_over);
     k.failover.tick().await;
     assert_eq!(k.restarts.lock().unwrap().len(), 1);
+}
+
+/// 저장소를 옆으로 옮기고 돌아오는 노드: 옛 멤버십(단독 투표)으로 보여도 끄거나 물러나지 않고, 다른 노드를 리더로
+/// 따르는 learner가 되면 표시를 지운다.
+#[tokio::test]
+async fn a_rejoining_node_does_nothing_until_it_follows() {
+    let pair = Pair::start(true).await;
+    // 단독 투표 노드로 보이는 돌아오는 노드: 상대가 답하지 않아도 아무것도 하지 않는다.
+    std::fs::write(pair.dirs[0].path().join(REJOIN_FILE), "1").unwrap();
+    let a = keeper(&pair.nodes[0], &pair.dirs[0]);
+    a.failover.tick().await;
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    a.failover.tick().await;
+    assert!(a.fence.off.lock().unwrap().is_empty());
+    assert!(a.restarts.lock().unwrap().is_empty());
+    assert!(pair.dirs[0].path().join(REJOIN_FILE).exists());
+    // learner로 리더를 따르는 노드는 표시를 지운다.
+    std::fs::write(pair.dirs[1].path().join(REJOIN_FILE), "1").unwrap();
+    let b = keeper(&pair.nodes[1], &pair.dirs[1]);
+    eventually("the standby knows the leader", || {
+        pair.nodes[1].members().leader == Some(id(1))
+    })
+    .await;
+    b.failover.tick().await;
+    assert!(!pair.dirs[1].path().join(REJOIN_FILE).exists());
 }

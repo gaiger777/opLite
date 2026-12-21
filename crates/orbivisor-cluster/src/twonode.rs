@@ -227,12 +227,32 @@ pub fn take_promoted(dir: &Path) -> Option<PromoteMark> {
     mark
 }
 
-/// 저장소를 `cluster.redb.before-rejoin-<유닉스 초>`로 옮긴다(다음에 열면 빈 저장소). 옮긴 곳을 돌려준다.
+/// 돌아오는 중 표시: 저장소를 옆으로 옮긴 노드가 learner로 리더를 따르는 것을 볼 때까지 남는다.
+pub const REJOIN_FILE: &str = "rejoin";
+
+/// 저장소를 `cluster.redb.before-rejoin-<유닉스 초>`로 옮기고(다음에 열면 빈 저장소) 돌아오는 중 표시를 둔다. 옮긴 곳을
+/// 돌려준다. 빈 저장소는 새 주 노드가 보낸 스냅숏으로 채워지는데, 그 스냅숏은 넘겨받기 전에 만든 것이라 옛 멤버십(이 노드가
+/// 단독 투표)을 담을 수 있다 — 그래서 표시가 있는 동안은 선거를 끈 채 연다([`rejoining`]).
 pub fn set_aside(dir: &Path, now: u64) -> std::io::Result<PathBuf> {
     let db = dir.join(DB_FILE);
     let to = db.with_extension(format!("redb.before-rejoin-{now}"));
-    std::fs::rename(&db, &to)?;
+    // 표시를 먼저 쓴다: 옮긴 뒤 표시가 없으면 빈 저장소가 선거를 켠 채 열린다. 옮기지 못하면 표시를 거둔다.
+    std::fs::write(dir.join(REJOIN_FILE), now.to_string())?;
+    if let Err(e) = std::fs::rename(&db, &to) {
+        rejoined(dir);
+        return Err(e);
+    }
     Ok(to)
+}
+
+/// 돌아오는 중이다(선거를 끈 채 열고, learner로 리더를 따르는 것을 본 뒤에만 켠다).
+pub fn rejoining(dir: &Path) -> bool {
+    dir.join(REJOIN_FILE).exists()
+}
+
+/// 돌아오기를 마쳤다(표시를 지운다).
+pub fn rejoined(dir: &Path) {
+    let _ = std::fs::remove_file(dir.join(REJOIN_FILE));
 }
 
 #[cfg(test)]
