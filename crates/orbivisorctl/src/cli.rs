@@ -5549,7 +5549,7 @@ enum SettingsCmd {
     Get,
     /// 설정을 바꾼다. 키: `updates.channel`(stable|testing|enterprise), `web_origins`(쿠키 요청을 받는 다른
     /// 출처, 쉼표로 여럿, 비우면 같은 출처만), `api_names`(노드 API 인증서에 더할 DNS 이름·IP, 쉼표로 여럿),
-    /// `voters`(투표 멤버 상한 3|5|7, 위트니스도 센다), `shutdown_policy`(호스트가 꺼질 때 HA VM:
+    /// `voters`(투표 멤버 상한 1|3|5, 위트니스도 센다, 늘 홀수 — 노드 2대면 1), `shutdown_policy`(호스트가 꺼질 때 HA VM:
     /// conditional|freeze|failover|migrate), `ha_reserve`(HA 복구 자리로 비워 둘 용량:
     /// none|nodes:N|percent:P), `ha_start_concurrency`(HA 복구 때 대상 노드당 동시 시작 수 1~32, 기본 4),
     /// `ha_flap.count`·`ha_flap.window_secs`·`ha_flap.premigrate`(불안정 노드 판단: 창 60~86400초 안에 리스 끊김

@@ -1017,6 +1017,7 @@ pub const FEATURES: &[&str] = &[
     VM_SERIAL_LOG,
     AI_LOG_TOOLS,
     NIC_ALLOWED_ADDRESSES,
+    SINGLE_VOTER,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -1337,6 +1338,9 @@ pub const AI_LOG_TOOLS: &str = "ai-log-tools";
 /// NIC 허용 주소(계획 139-2): `NicSpec.allowed_addresses` — 포트 보안(커널 NIC nftables·OVN `port_security`)이 `ips` 밖에서 더 받는
 /// 대역. 옛 노드는 NIC 스펙의 모르는 칸을 거절하므로 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
 pub const NIC_ALLOWED_ADDRESSES: &str = "nic-allowed-addresses";
+/// 투표 멤버 상한 1(2026-12-21): 설정 `voters` 1. 옛 노드는 1을 고를 수 없는 값으로 보고 기본(5)을 쓰므로 모든 노드가 알릴
+/// 때만 받는다(409 `cluster_upgrading`).
+pub const SINGLE_VOTER: &str = "single-voter";
 /// 볼륨을 지울 때 남은 데이터 지우기(계획 127-5): 풀 `wipe_on_delete`. 옛 노드는 풀의 새 칸을 풀지 못하므로 `none`이 아닌 값은
 /// 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
 pub const VOLUME_WIPE: &str = "volume-wipe";
@@ -2202,6 +2206,7 @@ mod tests {
                 "vm-serial-log",
                 "ai-log-tools",
                 "nic-allowed-addresses",
+                "single-voter",
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
@@ -2613,6 +2618,13 @@ mod tests {
     fn nic_allowed_addresses_feature() {
         assert_eq!(NIC_ALLOWED_ADDRESSES, "nic-allowed-addresses");
         assert!(FEATURES.contains(&NIC_ALLOWED_ADDRESSES));
+    }
+
+    /// 투표 멤버 상한 1을 알린다.
+    #[test]
+    fn single_voter_feature() {
+        assert_eq!(SINGLE_VOTER, "single-voter");
+        assert!(FEATURES.contains(&SINGLE_VOTER));
     }
 
     /// 계획 107-1: 내장 DHCP 상태가 없으면 옛 노드 상태 그대로, 있으면 왕복한다(오류가 없으면 쓰지 않는다).

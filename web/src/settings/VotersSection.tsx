@@ -13,9 +13,15 @@ import { patchSettings, settingsError } from "@/settings/save";
 
 type Member = components["schemas"]["MemberView"];
 
-/** 서버가 받는 투표 멤버 상한(홀수)과 기본값 — `VOTER_LIMITS`·`DEFAULT_VOTERS` */
-const LIMITS = [3, 5, 7] as const;
+/** 서버가 받는 투표 멤버 상한(홀수)과 기본값 — `VOTER_LIMITS`·`DEFAULT_VOTERS`(옛 7은 서버가 5로 본다) */
+const LIMITS = [1, 3, 5] as const;
 const DEFAULT_VOTERS = 5;
+
+/** 실제 투표 멤버 수: 상한과 노드 수 가운데 작은 것 이하의 가장 큰 홀수 — 서버 `voters::odd_limit` */
+export function oddVoters(limit: number, nodes: number): number {
+  const n = Math.max(1, Math.min(limit, nodes));
+  return n % 2 === 0 ? n - 1 : n;
+}
 
 /** 지금 멤버 역할별 수 */
 export function roleCounts(members: readonly Pick<Member, "role">[]) {
@@ -24,8 +30,9 @@ export function roleCounts(members: readonly Pick<Member, "role">[]) {
 }
 
 /**
- * 클러스터 정족수 카드(계획 47 투표 멤버 상한): 3·5·7 가운데 고르고, 옆에 지금 투표 멤버·learner·관찰 노드 수와 투표
- * 멤버(zone)를 보인다. 노드가 상한보다 적으면 실제 투표 멤버는 그보다 적다고 알린다. 리더의 `VoterKeeper`가 맞춘다.
+ * 클러스터 정족수 카드(계획 47 투표 멤버 상한): 1·3·5 가운데 고르고, 견디는 장애·과반을 잃으면 생기는 일·역할·권장
+ * 구성을 적는다(사용자 2026-12-21 — learner·관찰 노드가 무엇이고 어떻게 정해야 하는지 몰랐다). 옆에 지금 투표 멤버·
+ * learner·관찰 노드 수와 투표 멤버(zone). 실제 투표 멤버가 상한보다 적으면(늘 홀수) 알린다. 리더의 `VoterKeeper`가 맞춘다.
  */
 export function VotersSection({ write, order }: { write: boolean; order: number }) {
   const { t } = useTranslation();
@@ -37,7 +44,8 @@ export function VotersSection({ write, order }: { write: boolean; order: number 
   const busy = useSettingsBusy();
   const [chosen, setChosen] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const current = settings.data?.spec.voters ?? DEFAULT_VOTERS;
+  const stored = settings.data?.spec.voters ?? DEFAULT_VOTERS;
+  const current = (LIMITS as readonly number[]).includes(stored) ? stored : DEFAULT_VOTERS;
   const voters = chosen ?? current;
   const name = t("settingsUi.voters.name");
   const title = t("settingsUi.voters.title");
@@ -88,7 +96,7 @@ export function VotersSection({ write, order }: { write: boolean; order: number 
         value={t("settingsUi.voters.value", { count: voters })}
         badge={voters === DEFAULT_VOTERS ? "default" : "changed"}
       >
-        {/* 분할 단추(3·5·7): 라디오라 화살표 키로 옮겨 다닌다. 첫 화면 조각을 흔들지 않게 ToggleGroup 대신 쓴다. */}
+        {/* 분할 단추(1·3·5): 라디오라 화살표 키로 옮겨 다닌다. 첫 화면 조각을 흔들지 않게 ToggleGroup 대신 쓴다. */}
         <div
           role="radiogroup"
           aria-labelledby="setting-voters-name"
@@ -123,11 +131,15 @@ export function VotersSection({ write, order }: { write: boolean; order: number 
           className="flex flex-col gap-1 text-xs text-muted-foreground"
         >
           <p className="font-medium text-foreground">
-            {t("settingsUi.voters.tolerates", { voters, failures: (voters - 1) / 2 })}
+            {voters === 1
+              ? t("settingsUi.voters.toleratesOne")
+              : t("settingsUi.voters.tolerates", { voters, failures: (voters - 1) / 2 })}
           </p>
+          <p>{t("settingsUi.voters.quorumLost")}</p>
           <p>{t("settingsUi.voters.tradeoff")}</p>
           <p>{t("settingsUi.voters.gradual")}</p>
         </div>
+        <Guide />
         {members && (
           <LiveMembers
             members={members}
@@ -141,7 +153,32 @@ export function VotersSection({ write, order }: { write: boolean; order: number 
   );
 }
 
-/** 지금 멤버십(읽기 전용): 역할별 수, 투표 멤버 목록(zone), 노드가 상한보다 적으면 경고 */
+/** 역할 넷과 권장 구성(노드 수별) */
+function Guide() {
+  const { t } = useTranslation();
+  const list = (keys: string[]) => (
+    <ul className="flex list-disc flex-col gap-0.5 pl-4">
+      {keys.map((key) => (
+        <li key={key}>{t(`settingsUi.voters.${key}`)}</li>
+      ))}
+    </ul>
+  );
+  return (
+    <div data-voters-guide className="grid gap-3 text-xs text-muted-foreground md:grid-cols-2">
+      <div className="flex flex-col gap-1">
+        <p className="font-medium text-foreground">{t("settingsUi.voters.rolesTitle")}</p>
+        {list(["roleVoter", "roleLearner", "roleObserver", "roleWitness"])}
+      </div>
+      <div className="flex flex-col gap-1">
+        <p className="font-medium text-foreground">{t("settingsUi.voters.recommendTitle")}</p>
+        {list(["recommendSmall", "recommendMid", "recommendLarge"])}
+        <p>{t("settingsUi.voters.recommendAuto")}</p>
+      </div>
+    </div>
+  );
+}
+
+/** 지금 멤버십(읽기 전용): 역할별 수, 투표 멤버 목록(zone), 실제 투표 멤버가 상한보다 적으면 알림 */
 function LiveMembers({
   members,
   leader,
@@ -186,10 +223,14 @@ function LiveMembers({
           );
         })}
       </ul>
-      {members.length < voters && (
+      {oddVoters(voters, members.length) < voters && (
         <p data-voters-warning className="flex items-start gap-1 text-warning-fg">
           <TriangleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0" />
-          {t("settingsUi.voters.fewer", { count: members.length, limit: voters })}
+          {t("settingsUi.voters.fewer", {
+            count: members.length,
+            actual: oddVoters(voters, members.length),
+            limit: voters,
+          })}
         </p>
       )}
     </div>
