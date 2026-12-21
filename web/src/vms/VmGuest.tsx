@@ -66,10 +66,13 @@ function passwordReason(vm: Vm): string | null {
   return vm.status.phase === "running" ? null : "vms.guest.notRunning";
 }
 
-/** 에이전트가 답하지 않은 상태의 문구. 상태마다 다르다. */
-function StateMessage({ state }: { state: GuestInfoResponse["state"] }) {
+/** 에이전트가 답하지 않은 상태의 문구. 상태마다 다르고, 자동 설치가 아직 끝나지 않았으면 기다리라고 한다. */
+function StateMessage({ vm, state }: { vm: Vm; state: GuestInfoResponse["state"] }) {
   const { t } = useTranslation();
-  return <p className="text-sm text-muted-foreground">{t(`vms.guest.state.${state}`)}</p>;
+  const tools = vm.status.guest_tools?.state;
+  const key =
+    state === "no_agent" && (tools === "pending" || tools === "installing") ? "installing" : state;
+  return <p className="text-sm text-muted-foreground">{t(`vms.guest.state.${key}`)}</p>;
 }
 
 /** 게스트 에이전트 설정 한 줄("켜짐 (파일 시스템 얼리기, 에이전트로 끄기)") */
@@ -125,7 +128,7 @@ export function VmGuestCard({ vm }: { vm: Vm }) {
         </dl>
         <PendingNote vm={vm} fields={["guest_agent"]} />
         {channel && guest.data && guest.data.state !== "answered" && (
-          <StateMessage state={guest.data.state} />
+          <StateMessage vm={vm} state={guest.data.state} />
         )}
         {guest.error && (
           <p role="alert" className="text-sm text-destructive">
@@ -219,7 +222,10 @@ export function VmGuestTab({ vm }: { vm: Vm }) {
         </p>
       )}
       <ToolsStatus vm={vm} write={write} />
-      {data && data.state !== "answered" && <StateMessage state={data.state} />}
+      {/* 채널이 있으면 위 카드가 같은 문구를 이미 보인다 */}
+      {data && data.state !== "answered" && !agentChannel(vm) && (
+        <StateMessage vm={vm} state={data.state} />
+      )}
       {info && <GuestDetails info={info} />}
       <AgentCapabilities
         current={
