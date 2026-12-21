@@ -143,6 +143,11 @@ pub fn held_step(me: NodeId, my_term: u64, view: &FailoverView) -> HeldStep {
     if view.voters == [me] && view.learners.contains(&peer) {
         return HeldStep::Release;
     }
+    // 멤버십이 없는 상대(저장소를 옆으로 옮기고 빈 저장소로 돌아오는 중)는 리더가 될 수 없고, 따를 리더를 기다린다 — 이
+    // 노드가 기다리면 둘 다 영영 기다린다(실험실에서 찾음).
+    if view.voters.is_empty() && view.learners.is_empty() {
+        return HeldStep::Release;
+    }
     HeldStep::Wait
 }
 
@@ -372,9 +377,14 @@ mod tests {
             held_step(id(2), 5, &view(1, &[1], &[2], 5, true)),
             HeldStep::Yield
         );
-        // 빈 저장소로 막 연 상대(멤버십 모름)
+        // 빈 저장소로 돌아오는 상대(멤버십 없음): 이 노드를 따르러 온다
         assert_eq!(
-            held_step(id(1), 5, &view(2, &[], &[], 0, false)),
+            held_step(id(1), 5, &view(2, &[], &[], 0, true)),
+            HeldStep::Release
+        );
+        // 다른 멤버십을 아는 상대(따라잡는 중)
+        assert_eq!(
+            held_step(id(1), 5, &view(2, &[1, 2], &[], 5, false)),
             HeldStep::Wait
         );
     }
