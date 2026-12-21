@@ -109,8 +109,24 @@ it.each([
   mockLists({ vm: [web], node: [NODE] });
   guest({ state });
   renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/web?tab=guest" });
-  expect(await screen.findAllByText(message)).not.toHaveLength(0);
+  // 요약 카드와 탭이 같은 문구를 두 번 보이지 않는다.
+  expect(await screen.findAllByText(message)).toHaveLength(1);
   expect(screen.queryByRole("table", { name: "File systems" })).not.toBeInTheDocument();
+});
+
+it("says the agent is still being installed instead of asking to install it", async () => {
+  const installing = vm("web", "running", {
+    spec: {
+      ...vm("web", "running").spec,
+      guest_agent: { freeze_fs: false, install: true, kind: "orbivisor" },
+    },
+    status: { ...vm("web", "running").status, guest_tools: { state: "installing", since: 1 } },
+  });
+  mockLists({ vm: [installing], node: [NODE] });
+  guest({ state: "no_agent" });
+  renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/web?tab=guest" });
+  expect(await screen.findAllByText(/The guest agent is being installed/)).toHaveLength(1);
+  expect(screen.queryByText(/install qemu-guest-agent in the guest/)).not.toBeInTheDocument();
 });
 
 it("refreshes at most once every five seconds", async () => {

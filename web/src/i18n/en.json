@@ -1304,6 +1304,7 @@
       "state": {
         "answered": "The guest agent answered.",
         "no_agent": "No guest agent answers. Turn on the guest agent in the VM settings, install qemu-guest-agent in the guest, and restart the VM.",
+        "installing": "The guest agent is being installed. Guest details appear here when it finishes.",
         "not_running": "The VM is not running.",
         "unreachable": "Cannot reach the node the VM runs on. Try again shortly.",
         "unsupported": "The node the VM runs on runs an older Orbivisor that cannot read guest information. Upgrade it."
