@@ -83,7 +83,7 @@ async function openRemote(v: Vm = web) {
   renderPage(<VmMigrateDialog vm={v} onClose={() => {}} />);
   const dialog = await screen.findByRole("dialog", { name: `Migrate ${v.name}` });
   expect(dialog).not.toHaveAttribute("data-slot", "create-sheet");
-  await userEvent.click(await within(dialog).findByRole("radio", { name: "Another cluster" }));
+  await userEvent.click(await within(dialog).findByRole("radio", { name: "Remote cluster" }));
   // 다른 클러스터 쪽은 칸이 4개를 넘어 옆 서랍이다(이 클러스터 안 옮기기는 대화상자)
   return waitFor(() => {
     const sheet = screen.getByRole("dialog", { name: `Migrate ${v.name}` });
@@ -208,7 +208,7 @@ it("opens a stopped VM on this cluster with cold migration, and offers only the 
   expect(await screen.findByRole("radio", { name: "This cluster" })).toBeChecked();
   expect(screen.getByRole("radio", { name: /^Live/ })).toBeDisabled();
   expect(screen.getByRole("radio", { name: /^Cold/ })).toBeChecked();
-  await userEvent.click(screen.getByRole("radio", { name: "Another cluster" }));
+  await userEvent.click(screen.getByRole("radio", { name: "Remote cluster" }));
   const dialog = await screen.findByRole("dialog", { name: "Migrate off" });
   await waitFor(() => expect(dialog).toHaveAttribute("data-slot", "create-sheet"));
   expect(within(dialog).getByRole("radio", { name: /^Live/ })).toBeDisabled();
@@ -227,7 +227,7 @@ it("offers a running confidential VM only the cold move, here and to another clu
     screen.getByText("A confidential VM cannot be migrated live. Use cold migration."),
   ).toBeInTheDocument();
   expect(screen.getByRole("radio", { name: /^Cold/ })).toBeChecked();
-  await userEvent.click(screen.getByRole("radio", { name: "Another cluster" }));
+  await userEvent.click(screen.getByRole("radio", { name: "Remote cluster" }));
   const dialog = await screen.findByRole("dialog", { name: "Migrate web" });
   expect(
     await within(dialog).findByText("A confidential VM cannot move live."),
@@ -241,7 +241,7 @@ it("hides the other cluster without vm.fleet_move or on a cluster that doesn't k
   renderPage(<VmMigrateDialog vm={web} onClose={() => {}} />, { as: OPERATOR });
   const dialog = await screen.findByRole("dialog", { name: "Migrate web" });
   await within(dialog).findByLabelText("Target node");
-  expect(within(dialog).queryByRole("radio", { name: "Another cluster" })).not.toBeInTheDocument();
+  expect(within(dialog).queryByRole("radio", { name: "Remote cluster" })).not.toBeInTheDocument();
 });
 
 it("hides the other cluster while a node lacks the fleet-migrate feature", async () => {
@@ -254,5 +254,5 @@ it("hides the other cluster while a node lacks the fleet-migrate feature", async
   renderPage(<VmMigrateDialog vm={web} onClose={() => {}} />);
   const dialog = await screen.findByRole("dialog", { name: "Migrate web" });
   await within(dialog).findByLabelText("Target node");
-  expect(within(dialog).queryByRole("radio", { name: "Another cluster" })).not.toBeInTheDocument();
+  expect(within(dialog).queryByRole("radio", { name: "Remote cluster" })).not.toBeInTheDocument();
 });

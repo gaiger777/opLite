@@ -84,7 +84,7 @@
         "kept together with other VMs by an affinity rule": "모으기 규칙으로 다른 VM과 묶임",
         "migrated recently": "최근 1시간 안에 옮김",
         "moved by the balancer recently": "최적 배치가 최근에 옮김",
-        "moving to another cluster": "다른 클러스터로 옮기는 중",
+        "moving to another cluster": "원격 클러스터로 옮기는 중",
         "not placed": "노드가 정해지지 않음",
         "not running": "꺼져 있음",
         "pinned": "고정(최적 배치가 옮기지 않음)",

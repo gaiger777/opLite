@@ -429,7 +429,7 @@ it("moves a VM of this cluster to another Orbivisor with the same id (live or po
   await choose(user, list, "web");
   await user.click(screen.getByRole("button", { name: "Open the move" }));
   const dialog = await screen.findByRole("dialog", { name: "Migrate web" });
-  expect(await within(dialog).findByRole("radio", { name: "Another cluster" })).toBeChecked();
+  expect(await within(dialog).findByRole("radio", { name: "Remote cluster" })).toBeChecked();
   expect(within(dialog).getByRole("radio", { name: /^Live/ })).toBeChecked();
   await vi.waitFor(() => expect(within(dialog).getByLabelText("Target cluster")).toHaveValue("dr"));
   // 대화상자를 닫으면 옮기기 목록으로

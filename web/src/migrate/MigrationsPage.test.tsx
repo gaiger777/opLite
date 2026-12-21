@@ -107,7 +107,7 @@ it("explains an empty list with a new-migration link", async () => {
   renderPage(<MigrationsPage />, { path: "/migrations" });
   expect(await screen.findByText("No VMs migrated yet")).toBeVisible();
   expect(
-    screen.getByText("Bring VMs in from VMware, OVA files, disk images or another cluster."),
+    screen.getByText("Bring VMs in from VMware, OVA files, disk images or a remote cluster."),
   ).toBeVisible();
   expect(screen.queryByRole("table")).not.toBeInTheDocument();
   expect(screen.getByRole("link", { name: "New migration" })).toHaveAttribute(

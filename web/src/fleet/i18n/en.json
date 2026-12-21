@@ -182,7 +182,7 @@
       "where": {
         "label": "Move to",
         "here": "This cluster",
-        "remote": "Another cluster"
+        "remote": "Remote cluster"
       }
     },
     "stage": {
@@ -204,7 +204,7 @@
       "incoming": "Arriving from cluster {{cluster}} ({{state}})"
     },
     "moves": {
-      "intro": "VMs moving between this cluster and other clusters, and the moves finished in the last 30 days.",
+      "intro": "VMs moving between this cluster and remote clusters, and the moves finished in the last 30 days.",
       "running": "In progress",
       "done": "Finished (30 days)",
       "noRunning": "Nothing is moving.",

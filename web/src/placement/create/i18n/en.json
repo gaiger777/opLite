@@ -84,7 +84,7 @@
         "kept together with other VMs by an affinity rule": "kept together with other VMs by an affinity rule",
         "migrated recently": "migrated in the last hour",
         "moved by the balancer recently": "moved by optimal placement recently",
-        "moving to another cluster": "moving to another cluster",
+        "moving to another cluster": "moving to a remote cluster",
         "not placed": "not placed on a node",
         "not running": "not running",
         "pinned": "pinned (optimal placement does not move it)",
