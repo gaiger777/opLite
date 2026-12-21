@@ -482,7 +482,7 @@ pub struct PoolForecast {
     pub id: uuid::Uuid,
     pub pool: String,
     pub shared: bool,
-    /// 기록을 읽은 노드 이름(로컬 풀이면 그 노드의 값이다)
+    /// 기록을 읽은 노드 이름. 노드 로컬 풀은 노드마다 한 줄(그 노드의 디스크 값)이고 공유 풀은 한 줄이다.
     pub node: String,
     /// 사용 — 기준은 `pool_total`
     pub used: Trend,
@@ -498,7 +498,7 @@ pub struct ForecastPartial {
     pub unreachable: Vec<String>,
     /// 예측을 모르는 옛 노드 이름(정렬). 위와 같다.
     pub unsupported: Vec<String>,
-    /// 기록을 읽을 수 있는 노드가 없는 풀 이름(정렬)
+    /// 기록을 읽을 수 있는 노드가 없거나 한 노드라도 읽지 못한 풀 이름(정렬 — 읽은 노드의 줄은 `pools`에 있다)
     pub unknown_pools: Vec<String>,
 }
 

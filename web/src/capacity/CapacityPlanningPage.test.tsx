@@ -55,7 +55,7 @@ it("forecasts the cluster per resource with a chart, a table and partial answers
   await expectNoAxeViolations(container);
 
   // 풀로 범위를 바꾸면 사용·디스크 할당 두 자원
-  await user.selectOptions(screen.getByRole("combobox", { name: "Scope" }), "pool:p2");
+  await user.selectOptions(screen.getByRole("combobox", { name: "Scope" }), "pool:p2@node-b");
   expect(await screen.findByRole("region", { name: "Pool used" })).toBeVisible();
   expect(screen.getByRole("region", { name: "Disk allocated" })).toBeVisible();
   expect(screen.queryByRole("region", { name: "Memory used" })).not.toBeInTheDocument();

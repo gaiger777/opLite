@@ -16952,7 +16952,7 @@ export interface components {
         };
         /** @description `GET /forecast`가 다 읽지 못한 것 */
         ForecastPartial: {
-            /** @description 기록을 읽을 수 있는 노드가 없는 풀 이름(정렬) */
+            /** @description 기록을 읽을 수 있는 노드가 없거나 한 노드라도 읽지 못한 풀 이름(정렬 — 읽은 노드의 줄은 `pools`에 있다) */
             unknown_pools: string[];
             /** @description 답하지 않은 노드 이름(정렬). 그 노드의 VM은 클러스터 수요에서 빠지고 노드 줄도 없다. */
             unreachable: string[];
@@ -27113,7 +27113,7 @@ export interface components {
         PoolForecast: {
             /** Format: uuid */
             id: string;
-            /** @description 기록을 읽은 노드 이름(로컬 풀이면 그 노드의 값이다) */
+            /** @description 기록을 읽은 노드 이름. 노드 로컬 풀은 노드마다 한 줄(그 노드의 디스크 값)이고 공유 풀은 한 줄이다. */
             node: string;
             pool: string;
             /** @description 프로비전(볼륨 크기 합) — 기준은 `pool_total`(씬 프로비전이 전체를 넘기 시작하는 날) */

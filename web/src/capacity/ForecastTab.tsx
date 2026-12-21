@@ -21,6 +21,8 @@ import {
   type Resource,
   rangeText,
   type Scope,
+  poolName,
+  poolScope,
   scopeOf,
   slopeText,
   statusKey,
@@ -357,8 +359,8 @@ export function ForecastTab() {
             {f.pools.length > 0 && (
               <NativeSelectOptGroup label={t("capacityPlan.scopePools")}>
                 {f.pools.map((p) => (
-                  <NativeSelectOption key={p.id} value={`pool:${p.id}`}>
-                    {p.pool}
+                  <NativeSelectOption key={poolScope(p)} value={poolScope(p)}>
+                    {poolName(p)}
                   </NativeSelectOption>
                 ))}
               </NativeSelectOptGroup>

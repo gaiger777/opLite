@@ -36,7 +36,7 @@ use uuid::Uuid;
 
 use crate::auth::Principal;
 use crate::error::{ApiError, Json, Query};
-use crate::metrics_history::{pool_reader, read_history};
+use crate::metrics_history::{pool_readers, read_history};
 use crate::state::AppState;
 
 /// 같은 조건의 예측을 다시 셈하지 않는 시간
@@ -331,21 +331,23 @@ async fn compute(
             }
         })
         .collect();
+    // 로컬 풀은 노드마다 한 줄(그 노드의 디스크), 공유 풀은 한 줄
     let readers: Vec<_> = pools
         .iter()
-        .map(|p| (p, pool_reader(p, &all_nodes, state.node)))
+        .flat_map(|p| {
+            pool_readers(p, &all_nodes, state.node)
+                .into_iter()
+                .map(move |n| (p, n))
+        })
         .collect();
     let pool_futs = readers
         .iter()
-        .filter_map(|(p, node)| {
-            let node = (*node)?;
-            Some(async move {
-                (
-                    p.id,
-                    node.name.clone(),
-                    read_history(state, node, query(HistoryScope::Pool { id: p.id })).await,
-                )
-            })
+        .map(|(p, node)| async move {
+            (
+                p.id,
+                node.name.clone(),
+                read_history(state, node, query(HistoryScope::Pool { id: p.id })).await,
+            )
         })
         .collect();
     let (answers, pool_answers) = tokio::join!(
@@ -388,39 +390,42 @@ async fn compute(
     }
 
     let mut pool_rows = Vec::new();
-    let answered: BTreeMap<_, _> = pool_answers
-        .into_iter()
-        .map(|(id, node, r)| (id, (node, r)))
-        .collect();
+    let mut answered: BTreeMap<_, Vec<_>> = BTreeMap::new();
+    for (id, node, r) in pool_answers {
+        answered.entry(id).or_default().push((node, r));
+    }
     for p in &pools {
-        match answered.get(&p.id) {
-            Some((node, Ok(reply))) => {
-                let total = last_known(reply.columns.get("pool_total"));
-                let trend = |name: &str| {
-                    fit_column(
-                        reply.columns.get(name),
-                        reply.start,
-                        DayKind::Level,
-                        total,
-                        TrendUnit::Mib,
-                        now,
-                        window,
-                    )
-                };
-                pool_rows.push(PoolForecast {
-                    id: p.id,
-                    pool: p.name.clone(),
-                    shared: is_shared(p),
-                    node: node.clone(),
-                    used: trend("pool_used"),
-                    provisioned: trend("pool_prov"),
-                });
-            }
-            _ => partial.unknown_pools.push(p.name.clone()),
+        let replies = answered.get(&p.id).map_or(&[][..], Vec::as_slice);
+        // 한 노드라도 읽지 못했거나 물을 노드가 없으면 모르는 풀(읽은 노드의 줄은 낸다 — 경보는 그 풀을 그대로 둔다)
+        if replies.is_empty() || replies.iter().any(|(_, r)| r.is_err()) {
+            partial.unknown_pools.push(p.name.clone());
+        }
+        for (node, reply) in replies {
+            let Ok(reply) = reply else { continue };
+            let total = last_known(reply.columns.get("pool_total"));
+            let trend = |name: &str| {
+                fit_column(
+                    reply.columns.get(name),
+                    reply.start,
+                    DayKind::Level,
+                    total,
+                    TrendUnit::Mib,
+                    now,
+                    window,
+                )
+            };
+            pool_rows.push(PoolForecast {
+                id: p.id,
+                pool: p.name.clone(),
+                shared: is_shared(p),
+                node: node.clone(),
+                used: trend("pool_used"),
+                provisioned: trend("pool_prov"),
+            });
         }
     }
     node_rows.sort_by(|a, b| a.node.cmp(&b.node));
-    pool_rows.sort_by(|a, b| a.pool.cmp(&b.pool));
+    pool_rows.sort_by(|a, b| a.pool.cmp(&b.pool).then(a.node.cmp(&b.node)));
     partial.unreachable.sort();
     partial.unsupported.sort();
     partial.unknown_pools.sort();
