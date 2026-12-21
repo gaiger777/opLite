@@ -442,10 +442,35 @@ struct AgentPick {
     port: bool,
     /// 마지막으로 그 포트에 물은 때(답이 없으면 [`AGENT_RECHECK`] 뒤 다시 묻는다)
     checked: Option<std::time::Instant>,
+    /// 게스트가 (다시) 부팅을 시작한 때 — 그 뒤 [`AGENT_RECHECK`] 동안은 [`AGENT_BOOT_RECHECK`]마다 묻는다.
+    /// 부팅 중 첫 묻기는 에이전트가 아직 없어 실패하므로, 그대로면 에이전트가 떠도 5분을 기다린다.
+    booted: Option<std::time::Instant>,
+}
+
+impl AgentPick {
+    fn booting() -> Self {
+        Self {
+            booted: Some(std::time::Instant::now()),
+            ..Self::default()
+        }
+    }
+
+    /// 지금 그 포트에 다시 물어야 하는지
+    fn due(&self) -> bool {
+        let booting = self.booted.is_some_and(|t| t.elapsed() < AGENT_RECHECK);
+        let wait = if booting {
+            AGENT_BOOT_RECHECK
+        } else {
+            AGENT_RECHECK
+        };
+        !self.port && self.checked.is_none_or(|t| t.elapsed() >= wait)
+    }
 }
 
 /// Orbivisor 에이전트 포트에 답이 없을 때 다시 묻는 간격(그동안은 qemu-ga 포트를 쓴다 — 묻기마다 동기화 2초가 걸린다)
 const AGENT_RECHECK: Duration = Duration::from_secs(300);
+/// 부팅 직후(VM 시작·게스트 재부팅) 에이전트 포트에 다시 묻는 간격
+const AGENT_BOOT_RECHECK: Duration = Duration::from_secs(10);
 
 impl Drop for VmHandle {
     fn drop(&mut self) {
@@ -610,7 +635,11 @@ impl QemuHypervisor {
                 paths,
                 monitor,
                 agent: Arc::new(tokio::sync::Mutex::new(())),
-                agent_pick: std::sync::Mutex::default(),
+                agent_pick: std::sync::Mutex::new(if launched {
+                    AgentPick::booting()
+                } else {
+                    AgentPick::default()
+                }),
                 io_errors,
             }),
         );
@@ -3982,7 +4011,7 @@ async fn pick_agent(handle: &VmHandle) {
             .agent_pick
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if pick.port || pick.checked.is_some_and(|t| t.elapsed() < AGENT_RECHECK) {
+        if !pick.due() {
             return;
         }
     }
@@ -3999,6 +4028,20 @@ async fn pick_agent(handle: &VmHandle) {
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     pick.port = answered;
     pick.checked = Some(std::time::Instant::now());
+}
+
+/// 게스트가 재부팅을 시작했다: 에이전트 포트를 처음부터 다시 고른다([`AgentPick::booting`]).
+fn agent_rebooting(vms: &Weak<Mutex<HashMap<Uuid, Arc<VmHandle>>>>, id: Uuid) {
+    let Some(handle) = vms
+        .upgrade()
+        .and_then(|vms| vms.lock().unwrap().get(&id).cloned())
+    else {
+        return;
+    };
+    *handle
+        .agent_pick
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = AgentPick::booting();
 }
 
 /// 쓰던 Orbivisor 에이전트 포트가 답하지 않으면 qemu-ga 포트로 돌아간다(다음 묻기는 [`AGENT_RECHECK`] 뒤).
@@ -5851,7 +5894,10 @@ async fn monitor(
                 guest_initiated = Some(ev.data["guest"].as_bool().unwrap_or(false));
                 guest(EventKind::Reset);
             }
-            Ok(ev) if ev.event == "RESET" => guest(EventKind::Reset),
+            Ok(ev) if ev.event == "RESET" => {
+                agent_rebooting(&vms, id);
+                guest(EventKind::Reset);
+            }
             Ok(ev) if ev.event == "STOP" || ev.event == "RESUME" => guest(EventKind::PauseChanged),
             Ok(ev) if ev.event == "BLOCK_IO_ERROR" => record_io_error(&io_errors, &ev.data),
             Ok(_) | Err(RecvError::Lagged(_)) => {}
@@ -10550,6 +10596,24 @@ time.sleep(60)
         // 살아 있는 VM이므로 파일을 지우거나 종료로 알리면 안 된다. 이후 start()가 다시 붙는다.
         assert!(dir.join("qemu.pid").exists());
         assert!(rx.try_recv().is_err());
+    }
+
+    /// 부팅 직후 5분 동안은 에이전트 포트에 10초마다, 그 뒤에는 5분마다 다시 묻는다.
+    #[test]
+    fn agent_port_is_asked_often_right_after_a_boot() {
+        let ago = |secs| std::time::Instant::now().checked_sub(Duration::from_secs(secs));
+        let pick = |booted, checked, port| AgentPick {
+            port,
+            checked,
+            booted,
+        };
+        assert!(AgentPick::booting().due());
+        assert!(pick(ago(30), ago(11), false).due());
+        assert!(!pick(ago(30), ago(5), false).due());
+        assert!(!pick(ago(301), ago(11), false).due());
+        assert!(!pick(None, ago(11), false).due());
+        assert!(pick(None, ago(301), false).due());
+        assert!(!pick(ago(30), ago(11), true).due());
     }
 
     /// 게스트 에이전트 채널을 단 VM(`qga.sock`이 있다)만 게스트의 재부팅(QMP `RESET`)을 알린다.
