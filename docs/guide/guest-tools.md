@@ -238,7 +238,7 @@ CD가 없으면 VM에 `/usr/share/orbivisor/guest-tools/orbivisor-guest-tools-<�
   `/var/lib/orbivisor-agent/update/linux`는 빈 채 남는다.
 - cloud-init 게스트의 [다시 깔기](#설치-상태와-문제-풀기)는 vendor-data의 boothook에 기댄다(계획 141): 사용자가 user-data에서
   vendor-data를 끄거나(`vendor_data: {enabled: false}`) `vendor_data: {disabled_handlers: [...]}`에 boothook을 넣으면 다시 돌지 않는다.
-  실험실에서는 Debian 12(cloud-init 22.4) aarch64로 확인했다 — FreeBSD(`nohup` 길)와 다른 배포판은 확인하지 않았다.
+  실험실에서는 Debian 12(cloud-init 22.4.2) aarch64로 확인했다(바이너리 바꿈, instance-id·SSH 호스트 키 그대로, 게스트 안 다시 시작은 다시 깔지 않음) — FreeBSD(`nohup` 길)와 다른 배포판은 확인하지 않았다.
 - Windows(cloudbase-init)의 다시 깔기는 다시 돌지 않는다 — user-data 스크립트가 인스턴스마다 한 번이다. 도구 CD의
   `windows\install.ps1`을 손으로 돌린다([손으로 깔기](#손으로-깔기)).
 - Windows·FreeBSD 게스트의 실제 설치는 CI가 아니라 실험실에서 확인한다.

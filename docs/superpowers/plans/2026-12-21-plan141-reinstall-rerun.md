@@ -1,4 +1,4 @@
-<!-- 상태: 진행 중 -->
+<!-- 상태: 완료(141-1~3, 실험실 12-22) -->
 # Orbivisor 계획 141: cloud-init 게스트의 다시 깔기가 설치를 다시 돌게
 
 **Goal:** "게스트 도구 다시 깔기 + 다시 시작"이 cloud-init Linux 게스트에서도 도구 CD의 설치 스크립트를 다시 돌게 한다(계획 140
@@ -44,3 +44,15 @@
 | 141-1 | 타입(표 칸·검사·기능 상수)·`add_guest_tools` boothook 부분·`linux/reinstall.sh`·API 표·작업자(표 넘기기, CD 남기기, 판 고치기)·data-format | 단위(씨앗·instance-id·잘못된 표), reconciler·API 시험(FakeStorage), 셸 시험·shellcheck |
 | 141-2 | 문서(게스트 도구 한계·다시 깔기, 계획 140 409 문구 확인) | — |
 | 141-3 | 실험실: Debian 12 VM 첫 설치 → 에이전트 바꿔 두기 → 다시 깔기 + 다시 시작 → 설치가 다시 돎(판·SHA 바뀜, SSH 호스트 키·instance-id 그대로, 표시 파일) → 한 번 더 다시 시작해도 다시 안 돎 | 손 확인 |
+
+## 실험실 결과(12-22, svc01, Debian 12 genericcloud aarch64, cloud-init 22.4.2)
+- 첫 설치: `installed orbivisor-agent`(0.1.0), `done`.
+- 게스트 안 에이전트 바이너리를 바꿔 둠(SHA-256 `4ae03469…` → `d7882e71…`), 노드 도구 ISO는 이 가지의 `install.sh`로 다시 만든
+  서명 없는 ISO(같은 에이전트 바이너리)로 잠시 바꿈 — 실험실 ISO 0.1.0의 `install.sh`는 계획 140 전 것이라 바이너리를 바꾸지 않는다.
+- 다시 깔기(표 `39bc840e0ee14fec`) + 끄고 켜기: cloud-init이 boothook을 돌림 → `systemd-run` 단위 `orbivisor-tools-reinstall`
+  → 기록 `reinstall 39bc840e0ee14fec (orbivisor)`·`updated orbivisor-agent`, 바이너리 SHA-256 `4ae03469…`(CD 것)으로 돌아옴, 표시 파일에
+  표, instance-id `iid-835a2bf6e637d429`·SSH 호스트 키 4개·`/etc/shadow`가 그대로. `done`이 된 뒤에도 도구 CD가 남음.
+- 게스트 안 다시 시작(같은 QEMU, 같은 씨앗): boothook은 돌았지만(`cloud-init.log`) 표가 같아 설치를 다시 하지 않음.
+- 다시 끄고 켜기(`done`): 씨앗에 vendor-data가 없고 도구 CD도 없음, instance-id 그대로, 설치 기록 그대로.
+- 본 것(이 계획 밖, 계획 96부터): 게스트가 다시 켜지는 동안 Orbivisor 에이전트 포트가 답하지 않으면 드라이버가 5분(`AGENT_RECHECK`)
+  qemu-ga 포트를 쓰므로 `kind: orbivisor` VM은 다시 켠 뒤 `done`까지 5분쯤 걸릴 수 있다.
