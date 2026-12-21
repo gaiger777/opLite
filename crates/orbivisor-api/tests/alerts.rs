@@ -4776,8 +4776,9 @@ async fn capacity_runway_fires_for_a_pool_filling_within_the_days() {
     assert_eq!(v["subject"]["kind"], "pool", "{v}");
     assert_eq!(v["subject"]["name"], "local", "{v}");
     let detail = v["detail"].as_str().unwrap();
+    // 노드 로컬 풀은 어느 노드의 것인지 붙는다(노드 이름은 시험 틀이 정함)
     assert!(
-        detail.starts_with("pool local used may be full in "),
+        detail.starts_with("pool local on ") && detail.contains(" used may be full in "),
         "{detail}"
     );
     assert!(detail.contains("80 % range"), "{detail}");
