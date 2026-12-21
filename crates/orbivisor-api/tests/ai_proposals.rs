@@ -1294,10 +1294,9 @@ async fn the_two_dry_runs_check_without_writing() {
         dry(json!({ "node": "nope" })).await.0,
         StatusCode::NOT_FOUND
     );
-    // 진짜 호출은 대상 노드가 꼭 있어야 한다.
+    // 진짜 호출도 노드를 빼면 같은 규칙으로 고른다.
     let real = admin.post("/vms/web/migrate", json!({})).await;
-    assert_error(&real, StatusCode::BAD_REQUEST, "invalid_request");
-    assert_eq!(real.1["message"], "node is required");
+    assert_eq!(real, dry(json!({})).await);
     for (path, status) in [
         ("/vms/web/migrate?dry_run=true", StatusCode::FORBIDDEN),
         ("/vms/secret-db/migrate?dry_run=true", StatusCode::NOT_FOUND),

@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query";
 import { lazy, type ReactNode, type RefObject, Suspense, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -15,6 +16,7 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { useVmCan } from "@/auth/usePermissions";
 import { useVmCpu } from "@/cpu/cpu";
 import { loadFleetStrings } from "@/fleet/strings";
+import { errorMessage } from "@/i18n/errors";
 import { formatBytes } from "@/lib/format";
 import { numaInUse, useVmNuma } from "@/numa/numa";
 import { poolsUsableOn } from "@/storage/pools";
@@ -120,6 +122,9 @@ export function VmMigrateDialog({
 
 type Mode = "live" | "cold";
 
+/** 노드 칸의 "자동 — 자원이 남는 노드"(라이브만 — 서버가 비우기와 같은 규칙으로 고른다) */
+const AUTO = "auto";
+
 /**
  * VM을 이 클러스터의 다른 노드로: 라이브 마이그레이션(실행 중인 VM, `POST /vms/{key}/migrate`)이나 콜드 마이그레이션(`POST
  * /vms/{key}/move` — 꺼진 VM은 노드만 바꾸고, 켜진 VM은 끄고 옮겨 다시 켠다. 공유 풀 디스크만 옮긴다)
@@ -149,10 +154,11 @@ function LocalMigrateDialog({
   const snapshots = useList("snapshot");
   const vmTasks = useTaskIndex().get(vm.id) ?? [];
   const targets = migrationTargets(vm, nodes.data ?? []);
-  const [chosen, setChosen] = useState<string | null>(initialNode ?? null);
+  // 노드를 미리 고르지 않았으면 자동이다.
+  const [chosen, setChosen] = useState<string>(initialNode ?? AUTO);
   // 팔레트가 고른 노드가 그 사이 후보에서 빠졌으면 다른 노드로 바꾸지 않고, 사용자가 다시 고를 때까지 보내지 않는다.
   const dropped =
-    chosen !== null && nodes.data !== undefined && !targets.some((n) => n.id === chosen)
+    chosen !== AUTO && nodes.data !== undefined && !targets.some((n) => n.id === chosen)
       ? (nodes.data.find((n) => n.id === chosen)?.name ?? chosen)
       : undefined;
   // VM의 CPU를 받을 수 있는지(계획 63 `GET /vms/{key}/cpu`): 못 받는 노드는 고를 수 없고 까닭을 보인다. 읽지 못하면
@@ -165,13 +171,6 @@ function LocalMigrateDialog({
   const numa = useVmNuma(vm.id, usesNuma);
   const numaFitOf = (n: Node) => numa.data?.nodes.find((f) => f.node === n.name);
   const cpuOk = (n: Node) => fitOf(n)?.can_run !== false && numaFitOf(n)?.fits !== false;
-  // 고르지 않았으면 CPU·NUMA를 받을 수 있는 첫 후보
-  const target =
-    dropped !== undefined
-      ? undefined
-      : (targets.find((n) => n.id === chosen) ?? targets.find(cpuOk) ?? targets[0]);
-  const fit = target && fitOf(target);
-  const numaFit = target && numaFitOf(target);
   // 대화상자를 연 사이 VM이 멈추거나 옮기기 시작했을 수 있다.
   const liveAble = availability(vm, "migrate", vmTasks);
   const coldAble = availability(vm, "move", vmTasks);
@@ -179,6 +178,29 @@ function LocalMigrateDialog({
   const [mode, setMode] = useState<Mode>(liveAble.ok || !coldAble.ok ? "live" : "cold");
   const live = mode === "live";
   const able = live ? liveAble : coldAble;
+  // 자동은 라이브만이다(콜드는 첫 후보). 서버가 고를 노드를 미리 본다(아무것도 바꾸지 않는다) — 노드 이름을 볼 수 없는
+  // 사용자에게는 이름이 비어 온다.
+  const auto = live && chosen === AUTO;
+  const preview = useQuery({
+    queryKey: ["vm-migrate-preview", vm.id],
+    queryFn: () =>
+      call(
+        api.POST("/vms/{key}/migrate", {
+          params: { path: { key: vm.id }, query: { dry_run: true } },
+          body: {},
+        }),
+      ),
+    enabled: auto && liveAble.ok,
+    retry: false,
+  });
+  const autoNode = (preview.data as { target?: string } | undefined)?.target ?? "";
+  // 자동이 아닌데 고르지 않았으면(콜드) CPU·NUMA를 받을 수 있는 첫 후보
+  const target =
+    dropped !== undefined || auto
+      ? undefined
+      : (targets.find((n) => n.id === chosen) ?? targets.find(cpuOk) ?? targets[0]);
+  const fit = target && fitOf(target);
+  const numaFit = target && numaFitOf(target);
   // 복사할 디스크와 스냅샷을 알 때까지 보내지 않는다.
   const loaded = Boolean(volumes.data && pools.data && snapshots.data);
   const disks = localDisks(vm, volumes.data ?? [], pools.data ?? []);
@@ -216,6 +238,13 @@ function LocalMigrateDialog({
       : undefined;
 
   async function submit() {
+    if (auto) {
+      const task = await call(
+        api.POST("/vms/{key}/migrate", { params: { path: { key: vm.id } }, body: {} }),
+      );
+      trackTask(task, t("migrate.opAuto", { vm: vm.name }));
+      return;
+    }
     if (!target) {
       return false;
     }
@@ -250,7 +279,7 @@ function LocalMigrateDialog({
       submitLabel={t(live ? "migrate.submit" : "migrate.submitCold")}
       submitDisabled={
         !able.ok ||
-        !target ||
+        (auto ? preview.isPending || preview.isError : !target) ||
         !loaded ||
         snapshotted ||
         (!live && disks.length > 0) ||
@@ -324,10 +353,15 @@ function LocalMigrateDialog({
           <NativeSelect
             id="migrate-node"
             className="w-full"
-            value={target?.id ?? ""}
+            value={auto ? AUTO : (target?.id ?? "")}
             onChange={(e) => setChosen(e.target.value)}
             {...a11y}
           >
+            {live && (
+              <NativeSelectOption value={AUTO}>
+                {autoNode ? t("migrate.autoNode", { node: autoNode }) : t("migrate.auto")}
+              </NativeSelectOption>
+            )}
             {dropped !== undefined && (
               <NativeSelectOption value="" disabled>
                 {t("migrate.chooseNode")}
@@ -345,6 +379,11 @@ function LocalMigrateDialog({
           </NativeSelect>
         )}
       </Field>
+      {auto && preview.isError && (
+        <p role="alert" className="text-sm text-destructive">
+          {errorMessage(t, preview.error)}
+        </p>
+      )}
       {fit?.can_run === false && (
         <p role="alert" className="text-sm text-destructive">
           {fit.reason ?? t("migrate.cpuCannot", { node: fit.node })}
@@ -390,7 +429,7 @@ function LocalMigrateDialog({
               ))}
             </ul>
           </div>
-          {!toReplica && (
+          {!toReplica && !auto && (
             <Field
               id="migrate-pool"
               label={t("migrate.pool")}
@@ -416,6 +455,7 @@ function LocalMigrateDialog({
             </Field>
           )}
           {perDisk &&
+            !auto &&
             !toReplica &&
             disks.map(({ volume }) => (
               <Field
@@ -458,7 +498,8 @@ function LocalMigrateDialog({
           </p>
         </>
       )}
-      {live && mayForce && (
+      {/* 자동으로 고른 노드는 배치 규칙을 넘지 않는다(서버도 400). */}
+      {live && mayForce && !auto && (
         <div className="flex flex-col gap-1.5">
           <div className="flex items-center gap-2">
             <Checkbox

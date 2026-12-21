@@ -8438,9 +8438,11 @@ export interface paths {
          *     409 `gpu_live_migration_unsupported`다(계획 94-4 — 끄고 다른 노드에서 켠다). 기밀 VM은 409
          *     `confidential_live_migration_unsupported`다(계획 106).
          * @description `?dry_run=true`: 같은 권한과 같은 검사를 지나되 Task를 만들기 전에 멈춰 200 `VmMigratePreview`를 돌려준다. 아무것도
-         *     바꾸지 않고 감사에 적지 않는다. `node`를 빼면 비우기와 같은 규칙으로 대상을 고른다(노드를 읽을 수 있는 사용자만 —
-         *     아니면 400; 받을 노드가 없으면 409 `no_capacity`). 모든 노드가 `ai-assistant`를 알아야 한다(409 `cluster_upgrading`).
-         *     `dry_run`이 아닌데 `node`가 없으면 400.
+         *     바꾸지 않고 감사에 적지 않는다. 모든 노드가 `ai-assistant`를 알아야 한다(409 `cluster_upgrading`).
+         *
+         *     `node`를 빼면(미리 보기든 진짜든) 비우기와 같은 규칙으로 대상을 고른다(받을 노드가 없으면 409 `no_capacity`). 노드 이름을
+         *     볼 수 없는 사용자에게는 고른 노드 이름과 까닭의 노드 이름을 숨긴다. 고른 노드는 감사 detail `auto target <노드>`에 남는다.
+         *     자동 고르기는 hard 배치 규칙을 넘지 않는다(`force`와 함께면 400).
          */
         post: operations["migrate_vm"];
         delete?: never;
@@ -23695,7 +23697,7 @@ export interface components {
              *     쓸 수 있는 사용자(관리자)만이다(아니면 403). 넘은 규칙은 감사 기록에 남는다.
              */
             force?: boolean;
-            /** @description 옮겨 갈 노드(이름이나 id). `?dry_run=true`일 때만 뺄 수 있다(대상을 고른다 — 노드를 읽을 수 있어야 한다). */
+            /** @description 옮겨 갈 노드(이름이나 id). 빼면 비우기와 같은 규칙으로 자원이 남는 노드를 고른다(`force`와 함께는 안 된다). */
             node?: string;
             /** @description 노드 로컬 풀의 디스크를 복사해 둘 대상 노드의 풀. 없으면 디스크마다 같은 이름의 풀이다. */
             pool?: string | null;

@@ -397,8 +397,9 @@ it("disables migration targets that cannot run the VM's CPU and shows the host w
   const dialog = await screen.findByRole("dialog", { name: "Migrate web" });
   const b = await within(dialog).findByRole("option", { name: "node-b (cannot run the VM's CPU)" });
   expect(b).toBeDisabled();
-  // 켤 수 있는 첫 노드를 고른다.
-  expect(within(dialog).getByLabelText("Target node")).toHaveValue("n3");
+  // 처음에는 자동이다. 켤 수 있는 노드를 고르면 경고를 보인다.
+  expect(within(dialog).getByLabelText("Target node")).toHaveValue("auto");
+  await userEvent.selectOptions(within(dialog).getByLabelText("Target node"), "n3");
   expect(
     within(dialog).getByText('target node "node-c" lacks avx512vbmi that the guest may be using'),
   ).toBeInTheDocument();
@@ -860,6 +861,7 @@ it("does not migrate before the VM's CPU check has loaded", async () => {
   renderPage(<VmMigrateDialog vm={web} onClose={() => {}} />);
   const dialog = await screen.findByRole("dialog", { name: "Migrate web" });
   await within(dialog).findByRole("option", { name: "node-b" });
+  await userEvent.selectOptions(within(dialog).getByLabelText("Target node"), "n2");
   const submit = within(dialog).getByRole("button", { name: "Migrate" });
   await new Promise((r) => setTimeout(r, 50));
   expect(submit).toBeDisabled();

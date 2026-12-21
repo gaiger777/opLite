@@ -55,6 +55,31 @@ function served(v: Vm): Vm {
 
 const web = served(vm("web", "running"));
 
+/** `?dry_run=true`의 답: 자동으로 고를 노드(node-b) */
+const PREVIEW = {
+  vm: "web",
+  source: "node-a",
+  target: "node-b",
+  target_id: "n2",
+  checks: [],
+  disks_copied: [],
+  warnings: [],
+};
+const dryRun = (request: Request) => new URL(request.url).searchParams.get("dry_run") === "true";
+
+/** 노드 칸에서 노드를 직접 고른다(처음에는 자동이다). */
+async function pickNode(dialog: HTMLElement, id = "n2") {
+  const select = within(dialog).getByLabelText("Target node");
+  await waitFor(() =>
+    expect(
+      within(select)
+        .getAllByRole("option")
+        .map((o) => (o as HTMLOptionElement).value),
+    ).toContain(id),
+  );
+  await userEvent.selectOptions(select, id);
+}
+
 function openDetail(as = OPERATOR) {
   return renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/web", as });
 }
@@ -95,6 +120,7 @@ it("migrates a running VM to the chosen node", async () => {
   const bodies: unknown[] = [];
   server.use(
     http.post(apiUrl(`/vms/${web.id}/migrate`), async ({ request }) => {
+      if (dryRun(request)) return HttpResponse.json(PREVIEW);
       bodies.push(await request.json());
       return HttpResponse.json(task("t1", "vm-migrate", web.id), { status: 202 });
     }),
@@ -110,7 +136,7 @@ it("migrates a running VM to the chosen node", async () => {
       within(target)
         .getAllByRole("option")
         .map((o) => o.textContent),
-    ).toEqual(["node-b", "node-g"]),
+    ).toEqual(["Automatic — a node with room (node-b)", "node-b", "node-g"]),
   );
   await userEvent.selectOptions(target, "n7");
   await userEvent.click(within(dialog).getByRole("button", { name: "Migrate" }));
@@ -135,7 +161,7 @@ it("shows the server's refusal in the dialog", async () => {
   openDetail();
   await userEvent.click(await screen.findByRole("button", { name: "Migrate" }));
   const dialog = await screen.findByRole("dialog", { name: "Migrate web" });
-  await waitFor(() => expect(within(dialog).getByLabelText("Target node")).toHaveValue("n2"));
+  await pickNode(dialog);
   await userEvent.click(within(dialog).getByRole("button", { name: "Migrate" }));
   expect(
     await within(dialog).findByText(
@@ -345,6 +371,7 @@ it("copies disks on node-local pools to the chosen pool", async () => {
   const bodies: unknown[] = [];
   server.use(
     http.post(apiUrl(`/vms/${local.id}/migrate`), async ({ request }) => {
+      if (dryRun(request)) return HttpResponse.json(PREVIEW);
       bodies.push(await request.json());
       return HttpResponse.json(task("t1", "vm-migrate", local.id), { status: 202 });
     }),
@@ -358,6 +385,7 @@ it("copies disks on node-local pools to the chosen pool", async () => {
       "1 disk (16 GiB in total) will be copied. This can take a long time, and the VM cannot be stopped, snapshotted or backed up meanwhile.",
     ),
   ).toBeInTheDocument();
+  await pickNode(dialog);
   const pools = within(dialog).getByLabelText("Target pool");
   const options = () =>
     within(pools)
@@ -389,6 +417,7 @@ it("asks for a target pool when the chosen node has no pool of the same name", a
   const bodies: unknown[] = [];
   server.use(
     http.post(apiUrl(`/vms/${local.id}/migrate`), async ({ request }) => {
+      if (dryRun(request)) return HttpResponse.json(PREVIEW);
       bodies.push(await request.json());
       return HttpResponse.json(task("t1", "vm-migrate", local.id), { status: 202 });
     }),
@@ -396,6 +425,7 @@ it("asks for a target pool when the chosen node has no pool of the same name", a
   openDetail();
   await userEvent.click(await screen.findByRole("button", { name: "Migrate" }));
   const dialog = await screen.findByRole("dialog", { name: "Migrate web" });
+  await pickNode(dialog);
   expect(await within(dialog).findByRole("alert")).toHaveTextContent(
     "node-b has no usable local pool. Choose a target pool.",
   );
@@ -418,6 +448,7 @@ it("sends no pool for the same-name pool and offers none without local disks", a
   const bodies: unknown[] = [];
   server.use(
     http.post(apiUrl(`/vms/${local.id}/migrate`), async ({ request }) => {
+      if (dryRun(request)) return HttpResponse.json(PREVIEW);
       bodies.push(await request.json());
       return HttpResponse.json(task("t1", "vm-migrate", local.id), { status: 202 });
     }),
@@ -425,6 +456,7 @@ it("sends no pool for the same-name pool and offers none without local disks", a
   const { unmount } = openDetail();
   await userEvent.click(await screen.findByRole("button", { name: "Migrate" }));
   let dialog = await screen.findByRole("dialog", { name: "Migrate web" });
+  await pickNode(dialog);
   await within(dialog).findByLabelText("Target pool");
   await userEvent.click(within(dialog).getByRole("button", { name: "Migrate" }));
   await waitFor(() => expect(bodies).toEqual([{ node: "n2" }]));
@@ -440,7 +472,7 @@ it("sends no pool for the same-name pool and offers none without local disks", a
   openDetail();
   await userEvent.click(await screen.findByRole("button", { name: "Migrate" }));
   dialog = await screen.findByRole("dialog", { name: "Migrate web" });
-  await waitFor(() => expect(within(dialog).getByLabelText("Target node")).toHaveValue("n2"));
+  await pickNode(dialog);
   expect(within(dialog).queryByLabelText("Target pool")).not.toBeInTheDocument();
   expect(within(dialog).queryByText(/will be copied/)).not.toBeInTheDocument();
 });
@@ -456,6 +488,7 @@ it("copies only the changes to a node that holds the replica and asks for no poo
   const bodies: unknown[] = [];
   server.use(
     http.post(apiUrl(`/vms/${replicated.id}/migrate`), async ({ request }) => {
+      if (dryRun(request)) return HttpResponse.json(PREVIEW);
       bodies.push(await request.json());
       return HttpResponse.json(task("t1", "vm-migrate", replicated.id), { status: 202 });
     }),
@@ -463,6 +496,7 @@ it("copies only the changes to a node that holds the replica and asks for no poo
   openDetail();
   await userEvent.click(await screen.findByRole("button", { name: "Migrate" }));
   const dialog = await screen.findByRole("dialog", { name: "Migrate web" });
+  await pickNode(dialog);
   // node-b(n2)는 복제 대상이다: 복제본의 풀을 쓰므로 풀을 묻지 않는다.
   expect(
     await within(dialog).findByText(
@@ -521,7 +555,7 @@ it("waits for the volume, pool and snapshot lists before migrating", async () =>
   await userEvent.click(await screen.findByRole("button", { name: "Migrate" }));
   const dialog = await screen.findByRole("dialog", { name: "Migrate web" });
   await within(dialog).findByText("web-root on local, 16 GiB");
-  await waitFor(() => expect(within(dialog).getByLabelText("Target node")).toHaveValue("n2"));
+  await pickNode(dialog);
   const submit = within(dialog).getByRole("button", { name: "Migrate" });
   expect(submit).toBeDisabled();
   release();
@@ -570,6 +604,7 @@ it("lets an admin ignore placement rules after the server refuses", async () => 
   const bodies: unknown[] = [];
   server.use(
     http.post(apiUrl(`/vms/${web.id}/migrate`), async ({ request }) => {
+      if (dryRun(request)) return HttpResponse.json(PREVIEW);
       const body = (await request.json()) as { force?: boolean };
       bodies.push(body);
       return body.force
@@ -587,7 +622,7 @@ it("lets an admin ignore placement rules after the server refuses", async () => 
   openDetail(ADMIN);
   await userEvent.click(await screen.findByRole("button", { name: "Migrate" }));
   const dialog = await screen.findByRole("dialog", { name: "Migrate web" });
-  await waitFor(() => expect(within(dialog).getByLabelText("Target node")).toHaveValue("n2"));
+  await pickNode(dialog);
   await userEvent.click(within(dialog).getByRole("button", { name: "Migrate" }));
   expect(
     await within(dialog).findByText(
@@ -605,6 +640,62 @@ it("does not offer ignoring placement rules to operators", async () => {
   openDetail(OPERATOR);
   await userEvent.click(await screen.findByRole("button", { name: "Migrate" }));
   const dialog = await screen.findByRole("dialog", { name: "Migrate web" });
-  await waitFor(() => expect(within(dialog).getByLabelText("Target node")).toHaveValue("n2"));
+  await pickNode(dialog);
   expect(within(dialog).queryByLabelText("Ignore placement rules")).not.toBeInTheDocument();
+});
+
+it("migrates to the node the server picks by default and hides pools and rule overrides", async () => {
+  mockLists({
+    vm: [local],
+    node: NODES,
+    volume: [volume("web-root", "local")],
+    "storage-pool": POOLS,
+  });
+  const bodies: unknown[] = [];
+  server.use(
+    http.post(apiUrl(`/vms/${local.id}/migrate`), async ({ request }) => {
+      if (dryRun(request)) return HttpResponse.json(PREVIEW);
+      bodies.push(await request.json());
+      return HttpResponse.json(task("t1", "vm-migrate", local.id), { status: 202 });
+    }),
+  );
+  openDetail(ADMIN);
+  await userEvent.click(await screen.findByRole("button", { name: "Migrate" }));
+  const dialog = await screen.findByRole("dialog", { name: "Migrate web" });
+  const target = within(dialog).getByLabelText("Target node");
+  await waitFor(() =>
+    expect(within(target).getByRole("option", { selected: true })).toHaveTextContent(
+      "Automatic — a node with room (node-b)",
+    ),
+  );
+  // 자동으로 고른 노드의 같은 이름의 풀로 복사하고, 배치 규칙을 넘지 않는다.
+  expect(await within(dialog).findByText("web-root on local, 16 GiB")).toBeInTheDocument();
+  expect(within(dialog).queryByLabelText("Target pool")).not.toBeInTheDocument();
+  expect(within(dialog).queryByLabelText("Ignore placement rules")).not.toBeInTheDocument();
+  await userEvent.click(within(dialog).getByRole("button", { name: "Migrate" }));
+  expect(
+    await screen.findByText("Migrate web to an automatically chosen node"),
+  ).toBeInTheDocument();
+  expect(bodies).toEqual([{}]);
+});
+
+it("says why no node can be picked automatically", async () => {
+  mockLists({ vm: [web], node: NODES });
+  server.use(
+    http.post(apiUrl(`/vms/${web.id}/migrate`), () =>
+      HttpResponse.json(
+        { code: "no_capacity", message: 'no node can take VM "web"' },
+        { status: 409 },
+      ),
+    ),
+  );
+  renderPage(<VmMigrateDialog vm={web} onClose={() => {}} />, { as: OPERATOR });
+  const dialog = await screen.findByRole("dialog", { name: "Migrate web" });
+  expect(await within(dialog).findByRole("alert")).toHaveTextContent(/no node can take VM/);
+  expect(within(dialog).getByRole("button", { name: "Migrate" })).toBeDisabled();
+  // 노드를 직접 고르면 보낼 수 있다.
+  await pickNode(dialog);
+  await waitFor(() =>
+    expect(within(dialog).getByRole("button", { name: "Migrate" })).toBeEnabled(),
+  );
 });

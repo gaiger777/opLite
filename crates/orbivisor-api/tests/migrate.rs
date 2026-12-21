@@ -1019,3 +1019,106 @@ async fn gpu_vms_do_not_migrate_live() {
     );
     assert_conflict((status, body), "gpu_live_migration_unsupported");
 }
+
+/// `node`를 빼면 비우기와 같은 규칙으로 자원이 남는 노드를 고른다. 고른 노드는 감사에 남는다. 자동 고르기는 hard 규칙을
+/// 넘지 않는다(`force`와 함께면 400, 규칙이 막으면 받을 노드가 없다).
+#[tokio::test]
+async fn without_a_node_the_target_is_picked() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    let node2 = setup(&env, &admin).await;
+    upgrade(&env, node2).await;
+
+    let (status, body) = admin
+        .post("/vms/web/migrate", json!({ "force": true }))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let (status, preview) = admin.post("/vms/web/migrate?dry_run=true", json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    assert_eq!(preview["target"], "node2");
+    let (status, task) = admin.post("/vms/web/migrate", json!({})).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+    assert_eq!(
+        task["spec"]["op"],
+        json!({ "kind": "vm-migrate", "node": node2 })
+    );
+    admin.wait_task(&task).await;
+    assert_eq!(
+        audit_detail(&env, "POST /vms/{key}/migrate", 202).await,
+        Some("auto target node2".into())
+    );
+
+    add_rule(
+        &env,
+        "never",
+        RuleKind::NodeAntiAffinity,
+        &["web"],
+        &["node2"],
+    )
+    .await;
+    assert_conflict(
+        admin.post("/vms/web/migrate", json!({})).await,
+        "no_capacity",
+    );
+}
+
+/// 노드 이름을 볼 수 없는 사용자(루트 `cluster.read` 없음)도 자동으로 옮길 수 있다. 미리 보기와 까닭에 노드 이름이 없다.
+#[tokio::test]
+async fn an_automatic_target_hides_node_names_from_folder_users() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    let node2 = add_node(&env, "node2").await;
+    upgrade(&env, node2).await;
+    create_pool(&env, &admin, "nas", true).await;
+    mark_pool_ready(&env.cluster, node2, "nas").await;
+    ready_volume(&env, "nas", "root").await;
+    let (status, body) = admin
+        .post("/folders", json!({ "name": "team", "kind": "vm" }))
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let team = body["id"].as_str().unwrap().to_string();
+    let mut req = vm_request("web");
+    req["spec"]["disks"] = json!([{ "volume": "root", "bus": "virtio-blk" }]);
+    req["spec"]["node"] = json!(env.node);
+    req["spec"]["folder"] = json!(team);
+    let (status, body) = admin.post("/vms", req).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let task = admin.act("web", "start").await;
+    assert_eq!(task["status"]["state"], "succeeded", "{task}");
+    let (status, body) = admin
+        .post(
+            "/users",
+            json!({ "name": "alice", "password": "password-1", "role": "none" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let (status, body) = admin
+        .post(
+            "/grants",
+            json!({
+                "principal": { "type": "user", "id": body["id"] },
+                "role": { "type": "builtin", "role": "operator" },
+                "target": { "type": "folder", "id": team },
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let alice = env.login("alice", "password-1").await;
+
+    let (status, preview) = alice.post("/vms/web/migrate?dry_run=true", json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    assert_eq!(preview["target"], "");
+    assert_eq!(preview["source"], "");
+    edit_node(&env, node2, |n| n.spec.maintenance = true).await;
+    let (status, body) = alice.post("/vms/web/migrate", json!({})).await;
+    assert_conflict((status, body.clone()), "no_capacity");
+    assert_eq!(body["message"], "no node can take VM \"web\"");
+    let (_, body) = admin.post("/vms/web/migrate", json!({})).await;
+    assert!(
+        body["message"].as_str().unwrap().len() > "no node can take VM \"web\"".len(),
+        "{body}"
+    );
+    edit_node(&env, node2, |n| n.spec.maintenance = false).await;
+    let (status, task) = alice.post("/vms/web/migrate", json!({})).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+}

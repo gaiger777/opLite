@@ -807,8 +807,8 @@ it("disables migration targets that cannot place the VM's dedicated CPUs", async
     name: "node-b (cannot place the VM's CPUs or memory)",
   });
   expect(b).toBeDisabled();
-  // 들어가는 첫 노드를 고른다.
-  expect(within(dialog).getByLabelText("Target node")).toHaveValue("n3");
+  // 처음에는 자동이다(서버가 들어가는 노드를 고른다).
+  expect(within(dialog).getByLabelText("Target node")).toHaveValue("auto");
   unmount();
   // 팔레트가 못 들어가는 노드를 골랐으면 까닭을 보이고 보내지 않는다.
   renderPage(<VmMigrateDialog vm={DB} initialNode="n2" onClose={() => {}} />);
