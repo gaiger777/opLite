@@ -388,7 +388,7 @@
     "pageTabs": "{{item}} pages",
     "pageViews": "Views of this page",
     "search": "Find or run a command",
-    "badgeAlerts": "{{n}} alerts ringing",
+    "badgeAlerts": "{{n}} alerts not yet seen",
     "badgeFailedTasks": "{{n}} failed tasks not yet seen",
     "groupMenu": "{{group}} menu",
     "currentGroup": "current page",

@@ -1,6 +1,6 @@
 import { cn } from "cn";
 import { BellOff, Send } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 
@@ -26,6 +26,7 @@ import { PageHeader } from "@/components/PageHeader";
 import { Stamp } from "@/components/Stamp";
 import { StatusChip } from "@/components/StatusChip";
 import { Button } from "@/components/ui/button";
+import { markAlertsSeen } from "@/layout/badges";
 import { usePageViews } from "@/layout/pageViews";
 import { alertHref } from "@/tasks/target";
 
@@ -124,6 +125,8 @@ function ActiveAlerts({ rulesTab }: { rulesTab: boolean }) {
   const [silencing, setSilencing] = useState<SilenceDraft | null>(null);
   const alerts = useAlerts();
   const rules = useAlertRules(rulesTab);
+  // 활성 경보를 보면 메뉴의 점이 꺼진다(활동과 같게)
+  useEffect(() => markAlertsSeen(alerts.data?.alerts ?? []), [alerts.data]);
   if (!alerts.data) {
     return <ListPending error={alerts.error} />;
   }
