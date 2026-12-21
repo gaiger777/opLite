@@ -9,6 +9,8 @@ import type { components } from "@/api/schema";
 import { usePermissions } from "@/auth/usePermissions";
 import { useSaveUnit, useSettingsBusy } from "@/settings/draft";
 import { FailoverPanel } from "@/settings/FailoverPanel";
+import { QuorumPreview } from "@/settings/QuorumPreview";
+import { oddVoters } from "@/settings/quorumModel";
 import { SettingRow, SettingsCard } from "@/settings/parts";
 import { patchSettings, settingsError } from "@/settings/save";
 
@@ -17,12 +19,6 @@ type Member = components["schemas"]["MemberView"];
 /** 서버가 받는 투표 멤버 상한(홀수)과 기본값 — `VOTER_LIMITS`·`DEFAULT_VOTERS`(옛 7은 서버가 5로, 옛 1은 3으로 본다) */
 const LIMITS = [3, 5] as const;
 const DEFAULT_VOTERS = 5;
-
-/** 실제 투표 멤버 수: 상한과 노드 수 가운데 작은 것 이하의 가장 큰 홀수 — 서버 `voters::odd_limit` */
-export function oddVoters(limit: number, nodes: number): number {
-  const n = Math.max(1, Math.min(limit, nodes));
-  return n % 2 === 0 ? n - 1 : n;
-}
 
 /** 지금 멤버 역할별 수 */
 export function roleCounts(members: readonly Pick<Member, "role">[]) {
@@ -153,6 +149,16 @@ export function VotersSection({ write, order }: { write: boolean; order: number 
         </div>
         <FailoverPanel />
         <Guide />
+        {members && (
+          <QuorumPreview
+            initial={{
+              nodes: Math.max(1, members.filter((m) => !m.witness).length),
+              limit: voters,
+              witness: members.some((m) => m.witness),
+              fencing: false,
+            }}
+          />
+        )}
         {members && (
           <LiveMembers
             members={members}

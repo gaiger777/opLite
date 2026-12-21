@@ -238,3 +238,33 @@ it("finds the row from the settings search", async () => {
   await userEvent.type(screen.getByRole("combobox", { name: "Find a setting" }), "quorum");
   expect(screen.getByRole("option", { name: /Voting members/ })).toBeInTheDocument();
 });
+
+// 계획 142-5: 정족수 미리보기 — 지금 클러스터로 시작해 바꿔 보면 경우마다의 결과가 바뀐다(저장하지 않는다)
+it("previews what happens when nodes go down", async () => {
+  const patches = setup({
+    members: [member("n1", "node-a", "voter"), member("n2", "node-b", "learner")],
+  });
+  renderPage(<SettingsPage />, { path: "/settings/ha" });
+  const quorum = await card();
+  await userEvent.click(await within(quorum).findByRole("button", { name: "Quorum preview" }));
+  const preview = within(quorum).getByRole("group", { name: "Quorum preview" });
+  expect(within(preview).getByRole("img")).toHaveAccessibleName(
+    "Voters 1, standby members 1, observers 0",
+  );
+  const cases = within(preview).getByRole("list", { name: "Cases" });
+  expect(cases).toHaveTextContent("Leader (primary) downManual");
+  await userEvent.click(within(preview).getByRole("checkbox", { name: "Fencing method" }));
+  expect(cases).toHaveTextContent("Leader (primary) downTakes over");
+  // 위트니스를 더하면 넘겨받기 모드가 아니고 1대 장애를 견딘다
+  await userEvent.click(within(preview).getByRole("checkbox", { name: "Witness" }));
+  expect(within(preview).getByRole("img")).toHaveAccessibleName(
+    "Voters 3, standby members 0, observers 0",
+  );
+  expect(cases).toHaveTextContent("1 node downKeeps running");
+  expect(cases).toHaveTextContent("2 nodes down at onceManagement stops");
+  await userEvent.selectOptions(within(preview).getByLabelText("Nodes"), "6");
+  await userEvent.selectOptions(within(preview).getByLabelText("Voting members"), "5");
+  expect(cases).toHaveTextContent("2 nodes down at onceKeeps running");
+  await expectNoAxeViolations(preview);
+  expect(patches).toEqual([]);
+});

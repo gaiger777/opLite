@@ -138,6 +138,67 @@
       "promoteTitle": "Make this node the primary?",
       "promoteWarn": "Do this only after you have checked that {{peer}} is off. If {{peer}} is actually running, both nodes may act as primary and the cluster state can split. A standby restarts orbivisord, so this page disconnects for a few seconds."
     },
+    "quorumPreview": {
+      "title": "Quorum preview",
+      "intro": "Change the node count and settings to see what happens when nodes go down. Nothing is saved.",
+      "nodes": "Nodes",
+      "witness": "Witness",
+      "fencing": "Fencing method",
+      "summary": "Voters {{voters}}, standby members {{learners}}, observers {{observers}}",
+      "cases": "Cases",
+      "role": {
+        "voter": "Voters {{count}}",
+        "witness": "Witness",
+        "learner": "Standby members {{count}}",
+        "observer": "Observers {{count}}",
+        "primary": "Primary",
+        "standby": "Standby"
+      },
+      "case": {
+        "oneDown": "1 node down",
+        "standbyDown": "Standby down",
+        "leaderDown": "Leader (primary) down",
+        "twoDown": "2 nodes down at once",
+        "twoInTurn": "2 nodes down in turn (over 30s apart)",
+        "split": "Network split",
+        "pairSplit": "Link between the two nodes down"
+      },
+      "outcome": {
+        "ok": "Keeps running",
+        "takeover": "Takes over",
+        "manual": "Manual",
+        "stops": "Management stops"
+      },
+      "why": {
+        "oneDown": {
+          "ok": "A majority of voters remains, so cluster management continues.",
+          "stops": "There is only one node; if it goes down, cluster management stops."
+        },
+        "standbyDown": {
+          "ok": "The primary is the only voter and keeps running."
+        },
+        "leaderDown": {
+          "ok": "The remaining voters elect a new leader within seconds.",
+          "takeover": "The standby powers off the primary, confirms it is off (1–2 minutes) and takes over. The last second or so of changes may be lost.",
+          "manual": "Without a fencing method the standby cannot take over on its own. Check that the primary is off, then take over manually."
+        },
+        "twoDown": {
+          "ok": "3 of 5 voters remain, so it continues.",
+          "stops": "A majority of voters is lost, so management stops. Running regular VMs keep running."
+        },
+        "twoInTurn": {
+          "ok": "30 seconds after the first node goes down the leader promotes a standby member, so a majority remains when the second goes down.",
+          "stops": "No standby member can replace the first, so the second failure loses the majority."
+        },
+        "split": {
+          "ok": "The side with more voters keeps running; HA VMs on the smaller side stop themselves so the same VM never runs in two places."
+        },
+        "pairSplit": {
+          "ok": "The primary is the only voter and keeps running; the standby has no fencing method and waits.",
+          "takeover": "The primary keeps running, but if the standby reaches its BMC it powers the primary off and takes over (only one side remains)."
+        }
+      }
+    },
     "cpu": {
       "title": "CPU & compatibility",
       "modeShort": "How VMs with the cluster CPU model get their CPU. Sets live-migration compatibility between nodes.",
