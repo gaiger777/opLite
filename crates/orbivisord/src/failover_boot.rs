@@ -8,6 +8,7 @@
 use std::path::Path;
 use std::time::Duration;
 
+use orbivisor_api::failover::AskError;
 use orbivisor_cluster::twonode::{self, HeldStep};
 use orbivisor_cluster::types::NodeId;
 use orbivisor_peer::Peers;
@@ -28,11 +29,15 @@ pub enum Boot {
 /// 못하면(선거를 꺼도 리더로 돌아오므로) 시작을 실패로 돌린다 — systemd가 다시 시도한다.
 pub async fn guard(dir: &Path, me: NodeId, peers: &Peers) -> anyhow::Result<Boot> {
     match twonode::apply_promote(dir, me) {
-        Ok(Some(mark)) => tracing::warn!(
-            peer = %mark.peer,
-            how = %mark.how,
-            "two-node takeover: this node is now the only voter"
-        ),
+        // 상대를 끄고 확인했거나 운영자가 보증했다 — 다시 묻지 않고 바로 연다(물으면 꺼진 상대 때문에 붙잡힌다).
+        Ok(Some(mark)) => {
+            tracing::warn!(
+                peer = %mark.peer,
+                how = %mark.how,
+                "two-node takeover: this node is now the only voter"
+            );
+            return Ok(Boot::Open);
+        }
         Ok(None) => {}
         Err(e) => tracing::error!(error = %e, "two-node takeover: cannot apply the takeover mark"),
     }
@@ -50,15 +55,22 @@ pub async fn guard(dir: &Path, me: NodeId, peers: &Peers) -> anyhow::Result<Boot
         .await
     {
         Ok(view) => twonode::held_step(me, term, &view),
-        // 옛 버전 상대(롤링 업그레이드 중)는 넘겨받기를 하지 않으므로 이 노드가 그대로 주 노드다.
-        Err(e) if e.code() == tonic::Code::Unimplemented => {
-            tracing::info!(peer = %pair.peer, "two-node: the other node runs an older version; starting as usual");
-            HeldStep::Release
-        }
-        Err(e) => {
-            tracing::warn!(peer = %pair.peer, error = %e.message(), "two-node: the other node does not answer; starting held");
-            HeldStep::Wait
-        }
+        Err(e) => match AskError::from_status(e.code(), e.message()) {
+            // 옛 버전 상대(롤링 업그레이드 중)는 넘겨받기를 하지 않으므로 이 노드가 그대로 주 노드다.
+            AskError::Old => {
+                tracing::info!(peer = %pair.peer, "two-node: the other node runs an older version; starting as usual");
+                HeldStep::Release
+            }
+            // 거절(빠진 노드 등): 붙잡힌 채 열고, 지킴이도 상대를 끄지 않는다.
+            AskError::Refused(why) => {
+                tracing::warn!(peer = %pair.peer, error = %why, "two-node: the other node refuses this node; starting held");
+                HeldStep::Wait
+            }
+            AskError::Down(why) => {
+                tracing::warn!(peer = %pair.peer, error = %why, "two-node: the other node does not answer; starting held");
+                HeldStep::Wait
+            }
+        },
     };
     match step {
         HeldStep::Release => Ok(Boot::Open),

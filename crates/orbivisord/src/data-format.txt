@@ -468,3 +468,5 @@
 1 9f27bf893ad0d23080be070807dd94ac3c10b7764e9fcc72853c4013b4795a13
 # 계획 142-4: SettingsSpec.voters 스키마 최소 1 → 3(같은 u8, 저장된 1은 3으로 읽음) → 같은 번호
 1 aff63c32ccd5b32117c3b78526aa47bc207b1a97e3f388cfba39c62a6e498d58
+# 계획 142 보안 검토: FailoverProblem::NotSeen 추가(API 응답일 뿐 저장하지 않음) → 같은 번호
+1 0ba87e89e2916579018592ae0d5d9a8047382113d6e3bf58bd5f6ee018ed5a42

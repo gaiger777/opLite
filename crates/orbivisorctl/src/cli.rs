@@ -10971,6 +10971,9 @@ fn failover_lines(view: &Value) -> Vec<String> {
         Some("fence_failed") => {
             lines.push(format!("problem: cannot power off {peer} or confirm it is off"))
         }
+        Some("not_seen") => lines.push(format!(
+            "problem: {peer} has not answered since this node started, so this node does not take over on its own"
+        )),
         _ => {}
     }
     if view["can_promote"] == true {

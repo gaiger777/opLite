@@ -15656,7 +15656,7 @@ export interface components {
          * @description 넘겨받지 못하는 까닭
          * @enum {string}
          */
-        FailoverProblem: "no_fencing" | "fence_failed";
+        FailoverProblem: "no_fencing" | "fence_failed" | "not_seen";
         /** @description `POST /dr-plans/{key}/actions/failover` 본문 */
         FailoverRequest: {
             /** @description 재해: 복구 지점이 없는 VM을 모두 `skipped`로 두고 진행(옛 칸 — `skip_vms`를 쓴다). 계획된 이전에 주면 400. */

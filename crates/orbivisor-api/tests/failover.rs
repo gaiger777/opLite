@@ -139,18 +139,18 @@ impl PowerFence for FakeFence {
     }
 }
 
-/// 상대가 답하면 그 자리, 옛 버전이면 `Old`, 아니면 답 없음
+/// 상대가 답하면 그 자리, `error`가 있으면 그 오류(옛 버전·거절), 아니면 답 없음
 #[derive(Default)]
 struct FakeAsk {
     answer: Mutex<Option<FailoverView>>,
-    old: std::sync::atomic::AtomicBool,
+    error: Mutex<Option<AskError>>,
 }
 
 #[async_trait]
 impl PeerAsk for FakeAsk {
     async fn view(&self, _: NodeId, _: &str) -> Result<FailoverView, AskError> {
-        if self.old.load(std::sync::atomic::Ordering::Relaxed) {
-            return Err(AskError::Old);
+        if let Some(e) = self.error.lock().unwrap().clone() {
+            return Err(e);
         }
         self.answer
             .lock()
@@ -167,6 +167,7 @@ fn timing() -> FailoverTiming {
         min_takeover: Duration::from_millis(200),
         fence_retry: Duration::from_secs(60),
         confirm: Duration::from_secs(1),
+        promote_after: Duration::ZERO,
     }
 }
 
@@ -251,6 +252,9 @@ async fn the_standby_powers_off_a_silent_primary_then_takes_over() {
 async fn without_fencing_the_standby_waits_for_a_manual_promote() {
     let pair = Pair::start(false).await;
     let k = keeper(&pair.nodes[1], &pair.dirs[1]);
+    *k.ask.answer.lock().unwrap() = Some(pair.nodes[0].failover_view());
+    k.failover.tick().await;
+    *k.ask.answer.lock().unwrap() = None;
     pair.router.unregister(id(1));
     k.failover.tick().await;
     tokio::time::sleep(Duration::from_millis(250)).await;
@@ -321,7 +325,7 @@ async fn a_held_primary_elects_once_the_standby_follows_it() {
 async fn an_older_peer_is_alive_and_never_powered_off() {
     let pair = Pair::start(true).await;
     let k = keeper(&pair.nodes[1], &pair.dirs[1]);
-    k.ask.old.store(true, std::sync::atomic::Ordering::Relaxed);
+    *k.ask.error.lock().unwrap() = Some(AskError::Old);
     k.failover.tick().await;
     tokio::time::sleep(Duration::from_millis(250)).await;
     k.failover.tick().await;
@@ -332,4 +336,88 @@ async fn an_older_peer_is_alive_and_never_powered_off() {
     assert!(k.fence.off.lock().unwrap().is_empty());
     assert!(mark(&pair.dirs[1]).is_none());
     assert!(k.restarts.lock().unwrap().is_empty());
+}
+
+/// 켜진 뒤 주 노드의 답을 받은 적이 없는 대기 노드(옛 버전 주 노드, 오래 꺼졌던 대기 노드)는 저절로 넘겨받지 않는다.
+#[tokio::test]
+async fn a_standby_that_never_heard_the_primary_waits_for_a_manual_promote() {
+    let pair = Pair::start(true).await;
+    let k = keeper(&pair.nodes[1], &pair.dirs[1]);
+    pair.router.unregister(id(1));
+    k.failover.tick().await;
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    k.failover.tick().await;
+    let s = k.failover.status();
+    assert_eq!(s.problem, Some(FailoverProblem::NotSeen));
+    assert!(s.can_promote);
+    assert!(k.fence.off.lock().unwrap().is_empty());
+    assert!(k.restarts.lock().unwrap().is_empty());
+}
+
+/// 거절로 답하는 상대(이 노드가 빠졌거나 주소가 다른 노드)는 살아 있다: 끄지도, 손으로 올리게 하지도 않는다.
+#[tokio::test]
+async fn a_refusing_peer_is_alive() {
+    let pair = Pair::start(true).await;
+    let k = keeper(&pair.nodes[1], &pair.dirs[1]);
+    *k.ask.answer.lock().unwrap() = Some(pair.nodes[0].failover_view());
+    k.failover.tick().await;
+    *k.ask.error.lock().unwrap() = Some(AskError::Refused("not a member".into()));
+    k.failover.tick().await;
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    k.failover.tick().await;
+    let s = k.failover.status();
+    assert_eq!(s.peer_reachable, Some(true));
+    assert!(!s.can_promote);
+    assert!(k.fence.off.lock().unwrap().is_empty());
+    assert!(k.restarts.lock().unwrap().is_empty());
+}
+
+/// 연결 실패·시간 초과만 답 없음이다.
+#[test]
+fn only_transport_failures_count_as_down() {
+    use tonic::Code;
+    assert_eq!(
+        AskError::from_status(Code::Unimplemented, ""),
+        AskError::Old
+    );
+    for code in [
+        Code::Unavailable,
+        Code::DeadlineExceeded,
+        Code::Cancelled,
+        Code::Unknown,
+    ] {
+        assert!(
+            matches!(AskError::from_status(code, ""), AskError::Down(_)),
+            "{code:?}"
+        );
+    }
+    for code in [
+        Code::PermissionDenied,
+        Code::Unauthenticated,
+        Code::FailedPrecondition,
+        Code::NotFound,
+    ] {
+        assert!(
+            matches!(AskError::from_status(code, ""), AskError::Refused(_)),
+            "{code:?}"
+        );
+    }
+}
+
+/// 상대가 이미 단독 투표 노드라고 답하면(넘겨받은 뒤) 주 노드는 다시 시작해 켜질 때 확인으로 물러난다.
+#[tokio::test]
+async fn a_primary_restarts_when_the_peer_took_over() {
+    let pair = Pair::start(false).await;
+    let k = keeper(&pair.nodes[0], &pair.dirs[0]);
+    *k.ask.answer.lock().unwrap() = Some(pair.nodes[1].failover_view());
+    k.failover.tick().await;
+    assert_eq!(k.failover.status().role, FailoverRole::Primary);
+    assert!(k.restarts.lock().unwrap().is_empty());
+    let mut took_over = pair.nodes[1].failover_view();
+    took_over.voters = vec![id(2)];
+    took_over.learners = vec![id(1)];
+    took_over.leader = Some(id(2));
+    *k.ask.answer.lock().unwrap() = Some(took_over);
+    k.failover.tick().await;
+    assert_eq!(k.restarts.lock().unwrap().len(), 1);
 }

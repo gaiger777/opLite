@@ -2274,7 +2274,6 @@ dependencies = [
  "tokio",
  "tokio-tungstenite",
  "toml",
- "tonic",
  "tracing",
  "tracing-subscriber",
  "uuid",

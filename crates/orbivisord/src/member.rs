@@ -996,7 +996,10 @@ impl Member {
                 peers.clone(),
                 state.audit.clone(),
                 Box::new(move |why| {
-                    let _ = restart_tx.try_send(why);
+                    // 가득 찼거나 닫혔으면 데몬이 이미 다른 까닭으로 끝나는 중이다(systemd가 다시 띄운다).
+                    if let Err(e) = restart_tx.try_send(why) {
+                        tracing::warn!(error = %e, "cannot ask for the two-node takeover restart");
+                    }
                 }),
                 failover_timing(config),
             )));
