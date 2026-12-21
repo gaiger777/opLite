@@ -397,12 +397,13 @@ it("counts ringing alerts and recent failed tasks beside their items", async () 
   expect(
     await within(nav).findByRole("link", { name: /^Alerts\W+1 alerts ringing/ }),
   ).toBeInTheDocument();
-  // 하루가 지난 실패는 세지 않는다.
-  expect(
-    await within(nav).findByRole("link", {
-      name: /^Activity\W+1 tasks failed in the last 24 hours/,
-    }),
-  ).toBeInTheDocument();
+  // 하루가 지난 실패는 세지 않는다. 숫자는 무엇인지 가리키면 보이고(글자로만 읽어 주던 것), 누르면 실패한 작업만
+  // 걸러 연다(사용자 2026-12-21 — 전체 1202줄에서 그 하나를 찾을 수 없었다).
+  const activity = await within(nav).findByRole("link", {
+    name: /^Activity\W+1 tasks failed in the last 24 hours/,
+  });
+  expect(activity).toHaveAttribute("href", "/activity?kind=task&result=failed");
+  expect(within(activity).getByTitle("1 tasks failed in the last 24 hours")).toHaveTextContent("1");
   wide.mockRestore();
 });
 

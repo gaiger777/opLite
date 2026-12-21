@@ -89,6 +89,8 @@ function BadgeCount({ item, badges }: { item: NavItem; badges: Badges }) {
     <>
       <span
         aria-hidden
+        // 숫자가 무엇인지 가리키면 보인다(읽어 주기는 아래 sr-only)
+        title={t(BADGE_TEXT[item.badge!], { n })}
         className={cn(
           "ml-auto flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full px-1.5 text-[11px] leading-none font-semibold tabular-nums",
           item.badge === "alerts"
@@ -121,9 +123,14 @@ function ItemLink({
 }) {
   const { t } = useTranslation();
   const Icon = ITEM_ICONS[item.id];
+  // 실패한 작업 숫자가 있으면 그 작업들만 걸러 연다(전체 활동에서 찾지 않게)
+  const to =
+    item.badge === "failedTasks" && badges.failedTasks > 0
+      ? `${itemHome(item, gate)}?kind=task&result=failed`
+      : itemHome(item, gate);
   return (
     <Link
-      to={itemHome(item, gate)}
+      to={to}
       aria-current={current ? "page" : undefined}
       onClick={onNavigate}
       // 키가 낮은 창(1440×900 — 위 메뉴 18개, 계획 83의 폴더·87의 사용량·88의 쿠버네티스)에서는 한 줄을 26px로 줄여 스크롤 없이
