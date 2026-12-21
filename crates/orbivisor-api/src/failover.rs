@@ -51,15 +51,37 @@ pub const FENCE_RETRY: Duration = Duration::from_secs(60);
 /// 상대 노드에 묻기(시험은 가짜를 넣는다)
 #[async_trait]
 pub trait PeerAsk: Send + Sync {
-    async fn view(&self, peer: NodeId, addr: &str) -> Result<FailoverView, String>;
+    async fn view(&self, peer: NodeId, addr: &str) -> Result<FailoverView, AskError>;
+}
+
+/// 상대에게 자리를 묻지 못한 까닭
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AskError {
+    /// 상대가 답했지만 `failover_view`를 모른다(옛 버전 — 롤링 업그레이드 중). 살아 있으므로 넘겨받지 않고, 옛 노드는
+    /// 넘겨받기를 하지 않으므로 붙잡힌 주 노드는 선거를 켠다.
+    Old,
+    /// 답이 없다(꺼졌거나 닿지 않음).
+    Down(String),
+}
+
+impl std::fmt::Display for AskError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            AskError::Old => f.write_str("the other node runs an older version"),
+            AskError::Down(e) => f.write_str(e),
+        }
+    }
 }
 
 #[async_trait]
 impl PeerAsk for orbivisor_peer::Peers {
-    async fn view(&self, peer: NodeId, addr: &str) -> Result<FailoverView, String> {
+    async fn view(&self, peer: NodeId, addr: &str) -> Result<FailoverView, AskError> {
         self.failover_view(peer, addr, ASK_TIMEOUT)
             .await
-            .map_err(|e| e.message().to_string())
+            .map_err(|e| match e.code() {
+                tonic::Code::Unimplemented => AskError::Old,
+                _ => AskError::Down(e.message().to_string()),
+            })
     }
 }
 
@@ -255,6 +277,8 @@ impl Failover {
         };
         let takeover_after = self.takeover_after(peer);
         let asked = self.ask.view(peer, &addr).await;
+        // 옛 버전이라 RPC를 모르는 상대도 살아 있다
+        let answered = !matches!(asked, Err(AskError::Down(_)));
         let now = Instant::now();
         let waiting = {
             let mut inner = self.inner.lock().unwrap();
@@ -265,9 +289,9 @@ impl Failover {
             }
             inner.status.role = role;
             inner.status.peer = Some(self.name_of(peer));
-            inner.status.peer_reachable = Some(asked.is_ok());
+            inner.status.peer_reachable = Some(answered);
             inner.status.takeover_after_secs = Some(takeover_after.as_secs());
-            if asked.is_ok() {
+            if answered {
                 inner.unreachable_since = None;
                 inner.last_fence = None;
                 inner.status.problem = None;
@@ -275,7 +299,7 @@ impl Failover {
                 inner.unreachable_since.get_or_insert(now);
             }
             let acting = matches!(role, FailoverRole::Standby | FailoverRole::Held);
-            inner.status.can_promote = acting && asked.is_err();
+            inner.status.can_promote = acting && !answered;
             let due = acting
                 && inner
                     .unreachable_since
@@ -303,7 +327,11 @@ impl Failover {
                     HeldStep::Wait => {}
                 }
             }
-            (FailoverRole::Standby | FailoverRole::Held, Err(e)) if waiting => {
+            (FailoverRole::Held, Err(AskError::Old)) => {
+                tracing::info!(peer = %peer, "the other node runs an older version without the two-node takeover; electing");
+                self.cluster.set_elect(true);
+            }
+            (FailoverRole::Standby | FailoverRole::Held, Err(e @ AskError::Down(_))) if waiting => {
                 tracing::warn!(peer = %peer, error = %e, "the other node does not answer; powering it off to take over");
                 self.fence_and_take_over(role, peer).await;
             }

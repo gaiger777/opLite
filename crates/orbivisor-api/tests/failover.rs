@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use orbivisor_api::audit::AuditLog;
-use orbivisor_api::failover::{Failover, FailoverTiming, PeerAsk, PromoteRefusal};
+use orbivisor_api::failover::{AskError, Failover, FailoverTiming, PeerAsk, PromoteRefusal};
 use orbivisor_api::power_fence::PowerFence;
 use orbivisor_cluster::memnet::MemRouter;
 use orbivisor_cluster::twonode::{PROMOTE_FILE, PromoteMark};
@@ -139,20 +139,24 @@ impl PowerFence for FakeFence {
     }
 }
 
-/// 상대가 답하면 그 자리, 아니면 오류
+/// 상대가 답하면 그 자리, 옛 버전이면 `Old`, 아니면 답 없음
 #[derive(Default)]
 struct FakeAsk {
     answer: Mutex<Option<FailoverView>>,
+    old: std::sync::atomic::AtomicBool,
 }
 
 #[async_trait]
 impl PeerAsk for FakeAsk {
-    async fn view(&self, _: NodeId, _: &str) -> Result<FailoverView, String> {
+    async fn view(&self, _: NodeId, _: &str) -> Result<FailoverView, AskError> {
+        if self.old.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err(AskError::Old);
+        }
         self.answer
             .lock()
             .unwrap()
             .clone()
-            .ok_or_else(|| "unreachable".into())
+            .ok_or_else(|| AskError::Down("unreachable".into()))
     }
 }
 
@@ -300,11 +304,32 @@ async fn a_held_primary_elects_once_the_standby_follows_it() {
     }
     assert_eq!(k.failover.status().role, FailoverRole::Held);
     assert_eq!(a.health().leader, None);
+    // 답이 없는 동안은 붙잡힌 채다(강제 차단 없음 → 끄지 못함).
+    k.failover.tick().await;
+    assert_eq!(a.health().leader, None);
     // 대기 노드가 이 노드를 투표 멤버로 안다 → 선거를 켠다.
     *k.ask.answer.lock().unwrap() = Some(nodes[0].failover_view());
     k.failover.tick().await;
     eventually("primary elected again", || a.health().leader == Some(id(1))).await;
     k.failover.tick().await;
     assert_eq!(k.failover.status().role, FailoverRole::Primary);
+    assert!(k.restarts.lock().unwrap().is_empty());
+}
+
+/// 롤링 업그레이드 중 옛 버전 상대(`failover_view`를 모름)는 살아 있다: 대기 노드는 끄지 않고, 붙잡힌 주 노드는 선거를 켠다.
+#[tokio::test]
+async fn an_older_peer_is_alive_and_never_powered_off() {
+    let pair = Pair::start(true).await;
+    let k = keeper(&pair.nodes[1], &pair.dirs[1]);
+    k.ask.old.store(true, std::sync::atomic::Ordering::Relaxed);
+    k.failover.tick().await;
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    k.failover.tick().await;
+    let s = k.failover.status();
+    assert_eq!(s.role, FailoverRole::Standby);
+    assert_eq!(s.peer_reachable, Some(true));
+    assert!(!s.can_promote && s.unreachable_secs.is_none());
+    assert!(k.fence.off.lock().unwrap().is_empty());
+    assert!(mark(&pair.dirs[1]).is_none());
     assert!(k.restarts.lock().unwrap().is_empty());
 }

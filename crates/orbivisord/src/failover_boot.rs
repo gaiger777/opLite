@@ -50,6 +50,11 @@ pub async fn guard(dir: &Path, me: NodeId, peers: &Peers) -> anyhow::Result<Boot
         .await
     {
         Ok(view) => twonode::held_step(me, term, &view),
+        // 옛 버전 상대(롤링 업그레이드 중)는 넘겨받기를 하지 않으므로 이 노드가 그대로 주 노드다.
+        Err(e) if e.code() == tonic::Code::Unimplemented => {
+            tracing::info!(peer = %pair.peer, "two-node: the other node runs an older version; starting as usual");
+            HeldStep::Release
+        }
         Err(e) => {
             tracing::warn!(peer = %pair.peer, error = %e.message(), "two-node: the other node does not answer; starting held");
             HeldStep::Wait
