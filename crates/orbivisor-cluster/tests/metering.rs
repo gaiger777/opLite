@@ -209,8 +209,7 @@ async fn a_member_that_caught_up_by_snapshot_fills_its_gap_from_a_peer() {
     tc.wait_applied(n4, rev).await;
     let gaps = tc.get(n4).metering_state().unwrap().gaps;
     assert_eq!(gaps.len(), 1, "{gaps:?}");
-    let (from, to) = gaps[0];
-    assert_eq!(from, 1);
+    assert_eq!(gaps[0].0, 1);
     assert!(
         tc.get(n4)
             .metering_events(SubjectKind::Vm, v.id)
@@ -221,25 +220,34 @@ async fn a_member_that_caught_up_by_snapshot_fills_its_gap_from_a_peer() {
                 .unwrap()
                 .len()
     );
-    // 노드 사이 RPC `ReadMeteringRange`가 하는 일: 이웃이 쪽으로 내보내고 이 구성원이 받는다.
-    let mut cursor = None;
-    loop {
-        let page = tc
-            .get(leader)
-            .metering_export(from, to, cursor, 1024)
-            .unwrap();
-        cursor = page.next;
-        tc.get(n4).metering_import(page).await.unwrap();
-        if cursor.is_none() {
-            break;
-        }
-    }
-    tc.get(n4).metering_close_gap(from, to).await.unwrap();
-    assert!(tc.get(n4).metering_state().unwrap().gaps.is_empty());
     let mut all: Vec<NodeId> = tc.nodes.keys().copied().collect();
     all.sort();
     for id in &all {
         tc.wait_applied(*id, rev).await;
+    }
+    // 노드 사이 RPC `ReadMeteringRange`가 하는 일: 빈 구간이 없는 이웃이 쪽으로 내보내고 빈 구간이 있는 구성원이 받는다.
+    // 부하가 크면 처음부터 있던 따르미도 뒤처져 스냅샷으로 따라잡을 수 있으니, n4뿐 아니라 빈 구간이 있는 구성원을 모두 메운다.
+    let source = *all
+        .iter()
+        .find(|id| tc.get(**id).metering_state().unwrap().gaps.is_empty())
+        .expect("a member without gaps");
+    for id in &all {
+        for (from, to) in tc.get(*id).metering_state().unwrap().gaps {
+            let mut cursor = None;
+            loop {
+                let page = tc
+                    .get(source)
+                    .metering_export(from, to, cursor, 1024)
+                    .unwrap();
+                cursor = page.next;
+                tc.get(*id).metering_import(page).await.unwrap();
+                if cursor.is_none() {
+                    break;
+                }
+            }
+            tc.get(*id).metering_close_gap(from, to).await.unwrap();
+        }
+        assert!(tc.get(*id).metering_state().unwrap().gaps.is_empty());
     }
     let digests: BTreeSet<u64> = all
         .iter()
