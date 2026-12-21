@@ -305,6 +305,11 @@ pub struct NodeStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub audit: Option<crate::audit_chain::AuditAnchor>,
+    /// 구성 요소 판(계획 143-5): `qemu`·`kernel`·`ovs`·`ovn`·`swtpm`·`redb`·`orbivisord` → 판. 노드가 켤 때와 하루 한 번 다시
+    /// 재어 바뀔 때만 쓴다. 없는 도구는 키가 없다. 권고 파일 대조가 본다. 옛 노드는 무시한다.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub components: BTreeMap<String, String>,
 }
 
 /// 불안정 표시(`NodeStatus.unstable`, 계획 117 §b)

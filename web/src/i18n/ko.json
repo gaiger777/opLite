@@ -3057,6 +3057,10 @@
       "firmware": "펌웨어 {{path}}",
       "noQgs": "quote 서비스(QGS)가 설정되지 않았습니다: TDX 게스트는 켜지지만 quote를 받지 못합니다. orbivisord.toml에 tdx_qgs를 둡니다."
     },
+    "components": {
+      "title": "구성 요소 판",
+      "kernel": "커널"
+    },
     "dhcp": {
       "title": "내장 DHCP",
       "ok": "정상",

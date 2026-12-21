@@ -21505,6 +21505,13 @@ export interface components {
                      */
                     cluster_addresses?: string[];
                     /**
+                     * @description 구성 요소 판(계획 143-5): `qemu`·`kernel`·`ovs`·`ovn`·`swtpm`·`redb`·`orbivisord` → 판. 노드가 켤 때와 하루 한 번 다시
+                     *     재어 바뀔 때만 쓴다. 없는 도구는 키가 없다. 권고 파일 대조가 본다. 옛 노드는 무시한다.
+                     */
+                    components?: {
+                        [key: string]: string;
+                    };
+                    /**
                      * @description 기밀 컴퓨팅 능력(계획 106 §3 — SEV-SNP·TDX마다 상태·까닭·자리·펌웨어). x86_64 Linux KVM 노드가 시작할 때와 검사 루프가
                      *     바뀌었다고 볼 때만 쓴다. 없으면(aarch64·macOS·위트니스·옛 노드) 기밀 VM을 켜지 못한다. 옛 노드는 무시한다.
                      */
@@ -25555,6 +25562,13 @@ export interface components {
              *     쓴다(옛 노드는 비어 있다). 리더가 Raft 멤버십의 링크를 이것에 맞춘다.
              */
             cluster_addresses?: string[];
+            /**
+             * @description 구성 요소 판(계획 143-5): `qemu`·`kernel`·`ovs`·`ovn`·`swtpm`·`redb`·`orbivisord` → 판. 노드가 켤 때와 하루 한 번 다시
+             *     재어 바뀔 때만 쓴다. 없는 도구는 키가 없다. 권고 파일 대조가 본다. 옛 노드는 무시한다.
+             */
+            components?: {
+                [key: string]: string;
+            };
             /**
              * @description 기밀 컴퓨팅 능력(계획 106 §3 — SEV-SNP·TDX마다 상태·까닭·자리·펌웨어). x86_64 Linux KVM 노드가 시작할 때와 검사 루프가
              *     바뀌었다고 볼 때만 쓴다. 없으면(aarch64·macOS·위트니스·옛 노드) 기밀 VM을 켜지 못한다. 옛 노드는 무시한다.
@@ -30209,6 +30223,13 @@ export interface components {
                  *     쓴다(옛 노드는 비어 있다). 리더가 Raft 멤버십의 링크를 이것에 맞춘다.
                  */
                 cluster_addresses?: string[];
+                /**
+                 * @description 구성 요소 판(계획 143-5): `qemu`·`kernel`·`ovs`·`ovn`·`swtpm`·`redb`·`orbivisord` → 판. 노드가 켤 때와 하루 한 번 다시
+                 *     재어 바뀔 때만 쓴다. 없는 도구는 키가 없다. 권고 파일 대조가 본다. 옛 노드는 무시한다.
+                 */
+                components?: {
+                    [key: string]: string;
+                };
                 /**
                  * @description 기밀 컴퓨팅 능력(계획 106 §3 — SEV-SNP·TDX마다 상태·까닭·자리·펌웨어). x86_64 Linux KVM 노드가 시작할 때와 검사 루프가
                  *     바뀌었다고 볼 때만 쓴다. 없으면(aarch64·macOS·위트니스·옛 노드) 기밀 VM을 켜지 못한다. 옛 노드는 무시한다.

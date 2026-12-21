@@ -2364,6 +2364,7 @@ mod tests {
             started_at: None,
             data_format: None,
             audit: None,
+            components: Default::default(),
         };
         n
     }

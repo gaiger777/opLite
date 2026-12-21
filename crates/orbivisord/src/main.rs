@@ -17,6 +17,7 @@ mod bootstrap;
 #[cfg(feature = "chaos-it")]
 mod chaos;
 mod checks;
+mod components;
 mod config;
 mod control;
 mod cpu;

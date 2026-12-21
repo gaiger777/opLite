@@ -112,6 +112,7 @@ async fn node(env: &Env, name: &str) -> Uuid {
         started_at: None,
         data_format: None,
         audit: None,
+        components: Default::default(),
     };
     env.cluster.create(&node).await.unwrap();
     node.id

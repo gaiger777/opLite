@@ -8643,6 +8643,9 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
                 if !json_out && let Some(line) = crate::routing::node_sdn_line(&node) {
                     eprintln!("{line}");
                 }
+                if !json_out && let Some(line) = crate::firmware::node_components_line(&node) {
+                    eprintln!("{line}");
+                }
             }
             NodeCmd::Sdn(args) => {
                 Box::pin(crate::routing::node_sdn(

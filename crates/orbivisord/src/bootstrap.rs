@@ -358,6 +358,8 @@ async fn record_node(
         let dhcp = status.dhcp.take();
         // 감사 사슬 닻(계획 127-1)은 닻 루프가 쓴다. 켤 때 자기 로그를 지난 닻과 견주므로 지우지 않는다.
         let audit = status.audit.take();
+        // 구성 요소 판(계획 143-5)은 등록 작업이 따로 잰다. 지우지 않는다.
+        let components = std::mem::take(&mut status.components);
         *status = NodeStatus {
             crypto: None,
             lockdown,
@@ -440,6 +442,7 @@ async fn record_node(
             // 계획 118: 다시 켜졌는지(클러스터 업그레이드)와 데이터 형식 번호
             started_at: Some(process_started_at()),
             data_format: Some(crate::data_format::DATA_FORMAT),
+            components,
         };
         true
     })
