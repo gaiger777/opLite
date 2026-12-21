@@ -37,8 +37,8 @@ use orbivisor_types::node::{
     HARDWARE_HEALTH, HOST_TRUST, IMAGE_LIBRARY, KERNEL_IPAM, LICENSE_KEYS, LIVE_NIC_IP, LOCKDOWN,
     LOGIN_POLICY, METRICS_STREAM, NETWORK_ZONES, NIC_ALLOWED_ADDRESSES, NIC_MULTIQUEUE, NODE_LOGS,
     OVN_CA, PDU_POWER, POOL_IMPORT_FILES, POWER_METRICS, RECOVERY_CHECK, ROUTER_POLICIES,
-    RULE_BUILDER, SDN_BUILTIN, SHARED_DISKS, SPACES_ONLY, USAGE_ENERGY, VM_BATCH, VM_SERIAL_LOG,
-    VOLUME_WIPE,
+    RULE_BUILDER, SDN_BUILTIN, SHARED_DISKS, SINGLE_VOTER, SPACES_ONLY, USAGE_ENERGY, VM_BATCH,
+    VM_SERIAL_LOG, VOLUME_WIPE,
 };
 use serde_json::Value;
 
@@ -137,6 +137,8 @@ const MIXED_CHECKED: &[&str] = &[
     GUEST_AGENT_UPDATE,
     // 계획 141: 섞인 판의 다시 깔기는 표 없이(옛 노드가 상태를 풀 수 있게)
     GUEST_TOOLS_RERUN,
+    // 2026-12-21: 설정 `voters` 1이 섞인 판에서 409(옛 노드는 1을 모르고 기본 5로 본다)
+    SINGLE_VOTER,
 ];
 
 /// 저장소 개발 키로 서명한 노드 기준 `opl2` 키(1년)
@@ -743,6 +745,7 @@ async fn rolling_upgrade_from_the_previous_build() {
     let allowed_addresses_is_new = new.contains(&NIC_ALLOWED_ADDRESSES);
     let agent_update_is_new = new.contains(&GUEST_AGENT_UPDATE);
     let tools_rerun_is_new = new.contains(&GUEST_TOOLS_RERUN);
+    let single_voter_is_new = new.contains(&SINGLE_VOTER);
     let kept = snapshot(&nodes[0]).await;
     check_reads_and_writes(&nodes, "old", &kept, &token).await;
 
@@ -1442,6 +1445,19 @@ async fn rolling_upgrade_from_the_previous_build() {
                 &token,
                 "/vms/no-such-vm/guest/tools/update",
                 serde_json::json!({}),
+            )
+            .await;
+            assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");
+            assert_eq!(body["code"], "cluster_upgrading", "{step}: {body}");
+        }
+        if i + 1 < nodes.len() && single_voter_is_new {
+            // 섞인 판: 옛 노드는 투표 멤버 상한 1을 모르고 기본(5)으로 보므로 새 노드가 설정 `voters` 1을 409 `cluster_upgrading`으로
+            // 거절한다.
+            let (status, body) = patch_api(
+                &nodes[i],
+                &token,
+                "/settings",
+                serde_json::json!({"voters": 1}),
             )
             .await;
             assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");
