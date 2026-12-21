@@ -8271,7 +8271,8 @@ export interface paths {
         /**
          * 게스트 에이전트를 다시 깐다(계획 96 §7): 자동 설치 상태를 `pending`으로 되돌려 다음 시작 때 도구 CD와 설치 부분을 단다
          *     (실행 중이면 다시 켜야 한다). `guest_agent.install`이 아닌 VM은 400, 모든 노드가 `guest-tools`를 알아야 한다(409
-         *     `cluster_upgrading`).
+         *     `cluster_upgrading`). 모든 노드가 `guest-tools-rerun`을 알면 새 다시 깔기 표를 함께 써서 cloud-init 게스트가 같은
+         *     인스턴스에서도 설치를 다시 돌게 한다(계획 141). 모르는 노드가 있으면 표 없이 지금처럼이다.
          */
         post: operations["reinstall_guest_tools"];
         delete?: never;
@@ -17663,6 +17664,11 @@ export interface components {
             agent?: components["schemas"]["InstalledAgent"];
             /** @description `failed`의 까닭 */
             error?: string;
+            /**
+             * @description 다시 깔기 표(계획 141, `pending`·`installing`): 있으면 켤 때 씨앗에 부팅마다 도는 설치 부분을 넣고, 게스트는 이 표로
+             *     끝냈는지 본다. 기능 `guest-tools-rerun`을 모든 노드가 알 때만 쓴다.
+             */
+            reinstall?: string;
             /**
              * Format: int64
              * @description 이 단계가 된 때(유닉스 초)

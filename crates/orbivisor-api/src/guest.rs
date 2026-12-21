@@ -15,7 +15,9 @@ use orbivisor_types::guest::{GuestInfoResponse, GuestInfoState, validate_guest_p
 use orbivisor_types::guest_net::{GuestApplyResponse, NetApplyRequest, exec_plan, valid_ifname};
 use orbivisor_types::guest_tools::{AgentUpdate, AgentUpdateRefusal};
 use orbivisor_types::network::NetworkSpec;
-use orbivisor_types::node::{FILE_RESTORE, GUEST_AGENT, GUEST_AGENT_UPDATE, LIVE_NIC_IP, NodeSpec};
+use orbivisor_types::node::{
+    FILE_RESTORE, GUEST_AGENT, GUEST_AGENT_UPDATE, GUEST_TOOLS_RERUN, LIVE_NIC_IP, NodeSpec,
+};
 use orbivisor_types::router::RouterSpec;
 use orbivisor_types::task::{Task, TaskOp};
 use orbivisor_types::vm::{Vm, VmPhase, VmSpec};
@@ -357,7 +359,8 @@ pub async fn set_guest_password(
 
 /// 게스트 에이전트를 다시 깐다(계획 96 §7): 자동 설치 상태를 `pending`으로 되돌려 다음 시작 때 도구 CD와 설치 부분을 단다
 /// (실행 중이면 다시 켜야 한다). `guest_agent.install`이 아닌 VM은 400, 모든 노드가 `guest-tools`를 알아야 한다(409
-/// `cluster_upgrading`).
+/// `cluster_upgrading`). 모든 노드가 `guest-tools-rerun`을 알면 새 다시 깔기 표를 함께 써서 cloud-init 게스트가 같은
+/// 인스턴스에서도 설치를 다시 돌게 한다(계획 141). 모르는 노드가 있으면 표 없이 지금처럼이다.
 #[utoipa::path(post, path = "/vms/{key}/guest/tools/reinstall", tag = "vms",
     params(("key" = String, Path, description = "id or name")),
     responses((status = 200, body = orbivisor_types::guest_tools::GuestToolsStatus),
@@ -378,9 +381,11 @@ pub async fn reinstall_guest_tools(
             vm.name
         )));
     }
+    let rerun = crate::cluster::missing_feature(&state.cluster, GUEST_TOOLS_RERUN)?.is_empty();
     let pending = GuestToolsStatus {
         state: GuestToolsState::Pending,
         since: crate::backups::now(),
+        reinstall: rerun.then(reinstall_token),
         ..Default::default()
     };
     loop {
@@ -400,6 +405,13 @@ pub async fn reinstall_guest_tools(
             Err(e) => return Err(e.into()),
         }
     }
+}
+
+/// 새 다시 깔기 표(계획 141): 무작위 8바이트의 16진 소문자 16자
+fn reinstall_token() -> String {
+    let mut buf = [0u8; orbivisor_types::guest_tools::REINSTALL_TOKEN_LEN / 2];
+    getrandom::fill(&mut buf).expect("system random source");
+    buf.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// 게스트가 알린 판을 기록·작업 문구에 넣을 꼴로(보이는 ASCII만, 64자까지)

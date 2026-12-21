@@ -1342,6 +1342,8 @@ impl Worker {
                         GuestToolsStatus {
                             state: GuestToolsState::Installing,
                             since: unix_ms() / 1000,
+                            // 다시 깔기 표(계획 141)는 `done`까지 남는다 — 그동안 다시 켜도 같은 표로 다시 돈다.
+                            reinstall: reinstall_token(vm),
                             ..Default::default()
                         }
                     } else {
@@ -1585,7 +1587,8 @@ impl Worker {
             spec.tools_iso = Some(iso.path.clone());
             if let Some(seed) = spec.cloud_init.as_mut() {
                 let windows = vm.spec.guest_os == Some(orbivisor_types::vm::VmGuestOs::Windows);
-                orbivisor_types::cloud_init::add_guest_tools(seed, kind, windows);
+                let token = reinstall_token(vm);
+                orbivisor_types::cloud_init::add_guest_tools(seed, kind, windows, token.as_deref());
             }
         }
         spec.pinning = pinning;
@@ -2246,34 +2249,51 @@ impl Worker {
         self.guest = Some(poll);
     }
 
-    /// 자동 설치(계획 96 §4.5): 에이전트가 답하면 `done`(종류·판)으로 쓰고 도구 CD 매체를 뺀다. 이미 `done`이면 아무것도
-    /// 하지 않는다.
+    /// 자동 설치(계획 96 §4.5): 에이전트가 답하면 `done`(종류·판)으로 쓰고 도구 CD 매체를 뺀다(다시 깔기 표가 있던 켜기는
+    /// 빼지 않음, 계획 141). 이미 `done`이면 같은 에이전트의 판이 바뀔 때만 판을 고친다.
     async fn guest_tools_answered(
         &self,
         vm: &Vm,
         info: &orbivisor_types::guest::GuestInfo,
         status: &mut VmStatus,
     ) {
-        if guest_tools_to_install(vm).is_none()
-            || status
-                .guest_tools
-                .as_ref()
-                .is_some_and(|t| t.state == GuestToolsState::Done)
-        {
+        if vm.spec.guest_agent.is_none_or(|g| !g.install) {
             return;
         }
+        let agent = info.agent_kind.unwrap_or(InstalledAgent::QemuGa);
+        let version = info
+            .agent_version
+            .as_deref()
+            .map(|v| clip(v, orbivisor_types::guest_tools::MAX_VERSION_BYTES));
+        if let Some(done) = status
+            .guest_tools
+            .as_mut()
+            .filter(|t| t.state == GuestToolsState::Done)
+        {
+            // 같은 에이전트가 다른 판을 알리면(다시 깔기가 다시 돈 설치·업데이트가 바꿈, 계획 141) 판만 고쳐 쓴다.
+            if done.agent == Some(agent) && version.is_some() && done.version != version {
+                done.version = version;
+                done.since = unix_ms() / 1000;
+            }
+            return;
+        }
+        // 다시 깔기 표가 있던 켜기(계획 141)는 옛 에이전트가 먼저 답할 수 있고 떼어 돈 설치가 CD를 읽는 중일 수 있어
+        // 매체를 빼지 않는다(QEMU가 꺼질 때까지 남고, 다음 켜기에는 달지 않는다).
+        let rerun = status
+            .guest_tools
+            .as_ref()
+            .is_some_and(|t| t.reinstall.is_some());
         status.guest_tools = Some(GuestToolsStatus {
             state: GuestToolsState::Done,
             // 드라이버가 `orbivisor-hello`로 가린 종류(모르면 qemu-ga 규약으로 답한 것으로 본다)
-            agent: Some(info.agent_kind.unwrap_or(InstalledAgent::QemuGa)),
-            version: info
-                .agent_version
-                .as_deref()
-                .map(|v| clip(v, orbivisor_types::guest_tools::MAX_VERSION_BYTES)),
+            agent: Some(agent),
+            version,
             since: unix_ms() / 1000,
             error: None,
+            reinstall: None,
         });
-        if status.hardware.as_ref().is_some_and(|hw| hw.tools_cd)
+        if !rerun
+            && status.hardware.as_ref().is_some_and(|hw| hw.tools_cd)
             && let Err(e) = self.hv.set_tools_medium(self.id, None).await
         {
             tracing::warn!(vm = %self.id, error = %e, "cannot eject the guest tools CD");
@@ -2804,6 +2824,15 @@ fn guest_tools_to_install(vm: &Vm) -> Option<orbivisor_types::vm::AgentKind> {
         .as_ref()
         .is_some_and(|t| t.state == GuestToolsState::Done);
     (!done).then_some(agent.kind)
+}
+
+/// 다시 깔기 표(계획 141): 설치가 끝나지 않은 VM의 상태에 든 것
+fn reinstall_token(vm: &Vm) -> Option<String> {
+    vm.status
+        .guest_tools
+        .as_ref()
+        .filter(|t| t.state != GuestToolsState::Done)
+        .and_then(|t| t.reinstall.clone())
 }
 
 fn unix_ms() -> u64 {

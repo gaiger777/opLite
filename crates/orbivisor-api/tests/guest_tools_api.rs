@@ -37,10 +37,41 @@ async fn reinstall_resets_the_install_state() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["state"], "pending");
     let vm = env.cluster.get::<VmSpec>(vm.id).unwrap().unwrap();
-    assert_eq!(
-        vm.status.guest_tools.map(|t| t.state),
-        Some(GuestToolsState::Pending)
+    let tools = vm.status.guest_tools.unwrap();
+    assert_eq!(tools.state, GuestToolsState::Pending);
+    // 계획 141: 새 다시 깔기 표(16자 16진)를 함께 쓴다 — 청할 때마다 다르다.
+    let first = tools.reinstall.unwrap();
+    assert!(
+        orbivisor_types::guest_tools::is_reinstall_token(&first),
+        "{first}"
     );
+    assert_eq!(body["reinstall"], first.as_str());
+    let (status, body) = admin
+        .post("/vms/web/guest/tools/reinstall", json!({}))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let second = body["reinstall"].as_str().unwrap();
+    assert!(orbivisor_types::guest_tools::is_reinstall_token(second));
+    assert_ne!(second, first);
+
+    // 읽기 권한으로는 못 한다.
+    let viewer = env.user("v", "viewer").await;
+    let (status, _) = viewer
+        .post("/vms/web/guest/tools/reinstall", json!({}))
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // 옛 노드(`guest-tools-rerun` 모름)가 있으면 표 없이 지금처럼(409 아님)
+    env.without_feature(orbivisor_types::node::GUEST_TOOLS_RERUN)
+        .await;
+    let (status, body) = admin
+        .post("/vms/web/guest/tools/reinstall", json!({}))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["state"], "pending");
+    assert!(body.get("reinstall").is_none(), "{body}");
+    let vm = env.cluster.get::<VmSpec>(vm.id).unwrap().unwrap();
+    assert_eq!(vm.status.guest_tools.unwrap().reinstall, None);
 
     // 자동 설치가 아닌 VM은 400
     let (status, body) = admin.post("/vms", vm_request("plain")).await;

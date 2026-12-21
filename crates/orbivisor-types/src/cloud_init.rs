@@ -727,6 +727,17 @@ fn pretty(v: &impl Serialize) -> String {
 
 /// 도구 CD를 찾아 설치 스크립트를 도는 셸 스크립트의 몸통(Linux·FreeBSD). 맨 윗줄(`#!/bin/sh`)은 [`add_guest_tools`]가 다시 쓴다.
 const TOOLS_BOOTSTRAP: &str = include_str!("../../../packaging/guest-tools/linux/bootstrap.sh");
+/// 다시 깔기 boothook의 몸통(계획 141). 앞의 주석 줄은 [`add_guest_tools`]가 뺀다.
+const TOOLS_REINSTALL: &str = include_str!("../../../packaging/guest-tools/linux/reinstall.sh");
+/// 셸 부분의 몸통: 맨 위 주석 줄(`#!`·설명)은 뺀다 — 설명이 한국어(UTF-8)라 8bit 부분이면 cloud-init 24.x가 셸 스크립트를
+/// 쓰다 `UnicodeEncodeError`(surrogates)로 건너뛴다(계획 129 실험실 — Ubuntu 24.04). 남는 몸통은 ASCII다.
+fn script_body(script: &str) -> String {
+    script
+        .lines()
+        .skip_while(|l| l.starts_with('#'))
+        .map(|l| format!("{l}\n"))
+        .collect()
+}
 /// vendor-data multipart의 경계(사용자 내용에 있으면 뒤에 수를 붙인다)
 const TOOLS_BOUNDARY: &str = "==orbivisor-guest-tools==";
 
@@ -736,9 +747,17 @@ const TOOLS_BOUNDARY: &str = "==orbivisor-guest-tools==";
 /// - Linux·FreeBSD(cloud-init): vendor-data를 MIME multipart로 바꿔 사용자 vendor-data(있으면 그대로 한 부분)에 셸 스크립트
 ///   부분을 더한다. cloud-config의 `runcmd`는 사용자 user-data의 같은 키가 덮으므로 쓰지 않고 셸 스크립트 부분(cloud-init
 ///   `scripts_vendor`, 인스턴스마다 한 번)으로 넣는다. 사용자가 user-data에서 vendor-data를 끄면 돌지 않는다.
+///   다시 깔기 표 `reinstall`(계획 141, [`crate::guest_tools::is_reinstall_token`]을 지나는 것만)이 있으면 그 셸 부분 대신
+///   부팅마다 도는 boothook 부분(`text/cloud-boothook`)을 넣는다: 게스트의 표시 파일이 이 표가 아니면 같은 설치 몸통을 떼어
+///   돌리고, 성공하면 표를 적는다. 표는 instance-id에 들지 않는다(같은 인스턴스로 다시 돎).
 /// - Windows(cloudbase-init): vendor-data를 읽지 않으므로 user-data를 multipart로 감싸 `#ps1_sysnative` 부분
-///   (`text/x-shellscript`, 파일 이름 `.ps1` — 이름이 없으면 cloudbase-init이 건너뜀)을 더한다.
-pub fn add_guest_tools(seed: &mut CloudInitSeed, kind: crate::vm::AgentKind, windows: bool) {
+///   (`text/x-shellscript`, 파일 이름 `.ps1` — 이름이 없으면 cloudbase-init이 건너뜀)을 더한다. 표는 쓰지 않는다.
+pub fn add_guest_tools(
+    seed: &mut CloudInitSeed,
+    kind: crate::vm::AgentKind,
+    windows: bool,
+    reinstall: Option<&str>,
+) {
     if windows {
         let script = format!(
             "#ps1_sysnative\r\n$d = (Get-Volume | Where-Object FileSystemLabel -eq '{label}' | Select-Object -First 1).DriveLetter\r\n\
@@ -746,28 +765,46 @@ pub fn add_guest_tools(seed: &mut CloudInitSeed, kind: crate::vm::AgentKind, win
             label = crate::guest_tools::ISO_LABEL,
             kind = kind.as_str(),
         );
-        seed.user_data = multipart(Some(&seed.user_data), "orbivisor-guest-tools.ps1", &script);
-    } else {
-        // 맨 위 주석 줄(`#!`·설명)은 빼고 보낸다: 설명이 한국어(UTF-8)라 8bit 부분이면 cloud-init 24.x가 셸 스크립트를 쓰다
-        // `UnicodeEncodeError`(surrogates)로 건너뛴다(계획 129 실험실 — Ubuntu 24.04). 남는 몸통은 ASCII다.
-        let body: String = TOOLS_BOOTSTRAP
-            .lines()
-            .skip_while(|l| l.starts_with('#'))
-            .map(|l| format!("{l}\n"))
-            .collect();
-        let script = format!("#!/bin/sh\nset -- {}\n{body}", kind.as_str());
-        let user = seed.vendor_data.take();
-        seed.vendor_data = Some(multipart(
-            user.as_deref(),
-            "orbivisor-guest-tools.sh",
+        seed.user_data = multipart(
+            Some(&seed.user_data),
+            SHELL_PART,
+            "orbivisor-guest-tools.ps1",
             &script,
-        ));
+        );
+        return;
     }
+    let bootstrap = script_body(TOOLS_BOOTSTRAP);
+    let user = seed.vendor_data.take();
+    let part = match reinstall.filter(|t| crate::guest_tools::is_reinstall_token(t)) {
+        // 표는 16진 소문자, 종류는 열거형 이름뿐이라 따옴표 없이 넣어도 셸이 다르게 읽지 않는다.
+        Some(token) => multipart(
+            user.as_deref(),
+            BOOTHOOK_PART,
+            "orbivisor-tools-reinstall.sh",
+            &format!(
+                "#!/bin/sh\ntoken={token}\nkind={kind}\ntools_bootstrap() (\nset -- \"$kind\"\n{bootstrap})\n{}",
+                script_body(TOOLS_REINSTALL),
+                kind = kind.as_str(),
+            ),
+        ),
+        None => multipart(
+            user.as_deref(),
+            SHELL_PART,
+            "orbivisor-guest-tools.sh",
+            &format!("#!/bin/sh\nset -- {}\n{bootstrap}", kind.as_str()),
+        ),
+    };
+    seed.vendor_data = Some(part);
 }
 
-/// `user`(있고 비지 않으면 그대로 한 부분 — 형식은 첫 줄로, 이미 MIME면 머리째)와 셸 스크립트 `script`(파일 이름
-/// `filename`)를 담은 MIME multipart. 경계가 내용에 있으면 뒤에 수를 붙인다.
-fn multipart(user: Option<&str>, filename: &str, script: &str) -> String {
+/// 셸 스크립트 부분의 MIME 형식(cloud-init `scripts_vendor`·cloudbase-init)
+const SHELL_PART: &str = "text/x-shellscript";
+/// boothook 부분의 MIME 형식(cloud-init이 부팅마다 바로 돌림)
+const BOOTHOOK_PART: &str = "text/cloud-boothook";
+
+/// `user`(있고 비지 않으면 그대로 한 부분 — 형식은 첫 줄로, 이미 MIME면 머리째)와 형식 `ctype`의 스크립트 `script`(파일
+/// 이름 `filename`)를 담은 MIME multipart. 경계가 내용에 있으면 뒤에 수를 붙인다.
+fn multipart(user: Option<&str>, ctype: &str, filename: &str, script: &str) -> String {
     let user = user.filter(|u| !u.trim().is_empty());
     let mut boundary = TOOLS_BOUNDARY.to_string();
     let mut n = 0;
@@ -793,7 +830,7 @@ fn multipart(user: Option<&str>, filename: &str, script: &str) -> String {
         }
     }
     out.push_str(&format!(
-        "--{boundary}\nContent-Type: text/x-shellscript; charset=\"utf-8\"\nMIME-Version: 1.0\n\
+        "--{boundary}\nContent-Type: {ctype}; charset=\"utf-8\"\nMIME-Version: 1.0\n\
          Content-Disposition: attachment; filename=\"{filename}\"\n\n{script}"
     ));
     if !out.ends_with('\n') {
@@ -1795,7 +1832,7 @@ mod guest_tools_tests {
     #[test]
     fn adds_a_shell_script_part_without_changing_the_instance() {
         let mut s = seed(None);
-        add_guest_tools(&mut s, AgentKind::Auto, false);
+        add_guest_tools(&mut s, AgentKind::Auto, false, None);
         assert_eq!(s.instance_id, "iid-0123456789abcdef");
         let v = s.vendor_data.unwrap();
         assert!(v.starts_with("Content-Type: multipart/mixed; boundary=\"==orbivisor-guest-tools==\"\nMIME-Version: 1.0\n\n--==orbivisor-guest-tools==\nContent-Type: text/x-shellscript;"), "{v}");
@@ -1815,7 +1852,7 @@ mod guest_tools_tests {
     #[test]
     fn keeps_the_users_vendor_data_as_a_part() {
         let mut s = seed(Some("#cloud-config\npackages: [htop]\n"));
-        add_guest_tools(&mut s, AgentKind::Orbivisor, false);
+        add_guest_tools(&mut s, AgentKind::Orbivisor, false, None);
         let v = s.vendor_data.unwrap();
         assert!(v.contains("--==orbivisor-guest-tools==\nContent-Type: text/cloud-config; charset=\"utf-8\"\nMIME-Version: 1.0\n\n#cloud-config\npackages: [htop]\n--==orbivisor-guest-tools==\nContent-Type: text/x-shellscript"), "{v}");
         assert!(v.contains("set -- orbivisor\n"));
@@ -1823,7 +1860,7 @@ mod guest_tools_tests {
 
         let mime = "Content-Type: multipart/mixed; boundary=\"x\"\nMIME-Version: 1.0\n\n--x\nContent-Type: text/x-shellscript\n\n#!/bin/sh\necho hi\n--x--\n";
         let mut s = seed(Some(mime));
-        add_guest_tools(&mut s, AgentKind::QemuGa, false);
+        add_guest_tools(&mut s, AgentKind::QemuGa, false, None);
         let v = s.vendor_data.unwrap();
         assert!(
             v.contains(&format!(
@@ -1843,7 +1880,7 @@ mod guest_tools_tests {
     #[test]
     fn picks_a_free_boundary() {
         let mut s = seed(Some("#!/bin/sh\necho ==orbivisor-guest-tools==\n"));
-        add_guest_tools(&mut s, AgentKind::Auto, false);
+        add_guest_tools(&mut s, AgentKind::Auto, false, None);
         let v = s.vendor_data.unwrap();
         assert!(
             v.starts_with("Content-Type: multipart/mixed; boundary=\"==orbivisor-guest-tools==1\""),
@@ -1857,7 +1894,7 @@ mod guest_tools_tests {
     #[test]
     fn windows_wraps_the_user_data() {
         let mut s = seed(Some("#cloud-config\n"));
-        add_guest_tools(&mut s, AgentKind::Auto, true);
+        add_guest_tools(&mut s, AgentKind::Auto, true, None);
         assert_eq!(s.vendor_data.as_deref(), Some("#cloud-config\n"));
         assert_eq!(s.instance_id, "iid-0123456789abcdef");
         let u = s.user_data;
@@ -1868,5 +1905,54 @@ mod guest_tools_tests {
         );
         assert!(u.contains("install.ps1\" -Kind auto"), "{u}");
         assert!(!u.contains("blkid"));
+    }
+
+    const TOKEN: &str = "0123456789abcdef";
+
+    /// 계획 141: 다시 깔기 표가 있으면 첫 설치 셸 부분 대신 부팅마다 도는 boothook 부분을 넣는다. 표·종류는 셸 낱말로,
+    /// 같은 설치 몸통은 함수로 들어가고 instance-id·meta-data는 그대로다.
+    #[test]
+    fn a_reinstall_token_adds_a_boothook_instead() {
+        let mut s = seed(Some("#cloud-config\npackages: [htop]\n"));
+        let before = s.clone();
+        add_guest_tools(&mut s, AgentKind::Orbivisor, false, Some(TOKEN));
+        assert_eq!(s.instance_id, before.instance_id);
+        assert_eq!(s.meta_data, before.meta_data);
+        assert_eq!(s.user_data, before.user_data);
+        let v = s.vendor_data.unwrap();
+        assert!(v.contains("#cloud-config\npackages: [htop]\n--==orbivisor-guest-tools==\nContent-Type: text/cloud-boothook; charset=\"utf-8\"\nMIME-Version: 1.0\nContent-Disposition: attachment; filename=\"orbivisor-tools-reinstall.sh\"\n\n#!/bin/sh\ntoken=0123456789abcdef\nkind=orbivisor\ntools_bootstrap() (\nset -- \"$kind\"\nkind=${1:-auto}\n"), "{v}");
+        // 설치 몸통이 끝난 뒤 함수를 닫고 다시 깔기 몸통이 이어진다.
+        assert!(
+            v.contains("exit $rc\n)\nR=${ORBIVISOR_TOOLS_ROOT:-}\n"),
+            "{v}"
+        );
+        assert!(v.contains("systemd-run --no-block"), "{v}");
+        assert!(v.contains("nohup /bin/sh \"$0\" run"), "{v}");
+        assert!(!v.contains("text/x-shellscript"), "{v}");
+        assert!(!v.contains("set -- orbivisor\n"), "{v}");
+        assert!(v.is_ascii(), "{v}");
+        assert_eq!(v.matches("--==orbivisor-guest-tools==\n").count(), 2);
+    }
+
+    /// 표가 검사를 지나지 못하면(셸 낱말이 아닌 글) 표 없이 첫 설치 셸 부분 그대로다 — 셸에 넣지 않는다.
+    #[test]
+    fn a_bad_reinstall_token_is_ignored() {
+        let mut plain = seed(None);
+        add_guest_tools(&mut plain, AgentKind::Auto, false, None);
+        for bad in ["$(reboot)", "0123456789ABCDEF", "0123456789abcdef;id", ""] {
+            let mut s = seed(None);
+            add_guest_tools(&mut s, AgentKind::Auto, false, Some(bad));
+            assert_eq!(s, plain, "{bad:?}");
+        }
+    }
+
+    /// Windows는 표가 있어도 그대로다(cloudbase-init 길).
+    #[test]
+    fn windows_ignores_the_reinstall_token() {
+        let mut plain = seed(None);
+        add_guest_tools(&mut plain, AgentKind::Auto, true, None);
+        let mut s = seed(None);
+        add_guest_tools(&mut s, AgentKind::Auto, true, Some(TOKEN));
+        assert_eq!(s, plain);
     }
 }

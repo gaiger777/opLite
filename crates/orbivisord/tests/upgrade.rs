@@ -33,11 +33,12 @@ use orbivisor_types::node::{
     CEPH_KEY_ROTATION, CEPH_LIFECYCLE, CEPH_MAINTENANCE, CEPH_POOL_CHANGE, CEPH_POOL_POLICY,
     CLUSTER_UPGRADE, CONFIDENTIAL_VM, DEPLOY_GPUS, DISK_ENCRYPTION, DISK_MOVE, DPM, FEATURES,
     FOLDER_HOSTS, FOLDER_WORKSPACES, FREE_PAGE_REPORTING, GPU, GPU_DEFAULT_POLICY,
-    GUEST_AGENT_UPDATE, GUEST_TOOLS, HA_FLAP, HA_LIVE_ENABLE, HARDENED_VM, HARDWARE_HEALTH,
-    HOST_TRUST, IMAGE_LIBRARY, KERNEL_IPAM, LICENSE_KEYS, LIVE_NIC_IP, LOCKDOWN, LOGIN_POLICY,
-    METRICS_STREAM, NETWORK_ZONES, NIC_ALLOWED_ADDRESSES, NIC_MULTIQUEUE, NODE_LOGS, OVN_CA,
-    PDU_POWER, POOL_IMPORT_FILES, POWER_METRICS, RECOVERY_CHECK, ROUTER_POLICIES, RULE_BUILDER,
-    SDN_BUILTIN, SHARED_DISKS, SPACES_ONLY, USAGE_ENERGY, VM_BATCH, VM_SERIAL_LOG, VOLUME_WIPE,
+    GUEST_AGENT_UPDATE, GUEST_TOOLS, GUEST_TOOLS_RERUN, HA_FLAP, HA_LIVE_ENABLE, HARDENED_VM,
+    HARDWARE_HEALTH, HOST_TRUST, IMAGE_LIBRARY, KERNEL_IPAM, LICENSE_KEYS, LIVE_NIC_IP, LOCKDOWN,
+    LOGIN_POLICY, METRICS_STREAM, NETWORK_ZONES, NIC_ALLOWED_ADDRESSES, NIC_MULTIQUEUE, NODE_LOGS,
+    OVN_CA, PDU_POWER, POOL_IMPORT_FILES, POWER_METRICS, RECOVERY_CHECK, ROUTER_POLICIES,
+    RULE_BUILDER, SDN_BUILTIN, SHARED_DISKS, SPACES_ONLY, USAGE_ENERGY, VM_BATCH, VM_SERIAL_LOG,
+    VOLUME_WIPE,
 };
 use serde_json::Value;
 
@@ -134,6 +135,8 @@ const MIXED_CHECKED: &[&str] = &[
     NIC_ALLOWED_ADDRESSES,
     // 계획 140: 에이전트 업데이트가 섞인 판에서 409
     GUEST_AGENT_UPDATE,
+    // 계획 141: 섞인 판의 다시 깔기는 표 없이(옛 노드가 상태를 풀 수 있게)
+    GUEST_TOOLS_RERUN,
 ];
 
 /// 저장소 개발 키로 서명한 노드 기준 `opl2` 키(1년)
@@ -739,6 +742,7 @@ async fn rolling_upgrade_from_the_previous_build() {
     let vm_log_is_new = new.contains(&VM_SERIAL_LOG);
     let allowed_addresses_is_new = new.contains(&NIC_ALLOWED_ADDRESSES);
     let agent_update_is_new = new.contains(&GUEST_AGENT_UPDATE);
+    let tools_rerun_is_new = new.contains(&GUEST_TOOLS_RERUN);
     let kept = snapshot(&nodes[0]).await;
     check_reads_and_writes(&nodes, "old", &kept, &token).await;
 
@@ -1442,6 +1446,34 @@ async fn rolling_upgrade_from_the_previous_build() {
             .await;
             assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");
             assert_eq!(body["code"], "cluster_upgrading", "{step}: {body}");
+        }
+        if i + 1 < nodes.len() && tools_rerun_is_new {
+            // 섞인 판: 옛 노드는 `GuestToolsStatus.reinstall`을 풀지 못하므로 다시 깔기는 표 없이 `pending`만 쓰고(계획 141),
+            // 옛 노드도 그 VM을 읽는다.
+            let vm = format!("rerun-{step}");
+            let (status, body) = post_api(
+                &nodes[i],
+                &token,
+                "/vms",
+                serde_json::json!({ "name": vm, "spec": {
+                    "cpu": { "cores": 1 }, "memory_mib": 128,
+                    "guest_agent": { "install": true } } }),
+            )
+            .await;
+            assert_eq!(status, reqwest::StatusCode::CREATED, "{step}: {body}");
+            let (status, body) = post_api(
+                &nodes[i],
+                &token,
+                &format!("/vms/{vm}/guest/tools/reinstall"),
+                serde_json::json!({}),
+            )
+            .await;
+            assert_eq!(status, reqwest::StatusCode::OK, "{step}: {body}");
+            assert_eq!(body["state"], "pending", "{step}: {body}");
+            assert!(body.get("reinstall").is_none(), "{step}: {body}");
+            let old_node = &nodes[nodes.len() - 1];
+            let (status, body) = get_api(old_node, &token, &format!("/vms/{vm}")).await;
+            assert_eq!(status, reqwest::StatusCode::OK, "{step}: {body}");
         }
         if i + 1 < nodes.len() && ceph_key_is_new {
             // 섞인 판: 옛 노드는 키 교체 칸(`CephKeys`)과 Task를 풀지 못하므로 409 `cluster_upgrading`(계획 131-3)

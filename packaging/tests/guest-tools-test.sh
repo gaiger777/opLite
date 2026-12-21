@@ -173,7 +173,56 @@ lacks "$FAKE_LOG" "rc-update add orbivisor-agent default"
 run badkind systemd --kind vmware
 [ $RC = 2 ] || fail "badkind rc=$RC"
 
-# 9. build.sh: 같은 입력이면 같은 ISO, 이름표 OBVTOOLS, 체크섬 목록에 모든 파일
+# 9. 다시 깔기 boothook(계획 141): 호스트가 만드는 모양(표·종류·설치 몸통 함수 + reinstall.sh 몸통)으로 맞춰 돈다.
+# 설치 몸통은 가짜(FAKE_BOOT=ok|fail), systemd-run은 가짜(부른 인자를 남김).
+# shellcheck disable=SC2016
+boothook() {
+	{
+		printf '#!/bin/sh\ntoken=%s\nkind=orbivisor\ntools_bootstrap() (\nset -- "$kind"\n' "$1"
+		printf 'echo "bootstrap $1" >>"$FAKE_LOG"; [ "${FAKE_BOOT:-ok}" = ok ]\n)\n'
+		sed '/^#/d' "$GT/linux/reinstall.sh"
+	} >"$WORK/boothook.sh"
+	chmod 0755 "$WORK/boothook.sh"
+}
+# shellcheck disable=SC2016
+printf '#!/bin/sh\necho "systemd-run $*" >>"$FAKE_LOG"\n' >"$BIN/systemd-run"
+chmod 0755 "$BIN/systemd-run"
+RB="$WORK/reinstall-root"
+mkdir -p "$RB/run/systemd/system" "$RB/var/log"
+export FAKE_LOG="$WORK/reinstall.log"
+: >"$FAKE_LOG"
+boothook 0123456789abcdef
+# 표시 파일이 없으면 systemd-run으로 자기를 떼어 돈다(설치는 아직 안 함).
+PATH="$BIN:$PATH" ORBIVISOR_TOOLS_ROOT="$RB" $SH "$WORK/boothook.sh" || fail "reinstall launch"
+has "$FAKE_LOG" "systemd-run --no-block --quiet --collect --unit=orbivisor-tools-reinstall /bin/sh $WORK/boothook.sh run"
+lacks "$FAKE_LOG" "bootstrap"
+# 떼어 돈 쪽: 설치가 실패하면 표를 적지 않는다(다음 부팅에 다시).
+if PATH="$BIN:$PATH" ORBIVISOR_TOOLS_ROOT="$RB" FAKE_BOOT=fail $SH "$WORK/boothook.sh" run; then fail "failed reinstall rc"; fi
+has "$FAKE_LOG" "bootstrap orbivisor"
+[ ! -e "$RB/var/lib/orbivisor-agent/reinstall" ] || fail "marker after a failed reinstall"
+grep -q "failed; retrying at next boot" "$RB/var/log/orbivisor-tools.log" || fail "failed reinstall log"
+# 성공하면 표를 적고, 그 뒤 부팅에는 아무것도 하지 않는다.
+PATH="$BIN:$PATH" ORBIVISOR_TOOLS_ROOT="$RB" $SH "$WORK/boothook.sh" run || fail "reinstall run"
+[ "$(cat "$RB/var/lib/orbivisor-agent/reinstall")" = 0123456789abcdef ] || fail "marker"
+: >"$FAKE_LOG"
+PATH="$BIN:$PATH" ORBIVISOR_TOOLS_ROOT="$RB" $SH "$WORK/boothook.sh" || fail "reinstall again"
+PATH="$BIN:$PATH" ORBIVISOR_TOOLS_ROOT="$RB" $SH "$WORK/boothook.sh" run || fail "reinstall run again"
+[ ! -s "$FAKE_LOG" ] || fail "reran with the same token: $(cat "$FAKE_LOG")"
+# 새 표(다시 다시 깔기)면 다시 돈다. systemd가 없으면 nohup으로 떼어 돈다.
+boothook fedcba9876543210
+rmdir "$RB/run/systemd/system"
+PATH="$BIN:$PATH" ORBIVISOR_TOOLS_ROOT="$RB" $SH "$WORK/boothook.sh" || fail "nohup launch"
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+	[ "$(cat "$RB/var/lib/orbivisor-agent/reinstall")" = fedcba9876543210 ] && break
+	sleep 1
+done
+[ "$(cat "$RB/var/lib/orbivisor-agent/reinstall")" = fedcba9876543210 ] || fail "nohup reinstall marker"
+lacks "$FAKE_LOG" "systemd-run"
+# 상대 경로로는 떼어 돌지 않는다.
+boothook 00000000000000aa
+if (cd "$WORK" && PATH="$BIN:$PATH" ORBIVISOR_TOOLS_ROOT="$RB" $SH boothook.sh 2>/dev/null); then fail "relative path"; fi
+
+# 10. build.sh: 같은 입력이면 같은 ISO, 이름표 OBVTOOLS, 체크섬 목록에 모든 파일
 if command -v xorriso >/dev/null; then
 	agents="$WORK/agents"
 	mkdir -p "$agents"

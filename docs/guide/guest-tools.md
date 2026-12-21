@@ -89,7 +89,17 @@ VM 상태 `guest_tools`: `pending`(다음 시작 때 깖) → `installing`(CD를
 - 켠 뒤 **20분** 안에 답이 없으면 `failed`다(VM은 그대로 돌고 CD는 남겨 손으로 깔 수 있음). 게스트 안 기록은 `/var/log/orbivisor-tools.log`
   (Windows `%ProgramData%\Orbivisor\tools.log`).
 - **다시 깔기**: 웹 게스트 탭의 "다시 깔기", `orbivisorctl vm guest reinstall web`, `POST /vms/{key}/guest/tools/reinstall` — 상태를 `pending`으로
-  되돌리고 다음 시작 때 다시 단다(cloud-init은 같은 인스턴스에서 vendor 스크립트를 다시 돌리지 않으므로 그때는 [손으로 깔기](#손으로-깔기)).
+  되돌리고 다음 시작 때 다시 단다. 켜져 있으면 VM을 다시 시작해야 한다.
+  - Linux·FreeBSD(cloud-init)는 같은 인스턴스라 첫 설치 부분(`scripts_vendor`)이 다시 돌지 않으므로, 다시 깔기는 새 **다시 깔기 표**
+    (16자 16진, 상태 `guest_tools.reinstall`)를 함께 쓰고 노드가 vendor-data에 첫 설치 부분 대신 부팅마다 도는 boothook 부분
+    (`text/cloud-boothook`, `orbivisor-tools-reinstall.sh`)을 넣는다(계획 141). 게스트의 `/var/lib/orbivisor-agent/reinstall`이 이 표가
+    아니면 같은 설치를 떼어 돌리고(systemd면 `systemd-run --unit=orbivisor-tools-reinstall`, 아니면 `nohup` — cloud-init을 막지 않음),
+    성공한 뒤에만 표를 적는다 — 실패하면 다음 부팅(게스트 안 다시 시작 포함)에 다시 한다. instance-id는 그대로라 SSH 호스트 키·비밀번호·
+    사용자 `runcmd` 같은 인스턴스 일은 다시 돌지 않는다. 사용자 user-data의 `bootcmd`·`runcmd`에 덮이지 않는다(cloud-config가 아님).
+  - 옛 에이전트가 먼저 답하면 `done`이 옛 판으로 잠깐 보이고, 다시 돈 설치가 에이전트를 바꾸면 판이 따라 바뀐다. 이 켜기에서는 `done`이
+    되어도 도구 CD를 빼지 않는다(설치가 읽는 중일 수 있음 — VM이 꺼질 때 빠지고 다음 시작부터는 달지 않음).
+  - 모든 노드가 기능 `guest-tools-rerun`을 알아야 표를 쓴다. 옛 노드가 섞여 있으면 표 없이 예전처럼(cloud-init 게스트는
+    [손으로 깔기](#손으로-깔기) 또는 [에이전트 업데이트](#에이전트-업데이트)).
 - **이미 깔린 Orbivisor 에이전트**: Linux `install.sh`는 깔린 바이너리가 CD의 것과 SHA-256이 다르면(CD의 `SHA256SUMS`로 확인한 뒤)
   바이너리만 원자적으로 바꾸고 서비스를 다시 시작한다(기록 `updated orbivisor-agent`). 정책·훅·서비스 파일은 덮지 않는다. 같으면 아무것도
   하지 않는다(`orbivisor-agent is already installed`). 도는 VM을 다시 켜지 않고 바꾸려면 [에이전트 업데이트](#에이전트-업데이트).
@@ -226,8 +236,10 @@ CD가 없으면 VM에 `/usr/share/orbivisor/guest-tools/orbivisor-guest-tools-<�
 - 에이전트 업데이트·다시 깔기의 바이너리 바꾸기는 Linux만이다. FreeBSD 에이전트는 ISO에 없고, Windows는 MSI로 다시 깐다. "새 판 있음"은
   판 번호만 견주므로 판 번호가 같은 개발 빌드는 표시하지 못한다(업데이트 단추는 그래도 쓸 수 있다). 쓴 디렉터리
   `/var/lib/orbivisor-agent/update/linux`는 빈 채 남는다.
-- cloud-init Linux 게스트에서 [다시 깔기](#설치-상태와-문제-풀기)는 씨앗의 instance-id가 그대로라 cloud-init이 설치 부분
-  (scripts-vendor, 인스턴스마다 한 번)을 다시 돌리지 않는다(계획 140 실험실에서 찾음, 아직 고치지 않음). 켜진 VM은
-  [에이전트 업데이트](#에이전트-업데이트)를 쓴다.
+- cloud-init 게스트의 [다시 깔기](#설치-상태와-문제-풀기)는 vendor-data의 boothook에 기댄다(계획 141): 사용자가 user-data에서
+  vendor-data를 끄거나(`vendor_data: {enabled: false}`) `vendor_data: {disabled_handlers: [...]}`에 boothook을 넣으면 다시 돌지 않는다.
+  실험실에서는 Debian 12(cloud-init 22.4) aarch64로 확인했다 — FreeBSD(`nohup` 길)와 다른 배포판은 확인하지 않았다.
+- Windows(cloudbase-init)의 다시 깔기는 다시 돌지 않는다 — user-data 스크립트가 인스턴스마다 한 번이다. 도구 CD의
+  `windows\install.ps1`을 손으로 돌린다([손으로 깔기](#손으로-깔기)).
 - Windows·FreeBSD 게스트의 실제 설치는 CI가 아니라 실험실에서 확인한다.
 - 게스트 지표는 기록(RRD)·차트가 없다 — 지금 값만(게스트 정보 60초마다).

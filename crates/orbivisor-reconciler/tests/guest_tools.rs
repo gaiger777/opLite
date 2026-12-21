@@ -161,3 +161,74 @@ async fn an_agent_that_never_answers_fails_the_install() {
     );
     assert_eq!(env.hv.tools_medium(v.id), Some(Some(PathBuf::from(ISO))));
 }
+
+/// 계획 141: 다시 깔기 표가 있으면 켤 때 씨앗에 부팅마다 도는 boothook 부분(표)을 넣고 `installing`에도 표를 남긴다. 옛
+/// 에이전트가 먼저 답해 `done`이 되어도 도구 CD를 빼지 않고(떼어 돈 설치가 읽는 중), 다시 돈 설치가 판을 바꾸면 판을 고친다.
+#[tokio::test]
+async fn a_reinstall_token_reruns_the_installer_and_keeps_the_cd() {
+    const TOKEN: &str = "0123456789abcdef";
+    let env = Env::start_with(|c| c.guest_tools = Some(iso())).await;
+    let mut v = install_vm(&env);
+    v.status.guest_tools = Some(orbivisor_types::guest_tools::GuestToolsStatus {
+        state: GuestToolsState::Pending,
+        reinstall: Some(TOKEN.into()),
+        ..Default::default()
+    });
+    env.hv.set_guest_agent(v.id, GuestAnswer::Hang);
+    env.create(&v).await;
+    let got = env
+        .wait(v.id, "installing", |v| {
+            state(v) == Some(GuestToolsState::Installing)
+        })
+        .await;
+    assert_eq!(
+        got.status.guest_tools.unwrap().reinstall.as_deref(),
+        Some(TOKEN)
+    );
+    let spec = launched(&env, &v);
+    let seed = spec.cloud_init.unwrap();
+    let vendor = seed.vendor_data.unwrap();
+    assert!(
+        vendor.contains("Content-Type: text/cloud-boothook"),
+        "{vendor}"
+    );
+    assert!(vendor.contains(&format!("\ntoken={TOKEN}\n")), "{vendor}");
+    // 표는 instance-id에 들지 않는다.
+    let plain = orbivisor_types::cloud_init::render(v.id, &v.name, &CloudInit::default(), &[]);
+    assert_eq!(seed.instance_id, plain.instance_id);
+
+    // 옛 에이전트가 먼저 답한다 → done(표는 빠짐), CD는 그대로
+    env.hv.set_guest_info(
+        v.id,
+        GuestInfo {
+            agent_version: Some("0.1.0".into()),
+            agent_kind: Some(InstalledAgent::Orbivisor),
+            ..Default::default()
+        },
+    );
+    env.hv.set_guest_agent(v.id, GuestAnswer::Ok);
+    let got = env
+        .wait(v.id, "done", |v| state(v) == Some(GuestToolsState::Done))
+        .await;
+    let tools = got.status.guest_tools.unwrap();
+    assert_eq!(tools.version.as_deref(), Some("0.1.0"));
+    assert_eq!(tools.reinstall, None);
+    assert_eq!(env.hv.tools_medium(v.id), Some(Some(PathBuf::from(ISO))));
+
+    // 다시 돈 설치가 바꾼 에이전트가 새 판을 알린다 → 판을 고친다.
+    env.hv.set_guest_info(
+        v.id,
+        GuestInfo {
+            agent_version: Some("0.1.1".into()),
+            agent_kind: Some(InstalledAgent::Orbivisor),
+            ..Default::default()
+        },
+    );
+    env.wait(v.id, "new version", |v| {
+        v.status
+            .guest_tools
+            .as_ref()
+            .is_some_and(|t| t.version.as_deref() == Some("0.1.1"))
+    })
+    .await;
+}

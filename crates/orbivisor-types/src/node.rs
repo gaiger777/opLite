@@ -1019,6 +1019,7 @@ pub const FEATURES: &[&str] = &[
     NIC_ALLOWED_ADDRESSES,
     SINGLE_VOTER,
     GUEST_AGENT_UPDATE,
+    GUEST_TOOLS_RERUN,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -1346,6 +1347,9 @@ pub const SINGLE_VOTER: &str = "single-voter";
 /// `GuestAgentOp::UpdateAgent`·게스트 파일 일 `AgentUpdate`. 옛 노드는 그 Task·RPC를 풀지 못하므로 모든 노드가 알릴 때만
 /// 받는다(409 `cluster_upgrading`).
 pub const GUEST_AGENT_UPDATE: &str = "guest-agent-update";
+/// 다시 깔기가 설치를 다시 돌게(계획 141): `GuestToolsStatus.reinstall`(다시 깔기 표). 옛 노드는 그 칸을 풀지 못하므로 모든
+/// 노드가 알릴 때만 다시 깔기가 표를 쓴다(아니면 표 없이 지금처럼).
+pub const GUEST_TOOLS_RERUN: &str = "guest-tools-rerun";
 /// 볼륨을 지울 때 남은 데이터 지우기(계획 127-5): 풀 `wipe_on_delete`. 옛 노드는 풀의 새 칸을 풀지 못하므로 `none`이 아닌 값은
 /// 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
 pub const VOLUME_WIPE: &str = "volume-wipe";
@@ -2213,6 +2217,7 @@ mod tests {
                 "nic-allowed-addresses",
                 "single-voter",
                 "guest-agent-update",
+                "guest-tools-rerun",
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
@@ -2638,6 +2643,13 @@ mod tests {
     fn guest_agent_update_feature() {
         assert_eq!(GUEST_AGENT_UPDATE, "guest-agent-update");
         assert!(FEATURES.contains(&GUEST_AGENT_UPDATE));
+    }
+
+    /// 계획 141: 다시 깔기 표를 알린다.
+    #[test]
+    fn guest_tools_rerun_feature() {
+        assert_eq!(GUEST_TOOLS_RERUN, "guest-tools-rerun");
+        assert!(FEATURES.contains(&GUEST_TOOLS_RERUN));
     }
 
     /// 계획 107-1: 내장 DHCP 상태가 없으면 옛 노드 상태 그대로, 있으면 왕복한다(오류가 없으면 쓰지 않는다).

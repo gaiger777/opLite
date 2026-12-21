@@ -12,6 +12,14 @@ pub const INSTALL_TIMEOUT_SECS: u64 = 20 * 60;
 pub const MAX_VERSION_BYTES: usize = 64;
 /// 실패 까닭 글의 상한(바이트)
 pub const MAX_ERROR_BYTES: usize = 512;
+/// 다시 깔기 표(계획 141)의 길이(16진 소문자 글자 수)
+pub const REINSTALL_TOKEN_LEN: usize = 16;
+
+/// 다시 깔기 표(계획 141)로 쓸 수 있는 글인지: [`REINSTALL_TOKEN_LEN`]자 16진 소문자만. 셸 스크립트에 그대로 들어가므로 노드는
+/// 씨앗에 넣기 전에 이것으로 다시 본다.
+pub fn is_reinstall_token(s: &str) -> bool {
+    s.len() == REINSTALL_TOKEN_LEN && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
 
 /// 자동 설치의 단계
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -59,6 +67,11 @@ pub struct GuestToolsStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub error: Option<String>,
+    /// 다시 깔기 표(계획 141, `pending`·`installing`): 있으면 켤 때 씨앗에 부팅마다 도는 설치 부분을 넣고, 게스트는 이 표로
+    /// 끝냈는지 본다. 기능 `guest-tools-rerun`을 모든 노드가 알 때만 쓴다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub reinstall: Option<String>,
 }
 
 /// 노드가 가진 도구 ISO(`/usr/share/orbivisor/guest-tools/`). 없으면 그 노드에서는 도구 CD를 달 수 없다.
@@ -121,6 +134,34 @@ pub fn clip(s: &str, max: usize) -> String {
 mod tests {
     use super::*;
 
+    /// 계획 141: 다시 깔기 표는 16자 16진 소문자만 — 셸에 넣을 수 있는 글만 통과한다.
+    #[test]
+    fn reinstall_token_is_lowercase_hex_only() {
+        assert!(is_reinstall_token("0123456789abcdef"));
+        for bad in [
+            "",
+            "0123456789abcde",
+            "0123456789abcdef0",
+            "0123456789ABCDEF",
+            "0123456789abcdeg",
+            "0123456789abcd;e",
+            "$(reboot)abcdefg",
+            "0123456789abcd e",
+        ] {
+            assert!(!is_reinstall_token(bad), "{bad:?}");
+        }
+        let s = GuestToolsStatus {
+            reinstall: Some("0123456789abcdef".into()),
+            ..Default::default()
+        };
+        let json = serde_json::to_value(&s).unwrap();
+        assert_eq!(json["reinstall"], "0123456789abcdef");
+        assert_eq!(serde_json::from_value::<GuestToolsStatus>(json).unwrap(), s);
+        // 표가 없으면 쓰지 않는다(옛 노드가 푸는 모양 그대로).
+        let json = serde_json::to_value(GuestToolsStatus::default()).unwrap();
+        assert!(json.get("reinstall").is_none(), "{json}");
+    }
+
     #[test]
     fn status_round_trips_and_omits_empty_fields() {
         let s = GuestToolsStatus {
@@ -139,6 +180,7 @@ mod tests {
             version: Some("9.2.0".into()),
             since: 9,
             error: None,
+            reinstall: None,
         };
         let json = serde_json::to_value(&done).unwrap();
         assert_eq!(
