@@ -2098,6 +2098,7 @@ dependencies = [
  "aes",
  "base64 0.22.1",
  "cbc",
+ "flate2",
  "getrandom 0.4.3",
  "insta",
  "orbivisor-types",

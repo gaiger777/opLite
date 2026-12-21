@@ -2,6 +2,11 @@
 //! cloud-localds) 없이 만든다. 뿌리 디렉터리 하나에 파일만 두고, 긴 소문자 이름은 Joliet 보조 기술자로 담는다
 //! (Linux iso9660 드라이버·blkid·libarchive가 Joliet 이름과 라벨을 쓴다). 날짜는 고정이라 같은 입력이면 같은
 //! 바이트다(마이그레이션 양쪽 노드의 씨앗이 같다).
+//!
+//! 읽개(계획 140): [`read_file`]은 Joliet 디렉터리를 따라 하위 디렉터리의 파일 하나를 꺼낸다(게스트 도구 ISO의
+//! `linux/orbivisor-agent.<arch>`). 모든 길이·위치를 경계 검사하고 크기 상한을 넘으면 오류다(패닉 없음).
+
+use std::io::{Read, Seek, SeekFrom};
 
 use orbivisor_types::cloud_init::CloudInitSeed;
 use thiserror::Error;
@@ -31,6 +36,142 @@ pub enum IsoError {
     TooLarge,
     #[error("volume id {0:?} must be 1-16 letters, digits or '_'")]
     BadVolumeId(String),
+}
+
+#[derive(Debug, Error)]
+pub enum IsoReadError {
+    #[error("read the image: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("not an ISO 9660 image with Joliet names")]
+    NotJoliet,
+    #[error("bad ISO 9660 image: {0}")]
+    Bad(&'static str),
+    #[error("{0} is not in the image")]
+    NotFound(String),
+    #[error("{0} is larger than {1} bytes")]
+    TooLarge(String, u64),
+}
+
+/// 읽개가 보는 볼륨 기술자 수·디렉터리 크기·경로 깊이 상한
+const MAX_DESCRIPTORS: u64 = 32;
+const MAX_DIR_BYTES: u32 = 1024 * 1024;
+const MAX_DEPTH: usize = 8;
+
+/// Joliet 이름의 경로 `path`(`/`로 나눔, 예: `linux/orbivisor-agent.aarch64`) 파일 내용. `max`바이트를 넘으면
+/// [`IsoReadError::TooLarge`]. 여러 조각(multi-extent) 파일은 받지 않는다.
+pub fn read_file<R: Read + Seek>(
+    iso: &mut R,
+    path: &str,
+    max: u64,
+) -> Result<Vec<u8>, IsoReadError> {
+    let parts: Vec<&str> = path.split('/').filter(|p| !p.is_empty()).collect();
+    if parts.is_empty() || parts.len() > MAX_DEPTH {
+        return Err(IsoReadError::NotFound(path.into()));
+    }
+    // Joliet 보조 기술자(종류 2, escape `%/@`·`%/C`·`%/E`)를 종료 기술자(255)까지 찾는다.
+    let mut root = None;
+    for at in 16..16 + MAX_DESCRIPTORS {
+        let d = read_at(iso, at * SECTOR as u64, SECTOR)?;
+        if &d[1..6] != b"CD001" {
+            return Err(IsoReadError::NotJoliet);
+        }
+        if d[0] == 255 {
+            break;
+        }
+        if d[0] == 2 && matches!(&d[88..91], b"%/@" | b"%/C" | b"%/E") {
+            root = Some(parse_record(&d[156..190]).ok_or(IsoReadError::Bad("root record"))?);
+            break;
+        }
+    }
+    let mut cur = root.ok_or(IsoReadError::NotJoliet)?;
+    for (i, part) in parts.iter().enumerate() {
+        if !cur.dir {
+            return Err(IsoReadError::NotFound(path.into()));
+        }
+        if cur.size > MAX_DIR_BYTES {
+            return Err(IsoReadError::Bad("directory too large"));
+        }
+        let dir = read_at(iso, cur.extent as u64 * SECTOR as u64, cur.size as usize)?;
+        let want_dir = i + 1 < parts.len();
+        cur = find_entry(&dir, part)?
+            .filter(|e| e.dir == want_dir)
+            .ok_or_else(|| IsoReadError::NotFound(path.into()))?;
+    }
+    if cur.multi_extent {
+        return Err(IsoReadError::Bad("multi-extent file"));
+    }
+    if cur.size as u64 > max {
+        return Err(IsoReadError::TooLarge(path.into(), max));
+    }
+    if cur.size == 0 {
+        return Ok(Vec::new());
+    }
+    read_at(iso, cur.extent as u64 * SECTOR as u64, cur.size as usize)
+}
+
+/// 디렉터리 레코드에서 읽개가 쓰는 것
+struct Entry {
+    extent: u32,
+    size: u32,
+    dir: bool,
+    multi_extent: bool,
+}
+
+/// 레코드 `r`(길이 `r[0]`, 경계 검사 뒤)의 위치·크기·종류
+fn parse_record(r: &[u8]) -> Option<Entry> {
+    let len = *r.first()? as usize;
+    if len < 34 || len > r.len() || 33 + r[32] as usize > len {
+        return None;
+    }
+    Some(Entry {
+        extent: u32::from_le_bytes(r[2..6].try_into().ok()?),
+        size: u32::from_le_bytes(r[10..14].try_into().ok()?),
+        dir: r[25] & 2 != 0,
+        multi_extent: r[25] & 0x80 != 0,
+    })
+}
+
+/// 디렉터리 내용 `dir`에서 Joliet 이름(UCS-2 BE, `;1` 판 번호는 뗌)이 `name`인 레코드. 레코드는 섹터를 넘지 않고
+/// 길이 0이면 다음 섹터부터다.
+fn find_entry(dir: &[u8], name: &str) -> Result<Option<Entry>, IsoReadError> {
+    let mut off = 0;
+    while off < dir.len() {
+        let len = dir[off] as usize;
+        if len == 0 {
+            off = (off / SECTOR + 1) * SECTOR;
+            continue;
+        }
+        let r = dir
+            .get(off..off + len)
+            .ok_or(IsoReadError::Bad("directory record"))?;
+        let entry = parse_record(r).ok_or(IsoReadError::Bad("directory record"))?;
+        let raw = &r[33..33 + r[32] as usize];
+        // `.`·`..`(0·1 한 바이트)와 홀수 길이(UCS-2가 아님)는 건너뛴다.
+        if raw.len() >= 2 && raw.len() % 2 == 0 {
+            let units: Vec<u16> = raw
+                .chunks(2)
+                .map(|c| u16::from_be_bytes([c[0], c[1]]))
+                .collect();
+            let decoded = String::from_utf16_lossy(&units);
+            let bare = decoded.split(';').next().unwrap_or("");
+            if bare == name {
+                return Ok(Some(entry));
+            }
+        }
+        off += len;
+    }
+    Ok(None)
+}
+
+/// 위치 `off`에서 `len`바이트(모자라면 오류)
+fn read_at<R: Read + Seek>(iso: &mut R, off: u64, len: usize) -> Result<Vec<u8>, IsoReadError> {
+    iso.seek(SeekFrom::Start(off))?;
+    let mut buf = Vec::new();
+    iso.take(len as u64).read_to_end(&mut buf)?;
+    if buf.len() != len {
+        return Err(IsoReadError::Bad("truncated"));
+    }
+    Ok(buf)
 }
 
 /// 파일 `files`(이름, 내용)를 뿌리 디렉터리에 담은 ISO 9660 + Joliet 이미지. 기본 기술자의 볼륨 id는 대문자,
@@ -496,6 +637,118 @@ mod tests {
             ["meta-data", "user-data", "vendor-data", "network-config"]
         );
         assert_eq!(cidata_files(&seed)[3].1, b"n");
+    }
+
+    fn cursor(img: Vec<u8>) -> std::io::Cursor<Vec<u8>> {
+        std::io::Cursor::new(img)
+    }
+
+    #[test]
+    fn read_file_finds_files_in_our_images() {
+        let files = seed_files();
+        let img = build("cidata", &files).unwrap();
+        for (name, data) in &files {
+            assert_eq!(
+                read_file(&mut cursor(img.clone()), name, 1 << 20).unwrap(),
+                *data,
+                "{name}"
+            );
+        }
+        assert!(matches!(
+            read_file(&mut cursor(img.clone()), "nope", 1 << 20),
+            Err(IsoReadError::NotFound(_))
+        ));
+        // 파일을 디렉터리처럼 따라가지 않는다.
+        assert!(matches!(
+            read_file(&mut cursor(img.clone()), "meta-data/x", 1 << 20),
+            Err(IsoReadError::NotFound(_))
+        ));
+        assert!(matches!(
+            read_file(&mut cursor(img), "network-config", 100),
+            Err(IsoReadError::TooLarge(_, 100))
+        ));
+    }
+
+    /// xorriso(`-J -joliet-long -R`, 도구 ISO와 같은 선택)로 만든 작은 고정물: 하위 디렉터리, 두 섹터를 넘는
+    /// 디렉터리(60여 파일), 64자 넘는 Joliet 이름.
+    fn xorriso_fixture() -> Vec<u8> {
+        let gz: &[u8] = include_bytes!("../tests/fixtures/iso/tools.iso.gz");
+        let mut out = Vec::new();
+        flate2::read::GzDecoder::new(gz)
+            .read_to_end(&mut out)
+            .unwrap();
+        out
+    }
+
+    #[test]
+    fn read_file_walks_xorriso_subdirectories() {
+        let img = xorriso_fixture();
+        let get = |p: &str| read_file(&mut cursor(img.clone()), p, 1 << 20);
+        assert_eq!(get("VERSION").unwrap(), b"0.1.1");
+        assert_eq!(get("/linux/orbivisor-agent.aarch64").unwrap(), b"hi\n");
+        assert_eq!(get("linux/sub/deep.txt").unwrap(), b"deep\n");
+        assert_eq!(get("linux/f60").unwrap(), b"60\n");
+        let long = format!(
+            "linux/a-very-long-file-name-for-joliet-long-names-over-64-characters-{}.txt",
+            "x".repeat(9)
+        );
+        assert_eq!(get(&long).unwrap(), vec![b'x'; 3000]);
+        assert!(matches!(get("linux"), Err(IsoReadError::NotFound(_))));
+        assert!(matches!(get("linux/sub"), Err(IsoReadError::NotFound(_))));
+        assert!(matches!(
+            get("linux/orbivisor-agent.x86_64"),
+            Err(IsoReadError::NotFound(_))
+        ));
+        assert!(matches!(get(""), Err(IsoReadError::NotFound(_))));
+    }
+
+    #[test]
+    fn read_file_rejects_truncated_and_garbage_images_without_panicking() {
+        let img = xorriso_fixture();
+        // 어디서 잘라도 패닉 없이 오류(또는 앞쪽에 든 파일이면 성공)
+        for cut in (0..img.len())
+            .step_by(997)
+            .chain([16 * SECTOR + 10, 17 * SECTOR + 100])
+        {
+            let _ = read_file(
+                &mut cursor(img[..cut].to_vec()),
+                "linux/sub/deep.txt",
+                1 << 20,
+            );
+        }
+        assert!(matches!(
+            read_file(&mut cursor(vec![0u8; 40 * SECTOR]), "VERSION", 1 << 20),
+            Err(IsoReadError::NotJoliet)
+        ));
+        assert!(read_file(&mut cursor(Vec::new()), "VERSION", 1 << 20).is_err());
+        // 흩어진 바이트(결정적 의사 난수)로 덮어도 패닉 없음
+        let mut x: u32 = 12345;
+        for round in 0..200 {
+            let mut bad = img.clone();
+            for _ in 0..64 {
+                x = x.wrapping_mul(1_103_515_245).wrapping_add(12345);
+                // 기술자·디렉터리가 있는 앞 40섹터에 몰아 넣는다.
+                let at = (x as usize >> 4) % (40 * SECTOR);
+                bad[at] = (x >> 24) as u8;
+            }
+            let _ = read_file(
+                &mut cursor(bad),
+                if round % 2 == 0 {
+                    "linux/sub/deep.txt"
+                } else {
+                    "VERSION"
+                },
+                1 << 20,
+            );
+        }
+        // 뿌리 디렉터리 크기를 아주 크게 → 상한 오류
+        let mut huge = build("cidata", &seed_files()).unwrap();
+        let root = 17 * SECTOR + 156;
+        huge[root + 10..root + 14].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(matches!(
+            read_file(&mut cursor(huge), "meta-data", 1 << 20),
+            Err(IsoReadError::Bad(_))
+        ));
     }
 
     /// 다른 구현(libarchive `bsdtar`)이 목록과 내용을 읽는지. bsdtar가 없으면(Linux CI) 건너뛴다.
