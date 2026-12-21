@@ -3596,25 +3596,45 @@ fn runway_left(
             ],
         );
         out.push(finding(SubjectKind::Cluster, id, &name, None, hits));
-        for p in &f.pools {
-            let hits: Vec<(String, i64)> = [
-                (&p.used, RunwayResource::PoolUsed, "used"),
-                (
-                    &p.provisioned,
-                    RunwayResource::PoolProvisioned,
-                    "provisioned",
-                ),
-            ]
-            .into_iter()
-            .filter(|(_, r, _)| wanted.contains(r))
-            .filter_map(|(t, _, what)| check(format!("pool {} {what}", p.pool), t))
-            .collect();
+        // 노드 로컬 풀은 노드마다 한 줄이 온다 — 풀마다 경보 하나로 모으고(문구에 노드), 대상 노드는 가장 먼저 차는 줄의 노드
+        let mut seen = std::collections::HashSet::new();
+        for first in &f.pools {
+            if !seen.insert(first.id) {
+                continue;
+            }
+            let mut hits: Vec<(String, i64, &str)> = Vec::new();
+            for p in f.pools.iter().filter(|p| p.id == first.id) {
+                let at = if p.shared {
+                    String::new()
+                } else {
+                    format!(" on {}", p.node)
+                };
+                hits.extend(
+                    [
+                        (&p.used, RunwayResource::PoolUsed, "used"),
+                        (
+                            &p.provisioned,
+                            RunwayResource::PoolProvisioned,
+                            "provisioned",
+                        ),
+                    ]
+                    .into_iter()
+                    .filter(|(_, r, _)| wanted.contains(r))
+                    .filter_map(|(t, _, what)| check(format!("pool {}{at} {what}", p.pool), t))
+                    .map(|(text, left)| (text, left, p.node.as_str())),
+                );
+            }
+            let node = hits
+                .iter()
+                .min_by_key(|h| h.1)
+                .map_or(first.node.as_str(), |h| h.2)
+                .to_string();
             out.push(finding(
                 SubjectKind::Pool,
-                p.id,
-                &p.pool,
-                Some(p.node.clone()),
-                hits,
+                first.id,
+                &first.pool,
+                Some(node),
+                hits.into_iter().map(|(t, l, _)| (t, l)).collect(),
             ));
         }
     }
@@ -4528,6 +4548,51 @@ mod tests {
         assert!(!pool_fires(1.0));
         // 85 %
         assert!(pool_fires(1.7));
+    }
+
+    /// 노드 로컬 풀은 노드마다 한 줄이 온다(실험실 2026-12-21): 풀마다 경보 하나, 문구에 노드, 대상 노드·남은 날은 가장
+    /// 먼저 차는 줄의 것. 어느 노드도 울리지 않으면 풀리고 첫 줄의 노드다.
+    #[test]
+    fn a_local_pool_on_several_nodes_gives_one_alert_naming_the_node() {
+        use orbivisor_types::forecast::{PoolForecast, TrendStatus as S};
+        let cluster = Some((Uuid::from_u128(1), "lab".into()));
+        let rule = capacity_rule(json!({"kind": "capacity_runway"}));
+        let row = |node: &str, used| PoolForecast {
+            id: Uuid::from_u128(5),
+            pool: "local".into(),
+            shared: false,
+            node: node.into(),
+            used,
+            provisioned: trend(S::NoGrowth, None),
+        };
+        let mut f = forecast();
+        f.pools = vec![
+            row("n1", trend(S::BeyondHorizon, None)),
+            row("n2", trend(S::Ok, Some((16, 10)))),
+        ];
+        let got: Vec<_> = runway_left(&rule, 30, &[], &f, cluster.clone())
+            .into_iter()
+            .filter(|(s, ..)| s.kind == SubjectKind::Pool)
+            .collect();
+        assert_eq!(got.len(), 1, "{got:?}");
+        let (s, holds, detail, left) = &got[0];
+        assert_eq!((s.name.as_str(), s.node.as_deref()), ("local", Some("n2")));
+        assert!(*holds);
+        assert_eq!(
+            detail.as_deref(),
+            Some(
+                "pool local on n2 used may be full in 16 days (2023-11-30; 80 % range 2023-11-24 ~ 2023-12-06)"
+            )
+        );
+        assert_eq!(*left, Some(16));
+        // 아무 노드도 차지 않으면 풀리고 대상 노드는 첫 줄
+        f.pools[1].used = trend(S::NoGrowth, None);
+        let got: Vec<_> = runway_left(&rule, 30, &[], &f, cluster)
+            .into_iter()
+            .filter(|(s, ..)| s.kind == SubjectKind::Pool)
+            .collect();
+        assert_eq!(got.len(), 1);
+        assert_eq!((got[0].0.node.as_deref(), got[0].1), (Some("n1"), false));
     }
 
     /// 리뷰 1: 노드가 빠진 예측은 클러스터 경보를 그대로 둔다(풀었다 다시 울리지 않게). 빠진 노드·풀도 그대로.

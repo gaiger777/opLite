@@ -8,7 +8,7 @@ import {
   useForecast,
   useHaReadiness,
 } from "@/capacity/api";
-import { amountText, firstFullPool, fullText, statusTone } from "@/capacity/model";
+import { amountText, firstFullPool, fullText, poolName, statusTone } from "@/capacity/model";
 import { haVerdict } from "@/capacity/haVerdict";
 import { ReadinessChip } from "@/capacity/ReadinessChip";
 import { InfoButton } from "@/components/InfoButton";
@@ -86,7 +86,7 @@ function Rows({ forecast }: { forecast: ForecastResponse }) {
       />
       {pool && (
         <Row
-          name={t("capacityPlan.widget.pool", { pool: pool.pool })}
+          name={t("capacityPlan.widget.pool", { pool: poolName(pool) })}
           meterName={t("meter.used")}
           trend={pool.used}
           generatedAt={at}

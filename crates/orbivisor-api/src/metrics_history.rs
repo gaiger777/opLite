@@ -349,6 +349,23 @@ pub(crate) fn pool_reader<'a>(pool: &StoragePool, nodes: &'a [Node], me: Uuid) -
         .copied()
 }
 
+/// 용량 예측(계획 81)이 풀 기록을 물을 노드들: 공유 풀은 [`pool_reader`] 하나, 노드 로컬 풀(노드마다 디스크가 다름)은
+/// `ready`이고 기록을 알고 켜진 모든 노드(이 노드 먼저) — 하나만 물으면 다른 노드의 그 풀이 차는 것을 놓친다. 그런 노드가
+/// 없으면 [`pool_reader`]로 돌아간다(그 답의 오류가 그대로 `unknown_pools`가 됨).
+pub(crate) fn pool_readers<'a>(pool: &StoragePool, nodes: &'a [Node], me: Uuid) -> Vec<&'a Node> {
+    if !is_shared(pool) {
+        let all: Vec<&Node> = ready_nodes(pool, nodes, me)
+            .into_iter()
+            .filter(|n| n.status.features.iter().any(|f| f == METRICS_HISTORY))
+            .filter(|n| n.id == me || n.status.online)
+            .collect();
+        if !all.is_empty() {
+            return all;
+        }
+    }
+    pool_reader(pool, nodes, me).into_iter().collect()
+}
+
 /// 풀 하나의 기록(`pool_used`·`pool_total`, MiB). 그 풀이 `ready`인 노드 하나(이 노드 먼저, 없으면 이름 순으로 켜져 있고
 /// 기록을 아는 노드)에 묻는다. 노드 로컬 풀이면 그 노드의 값이다. 준비된 노드가 없으면 409 `pool_unavailable`, 모두
 /// 옛 노드면 409 `cluster_upgrading`, 모두 꺼져 있거나 닿지 않으면 503 `node_unreachable`이다.
@@ -1109,6 +1126,46 @@ mod tests {
         };
         assert_eq!(order(3), [Uuid::from_u128(3), Uuid::from_u128(1)]);
         assert_eq!(order(2), [Uuid::from_u128(1), Uuid::from_u128(3)]);
+    }
+
+    /// 용량 예측: 노드 로컬 풀은 켜지고 기록을 아는 모든 노드에, 공유 풀은 하나에 묻는다(실험실 2026-12-21 — svc01의
+    /// 로컬 풀이 16일 뒤 가득인데 리더 svc02가 제 풀만 읽어 경보가 나지 않았다).
+    #[test]
+    fn the_forecast_reads_a_local_pool_on_every_node_and_a_shared_pool_once() {
+        let gib = 1u64 << 30;
+        let shared: StoragePool = Resource::new("nfs", dir_pool(true));
+        let local: StoragePool = Resource::new("local", dir_pool(false));
+        let on = |n, online| {
+            let mut n = node(
+                n,
+                &[
+                    ("nfs", shared.id, true, gib, 0),
+                    ("local", local.id, true, gib, 0),
+                ],
+            );
+            n.status.online = online;
+            n.status.features = vec![METRICS_HISTORY.into()];
+            n
+        };
+        // 3 = 이 노드, 1 = 켜짐, 2 = 꺼짐, 4 = 기록을 모르는 옛 노드
+        let mut old = on(4, true);
+        old.status.features.clear();
+        let nodes = vec![on(3, true), on(1, true), on(2, false), old];
+        let me = Uuid::from_u128(3);
+        let ids = |p: &StoragePool| -> Vec<Uuid> {
+            pool_readers(p, &nodes, me).iter().map(|n| n.id).collect()
+        };
+        assert_eq!(ids(&local), [me, Uuid::from_u128(1)]);
+        assert_eq!(ids(&shared), [me]);
+        // 물을 노드가 없으면 예전처럼 하나(그 답의 오류가 unknown_pools)
+        let lonely = vec![on(2, false)];
+        assert_eq!(
+            pool_readers(&local, &lonely, me)
+                .iter()
+                .map(|n| n.id)
+                .collect::<Vec<_>>(),
+            [Uuid::from_u128(2)]
+        );
     }
 
     #[test]

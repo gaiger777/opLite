@@ -4,7 +4,10 @@ import {
   firstFullPool,
   fullText,
   newStep,
+  poolName,
+  poolScope,
   projection,
+  scopeOf,
   slopeText,
   statusKey,
   statusTone,
@@ -142,6 +145,26 @@ it("picks the pool that fills first, then the fullest", () => {
   ];
   expect(firstFullPool(fresh)?.pool).toBe("local");
   expect(firstFullPool([])).toBeUndefined();
+});
+
+it("tells a local pool's row on each node apart and keeps old shared-pool links", () => {
+  const f = forecast();
+  const base = f.pools[0]!;
+  const shared = { ...base, id: "s", pool: "nfs", shared: true, node: "n1" };
+  const on1 = { ...base, id: "l", pool: "local", shared: false, node: "n1" };
+  const on2 = { ...on1, node: "n2" };
+  const g = { ...f, pools: [shared, on1, on2] };
+  expect([shared, on1, on2].map(poolScope)).toEqual(["pool:s", "pool:l@n1", "pool:l@n2"]);
+  expect([shared, on2].map(poolName)).toEqual(["nfs", "local (n2)"]);
+  const picked = (v: string) => {
+    const s = scopeOf(v, g);
+    return s.kind === "pool" ? `${s.pool.pool}/${s.pool.node}` : s.kind;
+  };
+  expect(picked("pool:l@n2")).toBe("local/n2");
+  expect(picked("pool:s")).toBe("nfs/n1");
+  // 고치기 전 주소(노드 없음)는 그 풀의 첫 줄
+  expect(picked("pool:l")).toBe("local/n1");
+  expect(picked("pool:zz")).toBe("cluster");
 });
 
 it("checks simulation steps and turns them into the request and a CLI file", () => {

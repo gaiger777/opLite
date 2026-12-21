@@ -87,7 +87,9 @@ R²(결정 계수, 0~1)가 0.3보다 낮으면 "추세가 흔들림"을 더한�
 memory_alloc}, nodes: [{id, node, cpu, memory, vcpus_alloc, memory_alloc, data_fs}], pools: [{id, pool, node, shared, used, provisioned}],
 partial: {unreachable, unsupported, unknown_pools}}`. 자원마다 `Trend{status, unit(cores|vcpus|mib), current, capacity, slope_per_day, intercept, r2,
 unsteady, days_used, days_missing, days_needed, horizon_days, warn_at, full_at, full_range{early, late}, daily[{t, value}]}`(날은 UTC 자정 유닉스 ms).
-볼 수 없는 풀은 빠진다. 400: 창이 넷 밖이거나 `vcpu_ratio`가 (0, 64] 밖.
+볼 수 없는 풀은 빠진다. 노드 로컬 풀(공유가 아닌 dir·LVM-thin·ZFS)은 노드마다 디스크가 달라 **준비되고 켜진 노드마다 한 줄**(`node`가 그
+노드)이고, 공유 풀은 한 줄이다. 한 노드라도 읽지 못한 풀은 `unknown_pools`에도 든다(읽은 노드의 줄은 있다). 400: 창이 넷 밖이거나
+`vcpu_ratio`가 (0, 64] 밖.
 
 ## HA 대비(N+1)
 

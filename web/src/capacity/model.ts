@@ -289,7 +289,17 @@ export function trendsOf(scope: Scope, forecast: ForecastResponse): [Resource, T
   }
 }
 
-/** 범위 고르기의 값: "cluster", "node:<id>", "pool:<id>" */
+/** 범위 고르기의 풀 값: 공유 풀 "pool:<id>", 노드 로컬 풀은 노드마다 줄이 있어 "pool:<id>@<노드>" */
+export function poolScope(p: PoolForecast): string {
+  return p.shared ? `pool:${p.id}` : `pool:${p.id}@${p.node}`;
+}
+
+/** 풀 줄의 이름: 노드 로컬 풀은 노드를 붙인다 */
+export function poolName(p: PoolForecast): string {
+  return p.shared ? p.pool : `${p.pool} (${p.node})`;
+}
+
+/** 범위 고르기의 값: "cluster", "node:<id>", [poolScope] */
 export function scopeOf(value: string, forecast: ForecastResponse): Scope {
   const [kind, id] = value.split(":");
   if (kind === "node") {
@@ -297,7 +307,9 @@ export function scopeOf(value: string, forecast: ForecastResponse): Scope {
     if (node) return { kind: "node", node };
   }
   if (kind === "pool") {
-    const pool = forecast.pools.find((p) => p.id === id);
+    const pool =
+      forecast.pools.find((p) => poolScope(p) === value) ??
+      forecast.pools.find((p) => p.id === id?.split("@")[0]);
     if (pool) return { kind: "pool", pool };
   }
   return { kind: "cluster" };

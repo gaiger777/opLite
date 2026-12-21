@@ -25,7 +25,7 @@ it("shows four capacity rows with when they fill up and the plain-words node fai
   expect(meters.map((m) => m.getAttribute("aria-label"))).toEqual([
     "Now CPU used",
     "Now Memory used",
-    "Now Storage · local",
+    "Now Storage · local (node-b)",
     "Now Running vCPUs",
   ]);
   expect(card).toHaveTextContent("Not growing — no full date");
