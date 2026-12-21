@@ -388,7 +388,7 @@
     "pageTabs": "{{item}} 화면",
     "pageViews": "이 화면의 보기",
     "search": "찾기·명령",
-    "badgeAlerts": "울리는 경보 {{n}}개",
+    "badgeAlerts": "확인하지 않은 경보 {{n}}개",
     "badgeFailedTasks": "확인하지 않은 실패 작업 {{n}}개",
     "groupMenu": "{{group}} 메뉴",
     "currentGroup": "지금 화면",

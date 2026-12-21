@@ -7,7 +7,7 @@ import i18n from "@/i18n";
 import type { AlertView } from "@/alerts/alerts";
 import type { Task } from "@/api/types";
 import { AppLayout } from "@/layout/AppLayout";
-import { markFailuresSeen } from "@/layout/badges";
+import { markAlertsSeen, markFailuresSeen } from "@/layout/badges";
 import { expectNoAxeViolations } from "@/test/axe";
 import { task } from "@/test/fixtures";
 import { ADMIN, mockLists, renderPage } from "@/test/render";
@@ -395,9 +395,15 @@ it("counts ringing alerts and recent failed tasks beside their items", async () 
   mockLists({ task: [failed("a", 60_000), failed("b", 2 * 86_400_000)] });
   shell();
   const nav = await screen.findByRole("navigation", { name: "Main" });
-  const alerts = await within(nav).findByRole("link", { name: /^Alerts\W+1 alerts ringing/ });
-  // 경보도 숫자 대신 점(사용자 2026-12-21 — 활동과 같게)
-  expect(within(alerts).getByTitle("1 alerts ringing")).toHaveTextContent("");
+  const alerts = await within(nav).findByRole("link", { name: /^Alerts\W+1 alerts not yet seen/ });
+  // 경보도 숫자 대신 점(사용자 2026-12-21 — 활동과 같게). 경보 화면을 열면 본 것으로 꺼지고, 새로 울리면 다시 켜진다.
+  expect(within(alerts).getByTitle("1 alerts not yet seen")).toHaveTextContent("");
+  act(() => markAlertsSeen([ringing]));
+  expect(await within(nav).findByRole("link", { name: /^Alerts$/ })).toBeInTheDocument();
+  act(() => markAlertsSeen([]));
+  expect(
+    await within(nav).findByRole("link", { name: /^Alerts\W+1 alerts not yet seen/ }),
+  ).toBeInTheDocument();
   // 하루가 지난 실패는 세지 않는다. 숫자는 무엇인지 가리키면 보이고(글자로만 읽어 주던 것), 누르면 실패한 작업만
   // 걸러 연다(사용자 2026-12-21 — 전체 1202줄에서 그 하나를 찾을 수 없었다).
   const activity = await within(nav).findByRole("link", {
@@ -468,7 +474,7 @@ it("names each rail icon in a tooltip on hover and keyboard focus (77-3 review)"
   // 지금 화면의 묶음과 경보 수는 설명으로 읽어 준다(이름은 그대로).
   expect(storage).toHaveAccessibleDescription("current page");
   const overview = screen.getByRole("button", { name: "Overview menu" });
-  await vi.waitFor(() => expect(overview).toHaveAccessibleDescription("1 alerts ringing"));
+  await vi.waitFor(() => expect(overview).toHaveAccessibleDescription("1 alerts not yet seen"));
   await user.hover(overview);
   expect(await screen.findByRole("tooltip")).toHaveTextContent("Overview");
   await user.keyboard("{Escape}");

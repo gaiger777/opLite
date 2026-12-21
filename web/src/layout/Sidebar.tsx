@@ -86,8 +86,8 @@ function BadgeCount({ item, badges }: { item: NavItem; badges: Badges }) {
     return null;
   }
   if (item.badge === "failedTasks" || item.badge === "alerts") {
-    // 실패·경보는 숫자 대신 점 — 볼 것이 있다는 뜻, 몇 개인지는 열어서 본다(사용자 2026-12-21). 실패 점은 활동 화면을 열면
-    // 꺼지고, 경보 점은 울리는 경보가 없어지면 꺼진다.
+    // 실패·경보는 숫자 대신 점 — 볼 것이 있다는 뜻, 몇 개인지는 열어서 본다(사용자 2026-12-21). 실패 점은 활동 화면을, 경보 점은
+    // 경보 화면을 열면 꺼진다.
     return (
       <>
         <span
