@@ -58,7 +58,7 @@ export function renewGuide(
     return {
       dhcp,
       commands: [
-        { label: "systemd-networkd", command: "sudo networkctl renew <if>" },
+        { label: "systemd-networkd", command: "sudo networkctl reconfigure <if>" },
         { label: "NetworkManager", command: "sudo nmcli device reapply <if>" },
         { label: "dhclient", command: "sudo dhclient -r <if> && sudo dhclient <if>" },
         { label: "Windows", command: "ipconfig /renew" },

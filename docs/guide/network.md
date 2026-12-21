@@ -997,7 +997,7 @@ orbivisorctl import run esx-db --ip 10.10.0.40                # 가져오기도 
 
 | 서브넷 | 명령 |
 | --- | --- |
-| DHCP | `sudo networkctl renew <if>` · `sudo nmcli device reapply <if>` · `sudo dhclient -r <if> && sudo dhclient <if>` · Windows `ipconfig /renew` |
+| DHCP | `sudo networkctl reconfigure <if>`(`renew`는 옛 임대를 갱신할 뿐이라 바뀐 주소를 받지 못한다) · `sudo nmcli device reapply <if>` · `sudo dhclient -r <if> && sudo dhclient <if>` · Windows `ipconfig /renew` |
 | 고정 | netplan(`addresses:`를 고치고 `sudo netplan apply`) · `sudo nmcli connection modify <conn> ipv4.addresses A/P ipv4.gateway G && sudo nmcli connection up <conn>` · ifupdown(`/etc/network/interfaces`를 고치고 `ifdown`·`ifup`) · Windows `netsh interface ipv4 set address name="<name>" static IP MASK GW` |
 
 cloud-init은 다음 켤 때 새 주소를 다시 적는다(주소가 바뀌면 instance-id가 바뀐다).
@@ -1006,7 +1006,7 @@ cloud-init은 다음 켤 때 새 주소를 다시 적는다(주소가 바뀌면 
 guest net-apply VM --nic N`): 서버가 IPAM에서 만든 요청만 게스트 에이전트로 보낸다.
 
 1. Orbivisor 에이전트가 `orbivisor-net-apply`를 알리면 그것(MAC으로 NIC를 찾아 DHCP 갱신이나 고정 주소 — [게스트 도구](guest-tools.md#orbivisor-게스트-에이전트)).
-2. 아니면 에이전트가 `guest-exec`를 열어 두었을 때 정해진 명령만: Linux DHCP `/usr/bin/networkctl renew IF` → `/usr/bin/nmcli
+2. 아니면 에이전트가 `guest-exec`를 열어 두었을 때 정해진 명령만: Linux DHCP `/usr/bin/networkctl reconfigure IF` → `/usr/bin/nmcli
    device up IF` → `/usr/sbin/dhclient -r IF` 뒤 `/usr/sbin/dhclient IF`(앞 것이 실패하면 다음), Linux 고정 `/usr/bin/nmcli device
    modify IF ipv4.method manual ipv4.addresses A/P …`(다시 켜면 연결 설정을 따른다), Windows `ipconfig.exe /release`·`/renew`, `netsh.exe
    interface ipv4 set address`·`set dnsservers`. `IF`는 게스트 에이전트가 그 MAC에 알린 이름이고 맞지 않는 이름이면 돌리지 않는다.

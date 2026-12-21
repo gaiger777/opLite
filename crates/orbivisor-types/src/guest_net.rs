@@ -111,7 +111,7 @@ pub fn exec_plan(os: GuestOsKind, ifname: &str, req: &NetApplyRequest) -> Vec<Ve
     let gw4 = req.gateways.iter().find(|g| g.is_ipv4());
     match os {
         GuestOsKind::Linux if req.dhcp => vec![
-            vec![s(&["/usr/bin/networkctl", "renew", ifname])],
+            vec![s(&["/usr/bin/networkctl", "reconfigure", ifname])],
             vec![s(&["/usr/bin/nmcli", "device", "up", ifname])],
             vec![
                 s(&["/usr/sbin/dhclient", "-r", ifname]),
@@ -258,7 +258,10 @@ mod tests {
     fn exec_plans_are_fixed_argv() {
         let p = exec_plan(GuestOsKind::Linux, "eth0", &req(true));
         assert_eq!(p.len(), 3);
-        assert_eq!(p[0], vec![vec!["/usr/bin/networkctl", "renew", "eth0"]]);
+        assert_eq!(
+            p[0],
+            vec![vec!["/usr/bin/networkctl", "reconfigure", "eth0"]]
+        );
         assert_eq!(p[2].len(), 2);
         let p = exec_plan(GuestOsKind::Linux, "eth0", &req(false));
         assert_eq!(
