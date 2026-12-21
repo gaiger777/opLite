@@ -125,22 +125,44 @@ async fn three_processes_form_a_cluster_that_survives_losing_a_node() {
         .ctl(&["cluster", "remove-node", &leader, "--force"])
         .await
         .unwrap();
-    assert_eq!(voters(&nodes[a]).await, 2);
+    // 노드 2대면 투표 멤버는 하나(홀수): 리더가 아닌 쪽은 learner로 내려간다. 2노드 경고는 없다.
+    wait_voters(&nodes[a], 1).await;
     let status = nodes[a].ctl(&["cluster", "status"]).await.unwrap();
-    assert!(status.contains("two-node cluster"), "{status}");
+    assert!(!status.contains("two-node cluster"), "{status}");
+    let view = nodes[a].ctl_json(&["cluster", "status"]).await;
+    let voter = view["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["voter"] == true)
+        .unwrap()["name"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let (a, b) = if nodes[a].name == voter {
+        (a, b)
+    } else {
+        (b, a)
+    };
 
-    // 남은 노드 하나가 떠났다가 새 토큰으로 다시 합류한다.
+    // learner 노드가 떠났다가 새 토큰으로 다시 합류한다(learner로 남는다).
     let socket = nodes[b].socket();
     let out = nodes[b]
         .ctl(&["cluster", "leave", "--socket", &socket])
         .await
         .unwrap();
     assert!(out.contains("left the cluster"), "{out}");
+    assert_eq!(members(&nodes[a]).await.len(), 1);
     assert_eq!(voters(&nodes[a]).await, 1);
     assert!(!nodes[b].data_dir().join("pki").exists());
     let url = nodes[a].ctl(&["cluster", "join-token"]).await.unwrap();
     nodes[b].join(url.trim()).await.unwrap();
-    wait_voters(&nodes[a], 2).await;
+    eventually("the rejoined node is an online learner", || async {
+        let m = members(&nodes[a]).await;
+        m.len() == 2 && m.iter().all(|m| m["online"] == true)
+    })
+    .await;
+    assert_eq!(voters(&nodes[a]).await, 1);
     // 다시 합류한 노드도 그동안의 기록을 받는다.
     nodes[b].login_with(&password, &fp).await;
     nodes[b].ctl(&["pool", "get", "after"]).await.unwrap();

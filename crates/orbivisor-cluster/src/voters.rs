@@ -216,7 +216,9 @@ fn pick(
     settling: bool,
     observers_ready: bool,
 ) -> Option<Change> {
-    let demotable = |m: &&Member| !m.witness && m.id != leader;
+    // 위트니스만 투표 멤버로 남기지 않는다(노드 하나와 위트니스에서 위트니스가 리더일 때).
+    let real_voters = voters.iter().filter(|v| !v.witness).count();
+    let demotable = |m: &&Member| !m.witness && m.id != leader && real_voters > 1;
     let promotable = |m: &&Member| !m.voter && !m.observer && m.healthy && m.caught_up;
     if let Some(m) = members.iter().filter(promotable).find(|m| m.witness) {
         return Some(Change::Promote(m.id));
@@ -1034,6 +1036,11 @@ mod tests {
             plan(id(1), &two, 3, false, false),
             Some(Change::Demote(id(2)))
         );
+        // 노드 하나와 위트니스: 위트니스가 리더여도 일반 노드를 내리지 않는다.
+        let mut lone = vec![member(1, true, None), member(2, true, None)];
+        lone[1].witness = true;
+        assert_eq!(plan(id(2), &lone, 3, false, false), None);
+        assert_eq!(plan(id(1), &lone, 3, false, false), None);
         // 노드 2대 + 위트니스면 셋 다 투표 멤버다.
         let mut three = vec![
             member(1, true, None),
