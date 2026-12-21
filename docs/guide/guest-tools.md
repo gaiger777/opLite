@@ -226,5 +226,8 @@ CD가 없으면 VM에 `/usr/share/orbivisor/guest-tools/orbivisor-guest-tools-<�
 - 에이전트 업데이트·다시 깔기의 바이너리 바꾸기는 Linux만이다. FreeBSD 에이전트는 ISO에 없고, Windows는 MSI로 다시 깐다. "새 판 있음"은
   판 번호만 견주므로 판 번호가 같은 개발 빌드는 표시하지 못한다(업데이트 단추는 그래도 쓸 수 있다). 쓴 디렉터리
   `/var/lib/orbivisor-agent/update/linux`는 빈 채 남는다.
+- cloud-init Linux 게스트에서 [다시 깔기](#설치-상태와-문제-풀기)는 씨앗의 instance-id가 그대로라 cloud-init이 설치 부분
+  (scripts-vendor, 인스턴스마다 한 번)을 다시 돌리지 않는다(계획 140 실험실에서 찾음, 아직 고치지 않음). 켜진 VM은
+  [에이전트 업데이트](#에이전트-업데이트)를 쓴다.
 - Windows·FreeBSD 게스트의 실제 설치는 CI가 아니라 실험실에서 확인한다.
 - 게스트 지표는 기록(RRD)·차트가 없다 — 지금 값만(게스트 정보 60초마다).
