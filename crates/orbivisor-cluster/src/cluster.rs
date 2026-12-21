@@ -30,7 +30,9 @@ use crate::store::{
     get_object_by_name, history_of, history_timeline, history_totals, list_objects,
     read_dropped_log, read_node_mode, write_node_mode,
 };
-use crate::types::{Command, LeaderRequest, NodeId, OrbNode, RawResource, Rejection, TypeConfig};
+use crate::types::{
+    Command, FailoverView, LeaderRequest, NodeId, OrbNode, RawResource, Rejection, TypeConfig,
+};
 use crate::vip::{VipLeases, VipTable};
 use crate::watch::{Feed, FeedItem, Watch, WatchError, WatchEvent, WatchHub};
 
@@ -161,6 +163,8 @@ pub struct Cluster {
     lease_checks: std::sync::Mutex<Vec<CheckReport>>,
     /// 리스 갱신에 실어 보내는 이 노드의 최신 부하 요약(`set_lease_load`). 새 요약일 때만 싣는다.
     lease_load: std::sync::Mutex<LeaseLoad>,
+    /// 선거를 꺼 두었다(계획 142 켜질 때 지킴, [`Cluster::set_elect`])
+    elect_held: std::sync::atomic::AtomicBool,
 }
 
 /// 노드의 부하 요약과 보낸 정도. `seq`는 `set_lease_load`마다 오르고, `sent`는 리더가 받은 마지막 `seq`다.
@@ -405,6 +409,7 @@ impl Cluster {
             link_retry: config.link_retry,
             lease_checks: Default::default(),
             lease_load: Default::default(),
+            elect_held: std::sync::atomic::AtomicBool::new(!config.raft.enable_elect),
         }
     }
 
@@ -1275,6 +1280,33 @@ impl Cluster {
                 (m.current_leader == Some(self.id)).then_some(m.current_term)
             }
             Backend::Observer(_) => None,
+        }
+    }
+
+    /// 선거에 나설지 바꾼다(계획 142: 넘겨받기 모드의 단독 투표 노드가 상대를 확인하기 전까지 꺼 둔다). 관찰 노드면
+    /// 아무것도 하지 않는다.
+    pub fn set_elect(&self, on: bool) {
+        if let Some(raft) = self.node.raft() {
+            raft.runtime_config().elect(on);
+        }
+        self.elect_held
+            .store(!on, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// 넘겨받기 판단(계획 142)에 쓰는 이 노드의 Raft 자리. 상대가 피어 gRPC `failover_view`로 묻는다.
+    pub fn failover_view(&self) -> FailoverView {
+        let members = self.members();
+        let term = match self.node.backend() {
+            Backend::Member { raft, .. } => raft.metrics().borrow().current_term,
+            Backend::Observer(_) => 0,
+        };
+        FailoverView {
+            node: self.id,
+            leader: members.leader,
+            voters: members.voters.keys().copied().collect(),
+            learners: members.learners.keys().copied().collect(),
+            term,
+            held: self.elect_held.load(std::sync::atomic::Ordering::Relaxed),
         }
     }
 

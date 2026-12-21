@@ -777,3 +777,17 @@ mod tests {
         assert!(serde_json::from_value::<Command>(value).is_err());
     }
 }
+
+/// 넘겨받기 판단(계획 142)에 쓰는 노드 하나의 Raft 자리([`crate::Cluster::failover_view`])
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FailoverView {
+    pub node: NodeId,
+    /// 이 노드가 아는 리더(자기일 수 있다)
+    pub leader: Option<NodeId>,
+    pub voters: Vec<NodeId>,
+    pub learners: Vec<NodeId>,
+    /// 지금 임기
+    pub term: u64,
+    /// 선거를 꺼 두고 상대를 확인하는 중
+    pub held: bool,
+}

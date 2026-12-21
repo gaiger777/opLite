@@ -19,6 +19,7 @@ mod replica;
 mod roles;
 mod state_machine;
 pub mod store;
+pub mod twonode;
 pub mod types;
 mod vip;
 mod voters;
