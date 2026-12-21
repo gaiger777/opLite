@@ -57,26 +57,36 @@ async fn ready_comes_before_the_orphan_sweep_without_quorum() {
     a.init("prod").await;
     a.login().await;
     b.join(a.join_url.as_deref().unwrap()).await.unwrap();
-    common::eventually("two voters", || async {
+    // 노드 2대면 투표 멤버는 하나(node1)이고 node2는 learner다. node2는 node1 없이 정족수가 없다.
+    common::eventually("one voter and an online learner", || async {
         let status = a.ctl_json(&["cluster", "status"]).await;
-        status["members"]
-            .as_array()
-            .is_some_and(|m| m.iter().filter(|m| m["voter"] == true).count() == 2)
+        status["members"].as_array().is_some_and(|m| {
+            m.len() == 2
+                && m.iter().all(|m| m["online"] == true)
+                && m.iter().any(|m| m["name"] == "node1" && m["voter"] == true)
+                && m.iter()
+                    .any(|m| m["name"] == "node2" && m["voter"] == false)
+        })
     })
     .await;
+    b.login_with(
+        a.admin_password.as_deref().unwrap(),
+        a.ca_fingerprint.as_deref().unwrap(),
+    )
+    .await;
 
-    // node1에 끝나지 않은 업로드(만드는 중인 볼륨)를 남기고 kill -9 한다.
-    let pool = a.path("pool");
+    // node2에 끝나지 않은 업로드(만드는 중인 볼륨)를 남기고 kill -9 한다.
+    let pool = b.path("pool");
     std::fs::create_dir_all(&pool).unwrap();
-    a.ctl(&["pool", "create", "pool1", "--path", pool.to_str().unwrap()])
+    b.ctl(&["pool", "create", "pool1", "--path", pool.to_str().unwrap()])
         .await
         .unwrap();
     let config: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(a.path("oplctl.json")).unwrap()).unwrap();
+        serde_json::from_slice(&std::fs::read(b.path("oplctl.json")).unwrap()).unwrap();
     let token = config["token"].as_str().unwrap().to_string();
     let url = format!(
         "{}/api/v1/volumes/import?name=orphan&pool=pool1&source_format=raw",
-        a.server()
+        b.server()
     );
     let body = futures_util::stream::once(async { Ok::<_, std::io::Error>(vec![0u8; 1024]) })
         .chain(futures_util::stream::pending());
@@ -92,24 +102,24 @@ async fn ready_comes_before_the_orphan_sweep_without_quorum() {
             .send(),
     );
     common::eventually("the uploading volume", || async {
-        let volumes = a.ctl_json(&["volume", "list"]).await;
+        let volumes = b.ctl_json(&["volume", "list"]).await;
         volumes
             .as_array()
             .is_some_and(|v| v.iter().any(|v| v["name"] == "orphan"))
     })
     .await;
-    a.kill();
+    b.kill();
     upload.abort();
-    b.stop();
+    a.stop();
 
-    let path = a.path("notify");
+    let path = b.path("notify");
     let socket = UnixDatagram::bind(&path).unwrap();
-    a.notify_socket = Some(path);
+    b.notify_socket = Some(path);
     let ready = std::thread::spawn(move || {
         wait_for(&socket, "READY=1");
         Instant::now()
     });
-    a.start().await;
+    b.start().await;
     let api = Instant::now();
     let ready = ready.join().unwrap();
     assert!(
