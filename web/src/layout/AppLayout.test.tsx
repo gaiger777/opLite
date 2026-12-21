@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { toast } from "sonner";
@@ -7,6 +7,7 @@ import i18n from "@/i18n";
 import type { AlertView } from "@/alerts/alerts";
 import type { Task } from "@/api/types";
 import { AppLayout } from "@/layout/AppLayout";
+import { markFailuresSeen } from "@/layout/badges";
 import { expectNoAxeViolations } from "@/test/axe";
 import { task } from "@/test/fixtures";
 import { ADMIN, mockLists, renderPage } from "@/test/render";
@@ -400,10 +401,16 @@ it("counts ringing alerts and recent failed tasks beside their items", async () 
   // 하루가 지난 실패는 세지 않는다. 숫자는 무엇인지 가리키면 보이고(글자로만 읽어 주던 것), 누르면 실패한 작업만
   // 걸러 연다(사용자 2026-12-21 — 전체 1202줄에서 그 하나를 찾을 수 없었다).
   const activity = await within(nav).findByRole("link", {
-    name: /^Activity\W+1 tasks failed in the last 24 hours/,
+    name: /^Activity\W+1 failed tasks not yet seen/,
   });
   expect(activity).toHaveAttribute("href", "/activity?kind=task&result=failed");
-  expect(within(activity).getByTitle("1 tasks failed in the last 24 hours")).toHaveTextContent("1");
+  // 숫자 대신 점(사용자 2026-12-21 — 숫자는 해결할 일처럼 보였다). 활동 화면을 열면 본 것으로 꺼진다.
+  expect(within(activity).getByTitle("1 failed tasks not yet seen")).toHaveTextContent("");
+  act(() => markFailuresSeen([failed("a", 60_000)]));
+  expect(await within(nav).findByRole("link", { name: /^Activity$/ })).toHaveAttribute(
+    "href",
+    "/activity",
+  );
   wide.mockRestore();
 });
 
