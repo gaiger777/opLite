@@ -1,5 +1,6 @@
-//! 투표 멤버 상한. 리더의 [`VoterKeeper`]가 투표 멤버를 클러스터 설정 `voters`(3·5·7, 기본 5)로 맞춘다.
-//! 나머지 노드는 learner로 남는다(쓰기 확정과 선거는 투표 멤버 과반만 기다린다).
+//! 투표 멤버 상한. 리더의 [`VoterKeeper`]가 투표 멤버를 클러스터 설정 `voters`(1·3·5, 기본 5)로 맞춘다.
+//! 투표 멤버는 늘 홀수다([`odd_limit`] — 노드 2대면 1). 나머지 노드는 learner로 남는다(쓰기 확정과 선거는 투표 멤버
+//! 과반만 기다린다).
 //!
 //! 한 번에 하나만 바꾼다(죽은 투표 멤버의 교체는 변경 한 번). 바꾸기 전과 뒤의 구성 모두에서 살아 있는(최근
 //! `alive_within` 안에 이 리더에 리스를 갱신한) 투표 멤버가 과반일 때만 바꾼다: 두 단계 변경의 중간(joint)
@@ -159,14 +160,22 @@ impl Change {
     }
 }
 
-/// 다음에 할 멤버십 변경 하나. 순서:
+/// 실제로 맞출 투표 멤버 수: 상한과 노드 수(관찰 노드·위트니스·꺼진 노드 포함) 가운데 작은 것 이하의 가장 큰 홀수.
+/// 짝수 투표 멤버는 하나 적은 홀수와 견디는 장애 수가 같고 응답만 더 기다린다. 노드 2대가 둘 다 투표하면 어느 쪽이
+/// 죽어도 멈추지만, 하나만 투표하면 다른 하나(learner)가 죽어도 클러스터는 돈다(2026-12-21).
+pub(crate) fn odd_limit(limit: usize, nodes: usize) -> usize {
+    let n = limit.min(nodes).max(1);
+    if n.is_multiple_of(2) { n - 1 } else { n }
+}
+
+/// 다음에 할 멤버십 변경 하나. `limit`는 [`odd_limit`]로 맞춘 뒤 쓴다. 순서:
 /// 1. 위트니스 learner를 올린다(위트니스는 늘 투표 멤버이고 상한에 센다).
 /// 2. 투표 멤버가 `limit`보다 적으면 건강하고 따라잡은 learner를 올린다. 투표 멤버가 적은 zone의 것 먼저.
 /// 3. `limit`보다 많으면 하나를 내린다: 오프라인, 살아 있지 않은 것, 투표 멤버가 많은 zone의 것, 건강하지 않은 것,
 ///    나중에 들어온 것 순. 새 임기의 처음(`settling`)에는 내리지 않는다(건강 정보가 아직 없다).
 /// 4. `limit`만큼이면 오프라인 투표 멤버를 올릴 수 있는 learner로 바꾼다(변경 한 번). 그런 learner가 없으면
 ///    그대로 둔다: 내리기만 하면 투표 멤버가 줄어 하나만 더 죽어도 정족수가 깨진다(노드 둘과 위트니스에서 하나가
-///    오래 꺼진 뒤 다른 하나가 죽는 경우). 노드가 상한 이하면 모두 투표 멤버로 남는다.
+///    오래 꺼진 뒤 다른 하나가 죽는 경우).
 /// 5. 관찰 노드(설계 §6, 새 임기의 처음에는 하지 않음): 투표 멤버가 상한보다 적은데 올릴 learner가 없거나, 건강한
 ///    대기 learner(위트니스가 아닌 비투표 구성원)가 [`STANDBY_LEARNERS`]보다 적으면 건강한 관찰 노드 하나를
 ///    learner로 올린다(투표 멤버가 적은 zone의 것 먼저). 대기 learner가 그보다 많고 모든 노드가 [`OBSERVER`]를
@@ -183,6 +192,7 @@ pub(crate) fn plan(
     observers_ready: bool,
 ) -> Option<Change> {
     let voters: Vec<&Member> = members.iter().filter(|m| m.voter).collect();
+    let limit = odd_limit(limit, members.len());
     let change = pick(leader, members, &voters, limit, settling, observers_ready)?;
     let before: BTreeSet<NodeId> = voters.iter().map(|m| m.id).collect();
     let after = change.voters_after(&before);
@@ -1004,13 +1014,54 @@ mod tests {
         );
         members[2].voter = true;
         assert_eq!(plan(id(1), &members, 5, false, false), None);
-        // 노드가 상한보다 적으면 모두 투표 멤버다.
+        // 노드가 상한보다 적어도 상한이 홀수면 모두 투표 멤버다(5대·상한 5).
         assert_eq!(plan(id(1), &members, 7, false, false), None);
+    }
+
+    /// 투표 멤버는 늘 홀수: 노드 2대면 1, 4대면 3. 짝수는 견디는 장애 수가 같고 더 느리다.
+    #[test]
+    fn voters_are_kept_odd() {
+        assert_eq!(odd_limit(5, 1), 1);
+        assert_eq!(odd_limit(5, 2), 1);
+        assert_eq!(odd_limit(3, 2), 1);
+        assert_eq!(odd_limit(5, 4), 3);
+        assert_eq!(odd_limit(5, 9), 5);
+        assert_eq!(odd_limit(1, 9), 1);
+        assert_eq!(odd_limit(3, 0), 1);
+        // 노드 2대가 둘 다 투표 멤버면 리더 아닌 쪽을 내린다.
+        let two = vec![member(1, true, None), member(2, true, None)];
+        assert_eq!(
+            plan(id(1), &two, 3, false, false),
+            Some(Change::Demote(id(2)))
+        );
+        // 노드 2대 + 위트니스면 셋 다 투표 멤버다.
+        let mut three = vec![
+            member(1, true, None),
+            member(2, true, None),
+            member(3, false, None),
+        ];
+        three[2].witness = true;
+        assert_eq!(
+            plan(id(1), &three, 3, false, false),
+            Some(Change::Promote(id(3)))
+        );
+        // 노드 4대·상한 5면 투표 멤버 3: 넷째는 올리지 않는다.
+        let four = vec![
+            member(1, true, None),
+            member(2, true, None),
+            member(3, true, None),
+            member(4, false, None),
+        ];
+        assert_eq!(plan(id(1), &four, 5, false, false), None);
     }
 
     #[test]
     fn only_healthy_caught_up_learners_are_promoted() {
-        let mut members = vec![member(1, true, None), member(2, false, None)];
+        let mut members = vec![
+            member(1, true, None),
+            member(2, false, None),
+            member(3, true, None),
+        ];
         members[1].healthy = false;
         assert_eq!(plan(id(1), &members, 5, false, false), None);
         members[1].healthy = true;

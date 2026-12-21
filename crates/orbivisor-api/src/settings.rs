@@ -74,10 +74,10 @@ pub struct SettingsPatch {
     #[serde(default)]
     #[schema(nullable = false, default)]
     pub api_names: Option<Vec<String>>,
-    /// 투표 멤버 상한: 3, 5, 7 가운데 하나(위트니스도 센다). 리더가 learner를 올리거나 투표 멤버를 learner로 내려
-    /// 맞춘다.
+    /// 투표 멤버 상한: 1, 3, 5 가운데 하나(위트니스도 센다). 리더가 learner를 올리거나 투표 멤버를 learner로 내려
+    /// 맞춘다. 투표 멤버는 늘 홀수다(노드 2대면 1). 1은 모든 노드가 `single-voter`를 알 때만 받는다.
     #[serde(default)]
-    #[schema(nullable = false, default, minimum = 3, maximum = 7)]
+    #[schema(nullable = false, default, minimum = 1, maximum = 5)]
     pub voters: Option<u8>,
     /// 호스트가 꺼지는 중(재부팅·전원 끄기)일 때 노드가 HA VM을 다루는 방법. `conditional`(기본: 재부팅이면
     /// `freeze`, 끄기면 `failover`), `freeze`, `failover`, `migrate`. `systemctl stop`에는 쓰지 않는다.
@@ -1099,7 +1099,7 @@ pub async fn patch_settings(
         && !VOTER_LIMITS.contains(&n)
     {
         return Err(ApiError::bad_request(format!(
-            "voters must be 3, 5 or 7 (got {n})"
+            "voters must be 1, 3 or 5 (got {n})"
         )));
     }
     let origins = req.web_origins.as_deref().map(web_origins).transpose()?;
@@ -1128,6 +1128,10 @@ pub async fn patch_settings(
     // 옛 노드는 HA 용량 예약·동시 시작 필드를 풀지 못한다.
     if req.ha_reserve.is_some() || req.ha_start_concurrency.is_some() {
         crate::cluster::require_feature(&state.cluster, FAST_HA)?;
+    }
+    // 옛 노드는 상한 1을 모르고 기본(5)으로 본다.
+    if req.voters == Some(1) {
+        crate::cluster::require_feature(&state.cluster, orbivisor_types::node::SINGLE_VOTER)?;
     }
     // 옛 노드는 플랩 설정을 풀지 못하고 셈을 하지 않는다(계획 117).
     if req.ha_flap.is_some() {

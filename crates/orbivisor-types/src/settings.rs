@@ -50,12 +50,13 @@ pub struct SettingsSpec {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub api_names: Vec<String>,
-    /// 투표 멤버 상한: 3, 5, 7 가운데 하나. 없으면 5이고, 쓰지 않아 옛 노드도 설정을 계속 푼다. 위트니스도
-    /// 센다. 노드가 이보다 적으면 모두 투표 멤버다.
+    /// 투표 멤버 상한: 1, 3, 5 가운데 하나. 없으면 5이고, 쓰지 않아 옛 노드도 설정을 계속 푼다. 위트니스도
+    /// 센다. 투표 멤버는 늘 홀수다: 노드가 이보다 적으면 노드 수 이하의 가장 큰 홀수만큼이다(노드 2대면 1).
+    /// 옛 값 7은 5로 본다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(
         feature = "openapi",
-        schema(nullable = false, default, minimum = 3, maximum = 7)
+        schema(nullable = false, default, minimum = 1, maximum = 5)
     )]
     pub voters: Option<u8>,
     /// 호스트가 꺼지는 중(재부팅·전원 끄기)일 때 노드가 HA VM을 다루는 방법. 없으면 `conditional`이고, 쓰지 않아
@@ -752,8 +753,9 @@ impl ShutdownPolicy {
 
 /// 투표 멤버 상한의 기본값
 pub const DEFAULT_VOTERS: u8 = 5;
-/// 고를 수 있는 투표 멤버 상한(홀수라 표가 갈리지 않는다)
-pub const VOTER_LIMITS: [u8; 3] = [3, 5, 7];
+/// 고를 수 있는 투표 멤버 상한(홀수라 표가 갈리지 않는다). 1은 노드 1~2대용(리더 하나가 정하고, 나머지는 예비).
+/// 7은 쓰기마다 4대의 응답을 기다려 느리기만 해서 뺐다(2026-12-21) — 저장된 7은 5로 본다.
+pub const VOTER_LIMITS: [u8; 3] = [1, 3, 5];
 
 impl SettingsSpec {
     /// 라이브 마이그레이션 설정(계획 118). 없으면 기본값이다.
@@ -770,7 +772,7 @@ impl SettingsSpec {
             .collect()
     }
 
-    /// 투표 멤버 상한. 없거나 고를 수 없는 값이면 기본값이다.
+    /// 투표 멤버 상한. 없거나 고를 수 없는 값(옛 7 포함)이면 기본값(5)이다.
     pub fn voter_limit(&self) -> usize {
         let n = self.voters.filter(|n| VOTER_LIMITS.contains(n));
         usize::from(n.unwrap_or(DEFAULT_VOTERS))
@@ -1130,6 +1132,13 @@ mod tests {
             ..SettingsSpec::default()
         };
         assert_eq!(odd.voter_limit(), 5);
+        for (stored, limit) in [(1, 1), (7, 5)] {
+            let spec = SettingsSpec {
+                voters: Some(stored),
+                ..SettingsSpec::default()
+            };
+            assert_eq!(spec.voter_limit(), limit);
+        }
     }
 
     /// 종료 정책도 없으면 쓰지 않고 `conditional`이다. 값은 소문자다.
