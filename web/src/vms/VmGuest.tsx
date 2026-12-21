@@ -4,12 +4,15 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
 import { call, useApi } from "@/api/client";
+import { useList } from "@/api/live";
 import type { Vm } from "@/api/types";
 import { useVmCan } from "@/auth/usePermissions";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Field as FormField } from "@/components/Field";
 import { FormDialog } from "@/components/FormDialog";
 import { InfoButton } from "@/components/InfoButton";
 import { ReasonButton, ReasonList } from "@/components/Reason";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -222,6 +225,7 @@ export function VmGuestTab({ vm }: { vm: Vm }) {
         </p>
       )}
       <ToolsStatus vm={vm} write={write} />
+      {info?.agent_kind === "orbivisor" && <AgentUpdate vm={vm} info={info} write={write} />}
       {/* 채널이 있으면 위 카드가 같은 문구를 이미 보인다 */}
       {data && data.state !== "answered" && !agentChannel(vm) && (
         <StateMessage vm={vm} state={data.state} />
@@ -286,6 +290,52 @@ function ToolsStatus({ vm, write }: { vm: Vm; write: boolean }) {
           {t("vms.guest.tools.reinstall")}
         </Button>
       )}
+    </div>
+  );
+}
+
+/**
+ * 에이전트 업데이트(계획 140): 켜진 VM의 Orbivisor 에이전트 판과, VM이 도는 노드의 도구 ISO 판이 다르면 "새 판 있음". 쓰기
+ * 권한이 있으면 다시 켜지 않고 그 판으로 바꾼다(에이전트가 서명을 확인한다 — 안 되면 서버가 까닭을 알린다).
+ */
+function AgentUpdate({ vm, info, write }: { vm: Vm; info: GuestInfo; write: boolean }) {
+  const { t } = useTranslation();
+  const client = useApi();
+  const queryClient = useQueryClient();
+  const nodes = useList("node");
+  const [confirm, setConfirm] = useState(false);
+  const latest = nodes.data?.find((n) => n.id === vm.status.node)?.status.guest_tools?.version;
+  const current = info.agent_version ?? undefined;
+  const newer = latest !== undefined && current !== undefined && latest !== current;
+  return (
+    <div className="flex flex-wrap items-center gap-2 rounded-md border px-3 py-2 text-sm">
+      <span className="font-medium">{t("vms.guest.update.title")}</span>
+      <span>{current ?? "—"}</span>
+      {newer && (
+        <Badge variant="secondary">{t("vms.guest.update.newer", { version: latest })}</Badge>
+      )}
+      {write && (
+        <Button variant="outline" size="sm" className="ml-auto" onClick={() => setConfirm(true)}>
+          {t("vms.guest.update.button")}
+        </Button>
+      )}
+      <ConfirmDialog
+        open={confirm}
+        onOpenChange={setConfirm}
+        title={t("vms.guest.update.confirmTitle", { name: vm.name })}
+        description={t("vms.guest.update.confirmDescription", {
+          from: current ?? "—",
+          to: latest ?? "—",
+        })}
+        confirmLabel={t("vms.guest.update.button")}
+        onConfirm={async () => {
+          await call(
+            client.POST("/vms/{key}/guest/tools/update", { params: { path: { key: vm.id } } }),
+          );
+          toast.success(t("vms.guest.update.started"));
+          await queryClient.invalidateQueries();
+        }}
+      />
     </div>
   );
 }

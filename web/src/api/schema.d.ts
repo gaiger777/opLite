@@ -8280,6 +8280,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/vms/{key}/guest/tools/update": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 켜진 VM의 Orbivisor 게스트 에이전트를 VM이 도는 노드의 도구 ISO 판으로 바꾼다(계획 140 — 다시 켜지 않음). 그 노드가
+         *     ISO의 서명 배치(`SHA256SUMS`·`SHA256SUMS.sig`·바이너리)를 게스트의 고정 디렉터리에 쓰고 `orbivisor-update`를 부르면, 에이전트가
+         *     박힌 릴리스 키로 확인해 바꾸고 다시 시작한다. 먼저 할 수 있는지 보고 Task(`vm-guest-agent-update`)를 만든다. 권한은 다시
+         *     깔기와 같고 감사에 남는다(`vm guest tools update <vm> <옛 판> → <새 판>`). 모든 노드가 `guest-agent-update`를 알아야 하고
+         *     (409 `cluster_upgrading`), VM이 돌지 않으면 409 `vm_not_running`, 채널이 없거나 에이전트가 답하지 않으면 409
+         *     `guest_agent_unavailable`, 그 노드에 도구 ISO가 없으면 409 `guest_tools_missing`, 서명이 없으면 409 `guest_tools_unsigned`,
+         *     qemu-ga·키 없는 에이전트·정책이 막은 에이전트·Linux가 아니면 409 `agent_update_unsupported`(다시 깔기 + 다시 시작을 쓴다),
+         *     노드가 답하지 않으면 503 `node_unreachable`이다.
+         */
+        post: operations["update_guest_tools"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/vms/{key}/ha": {
         parameters: {
             query?: never;
@@ -34754,6 +34780,9 @@ export interface components {
             /** @enum {string} */
             kind: "vm-batch-create";
             names: string[];
+        } | {
+            /** @enum {string} */
+            kind: "vm-guest-agent-update";
         };
         /** @description Task의 진행률: 단계(`copying-disks`, `migrating-memory`, 계획 118의 `queued`)와 복사한 바이트 */
         TaskProgress: {
@@ -55939,6 +55968,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["GuestToolsStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    update_guest_tools: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
             "4XX": {

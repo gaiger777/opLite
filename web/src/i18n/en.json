@@ -160,6 +160,9 @@
     "ips_without_subnet": "IP addresses can be given only on networks with subnets: {{message}}",
     "ip_transition_busy": "Too many old addresses. Change it after the guest uses the new address or the time runs out: {{message}}",
     "guest_apply_refused": "The guest agent cannot apply it. Bring the network up again from the console: {{message}}",
+    "guest_tools_missing": "The node running the VM has no guest tools ISO: {{message}}",
+    "guest_tools_unsigned": "The guest tools ISO is not signed, so the agent cannot be updated. Install it again and restart the VM: {{message}}",
+    "agent_update_unsupported": "This agent cannot be updated while running: {{message}}",
     "cloud_init_managed_nic": "A NIC whose addresses the network manages takes no cloud-init addresses: {{message}}",
     "zone_in_use": "This zone still has networks. Delete or move them first: {{message}}",
     "zone_immutable": "A zone's backing (bridge, VXLAN, overlay or physical network) can't change after it is created. Create a new zone.",
@@ -621,6 +624,7 @@
       "backup-api-session": "External backup session for {{target}}",
       "volume-move": "Move volume {{target}} to {{pool}}",
       "vm-batch-create": "Create VMs from {{target}}",
+      "vm-guest-agent-update": "Update the agent of {{target}}",
       "ceph-rolling-restart": "Ceph rolling restart",
       "ceph-node-restart": "Restart Ceph on {{node}}",
       "ceph-pool-change": "Change the policy of Ceph pool {{pool}}",
@@ -1324,6 +1328,14 @@
           "done": "done",
           "failed": "failed"
         }
+      },
+      "update": {
+        "title": "Orbivisor agent update",
+        "newer": "New version {{version}}",
+        "button": "Update agent",
+        "confirmTitle": "Update the agent of {{name}}",
+        "confirmDescription": "The agent is updated without restarting the VM ({{from}} → {{to}}). The agent checks the signature, replaces itself and restarts, so it does not answer for a moment.",
+        "started": "The agent update started. See the result in the task list."
       },
       "kind": {
         "qemu_ga": "QEMU guest agent",

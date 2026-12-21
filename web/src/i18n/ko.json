@@ -160,6 +160,9 @@
     "ips_without_subnet": "IP 주소는 서브넷이 있는 네트워크에서만 줄 수 있습니다: {{message}}",
     "ip_transition_busy": "옛 주소가 너무 많습니다. 게스트가 새 주소를 쓰거나 시한이 지난 뒤 바꾸세요: {{message}}",
     "guest_apply_refused": "게스트 에이전트로 적용할 수 없습니다. 콘솔에서 네트워크를 다시 올리세요: {{message}}",
+    "guest_tools_missing": "VM이 도는 노드에 게스트 도구 ISO가 없습니다: {{message}}",
+    "guest_tools_unsigned": "게스트 도구 ISO에 서명이 없어 에이전트를 업데이트할 수 없습니다. 다시 깔기 뒤 VM을 다시 시작하세요: {{message}}",
+    "agent_update_unsupported": "이 에이전트는 켜진 채 업데이트할 수 없습니다: {{message}}",
     "cloud_init_managed_nic": "주소를 네트워크가 관리하는 NIC에는 cloud-init 주소를 넣을 수 없습니다: {{message}}",
     "zone_in_use": "이 영역에 아직 네트워크가 있습니다. 네트워크를 먼저 지우거나 옮깁니다: {{message}}",
     "zone_immutable": "영역의 뒷받침(브리지·VXLAN·오버레이·물리망)은 만든 뒤 바꿀 수 없습니다. 새 영역을 만듭니다.",
@@ -621,6 +624,7 @@
       "backup-api-session": "{{target}} 바깥 백업 세션",
       "volume-move": "볼륨 {{target}}을(를) {{pool}}(으)로 옮기기",
       "vm-batch-create": "{{target}} 외 VM 여러 대 만들기",
+      "vm-guest-agent-update": "{{target}} 에이전트 업데이트",
       "ceph-rolling-restart": "Ceph 차례로 재시작",
       "ceph-node-restart": "{{node}}의 Ceph 재시작",
       "ceph-pool-change": "Ceph 풀 {{pool}} 정책 바꾸기",
@@ -1324,6 +1328,14 @@
           "done": "끝남",
           "failed": "실패"
         }
+      },
+      "update": {
+        "title": "Orbivisor 에이전트 업데이트",
+        "newer": "새 판 있음 {{version}}",
+        "button": "에이전트 업데이트",
+        "confirmTitle": "{{name}}의 에이전트 업데이트",
+        "confirmDescription": "VM을 다시 켜지 않고 에이전트를 바꿉니다({{from}} → {{to}}). 에이전트가 서명을 확인한 뒤 바꾸고 다시 시작하므로 잠깐 답하지 않습니다.",
+        "started": "에이전트 업데이트를 시작했습니다. 작업 목록에서 결과를 볼 수 있습니다."
       },
       "kind": {
         "qemu_ga": "QEMU 게스트 에이전트",

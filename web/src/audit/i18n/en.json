@@ -256,6 +256,7 @@
       "POST /vms/{key}/firmware/reset": "Reset the firmware settings of VM {{key}}",
       "POST /vms/{key}/guest/password": "Change the guest password of VM {{key}}",
       "POST /vms/{key}/guest/tools/reinstall": "Reinstall the guest agent of VM {{key}}",
+      "POST /vms/{key}/guest/tools/update": "Update the guest agent of VM {{key}}",
       "POST /vms/{key}/nics/{index}/guest-apply": "Apply the NIC {{index}} address in the guest of VM {{key}}",
       "POST /vms/{key}/live-restore/cancel": "Cancel the live restore of VM {{key}}",
       "POST /vms/{key}/fleet-migrate": "Move VM {{key}} to another cluster",

@@ -318,3 +318,52 @@ it("marks the no-agent column when the guest has no agent", async () => {
     ),
   );
 });
+
+it("shows a newer agent version and updates the Orbivisor agent without a restart", async () => {
+  const node = {
+    ...NODE,
+    status: { ...NODE.status, guest_tools: { version: "1.3.0", sha256: "ab" } },
+  };
+  mockLists({ vm: [web], node: [node] });
+  guest({ ...ANSWER, info: { ...ANSWER.info!, agent_kind: "orbivisor", agent_version: "1.2.0" } });
+  let updated = 0;
+  server.use(
+    http.post(apiUrl(`/vms/${web.id}/guest/tools/update`), () => {
+      updated += 1;
+      return HttpResponse.json(
+        { id: "t1", name: "t1", revision: 1, labels: {}, spec: {}, status: {} },
+        { status: 202 },
+      );
+    }),
+  );
+  const user = userEvent.setup();
+  const { unmount } = renderPage(<VmDetailPage />, {
+    path: "/vms/:name",
+    url: "/vms/web?tab=guest",
+  });
+  const row = (await screen.findByText("Orbivisor agent update")).parentElement!;
+  expect(row).toHaveTextContent("1.2.0");
+  expect(await within(row).findByText("New version 1.3.0")).toBeVisible();
+  await user.click(within(row).getByRole("button", { name: "Update agent" }));
+  const dialog = await screen.findByRole("alertdialog", { name: "Update the agent of web" });
+  expect(dialog).toHaveTextContent("1.2.0 → 1.3.0");
+  await user.click(within(dialog).getByRole("button", { name: "Update agent" }));
+  await waitFor(() => expect(updated).toBe(1));
+  unmount();
+  // 읽기 권한은 판만 보고 단추가 없다.
+  renderPage(<VmDetailPage />, {
+    path: "/vms/:name",
+    url: "/vms/web?tab=guest",
+    as: { ...ADMIN, role: "viewer" },
+  });
+  expect(await screen.findByText("Orbivisor agent update")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Update agent" })).not.toBeInTheDocument();
+});
+
+it("shows no agent update for qemu-guest-agent", async () => {
+  mockLists({ vm: [web], node: [NODE] });
+  guest({ ...ANSWER, info: { ...ANSWER.info!, agent_kind: "qemu_ga" } });
+  renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/web?tab=guest" });
+  expect((await screen.findAllByText("web.lab")).length).toBeGreaterThan(0);
+  expect(screen.queryByText("Orbivisor agent update")).not.toBeInTheDocument();
+});
