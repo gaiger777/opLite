@@ -915,7 +915,7 @@ pub(crate) fn simulate_upgrade_drain(
     settings: &SettingsSpec,
     node: Uuid,
     stay: &BTreeSet<Uuid>,
-) -> (Vec<SimDrainMove>, Vec<(Uuid, String)>, Option<bool>) {
+) -> (Vec<SimDrainMove>, Vec<(Uuid, SimRefused)>, Option<bool>) {
     let Some(name) = inv
         .nodes
         .iter()
@@ -956,7 +956,7 @@ pub(crate) fn simulate_upgrade_drain(
                         .vms
                         .iter()
                         .find(|v| v.name == b.vm_name && v.spec.node == Some(node))?;
-                    Some((vm.id, b.reason))
+                    Some((vm.id, b))
                 })
                 .collect();
             (d.moved, blocked, reserve)

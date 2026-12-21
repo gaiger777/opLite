@@ -487,9 +487,12 @@ pub(crate) fn build_plan(
             } else if let Some((_, why)) = blocked.iter().find(|(id, _)| *id == v.vm)
                 && v.action == VmAction::Live
             {
-                not_placed.push(format!("{} ({why})", v.name));
+                not_placed.push(format!("{} ({})", v.name, why.reason));
                 if v.reason.is_none() {
-                    v.reason = Some(why.clone());
+                    // 갈래가 있으면 화면이 제 말로 옮긴다(스케줄러의 CPU·NUMA·오버커밋 글은 갈래 없이 영어)
+                    v.reason = Some(why.reason.clone());
+                    v.reason_code = why.code.clone();
+                    v.reason_params = why.params.clone();
                 }
             }
         }

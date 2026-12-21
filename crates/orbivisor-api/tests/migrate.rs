@@ -740,6 +740,36 @@ fn assert_placement_rule((status, body): (StatusCode, Value), rules: &[&str]) {
     assert_eq!(body["details"]["rules"], json!(rules), "{body}");
 }
 
+/// 업그레이드 계획: 노드를 비울 때 갈 곳이 없는 VM의 까닭도 갈래·값과 함께 준다(화면이 제 말로 옮긴다 — 예전에는
+/// 영어 글만 와서 한국어 화면에도 "placement rule never"가 그대로 보였다).
+#[tokio::test]
+async fn an_upgrade_plan_codes_why_a_vm_has_nowhere_to_go() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    let node2 = setup(&env, &admin).await;
+    upgrade(&env, node2).await;
+    add_rule(
+        &env,
+        "never",
+        RuleKind::NodeAntiAffinity,
+        &["web"],
+        &["node2"],
+    )
+    .await;
+    let (status, plan) = admin.get("/cluster-upgrades/check").await;
+    assert_eq!(status, StatusCode::OK, "{plan}");
+    let web = plan["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|n| n["vms"].as_array().unwrap())
+        .find(|v| v["name"] == "web")
+        .unwrap();
+    assert_eq!(web["reason"], "placement rule never", "{plan}");
+    assert_eq!(web["reason_code"], "placement_rule", "{plan}");
+    assert_eq!(web["reason_params"], json!({"rules": "never"}), "{plan}");
+}
+
 /// hard 배치 규칙을 어기는 대상으로는 옮기지 않는다(409 `placement_rule`). 관리자만 `force`로 넘을 수 있고,
 /// 넘은 규칙이 감사 기록에 남는다. 노드 조건은 `force`로도 넘지 않는다.
 #[tokio::test]

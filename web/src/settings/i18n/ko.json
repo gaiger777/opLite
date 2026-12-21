@@ -368,7 +368,14 @@
         "hvf": "hvf 노드라 옮길 수 없음",
         "gpu": "GPU가 있어 라이브로 옮기지 않음",
         "confidential": "기밀 VM이라 라이브로 옮기지 않음",
-        "local_cdrom": "노드 로컬 풀 {{pool}}의 ISO {{iso}}가 CD-ROM에 있음 — 빼거나 ISO를 공유 풀에 두세요"
+        "local_cdrom": "노드 로컬 풀 {{pool}}의 ISO {{iso}}가 CD-ROM에 있음 — 빼거나 ISO를 공유 풀에 두세요",
+        "hvf_node": "hvf 노드라 옮길 수 없음",
+        "placement_rule": "배치 규칙 {{rules}} 때문에 갈 곳 없음",
+        "local_disks": "로컬 디스크를 받을 노드 없음",
+        "no_capacity": "받을 자리가 있는 노드 없음",
+        "affinity_partner": "함께 옮길 VM {{vm}}을(를) 옮기지 못함",
+        "affinity_partner_hidden": "함께 옮길 VM(볼 수 없음)을 옮기지 못함",
+        "local_cdrom_hidden": "볼 수 없는 VM의 CD-ROM에 노드 로컬 풀 {{pool}}의 ISO {{iso}}가 있음"
       },
       "state": {
         "running": "진행 중",

@@ -1007,11 +1007,11 @@ pub struct PlanVm {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub reason: Option<String>,
-    /// `reason`의 갈래(화면이 제 말로 옮긴다): `hvf`·`gpu`·`confidential`·`local_cdrom`. 옮길 곳이 없는 까닭이면 없다.
+    /// `reason`의 갈래(화면이 제 말로 옮긴다): `hvf`·`gpu`·`confidential`·`local_cdrom`, 옮길 곳이 없으면 비우기의 갈래(`placement_rule`·`local_disks`·`no_capacity`·`affinity_partner`… — `SimRefused.code`). 스케줄러의 CPU·NUMA·오버커밋 까닭이면 없다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub reason_code: Option<String>,
-    /// `reason_code`의 값(`local_cdrom`의 `iso`·`pool`). 없으면 비었다.
+    /// `reason_code`의 값(`local_cdrom`의 `iso`·`pool`, `placement_rule`의 `rules`, `affinity_partner`의 `vm`). 없으면 비었다.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub reason_params: BTreeMap<String, String>,
