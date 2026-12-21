@@ -444,6 +444,15 @@ impl Peer for PeerService {
         Ok(Response::new(self.cluster.id()))
     }
 
+    /// 넘겨받기 판단(계획 142): 이 노드의 Raft 자리
+    async fn failover_view(
+        &self,
+        req: Request<()>,
+    ) -> Result<Response<orbivisor_cluster::types::FailoverView>, Status> {
+        self.authorize(&req)?;
+        Ok(Response::new(self.cluster.failover_view()))
+    }
+
     async fn migrate_incoming(
         &self,
         req: Request<MigrateIncomingRequest>,

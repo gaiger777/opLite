@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use crate::DB_FILE;
 use crate::recover::{QuorumState, force_single_voter, inspect};
 use crate::store::{KEY_VOTE, META, StoreError, get_json, put_json};
-use crate::types::NodeId;
+use crate::types::{FailoverView, NodeId};
 
 /// 올라감 표시(데이터 디렉터리 아래). 있으면 다음에 열 때 이 노드만 투표 멤버로 고친다.
 pub const PROMOTE_FILE: &str = "promote.json";
@@ -109,6 +109,38 @@ pub fn hold_leadership(dir: &Path, me: NodeId) -> Result<bool, StoreError> {
     };
     txn.commit()?;
     Ok(held)
+}
+
+/// 붙잡힌 단독 투표 노드(옛 주 노드)가 상대의 자리를 보고 할 일
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HeldStep {
+    /// 선거를 켠다(상대가 learner로 이 노드를 투표 멤버로 안다, 또는 둘 다 붙잡혔는데 이 노드가 이김).
+    Release,
+    /// 상대가 주 노드다: 저장소를 옆으로 옮기고 빈 저장소로 다시 연다.
+    Yield,
+    /// 아직 모른다(상대가 다른 멤버십을 안다 — 따라잡는 중 등). 다시 묻는다.
+    Wait,
+}
+
+/// `me`(임기 `my_term`)가 붙잡혀 있을 때 상대가 알린 자리(`view`)로 할 일을 고른다. 둘 다 붙잡힌 단독 투표 노드면 임기가
+/// 높은 쪽, 같으면 node id가 작은 쪽이 이긴다(양쪽이 같은 규칙으로 서로 반대 답을 낸다).
+pub fn held_step(me: NodeId, my_term: u64, view: &FailoverView) -> HeldStep {
+    let peer = view.node;
+    if view.voters == [peer] {
+        if view.held {
+            return if (my_term, std::cmp::Reverse(me)) > (view.term, std::cmp::Reverse(peer)) {
+                HeldStep::Release
+            } else {
+                HeldStep::Yield
+            };
+        }
+        // 붙잡히지 않은 단독 투표 노드는 스스로 리더가 된다(이미 됐거나 곧).
+        return HeldStep::Yield;
+    }
+    if view.voters == [me] && view.learners.contains(&peer) {
+        return HeldStep::Release;
+    }
+    HeldStep::Wait
 }
 
 /// 올라감 표시를 쓴다(임시 파일에 쓰고 옮김, 0600).
@@ -264,6 +296,53 @@ mod tests {
         write_promote(dir.path(), &mark).unwrap();
         assert!(apply_promote(dir.path(), id(2)).is_err());
         assert!(!dir.path().join(DB_FILE).exists());
+    }
+
+    fn view(node: u64, voters: &[u64], learners: &[u64], term: u64, held: bool) -> FailoverView {
+        FailoverView {
+            node: id(node),
+            leader: None,
+            voters: voters.iter().map(|&n| id(n)).collect(),
+            learners: learners.iter().map(|&n| id(n)).collect(),
+            term,
+            held,
+        }
+    }
+
+    #[test]
+    fn a_held_primary_releases_only_when_the_peer_follows_or_loses() {
+        // 상대가 learner로 이 노드를 투표 멤버로 안다.
+        assert_eq!(
+            held_step(id(1), 5, &view(2, &[1], &[2], 5, false)),
+            HeldStep::Release
+        );
+        // 상대가 올라갔다(단독 투표).
+        assert_eq!(
+            held_step(id(1), 5, &view(2, &[2], &[1], 6, false)),
+            HeldStep::Yield
+        );
+        // 둘 다 붙잡힘: 임기가 높은 쪽, 같으면 id가 작은 쪽이 이긴다 — 양쪽 답이 반대다.
+        assert_eq!(
+            held_step(id(1), 5, &view(2, &[2], &[1], 6, true)),
+            HeldStep::Yield
+        );
+        assert_eq!(
+            held_step(id(2), 6, &view(1, &[1], &[2], 5, true)),
+            HeldStep::Release
+        );
+        assert_eq!(
+            held_step(id(1), 5, &view(2, &[2], &[1], 5, true)),
+            HeldStep::Release
+        );
+        assert_eq!(
+            held_step(id(2), 5, &view(1, &[1], &[2], 5, true)),
+            HeldStep::Yield
+        );
+        // 빈 저장소로 막 연 상대(멤버십 모름)
+        assert_eq!(
+            held_step(id(1), 5, &view(2, &[], &[], 0, false)),
+            HeldStep::Wait
+        );
     }
 
     #[test]

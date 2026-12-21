@@ -441,6 +441,24 @@ impl Peers {
         Ok(reply?.into_inner())
     }
 
+    /// 노드 `to`(첫 링크 `addr`)의 Raft 자리(계획 142 넘겨받기 판단). 클러스터 저장소를 열기 전(켜질 때 지킴)에도 부른다.
+    pub async fn failover_view(
+        &self,
+        to: NodeId,
+        addr: &str,
+        timeout: Duration,
+    ) -> Result<orbivisor_cluster::types::FailoverView, Status> {
+        let reply = self
+            .send_control(addr, Counts::All, |mut client| {
+                let mut req = Request::new(());
+                req.set_timeout(timeout);
+                addressed(&mut req, Some(to));
+                async move { within(timeout, client.failover_view(req)).await }
+            })
+            .await;
+        Ok(reply?.into_inner())
+    }
+
     /// `addr`의 노드에 리더 요청을 보낸다. 그 노드가 리더가 아니면 `NotLeader`다. 리스 갱신은 짧게 기다리고
     /// 제한 시간 초과도 링크 실패로 센다. 다른 요청(쓰기, 따라잡기를 기다리는 `AddVoter`)은 연결 실패만 센다.
     pub async fn leader_request(

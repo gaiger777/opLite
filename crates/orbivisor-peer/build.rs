@@ -48,6 +48,12 @@ fn main() {
             "orbivisor_cluster::types::NodeId",
         ))
         .method(json(
+            "failover_view",
+            "FailoverView",
+            "crate::wire::Empty",
+            "orbivisor_cluster::types::FailoverView",
+        ))
+        .method(json(
             "migrate_incoming",
             "MigrateIncoming",
             "crate::migration::MigrateIncomingRequest",
