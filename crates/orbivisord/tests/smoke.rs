@@ -239,7 +239,12 @@ async fn a_node_killed_right_after_joining_becomes_a_voter_when_restarted() {
     d1.start().await;
     d1.init("prod").await;
     d1.login().await;
-    let url = d1.join_url.clone().unwrap();
+    // 투표 멤버는 홀수로 맞춘다: node2가 투표 멤버가 되려면 노드가 셋이어야 한다(2노드는 투표 멤버 1).
+    let mut d3 = Daemon::new("node3", "");
+    d3.start().await;
+    d3.join(&d1.join_url.clone().unwrap()).await.unwrap();
+    let url = d1.ctl(&["cluster", "join-token"]).await.unwrap();
+    let url = url.trim().to_string();
 
     let mut d2 = Daemon::new("node2", "");
     d2.start().await;
@@ -271,7 +276,7 @@ async fn a_node_killed_right_after_joining_becomes_a_voter_when_restarted() {
         .as_array()
         .unwrap()
         .iter()
-        .any(|m| m["voter"] == false);
+        .any(|m| m["name"] == "node2" && m["voter"] == false);
 
     // 다시 띄우면 멤버로 뜨고 투표 멤버가 된다. 모든 노드가 `voter-limit`를 알므로 스스로 요청하지 않고
     // 리더의 `VoterKeeper`가 올린다.
@@ -279,7 +284,7 @@ async fn a_node_killed_right_after_joining_becomes_a_voter_when_restarted() {
     common::eventually("node2 to become a voter", || async {
         let view = d1.ctl_json(&["cluster", "status"]).await;
         let members = view["members"].as_array().unwrap();
-        members.len() == 2 && members.iter().all(|m| m["voter"] == true)
+        members.len() == 3 && members.iter().all(|m| m["voter"] == true)
     })
     .await;
     if was_learner {
@@ -290,4 +295,5 @@ async fn a_node_killed_right_after_joining_becomes_a_voter_when_restarted() {
         );
     }
     d2.stop();
+    d3.stop();
 }
