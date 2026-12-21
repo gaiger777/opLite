@@ -85,6 +85,19 @@ function BadgeCount({ item, badges }: { item: NavItem; badges: Badges }) {
   if (n <= 0) {
     return null;
   }
+  if (item.badge === "failedTasks") {
+    // 실패는 숫자 대신 점 — 해결할 일이 아니라 볼 것이 있다는 뜻, 활동 화면을 열면 꺼진다(사용자 2026-12-21)
+    return (
+      <>
+        <span
+          aria-hidden
+          title={t(BADGE_TEXT.failedTasks, { n })}
+          className="ml-auto size-2 shrink-0 rounded-full bg-danger-fg"
+        />
+        <span className="sr-only"> ({t(BADGE_TEXT.failedTasks, { n })})</span>
+      </>
+    );
+  }
   return (
     <>
       <span

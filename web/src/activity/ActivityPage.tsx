@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { type ReactNode, useMemo } from "react";
+import { type ReactNode, useEffect, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useSearchParams } from "react-router";
 
@@ -20,6 +20,7 @@ import { SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { actorName, type HistoryEntry, PERIODS, useTimeline } from "@/history/api";
 import { changeSummary, kindName } from "@/history/describe";
+import { markFailuresSeen } from "@/layout/badges";
 import { uuidTime } from "@/lib/format";
 import { failureTitle } from "@/tasks/failures/failure";
 import { requesterName, useTaskHref } from "@/tasks/taskLink";
@@ -68,6 +69,8 @@ export function ActivityPage() {
   const range: Range = RANGES.find((r) => r === params.get("period")) ?? "24h";
   const state = useTableState("activity", FILTER_KEYS);
   const tasks = useList("task");
+  // 이 화면을 열면 실패한 작업은 본 것 — 사이드바 점이 꺼진다
+  useEffect(() => markFailuresSeen(tasks.data ?? []), [tasks.data]);
   const vms = useList("vm");
   const nodes = useList("node");
   const lookup = useTargetLookup();

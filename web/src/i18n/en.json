@@ -386,7 +386,7 @@
     "pageViews": "Views of this page",
     "search": "Find or run a command",
     "badgeAlerts": "{{n}} alerts ringing",
-    "badgeFailedTasks": "{{n}} tasks failed in the last 24 hours",
+    "badgeFailedTasks": "{{n}} failed tasks not yet seen",
     "groupMenu": "{{group}} menu",
     "currentGroup": "current page",
     "oldArea": {
