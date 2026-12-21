@@ -519,7 +519,8 @@ enum ClusterCmd {
         #[command(flatten)]
         local: LocalArgs,
     },
-    /// 이 노드를 클러스터에서 뺀다. 이 노드에 배정된 VM이 없어야 한다.
+    /// 이 노드를 클러스터에서 뺀다. 이 노드에 배정된 VM이 없어야 한다. 노드 2대의 단독 투표 노드면 대기 노드가 따라잡기를
+    /// 기다려 투표 자리를 넘기고 빠진다(계획 142).
     Leave {
         #[command(flatten)]
         local: LocalArgs,

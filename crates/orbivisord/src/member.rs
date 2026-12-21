@@ -1772,13 +1772,15 @@ impl Member {
         }
     }
 
-    /// 클러스터에서 빠진다. 이 노드에 배정된 VM이 있거나, 남는 투표 멤버가 없거나 모두 위트니스거나, OVN 중앙이거나
+    /// 클러스터에서 빠진다. 이 노드가 learner 하나와 짝인 단독 투표 노드면(계획 142-3) 그 learner가 따라잡기를 기다려
+    /// 투표 자리를 넘기며 빠진다. 이 노드에 배정된 VM이 있거나, 남는 투표 멤버가 없거나 모두 위트니스거나, OVN 중앙이거나
     /// 이 SDN의 OVN DB를 가졌으면([`check_sdn_leave`], 409 `sdn_central_on_node`) 거부한다.
     /// 성공하면 `close(true)`로 닫는다.
     pub async fn leave(&self) -> anyhow::Result<()> {
         let me = self.cluster.id();
         let (_, nodes) = self.cluster.list::<NodeSpec>()?;
-        check_leave(me, &self.cluster.members().voters, &nodes)?;
+        let members = self.cluster.members();
+        let heir = check_leave(me, &members.voters, &members.learners, &nodes)?;
         let sdn = self
             .cluster
             .get_by_name::<orbivisor_types::sdn::SdnSpec>(orbivisor_types::sdn::SDN_NAME)?;
@@ -1793,14 +1795,28 @@ impl Member {
                 vm.name
             );
         }
+        // 넘겨받을 learner가 따라잡지 못하면(꺼졌거나 느리면) 아무것도 지우기 전에 멈춘다.
+        if let Some(heir) = heir {
+            self.cluster.wait_caught_up(heir).await.map_err(|e| {
+                anyhow::anyhow!(
+                    "this node is the only voting member and the standby node does not catch up ({e}); \
+                     start it or remove it first"
+                )
+            })?;
+        }
         // 멤버십에서 빠지면 다른 노드가 이 노드의 요청을 받지 않으므로 Node 리소스부터 지운다.
         match self.cluster.delete::<NodeSpec>(me.0, None).await {
             Ok(_) | Err(ClusterError::Rejected(_)) => {}
             Err(e) => return Err(e.into()),
         }
-        self.cluster
-            .request(LeaderRequest::Remove { id: me })
-            .await?;
+        match heir {
+            Some(heir) => self.cluster.hand_over_voter(heir).await?,
+            None => {
+                self.cluster
+                    .request(LeaderRequest::Remove { id: me })
+                    .await?;
+            }
+        }
         Ok(())
     }
 
@@ -2028,14 +2044,19 @@ async fn stop_ha_vms(state: &AppState, ha: Option<&HaGuard>, acpi_timeout: Durat
 
 /// 이 노드가 빠진 뒤에도 리더가 될 수 있는 투표 멤버가 남는지 본다. 위트니스는 후보가 되지 않으므로
 /// 위트니스만 남으면 클러스터에 리더가 영영 생기지 않는다. Node 리소스가 없는 투표 멤버는 일반 노드로
-/// 본다(`get_cluster`처럼).
+/// 본다(`get_cluster`처럼). 이 노드가 단독 투표 노드이고 learner가 꼭 하나면(노드 2대, 계획 142-3) 투표 자리를
+/// 넘겨받을 그 learner를 돌려준다.
 fn check_leave(
     me: NodeId,
     voters: &BTreeMap<NodeId, String>,
+    learners: &BTreeMap<NodeId, String>,
     nodes: &[Typed<NodeSpec>],
-) -> anyhow::Result<()> {
+) -> anyhow::Result<Option<NodeId>> {
     let mut rest = voters.keys().filter(|&&id| id != me).peekable();
     if rest.peek().is_none() {
+        if voters.contains_key(&me) && learners.len() == 1 {
+            return Ok(learners.keys().next().copied());
+        }
         anyhow::bail!(
             "this node is the only voting member; stop orbivisord and remove its data directory instead"
         );
@@ -2047,7 +2068,7 @@ fn check_leave(
              non-witness node first"
         );
     }
-    Ok(())
+    Ok(None)
 }
 
 /// 지금 상태에서 받을 수 없는 떠나기(제어 API가 409와 `code`로 돌려준다)
@@ -2668,18 +2689,31 @@ mod tests {
         };
         let nodes = [a.clone(), b.clone(), w.clone()];
 
+        let none = BTreeMap::new();
         // 혼자 남은 투표 멤버
-        let only = check_leave(id(&a), &voters(&[&a]), &nodes).unwrap_err();
+        let only = check_leave(id(&a), &voters(&[&a]), &none, &nodes).unwrap_err();
         assert!(only.to_string().contains("only voting member"), "{only}");
+        // 노드 2대(계획 142-3): learner 하나에게 투표 자리를 넘긴다. learner가 둘이면 누구에게 줄지 모른다.
+        assert_eq!(
+            check_leave(id(&a), &voters(&[&a]), &voters(&[&b]), &nodes).unwrap(),
+            Some(id(&b))
+        );
+        check_leave(id(&a), &voters(&[&a]), &voters(&[&b, &w]), &nodes).unwrap_err();
         // 위트니스만 남는다.
-        let err = check_leave(id(&a), &voters(&[&a, &w]), &nodes).unwrap_err();
+        let err = check_leave(id(&a), &voters(&[&a, &w]), &none, &nodes).unwrap_err();
         assert!(err.to_string().contains("all witnesses"), "{err}");
         // 일반 노드가 남으면 누구든 빠질 수 있다. 위트니스도.
-        check_leave(id(&a), &voters(&[&a, &b, &w]), &nodes).unwrap();
-        check_leave(id(&w), &voters(&[&a, &b, &w]), &nodes).unwrap();
-        check_leave(id(&w), &voters(&[&a, &w]), &nodes).unwrap();
+        check_leave(id(&a), &voters(&[&a, &b, &w]), &none, &nodes).unwrap();
+        check_leave(id(&w), &voters(&[&a, &b, &w]), &none, &nodes).unwrap();
+        check_leave(id(&w), &voters(&[&a, &w]), &none, &nodes).unwrap();
         // Node 리소스가 없는 투표 멤버는 일반 노드로 본다(get_cluster처럼).
-        check_leave(id(&a), &voters(&[&a, &b, &w]), &[a.clone(), w.clone()]).unwrap();
+        check_leave(
+            id(&a),
+            &voters(&[&a, &b, &w]),
+            &none,
+            &[a.clone(), w.clone()],
+        )
+        .unwrap();
     }
 
     /// 리뷰 2 N-1: OVN 중앙이거나 이 SDN의 DB를 알린 노드는 `cluster leave`로 빠지지 않는다(409 `sdn_central_on_node`).

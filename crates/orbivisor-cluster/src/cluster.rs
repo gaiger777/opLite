@@ -665,6 +665,48 @@ impl Cluster {
         Ok(())
     }
 
+    /// learner `id`가 리더의 지금 마지막 로그까지 받을 때까지 기다린다([`crate::CATCH_UP_TIMEOUT`], 넘으면
+    /// `Timeout`). 리더에서 부른다.
+    pub async fn wait_caught_up(&self, id: NodeId) -> Result<(), ClusterError> {
+        let raft = self.member()?;
+        let m = raft.metrics().borrow().clone();
+        if m.state != openraft::ServerState::Leader {
+            return Err(crate::leader::not_leader(&m));
+        }
+        let target = m.last_log_index;
+        let m = raft
+            .wait(Some(crate::CATCH_UP_TIMEOUT))
+            .metrics(
+                |m| {
+                    m.state != openraft::ServerState::Leader
+                        || m.replication.as_ref().is_some_and(|r| {
+                            r.get(&id).is_some_and(|l| l.map(|l| l.index) >= target)
+                        })
+                },
+                "learner caught up",
+            )
+            .await
+            .map_err(|_| ClusterError::Timeout)?;
+        if m.state != openraft::ServerState::Leader {
+            return Err(crate::leader::not_leader(&m));
+        }
+        Ok(())
+    }
+
+    /// 단독 투표 노드가 떠날 때(계획 142-3) 투표 자리를 learner `to`에게 넘기고 이 노드를 멤버십에서 뺀다: `{나}` →
+    /// `{to}` 한 번의 변경이다. 합동 설정을 거치므로 `to`가 답해야 커밋되고(먼저 [`Self::wait_caught_up`]), 커밋되면
+    /// 이 노드는 물러나고 `to`가 선거로 리더가 된다. 리더에서 부른다. `write_timeout` 안에 커밋되지 않으면 `Timeout`이다.
+    pub async fn hand_over_voter(&self, to: NodeId) -> Result<(), ClusterError> {
+        let change = openraft::ChangeMembers::ReplaceAllVoters(BTreeSet::from([to]));
+        tokio::time::timeout(
+            self.write_timeout,
+            self.member()?.change_membership(change, false),
+        )
+        .await
+        .map_err(|_| ClusterError::Timeout)??;
+        Ok(())
+    }
+
     pub async fn create<S: ResourceSpec>(&self, resource: &Typed<S>) -> Result<u64, ClusterError> {
         let mut resource = to_raw(resource)?;
         // 지운 것 살리기가 연 범위면 옛 id로(계획 73 §12.3)

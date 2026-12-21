@@ -167,6 +167,27 @@ async fn three_processes_form_a_cluster_that_survives_losing_a_node() {
     nodes[b].login_with(&password, &fp).await;
     nodes[b].ctl(&["pool", "get", "after"]).await.unwrap();
 
+    // 계획 142-3: 단독 투표 노드가 떠나면 learner에게 투표 자리를 넘긴다. 남은 노드가 혼자 리더가 되어 쓴다.
+    let socket = nodes[a].socket();
+    let out = nodes[a]
+        .ctl(&["cluster", "leave", "--socket", &socket])
+        .await
+        .unwrap();
+    assert!(out.contains("left the cluster"), "{out}");
+    assert!(!nodes[a].data_dir().join("pki").exists());
+    eventually("the standby leads alone", || async {
+        leader_name(&nodes[b]).await.as_deref() == Some(nodes[b].name.as_str())
+    })
+    .await;
+    assert_eq!(members(&nodes[b]).await.len(), 1);
+    assert_eq!(voters(&nodes[b]).await, 1);
+    let pool = nodes[b].path("pool-alone");
+    std::fs::create_dir_all(&pool).unwrap();
+    nodes[b]
+        .ctl(&["pool", "create", "alone", "--path", pool.to_str().unwrap()])
+        .await
+        .unwrap();
+
     nodes[a].stop();
     nodes[b].stop();
 }
