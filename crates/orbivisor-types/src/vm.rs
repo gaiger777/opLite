@@ -592,6 +592,12 @@ impl VmSpec {
                 return Err(ValidationError::TooManyAllowedAddresses(i));
             }
             for (j, a) in nic.allowed_addresses.iter().enumerate() {
+                // IPv4 대응 IPv6(`::ffff:0:0/96` 안)는 선 위에 오지 않아 포트 보안에서 아무것도 받지 못한다 — IPv4로 쓰게 한다.
+                if let std::net::IpAddr::V6(v6) = a.addr
+                    && v6.to_ipv4_mapped().is_some()
+                {
+                    return Err(ValidationError::AllowedAddressMapped(i, *a));
+                }
                 if let Some(b) = nic.allowed_addresses[..j].iter().find(|b| a.overlaps(b)) {
                     return Err(ValidationError::AllowedAddressOverlap(i, *b, *a));
                 }
@@ -911,6 +917,11 @@ pub enum ValidationError {
         crate::security_group::Cidr,
         crate::security_group::Cidr,
     ),
+    /// IPv4 대응 IPv6 허용 주소(`::ffff:a.b.c.d/n`, 400 `invalid_nic`)
+    #[error(
+        "nics[{0}]: allowed address {1} is an IPv4-mapped IPv6 range; give it in IPv4 form (a.b.c.d/n)"
+    )]
+    AllowedAddressMapped(usize, crate::security_group::Cidr),
     /// 주소(`ips`) 없는 NIC의 허용 주소(400 `invalid_nic` — 주소가 없으면 포트 보안도 없다). IPAM이 주소를 채운 뒤
     /// [`VmSpec::check_allowed_addresses_have_ips`]가 본다.
     #[error("nics[{0}]: allowed addresses need NIC addresses (ips)")]
@@ -1334,8 +1345,11 @@ pub const MAX_ALLOWED_ADDRESSES: usize = 16;
 
 impl VmSpec {
     /// 허용 주소(계획 139-2)가 있는 NIC는 주소(`ips`)도 있어야 한다. 주소는 API가 IPAM으로 채우므로 [`VmSpec::validate`]가 아니라
-    /// 채운 뒤에 부른다.
+    /// 채운 뒤에 부른다. 템플릿은 주소를 두지 않으므로 보지 않는다 — 배포한 VM이 주소를 받은 뒤 본다.
     pub fn check_allowed_addresses_have_ips(&self) -> Result<(), ValidationError> {
+        if self.template {
+            return Ok(());
+        }
         match self
             .nics
             .iter()
@@ -3806,6 +3820,23 @@ mod tests {
         assert_eq!(
             s.check_allowed_addresses_have_ips(),
             Err(ValidationError::AllowedAddressesNeedIps(0))
+        );
+        // 템플릿은 주소 없이 허용 주소를 지닌다(배포한 VM이 주소를 받는다).
+        s.template = true;
+        assert_eq!(s.check_allowed_addresses_have_ips(), Ok(()));
+        // IPv4 대응 IPv6는 IPv4로 쓰게 한다(`::/0`은 된다 — 위).
+        for mapped in ["::ffff:0:0/96", "::ffff:10.0.0.0/104", "::ffff:10.0.0.5"] {
+            assert!(
+                matches!(
+                    with(&[mapped]),
+                    Err(ValidationError::AllowedAddressMapped(0, _))
+                ),
+                "{mapped}"
+            );
+        }
+        assert_eq!(
+            with(&["::ffff:10.0.0.0/104"]).unwrap_err().to_string(),
+            "nics[0]: allowed address ::ffff:10.0.0.0/104 is an IPv4-mapped IPv6 range; give it in IPv4 form (a.b.c.d/n)"
         );
     }
 
