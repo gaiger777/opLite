@@ -26,6 +26,8 @@ const DELIMITER: u8 = 0xFF;
 pub const MAX_REPLY_BYTES: usize = 1 << 20;
 /// 연결 뒤 동기화(`guest-sync-delimited`)를 기다리는 시간
 pub const SYNC_TIMEOUT: Duration = Duration::from_secs(2);
+/// sync 답이 이만큼 없으면 sync를 다시 보낸다([`Session::connect`])
+const RESYNC_EVERY: Duration = Duration::from_millis(600);
 /// 명령 하나를 기다리는 시간
 pub const AGENT_TIMEOUT: Duration = Duration::from_secs(5);
 /// `guest-fsfreeze-freeze`를 기다리는 시간(게스트가 쓰기를 내려야 한다)
@@ -80,11 +82,23 @@ impl Session {
         Ok(session)
     }
 
+    /// 답이 [`RESYNC_EVERY`] 안에 오지 않으면 새 id로 다시 보낸다. 앞 연결이 막 끊긴 때 게스트 쪽 포트가 닫혔다 다시
+    /// 열리면(Orbivisor 에이전트는 끊김을 보고 500 ms 뒤 다시 연다) 그 사이 들어온 바이트를 게스트 커널이 버리므로,
+    /// 한 번만 보내면 끝까지 답이 없다. 늦게 온 앞 id의 답은 건너뛴다(마지막 id의 답만 받는다).
     async fn sync(&mut self) -> Result<(), QgaError> {
-        let id = u64::from(uuid::Uuid::now_v7().as_u128() as u32);
-        let sync = json!({ "execute": "guest-sync-delimited", "arguments": { "id": id } });
-        self.write.write_all(&[DELIMITER]).await?;
-        self.write.write_all(format!("{sync}\n").as_bytes()).await?;
+        loop {
+            let id = u64::from(uuid::Uuid::now_v7().as_u128() as u32);
+            let sync = json!({ "execute": "guest-sync-delimited", "arguments": { "id": id } });
+            self.write.write_all(&[DELIMITER]).await?;
+            self.write.write_all(format!("{sync}\n").as_bytes()).await?;
+            if let Ok(done) = tokio::time::timeout(RESYNC_EVERY, self.wait_sync(id)).await {
+                return done;
+            }
+        }
+    }
+
+    /// id가 `id`인 sync 답까지 읽는다. 중간에 끊겨도(다시 보낼 때) 다음 읽기가 구분 바이트까지 버리므로 섞이지 않는다.
+    async fn wait_sync(&mut self, id: u64) -> Result<(), QgaError> {
         loop {
             // 구분 바이트까지의 지난 답은 버린다.
             read_limited(&mut self.read, DELIMITER)
@@ -508,6 +522,39 @@ mod tests {
     async fn an_answering_agent_is_alive() {
         let (_dir, path) = serve(Agent::Answers);
         assert!(ping(&path, Duration::from_secs(3)).await.unwrap());
+    }
+
+    /// 연결마다 첫 sync를 버리는 에이전트(게스트 포트가 닫혔다 다시 열리며 그 사이 받은 바이트를 잃은 때)에도 다시
+    /// 보낸 sync로 맞춘다.
+    #[tokio::test]
+    async fn a_lost_first_sync_is_sent_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("qga.sock");
+        let listener = UnixListener::bind(&path).unwrap();
+        tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let (read, mut write) = stream.into_split();
+            let mut read = BufReader::new(read);
+            let mut seen = 0;
+            let mut buf = Vec::new();
+            loop {
+                buf.clear();
+                if read.read_until(b'\n', &mut buf).await.unwrap_or(0) == 0 {
+                    return;
+                }
+                let start = buf.iter().position(|b| *b == b'{').unwrap();
+                let cmd: Value = serde_json::from_slice(&buf[start..]).unwrap();
+                seen += 1;
+                if seen == 1 {
+                    continue;
+                }
+                let id = &cmd["arguments"]["id"];
+                let mut r = vec![DELIMITER];
+                r.extend_from_slice(format!("{{\"return\": {id}}}\n").as_bytes());
+                write.write_all(&r).await.unwrap();
+            }
+        });
+        Session::connect(&path, SYNC_TIMEOUT).await.unwrap();
     }
 
     #[tokio::test]
