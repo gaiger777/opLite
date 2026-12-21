@@ -123,6 +123,52 @@ FAKE_APT=fail run openrc openrc --kind auto
 has "$FAKE_LOG" "rc-update add orbivisor-agent default"
 has "$FAKE_LOG" "rc-service orbivisor-agent restart"
 
+# 7a. 이미 깔린 에이전트가 CD와 같음 → 그대로, 다시 시작 없음
+seed() { # seed <이름> <바이너리 내용>: 깔린 에이전트와 게스트 주인이 고친 정책
+	mkdir -p "$WORK/root-$1/usr/local/sbin" "$WORK/root-$1/etc/orbivisor-agent"
+	printf '%s' "$2" >"$WORK/root-$1/usr/local/sbin/orbivisor-agent"
+	chmod 0755 "$WORK/root-$1/usr/local/sbin/orbivisor-agent"
+	echo 'deny = ["file-write"]' >"$WORK/root-$1/etc/orbivisor-agent/policy.toml"
+}
+seed same x
+cp "$TOOLS/linux/orbivisor-agent.x86_64" "$WORK/root-same/usr/local/sbin/orbivisor-agent"
+run same systemd --kind auto
+[ $RC = 0 ] || fail "same rc=$RC $(cat "$WORK/out-same")"
+lacks "$FAKE_LOG" "systemctl restart orbivisor-agent"
+grep -q "already installed" "$ROOT/var/log/orbivisor-tools.log" || fail "same log"
+
+# 7b. 깔린 에이전트가 CD와 다름 → 바이너리만 바뀌고 다시 시작, 정책·단위는 그대로
+seed newer old-agent
+run newer systemd --kind auto
+[ $RC = 0 ] || fail "newer rc=$RC $(cat "$WORK/out-newer")"
+cmp -s "$ROOT/usr/local/sbin/orbivisor-agent" "$TOOLS/linux/orbivisor-agent.x86_64" || fail "newer agent binary"
+[ -x "$ROOT/usr/local/sbin/orbivisor-agent" ] || fail "newer agent not executable"
+[ ! -e "$ROOT/usr/local/sbin/orbivisor-agent.new" ] || fail "newer left .new"
+grep -q 'file-write' "$ROOT/etc/orbivisor-agent/policy.toml" || fail "newer overwrote the policy"
+[ ! -e "$ROOT/etc/systemd/system/orbivisor-agent.service" ] || fail "newer wrote the unit"
+has "$FAKE_LOG" "systemctl restart orbivisor-agent"
+lacks "$FAKE_LOG" "apt-get"
+grep -q "updated orbivisor-agent" "$ROOT/var/log/orbivisor-tools.log" || fail "newer log"
+
+# 7c. 깔린 에이전트가 다르지만 CD 체크섬이 틀림 → 그대로, 실패
+seed badsum2 old-agent
+cp "$TOOLS/SHA256SUMS" "$WORK/sums"
+sed 's/^[0-9a-f]\{8\}/00000000/' "$WORK/sums" >"$TOOLS/SHA256SUMS"
+run badsum2 systemd --kind auto
+cp "$WORK/sums" "$TOOLS/SHA256SUMS"
+[ $RC = 1 ] || fail "badsum2 rc=$RC"
+[ "$(cat "$ROOT/usr/local/sbin/orbivisor-agent")" = old-agent ] || fail "badsum2 replaced the agent"
+lacks "$FAKE_LOG" "systemctl restart orbivisor-agent"
+grep -q "checksum mismatch" "$ROOT/var/log/orbivisor-tools.log" || fail "badsum2 log"
+
+# 7d. OpenRC에서 바뀜 → rc-service로 다시 시작
+seed newer-openrc old-agent
+run newer-openrc openrc --kind orbivisor
+[ $RC = 0 ] || fail "newer-openrc rc=$RC $(cat "$WORK/out-newer-openrc")"
+cmp -s "$ROOT/usr/local/sbin/orbivisor-agent" "$TOOLS/linux/orbivisor-agent.x86_64" || fail "newer-openrc agent binary"
+has "$FAKE_LOG" "rc-service orbivisor-agent restart"
+lacks "$FAKE_LOG" "rc-update add orbivisor-agent default"
+
 # 8. 잘못된 종류
 run badkind systemd --kind vmware
 [ $RC = 2 ] || fail "badkind rc=$RC"

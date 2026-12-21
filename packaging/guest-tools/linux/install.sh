@@ -5,7 +5,8 @@
 #   auto(기본)  배포판 qemu-guest-agent를 깔아 보고, 저장소에 못 닿거나 꾸러미가 없으면 Orbivisor 에이전트
 #   qemu_ga     배포판 qemu-guest-agent만(못 깔면 실패)
 #   orbivisor   이 CD의 Orbivisor 에이전트(망 필요 없음)
-# 이미 에이전트가 돌면 아무것도 하지 않는다. 확인은 호스트가 한다(에이전트의 첫 답) — 종료 코드는 기록일 뿐이다.
+# 이미 에이전트가 돌면 아무것도 하지 않는다. 단, 깔린 Orbivisor 에이전트가 이 CD의 것과 다르면 바이너리만 바꾸고
+# 다시 시작한다(계획 140 — 정책·훅·서비스 파일은 그대로). 확인은 호스트가 한다(에이전트의 첫 답) — 종료 코드는 기록일 뿐이다.
 # POSIX sh만 쓴다(busybox ash·dash·bash). FreeBSD는 /freebsd/install.sh를 쓴다.
 # ORBIVISOR_TOOLS_ROOT(시험 전용): 쓰고 보는 모든 경로 앞에 붙인다.
 set -u
@@ -102,8 +103,8 @@ sha256_of() {
 	fi
 }
 
-# 이 CD의 Orbivisor 에이전트를 깐다(바이너리 체크섬은 CD의 SHA256SUMS로 확인).
-install_oga() {
+# 이 CD의 에이전트 바이너리를 CD의 SHA256SUMS로 확인한다. 결과: $src, $got(그 SHA-256)
+check_oga() {
 	a=$(arch) || { log "unsupported CPU $(uname -m)"; return 1; }
 	src="$TOOLS/linux/orbivisor-agent.$a"
 	[ -f "$src" ] || { log "missing $src"; return 1; }
@@ -113,10 +114,36 @@ install_oga() {
 		log "checksum mismatch for $src"
 		return 1
 	fi
+}
+
+# 확인한 바이너리를 원자적으로 놓는다(.new → mv).
+put_oga() {
+	cp "$src" "$R/usr/local/sbin/orbivisor-agent.new" && chmod 0755 "$R/usr/local/sbin/orbivisor-agent.new" &&
+		mv -f "$R/usr/local/sbin/orbivisor-agent.new" "$R/usr/local/sbin/orbivisor-agent"
+}
+
+# 이미 깔린 에이전트가 CD의 것과 다르면 바이너리만 바꾸고 다시 시작한다(계획 140). 같으면 아무것도 하지 않는다.
+update_oga() {
+	check_oga || return 1
+	if [ "$(sha256_of "$R/usr/local/sbin/orbivisor-agent")" = "$got" ]; then
+		log "orbivisor-agent is already installed"
+		return 0
+	fi
+	put_oga || return 1
+	case $(init_system) in
+	systemd) systemctl restart orbivisor-agent ;;
+	openrc) rc-service orbivisor-agent restart ;;
+	*) "$R/etc/init.d/orbivisor-agent" restart ;;
+	esac
+	log "updated orbivisor-agent"
+}
+
+# 이 CD의 Orbivisor 에이전트를 깐다(바이너리 체크섬은 CD의 SHA256SUMS로 확인).
+install_oga() {
+	check_oga || return 1
 	mkdir -p "$R/usr/local/sbin" "$R/etc/orbivisor-agent/hooks.d/pre-freeze" "$R/etc/orbivisor-agent/hooks.d/post-thaw" \
 		"$R/etc/orbivisor-agent/health.d" || return 1
-	cp "$src" "$R/usr/local/sbin/orbivisor-agent.new" && chmod 0755 "$R/usr/local/sbin/orbivisor-agent.new" &&
-		mv -f "$R/usr/local/sbin/orbivisor-agent.new" "$R/usr/local/sbin/orbivisor-agent" || return 1
+	put_oga || return 1
 	[ -f "$R/etc/orbivisor-agent/policy.toml" ] || cp "$TOOLS/linux/policy.toml" "$R/etc/orbivisor-agent/policy.toml"
 	case $(init_system) in
 	systemd)
@@ -142,8 +169,9 @@ if [ "$KIND" != orbivisor ] && qga_running; then
 	exit 0
 fi
 if [ "$KIND" != qemu_ga ] && oga_installed; then
-	log "orbivisor-agent is already installed"
-	exit 0
+	update_oga && exit 0
+	log "failed"
+	exit 1
 fi
 if [ "$KIND" != orbivisor ]; then
 	if install_qga && start_qga; then

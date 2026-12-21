@@ -89,6 +89,9 @@ VM 상태 `guest_tools`: `pending`(다음 시작 때 깖) → `installing`(CD를
   (Windows `%ProgramData%\Orbivisor\tools.log`).
 - **다시 깔기**: 웹 게스트 탭의 "다시 깔기", `orbivisorctl vm guest reinstall web`, `POST /vms/{key}/guest/tools/reinstall` — 상태를 `pending`으로
   되돌리고 다음 시작 때 다시 단다(cloud-init은 같은 인스턴스에서 vendor 스크립트를 다시 돌리지 않으므로 그때는 [손으로 깔기](#손으로-깔기)).
+- **이미 깔린 Orbivisor 에이전트**: Linux `install.sh`는 깔린 바이너리가 CD의 것과 SHA-256이 다르면(CD의 `SHA256SUMS`로 확인한 뒤)
+  바이너리만 원자적으로 바꾸고 서비스를 다시 시작한다(기록 `updated orbivisor-agent`). 정책·훅·서비스 파일은 덮지 않는다. 같으면 아무것도
+  하지 않는다(`orbivisor-agent is already installed`). 도는 VM을 다시 켜지 않고 바꾸려면 [에이전트 업데이트](#에이전트-업데이트).
 - 설치 중(`installing`)에는 라이브 마이그레이션이 **409** `vm_busy`다(받는 쪽은 도구 드라이브를 빈 채로 단다). 끝나거나 실패하면 옮길 수 있다.
 
 ## 손으로 깔기
