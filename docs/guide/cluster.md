@@ -675,7 +675,7 @@ zone = "rack-a"   # 장애 영역(랙·전원·방). 노드 레이블 zone으로
     동안 내려진 노드는 적용이 30초 멈춘 것을 보고 투표 멤버에게 역할을 물어 관찰 노드가 된다. 새 노드는 지금처럼
     learner로 들어와 따라잡은 뒤 내려간다.
   - 헬스 체크(`GET /api/v1/health`)에서 관찰 노드는 붙은 투표 멤버의 진행이 5초 안에 왔고 리더를 알면 `quorum`이다.
-    웹의 노드 목록 역할 열("읽기 전용 멤버")과 `orbivisorctl cluster status`의 역할에 `observer`로 보인다.
+    웹의 노드 목록 역할 열("관찰 노드", learner는 "예비 멤버")과 `orbivisorctl cluster status`의 역할에 `observer`로 보인다.
   - 예외: HA·VIP 리스 갱신은 강제 차단 안전 때문에 관찰 노드도 리더로 보낸다. 리더에는 노드당 초당 약 0.5 RPC(2초마다
     갱신)와 그 리더 확인(묶임)이 남는다.
   - 내리기 주의: 관찰 노드의 `cluster.redb`는 Raft 로그가 비어 있다(모드 `observer`). 계획 48 전 orbivisord는 이 모드를

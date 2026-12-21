@@ -147,8 +147,8 @@
         "silent": "not answering",
         "roles": {
           "voter": "voter",
-          "learner": "joining",
-          "observer": "read-only"
+          "learner": "standby",
+          "observer": "observer"
         },
         "witness": "witness",
         "isLeader": "leader",

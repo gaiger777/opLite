@@ -78,7 +78,7 @@ it("shows each member's role and cluster address and the quorum line", async () 
   await vi.waitFor(() => expect(cell("node-a", "Role")).toHaveTextContent("Leader"));
   expect(cell("node-b", "Role")).toHaveTextContent("Voter");
   // 관찰 노드(Raft 밖에서 투표 멤버를 따름)는 learner와 따로 보인다
-  expect(cell("node-o", "Role")).toHaveTextContent("Read-only member");
+  expect(cell("node-o", "Role")).toHaveTextContent("Observer");
   // 위트니스는 역할 대신 "투표 전용 노드"
   expect(cell("witness-w", "Role")).toHaveTextContent(/^Vote-only node$/);
   // 접속한 노드

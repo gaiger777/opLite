@@ -147,8 +147,8 @@
         "silent": "응답 없음",
         "roles": {
           "voter": "투표",
-          "learner": "합류 중",
-          "observer": "읽기 전용"
+          "learner": "예비",
+          "observer": "관찰"
         },
         "witness": "위트니스",
         "isLeader": "리더",
