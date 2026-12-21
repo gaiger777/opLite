@@ -26913,9 +26913,9 @@ export interface components {
             name: string;
             /** @description 라이브로 옮길 수 없는 까닭(GPU·기밀·로컬 ISO·HVF), 또는 옮길 곳이 없는 까닭 */
             reason?: string;
-            /** @description `reason`의 갈래(화면이 제 말로 옮긴다): `hvf`·`gpu`·`confidential`·`local_cdrom`. 옮길 곳이 없는 까닭이면 없다. */
+            /** @description `reason`의 갈래(화면이 제 말로 옮긴다): `hvf`·`gpu`·`confidential`·`local_cdrom`, 옮길 곳이 없으면 비우기의 갈래(`placement_rule`·`local_disks`·`no_capacity`·`affinity_partner`… — `SimRefused.code`). 스케줄러의 CPU·NUMA·오버커밋 까닭이면 없다. */
             reason_code?: string;
-            /** @description `reason_code`의 값(`local_cdrom`의 `iso`·`pool`). 없으면 비었다. */
+            /** @description `reason_code`의 값(`local_cdrom`의 `iso`·`pool`, `placement_rule`의 `rules`, `affinity_partner`의 `vm`). 없으면 비었다. */
             reason_params?: {
                 [key: string]: string;
             };

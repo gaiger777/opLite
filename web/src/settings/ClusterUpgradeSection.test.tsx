@@ -60,6 +60,16 @@ const PLAN = {
           to_name: "node-a",
           eta_secs: 30,
         },
+        {
+          vm: "v2",
+          name: "db-1",
+          action: "live",
+          choices: ["live", "cold", "stay", "skip"],
+          memory_mib: 1024,
+          reason: "placement rule never",
+          reason_code: "placement_rule",
+          reason_params: { rules: "never" },
+        },
       ],
     },
     { node: "n1", name: "node-a", role: "leader", reboot: true, eta_secs: 240, vms: [] },
@@ -116,6 +126,9 @@ it("previews the plan with the leader last, lets a VM be handled differently and
   expect(order[2]).toContain("node-a");
   expect(order[2]).toContain("Leader");
   expect(plan).toHaveTextContent("→ node-a");
+  // 갈 곳 없는 까닭도 갈래로 옮긴다(서버의 영어 글이 아니라)
+  expect(plan).toHaveTextContent("placement rules never leave it nowhere to go");
+  expect(plan).not.toHaveTextContent("placement rule never");
   await user.selectOptions(within(plan).getByLabelText("Action for web-1"), "cold");
   await waitFor(() => expect(previews).toHaveLength(2));
   expect(previews[1]).toMatchObject({ packages: "skip", vm_actions: { v1: "cold" } });
