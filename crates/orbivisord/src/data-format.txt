@@ -470,3 +470,5 @@
 1 aff63c32ccd5b32117c3b78526aa47bc207b1a97e3f388cfba39c62a6e498d58
 # 계획 142 보안 검토: FailoverProblem::NotSeen 추가(API 응답일 뿐 저장하지 않음) → 같은 번호
 1 0ba87e89e2916579018592ae0d5d9a8047382113d6e3bf58bd5f6ee018ed5a42
+# 계획 143-2a: 종류 StateBackup(기능 상수 state-backup으로 막혀 섞인 판에서 쓰이지 않음 — 같은 번호)
+1 67770fa480df0da52521031bc6d6588a4a6893264a4a88c836f70e52a26ade41

@@ -95,6 +95,7 @@ impl Authorizer for RoleAuthorizer {
                 | Kind::Group
                 | Kind::TwoFactor
                 | Kind::Pdu
+                | Kind::StateBackup
         );
         match principal.role {
             Role::Admin => true,

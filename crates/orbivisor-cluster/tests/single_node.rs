@@ -485,3 +485,39 @@ async fn concurrent_folder_moves_and_names_resolve_in_commit_order() {
         }))
     )));
 }
+
+/// 상태 백업(계획 143-2): `export_state`의 본문을 빈 저장소에 설치해 열면 같은 객체가 있다.
+#[tokio::test]
+async fn export_state_matches_installed() {
+    use openraft::storage::RaftStateMachine;
+
+    let tc = TestCluster::start(1).await;
+    let c = tc.get(node(1));
+    let mut v = volume("disk-exported");
+    v.revision = c.create(&v).await.unwrap();
+    let (meta, data) = c.export_state().unwrap();
+    assert!(meta.last_log_id.is_some_and(|l| l.index >= v.revision));
+
+    let dir = tempfile::TempDir::new().unwrap();
+    {
+        let store =
+            orbivisor_cluster::store::Store::open(&dir.path().join(orbivisor_cluster::DB_FILE))
+                .unwrap();
+        store
+            .state_machine()
+            .install_snapshot(&meta, Box::new(std::io::Cursor::new(data)))
+            .await
+            .unwrap();
+    }
+    let restored = orbivisor_cluster::Cluster::open(
+        orbivisor_cluster::ClusterConfig::new(node(1), dir.path()),
+        orbivisor_cluster::memnet::MemRouter::default().network(node(1)),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        restored.get_by_name::<VolumeSpec>("disk-exported").unwrap(),
+        Some(v)
+    );
+    restored.shutdown().await.unwrap();
+}

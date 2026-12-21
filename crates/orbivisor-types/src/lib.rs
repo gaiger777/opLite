@@ -96,6 +96,7 @@ pub mod security_group;
 pub mod settings;
 pub mod simulate;
 pub mod snapshot;
+pub mod state_backup;
 pub mod storage;
 pub mod store_recover;
 pub mod subscription;

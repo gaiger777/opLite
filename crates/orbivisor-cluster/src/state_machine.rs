@@ -394,6 +394,11 @@ pub(crate) fn save_current_snapshot(db: &Database) -> Result<(), StoreError> {
     StateMachine::save_snapshot(db, &meta, &data)
 }
 
+/// 상태 백업(계획 143-2)이 쓰는 지금 상태 전체의 스냅샷 머리·본문. 저장하지 않는다.
+pub(crate) fn export_state(db: &Database) -> Result<(Meta, Vec<u8>), StoreError> {
+    StateMachine::snapshot_data(db)
+}
+
 /// 관찰 노드가 Follow로 받은 스냅샷(리소스 전체)을 `StateMachine::install`로 설치한다.
 pub(crate) fn install_objects(
     db: &Database,

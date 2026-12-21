@@ -24,7 +24,7 @@ use crate::lease::{ConfirmBatch, LeaseTable, Leases};
 use crate::links::{LINK_RETRY, LinkBook};
 use crate::log_store::LogStore;
 use crate::replica::{Replica, read_membership};
-use crate::state_machine::{StateMachine, save_current_snapshot};
+use crate::state_machine::{StateMachine, export_state, save_current_snapshot};
 use crate::store::{
     FeatureGate, NodeMode, Store, StoreError, all_nodes_have, enter_observer_mode, get_object,
     get_object_by_name, history_of, history_timeline, history_totals, list_objects,
@@ -848,6 +848,14 @@ impl Cluster {
     /// 설정 이력의 줄 수와 압축 뒤 바이트 합
     pub fn history_totals(&self) -> Result<HistoryTotals, ClusterError> {
         Ok(history_totals(self.store.db())?)
+    }
+
+    /// 상태 백업(계획 143-2): 이 노드 상태 기계 전체의 스냅샷 머리(마지막 로그 id·멤버십)와 본문. 최신이어야 하면 먼저
+    /// `read_barrier`를 부른다. 상태 전체를 읽으므로 부르는 쪽이 막히는 스레드에서 부른다.
+    pub fn export_state(
+        &self,
+    ) -> Result<(openraft::SnapshotMeta<NodeId, OrbNode>, Vec<u8>), ClusterError> {
+        Ok(export_state(self.store.db())?)
     }
 
     // ---- 계량 곁 장부(계획 87-2) ----
