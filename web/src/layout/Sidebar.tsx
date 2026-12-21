@@ -85,16 +85,17 @@ function BadgeCount({ item, badges }: { item: NavItem; badges: Badges }) {
   if (n <= 0) {
     return null;
   }
-  if (item.badge === "failedTasks") {
-    // 실패는 숫자 대신 점 — 해결할 일이 아니라 볼 것이 있다는 뜻, 활동 화면을 열면 꺼진다(사용자 2026-12-21)
+  if (item.badge === "failedTasks" || item.badge === "alerts") {
+    // 실패·경보는 숫자 대신 점 — 볼 것이 있다는 뜻, 몇 개인지는 열어서 본다(사용자 2026-12-21). 실패 점은 활동 화면을 열면
+    // 꺼지고, 경보 점은 울리는 경보가 없어지면 꺼진다.
     return (
       <>
         <span
           aria-hidden
-          title={t(BADGE_TEXT.failedTasks, { n })}
+          title={t(BADGE_TEXT[item.badge], { n })}
           className="ml-auto size-2 shrink-0 rounded-full bg-danger-fg"
         />
-        <span className="sr-only"> ({t(BADGE_TEXT.failedTasks, { n })})</span>
+        <span className="sr-only"> ({t(BADGE_TEXT[item.badge], { n })})</span>
       </>
     );
   }
@@ -106,12 +107,10 @@ function BadgeCount({ item, badges }: { item: NavItem; badges: Badges }) {
         title={t(BADGE_TEXT[item.badge!], { n })}
         className={cn(
           "ml-auto flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full px-1.5 text-[11px] leading-none font-semibold tabular-nums",
-          item.badge === "alerts"
-            ? "bg-danger-fg text-background"
-            : item.badge === "folders"
-              ? // 개수일 뿐 주의가 아니다(계획 83 — 볼 수 있는 폴더 수)
-                "font-medium text-muted-foreground"
-              : "bg-danger-soft text-danger-fg",
+          item.badge === "folders"
+            ? // 개수일 뿐 주의가 아니다(계획 83 — 볼 수 있는 폴더 수)
+              "font-medium text-muted-foreground"
+            : "bg-danger-soft text-danger-fg",
         )}
       >
         {n > 99 ? "99+" : n}
