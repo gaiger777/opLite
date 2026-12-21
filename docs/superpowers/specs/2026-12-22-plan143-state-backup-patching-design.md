@@ -127,8 +127,8 @@
 - **노드가 판을 알린다.** `NodeStatus.components`: `qemu`(바이너리 `--version`), `kernel`(uname), `ovn`·`ovs`(있으면), `swtpm`,
   `redb`(빌드 때 박은 판), `orbivisord`. 켤 때와 하루 한 번 다시 잰다. 노드 화면·`orbivisorctl node get`에 보인다.
 - **권고 파일.** `advisories.json`: `[{id: "CVE-…", component, affected: "<9.2.3"(범위), fixed: "9.2.3", severity, summary}]` +
-  `advisories.json.sig`(릴리스 Ed25519 키 — 도구 ISO와 같은 키, `ORBIVISOR_TOOLS_PUBKEY`). 업데이트 저장소에서 하루 한 번 받거나(업데이트
-  설정의 주소를 씀), 망 분리면 `orbivisorctl advisories import <파일> <서명>`. 서명이 맞지 않으면 버린다. 마지막으로 받은 것을 Raft에 둔다.
+  `advisories.json.sig`(릴리스 Ed25519 키 — 도구 ISO와 같은 키, `ORBIVISOR_TOOLS_PUBKEY`). `orbivisorctl advisories import <파일> <서명>`·
+  API·화면으로 가져온다(저절로 받기는 뒤로 — 아래 "빌더 점검 뒤 정한 것"). 서명이 맞지 않으면 버린다. 마지막으로 받은 것을 Raft에 둔다.
 - **대조.** 리더가 권고와 노드 판을 맞춰 `GET /api/v1/advisories/findings`(노드·구성 요소·지금 판·고친 판·CVE·심각도). 높음 이상이면 경보
   (`security_advisory`, 노드별 한 건). 보안 점검 화면에 "알려진 취약점" 칸: 노드별 목록과 "올리기 방법" 링크(절차서).
 - 권고 파일을 만드는 쪽(릴리스 과정)은 손으로 쓰고 서명한다 — 스크립트 `scripts/advisories-sign.sh`. 자동 수집은 하지 않음.
@@ -170,6 +170,18 @@
 - 판 사이 이동은 143이 깔린 **다음** 업그레이드부터 된다(모든 노드가 `migrate-machine-pin`을 알려야 함). 143을 까는 업그레이드 자체는
   지금처럼 같은 QEMU 판끼리만 — 절차서·출시 기록에 적는다. 소스만 새 판일 때 믿는 길은 두지 않는다(옛 대상은 머신 꼴 이름을 모른다).
 - 클러스터 사이(fleet) 이동(`fleet_incoming.rs`)은 이번에 바꾸지 않는다 — 같은 판만. 판 비교 함수는 공용으로 두어 나중에 붙이기 쉽게.
+
+- **스키마 판.** 복구는 머리의 `schema_version`이 이 orbivisord의 `SCHEMA_VERSION`과 같을 때만 한다(지금 `install`이 그렇다). 다르면
+  "이 백업은 스키마 N — orbivisord <머리의 판>을 깔고 복구한 뒤 업그레이드하라"로 멈춘다. 절차서에 "스키마를 올리는 판은 `install`에 옛
+  스키마 옮기기를 넣는다"를 규칙으로 적는다.
+- **`--as`(새 하드웨어).** 옛 노드 id를 이 노드의 `node-id`로 쓰고, 그 노드 기록의 상태(`NodeStatus` — 하드웨어 사실·판·능력)와 호스트 신뢰
+  증명 기록(계획 105)을 비운다 — 새 노드가 켜지며 다시 알리고, 신뢰는 다시 증명될 때까지 "확인 안 됨". 노드 설정(펜싱·PDU·HA)은 그대로
+  두고 복구 보류 확인 화면에 "새 하드웨어로 맡은 노드: 펜싱·PDU 설정을 확인하라"를 보인다. 노드 인증서는 백업 안 CA로 새로 낸다.
+- **스케줄러 판 비교.** VM이 지금 도는 QEMU 판(`running_qemu_version`, 노드가 VM 상태에 알림)과 대상 노드의 QEMU 판을 견준다 — 노드 판이
+  아니다(제자리 업그레이드로 VM의 QEMU가 노드보다 옛 판일 수 있다).
+- **권고 파일 받기.** 이번에는 **가져오기만**(`orbivisorctl advisories import`, API 올리기, 보안 점검 화면 "권고 파일 올리기"). 저절로
+  받기는 하지 않는다(업데이트 설정에 주소가 없고 망 분리 사이트가 많다 — 뒤로). 확인 키: orbivisord도 빌드 때 `ORBIVISOR_TOOLS_PUBKEY`를
+  박고, 설정 `[security] advisory_public_key = "<16진 32바이트>"`가 있으면 그것을 쓴다(랩·개발 빌드용). 둘 다 없으면 가져오기를 거절한다.
 
 ## 빌더에게 남긴 것
 
