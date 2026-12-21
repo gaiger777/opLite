@@ -35,7 +35,7 @@ orbivisorctl node hardware ignore svc01 PSU3     # 빈 슬롯·늘 빨간 센서
 
 | 원천 | 읽는 것 | 어떻게 | 간격 |
 |---|---|---|---|
-| hwmon | 온도·팬·전압·전력과 칩이 주는 문턱(`_crit`·`_max`·`_min`·`_alarm`) | `/sys/class/hwmon/hwmon*/` 파일 | 10초 |
+| hwmon | 온도·팬·전압·전력과 칩이 주는 임계값(`_crit`·`_max`·`_min`·`_alarm`) | `/sys/class/hwmon/hwmon*/` 파일 | 10초 |
 | mdraid | 소프트웨어 RAID 저하·재구성 | `/proc/mdstat`, `/sys/block/md*/md/` | 30초 |
 | EDAC | 메모리 정정(CE)·정정 불가(UE) 오류 수, DIMM 이름 | `/sys/devices/system/edac/mc/` | 60초(정정 오류는 지난 1시간 창으로 셈) |
 | 호스트 안 IPMI | PSU·팬·온도·전압·이중화 센서, 이벤트 기록(SEL) | `/dev/ipmi0`가 있으면 `ipmitool sdr elist`·`sel elist`(자격 증명 없음) | 센서 60초, 이벤트 기록 5분 |
@@ -60,8 +60,8 @@ orbivisorctl node hardware ignore svc01 PSU3     # 빈 슬롯·늘 빨간 센서
 
 - **BMC·IPMI가 판정을 주면 그대로 따른다**(Redfish `Health: OK|Warning|Critical`, IPMI 상태 `ok`·`nc`·`cr`·`nr`, 이산 센서는 사건 글 —
   `Power Supply AC lost`·`Failure detected`·`Drive Fault` …). `ns`(읽기 없음)는 뺀다.
-- **hwmon은 칩이 문턱을 줄 때만** 판정한다: `input ≥ crit` → critical, `≥ max` → warning, 팬 `alarm`이거나 `input < min` → critical.
-  `min`이 없는 팬의 0 RPM은 무시한다(꽂히지 않은 팬 헤더가 많다). 문턱이 없는 온도는 값만 보이고 `ok`다.
+- **hwmon은 칩이 임계값을 줄 때만** 판정한다: `input ≥ crit` → critical, `≥ max` → warning, 팬 `alarm`이거나 `input < min` → critical.
+  `min`이 없는 팬의 0 RPM은 무시한다(꽂히지 않은 팬 헤더가 많다). 임계값이 없는 온도는 값만 보이고 `ok`다.
 - **SMART**: 전체 판정 실패 → critical, ATA 5·197·198이 **늘어남**(처음 본 값을 `{data_dir}/hardware/smart.json`에 기억 — 이미 0이 아닌 채
   온 디스크가 늘 울리지 않게) 또는 NVMe `critical_warning ≠ 0` → warning, 마모 100 % 이상 → critical. 장치가 SMART를 지원하지 않으면 그
   디스크는 `unknown`.
@@ -150,7 +150,7 @@ orbivisorctl node power svc01                                         # 지금 W
 | `hw_psu_redundancy_lost` (`hw.psu_redundancy_lost`) | BMC·IPMI가 이중화 상실을 알림, 또는 PSU가 둘 이상인데 `ok`가 하나 이하 | — |
 | `hw_psu_failed` (`hw.psu_failed`) | PSU가 critical | — |
 | `hw_fan_failed` (`hw.fan_failed`) | 팬이 critical | — |
-| `hw_temperature` (`hw.temperature(level=…)`) | 온도 부품이 `level` 이상(BMC·칩의 문턱) | `level`: `warning`·`critical`(기본) |
+| `hw_temperature` (`hw.temperature(level=…)`) | 온도 부품이 `level` 이상(BMC·칩의 임계값) | `level`: `warning`·`critical`(기본) |
 | `hw_disk_failing` (`hw.disk_failing(…)`) | 디스크가 `level` 이상(SMART 실패·섹터 증가·NVMe 경고), 또는 마모가 `wear_percent` 이상 | `level`, `wear_percent` 1~100(기본 90) |
 | `hw_memory_errors` (`hw.memory_errors(corrected_per_hour=…)`) | 정정 불가 오류가 있음, 또는 지난 1시간 정정 오류가 `corrected_per_hour` 이상 | `corrected_per_hour` 0~100000(기본 10, 0이면 정정 불가만) |
 | `hw_raid_degraded` (`hw.raid_degraded`) | RAID(mdraid·BMC 저장 장치)가 warning 이상 | — |
@@ -169,7 +169,7 @@ orbivisorctl node power svc01                                         # 지금 W
   [링크 경보](cluster.md#링크-경보)의 나머지 규칙은 그대로다.
 - **기본 규칙 넷**(대상 없음 — 화면에만, [기본 안전 규칙](cluster.md#기본-안전-규칙)): `default-hw-psu-redundancy-lost`(warning),
   `default-hw-disk-failing`(warning, `level: warning`), `default-hw-memory-errors`(critical, 정정 불가만), `default-hw-raid-degraded`(warning).
-  하드웨어 원천이 없는 노드에서는 늘 거짓이라 시끄럽지 않다. 온도·팬은 BMC마다 문턱 품질이 달라 기본에서 뺐다 — 템플릿 "하드웨어 위험"으로
+  하드웨어 원천이 없는 노드에서는 늘 거짓이라 시끄럽지 않다. 온도·팬은 BMC마다 임계값 품질이 달라 기본에서 뺐다 — 템플릿 "하드웨어 위험"으로
   만든다.
 - **CLI.** `orbivisorctl alert rule create psu --when 'hw.psu_redundancy_lost' --severity critical --target phone`,
   `alert rule create hot --when 'node.temp_max > 85 for 2m' --target ops-mail`. 웹은 규칙 빌더의 "하드웨어" 묶음과 템플릿(하드웨어 위험·
@@ -214,7 +214,7 @@ HA 검사의 `power_off` 잎도 같은 읽기를 쓴다(리스가 오래된 노�
   바꾸고 **다시 부팅해** 카운터가 0이 될 때까지 참이다(풀리지 않는다). 정정 오류만 지난 1시간 창이다.
 - SMART는 30분 간격이라 디스크 판정이 그만큼 늦을 수 있다. 하드웨어 RAID 뒤 디스크는 `smartctl --scan-open`이 주는 장치(`-d megaraid,N` 등)만
   읽는다 — 컨트롤러 전용 도구(`storcli`·`ssacli`)는 쓰지 않는다(BMC Redfish 저장 장치로 대신).
-- hwmon 문턱은 칩 드라이버가 줄 때만 쓴다. BMC·IPMI가 주는 판정이 틀리면(늘 빨간 센서) `ignore`로 끈다.
+- hwmon 임계값은 칩 드라이버가 줄 때만 쓴다. BMC·IPMI가 주는 판정이 틀리면(늘 빨간 센서) `ignore`로 끈다.
 - 최근 하드웨어 이벤트 목록은 노드 메모리에만 있어 orbivisord를 다시 시작하면 비어 시작한다(새 항목만 알린다).
 - 스마트 PDU는 전력 원천(콘센트 W·kWh)으로만 읽는다 — PDU 자체의 온도·습도 센서·회로 차단기 경보·입력 전압은 하드웨어 상태에 넣지 않는다.
 - 스위치(상대 장비) 감시(SNMP·gNMI), 광 모듈 진단(`ethtool -m`), GPU, 펌웨어 판 목록·업데이트, 하드웨어 예측으로 자동 대응은 없다.

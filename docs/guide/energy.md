@@ -198,7 +198,7 @@ orbivisorctl energy carbon set --intensity 424 --timezone Asia/Seoul --schedule-
 - **잰 때의 강도로 기록한다.** 측정기가 표본마다 `co2_rate = W × 그 시각의 강도 ÷ 1000`(g/h)을 기록에 넣는다 — 강도를 바꿔도 **지난 기록은 바뀌지 않는다**(앞으로의
   표본부터). 지난 기간을 지금 강도로 다시 보려면 `recompute=current`(CLI `--recompute`, 탄소 설정이 없으면 400).
 - **PUE**는 기록에 곱하지 않고 답할 때 곱한다(kWh·탄소 합, 대시보드). `GET /energy`의 지금 W는 곱하지 않은 IT 전력이다. 사용량(VM) kWh·탄소에도 곱하지 않는다.
-- DPM 끄기 허용 창의 시간대도 이 `timezone`이다(없으면 UTC).
+- DPM 끄기 허용 시간대도 이 `timezone`이다(없으면 UTC).
 
 ## 계량에 걸기
 
@@ -230,7 +230,7 @@ orbivisorctl dpm apply r1                                   # 추천 적용(리�
 | 칸 | 기본 | 범위 | 뜻 |
 |---|---|---|---|
 | `mode` | `off` | `off`·`recommend`·`auto` | |
-| `target_low_pct` · `target_high_pct` | 45 · 81 | 20~95, 낮음 + 10 ≤ 높음 | 사용률 문턱(vSphere DPM 63 ± 18과 같음) |
+| `target_low_pct` · `target_high_pct` | 45 · 81 | 20~95, 하한 + 10 ≤ 상한 | 사용률 임계값(하한·상한)(vSphere DPM 63 ± 18과 같음) |
 | `off_window_mins` | 40 | 20~240 | 이만큼 모든 켜진 노드가 낮음 아래여야 끔 |
 | `on_window_mins` | 5 | 2~30 | 이만큼 높음 위면 깨움 |
 | `lookahead_hours` | 2 | 1~12 | 어제·지난주 같은 시각부터 내다볼 시간 |
@@ -240,7 +240,7 @@ orbivisorctl dpm apply r1                                   # 추천 적용(리�
 | `min_on_mins` | 60 | 10~1440 | 깨어난 노드를 다시 끄기까지 |
 | `max_cycles_per_day` | 2 | 1~10 | 노드마다 24시간 안 끄기 수 |
 | `auto_wake_for_ha` | `true` | | `recommend`에서도 HA 대비·노드 장애 깨우기는 스스로 |
-| `windows` | 없음(아무 때나) | 16줄까지 `{days, from, until}` | 끄기 허용 창(탄소 설정의 시간대, 자정 넘김 됨) |
+| `windows` | 없음(아무 때나) | 16줄까지 `{days, from, until}` | 끄기 허용 시간대(탄소 설정의 시간대, 자정 넘김 됨) |
 
 노드마다 전원 관리 설정(`NodePower` — 선언형 종류 `NodePower`, 파일 `270-node-power.yaml`):
 
@@ -308,7 +308,7 @@ orbivisorctl node power-settings delete svc04                    # 끄는·대�
 | 9 | 이 노드의 **노드 로컬 풀 볼륨을 쓰는 VM이 없음**(켜진 것도 꺼진 것도 — DPM은 디스크를 복사하지 않고, 꺼진 VM은 노드가 자면 켤 수 없음) | `local_disks` |
 | 10 | 로컬 디스크 복제의 복제 대상이 아님, 노드 로컬 백업 저장소·파일 복원 세션·도는 백업·복제 없음 | `replica_target`·`backup` |
 | 11 | 끈 뒤 N+1 `ok`·HA 예약·오버커밋 보통 입장·사용률(`높음 − 10`) | `ha_readiness`·`ha_reserve`·`overcommit`·`load` |
-| 12 | 켜진 노드 − 1 ≥ `min_on_hosts`이고 ≥ 투표 멤버 수 + 1, 조절(끄기 사이·깨운 뒤·하루 수), 허용 창 | `min_hosts`·`cooldown`·`window` |
+| 12 | 켜진 노드 − 1 ≥ `min_on_hosts`이고 ≥ 투표 멤버 수 + 1, 조절(끄기 사이·깨운 뒤·하루 수), 허용 시간대 | `min_hosts`·`cooldown`·`window` |
 
 - **손 대기가 넘을 수 있는 것**은 규칙 6의 "시험 안 됨"(손 대기가 곧 시험)과, `--ignore-limits`를 주면 규칙 12뿐이다. 다른 규칙을 넘어 끄고 싶으면 지금처럼
   `node drain` 뒤 손으로 끈다.
@@ -352,7 +352,7 @@ orbivisorctl node power-settings get svc04            # wake_verified: wol, 142 
 ```bash
 orbivisorctl node standby svc04 --dry-run     # 판정과 미리 보기(옮길 VM·끈 뒤 N+1)만
 orbivisorctl node standby svc04               # 유지보수 → 비우기 → node-standby(OS 종료)
-orbivisorctl node standby svc04 --ignore-limits   # 규칙 12(최소 노드·조절·허용 창)를 넘음
+orbivisorctl node standby svc04 --ignore-limits   # 규칙 12(최소 노드·조절·허용 시간대)를 넘음
 orbivisorctl node wake svc04                  # 대기·깨우기 실패 노드를 첫 방법부터
 orbivisorctl node wake --all                  # 그런 노드 모두(업그레이드 전)
 ```
@@ -440,7 +440,7 @@ active ─▶ evacuating ─(비우기 끝, VM 0)─▶ powering_off ─(리스 
 - **노드 목록·인프라 맵**: 단계 칩(대기·깨우는 중·비우는 중·끄는 중·깨우기 실패), 맵의 대기 노드는 흐리게 + 달(☾) 표시(오프라인 빨강과 다름).
 - **설정 › 일반**의 **스마트 PDU** 카드(관리자 — PDU마다 읽힘·콘센트 수·제어·레거시 경고·매핑한 노드, 더하기·고치기(지문 재기 단추)·시험(콘센트 표)·지우기),
   하드웨어 탭 **전력 원천** 대화상자의 **PDU 콘센트** 줄(PDU 고르기·콘센트 id, 어긋남 경고), 전원 관리 대화상자의 깨우기 방법 **PDU 콘센트**(관리자).
-- **설정 › 일반**의 **탄소** 카드(강도·시간대·주간 일정 표·PUE)와 **전원 관리(DPM)** 카드(모드·문턱·창·최소 노드·조절·허용 창·HA 자동 깨우기) + **미리 보기**(끌 노드와
+- **설정 › 일반**의 **탄소** 카드(강도·시간대·주간 일정 표·PUE)와 **전원 관리(DPM)** 카드(모드·임계값·판단 시간·예측 범위·최소 노드·조절·허용 시간대·HA 자동 깨우기) + **미리 보기**(끌 노드와
   옮길 VM·끈 뒤 N+1·아낄 W, 또는 노드마다 거절 까닭 표). 저장 막대로 저장(탄소는 통째, DPM은 바뀐 칸만).
 - **용량 계획 › 전원** 탭(`/capacity-planning?tab=power`): 추천 카드와 **적용**, 마지막 판단(멈춘 까닭·클러스터 사용률), 전원 관리 설정이 있는 노드의 단계·깨우기
   시험·대기 수·아낌, 최근 행동.
@@ -450,7 +450,7 @@ active ─▶ evacuating ─(비우기 끝, VM 0)─▶ powering_off ─(리스 
 ## 시험
 
 - **단위·API**(이 Mac·svc01 일반 시험): 원천 파서(Redfish 새·옛·PSU 합, DCMI, SDR W, hwmon·RAPL 가짜 sysfs), 원천 차례, 모델·VM 몫·유휴 배우기, `intensity_at`·`integrate`,
-  `dpm::plan`(§10 코드마다 거절·지나는 경우, 비대칭 창, 내다보기, 한 번에 하나, 깨우기 고르기), `advance`, WoL 패킷·서브넷 고르기, API(가짜 BMC·가짜 WoL — 손 대기 끝까지,
+  `dpm::plan`(§10 코드마다 거절·지나는 경우, 비대칭 판단 시간, 예측 범위, 한 번에 하나, 깨우기 고르기), `advance`, WoL 패킷·서브넷 고르기, API(가짜 BMC·가짜 WoL — 손 대기 끝까지,
   BMC `Reset On`, 깨우기 시험, 15분 실패, 리더 바뀜을 두 Raft 구성원으로).
 - **여러 데몬 `dpm-it`**(`cargo test -p orbivisord --features dpm-it --test dpm`, CI `linux-kvm`): 한 호스트 opld 다섯(투표 셋 + learner 둘), QEMU TCG VM 넷, 가짜
   WoL 수신기·가짜 Redfish(켜기 → 그 데몬 다시 띄움), `[test] host_poweroff = "exit"`. 차례: 깨우기 시험(WoL·BMC) → auto → learner 대기 → 자리 모자람 → 깨움 →

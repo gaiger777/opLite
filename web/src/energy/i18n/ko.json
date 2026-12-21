@@ -99,7 +99,7 @@
       "load": "VM을 받으면 다른 노드가 너무 바빠짐",
       "min_hosts": "최소 켜 둘 노드 수를 지키지 못함",
       "cooldown": "마지막 끄기·깨우기에서 너무 이름",
-      "window": "끄기 허용 창 밖"
+      "window": "끄기 허용 시간대 밖"
     },
     "hold": {
       "mode_off": "DPM이 꺼져 있어 아무것도 끄지 않습니다.",
@@ -109,7 +109,7 @@
       "waking": "노드를 깨우는 중이라 끄기를 멈췄습니다.",
       "not_idle": "클러스터가 노드를 끌 만큼 한가하지 않습니다.",
       "lookahead": "곧 부하가 오를 것으로 보입니다(어제·지난주 같은 시각).",
-      "no_history": "내다볼 기록이 아직 모자랍니다(첫 1주)."
+      "no_history": "예측할 기록이 아직 모자랍니다(첫 1주)."
     },
     "wakeReason": {
       "load": "부하가 높음",
@@ -290,8 +290,8 @@
         "add": "일정 줄 더하기"
       },
       "windows": {
-        "empty": "허용 창 없음 — 아무 때나 끌 수 있음(내다보기는 그대로 막음).",
-        "add": "창 더하기"
+        "empty": "허용 시간대 없음 — 아무 때나 끌 수 있음(예측 범위에 따른 막기는 그대로).",
+        "add": "시간대 추가"
       },
       "days": "{{n}}번 줄 요일",
       "from": "시작",
@@ -309,33 +309,33 @@
           "recommend": "적용할 추천을 보입니다. HA 깨우기는 스스로 합니다.",
           "auto": "스스로 끄고 깨웁니다(깨우기 시험을 지난 노드만)."
         },
-        "thresholds": "문턱",
-        "thresholdsShort": "낮음 아래면 노드를 끄고, 높음 위면 깨움",
-        "windows": "창·내다보기",
-        "windowsShort": "얼마나 오래 낮거나 높아야 하는지, 얼마나 앞을 보는지",
+        "thresholds": "임계값",
+        "thresholdsShort": "사용률이 하한 아래면 노드를 끄고, 상한 위면 깨움",
+        "windows": "판단 시간·예측 범위",
+        "windowsShort": "하한·상한을 얼마나 이어서 벗어나야 하는지, 몇 시간 앞까지 예측하는지",
         "windowsValue": "{{off}}분 낮으면 끔, {{on}}분 높으면 깨움",
         "limits": "조절",
         "limitsShort": "켜 둘 노드 수·끄기 사이·하루 끄기 수",
         "limitsValue": "노드 {{hosts}}대 이상 켜 둠",
-        "allowed": "끄기 허용 창",
+        "allowed": "끄기 허용 시간대",
         "allowedShort": "DPM이 노드를 끌 수 있는 때(탄소와 같은 시간대)",
         "anytime": "아무 때나",
         "haShort": "추천 모드에서도 HA 대비·노드 장애 깨우기는 스스로"
       },
       "field": {
         "mode": "모드",
-        "target_low_pct": "낮음",
-        "target_high_pct": "높음",
-        "off_window_mins": "낮은 시간",
-        "on_window_mins": "높은 시간",
-        "lookahead_hours": "내다보기",
-        "require_history": "내다볼 기록이 없으면 끄지 않음",
+        "target_low_pct": "하한",
+        "target_high_pct": "상한",
+        "off_window_mins": "끄기 판단 시간",
+        "on_window_mins": "깨우기 판단 시간",
+        "lookahead_hours": "예측 범위",
+        "require_history": "예측할 기록이 없으면 끄지 않음",
         "min_on_hosts": "켜 둘 노드",
         "off_cooldown_mins": "끄기 사이",
         "min_on_mins": "켠 뒤 최소",
         "max_cycles_per_day": "하루 끄기 수",
         "auto_wake_for_ha": "HA 깨우기 스스로",
-        "windows": "허용 창"
+        "windows": "허용 시간대"
       },
       "preview": {
         "title": "미리 보기",
@@ -345,7 +345,7 @@
       },
       "errors": {
         "range": "범위 밖입니다.",
-        "gap": "높음은 낮음보다 10 이상 커야 합니다.",
+        "gap": "상한은 하한보다 10 이상 커야 합니다.",
         "intensity": "0~2,000 사이 정수를 넣으세요.",
         "timezone": "모르는 시간대입니다(Asia/Seoul 같은 IANA 이름).",
         "pue": "1.0~3.0 사이 수를 넣으세요.",
