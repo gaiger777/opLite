@@ -464,3 +464,5 @@
 1 66685e19f08b3270e5383bdac434a6f4d5b7af00dca3edd5ec8fed5e7fc13251
 # 계획 141: GuestToolsStatus.reinstall(다시 깔기 표 — 없으면 쓰지 않음, 기능 guest-tools-rerun을 모든 노드가 알 때만 씀; 옛 노드는 deny_unknown_fields라 풀지 못하므로 섞인 판에서는 쓰지 않음) → 같은 번호
 1 9e41b337ebb1e75e2f3e6996bdcdccc7eb665046176691ce31a80426f0205269
+# 계획 142: failover 타입(FailoverStatus·PromoteRequest — API 응답·요청일 뿐 저장하지 않음) 추가 → 같은 번호
+1 9f27bf893ad0d23080be070807dd94ac3c10b7764e9fcc72853c4013b4795a13

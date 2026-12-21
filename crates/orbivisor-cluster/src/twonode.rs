@@ -42,10 +42,12 @@ pub struct PromoteMark {
 }
 
 /// 노드가 둘인 멤버십에서 이 노드의 자리
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pair {
     /// 상대 노드
     pub peer: NodeId,
+    /// 상대의 첫 클러스터 주소
+    pub peer_addr: String,
     /// 이 노드만 투표 멤버(상대는 learner)
     pub sole_voter: bool,
     /// 이 노드만 learner(상대가 투표 멤버)
@@ -66,6 +68,7 @@ pub fn pair_of(state: &QuorumState, me: NodeId) -> Option<Pair> {
     let voters: Vec<NodeId> = state.membership.voter_ids().collect();
     Some(Pair {
         peer,
+        peer_addr: state.membership.get_node(&peer)?.addr().to_string(),
         sole_voter: voters == [me],
         standby: voters == [peer],
     })
@@ -145,7 +148,16 @@ pub fn held_step(me: NodeId, my_term: u64, view: &FailoverView) -> HeldStep {
 
 /// 올라감 표시를 쓴다(임시 파일에 쓰고 옮김, 0600).
 pub fn write_promote(dir: &Path, mark: &PromoteMark) -> std::io::Result<()> {
-    let tmp = dir.join(format!("{PROMOTE_FILE}.tmp"));
+    write_mark(dir, PROMOTE_FILE, mark)
+}
+
+/// 고친 표시를 바로 쓴다(붙잡힌 주 노드가 상대를 끄고 선거를 켤 때 — 감사 기록용, 저장소는 고치지 않음).
+pub fn write_promoted(dir: &Path, mark: &PromoteMark) -> std::io::Result<()> {
+    write_mark(dir, PROMOTED_FILE, mark)
+}
+
+fn write_mark(dir: &Path, name: &str, mark: &PromoteMark) -> std::io::Result<()> {
+    let tmp = dir.join(format!("{name}.tmp"));
     {
         let mut options = std::fs::OpenOptions::new();
         options.write(true).create(true).truncate(true);
@@ -155,7 +167,7 @@ pub fn write_promote(dir: &Path, mark: &PromoteMark) -> std::io::Result<()> {
         file.write_all(&serde_json::to_vec(mark)?)?;
         file.sync_all()?;
     }
-    std::fs::rename(&tmp, dir.join(PROMOTE_FILE))
+    std::fs::rename(&tmp, dir.join(name))
 }
 
 fn read_mark(path: &Path) -> Result<Option<PromoteMark>, String> {
@@ -258,6 +270,7 @@ mod tests {
             pair_of(&s, id(1)),
             Some(Pair {
                 peer: id(2),
+                peer_addr: "node-2".into(),
                 sole_voter: true,
                 standby: false
             })
@@ -266,6 +279,7 @@ mod tests {
             pair_of(&s, id(2)),
             Some(Pair {
                 peer: id(1),
+                peer_addr: "node-1".into(),
                 sole_voter: false,
                 standby: true
             })

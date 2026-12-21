@@ -168,6 +168,8 @@ pub struct AppState {
     pub keys: Arc<crate::key_ring::KeyRing>,
     /// 스마트 PDU(계획 123): PDU별 자물쇠·시험 속도 제한·리더의 마지막 읽기
     pub pdu: Arc<crate::pdu::PduMemory>,
+    /// 노드 2대 자동 넘겨받기(계획 142 — opld가 띄운다). 없으면 `GET /cluster/failover`는 `off`다.
+    pub failover: Option<Arc<crate::failover::Failover>>,
 }
 
 impl AppState {
@@ -257,6 +259,7 @@ impl AppState {
             fleet: Arc::default(),
             fleet_tunnels,
             fleet_receiver: None,
+            failover: None,
         }
     }
 }

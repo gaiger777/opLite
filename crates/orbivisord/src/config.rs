@@ -1892,6 +1892,11 @@ pub struct TestSection {
     #[cfg(feature = "chaos-it")]
     #[serde(default)]
     pub fake_hypervisor: bool,
+    /// 노드 2대 넘겨받기(계획 142)의 기다림(초): HA `fence_after`에 여유를 더하지 않고 이 값을 가장 짧은 기다림으로 쓴다
+    /// (기본은 `fence_after` + 30초, 아무리 짧아도 60초). 데몬 시험이 넘겨받기를 빨리 본다.
+    #[cfg(feature = "chaos-it")]
+    #[serde(default)]
+    pub takeover_after_secs: Option<u64>,
     /// 클러스터 업그레이드 시험(계획 118): 꾸러미 Task를 apt 대신 흉내 내고(`{data_dir}/fail-upgrade`가 있으면 실패), 다시 켜기
     /// Task는 프로세스를 끝낸다(시험이 다시 띄운다). 노드는 업데이트를 확인하는 노드로 알린다.
     #[cfg(feature = "rolling-it")]

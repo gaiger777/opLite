@@ -25,6 +25,7 @@ mod cpu_hook;
 mod data_format;
 // 노드 내장 DHCP(계획 107 §5)
 mod dhcp;
+mod failover_boot;
 #[cfg(feature = "ha-it")]
 mod fault;
 mod fence_watch;

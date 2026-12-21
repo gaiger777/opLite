@@ -35,6 +35,7 @@ mod console;
 mod cpu;
 mod cpu_baseline;
 mod dashboard;
+pub mod failover;
 // 원인 찾기(계획 138-3)
 mod declarative;
 mod diagnose;
@@ -482,6 +483,8 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(cluster::get_cluster))
         .routes(routes!(cluster::get_ca))
         .routes(routes!(cluster::get_cluster_features))
+        .routes(routes!(failover::get_failover))
+        .routes(routes!(failover::promote))
         .routes(routes!(cluster::get_version))
         .routes(routes!(health::get_health))
         .routes(routes!(cluster::list_api_endpoints))

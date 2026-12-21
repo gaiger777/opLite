@@ -1,0 +1,90 @@
+//! 노드 2대 넘겨받기(계획 142)의 켜질 때 지킴. 클러스터 저장소를 열기 전에 돈다.
+//!
+//! 1. 대기 노드가 남긴 올라감 표시가 있으면 이 노드만 투표 멤버로 고친다.
+//! 2. 노드가 둘인 멤버십에서 이 노드가 단독 투표 노드면 상대에게 자리를 묻는다. 상대가 따르면 그대로 열고, 상대가 주 노드면
+//!    저장소를 옆으로 옮겨 빈 저장소로 연다(커밋된 갈라진 꼬리는 Raft가 잘라 내지 못한다). 답이 없거나 아직 모르면 투표를
+//!    낮추고 선거를 끈 채 연다 — 그 뒤는 `orbivisor_api::failover::Failover`가 이어 간다.
+
+use std::path::Path;
+use std::time::Duration;
+
+use orbivisor_cluster::twonode::{self, HeldStep};
+use orbivisor_cluster::types::NodeId;
+use orbivisor_peer::Peers;
+
+/// 켜질 때 상대에게 묻는 시간
+const ASK_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// 저장소를 어떻게 열지
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Boot {
+    /// 평소처럼 연다.
+    Open,
+    /// 선거를 끈 채 연다(상대를 확인하기 전).
+    Held,
+}
+
+/// `dir`은 클러스터 저장소 디렉터리. 표시·멤버십을 읽지 못하면 로그로 남기고 평소처럼 연다. 붙잡아야 하는데 투표를 낮추지
+/// 못하면(선거를 꺼도 리더로 돌아오므로) 시작을 실패로 돌린다 — systemd가 다시 시도한다.
+pub async fn guard(dir: &Path, me: NodeId, peers: &Peers) -> anyhow::Result<Boot> {
+    match twonode::apply_promote(dir, me) {
+        Ok(Some(mark)) => tracing::warn!(
+            peer = %mark.peer,
+            how = %mark.how,
+            "two-node takeover: this node is now the only voter"
+        ),
+        Ok(None) => {}
+        Err(e) => tracing::error!(error = %e, "two-node takeover: cannot apply the takeover mark"),
+    }
+    let pair = match twonode::pair_in(dir, me) {
+        Ok(Some(pair)) if pair.sole_voter => pair,
+        Ok(_) => return Ok(Boot::Open),
+        Err(e) => {
+            tracing::warn!(error = %e, "two-node takeover: cannot read the membership");
+            return Ok(Boot::Open);
+        }
+    };
+    let term = twonode::vote_term(dir).unwrap_or(0);
+    let step = match peers
+        .failover_view(pair.peer, &pair.peer_addr, ASK_TIMEOUT)
+        .await
+    {
+        Ok(view) => twonode::held_step(me, term, &view),
+        Err(e) => {
+            tracing::warn!(peer = %pair.peer, error = %e.message(), "two-node: the other node does not answer; starting held");
+            HeldStep::Wait
+        }
+    };
+    match step {
+        HeldStep::Release => Ok(Boot::Open),
+        HeldStep::Yield => match twonode::set_aside(dir, unix_now()) {
+            Ok(to) => {
+                tracing::warn!(
+                    peer = %pair.peer,
+                    old = %to.display(),
+                    "two-node: the other node took over; joining it with an empty store (the old store is kept)"
+                );
+                Ok(Boot::Open)
+            }
+            Err(e) => {
+                tracing::error!(error = %e, "two-node: cannot move the store aside; starting held");
+                hold(dir, me)
+            }
+        },
+        HeldStep::Wait => hold(dir, me),
+    }
+}
+
+fn hold(dir: &Path, me: NodeId) -> anyhow::Result<Boot> {
+    twonode::hold_leadership(dir, me).map_err(|e| {
+        anyhow::anyhow!("two-node: cannot hold leadership before asking the other node: {e}")
+    })?;
+    Ok(Boot::Held)
+}
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}

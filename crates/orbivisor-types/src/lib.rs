@@ -31,6 +31,7 @@ pub mod disk_key;
 pub mod dpm;
 pub mod dr;
 pub mod energy;
+pub mod failover;
 pub mod fence;
 pub mod file_restore;
 pub mod firmware;

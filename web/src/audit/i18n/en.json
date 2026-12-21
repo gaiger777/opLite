@@ -98,6 +98,7 @@
       "POST /certificates/{key}/actions/renew": "Renew certificate {{key}}",
       "POST /cluster/join": "Join a node to the cluster",
       "POST /cluster/join-tokens": "Create a node join token",
+      "POST /cluster/promote": "Take over as the only voter from a powered-off peer",
       "POST /dr-plans": "Create a recovery plan",
       "PUT /dr-plans/{key}": "Change recovery plan {{key}}",
       "DELETE /dr-plans/{key}": "Delete recovery plan {{key}}",
@@ -445,6 +446,9 @@
       },
       "network-zone": {
         "auto": "Network zone {{key}} created automatically for existing networks"
+      },
+      "cluster": {
+        "takeover": "Node {{key}} took over as the only voter"
       },
       "cluster-upgrade": {
         "finish": "Cluster upgrade {{key}} finished"

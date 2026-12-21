@@ -2570,6 +2570,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/cluster/failover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 이 노드의 넘겨받기 상태(응답한 노드의 것). 노드가 둘이 아니면 `role: off`. */
+        get: operations["get_failover"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/cluster/features": {
         parameters: {
             query?: never;
@@ -2617,6 +2634,27 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["create_join_token"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/cluster/promote": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 노드 2대 클러스터에서 상대 노드가 꺼졌다고 운영자가 보증하고 이 노드(응답한 노드)를 단독 투표 노드로 올린다. 대기 노드는
+         *     데몬이 다시 시작하며 올라가고(몇 초 동안 API가 끊긴다), 붙잡힌 주 노드는 선거를 켠다. 상대가 답하거나 넘겨받기 자리가
+         *     아니면 409 `failover_not_now`, `confirm`이 상대 노드 이름이 아니면 400.
+         */
+        post: operations["promote"];
         delete?: never;
         options?: never;
         head?: never;
@@ -15614,6 +15652,11 @@ export interface components {
         };
         /** @enum {string} */
         FailoverMode: "planned" | "disaster";
+        /**
+         * @description 넘겨받지 못하는 까닭
+         * @enum {string}
+         */
+        FailoverProblem: "no_fencing" | "fence_failed";
         /** @description `POST /dr-plans/{key}/actions/failover` 본문 */
         FailoverRequest: {
             /** @description 재해: 복구 지점이 없는 VM을 모두 `skipped`로 두고 진행(옛 칸 — `skip_vms`를 쓴다). 계획된 이전에 주면 400. */
@@ -15629,6 +15672,32 @@ export interface components {
             point_in_time?: number;
             /** @description 재해: 복구 지점이 없으면 건너뛸 VM(원본 이름 — 사용자가 본 목록, 리뷰 2). 계획된 이전에 주면 400. */
             skip_vms?: string[];
+        };
+        /**
+         * @description 넘겨받기에서 이 노드의 자리
+         * @enum {string}
+         */
+        FailoverRole: "off" | "primary" | "standby" | "held";
+        /** @description 이 노드의 넘겨받기 상태 */
+        FailoverStatus: {
+            /** @description 지금 손으로 올릴 수 있다(`POST /cluster/promote`) */
+            can_promote?: boolean;
+            /** @description 상대 노드 이름(모르면 id) */
+            peer?: string;
+            /** @description 마지막으로 물었을 때 상대가 답했는지(아직 묻지 않았으면 없음) */
+            peer_reachable?: boolean;
+            problem?: components["schemas"]["FailoverProblem"];
+            role: components["schemas"]["FailoverRole"];
+            /**
+             * Format: int64
+             * @description 상대가 이만큼 답하지 않으면 전원을 끄고 넘겨받는다(초)
+             */
+            takeover_after_secs?: number;
+            /**
+             * Format: int64
+             * @description 상대가 답하지 않은 지 몇 초
+             */
+            unreachable_secs?: number;
         };
         /**
          * @description 장애의 무게
@@ -43638,6 +43707,33 @@ export interface operations {
             };
         };
     };
+    get_failover: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FailoverStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     get_cluster_features: {
         parameters: {
             query?: never;
@@ -43716,6 +43812,36 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["CreatedJoinToken"];
                 };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    promote: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PromoteRequest"];
+            };
+        };
+        responses: {
+            /** @description Taking over */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             "4XX": {
                 headers: {

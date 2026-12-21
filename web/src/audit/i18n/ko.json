@@ -98,6 +98,7 @@
       "POST /certificates/{key}/actions/renew": "인증서 {{key}} 갱신",
       "POST /cluster/join": "클러스터에 노드 합류",
       "POST /cluster/join-tokens": "노드 합류 토큰 만들기",
+      "POST /cluster/promote": "꺼진 상대 노드 대신 단독 투표 노드로 올리기",
       "POST /dr-plans": "복구 계획 만들기",
       "PUT /dr-plans/{key}": "복구 계획 {{key}} 바꾸기",
       "DELETE /dr-plans/{key}": "복구 계획 {{key}} 지우기",
@@ -445,6 +446,9 @@
       },
       "network-zone": {
         "auto": "기존 네트워크의 영역 {{key}} 자동으로 만듦"
+      },
+      "cluster": {
+        "takeover": "노드 {{key}}이(가) 단독 투표 노드로 넘겨받음"
       },
       "cluster-upgrade": {
         "finish": "클러스터 업그레이드 {{key}} 끝남"

@@ -312,6 +312,9 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     ("GET", "/cluster/api-endpoints", Root(ClusterRead)),
     ("POST", "/cluster/join-tokens", Root(ClusterAdmin)),
     ("POST", "/cluster/join", Public),
+    // 계획 142: 노드 2대 넘겨받기 — 상태는 읽기, 손으로 올리기는 노드 빼기처럼 관리자만
+    ("GET", "/cluster/failover", Root(ClusterRead)),
+    ("POST", "/cluster/promote", Root(ClusterAdmin)),
     ("GET", "/settings", Root(ClusterRead)),
     ("PATCH", "/settings", Root(ClusterAdmin)),
     // 보안 기준 점검(계획 104): 클러스터·노드 항목은 루트 `cluster.read`, VM 항목은 볼 수 있는 VM만(핸들러가 거름)

@@ -543,6 +543,15 @@ enum ClusterCmd {
         #[arg(long)]
         force: bool,
     },
+    /// 노드 2대 자동 넘겨받기(계획 142): 응답한 노드(`--server`)의 자리(주·대기·붙잡힘), 상대가 답하는지, 넘겨받지 못하는 까닭
+    Failover,
+    /// 노드 2대 클러스터에서 상대 노드가 꺼졌다고 보증하고 응답한 노드(`--server`)를 단독 투표 노드로 올린다. 상대가 답하면
+    /// 거절된다. 상대가 실제로 돌고 있으면 두 노드가 함께 주 노드가 될 수 있으니 꺼진 것을 확인한 뒤에만 쓴다.
+    Promote {
+        /// 상대 노드 이름(확인)
+        #[arg(long)]
+        confirm: String,
+    },
     /// 클러스터 업그레이드(계획 118): 사전 점검·계획, 노드를 하나씩(위트니스 처음, 리더 마지막) 유지보수 → 비우기 →
     /// 꾸러미 → 다시 켜기 → 건강 확인 → 유지보수 풀기, 일시정지·이어 가기·중단·다시 시도·건너뛰기
     Upgrade {
@@ -10890,6 +10899,25 @@ async fn cluster(
                 .await?;
             writeln!(out, "{}", cell(&created["url"]))?;
         }
+        ClusterCmd::Failover => {
+            let view = client.get("/cluster/failover").await?;
+            if json_out {
+                print_json(out, &view)?;
+                return Ok(());
+            }
+            for line in failover_lines(&view) {
+                writeln!(out, "{line}")?;
+            }
+        }
+        ClusterCmd::Promote { confirm } => {
+            client
+                .post("/cluster/promote", &json!({ "confirm": confirm }))
+                .await?;
+            writeln!(
+                out,
+                "taking over from {confirm}: this node becomes the only voter (a standby restarts orbivisord first)"
+            )?;
+        }
         ClusterCmd::RemoveNode { node, force } => {
             if !force {
                 bail!("removing a node cannot be undone; pass --force to confirm");
@@ -10902,6 +10930,54 @@ async fn cluster(
         }
     }
     Ok(())
+}
+
+/// `cluster failover`의 줄들
+fn failover_lines(view: &Value) -> Vec<String> {
+    let role = view["role"].as_str().unwrap_or("off");
+    let mut lines = vec![format!(
+        "role: {}",
+        match role {
+            "primary" => "primary (the only voter)",
+            "standby" => "standby (takes over when the primary stops answering)",
+            "held" => "held (waiting to confirm the other node before electing)",
+            _ => "off (not a two-node cluster)",
+        }
+    )];
+    if role == "off" {
+        return lines;
+    }
+    let peer = view["peer"].as_str().unwrap_or("?");
+    let answers = match (
+        view["peer_reachable"].as_bool(),
+        view["unreachable_secs"].as_u64(),
+    ) {
+        (Some(true), _) => "answers".to_string(),
+        (Some(false), Some(secs)) => format!("does not answer for {secs}s"),
+        (Some(false), None) => "does not answer".to_string(),
+        (None, _) => "not asked yet".to_string(),
+    };
+    lines.push(format!("peer: {peer} ({answers})"));
+    if let Some(after) = view["takeover_after_secs"].as_u64()
+        && role != "primary"
+    {
+        lines.push(format!("takes over after: {after}s without an answer"));
+    }
+    match view["problem"].as_str() {
+        Some("no_fencing") => lines.push(format!(
+            "problem: {peer} has no power fencing; set it with `orbivisorctl node fence set {peer} -f FILE`"
+        )),
+        Some("fence_failed") => {
+            lines.push(format!("problem: cannot power off {peer} or confirm it is off"))
+        }
+        _ => {}
+    }
+    if view["can_promote"] == true {
+        lines.push(format!(
+            "once {peer} is off: orbivisorctl cluster promote --confirm {peer}"
+        ));
+    }
+    lines
 }
 
 /// 노드를 뺀 뒤 손으로 할 일(`DELETE /nodes/{key}`의 200 `warnings` — 예: Ceph 데몬 노드). 204면 없다.
@@ -13357,6 +13433,35 @@ async fn login(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn failover_lines_say_why_a_standby_does_not_take_over() {
+        assert_eq!(
+            failover_lines(&json!({ "role": "off" })),
+            ["role: off (not a two-node cluster)"]
+        );
+        let lines = failover_lines(&json!({
+            "role": "standby", "peer": "n1", "peer_reachable": false, "unreachable_secs": 75,
+            "takeover_after_secs": 60, "problem": "no_fencing", "can_promote": true
+        }));
+        assert_eq!(
+            lines,
+            [
+                "role: standby (takes over when the primary stops answering)",
+                "peer: n1 (does not answer for 75s)",
+                "takes over after: 60s without an answer",
+                "problem: n1 has no power fencing; set it with `orbivisorctl node fence set n1 -f FILE`",
+                "once n1 is off: orbivisorctl cluster promote --confirm n1",
+            ]
+        );
+        let primary = failover_lines(&json!({
+            "role": "primary", "peer": "n2", "peer_reachable": true, "takeover_after_secs": 60
+        }));
+        assert_eq!(
+            primary,
+            ["role: primary (the only voter)", "peer: n2 (answers)"]
+        );
+    }
 
     #[test]
     fn token_expiry_forms() {

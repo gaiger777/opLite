@@ -434,6 +434,8 @@ pub struct Member {
     raft_watch: JoinHandle<()>,
     /// 서버 태스크가 끝나거나 Raft가 멈추면 그 이유가 온다.
     exited: mpsc::Receiver<String>,
+    /// 노드 2대 넘겨받기 감시(계획 142). 위트니스면 없다.
+    failover: Option<JoinHandle<()>>,
 }
 
 impl Member {
@@ -479,6 +481,13 @@ impl Member {
         let peers = Arc::new(Peers::new(&tls).with_runtimes(rt.core.clone(), rt.work.clone()));
         let mut cluster_config = ClusterConfig::new(id, cluster_dir(config));
         cluster_config.raft = raft_config(config.witness);
+        // 노드 2대 넘겨받기(계획 142): 저장소를 열기 전에 올라감 표시를 적용하고, 단독 투표 노드면 상대를 먼저 확인한다.
+        if !config.witness
+            && crate::failover_boot::guard(&cluster_config.data_dir, id, &peers).await?
+                == crate::failover_boot::Boot::Held
+        {
+            cluster_config.raft.enable_elect = false;
+        }
         cluster_config.write_timeout = WRITE_TIMEOUT;
         cluster_config.store_cache_bytes = Some(config.runtime.store_cache_bytes());
         let network = GrpcNetwork::new(peers.clone());
@@ -978,6 +987,19 @@ impl Member {
             state.keys = key_ring.clone();
             // 헬스 체크가 실행기 확인과 HA 리스(아래에서 띄운 뒤)를 본다.
             state.runtimes = runtimes;
+            // 노드 2대 넘겨받기(계획 142): 올라가거나 물러날 때 데몬을 다시 시작한다(systemd가 다시 띄운다).
+            let restart_tx = exited_tx.clone();
+            state.failover = Some(Arc::new(orbivisor_api::failover::Failover::new(
+                cluster.clone(),
+                cluster_dir(config),
+                state.fence.clone(),
+                peers.clone(),
+                state.audit.clone(),
+                Box::new(move |why| {
+                    let _ = restart_tx.try_send(why);
+                }),
+                failover_timing(config),
+            )));
             let created = match password {
                 Some((admin_password, sdn)) => {
                     let token = issue_join_token(&state, DEFAULT_JOIN_TTL)
@@ -1530,6 +1552,7 @@ impl Member {
         });
         let audit = state.audit.clone();
         let services_state = state.clone();
+        let failover = state.failover.clone().map(|f| on(&rt.core, || f.spawn()));
         let app = orbivisor_api::router(state);
         // 내장 UI를 끄면 API만 연다(UI는 따로 둔 포털이 준다).
         let app = if config.web.enabled {
@@ -1625,6 +1648,7 @@ impl Member {
             liveness,
             raft_watch,
             exited,
+            failover,
         };
         Ok((member, created))
     }
@@ -1726,6 +1750,7 @@ impl Member {
             liveness: Some(liveness),
             raft_watch,
             exited,
+            failover: None,
         })
     }
 
@@ -1845,6 +1870,9 @@ impl Member {
     pub async fn close(mut self, left: bool) -> anyhow::Result<()> {
         // 아래에서 저장소를 닫아 Raft가 멈춰도 실패로 알리지 않는다.
         self.raft_watch.abort();
+        if let Some(f) = &self.failover {
+            f.abort();
+        }
         // 역할 전환을 먼저 멈춘다(진행 중인 전환은 끝까지 간다).
         self.roles.shutdown().await;
         if let Some(services) = self.services.take() {
@@ -2087,6 +2115,18 @@ fn serve_peer(
         r
     });
     Server { stop, task }
+}
+
+/// 넘겨받기 시간(시험 빌드는 `[test] takeover_after_secs`로 줄인다)
+fn failover_timing(_config: &Config) -> orbivisor_api::failover::FailoverTiming {
+    #[allow(unused_mut)]
+    let mut timing = orbivisor_api::failover::FailoverTiming::default();
+    #[cfg(feature = "chaos-it")]
+    if let Some(secs) = _config.test.takeover_after_secs {
+        timing.margin = Duration::ZERO;
+        timing.min_takeover = Duration::from_secs(secs);
+    }
+    timing
 }
 
 /// Raft가 멈추면(저장소 쓰기 실패나 저장소 스레드 멈춤으로 openraft가 멈춘 경우) 그 이유를 `exited`로
