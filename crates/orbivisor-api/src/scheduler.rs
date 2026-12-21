@@ -1817,12 +1817,7 @@ pub fn blocks_every_move(vm: &Vm, inv: &Inventory, from: Uuid) -> Option<MoveBlo
                 .err()
                 .map(|message| MoveBlocked::on("numa", n, message)),
         };
-        match blocked {
-            None => return None,
-            Some(b) => {
-                first.get_or_insert(b);
-            }
-        }
+        first.get_or_insert(blocked?);
     }
     first
 }
