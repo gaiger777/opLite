@@ -20,6 +20,7 @@ export type SimStepResult = components["schemas"]["SimStepResult"];
 export type SimFailure = components["schemas"]["SimFailure"];
 export type SimNodeAfter = components["schemas"]["SimNodeAfter"];
 export type SimDrainResult = components["schemas"]["SimDrainResult"];
+export type SimRefused = components["schemas"]["SimRefused"];
 export type SimulateRequest = components["schemas"]["SimulateRequest"];
 export type SimulateResponse = components["schemas"]["SimulateResponse"];
 

@@ -489,7 +489,7 @@ pub(crate) fn build_plan(
             {
                 not_placed.push(format!("{} ({})", v.name, why.reason));
                 if v.reason.is_none() {
-                    // 갈래가 있으면 화면이 제 말로 옮긴다(스케줄러의 CPU·NUMA·오버커밋 글은 갈래 없이 영어)
+                    // 갈래가 있으면 화면이 제 말로 옮긴다
                     v.reason = Some(why.reason.clone());
                     v.reason_code = why.code.clone();
                     v.reason_params = why.params.clone();

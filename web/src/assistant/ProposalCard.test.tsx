@@ -410,7 +410,9 @@ describe("drain blocked reasons by code", () => {
       ].map((m) => m[1]!);
     const codes = [...found("tasks/drain.rs"), ...found("simulate_api.rs")];
     expect(new Set(codes).size).toBeGreaterThanOrEqual(6);
-    for (const code of [...codes, "affinity_partner_hidden", "local_cdrom_hidden"]) {
+    // 스케줄러가 주는 갈래(scheduler.rs의 MoveBlocked·오버커밋)
+    const scheduler = ["cpu_not_migratable", "cpu_model", "numa", "overcommit"];
+    for (const code of [...codes, ...scheduler, "affinity_partner_hidden", "local_cdrom_hidden"]) {
       for (const lng of ["en", "ko"]) {
         expect(i18n.exists(`assistant.drainBlocked.${code}`, { lng }), `${lng} ${code}`).toBe(true);
       }
@@ -429,6 +431,23 @@ describe("drain blocked reasons by code", () => {
     );
     expect(drainBlockedText(ko, { reason: "no node with capacity", code: "no_capacity" })).toBe(
       "받을 자리가 있는 노드가 없습니다",
+    );
+    expect(
+      drainBlockedText(ko, {
+        reason: "no node has room for …",
+        code: "overcommit",
+        params: {
+          need_vcpus: "4",
+          need_mib: "1024",
+          node: "b",
+          left_vcpus: "3",
+          vcpus: "4",
+          left_mib: "7168",
+          total_mib: "8192",
+        },
+      }),
+    ).toBe(
+      "오버커밋 한도 때문에 받을 노드가 없습니다(vCPU 4개, 메모리 1024 MiB 필요). 가장 여유 있는 노드 b에 vCPU 3/4개, 메모리 7168/8192 MiB가 남았습니다",
     );
     // 모르는 code·값이 모자람·code 없음은 서버 문구
     expect(drainBlockedText(ko, { reason: "r1", code: "brand_new" })).toBe("r1");

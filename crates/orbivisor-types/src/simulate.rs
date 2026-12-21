@@ -423,12 +423,13 @@ pub struct SimRefused {
     /// 영어 문구(API·CLI 사용자, 모르는 `code`를 만난 화면이 그대로 보인다)
     pub reason: String,
     /// 화면이 번역할 까닭의 종류(비우기: `hvf_node`·`placement_rule`·`local_disks`·`no_capacity`·`affinity_partner`·
-    /// `affinity_partner_hidden`·`local_cdrom`·`local_cdrom_hidden`). 없으면 `reason`만 있다(스케줄러의 CPU·NUMA·
-    /// 오버커밋 문구, VM 더하기, 옛 노드).
+    /// `affinity_partner_hidden`·`local_cdrom`·`local_cdrom_hidden`, 스케줄러: `cpu_not_migratable`·`cpu_model`·`numa`·
+    /// `overcommit`). 없으면 `reason`만 있다(VM 더하기, 옛 노드).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub code: Option<String>,
-    /// 글에 넣을 값(`rules`·`vm`·`iso`·`pool`)
+    /// 글에 넣을 값(`rules`·`vm`·`iso`·`pool`, `cpu_not_migratable`의 `flags`, `cpu_model`·`numa`의 `node`, `overcommit`의
+    /// `need_vcpus`·`need_mib`·`node`·`left_vcpus`·`vcpus`·`left_mib`·`total_mib`)
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub params: BTreeMap<String, String>,

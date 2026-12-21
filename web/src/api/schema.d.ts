@@ -26945,9 +26945,9 @@ export interface components {
             name: string;
             /** @description 라이브로 옮길 수 없는 까닭(GPU·기밀·로컬 ISO·HVF), 또는 옮길 곳이 없는 까닭 */
             reason?: string;
-            /** @description `reason`의 갈래(화면이 제 말로 옮긴다): `hvf`·`gpu`·`confidential`·`local_cdrom`, 옮길 곳이 없으면 비우기의 갈래(`placement_rule`·`local_disks`·`no_capacity`·`affinity_partner`… — `SimRefused.code`). 스케줄러의 CPU·NUMA·오버커밋 까닭이면 없다. */
+            /** @description `reason`의 갈래(화면이 제 말로 옮긴다): `hvf`·`gpu`·`confidential`·`local_cdrom`, 옮길 곳이 없으면 비우기의 갈래(`placement_rule`·`local_disks`·`no_capacity`·`affinity_partner`·`cpu_model`·`numa`·`overcommit`… — `SimRefused.code`). */
             reason_code?: string;
-            /** @description `reason_code`의 값(`local_cdrom`의 `iso`·`pool`, `placement_rule`의 `rules`, `affinity_partner`의 `vm`). 없으면 비었다. */
+            /** @description `reason_code`의 값(`local_cdrom`의 `iso`·`pool`, `placement_rule`의 `rules`, `affinity_partner`의 `vm`, 스케줄러 갈래의 값 — `SimRefused.params`). 없으면 비었다. */
             reason_params?: {
                 [key: string]: string;
             };
@@ -33116,11 +33116,14 @@ export interface components {
         SimRefused: {
             /**
              * @description 화면이 번역할 까닭의 종류(비우기: `hvf_node`·`placement_rule`·`local_disks`·`no_capacity`·`affinity_partner`·
-             *     `affinity_partner_hidden`·`local_cdrom`·`local_cdrom_hidden`). 없으면 `reason`만 있다(스케줄러의 CPU·NUMA·
-             *     오버커밋 문구, VM 더하기, 옛 노드).
+             *     `affinity_partner_hidden`·`local_cdrom`·`local_cdrom_hidden`, 스케줄러: `cpu_not_migratable`·`cpu_model`·`numa`·
+             *     `overcommit`). 없으면 `reason`만 있다(VM 더하기, 옛 노드).
              */
             code?: string;
-            /** @description 글에 넣을 값(`rules`·`vm`·`iso`·`pool`) */
+            /**
+             * @description 글에 넣을 값(`rules`·`vm`·`iso`·`pool`, `cpu_not_migratable`의 `flags`, `cpu_model`·`numa`의 `node`, `overcommit`의
+             *     `need_vcpus`·`need_mib`·`node`·`left_vcpus`·`vcpus`·`left_mib`·`total_mib`)
+             */
             params?: {
                 [key: string]: string;
             };

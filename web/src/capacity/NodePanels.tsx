@@ -7,7 +7,7 @@ import { Link } from "react-router";
 import { ApiError } from "@/api/client";
 import type { Node } from "@/api/types";
 import { useHaReadiness, useStepPreview } from "@/capacity/api";
-import { HiddenVms, SimError, StrandedReason } from "@/capacity/parts";
+import { drainBlockedReason, HiddenVms, SimError, StrandedReason } from "@/capacity/parts";
 import { LEVEL_TONE, strandedCount } from "@/capacity/ReadinessChip";
 import { StatusChip } from "@/components/StatusChip";
 
@@ -150,7 +150,7 @@ export function DrainPreview({ node }: { node: Node }) {
             {blocked.slice(0, PREVIEW_NAMES).map((b) => (
               <li key={b.vm_name}>
                 <span className="font-medium">{b.vm_name}</span>
-                <span className="text-muted-foreground"> — {b.reason}</span>
+                <span className="text-muted-foreground"> — {drainBlockedReason(t, b)}</span>
               </li>
             ))}
             {blocked.length > PREVIEW_NAMES && <li>{more(blocked.length)}</li>}

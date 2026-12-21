@@ -612,7 +612,11 @@
       "local_cdrom": "VM {{vm}}의 CD-ROM에 노드 로컬 풀 {{pool}}의 ISO {{iso}}이(가) 들어 있습니다 — 꺼내거나 ISO를 공유 풀에 두세요",
       "local_cdrom_hidden": "볼 수 없는 VM의 CD-ROM에 노드 로컬 풀 {{pool}}의 ISO {{iso}}이(가) 들어 있습니다 — 꺼내거나 ISO를 공유 풀에 두세요",
       "gpu_live_migration_unsupported": "GPU VM은 라이브로 옮기지 않습니다(GPU 이동 정책대로)",
-      "confidential_live_migration_unsupported": "기밀 VM은 라이브로 옮기지 않습니다(라이브로 옮길 수 없을 때의 정책대로)"
+      "confidential_live_migration_unsupported": "기밀 VM은 라이브로 옮기지 않습니다(라이브로 옮길 수 없을 때의 정책대로)",
+      "cpu_not_migratable": "VM이 라이브로 옮길 수 없는 CPU 플래그 {{flags}}로 돌고 있습니다 — 다른 노드에서 끄고 다시 켜세요",
+      "cpu_model": "받을 수 있는 노드가 모두 CPU·NUMA 때문에 받지 못합니다(노드 {{node}}: 이 VM의 CPU 모델을 쓸 수 없음)",
+      "numa": "받을 수 있는 노드가 모두 CPU·NUMA 때문에 받지 못합니다(노드 {{node}}: 전용 CPU·hugepages·NUMA 자리가 모자람)",
+      "overcommit": "오버커밋 한도 때문에 받을 노드가 없습니다(vCPU {{need_vcpus}}개, 메모리 {{need_mib}} MiB 필요). 가장 여유 있는 노드 {{node}}에 vCPU {{left_vcpus}}/{{vcpus}}개, 메모리 {{left_mib}}/{{total_mib}} MiB가 남았습니다"
     }
   }
 }

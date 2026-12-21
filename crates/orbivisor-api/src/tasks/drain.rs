@@ -584,7 +584,7 @@ async fn begin_move(
 }
 
 /// 비우기가 VM을 옮기지 못하는 까닭: 영어 문구(Task 이유·`last_error`·API)와, 화면이 번역할 code·값(비우기 미리 보기 —
-/// 계획 84-9). code가 없으면 문구만 있다(스케줄러의 CPU·NUMA·오버커밋 문구).
+/// 계획 84-9). code가 없으면 문구만 있다.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Blocked {
     pub code: Option<&'static str>,
@@ -659,16 +659,23 @@ pub(crate) fn target(
         }
         Err(_) => {
             // 모든 후보가 CPU·NUMA 때문에 받지 못하면 그 까닭이다(리뷰 2 #5 — 메모리를 찾게 하지 않는다).
-            if let Some(reason) = bundle
+            if let Some(b) = bundle
                 .iter()
                 .find_map(|v| crate::scheduler::blocks_every_move(v, inv, node))
             {
-                return Err(reason.into());
+                return Err(Blocked {
+                    code: Some(b.code),
+                    params: b.params,
+                    message: b.message,
+                });
             }
             // 계획 86: 받을 노드가 오버커밋 한도에만 막혔으면 그 까닭(가장 여유 있는 노드)
-            if let Some(reason) = crate::scheduler::overcommit_bundle_hint(bundle, inv, Some(node))
-            {
-                return Err(reason.into());
+            if let Some(s) = crate::scheduler::overcommit_bundle_hint(bundle, inv, Some(node)) {
+                return Err(Blocked {
+                    code: Some("overcommit"),
+                    params: s.params,
+                    message: s.message,
+                });
             }
             // 옮길 디스크가 없었다면(공유 디스크처럼) 받을 노드가 있었으면 풀 때문이다.
             let stripped: Vec<Vm> = bundle

@@ -4,7 +4,13 @@ import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 
 import { ApiError } from "@/api/client";
-import { type HaReadiness, isUpgrading, type SimFailure, type SimNodeAfter } from "@/capacity/api";
+import {
+  type HaReadiness,
+  isUpgrading,
+  type SimFailure,
+  type SimNodeAfter,
+  type SimRefused,
+} from "@/capacity/api";
 import { ReadinessChip, strandedCount, worstNode } from "@/capacity/ReadinessChip";
 import { ListPending } from "@/components/ListPending";
 import { UsageMeter } from "@/components/UsageMeter";
@@ -21,6 +27,13 @@ import {
 import { errorMessage } from "@/i18n/errors";
 import { formatCapacity, formatTime } from "@/lib/format";
 import { useCapacity } from "@/physical/api";
+
+/** 비우기가 VM을 옮기지 못하는 까닭: 갈래가 있으면 제 말(AI 제안 카드와 같은 글), 없으면 서버 글 */
+export function drainBlockedReason(t: TFunction, b: SimRefused): string {
+  return b.code
+    ? String(t(`assistant.drainBlocked.${b.code}`, { ...b.params, defaultValue: b.reason }))
+    : b.reason;
+}
 
 /** HA 비상 천장에도 자리가 없는 까닭(서버 `failover_shortfall` — 계획 86-3)인지 */
 const FAILOVER_SHORTFALL = "even for a failover restart";

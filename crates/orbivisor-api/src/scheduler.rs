@@ -1073,13 +1073,13 @@ pub fn overcommit_bundle_hint(
     bundle: &[Vm],
     inv: &Inventory,
     from: Option<Uuid>,
-) -> Option<String> {
+) -> Option<OvercommitShortfall> {
     inv.limits.as_ref()?;
     let unlimited = Inventory {
         limits: None,
         ..inv.clone()
     };
-    overcommit_hint_for(bundle, inv, &unlimited, from, &Assign::default()).map(|s| s.message)
+    overcommit_hint_for(bundle, inv, &unlimited, from, &Assign::default())
 }
 
 fn overcommit_hint_for(
@@ -1801,7 +1801,7 @@ pub fn numa_starts(vm: &Vm, inv: &Inventory, node: &Node) -> Result<(), String> 
 /// 도는 VM을 노드 `from`에서 옮길 수 있는 다른 노드(온라인, 유지보수·위트니스가 아님, 머신의 아키텍처)가 모두 CPU나
 /// NUMA(전용 CPU·hugepages, 계획 64) 때문에 받지 못하면 그 첫 까닭이다(리뷰 2 #5). 비우기·호스트 종료가 "no node with
 /// capacity" 대신 보인다. 받을 수 있는 노드가 하나라도 있거나 후보가 없으면 None이다(다른 까닭이다).
-pub fn blocks_every_move(vm: &Vm, inv: &Inventory, from: Uuid) -> Option<String> {
+pub fn blocks_every_move(vm: &Vm, inv: &Inventory, from: Uuid) -> Option<MoveBlocked> {
     let arch = vm.spec.machine.arch();
     let mut first = None;
     for n in inv.nodes.iter().filter(|n| {
@@ -1811,14 +1811,65 @@ pub fn blocks_every_move(vm: &Vm, inv: &Inventory, from: Uuid) -> Option<String>
             && n.status.online
             && n.status.arch == Some(arch)
     }) {
-        match cpu_receives(vm, inv, n).and_then(|()| numa_receives(vm, inv, n)) {
-            Ok(()) => return None,
-            Err(e) => {
-                first.get_or_insert(e);
+        let blocked = match cpu_receives(vm, inv, n) {
+            Err(message) => Some(cpu_blocked(vm, n, message)),
+            Ok(()) => numa_receives(vm, inv, n)
+                .err()
+                .map(|message| MoveBlocked::on("numa", n, message)),
+        };
+        match blocked {
+            None => return None,
+            Some(b) => {
+                first.get_or_insert(b);
             }
         }
     }
     first
+}
+
+/// [`blocks_every_move`]의 까닭: 영어 글과 화면이 제 말로 옮길 갈래·값 — `cpu_not_migratable`(`flags`: QEMU가 라이브로
+/// 옮기지 못하는 CPU 플래그), `cpu_model`(`node`: VM의 CPU를 켤 수 없는 노드), `numa`(`node`: 전용 CPU·hugepages·NUMA
+/// 자리가 없는 노드).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MoveBlocked {
+    pub code: &'static str,
+    pub params: BTreeMap<String, String>,
+    pub message: String,
+}
+
+impl MoveBlocked {
+    fn on(code: &'static str, node: &Node, message: String) -> Self {
+        Self {
+            code,
+            params: BTreeMap::from([("node".to_string(), node.name.clone())]),
+            message,
+        }
+    }
+}
+
+/// [`cpu_receives`]가 막은 까닭의 갈래: 기록된 CPU의 플래그가 라이브 마이그레이션을 막으면 `cpu_not_migratable`, 아니면
+/// 그 노드가 VM의 CPU를 켤 수 없음(`cpu_model`)
+fn cpu_blocked(vm: &Vm, node: &Node, message: String) -> MoveBlocked {
+    let blockers = vm
+        .status
+        .hardware
+        .as_ref()
+        .and_then(|hw| hw.cpu_resolved.as_ref())
+        .map(|r| r.migration_blockers())
+        .unwrap_or_default();
+    if !blockers.is_empty() && message == migration_blocked(&blockers) {
+        let flags = blockers
+            .iter()
+            .map(|f| format!("+{f}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        return MoveBlocked {
+            code: "cpu_not_migratable",
+            params: BTreeMap::from([("flags".to_string(), flags)]),
+            message,
+        };
+    }
+    MoveBlocked::on("cpu_model", node, message)
 }
 
 /// 노드 조건. `labels`는 VM의 레이블(노드 그룹 아끼기), `skip`은 자리로 세지 않을 VM(이 VM), `assign`은 전용 CPU·
@@ -4179,6 +4230,10 @@ mod tests {
         assert!(migration_fits(&vm, &inv, &nodes[1], &[]).is_err());
         assert!(replica_migration_fits(&vm, &inv, &nodes[1]).is_err());
         assert!(cpu_receives(&vm, &inv, &nodes[1]).is_err());
+        // 비우기의 까닭은 화면이 옮길 갈래 `cpu_model`과 받지 못한 노드다.
+        let b = blocks_every_move(&vm, &inv, nodes[0].id).unwrap();
+        assert_eq!((b.code, b.params["node"].as_str()), ("cpu_model", "weak"));
+        assert!(b.message.starts_with("node \"weak\" "), "{}", b.message);
         assert_eq!(migration_fits(&vm, &inv, &nodes[0], &[]), Ok(()));
         // 계획 63 전 기록(host)은 어디로든 옮긴다.
         let mut legacy: Vm = Resource::new("old", x86_spec("host", &[]));
@@ -4300,7 +4355,11 @@ mod tests {
         // 리뷰 2 #5: 비우기는 "no node with capacity" 대신 CPU 까닭을 보인다.
         assert_eq!(
             blocks_every_move(&vm, &inv, nodes[0].id),
-            Some(migration_blocked(&["invtsc"]))
+            Some(MoveBlocked {
+                code: "cpu_not_migratable",
+                params: BTreeMap::from([("flags".into(), "+invtsc".into())]),
+                message: migration_blocked(&["invtsc"]),
+            })
         );
         if let Some(hw) = &mut vm.status.hardware {
             hw.cpu_resolved.as_mut().unwrap().flags.clear();
@@ -4589,10 +4648,13 @@ mod tests {
         inv.nodes = vec![n1.clone(), n2.clone(), full3];
         assert_eq!(
             blocks_every_move(&a, &inv, n1.id),
-            Some(
-                r#"node "n2" has 0 free dedicated CPUs on host NUMA node 0; the VM needs 2 on one"#
-                    .into()
-            )
+            Some(MoveBlocked {
+                code: "numa",
+                params: BTreeMap::from([("node".into(), "n2".into())]),
+                message:
+                    r#"node "n2" has 0 free dedicated CPUs on host NUMA node 0; the VM needs 2 on one"#
+                        .into(),
+            })
         );
     }
 
@@ -5029,7 +5091,9 @@ mod tests {
         };
         let bundle = vec![inv.vms[0].clone(), inv.vms[1].clone()];
         assert_eq!(
-            overcommit_bundle_hint(&bundle, &inv, Some(a.id)).unwrap(),
+            overcommit_bundle_hint(&bundle, &inv, Some(a.id))
+                .unwrap()
+                .message,
             r#"no node has room for VM "web" and its affinity partners "db" within the overcommit limits (together they need 4 vCPUs and 1024 MiB); most room: node "b" with 3 of 4 vCPUs and 7168 of 8192 MiB left"#
         );
         // 하나만이면 든다 — 한도 까닭이 아니다(그 VM 혼자의 글).

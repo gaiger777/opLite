@@ -386,7 +386,11 @@
         "no_capacity": "받을 자리가 있는 노드 없음",
         "affinity_partner": "함께 옮길 VM {{vm}}을(를) 옮기지 못함",
         "affinity_partner_hidden": "함께 옮길 VM(볼 수 없음)을 옮기지 못함",
-        "local_cdrom_hidden": "볼 수 없는 VM의 CD-ROM에 노드 로컬 풀 {{pool}}의 ISO {{iso}}가 있음"
+        "local_cdrom_hidden": "볼 수 없는 VM의 CD-ROM에 노드 로컬 풀 {{pool}}의 ISO {{iso}}가 있음",
+        "cpu_not_migratable": "CPU 플래그 {{flags}}는 라이브로 옮길 수 없음 — 다른 노드에서 끄고 다시 켜세요",
+        "cpu_model": "CPU·NUMA 때문에 받을 노드 없음(노드 {{node}}: VM의 CPU 모델을 쓸 수 없음)",
+        "numa": "CPU·NUMA 때문에 받을 노드 없음(노드 {{node}}: 전용 CPU·hugepages·NUMA 자리 모자람)",
+        "overcommit": "오버커밋 한도 때문에 받을 노드 없음 — 가장 여유 있는 {{node}}에 vCPU {{left_vcpus}}/{{vcpus}}개, 메모리 {{left_mib}}/{{total_mib}} MiB 남음(필요: vCPU {{need_vcpus}}개, {{need_mib}} MiB)"
       },
       "state": {
         "running": "진행 중",

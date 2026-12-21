@@ -16,7 +16,13 @@ import {
   stepsError,
   stepsYaml,
 } from "@/capacity/model";
-import { FailureResult, HiddenVms, ReadinessBand, SimError } from "@/capacity/parts";
+import {
+  drainBlockedReason,
+  FailureResult,
+  HiddenVms,
+  ReadinessBand,
+  SimError,
+} from "@/capacity/parts";
 import { InlineField } from "@/components/InlineField";
 import { CopyButton } from "@/components/CopyButton";
 import { Button } from "@/components/ui/button";
@@ -340,7 +346,7 @@ export function StepResult({ result }: { result: SimStepResult }) {
           <ul className="list-disc pl-5 text-xs">
             {blocked.map((x) => (
               <li key={x.vm_name}>
-                <span className="font-medium">{x.vm_name}</span> — {x.reason}
+                <span className="font-medium">{x.vm_name}</span> — {drainBlockedReason(t, x)}
               </li>
             ))}
           </ul>
