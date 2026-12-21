@@ -395,9 +395,9 @@ it("counts ringing alerts and recent failed tasks beside their items", async () 
   mockLists({ task: [failed("a", 60_000), failed("b", 2 * 86_400_000)] });
   shell();
   const nav = await screen.findByRole("navigation", { name: "Main" });
-  expect(
-    await within(nav).findByRole("link", { name: /^Alerts\W+1 alerts ringing/ }),
-  ).toBeInTheDocument();
+  const alerts = await within(nav).findByRole("link", { name: /^Alerts\W+1 alerts ringing/ });
+  // 경보도 숫자 대신 점(사용자 2026-12-21 — 활동과 같게)
+  expect(within(alerts).getByTitle("1 alerts ringing")).toHaveTextContent("");
   // 하루가 지난 실패는 세지 않는다. 숫자는 무엇인지 가리키면 보이고(글자로만 읽어 주던 것), 누르면 실패한 작업만
   // 걸러 연다(사용자 2026-12-21 — 전체 1202줄에서 그 하나를 찾을 수 없었다).
   const activity = await within(nav).findByRole("link", {
