@@ -160,7 +160,14 @@ export function StateBackupSection({ write, order }: { write: boolean; order: nu
   }
 
   if (!saved) {
-    return null;
+    // 읽지 못했으면 빈 자리 대신 까닭을 보인다
+    return view.error ? (
+      <SettingsCard id="state-backup" title={title} sub={t("settingsUi.stateBackup.sub")}>
+        <p role="alert" className="text-sm text-destructive">
+          {t("settingsUi.stateBackup.loadError", { message: errorMessage(t, view.error) })}
+        </p>
+      </SettingsCard>
+    ) : null;
   }
   const chosen = (stores.data ?? []).find((s) => s.name === store);
   const poolName = chosen && "pool" in chosen.spec.backend ? chosen.spec.backend.pool : null;

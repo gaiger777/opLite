@@ -207,6 +207,20 @@ it("lists files with download links, shows the last failure and backs up now", a
   await expectNoAxeViolations(container, { disable: ["region"] });
 });
 
+it("shows why when the settings cannot be read", async () => {
+  mock(EMPTY);
+  server.use(
+    http.get(apiUrl("/cluster/state-backup"), () =>
+      HttpResponse.json({ code: "forbidden", message: "store is down" }, { status: 403 }),
+    ),
+  );
+  open();
+  const c = await card();
+  expect(await within(c).findByRole("alert")).toHaveTextContent(
+    /Could not read the settings: .*store is down/,
+  );
+});
+
 it("has the task label, upgrade check and error texts in both languages", () => {
   for (const key of [
     "tasks.op.state-backup",

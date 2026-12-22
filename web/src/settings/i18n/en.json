@@ -721,6 +721,7 @@
       "files": "Backup files",
       "filesNoStore": "Choose a backup store to see its files.",
       "filesEmpty": "No backup files yet.",
+      "loadError": "Could not read the settings: {{message}}",
       "filesError": "Could not read the files: {{message}}",
       "col": {
         "name": "File",

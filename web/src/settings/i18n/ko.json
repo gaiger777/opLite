@@ -721,6 +721,7 @@
       "files": "백업 파일",
       "filesNoStore": "백업 저장소를 고르면 파일이 보입니다.",
       "filesEmpty": "아직 백업 파일이 없습니다.",
+      "loadError": "설정을 읽지 못했습니다: {{message}}",
       "filesError": "파일 목록을 읽지 못했습니다: {{message}}",
       "col": {
         "name": "파일",
