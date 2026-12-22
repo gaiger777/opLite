@@ -978,6 +978,8 @@ struct Pools {
     data_every: Duration,
     /// 시간 안에 끝나지 않은 공유 LVM 풀 확인(풀 id별). 끝날 때까지 새로 시작하지 않는다.
     lvm_shared_checks: HashMap<Uuid, JoinHandle<PoolState>>,
+    /// 경로가 빠진 공유 LVM 풀의 뒤에서 도는 iSCSI 로그인(풀 id). 끝나기 전에는 새로 시작하지 않는다.
+    iscsi_repairs: Arc<Mutex<HashSet<Uuid>>>,
     /// 진행 중인 마운트(풀 id)와 언마운트(마운트 지점). 풀마다 따로 돌고, 끝나기 전에는 같은 풀의
     /// 마운트·언마운트를 새로 시작하지 않는다.
     mounting: HashSet<Uuid>,
@@ -1038,6 +1040,25 @@ enum Step {
 
 /// iSCSI로 로그인했는데 VG가 없다는 오류에 LVM 장치 파일(RHEL·Rocky 기본 `use_devicesfile = 1`은 목록에 없는 새 LUN의 PV를
 /// 보지 않는다 — 실험실 91-6)을 고치는 길을 붙인다
+/// 풀 `id`의 빠진 iSCSI 경로를 뒤에서 다시 로그인한다(풀마다 하나만 — 도는 것이 있으면 아무것도 하지 않는다).
+fn repair_iscsi(
+    ops: &Arc<dyn MountOps>,
+    repairs: &Arc<Mutex<HashSet<Uuid>>>,
+    id: Uuid,
+    login: &IscsiLogin,
+) {
+    if !repairs.lock().unwrap().insert(id) {
+        return;
+    }
+    let (ops, repairs, login) = (ops.clone(), repairs.clone(), login.clone());
+    tokio::spawn(async move {
+        if let Err(error) = ops.iscsi_login(&login).await {
+            tracing::warn!(pool = %id, %error, "iscsi login to a missing path failed");
+        }
+        repairs.lock().unwrap().remove(&id);
+    });
+}
+
 fn devices_file_hint(vg: &str, sessions: u32, error: String) -> String {
     if !error.contains(&format!("Volume group \"{vg}\" not found")) {
         error
@@ -1098,6 +1119,7 @@ impl Pools {
             data: HashMap::new(),
             data_every: DATA_EVERY,
             lvm_shared_checks: HashMap::new(),
+            iscsi_repairs: Arc::default(),
             mounting: HashSet::new(),
             unmounting: HashSet::new(),
             finished: Arc::default(),
@@ -1515,10 +1537,18 @@ impl Pools {
             return task;
         }
         let (ops, timeout) = (self.ops.clone(), self.check_timeout);
+        let repairs = self.iscsi_repairs.clone();
         tokio::spawn(async move {
             let prepare = async {
                 if let Some(login) = &iscsi {
-                    ops.iscsi_login(login).await?;
+                    let sessions = ops.iscsi_state(&login.target).await.sessions as usize;
+                    if sessions > 0 && sessions < login.all_portals().len() {
+                        // 경로가 하나라도 있으면 빠진 포털의 로그인(닿지 않으면 iscsiadm이 2분까지 붙든다)을 기다리지 않는다.
+                        // 기다리면 확인이 틱 마감을 넘겨 쓸 수 있는 풀이 준비 안 됨과 준비됨을 오갔다.
+                        repair_iscsi(&ops, &repairs, id, login);
+                    } else {
+                        ops.iscsi_login(login).await?;
+                    }
                 }
                 match ops.lvm_lockstart(&vg).await? {
                     LockStart::Started => Ok(()),
@@ -1941,6 +1971,8 @@ mod tests {
         multipath: AtomicBool,
         /// 참이면 잠금 시작이 풀릴 때까지 멈춘다.
         hang_lockstart: AtomicBool,
+        /// 참이면 iSCSI 로그인이 풀릴 때까지 멈춘다(닿지 않는 포털 — iscsiadm이 2분까지 붙든다).
+        hang_iscsi_login: AtomicBool,
         /// 참이면 잠금 공간이 sanlock 임대 저장소를 잃었다(버리면 풀린다).
         leases_lost: AtomicBool,
         /// 이 노드에서 켜진 LV 수
@@ -2072,6 +2104,9 @@ mod tests {
                 login.target, login.portal
             ));
             self.logins.lock().unwrap().push(login.clone());
+            while self.hang_iscsi_login.load(Ordering::SeqCst) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
             match self.iscsi_error.lock().unwrap().clone() {
                 Some(e) => Err(e),
                 None => Ok(()),
@@ -3048,6 +3083,38 @@ mod tests {
                 2
             )
         );
+        s.cluster.shutdown().await.unwrap();
+    }
+
+    /// 경로가 하나라도 있으면 빠진 포털의 로그인(닿지 않으면 iscsiadm이 2분까지 붙든다)을 기다리지 않는다 — 풀은 준비된 채
+    /// 세션 수로 빠진 경로를 보이고, 그 로그인은 풀마다 하나만 뒤에서 돈다(다음 확인이 또 시작하지 않는다).
+    #[tokio::test]
+    async fn a_missing_portal_does_not_hold_a_degraded_pool_back() {
+        let mut s = setup().await;
+        s.fake
+            .vgs
+            .lock()
+            .unwrap()
+            .insert("san".into(), vg("san", "sanlock", 100 * GIB, 40 * GIB));
+        s.fake.multipath.store(true, Ordering::SeqCst);
+        let mut backend = lvm_shared("san", Some(("10.0.0.9", IQN)));
+        let PoolBackend::LvmShared { iscsi: Some(t), .. } = &mut backend else {
+            unreachable!()
+        };
+        t.portals = vec!["10.0.1.9".into()];
+        s.pool("san", backend, vec![]).await;
+        s.fake.iscsi_sessions.store(1, Ordering::SeqCst);
+        s.fake.hang_iscsi_login.store(true, Ordering::SeqCst);
+        for _ in 0..2 {
+            let started = Instant::now();
+            s.pools.tick().await.unwrap();
+            assert!(started.elapsed() < Duration::from_secs(5));
+            let state = &s.states()["san"];
+            assert!(state.ready, "{state:?}");
+            assert_eq!(state.iscsi.as_ref().map(|i| i.sessions), Some(1));
+        }
+        assert_eq!(s.fake.logins.lock().unwrap().len(), 1);
+        s.fake.hang_iscsi_login.store(false, Ordering::SeqCst);
         s.cluster.shutdown().await.unwrap();
     }
 
