@@ -126,8 +126,8 @@
 
 - **노드가 판을 알린다.** `NodeStatus.components`: `qemu`(바이너리 `--version`), `kernel`(uname), `ovn`·`ovs`(있으면), `swtpm`,
   `redb`(빌드 때 박은 판), `orbivisord`. 켤 때와 하루 한 번 다시 잰다. 노드 화면·`orbivisorctl node get`에 보인다.
-- **권고 파일.** `advisories.json`: `[{id: "CVE-…", component, affected: "<9.2.3"(범위), fixed: "9.2.3", severity, summary}]` +
-  `advisories.json.sig`(릴리스 Ed25519 키 — 도구 ISO와 같은 키, `ORBIVISOR_TOOLS_PUBKEY`). `orbivisorctl advisories import <파일> <서명>`·
+- **권고 파일.** `advisories.json`: `{generated_at: "<RFC3339>", items: [{id: "CVE-…", component, affected: "<9.2.3"(범위), fixed: "9.2.3", severity, summary}]}` +
+  `advisories.json.sig`(서명은 `"orbivisor-advisories-v1\n"` ‖ 파일, 지금 것보다 옛 파일은 거절 — 보안 검토 뒤 바꿈; 릴리스 Ed25519 키 — 도구 ISO와 같은 키, `ORBIVISOR_TOOLS_PUBKEY`). `orbivisorctl advisories import <파일> <서명>`·
   API·화면으로 가져온다(저절로 받기는 뒤로 — 아래 "빌더 점검 뒤 정한 것"). 서명이 맞지 않으면 버린다. 마지막으로 받은 것을 Raft에 둔다.
 - **대조.** 리더가 권고와 노드 판을 맞춰 `GET /api/v1/advisories/findings`(노드·구성 요소·지금 판·고친 판·CVE·심각도). 높음 이상이면 경보
   (`security_advisory`, 노드별 한 건). 보안 점검 화면에 "알려진 취약점" 칸: 노드별 목록과 "올리기 방법" 링크(절차서).
