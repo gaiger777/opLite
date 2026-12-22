@@ -494,3 +494,5 @@
 1 442a3cb145aa91dcbebbe28b0a124f5117158c75a05f6950648fe0df4cb80e5f
 # 병합: 계획 142 남은 것(JoinResponse.members) + 143 남은 빈틈(running_on) → 같은 번호
 1 c23b02e5e0f0cba7118f6867f13584b958a8e00f6a4f14182ee5687332a2b174
+# 원장 대조(GET /usage/ledger 응답 자료형, 저장하지 않음) → 같은 번호
+1 4d5ab053ff4ba8eeb270e20746346c73898442cc7699b320a0bc26edc79f645f
