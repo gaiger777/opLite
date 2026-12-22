@@ -654,7 +654,13 @@ impl RbdStorage {
             return Err(DriverError::VolumeExists(id));
         }
         let size = image_size(size_bytes)?;
-        luks::format_luks(&self.qemu_img, &rbd_filename(image), size, secret).await
+        let formatted = luks::format_luks(&self.qemu_img, &rbd_filename(image), size, secret).await;
+        if formatted.is_err()
+            && let Err(del) = self.ops.remove(image).await
+        {
+            tracing::warn!(volume = %id, error = %del, "cannot remove partial volume");
+        }
+        formatted
     }
 
     pub fn new(qemu_img: impl Into<PathBuf>, ops: Arc<dyn RbdOps>) -> Self {
@@ -822,7 +828,15 @@ impl Storage for RbdStorage {
         }
         let secret = luks::SecretFile::write(key)?;
         let size = image_size(size_bytes)?;
-        luks::format_luks(&self.qemu_img, &rbd_filename(&image), size, &secret).await?;
+        if let Err(e) =
+            luks::format_luks(&self.qemu_img, &rbd_filename(&image), size, &secret).await
+        {
+            // 만들다 실패한 이미지(암호문 머리뿐)를 지운다 — 남으면 다시 해도 `VolumeExists`다(보안 검토).
+            if let Err(del) = self.ops.remove(&image).await {
+                tracing::warn!(volume = %id, error = %del, "cannot remove partial volume");
+            }
+            return Err(e);
+        }
         Ok(PathBuf::new())
     }
 
