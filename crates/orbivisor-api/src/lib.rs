@@ -162,6 +162,7 @@ mod snapshot_reserve;
 mod snapshots;
 mod spaces;
 mod state;
+pub mod state_backup;
 pub mod stores;
 mod subscription;
 mod tasks;
@@ -539,6 +540,15 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         // 라이브 마이그레이션 입장 제어(계획 118)
         .routes(routes!(admission::list_migrations))
         // 클러스터 업그레이드(계획 118)
+        // 클러스터 상태 백업(계획 143-2)
+        .routes(routes!(
+            state_backup::get_state_backup,
+            state_backup::put_state_backup
+        ))
+        .routes(routes!(state_backup::create_state_backup_key))
+        .routes(routes!(state_backup::run_state_backup))
+        .routes(routes!(state_backup::list_state_backup_files))
+        .routes(routes!(state_backup::download_state_backup_file))
         .routes(routes!(cluster_upgrades::check_upgrade))
         .routes(routes!(cluster_upgrades::preview_upgrade))
         .routes(routes!(

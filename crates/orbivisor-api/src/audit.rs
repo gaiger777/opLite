@@ -879,10 +879,12 @@ pub(crate) async fn layer(
     let method = req.method().clone();
     let read = matches!(method, Method::GET | Method::HEAD | Method::OPTIONS);
     // 주체 찾기(계획 83)는 읽기지만 사용자 이름 열거를 감사에 남긴다.
+    // 상태 백업 파일 내려받기(계획 143-2)는 읽기지만 클러스터 비밀을 담은 파일을 내보내므로 남긴다.
     if read
         && template != "/vms/{key}/console"
         && template != "/auth/oidc/callback"
         && template != "/principals"
+        && template != "/cluster/state-backup/files/{name}"
     {
         return next.run(req).await;
     }

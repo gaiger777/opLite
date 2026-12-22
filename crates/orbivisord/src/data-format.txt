@@ -472,3 +472,5 @@
 1 0ba87e89e2916579018592ae0d5d9a8047382113d6e3bf58bd5f6ee018ed5a42
 # 계획 143-2a: 종류 StateBackup(기능 상수 state-backup으로 막혀 섞인 판에서 쓰이지 않음 — 같은 번호)
 1 67770fa480df0da52521031bc6d6588a4a6893264a4a88c836f70e52a26ade41
+# 계획 143-2b: Task state-backup·상태 백업 API 보기 타입(기능 상수 state-backup으로 막혀 섞인 판에서 쓰이지 않음 — 같은 번호)
+1 efda701a459ff55b36a15731c4b4de0d60e0bce16c79ff1a004a3d598ae5f475

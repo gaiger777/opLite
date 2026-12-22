@@ -295,6 +295,14 @@ pub(crate) fn build_plan(
         k.params.insert("count".into(), backups.to_string());
         checks.push(k);
     }
+    // 계획 143-1: 업그레이드 전에 최근 상태 백업이 있으면 좋다(막지 않음).
+    if crate::state_backup::no_recent_backup(c, crate::backups::now())? {
+        checks.push(check(
+            "state_backup",
+            CheckLevel::Warning,
+            "no cluster state backup succeeded in the last 24 hours; take one before upgrading (Settings or `orbivisorctl state-backup run`)",
+        ));
+    }
     // 판
     let from_version = nodes
         .iter()

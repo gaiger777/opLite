@@ -465,6 +465,7 @@ async fn tick(state: &AppState, config: &BackupJobSchedulerConfig) {
         }
     }
     store_tick(state, now).await;
+    crate::state_backup::tick(state, now).await;
 }
 
 /// 저장소마다 예약 GC·검증(계획 68 §10.5 — `next_gc`·`next_verify`, 놓친 실행은 한 번)과 새 백업 검증(`verify_new`)을

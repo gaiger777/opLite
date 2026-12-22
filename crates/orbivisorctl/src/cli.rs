@@ -285,6 +285,11 @@ enum Cmd {
         #[command(subcommand)]
         cmd: crate::vmware::VmwareCmd,
     },
+    /// 클러스터 상태 백업(계획 143): 설정·봉인 키·지금 백업·파일 목록·내려받기(admin)
+    StateBackup {
+        #[command(subcommand)]
+        cmd: crate::state_backup::StateBackupCmd,
+    },
     /// 스마트 랙 PDU(계획 123): 콘센트 전력 읽기(SNMPv3·Redfish)와 깨우기용 콘센트 제어 계정
     Pdu {
         #[command(subcommand)]
@@ -9192,6 +9197,12 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
         }
         Cmd::Import { cmd } => import(&client, cmd, json_out, out).await?,
         Cmd::Vmware { cmd } => Box::pin(crate::vmware::vmware(&client, cmd, json_out, out)).await?,
+        Cmd::StateBackup { cmd } => {
+            Box::pin(crate::state_backup::state_backup(
+                &client, cmd, json_out, out,
+            ))
+            .await?
+        }
         Cmd::Pdu { cmd } => Box::pin(crate::pdu::pdu(&client, cmd, json_out, out)).await?,
         Cmd::Cert { cmd } => Box::pin(crate::cert::cert(&client, cmd, json_out, out)).await?,
         Cmd::Export { cmd: Some(cmd), .. } => {
