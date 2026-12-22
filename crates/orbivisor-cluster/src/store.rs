@@ -309,7 +309,7 @@ pub(crate) fn put_json<T: Serialize>(
     Ok(())
 }
 
-fn last_applied_index(db: &Database) -> Result<u64, StoreError> {
+pub(crate) fn last_applied_index(db: &Database) -> Result<u64, StoreError> {
     let txn = db.begin_read()?;
     let meta = txn.open_table(META)?;
     let applied: Option<openraft::LogId<crate::types::NodeId>> = get_json(&meta, KEY_LAST_APPLIED)?;

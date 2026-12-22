@@ -225,6 +225,10 @@ async fn a_member_that_caught_up_by_snapshot_fills_its_gap_from_a_peer() {
     for id in &all {
         tc.wait_applied(*id, rev).await;
     }
+    // 빈 구간이 있는 구성원은 요약에 그 구간을 함께 알린다(견줄 때 다름의 까닭).
+    let n4_digest = tc.get(n4).metering_digest_at().await.unwrap();
+    assert!(!n4_digest.gaps.is_empty(), "{n4_digest:?}");
+    assert!(n4_digest.index >= rev);
     // 노드 사이 RPC `ReadMeteringRange`가 하는 일: 빈 구간이 없는 이웃이 쪽으로 내보내고 빈 구간이 있는 구성원이 받는다.
     // 부하가 크면 처음부터 있던 따르미도 뒤처져 스냅샷으로 따라잡을 수 있으니, n4뿐 아니라 빈 구간이 있는 구성원을 모두 메운다.
     let source = *all
@@ -254,6 +258,14 @@ async fn a_member_that_caught_up_by_snapshot_fills_its_gap_from_a_peer() {
         .map(|id| tc.get(*id).metering_digest().unwrap())
         .collect();
     assert_eq!(digests.len(), 1, "{digests:?}");
+    // 적용 위치와 함께 잡은 요약도 같고(메운 뒤라 빈 구간 없음) 그냥 센 요약과 같다.
+    let mut at = BTreeSet::new();
+    for id in &all {
+        let d = tc.get(*id).metering_digest_at().await.unwrap();
+        assert!(d.gaps.is_empty() && d.index >= rev, "{d:?}");
+        at.insert(d.digest);
+    }
+    assert_eq!(at, digests);
     assert_eq!(
         tc.get(n4).metering_events(SubjectKind::Vm, v.id).unwrap(),
         tc.get(leader)

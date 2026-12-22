@@ -197,6 +197,17 @@ pub struct LedgerState {
     pub active: Vec<ActiveRange>,
 }
 
+/// 장부 요약과 그때의 적용 위치(계획 87 발견 2 — 구성원끼리 견준다: 같은 `index`면 `digest`가 같아야 한다)
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LedgerDigest {
+    /// 요약을 잡은 순간 이 구성원이 적용한 Raft index
+    pub index: u64,
+    /// [`Ledger::digest`]
+    pub digest: u64,
+    /// 아직 메우지 못한 빈 구간(있으면 요약이 다를 수 있다)
+    pub gaps: Vec<(u64, u64)>,
+}
+
 /// 보존 정리 한 번의 결과
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct PruneReport {
@@ -334,7 +345,27 @@ impl Ledger {
 
     /// 장부 내용의 요약(FNV-1a 64): 사건·시간 칸·날 합·주체. 구성원 셋이 같은 장부인지 견준다.
     pub fn digest(&self) -> Result<u64, StoreError> {
-        let txn = self.db.begin_read()?;
+        Self::digest_in(&self.db.begin_read()?)
+    }
+
+    /// 읽기 거래 하나(그 순간의 장부)
+    pub(crate) fn begin_read(&self) -> Result<redb::ReadTransaction, StoreError> {
+        Ok(self.db.begin_read()?)
+    }
+
+    /// `txn`이 보는 장부의 요약과 빈 구간
+    pub(crate) fn digest_at(
+        txn: &redb::ReadTransaction,
+        index: u64,
+    ) -> Result<LedgerDigest, StoreError> {
+        Ok(LedgerDigest {
+            index,
+            digest: Self::digest_in(txn)?,
+            gaps: get_json(&txn.open_table(META)?, KEY_GAPS)?.unwrap_or_default(),
+        })
+    }
+
+    fn digest_in(txn: &redb::ReadTransaction) -> Result<u64, StoreError> {
         let mut h = Fnv::default();
         for item in txn.open_table(EVENTS)?.iter()? {
             let (k, v) = item?;

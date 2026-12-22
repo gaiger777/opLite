@@ -226,6 +226,12 @@ fn main() {
             "orbivisor_cluster::metering::LedgerReply",
         ))
         .method(json(
+            "read_ledger_digest",
+            "ReadLedgerDigest",
+            "crate::wire::Empty",
+            "orbivisor_cluster::metering::LedgerDigest",
+        ))
+        .method(json(
             "read_open_usage",
             "ReadOpenUsage",
             "crate::metering::OpenUsageRequest",

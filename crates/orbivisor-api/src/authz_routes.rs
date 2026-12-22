@@ -1160,6 +1160,7 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     ("GET", "/usage/folders", List),
     ("GET", "/usage/volumes", List),
     ("GET", "/usage/export", List),
+    ("GET", "/usage/ledger", Root(ClusterRead)),
     // 설정 이력(계획 73 §12): 보기는 그 리소스를 지금 읽을 수 있는 것만(핸들러가 거른다), 되돌리기는 단계마다 그 종류·대상의
     // 지금 쓰기 권한(선언형 계획).
     ("GET", "/history", Handler),

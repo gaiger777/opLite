@@ -935,6 +935,21 @@ impl Cluster {
         Ok(self.ledger()?.digest()?)
     }
 
+    /// 곁 장부 요약과 그 순간의 적용 위치(계획 87 발견 2): 저장소 스레드에서 적용 위치와 장부 읽기 거래를 함께 잡아(적용과
+    /// 섞이지 않게) 요약은 그 밖에서 센다 — 저장소 스레드를 장부를 훑는 동안 잡지 않는다.
+    pub async fn metering_digest_at(&self) -> Result<crate::metering::LedgerDigest, ClusterError> {
+        let ledger = self.ledger()?.clone();
+        let (index, txn) = self
+            .store
+            .writer()
+            .run(move |db| Ok((crate::store::last_applied_index(db)?, ledger.begin_read()?)))
+            .await?;
+        tokio::task::spawn_blocking(move || crate::metering::Ledger::digest_at(&txn, index))
+            .await
+            .map_err(|e| ClusterError::Raft(e.to_string()))?
+            .map_err(ClusterError::from)
+    }
+
     /// 메우기 쪽 읽기(노드 사이 RPC `ReadMeteringRange`가 쓴다): Raft index [from, to] 구간이 만든 줄
     pub fn metering_export(
         &self,

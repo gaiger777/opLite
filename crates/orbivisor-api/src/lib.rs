@@ -1021,6 +1021,7 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(usage::usage_folders))
         .routes(routes!(usage::usage_volumes))
         .routes(routes!(usage::usage_export))
+        .routes(routes!(usage::ledger::usage_ledger))
         // 여러 클러스터 한 화면 — 회원 쪽(계획 90-1)
         .routes(routes!(fleet::fleet_summary))
         .routes(routes!(fleet::fleet_inventory))

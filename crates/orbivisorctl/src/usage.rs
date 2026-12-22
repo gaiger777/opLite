@@ -107,6 +107,8 @@ pub(crate) enum UsageCmd {
         #[arg(long)]
         deleted: bool,
     },
+    /// 구성원마다 계량 장부 요약(적용 위치·요약·빈 구간) — 장부가 같은지 본다(클러스터 읽기 권한)
+    Ledger,
 }
 
 /// 이 컴퓨터의 시간대(IANA 이름 — 모르면 UTC)
@@ -547,6 +549,45 @@ pub(crate) async fn usage(
                 .collect();
             table(out, &headers, &rows)?;
         }
+        Some(UsageCmd::Ledger) => {
+            let v = get(client, "/usage/ledger", &[]).await?;
+            if output == UsageOut::Json {
+                return Ok(print_json(out, &v)?);
+            }
+            let rows: Vec<Vec<String>> = v["members"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|m| {
+                    let gaps = m["gaps"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .map(|g| format!("{}-{}", cell(&g[0]), cell(&g[1])))
+                        .collect::<Vec<_>>()
+                        .join(",");
+                    vec![
+                        m["name"]
+                            .as_str()
+                            .map_or_else(|| cell(&m["node"]), str::to_string),
+                        cell(&m["index"]),
+                        cell(&m["digest"]),
+                        if gaps.is_empty() { "-".into() } else { gaps },
+                        cell(&m["error"]),
+                    ]
+                })
+                .collect();
+            table(out, &["NODE", "INDEX", "DIGEST", "GAPS", "ERROR"], &rows)?;
+            writeln!(
+                out,
+                "{}",
+                if v["agree"] == true {
+                    "ledgers agree"
+                } else {
+                    "ledgers differ (or a member did not answer)"
+                }
+            )?;
+        }
         Some(UsageCmd::Volumes {
             range,
             unattached,
@@ -662,6 +703,47 @@ mod tests {
             seen[0].path(),
             "/api/v1/usage/vms?period=prev_month&tz=Asia%2FSeoul&include=deleted&per_page=1000"
         );
+    }
+
+    /// 장부 요약: 구성원마다 한 줄(이름, 없으면 id), 빈 구간·답하지 못한 까닭, 끝에 같은지
+    #[tokio::test]
+    async fn ledger_lists_members_and_whether_they_agree() {
+        let body = json!({ "agree": false, "members": [
+            { "node": "00000000-0000-0000-0000-000000000001", "name": "svc01", "index": 120,
+              "digest": "00000000000000ab", "gaps": [[3, 9]] },
+            { "node": "00000000-0000-0000-0000-000000000002", "error": "no answer in time" }
+        ]});
+        let (client, seen) = fake_api_with(move |_| Reply::Json(200, body.clone())).await;
+        let mut out = Vec::new();
+        let args = UsageArgs {
+            cmd: Some(UsageCmd::Ledger),
+            range: UsageRange::default(),
+            folder: None,
+            search: None,
+            deleted: false,
+            templates: false,
+            include: vec![],
+            sort: None,
+        };
+        usage(&client, args, UsageOut::Table, &mut out)
+            .await
+            .unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains("svc01"), "{text}");
+        assert!(
+            text.contains("00000000000000ab") && text.contains("3-9"),
+            "{text}"
+        );
+        assert!(
+            text.contains("00000000-0000-0000-0000-000000000002")
+                && text.contains("no answer in time"),
+            "{text}"
+        );
+        assert!(
+            text.ends_with("ledgers differ (or a member did not answer)\n"),
+            "{text}"
+        );
+        assert_eq!(seen.lock().unwrap()[0].path(), "/api/v1/usage/ledger");
     }
 
     /// CSV는 서버의 내보내기를 바이트 그대로 낸다(`kind`·`format=csv`와 같은 조건).

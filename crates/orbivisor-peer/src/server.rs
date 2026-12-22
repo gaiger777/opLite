@@ -981,6 +981,23 @@ impl Peer for PeerService {
         Ok(Response::new(reply))
     }
 
+    async fn read_ledger_digest(
+        &self,
+        req: Request<crate::wire::Empty>,
+    ) -> Result<Response<orbivisor_cluster::metering::LedgerDigest>, Status> {
+        self.authorize(&req)?;
+        if self.cluster.mode() == orbivisor_cluster::store::NodeMode::Observer {
+            return Err(Status::failed_precondition(
+                "an observer node has no metering ledger",
+            ));
+        }
+        self.cluster
+            .metering_digest_at()
+            .await
+            .map(Response::new)
+            .map_err(|e| Status::internal(e.to_string()))
+    }
+
     async fn read_open_usage(
         &self,
         req: Request<OpenUsageRequest>,

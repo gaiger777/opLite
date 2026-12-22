@@ -7495,6 +7495,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/usage/ledger": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["usage_ledger"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/usage/vms": {
         parameters: {
             query?: never;
@@ -36777,6 +36793,31 @@ export interface components {
             /** @description vGPU 형식·MIG 프로필(passthrough는 없다) */
             profile?: string;
         };
+        /** @description `GET /usage/ledger` */
+        UsageLedger: {
+            /** @description 모든 구성원이 답했고, 빈 구간이 없고, 요약이 모두 같다 */
+            agree: boolean;
+            /** @description 노드 이름 차례 */
+            members: components["schemas"]["UsageLedgerMember"][];
+        };
+        /** @description 구성원 하나의 장부 요약 */
+        UsageLedgerMember: {
+            /** @description 장부 요약(FNV-1a 64, 16진수 16자리) */
+            digest?: string | null;
+            /** @description 답하지 못한 까닭 */
+            error?: string | null;
+            /** @description 아직 메우지 못한 Raft index 구간 `[from, to]`(이웃에서 메우는 중 — 있으면 요약이 다를 수 있다) */
+            gaps?: number[][];
+            /**
+             * Format: int64
+             * @description 요약을 잡은 순간 적용한 Raft index
+             */
+            index?: number | null;
+            /** @description 노드 이름(모르면 없음) */
+            name?: string | null;
+            /** Format: uuid */
+            node: string;
+        };
         /** @description 모든 사용량 답의 머리 */
         UsagePeriod: {
             /** @description 확정: 끝 + 7일이 지났고 열린 칸이 없다(청구서에 쓸 기간) */
@@ -54895,6 +54936,33 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UsageFolderList"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    usage_ledger: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UsageLedger"];
                 };
             };
             "4XX": {

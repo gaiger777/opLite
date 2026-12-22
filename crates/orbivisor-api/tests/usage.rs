@@ -345,6 +345,34 @@ async fn deleted_vms_stay_in_the_ledger() {
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
+/// 장부 요약(계획 87 발견 2): 구성원마다 적용 위치·요약을 내고, 장부가 바뀌면 요약도 바뀐다. 클러스터 읽기 권한이 없으면 403.
+#[tokio::test]
+async fn the_ledger_digest_shows_each_member() {
+    let env = env().await;
+    let admin = env.admin().await;
+    let before = get_ok(&admin, "/usage/ledger").await;
+    assert_eq!(before["agree"], json!(true), "{before}");
+    let members = before["members"].as_array().unwrap();
+    assert_eq!(members.len(), 1, "{before}");
+    let digest = members[0]["digest"].as_str().unwrap().to_string();
+    assert_eq!(digest.len(), 16);
+    assert!(members[0]["index"].as_u64().unwrap() > 0);
+    assert!(members[0]["name"].is_string());
+    let mut p = page();
+    p.events = vec![ev(&vm(1, "a"), 3, T0, EventKind::Created)];
+    env.cluster.metering_import(p).await.unwrap();
+    let after = get_ok(&admin, "/usage/ledger").await;
+    assert_ne!(after["members"][0]["digest"].as_str().unwrap(), digest);
+    assert_eq!(
+        after["members"][0]["digest"].as_str().unwrap(),
+        format!("{:016x}", env.cluster.metering_digest().unwrap())
+    );
+    let f = folder(&admin, "a").await;
+    let alice = alice_on(&env, &admin, f).await;
+    let (status, _) = alice.get("/usage/ledger").await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
 async fn folder(admin: &Client, name: &str) -> Uuid {
     let (status, body) = admin
         .post("/folders", json!({ "name": name, "kind": "vm" }))

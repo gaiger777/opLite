@@ -325,7 +325,7 @@ svc01의 `oplv8787` 브리지에 임시 주소 10.87.0.1/24를 붙여 ssh로 들
 
 **발견**(고칠 것은 없음 — 버그 아님):
 1. **절차의 `lan` 가정**: 실험실 `lan`(vmbr0)은 노드 안 브리지라 노드 사이 트래픽·DHCP가 없다. 다음 실험실 확인은 VXLAN 네트워크(위)나 SDN 네트워크를 쓴다.
-2. **장부 요약(`metering_digest`)은 API·CLI로 볼 수 없다** — `Cluster::metering_digest`는 시험에서만 쓴다. 실험실에서는 같은 index의 내보내기 바이트가
+2. **장부 요약(`metering_digest`)은 API·CLI로 볼 수 없다**(2026-12-23 `GET /usage/ledger`·`orbivisorctl usage ledger`로 더함) — `Cluster::metering_digest`는 시험에서만 쓴다. 실험실에서는 같은 index의 내보내기 바이트가
    같은지로 대신 봤다. `Orbivisor-Metering-Index`는 내보내기(`/usage/export`)에만 있고 `/usage/vms` 등 JSON 질의에는 없다(안내서 표와 맞음). 또 index는
    Raft 적용 번호라 다른 쓰기(도는 VM status)로 계속 오르므로 두 노드에 거의 동시에 물어야 같다.
 3. **데몬만 멈춘 경우는 덮음이 1 아래로 남지 않는다** — 같은 QEMU가 계속 돌면 체크포인트로 차이를 되찾아 그 시간이 `measured`로 채워진다(정시를 넘으면
