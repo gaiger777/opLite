@@ -529,7 +529,8 @@ export function AssistantDrawer() {
                 </button>
               </span>
             )}
-            <div className="flex items-end gap-2">
+            {/* 보내기 단추를 입력 칸 테두리 안 오른쪽 아래에 둔다 — 칸과 단추 높이가 어긋나 보이지 않게 */}
+            <div className="flex items-end gap-1 rounded-lg border border-input pr-1.5 pb-1.5 focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50 has-disabled:opacity-60">
               <textarea
                 ref={input}
                 rows={2}
@@ -555,12 +556,13 @@ export function AssistantDrawer() {
                     void send(draft, context);
                   }
                 }}
-                className="max-h-40 min-h-[2.75rem] min-w-0 flex-1 resize-none rounded-lg border border-input bg-transparent px-3 py-2 text-[13.5px] outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-60"
+                className="max-h-40 min-h-[2.75rem] min-w-0 flex-1 resize-none rounded-lg bg-transparent px-3 py-2 text-[13.5px] outline-none placeholder:text-muted-foreground"
               />
               {state.running && conversation !== null ? (
                 <Button
                   type="button"
                   variant="outline"
+                  size="sm"
                   onClick={() =>
                     void call(
                       api.POST("/ai/conversations/{id}/cancel", {
@@ -573,7 +575,11 @@ export function AssistantDrawer() {
                   {t("assistant.input.stop")}
                 </Button>
               ) : (
-                <Button type="submit" disabled={!usable || sending || draft.trim() === ""}>
+                <Button
+                  type="submit"
+                  size="sm"
+                  disabled={!usable || sending || draft.trim() === ""}
+                >
                   {t("assistant.input.send")}
                 </Button>
               )}
