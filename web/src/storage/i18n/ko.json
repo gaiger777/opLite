@@ -59,6 +59,8 @@
       "copyInitiator": "{{node}}의 이니시에이터 이름 복사",
       "sessions_one": "세션 {{count}}개",
       "sessions_other": "세션 {{count}}개",
+      "sessionsOf": "세션 {{count}}/{{total}}개",
+      "sessionsMissing": "세션 {{count}}/{{total}}개 — 빠진 경로가 있습니다",
       "vg": "VG {{uuid}}",
       "lock": "잠금 {{type}}",
       "hostId": "host_id {{id}}",

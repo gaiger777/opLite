@@ -281,6 +281,27 @@ it("shows each node's initiator, sessions and volume group with a host_id clash 
   await expectNoAxeViolations(sheet);
 });
 
+it("counts sessions against the portals and marks a node with a missing path", async () => {
+  const state = (sessions: number) => poolState("san", { iscsi: { initiator: "iqn.x", sessions } });
+  mockLists({
+    "storage-pool": [iscsiPool(undefined, ["10.0.1.5:3260"])],
+    node: [
+      node("n1", "node-a", { pools: { san: state(2) } }),
+      node("n2", "node-b", { pools: { san: state(1) } }),
+    ],
+    volume: [],
+  });
+  renderPage(<PoolsPage />);
+  const sheet = await openPool("san");
+  const facts = (name: string) => sheet.querySelector(`[data-san-node="${name}"]`)!;
+  expect(facts("node-a")).toHaveTextContent("2/2 sessions");
+  expect(facts("node-a").querySelector("[data-san-path-missing]")).toBeNull();
+  expect(facts("node-b").querySelector("[data-san-path-missing]")).toHaveTextContent(
+    "1/2 sessions — a path is missing",
+  );
+  await expectNoAxeViolations(sheet);
+});
+
 it("shows CHAP without any secret and replaces it whole or turns it off without dropping sessions", async () => {
   const san = iscsiPool({ user: "node", mutual: { user: "san" } }, ["10.0.2.9:3260"]);
   mockLists({ "storage-pool": [san], node: NEW, volume: [] });

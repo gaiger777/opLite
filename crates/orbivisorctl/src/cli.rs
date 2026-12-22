@@ -13221,14 +13221,26 @@ const POOL_ISCSI_NODE_HEADERS: &[&str] = &[
     "ERROR",
 ];
 
-/// [`pool_node_rows`]에 노드가 알린 이니시에이터 이름과 그 타깃의 세션 수를 더한다(모르면 `-`).
+/// [`pool_node_rows`]에 노드가 알린 이니시에이터 이름과 그 타깃의 세션 수를 더한다(모르면 `-`). 추가 포털이 있으면 세션 수를
+/// `세션/포털 수`로 보인다(노드는 포털 하나라도 붙으면 준비됨이라 빠진 경로는 이것만 보인다).
 fn pool_iscsi_node_rows(pool: &Value, nodes: &[Value]) -> Vec<Vec<String>> {
+    let extra = pool["spec"]["backend"]["iscsi"]["portals"]
+        .as_array()
+        .map_or(0, Vec::len);
     pool_node_rows(pool, nodes)
         .into_iter()
         .zip(pool_nodes(pool, nodes))
         .map(|(mut row, n)| {
             let iscsi = n.map_or(&Value::Null, |n| &pool_state(pool, n)["iscsi"]);
-            row.insert(4, cell(&iscsi["sessions"]));
+            let sessions = cell(&iscsi["sessions"]);
+            row.insert(
+                4,
+                if extra > 0 && iscsi["sessions"].is_u64() {
+                    format!("{sessions}/{}", extra + 1)
+                } else {
+                    sessions
+                },
+            );
             row.insert(4, cell(&iscsi["initiator"]));
             row
         })
@@ -17122,8 +17134,8 @@ mod tests {
              chap: node (mutual: san)\n\
              shared: true\n\
              NODE  READY  SIZE    AVAILABLE  INITIATOR                 SESSIONS  ERROR\n\
-             a     true   1.0GiB  512.0MiB   iqn.1994-05.com.redhat:a  2         -\n\
-             b     false  -       -          iqn.1994-05.com.redhat:b  0         iscsi login to 10.0.0.5 failed: CHAP authentication rejected (check the chap user and secret on the target)\n\
+             a     true   1.0GiB  512.0MiB   iqn.1994-05.com.redhat:a  2/2       -\n\
+             b     false  -       -          iqn.1994-05.com.redhat:b  0/2       iscsi login to 10.0.0.5 failed: CHAP authentication rejected (check the chap user and secret on the target)\n\
              c     false  -       -          -                         -         no status reported yet\n"
         );
     }

@@ -233,7 +233,17 @@ function PoolOverview({ pool }: { pool: StoragePool }) {
                 ) : (
                   <span className="text-muted-foreground">—</span>
                 )}
-                {san && !n.offline && <SanNodeFacts node={n.name} state={n.state} />}
+                {san && !n.offline && (
+                  <SanNodeFacts
+                    node={n.name}
+                    state={n.state}
+                    portals={
+                      pool.spec.backend.kind === "lvm-shared"
+                        ? 1 + (pool.spec.backend.iscsi?.portals?.length ?? 0)
+                        : 1
+                    }
+                  />
+                )}
               </li>
             );
           })}

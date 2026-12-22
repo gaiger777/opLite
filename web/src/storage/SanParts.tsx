@@ -213,8 +213,18 @@ export function PortalList({
 
 /**
  * 풀 서랍 노드 줄의 SAN 사실(노드가 알린 것만): 이니시에이터 이름 + 복사, 세션 수, VG UUID·잠금·host_id. 알린 것이 없으면 그리지 않는다.
+ * 포털이 둘 이상(`portals` — 주 포털 + 추가 포털)이면 세션 수를 포털 수와 함께 보이고, 모자라면 빠진 경로를 경고 색으로 알린다
+ * (노드는 포털 하나라도 붙으면 준비됨이라 다중 경로가 깨진 것을 이것만 보인다).
  */
-export function SanNodeFacts({ node, state }: { node: string; state: PoolState | undefined }) {
+export function SanNodeFacts({
+  node,
+  state,
+  portals = 1,
+}: {
+  node: string;
+  state: PoolState | undefined;
+  portals?: number;
+}) {
   const { t } = useTranslation();
   const iscsi = state?.iscsi;
   const vg = state?.shared_vg;
@@ -235,7 +245,15 @@ export function SanNodeFacts({ node, state }: { node: string; state: PoolState |
               <CopyButton text={iscsi.initiator} label={t("san.node.copyInitiator", { node })} />
             </span>
           )}
-          <span>{t("san.node.sessions", { count: iscsi.sessions })}</span>
+          {portals < 2 ? (
+            <span>{t("san.node.sessions", { count: iscsi.sessions })}</span>
+          ) : iscsi.sessions < portals ? (
+            <span data-san-path-missing className="text-warning-fg">
+              {t("san.node.sessionsMissing", { count: iscsi.sessions, total: portals })}
+            </span>
+          ) : (
+            <span>{t("san.node.sessionsOf", { count: iscsi.sessions, total: portals })}</span>
+          )}
         </div>
       )}
       {vg && (

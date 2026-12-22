@@ -827,6 +827,25 @@ orbivisorctl pool set san --no-chap                  # CHAP 끄기(세션은 끊
   secret on the target)"`. 세션이 둘 이상인데 VG의 PV가 multipath 장치가 아니면 준비 안 됨(`"… configure multipathd"`). 칸이 없는
   풀은 계획 91 전과 같은 길(발견 → 로그인)이고 저장 바이트도 같다. 섞인 판에서 새 칸은 **409** `cluster_upgrading`이고, 웹은 모든
   노드가 기능을 알 때만 CHAP·추가 포털 칸을 보인다(옛 서버면 숨김, 바꾸기 단추 없이 상태만).
+- **추가 포털(다중 경로) 준비.** 포털이 둘이면 노드마다 같은 LUN이 세션마다 장치 하나씩(`sdb`·`sdc`) 보이므로
+  **multipathd**가 먼저 있어야 한다. 없으면 LVM이 같은 PV를 두 번 보고 VG를 쓰지 않아, 상태 글이 `"Volume group … not found;
+  with 2 iscsi sessions … configure multipathd, then add the multipath device with vgimportdevices …"`다. 노드마다:
+
+  ```bash
+  sudo dnf install device-mapper-multipath            # Debian·Ubuntu: sudo apt install multipath-tools
+  sudo mpathconf --enable --with_multipathd y --find_multipaths yes   # Debian·Ubuntu는 /etc/multipath.conf + systemctl enable --now multipathd
+  # SELinux(RHEL·Rocky): 3260이 아닌 포트의 포털이면 iscsid가 그 포트로 붙지 못한다(로그인이 "connection timed out")
+  sudo semanage port -a -t iscsi_port_t -p tcp 3261
+  # 한 노드에서 한 번: 두 포털에 로그인한 뒤 다중 경로 장치 위에 VG를 만든다
+  sudo vgcreate --shared san2 /dev/mapper/mpatha
+  # 다른 노드: Orbivisor가 두 포털에 로그인하면 multipathd가 mpatha를 만든다 → 장치 파일에 더한다
+  sudo vgimportdevices san2
+  ```
+
+  노드는 포털 **하나라도** 붙으면 준비됨이다(경로 하나로도 디스크는 쓸 수 있다). 빠진 경로는 세션 수로만 보인다 —
+  `pool get`의 SESSIONS가 `1/2`, 웹 풀 서랍 노드 줄이 경고 색으로 "세션 1/2개 — 빠진 경로가 있습니다"다. 실제 확인(Rocky 10,
+  LIO 타깃 포털 3260·3261, 2026-12-23): 두 노드 세션 2·다중 경로 위 준비, 한 경로를 끊은 채 쓴 64 MiB가 남은 경로로 끝나고
+  (18초) 다시 읽은 내용이 같았으며, 경로를 되살리자 multipathd가 스스로 다시 붙였다.
 - **노드마다 보이는 것.** `PoolState.iscsi{initiator, sessions}`(이니시에이터 이름 — 타깃 ACL에 넣는다, 그 타깃의 세션 수)와
   `PoolState.shared_vg{uuid, lock_type, host_id}`(`vgs -o vg_uuid,vg_lock_type`·`lvmconfig local/host_id`). 웹 풀 서랍 개요의 노드
   줄이 이니시에이터(복사 단추)·세션 수·VG UUID·잠금·host_id를 보이고, 같은 VG에서 host_id가 겹친 노드가 있으면 경고 띠를 보인다

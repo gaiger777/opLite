@@ -59,6 +59,8 @@
       "copyInitiator": "Copy the initiator name of {{node}}",
       "sessions_one": "{{count}} session",
       "sessions_other": "{{count}} sessions",
+      "sessionsOf": "{{count}}/{{total}} sessions",
+      "sessionsMissing": "{{count}}/{{total}} sessions — a path is missing",
       "vg": "VG {{uuid}}",
       "lock": "lock {{type}}",
       "hostId": "host_id {{id}}",

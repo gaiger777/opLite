@@ -1038,13 +1038,18 @@ enum Step {
 
 /// iSCSI로 로그인했는데 VG가 없다는 오류에 LVM 장치 파일(RHEL·Rocky 기본 `use_devicesfile = 1`은 목록에 없는 새 LUN의 PV를
 /// 보지 않는다 — 실험실 91-6)을 고치는 길을 붙인다
-fn devices_file_hint(vg: &str, error: String) -> String {
-    if error.contains(&format!("Volume group \"{vg}\" not found")) {
+fn devices_file_hint(vg: &str, sessions: u32, error: String) -> String {
+    if !error.contains(&format!("Volume group \"{vg}\" not found")) {
+        error
+    } else if sessions > 1 {
+        // 다중 경로 없이 세션이 둘이면 LVM은 같은 PV를 두 장치로 보고 그 VG를 쓰지 않는다(vgimportdevices도 못 찾는다).
+        format!(
+            "{error}; with {sessions} iscsi sessions LVM sees the LUN once per session and ignores it — configure multipathd, then add the multipath device with `vgimportdevices {vg}`"
+        )
+    } else {
         format!(
             "{error}; if this node uses an LVM devices file (/etc/lvm/devices/system.devices), add the LUN with `vgimportdevices {vg}`"
         )
-    } else {
-        error
     }
 }
 
@@ -1530,10 +1535,9 @@ impl Pools {
                 ..s
             };
             if let Err(e) = prepared {
-                let e = if iscsi.is_some() {
-                    devices_file_hint(&vg, e)
-                } else {
-                    e
+                let e = match &state {
+                    Some(s) => devices_file_hint(&vg, s.sessions, e),
+                    None => e,
                 };
                 return with_iscsi(not_ready(id, e));
             }
@@ -3019,6 +3023,30 @@ mod tests {
         assert_eq!(
             states["fc"],
             not_ready(fc.id, "Volume group \"fc\" not found".into())
+        );
+        s.cluster.shutdown().await.unwrap();
+    }
+
+    /// 세션이 둘 이상인데 VG가 보이지 않으면(다중 경로 없이 LVM이 같은 PV를 두 번 봄) 장치 파일보다 multipathd를 먼저 알린다.
+    #[tokio::test]
+    async fn a_missing_vg_with_many_sessions_points_at_multipathd() {
+        let mut s = setup().await;
+        let san = s
+            .pool("san", lvm_shared("san", Some(("10.0.0.9", IQN))), vec![])
+            .await;
+        s.fake.iscsi_sessions.store(2, Ordering::SeqCst);
+        s.pools.tick().await.unwrap();
+        assert_eq!(
+            s.states()["san"],
+            with_iscsi(
+                not_ready(
+                    san.id,
+                    "Volume group \"san\" not found; with 2 iscsi sessions LVM sees the LUN once per session and \
+                     ignores it — configure multipathd, then add the multipath device with `vgimportdevices san`"
+                        .into()
+                ),
+                2
+            )
         );
         s.cluster.shutdown().await.unwrap();
     }
