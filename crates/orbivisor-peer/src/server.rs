@@ -393,8 +393,17 @@ impl PeerService {
         }
         let members = self.cluster.members();
         let uninitialized = members.voters.is_empty() && members.learners.is_empty();
-        if uninitialized || members.contains(NodeId(id)) {
+        // 멤버십이 아직 없으면 합류할 때 적어 둔 노드만 받는다: 클러스터 CA가 서명했어도 빠진 노드가 가짜 로그로 이
+        // 노드를 채우지 못하게.
+        if members.contains(NodeId(id))
+            || (uninitialized && self.cluster.admits_before_membership(NodeId(id)))
+        {
             Ok(NodeId(id))
+        } else if uninitialized {
+            Err(Status::permission_denied(format!(
+                "node {id} is not a member of this cluster: this node has no membership yet and takes calls only from \
+                 the members in its join-peers file (written when it joined); join it again if the members changed"
+            )))
         } else {
             Err(Status::permission_denied(format!(
                 "node {id} is not a member of this cluster"

@@ -1386,6 +1386,15 @@ impl Cluster {
         }
     }
 
+    /// 멤버십이 아직 없는 이 노드가 `id`의 노드 간 호출을 받는지: 합류할 때(또는 저장소를 옆으로 옮길 때) 적어 둔 노드만
+    /// ([`crate::join_peers`]). 적어 둔 것이 없으면(메모리 저장소, 옛 버전 노드를 거친 합류) 받는다.
+    pub fn admits_before_membership(&self, id: NodeId) -> bool {
+        match self.data_dir.as_deref().and_then(crate::join_peers::read) {
+            Some(peers) => peers.contains(&id),
+            None => true,
+        }
+    }
+
     /// 넘겨받은 주 노드(계획 142)가 새 멤버십을 적용한 뒤 스냅숏을 새로 만든다. 넘겨받기 전 스냅숏에는 옛 멤버십(옛 주
     /// 노드가 단독 투표)이 들어 있어, 빈 저장소로 돌아오는 옛 주 노드가 그것을 받으면 혼자 이길 수 있다. 리더가 되어
     /// 지금 멤버십을 적용할 때까지(`timeout`) 기다린다.

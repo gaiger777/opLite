@@ -27,7 +27,7 @@ export function roleCounts(members: readonly Pick<Member, "role">[]) {
 }
 
 /**
- * 클러스터 정족수 카드(계획 47 투표 멤버 상한): 3·5 가운데 고르고(노드 2대 이하는 저절로 1 — 계획 142), 견디는 장애·과반을 잃으면 생기는 일·역할·권장
+ * 클러스터 정족수 카드(계획 47 투표 멤버 상한): 3·5 가운데 고르고(노드 2대 이하는 저절로 1 — 계획 142, 그때도 3대 이상이 될 때의 상한을 고른다), 견디는 장애·과반을 잃으면 생기는 일·역할·권장
  * 구성을 적는다(사용자 2026-12-21 — learner·관찰 노드가 무엇이고 어떻게 정해야 하는지 몰랐다). 옆에 지금 투표 멤버·
  * learner·관찰 노드 수와 투표 멤버(zone). 실제 투표 멤버가 상한보다 적으면(늘 홀수) 알린다. 리더의 `VoterKeeper`가 맞춘다.
  */
@@ -94,46 +94,48 @@ export function VotersSection({ write, order }: { write: boolean; order: number 
         name={name}
         description={t("settingsUi.voters.short")}
         value={
-          auto ? t("settingsUi.voters.valueAuto") : t("settingsUi.voters.value", { count: voters })
+          auto
+            ? t("settingsUi.voters.valueAuto", { count: voters })
+            : t("settingsUi.voters.value", { count: voters })
         }
         badge={voters === DEFAULT_VOTERS ? "default" : "changed"}
       >
-        {/* 분할 단추(3·5): 라디오라 화살표 키로 옮겨 다닌다. 첫 화면 조각을 흔들지 않게 ToggleGroup 대신 쓴다. */}
-        {auto ? (
+        {/* 노드 2대 이하도 3대 이상이 될 때의 상한을 미리 고른다(사용자 2026-12-22). */}
+        {auto && (
           <p data-voters-auto className="text-sm">
             {t("settingsUi.voters.auto")}
           </p>
-        ) : (
-          <div
-            role="radiogroup"
-            aria-labelledby="setting-voters-name"
-            aria-describedby="settings-voters-hint"
-            className="flex w-fit gap-0.5 rounded-lg bg-muted p-0.5"
-          >
-            {LIMITS.map((n) => (
-              <label
-                key={n}
-                className={cn(
-                  "inline-flex h-8 w-12 cursor-pointer items-center justify-center rounded-md border border-transparent px-3 text-sm font-medium tabular-nums has-focus-visible:outline-2 has-focus-visible:outline-ring",
-                  // 고른 것: 선택 카드(`ChoiceCards`)와 같은 테두리
-                  "has-checked:border-brand has-checked:ring-3 has-checked:ring-brand/20",
-                  (!write || busy) && "cursor-not-allowed opacity-60",
-                )}
-              >
-                <input
-                  type="radio"
-                  name="settings-voters"
-                  value={n}
-                  checked={voters === n}
-                  disabled={!write || busy}
-                  onChange={() => setChosen(n === current ? null : n)}
-                  className="sr-only"
-                />
-                {n}
-              </label>
-            ))}
-          </div>
         )}
+        {/* 분할 단추(3·5): 라디오라 화살표 키로 옮겨 다닌다. 첫 화면 조각을 흔들지 않게 ToggleGroup 대신 쓴다. */}
+        <div
+          role="radiogroup"
+          aria-labelledby="setting-voters-name"
+          aria-describedby="settings-voters-hint"
+          className="flex w-fit gap-0.5 rounded-lg bg-muted p-0.5"
+        >
+          {LIMITS.map((n) => (
+            <label
+              key={n}
+              className={cn(
+                "inline-flex h-8 w-12 cursor-pointer items-center justify-center rounded-md border border-transparent px-3 text-sm font-medium tabular-nums has-focus-visible:outline-2 has-focus-visible:outline-ring",
+                // 고른 것: 선택 카드(`ChoiceCards`)와 같은 테두리
+                "has-checked:border-brand has-checked:ring-3 has-checked:ring-brand/20",
+                (!write || busy) && "cursor-not-allowed opacity-60",
+              )}
+            >
+              <input
+                type="radio"
+                name="settings-voters"
+                value={n}
+                checked={voters === n}
+                disabled={!write || busy}
+                onChange={() => setChosen(n === current ? null : n)}
+                className="sr-only"
+              />
+              {n}
+            </label>
+          ))}
+        </div>
         <div
           id="settings-voters-hint"
           className="flex flex-col gap-1 text-xs text-muted-foreground"

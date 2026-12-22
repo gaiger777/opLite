@@ -258,14 +258,16 @@ pub const REJOIN_FILE: &str = "rejoin";
 
 /// 저장소를 `cluster.redb.before-rejoin-<유닉스 초>`로 옮기고(다음에 열면 빈 저장소) 돌아오는 중 표시를 둔다. 옮긴 곳을
 /// 돌려준다. 빈 저장소는 새 주 노드가 보낸 스냅숏으로 채워지는데, 그 스냅숏은 넘겨받기 전에 만든 것이라 옛 멤버십(이 노드가
-/// 단독 투표)을 담을 수 있다 — 그래서 표시가 있는 동안은 선거를 끈 채 연다([`rejoining`]).
-pub fn set_aside(dir: &Path, now: u64) -> std::io::Result<PathBuf> {
+/// 단독 투표)을 담을 수 있다 — 그래서 표시가 있는 동안은 선거를 끈 채 연다([`rejoining`]). 빈 저장소(멤버십 없음)는 상대
+/// `peer`의 노드 간 호출만 받는다([`crate::join_peers`]).
+pub fn set_aside(dir: &Path, peer: NodeId, now: u64) -> std::io::Result<PathBuf> {
     let db = dir.join(DB_FILE);
     let to = db.with_extension(format!("redb.before-rejoin-{now}"));
+    crate::join_peers::write(dir, &[peer])?;
     // 표시를 먼저 디스크에 쓴다: 옮긴 뒤 표시가 없으면 빈 저장소가 선거를 켠 채 열린다. 옮기지 못하면 표시를 거둔다.
     write_rejoin(dir, now)?;
     if let Err(e) = std::fs::rename(&db, &to) {
-        rejoined(dir);
+        let _ = rejoined(dir);
         return Err(e);
     }
     sync_dir(dir)?;
@@ -314,9 +316,12 @@ pub fn rejoining(dir: &Path) -> bool {
     dir.join(REJOIN_FILE).exists()
 }
 
-/// 돌아오기를 마쳤다(표시를 지운다).
-pub fn rejoined(dir: &Path) {
-    let _ = std::fs::remove_file(dir.join(REJOIN_FILE));
+/// 돌아오기를 마쳤다(표시를 지운다). 지우지 못하면 오류 — 선거를 켜지 않는다(다음에 켜질 때 표시대로 다시 선거를 끈다).
+pub fn rejoined(dir: &Path) -> std::io::Result<()> {
+    match std::fs::remove_file(dir.join(REJOIN_FILE)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => sync_dir(dir),
+    }
 }
 
 #[cfg(test)]

@@ -161,8 +161,12 @@ it("has nothing to choose with two nodes and shows the takeover state", async ()
   );
   renderPage(<SettingsPage />, { path: "/settings/ha" });
   const quorum = await card();
-  expect(await within(quorum).findByText("1, automatic")).toBeInTheDocument();
-  expect(within(quorum).queryByRole("radio")).not.toBeInTheDocument();
+  expect(
+    await within(quorum).findByText("1 now, automatic · up to 3 from 3 nodes"),
+  ).toBeInTheDocument();
+  // 노드 2대 이하도 3대 이상이 될 때의 상한(3·5)을 고를 수 있다.
+  expect(within(quorum).getAllByRole("radio")).toHaveLength(2);
+  expect(within(quorum).getByRole("radio", { name: "3" })).toBeChecked();
   expect(
     within(quorum).getByText(/^With 2 nodes or fewer there is always 1 voter/),
   ).toBeInTheDocument();

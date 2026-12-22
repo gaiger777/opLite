@@ -11006,6 +11006,9 @@ fn failover_lines(view: &Value) -> Vec<String> {
         Some("not_seen") => lines.push(format!(
             "problem: {peer} has not answered since this node started, so this node does not take over on its own"
         )),
+        Some("rejoin_old_leader") => lines.push(format!(
+            "problem: {peer} runs an older version and cannot confirm this rejoining node caught up; upgrade {peer} to finish"
+        )),
         _ => {}
     }
     if view["can_promote"] == true {

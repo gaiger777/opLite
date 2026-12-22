@@ -41,6 +41,8 @@ pub struct Joined {
     pub tls: NodeTls,
     /// 받아 준 노드의 노드 간 주소. 여기로 투표 멤버 승격을 요청한다.
     pub via: String,
+    /// 받아 준 클러스터의 Raft 멤버(옛 노드가 받아 주었으면 비었다). 멤버십을 받기 전까지 이 노드들만 받는다.
+    pub members: Vec<Uuid>,
 }
 
 /// 조인 URL의 노드에 합류를 요청한다. 그 노드의 CA는 인증서 검증 없이 받아 URL의 지문과 맞는지
@@ -125,6 +127,7 @@ pub async fn request(config: &Config, node: Uuid, url: &JoinUrl) -> anyhow::Resu
             key_pem,
         },
         via: joined.via,
+        members: joined.members,
     })
 }
 

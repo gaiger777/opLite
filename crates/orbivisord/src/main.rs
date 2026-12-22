@@ -559,7 +559,10 @@ async fn become_member(
             };
             match joined.await {
                 Ok(joined) => (
-                    Bootstrap::Join { via: joined.via },
+                    Bootstrap::Join {
+                        via: joined.via,
+                        members: joined.members,
+                    },
                     joined.tls,
                     reply,
                     joined.cluster,

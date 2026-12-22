@@ -112,9 +112,9 @@
       "recommendMid": "3–6 nodes: 3",
       "recommendLarge": "7 or more nodes, or 3 or more racks/zones: 5",
       "recommendAuto": "You do not set the number of standby members or observers: 2 nodes outside the voters become standby members, the rest observers.",
-      "auto": "With 2 nodes or fewer there is always 1 voter. From 3 nodes on, the limit below (3 or 5) applies.",
+      "auto": "With 2 nodes or fewer there is always 1 voter. From 3 nodes on, the limit you pick here (3 or 5) applies.",
       "autoPair": "1 voter (the primary) and 1 standby — if the primary goes down, the standby powers it off and takes over. This needs fencing (a power-off method).",
-      "valueAuto": "1, automatic"
+      "valueAuto": "1 now, automatic · up to {{count}} from 3 nodes"
     },
     "failover": {
       "title": "Two-node takeover",
@@ -133,7 +133,8 @@
       "problem": {
         "no_fencing": "{{peer}} has no fencing (power-off method), so the standby cannot take over on its own. Set fencing on the Nodes page.",
         "fence_failed": "Could not power off {{peer}} or confirm it is off, so the standby did not take over.",
-        "not_seen": "{{peer}} has not answered since this node started, so this node does not take over on its own ({{peer}} may run an older version, or this node’s records may be stale). Check that {{peer}} is off, then take over manually."
+        "not_seen": "{{peer}} has not answered since this node started, so this node does not take over on its own ({{peer}} may run an older version, or this node’s records may be stale). Check that {{peer}} is off, then take over manually.",
+        "rejoin_old_leader": "{{peer}} runs an older version and cannot confirm that this node has caught up, so this node is still rejoining and cannot take over. Upgrade {{peer}} to finish."
       },
       "promote": "Take over on this node",
       "promoteTitle": "Make this node the primary?",

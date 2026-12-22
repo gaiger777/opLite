@@ -144,6 +144,10 @@ struct Inner {
     seen: bool,
     /// 거절 답을 로그에 남겼다(같은 거절을 2초마다 되풀이하지 않게)
     refused_logged: bool,
+    /// 돌아오는 노드가 따르는 리더가 옛 버전이라는 것을 로그에 남겼다
+    rejoin_logged: bool,
+    /// 돌아오기 표시를 지우지 못한 것을 로그에 남겼다
+    mark_logged: bool,
 }
 
 /// 노드 하나의 넘겨받기 감시
@@ -421,12 +425,40 @@ impl Failover {
             .addr(leader)
             .unwrap_or_default()
             .to_string();
-        let Ok(view) = self.ask.view(leader, &addr).await else {
+        let asked = self.ask.view(leader, &addr).await;
+        // 옛 버전 리더는 따라잡았는지 알려 주지 못한다: 선거를 끈 채 기다리되 까닭을 알린다(리더 노드를 올리면 이어짐).
+        // 그 밖(따라잡는 중, 리더가 답하지 않음)에는 알릴 것이 없다.
+        let old = matches!(&asked, Err(AskError::Old))
+            || matches!(&asked, Ok(view) if view.membership.is_none());
+        {
+            let mut inner = self.inner.lock().unwrap();
+            if old {
+                inner.status.role = FailoverRole::Standby;
+                inner.status.peer = Some(self.name_of(leader));
+                inner.status.peer_reachable = Some(true);
+                inner.status.problem = Some(FailoverProblem::RejoinOldLeader);
+                if !inner.rejoin_logged {
+                    inner.rejoin_logged = true;
+                    tracing::warn!(leader = %leader, "rejoining: the leader runs an older version and cannot confirm this node caught up; elections stay off until it is upgraded");
+                }
+            } else {
+                inner.status = FailoverStatus::default();
+            }
+        }
+        let Ok(view) = asked else {
             return;
         };
-        if twonode::rejoin_done(&mine, &view) {
-            twonode::rejoined(&self.dir);
+        if !old && twonode::rejoin_done(&mine, &view) {
+            if let Err(e) = twonode::rejoined(&self.dir) {
+                let mut inner = self.inner.lock().unwrap();
+                if !inner.mark_logged {
+                    inner.mark_logged = true;
+                    tracing::error!(error = %e, "rejoining: cannot remove the rejoin mark; elections stay off");
+                }
+                return;
+            }
             self.cluster.set_elect(true);
+            *self.inner.lock().unwrap() = Inner::default();
             tracing::info!("rejoined the other node as a standby; elections on");
         }
     }
