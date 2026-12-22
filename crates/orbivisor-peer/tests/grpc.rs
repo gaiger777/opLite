@@ -636,6 +636,48 @@ async fn a_new_node_joins_as_learner_then_voter() {
     nodes[1].cluster.create(&volume("after")).await.unwrap();
 }
 
+/// 멤버십이 아직 없는 새 노드는 합류할 때 받은 투표 멤버의 호출만 받는다: 같은 CA의 인증서라도 다른 노드(빠진 노드)는
+/// 거절되고, 투표 멤버는 learner로 채운다.
+#[tokio::test]
+async fn a_node_without_membership_admits_only_the_voters_it_joined() {
+    let (ca, root, nodes) = start(1).await;
+    let rev = nodes[0].cluster.create(&volume("before")).await.unwrap();
+    let new = Node::start(&ca, &root).await;
+    orbivisor_cluster::join_peers::write(&root.path().join(new.id().to_string()), &[nodes[0].id()])
+        .unwrap();
+    let outsider = Node::start(&ca, &root).await;
+    let err = outsider
+        .peers
+        .ping(new.id(), &new.addr, WAIT)
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), tonic::Code::PermissionDenied, "{err}");
+    assert_eq!(
+        nodes[0]
+            .peers
+            .ping(new.id(), &new.addr, WAIT)
+            .await
+            .unwrap(),
+        new.id()
+    );
+    nodes[0]
+        .cluster
+        .request(LeaderRequest::AddLearner {
+            id: new.id(),
+            addr: new.addr.clone(),
+            addrs: vec![],
+        })
+        .await
+        .unwrap();
+    new.cluster
+        .raft()
+        .unwrap()
+        .wait(Some(WAIT))
+        .applied_index_at_least(Some(rev), "learner caught up")
+        .await
+        .unwrap();
+}
+
 #[tokio::test]
 async fn console_is_relayed_to_the_node_running_the_vm() {
     let (_ca, _root, nodes) = start(2).await;

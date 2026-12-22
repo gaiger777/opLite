@@ -8,6 +8,7 @@ mod follow;
 mod health;
 mod history;
 mod hosts;
+pub mod join_peers;
 mod leader;
 mod lease;
 pub mod links;

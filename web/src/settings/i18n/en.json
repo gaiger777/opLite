@@ -133,7 +133,8 @@
       "problem": {
         "no_fencing": "{{peer}} has no fencing (power-off method), so the standby cannot take over on its own. Set fencing on the Nodes page.",
         "fence_failed": "Could not power off {{peer}} or confirm it is off, so the standby did not take over.",
-        "not_seen": "{{peer}} has not answered since this node started, so this node does not take over on its own ({{peer}} may run an older version, or this node’s records may be stale). Check that {{peer}} is off, then take over manually."
+        "not_seen": "{{peer}} has not answered since this node started, so this node does not take over on its own ({{peer}} may run an older version, or this node’s records may be stale). Check that {{peer}} is off, then take over manually.",
+        "rejoin_old_leader": "{{peer}} runs an older version and cannot confirm that this node has caught up, so this node is still rejoining and cannot take over. Upgrade {{peer}} to finish."
       },
       "promote": "Take over on this node",
       "promoteTitle": "Make this node the primary?",

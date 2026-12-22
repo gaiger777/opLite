@@ -144,6 +144,8 @@ struct Inner {
     seen: bool,
     /// 거절 답을 로그에 남겼다(같은 거절을 2초마다 되풀이하지 않게)
     refused_logged: bool,
+    /// 돌아오기를 마치지 못하는 까닭(옛 버전 리더, 표시를 지우지 못함)을 로그에 남겼다
+    rejoin_logged: bool,
 }
 
 /// 노드 하나의 넘겨받기 감시
@@ -421,12 +423,34 @@ impl Failover {
             .addr(leader)
             .unwrap_or_default()
             .to_string();
-        let Ok(view) = self.ask.view(leader, &addr).await else {
-            return;
+        let view = match self.ask.view(leader, &addr).await {
+            Ok(view) if view.membership.is_some() => view,
+            // 옛 버전 리더는 따라잡았는지 알려 주지 못한다: 선거를 끈 채 기다리되 까닭을 알린다(리더 노드를 올리면 이어짐).
+            Ok(_) | Err(AskError::Old) => {
+                let mut inner = self.inner.lock().unwrap();
+                inner.status.role = FailoverRole::Standby;
+                inner.status.peer = Some(self.name_of(leader));
+                inner.status.peer_reachable = Some(true);
+                inner.status.problem = Some(FailoverProblem::RejoinOldLeader);
+                if !inner.rejoin_logged {
+                    inner.rejoin_logged = true;
+                    tracing::warn!(leader = %leader, "rejoining: the leader runs an older version and cannot confirm this node caught up; elections stay off until it is upgraded");
+                }
+                return;
+            }
+            Err(_) => return,
         };
         if twonode::rejoin_done(&mine, &view) {
-            twonode::rejoined(&self.dir);
+            if let Err(e) = twonode::rejoined(&self.dir) {
+                let mut inner = self.inner.lock().unwrap();
+                if !inner.rejoin_logged {
+                    inner.rejoin_logged = true;
+                    tracing::error!(error = %e, "rejoining: cannot remove the rejoin mark; elections stay off");
+                }
+                return;
+            }
             self.cluster.set_elect(true);
+            *self.inner.lock().unwrap() = Inner::default();
             tracing::info!("rejoined the other node as a standby; elections on");
         }
     }

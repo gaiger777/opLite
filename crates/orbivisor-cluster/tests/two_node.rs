@@ -62,7 +62,7 @@ async fn the_standby_takes_over_and_the_old_primary_comes_back_as_a_learner() {
             .unwrap()
             .sole_voter
     );
-    let aside = set_aside(&tc.dir(primary), 2).unwrap();
+    let aside = set_aside(&tc.dir(primary), standby, 2).unwrap();
     assert!(aside.ends_with("cluster.redb.before-rejoin-2"));
     tc.open(primary).await;
     tc.wait_applied(primary, rev_b).await;
@@ -150,7 +150,7 @@ async fn a_rejoining_old_primary_never_elects_from_a_stale_snapshot() {
     let rev_b = tc.get(standby).create(&b).await.unwrap();
 
     // 옛 주 노드: 저장소를 옆으로 옮기고(돌아오는 중 표시) 선거를 끈 채 연다.
-    set_aside(&tc.dir(primary), 2).unwrap();
+    set_aside(&tc.dir(primary), standby, 2).unwrap();
     assert!(rejoining(&tc.dir(primary)));
     tc.witnesses.insert(primary);
     tc.open(primary).await;
@@ -198,7 +198,7 @@ async fn a_rejoining_old_primary_never_elects_from_a_stale_snapshot() {
         &tc.get(primary).failover_view(),
         &tc.get(standby).failover_view()
     ));
-    rejoined(&tc.dir(primary));
+    rejoined(&tc.dir(primary)).unwrap();
     assert!(!rejoining(&tc.dir(primary)));
 }
 

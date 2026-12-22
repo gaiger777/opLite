@@ -488,3 +488,5 @@
 1 8a9631c60e6498605dc24e7cda55b4b53239a0aa5553a01252825ef9cd010975
 # 병합 143 전체: restore_hold + StateBackup·qemu_version·components·advisories를 합친 모양 → 같은 번호
 1 7bf0fe24d8d1c63ff2fd98515f07d8ab9d9d0ae8ca9c1b27e1153fdef4abc41a
+# 계획 142 남은 것: JoinResponse.voters·FailoverProblem rejoin_old_leader(API 응답만, 저장 안 함) → 같은 번호
+1 d36faff5b81b256ca5cb1bdf83ceae30d4d4534743b6ae3290467b33738d4be5

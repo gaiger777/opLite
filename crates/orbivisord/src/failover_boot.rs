@@ -98,7 +98,7 @@ pub async fn guard(dir: &Path, me: NodeId, peers: &Peers) -> anyhow::Result<Boot
     };
     match step {
         HeldStep::Release => Ok(Boot::Open),
-        HeldStep::Yield => match twonode::set_aside(dir, unix_now()) {
+        HeldStep::Yield => match twonode::set_aside(dir, pair.peer, unix_now()) {
             Ok(to) => {
                 tracing::warn!(
                     peer = %pair.peer,

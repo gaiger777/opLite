@@ -15850,7 +15850,7 @@ export interface components {
          * @description 넘겨받지 못하는 까닭
          * @enum {string}
          */
-        FailoverProblem: "no_fencing" | "fence_failed" | "not_seen";
+        FailoverProblem: "no_fencing" | "fence_failed" | "not_seen" | "rejoin_old_leader";
         /** @description `POST /dr-plans/{key}/actions/failover` 본문 */
         FailoverRequest: {
             /** @description 재해: 복구 지점이 없는 VM을 모두 `skipped`로 두고 진행(옛 칸 — `skip_vms`를 쓴다). 계획된 이전에 주면 400. */
@@ -19725,6 +19725,11 @@ export interface components {
              *     여기로 승격을 요청한다.
              */
             via: string;
+            /**
+             * @description 지금 투표 멤버의 id. 새 노드는 멤버십을 받기 전까지 이 노드들의 노드 간 호출만 받는다(옛 노드는 보내지 않는다 —
+             *     그때는 클러스터 CA가 서명한 인증서면 받는다).
+             */
+            voters?: string[];
         };
         JoinTokenRequest: {
             /**

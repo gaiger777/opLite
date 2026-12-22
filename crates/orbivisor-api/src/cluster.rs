@@ -453,6 +453,10 @@ pub struct JoinResponse {
     /// 투표 멤버의 노드 간 통신 주소(이 노드가 투표 멤버면 이 노드, 아니면 리더나 다른 투표 멤버). 새 노드는
     /// 여기로 승격을 요청한다.
     pub via: String,
+    /// 지금 투표 멤버의 id. 새 노드는 멤버십을 받기 전까지 이 노드들의 노드 간 호출만 받는다(옛 노드는 보내지 않는다 —
+    /// 그때는 클러스터 CA가 서명한 인증서면 받는다).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub voters: Vec<Uuid>,
 }
 
 /// 합류하는 노드가 클러스터의 가장 낮은 노드 버전(위트니스 포함, 버전을 적은 노드만, 합류하는 노드
@@ -810,11 +814,19 @@ pub async fn join(
         })
         .await?;
     tracing::info!(node = %req.name, id = %req.node, "node joined as learner");
+    let voters = state
+        .cluster
+        .members()
+        .voters
+        .keys()
+        .map(|id| id.0)
+        .collect();
     Ok(Json(JoinResponse {
         cluster: info.name,
         ca_pem: info.spec.ca_cert_pem,
         cert_pem,
         via,
+        voters,
     }))
 }
 

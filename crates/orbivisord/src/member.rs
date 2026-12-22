@@ -161,8 +161,9 @@ pub enum Bootstrap {
         sdn: Option<bool>,
     },
     /// 합류가 받아들여졌다(이 노드는 이미 learner다). 인증서를 저장한 뒤 `via`(받아 준 노드의
-    /// 노드 간 주소)로 투표 멤버 승격을 요청한다.
-    Join { via: String },
+    /// 노드 간 주소)로 투표 멤버 승격을 요청한다. `voters`(받아 준 클러스터의 투표 멤버, 옛 노드가 받아 주었으면 빔)는
+    /// 멤버십을 받기 전까지 노드 간 호출을 받을 노드다.
+    Join { via: String, voters: Vec<Uuid> },
 }
 
 /// 새 클러스터를 만든 결과. 사용자에게 한 번만 보여 준다.
@@ -476,6 +477,14 @@ impl Member {
         // `[telemetry] ca_file`을 읽지 못하면 아무것도 열기 전에 실패한다.
         let telemetry_config = config.telemetry.telemetry_config()?;
         let id = NodeId(node);
+        // 멤버십을 받기 전에는 받아 준 클러스터의 투표 멤버만 노드 간 호출을 한다(빠진 노드의 인증서로 가짜 로그를 넣지 못하게).
+        if let Bootstrap::Join { voters, .. } = &bootstrap
+            && !voters.is_empty()
+        {
+            let voters: Vec<NodeId> = voters.iter().map(|v| NodeId(*v)).collect();
+            orbivisor_cluster::join_peers::write(&cluster_dir(config), &voters)
+                .context("cannot record the cluster's voting members")?;
+        }
         // Raft·리스 전달·ping 채널의 연결 작업은 core, 콘솔·마이그레이션·감사·지표 채널의 것은 work에서
         // 돈다(처음 연 쪽 실행기와 관계없이).
         let peers = Arc::new(Peers::new(&tls).with_runtimes(rt.core.clone(), rt.work.clone()));
@@ -958,7 +967,7 @@ impl Member {
                         bootstrap::create_cluster(&cluster, config, &host, &name, &ca, sdn).await?,
                     );
                 }
-                Bootstrap::Join { via } => {
+                Bootstrap::Join { via, .. } => {
                     tls.save(&pki_dir(config))?;
                     if !leader_picks_voters_after_join(&cluster).await {
                         promote(&cluster, &peers, Some(&via)).await?;
@@ -1718,7 +1727,7 @@ impl Member {
             match bootstrap {
                 Bootstrap::Restart => {}
                 Bootstrap::Init { .. } => anyhow::bail!(WITNESS_CANNOT_INIT),
-                Bootstrap::Join { via } => {
+                Bootstrap::Join { via, .. } => {
                     tls.save(&pki_dir(config))?;
                     promote(&cluster, &peers, Some(&via)).await?;
                     bootstrap::register_witness(&cluster, config).await?;
