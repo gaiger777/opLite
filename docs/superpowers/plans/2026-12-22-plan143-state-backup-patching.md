@@ -1,4 +1,4 @@
-<!-- 상태: 진행 중 -->
+<!-- 상태: 끝남(2026-12-22, main 4ebb08b8 + 랩) -->
 # Orbivisor 계획 143: 클러스터 상태 백업·복구, QEMU 판 사이 라이브 이동, 취약점 권고 대조 — 실행 계획
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
@@ -194,6 +194,23 @@
 - [ ] **Step 4: 전체 시험** — svc01 `svctest-all.sh … p143-all "fmt clippy test-rest web"` 녹색, `data_format` 시험 녹색.
 - [ ] **Step 5: 머지·랩** — main ff, 랩 배포(인계 메모의 배포 순서). 랩 시험: 상태 백업 저장소를 bk 풀로 → 지금 백업 → svc02에서 `restore-state --config <시험 설정>`(data_dir이 옆 시험 디렉터리 — 데몬은 그대로) → 객체 수 확인, 권고 파일 가짜 키로 가져오기·대조, 화면 사진 `~/ai-pjt/opLite-wt/shots-p143/`.
 - [ ] **Step 6: 커밋** — `docs: 계획 143-6 — 패치 절차서·실행 후 기록`.
+
+## 실행 후 기록(143-6, 2026-12-22)
+
+- **시험.** svc01 `svctest-all.sh … p143 "fmt clippy test-rest web"` 녹색(4ebb08b8). Mac에서 `orbivisor-cluster --test three_nodes`의
+  `concurrent_creates_on_two_nodes_keep_the_folder_quota`가 부하(평균 10–20) 아래 Timeout으로 떨어짐 — main 1c119006에서도 같아 143과 무관,
+  svc01에선 통과.
+- **main.** ff 4ebb08b8, 랩 svc01·svc02 배포.
+- **상태 백업.** 랩 백업 저장소 `lab-store`(bk 풀) → 키 만들기 → 지금 백업: Task 성공, `20261222T033843Z.osb` 94.8 MiB(로그 위치 1590977),
+  설정 화면에 지난 성공·다음 실행(02:30 UTC)·파일 목록. 클러스터 안 풀이라 "클러스터 밖 저장소 권장" 띠가 보임.
+- **복구.** 받은 파일을 svc02에서 옆 설정(`data_dir=/var/tmp/rs143/data`, 데몬은 그대로)으로 `restore-state`: `--as` 없이는 "이 노드는 백업
+  노드 목록에 없음" 거절, `--as svc02`(복구 키 표준 입력)로 성공 — 이 노드 하나 투표 멤버, 펜싱·PDU 확인 안내. 다시 돌리면 `--force` 없이
+  거절. `cluster` 0700·`cluster.redb` 0600·`pki` 0700. `recover-quorum`(보기만)으로 마지막 로그 1590977·투표 멤버 svc02 하나 확인, redb
+  180M(원본 183M). 복구한 상태로 데몬을 띄워 객체 수를 견주지는 않음(옆 데몬이 랩 VM·OVS를 건드릴 수 있어서).
+- **권고.** 두 노드 설정에 시험 키 `[security] advisory_public_key`(백업 `orbivisord.toml.pre143adv`), qemu `<10.1.3` 높음 + swtpm
+  `<0.8.0` 낮음 파일: 가져오기 성공, 대조는 두 노드 qemu 10.1.2만, 경보 `security_advisory` 노드마다 한 건. 하루 이른 파일 409
+  `advisories_older`, 바꾼 파일 400 `bad_signature`. 끝에 빈 권고(더 새 파일)를 가져와 경보를 풀어 둠.
+- **화면.** `~/ai-pjt/opLite-wt/shots-p143/`: 01 알려진 취약점 카드, 02 설정 › 상태 백업, 03 노드 구성 요소 판.
 
 ## 보안 검토 뒤 고친 것
 
