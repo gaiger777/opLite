@@ -56,6 +56,7 @@ mod soak;
 mod starve;
 mod store_watch;
 mod topology;
+mod upgrade_copy;
 mod volume_usage;
 mod web;
 
@@ -97,6 +98,10 @@ struct Args {
     /// `ExecStopPost`). 오류가 있어도 0으로 끝난다(재시작을 막지 않게).
     #[arg(long)]
     release_vips: bool,
+    /// 판이 바뀐 뒤 처음 켤 때 `cluster.redb`를 사본(`cluster.redb.before-upgrade-<옛판>-<unix초>`) 없이 연다(계획 143-1 —
+    /// 디스크가 모자라 사본을 만들지 못할 때).
+    #[arg(long)]
+    skip_upgrade_copy: bool,
     #[command(subcommand)]
     command: Option<Command>,
 }
@@ -214,6 +219,7 @@ fn main() -> anyhow::Result<()> {
         tracing::warn!("{warning}");
     }
     let mut config = Config::load(&config_path)?;
+    config.skip_upgrade_copy = args.skip_upgrade_copy;
     config.ha.resolve_wdmd()?;
     if let Ok(text) = std::fs::read_to_string(&config_path) {
         let old = layout::legacy_paths_in(&text);

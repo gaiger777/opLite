@@ -138,6 +138,9 @@ pub struct Config {
     ))]
     #[serde(default)]
     pub test: TestSection,
+    /// 판이 바뀐 뒤 `cluster.redb`를 사본 없이 연다(계획 143-1). 설정 파일에 적지 않는다 — `--skip-upgrade-copy`로 준다.
+    #[serde(skip)]
+    pub skip_upgrade_copy: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]

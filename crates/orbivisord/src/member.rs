@@ -481,6 +481,12 @@ impl Member {
         let peers = Arc::new(Peers::new(&tls).with_runtimes(rt.core.clone(), rt.work.clone()));
         let mut cluster_config = ClusterConfig::new(id, cluster_dir(config));
         cluster_config.raft = raft_config(config.witness);
+        // 판이 바뀌었으면 저장소를 건드리기 전에(넘겨받기 지킴도 저장소를 고친다) 사본을 남긴다(계획 143-1).
+        crate::upgrade_copy::before_open(
+            &cluster_config.data_dir,
+            env!("CARGO_PKG_VERSION"),
+            config.skip_upgrade_copy,
+        )?;
         // 노드 2대 넘겨받기(계획 142): 저장소를 열기 전에 올라감 표시를 적용하고, 단독 투표 노드면 상대를 먼저 확인한다.
         if !config.witness
             && crate::failover_boot::guard(&cluster_config.data_dir, id, &peers).await?
@@ -500,6 +506,11 @@ impl Member {
             .await?
             .with_forwarder(peers.clone()),
         );
+        if let Err(e) =
+            crate::upgrade_copy::mark_opened(&cluster_dir(config), env!("CARGO_PKG_VERSION"))
+        {
+            tracing::warn!(error = %e, "cannot record the orbivisord version that opened the cluster store");
+        }
         // 노드 간 호출이 멤버십의 링크로 넘어가기를 한다(관찰 노드·위트니스 포함).
         peers.set_link_book(cluster.link_book());
         // 설정에 더한 링크의 이름이 노드 인증서에 없으면 다시 서명해 그것으로 서버를 띄운다. 클라이언트 신원
