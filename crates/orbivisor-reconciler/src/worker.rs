@@ -2319,6 +2319,16 @@ impl Worker {
             }
             return;
         }
+        // Orbivisor 에이전트를 고른 VM에 이미지에 미리 깔린 qemu-ga가 먼저 답하면 끝내지 않는다 — 매체를 빼면 뒤에 도는 설치
+        // 스크립트가 CD를 못 찾는다. Orbivisor 에이전트가 답할 때(호스트는 그 포트에 먼저 묻는다) 끝나고, 아니면 시간 제한으로 실패.
+        if vm
+            .spec
+            .guest_agent
+            .is_some_and(|g| g.kind == orbivisor_types::vm::AgentKind::Orbivisor)
+            && agent != InstalledAgent::Orbivisor
+        {
+            return;
+        }
         // 다시 깔기 표가 있던 켜기(계획 141)는 옛 에이전트가 먼저 답할 수 있고 떼어 돈 설치가 CD를 읽는 중일 수 있어
         // 매체를 빼지 않는다(QEMU가 꺼질 때까지 남고, 다음 켜기에는 달지 않는다).
         let rerun = status

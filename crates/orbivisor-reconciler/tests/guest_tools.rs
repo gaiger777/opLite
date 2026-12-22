@@ -13,7 +13,7 @@ use orbivisor_types::cloud_init::CloudInit;
 use orbivisor_types::guest::GuestInfo;
 use orbivisor_types::guest_tools::{GuestToolsState, InstalledAgent, NodeGuestTools};
 use orbivisor_types::runtime::VmRuntimeSpec;
-use orbivisor_types::vm::{GuestAgentSpec, PowerState, Vm, VmPhase, VmSpec};
+use orbivisor_types::vm::{AgentKind, GuestAgentSpec, PowerState, Vm, VmPhase, VmSpec};
 
 const ISO: &str = "/usr/share/orbivisor/guest-tools/orbivisor-guest-tools-1.0.0.iso";
 
@@ -231,4 +231,60 @@ async fn a_reinstall_token_reruns_the_installer_and_keeps_the_cd() {
             .is_some_and(|t| t.version.as_deref() == Some("0.1.1"))
     })
     .await;
+}
+
+#[tokio::test]
+async fn a_preinstalled_qemu_ga_does_not_end_an_orbivisor_agent_install() {
+    // 클라우드 이미지에 qemu-ga가 미리 깔려 있으면 설치 스크립트보다 먼저 답한다. Orbivisor 에이전트를 고른 VM은 그 답으로
+    // 끝내지 않는다(끝내면 매체를 빼서 설치 스크립트가 CD를 못 찾는다).
+    let env = Env::start_with(|c| c.guest_tools = Some(iso())).await;
+    let mut v = install_vm(&env);
+    v.spec.guest_agent = Some(GuestAgentSpec {
+        install: true,
+        kind: AgentKind::Orbivisor,
+        ..Default::default()
+    });
+    env.hv.set_guest_info(
+        v.id,
+        GuestInfo {
+            agent_version: Some("10.1.0".into()),
+            agent_kind: Some(InstalledAgent::QemuGa),
+            ..Default::default()
+        },
+    );
+    env.hv.set_guest_agent(v.id, GuestAnswer::Ok);
+    env.create(&v).await;
+    env.wait(v.id, "installing", |v| {
+        state(v) == Some(GuestToolsState::Installing)
+    })
+    .await;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while env.hv.guest_info_calls(v.id) < 3 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "guest info was not polled"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    let got = env.cluster.get::<VmSpec>(v.id).unwrap().unwrap();
+    assert_eq!(state(&got), Some(GuestToolsState::Installing));
+    assert_eq!(env.hv.tools_medium(v.id), Some(Some(PathBuf::from(ISO))));
+
+    // 설치 스크립트가 Orbivisor 에이전트를 깔고 그것이 답한다 → done, 매체 빼기
+    env.hv.set_guest_info(
+        v.id,
+        GuestInfo {
+            agent_version: Some("0.1.0".into()),
+            agent_kind: Some(InstalledAgent::Orbivisor),
+            ..Default::default()
+        },
+    );
+    let got = env
+        .wait(v.id, "done", |v| state(v) == Some(GuestToolsState::Done))
+        .await;
+    assert_eq!(
+        got.status.guest_tools.unwrap().agent,
+        Some(InstalledAgent::Orbivisor)
+    );
+    assert_eq!(env.hv.tools_medium(v.id), Some(None));
 }

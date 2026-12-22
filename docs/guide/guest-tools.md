@@ -55,7 +55,7 @@ orbivisorctl vm get web                      # guest agent: on (freeze fs, shutd
   |---|---|---|
   | `auto`(기본) | 배포판 `qemu-guest-agent`를 깔아 보고, 저장소에 못 닿거나 꾸러미가 없으면 CD의 Orbivisor 에이전트(Windows: virtio-win CD의 qemu-ga MSI, 없으면 CD의 Orbivisor 에이전트 MSI) | 둘 다 있으면 Orbivisor 에이전트 |
   | `qemu_ga` | 배포판 `qemu-guest-agent`만(Windows는 virtio-win CD의 MSI) — 못 깔면 실패 | qemu-ga |
-  | `orbivisor` | CD의 Orbivisor 에이전트(망 필요 없음, Windows는 CD의 MSI) | Orbivisor 에이전트 |
+  | `orbivisor` | CD의 Orbivisor 에이전트(망 필요 없음, Windows는 CD의 MSI) | Orbivisor 에이전트 — 이미지에 미리 깔린 qemu-ga(Rocky·RHEL 클라우드 이미지)가 먼저 답해도 Orbivisor 에이전트가 답할 때까지 설치 중이다 |
 
   무엇을 고르나: qemu-ga는 주소·OS 보기, 깔끔한 끄기, 스냅샷 때 파일 시스템 얼리기, 비밀번호, 파일 복원을 한다. Orbivisor
   에이전트는 그 위에 게스트 안 지표, 앱 일관 훅·건강 검사, 핫플러그한 vCPU·메모리 자동 켜기(Linux)를 더한다. **Windows는
@@ -169,6 +169,9 @@ CD가 없으면 VM에 `/usr/share/orbivisor/guest-tools/orbivisor-guest-tools-<�
   ```
 
   호스트가 보내는 argv는 [네트워크 — 켜진 VM의 주소 바꾸기](network.md#켜진-vm의-주소-바꾸기)에 있다.
+  RHEL·Rocky(SELinux 강제)에서는 이 길로 NetworkManager를 다룰 수 없다 — qemu-ga 영역(`virt_qemu_ga_t`)이 NetworkManager에
+  D-Bus 메시지를 보내는 것을 정책이 막아 `nmcli`가 "NetworkManager is not running"(8)으로 끝난다(`virt_qemu_ga_run_unconfined`로도
+  풀리지 않음, 2026-12-23 Rocky 10.3에서 확인). 그런 게스트는 Orbivisor 에이전트(종류 `orbivisor`)를 쓰거나 콘솔에서 `nmcli device up`.
 - **핫플러그 자원 켜기**(계획 129, Linux): 실행 중에 더한 vCPU(ACPI)·메모리(virtio-mem)를 커널은 만들기만 하고 켜는 일은 udev
   규칙이나 커널 기본값(`/sys/devices/system/memory/auto_online_blocks`)에 맡긴다 — 둘 다 없는 게스트는 받은 자원을 쓰지 못하고,
   virtio-mem은 켜지 않은 블록이 있으면 더 꽂지도 않는다. 에이전트는 2초마다 sysfs를 보고:
