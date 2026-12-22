@@ -2014,6 +2014,8 @@ mod tests {
         }
     }
 
+    // `pv_paths`는 링크를 실제 `/dev`에서 따라가므로, 시험 장치 이름은 시험 호스트에 있을 리 없는 것을 쓴다
+    // (`mpatha`면 multipathd가 도는 호스트에서 진짜 dm으로 풀려 가짜 sysfs와 어긋났다).
     #[test]
     fn multipath_paths() {
         let tmp = tempfile::tempdir().unwrap();
@@ -2024,12 +2026,12 @@ mod tests {
         block(&net, "sde", Some("transport-offline"));
         block(&net, "vdb", None);
         dm(&net, 0, "vg0-root", &[]);
-        dm(&net, 3, "mpatha", &["sdb", "sdc", "sdd", "sde"]);
+        dm(&net, 3, "opltest-mp", &["sdb", "sdc", "sdd", "sde"]);
         let two_of_four = Paths {
             total: 4,
             running: 2,
         };
-        assert_eq!(pv_paths(&net, "/dev/mapper/mpatha"), two_of_four);
+        assert_eq!(pv_paths(&net, "/dev/mapper/opltest-mp"), two_of_four);
         assert_eq!(pv_paths(&net, "/dev/dm-3"), two_of_four);
         assert_eq!(
             pv_paths(&net, "/dev/mapper/nope"),
@@ -2039,8 +2041,8 @@ mod tests {
             }
         );
         // multipath 위의 파티션(kpartx, dm 위의 dm)은 그 아래 경로를 센다.
-        dm(&net, 4, "mpatha1", &["dm-3"]);
-        assert_eq!(pv_paths(&net, "/dev/mapper/mpatha1"), two_of_four);
+        dm(&net, 4, "opltest-mp1", &["dm-3"]);
+        assert_eq!(pv_paths(&net, "/dev/mapper/opltest-mp1"), two_of_four);
         assert_eq!(pv_paths(&net, "/dev/dm-4"), two_of_four);
         // 깊이 제한: 스스로를 가리키는 dm도 끝난다(마지막 단은 장치 하나로 센다).
         dm(&net, 5, "loop", &["dm-5"]);
