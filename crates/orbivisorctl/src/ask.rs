@@ -1250,7 +1250,7 @@ pub(crate) struct SettingsSetArgs {
     /// 공급자 쪽 대체 모델(게이트웨이가 모르면 끈다)
     #[arg(long, value_name = "BOOL")]
     pub server_fallback: Option<bool>,
-    /// 허용할 도구 묶음(쉼표로 — inventory,metrics,alerts,tasks,audit,capacity,topology,hardware,history,backup_dr,proposals)
+    /// 허용할 도구 묶음(쉼표로 — inventory,metrics,alerts,tasks,audit,capacity,topology,hardware,history,backup_dr,proposals,logs)
     #[arg(long, value_name = "GROUPS", value_delimiter = ',')]
     pub tools: Option<Vec<String>>,
     /// 가리기: `ip`·`mac`·`names`·`users`를 `=on|off`로(여러 번)
@@ -1318,6 +1318,7 @@ fn settings_body(
         .context("unexpected AI assistant settings")?;
     spec.remove("revision");
     spec.remove("has_api_key");
+    spec.remove("mcp_secrets_set");
     let mut set = |name: &str, value: Option<Value>| {
         if let Some(value) = value {
             spec.insert(name.to_string(), value);
@@ -3047,6 +3048,17 @@ mod tests {
         .unwrap();
         assert_eq!(body.get("api_key"), None);
         assert_eq!(body["enabled"], json!(false));
+        // 서버가 준 설정(응답에만 있는 칸 `mcp_secrets_set` 포함)을 바꿔 보낸 몸을 서버의 `AiAssistantSpec`
+        // (`deny_unknown_fields`)이 받는다 — 응답 전용 칸을 되돌려 보내면 서버가 400으로 거절했다.
+        let mut spec = orbivisor_types::ai::AiAssistantSpec::default();
+        spec.mcp_secrets
+            .insert("wiki".into(), "Bearer secret".into());
+        let view =
+            serde_json::to_value(orbivisor_types::ai::AiSettingsView::new(&spec, Some(3))).unwrap();
+        assert_eq!(view["mcp_secrets_set"], json!(["wiki"]));
+        let body =
+            settings_body(&view, &set_args(&["--tools", "inventory"]).unwrap(), None).unwrap();
+        serde_json::from_value::<orbivisor_types::ai::AiAssistantSpec>(body).unwrap();
         assert!(set_args(&["--enable", "--disable"]).is_err());
         assert!(set_args(&["--redact", "names=maybe"]).is_err());
         assert!(set_args(&["--limit", "max_calls"]).is_err());
