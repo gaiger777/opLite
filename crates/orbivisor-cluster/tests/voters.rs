@@ -245,6 +245,7 @@ fn zones(voters: &BTreeSet<NodeId>, zone: &BTreeMap<NodeId, &str>) -> BTreeMap<S
 #[tokio::test]
 async fn seven_nodes_keep_five_voters_spread_over_zones() {
     let mut h = Harness::start(7).await;
+    h.set_voters(5).await; // 기본값은 3
     let zone: BTreeMap<NodeId, &str> = [
         (1, "a"),
         (2, "a"),
@@ -309,6 +310,7 @@ async fn seven_nodes_keep_five_voters_spread_over_zones() {
 #[tokio::test]
 async fn nothing_changes_without_a_majority() {
     let mut h = Harness::start(5).await;
+    h.set_voters(5).await; // 기본값은 3
     for i in 1..=5 {
         h.register(i, "a", true).await;
     }
