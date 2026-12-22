@@ -51,7 +51,8 @@ it("gives renew commands for DHCP subnets and set commands for static ones", () 
   const dhcp = renewGuide(TENANT, ["10.10.0.9"]);
   expect(dhcp?.dhcp).toBe(true);
   expect(dhcp?.commands.map((c) => c.command)).toContain("sudo networkctl reconfigure <if>");
-  expect(dhcp?.commands.map((c) => c.command)).toContain("ipconfig /renew");
+  expect(dhcp?.commands.map((c) => c.command)).toContain("sudo nmcli device up <if>");
+  expect(dhcp?.commands.map((c) => c.command)).toContain("ipconfig /release  →  ipconfig /renew");
   const fixed = renewGuide(STATIC, ["10.20.0.9", "fd00::9"]);
   expect(fixed?.dhcp).toBe(false);
   expect(fixed?.commands.find((c) => c.label === "Windows")?.command).toBe(
@@ -95,7 +96,7 @@ it("lets a running VM change an address when every node can, and says what to do
   expect(note).toHaveTextContent("the old one is also accepted for 30 minutes");
   expect(note).toHaveTextContent("Bring the network up again from the console.");
   expect(note).toHaveTextContent("sudo networkctl reconfigure <if>");
-  expect(note).toHaveTextContent("ipconfig /renew");
+  expect(note).toHaveTextContent("ipconfig /release → ipconfig /renew");
   await user.click(screen.getByRole("button", { name: "Save" }));
   await vi.waitFor(() => expect(body).toBeDefined());
   expect(body!.spec.nics![0]!.ips).toEqual(["10.10.0.9"]);

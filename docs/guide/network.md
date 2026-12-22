@@ -997,7 +997,7 @@ orbivisorctl import run esx-db --ip 10.10.0.40                # 가져오기도 
 
 | 서브넷 | 명령 |
 | --- | --- |
-| DHCP | `sudo networkctl reconfigure <if>`(`renew`는 옛 임대를 갱신할 뿐이라 바뀐 주소를 받지 못한다) · `sudo nmcli device reapply <if>` · `sudo dhclient -r <if> && sudo dhclient <if>` · Windows `ipconfig /renew` |
+| DHCP | `sudo networkctl reconfigure <if>`(`renew`는 옛 임대를 갱신할 뿐이라 바뀐 주소를 받지 못한다) · `sudo nmcli device up <if>`(`nmcli device reapply`는 DHCP를 다시 하지 않는다) · `sudo dhclient -r <if> && sudo dhclient <if>` · Windows `ipconfig /release` 뒤 `ipconfig /renew` |
 | 고정 | netplan(`addresses:`를 고치고 `sudo netplan apply`) · `sudo nmcli connection modify <conn> ipv4.addresses A/P ipv4.gateway G && sudo nmcli connection up <conn>` · ifupdown(`/etc/network/interfaces`를 고치고 `ifdown`·`ifup`) · Windows `netsh interface ipv4 set address name="<name>" static IP MASK GW` |
 
 cloud-init은 다음 켤 때 새 주소를 다시 적는다(주소가 바뀌면 instance-id가 바뀐다).

@@ -332,6 +332,8 @@ async fn applying_the_address_through_the_guest_agent() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["via"], "guest-exec");
     assert_eq!(body["method"], "networkctl");
+    // DHCP를 다시 받은 것은 게스트 설정 그대로라 다시 켜도 남는다.
+    assert_eq!(body["persistent"], true);
     let ops = t.env.hv.guest_fs(id).unwrap().ops;
     assert_eq!(
         ops.last().unwrap(),

@@ -10,7 +10,7 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use orbivisor_cluster::types::NodeId;
 use orbivisor_peer::{GuestAgentError, GuestAgentOp, GuestAgentReply, GuestAgentRequest};
-use orbivisor_types::file_restore::{GuestFileAnswer, GuestFileOp, GuestRestoreCaps};
+use orbivisor_types::file_restore::{GuestFileAnswer, GuestFileOp, GuestOsKind, GuestRestoreCaps};
 use orbivisor_types::guest::{GuestInfoResponse, GuestInfoState, validate_guest_password};
 use orbivisor_types::guest_net::{GuestApplyResponse, NetApplyRequest, exec_plan, valid_ifname};
 use orbivisor_types::guest_tools::{AgentUpdate, AgentUpdateRefusal};
@@ -799,7 +799,9 @@ pub async fn guest_apply(
             .trim_end_matches(".exe")
             .to_string();
         let commands = steps.iter().map(|a| a.join(" ")).collect();
-        return Ok(done("guest-exec", method, false, commands));
+        // DHCP 갱신과 Windows `netsh`는 게스트 설정에 남고, Linux 정적(`nmcli device modify`)은 이번 켜짐에만이다.
+        let persistent = request.dhcp || caps.os == GuestOsKind::Windows;
+        return Ok(done("guest-exec", method, persistent, commands));
     }
     Err(apply_refused(&vm, &errors.join("; ")))
 }
