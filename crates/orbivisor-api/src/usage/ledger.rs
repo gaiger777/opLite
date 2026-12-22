@@ -55,6 +55,9 @@ pub struct UsageLedgerMember {
 pub async fn usage_ledger(
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<UsageLedger>, ApiError> {
+    // 한 번에 하나(보안 검토): 묻기마다 구성원마다 장부 전체를 훑으므로 겹친 요청은 앞 것을 기다린다.
+    static BUSY: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _one = BUSY.lock().await;
     let mut got = ask_all(&state).await;
     for _ in 1..TRIES {
         if got.agree
