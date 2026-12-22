@@ -642,6 +642,7 @@ async fn hundreds_of_nodes_do_not_slow_the_leader() {
             ca_cert_pem: "CERT".into(),
             ca_key_pem: "KEY".into(),
             ovn_ca: None,
+            restore_hold: None,
         },
     );
     info.status = ClusterStatus {

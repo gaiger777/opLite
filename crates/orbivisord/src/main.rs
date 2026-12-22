@@ -46,6 +46,7 @@ mod metrics;
 mod notify;
 mod overlay;
 mod pools;
+mod restore_state;
 mod runtime;
 mod sdn;
 mod security;
@@ -115,6 +116,10 @@ enum Command {
         #[arg(long)]
         yes: bool,
     },
+    /// 클러스터 상태 백업(`.osb`)에서 클러스터를 이 노드 하나로 되살린다(계획 143-3, 멈춘 노드에서 root로). 복구 키는
+    /// `--recovery-key-file` 또는 표준 입력으로 준다. 되살린 클러스터는 복구 보류로 시작한다 — 확인 뒤
+    /// `orbivisorctl cluster restore-confirm`.
+    RestoreState(Box<restore_state::Args>),
 }
 
 #[derive(clap::Subcommand)]
@@ -186,6 +191,10 @@ fn main() -> anyhow::Result<()> {
     if let Some(Command::RecoverQuorum { yes }) = args.command {
         let (path, _) = layout::config_path(args.config.as_deref(), root);
         return recover_quorum(&Config::load(&path)?.data_dir, yes);
+    }
+    if let Some(Command::RestoreState(restore)) = args.command {
+        let (path, _) = layout::config_path(args.config.as_deref(), root);
+        return restore_state::run(&Config::load(&path)?, *restore);
     }
     if args.release_vips {
         let (path, _) = layout::config_path(args.config.as_deref(), root);

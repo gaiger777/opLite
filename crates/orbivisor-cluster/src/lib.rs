@@ -16,6 +16,7 @@ pub mod memnet;
 pub mod metering;
 pub mod recover;
 mod replica;
+pub mod restore;
 mod roles;
 mod state_machine;
 pub mod store;

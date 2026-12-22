@@ -145,6 +145,7 @@ pub(crate) async fn write_new_cluster(
             ca_cert_pem: ca.cert_pem.clone(),
             ca_key_pem: ca.key_pem.clone(),
             ovn_ca,
+            restore_hold: None,
         },
     );
     cluster.create(&info).await?;

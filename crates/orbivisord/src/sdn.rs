@@ -1063,6 +1063,7 @@ mod tests {
                 ca_cert_pem: ca.cert_pem,
                 ca_key_pem: ca.key_pem,
                 ovn_ca: None,
+                restore_hold: None,
             },
         );
         cluster.create(&info).await.unwrap();

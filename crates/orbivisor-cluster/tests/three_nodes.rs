@@ -473,6 +473,7 @@ async fn a_learner_listed_as_an_observer_while_catching_up_is_not_promoted() {
             ca_cert_pem: "CERT".into(),
             ca_key_pem: "KEY".into(),
             ovn_ca: None,
+            restore_hold: None,
         },
     );
     tc.get(leader).create(&info).await.unwrap();

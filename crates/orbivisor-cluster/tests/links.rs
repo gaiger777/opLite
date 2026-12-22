@@ -318,6 +318,7 @@ impl Keepers {
                 ca_cert_pem: "CERT".into(),
                 ca_key_pem: "KEY".into(),
                 ovn_ca: None,
+                restore_hold: None,
             },
         );
         h.leader_cluster().create(&info).await.unwrap();

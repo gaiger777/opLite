@@ -28,6 +28,25 @@ pub struct ClusterSpec {
     /// 모든 노드가 기능 `ovn-ca`를 알리면 리더가 한 번 만든다(옛 노드는 이 칸을 풀지 못한다). 없으면 아직 만들지 않았다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ovn_ca: Option<OvnCa>,
+    /// 복구 보류(계획 143-3): `orbivisord restore-state`가 백업에서 되살린 클러스터다. 켜져 있는 동안 HA 다시 켜기·자동
+    /// 시작·자동 배치·예약 작업을 하지 않는다 — 관리자가 확인(`restore-confirm`)하면 지운다. 없으면 쓰지 않는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restore_hold: Option<RestoreHold>,
+}
+
+/// 복구 보류의 내용: 무엇을 언제 되살렸나
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RestoreHold {
+    /// 복구한 상태 백업 파일(이름 또는 S3 키)
+    pub file: String,
+    /// 백업을 만든 때(unix 초, 파일 머리)
+    pub created_at: u64,
+    /// 복구한 때(unix 초)
+    pub restored_at: u64,
+    /// `--as`로 새 하드웨어가 맡은 노드 이름(그 노드의 펜싱·PDU 설정을 확인해야 한다)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub as_node: Option<String>,
 }
 
 /// OVN 전용 CA 인증서와 키(PEM). 키는 클러스터 CA 키처럼 복제하고 내보내지 않는다.
@@ -54,6 +73,7 @@ impl fmt::Debug for ClusterSpec {
             .field("ca_cert_pem", &self.ca_cert_pem)
             .field("ca_key_pem", &"<redacted>")
             .field("ovn_ca", &self.ovn_ca)
+            .field("restore_hold", &self.restore_hold)
             .finish()
     }
 }
@@ -145,6 +165,7 @@ mod tests {
                 cert_pem: "OVN-CERT".into(),
                 key_pem: "OVN-SECRET".into(),
             }),
+            restore_hold: None,
         };
         let shown = format!("{spec:?}");
         assert!(shown.contains("CERT") && shown.contains("OVN-CERT"));
@@ -154,5 +175,22 @@ mod tests {
         let parsed: ClusterSpec = serde_json::from_str(old).unwrap();
         assert_eq!(parsed.ovn_ca, None);
         assert_eq!(serde_json::to_string(&parsed).unwrap(), old);
+    }
+
+    /// 복구 보류는 없으면 쓰지 않고, 있으면 그대로 오간다.
+    #[test]
+    fn restore_hold_round_trips_and_is_optional() {
+        let old = r#"{"ca_cert_pem":"C","ca_key_pem":"K"}"#;
+        let mut spec: ClusterSpec = serde_json::from_str(old).unwrap();
+        assert_eq!(spec.restore_hold, None);
+        spec.restore_hold = Some(RestoreHold {
+            file: "20261222T023000Z.osb".into(),
+            created_at: 1,
+            restored_at: 2,
+            as_node: Some("node-a".into()),
+        });
+        let json = serde_json::to_string(&spec).unwrap();
+        assert!(json.contains("restore_hold"), "{json}");
+        assert_eq!(serde_json::from_str::<ClusterSpec>(&json).unwrap(), spec);
     }
 }

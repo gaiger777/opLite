@@ -390,6 +390,7 @@ async fn members_include_the_observers_in_the_cluster_info() {
             ca_cert_pem: String::new(),
             ca_key_pem: String::new(),
             ovn_ca: None,
+            restore_hold: None,
         },
     );
     c.create(&info).await.unwrap();

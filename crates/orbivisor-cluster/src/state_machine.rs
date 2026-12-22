@@ -38,13 +38,13 @@ struct SnapshotHeader {
 
 /// 스냅샷 본문. 상태 머신의 리소스 전체와 설정 이력(계획 73)을 담는다.
 #[derive(Serialize, Deserialize)]
-struct SnapshotData {
-    schema_version: u32,
-    objects: Vec<(Kind, RawResource)>,
+pub(crate) struct SnapshotData {
+    pub(crate) schema_version: u32,
+    pub(crate) objects: Vec<(Kind, RawResource)>,
     /// 이력 줄(revision 차례). 기능 `config-history` 전에는 비어 쓰지 않으므로 옛 노드의 스냅샷과 바이트까지 같고, 옛
     /// 노드는 이 칸을 모른 채 버린다.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    history: Vec<SnapshotRow>,
+    pub(crate) history: Vec<SnapshotRow>,
 }
 
 /// 리소스 상태 머신. 엔트리 묶음 하나를 redb 트랜잭션 하나로 적용하므로
@@ -397,6 +397,11 @@ pub(crate) fn save_current_snapshot(db: &Database) -> Result<(), StoreError> {
 /// 상태 백업(계획 143-2)이 쓰는 지금 상태 전체의 스냅샷 머리·본문. 저장하지 않는다.
 pub(crate) fn export_state(db: &Database) -> Result<(Meta, Vec<u8>), StoreError> {
     StateMachine::snapshot_data(db)
+}
+
+/// 복구(계획 143-3)가 빈 저장소에 스냅샷 본문을 설치한다(`StateMachine::install`).
+pub(crate) fn install_data(db: &Database, meta: &Meta, data: Vec<u8>) -> Result<(), StoreError> {
+    StateMachine::install(db, meta, data)
 }
 
 /// 관찰 노드가 Follow로 받은 스냅샷(리소스 전체)을 `StateMachine::install`로 설치한다.

@@ -2796,6 +2796,7 @@ async fn set_observers(leader: &Node, observers: &[(NodeId, String)]) {
                     ca_cert_pem: String::new(),
                     ca_key_pem: String::new(),
                     ovn_ca: None,
+                    restore_hold: None,
                 },
             );
             info.status = status;
