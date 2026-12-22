@@ -996,6 +996,8 @@ impl Member {
             state.fleet_tunnels = fleet_tunnels;
             state.fleet_receiver = Some(incoming.clone());
             state.keys = key_ring.clone();
+            // 권고 파일 확인 키(계획 143-5b — 설정을 읽을 때 이미 확인했다)
+            state.advisory_key = config.security.advisory_key()?;
             // 헬스 체크가 실행기 확인과 HA 리스(아래에서 띄운 뒤)를 본다.
             state.runtimes = runtimes;
             // 노드 2대 넘겨받기(계획 142): 올라가거나 물러날 때 데몬을 다시 시작한다(systemd가 다시 띄운다).
@@ -1138,7 +1140,7 @@ impl Member {
             _ => None,
         };
         let register = {
-            let (cluster, config) = (cluster.clone(), config.clone());
+            let (cluster, config, hv) = (cluster.clone(), config.clone(), hv.clone());
             rt.work.spawn(async move {
                 if !first_time {
                     if let Some(guard) = held {
@@ -1149,7 +1151,21 @@ impl Member {
                         tokio::time::sleep(REGISTER_RETRY).await;
                     }
                 }
+                // 구성 요소 판(계획 143-5): 켤 때와 하루마다 다시 잰다(쓰지 못하면 다음 회차에 다시).
+                let tools = crate::components::Tools::new(host.swtpm.swtpm.clone());
+                let mut components_at: Option<tokio::time::Instant> = None;
                 loop {
+                    if components_at.is_none_or(|at| at.elapsed() >= crate::components::REFRESH) {
+                        let found =
+                            crate::components::collect(hv.qemu_version().await.ok(), &tools).await;
+                        match crate::components::record(&cluster, &found).await {
+                            Ok(true) => components_at = Some(tokio::time::Instant::now()),
+                            Ok(false) => {}
+                            Err(e) => {
+                                tracing::warn!(error = %e, "cannot record component versions")
+                            }
+                        }
+                    }
                     tokio::time::sleep(BRIDGE_REFRESH).await;
                     if let Err(e) = bootstrap::register_node_if_lost(&cluster, &config, &host).await
                     {

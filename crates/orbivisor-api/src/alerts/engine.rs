@@ -1057,6 +1057,18 @@ impl Engine {
                     let f = audit_chain_findings(&rule.spec, nodes);
                     self.subject_rule(now, &rule, f, "The node was removed from the cluster.")
                 }
+                // 높음 이상 권고에 걸린 노드(계획 143-5b): 가져온 권고 파일과 노드 상태 `components`. 읽지 못하면 그대로 둔다.
+                AlertCondition::SecurityAdvisory => {
+                    match advisory_findings(self.cluster(), &rule.spec, nodes) {
+                        Some(f) => self.subject_rule(
+                            now,
+                            &rule,
+                            f,
+                            "The node was removed from the cluster.",
+                        ),
+                        None => continue,
+                    }
+                }
                 // 내장 DHCP가 tap에 붙지 못한 노드(계획 107): 노드 상태 `dhcp.errors`
                 AlertCondition::DhcpFailing => {
                     let f = dhcp_findings(&rule.spec, nodes);
@@ -1391,7 +1403,7 @@ impl Engine {
         use orbivisor_types::node::{
             ALERT_SAFETY, API_TOKEN_POLICY, AUDIT_CHAIN, CAPACITY_FORECAST, DISK_ENCRYPTION, DPM,
             GPU, HA_FLAP, HARDWARE_HEALTH, HOST_TRUST, KERNEL_IPAM, LOCKDOWN, LVM_SHARED_IDENTITY,
-            OVERCOMMIT, RULE_BUILDER, SDN_BUILTIN, all_have,
+            OVERCOMMIT, RULE_BUILDER, SDN_BUILTIN, SECURITY_ADVISORIES, all_have,
         };
         if !all_have(nodes, ALERT_SAFETY) {
             return;
@@ -1414,6 +1426,7 @@ impl Engine {
         let ha_flap = all_have(nodes, HA_FLAP);
         let token_policy = all_have(nodes, API_TOKEN_POLICY);
         let audit_chain = all_have(nodes, AUDIT_CHAIN);
+        let advisories = all_have(nodes, SECURITY_ADVISORIES);
         let eligible = |spec: &AlertRuleSpec| {
             (hardware || !spec.condition.is_hardware())
                 && (capacity || !spec.condition.is_capacity())
@@ -1429,6 +1442,7 @@ impl Engine {
                 && (ha_flap || !spec.condition.is_ha_flap())
                 && (token_policy || !spec.condition.is_token_policy())
                 && (audit_chain || !spec.condition.is_audit_chain())
+                && (advisories || !spec.condition.is_security_advisory())
         };
         let mark = settings.status.alerts.clone().unwrap_or_default();
         // 쓸 표지: 계획 79·81 표지는 깐 만큼(용량은 모두 알 때만 — 옛 노드는 그 칸을 풀지 못함), 이름 목록은 모두 알 때만.
@@ -3131,6 +3145,64 @@ pub(super) fn audit_chain_findings(
             (subject, broken.is_some(), detail)
         })
         .collect()
+}
+
+/// 권고 대조(계획 143-5b): 위트니스가 아닌 노드마다 높음 이상 권고에 걸리면 참(노드마다 한 건, 값 글에 걸린 권고). 권고 파일이
+/// 없으면 모두 거짓. 읽지 못하면 None
+pub(super) fn advisory_findings(
+    cluster: &Cluster,
+    spec: &AlertRuleSpec,
+    nodes: &[Node],
+) -> Option<Vec<(AlertSubject, bool, Option<String>)>> {
+    use orbivisor_types::advisory::{ADVISORIES_NAME, AdvisoriesSpec, findings, high_by_node};
+    let advisories = cluster
+        .get_by_name::<AdvisoriesSpec>(ADVISORIES_NAME)
+        .ok()?
+        .map(|a| a.spec.advisories())
+        .unwrap_or_default();
+    let all = findings(&advisories, nodes);
+    let high = high_by_node(&all);
+    Some(
+        nodes
+            .iter()
+            .filter(|n| !n.spec.witness && spec.applies_to_node(&n.name))
+            .map(|n| {
+                let hits = high.get(n.name.as_str());
+                let detail = hits.map(|hits| {
+                    let lines: Vec<String> = hits
+                        .iter()
+                        .map(|f| {
+                            format!(
+                                "- {} ({}): {} {}{}",
+                                f.id,
+                                f.severity.as_str(),
+                                f.component,
+                                f.current,
+                                f.fixed
+                                    .as_deref()
+                                    .map(|v| format!(", fixed in {v}"))
+                                    .unwrap_or_default()
+                            )
+                        })
+                        .collect();
+                    format!(
+                        "Node {} runs components with known high or critical vulnerabilities; upgrade them (docs/guide/patching.md):\n{}",
+                        n.name,
+                        lines.join("\n")
+                    )
+                });
+                let subject = AlertSubject {
+                    kind: SubjectKind::Node,
+                    id: n.id,
+                    name: n.name.clone(),
+                    node: Some(n.name.clone()),
+                    port: None,
+                    component: None,
+                };
+                (subject, hits.is_some(), detail)
+            })
+            .collect(),
+    )
 }
 
 pub(super) fn dhcp_findings(

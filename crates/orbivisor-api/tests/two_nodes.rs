@@ -594,6 +594,7 @@ fn node_resource(node: &Node, node_ha: Option<NodeHa>) -> Resource<NodeSpec, Nod
         started_at: None,
         data_format: None,
         audit: None,
+        components: Default::default(),
     };
     r
 }

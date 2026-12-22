@@ -394,7 +394,8 @@ struct ConditionArgs {
     /// node_lockdown_overridden(비상 해제·맞추기 오류인 노드), 호스트 신뢰(계획 105) node_untrusted(신뢰되지 않은 노드)·
     /// node_trust_unapproved(승인을 기다리는 노드), 내장 DHCP(계획 107) dhcp_failing(tap에 붙지 못한 노드), 복구 시험(계획 108)
     /// recovery_check_failed(모든 후보가 부팅 검증에 실패한 시험), HA 플랩(계획 117) node_unstable(리스가 자꾸 끊기는 노드),
-    /// 감사 사슬(계획 127-1) audit_chain_broken(감사 로그 해시 사슬이 깨진 노드)
+    /// 감사 사슬(계획 127-1) audit_chain_broken(감사 로그 해시 사슬이 깨진 노드), 권고(계획 143-5b) security_advisory(높음 이상 권고에
+    /// 걸린 노드)
     #[arg(long = "condition", value_name = "KIND", value_parser = parse_sdn_condition)]
     sdn: Option<String>,
     /// `--condition ha_capacity_insufficient`의 문턱: insufficient(못 켜는 HA VM, 기본) 또는 degraded(넘침·규칙 위반도)
@@ -453,6 +454,7 @@ const SDN_CONDITIONS: &[&str] = &[
     "recovery_check_failed",
     "node_unstable",
     "audit_chain_broken",
+    "security_advisory",
 ];
 
 fn parse_sdn_condition(s: &str) -> Result<String, String> {
@@ -1894,6 +1896,7 @@ mod tests {
             "recovery_check_failed",
             "node_unstable",
             "audit_chain_broken",
+            "security_advisory",
         ] {
             assert_eq!(
                 rule_create(&["r", "--condition", kind]).unwrap()["spec"]["condition"],

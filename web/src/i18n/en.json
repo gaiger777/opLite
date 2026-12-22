@@ -3057,6 +3057,10 @@
       "firmware": "Firmware {{path}}",
       "noQgs": "No quote service (QGS) is set: TDX guests start but cannot get a quote. Set tdx_qgs in orbivisord.toml."
     },
+    "components": {
+      "title": "Component versions",
+      "kernel": "Kernel"
+    },
     "dhcp": {
       "title": "Built-in DHCP",
       "ok": "OK",
@@ -4658,7 +4662,8 @@
       "node_untrusted": "Node not trusted (TPM attestation)",
       "node_trust_unapproved": "Node not approved for host trust",
       "dhcp_failing": "Built-in DHCP failing (node)",
-      "audit_chain_broken": "Audit log tampering suspected (node)"
+      "audit_chain_broken": "Audit log tampering suspected (node)",
+      "security_advisory": "Known vulnerability (node)"
     },
     "metric": {
       "cpu": "CPU %",
@@ -4718,6 +4723,7 @@
       "node_power_off": "Node powered off",
       "dhcp_failing": "Built-in DHCP failing (node)",
       "audit_chain_broken": "Audit log tampering suspected (node)",
+      "security_advisory": "Known vulnerability (node)",
       "flow_denied": "Denied connections (flows)",
       "gpu_ecc_uncorrectable": "GPU uncorrectable ECC errors",
       "gpu_missing": "GPU missing",

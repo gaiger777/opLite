@@ -32,6 +32,7 @@ import { loadEnergyStrings } from "@/energy/strings";
 import { badComponents, hardwareOf, TONE } from "@/hardware/model";
 import { formatBytes, formatCapacity, uuidTime } from "@/lib/format";
 import { nodeNow } from "@/nodes/live";
+import { NodeComponentsCard } from "@/nodes/NodeComponentsCard";
 import { NodeConfidentialCard } from "@/nodes/NodeConfidentialCard";
 import { NodeTrustCard } from "@/nodes/NodeTrustCard";
 import { HOST_TRUST_FEATURE } from "@/nodes/trust";
@@ -106,6 +107,12 @@ export function NodeOverview({ node }: { node: Node }) {
           {node.status.confidential && (
             <DetailSlot stack={2}>
               <NodeConfidentialCard node={node} />
+            </DetailSlot>
+          )}
+          {/* 구성 요소 판(계획 143-5): 판을 알린 노드만 */}
+          {node.status.components && (
+            <DetailSlot stack={2}>
+              <NodeComponentsCard node={node} />
             </DetailSlot>
           )}
           {/* 호스트 신뢰(계획 105): 기능 `host-trust`를 아는 노드만 */}

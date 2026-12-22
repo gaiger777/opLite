@@ -19,6 +19,8 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Label } from "@/components/ui/label";
+import { usePermissions } from "@/auth/usePermissions";
+import { AdvisoriesCard } from "@/security/AdvisoriesCard";
 import { VmEncryptDialog } from "@/vms/VmEncryptDialog";
 
 type Schemas = components["schemas"];
@@ -214,6 +216,8 @@ export function SecurityPage() {
   const [tab, setTab] = useState<TargetKind | null>(null);
   const [onlyProblems, setOnlyProblems] = useState(false);
   const [encrypting, setEncrypting] = useState<Vm | null>(null);
+  // 알려진 취약점(계획 143-5b)은 루트 `cluster.admin`만
+  const admin = usePermissions().has("cluster.admin");
 
   if (!baseline.data) {
     return (
@@ -319,6 +323,7 @@ export function SecurityPage() {
           );
         })}
       </Tabs>
+      {admin && <AdvisoriesCard />}
       {encrypting && (
         <VmEncryptDialog
           vm={encrypting}

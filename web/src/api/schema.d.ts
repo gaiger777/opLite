@@ -126,6 +126,44 @@ export interface paths {
         patch: operations["patch_dns"];
         trace?: never;
     };
+    "/advisories": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 마지막으로 가져온 권고 파일의 요약과 이 노드에 확인 키가 있는지 */
+        get: operations["get_advisories"];
+        put?: never;
+        /**
+         * 서명된 권고 파일을 가져온다. 서명을 이 노드의 릴리스 키로 확인한 뒤에만 쓰고(앞 파일을 바꾼다), 크기 1 MiB·항목 5000개를
+         *     넘으면 거절한다. 키가 없으면 409 `no_advisory_key`, 모든 노드가 `security-advisories`를 알기 전에는 409 `cluster_upgrading`.
+         */
+        post: operations["import_advisories"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/advisories/findings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 노드(위트니스 빼고)마다 알린 구성 요소 판을 권고 범위와 맞춘 결과. 읽지 못하는 판은 대조하지 않는다. */
+        get: operations["get_advisory_findings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/ai/conversations": {
         parameters: {
             query?: never;
@@ -9613,6 +9651,36 @@ export interface components {
              */
             objects?: string[];
         };
+        /** @description 권고 파일 요약 */
+        AdvisoriesSummary: {
+            /**
+             * Format: int32
+             * @description 항목 수
+             */
+            count: number;
+            /**
+             * Format: int64
+             * @description 마지막으로 가져온 때(유닉스 초). 가져온 적이 없으면 없다.
+             */
+            imported_at?: number;
+            /** @description 이 노드에 확인 키가 있는지(없으면 가져오기를 거절한다) */
+            key: boolean;
+        };
+        /** @description 권고 대조 결과 */
+        AdvisoryFindings: {
+            /**
+             * Format: int64
+             * @description 마지막으로 가져온 때(유닉스 초). 가져온 적이 없으면 없고 `items`는 빈다.
+             */
+            imported_at?: number;
+            /** @description 노드 이름 → 심각도 높은 것부터 → id 순 */
+            items: components["schemas"]["Finding"][];
+        };
+        /**
+         * @description 권고의 심각도
+         * @enum {string}
+         */
+        AdvisorySeverity: "low" | "medium" | "high" | "critical";
         /**
          * @description 게스트 에이전트의 종류(계획 96 §3.1)
          * @enum {string}
@@ -10589,6 +10657,9 @@ export interface components {
         } | {
             /** @enum {string} */
             kind: "audit_chain_broken";
+        } | {
+            /** @enum {string} */
+            kind: "security_advisory";
         };
         /**
          * @description 비교
@@ -15853,6 +15924,20 @@ export interface components {
             /** @description 볼륨(부팅 중이면 빈 목록) */
             volumes?: components["schemas"]["VolumeView"][];
         };
+        /** @description 노드 하나의 구성 요소가 권고 하나에 걸림 */
+        Finding: {
+            component: string;
+            /** @description 노드의 지금 판 */
+            current: string;
+            /** @description 고친 판 */
+            fixed?: string;
+            /** @description 권고 id(CVE) */
+            id: string;
+            /** @description 노드 이름 */
+            node: string;
+            severity: components["schemas"]["AdvisorySeverity"];
+            summary?: string;
+        };
         FinishRegistrationRequest: {
             credential: components["schemas"]["RegistrationCredential"];
             /** @description 패스키 이름(1~64자) */
@@ -18829,6 +18914,13 @@ export interface components {
              */
             vms: number;
         };
+        /** @description 가져오기 요청 */
+        ImportAdvisoriesRequest: {
+            /** @description 서명한 `advisories.json` 그대로(1 MiB까지) */
+            json: string;
+            /** @description `advisories.json.sig`(Ed25519 64바이트)의 16진 */
+            signature: string;
+        };
         /**
          * @description 가져오기 폴더 파일의 알아본 형식. `unknown`은 가져올 때 원본 형식을 주어야 한다.
          * @enum {string}
@@ -19599,7 +19691,7 @@ export interface components {
          * @description 클러스터 저장소가 구분하는 리소스 종류.
          * @enum {string}
          */
-        Kind: "vm" | "storage-pool" | "volume" | "node" | "task" | "user" | "api-token" | "cluster" | "join-token" | "network" | "snapshot" | "security-group" | "backup" | "backup-job" | "vm-import" | "settings" | "realm" | "remote" | "session" | "vip-holder" | "ha-group" | "placement-rule" | "node-fence" | "ha-check" | "ceph" | "alert-rule" | "notification-target" | "folder" | "grant" | "access-role" | "group" | "two-factor" | "cpu-catalog" | "sdn" | "router" | "floating-ip" | "load-balancer" | "network-migration" | "backup-store" | "vmware-source" | "vmware-migration" | "vmware-vm" | "vm-export" | "apply-set" | "acme-account" | "acme-dns" | "certificate" | "recovery-plan" | "dr-run" | "node-hardware" | "ai-assistant" | "volume-snapshot" | "flow-watch" | "flow-suggestion" | "node-power" | "gpu-pool" | "node-group" | "key-provider" | "node-trust" | "network-zone" | "recovery-check" | "alert-silence" | "cluster-upgrade" | "pdu";
+        Kind: "vm" | "storage-pool" | "volume" | "node" | "task" | "user" | "api-token" | "cluster" | "join-token" | "network" | "snapshot" | "security-group" | "backup" | "backup-job" | "vm-import" | "settings" | "realm" | "remote" | "session" | "vip-holder" | "ha-group" | "placement-rule" | "node-fence" | "ha-check" | "ceph" | "alert-rule" | "notification-target" | "folder" | "grant" | "access-role" | "group" | "two-factor" | "cpu-catalog" | "sdn" | "router" | "floating-ip" | "load-balancer" | "network-migration" | "backup-store" | "vmware-source" | "vmware-migration" | "vmware-vm" | "vm-export" | "apply-set" | "acme-account" | "acme-dns" | "certificate" | "recovery-plan" | "dr-run" | "node-hardware" | "ai-assistant" | "volume-snapshot" | "flow-watch" | "flow-suggestion" | "node-power" | "gpu-pool" | "node-group" | "key-provider" | "node-trust" | "network-zone" | "recovery-check" | "alert-silence" | "cluster-upgrade" | "pdu" | "advisories";
         /** @description KMIP 서버 연결 */
         KmipConfig: {
             /** @description `host:port`(앞부터 차례로 시도) */
@@ -21504,6 +21596,13 @@ export interface components {
                      *     쓴다(옛 노드는 비어 있다). 리더가 Raft 멤버십의 링크를 이것에 맞춘다.
                      */
                     cluster_addresses?: string[];
+                    /**
+                     * @description 구성 요소 판(계획 143-5): `qemu`·`kernel`·`ovs`·`ovn`·`swtpm`·`redb`·`orbivisord` → 판. 노드가 켤 때와 하루 한 번 다시
+                     *     재어 바뀔 때만 쓴다. 없는 도구는 키가 없다. 권고 파일 대조가 본다. 옛 노드는 무시한다.
+                     */
+                    components?: {
+                        [key: string]: string;
+                    };
                     /**
                      * @description 기밀 컴퓨팅 능력(계획 106 §3 — SEV-SNP·TDX마다 상태·까닭·자리·펌웨어). x86_64 Linux KVM 노드가 시작할 때와 검사 루프가
                      *     바뀌었다고 볼 때만 쓴다. 없으면(aarch64·macOS·위트니스·옛 노드) 기밀 VM을 켜지 못한다. 옛 노드는 무시한다.
@@ -25555,6 +25654,13 @@ export interface components {
              *     쓴다(옛 노드는 비어 있다). 리더가 Raft 멤버십의 링크를 이것에 맞춘다.
              */
             cluster_addresses?: string[];
+            /**
+             * @description 구성 요소 판(계획 143-5): `qemu`·`kernel`·`ovs`·`ovn`·`swtpm`·`redb`·`orbivisord` → 판. 노드가 켤 때와 하루 한 번 다시
+             *     재어 바뀔 때만 쓴다. 없는 도구는 키가 없다. 권고 파일 대조가 본다. 옛 노드는 무시한다.
+             */
+            components?: {
+                [key: string]: string;
+            };
             /**
              * @description 기밀 컴퓨팅 능력(계획 106 §3 — SEV-SNP·TDX마다 상태·까닭·자리·펌웨어). x86_64 Linux KVM 노드가 시작할 때와 검사 루프가
              *     바뀌었다고 볼 때만 쓴다. 없으면(aarch64·macOS·위트니스·옛 노드) 기밀 VM을 켜지 못한다. 옛 노드는 무시한다.
@@ -30209,6 +30315,13 @@ export interface components {
                  *     쓴다(옛 노드는 비어 있다). 리더가 Raft 멤버십의 링크를 이것에 맞춘다.
                  */
                 cluster_addresses?: string[];
+                /**
+                 * @description 구성 요소 판(계획 143-5): `qemu`·`kernel`·`ovs`·`ovn`·`swtpm`·`redb`·`orbivisord` → 판. 노드가 켤 때와 하루 한 번 다시
+                 *     재어 바뀔 때만 쓴다. 없는 도구는 키가 없다. 권고 파일 대조가 본다. 옛 노드는 무시한다.
+                 */
+                components?: {
+                    [key: string]: string;
+                };
                 /**
                  * @description 기밀 컴퓨팅 능력(계획 106 §3 — SEV-SNP·TDX마다 상태·까닭·자리·펌웨어). x86_64 Linux KVM 노드가 시작할 때와 검사 루프가
                  *     바뀌었다고 볼 때만 쓴다. 없으면(aarch64·macOS·위트니스·옛 노드) 기밀 VM을 켜지 못한다. 옛 노드는 무시한다.
@@ -39022,6 +39135,91 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Resource_AcmeDnsSpec_AcmeDnsStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_advisories: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdvisoriesSummary"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    import_advisories: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImportAdvisoriesRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdvisoriesSummary"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_advisory_findings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdvisoryFindings"];
                 };
             };
             "4XX": {
