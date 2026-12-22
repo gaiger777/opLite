@@ -979,6 +979,16 @@ mod tests {
             ..members
         };
         assert_eq!(via_voter(&leaderless, id(5)).as_deref(), Some("node-1"));
+        // 멤버십을 읽지 못한 관찰 노드(빈 멤버십, 리더만 앎)는 투표 멤버를 모른다 → 합류는 토큰을 쓰기 전에 거절된다.
+        // 그래서 합류 응답의 `members`는 비지 않는다(빈 목록이면 새 노드가 누구든 받게 된다).
+        let unreadable = orbivisor_cluster::Members {
+            leader: Some(id(2)),
+            voters: Default::default(),
+            learners: Default::default(),
+            observers: Default::default(),
+            links: Default::default(),
+        };
+        assert_eq!(via_voter(&unreadable, id(5)), None);
     }
 
     #[test]
