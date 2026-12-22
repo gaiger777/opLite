@@ -15,8 +15,8 @@ use super::blockcmd::BlockTool;
 use super::luks;
 use super::wipe::{self, Wipe};
 use super::{
-    Capacity, ImportSource, Storage, VolumeInfo, VolumeSource, check_image, convert_from, path_str,
-    run_qemu_img, source_virtual_size,
+    Capacity, ImportSource, Storage, VolumeInfo, VolumeSource, check_image, convert_from, fmt_name,
+    path_str, run_qemu_img, source_virtual_size,
 };
 use crate::error::DriverError;
 
@@ -525,12 +525,36 @@ impl ZfsStorage {
         format: ImageFormat,
     ) -> Result<PathBuf, DriverError> {
         let dataset = Self::dataset(pool, format)?;
-        luks::refuse_encrypted_target(id)?;
-        let from = src.args(Some("raw"))?;
+        let target = luks::Target::of(id)?;
+        let from = src.args(target.out_format(ImageFormat::Raw).map(fmt_name))?;
         let size = source_virtual_size(&self.qemu_img, src).await?;
-        let dst = self.create_zvol(dataset, id, size).await?;
-        self.fill(dataset, id, &dst, &from).await?;
+        let dst = self.create_target(dataset, id, size, &target).await?;
+        self.fill(dataset, id, &dst, &from, &target).await?;
         Ok(dst)
+    }
+
+    /// 대상 zvol: 평문은 가상 크기, 암호화(계획 144)는 가상 크기 + LUKS 머리로 만들어 머리를 쓴다(쓰지 못하면 지운다).
+    async fn create_target(
+        &self,
+        dataset: &str,
+        id: Uuid,
+        size_bytes: u64,
+        target: &luks::Target,
+    ) -> Result<PathBuf, DriverError> {
+        let Some(secret) = target.secret() else {
+            return self.create_zvol(dataset, id, size_bytes).await;
+        };
+        let bytes = luks::luks_device_bytes(&self.qemu_img, size_bytes, secret).await?;
+        let path = self.create_zvol(dataset, id, bytes).await?;
+        if let Err(e) =
+            luks::format_luks(&self.qemu_img, path_str(&path)?, size_bytes, secret).await
+        {
+            if let Err(del) = self.destroy(&volume_zvol(dataset, id)).await {
+                tracing::warn!(volume = %id, error = %del, "cannot remove partial volume");
+            }
+            return Err(e);
+        }
+        Ok(path)
     }
 
     pub fn new(qemu_img: impl Into<PathBuf>, ops: Arc<dyn ZfsOps>) -> Self {
@@ -720,20 +744,27 @@ impl ZfsStorage {
     }
 
     /// 만든 zvol(장치 `dst`)에 `qemu-img convert -n`으로 써 넣는다. 새 sparse zvol은 0으로 읽히므로
-    /// 0인 부분은 쓰지 않는다(`--target-is-zero`). udev 링크 대신 커널 장치에 쓴다([`kernel_node`]).
-    /// 실패하면 zvol을 지운다.
+    /// 0인 부분은 쓰지 않는다(`--target-is-zero`). 암호화 대상(계획 144)은 LUKS를 거쳐 쓴다([`luks::Target`]). udev 링크
+    /// 대신 커널 장치에 쓴다([`kernel_node`]). 실패하면 zvol을 지운다.
     async fn fill(
         &self,
         dataset: &str,
         id: Uuid,
         dst: &Path,
         from: &[String],
+        target: &luks::Target,
     ) -> Result<(), DriverError> {
         let written = async {
-            let mut args = vec!["convert", "-q", "-n", "--target-is-zero"];
-            args.extend(from.iter().map(String::as_str));
+            let mut args: Vec<String> = vec!["convert".into(), "-q".into(), "-n".into()];
+            args.extend(target.flags(true)?);
+            args.extend(from.iter().cloned());
             let dst = kernel_node(dst, self.node_wait).await?;
-            args.push(path_str(&dst)?);
+            args.push(target.arg(
+                ImageFormat::Raw,
+                path_str(&dst)?.to_string(),
+                luks::device_file_opts(&dst)?,
+            ));
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
             run_qemu_img(&self.qemu_img, &args).await
         };
         if let Err(e) = written.await {
@@ -1114,12 +1145,19 @@ impl Storage for ZfsStorage {
         dst_format: ImageFormat,
     ) -> Result<(), DriverError> {
         let dataset = Self::dataset(dst_pool, dst_format)?;
-        luks::refuse_encrypted_target(dst_id)?;
+        let target = luks::Target::of(dst_id)?;
         let source = self.volume_source(src_pool, src_id, format, tag).await?;
-        let dst = self.create_zvol(dataset, dst_id, source.size_bytes).await?;
+        let dst = self
+            .create_target(dataset, dst_id, source.size_bytes, &target)
+            .await?;
         let key = super::luks::SecretFile::for_key(source.key.as_ref())?;
-        let from = convert_from(&source, force_share, Some(dst_format), key.as_ref())?;
-        self.fill(dataset, dst_id, &dst, &from).await
+        let from = convert_from(
+            &source,
+            force_share,
+            target.out_format(dst_format),
+            key.as_ref(),
+        )?;
+        self.fill(dataset, dst_id, &dst, &from, &target).await
     }
 
     /// 기반 zvol에 기반 스냅샷 `@opl-base`가 없으면 찍고 그 스냅샷의 clone `{dataset}/opl-{clone}`을 만든다. 장치

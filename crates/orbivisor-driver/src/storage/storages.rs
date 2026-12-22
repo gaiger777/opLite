@@ -128,12 +128,20 @@ impl Storages {
         dst_id: Uuid,
         format: ImageFormat,
     ) -> Result<(), DriverError> {
-        // 백엔드 사이 복사는 대상을 평문으로 만든다 — 암호화 대상(계획 103-3)은 아직 받지 않는다.
-        super::luks::refuse_encrypted_target(dst_id)?;
+        // 암호화 대상(계획 144)은 LUKS 머리를 쓴 볼륨을 만들고 LUKS를 거쳐 쓴다 — 장치·파일에 평문이 닿지 않는다.
+        let key = super::luks::volume_key(dst_id)?;
+        let target = super::luks::Target::for_key(key.as_ref())?;
         let zero = dst.target_reads_zero(dst_pool).await?;
-        let path = dst
-            .create_volume(dst_pool, dst_id, size_bytes, format)
-            .await?;
+        let path = match &key {
+            Some(key) => {
+                dst.create_encrypted_volume(dst_pool, dst_id, size_bytes, format, key)
+                    .await?
+            }
+            None => {
+                dst.create_volume(dst_pool, dst_id, size_bytes, format)
+                    .await?
+            }
+        };
         let activate = Kind::of(dst_pool) == Kind::LvmShared;
         let written = async {
             if activate {
@@ -145,30 +153,43 @@ impl Storages {
             let from = convert_from(
                 src,
                 force_share,
-                image.is_none().then_some(format),
+                if image.is_none() {
+                    target.out_format(format)
+                } else {
+                    None
+                },
                 key.as_ref(),
             )?;
             // -n: 만들어 둔 볼륨(파일, 장치 또는 RBD 이미지)에 쓴다. 새 볼륨이 0으로 읽히면 0인
-            // 부분은 쓰지 않는다(--target-is-zero).
-            let mut args = vec!["convert", "-q", "-n"];
-            if zero {
-                args.push("--target-is-zero");
+            // 부분은 쓰지 않는다(--target-is-zero — 암호화 대상은 빼고).
+            let mut args: Vec<String> = vec!["convert".into(), "-q".into(), "-n".into()];
+            args.extend(target.flags(zero)?);
+            if image.is_some() && !target.encrypted() {
+                args.push("--target-image-opts".into());
             }
-            if image.is_some() {
-                args.push("--target-image-opts");
-            }
-            args.extend(from.iter().map(String::as_str));
+            args.extend(from.iter().cloned());
             // 막 만든 zvol의 udev 링크는 잠시 사라질 수 있어 커널 장치에 쓴다.
             let path = if Kind::of(dst_pool) == Kind::Zfs {
                 super::zfs::kernel_node(&path, super::zfs::NODE_WAIT).await?
             } else {
                 path.clone()
             };
-            let dst = match &image {
-                Some(image) => rbd::image_opts(image, None),
-                None => path_str(&path)?.to_string(),
+            let (plain, file) = match &image {
+                Some(image) => {
+                    let opts = rbd::image_opts(image, None);
+                    let file = opts
+                        .strip_prefix("driver=raw,")
+                        .unwrap_or(&opts)
+                        .to_string();
+                    (opts, file)
+                }
+                None => (
+                    path_str(&path)?.to_string(),
+                    super::luks::device_file_opts(&path)?,
+                ),
             };
-            args.push(&dst);
+            args.push(target.arg(format, plain, file));
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
             run_qemu_img(&self.qemu_img, &args).await
         };
         if let Err(e) = written.await {

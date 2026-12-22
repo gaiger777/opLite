@@ -1,4 +1,4 @@
-<!-- 상태: 103-1~103-5 완료, main 합침·실험실 확인(2026-12-14) — HA 노드 죽이기·블록 풀 암호화 복사는 남음 -->
+<!-- 상태: 103-1~103-5 완료, main 합침·실험실 확인(2026-12-14) — HA 노드 죽이기는 남음. 블록 풀 암호화 복사는 2026-12-23(계획 144)에 더함 -->
 # Orbivisor 계획 103: VM 디스크 암호화와 키 공급자
 
 **Goal:** VM 볼륨·vTPM을 LUKS로 암호화하고, 디스크 키(DEK)를 키 공급자(내장 builtin·외부 KMIP)의 KEK로 감싸 Raft에 둔다.
@@ -79,8 +79,9 @@
   크기)·평탄화(두 층 문구)·`volume_source.key`가 이것으로 키를 붙인다. 암호화 백업 체인 원본 문구는 task-local
   `with_source_key`. 시험은 task-local `with_volume_keys`.
 - 블록 풀(LVM-thin·공유 LVM·ZFS·RBD): `volume_info`·`volume_source`는 가상 크기(장치 − LUKS 머리, 머리는 `qemu-img measure`로
-  2 068 480바이트 고정), 늘리기는 장치를 머리만큼 더, 공유 LVM qcow2는 스냅샷·비트맵·늘리기에 문구. **블록 풀로의 복사·가져오기
-  (복사·전체 복사 클론·풀 백업 복원·백엔드 사이 복사)는 대상이 암호화면 거절한다**(평문으로 쓰지 않게 — 파일 풀만). `vm
+  2 068 480바이트 고정), 늘리기는 장치를 머리만큼 더, 공유 LVM qcow2는 스냅샷·비트맵·늘리기에 문구. 블록 풀로의 복사·가져오기
+  (복사·전체 복사 클론·풀 백업 복원·백엔드 사이 복사)는 처음에 대상이 암호화면 거절했고, 2026-12-23(계획 144)부터 대상에 LUKS
+  머리를 먼저 쓰고 `convert -n --object sec1 --target-image-opts driver=luks|qcow2,…`로 LUKS를 거쳐 쓴다(`luks::Target`). `vm
   encrypt|decrypt`는 모든 풀에 같은 길(새 볼륨 만들기 + 쓰기 `qemu-nbd` + `qemu-img convert -n`)이다.
 - 로컬 디스크 이주·복제 받기·fleet 받기(꺼진 채)는 볼륨 기록의 DEK로 `create_encrypted_volume`. 복제 증분 겹층은 같은 DEK로
   암호화(`-u`, raw 복제본 backing은 `luks`), 합치기는 겹층·backing 같은 문구, 받는 QEMU의 겹층 blockdev도 같은 secret.

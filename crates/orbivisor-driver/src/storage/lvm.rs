@@ -457,12 +457,37 @@ impl LvmThinStorage {
         format: ImageFormat,
     ) -> Result<PathBuf, DriverError> {
         let (vg, thinpool) = Self::target(pool, format)?;
-        luks::refuse_encrypted_target(id)?;
-        let from = src.args(Some("raw"))?;
+        let target = luks::Target::of(id)?;
+        let from = src.args(target.out_format(ImageFormat::Raw).map(fmt_name))?;
         let size = source_virtual_size(&self.qemu_img, src).await?;
-        let dst = self.create_lv(vg, thinpool, id, size).await?;
-        self.fill(vg, id, &dst, &from).await?;
+        let dst = self.create_target(vg, thinpool, id, size, &target).await?;
+        self.fill(vg, id, &dst, &from, &target).await?;
         Ok(dst.path)
+    }
+
+    /// 대상 볼륨 LV: 평문은 가상 크기, 암호화(계획 144)는 가상 크기 + LUKS 머리로 만들어 머리를 쓴다(쓰지 못하면 LV를 지운다).
+    async fn create_target(
+        &self,
+        vg: &str,
+        thinpool: &str,
+        id: Uuid,
+        size_bytes: u64,
+        target: &luks::Target,
+    ) -> Result<NewLv, DriverError> {
+        let Some(secret) = target.secret() else {
+            return self.create_lv(vg, thinpool, id, size_bytes).await;
+        };
+        let bytes = luks::luks_device_bytes(&self.qemu_img, size_bytes, secret).await?;
+        let lv = self.create_lv(vg, thinpool, id, bytes).await?;
+        if let Err(e) =
+            luks::format_luks(&self.qemu_img, path_str(&lv.path)?, size_bytes, secret).await
+        {
+            if let Err(del) = self.ops.remove(vg, &volume_lv(id)).await {
+                tracing::warn!(volume = %id, error = %del, "cannot remove partial volume");
+            }
+            return Err(e);
+        }
+        Ok(lv)
     }
 
     pub fn new(qemu_img: impl Into<PathBuf>, ops: Arc<dyn LvmOps>) -> Self {
@@ -626,14 +651,18 @@ impl LvmThinStorage {
         id: Uuid,
         dst: &NewLv,
         from: &[String],
+        target: &luks::Target,
     ) -> Result<(), DriverError> {
         let written = async {
-            let mut args = vec!["convert", "-q", "-n"];
-            if dst.reads_zero {
-                args.push("--target-is-zero");
-            }
-            args.extend(from.iter().map(String::as_str));
-            args.push(path_str(&dst.path)?);
+            let mut args: Vec<String> = vec!["convert".into(), "-q".into(), "-n".into()];
+            args.extend(target.flags(dst.reads_zero)?);
+            args.extend(from.iter().cloned());
+            args.push(target.arg(
+                ImageFormat::Raw,
+                path_str(&dst.path)?.to_string(),
+                luks::device_file_opts(&dst.path)?,
+            ));
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
             run_qemu_img(&self.qemu_img, &args).await
         };
         if let Err(e) = written.await {
@@ -1111,16 +1140,21 @@ impl Storage for LvmThinStorage {
         dst_format: ImageFormat,
     ) -> Result<(), DriverError> {
         let (vg, thinpool) = Self::target(dst_pool, dst_format)?;
-        luks::refuse_encrypted_target(dst_id)?;
+        let target = luks::Target::of(dst_id)?;
         let source = self.volume_source(src_pool, src_id, format, tag).await?;
         let guard = self.source_guard(src_pool, src_id, format, tag)?;
         let copied = async {
             let dst = self
-                .create_lv(vg, thinpool, dst_id, source.size_bytes)
+                .create_target(vg, thinpool, dst_id, source.size_bytes, &target)
                 .await?;
             let key = super::luks::SecretFile::for_key(source.key.as_ref())?;
-            let from = convert_from(&source, force_share, Some(dst_format), key.as_ref())?;
-            self.fill(vg, dst_id, &dst, &from).await
+            let from = convert_from(
+                &source,
+                force_share,
+                target.out_format(dst_format),
+                key.as_ref(),
+            )?;
+            self.fill(vg, dst_id, &dst, &from, &target).await
         };
         let copied = copied.await;
         guard.release().await;
@@ -1334,10 +1368,10 @@ impl LvmSharedStorage {
         format: ImageFormat,
     ) -> Result<PathBuf, DriverError> {
         let vg = Self::target(pool, format)?;
-        luks::refuse_encrypted_target(id)?;
-        let from = src.args(Some(fmt_name(format)))?;
+        let target = luks::Target::of(id)?;
+        let from = src.args(target.out_format(format).map(fmt_name))?;
         let size = source_virtual_size(&self.qemu_img, src).await?;
-        self.fill(vg, id, size, &from, format).await
+        self.fill(vg, id, size, &from, format, &target).await
     }
 
     pub fn new(qemu_img: impl Into<PathBuf>, ops: Arc<dyn LvmOps>) -> Self {
@@ -1715,8 +1749,8 @@ impl LvmSharedStorage {
     }
 
     /// 새 `format` 볼륨 LV를 만들어(raw는 0으로 채우고 qcow2는 빈 이미지 — 둘 다 0으로 읽힌다)
-    /// `qemu-img convert -n --target-is-zero`로 써 넣은 뒤 끈다(`from`에 `-O format`이 든다). 쓰다 실패하면 볼륨 LV를
-    /// 지운다.
+    /// `qemu-img convert -n --target-is-zero`로 써 넣은 뒤 끈다(`from`에 `-O format`이 든다). 암호화 대상(계획 144)은
+    /// LUKS 머리를 쓴 LV에 LUKS를 거쳐 쓴다([`luks::Target`]). 쓰다 실패하면 볼륨 LV를 지운다.
     async fn fill(
         &self,
         vg: &str,
@@ -1724,12 +1758,21 @@ impl LvmSharedStorage {
         size_bytes: u64,
         from: &[String],
         format: ImageFormat,
+        target: &luks::Target,
     ) -> Result<PathBuf, DriverError> {
-        let path = self.create_lv(vg, id, size_bytes, format, None).await?;
+        let path = self
+            .create_lv(vg, id, size_bytes, format, target.secret())
+            .await?;
         let written = async {
-            let mut args = vec!["convert", "-q", "-n", "--target-is-zero"];
-            args.extend(from.iter().map(String::as_str));
-            args.push(path_str(&path)?);
+            let mut args: Vec<String> = vec!["convert".into(), "-q".into(), "-n".into()];
+            args.extend(target.flags(true)?);
+            args.extend(from.iter().cloned());
+            args.push(target.arg(
+                format,
+                path_str(&path)?.to_string(),
+                luks::device_file_opts(&path)?,
+            ));
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
             run_qemu_img(&self.qemu_img, &args).await
         };
         if let Err(e) = written.await {
@@ -2234,7 +2277,7 @@ impl Storage for LvmSharedStorage {
         dst_format: ImageFormat,
     ) -> Result<(), DriverError> {
         let vg = Self::target(dst_pool, dst_format)?;
-        luks::refuse_encrypted_target(dst_id)?;
+        let target = luks::Target::of(dst_id)?;
         let source = self.volume_source(src_pool, src_id, format, tag).await?;
         // 읽는 동안 취소돼도 원본 LV를 끈다.
         let guard = SourceGuard {
@@ -2244,8 +2287,13 @@ impl Storage for LvmSharedStorage {
         };
         let copied = async {
             let key = super::luks::SecretFile::for_key(source.key.as_ref())?;
-            let from = convert_from(&source, force_share, Some(dst_format), key.as_ref())?;
-            self.fill(vg, dst_id, source.size_bytes, &from, dst_format)
+            let from = convert_from(
+                &source,
+                force_share,
+                target.out_format(dst_format),
+                key.as_ref(),
+            )?;
+            self.fill(vg, dst_id, source.size_bytes, &from, dst_format, &target)
                 .await
         };
         let copied = copied.await;
@@ -2652,6 +2700,52 @@ mod tests {
         path
     }
 
+    /// 암호화 대상 시험(계획 144)의 가짜 qemu-img: `info`는 가상 크기 1000, `measure`는 장치 3072(머리 포함)를 알리고,
+    /// 그 밖의 호출은 한 줄에 하나씩(인자를 빈칸으로) `{dir}/calls`에 더한다.
+    fn fake_qemu_img_luks(dir: &Path) -> PathBuf {
+        let path = dir.join("fake-qemu-img");
+        let calls = dir.join("calls");
+        crate::storage::tests::write_script(
+            &path,
+            &format!(
+                "#!/bin/sh\nif [ \"$1\" = info ]; then echo '{{\"virtual-size\": 1000}}'; exit 0; fi\n\
+                 if [ \"$1\" = measure ]; then echo '{{\"required\": 3072, \"fully-allocated\": 1048576}}'; exit 0; fi\n\
+                 echo \"$*\" >> {calls:?}\n"
+            ),
+        );
+        path
+    }
+
+    fn keys_for(id: Uuid) -> Arc<dyn luks::VolumeKeys> {
+        use orbivisor_types::disk_key::Dek;
+        let map: std::collections::HashMap<Uuid, DiskSecret> =
+            [(id, DiskSecret::from(&Dek::from_bytes([7; 32])))].into();
+        Arc::new(map)
+    }
+
+    /// `calls`의 줄들
+    fn calls(dir: &Path) -> Vec<String> {
+        std::fs::read_to_string(dir.join("calls"))
+            .unwrap()
+            .lines()
+            .map(str::to_string)
+            .collect()
+    }
+
+    /// 암호화 대상의 `convert`: 문구 객체 `sec1`·`--target-image-opts`로 LUKS를 거쳐 쓰고, `-O`·`--target-is-zero`는 없다.
+    fn assert_luks_convert(line: &str, src: &str, open: &str, dev: &str) {
+        assert!(
+            line.starts_with("convert -q -n --object secret,id=sec1,file="),
+            "{line}"
+        );
+        let tail = format!("--target-image-opts {src} {open},file.driver=file,file.filename={dev}");
+        assert!(line.ends_with(&tail), "{line}");
+        assert!(
+            !line.contains("--target-is-zero") && !line.contains(" -O "),
+            "{line}"
+        );
+    }
+
     fn setup(qemu_img: impl Into<PathBuf>) -> (Arc<FakeLvm>, LvmThinStorage) {
         let lvm = Arc::new(FakeLvm::default());
         let storage = LvmThinStorage {
@@ -2876,6 +2970,66 @@ mod tests {
     }
 
     /// 원본의 가상 크기로 LV를 만들고 raw로 변환해 써 넣는다. 실패하면 LV를 지운다.
+    #[tokio::test]
+    async fn imports_into_an_encrypted_lv_through_luks() {
+        let tools = tempfile::tempdir().unwrap();
+        let (lvm, storage) = setup(fake_qemu_img_luks(tools.path()));
+        let (p, id) = (lvm_pool(), Uuid::now_v7());
+        let src = Path::new("/up/disk.vmdk");
+        let path = luks::with_volume_keys(
+            keys_for(id),
+            storage.import_volume(&p, id, src, SourceFormat::Vmdk, RAW),
+        )
+        .await
+        .unwrap();
+        let dev = lvm.node(&format!("opl-{id}"));
+        assert_eq!(path, dev);
+        // 장치는 가상 크기 + LUKS 머리(measure)
+        assert_eq!(lvm.taken(), [format!("create vg0/tp opl-{id} 3072")]);
+        let calls = calls(tools.path());
+        assert_eq!(calls.len(), 2, "{calls:?}");
+        assert!(
+            calls[0].starts_with("create ") && calls[0].contains("-f luks"),
+            "{calls:?}"
+        );
+        assert!(
+            calls[0].ends_with(&format!("{} 1000", dev.display())),
+            "{calls:?}"
+        );
+        assert_luks_convert(
+            &calls[1],
+            "-f vmdk /up/disk.vmdk",
+            "driver=luks,key-secret=sec1",
+            dev.to_str().unwrap(),
+        );
+    }
+
+    #[tokio::test]
+    async fn shared_imports_into_an_encrypted_qcow2_lv_through_luks() {
+        let tools = tempfile::tempdir().unwrap();
+        let (lvm, storage) = setup_shared(fake_qemu_img_luks(tools.path()));
+        let (p, id) = (shared_pool(), Uuid::now_v7());
+        let src = Path::new("/up/disk.vmdk");
+        let path = luks::with_volume_keys(
+            keys_for(id),
+            storage.import_volume(&p, id, src, SourceFormat::Vmdk, ImageFormat::Qcow2),
+        )
+        .await
+        .unwrap();
+        let calls = calls(tools.path());
+        assert!(
+            calls[0].starts_with("create ") && calls[0].contains("encrypt.format=luks"),
+            "{calls:?}"
+        );
+        assert_luks_convert(
+            calls.last().unwrap(),
+            "-f vmdk /up/disk.vmdk",
+            "driver=qcow2,encrypt.key-secret=sec1",
+            path.to_str().unwrap(),
+        );
+        assert!(!lvm.lv(&format!("opl-{id}")).unwrap().active);
+    }
+
     #[tokio::test]
     async fn imports_into_a_new_lv() {
         let tools = tempfile::tempdir().unwrap();

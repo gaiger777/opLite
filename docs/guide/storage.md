@@ -1,7 +1,7 @@
 # 스토리지
 
 NFS, LVM-thin, ZFS, Ceph 자동 구성과 RBD, 공유 LVM(iSCSI). 처음 보는 사람은 [README](../../README.md)의 빠른 시작부터.
-볼륨 암호화(LUKS — 모든 풀 종류, `volume create --encrypt`, 블록 풀로의 암호화 볼륨 복사는 거절)는 [디스크 암호화](encryption.md)에 있다.
+볼륨 암호화(LUKS — 모든 풀 종류, `volume create --encrypt`, 블록 풀로의 복사도 암호화된 채)는 [디스크 암호화](encryption.md)에 있다.
 
 - [스토리지 풀과 NFS](#스토리지-풀과-nfs)
 - [디스크 옮기기](#디스크-옮기기)
