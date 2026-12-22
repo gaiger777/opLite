@@ -1535,6 +1535,7 @@ pub(crate) mod tests {
                 "migrate-machine-pin",
                 "security-advisories",
                 "state-backup",
+                "restore-running-on",
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1681,6 +1682,7 @@ pub(crate) mod tests {
                 "migrate-machine-pin",
                 "security-advisories",
                 "state-backup",
+                "restore-running-on",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1846,6 +1848,7 @@ pub(crate) mod tests {
                 "migrate-machine-pin",
                 "security-advisories",
                 "state-backup",
+                "restore-running-on",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -2190,6 +2193,7 @@ pub(crate) mod tests {
                     "migrate-machine-pin",
                     "security-advisories",
                     "state-backup",
+                    "restore-running-on",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
                 started_at: Some(process_started_at()),

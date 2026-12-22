@@ -4153,6 +4153,7 @@ async fn restore_hold_refuses_raft_rpcs_from_non_members() {
         as_node: None,
         audited: false,
         started: vec![],
+        running_on: Default::default(),
     });
     nodes[0]
         .cluster

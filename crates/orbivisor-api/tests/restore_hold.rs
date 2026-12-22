@@ -37,6 +37,7 @@ async fn set_hold(env: &Env) {
         as_node: Some("node-b".into()),
         audited: false,
         started: Vec::new(),
+        running_on: Default::default(),
     });
     env.cluster
         .update_spec(info.id, None, info.labels, &spec)
@@ -504,4 +505,53 @@ async fn hold_keeps_orphan_volumes() {
             .is_none()
     })
     .await;
+}
+
+/// 백업 뒤 다른 노드로 옮겨 도는 VM(노드가 `running_on`에 적음): 보류 중 손으로 켜지 못하고(409 `vm_running_elsewhere`, 아무것도
+/// 적지 않음), 확인하면 도는 노드에 켜진 채 배정된다(옛 기록대로면 배정된 노드가 켜 두 노드에서 돈다).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_vm_running_on_another_node_is_assigned_there_on_confirm() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    let (status, body) = admin.post("/vms", vm_request("moved")).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let vm = env.cluster.get_by_name::<VmSpec>("moved").unwrap().unwrap();
+    let survivor = ha_node(&env, "survivor", 60).await;
+    set_hold(&env).await;
+    let (_, list) = env.cluster.list::<ClusterSpec>().unwrap();
+    let info = list.into_iter().next().unwrap();
+    let mut spec = info.spec.clone();
+    spec.restore_hold
+        .as_mut()
+        .unwrap()
+        .running_on
+        .insert(vm.id, survivor);
+    env.cluster
+        .update_spec(info.id, None, info.labels, &spec)
+        .await
+        .unwrap();
+
+    let (status, body) = admin.post("/vms/moved/actions/start", Value::Null).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "vm_running_elsewhere", "{body}");
+    assert!(
+        body["message"].as_str().unwrap().contains("survivor"),
+        "{body}"
+    );
+    let current = env.cluster.get::<VmSpec>(vm.id).unwrap().unwrap();
+    assert_eq!(current.spec.power, PowerState::Stopped);
+    assert!(hold_of(&env).unwrap().started.is_empty());
+
+    let (status, body) = admin.post("/cluster/restore-confirm", Value::Null).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let current = env.cluster.get::<VmSpec>(vm.id).unwrap().unwrap();
+    assert_eq!(current.spec.node, Some(survivor));
+    assert_eq!(current.spec.power, PowerState::Running);
+    assert!(hold_of(&env).is_none());
+    assert!(
+        audit_entries(&admin).await.iter().any(|e| e["detail"]
+            .as_str()
+            .is_some_and(|d| d.starts_with("restore-confirm:") && d.contains("assigned 1 VM(s)"))),
+        "no restore-confirm audit with the assigned VM"
+    );
 }

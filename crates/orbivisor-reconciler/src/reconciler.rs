@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use crate::config::ReconcilerConfig;
 use crate::ha::LeaseState;
-use crate::worker::{Trigger, Worker};
+use crate::worker::{Trigger, Worker, note_running_here};
 
 /// 한 노드의 조정 루프. `spawn`으로 시작하고 `shutdown`으로 멈춘다.
 ///
@@ -104,6 +104,7 @@ impl Reconciler {
             held: held.clone(),
             workers: HashMap::new(),
             retired: HashMap::new(),
+            noting: Arc::default(),
         };
         Self {
             shutdown,
@@ -164,6 +165,9 @@ struct Dispatcher {
     workers: HashMap<Uuid, WorkerHandle>,
     /// 내보냈지만 아직 끝나지 않았을 수 있는 작업자. 같은 VM이 다시 배정되면 새 작업자가 기다린다.
     retired: HashMap<Uuid, JoinHandle<()>>,
+    /// 복구 보류의 `running_on` 적기([`Dispatcher::note_foreign`]): (도는 중, 다시 볼 것). 다시 붙은 노드가 VM 기록을 많이
+    /// 받아도 한 번에 하나만 돈다.
+    noting: Arc<Mutex<(bool, bool)>>,
 }
 
 impl Dispatcher {
@@ -198,6 +202,8 @@ impl Dispatcher {
                         | Ok(WatchEvent::Deleted { kind: Kind::Vm, resource, .. }) => {
                             self.vm_changed(resource.id);
                         }
+                        // 복구 보류가 켜졌거나 바뀌었다: 이 노드에서 돌지만 다른 노드에 배정된 VM을 적는다.
+                        Ok(WatchEvent::Put { kind: Kind::Cluster, .. }) => self.note_foreign(),
                         Ok(WatchEvent::Reset { .. }) | Err(_) => continue 'sync,
                         Ok(_) => {}
                     },
@@ -277,6 +283,9 @@ impl Dispatcher {
                         tracing::warn!(vm = %state.id, "VM is running on this node but not assigned to it; leaving it alone");
                     }
                 }
+                if states.iter().any(|s| !mine.contains(&s.id)) {
+                    self.note_foreign();
+                }
                 // 이벤트를 놓쳐 남은 것을 뺀다. 작업자가 있는 VM은 작업자가 맞춘다(켜는 중일 수 있다).
                 if let Some(guard) = &self.config.ha {
                     let keep: HashSet<Uuid> = states
@@ -296,12 +305,56 @@ impl Dispatcher {
     fn vm_changed(&mut self, id: Uuid) {
         match self.cluster.get::<VmSpec>(id) {
             Ok(Some(vm)) if vm.spec.node == Some(self.config.node) => self.sync(id),
-            Ok(_) => self.retire(id),
+            Ok(Some(_)) => {
+                self.retire(id);
+                // 저장소를 비우고 다시 붙은 노드: 되살린 상태의 VM 기록이 이제 왔다.
+                self.note_foreign();
+            }
+            Ok(None) => self.retire(id),
             Err(e) => {
                 tracing::warn!(vm = %id, error = %e, "cannot read VM");
                 self.notify(id, Trigger::Sync);
             }
         }
+    }
+
+    /// 복구 보류 중이면 이 노드에서 도는데 되살린 상태에서는 다른 노드에 배정된 VM을 보류의 `running_on`에 적는다
+    /// ([`note_running_here`]). 보류가 아니면 아무것도 하지 않는다(따로 돌린다 — 디스패처를 막지 않는다).
+    fn note_foreign(&self) {
+        if !matches!(self.cluster.restore_hold(), Ok(Some(_))) {
+            return;
+        }
+        {
+            let mut noting = self.noting.lock().unwrap();
+            if noting.0 {
+                noting.1 = true;
+                return;
+            }
+            *noting = (true, false);
+        }
+        let (cluster, hv, node) = (self.cluster.clone(), self.hv.clone(), self.config.node);
+        let noting = self.noting.clone();
+        tokio::spawn(async move {
+            loop {
+                if let Ok(states) = hv.list().await {
+                    for state in states
+                        .iter()
+                        .filter(|s| s.status == orbivisor_driver::RuntimeStatus::Running)
+                    {
+                        if matches!(cluster.get::<VmSpec>(state.id), Ok(Some(vm)) if vm.spec.node != Some(node))
+                        {
+                            note_running_here(&cluster, node, state.id).await;
+                        }
+                    }
+                }
+                let mut noting = noting.lock().unwrap();
+                if !noting.1 {
+                    noting.0 = false;
+                    return;
+                }
+                noting.1 = false;
+            }
+        });
     }
 
     fn notify(&self, id: Uuid, trigger: Trigger) -> bool {

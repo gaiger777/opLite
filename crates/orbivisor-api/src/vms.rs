@@ -2185,6 +2185,7 @@ pub async fn update_vm(
             && current.spec.power != PowerState::Running
             && crate::restore_hold::check_start(&state, &principal)?
         {
+            crate::restore_hold::check_not_running_elsewhere(&state.cluster, current.id)?;
             held_start.store(true, std::sync::atomic::Ordering::Relaxed);
         }
         // 옮기기는 원본·대상 폴더의 `inventory.move`를 따로 보는 `POST /folders/{id}/members`로만 한다.
@@ -3209,6 +3210,9 @@ pub(crate) async fn act_on_vm(
     // 복구 보류(계획 143-3) 중 손으로 켜기는 루트 `cluster.admin`만(다른 사용자는 409 `restore_hold`). 켜기를 쓴 뒤에 적는다.
     let held_start =
         action == "start" && !dry && crate::restore_hold::check_start(state, &principal)?;
+    if held_start {
+        crate::restore_hold::check_not_running_elsewhere(&state.cluster, id)?;
+    }
     let (op, vm) = match action.as_str() {
         // 라이브 복원 중인 VM(계획 68 §11.4 — 강제로 끈 것)은 그 노드에서 같은 배선으로만 켠다(자리를 다시 고르지 않는다).
         "start" if vm.status.live_restore.is_some() => {

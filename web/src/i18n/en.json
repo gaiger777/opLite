@@ -7971,6 +7971,8 @@
     "title": "Confirm the restore?",
     "description": "Check which node each VM really runs on first. After this, HA, autostart, placement and scheduled jobs run again.",
     "file": "Restored backup: {{file}} (made {{time}})",
-    "asNode": "Node {{node}} was taken over by new hardware: check its fencing and PDU settings"
+    "asNode": "Node {{node}} was taken over by new hardware: check its fencing and PDU settings",
+    "runningOn_one": "{{count}} VM runs on a different node than the backup says: confirming assigns it to the node it runs on",
+    "runningOn_other": "{{count}} VMs run on a different node than the backup says: confirming assigns them to the nodes they run on"
   }
 }

@@ -47,6 +47,18 @@ it("shows the restore hold and lifts it after the confirm", async () => {
   await vi.waitFor(() => expect(document.querySelector("[data-restore-hold]")).toBeNull());
 });
 
+it("counts the VMs found running on another node", async () => {
+  server.use(
+    http.get(apiUrl("/cluster"), () =>
+      HttpResponse.json(cluster({ ...HOLD, running_on: { vm1: "n2", vm2: "n3" } } as never)),
+    ),
+  );
+  renderPage(<RestoreHoldBanner />);
+  await userEvent.click(await screen.findByRole("button", { name: "Confirm restore" }));
+  const dialog = await screen.findByRole("alertdialog");
+  expect(within(dialog).getByText(/2 VMs run on a different node/)).toBeInTheDocument();
+});
+
 it("has no new-hardware line without a taken-over node", async () => {
   server.use(
     http.get(apiUrl("/cluster"), () =>

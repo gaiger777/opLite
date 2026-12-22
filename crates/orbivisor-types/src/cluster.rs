@@ -55,6 +55,10 @@ pub struct RestoreHold {
     /// 보류 중 관리자가 손으로 켠 VM(이 VM만 노드가 켠다 — 나머지는 확인 뒤)
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub started: Vec<Uuid>,
+    /// 되살린 상태에서는 다른 노드에 배정됐는데 실제로는 이 노드에서 도는 VM(VM id → 도는 노드 id) — 백업 뒤 옮긴 VM. 노드가
+    /// 적는다(기능 `restore-running-on`). 보류 중 손으로 켜지 못하고(`started`와 겹치지 않음), 확인하면 그 노드에 켜진 채 배정한다.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub running_on: BTreeMap<Uuid, Uuid>,
 }
 
 fn is_false(b: &bool) -> bool {
@@ -202,6 +206,7 @@ mod tests {
             as_node: Some("node-a".into()),
             audited: true,
             started: vec![Uuid::from_u128(1)],
+            running_on: BTreeMap::from([(Uuid::from_u128(2), Uuid::from_u128(3))]),
         });
         let json = serde_json::to_string(&spec).unwrap();
         assert!(json.contains("restore_hold"), "{json}");

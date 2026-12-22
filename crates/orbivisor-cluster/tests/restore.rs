@@ -21,6 +21,7 @@ fn hold() -> RestoreHold {
         as_node: None,
         audited: false,
         started: Vec::new(),
+        running_on: Default::default(),
     }
 }
 

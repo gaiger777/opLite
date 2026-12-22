@@ -16,8 +16,10 @@ use orbivisor_types::audit::AuditTarget;
 use orbivisor_types::authz::Action;
 use orbivisor_types::authz::Privilege;
 use orbivisor_types::cluster::{ClusterSpec, RestoreHold};
+use orbivisor_types::node::NodeSpec;
 use orbivisor_types::resource::ResourceSpec;
 use orbivisor_types::task::{TaskSpec, TaskState, TaskStatus};
+use orbivisor_types::vm::{PowerState, VmSpec};
 use uuid::Uuid;
 
 use crate::audit::{AuditNote, system_entry};
@@ -181,16 +183,93 @@ pub(crate) fn check_start(state: &AppState, principal: &Principal) -> Result<boo
 }
 
 /// 보류 중 관리자가 손으로 켠 VM을 적는다(노드가 그 VM은 켠다). 켜기를 쓴 뒤에 부른다. 보류가 아니면 아무것도 하지 않는다.
+/// 다른 노드에서 도는 것으로 적힌 VM(`running_on`)은 적지 않고 409 `vm_running_elsewhere` — 같은 기록을 리비전을 걸어 고치므로 노드가
+/// 적는 것과 둘 중 하나만 된다.
 pub(crate) async fn allow_start(cluster: &Cluster, vm: Uuid) -> Result<(), ApiError> {
-    modify(cluster, |h| match h {
-        Some(h) if !h.started.contains(&vm) => {
+    let hold = modify(cluster, |h| match h {
+        Some(h) if !h.started.contains(&vm) && !h.running_on.contains_key(&vm) => {
             h.started.push(vm);
             true
         }
         _ => false,
     })
     .await?;
-    Ok(())
+    match hold {
+        Some(h) if !h.started.contains(&vm) => match h.running_on.get(&vm) {
+            Some(node) => Err(running_elsewhere(cluster, *node)),
+            None => Ok(()),
+        },
+        _ => Ok(()),
+    }
+}
+
+/// 보류 중 다른 노드에서 도는 것으로 적힌 VM이면 409 `vm_running_elsewhere`(켜기를 쓰기 전에 부른다 — 마지막 판단은
+/// [`allow_start`]).
+pub(crate) fn check_not_running_elsewhere(cluster: &Cluster, vm: Uuid) -> Result<(), ApiError> {
+    match cluster.restore_hold() {
+        Ok(Some(h)) => match h.running_on.get(&vm) {
+            Some(node) => Err(running_elsewhere(cluster, *node)),
+            None => Ok(()),
+        },
+        _ => Ok(()),
+    }
+}
+
+fn running_elsewhere(cluster: &Cluster, node: Uuid) -> ApiError {
+    let name = cluster
+        .get::<NodeSpec>(node)
+        .ok()
+        .flatten()
+        .map_or_else(|| node.to_string(), |n| n.name);
+    ApiError::conflict(
+        "vm_running_elsewhere",
+        format!(
+            "this VM runs on node {name} (found there after the restore); do not start it again — \
+             confirming the restore assigns it to {name}"
+        ),
+    )
+}
+
+/// 확인할 때 `running_on`의 VM을 실제로 도는 노드에 켜진 채 배정한다(옛 기록대로 두면 배정된 노드가 켜 한 디스크를 두 노드에서
+/// 돌리고, 원하는 상태가 꺼짐이면 도는 노드가 끈다). 지운 VM은 건너뛴다. 옮긴 수를 돌려준다.
+async fn assign_running(cluster: &Cluster, hold: &RestoreHold) -> Result<usize, ApiError> {
+    let mut moved = 0;
+    for (vm, node) in &hold.running_on {
+        let mut done = false;
+        for _ in 0..10 {
+            let Some(current) = cluster.get::<VmSpec>(*vm)? else {
+                done = true;
+                break;
+            };
+            if current.spec.node == Some(*node) && current.spec.power == PowerState::Running {
+                done = true;
+                break;
+            }
+            let mut spec = current.spec.clone();
+            spec.node = Some(*node);
+            spec.power = PowerState::Running;
+            match cluster
+                .update_spec(*vm, Some(current.revision), current.labels.clone(), &spec)
+                .await
+            {
+                Ok(_) => {
+                    tracing::warn!(vm = %current.name, node = %node, "restore confirm: assigned the VM to the node it runs on");
+                    moved += 1;
+                    done = true;
+                    break;
+                }
+                Err(ClusterError::Rejected(Rejection::RevisionMismatch { .. })) => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
+        if !done {
+            return Err(ApiError::conflict(
+                "restore_busy",
+                "a VM found running on another node kept changing; try again",
+            ));
+        }
+    }
+    Ok(moved)
 }
 
 /// 복구 보류를 푼다: 관리자가 VM의 실제 자리를 확인했다. 그 뒤 HA·자동 시작·배치·예약 작업이 다시 돈다. 보류가 아니면 409
@@ -216,7 +295,14 @@ pub async fn confirm_restore(
             "cannot end the tasks restored from the backup yet; try again",
         ));
     }
+    // 백업 뒤 옮겨 다른 노드에서 도는 VM은 그 노드에 배정한다(보류를 지우기 전에 — 지운 뒤에는 옛 노드가 켠다).
+    let moved = assign_running(&state.cluster, &hold).await?;
     modify(&state.cluster, |h| h.take().is_some()).await?;
-    audit.detail(format!("restore-confirm: {}", describe(&hold)));
+    let moved = if moved > 0 {
+        format!("; assigned {moved} VM(s) to the node they run on")
+    } else {
+        String::new()
+    };
+    audit.detail(format!("restore-confirm: {}{moved}", describe(&hold)));
     Ok(StatusCode::NO_CONTENT)
 }

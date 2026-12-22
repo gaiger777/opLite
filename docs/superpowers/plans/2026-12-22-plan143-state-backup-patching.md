@@ -243,9 +243,13 @@
 | 감사 `cluster.restore`가 표시 뒤라 잃을 수 있음 | 표시보다 먼저 |
 | 옛 생존 노드의 Raft RPC가 되살린 로그를 덮음 | 보류 중 지금 멤버십의 다른 노드만(비운 노드의 합류는 그대로) |
 
-**남은 빈틈**
-- reconciler 이어서 실행 막기(2차 6번)는 따로 시험 없음.
-- clippy를 `fake-vsphere` 기능으로는 돌리지 않음.
+**남은 빈틈**(2026-12-22 브랜치 fix/plan143-gaps에서 다룸)
+- ~~reconciler 이어서 실행 막기(2차 6번)는 따로 시험 없음~~ → `reconciler/tests/restore_hold.rs`(켜기·opld가 멈춘 채 둔 QEMU 이어서
+  실행 막기, 손으로 켠 VM만 켬, 확인 뒤 이어짐; 보류 검사를 끄면 실패함을 확인).
+- ~~clippy를 `fake-vsphere` 기능으로는 돌리지 않음~~ → `scripts/test-all.sh`의 clippy 단계가 이미 `--all-features`(fake-vsphere
+  포함)로 돈다. Mac에서 `orbivisor-api/fake-vsphere,orbivisord/fake-vsphere`로 따로 돌려도 경고 없음. 고칠 것 없음.
 - `restore-state --s3`·`--list`는 인자 시험만(실제 S3 복구는 랩에서).
-- 생존 노드에서 돌던 VM이 복구된 상태에선 다른 노드에 배정된 경우는 다루지 않음(생존 노드는 비우고 다시 붙음).
-- `ClusterSpec`이 `deny_unknown_fields`라 보류 중엔 옛 orbivisord가 상태를 못 읽음(같은 판끼리만 복구하므로 실제 문제 아님).
+- ~~생존 노드에서 돌던 VM이 복구된 상태에선 다른 노드에 배정된 경우~~ → 노드가 보류의 `running_on`에 적고(`started`와 같은 기록을
+  리비전 걸어 고쳐 둘 중 하나만), 손으로 켜기는 409 `vm_running_elsewhere`, 확인이 그 노드에 켜진 채 배정(기능 `restore-running-on`).
+- `ClusterSpec`이 `deny_unknown_fields`라 보류 중엔 옛 orbivisord가 상태를 못 읽음 → 판단: 고치지 않음. 같은 판끼리만 복구하고
+  보류 중엔 업그레이드가 멈추며, 새 칸(`running_on`)은 모든 노드가 기능을 알릴 때만 쓴다(옛 칸 더하기의 기존 규칙과 같음).

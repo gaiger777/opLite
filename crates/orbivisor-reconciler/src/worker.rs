@@ -16,7 +16,9 @@ use orbivisor_types::guest_tools::{
     GuestToolsState, GuestToolsStatus, INSTALL_TIMEOUT_SECS, InstalledAgent, clip,
 };
 use orbivisor_types::hotplug::{self, Step};
-use orbivisor_types::node::{FREE_PAGE_REPORTING, HA_PLACEMENT, HOTPLUG, NodeSpec, all_have};
+use orbivisor_types::node::{
+    FREE_PAGE_REPORTING, HA_PLACEMENT, HOTPLUG, NodeSpec, RESTORE_RUNNING_ON, all_have,
+};
 use orbivisor_types::numa::ResolvedNuma;
 use orbivisor_types::placement::HaGroupSpec;
 use orbivisor_types::runtime::{RuntimeTpm, VmRuntimeSpec};
@@ -699,8 +701,11 @@ impl Worker {
         match actual {
             // 방금 강제로 껐다. 그대로 둔다는 로그를 남기지 않는다.
             Some(_) if fenced => {}
-            Some(_) => {
+            Some(state) => {
                 tracing::warn!(vm = %self.id, "VM is running but not assigned to this node; leaving it alone");
+                if state.status == RuntimeStatus::Running {
+                    note_running_here(&self.cluster, self.config.node, self.id).await;
+                }
             }
             None => {
                 if let Some(guard) = &self.config.ha {
@@ -2905,6 +2910,53 @@ fn ha_placement_everywhere(cluster: &Cluster) -> bool {
 
 fn postmigrate() -> RuntimeStatus {
     RuntimeStatus::Other("postmigrate".into())
+}
+
+/// 복구 보류 중 이 노드에서 도는 VM이 되살린 상태에서는 다른 노드에 배정돼 있으면(백업 뒤 옮긴 VM) 보류의 `running_on`에
+/// 적는다: 그 노드에서 손으로 켜지 못하고, 확인하면 이 노드에 배정된다(아니면 확인 뒤 그 노드가 켜 한 디스크를 두 노드에서
+/// 돌린다). 보류의 `started`와 겹치지 않게 같은 기록을 리비전을 걸어 고친다 — 관리자가 먼저 손으로 켰으면 적지 않고 알린다.
+/// 모든 노드가 기능 `restore-running-on`을 알릴 때만 적는다(옛 노드는 새 칸이 든 클러스터 정보를 읽지 못한다).
+pub(crate) async fn note_running_here(cluster: &Cluster, node: Uuid, vm: Uuid) {
+    if !cluster
+        .list::<NodeSpec>()
+        .is_ok_and(|(_, nodes)| all_have(&nodes, RESTORE_RUNNING_ON))
+    {
+        return;
+    }
+    for _ in 0..10 {
+        let Ok(Some(info)) = cluster
+            .list::<orbivisor_types::cluster::ClusterSpec>()
+            .map(|(_, l)| l.into_iter().next())
+        else {
+            return;
+        };
+        let mut spec = info.spec.clone();
+        let Some(hold) = spec.restore_hold.as_mut() else {
+            return;
+        };
+        if hold.started.contains(&vm) {
+            tracing::error!(vm = %vm, "restore hold: an admin started this VM on another node while it runs here; stop one of them");
+            return;
+        }
+        if hold.running_on.get(&vm) == Some(&node) {
+            return;
+        }
+        hold.running_on.insert(vm, node);
+        match cluster
+            .update_spec(info.id, Some(info.revision), info.labels.clone(), &spec)
+            .await
+        {
+            Ok(_) => {
+                tracing::warn!(vm = %vm, "restore hold: the restored state assigns this VM to another node but it runs here; confirming the restore assigns it here");
+                return;
+            }
+            Err(ClusterError::Rejected(Rejection::RevisionMismatch { .. })) => {}
+            Err(e) => {
+                tracing::warn!(vm = %vm, error = %e, "restore hold: cannot record that this VM runs here");
+                return;
+            }
+        }
+    }
 }
 
 #[cfg(test)]

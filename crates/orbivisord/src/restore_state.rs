@@ -272,6 +272,7 @@ pub(crate) fn prepare(target: &Target, req: Request) -> anyhow::Result<Prepared>
         as_node: req.as_node.clone(),
         audited: false,
         started: Vec::new(),
+        running_on: Default::default(),
     };
     restore_fresh(
         &staging,

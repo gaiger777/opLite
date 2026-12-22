@@ -1028,6 +1028,7 @@ pub const FEATURES: &[&str] = &[
     MIGRATE_MACHINE_PIN,
     SECURITY_ADVISORIES,
     STATE_BACKUP,
+    RESTORE_RUNNING_ON,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -1368,6 +1369,9 @@ pub const SECURITY_ADVISORIES: &str = "security-advisories";
 /// 클러스터 상태 백업(계획 143-2): 종류 `StateBackup`, Task `state-backup`, `/cluster/state-backup` API. 옛 노드는 새 종류·Task를
 /// 풀지 못하므로 모든 노드가 알릴 때만 설정·키·실행을 받고(409 `cluster_upgrading`) 리더가 일정을 돌린다.
 pub const STATE_BACKUP: &str = "state-backup";
+/// 복구 보류의 `running_on`(계획 143 남은 빈틈): 되살린 상태에서는 다른 노드에 배정됐는데 이 노드에서 도는 VM을 노드가 적는다.
+/// `RestoreHold`는 모르는 칸을 거절하므로(옛 노드가 클러스터 정보를 읽지 못함) 모든 노드가 알릴 때만 적는다.
+pub const RESTORE_RUNNING_ON: &str = "restore-running-on";
 /// 볼륨을 지울 때 남은 데이터 지우기(계획 127-5): 풀 `wipe_on_delete`. 옛 노드는 풀의 새 칸을 풀지 못하므로 `none`이 아닌 값은
 /// 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
 pub const VOLUME_WIPE: &str = "volume-wipe";
@@ -2239,6 +2243,7 @@ mod tests {
                 "migrate-machine-pin",
                 "security-advisories",
                 "state-backup",
+                "restore-running-on",
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
