@@ -530,7 +530,7 @@ export function AssistantDrawer() {
               </span>
             )}
             {/* 보내기 단추를 입력 칸 테두리 안 오른쪽 아래에 둔다 — 칸과 단추 높이가 어긋나 보이지 않게 */}
-            <div className="flex items-end gap-1 rounded-lg border border-input pr-1.5 pb-1.5 focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50 has-disabled:opacity-60">
+            <div className="flex items-end gap-1 rounded-lg border border-input pr-1.5 pb-1.5 focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50 has-[textarea:disabled]:opacity-60">
               <textarea
                 ref={input}
                 rows={2}
