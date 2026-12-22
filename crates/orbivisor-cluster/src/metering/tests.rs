@@ -545,7 +545,10 @@ fn a_snapshot_install_leaves_a_gap_to_fill() {
     leader.apply(cmds.clone());
     follower.apply(cmds);
     assert_eq!(follower.ledger.state().unwrap().gaps, vec![(2, 9)]);
-    assert_eq!(applied_through(follower.store.db(), &follower.ledger).unwrap(), 10);
+    assert_eq!(
+        applied_through(follower.store.db(), &follower.ledger).unwrap(),
+        10
+    );
     // 스냅샷 뒤의 바뀜은 같다(앞 값은 `cluster.redb`에서 — 장부와 무관).
     assert_eq!(
         follower.events(SubjectKind::Volume, ROOT).last(),
