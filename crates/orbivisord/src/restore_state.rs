@@ -1184,7 +1184,9 @@ mod tests {
             .build()
             .unwrap();
         let b = rt.block_on(backup(false));
-        let s3 = rt.block_on(orbivisor_store::fake_s3::FakeS3::start("bk", "AKID", "SECRET"));
+        let s3 = rt.block_on(orbivisor_store::fake_s3::FakeS3::start(
+            "bk", "AKID", "SECRET",
+        ));
         let key = "state/0190a5b2-0000-7000-8000-000000000001/20261222T023000Z.osb";
         rt.block_on(orbivisor_store::Backend::put(
             &orbivisor_store::backend::s3::S3Backend::new(&s3.target(Some("site-a")), 1).unwrap(),
