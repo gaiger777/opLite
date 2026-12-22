@@ -81,6 +81,7 @@ pub mod pdu;
 pub mod physical;
 pub mod placement;
 pub mod power;
+pub mod qemu_version;
 pub mod qos;
 pub mod quota;
 pub mod realm;

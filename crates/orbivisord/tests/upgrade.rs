@@ -35,10 +35,10 @@ use orbivisor_types::node::{
     FOLDER_HOSTS, FOLDER_WORKSPACES, FREE_PAGE_REPORTING, GPU, GPU_DEFAULT_POLICY,
     GUEST_AGENT_UPDATE, GUEST_TOOLS, GUEST_TOOLS_RERUN, HA_FLAP, HA_LIVE_ENABLE, HARDENED_VM,
     HARDWARE_HEALTH, HOST_TRUST, IMAGE_LIBRARY, KERNEL_IPAM, LICENSE_KEYS, LIVE_NIC_IP, LOCKDOWN,
-    LOGIN_POLICY, METRICS_STREAM, NETWORK_ZONES, NIC_ALLOWED_ADDRESSES, NIC_MULTIQUEUE, NODE_LOGS,
-    OVN_CA, PDU_POWER, POOL_IMPORT_FILES, POWER_METRICS, RECOVERY_CHECK, ROUTER_POLICIES,
-    RULE_BUILDER, SDN_BUILTIN, SHARED_DISKS, SINGLE_VOTER, SPACES_ONLY, USAGE_ENERGY, VM_BATCH,
-    VM_SERIAL_LOG, VOLUME_WIPE,
+    LOGIN_POLICY, METRICS_STREAM, MIGRATE_MACHINE_PIN, NETWORK_ZONES, NIC_ALLOWED_ADDRESSES,
+    NIC_MULTIQUEUE, NODE_LOGS, OVN_CA, PDU_POWER, POOL_IMPORT_FILES, POWER_METRICS, RECOVERY_CHECK,
+    ROUTER_POLICIES, RULE_BUILDER, SDN_BUILTIN, SHARED_DISKS, SINGLE_VOTER, SPACES_ONLY,
+    USAGE_ENERGY, VM_BATCH, VM_SERIAL_LOG, VOLUME_WIPE,
 };
 use serde_json::Value;
 
@@ -139,6 +139,8 @@ const MIXED_CHECKED: &[&str] = &[
     GUEST_TOOLS_RERUN,
     // 2026-12-21: 설정 `voters` 1이 섞인 판에서 409(옛 노드는 1을 모르고 기본 5로 본다)
     SINGLE_VOTER,
+    // 계획 143-4: 섞인 판에서는 옛 노드가 기능을 알리지 않아 QEMU 판 사이 라이브 이동을 받지 않는다(같은 판만)
+    MIGRATE_MACHINE_PIN,
 ];
 
 /// 저장소 개발 키로 서명한 노드 기준 `opl2` 키(1년)
@@ -746,6 +748,7 @@ async fn rolling_upgrade_from_the_previous_build() {
     let agent_update_is_new = new.contains(&GUEST_AGENT_UPDATE);
     let tools_rerun_is_new = new.contains(&GUEST_TOOLS_RERUN);
     let single_voter_is_new = new.contains(&SINGLE_VOTER);
+    let machine_pin_is_new = new.contains(&MIGRATE_MACHINE_PIN);
     let kept = snapshot(&nodes[0]).await;
     check_reads_and_writes(&nodes, "old", &kept, &token).await;
 
@@ -1462,6 +1465,21 @@ async fn rolling_upgrade_from_the_previous_build() {
             .await;
             assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");
             assert_eq!(body["code"], "cluster_upgrading", "{step}: {body}");
+        }
+        if i + 1 < nodes.len() && machine_pin_is_new {
+            // 섞인 판: 옛 노드는 판 있는 머신 꼴을 모르므로 기능을 알리지 않고, 받는 쪽은 모든 노드가 알릴 때만 다른 QEMU 판
+            // 사이 이동을 받는다(계획 143-4 — 단위 시험이 그 규칙을 본다). 새 노드는 알린다.
+            let old_node = &nodes[nodes.len() - 1];
+            let old = features_of(&nodes[i], &old_node.name).await;
+            assert!(
+                !old.iter().any(|f| f == MIGRATE_MACHINE_PIN),
+                "{step}: {old:?}"
+            );
+            let new = features_of(&nodes[i], &nodes[i].name).await;
+            assert!(
+                new.iter().any(|f| f == MIGRATE_MACHINE_PIN),
+                "{step}: {new:?}"
+            );
         }
         if i + 1 < nodes.len() && tools_rerun_is_new {
             // 섞인 판: 옛 노드는 `GuestToolsStatus.reinstall`을 풀지 못하므로 다시 깔기는 표 없이 `pending`만 쓰고(계획 141),

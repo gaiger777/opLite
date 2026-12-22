@@ -23,6 +23,10 @@ pub struct MigrateIncomingRequest {
     /// 망 구간을 TLS로 감싼다). 기본(`tcp`)이면 빼고 보내므로 옛 노드도 읽는다.
     #[serde(default, skip_serializing_if = "Transport::is_tcp")]
     pub transport: Transport,
+    /// 원본 VM의 판 있는 머신 꼴 이름(계획 143-4, 예: `pc-q35-9.2`·`virt-9.2`). 대상은 별칭(`q35`·`virt`) 대신 이 이름으로
+    /// 받고, 원본과 다른(더 새) QEMU도 받을 수 있다. 없으면(옛 원본, 클러스터 사이) 빼고 보내고 받는 쪽은 같은 판만 받는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
 }
 
 /// 받는 QEMU가 듣는 길
@@ -124,6 +128,7 @@ mod tests {
             qemu_version: "8.2.2".into(),
             disks: vec![],
             transport: Transport::Tcp,
+            machine: None,
         };
         // 옛 노드가 보내고 읽는 모양 그대로다.
         let old = serde_json::json!({ "vm": vm, "task": task, "qemu_version": "8.2.2" });

@@ -1020,6 +1020,7 @@ pub const FEATURES: &[&str] = &[
     SINGLE_VOTER,
     GUEST_AGENT_UPDATE,
     GUEST_TOOLS_RERUN,
+    MIGRATE_MACHINE_PIN,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -1350,6 +1351,10 @@ pub const GUEST_AGENT_UPDATE: &str = "guest-agent-update";
 /// 다시 깔기가 설치를 다시 돌게(계획 141): `GuestToolsStatus.reinstall`(다시 깔기 표). 옛 노드는 그 칸을 풀지 못하므로 모든
 /// 노드가 알릴 때만 다시 깔기가 표를 쓴다(아니면 표 없이 지금처럼).
 pub const GUEST_TOOLS_RERUN: &str = "guest-tools-rerun";
+/// QEMU 판 사이 라이브 이동(계획 143-4): 원본이 마이그레이션 요청에 판 있는 머신 꼴 이름(`machine`)을 보내고 대상이 그
+/// 이름으로 받는다. 옛 노드는 그 이름을 모르고 별칭(`q35`·`virt`)으로 켜므로 모든 노드가 알릴 때만 다른 판(대상이 같거나
+/// 더 새 판) 사이 이동을 받는다(아니면 같은 판만).
+pub const MIGRATE_MACHINE_PIN: &str = "migrate-machine-pin";
 /// 볼륨을 지울 때 남은 데이터 지우기(계획 127-5): 풀 `wipe_on_delete`. 옛 노드는 풀의 새 칸을 풀지 못하므로 `none`이 아닌 값은
 /// 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
 pub const VOLUME_WIPE: &str = "volume-wipe";
@@ -2218,6 +2223,7 @@ mod tests {
                 "single-voter",
                 "guest-agent-update",
                 "guest-tools-rerun",
+                "migrate-machine-pin",
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
@@ -2650,6 +2656,13 @@ mod tests {
     fn guest_tools_rerun_feature() {
         assert_eq!(GUEST_TOOLS_RERUN, "guest-tools-rerun");
         assert!(FEATURES.contains(&GUEST_TOOLS_RERUN));
+    }
+
+    /// 계획 143-4: QEMU 판 사이 라이브 이동을 알린다.
+    #[test]
+    fn migrate_machine_pin_feature() {
+        assert_eq!(MIGRATE_MACHINE_PIN, "migrate-machine-pin");
+        assert!(FEATURES.contains(&MIGRATE_MACHINE_PIN));
     }
 
     /// 계획 107-1: 내장 DHCP 상태가 없으면 옛 노드 상태 그대로, 있으면 왕복한다(오류가 없으면 쓰지 않는다).

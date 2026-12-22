@@ -844,6 +844,7 @@ async fn prepare_target(
         qemu_version: source.qemu.clone(),
         disks: copies,
         transport: Transport::Tunnel,
+        machine: None,
     });
     call_target(state, target, call).await.map_err(target_error)
 }

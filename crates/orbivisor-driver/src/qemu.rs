@@ -379,8 +379,12 @@ impl Receiver {
 enum Launch<'a> {
     /// 띄우고(스냅샷 태그가 있으면 불러온 뒤) 이어서 실행한다.
     Start { restore: Option<&'a str> },
-    /// `-incoming defer`로 띄우고 받는 중 표시(마이그레이션 Task)를 남긴다. 멈춘 채 둔다.
-    Incoming { task: Uuid },
+    /// `-incoming defer`로 띄우고 받는 중 표시(마이그레이션 Task)를 남긴다. 멈춘 채 둔다. `machine`이 있으면 별칭 대신
+    /// 그 판 있는 머신 꼴로 켠다(계획 143-4).
+    Incoming {
+        task: Uuid,
+        machine: Option<&'a str>,
+    },
 }
 
 /// 암호화 디스크로 켠 VM의 실행 디렉터리 표시 파일(계획 103-3)
@@ -747,6 +751,31 @@ impl QemuHypervisor {
         }
     }
 
+    /// 이 노드의 QEMU가 판 있는 머신 꼴 `machine`을 아는지(`-machine help` 목록, 계획 143-4). 모르면 `Migration` 오류다.
+    async fn check_machine(&self, machine: &str) -> Result<(), DriverError> {
+        let output = tokio::process::Command::new(&self.config.host.qemu_binary)
+            .args(["-machine", "help"])
+            .stdin(Stdio::null())
+            .kill_on_drop(true)
+            .output();
+        let output = tokio::time::timeout(QMP_TIMEOUT, output)
+            .await
+            .map_err(|_| DriverError::Timeout("qemu -machine help"))??;
+        if !output.status.success() {
+            return Err(DriverError::ToolFailed {
+                tool: "qemu -machine help",
+                stderr: String::from_utf8_lossy(&output.stderr).trim().to_string(),
+            });
+        }
+        if machine_listed(&String::from_utf8_lossy(&output.stdout), machine) {
+            Ok(())
+        } else {
+            Err(DriverError::Migration(format!(
+                "QEMU on this node does not know the machine type {machine:?} the VM runs with"
+            )))
+        }
+    }
+
     async fn launch(
         &self,
         vm: &VmRuntimeSpec,
@@ -882,6 +911,13 @@ impl QemuHypervisor {
         remove_if_exists(&paths.dir.join(CVM_FILE))?;
         let mut args = build_vm_cmdline(vm, host, paths, &live, &fds, incoming)
             .map_err(|e| DriverError::InvalidSpec(e.to_string()))?;
+        if let Launch::Incoming {
+            machine: Some(machine),
+            ..
+        } = how
+        {
+            pin_machine(&mut args, machine);
+        }
         args.extend(self.config.user.args());
         if self.config.sandbox {
             // 사용자를 내리면 QEMU 자신의 setuid가 `elevateprivileges=deny`에 걸리므로 그것만 뺀다(도우미와 같다).
@@ -891,7 +927,7 @@ impl QemuHypervisor {
             };
             args.extend(["-sandbox".into(), sandbox.into()]);
         }
-        if let Launch::Incoming { task } = how {
+        if let Launch::Incoming { task, .. } = how {
             // 띄우는 도중에 opld가 죽어도 남은 QEMU가 받는 쪽임을 알 수 있게 먼저 쓴다.
             std::fs::write(paths.dir.join(INCOMING_MARK), task.to_string())?;
         }
@@ -2483,6 +2519,17 @@ impl Hypervisor for QemuHypervisor {
         flatten(r, "QMP query-version")
     }
 
+    async fn running_machine(&self, id: Uuid) -> Result<Option<String>, DriverError> {
+        let handle = self.running_handle(id)?;
+        let r = tokio::time::timeout(QMP_TIMEOUT, handle.qmp.qom_get("/machine", "type")).await;
+        let ty = flatten(r, "QMP qom-get /machine type")?;
+        Ok(ty
+            .as_str()
+            .and_then(|t| t.strip_suffix("-machine"))
+            .filter(|m| !m.is_empty())
+            .map(str::to_string))
+    }
+
     async fn dirty_rate(&self, id: Uuid) -> Result<u64, DriverError> {
         let handle = self.running_handle(id)?;
         let qmp = &handle.qmp;
@@ -2738,6 +2785,7 @@ impl Hypervisor for QemuHypervisor {
         listen_host: &str,
         ports: RangeInclusive<u16>,
         exports: &[usize],
+        machine: Option<&str>,
     ) -> Result<IncomingPorts, DriverError> {
         let paths = self.paths(vm.id)?;
         if self.handle(vm.id).is_some() || liveness(&paths.pidfile) != Liveness::Dead {
@@ -2746,7 +2794,13 @@ impl Hypervisor for QemuHypervisor {
                 vm.id
             )));
         }
-        if let Err(e) = self.launch(vm, &paths, Launch::Incoming { task }).await {
+        if let Some(machine) = machine {
+            self.check_machine(machine).await?;
+        }
+        if let Err(e) = self
+            .launch(vm, &paths, Launch::Incoming { task, machine })
+            .await
+        {
             if self.handle(vm.id).is_none() {
                 self.kill_and_cleanup(vm.id, &paths).await;
             } else if let Err(stop) = self.stop(vm.id, StopMode::Force).await {
@@ -6498,6 +6552,24 @@ fn hotplug_fd_names(netdev: &str, taps: usize, vhosts: usize) -> (Vec<String>, V
     (names("tap", taps), names("vhost", vhosts))
 }
 
+/// `-machine help` 출력에 머신 꼴 `name`이 있는지: 줄의 첫 낱말이 그 이름이다(별칭 줄 `q35 … (alias of pc-q35-9.2)` 포함).
+fn machine_listed(help: &str, name: &str) -> bool {
+    help.lines()
+        .filter_map(|l| l.split_whitespace().next())
+        .any(|m| m == name)
+}
+
+/// `-machine`의 머신 꼴(첫 `,` 앞 — 별칭 `q35`·`virt`)을 판 있는 이름 `machine`으로 바꾼다(계획 143-4). 나머지 선택
+/// (`accel=`·`smm=` 등)은 그대로다. `machine`은 [`machine_listed`]로 확인한 이름이다.
+fn pin_machine(args: &mut [String], machine: &str) {
+    if let Some(i) = args.iter().position(|a| a == "-machine")
+        && let Some(value) = args.get_mut(i + 1)
+    {
+        let rest = value.find(',').map_or("", |at| &value[at..]);
+        *value = format!("{machine}{rest}");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::os::unix::fs::PermissionsExt;
@@ -7060,6 +7132,13 @@ time.sleep(60)
                               "inserted": { "node-name": root[1], "image": { "virtual-size": 1u64 << 30 } } },
                             cd,
                         ])
+                    }
+                    // 판 있는 머신 꼴(계획 143-4): 별칭 `q35`로 켠 QEMU의 실제 이름
+                    "qom-get"
+                        if cmd["arguments"]["path"] == "/machine"
+                            && cmd["arguments"]["property"] == "type" =>
+                    {
+                        "pc-q35-9.2-machine".into()
                     }
                     "qom-get" => {
                         let (requested, size) = *mem.lock().unwrap();
@@ -8811,7 +8890,7 @@ time.sleep(60)
         let fake = fake_qmp(&dir, "running").await;
         let hv = QemuHypervisor::new(cfg).await.unwrap();
         let err = hv
-            .start_incoming(&vm, Uuid::now_v7(), "127.0.0.1", 60000..=60099, &[])
+            .start_incoming(&vm, Uuid::now_v7(), "127.0.0.1", 60000..=60099, &[], None)
             .await
             .unwrap_err();
         assert!(matches!(err, DriverError::Migration(_)), "{err:?}");
@@ -8829,12 +8908,104 @@ time.sleep(60)
             .unwrap();
         let vm = spec();
         let err = hv
-            .start_incoming(&vm, Uuid::now_v7(), "127.0.0.1", 60000..=60099, &[])
+            .start_incoming(&vm, Uuid::now_v7(), "127.0.0.1", 60000..=60099, &[], None)
             .await
             .unwrap_err();
         assert!(matches!(err, DriverError::StartFailed(_)), "{err:?}");
         assert!(!tmp.path().join("run/vm").join(vm.id.to_string()).exists());
         assert!(hv.list_incoming().await.unwrap().is_empty());
+    }
+
+    /// 계획 143-4: 도는 VM의 판 있는 머신 꼴은 `qom-get /machine type`에서 `-machine`을 뗀 이름이다.
+    #[tokio::test]
+    async fn running_machine_reads_the_versioned_machine_type() {
+        let tmp = short_tempdir();
+        let cfg = config(tmp.path(), PathBuf::from("/nonexistent/qemu"));
+        let vm = spec();
+        let dir = cfg.run_dir.join("vm").join(vm.id.to_string());
+        let _qemu = hold_pidfile(&dir).await;
+        let _fake = fake_qmp(&dir, "running").await;
+        let hv = QemuHypervisor::new(cfg).await.unwrap();
+        assert_eq!(
+            hv.running_machine(vm.id).await.unwrap().as_deref(),
+            Some("pc-q35-9.2")
+        );
+    }
+
+    /// 계획 143-4: 받는 QEMU는 원본의 판 있는 머신 꼴로 켜고(`-machine pc-q35-9.2,…`), 이 노드의 QEMU가 모르는 이름이면
+    /// 띄우지 않는다.
+    #[tokio::test]
+    async fn start_incoming_pins_the_source_machine() {
+        let tmp = short_tempdir();
+        let qemu = tmp.path().join("qemu");
+        let args = tmp.path().join("args");
+        std::fs::write(
+            &qemu,
+            format!(
+                "#!/bin/sh\n\
+                 if [ \"$1 $2\" = \"-machine help\" ]; then\n\
+                 echo 'Supported machines are:'\n\
+                 echo 'q35                  Standard PC (Q35 + ICH9, 2009) (alias of pc-q35-9.2)'\n\
+                 echo 'pc-q35-9.2           Standard PC (Q35 + ICH9, 2009)'\n\
+                 echo 'pc-q35-9.1           Standard PC (Q35 + ICH9, 2009)'\n\
+                 exit 0\n\
+                 fi\n\
+                 for a in \"$@\"; do echo \"$a\"; done > '{}'\n\
+                 exit 1\n",
+                args.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&qemu, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let hv = QemuHypervisor::new(config(tmp.path(), qemu)).await.unwrap();
+        let vm = spec();
+
+        let err = hv
+            .start_incoming(
+                &vm,
+                Uuid::now_v7(),
+                "127.0.0.1",
+                60000..=60099,
+                &[],
+                Some("pc-q35-10.0"),
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&err, DriverError::Migration(m) if m.contains("pc-q35-10.0")),
+            "{err:?}"
+        );
+        assert!(!args.exists());
+
+        hv.start_incoming(
+            &vm,
+            Uuid::now_v7(),
+            "127.0.0.1",
+            60000..=60099,
+            &[],
+            Some("pc-q35-9.1"),
+        )
+        .await
+        .unwrap_err();
+        let sent = std::fs::read_to_string(&args).unwrap();
+        let sent: Vec<&str> = sent.lines().collect();
+        let at = sent.iter().position(|a| *a == "-machine").unwrap();
+        assert!(sent[at + 1].starts_with("pc-q35-9.1,"), "{}", sent[at + 1]);
+        assert!(sent.contains(&"-incoming"));
+    }
+
+    #[test]
+    fn machine_help_lists_names_and_pin_keeps_options() {
+        let help = "Supported machines are:\nvirt                 QEMU 9.2 ARM Virtual Machine (alias of virt-9.2)\nvirt-9.2             QEMU 9.2 ARM Virtual Machine\n";
+        assert!(machine_listed(help, "virt-9.2"));
+        assert!(machine_listed(help, "virt"));
+        assert!(!machine_listed(help, "virt-9.1"));
+        assert!(!machine_listed(help, "virt-9.2,accel=tcg"));
+        let mut args: Vec<String> = ["-name", "x", "-machine", "virt,gic-version=max,accel=kvm"]
+            .map(String::from)
+            .to_vec();
+        pin_machine(&mut args, "virt-9.2");
+        assert_eq!(args[3], "virt-9.2,gic-version=max,accel=kvm");
     }
 
     #[test]
@@ -11414,7 +11585,7 @@ time.sleep(60)
 
         *net.ovn_down.lock().unwrap() = true;
         let err = hv
-            .start_incoming(&vm, Uuid::now_v7(), "127.0.0.1", 60000..=60099, &[])
+            .start_incoming(&vm, Uuid::now_v7(), "127.0.0.1", 60000..=60099, &[], None)
             .await
             .unwrap_err();
         match err {
@@ -11439,7 +11610,7 @@ time.sleep(60)
         net.calls.lock().unwrap().clear();
         *net.ovn_down.lock().unwrap() = false;
         let err = hv
-            .start_incoming(&vm, Uuid::now_v7(), "127.0.0.1", 60000..=60099, &[])
+            .start_incoming(&vm, Uuid::now_v7(), "127.0.0.1", 60000..=60099, &[], None)
             .await
             .unwrap_err();
         assert!(matches!(err, DriverError::StartFailed(_)), "{err:?}");

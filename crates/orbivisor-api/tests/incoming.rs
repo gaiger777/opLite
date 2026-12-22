@@ -15,10 +15,11 @@ use orbivisor_driver::{
 };
 use orbivisor_peer::{
     IncomingDisk, IncomingError, IncomingMigration, MigrateIncomingRequest, MigrationReceiver,
+    Transport,
 };
 use orbivisor_reconciler::FirewallGate;
 use orbivisor_types::network::NetworkSpec;
-use orbivisor_types::node::{Node, NodeSpec};
+use orbivisor_types::node::{FEATURES, Node, NodeSpec};
 use orbivisor_types::resource::Resource;
 use orbivisor_types::runtime::{ImageFormat, VmRuntimeSpec};
 use orbivisor_types::storage::{Volume, VolumePhase, VolumeSpec};
@@ -153,6 +154,7 @@ impl Setup {
             qemu_version: MOCK_QEMU_VERSION.into(),
             disks: vec![],
             transport: Default::default(),
+            machine: None,
         }
     }
 
@@ -367,6 +369,127 @@ async fn refuses_a_vm_not_migrating_here_or_another_qemu() {
     assert!(s.env.hv.launches().is_empty());
     assert!(s.env.hv.inspect(s.vm).await.unwrap().is_none());
     assert_eq!(s.deactivations(), 0);
+}
+
+impl Setup {
+    /// 원본 노드도 이 빌드의 기능(`migrate-machine-pin` 포함)을 알린다.
+    async fn source_upgraded(&self) {
+        let mut node = self
+            .env
+            .cluster
+            .get::<NodeSpec>(self.source)
+            .unwrap()
+            .unwrap();
+        node.status.features = FEATURES.iter().map(|f| f.to_string()).collect();
+        self.env
+            .cluster
+            .update_status::<NodeSpec>(self.source, &node.status)
+            .await
+            .unwrap();
+    }
+
+    /// QEMU `version`인 원본이 판 있는 머신 꼴 `machine`을 실어 보낸 요청
+    fn pinned(&self, task: Uuid, version: &str, machine: Option<&str>) -> MigrateIncomingRequest {
+        MigrateIncomingRequest {
+            qemu_version: version.into(),
+            machine: machine.map(str::to_string),
+            ..self.request(task)
+        }
+    }
+}
+
+/// 계획 143-4: 모든 노드가 `migrate-machine-pin`을 알리면 더 새 QEMU 대상이 원본의 머신 꼴로 받는다.
+#[tokio::test]
+async fn incoming_accepts_newer_target_with_machine() {
+    let s = setup().await;
+    s.source_upgraded().await;
+    let task = Uuid::now_v7();
+    s.mark_migrating(s.env.node, task).await;
+    s.env.hv.set_qemu_version("9.2.3");
+
+    let req = s.pinned(task, "9.2.0", Some("pc-q35-9.2"));
+    s.receiver.incoming(req).await.unwrap();
+    assert!(s.env.hv.is_incoming(s.vm));
+    assert_eq!(
+        s.env.hv.incoming_machine(s.vm),
+        Some(Some("pc-q35-9.2".into()))
+    );
+}
+
+/// 계획 143-4: 더 옛 QEMU 대상은 머신 꼴이 있어도 거절한다.
+#[tokio::test]
+async fn incoming_rejects_older_target() {
+    let s = setup().await;
+    s.source_upgraded().await;
+    let task = Uuid::now_v7();
+    s.mark_migrating(s.env.node, task).await;
+    s.env.hv.set_qemu_version("9.2.0");
+
+    let req = s.pinned(task, "9.2.3", Some("pc-q35-9.2"));
+    let err = s.receiver.incoming(req).await.unwrap_err();
+    assert!(
+        matches!(&err, IncomingError::Incompatible(m) if m.contains("older than the source's 9.2.3")),
+        "{err:?}"
+    );
+    assert!(s.env.hv.incoming_specs().is_empty());
+}
+
+/// 계획 143-4: 머신 꼴을 보내지 않는 옛 원본, 또는 기능을 모르는 노드가 있으면 지금처럼 같은 판만 받는다.
+#[tokio::test]
+async fn old_source_without_machine_needs_same_version() {
+    let s = setup().await;
+    let task = Uuid::now_v7();
+    s.mark_migrating(s.env.node, task).await;
+    s.env.hv.set_qemu_version("9.2.3");
+
+    // 원본 노드가 아직 기능을 알리지 않는다.
+    let err = s
+        .receiver
+        .incoming(s.pinned(task, "9.2.0", Some("pc-q35-9.2")))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&err, IncomingError::Incompatible(m) if m.contains("needs the same version")),
+        "{err:?}"
+    );
+    // 모든 노드가 알려도 머신 꼴이 없으면 같은 판만
+    s.source_upgraded().await;
+    let err = s
+        .receiver
+        .incoming(s.pinned(task, "9.2.0", None))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&err, IncomingError::Incompatible(m) if m.contains("needs the same version")),
+        "{err:?}"
+    );
+    assert!(s.env.hv.incoming_specs().is_empty());
+    // 같은 판이면 머신 꼴 없이도 지금처럼 받고, 별칭으로 켠다.
+    s.env.hv.set_qemu_version("9.2.0");
+    s.receiver
+        .incoming(s.pinned(task, "9.2.0", None))
+        .await
+        .unwrap();
+    assert_eq!(s.env.hv.incoming_machine(s.vm), Some(None));
+}
+
+/// 계획 143-4: 클러스터 사이(통로) 이동은 지금처럼 같은 판만이다.
+#[tokio::test]
+async fn fleet_tunnel_keeps_exact_check() {
+    let s = setup().await;
+    s.source_upgraded().await;
+    let task = Uuid::now_v7();
+    s.env.hv.set_qemu_version("9.2.3");
+
+    let req = MigrateIncomingRequest {
+        transport: Transport::Tunnel,
+        ..s.pinned(task, "9.2.0", Some("pc-q35-9.2"))
+    };
+    let err = s.receiver.incoming(req).await.unwrap_err();
+    assert!(
+        matches!(&err, IncomingError::Incompatible(m) if m.contains("needs the same version")),
+        "{err:?}"
+    );
 }
 
 #[tokio::test]
