@@ -45,6 +45,9 @@ pub struct UsageLedgerMember {
     /// 아직 메우지 못한 Raft index 구간 `[from, to]`(이웃에서 메우는 중 — 있으면 요약이 다를 수 있다)
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub gaps: Vec<[u64; 2]>,
+    /// 어느 구성원에게도 없어 메울 수 없던 구간 `[from, to]`(그 구간의 사용량이 장부에 없다)
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub lost: Vec<[u64; 2]>,
     /// 답하지 못한 까닭
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
@@ -120,6 +123,7 @@ async fn ask_all(state: &AppState) -> UsageLedger {
                     index: Some(d.index),
                     digest: Some(format!("{:016x}", d.digest)),
                     gaps: d.gaps.into_iter().map(|(a, b)| [a, b]).collect(),
+                    lost: d.lost.into_iter().map(|(a, b)| [a, b]).collect(),
                     error: None,
                 },
                 Err(error) => UsageLedgerMember {
@@ -128,6 +132,7 @@ async fn ask_all(state: &AppState) -> UsageLedger {
                     index: None,
                     digest: None,
                     gaps: Vec::new(),
+                    lost: Vec::new(),
                     error: Some(error),
                 },
             }

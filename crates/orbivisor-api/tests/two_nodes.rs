@@ -5056,6 +5056,7 @@ async fn usage_reads_a_complete_ledger_and_gathers_open_hours() {
                 }],
             )],
             next: None,
+            missing: vec![],
         })
         .await
         .unwrap();

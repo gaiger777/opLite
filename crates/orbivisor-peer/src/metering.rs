@@ -19,6 +19,10 @@ pub struct MeteringRangeRequest {
     pub to: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cursor: Option<MeteringCursor>,
+    /// 답하는 구성원의 장부에도 빈 구간이 있으면 거절하지 말고 가진 것만 주고 빠진 부분을 `MeteringPage::missing`에 알린다.
+    /// 옛 판은 이 칸을 모르니 보내는 쪽만 켠다(옛 판 노드는 예전처럼 거절한다).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub partial: bool,
 }
 
 /// 아직 장부에 없는 시간 칸 읽기. `vms`가 비면 이 노드의 모든 VM이다.

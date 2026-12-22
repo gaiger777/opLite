@@ -496,3 +496,5 @@
 1 c23b02e5e0f0cba7118f6867f13584b958a8e00f6a4f14182ee5687332a2b174
 # 원장 대조(GET /usage/ledger 응답 자료형, 저장하지 않음) → 같은 번호
 1 4d5ab053ff4ba8eeb270e20746346c73898442cc7699b320a0bc26edc79f645f
+# 계량 잃은 구간(UsageLedgerMember.lost, 장부 메타 키 lost — 옛 판은 모르는 키를 보지 않음) → 같은 번호
+1 6ef97ae6ab1a67bba1da2f0459a62583005c005f20f2094d1b1137146cb99474

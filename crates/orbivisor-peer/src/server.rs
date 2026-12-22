@@ -926,29 +926,41 @@ impl Peer for PeerService {
             ));
         }
         let r = req.into_inner();
-        // 이 노드도 그 구간을 다 갖고 있어야 준다(적용이 뒤처졌거나 자기도 메우는 중이면 다른 구성원에게).
-        if self.cluster.revision() < r.to {
+        // 이 노드도 그 구간을 다 갖고 있어야 준다(적용이 뒤처졌거나 자기도 메우는 중이면 다른 구성원에게). Raft 적용 위치가
+        // 아니라 곁 장부의 책갈피로 본다 — 스냅샷을 막 설치한 구성원은 빈 구간을 아직 적지 않아 빈 장부로 답할 수 있었다.
+        let applied = self
+            .cluster
+            .metering_applied()
+            .map_err(|e| Status::internal(e.to_string()))?;
+        if applied < r.to {
             return Err(Status::failed_precondition(
                 "this member has not applied that range yet",
             ));
         }
-        let gaps = self
+        let state = self
             .cluster
             .metering_state()
-            .map_err(|e| Status::internal(e.to_string()))?
-            .gaps;
-        if gaps.iter().any(|(a, b)| *a <= r.to && r.from <= *b) {
+            .map_err(|e| Status::internal(e.to_string()))?;
+        // 자기도 없는 부분: 메우는 중인 빈 구간과 어느 구성원에게도 없던 구간
+        let mut lacks = state.gaps;
+        lacks.extend(state.lost);
+        let missing = orbivisor_cluster::metering::clip_ranges(&lacks, r.from, r.to);
+        if !missing.is_empty() && !r.partial {
             return Err(Status::failed_precondition(
                 "this member's metering ledger misses part of that range",
             ));
         }
+        let first = r.cursor.is_none();
         let cluster = self.cluster.clone();
-        let page = self
+        let mut page = self
             .offload(async move {
                 cluster.metering_export(r.from, r.to, r.cursor, MAX_METERING_PAGE_BYTES)
             })
             .await?
             .map_err(|e| Status::internal(e.to_string()))?;
+        if first {
+            page.missing = missing;
+        }
         Ok(Response::new(page))
     }
 

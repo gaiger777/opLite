@@ -36813,6 +36813,8 @@ export interface components {
              * @description 요약을 잡은 순간 적용한 Raft index
              */
             index?: number | null;
+            /** @description 어느 구성원에게도 없어 메울 수 없던 구간 `[from, to]`(그 구간의 사용량이 장부에 없다) */
+            lost?: number[][];
             /** @description 노드 이름(모르면 없음) */
             name?: string | null;
             /** Format: uuid */

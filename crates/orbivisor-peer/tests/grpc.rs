@@ -4159,6 +4159,50 @@ async fn members_serve_ledger_reads() {
     );
 }
 
+/// 메우기 읽기(`ReadMeteringRange`): 자기 장부에도 빈 구간이 있는 구성원은 그 구간을 거절하고(옛 판의 요청), 부분 메우기를
+/// 청하면 가진 것을 주며 빠진 부분을 알린다(그 구간을 아무도 갖지 않았는지 묻는 쪽이 가린다).
+#[tokio::test]
+async fn a_member_with_a_gap_serves_a_partial_metering_range_on_request() {
+    use orbivisor_peer::MeteringRangeRequest;
+    let (_ca, _root, nodes) = start(2).await;
+    let leader = (0..2)
+        .find(|i| nodes[*i].cluster.members().leader == Some(nodes[*i].id()))
+        .unwrap_or(0);
+    for name in ["a", "b", "c"] {
+        nodes[leader].cluster.create(&volume(name)).await.unwrap();
+    }
+    let to = nodes[leader].cluster.revision();
+    wait_for("node 0 applied", || nodes[0].cluster.revision() >= to).await;
+    assert!(to >= 3, "{to}");
+    nodes[0]
+        .cluster
+        .metering_settle_gap((0, 0), vec![(2, 3)], vec![])
+        .await
+        .unwrap();
+    let ask = |partial| {
+        nodes[1].peers.read_metering_range(
+            nodes[0].id(),
+            &nodes[0].addr,
+            MeteringRangeRequest {
+                from: 1,
+                to,
+                cursor: None,
+                partial,
+            },
+            WAIT,
+        )
+    };
+    let refused = ask(false).await.unwrap_err();
+    assert_eq!(
+        refused.code(),
+        tonic::Code::FailedPrecondition,
+        "{refused:?}"
+    );
+    let page = ask(true).await.unwrap().expect("the RPC is known");
+    assert_eq!(page.missing, vec![(2, 3)]);
+    assert!(page.next.is_none());
+}
+
 /// 복구 보류(계획 143-3) 중 되살린 노드는 지금 Raft 멤버십 밖의 노드(되살린 관찰 노드 목록에만 남은 노드)와 자기 id를 단 옛
 /// 하드웨어의 Raft RPC를 거절한다. 다른 RPC는 그대로 받고, 리더가 learner로 더한 새 노드는 합류한다.
 #[tokio::test]

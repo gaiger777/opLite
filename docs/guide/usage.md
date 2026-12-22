@@ -163,7 +163,7 @@ orbivisorctl usage --include energy,gpu -o csv > all.csv  # 그 뒤에 gpu_hours
 | `GET /api/v1/usage/vms/{id 또는 이름}` | 한 VM(지운 것도): 할당 구간(`segments` — 실효·보류·노드·`changed_by`), 디스크 크기 구간(`disks`), 단계 막대(`step=hour\|day\|week\|month\|year`, 점 ≤ 1000), 합계 |
 | `GET /api/v1/usage/folders` | 폴더(하위 포함)별 — 구간마다 그때 폴더로 나눔 |
 | `GET /api/v1/usage/volumes?attached=false` | 붙지 않은 동안의 볼륨 GiB·시간(`true`면 붙은 동안, 없으면 전부) |
-| `GET /api/v1/usage/ledger` | 구성원마다 장부 요약(`digest` — FNV-1a 64, 16진수)과 그 순간 적용한 Raft `index`·메우지 못한 `gaps`·답하지 못한 `error`, 모두 같으면 `agree: true`(아래) |
+| `GET /api/v1/usage/ledger` | 구성원마다 장부 요약(`digest` — FNV-1a 64, 16진수)과 그 순간 적용한 Raft `index`·메우지 못한 `gaps`·잃은 `lost`·답하지 못한 `error`, 모두 같으면 `agree: true`(아래) |
 | `GET /api/v1/usage/export?kind=vms\|vm\|folders\|volumes&format=csv\|json` | 위와 같은 질의를 흘려 냄(감사 `usage.export`), `include=energy`면 끝에 전력 두 열, `include=gpu`면 GPU 시간 열(아래) |
 
 기간은 모두 같은 매개변수다: `period`(`1h`·`1d`·`1w`·`1mo`·`1y`·`today`·`yesterday`·`this_week`·`prev_week`·`this_month`(기본)·`prev_month`·`this_year`·
@@ -173,6 +173,7 @@ orbivisorctl usage --include energy,gpu -o csv > all.csv  # 그 뒤에 gpu_hours
 **장부 요약**(`usage ledger`)은 구성원(투표 멤버·learner — 관찰 노드는 장부가 없다)의 장부가 같은지 보는 진단이다. 답한 노드가 모든 구성원에게
 노드 사이 RPC로 함께 묻고, 각 구성원은 적용 위치와 장부 읽기를 저장소 스레드에서 한 순간에 잡는다. 적용 위치는 다른 쓰기(도는 VM 상태)로 계속
 오르므로 요약이 다르면 세 번까지 다시 묻는다. `gaps`가 있는 구성원은 이웃에서 메우는 중이라(몇 분) 다를 수 있다. 옛 판 노드는 `error`로 보인다.
+`lost`는 어느 구성원에게도 없어 메울 수 없던 Raft index 구간이다 — 그 구간에 생긴 바뀜 사건·시간 칸이 장부에 없어 그때의 사용량이 빠진다(아래).
 
 ## CSV 열 사전
 
@@ -247,7 +248,11 @@ RFC 4180, UTF-8(BOM 없음), 줄 끝 LF, 열 이름·차례 고정(영어 snake_
 | `retention_years` | 5 | 1~10 | 날 합과 바뀜 사건을 남기는 해 수 |
 
 - 장부는 Raft 스냅샷 밖의 곁 파일 `{data_dir}/metering.redb`에 구성원마다 한 벌이다(관찰 노드는 없음 — 질의는 구성원으로 넘긴다). 스냅샷·설정 이력의
-  크기는 계량 전과 같다. 스냅샷으로 따라잡은 구성원은 빈 구간을 이웃에서 받아 메우고, 그동안의 질의는 빈틈 없는 구성원이 답한다.
+  크기는 계량 전과 같다. 스냅샷으로 따라잡은 구성원은 빈 구간을 이웃에서 받아 메우고, 그동안의 질의는 빈틈 없는 구성원이 답한다. 구성원마다 아직 못
+  받은 부분만 묻고(그 구성원에게도 없는 부분은 다음 구성원에게), **모든 구성원이 답했는데도 아무에게도 없는 부분은 잃은 구간(`lost`)으로 옮긴다**
+  (로그 경고 `that part is lost`). 모든 구성원이 빈 저장소로 다시 합류했거나(2노드 넘겨받기를 거듭함) 상태 복원(`orbivisord restore-state`)으로
+  모든 장부가 그 앞을 모를 때다 — 그러지 않으면 모든 구성원이 빈 구간을 안은 채 사용량 질의에 영영 답하지 못한다(`metering_unavailable`). 꺼진
+  구성원·옛 판 구성원이 있으면 그 구성원에게 있을 수 있으니 잃었다고 하지 않고 기다린다.
 - 보존 정리는 구성원마다 하루 한 번이다. 크기: VM 1,000개 정상 상태(시간 칸 400일 + 날 합 5년 + VM마다 사건 50개)가 약 360 MiB(파일은 redb가 두 배씩
   늘려 약 0.5 GiB 계단). 하루 여러 번 껐다 켜는 VM이 많으면 사건 몫이 늘어난다. 장시간 측정(`scripts/soak-lab.sh`)이 노드마다 `ledger_mib`로 잰다
   ([신뢰성](../reliability.md)).

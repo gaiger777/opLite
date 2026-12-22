@@ -878,6 +878,14 @@ impl Cluster {
             .ok_or_else(|| ClusterError::Raft("this node has no metering ledger".into()))
     }
 
+    /// 곁 장부가 적용한 마지막 Raft index([`crate::metering::applied_through`] — 메우기 읽기에 답해도 되는지)
+    pub fn metering_applied(&self) -> Result<u64, ClusterError> {
+        Ok(crate::metering::applied_through(
+            self.store.db(),
+            self.ledger()?,
+        )?)
+    }
+
     /// 곁 장부의 빈 구간·켜진 구간. 관찰 노드의 장부는 쓰이지 않는다(질의는 구성원에게).
     pub fn metering_state(&self) -> Result<crate::metering::LedgerState, ClusterError> {
         Ok(self.ledger()?.state()?)
@@ -981,6 +989,21 @@ impl Cluster {
             .store
             .writer()
             .run(move |_| ledger.close_gap(from, to))
+            .await?)
+    }
+
+    /// 빈 구간 하나를 메우기 결과로 바꾼다([`crate::metering::Ledger::settle_gap`]).
+    pub async fn metering_settle_gap(
+        &self,
+        gap: (u64, u64),
+        remaining: Vec<(u64, u64)>,
+        lost: Vec<(u64, u64)>,
+    ) -> Result<(), ClusterError> {
+        let ledger = self.ledger()?.clone();
+        Ok(self
+            .store
+            .writer()
+            .run(move |_| ledger.settle_gap(gap, &remaining, &lost))
             .await?)
     }
 

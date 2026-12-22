@@ -559,25 +559,33 @@ pub(crate) async fn usage(
                 .into_iter()
                 .flatten()
                 .map(|m| {
-                    let gaps = m["gaps"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .map(|g| format!("{}-{}", cell(&g[0]), cell(&g[1])))
-                        .collect::<Vec<_>>()
-                        .join(",");
+                    let ranges = |key: &str| {
+                        let s = m[key]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .map(|g| format!("{}-{}", cell(&g[0]), cell(&g[1])))
+                            .collect::<Vec<_>>()
+                            .join(",");
+                        if s.is_empty() { "-".to_string() } else { s }
+                    };
                     vec![
                         m["name"]
                             .as_str()
                             .map_or_else(|| cell(&m["node"]), str::to_string),
                         cell(&m["index"]),
                         cell(&m["digest"]),
-                        if gaps.is_empty() { "-".into() } else { gaps },
+                        ranges("gaps"),
+                        ranges("lost"),
                         cell(&m["error"]),
                     ]
                 })
                 .collect();
-            table(out, &["NODE", "INDEX", "DIGEST", "GAPS", "ERROR"], &rows)?;
+            table(
+                out,
+                &["NODE", "INDEX", "DIGEST", "GAPS", "LOST", "ERROR"],
+                &rows,
+            )?;
             writeln!(
                 out,
                 "{}",
@@ -710,7 +718,7 @@ mod tests {
     async fn ledger_lists_members_and_whether_they_agree() {
         let body = json!({ "agree": false, "members": [
             { "node": "00000000-0000-0000-0000-000000000001", "name": "svc01", "index": 120,
-              "digest": "00000000000000ab", "gaps": [[3, 9]] },
+              "digest": "00000000000000ab", "gaps": [[3, 9]], "lost": [[1, 2]] },
             { "node": "00000000-0000-0000-0000-000000000002", "error": "no answer in time" }
         ]});
         let (client, seen) = fake_api_with(move |_| Reply::Json(200, body.clone())).await;
@@ -731,7 +739,7 @@ mod tests {
         let text = String::from_utf8(out).unwrap();
         assert!(text.contains("svc01"), "{text}");
         assert!(
-            text.contains("00000000000000ab") && text.contains("3-9"),
+            text.contains("00000000000000ab") && text.contains("3-9") && text.contains("1-2"),
             "{text}"
         );
         assert!(

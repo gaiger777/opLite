@@ -535,6 +535,9 @@ fn a_snapshot_install_leaves_a_gap_to_fill() {
     crate::state_machine::install_objects(follower.store.db(), applied, membership, objects)
         .unwrap();
     follower.next = leader.next;
+    // 스냅샷만 설치하고 아직 엔트리를 적용하지 않았다: 빈 구간을 아직 모르니 메우기 읽기에 답하면 안 된다(책갈피가 뒤처짐).
+    assert!(follower.ledger.state().unwrap().gaps.is_empty());
+    assert!(applied_through(follower.store.db(), &follower.ledger).unwrap() < 9);
     let cmds = vec![wrap(
         web(T0 + 99),
         update_spec(Kind::Volume, ROOT, volume_spec(99)),
@@ -542,6 +545,7 @@ fn a_snapshot_install_leaves_a_gap_to_fill() {
     leader.apply(cmds.clone());
     follower.apply(cmds);
     assert_eq!(follower.ledger.state().unwrap().gaps, vec![(2, 9)]);
+    assert_eq!(applied_through(follower.store.db(), &follower.ledger).unwrap(), 10);
     // 스냅샷 뒤의 바뀜은 같다(앞 값은 `cluster.redb`에서 — 장부와 무관).
     assert_eq!(
         follower.events(SubjectKind::Volume, ROOT).last(),
@@ -610,6 +614,48 @@ fn a_new_ledger_file_is_one_big_gap_and_an_unknown_version_is_moved_aside() {
     // 책갈피의 인스턴스가 다르다 → [1, index-1]
     fresh.apply(vec![status(Kind::Volume, ROOT, json!({}))]);
     assert_eq!(fresh.ledger.state().unwrap().gaps, vec![(1, 4)]);
+    // 다시 빈 저장소로 합류하면 같은 앞 구간이 또 빈다(랩 12-22) — 겹치는 빈 구간과 하나로 합친다.
+    let g = ready();
+    let mut again = Fixture {
+        store: g.store,
+        ledger: fresh.ledger.clone(),
+        next: g.next,
+    };
+    again.apply(vec![status(Kind::Volume, ROOT, json!({}))]);
+    assert_eq!(again.ledger.state().unwrap().gaps, vec![(1, 4)]);
+}
+
+/// 메우기 결과: 아직 못 받은 부분은 빈 구간으로 남고, 어느 구성원에게도 없던 부분은 잃은 구간이 된다(요약에도 실림).
+#[test]
+fn settling_a_gap_keeps_what_is_still_missing_and_records_what_is_lost() {
+    let l = Ledger::open_in_memory().unwrap();
+    l.settle_gap((0, 0), &[(300, 400), (1, 100)], &[]).unwrap();
+    assert_eq!(l.state().unwrap().gaps, vec![(1, 100), (300, 400)]);
+    l.settle_gap((1, 100), &[(50, 60)], &[(1, 49)]).unwrap();
+    let s = l.state().unwrap();
+    assert_eq!(s.gaps, vec![(50, 60), (300, 400)]);
+    assert_eq!(s.lost, vec![(1, 49)]);
+    l.settle_gap((50, 60), &[], &[(50, 60)]).unwrap();
+    l.close_gap(300, 400).unwrap();
+    let s = l.state().unwrap();
+    assert!(s.gaps.is_empty(), "{s:?}");
+    assert_eq!(s.lost, vec![(1, 60)], "adjacent lost ranges merge");
+    let d = Ledger::digest_at(&l.begin_read().unwrap(), 7).unwrap();
+    assert_eq!(d.lost, vec![(1, 60)]);
+}
+
+#[test]
+fn ranges_merge_and_clip() {
+    assert_eq!(
+        merge_ranges(vec![(5, 9), (1, 3), (4, 4), (20, 30), (25, 26), (1, 3)]),
+        vec![(1, 9), (20, 30)]
+    );
+    assert_eq!(
+        clip_ranges(&[(1, 10), (20, 30)], 5, 25),
+        vec![(5, 10), (20, 25)]
+    );
+    assert!(clip_ranges(&[(1, 3)], 5, 9).is_empty());
+    assert_eq!(clip_ranges(&[(1, u64::MAX)], 5, 9), vec![(5, 9)]);
 }
 
 fn slot(vm: u128, hour: u64, node: u128, rev: u32, rx: u64) -> UsageSlot {

@@ -61,6 +61,7 @@ const META: TableDefinition<&str, &[u8]> = TableDefinition::new("meta");
 const KEY_VERSION: &str = "version";
 const KEY_INSTANCE: &str = "instance";
 const KEY_GAPS: &str = "gaps";
+const KEY_LOST: &str = "lost";
 const KEY_ACTIVE: &str = "active";
 const KEY_PRUNED_DAY: &str = "pruned_day";
 
@@ -126,6 +127,9 @@ pub struct MeteringPage {
     pub usage: Vec<(Uuid, u32, Vec<StoredSlot>)>,
     /// 다음 쪽(없으면 끝)
     pub next: Option<MeteringCursor>,
+    /// 답한 구성원 자기 장부에도 없는 부분 구간(첫 쪽에만 — 부분 메우기를 청했을 때)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missing: Vec<(u64, u64)>,
 }
 
 /// 메우기 쪽의 이어 읽기 자리
@@ -195,6 +199,9 @@ pub struct LedgerState {
     pub instance: Uuid,
     pub gaps: Vec<(u64, u64)>,
     pub active: Vec<ActiveRange>,
+    /// 어느 구성원에게도 없어 메울 수 없던 구간(그 구간의 사건·시간 칸이 장부에 없다)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lost: Vec<(u64, u64)>,
 }
 
 /// 장부 요약과 그때의 적용 위치(계획 87 발견 2 — 구성원끼리 견준다: 같은 `index`면 `digest`가 같아야 한다)
@@ -206,6 +213,9 @@ pub struct LedgerDigest {
     pub digest: u64,
     /// 아직 메우지 못한 빈 구간(있으면 요약이 다를 수 있다)
     pub gaps: Vec<(u64, u64)>,
+    /// 어느 구성원에게도 없어 메울 수 없던 구간
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lost: Vec<(u64, u64)>,
 }
 
 /// 보존 정리 한 번의 결과
@@ -288,6 +298,7 @@ impl Ledger {
             instance: self.instance,
             gaps: get_json(&meta, KEY_GAPS)?.unwrap_or_default(),
             active: get_json(&meta, KEY_ACTIVE)?.unwrap_or_default(),
+            lost: get_json(&meta, KEY_LOST)?.unwrap_or_default(),
         })
     }
 
@@ -358,10 +369,12 @@ impl Ledger {
         txn: &redb::ReadTransaction,
         index: u64,
     ) -> Result<LedgerDigest, StoreError> {
+        let meta = txn.open_table(META)?;
         Ok(LedgerDigest {
             index,
             digest: Self::digest_in(txn)?,
-            gaps: get_json(&txn.open_table(META)?, KEY_GAPS)?.unwrap_or_default(),
+            gaps: get_json(&meta, KEY_GAPS)?.unwrap_or_default(),
+            lost: get_json(&meta, KEY_LOST)?.unwrap_or_default(),
         })
     }
 
@@ -558,12 +571,29 @@ impl Ledger {
 
     /// 다 메운 빈 구간을 지운다.
     pub fn close_gap(&self, from: u64, to: u64) -> Result<(), StoreError> {
+        self.settle_gap((from, to), &[], &[])
+    }
+
+    /// 빈 구간 `gap`을 메우기 결과로 바꾼다(거래 하나): `gap`을 지우고, 아직 메우지 못한 `remaining`은 빈 구간으로, 어느
+    /// 구성원에게도 없던 `lost`는 잃은 구간으로 둔다(둘 다 겹치는 구간과 합친다).
+    pub fn settle_gap(
+        &self,
+        gap: (u64, u64),
+        remaining: &[(u64, u64)],
+        lost: &[(u64, u64)],
+    ) -> Result<(), StoreError> {
         let txn = self.db.begin_write()?;
         {
             let mut meta = txn.open_table(META)?;
             let mut gaps: Vec<(u64, u64)> = get_json(&meta, KEY_GAPS)?.unwrap_or_default();
-            gaps.retain(|g| *g != (from, to));
-            put_json(&mut meta, KEY_GAPS, &gaps)?;
+            gaps.retain(|g| *g != gap);
+            gaps.extend_from_slice(remaining);
+            put_json(&mut meta, KEY_GAPS, &merge_ranges(gaps))?;
+            if !lost.is_empty() {
+                let mut all: Vec<(u64, u64)> = get_json(&meta, KEY_LOST)?.unwrap_or_default();
+                all.extend_from_slice(lost);
+                put_json(&mut meta, KEY_LOST, &merge_ranges(all))?;
+            }
         }
         txn.commit()?;
         Ok(())
@@ -716,6 +746,7 @@ impl Ledger {
                     instance: self.instance,
                     gaps: get_json(&meta, KEY_GAPS)?.unwrap_or_default(),
                     active: get_json(&meta, KEY_ACTIVE)?.unwrap_or_default(),
+                    lost: get_json(&meta, KEY_LOST)?.unwrap_or_default(),
                 };
                 let table = txn.open_table(SUBJECTS)?;
                 let mut subjects = Vec::new();
@@ -1337,7 +1368,8 @@ impl<'l> Batch<'l> {
                 let mut meta = txn.open_table(META)?;
                 let mut gaps: Vec<(u64, u64)> = get_json(&meta, KEY_GAPS)?.unwrap_or_default();
                 gaps.push((from, index - 1));
-                put_json(&mut meta, KEY_GAPS, &gaps)?;
+                // 다시 합류할 때마다 같은 앞 구간이 또 빈다 — 겹치는 빈 구간과 합친다.
+                put_json(&mut meta, KEY_GAPS, &merge_ranges(gaps))?;
                 tracing::info!(
                     from,
                     to = index - 1,
@@ -1824,6 +1856,43 @@ pub(crate) fn open_ledger(
         Some(dir) => Ledger::open(&dir.join(METERING_FILE), cache_bytes)?,
         None => Ledger::open_in_memory()?,
     }))
+}
+
+/// 곁 장부가 적용한 마지막 Raft index: 책갈피가 지금 장부의 것일 때만(장부를 새로 만들었으면 0). 스냅샷을 설치하고 아직
+/// 엔트리를 적용하지 않은 구성원은 빈 구간을 아직 적지 않았으니 이것이 Raft 적용 위치보다 뒤처진다.
+pub(crate) fn applied_through(db: &Database, ledger: &Ledger) -> Result<u64, StoreError> {
+    let txn = db.begin_read()?;
+    let b: Bookmark =
+        get_json(&txn.open_table(crate::store::META)?, KEY_BOOKMARK)?.unwrap_or_default();
+    Ok(if b.instance == ledger.instance {
+        b.index
+    } else {
+        0
+    })
+}
+
+/// 닫힌 구간들을 차례로 놓고 겹치거나 맞닿은 것을 합친다.
+pub fn merge_ranges(mut ranges: Vec<(u64, u64)>) -> Vec<(u64, u64)> {
+    ranges.sort_unstable();
+    let mut out: Vec<(u64, u64)> = Vec::with_capacity(ranges.len());
+    for (a, b) in ranges {
+        match out.last_mut() {
+            Some(last) if a <= last.1.saturating_add(1) => last.1 = last.1.max(b),
+            _ => out.push((a, b)),
+        }
+    }
+    out
+}
+
+/// `ranges` 가운데 [from, to] 안에 드는 부분(겹치는 것은 합쳐서)
+pub fn clip_ranges(ranges: &[(u64, u64)], from: u64, to: u64) -> Vec<(u64, u64)> {
+    merge_ranges(
+        ranges
+            .iter()
+            .filter(|(a, b)| *a <= to && from <= *b)
+            .map(|(a, b)| ((*a).max(from), (*b).min(to)))
+            .collect(),
+    )
 }
 
 #[cfg(test)]
