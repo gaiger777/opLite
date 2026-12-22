@@ -456,6 +456,12 @@ pub(crate) struct S3Args {
     /// `AWS_SECRET_ACCESS_KEY`
     #[arg(long, requires = "s3")]
     pub s3_credentials: Option<PathBuf>,
+    /// 끝점 인증서를 낸 사설 CA(PEM) — 백업 저장소 설정의 `ca_pem`과 같게
+    #[arg(long, requires = "s3")]
+    pub s3_ca_file: Option<PathBuf>,
+    /// `http://` 끝점을 받는다(백업 저장소 설정의 `insecure_http`와 같게 — 파일은 암호화돼 있지만 연결은 평문)
+    #[arg(long, requires = "s3")]
+    pub insecure_http: bool,
 }
 
 /// `restore-state` 인자
@@ -513,16 +519,21 @@ fn s3_target(a: &S3Args) -> anyhow::Result<orbivisor_types::backup_store::S3Targ
             "S3 credentials are missing: give --s3-credentials FILE or set AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY"
         );
     };
+    let ca_pem = a
+        .s3_ca_file
+        .as_ref()
+        .map(|p| std::fs::read_to_string(p).with_context(|| format!("cannot read {}", p.display())))
+        .transpose()?;
     Ok(orbivisor_types::backup_store::S3Target {
         endpoint: a.s3.clone().unwrap_or_default(),
         region: a.region.clone(),
         bucket: a.bucket.clone().context("--bucket is required with --s3")?,
         prefix: a.prefix.clone(),
         path_style: a.path_style,
-        ca_pem: None,
+        ca_pem,
         access_key_id,
         secret_access_key,
-        insecure_http: false,
+        insecure_http: a.insecure_http,
     })
 }
 
@@ -1162,6 +1173,76 @@ mod tests {
         assert!(parse(&["--file", "f", "--bucket", "b"]).is_err());
         let a = parse(&["--list", "--s3", "https://s3", "--bucket", "b"]).unwrap();
         assert!(a.list && a.s3.bucket.as_deref() == Some("b"));
+    }
+
+    /// S3 버킷에서(접두사·경로 방식·http): `--list`로 키를 보고 `--file` 키로 복구한다 — 명령 그대로(`run`).
+    #[test]
+    fn restores_from_an_s3_bucket() {
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let b = rt.block_on(backup(false));
+        let s3 = rt.block_on(orbivisor_store::fake_s3::FakeS3::start("bk", "AKID", "SECRET"));
+        let key = "state/0190a5b2-0000-7000-8000-000000000001/20261222T023000Z.osb";
+        rt.block_on(orbivisor_store::Backend::put(
+            &orbivisor_store::backend::s3::S3Backend::new(&s3.target(Some("site-a")), 1).unwrap(),
+            key,
+            b.bytes.clone(),
+        ))
+        .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        set_node_id(&data, b.nodes[0].0);
+        let creds = dir.path().join("s3.cred");
+        std::fs::write(&creds, "access_key_id = AKID\nsecret_access_key = SECRET\n").unwrap();
+        let rk = dir.path().join("rk");
+        std::fs::write(&rk, format!("{}\n", b.key.recovery_key())).unwrap();
+        let config: crate::config::Config = toml::from_str(&format!(
+            "name = \"n\"\naddress = \"10.0.0.9\"\ndata_dir = {:?}",
+            data.display().to_string()
+        ))
+        .unwrap();
+        let s3_args = |insecure_http: bool| S3Args {
+            s3: Some(s3.endpoint()),
+            bucket: Some("bk".into()),
+            region: "us-east-1".into(),
+            prefix: Some("site-a".into()),
+            path_style: true,
+            s3_credentials: Some(creds.clone()),
+            s3_ca_file: None,
+            insecure_http,
+        };
+        let args = |list: bool, insecure_http: bool| Args {
+            file: (!list).then(|| key.to_string()),
+            recovery_key_file: Some(rk.clone()),
+            as_node: None,
+            force: false,
+            yes: false,
+            list,
+            s3: s3_args(insecure_http),
+        };
+        // http 끝점은 `--insecure-http`가 있어야 한다.
+        assert!(run(&config, args(true, false)).is_err());
+        assert_eq!(
+            rt.block_on(list_s3(&s3_backend(&s3_args(true)).unwrap()))
+                .unwrap(),
+            vec![(key.to_string(), b.bytes.len() as u64)]
+        );
+        run(&config, args(true, true)).unwrap();
+        run(&config, args(false, true)).unwrap();
+        let c = rt.block_on(open(&data));
+        let hold = c
+            .get_by_name::<ClusterSpec>("prod")
+            .unwrap()
+            .unwrap()
+            .spec
+            .restore_hold
+            .unwrap();
+        assert_eq!(hold.file, key);
+        rt.block_on(c.shutdown()).unwrap();
     }
 
     #[test]

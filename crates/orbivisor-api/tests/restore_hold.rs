@@ -516,6 +516,13 @@ async fn a_vm_running_on_another_node_is_assigned_there_on_confirm() {
     let (status, body) = admin.post("/vms", vm_request("moved")).await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
     let vm = env.cluster.get_by_name::<VmSpec>("moved").unwrap().unwrap();
+    let (status, body) = admin.post("/vms", vm_request("gone-node")).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let stale = env
+        .cluster
+        .get_by_name::<VmSpec>("gone-node")
+        .unwrap()
+        .unwrap();
     let survivor = ha_node(&env, "survivor", 60).await;
     set_hold(&env).await;
     let (_, list) = env.cluster.list::<ClusterSpec>().unwrap();
@@ -525,7 +532,7 @@ async fn a_vm_running_on_another_node_is_assigned_there_on_confirm() {
         .as_mut()
         .unwrap()
         .running_on
-        .insert(vm.id, survivor);
+        .extend([(vm.id, survivor), (stale.id, Uuid::now_v7())]);
     env.cluster
         .update_spec(info.id, None, info.labels, &spec)
         .await
@@ -548,10 +555,19 @@ async fn a_vm_running_on_another_node_is_assigned_there_on_confirm() {
     assert_eq!(current.spec.node, Some(survivor));
     assert_eq!(current.spec.power, PowerState::Running);
     assert!(hold_of(&env).is_none());
+    // 없는 노드에 적힌 VM은 건너뛴다(그대로 꺼진 채).
+    let untouched = env.cluster.get::<VmSpec>(stale.id).unwrap().unwrap();
+    assert_eq!(untouched.spec.power, PowerState::Stopped);
+    assert_eq!(untouched.spec.node, stale.spec.node);
     assert!(
-        audit_entries(&admin).await.iter().any(|e| e["detail"]
-            .as_str()
-            .is_some_and(|d| d.starts_with("restore-confirm:") && d.contains("assigned 1 VM(s)"))),
+        audit_entries(&admin)
+            .await
+            .iter()
+            .any(|e| e["detail"].as_str().is_some_and(|d| {
+                d.starts_with("restore-confirm:")
+                    && d.contains("assigned 1 VM(s)")
+                    && d.contains("moved→survivor")
+            })),
         "no restore-confirm audit with the assigned VM"
     );
 }

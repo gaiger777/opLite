@@ -134,6 +134,7 @@ Raft 상태의 스키마 판(`SCHEMA_VERSION`)은 상태 백업 머리에 남는
    # S3에서: orbivisord restore-state --s3 https://s3.example --bucket bk --s3-credentials /root/s3.cred --list
    #         orbivisord restore-state --s3 https://s3.example --bucket bk --s3-credentials /root/s3.cred \
    #           --file state/<클러스터 id>/<시각>.osb   # 버킷 접두사가 있으면 --prefix, MinIO·RGW는 --path-style
+   #         사설 CA 끝점은 --s3-ca-file ca.pem, http:// 끝점은 --insecure-http(백업 저장소 설정의 ca_pem·insecure_http와 같게)
    # 백업 안 노드 목록에 없는 새 기계면: --as <백업 안의 노드 이름>
    systemctl start orbivisord
    ```
@@ -164,7 +165,9 @@ Raft 상태의 스키마 판(`SCHEMA_VERSION`)은 상태 백업 머리에 남는
    데몬이 다시 붙는다. 백업 뒤 옮겨 되살린 상태에서는 다른 노드에 배정된 VM이 이 노드에서 돌면, 노드가 보류에 적는다(`running_on`,
    기능 `restore-running-on`을 모든 노드가 알릴 때만): 그 VM은 보류 중 손으로 켜지 못하고(409 `vm_running_elsewhere`), 확인하면 도는
    노드에 켜진 채 배정된다 — 옛 기록대로 두면 확인 뒤 배정된 노드가 켜 한 디스크를 두 노드에서 돌린다. 확인 대화상자에 그 수가 보이고
-   감사 설명에 `assigned N VM(s)`가 붙는다. 백업 시각 뒤에 만든 VM은 되살린 상태가 모른다. 보류 동안 되살린 노드는 지금 멤버십 밖 노드(저장소를 비우지 않은 옛
+   감사 설명에 `assigned N VM(s) …: VM→노드`가 붙는다. 그 노드에서 VM이 꺼지면 노드가 항목을 지우고, 없어진 노드의 항목은 건너뛴다.
+   두 노드가 같은 VM을 돌리면 먼저 적은 쪽만 남기고 다른 쪽은 오류 로그를 남긴다 — 하나를 끈다. 그래서 **살아남은 노드를 모두 다시
+   붙인 뒤에** 손으로 켜거나 확인한다(붙기 전의 노드는 아직 적지 못했다). 백업 시각 뒤에 만든 VM은 되살린 상태가 모른다. 보류 동안 되살린 노드는 지금 멤버십 밖 노드(저장소를 비우지 않은 옛
    노드, 같은 노드 id를 단 옛 기계)의 Raft 요청을 거절한다 — 비우지 않고 띄운 노드는 되살린 로그를 덮지 못하고 따라오지도 못한다.
 5. **암호화된 VM 디스크.** 내장 키 공급자의 KEK는 노드의 `keys` 디렉터리에만 있고 상태 백업에 넣지 않는다(백업 하나로 디스크까지 풀리지
    않게). 모든 노드를 잃었으면 [키 공급자 복구](encryption.md#복구-키)(`orbivisorctl key-provider restore`)를 따로 한다 — `restore-state`가 끝에 암호화 디스크 수를 알린다. KMIP면 그대로 된다.

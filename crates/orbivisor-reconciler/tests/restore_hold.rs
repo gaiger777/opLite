@@ -175,4 +175,43 @@ async fn a_vm_running_here_but_restored_elsewhere_is_recorded() {
     // 끄지 않는다.
     assert_eq!(qemu(&env, a.id).await, Some(RuntimeStatus::Running));
     assert_eq!(qemu(&env, b.id).await, Some(RuntimeStatus::Running));
+
+    // 여기서 꺼지면 지운다(남기면 확인이 꺼진 VM을 켜 배정한다).
+    env.hv.crash(a.id);
+    let deadline = std::time::Instant::now() + common::WAIT;
+    loop {
+        let h = env.cluster.restore_hold().unwrap().unwrap();
+        if !h.running_on.contains_key(&a.id) {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "not forgotten: {h:?}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// 다른 노드가 이미 적은 VM은 덮지 않는다(두 노드에서 돈다 — 서로 덮으면 쓰기가 끝없이 오간다).
+#[tokio::test]
+async fn another_nodes_record_is_not_overwritten() {
+    let mut env = Env::start().await;
+    register_node(&env).await;
+    let a = vm("a", env.node);
+    env.create(&a).await;
+    env.wait(a.id, "a running", running).await;
+    env.stop_reconciler().await;
+    let elsewhere = Uuid::now_v7();
+    let current = env.get(a.id);
+    let mut spec = current.spec.clone();
+    spec.node = Some(elsewhere);
+    env.cluster
+        .update_spec(a.id, Some(current.revision), current.labels.clone(), &spec)
+        .await
+        .unwrap();
+    let other = Uuid::now_v7();
+    let mut h = hold(vec![]);
+    h.running_on.insert(a.id, other);
+    set_hold(&env, Some(h)).await;
+    env.start_reconciler();
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let h = env.cluster.restore_hold().unwrap().unwrap();
+    assert_eq!(h.running_on.get(&a.id), Some(&other));
 }

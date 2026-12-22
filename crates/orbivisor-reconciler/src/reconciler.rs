@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use crate::config::ReconcilerConfig;
 use crate::ha::LeaseState;
-use crate::worker::{Trigger, Worker, note_running_here};
+use crate::worker::{Trigger, Worker, forget_not_running, note_running_here};
 
 /// 한 노드의 조정 루프. `spawn`으로 시작하고 `shutdown`으로 멈춘다.
 ///
@@ -154,6 +154,9 @@ async fn lease_changed(rx: &mut Option<watch::Receiver<LeaseState>>) {
     std::future::pending().await
 }
 
+/// 복구 보류의 `running_on` 적기를 모아 보는 기다림
+const NOTE_DELAY: std::time::Duration = std::time::Duration::from_millis(500);
+
 /// 저장소 변경, 하이퍼바이저 이벤트, 주기적 재동기화를 VM별 작업자에게 나눠 준다.
 struct Dispatcher {
     cluster: Arc<Cluster>,
@@ -211,6 +214,8 @@ impl Dispatcher {
                         Ok(ev) => {
                             if !self.notify(ev.id, Trigger::Event(ev.kind)) {
                                 tracing::debug!(vm = %ev.id, "event for a VM not assigned to this node");
+                                // 복구 보류 중 다른 노드에 배정된 VM이 여기서 꺼졌으면 `running_on`에서 지운다.
+                                self.note_foreign();
                                 // 옮겨 간 HA VM의 원본처럼 작업자가 물러난 뒤 멈춘 QEMU다.
                                 if matches!(ev.kind, EventKind::Stopped { .. } | EventKind::Crashed)
                                     && let Some(guard) = &self.config.ha
@@ -336,16 +341,21 @@ impl Dispatcher {
         let noting = self.noting.clone();
         tokio::spawn(async move {
             loop {
+                // 다시 붙은 노드가 VM 기록을 몰아 받을 때 한 번에 모아 본다.
+                tokio::time::sleep(NOTE_DELAY).await;
                 if let Ok(states) = hv.list().await {
-                    for state in states
+                    let running: HashSet<Uuid> = states
                         .iter()
                         .filter(|s| s.status == orbivisor_driver::RuntimeStatus::Running)
-                    {
-                        if matches!(cluster.get::<VmSpec>(state.id), Ok(Some(vm)) if vm.spec.node != Some(node))
+                        .map(|s| s.id)
+                        .collect();
+                    for &id in &running {
+                        if matches!(cluster.get::<VmSpec>(id), Ok(Some(vm)) if vm.spec.node != Some(node))
                         {
-                            note_running_here(&cluster, node, state.id).await;
+                            note_running_here(&cluster, node, id).await;
                         }
                     }
+                    forget_not_running(&cluster, node, &running).await;
                 }
                 let mut noting = noting.lock().unwrap();
                 if !noting.1 {

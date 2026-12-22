@@ -2915,12 +2915,67 @@ fn postmigrate() -> RuntimeStatus {
 /// 복구 보류 중 이 노드에서 도는 VM이 되살린 상태에서는 다른 노드에 배정돼 있으면(백업 뒤 옮긴 VM) 보류의 `running_on`에
 /// 적는다: 그 노드에서 손으로 켜지 못하고, 확인하면 이 노드에 배정된다(아니면 확인 뒤 그 노드가 켜 한 디스크를 두 노드에서
 /// 돌린다). 보류의 `started`와 겹치지 않게 같은 기록을 리비전을 걸어 고친다 — 관리자가 먼저 손으로 켰으면 적지 않고 알린다.
-/// 모든 노드가 기능 `restore-running-on`을 알릴 때만 적는다(옛 노드는 새 칸이 든 클러스터 정보를 읽지 못한다).
+/// 다른 노드가 이미 적었으면 덮지 않고 알린다(두 노드에서 돈다 — 서로 덮으면 쓰기가 끝없이 오간다).
 pub(crate) async fn note_running_here(cluster: &Cluster, node: Uuid, vm: Uuid) {
-    if !cluster
-        .list::<NodeSpec>()
-        .is_ok_and(|(_, nodes)| all_have(&nodes, RESTORE_RUNNING_ON))
-    {
+    edit_running_on(cluster, |hold| {
+        if hold.started.contains(&vm) {
+            tracing::error!(vm = %vm, "restore hold: an admin started this VM on another node while it runs here; stop one of them");
+            return false;
+        }
+        match hold.running_on.get(&vm) {
+            Some(n) if *n == node => false,
+            Some(other) => {
+                tracing::error!(vm = %vm, other = %other, "restore hold: this VM also runs on another node; stop one of them");
+                false
+            }
+            None => {
+                tracing::warn!(vm = %vm, "restore hold: the restored state assigns this VM to another node but it runs here; confirming the restore assigns it here");
+                hold.running_on.insert(vm, node);
+                true
+            }
+        }
+    })
+    .await;
+}
+
+/// 이 노드가 적었는데 이제 여기서 돌지 않는 VM(`running` 밖)을 `running_on`에서 지운다 — 남기면 확인이 꺼진 VM을 켜 배정한다.
+pub(crate) async fn forget_not_running(
+    cluster: &Cluster,
+    node: Uuid,
+    running: &std::collections::HashSet<Uuid>,
+) {
+    edit_running_on(cluster, |hold| {
+        let before = hold.running_on.len();
+        hold.running_on
+            .retain(|vm, n| *n != node || running.contains(vm));
+        hold.running_on.len() != before
+    })
+    .await;
+}
+
+/// 보류의 `running_on`을 `f`로 고친다(바꿨으면 참). 리비전이 바뀌면 다시 읽어 다시. 보류가 없으면 아무것도 하지 않는다. 지금
+/// 멤버(투표·learner·관찰 노드) 모두가 기능 `restore-running-on`을 알릴 때만 쓴다 — `RestoreHold`는 모르는 칸을 거절해 옛 노드가
+/// 클러스터 정보를 읽지 못한다. 되살린 상태에만 남은 사라진 노드는 세지 않는다(그 때문에 영영 꺼지지 않게).
+async fn edit_running_on(
+    cluster: &Cluster,
+    f: impl Fn(&mut orbivisor_types::cluster::RestoreHold) -> bool,
+) {
+    let members = cluster.members();
+    let gate = cluster.list::<NodeSpec>().is_ok_and(|(_, nodes)| {
+        let live: Vec<_> = nodes
+            .into_iter()
+            .filter(|n| members.contains(orbivisor_cluster::types::NodeId(n.id)))
+            .collect();
+        all_have(&live, RESTORE_RUNNING_ON)
+    });
+    static GATE_WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if !gate {
+        if GATE_WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            return;
+        }
+        tracing::warn!(
+            "restore hold: not every node knows restore-running-on yet; VMs running on another node than the restored state says are not recorded"
+        );
         return;
     }
     for _ in 0..10 {
@@ -2934,29 +2989,24 @@ pub(crate) async fn note_running_here(cluster: &Cluster, node: Uuid, vm: Uuid) {
         let Some(hold) = spec.restore_hold.as_mut() else {
             return;
         };
-        if hold.started.contains(&vm) {
-            tracing::error!(vm = %vm, "restore hold: an admin started this VM on another node while it runs here; stop one of them");
+        if !f(hold) {
             return;
         }
-        if hold.running_on.get(&vm) == Some(&node) {
-            return;
-        }
-        hold.running_on.insert(vm, node);
         match cluster
             .update_spec(info.id, Some(info.revision), info.labels.clone(), &spec)
             .await
         {
-            Ok(_) => {
-                tracing::warn!(vm = %vm, "restore hold: the restored state assigns this VM to another node but it runs here; confirming the restore assigns it here");
-                return;
-            }
+            Ok(_) => return,
             Err(ClusterError::Rejected(Rejection::RevisionMismatch { .. })) => {}
             Err(e) => {
-                tracing::warn!(vm = %vm, error = %e, "restore hold: cannot record that this VM runs here");
+                tracing::warn!(error = %e, "restore hold: cannot record where VMs run");
                 return;
             }
         }
     }
+    tracing::warn!(
+        "restore hold: the cluster record kept changing; will record where VMs run on the next check"
+    );
 }
 
 #[cfg(test)]

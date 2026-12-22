@@ -231,10 +231,15 @@ fn running_elsewhere(cluster: &Cluster, node: Uuid) -> ApiError {
 }
 
 /// 확인할 때 `running_on`의 VM을 실제로 도는 노드에 켜진 채 배정한다(옛 기록대로 두면 배정된 노드가 켜 한 디스크를 두 노드에서
-/// 돌리고, 원하는 상태가 꺼짐이면 도는 노드가 끈다). 지운 VM은 건너뛴다. 옮긴 수를 돌려준다.
-async fn assign_running(cluster: &Cluster, hold: &RestoreHold) -> Result<usize, ApiError> {
-    let mut moved = 0;
+/// 돌리고, 원하는 상태가 꺼짐이면 도는 노드가 끈다). 지운 VM과 없는 노드는 건너뛴다(노드는 VM이 더는 돌지 않으면 제 항목을
+/// 지운다). 옮긴 "VM→노드" 이름을 돌려준다(감사).
+async fn assign_running(cluster: &Cluster, hold: &RestoreHold) -> Result<Vec<String>, ApiError> {
+    let mut moved = Vec::new();
     for (vm, node) in &hold.running_on {
+        let Some(node_name) = cluster.get::<NodeSpec>(*node)?.map(|n| n.name) else {
+            tracing::warn!(vm = %vm, node = %node, "restore confirm: the node a VM ran on is gone; not assigning it");
+            continue;
+        };
         let mut done = false;
         for _ in 0..10 {
             let Some(current) = cluster.get::<VmSpec>(*vm)? else {
@@ -253,8 +258,8 @@ async fn assign_running(cluster: &Cluster, hold: &RestoreHold) -> Result<usize, 
                 .await
             {
                 Ok(_) => {
-                    tracing::warn!(vm = %current.name, node = %node, "restore confirm: assigned the VM to the node it runs on");
-                    moved += 1;
+                    tracing::warn!(vm = %current.name, node = %node_name, "restore confirm: assigned the VM to the node it runs on");
+                    moved.push(format!("{}→{node_name}", current.name));
                     done = true;
                     break;
                 }
@@ -295,13 +300,41 @@ pub async fn confirm_restore(
             "cannot end the tasks restored from the backup yet; try again",
         ));
     }
-    // 백업 뒤 옮겨 다른 노드에서 도는 VM은 그 노드에 배정한다(보류를 지우기 전에 — 지운 뒤에는 옛 노드가 켠다).
-    let moved = assign_running(&state.cluster, &hold).await?;
-    modify(&state.cluster, |h| h.take().is_some()).await?;
-    let moved = if moved > 0 {
-        format!("; assigned {moved} VM(s) to the node they run on")
-    } else {
+    // 백업 뒤 옮겨 다른 노드에서 도는 VM은 그 노드에 배정한다(보류를 지우기 전에 — 지운 뒤에는 옛 노드가 켠다). 그사이 노드가
+    // 새로 적었으면 지우지 않고 다시 배정한다: 배정한 목록과 같을 때만 보류를 지운다.
+    let mut hold = hold;
+    let mut moved = Vec::new();
+    let mut lifted = false;
+    for _ in 0..5 {
+        moved.extend(assign_running(&state.cluster, &hold).await?);
+        let expected = hold.running_on.clone();
+        let left = modify(&state.cluster, |h| match h {
+            Some(now) if now.running_on == expected => h.take().is_some(),
+            _ => false,
+        })
+        .await?;
+        match left {
+            None => {
+                lifted = true;
+                break;
+            }
+            Some(now) => hold = now,
+        }
+    }
+    if !lifted {
+        return Err(ApiError::conflict(
+            "restore_busy",
+            "nodes keep recording VMs that run elsewhere; try again",
+        ));
+    }
+    let moved = if moved.is_empty() {
         String::new()
+    } else {
+        format!(
+            "; assigned {} VM(s) to the node they run on: {}",
+            moved.len(),
+            moved.join(", ")
+        )
     };
     audit.detail(format!("restore-confirm: {}{moved}", describe(&hold)));
     Ok(StatusCode::NO_CONTENT)

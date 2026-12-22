@@ -248,8 +248,14 @@
   실행 막기, 손으로 켠 VM만 켬, 확인 뒤 이어짐; 보류 검사를 끄면 실패함을 확인).
 - ~~clippy를 `fake-vsphere` 기능으로는 돌리지 않음~~ → `scripts/test-all.sh`의 clippy 단계가 이미 `--all-features`(fake-vsphere
   포함)로 돈다. Mac에서 `orbivisor-api/fake-vsphere,orbivisord/fake-vsphere`로 따로 돌려도 경고 없음. 고칠 것 없음.
-- `restore-state --s3`·`--list`는 인자 시험만(실제 S3 복구는 랩에서).
+- ~~`restore-state --s3`·`--list`는 인자 시험만~~ → 가짜 S3 서버(HTTP)로 `run` 그대로 시험(`restores_from_an_s3_bucket`: 접두사·경로
+  방식·목록·복구). 이때 찾음: 사설 CA·http 끝점을 줄 수 없어 그런 저장소에서는 복구하지 못했다 → `--s3-ca-file`·`--insecure-http`.
+  랩에는 S3가 없어 실제 MinIO·RGW로는 아직 안 함.
 - ~~생존 노드에서 돌던 VM이 복구된 상태에선 다른 노드에 배정된 경우~~ → 노드가 보류의 `running_on`에 적고(`started`와 같은 기록을
   리비전 걸어 고쳐 둘 중 하나만), 손으로 켜기는 409 `vm_running_elsewhere`, 확인이 그 노드에 켜진 채 배정(기능 `restore-running-on`).
 - `ClusterSpec`이 `deny_unknown_fields`라 보류 중엔 옛 orbivisord가 상태를 못 읽음 → 판단: 고치지 않음. 같은 판끼리만 복구하고
   보류 중엔 업그레이드가 멈추며, 새 칸(`running_on`)은 모든 노드가 기능을 알릴 때만 쓴다(옛 칸 더하기의 기존 규칙과 같음).
+- 보안 검토 뒤 고친 것: 두 노드가 같은 VM을 서로 덮어 쓰기가 끝없이 오감(높음) → 덮지 않고 오류 로그. 확인 도중 새로 적힌 항목이 보류와
+  함께 사라짐(중) → 배정한 목록과 같을 때만 보류를 지우고 아니면 다시. 기능 검사가 되살린 상태의 사라진 노드까지 셈(중) → 지금 멤버만,
+  꺼지면 한 번 알림. 꺼진 VM의 오래된 항목(중) → 노드가 지우고, 없는 노드는 건너뜀, 감사에 VM→노드. 남은 한계: 관리자가 생존 노드가
+  붙기 전에 손으로 켜면 두 곳에서 돌 수 있다(문서에 "모두 붙인 뒤").
