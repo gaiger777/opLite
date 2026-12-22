@@ -201,16 +201,76 @@ pub fn target_args(format: ImageFormat, secret: &SecretFile) -> Result<Vec<Strin
     ])
 }
 
-/// 블록 풀이 아직 암호화 대상으로 복사·가져오기를 하지 못한다(계획 103-3 — 파일 풀만): 대상 볼륨 `id`가 암호화면
-/// 평문으로 쓰지 않게 거절한다.
-pub fn refuse_encrypted_target(id: Uuid) -> Result<(), DriverError> {
-    match volume_key(id)? {
-        Some(_) => Err(DriverError::InvalidSpec(
-            "copying or importing into an encrypted volume of this pool kind is not supported yet; use a file pool"
-                .into(),
-        )),
-        None => Ok(()),
+/// 블록 풀(LVM-thin·공유 LVM·ZFS·RBD)로 복사·가져오기의 쓰는 쪽(계획 144). 대상 볼륨이 암호화면 LUKS 머리를 먼저 쓴 볼륨에
+/// `qemu-img convert -n`이 문구 객체(`sec1`)와 `--target-image-opts`로 연 LUKS를 거쳐 쓴다 — 장치에 평문이 닿지 않는다.
+/// 그때 `-O`·`--target-is-zero`는 쓰지 않는다(형식은 옵션 문자열 안에 있고, 머리 뒤 장치는 0으로 읽히지 않는다).
+pub struct Target {
+    secret: Option<SecretFile>,
+}
+
+impl Target {
+    /// 대상 볼륨 `id`의 문구로(평문 볼륨이면 평문 대상)
+    pub fn of(id: Uuid) -> Result<Self, DriverError> {
+        Self::for_key(volume_key(id)?.as_ref())
     }
+
+    /// 문구 `key`로(None이면 평문 대상)
+    pub fn for_key(key: Option<&DiskSecret>) -> Result<Self, DriverError> {
+        Ok(Self {
+            secret: SecretFile::for_key(key)?,
+        })
+    }
+
+    /// 암호화 대상인지
+    pub fn encrypted(&self) -> bool {
+        self.secret.is_some()
+    }
+
+    /// 대상의 문구 비밀 파일(볼륨을 만들 때 LUKS 머리를 쓴다)
+    pub fn secret(&self) -> Option<&SecretFile> {
+        self.secret.as_ref()
+    }
+
+    /// 원본 인자에 줄 출력 형식: 평문이면 `format`(`-O`), 암호화면 None
+    pub fn out_format(&self, format: ImageFormat) -> Option<ImageFormat> {
+        (!self.encrypted()).then_some(format)
+    }
+
+    /// `convert -q -n` 뒤 원본 인자 앞에 둘 것: 평문은 `zero`면 `--target-is-zero`, 암호화면 문구 객체와
+    /// `--target-image-opts`
+    pub fn flags(&self, zero: bool) -> Result<Vec<String>, DriverError> {
+        Ok(match &self.secret {
+            Some(s) => vec![
+                "--object".into(),
+                s.object_as(TARGET_SECRET_ID)?,
+                "--target-image-opts".into(),
+            ],
+            None if zero => vec!["--target-is-zero".into()],
+            None => Vec::new(),
+        })
+    }
+
+    /// 맨 끝 대상 인자: 평문은 `plain`(장치 경로나 RBD 옵션 문자열 그대로), 암호화면 `format`의 LUKS 여는 옵션에
+    /// `file_opts`(장치의 `file.driver=host_device,file.filename=…` 또는 RBD의 `file.driver=rbd,…`)를 붙인 것
+    pub fn arg(&self, format: ImageFormat, plain: String, file_opts: String) -> String {
+        match &self.secret {
+            Some(_) => format!("{},{file_opts}", open_opts_as(format, TARGET_SECRET_ID)),
+            None => plain,
+        }
+    }
+}
+
+/// 볼륨 경로 `path`(블록 장치 또는 파일)를 옵션 문자열의 `file` 층으로
+pub fn device_file_opts(path: &Path) -> Result<String, DriverError> {
+    Ok(format!(
+        "file.driver={},file.filename={}",
+        if super::is_block_device(path) {
+            "host_device"
+        } else {
+            "file"
+        },
+        path_str(path)?.replace(',', ",,")
+    ))
 }
 
 /// 블록 장치 위 raw 볼륨 `id`의 LUKS 머리 크기(평문 볼륨은 0) — 장치 크기와 가상 크기의 차

@@ -631,12 +631,30 @@ impl RbdStorage {
         format: ImageFormat,
     ) -> Result<PathBuf, DriverError> {
         let image = Self::target(pool, id, format)?;
-        luks::refuse_encrypted_target(id)?;
+        let target = luks::Target::of(id)?;
         let from = src.args(None)?;
         let size = source_virtual_size(&self.qemu_img, src).await?;
-        self.create_image(&image, id, size).await?;
-        self.fill(&image, id, &from).await?;
+        self.create_target(&image, id, size, &target).await?;
+        self.fill(&image, id, &from, &target).await?;
         Ok(PathBuf::new())
+    }
+
+    /// 대상 이미지: 평문은 그 크기로 만들고, 암호화(계획 144)는 `qemu-img create -f luks`가 머리와 함께 만든다.
+    async fn create_target(
+        &self,
+        image: &RbdTarget,
+        id: Uuid,
+        size_bytes: u64,
+        target: &luks::Target,
+    ) -> Result<(), DriverError> {
+        let Some(secret) = target.secret() else {
+            return self.create_image(image, id, size_bytes).await;
+        };
+        if self.ops.info(image).await?.is_some() {
+            return Err(DriverError::VolumeExists(id));
+        }
+        let size = image_size(size_bytes)?;
+        luks::format_luks(&self.qemu_img, &rbd_filename(image), size, secret).await
     }
 
     pub fn new(qemu_img: impl Into<PathBuf>, ops: Arc<dyn RbdOps>) -> Self {
@@ -739,19 +757,29 @@ impl RbdStorage {
     }
 
     /// 만든 이미지에 `qemu-img convert -n`으로 써 넣는다(`from`은 원본 인자, `-O` 없이). 새 이미지는
-    /// 0으로 읽히므로 0인 부분은 쓰지 않는다(`--target-is-zero`). 실패하면 이미지를 지운다.
-    async fn fill(&self, image: &RbdTarget, id: Uuid, from: &[String]) -> Result<(), DriverError> {
+    /// 0으로 읽히므로 0인 부분은 쓰지 않는다(`--target-is-zero`). 암호화 대상(계획 144)은 LUKS를 거쳐 쓴다
+    /// ([`luks::Target`]). 실패하면 이미지를 지운다.
+    async fn fill(
+        &self,
+        image: &RbdTarget,
+        id: Uuid,
+        from: &[String],
+        target: &luks::Target,
+    ) -> Result<(), DriverError> {
         let written = async {
-            let dst = image_opts(image, None);
-            let mut args = vec![
-                "convert",
-                "-q",
-                "-n",
-                "--target-is-zero",
-                "--target-image-opts",
-            ];
-            args.extend(from.iter().map(String::as_str));
-            args.push(&dst);
+            let plain = image_opts(image, None);
+            let file = plain
+                .strip_prefix("driver=raw,")
+                .unwrap_or(&plain)
+                .to_string();
+            let mut args: Vec<String> = vec!["convert".into(), "-q".into(), "-n".into()];
+            args.extend(target.flags(true)?);
+            if !target.encrypted() {
+                args.push("--target-image-opts".into());
+            }
+            args.extend(from.iter().cloned());
+            args.push(target.arg(ImageFormat::Raw, plain.clone(), file));
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
             run_qemu_img(&self.qemu_img, &args).await
         };
         if let Err(e) = written.await {
@@ -1117,12 +1145,13 @@ impl Storage for RbdStorage {
         dst_format: ImageFormat,
     ) -> Result<(), DriverError> {
         let image = Self::target(dst_pool, dst_id, dst_format)?;
-        luks::refuse_encrypted_target(dst_id)?;
+        let target = luks::Target::of(dst_id)?;
         let source = self.volume_source(src_pool, src_id, format, tag).await?;
-        self.create_image(&image, dst_id, source.size_bytes).await?;
+        self.create_target(&image, dst_id, source.size_bytes, &target)
+            .await?;
         let key = super::luks::SecretFile::for_key(source.key.as_ref())?;
         let from = convert_from(&source, force_share, None, key.as_ref())?;
-        self.fill(&image, dst_id, &from).await
+        self.fill(&image, dst_id, &from, &target).await
     }
 
     /// 기반 이미지에 기반 스냅샷 `@opl-base`가 없으면 찍고, 보호돼 있지 않으면 보호한 뒤(clone v1·v2 모두 된다) 그

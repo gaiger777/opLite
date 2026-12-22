@@ -9,7 +9,7 @@
 - 못 한 것: 암호화 VM의 HA 노드 죽이기(실험실 투표 노드 둘·위트니스 없음 → 하나 죽이면 정족수 잃음), iSCSI 포털 둘(대상 하나), TRIM은 설정만 확인.
 - 제품 빈틈: 실행 중 게스트 에이전트를 호스트에서 업데이트시킬 길 없음(설치 스크립트는 에이전트가 돌면 건너뜀, `orbivisor-update`는 릴리스 공개 키 없는 빌드면 거절 — 실험실 빌드가 그럼).
 - 확인 안 한 안내: 웹 NIC IP의 NetworkManager 안내 `nmcli device reapply`, Windows `ipconfig /renew`도 새 DHCP를 안 보낼 수 있음(실험실에 그 게스트 없음).
-- 남은 작은 것: 스케줄러 CPU·NUMA·오버커밋 까닭 영어, ~~`metering_digest` API~~(2026-12-23 `GET /usage/ledger`), 로컬 디스크 GPU VM 꺼서 옮기기·`--numa auto` GPU NUMA·할당량 `gpus` 상태 머신(진짜 GPU 없음), 블록 풀로 암호화 복사.
+- 남은 작은 것: 스케줄러 CPU·NUMA·오버커밋 까닭 영어, ~~`metering_digest` API~~(2026-12-23 `GET /usage/ledger`), 로컬 디스크 GPU VM 꺼서 옮기기·`--numa auto` GPU NUMA·할당량 `gpus` 상태 머신(진짜 GPU 없음), ~~블록 풀로 암호화 복사~~(2026-12-23 계획 144).
   "NVML 없이 MIG 읽기"는 하지 않음(주인 결정, 계획 94).
 - 실험실 정리: 2026-12-29 뒤 백업 `rcsrc-clean-3` 지움.
 
