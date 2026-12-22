@@ -120,9 +120,17 @@ async fn exercise(b: &dyn Backend) {
     assert!(m.modified > 1_600_000_000, "{m:?}");
     b.put("a/x", b"two!".to_vec()).await.unwrap();
     assert_eq!(b.get("a/x").await.unwrap(), b"two!");
+    // 앞부분만 읽기
+    assert_eq!(b.get_prefix("a/x", 2).await.unwrap(), b"tw");
+    assert_eq!(b.get_prefix("a/x", 10).await.unwrap(), b"two!");
+    assert!(matches!(
+        b.get_prefix("a/none", 2).await,
+        Err(StoreError::NotFound(_))
+    ));
     // 빈 객체
     b.put("a/empty", Vec::new()).await.unwrap();
     assert_eq!(b.get("a/empty").await.unwrap(), b"");
+    assert_eq!(b.get_prefix("a/empty", 4).await.unwrap(), b"");
     assert_eq!(b.head("a/empty").await.unwrap().unwrap().size, 0);
 
     // 없을 때만 쓰기

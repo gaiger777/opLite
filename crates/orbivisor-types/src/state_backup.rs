@@ -177,7 +177,7 @@ impl fmt::Debug for StateBackupKey {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct StateBackupFile {
-    /// `YYYYMMDDTHHMMSSZ.osb`
+    /// `YYYYMMDDTHHMMSSZ.osb`(같은 초에 또 쓰면 `YYYYMMDDTHHMMSSZ-N.osb`)
     pub name: String,
     pub size: u64,
     /// 만든 때(unix 초)
@@ -186,10 +186,22 @@ pub struct StateBackupFile {
     pub orbivisord_version: String,
 }
 
-/// 파일 이름이 `YYYYMMDDTHHMMSSZ.osb` 꼴인지(경로 넘김 막기)
+/// 파일 이름이 `YYYYMMDDTHHMMSSZ.osb` 꼴인지(같은 초에 또 쓰면 `YYYYMMDDTHHMMSSZ-N.osb`, N은 1–999 — 경로 넘김 막기)
 pub fn valid_file_name(name: &str) -> bool {
     let Some(stem) = name.strip_suffix(".osb") else {
         return false;
+    };
+    let stem = match stem.split_once('-') {
+        Some((stem, n)) => {
+            let ok = (1..=3).contains(&n.len())
+                && !n.starts_with('0')
+                && n.bytes().all(|c| c.is_ascii_digit());
+            if !ok {
+                return false;
+            }
+            stem
+        }
+        None => stem,
     };
     let b = stem.as_bytes();
     b.len() == 16
@@ -251,7 +263,15 @@ mod tests {
     #[test]
     fn file_names() {
         assert!(valid_file_name("20261222T023000Z.osb"));
+        assert!(valid_file_name("20261222T023000Z-1.osb"));
+        assert!(valid_file_name("20261222T023000Z-999.osb"));
         for bad in [
+            "20261222T023000Z-.osb",
+            "20261222T023000Z-0.osb",
+            "20261222T023000Z-1000.osb",
+            "20261222T023000Z-1-2.osb",
+            "20261222T023000Z-x.osb",
+            "20261222T023000Z-/.osb",
             "../x",
             "20261222T023000Z.osb/..",
             "20261222T023000Z",

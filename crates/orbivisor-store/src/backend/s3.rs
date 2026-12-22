@@ -720,6 +720,35 @@ impl Backend for S3Backend {
         }
     }
 
+    async fn get_prefix(&self, key: &str, len: usize) -> Result<Vec<u8>, StoreError> {
+        check_key(key)?;
+        if len == 0 {
+            return Ok(Vec::new());
+        }
+        let range = [("range".to_string(), format!("bytes=0-{}", len - 1))];
+        let r = self
+            .request(
+                Method::GET,
+                &self.object_path(key),
+                &[],
+                &range,
+                Bytes::new(),
+            )
+            .await?;
+        match r.status {
+            // `Range`를 모르는 서버는 전체를 200으로 준다.
+            s if s.is_success() => {
+                let mut data = r.body.to_vec();
+                data.truncate(len);
+                Ok(data)
+            }
+            // 빈 객체
+            StatusCode::RANGE_NOT_SATISFIABLE => Ok(Vec::new()),
+            StatusCode::NOT_FOUND => Err(StoreError::NotFound(key.into())),
+            _ => Err(self.fail("download failed", &r)),
+        }
+    }
+
     async fn head(&self, key: &str) -> Result<Option<ObjectMeta>, StoreError> {
         check_key(key)?;
         let r = self

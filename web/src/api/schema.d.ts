@@ -138,7 +138,7 @@ export interface paths {
         put?: never;
         /**
          * 서명된 권고 파일을 가져온다. 서명을 이 노드의 릴리스 키로 확인한 뒤에만 쓰고(앞 파일을 바꾼다), 크기 1 MiB·항목 5000개를
-         *     넘으면 거절한다. 모든 노드가 `security-advisories`를 알기 전에는 409 `cluster_upgrading`, 키가 없으면 409 `no_advisory_key`.
+         *     넘으면 거절한다. 지금 파일보다 `generated_at`이 이르면 409 `advisories_older`. 모든 노드가 `security-advisories`를 알기 전에는 409 `cluster_upgrading`, 키가 없으면 409 `no_advisory_key`.
          */
         post: operations["import_advisories"];
         delete?: never;
@@ -2748,7 +2748,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * 저장소의 상태 백업 파일(새것부터). 머리만 읽는다(키 없이). API 노드가 그 저장소를 쓸 수 있어야 한다(409
+         * 저장소의 상태 백업 파일(새것 — 마지막 로그 위치가 큰 것부터). 파일마다 머리만 읽는다(키 없이). API 노드가 그 저장소를 쓸 수 있어야 한다(409
          *     `store_not_on_node`).
          */
         get: operations["list_state_backup_files"];
@@ -33946,7 +33946,7 @@ export interface components {
             created_at: number;
             /** Format: int64 */
             last_log_index: number;
-            /** @description `YYYYMMDDTHHMMSSZ.osb` */
+            /** @description `YYYYMMDDTHHMMSSZ.osb`(같은 초에 또 쓰면 `YYYYMMDDTHHMMSSZ-N.osb`) */
             name: string;
             orbivisord_version: string;
             /** Format: int64 */

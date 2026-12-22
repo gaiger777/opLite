@@ -18,9 +18,26 @@ pub fn parse(v: &str) -> Option<(u32, u32, u32)> {
     Some((major, minor, patch))
 }
 
+/// 판 `(a, b, c)` 뒤 배포판 꼬리의 릴리스 번호: 문자열 안 `a.b.c-` 바로 뒤의 점으로 이은 숫자들(`9.2.0 (qemu-9.2.0-3.el10)` →
+/// `[3]`, `…-9.2.0-3.1.el10` → `[3, 1]`). 없거나 숫자로 시작하지 않으면(`-rc1`) None이다.
+fn release(v: &str, (a, b, c): (u32, u32, u32)) -> Option<Vec<u32>> {
+    let marker = format!("{a}.{b}.{c}-");
+    let rest = &v[v.find(&marker)? + marker.len()..];
+    let out: Vec<u32> = rest
+        .split('.')
+        .map_while(|p| {
+            (!p.is_empty() && p.bytes().all(|c| c.is_ascii_digit()))
+                .then(|| p.parse().ok())
+                .flatten()
+        })
+        .collect();
+    (!out.is_empty()).then_some(out)
+}
+
 /// 원본 QEMU `source`에서 대상 QEMU `target`으로 라이브로 옮길 수 있는지. 같은 판이면 늘 된다. 다르면 모든 노드가
 /// `migrate-machine-pin`을 알리고(`pin_everywhere`) 원본이 판 있는 머신 꼴 이름을 보냈고(`machine_known`) 대상이 같거나
 /// 더 새 판일 때만 된다 — 옛 QEMU는 새 판의 이동 흐름을 모를 수 있다. 둘 중 하나라도 읽지 못하면 같은 판만이다.
+/// `a.b.c`가 같고 문자열만 다르면 배포판 릴리스 번호(`-3.el10`)를 견주고, 둘 다 읽지 못하면 같은 문자열만 된다.
 pub fn may_receive(
     source: &str,
     target: &str,
@@ -41,7 +58,13 @@ pub fn may_receive(
     if !pin_everywhere || !machine_known {
         return Err(same());
     }
-    if t < s {
+    let older = t < s
+        || (t == s
+            && match (release(source, s), release(target, t)) {
+                (Some(rs), Some(rt)) => rt < rs,
+                _ => return Err(same()),
+            });
+    if older {
         return Err(format!(
             "the target node runs QEMU {target}, older than the source's {source}; a VM moves live only to the same or a newer QEMU"
         ));
@@ -86,5 +109,60 @@ mod tests {
         // 못 읽음
         assert!(may_receive("9.2.0", "x.y", true, true).is_err());
         assert!(may_receive("dev", "9.2.3", true, true).is_err());
+    }
+
+    #[test]
+    fn qemu_version_compares_distro_release() {
+        assert_eq!(
+            release("9.2.0 (qemu-9.2.0-3.el10)", (9, 2, 0)),
+            Some(vec![3])
+        );
+        assert_eq!(
+            release("9.2.0 (qemu-kvm-9.2.0-3.1.el10_0)", (9, 2, 0)),
+            Some(vec![3, 1])
+        );
+        assert_eq!(release("v9.2.0-rc1", (9, 2, 0)), None);
+        assert_eq!(release("9.2.0", (9, 2, 0)), None);
+        // 같은 a.b.c, 옛 배포판 릴리스로는 안 된다.
+        let e = may_receive(
+            "9.2.0 (qemu-9.2.0-5.el10)",
+            "9.2.0 (qemu-9.2.0-3.el10)",
+            true,
+            true,
+        )
+        .unwrap_err();
+        assert!(e.contains("older than the source's"), "{e}");
+        // 새 릴리스는 된다.
+        assert_eq!(
+            may_receive(
+                "9.2.0 (qemu-9.2.0-3.el10)",
+                "9.2.0 (qemu-9.2.0-5.el10)",
+                true,
+                true
+            ),
+            Ok(())
+        );
+        assert_eq!(
+            may_receive(
+                "9.2.0 (qemu-9.2.0-3.el10)",
+                "9.2.0 (qemu-9.2.0-3.1.el10)",
+                true,
+                true
+            ),
+            Ok(())
+        );
+        // 릴리스를 읽지 못하면 같은 문자열만
+        assert!(may_receive("9.2.0", "9.2.0 (qemu-9.2.0-3.el10)", true, true).is_err());
+        assert!(may_receive("v9.2.0-rc1", "9.2.0", true, true).is_err());
+        // 같은 문자열은 늘 된다.
+        assert_eq!(
+            may_receive(
+                "9.2.0 (qemu-9.2.0-3.el10)",
+                "9.2.0 (qemu-9.2.0-3.el10)",
+                false,
+                false
+            ),
+            Ok(())
+        );
     }
 }

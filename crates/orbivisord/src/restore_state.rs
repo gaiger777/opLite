@@ -3,14 +3,16 @@
 //!
 //! 순서: 복구 키로 풀고 머리·SHA-256·스키마 판을 확인 → 이 노드가 누구인지 정함(백업 안의 노드, 또는 `--as <이름>`으로
 //! 새 하드웨어가 맡음) → 옆 파일(`cluster.redb.restoring`)에 새 저장소를 만들고 이 노드 하나만 투표 멤버로, 복구 보류를
-//! 켬 → (여기까지는 지금 저장소를 건드리지 않는다) → 지금 저장소·`pki`를 옆 사본으로 밀어 두고, 백업 안 CA로 노드 인증서를
-//! 새로 내고, `--as`면 `node-id`를 바꾸고, 마지막에 새 저장소를 `cluster.redb`로 이름 바꾼다.
+//! 켬 → (여기까지는 지금 저장소를 건드리지 않는다) → 지금 저장소를 옆 사본으로 베끼고, 백업 안 CA로 낸 새 노드 인증서를
+//! `pki.restoring`에 다 써 둔 뒤 지금 `pki`를 옆으로 밀고 새것을 들이고, `--as`면 `node-id`를 바꾸고, 마지막에 새 저장소를
+//! `cluster.redb`로 이름 바꾼다. 마지막 이름 바꾸기 전에 실패하면 옛 `pki`·`node-id`를 되돌린다(옛 저장소에 새 인증서가 남지
+//! 않게).
 //!
 //! 복구 키는 파일이나 표준 입력으로만 받는다(명령 줄 인자는 `ps`·셸 기록에 남는다). 내장 키 공급자의 KEK는 백업에 없다 —
 //! 암호화 디스크가 있으면 키 공급자 복구를 따로 하라고 알린다.
 
 use std::io::{BufRead, IsTerminal, Write};
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, bail};
@@ -23,6 +25,7 @@ use orbivisor_store::state_file::{self, StateFileHeader};
 use orbivisor_types::cluster::{ClusterSpec, RestoreHold};
 use orbivisor_types::resource::Kind;
 use uuid::Uuid;
+use zeroize::Zeroizing;
 
 use crate::bootstrap::NODE_ID_FILE;
 use crate::member::cluster_dir_of;
@@ -66,19 +69,36 @@ fn staging_path(data_dir: &Path) -> PathBuf {
     cluster_dir_of(data_dir).join(STAGING)
 }
 
-/// 데몬이 쥐고 있으면(redb 잠금) 아무것도 쓰지 않고 멈춘다.
+/// 데몬이 쥐고 있으면(redb 잠금) 아무것도 쓰지 않고 멈춘다. 망가진 저장소(redb가 망가졌다·옛 꼴이라 함)는 `--force`로 옆에
+/// 밀어 둘 수 있게 넘기고, 그 밖의 여는 오류(권한·입출력)도 멈춘다 — 쓰이는지 모르는 저장소를 바꿔 넣지 않는다.
 fn ensure_not_open(db: &Path) -> anyhow::Result<()> {
+    use redb::{DatabaseError, StorageError};
     if !db.exists() {
         return Ok(());
     }
     match redb::Database::open(db) {
         Ok(_) => Ok(()),
-        Err(redb::DatabaseError::DatabaseAlreadyOpen) => bail!(
+        Err(DatabaseError::DatabaseAlreadyOpen) => bail!(
             "{} is in use; stop orbivisord first (systemctl stop orbivisord)",
             db.display()
         ),
-        // 망가진 저장소는 `--force`로 옆에 밀어 둘 수 있다.
-        Err(_) => Ok(()),
+        Err(
+            DatabaseError::UpgradeRequired(_) | DatabaseError::Storage(StorageError::Corrupted(_)),
+        ) => Ok(()),
+        Err(DatabaseError::Storage(StorageError::Io(e)))
+            if matches!(
+                e.kind(),
+                std::io::ErrorKind::UnexpectedEof | std::io::ErrorKind::InvalidData
+            ) =>
+        {
+            Ok(())
+        }
+        Err(e) => Err(e).with_context(|| {
+            format!(
+                "cannot open {} to check that orbivisord is not using it",
+                db.display()
+            )
+        }),
     }
 }
 
@@ -141,6 +161,7 @@ fn now() -> u64 {
 /// 풀고 확인한 뒤 옆 파일에 새 저장소를 만든다. 지금 저장소·`pki`·`node-id`는 건드리지 않는다.
 pub(crate) fn prepare(target: &Target, req: Request) -> anyhow::Result<Prepared> {
     let (header, plain) = state_file::decode(&req.bytes, &req.key)?;
+    let plain = Zeroizing::new(plain);
     drop(req.bytes);
     check_schema(header.schema_version, &header.orbivisord_version)?;
     let objects = objects(&plain)?;
@@ -158,18 +179,23 @@ pub(crate) fn prepare(target: &Target, req: Request) -> anyhow::Result<Prepared>
             db.display()
         );
     }
-    // 다른 클러스터의 노드면(CA가 다름) 한 번 더 묻는다.
+    // 다른 클러스터의 노드면(CA가 다름) 한 번 더 묻는다. 인증서를 읽지 못해도 같은 클러스터인지 모르므로 묻는다.
     let pki = target.data_dir.join(PKI_DIR);
-    if let Some(tls) = NodeTls::load(&pki).ok().flatten()
-        && tls.ca_pem.trim() != found.ca.cert_pem.trim()
+    let other = match NodeTls::load(&pki) {
+        Ok(Some(tls)) if tls.ca_pem.trim() != found.ca.cert_pem.trim() => Some(format!(
+            "this node belongs to another cluster (its CA is not the CA of {:?} {} in the backup)",
+            found.cluster_name, found.cluster_id
+        )),
+        Ok(_) => None,
+        Err(e) => Some(format!(
+            "cannot read this node's certificates in {} ({e}), so it may belong to another cluster",
+            pki.display()
+        )),
+    };
+    if let Some(why) = other
         && !req.yes
     {
-        bail!(
-            "this node belongs to another cluster (its CA is not the CA of {:?} {} in the backup); \
-             add --yes to restore anyway",
-            found.cluster_name,
-            found.cluster_id
-        );
+        bail!("{why}; add --yes to restore anyway");
     }
 
     let names = || {
@@ -220,6 +246,7 @@ pub(crate) fn prepare(target: &Target, req: Request) -> anyhow::Result<Prepared>
     let cluster_dir = cluster_dir_of(target.data_dir);
     std::fs::DirBuilder::new()
         .recursive(true)
+        .mode(0o700)
         .create(&cluster_dir)
         .with_context(|| format!("cannot create {}", cluster_dir.display()))?;
     let staging = staging_path(target.data_dir);
@@ -249,7 +276,7 @@ pub(crate) fn prepare(target: &Target, req: Request) -> anyhow::Result<Prepared>
     restore_fresh(
         &staging,
         &meta,
-        plain,
+        &plain,
         me_id,
         OrbNode::new(target.links.clone()),
         hold,
@@ -281,8 +308,9 @@ pub(crate) fn prepare(target: &Target, req: Request) -> anyhow::Result<Prepared>
     })
 }
 
-/// 옆 사본을 남기고 바꿔 넣는다: 지금 저장소 사본·`pki` 밀어 두기 → 새 인증서 → `node-id`(`--as`) → 새 저장소 이름 바꾸기.
-/// 마지막 이름 바꾸기 전에 죽으면 `cluster.redb`는 옛것 그대로(또는 없음)다.
+/// 옆 사본을 남기고 바꿔 넣는다: 지금 저장소 사본 → 새 인증서를 `pki.restoring`에 → 지금 `pki`를 옆으로, 새것을 `pki`로 →
+/// `node-id`(`--as`) → 새 저장소 이름 바꾸기. 마지막 이름 바꾸기 전에 실패하면 옛 `pki`·`node-id`를 되돌린다 — `cluster.redb`는
+/// 옛것 그대로(또는 없음)이고 다시 돌리면 된다.
 pub(crate) fn commit(target: &Target, p: Prepared) -> anyhow::Result<String> {
     let stamp = now();
     let db = db_path(target.data_dir);
@@ -297,26 +325,60 @@ pub(crate) fn commit(target: &Target, p: Prepared) -> anyhow::Result<String> {
             aside.display()
         ));
     }
+    // 새 인증서를 옆 디렉터리에 다 써 둔다(지금 `pki`는 아직 그대로).
     let pki = target.data_dir.join(PKI_DIR);
-    if pki.exists() {
-        let aside = target
+    let restoring = target.data_dir.join(format!("{PKI_DIR}.restoring"));
+    if restoring.exists() {
+        std::fs::remove_dir_all(&restoring)?;
+    }
+    p.tls.save(&restoring)?;
+    let pki_aside = pki.exists().then(|| {
+        target
             .data_dir
-            .join(format!("{PKI_DIR}.before-restore-{stamp}"));
-        std::fs::rename(&pki, &aside)?;
+            .join(format!("{PKI_DIR}.before-restore-{stamp}"))
+    });
+    if let Some(aside) = &pki_aside {
+        std::fs::rename(&pki, aside)?;
+    }
+    let id_file = target.data_dir.join(NODE_ID_FILE);
+    // `--as`면 되돌릴 옛 `node-id`(없었으면 None)
+    let old_id = p.new_node_id.map(|_| std::fs::read(&id_file).ok());
+    if let Err(e) = swap_in(target, &restoring, p.new_node_id, &db) {
+        // 저장소는 옛것 그대로다 — 옛 `pki`·`node-id`를 되돌린다.
+        let undo = (|| -> std::io::Result<()> {
+            if pki.exists() {
+                std::fs::remove_dir_all(&pki)?;
+            }
+            if let Some(aside) = &pki_aside {
+                std::fs::rename(aside, &pki)?;
+            }
+            match &old_id {
+                Some(Some(bytes)) => std::fs::write(&id_file, bytes)?,
+                Some(None) if id_file.exists() => std::fs::remove_file(&id_file)?,
+                _ => {}
+            }
+            Ok(())
+        })();
+        let _ = std::fs::remove_dir_all(&restoring);
+        return Err(match undo {
+            Ok(()) => e.context(
+                "the restore did not finish; the old certificates and node id were put back",
+            ),
+            Err(u) => e.context(format!(
+                "the restore did not finish and the old certificates could not be put back ({u}); \
+                 they are kept at {}",
+                pki_aside
+                    .as_ref()
+                    .map_or("-".into(), |a| a.display().to_string())
+            )),
+        });
+    }
+    if let Some(aside) = &pki_aside {
         out.push(format!(
             "the old certificates are kept at {}",
             aside.display()
         ));
     }
-    p.tls.save(&pki)?;
-    if let Some(id) = p.new_node_id {
-        let tmp = target.data_dir.join(format!("{NODE_ID_FILE}.tmp"));
-        let mut file = std::fs::File::create(&tmp)?;
-        writeln!(file, "{id}")?;
-        file.sync_all()?;
-        std::fs::rename(&tmp, target.data_dir.join(NODE_ID_FILE))?;
-    }
-    std::fs::rename(staging_path(target.data_dir), &db)?;
     std::fs::File::open(cluster_dir_of(target.data_dir))?.sync_all()?;
 
     let h = &p.header;
@@ -342,6 +404,29 @@ pub(crate) fn commit(target: &Target, p: Prepared) -> anyhow::Result<String> {
             .into(),
     );
     Ok(report.join("\n"))
+}
+
+/// 새 인증서를 `pki`로, `node-id`(`--as`), 마지막에 새 저장소를 `cluster.redb`로 이름 바꾼다.
+fn swap_in(
+    target: &Target,
+    restoring: &Path,
+    new_node_id: Option<Uuid>,
+    db: &Path,
+) -> anyhow::Result<()> {
+    std::fs::rename(restoring, target.data_dir.join(PKI_DIR))
+        .context("cannot move the new certificates into place")?;
+    if let Some(id) = new_node_id {
+        let tmp = target.data_dir.join(format!("{NODE_ID_FILE}.tmp"));
+        let written = (|| -> std::io::Result<()> {
+            let mut file = std::fs::File::create(&tmp)?;
+            writeln!(file, "{id}")?;
+            file.sync_all()?;
+            std::fs::rename(&tmp, target.data_dir.join(NODE_ID_FILE))
+        })();
+        written.with_context(|| format!("cannot write {}", tmp.display()))?;
+    }
+    std::fs::rename(staging_path(target.data_dir), db)
+        .with_context(|| format!("cannot rename the restored store to {}", db.display()))
 }
 
 fn format_time(at: u64) -> String {
@@ -467,7 +552,7 @@ async fn list_s3(backend: &dyn orbivisor_store::Backend) -> anyhow::Result<Vec<(
 }
 
 fn read_key(path: Option<&Path>) -> anyhow::Result<MasterKey> {
-    let text = match path {
+    let text = Zeroizing::new(match path {
         Some(p) => {
             std::fs::read_to_string(p).with_context(|| format!("cannot read {}", p.display()))?
         }
@@ -476,11 +561,11 @@ fn read_key(path: Option<&Path>) -> anyhow::Result<MasterKey> {
                 eprint!("recovery key: ");
                 std::io::stderr().flush()?;
             }
-            let mut line = String::new();
+            let mut line = Zeroizing::new(String::new());
             std::io::stdin().lock().read_line(&mut line)?;
-            line
+            std::mem::take(&mut *line)
         }
-    };
+    });
     let line = text
         .lines()
         .map(str::trim)
@@ -954,6 +1039,103 @@ mod tests {
         let p = prepare(&target(dir.path()), req).unwrap();
         commit(&target(dir.path()), p).unwrap();
         assert!(!staging_path(dir.path()).exists());
+        let c = open(dir.path()).await;
+        assert!(c.get_by_name::<ClusterSpec>("prod").unwrap().is_some());
+        c.shutdown().await.unwrap();
+    }
+
+    /// 바꿔 넣기가 저장소 이름 바꾸기 전에 실패하면(여기서는 `node-id`를 쓰지 못함) 옛 `pki`·`node-id`가 돌아오고 새 저장소는
+    /// 들어가지 않는다. 다시 돌리면 끝까지 간다.
+    #[tokio::test]
+    async fn failed_swap_puts_old_certificates_back() {
+        let b = backup(false).await;
+        let dir = tempfile::tempdir().unwrap();
+        let old_id = Uuid::now_v7();
+        set_node_id(dir.path(), old_id);
+        let other = ClusterCa::generate("other").unwrap();
+        let (key_pem, csr) = node_key_and_csr().unwrap();
+        NodeTls {
+            cert_pem: other.sign_node(&csr, old_id, &[]).unwrap(),
+            ca_pem: other.cert_pem.clone(),
+            key_pem,
+        }
+        .save(&dir.path().join(PKI_DIR))
+        .unwrap();
+        let mut req = request(&b);
+        req.as_node = Some(b.nodes[1].1.clone());
+        req.yes = true;
+        let p = prepare(&target(dir.path()), req).unwrap();
+        // `node-id.tmp` 자리에 디렉터리가 있어 `node-id`를 쓰지 못한다.
+        let blocker = dir.path().join(format!("{NODE_ID_FILE}.tmp"));
+        std::fs::create_dir_all(blocker.join("x")).unwrap();
+        let err = commit(&target(dir.path()), p).err().unwrap();
+        assert!(format!("{err:#}").contains("put back"), "{err:#}");
+        let tls = NodeTls::load(&dir.path().join(PKI_DIR)).unwrap().unwrap();
+        assert_eq!(tls.ca_pem, other.cert_pem);
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join(NODE_ID_FILE))
+                .unwrap()
+                .trim(),
+            old_id.to_string()
+        );
+        assert!(!db_path(dir.path()).exists());
+        assert!(staging_path(dir.path()).exists());
+        assert!(!dir.path().join(format!("{PKI_DIR}.restoring")).exists());
+
+        std::fs::remove_dir_all(&blocker).unwrap();
+        let mut req = request(&b);
+        req.as_node = Some(b.nodes[1].1.clone());
+        req.yes = true;
+        let p = prepare(&target(dir.path()), req).unwrap();
+        commit(&target(dir.path()), p).unwrap();
+        let tls = NodeTls::load(&dir.path().join(PKI_DIR)).unwrap().unwrap();
+        assert_eq!(tls.ca_pem, b.ca_pem);
+        assert!(db_path(dir.path()).exists());
+    }
+
+    /// 인증서를 읽지 못하면(같은 클러스터인지 모름) `--yes`가 있어야 한다.
+    #[tokio::test]
+    async fn unreadable_pki_needs_yes() {
+        let b = backup(false).await;
+        let dir = tempfile::tempdir().unwrap();
+        set_node_id(dir.path(), b.nodes[0].0);
+        // `pki`는 있는데 파일이 없다.
+        std::fs::create_dir_all(dir.path().join(PKI_DIR)).unwrap();
+        let err = prepare(&target(dir.path()), request(&b)).err().unwrap();
+        let msg = err.to_string();
+        assert!(
+            msg.contains("cannot read this node's certificates") && msg.contains("--yes"),
+            "{msg}"
+        );
+        let mut req = request(&b);
+        req.yes = true;
+        let p = prepare(&target(dir.path()), req).unwrap();
+        commit(&target(dir.path()), p).unwrap();
+        let tls = NodeTls::load(&dir.path().join(PKI_DIR)).unwrap().unwrap();
+        assert_eq!(tls.ca_pem, b.ca_pem);
+    }
+
+    /// 망가진 저장소는 `--force`로 옆에 밀어 두고 복구하지만, 열지 못하는 다른 까닭(여기서는 디렉터리)이면 멈춘다.
+    #[tokio::test]
+    async fn store_open_errors_fail_closed() {
+        let b = backup(false).await;
+        let dir = tempfile::tempdir().unwrap();
+        set_node_id(dir.path(), b.nodes[0].0);
+        std::fs::create_dir_all(cluster_dir_of(dir.path())).unwrap();
+        let db = db_path(dir.path());
+        std::fs::create_dir_all(&db).unwrap();
+        let mut req = request(&b);
+        req.force = true;
+        let err = prepare(&target(dir.path()), req).err().unwrap();
+        assert!(err.to_string().contains("cannot open"), "{err:#}");
+        assert!(!staging_path(dir.path()).exists());
+
+        std::fs::remove_dir(&db).unwrap();
+        std::fs::write(&db, vec![0x5au8; 8192]).unwrap();
+        let mut req = request(&b);
+        req.force = true;
+        let p = prepare(&target(dir.path()), req).unwrap();
+        commit(&target(dir.path()), p).unwrap();
         let c = open(dir.path()).await;
         assert!(c.get_by_name::<ClusterSpec>("prod").unwrap().is_some());
         c.shutdown().await.unwrap();

@@ -1,9 +1,11 @@
 //! 취약점 권고 파일(계획 143-5b): 릴리스 과정이 손으로 쓰고 Ed25519로 서명한 `advisories.json`을 가져와(서명을 확인한 뒤에만)
 //! 리소스 `advisories/default`에 두고, 노드가 알린 구성 요소 판(`NodeStatus.components`, 143-5a)과 맞춰 본다.
 //!
-//! 서명은 도구 ISO의 `SHA256SUMS.sig`와 같은 꼴이다: 파일 바이트 그대로의 Ed25519 서명 64바이트(`openssl pkeyutl -sign -rawin`),
-//! 키는 릴리스 빌드가 `ORBIVISOR_TOOLS_PUBKEY`로 박는 공개 키(`orbivisor-agent`의 `sign.rs`와 같은 값 — 에이전트는 C 의존성을
-//! 들이지 않으므로 여기서는 이미 있는 `ring`으로 확인한다).
+//! 파일은 `{"generated_at": "<RFC 3339>", "items": [권고…]}`이다. 서명은 [`SIGNING_CONTEXT`] ‖ 파일 바이트 그대로의 Ed25519 서명
+//! 64바이트(`openssl pkeyutl -sign -rawin`) — 같은 키가 도구 ISO의 `SHA256SUMS`에도 서명하므로 앞 글로 쓰임을 가른다(ISO 서명을
+//! 권고 서명으로 쓰지 못하게). 키는 릴리스 빌드가 `ORBIVISOR_TOOLS_PUBKEY`로 박는 공개 키(`orbivisor-agent`의 `sign.rs`와 같은
+//! 값 — 에이전트는 C 의존성을 들이지 않으므로 여기서는 이미 있는 `ring`으로 확인한다). `generated_at`은 서명 안에 있어 가져오기가
+//! 지금 것보다 옛 파일을 거절한다(옛 서명 파일로 새 권고를 덮어 숨기지 못하게).
 //!
 //! 범위(`affected`)는 쉼표로 이은 조건(`<9.2.3`, `>=9.0.0,<9.2.3`, `=9.1.0`)이다. 판은 앞 `v`를 빼고 처음 `a.b.c`(또는 `a.b`)만
 //! 읽는다(꼬리는 무시 — `6.12.0-55.el10`, `9.2.0 (qemu-9.2.0-3.el10)`). 읽지 못하는 노드 판은 대조하지 않는다.
@@ -21,6 +23,8 @@ pub const ADVISORIES_NAME: &str = "default";
 pub const MAX_BYTES: usize = 1 << 20;
 /// 권고 항목 수 상한
 pub const MAX_ENTRIES: usize = 5000;
+/// 서명하는 바이트의 앞 글(쓰임 가르기): 서명 대상은 이것 ‖ 파일 바이트다.
+pub const SIGNING_CONTEXT: &[u8] = b"orbivisor-advisories-v1\n";
 
 /// 릴리스 공개 키(32바이트 16진). 릴리스 빌드가 `ORBIVISOR_TOOLS_PUBKEY`로 박는다(도구 ISO와 같은 키).
 pub const RELEASE_PUBLIC_KEY_HEX: Option<&str> = option_env!("ORBIVISOR_TOOLS_PUBKEY");
@@ -94,10 +98,36 @@ pub struct AdvisoriesSpec {
     pub count: u32,
 }
 
+/// 서명한 권고 파일
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AdvisoryFile {
+    /// 파일을 만든 때(RFC 3339)
+    pub generated_at: String,
+    pub items: Vec<Advisory>,
+}
+
+impl AdvisoryFile {
+    /// `generated_at`(유닉스 초). 읽지 못하면 None
+    pub fn generated_unix(&self) -> Option<i64> {
+        time::OffsetDateTime::parse(
+            &self.generated_at,
+            &time::format_description::well_known::Rfc3339,
+        )
+        .ok()
+        .map(|t| t.unix_timestamp())
+    }
+}
+
 impl AdvisoriesSpec {
-    /// 저장한 파일의 항목(가져올 때 확인했으므로 읽지 못하면 빈 목록)
+    /// 저장한 파일(가져올 때 확인했으므로 읽지 못하면 None)
+    pub fn file(&self) -> Option<AdvisoryFile> {
+        serde_json::from_str(&self.json).ok()
+    }
+
+    /// 저장한 파일의 항목(읽지 못하면 빈 목록)
     pub fn advisories(&self) -> Vec<Advisory> {
-        serde_json::from_str(&self.json).unwrap_or_default()
+        self.file().map(|f| f.items).unwrap_or_default()
     }
 }
 
@@ -125,18 +155,21 @@ pub enum AdvisoryError {
     BadSignatureFormat,
     #[error("the signature does not match the advisory file and the release key")]
     BadSignature,
-    #[error("the advisory file is not a JSON list of advisories: {0}")]
+    #[error("the advisory file is not {{\"generated_at\": …, \"items\": [advisories]}}: {0}")]
     Parse(String),
+    #[error("generated_at {0:?} is not an RFC 3339 time")]
+    BadTime(String),
     #[error("advisory {id}: {why}")]
     Invalid { id: String, why: String },
 }
 
-/// 서명(`sig_hex` — 64바이트 16진)을 `pubkey`로 확인한 뒤에만 파일을 읽는다. 크기는 확인 전에, 항목 수와 범위 꼴은 읽은 뒤 본다.
+/// 서명(`sig_hex` — [`SIGNING_CONTEXT`] ‖ `json`의 64바이트 16진)을 `pubkey`로 확인한 뒤에만 파일을 읽는다. 크기는 확인 전에,
+/// 만든 때·항목 수·범위 꼴은 읽은 뒤 본다.
 pub fn verify_and_parse(
     json: &[u8],
     sig_hex: &str,
     pubkey: &[u8; 32],
-) -> Result<Vec<Advisory>, AdvisoryError> {
+) -> Result<AdvisoryFile, AdvisoryError> {
     if json.len() > MAX_BYTES {
         return Err(AdvisoryError::TooLarge);
     }
@@ -146,14 +179,17 @@ pub fn verify_and_parse(
         .filter(|s| s.len() == 64)
         .ok_or(AdvisoryError::BadSignatureFormat)?;
     ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, pubkey)
-        .verify(json, &sig)
+        .verify(&[SIGNING_CONTEXT, json].concat(), &sig)
         .map_err(|_| AdvisoryError::BadSignature)?;
-    let list: Vec<Advisory> =
+    let file: AdvisoryFile =
         serde_json::from_slice(json).map_err(|e| AdvisoryError::Parse(e.to_string()))?;
-    if list.len() > MAX_ENTRIES {
+    if file.generated_unix().is_none() {
+        return Err(AdvisoryError::BadTime(file.generated_at));
+    }
+    if file.items.len() > MAX_ENTRIES {
         return Err(AdvisoryError::TooMany);
     }
-    for a in &list {
+    for a in &file.items {
         let invalid = |why: &str| AdvisoryError::Invalid {
             id: a.id.clone(),
             why: why.to_string(),
@@ -168,7 +204,7 @@ pub fn verify_and_parse(
             )));
         }
     }
-    Ok(list)
+    Ok(file)
 }
 
 /// 노드 하나의 구성 요소가 권고 하나에 걸림
@@ -279,22 +315,63 @@ mod tests {
     }
 
     fn sign(k: &Ed25519KeyPair, json: &[u8]) -> String {
-        data_encoding::HEXLOWER.encode(k.sign(json).as_ref())
+        data_encoding::HEXLOWER.encode(k.sign(&[SIGNING_CONTEXT, json].concat()).as_ref())
     }
 
-    const FILE: &str = r#"[
+    const FILE: &str = r#"{"generated_at":"2026-12-20T00:00:00Z","items":[
         {"id":"CVE-2024-0001","component":"qemu","affected":"<9.2.3","fixed":"9.2.3","severity":"high","summary":"virtio-net"},
         {"id":"CVE-2024-0002","component":"kernel","affected":">=6.0.0,<6.12.5","severity":"medium","summary":"x"}
-    ]"#;
+    ]}"#;
 
     #[test]
     fn verify_ok() {
         let k = key();
-        let list =
+        let file =
             verify_and_parse(FILE.as_bytes(), &sign(&k, FILE.as_bytes()), &public(&k)).unwrap();
+        assert_eq!(file.generated_unix(), Some(1_797_724_800));
+        let list = file.items;
         assert_eq!(list.len(), 2);
         assert_eq!(list[0].severity, AdvisorySeverity::High);
         assert_eq!(list[0].fixed.as_deref(), Some("9.2.3"));
+    }
+
+    /// `scripts/advisories-sign.sh`(openssl)가 만든 서명이 맞는다.
+    #[test]
+    fn verify_sign_script_output() {
+        let json = r#"{"generated_at":"2026-12-20T00:00:00Z","items":[{"id":"C","component":"qemu","affected":"<1.0","severity":"low"}]}"#;
+        let key =
+            parse_key("ef90d6b29a54801463f9e0c42be6789c6edc3dfe0b2e4ac2ab9709134c93f508").unwrap();
+        let sig = "ec885a3b874fe8d82361b079e0cb159a9a5ca598236ac9dddf8f964e6a59826a\
+                   ac96d470fce3f470fc3f3e40284923ce0d1d88a967029fea8c7902b2b5ed2703";
+        let sig: String = sig.split_whitespace().collect();
+        assert_eq!(
+            verify_and_parse(json.as_bytes(), &sig, &key)
+                .unwrap()
+                .items
+                .len(),
+            1
+        );
+    }
+
+    /// 앞 글 없이 파일 바이트만 서명한 것(도구 ISO `SHA256SUMS.sig`와 같은 꼴)은 받지 않는다. 옛 꼴(맨 목록)·읽지 못하는 때도 거절
+    #[test]
+    fn verify_needs_context_and_document() {
+        let k = key();
+        let bare = data_encoding::HEXLOWER.encode(k.sign(FILE.as_bytes()).as_ref());
+        assert_eq!(
+            verify_and_parse(FILE.as_bytes(), &bare, &public(&k)),
+            Err(AdvisoryError::BadSignature)
+        );
+        let list = r#"[{"id":"C","component":"qemu","affected":"<1.0","severity":"low"}]"#;
+        assert!(matches!(
+            verify_and_parse(list.as_bytes(), &sign(&k, list.as_bytes()), &public(&k)),
+            Err(AdvisoryError::Parse(_))
+        ));
+        let when = r#"{"generated_at":"yesterday","items":[]}"#;
+        assert_eq!(
+            verify_and_parse(when.as_bytes(), &sign(&k, when.as_bytes()), &public(&k)),
+            Err(AdvisoryError::BadTime("yesterday".into()))
+        );
     }
 
     #[test]
@@ -332,7 +409,10 @@ mod tests {
     fn too_many() {
         let k = key();
         let one = r#"{"id":"C","component":"qemu","affected":"<1.0","severity":"low"}"#;
-        let json = format!("[{}]", vec![one; MAX_ENTRIES + 1].join(","));
+        let json = format!(
+            r#"{{"generated_at":"2026-12-20T00:00:00Z","items":[{}]}}"#,
+            vec![one; MAX_ENTRIES + 1].join(",")
+        );
         assert!(json.len() < MAX_BYTES);
         assert_eq!(
             verify_and_parse(json.as_bytes(), &sign(&k, json.as_bytes()), &public(&k)),
@@ -343,7 +423,7 @@ mod tests {
     #[test]
     fn rejects_unreadable_range_after_verifying() {
         let k = key();
-        let json = r#"[{"id":"C","component":"qemu","affected":"before 9","severity":"low"}]"#;
+        let json = r#"{"generated_at":"2026-12-20T00:00:00Z","items":[{"id":"C","component":"qemu","affected":"before 9","severity":"low"}]}"#;
         assert!(matches!(
             verify_and_parse(json.as_bytes(), &sign(&k, json.as_bytes()), &public(&k)),
             Err(AdvisoryError::Invalid { .. })
@@ -385,7 +465,7 @@ mod tests {
 
     #[test]
     fn findings_per_node() {
-        let list: Vec<Advisory> = serde_json::from_str(FILE).unwrap();
+        let list = serde_json::from_str::<AdvisoryFile>(FILE).unwrap().items;
         let nodes = [
             node(
                 "b",

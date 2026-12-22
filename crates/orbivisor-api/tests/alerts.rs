@@ -5071,11 +5071,11 @@ async fn alert_once_per_node_for_high() {
         }
     };
     set("9.2.0").await;
-    let json = r#"[
+    let json = r#"{"generated_at":"2026-12-20T00:00:00Z","items":[
       {"id":"CVE-A","component":"qemu","affected":"<9.2.3","fixed":"9.2.3","severity":"critical"},
       {"id":"CVE-B","component":"qemu","affected":"<9.3.0","severity":"high"},
       {"id":"CVE-C","component":"qemu","affected":"<9.3.0","severity":"low"}
-    ]"#;
+    ]}"#;
     rig.env
         .cluster
         .create(&Resource::new(

@@ -19,13 +19,14 @@ fn public() -> [u8; 32] {
 }
 
 fn signed(json: &str) -> Value {
-    json!({ "json": json, "signature": hex::encode(key().sign(json.as_bytes()).as_ref()) })
+    let msg = [b"orbivisor-advisories-v1\n".as_slice(), json.as_bytes()].concat();
+    json!({ "json": json, "signature": hex::encode(key().sign(&msg).as_ref()) })
 }
 
-const FILE: &str = r#"[
+const FILE: &str = r#"{"generated_at":"2026-12-20T00:00:00Z","items":[
   {"id":"CVE-2026-0001","component":"qemu","affected":"<9.2.3","fixed":"9.2.3","severity":"high","summary":"virtio"},
   {"id":"CVE-2026-0002","component":"kernel","affected":">=6.0,<6.12.5","severity":"low","summary":"x"}
-]"#;
+]}"#;
 
 async fn with_key() -> Env {
     Env::start_with_state(|s| s.advisory_key = Some(public())).await
@@ -76,11 +77,39 @@ async fn bad_signature_and_too_large_write_nothing() {
     let (status, err) = admin.post("/advisories", body).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{err}");
     assert_eq!(err["code"], "bad_signature", "{err}");
-    let big = format!("[{}]", " ".repeat(MAX_BYTES));
+    let big = format!("{{{}}}", " ".repeat(MAX_BYTES));
     let (status, err) = admin.post("/advisories", signed(&big)).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{err}");
     assert_eq!(err["code"], "advisories_too_large", "{err}");
     assert!(stored(&env).is_none());
+}
+
+/// 지금 둔 파일보다 일찍 만든 서명 파일은 409 `advisories_older`(새 권고를 덮어 숨기지 못하게). 같거나 새 파일은 된다.
+#[tokio::test]
+async fn older_file_is_refused() {
+    let env = with_key().await;
+    let admin = env.admin().await;
+    assert_eq!(
+        admin.post("/advisories", signed(FILE)).await.0,
+        StatusCode::OK
+    );
+    let older = FILE.replace("2026-12-20T00:00:00Z", "2026-12-01T00:00:00Z");
+    let older = older.replace(r#""severity":"high""#, r#""severity":"low""#);
+    let (status, err) = admin.post("/advisories", signed(&older)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{err}");
+    assert_eq!(err["code"], "advisories_older", "{err}");
+    assert_eq!(stored(&env).unwrap().json, FILE);
+    // 같은 파일을 다시, 새 파일은 된다.
+    assert_eq!(
+        admin.post("/advisories", signed(FILE)).await.0,
+        StatusCode::OK
+    );
+    let newer = FILE.replace("2026-12-20T00:00:00Z", "2026-12-21T09:00:00+09:00");
+    assert_eq!(
+        admin.post("/advisories", signed(&newer)).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(stored(&env).unwrap().json, newer);
 }
 
 /// 이 노드에 확인 키가 없으면 409 `no_advisory_key`.

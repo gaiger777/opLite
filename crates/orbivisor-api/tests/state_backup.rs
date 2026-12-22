@@ -470,3 +470,128 @@ async fn mixed_versions_are_refused() {
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(body["code"], "cluster_upgrading", "{body}");
 }
+
+/// 설정 바꾸기와 키 만들기가 동시에 와도 서로를 되돌리지 않는다(리비전을 걸고 다시 읽어 쓴다) — 남은 키는 마지막으로 받은
+/// 복구 키의 것이다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_settings_and_key_keep_both() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    let _s3 = s3_store(&admin).await;
+    set(&admin, 3).await;
+    for keep in 4..12 {
+        let (_, (_, fp)) = tokio::join!(set(&admin, keep), new_key(&admin));
+        let (_, view) = admin.get("/cluster/state-backup").await;
+        assert_eq!(view["keep"], keep, "{view}");
+        assert_eq!(view["key_fingerprint"], fp, "{view}");
+    }
+}
+
+/// 유닉스 초 → 상태 백업 파일 이름(`YYYYMMDDTHHMMSSZ.osb`)
+fn name_at(at: i64) -> String {
+    let t = time::OffsetDateTime::from_unix_timestamp(at).unwrap();
+    format!(
+        "{:04}{:02}{:02}T{:02}{:02}{:02}Z.osb",
+        t.year(),
+        u8::from(t.month()),
+        t.day(),
+        t.hour(),
+        t.minute(),
+        t.second()
+    )
+}
+
+/// 같은 초의 이름이 이미 있으면 덮어쓰지 않고 `-1`을 붙인다. 머리를 읽지 못하는 파일은 목록에서 빠지고 보관 정리가 세지도
+/// 지우지도 않는다. `-N` 이름도 내려받을 수 있다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn same_second_name_gets_a_suffix() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    let s3 = s3_store(&admin).await;
+    let id = cluster_id(&env);
+    set(&admin, 1).await;
+    new_key(&admin).await;
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    let taken: Vec<String> = (now - 2..now + 30).map(name_at).collect();
+    for name in &taken {
+        s3.objects()
+            .put(&format!("prod/state/{id}/{name}"), b"junk".to_vec())
+            .await
+            .unwrap();
+    }
+    assert_eq!(run(&admin).await["status"]["state"], "succeeded");
+    for name in &taken {
+        assert_eq!(
+            s3.objects()
+                .get(&format!("prod/state/{id}/{name}"))
+                .await
+                .unwrap(),
+            b"junk",
+            "{name} was overwritten or removed"
+        );
+    }
+    let (status, files) = admin.get("/cluster/state-backup/files").await;
+    assert_eq!(status, StatusCode::OK, "{files}");
+    let files = files.as_array().unwrap();
+    assert_eq!(files.len(), 1, "{files:?}");
+    let name = files[0]["name"].as_str().unwrap();
+    assert!(name.ends_with("Z-1.osb"), "{name}");
+    assert!(taken.contains(&name.replace("-1.osb", ".osb")), "{name}");
+    let (_, view) = admin.get("/cluster/state-backup").await;
+    assert_eq!(view["status"]["last_file"], name, "{view}");
+    let (status, _) = admin
+        .get(&format!("/cluster/state-backup/files/{name}"))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+/// 보관 정리는 이름(쓴 노드의 시계)이 아니라 머리의 로그 위치로 오래된 것을 지운다: 시계가 앞선 노드가 쓴 듯한 먼 미래
+/// 이름의 옛 파일이 지워지고 방금 쓴 파일이 남는다. 목록도 로그 위치가 큰 것부터다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn prune_orders_by_log_index_not_name() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    let s3 = s3_store(&admin).await;
+    let id = cluster_id(&env);
+    set(&admin, 2).await;
+    new_key(&admin).await;
+    let header = state_file::StateFileHeader {
+        format: state_file::FORMAT,
+        cluster_id: id.parse().unwrap(),
+        cluster_name: "x".into(),
+        created_at: 32_503_680_000,
+        last_log_index: 1,
+        last_log_term: 1,
+        schema_version: orbivisor_cluster::store::SCHEMA_VERSION,
+        orbivisord_version: "0.1.0".into(),
+        sha256: String::new(),
+        key_fingerprint: String::new(),
+    };
+    let skewed = format!("prod/state/{id}/29991231T235959Z.osb");
+    s3.objects()
+        .put(
+            &skewed,
+            state_file::encode(&header, b"{}", &MasterKey::generate()),
+        )
+        .await
+        .unwrap();
+    assert_eq!(run(&admin).await["status"]["state"], "succeeded");
+    // 둘(보관 2): 정리하지 않는다. 목록은 로그 위치 차례(먼 미래 이름이 뒤)
+    let (_, files) = admin.get("/cluster/state-backup/files").await;
+    let names: Vec<&str> = files
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names.len(), 2, "{files}");
+    assert_eq!(names[1], "29991231T235959Z.osb", "{files}");
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    assert_eq!(run(&admin).await["status"]["state"], "succeeded");
+    let keys = state_files(&s3, &id);
+    assert_eq!(keys.len(), 2, "{keys:?}");
+    assert!(!keys.contains(&skewed), "{keys:?}");
+    let (_, view) = admin.get("/cluster/state-backup").await;
+    let last = view["status"]["last_file"].as_str().unwrap();
+    assert!(keys.iter().any(|k| k.ends_with(last)), "{keys:?} {last}");
+}

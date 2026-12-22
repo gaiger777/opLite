@@ -281,6 +281,22 @@ impl Backend for LocalBackend {
         .await
     }
 
+    async fn get_prefix(&self, key: &str, len: usize) -> Result<Vec<u8>, StoreError> {
+        let path = self.path(key)?;
+        let k = key.to_string();
+        self.blocking(move |_| {
+            let mut out = Vec::new();
+            match fs::File::open(&path).and_then(|f| {
+                std::io::Read::read_to_end(&mut std::io::Read::take(f, len as u64), &mut out)
+            }) {
+                Ok(_) => Ok(out),
+                Err(e) if e.kind() == ErrorKind::NotFound => Err(StoreError::NotFound(k)),
+                Err(e) => Err(io_err("cannot read", &path, e)),
+            }
+        })
+        .await
+    }
+
     async fn head(&self, key: &str) -> Result<Option<ObjectMeta>, StoreError> {
         let path = self.path(key)?;
         self.blocking(move |_| match fs::metadata(&path) {
