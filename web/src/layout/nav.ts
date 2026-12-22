@@ -337,6 +337,8 @@ export const GROUPS: NavGroup[] = [
           // 업데이트 채널·클러스터 업그레이드(계획 118)
           { to: "/settings/updates", key: "nav.settingsUpdates", kind: "settings" },
           { to: "/settings/ha", key: "nav.settingsHa", kind: "settings" },
+          // 클러스터 상태 백업(계획 143-2c): admin만(`cluster.admin`)
+          { to: "/settings/state-backup", key: "nav.settingsStateBackup", admin: true },
           { to: "/settings/resources", key: "nav.settingsResources", kind: "settings" },
           { to: "/settings/notifications", key: "nav.notificationTargets", admin: true },
           // AI 도우미(계획 84): 키·공급자·도구 묶음·가리기·한도 — admin만

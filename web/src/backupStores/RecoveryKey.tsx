@@ -60,6 +60,7 @@ export function RecoveryKeyView({
   warning: givenWarning,
   printTitle,
   downloadName,
+  onCopied,
 }: {
   store: string;
   fingerprint?: string;
@@ -73,6 +74,8 @@ export function RecoveryKeyView({
   printTitle?: string;
   /** 주면 이 이름의 `.txt` 내려받기 단추를 보인다. */
   downloadName?: string;
+  /** 복구 키를 복사한 뒤에 부른다(복사해야 닫히는 대화상자 — 상태 백업) */
+  onCopied?(): void;
 }) {
   const { t } = useTranslation();
   const qr = useRef<HTMLDivElement>(null);
@@ -109,7 +112,7 @@ export function RecoveryKeyView({
           <QrCode text={recoveryKey} label={t("backupStores.key.qr", { name: store })} />
         </div>
         <div className="flex items-center gap-2">
-          <CopyButton text={recoveryKey} label={t("backupStores.key.copy")} />
+          <CopyButton text={recoveryKey} label={t("backupStores.key.copy")} onCopied={onCopied} />
           <Button
             type="button"
             variant="outline"

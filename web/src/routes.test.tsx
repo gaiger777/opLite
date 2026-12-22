@@ -220,6 +220,7 @@ it.each([
       "General",
       "Updates",
       "High availability",
+      "State backup",
       "Resources & CPU",
       "License",
       "Notification targets",
