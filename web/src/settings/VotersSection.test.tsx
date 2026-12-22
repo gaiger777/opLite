@@ -81,12 +81,12 @@ it("shows the limit with live membership and saves a new limit", async () => {
   const patches = setup();
   renderPage(<SettingsPage />, { path: "/settings/ha" });
   const quorum = await card();
-  // 저장한 적 없으면 기본 5
-  expect(within(quorum).getByText("Up to 5")).toBeInTheDocument();
+  // 저장한 적 없으면 기본 3(사용자 2026-12-23)
+  expect(within(quorum).getByText("Up to 3")).toBeInTheDocument();
   expect(within(quorum).getByText("Default")).toBeInTheDocument();
-  expect(within(quorum).getByRole("radio", { name: "5" })).toBeChecked();
+  expect(within(quorum).getByRole("radio", { name: "3" })).toBeChecked();
   expect(
-    within(quorum).getByText("5 voters — cluster management keeps working with up to 2 down."),
+    within(quorum).getByText("3 voters — cluster management keeps working with up to 1 down."),
   ).toBeInTheDocument();
   // 과반을 잃으면 생기는 일, 역할 넷과 권장 구성(사용자 2026-12-21)
   expect(within(quorum).getByText(/If a majority goes down \(e\.g\. 2 of 3\)/)).toBeInTheDocument();
@@ -100,22 +100,23 @@ it("shows the limit with live membership and saves a new limit", async () => {
   expect(live).toHaveTextContent("node-b· rack-b");
   expect(live).toHaveTextContent("witness-1· witness");
   expect(live).not.toHaveTextContent("node-c");
-  // 노드 6대 ≥ 5 — 알림 없음
+  // 상한 3, 투표 멤버 3 — 알림 없음
   expect(within(quorum).queryByText(/always odd/)).not.toBeInTheDocument();
   await expectNoAxeViolations(quorum);
 
-  await userEvent.click(within(quorum).getByRole("radio", { name: "3" }));
+  await userEvent.click(within(quorum).getByRole("radio", { name: "5" }));
   expect(
-    within(quorum).getByText("3 voters — cluster management keeps working with up to 1 down."),
+    within(quorum).getByText("5 voters — cluster management keeps working with up to 2 down."),
   ).toBeInTheDocument();
   expect(bar()).toHaveTextContent("1 change — Voting members");
   await saveAll();
   expect(await screen.findByText("Settings saved.")).toBeInTheDocument();
-  expect(patches).toEqual([{ voters: 3 }]);
+  expect(patches).toEqual([{ voters: 5 }]);
 });
 
 it("tells how many voters there really are — always odd", async () => {
   setup({
+    settings: { ...SETTINGS, spec: { ...SETTINGS.spec, voters: 5 } },
     members: [
       member("n1", "node-a", "voter"),
       member("n2", "node-b", "voter"),
@@ -225,14 +226,14 @@ it("shows the server's validation error on the card", async () => {
   });
   renderPage(<SettingsPage />, { path: "/settings/ha" });
   const quorum = await card();
-  await userEvent.click(within(quorum).getByRole("radio", { name: "3" }));
+  await userEvent.click(within(quorum).getByRole("radio", { name: "5" }));
   await saveAll();
   expect(await within(quorum).findByRole("alert")).toHaveTextContent(
     "voters must be 3 or 5 (got 4)",
   );
-  expect(patches).toEqual([{ voters: 3 }]);
+  expect(patches).toEqual([{ voters: 5 }]);
   // 고른 값은 남는다(다시 저장할 수 있게)
-  expect(within(quorum).getByRole("radio", { name: "3" })).toBeChecked();
+  expect(within(quorum).getByRole("radio", { name: "5" })).toBeChecked();
 });
 
 it("finds the row from the settings search", async () => {

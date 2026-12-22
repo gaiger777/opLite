@@ -16,9 +16,9 @@ import { patchSettings, settingsError } from "@/settings/save";
 
 type Member = components["schemas"]["MemberView"];
 
-/** 서버가 받는 투표 멤버 상한(홀수)과 기본값 — `VOTER_LIMITS`·`DEFAULT_VOTERS`(옛 7은 서버가 5로, 옛 1은 3으로 본다) */
+/** 서버가 받는 투표 멤버 상한(홀수)과 기본값 — `VOTER_LIMITS`·`DEFAULT_VOTERS`(옛 7은 서버가 5로, 옛 1은 3으로, 고를 수 없는 값은 기본 3으로 본다) */
 const LIMITS = [3, 5] as const;
-const DEFAULT_VOTERS = 5;
+const DEFAULT_VOTERS = 3;
 
 /** 지금 멤버 역할별 수 */
 export function roleCounts(members: readonly Pick<Member, "role">[]) {
@@ -43,7 +43,13 @@ export function VotersSection({ write, order }: { write: boolean; order: number 
   const [error, setError] = useState<string | null>(null);
   const stored = settings.data?.spec.voters ?? DEFAULT_VOTERS;
   const current =
-    stored === 1 ? 3 : (LIMITS as readonly number[]).includes(stored) ? stored : DEFAULT_VOTERS;
+    stored === 1
+      ? 3
+      : stored === 7
+        ? 5
+        : (LIMITS as readonly number[]).includes(stored)
+          ? stored
+          : DEFAULT_VOTERS;
   const voters = chosen ?? current;
   const name = t("settingsUi.voters.name");
   const title = t("settingsUi.voters.title");

@@ -172,7 +172,7 @@ it("saves the changed cards in order and shows which one failed", async () => {
   renderPage(<SettingsPage />, { path: "/settings/ha" });
   // 화면 아래 카드부터 고쳐도 저장은 위에서 아래 차례다.
   const quorum = await card("Cluster quorum");
-  await userEvent.click(within(quorum).getByRole("radio", { name: "3" }));
+  await userEvent.click(within(quorum).getByRole("radio", { name: "5" }));
   const ha = await card("High availability");
   const row = ha.querySelector<HTMLElement>('[data-setting="shutdown"]')!;
   await userEvent.click(
@@ -187,7 +187,7 @@ it("saves the changed cards in order and shows which one failed", async () => {
   // 카드마다 PATCH 하나, 앞 저장의 revision을 이어 쓴다.
   expect(sent).toEqual([
     { ifMatch: "0", body: { shutdown_policy: "migrate" } },
-    { ifMatch: "1", body: { voters: 3 } },
+    { ifMatch: "1", body: { voters: 5 } },
   ]);
   expect(within(bar()).getByRole("alert")).toHaveTextContent(
     "Could not save: Cluster quorum. See the error on the card. High availability saved.",
@@ -207,10 +207,10 @@ it("reverts every changed card from the save bar", async () => {
   );
   await userEvent.selectOptions(within(row).getByLabelText("HA VMs on host shutdown"), "migrate");
   const quorum = await card("Cluster quorum");
-  await userEvent.click(within(quorum).getByRole("radio", { name: "3" }));
+  await userEvent.click(within(quorum).getByRole("radio", { name: "5" }));
   expect(bar()).toHaveTextContent("2 changes");
   await userEvent.click(within(bar()).getByRole("button", { name: "Revert" }));
-  expect(within(quorum).getByRole("radio", { name: "5" })).toBeChecked();
+  expect(within(quorum).getByRole("radio", { name: "3" })).toBeChecked();
   expect(row).toHaveTextContent("Conditional");
   expect(screen.queryByRole("region", { name: "Save bar" })).not.toBeInTheDocument();
 });

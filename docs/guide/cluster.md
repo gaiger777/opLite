@@ -648,10 +648,13 @@ orbivisorctl --server https://<대기 노드>:8006 cluster promote --confirm <�
 §5·§6·§14·§15).
 
 ```bash
-orbivisorctl settings set voters=3   # 투표 멤버 상한 3|5(기본 5, 위트니스도 센다, 옛 7은 5로·옛 1은 3으로 봄)
+orbivisorctl settings set voters=5   # 투표 멤버 상한 3|5(기본 3, 위트니스도 센다, 옛 7은 5로·옛 1은 3으로 봄)
 orbivisorctl node list               # VOTER 열: true 투표 멤버, false learner·관찰 노드, - 멤버십에 없음
 orbivisorctl cluster status          # ROLE 열: voter | learner | observer
 ```
+
+기본 상한은 3이다(2026-12-23 전 판은 5). 상한을 고른 적 없는 클러스터를 이 판으로 올리면 리더가 투표 멤버를 한 번에
+하나씩, 과반을 지키며 3으로 줄인다. 5대로 두려면 업그레이드 전에 `settings set voters=5`로 고른다.
 
 ```toml
 # /etc/orbivisor/orbivisord.toml (노드마다, 선택)

@@ -21,6 +21,7 @@ use orbivisor_types::cluster::{ClusterSpec, ClusterStatus};
 use orbivisor_types::node::{NodeSpec, NodeStatus};
 use orbivisor_types::resource::Resource;
 use orbivisor_types::runtime::ImageFormat;
+use orbivisor_types::settings::{SETTINGS_NAME, SettingsSpec};
 use orbivisor_types::storage::{Volume, VolumeSpec};
 use tempfile::TempDir;
 use tokio::task::JoinHandle;
@@ -80,7 +81,7 @@ struct Harness {
 }
 
 impl Harness {
-    /// 노드 `1..=5`를 투표 멤버로 초기화하고 클러스터 정보와 Node 기록(`zones`의 zone, 기능 `voter-limit`)을 만든
+    /// 노드 `1..=5`를 투표 멤버로 초기화하고 클러스터 정보, 설정 `voters = 5`와 Node 기록(`zones`의 zone, 기능 `voter-limit`)을 만든
     /// 뒤 나머지를 learner로 더한다. learner가 모두 따라잡은 뒤 `without_observer`가 아닌 노드가 기능 `observer`를
     /// 알린다(그 전에는 아무도 내리지 않으므로, 따라잡는 중인 learner가 먼저 내려가지 않는다).
     async fn start(zones: &[&str], without_observer: &[u64]) -> Self {
@@ -109,6 +110,15 @@ impl Harness {
         );
         info.status = ClusterStatus::default();
         h.get(1).create(&info).await.unwrap();
+        // 이 시나리오는 투표 멤버 다섯을 전제한다(기본값은 3)
+        let settings = SettingsSpec {
+            voters: Some(5),
+            ..SettingsSpec::default()
+        };
+        h.get(1)
+            .create(&Resource::new(SETTINGS_NAME, settings))
+            .await
+            .unwrap();
         for (i, zone) in (1..=n).zip(zones) {
             h.register(i, zone).await;
         }
