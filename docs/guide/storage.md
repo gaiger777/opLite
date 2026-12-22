@@ -791,7 +791,13 @@ orbivisorctl pool set san --no-chap                  # CHAP 끄기(세션은 끊
   `lvm-shared-qcow2`를 알 때 qcow2, 아니면 raw로 정한다(섞인 판에서 qcow2를 청하면 **409** `cluster_upgrading`, 배치는
   qcow2 공유 LVM 디스크를 모르는 노드에 VM을 놓지 않는다). 웹 빈 볼륨 빠른 카드는 공유 LVM 풀이면 형식 칩에서 qcow2(기본, "스냅샷 됨·0 채우기 없이
   곧바로")·raw("스냅샷 없음·조금 빠름")를 고르고, VM 빌더의 새 디스크도 같은 기본 형식으로 만든다. 공유 LVM 디스크는 QEMU에 `discard=unmap`으로 붙어 게스트 TRIM이 qcow2를
-  거쳐 LV(배열 씬 LUN이면 배열)까지 간다.
+  거쳐 LV(배열 씬 LUN이면 배열)까지 간다. 실제 확인(2026-12-23, Rocky 10 랩, LIO fileio LUN): 게스트에서 500 MiB를 쓰고 지운 뒤
+  `fstrim`하면 qcow2 할당이 쓰기 전으로 돌아오고, LUN이 UNMAP을 알리면 LUN 쪽 파일도 그만큼(약 500 MiB) 줄었다. 배열에서 UNMAP을
+  **나중에** 켰다면(LIO `emulate_tpu=1` 등) 노드마다 `echo 1 > /sys/block/sdX/device/rescan`으로 LUN을 다시 읽고, 이미 켜진 LV는
+  장치 제한이 켤 때 정해지므로 같은 표를 다시 올리며(`lvchange --refresh`로는 안 바뀌었다 — `N=VG-LV; dmsetup table $N |
+  dmsetup reload $N && dmsetup resume $N`), 그동안 TRIM이 "지원 안 함"을 한 번 받은
+  QEMU는 그 디스크의 discard를 끈 채로 두므로 역시 VM을 껐다 켠다. 배열 UNMAP이 꺼져 있어도 qcow2 안의 공간은 반환된다(VG 공간은
+  LV가 두꺼워 그대로).
 - **스냅샷(qcow2만).** 공유 LVM qcow2 디스크는 파일 풀처럼 qcow2 **내부 스냅샷**이다 — VM 스냅샷(메모리 포함)·예약 스냅샷·
   되돌리기·지우기·볼륨 스냅샷·실행 중 풀 백업이 되고, 디렉터리·NFS qcow2 디스크와 섞어도 된다(블록 풀과는 안 된다). 스냅샷이
   디스크 쓰기를 막지 않게 찍기 전에 LV를 **최악 몫**(스냅샷마다 디스크 한 벌 + 메모리 상태)까지 `lvextend`로 미리 늘리고
