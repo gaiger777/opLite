@@ -599,6 +599,10 @@ pub enum AlertCondition {
     /// 노드의 감사 로그 해시 사슬이 깨짐(계획 127-1 — 기능 `audit-chain`, 리더가 노드 상태 `audit.broken`으로 평가, 대상 노드):
     /// 노드가 켤 때와 1시간마다 자기 로그를 확인해 고친·지운·끼워 넣은 줄이나 닻보다 짧은 로그를 찾았다. 값 글은 까닭.
     AuditChainBroken,
+    /// 노드의 구성 요소 판이 높음 이상 권고에 걸림(계획 143-5b — 기능 `security-advisories`, 리더가 가져온 권고 파일과 노드 상태
+    /// `components`로 평가, 대상 노드): 노드마다 한 건이고 값 글은 걸린 권고(id·구성 요소·지금 판·고친 판). 판을 올리거나 고친
+    /// 권고 파일을 가져오면 풀린다.
+    SecurityAdvisory,
 }
 
 /// 자동 교체 계열 끝을 미리 알리는 기간(초, `remote_token_expiring`)
@@ -874,6 +878,7 @@ impl AlertCondition {
             Self::RemoteTokenExpiring { .. } => "remote_token_expiring",
             Self::TokenReuseDetected => "token_reuse_detected",
             Self::AuditChainBroken => "audit_chain_broken",
+            Self::SecurityAdvisory => "security_advisory",
         }
     }
 
@@ -1134,6 +1139,16 @@ impl AlertCondition {
         matches!(self, Self::AuditChainBroken)
     }
 
+    /// 계획 143-5b 조건(기능 `security-advisories`)인지. 트리면 잎 가운데 하나라도
+    pub fn is_security_advisory(&self) -> bool {
+        if self.is_tree() {
+            return tree::leaves(self)
+                .iter()
+                .any(|(_, t)| t.condition.is_security_advisory());
+        }
+        matches!(self, Self::SecurityAdvisory)
+    }
+
     /// 계획 94-6 조건(기능 `gpu`)인지. 트리에는 들지 않는다.
     pub fn is_gpu(&self) -> bool {
         matches!(
@@ -1185,7 +1200,8 @@ impl AlertCondition {
             | Self::NodeUnstable
             | Self::RemoteTokenExpiring { .. }
             | Self::TokenReuseDetected
-            | Self::AuditChainBroken => Evaluator::Leader,
+            | Self::AuditChainBroken
+            | Self::SecurityAdvisory => Evaluator::Leader,
             Self::CertificateRenewFailed { .. } | Self::ApplySetDrift => Evaluator::Leader,
             c if c.is_sdn()
                 || c.is_backup_store()
@@ -1241,7 +1257,8 @@ impl AlertCondition {
             | Self::NodeTrustUnapproved
             | Self::DhcpFailing
             | Self::NodeUnstable
-            | Self::AuditChainBroken => SubjectKind::Node,
+            | Self::AuditChainBroken
+            | Self::SecurityAdvisory => SubjectKind::Node,
             Self::GpuPoolExhausted => SubjectKind::GpuPool,
             Self::RecoveryCheckFailed => SubjectKind::RecoveryCheck,
             // 노드·풀의 예측도 울리지만(대상 종류는 경보마다) 규칙의 대표 대상은 클러스터다.
@@ -2957,6 +2974,12 @@ pub fn default_safety_rules() -> Vec<(&'static str, AlertRuleSpec)> {
             "default-audit-chain-broken",
             rule(AlertCondition::AuditChainBroken, Severity::Critical, 0),
         ),
+        // 계획 143-5b: 높음 이상 권고에 걸린 노드(warning — 기능 `security-advisories`, 모든 노드가 알 때 깐다). 권고 파일을
+        // 가져오거나 노드 판이 바뀔 때만 바뀌므로 곧바로 울린다.
+        (
+            "default-security-advisory",
+            rule(AlertCondition::SecurityAdvisory, Severity::Warning, 0),
+        ),
     ]
 }
 
@@ -2984,6 +3007,24 @@ mod tests {
         assert_eq!(
             (spec.condition.clone(), spec.severity),
             (c, Severity::Critical)
+        );
+    }
+
+    /// 계획 143-5b: 권고 조건은 리더가 노드마다 평가하고 기능 `security-advisories`이며, 기본 규칙이 있다.
+    #[test]
+    fn security_advisory_condition() {
+        let c: AlertCondition =
+            serde_json::from_value(json!({ "kind": "security_advisory" })).unwrap();
+        assert_eq!(c, AlertCondition::SecurityAdvisory);
+        assert_eq!(c.kind(), "security_advisory");
+        assert_eq!(c.evaluator(), Evaluator::Leader);
+        assert_eq!(c.subject_kind(), SubjectKind::Node);
+        assert!(c.is_security_advisory() && !c.is_event() && !c.is_audit_chain());
+        assert!(!AlertCondition::NodeOffline.is_security_advisory());
+        assert!(
+            default_safety_rules()
+                .iter()
+                .any(|(n, s)| *n == "default-security-advisory" && s.condition == c)
         );
     }
 
@@ -3341,7 +3382,7 @@ mod tests {
             );
             assert!(names.insert(*name));
         }
-        assert_eq!(rules.len(), 37);
+        assert_eq!(rules.len(), 38);
         assert_eq!(
             rules
                 .iter()
@@ -3362,6 +3403,7 @@ mod tests {
             || s.condition.is_ha_flap()
             || s.condition.is_token_policy()
             || s.condition.is_audit_chain()
+            || s.condition.is_security_advisory()
             || PLAN79_DEFAULT_RULES.contains(n)
             || (s.condition.is_capacity() && PLAN81_DEFAULT_RULES.contains(n))));
         let sev = |n: &str| rules.iter().find(|(x, _)| *x == n).unwrap().1.severity;

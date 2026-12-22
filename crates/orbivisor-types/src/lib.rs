@@ -2,6 +2,7 @@
 
 pub mod acme;
 pub mod admission;
+pub mod advisory;
 pub mod ai;
 pub mod alert;
 pub mod apply_set;

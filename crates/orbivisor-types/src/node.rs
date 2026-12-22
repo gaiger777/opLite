@@ -1025,6 +1025,7 @@ pub const FEATURES: &[&str] = &[
     SINGLE_VOTER,
     GUEST_AGENT_UPDATE,
     GUEST_TOOLS_RERUN,
+    SECURITY_ADVISORIES,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -1355,6 +1356,9 @@ pub const GUEST_AGENT_UPDATE: &str = "guest-agent-update";
 /// 다시 깔기가 설치를 다시 돌게(계획 141): `GuestToolsStatus.reinstall`(다시 깔기 표). 옛 노드는 그 칸을 풀지 못하므로 모든
 /// 노드가 알릴 때만 다시 깔기가 표를 쓴다(아니면 표 없이 지금처럼).
 pub const GUEST_TOOLS_RERUN: &str = "guest-tools-rerun";
+/// 취약점 권고 파일(계획 143-5b): 종류 `advisories`, 경보 조건 `security_advisory`. 옛 노드는 새 종류·조건을 풀지 못하므로 가져오기와
+/// 그 조건의 규칙은 모든 노드가 알릴 때만 받는다(리더도 그때 기본 규칙을 깐다).
+pub const SECURITY_ADVISORIES: &str = "security-advisories";
 /// 볼륨을 지울 때 남은 데이터 지우기(계획 127-5): 풀 `wipe_on_delete`. 옛 노드는 풀의 새 칸을 풀지 못하므로 `none`이 아닌 값은
 /// 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
 pub const VOLUME_WIPE: &str = "volume-wipe";
@@ -2223,6 +2227,7 @@ mod tests {
                 "single-voter",
                 "guest-agent-update",
                 "guest-tools-rerun",
+                "security-advisories",
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
@@ -2655,6 +2660,13 @@ mod tests {
     fn guest_tools_rerun_feature() {
         assert_eq!(GUEST_TOOLS_RERUN, "guest-tools-rerun");
         assert!(FEATURES.contains(&GUEST_TOOLS_RERUN));
+    }
+
+    /// 계획 143-5b: 권고 파일 가져오기와 경보 조건을 알린다.
+    #[test]
+    fn security_advisories_feature() {
+        assert_eq!(SECURITY_ADVISORIES, "security-advisories");
+        assert!(FEATURES.contains(&SECURITY_ADVISORIES));
     }
 
     /// 계획 107-1: 내장 DHCP 상태가 없으면 옛 노드 상태 그대로, 있으면 왕복한다(오류가 없으면 쓰지 않는다).

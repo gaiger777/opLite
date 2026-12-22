@@ -128,11 +128,13 @@ pub enum Kind {
     ClusterUpgrade,
     /// 스마트 랙 PDU — 콘센트 계량·제어(계획 123)
     Pdu,
+    /// 서명된 취약점 권고 파일 — 이름 `default` 하나(계획 143-5b)
+    Advisories,
 }
 
 impl Kind {
     /// 모든 종류(선언 순서). 종류마다 도는 시험과 권한 표가 쓴다.
-    pub const ALL: [Kind; 64] = [
+    pub const ALL: [Kind; 65] = [
         Kind::Vm,
         Kind::StoragePool,
         Kind::Volume,
@@ -197,6 +199,7 @@ impl Kind {
         Kind::AlertSilence,
         Kind::ClusterUpgrade,
         Kind::Pdu,
+        Kind::Advisories,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -265,6 +268,7 @@ impl Kind {
             Kind::AlertSilence => "alert-silence",
             Kind::ClusterUpgrade => "cluster-upgrade",
             Kind::Pdu => "pdu",
+            Kind::Advisories => "advisories",
         }
     }
 
@@ -341,7 +345,9 @@ impl Kind {
             | Kind::FlowWatch
             | Kind::FlowSuggestion
             // 계획 105: 리더의 challenge가 10분마다 바뀐다(승인·취소는 감사 기록에 남는다).
-            | Kind::NodeTrust => false,
+            | Kind::NodeTrust
+            // 계획 143-5b: 권고 파일은 서명한 덩어리 그대로다(가져오기는 감사 기록에 남는다).
+            | Kind::Advisories => false,
         }
     }
 
@@ -491,7 +497,7 @@ mod tests {
         assert_eq!(set.len(), Kind::ALL.len());
         assert_eq!(
             Kind::ALL.last().map(|k| k.as_str()),
-            Some("pdu"),
+            Some("advisories"),
             "새 종류는 ALL 끝에도 더한다"
         );
         assert_eq!(Kind::parse("apply-set"), Some(Kind::ApplySet));

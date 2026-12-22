@@ -1531,6 +1531,7 @@ pub(crate) mod tests {
                 "single-voter",
                 "guest-agent-update",
                 "guest-tools-rerun",
+                "security-advisories",
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1674,6 +1675,7 @@ pub(crate) mod tests {
                 "single-voter",
                 "guest-agent-update",
                 "guest-tools-rerun",
+                "security-advisories",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1836,6 +1838,7 @@ pub(crate) mod tests {
                 "single-voter",
                 "guest-agent-update",
                 "guest-tools-rerun",
+                "security-advisories",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -2177,6 +2180,7 @@ pub(crate) mod tests {
                     "single-voter",
                     "guest-agent-update",
                     "guest-tools-rerun",
+                    "security-advisories",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
                 started_at: Some(process_started_at()),

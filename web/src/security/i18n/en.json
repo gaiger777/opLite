@@ -1,6 +1,35 @@
 {
   "securityBaseline": {
     "intro": "Compares nodes, VMs and cluster settings with the security baseline. Checks the server cannot read count as unknown and leave the score.",
+    "advisories": {
+      "title": "Known vulnerabilities",
+      "never": "No advisory file has been imported.",
+      "imported": "Comparing node versions with {{count}} advisories imported at {{at}}.",
+      "upload": "Upload advisory file",
+      "uploadHint": "Choose advisories.json signed with the release key and its signature file. It is imported only if the signature matches.",
+      "uploadSubmit": "Upload",
+      "file": "Advisory file",
+      "signature": "Signature file",
+      "badSignature": "The signature file must be a 64-byte Ed25519 signature or its hex.",
+      "howTo": "How to upload",
+      "howToText": "Get advisories.json and advisories.json.sig from the release and upload them here, or import them with orbivisorctl advisories import. Upgrade affected components one node at a time after draining it. Guide: docs/guide/patching.md.",
+      "noKey": "This node has no advisory key, so uploads are refused. Use a release build or set [security] advisory_public_key in orbivisord.toml.",
+      "none": "No node is affected by an advisory.",
+      "col": {
+        "node": "Node",
+        "component": "Component",
+        "current": "Version",
+        "fixed": "Fixed in",
+        "id": "Advisory",
+        "severity": "Severity"
+      },
+      "severity": {
+        "critical": "Critical",
+        "high": "High",
+        "medium": "Medium",
+        "low": "Low"
+      }
+    },
     "score": "Score",
     "scoreLabel": "Security score {{score}} of 100",
     "counts": {

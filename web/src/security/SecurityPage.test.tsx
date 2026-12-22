@@ -34,6 +34,9 @@ function open(items = ITEMS, score = 40) {
   server.use(
     http.get(apiUrl("/security-baseline"), () => HttpResponse.json({ score, items })),
     http.get(apiUrl("/key-providers"), () => HttpResponse.json({ revision: 1, items: [] })),
+    // 알려진 취약점 칸(계획 143-5b, 관리자)
+    http.get(apiUrl("/advisories"), () => HttpResponse.json({ key: true, count: 0 })),
+    http.get(apiUrl("/advisories/findings"), () => HttpResponse.json({ items: [] })),
   );
   return renderPage(<SecurityPage />, { path: "/security" });
 }

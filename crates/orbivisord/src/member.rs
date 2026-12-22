@@ -985,6 +985,8 @@ impl Member {
             state.fleet_tunnels = fleet_tunnels;
             state.fleet_receiver = Some(incoming.clone());
             state.keys = key_ring.clone();
+            // 권고 파일 확인 키(계획 143-5b — 설정을 읽을 때 이미 확인했다)
+            state.advisory_key = config.security.advisory_key()?;
             // 헬스 체크가 실행기 확인과 HA 리스(아래에서 띄운 뒤)를 본다.
             state.runtimes = runtimes;
             // 노드 2대 넘겨받기(계획 142): 올라가거나 물러날 때 데몬을 다시 시작한다(systemd가 다시 띄운다).

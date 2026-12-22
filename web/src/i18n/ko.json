@@ -4662,7 +4662,8 @@
       "node_untrusted": "노드 신뢰 안 됨(TPM 증명)",
       "node_trust_unapproved": "노드 호스트 신뢰 승인 전",
       "dhcp_failing": "내장 DHCP 실패(노드)",
-      "audit_chain_broken": "감사 로그 변조 의심(노드)"
+      "audit_chain_broken": "감사 로그 변조 의심(노드)",
+      "security_advisory": "알려진 취약점(노드)"
     },
     "metric": {
       "cpu": "CPU %",
@@ -4722,6 +4723,7 @@
       "node_power_off": "노드 전원 꺼짐",
       "dhcp_failing": "내장 DHCP 실패(노드)",
       "audit_chain_broken": "감사 로그 변조 의심(노드)",
+      "security_advisory": "알려진 취약점(노드)",
       "flow_denied": "막힌 연결(흐름)",
       "gpu_ecc_uncorrectable": "GPU 고칠 수 없는 ECC 오류",
       "gpu_missing": "GPU 사라짐",

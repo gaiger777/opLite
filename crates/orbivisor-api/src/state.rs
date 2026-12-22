@@ -170,6 +170,9 @@ pub struct AppState {
     pub pdu: Arc<crate::pdu::PduMemory>,
     /// 노드 2대 자동 넘겨받기(계획 142 — opld가 띄운다). 없으면 `GET /cluster/failover`는 `off`다.
     pub failover: Option<Arc<crate::failover::Failover>>,
+    /// 권고 파일 서명 확인 키(계획 143-5b): 기본은 빌드에 박은 릴리스 키, opld는 `[security] advisory_public_key`가 있으면 그것.
+    /// 없으면 `POST /advisories`가 409다.
+    pub advisory_key: Option<[u8; 32]>,
 }
 
 impl AppState {
@@ -260,6 +263,7 @@ impl AppState {
             fleet_tunnels,
             fleet_receiver: None,
             failover: None,
+            advisory_key: orbivisor_types::advisory::release_key(),
         }
     }
 }

@@ -472,3 +472,5 @@
 1 0ba87e89e2916579018592ae0d5d9a8047382113d6e3bf58bd5f6ee018ed5a42
 # 계획 143-5a: NodeStatus.components(구성 요소 판 — 비면 쓰지 않음, 앞 판은 모르는 칸을 무시) → 같은 번호
 1 b8ccc4a90027c0e135a11540a22deeef5464680c07222e8d94b95d2983068ec2
+# 계획 143-5b: 종류 advisories(AdvisoriesSpec — 서명한 권고 파일), 경보 조건 security_advisory, 기능 security-advisories(가져오기·조건 규칙·기본 규칙은 모든 노드가 알 때만 — 옛 노드는 새 종류·조건을 쓰지 않음) → 같은 번호
+1 f552748574b882fcb2211069bf3d8aa3e0d5aa92b91c932c7c00857ccc16b05e

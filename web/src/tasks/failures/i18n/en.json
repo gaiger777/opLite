@@ -538,6 +538,10 @@
     "audit_chain_broken": {
       "cause": "While checking its own audit log hash chain (at start and every hour), the node found changed, missing or inserted lines, or a log shorter than the reference kept in the cluster. Someone may have edited the audit log on the node.",
       "fix": "Open Verify integrity on the audit page to see the file and line, and compare them with the copies sent to syslog (journald, rsyslog) or your SIEM. Investigate root access to that node. The alert clears when a later check finds no problems (for example after the lines rotate away)."
+    },
+    "security_advisory": {
+      "cause": "The imported advisory file has high or critical advisories whose range covers a component version this node reports (QEMU, kernel, OVS, OVN, swtpm, …).",
+      "fix": "See the fixed versions under Known vulnerabilities on the security check page. Drain the nodes one at a time, upgrade the package and bring the node back (guide docs/guide/patching.md). The alert clears when the node reports the new version."
     }
   },
   "taskReasons": {
