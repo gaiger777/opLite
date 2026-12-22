@@ -7,6 +7,13 @@ import { usePermissions } from "@/auth/usePermissions";
 import { GUIDE_STEPS, type GuideStep, guideId } from "@/guide/steps";
 import { openHelp } from "@/help/help";
 
+/** '이 화면은'·'처음 할 일' 중 보이는 칸 수(0~2)에 따른 넓은 화면의 열 — 칸이 적으면 남은 너비를 다 쓴다 */
+const COLUMNS = [
+  "",
+  "md:grid-cols-2",
+  "md:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1.2fr)]",
+];
+
 /**
  * 처음 할 일 한 줄: 그 종류 목록으로 저절로 체크, 안 했으면 바로 가는 링크(갈 곳이 없으면 글로만). 이 화면 자신의 만들기로
  * 가는 일(`nav` 또는 `nav/-new`)은 링크 없이 글로만 둔다 — 그 단추는 화면 머리에 하나만 있다.
@@ -81,7 +88,9 @@ export function PageGuide({
       className="mt-1 flex items-start gap-2 rounded-md bg-muted/70 px-3 py-2 text-[13px] text-muted-foreground"
     >
       <BookOpen aria-hidden className="mt-0.5 size-3.5 shrink-0" />
-      <div className="grid min-w-0 flex-1 gap-x-6 gap-y-2 md:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1.2fr)]">
+      <div
+        className={`grid min-w-0 flex-1 gap-x-6 gap-y-2 ${COLUMNS[Number(!!intro) + Number(steps.length > 0)]}`}
+      >
         {intro && (
           <div>
             <h2 className="mb-0.5 text-xs font-medium text-foreground">{t("pageGuide.what")}</h2>
