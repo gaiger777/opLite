@@ -469,6 +469,10 @@ async fn a_rejoining_node_explains_an_old_leader_and_keeps_a_mark_it_cannot_remo
     assert_eq!(s.problem, Some(FailoverProblem::RejoinOldLeader));
     assert_eq!(s.role, FailoverRole::Standby);
     assert!(pair.dirs[1].path().join(REJOIN_FILE).exists());
+    // 리더가 답하지 않으면 옛 버전 알림을 거둔다.
+    *b.ask.error.lock().unwrap() = Some(AskError::Down("unreachable".into()));
+    b.failover.tick().await;
+    assert_eq!(b.failover.status().problem, None);
 
     // 표시를 지우지 못함(디렉터리라 remove_file이 실패): 따라잡았어도 선거를 켜지 않고 표시가 남는다.
     std::fs::remove_file(pair.dirs[1].path().join(REJOIN_FILE)).unwrap();

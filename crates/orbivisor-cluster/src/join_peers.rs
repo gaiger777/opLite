@@ -1,6 +1,7 @@
 //! 멤버십이 아직 없는 노드(막 합류했거나 저장소를 옆으로 옮기고 돌아오는 중)가 노드 간 호출을 받을 노드. 멤버십이 없으면
 //! 누가 구성원인지 모르므로, 클러스터 CA가 서명한 인증서면 무엇이든(빠진 노드의 것까지) 받아 그 노드가 가짜 로그·스냅숏으로
-//! 이 노드를 채울 수 있었다. 그래서 합류할 때 받은 투표 멤버(돌아오는 중이면 상대 노드)를 적어 두고 그 노드만 받는다.
+//! 이 노드를 채울 수 있었다. 그래서 합류할 때 받은 멤버(돌아오는 중이면 상대 노드)를 적어 두고 그 노드만 받는다. 멤버십을
+//! 가진 저장소로 켜지면 지운다(그 뒤 저장소만 비우고 다시 켜면 그동안 바뀐 리더를 거절하지 않게).
 
 use std::collections::BTreeSet;
 use std::io::Write;
@@ -30,6 +31,14 @@ pub fn write(dir: &Path, peers: &[NodeId]) -> std::io::Result<()> {
     #[cfg(unix)]
     std::fs::File::open(dir)?.sync_all()?;
     Ok(())
+}
+
+/// 적어 둔 것을 지운다(없으면 그대로).
+pub fn remove(dir: &Path) -> std::io::Result<()> {
+    match std::fs::remove_file(dir.join(JOIN_PEERS_FILE)) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        other => other,
+    }
 }
 
 /// 적어 둔 노드. 파일이 없으면(옛 버전 노드를 거쳐 합류) `None` — 그때는 예전처럼 누구든 받는다. 읽지 못하거나 알아볼
@@ -66,5 +75,8 @@ mod tests {
         assert_eq!(read(dir.path()), Some(BTreeSet::from([a, b])));
         std::fs::write(dir.path().join(JOIN_PEERS_FILE), "not-an-id\n").unwrap();
         assert_eq!(read(dir.path()), Some(BTreeSet::new()));
+        remove(dir.path()).unwrap();
+        remove(dir.path()).unwrap();
+        assert_eq!(read(dir.path()), None);
     }
 }

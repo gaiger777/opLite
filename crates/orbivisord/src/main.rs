@@ -561,7 +561,7 @@ async fn become_member(
                 Ok(joined) => (
                     Bootstrap::Join {
                         via: joined.via,
-                        voters: joined.voters,
+                        members: joined.members,
                     },
                     joined.tls,
                     reply,

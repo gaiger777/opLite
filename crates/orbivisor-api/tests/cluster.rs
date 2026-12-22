@@ -134,8 +134,8 @@ async fn a_node_joins_once_per_token() {
     let cert = first_cert(body["cert_pem"].as_str().unwrap()).unwrap();
     assert_eq!(node_id_of(&cert), Some(node));
     assert_eq!(body["via"], NodeId(env.node).to_string());
-    // 새 노드는 멤버십을 받기 전까지 이 투표 멤버의 노드 간 호출만 받는다.
-    assert_eq!(body["voters"], serde_json::json!([env.node.to_string()]));
+    // 새 노드는 멤버십을 받기 전까지 이 멤버의 노드 간 호출만 받는다.
+    assert_eq!(body["members"], serde_json::json!([env.node.to_string()]));
     let members = env.cluster.members();
     assert_eq!(
         members.learners.get(&NodeId(node)).unwrap(),

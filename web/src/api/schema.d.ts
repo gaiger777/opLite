@@ -19721,15 +19721,15 @@ export interface components {
             cert_pem: string;
             cluster: string;
             /**
+             * @description 지금 Raft 멤버(투표 멤버와 learner — 합류 도중 승격되어 리더가 될 수 있다)의 id. 새 노드는 멤버십을 받기 전까지
+             *     이 노드들의 노드 간 호출만 받는다(옛 노드는 보내지 않는다 — 그때는 클러스터 CA가 서명한 인증서면 받는다).
+             */
+            members?: string[];
+            /**
              * @description 투표 멤버의 노드 간 통신 주소(이 노드가 투표 멤버면 이 노드, 아니면 리더나 다른 투표 멤버). 새 노드는
              *     여기로 승격을 요청한다.
              */
             via: string;
-            /**
-             * @description 지금 투표 멤버의 id. 새 노드는 멤버십을 받기 전까지 이 노드들의 노드 간 호출만 받는다(옛 노드는 보내지 않는다 —
-             *     그때는 클러스터 CA가 서명한 인증서면 받는다).
-             */
-            voters?: string[];
         };
         JoinTokenRequest: {
             /**

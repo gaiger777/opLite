@@ -399,6 +399,11 @@ impl PeerService {
             || (uninitialized && self.cluster.admits_before_membership(NodeId(id)))
         {
             Ok(NodeId(id))
+        } else if uninitialized {
+            Err(Status::permission_denied(format!(
+                "node {id} is not a member of this cluster: this node has no membership yet and takes calls only from \
+                 the members in its join-peers file (written when it joined); join it again if the members changed"
+            )))
         } else {
             Err(Status::permission_denied(format!(
                 "node {id} is not a member of this cluster"
