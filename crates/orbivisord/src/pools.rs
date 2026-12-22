@@ -1050,12 +1050,21 @@ fn repair_iscsi(
     if !repairs.lock().unwrap().insert(id) {
         return;
     }
-    let (ops, repairs, login) = (ops.clone(), repairs.clone(), login.clone());
+    /// 로그인이 끝나거나 패닉해도 풀 id를 뺀다(빼지 않으면 그 풀은 다시 고치지 않는다).
+    struct Release(Arc<Mutex<HashSet<Uuid>>>, Uuid);
+    impl Drop for Release {
+        fn drop(&mut self) {
+            if let Ok(mut set) = self.0.lock() {
+                set.remove(&self.1);
+            }
+        }
+    }
+    let (ops, release, login) = (ops.clone(), Release(repairs.clone(), id), login.clone());
     tokio::spawn(async move {
+        let _release = release;
         if let Err(error) = ops.iscsi_login(&login).await {
             tracing::warn!(pool = %id, %error, "iscsi login to a missing path failed");
         }
-        repairs.lock().unwrap().remove(&id);
     });
 }
 
