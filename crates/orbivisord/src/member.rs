@@ -481,6 +481,12 @@ impl Member {
         let peers = Arc::new(Peers::new(&tls).with_runtimes(rt.core.clone(), rt.work.clone()));
         let mut cluster_config = ClusterConfig::new(id, cluster_dir(config));
         cluster_config.raft = raft_config(config.witness);
+        // 판이 바뀌었으면 저장소를 건드리기 전에(넘겨받기 지킴도 저장소를 고친다) 사본을 남긴다(계획 143-1).
+        crate::upgrade_copy::before_open(
+            &cluster_config.data_dir,
+            env!("CARGO_PKG_VERSION"),
+            config.skip_upgrade_copy,
+        )?;
         // 노드 2대 넘겨받기(계획 142): 저장소를 열기 전에 올라감 표시를 적용하고, 단독 투표 노드면 상대를 먼저 확인한다.
         if !config.witness
             && crate::failover_boot::guard(&cluster_config.data_dir, id, &peers).await?
@@ -500,6 +506,11 @@ impl Member {
             .await?
             .with_forwarder(peers.clone()),
         );
+        if let Err(e) =
+            crate::upgrade_copy::mark_opened(&cluster_dir(config), env!("CARGO_PKG_VERSION"))
+        {
+            tracing::warn!(error = %e, "cannot record the orbivisord version that opened the cluster store");
+        }
         // 노드 간 호출이 멤버십의 링크로 넘어가기를 한다(관찰 노드·위트니스 포함).
         peers.set_link_book(cluster.link_book());
         // 설정에 더한 링크의 이름이 노드 인증서에 없으면 다시 서명해 그것으로 서버를 띄운다. 클라이언트 신원
@@ -985,6 +996,8 @@ impl Member {
             state.fleet_tunnels = fleet_tunnels;
             state.fleet_receiver = Some(incoming.clone());
             state.keys = key_ring.clone();
+            // 권고 파일 확인 키(계획 143-5b — 설정을 읽을 때 이미 확인했다)
+            state.advisory_key = config.security.advisory_key()?;
             // 헬스 체크가 실행기 확인과 HA 리스(아래에서 띄운 뒤)를 본다.
             state.runtimes = runtimes;
             // 노드 2대 넘겨받기(계획 142): 올라가거나 물러날 때 데몬을 다시 시작한다(systemd가 다시 띄운다).
@@ -1127,7 +1140,7 @@ impl Member {
             _ => None,
         };
         let register = {
-            let (cluster, config) = (cluster.clone(), config.clone());
+            let (cluster, config, hv) = (cluster.clone(), config.clone(), hv.clone());
             rt.work.spawn(async move {
                 if !first_time {
                     if let Some(guard) = held {
@@ -1138,7 +1151,21 @@ impl Member {
                         tokio::time::sleep(REGISTER_RETRY).await;
                     }
                 }
+                // 구성 요소 판(계획 143-5): 켤 때와 하루마다 다시 잰다(쓰지 못하면 다음 회차에 다시).
+                let tools = crate::components::Tools::new(host.swtpm.swtpm.clone());
+                let mut components_at: Option<tokio::time::Instant> = None;
                 loop {
+                    if components_at.is_none_or(|at| at.elapsed() >= crate::components::REFRESH) {
+                        let found =
+                            crate::components::collect(hv.qemu_version().await.ok(), &tools).await;
+                        match crate::components::record(&cluster, &found).await {
+                            Ok(true) => components_at = Some(tokio::time::Instant::now()),
+                            Ok(false) => {}
+                            Err(e) => {
+                                tracing::warn!(error = %e, "cannot record component versions")
+                            }
+                        }
+                    }
                     tokio::time::sleep(BRIDGE_REFRESH).await;
                     if let Err(e) = bootstrap::register_node_if_lost(&cluster, &config, &host).await
                     {

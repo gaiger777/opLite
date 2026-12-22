@@ -1,6 +1,35 @@
 {
   "securityBaseline": {
     "intro": "노드·VM·클러스터 설정을 보안 기준과 견줍니다. 서버가 읽지 못한 항목은 모름으로 보이고 점수에서 빠집니다.",
+    "advisories": {
+      "title": "알려진 취약점",
+      "never": "가져온 권고 파일이 없습니다.",
+      "imported": "{{at}}에 가져온 권고 {{count}}개와 노드 판을 견줍니다.",
+      "upload": "권고 파일 올리기",
+      "uploadHint": "릴리스 키로 서명한 advisories.json과 그 서명 파일을 고릅니다. 서명이 맞아야 가져옵니다.",
+      "uploadSubmit": "올리기",
+      "file": "권고 파일",
+      "signature": "서명 파일",
+      "badSignature": "서명 파일은 Ed25519 서명 64바이트이거나 그 16진 글이어야 합니다.",
+      "howTo": "올리기 방법",
+      "howToText": "릴리스와 함께 나온 advisories.json과 advisories.json.sig를 받아 여기서 올리거나 orbivisorctl advisories import로 가져옵니다. 걸린 구성 요소는 노드를 하나씩 비우고 올립니다. 안내서 docs/guide/patching.md.",
+      "noKey": "이 노드에 권고 확인 키가 없어 올릴 수 없습니다. 릴리스 빌드를 쓰거나 orbivisord.toml의 [security] advisory_public_key를 둡니다.",
+      "none": "권고에 걸린 노드가 없습니다.",
+      "col": {
+        "node": "노드",
+        "component": "구성 요소",
+        "current": "지금 판",
+        "fixed": "고친 판",
+        "id": "권고",
+        "severity": "심각도"
+      },
+      "severity": {
+        "critical": "심각",
+        "high": "높음",
+        "medium": "중간",
+        "low": "낮음"
+      }
+    },
     "score": "점수",
     "scoreLabel": "보안 점수 100점 가운데 {{score}}점",
     "counts": {

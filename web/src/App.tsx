@@ -444,6 +444,7 @@ export const appRoutes: RouteObject[] = [
                   ...[
                     "settings/updates",
                     "settings/ha",
+                    "settings/state-backup",
                     "settings/resources",
                     "settings/hardening",
                   ].map((path) => ({

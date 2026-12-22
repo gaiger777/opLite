@@ -514,6 +514,10 @@ struct MockState {
     statuses: HashMap<Uuid, RuntimeStatus>,
     /// `set_qemu_version`으로 정한 QEMU 버전
     qemu_version: Option<String>,
+    /// `set_running_machine`으로 정한 판 있는 머신 꼴 이름(계획 143-4)
+    running_machine: Option<String>,
+    /// `start_incoming`이 받은 머신 꼴 이름(VM별 마지막, 계획 143-4)
+    incoming_machines: HashMap<Uuid, Option<String>>,
     /// 받는 중 표시가 있는 VM(`start_incoming`으로 띄우고 아직 `finish_incoming`하지 않음)과 그
     /// 마이그레이션 Task
     incoming: HashMap<Uuid, Uuid>,
@@ -1184,6 +1188,21 @@ impl MockHypervisor {
     /// `qemu_version`·`running_qemu_version`이 돌려줄 버전(기본 [`MOCK_QEMU_VERSION`])
     pub fn set_qemu_version(&self, version: &str) {
         self.state.lock().unwrap().qemu_version = Some(version.to_string());
+    }
+
+    /// `running_machine`이 돌려줄 판 있는 머신 꼴 이름(계획 143-4, 기본 None)
+    pub fn set_running_machine(&self, machine: Option<&str>) {
+        self.state.lock().unwrap().running_machine = machine.map(str::to_string);
+    }
+
+    /// VM `id`를 받으려 한 마지막 `start_incoming`의 머신 꼴 이름(계획 143-4). 부른 적이 없으면 None.
+    pub fn incoming_machine(&self, id: Uuid) -> Option<Option<String>> {
+        self.state
+            .lock()
+            .unwrap()
+            .incoming_machines
+            .get(&id)
+            .cloned()
     }
 
     /// 다음 `migrate` 한 번을 이 오류로 실패시킨다. 원본은 그대로 돈다.
@@ -2708,6 +2727,12 @@ impl Hypervisor for MockHypervisor {
         Ok(Self::version(&st))
     }
 
+    async fn running_machine(&self, id: Uuid) -> Result<Option<String>, DriverError> {
+        let st = self.state.lock().unwrap();
+        Self::controllable(&st, id)?;
+        Ok(st.running_machine.clone())
+    }
+
     async fn dirty_rate(&self, id: Uuid) -> Result<u64, DriverError> {
         let st = self.state.lock().unwrap();
         Self::controllable(&st, id)?;
@@ -2838,12 +2863,14 @@ impl Hypervisor for MockHypervisor {
         listen_host: &str,
         ports: RangeInclusive<u16>,
         exports: &[usize],
+        machine: Option<&str>,
     ) -> Result<IncomingPorts, DriverError> {
-        self.state
-            .lock()
-            .unwrap()
-            .incoming_listens
-            .insert(vm.id, listen_host.to_string());
+        {
+            let mut st = self.state.lock().unwrap();
+            st.incoming_listens.insert(vm.id, listen_host.to_string());
+            st.incoming_machines
+                .insert(vm.id, machine.map(str::to_string));
+        }
         let hold = std::mem::take(&mut self.state.lock().unwrap().hold_next_start);
         if hold {
             self.start_reached.notify_one();
@@ -4660,7 +4687,7 @@ mod tests {
 
         let mut events = dst.subscribe();
         let port = dst
-            .start_incoming(&vm, task, "10.0.0.2", 60000..=60099, &[])
+            .start_incoming(&vm, task, "10.0.0.2", 60000..=60099, &[], None)
             .await
             .unwrap();
         assert_eq!(
@@ -4687,7 +4714,7 @@ mod tests {
         ));
         // 이미 돌고 있는 VM은 받을 수 없다.
         assert!(matches!(
-            src.start_incoming(&vm, task, "10.0.0.1", 60000..=60099, &[])
+            src.start_incoming(&vm, task, "10.0.0.1", 60000..=60099, &[], None)
                 .await,
             Err(DriverError::Migration(_))
         ));
@@ -4731,7 +4758,7 @@ mod tests {
         assert_eq!(state.status, RuntimeStatus::Running);
 
         // 받기에 실패한 QEMU는 크래시로 끝난다.
-        dst.start_incoming(&vm, task, "10.0.0.2", 60000..=60099, &[])
+        dst.start_incoming(&vm, task, "10.0.0.2", 60000..=60099, &[], None)
             .await
             .unwrap();
         let mut events = dst.subscribe();
@@ -4743,7 +4770,7 @@ mod tests {
         // 시작 실패를 주입하면 받기도 실패한다.
         dst.fail_next_start(DriverError::StartFailed("boom".into()));
         assert!(matches!(
-            dst.start_incoming(&vm, task, "10.0.0.2", 60000..=60099, &[])
+            dst.start_incoming(&vm, task, "10.0.0.2", 60000..=60099, &[], None)
                 .await,
             Err(DriverError::StartFailed(_))
         ));
@@ -4836,7 +4863,7 @@ mod tests {
         src.add_bitmaps(vm.id, "opl-a").await.unwrap();
 
         let ports = dst
-            .start_incoming(&vm, task, "10.0.0.2", 60000..=60099, &[0, 1])
+            .start_incoming(&vm, task, "10.0.0.2", 60000..=60099, &[0, 1], None)
             .await
             .unwrap();
         assert_eq!(
@@ -4896,7 +4923,7 @@ mod tests {
         let task = Uuid::now_v7();
         src.start(&vm, None).await.unwrap();
         src.add_bitmaps(vm.id, "opl-repl-a").await.unwrap();
-        dst.start_incoming(&vm, task, "10.0.0.2", 60000..=60099, &[0, 1])
+        dst.start_incoming(&vm, task, "10.0.0.2", 60000..=60099, &[0, 1], None)
             .await
             .unwrap();
         let targets = vec![
@@ -5265,7 +5292,7 @@ mod tests {
         assert_eq!(hv.hotplug_caps().await, NodeHotplug::default());
 
         let incoming = hot_spec();
-        hv.start_incoming(&incoming, Uuid::now_v7(), "127.0.0.1", 1..=2, &[])
+        hv.start_incoming(&incoming, Uuid::now_v7(), "127.0.0.1", 1..=2, &[], None)
             .await
             .unwrap();
         assert_eq!(hv.incoming_specs(), std::slice::from_ref(&incoming));

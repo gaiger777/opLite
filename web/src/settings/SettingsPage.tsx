@@ -27,6 +27,7 @@ import { PrometheusSection } from "@/settings/PrometheusSection";
 import { revealSetting, SettingsSearch } from "@/settings/SettingsSearch";
 import { GUIDE_KEY, SetupGuide, useSetupSteps } from "@/settings/SetupGuide";
 import { SdnLine } from "@/settings/SetupSdnLine";
+import { StateBackupSection } from "@/settings/StateBackupSection";
 import { TelemetrySection } from "@/settings/TelemetrySection";
 import { UpdatesSection } from "@/settings/UpdatesSection";
 import { VotersSection } from "@/settings/VotersSection";
@@ -127,6 +128,8 @@ export const CHAPTERS = {
   // 업데이트 채널과 클러스터 업그레이드(계획 118)
   "/settings/updates": ["updates", "cluster-upgrade"],
   "/settings/ha": ["ha", "quorum"],
+  // 클러스터 상태 백업(계획 143-2c)
+  "/settings/state-backup": ["state-backup"],
   "/settings/resources": ["overcommit", "cpu", "migration"],
   "/settings/hardening": ["lockdown", "host-trust"],
 } as const;
@@ -274,6 +277,7 @@ export function SettingsPage() {
           {has("cluster-upgrade") && <ClusterUpgradeSection write={write} />}
           {has("ha") && <HaSection write={write} order={3} />}
           {has("quorum") && <VotersSection write={write} order={4} />}
+          {has("state-backup") && <StateBackupSection write={write} order={12} />}
           {has("overcommit") && <OvercommitSection write={write} order={5} />}
           {has("cpu") && <CpuSettingsSection write={write} order={6} />}
           {has("migration") && <MigrationSection write={write} order={11} />}

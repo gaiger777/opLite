@@ -5,6 +5,7 @@
 
 pub mod acme;
 pub mod admission;
+mod advisories;
 pub mod ai;
 pub mod alerts;
 mod api_cert;
@@ -496,6 +497,11 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(cluster::join))
         .routes(routes!(settings::get_settings, settings::patch_settings))
         .routes(routes!(security_baseline::get_security_baseline))
+        .routes(routes!(
+            advisories::get_advisories,
+            advisories::import_advisories
+        ))
+        .routes(routes!(advisories::get_advisory_findings))
         .routes(routes!(settings::reset_telemetry_id))
         .routes(routes!(cpu::list_cpu_models))
         .routes(routes!(cpu::list_cpu_flags))

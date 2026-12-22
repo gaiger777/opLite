@@ -11,6 +11,7 @@
       "POST /acme-dns": "Create an ACME DNS provider",
       "DELETE /acme-dns/{key}": "Delete ACME DNS provider {{key}}",
       "PATCH /acme-dns/{key}": "Change ACME DNS provider {{key}}",
+      "POST /advisories": "Import the security advisories",
       "POST /alert-rules": "Create an alert rule",
       "POST /alert-rules/-preview": "Evaluate an alert rule now",
       "POST /alert-rules/attach-defaults": "Attach targets to the default alert rules",
@@ -76,6 +77,9 @@
       "POST /cluster-upgrades/{key}/actions/resume": "Resume cluster upgrade {{key}}",
       "POST /cluster-upgrades/{key}/actions/retry": "Retry cluster upgrade {{key}}",
       "POST /cluster-upgrades/{key}/actions/skip": "Skip the stopped node of cluster upgrade {{key}}",
+      "PUT /cluster/state-backup": "Change the cluster state backup settings",
+      "POST /cluster/state-backup/key": "Create the cluster state backup key",
+      "POST /cluster/state-backup/run": "Run the cluster state backup now",
       "POST /ceph": "Set up Ceph",
       "POST /ceph/clients": "Add a Ceph client",
       "POST /ceph/mgrs": "Add a Ceph manager (MGR)",
@@ -99,6 +103,7 @@
       "POST /cluster/join": "Join a node to the cluster",
       "POST /cluster/join-tokens": "Create a node join token",
       "POST /cluster/promote": "Take over as the only voter from a powered-off peer",
+      "POST /cluster/restore-confirm": "Confirm the cluster restored from a state backup",
       "POST /dr-plans": "Create a recovery plan",
       "PUT /dr-plans/{key}": "Change recovery plan {{key}}",
       "DELETE /dr-plans/{key}": "Delete recovery plan {{key}}",
@@ -448,7 +453,8 @@
         "auto": "Network zone {{key}} created automatically for existing networks"
       },
       "cluster": {
-        "takeover": "Node {{key}} took over as the only voter"
+        "takeover": "Node {{key}} took over as the only voter",
+        "restore": "Restored cluster {{key}} from a state backup"
       },
       "cluster-upgrade": {
         "finish": "Cluster upgrade {{key}} finished"

@@ -909,6 +909,20 @@ pub(crate) fn node_qemu_line(node: &Value) -> Option<String> {
     ))
 }
 
+/// `node get`의 줄(stderr, 계획 143-5): `components: kernel 6.12.0, orbivisord 1.2.0, qemu 9.2.0, …`(이름 순). 옛 노드·아직 재지
+/// 않은 노드는 없다.
+pub(crate) fn node_components_line(node: &Value) -> Option<String> {
+    let list = node["status"]["components"].as_object()?;
+    if list.is_empty() {
+        return None;
+    }
+    let parts: Vec<String> = list
+        .iter()
+        .map(|(k, v)| format!("{k} {}", v.as_str().unwrap_or("?")))
+        .collect();
+    Some(format!("components: {}", parts.join(", ")))
+}
+
 /// `node get`의 줄(stderr, 계획 106): `confidential: SEV-SNP ready (slots 509) · TDX unsupported`. disabled는 까닭, TDX
 /// ready에 quote 서비스(QGS)가 없으면 `no quote service`. 옛 노드·aarch64·macOS·위트니스는 없다.
 pub(crate) fn node_confidential_line(node: &Value) -> Option<String> {
@@ -1406,6 +1420,16 @@ mod tests {
             "qemu isolation: seccomp no, user root, selinux no (no module)"
         );
         assert_eq!(node_qemu_line(&json!({ "status": {} })), None);
+    }
+
+    #[test]
+    fn node_components() {
+        let n = json!({ "status": { "components": { "qemu": "9.2.0", "kernel": "6.12.0", "redb": "4.4.0" } } });
+        assert_eq!(
+            node_components_line(&n).unwrap(),
+            "components: kernel 6.12.0, qemu 9.2.0, redb 4.4.0"
+        );
+        assert_eq!(node_components_line(&json!({ "status": {} })), None);
     }
 
     #[test]

@@ -3,6 +3,7 @@ import {
   BadgeCheck,
   Bell,
   Cpu,
+  DatabaseBackup,
   HeartPulse,
   KeyRound,
   Lock,
@@ -44,6 +45,8 @@ const TOC: { key: string; entries: TocEntry[] }[] = [
       // 업데이트 채널·클러스터 업그레이드(계획 118)
       { key: "updates", icon: RefreshCw, to: "/settings/updates" },
       { key: "ha", icon: HeartPulse, to: "/settings/ha" },
+      // 클러스터 상태 백업(계획 143-2c)
+      { key: "stateBackup", icon: DatabaseBackup, to: "/settings/state-backup" },
       { key: "resources", icon: Cpu, to: "/settings/resources" },
       // 라이선스(계획 119 — 설정 목차의 한 항목, 사이드바 "라이선스"도 이 주소)
       { key: "subscription", icon: KeyRound, to: "/settings/license" },

@@ -442,12 +442,18 @@ async fn send(
         .running_qemu_version(id)
         .await
         .map_err(|e| format!("cannot read the QEMU version: {e}"))?;
+    // 판 있는 머신 꼴(계획 143-4): 대상이 같은 꼴로 받고 더 새 QEMU도 받게 한다. 읽지 못하면 보내지 않는다(같은 판만).
+    let machine = ctx.hv.running_machine(id).await.unwrap_or_else(|e| {
+        tracing::warn!(vm = %id, error = %e, "cannot read the machine type; the target must run the same QEMU");
+        None
+    });
     let req = MigrateIncomingRequest {
         vm: id,
         task: migration.task,
         qemu_version,
         disks: disks.clone(),
         transport: Default::default(),
+        machine,
     };
     let reply = peers.migrate_incoming(addr, req).await.map_err(|e| {
         let e = e.to_string();
@@ -1223,6 +1229,10 @@ async fn finish(
         if let (Some(hw), Some(p)) = (&mut status.hardware, &placement) {
             hw.host_placement = Some(p.clone());
         }
+        // 이제 대상 노드의 QEMU로 돈다(계획 143-4 — 스케줄러가 더 옛 QEMU로 옮기지 않게).
+        if let Some(hw) = &mut status.hardware {
+            hw.qemu_version = node_qemu(&ctx.cluster, migration.node);
+        }
         // QEMU가 UEFI 변수(pflash)를 대상 노드의 변수 파일로 옮겼다(설계 §5). TPM 상태도 swtpm이 대상 노드에 썼다
         // (계획 59 §10): 사본은 비우고 대상의 작업자가 곧 해시를 다시 적고 밀어 둔다.
         if vm.spec.firmware == Firmware::Uefi {
@@ -1558,6 +1568,12 @@ async fn sweep_incoming(ctx: &Ctx) {
             deactivate_disks(&ctx.cluster, &*ctx.storage, vm, &copies).await;
         }
     }
+}
+
+/// 노드 `id`가 알린 QEMU 판(`NodeStatus.cpu.qemu`). 모르면 None.
+fn node_qemu(cluster: &orbivisor_cluster::Cluster, id: Uuid) -> Option<String> {
+    let node = cluster.get::<NodeSpec>(id).ok()??;
+    node.status.cpu.map(|c| c.qemu).filter(|q| !q.is_empty())
 }
 
 #[cfg(test)]

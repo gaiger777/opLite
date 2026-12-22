@@ -1621,6 +1621,11 @@ pub struct RunningHardware {
     #[serde(default, skip_serializing_if = "is_false")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub free_page_reporting: bool,
+    /// 이 QEMU의 판(계획 143-4 — 켤 때 그 노드의 QEMU 판, 라이브로 옮긴 뒤에는 대상 노드의 판). 스케줄러가 더 옛 QEMU
+    /// 노드로 옮기지 않는 데 쓴다. 없으면(옛 기록) 보지 않는다(받는 쪽이 다시 본다).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub qemu_version: Option<String>,
 }
 
 /// 실행 중에 적용하지 못해 다음 재시작 때 적용할 변경 하나

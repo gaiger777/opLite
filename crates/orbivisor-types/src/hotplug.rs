@@ -136,6 +136,7 @@ impl RunningHardware {
             cpu_resolved: None,
             gpus: Vec::new(),
             free_page_reporting: false,
+            qemu_version: None,
         }
     }
 

@@ -470,9 +470,21 @@
 1 aff63c32ccd5b32117c3b78526aa47bc207b1a97e3f388cfba39c62a6e498d58
 # 계획 142 보안 검토: FailoverProblem::NotSeen 추가(API 응답일 뿐 저장하지 않음) → 같은 번호
 1 0ba87e89e2916579018592ae0d5d9a8047382113d6e3bf58bd5f6ee018ed5a42
+# 계획 143-4: RunningHardware.qemu_version(선택 칸, 없으면 빼고 씀 — 옛 판은 모르는 칸을 무시) → 같은 번호
+1 f3669172194d161fb6b01f337cdbb2031b78c5b7739addb30f504674982b554f
+# 계획 143-5a: NodeStatus.components(구성 요소 판 — 비면 쓰지 않음, 앞 판은 모르는 칸을 무시) → 같은 번호
+1 b8ccc4a90027c0e135a11540a22deeef5464680c07222e8d94b95d2983068ec2
+# 계획 143-5b: 종류 advisories(AdvisoriesSpec — 서명한 권고 파일), 경보 조건 security_advisory, 기능 security-advisories(가져오기·조건 규칙·기본 규칙은 모든 노드가 알 때만 — 옛 노드는 새 종류·조건을 쓰지 않음) → 같은 번호
+1 f552748574b882fcb2211069bf3d8aa3e0d5aa92b91c932c7c00857ccc16b05e
+# 병합 143-1·4·5: 143-4 qemu_version + 143-5 components·advisories를 합친 모양 → 같은 번호
+1 f856287ddf46a750c37f31131cca415210d4b01da5382013f459dc7f9b32ef16
 # 계획 143-2a: 종류 StateBackup(기능 상수 state-backup으로 막혀 섞인 판에서 쓰이지 않음 — 같은 번호)
 1 67770fa480df0da52521031bc6d6588a4a6893264a4a88c836f70e52a26ade41
 # 계획 143-2b: Task state-backup·상태 백업 API 보기 타입(기능 상수 state-backup으로 막혀 섞인 판에서 쓰이지 않음 — 같은 번호)
 1 efda701a459ff55b36a15731c4b4de0d60e0bce16c79ff1a004a3d598ae5f475
 # 계획 143-3: ClusterSpec.restore_hold(RestoreHold — 없으면 쓰지 않음, 복구한 클러스터에만 있고 확인하면 지움)·ClusterView.restore_hold(API 응답) → 같은 번호
 1 5153f31da0a331652e532ba8266f50448ac2a761badd4d9c87e0463aa878abbb
+# 병합 143-2와 143-1·4·5: StateBackup + qemu_version·components·advisories를 합친 모양 → 같은 번호
+1 8a9631c60e6498605dc24e7cda55b4b53239a0aa5553a01252825ef9cd010975
+# 병합 143 전체: restore_hold + StateBackup·qemu_version·components·advisories를 합친 모양 → 같은 번호
+1 7bf0fe24d8d1c63ff2fd98515f07d8ab9d9d0ae8ca9c1b27e1153fdef4abc41a

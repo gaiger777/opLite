@@ -1,6 +1,7 @@
 //! Orbivisor 명령줄 클라이언트. `oplctl` 바이너리와 E2E 테스트가 함께 쓴다.
 
 mod access;
+mod advisories;
 mod alerts;
 mod ask;
 mod audit_verify;

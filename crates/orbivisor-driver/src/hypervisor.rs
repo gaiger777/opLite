@@ -471,6 +471,10 @@ pub trait Hypervisor: Send + Sync {
     /// 이미 떠 있는 QEMU의 버전이다.
     async fn running_qemu_version(&self, id: Uuid) -> Result<String, DriverError>;
 
+    /// 실행 중인 VM의 판 있는 머신 꼴 이름(계획 143-4, 예: `pc-q35-9.2`·`virt-9.2` — QMP `qom-get /machine type`).
+    /// 별칭(`q35`·`virt`)으로 켰어도, 다른 판에서 이름을 받아 켰어도 이 QEMU가 실제로 쓰는 이름이다. 알 수 없으면 None.
+    async fn running_machine(&self, id: Uuid) -> Result<Option<String>, DriverError>;
+
     /// 실행 중인 VM의 메모리가 더러워지는 속도(바이트/초, 계획 118 입장 제어). QEMU `calc-dirty-rate`로 1초 잰다.
     /// 잴 수 없으면(옛 QEMU) 오류다 — 부르는 쪽은 0으로 본다.
     async fn dirty_rate(&self, id: Uuid) -> Result<u64, DriverError> {
@@ -550,7 +554,8 @@ pub trait Hypervisor: Send + Sync {
     /// 받기 시작한다. `exports`(디스크 순서 번호)가 있으면 그 디스크들을 `ports`의 다른 빈 포트에서
     /// TLS NBD 서버로 쓰기 가능하게 내보낸다(이름 `disk{i}`, 원본이 미러한다). 연 포트를 돌려준다.
     /// 실패하면 띄운 QEMU를 끈다. 이미 이 노드에서 돌고 있는 VM이면 실패한다. 받은 뒤에도 멈춰
-    /// 있다([`finish_incoming`](Self::finish_incoming)이 이어서 실행).
+    /// 있다([`finish_incoming`](Self::finish_incoming)이 이어서 실행). `machine`(원본의 판 있는 머신 꼴 이름, 계획 143-4)이
+    /// 있으면 별칭 대신 그 이름으로 켜고, 이 노드의 QEMU가 그 이름을 모르면 띄우지 않고 실패한다.
     async fn start_incoming(
         &self,
         vm: &VmRuntimeSpec,
@@ -558,6 +563,7 @@ pub trait Hypervisor: Send + Sync {
         listen_host: &str,
         ports: RangeInclusive<u16>,
         exports: &[usize],
+        machine: Option<&str>,
     ) -> Result<IncomingPorts, DriverError>;
 
     /// 받는 중인 VM의 마이그레이션이 끝나기를 기다린다. 완료면 성공, 실패했거나 받는 QEMU가

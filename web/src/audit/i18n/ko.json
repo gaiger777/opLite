@@ -11,6 +11,7 @@
       "POST /acme-dns": "ACME DNS 공급자 만들기",
       "DELETE /acme-dns/{key}": "ACME DNS 공급자 {{key}} 지우기",
       "PATCH /acme-dns/{key}": "ACME DNS 공급자 {{key}} 바꾸기",
+      "POST /advisories": "권고 파일 가져오기",
       "POST /alert-rules": "경보 규칙 만들기",
       "POST /alert-rules/-preview": "경보 규칙 지금 평가",
       "POST /alert-rules/attach-defaults": "기본 경보 규칙에 알림 받을 곳 붙이기",
@@ -76,6 +77,9 @@
       "POST /cluster-upgrades/{key}/actions/resume": "클러스터 업그레이드 {{key}} 이어 가기",
       "POST /cluster-upgrades/{key}/actions/retry": "클러스터 업그레이드 {{key}} 다시 시도",
       "POST /cluster-upgrades/{key}/actions/skip": "클러스터 업그레이드 {{key}}의 멈춘 노드 건너뛰기",
+      "PUT /cluster/state-backup": "클러스터 상태 백업 설정 바꾸기",
+      "POST /cluster/state-backup/key": "클러스터 상태 백업 키 만들기",
+      "POST /cluster/state-backup/run": "클러스터 상태 백업 지금 실행",
       "POST /ceph": "Ceph 만들기",
       "POST /ceph/clients": "Ceph 클라이언트 더하기",
       "POST /ceph/mgrs": "Ceph 관리자(MGR) 더하기",
@@ -99,6 +103,7 @@
       "POST /cluster/join": "클러스터에 노드 합류",
       "POST /cluster/join-tokens": "노드 합류 토큰 만들기",
       "POST /cluster/promote": "꺼진 상대 노드 대신 단독 투표 노드로 올리기",
+      "POST /cluster/restore-confirm": "상태 백업에서 되살린 클러스터 복구 확인",
       "POST /dr-plans": "복구 계획 만들기",
       "PUT /dr-plans/{key}": "복구 계획 {{key}} 바꾸기",
       "DELETE /dr-plans/{key}": "복구 계획 {{key}} 지우기",
@@ -448,7 +453,8 @@
         "auto": "기존 네트워크의 영역 {{key}} 자동으로 만듦"
       },
       "cluster": {
-        "takeover": "노드 {{key}}이(가) 단독 투표 노드로 넘겨받음"
+        "takeover": "노드 {{key}}이(가) 단독 투표 노드로 넘겨받음",
+        "restore": "클러스터 {{key}}을(를) 상태 백업에서 되살림"
       },
       "cluster-upgrade": {
         "finish": "클러스터 업그레이드 {{key}} 끝남"

@@ -19,7 +19,8 @@ use orbivisor_reconciler::cpu::CpuRefusal;
 use orbivisor_reconciler::host_alloc::Shape;
 use orbivisor_reconciler::resolve::incoming_spec;
 use orbivisor_types::fleet_move::{FleetDiskMode, FleetIncomingState};
-use orbivisor_types::node::NodeSpec;
+use orbivisor_types::node::{MIGRATE_MACHINE_PIN, NodeSpec};
+use orbivisor_types::qemu_version;
 use orbivisor_types::storage::{StoragePoolSpec, VolumeSpec};
 use orbivisor_types::vm::{DiskMove, Vm, VmPhase, VmSpec};
 use uuid::Uuid;
@@ -516,6 +517,11 @@ impl IncomingMigrations {
         };
         // 실패하면 incoming_spec이 켠 볼륨을 끈다.
         let keys = c.keys.as_deref();
+        // 원본의 판 있는 머신 꼴로 켠다(계획 143-4). 클러스터 사이(통로)는 지금처럼 별칭이다.
+        let machine = req
+            .machine
+            .as_deref()
+            .filter(|_| req.transport == Transport::Tcp);
         let started =
             match incoming_spec(&self.cluster, &vm, c.node, &c.mount_root, &*c.storage, keys).await
             {
@@ -526,7 +532,7 @@ impl IncomingMigrations {
                     }
                     Ok(()) => match self
                         .hv
-                        .start_incoming(&spec, req.task, listen, c.ports.clone(), &exports)
+                        .start_incoming(&spec, req.task, listen, c.ports.clone(), &exports, machine)
                         .await
                     {
                         Ok(ports) => Ok((ports, spec.host_placement)),
@@ -723,12 +729,13 @@ impl MigrationReceiver for IncomingMigrations {
             .qemu_version()
             .await
             .map_err(|e| IncomingError::Failed(format!("cannot read the QEMU version: {e}")))?;
-        if mine != req.qemu_version {
-            return Err(IncomingError::Incompatible(format!(
-                "the target node runs QEMU {mine} but the source runs {}",
-                req.qemu_version
-            )));
-        }
+        // 다른 판(대상이 같거나 더 새 판)은 원본이 판 있는 머신 꼴을 보냈고 모든 노드가 그것을 알 때만 받는다(계획
+        // 143-4). 클러스터 사이(통로)는 지금처럼 같은 판만이다.
+        let pin = req.transport == Transport::Tcp
+            && crate::cluster::missing_feature(&self.cluster, MIGRATE_MACHINE_PIN)
+                .is_ok_and(|old| old.is_empty());
+        qemu_version::may_receive(&req.qemu_version, &mine, req.machine.is_some(), pin)
+            .map_err(IncomingError::Incompatible)?;
         if req.transport == Transport::Tunnel {
             return self.incoming_fleet(req).await;
         }

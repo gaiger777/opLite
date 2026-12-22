@@ -231,6 +231,7 @@ const MOVED_TO_COMMON = [
 const ALERT_KINDS: Record<Exclude<AlertCondition["kind"], "all" | "any" | "not">, true> = {
   apply_set_drift: true,
   audit_chain_broken: true,
+  security_advisory: true,
   backup_job_failed: true,
   backup_store_unavailable: true,
   backup_suspicious: true,

@@ -305,6 +305,11 @@ pub struct NodeStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub audit: Option<crate::audit_chain::AuditAnchor>,
+    /// 구성 요소 판(계획 143-5): `qemu`·`kernel`·`ovs`·`ovn`·`swtpm`·`redb`·`orbivisord` → 판. 노드가 켤 때와 하루 한 번 다시
+    /// 재어 바뀔 때만 쓴다. 없는 도구는 키가 없다. 권고 파일 대조가 본다. 옛 노드는 무시한다.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub components: BTreeMap<String, String>,
 }
 
 /// 불안정 표시(`NodeStatus.unstable`, 계획 117 §b)
@@ -1020,6 +1025,8 @@ pub const FEATURES: &[&str] = &[
     SINGLE_VOTER,
     GUEST_AGENT_UPDATE,
     GUEST_TOOLS_RERUN,
+    MIGRATE_MACHINE_PIN,
+    SECURITY_ADVISORIES,
     STATE_BACKUP,
 ];
 
@@ -1351,6 +1358,13 @@ pub const GUEST_AGENT_UPDATE: &str = "guest-agent-update";
 /// 다시 깔기가 설치를 다시 돌게(계획 141): `GuestToolsStatus.reinstall`(다시 깔기 표). 옛 노드는 그 칸을 풀지 못하므로 모든
 /// 노드가 알릴 때만 다시 깔기가 표를 쓴다(아니면 표 없이 지금처럼).
 pub const GUEST_TOOLS_RERUN: &str = "guest-tools-rerun";
+/// QEMU 판 사이 라이브 이동(계획 143-4): 원본이 마이그레이션 요청에 판 있는 머신 꼴 이름(`machine`)을 보내고 대상이 그
+/// 이름으로 받는다. 옛 노드는 그 이름을 모르고 별칭(`q35`·`virt`)으로 켜므로 모든 노드가 알릴 때만 다른 판(대상이 같거나
+/// 더 새 판) 사이 이동을 받는다(아니면 같은 판만).
+pub const MIGRATE_MACHINE_PIN: &str = "migrate-machine-pin";
+/// 취약점 권고 파일(계획 143-5b): 종류 `advisories`, 경보 조건 `security_advisory`. 옛 노드는 새 종류·조건을 풀지 못하므로 가져오기와
+/// 그 조건의 규칙은 모든 노드가 알릴 때만 받는다(리더도 그때 기본 규칙을 깐다).
+pub const SECURITY_ADVISORIES: &str = "security-advisories";
 /// 클러스터 상태 백업(계획 143-2): 종류 `StateBackup`, Task `state-backup`, `/cluster/state-backup` API. 옛 노드는 새 종류·Task를
 /// 풀지 못하므로 모든 노드가 알릴 때만 설정·키·실행을 받고(409 `cluster_upgrading`) 리더가 일정을 돌린다.
 pub const STATE_BACKUP: &str = "state-backup";
@@ -2222,6 +2236,8 @@ mod tests {
                 "single-voter",
                 "guest-agent-update",
                 "guest-tools-rerun",
+                "migrate-machine-pin",
+                "security-advisories",
                 "state-backup",
             ])
         );
@@ -2655,6 +2671,20 @@ mod tests {
     fn guest_tools_rerun_feature() {
         assert_eq!(GUEST_TOOLS_RERUN, "guest-tools-rerun");
         assert!(FEATURES.contains(&GUEST_TOOLS_RERUN));
+    }
+
+    /// 계획 143-4: QEMU 판 사이 라이브 이동을 알린다.
+    #[test]
+    fn migrate_machine_pin_feature() {
+        assert_eq!(MIGRATE_MACHINE_PIN, "migrate-machine-pin");
+        assert!(FEATURES.contains(&MIGRATE_MACHINE_PIN));
+    }
+
+    /// 계획 143-5b: 권고 파일 가져오기와 경보 조건을 알린다.
+    #[test]
+    fn security_advisories_feature() {
+        assert_eq!(SECURITY_ADVISORIES, "security-advisories");
+        assert!(FEATURES.contains(&SECURITY_ADVISORIES));
     }
 
     /// 계획 143: 상태 백업을 알린다.

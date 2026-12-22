@@ -173,7 +173,7 @@ async fn received_vm_is_continued_after_the_commit() {
         confidential: None,
     };
     env.hv
-        .start_incoming(&spec, Uuid::now_v7(), "127.0.0.1", 60000..=60099, &[])
+        .start_incoming(&spec, Uuid::now_v7(), "127.0.0.1", 60000..=60099, &[], None)
         .await
         .unwrap();
     env.hv.incoming_wait(vm.id).await.unwrap();

@@ -126,6 +126,8 @@ pub struct Config {
     pub attest: AttestSection,
     #[serde(default)]
     pub confidential: ConfidentialSection,
+    #[serde(default)]
+    pub security: SecuritySection,
     /// 시험 빌드(`starve-it`·`ha-it`·`migration-it`·`qemu-it`·`metrics-it`·`dpm-it`)에만 있다. 배포 빌드는 `[test]`를 모르는
     /// 키로 거부한다.
     #[cfg(any(
@@ -138,6 +140,9 @@ pub struct Config {
     ))]
     #[serde(default)]
     pub test: TestSection,
+    /// 판이 바뀐 뒤 `cluster.redb`를 사본 없이 연다(계획 143-1). 설정 파일에 적지 않는다 — `--skip-upgrade-copy`로 준다.
+    #[serde(skip)]
+    pub skip_upgrade_copy: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -1271,6 +1276,30 @@ impl Default for AttestSection {
 
 fn default_attest_tcti() -> String {
     "device:/dev/tpmrm0".into()
+}
+
+/// 보안(계획 143-5b)
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SecuritySection {
+    /// 취약점 권고 파일의 서명 확인 키(Ed25519 공개 키 32바이트 16진). 있으면 빌드에 박은 릴리스 키(`ORBIVISOR_TOOLS_PUBKEY`) 대신
+    /// 쓴다(랩·개발 빌드). 둘 다 없으면 권고 파일 가져오기를 거절한다.
+    #[serde(default)]
+    pub advisory_public_key: Option<String>,
+}
+
+impl SecuritySection {
+    /// 권고 파일 확인 키: 설정이 있으면 그것, 없으면 빌드의 릴리스 키
+    pub fn advisory_key(&self) -> anyhow::Result<Option<[u8; 32]>> {
+        match &self.advisory_public_key {
+            Some(hex) => orbivisor_types::advisory::parse_key(hex).map(Some).ok_or_else(|| {
+                anyhow::anyhow!(
+                    "[security] advisory_public_key must be 64 hex digits (an Ed25519 public key)"
+                )
+            }),
+            None => Ok(orbivisor_types::advisory::release_key()),
+        }
+    }
 }
 
 /// 기밀 VM(계획 106 §3). 펌웨어를 비우면 QEMU firmware descriptor(`amd-sev-snp`·`intel-tdx`)로 찾는다.
@@ -2407,6 +2436,7 @@ impl Config {
         orbivisor_types::resource::validate_name(&self.name)?;
         check_host("address", &self.address)?;
         self.confidential.qgs_socket()?;
+        self.security.advisory_key()?;
         if !user_name_ok(&self.hypervisor.qemu_user) {
             anyhow::bail!(
                 "hypervisor.qemu_user must be a user name or empty (got {:?})",
@@ -2912,6 +2942,24 @@ mod tests {
         for bad in ["0.0.0.0", "::"] {
             assert!(with("node1", bad).validate().is_err(), "{bad}");
         }
+    }
+
+    /// 계획 143-5b: `[security] advisory_public_key`는 16진 32바이트여야 하고, 있으면 릴리스 키 대신 쓴다.
+    #[test]
+    fn advisory_public_key() {
+        let key = "ab".repeat(32);
+        let c = parse(&format!(
+            "name = \"n\"\naddress = \"h\"\n[security]\nadvisory_public_key = \"{key}\""
+        ));
+        assert!(c.validate().is_ok());
+        assert_eq!(c.security.advisory_key().unwrap(), Some([0xab; 32]));
+        let bad = parse("name = \"n\"\naddress = \"h\"\n[security]\nadvisory_public_key = \"xyz\"");
+        assert!(bad.validate().is_err());
+        let none = parse("name = \"n\"\naddress = \"h\"");
+        assert_eq!(
+            none.security.advisory_key().unwrap(),
+            orbivisor_types::advisory::release_key()
+        );
     }
 
     #[test]

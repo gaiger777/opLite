@@ -408,6 +408,11 @@ enum Cmd {
         #[command(subcommand)]
         cmd: crate::license::LicenseCmd,
     },
+    /// 취약점 권고 파일(계획 143-5b): 서명된 파일 가져오기, 요약, 노드 판 대조
+    Advisories {
+        #[command(subcommand)]
+        cmd: crate::advisories::AdvisoriesCmd,
+    },
     /// 옵트인 텔레메트리(기본 꺼짐). 켜면 리더가 하루 한 번 클러스터 규모를 보낸다.
     Telemetry {
         #[command(subcommand)]
@@ -8651,6 +8656,9 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
                 if !json_out && let Some(line) = crate::routing::node_sdn_line(&node) {
                     eprintln!("{line}");
                 }
+                if !json_out && let Some(line) = crate::firmware::node_components_line(&node) {
+                    eprintln!("{line}");
+                }
             }
             NodeCmd::Sdn(args) => {
                 Box::pin(crate::routing::node_sdn(
@@ -9435,6 +9443,9 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
         }
         Cmd::Subscription { cmd } => subscription(&client, cmd, json_out, out).await?,
         Cmd::License { cmd } => crate::license::license(&client, cmd, json_out, out).await?,
+        Cmd::Advisories { cmd } => {
+            crate::advisories::advisories(&client, cmd, json_out, out).await?
+        }
         Cmd::Telemetry { cmd } => telemetry(&client, cmd, json_out, out).await?,
         Cmd::Alert { cmd } => alert(&client, cmd, json_out, out, &mut std::io::stderr()).await?,
         Cmd::Notify { cmd } => notify(&client, cmd, json_out, out).await?,

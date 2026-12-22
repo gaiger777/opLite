@@ -619,6 +619,7 @@
       "cpu_not_migratable": "The VM runs with CPU flags {{flags}} that cannot be migrated live — power it off and start it on another node",
       "cpu_model": "Every node that could take it is ruled out by CPU or NUMA (node {{node}} cannot run the VM's CPU model)",
       "numa": "Every node that could take it is ruled out by CPU or NUMA (node {{node}} lacks room for its dedicated CPUs, hugepages or NUMA layout)",
+      "qemu_version": "No node runs the same or a newer QEMU than the VM (node {{node}} cannot receive it live) — upgrade QEMU on a node first",
       "overcommit": "The overcommit limits leave no node for it (it needs {{need_vcpus}} vCPUs and {{need_mib}} MiB). Most room: node {{node}} with {{left_vcpus}} of {{vcpus}} vCPUs and {{left_mib}} of {{total_mib}} MiB left"
     }
   }

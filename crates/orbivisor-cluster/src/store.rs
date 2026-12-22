@@ -84,6 +84,12 @@ pub enum StoreError {
     Json(#[from] serde_json::Error),
     #[error("unsupported schema version {found} (this build supports {SCHEMA_VERSION})")]
     UnsupportedSchema { found: u32 },
+    /// 이 빌드의 redb가 열지 못하는 파일 형식 판(계획 143-1 — 날 redb 오류 대신 할 일을 알린다)
+    #[error(
+        "this cluster store is in redb file format {found}; this orbivisord cannot open it — \
+         install the earlier orbivisord again or follow docs/guide/patching.md"
+    )]
+    FileFormat { found: u8 },
     #[error("cannot start the store thread: {0}")]
     Thread(std::io::Error),
     #[error("the store thread has stopped")]
@@ -128,7 +134,7 @@ pub struct Store {
 impl Store {
     /// 파일이 없으면 만들고, 있으면 스키마 버전을 확인한다.
     pub fn open(path: &Path) -> Result<Self, StoreError> {
-        Self::init(Database::create(path)?)
+        Self::init(Database::create(path).map_err(open_error)?)
     }
 
     /// [`Store::open`]과 같되 redb 페이지 캐시를 `cache_bytes`로 둔다(redb 기본 1 GiB — 읽고 쓴 페이지가 파일 크기만큼
@@ -137,7 +143,8 @@ impl Store {
         Self::init(
             Database::builder()
                 .set_cache_size(cache_bytes)
-                .create(path)?,
+                .create(path)
+                .map_err(open_error)?,
         )
     }
 
@@ -221,6 +228,28 @@ impl Store {
 
     pub(crate) fn watch_hub(&self) -> &Arc<WatchHub> {
         &self.watch
+    }
+}
+
+/// 파일을 열 때의 redb 오류. 파일 형식 판을 모르면(옛 형식은 `UpgradeRequired`, 더 새 형식은 `Corrupted`의 문구)
+/// [`StoreError::FileFormat`]이다.
+fn open_error(e: redb::DatabaseError) -> StoreError {
+    match file_format(&e) {
+        Some(found) => StoreError::FileFormat { found },
+        None => e.into(),
+    }
+}
+
+fn file_format(e: &redb::DatabaseError) -> Option<u8> {
+    match e {
+        redb::DatabaseError::UpgradeRequired(found) => Some(*found),
+        redb::DatabaseError::Storage(redb::StorageError::Corrupted(msg)) => msg
+            .strip_prefix("Expected file format version <= ")?
+            .rsplit_once("found ")?
+            .1
+            .parse()
+            .ok(),
+        _ => None,
     }
 }
 
@@ -526,5 +555,31 @@ mod tests {
             Store::open(&path),
             Err(StoreError::UnsupportedSchema { found: 99 })
         ));
+    }
+
+    /// redb 머리의 트랜잭션 칸 둘(64, 64+128바이트)의 파일 형식 판을 바꾸면 할 일을 알리는 문구로 거절한다(계획 143-1).
+    #[test]
+    fn unknown_file_format_is_explained() {
+        for found in [2u8, 9] {
+            let dir = tempfile::TempDir::new().unwrap();
+            let path = dir.path().join("db");
+            drop(Store::open(&path).unwrap());
+            let mut bytes = std::fs::read(&path).unwrap();
+            bytes[64] = found;
+            bytes[64 + 128] = found;
+            std::fs::write(&path, bytes).unwrap();
+            let err = Store::open(&path).err().expect("refused");
+            assert!(
+                matches!(err, StoreError::FileFormat { found: f } if f == found),
+                "{err}"
+            );
+            assert!(
+                err.to_string().contains(&format!(
+                    "redb file format {found}; this orbivisord cannot open it"
+                )),
+                "{err}"
+            );
+            assert!(err.to_string().contains("docs/guide/patching.md"));
+        }
     }
 }

@@ -2,6 +2,7 @@
 
 pub mod acme;
 pub mod admission;
+pub mod advisory;
 pub mod ai;
 pub mod alert;
 pub mod apply_set;
@@ -81,6 +82,7 @@ pub mod pdu;
 pub mod physical;
 pub mod placement;
 pub mod power;
+pub mod qemu_version;
 pub mod qos;
 pub mod quota;
 pub mod realm;

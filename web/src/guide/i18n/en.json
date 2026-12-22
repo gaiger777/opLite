@@ -173,6 +173,9 @@
       "settings-ha": {
         "how": "Sets how long before a node counts as failed, and fencing. Shorter restarts sooner but can misjudge."
       },
+      "settings-state-backup": {
+        "how": "Encrypts the cluster's settings and resources and writes them to a backup store on a schedule. After losing the cluster, restore them with the recovery key."
+      },
       "settings-resources": {
         "how": "Overcommit ratios and reservations bound how placement packs VMs."
       },

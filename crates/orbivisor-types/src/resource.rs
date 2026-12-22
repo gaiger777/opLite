@@ -128,13 +128,15 @@ pub enum Kind {
     ClusterUpgrade,
     /// 스마트 랙 PDU — 콘센트 계량·제어(계획 123)
     Pdu,
+    /// 서명된 취약점 권고 파일 — 이름 `default` 하나(계획 143-5b)
+    Advisories,
     /// 클러스터 상태 백업 설정 — 싱글턴 `default`(계획 143)
     StateBackup,
 }
 
 impl Kind {
     /// 모든 종류(선언 순서). 종류마다 도는 시험과 권한 표가 쓴다.
-    pub const ALL: [Kind; 65] = [
+    pub const ALL: [Kind; 66] = [
         Kind::Vm,
         Kind::StoragePool,
         Kind::Volume,
@@ -199,6 +201,7 @@ impl Kind {
         Kind::AlertSilence,
         Kind::ClusterUpgrade,
         Kind::Pdu,
+        Kind::Advisories,
         Kind::StateBackup,
     ];
 
@@ -268,6 +271,7 @@ impl Kind {
             Kind::AlertSilence => "alert-silence",
             Kind::ClusterUpgrade => "cluster-upgrade",
             Kind::Pdu => "pdu",
+            Kind::Advisories => "advisories",
             Kind::StateBackup => "state-backup",
         }
     }
@@ -347,7 +351,9 @@ impl Kind {
             // 계획 143: 상태 백업 설정은 비밀(봉인 키)을 담고 status가 실행마다 바뀐다(설정·실행은 감사 기록에 남는다).
             | Kind::StateBackup
             // 계획 105: 리더의 challenge가 10분마다 바뀐다(승인·취소는 감사 기록에 남는다).
-            | Kind::NodeTrust => false,
+            | Kind::NodeTrust
+            // 계획 143-5b: 권고 파일은 서명한 덩어리 그대로다(가져오기는 감사 기록에 남는다).
+            | Kind::Advisories => false,
         }
     }
 
