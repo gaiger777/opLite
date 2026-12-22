@@ -332,6 +332,8 @@ pub fn is_account_kind(kind: Kind) -> bool {
             | Kind::NodeHardware
             // 계획 123: PDU 읽기·쓰기 자격 증명
             | Kind::Pdu
+            // 계획 143: 상태 백업 봉인 키
+            | Kind::StateBackup
             | Kind::AiAssistant
             | Kind::NotificationTarget
             | Kind::Grant
@@ -889,6 +891,7 @@ mod tests {
                 | Kind::NodeFence
                 | Kind::NodeHardware
                 | Kind::Pdu
+                | Kind::StateBackup
                 | Kind::AiAssistant
                 | Kind::NotificationTarget
                 | Kind::Grant

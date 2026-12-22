@@ -478,3 +478,9 @@
 1 f552748574b882fcb2211069bf3d8aa3e0d5aa92b91c932c7c00857ccc16b05e
 # 병합 143-1·4·5: 143-4 qemu_version + 143-5 components·advisories를 합친 모양 → 같은 번호
 1 f856287ddf46a750c37f31131cca415210d4b01da5382013f459dc7f9b32ef16
+# 계획 143-2a: 종류 StateBackup(기능 상수 state-backup으로 막혀 섞인 판에서 쓰이지 않음 — 같은 번호)
+1 67770fa480df0da52521031bc6d6588a4a6893264a4a88c836f70e52a26ade41
+# 계획 143-2b: Task state-backup·상태 백업 API 보기 타입(기능 상수 state-backup으로 막혀 섞인 판에서 쓰이지 않음 — 같은 번호)
+1 efda701a459ff55b36a15731c4b4de0d60e0bce16c79ff1a004a3d598ae5f475
+# 병합 143-2와 143-1·4·5: StateBackup + qemu_version·components·advisories를 합친 모양 → 같은 번호
+1 8a9631c60e6498605dc24e7cda55b4b53239a0aa5553a01252825ef9cd010975

@@ -11,6 +11,7 @@ pub mod fake_s3;
 pub mod format;
 pub mod gc;
 pub mod nbd;
+pub mod state_file;
 pub mod store;
 #[cfg(any(test, feature = "test-util"))]
 pub mod testing;

@@ -1027,6 +1027,7 @@ pub const FEATURES: &[&str] = &[
     GUEST_TOOLS_RERUN,
     MIGRATE_MACHINE_PIN,
     SECURITY_ADVISORIES,
+    STATE_BACKUP,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -1364,6 +1365,9 @@ pub const MIGRATE_MACHINE_PIN: &str = "migrate-machine-pin";
 /// 취약점 권고 파일(계획 143-5b): 종류 `advisories`, 경보 조건 `security_advisory`. 옛 노드는 새 종류·조건을 풀지 못하므로 가져오기와
 /// 그 조건의 규칙은 모든 노드가 알릴 때만 받는다(리더도 그때 기본 규칙을 깐다).
 pub const SECURITY_ADVISORIES: &str = "security-advisories";
+/// 클러스터 상태 백업(계획 143-2): 종류 `StateBackup`, Task `state-backup`, `/cluster/state-backup` API. 옛 노드는 새 종류·Task를
+/// 풀지 못하므로 모든 노드가 알릴 때만 설정·키·실행을 받고(409 `cluster_upgrading`) 리더가 일정을 돌린다.
+pub const STATE_BACKUP: &str = "state-backup";
 /// 볼륨을 지울 때 남은 데이터 지우기(계획 127-5): 풀 `wipe_on_delete`. 옛 노드는 풀의 새 칸을 풀지 못하므로 `none`이 아닌 값은
 /// 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
 pub const VOLUME_WIPE: &str = "volume-wipe";
@@ -2234,6 +2238,7 @@ mod tests {
                 "guest-tools-rerun",
                 "migrate-machine-pin",
                 "security-advisories",
+                "state-backup",
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
@@ -2680,6 +2685,13 @@ mod tests {
     fn security_advisories_feature() {
         assert_eq!(SECURITY_ADVISORIES, "security-advisories");
         assert!(FEATURES.contains(&SECURITY_ADVISORIES));
+    }
+
+    /// 계획 143: 상태 백업을 알린다.
+    #[test]
+    fn state_backup_feature() {
+        assert_eq!(STATE_BACKUP, "state-backup");
+        assert!(FEATURES.contains(&STATE_BACKUP));
     }
 
     /// 계획 107-1: 내장 DHCP 상태가 없으면 옛 노드 상태 그대로, 있으면 왕복한다(오류가 없으면 쓰지 않는다).

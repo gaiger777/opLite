@@ -138,7 +138,7 @@ export interface paths {
         put?: never;
         /**
          * 서명된 권고 파일을 가져온다. 서명을 이 노드의 릴리스 키로 확인한 뒤에만 쓰고(앞 파일을 바꾼다), 크기 1 MiB·항목 5000개를
-         *     넘으면 거절한다. 키가 없으면 409 `no_advisory_key`, 모든 노드가 `security-advisories`를 알기 전에는 409 `cluster_upgrading`.
+         *     넘으면 거절한다. 모든 노드가 `security-advisories`를 알기 전에는 409 `cluster_upgrading`, 키가 없으면 409 `no_advisory_key`.
          */
         post: operations["import_advisories"];
         delete?: never;
@@ -2693,6 +2693,104 @@ export interface paths {
          *     아니면 409 `failover_not_now`, `confirm`이 상대 노드 이름이 아니면 400.
          */
         post: operations["promote"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/cluster/state-backup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 상태 백업 설정과 지난 결과(키는 지문만). 둔 적이 없으면 기본값(매일 02:30 UTC, 14개, 저장소·키 없음)이다. */
+        get: operations["get_state_backup"];
+        /**
+         * 저장소·일정·보관 개수를 둔다(키는 받지 않는다 — `POST …/state-backup/key`). 저장소는 이 클러스터의 백업 저장소여야
+         *     하고(400) 클러스터 밖 저장소(NFS·S3)를 권한다. 보관 개수는 1–365(400).
+         */
+        put: operations["put_state_backup"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/cluster/state-backup/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 저장소의 상태 백업 파일(새것부터). 머리만 읽는다(키 없이). API 노드가 그 저장소를 쓸 수 있어야 한다(409
+         *     `store_not_on_node`).
+         */
+        get: operations["list_state_backup_files"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/cluster/state-backup/files/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 상태 백업 파일을 암호화된 그대로 내려받는다(감사에 남음). 이름은 `YYYYMMDDTHHMMSSZ.osb`만(400). */
+        get: operations["download_state_backup_file"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/cluster/state-backup/key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 봉인 키를 새로 만든다(처음 켜기와 돌리기). 응답의 복구 키는 이때 한 번만 보인다 — 서버에는 남지 않는다. 키를 돌리면 옛
+         *     파일은 옛 복구 키로만 풀린다.
+         */
+        post: operations["create_state_backup_key"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/cluster/state-backup/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 지금 백업한다(202 Task). 키(409 `state_backup_no_key`)·저장소(409 `state_backup_no_store`)가 있어야 하고, 저장소를 쓸 수
+         *     있는 온라인 노드가 없으면 409 `store_unavailable`, 이미 도는 상태 백업이 있으면 409 `state_backup_running`.
+         */
+        post: operations["run_state_backup"];
         delete?: never;
         options?: never;
         head?: never;
@@ -19691,7 +19789,7 @@ export interface components {
          * @description 클러스터 저장소가 구분하는 리소스 종류.
          * @enum {string}
          */
-        Kind: "vm" | "storage-pool" | "volume" | "node" | "task" | "user" | "api-token" | "cluster" | "join-token" | "network" | "snapshot" | "security-group" | "backup" | "backup-job" | "vm-import" | "settings" | "realm" | "remote" | "session" | "vip-holder" | "ha-group" | "placement-rule" | "node-fence" | "ha-check" | "ceph" | "alert-rule" | "notification-target" | "folder" | "grant" | "access-role" | "group" | "two-factor" | "cpu-catalog" | "sdn" | "router" | "floating-ip" | "load-balancer" | "network-migration" | "backup-store" | "vmware-source" | "vmware-migration" | "vmware-vm" | "vm-export" | "apply-set" | "acme-account" | "acme-dns" | "certificate" | "recovery-plan" | "dr-run" | "node-hardware" | "ai-assistant" | "volume-snapshot" | "flow-watch" | "flow-suggestion" | "node-power" | "gpu-pool" | "node-group" | "key-provider" | "node-trust" | "network-zone" | "recovery-check" | "alert-silence" | "cluster-upgrade" | "pdu" | "advisories";
+        Kind: "vm" | "storage-pool" | "volume" | "node" | "task" | "user" | "api-token" | "cluster" | "join-token" | "network" | "snapshot" | "security-group" | "backup" | "backup-job" | "vm-import" | "settings" | "realm" | "remote" | "session" | "vip-holder" | "ha-group" | "placement-rule" | "node-fence" | "ha-check" | "ceph" | "alert-rule" | "notification-target" | "folder" | "grant" | "access-role" | "group" | "two-factor" | "cpu-catalog" | "sdn" | "router" | "floating-ip" | "load-balancer" | "network-migration" | "backup-store" | "vmware-source" | "vmware-migration" | "vmware-vm" | "vm-export" | "apply-set" | "acme-account" | "acme-dns" | "certificate" | "recovery-plan" | "dr-run" | "node-hardware" | "ai-assistant" | "volume-snapshot" | "flow-watch" | "flow-suggestion" | "node-power" | "gpu-pool" | "node-group" | "key-provider" | "node-trust" | "network-zone" | "recovery-check" | "alert-silence" | "cluster-upgrade" | "pdu" | "advisories" | "state-backup";
         /** @description KMIP 서버 연결 */
         KmipConfig: {
             /** @description `host:port`(앞부터 차례로 시도) */
@@ -33793,6 +33891,73 @@ export interface components {
              */
             min?: number | null;
         };
+        /** @description 상태 백업 파일 하나(`GET …/state-backup/files`). 머리에서 읽는다. */
+        StateBackupFile: {
+            /**
+             * Format: int64
+             * @description 만든 때(unix 초)
+             */
+            created_at: number;
+            /** Format: int64 */
+            last_log_index: number;
+            /** @description `YYYYMMDDTHHMMSSZ.osb` */
+            name: string;
+            orbivisord_version: string;
+            /** Format: int64 */
+            size: number;
+        };
+        /** @description `POST /api/v1/cluster/state-backup/key` 응답 — 복구 키는 이때 한 번만 보인다. */
+        StateBackupKey: {
+            key_fingerprint: string;
+            /** @description 복구 키(`OPK1-…`). 서버에는 남지 않는다 — 운영자가 보관한다. */
+            recovery_key: string;
+        };
+        /** @description `PUT /api/v1/cluster/state-backup` 몸. 키는 받지 않는다(`POST …/key`로 만든다). */
+        StateBackupSettings: {
+            /**
+             * Format: int32
+             * @description 남길 파일 수(1–365)
+             */
+            keep: number;
+            schedule: components["schemas"]["JobSchedule"];
+            /** @description 백업 저장소 이름(없으면 예약 실행을 하지 않는다). 클러스터 밖 저장소(NFS·S3)를 권한다. */
+            store?: string;
+        };
+        /** @description 상태 백업의 지난 결과와 다음 실행(리더가 쓴다) */
+        StateBackupStatus: {
+            /**
+             * @description 마지막 실패의 까닭(성공하면 지운다)
+             * @default null
+             */
+            last_error: string;
+            /**
+             * @description 마지막으로 쓴 파일 이름(`YYYYMMDDTHHMMSSZ.osb`)
+             * @default null
+             */
+            last_file: string;
+            /**
+             * Format: int64
+             * @description 마지막 성공 시각(unix 초)
+             * @default null
+             */
+            last_ok: number;
+            /**
+             * Format: int64
+             * @description 다음 예약 실행(unix 초)
+             * @default null
+             */
+            next_run: number;
+        };
+        /** @description `GET /api/v1/cluster/state-backup` 응답. 키는 지문만. */
+        StateBackupView: {
+            /** Format: int32 */
+            keep: number;
+            /** @description 키가 있으면 그 지문(없으면 키를 아직 만들지 않았다) */
+            key_fingerprint?: string;
+            schedule: components["schemas"]["JobSchedule"];
+            status: components["schemas"]["StateBackupStatus"];
+            store?: string;
+        };
         /** @description LAN NIC 하나의 고정 IPv4 범위: `start`부터 차례로 다음 빈 주소를 대마다 cloud-init 고정 주소로 준다. */
         StaticRange: {
             /**
@@ -34981,6 +35146,9 @@ export interface components {
         } | {
             /** @enum {string} */
             kind: "vm-guest-agent-update";
+        } | {
+            /** @enum {string} */
+            kind: "state-backup";
         };
         /** @description Task의 진행률: 단계(`copying-disks`, `migrating-memory`, 계획 118의 `queued`)와 복사한 바이트 */
         TaskProgress: {
@@ -44045,6 +44213,176 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_state_backup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StateBackupView"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    put_state_backup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StateBackupSettings"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StateBackupView"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_state_backup_files: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StateBackupFile"][];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    download_state_backup_file: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description file name (YYYYMMDDTHHMMSSZ.osb) */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description the encrypted file */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": unknown;
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    create_state_backup_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StateBackupKey"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    run_state_backup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
             };
             "4XX": {
                 headers: {

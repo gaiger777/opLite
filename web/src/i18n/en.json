@@ -200,6 +200,9 @@
     "store_read_only": "The store is attached read-only: {{message}}",
     "store_owned_elsewhere": "Another cluster owns this store: {{message}}",
     "store_not_on_node": "This node cannot use the store: {{message}}",
+    "state_backup_no_key": "Create the encryption key of the state backup first.",
+    "state_backup_no_store": "Choose the backup store of the state backup first.",
+    "state_backup_running": "A state backup is already running. Wait for it to finish.",
     "store_not_ready": "The backup store is not ready yet.",
     "store_key_mismatch": "The key does not match the store: {{message}}",
     "store_key_required": "The store is encrypted. Give its recovery key or escrow passphrase.",
@@ -446,6 +449,7 @@
     "activityAll": "Timeline",
     "settingsUpdates": "Updates",
     "settingsHa": "High availability",
+    "settingsStateBackup": "State backup",
     "settingsResources": "Resources & CPU",
     "settingsHardening": "Lockdown & host trust",
     "imagesKeywords": "OS image, qcow2, cloud image, ISO, installer, catalog, image library"
@@ -631,7 +635,8 @@
       "ceph-pool-change": "Change the policy of Ceph pool {{pool}}",
       "ceph-crush-sync": "Match Ceph CRUSH to the node labels",
       "ceph-key-rotate": "Rotate the Ceph client key",
-      "ceph-key-revoke": "Revoke old Ceph client keys"
+      "ceph-key-revoke": "Revoke old Ceph client keys",
+      "state-backup": "Back up the cluster state"
     },
     "progress": {
       "copyingDisks": "Copying disks {{percent}}% ({{done}}/{{total}} GiB)",
@@ -857,7 +862,8 @@
       "ha-check-observe": "HA check observed",
       "volume-move": "Move volume",
       "ceph-rolling-restart": "Ceph rolling restart",
-      "ceph-node-restart": "Restart Ceph on a node"
+      "ceph-node-restart": "Restart Ceph on a node",
+      "state-backup": "Cluster state backup"
     },
     "took": "Took",
     "filter": {

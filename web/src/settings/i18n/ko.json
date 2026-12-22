@@ -549,7 +549,8 @@
         "data_format": "노드마다 데이터 형식이 다릅니다. 앞선 업그레이드가 끝나지 않았을 수 있습니다(새 노드는 옛 데이터를 읽지만 옛 노드는 새 데이터를 못 읽을 수 있음).",
         "evacuation": "노드를 올리는 동안 갈 곳이 없는 VM이 있습니다. 자원을 비우거나 그 VM을 콜드 마이그레이션·잠깐 멈춤·건너뛰기로 고르세요.",
         "ha_reserve": "이 노드를 비우면 HA 예비 용량이 모자랍니다. 자원을 비우거나 예비 용량을 낮추세요.",
-        "unmovable_vms": "라이브로 옮길 수 없는 VM이 있습니다. 콜드 마이그레이션·잠깐 멈춤(노드와 함께)·건너뛰기(노드 그대로)로 고르세요."
+        "unmovable_vms": "라이브로 옮길 수 없는 VM이 있습니다. 콜드 마이그레이션·잠깐 멈춤(노드와 함께)·건너뛰기(노드 그대로)로 고르세요.",
+        "state_backup": "지난 24시간 안에 성공한 클러스터 상태 백업이 없습니다. 업그레이드 전에 백업하세요(설정 › 상태 백업)."
       },
       "checkWith": {
         "upgrade_running": "클러스터 업그레이드 {{name}}이(가) 끝나지 않았습니다.",
@@ -682,6 +683,55 @@
         "password": "비밀번호를 넣으세요.",
         "short": "8자 이상 넣으세요."
       }
+    },
+    "stateBackup": {
+      "title": "클러스터 상태 백업",
+      "sub": "클러스터 설정과 리소스(VM 디스크 제외)",
+      "runNow": "지금 백업",
+      "key": "암호화 키",
+      "keyHint": "파일을 이 키로 암호화합니다. 되살릴 때는 복구 키가 필요합니다.",
+      "keyNone": "키 없음",
+      "createKey": "키 만들기",
+      "rotateKey": "키 바꾸기",
+      "rotateTitle": "암호화 키를 바꿀까요?",
+      "rotateText": "새 복구 키를 한 번 보여 줍니다. 이미 만든 파일은 옛 복구 키로만 풀립니다.",
+      "recoveryTitle": "상태 백업의 복구 키",
+      "recoveryText": "지금 한 번만 보입니다. 복사해 클러스터와 떨어진 곳에 보관하세요.",
+      "recoveryWarning": "이 키가 없으면 클러스터를 잃었을 때 상태 백업을 되살릴 수 없습니다.",
+      "printTitle": "Orbivisor 클러스터 상태 백업",
+      "confirmFirst": "복구 키를 복사하고 보관했다고 확인한 뒤에 닫을 수 있습니다.",
+      "done": "완료",
+      "store": "백업 저장소",
+      "storeHint": "파일을 쓸 곳. 클러스터 밖 저장소(NFS·S3)를 권장합니다.",
+      "storeNone": "없음(예약 백업 안 함)",
+      "insideCluster": "이 저장소는 클러스터 안 풀에 있어 클러스터를 잃으면 백업도 함께 잃을 수 있습니다. 클러스터 밖 저장소(NFS·S3)를 권장합니다.",
+      "schedule": "일정",
+      "scheduleHint": "정해진 시각(UTC)에 백업합니다.",
+      "at": "시각(UTC)",
+      "atInvalid": "시각은 HH:MM으로 넣으세요.",
+      "scheduleValue": "{{days}} {{at}} UTC",
+      "keep": "보관 개수",
+      "keepHint": "넘는 오래된 파일부터 지웁니다(1~365).",
+      "keepValue_one": "{{count}}개",
+      "keepValue_other": "{{count}}개",
+      "keepRange": "1~365 사이 수를 넣으세요.",
+      "lastOk": "마지막 성공",
+      "lastError": "마지막 실패",
+      "nextRun": "다음 실행",
+      "never": "아직 없음",
+      "files": "백업 파일",
+      "filesNoStore": "백업 저장소를 고르면 파일이 보입니다.",
+      "filesEmpty": "아직 백업 파일이 없습니다.",
+      "loadError": "설정을 읽지 못했습니다: {{message}}",
+      "filesError": "파일 목록을 읽지 못했습니다: {{message}}",
+      "col": {
+        "name": "파일",
+        "created": "만든 때",
+        "size": "크기",
+        "version": "버전"
+      },
+      "download": "내려받기",
+      "downloadOf": "{{name}} 내려받기"
     }
   }
 }

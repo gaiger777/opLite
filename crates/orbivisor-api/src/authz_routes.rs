@@ -315,6 +315,17 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     // 계획 142: 노드 2대 넘겨받기 — 상태는 읽기, 손으로 올리기는 노드 빼기처럼 관리자만
     ("GET", "/cluster/failover", Root(ClusterRead)),
     ("POST", "/cluster/promote", Root(ClusterAdmin)),
+    // 계획 143-2: 클러스터 상태 백업 — 봉인 키·상태 전체를 다루므로 읽기까지 관리자만
+    ("GET", "/cluster/state-backup", Root(ClusterAdmin)),
+    ("PUT", "/cluster/state-backup", Root(ClusterAdmin)),
+    ("POST", "/cluster/state-backup/key", Root(ClusterAdmin)),
+    ("POST", "/cluster/state-backup/run", Root(ClusterAdmin)),
+    ("GET", "/cluster/state-backup/files", Root(ClusterAdmin)),
+    (
+        "GET",
+        "/cluster/state-backup/files/{name}",
+        Root(ClusterAdmin),
+    ),
     ("GET", "/settings", Root(ClusterRead)),
     ("PATCH", "/settings", Root(ClusterAdmin)),
     // 보안 기준 점검(계획 104): 클러스터·노드 항목은 루트 `cluster.read`, VM 항목은 볼 수 있는 VM만(핸들러가 거름)

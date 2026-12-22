@@ -599,6 +599,9 @@ pub enum TaskOp {
     /// 노드에서 돌고 VM의 노드에 노드 사이 `GuestAgentOp::UpdateAgent`를 보낸다. 이어 가지 않는다. 기능 `guest-agent-update`가
     /// 모든 노드에 있을 때만 만든다.
     VmGuestAgentUpdate,
+    /// 클러스터 상태 백업(계획 143-2): 상태 전체를 봉인해 대상 `StateBackup` 설정의 백업 저장소에 쓰고 보관 개수를 넘는 오래된
+    /// 파일을 지운다. 저장소를 쓸 수 있는 노드에서 돈다. 기능 `state-backup`이 모든 노드에 있을 때만 만든다.
+    StateBackup,
 }
 
 impl TaskOp {
@@ -827,6 +830,11 @@ impl TaskOp {
     /// 에이전트 업데이트(계획 140, `node::GUEST_AGENT_UPDATE`)를 모르는 노드가 풀지 못하는 Task인지
     pub fn needs_guest_agent_update(&self) -> bool {
         matches!(self, TaskOp::VmGuestAgentUpdate)
+    }
+
+    /// 상태 백업(계획 143, `node::STATE_BACKUP`)을 모르는 노드가 풀지 못하는 Task인지
+    pub fn needs_state_backup(&self) -> bool {
+        matches!(self, TaskOp::StateBackup)
     }
 
     /// GPU 기능(계획 94, `node::GPU`)을 모르는 노드가 풀지 못하는 Task인지
@@ -2026,6 +2034,18 @@ mod tests {
         assert_eq!(TaskStatus::default().state, TaskState::Pending);
         assert!(!TaskState::Running.is_finished());
         assert!(TaskState::Failed.is_finished());
+    }
+
+    #[test]
+    fn state_backup_round_trips_and_needs_its_feature() {
+        let json = serde_json::to_value(TaskOp::StateBackup).unwrap();
+        assert_eq!(json, serde_json::json!({ "kind": "state-backup" }));
+        assert_eq!(
+            serde_json::from_value::<TaskOp>(json).unwrap(),
+            TaskOp::StateBackup
+        );
+        assert!(TaskOp::StateBackup.needs_state_backup());
+        assert!(!TaskOp::VmDecrypt.needs_state_backup());
     }
 
     #[test]

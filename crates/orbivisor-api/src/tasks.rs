@@ -293,6 +293,10 @@ pub(crate) async fn create_task_with_id(
     if op.needs_guest_agent_update() {
         crate::cluster::require_feature(cluster, orbivisor_types::node::GUEST_AGENT_UPDATE)?;
     }
+    // 상태 백업 Task도 옛 노드가 풀지 못한다(계획 143).
+    if op.needs_state_backup() {
+        crate::cluster::require_feature(cluster, orbivisor_types::node::STATE_BACKUP)?;
+    }
     let mut task: Task = Resource::new("", TaskSpec { op, target, node });
     task.id = id;
     task.name = task.id.to_string();
@@ -1820,6 +1824,15 @@ async fn perform(ctx: &Ctx, task: &Task, resume: bool) -> Result<Option<String>,
         TaskOp::VmGuestAgentUpdate => {
             let api = ctx.config.api.clone().ok_or("this node runs no API")?;
             return Box::pin(crate::guest::run_agent_update(&api, id)).await;
+        }
+        // 클러스터 상태 백업(계획 143-2). 오래된 파일을 지우지 못하면 경고로 남긴다.
+        TaskOp::StateBackup => {
+            return Box::pin(crate::state_backup::run_task(
+                &ctx.cluster,
+                ctx.config.node,
+                &ctx.config.mount_root,
+            ))
+            .await;
         }
     };
     done.map(|()| None)

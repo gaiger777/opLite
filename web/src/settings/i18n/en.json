@@ -549,7 +549,8 @@
         "data_format": "Nodes report different data formats. A previous upgrade may not have finished (new nodes read old data, old nodes may not read new data).",
         "evacuation": "Some VMs have nowhere to go while their node is upgraded. Free capacity, or choose stop and move, pause in place or skip for them.",
         "ha_reserve": "Emptying these nodes breaks the HA reserve. Free capacity or lower the reserve.",
-        "unmovable_vms": "Some VMs cannot migrate live. Choose stop and move, pause in place (with the node) or skip (leave the node as is)."
+        "unmovable_vms": "Some VMs cannot migrate live. Choose stop and move, pause in place (with the node) or skip (leave the node as is).",
+        "state_backup": "No cluster state backup succeeded in the last 24 hours. Take one before upgrading (Settings › State backup)."
       },
       "checkWith": {
         "upgrade_running": "Cluster upgrade {{name}} has not finished.",
@@ -682,6 +683,55 @@
         "password": "Give the password.",
         "short": "Use at least 8 characters."
       }
+    },
+    "stateBackup": {
+      "title": "Cluster state backup",
+      "sub": "The cluster's settings and resources (not VM disks)",
+      "runNow": "Back up now",
+      "key": "Encryption key",
+      "keyHint": "Files are encrypted with this key. Restoring needs its recovery key.",
+      "keyNone": "No key",
+      "createKey": "Create key",
+      "rotateKey": "Change key",
+      "rotateTitle": "Change the encryption key?",
+      "rotateText": "You get a new recovery key once. Files made before open only with the old recovery key.",
+      "recoveryTitle": "Recovery key of the state backup",
+      "recoveryText": "Shown only now. Copy it and keep it away from the cluster.",
+      "recoveryWarning": "Without this key the state backup cannot be restored after losing the cluster.",
+      "printTitle": "Orbivisor cluster state backup",
+      "confirmFirst": "Copy the recovery key and confirm that you stored it before closing.",
+      "done": "Done",
+      "store": "Backup store",
+      "storeHint": "Where files are written. A store outside the cluster (NFS·S3) is recommended.",
+      "storeNone": "None (no scheduled backup)",
+      "insideCluster": "This store is on a pool inside the cluster, so losing the cluster can lose these backups too. A store outside the cluster (NFS·S3) is recommended.",
+      "schedule": "Schedule",
+      "scheduleHint": "Backs up at this time (UTC).",
+      "at": "Time (UTC)",
+      "atInvalid": "Enter the time as HH:MM.",
+      "scheduleValue": "{{days}} {{at}} UTC",
+      "keep": "Files to keep",
+      "keepHint": "Older files beyond this are deleted (1–365).",
+      "keepValue_one": "{{count}} file",
+      "keepValue_other": "{{count}} files",
+      "keepRange": "Enter a number from 1 to 365.",
+      "lastOk": "Last success",
+      "lastError": "Last failure",
+      "nextRun": "Next run",
+      "never": "None yet",
+      "files": "Backup files",
+      "filesNoStore": "Choose a backup store to see its files.",
+      "filesEmpty": "No backup files yet.",
+      "loadError": "Could not read the settings: {{message}}",
+      "filesError": "Could not read the files: {{message}}",
+      "col": {
+        "name": "File",
+        "created": "Made",
+        "size": "Size",
+        "version": "Version"
+      },
+      "download": "Download",
+      "downloadOf": "Download {{name}}"
     }
   }
 }
