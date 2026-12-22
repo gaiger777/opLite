@@ -12,6 +12,7 @@ VMware에서 가져오기. 처음 보는 사람은 [README](../../README.md)의 
 - [원격 복제(DR)](#원격-복제dr)
 - [DR 계획(복구 계획)](#dr-계획복구-계획)
 - [VMware에서 가져오기](#vmware에서-가져오기)
+- [클러스터 상태 백업](#클러스터-상태-백업)
 
 ## 백업과 복원
 
@@ -2671,3 +2672,31 @@ vddk_libdir = "/opt/vmware-vix-disklib-distrib"   # 원본의 --vddk-libdir가 �
 따뜻한 이전을 받지 않는다(차가운 이전은 꺼진 VM의 일부만). 게스트를 고치지 않고, 실제 게스트 부팅은 실험실에서 확인하지 못했다
 (aarch64 TCG, VMware 게스트 없음 — 시험은 바이트 같음만). 시험 부팅, 앱 그룹 전환·전환 훅, 원본 포트 그룹 바꾸기, 태그·리소스 풀·
 DRS 규칙 옮기기는 없다. 속도는 가짜 vSphere 루프백 수치(디버그 빌드 전체 복사 107 MiB/s)뿐이다.
+
+## 클러스터 상태 백업
+
+VM 백업과 따로, 클러스터 설정 전체(VM 정의·네트워크·사용자·CA·백업 키 — Raft 상태)를 다른 저장소에 암호화해 떠 둔다(계획 143).
+투표 멤버를 모두 잃어도 이 파일과 **복구 키**만 있으면 빈 노드 하나에서 클러스터를 되살린다([패치와 업그레이드 › 상태 백업에서 클러스터
+되살리기](patching.md#상태-백업에서-클러스터-되살리기)).
+
+```bash
+orbivisorctl state-backup set --store offsite --at 02:30 --keep 14   # 백업 저장소·시각(UTC)·남길 수(1–365), --day mon 여러 번이면 그 요일만
+orbivisorctl state-backup key        # 봉인 키를 만들거나 돌린다 — 복구 키를 한 번만 찍는다. 클러스터 밖에 둔다
+orbivisorctl state-backup run        # 지금 백업(Task를 기다린다)
+orbivisorctl state-backup list       # 저장소의 파일(새것부터): 시각·크기·로그 위치·판
+orbivisorctl state-backup download 20261222T023000Z.osb -o /safe/place/   # 암호화된 그대로(0600)
+orbivisorctl state-backup get        # 설정과 지난 결과(키는 지문만)
+```
+
+- **무엇을.** 리더의 Raft 스냅숏(한 시점의 일관된 상태)을 머리(형식 판·클러스터 id·스키마 판·로그 위치·orbivisord 판·SHA-256)와 함께
+  저장소의 `state/<클러스터 id>/<시각>.osb`에 쓴다. redb 파일이 아니므로 redb 판과 무관하다. 노드마다 따로인 `metering.redb`(사용량 장부)는
+  담지 않는다.
+- **어디에.** 있는 [백업 저장소](#백업-저장소중복-제거암호화s3)(풀 또는 S3) 가운데 하나. 클러스터 안 풀은 클러스터와 함께 잃을 수 있으므로
+  **클러스터 밖 NFS·S3를 권한다**.
+- **암호화.** 상태 백업 전용 키(저장소 마스터 키가 아니다 — 그 키는 상태 안에 있다)로 AES-GCM, 머리는 연관 데이터라 바꾸면 풀리지 않는다.
+  키는 Raft에 있어 정해진 시각에 혼자 돈다. 키를 돌리면 새 복구 키가 나오고 옛 파일은 옛 복구 키로만 풀린다. 내장 키 공급자의 KEK는 담지 않는다.
+- **언제.** 리더가 정한 시각(기본 매일 02:30 UTC)에 Task `state.backup`으로 돌고, 남길 수를 넘는 오래된 파일을 지운다. 복구 보류 동안은 돌지 않는다.
+  클러스터 업그레이드 사전 점검은 24시간 안에 성공한 상태 백업이 없으면 `state_backup` 주의를 낸다.
+- **웹·API.** 설정 › 클러스터 상태 백업(저장소·일정·남길 수·지난 결과·파일 내려받기·지금 백업·복구 키 다시 만들기 — 복구 키 창은 "보관했습니다"를
+  고르기 전에 닫히지 않는다). API `GET|PUT /api/v1/cluster/state-backup`, `POST …/state-backup/key`, `POST …/state-backup/run`,
+  `GET …/state-backup/files`, `GET …/state-backup/files/{name}` — 모두 `cluster.admin`, 설정·키·실행·내려받기는 감사 기록.

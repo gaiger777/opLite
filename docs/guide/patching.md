@@ -1,0 +1,150 @@
+# 패치와 업그레이드
+
+운영 중인 클러스터에서 보안 패치(CVE)를 어떻게 올리는지, 무엇을 올리면 VM이 멈추는지, 업그레이드 전에 무엇을 남기고
+잘못되면 어떻게 되돌리는지 적는다(계획 143). 노드 비우기와 클러스터 업그레이드 명령 자체는 [클러스터 › 노드 유지보수와 비우기](cluster.md#노드-유지보수와-비우기)·
+[클러스터 업그레이드](cluster.md#클러스터-업그레이드)에, 상태 백업 설정은 [백업 › 클러스터 상태 백업](backup.md#클러스터-상태-백업)에 있다.
+
+- [구성 요소별로 무엇이 멈추나](#구성-요소별로-무엇이-멈추나)
+- [알려진 취약점 보기](#알려진-취약점-보기)
+- [업그레이드 전에](#업그레이드-전에)
+- [롤링 업그레이드 순서](#롤링-업그레이드-순서)
+- [QEMU 올리기](#qemu-올리기)
+- [되돌리기](#되돌리기)
+- [redb 판이 바뀔 때](#redb-판이-바뀔-때)
+- [스키마 판 규칙](#스키마-판-규칙)
+- [상태 백업에서 클러스터 되살리기](#상태-백업에서-클러스터-되살리기)
+
+## 구성 요소별로 무엇이 멈추나
+
+| 구성 요소 | 올리는 길 | 도는 VM | 노드 비우기 |
+| --- | --- | --- | --- |
+| orbivisord(Rust 의존성·redb 포함) | 패키지(apt·rpm) 또는 바이너리 → `systemctl restart orbivisord` | 그대로 돈다(`KillMode=process` — 다시 뜬 데몬이 QEMU에 다시 붙는다) | 필요 없음(HA VM이 있으면 watchdog 때문에 비우기를 권함) |
+| QEMU | 패키지 또는 `/opt/qemu` 손 빌드 | 옛 QEMU 프로세스 그대로 — 패치는 VM이 새로 켜지거나 새 QEMU가 도는 노드로 옮겨질 때 든다 | 필요(아래 [QEMU 올리기](#qemu-올리기)) |
+| 커널 | OS 패키지 → 재부팅 | 재부팅이면 멈춘다 | 필요 |
+| OVN·OVS | OS 패키지 → 서비스 다시 시작 | 다시 시작하는 동안 그 노드 VM의 네트워크가 잠깐 끊길 수 있다 | 권함 |
+| swtpm | OS 패키지 | vTPM VM은 다시 켜거나 옮길 때 새 판 | 필요(vTPM VM만) |
+| 웹 UI | orbivisord와 함께 | 영향 없음 | — |
+
+클러스터 업그레이드(`orbivisorctl cluster upgrade`)는 위 표의 "노드 비우기 → 패키지 → 다시 켜기(데몬 또는 재부팅) → 확인 → 되돌리기"를 노드마다
+차례로 한다. 다시 켜기 `auto`는 커널 패키지가 바뀌었으면 재부팅, 아니면 데몬만이다.
+
+## 알려진 취약점 보기
+
+노드는 구성 요소 판(`qemu`·`kernel`·`ovs`·`ovn`·`swtpm`·`redb`·`orbivisord`)을 켤 때와 하루 한 번 알린다 — 노드 개요의 "구성 요소" 카드,
+`orbivisorctl node get <노드>`. 릴리스와 함께 나오는 서명된 권고 파일(`advisories.json` + `advisories.json.sig`)을 가져오면 리더가 노드 판과 견준다.
+
+```bash
+orbivisorctl advisories import advisories.json advisories.json.sig   # 서명이 맞지 않으면 버린다(1 MiB·5000개 상한)
+orbivisorctl advisories list                                         # 가져온 때·항목 수·이 노드에 확인 키가 있는지
+orbivisorctl advisories findings                                     # 노드·구성 요소·지금 판·고친 판·CVE·심각도
+```
+
+웹은 **보안 점검**의 "알려진 취약점" 카드(노드별 줄, 권고 파일 올리기). 높음 이상이 걸리면 노드마다 경보 `security_advisory`가 한 건 뜬다.
+권고는 인터넷에서 저절로 받지 않는다(망 분리 사이트) — 업데이트와 같은 길로 파일을 받아 가져온다. 서명 확인 키는 빌드에 박힌 릴리스 키이고,
+설정 `[security] advisory_public_key = "<16진 32바이트>"`가 있으면 그것을 쓴다(개발·시험 빌드). 둘 다 없으면 가져오기를 거절한다.
+권고 파일을 만드는 쪽은 `scripts/advisories-sign.sh`로 서명한다. 커널·OS 패키지 전체의 취약점은 배포판 도구(`dnf updateinfo`, `apt list --upgradable`)로 본다.
+
+개발 쪽은 `scripts/test-all.sh`의 `deny` 단계(cargo-deny, RustSec)와 `web` 단계(`pnpm audit --prod`)가 의존성의 알려진 취약점을 잡는다.
+
+## 업그레이드 전에
+
+1. **상태 백업이 최근에 성공했는지.** 클러스터 업그레이드 사전 점검이 24시간 안에 성공한 상태 백업이 없으면 `state_backup` 주의를 낸다(막지는
+   않음). `orbivisorctl state-backup run`으로 지금 하나 만든다. 복구 키가 클러스터 밖에 있는지 확인한다.
+2. **업그레이드 전 사본은 저절로.** orbivisord는 켤 때 데이터 디렉터리의 `last-version`과 지금 판이 다르면 `cluster.redb`를 열기 전에
+   `cluster.redb.before-upgrade-<옛판>-<unix초>`(0600)로 복사한다. 최근 둘만 남는다. 복사가 실패하면(디스크 부족 등) **열지 않고 멈춘다** —
+   자리를 비우고 다시 켜거나, 사본 없이 열려면 `orbivisord --skip-upgrade-copy`.
+3. 대기 노드를 모두 깨우고(`orbivisorctl node wake --all`) `orbivisorctl cluster upgrade check`로 사전 점검을 본다.
+
+## 롤링 업그레이드 순서
+
+```bash
+orbivisorctl state-backup run                 # 업그레이드 직전 상태 백업
+orbivisorctl cluster upgrade check
+orbivisorctl cluster upgrade start --wait     # 위트니스 → 일반 노드 → 리더, 노드마다 비우기·패키지·다시 켜기·확인
+orbivisorctl advisories findings              # 끝난 뒤 걸린 것이 남았는지
+```
+
+패키지를 다른 길로 까는 노드(RPM·손 빌드)는 `--packages skip`으로 비우기·다시 켜기·확인만 맡긴다. 손으로 하려면 노드마다
+`node drain <노드> --wait` → 패키지 → 다시 켜기 → `node maintenance <노드> off`.
+
+판이 섞인 동안(일부 노드만 올라감) 새 기능은 모든 노드가 알 때까지 꺼져 있고, 옛 노드가 모르는 쓰기는 **409** `cluster_upgrading`으로
+거절된다 — 업그레이드를 끝내면 풀린다.
+
+## QEMU 올리기
+
+QEMU 패치는 VM을 끄지 않고 노드마다 올린다: 노드 비우기 → QEMU 패키지(apt·dnf) 또는 `/opt/qemu` 손 빌드 올리기 → 유지보수 풀기. 비우는
+동안 VM은 이미 올린 노드로 라이브 마이그레이션된다.
+
+- **옛 QEMU → 새 QEMU 이동.** 소스는 VM이 실제로 도는 판 있는 머신 꼴(`pc-q35-9.2`, `virt-9.2` — 켤 때 QMP로 읽어 둔다)을 보내고, 대상은
+  그 이름으로 받는다. 대상 판 ≥ 소스 판이고 대상 QEMU가 그 머신 꼴을 알면 받는다. 대상이 더 옛 판이면 거절한다(그래서 되돌리기 이동은
+  같은 판끼리만). 판은 `MAJOR.MINOR.PATCH` 숫자로 견주고 배포판 꼬리(`(qemu-9.2.0-3.el10)`)는 뗀다 — 못 읽으면 같은 판만.
+- **이 규칙은 143이 깔린 다음 업그레이드부터.** 모든 노드가 기능 `migrate-machine-pin`을 알려야 한다. 계획 143을 처음 까는 업그레이드
+  자체에서는 지금처럼 같은 QEMU 판끼리만 옮긴다 — orbivisord를 먼저 모든 노드에 올리고, QEMU는 그다음 차례에 올린다.
+- 스케줄러는 VM이 지금 도는 QEMU 판보다 옛 판인 노드를 이동 대상에서 뺀다.
+- 다른 클러스터로의 이동(fleet)은 같은 판끼리만이다.
+- 다음 콜드 시작은 그 노드의 최신 머신 꼴을 쓴다.
+
+## 되돌리기
+
+- **orbivisord 판 되돌리기.** 옛 패키지를 다시 깔고 다시 켠다. 새 판이 저장소 형식을 바꾸지 않았으면 그대로 열린다(판이 바뀌면 데이터 형식
+  번호 `data_format`이 막는다 — 막히면 아래).
+- **저장소 되돌리기.** 데몬을 멈추고 `cluster.redb`를 옆으로 옮긴 뒤 `cluster.redb.before-upgrade-<옛판>-<초>`를 `cluster.redb`로 복사하고
+  옛 판으로 켠다. 이 노드만 그 시점으로 돌아가므로, 다른 노드가 살아 있으면 Raft가 새 로그를 다시 보낸다. 모든 노드가 같은 문제면 한 노드만
+  사본으로 되돌리고 나머지는 [다시 합류](cluster.md#정족수를-잃었을-때-되살리기)하거나, 상태 백업에서 되살린다(아래).
+- **QEMU 되돌리기.** 옛 패키지를 깐 노드로는 새 판에서 도는 VM이 라이브로 오지 못한다 — 콜드 마이그레이션하거나 VM을 그 노드에서 다시 켠다.
+
+## redb 판이 바뀔 때
+
+orbivisord는 Raft 상태를 redb 파일(`cluster.redb`)에 둔다. redb가 파일 형식을 바꾸는 판(예: 4 → 5)을 쓰는 orbivisord가 나오면:
+
+- orbivisord가 못 여는 형식을 만나면 날 오류 대신 "this cluster store is in redb file format N; this orbivisord cannot open it — install the
+  earlier orbivisord again or follow docs/guide/patching.md"로 멈춘다.
+- 저장소에 지금 형식의 작은 `cluster.redb`(`crates/orbivisor-cluster/tests/fixtures/`)가 있어, redb를 올렸을 때 형식이 바뀌면 시험이 먼저
+  깨진다. 그때 릴리스는 둘 중 하나로 옮긴다:
+  1. **제자리 옮기기.** 옛 판의 마지막 릴리스가 redb의 `Database::upgrade`로 파일을 새 형식으로 바꾼다 — 업그레이드 경로에 그 릴리스를 반드시
+     거치게 한다(지원 정책의 업그레이드 경로).
+  2. **Raft로 다시 받기.** 노드마다 차례로 데몬을 멈추고 `cluster.redb`를 비우고(업그레이드 전 사본은 남는다) 새 판으로 다시 합류해 리더의
+     스냅숏을 받는다. 마지막 한 대는 받을 곳이 없으므로 상태 백업 → [되살리기](#상태-백업에서-클러스터-되살리기)로 옮긴다(상태 백업은 redb가
+     아니라 직렬화한 Raft 스냅숏이라 redb 판과 무관하다).
+
+## 스키마 판 규칙
+
+Raft 상태의 스키마 판(`SCHEMA_VERSION`)은 상태 백업 머리에 남는다. 복구는 머리의 `schema_version`이 그 orbivisord의 판과 같을 때만 한다 —
+다르면 "이 백업은 스키마 N — 그 백업을 만든 orbivisord를 깔고 복구한 뒤 업그레이드하라"로 멈춘다. 그래서 **스키마를 올리는 판은 스냅숏 설치
+(`install`)에 옛 스키마 옮기기를 넣는다**(개발 규칙).
+
+## 상태 백업에서 클러스터 되살리기
+
+투표 멤버를 모두 잃었을 때(또는 마지막 한 대를 옮길 때) 다른 저장소의 상태 백업 파일과 복구 키로 빈 노드 하나에서 클러스터를 되살린다.
+노드가 아직 과반을 이룰 수 있으면 이 절이 아니라 [정족수를 잃었을 때 되살리기](cluster.md#정족수를-잃었을-때-되살리기)를 쓴다.
+
+1. **파일 받기.** 클러스터가 살아 있을 때 `orbivisorctl state-backup download <이름>`으로 받아 둔 것, 또는 저장소(NFS·S3)의
+   `state/<클러스터 id>/<시각>.osb`. S3면 `--s3`로 바로 읽는다.
+2. **복구.** 데몬을 멈춘 노드에서(이미 클러스터 상태가 있으면 `--force` — 지금 것을 옆 사본으로 밀어 둔다):
+
+   ```bash
+   systemctl stop orbivisord
+   orbivisord restore-state --file 20261222T023000Z.osb --recovery-key-file /root/state-recovery-key
+   # S3에서: orbivisord restore-state --s3 https://s3.example --bucket bk --list
+   #         orbivisord restore-state --s3 https://s3.example --bucket bk --file state/<클러스터 id>/<시각>.osb
+   # 백업 안 노드 목록에 없는 새 기계면: --as <백업 안의 노드 이름>
+   systemctl start orbivisord
+   ```
+
+   복구 키로 풀고 머리(클러스터 id·스키마 판)와 SHA-256을 확인한 뒤 새 `cluster.redb`를 만들어 스냅숏을 넣고, 멤버십을 **이 노드 하나(투표)**로
+   바꾼다. 다른 클러스터의 노드면 `--yes`가 있어야 한다. `--as`는 그 노드 id를 맡고, 노드 상태와 호스트 신뢰 증명을 비우며 노드 인증서를 백업 안 CA로
+   새로 낸다 — 펜싱·PDU 설정이 새 기계에 맞는지 확인한다.
+3. **복구 보류.** 되살린 클러스터는 **복구 보류** 상태로 켜진다 — 백업은 최대 하루 옛 상태라 그 뒤 옮기거나 지운 VM의 자리가 틀릴 수 있다.
+   보류 동안 HA 다시 켜기·자동 시작·자동 배치·예약 작업(VM 백업·스냅샷 일정·상태 백업)이 돌지 않는다. 손으로 VM을 켜고 끄는 것은 된다. 웹
+   머리에 경고 띠가 보인다. VM과 디스크가 맞는지 확인한 뒤 푼다:
+
+   ```bash
+   orbivisorctl cluster restore-confirm      # API POST /api/v1/cluster/restore-confirm (cluster.admin, 감사)
+   ```
+
+4. **나머지 노드.** 살아남은 노드는 `cluster.redb`를 비우고 [합류](cluster.md)한다. 도는 VM은 데몬을 다시 띄워도 그대로 돌고, 합류한
+   데몬이 다시 붙는다. 백업 시각 뒤에 만든 VM은 되살린 상태가 모른다.
+5. **암호화된 VM 디스크.** 내장 키 공급자의 KEK는 노드의 `keys` 디렉터리에만 있고 상태 백업에 넣지 않는다(백업 하나로 디스크까지 풀리지
+   않게). 모든 노드를 잃었으면 [키 공급자 복구](encryption.md#복구-키)(`orbivisorctl key-provider restore`)를 따로 한다 — `restore-state`가 끝에 암호화 디스크 수를 알린다. KMIP면 그대로 된다.
+
+감사 기록에 `cluster.restore`(복구한 파일 머리)가 남는다.
