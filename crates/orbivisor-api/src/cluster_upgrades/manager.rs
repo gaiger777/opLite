@@ -92,6 +92,10 @@ async fn tick(state: &Arc<AppState>) {
     if cluster.read_barrier().await.is_err() {
         return;
     }
+    // 복구 보류(계획 143-3) 중에는 노드를 비우거나 다시 시작하지 않는다(확인 뒤 잇는다).
+    if crate::restore_hold::active(cluster) {
+        return;
+    }
     // 옛 노드는 업그레이드 기록을 풀지 못한다(이미 만든 것도 — 다시 켠 노드가 옛 판이면 기다린다).
     if !missing_feature(cluster, CLUSTER_UPGRADE).is_ok_and(|old| old.is_empty()) {
         return;

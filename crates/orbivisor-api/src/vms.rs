@@ -1896,6 +1896,9 @@ pub async fn create_vm(
     crate::cpu::check_flag_privilege(&state, &principal, &req.spec.cpu.flags, &[])?;
     crate::numa::check_privilege(&state, &principal, &req.spec, None)?;
     crate::quota::precheck_vm(&state.cluster, None, &req.spec)?;
+    // 복구 보류(계획 143-3) 중 켜진 채 만들기는 루트 `cluster.admin`만(다른 사용자는 409 `restore_hold`) — 만든 뒤에 적는다.
+    let held_start = req.spec.power == PowerState::Running
+        && crate::restore_hold::check_start(&state, &principal)?;
     let mut vm: Vm = Resource::new(req.name, req.spec);
     // 주소 전환(계획 128)은 켜진 VM에서 서버가 둔다 — 새 VM은 없다.
     vm.spec.nics.iter_mut().for_each(|n| n.ip_transition = None);
@@ -1932,6 +1935,9 @@ pub async fn create_vm(
             }
             Err(e) => return Err(e.into()),
         }
+    }
+    if held_start {
+        crate::restore_hold::allow_start(&state.cluster, vm.id).await?;
     }
     let from = (asked != vm.spec.cpu.model).then(|| asked.to_string());
     let notes: Vec<String> = crate::cpu::audit_cpu(&vm.spec.cpu, None, from.as_deref())
@@ -2171,8 +2177,16 @@ pub async fn update_vm(
     let picks = req.spec.power == PowerState::Running && req.spec.node.is_none();
     // 감사 설명의 CPU·NUMA 부분(계획 63·64): 바꾸기 전 스펙
     let before = std::sync::Mutex::new(None);
+    // 복구 보류(계획 143-3) 중 켜기는 루트 `cluster.admin`만(다른 사용자는 409 `restore_hold`) — 쓴 뒤에 적는다.
+    let held_start = std::sync::atomic::AtomicBool::new(false);
     let (headers, vm) = write_spec(&state, &key, expected, picks, |current| {
         *before.lock().unwrap() = Some(current.spec.clone());
+        if req.spec.power == PowerState::Running
+            && current.spec.power != PowerState::Running
+            && crate::restore_hold::check_start(&state, &principal)?
+        {
+            held_start.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
         // 옮기기는 원본·대상 폴더의 `inventory.move`를 따로 보는 `POST /folders/{id}/members`로만 한다.
         if req.spec.folder != current.spec.folder {
             return Err(ApiError::bad_request(
@@ -2195,6 +2209,9 @@ pub async fn update_vm(
     })
     .await
     .map_err(|e| hide_node_reasons(&state, &principal, e))?;
+    if held_start.into_inner() {
+        crate::restore_hold::allow_start(&state.cluster, vm.id).await?;
+    }
     let from = (req.spec.cpu.model != vm.spec.cpu.model).then(|| req.spec.cpu.model.to_string());
     let before = before.into_inner().unwrap();
     let notes: Vec<String> = crate::cpu::audit_cpu(
@@ -3189,18 +3206,24 @@ pub(crate) async fn act_on_vm(
         check_no_snapshot_task(state, &vm)?;
     }
     let id = vm.id;
+    // 복구 보류(계획 143-3) 중 손으로 켜기는 루트 `cluster.admin`만(다른 사용자는 409 `restore_hold`). 켜기를 쓴 뒤에 적는다.
+    let held_start =
+        action == "start" && !dry && crate::restore_hold::check_start(state, &principal)?;
     let (op, vm) = match action.as_str() {
         // 라이브 복원 중인 VM(계획 68 §11.4 — 강제로 끈 것)은 그 노드에서 같은 배선으로만 켠다(자리를 다시 고르지 않는다).
         "start" if vm.status.live_restore.is_some() => {
             let vm = if dry {
                 planned(&vm, |spec| spec.power = PowerState::Running)
             } else {
-                crate::restore_hold::allow_start(&state.cluster, id).await?;
-                modify_spec(state, id, |spec| {
+                let vm = modify_spec(state, id, |spec| {
                     spec.power = PowerState::Running;
                     Ok(())
                 })
-                .await?
+                .await?;
+                if held_start {
+                    crate::restore_hold::allow_start(&state.cluster, id).await?;
+                }
+                vm
             };
             (TaskOp::VmStart, vm)
         }
@@ -3213,8 +3236,6 @@ pub(crate) async fn act_on_vm(
             (TaskOp::VmStart, planned(&vm, |s| *s = spec))
         }
         "start" => {
-            // 복구 보류(계획 143-3) 중 손으로 켜는 VM: 노드가 이 VM은 켠다(나머지는 확인 뒤).
-            crate::restore_hold::allow_start(&state.cluster, id).await?;
             let scoring = score::scorer(state, start_picks(state, &vm)?).await;
             let scorer = scoring.scorer();
             let _lock = state.vm_lock.lock().await;
@@ -3233,6 +3254,10 @@ pub(crate) async fn act_on_vm(
                     r => break r.map_err(|e| hide_node_reasons(state, &principal, e))?,
                 }
             };
+            // 복구 보류 중 관리자가 손으로 켜는 VM: 노드가 이 VM은 켠다(나머지는 확인 뒤).
+            if held_start {
+                crate::restore_hold::allow_start(&state.cluster, id).await?;
+            }
             (TaskOp::VmStart, vm)
         }
         "stop" => {

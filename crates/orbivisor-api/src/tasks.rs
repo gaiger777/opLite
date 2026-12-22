@@ -548,7 +548,12 @@ impl TaskRunner {
                 }
             }
         };
-        let unmounted = sweep_orphans(&ctx, revision, &tasks).await;
+        // 복구 보류(계획 143-3) 중에는 옛 상태로 고아를 가리지 않는다(백업 뒤 만든 볼륨·스냅샷일 수 있다). 확인 뒤 다시 시작할 때 본다.
+        let unmounted = if crate::restore_hold::active(&ctx.cluster) {
+            Vec::new()
+        } else {
+            sweep_orphans(&ctx, revision, &tasks).await
+        };
         let (shutdown, rx) = oneshot::channel();
         Self {
             shutdown,
@@ -596,7 +601,11 @@ async fn run(ctx: Arc<Ctx>, mut shutdown: oneshot::Receiver<()>, unmounted: Vec<
                 .any(|t| t.id == *id && !t.status.state.is_finished())
         });
         for task in tasks {
-            if task.spec.node != ctx.config.node || started.contains(&task.id) {
+            // 복구 보류 중 되살린 Task는 시작·재개하지 않는다(리더가 실패로 끝낸다 — `restore_hold::leader_tick`).
+            if task.spec.node != ctx.config.node
+                || started.contains(&task.id)
+                || crate::restore_hold::holds_task(&ctx.cluster, task.id)
+            {
                 continue;
             }
             match task.status.state {
@@ -638,6 +647,7 @@ async fn run(ctx: Arc<Ctx>, mut shutdown: oneshot::Receiver<()>, unmounted: Vec<
                         } else if task.spec.node == ctx.config.node
                             && task.status.state == TaskState::Pending
                             && !started.contains(&task.id)
+                            && !crate::restore_hold::holds_task(&ctx.cluster, task.id)
                         {
                             start(&ctx, &mut started, &mut running, &mut by_target, task, false);
                         }
@@ -674,7 +684,10 @@ const SHARED_TAG_MIN_AGE: Duration = Duration::from_secs(30 * 60);
 /// 멈추면 함께 멈춘다.
 async fn sweep_block_tags_every(ctx: Arc<Ctx>) {
     loop {
-        sweep_block_tags(ctx.clone()).await;
+        // 복구 보류 중에는 옛 상태로 남은 태그를 가리지 않는다(백업 뒤 찍은 스냅샷의 태그일 수 있다).
+        if !crate::restore_hold::active(&ctx.cluster) {
+            sweep_block_tags(ctx.clone()).await;
+        }
         tokio::time::sleep(ctx.config.tag_sweep).await;
     }
 }

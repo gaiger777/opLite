@@ -1,8 +1,10 @@
 //! 복구 보류(계획 143-3). `orbivisord restore-state`로 되살린 클러스터는 `ClusterSpec.restore_hold`를 켠 채 시작한다. 백업은 최대
 //! 하루 옛 상태라 그 뒤 옮기거나 지운 VM의 자리가 틀릴 수 있다 — 되살린 리더가 바로 VM을 켜거나 옮기면 한 디스크를 두 노드에서
 //! 돌릴 수 있다. 그래서 보류 중에는 HA 다시 켜기·자동 시작(노드가 원하는 상태대로 켜기)·자동 배치/균형·전원 관리·예약 작업(VM
-//! 백업·스냅숏 일정·상태 백업·복제·복구 시험·DR 실행)을 하지 않는다. 관리자가 손으로 켜는 VM은 켠다(`started`에 적는다).
-//! 관리자가 확인하면(`POST /cluster/restore-confirm`, 감사) 지운다. 리더는 보류를 처음 볼 때 감사 `cluster.restore`를 한 번 남긴다.
+//! 백업·스냅숏 일정·상태 백업·복제·복구 시험·DR 실행)·클러스터 업그레이드·VMware 이전·지우는 정리·두 노드 넘겨받기를 하지
+//! 않는다. 되살린 백업에 있던 끝나지 않은 Task는 돌리지 않고 실패로 끝낸다(옛 디스크 기준의 되돌리기·지우기·옮기기). 루트
+//! `cluster.admin`이 손으로 켜는 VM은 켠다(`started`에 적는다) — 다른 사용자의 켜기는 409 `restore_hold`. 관리자가
+//! 확인하면(`POST /cluster/restore-confirm`, 감사) 지운다. 리더는 보류를 처음 볼 때 감사 `cluster.restore`를 남긴다.
 
 use std::sync::Arc;
 
@@ -12,8 +14,10 @@ use orbivisor_cluster::types::Rejection;
 use orbivisor_cluster::{Cluster, ClusterError};
 use orbivisor_types::audit::AuditTarget;
 use orbivisor_types::authz::Action;
+use orbivisor_types::authz::Privilege;
 use orbivisor_types::cluster::{ClusterSpec, RestoreHold};
 use orbivisor_types::resource::ResourceSpec;
+use orbivisor_types::task::{TaskSpec, TaskState, TaskStatus};
 use uuid::Uuid;
 
 use crate::audit::{AuditNote, system_entry};
@@ -53,46 +57,94 @@ async fn modify(
     ))
 }
 
-/// 리더의 회차마다(백업 작업 스케줄러): 보류 중인지 돌려주고, 처음 보면 감사 `cluster.restore`를 한 번 남긴다(표시를 먼저 쓰고
-/// 쓴 뒤에만 남겨 두 번 남지 않는다).
+/// 리더의 회차마다(백업 작업 스케줄러): 보류 중인지 돌려준다. 보류 중이면 되살린 Task를 실패로 끝내고([`fail_restored_tasks`]),
+/// 처음 보면 감사 `cluster.restore`를 남긴다. 감사를 먼저 남기고 표시를 쓴다 — 표시를 쓰지 못하면 다음 회차에 다시 남긴다(감사를
+/// 잃지 않는다, 두 번 남을 수는 있다 — 설명에 파일·때가 있어 같은 복구인 줄 안다).
 pub(crate) async fn leader_tick(state: &AppState) -> bool {
     let cluster = &state.cluster;
     match cluster.restore_hold() {
         Ok(None) => false,
-        Ok(Some(hold)) if hold.audited => true,
-        Ok(Some(_)) => {
-            let written = modify(cluster, |h| match h {
-                Some(h) if !h.audited => {
-                    h.audited = true;
-                    true
+        Ok(Some(hold)) => {
+            let _ = fail_restored_tasks(cluster, &hold).await;
+            if !hold.audited {
+                let name = cluster
+                    .list::<ClusterSpec>()
+                    .ok()
+                    .and_then(|(_, l)| l.into_iter().next())
+                    .map(|c| c.name)
+                    .unwrap_or_default();
+                state.audit.record(system_entry(
+                    "cluster.restore",
+                    AuditTarget {
+                        kind: "cluster".into(),
+                        key: name,
+                    },
+                    describe(&hold),
+                ));
+                let written = modify(cluster, |h| match h {
+                    Some(h) if !h.audited => {
+                        h.audited = true;
+                        true
+                    }
+                    _ => false,
+                })
+                .await;
+                if let Err(e) = written {
+                    tracing::warn!(error = %e, "cannot mark the restore as audited; will record it again");
                 }
-                _ => false,
-            })
-            .await;
-            match written {
-                Ok(Some(hold)) => {
-                    let name = cluster
-                        .list::<ClusterSpec>()
-                        .ok()
-                        .and_then(|(_, l)| l.into_iter().next())
-                        .map(|c| c.name)
-                        .unwrap_or_default();
-                    state.audit.record(system_entry(
-                        "cluster.restore",
-                        AuditTarget {
-                            kind: "cluster".into(),
-                            key: name,
-                        },
-                        describe(&hold),
-                    ));
-                }
-                Ok(None) => {}
-                Err(e) => tracing::warn!(error = %e, "cannot record the restore audit"),
             }
             true
         }
         Err(_) => true,
     }
+}
+
+/// 되살린 Task를 실패로 끝낼 때의 까닭
+pub const RESTORED_TASK: &str = "not run: the cluster was restored from a state backup and this task \
+     is from before the restore (its disks and placement may have changed since); start it again if it is still needed";
+
+/// Task가 되살린 백업에서 왔는지: id(UUIDv7)의 만든 때가 복구한 때보다 앞선다. 때가 없는 id도 옛 것으로 본다.
+pub(crate) fn from_backup(hold: &RestoreHold, task: Uuid) -> bool {
+    task.get_timestamp()
+        .is_none_or(|t| t.to_unix().0 < hold.restored_at)
+}
+
+/// 실행기가 이 Task를 시작하면 안 되는지(보류 중 되살린 Task). 보류를 읽지 못하면 시작한다 — 되살린 Task는 리더가 어차피 실패로
+/// 끝내고, 읽기 실패로 새 Task가 멈춰 있지 않게 한다.
+pub(crate) fn holds_task(cluster: &Cluster, task: Uuid) -> bool {
+    matches!(cluster.restore_hold(), Ok(Some(h)) if from_backup(&h, task))
+}
+
+/// 끝나지 않은 되살린 Task를 실패로 적는다(상태만 — 실행하지 않고 실패 정리도 하지 않는다: 정리는 옛 상태를 믿고 볼륨·스냅샷을
+/// 지운다). 그사이 바뀌었으면 다음 회차에 다시 본다. 모두 끝냈으면 참이다.
+async fn fail_restored_tasks(cluster: &Cluster, hold: &RestoreHold) -> bool {
+    let Ok((_, tasks)) = cluster.list::<TaskSpec>() else {
+        return false;
+    };
+    let mut done = true;
+    for t in tasks
+        .iter()
+        .filter(|t| !t.status.state.is_finished() && from_backup(hold, t.id))
+    {
+        let status = TaskStatus::finished(
+            TaskState::Failed,
+            Some(RESTORED_TASK.into()),
+            Some(&t.status),
+        );
+        match cluster
+            .update_status_checked::<TaskSpec>(t.id, t.revision, &status)
+            .await
+        {
+            Ok(_) => {
+                tracing::warn!(task = %t.id, "restore hold: ended a task from before the restore")
+            }
+            Err(e) => {
+                tracing::info!(task = %t.id, error = %e, "restore hold: cannot end a restored task yet");
+                done = false;
+            }
+        }
+    }
+    done
 }
 
 fn describe(h: &RestoreHold) -> String {
@@ -108,7 +160,27 @@ fn describe(h: &RestoreHold) -> String {
     )
 }
 
-/// 보류 중 관리자가 손으로 켜는 VM을 적는다(노드가 그 VM은 켠다). 보류가 아니면 아무것도 하지 않는다.
+/// 보류 중 손으로 켜기: 루트 `cluster.admin`만 켠다(백업 뒤 다른 노드로 옮겨 도는 VM일 수 있다 — 켜면 한 디스크를 두 노드에서
+/// 돌린다). 보류가 아니면 `Ok(false)`, 관리자면 `Ok(true)`(켠 뒤 [`allow_start`]로 적는다), 아니면 409 `restore_hold`.
+pub(crate) fn check_start(state: &AppState, principal: &Principal) -> Result<bool, ApiError> {
+    if !active(&state.cluster) {
+        return Ok(false);
+    }
+    if state
+        .authz
+        .require_root(principal, Privilege::ClusterAdmin)
+        .is_ok()
+    {
+        return Ok(true);
+    }
+    Err(ApiError::conflict(
+        "restore_hold",
+        "the cluster was restored from a state backup and is in restore hold; \
+         only a cluster admin can start VMs until the restore is confirmed",
+    ))
+}
+
+/// 보류 중 관리자가 손으로 켠 VM을 적는다(노드가 그 VM은 켠다). 켜기를 쓴 뒤에 부른다. 보류가 아니면 아무것도 하지 않는다.
 pub(crate) async fn allow_start(cluster: &Cluster, vm: Uuid) -> Result<(), ApiError> {
     modify(cluster, |h| match h {
         Some(h) if !h.started.contains(&vm) => {
@@ -137,6 +209,13 @@ pub async fn confirm_restore(
             "the cluster is not in restore hold",
         ));
     };
+    // 확인 전에 리더 회차가 아직 돌지 않았어도 되살린 Task가 확인 뒤 돌지 않게 먼저 끝낸다.
+    if !fail_restored_tasks(&state.cluster, &hold).await {
+        return Err(ApiError::conflict(
+            "restore_tasks_busy",
+            "cannot end the tasks restored from the backup yet; try again",
+        ));
+    }
     modify(&state.cluster, |h| h.take().is_some()).await?;
     audit.detail(format!("restore-confirm: {}", describe(&hold)));
     Ok(StatusCode::NO_CONTENT)

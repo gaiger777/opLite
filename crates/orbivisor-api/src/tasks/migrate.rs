@@ -1425,7 +1425,10 @@ async fn stop_source(ctx: &Ctx, vm: &Vm, copies: &[RecordedVolume]) -> bool {
 /// 함께 멈춘다.
 pub(super) async fn sweep_every(ctx: Arc<Ctx>) {
     loop {
-        sweep(&ctx).await;
+        // 복구 보류(계획 143-3) 중에는 옛 상태로 QEMU를 끄거나 볼륨을 지우지 않는다.
+        if !crate::restore_hold::active(&ctx.cluster) {
+            sweep(&ctx).await;
+        }
         tokio::time::sleep(ctx.config.tag_sweep).await;
     }
 }

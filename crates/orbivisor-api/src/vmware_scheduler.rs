@@ -396,6 +396,10 @@ async fn tick(state: &AppState) {
     if cluster.read_barrier().await.is_err() {
         return;
     }
+    // 복구 보류(계획 143-3) 중에는 동기화·전환을 시작하지 않는다(확인 뒤 잇는다).
+    if crate::restore_hold::active(cluster) {
+        return;
+    }
     // 옛 노드는 이전 Task를 모른다(계획은 기능이 생긴 뒤에만 만들어지지만 새 노드가 막 빠졌을 수 있다).
     if !missing_feature(cluster, VMWARE_MIGRATE).is_ok_and(|old| old.is_empty()) {
         return;

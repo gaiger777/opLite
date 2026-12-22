@@ -4116,3 +4116,98 @@ async fn members_serve_ledger_reads() {
         }
     );
 }
+
+/// 복구 보류(계획 143-3) 중 되살린 노드는 지금 Raft 멤버십 밖의 노드(되살린 관찰 노드 목록에만 남은 노드)와 자기 id를 단 옛
+/// 하드웨어의 Raft RPC를 거절한다. 다른 RPC는 그대로 받고, 리더가 learner로 더한 새 노드는 합류한다.
+#[tokio::test]
+async fn restore_hold_refuses_raft_rpcs_from_non_members() {
+    let (ca, root, nodes) = start(1).await;
+    let outsider = Node::start(&ca, &root).await;
+    set_observers(&nodes[0], &[(outsider.id(), outsider.addr.clone())]).await;
+    wait_for("the outsider is listed", || {
+        nodes[0].cluster.members().contains(outsider.id())
+    })
+    .await;
+    let vote = |peers: Arc<Peers>, from: NodeId| {
+        let target = (nodes[0].id(), OrbNode::single(&nodes[0].addr));
+        async move {
+            GrpcNetwork::new(peers)
+                .new_client(target.0, &target.1)
+                .await
+                .vote(
+                    VoteRequest::new(Vote::new(1, from), None),
+                    RPCOption::new(WAIT),
+                )
+                .await
+        }
+    };
+    // 보류가 아니면 받는다(투표는 낮은 임기라 주지 않는다).
+    vote(outsider.peers.clone(), outsider.id()).await.unwrap();
+
+    let info = nodes[0].cluster.list::<ClusterSpec>().unwrap().1.remove(0);
+    let mut spec = info.spec.clone();
+    spec.restore_hold = Some(orbivisor_types::cluster::RestoreHold {
+        file: "x.osb".into(),
+        created_at: 1,
+        restored_at: 2,
+        as_node: None,
+        audited: false,
+        started: vec![],
+    });
+    nodes[0]
+        .cluster
+        .update_spec(info.id, None, info.labels.clone(), &spec)
+        .await
+        .unwrap();
+    let err = vote(outsider.peers.clone(), outsider.id())
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("restore hold"), "{err}");
+    // 이 노드의 id를 단 다른 하드웨어(`--as`로 넘겨받은 옛 기계)
+    let twin = Arc::new(Peers::new(&tls_for(&ca, nodes[0].id())));
+    let err = vote(twin, nodes[0].id()).await.unwrap_err();
+    assert!(err.to_string().contains("restore hold"), "{err}");
+    // 다른 RPC는 그대로
+    assert_eq!(
+        outsider
+            .peers
+            .ping(nodes[0].id(), &nodes[0].addr, WAIT)
+            .await
+            .unwrap(),
+        nodes[0].id()
+    );
+
+    // 저장소를 비운 노드의 다시 합류는 된다.
+    let rev = nodes[0]
+        .cluster
+        .create(&volume("during-hold"))
+        .await
+        .unwrap();
+    let new = Node::start(&ca, &root).await;
+    nodes[0]
+        .cluster
+        .request(LeaderRequest::AddLearner {
+            id: new.id(),
+            addr: new.addr.clone(),
+            addrs: vec![],
+        })
+        .await
+        .unwrap();
+    new.cluster
+        .raft()
+        .unwrap()
+        .wait(Some(WAIT))
+        .applied_index_at_least(Some(rev), "learner caught up")
+        .await
+        .unwrap();
+    assert!(new.cluster.restore_hold().unwrap().is_some());
+    new.cluster
+        .request(LeaderRequest::AddVoter { id: new.id() })
+        .await
+        .unwrap();
+    nodes[0]
+        .cluster
+        .create(&volume("after-join"))
+        .await
+        .unwrap();
+}

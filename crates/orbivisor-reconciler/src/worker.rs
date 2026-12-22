@@ -712,6 +712,14 @@ impl Worker {
         Ok(())
     }
 
+    /// 복구 보류(계획 143-3) 중이고 관리자가 손으로 켠 VM이 아니면 참: 켜거나 멈춘 QEMU를 이어서 실행하지 않는다. 보류를 읽지
+    /// 못하면 보류로 본다.
+    fn restore_held(&self) -> bool {
+        self.cluster
+            .restore_hold()
+            .map_or(true, |h| h.is_some_and(|h| !h.started.contains(&self.id)))
+    }
+
     /// HA VM을 켜거나 멈춘 QEMU를 이어서 실행해도 되는지 본다: 리스가 살아 있고 watchdog가 켜져
     /// 있어야 한다. 안 되면 status에 남길 이유를 돌려주고, 펜싱이 있는 노드면 잠시 뒤 다시 본다
     /// (실패로 세지 않는다). 리스가 바뀌면 reconciler가 따로 깨운다.
@@ -992,6 +1000,12 @@ impl Worker {
                     // 멈춘 HA VM(넘겨받은 마이그레이션 등)은 리스가 있어야 이어서 실행한다.
                     status.phase = VmPhase::Starting;
                     status.last_error = Some(reason);
+                } else if state.status != RuntimeStatus::Running && self.restore_held() {
+                    // 복구 보류(계획 143-3): 멈춘 QEMU(마이그레이션을 보낸 원본, 받아 멈춘 VM)도 켜기처럼 이어서 실행하지 않는다 —
+                    // 백업 뒤 다른 노드에서 도는 VM일 수 있다. 멈춘 채 두고 확인되면 다음 확인에서 잇는다.
+                    status.phase = VmPhase::Starting;
+                    status.last_error = Some(RESTORE_HOLD_NOT_STARTED.into());
+                    self.wake(now + self.config.retry_interval);
                 } else if state.status != RuntimeStatus::Running {
                     // opld가 기동 도중(cont 전)이나 스냅샷으로 멈춘 채 죽었거나 QMP로 다룰 수 없다.
                     // 붙어 있으면 디스크를 다시 해석하지 않고(LVM이 응답하지 않을 수 있다) 이어서
@@ -1135,11 +1149,7 @@ impl Worker {
                 }
                 // 복구 보류(계획 143-3): 백업 뒤에 다른 노드로 옮겨 도는 VM일 수 있다 — 관리자가 손으로 켠 VM만 켠다. 확인되면
                 // 다음 확인에서 켠다.
-                let held = self
-                    .cluster
-                    .restore_hold()
-                    .map_or(true, |h| h.is_some_and(|h| !h.started.contains(&self.id)));
-                if held {
+                if self.restore_held() {
                     self.backoff = None;
                     status.phase = VmPhase::Stopped;
                     status.pid = None;

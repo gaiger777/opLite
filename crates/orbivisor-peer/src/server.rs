@@ -403,13 +403,30 @@ impl PeerService {
     }
 }
 
+impl PeerService {
+    /// Raft RPC(append·vote·snapshot)를 부른 노드. 복구 보류(계획 143-3, `restore-state`로 되살린 클러스터) 중에는 지금 Raft
+    /// 멤버십(투표 멤버·learner)의 다른 노드만 받는다: 되살린 상태의 관찰 노드 목록에 남은 노드나 이 노드의 id를 단 옛
+    /// 하드웨어(`--as`)가 더 높은 임기로 되살린 로그를 덮지 못하게 한다. 다시 합류하는 노드는 리더가 learner로 더한 뒤에야
+    /// Raft RPC를 받고 보낸다.
+    fn authorize_raft<T>(&self, req: &Request<T>) -> Result<NodeId, Status> {
+        let id = self.authorize(req)?;
+        let held = self.cluster.restore_hold().map_or(true, |h| h.is_some());
+        if held && (id == self.cluster.id() || !self.cluster.in_membership(id)) {
+            return Err(Status::permission_denied(format!(
+                "node {id} is not a Raft member of this cluster, which is in restore hold; wipe its store and join it again"
+            )));
+        }
+        Ok(id)
+    }
+}
+
 #[tonic::async_trait]
 impl Peer for PeerService {
     async fn append_entries(
         &self,
         req: Request<AppendEntriesRequest>,
     ) -> Result<Response<AppendEntriesReply>, Status> {
-        self.authorize(&req)?;
+        self.authorize_raft(&req)?;
         let reply = self.raft()?.append_entries(req.into_inner()).await;
         Ok(Response::new(reply))
     }
@@ -418,13 +435,13 @@ impl Peer for PeerService {
         &self,
         req: Request<InstallSnapshotRequest>,
     ) -> Result<Response<InstallSnapshotReply>, Status> {
-        self.authorize(&req)?;
+        self.authorize_raft(&req)?;
         let reply = self.raft()?.install_snapshot(req.into_inner()).await;
         Ok(Response::new(reply))
     }
 
     async fn vote(&self, req: Request<VoteRequest>) -> Result<Response<VoteReply>, Status> {
-        self.authorize(&req)?;
+        self.authorize_raft(&req)?;
         let reply = self.raft()?.vote(req.into_inner()).await;
         Ok(Response::new(reply))
     }

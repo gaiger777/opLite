@@ -633,6 +633,13 @@ pub async fn create_vm_batch(
         return Err(e);
     }
     let mut vms = checked.vms;
+    // 복구 보류(계획 143-3) 중 켜진 채 만들기는 루트 `cluster.admin`만(다른 사용자는 409 `restore_hold` — 대마다 만들기도 본다).
+    if vms
+        .iter()
+        .any(|v| v.spec.get("power") == Some(&json!("running")))
+    {
+        crate::restore_hold::check_start(&state, &principal)?;
+    }
     for vm in &mut vms {
         hash_password(&mut vm.spec);
     }

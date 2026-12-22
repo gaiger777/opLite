@@ -555,7 +555,12 @@ pub(super) struct SweepSeen {
 pub(super) async fn sweep_state_dirs_every(ctx: Arc<Ctx>) {
     let mut seen = SweepSeen::default();
     loop {
-        seen = sweep_state_dirs(&ctx, &seen).await;
+        // 복구 보류(계획 143-3) 중에는 옛 상태로 VM 상태 디렉터리를 지우지 않는다(백업 뒤 만든 VM의 것일 수 있다).
+        seen = if crate::restore_hold::active(&ctx.cluster) {
+            SweepSeen::default()
+        } else {
+            sweep_state_dirs(&ctx, &seen).await
+        };
         tokio::time::sleep(ctx.config.tag_sweep).await;
     }
 }

@@ -315,3 +315,193 @@ async fn confirm_requires_admin_and_audits() {
         "no restore-confirm audit"
     );
 }
+
+/// 되살린 백업에 있던(id의 만든 때가 복구보다 앞선) 끝나지 않은 Task를 `node`에 만든다.
+async fn restored_task(env: &Env, op: TaskOp, target: Uuid) -> Uuid {
+    let made = uuid::Timestamp::from_unix(uuid::NoContext, 1_766_370_000, 0);
+    let mut task: orbivisor_types::task::Task = Resource::new(
+        "",
+        TaskSpec {
+            op,
+            target,
+            node: env.node,
+        },
+    );
+    task.id = Uuid::new_v7(made);
+    task.name = task.id.to_string();
+    env.cluster.create(&task).await.unwrap();
+    task.id
+}
+
+fn task_status(env: &Env, id: Uuid) -> orbivisor_types::task::TaskStatus {
+    env.cluster.get::<TaskSpec>(id).unwrap().unwrap().status
+}
+
+/// 되살린 Task(여기서는 강제 끄기)는 실행기가 돌리지 않고 리더가 실패로 끝낸다. 보류 중 새로 만든 Task는 돈다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn restored_tasks_are_ended_not_run() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    let (status, body) = admin.post("/vms", vm_request("keep")).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let task = admin.act("keep", "start").await;
+    assert_eq!(task["status"]["state"], "succeeded", "{task}");
+    let vm = env.cluster.get_by_name::<VmSpec>("keep").unwrap().unwrap();
+    set_hold(&env).await;
+
+    let old = restored_task(&env, TaskOp::VmForceStop, vm.id).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(
+        task_status(&env, old).state,
+        orbivisor_types::task::TaskState::Pending,
+        "the restored task ran"
+    );
+    let jobs = fast_jobs(&env);
+    eventually("the restored task is ended", || {
+        task_status(&env, old).state == orbivisor_types::task::TaskState::Failed
+    })
+    .await;
+    drop(jobs);
+    assert_eq!(
+        task_status(&env, old).error.as_deref(),
+        Some(orbivisor_api::restore_hold::RESTORED_TASK)
+    );
+    let vm = env.cluster.get::<VmSpec>(vm.id).unwrap().unwrap();
+    assert_eq!(vm.status.phase, VmPhase::Running, "the VM was stopped");
+
+    // 보류 중 관리자가 새로 요청한 Task는 돈다.
+    let task = admin.act("keep", "stop").await;
+    assert_eq!(task["status"]["state"], "succeeded", "{task}");
+}
+
+/// 확인은 리더 회차를 기다리지 않고 남은 되살린 Task를 먼저 끝낸다(확인 뒤 돌지 않게).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn confirm_ends_restored_tasks_first() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    let (status, body) = admin.post("/vms", vm_request("vm1")).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let vm = env.cluster.get_by_name::<VmSpec>("vm1").unwrap().unwrap();
+    set_hold(&env).await;
+    let old = restored_task(&env, TaskOp::VmStart, vm.id).await;
+    let (status, body) = admin.post("/cluster/restore-confirm", json!({})).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let s = task_status(&env, old);
+    assert_eq!(s.state, orbivisor_types::task::TaskState::Failed, "{s:?}");
+    assert_eq!(
+        s.error.as_deref(),
+        Some(orbivisor_api::restore_hold::RESTORED_TASK)
+    );
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let vm = env.cluster.get::<VmSpec>(vm.id).unwrap().unwrap();
+    assert_ne!(vm.status.phase, VmPhase::Running);
+}
+
+/// 보류 중 켜기(동작·PUT·켜진 채 만들기)는 루트 `cluster.admin`만: 운영자는 409 `restore_hold`이고 아무것도 바뀌지 않는다.
+/// 관리자의 켜기는 쓴 뒤에 `started`에 적힌다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn only_cluster_admin_starts_during_hold() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    let operator = env.user("op1", "operator").await;
+    for name in ["a", "b"] {
+        let (status, body) = admin.post("/vms", vm_request(name)).await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+    }
+    set_hold(&env).await;
+    let spec_of = |name: &str| env.cluster.get_by_name::<VmSpec>(name).unwrap().unwrap();
+
+    let (status, body) = operator.post("/vms/a/actions/start", Value::Null).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "restore_hold", "{body}");
+    let mut put = serde_json::to_value(spec_of("a")).unwrap();
+    put["spec"]["power"] = json!("running");
+    let body_put = json!({ "spec": put["spec"], "labels": put["labels"] });
+    let (status, body) = operator.put("/vms/a", body_put.clone(), None).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "restore_hold", "{body}");
+    let mut req = vm_request("c");
+    req["spec"]["power"] = json!("running");
+    let (status, body) = operator.post("/vms", req.clone()).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "restore_hold", "{body}");
+    assert_eq!(spec_of("a").spec.power, PowerState::Stopped);
+    assert!(env.cluster.get_by_name::<VmSpec>("c").unwrap().is_none());
+    assert!(hold_of(&env).unwrap().started.is_empty());
+
+    // 관리자: PUT으로 켜기·켜진 채 만들기는 적힌다.
+    let (status, body) = admin.put("/vms/a", body_put, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = admin.post("/vms", req).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let started = hold_of(&env).unwrap().started;
+    assert!(started.contains(&spec_of("a").id), "{started:?}");
+    assert!(started.contains(&spec_of("c").id), "{started:?}");
+    assert!(!started.contains(&spec_of("b").id), "{started:?}");
+}
+
+/// 켜기가 거절되면(켤 노드 없음) `started`에 적지 않는다(켜기를 쓴 뒤에만 적는다).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rejected_start_is_not_recorded() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    let (status, body) = admin.post("/vms", vm_request("t")).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let vm = env.cluster.get_by_name::<VmSpec>("t").unwrap().unwrap();
+    // 하나뿐인 노드에 고정하고 그 노드를 유지보수로 둬 켤 수 없게 한다(409 `node_unavailable`).
+    let mut spec = vm.spec.clone();
+    spec.node = Some(env.node);
+    env.cluster
+        .update_spec(vm.id, None, vm.labels.clone(), &spec)
+        .await
+        .unwrap();
+    let node = env.cluster.get::<NodeSpec>(env.node).unwrap().unwrap();
+    let mut node_spec = node.spec.clone();
+    node_spec.maintenance = true;
+    env.cluster
+        .update_spec(node.id, None, node.labels.clone(), &node_spec)
+        .await
+        .unwrap();
+    set_hold(&env).await;
+    let (status, body) = admin.post("/vms/t/actions/start", Value::Null).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "node_unavailable", "{body}");
+    assert!(hold_of(&env).unwrap().started.is_empty());
+}
+
+/// 보류 중 다시 뜬 실행기는 Task 없는 Pending 볼륨을 고아로 지우지 않는다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn hold_keeps_orphan_volumes() {
+    let mut env = Env::start().await;
+    env.stop_runner().await;
+    let mut volume: orbivisor_types::storage::Volume = Resource::new(
+        "pending-disk",
+        serde_json::from_value(json!({ "pool": "gone", "size_bytes": 1048576, "format": "qcow2" }))
+            .unwrap(),
+    );
+    volume.status.node = Some(env.node);
+    env.cluster.create(&volume).await.unwrap();
+    set_hold(&env).await;
+    env.start_runner().await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(
+        env.cluster
+            .get::<orbivisor_types::storage::VolumeSpec>(volume.id)
+            .unwrap()
+            .is_some(),
+        "the volume was removed during the hold"
+    );
+    // 확인 뒤 다시 뜬 실행기는 지운다(위 확인이 헛것이 아님).
+    let admin = env.admin().await;
+    let (status, _) = admin.post("/cluster/restore-confirm", json!({})).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    env.stop_runner().await;
+    env.start_runner().await;
+    eventually("the orphan is removed after the confirm", || {
+        env.cluster
+            .get::<orbivisor_types::storage::VolumeSpec>(volume.id)
+            .unwrap()
+            .is_none()
+    })
+    .await;
+}

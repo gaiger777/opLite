@@ -432,6 +432,12 @@ impl Failover {
     }
 
     async fn fence_and_take_over(&self, role: FailoverRole, peer: NodeId) {
+        // 복구 보류(계획 143-3) 중에는 전원 관리를 하지 않는다: 되살린 옛 상태의 강제 차단(펜싱) 설정으로 상대를 끄지 않는다(손으로
+        // 올리기는 된다).
+        if crate::restore_hold::active(&self.cluster) {
+            tracing::warn!(peer = %peer, "the cluster is in restore hold; not powering off the other node");
+            return;
+        }
         let node = self.cluster.get::<NodeSpec>(peer.0).ok().flatten();
         let spec = self.cluster.get::<NodeFenceSpec>(peer.0).ok().flatten();
         let (Some(node), Some(spec)) = (node, spec) else {

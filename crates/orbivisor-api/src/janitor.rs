@@ -453,7 +453,14 @@ async fn tick(state: &AppState, config: &ClusterJanitorConfig, seen: &mut Seen) 
         .map(|id| id.0)
         .collect();
     let now = Instant::now();
-    let mut actions = decide(now, config, &nodes, &ids, &tasks, &snapshots, seen);
+    // 복구 보류(계획 143-3) 중에는 옛 상태로 Task를 끝내거나(오프라인 노드) 스냅샷·받는 중 백업·받는 쪽 예약을 지우거나 저장소
+    // 잠금을 풀지 않는다(백업 뒤 끝난 일일 수 있다). 끝난 Task·세션·토큰 지우기는 한다.
+    let held = crate::restore_hold::active(cluster);
+    let mut actions = if held {
+        Vec::new()
+    } else {
+        decide(now, config, &nodes, &ids, &tasks, &snapshots, seen)
+    };
     actions.extend(expired_tasks(
         SystemTime::now(),
         now,
@@ -529,9 +536,14 @@ async fn tick(state: &AppState, config: &ClusterJanitorConfig, seen: &mut Seen) 
     // 흐름 제안(계획 89-6): stale 판정·닫힌 지 30일 지난 것 지우기·결과 없이 끝난 셈 실패로
     crate::flow_suggestions::upkeep(cluster, &mut seen.flow_suggestions).await;
     // 클러스터 사이 옮기기(계획 90-5): 임대가 지난 받는 쪽 예약 되돌리기
-    crate::fleet_incoming::upkeep(cluster).await;
+    if !held {
+        crate::fleet_incoming::upkeep(cluster).await;
+    }
     // 클러스터 CPU 기준: 노드·카탈로그·설정이 바뀌었으면 다시 셈해 쓰고 바뀜을 기록한다.
     crate::cpu_baseline::record(state).await;
+    if held {
+        return;
+    }
     // 지우기 Task가 파일이 있는 노드에서 파일과 리소스를 지운다. 만들지 못하면(노드가 오프라인 등) 다음
     // tick에 다시 한다.
     // 죽은 백업·GC Task가 쥔 채 남은 저장소 쓰기 잠금(계획 68 §10.3)을 푼다. 읽은 revision에서만 쓴다.
