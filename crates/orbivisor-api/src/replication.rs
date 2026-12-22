@@ -326,6 +326,10 @@ async fn tick(state: &AppState, config: &ReplicationSchedulerConfig) {
     if cluster.read_barrier().await.is_err() {
         return;
     }
+    // 복구 보류(계획 143-3) 중에는 예약 작업을 하지 않는다.
+    if crate::restore_hold::active(cluster) {
+        return;
+    }
     // 옛 노드는 복제 Task와 복제 RPC를 모른다. 모든 노드가 올라오면 시작한다.
     if !missing_feature(cluster, NODE_REPLICATION).is_ok_and(|old| old.is_empty()) {
         return;

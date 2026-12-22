@@ -32,6 +32,7 @@ import {
   pageVisible,
 } from "@/layout/nav";
 import { PageTabs, TabsSlotContext } from "@/layout/PageTabs";
+import { RestoreHoldBanner } from "@/layout/RestoreHoldBanner";
 import { type PageViews, PageViewsContext } from "@/layout/pageViews";
 import { NavProgress } from "@/layout/RouteError";
 import { NotificationBell } from "@/layout/NotificationBell";
@@ -251,6 +252,7 @@ export function AppLayout() {
           className="flex min-w-0 flex-1 flex-col gap-(--gap) p-4 pb-24 outline-none md:p-6 lg:px-7"
         >
           <OfflineBanner />
+          <RestoreHoldBanner />
           {!full && <PageTabs into={tabsSlot} views={pageViews} />}
           <PageViewsContext.Provider value={setPageViews}>
             <TabsSlotContext.Provider value={setTabsSlot}>

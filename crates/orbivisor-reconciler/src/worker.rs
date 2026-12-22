@@ -56,6 +56,10 @@ pub const LIVE_RESTORE_NOT_STARTED: &str = "waiting for the live restore task to
 pub const TEMPLATE_NOT_STARTED: &str =
     "the VM is a template and is never started; deploy a VM from it or convert it back";
 
+/// 복구 보류(계획 143-3) 중 원하는 상태대로 켜지 않은 VM의 status
+pub const RESTORE_HOLD_NOT_STARTED: &str = "the cluster was restored from a state backup and is in restore hold; \
+     start the VM by hand or confirm the restore";
+
 /// HA VM을 켜거나 이어서 실행하기 전에 리스를 기다리는 동안의 status
 const HA_WAITING: &str = "waiting for the cluster majority before starting an HA VM";
 /// 리스를 잃어 HA VM을 끈 뒤 리스를 기다리는 동안의 status
@@ -1127,6 +1131,20 @@ impl Worker {
                     status.phase = VmPhase::Stopped;
                     status.pid = None;
                     status.last_error = Some(TEMPLATE_NOT_STARTED.into());
+                    return Ok(status);
+                }
+                // 복구 보류(계획 143-3): 백업 뒤에 다른 노드로 옮겨 도는 VM일 수 있다 — 관리자가 손으로 켠 VM만 켠다. 확인되면
+                // 다음 확인에서 켠다.
+                let held = self
+                    .cluster
+                    .restore_hold()
+                    .map_or(true, |h| h.is_some_and(|h| !h.started.contains(&self.id)));
+                if held {
+                    self.backoff = None;
+                    status.phase = VmPhase::Stopped;
+                    status.pid = None;
+                    status.last_error = Some(RESTORE_HOLD_NOT_STARTED.into());
+                    self.wake(now + self.config.retry_interval);
                     return Ok(status);
                 }
                 // 옮겨 달라고 했다. 리더가 옮기거나(spec의 노드), 포기하거나(power stopped), 사용자가 끌

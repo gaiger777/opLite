@@ -141,6 +141,10 @@ async fn tick(state: &Arc<AppState>) {
     if cluster.read_barrier().await.is_err() {
         return;
     }
+    // 복구 보류(계획 143-3) 중에는 예약 작업을 하지 않는다.
+    if crate::restore_hold::active(cluster) {
+        return;
+    }
     // 옛 노드는 실행 기록을 풀지 못한다(실행은 기능이 생긴 뒤에만 만들어지지만 옛 노드가 막 들어왔을 수 있다).
     if !missing_feature(cluster, DR_PLANS).is_ok_and(|old| old.is_empty()) {
         return;

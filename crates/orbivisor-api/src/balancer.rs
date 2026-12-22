@@ -125,6 +125,10 @@ async fn tick(app: &AppState, config: &BalancerConfig, s: &mut State) {
         }
         return;
     }
+    // 복구 보류(계획 143-3) 중에는 균형 옮기기를 하지 않는다.
+    if crate::restore_hold::active(cluster) {
+        return;
+    }
     let now = Instant::now();
     if let Ok(settings) = crate::settings::current(cluster) {
         let placement = settings.spec.placement();

@@ -571,6 +571,10 @@ impl PowerTicker {
             }
             return false;
         }
+        // 복구 보류(계획 143-3) 중에는 노드를 끄거나 비우지 않는다.
+        if crate::restore_hold::active(cluster) {
+            return false;
+        }
         let mut did = self.sequence(now).await;
         let prepared = match prepare(&self.state, now, None).await {
             Ok(p) => p,

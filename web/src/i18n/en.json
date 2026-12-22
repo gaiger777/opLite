@@ -7952,5 +7952,13 @@
       "nodes": "Show on nodes",
       "nodesShort": "Also shown before SSH and console logins on nodes"
     }
+  },
+  "restoreHold": {
+    "banner": "This cluster was restored from a backup. HA, autostart, placement and scheduled jobs are paused until the restore is confirmed.",
+    "confirm": "Confirm restore",
+    "title": "Confirm the restore?",
+    "description": "Check which node each VM really runs on first. After this, HA, autostart, placement and scheduled jobs run again.",
+    "file": "Restored backup: {{file}} (made {{time}})",
+    "asNode": "Node {{node}} was taken over by new hardware: check its fencing and PDU settings"
   }
 }

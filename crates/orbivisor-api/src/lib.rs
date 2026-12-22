@@ -144,6 +144,7 @@ mod remotes;
 mod replica_receive;
 mod replication;
 pub mod resources;
+pub mod restore_hold;
 pub mod revision;
 mod routing;
 mod schedule;
@@ -486,6 +487,8 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(cluster::get_cluster_features))
         .routes(routes!(failover::get_failover))
         .routes(routes!(failover::promote))
+        // 복구 보류 풀기(계획 143-3)
+        .routes(routes!(restore_hold::confirm_restore))
         .routes(routes!(cluster::get_version))
         .routes(routes!(health::get_health))
         .routes(routes!(cluster::list_api_endpoints))

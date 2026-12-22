@@ -19,6 +19,8 @@ fn hold() -> RestoreHold {
         created_at: 10,
         restored_at: 20,
         as_node: None,
+        audited: false,
+        started: Vec::new(),
     }
 }
 

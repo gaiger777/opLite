@@ -444,6 +444,10 @@ async fn tick(state: &AppState, config: &BackupJobSchedulerConfig) {
     if cluster.read_barrier().await.is_err() {
         return;
     }
+    // 복구 보류(계획 143-3): 처음 보면 감사를 남기고, 보류 중에는 VM 백업·저장소 GC·검증·상태 백업을 하지 않는다.
+    if crate::restore_hold::leader_tick(state).await {
+        return;
+    }
     let Ok((_, mut jobs)) = cluster.list::<BackupJobSpec>() else {
         return;
     };

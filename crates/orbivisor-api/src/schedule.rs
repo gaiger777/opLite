@@ -241,6 +241,10 @@ async fn tick(
     if cluster.read_barrier().await.is_err() {
         return;
     }
+    // 복구 보류(계획 143-3) 중에는 예약 작업을 하지 않는다.
+    if crate::restore_hold::active(cluster) {
+        return;
+    }
     let lists = (|| {
         Ok::<_, ClusterError>((
             cluster.list::<VmSpec>()?.1,

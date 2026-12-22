@@ -858,6 +858,18 @@ impl Cluster {
         Ok(export_state(self.store.db())?)
     }
 
+    /// 복구 보류(계획 143-3, `ClusterSpec.restore_hold`). 클러스터 정보가 아직 없으면 없다.
+    pub fn restore_hold(
+        &self,
+    ) -> Result<Option<orbivisor_types::cluster::RestoreHold>, ClusterError> {
+        Ok(self
+            .list::<orbivisor_types::cluster::ClusterSpec>()?
+            .1
+            .into_iter()
+            .next()
+            .and_then(|c| c.spec.restore_hold))
+    }
+
     // ---- 계량 곁 장부(계획 87-2) ----
 
     fn ledger(&self) -> Result<&Arc<crate::metering::Ledger>, ClusterError> {

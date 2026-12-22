@@ -535,6 +535,10 @@ async fn schedule(state: &AppState, now: u64) -> Result<(), ApiError> {
     if !missing_feature(cluster, STATE_BACKUP)?.is_empty() {
         return Ok(());
     }
+    // 복구 보류(계획 143-3) 중에는 예약 상태 백업을 하지 않는다(되살린 옛 상태로 보관 파일을 밀어내지 않게).
+    if crate::restore_hold::active(cluster) {
+        return Ok(());
+    }
     let Some(sb) = stored(cluster)? else {
         return Ok(());
     };

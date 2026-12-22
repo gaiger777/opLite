@@ -36,6 +36,7 @@ pub struct ClusterSpec {
 
 /// 복구 보류의 내용: 무엇을 언제 되살렸나
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct RestoreHold {
     /// 복구한 상태 백업 파일(이름 또는 S3 키)
@@ -46,7 +47,18 @@ pub struct RestoreHold {
     pub restored_at: u64,
     /// `--as`로 새 하드웨어가 맡은 노드 이름(그 노드의 펜싱·PDU 설정을 확인해야 한다)
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
     pub as_node: Option<String>,
+    /// 리더가 감사 `cluster.restore`를 남겼다(한 번만 남기려고)
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub audited: bool,
+    /// 보류 중 관리자가 손으로 켠 VM(이 VM만 노드가 켠다 — 나머지는 확인 뒤)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub started: Vec<Uuid>,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 /// OVN 전용 CA 인증서와 키(PEM). 키는 클러스터 CA 키처럼 복제하고 내보내지 않는다.
@@ -188,6 +200,8 @@ mod tests {
             created_at: 1,
             restored_at: 2,
             as_node: Some("node-a".into()),
+            audited: true,
+            started: vec![Uuid::from_u128(1)],
         });
         let json = serde_json::to_string(&spec).unwrap();
         assert!(json.contains("restore_hold"), "{json}");

@@ -738,6 +738,10 @@ async fn tick(
     if cluster.read_barrier().await.is_err() {
         return;
     }
+    // 복구 보류(계획 143-3): 되살린 옛 상태의 자리로 HA VM을 다시 켜거나 옮기지 않는다(한 디스크를 두 노드에서 돌릴 수 있다).
+    if crate::restore_hold::active(cluster) {
+        return;
+    }
     let leases = cluster.leases();
     let now = Instant::now();
     let b = base_at(base, leases.term, now);

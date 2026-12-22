@@ -558,6 +558,9 @@ enum ClusterCmd {
         #[arg(long)]
         confirm: String,
     },
+    /// 복구 보류를 푼다(계획 143-3): `orbivisord restore-state`로 되살린 클러스터는 확인 전까지 HA·자동 시작·배치·예약 작업을
+    /// 하지 않는다. VM이 실제로 도는 노드를 확인한 뒤 부른다.
+    RestoreConfirm,
     /// 클러스터 업그레이드(계획 118): 사전 점검·계획, 노드를 하나씩(위트니스 처음, 리더 마지막) 유지보수 → 비우기 →
     /// 꾸러미 → 다시 켜기 → 건강 확인 → 유지보수 풀기, 일시정지·이어 가기·중단·다시 시도·건너뛰기
     Upgrade {
@@ -10930,6 +10933,13 @@ async fn cluster(
                 "taking over from {confirm}: this node becomes the only voter (a standby restarts orbivisord first)"
             )?;
         }
+        ClusterCmd::RestoreConfirm => {
+            client.post("/cluster/restore-confirm", &json!({})).await?;
+            writeln!(
+                out,
+                "restore confirmed: HA, VM autostart, placement and scheduled jobs run again"
+            )?;
+        }
         ClusterCmd::RemoveNode { node, force } => {
             if !force {
                 bail!("removing a node cannot be undone; pass --force to confirm");
@@ -13475,6 +13485,24 @@ mod tests {
         assert_eq!(
             primary,
             ["role: primary (the only voter)", "peer: n2 (answers)"]
+        );
+    }
+
+    #[tokio::test]
+    async fn restore_confirm_posts() {
+        let (client, seen) = crate::fake_api::fake_api(|_, _| (204, Value::Null)).await;
+        let mut out = Vec::new();
+        cluster(&client, ClusterCmd::RestoreConfirm, Output::Table, &mut out)
+            .await
+            .unwrap();
+        let seen = seen.lock().unwrap();
+        let last = seen.last().unwrap();
+        assert_eq!(last.method(), "POST");
+        assert_eq!(last.path(), "/api/v1/cluster/restore-confirm");
+        assert!(
+            String::from_utf8(out)
+                .unwrap()
+                .contains("restore confirmed")
         );
     }
 

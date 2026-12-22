@@ -317,6 +317,8 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     ("POST", "/cluster/promote", Root(ClusterAdmin)),
     // 계획 143-2: 클러스터 상태 백업 — 봉인 키·상태 전체를 다루므로 읽기까지 관리자만
     ("GET", "/cluster/state-backup", Root(ClusterAdmin)),
+    // 계획 143-3: 복구 보류 풀기 — 관리자만
+    ("POST", "/cluster/restore-confirm", Root(ClusterAdmin)),
     ("PUT", "/cluster/state-backup", Root(ClusterAdmin)),
     ("POST", "/cluster/state-backup/key", Root(ClusterAdmin)),
     ("POST", "/cluster/state-backup/run", Root(ClusterAdmin)),

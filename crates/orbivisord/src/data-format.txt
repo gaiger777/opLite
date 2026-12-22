@@ -474,3 +474,5 @@
 1 67770fa480df0da52521031bc6d6588a4a6893264a4a88c836f70e52a26ade41
 # 계획 143-2b: Task state-backup·상태 백업 API 보기 타입(기능 상수 state-backup으로 막혀 섞인 판에서 쓰이지 않음 — 같은 번호)
 1 efda701a459ff55b36a15731c4b4de0d60e0bce16c79ff1a004a3d598ae5f475
+# 계획 143-3: ClusterSpec.restore_hold(RestoreHold — 없으면 쓰지 않음, 복구한 클러스터에만 있고 확인하면 지움)·ClusterView.restore_hold(API 응답) → 같은 번호
+1 5153f31da0a331652e532ba8266f50448ac2a761badd4d9c87e0463aa878abbb

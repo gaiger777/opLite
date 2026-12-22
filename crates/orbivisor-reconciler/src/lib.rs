@@ -31,5 +31,5 @@ pub use host_alloc::HostAllocator;
 pub use reconciler::{Reconciler, ReconcilerHandle};
 pub use worker::{
     FIREWALL_FAILED, LIVE_RESTORE_NOT_STARTED, NO_FIREWALL, QEMU_START_FAILED,
-    START_FAILED_NOT_QEMU, TEMPLATE_NOT_STARTED,
+    RESTORE_HOLD_NOT_STARTED, START_FAILED_NOT_QEMU, TEMPLATE_NOT_STARTED,
 };

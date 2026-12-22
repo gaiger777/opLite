@@ -3195,6 +3195,7 @@ pub(crate) async fn act_on_vm(
             let vm = if dry {
                 planned(&vm, |spec| spec.power = PowerState::Running)
             } else {
+                crate::restore_hold::allow_start(&state.cluster, id).await?;
                 modify_spec(state, id, |spec| {
                     spec.power = PowerState::Running;
                     Ok(())
@@ -3212,6 +3213,8 @@ pub(crate) async fn act_on_vm(
             (TaskOp::VmStart, planned(&vm, |s| *s = spec))
         }
         "start" => {
+            // 복구 보류(계획 143-3) 중 손으로 켜는 VM: 노드가 이 VM은 켠다(나머지는 확인 뒤).
+            crate::restore_hold::allow_start(&state.cluster, id).await?;
             let scoring = score::scorer(state, start_picks(state, &vm)?).await;
             let scorer = scoring.scorer();
             let _lock = state.vm_lock.lock().await;

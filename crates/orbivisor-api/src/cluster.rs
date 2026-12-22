@@ -176,6 +176,11 @@ pub struct ClusterView {
     /// 이 응답을 보낸 노드의 id. 볼륨 업로드처럼 받은 노드에서 처리하는 요청에 쓴다.
     pub node: Uuid,
     pub members: Vec<MemberView>,
+    /// 복구 보류(계획 143-3): 상태 백업에서 되살린 클러스터다. 관리자가 확인(`POST /cluster/restore-confirm`)하기 전에는
+    /// HA·자동 시작·배치·예약 작업이 돌지 않는다. 없으면 보류가 아니다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub restore_hold: Option<orbivisor_types::cluster::RestoreHold>,
 }
 
 /// 클러스터 이름, CA 지문, 멤버(이 노드가 아는 Raft 멤버십과 관찰 노드)
@@ -236,6 +241,7 @@ pub async fn get_cluster(
         leader: members.leader.map(|id| id.0),
         node: state.node,
         members: list,
+        restore_hold: info.spec.restore_hold.clone(),
     }))
 }
 

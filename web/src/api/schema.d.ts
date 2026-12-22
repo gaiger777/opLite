@@ -2661,6 +2661,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/cluster/restore-confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 복구 보류를 푼다: 관리자가 VM의 실제 자리를 확인했다. 그 뒤 HA·자동 시작·배치·예약 작업이 다시 돈다. 보류가 아니면 409
+         *     `not_in_restore_hold`.
+         */
+        post: operations["confirm_restore"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/cluster/state-backup": {
         parameters: {
             query?: never;
@@ -13177,6 +13197,11 @@ export interface components {
             node: string;
             /** @description OVN 전용 CA 인증서의 지문(계획 79 리뷰 2). 모든 노드가 기능 `ovn-ca`를 알려 리더가 만들기 전에는 없다. */
             ovn_ca_fingerprint?: string;
+            /**
+             * @description 복구 보류(계획 143-3): 상태 백업에서 되살린 클러스터다. 관리자가 확인(`POST /cluster/restore-confirm`)하기 전에는
+             *     HA·자동 시작·배치·예약 작업이 돌지 않는다. 없으면 보류가 아니다.
+             */
+            restore_hold?: components["schemas"]["RestoreHold"];
         };
         /**
          * @description 노드의 Cockpit 상태
@@ -31811,6 +31836,27 @@ export interface components {
         RestartMode: "auto" | "daemon" | "reboot";
         /** @enum {string} */
         RestartPolicy: "never" | "on-failure";
+        /** @description 복구 보류의 내용: 무엇을 언제 되살렸나 */
+        RestoreHold: {
+            /** @description `--as`로 새 하드웨어가 맡은 노드 이름(그 노드의 펜싱·PDU 설정을 확인해야 한다) */
+            as_node?: string;
+            /** @description 리더가 감사 `cluster.restore`를 남겼다(한 번만 남기려고) */
+            audited?: boolean;
+            /**
+             * Format: int64
+             * @description 백업을 만든 때(unix 초, 파일 머리)
+             */
+            created_at: number;
+            /** @description 복구한 상태 백업 파일(이름 또는 S3 키) */
+            file: string;
+            /**
+             * Format: int64
+             * @description 복구한 때(unix 초)
+             */
+            restored_at: number;
+            /** @description 보류 중 관리자가 손으로 켠 VM(이 VM만 노드가 켠다 — 나머지는 확인 뒤) */
+            started?: string[];
+        };
         /** @description 복구 키로 KEK 되살리기 본문 */
         RestoreKeyProviderRequest: {
             /** @description 공급자 이름 */
@@ -44006,6 +44052,32 @@ export interface operations {
         responses: {
             /** @description Taking over */
             202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    confirm_restore: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The restore hold is lifted */
+            204: {
                 headers: {
                     [name: string]: unknown;
                 };
