@@ -121,6 +121,13 @@ pub trait Backend: Send + Sync + 'static {
     async fn put_if_absent(&self, key: &str, data: Vec<u8>) -> Result<bool, StoreError>;
     /// 읽는다. 없으면 [`StoreError::NotFound`].
     async fn get(&self, key: &str) -> Result<Vec<u8>, StoreError>;
+    /// 앞 `len` 바이트까지만 읽는다(파일 머리 — 로컬은 그만큼만 읽고 S3는 `Range`). 더 짧으면 전체. 없으면
+    /// [`StoreError::NotFound`].
+    async fn get_prefix(&self, key: &str, len: usize) -> Result<Vec<u8>, StoreError> {
+        let mut data = self.get(key).await?;
+        data.truncate(len);
+        Ok(data)
+    }
     /// 있음 확인
     async fn head(&self, key: &str) -> Result<Option<ObjectMeta>, StoreError>;
     /// 지운다(없어도 성공).

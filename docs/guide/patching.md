@@ -34,7 +34,7 @@
 `orbivisorctl node get <노드>`. 릴리스와 함께 나오는 서명된 권고 파일(`advisories.json` + `advisories.json.sig`)을 가져오면 리더가 노드 판과 견준다.
 
 ```bash
-orbivisorctl advisories import advisories.json advisories.json.sig   # 서명이 맞지 않으면 버린다(1 MiB·5000개 상한)
+orbivisorctl advisories import advisories.json advisories.json.sig   # 서명이 맞지 않으면 버린다(1 MiB·5000개 상한), 지금 것보다 옛 파일은 409
 orbivisorctl advisories list                                         # 가져온 때·항목 수·이 노드에 확인 키가 있는지
 orbivisorctl advisories findings                                     # 노드·구성 요소·지금 판·고친 판·CVE·심각도
 ```
@@ -42,6 +42,9 @@ orbivisorctl advisories findings                                     # 노드·�
 웹은 **보안 점검**의 "알려진 취약점" 카드(노드별 줄, 권고 파일 올리기). 높음 이상이 걸리면 노드마다 경보 `security_advisory`가 한 건 뜬다.
 권고는 인터넷에서 저절로 받지 않는다(망 분리 사이트) — 업데이트와 같은 길로 파일을 받아 가져온다. 서명 확인 키는 빌드에 박힌 릴리스 키이고,
 설정 `[security] advisory_public_key = "<16진 32바이트>"`가 있으면 그것을 쓴다(개발·시험 빌드). 둘 다 없으면 가져오기를 거절한다.
+파일 꼴은 `{"generated_at": "<RFC 3339>", "items": [{"id", "component", "affected", "fixed", "severity", "summary"}…]}`이고, 서명은
+`orbivisor-advisories-v1\n` ‖ 파일 바이트의 Ed25519 서명이다(같은 릴리스 키가 도구 ISO의 `SHA256SUMS`에도 서명하므로 앞 글로 쓰임을 가른다).
+지금 둔 파일보다 `generated_at`이 이른 파일은 서명이 맞아도 **409** `advisories_older`로 거절한다 — 옛 서명 파일로 새 권고를 덮어 숨기지 못한다.
 권고 파일을 만드는 쪽은 `scripts/advisories-sign.sh`로 서명한다. 커널·OS 패키지 전체의 취약점은 배포판 도구(`dnf updateinfo`, `apt list --upgradable`)로 본다.
 
 개발 쪽은 `scripts/test-all.sh`의 `deny` 단계(cargo-deny, RustSec)와 `web` 단계(`pnpm audit --prod`)가 의존성의 알려진 취약점을 잡는다.
@@ -119,21 +122,26 @@ Raft 상태의 스키마 판(`SCHEMA_VERSION`)은 상태 백업 머리에 남는
 노드가 아직 과반을 이룰 수 있으면 이 절이 아니라 [정족수를 잃었을 때 되살리기](cluster.md#정족수를-잃었을-때-되살리기)를 쓴다.
 
 1. **파일 받기.** 클러스터가 살아 있을 때 `orbivisorctl state-backup download <이름>`으로 받아 둔 것, 또는 저장소(NFS·S3)의
-   `state/<클러스터 id>/<시각>.osb`. S3면 `--s3`로 바로 읽는다.
-2. **복구.** 데몬을 멈춘 노드에서(이미 클러스터 상태가 있으면 `--force` — 지금 것을 옆 사본으로 밀어 둔다):
+   `state/<클러스터 id>/<시각>.osb`(같은 초에 또 쓴 것은 `<시각>-1.osb`). S3면 `--s3`로 바로 읽는다 — 자격은 `--s3-credentials FILE`
+   (`access_key_id = …`, `secret_access_key = …` 두 줄) 또는 환경 변수 `AWS_ACCESS_KEY_ID`·`AWS_SECRET_ACCESS_KEY`.
+2. **복구.** 데몬을 멈춘 노드에서(이미 클러스터 상태가 있으면 `--force` — 지금 것을 옆 사본으로 밀어 둔다). 복구 키는 파일
+   (`--recovery-key-file`)이나 표준 입력(한 줄)으로만 받는다 — 명령 줄 인자는 `ps`·셸 기록에 남는다:
 
    ```bash
    systemctl stop orbivisord
    orbivisord restore-state --file 20261222T023000Z.osb --recovery-key-file /root/state-recovery-key
-   # S3에서: orbivisord restore-state --s3 https://s3.example --bucket bk --list
-   #         orbivisord restore-state --s3 https://s3.example --bucket bk --file state/<클러스터 id>/<시각>.osb
+   # 표준 입력으로: orbivisord restore-state --file 20261222T023000Z.osb < /root/state-recovery-key
+   # S3에서: orbivisord restore-state --s3 https://s3.example --bucket bk --s3-credentials /root/s3.cred --list
+   #         orbivisord restore-state --s3 https://s3.example --bucket bk --s3-credentials /root/s3.cred \
+   #           --file state/<클러스터 id>/<시각>.osb   # 버킷 접두사가 있으면 --prefix, MinIO·RGW는 --path-style
    # 백업 안 노드 목록에 없는 새 기계면: --as <백업 안의 노드 이름>
    systemctl start orbivisord
    ```
 
    복구 키로 풀고 머리(클러스터 id·스키마 판)와 SHA-256을 확인한 뒤 새 `cluster.redb`를 만들어 스냅숏을 넣고, 멤버십을 **이 노드 하나(투표)**로
-   바꾼다. 다른 클러스터의 노드면 `--yes`가 있어야 한다. `--as`는 그 노드 id를 맡고, 노드 상태와 호스트 신뢰 증명을 비우며 노드 인증서를 백업 안 CA로
-   새로 낸다 — 펜싱·PDU 설정이 새 기계에 맞는지 확인한다.
+   바꾼다. 다른 클러스터의 노드면(또는 이 노드의 인증서를 읽지 못하면) `--yes`가 있어야 한다. `--as`는 그 노드 id를 맡고, 노드 상태와 호스트 신뢰
+   증명을 비우며 노드 인증서를 백업 안 CA로 새로 낸다 — 강제 차단(펜싱)·PDU 설정이 새 기계에 맞는지 확인한다. 바꿔 넣다 실패하면 옛 인증서·`node-id`를
+   되돌리고 저장소는 옛것 그대로다 — 까닭을 고치고 다시 돌린다.
 3. **복구 보류.** 되살린 클러스터는 **복구 보류** 상태로 켜진다 — 백업은 최대 하루 옛 상태라 그 뒤 옮기거나 지운 VM의 자리가 틀릴 수 있다.
    보류 동안 옛 상태를 믿고 켜거나 옮기거나 지우는 일은 하지 않는다:
    - HA 다시 켜기, 노드의 자동 시작(원하는 상태가 켜짐인 VM, 멈춘 채 남은 QEMU 이어서 실행 포함), 자동 배치·균형

@@ -56,8 +56,12 @@ async fn restored_store_opens_as_single_member_leader() {
     let me = node(7);
     let dir = tempfile::TempDir::new().unwrap();
     let path = dir.path().join(DB_FILE);
-    restore_fresh(&path, &meta, data, me, OrbNode::single("node-7"), hold()).unwrap();
+    restore_fresh(&path, &meta, &data, me, OrbNode::single("node-7"), hold()).unwrap();
     assert!(!dir.path().join(format!("{DB_FILE}.tmp")).exists());
+    // 처음부터 주인만 읽는다(redb가 열기 전에 0600으로 만듦).
+    use std::os::unix::fs::PermissionsExt;
+    let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
 
     let c = Cluster::open(
         ClusterConfig::new(me, dir.path()),
@@ -96,7 +100,8 @@ async fn refuses_existing_path() {
     let dir = tempfile::TempDir::new().unwrap();
     let path = dir.path().join(DB_FILE);
     std::fs::write(&path, b"old").unwrap();
-    let err = restore_fresh(&path, &meta, data, node(7), OrbNode::single("n"), hold()).unwrap_err();
+    let err =
+        restore_fresh(&path, &meta, &data, node(7), OrbNode::single("n"), hold()).unwrap_err();
     assert!(err.to_string().contains("already exists"), "{err}");
     assert_eq!(std::fs::read(&path).unwrap(), b"old");
 }
@@ -128,7 +133,7 @@ async fn schema_mismatch_is_clear_error() {
     let dir = tempfile::TempDir::new().unwrap();
     let path = dir.path().join(DB_FILE);
     assert!(matches!(
-        restore_fresh(&path, &meta, bumped, node(7), OrbNode::single("n"), hold()),
+        restore_fresh(&path, &meta, &bumped, node(7), OrbNode::single("n"), hold()),
         Err(StoreError::UnsupportedSchema { .. })
     ));
     assert!(!path.exists());

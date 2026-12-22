@@ -15,7 +15,7 @@ use orbivisor_cluster::types::Rejection;
 use orbivisor_cluster::{Cluster, ClusterError};
 use orbivisor_store::Backend;
 use orbivisor_store::crypto::{MasterKey, StoreKeys};
-use orbivisor_store::state_file::{self, StateFileHeader};
+use orbivisor_store::state_file::{self, StateFileError, StateFileHeader};
 use orbivisor_types::authz::Action;
 use orbivisor_types::backup_job::next_run;
 use orbivisor_types::backup_store::{BackupStore, BackupStoreSpec};
@@ -29,6 +29,7 @@ use orbivisor_types::state_backup::{
 };
 use orbivisor_types::task::{Task, TaskOp, TaskSpec};
 use uuid::Uuid;
+use zeroize::Zeroizing;
 
 use crate::audit::AuditNote;
 use crate::auth::Principal;
@@ -63,7 +64,7 @@ fn prefix(cluster_id: Uuid) -> String {
     format!("state/{cluster_id}/")
 }
 
-/// 시각(unix 초)의 파일 이름 `YYYYMMDDTHHMMSSZ.osb`
+/// 시각(unix 초)의 파일 이름 `YYYYMMDDTHHMMSSZ.osb`. 이미 있으면 [`free_name`]이 `-N`을 붙인다.
 fn file_name(at: u64) -> String {
     let t = time::OffsetDateTime::from_unix_timestamp(at as i64)
         .unwrap_or(time::OffsetDateTime::UNIX_EPOCH);
@@ -85,8 +86,9 @@ fn master_key(spec: &StateBackupSpec) -> Result<Option<MasterKey>, String> {
         .map(|k| {
             hex::decode(k.expose())
                 .ok()
-                .and_then(|v| <[u8; 32]>::try_from(v).ok())
-                .map(MasterKey::from_bytes)
+                .map(Zeroizing::new)
+                .and_then(|v| <[u8; 32]>::try_from(v.as_slice()).ok().map(Zeroizing::new))
+                .map(|b| MasterKey::from_bytes(*b))
                 .ok_or_else(|| "the state backup key is not valid".to_string())
         })
         .transpose()
@@ -124,6 +126,44 @@ async fn update_status(
     }
     Err(ClusterError::Raft(
         "the state backup settings kept changing".into(),
+    ))
+}
+
+/// 설정을 다시 읽어 `f`로 고친 spec을 리비전을 걸고 쓴다(그사이 바뀌었으면 다시 — 동시에 온 설정·키 요청이 서로를 되돌리지
+/// 않게). 고치기 전 spec(없었으면 None)과 쓴 spec을 돌려준다. 같으면 쓰지 않는다.
+async fn change_spec(
+    cluster: &Cluster,
+    f: impl Fn(&mut StateBackupSpec) -> Result<(), ApiError>,
+) -> Result<(Option<StateBackupSpec>, StateBackupSpec), ApiError> {
+    for _ in 0..10 {
+        let old = stored(cluster)?;
+        let mut spec = old.as_ref().map(|o| o.spec.clone()).unwrap_or_default();
+        f(&mut spec)?;
+        let written = match &old {
+            Some(o) if o.spec == spec => Ok(0),
+            Some(o) => {
+                cluster
+                    .update_spec(o.id, Some(o.revision), o.labels.clone(), &spec)
+                    .await
+            }
+            None => {
+                let created: StateBackup = Resource::new(STATE_BACKUP_NAME, spec.clone());
+                cluster.create(&created).await
+            }
+        };
+        match written {
+            Ok(_) => return Ok((old.map(|o| o.spec), spec)),
+            Err(ClusterError::Rejected(
+                Rejection::RevisionMismatch { .. }
+                | Rejection::NameTaken { .. }
+                | Rejection::AlreadyExists { .. },
+            )) => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Err(ApiError::conflict(
+        "state_backup_busy",
+        "the state backup settings kept changing; try again",
     ))
 }
 
@@ -178,37 +218,23 @@ pub async fn put_state_backup(
             "backup store {name:?} not found"
         )));
     }
-    let old = stored(&state.cluster)?;
-    let mut spec = old.as_ref().map(|o| o.spec.clone()).unwrap_or_default();
-    spec.store = req.store;
-    spec.schedule = req.schedule;
-    spec.keep = req.keep;
-    spec.validate()
-        .map_err(|e| ApiError::bad_request(e.to_string()))?;
+    let (old, spec) = change_spec(&state.cluster, |spec| {
+        spec.store = req.store.clone();
+        spec.schedule = req.schedule.clone();
+        spec.keep = req.keep;
+        spec.validate()
+            .map_err(|e| ApiError::bad_request(e.to_string()))
+    })
+    .await?;
     audit.detail(format!(
         "state-backup set store={} at={} keep={}",
         spec.store.as_deref().unwrap_or("-"),
         spec.schedule.at,
         spec.keep
     ));
-    match old {
-        Some(old) => {
-            if spec != old.spec {
-                let schedule_changed = spec.schedule != old.spec.schedule;
-                state
-                    .cluster
-                    .update_spec(old.id, None, old.labels, &spec)
-                    .await?;
-                // 일정을 바꾸면 다음 실행을 리더가 새로 셈한다.
-                if schedule_changed {
-                    update_status(&state.cluster, |s| s.next_run = None).await?;
-                }
-            }
-        }
-        None => {
-            let created: StateBackup = Resource::new(STATE_BACKUP_NAME, spec);
-            state.cluster.create(&created).await?;
-        }
+    // 일정을 바꾸면 다음 실행을 리더가 새로 셈한다.
+    if old.is_some_and(|o| o.schedule != spec.schedule) {
+        update_status(&state.cluster, |s| s.next_run = None).await?;
     }
     Ok(Json(view(stored(&state.cluster)?.as_ref())))
 }
@@ -226,23 +252,13 @@ pub async fn create_state_backup_key(
     require_feature(&state.cluster, STATE_BACKUP)?;
     let mk = MasterKey::generate();
     let fingerprint = StoreKeys::new(&mk).fingerprint().to_string();
-    let old = stored(&state.cluster)?;
-    let mut spec = old.as_ref().map(|o| o.spec.clone()).unwrap_or_default();
-    let rotated = spec.key.is_some();
-    spec.key = Some(Secret::new(hex::encode(mk.as_bytes())));
-    spec.key_fingerprint = Some(fingerprint.clone());
-    match old {
-        Some(old) => {
-            state
-                .cluster
-                .update_spec(old.id, None, old.labels, &spec)
-                .await?;
-        }
-        None => {
-            let created: StateBackup = Resource::new(STATE_BACKUP_NAME, spec);
-            state.cluster.create(&created).await?;
-        }
-    }
+    let (old, _) = change_spec(&state.cluster, |spec| {
+        spec.key = Some(Secret::new(hex::encode(mk.as_bytes())));
+        spec.key_fingerprint = Some(fingerprint.clone());
+        Ok(())
+    })
+    .await?;
+    let rotated = old.is_some_and(|o| o.key.is_some());
     audit.detail(format!(
         "state-backup key {} {fingerprint}",
         if rotated { "rotate" } else { "create" }
@@ -320,7 +336,28 @@ fn store_failed(e: orbivisor_store::StoreError) -> ApiError {
     )
 }
 
-/// 저장소의 상태 백업 파일 이름(이름 차례 = 시각 차례)
+/// 머리를 읽으려 먼저 받는 바이트(머리 JSON은 보통 1 KiB 안쪽이다)
+const HEAD_GUESS: usize = 4096;
+
+/// 파일의 머리만 읽는다(앞부분만 받는다 — 본문은 받지 않는다). 머리가 길면 상한까지 한 번 더 받는다. 바깥 `Err`는 저장소
+/// 오류, 안쪽 `Err`는 머리를 읽지 못함이다.
+async fn read_head(
+    backend: &dyn Backend,
+    key: &str,
+) -> Result<Result<StateFileHeader, StateFileError>, orbivisor_store::StoreError> {
+    let bytes = backend.get_prefix(key, HEAD_GUESS).await?;
+    match state_file::read_header(&bytes) {
+        Err(StateFileError::BadHeader(_)) if bytes.len() == HEAD_GUESS => {
+            let max = state_file::MAGIC.len() + 4 + state_file::MAX_HEADER;
+            Ok(state_file::read_header(
+                &backend.get_prefix(key, max).await?,
+            ))
+        }
+        r => Ok(r),
+    }
+}
+
+/// 저장소의 상태 백업 파일 이름(이름 차례 — 시각은 쓴 노드의 시계라 차례를 믿으려면 머리를 본다)
 async fn list_names(backend: &dyn Backend, cluster_id: Uuid) -> Result<Vec<(String, u64)>, String> {
     let prefix = prefix(cluster_id);
     let mut out = Vec::new();
@@ -346,7 +383,7 @@ async fn list_names(backend: &dyn Backend, cluster_id: Uuid) -> Result<Vec<(Stri
     Ok(out)
 }
 
-/// 저장소의 상태 백업 파일(새것부터). 머리만 읽는다(키 없이). API 노드가 그 저장소를 쓸 수 있어야 한다(409
+/// 저장소의 상태 백업 파일(새것 — 마지막 로그 위치가 큰 것부터). 파일마다 머리만 읽는다(키 없이). API 노드가 그 저장소를 쓸 수 있어야 한다(409
 /// `store_not_on_node`).
 #[utoipa::path(get, path = "/cluster/state-backup/files", tag = "cluster",
     responses((status = 200, body = Vec<StateBackupFile>), (status = "4XX", body = crate::error::ErrorBody)))]
@@ -361,12 +398,11 @@ pub async fn list_state_backup_files(
         .map_err(|e| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "store_unavailable", e))?;
     let mut files = Vec::new();
     for (name, size) in names.into_iter().rev() {
-        let bytes = backend
-            .get(&format!("{}{name}", prefix(cluster_id)))
+        let head = read_head(backend.as_ref(), &format!("{}{name}", prefix(cluster_id)))
             .await
             .map_err(store_failed)?;
         // 머리를 읽지 못하는 파일은 목록에서 뺀다(지우지 않는다).
-        let Ok(h) = state_file::read_header(&bytes) else {
+        let Ok(h) = head else {
             continue;
         };
         files.push(StateBackupFile {
@@ -377,6 +413,9 @@ pub async fn list_state_backup_files(
             orbivisord_version: h.orbivisord_version,
         });
     }
+    files.sort_by(|a, b| {
+        (b.last_log_index, b.created_at, &b.name).cmp(&(a.last_log_index, a.created_at, &a.name))
+    });
     Ok(Json(files))
 }
 
@@ -476,6 +515,7 @@ async fn write_backup(
         .await
         .map_err(|e| e.to_string())?
         .map_err(|e| e.to_string())?;
+    let plain = Zeroizing::new(plain);
     let created_at = now();
     let header = StateFileHeader {
         format: state_file::FORMAT,
@@ -491,23 +531,72 @@ async fn write_backup(
     };
     let bytes = state_file::encode(&header, &plain, &key);
     drop(plain);
-    let name = file_name(created_at);
+    let name = free_name(backend.as_ref(), cluster_id, created_at)
+        .await
+        .map_err(|e| stores::store_error(&store.name, e))?;
     backend
         .put(&format!("{}{name}", prefix(cluster_id)), bytes)
         .await
         .map_err(|e| stores::store_error(&store.name, e))?;
-    let warning = prune(backend.as_ref(), cluster_id, sb.spec.keep)
+    let warning = prune(backend.as_ref(), cluster_id, sb.spec.keep, &name)
         .await
         .err()
         .map(|e| format!("cannot remove old state backups: {e}"));
     Ok((name, warning))
 }
 
-/// 보관 개수를 넘는 오래된 파일을 지운다.
-async fn prune(backend: &dyn Backend, cluster_id: Uuid, keep: u32) -> Result<(), String> {
+/// 시각의 파일 이름 중 저장소에 아직 없는 것(같은 초에 또 쓰면 `-1`, `-2` …를 붙인다 — 덮어쓰지 않게).
+async fn free_name(
+    backend: &dyn Backend,
+    cluster_id: Uuid,
+    at: u64,
+) -> Result<String, orbivisor_store::StoreError> {
+    let base = file_name(at);
+    let stem = base.trim_end_matches(".osb");
+    for n in 0..1000 {
+        let name = if n == 0 {
+            base.clone()
+        } else {
+            format!("{stem}-{n}.osb")
+        };
+        if backend
+            .head(&format!("{}{name}", prefix(cluster_id)))
+            .await?
+            .is_none()
+        {
+            return Ok(name);
+        }
+    }
+    Err(orbivisor_store::StoreError::Invalid(format!(
+        "too many state backups named {base}"
+    )))
+}
+
+/// 보관 개수를 넘는 오래된 파일을 지운다. 차례는 이름(쓴 노드의 시계)이 아니라 머리의 마지막 로그 위치다 — Task 노드의
+/// 시계가 어긋나도 가장 새 백업을 지우지 않는다. 방금 쓴 `written`은 지우지 않고, 머리를 읽지 못하는 파일은 세지도 지우지도
+/// 않는다. 넘지 않으면 머리를 읽지 않는다.
+async fn prune(
+    backend: &dyn Backend,
+    cluster_id: Uuid,
+    keep: u32,
+    written: &str,
+) -> Result<(), String> {
     let names = list_names(backend, cluster_id).await?;
-    let over = names.len().saturating_sub(keep as usize);
-    for (name, _) in &names[..over] {
+    if names.len() <= keep as usize {
+        return Ok(());
+    }
+    let mut files = Vec::new();
+    for (name, _) in names {
+        let head = read_head(backend, &format!("{}{name}", prefix(cluster_id)))
+            .await
+            .map_err(|e| e.to_string())?;
+        if let Ok(h) = head {
+            files.push(((name == written, h.last_log_index, h.created_at), name));
+        }
+    }
+    files.sort();
+    let over = files.len().saturating_sub(keep as usize);
+    for (_, name) in &files[..over] {
         backend
             .delete(&format!("{}{name}", prefix(cluster_id)))
             .await

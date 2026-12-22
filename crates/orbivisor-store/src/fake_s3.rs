@@ -702,8 +702,19 @@ async fn route(
                     ),
                 };
             }
+            // `Range: bytes=0-N`만(상태 백업 머리 읽기)
+            let range = h("range")
+                .and_then(|v| v.strip_prefix("bytes=0-"))
+                .and_then(|v| v.parse::<usize>().ok());
             match store.get(key).await {
-                Ok(d) => (StatusCode::OK, d).into_response(),
+                Ok(mut d) => match range {
+                    Some(last) => {
+                        bump(sh, "get-range");
+                        d.truncate(last + 1);
+                        (StatusCode::PARTIAL_CONTENT, d).into_response()
+                    }
+                    None => (StatusCode::OK, d).into_response(),
+                },
                 Err(_) => not_found(),
             }
         }

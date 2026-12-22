@@ -3,7 +3,8 @@
 //! [`crate::recover::force_single_voter`]와 달리 다른 노드를 learner로 남기지 않는다 — 그 노드들은 백업보다 새 로그를 가져
 //! 충돌하므로 저장소를 비우고 다시 합류한다. 로그는 비우고 마지막 지운 로그를 스냅샷의 마지막 로그로 둔다.
 //!
-//! 새 저장소는 옆 임시 파일(`<path>.tmp`)에 다 만든 뒤 이름을 바꾼다 — 도중에 죽으면 `path`는 생기지 않는다.
+//! 새 저장소는 옆 임시 파일(`<path>.tmp`)에 다 만든 뒤 이름을 바꾼다 — 도중에 죽으면 `path`는 생기지 않는다. 임시 파일은
+//! redb가 열기 전에 0600으로 만든다(CA 개인 키·비밀번호 해시가 든다 — 잠시라도 남이 읽을 수 있게 두지 않는다).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -49,7 +50,7 @@ pub fn objects(data: &[u8]) -> Result<Vec<(Kind, RawResource)>, StoreError> {
 pub fn restore_fresh(
     path: &Path,
     meta: &SnapshotMeta<NodeId, OrbNode>,
-    data: Vec<u8>,
+    data: &[u8],
     me: NodeId,
     me_node: OrbNode,
     hold: RestoreHold,
@@ -60,8 +61,7 @@ pub fn restore_fresh(
             path.display()
         )));
     }
-    let mut snapshot: SnapshotData = serde_json::from_slice(&data)?;
-    drop(data);
+    let mut snapshot: SnapshotData = serde_json::from_slice(data)?;
     if snapshot.schema_version != SCHEMA_VERSION {
         return Err(StoreError::UnsupportedSchema {
             found: snapshot.schema_version,
@@ -83,6 +83,11 @@ pub fn restore_fresh(
     if tmp.exists() {
         std::fs::remove_file(&tmp).map_err(io)?;
     }
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(&tmp).map_err(io)?;
     {
         let db = Database::create(&tmp)?;
         let txn = db.begin_write()?;
