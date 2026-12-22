@@ -14,7 +14,7 @@ use orbivisor_types::gpu::{
 use orbivisor_types::hotplug;
 use orbivisor_types::network::{Network, NetworkSpec, USER_NETWORK};
 use orbivisor_types::node::{
-    CPU_MODELS, GPU, Node, NodeSpec, ShutdownAction, all_have, ha_capable,
+    CPU_MODELS, GPU, MIGRATE_MACHINE_PIN, Node, NodeSpec, ShutdownAction, all_have, ha_capable,
 };
 use orbivisor_types::numa::{
     self, Demand, HostFree, HostLimits, HostPlacement, HostSets, HostUsage, HostView, NodeTopology,
@@ -22,6 +22,7 @@ use orbivisor_types::numa::{
 };
 use orbivisor_types::overcommit::{self, Allocatable, OvercommitSettings};
 use orbivisor_types::placement::{HaGroup, HaGroupSpec, PlacementRule, PlacementRuleSpec};
+use orbivisor_types::qemu_version;
 use orbivisor_types::replication::{ReplicaVolume, replica_ready};
 use orbivisor_types::sdn::ChassisState;
 use orbivisor_types::settings::{HaReserve, SETTINGS_NAME, SettingsSpec};
@@ -259,6 +260,11 @@ impl Inventory {
                 return Err(migration_blocked(&blockers));
             }
         }
+        if let VmCpu::Running(hw, Some(from)) = cpu
+            && from != node.id
+        {
+            self.qemu_fits(hw, node)?;
+        }
         let Some(ctx) = self.cpu_context(node) else {
             return Ok(());
         };
@@ -286,6 +292,31 @@ impl Inventory {
             ctx.check_exposed(&resolved, "if the VM moved there")?;
         }
         Ok(())
+    }
+
+    /// 도는 VM의 QEMU(`hardware.qemu_version`)에서 노드의 QEMU로 라이브로 옮길 수 있는지(계획 143-4): 받는 쪽 검사와 같은
+    /// 규칙이다 — 같은 판, 또는 모든 노드가 `migrate-machine-pin`을 알릴 때 같거나 더 새 판. VM이나 노드의 판을 모르면 보지
+    /// 않는다(받는 쪽이 다시 본다).
+    fn qemu_fits(&self, hw: &RunningHardware, node: &Node) -> Result<(), String> {
+        let Some(source) = &hw.qemu_version else {
+            return Ok(());
+        };
+        let Some(target) = node
+            .status
+            .cpu
+            .as_ref()
+            .map(|c| &c.qemu)
+            .filter(|q| !q.is_empty())
+        else {
+            return Ok(());
+        };
+        qemu_version::may_receive(
+            source,
+            target,
+            true,
+            all_have(&self.nodes, MIGRATE_MACHINE_PIN),
+        )
+        .map_err(|e| format!("node {:?} cannot receive the VM live: {e}", node.name))
     }
 
     /// 이 VM의 네트워크가 쓰는 브리지(VXLAN이면 `oplv<vni>`)가 모두 이 노드에 있는지.
@@ -1811,7 +1842,15 @@ pub fn blocks_every_move(vm: &Vm, inv: &Inventory, from: Uuid) -> Option<MoveBlo
             && n.status.online
             && n.status.arch == Some(arch)
     }) {
+        // QEMU 판(계획 143-4)은 [`cpu_receives`]가 함께 보지만 화면이 제 말로 옮기게 갈래를 따로 둔다.
+        let qemu = match (&vm.status.hardware, vm.status.node) {
+            (Some(hw), Some(at)) if at != n.id => inv.qemu_fits(hw, n).err(),
+            _ => None,
+        };
         let blocked = match cpu_receives(vm, inv, n) {
+            Err(message) if qemu.as_ref() == Some(&message) => {
+                Some(MoveBlocked::on("qemu_version", n, message))
+            }
             Err(message) => Some(cpu_blocked(vm, n, message)),
             Ok(()) => numa_receives(vm, inv, n)
                 .err()
@@ -1824,7 +1863,7 @@ pub fn blocks_every_move(vm: &Vm, inv: &Inventory, from: Uuid) -> Option<MoveBlo
 
 /// [`blocks_every_move`]의 까닭: 영어 글과 화면이 제 말로 옮길 갈래·값 — `cpu_not_migratable`(`flags`: QEMU가 라이브로
 /// 옮기지 못하는 CPU 플래그), `cpu_model`(`node`: VM의 CPU를 켤 수 없는 노드), `numa`(`node`: 전용 CPU·hugepages·NUMA
-/// 자리가 없는 노드).
+/// 자리가 없는 노드), `qemu_version`(`node`: VM의 QEMU보다 옛 판이거나 판이 달라 받지 못하는 노드, 계획 143-4).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MoveBlocked {
     pub code: &'static str,
@@ -4318,6 +4357,53 @@ mod tests {
         let before_mask = running(&nodes[0], &[], &[]);
         assert_eq!(migration_fits(&before_mask, &inv, &nodes[3], &[]), Ok(()));
         assert_eq!(migration_fits(&before_mask, &inv, &nodes[2], &[]), Ok(()));
+    }
+
+    /// 계획 143-4: 도는 VM의 QEMU보다 옛 판 노드로는 옮기지 않는다(노드 판이 아니라 VM이 도는 QEMU의 판과 견준다). 모든
+    /// 노드가 `migrate-machine-pin`을 알리지 않으면 같은 판만이다.
+    #[test]
+    fn scheduler_skips_older_qemu_nodes() {
+        let (strong, _) = catalogs();
+        let with_qemu = |name: &str, qemu: &str| {
+            let mut n = x86(name, Some(&strong));
+            n.status.cpu.as_mut().unwrap().qemu = qemu.into();
+            n
+        };
+        // VM이 도는 노드는 제자리에서 10.0.0으로 올렸지만 VM의 QEMU는 아직 9.2.3이다.
+        let nodes = vec![
+            with_qemu("here", "10.0.0"),
+            with_qemu("old", "9.2.0"),
+            with_qemu("same", "9.2.3"),
+            with_qemu("new", "10.0.0"),
+        ];
+        let mut inv = cpu_inv(nodes.clone(), &[&strong]);
+        let mut vm: Vm = Resource::new("db", x86_spec("host", &[]));
+        let mut hw = RunningHardware::legacy(&vm.spec);
+        hw.qemu_version = Some("9.2.3".into());
+        vm.status.hardware = Some(hw);
+        vm.status.node = Some(nodes[0].id);
+        let e = migration_fits(&vm, &inv, &nodes[1], &[]).unwrap_err();
+        assert!(e.contains("older than the source's 9.2.3"), "{e}");
+        assert_eq!(migration_fits(&vm, &inv, &nodes[2], &[]), Ok(()));
+        assert_eq!(migration_fits(&vm, &inv, &nodes[3], &[]), Ok(()));
+        // 옛 판 노드만 남으면 비우기가 그 까닭을 보인다.
+        inv.nodes = nodes[..2].to_vec();
+        let b = blocks_every_move(&vm, &inv, nodes[0].id).unwrap();
+        assert_eq!(b.code, "qemu_version");
+        assert_eq!(b.params["node"], "old");
+        // 판을 모르는 옛 기록은 보지 않는다.
+        let mut legacy = vm.clone();
+        legacy.status.hardware.as_mut().unwrap().qemu_version = None;
+        assert_eq!(blocks_every_move(&legacy, &inv, nodes[0].id), None);
+        // 업그레이드 중(기능을 모르는 노드가 있음)이면 더 새 판으로도 옮기지 않는다.
+        let mut mixed = nodes.clone();
+        mixed[1]
+            .status
+            .features
+            .retain(|f| f != MIGRATE_MACHINE_PIN);
+        let inv = cpu_inv(mixed, &[&strong]);
+        assert!(migration_fits(&vm, &inv, &nodes[3], &[]).is_err());
+        assert_eq!(migration_fits(&vm, &inv, &nodes[2], &[]), Ok(()));
     }
 
     /// 리뷰 2 #3: 라이브 마이그레이션을 막는 플래그로 도는 VM은 어느 대상에도 맞지 않고 까닭을 말한다.

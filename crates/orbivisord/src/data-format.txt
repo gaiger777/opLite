@@ -470,3 +470,5 @@
 1 aff63c32ccd5b32117c3b78526aa47bc207b1a97e3f388cfba39c62a6e498d58
 # 계획 142 보안 검토: FailoverProblem::NotSeen 추가(API 응답일 뿐 저장하지 않음) → 같은 번호
 1 0ba87e89e2916579018592ae0d5d9a8047382113d6e3bf58bd5f6ee018ed5a42
+# 계획 143-4: RunningHardware.qemu_version(선택 칸, 없으면 빼고 씀 — 옛 판은 모르는 칸을 무시) → 같은 번호
+1 f3669172194d161fb6b01f337cdbb2031b78c5b7739addb30f504674982b554f

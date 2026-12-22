@@ -476,6 +476,7 @@
         "cpu_not_migratable": "CPU flags {{flags}} cannot be migrated live; power it off and start it on another node",
         "cpu_model": "CPU or NUMA rules out every node (node {{node}} cannot run the VM's CPU model)",
         "numa": "CPU or NUMA rules out every node (node {{node}} lacks room for dedicated CPUs, hugepages or NUMA)",
+        "qemu_version": "no node runs the same or a newer QEMU than the VM (node {{node}} cannot receive it live)",
         "overcommit": "the overcommit limits leave no node — most room: {{node}} with {{left_vcpus}} of {{vcpus}} vCPUs and {{left_mib}} of {{total_mib}} MiB left (needs {{need_vcpus}} vCPUs, {{need_mib}} MiB)"
       },
       "state": {

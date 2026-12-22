@@ -411,7 +411,7 @@ describe("drain blocked reasons by code", () => {
     const codes = [...found("tasks/drain.rs"), ...found("simulate_api.rs")];
     expect(new Set(codes).size).toBeGreaterThanOrEqual(6);
     // 스케줄러가 주는 갈래(scheduler.rs의 MoveBlocked·오버커밋)
-    const scheduler = ["cpu_not_migratable", "cpu_model", "numa", "overcommit"];
+    const scheduler = ["cpu_not_migratable", "cpu_model", "numa", "qemu_version", "overcommit"];
     for (const code of [...codes, ...scheduler, "affinity_partner_hidden", "local_cdrom_hidden"]) {
       for (const lng of ["en", "ko"]) {
         expect(i18n.exists(`assistant.drainBlocked.${code}`, { lng }), `${lng} ${code}`).toBe(true);

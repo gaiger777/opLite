@@ -32130,6 +32130,11 @@ export interface components {
             numa?: components["schemas"]["ResolvedNuma"];
             /** @description 다음 재시작 때 적용할 변경. 핫플러그 Task가 쓴다. */
             pending?: components["schemas"]["PendingChange"][];
+            /**
+             * @description 이 QEMU의 판(계획 143-4 — 켤 때 그 노드의 QEMU 판, 라이브로 옮긴 뒤에는 대상 노드의 판). 스케줄러가 더 옛 QEMU
+             *     노드로 옮기지 않는 데 쓴다. 없으면(옛 기록) 보지 않는다(받는 쪽이 다시 본다).
+             */
+            qemu_version?: string;
             /** @description 켤 때 Secure Boot 펌웨어로 켰다(계획 59). 거짓이면 쓰지 않는다. */
             secure_boot?: boolean;
             /**
@@ -33188,11 +33193,11 @@ export interface components {
             /**
              * @description 화면이 번역할 까닭의 종류(비우기: `hvf_node`·`placement_rule`·`local_disks`·`no_capacity`·`affinity_partner`·
              *     `affinity_partner_hidden`·`local_cdrom`·`local_cdrom_hidden`, 스케줄러: `cpu_not_migratable`·`cpu_model`·`numa`·
-             *     `overcommit`). 없으면 `reason`만 있다(VM 더하기, 옛 노드).
+             *     `qemu_version`·`overcommit`). 없으면 `reason`만 있다(VM 더하기, 옛 노드).
              */
             code?: string;
             /**
-             * @description 글에 넣을 값(`rules`·`vm`·`iso`·`pool`, `cpu_not_migratable`의 `flags`, `cpu_model`·`numa`의 `node`, `overcommit`의
+             * @description 글에 넣을 값(`rules`·`vm`·`iso`·`pool`, `cpu_not_migratable`의 `flags`, `cpu_model`·`numa`·`qemu_version`의 `node`, `overcommit`의
              *     `need_vcpus`·`need_mib`·`node`·`left_vcpus`·`vcpus`·`left_mib`·`total_mib`)
              */
             params?: {

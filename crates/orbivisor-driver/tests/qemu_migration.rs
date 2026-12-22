@@ -234,7 +234,7 @@ async fn migrates_a_running_vm_over_tls() {
 
     let port = n
         .dst
-        .start_incoming(&vm, task, HOST, 61000..=61019, &[])
+        .start_incoming(&vm, task, HOST, 61000..=61019, &[], None)
         .await
         .unwrap()
         .migration;
@@ -350,7 +350,7 @@ async fn a_tpm_vm_migrates_with_its_state() {
     };
     let port = n
         .dst
-        .start_incoming(&incoming, Uuid::now_v7(), HOST, 61040..=61059, &[])
+        .start_incoming(&incoming, Uuid::now_v7(), HOST, 61040..=61059, &[], None)
         .await
         .unwrap()
         .migration;
@@ -406,7 +406,7 @@ async fn failed_migration_keeps_the_source_running() {
     // 받는 노드 인증서에 없는 이름: TLS가 실패한다.
     let port = n
         .dst
-        .start_incoming(&vm, task, HOST, 61020..=61039, &[])
+        .start_incoming(&vm, task, HOST, 61020..=61039, &[], None)
         .await
         .unwrap()
         .migration;
@@ -428,7 +428,7 @@ async fn failed_migration_keeps_the_source_running() {
     // 다시 받고 보내면 된다(원본 QEMU에 TLS 객체를 다시 만든다).
     let port = n
         .dst
-        .start_incoming(&vm, task, HOST, 61020..=61039, &[])
+        .start_incoming(&vm, task, HOST, 61020..=61039, &[], None)
         .await
         .unwrap()
         .migration;
@@ -543,7 +543,7 @@ async fn inconsistent_bitmaps_are_dropped_and_do_not_block_migration() {
     };
     let port = n
         .dst
-        .start_incoming(&other, task, HOST, 61040..=61059, &[])
+        .start_incoming(&other, task, HOST, 61040..=61059, &[], None)
         .await
         .unwrap()
         .migration;
@@ -565,7 +565,7 @@ async fn inconsistent_bitmaps_are_dropped_and_do_not_block_migration() {
     n.src.start(&vm, None).await.unwrap();
     let port = n
         .dst
-        .start_incoming(&vm, task, HOST, 61040..=61059, &[])
+        .start_incoming(&vm, task, HOST, 61040..=61059, &[], None)
         .await
         .unwrap()
         .migration;
@@ -722,7 +722,7 @@ async fn migrates_local_disks_by_mirroring_them() {
     let task = Uuid::now_v7();
     let ports = n
         .dst
-        .start_incoming(&dst_vm, task, HOST, 61060..=61079, &[0, 1])
+        .start_incoming(&dst_vm, task, HOST, 61060..=61079, &[0, 1], None)
         .await
         .unwrap();
     let nbd = ports.nbd.unwrap();
@@ -822,7 +822,7 @@ async fn migration_to_a_replica_sends_only_the_changes() {
     let task = Uuid::now_v7();
     let ports = n
         .dst
-        .start_incoming(&dst_vm, task, HOST, 61100..=61119, &[0])
+        .start_incoming(&dst_vm, task, HOST, 61100..=61119, &[0], None)
         .await
         .unwrap();
     let nbd = ports.nbd.unwrap();
@@ -921,7 +921,7 @@ async fn failed_disk_copy_keeps_the_source_running() {
     let task = Uuid::now_v7();
     let ports = n
         .dst
-        .start_incoming(&dst_vm, task, HOST, 61080..=61099, &[0])
+        .start_incoming(&dst_vm, task, HOST, 61080..=61099, &[0], None)
         .await
         .unwrap();
     let nbd = ports.nbd.unwrap();

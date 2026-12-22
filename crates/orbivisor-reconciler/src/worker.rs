@@ -1483,6 +1483,15 @@ impl Worker {
             Some(tag) => self.snapshot_hardware(vm, tag),
             None => self.hardware_at_start(vm),
         };
+        // 이 노드의 QEMU 판(계획 143-4): 스케줄러가 이 VM을 더 옛 QEMU 노드로 옮기지 않게 남긴다.
+        hardware.qemu_version = self
+            .cluster
+            .get::<NodeSpec>(self.config.node)
+            .ok()
+            .flatten()
+            .and_then(|n| n.status.cpu)
+            .map(|c| c.qemu)
+            .filter(|q| !q.is_empty());
         // 새로 켜면 지금 기준·숨김 목록으로 CPU를 해석해 기록한다(계획 63). 메모리 스냅샷은 담을 때의 CPU 그대로이되,
         // 이 노드가 그 CPU를 켤 수 없으면 QEMU가 실패하기 전에 까닭을 남긴다(리뷰 1 M4).
         let cpu = match &restore {
