@@ -82,8 +82,7 @@ test("builds a VM with the mouse from the pickers, with server problems on their
   // NIC를 더하고, 그 줄의 ⋮ 메뉴에서 뺀다.
   await add(page, "Add a NIC", /^user/);
   await expect(row(page, "NIC 1 (user)")).toBeVisible();
-  await page.getByRole("button", { name: "Actions for NIC 1 (user)" }).click();
-  await page.getByRole("menuitem", { name: "Remove" }).click();
+  await page.getByRole("button", { name: "Remove NIC 1 (user)" }).click();
   await expect(row(page, "NIC 1 (user)")).toHaveCount(0);
   await expect(announcer(page)).toContainText("Moved NIC 1 (user) to Remove.");
 

@@ -66,7 +66,7 @@ async function cards(change = "Change") {
 }
 
 const slot = (name: string | RegExp) => screen.getByRole("group", { name });
-/** 줄(디스크·CD·NIC)의 고르기 창 단추(이름이 칸 이름으로 시작 — 동작 단추는 "Actions for …") */
+/** 줄(디스크·CD·NIC)의 고르기 창 단추(이름이 칸 이름으로 시작 — 빼기 단추는 "Remove …") */
 const block = (name: string) =>
   screen.getByRole("button", { name: new RegExp(`^${name.replace(/[()]/g, "\\$&")} `) });
 const status = () => document.querySelector("[role=status]")!;
@@ -409,8 +409,7 @@ it("reorders (boot order) with the grip's arrow keys, removes disks from their m
   screen.getByRole("button", { name: "Reorder Disk 2 (spare) — drag, or use ↑/↓" }).focus();
   await user.keyboard("{ArrowUp}");
   expect(names()).toEqual(["Disk 1 (spare)", "Disk 2 (web-disk1)"]);
-  await user.click(screen.getByRole("button", { name: "Actions for Disk 1 (spare)" }));
-  await user.click(screen.getByRole("menuitem", { name: "Remove" }));
+  await user.click(screen.getByRole("button", { name: "Remove Disk 1 (spare)" }));
   expect(names()).toEqual(["Disk 1 (web-disk0)"]);
   await user.click(screen.getByRole("button", { name: "Undo" }));
   expect(names()).toEqual(["Disk 1 (spare)", "Disk 2 (web-disk1)"]);

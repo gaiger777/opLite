@@ -647,10 +647,10 @@ it("lists what is left of the setup in what needs your attention and reopens the
     "/storage-pools?create=1&setup=pool",
   );
   await expectNoAxeViolations(list);
-  await user.click(screen.getByRole("button", { name: "Dashboard menu" }));
-  expect(
-    await screen.findByRole("menuitem", { name: "Show the setup guide again" }),
-  ).toHaveAttribute("href", "/settings?guide=1");
+  expect(screen.getByRole("link", { name: "Show the setup guide again" })).toHaveAttribute(
+    "href",
+    "/settings?guide=1",
+  );
 });
 
 it("puts a setup line off for a week with Later", async () => {

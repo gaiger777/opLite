@@ -7473,7 +7473,6 @@
       "alertGroup_one": "{{name}} {{count}}곳",
       "alertGroup_other": "{{name}} {{count}}곳"
     },
-    "more": "대시보드 메뉴",
     "setupAgain": "처음 설정 다시 보기",
     "versionIs": "버전 {{version}}",
     "versionMixed": "버전 섞임",
