@@ -106,11 +106,10 @@ fn query<const N: usize>(
     pairs.into_iter().flatten().collect()
 }
 
-/// `tables`: 묻는 사람의 화면이 근거 표를 그린다(`ToolRun::tables`) — 아니면 표를 위해 더 읽지 않는다.
-pub(super) async fn run(api: &Api<'_>, call: ToolCall, now: u64, tables: bool) -> Outcome {
+pub(super) async fn run(api: &Api<'_>, call: ToolCall, now: u64) -> Outcome {
     match call {
         ToolCall::ClusterOverview(_) => cluster_overview(api).await,
-        ToolCall::FindObjects(input) => find_objects(api, input, tables).await,
+        ToolCall::FindObjects(input) => find_objects(api, input).await,
         ToolCall::GetObject(input) => get_object(api, input).await,
         ToolCall::Metrics(input) => metrics(api, input, now).await,
         ToolCall::Alerts(input) => alerts(api, input, now).await,
@@ -164,7 +163,7 @@ async fn cluster_overview(api: &Api<'_>) -> Outcome {
     )
 }
 
-async fn find_objects(api: &Api<'_>, input: FindObjectsInput, tables: bool) -> Outcome {
+async fn find_objects(api: &Api<'_>, input: FindObjectsInput) -> Outcome {
     let max = limit(input.limit, 20, 50);
     let query_text = input
         .query
@@ -236,14 +235,23 @@ async fn find_objects(api: &Api<'_>, input: FindObjectsInput, tables: bool) -> O
                 .collect::<Vec<_>>()
         );
     }
-    // 표의 노드 칸은 이름으로(계획 146): VM 줄이 있으면 노드 목록을 읽는다(찾기가 이미 읽었으면 그것). 읽지 못하면 id 앞 8자다.
+    // 노드는 이름으로(계획 146): VM 줄이 있으면 노드 목록을 읽는다(찾기가 이미 읽었으면 그것). 표는 읽지 못하면 id 앞
+    // 8자, 모델 자료는 볼 수 있는 노드만 `node_name`을 더한다 — 답글이 노드 id를 늘어놓지 않게.
     let wants_names = data["items"]
         .as_array()
         .is_some_and(|items| items.iter().any(|i| i["summary"]["node"].is_string()));
-    if tables && wants_names && node_list.is_none() {
+    if wants_names && node_list.is_none() {
         node_list = Some(body(api.get("/nodes", &[], &[]).await));
     }
     let names = node_names(node_list.and_then(Result::ok).as_ref());
+    for item in data["items"].as_array_mut().into_iter().flatten() {
+        let name = item["summary"]["node"]
+            .as_str()
+            .and_then(|id| names.get(id));
+        if let Some(name) = name.cloned() {
+            item["summary"]["node_name"] = json!(name);
+        }
+    }
     let table = super::table::search_table(&data, &names);
     done(
         data,
@@ -285,6 +293,13 @@ async fn get_object(api: &Api<'_>, input: GetObjectInput) -> Outcome {
         ObjectKind::Node => project_node(&v),
         _ => project_resource(kind, &v),
     };
+    if input.kind == ObjectKind::Vm
+        && let Some(id) = data["node_id"].as_str().map(str::to_string)
+        && let Ok(nodes) = body(api.get("/nodes", &[], &[]).await)
+        && let Some(name) = node_names(Some(&nodes)).remove(&id)
+    {
+        data["node_name"] = json!(name);
+    }
     if input.kind == ObjectKind::Vm && input.guest {
         let guest = api
             .get("/vms/{key}/guest", &[input.name.as_str()], &[])

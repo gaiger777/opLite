@@ -1337,7 +1337,7 @@ async fn pseudonyms_round_trip_through_tools() {
         ])
     );
     assert_eq!(evidence.href, "/vms/web-alpha");
-    assert_eq!(evidence.api, "GET /vms/web-alpha");
+    assert_eq!(evidence.api, "GET /vms/web-alpha; GET /nodes");
     // 사용자에게 보낼 답은 다시 진짜 이름
     let table = convo.pseudonyms.lock().unwrap().clone();
     assert_eq!(
@@ -1675,6 +1675,38 @@ async fn list_tools_show_tables_to_the_user_only() {
             Some(want.as_str()),
             "{}",
             who.name
+        );
+        // 모델이 받는 자료에도 노드 이름(볼 수 있을 때만) — 답글이 노드 id를 늘어놓지 않게
+        let want_name = (std::ptr::eq(who, &w.vera) || alice_sees).then(|| node_name.clone());
+        let data = parsed(&out)["data"].clone();
+        let item = data["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["name"] == "web-alpha")
+            .unwrap_or_else(|| panic!("{}: {data}", who.name))
+            .clone();
+        assert_eq!(
+            item["summary"]["node_name"].as_str(),
+            want_name.as_deref(),
+            "{}: {item}",
+            who.name
+        );
+        let out = convo
+            .call(
+                &w.env,
+                &who.caller,
+                "get_object",
+                json!({ "kind": "vm", "name": "web-alpha" }),
+            )
+            .await;
+        assert!(!out.is_error, "{}: {}", who.name, out.content);
+        assert_eq!(
+            parsed(&out)["data"]["node_name"].as_str(),
+            want_name.as_deref(),
+            "{}: {}",
+            who.name,
+            out.content
         );
     }
     // Task 목록의 줄은 그 Task로 간다
