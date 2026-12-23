@@ -1435,6 +1435,7 @@
         "snapshots": "스냅샷이 있는 VM입니다. VM 화면에서 지우세요.",
         "noTarget": "노드를 고르세요.",
         "sameNode": "이미 이 노드에 있습니다.",
+        "localDisks": "노드 로컬 풀에 디스크가 있어 콜드로 옮길 수 없습니다. 라이브로 하세요.",
         "target": "이 노드에서 돌 수 없습니다(꺼짐, 유지보수 또는 다른 아키텍처).",
         "gone": "지워짐",
         "denied": "이 VM에 대한 권한이 없습니다."
@@ -4947,8 +4948,8 @@
       "stop": "{{name}} 정지",
       "reboot": "{{name}} 재시작",
       "force-stop": "{{name}} 강제 정지",
-      "migrate": "{{name}} 옮기기",
-      "migrateTo": "{{name}}을(를) {{node}}(으)로 옮기기",
+      "migrate": "{{name}} 마이그레이션",
+      "migrateTo": "{{name}}을(를) {{node}}(으)로 마이그레이션",
       "snapshot": "{{name}} 스냅샷 만들기",
       "console": "{{name}} 콘솔 열기",
       "open": "{{name}} 열기"

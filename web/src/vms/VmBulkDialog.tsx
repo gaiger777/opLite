@@ -34,6 +34,7 @@ import {
 import { errorMessage } from "@/i18n/errors";
 import { k8sCluster } from "@/kubernetes/chip";
 import { waitForTask } from "@/tasks/tasks";
+import { isStopped } from "@/vms/actions";
 import {
   type BulkAction,
   BULK_LIMIT,
@@ -43,6 +44,7 @@ import {
   snapshotVms,
   TYPED,
 } from "@/vms/bulk";
+import { localDisks } from "@/vms/migrate";
 import { VmPhaseBadge } from "@/vms/VmPhaseBadge";
 
 /** VM 하나의 진행: 요청함(Task를 기다림), 끝남, 실패(까닭) */
@@ -77,6 +79,8 @@ export function VmBulkDialog({
   const perms = usePermissions();
   const nodes = useList("node");
   const snapshots = useList("snapshot");
+  const volumes = useList("volume");
+  const pools = useList("storage-pool");
   const live = useList("vm");
   const byId = useMemo(() => new Map(live.data?.map((vm) => [vm.id, vm])), [live.data]);
   // 연 때의 값: 목록에서 빠진 VM(지운 뒤 등)의 이름을 계속 보이는 데만 쓴다.
@@ -95,18 +99,36 @@ export function VmBulkDialog({
       n.id !== source,
   );
   const [target, setTarget] = useState(candidates[0]?.id ?? "");
+  // 마이그레이션 방식(단일 VM 대화상자와 같은 라이브·콜드). 고르기 전에는 라이브로 할 VM이 없고 콜드로 할 VM이
+  // 있으면 콜드다(모두 꺼진 VM을 고른 때).
+  const [chosenMode, setMode] = useState<"live" | "cold" | null>(null);
   const [typed, setTyped] = useState("");
   const [outcomes, setOutcomes] = useState<Record<string, Outcome> | null>(null);
   const typeId = useId();
   const nodeName = (id: string | null | undefined) =>
     (id && nodes.data?.find((n) => n.id === id)?.name) || "—";
-  const ctx = {
+  const localDiskVms = new Set(
+    vms
+      .filter((vm) => localDisks(vm, volumes.data ?? [], pools.data ?? []).length > 0)
+      .map((vm) => vm.id),
+  );
+  const base = {
     tasks,
     nodes: nodes.data ?? [],
     snapshotVms: withSnapshots,
     target: target || candidates[0]?.id,
+    localDiskVms,
     allowed: (vm: Vm, privilege: Privilege) => perms.has(privilege, objectTarget("vm", vm)),
   };
+  const ableIn = (cold: boolean) =>
+    vms.filter((vm) => byId.has(vm.id) && bulkReason(vm, action, { ...base, cold }) === null)
+      .length;
+  const mode =
+    action !== "migrate"
+      ? "live"
+      : (chosenMode ?? (ableIn(false) === 0 && ableIn(true) > 0 ? "cold" : "live"));
+  const cold = mode === "cold";
+  const ctx = { ...base, cold };
   // 시작한 뒤에는 그때 고른 VM을 그대로 보인다(상태가 바뀌어도 까닭이 다시 붙지 않게).
   const [frozen, setFrozen] = useState<Set<string> | null>(null);
   const reasonOf = (vm: Vm) =>
@@ -120,8 +142,10 @@ export function VmBulkDialog({
   const able = vms.filter((vm) => reasonOf(vm) === null);
   // 노드를 읽을 수 없는 폴더 사용자는 노드 목록 없이 한다(옮기기 말고는 노드가 필요 없다).
   const loaded =
-    (nodes.isSuccess || !perms.reads("node")) && (action !== "delete" || snapshots.isSuccess);
-  const label = t(`vms.bulk.action.${action}`);
+    (nodes.isSuccess || !perms.reads("node")) &&
+    (action !== "delete" || snapshots.isSuccess) &&
+    (!cold || (volumes.isSuccess && pools.isSuccess));
+  const label = t(cold ? "migrate.submitCold" : `vms.bulk.action.${action}`);
   // 입력할 수는 실제로 할 VM 수다. 그 수가 바뀌면(누가 VM을 켰다 등) 다시 입력해야 한다.
   const typedOk = !TYPED.includes(action) || typed.trim() === String(able.length);
   const started = outcomes !== null;
@@ -149,9 +173,11 @@ export function VmBulkDialog({
           }),
         );
       case "migrate":
-        return call(
-          api.POST("/vms/{key}/migrate", { params: { path }, body: { node: ctx.target! } }),
-        );
+        return cold
+          ? call(
+              api.POST("/vms/{key}/move", { params: { path }, body: { node: ctx.target!, cold } }),
+            )
+          : call(api.POST("/vms/{key}/migrate", { params: { path }, body: { node: ctx.target! } }));
       case "ha-on":
       case "ha-off":
         await call(
@@ -245,6 +271,34 @@ export function VmBulkDialog({
                 </NativeSelectOption>
               ))}
             </NativeSelect>
+            <fieldset className="mt-2 flex flex-col gap-1.5">
+              <legend className="mb-1 text-sm font-medium">{t("migrate.mode")}</legend>
+              <div className="grid gap-2 sm:grid-cols-2">
+                {(["live", "cold"] as const).map((m) => (
+                  <label
+                    key={m}
+                    className="flex items-start gap-2 rounded-md border px-3 py-2 text-sm has-[:checked]:border-brand"
+                  >
+                    <input
+                      type="radio"
+                      name={`${typeId}-mode`}
+                      className="mt-1"
+                      checked={mode === m}
+                      onChange={() => setMode(m)}
+                    />
+                    <span className="flex min-w-0 flex-col">
+                      <span className="font-medium">{t(`migrate.modes.${m}`)}</span>
+                      <span className="text-xs text-muted-foreground">
+                        {t(`migrate.modes.${m}Hint`)}
+                      </span>
+                    </span>
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+            {cold && able.some((vm) => !isStopped(vm)) && (
+              <p className="text-sm text-muted-foreground">{t("migrate.coldRunning")}</p>
+            )}
           </div>
         )}
         <div className="max-h-[max(12rem,50svh)] overflow-y-auto">

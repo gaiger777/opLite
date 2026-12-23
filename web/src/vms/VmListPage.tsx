@@ -52,7 +52,7 @@ import {
   type BulkAction,
   BULK_ACTIONS,
   BULK_PRIVILEGE,
-  bulkReason,
+  bulkPossible,
   HA_ACTIONS,
   snapshotVms,
 } from "@/vms/bulk";
@@ -478,11 +478,7 @@ export function VmListPage() {
   const mover = perms.anywhere("inventory.move") && tree.folders.length > 0;
   const bulkBar = (chosen: Vm[], clear: () => void) => [
     ...actions.map((action) => {
-      // 옮기기는 대상 노드를 대화상자에서 고르므로 노드와 상관없는 까닭만 센다.
-      const able = chosen.filter((vm) => {
-        const reason = bulkReason(vm, action, ctx);
-        return reason === null || reason === "vms.bulk.reason.noTarget";
-      }).length;
+      const able = chosen.filter((vm) => bulkPossible(vm, action, ctx)).length;
       const label = t(`vms.bulk.action.${action}`);
       return (
         <Button

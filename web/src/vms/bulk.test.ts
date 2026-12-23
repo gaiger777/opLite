@@ -1,6 +1,13 @@
 import type { Node, Task } from "@/api/types";
 import { NODE, snapshot, task, vm } from "@/test/fixtures";
-import { BULK_LIMIT, bulkReason, runLimited, snapshotName, snapshotVms } from "@/vms/bulk";
+import {
+  BULK_LIMIT,
+  bulkPossible,
+  bulkReason,
+  runLimited,
+  snapshotName,
+  snapshotVms,
+} from "@/vms/bulk";
 
 const other: Node = { ...NODE, id: "n2", name: "node-b", status: { ...NODE.status, arch: null } };
 const ctx = (extra: Partial<Parameters<typeof bulkReason>[2]> = {}) => ({
@@ -43,6 +50,19 @@ it("checks the migration target for each VM", () => {
   expect(bulkReason(vm("db", "stopped"), "migrate", ctx({ target: "n2" }))).toBe(
     "vms.reason.stopped",
   );
+});
+
+it("migrates stopped VMs cold, but not ones with node-local disks", () => {
+  const arm: Node = { ...other, status: { ...other.status, arch: "aarch64" } };
+  const db = vm("db", "stopped");
+  const on = { nodes: [NODE, arm], target: "n2" };
+  expect(bulkReason(db, "migrate", ctx({ ...on, cold: true }))).toBeNull();
+  expect(
+    bulkReason(db, "migrate", ctx({ ...on, cold: true, localDiskVms: new Set([db.id]) })),
+  ).toBe("vms.bulk.reason.localDisks");
+  // 막대는 라이브나 콜드 가운데 하나로 되면 가능으로 센다.
+  expect(bulkPossible(db, "migrate", ctx({ nodes: [NODE, arm] }))).toBe(true);
+  expect(bulkPossible(db, "stop", ctx())).toBe(false);
 });
 
 it("names bulk snapshots by the minute", () => {

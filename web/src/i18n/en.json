@@ -1435,6 +1435,7 @@
         "snapshots": "The VM has snapshots. Delete it from its own page.",
         "noTarget": "Choose a node.",
         "sameNode": "Already on this node.",
+        "localDisks": "Has disks on a node-local pool, so it cannot move cold. Use live.",
         "target": "Cannot run on this node (offline, in maintenance or another architecture).",
         "gone": "Deleted",
         "denied": "You do not have permission for this VM."

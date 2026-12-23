@@ -358,9 +358,9 @@ describe("moving the node's VMs to another node at once (plan 148)", () => {
     await userEvent.click(within(table).getByRole("checkbox", { name: "Select all" }));
     const bar = screen.getByRole("region", { name: "Bulk actions" });
     expect(bar).toHaveTextContent("3 selected");
-    // 꺼진 VM은 라이브로 옮길 수 없다(VM 목록의 일괄 옮기기와 같다)
+    // 꺼진 VM은 콜드로 옮길 수 있어 막대는 모두 가능으로 센다. 대화상자는 라이브로 열리고 꺼진 VM은 건너뛴다.
     await userEvent.click(
-      within(bar).getByRole("button", { name: "Migrate (2 possible, 1 not possible)" }),
+      within(bar).getByRole("button", { name: "Migrate (3 possible, 0 not possible)" }),
     );
     const dialog = await screen.findByRole("dialog", { name: "Migrate 3 VMs" });
     const target = within(dialog).getByLabelText("Target node");
@@ -384,6 +384,48 @@ describe("moving the node's VMs to another node at once (plan 148)", () => {
     await userEvent.click(within(dialog).getByRole("button", { name: "Done" }));
     expect(screen.queryByRole("region", { name: "Bulk actions" })).not.toBeInTheDocument();
     expect(within(table).getByRole("checkbox", { name: "Select all" })).not.toBeChecked();
+  });
+
+  it("migrates stopped VMs cold, and lets the user switch running ones to cold", async () => {
+    const off = vm("off", "stopped");
+    const down = vm("down", "stopped");
+    mockLists({ node: [arm, nodeB], vm: [off, down], volume: [], "storage-pool": [] });
+    const moved: { key: string; body: unknown }[] = [];
+    let live = 0;
+    server.use(
+      http.post(apiUrl("/vms/:key/move"), async ({ request, params }) => {
+        moved.push({ key: String(params.key), body: await request.json() });
+        return HttpResponse.json(task(`t-c${moved.length}`, "vm-move-cold", String(params.key)), {
+          status: 202,
+        });
+      }),
+      http.post(apiUrl("/vms/:key/migrate"), () => {
+        live += 1;
+        return HttpResponse.json({}, { status: 500 });
+      }),
+    );
+    renderPage(<NodeDetailPage />, vmsTab);
+    const table = await screen.findByRole("table", { name: "Virtual machines" });
+    await within(table).findByRole("link", { name: "off" });
+    await userEvent.click(within(table).getByRole("checkbox", { name: "Select all" }));
+    const bar = screen.getByRole("region", { name: "Bulk actions" });
+    await userEvent.click(
+      within(bar).getByRole("button", { name: "Migrate (2 possible, 0 not possible)" }),
+    );
+    // 모두 꺼져 있어 콜드 방식으로 열린다(단일 VM 대화상자와 같은 이름).
+    const dialog = await screen.findByRole("dialog", { name: "Cold migrate 2 VMs" });
+    expect(within(dialog).getByRole("radio", { name: /^Cold/ })).toBeChecked();
+    // 라이브로 바꾸면 꺼진 VM은 할 수 없다.
+    await userEvent.click(within(dialog).getByRole("radio", { name: /^Live/ }));
+    expect(within(dialog).getAllByText("The VM is stopped.")).toHaveLength(2);
+    await userEvent.click(within(dialog).getByRole("radio", { name: /^Cold/ }));
+    await userEvent.click(within(dialog).getByRole("button", { name: "Cold migrate" }));
+    await waitFor(() => expect(moved).toHaveLength(2));
+    expect(moved.map((m) => m.body)).toEqual([
+      { node: "n2", cold: true },
+      { node: "n2", cold: true },
+    ]);
+    expect(live).toBe(0);
   });
 
   it("skips VMs the user may not migrate", async () => {

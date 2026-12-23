@@ -60,6 +60,10 @@ export interface BulkContext {
   snapshotVms: ReadonlySet<string>;
   /** 옮길 노드 id */
   target?: string;
+  /** 마이그레이션 방식이 콜드인지(끄고 옮긴다 — `POST /vms/{key}/move`). 아니면 라이브다. */
+  cold?: boolean;
+  /** 노드 로컬 풀에 디스크가 있는 VM id: 콜드로는 옮기지 못한다(서버 409 `migration_unsupported`). */
+  localDiskVms?: ReadonlySet<string>;
   /** 이 VM에 이 권한이 있는지(폴더·객체 grant). 없으면 모두 있는 것으로 본다. */
   allowed?(vm: Vm, privilege: Privilege): boolean;
 }
@@ -94,7 +98,8 @@ export function bulkReason(vm: Vm, action: BulkAction, ctx: BulkContext): string
     }
     return isBusy(vm) ? "vms.reason.busy" : null;
   }
-  const able = availability(vm, action, vmTasks);
+  // 콜드 마이그레이션은 꺼진 VM도 옮긴다(단일 VM 대화상자의 콜드 방식과 같은 조건).
+  const able = availability(vm, action === "migrate" && ctx.cold ? "move" : action, vmTasks);
   if (!able.ok) {
     return able.reason;
   }
@@ -111,8 +116,23 @@ export function bulkReason(vm: Vm, action: BulkAction, ctx: BulkContext): string
     if (!migrationTargets(vm, ctx.nodes).some((n) => n.id === ctx.target)) {
       return "vms.bulk.reason.target";
     }
+    if (ctx.cold && ctx.localDiskVms?.has(vm.id)) {
+      return "vms.bulk.reason.localDisks";
+    }
   }
   return null;
+}
+
+/**
+ * 일괄 막대에서 이 VM을 "가능"으로 셀지: 대상 노드는 대화상자에서 고르므로 노드와 상관없는 까닭만 보고, 마이그레이션은
+ * 라이브나 콜드 가운데 하나로 할 수 있으면 가능이다(방식도 대화상자에서 고른다).
+ */
+export function bulkPossible(vm: Vm, action: BulkAction, ctx: BulkContext): boolean {
+  const ok = (cold: boolean) => {
+    const reason = bulkReason(vm, action, { ...ctx, cold });
+    return reason === null || reason === "vms.bulk.reason.noTarget";
+  };
+  return ok(false) || (action === "migrate" && ok(true));
 }
 
 /** 스냅샷이 하나라도 있는 VM id */

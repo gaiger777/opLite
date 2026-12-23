@@ -38,7 +38,7 @@ import { NodeOverview, useNodeTasks, vmsOn } from "@/nodes/NodeOverview";
 import { NodeDhcpSection } from "@/nodes/NodeDhcpSection";
 import { NodeSdnSection } from "@/nodes/NodeSdnSection";
 import { TASK_PAGE_SIZE, TaskTable } from "@/tasks/TaskTable";
-import { BULK_PRIVILEGE, bulkReason } from "@/vms/bulk";
+import { BULK_PRIVILEGE, bulkPossible } from "@/vms/bulk";
 import { VmBulkDialog } from "@/vms/VmBulkDialog";
 import { vcpus } from "@/vms/vcpus";
 import { VmPhaseBadge } from "@/vms/VmPhaseBadge";
@@ -267,10 +267,7 @@ function NodeVms({ node }: { node: Node }) {
   const allowed = (vm: Vm, privilege: Privilege) => perms.has(privilege, objectTarget("vm", vm));
   const ctx = { tasks, nodes: nodes.data ?? [], snapshotVms: new Set<string>(), allowed };
   // 대상 노드는 대화상자에서 고르므로 노드와 상관없는 까닭만 센다(VM 목록의 일괄 막대와 같다).
-  const able = chosen.filter((vm) => {
-    const reason = bulkReason(vm, "migrate", ctx);
-    return reason === null || reason === "vms.bulk.reason.noTarget";
-  }).length;
+  const able = chosen.filter((vm) => bulkPossible(vm, "migrate", ctx)).length;
   const label = t("vms.bulk.action.migrate");
   const toggle = (vm: Vm, on: boolean) => {
     const next = new Set(selected);

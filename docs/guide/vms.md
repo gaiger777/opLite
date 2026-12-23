@@ -1347,8 +1347,8 @@ orbivisorctl migrations settings --reset
 **400**, 옛 판 노드가 남았으면 **409** `cluster_upgrading`. 이동망은 노드 인증서에 이름이 있는 클러스터 링크만 쓸 수 있다(그 밖의 주소는
 TLS 이름이 맞지 않는다). post-copy는 아직 없다(넘어간 뒤 실패하면 원본으로 되돌릴 수 없어 다음 계획).
 
-웹의 일괄 마이그레이션(VM 목록, 노드 상세 VM 탭 — 계획 148)는 VM마다 `POST /api/v1/vms/{key}/migrate`를 4개씩 보낼 뿐이고, 그 뒤의 차례는
-위 줄이 정한다.
+웹의 일괄 마이그레이션(VM 목록, 노드 상세 VM 탭 — 계획 148)은 VM마다 라이브면 `POST /api/v1/vms/{key}/migrate`, 콜드면
+`POST /api/v1/vms/{key}/move`(`cold: true`)를 4개씩 보낼 뿐이고, 그 뒤의 차례는 위 줄이 정한다.
 
 ## 만들기 전 미리 확인
 
