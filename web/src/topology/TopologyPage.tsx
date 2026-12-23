@@ -320,6 +320,7 @@ export function TopologyPage() {
             autoFold={!focused}
             routersFrom={all.routers}
             landing={landing?.focus === focusParam ? landing : null}
+            centeredOn={focused ? target : null}
           />
           <p className="text-xs text-muted-foreground">{t("topology.keys")}</p>
         </>

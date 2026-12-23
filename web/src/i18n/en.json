@@ -1891,8 +1891,7 @@
       "noImpact_one": "No existing backup is locked right away. New backups are locked for {{count}} day after they are made.",
       "noImpact_other": "No existing backup is locked right away. New backups are locked for {{count}} days after they are made."
     },
-    "nowTitle": "Back up a VM now",
-    "moreActions": "More"
+    "nowTitle": "Back up a VM now"
   },
   "recoveryChecks": {
     "find": "Find recovery point",
@@ -6228,7 +6227,7 @@
     "big": "There are many items to show. Pick a network folder or hide VMs to make it easier to read.",
     "hidden_one": "{{count}} item you can't see is left out.",
     "hidden_other": "{{count}} items you can't see are left out.",
-    "keys": "Arrow keys move between items, Enter opens one. Pointing at an item lights up its path to the outside. \"More\" cards unfold a network. F shows only that item and its neighbours, Esc goes back. A router's Expand/Collapse button shows or hides its networks.",
+    "keys": "Arrow keys move between items, Enter opens one. Pointing at an item lights up its path to the outside. \"More\" cards unfold a network. The target button at an item's top right (or F) shows only that item and what connects to it, Esc goes back. A router's Expand/Collapse button shows or hides its networks.",
     "pictureLabel": "Network topology",
     "listLabel": "Network topology as a list",
     "zoomIn": "Zoom in",
@@ -6336,7 +6335,11 @@
       "otherRouters": "Also on: {{names}}"
     },
     "filters": "Filter the diagram",
-    "center": "Focus on this item",
+    "center": {
+      "vm": "Show only what connects to this VM",
+      "network": "Show only what connects to this network",
+      "router": "Show only what connects to this router"
+    },
     "focus": {
       "label": "Focus",
       "all": "Everything",

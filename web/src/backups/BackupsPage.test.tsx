@@ -618,15 +618,15 @@ it("backs up a chosen VM now from the list header and leaves busy VMs for later"
   expect(posted).toEqual({ key: web.id, body: { pool: "bk" } });
 });
 
-it("keeps ransomware help in the header menu", async () => {
+it("keeps ransomware help as a header button", async () => {
   mockLists({ backup: [ofWeb] });
-  const user = userEvent.setup();
   renderPage(<BackupsPage />, { as: { ...ADMIN, role: "viewer" } });
   await screen.findByText("web-1");
   // 읽기만 하는 사람에게는 "지금 백업"이 없다
   expect(screen.queryByRole("button", { name: "Back up now" })).toBeNull();
-  await user.click(screen.getByRole("button", { name: "More" }));
-  expect(await screen.findByRole("menuitem", { name: "Ransomware protection" })).toBeVisible();
+  // 항목 하나뿐인 ⋯ 메뉴 대신 바로 보이는 단추
+  expect(screen.queryByRole("button", { name: "More" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Ransomware protection" })).toBeVisible();
 });
 
 it("explains when no VM can be backed up and never shows a made-up choice", async () => {

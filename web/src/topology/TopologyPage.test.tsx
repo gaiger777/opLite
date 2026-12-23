@@ -391,6 +391,16 @@ it("opens a focus view from the address and goes back with Show all", async () =
   ).toEqual(["VM web, Running, 10.10.0.2", "VM web, Running, 10.20.0.2"]);
   expect(within(picture).queryByRole("button", { name: /^Simple network/ })).toBeNull();
   expect(screen.getByText("VM web")).toHaveAttribute("aria-current", "page");
+  // 이미 그 VM만 보고 있으니 VM에는 과녁 표시·F가 없고, 이웃 네트워크에는 있다(무엇을 하는지 말하는 제목과 함께)
+  for (const vm of within(picture).getAllByRole("button", { name: /^VM web/ })) {
+    expect(vm).not.toHaveAttribute("aria-keyshortcuts");
+    expect(vm.querySelector("g[aria-hidden] > title")).toBeNull();
+  }
+  const net = within(picture).getAllByRole("button", { name: /^SDN network/ })[0]!;
+  expect(net).toHaveAttribute("aria-keyshortcuts", "F");
+  expect(net.querySelector("g[aria-hidden] > title")).toHaveTextContent(
+    "Show only what connects to this network",
+  );
   // 목록 보기도 같은 범위
   await user.click(screen.getByRole("radio", { name: "List" }));
   const list = screen.getByRole("region", { name: "Network topology as a list" });

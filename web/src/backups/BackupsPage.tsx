@@ -9,7 +9,7 @@ import { usePermissions } from "@/auth/usePermissions";
 import { newestFirst } from "@/backups/backups";
 import { BackupNowButton } from "@/backups/BackupNowButton";
 import { BackupTable } from "@/backups/BackupTable";
-import { RansomwareHelpMenu } from "@/backups/RansomwareHelp";
+import { RansomwareHelpButton } from "@/backups/RansomwareHelp";
 import { RecoveryChecksTab } from "@/backups/recovery/RecoveryChecksTab";
 import { RecoveryPointsDialog } from "@/backups/recovery/RecoveryPointsDialog";
 import { EmptyState } from "@/components/EmptyState";
@@ -74,7 +74,7 @@ export function BackupsPage() {
         intro={t("help.backups.intro")}
         actions={
           <>
-            <RansomwareHelpMenu />
+            <RansomwareHelpButton />
             <Button
               ref={finder}
               variant="outline"
