@@ -500,3 +500,5 @@
 1 6ef97ae6ab1a67bba1da2f0459a62583005c005f20f2094d1b1137146cb99474
 # AI 근거 표(AiEvidence.table, 선택 필드 — 옛 판은 모르는 필드를 보지 않음) → 같은 번호
 1 d6431aec563101bf991037d46227fc15d254dcb50cc78dadae3532980aa76e23
+# 호스트 예약 메모리(HostResources.reserved_memory_mib, 선택 필드 — 모든 노드가 기능 host-reserve를 알 때만 씀) → 같은 번호
+1 56bd928af7f4357d333fafa08420a3a7134c8a45752a5fb8bd7eed35ecee69ba
