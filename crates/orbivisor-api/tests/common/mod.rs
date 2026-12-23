@@ -834,6 +834,8 @@ pub struct FakeStorage {
     deleted: std::sync::Mutex<Vec<Uuid>>,
     /// `create_volume`이 크기를 이 단위로 올린다. 0이면 그대로다.
     create_unit: std::sync::Mutex<u64>,
+    /// `copy_volume`이 대상 크기를 이 단위로 올린다(블록 풀의 extent·LUKS 머리처럼). 0이면 그대로다.
+    copy_unit: std::sync::Mutex<u64>,
     /// `volume_info`가 알릴 할당량(없으면 0)
     allocated: std::sync::Mutex<std::collections::HashMap<Uuid, u64>>,
     /// `deactivate_volume`의 (풀 이름, 볼륨)(차례대로)
@@ -923,6 +925,11 @@ impl FakeStorage {
     /// 이후의 `create_volume`이 크기를 `unit` 단위로 올린다(LVM의 extent처럼). 0이면 그대로다.
     pub fn round_creates(&self, unit: u64) {
         *self.create_unit.lock().unwrap() = unit;
+    }
+
+    /// 이후의 `copy_volume`이 대상 크기를 `unit` 단위로 올린다(블록 풀처럼). 0이면 그대로다.
+    pub fn round_copies(&self, unit: u64) {
+        *self.copy_unit.lock().unwrap() = unit;
     }
 
     /// `activate_volume`의 볼륨(차례대로)
@@ -1658,7 +1665,9 @@ impl Storage for FakeStorage {
             force_share,
         ));
         let size = self.sizes.lock().unwrap().get(&src_id).copied();
-        self.set_size(dst_id, size.ok_or(DriverError::VolumeNotFound(src_id))?);
+        let size = size.ok_or(DriverError::VolumeNotFound(src_id))?;
+        let unit = (*self.copy_unit.lock().unwrap()).max(1);
+        self.set_size(dst_id, size.div_ceil(unit) * unit);
         Ok(())
     }
     /// 호출을 `link`(복제 볼륨)로 적고 기반의 크기로 복제 파일을 둔다. 형식은 파일 풀이면 qcow2, 아니면 raw다.

@@ -56,3 +56,4 @@
   `sec2`(`storage::BackingKey`)로 넘긴다 — `dir_storage` `an_encrypted_linked_clone_copies_and_exports_with_both_keys`(고침 없이
   "Parameter 'encrypt.key-secret' is required for cipher"로 실패 확인). 꺼진 복사가 LV 반올림만큼 커지는 것은 남김(드라이버가 볼륨
   기록의 크기를 모른다 — 복사 인터페이스에 크기를 넘겨야 함, 한 번에 LV extent 이하, 데이터 손실 없음).
+  → 계획 150에서 옮긴 뒤 기록이 실제 크기를 따르게 고침(커지는 것은 한 번뿐임을 시험으로 확인).

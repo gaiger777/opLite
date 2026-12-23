@@ -224,6 +224,7 @@ pub(super) async fn run(ctx: &Ctx, task: &Task, to_name: &str) -> Result<(), Str
     orbivisor_reconciler::resolve::move_volume(&ctx.cluster, id, &to.name, format, me)
         .await
         .map_err(|e| format!("cannot record the moved volume: {e}"))?;
+    record_moved_size(ctx, &to, &volume, format).await;
     // 원본 사본은 원본 풀의 `wipe_on_delete`대로 남은 데이터를 지운 뒤 지운다(계획 127-5). 옮기기는 이미 확정됐으므로 지우지
     // 못해도(감사 `volume.wipe-failed`) 사본은 지운다.
     if let Err(e) = super::wipe_before_delete(ctx, task.id, &volume, &from).await {
@@ -347,6 +348,24 @@ async fn offline_copy(
     }
 }
 
+/// 옮긴 사본의 실제 크기를 기록한다(계획 150). 블록 풀은 사본을 LVM extent·LUKS 머리·ZFS 단위만큼 크게 만들어 게스트가 다음
+/// 켜기에 보는 크기가 기록보다 클 수 있다 — 볼륨을 만들 때(`mark_ready`)·늘릴 때와 같이 기록이 실제 크기를 따른다. 늘리기처럼
+/// `record_grown_size`로 적어 폴더 할당량에 막히지 않는다(이미 커진 디스크를 기록에서 숨기지 않게). 줄이지 않는다(복사는 원본보다
+/// 작은 사본을 만들지 않는다). 옮기기는 이미 확정됐으므로 실패는 경고만 남긴다.
+async fn record_moved_size(ctx: &Ctx, to: &StoragePool, volume: &Volume, format: ImageFormat) {
+    match ctx.storage.volume_info(to, volume.id, format).await {
+        Ok(info) if info.virtual_bytes > volume.spec.size_bytes => {
+            if let Err(e) = super::record_grown_size(ctx, volume.id, info.virtual_bytes).await {
+                tracing::warn!(volume = %volume.name, error = %e, "cannot record the size of the moved volume");
+            }
+        }
+        Ok(_) => {}
+        Err(e) => {
+            tracing::warn!(volume = %volume.name, error = %e, "cannot read the size of the moved volume");
+        }
+    }
+}
+
 /// 끊긴(재시작으로 중단된) 옮기기를 맞춘다(설계 §5.3): 도는 QEMU의 옮기기를 끝내고, 장치가 새 사본에 붙었으면 볼륨 기록을
 /// 새 위치로 고친다(원본은 정리가 지운다). 아니면 새 사본은 정리가 지운다.
 pub(super) async fn settle(ctx: &Ctx, task: &Task, to_name: &str) {
@@ -385,6 +404,7 @@ pub(super) async fn settle(ctx: &Ctx, task: &Task, to_name: &str) {
                 tracing::warn!(volume = %volume.name, error = %e, "cannot record a disk move that switched before a restart");
             } else {
                 tracing::info!(volume = %volume.name, "a disk move switched before a restart; recorded the new pool");
+                record_moved_size(ctx, &to, &volume, format).await;
             }
         }
         Ok(_) => {}

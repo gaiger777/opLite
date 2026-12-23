@@ -159,6 +159,45 @@ async fn a_stopped_disk_is_copied_to_the_new_pool() {
     assert_eq!(volume(&env, "data").spec.pool, "other");
 }
 
+/// 계획 150: 블록 풀은 사본을 extent·LUKS 머리만큼 크게 만든다 — 옮긴 뒤 볼륨 기록은 게스트가 다음 켜기에 보는 실제 크기를
+/// 따른다(꺼진 복사·켜진 옮기기 모두). 같은 크기로 다시 옮기면 더 커지지 않는다.
+#[tokio::test]
+async fn a_moved_volume_records_the_size_of_its_new_copy() {
+    let (env, storage) = setup().await;
+    let admin = env.admin().await;
+    vm(&admin, "web", &["boot", "data"]).await;
+    storage.round_copies(4 * MIB);
+    let (status, task) = admin
+        .post("/volumes/boot/move", json!({ "pool": "other" }))
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+    succeeded(&admin.wait_task(&task).await);
+    let boot = volume(&env, "boot");
+    assert_eq!(boot.spec.pool, "other");
+    assert_eq!(boot.spec.size_bytes, 4 * MIB);
+    assert_eq!(
+        boot.status.disk_bytes, None,
+        "the quota permit is used once"
+    );
+    let (status, task) = admin
+        .post("/volumes/boot/move", json!({ "pool": "local" }))
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+    succeeded(&admin.wait_task(&task).await);
+    assert_eq!(volume(&env, "boot").spec.size_bytes, 4 * MIB);
+    // 켜진 옮기기: 새 사본은 `create_volume`이 만든다.
+    storage.round_creates(4 * MIB);
+    succeeded(&admin.act("web", "start").await);
+    let (status, task) = admin
+        .post("/volumes/data/move", json!({ "pool": "other" }))
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+    succeeded(&admin.wait_task(&task).await);
+    let data = volume(&env, "data");
+    assert_eq!(data.spec.pool, "other");
+    assert_eq!(data.spec.size_bytes, 4 * MIB);
+}
+
 /// 켜진 VM의 디스크는 멈추지 않고 옮긴다(드라이버 `move_disk`). 취소하면 원본에 그대로 둔다(`task_cancelled`).
 #[tokio::test]
 async fn a_running_disk_moves_live_and_can_be_cancelled() {

@@ -561,3 +561,61 @@ async fn an_encrypted_linked_clone_copies_to_a_block_pool_with_the_same_content(
     storages.delete_volume(&pool, dst, RAW).await.unwrap();
     assert!(lvs(&format!("opl-{dst}")).is_empty());
 }
+
+/// 계획 150: 암호화 raw 볼륨을 디렉터리 풀과 LVM-thin 사이로 같은 id로 거듭 옮기면(꺼진 옮기기와 같은 복사) 처음 LV에 놓일 때만
+/// LUKS 머리·extent 반올림만큼 커지고 그 뒤로는 더 커지지 않는다. 내용은 그대로다.
+#[tokio::test]
+async fn an_encrypted_raw_volume_grows_once_when_moved_back_and_forth() {
+    use orbivisor_types::disk_key::{Dek, DiskSecret};
+    use std::collections::HashMap;
+    let tmp = tempfile::tempdir().unwrap();
+    let pool = lvm_pool();
+    let local = dir_pool(tmp.path());
+    let dir = Arc::new(DirStorage::new("qemu-img", MNT));
+    let storages = Storages::new("qemu-img", dir.clone()).with_lvm_thin(Arc::new(storage()));
+    let id = Uuid::now_v7();
+    let keys: HashMap<Uuid, DiskSecret> = [(id, DiskSecret::from(&Dek::generate()))].into();
+    let pass = tmp.path().join("v.pass");
+    std::fs::write(&pass, keys[&id].expose()).unwrap();
+    let work = async {
+        let path = dir
+            .create_encrypted_volume(&local, id, 64 * MIB, RAW, &keys[&id])
+            .await
+            .unwrap();
+        assert!(qemu_io_keyed(&path, RAW, &pass, "write -P 0x5a 0 1M"));
+        let size = |p: &StoragePool| {
+            let storages = &storages;
+            let p = p.clone();
+            async move {
+                storages
+                    .volume_info(&p, id, RAW)
+                    .await
+                    .unwrap()
+                    .virtual_bytes
+            }
+        };
+        assert_eq!(size(&local).await, 64 * MIB);
+        let mut sizes = Vec::new();
+        for (from, to) in [
+            (&local, &pool),
+            (&pool, &local),
+            (&local, &pool),
+            (&pool, &local),
+        ] {
+            storages
+                .copy_volume(from, id, RAW, None, false, to, id, RAW)
+                .await
+                .unwrap();
+            storages.delete_volume(from, id, RAW).await.unwrap();
+            sizes.push(size(to).await);
+        }
+        let grown = sizes[0];
+        assert!(grown >= 64 * MIB && grown - 64 * MIB < 8 * MIB, "{sizes:?}");
+        assert_eq!(sizes, vec![grown; 4], "grows only once");
+        let path = DirStorage::volume_path(&local, Path::new(MNT), id, RAW);
+        assert!(qemu_io_keyed(&path, RAW, &pass, "read -P 0x5a 0 1M"));
+        storages.delete_volume(&local, id, RAW).await.unwrap();
+    };
+    orbivisor_driver::with_volume_keys(Arc::new(keys.clone()), work).await;
+    assert!(lvs(&format!("opl-{id}")).is_empty());
+}
