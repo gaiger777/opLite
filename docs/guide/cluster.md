@@ -846,6 +846,10 @@ orbivisorctl node maintenance node1 on   # VM은 옮기지 않고 배치만 막�
 따라감 — 오프라인·macOS(HVF)·비우는 중인 노드는 이유와 함께 막힘)와 "유지보수 시작/끝"이다. API는 `POST /api/v1/nodes/{key}/drain`(본문 없음, admin, 202와 작업
 `node-drain`)이고, 유지보수 켜기·끄기는 노드 수정 `PUT /api/v1/nodes/{key}`의 `spec.maintenance`(admin, If-Match)다.
 
+VM 몇 대를 원하는 노드로 한 번에 옮기려면 노드 상세 VM 탭에서 골라 일괄 막대의 "옮기기"를 쓴다(계획 148, `vm.migrate` — admin이
+아니어도 된다). 비우기가 VM을 하나씩 옮기는 것과 달리 4개씩 요청하고 서버의 [이동 입장 제어](vms.md#이동-입장-제어)가 차례를 정한다.
+대상은 한 노드이고 **노드를 유지보수로 두지 않으므로** 그동안 새 VM이나 HA 복구가 이 노드에 놓일 수 있다 — 하드웨어 작업 전에는 비우기를 쓴다.
+
 **절차.** 한 노드씩:
 
 1. `orbivisorctl node drain <노드> --wait`(어느 노드에서 해도 된다 — 옮기는 일은 비우는 노드의 실행기가 한다). 실패하면
