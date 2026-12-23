@@ -659,6 +659,7 @@ fn ranges_merge_and_clip() {
     );
     assert!(clip_ranges(&[(1, 3)], 5, 9).is_empty());
     assert_eq!(clip_ranges(&[(1, u64::MAX)], 5, 9), vec![(5, 9)]);
+    assert!(clip_ranges(&[(8, 6)], 5, 9).is_empty());
 }
 
 fn slot(vm: u128, hour: u64, node: u128, rev: u32, rx: u64) -> UsageSlot {

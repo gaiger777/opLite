@@ -1885,11 +1885,12 @@ pub fn merge_ranges(mut ranges: Vec<(u64, u64)>) -> Vec<(u64, u64)> {
 }
 
 /// `ranges` 가운데 [from, to] 안에 드는 부분(겹치는 것은 합쳐서)
+/// 거꾸로 된 구간(`a > b`, 고장 난 구성원이 보낸 것)은 버린다.
 pub fn clip_ranges(ranges: &[(u64, u64)], from: u64, to: u64) -> Vec<(u64, u64)> {
     merge_ranges(
         ranges
             .iter()
-            .filter(|(a, b)| *a <= to && from <= *b)
+            .filter(|(a, b)| a <= b && *a <= to && from <= *b)
             .map(|(a, b)| ((*a).max(from), (*b).min(to)))
             .collect(),
     )

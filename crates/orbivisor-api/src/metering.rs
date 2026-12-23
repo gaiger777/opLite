@@ -16,6 +16,9 @@ use crate::state::AppState;
 
 /// 메우기 RPC 한 번의 제한 시간
 const RANGE_TIMEOUT: Duration = Duration::from_secs(30);
+/// 한 구성원이 "없다"고 알릴 수 있는 구간 수의 끝. 넘으면 대답이 없는 것으로 친다 —
+/// 잘게 쪼갠 목록으로 채우기마다 묻는 횟수와 빈칸 목록을 부풀리지 못하게.
+const MAX_MISSING: usize = 1024;
 
 fn now_ms() -> u64 {
     std::time::SystemTime::now()
@@ -226,6 +229,12 @@ async fn ask_range(
             Err(s) => return Asked::NoAnswer(format!("{node}: {}", s.message())),
         };
         if cursor.is_none() {
+            if page.missing.len() > MAX_MISSING {
+                return Asked::NoAnswer(format!(
+                    "{node} reported {} missing ranges (more than {MAX_MISSING})",
+                    page.missing.len()
+                ));
+            }
             missing = page.missing.clone();
         }
         cursor = page.next;
