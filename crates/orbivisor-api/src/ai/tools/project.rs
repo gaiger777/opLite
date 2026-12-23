@@ -605,19 +605,88 @@ pub fn project_audit(v: &Value, limit: usize) -> Value {
 
 // ---- 용량·토폴로지·하드웨어 ----
 
+/// 용량 예측: 자원마다 상태의 뜻(`outlook`)과 날짜(UTC `YYYY-MM-DD`)·남은 일 수만 — 일별 값·직선 계수는 뺀다. 모델이 일별
+/// 값의 시각을 가득 차는 날로 읽거나 ms를 날짜로 잘못 바꿔, 지평선 밖인 자원에도 날짜를 지어냈다(랩 qwen3).
 pub fn project_forecast(v: &Value) -> Value {
-    pick(
-        v,
-        &[
-            "window_days",
-            "vcpu_ratio",
-            "generated_at",
-            "partial",
-            "cluster",
-            "nodes",
-            "pools",
-        ],
-    )
+    let today = v["generated_at"].as_i64().map(|t| t - t.rem_euclid(DAY_MS));
+    let mut out = pick(v, &["window_days", "vcpu_ratio", "partial"]);
+    if let Some(t) = v["generated_at"].as_i64() {
+        out["today"] = json!(utc_date(t));
+    }
+    out["cluster"] = trends(&v["cluster"], today);
+    for key in ["nodes", "pools"] {
+        if let Some(items) = v[key].as_array() {
+            out[key] = Value::Array(items.iter().map(|i| trends(i, today)).collect());
+        }
+    }
+    out
+}
+
+const DAY_MS: i64 = 86_400_000;
+
+/// 예측 묶음(클러스터·노드·풀) — 추세(`status`가 있는 값)는 [`trend_brief`]로, 나머지(이름·id)는 그대로
+fn trends(v: &Value, today: Option<i64>) -> Value {
+    match v.as_object() {
+        Some(map) => Value::Object(
+            map.iter()
+                .map(|(k, t)| {
+                    let t = if t.get("status").is_some() && t.get("unit").is_some() {
+                        trend_brief(t, today)
+                    } else {
+                        t.clone()
+                    };
+                    (k.clone(), t)
+                })
+                .collect(),
+        ),
+        None => Value::Null,
+    }
+}
+
+fn trend_brief(t: &Value, today: Option<i64>) -> Value {
+    let horizon = t["horizon_days"].as_u64().unwrap_or(0);
+    let outlook = match t["status"].as_str().unwrap_or_default() {
+        "ok" => "fills up on full_at at the current growth".to_string(),
+        "low_confidence" => {
+            "fills up on full_at, but from under 14 days of data (uncertain)".to_string()
+        }
+        "insufficient_data" => format!(
+            "no forecast yet: needs {} more days of data",
+            t["days_needed"].as_u64().unwrap_or(0)
+        ),
+        "no_growth" => "not growing: does not fill up".to_string(),
+        "already_full" => "already at or above capacity now".to_string(),
+        "beyond_horizon" => format!("does not fill up within the next {horizon} days"),
+        "no_baseline" => "no capacity to compare against: no forecast".to_string(),
+        other => other.to_string(),
+    };
+    let mut out = pick(t, &["status", "unit", "current", "capacity", "unsteady"]);
+    out["outlook"] = json!(outlook);
+    out["horizon_days"] = json!(horizon);
+    let day = |ms: &Value| ms.as_i64().map(utc_date);
+    let left = |ms: &Value| Some((ms.as_i64()? - today?).div_euclid(DAY_MS));
+    for (key, at) in [("warn_at", &t["warn_at"]), ("full_at", &t["full_at"])] {
+        if let Some(d) = day(at) {
+            out[key] = json!(d);
+            if let Some(n) = left(at) {
+                out[format!("days_until_{}", &key[..4])] = json!(n);
+            }
+        }
+    }
+    if let (Some(early), late) = (
+        day(&t["full_range"]["early"]),
+        day(&t["full_range"]["late"]),
+    ) {
+        out["full_range"] = json!({ "earliest": early, "latest": late });
+    }
+    out
+}
+
+/// 유닉스 ms → UTC 날짜 `YYYY-MM-DD`
+fn utc_date(ms: i64) -> String {
+    time::OffsetDateTime::from_unix_timestamp(ms.div_euclid(1000))
+        .map(|t| t.date().to_string())
+        .unwrap_or_default()
 }
 
 pub fn project_readiness(v: &Value) -> Value {
@@ -1065,6 +1134,44 @@ mod tests {
         let texts =
             crate::ai::redact::split_free_text(orbivisor_types::ai::AiFreeText::Keep, &mut data);
         assert_eq!(texts, ["b", "c"]);
+    }
+
+    #[test]
+    fn forecast_gives_dates_and_outlooks_not_daily_series() {
+        let day = 86_400_000_i64;
+        let today = 1_797_984_000_000_i64; // 2026-12-23 00:00 UTC
+        let v = json!({
+            "generated_at": today + 3_600_000,
+            "window_days": 28,
+            "cluster": {
+                "vcpus_alloc": { "status": "beyond_horizon", "unit": "vcpus", "current": 2.0, "capacity": 32.0,
+                    "slope_per_day": 0.05, "intercept": 2.3, "horizon_days": 66,
+                    "daily": [{ "t": today - day, "value": 2.0 }] },
+            },
+            "nodes": [{ "id": "n1", "node": "svc01",
+                "memory_alloc": { "status": "ok", "unit": "mib", "current": 3072.0, "capacity": 6193.0,
+                    "horizon_days": 66, "warn_at": today + 6 * day, "full_at": today + 20 * day,
+                    "full_range": { "early": today + 10 * day, "late": today + 40 * day } } }],
+        });
+        let p = project_forecast(&v);
+        assert_eq!(p["today"], "2026-12-23");
+        let c = &p["cluster"]["vcpus_alloc"];
+        assert_eq!(c["outlook"], "does not fill up within the next 66 days");
+        for gone in ["daily", "slope_per_day", "intercept", "full_at"] {
+            assert!(c.get(gone).is_none(), "{gone}: {c}");
+        }
+        let n = &p["nodes"][0];
+        assert_eq!(n["node"], "svc01");
+        let m = &n["memory_alloc"];
+        assert_eq!(m["full_at"], "2027-01-12");
+        assert_eq!(m["days_until_full"], 20);
+        assert_eq!(m["warn_at"], "2026-12-29");
+        assert_eq!(m["days_until_warn"], 6);
+        assert_eq!(
+            m["full_range"],
+            json!({ "earliest": "2027-01-02", "latest": "2027-02-01" })
+        );
+        assert!(!p.to_string().contains(&(today - day).to_string()), "{p}");
     }
 
     #[test]
