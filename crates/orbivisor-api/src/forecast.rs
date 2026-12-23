@@ -215,7 +215,7 @@ pub(crate) async fn effective(
 }
 
 /// 비율 1로 센 예측을 설정 `limits`의 노드마다 실효 비율로 맞춘다(계획 86): 노드의 할당 vCPU 기준 = 공유 스레드 × CPU
-/// 비율, 할당 메모리 기준 = 보통 메모리 × 메모리 비율. 클러스터 기준은 온라인 노드(위트니스 빼고)의 그 합이다. 실제
+/// 비율, 할당 메모리 기준 = (보통 메모리 − 호스트 예약) × 메모리 비율. 클러스터 기준은 온라인 노드(위트니스 빼고)의 그 합이다. 실제
 /// 사용(CPU·메모리) 기준은 물리 그대로다(사용률은 늘 물리 기준).
 fn with_limits(
     base: &ForecastResponse,
@@ -246,7 +246,7 @@ fn with_limits(
     for n in nodes.iter().filter(|n| !n.spec.witness && n.status.online) {
         let (cpu, mem, _) = limits.effective(n.id);
         vcpus += f64::from(overcommit::shared_threads(n)) * pct(cpu);
-        memory += overcommit::normal_memory_mib(n) as f64 * pct(mem);
+        memory += overcommit::vm_memory_mib(n) as f64 * pct(mem);
     }
     r.cluster.vcpus_alloc = refit(&base.cluster.vcpus_alloc, vcpus);
     r.cluster.memory_alloc = refit(&base.cluster.memory_alloc, memory);
@@ -525,7 +525,7 @@ fn node_forecast(
         memory_alloc: fit(
             col("mem_alloc"),
             DayKind::Level,
-            b.memory_mib,
+            b.alloc_memory_mib,
             TrendUnit::Mib,
         ),
         data_fs: fit_column(
@@ -652,7 +652,7 @@ fn cluster_forecast(
         memory_alloc: trend(
             series(3, true, 0.0),
             DayKind::Level,
-            b.memory_mib,
+            b.alloc_memory_mib,
             TrendUnit::Mib,
         ),
     }
@@ -714,6 +714,7 @@ mod tests {
             cpu_cores: 100.0,
             node_cpu_cores: 100.0,
             memory_mib: 1000.0,
+            alloc_memory_mib: 1000.0,
             hugepages_mib: 0.0,
             vcpus: 400.0,
         }

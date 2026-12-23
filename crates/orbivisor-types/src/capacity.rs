@@ -149,6 +149,15 @@ pub struct MemoryCapacity {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub overcommit: Option<f64>,
+    /// 호스트 예약 메모리(MiB, 계획 147 — 호스트 OS·Orbivisor·QEMU 덧몫으로 남겨 VM 자리에서 뺀다). 합은 온라인 노드의 합.
+    /// 이 칸 전의 서버에는 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub host_reserve_mib: Option<u64>,
+    /// 그 예약이 자동인지 노드 설정인지(노드만)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub host_reserve_source: Option<crate::overcommit::ReserveSource>,
 }
 
 fn is_zero(n: &u64) -> bool {
@@ -432,6 +441,7 @@ fn node_capacity(
         .filter(|v| on_hugepages(v))
         .map(|v| u64::from(v.spec.memory_mib))
         .sum();
+    let host_reserve = crate::overcommit::host_reserve(node);
     let memory = MemoryCapacity {
         total_mib: node.status.memory_mib,
         reserved_mib,
@@ -446,6 +456,8 @@ fn node_capacity(
             node.status.memory_mib,
             reserved_mib,
         ),
+        host_reserve_mib: Some(host_reserve.mib),
+        host_reserve_source: Some(host_reserve.source),
     };
 
     let numa = match (topology, &sets) {
@@ -707,6 +719,13 @@ fn totals(nodes: &[NodeCapacity], shared: &[SharedPoolCapacity]) -> CapacityTota
             total_mib,
             reserved_mib,
         ),
+        host_reserve_mib: Some(
+            online
+                .iter()
+                .filter_map(|n| n.memory.host_reserve_mib)
+                .sum(),
+        ),
+        host_reserve_source: None,
     };
 
     let mut storage = StorageTotals::default();

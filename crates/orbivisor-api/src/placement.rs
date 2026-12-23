@@ -679,7 +679,10 @@ mod tests {
             NodeSpec {
                 folder: None,
                 sdn: None,
-                host_resources: None,
+                host_resources: Some(orbivisor_types::numa::HostResources {
+                    reserved_memory_mib: Some(0),
+                    ..Default::default()
+                }),
                 address: "a".into(),
                 maintenance: false,
                 witness: false,

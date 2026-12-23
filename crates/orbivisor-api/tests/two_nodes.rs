@@ -3491,7 +3491,8 @@ async fn a_follower_reads_placement_and_places_with_the_leader_loads() {
         assert_eq!(view["cpu5_pct"], cpu, "{view}");
         assert_eq!(view["cpu_use_pct"], cpu, "{view}");
         assert_eq!(view["mem_used_mib"], 1024, "{view}");
-        assert_eq!(view["mem_total_mib"], 8192, "{view}");
+        // 호스트 예약(계획 147, 8 GiB 노드는 자동 1,433 MiB)을 뺀 VM 자리
+        assert_eq!(view["mem_total_mib"], 8192 - 1433, "{view}");
         assert!(view["age_secs"].as_u64().unwrap() < 30, "{view}");
     }
 

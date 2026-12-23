@@ -206,7 +206,8 @@ fn recheck(state: &AppState, vm: &Vm, m: &PlacementMove) -> Result<(), ApiError>
             let free = match inv.limits {
                 Some(_) => inv.room(to, &[vm.id], &none).memory_mib,
                 None => {
-                    to.status.memory_mib as i64 - allocated_mib(to, &inv, &none, &[vm.id]) as i64
+                    crate::scheduler::memory_less_reserve_mib(to) as i64
+                        - allocated_mib(to, &inv, &none, &[vm.id]) as i64
                 }
             };
             balance::target_ok(vm, from, to, &inv, &none, &health, free).map_err(stale)

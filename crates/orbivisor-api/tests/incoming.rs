@@ -227,6 +227,7 @@ async fn a_dedicated_vm_is_placed_again_on_the_receiving_node() {
     let me = s.env.cluster.get::<NodeSpec>(s.env.node).unwrap().unwrap();
     let mut spec = me.spec.clone();
     spec.host_resources = Some(HostResources {
+        reserved_memory_mib: None,
         reserved_cpus: "0".parse().unwrap(),
         dedicated_cpus: "2-3".parse().unwrap(),
         hugepages: Vec::new(),

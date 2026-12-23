@@ -402,8 +402,10 @@ pub struct Baseline {
     pub cpu_cores: f64,
     /// 예약을 뺀 스레드(`threads − reserved` = 공유 + 전용) — 노드 CPU %(모든 VM·호스트)의 100 %
     pub node_cpu_cores: f64,
-    /// 노드 메모리 − hugepages 풀(보통 VM이 쓸 수 있는 몫) — 실제·할당 메모리의 100 %
+    /// 노드 메모리 − hugepages 풀(보통 VM이 쓸 수 있는 몫) — 실제 메모리의 100 %
     pub memory_mib: f64,
+    /// 그 가운데 호스트 예약(계획 147)을 뺀 몫 — 할당 메모리의 100 %(스케줄러가 VM에 주는 몫과 같다)
+    pub alloc_memory_mib: f64,
     /// hugepages 풀 예약(MiB) — 노드가 잰 사용 메모리(`MemTotal − MemAvailable`)에 들어 있으므로 뺀 뒤 견준다.
     pub hugepages_mib: f64,
     /// 공유 스레드 × `vcpu_ratio` — 할당 vCPU(공유 VM)의 100 %
@@ -414,10 +416,12 @@ pub struct Baseline {
 pub fn node_baseline(cap: &NodeCapacity, vcpu_ratio: f64) -> Baseline {
     let unreserved = cap.cpu.threads.saturating_sub(cap.cpu.reserved);
     let shared = unreserved.saturating_sub(cap.cpu.dedicated_total);
+    let normal = cap.memory.total_mib.saturating_sub(cap.memory.reserved_mib);
     Baseline {
         cpu_cores: f64::from(shared),
         node_cpu_cores: f64::from(unreserved),
-        memory_mib: cap.memory.total_mib.saturating_sub(cap.memory.reserved_mib) as f64,
+        memory_mib: normal as f64,
+        alloc_memory_mib: normal.saturating_sub(cap.memory.host_reserve_mib.unwrap_or(0)) as f64,
         hugepages_mib: cap.memory.reserved_mib.min(cap.memory.total_mib) as f64,
         vcpus: f64::from(shared) * vcpu_ratio,
     }
@@ -433,6 +437,7 @@ pub fn cluster_baseline(nodes: &[NodeCapacity], vcpu_ratio: f64) -> Baseline {
             cpu_cores: a.cpu_cores + b.cpu_cores,
             node_cpu_cores: a.node_cpu_cores + b.node_cpu_cores,
             memory_mib: a.memory_mib + b.memory_mib,
+            alloc_memory_mib: a.alloc_memory_mib + b.alloc_memory_mib,
             hugepages_mib: a.hugepages_mib + b.hugepages_mib,
             vcpus: a.vcpus + b.vcpus,
         })
@@ -954,6 +959,7 @@ mod tests {
                 cpu_cores: 10.0,
                 node_cpu_cores: 14.0,
                 memory_mib: 57_344.0,
+                alloc_memory_mib: 57_344.0,
                 hugepages_mib: 8_192.0,
                 vcpus: 40.0
             }
@@ -964,6 +970,7 @@ mod tests {
                 cpu_cores: 18.0,
                 node_cpu_cores: 22.0,
                 memory_mib: 90_112.0,
+                alloc_memory_mib: 90_112.0,
                 hugepages_mib: 8_192.0,
                 vcpus: 36.0
             }

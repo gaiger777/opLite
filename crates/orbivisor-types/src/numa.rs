@@ -503,6 +503,11 @@ pub struct HostResources {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub hugepages: Vec<HugepageReserve>,
+    /// 호스트 예약 메모리(MiB, 계획 147): 호스트 OS·Orbivisor·QEMU 덧몫으로 남겨 VM 자리에서 뺀다. 없으면 자동
+    /// ([`crate::overcommit::auto_host_reserve_mib`]), 0이면 남기지 않는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub reserved_memory_mib: Option<u64>,
 }
 
 /// hugepages 예약 하나
@@ -544,7 +549,8 @@ impl HostResources {
         *self == HostResources::default()
     }
 
-    /// 감사·CLI의 짧은 이름: `dedicated=4-31 reserved=0-1 hugepages=2M:1024@0,1G:4`(빈 칸은 뺀다, 모두 비면 `none`)
+    /// 감사·CLI의 짧은 이름: `dedicated=4-31 reserved=0-1 hugepages=2M:1024@0,1G:4 reserved_memory=2048MiB`(빈 칸은 뺀다,
+    /// 모두 비면 `none`)
     pub fn describe(&self) -> String {
         let mut out = Vec::new();
         if !self.dedicated_cpus.is_empty() {
@@ -563,6 +569,9 @@ impl HostResources {
                 })
                 .collect();
             out.push(format!("hugepages={}", list.join(",")));
+        }
+        if let Some(mib) = self.reserved_memory_mib {
+            out.push(format!("reserved_memory={mib}MiB"));
         }
         if out.is_empty() {
             "none".into()
@@ -2667,6 +2676,7 @@ mod tests {
 
     fn resources(reserved: &str, dedicated: &str) -> HostResources {
         HostResources {
+            reserved_memory_mib: None,
             reserved_cpus: set(reserved),
             dedicated_cpus: set(dedicated),
             hugepages: Vec::new(),

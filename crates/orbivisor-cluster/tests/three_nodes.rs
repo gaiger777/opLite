@@ -778,6 +778,7 @@ async fn concurrent_creates_and_starts_on_two_nodes_keep_the_dedicated_cpus() {
             witness: false,
             roles: None,
             host_resources: Some(HostResources {
+                reserved_memory_mib: None,
                 reserved_cpus: Default::default(),
                 dedicated_cpus: "0-3".parse().unwrap(),
                 hugepages: Vec::new(),

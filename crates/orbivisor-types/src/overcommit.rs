@@ -108,7 +108,7 @@ pub enum Source {
 pub struct Allocatable {
     /// floor(공유 스레드 × CPU % / 100)
     pub vcpus: u32,
-    /// floor(보통 메모리 × 메모리 % / 100), MiB
+    /// floor((보통 메모리 − 호스트 예약) × 메모리 % / 100), MiB
     pub memory_mib: u64,
     pub cpu_pct: u16,
     pub memory_pct: u16,
@@ -116,6 +116,9 @@ pub struct Allocatable {
     pub shared_threads: u32,
     /// 보통 메모리 = 노드 메모리 − hugepages 풀(MiB)
     pub normal_memory_mib: u64,
+    /// 호스트 예약 메모리(MiB, 계획 147 — [`host_reserve`]): 보통 메모리에서 빼고 비율을 곱한다.
+    #[serde(default)]
+    pub host_reserve_mib: u64,
     pub source: Source,
 }
 
@@ -214,19 +217,24 @@ pub const FAILOVER_CPU_PCT: u16 = MAX_CPU_PCT;
 pub const FAILOVER_MEMORY_PCT: u16 = 100;
 
 impl Allocatable {
-    /// HA 복구(`Admission::Failover`)의 비상 천장: CPU = 공유 스레드 × max(설정, ×16.0), 메모리 = 보통 메모리 ×
-    /// max(설정, ×1.0). 비율 칸은 그 천장의 비율이고 출처는 그대로다.
+    /// HA 복구(`Admission::Failover`)의 비상 천장: CPU = 공유 스레드 × max(설정, ×16.0), 메모리 = (보통 메모리 − 호스트
+    /// 예약) × max(설정, ×1.0) — 비상도 호스트 예약은 넘지 않는다(계획 147). 비율 칸은 그 천장의 비율이고 출처는 그대로다.
     pub fn failover(&self) -> Allocatable {
         let cpu_pct = self.cpu_pct.max(FAILOVER_CPU_PCT);
         let memory_pct = self.memory_pct.max(FAILOVER_MEMORY_PCT);
         let vcpus = u64::from(self.shared_threads) * u64::from(cpu_pct) / 100;
         Allocatable {
             vcpus: u32::try_from(vcpus).unwrap_or(u32::MAX),
-            memory_mib: self.normal_memory_mib * u64::from(memory_pct) / 100,
+            memory_mib: self.vm_memory_mib() * u64::from(memory_pct) / 100,
             cpu_pct,
             memory_pct,
             ..*self
         }
+    }
+
+    /// 비율을 곱하는 메모리: 보통 메모리 − 호스트 예약(MiB)
+    pub fn vm_memory_mib(&self) -> u64 {
+        self.normal_memory_mib.saturating_sub(self.host_reserve_mib)
     }
 }
 
@@ -245,9 +253,12 @@ pub struct NodeLimits {
     pub shared_threads: u32,
     /// 보통 메모리(물리 — 노드 메모리 − hugepages 풀, MiB)
     pub normal_memory_mib: u64,
+    /// 호스트 예약 메모리(MiB, 계획 147): 보통 메모리에서 빼고 비율을 곱한다. 이 칸 전의 서버에는 없다(0).
+    #[serde(default)]
+    pub host_reserve_mib: u64,
     /// 할당 가능 vCPU = floor(공유 스레드 × CPU 비율)
     pub vcpus_allocatable: u32,
-    /// 할당 가능 메모리 = floor(보통 메모리 × 메모리 비율), MiB
+    /// 할당 가능 메모리 = floor((보통 메모리 − 호스트 예약) × 메모리 비율), MiB
     pub memory_allocatable_mib: u64,
     /// 켜기로 된 VM(마이그레이션 중이면 원본·대상 둘 다)의 공유 vCPU 합 — 한도에 걸리는 수
     pub vcpus_committed: u64,
@@ -276,6 +287,7 @@ impl NodeLimits {
             source: a.source,
             shared_threads: a.shared_threads,
             normal_memory_mib: a.normal_memory_mib,
+            host_reserve_mib: a.host_reserve_mib,
             vcpus_allocatable: a.vcpus,
             memory_allocatable_mib: a.memory_mib,
             vcpus_committed: committed.0,
@@ -301,6 +313,9 @@ pub struct LimitTotals {
     pub nodes: u32,
     pub shared_threads: u64,
     pub normal_memory_mib: u64,
+    /// 호스트 예약 메모리의 합(MiB, 계획 147). 이 칸 전의 서버에는 없다(0).
+    #[serde(default)]
+    pub host_reserve_mib: u64,
     pub vcpus_allocatable: u64,
     pub memory_allocatable_mib: u64,
     pub vcpus_committed: u64,
@@ -331,6 +346,7 @@ impl LimitTotals {
             t.nodes += 1;
             t.shared_threads += u64::from(l.shared_threads);
             t.normal_memory_mib += l.normal_memory_mib;
+            t.host_reserve_mib += l.host_reserve_mib;
             t.vcpus_allocatable += u64::from(l.vcpus_allocatable);
             t.memory_allocatable_mib += l.memory_allocatable_mib;
             t.vcpus_committed += l.vcpus_committed;
@@ -479,19 +495,110 @@ pub fn normal_memory_mib(node: &Node) -> u64 {
     node.status.memory_mib.saturating_sub(pools)
 }
 
-/// 노드 `node`의 할당 가능 몫(순수 — 설계 §3.1). 전용 CPU·예약 CPU·hugepages는 비율과 무관하게 빠진다.
+/// 자동 호스트 예약의 바탕(MiB, 계획 147): 호스트 OS·orbivisord·Raft·sanlock 몫
+pub const AUTO_RESERVE_BASE_MIB: u64 = 1024;
+/// 자동 호스트 예약에 더하는 노드 메모리의 몫(%): VM마다 QEMU 덧몫·페이지 표·커널 버퍼처럼 메모리와 함께 느는 것
+pub const AUTO_RESERVE_PCT: u64 = 5;
+/// 자동 호스트 예약의 상한(MiB) — 큰 노드도 8 GiB까지(더 필요하면 노드마다 정한다)
+pub const AUTO_RESERVE_MAX_MIB: u64 = 8192;
+/// 자동 호스트 예약은 노드 메모리의 이 몫(%)을 넘지 않는다(작은 시험 노드에서 VM 자리가 없어지지 않게)
+pub const AUTO_RESERVE_MAX_PCT: u64 = 25;
+/// 직접 정한 호스트 예약도 VM에 이만큼(MiB)은 남겨야 한다(400 `invalid_host_resources`)
+pub const MIN_VM_MEMORY_MIB: u64 = 512;
+
+/// 자동 호스트 예약(MiB, 계획 147): min(1 GiB + 노드 메모리의 5 %, 8 GiB, 노드 메모리의 25 %). 8 GiB 노드는 1,433 MiB,
+/// 64 GiB는 4,300 MiB, 140 GiB부터는 8 GiB다.
+pub fn auto_host_reserve_mib(memory_mib: u64) -> u64 {
+    (AUTO_RESERVE_BASE_MIB + memory_mib * AUTO_RESERVE_PCT / 100)
+        .min(AUTO_RESERVE_MAX_MIB)
+        .min(memory_mib * AUTO_RESERVE_MAX_PCT / 100)
+}
+
+/// 호스트 예약이 어디서 왔나
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "lowercase")]
+pub enum ReserveSource {
+    /// 자동([`auto_host_reserve_mib`])
+    Auto,
+    /// 노드 설정 `host_resources.reserved_memory_mib`
+    Node,
+}
+
+/// 노드의 호스트 예약 메모리(계획 147)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HostReserve {
+    /// VM 자리에서 빼는 메모리(MiB)
+    pub mib: u64,
+    pub source: ReserveSource,
+}
+
+/// 노드의 호스트 예약 메모리: 노드 설정이 있으면 그것(보통 메모리를 넘지 않게), 없으면 자동. 위트니스는 VM을 돌리지 않아
+/// 0이다. 스케줄러·HA·시뮬레이션·예측·`GET /capacity`가 모두 이 값을 쓴다([`vm_memory_mib`]).
+pub fn host_reserve(node: &Node) -> HostReserve {
+    if node.spec.witness {
+        return HostReserve {
+            mib: 0,
+            source: ReserveSource::Auto,
+        };
+    }
+    match node
+        .spec
+        .host_resources
+        .as_ref()
+        .and_then(|r| r.reserved_memory_mib)
+    {
+        Some(mib) => HostReserve {
+            mib: mib.min(normal_memory_mib(node)),
+            source: ReserveSource::Node,
+        },
+        None => HostReserve {
+            mib: auto_host_reserve_mib(node.status.memory_mib).min(normal_memory_mib(node)),
+            source: ReserveSource::Auto,
+        },
+    }
+}
+
+/// [`host_reserve`]의 MiB
+pub fn host_reserve_mib(node: &Node) -> u64 {
+    host_reserve(node).mib
+}
+
+/// VM에 줄 수 있는 보통 메모리: 보통 메모리 − 호스트 예약(MiB, 계획 147)
+pub fn vm_memory_mib(node: &Node) -> u64 {
+    normal_memory_mib(node).saturating_sub(host_reserve_mib(node))
+}
+
+/// 직접 정한 호스트 예약 `mib`가 노드 `node`에 맞는지: VM에 [`MIN_VM_MEMORY_MIB`]는 남아야 한다. 노드가 메모리를 알리지
+/// 않았으면(0) 보지 않는다.
+pub fn check_host_reserve(node: &Node, mib: u64) -> Result<(), String> {
+    let normal = normal_memory_mib(node);
+    if node.status.memory_mib == 0 || mib + MIN_VM_MEMORY_MIB <= normal {
+        return Ok(());
+    }
+    Err(format!(
+        "reserved_memory_mib: {mib} MiB leaves less than {MIN_VM_MEMORY_MIB} MiB for VMs on node {:?} ({normal} MiB of normal memory)",
+        node.name
+    ))
+}
+
+/// 노드 `node`의 할당 가능 몫(순수 — 설계 §3.1). 전용 CPU·예약 CPU·hugepages·호스트 예약 메모리(계획 147)는 비율과 무관하게
+/// 빠진다.
 pub fn allocatable(node: &Node, s: &OvercommitSettings) -> Allocatable {
     let (cpu_pct, memory_pct, source) = s.effective(node.id);
     let shared_threads = shared_threads(node);
     let normal_memory_mib = normal_memory_mib(node);
+    let host_reserve_mib = host_reserve_mib(node);
     let vcpus = u64::from(shared_threads) * u64::from(cpu_pct) / 100;
     Allocatable {
         vcpus: u32::try_from(vcpus).unwrap_or(u32::MAX),
-        memory_mib: normal_memory_mib * u64::from(memory_pct) / 100,
+        memory_mib: normal_memory_mib.saturating_sub(host_reserve_mib) * u64::from(memory_pct)
+            / 100,
         cpu_pct,
         memory_pct,
         shared_threads,
         normal_memory_mib,
+        host_reserve_mib,
         source,
     }
 }
@@ -520,13 +627,17 @@ mod tests {
 
     use super::*;
 
+    /// 호스트 예약 없음(`reserved_memory_mib: 0` — 계획 147 앞의 셈을 보는 시험). 예약은 [`auto_node`]가 본다.
     fn node(cpus: u32, memory_mib: u64) -> Node {
         let mut n = Resource::new(
             "n1",
             NodeSpec {
                 folder: None,
                 sdn: None,
-                host_resources: None,
+                host_resources: Some(HostResources {
+                    reserved_memory_mib: Some(0),
+                    ..Default::default()
+                }),
                 address: "a".into(),
                 maintenance: false,
                 witness: false,
@@ -556,6 +667,7 @@ mod tests {
             .unwrap(),
         );
         n.spec.host_resources = Some(HostResources {
+            reserved_memory_mib: Some(0),
             reserved_cpus: reserved.parse().unwrap(),
             dedicated_cpus: dedicated.parse().unwrap(),
             hugepages: Vec::new(),
@@ -582,6 +694,7 @@ mod tests {
         // topology 없이 설정만: 전용에서 예약을 뺀다(0-2 전용, 0 예약 → 전용 2, 예약 1)
         let mut no_topo = node(8, 16384);
         no_topo.spec.host_resources = Some(HostResources {
+            reserved_memory_mib: Some(0),
             reserved_cpus: "0".parse().unwrap(),
             dedicated_cpus: "0-2".parse().unwrap(),
             hugepages: Vec::new(),
@@ -886,5 +999,109 @@ mod tests {
             serde_json::from_value::<OvercommitPreviewRequest>(serde_json::json!({ "x": 1 }))
                 .is_err()
         );
+    }
+
+    /// 자동 호스트 예약이 정해진 노드(`host_resources` 없음 — 계획 147)
+    fn auto_node(cpus: u32, memory_mib: u64) -> Node {
+        let mut n = node(cpus, memory_mib);
+        n.spec.host_resources = None;
+        n
+    }
+
+    /// 자동 예약 = min(1 GiB + 5 %, 8 GiB, 25 %): 작은 노드는 25 %, 8 GiB 시험실 노드는 1,433 MiB, 큰 노드는 8 GiB
+    #[test]
+    fn the_automatic_host_reserve_grows_with_memory_and_is_capped() {
+        for (memory, reserve) in [
+            (0, 0),
+            (2048, 512),
+            (4096, 1024),
+            (7680, 1408),
+            (8192, 1433),
+            (16384, 1843),
+            (65536, 4300),
+            (143_360, 8192),
+            (1_048_576, 8192),
+        ] {
+            assert_eq!(auto_host_reserve_mib(memory), reserve, "{memory} MiB");
+        }
+    }
+
+    /// 실효 예약: 설정이 없으면 자동, 있으면 그 값(0 포함, 보통 메모리를 넘지 않게), 위트니스는 0. VM 몫 = 보통 메모리 −
+    /// hugepages 풀 − 예약.
+    #[test]
+    fn host_reserve_is_automatic_unless_the_node_sets_one() {
+        let auto = auto_node(8, 16384);
+        assert_eq!(
+            host_reserve(&auto),
+            HostReserve {
+                mib: 1843,
+                source: ReserveSource::Auto
+            }
+        );
+        assert_eq!(vm_memory_mib(&auto), 16384 - 1843);
+        // 2M 풀 1024개(2 GiB)는 예약과 따로 빠진다.
+        let mut pools = topo_node(8, 16384, 1024, "", "");
+        pools
+            .spec
+            .host_resources
+            .as_mut()
+            .unwrap()
+            .reserved_memory_mib = None;
+        assert_eq!(normal_memory_mib(&pools), 14336);
+        assert_eq!(vm_memory_mib(&pools), 14336 - 1843);
+        let mut set = auto_node(8, 16384);
+        set.spec.host_resources = Some(HostResources {
+            reserved_memory_mib: Some(4096),
+            ..Default::default()
+        });
+        assert_eq!(
+            host_reserve(&set),
+            HostReserve {
+                mib: 4096,
+                source: ReserveSource::Node
+            }
+        );
+        assert_eq!(vm_memory_mib(&set), 12288);
+        assert_eq!(host_reserve_mib(&node(8, 16384)), 0);
+        // 보통 메모리보다 큰 값(저장된 뒤 메모리가 줄어든 노드)은 보통 메모리에서 멈춘다.
+        set.spec
+            .host_resources
+            .as_mut()
+            .unwrap()
+            .reserved_memory_mib = Some(1 << 30);
+        assert_eq!(host_reserve_mib(&set), 16384);
+        assert_eq!(vm_memory_mib(&set), 0);
+        let mut witness = auto_node(2, 4096);
+        witness.spec.witness = true;
+        assert_eq!(host_reserve_mib(&witness), 0);
+    }
+
+    /// 할당 가능 메모리 = (보통 메모리 − 예약) × 비율, HA 비상 천장도 예약을 넘지 않는다. 한도 보기에 예약이 실린다.
+    #[test]
+    fn allocatable_memory_leaves_the_host_reserve_out_before_the_ratio() {
+        let n = auto_node(8, 16384);
+        let a = allocatable(&n, &settings(400, 150));
+        assert_eq!(a.normal_memory_mib, 16384);
+        assert_eq!(a.host_reserve_mib, 1843);
+        assert_eq!(a.memory_mib, (16384 - 1843) * 150 / 100);
+        let low = allocatable(&n, &settings(400, 50));
+        assert_eq!(low.failover().memory_mib, 16384 - 1843);
+        let l = NodeLimits::new(&a, (0, a.memory_mib + 1), None);
+        assert_eq!(l.host_reserve_mib, 1843);
+        assert!(l.over_memory);
+    }
+
+    /// 직접 정한 예약은 VM에 512 MiB는 남겨야 한다(hugepages 풀도 빼고 본다). 메모리를 모르는 노드는 보지 않는다.
+    #[test]
+    fn a_set_host_reserve_must_leave_memory_for_vms() {
+        let n = auto_node(8, 16384);
+        assert!(check_host_reserve(&n, 0).is_ok());
+        assert!(check_host_reserve(&n, 16384 - 512).is_ok());
+        let e = check_host_reserve(&n, 16384 - 511).unwrap_err();
+        assert!(e.contains("leaves less than 512 MiB for VMs"), "{e}");
+        let pools = topo_node(8, 16384, 1024, "", "");
+        assert!(check_host_reserve(&pools, 14336 - 512).is_ok());
+        assert!(check_host_reserve(&pools, 14336 - 511).is_err());
+        assert!(check_host_reserve(&auto_node(8, 0), 1 << 20).is_ok());
     }
 }

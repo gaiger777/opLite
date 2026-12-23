@@ -801,12 +801,13 @@ impl Facts {
         c
     }
 
-    /// 노드의 메모리 여유(MiB): 쓸 수 있는 메모리 − 그 노드에서 도는 VM(`except` 빼고)의 메모리
+    /// 노드의 메모리 여유(MiB): 쓸 수 있는 메모리(호스트 예약을 뺀 것 — 계획 147) − 그 노드에서 도는 VM(`except` 빼고)의
+    /// 메모리
     fn free_mib(&self, node: &Node, except: Option<Uuid>) -> Option<u64> {
-        let total = node.status.memory_mib;
-        if total == 0 {
+        if node.status.memory_mib == 0 {
             return None;
         }
+        let total = crate::scheduler::memory_less_reserve_mib(node);
         let used: u64 = self
             .vm_memory
             .iter()
@@ -1815,7 +1816,9 @@ mod tests {
     fn node(name: &str, online: bool, memory_mib: u64) -> Node {
         let mut n: Node = Resource::new(
             name,
-            serde_json::from_value(serde_json::json!({ "address": "10.0.0.1:8006" })).unwrap(),
+            serde_json::from_value(serde_json::json!({ "address": "10.0.0.1:8006",
+                "host_resources": { "reserved_memory_mib": 0 } }))
+            .unwrap(),
         );
         n.status = NodeStatus {
             online,

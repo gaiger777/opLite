@@ -2266,7 +2266,8 @@ async fn the_leader_shows_node_loads_to_every_reader() {
     }
     assert_eq!(q["cpu_use_pct"], 250, "{q}");
     assert_eq!(q["mem_use_pct"], 0, "{q}");
-    assert_eq!(q["mem_total_mib"], 8192, "{q}");
+    // 호스트 예약(계획 147, 8 GiB 노드는 자동 1,433 MiB)을 뺀 VM 자리
+    assert_eq!(q["mem_total_mib"], 8192 - 1433, "{q}");
     assert_eq!(q["vms"], 0, "{q}");
     let (status, _) = env.anonymous().get("/placement").await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);

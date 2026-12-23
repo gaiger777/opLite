@@ -1630,6 +1630,17 @@ async fn ha_vms_start_only_within_the_ha_reserve() {
         .update_status::<NodeSpec>(env.node, &status)
         .await
         .unwrap();
+    // 호스트 예약(계획 147)은 없게 — HA 예약 셈만 본다.
+    let node = env.cluster.get::<NodeSpec>(env.node).unwrap().unwrap();
+    let mut spec = node.spec.clone();
+    spec.host_resources = Some(orbivisor_types::numa::HostResources {
+        reserved_memory_mib: Some(0),
+        ..Default::default()
+    });
+    env.cluster
+        .update_spec(env.node, Some(node.revision), node.labels.clone(), &spec)
+        .await
+        .unwrap();
     // 노드 8192 MiB의 절반을 비워 둔다.
     let (code, body) = admin
         .patch(

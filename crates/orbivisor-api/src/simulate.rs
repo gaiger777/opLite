@@ -193,7 +193,8 @@ fn nodes_after(
                 })
                 .sum();
             // 노드가 잰 사용 메모리에는 hugepages 풀 예약이 들어 있다 → 빼고 보통 메모리(`usable`)와 견준다(리뷰 1).
-            let hugepages = n.status.memory_mib.saturating_sub(usable);
+            let normal = orbivisor_types::overcommit::normal_memory_mib(n);
+            let hugepages = n.status.memory_mib.saturating_sub(normal);
             let est = loads
                 .nodes
                 .get(&n.id)
@@ -227,7 +228,8 @@ fn nodes_after(
                     Some(l) => l.over(),
                     None => a.mem > usable,
                 },
-                oom_risk: est.is_some_and(|e| e * 100 > usable * OOM_RISK_PCT),
+                // 잰 사용에는 호스트 자신의 몫이 들어 있다 → 호스트 예약(계획 147)을 빼지 않은 보통 메모리와 견준다.
+                oom_risk: est.is_some_and(|e| e * 100 > normal * OOM_RISK_PCT),
                 limits,
             }
         })
@@ -414,7 +416,10 @@ pub(crate) mod tests {
             NodeSpec {
                 folder: None,
                 sdn: None,
-                host_resources: None,
+                host_resources: Some(orbivisor_types::numa::HostResources {
+                    reserved_memory_mib: Some(0),
+                    ..Default::default()
+                }),
                 address: "a".into(),
                 maintenance: false,
                 witness: false,

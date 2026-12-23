@@ -67,6 +67,7 @@ async fn add_node(env: &Env, resources: Option<HostResources>) {
 
 fn resources() -> HostResources {
     HostResources {
+        reserved_memory_mib: None,
         reserved_cpus: set("0"),
         dedicated_cpus: set("2-3"),
         hugepages: Vec::new(),

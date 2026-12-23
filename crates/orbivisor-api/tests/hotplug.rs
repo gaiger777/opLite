@@ -1091,6 +1091,17 @@ async fn put_needs_unallocated_memory_to_grow_memory() {
         .update_status::<NodeSpec>(env.node, &n.status)
         .await
         .unwrap();
+    // 호스트 예약(계획 147)은 없게 — 미할당 셈만 본다.
+    let n = env.cluster.get::<NodeSpec>(env.node).unwrap().unwrap();
+    let mut spec = n.spec.clone();
+    spec.host_resources = Some(orbivisor_types::numa::HostResources {
+        reserved_memory_mib: Some(0),
+        ..Default::default()
+    });
+    env.cluster
+        .update_spec(env.node, Some(n.revision), n.labels.clone(), &spec)
+        .await
+        .unwrap();
 
     let (code, message) = put_conflict(&env, &admin, id, |s| s.memory_mib = 4096).await;
     assert_eq!(code, "no_capacity");

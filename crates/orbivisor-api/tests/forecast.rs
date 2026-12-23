@@ -406,11 +406,12 @@ async fn the_forecast_ratio_defaults_to_the_overcommit_setting() {
         (json!(8.0), json!(0.5))
     );
     assert_eq!(body["cluster"]["vcpus_alloc"]["capacity"], 32.0);
-    assert_eq!(body["cluster"]["memory_alloc"]["capacity"], 4096.0);
+    // 할당 메모리 기준은 호스트 예약(계획 147 — 8 GiB 노드는 자동 1,433 MiB)을 뺀 뒤 비율
+    assert_eq!(body["cluster"]["memory_alloc"]["capacity"], 3379.5);
     // 실제 메모리 기준은 물리 그대로
     assert_eq!(body["cluster"]["memory"]["capacity"], 8192.0);
     assert_eq!(body["nodes"][0]["vcpus_alloc"]["capacity"], 32.0);
-    assert_eq!(body["nodes"][0]["memory_alloc"]["capacity"], 4096.0);
+    assert_eq!(body["nodes"][0]["memory_alloc"]["capacity"], 3379.5);
 
     // 노드 덮어쓰기
     settings = env
@@ -444,5 +445,5 @@ async fn the_forecast_ratio_defaults_to_the_overcommit_setting() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["ratio_source"], "query");
     assert_eq!(body["cluster"]["vcpus_alloc"]["capacity"], 8.0);
-    assert_eq!(body["cluster"]["memory_alloc"]["capacity"], 8192.0);
+    assert_eq!(body["cluster"]["memory_alloc"]["capacity"], 6759.0);
 }

@@ -708,7 +708,7 @@ fn fix_rules(
                         vm_small_mib(vm),
                     ),
                     None => (
-                        to.status.memory_mib as i64
+                        crate::scheduler::memory_less_reserve_mib(to) as i64
                             - placement::allocated_mib(to, inv, &work.assign, &[vm.id]) as i64,
                         vm.spec.memory_mib,
                     ),
@@ -749,11 +749,12 @@ fn allocated_memory(node: &Node, inv: &Inventory, assign: &Assign) -> u64 {
     }
 }
 
-/// 슬롯의 메모리 분모: 오버커밋 한도가 있으면 보통 메모리(사용률은 물리 기준 — 계획 86), 없으면 노드 메모리 전체
+/// 슬롯의 메모리 분모: 오버커밋 한도가 있으면 VM에 줄 보통 메모리(계획 86), 없으면 노드 메모리 전체. 둘 다 호스트
+/// 예약(계획 147)은 뺀다 — 남은 자리(`total − allocated`)가 VM 자리여야 한다.
 fn memory_total(node: &Node, inv: &Inventory) -> u64 {
     match inv.limits {
         Some(_) => crate::scheduler::small_memory_mib(node),
-        None => node.status.memory_mib,
+        None => crate::scheduler::memory_less_reserve_mib(node),
     }
 }
 
@@ -1042,7 +1043,10 @@ mod tests {
             NodeSpec {
                 folder: None,
                 sdn: None,
-                host_resources: None,
+                host_resources: Some(orbivisor_types::numa::HostResources {
+                    reserved_memory_mib: Some(0),
+                    ..Default::default()
+                }),
                 address: "a".into(),
                 maintenance: false,
                 witness: false,

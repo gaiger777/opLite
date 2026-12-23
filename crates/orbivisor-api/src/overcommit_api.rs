@@ -430,11 +430,17 @@ fn exceeded_text(node: &str, l: &NodeLimits) -> String {
         ));
     }
     if l.over_memory {
+        let base = match l.host_reserve_mib {
+            0 => format!("{} MiB normal memory", l.normal_memory_mib),
+            r => format!(
+                "({} MiB normal memory − {r} MiB host reserve)",
+                l.normal_memory_mib
+            ),
+        };
         parts.push(format!(
-            "{} of {} MiB allocatable memory ({} MiB normal memory × {})",
+            "{} of {} MiB allocatable memory ({base} × {})",
             l.memory_committed_mib,
             l.memory_allocatable_mib,
-            l.normal_memory_mib,
             ratio_text(l.memory_pct).trim_start_matches('×')
         ));
     }

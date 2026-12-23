@@ -608,6 +608,7 @@ async fn a_numa_bound_vm_gets_the_gpu_of_its_host_node() {
         )],
         |node| {
             node.spec.host_resources = Some(HostResources {
+                reserved_memory_mib: None,
                 reserved_cpus: "0".parse().unwrap(),
                 dedicated_cpus: "2-3".parse().unwrap(),
                 hugepages: Vec::new(),

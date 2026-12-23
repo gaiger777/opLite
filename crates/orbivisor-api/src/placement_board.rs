@@ -152,7 +152,7 @@ pub fn placement_status(
                 },
                 mem_total_mib: match inv.limits {
                     Some(_) => crate::scheduler::small_memory_mib(n),
-                    None => n.status.memory_mib,
+                    None => crate::scheduler::memory_less_reserve_mib(n),
                 },
                 cpu_use_pct: permille(used.cpu),
                 mem_use_pct: permille(used.mem),

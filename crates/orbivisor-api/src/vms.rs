@@ -3594,9 +3594,10 @@ fn check_hotplug_memory(
             return Err(ApiError::conflict(
                 "no_capacity",
                 format!(
-                    "node {:?} has only {} MiB of unallocated memory; VM {:?} needs {} MiB more",
+                    "node {:?} has only {} MiB of unallocated memory{}; VM {:?} needs {} MiB more",
                     node.name,
                     free.max(0),
+                    crate::scheduler::reserve_note(node),
                     vm.name,
                     want - now
                 ),
@@ -4343,8 +4344,11 @@ async fn check_migration(
         return Err(ApiError::conflict(
             "no_capacity",
             format!(
-                "node {:?} has {free} MiB of unassigned memory, but VM {:?} needs {} MiB",
-                target.name, vm.name, vm.spec.memory_mib
+                "node {:?} has {free} MiB of unassigned memory{}, but VM {:?} needs {} MiB",
+                target.name,
+                crate::scheduler::reserve_note(&target),
+                vm.name,
+                vm.spec.memory_mib
             ),
         ));
     }

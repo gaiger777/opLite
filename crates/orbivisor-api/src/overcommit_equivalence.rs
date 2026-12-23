@@ -70,7 +70,10 @@ fn gen_node(rng: &mut Rng, i: u128) -> Node {
         NodeSpec {
             folder: None,
             sdn: None,
-            host_resources: None,
+            host_resources: Some(HostResources {
+                reserved_memory_mib: Some(0),
+                ..Default::default()
+            }),
             address: "a".into(),
             maintenance: rng.chance(10),
             witness: rng.chance(5),
@@ -104,6 +107,7 @@ fn gen_node(rng: &mut Rng, i: u128) -> Node {
         );
         if cpus >= 4 && rng.chance(50) {
             n.spec.host_resources = Some(HostResources {
+                reserved_memory_mib: Some(0),
                 reserved_cpus: "0".parse().unwrap(),
                 dedicated_cpus: "1-2".parse().unwrap(),
                 hugepages: Vec::new(),

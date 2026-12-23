@@ -863,6 +863,7 @@ mod tests {
         hugepages: Vec<HugepageReserve>,
     ) -> HostResources {
         HostResources {
+            reserved_memory_mib: None,
             reserved_cpus: set(reserved),
             dedicated_cpus: set(dedicated),
             hugepages,

@@ -69,7 +69,7 @@ pub struct SimNodeAfter {
     pub vcpus_alloc: u32,
     /// 자리 잡은 VM에 할당한 보통 메모리 합(MiB)
     pub mem_alloc_mib: u64,
-    /// VM이 쓸 수 있는 보통 메모리(MiB, 노드 메모리 − hugepages 풀)
+    /// VM이 쓸 수 있는 보통 메모리(MiB, 노드 메모리 − hugepages 풀 − 호스트 예약(계획 147))
     pub mem_usable_mib: u64,
     /// 추정 사용(MiB): 지금 사용 + 옮겨 받은 VM의 지금 RSS(모르면 할당). 노드 부하를 모르면 없다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -83,7 +83,7 @@ pub struct SimNodeAfter {
     /// 된 VM의 몫이 이 노드의 설정 비율(할당 가능)을 넘는다 — HA 비상 복구가 CPU ×16·메모리 max(설정, ×1.0)까지 허용해 넘긴
     /// 것이다(`limits.over_cpu`·`over_memory`).
     pub overcommitted: bool,
-    /// 추정 사용이 쓸 수 있는 메모리의 95 %를 넘는다.
+    /// 추정 사용이 보통 메모리(호스트 예약을 빼지 않은 것 — 잰 사용에 호스트 몫이 들어 있다)의 95 %를 넘는다.
     pub oom_risk: bool,
     /// 오버커밋 한도가 있으면 복구 뒤 이 노드의 한도(설정 비율 — 비상 천장이 아님). 만든 모든 VM의 칸은 없다.
     #[serde(default, skip_serializing_if = "Option::is_none")]

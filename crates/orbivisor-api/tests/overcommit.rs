@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use common::{Client, Env, FakeStorage, vm_request};
 use orbivisor_types::node::{FEATURES, Node, NodeSpec, NodeStatus, OVERCOMMIT};
+use orbivisor_types::numa::HostResources;
 use orbivisor_types::resource::Resource;
 use orbivisor_types::settings::{SETTINGS_NAME, SettingsSpec};
 use orbivisor_types::vm::{Arch, VmSpec};
@@ -467,11 +468,26 @@ fn vm(name: &str, cores: u32, memory_mib: u32, running: bool, node: Option<Uuid>
     req
 }
 
-/// 두 노드(이 노드와 `node2`, 4 스레드·8 GiB씩)에 CPU ×1.0·메모리 ×1.0 한도: 할당 가능 4 vCPU·8192 MiB씩
+/// 호스트 예약 메모리 없음(계획 147 — 이 파일은 비율 셈만 본다; 예약은 tests/numa.rs와 단위 시험)
+fn no_reserve() -> Option<HostResources> {
+    Some(HostResources {
+        reserved_memory_mib: Some(0),
+        ..Default::default()
+    })
+}
+
+/// 두 노드(이 노드와 `node2`, 4 스레드·8 GiB씩, 호스트 예약 없음)에 CPU ×1.0·메모리 ×1.0 한도: 할당 가능 4 vCPU·8192 MiB씩
 async fn two_nodes_at_one(env: &mut Env) -> (Client, Uuid) {
     fake_storage(env).await;
     let admin = env.admin().await;
-    let node2 = add_node(env, "node2", |_| {}).await;
+    let me = env.cluster.get::<NodeSpec>(env.node).unwrap().unwrap();
+    let mut spec = me.spec.clone();
+    spec.host_resources = no_reserve();
+    env.cluster
+        .update_spec(env.node, Some(me.revision), me.labels.clone(), &spec)
+        .await
+        .unwrap();
+    let node2 = add_node(env, "node2", |n| n.spec.host_resources = no_reserve()).await;
     let (status, got) = set(
         &admin,
         json!({ "overcommit": { "cpu_pct": 100, "memory_pct": 100 } }),
@@ -888,7 +904,8 @@ async fn capacity_shows_limits_overrides_and_overflow() {
         one,
         json!({
             "cpu_pct": 100, "memory_pct": 100, "source": "cluster", "shared_threads": 4,
-            "normal_memory_mib": 8192, "vcpus_allocatable": 4, "memory_allocatable_mib": 8192,
+            "normal_memory_mib": 8192, "host_reserve_mib": 0, "vcpus_allocatable": 4,
+            "memory_allocatable_mib": 8192,
             "vcpus_committed": 4, "memory_committed_mib": 6000, "vcpus_defined": 4,
             "memory_defined_mib": 6000, "over_cpu": false, "over_memory": false
         })

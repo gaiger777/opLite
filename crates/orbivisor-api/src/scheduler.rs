@@ -481,6 +481,10 @@ impl Inventory {
                 Resource::Cpu => u64::from(a.shared_threads),
                 Resource::Memory => a.normal_memory_mib,
             },
+            reserve: match resource {
+                Resource::Cpu => 0,
+                Resource::Memory => a.host_reserve_mib,
+            },
             pct: match resource {
                 Resource::Cpu => a.cpu_pct,
                 Resource::Memory => a.memory_pct,
@@ -897,9 +901,26 @@ enum VmShape<'a> {
     Spec(Box<std::borrow::Cow<'a, VmSpec>>),
 }
 
-/// 노드의 보통 메모리: 노드 메모리에서 hugepages 풀을 뺀 것(계획 64 §7). 토폴로지가 없으면 노드 메모리 그대로다.
+/// 노드에서 VM에 줄 수 있는 보통 메모리: 노드 메모리에서 hugepages 풀(계획 64 §7)과 호스트 예약(계획 147 —
+/// [`overcommit::host_reserve`])을 뺀 것
 pub fn small_memory_mib(node: &Node) -> u64 {
-    overcommit::normal_memory_mib(node)
+    overcommit::vm_memory_mib(node)
+}
+
+/// 메모리가 모자란 까닭에 붙이는 말: 호스트 예약이 있으면 ` (after its 1433 MiB host reserve)`, 없으면 빈 글
+pub fn reserve_note(node: &Node) -> String {
+    match overcommit::host_reserve_mib(node) {
+        0 => String::new(),
+        r => format!(" (after its {r} MiB host reserve)"),
+    }
+}
+
+/// 오버커밋 한도가 없을 때의 노드 메모리 기준(HA 여유·균형 조정): 노드 메모리 − 호스트 예약(계획 147). hugepages 풀은
+/// 지금처럼 빼지 않는다.
+pub fn memory_less_reserve_mib(node: &Node) -> u64 {
+    node.status
+        .memory_mib
+        .saturating_sub(overcommit::host_reserve_mib(node))
 }
 
 /// [`Inventory::room`]: 노드에 남은 vCPU·보통 메모리(MiB)와, 한도가 있으면 그 할당 가능 몫
@@ -1002,6 +1023,8 @@ pub struct RoomRefusal {
     pub used: u64,
     /// 공유 스레드 수나 보통 메모리(MiB)
     pub base: u64,
+    /// 메모리면 보통 메모리에서 뺀 호스트 예약(MiB, 계획 147), CPU면 0
+    pub reserve: u64,
     pub pct: u16,
     pub need: u64,
 }
@@ -1030,6 +1053,11 @@ impl std::fmt::Display for RoomRefusal {
                 f,
                 "node {:?} has {left} of {} allocatable vCPUs left{what} ({} used; {} shared threads × {ratio}); the VM needs {} vCPUs",
                 self.node, self.allocatable, self.used, self.base, self.need
+            ),
+            Resource::Memory if self.reserve > 0 => write!(
+                f,
+                "node {:?} has {left} of {} MiB allocatable memory left{what} ({} MiB used; ({} MiB normal memory − {} MiB host reserve) × {ratio}); the VM needs {} MiB",
+                self.node, self.allocatable, self.used, self.base, self.reserve, self.need
             ),
             Resource::Memory => write!(
                 f,
@@ -2259,7 +2287,8 @@ fn ha_room(
     let member = |n: &Node| members.is_none_or(|m| m.contains(&n.name));
     let memory = |n: &Node| match &inv.limits {
         Some(l) => overcommit::allocatable(n, l).memory_mib,
-        None => n.status.memory_mib,
+        // 호스트 예약(계획 147)은 한도가 없어도 VM 자리가 아니다.
+        None => memory_less_reserve_mib(n),
     };
     let targets: Vec<&Node> = inv
         .nodes
@@ -2339,13 +2368,17 @@ mod tests {
         schedule(&Resource::new("me", spec.clone()), inv)
     }
 
+    /// 호스트 예약 없음(`reserved_memory_mib: 0` — 계획 147 앞의 셈을 보는 시험)
     fn node(memory_mib: u64) -> Node {
         let mut n = Resource::new(
             "n",
             NodeSpec {
                 folder: None,
                 sdn: None,
-                host_resources: None,
+                host_resources: Some(orbivisor_types::numa::HostResources {
+                    reserved_memory_mib: Some(0),
+                    ..Default::default()
+                }),
                 address: "a".into(),
                 maintenance: false,
                 witness: false,
@@ -4557,6 +4590,7 @@ mod tests {
         let mut n = node(16384);
         n.name = name.into();
         n.spec.host_resources = Some(numa::HostResources {
+            reserved_memory_mib: Some(0),
             reserved_cpus: Default::default(),
             dedicated_cpus: dedicated.parse().unwrap(),
             hugepages: Vec::new(),
@@ -4976,6 +5010,68 @@ mod tests {
             ..inv.clone()
         };
         assert_eq!(schedule(&wanted(30, 50_000), &old), Ok(n.id));
+    }
+
+    /// 계획 147: 호스트 예약(자동 — 8 GiB 노드는 1,433 MiB)은 남은 자리에서 빠지고, 한도의 거절 글이 예약을 말한다. 예약을
+    /// 넘은 노드(도는 VM은 그대로)는 새 켜기를 받지 않고, 예약 0은 옛 셈이다.
+    #[test]
+    fn the_host_reserve_comes_out_of_the_room_and_refusals_name_it() {
+        let mut n = node(8192);
+        n.spec.host_resources = None;
+        let none = Assign::default();
+        let mut inv = Inventory {
+            nodes: vec![n.clone()],
+            limits: limits(100, 100),
+            ..Inventory::default()
+        };
+        assert_eq!(inv.room(&n, &[], &none).memory_mib, 8192 - 1433);
+        assert_eq!(vm_fits(&wanted(1, 6759), &inv, &n, &none), Ok(()));
+        let err = vm_fits(&wanted(1, 6760), &inv, &n, &none).unwrap_err();
+        assert_eq!(
+            err,
+            r#"node "n" has 6759 of 6759 MiB allocatable memory left (0 MiB used; (8192 MiB normal memory − 1433 MiB host reserve) × 1.0); the VM needs 6760 MiB"#
+        );
+        assert_eq!(
+            room_starts(&wanted(1, 6760), &inv, &n).unwrap_err().code(),
+            "overcommit_memory"
+        );
+        // HA 비상 천장도 예약을 넘지 않는다.
+        let refusal = inv
+            .room_check_as(
+                &n,
+                RoomNeed {
+                    vcpus: 0,
+                    memory_mib: 6760,
+                },
+                &[],
+                &none,
+                Admission::Failover,
+            )
+            .unwrap_err();
+        assert!(refusal.failover);
+        // 예약을 넘어 도는 VM(예약이 생기기 전에 켠 것): 노드는 넘침(음수)이고 새 켜기는 거절이다.
+        inv.vms = vec![sized("big", 1, 7000, &n)];
+        assert_eq!(inv.room(&n, &[], &none).memory_mib, 6759 - 7000);
+        assert_eq!(
+            room_starts(&wanted(1, 128), &inv, &n).unwrap_err().code(),
+            "overcommit_memory"
+        );
+        // 한도가 없어도 남은 메모리(옮기기·늘리기·HA 여유가 보는 것)에서 빠진다.
+        let old = Inventory {
+            limits: None,
+            vms: Vec::new(),
+            ..inv.clone()
+        };
+        assert_eq!(old.free_memory_mib(&n, Uuid::nil()), 6759);
+        assert_eq!(reserve_note(&n), " (after its 1433 MiB host reserve)");
+        // 예약 0이면 옛 셈 그대로
+        let mut zero = n.clone();
+        zero.spec.host_resources = Some(numa::HostResources {
+            reserved_memory_mib: Some(0),
+            ..Default::default()
+        });
+        assert_eq!(old.free_memory_mib(&zero, Uuid::nil()), 8192);
+        assert_eq!(reserve_note(&zero), "");
     }
 
     /// 전용 CPU의 VM과 hugepages VM은 공유 vCPU·보통 메모리 몫에 들지 않고, 할당 가능도 전용 CPU·풀을 뺀 것이다.
