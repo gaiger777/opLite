@@ -193,6 +193,8 @@ export function VmBulkDialog({
   async function start() {
     const chosen = able;
     const name = snapshotName(new Date());
+    // 시작한 방식을 고정한다 — 옮긴 VM이 대상에 닿으면 기본 방식 계산이 콜드로 바뀌어 제목이 달라진다.
+    setMode(mode);
     setFrozen(new Set(chosen.map((vm) => vm.id)));
     setOutcomes(Object.fromEntries(chosen.map((vm) => [vm.id, { state: "requested" }])));
     onStarted();

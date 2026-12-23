@@ -1,7 +1,8 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 
+import { listKey } from "@/api/live";
 import { NodeDetailPage } from "@/nodes/NodeDetailPage";
 import { READINESS } from "@/test/capacity";
 import { expectNoAxeViolations } from "@/test/axe";
@@ -350,7 +351,7 @@ describe("moving the node's VMs to another node at once (plan 148)", () => {
         });
       }),
     );
-    renderPage(<NodeDetailPage />, vmsTab);
+    const { queryClient } = renderPage(<NodeDetailPage />, vmsTab);
     const table = await screen.findByRole("table", { name: "Virtual machines" });
     await within(table).findByRole("link", { name: "web" });
     // 고르기 전에는 일괄 막대가 없다
@@ -380,6 +381,19 @@ describe("moving the node's VMs to another node at once (plan 148)", () => {
         { key: web.id, node: "n3" },
       ].sort((a, b) => a.key.localeCompare(b.key)),
     );
+    // 시작한 방식은 그대로다 — 옮긴 VM이 대상 노드에 닿아 라이브로 할 VM이 없어져도(꺼진 VM은 콜드로 할 수
+    // 있다) 제목이 콜드로 바뀌지 않는다(랩에서 본 것).
+    const onC = (v: typeof web) => ({
+      ...v,
+      spec: { ...v.spec, node: "n3" },
+      status: { ...v.status, node: "n3" },
+    });
+    act(() => {
+      queryClient.setQueryData(listKey("vm"), { revision: 2, items: [onC(web), onC(app), off] });
+    });
+    // react-query는 구독자에게 타이머로 알린다
+    await within(dialog).findAllByText("node-c");
+    expect(screen.getByRole("dialog", { name: "Migrate 3 VMs" })).toBe(dialog);
     // 시작하면 고르기가 풀린다
     await userEvent.click(within(dialog).getByRole("button", { name: "Done" }));
     expect(screen.queryByRole("region", { name: "Bulk actions" })).not.toBeInTheDocument();
