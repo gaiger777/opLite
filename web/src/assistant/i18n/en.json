@@ -101,7 +101,11 @@
         "network": "Network",
         "hagroup": "HA group",
         "task": "Task",
-        "alert": "Alert"
+        "alert": "Alert",
+        "template": "Template",
+        "router": "Router",
+        "floatingip": "Floating IP",
+        "loadbalancer": "Load balancer"
       },
       "sort": {
         "cpu": "CPU",
@@ -621,6 +625,43 @@
       "numa": "Every node that could take it is ruled out by CPU or NUMA (node {{node}} lacks room for its dedicated CPUs, hugepages or NUMA layout)",
       "qemu_version": "No node runs the same or a newer QEMU than the VM (node {{node}} cannot receive it live) — upgrade QEMU on a node first",
       "overcommit": "The overcommit limits leave no node for it (it needs {{need_vcpus}} vCPUs and {{need_mib}} MiB). Most room: node {{node}} with {{left_vcpus}} of {{vcpus}} vCPUs and {{left_mib}} of {{total_mib}} MiB left"
+    },
+    "table": {
+      "column": {
+        "kind": "Kind",
+        "name": "Name",
+        "phase": "State",
+        "node_state": "Node state",
+        "node": "Node",
+        "vcpus": "vCPUs",
+        "memory_mib": "Memory (MiB)",
+        "severity": "Severity",
+        "rule": "Rule",
+        "subject": "Subject",
+        "state": "State",
+        "since": "Since",
+        "value": "Value",
+        "at": "At",
+        "op": "Operation",
+        "target": "Target",
+        "started_at": "Started",
+        "error": "Error"
+      },
+      "nodeState": {
+        "online": "Online",
+        "offline": "Offline",
+        "maintenance": "Maintenance",
+        "witness": "Witness"
+      },
+      "alertState": {
+        "pending": "Pending",
+        "firing": "Firing",
+        "resolved": "Resolved",
+        "event": "Event",
+        "test": "Test"
+      },
+      "more": "{{n}} more",
+      "all": "View all"
     }
   }
 }

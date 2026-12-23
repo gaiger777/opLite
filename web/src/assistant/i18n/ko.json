@@ -101,7 +101,11 @@
         "network": "네트워크",
         "hagroup": "HA 그룹",
         "task": "작업",
-        "alert": "경보"
+        "alert": "경보",
+        "template": "템플릿",
+        "router": "라우터",
+        "floatingip": "유동 IP",
+        "loadbalancer": "부하 분산기"
       },
       "sort": {
         "cpu": "CPU",
@@ -618,6 +622,43 @@
       "numa": "받을 수 있는 노드가 모두 CPU·NUMA 때문에 받지 못합니다(노드 {{node}}: 전용 CPU·hugepages·NUMA 자리가 모자람)",
       "qemu_version": "VM과 같거나 더 새 QEMU를 쓰는 노드가 없습니다(노드 {{node}}: 라이브로 받을 수 없음) — 먼저 다른 노드의 QEMU를 올리세요",
       "overcommit": "오버커밋 한도 때문에 받을 노드가 없습니다(vCPU {{need_vcpus}}개, 메모리 {{need_mib}} MiB 필요). 가장 여유 있는 노드 {{node}}에 vCPU {{left_vcpus}}/{{vcpus}}개, 메모리 {{left_mib}}/{{total_mib}} MiB가 남았습니다"
+    },
+    "table": {
+      "column": {
+        "kind": "종류",
+        "name": "이름",
+        "phase": "상태",
+        "node_state": "노드 상태",
+        "node": "노드",
+        "vcpus": "vCPU",
+        "memory_mib": "메모리(MiB)",
+        "severity": "심각도",
+        "rule": "규칙",
+        "subject": "대상",
+        "state": "상태",
+        "since": "발생 시각",
+        "value": "값",
+        "at": "시각",
+        "op": "작업",
+        "target": "대상",
+        "started_at": "시작 시각",
+        "error": "오류"
+      },
+      "nodeState": {
+        "online": "온라인",
+        "offline": "오프라인",
+        "maintenance": "유지보수",
+        "witness": "투표 전용 노드"
+      },
+      "alertState": {
+        "pending": "대기",
+        "firing": "울림",
+        "resolved": "해제",
+        "event": "이벤트",
+        "test": "시험 보내기"
+      },
+      "more": "외 {{n}}개",
+      "all": "전체 보기"
     }
   }
 }

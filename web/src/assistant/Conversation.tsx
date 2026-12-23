@@ -7,6 +7,7 @@ import { Link } from "react-router";
 
 import type { AiEvidence, AiProposal } from "@/assistant/api";
 import { explainCode, PROVIDER_CODES } from "@/assistant/errors";
+import { EvidenceTables } from "@/assistant/EvidenceTable";
 import { safeHref } from "@/assistant/href";
 import { ProposalCard } from "@/assistant/ProposalCard";
 import {
@@ -213,6 +214,7 @@ function TurnView({
           proposal && <ProposalCard key={id} proposal={proposal} owner={owner} onChange={onCard} />
         );
       })}
+      {!running && <EvidenceTables items={turn.evidence} onNavigate={onNavigate} />}
       {!running && <EvidenceList items={turn.evidence} onNavigate={onNavigate} />}
     </li>
   );
