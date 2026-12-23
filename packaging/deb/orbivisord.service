@@ -29,6 +29,14 @@ KillMode=process
 # Before=orbivisord.service(이름 바꾸기 앞의 스코프는 별칭 Before=opld.service — 같은 유닛)라 데몬이 끝난 뒤에 멈춘다.
 TimeoutStopSec=15min
 LimitNOFILE=1048576
+# 호스트 보호(계획 147): 메모리가 모자라면 OOM killer는 데몬이 아니라 VM(QEMU)을 고른다 — QEMU는 데몬이 띄울 때 0으로
+# 되돌린다. 데몬이 죽으면 HA 리스·watchdog을 놓쳐 노드가 펜싱된다.
+OOMScoreAdjust=-900
+# CPU가 붐벼도 데몬(Raft·HA 리스·API)이 먼저 돈다: VM 스코프(opl-vm-*.scope)는 기본 무게 100이다.
+CPUWeight=1000
+# 데몬 메모리를 회수에서 지킨다(평소 상주 몇백 MiB). VM 자리는 스케줄러의 호스트 예약 메모리가 따로 남긴다.
+MemoryMin=256M
+MemoryLow=512M
 
 [Install]
 WantedBy=multi-user.target

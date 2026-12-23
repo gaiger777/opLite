@@ -107,6 +107,13 @@ if grep -qx 'RestartSec=2' "$UNIT_DIR/orbivisord.service" && grep -qx 'StartLimi
 else
 	fail "유닛 다시 띄우기: $(grep -E '^(Restart|StartLimit)' "$UNIT_DIR/orbivisord.service")"
 fi
+# 호스트 보호(계획 147): OOM killer는 데몬보다 QEMU를 고르고, CPU가 붐벼도 데몬이 먼저 돌고, 데몬 메모리는 회수에서 지킨다.
+if grep -qx 'OOMScoreAdjust=-900' "$UNIT_DIR/orbivisord.service" && grep -qx 'CPUWeight=1000' "$UNIT_DIR/orbivisord.service" &&
+	grep -qx 'MemoryMin=256M' "$UNIT_DIR/orbivisord.service" && grep -qx 'MemoryLow=512M' "$UNIT_DIR/orbivisord.service"; then
+	ok "유닛은 OOMScoreAdjust=-900·CPUWeight=1000·MemoryMin=256M·MemoryLow=512M"
+else
+	fail "유닛 호스트 보호: $(grep -E '^(OOM|CPU|Memory)' "$UNIT_DIR/orbivisord.service")"
+fi
 # 내장 VIP(계획 46): 죽은 프로세스가 남긴 VIP를 멈춘 뒤 뗀다(SIGKILL 뒤에도 돈다).
 if grep -qx 'ExecStopPost=/usr/bin/orbivisord --release-vips' "$UNIT_DIR/orbivisord.service"; then
 	ok "유닛은 ExecStopPost로 남은 VIP를 뗀다"

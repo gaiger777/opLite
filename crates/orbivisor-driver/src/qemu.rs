@@ -676,13 +676,14 @@ impl QemuHypervisor {
         // 계획 99 §2: QEMU(와 그 모든 스레드)가 이 VM만의 core scheduling 쿠키를 물려받는다. 못 만들어도 VM은 띄운다(노드
         // 판정이 이미 된다고 했다 — 드문 실패).
         let core_sched = self.config.core_sched;
-        // SAFETY: setsid·prctl은 fork 뒤에 불러도 되는 시스템 호출 하나씩이다.
+        // SAFETY: setsid·prctl·open·write·close는 fork 뒤에 불러도 되는 시스템 호출 하나씩이다.
         unsafe {
             cmd.pre_exec(move || {
                 rustix::process::setsid()?;
                 if core_sched {
                     let _ = crate::core_sched::create_cookie();
                 }
+                reset_oom_score();
                 Ok(())
             });
         }
@@ -6074,6 +6075,25 @@ pub(crate) fn pin_child(cmd: &mut tokio::process::Command, cpus: &CpuSet) {
     }
     #[cfg(not(target_os = "linux"))]
     let _ = (cmd, cpus);
+}
+
+/// 자식(fork 뒤 exec 전)의 OOM 점수 조정을 0(커널 기본)으로 되돌린다(계획 147). orbivisord는 유닛의
+/// `OOMScoreAdjust=-900`으로 OOM killer가 거의 고르지 않게 되어 있고 자식은 그 값을 물려받으므로, 되돌리지 않으면 메모리가
+/// 모자랄 때 QEMU 대신 호스트의 다른 프로세스가 죽는다. 값을 올리는 것이라 권한이 필요 없다. 실패는 무시한다(VM은 띄운다).
+/// 메모리를 잡지 않는 시스템 호출만 쓴다(fork 뒤라 할당하지 않는다).
+fn reset_oom_score() {
+    #[cfg(target_os = "linux")]
+    // SAFETY: 경로는 NUL로 끝나는 고정 글이고, fd는 여기서 열고 닫는다.
+    unsafe {
+        let fd = libc::open(
+            c"/proc/self/oom_score_adj".as_ptr(),
+            libc::O_WRONLY | libc::O_CLOEXEC,
+        );
+        if fd >= 0 {
+            let _ = libc::write(fd, b"0".as_ptr().cast(), 1);
+            libc::close(fd);
+        }
+    }
 }
 
 /// 자식의 메모리 잠금 한도(`RLIMIT_MEMLOCK`)를 없앤다. opld가 root라 올릴 수 있고, 사용자를 내려도 그대로 물려받는다.
