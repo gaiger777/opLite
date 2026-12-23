@@ -498,3 +498,5 @@
 1 4d5ab053ff4ba8eeb270e20746346c73898442cc7699b320a0bc26edc79f645f
 # 계량 잃은 구간(UsageLedgerMember.lost, 장부 메타 키 lost — 옛 판은 모르는 키를 보지 않음) → 같은 번호
 1 6ef97ae6ab1a67bba1da2f0459a62583005c005f20f2094d1b1137146cb99474
+# AI 근거 표(AiEvidence.table, 선택 필드 — 옛 판은 모르는 필드를 보지 않음) → 같은 번호
+1 d6431aec563101bf991037d46227fc15d254dcb50cc78dadae3532980aa76e23
