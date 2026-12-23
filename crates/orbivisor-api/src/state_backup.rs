@@ -327,6 +327,36 @@ pub async fn run_state_backup(
 const PEER_TIMEOUT: Duration = Duration::from_secs(30);
 /// 다른 노드가 내려받기에 보내는 조각의 크기
 const CHUNK: usize = 1 << 20;
+/// 다른 노드에서 받아 옮기는 상태 백업 파일의 상한(클러스터 상태뿐이라 넉넉하다)
+const MAX_RELAY: u64 = 1 << 30;
+/// 다른 노드에서 파일 하나를 다 받을 시간
+const RELAY_DEADLINE: Duration = Duration::from_secs(300);
+
+/// 다른 노드가 보낸 조각을 모은다. 알린 크기(`size`)나 [`MAX_RELAY`]를 넘거나, 끝에 크기가 다르면 오류 글.
+async fn relay_bytes(size: Option<u64>, mut rx: DownloadStream) -> Result<Vec<u8>, String> {
+    if size.is_some_and(|n| n > MAX_RELAY) {
+        return Err(format!("the file is larger than {MAX_RELAY} bytes"));
+    }
+    let limit = size.unwrap_or(MAX_RELAY);
+    let mut bytes = Vec::new();
+    loop {
+        match rx.recv().await {
+            Some(Ok(DownloadPiece::Data(d))) => {
+                if bytes.len() as u64 + d.len() as u64 > limit {
+                    return Err("the node sent more bytes than it announced".into());
+                }
+                bytes.extend_from_slice(&d);
+            }
+            Some(Ok(DownloadPiece::Done { .. })) => break,
+            Some(Err(e)) => return Err(e),
+            None => return Err("the download ended early".into()),
+        }
+    }
+    if size.is_some_and(|n| n != bytes.len() as u64) {
+        return Err("the download ended early".into());
+    }
+    Ok(bytes)
+}
 
 /// 상태 백업 저장소를 읽을 곳
 enum Located {
@@ -416,7 +446,11 @@ fn from_fault(state: &AppState, node: Uuid, store: &str, f: FileRestoreFault) ->
             .unwrap_or(&f.message);
         return owner_unreachable(state, node, store, why);
     }
-    let status = StatusCode::from_u16(f.status).unwrap_or(StatusCode::BAD_GATEWAY);
+    // 다른 노드가 알린 상태는 오류(400~599)만 믿는다.
+    let status = StatusCode::from_u16(f.status)
+        .ok()
+        .filter(|s| s.is_client_error() || s.is_server_error())
+        .unwrap_or(StatusCode::BAD_GATEWAY);
     let code = CODES
         .iter()
         .find(|c| **c == f.code)
@@ -599,36 +633,39 @@ pub async fn download_state_backup_file(
             "{name:?} is not a state backup file name (YYYYMMDDTHHMMSSZ.osb)"
         )));
     }
-    audit.detail(format!("state-backup download {name}"));
-    let bytes = match locate(&state)? {
+    let located = locate(&state)?;
+    match &located {
+        Located::Owner { node, .. } => audit.detail(format!(
+            "state-backup download {name} via {}",
+            node_name(&state, *node).unwrap_or_else(|_| node.to_string())
+        )),
+        Located::Here(..) => audit.detail(format!("state-backup download {name}")),
+    }
+    let bytes = match located {
         Located::Here(backend, cluster_id) => {
             read_file(backend.as_ref(), cluster_id, &name).await?
         }
         Located::Owner { node, store } => {
             let (peers, addr) = owner_link(&state, node, &store)?;
             let req = StateBackupDownloadRequest { name: name.clone() };
-            let (_, mut rx) = peers
+            let (head, rx) = peers
                 .state_backup_download(NodeId(node), &addr, req, PEER_TIMEOUT)
                 .await
                 .map_err(|f| from_fault(&state, node, &store, f))?;
-            // 파일은 작다(클러스터 상태뿐) — 다 받은 뒤 보낸다(도중에 끊기면 잘린 파일 대신 503).
-            let mut bytes = Vec::new();
-            loop {
-                match rx.recv().await {
-                    Some(Ok(DownloadPiece::Data(d))) => bytes.extend_from_slice(&d),
-                    Some(Ok(DownloadPiece::Done { .. })) => break,
-                    Some(Err(e)) => return Err(owner_unreachable(&state, node, &store, &e)),
-                    None => {
-                        return Err(owner_unreachable(
-                            &state,
-                            node,
-                            &store,
-                            "the download ended early",
-                        ));
-                    }
+            // 파일은 작다(클러스터 상태뿐) — 다 받은 뒤 보낸다(도중에 끊기면 잘린 파일 대신 503). 받는 양과 시간에
+            // 상한을 둔다(멈춘 노드나 큰 값을 알리는 노드가 이 노드의 요청·메모리를 붙잡지 않게).
+            match tokio::time::timeout(RELAY_DEADLINE, relay_bytes(head.size, rx)).await {
+                Ok(Ok(bytes)) => bytes,
+                Ok(Err(why)) => return Err(owner_unreachable(&state, node, &store, &why)),
+                Err(_) => {
+                    return Err(owner_unreachable(
+                        &state,
+                        node,
+                        &store,
+                        "the download did not finish in time",
+                    ));
                 }
             }
-            bytes
         }
     };
     Ok((
@@ -906,4 +943,47 @@ pub(crate) fn no_recent_backup(cluster: &Cluster, now: u64) -> Result<bool, Clus
     Ok(stored(cluster)?
         .and_then(|s| s.status.last_ok)
         .is_none_or(|t| t + RECENT_SECS <= now))
+}
+
+#[cfg(test)]
+mod relay_tests {
+    use super::*;
+
+    async fn relay(size: Option<u64>, pieces: Vec<DownloadPiece>) -> Result<Vec<u8>, String> {
+        let (tx, rx) = tokio::sync::mpsc::channel(8);
+        for p in pieces {
+            tx.send(Ok(p)).await.unwrap();
+        }
+        drop(tx);
+        relay_bytes(size, rx).await
+    }
+
+    fn data(b: &'static [u8]) -> DownloadPiece {
+        DownloadPiece::Data(b.into())
+    }
+
+    #[tokio::test]
+    async fn the_relay_keeps_to_the_announced_size() {
+        let done = DownloadPiece::Done { entries: 1 };
+        assert_eq!(
+            relay(Some(4), vec![data(b"ab"), data(b"cd"), done.clone()]).await,
+            Ok(b"abcd".to_vec())
+        );
+        assert!(
+            relay(Some(3), vec![data(b"ab"), data(b"cd"), done.clone()])
+                .await
+                .is_err()
+        );
+        assert!(
+            relay(Some(5), vec![data(b"ab"), data(b"cd"), done.clone()])
+                .await
+                .is_err()
+        );
+        assert!(
+            relay(Some(MAX_RELAY + 1), vec![done.clone()])
+                .await
+                .is_err()
+        );
+        assert!(relay(Some(4), vec![data(b"ab")]).await.is_err());
+    }
 }
