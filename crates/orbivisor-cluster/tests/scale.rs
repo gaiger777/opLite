@@ -43,6 +43,7 @@ use orbivisor_types::node::{NodeSpec, NodeStatus};
 use orbivisor_types::placement::{LoadSummary, VmLoad};
 use orbivisor_types::resource::Resource;
 use orbivisor_types::runtime::ImageFormat;
+use orbivisor_types::settings::{SETTINGS_NAME, SettingsSpec};
 use orbivisor_types::storage::VolumeSpec;
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
@@ -652,6 +653,15 @@ async fn hundreds_of_nodes_do_not_slow_the_leader() {
         ..ClusterStatus::default()
     };
     h.get(leader).create(&info).await.unwrap();
+    // 이 시나리오는 투표 멤버 다섯을 전제한다(기본값은 3)
+    let settings = SettingsSpec {
+        voters: Some(VOTERS as u8),
+        ..SettingsSpec::default()
+    };
+    h.get(leader)
+        .create(&Resource::new(SETTINGS_NAME, settings))
+        .await
+        .unwrap();
     for i in 1..=n {
         h.register(leader, i).await;
     }
