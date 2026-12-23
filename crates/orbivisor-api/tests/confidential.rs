@@ -557,6 +557,43 @@ async fn a_drain_follows_the_gpu_policy_for_confidential_vms() {
     );
 }
 
+/// 계획 149: 비우기는 꺼서 옮기기도 보내기 칸 수(기본 2)만큼 함께 한다 — 두 `vm-move-cold` Task가 겹쳐 돈다. 함께 도는
+/// 옮기기는 대상의 자리를 잡은 것으로 세므로, 자리가 하나씩인 cvm2·cvm3에 하나씩 간다.
+#[tokio::test]
+async fn a_drain_moves_cold_vms_together_and_counts_their_slots() {
+    let rig = Rig::start(Some(caps(CvmState::Ready, None)), Some(1), &[]).await;
+    let env = &rig.env;
+    let admin = env.admin().await;
+    let cvm3 = add_node(env, "cvm3", Some(caps(CvmState::Ready, Some(1))), 60).await;
+    let fake3 = fake_reconciler(env.cluster.clone(), vec![cvm3]);
+    let restart = json!({ "gpu_policy": "restart" });
+    rig.running(&admin, "c1", env.node, restart.clone()).await;
+    rig.running(&admin, "c2", env.node, restart).await;
+    let task = drain(&admin, "node1").await;
+    assert_eq!(task["status"]["state"], "succeeded", "{task}");
+    let nodes: std::collections::BTreeSet<_> = ["c1", "c2"]
+        .iter()
+        .map(|n| rig.vm(n).spec.node.unwrap())
+        .collect();
+    assert_eq!(nodes, [rig.cvm2, cvm3].into_iter().collect());
+    let (status, tasks) = admin.get("/tasks").await;
+    assert_eq!(status, StatusCode::OK, "{tasks}");
+    let mut spans: Vec<(u64, u64)> = tasks["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|t| t["spec"]["op"]["kind"] == "vm-move-cold")
+        .map(|t| {
+            let at = |k: &str| t["status"][k].as_u64().unwrap();
+            (at("started_at"), at("finished_at"))
+        })
+        .collect();
+    spans.sort();
+    assert_eq!(spans.len(), 2, "{tasks}");
+    assert!(spans[1].0 < spans[0].1, "cold moves ran one after the other: {spans:?}");
+    fake3.abort();
+}
+
 /// HA: 기밀 VM의 노드가 죽으면 그 기술이 ready인 노드(cvm2)에서 다시 켠다 — 능력 없는 node1·plain에는 켜지 않는다.
 #[tokio::test]
 async fn ha_restarts_a_confidential_vm_only_on_a_ready_node() {

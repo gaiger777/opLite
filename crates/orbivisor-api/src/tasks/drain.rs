@@ -1,6 +1,6 @@
 //! 노드 비우기 Task(설계 §3.2): 비울 노드의 실행 중인 VM을 줄 순서(HA 우선순위 높은 VM, 메모리 작은 VM, 이름 — 계획 118)로
-//! 보내기 칸 수(설정 `migration.send`, 기본 2)만큼 함께 다른 노드로 라이브 마이그레이션한다(입장 제어가 몫을 나눈다). 묶음과
-//! 꺼서 옮기기는 혼자 간다. 클러스터 업그레이드가 "잠깐 멈춤"으로 고른 VM은 남기고 "꺼서 옮기기"는 꺼서 옮긴다. 옮기지 못한 VM은 건너뛰고 끝에 이유와 함께 실패로 알린다. 이 노드로 들어오던
+//! 보내기 칸 수(설정 `migration.send`, 기본 2)만큼 함께 다른 노드로 라이브 마이그레이션한다(입장 제어가 몫을 나눈다). 꺼서 옮기기도
+//! 같은 칸 수 안에서 함께 간다(계획 149). 묶음은 혼자 간다. 클러스터 업그레이드가 "잠깐 멈춤"으로 고른 VM은 남기고 "꺼서 옮기기"는 꺼서 옮긴다. 옮기지 못한 VM은 건너뛰고 끝에 이유와 함께 실패로 알린다. 이 노드로 들어오던
 //! 마이그레이션은 끝나기를 기다려 그 VM도 옮기므로, 성공하면 노드가 비어 있다. hard `affinity`로 묶인 VM은
 //! 묶음 전체를 받을 수 있는 노드로 차례로 옮긴다(첫 VM이 간 뒤 나머지는 규칙 때문에 그 노드로만 간다). 그 노드의
 //! 파일 복원 세션(계획 69)은 먼저 닫는다. GPU VM(계획 94-5)·기밀 VM(계획 106)은 라이브로 옮기지 않고 VM의 `gpu_policy`대로
@@ -143,13 +143,6 @@ pub(super) async fn drain(ctx: &Ctx, node: Uuid) -> Result<(), String> {
         }
         let cold = crate::scheduler::cold_only(&vm).is_some()
             || actions.get(&vm.id) == Some(&VmAction::Cold);
-        // 꺼서 옮기기·묶음은 혼자 간다(도는 옮기기가 끝나기를 먼저 기다린다).
-        if cold && !inflight.is_empty() {
-            if let Some(done) = inflight.next().await {
-                settle_outcome(done, &mut planned, &mut moved, &mut gone, &mut not_moved);
-            }
-            continue;
-        }
         let reason = if moved.contains(&vm.id) {
             Some("moved back during the drain".to_string())
         } else if gone.get(&vm.id).is_some_and(|n| *n >= MAX_GONE) {
@@ -159,16 +152,26 @@ pub(super) async fn drain(ctx: &Ctx, node: Uuid) -> Result<(), String> {
             let mut scoring = score::scorer(&state, true).await;
             scoring.loads = scoring.loads.without_vms();
             let scorer = scoring.scorer();
-            let outcome = if let Some(why) = crate::scheduler::cold_only(&vm) {
-                let outcome = move_gpu_vm(ctx, &state, node, &vm, &scorer, false).await?;
-                if matches!(outcome, Outcome::GpuBlocked) {
+            // 계획 149: 꺼서 옮기기도 Task를 낸 뒤 함께 도는 옮기기로 기다린다.
+            let begun = if cold {
+                let why = crate::scheduler::cold_only(&vm);
+                let begun =
+                    match move_gpu_vm(ctx, &state, node, &vm, &scorer, &planned, why.is_none())
+                        .await
+                    {
+                        Ok(begun) => begun,
+                        // 이미 낸 옮기기가 끝나기를 기다린 뒤 멈춘다(맨 위와 같다).
+                        Err(e) => {
+                            while inflight.next().await.is_some() {}
+                            return Err(e);
+                        }
+                    };
+                if let (Some(why), Begin::Done(Outcome::GpuBlocked)) = (why, &begun) {
                     gpu_blocked.insert(vm.id, why);
                 }
-                outcome
-            } else if cold {
-                move_gpu_vm(ctx, &state, node, &vm, &scorer, true).await?
+                Ok(begun)
             } else {
-                match begin_move(
+                begin_move(
                     ctx,
                     &state,
                     node,
@@ -179,30 +182,24 @@ pub(super) async fn drain(ctx: &Ctx, node: Uuid) -> Result<(), String> {
                     inflight.is_empty(),
                 )
                 .await
-                {
-                    // 유지보수가 끝났다(그 오류뿐이다) — 맨 위에서 도는 옮기기를 기다린 뒤 멈춘다.
-                    Err(_) => continue,
-                    Ok(Begin::Done(outcome)) => outcome,
-                    Ok(Begin::Deferred) => {
-                        if let Some(done) = inflight.next().await {
-                            settle_outcome(
-                                done,
-                                &mut planned,
-                                &mut moved,
-                                &mut gone,
-                                &mut not_moved,
-                            );
-                        }
-                        continue;
+            };
+            let outcome = match begun {
+                // 유지보수가 끝났다(그 오류뿐이다) — 맨 위에서 도는 옮기기를 기다린 뒤 멈춘다.
+                Err(_) => continue,
+                Ok(Begin::Done(outcome)) => outcome,
+                Ok(Begin::Deferred) => {
+                    if let Some(done) = inflight.next().await {
+                        settle_outcome(done, &mut planned, &mut moved, &mut gone, &mut not_moved);
                     }
-                    Ok(Begin::Started { task, target, wait }) => {
-                        planned.insert(vm.id, target);
-                        let (id, name) = (vm.id, vm.name.clone());
-                        inflight.push(Box::pin(async move {
-                            (id, name, wait_migration(ctx, task, wait).await)
-                        }));
-                        continue;
-                    }
+                    continue;
+                }
+                Ok(Begin::Started { task, target, wait }) => {
+                    planned.insert(vm.id, target);
+                    let (id, name) = (vm.id, vm.name.clone());
+                    inflight.push(Box::pin(async move {
+                        (id, name, wait_migration(ctx, task, wait).await)
+                    }));
+                    continue;
                 }
             };
             outcome_reason(vm.id, outcome, &mut moved, &mut gone, &mut not_moved)
@@ -308,20 +305,23 @@ const GPU_BLOCK: &str =
     "gpu_policy block: stop it, move it with `vm move --cold` or set gpu_policy restart or stop";
 
 /// GPU VM·기밀 VM 하나를 그 정책대로 다룬다(계획 94-5·106): `block`은 남기고, `restart`는 받을 노드를 켤 때의 조건(GPU 자리)으로 골라 꺼서
-/// 옮기고 그 Task를 기다리며, `stop`은 끄고 꺼지기를 기다린다.
+/// 옮기는 Task를 내며(기다리는 것은 부르는 쪽 — 계획 149), `stop`은 끄고 꺼지기를 기다린다. `planned`(함께 도는 옮기기)는
+/// 대상의 자리(메모리·GPU)를 잡은 것으로 센다.
 async fn move_gpu_vm(
     ctx: &Ctx,
     state: &AppState,
     node: Uuid,
     vm: &Vm,
     scorer: &Scorer<'_>,
+    planned: &HashMap<Uuid, Uuid>,
     force_cold: bool,
-) -> Result<Outcome, String> {
+) -> Result<Begin, String> {
     use orbivisor_types::gpu::GpuMovePolicy;
+    let done = |o| Ok(Begin::Done(o));
     match settle(ctx, node, vm.id).await {
         Ok(true) => {}
-        Ok(false) => return Ok(Outcome::Gone),
-        Err(e) => return Ok(Outcome::NotMoved(e)),
+        Ok(false) => return done(Outcome::Gone),
+        Err(e) => return done(Outcome::NotMoved(e)),
     }
     in_maintenance(ctx, node)?;
     // 계획 118: 업그레이드에서 "꺼서 옮기기"를 고른 VM
@@ -331,7 +331,7 @@ async fn move_gpu_vm(
         crate::scheduler::gpu_policy(vm, crate::scheduler::cluster_gpu_policy(&ctx.cluster))
     };
     match policy {
-        GpuMovePolicy::Block => Ok(Outcome::GpuBlocked),
+        GpuMovePolicy::Block => done(Outcome::GpuBlocked),
         GpuMovePolicy::Stop => {
             if let Err(e) = crate::vms::modify_spec(state, vm.id, |spec| {
                 spec.power = PowerState::Stopped;
@@ -339,7 +339,7 @@ async fn move_gpu_vm(
             })
             .await
             {
-                return Ok(Outcome::NotMoved(e.message));
+                return done(Outcome::NotMoved(e.message));
             }
             let deadline = Instant::now() + ctx.config.migration_timeout;
             loop {
@@ -348,35 +348,38 @@ async fn move_gpu_vm(
                     .get::<VmSpec>(vm.id)
                     .map_err(|e| e.to_string())?
                 else {
-                    return Ok(Outcome::Gone);
+                    return done(Outcome::Gone);
                 };
                 if now.spec.power == PowerState::Running {
-                    return Ok(Outcome::NotMoved("started again during the drain".into()));
+                    return done(Outcome::NotMoved("started again during the drain".into()));
                 }
                 if matches!(now.status.phase, VmPhase::Stopped | VmPhase::Failed) {
-                    return Ok(Outcome::Moved);
+                    return done(Outcome::Moved);
                 }
                 if Instant::now() >= deadline {
-                    return Ok(Outcome::NotMoved("did not stop in time".into()));
+                    return done(Outcome::NotMoved("did not stop in time".into()));
                 }
                 tokio::time::sleep(ctx.config.poll_interval).await;
             }
         }
         GpuMovePolicy::Restart => {
-            let inv = match Inventory::load(&ctx.cluster) {
+            let mut inv = match Inventory::load(&ctx.cluster) {
                 Ok(inv) => inv,
-                Err(e) => return Ok(Outcome::NotMoved(e.to_string())),
+                Err(e) => return done(Outcome::NotMoved(e.to_string())),
             };
+            mark_planned(&mut inv, planned);
             // 이 노드는 유지보수라 고르지 않는다. 받을 노드가 없으면 그 까닭(GPU 자리면 무엇이 모자란지)이다.
             let target = match crate::scheduler::schedule_with(vm, &inv, scorer) {
                 Ok(target) => target,
-                Err(e) => return Ok(Outcome::NotMoved(e.to_string())),
+                Err(e) => return done(Outcome::NotMoved(e.to_string())),
             };
             match crate::vms::start_cold_move(state, vm.id, target, node).await {
-                Ok(task) => {
-                    Ok(wait_migration(ctx, task.id, migration_wait(&ctx.config, false)).await)
-                }
-                Err(e) => Ok(rejected(e)),
+                Ok(task) => Ok(Begin::Started {
+                    task: task.id,
+                    target,
+                    wait: migration_wait(&ctx.config, false),
+                }),
+                Err(e) => done(rejected(e)),
             }
         }
     }
@@ -455,6 +458,22 @@ async fn wait_for_incoming(
     }
 }
 
+/// 함께 도는 옮기기(`planned`: VM → 대상)가 아직 `Migrating`이 아니어도(입장 제어 줄, 꺼서 옮기기는 노드를 바꾸기 전까지)
+/// 대상의 자리(메모리·CPU·GPU)를 잡은 것으로 센다(계획 118·149).
+fn mark_planned(inv: &mut Inventory, planned: &HashMap<Uuid, Uuid>) {
+    for v in inv.vms.iter_mut() {
+        if let Some(target) = planned.get(&v.id)
+            && v.status.migration.is_none()
+        {
+            v.status.migration = Some(MigrationStatus {
+                node: *target,
+                task: Uuid::nil(),
+                disks: Vec::new(),
+            });
+        }
+    }
+}
+
 /// 함께 도는 이동 하나(VM, 이름, 결과)
 type Moving<'a> = Pin<Box<dyn Future<Output = (Uuid, String, Outcome)> + Send + 'a>>;
 
@@ -498,17 +517,7 @@ async fn begin_move(
         Ok(inv) => inv,
         Err(e) => return done(Outcome::NotMoved(e.to_string())),
     };
-    for v in inv.vms.iter_mut() {
-        if let Some(target) = planned.get(&v.id)
-            && v.status.migration.is_none()
-        {
-            v.status.migration = Some(MigrationStatus {
-                node: *target,
-                task: Uuid::nil(),
-                disks: Vec::new(),
-            });
-        }
-    }
+    mark_planned(&mut inv, planned);
     // 함께 옮길 묶음(첫째가 이 VM)과 구성원마다 옮길 디스크. 노드 로컬 풀의 디스크는 대상 노드의 같은 이름
     // 풀로 복사한다(`pool`은 주지 않는다).
     let bundle = bundle(vm, node, &inv);
