@@ -619,8 +619,47 @@ pub fn project_forecast(v: &Value) -> Value {
             out[key] = Value::Array(items.iter().map(|i| trends(i, today)).collect());
         }
     }
+    out["soonest"] = soonest(&out);
     out
 }
+
+/// 가까운 날짜 순 목록 — 작은 모델이 묶음(클러스터·노드·풀)을 다 훑다가 날짜를 섞지 않게, 주의·가득 날짜가 있는 추세만
+/// 가장 이른 날짜 순으로 [`SOONEST_CAP`]개. 이름은 `node`·`pool` 키 그대로라 가명 처리도 같다.
+fn soonest(out: &Value) -> Value {
+    let mut rows: Vec<(String, Value)> = Vec::new();
+    let mut add = |scope: &str, owner: &Value| {
+        let Some(map) = owner.as_object() else { return };
+        for (resource, t) in map {
+            let date = [&t["warn_at"], &t["full_at"]]
+                .into_iter()
+                .filter_map(Value::as_str)
+                .min();
+            let Some(date) = date else { continue };
+            let mut row = json!({ "scope": scope, "resource": resource });
+            for k in ["node", "pool"] {
+                if let Some(v) = owner.get(k) {
+                    row[k] = v.clone();
+                }
+            }
+            for k in ["warn_at", "days_until_warn", "full_at", "days_until_full"] {
+                if let Some(v) = t.get(k) {
+                    row[k] = v.clone();
+                }
+            }
+            rows.push((date.to_string(), row));
+        }
+    };
+    add("cluster", &out["cluster"]);
+    for (key, scope) in [("nodes", "node"), ("pools", "pool")] {
+        for item in out[key].as_array().into_iter().flatten() {
+            add(scope, item);
+        }
+    }
+    rows.sort_by(|a, b| a.0.cmp(&b.0));
+    Value::Array(rows.into_iter().take(SOONEST_CAP).map(|(_, r)| r).collect())
+}
+
+const SOONEST_CAP: usize = 8;
 
 const DAY_MS: i64 = 86_400_000;
 
@@ -1172,6 +1211,48 @@ mod tests {
             json!({ "earliest": "2027-01-02", "latest": "2027-02-01" })
         );
         assert!(!p.to_string().contains(&(today - day).to_string()), "{p}");
+        // 가까운 순 목록: 날짜 있는 추세만, 이름 키 그대로
+        assert_eq!(
+            p["soonest"],
+            json!([{ "scope": "node", "resource": "memory_alloc", "node": "svc01",
+                "warn_at": "2026-12-29", "days_until_warn": 6, "full_at": "2027-01-12", "days_until_full": 20 }])
+        );
+    }
+
+    #[test]
+    fn soonest_sorts_by_the_earliest_date_across_nodes_and_pools() {
+        let day = 86_400_000_i64;
+        let today = 1_797_984_000_000_i64;
+        let ok = |warn: Option<i64>, full: i64| {
+            let mut t = json!({ "status": "ok", "unit": "bytes", "horizon_days": 84, "full_at": today + full * day });
+            if let Some(w) = warn {
+                t["warn_at"] = json!(today + w * day);
+            }
+            t
+        };
+        let v = json!({
+            "generated_at": today,
+            "cluster": { "cpu": { "status": "beyond_horizon", "unit": "cores", "horizon_days": 84 } },
+            "nodes": [{ "id": "n1", "node": "svc01", "data_fs": ok(None, 9), "memory_alloc": ok(Some(14), 24) }],
+            "pools": [{ "id": "p1", "pool": "labsan", "node": "svc02", "used": ok(Some(27), 39) }],
+        });
+        let s = project_forecast(&v)["soonest"].clone();
+        let order: Vec<_> = s
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| format!("{} {}", r["scope"], r["resource"]))
+            .collect();
+        assert_eq!(
+            order,
+            [
+                r#""node" "data_fs""#,
+                r#""node" "memory_alloc""#,
+                r#""pool" "used""#
+            ]
+        );
+        assert_eq!(s[2]["pool"], "labsan");
+        assert_eq!(s[2]["full_at"], "2027-01-31");
     }
 
     #[test]

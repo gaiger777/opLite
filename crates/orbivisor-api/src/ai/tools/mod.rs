@@ -253,7 +253,7 @@ fn all() -> Vec<ToolDef> {
             name: "capacity",
             group: Capacity,
             description: "Capacity planning. view=forecast: per resource when it reaches warning and full at the \
-                current growth (runway). view=ha_readiness: whether the cluster survives losing a node (N+1). \
+                current growth (runway); `soonest` lists the dated ones earliest first. view=ha_readiness: whether the cluster survives losing a node (N+1). \
                 view=simulate: what happens if a node is drained (drain_node) or nodes fail (fail_nodes) — which \
                 VMs move where and which cannot; nothing is changed. view=recommendations: moves the balancer \
                 suggests now. Forecasts are extrapolations of recorded history, not guarantees.",
