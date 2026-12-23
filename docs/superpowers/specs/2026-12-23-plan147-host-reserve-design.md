@@ -83,7 +83,7 @@
 
 - **새 권한 없음:** 예약은 노드 설정의 한 칸이다 — 지금 `PUT /nodes/{key}`와 같은 권한 검사(`authorize(Write, node)`, 루트 `cluster.admin`)를 지난다.
   viewer는 403(통합 시험). 읽기(`GET /capacity`)는 지금처럼 루트 `cluster.read`.
-- **경계 검사:** `u64` 칸 — VM 몫 512 MiB를 남겨야 하고(`mib + 512 ≤ 보통 메모리`, 덧셈은 보통 메모리 이하 값에서만 — `u64::MAX/2`도 400), 저장된 값이
+- **경계 검사:** `u64` 칸 — VM 몫 512 MiB를 남겨야 하고(`mib + 512 ≤ 보통 메모리`, 포화 덧셈 — `u64::MAX`도 400), 저장된 값이
   메모리보다 커도(메모리가 줄어든 노드) 셈은 보통 메모리에서 잘린다(`min`, `saturating_sub`). 자동 셈은 `memory × 5 / 100`(MemTotal은 노드가 알린 값 —
   u64 넘침 없음). 웹·CLI는 숫자 형식만 보고 판정은 서버가 한다.
 - **감사:** 바뀔 때 `node set <n> host_resources … reserved_memory=4096MiB`(지금 감사 길 그대로).

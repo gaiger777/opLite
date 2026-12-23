@@ -573,7 +573,7 @@ pub fn vm_memory_mib(node: &Node) -> u64 {
 /// 않았으면(0) 보지 않는다.
 pub fn check_host_reserve(node: &Node, mib: u64) -> Result<(), String> {
     let normal = normal_memory_mib(node);
-    if node.status.memory_mib == 0 || mib + MIN_VM_MEMORY_MIB <= normal {
+    if node.status.memory_mib == 0 || mib.saturating_add(MIN_VM_MEMORY_MIB) <= normal {
         return Ok(());
     }
     Err(format!(
@@ -1102,6 +1102,8 @@ mod tests {
         let pools = topo_node(8, 16384, 1024, "", "");
         assert!(check_host_reserve(&pools, 14336 - 512).is_ok());
         assert!(check_host_reserve(&pools, 14336 - 511).is_err());
+        // 넘치는 값도 거절(덧셈이 돌아 감기지 않는다)
+        assert!(check_host_reserve(&n, u64::MAX).is_err());
         assert!(check_host_reserve(&auto_node(8, 0), 1 << 20).is_ok());
     }
 }
