@@ -598,7 +598,7 @@ enum NodeCmd {
     /// 노드의 SDN 설정(계획 66): 공급자 네트워크가 쓰는 physnet(Linux 브리지)과 게이트웨이 우선순위를 보이거나 바꾼다.
     /// 준 칸만 바꾼다(admin).
     Sdn(crate::routing::NodeSdnArgs),
-    /// 노드의 호스트 자원 설정(예약·전용 CPU, 실행 중 hugepages 예약)을 보이거나 바꾼다. 준 칸만 바꾼다.
+    /// 노드의 호스트 자원 설정(예약·전용 CPU, 실행 중 hugepages 예약, 호스트 예약 메모리)을 보이거나 바꾼다. 준 칸만 바꾼다.
     Resources {
         node: String,
         #[command(flatten)]

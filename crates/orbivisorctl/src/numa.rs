@@ -699,12 +699,34 @@ pub(crate) struct ResourcesArgs {
     /// 예약은 커널의 수를 그대로 둔다.
     #[arg(long, value_name = "SIZE:COUNT[@NODE],...")]
     pub hugepages: Option<String>,
+    /// 호스트 예약 메모리(MiB, 계획 147): VM 자리에서 빼고 호스트 OS·Orbivisor·QEMU 덧몫으로 남긴다. `auto`는 자동
+    /// (1 GiB + 노드 메모리의 5 %, 8 GiB까지), 0은 남기지 않음.
+    #[arg(long, value_name = "MIB|auto", value_parser = parse_reserved_memory)]
+    pub reserved_memory: Option<ReservedMemory>,
     /// 설정을 지운다(공유 CPU = 모든 CPU, 지금과 같다).
-    #[arg(long, conflicts_with_all = ["reserved_cpus", "dedicated_cpus", "hugepages"])]
+    #[arg(long, conflicts_with_all = ["reserved_cpus", "dedicated_cpus", "hugepages", "reserved_memory"])]
     pub clear: bool,
     /// 도는 VM의 pCPU·hugepages를 빼앗아도 쓴다(409 `host_cpus_in_use`·`hugepages_in_use`를 넘김).
     #[arg(long)]
     pub force: bool,
+}
+
+/// `--reserved-memory`의 값
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ReservedMemory {
+    /// 자동(칸을 뺀다)
+    Auto,
+    Mib(u64),
+}
+
+fn parse_reserved_memory(s: &str) -> Result<ReservedMemory, String> {
+    match s.trim() {
+        "auto" => Ok(ReservedMemory::Auto),
+        v => v
+            .parse()
+            .map(ReservedMemory::Mib)
+            .map_err(|_| format!("invalid --reserved-memory {s:?}: use MiB (2048) or auto")),
+    }
 }
 
 impl ResourcesArgs {
@@ -712,6 +734,7 @@ impl ResourcesArgs {
         self.reserved_cpus.is_some()
             || self.dedicated_cpus.is_some()
             || self.hugepages.is_some()
+            || self.reserved_memory.is_some()
             || self.clear
     }
 }
@@ -769,10 +792,20 @@ pub(crate) fn resources_body(current: &Value, args: &ResourcesArgs) -> anyhow::R
             r.insert("hugepages".into(), list);
         }
     }
+    match args.reserved_memory {
+        None => {}
+        Some(ReservedMemory::Auto) => {
+            r.remove("reserved_memory_mib");
+        }
+        Some(ReservedMemory::Mib(mib)) => {
+            r.insert("reserved_memory_mib".into(), json!(mib));
+        }
+    }
     Ok(Value::Object(r))
 }
 
-/// 설정의 짧은 이름(`dedicated=4-31 reserved=0-1 hugepages=2M:1024@0`, 없으면 `none`)
+/// 설정의 짧은 이름(`dedicated=4-31 reserved=0-1 hugepages=2M:1024@0 reserved_memory=2048MiB`, 없으면 `none` — 호스트
+/// 예약 메모리를 정하지 않았으면 자동이다)
 fn resources_text(r: &Value) -> String {
     let mut parts = Vec::new();
     for (key, label) in [
@@ -797,6 +830,9 @@ fn resources_text(r: &Value) -> String {
         .collect();
     if !pages.is_empty() {
         parts.push(format!("hugepages={}", pages.join(",")));
+    }
+    if let Some(mib) = r["reserved_memory_mib"].as_u64() {
+        parts.push(format!("reserved_memory={mib}MiB"));
     }
     if parts.is_empty() {
         "none".into()
@@ -1034,6 +1070,37 @@ mod tests {
         assert!(parse_reserves("3M:1").is_err());
         assert!(parse_reserves("2M:x").is_err());
         assert!(R::try_parse_from(["r", "--clear", "--dedicated-cpus", "1"]).is_err());
+    }
+
+    /// 계획 147: `--reserved-memory`는 MiB나 `auto`(칸을 뺀다)이고 다른 칸은 그대로다.
+    #[test]
+    fn reserved_memory_sets_or_clears_the_host_reserve() {
+        let t = parse_res(&["--reserved-memory", "2048"]);
+        let body = resources_body(&json!({ "reserved_cpus": "0-1" }), &t.res).unwrap();
+        assert_eq!(
+            body,
+            json!({ "reserved_cpus": "0-1", "reserved_memory_mib": 2048 })
+        );
+        assert_eq!(
+            resources_text(&body),
+            "reserved=0-1 reserved_memory=2048MiB"
+        );
+        let t = parse_res(&["--reserved-memory", "auto"]);
+        assert_eq!(
+            resources_body(&body, &t.res).unwrap(),
+            json!({ "reserved_cpus": "0-1" })
+        );
+        assert_eq!(
+            resources_body(&json!(null), &parse_res(&["--reserved-memory", "0"]).res).unwrap(),
+            json!({ "reserved_memory_mib": 0 })
+        );
+        for bad in ["-1", "2G", ""] {
+            assert!(
+                R::try_parse_from(["r", "--reserved-memory", bad]).is_err(),
+                "{bad}"
+            );
+        }
+        assert!(R::try_parse_from(["r", "--clear", "--reserved-memory", "1"]).is_err());
     }
 
     /// 계획 64 GitHub 탐침: 레이블이 없는 노드(GET이 `labels`를 뺌)를 `labels: null`로 PUT해 서버가 400이었다. 빈 맵을
