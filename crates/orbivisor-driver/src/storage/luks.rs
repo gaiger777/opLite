@@ -23,6 +23,9 @@ pub const ITER_TIME_MS: u32 = 10;
 /// 쓰는 쪽(복사·가져오기 대상)이 원본과 다른 암호화 볼륨일 때 그 문구의 secret 객체 id
 pub const TARGET_SECRET_ID: &str = "sec1";
 
+/// 읽는 원본이 암호화 연결 복제일 때 그 기반 층의 문구 secret 객체 id(계획 145 낮음 — `storage::BackingKey`)
+pub const BACKING_SECRET_ID: &str = "sec2";
+
 /// 볼륨 id로 그 LUKS 문구를 찾는다(계획 103-3): 저장소가 있는 암호화 볼륨을 qemu-img로 열 때(스냅샷·비트맵·늘리기·복사·
 /// 평탄화·`volume_source`) 부른다. opld는 클러스터 볼륨 기록과 노드 KEK 고리로 푸는 것을 한 번 정한다([`set_volume_keys`]).
 /// 평문 볼륨은 None, 암호화 볼륨인데 풀지 못하면(KEK가 아직 없음) 오류 글이다.
@@ -56,6 +59,12 @@ pub async fn with_volume_keys<F: std::future::Future>(
     f: F,
 ) -> F::Output {
     SCOPED_KEYS.scope(keys, f).await
+}
+
+/// 문구 찾기가 정해졌는가(아니면 암호화 볼륨을 열 일이 없다 — 시험·도구)
+pub fn volume_keys_set() -> bool {
+    SCOPED_KEYS.try_with(|_| ()).is_ok()
+        || !VOLUME_KEYS.read().expect("volume keys lock").is_empty()
 }
 
 /// 볼륨 `id`의 문구(평문 볼륨이거나 찾기가 정해지지 않았으면 None)
