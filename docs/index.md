@@ -228,4 +228,5 @@
 - [계획 143: 클러스터 상태 백업·복구(암호화·복구 보류)·업그레이드 전 사본·QEMU 판 사이 라이브 이동·구성 요소 판과 서명된 취약점 권고](superpowers/plans/2026-12-22-plan143-state-backup-patching.md) — [패치와 업그레이드](guide/patching.md)
 - [계획 145: 암호화 볼륨을 다른 풀로 옮기기](superpowers/plans/2026-12-23-plan145-encrypted-volume-move.md) — [저장소](guide/storage.md)
 - [계획 146: AI 도우미 근거 표](superpowers/plans/2026-12-23-plan146-evidence-table.md) — [AI 운영 도우미](guide/assistant.md)
+- [계획 147: 호스트 예약(메모리 예약·데몬 보호)](superpowers/plans/2026-12-23-plan147-host-reserve.md) — [용량 계획](guide/capacity.md#호스트-예약)
 - [화면 고도화 1: 화면 오류 다시 보기·인프라 지도 고도화(상태·장애 꼬리표, VM 많은 노드)](superpowers/plans/2026-12-04-infra-map-upgrade.md)

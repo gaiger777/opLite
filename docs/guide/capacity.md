@@ -12,6 +12,7 @@
 - [경보](#경보)
 - [전원(DPM)](#전원dpm)
 - [오버커밋(할당 배율)](#오버커밋할당-배율)
+- [호스트 예약](#호스트-예약)
 - [한계](#한계)
 
 ## 쓸 수 있는 때와 권한
@@ -207,7 +208,7 @@ GPU VM은 vfio가 메모리를 모두 고정하므로 배율과 관계없이 그
 | | 물리(분모) | 배율 범위 | 기본(새 클러스터) | VM 하나의 몫 |
 |---|---|---|---|---|
 | CPU | 공유 스레드 = 스레드 − 예약 − 전용 | ×1.0 ~ ×16.0 | ×4.0 | 공유 정책 VM의 vCPU(도는 VM은 스펙과 도는 수 중 큰 것), 전용 CPU VM은 0 |
-| 메모리 | 보통 메모리 = 노드 메모리 − hugepages 풀 | ×0.5 ~ ×1.5 | ×1.0 | 할당 메모리(핫플러그로 늘린 도는 크기 포함), hugepages VM은 0 |
+| 메모리 | 보통 메모리 − [호스트 예약](#호스트-예약)(보통 메모리 = 노드 메모리 − hugepages 풀) | ×0.5 ~ ×1.5 | ×1.0 | 할당 메모리(핫플러그로 늘린 도는 크기 포함), hugepages VM은 0 |
 
 값은 1 % 단위(`cpu_pct` 100~1600, `memory_pct` 50~150)로 저장하고 화면·CLI는 배수(×4.0)로 보인다. 전용 CPU·hugepages·예약 CPU는 오버커밋하지
 않는다(제 자리를 정확히 센다).
@@ -219,7 +220,7 @@ GPU VM은 vfio가 메모리를 모두 고정하므로 배율과 관계없이 그
 
 **메모리 위험.** 이 판은 게스트가 쓰는 메모리를 되찾지 못한다 — [빈 메모리 돌려주기](vms.md#부채널과-메모리-줄이기)는 게스트가 비운 것만 돌려주고, KSM은 부채널 때문에 기본으로 끄며, 풍선 크기 조절·압축은 없다. 그래서 메모리 ×1.0을 넘기려면 "넘치면 VM이 강제 종료될 수 있음"을 안다는
 **명시 확인**이 있어야 하고 누가·언제·몇 %까지 확인했는지(`memory_ack`) 설정·감사 로그(`memory overcommit ×1.3 acknowledged by alice`)·설정 이력에
-남는다. 확인한 %보다 더 올리면 다시 확인한다. 모두 ×1.0 이하로 내리면 확인이 지워진다. ×1.0 아래(×0.9)는 호스트 OS·QEMU 몫을 남기는 데 쓴다.
+남는다. 확인한 %보다 더 올리면 다시 확인한다. 모두 ×1.0 이하로 내리면 확인이 지워진다. 호스트 OS·QEMU 몫은 배율이 아니라 [호스트 예약](#호스트-예약)이 남긴다.
 
 **새 클러스터와 업그레이드한 클러스터.** 이 판으로 **새로 만든** 클러스터만 ×4.0·×1.0으로 시작한다(만들 때 한 번에 씀 — 설정 상태
 `created_with_overcommit_defaults`). 업그레이드한 클러스터는 VM이 없어도 한도 없는 옛 동작 그대로이고, 설정 화면·홈 용량 카드가 "추천값을 넣고 미리 보기"를
@@ -275,6 +276,46 @@ orbivisorctl alert rule create … --condition overcommit_exceeded
 **섞인 판.** 설정 쓰기와 미리 보기는 모든 노드가 기능 `overcommit`을 알 때만(409 `cluster_upgrading`). 설정을 쓴 뒤 앞 판으로 내려 깔기는 지원하지
 않는다 — `overcommit=off`와 `default-overcommit-exceeded` 규칙 지우기 뒤에는 된다. 설정이 없는 클러스터의 결정(배치·막음·HA·최적 배치·비우기)은 이 판
 앞과 같다(동치 시험 — 무작위 클러스터 200개의 결정 26,000여 줄). 응답에는 선택 칸(`limits`·`overcommit_suggested`·`ratio_source` 등)이 더해진다.
+
+## 호스트 예약
+
+**무엇인가.** 노드 메모리 가운데 VM에 주지 않고 호스트 OS·orbivisord(Raft·HA 리스·API)·sanlock·QEMU 덧몫(페이지 표·장치 버퍼)으로 남기는 몫이다.
+예약이 없으면 스케줄러가 노드 메모리를 VM으로 다 채울 수 있고, 그러면 호스트가 메모리 부족에 빠져 orbivisord가 늦거나 죽어 HA 리스를 놓치고 노드가
+펜싱된다. VM에 줄 수 있는 메모리 = **노드 메모리 − hugepages 풀 − 호스트 예약**이고 오버커밋 배율은 그 뒤에 곱한다.
+
+**자동(기본).** 노드마다 **min(1 GiB + 노드 메모리의 5 %, 8 GiB, 노드 메모리의 25 %)** — 8 GiB 노드 1.4 GiB, 16 GiB 1.8 GiB, 64 GiB 4.2 GiB,
+140 GiB부터 8 GiB. 1 GiB는 호스트와 Orbivisor 데몬 몫, 5 %는 VM 수와 함께 느는 QEMU 덧몫이다(VMware ESXi의 시스템 예약과 VM별 오버헤드, Kubernetes
+kubelet의 단계별 예약과 같은 생각 — OpenStack Nova의 기본 `reserved_host_memory_mb` 512 MiB는 큰 노드에 모자라다). 25 % 상한은 작은 시험 노드에서 VM
+자리가 없어지지 않게 한다.
+
+**노드마다 정하기.** 노드 설정 `host_resources.reserved_memory_mib`(MiB, 0이면 남기지 않음, 빼면 자동)다. VM에 512 MiB는 남아야 한다(넘으면 **400**
+`invalid_host_resources`). 바꾸는 권한은 노드 설정과 같은 루트 `cluster.admin`이고 감사 설명에 남는다(`node set n1 host_resources reserved_memory=4096MiB`).
+메모리만 바꿀 때는 NUMA 토폴로지가 없어도 된다. 웹은 노드 상세 › NUMA 토폴로지 › **호스트 자원 설정**의 "호스트 예약 메모리(MiB)" 칸(비우면 자동)이다.
+
+```bash
+orbivisorctl node resources svc01 --reserved-memory 4096   # 4 GiB
+orbivisorctl node resources svc01 --reserved-memory auto   # 자동으로(칸을 뺀다)
+orbivisorctl node resources svc01                          # reserved_memory=4096MiB(정하지 않았으면 보이지 않음 — 자동)
+```
+
+**어디에 걸리나.** 셈 하나(`overcommit::host_reserve`)를 스케줄러·HA 대비·시뮬레이션·예측(할당 메모리의 기준)·`GET /capacity`·진단이 모두 쓴다.
+오버커밋 한도가 있으면(새 클러스터의 기본) 켜기·옮겨 오기·늘리기가 예약을 넘지 못하고 까닭은 `overcommit_memory`(`… ((16384 MiB normal memory − 1843 MiB
+host reserve) × 1.0) …`)다. HA 비상 천장도 예약은 넘지 않는다. 한도가 없으면(업그레이드한 클러스터의 옛 동작) 켜기는 지금처럼 막지 않지만 라이브
+마이그레이션·메모리 핫플러그(`no_capacity`, `… (after its 1843 MiB host reserve) …`)·HA 용량 예약·균형 조정은 예약을 뺀 메모리로 센다 — 예약을 켜기에도
+걸려면 오버커밋 한도를 켠다. **도는 VM은 끄지도 옮기지도 않는다**: 예약을 늘려 넘친 노드는 새 켜기·옮겨 오기만 막고, 홈 자세히 판의 메모리 칸이
+"호스트 예약 1.8 GiB(자동) — VM에 줄 수 있는 메모리 14.2 GiB"와 넘치면 경고를 보인다. 한도 줄은 "물리 16 GiB − 호스트 예약 1.8 GiB × 1배"다.
+
+**데몬 보호(systemd).** 패키지의 `orbivisord.service`는 `OOMScoreAdjust=-900`(메모리가 모자라면 커널이 데몬 대신 VM을 고름 — QEMU는 데몬이 띄울 때 0으로
+되돌린다), `CPUWeight=1000`(VM 스코프는 기본 100 — CPU가 붐벼도 데몬이 먼저 돈다), `MemoryMin=256M`·`MemoryLow=512M`(데몬 메모리를 회수에서 지킴)을
+둔다. 패키지를 올리면 postinst가 `daemon-reload` 뒤 다시 시작한다. 패키지 없이 바이너리만 바꿔 까는 노드는 유닛 파일도 바꾸고 `systemctl daemon-reload`를 한다.
+
+**예약 CPU.** 메모리와 달리 CPU 예약(`reserved_cpus`)은 기본이 없다 — 예약 CPU는 orbivisord를 그 CPU에 묶고 공유 CPU에서 빼므로 작은 노드(CPU 2개)에서는
+절반을 잃는다. 대신 위의 `CPUWeight`가 붐빌 때 데몬을 먼저 돌린다. CPU가 4개 이상인 노드에 예약 CPU가 없으면 NUMA 토폴로지 칸이 코어 하나(형제 스레드
+포함)를 예약하라고 권한다([호스트 준비](cluster.md#호스트-준비-예약전용-cpu와-hugepages)).
+
+**섞인 판.** 노드 설정에 이 칸을 쓰는 것은 모든 노드가 기능 `host-reserve`를 알 때만이다(409 `cluster_upgrading` — 옛 노드는 이 칸이 든 노드 설정을
+풀지 못한다). 지우기(자동으로)는 늘 된다. 자동 예약 셈은 기능과 관계없이 새 판 노드에 늘 걸린다 — 올리는 동안 옛 판이 리더면 옛 셈(예약 없음)이다.
+실제 굶김 시험 절차는 `scripts/starvation-lab.py`(CPU 바쁜 고리 + 메모리 한계 가까이 잡기 동안 데몬·리스·API를 잼)다.
 
 ## 한계
 

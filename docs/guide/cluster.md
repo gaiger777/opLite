@@ -1112,6 +1112,7 @@ orbivisorctl node resources node1 --reserved-cpus 0,16,32,48 --dedicated-cpus 4-
 # node node1: dedicated=4-15,20-31,36-47,52-63 reserved=0,16,32,48 hugepages=2M:4096@0,2M:4096@1
 orbivisorctl node resources node1 --dedicated-cpus 8-15,24-31,40-47,56-63 --force   # 도는 전용 VM이 있어도
 orbivisorctl node resources node1 --clear      # 설정 지우기(공유 = 모든 CPU, 지금과 같다)
+orbivisorctl node resources node1 --reserved-memory 4096   # 호스트 예약 메모리(MiB, auto = 자동 — 용량 계획의 호스트 예약)
 ```
 
 웹은 인프라 › 노드·클러스터 › 노드 › 노드 상세의 **"NUMA 토폴로지"**(격자·호스트 노드 표·거리·경고)와 관리자의 **"호스트 자원 설정"** 대화상자,
