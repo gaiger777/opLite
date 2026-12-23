@@ -1,4 +1,4 @@
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 
@@ -320,4 +320,98 @@ it("says the allocation needs cluster read instead of loading forever, and does 
   ).toBeInTheDocument();
   expect(within(alloc).queryByText("Loading…")).not.toBeInTheDocument();
   expect(clusterAsked).toBe(0);
+});
+
+describe("moving the node's VMs to another node at once (plan 148)", () => {
+  const arm = { ...NODE, status: { ...NODE.status, arch: "aarch64" as const } };
+  const nodeB = { ...arm, id: "n2", name: "node-b" };
+  const nodeC = { ...arm, id: "n3", name: "node-c" };
+  const busy = { ...arm, id: "n4", name: "node-d", spec: { ...arm.spec, maintenance: true } };
+  const vmsTab = { ...at, url: "/nodes/node-a?tab=vms" };
+
+  it("selects all, excludes this node from the targets and migrates the running ones", async () => {
+    const web = vm("web", "running");
+    const app = vm("app", "running");
+    const off = vm("off", "stopped");
+    mockLists({ node: [arm, nodeB, nodeC, busy], vm: [web, app, off] });
+    const migrated: { key: string; node: string }[] = [];
+    server.use(
+      http.post(apiUrl("/vms/:key/migrate"), async ({ request, params }) => {
+        const body = (await request.json()) as { node: string };
+        migrated.push({ key: String(params.key), node: body.node });
+        return HttpResponse.json(task(`t-m${migrated.length}`, "vm-migrate", String(params.key)), {
+          status: 202,
+        });
+      }),
+    );
+    renderPage(<NodeDetailPage />, vmsTab);
+    const table = await screen.findByRole("table", { name: "Virtual machines" });
+    await within(table).findByRole("link", { name: "web" });
+    // 고르기 전에는 일괄 막대가 없다
+    expect(screen.queryByRole("region", { name: "Bulk actions" })).not.toBeInTheDocument();
+    await userEvent.click(within(table).getByRole("checkbox", { name: "Select all" }));
+    const bar = screen.getByRole("region", { name: "Bulk actions" });
+    expect(bar).toHaveTextContent("3 selected");
+    // 꺼진 VM은 라이브로 옮길 수 없다(VM 목록의 일괄 옮기기와 같다)
+    await userEvent.click(
+      within(bar).getByRole("button", { name: "Migrate (2 possible, 1 not possible)" }),
+    );
+    const dialog = await screen.findByRole("dialog", { name: "Migrate 3 VMs" });
+    const target = within(dialog).getByLabelText("Target node");
+    // 이 노드와 유지보수 중인 노드는 대상 목록에 없다
+    expect(
+      within(target)
+        .getAllByRole("option")
+        .map((o) => o.textContent),
+    ).toEqual(["node-b", "node-c"]);
+    expect(within(dialog).getByText("The VM is stopped.")).toBeInTheDocument();
+    await userEvent.selectOptions(target, "n3");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Migrate" }));
+    await waitFor(() => expect(migrated).toHaveLength(2));
+    expect(migrated.sort((a, b) => a.key.localeCompare(b.key))).toEqual(
+      [
+        { key: app.id, node: "n3" },
+        { key: web.id, node: "n3" },
+      ].sort((a, b) => a.key.localeCompare(b.key)),
+    );
+    // 시작하면 고르기가 풀린다
+    await userEvent.click(within(dialog).getByRole("button", { name: "Done" }));
+    expect(screen.queryByRole("region", { name: "Bulk actions" })).not.toBeInTheDocument();
+    expect(within(table).getByRole("checkbox", { name: "Select all" })).not.toBeChecked();
+  });
+
+  it("skips VMs the user may not migrate", async () => {
+    const web = vm("web", "running");
+    const app = vm("app", "running");
+    server.use(
+      http.get(apiUrl("/permissions/mine"), () =>
+        HttpResponse.json({
+          all: false,
+          root: ["system.read", "cluster.read"],
+          root_contents: ["system.read", "cluster.read"],
+          folders: {},
+          contents: {},
+          objects: [{ kind: "vm", id: web.id, privileges: ["vm.migrate"] }],
+        }),
+      ),
+    );
+    mockLists({ node: [arm, nodeB], vm: [web, app] });
+    renderPage(<NodeDetailPage />, { ...vmsTab, as: { ...ADMIN, role: "operator" } });
+    const table = await screen.findByRole("table", { name: "Virtual machines" });
+    await userEvent.click(await within(table).findByRole("checkbox", { name: "Select app" }));
+    const bar = screen.getByRole("region", { name: "Bulk actions" });
+    expect(within(bar).getByRole("button", { name: /^Migrate \(0 possible/ })).toBeDisabled();
+    await userEvent.click(within(table).getByRole("checkbox", { name: "Select web" }));
+    await userEvent.click(within(bar).getByRole("button", { name: /^Migrate \(1 possible/ }));
+    const dialog = await screen.findByRole("dialog", { name: "Migrate 2 VMs" });
+    expect(within(dialog).getByText("You do not have permission for this VM.")).toBeInTheDocument();
+  });
+
+  it("shows no checkboxes to viewers", async () => {
+    mockLists({ node: [arm, nodeB], vm: [vm("web", "running")] });
+    renderPage(<NodeDetailPage />, { ...vmsTab, as: { ...ADMIN, role: "viewer" } });
+    const table = await screen.findByRole("table", { name: "Virtual machines" });
+    await within(table).findByRole("link", { name: "web" });
+    expect(within(table).queryByRole("checkbox")).not.toBeInTheDocument();
+  });
 });

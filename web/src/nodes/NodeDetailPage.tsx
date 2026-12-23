@@ -1,10 +1,12 @@
-import { lazy, Suspense, useMemo } from "react";
+import { lazy, Suspense, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, Navigate, useLocation, useParams, useSearchParams } from "react-router";
 
 import { useList } from "@/api/live";
 import { useApiScope } from "@/api/client";
-import type { Node } from "@/api/types";
+import { useTaskIndex } from "@/api/taskIndex";
+import type { Node, Vm } from "@/api/types";
+import { objectTarget, type Privilege } from "@/auth/permissions";
 import { usePermissions } from "@/auth/usePermissions";
 import { MetricCharts } from "@/charts/MetricChart";
 import { NODE_CHARTS, useNodeHistory } from "@/charts/metrics";
@@ -20,6 +22,7 @@ import { useConfigMenu } from "@/declarative/ConfigMenu";
 import { NodeTopologySection } from "@/numa/NodeTopologySection";
 import { TableMessage } from "@/components/TableMessage";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Tabs, TabsContent } from "@/components/ui/tabs";
 import {
   Table,
@@ -35,6 +38,8 @@ import { NodeOverview, useNodeTasks, vmsOn } from "@/nodes/NodeOverview";
 import { NodeDhcpSection } from "@/nodes/NodeDhcpSection";
 import { NodeSdnSection } from "@/nodes/NodeSdnSection";
 import { TASK_PAGE_SIZE, TaskTable } from "@/tasks/TaskTable";
+import { BULK_PRIVILEGE, bulkReason } from "@/vms/bulk";
+import { VmBulkDialog } from "@/vms/VmBulkDialog";
 import { vcpus } from "@/vms/vcpus";
 import { VmPhaseBadge } from "@/vms/VmPhaseBadge";
 
@@ -243,18 +248,91 @@ function NodeMetrics({ node }: { node: Node }) {
   );
 }
 
+/**
+ * VM 탭: 이 노드의 VM. 옮길 권한이 있으면 VM을 골라(모두 고르기 포함) 한 번에 다른 노드로 옮긴다(계획 148). 옮기기는 VM 목록의
+ * 일괄 대화상자 그대로다(대상 노드 목록에서 이 노드는 뺀다). 노드를 유지보수로 두지는 않는다.
+ */
 function NodeVms({ node }: { node: Node }) {
   const { t } = useTranslation();
+  const perms = usePermissions();
   const vms = useList("vm");
+  const nodes = useList("node");
+  const tasks = useTaskIndex();
   const here = vmsOn(node, vms.data ?? []);
+  // 고른 VM은 id로만 둔다. 이 노드를 떠난 VM은 고른 것에서 빠진다.
+  const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
+  const [bulk, setBulk] = useState<string[] | null>(null);
+  const selectable = perms.anywhere(BULK_PRIVILEGE.migrate) && perms.reads("node");
+  const chosen = here.filter((vm) => selected.has(vm.id));
+  const allowed = (vm: Vm, privilege: Privilege) => perms.has(privilege, objectTarget("vm", vm));
+  const ctx = { tasks, nodes: nodes.data ?? [], snapshotVms: new Set<string>(), allowed };
+  // 대상 노드는 대화상자에서 고르므로 노드와 상관없는 까닭만 센다(VM 목록의 일괄 막대와 같다).
+  const able = chosen.filter((vm) => {
+    const reason = bulkReason(vm, "migrate", ctx);
+    return reason === null || reason === "vms.bulk.reason.noTarget";
+  }).length;
+  const label = t("vms.bulk.action.migrate");
+  const toggle = (vm: Vm, on: boolean) => {
+    const next = new Set(selected);
+    if (on) next.add(vm.id);
+    else next.delete(vm.id);
+    setSelected(next);
+  };
+  const all = here.length > 0 && chosen.length === here.length;
   return (
     <section aria-labelledby="node-vms" className="flex flex-col gap-2">
       <h2 id="node-vms" className="font-medium">
         {t("nav.vms")}
       </h2>
+      {selectable && (
+        // 고른 수를 읽어 주는 곳은 늘 있어야 한다(고르기 전에는 화면에서 숨긴다 — 공용 표와 같다).
+        <div
+          role={chosen.length > 0 ? "region" : undefined}
+          aria-label={chosen.length > 0 ? t("table.bulk") : undefined}
+          className={
+            chosen.length > 0
+              ? "flex flex-wrap items-center gap-2 rounded-[10px] border border-brand/25 bg-brand-soft px-3 py-2 text-sm text-brand-fg"
+              : "sr-only"
+          }
+        >
+          <span aria-live="polite" className="font-medium">
+            {chosen.length > 0 ? t("table.selected", { count: chosen.length }) : ""}
+          </span>
+          {chosen.length > 0 && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={able === 0}
+              aria-label={t("vms.bulk.button", {
+                action: label,
+                able,
+                blocked: chosen.length - able,
+              })}
+              onClick={() => setBulk(chosen.map((vm) => vm.id))}
+            >
+              {label}
+              <span aria-hidden className="text-xs tabular-nums opacity-70">
+                {able}/{chosen.length}
+              </span>
+            </Button>
+          )}
+        </div>
+      )}
       <Table aria-labelledby="node-vms">
         <TableHeader>
           <TableRow>
+            {selectable && (
+              <TableHead className="w-8">
+                <Checkbox
+                  aria-label={t("table.selectAll")}
+                  checked={all || (chosen.length > 0 && "indeterminate")}
+                  disabled={here.length === 0}
+                  onCheckedChange={(v) =>
+                    setSelected(new Set(v === true ? here.map((vm) => vm.id) : []))
+                  }
+                />
+              </TableHead>
+            )}
             <TableHead>{t("common.name")}</TableHead>
             <TableHead>{t("common.state")}</TableHead>
             <TableHead>{t("vms.vcpus")}</TableHead>
@@ -262,9 +340,20 @@ function NodeVms({ node }: { node: Node }) {
           </TableRow>
         </TableHeader>
         <TableBody>
-          {here.length === 0 && <TableMessage colSpan={4} query={vms} empty={t("nodes.noVms")} />}
+          {here.length === 0 && (
+            <TableMessage colSpan={selectable ? 5 : 4} query={vms} empty={t("nodes.noVms")} />
+          )}
           {here.map((vm) => (
-            <TableRow key={vm.id}>
+            <TableRow key={vm.id} data-state={selected.has(vm.id) ? "selected" : undefined}>
+              {selectable && (
+                <TableCell>
+                  <Checkbox
+                    aria-label={t("table.select", { name: vm.name })}
+                    checked={selected.has(vm.id)}
+                    onCheckedChange={(v) => toggle(vm, v === true)}
+                  />
+                </TableCell>
+              )}
               <TableCell className="font-medium">
                 <Link
                   to={`/vms/${encodeURIComponent(vm.name)}`}
@@ -282,6 +371,15 @@ function NodeVms({ node }: { node: Node }) {
           ))}
         </TableBody>
       </Table>
+      {bulk && (
+        <VmBulkDialog
+          action="migrate"
+          ids={bulk}
+          source={node.id}
+          onClose={() => setBulk(null)}
+          onStarted={() => setSelected(new Set())}
+        />
+      )}
     </section>
   );
 }

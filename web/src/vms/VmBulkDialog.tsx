@@ -56,12 +56,15 @@ type Outcome = { state: "requested" } | { state: "done" } | { state: "failed"; e
 export function VmBulkDialog({
   action,
   ids,
+  source,
   onClose,
   onStarted,
 }: {
   action: BulkAction;
   /** 고른 VM id. 상태는 열려 있는 동안 실시간 목록에서 읽는다. */
   ids: string[];
+  /** 옮기기: 대상 노드 목록에서 뺄 노드 id(노드 상세에서 그 노드의 VM을 옮길 때 — 계획 148) */
+  source?: string;
   onClose(): void;
   /** 요청을 보내기 시작했다(고르기를 푼다). */
   onStarted(): void;
@@ -84,7 +87,7 @@ export function VmBulkDialog({
   });
   const withSnapshots = useMemo(() => snapshotVms(snapshots.data), [snapshots.data]);
   const candidates = (nodes.data ?? []).filter(
-    (n) => !n.spec.witness && n.status.online && !n.spec.maintenance,
+    (n) => !n.spec.witness && n.status.online && !n.spec.maintenance && n.id !== source,
   );
   const [target, setTarget] = useState(candidates[0]?.id ?? "");
   const [typed, setTyped] = useState("");
