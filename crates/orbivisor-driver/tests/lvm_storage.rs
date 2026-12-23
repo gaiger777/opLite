@@ -473,8 +473,30 @@ fn qemu_io_keyed(path: &Path, format: ImageFormat, secret: &Path, cmd: &str) -> 
         .success()
 }
 
+/// 겹층과 기반이 서로 다른 키로 암호화된 qcow2 연결 복제를 연다(기반 키는 `backing.encrypt.key-secret`).
+fn qemu_io_clone(path: &Path, secret: &Path, backing: &Path, cmd: &str) -> bool {
+    Command::new("qemu-io")
+        .args([
+            "--object",
+            &format!("secret,id=s0,file={},format=raw", secret.display()),
+            "--object",
+            &format!("secret,id=s1,file={},format=raw", backing.display()),
+            "--image-opts",
+            &format!(
+                "driver=qcow2,encrypt.key-secret=s0,backing.encrypt.key-secret=s1,file.filename={}",
+                path.display()
+            ),
+            "-c",
+            cmd,
+        ])
+        .stdout(std::process::Stdio::null())
+        .status()
+        .expect("run qemu-io")
+        .success()
+}
+
 /// 계획 145 낮음(5): 디렉터리 풀의 암호화 연결 복제(겹층 + 기반 두 DEK)를 블록 풀(LV)로 꺼서 복사하면 기반의 내용까지
-/// 대상 DEK로 옮겨진다 — raw LUKS LV와 qcow2 LV 둘 다. 대상 장치에는 평문이 없고, 대상 문구로만 같은 내용이 읽힌다.
+/// 대상 DEK로 옮겨진다(LVM-thin은 raw만 담으니 raw LUKS LV). 대상 장치에는 평문이 없고, 대상 문구로만 같은 내용이 읽힌다.
 #[tokio::test]
 async fn an_encrypted_linked_clone_copies_to_a_block_pool_with_the_same_content() {
     use orbivisor_types::disk_key::{Dek, DiskSecret};
@@ -485,13 +507,8 @@ async fn an_encrypted_linked_clone_copies_to_a_block_pool_with_the_same_content(
     let dir = Arc::new(DirStorage::new("qemu-img", MNT));
     let storages = Storages::new("qemu-img", dir.clone()).with_lvm_thin(Arc::new(storage()));
     let qcow2 = ImageFormat::Qcow2;
-    let (base, clone, to_raw, to_qcow2) = (
-        Uuid::now_v7(),
-        Uuid::now_v7(),
-        Uuid::now_v7(),
-        Uuid::now_v7(),
-    );
-    let keys: HashMap<Uuid, DiskSecret> = [base, clone, to_raw, to_qcow2]
+    let (base, clone, dst) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
+    let keys: HashMap<Uuid, DiskSecret> = [base, clone, dst]
         .into_iter()
         .map(|id| (id, DiskSecret::from(&Dek::generate())))
         .collect();
@@ -522,44 +539,25 @@ async fn an_encrypted_linked_clone_copies_to_a_block_pool_with_the_same_content(
         ));
         dir.link_clone(&local, base, qcow2, clone).await.unwrap();
         let clone_path = DirStorage::volume_path(&local, Path::new(MNT), clone, qcow2);
-        assert!(qemu_io_keyed(
+        assert!(qemu_io_clone(
             &clone_path,
-            qcow2,
             &secret(clone),
+            &secret(base),
             "write -P 0x77 1M 1M"
         ));
-        for (dst, format) in [(to_raw, RAW), (to_qcow2, qcow2)] {
-            storages
-                .copy_volume(&local, clone, qcow2, None, false, &pool, dst, format)
-                .await
-                .unwrap();
-            let dev = volume_device(dst);
-            assert!(
-                qemu_io_keyed(&dev, format, &secret(dst), "read -P 0x5a 0 1M"),
-                "{format:?}"
-            );
-            assert!(
-                qemu_io_keyed(&dev, format, &secret(dst), "read -P 0x77 1M 1M"),
-                "{format:?}"
-            );
-            assert!(
-                qemu_io_keyed(&dev, format, &secret(dst), "read -P 0 2M 1M"),
-                "{format:?}"
-            );
-            // 원본의 문구로는 열리지 않는다(대상은 자기 DEK)
-            assert!(
-                !qemu_io_keyed(&dev, format, &secret(clone), "read 0 4k"),
-                "{format:?}"
-            );
-            assert!(
-                !holds(&dev, 0x5a) && !holds(&dev, 0x77),
-                "{format:?} holds plaintext"
-            );
-        }
+        storages
+            .copy_volume(&local, clone, qcow2, None, false, &pool, dst, RAW)
+            .await
+            .unwrap();
+        let dev = volume_device(dst);
+        assert!(qemu_io_keyed(&dev, RAW, &secret(dst), "read -P 0x5a 0 1M"));
+        assert!(qemu_io_keyed(&dev, RAW, &secret(dst), "read -P 0x77 1M 1M"));
+        assert!(qemu_io_keyed(&dev, RAW, &secret(dst), "read -P 0 2M 1M"));
+        // 원본의 문구로는 열리지 않는다(대상은 자기 DEK)
+        assert!(!qemu_io_keyed(&dev, RAW, &secret(clone), "read 0 4k"));
+        assert!(!holds(&dev, 0x5a) && !holds(&dev, 0x77), "holds plaintext");
     };
     orbivisor_driver::with_volume_keys(Arc::new(keys.clone()), work).await;
-    for (id, format) in [(to_raw, RAW), (to_qcow2, qcow2)] {
-        storages.delete_volume(&pool, id, format).await.unwrap();
-        assert!(lvs(&format!("opl-{id}")).is_empty());
-    }
+    storages.delete_volume(&pool, dst, RAW).await.unwrap();
+    assert!(lvs(&format!("opl-{dst}")).is_empty());
 }
