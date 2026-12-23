@@ -276,10 +276,7 @@ impl Env {
         before_runner(cluster.clone()).await;
 
         let hv = Arc::new(MockHypervisor::default());
-        let mut rc = reconciler_config(node);
-        tweak(&mut rc);
         let hv_dyn: Arc<dyn Hypervisor> = hv.clone();
-        let reconciler = Reconciler::spawn(cluster.clone(), hv_dyn.clone(), rc);
         let storage: Arc<dyn Storage> = Arc::new(DirStorage::new("qemu-img", MOUNT_ROOT));
         // opld처럼 API와 Task 실행기가 ESXi 자격 증명을 함께 쓴다.
         let credentials: Arc<ImportCredentials> = Arc::default();
@@ -302,6 +299,11 @@ impl Env {
         );
         tweak_state(&mut state);
         let state = Arc::new(state);
+        // opld처럼 VM 맞추기가 API의 KEK 고리로 암호화 디스크의 문구를 푼다(계획 103 — 암호화 VM 켜기).
+        let mut rc = reconciler_config(node);
+        rc.keys = Some(state.keys.clone());
+        tweak(&mut rc);
+        let reconciler = Reconciler::spawn(cluster.clone(), hv_dyn.clone(), rc);
         // 진짜 저장소(qemu-img)가 암호화 볼륨을 열 때 이 클러스터의 볼륨 기록·KEK로 푼다(계획 103-3 — opld와 같다).
         orbivisor_driver::add_volume_keys(Arc::new(
             orbivisor_reconciler::resolve::ClusterVolumeKeys {
@@ -899,6 +901,13 @@ impl FakeStorage {
     pub fn place(&self, id: Uuid, size_bytes: u64) {
         self.files.lock().unwrap().insert(id);
         self.set_size(id, size_bytes);
+    }
+
+    /// 볼륨 `id`의 파일과 받은 문구를 잊는다(다른 풀로 옮기는 사본이 `VolumeExists`가 되지 않게 — 가짜 저장소는 풀을
+    /// 가르지 않는다).
+    pub fn forget_file(&self, id: Uuid) {
+        self.files.lock().unwrap().remove(&id);
+        self.keys.lock().unwrap().remove(&id);
     }
 
     /// 볼륨 `id`의 파일이 이 노드에 있는지

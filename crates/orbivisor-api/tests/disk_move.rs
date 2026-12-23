@@ -333,3 +333,113 @@ async fn a_shared_volume_needs_rights_on_the_vms_using_it() {
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
 }
+
+/// 계획 145: 암호화 볼륨도 옮긴다. 켜진 디스크는 같은 DEK의 문구로 LUKS 머리를 쓴 사본을 만들고 그 문구로 QEMU가 연다. 꺼진
+/// 디스크는 복사(드라이버가 볼륨 id의 문구로 암호화해 쓴다). 볼륨 기록의 감싼 DEK는 그대로다.
+#[tokio::test]
+async fn an_encrypted_volume_moves_with_its_key() {
+    let (env, storage) = setup().await;
+    let admin = env.admin().await;
+    let (status, body) = admin
+        .post(
+            "/key-providers",
+            json!({ "name": "main", "kind": { "builtin": {} } }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let (status, task) = admin
+        .post(
+            "/volumes",
+            json!({ "name": "secret", "spec": { "pool": "local", "size_bytes": MIB,
+                    "format": "qcow2", "encryption": {} } }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+    succeeded(&admin.wait_task(&task).await);
+    let before = volume(&env, "secret");
+    let key = storage.key(before.id).expect("created with a key");
+    storage.forget_file(before.id);
+    orbivisor_api::key_ring::sync_once(&env.state).await;
+    vm(&admin, "web", &["secret"]).await;
+    succeeded(&admin.act("web", "start").await);
+
+    // 켜진 채: 새 사본은 같은 문구로 만들고 QEMU에 그 문구를 넘긴다.
+    let (status, plan) = admin
+        .post("/volumes/secret/move/-preview", json!({ "pool": "other" }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{plan}");
+    assert_eq!(plan["mode"], "live", "{plan}");
+    assert_eq!(plan["problems"], json!([]), "{plan}");
+    let (status, task) = admin
+        .post("/volumes/secret/move", json!({ "pool": "other" }))
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+    succeeded(&admin.wait_task(&task).await);
+    assert_eq!(storage.key(before.id).as_deref(), Some(key.as_str()));
+    let moves = env.hv.disk_moves();
+    let secret = moves[0]
+        .2
+        .secrets
+        .image
+        .as_ref()
+        .expect("opened with the key");
+    assert_eq!(secret.expose(), key);
+    let after = volume(&env, "secret");
+    assert_eq!(after.id, before.id);
+    assert_eq!(after.spec.pool, "other");
+    assert_eq!(after.spec.encryption, before.spec.encryption);
+
+    // 꺼진 채: 복사해 되돌린다. 기록은 여전히 같은 감싼 DEK다.
+    succeeded(&admin.act("web", "stop").await);
+    storage.forget_file(before.id);
+    let (status, task) = admin
+        .post("/volumes/secret/move", json!({ "pool": "local" }))
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+    succeeded(&admin.wait_task(&task).await);
+    assert!(storage.calls().contains(&("copy", before.id)));
+    let back = volume(&env, "secret");
+    assert_eq!(back.spec.pool, "local");
+    assert_eq!(back.spec.encryption, before.spec.encryption);
+}
+
+/// 계획 145: 암호화 볼륨 옮기기를 모르는 노드가 있으면(옛 실행기는 켜진 디스크의 사본을 평문으로 만든다) 미리보기의 문제 줄,
+/// 옮기기는 409 `cluster_upgrading`. 평문 볼륨은 그대로 옮긴다.
+#[tokio::test]
+async fn encrypted_moves_wait_for_every_node_to_know_them() {
+    let (env, _) = setup().await;
+    let admin = env.admin().await;
+    let (status, body) = admin
+        .post(
+            "/key-providers",
+            json!({ "name": "main", "kind": { "builtin": {} } }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let (status, task) = admin
+        .post(
+            "/volumes",
+            json!({ "name": "secret", "spec": { "pool": "local", "size_bytes": MIB,
+                    "format": "qcow2", "encryption": {} } }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+    succeeded(&admin.wait_task(&task).await);
+    env.without_feature(orbivisor_types::node::ENCRYPTED_DISK_MOVE)
+        .await;
+    let (status, plan) = admin
+        .post("/volumes/secret/move/-preview", json!({ "pool": "other" }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{plan}");
+    assert_eq!(plan["problems"][0]["code"], "cluster_upgrading", "{plan}");
+    let (status, body) = admin
+        .post("/volumes/secret/move", json!({ "pool": "other" }))
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(code(&body), "cluster_upgrading");
+    let (status, plan) = admin
+        .post("/volumes/data/move/-preview", json!({ "pool": "other" }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{plan}");
+    assert_eq!(plan["problems"], json!([]), "{plan}");
+}

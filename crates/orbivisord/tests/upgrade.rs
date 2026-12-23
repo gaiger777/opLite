@@ -31,14 +31,15 @@ use orbivisor_types::node::{
     AI_ASSISTANT, AI_MCP_CLIENT, AI_MCP_SERVER, AI_OPENAI_COMPATIBLE, ALERT_SAFETY, ALERT_SILENCE,
     API_TOKEN_POLICY, AUDIT_CHAIN, BACKUP_API, CAPACITY_FORECAST, CEPH_CRUSH_TOPOLOGY,
     CEPH_KEY_ROTATION, CEPH_LIFECYCLE, CEPH_MAINTENANCE, CEPH_POOL_CHANGE, CEPH_POOL_POLICY,
-    CLUSTER_UPGRADE, CONFIDENTIAL_VM, DEPLOY_GPUS, DISK_ENCRYPTION, DISK_MOVE, DPM, FEATURES,
-    FOLDER_HOSTS, FOLDER_WORKSPACES, FREE_PAGE_REPORTING, GPU, GPU_DEFAULT_POLICY,
-    GUEST_AGENT_UPDATE, GUEST_TOOLS, GUEST_TOOLS_RERUN, HA_FLAP, HA_LIVE_ENABLE, HARDENED_VM,
-    HARDWARE_HEALTH, HOST_TRUST, IMAGE_LIBRARY, KERNEL_IPAM, LICENSE_KEYS, LIVE_NIC_IP, LOCKDOWN,
-    LOGIN_POLICY, METRICS_STREAM, MIGRATE_MACHINE_PIN, NETWORK_ZONES, NIC_ALLOWED_ADDRESSES,
-    NIC_MULTIQUEUE, NODE_LOGS, OVN_CA, PDU_POWER, POOL_IMPORT_FILES, POWER_METRICS, RECOVERY_CHECK,
-    ROUTER_POLICIES, RULE_BUILDER, SDN_BUILTIN, SECURITY_ADVISORIES, SHARED_DISKS, SINGLE_VOTER,
-    SPACES_ONLY, STATE_BACKUP, USAGE_ENERGY, VM_BATCH, VM_SERIAL_LOG, VOLUME_WIPE,
+    CLUSTER_UPGRADE, CONFIDENTIAL_VM, DEPLOY_GPUS, DISK_ENCRYPTION, DISK_MOVE, DPM,
+    ENCRYPTED_DISK_MOVE, FEATURES, FOLDER_HOSTS, FOLDER_WORKSPACES, FREE_PAGE_REPORTING, GPU,
+    GPU_DEFAULT_POLICY, GUEST_AGENT_UPDATE, GUEST_TOOLS, GUEST_TOOLS_RERUN, HA_FLAP,
+    HA_LIVE_ENABLE, HARDENED_VM, HARDWARE_HEALTH, HOST_TRUST, IMAGE_LIBRARY, KERNEL_IPAM,
+    LICENSE_KEYS, LIVE_NIC_IP, LOCKDOWN, LOGIN_POLICY, METRICS_STREAM, MIGRATE_MACHINE_PIN,
+    NETWORK_ZONES, NIC_ALLOWED_ADDRESSES, NIC_MULTIQUEUE, NODE_LOGS, OVN_CA, PDU_POWER,
+    POOL_IMPORT_FILES, POWER_METRICS, RECOVERY_CHECK, ROUTER_POLICIES, RULE_BUILDER, SDN_BUILTIN,
+    SECURITY_ADVISORIES, SHARED_DISKS, SINGLE_VOTER, SPACES_ONLY, STATE_BACKUP, USAGE_ENERGY,
+    VM_BATCH, VM_SERIAL_LOG, VOLUME_WIPE,
 };
 use serde_json::Value;
 
@@ -145,6 +146,8 @@ const MIXED_CHECKED: &[&str] = &[
     SECURITY_ADVISORIES,
     // 계획 143-2: 상태 백업 설정이 섞인 판에서 409(옛 노드는 새 종류·Task를 풀지 못한다)
     STATE_BACKUP,
+    // 계획 145: 암호화 볼륨 옮기기가 섞인 판에서 409(미리보기의 문제 줄)
+    ENCRYPTED_DISK_MOVE,
 ];
 
 /// 저장소 개발 키로 서명한 노드 기준 `opl2` 키(1년)
@@ -755,6 +758,7 @@ async fn rolling_upgrade_from_the_previous_build() {
     let machine_pin_is_new = new.contains(&MIGRATE_MACHINE_PIN);
     let advisories_is_new = new.contains(&SECURITY_ADVISORIES);
     let state_backup_is_new = new.contains(&STATE_BACKUP);
+    let encrypted_move_is_new = new.contains(&ENCRYPTED_DISK_MOVE);
     let kept = snapshot(&nodes[0]).await;
     check_reads_and_writes(&nodes, "old", &kept, &token).await;
 
@@ -1458,6 +1462,37 @@ async fn rolling_upgrade_from_the_previous_build() {
             .await;
             assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");
             assert_eq!(body["code"], "cluster_upgrading", "{step}: {body}");
+        }
+        if i + 1 < nodes.len() && encrypted_move_is_new && !disk_encryption_is_new {
+            // 섞인 판: 옛 실행기는 켜진 디스크의 새 사본을 평문으로 만들므로 새 노드가 암호화 볼륨 옮기기를 막는다
+            // (미리보기의 `cluster_upgrading`, 계획 145). 공급자는 첫 단계에서 만든다(다음 단계는 이미 있다).
+            let _ = create_key_provider(&nodes[i], &token).await;
+            let name = format!("encmv-{step}");
+            let (status, body) = post_api(
+                &nodes[i],
+                &token,
+                "/volumes",
+                serde_json::json!({"name": name, "spec": {"pool": "local", "size_bytes": 16 << 20,
+                    "format": "qcow2", "encryption": {}}}),
+            )
+            .await;
+            assert_eq!(status, reqwest::StatusCode::ACCEPTED, "{step}: {body}");
+            let (status, plan) = post_api(
+                &nodes[i],
+                &token,
+                &format!("/volumes/{name}/move/-preview"),
+                serde_json::json!({"pool": "bk"}),
+            )
+            .await;
+            assert_eq!(status, reqwest::StatusCode::OK, "{step}: {plan}");
+            assert!(
+                plan["problems"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|p| p["code"] == "cluster_upgrading"),
+                "{step}: {plan}"
+            );
         }
         if i + 1 < nodes.len() && state_backup_is_new {
             // 섞인 판: 옛 노드는 종류 `state-backup`·Task를 풀지 못하므로 409 `cluster_upgrading`(계획 143-2)

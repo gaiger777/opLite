@@ -211,6 +211,8 @@ pub struct BlockNode {
     /// 블록 드라이버(`qcow2`, `raw`, `file` 등)
     pub driver: String,
     pub bitmaps: Vec<BitmapInfo>,
+    /// 노드가 보이는 크기(`image.virtual-size`). 형식 노드면 게스트가 보는 크기다.
+    pub size: Option<u64>,
 }
 
 /// 블록 노드의 dirty bitmap
@@ -255,6 +257,7 @@ impl BlockNode {
             node_name: text("node-name")?,
             driver: text("drv")?,
             bitmaps,
+            size: v["image"]["virtual-size"].as_u64(),
         })
     }
 }
@@ -3234,7 +3237,8 @@ mod tests {
                 { "name": "opl-b", "recording": true, "persistent": true, "busy": false,
                   "granularity": 65536, "count": 4096, "inconsistent": true }
               ] },
-            { "node-name": "disk0-file", "drv": "file", "ro": false, "file": "/p/a.qcow2" },
+            { "node-name": "disk0-file", "drv": "file", "ro": false, "file": "/p/a.qcow2",
+              "image": { "virtual-size": 1048576 } },
             { "node-name": "disk1", "drv": "raw", "ro": false, "file": "/dev/vg/x",
               "dirty-bitmaps": [
                 { "name": "opl-a", "recording": false, "persistent": false, "busy": false,
@@ -3264,17 +3268,20 @@ mod tests {
                         bitmap("opl-a", true, false, true, 0),
                         bitmap("opl-b", true, true, true, 4096)
                     ],
+                    size: None,
                 },
                 BlockNode {
                     node_name: "disk0-file".into(),
                     driver: "file".into(),
                     bitmaps: vec![],
+                    size: Some(1 << 20),
                 },
                 // `count`가 없으면 0이다.
                 BlockNode {
                     node_name: "disk1".into(),
                     driver: "raw".into(),
                     bitmaps: vec![bitmap("opl-a", false, false, false, 0)],
+                    size: None,
                 },
             ]
         );

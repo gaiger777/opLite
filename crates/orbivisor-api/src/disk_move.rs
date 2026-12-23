@@ -6,7 +6,7 @@ use std::sync::Arc;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use orbivisor_types::authz::Privilege;
-use orbivisor_types::node::{DISK_MOVE, Node, NodeSpec};
+use orbivisor_types::node::{DISK_MOVE, ENCRYPTED_DISK_MOVE, Node, NodeSpec};
 use orbivisor_types::resource::Resource;
 use orbivisor_types::runtime::ImageFormat;
 use orbivisor_types::storage::{
@@ -260,14 +260,11 @@ pub(crate) fn plan_move(
             format!("volume {:?} is still being created", volume.name),
         ));
     }
-    if volume.spec.encryption.is_some() {
-        problems.push(ApiError::conflict(
-            "volume_encrypted",
-            format!(
-                "volume {:?} is encrypted; encrypted volumes cannot be moved yet",
-                volume.name
-            ),
-        ));
+    // 암호화 볼륨(계획 145)은 새 사본도 같은 DEK로 암호화한다 — 옛 실행기는 켜진 디스크의 사본을 평문으로 만든다.
+    if volume.spec.encryption.is_some()
+        && let Err(e) = require_feature(cluster, ENCRYPTED_DISK_MOVE)
+    {
+        problems.push(e);
     }
     if let Some(child) = volumes.iter().find(|v| v.spec.base == Some(volume.id)) {
         problems.push(ApiError::conflict(

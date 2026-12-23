@@ -176,11 +176,24 @@ pub(super) async fn run(ctx: &Ctx, task: &Task, to_name: &str) -> Result<(), Str
     record(ctx, &rec).await?;
     let copied = match (&using, live) {
         (Some((vm, position)), true) => {
-            match ctx
-                .storage
-                .create_volume(&to, id, volume.spec.size_bytes, format)
-                .await
-            {
+            // 암호화 볼륨(계획 145)은 같은 DEK로 LUKS 머리를 쓴 사본을 만들고 QEMU가 LUKS를 거쳐 쓴다 — 평문이 닿지 않는다.
+            let key = match super::volume_secret(ctx, &volume) {
+                Ok(key) => key,
+                Err(e) => {
+                    forget(ctx, task.id).await;
+                    return Err(e);
+                }
+            };
+            let size = volume.spec.size_bytes;
+            let created = match &key {
+                Some(key) => {
+                    ctx.storage
+                        .create_encrypted_volume(&to, id, size, format, key)
+                        .await
+                }
+                None => ctx.storage.create_volume(&to, id, size, format).await,
+            };
+            match created {
                 Ok(_) => {}
                 Err(e) => {
                     forget(ctx, task.id).await;
@@ -189,7 +202,7 @@ pub(super) async fn run(ctx: &Ctx, task: &Task, to_name: &str) -> Result<(), Str
             }
             rec.volumes[1].created = true;
             record(ctx, &rec).await?;
-            live_copy(ctx, task, vm, *position, &to, id, format).await
+            live_copy(ctx, task, vm, *position, &to, id, format, key).await
         }
         _ => {
             // 복사가 대상을 만든다. 끊긴 복사가 남긴 것도 지우도록 먼저 만든 것으로 적는다(이미 있던 남의 파일이면 아래에서 되돌린다).
@@ -223,7 +236,9 @@ pub(super) async fn run(ctx: &Ctx, task: &Task, to_name: &str) -> Result<(), Str
     Ok(())
 }
 
-/// 켜진 VM의 디스크 `position`을 새 사본으로 갈아탄다(진행률 `copying-disks`, 취소되면 원본 그대로).
+/// 켜진 VM의 디스크 `position`을 새 사본으로 갈아탄다(진행률 `copying-disks`, 취소되면 원본 그대로). 암호화 볼륨이면 `key`로
+/// 새 사본을 연다.
+#[allow(clippy::too_many_arguments)]
 async fn live_copy(
     ctx: &Ctx,
     task: &Task,
@@ -232,6 +247,7 @@ async fn live_copy(
     to: &StoragePool,
     id: Uuid,
     format: ImageFormat,
+    key: Option<orbivisor_types::disk_key::DiskSecret>,
 ) -> Result<(), String> {
     ctx.storage
         .activate_volume(to, id, format)
@@ -258,7 +274,10 @@ async fn live_copy(
         read_only: disk.read_only,
         discard: matches!(to.spec.backend, PoolBackend::LvmShared { .. }),
         shared: false,
-        secrets: Default::default(),
+        secrets: orbivisor_types::runtime::DiskSecrets {
+            image: key,
+            backing: Vec::new(),
+        },
     };
     let (tx, rx) = watch::channel(MirrorProgress::default());
     let (cancel_tx, cancel_rx) = watch::channel(false);

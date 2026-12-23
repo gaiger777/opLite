@@ -1801,3 +1801,130 @@ async fn cpu_catalog_probes_the_host_qemu() {
     // 같은 QEMU면 같은 해시다.
     assert_eq!(hv.cpu_catalog().await.unwrap().catalog.hash(), c.hash());
 }
+
+/// 켜진 VM의 디스크를 그보다 큰 raw LUKS 사본으로 옮긴다(계획 145): 블록 장치는 익스텐트 단위로 커서 LUKS가 보이는 크기가
+/// 원본보다 크다 — mirror는 크기가 같아야 하므로 드라이버가 대상을 원본 크기만 보이게 열어야 갈아탄다. 옮긴 사본의 앞
+/// 부분은 원본과 같다.
+#[tokio::test]
+async fn a_running_disk_moves_onto_a_larger_encrypted_copy() {
+    let tmp = short_tempdir();
+    let hv = QemuHypervisor::new(config(tmp.path())).await.unwrap();
+    let src = tmp.path().join("disk0.raw");
+    let data: Vec<u8> = (0..64u32 << 20)
+        .map(|i| (i.wrapping_mul(2_654_435_761) >> 24) as u8)
+        .collect();
+    std::fs::write(&src, &data).unwrap();
+    let mut vm = spec();
+    let mut disk = with_qcow2_disk(spec(), &tmp.path().join("unused.qcow2")).disks[0].clone();
+    disk.path = src.clone();
+    disk.format = ImageFormat::Raw;
+    vm.disks.push(disk.clone());
+    hv.start(&vm, None).await.unwrap();
+
+    // 64 MiB LUKS를 만든 뒤 파일을 4 MiB 단위로 늘린다(LVM 익스텐트처럼): LUKS가 보이는 크기가 원본보다 크다.
+    let dst = tmp.path().join("disk0-luks.raw");
+    let pass = tmp.path().join("pass");
+    let key = orbivisor_types::disk_key::Dek::from_bytes([7; 32]);
+    let secret = orbivisor_types::disk_key::DiskSecret::from(&key);
+    std::fs::write(&pass, secret.expose()).unwrap();
+    let object = format!("secret,id=s,file={}", pass.display());
+    let status = std::process::Command::new("qemu-img")
+        .args([
+            "create",
+            "-q",
+            "-f",
+            "luks",
+            "--object",
+            &object,
+            "-o",
+            "key-secret=s,iter-time=10",
+        ])
+        .arg(&dst)
+        .arg("64M")
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let len = std::fs::metadata(&dst).unwrap().len();
+    std::fs::File::options()
+        .write(true)
+        .open(&dst)
+        .unwrap()
+        .set_len(len.div_ceil(4 << 20) * (4 << 20))
+        .unwrap();
+
+    let mut target = disk.clone();
+    target.path = dst.clone();
+    target.secrets.image = Some(secret);
+    let opts = orbivisor_driver::MirrorOptions {
+        speed: None,
+        timeout: Duration::from_secs(60),
+        stall: Duration::from_secs(30),
+        progress: None,
+        cancel: None,
+    };
+    hv.move_disk(vm.id, 0, &target, &opts).await.unwrap();
+    hv.stop(vm.id, StopMode::Force).await.unwrap();
+
+    let out = tmp.path().join("out.raw");
+    let opts = format!("driver=luks,key-secret=s,file.filename={}", dst.display());
+    let status = std::process::Command::new("qemu-img")
+        .args([
+            "convert",
+            "--object",
+            &object,
+            "--image-opts",
+            &opts,
+            "-O",
+            "raw",
+        ])
+        .arg(&out)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let copied = std::fs::read(&out).unwrap();
+    assert!(copied.len() > data.len());
+    assert!(
+        copied[..data.len()] == data[..],
+        "the moved copy differs from the source"
+    );
+}
+
+/// 원본(raw LUKS 블록 장치처럼 명세보다 큰 것)보다 작은 qcow2 사본으로 옮기면 드라이버가 사본을 원본 크기로 키운다(계획 145).
+#[tokio::test]
+async fn a_running_disk_moves_onto_a_smaller_qcow2_copy() {
+    let tmp = short_tempdir();
+    let hv = QemuHypervisor::new(config(tmp.path())).await.unwrap();
+    let src = tmp.path().join("disk0.raw");
+    std::fs::File::create(&src)
+        .unwrap()
+        .set_len(68 << 20)
+        .unwrap();
+    let mut vm = spec();
+    let mut disk = with_qcow2_disk(spec(), &tmp.path().join("unused.qcow2")).disks[0].clone();
+    disk.path = src;
+    disk.format = ImageFormat::Raw;
+    vm.disks.push(disk.clone());
+    hv.start(&vm, None).await.unwrap();
+
+    let dst = tmp.path().join("disk0.qcow2");
+    let status = std::process::Command::new("qemu-img")
+        .args(["create", "-q", "-f", "qcow2"])
+        .arg(&dst)
+        .arg("64M")
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let mut target = disk.clone();
+    target.path = dst.clone();
+    target.format = ImageFormat::Qcow2;
+    let opts = orbivisor_driver::MirrorOptions {
+        speed: None,
+        timeout: Duration::from_secs(60),
+        stall: Duration::from_secs(30),
+        progress: None,
+        cancel: None,
+    };
+    hv.move_disk(vm.id, 0, &target, &opts).await.unwrap();
+    hv.stop(vm.id, StopMode::Force).await.unwrap();
+    assert_eq!(image_info(&dst).1, 68 << 20);
+}

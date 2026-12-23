@@ -57,16 +57,36 @@ pub(super) async fn close_disk_nodes(qmp: &QmpClient, node: &str) -> Result<(), 
         .filter(|n| {
             n == node
                 || n.strip_prefix(node)
-                    .is_some_and(|rest| rest == "-file" || rest.starts_with("-b"))
+                    .is_some_and(|rest| rest == "-file" || rest == "-cap" || rest.starts_with("-b"))
         })
         .collect();
-    // 위에서부터(형식 노드가 파일·backing을 쥔다): 형식 노드, backing 형식 노드, 그다음 파일 노드.
+    // 위에서부터(형식 노드가 파일·backing을 쥔다): 형식 노드, backing 형식 노드·크기 자름 노드, 그다음 파일 노드.
     ours.sort_by_key(|n| (n != node, n.ends_with("-file")));
-    for n in ours {
-        qmp_call(qmp.blockdev_del(&n), "QMP blockdev-del").await?;
+    for n in &ours {
+        qmp_call(qmp.blockdev_del(n), "QMP blockdev-del").await?;
     }
-    // 암호화·RBD secret 객체(있으면)
-    for object in [format!("{node}-sec"), format!("{node}-rbd-key")] {
+    // 암호화·RBD secret 객체(있으면) — backing 층의 문구 `{node}-b{k}-sec`도
+    // (backing 형식 노드는 이름이 없어 QOM `/objects`에서 찾는다. 못 읽으면 건너뛴다 — QEMU가 끝나면 사라진다.)
+    let listed = tokio::time::timeout(
+        QMP_TIMEOUT,
+        qmp.execute("qom-list", Some(json!({ "path": "/objects" }))),
+    )
+    .await;
+    let prefix = format!("{node}-b");
+    let backing: Vec<String> = match listed {
+        Ok(Ok(serde_json::Value::Array(items))) => items
+            .iter()
+            .filter_map(|i| i["name"].as_str())
+            .filter(|n| n.starts_with(&prefix) && n.ends_with("-sec"))
+            .map(str::to_string)
+            .collect(),
+        _ => Vec::new(),
+    };
+    let objects: Vec<String> = [format!("{node}-sec"), format!("{node}-rbd-key")]
+        .into_iter()
+        .chain(backing)
+        .collect();
+    for object in objects {
         let _ = tokio::time::timeout(QMP_TIMEOUT, qmp.object_del(&object)).await;
     }
     Ok(())
@@ -123,7 +143,8 @@ impl QemuHypervisor {
             },
         )?;
         let result = async {
-            self.open_disk_nodes(id, &handle, target, &to).await?;
+            self.open_disk_nodes(id, &handle, target, &to, None).await?;
+            self.fit_target(id, &handle, target, &from, &to).await?;
             let mirror = qmp.blockdev_mirror(&job, &from, &to, opts.speed);
             flatten(
                 tokio::time::timeout(QMP_TIMEOUT, mirror).await,
@@ -178,6 +199,36 @@ impl QemuHypervisor {
                 Err(e)
             }
         }
+    }
+
+    /// mirror는 원본과 대상의 크기가 같아야 한다(QEMU 5.1부터 — 다르면 작업이 "different sizes"로 끝난다). 대상 `to`가
+    /// 작으면 원본 크기로 키운다. 크면(블록 장치는 익스텐트·블록 단위로 커지고 raw LUKS는 머리만큼 빠진다, 계획 145) raw
+    /// 대상을 원본 크기만 보이게 다시 연다. qcow2 대상이 크면 그대로 둔다(mirror가 거절한다). 크기를 모르면 mirror에 맡긴다.
+    async fn fit_target(
+        &self,
+        id: Uuid,
+        handle: &VmHandle,
+        target: &RuntimeDisk,
+        from: &str,
+        to: &str,
+    ) -> Result<(), DriverError> {
+        let qmp = &handle.qmp;
+        let nodes = qmp_call(qmp.query_block_nodes(), "QMP query-named-block-nodes").await?;
+        let size = |name: &str| nodes.iter().find(|n| n.node_name == name)?.size;
+        let (Some(want), Some(have)) = (size(from), size(to)) else {
+            return Ok(());
+        };
+        if have < want {
+            return qmp_call(qmp.block_resize(to, want), "QMP block_resize").await;
+        }
+        let file = size(&format!("{to}-file"));
+        if let (true, ImageFormat::Raw, Some(file)) = (have > want, target.format, file) {
+            tracing::info!(%id, node = %to, have, want, "opening the disk copy at the source size");
+            close_disk_nodes(qmp, to).await?;
+            self.open_disk_nodes(id, handle, target, to, Some(file - (have - want)))
+                .await?;
+        }
+        Ok(())
     }
 
     /// [`Hypervisor::settle_disk_move`]: 표시 파일이 없으면 `None`. 있으면 옮기기 작업을 끝내고(돌면 취소), 장치가 새 이름에

@@ -1172,6 +1172,7 @@ impl QemuHypervisor {
         handle: &VmHandle,
         disk: &RuntimeDisk,
         node: &str,
+        cap: Option<u64>,
     ) -> Result<(), DriverError> {
         let qmp = &handle.qmp;
         let file = format!("{node}-file");
@@ -1260,7 +1261,25 @@ impl QemuHypervisor {
             ImageFormat::Raw => "raw",
         };
         let added = async {
-            let mut layer = json!({ "driver": format, "file": file, "node-name": node });
+            // `cap`이 있으면 파일의 앞 `cap` 바이트만 보이는 raw 노드 `{node}-cap`을 사이에 둔다(디스크 옮기기가 대상 크기를
+            // 원본에 맞춘다 — 블록 장치는 줄일 수 없다).
+            let below = match cap {
+                Some(size) => {
+                    let capped = format!("{node}-cap");
+                    let mut raw =
+                        json!({ "driver": "raw", "file": file, "node-name": capped, "size": size });
+                    if disk.read_only {
+                        raw["read-only"] = json!(true);
+                    }
+                    if disk.discard {
+                        raw["discard"] = json!("unmap");
+                    }
+                    qmp_call(qmp.blockdev_add(raw), "QMP blockdev-add").await?;
+                    capped
+                }
+                None => file.clone(),
+            };
+            let mut layer = json!({ "driver": format, "file": below, "node-name": node });
             // 계획 103 §4: 암호화 볼륨은 문구 secret을 먼저 만들고 형식 노드에 붙인다.
             if let Some(secret) = &disk.secrets.image {
                 let id = format!("{node}-sec");
@@ -3473,7 +3492,7 @@ impl Hypervisor for QemuHypervisor {
                 qmp_call(qmp.blockdev_del(left), "QMP blockdev-del").await?;
             }
         }
-        self.open_disk_nodes(id, &handle, disk, &node).await?;
+        self.open_disk_nodes(id, &handle, disk, &node, None).await?;
         let mut dev = match disk.bus {
             // scsi LUN(계획 88): 루트 포트를 쓰지 않고 디스크 컨트롤러의 LUN = QEMU 번호(cmdline과 같다)
             DiskBus::Scsi => json!({
@@ -9127,6 +9146,7 @@ time.sleep(60)
             node_name: name.into(),
             driver: "qcow2".into(),
             bitmaps,
+            size: None,
         };
         assert!(!volatile_bitmaps(&[]));
         assert!(!volatile_bitmaps(&[
@@ -9154,11 +9174,13 @@ time.sleep(60)
                 node_name: "disk0".into(),
                 driver: "qcow2".into(),
                 bitmaps: vec![bitmap("user")],
+                size: None,
             },
             BlockNode {
                 node_name: "disk1".into(),
                 driver: "qcow2".into(),
                 bitmaps: vec![bitmap("opl-a")],
+                size: None,
             },
         ];
         assert!(!migrated_bitmaps(&disks, &[]));
@@ -9187,6 +9209,7 @@ time.sleep(60)
             node_name: name.into(),
             driver: "qcow2".into(),
             bitmaps: vec![],
+            size: None,
         };
         let nodes = ["disk10", "disk2-file", "disk2", "opl-backup-0", "disk0"].map(node);
         let names: Vec<String> = disk_block_nodes(nodes.to_vec())
