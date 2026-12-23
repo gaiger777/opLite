@@ -22,6 +22,8 @@ import { usePermissions } from "@/auth/usePermissions";
 import { Button } from "@/components/ui/button";
 import { closeHelp, dockHelp, useHelpTopic } from "@/help/help";
 import { HelpBody } from "@/help/HelpPanel";
+import { useCurrentPageTopic } from "@/help/pageTopic";
+import { loadHelpStrings } from "@/help/strings";
 import { GROUPS, pageVisible } from "@/layout/nav";
 
 /** 목차 한 칸: 설정 화면 하나(제 주소가 있는 것만 — 한 화면 안의 구획은 목차에 두지 않는다) */
@@ -176,12 +178,37 @@ interface PickedRow {
 
 /**
  * 1920 설정 틀의 오른쪽 도움말 칸: ⓘ가 연 도움말(떠 있는 패널 대신 여기 — 대화상자 안에서 연 것은 그대로 뜬다), 없으면 고른 줄의
- * 이름·설명, 그것도 없으면 쓰는 법 한 줄. 화면에 있는 동안 도움말을 이 칸에 붙이고, 떠나면 연 도움말을 닫는다.
+ * 이름·설명, 없으면 그 화면의 자세한 도움말(있을 때), 그것도 없으면 쓰는 법 한 줄. 화면에 있는 동안 도움말을 이 칸에 붙이고,
+ * 다른 설정 화면으로 가거나 떠나면 연 도움말을 닫는다(2026-12-23 사용자 — 목차를 바꾸면 그 화면 도움말로 바뀐다).
  */
 function HelpColumn({ body }: { body: HTMLElement | null }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const topic = useHelpTopic();
   const { pathname } = useLocation();
+  const pageTopic = useCurrentPageTopic();
+  // 화면 도움말이 있는지 보려면 늦게 받는 문구가 있어야 한다
+  const [strings, setStrings] = useState(false);
+  useEffect(() => {
+    let live = true;
+    void loadHelpStrings().then(() => live && setStrings(true));
+    return () => {
+      live = false;
+    };
+  }, []);
+  const pageHelp =
+    strings &&
+    pageTopic !== undefined &&
+    ["what", "how", "when"].some((k) => i18n.exists(`helpInfo.${pageTopic}.${k}`))
+      ? pageTopic
+      : undefined;
+  // 다른 설정 화면으로 가면 앞 화면에서 연 도움말을 닫는다
+  const openedAt = useRef(pathname);
+  useEffect(() => {
+    if (openedAt.current !== pathname) {
+      openedAt.current = pathname;
+      closeHelp();
+    }
+  }, [pathname]);
   const [chosen, setPicked] = useState<PickedRow | null>(null);
   // 다른 설정 화면으로 가면 고른 줄을 잊는다
   const picked = chosen?.path === pathname ? chosen : null;
@@ -227,7 +254,9 @@ function HelpColumn({ body }: { body: HTMLElement | null }) {
     >
       <div className="flex min-h-12 items-center gap-2 border-b px-4 py-2.5">
         <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">
-          {docked ? topic.label : (picked?.name ?? t("settingsUi.help.title"))}
+          {docked
+            ? topic.label
+            : (picked?.name ?? (pageHelp ? t("help.aboutPage") : t("settingsUi.help.title")))}
         </h2>
         {docked && (
           <Button
@@ -244,6 +273,10 @@ function HelpColumn({ body }: { body: HTMLElement | null }) {
       {docked ? (
         <Suspense fallback={<p className="p-4 text-muted-foreground">{t("common.loading")}</p>}>
           <HelpBody topic={topic} />
+        </Suspense>
+      ) : !picked && pageHelp ? (
+        <Suspense fallback={<p className="p-4 text-muted-foreground">{t("common.loading")}</p>}>
+          <HelpBody topic={{ topic: pageHelp, label: t("help.aboutPage") }} />
         </Suspense>
       ) : (
         <p className="px-4 py-3 text-[13px] text-muted-foreground">

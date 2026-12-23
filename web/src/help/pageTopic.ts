@@ -32,3 +32,14 @@ export function useIsPageTopic(topic: string | undefined): boolean {
     () => topic !== undefined && topics.has(topic),
   );
 }
+
+/** 지금 화면 머리의 도움말 주제(마지막에 그린 머리 — 설정 틀의 오른쪽 칸이 화면을 바꿀 때 그 화면 도움말을 보인다) */
+export function useCurrentPageTopic(): string | undefined {
+  return useSyncExternalStore(
+    (l) => {
+      listeners.add(l);
+      return () => listeners.delete(l);
+    },
+    () => [...topics.keys()].at(-1),
+  );
+}
