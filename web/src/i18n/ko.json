@@ -5547,6 +5547,7 @@
       "noPinning": "vCPU 고정 불가",
       "cpuset": "cgroup cpuset",
       "affinity": "orbivisord가 아직 예약 CPU에서 돌지 않습니다.",
+      "noReserved": "예약 CPU가 없습니다. VM이 모든 CPU를 쓰면 호스트와 Orbivisor가 늦어져 HA 리스를 놓칠 수 있습니다. 호스트 자원 설정에서 코어 하나(형제 스레드 포함)를 예약 CPU로 두기를 권합니다.",
       "hostNodes": "호스트 NUMA 노드",
       "hostNode": "노드",
       "cpus": "CPU",
@@ -5586,7 +5587,7 @@
     "resources": {
       "open": "호스트 자원 설정",
       "title": "{{name}} 호스트 자원 설정",
-      "description": "노드의 CPU를 나누고 hugepages를 예약합니다. 예약도 전용도 아닌 CPU는 공유입니다. 모두 비우면 설정을 지웁니다.",
+      "description": "노드의 CPU를 나누고 hugepages와 호스트 예약 메모리를 정합니다. 예약도 전용도 아닌 CPU는 공유입니다. 모두 비우면 설정을 지웁니다.",
       "reservedHint": "호스트와 Orbivisor용. VM 스레드는 두지 않습니다.",
       "dedicatedHint": "전용 VM의 vCPU만 돕니다.",
       "pick": "CPU를 눌러 더할 곳:",
@@ -5610,10 +5611,14 @@
         "count": "페이지 수를 넣으세요.",
         "duplicate": "이 크기와 호스트 노드는 이미 예약했습니다.",
         "fixFirst": "격자에서 CPU를 고르기 전에 이 CPU 목록을 고치세요.",
-        "mixed": "한 페이지 크기는 호스트 NUMA 노드마다 또는 노드 전체로만 예약하세요(둘을 섞지 않음)."
+        "mixed": "한 페이지 크기는 호스트 NUMA 노드마다 또는 노드 전체로만 예약하세요(둘을 섞지 않음).",
+        "memory": "MiB를 숫자로 넣으세요. 비우면 자동입니다."
       },
       "clear": "설정 지우기",
-      "clearConfirm": "모든 칸이 비어 있습니다. 저장하면 이 노드의 호스트 자원 설정이 지워지고 모든 CPU가 공유 CPU가 됩니다. 확인하려면 \"설정 지우기\"를 누르세요."
+      "clearConfirm": "모든 칸이 비어 있습니다. 저장하면 이 노드의 호스트 자원 설정이 지워지고 모든 CPU가 공유 CPU, 호스트 예약 메모리는 자동이 됩니다. 확인하려면 \"설정 지우기\"를 누르세요.",
+      "reservedMemory": "호스트 예약 메모리(MiB)",
+      "reservedMemoryHint": "VM에 주지 않고 호스트 OS·Orbivisor·QEMU에 남깁니다. 비우면 자동({{auto}}).",
+      "auto": "자동"
     }
   },
   "sdn": {
@@ -7619,6 +7624,8 @@
       "physThreads": "물리 {{threads}} 스레드",
       "physMemory": "물리 {{memory}} × {{ratio}}배",
       "nodeMemory": "물리 {{memory}} · 이 노드 {{ratio}}배",
+      "physMemoryReserve": "물리 {{memory}} − 호스트 예약 {{reserve}} × {{ratio}}배",
+      "nodeMemoryReserve": "물리 {{memory}} − 호스트 예약 {{reserve}} · 이 노드 {{ratio}}배",
       "physMemoryOnly": "물리 {{memory}}",
       "over": "초과",
       "overNodes": "{{count}}대 초과",

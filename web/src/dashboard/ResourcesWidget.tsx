@@ -706,10 +706,16 @@ export function ResourcesWidget() {
                   name={t("meter.allocated")}
                   sub={
                     memPct !== undefined
-                      ? t("home.oc.physMemory", {
-                          memory: mib(lim.normal_memory_mib),
-                          ratio: shortRatio(memPct),
-                        })
+                      ? t(
+                          (lim.host_reserve_mib ?? 0) > 0
+                            ? "home.oc.physMemoryReserve"
+                            : "home.oc.physMemory",
+                          {
+                            memory: mib(lim.normal_memory_mib),
+                            reserve: mib(lim.host_reserve_mib ?? 0),
+                            ratio: shortRatio(memPct),
+                          },
+                        )
                       : t("home.oc.physMemoryOnly", { memory: mib(lim.normal_memory_mib) })
                   }
                 >

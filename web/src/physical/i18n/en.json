@@ -90,7 +90,10 @@
       "hugepages": "Hugepages (size used/total): {{pages}} — {{reserved}} set aside",
       "numa": "bound {{bound}} / {{total}}",
       "numaPages": "Hugepages: {{pages}}",
-      "vms": "Largest VMs by memory"
+      "vms": "Largest VMs by memory",
+      "reserveAuto": "Host reserve {{reserve}} (automatic) — {{forVms}} memory for VMs",
+      "reserveNode": "Host reserve {{reserve}} (set on this node) — {{forVms}} memory for VMs",
+      "reserveOver": "VMs are allocated {{allocated}}, more than the {{forVms}} for VMs: they reach into the host reserve. Running VMs keep running; move or stop VMs so the host does not run out of memory."
     },
     "storage": {
       "title": "Storage",

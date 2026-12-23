@@ -5547,6 +5547,7 @@
       "noPinning": "no vCPU pinning",
       "cpuset": "cgroup cpuset",
       "affinity": "orbivisord does not run on the reserved CPUs yet.",
+      "noReserved": "No CPU is reserved. When VMs use every CPU, the host and Orbivisor slow down and can miss the HA lease. Reserve one core (with its sibling threads) in Host resources.",
       "hostNodes": "Host NUMA nodes",
       "hostNode": "Node",
       "cpus": "CPUs",
@@ -5586,7 +5587,7 @@
     "resources": {
       "open": "Host resources",
       "title": "Host resources of {{name}}",
-      "description": "Split the node's CPUs and reserve hugepages. CPUs that are neither reserved nor dedicated are shared. Clear everything to remove the settings.",
+      "description": "Split the node's CPUs and set hugepages and the host memory reserve. CPUs that are neither reserved nor dedicated are shared. Clear everything to remove the settings.",
       "reservedHint": "For the host and Orbivisor. No VM threads run here.",
       "dedicatedHint": "Only vCPUs of dedicated VMs run here.",
       "pick": "Click CPUs to add them to:",
@@ -5610,10 +5611,14 @@
         "count": "Enter a number of pages.",
         "duplicate": "This size and host node is already reserved.",
         "fixFirst": "Fix this CPU list before picking CPUs on the grid.",
-        "mixed": "Reserve a page size either per host NUMA node or for the whole node, not both."
+        "mixed": "Reserve a page size either per host NUMA node or for the whole node, not both.",
+        "memory": "Enter MiB as a number, or leave it empty for automatic."
       },
       "clear": "Clear settings",
-      "clearConfirm": "Every field is empty: saving clears the host resource settings of this node, and every CPU becomes shared. Press \"Clear settings\" to confirm."
+      "clearConfirm": "Every field is empty: saving clears the host resource settings of this node, every CPU becomes shared and the host memory reserve becomes automatic. Press \"Clear settings\" to confirm.",
+      "reservedMemory": "Host memory reserve (MiB)",
+      "reservedMemoryHint": "Kept for the host OS, Orbivisor and QEMU, never given to VMs. Empty means automatic ({{auto}}).",
+      "auto": "Automatic"
     }
   },
   "sdn": {
@@ -7619,6 +7624,8 @@
       "physThreads": "{{threads}} physical threads",
       "physMemory": "{{memory}} physical × {{ratio}}",
       "nodeMemory": "{{memory}} physical · this node ×{{ratio}}",
+      "physMemoryReserve": "({{memory}} physical − {{reserve}} host reserve) × {{ratio}}",
+      "nodeMemoryReserve": "({{memory}} physical − {{reserve}} host reserve) · this node ×{{ratio}}",
       "physMemoryOnly": "{{memory}} physical",
       "over": "Over",
       "overNodes": "{{count}} over",

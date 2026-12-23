@@ -598,10 +598,25 @@ export interface ResourcesValues {
   reserved: string;
   dedicated: string;
   hugepages: ReserveRow[];
+  /** 호스트 예약 메모리(MiB, 계획 147). 비면 자동이다. */
+  reservedMemory: string;
+}
+
+/**
+ * 자동 호스트 예약(MiB, 계획 147 — 서버 `auto_host_reserve_mib`와 같은 셈): min(1 GiB + 노드 메모리의 5 %, 8 GiB, 노드
+ * 메모리의 25 %)
+ */
+export function autoHostReserveMib(memoryMib: number): number {
+  return Math.min(
+    1024 + Math.floor((memoryMib * 5) / 100),
+    8192,
+    Math.floor((memoryMib * 25) / 100),
+  );
 }
 
 export function resourcesFrom(r: HostResources | undefined): ResourcesValues {
   return {
+    reservedMemory: r?.reserved_memory_mib == null ? "" : String(r.reserved_memory_mib),
     reserved: r?.reserved_cpus ?? "",
     dedicated: r?.dedicated_cpus ?? "",
     hugepages: (r?.hugepages ?? []).map((h) => ({
@@ -663,12 +678,17 @@ export function resourcesTo(
       errors[`hugepages.${i}.count`] ??= "numa.resources.errors.mixed";
     }
   });
+  const memory = v.reservedMemory.trim();
+  if (memory !== "" && !/^\d{1,9}$/.test(memory)) {
+    errors.reservedMemory = "numa.resources.errors.memory";
+  }
   if (Object.keys(errors).length > 0) {
     return { errors };
   }
   return {
     errors,
     value: {
+      ...(memory !== "" && { reserved_memory_mib: Number(memory) }),
       ...(reserved!.length > 0 && { reserved_cpus: formatCpuList(reserved!) }),
       ...(dedicated!.length > 0 && { dedicated_cpus: formatCpuList(dedicated!) }),
       ...(v.hugepages.length > 0 && {

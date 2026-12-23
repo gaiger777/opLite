@@ -1,4 +1,4 @@
-import { cpuMeter, memoryMeter } from "@/dashboard/texts";
+import { cpuMeter, hostReserveFacts, memoryLimitSub, memoryMeter } from "@/dashboard/texts";
 import i18n from "@/i18n";
 import { capacityRow } from "@/physical/capacity";
 import { limits } from "@/test/overcommit";
@@ -56,4 +56,28 @@ it("keeps today's facts without limits", () => {
   expect(cpuMeter(en, row).facts.map((f) => f.name)).toEqual(["Running"]);
   expect(cpuMeter(en, row).facts[0]!.ratio).toMatchObject({ limit: 4, risk: true });
   expect(memoryMeter(en, row.memory).facts.map((f) => f.name)).toEqual(["Running"]);
+});
+
+// 계획 147: 할당 가능의 덧붙임이 호스트 예약을 말하고(옛 서버는 칸이 없어 예약 없이), 메모리 칸은 예약·VM 몫·넘침을 센다.
+it("names the host reserve under the memory limit and counts what is left for VMs", () => {
+  expect(memoryLimitSub(en, limits())).toBe("16 GiB physical × 1");
+  expect(memoryLimitSub(ko, limits({ host_reserve_mib: 1843 }))).toBe(
+    "물리 16 GiB − 호스트 예약 1.8 GiB × 1배",
+  );
+  expect(memoryLimitSub(en, limits({ host_reserve_mib: 2048, source: "node" }))).toBe(
+    "(16 GiB physical − 2 GiB host reserve) · this node ×1",
+  );
+  const memory = {
+    total_mib: 16384,
+    reserved_mib: 1024,
+    allocated_mib: 14000,
+    allocated_hugepages_mib: 512,
+  };
+  expect(hostReserveFacts(memory)).toBeUndefined();
+  expect(
+    hostReserveFacts({ ...memory, host_reserve_mib: 1843, host_reserve_source: "auto" }),
+  ).toEqual({ reserve: 1843, auto: true, forVms: 13517, allocated: 13488, over: false });
+  expect(
+    hostReserveFacts({ ...memory, host_reserve_mib: 2048, host_reserve_source: "node" }),
+  ).toEqual({ reserve: 2048, auto: false, forVms: 13312, allocated: 13488, over: true });
 });

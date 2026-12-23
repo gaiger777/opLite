@@ -35,12 +35,61 @@ export function cpuLimitSub(t: TFunction, l: NodeLimits): string {
   });
 }
 
-/** 메모리 할당 가능의 덧붙임: "물리 16 GiB × 1배", 덮어쓴 노드는 "물리 16 GiB · 이 노드 1.2배" */
+/**
+ * 메모리 할당 가능의 덧붙임: "물리 16 GiB × 1배", 덮어쓴 노드는 "물리 16 GiB · 이 노드 1.2배". 호스트 예약(계획 147)이
+ * 있으면 "물리 16 GiB − 호스트 예약 1.8 GiB × 1배"(옛 서버는 칸이 없어 예약 없이).
+ */
 export function memoryLimitSub(t: TFunction, l: NodeLimits): string {
-  return t(l.source === "node" ? "home.oc.nodeMemory" : "home.oc.physMemory", {
+  const reserve = l.host_reserve_mib ?? 0;
+  const node = l.source === "node";
+  const key =
+    reserve > 0
+      ? node
+        ? "home.oc.nodeMemoryReserve"
+        : "home.oc.physMemoryReserve"
+      : node
+        ? "home.oc.nodeMemory"
+        : "home.oc.physMemory";
+  return t(key, {
     memory: formatCapacity(l.normal_memory_mib),
+    reserve: formatCapacity(reserve),
     ratio: shortRatio(l.memory_pct),
   });
+}
+
+/** 노드 메모리 칸의 호스트 예약(계획 147) 꼴: 예약, 출처, VM에 줄 수 있는 몫과 거기 할당한 것, 넘침 */
+export interface HostReserveFacts {
+  reserve: number;
+  auto: boolean;
+  /** VM에 줄 수 있는 보통 메모리(노드 메모리 − hugepages 풀 − 예약) */
+  forVms: number;
+  /** 자리 잡은 VM의 보통 메모리(hugepages VM 빼고) */
+  allocated: number;
+  /** 할당이 VM 몫을 넘어 예약까지 들어왔다 */
+  over: boolean;
+}
+
+/** 용량의 메모리 칸으로 호스트 예약 꼴(서버가 칸을 주지 않으면 — 옛 서버 — 없음) */
+export function hostReserveFacts(m: {
+  total_mib: number;
+  reserved_mib: number;
+  allocated_mib: number;
+  allocated_hugepages_mib?: number;
+  host_reserve_mib?: number;
+  host_reserve_source?: "auto" | "node";
+}): HostReserveFacts | undefined {
+  if (m.host_reserve_mib == null) {
+    return undefined;
+  }
+  const forVms = Math.max(0, m.total_mib - m.reserved_mib - m.host_reserve_mib);
+  const allocated = m.allocated_mib - (m.allocated_hugepages_mib ?? 0);
+  return {
+    reserve: m.host_reserve_mib,
+    auto: m.host_reserve_source !== "node",
+    forVms,
+    allocated,
+    over: allocated > forVms,
+  };
 }
 
 /**

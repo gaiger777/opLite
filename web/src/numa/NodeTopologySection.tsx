@@ -27,6 +27,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { UsageMeter } from "@/components/UsageMeter";
 import { formatMib } from "@/lib/format";
 import {
+  autoHostReserveMib,
   cpuGrid,
   type CpuRole,
   cpuRoles,
@@ -53,6 +54,9 @@ const ROLE_CLASS: Record<CpuRole, string> = {
   used: "bg-brand text-brand-foreground",
 };
 const ROLES: CpuRole[] = ["reserved", "shared", "free", "used"];
+
+/** 예약 CPU가 없을 때 하나를 권하는 노드의 CPU 수(이보다 작으면 하나를 떼는 값이 너무 크다) */
+const NO_RESERVED_MIN_CPUS = 4;
 
 /** 409 중 "그래도 저장"으로 넘길 수 있는 것(서버가 `force`로 쓴다) */
 const FORCEABLE = ["host_cpus_in_use", "hugepages_in_use"];
@@ -108,10 +112,16 @@ export function NodeTopologySection({ node }: { node: Node }) {
 function TopologyView({ info, topology }: { info: NodeTopologyInfo; topology: Topology }) {
   const { t } = useTranslation();
   const roles = cpuRoles(info);
+  // 계획 147: 예약 CPU가 없으면 VM이 모든 CPU를 쓸 수 있다 — 작은 노드(CPU 4개 미만)에는 권하지 않는다.
+  const noReserved =
+    info.sets !== undefined &&
+    info.sets.reserved === "" &&
+    (parseCpuList(topology.cpus)?.length ?? 0) >= NO_RESERVED_MIN_CPUS;
   const warnings = [
     ...(topology.error ? [topology.error] : []),
     ...info.warnings,
     ...(info.live && !info.live.affinity_ok ? [t("numa.node.affinity")] : []),
+    ...(noReserved ? [t("numa.node.noReserved")] : []),
   ];
   return (
     <>
@@ -466,7 +476,7 @@ function HostResourcesDialog({
   const [confirmClear, setConfirmClear] = useState(false);
   const online = parseCpuList(topology.cpus) ?? [];
   // 목록을 고치면 그 칸의 오류("먼저 고치세요" 포함)를 지운다(리뷰 2 웹 — 저장할 때까지 남았다).
-  const edit = (field: "reserved" | "dedicated", text: string) => {
+  const edit = (field: "reserved" | "dedicated" | "reservedMemory", text: string) => {
     change({ [field]: text });
     setErrors((e) => Object.fromEntries(Object.entries(e).filter(([k]) => k !== field)));
   };
@@ -710,6 +720,27 @@ function HostResourcesDialog({
           </Button>
         </div>
       </fieldset>
+      <Field
+        id="res-memory"
+        label={t("numa.resources.reservedMemory")}
+        error={errors.reservedMemory}
+        help={t("numa.resources.reservedMemoryHint", {
+          auto: formatMib(autoHostReserveMib(opened.status.memory_mib)),
+        })}
+        info="numa.reservedMemory"
+      >
+        {(a11y) => (
+          <Input
+            id="res-memory"
+            inputMode="numeric"
+            className="w-40"
+            placeholder={t("numa.resources.auto")}
+            value={values.reservedMemory}
+            onChange={(e) => edit("reservedMemory", e.target.value)}
+            {...a11y}
+          />
+        )}
+      </Field>
       {confirmClear && (
         <p
           role="alert"

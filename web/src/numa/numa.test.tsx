@@ -13,6 +13,7 @@ import { NodeTopologySection } from "@/numa/NodeTopologySection";
 import { NumaChoice, NumaSection } from "@/numa/NumaSection";
 import { VmPlacement } from "@/numa/VmPlacement";
 import {
+  autoHostReserveMib,
   coresFor,
   cpuGrid,
   cpuRoles,
@@ -29,6 +30,7 @@ import {
   parseCpuList,
   ownUse,
   pinningRows,
+  resourcesFrom,
   resourcesTo,
   roomOn,
 } from "@/numa/numa";
@@ -307,23 +309,35 @@ it("keeps the vCPU count when the sockets change", () => {
 
 it("checks host resources and clears them with an empty object", () => {
   const online = parseCpuList("0-7")!;
-  expect(resourcesTo({ reserved: "", dedicated: "", hugepages: [] }, online)).toEqual({
+  expect(
+    resourcesTo({ reservedMemory: "", reserved: "", dedicated: "", hugepages: [] }, online),
+  ).toEqual({
     errors: {},
     value: {},
   });
-  expect(resourcesTo({ reserved: "0-1", dedicated: "1-3", hugepages: [] }, online).errors).toEqual({
+  expect(
+    resourcesTo({ reservedMemory: "", reserved: "0-1", dedicated: "1-3", hugepages: [] }, online)
+      .errors,
+  ).toEqual({
     dedicated: "numa.resources.errors.overlap",
   });
-  expect(resourcesTo({ reserved: "0", dedicated: "1-7", hugepages: [] }, online).errors).toEqual({
+  expect(
+    resourcesTo({ reservedMemory: "", reserved: "0", dedicated: "1-7", hugepages: [] }, online)
+      .errors,
+  ).toEqual({
     dedicated: "numa.resources.errors.noShared",
   });
-  expect(resourcesTo({ reserved: "9", dedicated: "x", hugepages: [] }, online).errors).toEqual({
+  expect(
+    resourcesTo({ reservedMemory: "", reserved: "9", dedicated: "x", hugepages: [] }, online)
+      .errors,
+  ).toEqual({
     reserved: "numa.resources.errors.offline",
     dedicated: "numa.resources.errors.cpuList",
   });
   expect(
     resourcesTo(
       {
+        reservedMemory: "",
         reserved: "1,0",
         dedicated: "4-6",
         hugepages: [
@@ -347,6 +361,7 @@ it("checks host resources and clears them with an empty object", () => {
   expect(
     resourcesTo(
       {
+        reservedMemory: "",
         reserved: "",
         dedicated: "",
         hugepages: [
@@ -364,6 +379,7 @@ it("checks host resources and clears them with an empty object", () => {
   expect(
     resourcesTo(
       {
+        reservedMemory: "",
         reserved: "",
         dedicated: "",
         hugepages: [
@@ -608,6 +624,11 @@ it("shows the node topology and saves host resources through a forced 409", asyn
   await user.click(within(dialog).getByRole("button", { name: "Add reservation" }));
   await user.type(within(dialog).getByLabelText("Pages"), "1024");
   await user.selectOptions(within(dialog).getByLabelText("Host node"), "1");
+  // 계획 147: 호스트 예약 메모리 — 비우면 자동(16 GiB 노드는 1843 MiB)
+  const memory = within(dialog).getByLabelText("Host memory reserve (MiB)");
+  expect(memory).toHaveValue("");
+  expect(within(dialog).getByText(/Empty means automatic \(1843 MiB\)/)).toBeInTheDocument();
+  await user.type(memory, "2048");
   await user.click(within(dialog).getByRole("button", { name: "Save" }));
   expect(await within(dialog).findByText("db")).toBeInTheDocument();
   await user.click(within(dialog).getByRole("button", { name: "Save anyway" }));
@@ -619,10 +640,58 @@ it("shows the node topology and saves host resources through a forced 409", asyn
         reserved_cpus: "0",
         dedicated_cpus: "10-15",
         hugepages: [{ size: "2M", count: 1024, host_node: 1 }],
+        reserved_memory_mib: 2048,
       },
     },
   });
   expect(await screen.findByText("db is pinned outside the dedicated CPUs")).toBeInTheDocument();
+});
+
+/** 계획 147: 자동 호스트 예약은 서버와 같은 셈이고, 대화상자 값은 MiB 숫자나 빈 칸(자동)이다. */
+it("computes the automatic host reserve and checks the reserve field", () => {
+  expect([0, 2048, 4096, 8192, 16384, 65536, 143360, 1048576].map(autoHostReserveMib)).toEqual([
+    0, 512, 1024, 1433, 1843, 4300, 8192, 8192,
+  ]);
+  const online = parseCpuList("0-7")!;
+  const empty = { reserved: "", dedicated: "", hugepages: [] };
+  expect(resourcesTo({ ...empty, reservedMemory: " 0 " }, online)).toEqual({
+    errors: {},
+    value: { reserved_memory_mib: 0 },
+  });
+  for (const bad of ["-1", "2G", "1.5", "9999999999"]) {
+    expect(resourcesTo({ ...empty, reservedMemory: bad }, online).errors).toEqual({
+      reservedMemory: "numa.resources.errors.memory",
+    });
+  }
+  expect(resourcesFrom({ reserved_memory_mib: 4096 }).reservedMemory).toBe("4096");
+  expect(resourcesFrom(undefined).reservedMemory).toBe("");
+});
+
+/** 계획 147: 예약 CPU가 없는 노드(CPU 4개 이상)에는 하나를 권하는 경고, 예약이 있으면 없다. */
+it("recommends reserving a core when no CPU is reserved", async () => {
+  server.use(
+    http.get(apiUrl("/nodes/:key/topology"), () =>
+      HttpResponse.json({
+        ...INFO,
+        host_resources: undefined,
+        sets: { reserved: "", dedicated: "", shared: "0-15" },
+        warnings: [],
+        live: undefined,
+      }),
+    ),
+  );
+  mockLists({ node: [NODE] });
+  renderPage(<NodeTopologySection node={NODE} />);
+  const section = await screen.findByRole("region", { name: "NUMA topology" });
+  expect(await within(section).findByText(/No CPU is reserved/)).toBeInTheDocument();
+  await i18n.changeLanguage("ko");
+  try {
+    expect(
+      await within(section).findByText(/예약 CPU가 없습니다\. .*코어 하나\(형제 스레드 포함\)/),
+    ).toBeInTheDocument();
+  } finally {
+    await i18n.changeLanguage("en");
+  }
 });
 
 /** 리뷰 1 웹 C1: svc01처럼 SMT·L3·거리·hugepages가 없는 노드(서버가 빈 목록을 보내지 않음)도 그린다. */

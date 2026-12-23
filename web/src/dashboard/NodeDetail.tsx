@@ -13,7 +13,7 @@ import { ChainDiagram } from "@/dashboard/ChainDiagram";
 import { memoryBreakdown, memoryInstalledText } from "@/dashboard/MemoryInstalled";
 import type { MapSelection } from "@/dashboard/selection";
 import { MeterFacts } from "@/dashboard/MeterFacts";
-import { cpuMeter, memoryMeter, storageMeter } from "@/dashboard/texts";
+import { cpuMeter, hostReserveFacts, memoryMeter, storageMeter } from "@/dashboard/texts";
 import { formatBytes, formatCapacity, formatMib } from "@/lib/format";
 import { parseCpuList, useNodeTopology } from "@/numa/numa";
 import {
@@ -191,6 +191,7 @@ function MemorySection({ cap, vms, history }: { cap: NodeCapacity; vms: Vm[]; hi
   const row = capacityRow(cap);
   const node = useList("node").data?.find((n) => n.id === cap.id);
   const installed = node && memoryBreakdown(node.status);
+  const reserve = hostReserveFacts(cap.memory);
   const top = [...vms]
     .sort((a, b) => b.spec.memory_mib - a.spec.memory_mib || a.name.localeCompare(b.name))
     .slice(0, 5);
@@ -204,6 +205,25 @@ function MemorySection({ cap, vms, history }: { cap: NodeCapacity; vms: Vm[]; hi
       {installed && (
         <p className="text-xs text-muted-foreground tabular-nums">
           {memoryInstalledText(t, installed)}
+        </p>
+      )}
+      {reserve && (
+        <p className="text-xs text-muted-foreground tabular-nums">
+          {t(reserve.auto ? "physical.memory.reserveAuto" : "physical.memory.reserveNode", {
+            reserve: formatCapacity(reserve.reserve),
+            forVms: formatCapacity(reserve.forVms),
+          })}
+        </p>
+      )}
+      {reserve?.over && (
+        <p
+          role="status"
+          className="rounded-md border border-warning/50 bg-warning-soft px-3 py-2 text-sm"
+        >
+          {t("physical.memory.reserveOver", {
+            allocated: formatCapacity(reserve.allocated),
+            forVms: formatCapacity(reserve.forVms),
+          })}
         </p>
       )}
       <UseChart history={history} chart={1} />

@@ -1133,6 +1133,12 @@
       },
       "hpNode": {
         "what": "Host NUMA node to reserve on. Any lets the kernel spread them."
+      },
+      "reservedMemory": {
+        "what": "Memory kept for the host OS, Orbivisor and QEMU overhead and never given to VMs. The scheduler places VMs in what is left.",
+        "how": "Empty means automatic: 1 GiB + 5 % of the node memory (up to 8 GiB and at most 25 % of the node memory). 0 keeps nothing.",
+        "example": "8 GiB node → 1.4 GiB automatic",
+        "caution": "A smaller reserve lets VMs take all host memory, which can slow the node or stop orbivisord. Raising it keeps running VMs; only new starts and moves onto the node are refused."
       }
     },
     "migrate": {

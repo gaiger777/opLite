@@ -90,7 +90,10 @@
       "hugepages": "Hugepages(크기 사용/전체): {{pages}} — {{reserved}} 떼어 둠",
       "numa": "묶임 {{bound}} / {{total}}",
       "numaPages": "Hugepages: {{pages}}",
-      "vms": "메모리가 큰 VM"
+      "vms": "메모리가 큰 VM",
+      "reserveAuto": "호스트 예약 {{reserve}}(자동) — VM에 줄 수 있는 메모리 {{forVms}}",
+      "reserveNode": "호스트 예약 {{reserve}}(이 노드 설정) — VM에 줄 수 있는 메모리 {{forVms}}",
+      "reserveOver": "VM에 할당한 메모리 {{allocated}}가 VM에 줄 수 있는 메모리 {{forVms}}를 넘어 호스트 예약까지 들어왔습니다. 도는 VM은 그대로입니다. 호스트가 메모리 부족에 빠지지 않게 VM을 옮기거나 끄세요."
     },
     "storage": {
       "title": "스토리지",

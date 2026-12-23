@@ -18844,6 +18844,12 @@ export interface components {
             hugepages?: components["schemas"]["HugepageReserve"][];
             /** @description 호스트와 Orbivisor의 CPU. VM 스레드는 두지 않는다. */
             reserved_cpus?: components["schemas"]["CpuSet"];
+            /**
+             * Format: int64
+             * @description 호스트 예약 메모리(MiB, 계획 147): 호스트 OS·Orbivisor·QEMU 덧몫으로 남겨 VM 자리에서 뺀다. 없으면 자동
+             *     ([`crate::overcommit::auto_host_reserve_mib`]), 0이면 남기지 않는다.
+             */
+            reserved_memory_mib?: number;
         };
         /**
          * @description 호스트 신뢰 모드
@@ -20308,6 +20314,11 @@ export interface components {
         LicenseTerm: "subscription" | "perpetual";
         /** @description 노드 한도의 합(온라인 노드) */
         LimitTotals: {
+            /**
+             * Format: int64
+             * @description 호스트 예약 메모리의 합(MiB, 계획 147). 이 칸 전의 서버에는 없다(0).
+             */
+            host_reserve_mib?: number;
             /** Format: int64 */
             memory_allocatable_mib: number;
             /** Format: int64 */
@@ -23893,6 +23904,14 @@ export interface components {
              *     합(`totals`)은 `vcpus_defined`와 같은 범위다. 이 칸을 모르는 옛 노드의 답에는 없다.
              */
             defined_mib?: number;
+            /**
+             * Format: int64
+             * @description 호스트 예약 메모리(MiB, 계획 147 — 호스트 OS·Orbivisor·QEMU 덧몫으로 남겨 VM 자리에서 뺀다). 합은 온라인 노드의 합.
+             *     이 칸 전의 서버에는 없다.
+             */
+            host_reserve_mib?: number;
+            /** @description 그 예약이 자동인지 노드 설정인지(노드만) */
+            host_reserve_source?: components["schemas"]["ReserveSource"];
             /** @description 크기마다 hugepages(풀이 있거나 쓰는 크기만) */
             hugepages?: components["schemas"]["HugepageCapacity"][];
             /**
@@ -25210,7 +25229,12 @@ export interface components {
             cpu_pct: number;
             /**
              * Format: int64
-             * @description 할당 가능 메모리 = floor(보통 메모리 × 메모리 비율), MiB
+             * @description 호스트 예약 메모리(MiB, 계획 147): 보통 메모리에서 빼고 비율을 곱한다. 이 칸 전의 서버에는 없다(0).
+             */
+            host_reserve_mib?: number;
+            /**
+             * Format: int64
+             * @description 할당 가능 메모리 = floor((보통 메모리 − 호스트 예약) × 메모리 비율), MiB
              */
             memory_allocatable_mib: number;
             /**
@@ -28995,6 +29019,11 @@ export interface components {
         ReserveFor: "gpu" | {
             labels: string;
         } | "folder";
+        /**
+         * @description 호스트 예약이 어디서 왔나
+         * @enum {string}
+         */
+        ReserveSource: "auto" | "node";
         ResizeRequest: {
             /**
              * Format: int64
@@ -33452,7 +33481,7 @@ export interface components {
             mem_alloc_mib: number;
             /**
              * Format: int64
-             * @description VM이 쓸 수 있는 보통 메모리(MiB, 노드 메모리 − hugepages 풀)
+             * @description VM이 쓸 수 있는 보통 메모리(MiB, 노드 메모리 − hugepages 풀 − 호스트 예약(계획 147))
              */
             mem_usable_mib: number;
             /**
@@ -33463,7 +33492,7 @@ export interface components {
             name: string;
             /** Format: uuid */
             node: string;
-            /** @description 추정 사용이 쓸 수 있는 메모리의 95 %를 넘는다. */
+            /** @description 추정 사용이 보통 메모리(호스트 예약을 빼지 않은 것 — 잰 사용에 호스트 몫이 들어 있다)의 95 %를 넘는다. */
             oom_risk: boolean;
             /**
              * @description 넘침: 오버커밋 한도가 없으면 할당이 쓸 수 있는 메모리를 넘는다(실제 HA는 그래도 켠다). 한도가 있으면(계획 86) 켜기로
