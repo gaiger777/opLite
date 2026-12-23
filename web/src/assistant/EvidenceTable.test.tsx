@@ -104,13 +104,14 @@ describe("근거 표", () => {
           { code: "state", label: "State", kind: "task_state" },
           { code: "started_at", label: "Started", kind: "time" },
         ],
-        rows: [{ cells: ["succeeded", String(at)] }],
+        rows: [{ cells: ["succeeded", String(at)], href: "/tasks?task=t1" }],
         more: 0,
       },
     };
     const { container } = show(tasks);
     const t = within((await figure(container))!);
-    expect(t.getByText("성공")).toBeInTheDocument();
+    // 이름 칸이 없으면 첫 칸이 줄 링크다
+    expect(t.getByRole("link", { name: "성공" })).toHaveAttribute("href", "/tasks?task=t1");
     expect(t.getByText("2026-12-23 09:05:07")).toBeInTheDocument();
     expect(t.queryByText(/외/)).toBeNull();
   });

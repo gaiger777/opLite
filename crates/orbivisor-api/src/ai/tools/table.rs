@@ -13,12 +13,15 @@ pub const MAX_ROWS: usize = 50;
 /// 셀 하나의 글자 상한(넘으면 `…`로 끝난다)
 pub const MAX_CELL: usize = 200;
 
+/// 줄에서 셀 값을 꺼내는 함수
+type Getter<'a> = Box<dyn Fn(&Value) -> Option<String> + 'a>;
+
 /// 칸 하나: 이름과 줄에서 값을 꺼내는 함수
 struct Col<'a> {
     code: &'static str,
     label: &'static str,
     kind: AiCellKind,
-    get: Box<dyn Fn(&Value) -> Option<String> + 'a>,
+    get: Getter<'a>,
 }
 
 fn col<'a>(

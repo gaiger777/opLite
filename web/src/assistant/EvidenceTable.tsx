@@ -59,7 +59,11 @@ function EvidenceTableView({
   const { t } = useTranslation();
   const table = evidence.table!;
   const label = evidenceLabel(t, evidence);
-  const nameAt = table.columns.findIndex((c) => c.code === "name");
+  // 줄 링크는 이름 칸에, 이름 칸이 없으면(작업 목록) 첫 칸에
+  const nameAt = Math.max(
+    0,
+    table.columns.findIndex((c) => c.code === "name"),
+  );
   const all = safeHref(evidence.href);
   return (
     <figure data-evidence-table={evidence.id} className="flex flex-col gap-1">

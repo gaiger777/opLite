@@ -716,17 +716,18 @@ pub async fn run_tool(
         }
         call => call,
     };
-    let done = match tokio::time::timeout(TOOL_TIMEOUT, exec::run(&api, call, now)).await {
-        Ok(Ok(done)) => done,
-        Ok(Err(failure)) => return failed(run, failure, api.called()),
-        Err(_) => {
-            return failed(
-                run,
-                Failure::input(format!("timed out after {} s", TOOL_TIMEOUT.as_secs())),
-                api.called(),
-            );
-        }
-    };
+    let done =
+        match tokio::time::timeout(TOOL_TIMEOUT, exec::run(&api, call, now, run.tables)).await {
+            Ok(Ok(done)) => done,
+            Ok(Err(failure)) => return failed(run, failure, api.called()),
+            Err(_) => {
+                return failed(
+                    run,
+                    Failure::input(format!("timed out after {} s", TOOL_TIMEOUT.as_secs())),
+                    api.called(),
+                );
+            }
+        };
     let called = api.called();
     let evidence = run.evidence.assign(name, called.clone(), done.evidence);
     let mut data = done.data;

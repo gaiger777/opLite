@@ -1,4 +1,4 @@
-<!-- 상태: 진행 중 -->
+<!-- 상태: 완료 -->
 # Orbivisor 계획 146: AI 도우미 근거 표
 
 > **For agentic workers:** REQUIRED SUB-SKILL: superpowers:executing-plans (Native). 단계는 `- [ ]`로 센다.
@@ -121,4 +121,14 @@ tasks_table(items: &[Value]) -> Option<AiTable>}` — 입력은 투영 자료의
 
 ## 실행 기록
 
-(작업하며 채운다)
+- 146-1(3ff2033c): 타입과 `table.rs`. 계획과 달리 표는 `Done`이 아니라 `EvidenceDraft.table`(빌더 `.table(…)`)에 담았다 — `Done`과
+  `assign`의 꼴이 그대로다.
+- 146-2(e7fa86dd): 찾기·경보·경보 이력·작업 목록. `ToolRun.tables`를 더했다 — 도우미 대화만 `true`, MCP 서버는 `false`(바깥 클라이언트는
+  표를 그리지 않으므로 `table_shown`도 없다, `ai_mcp_server.rs` 단언). 폴더 viewer(앨리스)의 `/nodes`는 200 빈 목록이라 노드 칸이 id
+  앞 8자다(시험이 REST 응답으로 기대값을 정한다).
+- 146-3(cf38be47): 웹 `EvidenceTable.tsx`. 알림 상태 낱말은 `alerts.phase`에 `resolved`·`event`·`test`가 없어 도우미 문구
+  `assistant.table.alertState`에 두었다. 객체 종류 낱말에 템플릿·라우터·유동 IP·부하 분산기를 더했다.
+- 보안 검토(하위 에이전트, 12-23): high·medium 없음. 표는 이미 읽은 투영 자료에서 빼기만 하고, 알림 기록의 `target`·`error`는 쓰지
+  않으며, 모델·MCP에 가지 않는다. 웹은 글자만·`safeHref`. 고친 low: L1 작업 목록에 `name` 칸이 없어 줄 링크가 보이지 않던 것(이름 칸이
+  없으면 첫 칸에 링크), L2 MCP 호출에서도 표용 `GET /nodes`를 읽던 것(`exec::run`이 `tables`를 받는다). 남긴 것: 대화 기록 파일에 바이트
+  상한이 없어 표(최악 약 210 KB)가 쌓일 수 있음(차례당 도구 30번 상한), 잘린 결과에도 `table_shown`(표는 다 보이므로 참).

@@ -106,10 +106,11 @@ fn query<const N: usize>(
     pairs.into_iter().flatten().collect()
 }
 
-pub(super) async fn run(api: &Api<'_>, call: ToolCall, now: u64) -> Outcome {
+/// `tables`: 묻는 사람의 화면이 근거 표를 그린다(`ToolRun::tables`) — 아니면 표를 위해 더 읽지 않는다.
+pub(super) async fn run(api: &Api<'_>, call: ToolCall, now: u64, tables: bool) -> Outcome {
     match call {
         ToolCall::ClusterOverview(_) => cluster_overview(api).await,
-        ToolCall::FindObjects(input) => find_objects(api, input).await,
+        ToolCall::FindObjects(input) => find_objects(api, input, tables).await,
         ToolCall::GetObject(input) => get_object(api, input).await,
         ToolCall::Metrics(input) => metrics(api, input, now).await,
         ToolCall::Alerts(input) => alerts(api, input, now).await,
@@ -163,7 +164,7 @@ async fn cluster_overview(api: &Api<'_>) -> Outcome {
     )
 }
 
-async fn find_objects(api: &Api<'_>, input: FindObjectsInput) -> Outcome {
+async fn find_objects(api: &Api<'_>, input: FindObjectsInput, tables: bool) -> Outcome {
     let max = limit(input.limit, 20, 50);
     let query_text = input
         .query
@@ -239,7 +240,7 @@ async fn find_objects(api: &Api<'_>, input: FindObjectsInput) -> Outcome {
     let wants_names = data["items"]
         .as_array()
         .is_some_and(|items| items.iter().any(|i| i["summary"]["node"].is_string()));
-    if wants_names && node_list.is_none() {
+    if tables && wants_names && node_list.is_none() {
         node_list = Some(body(api.get("/nodes", &[], &[]).await));
     }
     let names = node_names(node_list.and_then(Result::ok).as_ref());
