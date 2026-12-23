@@ -307,7 +307,8 @@ host reserve) × 1.0) …`)다. HA 비상 천장도 예약은 넘지 않는다. 
 
 **데몬 보호(systemd).** 패키지의 `orbivisord.service`는 `OOMScoreAdjust=-900`(메모리가 모자라면 커널이 데몬 대신 VM을 고름 — QEMU는 데몬이 띄울 때 0으로
 되돌린다), `CPUWeight=1000`(VM 스코프는 기본 100 — CPU가 붐벼도 데몬이 먼저 돈다), `MemoryMin=256M`·`MemoryLow=512M`(데몬 메모리를 회수에서 지킴)을
-둔다. 패키지를 올리면 postinst가 `daemon-reload` 뒤 다시 시작한다. 패키지 없이 바이너리만 바꿔 까는 노드는 유닛 파일도 바꾸고 `systemctl daemon-reload`를 한다.
+둔다. 패키지를 올리면 postinst가 `daemon-reload` 뒤 다시 시작한다. 패키지 없이 바이너리만 바꿔 까는 노드는 유닛 파일도 바꾸고 `systemctl daemon-reload`를 한다. 이 값들은 VM이 자기 스코프에서 도는 것(`[hypervisor] systemd_scope`, 리눅스 기본 켜짐)을
+전제한다 — 끄면 QEMU가 데몬 유닛 안에 남아 `CPUWeight`·`MemoryMin`을 함께 나눠 데몬 보호가 약해진다.
 
 **예약 CPU.** 메모리와 달리 CPU 예약(`reserved_cpus`)은 기본이 없다 — 예약 CPU는 orbivisord를 그 CPU에 묶고 공유 CPU에서 빼므로 작은 노드(CPU 2개)에서는
 절반을 잃는다. 대신 위의 `CPUWeight`가 붐빌 때 데몬을 먼저 돌린다. CPU가 4개 이상인 노드에 예약 CPU가 없으면 NUMA 토폴로지 칸이 코어 하나(형제 스레드

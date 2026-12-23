@@ -1645,6 +1645,7 @@ impl QemuHypervisor {
             .arg("-daemonize")
             .stdin(Stdio::null())
             .kill_on_drop(true);
+        reset_oom_child(&mut cmd);
         if cfg!(target_os = "macos") {
             // VM을 띄울 때와 같은 까닭(-daemonize의 fork 뒤 Objective-C 런타임)
             cmd.env("OBJC_DISABLE_INITIALIZE_FORK_SAFETY", "YES");
@@ -6075,6 +6076,17 @@ pub(crate) fn pin_child(cmd: &mut tokio::process::Command, cpus: &CpuSet) {
     }
     #[cfg(not(target_os = "linux"))]
     let _ = (cmd, cpus);
+}
+
+/// 띄울 자식의 OOM 점수 조정을 exec 전에 0으로 되돌린다([`reset_oom_score`] — 복제 받는 QEMU·파일 복원 도우미, 계획 147 보안 검토).
+pub(crate) fn reset_oom_child(cmd: &mut tokio::process::Command) {
+    // SAFETY: 닫는 함수는 open·write·close 시스템 호출만 부른다 — fork 뒤에 불러도 되는 것이다.
+    unsafe {
+        cmd.pre_exec(|| {
+            reset_oom_score();
+            Ok(())
+        });
+    }
 }
 
 /// 자식(fork 뒤 exec 전)의 OOM 점수 조정을 0(커널 기본)으로 되돌린다(계획 147). orbivisord는 유닛의

@@ -505,13 +505,15 @@ pub const AUTO_RESERVE_MAX_MIB: u64 = 8192;
 pub const AUTO_RESERVE_MAX_PCT: u64 = 25;
 /// 직접 정한 호스트 예약도 VM에 이만큼(MiB)은 남겨야 한다(400 `invalid_host_resources`)
 pub const MIN_VM_MEMORY_MIB: u64 = 512;
+/// 메모리를 아직 알리지 않은 노드에 둘 수 있는 예약의 상한(16 TiB)
+pub const MAX_RESERVE_UNKNOWN_MIB: u64 = 16 << 20;
 
 /// 자동 호스트 예약(MiB, 계획 147): min(1 GiB + 노드 메모리의 5 %, 8 GiB, 노드 메모리의 25 %). 8 GiB 노드는 1,433 MiB,
 /// 64 GiB는 4,300 MiB, 140 GiB부터는 8 GiB다.
 pub fn auto_host_reserve_mib(memory_mib: u64) -> u64 {
-    (AUTO_RESERVE_BASE_MIB + memory_mib * AUTO_RESERVE_PCT / 100)
+    (AUTO_RESERVE_BASE_MIB + memory_mib.saturating_mul(AUTO_RESERVE_PCT) / 100)
         .min(AUTO_RESERVE_MAX_MIB)
-        .min(memory_mib * AUTO_RESERVE_MAX_PCT / 100)
+        .min(memory_mib.saturating_mul(AUTO_RESERVE_MAX_PCT) / 100)
 }
 
 /// 호스트 예약이 어디서 왔나
@@ -573,7 +575,17 @@ pub fn vm_memory_mib(node: &Node) -> u64 {
 /// 않았으면(0) 보지 않는다.
 pub fn check_host_reserve(node: &Node, mib: u64) -> Result<(), String> {
     let normal = normal_memory_mib(node);
-    if node.status.memory_mib == 0 || mib.saturating_add(MIN_VM_MEMORY_MIB) <= normal {
+    if node.status.memory_mib == 0 {
+        // 메모리를 아직 모르는 노드: 알린 뒤 VM 자리가 늘 0이 되는 엉뚱한 값만 막는다(보안 검토)
+        if mib <= MAX_RESERVE_UNKNOWN_MIB {
+            return Ok(());
+        }
+        return Err(format!(
+            "reserved_memory_mib: {mib} MiB is more than {MAX_RESERVE_UNKNOWN_MIB} MiB (node {:?} has not reported its memory yet)",
+            node.name
+        ));
+    }
+    if mib.saturating_add(MIN_VM_MEMORY_MIB) <= normal {
         return Ok(());
     }
     Err(format!(
@@ -1105,5 +1117,7 @@ mod tests {
         // 넘치는 값도 거절(덧셈이 돌아 감기지 않는다)
         assert!(check_host_reserve(&n, u64::MAX).is_err());
         assert!(check_host_reserve(&auto_node(8, 0), 1 << 20).is_ok());
+        assert!(check_host_reserve(&auto_node(8, 0), u64::MAX).is_err());
+        assert_eq!(auto_host_reserve_mib(u64::MAX), AUTO_RESERVE_MAX_MIB);
     }
 }

@@ -1675,6 +1675,7 @@ async fn launch_qemu(
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(log);
+    crate::qemu::reset_oom_child(&mut cmd);
     if let Some(cpus) = crate::affinity::unpinned_child() {
         crate::qemu::pin_child(&mut cmd, &cpus);
     }
