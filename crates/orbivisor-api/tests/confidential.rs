@@ -590,7 +590,10 @@ async fn a_drain_moves_cold_vms_together_and_counts_their_slots() {
         .collect();
     spans.sort();
     assert_eq!(spans.len(), 2, "{tasks}");
-    assert!(spans[1].0 < spans[0].1, "cold moves ran one after the other: {spans:?}");
+    assert!(
+        spans[1].0 < spans[0].1,
+        "cold moves ran one after the other: {spans:?}"
+    );
     fake3.abort();
 }
 
