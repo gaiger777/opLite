@@ -539,6 +539,39 @@ async fn read_index_confirms_with_the_leader() {
     );
 }
 
+/// 부하가 크면(전체 묶음과 함께) 쓰기가 `write_timeout` 안에 끝나지 않는다(`Timeout` — 나중에 커밋될 수도 있다). 같은
+/// 리소스(같은 id)를 다시 보내 결과를 정한다: 앞의 것이 커밋됐으면 `AlreadyExists`라(할당량보다 먼저 본다) 성공이고
+/// 그 인덱스는 모른다(`None`). 할당량 판단은 그대로 Raft가 한다.
+async fn create_settled<S: orbivisor_types::resource::ResourceSpec>(
+    c: &orbivisor_cluster::Cluster,
+    r: &orbivisor_cluster::Typed<S>,
+) -> Result<Option<u64>, ClusterError> {
+    let mut timed_out = false;
+    for _ in 0..10 {
+        match c.create(r).await {
+            Ok(index) => return Ok(Some(index)),
+            Err(ClusterError::Timeout) => timed_out = true,
+            Err(ClusterError::Rejected(Rejection::AlreadyExists { .. })) if timed_out => {
+                return Ok(None);
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Err(ClusterError::Timeout)
+}
+
+/// 앞의 쓰기가 모두 모든 노드에 닿을 때까지(리더의 쓰기 하나 — 로그는 차례대로 적용된다)
+async fn settle(tc: &TestCluster, leader: NodeId) {
+    let last = tc
+        .get(leader)
+        .create(&volume(&format!("barrier-{}", uuid::Uuid::now_v7())))
+        .await
+        .unwrap();
+    for id in tc.nodes.keys().copied().collect::<Vec<_>>() {
+        tc.wait_applied(id, last).await;
+    }
+}
+
 /// 폴더 할당량은 Raft 안에서 확인한다(계획 62 설계 §9·§14): 두 팔로워(다른 API 노드)가 같은 폴더에 동시에 VM을
 /// 만들어도 합이 상한을 넘지 않고, 진 쪽은 `QuotaExceeded`다. 넘은 폴더에서도 노드·전원 바꾸기는 막히지 않는다.
 #[tokio::test]
@@ -585,7 +618,7 @@ async fn concurrent_creates_on_two_nodes_keep_the_folder_quota() {
     let results = futures_util::future::join_all(tries.map(|(f, name)| {
         let c = tc.get(f);
         let vm = vm(name);
-        async move { c.create(&vm).await }
+        async move { create_settled(c, &vm).await }
     }))
     .await;
     let ok = results.iter().filter(|r| r.is_ok()).count() as u64;
@@ -604,13 +637,8 @@ async fn concurrent_creates_on_two_nodes_keep_the_folder_quota() {
         .count();
     assert_eq!(ok, LIMIT, "{results:?}");
     assert_eq!(refused, 2 * TRIES - LIMIT as usize);
-    let last = results
-        .iter()
-        .filter_map(|r| r.as_ref().ok())
-        .max()
-        .copied();
+    settle(&tc, leader).await;
     for id in tc.nodes.keys().copied().collect::<Vec<_>>() {
-        tc.wait_applied(id, last.unwrap()).await;
         let (_, vms) = tc.get(id).list::<VmSpec>().unwrap();
         assert_eq!(vms.len() as u64, LIMIT, "node {id}");
     }
@@ -706,16 +734,17 @@ async fn concurrent_creates_on_two_nodes_keep_the_workspace_quota() {
         futures_util::future::join_all(tries.iter().map(|(f, i)| {
             let c = tc.get(*f);
             let vm = vm(format!("vm-{f}-{i}"));
-            async move { c.create(&vm).await }
+            async move { create_settled(c, &vm).await }
         })),
         futures_util::future::join_all(tries.iter().map(|(f, i)| {
             let c = tc.get(*f);
             let r = router(format!("r-{f}-{i}"));
-            async move { c.create(&r).await }
+            async move { create_settled(c, &r).await }
         })),
     )
     .await;
-    let ok = |rs: &[Result<u64, ClusterError>]| rs.iter().filter(|r| r.is_ok()).count() as u64;
+    let ok =
+        |rs: &[Result<Option<u64>, ClusterError>]| rs.iter().filter(|r| r.is_ok()).count() as u64;
     assert_eq!(ok(&vm_results), VMS, "{vm_results:?}");
     assert_eq!(ok(&router_results), ROUTERS, "{router_results:?}");
     assert!(
@@ -725,15 +754,8 @@ async fn concurrent_creates_on_two_nodes_keep_the_workspace_quota() {
         )),
         "{vm_results:?} {router_results:?}"
     );
-    let last = vm_results
-        .iter()
-        .chain(&router_results)
-        .filter_map(|r| r.as_ref().ok())
-        .max()
-        .copied()
-        .unwrap();
+    settle(&tc, leader).await;
     for id in tc.nodes.keys().copied().collect::<Vec<_>>() {
-        tc.wait_applied(id, last).await;
         assert_eq!(tc.get(id).list::<VmSpec>().unwrap().1.len() as u64, VMS);
         assert_eq!(
             tc.get(id).list::<RouterSpec>().unwrap().1.len() as u64,
