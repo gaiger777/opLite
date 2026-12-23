@@ -9,6 +9,7 @@
 pub mod dispatch;
 mod exec;
 pub mod project;
+pub mod table;
 
 use orbivisor_types::ai::AiToolGroup;
 use orbivisor_types::diagnose::DiagnoseKind;

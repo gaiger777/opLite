@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use orbivisor_types::ai::AiEvidence;
+use orbivisor_types::ai::{AiEvidence, AiTable};
 
 /// 근거가 가리키는 화면
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -95,6 +95,8 @@ pub struct EvidenceDraft {
     pub until: Option<u64>,
     /// 관련 객체 id
     pub objects: Vec<String>,
+    /// 목록의 표(계획 146 — [`super::tools::table`])
+    pub table: Option<AiTable>,
 }
 
 impl EvidenceDraft {
@@ -107,7 +109,14 @@ impl EvidenceDraft {
             from: None,
             until: None,
             objects: Vec::new(),
+            table: None,
         }
+    }
+
+    /// 근거에 붙일 표(없으면 그대로)
+    pub fn table(mut self, table: Option<AiTable>) -> Self {
+        self.table = table;
+        self
     }
 
     /// 이름에 넣을 값 하나
@@ -282,6 +291,7 @@ impl EvidenceIds {
             from: draft.from,
             until: draft.until,
             objects: draft.objects,
+            table: draft.table,
         }
     }
 }

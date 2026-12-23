@@ -904,6 +904,62 @@ pub struct AiEvidence {
     /// 관련 객체 id
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub objects: Vec<String>,
+    /// 목록 도구의 결과를 서버가 지은 표(계획 146). 사용자에게만 보이고 모델에게는 가지 않는다. 옛 노드의 근거에는 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub table: Option<AiTable>,
+}
+
+/// 근거 표(계획 146): 도구가 그 사용자의 권한으로 읽은 목록의 줄. 값은 글자로만 그린다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct AiTable {
+    pub columns: Vec<AiTableColumn>,
+    pub rows: Vec<AiTableRow>,
+    /// 표에 넣지 못한 줄 수(도구가 자른 것 + 표 상한으로 자른 것)
+    #[serde(default)]
+    pub more: u64,
+}
+
+/// 표의 칸 하나
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct AiTableColumn {
+    /// 칸 이름의 종류(화면이 번역한다 — `name`·`phase`·`node`·`state` …)
+    pub code: String,
+    /// 영어 이름(모르는 `code`를 만난 화면·CLI)
+    pub label: String,
+    pub kind: AiCellKind,
+}
+
+/// 칸 값의 종류: 화면이 값을 어떻게 보일지(번역할 낱말 묶음·시각)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum AiCellKind {
+    Text,
+    Number,
+    /// 유닉스 밀리초
+    Time,
+    /// 객체 종류(`vm`·`node`·`storage-pool` …)
+    ObjectKind,
+    VmPhase,
+    /// 노드 상태(`online`·`offline`·`maintenance`·`witness`)
+    NodeState,
+    TaskState,
+    AlertSeverity,
+    /// 경보 상태(`pending`·`firing`)나 알림 상태(`firing`·`resolved`·`event`·`test`)
+    AlertState,
+}
+
+/// 표의 줄 하나: 칸 순서대로의 값(없으면 `null`)과 누르면 가는 화면(같은 출처 상대 경로)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct AiTableRow {
+    pub cells: Vec<Option<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub href: Option<String>,
 }
 
 /// 제안 종류(§6.1). 삭제·권한·비밀·설정 바꾸기는 없다.
@@ -1673,6 +1729,7 @@ mod tests {
                     from: Some(1),
                     until: Some(2),
                     objects: vec!["x".into()],
+                    table: None,
                 },
             },
             AiEvent::Proposal {
