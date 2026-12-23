@@ -506,7 +506,7 @@ pnpm -C web build && cargo test -p orbivisord --features web-it --test web brows
 셋째 브라우저 E2E(`web/e2e/builder.spec.ts`, 계획 71·77-5)는 `web.rs`의 `browser_builds_vms_with_the_builder`가 돌린다. Rust 쪽이 dir 풀
 `local`, 이름이 겹칠 볼륨 `b1-disk0`, vCPU 할당량 1인 폴더 `/q`를 준비하고, 브라우저는 VM 만들기 한 화면(가운데 VM 구성도의 칸을 누르면 그
 자리에 고르기 창이 뜸)으로 꺼진 VM 셋을 만든다: (1) 1440 × 900 마우스 — 모든 VM › 만들기 → 용도 카드 "빈 VM", 문서 높이 ≤ 화면, 이름 전 오류
-없음, "Add a NIC" 창에서 user NIC를 더한 뒤 그 줄의 `⋮` › Remove로 빼고, "Add a disk"·"Add a NIC" 창에서 풀의 새 디스크·user를 고르고, 이름이
+없음, "Add a NIC" 창에서 user NIC를 더한 뒤 그 줄의 휴지통 단추(Remove NIC 1)로 빼고, "Add a disk"·"Add a NIC" 창에서 풀의 새 디스크·user를 고르고, 이름이
 겹치는 볼륨의 브라우저 오류(만들기를 누르면 까닭), 디스크 줄의 창에서 볼륨 이름을 바꾸고 4096 GiB로 키운 서버 경고 `pool_space`(디스크 줄),
 요약에서 폴더 `/q`를 고르면 서버 오류 `quota_exceeded`(VM 본체), vCPU 1·메모리 1 GiB 칩으로 통과, 요청 보기 서랍의 JSON·CLI 글, 만들기 →
 `/vms/b1`, (2) 키보드만(메모리 칩 `Space`, 더하기 타일 `Enter` → 첫 항목에 초점 → `Enter`, `Esc`로 닫으면 초점이 타일로, `↓`로 user까지, 알림

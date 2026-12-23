@@ -2,14 +2,13 @@
 // 이름·시작점·OS 고르기, 디스크·CD 드라이브·부팅 순서), 오른쪽은 배치·NIC와 그 아래 선 너머 선택 — 첫 부팅·보호·펌웨어·GPU·암호화. 칸이나 그
 // 줄을 누르면 그 자리에 고르기 창(`Picker` — 넓은 화면 팝오버, 휴대폰 아래 서랍)이 열려 예전 부품 상자에 있던 것을 고른다.
 // 고르면 창이 닫히고 바뀐 칸이 잠깐 밝아진다. 칸은 지금 값이나 분명한 빈 상태("디스크 추가")를 보이고, 문제는 그 칸에(오류
-// 빨강·경고 노랑 — 아이콘과 글도) 붙는다. 디스크·CD·NIC 줄의 `⋮`는 빼기, 손잡이는 목록 안 자리 옮기기다. 부팅
+// 빨강·경고 노랑 — 아이콘과 글도) 붙는다. 디스크·CD·NIC 줄의 휴지통 단추는 빼기, 손잡이는 목록 안 자리 옮기기다. 부팅
 // 순서는 디스크·CD를 한 목록에 모은 "부팅 순서" 칸에서만 바꾼다(번호 배지는 어디서나 그 차례).
 import {
   ArrowDown,
   ArrowUp,
   Cpu,
   Disc,
-  EllipsisVertical,
   HardDrive,
   MapPin,
   MemoryStick,
@@ -20,18 +19,13 @@ import {
   Rocket,
   ShieldCheck,
   ShieldPlus,
+  Trash2,
   X,
 } from "lucide-react";
 import { type ComponentProps, forwardRef, lazy, type ReactNode, Suspense } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import {
   AddTile as Add,
   Panel as Card,
@@ -477,25 +471,18 @@ function Row({
             <NicPicker index={index} />
           )}
         </Picker>
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              className="self-center"
-              disabled={b.busy}
-              aria-label={t("vmBuilder.page.actions", { name: label })}
-            >
-              <EllipsisVertical />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            <DropdownMenuItem disabled={!can("trash")} onSelect={() => move("trash")}>
-              {t("vmBuilder.page.remove")}
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          className="self-center"
+          disabled={b.busy || !can("trash")}
+          aria-label={t("vmBuilder.page.removeOf", { name: label })}
+          title={t("vmBuilder.page.removeOf", { name: label })}
+          onClick={() => move("trash")}
+        >
+          <Trash2 />
+        </Button>
       </div>
       <Problems list={own} text={(p) => problemText(t, p)} />
     </div>

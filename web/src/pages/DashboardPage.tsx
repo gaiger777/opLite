@@ -1,5 +1,5 @@
 import { cn } from "cn";
-import { MoreHorizontal, SquarePen } from "lucide-react";
+import { ListChecks, SquarePen } from "lucide-react";
 import { lazy, Suspense, useId, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useSearchParams } from "react-router";
@@ -12,12 +12,6 @@ import { useCalmRows } from "@/components/data-table/calm";
 import { useIsPhone } from "@/components/data-table/DataTable";
 import { PageHeader } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { ActiveAlertsWidget } from "@/dashboard/ActiveAlertsWidget";
 import { Attention, useAttentionItems } from "@/dashboard/Attention";
 import { CapacityWidget } from "@/dashboard/CapacityWidget";
@@ -168,7 +162,7 @@ function RecentTasksWidget() {
  * 처음 설정이 남았으면 홈 맨 위 한 줄(리뷰 1 중요 3 — 처음 로그인한 운영자는 홈에 떨어진다). "n단계 남음" 대신 남은 것 하나를
  * 이름과 까닭으로 말하고(사용자 피드백 — 무엇이 왜 남았는지 몰랐다) 그 만들기로 바로 간다. 여럿 남으면 가장 앞 단계(풀 → 네트워크 →
  * 백업 → 알림) + "남은 설정 n개 더"(설정 화면 도우미). 끝난 단계·이 사용자가 할 수 없는 단계는 세지 않는다. "나중에"는 설정
- * 화면의 "숨기기"와 같은 값이라 설정 화면·⋯ 메뉴 "처음 설정 다시 보기"로 다시 켠다. 이미 VM이 도는 클러스터에서는 눈에 덜 띄는
+ * 화면의 "숨기기"와 같은 값이라 설정 화면·"처음 설정 다시 보기" 단추로 다시 켠다. 이미 VM이 도는 클러스터에서는 눈에 덜 띄는
  * 옅은 한 줄이다(새 클러스터는 첫 걸음 카드 아래 `inline`).
  */
 function SetupNudge({ inline = false }: { inline?: boolean }) {
@@ -483,20 +477,14 @@ function Dashboard() {
                 <SquarePen aria-hidden />
                 <span className={phone ? "sr-only" : undefined}>{t("home.customize")}</span>
               </Button>
-              {/* ⋯: 처음 설정 다시 보기(설계 §6) */}
+              {/* 처음 설정 다시 보기(설계 §6) — 항목 하나라 ⋯ 메뉴 없이 단추 */}
               {settingsWrite && (
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button variant="outline" size="icon-sm" aria-label={t("home.more")}>
-                      <MoreHorizontal aria-hidden />
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end">
-                    <DropdownMenuItem asChild>
-                      <Link to="/settings?guide=1">{t("home.setupAgain")}</Link>
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
+                <Button variant="outline" size="sm" asChild>
+                  <Link to="/settings?guide=1" title={phone ? t("home.setupAgain") : undefined}>
+                    <ListChecks aria-hidden />
+                    <span className={phone ? "sr-only" : undefined}>{t("home.setupAgain")}</span>
+                  </Link>
+                </Button>
               )}
             </>
           )

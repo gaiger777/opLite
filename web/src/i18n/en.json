@@ -7473,7 +7473,6 @@
       "alertGroup_one": "{{name}} on {{count}} target",
       "alertGroup_other": "{{name}} on {{count}} targets"
     },
-    "more": "Dashboard menu",
     "setupAgain": "Show the setup guide again",
     "versionIs": "version {{version}}",
     "versionMixed": "mixed versions",

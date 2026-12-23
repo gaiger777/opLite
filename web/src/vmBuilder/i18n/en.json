@@ -72,7 +72,7 @@
       "keys": "SSH keys",
       "emptyDrive": "empty",
       "bootFirst": "Boot from this CD first",
-      "actions": "Actions for {{name}}",
+      "removeOf": "Remove {{name}}",
       "reorder": "Reorder {{name}} — drag, or use ↑/↓",
       "remove": "Remove",
       "undo": "Undo",

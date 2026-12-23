@@ -72,7 +72,7 @@
       "keys": "SSH 키",
       "emptyDrive": "비어 있음",
       "bootFirst": "이 CD로 먼저 부팅",
-      "actions": "{{name}} 동작",
+      "removeOf": "{{name}} 빼기",
       "reorder": "{{name}} 순서 바꾸기 — 끌어서 옮기거나 ↑·↓ 키",
       "remove": "빼기",
       "undo": "되돌리기",
