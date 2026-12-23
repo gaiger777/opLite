@@ -2701,3 +2701,5 @@ orbivisorctl state-backup get        # 설정과 지난 결과(키는 지문만)
 - **웹·API.** 설정 › 클러스터 상태 백업(저장소·일정·남길 수·지난 결과·파일 내려받기·지금 백업·복구 키 다시 만들기 — 복구 키 창은 "보관했습니다"를
   고르기 전에 닫히지 않는다). API `GET|PUT /api/v1/cluster/state-backup`, `POST …/state-backup/key`, `POST …/state-backup/run`,
   `GET …/state-backup/files`, `GET …/state-backup/files/{name}` — 모두 `cluster.admin`, 설정·키·실행·내려받기는 감사 기록.
+- **어느 노드에서나.** 저장소가 한 노드의 로컬(공유가 아닌) 백업 풀에 있어도 파일 목록·내려받기는 어느 노드의 화면·API에서나 된다 — 그
+  노드에 노드 사이 연결로 묻는다(그 노드가 꺼졌으면 503 `node_unreachable`, 노드 이름을 알린다).

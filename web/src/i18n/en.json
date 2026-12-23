@@ -119,6 +119,7 @@
     "tpm_state_unavailable": "The VM cannot start because its TPM state is not available: {{message}}",
     "guest_agent_unavailable": "The guest agent cannot be used: {{message}}",
     "node_unreachable": "Cannot reach the node: {{message}}",
+    "nodeUnreachableNamed": "Cannot reach node {{node}}. Check that it is on and connected to the cluster.",
     "in_use": "It is still in use: {{message}}",
     "folder_not_empty": "The folder is not empty. Move or delete what is in it first.",
     "folder_cycle": "A folder cannot move into its own subfolder.",

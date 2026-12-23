@@ -78,6 +78,11 @@ export function errorMessage(t: TFunction, error: unknown): string {
         reason: t(`zones.reason.${reason}`, { defaultValue: reason }),
       });
     }
+    // 다른 노드에 묻는 API(상태 백업 파일 등)는 닿지 못한 노드의 이름을 `details.node`에 싣는다.
+    const node = (error.details as { node?: unknown } | null)?.node;
+    if (error.code === "node_unreachable" && typeof node === "string") {
+      return t("errors.nodeUnreachableNamed", { node });
+    }
     if (error.code === "no_node" || error.code === "no_capacity") {
       for (const [mark, key] of NO_NODE_REASONS) {
         if (error.message.includes(mark)) {

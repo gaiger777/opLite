@@ -774,3 +774,22 @@ it("translates the network zone error codes in both languages", () => {
   );
   expect(errorMessage(i18n.getFixedT("en"), dhcp)).toContain(en.errors.noNodeKernelDhcp);
 });
+
+// 상태 백업 파일(계획 143-2): 다른 노드에 묻다 닿지 못하면 `details.node`의 노드 이름으로 알린다(영문 서버 문구·UUID 대신).
+it("names the unreachable node from details", () => {
+  const err = new ApiError(
+    503,
+    "node_unreachable",
+    'node "svc02" that holds backup store "lab-store" did not answer: the node is offline',
+    { node: "svc02" },
+  );
+  expect(errorMessage(i18n.getFixedT("ko"), err)).toBe(
+    "노드 svc02에 닿지 못했습니다. 노드가 켜져 있고 클러스터에 이어져 있는지 확인하세요.",
+  );
+  expect(errorMessage(i18n.getFixedT("en"), err)).toBe(
+    "Cannot reach node svc02. Check that it is on and connected to the cluster.",
+  );
+  // 이름이 없으면 예전 그대로
+  const plain = new ApiError(503, "node_unreachable", "timed out");
+  expect(errorMessage(i18n.getFixedT("ko"), plain)).toBe("노드에 닿지 못했습니다: timed out");
+});

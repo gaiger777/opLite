@@ -119,6 +119,7 @@
     "tpm_state_unavailable": "TPM 상태를 가져올 수 없어 VM을 켤 수 없습니다: {{message}}",
     "guest_agent_unavailable": "게스트 에이전트를 쓸 수 없습니다: {{message}}",
     "node_unreachable": "노드에 닿지 못했습니다: {{message}}",
+    "nodeUnreachableNamed": "노드 {{node}}에 닿지 못했습니다. 노드가 켜져 있고 클러스터에 이어져 있는지 확인하세요.",
     "in_use": "아직 쓰는 곳이 있습니다: {{message}}",
     "folder_not_empty": "폴더가 비어 있지 않습니다. 안의 것을 먼저 옮기거나 지우세요.",
     "folder_cycle": "폴더를 자기 하위 폴더로 옮길 수 없습니다.",
