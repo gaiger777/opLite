@@ -252,6 +252,7 @@ pub use schedule::{SnapshotScheduler, SnapshotSchedulerConfig};
 pub use sdn_auto::{SdnAutoKeeper, SdnAutoKeeperConfig, SdnAutoTicker};
 pub use sdn_ops::install_new_cluster_sdn;
 pub use state::AppState;
+pub use state_backup::StateBackupFiles;
 pub use tasks::live_restore::request_cancel as request_live_restore_cancel;
 pub use tasks::restart::RestartMethod;
 pub use tasks::sdn::update_sdn as update_sdn_status;

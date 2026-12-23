@@ -2748,8 +2748,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * 저장소의 상태 백업 파일(새것 — 마지막 로그 위치가 큰 것부터). 파일마다 머리만 읽는다(키 없이). API 노드가 그 저장소를 쓸 수 있어야 한다(409
-         *     `store_not_on_node`).
+         * 저장소의 상태 백업 파일(새것 — 마지막 로그 위치가 큰 것부터). 파일마다 머리만 읽는다(키 없이). 저장소가 다른 노드의 로컬
+         *     백업 풀에 있으면 그 노드에 묻는다(닿지 않으면 503 `node_unreachable`, 옛 노드면 409 `cluster_upgrading`).
          */
         get: operations["list_state_backup_files"];
         put?: never;
@@ -44457,6 +44457,14 @@ export interface operations {
                 };
             };
             "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            "5XX": {
                 headers: {
                     [name: string]: unknown;
                 };

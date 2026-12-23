@@ -314,6 +314,10 @@ impl Node {
                 cluster: self.cluster.clone(),
                 mount_root: MOUNT_ROOT.into(),
             }))
+            .with_state_backups(Arc::new(orbivisor_api::StateBackupFiles {
+                cluster: self.cluster.clone(),
+                mount_root: MOUNT_ROOT.into(),
+            }))
             .with_ceph(Arc::new(CephPeerSource::new(
                 self.cluster.clone(),
                 self.id,
@@ -4179,6 +4183,153 @@ async fn vm_exports_on_another_node_are_relayed() {
     let (status, _, disk) = get("?format=ovf&file=web-disk0.vmdk").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(disk, vec![7u8; 3000]);
+}
+
+/// 상태 백업(계획 143-2): 저장소가 B의 로컬(공유가 아닌) 백업 풀에만 있으면 A의 API가 파일 목록과 내려받기를 노드 사이 RPC
+/// (`StateBackupFiles`·`StateBackupDownload`)로 B에서 받아 넘긴다 — 409 `store_not_on_node`가 아니다. 없는 파일은 404, 다른 꼴의
+/// 이름은 400이고, B가 내려가면 503 `node_unreachable`(노드 이름)이다.
+#[tokio::test]
+async fn state_backup_files_on_another_node_are_relayed() {
+    use orbivisor_store::Backend as _;
+    use orbivisor_store::backend::local::LocalBackend;
+    use orbivisor_store::crypto::MasterKey;
+    use orbivisor_store::state_file::{self, StateFileHeader};
+    use orbivisor_types::backup_store::{BackupStore, BackupStoreSpec, StorePhase};
+    use orbivisor_types::state_backup::{STATE_BACKUP_NAME, StateBackupSpec};
+    let (root, a, mut b) = two_nodes().await;
+    let admin = login_at(&a.base, "admin", ADMIN_PASSWORD).await;
+    common::seed_cluster_info(&a.cluster).await;
+    let cluster_id = a
+        .cluster
+        .list::<orbivisor_types::cluster::ClusterSpec>()
+        .unwrap()
+        .1[0]
+        .id;
+    let dir = root.path().join("bk-b");
+    std::fs::create_dir_all(&dir).unwrap();
+    let pool = Resource::new(
+        "bk",
+        StoragePoolSpec {
+            backend: PoolBackend::Dir { path: dir.clone() },
+            nodes: vec![b.id],
+            shared: false,
+            backups: true,
+            folder: None,
+            backup_lock_days: None,
+            wipe_on_delete: Default::default(),
+        },
+    );
+    a.cluster.create(&pool).await.unwrap();
+    let spec: BackupStoreSpec =
+        serde_json::from_value(serde_json::json!({ "backend": { "pool": "bk" } })).unwrap();
+    let mut store: BackupStore = Resource::new("lab-store", spec);
+    store.status.phase = StorePhase::Ready;
+    store.status.store_id = Some(store.id);
+    store.status.node = Some(b.id);
+    a.cluster.create(&store).await.unwrap();
+    let sb = Resource::new(
+        STATE_BACKUP_NAME,
+        StateBackupSpec {
+            store: Some("lab-store".into()),
+            ..Default::default()
+        },
+    );
+    a.cluster.create(&sb).await.unwrap();
+    // B의 저장소 디렉터리에 파일 둘(새것은 로그 위치가 크다)
+    let backend = LocalBackend::new(dir.join("store").join(store.id.to_string()));
+    let key = MasterKey::generate();
+    let mut want = Vec::new();
+    for (name, index) in [("20261222T023000Z.osb", 5), ("20261223T023000Z.osb", 9)] {
+        let header = StateFileHeader {
+            format: state_file::FORMAT,
+            cluster_id,
+            cluster_name: "test".into(),
+            created_at: 1_000 + index,
+            last_log_index: index,
+            last_log_term: 1,
+            schema_version: 1,
+            orbivisord_version: "9.9.9".into(),
+            sha256: String::new(),
+            key_fingerprint: String::new(),
+        };
+        let bytes = state_file::encode(&header, &vec![index as u8; 3000], &key);
+        backend
+            .put(&format!("state/{cluster_id}/{name}"), bytes.clone())
+            .await
+            .unwrap();
+        want.push(bytes);
+    }
+    // 다른 접두사(다른 클러스터)의 파일은 보이지 않는다.
+    backend
+        .put(
+            &format!("state/{}/20261224T023000Z.osb", Uuid::now_v7()),
+            want[0].clone(),
+        )
+        .await
+        .unwrap();
+    // B가 설정을 볼 때까지 기다린다(B는 자기 Raft를 읽는다).
+    let deadline = Instant::now() + WAIT;
+    while b
+        .cluster
+        .get_by_name::<orbivisor_types::state_backup::StateBackupSpec>(STATE_BACKUP_NAME)
+        .unwrap()
+        .is_none()
+    {
+        assert!(Instant::now() < deadline, "B did not see the state backup");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    let (status, files) = admin.get("/cluster/state-backup/files").await;
+    assert_eq!(status, StatusCode::OK, "{files}");
+    let names: Vec<_> = files
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        ["20261223T023000Z.osb", "20261222T023000Z.osb"],
+        "{files}"
+    );
+    assert_eq!(files[0]["last_log_index"], 9);
+    assert_eq!(files[0]["size"], want[1].len());
+    assert_eq!(files[0]["orbivisord_version"], "9.9.9");
+
+    let get = |path: String| {
+        let url = format!("{}/api/v1{path}", a.base);
+        let (http, token) = (admin.http.clone(), admin.token.clone().unwrap());
+        async move {
+            let resp = http.get(url).bearer_auth(token).send().await.unwrap();
+            (resp.status(), resp.bytes().await.unwrap().to_vec())
+        }
+    };
+    let (status, body) = get("/cluster/state-backup/files/20261223T023000Z.osb".into()).await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    assert_eq!(body, want[1]);
+    let (status, body) = get("/cluster/state-backup/files/20261201T000000Z.osb".into()).await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "{}",
+        String::from_utf8_lossy(&body)
+    );
+    let (status, _) = get("/cluster/state-backup/files/..%2Fstore.json".into()).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // B의 노드 간 서버를 멈추면 닿지 않는 노드다(이름으로 알린다).
+    let _ = b.peer_stop.take().unwrap().send(());
+    b.peer_server.take().unwrap().await.unwrap();
+    let (status, err) = admin.get("/cluster/state-backup/files").await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{err}");
+    assert_eq!(err["code"], "node_unreachable", "{err}");
+    assert_eq!(err["details"]["node"], "node2", "{err}");
+    assert!(
+        err["message"].as_str().unwrap().contains("\"node2\""),
+        "{err}"
+    );
+    let (status, _) = get("/cluster/state-backup/files/20261223T023000Z.osb".into()).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
 }
 
 // ---- AI 운영 도우미(계획 84-4) ----

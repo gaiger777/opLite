@@ -3,16 +3,21 @@
 //! 스펙의 비밀이다 — 응답에는 지문만, 복구 키는 키를 만들 때 한 번만 보인다. 리더가 일정을 보고([`tick`]) 저장소를 쓸 수 있는
 //! 노드에 Task `state-backup`을 만들며, Task는 쓴 뒤 보관 개수를 넘는 오래된 파일을 지운다(쓰기가 실패하면 지우지 않는다).
 //! 모든 API는 `cluster.admin`이고 설정·키·실행·내려받기는 감사에 남는다. 새 종류·Task라 모든 노드가 `state-backup`을 알릴 때만
-//! 쓴다(409 `cluster_upgrading`).
+//! 쓴다(409 `cluster_upgrading`). 저장소가 다른 노드의 로컬(공유가 아닌) 백업 풀에 있으면 파일 목록·내려받기는 그 노드에 노드
+//! 사이 RPC로 묻는다([`StateBackupFiles`] — 권한·감사는 API 노드가 본다).
 
-use std::path::Path as FsPath;
+use std::path::{Path as FsPath, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
+use async_trait::async_trait;
 use axum::extract::{Path, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use orbivisor_cluster::types::Rejection;
+use orbivisor_cluster::types::{NodeId, Rejection};
 use orbivisor_cluster::{Cluster, ClusterError};
+use orbivisor_peer::file_restore::{DownloadHead, DownloadPiece, DownloadStream, FileRestoreFault};
+use orbivisor_peer::{StateBackupDownloadRequest, StateBackupFilesReply, StateBackupSource};
 use orbivisor_store::Backend;
 use orbivisor_store::crypto::{MasterKey, StoreKeys};
 use orbivisor_store::state_file::{self, StateFileError, StateFileHeader};
@@ -20,20 +25,21 @@ use orbivisor_types::authz::Action;
 use orbivisor_types::backup_job::next_run;
 use orbivisor_types::backup_store::{BackupStore, BackupStoreSpec};
 use orbivisor_types::cluster::ClusterSpec;
-use orbivisor_types::node::STATE_BACKUP;
+use orbivisor_types::node::{NodeSpec, STATE_BACKUP};
 use orbivisor_types::resource::{Resource, ResourceSpec};
 use orbivisor_types::secret::Secret;
 use orbivisor_types::state_backup::{
     STATE_BACKUP_NAME, StateBackup, StateBackupFile, StateBackupKey, StateBackupSettings,
     StateBackupSpec, StateBackupStatus, StateBackupView, valid_file_name,
 };
+use orbivisor_types::storage::is_shared;
 use orbivisor_types::task::{Task, TaskOp, TaskSpec};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::audit::AuditNote;
 use crate::auth::Principal;
-use crate::backups::now;
+use crate::backups::{node_name, now};
 use crate::cluster::{missing_feature, require_feature};
 use crate::error::{ApiError, Json};
 use crate::state::AppState;
@@ -317,15 +323,137 @@ pub async fn run_state_backup(
     Ok((StatusCode::ACCEPTED, Json(task)))
 }
 
-/// 이 노드에서 저장소의 백엔드(쓸 수 없으면 409 `store_not_on_node`)
-fn backend_here(state: &AppState) -> Result<(Arc<dyn Backend>, Uuid), ApiError> {
-    let sb = stored(&state.cluster)?
-        .unwrap_or_else(|| Resource::new(STATE_BACKUP_NAME, StateBackupSpec::default()));
-    let store = store_of(&state.cluster, &sb.spec)?;
-    let backend = stores::open_backend(&state.cluster, &store, state.node, &state.mount_root)
+/// 다른 노드에 묻는 목록·내려받기가 답(내려받기는 머리)을 기다리는 시간
+const PEER_TIMEOUT: Duration = Duration::from_secs(30);
+/// 다른 노드가 내려받기에 보내는 조각의 크기
+const CHUNK: usize = 1 << 20;
+
+/// 상태 백업 저장소를 읽을 곳
+enum Located {
+    /// 이 노드가 연다: 백엔드와 이 클러스터 id
+    Here(Arc<dyn Backend>, Uuid),
+    /// 저장소가 이 노드의 로컬 백업 풀이 아닌 노드 `node`(공유가 아닌 풀을 가진 노드)에 있다.
+    Owner { node: Uuid, store: String },
+}
+
+/// 노드 `node`에서 저장소의 백엔드(쓸 수 없으면 409 `store_not_on_node`)
+fn open_here(
+    cluster: &Cluster,
+    store: &BackupStore,
+    node: Uuid,
+    mount_root: &FsPath,
+) -> Result<(Arc<dyn Backend>, Uuid), ApiError> {
+    let backend = stores::open_backend(cluster, store, node, mount_root)
         .map_err(|e| ApiError::conflict("store_not_on_node", e))?;
-    let (id, _) = this_cluster(&state.cluster).map_err(ApiError::internal)?;
+    let (id, _) = this_cluster(cluster).map_err(ApiError::internal)?;
     Ok((backend, id))
+}
+
+fn configured_store(cluster: &Cluster) -> Result<BackupStore, ApiError> {
+    let sb = stored(cluster)?
+        .unwrap_or_else(|| Resource::new(STATE_BACKUP_NAME, StateBackupSpec::default()));
+    store_of(cluster, &sb.spec)
+}
+
+/// 저장소가 공유가 아닌 백업 풀 안에 있고 그 저장소를 만든 노드가 `node`가 아니면 그 노드
+fn owner_elsewhere(
+    cluster: &Cluster,
+    store: &BackupStore,
+    node: Uuid,
+) -> Result<Option<Uuid>, ApiError> {
+    let Some(owner) = store.status.node.filter(|n| *n != node) else {
+        return Ok(None);
+    };
+    // 풀이 없으면(S3 포함) 이 노드에서 열어 보고 그 까닭을 알린다.
+    let Ok(Some(pool)) = stores::backend_pool(cluster, store) else {
+        return Ok(None);
+    };
+    Ok((!is_shared(&pool)).then_some(owner))
+}
+
+/// API 노드에서 상태 백업 저장소를 읽을 곳
+fn locate(state: &AppState) -> Result<Located, ApiError> {
+    let store = configured_store(&state.cluster)?;
+    if let Some(node) = owner_elsewhere(&state.cluster, &store, state.node)? {
+        return Ok(Located::Owner {
+            node,
+            store: store.name,
+        });
+    }
+    let (backend, id) = open_here(&state.cluster, &store, state.node, &state.mount_root)?;
+    Ok(Located::Here(backend, id))
+}
+
+/// 저장소를 가진 노드에 닿지 못했다(503 `node_unreachable`, `details.node`는 노드 이름).
+fn owner_unreachable(state: &AppState, node: Uuid, store: &str, why: &str) -> ApiError {
+    let name = node_name(state, node).unwrap_or_else(|_| node.to_string());
+    let mut e = ApiError::new(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "node_unreachable",
+        format!("node {name:?} that holds backup store {store:?} did not answer: {why}"),
+    );
+    e.details = Some(serde_json::json!({ "node": name }));
+    e
+}
+
+/// 다른 노드가 낼 수 있는 오류 코드(문자열을 API 오류 코드로 되돌린다)
+const CODES: &[&str] = &[
+    "not_found",
+    "invalid_request",
+    "store_unavailable",
+    "store_not_on_node",
+    "state_backup_no_store",
+    "cluster_upgrading",
+    "internal",
+];
+
+/// 다른 노드의 오류. 닿지 못함은 노드 이름을 넣어 다시 쓴다.
+fn from_fault(state: &AppState, node: Uuid, store: &str, f: FileRestoreFault) -> ApiError {
+    if f.code == "node_unreachable" {
+        let why = f
+            .message
+            .strip_prefix("the node holding the state backup store did not answer: ")
+            .unwrap_or(&f.message);
+        return owner_unreachable(state, node, store, why);
+    }
+    let status = StatusCode::from_u16(f.status).unwrap_or(StatusCode::BAD_GATEWAY);
+    let code = CODES
+        .iter()
+        .find(|c| **c == f.code)
+        .copied()
+        .unwrap_or("store_unavailable");
+    ApiError::new(status, code, f.message)
+}
+
+fn fault(e: ApiError) -> FileRestoreFault {
+    FileRestoreFault::new(e.status.as_u16(), e.code, e.message)
+}
+
+/// 노드 `node`의 첫 링크와 노드 사이 연결. 꺼진 것으로 기록된 노드는 묻지 않는다.
+fn owner_link(
+    state: &AppState,
+    node: Uuid,
+    store: &str,
+) -> Result<(Arc<orbivisor_peer::Peers>, String), ApiError> {
+    let unreachable = |why: &str| owner_unreachable(state, node, store, why);
+    if state
+        .cluster
+        .get::<NodeSpec>(node)?
+        .is_some_and(|n| !n.status.online)
+    {
+        return Err(unreachable("the node is offline"));
+    }
+    let peers = state
+        .peers
+        .clone()
+        .ok_or_else(|| unreachable("no node-to-node connection"))?;
+    let addr = state
+        .cluster
+        .members()
+        .addr(NodeId(node))
+        .map(str::to_string)
+        .ok_or_else(|| unreachable("not a cluster member"))?;
+    Ok((peers, addr))
 }
 
 fn store_failed(e: orbivisor_store::StoreError) -> ApiError {
@@ -383,22 +511,17 @@ async fn list_names(backend: &dyn Backend, cluster_id: Uuid) -> Result<Vec<(Stri
     Ok(out)
 }
 
-/// 저장소의 상태 백업 파일(새것 — 마지막 로그 위치가 큰 것부터). 파일마다 머리만 읽는다(키 없이). API 노드가 그 저장소를 쓸 수 있어야 한다(409
-/// `store_not_on_node`).
-#[utoipa::path(get, path = "/cluster/state-backup/files", tag = "cluster",
-    responses((status = 200, body = Vec<StateBackupFile>), (status = "4XX", body = crate::error::ErrorBody)))]
-pub async fn list_state_backup_files(
-    State(state): State<Arc<AppState>>,
-    principal: Principal,
-) -> Result<Json<Vec<StateBackupFile>>, ApiError> {
-    state.authorize(&principal, Action::Read, StateBackupSpec::KIND)?;
-    let (backend, cluster_id) = backend_here(&state)?;
-    let names = list_names(backend.as_ref(), cluster_id)
+/// 저장소의 상태 백업 파일(새것 — 마지막 로그 위치가 큰 것부터). 파일마다 머리만 읽는다(키 없이).
+async fn files_in(
+    backend: &dyn Backend,
+    cluster_id: Uuid,
+) -> Result<Vec<StateBackupFile>, ApiError> {
+    let names = list_names(backend, cluster_id)
         .await
         .map_err(|e| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "store_unavailable", e))?;
     let mut files = Vec::new();
     for (name, size) in names.into_iter().rev() {
-        let head = read_head(backend.as_ref(), &format!("{}{name}", prefix(cluster_id)))
+        let head = read_head(backend, &format!("{}{name}", prefix(cluster_id)))
             .await
             .map_err(store_failed)?;
         // 머리를 읽지 못하는 파일은 목록에서 뺀다(지우지 않는다).
@@ -416,7 +539,47 @@ pub async fn list_state_backup_files(
     files.sort_by(|a, b| {
         (b.last_log_index, b.created_at, &b.name).cmp(&(a.last_log_index, a.created_at, &a.name))
     });
-    Ok(Json(files))
+    Ok(files)
+}
+
+/// 저장소의 파일 하나(`name`은 [`valid_file_name`]을 거쳤다). 없으면 404.
+async fn read_file(
+    backend: &dyn Backend,
+    cluster_id: Uuid,
+    name: &str,
+) -> Result<Vec<u8>, ApiError> {
+    match backend.get(&format!("{}{name}", prefix(cluster_id))).await {
+        Ok(b) => Ok(b),
+        Err(orbivisor_store::StoreError::NotFound(_)) => Err(ApiError::not_found(format!(
+            "state backup file {name:?} not found"
+        ))),
+        Err(e) => Err(store_failed(e)),
+    }
+}
+
+/// 저장소의 상태 백업 파일(새것 — 마지막 로그 위치가 큰 것부터). 파일마다 머리만 읽는다(키 없이). 저장소가 다른 노드의 로컬
+/// 백업 풀에 있으면 그 노드에 묻는다(닿지 않으면 503 `node_unreachable`, 옛 노드면 409 `cluster_upgrading`).
+#[utoipa::path(get, path = "/cluster/state-backup/files", tag = "cluster",
+    responses((status = 200, body = Vec<StateBackupFile>), (status = "4XX", body = crate::error::ErrorBody),
+        (status = "5XX", body = crate::error::ErrorBody)))]
+pub async fn list_state_backup_files(
+    State(state): State<Arc<AppState>>,
+    principal: Principal,
+) -> Result<Json<Vec<StateBackupFile>>, ApiError> {
+    state.authorize(&principal, Action::Read, StateBackupSpec::KIND)?;
+    match locate(&state)? {
+        Located::Here(backend, cluster_id) => {
+            Ok(Json(files_in(backend.as_ref(), cluster_id).await?))
+        }
+        Located::Owner { node, store } => {
+            let (peers, addr) = owner_link(&state, node, &store)?;
+            peers
+                .state_backup_files(NodeId(node), &addr, PEER_TIMEOUT)
+                .await
+                .map(Json)
+                .map_err(|f| from_fault(&state, node, &store, f))
+        }
+    }
 }
 
 /// 상태 백업 파일을 암호화된 그대로 내려받는다(감사에 남음). 이름은 `YYYYMMDDTHHMMSSZ.osb`만(400).
@@ -437,15 +600,36 @@ pub async fn download_state_backup_file(
         )));
     }
     audit.detail(format!("state-backup download {name}"));
-    let (backend, cluster_id) = backend_here(&state)?;
-    let bytes = match backend.get(&format!("{}{name}", prefix(cluster_id))).await {
-        Ok(b) => b,
-        Err(orbivisor_store::StoreError::NotFound(_)) => {
-            return Err(ApiError::not_found(format!(
-                "state backup file {name:?} not found"
-            )));
+    let bytes = match locate(&state)? {
+        Located::Here(backend, cluster_id) => {
+            read_file(backend.as_ref(), cluster_id, &name).await?
         }
-        Err(e) => return Err(store_failed(e)),
+        Located::Owner { node, store } => {
+            let (peers, addr) = owner_link(&state, node, &store)?;
+            let req = StateBackupDownloadRequest { name: name.clone() };
+            let (_, mut rx) = peers
+                .state_backup_download(NodeId(node), &addr, req, PEER_TIMEOUT)
+                .await
+                .map_err(|f| from_fault(&state, node, &store, f))?;
+            // 파일은 작다(클러스터 상태뿐) — 다 받은 뒤 보낸다(도중에 끊기면 잘린 파일 대신 503).
+            let mut bytes = Vec::new();
+            loop {
+                match rx.recv().await {
+                    Some(Ok(DownloadPiece::Data(d))) => bytes.extend_from_slice(&d),
+                    Some(Ok(DownloadPiece::Done { .. })) => break,
+                    Some(Err(e)) => return Err(owner_unreachable(&state, node, &store, &e)),
+                    None => {
+                        return Err(owner_unreachable(
+                            &state,
+                            node,
+                            &store,
+                            "the download ended early",
+                        ));
+                    }
+                }
+            }
+            bytes
+        }
     };
     Ok((
         StatusCode::OK,
@@ -459,6 +643,64 @@ pub async fn download_state_backup_file(
         bytes,
     )
         .into_response())
+}
+
+/// 노드 사이 RPC `StateBackupFiles`·`StateBackupDownload`의 처리(이 노드에서 여는 상태 백업 저장소). 저장소와 접두사는
+/// 요청이 아니라 이 노드의 Raft 설정과 이 클러스터 id로 정한다 — 이 노드에서 열 수 없으면(다른 노드의 로컬 풀) 409
+/// `store_not_on_node`이고 다시 넘기지 않는다.
+pub struct StateBackupFiles {
+    pub cluster: Arc<Cluster>,
+    pub mount_root: PathBuf,
+}
+
+impl StateBackupFiles {
+    fn open(&self) -> Result<(Arc<dyn Backend>, Uuid), ApiError> {
+        let store = configured_store(&self.cluster)?;
+        open_here(&self.cluster, &store, self.cluster.id().0, &self.mount_root)
+    }
+}
+
+#[async_trait]
+impl StateBackupSource for StateBackupFiles {
+    async fn files(&self) -> StateBackupFilesReply {
+        let (backend, cluster_id) = self.open().map_err(fault)?;
+        files_in(backend.as_ref(), cluster_id).await.map_err(fault)
+    }
+
+    async fn download(
+        &self,
+        req: StateBackupDownloadRequest,
+    ) -> Result<(DownloadHead, DownloadStream), FileRestoreFault> {
+        // 디코드가 이미 보았지만 이 처리만 불려도 접두사 밖을 읽지 않게 다시 본다.
+        if !valid_file_name(&req.name) {
+            return Err(fault(ApiError::bad_request(format!(
+                "{:?} is not a state backup file name",
+                req.name
+            ))));
+        }
+        let (backend, cluster_id) = self.open().map_err(fault)?;
+        let bytes = read_file(backend.as_ref(), cluster_id, &req.name)
+            .await
+            .map_err(fault)?;
+        let head = DownloadHead {
+            name: req.name.clone(),
+            content_type: "application/octet-stream".into(),
+            size: Some(bytes.len() as u64),
+            format: "osb".into(),
+            describe: req.name,
+        };
+        let (tx, rx) = tokio::sync::mpsc::channel(4);
+        tokio::spawn(async move {
+            for piece in bytes.chunks(CHUNK) {
+                let data = bytes::Bytes::copy_from_slice(piece);
+                if tx.send(Ok(DownloadPiece::Data(data))).await.is_err() {
+                    return;
+                }
+            }
+            let _ = tx.send(Ok(DownloadPiece::Done { entries: 1 })).await;
+        });
+        Ok((head, rx))
+    }
 }
 
 // ---- Task ----

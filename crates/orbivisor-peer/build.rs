@@ -323,6 +323,23 @@ fn main() {
                 .server_streaming()
                 .build(),
         )
+        // 상태 백업 파일(계획 143-2 고침): 저장소가 다른 노드의 로컬 백업 풀에 있으면 그 노드에서 목록·내려받기
+        .method(json(
+            "state_backup_files",
+            "StateBackupFiles",
+            "crate::wire::Empty",
+            "crate::state_backup::StateBackupFilesReply",
+        ))
+        .method(
+            Method::builder()
+                .name("state_backup_download")
+                .route_name("StateBackupDownload")
+                .input_type("crate::state_backup::StateBackupDownloadRequest")
+                .output_type("crate::file_restore::FileRestoreChunk")
+                .codec_path("crate::codec::BinaryCodec")
+                .server_streaming()
+                .build(),
+        )
         .method(json(
             "ai_call",
             "AiCall",

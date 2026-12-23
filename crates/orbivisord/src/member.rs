@@ -941,6 +941,11 @@ impl Member {
                 cluster: cluster.clone(),
                 mount_root: mount_root.clone(),
             }))
+            // 상태 백업 파일(계획 143-2): 이 노드의 로컬 백업 풀에 있는 상태 백업 저장소를 다른 API 노드가 읽어 간다.
+            .with_state_backups(Arc::new(orbivisor_api::StateBackupFiles {
+                cluster: cluster.clone(),
+                mount_root: mount_root.clone(),
+            }))
             .with_audit(audit.clone())
             .with_alerts(Arc::new(alert_book.clone()))
             .with_metrics(metrics_source.clone())

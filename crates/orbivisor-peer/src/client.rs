@@ -59,6 +59,7 @@ use crate::replica::{
     ReplicaAbortRequest, ReplicaError, ReplicaFinishRequest, ReplicaPrepareRequest,
     ReplicaPrepareResponse,
 };
+use crate::state_backup::{StateBackupDownloadRequest, StateBackupFilesReply};
 use crate::topology::TopologyRequest;
 use crate::vm_export::ExportDownloadRequest;
 use crate::wire::FollowRequest;
@@ -930,6 +931,60 @@ impl Peers {
         };
         relay_chunks(chunks, open_timeout, |w| {
             crate::vm_export::export_unreachable(w)
+        })
+        .await
+    }
+
+    /// 노드 `node`(첫 링크 `addr`)에서 이 클러스터의 상태 백업 파일 목록을 읽는다(계획 143-2). 그 노드가 이 RPC를 모르면
+    /// 409 `cluster_upgrading`, 닿지 못하면 503 `node_unreachable`이다.
+    pub async fn state_backup_files(
+        &self,
+        node: NodeId,
+        addr: &str,
+        timeout: Duration,
+    ) -> StateBackupFilesReply {
+        let reply = self
+            .send_bulk(addr, |mut client| {
+                let mut req = Request::new(());
+                req.set_timeout(timeout);
+                addressed(&mut req, Some(node));
+                async move { within(timeout, client.state_backup_files(req)).await }
+            })
+            .await;
+        match reply {
+            Ok(reply) => reply.into_inner(),
+            Err(s) if s.code() == Code::Unimplemented => {
+                Err(crate::state_backup::state_backup_unsupported())
+            }
+            Err(s) => Err(crate::state_backup::state_backup_unreachable(s.message())),
+        }
+    }
+
+    /// 노드 `node`(첫 링크 `addr`)에서 상태 백업 파일 하나를 내려받는다: 머리와 조각 흐름. 머리는 `open_timeout` 안에
+    /// 와야 한다. 오류는 [`Peers::state_backup_files`]와 같다.
+    pub async fn state_backup_download(
+        &self,
+        node: NodeId,
+        addr: &str,
+        req: StateBackupDownloadRequest,
+        open_timeout: Duration,
+    ) -> Result<(DownloadHead, DownloadStream), FileRestoreFault> {
+        let reply = self
+            .send_bulk(addr, |mut client| {
+                let mut req = Request::new(req.clone());
+                addressed(&mut req, Some(node));
+                async move { within(open_timeout, client.state_backup_download(req)).await }
+            })
+            .await;
+        let chunks = match reply {
+            Ok(reply) => reply.into_inner(),
+            Err(s) if s.code() == Code::Unimplemented => {
+                return Err(crate::state_backup::state_backup_unsupported());
+            }
+            Err(s) => return Err(crate::state_backup::state_backup_unreachable(s.message())),
+        };
+        relay_chunks(chunks, open_timeout, |w| {
+            crate::state_backup::state_backup_unreachable(w)
         })
         .await
     }

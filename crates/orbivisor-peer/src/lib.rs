@@ -33,6 +33,7 @@ pub mod pki;
 pub mod placement;
 pub mod replica;
 mod server;
+pub mod state_backup;
 pub mod tls;
 pub mod topology;
 pub mod vm_export;
@@ -89,6 +90,7 @@ pub use replica::{
     ReplicaPrepareRequest, ReplicaPrepareResponse, ReplicaReceiver,
 };
 pub use server::{PeerService, ServeError, serve};
+pub use state_backup::{StateBackupDownloadRequest, StateBackupFilesReply, StateBackupSource};
 pub use topology::{TopologyRequest, TopologySource};
 pub use vm_export::{ExportDownloadRequest, ExportSource};
 

@@ -61,6 +61,7 @@ use crate::proto::peer_server::{Peer, PeerServer};
 use crate::replica::{
     ReplicaAbortRequest, ReplicaFinishRequest, ReplicaPrepareRequest, ReplicaReceiver,
 };
+use crate::state_backup::{StateBackupDownloadRequest, StateBackupFilesReply, StateBackupSource};
 use crate::topology::{TopologyRequest, TopologySource};
 use crate::vm_export::{ExportDownloadRequest, ExportSource};
 use crate::wire::{
@@ -109,6 +110,8 @@ pub struct PeerService {
     ai: Option<Arc<dyn crate::ai::AiSource>>,
     /// 이 노드의 VM 내보내기 파일(계획 72). 없으면 `unimplemented`로 거부한다(옛 노드와 같다).
     exports: Option<Arc<dyn ExportSource>>,
+    /// 이 노드에서 읽는 상태 백업 저장소(계획 143-2). 없으면 `unimplemented`로 거부한다(옛 노드와 같다).
+    state_backups: Option<Arc<dyn StateBackupSource>>,
     /// 이 노드 계량기의 열린 칸(계획 87-3). 없으면 `unimplemented`로 거부한다(옛 노드와 같다).
     open_usage: Option<Arc<dyn OpenUsageSource>>,
     /// 이 노드의 흐름 보관(계획 89-5). 없으면 `unimplemented`로 거부한다(옛 노드와 같다).
@@ -146,6 +149,7 @@ impl PeerService {
             file_restore: None,
             ai: None,
             exports: None,
+            state_backups: None,
             open_usage: None,
             flows: None,
             fleet: None,
@@ -195,6 +199,12 @@ impl PeerService {
     /// 이 노드의 VM 내보내기 파일 내려받기를 `source`로 한다. 없으면 `unimplemented`로 거부한다.
     pub fn with_exports(mut self, source: Arc<dyn ExportSource>) -> Self {
         self.exports = Some(source);
+        self
+    }
+
+    /// 이 노드의 상태 백업 파일 목록·내려받기를 `source`로 한다. 없으면 `unimplemented`로 거부한다.
+    pub fn with_state_backups(mut self, source: Arc<dyn StateBackupSource>) -> Self {
+        self.state_backups = Some(source);
         self
     }
 
@@ -355,6 +365,12 @@ impl PeerService {
             }
             Err(_) => Err(Status::unavailable("this node is shutting down")),
         }
+    }
+
+    fn state_backups_source(&self) -> Result<Arc<dyn StateBackupSource>, Status> {
+        self.state_backups
+            .clone()
+            .ok_or_else(|| Status::unimplemented("this node does not serve state backup files"))
     }
 
     /// 이 노드의 Raft. Raft 구성원이 아니면 Raft RPC를 받지 않는다.
@@ -1345,6 +1361,32 @@ impl Peer for PeerService {
             .exports
             .clone()
             .ok_or_else(|| Status::unimplemented("this node does not serve VM exports"))?;
+        let req = req.into_inner();
+        let started = self
+            .offload(async move { source.download(req).await })
+            .await?;
+        Ok(Response::new(chunk_stream(started)))
+    }
+
+    async fn state_backup_files(
+        &self,
+        req: Request<()>,
+    ) -> Result<Response<StateBackupFilesReply>, Status> {
+        self.authorize(&req)?;
+        let source = self.state_backups_source()?;
+        let reply = self.offload(async move { source.files().await }).await?;
+        Ok(Response::new(reply))
+    }
+
+    type StateBackupDownloadStream = BoxStream<'static, Result<FileRestoreChunk, Status>>;
+
+    /// 상태 백업 파일 하나(이름은 디코드에서 확인했다): 머리(또는 거절) 하나 뒤 조각들.
+    async fn state_backup_download(
+        &self,
+        req: Request<StateBackupDownloadRequest>,
+    ) -> Result<Response<Self::StateBackupDownloadStream>, Status> {
+        self.authorize(&req)?;
+        let source = self.state_backups_source()?;
         let req = req.into_inner();
         let started = self
             .offload(async move { source.download(req).await })
