@@ -61,12 +61,11 @@ it("has four task groups plus administration last, and the account group outside
       .flatMap((g) => g.items)
       .filter((i) => !i.hidden),
   ).toHaveLength(17);
-  // 관리 영역은 항목 5개(아래 고정 — 스크롤 없음, 계획 80 §1, 계획 90의 전체 클러스터 — 1440×900 스크린샷으로 확인)
+  // 관리 영역은 항목 3개(라이선스는 설정 안의 장 — 아래 고정 — 스크롤 없음, 계획 80 §1, 계획 90의 전체 클러스터 — 1440×900 스크린샷으로 확인)
   expect(GROUPS.find((g) => g.id === "admin")!.items.map((i) => i.id)).toEqual([
     "fleet",
     "settings",
     "users",
-    "subscription",
   ]);
   // 메뉴에 VMware 전용 항목이 없다(계획 80 §5 — VMware는 이전·가져오기의 원본 하나).
   for (const group of GROUPS) {
@@ -166,7 +165,7 @@ it.each([
   ["/settings/roles", "admin", "users"],
   ["/settings/permissions", "admin", "users"],
   ["/settings/realms", "admin", "users"],
-  ["/settings/license", "admin", "subscription"],
+  ["/settings/license", "admin", "settings"],
   ["/settings/tokens", "account", "tokens"],
   ["/settings/account", "account", "account"],
 ])("puts %s in %s › %s", (pathname, groupId, itemId) => {
@@ -243,7 +242,7 @@ it.each(["operator", "viewer"] as const)("hides admin-only items from %s", (role
   const items = Object.fromEntries(
     visibleGroups(gate(role)).map((g) => [g.id, visibleItems(g, gate(role)).map((i) => i.id)]),
   );
-  expect(items.admin).toEqual(["fleet", "settings", "subscription"]);
+  expect(items.admin).toEqual(["fleet", "settings"]);
   // 원격 클러스터 상태·전체 클러스터는 누구나 읽고, 연결(관리) 탭은 admin만이다.
   const remotes = allItems.find((i) => i.id === "replication")!;
   expect(itemHome(remotes, gate(role))).toBe("/remotes");
@@ -263,6 +262,8 @@ it.each(["operator", "viewer"] as const)("hides admin-only items from %s", (role
     "/settings/updates",
     "/settings/ha",
     "/settings/resources",
+    // 라이선스는 설정을 읽는 누구나(바꾸기만 admin)
+    "/settings/license",
     "/settings/hardening",
     "/settings/certificates",
     // 키 공급자(계획 103)는 `cluster.read`로 읽는다(바꾸기만 admin)

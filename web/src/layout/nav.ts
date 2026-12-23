@@ -340,6 +340,8 @@ export const GROUPS: NavGroup[] = [
           // 클러스터 상태 백업(계획 143-2c): admin만(`cluster.admin`)
           { to: "/settings/state-backup", key: "nav.settingsStateBackup", admin: true },
           { to: "/settings/resources", key: "nav.settingsResources", kind: "settings" },
+          // 라이선스(계획 119): 사이드바에 따로 두지 않고 설정 안에서만(중복 정리)
+          { to: "/settings/license", key: "nav.subscription", kind: "settings" },
           { to: "/settings/notifications", key: "nav.notificationTargets", admin: true },
           // AI 도우미(계획 84): 키·공급자·도구 묶음·가리기·한도 — admin만
           {
@@ -385,7 +387,6 @@ export const GROUPS: NavGroup[] = [
           { to: "/settings/roles", key: "nav.customRoles", admin: true },
         ],
       },
-      one("subscription", "nav.subscription", { to: "/settings/license", kind: "settings" }),
     ],
   },
   {
