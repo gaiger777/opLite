@@ -1933,3 +1933,73 @@ async fn encrypted_volume_lifecycle_passes_the_keys() {
     };
     orbivisor_driver::with_volume_keys(Arc::new(keys.clone()), work).await;
 }
+
+/// 꺼진 복사·백업 내보내기는 암호화 연결 복제(겹층 + 다른 DEK의 기반)를 두 층의 문구로 읽는다 — 기반 문구가 없으면
+/// qemu-img가 기반을 열지 못해 실패했다(계획 145 보안 검토 낮음).
+#[tokio::test]
+async fn an_encrypted_linked_clone_copies_and_exports_with_both_keys() {
+    use orbivisor_types::disk_key::{Dek, DiskSecret};
+    use std::collections::HashMap;
+    let tmp = tempfile::tempdir().unwrap();
+    let other_dir = tmp.path().join("other");
+    std::fs::create_dir(&other_dir).unwrap();
+    let other = pool(&other_dir);
+    let pool = pool(tmp.path());
+    let storage = DirStorage::new("qemu-img", MNT);
+    let qcow2 = ImageFormat::Qcow2;
+    let (base, clone, copy) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
+    let keys: HashMap<Uuid, DiskSecret> = [base, clone, copy]
+        .into_iter()
+        .map(|id| (id, DiskSecret::from(&Dek::generate())))
+        .collect();
+    let secret = |id: Uuid| {
+        let p = tmp.path().join(format!("{id}.pass"));
+        std::fs::write(&p, keys[&id].expose()).unwrap();
+        p
+    };
+    let marker = [b'Z'; 64];
+    let holds_marker = |p: &Path| std::fs::read(p).unwrap().windows(64).any(|w| w == marker);
+    let work = async {
+        let path = storage
+            .create_encrypted_volume(&pool, base, 16 * MIB, qcow2, &keys[&base])
+            .await
+            .unwrap();
+        assert!(qemu_io_keyed(
+            &path,
+            qcow2,
+            &secret(base),
+            "write -P 0x5a 0 1M"
+        ));
+        storage.link_clone(&pool, base, qcow2, clone).await.unwrap();
+        // 꺼진 복사(다른 풀로 옮기기의 복사 단계): 기반의 내용까지 대상 DEK로
+        storage
+            .copy_volume(&pool, clone, qcow2, None, false, &other, copy, qcow2)
+            .await
+            .unwrap();
+        let copied = volume_path(&other, copy, qcow2);
+        assert!(qemu_io_keyed(
+            &copied,
+            qcow2,
+            &secret(copy),
+            "read -P 0x5a 0 1M"
+        ));
+        // 백업 내보내기: 겹층 DEK의 평탄한 암호화 qcow2
+        let src = storage
+            .volume_source(&pool, clone, qcow2, None)
+            .await
+            .unwrap();
+        let backup = tmp.path().join("bk").join("disk0.qcow2");
+        std::fs::create_dir_all(backup.parent().unwrap()).unwrap();
+        storage.export_volume(&src, false, &backup).await.unwrap();
+        assert!(qemu_io_keyed(
+            &backup,
+            qcow2,
+            &secret(clone),
+            "read -P 0x5a 0 1M"
+        ));
+        for p in [&path, &copied, &backup] {
+            assert!(!holds_marker(p), "{} holds plaintext", p.display());
+        }
+    };
+    orbivisor_driver::with_volume_keys(Arc::new(keys.clone()), work).await;
+}

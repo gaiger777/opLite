@@ -52,3 +52,7 @@
     켜진 옮기기는 된다. 실패한 사본·지우기에 실패한 원본의 암호문은 같은 DEK로 풀린다(평문 볼륨과 같은 동작). 꺼진 복사를 거듭하면
     볼륨이 반올림만큼 조금씩 커진다.
   - 사소 — 시험 하네스 주석 위치 고침.
+- 12-24 낮음 고침: 꺼진 복사·백업 내보내기(qcow2·VMDK)·NBD 쓰기·백엔드 사이 복사가 암호화 연결 복제의 기반 층 문구를
+  `sec2`(`storage::BackingKey`)로 넘긴다 — `dir_storage` `an_encrypted_linked_clone_copies_and_exports_with_both_keys`(고침 없이
+  "Parameter 'encrypt.key-secret' is required for cipher"로 실패 확인). 꺼진 복사가 LV 반올림만큼 커지는 것은 남김(드라이버가 볼륨
+  기록의 크기를 모른다 — 복사 인터페이스에 크기를 넘겨야 함, 한 번에 LV extent 이하, 데이터 손실 없음).

@@ -150,7 +150,7 @@ impl Storages {
             // RBD 이미지는 경로가 없으므로 옵션 문자열로 준다(형식도 그 안에 있다).
             let image = rbd::pool_target(dst_pool, dst_id);
             let key = super::luks::SecretFile::for_key(src.key.as_ref())?;
-            let from = convert_from(
+            let mut from = convert_from(
                 src,
                 force_share,
                 if image.is_none() {
@@ -160,6 +160,11 @@ impl Storages {
                 },
                 key.as_ref(),
             )?;
+            // 암호화 연결 복제면 기반 층 문구도(계획 145 낮음)
+            let backing = super::BackingKey::of(&self.qemu_img, src).await?;
+            if let Some(b) = &backing {
+                b.apply(&mut from, src)?;
+            }
             // -n: 만들어 둔 볼륨(파일, 장치 또는 RBD 이미지)에 쓴다. 새 볼륨이 0으로 읽히면 0인
             // 부분은 쓰지 않는다(--target-is-zero — 암호화 대상은 빼고).
             let mut args: Vec<String> = vec!["convert".into(), "-q".into(), "-n".into()];

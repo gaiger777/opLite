@@ -1241,6 +1241,76 @@ fn convert_from(
     Ok(args)
 }
 
+/// 암호화 연결 복제(계획 103-3)의 기반 층 문구: 파일 qcow2 원본의 헤더가 가리키는 기반(`{기반 id}.{형식}`)이 암호화 볼륨이면
+/// 그 비밀 파일. 이것 없이는 꺼진 복사·내보내기의 qemu-img가 기반을 열지 못한다(계획 145 보안 검토 낮음). 비밀 파일은 명령이
+/// 끝날 때까지 쥔다.
+pub struct BackingKey {
+    secret: luks::SecretFile,
+    /// 원본 옵션 문자열에 더할 키(기반이 qcow2면 `backing.encrypt.key-secret`, raw LUKS면 `backing.key-secret`)
+    opt: &'static str,
+}
+
+impl BackingKey {
+    /// `src`의 기반이 암호화 볼륨이면 그 문구. RBD·블록 장치·raw 원본은 연결 복제가 아니고, 문구 찾기가 없으면 암호화
+    /// 볼륨도 없다(헤더를 읽지 않는다).
+    pub async fn of(qemu_img: &Path, src: &VolumeSource) -> Result<Option<Self>, DriverError> {
+        if src.rbd.is_some()
+            || src.format != ImageFormat::Qcow2
+            || is_block_device(&src.path)
+            || !luks::volume_keys_set()
+        {
+            return Ok(None);
+        }
+        let info = Image {
+            qemu_img,
+            path: &src.path,
+            format: src.format,
+            block: false,
+            key: None,
+        }
+        .info()
+        .await?;
+        let Some(base) = info
+            .get("backing-filename")
+            .and_then(Value::as_str)
+            .and_then(|f| Path::new(f).file_stem()?.to_str()?.parse::<Uuid>().ok())
+        else {
+            return Ok(None);
+        };
+        let Some(secret) = luks::SecretFile::for_key(luks::volume_key(base)?.as_ref())? else {
+            return Ok(None);
+        };
+        let opt = match info.get("backing-filename-format").and_then(Value::as_str) {
+            Some("raw") => "backing.key-secret",
+            _ => "backing.encrypt.key-secret",
+        };
+        Ok(Some(Self { secret, opt }))
+    }
+
+    /// [`convert_from`]의 인자(원본이 마지막)에 기반 문구를 붙인다: `--object`를 앞에 넣고 원본 옵션 문자열에 기반의
+    /// key-secret을 더한다. 원본이 평문이면 원본도 옵션 문자열로 연다.
+    fn apply(&self, from: &mut Vec<String>, src: &VolumeSource) -> Result<(), DriverError> {
+        if src.key.is_none() {
+            let at = from.iter().position(|a| a == "-f").ok_or_else(|| {
+                DriverError::InvalidSpec("the volume source has no format".into())
+            })?;
+            from.splice(at..at + 2, ["--image-opts".to_string()]);
+            let last = from.len() - 1;
+            from[last] = image_opts(&src.path, src.format)?;
+        }
+        let last = from.len() - 1;
+        from[last].push_str(&format!(",{}={}", self.opt, luks::BACKING_SECRET_ID));
+        from.splice(
+            0..0,
+            [
+                "--object".to_string(),
+                self.secret.object_as(luks::BACKING_SECRET_ID)?,
+            ],
+        );
+        Ok(())
+    }
+}
+
 /// RBD 옵션 문자열(`driver=raw,…`)을 암호화 볼륨(`driver=luks,key-secret=sec0,…`)으로 바꾼다(`keyed`일 때만).
 fn keyed(rbd_opts: String, keyed: bool) -> String {
     match rbd_opts.strip_prefix("driver=raw") {
@@ -1569,6 +1639,7 @@ pub fn nbd_convert_args(
     export: &str,
     target_is_zero: bool,
     key: Option<&luks::SecretFile>,
+    backing: Option<&BackingKey>,
 ) -> Result<Vec<String>, DriverError> {
     let mut args: Vec<String> = vec!["convert".into(), "-q".into(), "-n".into()];
     if target_is_zero {
@@ -1579,7 +1650,11 @@ pub fn nbd_convert_args(
         "writeback".into(),
         "--target-image-opts".into(),
     ]);
-    args.extend(convert_from(src, false, None, key)?);
+    let mut from = convert_from(src, false, None, key)?;
+    if let Some(b) = backing {
+        b.apply(&mut from, src)?;
+    }
+    args.extend(from);
     let mut target = format!(
         "driver=nbd,server.type=unix,server.path={}",
         path_str(socket)?.replace(',', ",,")
@@ -1601,7 +1676,15 @@ pub async fn convert_to_nbd(
     target_is_zero: bool,
 ) -> Result<(), DriverError> {
     let key = luks::SecretFile::for_key(src.key.as_ref())?;
-    let args = nbd_convert_args(src, socket, export, target_is_zero, key.as_ref())?;
+    let backing = BackingKey::of(qemu_img, src).await?;
+    let args = nbd_convert_args(
+        src,
+        socket,
+        export,
+        target_is_zero,
+        key.as_ref(),
+        backing.as_ref(),
+    )?;
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     run_qemu_img(qemu_img, &args).await.map(|_| ())
 }
@@ -1623,6 +1706,10 @@ async fn export_to(
     // 암호화 볼륨(계획 103-3)은 같은 문구로 암호화한 qcow2로 쓴다. qemu-img는 압축과 암호화를 함께 하지 못해 압축하지 않는다.
     let out = key.is_none().then_some(ImageFormat::Qcow2);
     let mut from = convert_from(src, force_share, out, key.as_ref())?;
+    let backing = BackingKey::of(qemu_img, src).await?;
+    if let Some(b) = &backing {
+        b.apply(&mut from, src)?;
+    }
     let target = match &src.key {
         Some(k) => {
             let t = luks::SecretFile::write(k)?;
@@ -1669,6 +1756,10 @@ async fn export_vmdk_to(
     let part = PathBuf::from(part);
     let key = luks::SecretFile::for_key(src.key.as_ref())?;
     let mut from = convert_from(src, false, None, key.as_ref())?;
+    let backing = BackingKey::of(qemu_img, src).await?;
+    if let Some(b) = &backing {
+        b.apply(&mut from, src)?;
+    }
     // 원본(경로·이미지 옵션)은 마지막이다. 출력 형식과 옵션을 그 앞에 둔다.
     let source = from
         .pop()
@@ -2385,6 +2476,10 @@ impl Storage for DirStorage {
         let target = luks::SecretFile::for_key(luks::volume_key(dst_id)?.as_ref())?;
         let out = target.is_none().then_some(dst_format);
         let mut from = convert_from(&src, force_share, out, key.as_ref())?;
+        let backing = BackingKey::of(&self.qemu_img, &src).await?;
+        if let Some(b) = &backing {
+            b.apply(&mut from, &src)?;
+        }
         if let Some(t) = &target {
             let at = from.len() - 1;
             from.splice(at..at, luks::target_args(dst_format, t)?);
@@ -4088,7 +4183,7 @@ pub(crate) mod tests {
                 "driver=nbd,server.type=unix,server.path=/run/orbivisor/fleet/t,,1/nbd:0.sock",
             ]
         );
-        let got = nbd_convert_args(&src, Path::new("/s"), "disk0", false, None).unwrap();
+        let got = nbd_convert_args(&src, Path::new("/s"), "disk0", false, None, None).unwrap();
         assert_eq!(
             got[2..5],
             ["-n".to_string(), "-t".into(), "writeback".into()]
