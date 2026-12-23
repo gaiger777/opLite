@@ -30,6 +30,7 @@ const ALLOWED: Record<string, number> = {
   "/src/sdn/SdnStatusView.tsx": 2, // SDN 상태: 중앙·섀시
   "/src/sdn/LockdownCard.tsx": 1, // SDN 잠금 카드
   "/src/assistant/AiSettingsPage.tsx": 1, // 설정 › AI 도우미 사용량
+  "/src/assistant/EvidenceTable.tsx": 1, // AI 도우미 답 아래 근거 표(계획 146, 대화 서랍 안)
   "/src/capacity/ForecastTab.tsx": 1, // 용량 계획(T4) 예측
   "/src/capacity/HaTab.tsx": 1, // 용량 계획(T4) HA 여유
   "/src/capacity/SimulateTab.tsx": 1, // 용량 계획(T4) 비우기 결과
