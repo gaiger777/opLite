@@ -24,6 +24,7 @@ import {
   periodOf,
   periodQuery,
   rangeFor,
+  type UsageAmounts,
   type UsagePeriodHead,
   useUsageFolders,
   useUsageVms,
@@ -109,6 +110,16 @@ function PeriodNotes({ head }: { head: UsagePeriodHead }) {
  */
 /** 보기(VM별·폴더별·볼륨)를 바꿔도 남는 주소 키 */
 const PERIOD_KEYS = ["period", "from", "until", "basis"];
+
+/** 실행·할당 두 기준의 vCPU·메모리 합이 같은가(기간 내내 켜져 있던 VM만) — 0뿐이면 말하지 않는다 */
+function sameBasis(a: UsageAmounts | undefined): boolean {
+  return (
+    !!a &&
+    a.vcpu_hours_allocated > 0 &&
+    a.vcpu_hours_running === a.vcpu_hours_allocated &&
+    a.memory_gib_hours_running === a.memory_gib_hours_allocated
+  );
+}
 
 export function UsagePage() {
   const { t } = useTranslation();
@@ -214,11 +225,7 @@ export function UsagePage() {
           )}
           {tab !== "volumes" && (
             <div className="ml-auto flex flex-col gap-1">
-              <span
-                id="usage-basis"
-                className="text-xs text-muted-foreground"
-                title={t("usage.basis.hint")}
-              >
+              <span id="usage-basis" className="text-xs text-muted-foreground">
                 {t("usage.basis.label")}
               </span>
               <ToggleGroup
@@ -246,12 +253,16 @@ export function UsagePage() {
                   </ToggleGroupItem>
                 ))}
               </ToggleGroup>
-              <span id="usage-basis-hint" className="sr-only">
-                {t("usage.basis.hint")}
-              </span>
             </div>
           )}
         </div>
+        {tab !== "volumes" && (
+          // 기준 설명은 늘 보인다. VM별에서 두 기준이 같으면(기간 내내 켜져 있던 VM만 — 폴더별 응답에는 합이 없다) 눌러도 숫자가 그대로인 까닭을 말한다.
+          <p id="usage-basis-hint" className="text-xs text-muted-foreground">
+            {t("usage.basis.hint")}
+            {tab === "vms" && sameBasis(vms.data?.totals) && ` ${t("usage.basis.same")}`}
+          </p>
+        )}
         {head && <PeriodNotes head={head} />}
         {tab === "vms" && (
           <VmsTable

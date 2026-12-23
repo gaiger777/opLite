@@ -207,7 +207,11 @@ function CenterMark({ item, onCenter }: { item: VItem; onCenter(): void }) {
         onCenter();
       }}
     >
-      <title>{t("topology.center")}</title>
+      <title>
+        {t(
+          `topology.center.${item.kind === "vm" ? "vm" : item.kind === "router" ? "router" : "network"}`,
+        )}
+      </title>
       <rect
         x={x}
         y={y}

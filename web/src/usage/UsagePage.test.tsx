@@ -126,6 +126,36 @@ it("switches vCPU and memory columns between running and allocated", async () =>
   expect(within(row).getByText("289")).toBeInTheDocument();
 });
 
+it("shows what the basis means and says why both bases match when every VM ran all along", async () => {
+  const hint = /^Running counts vCPU and memory only while the VM ran/;
+  serveVms(() =>
+    vmList([web], {
+      totals: amounts({ vcpu_hours_running: 144.5, vcpu_hours_allocated: 144.5 }),
+    }),
+  );
+  page();
+  await screen.findByRole("table", { name: "By VM" });
+  const note = screen.getByText(hint);
+  expect(note).toBeVisible();
+  await waitFor(() =>
+    expect(note).toHaveTextContent(
+      "Every VM ran for the whole period, so both bases show the same values.",
+    ),
+  );
+  expect(screen.getByRole("radiogroup", { name: "Basis" })).toHaveAccessibleDescription(hint);
+});
+
+it("does not claim the bases match when VMs were stopped for a while", async () => {
+  serveVms(() =>
+    vmList([web], {
+      totals: amounts({ vcpu_hours_running: 124.9, vcpu_hours_allocated: 144.5 }),
+    }),
+  );
+  page();
+  await screen.findByRole("table", { name: "By VM" });
+  expect(screen.getByText(/^Running counts vCPU/)).not.toHaveTextContent("same values");
+});
+
 it("groups big numbers with the exact value in the tooltip, and a totals row under the table", async () => {
   serveVms(() =>
     vmList([web, db], {

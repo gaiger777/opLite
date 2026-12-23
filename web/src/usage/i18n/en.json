@@ -37,7 +37,8 @@
       "label": "Basis",
       "running": "Running",
       "allocated": "Allocated",
-      "hint": "Running counts vCPU and memory only while the VM ran; allocated counts them for as long as the VM existed. Disks always count while attached."
+      "hint": "Running counts vCPU and memory only while the VM ran; allocated counts them for as long as the VM existed. Disks always count while attached.",
+      "same": "Every VM ran for the whole period, so both bases show the same values."
     },
     "col": {
       "name": "Name",

@@ -8,7 +8,7 @@ import { toast } from "sonner";
 import { api, call } from "@/api/client";
 import { useList } from "@/api/live";
 import { usePermissions } from "@/auth/usePermissions";
-import { RansomwareHelpMenu } from "@/backups/RansomwareHelp";
+import { RansomwareHelpButton } from "@/backups/RansomwareHelp";
 import { LastGc, LastVerify, StorePhase } from "@/backupStores/chips";
 import { StoreSheet } from "@/backupStores/StoreSheet";
 import {
@@ -234,7 +234,7 @@ export function BackupStoresPage() {
         intro={t("help.backupStores.intro")}
         actions={
           <>
-            <RansomwareHelpMenu />
+            <RansomwareHelpButton />
             {createButton}
           </>
         }

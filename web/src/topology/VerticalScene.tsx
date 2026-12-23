@@ -5,6 +5,8 @@ import { itemLabels } from "@/topology/labels";
 import { Shape, type ShapeHandlers, TONE_COLOR } from "@/topology/shapes";
 import type { Topology, TopoRouter } from "@/topology/topology";
 import {
+  focusOf,
+  type FocusTarget,
   layoutVertical,
   neighbor,
   related,
@@ -28,6 +30,10 @@ function glowStyle(svg: string, glow: ReadonlySet<string> | null): string {
   );
 }
 
+/** 같은 초점 대상인가 */
+const sameTarget = (a: FocusTarget | null, b: FocusTarget | null | undefined) =>
+  !!a && !!b && a.kind === b.kind && a.id === b.id;
+
 const path = (points: VLink["points"]) => `M${points.map((p) => p.join(",")).join("L")}`;
 
 /**
@@ -46,6 +52,7 @@ export function VerticalScene({
   autoFold = true,
   routersFrom,
   landing,
+  centeredOn,
 }: {
   graph: Topology;
   hideSimple: boolean;
@@ -59,6 +66,8 @@ export function VerticalScene({
   routersFrom?: readonly TopoRouter[];
   /** 초점을 옮길 원소의 리소스 id(초점 보기 들어가기·나오기 — 새 객체일 때 한 번) */
   landing?: { id: string } | null;
+  /** 지금 초점 보기의 대상 — 그것에는 과녁 표시·F가 없다(눌러도 그대로) */
+  centeredOn?: FocusTarget | null;
 }) {
   const { t } = useTranslation();
   const svgId = `${useId().replace(/:/g, "")}-vtopo`;
@@ -238,7 +247,7 @@ export function VerticalScene({
             label={labels.get(it.key) ?? it.label}
             active={current === it.key}
             handlers={handlers}
-            center={!!onCenter}
+            center={!!onCenter && !sameTarget(focusOf(it), centeredOn)}
           />
         ))}
       </svg>
