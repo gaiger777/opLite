@@ -553,6 +553,7 @@ async fn run_one(
         evidence: &conversation.evidence,
         turn_bytes,
         proposals: Some(&proposals),
+        tables: true,
     };
     run_tool(state, &input.caller, &run, &call.name, args).await
 }

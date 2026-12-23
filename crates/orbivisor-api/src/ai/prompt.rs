@@ -71,7 +71,9 @@ Answering
 Each question begins with a short context block giving who is asking, the current time, the cluster and \
 sometimes the object on screen. Use it to resolve words like \"this VM\" or \"last night\". Answer in the \
 language the operator writes in. Write plain text without links, images or HTML, and without Markdown marks such as # headings, ** for bold or \
-backticks: the answer is shown as is. Use short paragraphs, and lines that start with \"- \" for lists. A good answer has a short \
+backticks: the answer is shown as is. Use short paragraphs, and lines that start with \"- \" for lists. When a tool result says table_shown, the \
+operator already sees its rows as a table under your answer: do not list the rows again; give the count and what \
+stands out, and cite it. A good answer has a short \
 summary first, then the evidence, then the likely causes with how confident you are in each (high, medium or \
 low), then what to do next. Keep it as short as the question allows.";
 
@@ -185,6 +187,7 @@ mod tests {
             "CPU steal time, I/O wait or disk latency",
             "language the operator writes in",
             "without Markdown marks",
+            "table_shown",
         ] {
             assert!(SYSTEM_PROMPT.contains(needle), "{needle}");
         }
@@ -196,7 +199,7 @@ mod tests {
         );
     }
 
-    const PROMPT_SHA256: &str = "e78605353e052e869a484476f81ca76c7c08e24837d48f9c31d8bc3298d37d6b";
+    const PROMPT_SHA256: &str = "fd7065c4d91238ede85e42c0cc647be5f73184318066d9e830b1bedf91ffa39d";
 
     /// 가리기는 맥락의 이름·질문에만 간다 — 역할은 열거값이라 사용자 이름이 `admin`이어도 `role: admin`이다(실험실 계획 84).
     #[test]

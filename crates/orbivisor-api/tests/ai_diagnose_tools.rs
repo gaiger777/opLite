@@ -61,6 +61,7 @@ impl Convo {
             evidence: &self.evidence,
             turn_bytes: &self.turn_bytes,
             proposals: None,
+            tables: true,
         };
         run_tool(&env.state, caller, &run, tool, input).await
     }

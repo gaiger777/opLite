@@ -587,6 +587,8 @@ pub struct ToolRun<'a> {
     pub turn_bytes: &'a AtomicU64,
     /// 제안을 둘 곳(대화). 없으면 `propose_change`는 실패한다.
     pub proposals: Option<&'a dyn ProposalSink>,
+    /// 묻는 사람의 화면이 근거 표를 그린다(도우미 대화 — 계획 146). MCP 서버는 아니다(바깥 클라이언트는 표를 모른다).
+    pub tables: bool,
 }
 
 /// 도구 호출 하나의 결과. `content`가 `tool_result`의 글(가린 뒤)이다.
@@ -728,6 +730,13 @@ pub async fn run_tool(
     let called = api.called();
     let evidence = run.evidence.assign(name, called.clone(), done.evidence);
     let mut data = done.data;
+    // 표는 사용자에게만 간다 — 모델에게는 사용자가 줄을 이미 본다는 것만 알린다(계획 146).
+    if run.tables
+        && evidence.table.is_some()
+        && let Some(object) = data.as_object_mut()
+    {
+        object.insert("table_shown".into(), Value::Bool(true));
+    }
     // 이름 칸은 자유 글을 꺼내기 전에 배운다(꺼낸 뒤에는 그 칸이 자리 표시다 — 리뷰 2 I5).
     run.pseudonyms.locked().learn_value(rules, &data);
     let mut texts: Vec<Value> = split_free_text(rules.free_text, &mut data)

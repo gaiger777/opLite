@@ -178,6 +178,20 @@ async fn the_mcp_server_is_off_by_default_and_reads_with_the_token() {
     assert_eq!(got["result"]["isError"], false, "{got}");
     let text = got["result"]["content"][0]["text"].as_str().unwrap();
     assert!(text.contains("web"), "{text}");
+    // 목록 도구도 글 하나 — 바깥 클라이언트는 근거 표를 그리지 않으므로 `table_shown`이 없다(계획 146)
+    let got = call(
+        &admin,
+        11,
+        "tools/call",
+        json!({ "name": "find_objects", "arguments": { "kinds": ["vm"] } }),
+    )
+    .await;
+    assert_eq!(got["result"]["isError"], false, "{got}");
+    let text = got["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(
+        text.contains("web") && !text.contains("table_shown"),
+        "{text}"
+    );
     // 없는 VM은 도구 오류(isError), 모르는 도구·잘못된 인자는 JSON-RPC 오류
     let got = call(
         &admin,

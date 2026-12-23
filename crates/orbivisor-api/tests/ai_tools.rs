@@ -116,6 +116,7 @@ impl Convo {
             evidence: &self.evidence,
             turn_bytes: &self.turn_bytes,
             proposals: Some(&self.proposals),
+            tables: true,
         };
         run_tool(&env.state, caller, &run, tool, input).await
     }
@@ -1611,5 +1612,94 @@ async fn request_paths_and_boot_scripts_do_not_reach_the_model_as_data() {
             row.get("old").is_none() && row.get("new").is_none(),
             "{row}"
         );
+    }
+}
+
+/// 계획 146: 목록 도구의 표는 근거에 붙어 사용자에게만 간다 — 모델에게는 `table_shown`만. VM 줄의 노드 칸은 노드 이름이고,
+/// 노드 목록을 읽지 못하는 사용자에게는 id 앞 8자다(도구는 그래도 성공한다).
+#[tokio::test]
+async fn list_tools_show_tables_to_the_user_only() {
+    let w = world().await;
+    let convo = Convo::new();
+    let (status, nodes) = w.vera.rest.get("/nodes").await;
+    assert_eq!(status, StatusCode::OK, "{nodes}");
+    let node = &nodes["items"][0];
+    let (node_id, node_name) = (
+        node["id"].as_str().unwrap().to_string(),
+        node["name"].as_str().unwrap().to_string(),
+    );
+    // 앨리스(폴더 viewer)가 REST로 그 노드를 보면 이름, 못 보면(빈 목록·403) id 앞 8자
+    let (_, alice_nodes) = w.alice.rest.get("/nodes").await;
+    let alice_sees = alice_nodes["items"]
+        .as_array()
+        .is_some_and(|items| items.iter().any(|n| n["id"] == node_id.as_str()));
+    for (who, want) in [
+        (&w.vera, node_name.clone()),
+        (
+            &w.alice,
+            if alice_sees {
+                node_name.clone()
+            } else {
+                node_id.chars().take(8).collect()
+            },
+        ),
+    ] {
+        let out = convo
+            .call(
+                &w.env,
+                &who.caller,
+                "find_objects",
+                json!({ "kinds": ["vm"] }),
+            )
+            .await;
+        assert!(!out.is_error, "{}: {}", who.name, out.content);
+        assert_eq!(parsed(&out)["data"]["table_shown"], true, "{}", who.name);
+        assert!(!out.content.contains("\"columns\""), "{}", out.content);
+        let table = out.evidence.as_ref().unwrap().table.as_ref().unwrap();
+        let col = |code: &str| {
+            table
+                .columns
+                .iter()
+                .position(|c| c.code == code)
+                .unwrap_or_else(|| panic!("{}: no {code} column in {table:?}", who.name))
+        };
+        let row = table
+            .rows
+            .iter()
+            .find(|r| r.cells[col("name")].as_deref() == Some("web-alpha"))
+            .unwrap_or_else(|| panic!("{}: {table:?}", who.name));
+        assert_eq!(row.href.as_deref(), Some("/vms/web-alpha"));
+        assert!(row.cells[col("phase")].is_some(), "{row:?}");
+        assert_eq!(
+            row.cells[col("node")].as_deref(),
+            Some(want.as_str()),
+            "{}",
+            who.name
+        );
+    }
+    // Task 목록의 줄은 그 Task로 간다
+    let out = convo
+        .call(&w.env, &w.vera.caller, "tasks", json!({ "limit": 50 }))
+        .await;
+    let table = out.evidence.as_ref().unwrap().table.as_ref().unwrap();
+    assert!(!table.rows.is_empty());
+    assert!(
+        table.rows.iter().all(|r| r
+            .href
+            .as_deref()
+            .is_some_and(|h| h.starts_with("/tasks?task="))),
+        "{table:?}"
+    );
+    // 빈 목록에는 표도 `table_shown`도 없다
+    let out = convo
+        .call(&w.env, &w.vera.caller, "alerts", json!({}))
+        .await;
+    assert!(!out.is_error, "{}", out.content);
+    if parsed(&out)["data"]["items"]
+        .as_array()
+        .is_none_or(Vec::is_empty)
+    {
+        assert_eq!(out.evidence.as_ref().unwrap().table, None);
+        assert_eq!(parsed(&out)["data"]["table_shown"], Value::Null);
     }
 }

@@ -213,6 +213,7 @@ async fn call_tool(
         evidence: &evidence,
         turn_bytes: &turn_bytes,
         proposals: Some(&sink),
+        tables: false,
     };
     let caller = Caller::token(principal.user, token, ip);
     let outcome = run_tool(state, &caller, &run, name, args).await;

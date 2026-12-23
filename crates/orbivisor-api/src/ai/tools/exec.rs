@@ -196,11 +196,16 @@ async fn find_objects(api: &Api<'_>, input: FindObjectsInput) -> Outcome {
     } else {
         None
     };
-    let nodes = if want_nodes {
-        Some(body(api.get("/nodes", &[], &[]).await).map(|v| project_node_hits(&v, query_text)))
+    let mut node_list = if want_nodes {
+        Some(body(api.get("/nodes", &[], &[]).await))
     } else {
         None
     };
+    let nodes = node_list.as_ref().map(|read| {
+        read.as_ref()
+            .map(|v| project_node_hits(v, query_text))
+            .map_err(Clone::clone)
+    });
     let mut items = Vec::new();
     let mut failures = Vec::new();
     for found in [nodes, inventory].into_iter().flatten() {
@@ -230,14 +235,39 @@ async fn find_objects(api: &Api<'_>, input: FindObjectsInput) -> Outcome {
                 .collect::<Vec<_>>()
         );
     }
+    // 표의 노드 칸은 이름으로(계획 146): VM 줄이 있으면 노드 목록을 읽는다(찾기가 이미 읽었으면 그것). 읽지 못하면 id 앞 8자다.
+    let wants_names = data["items"]
+        .as_array()
+        .is_some_and(|items| items.iter().any(|i| i["summary"]["node"].is_string()));
+    if wants_names && node_list.is_none() {
+        node_list = Some(body(api.get("/nodes", &[], &[]).await));
+    }
+    let names = node_names(node_list.and_then(Result::ok).as_ref());
+    let table = super::table::search_table(&data, &names);
     done(
         data,
         EvidenceDraft::new(
             "inventory_search",
             "Inventory search",
             EvidenceTarget::Inventory,
-        ),
+        )
+        .table(table),
     )
+}
+
+/// `/nodes` 응답의 노드 id → 이름
+fn node_names(nodes: Option<&Value>) -> std::collections::BTreeMap<String, String> {
+    nodes
+        .and_then(|v| v["items"].as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|n| {
+            Some((
+                n["id"].as_str()?.to_string(),
+                n["name"].as_str()?.to_string(),
+            ))
+        })
+        .collect()
 }
 
 async fn get_object(api: &Api<'_>, input: GetObjectInput) -> Outcome {
@@ -364,13 +394,16 @@ async fn alerts(api: &Api<'_>, input: AlertsInput, now: u64) -> Outcome {
             return Err(Failure::input("a time window needs history=true"));
         }
         let v = body(api.get("/alerts", &[], &[]).await)?;
+        let data = project_alerts(&v, max);
+        let table = super::table::alerts_table(&data);
         return done(
-            project_alerts(&v, max),
+            data,
             EvidenceDraft::new(
                 "alerts",
                 "Active alerts",
                 EvidenceTarget::Alerts { history: false },
-            ),
+            )
+            .table(table),
         );
     }
     let (from, until) = window(&w, Some(Range::Day), now)?;
@@ -380,14 +413,17 @@ async fn alerts(api: &Api<'_>, input: AlertsInput, now: u64) -> Outcome {
         pair("limit", Some(max + 1)),
     ]);
     let v = body(api.get("/alerts/history", &[], &q).await)?;
+    let data = project_alert_history(&v, max);
+    let table = super::table::alert_history_table(&data);
     done(
-        project_alert_history(&v, max),
+        data,
         EvidenceDraft::new(
             "alert_history",
             "Alert history",
             EvidenceTarget::Alerts { history: true },
         )
-        .range(from, until),
+        .range(from, until)
+        .table(table),
     )
 }
 
@@ -407,15 +443,17 @@ async fn tasks(api: &Api<'_>, input: TasksInput) -> Outcome {
         );
     }
     let v = body(api.get("/tasks", &[], &[]).await)?;
+    let data = project_tasks(
+        &v,
+        input.state.as_deref(),
+        input.op.as_deref(),
+        input.target.as_deref(),
+        limit(input.limit, 20, 50),
+    );
+    let table = super::table::tasks_table(&data);
     done(
-        project_tasks(
-            &v,
-            input.state.as_deref(),
-            input.op.as_deref(),
-            input.target.as_deref(),
-            limit(input.limit, 20, 50),
-        ),
-        EvidenceDraft::new("tasks", "Tasks", EvidenceTarget::Tasks),
+        data,
+        EvidenceDraft::new("tasks", "Tasks", EvidenceTarget::Tasks).table(table),
     )
 }
 
