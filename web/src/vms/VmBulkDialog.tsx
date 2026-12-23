@@ -87,7 +87,12 @@ export function VmBulkDialog({
   });
   const withSnapshots = useMemo(() => snapshotVms(snapshots.data), [snapshots.data]);
   const candidates = (nodes.data ?? []).filter(
-    (n) => !n.spec.witness && n.status.online && !n.spec.maintenance && n.id !== source,
+    (n) =>
+      !n.spec.witness &&
+      n.status.online &&
+      !n.spec.maintenance &&
+      n.status.hypervisor !== "qemu-hvf" &&
+      n.id !== source,
   );
   const [target, setTarget] = useState(candidates[0]?.id ?? "");
   const [typed, setTyped] = useState("");

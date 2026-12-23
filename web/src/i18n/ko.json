@@ -1407,7 +1407,7 @@
         "force-stop": "강제 정지",
         "reboot": "재시작",
         "snapshot": "스냅샷",
-        "migrate": "옮기기",
+        "migrate": "마이그레이션",
         "ha-on": "HA 켜기",
         "ha-off": "HA 끄기",
         "delete": "지우기"

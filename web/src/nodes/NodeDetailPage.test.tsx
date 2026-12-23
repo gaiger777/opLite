@@ -327,13 +327,19 @@ describe("moving the node's VMs to another node at once (plan 148)", () => {
   const nodeB = { ...arm, id: "n2", name: "node-b" };
   const nodeC = { ...arm, id: "n3", name: "node-c" };
   const busy = { ...arm, id: "n4", name: "node-d", spec: { ...arm.spec, maintenance: true } };
+  const mac = {
+    ...arm,
+    id: "n5",
+    name: "node-mac",
+    status: { ...arm.status, hypervisor: "qemu-hvf" },
+  };
   const vmsTab = { ...at, url: "/nodes/node-a?tab=vms" };
 
   it("selects all, excludes this node from the targets and migrates the running ones", async () => {
     const web = vm("web", "running");
     const app = vm("app", "running");
     const off = vm("off", "stopped");
-    mockLists({ node: [arm, nodeB, nodeC, busy], vm: [web, app, off] });
+    mockLists({ node: [arm, nodeB, nodeC, busy, mac], vm: [web, app, off] });
     const migrated: { key: string; node: string }[] = [];
     server.use(
       http.post(apiUrl("/vms/:key/migrate"), async ({ request, params }) => {
@@ -358,7 +364,7 @@ describe("moving the node's VMs to another node at once (plan 148)", () => {
     );
     const dialog = await screen.findByRole("dialog", { name: "Migrate 3 VMs" });
     const target = within(dialog).getByLabelText("Target node");
-    // 이 노드와 유지보수 중인 노드는 대상 목록에 없다
+    // 이 노드와 유지보수 중인 노드, macOS(HVF) 노드는 대상 목록에 없다
     expect(
       within(target)
         .getAllByRole("option")
