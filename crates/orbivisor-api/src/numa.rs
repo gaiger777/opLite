@@ -14,11 +14,12 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use orbivisor_cluster::types::NodeId;
 use orbivisor_types::authz::Privilege;
-use orbivisor_types::node::{NUMA, Node, NodeSpec};
+use orbivisor_types::node::{HOST_RESERVE, NUMA, Node, NodeSpec};
 use orbivisor_types::numa::{
     self, CpuPolicy, CpuSet, EmulatorPolicy, HostPlacement, HostResources, HostSets, NodeTopology,
     NumaError, NumaSpec, PageKind, PageSize, ResolvedNuma, ThreadPolicy, TopologyLive,
 };
+use orbivisor_types::overcommit;
 use orbivisor_types::resource::Kind;
 use orbivisor_types::vm::{PendingChange, Vm, VmSpec};
 use serde::Serialize;
@@ -166,7 +167,6 @@ pub(crate) fn host_resources_change(
             warnings,
         });
     };
-    require_feature(&state.cluster, NUMA)?;
     let invalid = |m: String| ApiError::bad_request(m).with_code("invalid_host_resources");
     if node.spec.witness {
         return Err(invalid(format!(
@@ -174,6 +174,27 @@ pub(crate) fn host_resources_change(
             node.name
         )));
     }
+    // 호스트 예약 메모리(계획 147): VM에 조금은 남아야 하고, 옛 노드는 이 칸이 든 Node를 풀지 못한다. 토폴로지는 보지
+    // 않는다(메모리만 바꾸면 아래 CPU·hugepages 검사도 건너뛴다).
+    let stored_memory = stored.as_ref().and_then(|s| s.reserved_memory_mib);
+    if let Some(mib) = r.reserved_memory_mib
+        && r.reserved_memory_mib != stored_memory
+    {
+        overcommit::check_host_reserve(node, mib).map_err(invalid)?;
+        require_feature(&state.cluster, HOST_RESERVE)?;
+    }
+    let cpu_part = |h: Option<&HostResources>| HostResources {
+        reserved_memory_mib: None,
+        ..h.cloned().unwrap_or_default()
+    };
+    if cpu_part(Some(r)) == cpu_part(stored.as_ref()) {
+        return Ok(HostResourcesChange {
+            value,
+            audit,
+            warnings: Vec::new(),
+        });
+    }
+    require_feature(&state.cluster, NUMA)?;
     let Some(topology) = node.status.topology.as_ref() else {
         return Err(invalid(format!(
             "node {:?} has not reported its NUMA topology (only Linux nodes have one)",

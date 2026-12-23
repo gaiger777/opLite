@@ -34,12 +34,12 @@ use orbivisor_types::node::{
     CLUSTER_UPGRADE, CONFIDENTIAL_VM, DEPLOY_GPUS, DISK_ENCRYPTION, DISK_MOVE, DPM,
     ENCRYPTED_DISK_MOVE, FEATURES, FOLDER_HOSTS, FOLDER_WORKSPACES, FREE_PAGE_REPORTING, GPU,
     GPU_DEFAULT_POLICY, GUEST_AGENT_UPDATE, GUEST_TOOLS, GUEST_TOOLS_RERUN, HA_FLAP,
-    HA_LIVE_ENABLE, HARDENED_VM, HARDWARE_HEALTH, HOST_TRUST, IMAGE_LIBRARY, KERNEL_IPAM,
-    LICENSE_KEYS, LIVE_NIC_IP, LOCKDOWN, LOGIN_POLICY, METRICS_STREAM, MIGRATE_MACHINE_PIN,
-    NETWORK_ZONES, NIC_ALLOWED_ADDRESSES, NIC_MULTIQUEUE, NODE_LOGS, OVN_CA, PDU_POWER,
-    POOL_IMPORT_FILES, POWER_METRICS, RECOVERY_CHECK, ROUTER_POLICIES, RULE_BUILDER, SDN_BUILTIN,
-    SECURITY_ADVISORIES, SHARED_DISKS, SINGLE_VOTER, SPACES_ONLY, STATE_BACKUP, USAGE_ENERGY,
-    VM_BATCH, VM_SERIAL_LOG, VOLUME_WIPE,
+    HA_LIVE_ENABLE, HARDENED_VM, HARDWARE_HEALTH, HOST_RESERVE, HOST_TRUST, IMAGE_LIBRARY,
+    KERNEL_IPAM, LICENSE_KEYS, LIVE_NIC_IP, LOCKDOWN, LOGIN_POLICY, METRICS_STREAM,
+    MIGRATE_MACHINE_PIN, NETWORK_ZONES, NIC_ALLOWED_ADDRESSES, NIC_MULTIQUEUE, NODE_LOGS, OVN_CA,
+    PDU_POWER, POOL_IMPORT_FILES, POWER_METRICS, RECOVERY_CHECK, ROUTER_POLICIES, RULE_BUILDER,
+    SDN_BUILTIN, SECURITY_ADVISORIES, SHARED_DISKS, SINGLE_VOTER, SPACES_ONLY, STATE_BACKUP,
+    USAGE_ENERGY, VM_BATCH, VM_SERIAL_LOG, VOLUME_WIPE,
 };
 use serde_json::Value;
 
@@ -148,6 +148,8 @@ const MIXED_CHECKED: &[&str] = &[
     STATE_BACKUP,
     // 계획 145: 암호화 볼륨 옮기기가 섞인 판에서 409(미리보기의 문제 줄)
     ENCRYPTED_DISK_MOVE,
+    // 계획 147: 노드의 호스트 예약 메모리 설정이 섞인 판에서 409
+    HOST_RESERVE,
 ];
 
 /// 저장소 개발 키로 서명한 노드 기준 `opl2` 키(1년)
@@ -759,6 +761,7 @@ async fn rolling_upgrade_from_the_previous_build() {
     let advisories_is_new = new.contains(&SECURITY_ADVISORIES);
     let state_backup_is_new = new.contains(&STATE_BACKUP);
     let encrypted_move_is_new = new.contains(&ENCRYPTED_DISK_MOVE);
+    let host_reserve_is_new = new.contains(&HOST_RESERVE);
     let kept = snapshot(&nodes[0]).await;
     check_reads_and_writes(&nodes, "old", &kept, &token).await;
 
@@ -1689,6 +1692,33 @@ async fn rolling_upgrade_from_the_previous_build() {
                 serde_json::json!({ "pool": "local" }),
             )
             .await;
+            assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");
+            assert_eq!(body["code"], "cluster_upgrading", "{step}: {body}");
+        }
+        if i + 1 < nodes.len() && host_reserve_is_new {
+            // 섞인 판: 옛 노드는 `host_resources.reserved_memory_mib`가 든 Node를 풀지 못하므로 새 노드가 그 칸 쓰기를
+            // 409 `cluster_upgrading`으로 거절한다(계획 147).
+            let (status, node) =
+                get_api(&nodes[i], &token, &format!("/nodes/{}", nodes[i].name)).await;
+            assert_eq!(status, reqwest::StatusCode::OK, "{step}: {node}");
+            let mut spec = node["spec"].clone();
+            spec["host_resources"] = serde_json::json!({ "reserved_memory_mib": 1024 });
+            let resp = reqwest::Client::builder()
+                .tls_danger_accept_invalid_certs(true)
+                .build()
+                .unwrap()
+                .put(format!(
+                    "{}/api/v1/nodes/{}",
+                    nodes[i].server(),
+                    nodes[i].name
+                ))
+                .bearer_auth(&token)
+                .json(&serde_json::json!({ "spec": spec }))
+                .send()
+                .await
+                .unwrap();
+            let status = resp.status();
+            let body: Value = resp.json().await.unwrap_or(Value::Null);
             assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");
             assert_eq!(body["code"], "cluster_upgrading", "{step}: {body}");
         }

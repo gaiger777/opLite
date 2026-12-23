@@ -357,6 +357,7 @@ async fn add_numa_node(env: &Env, name: &str, dedicated: &str) -> Uuid {
             witness: false,
             roles: None,
             host_resources: Some(HostResources {
+                reserved_memory_mib: None,
                 reserved_cpus: Default::default(),
                 dedicated_cpus: dedicated.parse().unwrap(),
                 hugepages: Vec::new(),
@@ -770,4 +771,104 @@ async fn host_resources_are_checked_and_kept() {
     assert!(body["spec"].get("host_resources").is_none(), "{body}");
     let warning = headers["orbivisor-warning"].to_str().unwrap();
     assert!(warning.contains("db (4-5)"), "{warning}");
+}
+
+/// 계획 147: 노드의 호스트 예약 메모리(`host_resources.reserved_memory_mib`) — 토폴로지 없이도(메모리만) 쓰고, VM에
+/// 512 MiB는 남겨야 하며(400 `invalid_host_resources`), 감사에 남고, `GET /capacity`가 예약과 출처(자동·노드)를 보인다.
+/// 옛 노드가 섞이면 쓰기는 409 `cluster_upgrading`이고 지우기는 된다. 보기 권한(viewer)은 바꾸지 못한다.
+#[tokio::test]
+async fn the_host_memory_reserve_is_checked_gated_and_shown() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    let viewer = env.user("vera", "viewer").await;
+    let me = format!("/nodes/{}", env.node);
+    let (_, n) = admin.get(&me).await;
+    let memory = n["status"]["memory_mib"].as_u64().unwrap();
+    assert!(memory > 2048 + 512, "{n}");
+    let put = |r: Value| {
+        let mut spec = n["spec"].clone();
+        spec["host_resources"] = r;
+        json!({ "spec": spec })
+    };
+    let reserve = |cap: &Value| {
+        let row = cap["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["id"] == json!(env.node))
+            .unwrap()
+            .clone();
+        (
+            row["memory"]["host_reserve_mib"].clone(),
+            row["memory"]["host_reserve_source"].clone(),
+        )
+    };
+    let (_, cap) = viewer.get("/capacity").await;
+    let auto = orbivisor_types::overcommit::auto_host_reserve_mib(memory);
+    assert_eq!(reserve(&cap), (json!(auto), json!("auto")), "{cap}");
+
+    // 보기 권한은 노드를 바꾸지 못한다.
+    let (status, body) = viewer
+        .put(&me, put(json!({ "reserved_memory_mib": 2048 })), None)
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    // 토폴로지가 없는 Mock 노드도 메모리만은 쓴다.
+    let (status, body) = admin
+        .put(&me, put(json!({ "reserved_memory_mib": 2048 })), None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["spec"]["host_resources"]["reserved_memory_mib"], 2048);
+    let (_, cap) = viewer.get("/capacity").await;
+    assert_eq!(reserve(&cap), (json!(2048), json!("node")), "{cap}");
+    assert_eq!(
+        cap["totals"]["memory"]["host_reserve_mib"],
+        json!(2048),
+        "{cap}"
+    );
+    let (_, audit) = admin.get("/audit?limit=50").await;
+    assert!(
+        audit
+            .to_string()
+            .contains("host_resources reserved_memory=2048MiB"),
+        "{audit}"
+    );
+    // VM에 512 MiB는 남아야 한다.
+    for mib in [memory - 511, memory, u64::MAX / 2] {
+        let (status, body) = admin
+            .put(&me, put(json!({ "reserved_memory_mib": mib })), None)
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{mib}: {body}");
+        assert_eq!(body["code"], "invalid_host_resources", "{body}");
+        assert!(
+            body["message"]
+                .as_str()
+                .unwrap()
+                .contains("leaves less than 512 MiB for VMs"),
+            "{body}"
+        );
+    }
+    // CPU를 바꾸는 것은 지금처럼 토폴로지가 있어야 한다.
+    let (status, body) = admin
+        .put(
+            &me,
+            put(json!({ "reserved_memory_mib": 2048, "reserved_cpus": "0" })),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["code"], "invalid_host_resources", "{body}");
+
+    // 옛 노드가 섞이면 새 값 쓰기는 409, 지우기(자동으로)는 된다.
+    env.without_feature(orbivisor_types::node::HOST_RESERVE)
+        .await;
+    let (status, body) = admin
+        .put(&me, put(json!({ "reserved_memory_mib": 4096 })), None)
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "cluster_upgrading", "{body}");
+    let (status, body) = admin.put(&me, put(json!({})), None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body["spec"].get("host_resources").is_none(), "{body}");
+    let (_, cap) = viewer.get("/capacity").await;
+    assert_eq!(reserve(&cap), (json!(auto), json!("auto")), "{cap}");
 }

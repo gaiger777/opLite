@@ -1030,6 +1030,7 @@ pub const FEATURES: &[&str] = &[
     STATE_BACKUP,
     RESTORE_RUNNING_ON,
     ENCRYPTED_DISK_MOVE,
+    HOST_RESERVE,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -1284,6 +1285,10 @@ pub const DISK_MOVE: &str = "disk-move";
 /// 암호화 볼륨 옮기기(계획 145): 암호화 볼륨의 `volume-move`. 옛 실행기는 켜진 디스크의 새 사본을 평문으로 만들므로 모든 노드가
 /// 알릴 때만 받는다(409 `cluster_upgrading`).
 pub const ENCRYPTED_DISK_MOVE: &str = "encrypted-disk-move";
+/// 호스트 예약 메모리(계획 147): 노드 설정 `host_resources.reserved_memory_mib`. 옛 노드는 이 칸이 든 Node를 풀지
+/// 못하므로(`deny_unknown_fields`) 모든 노드가 알릴 때만 쓴다(409 `cluster_upgrading`). 자동 예약 셈 자체는 기능과
+/// 상관없이 새 노드의 스케줄러에 늘 걸린다.
+pub const HOST_RESERVE: &str = "host-reserve";
 /// 공유 디스크(계획 121): 볼륨·VM 디스크의 `shared`와 Raft 배타 검사의 공유 디스크 예외. 상태 머신이 같은 규칙이어야 하므로 모든
 /// 노드가 알릴 때만 공유 볼륨을 만들고 붙인다(409 `cluster_upgrading`).
 pub const SHARED_DISKS: &str = "shared-disks";
@@ -2249,6 +2254,7 @@ mod tests {
                 "state-backup",
                 "restore-running-on",
                 "encrypted-disk-move",
+                "host-reserve",
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
@@ -2533,6 +2539,8 @@ mod tests {
         assert_eq!(DISK_MOVE, "disk-move");
         assert_eq!(ENCRYPTED_DISK_MOVE, "encrypted-disk-move");
         assert!(FEATURES.contains(&ENCRYPTED_DISK_MOVE));
+        assert_eq!(HOST_RESERVE, "host-reserve");
+        assert!(FEATURES.contains(&HOST_RESERVE));
         assert_eq!(SHARED_DISKS, "shared-disks");
         assert!(FEATURES.contains(&SHARED_DISKS));
     }
