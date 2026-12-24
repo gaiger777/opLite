@@ -117,7 +117,7 @@ orbivisorctl image get alpine-3.20 --pool local --template alpine --network lan 
 
 웹은 "템플릿으로 바꾸기" 확인 창과 이미지 받기의 템플릿 칸에 **디스크에 게스트 에이전트 넣기**가 있다(처음에는 꺼짐).
 
-- **되는 디스크**: ext4·XFS·Btrfs 파티션(또는 통째 디스크)에 Linux 루트가 하나뿐이고 systemd·OpenRC·SysV로 뜨는 게스트. 루트가 없거나
+- **되는 디스크**: ext4·XFS·Btrfs 볼륨(파티션, 통째 디스크, LVM)에 Linux 루트가 하나뿐이고 systemd·OpenRC·SysV로 뜨는 게스트. 루트가 없거나
   둘이거나, `/usr`·`/etc`를 따로 떼었거나, CPU 종류가 다르거나, init을 모르면 아무것도 쓰지 않고 Task가 까닭과 함께 실패한다. VM은 그대로다.
 - **넣는 것**: 도구 ISO의 정적 에이전트(`/usr/local/sbin/orbivisor-agent`), 정책(`/etc/orbivisor-agent/policy.toml` — 있으면 두고 간다),
   서비스 파일과 켜는 링크. 꾸러미는 깔지 않는다. VM의 `guest_agent`는 `orbivisor`가 된다.
@@ -257,7 +257,7 @@ CD가 없으면 VM에 `/usr/share/orbivisor/guest-tools/orbivisor-guest-tools-<�
   앱 일관 스냅샷이 필요한 Windows VM은 virtio-win의 qemu-ga를 쓴다(`kind: qemu_ga`). FreeBSD는 커널에 fsfreeze가 없어 늘 crash-consistent다.
 - Windows 기본 정책은 파일 복원이 보내는 `powershell.exe`를 `allow_exec`로 연다(사실상 모든 PowerShell 명령). 막으려면 빈 목록으로
   고친다(그러면 파일 복원의 새 폴더 만들기·덮어쓰기가 실패한다). `orbivisor-update`는 Windows·FreeBSD에 없다(MSI·CD로 다시 깐다).
-- 꺼진 디스크에 넣기는 Windows, LVM·LUKS 위의 루트, 따로 뗀 `/usr`, Orbivisor 밖에서 만든 특이한 init은 되지 않는다(까닭을 적고 쓰지 않음).
+- 꺼진 디스크에 넣기는 Windows, LUKS 위의 루트, 따로 뗀 `/usr`, 최대 절전한 게스트, systemd·OpenRC·SysV가 아닌 init에는 되지 않는다(까닭을 적고 쓰지 않음).
 - 에이전트 업데이트·다시 깔기의 바이너리 바꾸기는 Linux만이다. FreeBSD 에이전트는 ISO에 없고, Windows는 MSI로 다시 깐다. "새 판 있음"은
   판 번호만 견주므로 판 번호가 같은 개발 빌드는 표시하지 못한다(업데이트 단추는 그래도 쓸 수 있다). 쓴 디렉터리
   `/var/lib/orbivisor-agent/update/linux`는 빈 채 남는다.

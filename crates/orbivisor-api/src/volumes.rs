@@ -1092,6 +1092,26 @@ pub(crate) fn check_not_deleting(state: &AppState, volume: &Volume) -> Result<()
     }
 }
 
+/// 받은 볼륨에 에이전트를 넣는 중이면(계획 96-8 — 볼륨은 이미 준비됐고 쓸 템플릿은 아직 없다) 409 `volume_in_use`
+pub(crate) fn check_not_injecting(state: &AppState, volume: &Volume) -> Result<(), ApiError> {
+    let (_, tasks) = state.cluster.list::<TaskSpec>()?;
+    let busy = tasks.iter().find(|t| {
+        t.spec.target == volume.id
+            && !t.status.state.is_finished()
+            && t.spec.op.needs_guest_tools_inject()
+    });
+    match busy {
+        Some(t) => Err(ApiError::conflict(
+            "volume_in_use",
+            format!(
+                "volume {:?} is being made into a template (task {})",
+                volume.name, t.id
+            ),
+        )),
+        None => Ok(()),
+    }
+}
+
 /// 지우는 중인 볼륨의 409 `volume_in_use`
 pub(crate) fn deleting_error(volume: &str, task: Uuid) -> ApiError {
     ApiError::conflict(

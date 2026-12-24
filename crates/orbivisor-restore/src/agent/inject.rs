@@ -153,29 +153,36 @@ impl Root {
         }
     }
 
-    /// 파일을 원자적으로 놓는다(`.new` → rename). 있던 것은 바뀐다.
+    /// `path`의 (부모 디렉터리 — 없으면 만든다, 마지막 이름). 마지막 조각은 링크여도 풀지 않는다.
+    fn parent<'a>(&self, path: &'a str) -> io::Result<(OwnedFd, &'a str)> {
+        let (parent, name) = path.rsplit_once('/').expect("a path with a directory");
+        self.mkdir(parent)?;
+        let (dir, last) = self.locate(parent, false)?;
+        let dir = rustix::fs::openat(&dir, &last[..], dir_flags(), Mode::empty())?;
+        Ok((dir, name))
+    }
+
+    /// 파일을 원자적으로 놓는다(`.new` → rename). 있던 것은 바뀐다 — 링크면(`/dev/null`로 막은 유닛) 가리키는 곳이 아니라 링크가.
     fn put(&self, path: &str, data: &[u8], mode: u32) -> io::Result<()> {
-        let (dir, name) = self.locate(path, true)?;
-        let tmp = [&name[..], b".new"].concat();
-        remove(&dir, &tmp)?;
+        let (dir, name) = self.parent(path)?;
+        let tmp = format!("{name}.new");
+        let (name, tmp) = (name.as_bytes(), tmp.as_bytes());
+        remove(&dir, tmp)?;
         let flags =
             OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-        let fd = rustix::fs::openat(&dir, &tmp[..], flags, Mode::RUSR | Mode::WUSR)?;
+        let fd = rustix::fs::openat(&dir, tmp, flags, Mode::RUSR | Mode::WUSR)?;
         inherit_label(&dir, &fd)?;
         rustix::fs::fchmod(&fd, Mode::from_raw_mode(mode as _))?;
         let mut file = File::from(fd);
         file.write_all(data)?;
         file.sync_all()?;
-        rustix::fs::renameat(&dir, &tmp[..], &dir, &name[..])?;
+        rustix::fs::renameat(&dir, tmp, &dir, name)?;
         Ok(())
     }
 
     /// 심볼릭 링크를 놓는다. 이미 무엇이 있으면 그대로 둔다(게스트가 켜 둔 것).
     fn link(&self, path: &str, target: &str) -> io::Result<()> {
-        let (parent, name) = path.rsplit_once('/').expect("a path with a directory");
-        self.mkdir(parent)?;
-        let (dir, last) = self.locate(parent, false)?;
-        let dir = rustix::fs::openat(&dir, &last[..], dir_flags(), Mode::empty())?;
+        let (dir, name) = self.parent(path)?;
         match rustix::fs::symlinkat(target, &dir, name) {
             Ok(()) => label_link(&dir, name),
             Err(Errno::EXIST) => Ok(()),
@@ -518,6 +525,18 @@ mod tests {
             fs::read(g.dir.join(POLICY)).unwrap(),
             b"deny = [\"guest-exec\"]\n"
         );
+    }
+
+    /// 막아 둔 유닛(`/dev/null` 링크)은 링크를 바꾸고 `/dev/null` 자리에는 쓰지 않는다.
+    #[test]
+    fn a_masked_unit_is_replaced_not_followed() {
+        let g = Guest::new(&[SYSTEMD, ("dev/null", b"")]);
+        let unit = g.dir.join("etc/systemd/system/orbivisor-agent.service");
+        fs::create_dir_all(unit.parent().unwrap()).unwrap();
+        symlink("/dev/null", &unit).unwrap();
+        g.inject().unwrap();
+        assert!(unit.symlink_metadata().unwrap().is_file());
+        assert_eq!(fs::read(g.dir.join("dev/null")).unwrap(), b"");
     }
 
     #[test]

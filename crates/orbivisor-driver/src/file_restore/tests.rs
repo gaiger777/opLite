@@ -766,6 +766,36 @@ sleep 30"#,
     assert!(!paths.run.exists() && !paths.state.exists());
 }
 
+/// 앞 프로세스가 남긴 쓰기 도우미의 `qemu-nbd`(계획 96-8 — pid 파일이 없다)를 소켓으로 찾아 끝낸다. 다른 세션 디렉터리의 것은 둔다.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn sweep_stops_leftover_nbd_servers_of_its_sessions() {
+    let dir = short_tempdir();
+    let (run, state) = (dir.path().join("run"), dir.path().join("state"));
+    let spawn = |run: &Path| {
+        let paths = HelperPaths::new(run, &state, Uuid::now_v7());
+        paths.prepare().unwrap();
+        let socket = format!("--socket={}", paths.disk_socket(0).display());
+        // `$0`에 소켓을 둔 셸(`qemu-nbd` 대신)
+        std::process::Command::new("sh")
+            .args(["-c", "read x", &socket])
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    let mut ours = spawn(&run);
+    let mut other = spawn(&dir.path().join("run-b"));
+    for pid in [ours.id(), other.id()] {
+        let shown = || crate::tpm::process_cmdline(pid).is_some_and(|c| c.contains("--socket="));
+        assert!(crate::qemu::wait_until(Duration::from_secs(10), shown).await);
+    }
+    sweep_leftovers(&run, &state, false).await;
+    assert!(!ours.wait().unwrap().success());
+    assert!(other.try_wait().unwrap().is_none(), "not ours to kill");
+    other.kill().unwrap();
+    other.wait().unwrap();
+}
+
 /// 다시 뜬 opld: 앞 프로세스가 남긴 도우미(명령줄에 `orbivisor-fr-<id>`, 이름 바꾸기 앞의 판은 `opl-fr-<id>`)를 끝내고 두 디렉터리를 지운다. 남의 프로세스는 두지 않는다.
 #[tokio::test]
 async fn sweep_stops_leftover_helpers_and_removes_their_files() {

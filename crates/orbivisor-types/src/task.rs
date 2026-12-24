@@ -2073,6 +2073,10 @@ mod tests {
         );
         assert!(TaskOp::VmGuestAgentUpdate.needs_guest_agent_update());
         assert!(TaskOp::VmTemplateTools.needs_guest_tools_inject());
+        assert_eq!(
+            serde_json::to_value(TaskOp::VmTemplateTools).unwrap()["kind"],
+            "vm-template-tools"
+        );
         assert!(!TaskOp::VmUntemplate.needs_guest_tools_inject());
         assert!(!TaskOp::VmDecrypt.needs_guest_agent_update());
     }
@@ -2243,7 +2247,6 @@ mod tests {
         for (op, kind) in [
             (TaskOp::VolumeFlatten, "volume-flatten"),
             (TaskOp::VmUntemplate, "vm-untemplate"),
-            (TaskOp::VmTemplateTools, "vm-template-tools"),
         ] {
             let json = serde_json::to_value(&op).unwrap();
             assert_eq!(json, serde_json::json!({ "kind": kind }));

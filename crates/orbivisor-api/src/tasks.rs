@@ -1163,6 +1163,8 @@ async fn execute(ctx: &Ctx, task: Task, resume: bool) {
             | TaskOp::VolumeCopy { .. }
             // 클러스터 사이 라이브 옮기기(계획 90-7)는 마이그레이션처럼 단계마다 한도가 있고 확정 중에 버리면 안 된다.
             | TaskOp::VmFleetMigrate { .. }
+            // 에이전트 넣기(계획 96-8)는 도우미 부팅·답마다 한도가 있다.
+            | TaskOp::VmTemplateTools
             // 꺼진 채 클러스터 사이 옮기기(계획 90-8)도 디스크 크기만큼 보낸다(확정 모호는 `COMMIT_WAIT`).
             | TaskOp::VmFleetMove { .. }
             // 꺼서 옮기기(계획 94-5)는 끄기·켜기마다 한도가 있고 노드를 바꾼 뒤 버리면 VM이 꺼진 채 남는다.

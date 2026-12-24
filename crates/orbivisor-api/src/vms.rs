@@ -634,6 +634,9 @@ pub(crate) fn prepare_with(
         {
             return Err(crate::volumes::deleting_error(&disk.volume, *task));
         }
+        if let Some(volume) = inv.volumes.iter().find(|v| v.name == disk.volume) {
+            crate::volumes::check_not_injecting(state, volume)?;
+        }
     }
     for iso in cdrom_isos(spec) {
         let volume = cdrom_volume(&inv, iso)?;
@@ -2678,9 +2681,28 @@ async fn convert_with_tools(
     }
     check_not_template(vm)?;
     check_not_busy(state, vm)?;
-    check_no_snapshot_task(state, vm)?;
-    check_no_untemplate_task(state, vm)?;
-    crate::snapshots::check_no_export_task(state, vm)?;
+    // 이 VM이나 그 디스크를 다루는 Task가 하나라도 남았으면 쓰지 않는다(다른 노드에서 도는 것은 줄이 막지 못한다 — 백업 API
+    // 쓰기 세션, 암호화, 펌웨어 초기화, 볼륨 크기·스냅샷·옮기기).
+    let (_, volumes) = state.cluster.list::<VolumeSpec>()?;
+    let targets: Vec<Uuid> = volumes
+        .iter()
+        .filter(|v| vm_uses_volume(vm, &v.name))
+        .map(|v| v.id)
+        .chain([vm.id])
+        .collect();
+    let (_, tasks) = state.cluster.list::<TaskSpec>()?;
+    if let Some(t) = tasks
+        .iter()
+        .find(|t| targets.contains(&t.spec.target) && !t.status.state.is_finished())
+    {
+        return Err(ApiError::conflict(
+            "vm_busy",
+            format!(
+                "VM {:?} or one of its disks has an unfinished task ({}); try again when it has finished",
+                vm.name, t.id
+            ),
+        ));
+    }
     check_convertible(state, vm)?;
     if vm.spec.guest_os == Some(orbivisor_types::vm::VmGuestOs::Windows) {
         return Err(ApiError::bad_request(
@@ -3472,6 +3494,7 @@ fn start_spec(
     if spec.template {
         return Err(vm_is_template(&vm.name));
     }
+    crate::snapshots::check_no_inject_task(state, vm)?;
     // 배치 규칙은 VM의 이름·레이블로 고른다.
     let mut me = vm.clone();
     me.spec = spec.clone();

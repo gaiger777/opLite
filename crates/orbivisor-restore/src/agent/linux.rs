@@ -293,6 +293,15 @@ impl Volumes for SystemVolumes {
         let refuse = |m: String| AgentError::new(ErrorCode::NotInjectable, super::short(m));
         let mut found: Vec<(String, String, String)> = {
             let map = self.found.lock().unwrap_or_else(|e| e.into_inner());
+            // 최대 절전한 게스트는 깨어날 때 메모리의 옛 파일시스템 상태를 디스크에 쓴다 — 그사이 바꾸면 깨진다.
+            if let Some((id, _)) = map
+                .iter()
+                .find(|(_, (_, fs))| fs.as_deref() == Some("swsuspend"))
+            {
+                return Err(refuse(format!(
+                    "the system is hibernated ({id}); start it and shut it down first"
+                )));
+            }
             map.iter()
                 .filter_map(|(id, (dev, fs))| Some((id.clone(), dev.clone(), fs.clone()?)))
                 .collect()
@@ -349,8 +358,12 @@ impl Volumes for SystemVolumes {
             .map_err(|e| io("mounting the root volume for writing", e.into()))?;
         let done = Root::open(dir)
             .map_err(|e| io("open", e))
-            .and_then(|root| write(&root));
-        rustix::fs::sync();
+            .and_then(|root| write(&root))
+            .and_then(|d| {
+                let root = fs::File::open(dir).map_err(|e| io("open", e))?;
+                rustix::fs::syncfs(&root).map_err(|e| io("sync", e.into()))?;
+                Ok(d)
+            });
         // 떼지 못하면 저널이 남는다 — 성공으로 알리지 않는다.
         unmount()?;
         done.map(|d| (id, d))

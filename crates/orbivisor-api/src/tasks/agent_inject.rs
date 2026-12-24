@@ -64,10 +64,16 @@ pub(super) async fn template(ctx: &Ctx, task: &Task) -> Result<(), String> {
             ));
         }
     }
-    inject(ctx, task.id, &disks).await?;
+    // 디스크를 연 뒤 다시 본다: 다른 노드의 API가 Task를 보기 전에 켰을 수 있다(그 뒤의 켜기는 Task를 보고 막힌다).
+    let id = vm.id;
+    inject(ctx, task.id, &disks, || check_stopped(&get_vm(ctx, id)?)).await?;
+    let injected = vm.spec.disks;
     loop {
-        let vm = get_vm(ctx, vm.id)?;
+        let vm = get_vm(ctx, id)?;
         check_stopped(&vm)?;
+        if vm.spec.disks != injected {
+            return Err("the disks of the VM changed while the guest tools were added".into());
+        }
         let spec = VmSpec {
             template: true,
             guest_agent: Some(GuestAgentSpec::with_injected(vm.spec.guest_agent)),
@@ -93,11 +99,13 @@ fn check_stopped(vm: &Vm) -> Result<(), String> {
     Ok(())
 }
 
-/// 디스크들의 하나뿐인 Linux에 이 노드의 도구 ISO에 든 에이전트를 넣는다. `id`는 도우미 세션 id(Task id)다.
+/// 디스크들의 하나뿐인 Linux에 이 노드의 도구 ISO에 든 에이전트를 넣는다. `id`는 도우미 세션 id(Task id)다. `check`는 디스크를 다 연
+/// 뒤, 쓰기 전에 부른다.
 pub(super) async fn inject(
     ctx: &Ctx,
     id: Uuid,
     disks: &[(Volume, StoragePool)],
+    check: impl Fn() -> Result<(), String>,
 ) -> Result<InjectedAgent, String> {
     let none = MirrorProgress {
         done_bytes: 0,
@@ -156,6 +164,7 @@ pub(super) async fn inject(
             });
             targets.push(target);
         }
+        check()?;
         let mut cfg: HelperConfig = node.helper.clone();
         cfg.client.reply_timeout = REPLY_TIMEOUT;
         let launch = HelperLaunch {
@@ -175,7 +184,8 @@ pub(super) async fn inject(
         }
         .await;
         stop_helper(helper).await;
-        done.map_err(|e| format!("cannot add the guest tools: {e}"))
+        // 도우미가 보낸 글은 게스트 디스크를 읽은 뒤라 믿지 않는다: 로그 줄을 지어내지 못하게 제어 문자를 바꾼다.
+        done.map_err(|e| format!("cannot add the guest tools: {e}").replace(char::is_control, " "))
     }
     .await;
     for t in targets {
@@ -191,7 +201,7 @@ pub(super) async fn inject(
         }
     }
     let done = result?;
-    tracing::info!(task = %id, volume = %done.volume, os = %done.os, init = ?done.init, "added the guest agent to the disk");
+    tracing::info!(task = %id, volume = ?done.volume, os = ?done.os, init = ?done.init, "added the guest agent to the disk");
     Ok(done)
 }
 

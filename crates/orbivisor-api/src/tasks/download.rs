@@ -211,7 +211,7 @@ async fn make_template(ctx: &Ctx, task: &Task, draft: &TemplateDraft) -> Result<
     }
     if draft.guest_tools {
         let disk = volume_and_pool(ctx, volume.id)?;
-        super::agent_inject::inject(ctx, task.id, &[disk])
+        super::agent_inject::inject(ctx, task.id, &[disk], || Ok(()))
             .await
             .map_err(keep)?;
     }

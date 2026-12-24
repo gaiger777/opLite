@@ -16,7 +16,7 @@ use orbivisor_types::node::{GUEST_TOOLS_INJECT, NodeSpec};
 use orbivisor_types::resource::Resource;
 use orbivisor_types::runtime::ImageFormat;
 use orbivisor_types::storage::{PoolBackend, StoragePoolSpec, VolumePhase, VolumeSpec};
-use orbivisor_types::task::{TaskOp, TaskSpec};
+use orbivisor_types::task::{Task, TaskOp, TaskSpec};
 use orbivisor_types::vm::VmSpec;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
@@ -266,6 +266,26 @@ async fn refused_before_a_task_is_made() {
 
     // 끝나지 않은 동안 켜기·고치기·지우기·스냅샷·다시 하기를 막는다.
     t.env.stop_runner().await;
+    // 디스크에 끝나지 않은 Task가 있으면(백업 API 쓰기 세션은 다른 노드에서 돌 수 있다) 시작하지 않는다.
+    let mut other: Task = Resource::new(
+        "",
+        TaskSpec {
+            op: TaskOp::VolumeResize {
+                size_bytes: 2 * MIB,
+            },
+            target: t.volume,
+            node: t.env.node,
+        },
+    );
+    other.name = other.id.to_string();
+    t.env.cluster.create(&other).await.unwrap();
+    let got = t.admin.post(PATH, Value::Null).await;
+    assert_error(&got, StatusCode::CONFLICT, "vm_busy");
+    t.env
+        .cluster
+        .delete::<TaskSpec>(other.id, None)
+        .await
+        .unwrap();
     let post = || t.admin.post(PATH, Value::Null);
     let (status, task) = post().await;
     assert_eq!(status, StatusCode::ACCEPTED, "{task}");
@@ -301,4 +321,33 @@ async fn needs_every_node_to_know_it() {
     assert_error(&got, StatusCode::CONFLICT, "cluster_upgrading");
     let (status, _) = t.admin.post("/vms/web/template", Value::Null).await;
     assert_eq!(status, StatusCode::OK);
+}
+
+/// 받은 볼륨은 에이전트를 넣고 템플릿을 만들 때까지 준비된 채 주인이 없다: 그동안 다른 VM에 붙이지 못한다.
+#[tokio::test]
+async fn a_downloaded_volume_is_not_attached_while_the_agent_is_added() {
+    let mut t = start().await;
+    let (status, _) = t.admin.delete("/vms/web").await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    t.env.stop_runner().await;
+    let op: TaskOp = serde_json::from_value(json!({
+        "kind": "volume-download", "url": "http://127.0.0.1/x.qcow2", "source_format": "qcow2",
+        "template": { "name": "tmpl", "network": "user", "guest_tools": true },
+    }))
+    .unwrap();
+    assert!(op.needs_guest_tools_inject());
+    let mut task: Task = Resource::new(
+        "",
+        TaskSpec {
+            op,
+            target: t.volume,
+            node: t.env.node,
+        },
+    );
+    task.name = task.id.to_string();
+    t.env.cluster.create(&task).await.unwrap();
+    let mut req = vm_request("thief");
+    req["spec"]["disks"] = json!([{ "volume": "root", "bus": "virtio-blk" }]);
+    let got = t.admin.post("/vms", req).await;
+    assert_error(&got, StatusCode::CONFLICT, "volume_in_use");
 }

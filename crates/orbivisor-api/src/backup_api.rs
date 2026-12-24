@@ -541,6 +541,12 @@ pub(crate) fn check_volume_free(
             ),
         ));
     }
+    for vm in &vms {
+        if crate::vms::vm_uses_volume(vm, &volume.name) {
+            crate::snapshots::check_no_inject_task(state, vm)?;
+        }
+    }
+    crate::volumes::check_not_injecting(state, volume)?;
     crate::volumes::check_not_deleting(state, volume)
 }
 

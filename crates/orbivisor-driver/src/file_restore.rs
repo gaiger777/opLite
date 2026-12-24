@@ -1723,7 +1723,9 @@ async fn launch_qemu(
     cmd.args(&args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(log);
+        .stderr(log)
+        // 부팅을 기다리다 버려지면(Task 시간 제한) 도우미도 끝낸다.
+        .kill_on_drop(true);
     crate::qemu::reset_oom_child(&mut cmd);
     if let Some(cpus) = crate::affinity::unpinned_child() {
         crate::qemu::pin_child(&mut cmd, &cpus);
@@ -1936,24 +1938,16 @@ pub async fn sweep_leftovers(run_dir: &Path, state_dir: &Path, systemd_scope: bo
             format!("{LEGACY_UNIT_PREFIX}{id}"),
         ];
         // 명령줄로 알아본다(pid가 다른 프로세스에 다시 쓰였을 수 있다). 끝난 좀비도 명령줄이 없어 끝난 것으로 본다.
-        let ours = |pid: u32| {
-            crate::tpm::process_cmdline(pid).is_some_and(|c| markers.iter().any(|m| c.contains(m)))
-        };
         if let Some(pid) = std::fs::read_to_string(paths.pid_file())
             .ok()
             .and_then(|s| s.trim().parse::<u32>().ok())
-            && ours(pid)
-            && let Some(target) = i32::try_from(pid)
-                .ok()
-                .and_then(rustix::process::Pid::from_raw)
         {
-            tracing::info!(session = %id, pid, "stopping a file restore helper left by the previous process");
-            let _ = rustix::process::kill_process(target, rustix::process::Signal::TERM);
-            let gone = || !ours(pid);
-            if !crate::qemu::wait_until(STOP_WAIT, gone).await {
-                let _ = rustix::process::kill_process(target, rustix::process::Signal::KILL);
-                crate::qemu::wait_until(STOP_WAIT, gone).await;
-            }
+            stop_leftover(id, pid, &markers).await;
+        }
+        // 쓰기 도우미의 `qemu-nbd`(계획 96-8)는 볼륨을 쥔 채 남는다(`--persistent`). pid 파일이 없으므로 이 세션의 소켓으로 찾는다.
+        let sockets = [format!("--socket={}/nbd", paths.run.display())];
+        for pid in processes_with(&sockets[0]) {
+            stop_leftover(id, pid, &sockets).await;
         }
     }
     if systemd_scope {
@@ -1970,6 +1964,36 @@ pub async fn sweep_leftovers(run_dir: &Path, state_dir: &Path, systemd_scope: bo
         }
     }
     ids.len()
+}
+
+/// 명령줄에 `markers` 가운데 하나가 있으면 끝낸다(SIGTERM, 안 되면 SIGKILL).
+async fn stop_leftover(id: Uuid, pid: u32, markers: &[String]) {
+    let ours =
+        || crate::tpm::process_cmdline(pid).is_some_and(|c| markers.iter().any(|m| c.contains(m)));
+    let Some(target) = i32::try_from(pid)
+        .ok()
+        .and_then(rustix::process::Pid::from_raw)
+        .filter(|_| ours())
+    else {
+        return;
+    };
+    tracing::info!(session = %id, pid, "stopping a file restore helper left by the previous process");
+    let _ = rustix::process::kill_process(target, rustix::process::Signal::TERM);
+    if !crate::qemu::wait_until(STOP_WAIT, || !ours()).await {
+        let _ = rustix::process::kill_process(target, rustix::process::Signal::KILL);
+        crate::qemu::wait_until(STOP_WAIT, || !ours()).await;
+    }
+}
+
+/// 명령줄에 `marker`가 있는 프로세스(`/proc` — Linux만)
+fn processes_with(marker: &str) -> Vec<u32> {
+    let Ok(proc) = std::fs::read_dir("/proc") else {
+        return Vec::new();
+    };
+    proc.flatten()
+        .filter_map(|e| e.file_name().to_str()?.parse::<u32>().ok())
+        .filter(|pid| crate::tpm::process_cmdline(*pid).is_some_and(|c| c.contains(marker)))
+        .collect()
 }
 
 /// 세션들의 scope 이름(`orbivisor-fr-<id>.scope`와 옛 `opl-fr-<id>.scope`) — 치우기는 제 디렉터리에서 찾은 세션의 것만

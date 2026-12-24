@@ -7,6 +7,8 @@
 //! 권한 내림(`-run-with user=nobody`)·sandbox는 Linux에서 root로 돌릴 때만 본다(`ORBIVISOR_RESTORE_SCOPE=1`이면 systemd scope도).
 //! - 고정물: 탐지 결과, 파일마다 SHA-256(NBD 원본 ext4·qcow2 원본 나머지), 더러운 ext4 저널이 덮개 위에서 재생됨, 같은 UUID
 //!   XFS 둘(`nouuid`), MBR 논리·GPT, LUKS는 "not supported", LVM 선형·씬, 있으면 XFS 더러운 로그(`xfs-dirty.img`)
+//! - 에이전트 넣기(계획 96-8): 고정물 디렉터리의 `linux-*.qcow2`(실제 배포판 이미지 — make-disks.sh는 만들지 않는다)에
+//!   `ORBIVISOR_RESTORE_TOOLS_ISO`의 에이전트를 `qemu-nbd` 쓰기로 넣고 읽기 전용 도우미로 다시 읽음
 //! - 흘리기 MB/s, 덮개 한도, QEMU `kill -9`, opld가 다시 뜬 것처럼 남은 것 치우기
 #![cfg(feature = "restore-it")]
 
@@ -627,4 +629,123 @@ fn opl_driver_cmdline_gone(pid: u32) -> bool {
         .unwrap();
     let stat = String::from_utf8_lossy(&out.stdout);
     stat.trim().is_empty() || stat.trim().starts_with('Z')
+}
+
+/// 계획 96-8: 실제 배포판 이미지(덮개 파일 — 이미지는 그대로 둔다)에 두 번 넣고, 새 읽기 전용 도우미로 읽어 견준다.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_agent_is_injected_into_real_images() {
+    use orbivisor_driver::{DirStorage, Storage, VolumeSource};
+    use orbivisor_restore::proto::InjectFile;
+    use orbivisor_types::runtime::ImageFormat;
+
+    let Some(e) = env().await else { return };
+    let Some(iso) = env_path("ORBIVISOR_RESTORE_TOOLS_ISO") else {
+        eprintln!("skipping: set ORBIVISOR_RESTORE_TOOLS_ISO");
+        return;
+    };
+    let files = orbivisor_driver::guest_tools::inject_files(
+        &mut std::fs::File::open(iso).unwrap(),
+        e.config.host.arch,
+    )
+    .unwrap();
+    let agent = &files
+        .iter()
+        .find(|(f, _)| *f == InjectFile::Agent)
+        .unwrap()
+        .1;
+    let storage = DirStorage::new(&e.qemu_img, "/nonexistent");
+    let mut cfg = e.helper_config();
+    cfg.client.reply_timeout = Duration::from_secs(300);
+    let mut images: Vec<PathBuf> = std::fs::read_dir(&e.fixtures)
+        .unwrap()
+        .map(|f| f.unwrap().path())
+        .filter(|p| {
+            let name = p.file_name().unwrap().to_string_lossy();
+            name.starts_with("linux-") && name.ends_with(".qcow2")
+        })
+        .collect();
+    images.sort();
+    for image in images {
+        let name = image.file_name().unwrap().to_string_lossy().into_owned();
+        let disk = e.root.join(&name);
+        let made = std::process::Command::new(&e.qemu_img)
+            .args(["create", "-q", "-f", "qcow2", "-F", "qcow2", "-b"])
+            .args([&image, &disk])
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let info = std::process::Command::new(&e.qemu_img)
+            .args(["info", "--output=json"])
+            .arg(&disk)
+            .output()
+            .unwrap();
+        let info: serde_json::Value = serde_json::from_slice(&info.stdout).unwrap();
+        let size = info["virtual-size"].as_u64().unwrap();
+        let mut volume = String::new();
+        for round in 0..2 {
+            let started = Instant::now();
+            let src = VolumeSource {
+                key: None,
+                path: disk.clone(),
+                format: ImageFormat::Qcow2,
+                snapshot: None,
+                size_bytes: size,
+                rbd: None,
+            };
+            let target = storage
+                .open_target(Path::new("qemu-nbd"), &src, &e.root.join("w.sock"))
+                .await
+                .unwrap();
+            let launch = HelperLaunch {
+                id: Uuid::now_v7(),
+                image: e.image.clone(),
+                disks: vec![HelperSource {
+                    source: LiveRestoreSource::Nbd {
+                        socket: target.socket.clone(),
+                        export: target.export.clone(),
+                    },
+                    size,
+                    key: None,
+                }],
+                writable: true,
+            };
+            let h = Box::pin(e.hv.start_restore_helper(&cfg, &launch))
+                .await
+                .unwrap();
+            h.client.probe().await.unwrap();
+            let done = h.client.inject(&files).await;
+            println!(
+                "PROBE inject {name} round {round}: {done:?} in {:?}",
+                started.elapsed()
+            );
+            volume = done.unwrap().volume;
+            stop_helper(h).await;
+            target.close().await;
+        }
+        let source = HelperSource {
+            source: LiveRestoreSource::Qcow2 {
+                chain: vec![disk.clone(), image],
+            },
+            size,
+            key: None,
+        };
+        let h = e.start(Uuid::now_v7(), vec![source], &cfg).await;
+        h.client.probe().await.unwrap();
+        h.client.mount(&volume).await.unwrap();
+        let mut found = false;
+        // Btrfs는 하위 볼륨이 루트다.
+        // Fedora 42부터 `/usr/local/sbin`은 `bin`을 가리키는 링크다.
+        let paths = ["", "root/", "@/", "@rootfs/"]
+            .iter()
+            .flat_map(|top| ["sbin", "bin"].map(|d| format!("{top}usr/local/{d}/orbivisor-agent")));
+        for path in paths {
+            if h.client.read(&volume, path_of(&path)).await.is_ok() {
+                assert_eq!(&read_file(&h, &volume, &path).await, agent, "{name}");
+                found = true;
+                break;
+            }
+        }
+        assert!(found, "{name}: no agent on {volume}");
+        stop_helper(h).await;
+    }
 }
