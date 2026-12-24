@@ -334,7 +334,14 @@ export function ChoiceCards({
     },
   });
   return (
-    <div ref={list} role="listbox" aria-label={label} className="cx-cards" onKeyDown={keys}>
+    <div
+      ref={list}
+      role="listbox"
+      aria-label={label}
+      // 그림 속 글이 읽히게 그림이 있는 카드는 넓게 둔다.
+      className={cn("cx-cards", choices.some((c) => c.picture) && "cx-cards-pic")}
+      onKeyDown={keys}
+    >
       {choices.map((c) => (
         <div
           key={c.id}

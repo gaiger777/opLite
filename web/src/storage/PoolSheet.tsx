@@ -124,7 +124,7 @@ export function PoolSheet({
             <KindDiagram
               kind={pool.spec.backend.kind}
               shared={isShared(pool)}
-              className="hidden h-auto w-40 shrink-0 sm:block"
+              className="hidden h-auto w-64 shrink-0 sm:block"
             />
           )}
         </div>

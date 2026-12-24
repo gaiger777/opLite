@@ -40,6 +40,7 @@ export const COMPOSER_STYLE = `
 .cx-opt-detail[data-level=warn]{color:var(--warning-fg)}
 .cx-opt-group{padding:.5rem .5rem .25rem;font-size:.6875rem;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--muted-foreground)}
 .cx-cards{display:grid;gap:.5rem;grid-template-columns:repeat(auto-fill,minmax(9rem,1fr))}
+.cx-cards-pic{grid-template-columns:repeat(auto-fill,minmax(min(16rem,100%),1fr))}
 .cx-card{display:flex;flex-direction:column;gap:.25rem;border:1px solid var(--border);border-radius:.625rem;padding:.625rem;cursor:pointer}
 .cx-card[aria-selected=true]{border-color:var(--brand)}
 .cx-tag{display:inline-flex;align-items:center;gap:.25rem;border:1px solid var(--border);border-radius:9999px;padding:0 .5rem;background:var(--card);font-size:.75rem}

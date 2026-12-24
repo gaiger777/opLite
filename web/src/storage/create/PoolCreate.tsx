@@ -148,14 +148,14 @@ function poolSpec(
       title: t("pools.kind"),
       required: true,
       at: { col: 1, row: 1 },
-      wide: true,
+      wide: "xl",
       summary: (v) => t(`pools.kinds.${v.kind}`),
       picker: ({ v, ctx, choose }) => (
         <ChoiceCards
           label={t("pools.kind")}
           choices={POOL_KINDS.map((kind) => ({
             id: kind,
-            picture: <KindDiagram kind={kind} className="h-auto w-full max-w-[200px]" />,
+            picture: <KindDiagram kind={kind} className="mx-auto h-auto w-full max-w-[300px]" />,
             label: t(`pools.kinds.${kind}`),
             description: t(`storageCreate.pool.kindShort.${kind}`),
             current: v.kind === kind,
