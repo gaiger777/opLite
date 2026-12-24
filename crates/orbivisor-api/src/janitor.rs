@@ -242,7 +242,9 @@ fn decide(
         .filter(|s| {
             !tasks.iter().any(|t| {
                 !t.status.state.is_finished()
-                    && matches!(t.spec.op, TaskOp::SnapshotCreate { snapshot } if snapshot == s.id)
+                    && (matches!(t.spec.op, TaskOp::SnapshotCreate { snapshot } if snapshot == s.id)
+                        // 복제 Task의 임시 스냅샷(계획 157)
+                        || crate::tasks::left_snapshot(t) == Some(s.id))
             })
         })
         .map(|s| (s.id, seen.orphans.get(&s.id).copied().unwrap_or(now)))
@@ -961,12 +963,20 @@ mod tests {
         ready.status.phase = SnapshotPhase::Ready;
         let create =
             |s: &Snapshot, state| task(TaskOp::SnapshotCreate { snapshot: s.id }, up.id, state);
+        // 복제 Task가 레이블에 적어 둔 임시 스냅샷(계획 157)
+        let cloning = pending_snapshot();
+        let mut clone = task(TaskOp::VolumeDelete, up.id, TaskState::Running);
+        clone.labels.insert(
+            orbivisor_types::task::CLONE_SNAPSHOT_LABEL.into(),
+            cloning.id.to_string(),
+        );
         // 끝난 만들기 Task는 세지 않는다.
         let tasks = [
             create(&busy, TaskState::Running),
             create(&orphan, TaskState::Failed),
+            clone,
         ];
-        let snapshots = [orphan.clone(), busy, ready];
+        let snapshots = [orphan.clone(), busy, ready, cloning];
         let mut seen = Seen::default();
         let t0 = Instant::now();
         let mut at = |now| decide(now, &CONFIG, nodes, &members, &tasks, &snapshots, &mut seen);

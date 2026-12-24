@@ -178,7 +178,7 @@ orbivisorctl vm clone web web-copy --snapshot before  # 있던 스냅샷에서
 - 스냅샷을 찍을 수 없는 VM(raw 디스크, 로컬 디스크 복제 중)이나 이 버전이 아닌 노드가 있는 클러스터(기능 `clone-snapshot`)에서는
   꺼진 VM만 복제한다(켜져 있으면 **409** `snapshot_unsupported`·`cluster_upgrading`). 템플릿은 지금처럼 연결 복제다.
 - 실패하면 스냅샷과 만들던 디스크를 지운다. 도중에 orbivisord나 노드가 죽었으면 그 노드가 다시 시작할 때 지운다. 복제가 끝날
-  때까지 원본의 켜기·끄기·설정 바꾸기는 **409** `vm_busy`다(강제 끄기는 된다).
+  때까지 원본의 켜기·끄기·설정 바꾸기는 **409** `vm_busy`다(강제 끄기는 된다). 디스크가 크면 오래 걸린다.
 
 ## 템플릿과 링크드 클론
 

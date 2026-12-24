@@ -9,9 +9,11 @@ use std::sync::{Arc, LazyLock, Mutex};
 
 use orbivisor_cluster::ClusterError;
 use orbivisor_cluster::types::Rejection;
+use orbivisor_types::node::NodeSpec;
 use orbivisor_types::resource::Resource;
 use orbivisor_types::snapshot::{Snapshot, SnapshotPhase, SnapshotSpec};
 use orbivisor_types::task::{CLONE_SNAPSHOT_LABEL, Task, TaskOp, TaskSpec};
+use orbivisor_types::vm::{Vm, VmSpec};
 use uuid::Uuid;
 
 use super::snapshot::{self, check_settled, get_snapshot, get_vm};
@@ -65,7 +67,7 @@ where
         .create(&snapshot)
         .await
         .map_err(|e| format!("cannot create the temporary snapshot: {e}"))?;
-    let mut warnings: Vec<String> = snapshot::create(ctx, vm.id, id)
+    let mut warnings: Vec<String> = snapshot::create(ctx, vm.id, id, false)
         .await?
         .into_iter()
         .collect();
@@ -108,7 +110,7 @@ async fn label(ctx: &Ctx, id: Uuid, snapshot: Option<Uuid>) -> Result<(), String
 }
 
 /// Task가 적어 둔 임시 스냅샷
-pub(super) fn left_snapshot(task: &Task) -> Option<Uuid> {
+pub(crate) fn left_snapshot(task: &Task) -> Option<Uuid> {
     task.labels.get(CLONE_SNAPSHOT_LABEL)?.parse().ok()
 }
 
@@ -124,7 +126,12 @@ pub(super) async fn settle(ctx: &Ctx, id: Uuid) {
     let removed = match get_snapshot(ctx, id) {
         Ok(None) => Ok(()),
         Ok(Some(s)) if s.status.phase == SnapshotPhase::Pending => snapshot::discard(ctx, &s).await,
-        Ok(Some(_)) => snapshot::delete(ctx, task.spec.target, id).await,
+        // VM이 그새 다른 노드로 갔으면(HA) 거기서 지워야 한다: [`settle_every`]가 그 노드에 Task를 만든다.
+        Ok(Some(_)) => match get_vm(ctx, task.spec.target) {
+            Ok(vm) if home(ctx, &vm) != ctx.config.node => return,
+            Ok(vm) => snapshot::delete(ctx, vm.id, id).await,
+            Err(e) => Err(e),
+        },
         Err(e) => Err(e),
     };
     let done = match removed {
@@ -134,6 +141,12 @@ pub(super) async fn settle(ctx: &Ctx, id: Uuid) {
     if let Err(e) = done {
         tracing::warn!(vm = %task.spec.target, snapshot = %id, error = %e, "cannot remove the temporary snapshot of a failed clone");
     }
+}
+
+/// 스냅샷을 지울 노드: VM이 있는 노드
+fn home(ctx: &Ctx, vm: &Vm) -> Uuid {
+    crate::snapshots::vm_placement(&ctx.cluster, Some(ctx.config.node), vm)
+        .unwrap_or(ctx.config.node)
 }
 
 /// 끝난 Task가 남긴 임시 스냅샷을 시작할 때와 `orphan_retry`마다 치운다(노드가 죽은 사이 리더가 실패로 끝낸 Task, 지우지
@@ -152,11 +165,23 @@ pub(super) async fn settle_every(ctx: Arc<Ctx>) {
 
 async fn settle_finished(ctx: &Ctx) -> Result<(), String> {
     let (_, tasks) = ctx.cluster.list::<TaskSpec>().map_err(|e| e.to_string())?;
+    let nodes = ctx.cluster.list::<NodeSpec>().map_err(|e| e.to_string())?.1;
     for task in &tasks {
         let Some(id) = left_snapshot(task) else {
             continue;
         };
-        if task.spec.node != ctx.config.node
+        let vm = ctx
+            .cluster
+            .get::<VmSpec>(task.spec.target)
+            .map_err(|e| e.to_string())?;
+        let home = vm.as_ref().map(|vm| home(ctx, vm));
+        // 복제하던 노드가 치운다. 클러스터에서 빠졌으면 VM이 있는 노드가 한다.
+        let keeper = nodes
+            .iter()
+            .any(|n| n.id == task.spec.node)
+            .then_some(task.spec.node)
+            .or(home);
+        if keeper != Some(ctx.config.node)
             || !task.status.state.is_finished()
             || !task.spec.op.needs_clone_snapshot()
             || RUNNING.lock().unwrap().contains(&task.id)
@@ -175,7 +200,8 @@ async fn settle_finished(ctx: &Ctx) -> Result<(), String> {
                     snapshot: id,
                     scheduled: false,
                 };
-                create_task(&ctx.cluster, op, task.spec.target, ctx.config.node)
+                let node = home.unwrap_or(ctx.config.node);
+                create_task(&ctx.cluster, op, task.spec.target, node)
                     .await
                     .map_err(|e| e.message)?;
             }

@@ -136,7 +136,9 @@ pub(super) async fn clone(
                 return Err("snapshot is not ready".into());
             }
             check_settled(&vm)?;
-            let had_tpm = snapshot.status.tpm_node.is_some();
+            // 임시 스냅샷(계획 157)은 TPM을 담지 않으므로 원본을 본다.
+            let had_tpm = snapshot.status.tpm_node.is_some()
+                || (task.spec.op.needs_clone_snapshot() && vm.status.tpm_sha256.is_some());
             (snapshot.spec.vm_spec, Some(id.to_string()), had_tpm)
         }
         None if !stopped => return Err("VM is running; stop it or clone from a snapshot".into()),

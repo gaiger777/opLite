@@ -10,6 +10,7 @@ pub(crate) mod backup_store;
 mod ceph;
 mod clone;
 mod clone_snapshot;
+pub(crate) use clone_snapshot::left_snapshot;
 mod download;
 pub(crate) mod drain;
 mod encrypt;
@@ -1583,7 +1584,7 @@ async fn perform(ctx: &Ctx, task: &Task, resume: bool) -> Result<Option<String>,
         TaskOp::VolumeDelete => Box::pin(delete_volume(ctx, task.id, id)).await,
         // 게스트 에이전트가 파일 시스템을 얼리지 못했으면 경고로 남긴다(계획 59 §9).
         TaskOp::SnapshotCreate { snapshot } => {
-            return Box::pin(snapshot::create(ctx, id, *snapshot)).await;
+            return Box::pin(snapshot::create(ctx, id, *snapshot, true)).await;
         }
         TaskOp::SnapshotRevert { snapshot } => {
             Box::pin(snapshot::revert(ctx, task, *snapshot)).await

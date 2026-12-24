@@ -2278,6 +2278,13 @@ async fn interrupted_clone_is_settled_at_startup() {
 /// 노드가 죽은 사이 리더가 실패로 끝낸 Task의 임시 스냅샷도 지운다.
 #[tokio::test]
 async fn clones_failed_elsewhere_are_settled() {
+    // 이 노드가 돌리던 것, 클러스터에서 빠진 노드가 돌리던 것(VM이 있는 이 노드가 맡는다)
+    for gone in [false, true] {
+        settles_a_failed_clone(gone).await;
+    }
+}
+
+async fn settles_a_failed_clone(gone: bool) {
     let (mut env, admin, storage, vm) = clone_env().await;
     succeeded(&snapshot(&admin, "web", json!({ "name": "left", "memory": false })).await);
     let left = get(&env, vm, "left").id;
@@ -2294,7 +2301,7 @@ async fn clones_failed_elsewhere_are_settled() {
                 auto_snapshot: true,
             },
             target: vm,
-            node: env.node,
+            node: if gone { Uuid::now_v7() } else { env.node },
         },
     );
     task.name = task.id.to_string();
@@ -2317,6 +2324,34 @@ async fn clones_failed_elsewhere_are_settled() {
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }
     assert_eq!(stored_vm(&env, "web").status.phase, VmPhase::Running);
+    assert_eq!(snapshots_left(&env), 0);
+}
+
+/// 임시 스냅샷은 TPM 상태를 담지 않는다: 상태를 잃은 꺼진 VM도 앞처럼 새 TPM으로 복제된다.
+#[tokio::test]
+async fn clone_does_not_need_the_tpm_state_of_the_source() {
+    let (env, admin, storage, vm) = clone_env().await;
+    succeeded(&admin.act("web", "stop").await);
+    let web = stored_vm(&env, "web");
+    let mut spec = web.spec.clone();
+    spec.tpm = true;
+    env.cluster
+        .update_spec(vm, None, web.labels.clone(), &spec)
+        .await
+        .unwrap();
+    let mut status = stored_vm(&env, "web").status;
+    status.tpm_sha256 = Some("ab".repeat(32));
+    status.tpm_node = Some(env.node);
+    env.cluster
+        .update_status::<VmSpec>(vm, &status)
+        .await
+        .unwrap();
+
+    let task = start_clone(&admin, json!({ "name": "web-2" })).await;
+    let task = admin.wait_task(&task).await;
+    succeeded(&task);
+    assert!(task.to_string().contains("TPM"), "{task}");
+    assert!(storage.copy_sources()[0].2.is_some());
     assert_eq!(snapshots_left(&env), 0);
 }
 

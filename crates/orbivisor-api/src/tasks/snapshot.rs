@@ -482,7 +482,13 @@ pub(super) fn now_secs() -> u64 {
 /// `pending` 스냅샷을 채운다: 디스크에 태그를 찍고 UEFI 변수와 TPM 상태(계획 59, `{스냅샷}.tpm`)를 복사한 뒤
 /// ([`take_tags`]) `ready`로 바꾸고 VM의 현재 위치로 삼는다. TPM 상태를 복사했으면 이 노드를 `tpm_node`로 적는다.
 /// 게스트 에이전트가 파일 시스템을 얼리지 못했으면 그 경고를 돌려준다. 실패하면 리소스는 실행기의 정리가 지운다.
-pub(super) async fn create(ctx: &Ctx, vm_id: Uuid, id: Uuid) -> Result<Option<String>, String> {
+/// `tpm`이 거짓이면 TPM 상태를 담지 않는다(복제의 임시 스냅샷 — 새 VM은 늘 새 TPM이라 쓰지 않는다).
+pub(super) async fn create(
+    ctx: &Ctx,
+    vm_id: Uuid,
+    id: Uuid,
+    tpm: bool,
+) -> Result<Option<String>, String> {
     let snapshot = get_snapshot(ctx, id)?.ok_or("snapshot was deleted")?;
     let vm = get_vm(ctx, vm_id)?;
     check_settled(&vm)?;
@@ -537,7 +543,7 @@ pub(super) async fn create(ctx: &Ctx, vm_id: Uuid, id: Uuid) -> Result<Option<St
                 .map_err(|e| format!("cannot copy UEFI variables: {e}"))?,
             Err(e) => return Err(format!("cannot copy UEFI variables: {e}")),
         }
-        if let Some(state) = current_tpm(ctx, &vm).await? {
+        if tpm && let Some(state) = current_tpm(ctx, &vm).await? {
             place_private(&state, &tpm_copy(ctx, vm_id, id).unwrap())
                 .await
                 .map_err(|e| format!("cannot copy the TPM state: {e}"))?;

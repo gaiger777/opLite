@@ -1237,7 +1237,7 @@ pub async fn clone_vm(
     let auto_snapshot = if snapshot.is_some() || vm.spec.template {
         false
     } else {
-        match check_auto_snapshot(&state, &vm) {
+        match check_auto_snapshot(&state, &principal, &vm) {
             Ok(()) => true,
             Err(_) if is_stopped(&vm) => false,
             Err(e) => return Err(e),
@@ -1426,8 +1426,14 @@ pub async fn clone_vm(
 }
 
 /// 복제가 쓸 임시 스냅샷(메모리 없음)을 찍을 수 있는지
-fn check_auto_snapshot(state: &AppState, vm: &Vm) -> Result<(), ApiError> {
+fn check_auto_snapshot(state: &AppState, principal: &Principal, vm: &Vm) -> Result<(), ApiError> {
     require_feature(&state.cluster, orbivisor_types::node::CLONE_SNAPSHOT)?;
+    // 울타리 토큰(계획 88)은 울타리 밖의 원본을 읽을 수만 있다: 스냅샷은 도는 게스트를 잠깐 멈춘다.
+    crate::fence::require_inside(
+        crate::fence::of(state, principal)?.as_ref(),
+        &format!("VM {:?}", vm.name),
+        &vm.labels,
+    )?;
     crate::shared_disks::refuse_shared(vm, "cloning")?;
     plan_create(state, vm, Some(false), false).map(|_| ())
 }
