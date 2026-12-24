@@ -598,8 +598,15 @@ impl Peer for PeerService {
             return Err(Status::failed_precondition("audit log disabled"));
         }
         let AuditVerifyRequest { anchor, signatures } = req.into_inner();
+        // 부른 쪽이 끊으면 이 처리와 함께 `_alive`가 버려져 확인도 멈춘다(버린 확인이 쌓여 이 노드의 확인을 막지 않게).
+        let (_alive, gone) = tokio::sync::oneshot::channel::<()>();
         let report = self
-            .offload(async move { source.verify(anchor, signatures).await })
+            .offload(async move {
+                tokio::select! {
+                    report = source.verify(anchor, signatures) => report,
+                    _ = gone => Some(Err("the caller went away".into())),
+                }
+            })
             .await?
             .ok_or_else(|| Status::unimplemented("this node cannot verify its audit log"))?
             .map_err(Status::internal)?;

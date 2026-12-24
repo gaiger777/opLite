@@ -618,6 +618,16 @@ async fn the_anchor_is_written_and_a_broken_chain_is_marked() {
     let still = status().audit.unwrap();
     assert!(still.broken.is_some(), "{still:?}");
     assert_eq!((still.seq, &still.hash), (written.seq, &written.hash));
+    // 노드를 다시 켜고 첫 확인이 끝나기 전에 꺼도 깨짐 표시와 기준은 그대로다.
+    for _ in 0..20 {
+        use orbivisor_api::audit_anchor::{AuditAnchorKeeper, AuditAnchorKeeperConfig};
+        AuditAnchorKeeper::spawn(env.state.clone(), AuditAnchorKeeperConfig::default())
+            .shutdown()
+            .await;
+        let kept = status().audit.unwrap();
+        assert!(kept.broken.is_some() && kept.checked_at > 0, "{kept:?}");
+        assert_eq!((kept.seq, &kept.hash), (written.seq, &written.hash));
+    }
 
     // 옛 노드가 섞이면 닻을 쓰지 않는다.
     env.without_feature(orbivisor_types::node::AUDIT_CHAIN)

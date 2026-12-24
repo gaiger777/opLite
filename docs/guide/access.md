@@ -566,7 +566,8 @@ orbivisorctl -o json audit --since 7d            # 응답 그대로(항목의 �
     Raft의 노드 상태(`NodeStatus.audit`)에 적어 다른 노드에도 남긴다. 켤 때와 1시간마다 자기 로그를 지난 닻과 견주어 닻보다 짧거나
     닻의 줄이 다르면 `audit.chain-broken` 항목을 남기고 경보 `audit_chain_broken`(critical, 기본 규칙 `default-audit-chain-broken`)을 낸다.
     닻에는 디스크에 남은 가장 오래된 사슬 줄(`oldest_seq`)도 적어 앞부분을 지운 것(회전이 아닌데)도 잡는다. 닻은 뒤로 가지 않고, 깨진
-    표시는 같은 기준으로 다시 볼 때 통과해야(대개 증거가 회전으로 밀려난 뒤) 풀린다. orbivisord를 멈출 때 마지막 닻을 적는다. 닻 뒤
+    표시는 같은 기준으로 다시 볼 때 통과해야(대개 증거가 회전으로 밀려난 뒤) 풀린다. orbivisord를 멈출 때 마지막 닻을 적는다(전체 확인이 도는 중이면 닻을 옮기지 않고,
+    그사이 줄은 다음 닻이 덮는다). 닻 뒤
     1분 안의 꼬리는 닻만으로는 잡지 못한다 — 바깥 사본(SIEM)과 견준다. 보통 파일이 아닌 것(링크 등)은 `not_a_file`로 알리고 건너뛴다.
   - **확인.** `orbivisorctl audit verify`(`audit.read`, `GET /api/v1/audit/verify` — 노드마다 노드 사이 RPC로 읽어 확인, 10분 제한)는 노드마다
     `ok`·`broken`·`unsupported`(옛 노드)·`unreachable`·`disabled`와 범위·닻·문제(50개까지, 전체 수 `problem_count`)를 보이고, 깨진 노드가

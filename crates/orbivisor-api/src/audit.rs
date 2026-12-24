@@ -1840,6 +1840,11 @@ impl Writer {
                     .zip(number("since_seq"));
             }
         }
+        let now = now_ms();
+        // 앞서 있던 시계가 적은 먼 때까지 멈춰 있지 않게.
+        writer.hold_until = writer.hold_until.min(now + CLOCK_HOLD_MS);
+        // 설정을 알기 전에 다시 멈춰도 시계가 뛴 것이 로그에 남게 곧바로 본다.
+        writer.check_clock(now);
         Ok(writer)
     }
 
@@ -2218,7 +2223,8 @@ impl Writer {
         {
             return Ok(out);
         }
-        let mut future = Vec::new();
+        // 뒤 파일이 기한을 넘기기를 기다리는 앞날 시각의 파일과 그 크기
+        let (mut future, mut size) = (Vec::new(), 0);
         for n in self.numbers()? {
             let path = file_path(&self.dir, n);
             let audit_chain::LogFile::File(mut file) = audit_chain::open_log(&path)? else {
@@ -2241,10 +2247,11 @@ impl Writer {
                 break;
             }
             let first = ends(&path)?.first;
-            bytes = bytes.saturating_sub(meta.len());
+            size += meta.len();
             future.push(Due { n, first, last });
             if !ahead {
                 out.append(&mut future);
+                bytes = bytes.saturating_sub(std::mem::take(&mut size));
             }
         }
         Ok(out)
@@ -2292,7 +2299,11 @@ impl Writer {
             (self.housekept, self.counted) = (None, None);
         }
         self.policy = policy;
-        if self.failed.is_some() || policy.keep == Keep::Unknown {
+        if self.failed.is_some() {
+            return;
+        }
+        self.check_clock(now);
+        if policy.keep == Keep::Unknown {
             return;
         }
         let days = match policy.keep {
@@ -2306,9 +2317,6 @@ impl Writer {
         };
         if self.marked.map_or(0, |(was, _)| was) != days {
             self.mark(days, since);
-        }
-        if days > 0 {
-            self.check_clock(now);
         }
         let due = |last: Option<Instant>, every| last.is_none_or(|t| t.elapsed() >= every);
         if due(self.housekept, HOUSEKEEP_EVERY) {
@@ -2730,7 +2738,12 @@ mod tests {
     fn logged(entries: Vec<AuditEntry>) -> Vec<AuditEntry> {
         entries
             .into_iter()
-            .filter(|e| e.action != "audit.chain-started")
+            .filter(|e| {
+                !matches!(
+                    e.action.as_str(),
+                    "audit.chain-started" | audit_chain::CLOCK_JUMPED
+                )
+            })
             .collect()
     }
 
@@ -2941,19 +2954,19 @@ mod tests {
         let mut writer = Writer::open(&config, None).unwrap();
         writer.sync();
         assert_eq!(writer.head.lock().unwrap().as_ref().map(|h| h.seq), Some(1));
-        writer.write(&entry(1, "alice", "POST /vms"));
+        writer.write(&entry(now_ms(), "alice", "POST /vms"));
         // 아직 fsync하지 않은 줄은 닻이 되지 않는다.
         assert_eq!(writer.head.lock().unwrap().as_ref().map(|h| h.seq), Some(1));
         writer.sync();
         assert_eq!(writer.head.lock().unwrap().as_ref().map(|h| h.seq), Some(2));
-        writer.write(&entry(2, "alice", "POST /vms"));
+        writer.write(&entry(now_ms(), "alice", "POST /vms"));
         writer.sync();
         drop(writer);
         let mut writer = Writer::open(&config, None).unwrap();
         assert_eq!(writer.head.lock().unwrap().as_ref().map(|h| h.seq), Some(3));
-        writer.write(&entry(3, "alice", "POST /vms"));
+        writer.write(&entry(now_ms(), "alice", "POST /vms"));
         writer.rotate().unwrap();
-        writer.write(&entry(4, "alice", "POST /vms"));
+        writer.write(&entry(now_ms(), "alice", "POST /vms"));
         writer.sync();
         let written: Vec<AuditEntry> = [1, 0]
             .iter()
@@ -3101,7 +3114,7 @@ mod tests {
         let config = config(tmp.path(), 1 << 20, 4);
         std::fs::create_dir_all(&config.dir).unwrap();
         let mut writer = Writer::open(&config, None).unwrap();
-        writer.write(&entry(1, "alice", "POST /vms"));
+        writer.write(&entry(now_ms(), "alice", "POST /vms"));
         writer.sync();
         drop(writer);
         let file = config.dir.join("audit.log");
@@ -3111,7 +3124,7 @@ mod tests {
         std::fs::write(&file, &torn).unwrap();
         let mut writer = Writer::open(&config, None).unwrap();
         assert!(std::fs::read(&file).unwrap().starts_with(&whole));
-        writer.write(&entry(2, "alice", "POST /vms"));
+        writer.write(&entry(now_ms(), "alice", "POST /vms"));
         writer.sync();
         let report = verify_log(&config.dir, None);
         assert!(!report.broken(), "{report:?}");
@@ -4121,12 +4134,14 @@ mod tests {
         w.sync();
         let files = w.numbers().unwrap().len();
         assert!(files > 4, "{files}");
-        assert!(!actions(&w, "audit.clock-jumped").is_empty());
+        assert!(w.hold_until > jumped);
         assert!(actions(&w, "audit.expired").is_empty());
         drop(w);
         let mut w = Writer::open(&config(tmp.path(), 4096, 2), None).unwrap();
         *w.faults.space.lock().unwrap() = Some(ROOMY);
+        // 뛴 시계 그대로 다시 켠 것처럼(여는 길은 진짜 시각을 본다)
         w.clock = (Instant::now(), jumped);
+        w.hold_until = jumped + CLOCK_HOLD_MS;
         w.follow(days_policy(90, false), jumped);
         w.sync();
         assert!(w.numbers().unwrap().len() >= files);
@@ -4139,6 +4154,21 @@ mod tests {
         w.sync();
         assert_eq!(w.numbers().unwrap(), [1]);
         assert_clean(&w);
+    }
+
+    /// 앞서 있던 시계가 남긴 먼 유예는 지금부터 [`CLOCK_HOLD_MS`]까지로 줄고, 설정을 알기 전에 뛴 것도 로그에 남는다.
+    #[test]
+    fn a_hold_from_the_future_is_shortened_and_early_jumps_are_noted() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut w = keeping(tmp.path(), 90, false);
+        w.follow(Policy::default(), after_days(400));
+        w.sync();
+        assert!(w.hold_until > after_days(400));
+        let noted = std::fs::read_to_string(file_path(&w.dir, 0)).unwrap();
+        assert!(noted.contains(audit_chain::CLOCK_JUMPED));
+        drop(w);
+        let w = Writer::open(&config(tmp.path(), 4096, 2), None).unwrap();
+        assert!(w.hold_until > now_ms() && w.hold_until <= now_ms() + CLOCK_HOLD_MS);
     }
 
     /// 꺼져 있던 동안(마지막 줄 뒤로) 시계가 뛴 것도 유예한다.
@@ -4169,6 +4199,10 @@ mod tests {
         assert!(w.older_than(90, now_ms(), u64::MAX).unwrap().is_empty());
         let due = w.older_than(90, after_days(91), u64::MAX).unwrap();
         assert_eq!(due.iter().map(|d| d.n).collect::<Vec<_>>(), [4, 3, 2, 1]);
+        // 가장 오래된 것이 앞날 시각이어도 디스크 때문에 일찍 지울 때 뒤 파일까지 본다.
+        rename(&file_path(&w.dir, 3), &file_path(&w.dir, 5)).unwrap();
+        let due = w.older_than(90, after_days(91), 1).unwrap();
+        assert_eq!(due.iter().map(|d| d.n).collect::<Vec<_>>(), [5, 4]);
     }
 
     /// 크고 띄엄띄엄한 번호가 있어도 회전·읽기는 있는 파일 수만큼만 일한다.

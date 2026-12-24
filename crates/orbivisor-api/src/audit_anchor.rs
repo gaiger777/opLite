@@ -169,6 +169,13 @@ async fn sync(
         }
         return;
     }
+    // 이 프로세스가 처음 확인을 끝내기 전에는 지난 결과를 그대로 둔다 — 다시 켠 것만으로 깨짐 경보가 풀리지 않게.
+    if s.last_check.is_none()
+        && let Some(a) = &stored
+    {
+        s.broken.clone_from(&a.broken);
+        s.checked_at = a.checked_at;
+    }
     let head = state.audit.head();
     // 로그 머리가 닻보다 뒤다(꼬리를 잘라 냄 — 켤 때 흔히 본다): 확인 때를 기다리지 않는다.
     let behind = stored
