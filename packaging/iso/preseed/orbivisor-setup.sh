@@ -41,15 +41,17 @@ has_iface() {
 	[ -f "$1" ] && awk '$1 == "iface" && $2 != "lo" { f = 1 } END { exit !f }' "$1"
 }
 
-# convert_interfaces <in> <out>: 기본 경로 인터페이스의 inet(과 inet6) 블록을 vmbr0으로 옮기고
+# convert_interfaces <in> <out> [mac]: 기본 경로 인터페이스의 inet(과 inet6) 블록을 vmbr0으로 옮기고
 # NIC는 auto <nic> / iface <nic> inet manual로 남긴다. 찾지 못하면 out에 in을 그대로 쓰고 2를 낸다.
+# mac(NIC의 MAC)은 vmbr0의 hwaddress가 된다. 없으면 udev(MACAddressPolicy=persistent)가 다른 MAC을 붙여
+# DHCP가 설치 때와 다른 주소를 주고, NIC의 MAC으로 한 예약도 듣지 않는다.
 convert_interfaces() {
 	nic=$(default_nic "$1")
 	if [ -z "$nic" ]; then
 		cat "$1" >"$2"
 		return 2
 	fi
-	awk -v nic="$nic" '
+	awk -v nic="$nic" -v mac="${3:-}" '
 	# 빈 줄은 다음 줄을 낼 때 함께 낸다(옮긴 블록 뒤에 빈 줄이 겹치지 않게).
 	function emit(line) {
 		while (blank > 0) { print ""; blank-- }
@@ -73,6 +75,7 @@ convert_interfaces() {
 		emit("iface " nic " inet manual")
 		mode = "inet"
 		v4 = "iface vmbr0 inet" rest(4)
+		if (mac != "") v4 = v4 "\n\thwaddress " mac
 		next
 	}
 	$1 == "iface" && $2 == nic && $3 == "inet6" { mode = "inet6"; v6 = "iface vmbr0 inet6" rest(4); next }
@@ -227,7 +230,8 @@ setup_network() {
 	log "원래 $src:"
 	cat "$src"
 	code=0
-	convert_interfaces "$src" "$src.orbivisor" || code=$?
+	mac=$(cat "$INSTALLER_ROOT/sys/class/net/$(default_nic "$src")/address" 2>/dev/null || true)
+	convert_interfaces "$src" "$src.orbivisor" "$mac" || code=$?
 	if [ "$code" -ne 0 ]; then
 		rm -f "$src.orbivisor"
 		log "기본 경로 인터페이스를 찾지 못해 interfaces를 바꾸지 않았다"

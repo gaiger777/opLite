@@ -134,6 +134,11 @@ check_network "설치 환경 우선" "$FIXTURES/interfaces-static.in" "$FIXTURES
 check_network "설치 환경에 lo만: 대상 원본" "$WORK/interfaces-lo" "$FIXTURES/interfaces-static.in" \
 	"$FIXTURES/interfaces-static.out" enp1s0
 check_network "설치 환경 없음: 대상 원본" - "$FIXTURES/interfaces-dhcp.in" "$FIXTURES/interfaces-dhcp.out" ens3
+# NIC의 MAC을 알면 vmbr0에 그대로 쓴다: 쓰지 않으면 udev가 다른 MAC을 붙여 DHCP가 설치 때와 다른 주소를 준다.
+mkdir -p "$WORK/net-MAC/installer/sys/class/net/ens3"
+echo 52:54:00:99:00:11 >"$WORK/net-MAC/installer/sys/class/net/ens3/address"
+awk '{ print } $0 == "iface vmbr0 inet dhcp" { print "\thwaddress 52:54:00:99:00:11" }' "$FIXTURES/interfaces-dhcp.out" >"$WORK/interfaces-mac.out"
+check_network MAC "$FIXTURES/interfaces-dhcp.in" - "$WORK/interfaces-mac.out" ens3
 
 # 노드 이름: 설치 환경(없으면 대상)의 호스트 이름을 소문자로
 mkdir -p "$WORK/name/installer/etc" "$WORK/name/target/etc"

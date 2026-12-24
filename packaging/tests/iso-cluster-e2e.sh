@@ -49,15 +49,31 @@ EOF
 
 running() { [ -f "$W/$1.pid" ] && kill -0 "$(cat "$W/$1.pid")" 2>/dev/null; }
 
+# save_journal <node>: 실패한 까닭을 볼 수 있게 첫 부팅·orbivisord 저널을 남긴다(아티팩트는 공개라 토큰은 가린다).
+save_journal() {
+	mount_disk "$1" &&
+		journalctl -D "$W/mnt/var/log/journal" -u orbivisor-firstboot -u orbivisord --no-pager |
+		sed 's/oplj_[A-Za-z0-9_-]*/oplj_***/g' >"$W/$1-journal.log"
+	unmount_disk "$1"
+}
+
 cleanup() {
+	local code=$?
+	unmount_disk node1 || true
+	unmount_disk node2 || true
 	for n in node1 node2; do
 		if running $n; then
 			mon $n shot "$W/$n-last.png" || true
-			kill "$(cat "$W/$n.pid")" || true
+			mon $n cmd system_powerdown || true
+			for _ in $(seq 1 30); do
+				running $n || break
+				sleep 2
+			done
+			if running $n; then kill "$(cat "$W/$n.pid")" || true; fi
+			sleep 1
 		fi
+		if [ "$code" -ne 0 ] && [ -f "$W/$n.qcow2" ]; then save_journal $n || true; fi
 	done
-	unmount_disk node1 || true
-	unmount_disk node2 || true
 	[ ! -f "$W/dnsmasq.pid" ] || kill "$(cat "$W/dnsmasq.pid")" || true
 	iptables -t nat -D POSTROUTING -s $NET.0/24 ! -d $NET.0/24 -j MASQUERADE || true
 	iptables -D FORWARD -i $BR -j ACCEPT || true

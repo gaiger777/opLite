@@ -150,6 +150,7 @@ packaging/iso/build-iso.sh --netinst netinst.iso --deb dist/orbivisor_0.1.0_amd6
 - 패키지 `orbivisor`, `ifupdown2`, `isc-dhcp-client`(`vmbr0`의 DHCP)를 설치한다(의존 패키지는 미러에서 받는다).
 - 기본 경로 인터페이스(DHCP이거나 게이트웨이가 있는 것, 없으면 첫 고정 주소)를 VLAN-aware 브리지 `vmbr0`으로 옮긴다.
   주소·게이트웨이·DNS는 `vmbr0`으로 가고, NIC는 `iface <nic> inet manual`로 `bridge-ports`가 된다(`bridge-vids 2-4094`).
+  `vmbr0`은 NIC의 MAC을 쓴다(`hwaddress`) — NIC의 MAC으로 한 DHCP 예약이 그대로 듣는다. NIC를 바꾸면 이 줄도 고친다.
   설치 프로그램이 쓴 `/etc/network/interfaces`를 바꿔 설치 환경과 대상 시스템 두 곳에 쓴다(설치 프로그램은 이 파일을
   나중에 대상으로 복사한다). 인터페이스를 찾지 못하면 바꾸지 않는다.
 - `/etc/orbivisor/orbivisord.toml`에 `name`(호스트 이름을 소문자로)과 `address`(`vmbr0`의 주소)를 쓴다. 호스트 이름이 노드 이름
