@@ -204,6 +204,52 @@ pub struct SettingsPatch {
     #[serde(default, deserialize_with = "crate::backup_jobs::present")]
     #[schema(value_type = Option<orbivisor_types::settings::LoginNotice>, nullable, default)]
     pub login_notice: Option<Option<orbivisor_types::settings::LoginNotice>>,
+    /// 감사 기록(계획 151)에서 바꿀 것. 모든 노드가 `audit-hardening`을 알아야 한다(409 `cluster_upgrading`).
+    #[serde(default)]
+    #[schema(nullable = false, default)]
+    pub audit: Option<AuditSettingsPatch>,
+}
+
+/// 감사 기록 설정에서 바꿀 것(계획 151)
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AuditSettingsPatch {
+    /// 노드가 감사 로그를 쓰지 못할 때: `continue`(계속) 또는 `block`(그 노드의 감사에 남는 요청을 503 `audit_unavailable`로
+    /// 거절). 지금 쓰지 못하거나 감사 로그를 끈 노드가 있으면 `block`은 409 `audit_not_ready`다. 막힌 노드에서도
+    /// `{"audit":{"on_failure":"continue"}}`만 담은 요청은 받는다.
+    #[serde(default)]
+    #[schema(nullable = false, default)]
+    pub on_failure: Option<orbivisor_types::settings::AuditOnFailure>,
+}
+
+/// `block`으로 막힌 노드에서도 받는 단 하나의 바꿈: 본문이 정확히 `{"audit":{"on_failure":"continue"}}`인 `PATCH /settings`.
+/// 이것이 없으면 모든 노드가 쓰지 못할 때 설정을 되돌릴 길이 없다.
+pub(crate) fn is_audit_unblock(body: &[u8]) -> bool {
+    serde_json::from_slice::<serde_json::Value>(body)
+        .is_ok_and(|v| v == serde_json::json!({ "audit": { "on_failure": "continue" } }))
+}
+
+/// `block`을 켜기 전에 모든 노드가 감사 로그를 쓰고 있는지 본다.
+fn check_audit_ready(cluster: &Cluster) -> Result<(), ApiError> {
+    let mut bad: Vec<String> = cluster
+        .list::<orbivisor_types::node::NodeSpec>()?
+        .1
+        .into_iter()
+        .filter(|n| !n.spec.witness)
+        .filter(|n| n.status.audit.as_ref().is_none_or(|a| a.failing.is_some()))
+        .map(|n| n.name)
+        .collect();
+    if bad.is_empty() {
+        return Ok(());
+    }
+    bad.sort();
+    Err(ApiError::conflict(
+        "audit_not_ready",
+        format!(
+            "these nodes are not writing an audit log, so blocking would refuse their requests at once: {}",
+            bad.join(", ")
+        ),
+    ))
 }
 
 /// 이미지 라이브러리 설정에서 바꿀 것(계획 116)
@@ -935,9 +981,10 @@ pub async fn patch_settings(
         && req.passwords.is_none()
         && req.sessions.is_none()
         && req.login_notice.is_none()
+        && req.audit.is_none()
     {
         return Err(ApiError::bad_request(
-            "give updates, telemetry, web_origins, api_names, voters, shutdown_policy, ha_reserve, ha_start_concurrency, ha_flap, placement, prometheus, two_factor, cpu, acme, history, dr_max_parallel, metering, overcommit, energy, gpu_policy, lockdown, host_trust, images, migration, api_tokens, passwords, sessions or login_notice",
+            "give updates, telemetry, web_origins, api_names, voters, shutdown_policy, ha_reserve, ha_start_concurrency, ha_flap, placement, prometheus, two_factor, cpu, acme, history, dr_max_parallel, metering, overcommit, energy, gpu_policy, lockdown, host_trust, images, migration, api_tokens, passwords, sessions, login_notice or audit",
         ));
     }
     // 옛 노드는 설정 `images`를 풀지 못한다(계획 116, 검증보다 먼저).
@@ -977,6 +1024,13 @@ pub async fn patch_settings(
     }
     if let Some(Some(n)) = &req.login_notice {
         n.check().map_err(ApiError::bad_request)?;
+    }
+    // 옛 노드는 설정 `audit`을 풀지 못한다(계획 151, 검증보다 먼저).
+    if let Some(p) = &req.audit {
+        crate::cluster::require_feature(&state.cluster, orbivisor_types::node::AUDIT_HARDENING)?;
+        if p.on_failure == Some(orbivisor_types::settings::AuditOnFailure::Block) {
+            check_audit_ready(&state.cluster)?;
+        }
     }
     // 옛 노드는 설정 `migration`을 풀지 못한다(계획 118, 검증보다 먼저).
     if let Some(m) = &req.migration {
@@ -1267,6 +1321,14 @@ pub async fn patch_settings(
         if let Some(n) = &req.login_notice {
             spec.login_notice = n.clone();
         }
+        // 모두 기본이면 쓰지 않는다(계획 151).
+        if let Some(p) = &req.audit {
+            let mut audit = spec.audit();
+            if let Some(v) = p.on_failure {
+                audit.on_failure = v;
+            }
+            spec.audit = (audit != Default::default()).then_some(audit);
+        }
         // 모두 기본이면 쓰지 않는다(계획 118).
         if let Some(m) = &req.migration {
             spec.migration = (!m.is_default()).then(|| m.clone());
@@ -1447,6 +1509,12 @@ pub async fn patch_settings(
         audit.detail(format!(
             "settings sessions idle_minutes={}",
             written.spec.sessions().idle_minutes
+        ));
+    }
+    if req.audit.is_some() {
+        audit.detail(format!(
+            "settings audit on_failure={}",
+            written.spec.audit().on_failure.as_str()
         ));
     }
     if let Some(n) = &req.login_notice {

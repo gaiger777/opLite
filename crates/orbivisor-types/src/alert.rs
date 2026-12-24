@@ -603,6 +603,9 @@ pub enum AlertCondition {
     /// `components`로 평가, 대상 노드): 노드마다 한 건이고 값 글은 걸린 권고(id·구성 요소·지금 판·고친 판). 판을 올리거나 고친
     /// 권고 파일을 가져오면 풀린다.
     SecurityAdvisory,
+    /// 노드가 감사 로그를 쓰지 못함(계획 151-2 — 기능 `audit-hardening`, 리더가 노드 상태 `audit.failing`으로 평가, 대상 노드).
+    /// 값 글은 까닭. 다시 쓰이면 풀린다.
+    AuditWriteFailed,
 }
 
 /// 자동 교체 계열 끝을 미리 알리는 기간(초, `remote_token_expiring`)
@@ -879,6 +882,7 @@ impl AlertCondition {
             Self::TokenReuseDetected => "token_reuse_detected",
             Self::AuditChainBroken => "audit_chain_broken",
             Self::SecurityAdvisory => "security_advisory",
+            Self::AuditWriteFailed => "audit_write_failed",
         }
     }
 
@@ -1139,6 +1143,16 @@ impl AlertCondition {
         matches!(self, Self::AuditChainBroken)
     }
 
+    /// 계획 151 조건(기능 `audit-hardening`)인지. 트리면 잎 가운데 하나라도
+    pub fn is_audit_hardening(&self) -> bool {
+        if self.is_tree() {
+            return tree::leaves(self)
+                .iter()
+                .any(|(_, t)| t.condition.is_audit_hardening());
+        }
+        matches!(self, Self::AuditWriteFailed)
+    }
+
     /// 계획 143-5b 조건(기능 `security-advisories`)인지. 트리면 잎 가운데 하나라도
     pub fn is_security_advisory(&self) -> bool {
         if self.is_tree() {
@@ -1201,7 +1215,8 @@ impl AlertCondition {
             | Self::RemoteTokenExpiring { .. }
             | Self::TokenReuseDetected
             | Self::AuditChainBroken
-            | Self::SecurityAdvisory => Evaluator::Leader,
+            | Self::SecurityAdvisory
+            | Self::AuditWriteFailed => Evaluator::Leader,
             Self::CertificateRenewFailed { .. } | Self::ApplySetDrift => Evaluator::Leader,
             c if c.is_sdn()
                 || c.is_backup_store()
@@ -1258,7 +1273,8 @@ impl AlertCondition {
             | Self::DhcpFailing
             | Self::NodeUnstable
             | Self::AuditChainBroken
-            | Self::SecurityAdvisory => SubjectKind::Node,
+            | Self::SecurityAdvisory
+            | Self::AuditWriteFailed => SubjectKind::Node,
             Self::GpuPoolExhausted => SubjectKind::GpuPool,
             Self::RecoveryCheckFailed => SubjectKind::RecoveryCheck,
             // 노드·풀의 예측도 울리지만(대상 종류는 경보마다) 규칙의 대표 대상은 클러스터다.
@@ -2980,6 +2996,11 @@ pub fn default_safety_rules() -> Vec<(&'static str, AlertRuleSpec)> {
             "default-security-advisory",
             rule(AlertCondition::SecurityAdvisory, Severity::Warning, 0),
         ),
+        // 계획 151-2: 감사 로그를 쓰지 못하는 노드(critical — 기능 `audit-hardening`). 저장 실패 때 동작과 상관없이 울린다.
+        (
+            "default-audit-write-failed",
+            rule(AlertCondition::AuditWriteFailed, Severity::Critical, 0),
+        ),
     ]
 }
 
@@ -3007,6 +3028,24 @@ mod tests {
         assert_eq!(
             (spec.condition.clone(), spec.severity),
             (c, Severity::Critical)
+        );
+    }
+
+    /// 계획 151-2: 저장 실패 조건은 리더가 노드마다 평가하고 기능 `audit-hardening`이며, 기본 규칙은 critical이다.
+    #[test]
+    fn audit_write_failed_condition() {
+        let c: AlertCondition =
+            serde_json::from_value(json!({ "kind": "audit_write_failed" })).unwrap();
+        assert_eq!(c, AlertCondition::AuditWriteFailed);
+        assert_eq!(c.kind(), "audit_write_failed");
+        assert_eq!(c.evaluator(), Evaluator::Leader);
+        assert_eq!(c.subject_kind(), SubjectKind::Node);
+        assert!(c.is_audit_hardening() && !c.is_event() && !c.is_audit_chain());
+        assert!(
+            default_safety_rules()
+                .iter()
+                .any(|(n, s)| *n == "default-audit-write-failed"
+                    && (s.condition.clone(), s.severity) == (c.clone(), Severity::Critical))
         );
     }
 
@@ -3382,7 +3421,7 @@ mod tests {
             );
             assert!(names.insert(*name));
         }
-        assert_eq!(rules.len(), 38);
+        assert_eq!(rules.len(), 39);
         assert_eq!(
             rules
                 .iter()
@@ -3404,6 +3443,7 @@ mod tests {
             || s.condition.is_token_policy()
             || s.condition.is_audit_chain()
             || s.condition.is_security_advisory()
+            || s.condition.is_audit_hardening()
             || PLAN79_DEFAULT_RULES.contains(n)
             || (s.condition.is_capacity() && PLAN81_DEFAULT_RULES.contains(n))));
         let sev = |n: &str| rules.iter().find(|(x, _)| *x == n).unwrap().1.severity;

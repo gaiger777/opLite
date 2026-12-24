@@ -1057,6 +1057,11 @@ impl Engine {
                     let f = audit_chain_findings(&rule.spec, nodes);
                     self.subject_rule(now, &rule, f, "The node was removed from the cluster.")
                 }
+                // 감사 로그를 쓰지 못하는 노드(계획 151-2): 노드 상태 `audit.failing`
+                AlertCondition::AuditWriteFailed => {
+                    let f = audit_write_findings(&rule.spec, nodes);
+                    self.subject_rule(now, &rule, f, "The node was removed from the cluster.")
+                }
                 // 높음 이상 권고에 걸린 노드(계획 143-5b): 가져온 권고 파일과 노드 상태 `components`. 읽지 못하면 그대로 둔다.
                 AlertCondition::SecurityAdvisory => {
                     match advisory_findings(self.cluster(), &rule.spec, nodes) {
@@ -1401,9 +1406,10 @@ impl Engine {
             DEFAULT_RULE_LABEL, PLAN79_DEFAULT_RULES, default_safety_rules,
         };
         use orbivisor_types::node::{
-            ALERT_SAFETY, API_TOKEN_POLICY, AUDIT_CHAIN, CAPACITY_FORECAST, DISK_ENCRYPTION, DPM,
-            GPU, HA_FLAP, HARDWARE_HEALTH, HOST_TRUST, KERNEL_IPAM, LOCKDOWN, LVM_SHARED_IDENTITY,
-            OVERCOMMIT, RULE_BUILDER, SDN_BUILTIN, SECURITY_ADVISORIES, all_have,
+            ALERT_SAFETY, API_TOKEN_POLICY, AUDIT_CHAIN, AUDIT_HARDENING, CAPACITY_FORECAST,
+            DISK_ENCRYPTION, DPM, GPU, HA_FLAP, HARDWARE_HEALTH, HOST_TRUST, KERNEL_IPAM, LOCKDOWN,
+            LVM_SHARED_IDENTITY, OVERCOMMIT, RULE_BUILDER, SDN_BUILTIN, SECURITY_ADVISORIES,
+            all_have,
         };
         if !all_have(nodes, ALERT_SAFETY) {
             return;
@@ -1427,6 +1433,7 @@ impl Engine {
         let token_policy = all_have(nodes, API_TOKEN_POLICY);
         let audit_chain = all_have(nodes, AUDIT_CHAIN);
         let advisories = all_have(nodes, SECURITY_ADVISORIES);
+        let audit_hardening = all_have(nodes, AUDIT_HARDENING);
         let eligible = |spec: &AlertRuleSpec| {
             (hardware || !spec.condition.is_hardware())
                 && (capacity || !spec.condition.is_capacity())
@@ -1443,6 +1450,7 @@ impl Engine {
                 && (token_policy || !spec.condition.is_token_policy())
                 && (audit_chain || !spec.condition.is_audit_chain())
                 && (advisories || !spec.condition.is_security_advisory())
+                && (audit_hardening || !spec.condition.is_audit_hardening())
         };
         let mark = settings.status.alerts.clone().unwrap_or_default();
         // 쓸 표지: 계획 79·81 표지는 깐 만큼(용량은 모두 알 때만 — 옛 노드는 그 칸을 풀지 못함), 이름 목록은 모두 알 때만.
@@ -3143,6 +3151,36 @@ pub(super) fn audit_chain_findings(
                 component: None,
             };
             (subject, broken.is_some(), detail)
+        })
+        .collect()
+}
+
+/// 감사 로그를 쓰지 못한다고 적은 노드(계획 151-2 — `audit.failing`)
+pub(super) fn audit_write_findings(
+    spec: &AlertRuleSpec,
+    nodes: &[Node],
+) -> Vec<(AlertSubject, bool, Option<String>)> {
+    nodes
+        .iter()
+        .filter(|n| !n.spec.witness && spec.applies_to_node(&n.name))
+        .map(|n| {
+            let failing = n.status.audit.as_ref().and_then(|a| a.failing);
+            let detail = failing.map(|f| {
+                format!(
+                    "Node {} cannot write its audit log ({}). Entries wait in memory and are lost if the node stops; free disk space or check the disk.",
+                    n.name,
+                    f.reason.as_str()
+                )
+            });
+            let subject = AlertSubject {
+                kind: SubjectKind::Node,
+                id: n.id,
+                name: n.name.clone(),
+                node: Some(n.name.clone()),
+                port: None,
+                component: None,
+            };
+            (subject, failing.is_some(), detail)
         })
         .collect()
 }

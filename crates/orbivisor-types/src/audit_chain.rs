@@ -234,6 +234,47 @@ pub struct AuditAnchor {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false))]
     pub key: Option<String>,
+    /// 지금 감사 로그를 쓰지 못하면 그때와 까닭(계획 151-2, 경보 `audit_write_failed`)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub failing: Option<AuditFailing>,
+}
+
+/// 감사 로그를 쓰지 못하는 상태
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct AuditFailing {
+    /// 시작한 때(유닉스 밀리초)
+    pub since: u64,
+    pub reason: AuditFailReason,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum AuditFailReason {
+    /// 파일에 쓰지 못함(디스크가 참, 입출력 오류, 파일을 열지 못함)
+    Write,
+    /// 디스크까지 내리지(`fsync`) 못함
+    Sync,
+    /// 쓰기 스레드가 멈춤
+    Stopped,
+    /// 쓰는 것보다 빨리 쌓여 대기열이 넘침
+    Overflow,
+    /// 노드 설정에서 감사 로그를 끔
+    Disabled,
+}
+
+impl AuditFailReason {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Write => "write",
+            Self::Sync => "sync",
+            Self::Stopped => "stopped",
+            Self::Overflow => "overflow",
+            Self::Disabled => "disabled",
+        }
+    }
 }
 
 /// 사슬 문제의 종류

@@ -7,13 +7,13 @@
 //! 줄마다 해시 사슬(`seq`·`prev`·`hash`, 계획 127-1 — [`orbivisor_types::audit_chain`])을 둬 고치거나 지운 줄이 드러난다.
 //! `GET /api/v1/audit/verify`는 모든 노드의 사슬을 노드 사이 RPC(`VerifyAudit`)로 확인한다.
 
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::convert::Infallible;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -32,7 +32,9 @@ use orbivisor_types::audit::{
     AuditAuth, AuditEntry, AuditNodeVerify, AuditOutcome, AuditQuery, AuditResponse, AuditTarget,
     AuditVerifyResponse, AuditVerifyState,
 };
-use orbivisor_types::audit_chain::{self, AuditAnchor, ChainLine, ChainReport};
+use orbivisor_types::audit_chain::{
+    self, AuditAnchor, AuditFailReason, AuditFailing, ChainLine, ChainReport,
+};
 use orbivisor_types::audit_sign::LineSigner;
 use orbivisor_types::history::{Actor, ActorAuth, ChangeMeta, ChangeSource, clean_reason};
 use orbivisor_types::node::NodeSpec;
@@ -96,9 +98,46 @@ pub struct AuditSigning {
 /// 노드의 감사 로그. 꺼져 있으면 아무것도 적지 않고 읽으면 빈 목록이다.
 pub struct AuditLog {
     inner: Option<Inner>,
+    shared: Arc<Shared>,
+}
+
+/// 요청 쪽과 쓰기 스레드가 함께 보는 상태(계획 151-2)
+#[derive(Default)]
+struct Shared {
+    failing: Mutex<Option<AuditFailing>>,
+    /// 쓰기 스레드가 아직 받지 않은 항목 수
+    queued: AtomicUsize,
+    /// 감사 로그를 쓰지 못해 거절한 요청 수(실패가 끝나면 `audit.recovered`에 적는다)
+    refused: AtomicU64,
+}
+
+impl Shared {
+    /// 실패 상태로 둔다. 이미 실패 중이면 시작한 때와 까닭을 바꾸지 않는다(대기열 넘침은 더 나쁜 까닭으로 바꾼다).
+    fn fail(&self, reason: AuditFailReason) {
+        let mut failing = self.failing.lock().unwrap();
+        match &mut *failing {
+            Some(f) if f.reason == AuditFailReason::Overflow => f.reason = reason,
+            Some(_) => {}
+            None => {
+                tracing::error!(
+                    reason = reason.as_str(),
+                    "the audit log cannot be written; entries wait in memory"
+                );
+                *failing = Some(AuditFailing {
+                    since: now_ms(),
+                    reason,
+                });
+            }
+        }
+    }
+
+    fn reason(&self) -> Option<AuditFailReason> {
+        self.failing.lock().unwrap().map(|f| f.reason)
+    }
 }
 
 struct Inner {
+    shared: Arc<Shared>,
     node: String,
     dir: PathBuf,
     tx: SyncSender<Msg>,
@@ -136,7 +175,25 @@ enum Msg {
 
 impl AuditLog {
     pub fn disabled() -> Self {
-        Self { inner: None }
+        let shared = Shared::default();
+        *shared.failing.lock().unwrap() = Some(AuditFailing {
+            since: now_ms(),
+            reason: AuditFailReason::Disabled,
+        });
+        Self {
+            inner: None,
+            shared: Arc::new(shared),
+        }
+    }
+
+    /// 지금 감사 로그를 쓰지 못하면 그 상태(계획 151-2). 꺼져 있어도 쓰지 못하는 것이다.
+    pub fn failing(&self) -> Option<AuditFailing> {
+        *self.shared.failing.lock().unwrap()
+    }
+
+    /// 쓰지 못해 거절한 요청을 센다.
+    pub(crate) fn count_refused(&self) {
+        self.shared.refused.fetch_add(1, Ordering::Relaxed);
     }
 
     /// 감사 로그를 적는지(`disabled`가 아닌지)
@@ -168,7 +225,9 @@ impl AuditLog {
         // 이미 있던 디렉터리도 0700으로 맞춘다.
         std::fs::set_permissions(&config.dir, std::fs::Permissions::from_mode(0o700))?;
         let signing = signing.map(Arc::new);
+        let shared = Arc::new(Shared::default());
         let writer = Writer::open(&config, signing.clone())?;
+        let state = shared.clone();
         let head = writer.head.clone();
         let (tx, rx) = sync_channel(capacity);
         let dropped = Arc::new(AtomicU64::new(0));
@@ -182,10 +241,12 @@ impl AuditLog {
                 if let Some(gate) = gate {
                     let _ = gate.recv();
                 }
-                run(writer, rx, &counter, &node, &table);
+                run(writer, rx, capacity, &state, &counter, &node, &table);
             })?;
         Ok(Self {
+            shared: shared.clone(),
             inner: Some(Inner {
+                shared,
                 node: config.node,
                 dir: config.dir,
                 tx,
@@ -906,6 +967,13 @@ const QUIET_BATCH_CHECK: &str = "/vm-batch-checks";
 /// 적지 않는 조각 업로드의 조각(계획 77-8 리뷰 I9 — 100 GiB면 6,400줄). 열기·끝내기·버리기는 적는다.
 const QUIET_CHUNK: (Method, &str) = (Method::PUT, "/uploads/{id}");
 
+/// 바꾸는 방식이지만 적지 않는 경로
+pub(crate) fn quiet_route(method: &Method, template: &str) -> bool {
+    template == QUIET_CHECK
+        || template == QUIET_BATCH_CHECK
+        || (*method == QUIET_CHUNK.0 && template == QUIET_CHUNK.1)
+}
+
 /// 라우트가 맞은 요청 가운데 바꾸는 것(GET·HEAD·OPTIONS가 아닌 것)과 콘솔 열기, OIDC 로그인 콜백을 적는다. VM 만들기
 /// 미리 확인(`POST /vm-checks`, 계획 71 §9)은 아무것도 바꾸지 않고 빌더가 입력마다 부르므로 적지 않는다 — 주체 자리는
 /// 그대로 두어 검사(SDN 주소 규칙 등)가 만들기와 같은 주체를 본다. 조각 업로드의 조각(`PUT /uploads/{id}`)도 적지 않는다.
@@ -980,11 +1048,7 @@ pub(crate) async fn layer(
         .scope(slot.clone(), change.scope(next.run(req)))
         .await;
     let data = std::mem::take(&mut *slot.0.lock().unwrap());
-    if template == QUIET_CHECK
-        || template == QUIET_BATCH_CHECK
-        || (method == QUIET_CHUNK.0 && template == QUIET_CHUNK.1)
-        || data.quiet
-    {
+    if quiet_route(&method, &template) || data.quiet {
         return response;
     }
     let principal = data.principal;
@@ -1033,6 +1097,10 @@ pub(crate) fn record_stream(
     started: Instant,
     detail: String,
 ) {
+    debug_assert!(
+        crate::authz_routes::audited(&Method::GET, template, path),
+        "{template} is recorded but not in AUDITED_READS"
+    );
     let path = api_path(path).to_string();
     let target = target(template, &path);
     record_action(
@@ -1117,36 +1185,57 @@ fn target(template: &str, path: &str) -> Option<AuditTarget> {
     })
 }
 
-/// 쓰기 스레드
+/// 쓰기 스레드. 쓰지 못하는 동안(계획 151-2)은 채널의 항목을 `backlog`에 `capacity`개까지 쌓아 두고 1초마다 다시 써 본다.
 fn run(
     mut writer: Writer,
     rx: Receiver<Msg>,
+    capacity: usize,
+    shared: &Shared,
     dropped: &AtomicU64,
     node: &str,
     unauthenticated: &std::sync::Mutex<Unauthenticated>,
 ) {
-    let write_suppressed = |writer: &mut Writer, suppressed: Vec<Suppressed>| {
-        for s in suppressed {
-            writer.write(&AuditEntry {
-                node: node.into(),
-                ..suppressed_entry(s)
-            });
+    let mut backlog: VecDeque<AuditEntry> = VecDeque::new();
+    let accept = |entry: AuditEntry, backlog: &mut VecDeque<AuditEntry>| {
+        if backlog.len() < capacity {
+            backlog.push_back(entry);
+        } else {
+            dropped.fetch_add(1, Ordering::Relaxed);
         }
+    };
+    let suppressed_entries = |suppressed: Vec<Suppressed>| {
+        suppressed.into_iter().map(|s| AuditEntry {
+            node: node.into(),
+            ..suppressed_entry(s)
+        })
     };
     // 1초마다 끝난 인증 없는 창의 넘친 수를 적고 `sync_data`한다.
     let mut last_sync = Instant::now();
+    settle(&mut writer, &mut backlog, shared, dropped, node);
     loop {
         let wait = SYNC_INTERVAL.saturating_sub(last_sync.elapsed());
         match rx.recv_timeout(wait) {
             Ok(Msg::Entry(entry)) => {
-                write_dropped(&mut writer, dropped, node);
-                writer.write(&entry);
+                shared.queued.fetch_sub(1, Ordering::Relaxed);
+                accept(*entry, &mut backlog);
+                if writer.failed.is_none() {
+                    settle(&mut writer, &mut backlog, shared, dropped, node);
+                }
             }
             Ok(Msg::Shutdown(ack)) => {
-                write_dropped(&mut writer, dropped, node);
                 let suppressed = unauthenticated.lock().unwrap().drain();
-                write_suppressed(&mut writer, suppressed);
+                for entry in suppressed_entries(suppressed) {
+                    accept(entry, &mut backlog);
+                }
+                writer.recover();
+                settle(&mut writer, &mut backlog, shared, dropped, node);
                 writer.sync();
+                if writer.failed.is_some() {
+                    tracing::error!(
+                        entries = backlog.len(),
+                        "audit entries were lost: the log could not be written before stopping"
+                    );
+                }
                 let _ = ack.send(());
                 return;
             }
@@ -1158,10 +1247,63 @@ fn run(
         }
         if last_sync.elapsed() >= SYNC_INTERVAL {
             let suppressed = unauthenticated.lock().unwrap().sweep(Instant::now());
-            write_suppressed(&mut writer, suppressed);
-            writer.sync();
+            for entry in suppressed_entries(suppressed) {
+                accept(entry, &mut backlog);
+            }
+            if writer.failed.is_some() {
+                writer.recover();
+            } else {
+                writer.sync();
+            }
+            settle(&mut writer, &mut backlog, shared, dropped, node);
             last_sync = Instant::now();
         }
+        // 대기열이 절반 아래로 내려가면 넘침이 끝난 것이다.
+        if shared.reason() == Some(AuditFailReason::Overflow)
+            && shared.queued.load(Ordering::Relaxed) < capacity.div_ceil(2)
+        {
+            settle(&mut writer, &mut backlog, shared, dropped, node);
+        }
+    }
+}
+
+/// 쓰기의 실패 여부를 `shared`에 옮기고, 쓸 수 있으면 끝난 실패(`audit.recovered`)와 버린 수, 밀린 항목을 적는다.
+fn settle(
+    writer: &mut Writer,
+    backlog: &mut VecDeque<AuditEntry>,
+    shared: &Shared,
+    dropped: &AtomicU64,
+    node: &str,
+) {
+    if let Some(reason) = writer.failed {
+        return shared.fail(reason);
+    }
+    let ended = shared.failing.lock().unwrap().take();
+    if let Some(f) = ended {
+        let refused = shared.refused.swap(0, Ordering::Relaxed);
+        let mut entry = system_entry(
+            "audit.recovered",
+            AuditTarget {
+                kind: "nodes".into(),
+                key: node.into(),
+            },
+            format!(
+                "reason={} since={} refused_requests={refused}",
+                f.reason.as_str(),
+                f.since
+            ),
+        );
+        entry.node = node.into();
+        writer.write(&entry);
+    }
+    write_dropped(writer, dropped, node);
+    while writer.failed.is_none()
+        && let Some(entry) = backlog.pop_front()
+    {
+        writer.write(&entry);
+    }
+    if let Some(reason) = writer.failed {
+        shared.fail(reason);
     }
 }
 
@@ -1235,12 +1377,20 @@ impl Inner {
     /// 이 노드의 이름을 넣어 쓰기 스레드에 넘긴다. 채널이 가득 찼거나 스레드가 끝났으면 버리고 센다.
     fn send(&self, mut entry: AuditEntry) {
         entry.node.clone_from(&self.node);
-        match self.tx.try_send(Msg::Entry(Box::new(entry))) {
+        // 받는 쪽이 먼저 빼지 않게 보내기 전에 센다.
+        self.shared.queued.fetch_add(1, Ordering::Relaxed);
+        let sent = self.tx.try_send(Msg::Entry(Box::new(entry)));
+        if sent.is_err() {
+            self.shared.queued.fetch_sub(1, Ordering::Relaxed);
+        }
+        match sent {
             Ok(()) => {}
             Err(TrySendError::Full(_)) => {
+                self.shared.fail(AuditFailReason::Overflow);
                 self.dropped.fetch_add(1, Ordering::Relaxed);
             }
             Err(TrySendError::Disconnected(_)) => {
+                self.shared.fail(AuditFailReason::Stopped);
                 if !self.stopped.swap(true, Ordering::Relaxed) {
                     tracing::warn!("the audit log writer has stopped; entries are not recorded");
                 }
@@ -1447,6 +1597,14 @@ struct Writer {
     pending: Option<ChainHead>,
     head: Head,
     signing: Option<Arc<AuditSigning>>,
+    /// 쓰지 못하는 까닭. 있는 동안 [`write`](Self::write)를 부르지 않는다([`recover`](Self::recover)가 푼다).
+    failed: Option<AuditFailReason>,
+    /// 마지막으로 fsync한 파일 크기와 그 뒤에 쓴 줄. fsync가 한 번 실패하면 뒤의 fsync가 성공해도 앞 줄이 디스크에 있다고 믿을
+    /// 수 없으므로, 그 자리로 자르고 같은 바이트를 다시 쓴다.
+    synced_size: u64,
+    unsynced: Vec<String>,
+    #[cfg(test)]
+    faults: Arc<tests::Faults>,
 }
 
 impl Writer {
@@ -1465,6 +1623,11 @@ impl Writer {
             pending: None,
             head: Arc::default(),
             signing,
+            failed: None,
+            synced_size: 0,
+            unsynced: Vec::new(),
+            #[cfg(test)]
+            faults: Arc::default(),
         };
         // `max_files`를 줄였으면 남은 오래된 파일(`audit.log.N`, N ≥ max_files)을 지운다.
         for item in std::fs::read_dir(&config.dir)? {
@@ -1476,6 +1639,7 @@ impl Writer {
         }
         writer.cut_torn_tail()?;
         writer.reopen()?;
+        writer.synced_size = writer.size;
         writer.count_oldest();
         writer.resume()?;
         // 지금 파일의 마지막 키 알림이 이 인증서가 아니면(처음, 다시 합류, 이름을 더해 다시 서명함) 알린다.
@@ -1607,7 +1771,7 @@ impl Writer {
     }
 
     /// 사슬 칸을 넣어 한 줄을 덧붙인다. 붙인 뒤에 tracing(`opl_audit` — journald·rsyslog로 나감)에도 같은 줄을 내보내 바깥
-    /// 사본이 그대로 증거가 된다. 실패하면 경고만 남기고 사슬을 잇지 않는다(요청은 이미 끝났다).
+    /// 사본이 그대로 증거가 된다. 실패하면 줄을 쥔 채 `failed`가 된다 — 사슬은 이어진 것이고 `recover`가 같은 바이트를 쓴다.
     fn write(&mut self, entry: &AuditEntry) {
         let mut entry = entry.clone();
         let seq = self.seq + 1;
@@ -1619,11 +1783,11 @@ impl Writer {
         };
         if self.full(json.len()) {
             if let Err(e) = self.rotate() {
+                // 파일 이름을 바꾸지 못했다. 기록을 잃지 않게 지금 파일에 이어 쓰고 다음 줄에서 다시 해 본다.
                 tracing::warn!("cannot rotate the audit log: {e}");
-                return;
             }
             // 새 파일은 키 알림으로 시작해 그 파일만으로 서명을 확인할 수 있다. 알림이 `seq`를 썼으므로 이 줄을 다시 묶는다.
-            if signer.is_some() {
+            if signer.is_some() && self.size == 0 {
                 self.write_key_notice();
                 let sealed =
                     audit_chain::seal_signed(&mut entry, self.seq + 1, self.prev.clone(), signer);
@@ -1665,52 +1829,81 @@ impl Writer {
         self.file.is_some() && self.size > 0 && self.size + len as u64 + 1 > self.max_file_size
     }
 
-    /// 사슬 칸을 넣은 줄을 덧붙이고 사슬을 잇는다.
+    /// 사슬 칸을 넣은 줄로 사슬을 잇고 파일에 덧붙인다.
     fn write_sealed(&mut self, entry: AuditEntry, json: &str) {
         let seq = entry.seq.unwrap_or_default();
-        match self.append(json) {
-            Ok(()) => {
-                tracing::info!(target: "opl_audit", "{json}");
-                let hash = entry.hash.unwrap_or_default();
-                self.seq = seq;
-                self.prev.clone_from(&hash);
-                let oldest = *self.oldest.get_or_insert(seq);
-                self.pending = Some(ChainHead {
-                    seq,
-                    hash,
-                    oldest,
-                    key: self.key(),
-                });
-            }
-            Err(e) => tracing::warn!("cannot write the audit log: {e}"),
+        tracing::info!(target: "opl_audit", "{json}");
+        let hash = entry.hash.unwrap_or_default();
+        self.seq = seq;
+        self.prev.clone_from(&hash);
+        let oldest = *self.oldest.get_or_insert(seq);
+        self.pending = Some(ChainHead {
+            seq,
+            hash,
+            oldest,
+            key: self.key(),
+        });
+        self.unsynced.push(format!("{json}\n"));
+        if self.failed.is_none()
+            && let Err(e) = self.append(self.unsynced.len() - 1)
+        {
+            self.fail(AuditFailReason::Write, &e);
         }
     }
 
-    fn append(&mut self, json: &str) -> io::Result<()> {
-        let line = format!("{json}\n");
-        let len = line.len() as u64;
+    fn fail(&mut self, reason: AuditFailReason, e: &io::Error) {
+        if self.failed.is_none() {
+            tracing::error!("cannot write the audit log: {e}");
+        }
+        self.failed = Some(reason);
+        self.file = None;
+    }
+
+    /// `unsynced[from..]`를 지금 파일에 덧붙인다.
+    fn append(&mut self, from: usize) -> io::Result<()> {
         if self.file.is_none() {
-            // 앞 쓰기가 줄을 다 쓰지 못하고 자르지도 못했으면 그 조각을 먼저 잘라 낸다.
-            self.cut_torn_tail()?;
             self.reopen()?;
         }
+        #[cfg(test)]
+        self.faults.check(&self.faults.write)?;
         let file = self.file.as_mut().expect("opened above");
-        if let Err(e) = file.write_all(line.as_bytes()) {
-            // 디스크가 차는 등으로 일부만 썼으면 잘라 낸다 — 남기면 다음 줄과 붙어 사슬 중간의 망가진 줄이 된다.
-            if let Err(cut) = file.set_len(self.size) {
-                tracing::warn!("cannot cut a partly written audit line: {cut}");
-                self.file = None;
-            }
-            return Err(e);
+        for line in &self.unsynced[from..] {
+            file.write_all(line.as_bytes())?;
+            self.size += line.len() as u64;
         }
-        self.size += len;
         self.dirty = true;
         Ok(())
+    }
+
+    /// 실패한 쓰기를 다시 해 본다: 마지막으로 fsync한 자리로 파일을 자르고 그 뒤의 줄을 모두 다시 쓴다.
+    fn recover(&mut self) {
+        if self.failed.is_none() {
+            return;
+        }
+        self.file = None;
+        let again = self.reopen().and_then(|()| {
+            if self.size > self.synced_size {
+                self.file
+                    .as_ref()
+                    .expect("opened above")
+                    .set_len(self.synced_size)?;
+                self.size = self.synced_size;
+            }
+            self.append(0)
+        });
+        if let Err(e) = again {
+            return self.fail(AuditFailReason::Write, &e);
+        }
+        self.failed = None;
+        self.sync();
     }
 
     /// 가장 오래된 것을 지우고 `.N` → `.N+1`, 지금 파일 → `.1`로 민 뒤 새 파일을 연다.
     fn rotate(&mut self) -> io::Result<()> {
         self.sync();
+        if self.failed.is_some() {
+            return Err(io::Error::other("the current file is not synced"));
+        }
         self.file = None;
         let keep = self.max_files - 1;
         if keep == 0 {
@@ -1722,22 +1915,30 @@ impl Writer {
             }
             rename(&file_path(&self.dir, 0), &file_path(&self.dir, 1))?;
         }
+        // 지금 파일은 이제 새 파일이다. 여는 데 실패해도 다시 쓰기가 옛 파일의 크기로 자르지 않게 먼저 비운다.
+        self.size = 0;
+        self.synced_size = 0;
         self.reopen()?;
+        self.synced_size = self.size;
         self.count_oldest();
         Ok(())
     }
 
     fn sync(&mut self) {
-        if !self.dirty {
+        if !self.dirty || self.failed.is_some() {
             return;
         }
-        if let Some(file) = &self.file
-            && let Err(e) = file.sync_data()
-        {
-            tracing::warn!("cannot sync the audit log: {e}");
-            return;
+        if let Some(file) = &self.file {
+            let synced = file.sync_data();
+            #[cfg(test)]
+            let synced = synced.and_then(|()| self.faults.check(&self.faults.sync));
+            if let Err(e) = synced {
+                return self.fail(AuditFailReason::Sync, &e);
+            }
         }
         self.dirty = false;
+        self.synced_size = self.size;
+        self.unsynced.clear();
         if let Some(head) = self.pending.take() {
             *self.head.lock().unwrap() = Some(head);
         }
@@ -1831,8 +2032,25 @@ fn parse(line: &str) -> Option<AuditEntry> {
 #[cfg(test)]
 mod tests {
     use std::os::unix::fs::PermissionsExt;
+    use std::sync::atomic::AtomicBool;
 
     use super::*;
+
+    /// 쓰기·fsync 실패를 넣는다.
+    #[derive(Default)]
+    pub(super) struct Faults {
+        pub(super) write: AtomicBool,
+        pub(super) sync: AtomicBool,
+    }
+
+    impl Faults {
+        pub(super) fn check(&self, fault: &AtomicBool) -> io::Result<()> {
+            if fault.load(Ordering::Relaxed) {
+                return Err(io::Error::from_raw_os_error(libc::ENOSPC));
+            }
+            Ok(())
+        }
+    }
 
     fn config(dir: &Path, max_file_size: u64, max_files: usize) -> AuditConfig {
         AuditConfig {
@@ -2298,6 +2516,7 @@ mod tests {
             checked_at: 0,
             broken: None,
             key: None,
+            failing: None,
         };
         let report = log.verify(Some(&anchor), true).await.unwrap().unwrap();
         assert!(!report.broken(), "{report:?}");
@@ -2463,13 +2682,15 @@ mod tests {
         log.shutdown().await;
         let file = tmp.path().join("audit/audit.log");
         let written = lines(&file);
-        assert_eq!(written.len(), 3);
-        let dropped = &written[0];
+        assert_eq!(written.len(), 4);
+        // 넘침이 끝난 것을 먼저 적는다(계획 151-2).
+        assert_eq!(written[0].action, "audit.recovered");
+        let dropped = &written[1];
         assert_eq!(dropped.action, "audit.dropped");
         assert_eq!(dropped.detail.as_deref(), Some("3 entries dropped"));
         assert_eq!((dropped.status, dropped.method.as_str()), (0, ""));
         assert_eq!(dropped.node, "n1");
-        assert_eq!(times(&written[1..]), [1, 2]);
+        assert_eq!(times(&written[2..]), [1, 2]);
     }
 
     #[tokio::test]
@@ -2869,5 +3090,132 @@ mod tests {
         }
         drop(Writer::open(&config, Some(Arc::new(signing().0))).unwrap());
         assert_eq!(notices(&config.dir.join(FILE_NAME)), 2);
+    }
+
+    /// `run`을 시험이 고른 쓰기로 돌린다.
+    fn running(dir: &Path, capacity: usize) -> (AuditLog, Arc<Faults>) {
+        let config = config(dir, 1 << 20, 8);
+        std::fs::create_dir_all(&config.dir).unwrap();
+        let writer = Writer::open(&config, None).unwrap();
+        let (faults, head) = (writer.faults.clone(), writer.head.clone());
+        let (tx, rx) = sync_channel(capacity);
+        let (shared, dropped) = (Arc::new(Shared::default()), Arc::new(AtomicU64::new(0)));
+        let (s, d) = (shared.clone(), dropped.clone());
+        std::thread::spawn(move || run(writer, rx, capacity, &s, &d, "n1", &Default::default()));
+        let inner = Inner {
+            shared: shared.clone(),
+            node: "n1".into(),
+            dir: config.dir,
+            tx,
+            dropped,
+            unauthenticated: Arc::default(),
+            stopped: Default::default(),
+            head,
+            signing: None,
+            verifying: Default::default(),
+        };
+        let inner = Some(inner);
+        (AuditLog { inner, shared }, faults)
+    }
+
+    async fn until(what: &str, mut done: impl FnMut() -> bool) {
+        let start = Instant::now();
+        while !done() {
+            assert!(start.elapsed() < Duration::from_secs(10), "{what}");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    /// fsync가 실패하면 마지막으로 내려간 자리 뒤의 줄을 모두 같은 바이트로 다시 쓴다.
+    #[test]
+    fn lines_since_the_last_sync_are_rewritten_byte_for_byte() {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = config(tmp.path(), 1 << 20, 8);
+        std::fs::create_dir_all(&config.dir).unwrap();
+        let path = config.dir.join(FILE_NAME);
+        let mut w = Writer::open(&config, None).unwrap();
+        w.write(&entry(1, "alice", "a"));
+        w.sync();
+        let synced = std::fs::read(&path).unwrap();
+        w.write(&entry(2, "alice", "b"));
+        w.write(&entry(3, "alice", "c"));
+        let whole = std::fs::read(&path).unwrap();
+        w.faults.sync.store(true, Ordering::Relaxed);
+        w.sync();
+        assert_eq!(w.failed, Some(AuditFailReason::Sync));
+        assert_eq!(w.head.lock().unwrap().as_ref().unwrap().seq, 2);
+        // 디스크가 fsync하지 않은 줄을 잃고 쓰레기를 남겼다.
+        let mut lost = synced;
+        lost.extend(b"\0\0garbage");
+        std::fs::write(&path, lost).unwrap();
+        w.recover();
+        assert_eq!(w.failed, Some(AuditFailReason::Sync));
+        w.faults.sync.store(false, Ordering::Relaxed);
+        w.recover();
+        assert_eq!(w.failed, None);
+        assert_eq!(std::fs::read(&path).unwrap(), whole);
+        assert_eq!(w.head.lock().unwrap().as_ref().unwrap().seq, 4);
+        w.write(&entry(4, "alice", "d"));
+        w.sync();
+        let r = verify_dir(&config.dir, w.head.lock().unwrap().clone());
+        assert!(!r.broken(), "{r:?}");
+    }
+
+    #[tokio::test]
+    async fn recovery_is_recorded_with_reason_and_counts() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (log, faults) = running(tmp.path(), 4);
+        faults.write.store(true, Ordering::Relaxed);
+        log.record(entry(1, "alice", "first"));
+        until("failing", || log.failing().is_some()).await;
+        assert_eq!(log.failing().unwrap().reason, AuditFailReason::Write);
+        // 쥐고 있는 첫 줄 말고 넷까지 쌓이고 둘은 버린다.
+        for i in 2..=7 {
+            log.record(entry(i, "alice", "waiting"));
+            until("taken", || log.shared.queued.load(Ordering::Relaxed) == 0).await;
+        }
+        log.count_refused();
+        faults.write.store(false, Ordering::Relaxed);
+        until("recovered", || log.failing().is_none()).await;
+        log.shutdown().await;
+        let got = lines(&tmp.path().join("audit").join(FILE_NAME));
+        let actions: Vec<_> = got.iter().map(|e| e.action.as_str()).collect();
+        assert_eq!(
+            actions,
+            [
+                "first",
+                "audit.recovered",
+                "audit.dropped",
+                "waiting",
+                "waiting",
+                "waiting",
+                "waiting"
+            ]
+        );
+        let detail = got[1].detail.as_deref().unwrap();
+        assert!(
+            detail.starts_with("reason=write since=") && detail.ends_with(" refused_requests=1"),
+            "{detail}"
+        );
+        assert_eq!(got[2].detail.as_deref(), Some("2 entries dropped"));
+        let r = verify_dir(&tmp.path().join("audit"), log.head());
+        assert!(!r.broken(), "{r:?}");
+    }
+
+    #[tokio::test]
+    async fn an_overflow_clears_below_half() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (open, gate) = sync_channel(0);
+        let log = AuditLog::start(config(tmp.path(), 1 << 20, 8), 2, Some(gate), None).unwrap();
+        for i in 0..4 {
+            log.record(entry(i, "alice", "x"));
+        }
+        assert_eq!(log.failing().unwrap().reason, AuditFailReason::Overflow);
+        open.send(()).unwrap();
+        until("cleared", || log.failing().is_none()).await;
+        log.shutdown().await;
+        let got = lines(&tmp.path().join("audit").join(FILE_NAME));
+        assert!(got.iter().any(|e| e.action == "audit.recovered"), "{got:?}");
+        assert!(AuditLog::disabled().failing().is_some());
     }
 }

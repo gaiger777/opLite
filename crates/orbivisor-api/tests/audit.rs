@@ -631,3 +631,187 @@ async fn the_anchor_is_written_and_a_broken_chain_is_marked() {
     .await;
     assert_eq!(status().audit, before);
 }
+
+/// 감사 로그를 못 쓰게 만들 수 있는 환경: 파일 하나가 4 KiB라 곧 회전하고, 그때 디렉터리 자리에 파일이 있으면 새 파일을 열지
+/// 못한다(root로 돌려도 같다).
+async fn breakable() -> (Env, tempfile::TempDir) {
+    use orbivisor_api::{AuditConfig, AuditLog};
+    let home = tempfile::TempDir::new().unwrap();
+    let dir = home.path().join("audit");
+    let env = Env::start_with_state(|state| {
+        state.audit = std::sync::Arc::new(
+            AuditLog::open(AuditConfig {
+                dir,
+                node: "node1".into(),
+                max_file_size: 4096,
+                max_files: 1000,
+            })
+            .unwrap(),
+        );
+    })
+    .await;
+    (env, home)
+}
+
+fn break_log(home: &tempfile::TempDir) {
+    let dir = home.path().join("audit");
+    std::fs::rename(&dir, home.path().join("audit.kept")).unwrap();
+    std::fs::write(&dir, "").unwrap();
+}
+
+fn repair_log(home: &tempfile::TempDir) {
+    let dir = home.path().join("audit");
+    std::fs::remove_file(&dir).unwrap();
+    std::fs::rename(home.path().join("audit.kept"), &dir).unwrap();
+}
+
+/// 요청을 보내 쓰기가 실패할 때까지 기다린다.
+async fn until_failing(env: &Env, client: &common::Client) {
+    let start = Instant::now();
+    while env.state.audit.failing().is_none() {
+        assert!(start.elapsed() < WAIT, "the audit log keeps working");
+        client.post("/no-such-pools/x", json!({})).await;
+        client.post("/vms", json!({})).await;
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+}
+
+async fn until_working(env: &Env) {
+    let start = Instant::now();
+    while env.state.audit.failing().is_some() {
+        assert!(start.elapsed() < WAIT, "the audit log stays broken");
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+}
+
+/// 닻을 쓴다(`block`은 모든 노드에 닻이 있고 실패가 없어야 켤 수 있다).
+async fn anchored(env: &Env) -> orbivisor_types::audit_chain::AuditAnchor {
+    use orbivisor_api::audit_anchor::{AnchorState, sync_once};
+    let mut anchor = AnchorState::default();
+    let start = Instant::now();
+    loop {
+        sync_once(&env.state, &mut anchor, WAIT).await;
+        let node = env.cluster.get::<orbivisor_types::node::NodeSpec>(env.node);
+        if let Some(a) = node.unwrap().unwrap().status.audit {
+            return a;
+        }
+        assert!(start.elapsed() < WAIT);
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+}
+
+async fn set_on_failure(client: &common::Client, value: &str) -> (StatusCode, serde_json::Value) {
+    let body = json!({ "audit": { "on_failure": value } });
+    client.patch("/settings", body, None).await
+}
+
+/// 계획 151-2: `block`이면 쓰지 못하는 노드가 감사에 남는 요청을 503으로 거절하고, 보통 읽기·로그인은 받는다. 되돌리는 설정
+/// 하나는 통과한다. 고치면 저절로 풀리고 거절한 수가 남는다.
+#[tokio::test]
+async fn block_refuses_audited_requests_until_the_log_is_written_again() {
+    let (env, home) = breakable().await;
+    let admin = env.admin().await;
+    let viewer = env.user("vera", "viewer").await;
+    anchored(&env).await;
+    let (status, body) = set_on_failure(&admin, "block").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    break_log(&home);
+    until_failing(&env, &admin).await;
+
+    // 감사에 남는 요청: 바꾸기와 따로 적는 읽기
+    let (status, body) = admin.post("/vms", common::vm_request("a")).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert_eq!(body["code"], "audit_unavailable");
+    for path in ["/principals?q=a", "/nodes/node1/logs", "/usage/export"] {
+        let (status, body) = admin.get(path).await;
+        assert_eq!(body["code"], "audit_unavailable", "{path} {status} {body}");
+    }
+    let (_, headers, _) = admin
+        .send_headers(reqwest::Method::POST, "/vms", json!({}))
+        .await;
+    assert_eq!(headers["retry-after"], "5");
+
+    // 보통 읽기와 로그인은 된다. 익명·권한 없는 요청에는 상태를 알리지 않는다.
+    assert_eq!(admin.get("/vms").await.0, StatusCode::OK);
+    let login = json!({ "username": "vera", "password": "password-1" });
+    let (status, body) = env.anonymous().post("/auth/login", login).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, _) = env.anonymous().post("/vms", json!({})).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, _) = set_on_failure(&viewer, "continue").await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // 다른 것을 함께 바꾸면 거절한다. 되돌리기만은 된다.
+    for body in [
+        json!({ "audit": { "on_failure": "continue" }, "web_origins": [] }),
+        json!({ "audit": { "on_failure": "block" } }),
+        json!({ "web_origins": [] }),
+    ] {
+        let (status, got) = admin.patch("/settings", body, None).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{got}");
+    }
+    let (status, body) = set_on_failure(&admin, "continue").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = admin.post("/vms", json!({})).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+
+    repair_log(&home);
+    until_working(&env).await;
+    let back = entry(&env, "audit.recovered", 0).await;
+    let detail = back.detail.unwrap();
+    assert!(detail.starts_with("reason=write since="), "{detail}");
+    assert!(!detail.ends_with("refused_requests=0"), "{detail}");
+    // 되돌린 요청도 기다렸다가 적혔다.
+    entries_until(&env, |es| {
+        es.iter().any(|e| {
+            let undo = e.detail.as_deref().unwrap_or_default();
+            e.action == "PATCH /settings" && undo.contains("on_failure=continue")
+        })
+    })
+    .await;
+    let report = env.state.audit.verify(None, true).await.unwrap().unwrap();
+    assert!(!report.broken(), "{report:?}");
+}
+
+/// 기본(`continue`)은 쓰지 못해도 요청을 받는다. 실패는 닻에 보이고, 그런 노드가 있으면 `block`을 켜지 못한다.
+#[tokio::test]
+async fn block_is_refused_while_a_node_is_failing() {
+    let (env, home) = breakable().await;
+    let admin = env.admin().await;
+    // 아직 닻이 없는 노드도 준비되지 않은 것이다.
+    let (status, body) = set_on_failure(&admin, "block").await;
+    assert_eq!(
+        (status, &body["code"]),
+        (StatusCode::CONFLICT, &json!("audit_not_ready"))
+    );
+    anchored(&env).await;
+    break_log(&home);
+    until_failing(&env, &admin).await;
+    let (status, body) = admin.post("/vms", json!({})).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let failing = anchored(&env).await.failing.unwrap();
+    assert_eq!(
+        failing.reason,
+        orbivisor_types::audit_chain::AuditFailReason::Write
+    );
+    let (status, body) = set_on_failure(&admin, "block").await;
+    assert_eq!(
+        (status, &body["code"]),
+        (StatusCode::CONFLICT, &json!("audit_not_ready"))
+    );
+    assert!(
+        body["message"].as_str().unwrap().contains("node1"),
+        "{body}"
+    );
+    repair_log(&home);
+    until_working(&env).await;
+    assert_eq!(anchored(&env).await.failing, None);
+    // 옛 노드가 섞이면 설정을 받지 않는다.
+    env.without_feature(orbivisor_types::node::AUDIT_HARDENING)
+        .await;
+    let (status, body) = set_on_failure(&admin, "block").await;
+    assert_eq!(
+        (status, &body["code"]),
+        (StatusCode::CONFLICT, &json!("cluster_upgrading"))
+    );
+}

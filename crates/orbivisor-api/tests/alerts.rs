@@ -3235,13 +3235,14 @@ async fn plan79_marks_become_a_list_without_reinstalling() {
     let all = installable_defaults();
     assert_eq!(defaults_listed(&rig.env).len(), all.len());
     // 계획 79의 13개는 이미 깐 것으로 읽으므로 만들지 않고(사용자가 지운 것으로 본다), 계획 81의 용량 둘(표지 없음)과 계획
-    // 82의 하드웨어 넷, 계획 86의 오버커밋 하나, 계획 91-4의 host_id 겹침 하나, 계획 92의 SDN 자동 관리 하나, 계획 93의 깨우기 실패 하나, 계획 94-6의 GPU 다섯, 계획 103-4의 키 공급자 하나, 계획 105의 호스트 신뢰 둘, 계획 107의 내장 DHCP 하나, 계획 127-1의 감사 사슬 하나, 계획 143-5b의 권고 하나만 한 번 더한다.
+    // 82의 하드웨어 넷, 계획 86의 오버커밋 하나, 계획 91-4의 host_id 겹침 하나, 계획 92의 SDN 자동 관리 하나, 계획 93의 깨우기 실패 하나, 계획 94-6의 GPU 다섯, 계획 103-4의 키 공급자 하나, 계획 105의 호스트 신뢰 둘, 계획 107의 내장 DHCP 하나, 계획 127-1의 감사 사슬 하나, 계획 143-5b의 권고 하나, 계획 151의 감사 저장 실패 하나만 한 번 더한다.
     let names =
         |env: &Env| -> Vec<String> { default_rules(env).into_iter().map(|r| r.name).collect() };
     assert_eq!(
         names(&rig.env),
         [
             "default-audit-chain-broken",
+            "default-audit-write-failed",
             "default-capacity-runway",
             "default-dhcp-failing",
             "default-gpu-ecc-uncorrectable",
@@ -3275,7 +3276,7 @@ async fn plan79_marks_become_a_list_without_reinstalling() {
     engine.shutdown().await;
     let engine = rig.engine();
     settle().await;
-    assert_eq!(names(&rig.env).len(), 24);
+    assert_eq!(names(&rig.env).len(), 25);
     engine.shutdown().await;
 }
 
@@ -3314,6 +3315,7 @@ async fn plan81_capacity_mark_is_kept_in_the_list() {
         names,
         [
             "default-audit-chain-broken",
+            "default-audit-write-failed",
             "default-dhcp-failing",
             "default-gpu-ecc-uncorrectable",
             "default-gpu-missing",
@@ -3382,7 +3384,7 @@ async fn hardware_defaults_wait_for_every_node() {
     };
     // 하드웨어 넷만 기다린다(이 시험의 옛 노드는 `overcommit`·`lvm-shared-identity`·`sdn-builtin`·`dpm`은 안다 — 계획
     // 86·91-4·92·93 규칙 하나씩과 94-6 GPU 다섯·103-4 키 공급자 하나는 깔린다).
-    assert_eq!(default_rules(&rig.env).len(), 32 + host_trust_defaults());
+    assert_eq!(default_rules(&rig.env).len(), 33 + host_trust_defaults());
     assert_eq!(hw(&rig.env), 0);
     assert!(
         !defaults_listed(&rig.env)
@@ -3411,10 +3413,10 @@ async fn hardware_defaults_wait_for_every_node() {
         .await
         .unwrap();
     until("the hardware defaults", || {
-        hw(&rig.env) == 4 && defaults_listed(&rig.env).len() == 36 + host_trust_defaults()
+        hw(&rig.env) == 4 && defaults_listed(&rig.env).len() == 37 + host_trust_defaults()
     })
     .await;
-    assert_eq!(default_rules(&rig.env).len(), 36 + host_trust_defaults());
+    assert_eq!(default_rules(&rig.env).len(), 37 + host_trust_defaults());
     engine.shutdown().await;
 }
 
@@ -3448,7 +3450,7 @@ async fn lockdown_default_waits_for_the_last_node() {
             .count()
     };
     until("the other defaults", || {
-        default_rules(&rig.env).len() == 35 + host_trust_defaults()
+        default_rules(&rig.env).len() == 36 + host_trust_defaults()
     })
     .await;
     assert_eq!(lockdown(&rig.env), 0);
@@ -3466,7 +3468,7 @@ async fn lockdown_default_waits_for_the_last_node() {
         .await
         .unwrap();
     until("the lockdown default", || lockdown(&rig.env) == 1).await;
-    assert_eq!(default_rules(&rig.env).len(), 36 + host_trust_defaults());
+    assert_eq!(default_rules(&rig.env).len(), 37 + host_trust_defaults());
     engine.shutdown().await;
 }
 
@@ -3520,7 +3522,7 @@ async fn host_trust_defaults_wait_for_the_last_node() {
             .filter(|r| r.spec.condition.is_host_trust())
             .count()
     };
-    until("the other defaults", || default_rules(&rig.env).len() == 36).await;
+    until("the other defaults", || default_rules(&rig.env).len() == 37).await;
     assert_eq!(trust(&rig.env), 0);
     let mut status = rig
         .env
@@ -3536,7 +3538,7 @@ async fn host_trust_defaults_wait_for_the_last_node() {
         .await
         .unwrap();
     until("the host trust defaults", || trust(&rig.env) == 2).await;
-    assert_eq!(default_rules(&rig.env).len(), 38);
+    assert_eq!(default_rules(&rig.env).len(), 39);
     let severity = |name: &str| {
         default_rules(&rig.env)
             .into_iter()
@@ -3764,6 +3766,7 @@ async fn default_rules_are_installed_once_after_every_node_knows_alert_safety() 
         names,
         [
             "default-audit-chain-broken",
+            "default-audit-write-failed",
             "default-backup-store-unavailable",
             "default-backup-suspicious",
             "default-backup-verify-failed",
@@ -3824,7 +3827,7 @@ async fn default_rules_are_installed_once_after_every_node_knows_alert_safety() 
     engine.shutdown().await;
     let engine = rig.engine();
     settle().await;
-    assert_eq!(default_rules(&rig.env).len(), 34 + host_trust_defaults());
+    assert_eq!(default_rules(&rig.env).len(), 35 + host_trust_defaults());
     assert!(
         admin
             .get("/alert-rules/default-node-joined")
@@ -4559,7 +4562,7 @@ async fn capacity_default_rules_are_added_once_after_every_node_knows_capacity_f
     .await;
     // 용량 둘과 하드웨어 넷(계획 82), 오버커밋 하나(계획 86), host_id 겹침 하나(계획 91-4), SDN 자동 관리 하나(계획 92),
     // 깨우기 실패 하나(계획 93), 키 공급자 하나(계획 103-4), 내장 DHCP 하나(계획 107), 노드 불안정 하나(계획 117)
-    assert_eq!(default_rules(&rig.env).len(), 36 + host_trust_defaults());
+    assert_eq!(default_rules(&rig.env).len(), 37 + host_trust_defaults());
     let (_, ha) = admin
         .get("/alert-rules/default-ha-capacity-insufficient")
         .await;
@@ -4582,7 +4585,7 @@ async fn capacity_default_rules_are_added_once_after_every_node_knows_capacity_f
     engine.shutdown().await;
     let engine = rig.engine();
     settle().await;
-    assert_eq!(default_rules(&rig.env).len(), 35 + host_trust_defaults());
+    assert_eq!(default_rules(&rig.env).len(), 36 + host_trust_defaults());
     assert!(!has(&rig.env, "default-capacity-runway"));
     engine.shutdown().await;
 }

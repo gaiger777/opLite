@@ -177,6 +177,43 @@ pub struct SettingsSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub login_notice: Option<LoginNotice>,
+    /// 감사 기록 설정(계획 151). 없으면 기본값이고 쓰지 않아 옛 노드도 설정을 계속 푼다(API는 기능 `audit-hardening`이 모두 있을
+    /// 때만 받는다).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub audit: Option<AuditSettings>,
+}
+
+/// 감사 기록 설정(계획 151)
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct AuditSettings {
+    /// 노드가 감사 로그를 쓰지 못할 때
+    #[serde(default)]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub on_failure: AuditOnFailure,
+}
+
+/// 노드가 감사 로그를 쓰지 못할 때 그 노드의 API가 하는 일
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "lowercase")]
+pub enum AuditOnFailure {
+    /// 요청을 계속 처리하고 경보를 낸다(기본).
+    #[default]
+    Continue,
+    /// 감사에 남는 요청을 503 `audit_unavailable`로 거절한다. HA·예약 작업·보통 읽기·로그인은 막지 않는다.
+    Block,
+}
+
+impl AuditOnFailure {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Continue => "continue",
+            Self::Block => "block",
+        }
+    }
 }
 
 /// 로컬 사용자의 비밀번호 정책(계획 127). 새로 정하는 비밀번호에 건다 — 이미 있는 비밀번호로는 그대로 로그인한다.
@@ -849,6 +886,11 @@ impl SettingsSpec {
         self.passwords.unwrap_or_default()
     }
 
+    /// 감사 기록 설정(계획 151) — 없으면 기본값
+    pub fn audit(&self) -> AuditSettings {
+        self.audit.unwrap_or_default()
+    }
+
     /// 세션 정책(계획 127) — 없으면 기본값
     pub fn sessions(&self) -> SessionPolicy {
         self.sessions.unwrap_or_default()
@@ -1045,6 +1087,7 @@ mod tests {
             passwords: None,
             sessions: None,
             login_notice: None,
+            audit: None,
         };
         assert_eq!(
             serde_json::to_value(&spec).unwrap(),

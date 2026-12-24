@@ -25,6 +25,8 @@ pub struct AuditAnchorKeeperConfig {
     pub tick: Duration,
     /// 로그 전체를 확인하는 간격(켤 때는 곧바로)
     pub check_every: Duration,
+    /// 저장 실패가 시작되거나 풀렸는지 보는 간격 — 바뀌었으면 `tick`을 기다리지 않고 쓴다.
+    pub failing_every: Duration,
 }
 
 impl Default for AuditAnchorKeeperConfig {
@@ -32,6 +34,7 @@ impl Default for AuditAnchorKeeperConfig {
         Self {
             tick: Duration::from_secs(60),
             check_every: Duration::from_secs(3600),
+            failing_every: Duration::from_secs(5),
         }
     }
 }
@@ -56,12 +59,17 @@ impl AuditAnchorKeeper {
         let task = tokio::spawn(async move {
             let mut interval = tokio::time::interval(config.tick);
             interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            let mut watch = tokio::time::interval(config.failing_every);
+            watch.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             let mut anchor = AnchorState::default();
+            let mut failing = None;
             loop {
                 tokio::select! {
                     _ = &mut rx => break,
                     _ = interval.tick() => {}
+                    _ = watch.tick() => if state.audit.failing() == failing { continue },
                 }
+                failing = state.audit.failing();
                 sync_once(&state, &mut anchor, config.check_every).await;
             }
             // 감사 로그를 닫은 뒤(member가 먼저 닫는다) 마지막 머리를 닻으로 남긴다 — 꺼져 있는 동안 꼬리를 잘라도 다음에 켤 때
@@ -96,9 +104,6 @@ pub async fn sync_once(state: &AppState, s: &mut AnchorState, check_every: Durat
 
 /// `check_every`가 없으면 확인하지 않고 닻만 쓴다(끌 때).
 async fn sync(state: &AppState, s: &mut AnchorState, check_every: Option<Duration>) {
-    if !state.audit.is_enabled() {
-        return;
-    }
     let Ok((_, nodes)) = state.cluster.list::<NodeSpec>() else {
         return;
     };
@@ -109,6 +114,30 @@ async fn sync(state: &AppState, s: &mut AnchorState, check_every: Option<Duratio
         return;
     };
     let stored = me.status.audit.clone();
+    let hardened = all_have(&nodes, AUDIT_HARDENING);
+    let failing = state.audit.failing().filter(|_| hardened);
+    if !state.audit.is_enabled() {
+        // 꺼진 노드: 있던 닻은 그대로 두고 꺼졌다고만 알린다.
+        if failing.is_some() {
+            let kept = stored.clone().unwrap_or(AuditAnchor {
+                seq: 0,
+                hash: String::new(),
+                oldest_seq: None,
+                at: now_ms(),
+                checked_at: 0,
+                broken: None,
+                key: None,
+                failing: None,
+            });
+            let next = AuditAnchor { failing, ..kept };
+            if stored.as_ref().is_none_or(|a| a.failing.is_none())
+                && let Err(e) = write_anchor(state, next).await
+            {
+                tracing::debug!(error = %e, "cannot write the audit log state");
+            }
+        }
+        return;
+    }
     let head = state.audit.head();
     // 로그 머리가 닻보다 뒤다(꼬리를 잘라 냄 — 켤 때 흔히 본다): 확인 때를 기다리지 않는다.
     let behind = stored
@@ -155,6 +184,7 @@ async fn sync(state: &AppState, s: &mut AnchorState, check_every: Option<Duratio
         Some(kept) => AuditAnchor {
             checked_at: s.checked_at,
             broken: s.broken.clone(),
+            failing,
             ..kept
         },
         None => AuditAnchor {
@@ -167,7 +197,8 @@ async fn sync(state: &AppState, s: &mut AnchorState, check_every: Option<Duratio
             oldest_seq: Some(head.oldest),
             checked_at: s.checked_at,
             broken: s.broken.clone(),
-            key: head.key.filter(|_| all_have(&nodes, AUDIT_HARDENING)),
+            key: head.key.filter(|_| hardened),
+            failing,
         },
     };
     if stored.as_ref() == Some(&next) {

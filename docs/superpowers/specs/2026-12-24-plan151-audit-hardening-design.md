@@ -78,7 +78,7 @@
   - **켤 때:** 감사가 꺼졌거나 실패 중인 노드가 하나라도 있으면 `block`을 거절한다(409 `audit_not_ready`, 노드 이름). 꺼진 노드는
     `failing.reason = "disabled"`로 알린다(있던 닻은 그대로 둔다).
 - **남는 틈(안내서에 적음):** 거절은 실패를 **안 뒤**부터다. 실패를 알기 전 요청(최대 약 1초 — `fsync` 간격)은 처리되고, 그 줄은 메모리에 있다가
-  다시 쓰인다. 그사이 노드가 죽으면 그 줄은 journald에도 없다.
+  다시 쓰인다. 줄은 쓰기 전에 journald로도 나가므로 그사이 노드가 죽으면 journald·SIEM 사본에만 남는다(대기열에서 기다리던 항목은 어디에도 없다).
 - **경보:** `AuditAnchor.failing: Option<{since, reason}>`, 조건 `audit_write_failed`(critical, 기본 규칙 `default-audit-write-failed`). `on_failure`와
   상관없이 낸다. Raft에 쓰지 못할 만큼 디스크가 찼으면 이 칸은 늦게 닿는다(노드 디스크 경보가 먼저 온다).
 

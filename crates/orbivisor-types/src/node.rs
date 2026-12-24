@@ -2634,6 +2634,7 @@ mod tests {
                 checked_at: 2,
                 broken: None,
                 key: None,
+                failing: None,
             }),
             ..Default::default()
         };

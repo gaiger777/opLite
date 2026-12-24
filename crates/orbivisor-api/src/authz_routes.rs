@@ -1375,8 +1375,79 @@ pub(crate) async fn layer(
     ) {
         return e.into_response();
     }
+    // 감사 로그를 쓰지 못하는 노드(계획 151-2): 인증·권한을 통과한 뒤에 봐 익명 요청에 상태를 알리지 않는다.
+    let body = match refuse_unaudited(&state, &parts, &template, body).await {
+        Ok(body) => body,
+        Err(e) => return e.into_response(),
+    };
     parts.extensions.insert(principal);
     next.run(Request::from_parts(parts, body)).await
+}
+
+/// 감사에 남는 `GET`: 미들웨어([`crate::audit::layer`])가 적는 것과 핸들러가 따로 적는 것
+/// (`record_action`·`record_stream`). OIDC 콜백은 로그인이라 뺀다.
+const AUDITED_READS: &[&str] = &[
+    "/vms/{key}/console",
+    "/principals",
+    "/cluster/state-backup/files/{name}",
+    "/vms/{key}/logs",
+    "/nodes/{key}/logs",
+    "/diagnose",
+    "/usage/export",
+    "/vm-exports/{key}/download/{token}",
+    "/file-restore/sessions/{id}/download/{token}",
+];
+
+/// 감사 로그에 남는 요청인지. 아무것도 바꾸지 않아 적지 않는 미리 확인과 업로드 조각은 아니다.
+pub(crate) fn audited(method: &Method, template: &str, path: &str) -> bool {
+    if matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS) {
+        return AUDITED_READS.contains(&template)
+            || (template == "/remotes/{key}/api/{*path}" && path.ends_with("/console"));
+    }
+    !crate::audit::quiet_route(method, template)
+}
+
+/// 설정이 `block`이고 이 노드가 감사 로그를 쓰지 못하면 감사에 남는 요청을 503으로 거절한다. 되돌리는 설정 하나
+/// ([`crate::settings::is_audit_unblock`])만 받는다 — 그것을 보려고 읽은 본문은 돌려준다.
+async fn refuse_unaudited(
+    state: &AppState,
+    parts: &axum::http::request::Parts,
+    template: &str,
+    body: axum::body::Body,
+) -> Result<axum::body::Body, ApiError> {
+    use orbivisor_types::settings::AuditOnFailure;
+    /// 되돌리는 설정의 본문은 이보다 훨씬 짧다.
+    const UNBLOCK_BYTES: usize = 1024;
+    let Some(failing) = state.audit.failing() else {
+        return Ok(body);
+    };
+    if !audited(&parts.method, template, parts.uri.path())
+        || crate::settings::current(&state.cluster)?
+            .spec
+            .audit()
+            .on_failure
+            != AuditOnFailure::Block
+    {
+        return Ok(body);
+    }
+    if parts.method == Method::PATCH
+        && template == "/settings"
+        && let Ok(bytes) = axum::body::to_bytes(body, UNBLOCK_BYTES).await
+        && crate::settings::is_audit_unblock(&bytes)
+    {
+        return Ok(bytes.into());
+    }
+    state.audit.count_refused();
+    let mut e = ApiError::new(
+        axum::http::StatusCode::SERVICE_UNAVAILABLE,
+        "audit_unavailable",
+        format!(
+            "this node cannot write its audit log ({}) and the cluster is set to refuse changes that cannot be recorded; use another node or fix the disk",
+            failing.reason.as_str()
+        ),
+    );
+    e.retry_after = Some(5);
+    Err(e)
 }
 
 #[cfg(test)]
