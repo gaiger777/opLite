@@ -836,7 +836,7 @@ it("lists only real screens in the table of contents", async () => {
     ["Notification targets", "/settings/notifications"],
     ["AI assistant", "/settings/ai"],
     ["Sign-in & two-factor", "/settings/security"],
-    ["Lockdown & host trust", "/settings/hardening"],
+    ["Lockdown, trust & audit", "/settings/hardening"],
     ["Certificates", "/settings/certificates"],
     ["Key providers", "/settings/key-providers"],
     ["Security check", "/security"],

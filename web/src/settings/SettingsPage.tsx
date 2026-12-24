@@ -17,6 +17,7 @@ import { trustCapable } from "@/nodes/trust";
 import { ClusterUpgradeSection } from "@/settings/ClusterUpgradeSection";
 import { SaveBar, SettingsDraftProvider } from "@/settings/draft";
 import { HaSection } from "@/settings/HaSection";
+import { AUDIT_HARDENING_FEATURE, AuditSection } from "@/settings/AuditSection";
 import { HostTrustSection } from "@/settings/HostTrustSection";
 import { PDU_FEATURE } from "@/settings/pdu";
 import { PduSection } from "@/settings/PduSection";
@@ -108,6 +109,13 @@ function LockdownSlot({ write, order }: { write: boolean; order: number }) {
   return <LockdownSection write={write} order={order} />;
 }
 
+/** 감사 기록 카드(계획 151): 모든 노드가 기능 `audit-hardening`을 알 때만 */
+function AuditSlot({ write, order }: { write: boolean; order: number }) {
+  const nodes = useList("node");
+  if (!clusterHas(nodes.data, AUDIT_HARDENING_FEATURE)) return null;
+  return <AuditSection write={write} order={order} />;
+}
+
 /** 스마트 PDU 카드(계획 123): 관리자이고 모든 노드가 기능 `pdu-power`를 알 때만 */
 function PduSlot({ write }: { write: boolean }) {
   const nodes = useList("node");
@@ -131,7 +139,7 @@ export const CHAPTERS = {
   // 클러스터 상태 백업(계획 143-2c)
   "/settings/state-backup": ["state-backup"],
   "/settings/resources": ["overcommit", "cpu", "migration"],
-  "/settings/hardening": ["lockdown", "host-trust"],
+  "/settings/hardening": ["lockdown", "host-trust", "audit"],
 } as const;
 export type Chapter = keyof typeof CHAPTERS;
 
@@ -169,7 +177,7 @@ function useRowCounts(root: HTMLElement | null) {
 /**
  * 설정의 장 하나(계획 80-8 — 설계 §6, 계획 110-9 — 설계 D6): 일반(`/settings` — 처음 설정 도우미·보고·모니터링·에너지),
  * 업데이트(`/settings/updates` — 채널·클러스터 업그레이드, 계획 118), 고가용성(`/settings/ha` — HA·과반), 자원·CPU
- * (`/settings/resources` — 할당 한도·CPU 모델·이동 입장 제어), 잠금·호스트 신뢰
+ * (`/settings/resources` — 할당 한도·CPU 모델·이동 입장 제어), 잠금·신뢰·감사
  * (`/settings/hardening`). 카드 안 줄(현재 값·기본값/권장/바꿈 배지·바꾸기), 아래 저장 막대 하나, 설정 찾기(`/` — 다른 장의 줄이면
  * 그 장으로 가서 연다), "바꾼 것만"(`?changed=1` — 기본값과 다른 줄만). 왼쪽 목차는 `SettingsLayout`이 그린다. 누구나 읽고
  * admin만 바꾼다. 구독은 따로 화면이다.
@@ -286,6 +294,7 @@ export function SettingsPage() {
           {has("pdus") && <PduSlot write={write} />}
           {has("lockdown") && <LockdownSlot write={write} order={9} />}
           {has("host-trust") && <HostTrustSlot write={write} order={10} />}
+          {has("audit") && <AuditSlot write={write} order={13} />}
         </div>
         <SaveBar />
       </div>

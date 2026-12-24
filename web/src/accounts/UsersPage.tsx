@@ -34,7 +34,7 @@ type User = components["schemas"]["UserView"];
 type Role = components["schemas"]["Role"];
 
 // `none`(계획 62): 전역 역할 없이 폴더·객체 grant로만 권한을 받는다.
-const ROLES: readonly Role[] = ["admin", "operator", "viewer", "none"];
+const ROLES: readonly Role[] = ["admin", "operator", "auditor", "viewer", "none"];
 
 /**
  * 사용자 목록. 감시할 수 없으므로 화면을 열 때와 바꾼 뒤에 다시 읽는다. 관리자가 아니면 읽을 수 없으므로

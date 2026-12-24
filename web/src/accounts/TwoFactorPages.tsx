@@ -300,7 +300,7 @@ export function AccountPage() {
   );
 }
 
-const POLICY_ROLES: readonly Role[] = ["admin", "operator", "viewer", "none"];
+const POLICY_ROLES: readonly Role[] = ["admin", "operator", "auditor", "viewer", "none"];
 
 /** 설정 › 보안: 2단계 인증 정책(전역 역할·영역, 패스키 RP ID) */
 export function SecurityPage() {

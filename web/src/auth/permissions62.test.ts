@@ -24,21 +24,25 @@ it("mirrors the server's builtin roles and kind privileges", () => {
   // VMware 이전·VM 내보내기(계획 72): vm.export는 operator에 없다.
   expect(builtinPrivileges("operator")).not.toContain("vm.export");
   // 백업 잠금(계획 78): backup.lock은 내장 admin에만 있다.
-  expect(PRIVILEGES.at(-9)).toBe("backup.lock");
-  expect(PRIVILEGES.at(-10)).toBe("vm.export");
+  expect(PRIVILEGES.at(-10)).toBe("backup.lock");
+  expect(PRIVILEGES.at(-11)).toBe("vm.export");
   expect(builtinPrivileges("operator")).not.toContain("backup.lock");
   // AI 도우미(계획 84): assistant.use는 admin·operator에 있고 viewer에는 없다.
-  expect(PRIVILEGES.at(-8)).toBe("assistant.use");
+  expect(PRIVILEGES.at(-9)).toBe("assistant.use");
   // 볼륨 붙이기·떼기(계획 88): vm.disk는 operator에 있다.
-  expect(PRIVILEGES.at(-7)).toBe("vm.disk");
+  expect(PRIVILEGES.at(-8)).toBe("vm.disk");
   // 흐름(계획 89): network.flows는 operator에 있고 viewer에는 없다.
-  expect(PRIVILEGES.at(-6)).toBe("network.flows");
+  expect(PRIVILEGES.at(-7)).toBe("network.flows");
   // 클러스터 사이 옮기기(계획 90): vm.fleet_move는 operator·viewer에 없다.
-  expect(PRIVILEGES.at(-5)).toBe("vm.fleet_move");
+  expect(PRIVILEGES.at(-6)).toBe("vm.fleet_move");
   // GPU 쓰기(계획 94): gpu.use는 operator에 있고 viewer에는 없다.
-  expect(PRIVILEGES.at(-4)).toBe("gpu.use");
+  expect(PRIVILEGES.at(-5)).toBe("gpu.use");
   // 호스트 폴더(계획 101): 서버 차례대로 마지막 셋. node_group.assign만 operator에 있다.
-  expect(PRIVILEGES.slice(-3)).toEqual(["node_group.assign", "node.maintain", "node.power"]);
+  expect(PRIVILEGES.slice(-4, -1)).toEqual(["node_group.assign", "node.maintain", "node.power"]);
+  // 감사 읽기(계획 151): audit.read가 마지막이고 admin과 auditor에만 있다. auditor는 viewer에 그것만 더한 것이다.
+  expect(PRIVILEGES.at(-1)).toBe("audit.read");
+  expect(builtinPrivileges("operator")).not.toContain("audit.read");
+  expect(builtinPrivileges("auditor")).toEqual([...builtinPrivileges("viewer"), "audit.read"]);
   expect(builtinPrivileges("operator")).toContain("node_group.assign");
   expect(builtinPrivileges("operator")).not.toContain("node.maintain");
   expect(builtinPrivileges("operator")).not.toContain("node.power");

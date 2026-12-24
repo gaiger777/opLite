@@ -509,6 +509,8 @@ export function subjectOf(kind: LeafKind): Subject {
     case "node_trust_unapproved":
     case "dhcp_failing":
     case "audit_chain_broken":
+    case "audit_write_failed":
+    case "audit_retention_short":
     case "security_advisory":
       return "node";
     case "gpu_pool_exhausted":

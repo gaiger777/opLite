@@ -39,7 +39,7 @@ import {
   requestOf,
 } from "@/realms/realms";
 
-const ROLES: readonly Role[] = ["admin", "operator", "viewer"];
+const ROLES: readonly Role[] = ["admin", "operator", "auditor", "viewer"];
 
 interface RealmWorld {
   /** 있는 영역 이름(만들 때) */

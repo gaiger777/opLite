@@ -453,7 +453,7 @@
     "settingsHa": "고가용성",
     "settingsStateBackup": "상태 백업",
     "settingsResources": "자원·CPU",
-    "settingsHardening": "잠금·호스트 신뢰",
+    "settingsHardening": "잠금·신뢰·감사",
     "imagesKeywords": "OS 이미지, qcow2, 클라우드 이미지, ISO, 설치 매체, 카탈로그, 이미지 라이브러리, image, iso, catalog"
   },
   "header": {
@@ -474,6 +474,7 @@
   "roles": {
     "admin": "관리자",
     "operator": "운영자",
+    "auditor": "감사자",
     "viewer": "조회자",
     "none": "공간 권한만"
   },
@@ -3950,7 +3951,7 @@
     "toc": "설정 목차"
   },
   "audit": {
-    "adminOnly": "관리자만 감사 로그를 읽을 수 있습니다.",
+    "adminOnly": "관리자와 감사자만 감사 로그를 읽을 수 있습니다.",
     "refresh": "새로고침",
     "range": "시간 범위",
     "ranges": {
@@ -3992,6 +3993,17 @@
       "anchorValue": "{{seq}}번",
       "checkedAt": "노드 자체 확인",
       "noAnchor": "아직 없음",
+      "key": "서명 키",
+      "keyOld": "옛 키(순번 {{seq}}부터)",
+      "failing": "쓰지 못하는 중",
+      "failReason": {
+        "write": "파일에 쓰지 못함",
+        "sync": "디스크에 내리지 못함",
+        "stopped": "쓰기가 멈춤",
+        "overflow": "대기열이 넘침",
+        "disk": "디스크 여유 부족",
+        "disabled": "노드 설정에서 끔"
+      },
       "rotated": "더 오래된 기록은 보관 한도를 넘어 지워졌습니다(정상).",
       "unchained": "업그레이드 전 기록 {{count}}줄은 해시가 없어 확인하지 않았습니다.",
       "problems": "찾은 문제",
@@ -4005,7 +4017,10 @@
         "restarted": "사슬 새로 시작",
         "truncated": "끝부분 잘림",
         "anchor_mismatch": "대조 기준과 다름",
-        "not_a_file": "보통 파일 아님"
+        "not_a_file": "보통 파일 아님",
+        "bad_signature": "서명이 틀림",
+        "unsigned": "서명 없음",
+        "unknown_key": "모르는 키로 서명"
       }
     }
   },
@@ -4676,6 +4691,8 @@
       "node_trust_unapproved": "노드 호스트 신뢰 승인 전",
       "dhcp_failing": "내장 DHCP 실패(노드)",
       "audit_chain_broken": "감사 로그 변조 의심(노드)",
+      "audit_write_failed": "감사 로그 저장 실패(노드)",
+      "audit_retention_short": "감사 로그 보존 기간 부족(노드)",
       "security_advisory": "알려진 취약점(노드)"
     },
     "metric": {
@@ -4736,6 +4753,8 @@
       "node_power_off": "노드 전원 꺼짐",
       "dhcp_failing": "내장 DHCP 실패(노드)",
       "audit_chain_broken": "감사 로그 변조 의심(노드)",
+      "audit_write_failed": "감사 로그 저장 실패(노드)",
+      "audit_retention_short": "감사 로그 보존 기간 부족(노드)",
       "security_advisory": "알려진 취약점(노드)",
       "flow_denied": "막힌 연결(흐름)",
       "gpu_ecc_uncorrectable": "GPU 고칠 수 없는 ECC 오류",

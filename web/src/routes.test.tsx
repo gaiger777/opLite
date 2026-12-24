@@ -222,7 +222,7 @@ it.each([
       "Notification targets",
       "AI assistant",
       "Sign-in & two-factor",
-      "Lockdown & host trust",
+      "Lockdown, trust & audit",
       "Certificates",
       "Key providers",
       "Security check",

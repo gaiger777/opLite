@@ -257,12 +257,18 @@ it("does not read the log for other roles", async () => {
   try {
     renderPage(<AuditPage />, { as: { ...ADMIN, role: "operator" } });
     expect(
-      await screen.findByText("Only administrators can read the audit log."),
+      await screen.findByText("Only administrators and auditors can read the audit log."),
     ).toBeInTheDocument();
     expect(audit).toEqual([]);
   } finally {
     server.events.removeListener("request:start", seen);
   }
+});
+
+it("reads the log for an auditor", async () => {
+  mockAudit({ entries: [] });
+  renderPage(<AuditPage />, { as: { ...ADMIN, role: "auditor" } });
+  expect(await screen.findByText("No audit entries in this range.")).toBeInTheDocument();
 });
 
 it("names the balancer's automatic moves and shows what moved", async () => {

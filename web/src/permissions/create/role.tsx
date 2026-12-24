@@ -37,7 +37,7 @@ type RoleRequest =
   | { name: string; privileges: string[]; description: string }
   | { privileges: string[]; description: string };
 
-const RESERVED = ["admin", "operator", "viewer", "none"];
+const RESERVED = ["admin", "operator", "auditor", "viewer", "none"];
 
 /** 권한 영역(접두사)별 — `system`·`vm`·`backup`… */
 export const PRIVILEGE_AREAS: { id: string; privileges: Privilege[] }[] = (() => {

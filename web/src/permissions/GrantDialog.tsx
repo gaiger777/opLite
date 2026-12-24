@@ -7,7 +7,7 @@ import { Link } from "react-router";
 import { toast } from "sonner";
 
 import { api, ApiError, call } from "@/api/client";
-import type { AccessRole, RoleRef } from "@/api/types";
+import type { AccessRole, Role, RoleRef } from "@/api/types";
 import type { Target } from "@/auth/permissions";
 import { usePermissions } from "@/auth/usePermissions";
 import { FormDialog } from "@/components/FormDialog";
@@ -29,7 +29,7 @@ function roleKey(role: AccessRole) {
 
 function roleRef(role: AccessRole): RoleRef {
   return role.builtin
-    ? { type: "builtin", role: role.name as "admin" | "operator" | "viewer" }
+    ? { type: "builtin", role: role.name as Exclude<Role, "none"> }
     : { type: "custom", id: role.id! };
 }
 

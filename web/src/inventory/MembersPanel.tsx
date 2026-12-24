@@ -56,7 +56,7 @@ export function memberRole(grant: Grant): SpaceRole | null {
     return null;
   }
   const role = g.role.role;
-  return role === "none" ? null : role;
+  return SPACE_ROLES.find((r) => r === role) ?? null;
 }
 
 /** 역할 셋 가운데 이 공간에 줄 수 있는 것(서버의 위임 상승 막기와 같은 셈) */

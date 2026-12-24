@@ -235,6 +235,7 @@ orbivisorctl grant add --group dc-ops --role host-ops --on host:/rack-a   # dc-o
 | `alert.read` · `alert.manage` | 경보 보기 · 경보 규칙 쓰기(루트) |
 | `node.maintain` · `node.power` · `node_group.assign` | 노드 유지보수·비우기·얼림 풀기 · 노드 대기·깨우기·전원 시험 · VM을 그 노드 그룹에 놓기(계획 101 — [호스트 폴더](#호스트-폴더와-공간-전용-노드-그룹)) |
 | `cluster.read` | 노드·클러스터·설정·HA·배치·Ceph·원격 읽기, 노드·클러스터 지표, Prometheus |
+| `audit.read` | 감사 로그 읽기·무결성 확인(루트 — 계획 151). `cluster.admin`이 있으면 이것 없이도 읽는다 |
 | `cluster.admin` | 계정·영역·남의 토큰·알림 대상·감사 로그·설정·노드·HA·배치·Ceph·원격 쓰기, 사용자 정의 역할·그룹·루트 grant |
 | `assistant.use` | [AI 운영 도우미](assistant.md)에 묻기·대화·제안 승인·사용량 보기(루트 — 계획 84, 내장 `viewer`에 없음). 도우미가 읽는 범위는 그 사람의 읽기 권한 그대로이고, 제안의 적용은 승인한 사람의 권한으로 보통 API를 탄다. 도우미 설정은 `cluster.admin` |
 
@@ -246,7 +247,11 @@ orbivisorctl grant add --group dc-ops --role host-ops --on host:/rack-a   # dc-o
 |---|---|
 | `admin` | 전부 |
 | `operator` | `system.read`·`cluster.read`·`alert.read`, `vm.*` 8개(`vm.dedicated` 빼고), `backup.*` 4개(`backup.file_restore` 빼고), `storage.allocate`, `network.assign`, `assistant.use`(`vm.export` 없음) |
+| `auditor` | `viewer`의 권한에 `audit.read`(감사자 — 바꾸는 권한 없음, 계정·권한 목록은 보지 못함) |
 | `viewer` | `system.read`·`cluster.read`·`alert.read`(`assistant.use` 없음 — 도우미는 토큰 비용이 들어 따로 준다) |
+
+`auditor`는 모든 노드가 새 판일 때만 줄 수 있다(**409** `cluster_upgrading`). 같은 이름의 사용자 정의 역할이 이미 있으면 그 역할이 이름을
+차지하므로 지운 뒤에 쓸 수 있다(**409** `role_name_taken`).
 
 내장 역할은 예전 역할과 뜻이 같다. 사용자의 전역 역할(`user create --role`)은 "루트에 그 내장 역할 grant"로 읽으므로 grant가
 하나도 없는 클러스터는 예전과 똑같이 동작한다. 새 전역 역할 **`none`**은 권한이 없다 — 폴더 grant로만 일하는 사용자에게 준다.
@@ -260,13 +265,13 @@ orbivisorctl grant add --group dc-ops --role host-ops --on host:/rack-a   # dc-o
 orbivisorctl role create team-admin \
   --privileges vm.create,vm.delete,vm.config,vm.power,vm.console,vm.snapshot,inventory.folder,inventory.move,inventory.quota,permission.modify \
   --description "팀 폴더 관리자"
-orbivisorctl role list                         # 내장 셋 + 사용자 정의
+orbivisorctl role list                         # 내장 넷 + 사용자 정의
 orbivisorctl role set team-admin --privileges vm.power,vm.console    # 이 역할을 건 모든 grant가 바로 바뀐다
 orbivisorctl role delete team-admin            # grant가 쓰고 있으면 409 role_in_use
 ```
 
-역할 만들기·바꾸기·지우기는 `cluster.admin`, 읽기는 로그인한 누구나다(위임자가 고른다). 이름 `admin`·`operator`·`viewer`·
-`none`은 예약이고 설명은 256자까지다. 모르는 권한 이름은 **400**이다.
+역할 만들기·바꾸기·지우기는 `cluster.admin`, 읽기는 로그인한 누구나다(위임자가 고른다). 이름 `admin`·`operator`·`auditor`·
+`viewer`·`none`은 예약이고 설명은 256자까지다. 모르는 권한 이름은 **400**이다.
 
 ### 그룹과 외부 그룹
 
@@ -407,7 +412,7 @@ orbivisorctl token list                        # SCOPE 열
   할당량을 본다. CD-ROM에 넣는 ISO는 그 풀을 읽을 수 있어야 하고(못 보면 **404**), 마이그레이션의 `pool`과 새 복제
   대상(`replication`)의 풀(없으면 디스크마다 같은 이름의 풀)은 그 풀의 `storage.allocate`가 필요하다. 복제·배포는 확인한 폴더에 들고(작업이 기다리는 사이 원본을 옮겨도), 스냅샷 되돌리기는 VM의 지금
   폴더를 둔다. 원격 클러스터로 백업 보내기(`backup replicate`, 백업 작업의 원격 대상)는 루트 `cluster.admin`이다(받는 쪽은 폴더를
-  버리고 루트에 두므로 그쪽의 모든 읽기 사용자에게 보인다). 감사 로그는 루트 `cluster.admin`, 콘솔은 `vm.console`이다(열린 콘솔은
+  버리고 루트에 두므로 그쪽의 모든 읽기 사용자에게 보인다). 감사 로그는 루트 `audit.read`, 콘솔은 `vm.console`이다(열린 콘솔은
   권한을 잃으면 — grant 빼기, 다른 폴더로 옮기기 — 2초 안에 닫힌다).
 - **작업의 요청자.** API 요청이 만든 작업(Task)은 레이블 `requested-by`에 요청한 사용자 id를 갖는다(스케줄러·HA·정리 작업이 만든
   작업에는 없다).
@@ -614,7 +619,7 @@ orbivisorctl user list                         # 2FA 열
   `folder`로만 한다.
 - 템플릿 탭에는 트리가 없다. 웹 트리에는 줄마다의 ⋯ 메뉴·우클릭 메뉴가 없다(폴더를 고른 뒤 가운데 머리의 ⋯를 쓴다). 할당량을
   넘은 폴더의 주의 점도 아직 없다.
-- 위임자는 폴더의 기록 탭을 보지 못한다(감사 로그 읽기는 루트 `cluster.admin`).
+- 위임자는 폴더의 기록 탭을 보지 못한다(감사 로그 읽기는 루트 `audit.read`).
 - 볼륨·ISO·이미지·가져오기·백업 복원·템플릿 배포 단추는 그 권한이 **어디에든** 있으면 보이고, 그 객체에서 되는지는 서버가 정한다
   (주인 VM·풀을 화면에서 정확히 셈하기 어려워서).
 - 패스키는 증명(attestation)·MDS를 보지 않고, CLI에서 쓸 수 없고, IP 주소로 연 웹에서 쓸 수 없다. SMS·이메일 코드, OIDC의 `amr`

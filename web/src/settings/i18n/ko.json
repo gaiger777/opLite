@@ -14,7 +14,7 @@
       "subscription": "라이선스",
       "ha": "고가용성",
       "resources": "자원·CPU",
-      "hardening": "잠금·호스트 신뢰"
+      "hardening": "잠금·신뢰·감사"
     },
     "change": "바꾸기",
     "close": "접기",
@@ -372,6 +372,37 @@
         "overridden": "풀림(비상)",
         "error": "오류: {{error}}"
       }
+    },
+    "audit": {
+      "title": "감사 로그",
+      "sub": "노드마다 저장",
+      "retention": "보존 기간",
+      "retentionShort": "이 기간이 지난 감사 로그는 지웁니다. 지운 범위도 기록에 남습니다.",
+      "retentionNone": "파일 크기로 지움",
+      "daysLabel": "일(90~3650)",
+      "retentionHelp": "한 번 정하면 없앨 수 없고 90일보다 짧게 할 수 없습니다. 디스크가 모자라도 90일이 안 된 기록은 지우지 않습니다.",
+      "badDays": "90부터 3650까지의 수를 씁니다.",
+      "onFailure": "기록하지 못할 때",
+      "onFailureShort": "노드가 감사 로그를 디스크에 쓰지 못하는 동안 요청을 어떻게 할지 정합니다.",
+      "modes": {
+        "continue": "계속",
+        "block": "막기"
+      },
+      "modeHint": {
+        "continue": "요청을 그대로 받고 경보를 냅니다. 줄은 메모리에 쥐고 있다가 다시 씁니다.",
+        "block": "기록할 수 없으면 바꾸는 요청을 받지 않습니다."
+      },
+      "blockWarning": "막기로 하면 디스크가 차거나 고장 난 노드는 바꾸는 요청과 콘솔 열기를 거절합니다. 도는 VM과 HA, 보기는 그대로입니다. 그 노드에서도 이 설정을 계속으로 되돌릴 수 있습니다.",
+      "nodes": "노드 상태",
+      "working": "기록 중",
+      "failing": "쓰지 못함: {{reason}}",
+      "short": "기간을 채우지 못함",
+      "kept": "{{size}} 보관",
+      "change": "감사 로그",
+      "days_one": "{{count}}일",
+      "days_other": "{{count}}일",
+      "daysLeft_one": "약 {{count}}일 뒤 디스크가 참",
+      "daysLeft_other": "약 {{count}}일 뒤 디스크가 참"
     },
     "hostTrust": {
       "title": "호스트 신뢰",

@@ -297,6 +297,7 @@
     "roleSummary": {
       "admin": "클러스터의 모든 것",
       "operator": "내장 · VM·백업 전부, 네트워크 붙이기, 풀에 디스크",
+      "auditor": "내장 · 조회자에 감사 로그 읽기·확인",
       "viewer": "내장 · 목록·상세·지표만"
     },
     "grantsHere_one": "권한(여기서 준 것)",

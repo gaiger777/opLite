@@ -27,7 +27,7 @@ import { validName } from "@/vms/form";
 type Role = components["schemas"]["Role"];
 
 /** 클러스터 역할(설계 §5.2 차례 — 공간 권한만이 먼저) */
-const ROLES: readonly Role[] = ["none", "viewer", "operator", "admin"];
+const ROLES: readonly Role[] = ["none", "viewer", "auditor", "operator", "admin"];
 
 export interface UserValues {
   name: string;

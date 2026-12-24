@@ -453,7 +453,7 @@
     "settingsHa": "High availability",
     "settingsStateBackup": "State backup",
     "settingsResources": "Resources & CPU",
-    "settingsHardening": "Lockdown & host trust",
+    "settingsHardening": "Lockdown, trust & audit",
     "imagesKeywords": "OS image, qcow2, cloud image, ISO, installer, catalog, image library"
   },
   "header": {
@@ -474,6 +474,7 @@
   "roles": {
     "admin": "Administrator",
     "operator": "Operator",
+    "auditor": "Auditor",
     "viewer": "Viewer",
     "none": "Workspace access only"
   },
@@ -3950,7 +3951,7 @@
     "toc": "Settings contents"
   },
   "audit": {
-    "adminOnly": "Only administrators can read the audit log.",
+    "adminOnly": "Only administrators and auditors can read the audit log.",
     "refresh": "Refresh",
     "range": "Time range",
     "ranges": {
@@ -3992,6 +3993,17 @@
       "anchorValue": "#{{seq}}",
       "checkedAt": "node self-check",
       "noAnchor": "None yet",
+      "key": "Signing key",
+      "keyOld": "Older key (from entry {{seq}})",
+      "failing": "Not being written",
+      "failReason": {
+        "write": "the file cannot be written",
+        "sync": "the disk did not accept the data",
+        "stopped": "the writer stopped",
+        "overflow": "the queue is full",
+        "disk": "not enough disk space",
+        "disabled": "turned off in the node configuration"
+      },
       "rotated": "Older entries were removed by log rotation (normal).",
       "unchained": "{{count}} entries from before the upgrade have no hash and were not checked.",
       "problems": "Problems found",
@@ -4005,7 +4017,10 @@
         "restarted": "Chain restarted",
         "truncated": "End cut off",
         "anchor_mismatch": "Differs from reference",
-        "not_a_file": "Not a regular file"
+        "not_a_file": "Not a regular file",
+        "bad_signature": "Signature does not match",
+        "unsigned": "Not signed",
+        "unknown_key": "Signed with an unknown key"
       }
     }
   },
@@ -4676,6 +4691,8 @@
       "node_trust_unapproved": "Node not approved for host trust",
       "dhcp_failing": "Built-in DHCP failing (node)",
       "audit_chain_broken": "Audit log tampering suspected (node)",
+      "audit_write_failed": "Audit log not being written (node)",
+      "audit_retention_short": "Audit log retention at risk (node)",
       "security_advisory": "Known vulnerability (node)"
     },
     "metric": {
@@ -4736,6 +4753,8 @@
       "node_power_off": "Node powered off",
       "dhcp_failing": "Built-in DHCP failing (node)",
       "audit_chain_broken": "Audit log tampering suspected (node)",
+      "audit_write_failed": "Audit log not being written (node)",
+      "audit_retention_short": "Audit log retention at risk (node)",
       "security_advisory": "Known vulnerability (node)",
       "flow_denied": "Denied connections (flows)",
       "gpu_ecc_uncorrectable": "GPU uncorrectable ECC errors",

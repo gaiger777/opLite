@@ -9,7 +9,8 @@ import { useList } from "@/api/live";
 import type { AuditEntry, Task } from "@/api/types";
 import { AuditVerifySheet } from "@/audit/AuditVerifySheet";
 import { auditOutcome, auditTarget, describeAudit } from "@/audit/describe";
-import { usePrincipal } from "@/auth/AuthProvider";
+import { usePermissions } from "@/auth/usePermissions";
+import { readsAudit } from "@/layout/nav";
 import { CopyButton } from "@/components/CopyButton";
 import { focusBack } from "@/components/focusBack";
 import { type Column, DataTable, useIsPhone } from "@/components/data-table/DataTable";
@@ -154,14 +155,13 @@ function sinceOf(range: Range): string {
 }
 
 /**
- * 모든 노드의 감사 로그. admin만 읽는다. 자동으로 다시 읽지 않고, 범위·거르기를 바꾸거나 새로고침할 때
+ * 모든 노드의 감사 로그. 관리자와 감사자(`audit.read`)만 읽는다. 자동으로 다시 읽지 않고, 범위·거르기를 바꾸거나 새로고침할 때
  * 읽는다(그때의 지금부터 범위를 잰다).
  */
 export function AuditPage() {
   const { t } = useTranslation();
-  const me = usePrincipal();
   const phone = useIsPhone();
-  const admin = me.role === "admin";
+  const reader = readsAudit(usePermissions());
   // 거르기는 주소에(`?status=&user=&range=&q=` — 다른 기록 화면과 같은 막대, "적용" 없이 바로)
   const state = useTableState("audit", FILTER_KEYS);
   const range = (Object.keys(RANGES) as Range[]).find((r) => r === state.get("range")) ?? "24h";
@@ -204,11 +204,11 @@ export function AuditPage() {
           },
         }),
       ),
-    enabled: admin,
+    enabled: reader,
   });
 
-  // 메뉴에 없지만 주소로 직접 들어올 수 있다. admin이 아니면 읽지 않고 안내한다.
-  if (!admin) {
+  // 메뉴에 없지만 주소로 직접 들어올 수 있다. 읽을 수 없으면 묻지 않고 안내한다.
+  if (!reader) {
     return (
       <div className="flex flex-col gap-4">
         <PageHeader nav="/audit" help="audit" intro={t("help.audit.intro")} />

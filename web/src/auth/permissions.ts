@@ -103,6 +103,8 @@ export const PRIVILEGES = [
   "node_group.assign",
   "node.maintain",
   "node.power",
+  // 감사 로그 읽기·확인(계획 151, 루트만). 내장 admin과 auditor에 있다. 서버 차례대로 마지막이다.
+  "audit.read",
 ] as const;
 export type Privilege = (typeof PRIVILEGES)[number];
 
@@ -247,6 +249,8 @@ export function builtinPrivileges(role: Role): readonly Privilege[] {
       return PRIVILEGES;
     case "operator":
       return OPERATOR;
+    case "auditor":
+      return [...VIEWER, "audit.read"];
     case "viewer":
       return VIEWER;
     case "none":

@@ -72,6 +72,25 @@ function NodeResult({ node }: { node: AuditNodeVerify }) {
               <span className="text-muted-foreground">{t("audit.verify.noAnchor")}</span>
             )}
           </Fact>
+          {(node.keys ?? []).length > 0 && (
+            <Fact label={t("audit.verify.key")}>
+              {(node.keys ?? []).map((k, i, all) => (
+                <span key={k.from_seq} className="block font-mono text-xs break-all">
+                  {k.fingerprint}
+                  {i < all.length - 1 && (
+                    <span className="ml-1.5 font-sans text-muted-foreground">
+                      {t("audit.verify.keyOld", { seq: k.from_seq })}
+                    </span>
+                  )}
+                </span>
+              ))}
+            </Fact>
+          )}
+          {node.anchor?.failing && (
+            <Fact label={t("audit.verify.failing")}>
+              {t(`audit.verify.failReason.${node.anchor?.failing.reason}`)}
+            </Fact>
+          )}
         </dl>
       )}
       {checked && node.starts_after_rotation && (

@@ -6,7 +6,8 @@ import { Link, useSearchParams } from "react-router";
 import { call, useApi } from "@/api/client";
 import { useList } from "@/api/live";
 import type { AuditEntry, Task } from "@/api/types";
-import { usePrincipal } from "@/auth/AuthProvider";
+import { usePermissions } from "@/auth/usePermissions";
+import { readsAudit } from "@/layout/nav";
 import { EntrySummary } from "@/audit/AuditPage";
 import { auditOutcome, auditTarget, describeAudit } from "@/audit/describe";
 import { type Column, DataTable } from "@/components/data-table/DataTable";
@@ -64,7 +65,7 @@ const RESULT_TONE: Record<Result, StatusTone> = {
 export function ActivityPage() {
   const { t } = useTranslation();
   const api = useApi();
-  const admin = usePrincipal().role === "admin";
+  const reader = readsAudit(usePermissions());
   const [params, setParams] = useSearchParams();
   const range: Range = RANGES.find((r) => r === params.get("period")) ?? "24h";
   const state = useTableState("activity", FILTER_KEYS);
@@ -81,7 +82,7 @@ export function ActivityPage() {
       call(
         api.GET("/audit", { params: { query: { since: String(Date.now() - PERIODS[range]) } } }),
       ),
-    enabled: admin,
+    enabled: reader,
   });
   const names = useMemo(() => new Map((vms.data ?? []).map((vm) => [vm.id, vm.name])), [vms.data]);
   const taskById = useMemo(
@@ -185,7 +186,7 @@ export function ActivityPage() {
     },
   ];
   const query = {
-    isPending: tasks.isPending || changes.isPending || (admin && audit.isPending),
+    isPending: tasks.isPending || changes.isPending || (reader && audit.isPending),
     isError: tasks.isError && changes.isError,
     error: tasks.error ?? changes.error,
   };
@@ -207,7 +208,7 @@ export function ActivityPage() {
           {
             id: "kind",
             label: t("activity.kind"),
-            options: (["task", "change", ...(admin ? ["audit" as const] : [])] as Kind[]).map(
+            options: (["task", "change", ...(reader ? ["audit" as const] : [])] as Kind[]).map(
               (k) => ({ value: k, label: t(`activity.kinds.${k}`) }),
             ),
             test: (row, value) => row.kind === value,

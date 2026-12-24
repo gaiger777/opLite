@@ -13,6 +13,8 @@ export interface NavPage {
   key: string;
   kind?: Kind;
   admin?: boolean;
+  /** 감사 로그를 읽는 사람만(`readsAudit`) */
+  audit?: boolean;
   anywhere?: Privilege;
   /** 볼 수 있는 폴더(폴더 자체의 `system.read`)가 하나라도 있거나 루트 `system.read`가 있을 때만(통합 폴더 화면 — 계획 83) */
   folders?: boolean;
@@ -118,7 +120,7 @@ export const GROUPS: NavGroup[] = [
             kind: "apply-set",
             keywords: "nav.applySetsKeywords",
           },
-          { to: "/audit", key: "nav.audit", admin: true },
+          { to: "/audit", key: "nav.audit", audit: true },
         ],
         badge: "failedTasks",
       },
@@ -484,10 +486,16 @@ export type Gate = Pick<Permissions, "has" | "reads" | "anywhere" | "foldersAllo
   present?(what: NonNullable<NavPage["present"]>): boolean;
 };
 
+/** 감사 로그를 읽는지: `audit.read`(감사자), 또는 그 권한이 생기기 전의 `cluster.admin` 역할(서버도 같다 — 계획 151) */
+export function readsAudit(gate: Pick<Permissions, "has">) {
+  return gate.has("audit.read") || gate.has("cluster.admin");
+}
+
 export function pageVisible(page: NavPage, gate: Gate) {
   return (
     (!page.kind || gate.reads(page.kind)) &&
     (!page.admin || gate.has("cluster.admin")) &&
+    (!page.audit || readsAudit(gate)) &&
     (!page.anywhere || gate.anywhere(page.anywhere)) &&
     (!page.folders || gate.has("system.read") || gate.foldersAllowing("system.read").length > 0) &&
     (!page.nodes ||

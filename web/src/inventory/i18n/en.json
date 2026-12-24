@@ -297,6 +297,7 @@
     "roleSummary": {
       "admin": "Everything in the cluster",
       "operator": "Built in · VMs, backups, networks and disks",
+      "auditor": "Built in · viewer plus reading and verifying the audit log",
       "viewer": "Built in · lists, details and charts only"
     },
     "grantsHere_one": "grant here",

@@ -9,7 +9,7 @@ import { toast } from "sonner";
 import { useUsers } from "@/accounts/UsersPage";
 import { api, call } from "@/api/client";
 import { useList } from "@/api/live";
-import type { AccessRole, Grant, GrantTarget, PrincipalRef, RoleRef } from "@/api/types";
+import type { AccessRole, Grant, GrantTarget, PrincipalRef, Role, RoleRef } from "@/api/types";
 import { type Target } from "@/auth/permissions";
 import { usePrincipal } from "@/auth/AuthProvider";
 import { usePermissions } from "@/auth/usePermissions";
@@ -522,7 +522,7 @@ function ChangeRoleDialog({
           body: {
             principal: grant.spec.principal,
             role: role.builtin
-              ? { type: "builtin", role: role.name as "admin" | "operator" | "viewer" }
+              ? { type: "builtin", role: role.name as Exclude<Role, "none"> }
               : { type: "custom", id: role.id! },
             target: grant.spec.target,
             propagate: spread,
@@ -662,7 +662,7 @@ export function AddGrantDialog({
     const [type, value] = role.split(":") as ["builtin" | "custom", string];
     const roleRef: RoleRef =
       type === "builtin"
-        ? { type: "builtin", role: value as "admin" | "operator" | "viewer" }
+        ? { type: "builtin", role: value as Exclude<Role, "none"> }
         : { type: "custom", id: value };
     try {
       await call(

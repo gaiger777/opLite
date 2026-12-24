@@ -405,6 +405,10 @@
       "audit": {
         "chain-started": "감사 로그 해시 사슬 시작",
         "chain-broken": "감사 로그 해시 사슬 깨짐 — 변조 의심",
+        "signing-key": "감사 로그 서명 키 알림",
+        "recovered": "감사 로그 다시 쓰기 시작",
+        "retention": "감사 로그 보존 기간 적용",
+        "expired": "보존 기간이 지난 감사 로그 지움",
         "dropped": "감사 항목 버림(쓰기 밀림)",
         "suppressed": "인증 없는 요청 줄여 적음"
       },

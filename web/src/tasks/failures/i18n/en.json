@@ -539,6 +539,14 @@
       "cause": "While checking its own audit log hash chain (at start and every hour), the node found changed, missing or inserted lines, or a log shorter than the reference kept in the cluster. Someone may have edited the audit log on the node.",
       "fix": "Open Verify integrity on the audit page to see the file and line, and compare them with the copies sent to syslog (journald, rsyslog) or your SIEM. Investigate root access to that node. The alert clears when a later check finds no problems (for example after the lines rotate away)."
     },
+    "audit_write_failed": {
+      "cause": "The node cannot write its audit log to disk: the disk is full, file or directory permissions changed, the disk reports errors, or the audit log is turned off in the node configuration. Entries are kept in memory and written again, but if the node stops they remain only in the system log and SIEM copies.",
+      "fix": "Check free space, the permissions of the audit directory and the health of the disk on the node. Once fixed, writing resumes by itself and the alert clears. If Settings > Lockdown, trust & audit is set to block, the node refuses changes until then; you can switch back to continue in an emergency."
+    },
+    "audit_retention_short": {
+      "cause": "The disk of the node cannot hold the audit log for the configured time: at the current rate it fills up too early, or older entries were already removed early to free space.",
+      "fix": "Add disk space on the node or move other data away. Also send the log to a SIEM or system log server, and shorten the retention under Settings > Lockdown, trust & audit if you must (down to 90 days). Entries newer than 90 days are never removed, even when space is short."
+    },
     "security_advisory": {
       "cause": "The imported advisory file has high or critical advisories whose range covers a component version this node reports (QEMU, kernel, OVS, OVN, swtpm, …).",
       "fix": "See the fixed versions under Known vulnerabilities on the security check page. Drain the nodes one at a time, upgrade the package and bring the node back (guide docs/guide/patching.md). The alert clears when the node reports the new version."

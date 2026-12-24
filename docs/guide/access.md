@@ -513,14 +513,15 @@ orbivisorctl -o json audit --since 7d            # 응답 그대로(항목의 �
   일의 결과는 Task에).
 - **파일.** `{data_dir}/audit/audit.log`(패키지는 `/var/lib/orbivisor/audit/audit.log`). 디렉터리는 0700, 파일은 0600이다.
   요청은 디스크를 기다리지 않는다: 쓰기 스레드가 덧붙이고 1초마다 묶어 `fsync`한다. 줄을 더하면 `max_file_mib`를
-  넘을 때 `audit.log` → `audit.log.1` → `.2` …로 밀고, 지금 파일을 포함해 `max_files`개를 넘는 가장 오래된 것을 지운다.
+  넘을 때 `audit.log` → `audit.log.1` → `.2` …로 민다. 언제 지우는지는 아래 "보존"에 있다(기간을 정하지 않았으면 지금 파일을 포함해
+  `max_files`개를 넘는 가장 오래된 것).
   쓰기가 밀려 대기열(1만 개)이 차면 항목을 버리고, 다음 항목 앞에 `"action":"audit.dropped"`, `"detail":"<N> entries
   dropped"` 항목을 적는다. 인증 없는 항목(인증 실패·로그인 실패·익명, `user`가 `null`)은 IP마다 1분에 60개까지만
   적고(IPv6는 /64 네트워크 하나로 센다), 넘친 것은 그 1분 창이 끝나고 1초 안에(또는 orbivisord를 멈출 때)
   `"action":"audit.suppressed"`, `"ip"`(IPv6면 `<네트워크>/64`), `"detail":"<N> unauthenticated requests
   not recorded since <창 시작 RFC 3339>"` 항목으로 수만 남긴다(IP는 1만 개까지 세고, 넘치면 가장 오래된 것의
   수를 바로 적고 버린다). 인증된 요청은 한도가 없다. orbivisord가 열 때 디렉터리는 0700, 파일은 0600으로 다시 맞추고,
-  `audit.log`가 심볼릭 링크면 열지 않으며(orbivisord가 시작하지 않음), `max_files`를 줄였으면 넘는 옛 파일을 지운다.
+  `audit.log`가 심볼릭 링크면 열지 않으며(orbivisord가 시작하지 않음), 클러스터 설정을 읽기 전에는 어떤 파일도 지우지 않는다.
 - **journald.** 같은 JSON을 tracing 대상 `opl_audit`(INFO)로도 내보낸다. 패키지의 orbivisord는 systemd 서비스라 journald에
   `… INFO opl_audit: {"id":…}` 줄로 남는다(`journalctl -u orbivisord -g opl_audit`). `RUST_LOG`를 바꿀 때는 `opl_audit=info`가
   남게 한다(파일은 `RUST_LOG`와 상관없다). orbivisord는 로그가 터미널로 갈 때만 색 코드를 넣으므로 journald 줄에는 색 코드가
@@ -538,8 +539,8 @@ orbivisorctl -o json audit --since 7d            # 응답 그대로(항목의 �
   ```
 
   `systemctl restart rsyslog` 뒤 바꾸는 요청 하나를 보내 수집 서버에 줄이 오는지 본다.
-- **읽기.** `GET /api/v1/audit?since&until&user&node&action&limit`(루트 `cluster.admin` — admin만, 다른 역할과 폴더 권한만 있는 사용자는 **403**)는 받은 노드가
-  위트니스가 아닌 모든 멤버의 감사 로그를 읽어(자기 파일은 직접, 다른 노드는 노드 사이 RPC로 노드마다 5초 제한)
+- **읽기.** `GET /api/v1/audit?since&until&user&node&action&limit`(루트 `audit.read` — `admin`·`auditor`, 그리고 `cluster.admin`이 든 역할. 그 밖의 역할과 폴더 권한만 있는 사용자는 **403**)는 받은 노드가
+  위트니스가 아닌 모든 멤버의 감사 로그를 읽어(자기 파일은 직접, 다른 노드는 노드 사이 RPC로 노드마다 5초 제한, 24시간을 넘는 범위면 30초)
   시간 내림차순으로 합친다. `since`·`until`은 유닉스 밀리초나 RFC 3339(기본: 지금까지 24시간, 양 끝 포함), `user`·
   `node`는 정확히 같은 이름, `action`은 `action`이나 `path`에 든 문자열이다. `limit`은 1~5000(기본 200), 아니거나 시각이
   틀리면 **400** `invalid_request`다. 응답은 `{"entries":[…],"unreachable":["node3"],"disabled":["node4"],"truncated":false}`:
@@ -549,7 +550,7 @@ orbivisorctl -o json audit --since 7d            # 응답 그대로(항목의 �
   on: node4`, `note: more entries match; narrow the range or raise --limit`을 쓴다(`-o json`이면 쓰지 않는다). 표의
   `TARGET`은 대상이 없으면 `detail`(로그인의 `username=…`, `audit.dropped`의 수)이다. 기간 `--since`(`1h` 등)와 `--until`은
   함께 줄 수 없다(`a relative --since cannot be combined with --until; give a time` — `--since`에 시각을 준다).
-- **웹.** 관리 › 감사 로그(admin에게만 보인다 — 같은 묶음의 변경 기록·코드로 관리(YAML)는 [웹 화면](web-ui.md#변경-기록코드로-관리yaml인증서-화면)): 시간 범위(지난 1시간·24시간·7일, 기본 24시간), 사용자·동작 입력(적용을
+- **웹.** 관리 › 감사 로그(감사 로그를 읽을 수 있는 사람에게만 보인다 — 같은 묶음의 변경 기록·코드로 관리(YAML)는 [웹 화면](web-ui.md#변경-기록코드로-관리yaml인증서-화면)): 시간 범위(지난 1시간·24시간·7일, 기본 24시간), 사용자·동작 입력(적용을
   눌러야 거른다), 표(시각은 브라우저의 지역 시간, 동작 이름 — "VM web 켜기", 동작 이름에 대상이 없으면 대상 열, 결과는 성공·실패와
   까닭·미리 보기(바꾼 것 없음)·시작함과 그 작업의 지금 상태(서랍 링크), 실패는 경고 색), 읽지 못한 노드 경고,
   감사 로그를 끈 노드 안내와 잘림 안내, 행을 누르면 항목 JSON. 자동으로 다시 읽지 않는다(새로고침 버튼). 다시 읽기가
@@ -567,11 +568,44 @@ orbivisorctl -o json audit --since 7d            # 응답 그대로(항목의 �
     닻에는 디스크에 남은 가장 오래된 사슬 줄(`oldest_seq`)도 적어 앞부분을 지운 것(회전이 아닌데)도 잡는다. 닻은 뒤로 가지 않고, 깨진
     표시는 같은 기준으로 다시 볼 때 통과해야(대개 증거가 회전으로 밀려난 뒤) 풀린다. orbivisord를 멈출 때 마지막 닻을 적는다. 닻 뒤
     1분 안의 꼬리는 닻만으로는 잡지 못한다 — 바깥 사본(SIEM)과 견준다. 보통 파일이 아닌 것(링크 등)은 `not_a_file`로 알리고 건너뛴다.
-  - **확인.** `orbivisorctl audit verify`(admin, `GET /api/v1/audit/verify` — 노드마다 노드 사이 RPC로 읽어 확인, 60초 제한)는 노드마다
+  - **확인.** `orbivisorctl audit verify`(`audit.read`, `GET /api/v1/audit/verify` — 노드마다 노드 사이 RPC로 읽어 확인, 10분 제한)는 노드마다
     `ok`·`broken`·`unsupported`(옛 노드)·`unreachable`·`disabled`와 범위·닻·문제(50개까지, 전체 수 `problem_count`)를 보이고, 깨진 노드가
     있으면 종료 코드 1이다. `--path <파일|폴더>`는 서버 없이 사본을 확인한다(폴더면 `audit.log*`를 오래된 것부터 — SIEM에서 받은 사본이나
     백업 확인에). 웹: 관리 › 감사 로그의 "무결성 확인".
+  - 노드 스스로의 확인은 1시간마다 새로 생긴 부분만, 하루에 한 번 전체를 읽는다.
   - 해시 없이 쓰는 옛 판으로 내리면 그 뒤 줄이 사슬 밖이라 `broken`으로 보인다. 모든 노드가 기능 `audit-chain`을 알 때 닻·경보를 쓴다.
+
+- **서명(계획 151).** 줄마다 노드 인증서의 개인 키로 서명한 `sig`(ECDSA P-256)를 `hash` 앞에 단다. 어느 키인지는 파일 첫머리와 키가
+  바뀔 때 적는 `audit.signing-key` 줄(인증서 PEM)이 알린다. 확인은 그 인증서를 이 클러스터의 CA가 그 노드에 냈는지까지 본다. 문제
+  종류는 `bad_signature`(서명이 틀림)·`unsigned`(서명이 있던 뒤에 없는 줄)·`unknown_key`(알리지 않은 키나 다른 CA의 키)다. 다른
+  클러스터에 있던 때의 옛 키는 `trusted: false`로 보이기만 하고 문제가 아니다(뒤의 믿는 서명이 그 줄들을 해시로 덮는다).
+  - 떼어 온 사본: `orbivisorctl audit verify --path <파일|폴더> --ca ca.pem`. CA 대신 `--key-fingerprint sha256:…`로 키를 못 박을 수
+    있고, `--every-signature`는 마지막만이 아니라 모든 줄의 서명을 본다(느림).
+  - 서명은 노드 키로 하므로 **그 노드의 root는 막지 못한다**(키를 읽을 수 있다). 사본을 본 사람이 어느 노드가 쓴 것인지 확인하고, 키 없이
+    고친 것을 드러내는 것이 목적이다. root를 의심하면 닻과 바깥 사본(SIEM)으로 견준다.
+- **저장 실패(계획 151).** 디스크가 차거나 쓰기·`fsync`가 실패하면 아직 디스크에 없는 줄을 그대로 쥐고 1초마다 다시 쓴다. 기다리는 항목은
+  1만 개까지이고 넘으면 `audit.dropped`의 수만 남는다. 다시 쓰이면 `audit.recovered`(까닭·시작 때·거절한 요청 수)를 적는다. 그동안
+  경보 `audit_write_failed`(critical)가 울린다. 감사 로그를 끈 노드도 같은 경보다.
+  - 설정 `audit.on_failure`: `continue`(기본 — 요청을 그대로 처리)나 `block`. **`block`**이면 쓰지 못하는 노드가 감사에 남는 요청(바꾸는
+    요청, 콘솔 열기 등)을 **503** `audit_unavailable`(`Retry-After: 5`)로 거절한다. 보통 읽기와 로그인·로그아웃, 도는 VM, HA는 그대로다.
+    다른 노드로 보낸 요청도 그대로 된다.
+  - 되돌리기: 막힌 노드에서도 `{"audit":{"on_failure":"continue"}}`**만** 담은 `PATCH /settings`는 받는다
+    (`orbivisorctl settings set audit.on_failure=continue`). 이 줄도 기다렸다가 적힌다.
+  - `block`은 모든 노드가 감사 로그를 쓰고 있을 때만 켜진다(아니면 **409** `audit_not_ready`).
+  - **남는 틈.** 요청은 `fsync`를 기다리지 않으므로 실패를 알아채기 전의 1초쯤은 처리된 뒤 메모리에만 있을 수 있다. 그때 노드가 꺼지면
+    journald·SIEM 사본에만 남는다.
+- **보존(계획 151).** 설정 `audit.retention_days`(90~3650일)를 정하면 가장 새 줄도 그만큼 지난 파일만 지운다. 새 클러스터는 365일로
+  시작하고, 업그레이드한 클러스터는 정할 때까지 예전처럼 파일 수(`max_files`)로 지운다. **한 번 정하면 없애거나 90일보다 짧게 할 수
+  없다**(**400**). `orbivisorctl settings set audit.retention_days=365`.
+  - 켜거나 바꾸면 `audit.retention`, 지울 때마다 지운 범위를 `audit.expired`(`from_seq to_seq from to reason`)로 적는다. 이 기록 없이 앞
+    파일이 사라지면 확인이 `missing`으로 잡는다.
+  - 감사 로그는 클러스터 상태(Raft)와 같은 디스크에 있다. 빈 자리가 바닥(2 GiB와 5 % 가운데 큰 것) 아래면 `continue`는 90일이 지난 것만
+    일찍 지우고(`reason=disk`) 그래도 모자라 512 MiB 아래가 되면 쓰기를 멈춘다. `block`은 일찍 지우지 않고 바닥에서 막는다. 90일이 안 된
+    파일은 어느 쪽도 지우지 않는다.
+  - 지금 속도로 기간을 채우지 못할 것 같으면 경보 `audit_retention_short`(warning)가 울린다. 노드마다 보관량과 예상은 웹의 설정 ›
+    잠금·신뢰·감사에 있다.
+  - **옛 판으로 내리기 전에 복사한다.** 옛 판은 이 설정을 몰라 켤 때 `max_files`를 넘는 파일을 지운다. `{data_dir}/audit`을 먼저 다른 곳에
+    복사한다.
 
 설정(노드마다, 생략하면 아래 기본값):
 
@@ -579,7 +613,7 @@ orbivisorctl -o json audit --since 7d            # 응답 그대로(항목의 �
 [audit]
 enabled = true       # 끄면 이 노드는 파일도 journald 줄도 남기지 않는다
 max_file_mib = 16    # 한 파일의 최대 크기(MiB, 1~256 — 읽을 때 파일을 통째로 메모리에 올린다)
-max_files = 8        # 지금 파일을 포함해 남기는 파일 수(1 이상). 0이면 orbivisord가 시작하지 않는다
+max_files = 8        # 지금 파일을 포함해 남기는 파일 수(1 이상, 보존 기간을 정하면 쓰지 않음). 0이면 orbivisord가 시작하지 않는다
 ```
 
 감사 디렉터리를 만들거나 파일을 열지 못하면 orbivisord가 시작하지 않는다. orbivisord를 멈출 때는 API를 닫은 뒤 남은 항목을 쓰고
@@ -588,9 +622,8 @@ max_files = 8        # 지금 파일을 포함해 남기는 파일 수(1 이상)
 - **한계.** 꺼진 노드의 기록은 그 노드가 돌아와야 보이고, 디스크를 잃으면 사라진다(journald 전달로 보완한다). 해시
   사슬은 고친 것을 드러낼 뿐 막지는 못하고, 노드의 root는 닻 뒤의 꼬리를 통째로 다시 쓸 수 있다(바깥 사본과 견줘 확인한다). 롤링 업그레이드 중 옛 orbivisord 노드는 `unreachable`이다.
   orbivisord가 갑자기 죽으면 대기열에 남은 항목을, 전원이 나가면 마지막 1초쯤을 잃을 수 있다. 버린 항목은 수만 남는다.
-  파일 쓰기가 실패하면(디스크가 참 등) orbivisord 로그에 경고만 남기고 요청은 그대로 처리한다. 리버스 프록시 뒤에서는
-  `ip`가 프록시 주소다. 콘솔은 연 것만 적고 닫은 때와 입력은 적지 않는다. 알림과 날짜로 지우기는 없다(크기와 개수로만
-  지운다). 위트니스 노드는 API가 없어 감사 로그도 없다. 인증 없는 요청은 IP(IPv6는 /64)마다 1분에 60개까지만 적고 나머지는
+  리버스 프록시 뒤에서는
+  `ip`가 프록시 주소다. 콘솔은 연 것만 적고 닫은 때와 입력은 적지 않는다. 위트니스 노드는 API가 없어 감사 로그도 없다. 인증 없는 요청은 IP(IPv6는 /64)마다 1분에 60개까지만 적고 나머지는
   창이 끝나고 1초 안에 적히는 `audit.suppressed`의 수만 남는다(같은 IP에서 많은 로그인 실패가 오면 그 시각·이름은
   다 남지 않는다). 각 문자열 필드는 512바이트까지만 적는다. 로그인의 사용자 이름 칸에 비밀번호를 잘못 넣으면 이름 형식(1~63자의 영문 소문자·숫자·`-`)이면
   `username=<그 값>`으로 그대로 적힌다. 감사 로그를 끈 노드는 `disabled`로 보일 뿐 그 노드의 요청은 어디에도 남지 않는다.

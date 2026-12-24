@@ -19,6 +19,10 @@ const RESULT: AuditVerifyResponse = {
       unchained: 3,
       starts_after_rotation: false,
       anchor: { seq: 118, hash: "ab", at: 1761192200000, checked_at: 1761192217104 },
+      keys: [
+        { fingerprint: "sha256:aa11", from_seq: 1, trusted: false },
+        { fingerprint: "sha256:bb22", from_seq: 60, trusted: true },
+      ],
       problems: [],
       problem_count: 0,
     },
@@ -113,4 +117,13 @@ it("does not call unchecked nodes intact", async () => {
   mockApis({ nodes: [RESULT.nodes[0]!] });
   await userEvent.click(within(sheet).getByRole("button", { name: "Check again" }));
   expect(await within(sheet).findByText("The audit logs of all nodes are intact.")).toBeVisible();
+});
+
+it("shows the signing key of a node and marks the older one", async () => {
+  mockApis();
+  renderPage(<AuditPage />);
+  await userEvent.click(await screen.findByRole("button", { name: "Verify integrity" }));
+  const nodeA = await screen.findByRole("region", { name: "node-a" });
+  expect(within(nodeA).getByText("sha256:bb22")).toBeInTheDocument();
+  expect(within(nodeA).getByText(/sha256:aa11/)).toHaveTextContent("Older key (from entry 1)");
 });

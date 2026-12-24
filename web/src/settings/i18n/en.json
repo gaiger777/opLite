@@ -14,7 +14,7 @@
       "subscription": "License",
       "ha": "High availability",
       "resources": "Resources & CPU",
-      "hardening": "Lockdown & host trust"
+      "hardening": "Lockdown, trust & audit"
     },
     "change": "Change",
     "close": "Close",
@@ -372,6 +372,37 @@
         "overridden": "Released (emergency)",
         "error": "Error: {{error}}"
       }
+    },
+    "audit": {
+      "title": "Audit log",
+      "sub": "Stored on each node",
+      "retention": "Retention",
+      "retentionShort": "Audit entries older than this are removed. What was removed is recorded too.",
+      "retentionNone": "Removed by file size",
+      "daysLabel": "Days (90 to 3650)",
+      "retentionHelp": "Once set it cannot be removed or go below 90 days. Entries newer than 90 days are kept even when disk space is short.",
+      "badDays": "Enter a number from 90 to 3650.",
+      "onFailure": "When entries cannot be written",
+      "onFailureShort": "What happens to requests while a node cannot write its audit log to disk.",
+      "modes": {
+        "continue": "Continue",
+        "block": "Block"
+      },
+      "modeHint": {
+        "continue": "Accept requests and raise an alert. Entries are kept in memory and written again.",
+        "block": "Refuse changes that cannot be recorded."
+      },
+      "blockWarning": "With block, a node whose disk is full or broken refuses changes and console sessions. Running VMs, HA and viewing are not affected. You can still switch this setting back to continue on that node.",
+      "nodes": "Nodes",
+      "working": "Recording",
+      "failing": "Not written: {{reason}}",
+      "short": "Cannot keep the full time",
+      "kept": "{{size}} kept",
+      "change": "Audit log",
+      "days_one": "{{count}} day",
+      "days_other": "{{count}} days",
+      "daysLeft_one": "disk full in about {{count}} day",
+      "daysLeft_other": "disk full in about {{count}} days"
     },
     "hostTrust": {
       "title": "Host trust",

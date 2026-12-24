@@ -5582,7 +5582,9 @@ enum SettingsCmd {
     /// 비우면 없음), `cpu.auto_flags`(true|false), `cpu.mask`(모든 VM에서 숨길 플래그, 쉼표로 여럿, 비우면 없음 — 다음 전원
     /// 껐다 켜기부터), `cpu.force=true`(고정 기준을 켤 수 없는 노드가 있어도), `overcommit.cpu`(공유 CPU 스레드 하나에
     /// 내줄 vCPU 배수 1.0~16.0), `overcommit.memory`(보통 메모리 대비 배수 0.5~1.5 — 1.0을 넘으면
-    /// `--acknowledge-memory-risk`), `overcommit=on`(한도를 켬 — 처음이면 추천값 ×4.0·×1.0), `overcommit=off`(한도 없는 옛 동작)
+    /// `--acknowledge-memory-risk`), `overcommit=on`(한도를 켬 — 처음이면 추천값 ×4.0·×1.0), `overcommit=off`(한도 없는 옛 동작),
+    /// `audit.on_failure`(감사 로그를 쓰지 못할 때 continue|block — 막힌 노드에서는 `audit.on_failure=continue` 하나만 준다),
+    /// `audit.retention_days`(감사 로그 보존 90~3650일, 한 번 정하면 없앨 수 없음)
     Set {
         /// 예: `updates.channel=testing`, `web_origins=https://portal.example.com`,
         /// `api_names=orbivisor.example.com,192.168.0.200`, `voters=3`, `shutdown_policy=migrate`,
@@ -5645,6 +5647,8 @@ const SETTING_KEYS: &[&str] = &[
     "overcommit",
     "overcommit.cpu",
     "overcommit.memory",
+    "audit.on_failure",
+    "audit.retention_days",
 ];
 
 /// 오버커밋 배수(`4`, `4.0`, `1.25`, `x4`, `×1.5`)를 백분율 정수로. 서버는 1 % 단위로 저장하므로 소수 둘째 자리보다 잘게
@@ -5832,6 +5836,13 @@ fn settings_set_body(values: &[String], current_two_factor: &Value) -> anyhow::R
                     "memory_pct"
                 };
                 body["overcommit"][field] = json!(overcommit_pct(key, v)?);
+            }
+            "audit.on_failure" => body["audit"]["on_failure"] = json!(v.trim()),
+            "audit.retention_days" => {
+                let n: u32 = v.trim().parse().map_err(|_| {
+                    anyhow::anyhow!("audit.retention_days must be a number 90-3650 (got {v:?})")
+                })?;
+                body["audit"]["retention_days"] = json!(n);
             }
             _ => bail!("unknown setting {key}; known: {}", SETTING_KEYS.join(", ")),
         }
@@ -21878,7 +21889,7 @@ datastore1  db/db.vmx        error: memsize is missing  -          -    -       
         let err = settings_set_body(&["updates.mirror=x".into()], &Value::Null).unwrap_err();
         assert_eq!(
             err.to_string(),
-            "unknown setting updates.mirror; known: updates.channel, web_origins, api_names, voters, shutdown_policy, ha_reserve, ha_start_concurrency, ha_flap.count, ha_flap.window_secs, ha_flap.premigrate, dr_max_parallel, two_factor, two_factor.roles, two_factor.realms, two_factor.rp_id, cpu.baseline, cpu.pinned, cpu.auto_flags, cpu.mask, cpu.force, overcommit, overcommit.cpu, overcommit.memory"
+            "unknown setting updates.mirror; known: updates.channel, web_origins, api_names, voters, shutdown_policy, ha_reserve, ha_start_concurrency, ha_flap.count, ha_flap.window_secs, ha_flap.premigrate, dr_max_parallel, two_factor, two_factor.roles, two_factor.realms, two_factor.rp_id, cpu.baseline, cpu.pinned, cpu.auto_flags, cpu.mask, cpu.force, overcommit, overcommit.cpu, overcommit.memory, audit.on_failure, audit.retention_days"
         );
         let err = settings_set_body(&["updates.channel".into()], &Value::Null).unwrap_err();
         assert_eq!(
@@ -21949,6 +21960,16 @@ datastore1  db/db.vmx        error: memsize is missing  -          -    -       
             json!({ "two_factor": {} })
         );
         assert!(settings_set_body(&["two_factor=on".into()], &current).is_err());
+        // 막힌 노드가 받는 본문 그대로여야 한다(계획 151-2).
+        assert_eq!(
+            settings_set_body(&["audit.on_failure=continue".into()], &Value::Null).unwrap(),
+            json!({ "audit": { "on_failure": "continue" } })
+        );
+        assert_eq!(
+            settings_set_body(&["audit.retention_days=180".into()], &Value::Null).unwrap(),
+            json!({ "audit": { "retention_days": 180 } })
+        );
+        assert!(settings_set_body(&["audit.retention_days=".into()], &Value::Null).is_err());
     }
 
     /// `settings get`은 spec을 `키: 값` 줄로, `-o json`이면 리소스 그대로 보인다. `set`은 PATCH한다.

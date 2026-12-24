@@ -8,10 +8,16 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 내장 역할 셋과 사용자 정의 역할. 로그인한 누구나 본다(grant를 주는 위임자가 고른다). */
+        /**
+         * 내장 역할과 사용자 정의 역할. 로그인한 누구나 본다(grant를 주는 위임자가 고른다). 옛 사용자 정의 역할 `auditor`가 있으면
+         *     내장 `auditor`는 줄 수 없으므로 빠진다.
+         */
         get: operations["list_access_roles"];
         put?: never;
-        /** 사용자 정의 역할을 만든다(`cluster.admin`). 이름 `admin`·`operator`·`viewer`·`none`은 400, 모르는 권한 이름은 400. */
+        /**
+         * 사용자 정의 역할을 만든다(`cluster.admin`). 이름 `admin`·`operator`·`viewer`·`auditor`·`none`은 400, 모르는 권한
+         *     이름은 400.
+         */
         post: operations["create_access_role"];
         delete?: never;
         options?: never;
@@ -790,7 +796,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * 모든 노드의 감사 로그를 새 것부터 읽는다. admin만 읽는다. 읽지 못한 노드는 `unreachable`에,
+         * 모든 노드의 감사 로그를 새 것부터 읽는다. 루트의 `audit.read`(admin·auditor)가 있어야 한다. 읽지 못한 노드는
+         *     `unreachable`에,
          *     감사 로그를 끈 노드는 `disabled`에, `limit`보다 많으면 잘라 `truncated`다.
          */
         get: operations["list_audit"];
@@ -810,7 +817,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * 모든 노드의 감사 로그 해시 사슬을 확인한다(계획 127-1). 감사 로그 읽기와 같은 권한(루트의 `cluster.admin`)이다. 노드마다
+         * 모든 노드의 감사 로그 해시 사슬을 확인한다(계획 127-1). 감사 로그 읽기와 같은 권한(루트의 `audit.read`)이다. 노드마다
          *     Raft 노드 상태의 닻(`audit`)과도 견준다. 확인을 모르는 옛 노드는 `unsupported`, 닿지 않으면 `unreachable`, 감사 로그를
          *     끈 노드는 `disabled`다. 모든 파일을 읽으므로 몇 초 걸릴 수 있다.
          */
@@ -2887,9 +2894,9 @@ export interface paths {
         };
         /**
          * 원인 찾기: 증상(대상과 상태로 고름), 점검 순서(문제·정상·모름·건너뜀), 사건 시각 앞뒤 15분 시간표(이른 것부터). 대상을 볼 수
-         *     없으면 404. 시간표에는 부르는 사람이 볼 수 있는 것만 넣고, 감사와 노드 로그 오류 줄(많아야 50줄, 가림)은 루트
-         *     `cluster.admin`만 받는다. 아무것도 쓰지 않는다(노드 로그를 읽으면 감사 `node.logs.read` 한 줄). 사용자마다 로그 읽기와 함께
-         *     초당 5번(넘으면 429 `rate_limited`).
+         *     없으면 404. 시간표에는 부르는 사람이 볼 수 있는 것만 넣고, 감사 줄은 루트 `audit.read`, 노드 로그 오류 줄(많아야
+         *     50줄, 가림)은 루트 `cluster.admin`이 있어야 받는다. 아무것도 쓰지 않는다(노드 로그를 읽으면 감사 `node.logs.read` 한 줄).
+         *     사용자마다 로그 읽기와 함께 초당 5번(넘으면 429 `rate_limited`).
          */
         get: operations["get_diagnose"];
         put?: never;
@@ -9632,7 +9639,7 @@ export interface components {
         };
         /** @description 역할(내장 또는 사용자 정의) */
         AccessRoleView: {
-            /** @description 내장 역할(`admin`·`operator`·`viewer`)이면 참이고 바꿀 수 없다. */
+            /** @description 내장 역할(`admin`·`operator`·`viewer`·`auditor`)이면 참이고 바꿀 수 없다. */
             builtin: boolean;
             description: string;
             /**
@@ -10828,6 +10835,12 @@ export interface components {
         } | {
             /** @enum {string} */
             kind: "security_advisory";
+        } | {
+            /** @enum {string} */
+            kind: "audit_write_failed";
+        } | {
+            /** @enum {string} */
+            kind: "audit_retention_short";
         };
         /**
          * @description 비교
@@ -11240,14 +11253,20 @@ export interface components {
              * @description 노드가 자기 로그 전체를 마지막으로 확인한 때(유닉스 밀리초, 켤 때와 1시간마다). 아직 없으면 0
              */
             checked_at?: number;
+            /** @description 지금 감사 로그를 쓰지 못하면 그때와 까닭(계획 151-2, 경보 `audit_write_failed`) */
+            failing?: components["schemas"]["AuditFailing"];
             /** @description 그 줄의 해시 */
             hash: string;
+            /** @description 닻 줄에 서명한 키의 지문(계획 151-1). 모든 노드가 `audit-hardening`을 알릴 때만 쓴다. */
+            key?: string;
             /**
              * Format: int64
              * @description 그때 남은 가장 오래된 사슬 줄의 `seq`(회전으로 바뀐다). 이보다 뒤에서 시작하는 로그는 앞 줄이 지워진 것이다
              *     (닻 뒤에 회전했으면 빼고). 옛 닻에는 없다.
              */
             oldest_seq?: number;
+            /** @description 기간 보존의 상태(계획 151-3, 경보 `audit_retention_short`). 기간을 정하지 않았으면 없다. */
+            retention?: components["schemas"]["AuditRetention"];
             /**
              * Format: int64
              * @description 디스크에 쓴(fsync한) 마지막 줄의 `seq`
@@ -11318,6 +11337,17 @@ export interface components {
             /** Format: uuid */
             user_id?: string | null;
         };
+        /** @enum {string} */
+        AuditFailReason: "write" | "sync" | "stopped" | "overflow" | "disk" | "disabled";
+        /** @description 감사 로그를 쓰지 못하는 상태 */
+        AuditFailing: {
+            reason: components["schemas"]["AuditFailReason"];
+            /**
+             * Format: int64
+             * @description 시작한 때(유닉스 밀리초)
+             */
+            since: number;
+        };
         /** @description 노드 하나의 사슬 확인 결과 */
         AuditNodeVerify: {
             /** @description 견준 닻(Raft 노드 상태 `audit`). 없으면 닻 없이 확인했다. */
@@ -11331,6 +11361,8 @@ export interface components {
             error?: string;
             /** Format: int64 */
             first_seq?: number;
+            /** @description 줄에 서명한 키(계획 151-1) */
+            keys?: components["schemas"]["ChainKey"][];
             /** Format: int64 */
             last_seq?: number;
             node: string;
@@ -11351,6 +11383,11 @@ export interface components {
             unchained: number;
         };
         /**
+         * @description 노드가 감사 로그를 쓰지 못할 때 그 노드의 API가 하는 일
+         * @enum {string}
+         */
+        AuditOnFailure: "continue" | "block";
+        /**
          * @description 상태 번호와 다른 결과
          * @enum {string}
          */
@@ -11365,6 +11402,51 @@ export interface components {
             truncated: boolean;
             /** @description 읽지 못한 노드의 이름(정렬) */
             unreachable: string[];
+        };
+        /** @description 노드에 남은 감사 로그와 디스크 예상(1시간마다) */
+        AuditRetention: {
+            /**
+             * Format: int64
+             * @description 감사 로그 파일의 크기 합(바이트)
+             */
+            bytes: number;
+            /**
+             * Format: int32
+             * @description 지난 7일의 속도로 디스크 바닥에 닿기까지 남은 날. 닿지 않을 만큼 넉넉하면(3650일 넘음) 없다.
+             */
+            days_left?: number;
+            /**
+             * Format: int64
+             * @description 남은 가장 오래된 줄의 시각(유닉스 밀리초)
+             */
+            oldest_at: number;
+            /** @description 정한 기간을 채우지 못한다: 기한 전에 바닥에 닿을 것이거나 디스크 때문에 일찍 지웠다. */
+            short: boolean;
+        };
+        /** @description 감사 기록 설정(계획 151) */
+        AuditSettings: {
+            /** @description 노드가 감사 로그를 쓰지 못할 때 */
+            on_failure?: components["schemas"]["AuditOnFailure"];
+            /**
+             * Format: int32
+             * @description 감사 기록을 남기는 기간(일, 90~3650). 지난 것은 지운다. 한 번 정하면 없앨 수 없다. 없으면(업그레이드한 클러스터) 노드 설정의
+             *     파일 수(`[audit] max_files`)로 지운다.
+             */
+            retention_days?: number;
+        };
+        /** @description 감사 기록 설정에서 바꿀 것(계획 151) */
+        AuditSettingsPatch: {
+            /**
+             * @description 노드가 감사 로그를 쓰지 못할 때: `continue`(계속) 또는 `block`(그 노드의 감사에 남는 요청을 503 `audit_unavailable`로
+             *     거절). 지금 쓰지 못하거나 감사 로그를 끈 노드가 있으면 `block`은 409 `audit_not_ready`다. 막힌 노드에서도
+             *     `{"audit":{"on_failure":"continue"}}`만 담은 요청은 받는다.
+             */
+            on_failure?: components["schemas"]["AuditOnFailure"];
+            /**
+             * Format: int32
+             * @description 감사 기록을 남기는 기간(일, 90~3650). 한 번 정하면 없앨 수 없다(`null`은 400).
+             */
+            retention_days?: number;
         };
         /** @description 요청의 대상(라우트 템플릿의 첫 경로 조각과 첫 매개변수 값) */
         AuditTarget: {
@@ -12821,6 +12903,21 @@ export interface components {
             max?: (number | null)[];
             min?: (number | null)[];
         };
+        /** @description 줄에 서명한 키 하나(키 알림마다) */
+        ChainKey: {
+            /** @description 공개 키의 지문 `sha256:<16진수>` */
+            fingerprint: string;
+            /**
+             * Format: int64
+             * @description 이 키의 알림 줄 `seq`
+             */
+            from_seq: number;
+            /**
+             * @description 이 클러스터의 CA가 이 노드에 낸 인증서인지. 다른 클러스터에 있던 때의 옛 키는 거짓이고, 뒤의 믿는 서명이 그 줄들을
+             *     덮으므로 문제가 아니다. CA 없이 확인했으면 없다.
+             */
+            trusted?: boolean;
+        };
         /** @description 사슬 문제 하나 */
         ChainProblem: {
             /** @description 파일 이름(`audit.log.2`). 닻 문제는 없다. */
@@ -12843,7 +12940,7 @@ export interface components {
          * @description 사슬 문제의 종류
          * @enum {string}
          */
-        ChainProblemKind: "modified" | "missing" | "reordered" | "inserted" | "unparsable" | "restarted" | "truncated" | "anchor_mismatch" | "not_a_file";
+        ChainProblemKind: "modified" | "missing" | "reordered" | "inserted" | "unparsable" | "restarted" | "truncated" | "anchor_mismatch" | "not_a_file" | "bad_signature" | "unsigned" | "unknown_key";
         ChallengeKind: {
             /** @enum {string} */
             kind: "http01";
@@ -20397,7 +20494,7 @@ export interface components {
         /** @description 목록과 그 목록이 반영하는 revision. `GET /api/v1/watch?since=<revision>`으로 이어서 구독한다. */
         List_AccessRoleView: {
             items: {
-                /** @description 내장 역할(`admin`·`operator`·`viewer`)이면 참이고 바꿀 수 없다. */
+                /** @description 내장 역할(`admin`·`operator`·`viewer`·`auditor`)이면 참이고 바꿀 수 없다. */
                 builtin: boolean;
                 description: string;
                 /**
@@ -23639,7 +23736,7 @@ export interface components {
             group?: string;
             /** @default true */
             propagate: boolean;
-            /** @description built-in role (admin, operator, viewer) or access role name */
+            /** @description built-in role (admin, operator, viewer, auditor) or access role name */
             role: string;
             /** @description "/", a folder "vm:/path" (vm, network, storage) or an object "vm/name" */
             target: string;
@@ -31099,6 +31196,11 @@ export interface components {
                  */
                 api_tokens?: components["schemas"]["ApiTokenPolicy"];
                 /**
+                 * @description 감사 기록 설정(계획 151). 없으면 기본값이고 쓰지 않아 옛 노드도 설정을 계속 푼다(API는 기능 `audit-hardening`이 모두 있을
+                 *     때만 받는다).
+                 */
+                audit?: components["schemas"]["AuditSettings"];
+                /**
                  * @description 게스트 CPU 클러스터 기준과 숨김 목록(계획 63). 없으면 기준 없음·숨김 없음이고 쓰지 않아 옛 노드도 설정을 계속
                  *     푼다.
                  */
@@ -32199,7 +32301,7 @@ export interface components {
             confirm: string;
         };
         /** @enum {string} */
-        Role: "admin" | "operator" | "viewer" | "none";
+        Role: "admin" | "operator" | "viewer" | "auditor" | "none";
         /** @description 전역 역할이 있는 사용자 */
         RoleHolder: {
             /** Format: uuid */
@@ -32992,6 +33094,8 @@ export interface components {
              *     토큰은 바꾸지 않는다(새로 만들 때·교체할 때 걸린다).
              */
             api_tokens?: components["schemas"]["ApiTokenPolicy"];
+            /** @description 감사 기록(계획 151)에서 바꿀 것. 모든 노드가 `audit-hardening`을 알아야 한다(409 `cluster_upgrading`). */
+            audit?: components["schemas"]["AuditSettingsPatch"];
             /**
              * @description 게스트 CPU(계획 63): 클러스터 기준 모드·고정 기준·자동 플래그·숨김 목록. 준 칸만 바꾼다. 실행 중 VM은 다음 전원
              *     껐다 켜기까지 그대로이고 응답의 `affected_running_vms`가 그 수다. 모든 노드가 `cpu-models`를 알아야 한다.
@@ -33134,6 +33238,11 @@ export interface components {
              *     옛 노드도 설정을 계속 푼다(API는 기능 `api-token-policy`가 모두 있을 때만 받는다).
              */
             api_tokens?: components["schemas"]["ApiTokenPolicy"];
+            /**
+             * @description 감사 기록 설정(계획 151). 없으면 기본값이고 쓰지 않아 옛 노드도 설정을 계속 푼다(API는 기능 `audit-hardening`이 모두 있을
+             *     때만 받는다).
+             */
+            audit?: components["schemas"]["AuditSettings"];
             /**
              * @description 게스트 CPU 클러스터 기준과 숨김 목록(계획 63). 없으면 기준 없음·숨김 없음이고 쓰지 않아 옛 노드도 설정을 계속
              *     푼다.
@@ -39036,7 +39145,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description id or name (admin, operator and viewer are the built-in roles) */
+                /** @description id or name (admin, operator, viewer and auditor are the built-in roles) */
                 key: string;
             };
             cookie?: never;
