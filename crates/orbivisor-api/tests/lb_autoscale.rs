@@ -636,3 +636,57 @@ async fn settings_are_checked() {
     );
     rig.after(10).await;
 }
+
+/// 부하 분산기만 읽을 수 있는 사용자에게는 복제 이름·까닭이 보이지 않는다(목록·하나).
+#[tokio::test]
+async fn clones_are_hidden_from_users_who_cannot_see_the_source() {
+    let mut rig = Rig::start().await;
+    rig.scale_out().await;
+    let made = ok(rig
+        .admin
+        .post(
+            "/tokens",
+            json!({ "name": "reader", "scope": { "privileges": ["system.read"],
+                "targets": [{ "type": "object", "kind": "load-balancer", "id": rig.lb().id }] } }),
+        )
+        .await);
+    let user = Client {
+        base: rig.env.base.clone(),
+        http: reqwest::Client::new(),
+        token: Some(made["secret"].as_str().unwrap().into()),
+    };
+    let name = rig.clone().name;
+    for path in ["/load-balancers/front", "/load-balancers"] {
+        let seen = rig.admin.get(path).await.1.to_string();
+        assert!(seen.contains(&name), "{path}: {seen}");
+        let seen = user.get(path).await.1.to_string();
+        assert!(seen.contains("front"), "{path}: {seen}");
+        assert!(!seen.contains(&name), "{path}: {seen}");
+    }
+}
+
+/// 복제가 붙어 있어도, 매니페스트에 자동 확장이 없어도 드리프트가 아니고 적용해도 설정·복제가 남는다. 내보낸 원본은 VM 이름이다.
+#[tokio::test]
+async fn manifests_do_not_drift() {
+    let mut rig = Rig::start().await;
+    rig.scale_out().await;
+    let one = rig.admin.get("/manifests/LoadBalancer/front").await.1;
+    assert_eq!(one["spec"]["autoscale"]["source"], "web", "{one}");
+    assert_eq!(
+        one["spec"]["listeners"][0]["members"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let plan = |doc: Value| {
+        rig.admin
+            .post("/apply?dry_run=true", json!({ "documents": [doc] }))
+    };
+    let same = plan(one.clone()).await.1;
+    assert_eq!(same["summary"]["unchanged"], 1, "{same}");
+    let mut without = one;
+    without["spec"].as_object_mut().unwrap().remove("autoscale");
+    let same = plan(without).await.1;
+    assert_eq!(same["summary"]["unchanged"], 1, "{same}");
+}
