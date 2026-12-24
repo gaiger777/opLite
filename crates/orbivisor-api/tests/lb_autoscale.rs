@@ -13,6 +13,7 @@ use orbivisor_types::load_balancer::{LoadBalancer, LoadBalancerSpec};
 use orbivisor_types::metrics::{
     HistoryQuery, HistoryReply, MetricsQuery, MetricsScope, VmSample, VmSeries,
 };
+use orbivisor_types::network::NetworkSpec;
 use orbivisor_types::node::{LB_AUTOSCALE, NodeSpec};
 use orbivisor_types::resource::Resource;
 use orbivisor_types::runtime::ImageFormat;
@@ -642,12 +643,15 @@ async fn settings_are_checked() {
 async fn clones_are_hidden_from_users_who_cannot_see_the_source() {
     let mut rig = Rig::start().await;
     rig.scale_out().await;
+    let network = rig.env.cluster.get_by_name::<NetworkSpec>("t1");
+    let network = network.unwrap().unwrap().id;
     let made = ok(rig
         .admin
         .post(
             "/tokens",
-            json!({ "name": "reader", "scope": { "privileges": ["system.read"],
-                "targets": [{ "type": "object", "kind": "load-balancer", "id": rig.lb().id }] } }),
+            json!({ "name": "reader", "scope": { "privileges": ["system.read", "network.config", "network.assign"],
+                "targets": [{ "type": "object", "kind": "load-balancer", "id": rig.lb().id },
+                    { "type": "object", "kind": "network", "id": network }] } }),
         )
         .await);
     let user = Client {
@@ -663,6 +667,93 @@ async fn clones_are_hidden_from_users_who_cannot_see_the_source() {
         assert!(seen.contains("front"), "{path}: {seen}");
         assert!(!seen.contains(&name), "{path}: {seen}");
     }
+    // 멈추기의 답에도 없다.
+    let mut paused = rig.config();
+    paused["enabled"] = json!(false);
+    let (status, body) = user
+        .patch(
+            "/load-balancers/front",
+            json!({ "autoscale": paused }),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(!body.to_string().contains(&name), "{body}");
+    // 최대 수를 낮추면 복제를 지우므로 그 VM의 권한이 있어야 한다.
+    paused["max_clones"] = json!(0);
+    let (status, body) = user
+        .patch(
+            "/load-balancers/front",
+            json!({ "autoscale": paused }),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+}
+
+/// 지우기 직전에 떼어 간 디스크와, 다른 부하 분산기가 쓰는 복제는 지우지 않는다.
+#[tokio::test]
+async fn late_changes_are_respected() {
+    let mut rig = Rig::start().await;
+    rig.scale_out().await;
+    rig.go_idle().await;
+    rig.until(&["deleting"], false).await;
+    let copy = rig.clone();
+    let mut spec = copy.spec.clone();
+    spec.disks.clear();
+    let write = rig
+        .env
+        .cluster
+        .update_spec(copy.id, None, copy.labels.clone(), &spec);
+    write.await.unwrap();
+    rig.until(&[], false).await;
+    assert_eq!(rig.vms().len(), 1);
+    assert_eq!(rig.volumes(), 3, "the detached disk is kept");
+
+    rig.load.set(95.0);
+    rig.after(300).await;
+    rig.after(60).await;
+    rig.load.set(60.0);
+    rig.until(&["in-service"], false).await;
+    let copy = rig.clone();
+    ok(rig
+        .admin
+        .post(
+            "/load-balancers",
+            json!({ "name": "other", "spec": { "network": "t1", "listeners": [{
+                "protocol": "tcp", "port": 81,
+                "members": [{ "vm": copy.id, "mac": copy.spec.nics[0].mac, "port": 81 }] }] } }),
+        )
+        .await);
+    rig.go_idle().await;
+    rig.until(&["held"], false).await;
+    let reason = rig.lb().status.autoscale.unwrap().clones.remove(0).reason;
+    assert!(reason.unwrap().contains("other"));
+    assert_eq!(rig.vms().len(), 2);
+}
+
+/// 원본이 지워졌어도 멈추고, 까닭을 보고, 복제를 멤버로 남긴 채 없앨 수 있다.
+#[tokio::test]
+async fn a_deleted_source_does_not_lock_the_settings() {
+    let mut rig = Rig::start().await;
+    rig.scale_out().await;
+    let copy = rig.clone();
+    rig.env
+        .cluster
+        .delete::<VmSpec>(rig.web, None)
+        .await
+        .unwrap();
+    rig.after(10).await;
+    let seen = rig.admin.get("/load-balancers/front").await.1.to_string();
+    assert!(seen.contains(&copy.name), "{seen}");
+    let mut paused = rig.config();
+    paused["enabled"] = json!(false);
+    let (status, body) = rig.patch(json!({ "autoscale": paused })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = rig.patch(json!({ "autoscale": null })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let members = rig.lb().spec.listeners[0].members.clone();
+    assert!(members.iter().any(|m| m.vm == Some(copy.id)), "{members:?}");
 }
 
 /// 복제가 붙어 있어도, 매니페스트에 자동 확장이 없어도 드리프트가 아니고 적용해도 설정·복제가 남는다. 내보낸 원본은 VM 이름이다.

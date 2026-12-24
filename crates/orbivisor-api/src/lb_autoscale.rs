@@ -12,15 +12,19 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
+use orbivisor_cluster::ClusterError;
 use orbivisor_types::audit::AuditTarget;
 use orbivisor_types::lb_autoscale::{
     AUTOSCALE_LABEL, AutoscaleClone, AutoscaleEvent, AutoscaleEventKind as Event, ClonePhase,
     Decision, LbAutoscale, LbAutoscaleState, MacPair, Tracker, Usage,
 };
-use orbivisor_types::load_balancer::{LoadBalancer, LoadBalancerSpec, LoadBalancerStatus};
+use orbivisor_types::load_balancer::{
+    LoadBalancer, LoadBalancerSpec, LoadBalancerStatus, MAX_MEMBERS,
+};
 use orbivisor_types::node::LB_AUTOSCALE;
 use orbivisor_types::storage::{Volume, VolumeSpec};
-use orbivisor_types::task::{TaskSpec, TaskState};
+use orbivisor_types::task::{Task, TaskOp, TaskSpec, TaskState};
+use orbivisor_types::upgrade::ClusterUpgradeSpec;
 use orbivisor_types::vm::{PowerState, Vm, VmPhase, VmSpec};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
@@ -52,6 +56,10 @@ const COOLDOWN: u64 = 300;
 /// 실패한 뒤 다시 해 보기까지(초) — 이어서 실패하면 두 배씩, [`BACKOFF_MAX`]까지
 const BACKOFF: u64 = 60;
 const BACKOFF_MAX: u64 = 1800;
+/// 다시 해 볼 때가 지나고도 늘릴 일이 없으면 지난 실패를 잊기까지(초)
+const FORGET: u64 = 600;
+/// 실패한 강제 끄기를 다시 하기까지(초)
+const STOP_RETRY: u64 = 60;
 /// VM 이름의 상한
 const MAX_NAME: usize = 63;
 
@@ -129,7 +137,7 @@ fn not_ours(
     cfg: &LbAutoscale,
     clone: &AutoscaleClone,
     vm: &Vm,
-    volumes: &[Volume],
+    world: &World,
 ) -> Result<Option<String>, ApiError> {
     if vm.id == cfg.source || vm.spec.template {
         return Ok(Some("the VM is the source or a template".into()));
@@ -137,11 +145,20 @@ fn not_ours(
     if vm.labels.get(AUTOSCALE_LABEL) != Some(&clone.task.to_string()) {
         return Ok(Some(format!("the label {AUTOSCALE_LABEL} was changed")));
     }
+    // 저장된 스펙이 가리키면(합친 멤버는 빼고) 사람이 쓰는 VM이다: 다른 부하 분산기의 멤버·원본, 이 부하 분산기에 직접 넣은 멤버
+    if let Some(lb) = world.lbs.iter().find(|l| {
+        let mut members = l.spec.listeners.iter().flat_map(|l| &l.members);
+        members.any(|m| m.vm == Some(vm.id))
+            || l.spec.autoscale.as_ref().is_some_and(|a| a.source == vm.id)
+    }) {
+        return Ok(Some(format!("load balancer {:?} uses the VM", lb.name)));
+    }
     if crate::snapshots::count_snapshots(state, vm.id)? > 0 {
         return Ok(Some("the VM has snapshots".into()));
     }
     let made = |name: &str| {
-        volumes
+        world
+            .volumes
             .iter()
             .any(|v| v.name == name && clone.volumes.contains(&v.id))
     };
@@ -154,8 +171,20 @@ fn not_ours(
     Ok(None)
 }
 
+/// 복제 Task가 만든 볼륨인지: 이름이 복제 VM 이름으로 시작하고 Task가 끝나기 전에 생겼다. 끝난 뒤 사용자가 붙인 디스크를
+/// 가려낸다(가려낸 디스크가 붙어 있으면 [`not_ours`]가 지우지 않는다).
+fn made_by(task: &Task, vm: &str, volume: &Volume) -> bool {
+    let created = volume.id.get_timestamp().map_or(u64::MAX, |t| {
+        let (secs, nanos) = t.to_unix();
+        secs * 1000 + u64::from(nanos / 1_000_000)
+    });
+    volume.name.starts_with(vm) && task.status.finished_at.is_none_or(|end| created <= end)
+}
+
 /// 한 번 떠 쓰는 클러스터
 struct World {
+    /// 모든 부하 분산기
+    lbs: Vec<LoadBalancer>,
     vms: Vec<Vm>,
     volumes: Vec<Volume>,
     usage: HashMap<Uuid, Usage>,
@@ -200,26 +229,35 @@ impl AutoscaleTicker {
             self.running_since.clear();
             return;
         }
-        // 옛 노드가 있거나(업그레이드 중) 백업에서 되살린 것을 확인하기 전이면 움직이지 않는다.
+        // 옛 노드가 있거나 클러스터 업그레이드 중이거나 백업에서 되살린 것을 확인하기 전이면 움직이지 않는다.
+        let upgrading = cluster.list::<ClusterUpgradeSpec>().map_or(true, |(_, u)| {
+            u.iter().any(|u| !u.status.state.is_finished())
+        });
         if !crate::cluster::missing_feature(cluster, LB_AUTOSCALE).is_ok_and(|m| m.is_empty())
+            || upgrading
             || crate::restore_hold::active(cluster)
             || cluster.read_barrier().await.is_err()
         {
+            // 보지 못한 동안은 이어진 시간으로 세지 않는다.
+            self.trackers.clear();
             return;
         }
-        let Ok((_, mut lbs)) = cluster.list::<LoadBalancerSpec>() else {
+        let Ok((_, all)) = cluster.list::<LoadBalancerSpec>() else {
+            self.trackers.clear();
             return;
         };
+        let mut lbs = all.clone();
         lbs.retain(|l| l.spec.autoscale.is_some() || l.status.autoscale.is_some());
         self.trackers
             .retain(|id, _| lbs.iter().any(|l| l.id == *id));
         if lbs.is_empty() {
             return;
         }
-        let world = match self.world(&lbs).await {
+        let world = match self.world(&lbs, all).await {
             Ok(w) => w,
             Err(e) => {
                 tracing::warn!(error = %e.message, "autoscale: cannot read the cluster");
+                self.trackers.clear();
                 return;
             }
         };
@@ -233,7 +271,7 @@ impl AutoscaleTicker {
         }
     }
 
-    async fn world(&self, lbs: &[LoadBalancer]) -> Result<World, ApiError> {
+    async fn world(&self, lbs: &[LoadBalancer], all: Vec<LoadBalancer>) -> Result<World, ApiError> {
         let vms = self.state.cluster.list::<VmSpec>()?.1;
         let volumes = self.state.cluster.list::<VolumeSpec>()?.1;
         let active = || {
@@ -274,6 +312,7 @@ impl AutoscaleTicker {
             })
             .collect();
         Ok(World {
+            lbs: all,
             vms,
             volumes,
             usage,
@@ -291,6 +330,7 @@ impl AutoscaleTicker {
         let old = lb.status.autoscale.clone().unwrap_or_default();
         let mut run = Run {
             state: &self.state,
+            lb,
             cfg,
             world,
             now,
@@ -298,6 +338,10 @@ impl AutoscaleTicker {
             log: Vec::new(),
             running_since: &mut self.running_since,
         };
+        // 풀린 문제는 다시 적히지 않는다(실패는 다시 해 볼 때까지 둔다).
+        if run.next.failures == 0 {
+            run.next.last_error = None;
+        }
         run.advance().await;
         if cfg.enabled {
             let tracker = self.trackers.entry(lb.id).or_default();
@@ -350,6 +394,7 @@ impl AutoscaleTicker {
 /// 부하 분산기 하나의 한 걸음
 struct Run<'a> {
     state: &'a Arc<AppState>,
+    lb: &'a LoadBalancer,
     cfg: &'a LbAutoscale,
     world: &'a World,
     now: u64,
@@ -421,7 +466,12 @@ impl Run<'_> {
                         self.event(Event::Attached, &c.name, "added to the load balancer");
                     }
                 } else if age >= START_LIMIT {
-                    let why = vm.status.last_error.clone().unwrap_or_default();
+                    // 놓을 노드가 없던 까닭은 복제 Task에 있다.
+                    let task = self.state.cluster.get::<TaskSpec>(c.task).ok().flatten();
+                    let why = vm.status.last_error.clone();
+                    let why = why
+                        .or(task.and_then(|t| t.status.error))
+                        .unwrap_or_default();
                     self.fail(
                         &c.name,
                         format!("the clone did not start in {START_LIMIT} seconds {why}")
@@ -432,25 +482,15 @@ impl Run<'_> {
                 }
             }
             ClonePhase::Draining if age >= DRAIN => self.to(c, ClonePhase::Stopping),
-            ClonePhase::Stopping => {
-                match not_ours(self.state, self.cfg, c, vm, &self.world.volumes) {
-                    Err(e) => self.note(e.message),
-                    Ok(Some(why)) => self.hold(c, why),
-                    Ok(None) if is_stopped(vm) => {
-                        // 지울 디스크는 지금 붙어 있는 것뿐이다(사용자가 떼어 간 것은 두고 간다).
-                        c.volumes.retain(|id| {
-                            let mut volumes = self.world.volumes.iter();
-                            let name = volumes.find(|v| v.id == *id).map(|v| v.name.as_str());
-                            vm.spec
-                                .disks
-                                .iter()
-                                .any(|d| Some(d.volume.as_str()) == name)
-                        });
-                        self.to(c, ClonePhase::Deleting);
-                    }
-                    Ok(None) => self.stop(vm, age).await,
+            ClonePhase::Stopping => match not_ours(self.state, self.cfg, c, vm, self.world) {
+                Err(e) => self.note(e.message),
+                Ok(Some(why)) => self.hold(c, why),
+                Ok(None) if is_stopped(vm) => {
+                    self.drop_detached(c, vm);
+                    self.to(c, ClonePhase::Deleting);
                 }
-            }
+                Ok(None) => self.stop(vm, age).await,
+            },
             _ => {}
         }
         true
@@ -459,6 +499,16 @@ impl Run<'_> {
     fn to(&self, c: &mut AutoscaleClone, phase: ClonePhase) {
         c.phase = phase;
         c.since = self.now;
+    }
+
+    /// 지울 디스크는 지금 붙어 있는 것뿐이다(사용자가 떼어 간 것은 두고 간다). 뺀 것이 있으면 참
+    fn drop_detached(&self, c: &mut AutoscaleClone, vm: &Vm) -> bool {
+        let before = c.volumes.len();
+        c.volumes.retain(|id| {
+            let volume = self.world.volumes.iter().find(|v| v.id == *id);
+            volume.is_some_and(|v| vm.spec.disks.iter().any(|d| d.volume == v.name))
+        });
+        c.volumes.len() != before
     }
 
     fn hold(&mut self, c: &mut AutoscaleClone, why: String) {
@@ -479,6 +529,12 @@ impl Run<'_> {
         let Some(task) = task else {
             return match self.start_clone(c).await {
                 Ok(()) => true,
+                // 쓰기가 시간 안에 끝나지 않았으면 나중에 커밋될 수 있다: 같은 Task id로 다음 고리에서 다시 본다.
+                Err(e) if !e.status.is_client_error() => {
+                    self.note(format!("cannot clone the source VM yet: {}", e.message));
+                    true
+                }
+                Err(e) if e.code == "already_exists" => true,
                 Err(e) => {
                     self.fail(
                         &c.name,
@@ -495,14 +551,28 @@ impl Run<'_> {
                 false
             }
             TaskState::Succeeded => {
-                let (vm, source) = match self.made(c, task.spec.target) {
-                    Ok(found) => found,
-                    Err(why) => {
-                        self.fail(&c.name, why);
+                let (vm, source, volumes) = match self.made(c, task.spec.target) {
+                    Ok((Some(vm), source, volumes)) => (vm, source, volumes),
+                    Ok((None, ..)) => {
+                        self.fail(&c.name, "the cloned VM is gone".into());
                         return false;
+                    }
+                    Err(e) => {
+                        self.note(e.to_string());
+                        return true;
                     }
                 };
                 c.vm = Some(vm.id);
+                c.volumes = volumes
+                    .iter()
+                    .filter(|v| vm.spec.disks.iter().any(|d| d.volume == v.name))
+                    .filter(|v| made_by(&task, &c.name, v))
+                    .map(|v| v.id)
+                    .collect();
+                let Some(source) = source else {
+                    self.hold(c, "the source VM is gone".into());
+                    return true;
+                };
                 let pairs = source.spec.nics.iter().zip(&vm.spec.nics);
                 c.macs = pairs
                     .filter_map(|(s, n)| {
@@ -512,18 +582,6 @@ impl Run<'_> {
                         })
                     })
                     .collect();
-                c.volumes = match self.state.cluster.list::<VolumeSpec>() {
-                    Ok((_, volumes)) => volumes
-                        .iter()
-                        .filter(|v| vm.spec.disks.iter().any(|d| d.volume == v.name))
-                        .map(|v| v.id)
-                        .collect(),
-                    Err(e) => {
-                        c.vm = None;
-                        self.note(e.to_string());
-                        return true;
-                    }
-                };
                 self.to(c, ClonePhase::Starting);
                 true
             }
@@ -531,23 +589,27 @@ impl Run<'_> {
         }
     }
 
-    /// 끝난 복제 Task가 만든 VM(이름과 Task 레이블이 맞는 것)과 원본. `World`를 뜬 뒤에 끝났을 수 있어 다시 읽는다.
-    fn made(&self, c: &AutoscaleClone, source: Uuid) -> Result<(Vm, Vm), String> {
+    /// 끝난 복제 Task가 만든 VM(이름과 Task 레이블이 맞는 것)과 원본, 볼륨들. `World`를 뜬 뒤에 끝났을 수 있어 다시 읽는다.
+    #[allow(clippy::type_complexity)]
+    fn made(
+        &self,
+        c: &AutoscaleClone,
+        source: Uuid,
+    ) -> Result<(Option<Vm>, Option<Vm>, Vec<Volume>), ClusterError> {
         let cluster = &self.state.cluster;
         let vm = cluster
-            .get_by_name::<VmSpec>(&c.name)
-            .map_err(|e| e.to_string())?;
-        let vm = vm
-            .filter(|v| v.labels.get(AUTOSCALE_LABEL) == Some(&c.task.to_string()))
-            .ok_or("the cloned VM is gone")?;
-        let source = cluster.get::<VmSpec>(source).map_err(|e| e.to_string())?;
-        Ok((vm, source.ok_or("the source VM is gone")?))
+            .get_by_name::<VmSpec>(&c.name)?
+            .filter(|v| v.labels.get(AUTOSCALE_LABEL) == Some(&c.task.to_string()));
+        let source = cluster.get::<VmSpec>(source)?;
+        Ok((vm, source, cluster.list::<VolumeSpec>()?.1))
     }
 
     async fn start_clone(&self, c: &AutoscaleClone) -> Result<(), ApiError> {
         let Some(source) = self.world.vm(self.cfg.source) else {
             return Err(ApiError::bad_request("the source VM is gone"));
         };
+        // 설정한 뒤에 원본이 바뀌었을 수 있다.
+        crate::load_balancers::check_source(source)?;
         crate::snapshots::check_not_busy(self.state, source)?;
         let request = clone_request(c.name.clone(), c.task);
         let (op, node, _) = crate::snapshots::plan_clone(self.state, None, source, request)?;
@@ -558,6 +620,21 @@ impl Run<'_> {
     /// 게스트에 끄라고 하고, 오래 걸리면 강제로 끈다.
     async fn stop(&mut self, vm: &Vm, age: u64) {
         let mode = if age >= STOP_LIMIT {
+            // 노드가 꺼져 있으면 Task가 끝나지 않는다: 하던 것이 있거나 방금 실패했으면 더 만들지 않는다.
+            let tasks = match self.state.cluster.list::<TaskSpec>() {
+                Ok((_, tasks)) => tasks,
+                Err(e) => return self.note(e.to_string()),
+            };
+            let recent = |t: &Task| {
+                let at = t.status.finished_at.unwrap_or(0) / 1000;
+                !t.status.state.is_finished() || self.now.saturating_sub(at) < STOP_RETRY
+            };
+            if tasks
+                .iter()
+                .any(|t| t.spec.target == vm.id && t.spec.op == TaskOp::VmForceStop && recent(t))
+            {
+                return;
+            }
             StopMode::Force
         } else if vm.spec.power == PowerState::Stopped {
             return;
@@ -584,9 +661,12 @@ impl Run<'_> {
     async fn delete(&mut self, c: &mut AutoscaleClone, vm: Option<&Vm>) -> bool {
         let state = State(self.state.clone());
         if let Some(vm) = vm {
-            match not_ours(self.state, self.cfg, c, vm, &self.world.volumes) {
+            match not_ours(self.state, self.cfg, c, vm, self.world) {
                 Err(e) => self.note(e.message),
                 Ok(Some(why)) => self.hold(c, why),
+                // 그새 켰으면 다시 끈다. 디스크를 떼었으면 먼저 적고 다음 고리에서 지운다.
+                Ok(None) if !is_stopped(vm) => self.to(c, ClonePhase::Stopping),
+                Ok(None) if self.drop_detached(c, vm) => {}
                 Ok(None) => {
                     // 본 그대로일 때만 지운다(그새 켜거나 디스크를 붙였으면 다음 고리에서 다시 본다).
                     let mut headers = HeaderMap::new();
@@ -609,14 +689,19 @@ impl Run<'_> {
             self.event(Event::Removed, &c.name, "the VM and its disks were deleted");
             return false;
         }
-        if self.now.saturating_sub(c.since) >= DELETE_LIMIT {
-            let names: Vec<&str> = left.iter().map(|v| v.name.as_str()).collect();
-            self.fail(
-                &c.name,
-                format!("the VM was deleted but not its disks: {}", names.join(", ")),
-            );
-            return false;
-        }
+        let tasks = match self.state.cluster.list::<TaskSpec>() {
+            Ok((_, tasks)) => tasks,
+            Err(e) => {
+                self.note(e.to_string());
+                return true;
+            }
+        };
+        // 지우기를 해 봤는데 안 됐을 때만 포기한다(오래 쉬었다 이어 할 수 있다).
+        let tried = tasks.iter().any(|t| {
+            t.spec.op == TaskOp::VolumeDelete
+                && t.status.state == TaskState::Failed
+                && left.iter().any(|v| v.id == t.spec.target)
+        });
         let deleting = match crate::volumes::deleting_volumes(&self.state.cluster) {
             Ok(d) => d,
             Err(e) => {
@@ -624,12 +709,22 @@ impl Run<'_> {
                 return true;
             }
         };
+        let mut refused = false;
         for v in left.iter().filter(|v| !deleting.contains_key(&v.id)) {
             let id = Path(v.id.to_string());
             let deleted = crate::volumes::delete_volume(state.clone(), engine(), id);
             if let Err(e) = Box::pin(deleted).await {
+                refused = true;
                 self.note(format!("cannot delete disk {}: {}", v.name, e.message));
             }
+        }
+        if (tried || refused) && self.now.saturating_sub(c.since) >= DELETE_LIMIT {
+            let names: Vec<&str> = left.iter().map(|v| v.name.as_str()).collect();
+            self.fail(
+                &c.name,
+                format!("the VM was deleted but not its disks: {}", names.join(", ")),
+            );
+            return false;
         }
         true
     }
@@ -644,7 +739,17 @@ impl Run<'_> {
         if self.now < self.next.cooldown_until.max(self.next.retry_at) {
             return;
         }
+        if decision == Decision::Hold
+            && self.next.failures > 0
+            && self.now >= self.next.retry_at + FORGET
+        {
+            self.next.failures = 0;
+            self.next.last_error = None;
+        }
         match decision {
+            Decision::Out(_) if self.next.clones.len() < max && self.full() => {
+                self.note(format!("a listener already has {MAX_MEMBERS} members"));
+            }
             Decision::Out(why) if self.next.clones.len() < max => {
                 let source = self.world.vm(self.cfg.source);
                 let name = clone_name(source.map_or("vm", |v| &v.name));
@@ -665,6 +770,14 @@ impl Run<'_> {
         }
     }
 
+    /// 원본이 든 리스너에 복제가 들어갈 자리가 없다.
+    fn full(&self) -> bool {
+        self.lb.effective_spec().listeners.iter().any(|l| {
+            let mut members = l.members.iter();
+            l.members.len() >= MAX_MEMBERS && members.any(|m| m.vm == Some(self.cfg.source))
+        })
+    }
+
     /// 가장 최근에 붙인 복제를 뗀다.
     fn shrink(&mut self, why: String) {
         let now = self.now;
@@ -681,7 +794,33 @@ impl Run<'_> {
 
 #[cfg(test)]
 mod tests {
+    use orbivisor_types::resource::Resource;
+
     use super::*;
+
+    /// 복제 Task가 끝난 뒤에 생긴 디스크와 이름이 다른 디스크는 우리 것이 아니다.
+    #[test]
+    fn only_volumes_of_the_clone_task_are_ours() {
+        let volume = |name: &str| -> Volume {
+            let spec =
+                serde_json::json!({ "pool": "local", "size_bytes": 1024, "format": "qcow2" });
+            Resource::new(name, serde_json::from_value(spec).unwrap())
+        };
+        let mine = volume("web-as-1a2b-root");
+        let mut task: Task = Resource::new(
+            "t",
+            TaskSpec {
+                op: TaskOp::VmStart,
+                target: Uuid::nil(),
+                node: Uuid::nil(),
+            },
+        );
+        task.status.finished_at = Some(orbivisor_types::task::now_ms());
+        assert!(made_by(&task, "web-as-1a2b", &mine));
+        assert!(!made_by(&task, "web-as-1a2b", &volume("data")));
+        std::thread::sleep(Duration::from_millis(5));
+        assert!(!made_by(&task, "web-as-1a2b", &volume("web-as-1a2b-data")));
+    }
 
     #[test]
     fn clone_names_fit_and_differ() {

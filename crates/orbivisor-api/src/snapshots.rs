@@ -1303,10 +1303,8 @@ pub(crate) fn plan_clone(
             }
         }
     }
-    if let Some(flags) = &req.cpu_flags {
-        if let Some(p) = principal {
-            crate::cpu::check_flag_privilege(state, p, flags, &spec.cpu.flags)?;
-        }
+    if let (Some(flags), Some(p)) = (&req.cpu_flags, principal) {
+        crate::cpu::check_flag_privilege(state, p, flags, &spec.cpu.flags)?;
     }
     let overrides = overrides(state, vm, &spec, &req, &disks, target.as_ref(), node)?;
     let overrides = with_k8s_fields(
