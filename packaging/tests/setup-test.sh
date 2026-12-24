@@ -134,6 +134,11 @@ check_network "설치 환경 우선" "$FIXTURES/interfaces-static.in" "$FIXTURES
 check_network "설치 환경에 lo만: 대상 원본" "$WORK/interfaces-lo" "$FIXTURES/interfaces-static.in" \
 	"$FIXTURES/interfaces-static.out" enp1s0
 check_network "설치 환경 없음: 대상 원본" - "$FIXTURES/interfaces-dhcp.in" "$FIXTURES/interfaces-dhcp.out" ens3
+# NIC의 MAC을 알면 vmbr0에 그대로 쓴다: 쓰지 않으면 udev가 다른 MAC을 붙여 DHCP가 설치 때와 다른 주소를 준다.
+mkdir -p "$WORK/net-MAC/installer/sys/class/net/ens3"
+echo 52:54:00:99:00:11 >"$WORK/net-MAC/installer/sys/class/net/ens3/address"
+awk '{ print } $0 == "iface vmbr0 inet dhcp" { print "\thwaddress 52:54:00:99:00:11" }' "$FIXTURES/interfaces-dhcp.out" >"$WORK/interfaces-mac.out"
+check_network MAC "$FIXTURES/interfaces-dhcp.in" - "$WORK/interfaces-mac.out" ens3
 
 # 노드 이름: 설치 환경(없으면 대상)의 호스트 이름을 소문자로
 mkdir -p "$WORK/name/installer/etc" "$WORK/name/target/etc"
@@ -223,7 +228,7 @@ PATH="$WORK/pkg/bin:$PATH" FAKE_LOG="$M/in-target.log" FAKE_TARGET="$M/target" O
 	ORBIVISOR_INSTALLER_ROOT="$M/installer" ORBIVISOR_CONSOLE="$M/console" TMPDIR="$M" \
 	"${SH[@]}" "$SETUP" "$M/target" || code=$?
 printf 'orbivisor-setup: %s\n' "start install-package" "done install-package" "start network" "done network" \
-	"start config" "done config" "start ci-init" "done ci-init" >"$M/console-want"
+	"start config" "done config" "start ci-init" "done ci-init" "start firstboot" "done firstboot" >"$M/console-want"
 if [ "$code" -eq 0 ]; then ok "main"; else fail "main: 종료 코드 $code"; fi
 same "main 콘솔" "$M/console-want" "$M/console"
 same "main interfaces" "$FIXTURES/interfaces-dhcp.out" "$M/target/etc/network/interfaces"
@@ -234,6 +239,189 @@ if [ -f "$M/target/etc/issue.d/orbivisor.issue" ] && [ -f "$M/target/etc/systemd
 else
 	fail "main issue·ci-init·로그"
 fi
+
+if [ ! -e "$M/target/var/lib/orbivisor-firstboot" ]; then ok "main 클러스터 답 없음"; else fail "main 클러스터 답 없음"; fi
+
+# ---- 계획 155: 설치 때 고른 클러스터 만들기·합류 ----
+ASK="$TESTS_DIR/../iso/preseed/orbivisor-ask.sh"
+TOKEN=oplj_AbC-123_x
+CA=sha256:$(printf 'a1%.0s' $(seq 32))
+URL="opl-join://10.0.0.11:8006?token=$TOKEN&ca=$CA"
+
+# ask_lib <함수> [인자...]
+ask_lib() {
+	# shellcheck disable=SC2016 # $0·$@는 안쪽 셸이 푼다.
+	ORBIVISOR_ASK_LIB=1 "${SH[@]}" -c '. "$0"; "$@"' "$ASK" "$@"
+}
+for u in "$URL" "opl-join://[fd00::1]:8006?token=$TOKEN&ca=$CA" "opl-join://node1.example:8006?token=$TOKEN&ca=$CA"; do
+	if ask_lib valid_join_url "$u"; then ok "valid_join_url"; else fail "valid_join_url 거짓: $u"; fi
+done
+for u in "" "https://10.0.0.11:8006" "${URL%?}" "${URL}0" "opl-join://h?token=$TOKEN&ca=$CA" "$URL;reboot" \
+	"opl-join://\$(id):1?token=$TOKEN&ca=$CA" "$URL
+$URL"; do
+	if ask_lib valid_join_url "$u"; then fail "valid_join_url 참: $u"; else ok "valid_join_url 거절"; fi
+done
+
+# ask_main <이름> <기대 action|-> <답...>: main을 가짜 debconf로 돌린다. 답은 물은 차례대로 "질문=값"(값 BACK은 뒤로 가기).
+# PRESEED="질문=값 ..."이면 응답 파일처럼 critical 질문만 묻는다.
+cat >"$WORK/confmodule" <<'EOF'
+D="$FAKE_DB"
+key() { echo "$1" | tr / _; }
+db_input() {
+	PENDING=""
+	if [ -n "${PRESEED:-}" ] && [ "$1" != critical ]; then return 30; fi
+	[ "$1" != medium ] || return 30
+	PENDING=$2
+}
+db_go() {
+	[ -n "$PENDING" ] || return 0
+	echo "$PENDING" >>"$D/log"
+	case $PENDING in orbivisor/bad-*) return 0 ;; esac
+	line=$(head -n1 "$D/script")
+	sed 1d "$D/script" >"$D/script.new" && mv "$D/script.new" "$D/script"
+	[ "${line%%=*}" = "$PENDING" ] || { echo "물은 것 $PENDING, 답 $line" >>"$D/log"; exit 9; }
+	[ "${line#*=}" != BACK ] || return 30
+	printf '%s' "${line#*=}" >"$D/$(key "$PENDING")"
+}
+db_get() { RET=$(cat "$D/$(key "$1")" 2>/dev/null) || RET=""; }
+db_set() { printf '%s' "$2" >"$D/$(key "$1")"; }
+db_fset() { :; }
+db_settitle() { :; }
+EOF
+sed "s#/usr/share/debconf/confmodule#$WORK/confmodule#; /^[[:space:]]*debconf-loadtemplate /d" "$ASK" >"$WORK/ask.sh"
+ask_main() {
+	name=$1 want=$2
+	shift 2
+	A="$WORK/ask"
+	S="$A/root/var/lib/orbivisor-setup"
+	rm -rf "$A"
+	mkdir -p "$A/db" "$A/root"
+	printf '%s' true >"$A/db/orbivisor_sdn"
+	printf '%s' none >"$A/db/orbivisor_cluster"
+	for kv in ${PRESEED:-}; do printf '%s' "${kv#*=}" >"$A/db/$(echo "${kv%%=*}" | tr / _)"; done
+	: >"$A/db/script"
+	[ $# -eq 0 ] || printf '%s\n' "$@" >"$A/db/script"
+	code=0
+	FAKE_DB="$A/db" PRESEED="${PRESEED:-}" ORBIVISOR_INSTALLER_ROOT="$A/root" "${SH[@]}" "$WORK/ask.sh" || code=$?
+	got=$(cat "$S/action" 2>/dev/null || echo -)
+	if [ "$code" -eq 0 ] && [ "$got" = "$want" ] && [ ! -s "$A/db/orbivisor_join-url" ] && [ ! -s "$A/db/script" ]; then
+		ok "ask $name"
+	else
+		fail "ask $name: 종료 코드 $code, action '$got' (기대 '$want'), 물은 것: $(cat "$A/db/log" 2>/dev/null)"
+	fi
+}
+value() { cat "$S/$1" 2>/dev/null || echo -; }
+# mode <경로>: 권한 글자
+mode() {
+	# shellcheck disable=SC2012 # 권한 글자만 본다(stat은 GNU와 BSD가 다르다).
+	ls -ld "$1" | cut -c1-10
+}
+C=orbivisor/cluster N=orbivisor/cluster-name J=orbivisor/join-url
+ask_main "나중에" - "$C=none"
+ask_main "처음에서 뒤로 가기" - "$C=BACK"
+ask_main "새 클러스터(틀린 이름 뒤 다시)" init "$C=init" "$N=Bad" "$N=prod"
+if [ "$(value name)/$(value sdn)" = prod/true ]; then ok "ask 이름·sdn"; else fail "ask 이름·sdn: $(value name)/$(value sdn)"; fi
+ask_main "합류에서 뒤로 가 새 클러스터" init "$C=join" "$J=BACK" "$C=init" "$N=prod"
+ask_main "빈 URL이면 설치만" - "$C=join" "$J="
+PRESEED="$C=none" ask_main "응답 파일 none" -
+PRESEED="$C=init $N=prod orbivisor/sdn=false" ask_main "응답 파일 init" init
+if [ "$(value name)/$(value sdn)" = prod/false ]; then ok "ask 응답 파일 값"; else fail "ask 응답 파일 값: $(value name)/$(value sdn)"; fi
+PRESEED="$C=join $J=$URL" ask_main "응답 파일 join: 미리 정한 URL은 버리고 묻는다" - "$J="
+ask_main "합류(틀린 URL 뒤 다시)" join "$C=join" "$J=nope" "$J=  $URL "
+if [ "$(value join-url)" = "$URL" ]; then ok "ask URL"; else fail "ask URL: $(value join-url)"; fi
+if [ "$(mode "$S")$(mode "$S/join-url")" = "drwx-------rw-------" ]; then ok "ask 권한"; else fail "ask 권한"; fi
+
+# enable_firstboot: 답을 0700 디렉터리로 옮기고 설치 환경 것은 지운 뒤 유닛을 켠다.
+F="$WORK/fb"
+G="$F/target/var/lib/orbivisor-firstboot"
+mkdir -p "$F/target/etc/systemd/system" "$F/cdrom"
+ln -s "$TESTS_DIR/../iso/preseed" "$F/cdrom/preseed"
+: >"$WORK/pkg/log"
+code=0
+PATH="$WORK/pkg/bin:$PATH" FAKE_LOG="$WORK/pkg/log" FAKE_TARGET="$F/target" ORBIVISOR_CDROM="$F/cdrom" \
+	ORBIVISOR_INSTALLER_ROOT="$A/root" lib enable_firstboot "$F/target" >"$F/log" 2>&1 || code=$?
+if [ "$code" -eq 0 ] && [ "$(cat "$G/join-url")" = "$URL" ] && [ ! -e "$S" ] && [ -f "$G/run.sh" ] &&
+	[ "$(mode "$G")$(mode "$G/join-url")" = "drwx-------rw-------" ] &&
+	grep -q 'systemctl enable orbivisor-firstboot.service' "$WORK/pkg/log" && ! grep -q oplj_ "$F/log"; then
+	ok "enable_firstboot"
+else
+	fail "enable_firstboot: 종료 코드 $code"
+	cat "$F/log"
+fi
+
+# 첫 부팅 스크립트: 가짜 orbivisorctl·systemctl·ip·agetty
+B="$WORK/fbbin"
+mkdir -p "$B"
+cat >"$B/systemctl" <<'EOF'
+#!/bin/sh
+echo "$*" >>"$FAKE_LOG"
+EOF
+printf '#!/bin/sh\nexit 1\n' >"$B/agetty"
+printf '#!/bin/sh\necho "2: vmbr0    inet 192.168.10.21/24 scope global vmbr0"\n' >"$B/ip"
+cat >"$B/orbivisorctl" <<'EOF'
+#!/bin/sh
+echo "orbivisorctl $*" >>"$FAKE_LOG"
+if [ "$(grep -c ^orbivisorctl "$FAKE_LOG")" -le "$FAKE_FAILS" ]; then
+	echo "error: $FAKE_ERROR" >&2
+	exit 1
+fi
+# 비밀번호는 init만 낸다.
+if [ "$2" = init ]; then echo "admin password (shown only once): s3cret"; else echo joined; fi
+EOF
+chmod 0755 "$B"/*
+# firstboot <이름> <기대 종료 코드> <기대 orbivisorctl 횟수> <action> [실패 횟수] [오류] [설정 주소] [sdn]
+firstboot() {
+	name=$1 want=$2 calls=$3
+	R="$WORK/fbroot"
+	D="$R/var/lib/orbivisor-firstboot"
+	rm -rf "$R"
+	mkdir -p "$D" "$R/root" "$R/etc/issue.d" "$R/run/orbivisor" "$R/etc/orbivisor" "$R/etc/systemd/system"
+	: >"$R/run/orbivisor/orbivisord.sock"
+	: >"$R/etc/systemd/system/orbivisor-firstboot.service"
+	cp "$FIXTURES/orbivisor.issue" "$R/etc/issue.d/"
+	lib write_opld_toml "$R/etc/orbivisor/orbivisord.toml" node1 "${7:-192.168.10.21}"
+	echo "$4" >"$D/action"
+	echo prod >"$D/name"
+	echo "${8:-true}" >"$D/sdn"
+	echo "$URL" >"$D/join-url"
+	code=0
+	PATH="$B:$PATH" FAKE_LOG="$R/log" FAKE_FAILS="${5:-0}" FAKE_ERROR="${6:-}" ORBIVISOR_FIRSTBOOT_ROOT="$R" \
+		ORBIVISOR_FIRSTBOOT_WAIT=0 ORBIVISOR_FIRSTBOOT_RETRY=0 \
+		"${SH[@]}" "$TESTS_DIR/../iso/preseed/orbivisor-firstboot.sh" >"$R/out" 2>&1 || code=$?
+	got=$(grep -c '^orbivisorctl' "$R/log" || true)
+	if [ "$code" -eq "$want" ] && [ "$got" -eq "$calls" ] && [ ! -e "$D" ] &&
+		[ ! -e "$R/etc/systemd/system/orbivisor-firstboot.service" ] &&
+		grep -qx 'disable orbivisor-firstboot.service' "$R/log" &&
+		! grep -qE "s3cret|$TOKEN" "$R/out" "$R/etc/issue.d/orbivisor.issue"; then
+		ok "firstboot $name"
+	else
+		fail "firstboot $name: 종료 코드 $code, 호출 $got"
+		cat "$R/out" "$R/log"
+	fi
+	ascii "firstboot $name 안내" "$R/etc/issue.d/orbivisor.issue"
+}
+firstboot "init" 0 1 init
+if grep -q s3cret "$R/root/orbivisor-cluster-init.txt" && [ "$(mode "$R/root/orbivisor-cluster-init.txt")" = -rw------- ] &&
+	grep -qx 'orbivisorctl cluster init --name prod' "$R/log" &&
+	grep -q 'orbivisor-cluster-init.txt' "$R/etc/issue.d/orbivisor.issue"; then
+	ok "firstboot init 비밀번호 파일"
+else
+	fail "firstboot init 비밀번호 파일"
+fi
+firstboot "init(--no-sdn)" 0 1 init 0 "" "" false
+if grep -qx 'orbivisorctl cluster init --name prod --no-sdn' "$R/log"; then ok "firstboot --no-sdn"; else fail "firstboot --no-sdn"; fi
+firstboot "init 실패" 1 1 init 1 "port in use"
+if [ ! -e "$R/root/orbivisor-cluster-init.txt" ] && grep -q FAILED "$R/etc/issue.d/orbivisor.issue" &&
+	grep -q 'cluster init --name' "$R/etc/issue.d/orbivisor.issue" && grep -q 'port in use' "$R/out"; then
+	ok "firstboot 실패 안내"
+else
+	fail "firstboot 실패 안내"
+fi
+firstboot "join" 0 1 join
+firstboot "join 다시 하기" 0 4 join 3 "cannot reach 10.0.0.11:8006"
+firstboot "join 끝내 닿지 못함" 1 10 join 99 "cannot reach 10.0.0.11:8006"
+firstboot "join 거절(토큰 가림)" 1 1 join 99 "invalid join URL $URL"
+firstboot "주소가 다름" 1 0 join 0 "" 192.168.10.99
 
 if [ "$FAILED" -ne 0 ]; then
 	echo "setup-test: 실패"

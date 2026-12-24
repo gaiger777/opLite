@@ -56,6 +56,7 @@ Orbivisor를 어떤 하드웨어에서 확인했고, 무엇을 기대하며, 무
 |---|---|---|
 | UEFI 설치(ISO) | **시험함**(CI) | OVMF로 무인 설치 → 디스크 부팅 → 클러스터 만들기 |
 | BIOS(레거시) 설치(ISO) | **시험함**(CI) | SeaBIOS로 같은 시험 |
+| 설치하며 클러스터 만들기·합류(ISO, 두 노드) | **시험함**(실험실 TCG) | 응답 파일로 첫 노드, 합류 URL을 화면에 쳐서 둘째 노드 → 둘 다 online(계획 155). KVM·실서버는 미시험 |
 | 설치기 Secure Boot(shim → GRUB → 커널) | **시험함**(CI) | Microsoft 키 OVMF로 설치기 커널까지. 설치한 시스템의 Secure Boot 부팅은 미시험 |
 | 게스트 vTPM·Secure Boot | **시험함**(CI) | swtpm·OVMF Secure Boot VM |
 | 호스트 TPM 2.0(원격 증명) | **기대함** | 실험실은 swtpm을 노드 TPM으로 붙여 확인([호스트 신뢰](guide/security.md#호스트-신뢰tpm-원격-증명)). 실제 dTPM·fTPM 미시험 |

@@ -41,15 +41,17 @@ has_iface() {
 	[ -f "$1" ] && awk '$1 == "iface" && $2 != "lo" { f = 1 } END { exit !f }' "$1"
 }
 
-# convert_interfaces <in> <out>: 기본 경로 인터페이스의 inet(과 inet6) 블록을 vmbr0으로 옮기고
+# convert_interfaces <in> <out> [mac]: 기본 경로 인터페이스의 inet(과 inet6) 블록을 vmbr0으로 옮기고
 # NIC는 auto <nic> / iface <nic> inet manual로 남긴다. 찾지 못하면 out에 in을 그대로 쓰고 2를 낸다.
+# mac(NIC의 MAC)은 vmbr0의 hwaddress가 된다. 없으면 udev(MACAddressPolicy=persistent)가 다른 MAC을 붙여
+# DHCP가 설치 때와 다른 주소를 주고, NIC의 MAC으로 한 예약도 듣지 않는다.
 convert_interfaces() {
 	nic=$(default_nic "$1")
 	if [ -z "$nic" ]; then
 		cat "$1" >"$2"
 		return 2
 	fi
-	awk -v nic="$nic" '
+	awk -v nic="$nic" -v mac="${3:-}" '
 	# 빈 줄은 다음 줄을 낼 때 함께 낸다(옮긴 블록 뒤에 빈 줄이 겹치지 않게).
 	function emit(line) {
 		while (blank > 0) { print ""; blank-- }
@@ -73,6 +75,7 @@ convert_interfaces() {
 		emit("iface " nic " inet manual")
 		mode = "inet"
 		v4 = "iface vmbr0 inet" rest(4)
+		if (mac != "") v4 = v4 "\n\thwaddress " mac
 		next
 	}
 	$1 == "iface" && $2 == nic && $3 == "inet6" { mode = "inet6"; v6 = "iface vmbr0 inet6" rest(4); next }
@@ -227,7 +230,8 @@ setup_network() {
 	log "원래 $src:"
 	cat "$src"
 	code=0
-	convert_interfaces "$src" "$src.orbivisor" || code=$?
+	mac=$(cat "$INSTALLER_ROOT/sys/class/net/$(default_nic "$src")/address" 2>/dev/null || true)
+	convert_interfaces "$src" "$src.orbivisor" "$mac" || code=$?
 	if [ "$code" -ne 0 ]; then
 		rm -f "$src.orbivisor"
 		log "기본 경로 인터페이스를 찾지 못해 interfaces를 바꾸지 않았다"
@@ -283,6 +287,31 @@ enable_ci_init() {
 	fi
 }
 
+# enable_firstboot <target>: 설치 맨 처음에 고른 클러스터 만들기·합류(orbivisor-ask.sh의 답)를 대상으로 옮기고 첫 부팅
+# 유닛을 켠다(계획 155). 답이 없으면("나중에") 아무것도 하지 않는다. 답에는 합류 토큰이 있을 수 있어 root만 읽는다.
+enable_firstboot() {
+	answers="$INSTALLER_ROOT/var/lib/orbivisor-setup"
+	if [ ! -f "$answers/action" ]; then
+		log "첫 부팅에 할 클러스터 작업이 없다"
+		return 0
+	fi
+	dir="$1/var/lib/orbivisor-firstboot"
+	mkdir -p "$dir"
+	chmod 0700 "$dir"
+	(
+		umask 077
+		for f in "$answers"/*; do
+			cat "$f" >"$dir/$(basename "$f")"
+		done
+	)
+	rm -rf "$answers"
+	cp "$CDROM/preseed/orbivisor-firstboot.sh" "$dir/run.sh"
+	cp "$CDROM/preseed/orbivisor-firstboot.service" "$1/etc/systemd/system/"
+	chmod 0644 "$1/etc/systemd/system/orbivisor-firstboot.service"
+	in-target systemctl enable orbivisor-firstboot.service
+	log "첫 부팅에 클러스터 작업을 한다: $(cat "$dir/action")"
+}
+
 main() {
 	target=$1
 	mkdir -p "$target/root"
@@ -295,6 +324,7 @@ main() {
 	step network setup_network "$target"
 	step config write_config "$target"
 	step ci-init enable_ci_init "$target"
+	step firstboot enable_firstboot "$target"
 
 	log "끝"
 }

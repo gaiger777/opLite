@@ -250,3 +250,71 @@ jobs:
             ${{ runner.temp }}/boot.log
             ${{ runner.temp }}/secboot.log
           if-no-files-found: ignore
+
+  # 응답 파일 경로와 설치 안의 클러스터 만들기·합류(계획 155): 노드 둘을 응답 파일로 설치해 첫 부팅에 새 클러스터·합류
+  cluster-e2e:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/build-deb
+        id: build
+      - name: KVM, QEMU, xorriso
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xorriso qemu-system-x86 qemu-utils dnsmasq-base iptables jq
+          ls -l /dev/kvm
+      - name: netinst version
+        id: lock
+        run: |
+          sha=$(sed -n 's/^DEBIAN_NETINST_SHA256=//p' packaging/iso/debian.lock)
+          echo "sha256=$sha" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/netinst
+          key: debian-netinst-${{ steps.lock.outputs.sha256 }}
+      # debian.lock의 release/ URL은 다음 판이 나오면 cdimage/archive/<판>/로 옮겨진다. 404면 archive에서 받는다.
+      # 어느 쪽이든 debian.lock의 SHA-256과 같아야 한다(build-iso.sh도 다시 확인한다).
+      - name: Download Debian netinst
+        env:
+          NETINST_DIR: ${{ runner.temp }}/netinst
+        run: |
+          lock() { sed -n "s/^$1=//p" packaging/iso/debian.lock; }
+          url=$(lock DEBIAN_NETINST_URL)
+          release=$(lock DEBIAN_RELEASE)
+          iso="$NETINST_DIR/netinst.iso"
+          mkdir -p "$NETINST_DIR"
+          if [ ! -f "$iso" ]; then
+            code=$(curl -sSL -o "$iso.part" -w '%{http_code}' "$url")
+            if [ "$code" = 404 ]; then
+              url="https://cdimage.debian.org/cdimage/archive/$release/amd64/iso-cd/${url##*/}"
+              echo "release URL 404, archive에서 받는다: $url"
+              code=$(curl -sSL -o "$iso.part" -w '%{http_code}' "$url")
+            fi
+            if [ "$code" != 200 ]; then
+              echo "netinst를 받지 못했다: $url (HTTP $code)" >&2
+              exit 1
+            fi
+            mv "$iso.part" "$iso"
+          fi
+          echo "$(lock DEBIAN_NETINST_SHA256)  $iso" | sha256sum -c -
+          echo "NETINST=$iso" >> "$GITHUB_ENV"
+      - name: Install two nodes, create and join a cluster
+        timeout-minutes: 60
+        env:
+          DEB: ${{ steps.build.outputs.deb }}
+        run: |
+          sudo packaging/tests/iso-cluster-e2e.sh "$NETINST" "$DEB" target/release/orbivisorctl "$RUNNER_TEMP/e2e"
+      # 화면과 빌드 로그만 올린다(디스크·비밀번호·합류 URL은 올리지 않는다 — node2-ask.png는 URL을 넣기 전 화면).
+      - name: Collect screenshots
+        if: always()
+        run: |
+          mkdir -p e2e-out
+          sudo sh -c "cp $RUNNER_TEMP/e2e/*.png $RUNNER_TEMP/e2e/*.log e2e-out/" || true
+          sudo chown -R "$(id -u)" e2e-out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: iso-cluster-e2e
+          path: e2e-out
+          if-no-files-found: ignore

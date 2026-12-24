@@ -1,0 +1,47 @@
+Template: orbivisor/title
+Type: text
+Description: Orbivisor cluster
+
+Template: orbivisor/cluster
+Type: select
+Choices-C: none, init, join
+Choices: Set up later, Create a new cluster (first node), Join an existing cluster
+Default: none
+Description: Cluster setup for this node:
+ The choice is carried out once, at the first boot after the installation.
+ .
+ To join, have a join URL ready: run "orbivisorctl cluster join-token" on a
+ logged-in client, or use "Add node" on the Nodes page of the web UI.
+
+Template: orbivisor/cluster-name
+Type: string
+Description: Name of the new cluster:
+ Use 1-63 lowercase letters, digits and '-', not starting or ending with '-'.
+ .
+ The admin password is written to /root/orbivisor-cluster-init.txt on this node
+ (readable by root only) at the first boot.
+
+Template: orbivisor/sdn
+Type: boolean
+Default: true
+Description: Turn on SDN (OVN) in the new cluster?
+ The packages come from the distribution's repository.
+
+Template: orbivisor/join-url
+Type: password
+Description: Join URL (opl-join://...):
+ The URL works once and is valid for one hour by default, so create it just
+ before the installation. It is used at the first boot and then deleted.
+ .
+ Leave it empty to install without joining a cluster.
+
+Template: orbivisor/bad-name
+Type: error
+Description: Invalid cluster name
+ Use 1-63 lowercase letters, digits and '-', not starting or ending with '-'.
+
+Template: orbivisor/bad-join-url
+Type: error
+Description: Invalid join URL
+ Expected opl-join://<host:port>?token=oplj_...&ca=sha256:<64 hex digits>.
+ Copy the whole URL.

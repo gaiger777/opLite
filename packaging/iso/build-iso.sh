@@ -18,6 +18,8 @@ ANSWER_ARGS="auto=true priority=critical preseed/file=/cdrom/preseed/answer.cfg"
 # ISO에서 꺼내 고치는 파일. 다시 묶을 때는 원래 ISO 위에 이 파일들과 새 디렉터리(/orbivisor, /preseed)만
 # 하나씩 -map으로 얹는다(Debian 위키 RepackBootableISO). 부트 이미지와 boot.cat은 원래 것을 그대로 둔다.
 EDIT_FILES=(isolinux/txt.cfg isolinux/gtk.cfg isolinux/isolinux.cfg boot/grub/grub.cfg md5sum.txt)
+# 모든 ISO의 /preseed에 넣는 파일(시험 전용·응답 파일은 따로)
+PRESEED_FILES=(orbivisor.cfg orbivisor-ask.sh orbivisor.templates orbivisor-setup.sh orbivisor-firstboot.sh orbivisor-firstboot.service)
 # 작업 디렉터리. EXIT trap이 main 밖에서도 볼 수 있게 전역이다(set -u).
 ISO_WORK=""
 
@@ -129,9 +131,11 @@ answer_value() {
 # - root 비밀번호는 crypt 해시(passwd/root-password-crypted, $…$…)로만 받는다: 평문은 ISO를 가진 누구나 읽는다.
 # - preseed/include·include_command·run·late_command는 받지 않는다: orbivisor.cfg를 include하고 그 late_command가 Orbivisor를 설치한다.
 # - orbivisor.cfg가 정하는 키는 받지 않는다: include한 orbivisor.cfg가 나중에 읽혀 조용히 이기기 때문이다.
+# - orbivisor/cluster(none·init·join)·cluster-name·sdn은 값을 본다. orbivisor/join-url은 받지 않는다: 합류 토큰은 노드 root와
+#   같은 비밀이라 ISO에 담지 않고 설치 화면이 묻는다(계획 155).
 # - 줄 잇기(\)는 받지 않는다: 검사가 키를 잘못 읽는다.
 check_answer_file() {
-	local keys key bad=0
+	local keys key cluster bad=0
 	keys=$(answer_lines "$1" | awk '{ print $2 }')
 	for key in partman-auto/disk grub-installer/bootdev; do
 		if [[ $(answer_value "$1" "$key") != /dev/?* ]]; then
@@ -161,6 +165,24 @@ check_answer_file() {
 			bad=1
 		fi
 	done
+	if grep -qx 'orbivisor/join-url' <<<"$keys"; then
+		echo "build-iso: $1 에 orbivisor/join-url을 쓸 수 없다 — 합류 토큰은 ISO에 담지 않는다. 설치 화면이 처음에 묻는다" >&2
+		bad=1
+	fi
+	cluster=$(answer_value "$1" orbivisor/cluster)
+	if grep -qx 'orbivisor/cluster' <<<"$keys" && ! [[ $cluster =~ ^(none|init|join)$ ]]; then
+		echo "build-iso: $1 의 orbivisor/cluster는 none·init·join 가운데 하나여야 한다: '$cluster'" >&2
+		bad=1
+	fi
+	if [ "$cluster" = init ] &&
+		! (LC_ALL=C && [[ $(answer_value "$1" orbivisor/cluster-name) =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]]); then
+		echo "build-iso: $1 에 클러스터 이름(d-i orbivisor/cluster-name string ... — 소문자·숫자·-, 1~63자)이 없거나 틀리다" >&2
+		bad=1
+	fi
+	if grep -qx 'orbivisor/sdn' <<<"$keys" && ! [[ $(answer_value "$1" orbivisor/sdn) =~ ^(true|false)$ ]]; then
+		echo "build-iso: $1 의 orbivisor/sdn은 true나 false여야 한다" >&2
+		bad=1
+	fi
 	if tr -d '\r' <"$1" | grep -q '\\$'; then
 		echo "build-iso: $1 에 줄 잇기(\\)가 있다 — 한 줄로 쓴다" >&2
 		bad=1
@@ -325,8 +347,11 @@ main() {
 
 	mkdir -p "$tree/orbivisor" "$tree/preseed"
 	cp "$DEB" "$tree/orbivisor/"
-	new=("orbivisor/$(basename "$DEB")" preseed/orbivisor.cfg preseed/orbivisor-setup.sh)
-	cp "$ISO_DIR/preseed/orbivisor.cfg" "$ISO_DIR/preseed/orbivisor-setup.sh" "$tree/preseed/"
+	new=("orbivisor/$(basename "$DEB")")
+	for f in "${PRESEED_FILES[@]}"; do
+		cp "$ISO_DIR/preseed/$f" "$tree/preseed/"
+		new+=("preseed/$f")
+	done
 	args=$PRESEED_ARGS
 	if [ "$UNATTENDED" = 1 ]; then
 		cp "$ISO_DIR/preseed/unattended.cfg" "$ISO_DIR/preseed/orbivisor-ci-init.service" "$tree/preseed/"

@@ -235,4 +235,5 @@
 - [계획 152: 업데이트 파일을 올려 무중단 업그레이드](superpowers/plans/2026-12-24-plan152-package-upload.md) — [패치와 업그레이드](guide/patching.md#업데이트-파일로-올리기)
 - [계획 153: SBOM을 패키지 안에 넣기](superpowers/plans/2026-12-24-plan153-sbom-in-package.md) — [SBOM](guide/security.md#sbom소프트웨어-구성-목록)
 - [계획 154: PDU 콘센트로 강제 차단](superpowers/plans/2026-12-24-plan154-pdu-fence.md) — [HA](guide/ha.md)
+- [계획 155: 설치 ISO에서 처음 노드 만들기·합류](superpowers/plans/2026-12-24-plan155-iso-cluster.md) — [시작하기](guide/getting-started.md#설치하면서-클러스터-만들기합류)
 - [화면 고도화 1: 화면 오류 다시 보기·인프라 지도 고도화(상태·장애 꼬리표, VM 많은 노드)](superpowers/plans/2026-12-04-infra-map-upgrade.md)
