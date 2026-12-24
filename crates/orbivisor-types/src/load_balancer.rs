@@ -9,6 +9,7 @@ use std::net::Ipv4Addr;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::lb_autoscale::AutoscaleError;
 use crate::resource::{Kind, Resource, ResourceSpec};
 use crate::vm::MacAddr;
 
@@ -59,6 +60,10 @@ pub struct LoadBalancerSpec {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub monitors: Vec<LbMonitor>,
+    /// 자동 확장·축소(계획 156). 없으면 하지 않는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub autoscale: Option<crate::lb_autoscale::LbAutoscale>,
 }
 
 impl ResourceSpec for LoadBalancerSpec {
@@ -66,11 +71,16 @@ impl ResourceSpec for LoadBalancerSpec {
     type Status = LoadBalancerStatus;
 }
 
-/// 지금은 칸이 없다(멤버 건강·VIP 상태는 보기가 SB·NB에서 읽는다).
+/// 멤버 건강·VIP 상태는 여기 없다(보기가 SB·NB에서 읽는다).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(default)]
-pub struct LoadBalancerStatus {}
+pub struct LoadBalancerStatus {
+    /// 자동 확장이 만든 복제와 하던 일(계획 156)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub autoscale: Option<crate::lb_autoscale::LbAutoscaleState>,
+}
 
 /// 바깥 VIP
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -239,6 +249,8 @@ pub enum LoadBalancerError {
     Affinity(u32),
     #[error("monitor network {0:?} is given twice")]
     DuplicateMonitor(String),
+    #[error(transparent)]
+    Autoscale(#[from] AutoscaleError),
 }
 
 impl LoadBalancerSpec {
@@ -299,6 +311,13 @@ impl LoadBalancerSpec {
         for (i, m) in self.monitors.iter().enumerate() {
             if self.monitors[..i].iter().any(|o| o.network == m.network) {
                 return Err(LoadBalancerError::DuplicateMonitor(m.network.clone()));
+            }
+        }
+        if let Some(a) = &self.autoscale {
+            a.validate()?;
+            let member = |m: &LbMember| m.nic().is_some_and(|(vm, _)| vm == a.source);
+            if !self.listeners.iter().any(|l| l.members.iter().any(member)) {
+                return Err(AutoscaleError::SourceNotMember.into());
             }
         }
         Ok(())

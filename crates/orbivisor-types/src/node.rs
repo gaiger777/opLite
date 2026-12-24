@@ -1036,6 +1036,7 @@ pub const FEATURES: &[&str] = &[
     UPDATE_BUNDLES,
     PDU_FENCE,
     CLONE_SNAPSHOT,
+    LB_AUTOSCALE,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -1410,6 +1411,9 @@ pub const PDU_FENCE: &str = "pdu-fence";
 /// 임시 스냅샷에서 복제(계획 157): `vm-clone` Task의 `auto_snapshot`. 옛 노드는 그 칸이 든 Task를 풀지 못하므로 모든 노드가
 /// 알릴 때만 만든다(꺼진 VM은 앞처럼 지금 상태에서 복제하고, 켜진 VM은 409 `cluster_upgrading`).
 pub const CLONE_SNAPSHOT: &str = "clone-snapshot";
+/// 부하 분산 자동 확장(계획 156): 부하 분산기 스펙·상태의 `autoscale`. 옛 노드는 새 칸이 든 스펙을 풀지 못하므로 모든 노드가
+/// 알릴 때만 받는다(409 `cluster_upgrading`).
+pub const LB_AUTOSCALE: &str = "lb-autoscale";
 
 /// S3 저장소의 시점 되돌리기(계획 78 §4.2): Task `backup-store-recover`, 저장소 `protection`·`last_recover`. 옛 노드는
 /// 그 Task를 풀지 못하고 새 칸을 버리므로 모든 노드가 알릴 때만 Task를 만들고 칸을 쓴다(계획 78-3에서 알린다).
@@ -2282,6 +2286,7 @@ mod tests {
                 "update-bundles",
                 "pdu-fence",
                 "clone-snapshot",
+                "lb-autoscale",
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);

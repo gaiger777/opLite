@@ -62,6 +62,7 @@ pub mod image_catalog;
 pub mod ipam;
 pub mod key_provider;
 pub mod layout;
+pub mod lb_autoscale;
 pub mod legacy;
 pub mod license;
 pub mod load_balancer;
