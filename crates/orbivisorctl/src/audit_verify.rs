@@ -48,7 +48,10 @@ pub(crate) fn verify_path(
     if files.is_empty() {
         bail!("no audit.log files in {}", path.display());
     }
-    let verifier = ChainVerifier::new(None).with_trust(trust);
+    let mut verifier = ChainVerifier::new(None).with_trust(trust);
+    if !path.is_dir() {
+        verifier = verifier.partial();
+    }
     let report = verify_files_with(&files, verifier)
         .with_context(|| format!("cannot read {}", path.display()))?;
     let nodes = [AuditNodeVerify::from_report(

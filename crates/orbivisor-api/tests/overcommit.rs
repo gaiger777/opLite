@@ -1182,6 +1182,8 @@ async fn new_clusters_start_with_the_recommended_limits() {
         json!({ "cpu_pct": 400, "memory_pct": 100 })
     );
     assert!(settings.status.created_with_overcommit_defaults);
+    // 새 클러스터는 감사 기록을 1년 남긴다(계획 151-3).
+    assert_eq!(settings.spec.audit().retention_days, Some(365));
     // 한 번뿐: 이미 설정이 있으면 쓰지 않는다.
     assert!(
         !orbivisor_api::install_new_cluster_overcommit(&env.cluster)

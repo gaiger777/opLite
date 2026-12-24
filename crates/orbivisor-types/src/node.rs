@@ -2642,6 +2642,7 @@ mod tests {
                 broken: None,
                 key: None,
                 failing: None,
+                retention: None,
             }),
             ..Default::default()
         };

@@ -815,3 +815,31 @@ async fn block_is_refused_while_a_node_is_failing() {
         (StatusCode::CONFLICT, &json!("cluster_upgrading"))
     );
 }
+
+/// 계획 151-3: 보존 기간은 90~3650일이고, 정한 뒤에는 없앨 수 없다.
+#[tokio::test]
+async fn retention_days_are_bounded_and_cannot_be_removed() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    let set = |days: serde_json::Value| {
+        admin.patch(
+            "/settings",
+            json!({ "audit": { "retention_days": days } }),
+            None,
+        )
+    };
+    for bad in [json!(89), json!(3651), json!(0), serde_json::Value::Null] {
+        let (status, body) = set(bad.clone()).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}: {body}");
+    }
+    let (status, body) = set(json!(90)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        set(serde_json::Value::Null).await.0,
+        StatusCode::BAD_REQUEST
+    );
+    // 다른 칸만 바꾸면 그대로다.
+    let (status, body) = set_on_failure(&admin, "continue").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["spec"]["audit"]["retention_days"], 90, "{body}");
+}

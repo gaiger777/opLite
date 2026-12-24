@@ -220,6 +220,24 @@ pub struct AuditSettingsPatch {
     #[serde(default)]
     #[schema(nullable = false, default)]
     pub on_failure: Option<orbivisor_types::settings::AuditOnFailure>,
+    /// 감사 기록을 남기는 기간(일, 90~3650). 한 번 정하면 없앨 수 없다(`null`은 400).
+    #[serde(default, deserialize_with = "crate::backup_jobs::present")]
+    #[schema(value_type = Option<u32>, nullable = false, default, minimum = 90, maximum = 3650)]
+    pub retention_days: Option<Option<u32>>,
+}
+
+/// 보존 기간은 범위 안의 수여야 한다. 짧게 하거나 없애 최근 증거를 지우는 길을 막는다.
+fn check_audit_retention(days: Option<u32>) -> Result<(), ApiError> {
+    use orbivisor_types::settings::{MAX_AUDIT_RETENTION_DAYS, MIN_AUDIT_RETENTION_DAYS};
+    match days {
+        Some(MIN_AUDIT_RETENTION_DAYS..=MAX_AUDIT_RETENTION_DAYS) => Ok(()),
+        Some(_) => Err(ApiError::bad_request(format!(
+            "audit.retention_days must be between {MIN_AUDIT_RETENTION_DAYS} and {MAX_AUDIT_RETENTION_DAYS}"
+        ))),
+        None => Err(ApiError::bad_request(
+            "audit.retention_days cannot be removed; give a number of days",
+        )),
+    }
 }
 
 /// `block`으로 막힌 노드에서도 받는 단 하나의 바꿈: 본문이 정확히 `{"audit":{"on_failure":"continue"}}`인 `PATCH /settings`.
@@ -1031,6 +1049,9 @@ pub async fn patch_settings(
         if p.on_failure == Some(orbivisor_types::settings::AuditOnFailure::Block) {
             check_audit_ready(&state.cluster)?;
         }
+        if let Some(days) = p.retention_days {
+            check_audit_retention(days)?;
+        }
     }
     // 옛 노드는 설정 `migration`을 풀지 못한다(계획 118, 검증보다 먼저).
     if let Some(m) = &req.migration {
@@ -1327,6 +1348,9 @@ pub async fn patch_settings(
             if let Some(v) = p.on_failure {
                 audit.on_failure = v;
             }
+            if let Some(days) = p.retention_days {
+                audit.retention_days = days;
+            }
             spec.audit = (audit != Default::default()).then_some(audit);
         }
         // 모두 기본이면 쓰지 않는다(계획 118).
@@ -1513,8 +1537,13 @@ pub async fn patch_settings(
     }
     if req.audit.is_some() {
         audit.detail(format!(
-            "settings audit on_failure={}",
-            written.spec.audit().on_failure.as_str()
+            "settings audit on_failure={} retention_days={}",
+            written.spec.audit().on_failure.as_str(),
+            written
+                .spec
+                .audit()
+                .retention_days
+                .map_or_else(|| "none".into(), |d| d.to_string())
         ));
     }
     if let Some(n) = &req.login_notice {

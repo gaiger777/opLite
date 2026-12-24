@@ -46,7 +46,12 @@ pub struct AnchorState {
     last_check: Option<Instant>,
     checked_at: u64,
     broken: Option<String>,
+    /// 마지막으로 로그 전체를 읽은 확인. 그 사이의 확인은 새로 생긴 부분만 읽는다(몇 GB를 매시간 읽지 않게).
+    last_full: Option<Instant>,
 }
+
+/// 로그 전체를 다시 읽는 간격
+const FULL_CHECK: Duration = Duration::from_secs(24 * 3600);
 
 pub struct AuditAnchorKeeper {
     shutdown: oneshot::Sender<()>,
@@ -107,12 +112,16 @@ async fn sync(state: &AppState, s: &mut AnchorState, check_every: Option<Duratio
     let Ok((_, nodes)) = state.cluster.list::<NodeSpec>() else {
         return;
     };
-    if !all_have(&nodes, AUDIT_CHAIN) {
-        return;
-    }
     let Some(me) = nodes.iter().find(|n| n.id == state.node) else {
         return;
     };
+    // 이 노드가 클러스터에 있는 것을 본 뒤에만 보존 설정을 믿는다 — 아직 따라잡지 못한 저장소를 "기간 없음"으로 읽고 지우지 않게.
+    if let Ok(settings) = crate::settings::current(&state.cluster) {
+        state.audit.set_policy(&settings.spec.audit());
+    }
+    if !all_have(&nodes, AUDIT_CHAIN) {
+        return;
+    }
     let stored = me.status.audit.clone();
     let hardened = all_have(&nodes, AUDIT_HARDENING);
     let failing = state.audit.failing().filter(|_| hardened);
@@ -128,6 +137,7 @@ async fn sync(state: &AppState, s: &mut AnchorState, check_every: Option<Duratio
                 broken: None,
                 key: None,
                 failing: None,
+                retention: None,
             });
             let next = AuditAnchor { failing, ..kept };
             if stored.as_ref().is_none_or(|a| a.failing.is_none())
@@ -147,7 +157,11 @@ async fn sync(state: &AppState, s: &mut AnchorState, check_every: Option<Duratio
         && (s.last_check.is_none_or(|t| t.elapsed() >= every) || (behind && s.broken.is_none()))
     {
         s.last_check = Some(Instant::now());
-        match state.audit.verify(stored.as_ref(), true).await {
+        let full = s.last_full.is_none_or(|t| t.elapsed() >= FULL_CHECK);
+        if full {
+            s.last_full = Some(Instant::now());
+        }
+        match state.audit.check(stored.as_ref(), full).await {
             Some(Ok(report)) => {
                 let broken = report.summary();
                 if let Some(why) = &broken
@@ -175,6 +189,7 @@ async fn sync(state: &AppState, s: &mut AnchorState, check_every: Option<Duratio
     let Some(head) = head else {
         return;
     };
+    let retention = state.audit.retention().filter(|_| hardened);
     // 깨진 동안이나 로그 머리가 닻보다 뒤면 닻의 기준(줄·가장 오래된 줄)을 그대로 둔다: 닻을 덮어써 깨짐이 저절로 풀리거나
     // 닻이 뒤로 가지 않게. 깨짐은 그 기준과 견준 확인이 다시 맞을 때(예: 회전으로 그 줄이 지워짐) 풀린다.
     let next = match stored
@@ -185,6 +200,7 @@ async fn sync(state: &AppState, s: &mut AnchorState, check_every: Option<Duratio
             checked_at: s.checked_at,
             broken: s.broken.clone(),
             failing,
+            retention,
             ..kept
         },
         None => AuditAnchor {
@@ -199,6 +215,7 @@ async fn sync(state: &AppState, s: &mut AnchorState, check_every: Option<Duratio
             broken: s.broken.clone(),
             key: head.key.filter(|_| hardened),
             failing,
+            retention,
         },
     };
     if stored.as_ref() == Some(&next) {

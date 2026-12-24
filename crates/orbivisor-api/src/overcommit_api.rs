@@ -381,6 +381,13 @@ pub async fn install_new_cluster_overcommit(cluster: &Cluster) -> Result<bool, C
             SETTINGS_NAME,
             SettingsSpec {
                 overcommit: Some(OvercommitSettings::default()),
+                // 새 클러스터는 감사 기록을 1년 남긴다(계획 151-3 — 업그레이드한 클러스터는 정할 때까지 파일 수로 지운다).
+                audit: Some(orbivisor_types::settings::AuditSettings {
+                    retention_days: Some(
+                        orbivisor_types::settings::NEW_CLUSTER_AUDIT_RETENTION_DAYS,
+                    ),
+                    ..Default::default()
+                }),
                 ..SettingsSpec::default()
             },
         );

@@ -606,6 +606,9 @@ pub enum AlertCondition {
     /// 노드가 감사 로그를 쓰지 못함(계획 151-2 — 기능 `audit-hardening`, 리더가 노드 상태 `audit.failing`으로 평가, 대상 노드).
     /// 값 글은 까닭. 다시 쓰이면 풀린다.
     AuditWriteFailed,
+    /// 노드의 디스크가 감사 기록을 정한 기간만큼 담지 못함(계획 151-3 — 기능 `audit-hardening`, 리더가 노드 상태
+    /// `audit.retention.short`로 평가, 대상 노드).
+    AuditRetentionShort,
 }
 
 /// 자동 교체 계열 끝을 미리 알리는 기간(초, `remote_token_expiring`)
@@ -883,6 +886,7 @@ impl AlertCondition {
             Self::AuditChainBroken => "audit_chain_broken",
             Self::SecurityAdvisory => "security_advisory",
             Self::AuditWriteFailed => "audit_write_failed",
+            Self::AuditRetentionShort => "audit_retention_short",
         }
     }
 
@@ -1150,7 +1154,7 @@ impl AlertCondition {
                 .iter()
                 .any(|(_, t)| t.condition.is_audit_hardening());
         }
-        matches!(self, Self::AuditWriteFailed)
+        matches!(self, Self::AuditWriteFailed | Self::AuditRetentionShort)
     }
 
     /// 계획 143-5b 조건(기능 `security-advisories`)인지. 트리면 잎 가운데 하나라도
@@ -1216,7 +1220,8 @@ impl AlertCondition {
             | Self::TokenReuseDetected
             | Self::AuditChainBroken
             | Self::SecurityAdvisory
-            | Self::AuditWriteFailed => Evaluator::Leader,
+            | Self::AuditWriteFailed
+            | Self::AuditRetentionShort => Evaluator::Leader,
             Self::CertificateRenewFailed { .. } | Self::ApplySetDrift => Evaluator::Leader,
             c if c.is_sdn()
                 || c.is_backup_store()
@@ -1274,7 +1279,8 @@ impl AlertCondition {
             | Self::NodeUnstable
             | Self::AuditChainBroken
             | Self::SecurityAdvisory
-            | Self::AuditWriteFailed => SubjectKind::Node,
+            | Self::AuditWriteFailed
+            | Self::AuditRetentionShort => SubjectKind::Node,
             Self::GpuPoolExhausted => SubjectKind::GpuPool,
             Self::RecoveryCheckFailed => SubjectKind::RecoveryCheck,
             // 노드·풀의 예측도 울리지만(대상 종류는 경보마다) 규칙의 대표 대상은 클러스터다.
@@ -3001,6 +3007,10 @@ pub fn default_safety_rules() -> Vec<(&'static str, AlertRuleSpec)> {
             "default-audit-write-failed",
             rule(AlertCondition::AuditWriteFailed, Severity::Critical, 0),
         ),
+        (
+            "default-audit-retention-short",
+            rule(AlertCondition::AuditRetentionShort, Severity::Warning, 0),
+        ),
     ]
 }
 
@@ -3421,7 +3431,7 @@ mod tests {
             );
             assert!(names.insert(*name));
         }
-        assert_eq!(rules.len(), 39);
+        assert_eq!(rules.len(), 40);
         assert_eq!(
             rules
                 .iter()

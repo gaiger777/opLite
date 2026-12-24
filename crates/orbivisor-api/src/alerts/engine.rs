@@ -1062,6 +1062,11 @@ impl Engine {
                     let f = audit_write_findings(&rule.spec, nodes);
                     self.subject_rule(now, &rule, f, "The node was removed from the cluster.")
                 }
+                // 디스크가 감사 기록을 정한 기간만큼 담지 못하는 노드(계획 151-3): 노드 상태 `audit.retention`
+                AlertCondition::AuditRetentionShort => {
+                    let f = audit_retention_findings(&rule.spec, nodes);
+                    self.subject_rule(now, &rule, f, "The node was removed from the cluster.")
+                }
                 // 높음 이상 권고에 걸린 노드(계획 143-5b): 가져온 권고 파일과 노드 상태 `components`. 읽지 못하면 그대로 둔다.
                 AlertCondition::SecurityAdvisory => {
                     match advisory_findings(self.cluster(), &rule.spec, nodes) {
@@ -3181,6 +3186,43 @@ pub(super) fn audit_write_findings(
                 component: None,
             };
             (subject, failing.is_some(), detail)
+        })
+        .collect()
+}
+
+/// 감사 기록을 정한 기간만큼 담지 못하는 노드(계획 151-3 — `audit.retention.short`)
+pub(super) fn audit_retention_findings(
+    spec: &AlertRuleSpec,
+    nodes: &[Node],
+) -> Vec<(AlertSubject, bool, Option<String>)> {
+    nodes
+        .iter()
+        .filter(|n| !n.spec.witness && spec.applies_to_node(&n.name))
+        .map(|n| {
+            let short = n
+                .status
+                .audit
+                .as_ref()
+                .and_then(|a| a.retention)
+                .filter(|r| r.short);
+            let detail = short.map(|r| {
+                let left = r.days_left.map_or_else(String::new, |d| {
+                    format!(" At the current rate it is full in about {d} days.")
+                });
+                format!(
+                    "Node {} does not have enough disk space to keep its audit log for the configured time.{left} Add space or copy the log elsewhere.",
+                    n.name
+                )
+            });
+            let subject = AlertSubject {
+                kind: SubjectKind::Node,
+                id: n.id,
+                name: n.name.clone(),
+                node: Some(n.name.clone()),
+                port: None,
+                component: None,
+            };
+            (subject, short.is_some(), detail)
         })
         .collect()
 }

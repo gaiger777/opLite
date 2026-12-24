@@ -26,6 +26,10 @@ const SIG_PREFIX: &[u8] = b",\"sig\":\"";
 const SIG_SUFFIX_LEN: usize = SIG_PREFIX.len() + SIGNATURE_LEN + 2;
 /// 뒤 줄에 서명한 키의 인증서(PEM)를 `detail`에 담은 항목
 pub const KEY_NOTICE: &str = "audit.signing-key";
+/// 기간 보존(계획 151-3)을 켜거나 바꾼 표시. `detail`은 `days=<일> since_seq=<켠 때의 가장 오래된 줄>`(`days=0`은 끔)
+pub const RETENTION_MARK: &str = "audit.retention";
+/// 기한이 지나 지운 줄의 기록. `detail`은 `from_seq= to_seq= from= to= reason=age|disk`
+pub const EXPIRED: &str = "audit.expired";
 /// 보고에 담는 문제의 최대 수(넘는 것은 `problem_count`로만 센다)
 pub const MAX_PROBLEMS: usize = 50;
 /// 줄 하나의 최대 길이. 넘는 줄은 읽을 수 없는 줄로 보고 끝까지 건너뛴다(쓰기는 그런 줄을 만들지 않는다).
@@ -81,6 +85,46 @@ pub struct Signed {
     pub time: u64,
     /// `audit.signing-key` 줄이다.
     pub key_notice: bool,
+    pub mark: Option<Mark>,
+}
+
+/// 보존에 관한 줄이 말하는 것
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mark {
+    Retention { days: u32, since_seq: u64 },
+    Expired { to_seq: u64 },
+}
+
+/// `detail`의 `key=값` 수
+pub fn detail_number(detail: &str, key: &str) -> Option<u64> {
+    detail
+        .split(' ')
+        .find_map(|kv| kv.strip_prefix(key)?.strip_prefix('='))?
+        .parse()
+        .ok()
+}
+
+fn mark(action: &str, line: &[u8]) -> Option<Mark> {
+    if action != RETENTION_MARK && action != EXPIRED {
+        return None;
+    }
+    let detail = line_detail(line)?;
+    if action == EXPIRED {
+        let to_seq = detail_number(&detail, "to_seq")?;
+        return Some(Mark::Expired { to_seq });
+    }
+    Some(Mark::Retention {
+        days: detail_number(&detail, "days")?.try_into().ok()?,
+        since_seq: detail_number(&detail, "since_seq")?,
+    })
+}
+
+fn line_detail(line: &[u8]) -> Option<String> {
+    #[derive(Deserialize)]
+    struct Detail {
+        detail: String,
+    }
+    Some(serde_json::from_slice::<Detail>(line).ok()?.detail)
 }
 
 /// 줄 하나를 가른 것
@@ -127,6 +171,7 @@ pub fn classify(line: &[u8]) -> ChainLine {
                     sig: split_sig(body),
                     time,
                     key_notice: action == KEY_NOTICE,
+                    mark: mark(&action, line),
                 },
             }
         }
@@ -149,26 +194,20 @@ fn split_sig(mut body: Vec<u8>) -> Option<(Vec<u8>, String)> {
 
 /// 키 알림 줄의 인증서
 fn notice_cert(body: &[u8]) -> Option<KeyCert> {
-    #[derive(Deserialize)]
-    struct Detail {
-        detail: String,
-    }
-    KeyCert::parse(&serde_json::from_slice::<Detail>(body).ok()?.detail).ok()
+    KeyCert::parse(&line_detail(body)?).ok()
 }
 
-/// 파일에서 마지막 키 알림의 인증서(PEM). 쓰기가 다시 켤 때 같은 알림을 되풀이하지 않으려고 본다.
-pub fn last_key_notice(path: &Path) -> io::Result<Option<String>> {
+/// 파일에서 동작이 `action`인 마지막 줄의 `detail`. 쓰기가 다시 켤 때 같은 알림을 되풀이하지 않으려고 본다.
+pub fn last_detail(path: &Path, action: &str) -> io::Result<Option<String>> {
     let LogFile::File(file) = open_log(path)? else {
         return Ok(None);
     };
     let mut last = None;
     for_each_line(file, false, |_, line| {
         if let Some(line) = line
-            && line
-                .windows(KEY_NOTICE.len())
-                .any(|w| w == KEY_NOTICE.as_bytes())
+            && line.windows(action.len()).any(|w| w == action.as_bytes())
             && let Ok(e) = serde_json::from_slice::<AuditEntry>(line)
-            && e.action == KEY_NOTICE
+            && e.action == action
         {
             last = e.detail;
         }
@@ -238,6 +277,26 @@ pub struct AuditAnchor {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false))]
     pub failing: Option<AuditFailing>,
+    /// 기간 보존의 상태(계획 151-3, 경보 `audit_retention_short`). 기간을 정하지 않았으면 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub retention: Option<AuditRetention>,
+}
+
+/// 노드에 남은 감사 로그와 디스크 예상(1시간마다)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct AuditRetention {
+    /// 남은 가장 오래된 줄의 시각(유닉스 밀리초)
+    pub oldest_at: u64,
+    /// 감사 로그 파일의 크기 합(바이트)
+    pub bytes: u64,
+    /// 지난 7일의 속도로 디스크 바닥에 닿기까지 남은 날. 닿지 않을 만큼 넉넉하면(3650일 넘음) 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub days_left: Option<u32>,
+    /// 정한 기간을 채우지 못한다: 기한 전에 바닥에 닿을 것이거나 디스크 때문에 일찍 지웠다.
+    pub short: bool,
 }
 
 /// 감사 로그를 쓰지 못하는 상태
@@ -261,6 +320,8 @@ pub enum AuditFailReason {
     Stopped,
     /// 쓰는 것보다 빨리 쌓여 대기열이 넘침
     Overflow,
+    /// 디스크의 빈 자리가 바닥 아래(기간 보존 중)
+    Disk,
     /// 노드 설정에서 감사 로그를 끔
     Disabled,
 }
@@ -272,6 +333,7 @@ impl AuditFailReason {
             Self::Sync => "sync",
             Self::Stopped => "stopped",
             Self::Overflow => "overflow",
+            Self::Disk => "disk",
             Self::Disabled => "disabled",
         }
     }
@@ -412,6 +474,7 @@ impl ChainReport {
 }
 
 /// 줄을 오래된 것부터 받아 사슬을 확인한다.
+#[derive(Clone)]
 pub struct ChainVerifier {
     anchor: Option<ChainAnchor>,
     /// 닻의 `seq` 줄을 같은 해시로 본 파일
@@ -424,9 +487,15 @@ pub struct ChainVerifier {
     /// 사슬 시작 전에 본 줄이 있다.
     before_chain: bool,
     signatures: Option<Signatures>,
+    /// 가장 새 보존 표시(일수, 켠 때의 가장 오래된 줄)와 지운 기록이 덮는 마지막 줄
+    retention: Option<(u32, u64)>,
+    expired_to: u64,
+    /// 로그의 일부만 본다(떼어 온 파일 하나) — 앞이 없는 것이 정상이다.
+    partial: bool,
 }
 
 /// 서명 확인의 상태
+#[derive(Clone)]
 struct Signatures {
     trust: Trust,
     /// 지금 줄들에 서명하는 키
@@ -441,6 +510,7 @@ struct Signatures {
     any: bool,
 }
 
+#[derive(Clone)]
 struct PendingSignature {
     file: String,
     line: u64,
@@ -462,7 +532,27 @@ impl ChainVerifier {
             last: None,
             before_chain: false,
             signatures: None,
+            retention: None,
+            expired_to: 0,
+            partial: false,
         }
+    }
+
+    /// 로그의 일부(떼어 온 파일 하나)만 확인한다: 지운 기록 없이 앞이 없어도 문제가 아니다.
+    pub fn partial(mut self) -> Self {
+        self.partial = true;
+        self
+    }
+
+    /// 지금까지 본 마지막 줄의 `seq`
+    pub fn last_seq(&self) -> Option<u64> {
+        self.report.last_seq
+    }
+
+    /// 닻을 바꾼다. 닻 줄은 아직 읽지 않은 줄이어야 한다(앞부분을 미리 확인해 둔 확인기를 이어 쓸 때).
+    pub fn set_anchor(&mut self, anchor: Option<ChainAnchor>) {
+        self.anchor = anchor;
+        self.anchor_file = None;
     }
 
     /// 서명도 확인한다. 사슬이 이어지면 뒤 서명이 앞 줄을 덮으므로 파일마다 마지막 서명과 사슬 문제 바로 앞의 서명만 본다.
@@ -569,6 +659,22 @@ impl ChainVerifier {
         if every {
             self.check_pending();
         }
+    }
+
+    /// 기간 보존을 켠 뒤에 사라진 앞 줄은 지운 기록(`audit.expired`)이 덮어야 한다.
+    fn finish_retention(&mut self) {
+        let (Some((days, since)), Some(first)) = (self.retention, self.report.first_seq) else {
+            return;
+        };
+        if days == 0 || self.partial || first <= since || self.expired_to >= first - 1 {
+            return;
+        }
+        let from = since.max(self.expired_to + 1);
+        let m = format!(
+            "entries {from} to {} were removed without an audit.expired entry",
+            first - 1
+        );
+        self.problem("", 0, Some(first), ChainProblemKind::Missing, m);
     }
 
     /// 끝의 서명 확인: 마지막 서명, 서명 없는 꼬리, 마지막 키를 믿는지
@@ -722,12 +828,18 @@ impl ChainVerifier {
         r.last_seq = Some(seq);
         r.last_hash = Some(hash.clone());
         self.last = Some((seq, hash));
+        match signed.mark.filter(|_| intact) {
+            Some(Mark::Retention { days, since_seq }) => self.retention = Some((days, since_seq)),
+            Some(Mark::Expired { to_seq }) => self.expired_to = self.expired_to.max(to_seq),
+            None => {}
+        }
         self.signed_line(file, number, seq, intact, signed);
     }
 
     /// 닻과 견주고 결과를 돌려준다.
     pub fn finish(mut self) -> ChainReport {
         self.finish_signatures();
+        self.finish_retention();
         if let Some(ChainAnchor {
             seq,
             hash,
@@ -740,6 +852,7 @@ impl ChainVerifier {
             if let (Some(oldest), Some(first)) = (oldest_seq, first)
                 && first > oldest
                 && !rotated
+                && self.expired_to < first - 1
             {
                 let m = format!(
                     "entries {oldest} to {} were removed from the start of the log",
@@ -934,6 +1047,12 @@ pub fn verify_files(files: &[PathBuf], anchor: Option<ChainAnchor>) -> io::Resul
 
 /// [`verify_files`]와 같고 확인기를 받는다(서명도 보려면 [`ChainVerifier::with_trust`]).
 pub fn verify_files_with(files: &[PathBuf], mut v: ChainVerifier) -> io::Result<ChainReport> {
+    read_files(files, &mut v, true)?;
+    Ok(v.finish())
+}
+
+/// 파일들(오래된 것부터)을 확인기에 넣는다. `newest`면 마지막 파일이 지금 쓰는 파일이다.
+pub fn read_files(files: &[PathBuf], v: &mut ChainVerifier, newest: bool) -> io::Result<()> {
     for (i, path) in files.iter().enumerate() {
         let name = path.file_name().map_or_else(
             || path.display().to_string(),
@@ -949,9 +1068,9 @@ pub fn verify_files_with(files: &[PathBuf], mut v: ChainVerifier) -> io::Result<
                 continue;
             }
         };
-        v.read(&name, file, i + 1 == files.len())?;
+        v.read(&name, file, newest && i + 1 == files.len())?;
     }
-    Ok(v.finish())
+    Ok(())
 }
 
 #[cfg(test)]
@@ -1458,6 +1577,55 @@ mod tests {
             let r = trusted(&[line], trust(&ca.pem, node));
             assert_eq!(kinds(&r), [ChainProblemKind::BadSignature], "{r:?}");
         }
+    }
+
+    /// 줄마다 (동작, detail)로 만든 사슬
+    fn marked(rows: &[(&str, &str)]) -> Vec<String> {
+        let mut prev = String::new();
+        rows.iter()
+            .zip(1..)
+            .map(|((action, detail), seq)| {
+                let mut e = entry(action);
+                e.detail = Some(detail.to_string());
+                let line = seal(&mut e, seq, prev.clone()).unwrap();
+                prev = e.hash.unwrap();
+                line
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_removed_file_without_expired_is_missing() {
+        let mut rows = vec![("x", ""); 10];
+        rows[3] = (RETENTION_MARK, "days=365 since_seq=1");
+        let lines = marked(&rows);
+        assert!(!verify(&lines, None).broken());
+        let r = verify(&lines[2..], None);
+        assert_eq!(kinds(&r), [ChainProblemKind::Missing], "{r:?}");
+        assert_eq!(
+            r.problems[0].message,
+            "entries 1 to 2 were removed without an audit.expired entry"
+        );
+        // 떼어 온 파일 하나는 앞이 없는 것이 정상이다.
+        let mut v = ChainVerifier::new(None).partial();
+        for (i, l) in lines[2..].iter().enumerate() {
+            v.line("audit.log.3", i as u64 + 1, l.as_bytes());
+        }
+        assert!(!v.finish().broken());
+        // 지운 기록이 덮는 만큼만 된다.
+        rows[8] = (EXPIRED, "from_seq=1 to_seq=2 from=0 to=1 reason=age");
+        let lines = marked(&rows);
+        assert!(!verify(&lines[2..], None).broken());
+        assert_eq!(
+            kinds(&verify(&lines[3..], None)),
+            [ChainProblemKind::Missing]
+        );
+        // 켜기 전에 크기로 지워진 줄은 보지 않고, 끈 뒤도 그렇다.
+        rows[8] = ("x", "");
+        rows[3].1 = "days=365 since_seq=3";
+        assert!(!verify(&marked(&rows)[2..], None).broken());
+        rows[3].1 = "days=0 since_seq=1";
+        assert!(!verify(&marked(&rows)[2..], None).broken());
     }
 
     #[test]

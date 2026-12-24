@@ -1670,6 +1670,7 @@ async fn audit_logs_are_read_from_a_member() {
         broken: None,
         key: None,
         failing: None,
+        retention: None,
     };
     let report = peers
         .verify_audit(target.id(), &target.addr, Some(anchor), WAIT)

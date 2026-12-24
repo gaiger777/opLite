@@ -193,7 +193,21 @@ pub struct AuditSettings {
     #[serde(default)]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub on_failure: AuditOnFailure,
+    /// 감사 기록을 남기는 기간(일, 90~3650). 지난 것은 지운다. 한 번 정하면 없앨 수 없다. 없으면(업그레이드한 클러스터) 노드 설정의
+    /// 파일 수(`[audit] max_files`)로 지운다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        feature = "openapi",
+        schema(nullable = false, minimum = 90, maximum = 3650)
+    )]
+    pub retention_days: Option<u32>,
 }
+
+/// 감사 기록을 남기는 기간의 범위(일). 아래 한도보다 새 기록은 디스크가 모자라도 지우지 않는다.
+pub const MIN_AUDIT_RETENTION_DAYS: u32 = 90;
+pub const MAX_AUDIT_RETENTION_DAYS: u32 = 3650;
+/// 새 클러스터의 보존 기간(일)
+pub const NEW_CLUSTER_AUDIT_RETENTION_DAYS: u32 = 365;
 
 /// 노드가 감사 로그를 쓰지 못할 때 그 노드의 API가 하는 일
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
