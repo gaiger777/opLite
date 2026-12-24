@@ -129,7 +129,13 @@ mod imp {
     fn connect(lib: &Lib) -> io::Result<OwnedFd> {
         // SAFETY: 인자 없는 함수. 돌려준 fd는 이 프로세스의 것이고 여기서 한 번만 감싼다.
         let fd = check("connect", unsafe { (lib.connect)() })?;
-        Ok(unsafe { OwnedFd::from_raw_fd(fd as RawFd) })
+        let con = unsafe { OwnedFd::from_raw_fd(fd as RawFd) };
+        // libwdmd는 CLOEXEC를 달지 않는다: 그대로 두면 뒤에 띄우는 QEMU가 연결을 물려받아 노드 watchdog의 기한을 바꿀 수 있다.
+        // SAFETY: 방금 연 fd
+        if unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) } < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(con)
     }
 
     /// 지금 wdmd의 시간(`wdmd_status`)

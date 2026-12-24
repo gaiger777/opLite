@@ -323,6 +323,15 @@ impl Dispatcher {
         let unused = states.iter().all(
             |s| matches!(self.cluster.get::<VmSpec>(s.id), Ok(Some(vm)) if !vm.spec.ha_active()),
         );
+        // `list`는 도는지 알 수 없는 VM을 빼고 답하므로, HA VM은 하나씩 꺼졌는지 확인한다.
+        let Ok((_, vms)) = self.cluster.list::<VmSpec>() else {
+            return;
+        };
+        for vm in vms.iter().filter(|vm| unused && vm.spec.ha_active()) {
+            if !matches!(self.hv.inspect(vm.id).await, Ok(None)) {
+                return;
+            }
+        }
         if unused && let Err(e) = guard.arm() {
             tracing::warn!(error = %e, "cannot take over the watchdog of the previous orbivisord");
         }

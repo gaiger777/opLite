@@ -616,6 +616,8 @@ struct MockState {
     disk_stats: HashMap<Uuid, DiskCounters>,
     /// `disk_stats`가 시간 초과로 실패하는 VM. VM이 꺼지면 사라진다.
     failing_disk_stats: HashSet<Uuid>,
+    /// 도는지 알 수 없는 VM(`set_unknown`)
+    unknown: HashSet<Uuid>,
     /// `list`가 이만큼 기다린 뒤에 답한다.
     list_delay: Option<Duration>,
     /// `disk_stats`가 이만큼 기다린 뒤에 답한다.
@@ -907,6 +909,16 @@ impl MockHypervisor {
             st.failing_disk_stats.insert(id);
         } else {
             st.failing_disk_stats.remove(&id);
+        }
+    }
+
+    /// `id`가 도는지 알 수 없게 하거나(true) 되돌린다(false): 실제 드라이버처럼 `inspect`는 실패하고 `list`는 그 VM을 뺀다.
+    pub fn set_unknown(&self, id: Uuid, unknown: bool) {
+        let mut st = self.state.lock().unwrap();
+        if unknown {
+            st.unknown.insert(id);
+        } else {
+            st.unknown.remove(&id);
         }
     }
 
@@ -2047,6 +2059,11 @@ impl Hypervisor for MockHypervisor {
 
     async fn inspect(&self, id: Uuid) -> Result<Option<ActualState>, DriverError> {
         let st = self.state.lock().unwrap();
+        if st.unknown.contains(&id) {
+            return Err(DriverError::Io(std::io::Error::other(format!(
+                "cannot tell whether QEMU of VM {id} is running"
+            ))));
+        }
         Ok(st.vms.get(&id).map(|&pid| Self::state_of(&st, id, pid)))
     }
 
@@ -2059,6 +2076,7 @@ impl Hypervisor for MockHypervisor {
         Ok(st
             .vms
             .iter()
+            .filter(|(id, _)| !st.unknown.contains(id))
             .map(|(&id, &pid)| Self::state_of(&st, id, pid))
             .collect())
     }

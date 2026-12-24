@@ -158,8 +158,9 @@ ping = "ping"                     # HA 검사의 ping 대상이 부르는 실행
   맡기고(유닛 `FileDescriptorStoreMax`·`FileDescriptorStorePreserve`) 다시 뜬 데몬이 리스를 되찾은 뒤 같은 연결로 기한을 늘린다(로그
   "took over the wdmd connection of the previous orbivisord"). 정상 재시작과 데몬이 죽은 경우 모두 같다. 데몬이 돌아오지 않으면
   기한은 그대로 지나 노드가 재시작된다. **0.1.4 아래에서 올릴 때 한 번은** 옛 데몬이 연결을 맡기지 않았으므로 HA VM이 도는 채로
-  다시 시작하면 노드가 재부팅된다 — 먼저 유지보수로 노드를 비운다(무중단 업그레이드는 비우고 올린다). systemd 밖에서 손으로 띄운
-  데몬도 연결을 맡길 곳이 없다.
+  다시 시작하면 노드가 재부팅된다 — 먼저 유지보수로 노드를 비운다(무중단 업그레이드는 비우고 올린다). 0.1.4 아래로
+  되돌릴 때도 같다. systemd 254보다 옛 판은 `restart`에만 연결을 넘기고 `stop` 뒤 `start`에는 넘기지 않는다. systemd 밖에서 손으로
+  띄운 데몬도 연결을 맡길 곳이 없다.
   **`nowayout` 장치는 쓰지 않는다** — magic close가 듣지 않아 HA VM이 없어도 orbivisord를 멈추면 노드가 재시작된다
   (`cat /sys/class/watchdog/watchdog0/nowayout`이 0이어야 한다. 커널 `CONFIG_WATCHDOG_NOWAYOUT`이나 softdog의
   `nowayout=1`이면 1이다).

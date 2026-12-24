@@ -684,6 +684,12 @@ async fn an_inherited_watchdog_is_not_taken_over_with_an_unknown_ha_vm() {
     tokio::time::sleep(Duration::from_millis(600)).await;
     assert_eq!(ha.watchdog.count("open"), 0);
 
+    // 도는지 알 수 없어 목록에서 빠져도 마찬가지다.
+    env.hv.set_unknown(vm.id, true);
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert_eq!(ha.watchdog.count("open"), 0);
+    env.hv.set_unknown(vm.id, false);
+
     // 그 VM이 꺼지면 이어 쓴다.
     env.hv
         .stop(vm.id, orbivisor_driver::StopMode::Force)
@@ -694,6 +700,53 @@ async fn an_inherited_watchdog_is_not_taken_over_with_an_unknown_ha_vm() {
         assert!(std::time::Instant::now() < deadline, "not taken over");
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+}
+
+/// 도는지 알 수 없는 HA VM은 도는 것으로 본다: 다른 HA VM이 켠 watchdog를 정상 종료 때 멈추지 않는다.
+#[tokio::test]
+async fn an_ha_vm_in_an_unknown_state_counts_as_running() {
+    let (mut env, ha) = start_with(true, Duration::from_secs(60), |_| {}).await;
+    let vm = ha_vm("db", env.node);
+    env.hv.set_unknown(vm.id, true);
+    env.create(&vm).await;
+    let deadline = std::time::Instant::now() + common::WAIT;
+    while ha.guard.arm().is_err() {
+        assert!(std::time::Instant::now() < deadline, "not armed");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    env.stop_reconciler().await;
+    ha.guard.close();
+    assert_eq!(ha.watchdog.count("open"), 1);
+    assert_eq!(ha.watchdog.count("magic_close"), 0);
+}
+
+/// 끄는 중인 HA VM만 있어도 watchdog를 이어 쓴다(계획 159): 끄는 동안 다시 뜬 데몬이 앞 데몬의 기한을 늘린다.
+#[tokio::test]
+async fn a_stopping_ha_vm_arms_the_watchdog() {
+    let (env, ha) = start_full(
+        true,
+        Duration::from_secs(60),
+        |_| {},
+        |c| c.acpi_timeout = Duration::from_secs(60),
+    )
+    .await;
+    let mut vm = common::vm("web", env.node);
+    env.create(&vm).await;
+    env.wait(vm.id, "running", running).await;
+    assert_eq!(ha.watchdog.count("open"), 0);
+    let current = env.get(vm.id);
+    vm.spec.ha = Some(VmHa::default());
+    vm.spec.power = PowerState::Stopped;
+    env.cluster
+        .update_spec(vm.id, Some(current.revision), current.labels, &vm.spec)
+        .await
+        .unwrap();
+    let got = env
+        .wait(vm.id, "stopping", |v| v.status.phase == VmPhase::Stopping)
+        .await;
+    assert_eq!(got.status.last_error, None);
+    assert_eq!(ha.watchdog.count("open"), 1);
 }
 
 /// 다른 노드로 옮겨졌어도 QEMU가 아직 돌면 도는 HA VM으로 남긴다: 정상 종료 때 watchdog를 그대로 둔다.

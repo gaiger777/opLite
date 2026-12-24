@@ -988,7 +988,14 @@ impl Worker {
     /// 원하는 상태를 향해 한 걸음 움직이고, 기록해야 할 status를 돌려준다. 그 전에 status를 먼저
     /// 기록했으면 `vm`을 다시 읽은 것으로 바꾼다.
     async fn reconcile(&mut self, vm: &mut Vm) -> Result<VmStatus, StepError> {
-        let mut actual = self.hv.inspect(self.id).await?;
+        let mut actual = match self.hv.inspect(self.id).await {
+            Ok(actual) => actual,
+            Err(e) => {
+                // 도는지 알 수 없으면 도는 것으로 본다: 다른 HA VM이 켠 watchdog를 리스를 잃고도 쓰다듬으면 안 된다.
+                self.report_running(vm, true);
+                return Err(e.into());
+            }
+        };
         if let Some(state) = &actual
             && state.status == postmigrate()
             && !(vm.status.node == Some(self.config.node)
@@ -1320,6 +1327,10 @@ impl Worker {
                 }
             }
             (PowerState::Stopped, Some(state)) => {
+                // 끄는 동안 다시 뜬 데몬도 앞 데몬의 watchdog를 이어 쓴다(계획 159). 안 되어도 끄기는 그대로 한다.
+                if self.ha_running {
+                    self.fencing_ready();
+                }
                 self.backoff = None;
                 self.relocate = None;
                 match self.stop_requested {
