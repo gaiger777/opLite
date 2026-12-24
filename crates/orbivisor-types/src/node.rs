@@ -1032,6 +1032,7 @@ pub const FEATURES: &[&str] = &[
     ENCRYPTED_DISK_MOVE,
     HOST_RESERVE,
     GUEST_TOOLS_INJECT,
+    AUDIT_HARDENING,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -1393,6 +1394,10 @@ pub const VOLUME_WIPE: &str = "volume-wipe";
 /// 옛 노드는 새 RPC·칸·조건을 모르므로 확인은 그 노드를 `unsupported`로 보이고, 닻·조건은 모든 노드가 알릴 때만 쓴다. 사슬
 /// 쓰기 자체는 노드 로컬이라 기능과 상관없이 늘 한다.
 pub const AUDIT_CHAIN: &str = "audit-chain";
+/// 감사 기록 강화(계획 151): 닻의 서명 키 지문·실패·보존 칸, 설정 `audit`, 역할 `auditor`와 권한 `audit.read`, 경보 조건
+/// `audit_write_failed`·`audit_retention_short`. 옛 노드는 이것들을 풀지 못하거나 버리므로 모든 노드가 알릴 때만 쓴다. 줄 서명과
+/// 실패한 줄 다시 쓰기는 노드 로컬이라 늘 한다.
+pub const AUDIT_HARDENING: &str = "audit-hardening";
 
 /// S3 저장소의 시점 되돌리기(계획 78 §4.2): Task `backup-store-recover`, 저장소 `protection`·`last_recover`. 옛 노드는
 /// 그 Task를 풀지 못하고 새 칸을 버리므로 모든 노드가 알릴 때만 Task를 만들고 칸을 쓴다(계획 78-3에서 알린다).
@@ -2261,6 +2266,7 @@ mod tests {
                 "encrypted-disk-move",
                 "host-reserve",
                 "guest-tools-inject",
+                "audit-hardening",
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
@@ -2627,6 +2633,7 @@ mod tests {
                 at: 1,
                 checked_at: 2,
                 broken: None,
+                key: None,
             }),
             ..Default::default()
         };

@@ -6971,6 +6971,15 @@ enum AuditCmd {
         /// 서버 없이 이 감사 로그 파일이나 디렉터리(`audit.log`, `audit.log.N`)를 확인한다(복사본·SIEM 사본)
         #[arg(long, value_name = "PATH")]
         path: Option<PathBuf>,
+        /// 줄 서명을 이 클러스터 CA 인증서(`ca.crt`)로 확인한다(계획 151). 서명이 없으면 문제다. `--path`와 함께
+        #[arg(long, value_name = "FILE", requires = "path")]
+        ca: Option<PathBuf>,
+        /// 마지막에 서명한 키의 지문이 이것이어야 한다(`sha256:…` — 미리 받아 둔 것). `--path`와 함께
+        #[arg(long, value_name = "SHA256", requires = "path")]
+        key_fingerprint: Option<String>,
+        /// 뒤 서명이 덮는 앞 줄까지 모든 서명을 확인한다(느림). `--path`와 함께
+        #[arg(long, requires = "path")]
+        every_signature: bool,
     },
 }
 
@@ -8603,11 +8612,31 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
 
     // 서버 없이 복사한 감사 로그를 확인한다(계획 127-1).
     if let Cmd::Audit(AuditArgs {
-        cmd: Some(AuditCmd::Verify { path: Some(path) }),
+        cmd:
+            Some(AuditCmd::Verify {
+                path: Some(path),
+                ca,
+                key_fingerprint,
+                every_signature,
+            }),
         ..
     }) = &cli.cmd
     {
-        return crate::audit_verify::verify_path(path, cli.output == Output::Json, out);
+        let ca_pem = match ca {
+            Some(f) => Some(
+                std::fs::read_to_string(f)
+                    .with_context(|| format!("cannot read {}", f.display()))?,
+            ),
+            None => None,
+        };
+        let trust = orbivisor_types::audit_chain::Trust {
+            required: ca_pem.is_some(),
+            ca_pem,
+            node: None,
+            fingerprint: key_fingerprint.clone(),
+            every_signature: *every_signature,
+        };
+        return crate::audit_verify::verify_path(path, trust, cli.output == Output::Json, out);
     }
 
     let server = server.context("not logged in; run `orbivisorctl login --server <url>`")?;
@@ -22841,7 +22870,10 @@ datastore1  db/db.vmx        error: memsize is missing  -          -    -       
         else {
             unreachable!()
         };
-        assert!(matches!(a.cmd, Some(AuditCmd::Verify { path: Some(p) }) if p == Path::new("/x")));
+        assert!(
+            matches!(a.cmd, Some(AuditCmd::Verify { path: Some(p), .. }) if p == Path::new("/x"))
+        );
+        assert!(Cli::try_parse_from(["oplctl", "audit", "verify", "--ca", "/ca"]).is_err());
         assert!(Cli::try_parse_from(["oplctl", "audit", "--user", "a", "verify"]).is_err());
     }
 

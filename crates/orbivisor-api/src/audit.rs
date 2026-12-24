@@ -33,6 +33,7 @@ use orbivisor_types::audit::{
     AuditVerifyResponse, AuditVerifyState,
 };
 use orbivisor_types::audit_chain::{self, AuditAnchor, ChainLine, ChainReport};
+use orbivisor_types::audit_sign::LineSigner;
 use orbivisor_types::history::{Actor, ActorAuth, ChangeMeta, ChangeSource, clean_reason};
 use orbivisor_types::node::NodeSpec;
 use serde::Deserialize;
@@ -83,6 +84,15 @@ pub struct AuditConfig {
     pub max_files: usize,
 }
 
+/// 줄 서명(계획 151-1)
+pub struct AuditSigning {
+    pub signer: LineSigner,
+    /// 확인할 때 믿는 클러스터 CA
+    pub ca_pem: String,
+    /// 이 노드
+    pub node: Uuid,
+}
+
 /// 노드의 감사 로그. 꺼져 있으면 아무것도 적지 않고 읽으면 빈 목록이다.
 pub struct AuditLog {
     inner: Option<Inner>,
@@ -100,6 +110,7 @@ struct Inner {
     stopped: std::sync::atomic::AtomicBool,
     /// 디스크에 쓰고 fsync한 마지막 사슬 줄 — 노드가 닻으로 Raft에 쓴다.
     head: Head,
+    signing: Option<Arc<AuditSigning>>,
     /// 사슬 확인은 한 번에 하나만(모든 파일을 읽으므로 API·노드 사이 RPC·닻이 겹쳐 디스크를 붙잡지 않게)
     verifying: tokio::sync::Mutex<()>,
 }
@@ -111,6 +122,8 @@ pub struct ChainHead {
     pub hash: String,
     /// 남은 파일의 첫 사슬 줄 `seq`(쓰기 스레드가 회전 때 센다 — 바깥에서 파일을 고쳐도 바뀌지 않는다)
     pub oldest: u64,
+    /// 줄에 서명한 키의 지문
+    pub key: Option<String>,
 }
 
 type Head = Arc<Mutex<Option<ChainHead>>>;
@@ -133,18 +146,29 @@ impl AuditLog {
 
     /// 디렉터리를 만들고 쓰기 스레드를 띄운다.
     pub fn open(config: AuditConfig) -> io::Result<Self> {
-        Self::start(config, CHANNEL_CAPACITY, None)
+        Self::open_signed(config, None)
+    }
+
+    /// [`open`](Self::open)과 같고, `signing`이 있으면 줄마다 서명한다.
+    pub fn open_signed(config: AuditConfig, signing: Option<AuditSigning>) -> io::Result<Self> {
+        Self::start(config, CHANNEL_CAPACITY, None, signing)
     }
 
     /// `gate`가 있으면 쓰기 스레드는 그것을 받을 때까지 기다린다(시험에서 채널을 채우려고).
-    fn start(config: AuditConfig, capacity: usize, gate: Option<Receiver<()>>) -> io::Result<Self> {
+    fn start(
+        config: AuditConfig,
+        capacity: usize,
+        gate: Option<Receiver<()>>,
+        signing: Option<AuditSigning>,
+    ) -> io::Result<Self> {
         std::fs::DirBuilder::new()
             .recursive(true)
             .mode(0o700)
             .create(&config.dir)?;
         // 이미 있던 디렉터리도 0700으로 맞춘다.
         std::fs::set_permissions(&config.dir, std::fs::Permissions::from_mode(0o700))?;
-        let writer = Writer::open(&config)?;
+        let signing = signing.map(Arc::new);
+        let writer = Writer::open(&config, signing.clone())?;
         let head = writer.head.clone();
         let (tx, rx) = sync_channel(capacity);
         let dropped = Arc::new(AtomicU64::new(0));
@@ -169,6 +193,7 @@ impl AuditLog {
                 unauthenticated,
                 stopped: Default::default(),
                 head,
+                signing,
                 verifying: Default::default(),
             }),
         })
@@ -181,19 +206,36 @@ impl AuditLog {
 
     /// 이 노드의 감사 로그 해시 사슬을 확인한다(계획 127-1). `anchor`가 있으면 로그가 그 줄을 같은 해시로 담는지도 본다.
     /// 읽는 사이에 회전하면 줄이 빠져 보일 수 있어, 문제가 있으면 한 번 더 읽어 그 결과를 돌려준다. 한 번에 하나만 확인하고
-    /// 뒤에 온 것은 앞 것이 끝나기를 기다린다. 꺼져 있으면 None
-    pub async fn verify(&self, anchor: Option<&AuditAnchor>) -> Option<io::Result<ChainReport>> {
+    /// 뒤에 온 것은 앞 것이 끝나기를 기다린다. `signatures`면 줄 서명도 본다(계획 151-1). 꺼져 있으면 None
+    pub async fn verify(
+        &self,
+        anchor: Option<&AuditAnchor>,
+        signatures: bool,
+    ) -> Option<io::Result<ChainReport>> {
         let inner = self.inner.as_ref()?;
         let _one = inner.verifying.lock().await;
+        let trust = inner.signing.as_ref().filter(|_| signatures).map(|s| {
+            audit_chain::Trust {
+                ca_pem: Some(s.ca_pem.clone()),
+                node: Some(s.node),
+                // 서명한 줄을 닻으로 둔 적이 있으면 서명이 사라질 수 없다.
+                required: anchor.is_some_and(|a| a.key.is_some()),
+                ..audit_chain::Trust::default()
+            }
+        });
         let anchor = anchor.map(audit_chain::ChainAnchor::from);
         let mut report = None;
         for attempt in 0..2 {
             if attempt > 0 {
                 tokio::time::sleep(Duration::from_millis(200)).await;
             }
-            let (dir, anchor) = (inner.dir.clone(), anchor.clone());
+            let (dir, anchor, trust) = (inner.dir.clone(), anchor.clone(), trust.clone());
             let read = tokio::task::spawn_blocking(move || {
-                audit_chain::verify_files(&audit_chain::log_files(&dir)?, anchor)
+                let mut verifier = audit_chain::ChainVerifier::new(anchor);
+                if let Some(trust) = trust {
+                    verifier = verifier.with_trust(trust);
+                }
+                audit_chain::verify_files_with(&audit_chain::log_files(&dir)?, verifier)
             })
             .await
             .map_err(io::Error::other)
@@ -286,8 +328,12 @@ impl AuditSource for AuditLog {
         self.is_enabled()
     }
 
-    async fn verify(&self, anchor: Option<AuditAnchor>) -> Option<Result<ChainReport, String>> {
-        let report = AuditLog::verify(self, anchor.as_ref()).await?;
+    async fn verify(
+        &self,
+        anchor: Option<AuditAnchor>,
+        signatures: bool,
+    ) -> Option<Result<ChainReport, String>> {
+        let report = AuditLog::verify(self, anchor.as_ref(), signatures).await?;
         Some(report.map_err(|e| e.to_string()))
     }
 }
@@ -526,7 +572,7 @@ async fn verify_node(
         AuditNodeVerify::without_report(name, S::Unreachable, anchor, Some(e))
     };
     if id.0 == state.node {
-        return match state.audit.verify(anchor.as_ref()).await {
+        return match state.audit.verify(anchor.as_ref(), true).await {
             None => AuditNodeVerify::without_report(name, S::Disabled, anchor, None),
             Some(Ok(report)) => AuditNodeVerify::from_report(name, report, anchor, None),
             Some(Err(e)) => unreachable(name, anchor, e.to_string()),
@@ -1400,10 +1446,11 @@ struct Writer {
     /// 썼지만 아직 fsync하지 않은 마지막 줄. `sync`가 `head`로 옮긴다.
     pending: Option<ChainHead>,
     head: Head,
+    signing: Option<Arc<AuditSigning>>,
 }
 
 impl Writer {
-    fn open(config: &AuditConfig) -> io::Result<Self> {
+    fn open(config: &AuditConfig, signing: Option<Arc<AuditSigning>>) -> io::Result<Self> {
         let mut writer = Self {
             dir: config.dir.clone(),
             node: config.node.clone(),
@@ -1417,6 +1464,7 @@ impl Writer {
             oldest: None,
             pending: None,
             head: Arc::default(),
+            signing,
         };
         // `max_files`를 줄였으면 남은 오래된 파일(`audit.log.N`, N ≥ max_files)을 지운다.
         for item in std::fs::read_dir(&config.dir)? {
@@ -1430,6 +1478,13 @@ impl Writer {
         writer.reopen()?;
         writer.count_oldest();
         writer.resume()?;
+        // 지금 파일의 마지막 키 알림이 이 인증서가 아니면(처음, 다시 합류, 이름을 더해 다시 서명함) 알린다.
+        let noted = audit_chain::last_key_notice(&file_path(&writer.dir, 0))?;
+        if let Some(s) = &writer.signing
+            && noted.as_deref() != Some(s.signer.cert_pem())
+        {
+            writer.write_key_notice();
+        }
         Ok(writer)
     }
 
@@ -1509,7 +1564,13 @@ impl Writer {
                 self.seq = seq;
                 self.prev = hash.clone();
                 let oldest = *self.oldest.get_or_insert(seq);
-                *self.head.lock().unwrap() = Some(ChainHead { seq, hash, oldest });
+                let key = self.key();
+                *self.head.lock().unwrap() = Some(ChainHead {
+                    seq,
+                    hash,
+                    oldest,
+                    key,
+                });
                 return Ok(());
             }
             None => "new audit chain (empty log)",
@@ -1524,6 +1585,8 @@ impl Writer {
             detail,
         );
         started.node.clone_from(&self.node);
+        // 서명하는 줄보다 키 알림이 먼저다.
+        self.write_key_notice();
         self.write(&started);
         Ok(())
     }
@@ -1548,17 +1611,76 @@ impl Writer {
     fn write(&mut self, entry: &AuditEntry) {
         let mut entry = entry.clone();
         let seq = self.seq + 1;
-        let Ok(json) = audit_chain::seal(&mut entry, seq, self.prev.clone()) else {
+        let signer = self.signing.clone();
+        let signer = signer.as_ref().map(|s| &s.signer);
+        let Ok(mut json) = audit_chain::seal_signed(&mut entry, seq, self.prev.clone(), signer)
+        else {
             return;
         };
-        match self.append(&json) {
+        if self.full(json.len()) {
+            if let Err(e) = self.rotate() {
+                tracing::warn!("cannot rotate the audit log: {e}");
+                return;
+            }
+            // 새 파일은 키 알림으로 시작해 그 파일만으로 서명을 확인할 수 있다. 알림이 `seq`를 썼으므로 이 줄을 다시 묶는다.
+            if signer.is_some() {
+                self.write_key_notice();
+                let sealed =
+                    audit_chain::seal_signed(&mut entry, self.seq + 1, self.prev.clone(), signer);
+                let Ok(again) = sealed else { return };
+                json = again;
+            }
+        }
+        self.write_sealed(entry, &json);
+    }
+
+    /// 뒤 줄에 서명할 키의 인증서를 적는다. 회전하지 않는다.
+    fn write_key_notice(&mut self) {
+        let Some(signing) = self.signing.clone() else {
+            return;
+        };
+        let mut entry = system_entry(
+            audit_chain::KEY_NOTICE,
+            AuditTarget {
+                kind: "nodes".into(),
+                key: self.node.clone(),
+            },
+            signing.signer.cert_pem(),
+        );
+        entry.node.clone_from(&self.node);
+        let (seq, prev) = (self.seq + 1, self.prev.clone());
+        if let Ok(json) = audit_chain::seal_signed(&mut entry, seq, prev, Some(&signing.signer)) {
+            self.write_sealed(entry, &json);
+        }
+    }
+
+    fn key(&self) -> Option<String> {
+        self.signing
+            .as_ref()
+            .map(|s| s.signer.fingerprint().to_string())
+    }
+
+    /// 줄 하나(줄바꿈 빼고 `len`바이트)를 더하면 지금 파일이 최대 크기를 넘는다.
+    fn full(&self, len: usize) -> bool {
+        self.file.is_some() && self.size > 0 && self.size + len as u64 + 1 > self.max_file_size
+    }
+
+    /// 사슬 칸을 넣은 줄을 덧붙이고 사슬을 잇는다.
+    fn write_sealed(&mut self, entry: AuditEntry, json: &str) {
+        let seq = entry.seq.unwrap_or_default();
+        match self.append(json) {
             Ok(()) => {
                 tracing::info!(target: "opl_audit", "{json}");
                 let hash = entry.hash.unwrap_or_default();
                 self.seq = seq;
                 self.prev.clone_from(&hash);
                 let oldest = *self.oldest.get_or_insert(seq);
-                self.pending = Some(ChainHead { seq, hash, oldest });
+                self.pending = Some(ChainHead {
+                    seq,
+                    hash,
+                    oldest,
+                    key: self.key(),
+                });
             }
             Err(e) => tracing::warn!("cannot write the audit log: {e}"),
         }
@@ -1567,9 +1689,6 @@ impl Writer {
     fn append(&mut self, json: &str) -> io::Result<()> {
         let line = format!("{json}\n");
         let len = line.len() as u64;
-        if self.file.is_some() && self.size > 0 && self.size + len > self.max_file_size {
-            self.rotate()?;
-        }
         if self.file.is_none() {
             // 앞 쓰기가 줄을 다 쓰지 못하고 자르지도 못했으면 그 조각을 먼저 잘라 낸다.
             self.cut_torn_tail()?;
@@ -1671,12 +1790,12 @@ fn read_dir(dir: &Path, query: &AuditQuery) -> io::Result<Vec<AuditEntry>> {
             Err(e) => return Err(e),
         };
         let lines: Vec<&str> = text.lines().collect();
-        // 사슬 시작 줄(계획 127-1)은 열 때의 시각이라 파일의 첫 시각으로 보지 않는다(뒤에 이어 받은 줄이 더 이를 수 있다).
+        // 사슬 시작 줄(계획 127-1)과 키 알림은 열거나 회전한 때의 시각이라 파일의 첫 시각으로 보지 않는다(뒤에 이어 받은 줄이 더 이를 수 있다).
         let (Some(first), Some(last)) = (
             lines
                 .iter()
                 .filter_map(|l| parse(l))
-                .find(|e| e.action != "audit.chain-started")
+                .find(|e| e.action != "audit.chain-started" && e.action != audit_chain::KEY_NOTICE)
                 .or_else(|| lines.iter().find_map(|l| parse(l))),
             lines.iter().rev().find_map(|l| parse(l)),
         ) else {
@@ -1918,7 +2037,7 @@ mod tests {
         // 한 파일에 세 줄, 파일은 모두 세 개
         let config = config(tmp.path(), line * 3, 3);
         std::fs::create_dir_all(&config.dir).unwrap();
-        let mut writer = Writer::open(&config).unwrap();
+        let mut writer = Writer::open(&config, None).unwrap();
         for t in 1_000..1_010 {
             writer.write(&entry(t, "alice", "POST /vms"));
         }
@@ -1956,7 +2075,7 @@ mod tests {
         let line = line_len(1_000);
         let config = config(tmp.path(), line * 2, 1);
         std::fs::create_dir_all(&config.dir).unwrap();
-        let mut writer = Writer::open(&config).unwrap();
+        let mut writer = Writer::open(&config, None).unwrap();
         for t in 1_000..1_005 {
             writer.write(&entry(t, "alice", "POST /vms"));
         }
@@ -1972,7 +2091,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let config = config(tmp.path(), 1 << 20, 4);
         std::fs::create_dir_all(&config.dir).unwrap();
-        let mut writer = Writer::open(&config).unwrap();
+        let mut writer = Writer::open(&config, None).unwrap();
         writer.sync();
         assert_eq!(writer.head.lock().unwrap().as_ref().map(|h| h.seq), Some(1));
         writer.write(&entry(1, "alice", "POST /vms"));
@@ -1983,7 +2102,7 @@ mod tests {
         writer.write(&entry(2, "alice", "POST /vms"));
         writer.sync();
         drop(writer);
-        let mut writer = Writer::open(&config).unwrap();
+        let mut writer = Writer::open(&config, None).unwrap();
         assert_eq!(writer.head.lock().unwrap().as_ref().map(|h| h.seq), Some(3));
         writer.write(&entry(3, "alice", "POST /vms"));
         writer.rotate().unwrap();
@@ -2017,6 +2136,7 @@ mod tests {
             Some(ChainHead {
                 seq: 5,
                 hash: written[4].hash.clone().unwrap(),
+                key: None,
                 oldest: 1
             })
         );
@@ -2036,7 +2156,7 @@ mod tests {
         let line = line_len(1_000);
         let config = config(tmp.path(), line * 3, 2);
         std::fs::create_dir_all(&config.dir).unwrap();
-        let mut writer = Writer::open(&config).unwrap();
+        let mut writer = Writer::open(&config, None).unwrap();
         for t in 1_000..1_010 {
             writer.write(&entry(t, "alice", "POST /vms"));
         }
@@ -2088,7 +2208,7 @@ mod tests {
         let forged = audit_chain::seal(&mut e, 41, "ab".repeat(32)).unwrap();
         std::fs::write(&elsewhere, format!("{forged}\n")).unwrap();
         std::os::unix::fs::symlink(&elsewhere, config.dir.join("audit.log.1")).unwrap();
-        let mut writer = Writer::open(&config).unwrap();
+        let mut writer = Writer::open(&config, None).unwrap();
         writer.sync();
         // 링크 너머의 사슬을 잇지 않고 새 사슬을 시작했다.
         assert_eq!(writer.head.lock().unwrap().as_ref().map(|h| h.seq), Some(1));
@@ -2108,7 +2228,7 @@ mod tests {
             &config.dir,
             &[&[entry(1, "alice", "POST /vms"), entry(2, "bob", "POST /vms")]],
         );
-        let mut writer = Writer::open(&config).unwrap();
+        let mut writer = Writer::open(&config, None).unwrap();
         writer.write(&entry(3, "alice", "POST /vms"));
         writer.sync();
         let text = std::fs::read_to_string(config.dir.join("audit.log")).unwrap();
@@ -2132,7 +2252,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let config = config(tmp.path(), 1 << 20, 4);
         std::fs::create_dir_all(&config.dir).unwrap();
-        let mut writer = Writer::open(&config).unwrap();
+        let mut writer = Writer::open(&config, None).unwrap();
         writer.write(&entry(1, "alice", "POST /vms"));
         writer.sync();
         drop(writer);
@@ -2141,7 +2261,7 @@ mod tests {
         let mut torn = whole.clone();
         torn.extend_from_slice(b"{\"id\":\"0190");
         std::fs::write(&file, &torn).unwrap();
-        let mut writer = Writer::open(&config).unwrap();
+        let mut writer = Writer::open(&config, None).unwrap();
         assert!(std::fs::read(&file).unwrap().starts_with(&whole));
         writer.write(&entry(2, "alice", "POST /vms"));
         writer.sync();
@@ -2150,7 +2270,7 @@ mod tests {
         assert_eq!(report.entries, 3);
         // 줄 하나뿐인 조각도 자른다.
         std::fs::write(&file, b"{\"id\"").unwrap();
-        drop(Writer::open(&config).unwrap());
+        drop(Writer::open(&config, None).unwrap());
         let text = std::fs::read_to_string(&file).unwrap();
         assert!(
             text.starts_with("{\"id\":") && text.contains("audit.chain-started"),
@@ -2177,8 +2297,9 @@ mod tests {
             at: 0,
             checked_at: 0,
             broken: None,
+            key: None,
         };
-        let report = log.verify(Some(&anchor)).await.unwrap().unwrap();
+        let report = log.verify(Some(&anchor), true).await.unwrap().unwrap();
         assert!(!report.broken(), "{report:?}");
         let file = config.dir.join("audit.log");
         let text = std::fs::read_to_string(&file).unwrap();
@@ -2188,19 +2309,19 @@ mod tests {
                 .replacen("\"alice\"", "\"mallory\"", 1),
         )
         .unwrap();
-        let report = log.verify(Some(&anchor)).await.unwrap().unwrap();
+        let report = log.verify(Some(&anchor), true).await.unwrap().unwrap();
         assert_eq!(
             report.problems.iter().map(|p| p.kind).collect::<Vec<_>>(),
             [audit_chain::ChainProblemKind::Modified]
         );
         let kept: String = text.lines().take(3).map(|l| format!("{l}\n")).collect();
         std::fs::write(&file, kept).unwrap();
-        let report = log.verify(Some(&anchor)).await.unwrap().unwrap();
+        let report = log.verify(Some(&anchor), true).await.unwrap().unwrap();
         assert_eq!(
             report.problems.iter().map(|p| p.kind).collect::<Vec<_>>(),
             [audit_chain::ChainProblemKind::Truncated]
         );
-        assert!(AuditLog::disabled().verify(None).await.is_none());
+        assert!(AuditLog::disabled().verify(None, true).await.is_none());
     }
 
     /// 파일들을 직접 만든다(각 목록은 오래된 것부터).
@@ -2334,7 +2455,7 @@ mod tests {
     async fn an_overflow_is_recorded_as_audit_dropped() {
         let tmp = tempfile::tempdir().unwrap();
         let (open, gate) = std::sync::mpsc::channel();
-        let log = AuditLog::start(config(tmp.path(), 1 << 20, 8), 2, Some(gate)).unwrap();
+        let log = AuditLog::start(config(tmp.path(), 1 << 20, 8), 2, Some(gate), None).unwrap();
         for t in 1..=5 {
             log.record(entry(t, "alice", "POST /vms"));
         }
@@ -2613,7 +2734,7 @@ mod tests {
         let config = config(tmp.path(), 1 << 20, 2);
         let old = |t| vec![entry(t, "alice", "POST /vms")];
         write_files(&config.dir, &[&old(4), &old(3), &old(2), &old(1)]);
-        Writer::open(&config).unwrap();
+        Writer::open(&config, None).unwrap();
         assert!(config.dir.join("audit.log.1").exists());
         assert!(!config.dir.join("audit.log.2").exists());
         assert!(!config.dir.join("audit.log.3").exists());
@@ -2657,7 +2778,7 @@ mod tests {
     fn shutdown_gives_up_when_the_writer_is_stuck() {
         let tmp = tempfile::tempdir().unwrap();
         let (open, gate) = std::sync::mpsc::channel();
-        let log = AuditLog::start(config(tmp.path(), 1 << 20, 8), 1, Some(gate)).unwrap();
+        let log = AuditLog::start(config(tmp.path(), 1 << 20, 8), 1, Some(gate), None).unwrap();
         // 쓰기 스레드가 멈춘 채 채널이 찼다.
         log.record(entry(1, "alice", "POST /vms"));
         let runtime = tokio::runtime::Builder::new_current_thread()
@@ -2676,5 +2797,77 @@ mod tests {
         let finished = done.recv_timeout(Duration::from_secs(5)).is_ok();
         open.send(()).unwrap();
         assert!(finished, "dropping the runtime waited for a blocked task");
+    }
+
+    fn signing() -> (AuditSigning, Uuid) {
+        let node = Uuid::now_v7();
+        let ca = orbivisor_peer::pki::ClusterCa::generate("c1").unwrap();
+        let (key, csr) = orbivisor_peer::pki::node_key_and_csr().unwrap();
+        let cert = ca.sign_node(&csr, node, &["n1".into()]).unwrap();
+        let signing = AuditSigning {
+            signer: LineSigner::new(&key, &cert).unwrap(),
+            ca_pem: ca.cert_pem.clone(),
+            node,
+        };
+        (signing, node)
+    }
+
+    fn notices(path: &Path) -> usize {
+        std::fs::read_to_string(path)
+            .unwrap()
+            .matches("\"action\":\"audit.signing-key\"")
+            .count()
+    }
+
+    /// 회전한 파일도 하나씩 떼어 확인할 수 있다: 저마다 키 알림으로 시작한다.
+    #[test]
+    fn each_file_starts_with_a_key_notice() {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = config(tmp.path(), 4096, 8);
+        std::fs::create_dir_all(&config.dir).unwrap();
+        let (signing, node) = signing();
+        let ca_pem = signing.ca_pem.clone();
+        let mut w = Writer::open(&config, Some(Arc::new(signing))).unwrap();
+        for i in 0..20 {
+            w.write(&entry(now_ms() + i, "alice", "POST /vms"));
+        }
+        w.sync();
+        let files = audit_chain::log_files(&config.dir).unwrap();
+        assert!(files.len() >= 3, "{files:?}");
+        let trust = audit_chain::Trust {
+            ca_pem: Some(ca_pem),
+            node: Some(node),
+            required: true,
+            every_signature: true,
+            ..Default::default()
+        };
+        let verify = |files: &[PathBuf]| {
+            let v = audit_chain::ChainVerifier::new(None).with_trust(trust.clone());
+            audit_chain::verify_files_with(files, v).unwrap()
+        };
+        for file in &files {
+            assert_eq!(notices(file), 1, "{file:?}");
+            let r = verify(std::slice::from_ref(file));
+            assert!(!r.broken(), "{file:?}: {r:?}");
+        }
+        let r = verify(&files);
+        assert!(!r.broken() && r.keys.len() == 1, "{r:?}");
+        assert_eq!(w.head.lock().unwrap().as_ref().unwrap().key, w.key());
+    }
+
+    #[test]
+    fn the_key_notice_is_not_repeated_on_restart_with_the_same_cert() {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = config(tmp.path(), 1 << 20, 8);
+        std::fs::create_dir_all(&config.dir).unwrap();
+        let first = Arc::new(signing().0);
+        for want in [1, 1] {
+            let mut w = Writer::open(&config, Some(first.clone())).unwrap();
+            w.write(&entry(1, "alice", "POST /vms"));
+            w.sync();
+            assert_eq!(notices(&config.dir.join(FILE_NAME)), want);
+        }
+        drop(Writer::open(&config, Some(Arc::new(signing().0))).unwrap());
+        assert_eq!(notices(&config.dir.join(FILE_NAME)), 2);
     }
 }

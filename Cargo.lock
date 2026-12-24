@@ -2198,6 +2198,7 @@ dependencies = [
  "jiff",
  "libc",
  "proptest",
+ "rcgen",
  "ring",
  "serde",
  "serde_json",
@@ -2206,6 +2207,7 @@ dependencies = [
  "url",
  "utoipa",
  "uuid",
+ "x509-parser",
  "zeroize",
 ]
 

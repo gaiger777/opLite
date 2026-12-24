@@ -38,13 +38,13 @@
 
 **Produces:**
 - `audit_sign::LineSigner::new(key_pem: &str, cert_pem: &str) -> Result<LineSigner, SignError>`, `.sign(&self, body: &[u8]) -> String`, `.fingerprint() -> &str`(`sha256:<hex>`, SPKI), `.cert_pem()`.
-- `audit_sign::KeyCert::parse(pem: &str) -> Result<KeyCert, SignError>`(PEM 4 KiB·인증서 하나·P-256만), `.verify(body, sig) -> bool`, `.trusted(ca_pem, node: Uuid, at_ms) -> Result<(), SignError>`.
+- `audit_sign::KeyCert::parse(pem: &str) -> Result<KeyCert, SignError>`(PEM 16 KiB·인증서 하나·P-256만), `.verify(body, sig) -> bool`, `.trusted(ca_pem, node: Uuid, at_ms) -> Result<(), SignError>`.
 - `audit_chain::seal(entry, seq, prev, signer: Option<&LineSigner>)`.
 - `audit_chain::Trust { ca_pem: Option<String>, node: Option<Uuid>, fingerprint: Option<String>, every_signature: bool }`, `ChainVerifier::with_trust`.
 - `AuditAnchor.key: Option<String>`, `ChainReport.keys: Vec<ChainKey { fingerprint, from_seq, trusted }>`, `ChainProblemKind::{BadSignature, Unsigned, UnknownKey}`.
 - `AuditConfig.signer: Option<Arc<LineSigner>>`.
 
-- [ ] 시험 먼저(`audit_sign`, `audit_chain`): `old_verifier_accepts_a_signed_line`(지금 `classify`의 바이트 규칙 복사본으로 `intact`), `an_edited_signed_line_with_a_new_hash_is_bad_signature`, `a_line_signed_by_another_nodes_key_is_unknown_key`, `an_expired_cert_is_fine_for_lines_written_while_valid`, `a_rejoined_node_with_a_new_key_and_ca_has_no_problem_and_an_untrusted_old_key`, `unsigned_middle_lines_are_covered_but_an_unsigned_tail_is_unsigned`, `the_key_at_the_anchor_must_match_its_fingerprint`, `a_key_notice_over_4_kib_is_refused`.
+- [ ] 시험 먼저(`audit_sign`, `audit_chain`): `old_verifier_accepts_a_signed_line`(지금 `classify`의 바이트 규칙 복사본으로 `intact`), `an_edited_signed_line_with_a_new_hash_is_bad_signature`, `a_line_signed_by_another_nodes_key_is_unknown_key`, `an_expired_cert_is_fine_for_lines_written_while_valid`, `a_rejoined_node_with_a_new_key_and_ca_has_no_problem_and_an_untrusted_old_key`, `unsigned_middle_lines_are_covered_but_an_unsigned_tail_is_unsigned`, `a_key_notice_with_a_bad_certificate_is_refused`.
 - [ ] 쓰기 시험(`audit.rs`): `each_file_starts_with_a_key_notice`(회전 둘 뒤 파일 하나씩 `verify_files`로 확인), `the_key_notice_is_not_repeated_on_restart_with_the_same_cert`.
 - [ ] 구현 → `cargo test -p orbivisor-types audit`, `cargo test -p orbivisor-api --lib audit`, `cargo test -p orbivisorctl audit` 통과 → 커밋.
 

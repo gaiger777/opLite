@@ -757,7 +757,18 @@ impl Member {
         let audit = match config.audit.audit_config(&config.data_dir, &config.name) {
             Some(audit) => {
                 let dir = audit.dir.clone();
-                match AuditLog::open(audit) {
+                // 서명하지 못해도(다른 종류의 노드 키 등) 기록은 이어 간다.
+                let signer =
+                    orbivisor_types::audit_sign::LineSigner::new(&tls.key_pem, &tls.cert_pem);
+                if let Err(e) = &signer {
+                    tracing::error!(error = %e, "cannot sign the audit log with the node key; entries are written without signatures");
+                }
+                let signing = signer.ok().map(|signer| orbivisor_api::AuditSigning {
+                    signer,
+                    ca_pem: tls.ca_pem.clone(),
+                    node,
+                });
+                match AuditLog::open_signed(audit, signing) {
                     Ok(audit) => Arc::new(audit),
                     Err(e) => {
                         let _ = cluster.shutdown().await;

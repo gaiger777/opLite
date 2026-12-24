@@ -220,6 +220,9 @@ pub struct AuditNodeVerify {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false))]
     pub anchor: Option<crate::audit_chain::AuditAnchor>,
+    /// 줄에 서명한 키(계획 151-1)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keys: Vec<crate::audit_chain::ChainKey>,
     /// 찾은 문제(앞 50개)
     pub problems: Vec<crate::audit_chain::ChainProblem>,
     /// 찾은 문제의 전체 수
@@ -267,6 +270,7 @@ impl AuditNodeVerify {
             unchained: report.unchained,
             starts_after_rotation: report.starts_after_rotation,
             anchor,
+            keys: report.keys,
             problems: report.problems,
             problem_count: report.problem_count,
             error,

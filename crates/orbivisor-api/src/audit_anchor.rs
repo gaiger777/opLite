@@ -12,7 +12,7 @@ use orbivisor_cluster::ClusterError;
 use orbivisor_cluster::types::Rejection;
 use orbivisor_types::audit::AuditTarget;
 use orbivisor_types::audit_chain::AuditAnchor;
-use orbivisor_types::node::{AUDIT_CHAIN, NodeSpec, all_have};
+use orbivisor_types::node::{AUDIT_CHAIN, AUDIT_HARDENING, NodeSpec, all_have};
 use orbivisor_types::task::now_ms;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
@@ -118,7 +118,7 @@ async fn sync(state: &AppState, s: &mut AnchorState, check_every: Option<Duratio
         && (s.last_check.is_none_or(|t| t.elapsed() >= every) || (behind && s.broken.is_none()))
     {
         s.last_check = Some(Instant::now());
-        match state.audit.verify(stored.as_ref()).await {
+        match state.audit.verify(stored.as_ref(), true).await {
             Some(Ok(report)) => {
                 let broken = report.summary();
                 if let Some(why) = &broken
@@ -167,6 +167,7 @@ async fn sync(state: &AppState, s: &mut AnchorState, check_every: Option<Duratio
             oldest_seq: Some(head.oldest),
             checked_at: s.checked_at,
             broken: s.broken.clone(),
+            key: head.key.filter(|_| all_have(&nodes, AUDIT_HARDENING)),
         },
     };
     if stored.as_ref() == Some(&next) {

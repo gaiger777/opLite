@@ -597,9 +597,9 @@ impl Peer for PeerService {
         if !source.enabled() {
             return Err(Status::failed_precondition("audit log disabled"));
         }
-        let anchor = req.into_inner().anchor;
+        let AuditVerifyRequest { anchor, signatures } = req.into_inner();
         let report = self
-            .offload(async move { source.verify(anchor).await })
+            .offload(async move { source.verify(anchor, signatures).await })
             .await?
             .ok_or_else(|| Status::unimplemented("this node cannot verify its audit log"))?
             .map_err(Status::internal)?;

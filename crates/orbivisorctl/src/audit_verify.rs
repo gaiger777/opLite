@@ -7,7 +7,7 @@ use std::path::Path;
 
 use anyhow::{Context, bail};
 use orbivisor_types::audit::{AuditNodeVerify, AuditVerifyResponse, AuditVerifyState};
-use orbivisor_types::audit_chain::{log_files, verify_files};
+use orbivisor_types::audit_chain::{ChainVerifier, Trust, log_files, verify_files_with};
 use reqwest::Method;
 
 use crate::client::Client;
@@ -36,6 +36,7 @@ pub(crate) async fn verify(
 /// 서버 없이 파일(`audit.log*` 하나)이나 디렉터리(그 안의 `audit.log`, `audit.log.N`)를 확인한다.
 pub(crate) fn verify_path(
     path: &Path,
+    trust: Trust,
     json_out: bool,
     out: &mut (dyn Write + Send),
 ) -> anyhow::Result<()> {
@@ -47,8 +48,9 @@ pub(crate) fn verify_path(
     if files.is_empty() {
         bail!("no audit.log files in {}", path.display());
     }
-    let report =
-        verify_files(&files, None).with_context(|| format!("cannot read {}", path.display()))?;
+    let verifier = ChainVerifier::new(None).with_trust(trust);
+    let report = verify_files_with(&files, verifier)
+        .with_context(|| format!("cannot read {}", path.display()))?;
     let nodes = [AuditNodeVerify::from_report(
         path.display().to_string(),
         report,
@@ -135,6 +137,22 @@ fn show(nodes: &[AuditNodeVerify], out: &mut (dyn Write + Send)) -> anyhow::Resu
         ],
         &rows,
     )?;
+    for n in nodes.iter().filter(|n| !n.keys.is_empty()) {
+        writeln!(out)?;
+        writeln!(out, "{} signing keys:", n.node)?;
+        for k in &n.keys {
+            let trusted = match k.trusted {
+                Some(true) => "trusted",
+                Some(false) => "not from this cluster's CA or node",
+                None => "not checked against a CA (give --ca)",
+            };
+            writeln!(
+                out,
+                "  {} from entry {}: {trusted}",
+                k.fingerprint, k.from_seq
+            )?;
+        }
+    }
     for n in nodes.iter().filter(|n| !n.problems.is_empty()) {
         writeln!(out)?;
         writeln!(out, "{}:", n.node)?;
@@ -211,7 +229,7 @@ mod tests {
         std::fs::write(tmp.path().join("audit.log.1"), text(&lines[..2])).unwrap();
         std::fs::write(tmp.path().join("audit.log"), text(&lines[2..])).unwrap();
         let mut out = Vec::new();
-        verify_path(tmp.path(), false, &mut out).unwrap();
+        verify_path(tmp.path(), Trust::default(), false, &mut out).unwrap();
         let shown = String::from_utf8(out).unwrap();
         let dir = tmp.path().display().to_string();
         assert!(shown.starts_with("NODE"), "{shown}");
@@ -220,7 +238,25 @@ mod tests {
 
         // 한 파일만 주면 그 파일만 본다(앞 파일이 없어 회전 뒤로 본다).
         let mut out = Vec::new();
-        verify_path(&tmp.path().join("audit.log"), true, &mut out).unwrap();
+        verify_path(
+            &tmp.path().join("audit.log"),
+            Trust::default(),
+            true,
+            &mut out,
+        )
+        .unwrap();
+        // CA를 주면 서명 없는 로그는 문제다(계획 151).
+        let signed = Trust {
+            required: true,
+            ..Trust::default()
+        };
+        let mut unsigned = Vec::new();
+        verify_path(tmp.path(), signed, false, &mut unsigned).unwrap_err();
+        let shown = String::from_utf8(unsigned).unwrap();
+        assert!(
+            shown.contains("unsigned: the log has no signatures"),
+            "{shown}"
+        );
         let shown: serde_json::Value = serde_json::from_slice(&out).unwrap();
         assert_eq!(shown["state"], "ok");
         assert_eq!(shown["starts_after_rotation"], true);
@@ -228,7 +264,7 @@ mod tests {
         let edited = text(&lines[2..]).replacen("alice", "mallory", 1);
         std::fs::write(tmp.path().join("audit.log"), edited).unwrap();
         let mut out = Vec::new();
-        let err = verify_path(tmp.path(), false, &mut out).unwrap_err();
+        let err = verify_path(tmp.path(), Trust::default(), false, &mut out).unwrap_err();
         let exit = err.downcast_ref::<Exit>().unwrap();
         assert_eq!(exit.code, 1);
         let shown = String::from_utf8(out).unwrap();
@@ -237,7 +273,7 @@ mod tests {
             "{shown}"
         );
         let empty = tempfile::tempdir().unwrap();
-        let err = verify_path(empty.path(), false, &mut Vec::new()).unwrap_err();
+        let err = verify_path(empty.path(), Trust::default(), false, &mut Vec::new()).unwrap_err();
         assert!(err.to_string().starts_with("no audit.log files"), "{err}");
     }
 

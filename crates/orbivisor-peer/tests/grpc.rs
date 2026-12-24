@@ -338,9 +338,11 @@ impl AuditSource for FakeAudit {
     async fn verify(
         &self,
         anchor: Option<orbivisor_types::audit_chain::AuditAnchor>,
+        signatures: bool,
     ) -> Option<Result<orbivisor_types::audit_chain::ChainReport, String>> {
         Some(Ok(orbivisor_types::audit_chain::ChainReport {
             entries: anchor.map_or(0, |a| a.seq),
+            unchained: signatures.into(),
             ..Default::default()
         }))
     }
@@ -1666,6 +1668,7 @@ async fn audit_logs_are_read_from_a_member() {
         at: 1,
         checked_at: 0,
         broken: None,
+        key: None,
     };
     let report = peers
         .verify_audit(target.id(), &target.addr, Some(anchor), WAIT)
@@ -1674,7 +1677,10 @@ async fn audit_logs_are_read_from_a_member() {
     let orbivisor_peer::AuditVerifyOutcome::Report(report) = report else {
         panic!("{report:?}");
     };
-    assert_eq!(report.entries, 42);
+    assert_eq!((report.entries, report.unchained), (42, 1));
+    // 옛 노드의 요청에는 `signatures`가 없다.
+    let old: orbivisor_peer::AuditVerifyRequest = serde_json::from_str("{}").unwrap();
+    assert!(!old.signatures);
 
     // 감사 로그가 없는 노드는 거부한다.
     let err = target

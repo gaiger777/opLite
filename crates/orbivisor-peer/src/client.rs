@@ -1026,7 +1026,10 @@ impl Peers {
         timeout: Duration,
     ) -> Result<crate::audit::AuditVerifyOutcome, Status> {
         use crate::audit::AuditVerifyOutcome as O;
-        let req = crate::audit::AuditVerifyRequest { anchor };
+        let req = crate::audit::AuditVerifyRequest {
+            anchor,
+            signatures: true,
+        };
         let reply = self
             .send_bulk(addr, |mut client| {
                 let mut req = Request::new(req.clone());

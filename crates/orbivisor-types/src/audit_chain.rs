@@ -9,8 +9,10 @@ use std::io::{self, BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 use crate::audit::AuditEntry;
+use crate::audit_sign::{KeyCert, LineSigner, SIGNATURE_LEN};
 
 /// 감사 로그 파일 이름(회전한 것은 `audit.log.1`, `.2`… — 수가 클수록 오래됨)
 pub const LOG_FILE_NAME: &str = "audit.log";
@@ -18,6 +20,12 @@ pub const LOG_FILE_NAME: &str = "audit.log";
 const HASH_PREFIX: &[u8] = b",\"hash\":\"";
 /// 해시 칸 전체 길이: `,"hash":"` + 64자 + `"}`
 const HASH_SUFFIX_LEN: usize = HASH_PREFIX.len() + 64 + 2;
+/// 서명 칸(해시 칸 바로 앞, 계획 151-1) 앞부분
+const SIG_PREFIX: &[u8] = b",\"sig\":\"";
+/// 서명 칸 전체 길이: `,"sig":"` + 86자 + `"}`
+const SIG_SUFFIX_LEN: usize = SIG_PREFIX.len() + SIGNATURE_LEN + 2;
+/// 뒤 줄에 서명한 키의 인증서(PEM)를 `detail`에 담은 항목
+pub const KEY_NOTICE: &str = "audit.signing-key";
 /// 보고에 담는 문제의 최대 수(넘는 것은 `problem_count`로만 센다)
 pub const MAX_PROBLEMS: usize = 50;
 /// 줄 하나의 최대 길이. 넘는 줄은 읽을 수 없는 줄로 보고 끝까지 건너뛴다(쓰기는 그런 줄을 만들지 않는다).
@@ -30,10 +38,24 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 
 /// 항목에 사슬 칸(`seq`·`prev`)을 넣고 해시를 붙인 줄(줄바꿈 없음)을 돌려준다. `entry.hash`도 채운다.
 pub fn seal(entry: &mut AuditEntry, seq: u64, prev: String) -> serde_json::Result<String> {
+    seal_signed(entry, seq, prev, None)
+}
+
+/// [`seal`]과 같고, `signer`가 있으면 해시 앞에 서명 칸(`sig`)을 붙인다. 해시가 서명도 덮으므로 서명을 모르는 옛 확인기도 맞게
+/// 확인한다. 서명하지 못하면 서명 없이 적는다(기록을 잃지 않게 — 확인이 `unsigned`로 알린다).
+pub fn seal_signed(
+    entry: &mut AuditEntry,
+    seq: u64,
+    prev: String,
+    signer: Option<&LineSigner>,
+) -> serde_json::Result<String> {
     entry.seq = Some(seq);
     entry.prev = Some(prev);
     entry.hash = None;
-    let body = serde_json::to_string(entry)?;
+    let mut body = serde_json::to_string(entry)?;
+    if let Some(sig) = signer.and_then(|s| s.sign(body.as_bytes()).ok()) {
+        body = format!("{},\"sig\":\"{sig}\"}}", &body[..body.len() - 1]);
+    }
     let hash = sha256_hex(body.as_bytes());
     let line = format!("{},\"hash\":\"{hash}\"}}", &body[..body.len() - 1]);
     entry.hash = Some(hash);
@@ -45,6 +67,20 @@ pub fn seal(entry: &mut AuditEntry, seq: u64, prev: String) -> serde_json::Resul
 struct Links {
     seq: Option<u64>,
     prev: Option<String>,
+    #[serde(default)]
+    time: u64,
+    #[serde(default)]
+    action: String,
+}
+
+/// 사슬 줄의 서명 확인에 쓰는 것
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Signed {
+    /// 서명이 덮는 바이트와 서명
+    pub sig: Option<(Vec<u8>, String)>,
+    pub time: u64,
+    /// `audit.signing-key` 줄이다.
+    pub key_notice: bool,
 }
 
 /// 줄 하나를 가른 것
@@ -56,6 +92,7 @@ pub enum ChainLine {
         prev: String,
         hash: String,
         intact: bool,
+        signed: Signed,
     },
     /// 해시 없는 JSON 줄(사슬 전의 옛 줄)
     Unchained,
@@ -75,6 +112,8 @@ pub fn classify(line: &[u8]) -> ChainLine {
         Ok(Links {
             seq: Some(seq),
             prev: Some(prev),
+            time,
+            action,
         }) if suffix && hex.iter().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) => {
             let mut body = line[..n - HASH_SUFFIX_LEN].to_vec();
             body.push(b'}');
@@ -84,11 +123,88 @@ pub fn classify(line: &[u8]) -> ChainLine {
                 prev,
                 intact: sha256_hex(&body) == hash,
                 hash,
+                signed: Signed {
+                    sig: split_sig(body),
+                    time,
+                    key_notice: action == KEY_NOTICE,
+                },
             }
         }
         Ok(_) => ChainLine::Unchained,
         Err(_) => ChainLine::Unparsable,
     }
+}
+
+/// 해시 칸을 뗀 줄에서 서명 칸을 뗀다: 서명이 덮는 바이트와 서명
+fn split_sig(mut body: Vec<u8>) -> Option<(Vec<u8>, String)> {
+    let at = body.len().checked_sub(SIG_SUFFIX_LEN)?;
+    if !body[at..].starts_with(SIG_PREFIX) || !body.ends_with(b"\"}") {
+        return None;
+    }
+    let sig = String::from_utf8(body[at + SIG_PREFIX.len()..body.len() - 2].to_vec()).ok()?;
+    body.truncate(at);
+    body.push(b'}');
+    Some((body, sig))
+}
+
+/// 키 알림 줄의 인증서
+fn notice_cert(body: &[u8]) -> Option<KeyCert> {
+    #[derive(Deserialize)]
+    struct Detail {
+        detail: String,
+    }
+    KeyCert::parse(&serde_json::from_slice::<Detail>(body).ok()?.detail).ok()
+}
+
+/// 파일에서 마지막 키 알림의 인증서(PEM). 쓰기가 다시 켤 때 같은 알림을 되풀이하지 않으려고 본다.
+pub fn last_key_notice(path: &Path) -> io::Result<Option<String>> {
+    let LogFile::File(file) = open_log(path)? else {
+        return Ok(None);
+    };
+    let mut last = None;
+    for_each_line(file, false, |_, line| {
+        if let Some(line) = line
+            && line
+                .windows(KEY_NOTICE.len())
+                .any(|w| w == KEY_NOTICE.as_bytes())
+            && let Ok(e) = serde_json::from_slice::<AuditEntry>(line)
+            && e.action == KEY_NOTICE
+        {
+            last = e.detail;
+        }
+        true
+    })?;
+    Ok(last)
+}
+
+/// 서명 확인에 믿는 것
+#[derive(Debug, Clone, Default)]
+pub struct Trust {
+    /// 클러스터 CA. 없으면 서명이 로그 안의 인증서와 맞는지만 본다.
+    pub ca_pem: Option<String>,
+    /// 이 로그의 노드. 모르면(바깥 사본) 노드 인증서이기만 하면 된다.
+    pub node: Option<Uuid>,
+    /// 마지막 키의 지문(감사자가 미리 받은 것)
+    pub fingerprint: Option<String>,
+    /// 모든 줄의 서명을 본다. 아니면 뒤 서명이 덮는 앞 줄은 건너뛴다.
+    pub every_signature: bool,
+    /// 서명이 하나도 없으면 문제로 본다.
+    pub required: bool,
+}
+
+/// 줄에 서명한 키 하나(키 알림마다)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ChainKey {
+    /// 공개 키의 지문 `sha256:<16진수>`
+    pub fingerprint: String,
+    /// 이 키의 알림 줄 `seq`
+    pub from_seq: u64,
+    /// 이 클러스터의 CA가 이 노드에 낸 인증서인지. 다른 클러스터에 있던 때의 옛 키는 거짓이고, 뒤의 믿는 서명이 그 줄들을
+    /// 덮으므로 문제가 아니다. CA 없이 확인했으면 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub trusted: Option<bool>,
 }
 
 /// 노드가 Raft 노드 상태(`NodeStatus.audit`)에 남기는 닻: 이 노드의 감사 사슬 머리(1분마다, 바뀌었을 때만)와 지난 확인.
@@ -114,6 +230,10 @@ pub struct AuditAnchor {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false))]
     pub broken: Option<String>,
+    /// 닻 줄에 서명한 키의 지문(계획 151-1). 모든 노드가 `audit-hardening`을 알릴 때만 쓴다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub key: Option<String>,
 }
 
 /// 사슬 문제의 종류
@@ -139,6 +259,12 @@ pub enum ChainProblemKind {
     AnchorMismatch,
     /// 로그 파일 자리에 보통 파일이 아닌 것(심볼릭 링크 등)이 있어 읽지 않음
     NotAFile,
+    /// 서명이 줄이나 키 알림의 인증서와 맞지 않음 — 노드 키 없이 다시 씀
+    BadSignature,
+    /// 서명하던 로그가 서명 없는 줄로 끝나거나, 있어야 할 서명이 없음
+    Unsigned,
+    /// 마지막에 서명한 키를 믿을 수 없음(다른 CA·노드, 기한 밖, 지문이 다름)
+    UnknownKey,
 }
 
 /// 확인에 쓰는 닻: 닻 줄(`seq`·해시)과 그때의 가장 오래된 사슬 줄
@@ -210,6 +336,9 @@ pub struct ChainReport {
     pub unchained: u64,
     /// 가장 오래된 줄의 앞 줄이 회전으로 지워짐(정상 — 그 앞은 확인할 수 없다)
     pub starts_after_rotation: bool,
+    /// 줄에 서명한 키(오래된 것부터, 같은 키가 이어지면 하나로). 서명을 확인하지 않았으면 비었다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keys: Vec<ChainKey>,
     /// 찾은 문제(앞 [`MAX_PROBLEMS`]개)
     pub problems: Vec<ChainProblem>,
     /// 찾은 문제의 전체 수
@@ -253,6 +382,31 @@ pub struct ChainVerifier {
     last: Option<(u64, String)>,
     /// 사슬 시작 전에 본 줄이 있다.
     before_chain: bool,
+    signatures: Option<Signatures>,
+}
+
+/// 서명 확인의 상태
+struct Signatures {
+    trust: Trust,
+    /// 지금 줄들에 서명하는 키
+    key: Option<KeyCert>,
+    /// 지금 키를 믿지 못하는 까닭
+    distrust: Option<String>,
+    /// 아직 확인하지 않은 마지막 서명 줄
+    pending: Option<PendingSignature>,
+    /// 마지막 사슬 줄에 서명이 있다.
+    last_signed: bool,
+    /// 서명 줄을 본 적 있다.
+    any: bool,
+}
+
+struct PendingSignature {
+    file: String,
+    line: u64,
+    seq: u64,
+    time: u64,
+    body: Vec<u8>,
+    sig: String,
 }
 
 impl ChainVerifier {
@@ -266,6 +420,153 @@ impl ChainVerifier {
             report: ChainReport::default(),
             last: None,
             before_chain: false,
+            signatures: None,
+        }
+    }
+
+    /// 서명도 확인한다. 사슬이 이어지면 뒤 서명이 앞 줄을 덮으므로 파일마다 마지막 서명과 사슬 문제 바로 앞의 서명만 본다.
+    pub fn with_trust(mut self, trust: Trust) -> Self {
+        self.signatures = Some(Signatures {
+            trust,
+            key: None,
+            distrust: None,
+            pending: None,
+            last_signed: false,
+            any: false,
+        });
+        self
+    }
+
+    /// 미뤄 둔 마지막 서명을 확인한다.
+    fn check_pending(&mut self) {
+        let Some(s) = &mut self.signatures else {
+            return;
+        };
+        let Some(p) = s.pending.take() else { return };
+        let (kind, m) = match &s.key {
+            None => (
+                ChainProblemKind::UnknownKey,
+                format!(
+                    "entry {} is signed but no signing key entry comes before it",
+                    p.seq
+                ),
+            ),
+            Some(key) if !key.verify(&p.body, &p.sig) => (
+                ChainProblemKind::BadSignature,
+                format!(
+                    "the signature of entry {} does not match the signing key",
+                    p.seq
+                ),
+            ),
+            Some(key) => {
+                if s.distrust.is_none()
+                    && let Some(ca) = &s.trust.ca_pem
+                    && let Err(e) = key.trusted(ca, s.trust.node, p.time)
+                {
+                    s.distrust = Some(e.to_string());
+                }
+                return;
+            }
+        };
+        self.problem(&p.file, p.line, Some(p.seq), kind, m);
+    }
+
+    /// 사슬 줄 하나의 서명을 받아 둔다.
+    fn signed_line(&mut self, file: &str, number: u64, seq: u64, intact: bool, line: Signed) {
+        let Some(s) = &mut self.signatures else {
+            return;
+        };
+        s.last_signed = line.sig.is_some();
+        s.any |= s.last_signed;
+        // 고친 줄은 이미 문제로 알렸다.
+        let Some((body, sig)) = line.sig.filter(|_| intact) else {
+            return;
+        };
+        let every = s.trust.every_signature;
+        let pending = PendingSignature {
+            file: file.to_string(),
+            line: number,
+            seq,
+            time: line.time,
+            body,
+            sig,
+        };
+        if line.key_notice {
+            // 앞 키로 서명한 마지막 줄을 먼저 본다.
+            self.check_pending();
+            let cert = notice_cert(&pending.body).filter(|c| c.verify(&pending.body, &pending.sig));
+            let Some(cert) = cert else {
+                let m = format!("the signing key entry {seq} is not signed by the key it names");
+                return self.problem(file, number, Some(seq), ChainProblemKind::BadSignature, m);
+            };
+            let Some(s) = &mut self.signatures else {
+                return;
+            };
+            s.distrust = s
+                .trust
+                .ca_pem
+                .as_ref()
+                .and_then(|ca| cert.trusted(ca, s.trust.node, line.time).err())
+                .map(|e| e.to_string());
+            let key = ChainKey {
+                fingerprint: cert.fingerprint().to_string(),
+                from_seq: seq,
+                trusted: s.trust.ca_pem.is_some().then_some(s.distrust.is_none()),
+            };
+            s.key = Some(cert);
+            let same = self
+                .report
+                .keys
+                .last()
+                .is_some_and(|k| k.fingerprint == key.fingerprint && k.trusted == key.trusted);
+            if !same {
+                self.report.keys.push(key);
+            }
+            return;
+        }
+        s.pending = Some(pending);
+        if every {
+            self.check_pending();
+        }
+    }
+
+    /// 끝의 서명 확인: 마지막 서명, 서명 없는 꼬리, 마지막 키를 믿는지
+    fn finish_signatures(&mut self) {
+        use ChainProblemKind as K;
+        self.check_pending();
+        let Some(s) = &self.signatures else { return };
+        let last = self.report.last_seq;
+        let current = s.key.as_ref().map(|k| k.fingerprint().to_string());
+        let pinned = s.trust.fingerprint.as_ref();
+        let mut found = Vec::new();
+        if s.any && !s.last_signed {
+            found.push((
+                K::Unsigned,
+                "the log ends with entries without a signature".to_string(),
+            ));
+        } else if !s.any && last.is_some() && (s.trust.required || pinned.is_some()) {
+            found.push((K::Unsigned, "the log has no signatures".to_string()));
+        }
+        if let (Some(key), Some(why)) = (&current, &s.distrust) {
+            found.push((
+                K::UnknownKey,
+                format!("the signing key {key} is not trusted: {why}"),
+            ));
+        } else if let (Some(key), Some(want)) = (&current, pinned)
+            && key != want
+        {
+            found.push((
+                K::UnknownKey,
+                format!("the signing key is {key}, not {want}"),
+            ));
+        }
+        if s.distrust.is_some()
+            && let Some(k) = self.report.keys.last_mut()
+        {
+            k.trusted = Some(false);
+        }
+        for (kind, m) in found {
+            self.problem("", 0, last, kind, m);
         }
     }
 
@@ -299,15 +600,19 @@ impl ChainVerifier {
 
     fn add(&mut self, file: &str, number: u64, line: ChainLine) {
         use ChainProblemKind as K;
+        if self.last_file != file || !matches!(line, ChainLine::Chained { intact: true, .. }) {
+            self.check_pending();
+        }
         file.clone_into(&mut self.last_file);
         let started = self.last.is_some();
-        let (seq, prev, hash, intact) = match line {
+        let (seq, prev, hash, intact, signed) = match line {
             ChainLine::Chained {
                 seq,
                 prev,
                 hash,
                 intact,
-            } => (seq, prev, hash, intact),
+                signed,
+            } => (seq, prev, hash, intact, signed),
             // 사슬 전의 옛 줄(망가진 옛 줄도 옛 기록이다)
             ChainLine::Unchained | ChainLine::Unparsable if !started => {
                 self.report.unchained += 1;
@@ -338,6 +643,7 @@ impl ChainVerifier {
             None => self.report.starts_after_rotation = true,
             Some((last, _)) if prev.is_empty() => {
                 let m = format!("a new chain starts at entry {seq} after entry {last}");
+                self.check_pending();
                 self.problem(file, number, Some(seq), K::Restarted, m);
             }
             Some((last, last_hash)) if prev != last_hash || seq != last + 1 => {
@@ -358,6 +664,7 @@ impl ChainVerifier {
                         format!("entry {seq} does not link to entry {last}"),
                     )
                 };
+                self.check_pending();
                 self.problem(file, number, Some(seq), kind, m);
             }
             Some(_) => {}
@@ -374,10 +681,12 @@ impl ChainVerifier {
         r.last_seq = Some(seq);
         r.last_hash = Some(hash.clone());
         self.last = Some((seq, hash));
+        self.signed_line(file, number, seq, intact, signed);
     }
 
     /// 닻과 견주고 결과를 돌려준다.
     pub fn finish(mut self) -> ChainReport {
+        self.finish_signatures();
         if let Some(ChainAnchor {
             seq,
             hash,
@@ -421,6 +730,9 @@ impl ChainVerifier {
 
     /// 파일 하나를 줄마다 넣는다. `newest`면 끝의 줄바꿈 없는 조각(쓰는 중인 줄)은 건너뛴다.
     pub fn read(&mut self, name: &str, reader: impl Read, newest: bool) -> io::Result<()> {
+        if self.last_file != name {
+            self.check_pending();
+        }
         name.clone_into(&mut self.last_file);
         for_each_line(reader, newest, |number, line| {
             match line {
@@ -576,7 +888,11 @@ pub fn log_files(dir: &Path) -> io::Result<Vec<PathBuf>> {
 /// 파일들(오래된 것부터)을 확인한다. 마지막 파일의 줄바꿈 없는 끝 조각은 쓰는 중인 줄로 보고 건너뛴다. 보통 파일이 아닌
 /// 것은 읽지 않고 문제로 알린다.
 pub fn verify_files(files: &[PathBuf], anchor: Option<ChainAnchor>) -> io::Result<ChainReport> {
-    let mut v = ChainVerifier::new(anchor);
+    verify_files_with(files, ChainVerifier::new(anchor))
+}
+
+/// [`verify_files`]와 같고 확인기를 받는다(서명도 보려면 [`ChainVerifier::with_trust`]).
+pub fn verify_files_with(files: &[PathBuf], mut v: ChainVerifier) -> io::Result<ChainReport> {
     for (i, path) in files.iter().enumerate() {
         let name = path.file_name().map_or_else(
             || path.display().to_string(),
@@ -599,10 +915,9 @@ pub fn verify_files(files: &[PathBuf], anchor: Option<ChainAnchor>) -> io::Resul
 
 #[cfg(test)]
 mod tests {
-    use uuid::Uuid;
-
     use super::*;
     use crate::audit::AuditAuth;
+    use crate::audit_sign::testing::ca;
 
     fn entry(action: &str) -> AuditEntry {
         AuditEntry {
@@ -677,7 +992,11 @@ mod tests {
                 seq: 7,
                 prev: "ab".into(),
                 hash: e.hash.clone().unwrap(),
-                intact: true
+                intact: true,
+                signed: Signed {
+                    time: 1_000,
+                    ..Signed::default()
+                }
             }
         );
         // 옛 줄(사슬 칸 없음)은 쓰지 않는다.
@@ -923,6 +1242,181 @@ mod tests {
         let old: AuditAnchor =
             serde_json::from_str(r#"{"seq":3,"hash":"ab","at":1,"checked_at":2}"#).unwrap();
         assert_eq!(old.oldest_seq, None);
+    }
+
+    /// `signers`마다 키 알림 하나와 줄 둘. `seq`와 사슬은 이어진다.
+    fn signed_chain(signers: &[&LineSigner]) -> Vec<String> {
+        let (mut prev, mut seq, mut out) = (String::new(), 0, Vec::new());
+        for s in signers {
+            for i in 0..3 {
+                let mut e = entry(if i == 0 { KEY_NOTICE } else { "x" });
+                e.detail = (i == 0).then(|| s.cert_pem().to_string());
+                seq += 1;
+                out.push(seal_signed(&mut e, seq, prev, Some(s)).unwrap());
+                prev = e.hash.unwrap();
+            }
+        }
+        out
+    }
+
+    fn trusted(lines: &[String], trust: Trust) -> ChainReport {
+        let mut v = ChainVerifier::new(None).with_trust(trust);
+        for (i, l) in lines.iter().enumerate() {
+            v.line("audit.log", i as u64 + 1, l.as_bytes());
+        }
+        v.finish()
+    }
+
+    fn trust(ca: &str, node: Uuid) -> Trust {
+        Trust {
+            ca_pem: Some(ca.to_string()),
+            node: Some(node),
+            required: true,
+            ..Trust::default()
+        }
+    }
+
+    /// 계획 127의 규칙(끝 해시 칸을 떼고 `}`를 붙여 해시)을 그대로 옮긴 옛 확인기도 서명 줄을 맞게 본다.
+    #[test]
+    fn old_verifier_accepts_a_signed_line() {
+        let s = ca().node(Uuid::now_v7(), 0, 100, None);
+        for line in signed_chain(&[&s]) {
+            let (body, tail) = line.split_at(line.len() - 75);
+            let hash = tail.strip_prefix(",\"hash\":\"").unwrap();
+            assert_eq!(sha256_hex(format!("{body}}}").as_bytes()), hash[..64]);
+            assert!(body.ends_with('"') && body.contains(",\"sig\":\""));
+        }
+        assert!(!verify(&signed_chain(&[&s]), None).broken());
+    }
+
+    #[test]
+    fn a_log_signed_by_this_node_is_ok() {
+        let (ca, node) = (ca(), Uuid::now_v7());
+        let s = ca.node(node, 0, 100, None);
+        let lines = signed_chain(&[&s, &s]);
+        for every_signature in [false, true] {
+            let t = Trust {
+                fingerprint: Some(s.fingerprint().into()),
+                every_signature,
+                ..trust(&ca.pem, node)
+            };
+            let r = trusted(&lines, t);
+            assert!(!r.broken(), "{r:?}");
+            assert_eq!(
+                r.keys,
+                [ChainKey {
+                    fingerprint: s.fingerprint().into(),
+                    from_seq: 1,
+                    trusted: Some(true)
+                }]
+            );
+        }
+    }
+
+    /// 노드 키 없이 고치고 해시를 모두 새로 세도 서명은 만들지 못한다.
+    #[test]
+    fn an_edited_signed_line_with_a_new_hash_is_bad_signature() {
+        let (ca, node) = (ca(), Uuid::now_v7());
+        let mut lines = signed_chain(&[&ca.node(node, 0, 100, None)]);
+        let old = lines[2].replace("alice", "mallory");
+        let body = format!("{}}}", &old[..old.len() - 75]);
+        lines[2] = format!(
+            "{},\"hash\":\"{}\"}}",
+            &body[..body.len() - 1],
+            sha256_hex(body.as_bytes())
+        );
+        assert!(!verify(&lines, None).broken());
+        let r = trusted(&lines, trust(&ca.pem, node));
+        assert_eq!(kinds(&r), [ChainProblemKind::BadSignature], "{r:?}");
+        assert_eq!(r.problems[0].line, Some(3));
+    }
+
+    #[test]
+    fn a_line_signed_by_another_nodes_key_is_unknown_key() {
+        let (ca1, node) = (ca(), Uuid::now_v7());
+        let mine = ca1.node(node, 0, 100, None);
+        for other in [
+            ca1.node(Uuid::now_v7(), 0, 100, None),
+            ca().node(node, 0, 100, None),
+        ] {
+            let r = trusted(&signed_chain(&[&mine, &other]), trust(&ca1.pem, node));
+            assert_eq!(kinds(&r), [ChainProblemKind::UnknownKey], "{r:?}");
+        }
+        // 지문을 미리 아는 감사자는 CA가 낸 다른 키도 찾는다(어느 노드의 root든 CA 키로 인증서를 만들 수 있다).
+        let again = ca1.node(node, 0, 100, None);
+        let t = Trust {
+            fingerprint: Some(mine.fingerprint().into()),
+            ..trust(&ca1.pem, node)
+        };
+        let r = trusted(&signed_chain(&[&mine, &again]), t);
+        assert_eq!(kinds(&r), [ChainProblemKind::UnknownKey], "{r:?}");
+    }
+
+    /// 줄의 시각은 1초다. 지금은 끝난 인증서여도 그때 유효했으면 맞다.
+    #[test]
+    fn an_expired_cert_is_fine_for_lines_written_while_valid() {
+        let (ca, node) = (ca(), Uuid::now_v7());
+        let r = trusted(
+            &signed_chain(&[&ca.node(node, 0, 5, None)]),
+            trust(&ca.pem, node),
+        );
+        assert!(!r.broken(), "{r:?}");
+        let r = trusted(
+            &signed_chain(&[&ca.node(node, 5, 9, None)]),
+            trust(&ca.pem, node),
+        );
+        assert_eq!(kinds(&r), [ChainProblemKind::UnknownKey], "{r:?}");
+    }
+
+    /// 다른 클러스터에서 쓰던 로그가 남은 채 합류한 노드: 옛 키는 보이기만 한다.
+    #[test]
+    fn a_rejoined_node_with_a_new_key_and_ca_has_no_problem_and_an_untrusted_old_key() {
+        let (old, new, node) = (ca(), ca(), Uuid::now_v7());
+        let lines = signed_chain(&[&old.node(node, 0, 100, None), &new.node(node, 0, 100, None)]);
+        let r = trusted(&lines, trust(&new.pem, node));
+        assert!(!r.broken(), "{r:?}");
+        assert_eq!(
+            r.keys
+                .iter()
+                .map(|k| (k.from_seq, k.trusted))
+                .collect::<Vec<_>>(),
+            [(1, Some(false)), (4, Some(true))]
+        );
+    }
+
+    /// 옛 판으로 내렸다가 다시 올린 노드의 서명 없는 줄은 뒤 서명이 덮는다. 끝이 서명 없는 줄이면 덮는 것이 없다.
+    #[test]
+    fn unsigned_middle_lines_are_covered_but_an_unsigned_tail_is_unsigned() {
+        let (ca, node) = (ca(), Uuid::now_v7());
+        let s = ca.node(node, 0, 100, None);
+        let mut lines = signed_chain(&[&s]);
+        let mut e = entry("old build");
+        lines.push(seal(&mut e, 4, hash_of(&lines[2])).unwrap());
+        let r = trusted(&lines, trust(&ca.pem, node));
+        assert_eq!(kinds(&r), [ChainProblemKind::Unsigned], "{r:?}");
+        let mut back = entry("new build");
+        lines.push(seal_signed(&mut back, 5, e.hash.unwrap(), Some(&s)).unwrap());
+        let r = trusted(&lines, trust(&ca.pem, node));
+        assert!(!r.broken(), "{r:?}");
+        // 서명이 있어야 하는데 하나도 없는 로그
+        let r = trusted(&chain(1, 2, ""), trust(&ca.pem, node));
+        assert_eq!(kinds(&r), [ChainProblemKind::Unsigned], "{r:?}");
+    }
+
+    #[test]
+    fn a_key_notice_with_a_bad_certificate_is_refused() {
+        let (ca, node) = (ca(), Uuid::now_v7());
+        let s = ca.node(node, 0, 100, None);
+        for detail in [
+            "junk".to_string(),
+            "x".repeat(crate::audit_sign::MAX_CERT_PEM + 1),
+        ] {
+            let mut e = entry(KEY_NOTICE);
+            e.detail = Some(detail);
+            let line = seal_signed(&mut e, 1, String::new(), Some(&s)).unwrap();
+            let r = trusted(&[line], trust(&ca.pem, node));
+            assert_eq!(kinds(&r), [ChainProblemKind::BadSignature], "{r:?}");
+        }
     }
 
     #[test]

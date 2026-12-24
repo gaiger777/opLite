@@ -24,7 +24,9 @@ time = { workspace = true, features = ["parsing"] }
 url.workspace = true
 utoipa = { workspace = true, optional = true }
 uuid.workspace = true
+x509-parser.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true
+rcgen.workspace = true

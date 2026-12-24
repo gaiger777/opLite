@@ -209,7 +209,7 @@ use utoipa_axum::routes;
 
 pub use alerts::{ALERTS_DIR, AlertBook, AlertEngine, AlertEngineConfig, SenderConfig};
 pub use api_cert::{ApiCertAgent, ApiCertError};
-pub use audit::{AuditConfig, AuditLog};
+pub use audit::{AuditConfig, AuditLog, AuditSigning};
 pub use audit_anchor::{AuditAnchorKeeper, AuditAnchorKeeperConfig};
 pub use auth::{Action, Authorizer, Principal, RoleAuthorizer, hash_password};
 pub use backup_jobs::{BackupJobScheduler, BackupJobSchedulerConfig};
