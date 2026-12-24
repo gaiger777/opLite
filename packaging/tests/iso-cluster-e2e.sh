@@ -116,6 +116,16 @@ wait_exit() {
 	done
 }
 
+# boot_menu <node>: 부트 메뉴(vesamenu, 640x480)가 뜨면 기본 항목을 고른다. 30초 안에 누르지 않으면 음성 합성 설치로 넘어간다.
+boot_menu() {
+	local end=$((SECONDS + 60 * SLOW))
+	until mon "$1" shot "$W/$1-menu.png" 2>/dev/null && [ "$(sed -n 2p "$W/$1-menu.png.ppm" | tr -d '\0')" = "640 480" ]; do
+		[ $SECONDS -lt $end ] || die "$1: 부트 메뉴가 뜨지 않았다($1-menu.png)"
+		sleep 1
+	done
+	mon "$1" key ret
+}
+
 # answer <node> <orbivisor 줄...>: 응답 파일을 쓰고 ISO를 만든다.
 answer() {
 	local n=$1
@@ -208,8 +218,7 @@ dnsmasq --user= --group= --conf-file=/dev/null --interface=$BR --except-interfac
 step "node1 설치(cluster=init)"
 answer node1 'd-i orbivisor/cluster select init' 'd-i orbivisor/cluster-name string e2e' 'd-i orbivisor/sdn boolean false'
 start node1 1 -cdrom "$W/node1.iso" -boot d -no-reboot
-sleep $((10 * SLOW))
-mon node1 key ret # 부트 메뉴는 시한 없이 기다린다
+boot_menu node1
 sleep $((40 * SLOW))
 mon node1 shot "$W/node1-install.png"
 wait_exit node1 1500
@@ -242,8 +251,7 @@ step "node2 설치(cluster=join, URL은 키보드로)"
 answer node2 'd-i orbivisor/cluster select join'
 if grep -aq "${url#*token=}" "$W/node2.iso"; then die "ISO에 토큰이 들어 있다"; fi
 start node2 2 -cdrom "$W/node2.iso" -boot d -no-reboot
-sleep $((10 * SLOW))
-mon node2 key ret
+boot_menu node2
 sleep $((40 * SLOW))
 mon node2 shot "$W/node2-ask.png"
 mon node2 type "$url"
