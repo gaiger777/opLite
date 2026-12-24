@@ -254,6 +254,10 @@ pub struct RedfishPdu {
     pub actions: Arc<Mutex<Vec<(String, Json)>>>,
     /// 받은 Authorization
     pub auth_ok: Arc<Mutex<usize>>,
+    /// 콘센트가 켜짐 상태(`PowerState`)를 알리지 않는다
+    pub hide_state: Arc<Mutex<bool>>,
+    /// PowerControl을 받고 이만큼 기다렸다가 한다
+    pub delay: Arc<Mutex<std::time::Duration>>,
 }
 
 fn authorized(headers: &axum::http::HeaderMap) -> bool {
@@ -313,13 +317,19 @@ impl RedfishPdu {
                     if !authorized(&h) {
                         return unauthorized();
                     }
-                    let members: Vec<Json> = p
+                    let hide = *p.hide_state.lock().unwrap();
+                    let mut members: Vec<Json> = p
                         .outlets
                         .lock()
                         .unwrap()
                         .iter()
                         .map(|(id, (w, e, on))| outlet_json(id, *w, *e, *on))
                         .collect();
+                    if hide {
+                        for m in &mut members {
+                            m.as_object_mut().unwrap().remove("PowerState");
+                        }
+                    }
                     (StatusCode::OK, axum::Json(json!({ "Members": members })))
                 }),
             )
@@ -349,6 +359,8 @@ impl RedfishPdu {
                         if !authorized(&h) {
                             return unauthorized();
                         }
+                        let delay = *p.delay.lock().unwrap();
+                        tokio::time::sleep(delay).await;
                         let on = body["PowerState"] == "On";
                         if let Some(o) = p.outlets.lock().unwrap().get_mut(&id) {
                             o.2 = on;

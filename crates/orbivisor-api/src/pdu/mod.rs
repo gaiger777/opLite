@@ -286,13 +286,7 @@ impl PduClient {
                         .walk(&[vendors::apc_control_numbers()])
                         .await
                         .map_err(|e| e.0)?;
-                    rows.first().and_then(|col| {
-                        col.iter()
-                            .find(|(_, v)| {
-                                v.as_i64().map(|n| n.to_string()).as_deref() == Some(outlet)
-                            })
-                            .map(|(s, _)| s.clone())
-                    })
+                    vendors::apc_control_row(rows.first().map_or(&[], Vec::as_slice), outlet)?
                 } else {
                     None
                 };

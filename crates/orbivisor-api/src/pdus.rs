@@ -287,7 +287,8 @@ async fn probe(host: &str, port: u16) -> Result<String, ApiError> {
     }
 }
 
-/// 노드 강제 차단의 `pdu` 방법이 이 PDU의 콘센트를 끄면 쓰기 계정을 빼지 못한다(409 `pdu_in_fencing`, 계획 154).
+/// 노드 강제 차단의 `pdu` 방법이 이 PDU의 콘센트를 끄면 쓰기 계정을 빼거나 다른 PDU를 가리키게 하지 못한다(409
+/// `pdu_in_fencing`, 계획 154): 이름이 같아도 다른 PDU면 다른 서버의 콘센트를 끄고 이 노드가 꺼졌다고 하게 된다.
 fn check_not_fencing(state: &AppState, name: &str) -> Result<(), ApiError> {
     let (_, hardware) = state.cluster.list::<NodeHardwareSpec>()?;
     for h in &hardware {
@@ -300,7 +301,7 @@ fn check_not_fencing(state: &AppState, name: &str) -> Result<(), ApiError> {
             return Err(ApiError::conflict(
                 "pdu_in_fencing",
                 format!(
-                    "power fencing of node {:?} switches outlets of pdu {name:?}; keep the control credential or remove that method first",
+                    "power fencing of node {:?} switches outlets of pdu {name:?}; remove its pdu method before you remove the control credential or change the address, protocol, vendor or rack_pdu",
                     h.name
                 ),
             ));
@@ -396,7 +397,9 @@ pub async fn put_pdu(
     require_fingerprint(&state, &spec).await?;
     check(&mut spec)?;
     audit.detail(format!("pdu update {} ({})", pdu.name, summary(&spec)));
-    if pdu.spec.control.is_some() && spec.control.is_none() {
+    let target = |s: &PduSpec| (s.address.clone(), s.protocol, s.vendor, s.rack_pdu.clone());
+    if (pdu.spec.control.is_some() && spec.control.is_none()) || target(&pdu.spec) != target(&spec)
+    {
         check_not_fencing(&state, &pdu.name)?;
     }
     state

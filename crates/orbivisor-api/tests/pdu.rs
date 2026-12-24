@@ -460,6 +460,11 @@ impl Dual {
 
     /// 다른 노드가 `node1`을 끄듯이 저장된 방법으로 끈다.
     async fn power_off(&self) -> PowerOff {
+        self.power_off_in(Fencer::default().timeout).await
+    }
+
+    /// 호출 하나의 제한 시간이 `timeout`인 끄기
+    async fn power_off_in(&self, timeout: Duration) -> PowerOff {
         let node = self
             .env
             .cluster
@@ -479,6 +484,7 @@ impl Dual {
                 memory: self.env.state.pdu.clone(),
                 audit: self.env.state.audit.clone(),
             }),
+            timeout,
             ..Fencer::default()
         };
         power_off_within(&fencer, &node, &spec, Duration::from_secs(1)).await
@@ -535,6 +541,29 @@ async fn pdu_fencing_needs_every_mapped_outlet_and_keeps_it() {
         (status, body["code"].as_str()),
         (StatusCode::CONFLICT, Some("pdu_in_fencing"))
     );
+    // 다른 PDU를 가리키게 바꾸면 다른 서버의 콘센트를 끄게 된다.
+    let mut kept = d.specs[1].clone();
+    kept["control"] = json!({ "user": "pdu-rw", "password": "secret-rw" });
+    for (field, value) in [
+        ("address", d.specs[0]["address"].clone()),
+        ("rack_pdu", json!("2")),
+    ] {
+        let mut moved = kept.clone();
+        moved[field] = value;
+        let (status, body) = admin
+            .put("/pdus/rack-b", json!({ "spec": moved }), None)
+            .await;
+        assert_eq!(
+            (status, body["code"].as_str()),
+            (StatusCode::CONFLICT, Some("pdu_in_fencing")),
+            "{field}: {body}"
+        );
+    }
+    kept["poll_secs"] = json!(30);
+    let (status, body) = admin
+        .put("/pdus/rack-b", json!({ "spec": kept }), None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
     let (status, _) = admin.delete("/nodes/node1/fence").await;
     assert_eq!(status, StatusCode::NO_CONTENT);
     let (status, body) = admin
@@ -614,6 +643,15 @@ async fn pdu_fencing_cuts_nothing_when_it_cannot_be_sure() {
         .await
         .unwrap();
 
+    // 켜짐 상태를 알리지 않는 콘센트는 꺼짐을 확인할 수 없으므로 다른 쪽도 끄지 않는다.
+    *d.pdus[1].0.hide_state.lock().unwrap() = true;
+    let PowerOff::Failed(errors) = d.power_off().await else {
+        panic!("powered off without knowing the outlet state")
+    };
+    assert_eq!(errors, ["pdu: an outlet does not report its on/off state"]);
+    assert_eq!(d.switched(), [0, 0]);
+    *d.pdus[1].0.hide_state.lock().unwrap() = false;
+
     // 닿지 않는 PDU를 대신해 그 콘센트가 사라졌다: 다른 쪽도 끄지 않는다.
     d.pdus[1].0.outlets.lock().unwrap().clear();
     let PowerOff::Failed(errors) = d.power_off().await else {
@@ -621,4 +659,27 @@ async fn pdu_fencing_cuts_nothing_when_it_cannot_be_sure() {
     };
     assert_eq!(errors, ["pdu: cannot read a PDU"]);
     assert_eq!(d.switched(), [0, 0]);
+}
+
+/// 끄기가 호출 제한 시간을 넘겨도 시작한 끄기는 끝까지 하고 감사에 남긴다(한쪽 전원만 끊긴 채 기록 없이 끝나지 않게).
+#[tokio::test]
+async fn pdu_fencing_finishes_and_audits_a_slow_switch() {
+    let d = Dual::start().await;
+    d.map().await;
+    d.give_control().await;
+    assert_eq!(d.fence(Dual::outlets()).await.0, StatusCode::OK);
+    *d.pdus[1].0.delay.lock().unwrap() = Duration::from_secs(4);
+    assert_eq!(
+        d.power_off_in(Duration::from_secs(3)).await,
+        PowerOff::Off {
+            method: FenceKind::Pdu
+        }
+    );
+    assert_eq!(d.switched(), [1, 1]);
+    let (_, audit) = d.env.admin().await.get("/audit?action=pdu.outlet").await;
+    let audit = text(&audit);
+    assert!(
+        audit.contains("fence: rack-b/A1 off (node node1)"),
+        "{audit}"
+    );
 }

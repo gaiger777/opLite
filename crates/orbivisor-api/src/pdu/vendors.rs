@@ -1,7 +1,7 @@
 //! 제조사 프로필(계획 123 §4.1): 걷을 SNMP 열과 그 해석, 콘센트 켜기·끄기 OID. OID는 제조사 MIB(PowerNet-MIB, PDU2-MIB,
 //! EATON-EPDU-MIB, VERTIV-V5-MIB)에서 옮겼다. 해석은 순수 함수라 걷기 결과로 시험한다.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use orbivisor_types::pdu::{MAX_OUTLET_WATTS, PduVendor};
 
@@ -33,6 +33,8 @@ const RARITAN_INLET_VALUE: &str = "1.3.6.1.4.1.13742.6.5.2.3.1.4";
 const RARITAN_OUTLET_DIGITS: &str = "1.3.6.1.4.1.13742.6.3.5.4.1.7";
 const RARITAN_INLET_DIGITS: &str = "1.3.6.1.4.1.13742.6.3.3.4.1.7";
 const RARITAN_SWITCH: &str = "1.3.6.1.4.1.13742.6.4.1.2.1.2";
+/// outletSwitchingState: on(7), off(8)
+const RARITAN_SWITCH_STATE: &str = "1.3.6.1.4.1.13742.6.4.1.2.1.3";
 /// Raritan 센서 종류: activePower, activeEnergy
 const ACTIVE_POWER: u32 = 5;
 const ACTIVE_ENERGY: u32 = 8;
@@ -62,7 +64,11 @@ pub fn columns(vendor: PduVendor) -> Vec<Oid> {
             col(APC_SWITCHED_STATUS, 5),
             oid(APC_DEVICE_POWER),
         ],
-        PduVendor::Raritan => vec![oid(RARITAN_OUTLET_VALUE), oid(RARITAN_INLET_VALUE)],
+        PduVendor::Raritan => vec![
+            oid(RARITAN_OUTLET_VALUE),
+            oid(RARITAN_INLET_VALUE),
+            oid(RARITAN_SWITCH_STATE),
+        ],
         PduVendor::Eaton => vec![
             col(EATON_POWER, 3),
             col(EATON_POWER, 4),
@@ -190,6 +196,15 @@ pub fn parse(vendor: PduVendor, rows: &Rows, extra: &[i64]) -> (Vec<OutletReadin
                     _ => None,
                 };
             }
+            // 연결된 장치들은 콘센트 번호가 겹친다: 어느 장치의 상태인지 모르므로 모름으로 둔다(끄기도 거절 — `apc_control_row`).
+            for numbers in [&metered, &switched] {
+                let mut seen = BTreeSet::new();
+                for n in numbers.values().filter(|n| !seen.insert(**n)) {
+                    if let Some(o) = outlets.get_mut(&(0, *n)) {
+                        o.on = None;
+                    }
+                }
+            }
             // 0.01 kW → W(장치 여럿이면 합)
             let total: Vec<f64> = column(rows, 6)
                 .iter()
@@ -213,6 +228,17 @@ pub fn parse(vendor: PduVendor, rows: &Rows, extra: &[i64]) -> (Vec<OutletReadin
                 } else {
                     o.energy_wh = energy(v, scale(1));
                 }
+            }
+            for (s, v) in column(rows, 2) {
+                let [pdu, outlet] = s.as_slice() else {
+                    continue;
+                };
+                let o = slot(&mut outlets, (*pdu, *outlet), unit_outlet(*pdu, *outlet, 1));
+                o.on = match v.as_i64() {
+                    Some(7) => Some(true),
+                    Some(8) => Some(false),
+                    _ => None,
+                };
             }
             let total: Vec<f64> = column(rows, 1)
                 .iter()
@@ -342,6 +368,21 @@ pub fn apc_control_numbers() -> Oid {
     col(APC_SWITCHED_CONTROL, 4)
 }
 
+/// APC 제어 표(Number 열을 걸은 것)에서 콘센트의 행. 연결된 장치들에 같은 번호가 있으면 다른 서버의 콘센트를 끌 수 있으므로 오류다.
+pub fn apc_control_row(rows: &[(Oid, Value)], outlet: &str) -> Result<Option<Oid>, String> {
+    let mut found = rows
+        .iter()
+        .filter(|(_, v)| v.as_i64().is_some_and(|n| n.to_string() == outlet))
+        .map(|(s, _)| s.clone());
+    let row = found.next();
+    if found.next().is_some() {
+        return Err(format!(
+            "outlet {outlet} exists on more than one linked unit; register each unit by its own address"
+        ));
+    }
+    Ok(row)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -405,6 +446,33 @@ mod tests {
         assert!(switch_target(PduVendor::Apc, "2", true, None).is_err());
     }
 
+    /// 연결된 APC 장치들은 콘센트 번호가 겹친다: 어느 장치의 것인지 모르므로 켜짐을 모른다고 하고 켜고 끄지 않는다.
+    #[test]
+    fn apc_outlet_numbers_shared_by_linked_units_are_ambiguous() {
+        let one = |v: i64| ("1", Value::Int(v));
+        let r = rows(vec![
+            vec![one(3), ("2", Value::Int(4)), ("49", Value::Int(4))],
+            vec![],
+            vec![],
+            vec![],
+            vec![one(3), ("2", Value::Int(4)), ("49", Value::Int(3))],
+            vec![one(2), ("2", Value::Int(1)), ("49", Value::Int(1))],
+        ]);
+        let (outlets, _) = parse(PduVendor::Apc, &r, &[]);
+        // 3은 켜고 끄는 표에서, 4는 재는 표에서 겹친다.
+        assert_eq!(outlets.len(), 2);
+        assert!(outlets.iter().all(|o| o.on.is_none()), "{outlets:?}");
+
+        let control = [
+            (vec![1], Value::Int(3)),
+            (vec![2], Value::Int(4)),
+            (vec![49], Value::Int(3)),
+        ];
+        assert_eq!(apc_control_row(&control, "4"), Ok(Some(vec![2])));
+        assert_eq!(apc_control_row(&control, "9"), Ok(None));
+        assert!(apc_control_row(&control, "3").is_err());
+    }
+
     #[test]
     fn parses_raritan_with_decimal_digits() {
         let r = rows(vec![
@@ -419,8 +487,16 @@ mod tests {
                 ("1.1.5", Value::Gauge32(4321)),
                 ("1.1.4", Value::Gauge32(230)),
             ],
+            // on(7), off(8), unavailable(-1)
+            vec![
+                ("1.1", Value::Int(7)),
+                ("1.2", Value::Int(8)),
+                ("2.3", Value::Int(-1)),
+            ],
         ]);
         let (outlets, inlet) = parse(PduVendor::Raritan, &r, &[1, 0, 0]);
+        let on: Vec<Option<bool>> = outlets.iter().map(|o| o.on).collect();
+        assert_eq!(on, [Some(true), Some(false), None]);
         let ids: Vec<&str> = outlets.iter().map(|o| o.id.as_str()).collect();
         assert_eq!(ids, ["1", "2", "2.3"]);
         assert_eq!(outlets[0].watts, Some(187.5));
