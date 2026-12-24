@@ -178,7 +178,13 @@ fn made_by(task: &Task, vm: &str, volume: &Volume) -> bool {
         let (secs, nanos) = t.to_unix();
         secs * 1000 + u64::from(nanos / 1_000_000)
     });
-    volume.name.starts_with(vm) && task.status.finished_at.is_none_or(|end| created <= end)
+    // 볼륨 이름은 63자로 자르고 번호를 붙인다(`tasks::volume_name`).
+    let mut end = vm.len().min(MAX_NAME - 4);
+    while !vm.is_char_boundary(end) {
+        end -= 1;
+    }
+    let prefix = vm[..end].trim_end_matches('-');
+    volume.name.starts_with(prefix) && task.status.finished_at.is_none_or(|end| created <= end)
 }
 
 /// 한 번 떠 쓰는 클러스터
@@ -352,7 +358,7 @@ impl AutoscaleTicker {
             let clones = run.in_service().count();
             let decision = tracker.observe(cfg, &usage, clones, now);
             // 이번에 단계가 바뀌었으면 먼저 적고 다음 고리에서 정한다.
-            if run.next == old && !old.busy() {
+            if run.next.clones == old.clones && !old.busy() {
                 run.decide(decision);
             }
         } else {
@@ -673,8 +679,10 @@ impl Run<'_> {
                     headers.insert("if-match", vm.revision.into());
                     let id = Path(vm.id.to_string());
                     let deleted = crate::vms::delete_vm(state, engine(), id, headers);
-                    if let Err(e) = Box::pin(deleted).await {
-                        self.note(format!("cannot delete {}: {}", vm.name, e.message));
+                    match Box::pin(deleted).await {
+                        // 디스크를 지울 시간은 이제부터 센다.
+                        Ok(_) => self.to(c, ClonePhase::Deleting),
+                        Err(e) => self.note(format!("cannot delete {}: {}", vm.name, e.message)),
                     }
                 }
             }
@@ -818,6 +826,12 @@ mod tests {
         task.status.finished_at = Some(orbivisor_types::task::now_ms());
         assert!(made_by(&task, "web-as-1a2b", &mine));
         assert!(!made_by(&task, "web-as-1a2b", &volume("data")));
+        // 이름이 길면 볼륨 이름은 잘리고 번호가 붙는다.
+        let vm = format!("{}-as-1a2b", "w".repeat(55));
+        let taken = |n: &str| !n.ends_with("-2");
+        let second = volume(&crate::tasks::volume_name(&vm, "data", taken));
+        task.status.finished_at = Some(orbivisor_types::task::now_ms());
+        assert!(made_by(&task, &vm, &second), "{}", second.name);
         std::thread::sleep(Duration::from_millis(5));
         assert!(!made_by(&task, "web-as-1a2b", &volume("web-as-1a2b-data")));
     }

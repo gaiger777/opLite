@@ -534,7 +534,12 @@ async fn turning_it_off_keeps_the_clones_as_members() {
         StatusCode::CONFLICT,
         "autoscale_has_clones",
     );
-    let (status, body) = rig.patch(json!({ "autoscale": null })).await;
+    // 리스너 포트를 함께 바꿔도 복제가 남는다.
+    let mut listeners = json!(rig.lb().spec.listeners);
+    listeners[0]["port"] = json!(81);
+    let (status, body) = rig
+        .patch(json!({ "autoscale": null, "listeners": listeners }))
+        .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let members = &rig.lb().spec.listeners[0].members;
     assert_eq!(members.len(), 2);

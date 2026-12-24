@@ -1080,8 +1080,16 @@ fn require_fewer(
     if crate::fence::of(state, principal)?.is_some() {
         return Err(ApiError::forbidden());
     }
-    let clones = lb.status.autoscale.iter().flat_map(|a| &a.clones);
-    for vm in clones.filter_map(|c| world.vms.iter().find(|v| Some(v.id) == c.vm)) {
+    let source = lb.spec.autoscale.as_ref().map(|a| a.source);
+    for c in lb.status.autoscale.iter().flat_map(|a| &a.clones) {
+        // 아직 만드는 중이면 원본의 권한으로 본다(같은 폴더에 생긴다).
+        let id = c.vm.or(source);
+        let Some(vm) = world.vms.iter().find(|v| Some(v.id) == id) else {
+            if c.vm.is_some() {
+                continue;
+            }
+            return Err(ApiError::forbidden());
+        };
         // `require`의 404는 가린 복제의 이름을 말한다.
         let may = |p| state.authz.allows(principal, p, vm.authz_target());
         if !may(Privilege::VmPower) || !may(Privilege::VmDelete) {
@@ -1105,7 +1113,10 @@ fn change_autoscale(lb: &LoadBalancer, spec: &mut LoadBalancerSpec) -> Result<()
                     "autoscale is adding or removing a clone; try again when it finishes",
                 ));
             }
-            // 저장된 리스너로 셈한다: 같은 바꾸기에서 원본 멤버를 빼도 복제는 남는다.
+            // 새 리스너의 원본 멤버를 따르고(포트를 함께 바꿔도), 저장된 리스너로도 셈한다(원본 멤버를 함께 빼도).
+            let mut merged = lb.clone();
+            merged.spec.listeners.clone_from(&spec.listeners);
+            spec.listeners = merged.effective_spec().into_owned().listeners;
             let all = lb.effective_spec();
             for (stored, all) in lb.spec.listeners.iter().zip(&all.listeners) {
                 let same = |l: &&mut LbListener| (l.protocol, l.port) == (all.protocol, all.port);
@@ -1113,7 +1124,9 @@ fn change_autoscale(lb: &LoadBalancer, spec: &mut LoadBalancerSpec) -> Result<()
                     continue;
                 };
                 for m in &all.members[stored.members.len()..] {
-                    if !l.members.contains(m) && l.members.len() < MAX_MEMBERS {
+                    if !l.members.iter().any(|x| x.nic() == m.nic())
+                        && l.members.len() < MAX_MEMBERS
+                    {
                         l.members.push(*m);
                     }
                 }

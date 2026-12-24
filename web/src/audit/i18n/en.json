@@ -381,6 +381,9 @@
       "hotplug": "Hot-plug devices into"
     },
     "system": {
+      "lb": {
+        "autoscale": "Autoscaling — load balancer {{key}}"
+      },
       "vm": {
         "logs": {
           "read": "Viewed logs of VM {{key}}"
