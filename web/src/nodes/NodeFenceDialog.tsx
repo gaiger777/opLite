@@ -31,6 +31,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { settingsKey } from "@/hardware/BmcDialog";
 import { codeMessage, errorMessage } from "@/i18n/errors";
 import {
   emptyRow,
@@ -46,7 +47,7 @@ import { moveRule } from "@/security-groups/rules";
 type FenceView = components["schemas"]["NodeFenceView"];
 type FenceTest = components["schemas"]["FenceTestResult"];
 
-const KINDS: FenceKind[] = ["ipmi", "redfish", "command"];
+const KINDS: FenceKind[] = ["ipmi", "redfish", "pdu", "command"];
 
 /** 펜싱 대화상자의 오류 문구. `nodes.fence.errors.<code>`를 먼저 찾는다. */
 function fenceError(t: Parameters<typeof errorMessage>[0], err: unknown): string {
@@ -86,6 +87,13 @@ export function NodeFenceDialog({
       }
     },
   });
+  // pdu 방법은 노드에 매핑한 콘센트를 모두 끈다.
+  const hardware = useQuery({
+    queryKey: settingsKey(node.id),
+    queryFn: () =>
+      call(api.GET("/nodes/{key}/hardware-settings", { params: { path: { key: node.id } } })),
+  });
+  const outlets = hardware.data?.power?.outlets ?? [];
   const [edited, setEdited] = useState<FenceRow[] | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
@@ -115,7 +123,7 @@ export function NodeFenceDialog({
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
-    const found = fenceErrors(rows);
+    const found = fenceErrors(rows, outlets);
     setErrors(found);
     if (Object.keys(found).length > 0) {
       return;
@@ -127,7 +135,7 @@ export function NodeFenceDialog({
             path: { key: node.id },
             header: view ? { "If-Match": view.revision } : {},
           },
-          body: { methods: rows.map(toMethod) },
+          body: { methods: rows.map((r) => toMethod(r, outlets)) },
         }),
       );
       queryClient.setQueryData(key, updated);
@@ -182,6 +190,7 @@ export function NodeFenceDialog({
                   <MethodRow
                     key={i}
                     row={row}
+                    outlets={outlets.map((o) => `${o.pdu}/${o.outlet}`)}
                     i={i}
                     last={i === rows.length - 1}
                     errors={errors}
@@ -247,6 +256,7 @@ export function NodeFenceDialog({
 /** 방법 한 줄: 종류와 그 종류의 칸, 순서 바꾸기·빼기 */
 function MethodRow({
   row,
+  outlets,
   i,
   last,
   errors,
@@ -256,6 +266,7 @@ function MethodRow({
   onRemove,
 }: {
   row: FenceRow;
+  outlets: string[];
   i: number;
   last: boolean;
   errors: Record<string, string>;
@@ -414,6 +425,35 @@ function MethodRow({
               <Label htmlFor={id("insecure")}>{t("nodes.fence.insecure")}</Label>
             </div>
           </>
+        )}
+        {row.kind === "pdu" && (
+          <div className="flex flex-col gap-2 sm:col-span-2">
+            <p className="text-sm">
+              {outlets.length > 0
+                ? t("nodes.fence.outlets", { list: outlets.join(", ") })
+                : t("nodes.fence.errors.noOutlets")}
+            </p>
+            {outlets.length > 0 && (
+              <div className="flex items-start gap-2">
+                <Checkbox
+                  id={id("allFeeds")}
+                  checked={row.allFeeds}
+                  onCheckedChange={(v) => onChange({ allFeeds: v === true })}
+                  aria-describedby={id("allFeeds-hint")}
+                  className="mt-0.5"
+                />
+                <Label htmlFor={id("allFeeds")}>{t("nodes.fence.allFeeds")}</Label>
+              </div>
+            )}
+            {errors[`${i}.allFeeds`] === "nodes.fence.errors.allFeeds" && (
+              <p role="alert" className="text-xs text-destructive">
+                {t("nodes.fence.errors.allFeeds")}
+              </p>
+            )}
+            <p id={id("allFeeds-hint")} className="text-xs text-muted-foreground">
+              {t("nodes.fence.pduHint")}
+            </p>
+          </div>
         )}
         {row.kind === "command" && (
           <>

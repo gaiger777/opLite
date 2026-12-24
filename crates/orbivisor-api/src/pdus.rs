@@ -287,6 +287,28 @@ async fn probe(host: &str, port: u16) -> Result<String, ApiError> {
     }
 }
 
+/// 노드 강제 차단의 `pdu` 방법이 이 PDU의 콘센트를 끄면 쓰기 계정을 빼지 못한다(409 `pdu_in_fencing`, 계획 154).
+fn check_not_fencing(state: &AppState, name: &str) -> Result<(), ApiError> {
+    let (_, hardware) = state.cluster.list::<NodeHardwareSpec>()?;
+    for h in &hardware {
+        let fed = h
+            .spec
+            .power
+            .as_ref()
+            .is_some_and(|p| p.outlets.iter().any(|o| o.pdu == name));
+        if fed && crate::node_fence::uses_pdu(state, h.id)? {
+            return Err(ApiError::conflict(
+                "pdu_in_fencing",
+                format!(
+                    "power fencing of node {:?} switches outlets of pdu {name:?}; keep the control credential or remove that method first",
+                    h.name
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn check(spec: &mut PduSpec) -> Result<(), ApiError> {
     spec.tidy();
     spec.validate().map_err(invalid)
@@ -374,6 +396,9 @@ pub async fn put_pdu(
     require_fingerprint(&state, &spec).await?;
     check(&mut spec)?;
     audit.detail(format!("pdu update {} ({})", pdu.name, summary(&spec)));
+    if pdu.spec.control.is_some() && spec.control.is_none() {
+        check_not_fencing(&state, &pdu.name)?;
+    }
     state
         .cluster
         .update_spec::<PduSpec>(pdu.id, Some(expected), req.labels, &spec)

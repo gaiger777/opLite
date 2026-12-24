@@ -91,7 +91,7 @@ impl BmcConfig {
             Self::FromFence => fence?.methods.iter().find_map(|m| match m {
                 FenceMethod::Redfish(r) => Some(Bmc::Redfish(r.clone())),
                 FenceMethod::Ipmi(i) => Some(Bmc::Ipmi(i.clone())),
-                FenceMethod::Command(_) => None,
+                FenceMethod::Command(_) | FenceMethod::Pdu(_) => None,
             }),
         }
     }

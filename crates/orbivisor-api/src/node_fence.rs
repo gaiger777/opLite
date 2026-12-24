@@ -8,7 +8,7 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use orbivisor_cluster::types::NodeId;
 use orbivisor_types::fence::{
-    CommandFence, FenceMethod, FenceMethodStatus, IpmiFence, NodeFence, NodeFenceSpec,
+    CommandFence, FenceMethod, FenceMethodStatus, IpmiFence, NodeFence, NodeFenceSpec, PduFence,
     RedfishFence, neighbour,
 };
 use orbivisor_types::node::{FAST_HA, Node, NodeSpec};
@@ -41,6 +41,7 @@ pub enum FenceMethodView {
     Ipmi(IpmiFenceView),
     Redfish(RedfishFenceView),
     Command(CommandFence),
+    Pdu(PduFence),
 }
 
 /// [`IpmiFence`]에서 `password`를 뺀 것
@@ -105,6 +106,7 @@ impl From<NodeFence> for NodeFenceView {
                 FenceMethod::Ipmi(i) => FenceMethodView::Ipmi(i.into()),
                 FenceMethod::Redfish(r) => FenceMethodView::Redfish(r.into()),
                 FenceMethod::Command(c) => FenceMethodView::Command(c),
+                FenceMethod::Pdu(p) => FenceMethodView::Pdu(p),
             })
             .collect();
         Self {
@@ -132,7 +134,7 @@ fn password_mut(m: &mut FenceMethod) -> Option<&mut Option<String>> {
     match m {
         FenceMethod::Ipmi(IpmiFence { password, .. })
         | FenceMethod::Redfish(RedfishFence { password, .. }) => Some(password),
-        FenceMethod::Command(_) => None,
+        FenceMethod::Command(_) | FenceMethod::Pdu(_) => None,
     }
 }
 
@@ -140,7 +142,7 @@ pub(crate) fn password_of(m: &FenceMethod) -> Option<&String> {
     match m {
         FenceMethod::Ipmi(i) => i.password.as_ref(),
         FenceMethod::Redfish(r) => r.password.as_ref(),
-        FenceMethod::Command(_) => None,
+        FenceMethod::Command(_) | FenceMethod::Pdu(_) => None,
     }
 }
 
@@ -191,6 +193,28 @@ fn spec_of(
     Ok(spec)
 }
 
+/// PDU 방법(계획 154): 콘센트가 노드의 매핑과 똑같고(빠진 전원이 있으면 꺼지지 않은 노드를 꺼졌다고 본다), 그 PDU 모두에 쓰기
+/// 계정이 있어야 한다(400).
+fn check_pdu(state: &AppState, node: &Node, spec: &NodeFenceSpec) -> Result<(), ApiError> {
+    for (i, m) in spec.methods.iter().enumerate() {
+        if let FenceMethod::Pdu(p) = m {
+            crate::pdu::fence::targets(&state.cluster, node.id, p)
+                .map_err(|e| ApiError::bad_request(format!("method {}: {e}", i + 1)))?;
+        }
+    }
+    Ok(())
+}
+
+/// 노드의 강제 차단에 PDU 방법이 있나(그 매핑·쓰기 계정을 바꾸면 강제 차단이 말없이 듣지 않게 되므로 막는 데 쓴다)
+pub(crate) fn uses_pdu(state: &AppState, node: uuid::Uuid) -> Result<bool, ApiError> {
+    Ok(state.cluster.get::<NodeFenceSpec>(node)?.is_some_and(|f| {
+        f.spec
+            .methods
+            .iter()
+            .any(|m| matches!(m, FenceMethod::Pdu(_)))
+    }))
+}
+
 /// 펜싱을 둘 수 있는 노드(위트니스는 VM을 돌리지 않으므로 400)
 fn fenceable(state: &AppState, key: &str) -> Result<Node, ApiError> {
     let node = lookup::<NodeSpec>(&state.cluster, key)?;
@@ -228,7 +252,8 @@ pub async fn get_node_fence(
 
 /// 노드의 전원 끄기 펜싱 방법(1~4개, 차례로 해 본다)을 통째로 둔다. 비밀번호(`password`)를 빼면 같은 종류·주소·
 /// 사용자의 저장된 값을 두고(주소나 사용자를 바꾸면 다시 줘야 한다 — 400), 빈 글이면 지운다. 위트니스는 400, 모든
-/// 노드가 `fast-ha`를 알아야 한다(409 `cluster_upgrading`).
+/// 노드가 `fast-ha`를 알아야 한다(409 `cluster_upgrading`). `pdu`의 `outlets`는 노드의 콘센트 매핑과 똑같아야 하고 그 PDU에 쓰기
+/// 계정이 있어야 하며(400), 모든 노드가 `pdu-fence`를 알아야 한다.
 #[utoipa::path(put, path = "/nodes/{key}/fence", tag = "nodes",
     params(("key" = String, Path, description = "node id or name"), ("If-Match" = Option<u64>, Header)),
     request_body = NodeFenceSpec,
@@ -254,6 +279,14 @@ pub async fn put_node_fence(
         .any(|m| matches!(m, FenceMethod::Command(CommandFence { on: Some(_), .. })))
     {
         require_feature(&state.cluster, orbivisor_types::node::DPM)?;
+    }
+    if spec
+        .methods
+        .iter()
+        .any(|m| matches!(m, FenceMethod::Pdu(_)))
+    {
+        require_feature(&state.cluster, orbivisor_types::node::PDU_FENCE)?;
+        check_pdu(&state, &node, &spec)?;
     }
     match old {
         Some(old) => {

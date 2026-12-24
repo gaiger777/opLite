@@ -26,6 +26,8 @@ export interface FenceRow {
   insecure: boolean;
   off: string;
   status: string;
+  /** pdu: 매핑한 콘센트가 서버의 모든 전원이라고 확인했는지(저장된 방법은 이미 확인한 것) */
+  allFeeds: boolean;
 }
 
 export function emptyRow(kind: FenceKind): FenceRow {
@@ -43,6 +45,7 @@ export function emptyRow(kind: FenceKind): FenceRow {
     insecure: false,
     off: "",
     status: "",
+    allFeeds: false,
   };
 }
 
@@ -71,11 +74,16 @@ export function fromView(m: Schemas["FenceMethodView"]): FenceRow {
       };
     case "command":
       return { ...row, off: m.off, status: m.status };
+    case "pdu":
+      return { ...row, allFeeds: true };
   }
 }
 
-/** 줄을 PUT 본문의 방법으로. 빈 비밀번호는 빼서 저장된 값을 두고, 지우기면 빈 글을 보낸다. */
-export function toMethod(r: FenceRow): Schemas["FenceMethod"] {
+/**
+ * 줄을 PUT 본문의 방법으로. 빈 비밀번호는 빼서 저장된 값을 두고, 지우기면 빈 글을 보낸다. `outlets`는 노드에 매핑한 콘센트다
+ * (서버는 pdu 방법의 콘센트가 매핑과 똑같을 때만 받는다).
+ */
+export function toMethod(r: FenceRow, outlets: Schemas["OutletRef"][]): Schemas["FenceMethod"] {
   const password = r.clearPassword
     ? { password: "" }
     : r.password !== ""
@@ -103,11 +111,16 @@ export function toMethod(r: FenceRow): Schemas["FenceMethod"] {
       };
     case "command":
       return { kind: "command", off: r.off, status: r.status };
+    case "pdu":
+      return { kind: "pdu", outlets };
   }
 }
 
 /** 칸의 입력 오류(`<줄>.<칸>` → 번역 키). 나머지는 서버가 본다. */
-export function fenceErrors(rows: FenceRow[]): Record<string, string> {
+export function fenceErrors(
+  rows: FenceRow[],
+  outlets: Schemas["OutletRef"][],
+): Record<string, string> {
   const errors: Record<string, string> = {};
   rows.forEach((r, i) => {
     const need = (field: keyof FenceRow, value: string) => {
@@ -118,6 +131,11 @@ export function fenceErrors(rows: FenceRow[]): Record<string, string> {
     if (r.kind === "command") {
       need("off", r.off);
       need("status", r.status);
+      return;
+    }
+    if (r.kind === "pdu") {
+      if (outlets.length === 0) errors[`${i}.allFeeds`] = "nodes.fence.errors.noOutlets";
+      else if (!r.allFeeds) errors[`${i}.allFeeds`] = "nodes.fence.errors.allFeeds";
       return;
     }
     need("address", r.address);

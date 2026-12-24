@@ -10,8 +10,12 @@ use std::time::Duration;
 use async_trait::async_trait;
 use common::Env;
 use common::fake_pdu::{RedfishPdu, SnmpAgent, fill_apc};
+use orbivisor_api::Fencer;
+use orbivisor_api::pdu::fence::PduFencer;
 use orbivisor_api::pdu::snmp::{Value as SnmpValue, oid};
 use orbivisor_api::pdu::{OutletAction, PduMemory, poller};
+use orbivisor_api::power_fence::{PowerOff, power_off_within};
+use orbivisor_types::fence::{FenceKind, NodeFenceSpec};
 use orbivisor_types::hardware::HardwareLive;
 use orbivisor_types::node::NodeSpec;
 use orbivisor_types::pdu::PduPowerReading;
@@ -374,4 +378,247 @@ async fn pdu_wake_checks_the_interlock_and_cycles_the_outlets() {
         audit.contains("manual: rack1-a/2 on (node node1)"),
         "{audit}"
     );
+}
+
+/// PDU 강제 차단(계획 154)의 준비물: 이중 전원 노드 `node1` — PDU `rack-a`·`rack-b`의 콘센트 A1을 하나씩 매핑했다.
+struct Dual {
+    env: Env,
+    pdus: Vec<(RedfishPdu, tokio::task::JoinHandle<()>)>,
+    /// 쓰기 계정이 없는 PDU 스펙(이름마다)
+    specs: Vec<Value>,
+}
+
+impl Dual {
+    async fn start() -> Self {
+        let (env, _sink) = env_with_sink().await;
+        let admin = env.admin().await;
+        let mut pdus = Vec::new();
+        let mut specs = Vec::new();
+        for name in ["rack-a", "rack-b"] {
+            let (fake, address, task) = RedfishPdu::start(&env).await;
+            fake.outlets
+                .lock()
+                .unwrap()
+                .insert("A1".into(), (120.0, 1.0, true));
+            let mut spec = json!({
+                "address": address, "protocol": "redfish",
+                "read": { "user": "pdu-ro", "password": "secret-ro" }
+            });
+            let (_, body) = admin
+                .post("/pdus", json!({ "name": name, "spec": spec }))
+                .await;
+            spec["fingerprint"] = body["details"]["fingerprint"].clone();
+            let (status, body) = admin
+                .post("/pdus", json!({ "name": name, "spec": spec }))
+                .await;
+            assert_eq!(status, StatusCode::CREATED, "{body}");
+            pdus.push((fake, task));
+            specs.push(spec);
+        }
+        Dual { env, pdus, specs }
+    }
+
+    fn outlets() -> Value {
+        json!([{ "pdu": "rack-a", "outlet": "A1" }, { "pdu": "rack-b", "outlet": "A1" }])
+    }
+
+    async fn map(&self) {
+        let admin = self.env.admin().await;
+        let (status, body) = admin
+            .put(
+                "/nodes/node1/hardware-settings",
+                json!({ "power": { "outlets": Self::outlets() } }),
+                None,
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+
+    async fn give_control(&self) {
+        let admin = self.env.admin().await;
+        for (name, spec) in ["rack-a", "rack-b"].iter().zip(&self.specs) {
+            let mut spec = spec.clone();
+            spec["control"] = json!({ "user": "pdu-rw", "password": "secret-rw" });
+            let (status, body) = admin
+                .put(&format!("/pdus/{name}"), json!({ "spec": spec }), None)
+                .await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+        }
+    }
+
+    async fn fence(&self, outlets: Value) -> (StatusCode, Value) {
+        self.env
+            .admin()
+            .await
+            .put(
+                "/nodes/node1/fence",
+                json!({ "methods": [{ "kind": "pdu", "outlets": outlets }] }),
+                None,
+            )
+            .await
+    }
+
+    /// 다른 노드가 `node1`을 끄듯이 저장된 방법으로 끈다.
+    async fn power_off(&self) -> PowerOff {
+        let node = self
+            .env
+            .cluster
+            .get::<NodeSpec>(self.env.node)
+            .unwrap()
+            .unwrap();
+        let spec = self
+            .env
+            .cluster
+            .get::<NodeFenceSpec>(self.env.node)
+            .unwrap()
+            .unwrap()
+            .spec;
+        let fencer = Fencer {
+            pdu: Some(PduFencer {
+                cluster: self.env.cluster.clone(),
+                memory: self.env.state.pdu.clone(),
+                audit: self.env.state.audit.clone(),
+            }),
+            ..Fencer::default()
+        };
+        power_off_within(&fencer, &node, &spec, Duration::from_secs(1)).await
+    }
+
+    fn switched(&self) -> Vec<usize> {
+        self.pdus
+            .iter()
+            .map(|(p, _)| p.actions.lock().unwrap().len())
+            .collect()
+    }
+}
+
+/// 저장할 때: 매핑의 모든 콘센트·쓰기 계정·기능이 있어야 하고, 저장한 뒤에는 매핑과 쓰기 계정을 빼지 못한다.
+#[tokio::test]
+async fn pdu_fencing_needs_every_mapped_outlet_and_keeps_it() {
+    let d = Dual::start().await;
+    let admin = d.env.admin().await;
+    let refused = |(status, body): (StatusCode, Value), text: &str| {
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert!(body["message"].as_str().unwrap().contains(text), "{body}");
+    };
+    refused(d.fence(Dual::outlets()).await, "map them first");
+    d.map().await;
+    refused(d.fence(Dual::outlets()).await, "no control credential");
+    d.give_control().await;
+    // 이중 전원의 한쪽만 적으면 받지 않는다.
+    refused(
+        d.fence(json!([{ "pdu": "rack-a", "outlet": "A1" }])).await,
+        "every power supply",
+    );
+    let (status, body) = d.fence(Dual::outlets()).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["methods"][0]["outlets"], Dual::outlets());
+
+    let one = json!({ "power": { "outlets": [{ "pdu": "rack-a", "outlet": "A1" }] } });
+    let (status, body) = admin.put("/nodes/node1/hardware-settings", one, None).await;
+    assert_eq!(
+        (status, body["code"].as_str()),
+        (StatusCode::CONFLICT, Some("outlets_in_fencing"))
+    );
+    let (status, _) = admin.delete("/nodes/node1/hardware-settings").await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    // 콘센트가 그대로면 다른 설정은 바꿀 수 있다.
+    let same = json!({ "smart": false, "power": { "outlets": Dual::outlets() } });
+    let (status, body) = admin
+        .put("/nodes/node1/hardware-settings", same, None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = admin
+        .put("/pdus/rack-b", json!({ "spec": d.specs[1] }), None)
+        .await;
+    assert_eq!(
+        (status, body["code"].as_str()),
+        (StatusCode::CONFLICT, Some("pdu_in_fencing"))
+    );
+    let (status, _) = admin.delete("/nodes/node1/fence").await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, body) = admin
+        .put("/pdus/rack-b", json!({ "spec": d.specs[1] }), None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    d.give_control().await;
+    d.env
+        .without_feature(orbivisor_types::node::PDU_FENCE)
+        .await;
+    let (status, body) = d.fence(Dual::outlets()).await;
+    assert_eq!(
+        (status, body["code"].as_str()),
+        (StatusCode::CONFLICT, Some("cluster_upgrading"))
+    );
+}
+
+#[tokio::test]
+async fn pdu_fencing_switches_off_every_supply_and_confirms() {
+    let d = Dual::start().await;
+    d.map().await;
+    d.give_control().await;
+    assert_eq!(d.fence(Dual::outlets()).await.0, StatusCode::OK);
+    assert_eq!(
+        d.power_off().await,
+        PowerOff::Off {
+            method: FenceKind::Pdu
+        }
+    );
+    assert_eq!(d.switched(), [1, 1]);
+    for (p, _) in &d.pdus {
+        assert!(!p.outlets.lock().unwrap()["A1"].2);
+    }
+    let (_, audit) = d.env.admin().await.get("/audit?action=pdu.outlet").await;
+    let audit = text(&audit);
+    for pdu in ["rack-a", "rack-b"] {
+        assert!(
+            audit.contains(&format!("fence: {pdu}/A1 off (node node1)")),
+            "{audit}"
+        );
+    }
+}
+
+/// 확실하지 않으면 아무 콘센트도 끄지 않고 실패한다: 닿지 않는 PDU, 어긋난 매핑 확인. 오류에는 PDU 이름이 없다.
+#[tokio::test]
+async fn pdu_fencing_cuts_nothing_when_it_cannot_be_sure() {
+    let d = Dual::start().await;
+    d.map().await;
+    d.give_control().await;
+    assert_eq!(d.fence(Dual::outlets()).await.0, StatusCode::OK);
+
+    let node = d.env.cluster.get::<NodeSpec>(d.env.node).unwrap().unwrap();
+    let mut doubtful = node.status.clone();
+    doubtful.power = Some(orbivisor_types::power::NodePowerInfo {
+        pdu_check: Some(orbivisor_types::pdu::PduMismatch {
+            pdu_w: 3,
+            other: None,
+            other_w: None,
+            since: 1,
+        }),
+        ..Default::default()
+    });
+    d.env
+        .cluster
+        .update_status::<NodeSpec>(d.env.node, &doubtful)
+        .await
+        .unwrap();
+    let PowerOff::Failed(errors) = d.power_off().await else {
+        panic!("powered off with a doubtful mapping")
+    };
+    assert!(errors[0].contains("check the outlet mapping"), "{errors:?}");
+    assert_eq!(d.switched(), [0, 0]);
+    d.env
+        .cluster
+        .update_status::<NodeSpec>(d.env.node, &node.status)
+        .await
+        .unwrap();
+
+    // 닿지 않는 PDU를 대신해 그 콘센트가 사라졌다: 다른 쪽도 끄지 않는다.
+    d.pdus[1].0.outlets.lock().unwrap().clear();
+    let PowerOff::Failed(errors) = d.power_off().await else {
+        panic!("powered off without reading every PDU")
+    };
+    assert_eq!(errors, ["pdu: cannot read a PDU"]);
+    assert_eq!(d.switched(), [0, 0]);
 }

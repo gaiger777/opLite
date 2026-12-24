@@ -134,7 +134,7 @@ orbivisorctl pdu list                  # 읽힘·콘센트 수·제어·오류
   뒤 켠다. **BIOS의 AC 전원 복구(AC Power Recovery)를 "켜짐(Power On)"으로 둬야** 전원이 들어올 때 서버가 켜진다. 끄기 전에 늘 잠금 확인을 한다 — 노드가 온라인이거나 콘센트 W 합이
   `max(2 × 대기 W, 40 W)`(100 W까지)를 넘으면(서버가 아직 켜져 있거나 매핑이 틀림) 켜고 끄지 않는다. 켜고 끈 시도마다(실패도) 감사 시스템 줄
   `pdu.outlet`(`dpm: rack1-a/1 off (node svc04)`). PDU 값은 리더가 보낸 것만 노드가 받는다.
-  콘센트 제어는 API·CLI에 따로 없다(깨우기·대기만 쓴다). APC는 `rPDU2OutletSwitchedControlCommand`, Raritan `switchingOperation`, Eaton `outletControlOffCmd`·`OnCmd`,
+  콘센트 제어는 API·CLI에 따로 없다(깨우기·대기와 [강제 차단 방법 `pdu`](ha.md)만 쓴다). APC는 `rPDU2OutletSwitchedControlCommand`, Raritan `switchingOperation`, Eaton `outletControlOffCmd`·`OnCmd`,
   Vertiv `pduOutletSwitchControl`, Redfish `#Outlet.PowerControl`(`PowerControlLocked`면 거절).
 - **버전이 섞인 클러스터.** 기능 `pdu-power` — 모든 노드가 알아야 PDU를 등록하고(**409** `cluster_upgrading`) 콘센트를 매핑하고 깨우기 `pdu`를 둔다.
 

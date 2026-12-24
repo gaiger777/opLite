@@ -2885,7 +2885,8 @@
       "kinds": {
         "ipmi": "IPMI",
         "redfish": "Redfish",
-        "command": "명령"
+        "command": "명령",
+        "pdu": "PDU 콘센트"
       },
       "moveUp": "방법 {{n}} 위로",
       "moveDown": "방법 {{n}} 아래로",
@@ -2921,8 +2922,13 @@
         "port": "1~65535.",
         "url": "http://나 https://로 시작하세요.",
         "no_fence_checker": "이 노드의 전원을 읽어 줄 다른 온라인 노드가 없습니다. 다른 노드에서 시험하세요.",
-        "fence_check_failed": "이웃 노드가 답하지 않았습니다: {{message}}"
-      }
+        "fence_check_failed": "이웃 노드가 답하지 않았습니다: {{message}}",
+        "noOutlets": "이 노드에 매핑한 PDU 콘센트가 없습니다. 노드 화면의 하드웨어 › 전력 원천에서 먼저 매핑하세요.",
+        "allFeeds": "모든 전원이 이 콘센트들에 꽂혀 있는지 확인하고 표시하세요."
+      },
+      "outlets": "끌 콘센트: {{list}}",
+      "allFeeds": "이 서버의 전원 공급 장치는 모두 이 콘센트들에 꽂혀 있습니다",
+      "pduHint": "콘센트를 모두 끄고, 모두 꺼진 것을 확인해야 노드가 꺼진 것으로 봅니다. 빠진 전원이 하나라도 있으면 켜져 있는 서버를 꺼졌다고 잘못 볼 수 있습니다. 끈 콘센트는 저절로 켜지지 않으므로, 고친 뒤 PDU에서 직접 켜세요."
     },
     "checks": "상태 검사",
     "checksFailing_one": "{{count}}개 실패",

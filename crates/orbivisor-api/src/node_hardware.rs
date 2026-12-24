@@ -369,6 +369,7 @@ pub async fn put_hardware_settings(
         require_feature(&state.cluster, POWER_METRICS)?;
     }
     check_outlets(&state, &node, &spec)?;
+    check_fenced_outlets(&state, &node, old.as_ref().map(|h| &h.spec), Some(&spec))?;
     match old {
         Some(old) => {
             if spec != old.spec {
@@ -419,6 +420,34 @@ fn check_outlets(state: &AppState, node: &Node, spec: &NodeHardwareSpec) -> Resu
     Ok(())
 }
 
+/// 강제 차단의 `pdu` 방법이 쓰는 콘센트 매핑은 바꾸지 못한다(409 `outlets_in_fencing`, 계획 154): 바꾸면 방법과 매핑이 달라져
+/// 강제 차단이 듣지 않는다.
+fn check_fenced_outlets(
+    state: &AppState,
+    node: &Node,
+    old: Option<&NodeHardwareSpec>,
+    new: Option<&NodeHardwareSpec>,
+) -> Result<(), ApiError> {
+    let outlets = |spec: Option<&NodeHardwareSpec>| {
+        let mut v = spec
+            .and_then(|s| s.power.as_ref())
+            .map(|p| p.outlets.clone())
+            .unwrap_or_default();
+        v.sort();
+        v
+    };
+    if outlets(old) != outlets(new) && crate::node_fence::uses_pdu(state, node.id)? {
+        return Err(ApiError::conflict(
+            "outlets_in_fencing",
+            format!(
+                "power fencing of node {:?} switches these outlets; remove its pdu method first, then set it again for the new outlets",
+                node.name
+            ),
+        ));
+    }
+    Ok(())
+}
+
 /// 노드의 하드웨어 감시 설정을 지운다(기본값으로 — BMC를 읽지 않는다). 없으면 404.
 #[utoipa::path(delete, path = "/nodes/{key}/hardware-settings", tag = "nodes",
     params(("key" = String, Path, description = "node id or name"), ("If-Match" = Option<u64>, Header)),
@@ -431,12 +460,13 @@ pub async fn delete_hardware_settings(
 ) -> Result<StatusCode, ApiError> {
     state.authorize(&principal, Action::Write, NodeHardwareSpec::KIND)?;
     let node = lookup::<NodeSpec>(&state.cluster, &key)?;
-    if stored_settings(&state, &node)?.is_none() {
+    let Some(old) = stored_settings(&state, &node)? else {
         return Err(ApiError::not_found(format!(
             "node {:?} has no hardware settings",
             node.name
         )));
-    }
+    };
+    check_fenced_outlets(&state, &node, Some(&old.spec), None)?;
     state
         .cluster
         .delete::<NodeHardwareSpec>(node.id, if_match(&headers)?)

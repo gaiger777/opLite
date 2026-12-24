@@ -5614,7 +5614,8 @@ export interface paths {
         /**
          * 노드의 전원 끄기 펜싱 방법(1~4개, 차례로 해 본다)을 통째로 둔다. 비밀번호(`password`)를 빼면 같은 종류·주소·
          *     사용자의 저장된 값을 두고(주소나 사용자를 바꾸면 다시 줘야 한다 — 400), 빈 글이면 지운다. 위트니스는 400, 모든
-         *     노드가 `fast-ha`를 알아야 한다(409 `cluster_upgrading`).
+         *     노드가 `fast-ha`를 알아야 한다(409 `cluster_upgrading`). `pdu`의 `outlets`는 노드의 콘센트 매핑과 똑같아야 하고 그 PDU에 쓰기
+         *     계정이 있어야 하며(400), 모든 노드가 `pdu-fence`를 알아야 한다.
          */
         put: operations["put_node_fence"];
         post?: never;
@@ -16141,7 +16142,7 @@ export interface components {
          * @description 방법의 종류
          * @enum {string}
          */
-        FenceKind: "ipmi" | "redfish" | "command";
+        FenceKind: "ipmi" | "redfish" | "command" | "pdu";
         /** @description 노드를 끄는 방법 하나 */
         FenceMethod: (components["schemas"]["IpmiFence"] & {
             /** @enum {string} */
@@ -16152,6 +16153,9 @@ export interface components {
         }) | (components["schemas"]["CommandFence"] & {
             /** @enum {string} */
             kind: "command";
+        }) | (components["schemas"]["PduFence"] & {
+            /** @enum {string} */
+            kind: "pdu";
         });
         /** @description 방법 하나로 전원을 읽은 결과(`fence-test`, 이웃 확인) */
         FenceMethodStatus: {
@@ -16170,6 +16174,9 @@ export interface components {
         }) | (components["schemas"]["CommandFence"] & {
             /** @enum {string} */
             kind: "command";
+        }) | (components["schemas"]["PduFence"] & {
+            /** @enum {string} */
+            kind: "pdu";
         });
         /** @description 운영 쪽에서 아직 멈추지 않은, 이곳에 되살린 VM 하나(리뷰 2 — fence는 이름이 아니라 id로 맞춘다) */
         FencePending: {
@@ -27072,6 +27079,15 @@ export interface components {
             has_password: boolean;
             has_priv_password?: boolean;
             user?: string;
+        };
+        /**
+         * @description 노드에 전원을 주는 스마트 PDU 콘센트를 모두 끈다(계획 154). 전원 공급 장치 하나라도 남으면 노드는 계속 도는데 "꺼짐"으로 볼 수
+         *     있으므로 `outlets`는 노드의 콘센트 매핑(`PowerMeterConfig.outlets`)과 **똑같아야** 한다 — 저장할 때와 끌 때 모두 보고, 다르면
+         *     끄지 않는다.
+         */
+        PduFence: {
+            /** @description 노드의 모든 전원 콘센트(1~8개) */
+            outlets: components["schemas"]["OutletRef"][];
         };
         /** @description PDU 값이 다른 원천과 어긋남(`NodePowerInfo.pdu_check`) */
         PduMismatch: {

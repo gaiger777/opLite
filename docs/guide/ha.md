@@ -213,7 +213,7 @@ ping = "ping"                     # HA 검사의 ping 대상이 부르는 실행
   복구 도중 리더가 다른 노드로 바뀌면 죽은 노드에 남은 그 VM의 작업 실패 처리와 기록 작업 `vm-ha-recover`가 빠질 수
   있다(VM은 옮겨진다). 끝나지 않은 작업은 그 노드가 돌아오거나 제거될 때 정리된다.
 
-**전원 끄기 강제 차단(선택).** 노드마다 BMC나 명령으로 전원을 끄는 방법(1~4개)을 두면, 리더는 그 노드의 리스가 그 노드의
+**전원 끄기 강제 차단(선택).** 노드마다 BMC·PDU 콘센트나 명령으로 전원을 끄는 방법(1~4개)을 두면, 리더는 그 노드의 리스가 그 노드의
 `fence_after_secs`(기본 10초)를 넘게 끊겼을 때 방법을 차례로 써서 전원을 끄고, 꺼진 것을 확인하면 watchdog 제한을
 기다리지 않고 곧바로 HA VM을 옮긴다(Proxmox·Pacemaker의 대역 외 강제 차단). 노드가 죽고 다른 노드에서 VM이 켜지기까지 약
 10초 + 끄기·확인 시간이다. 방법 하나에 최대 약 45초(끄기 15초, 확인 15초, 마지막 상태 읽기 15초)가 걸릴 수 있고, 그동안에도
@@ -223,6 +223,7 @@ watchdog 기다림(`recover_after_secs`)은 나란히 흐른다 — 끄기가 �
 {"methods": [
   {"kind": "ipmi", "address": "10.0.10.12", "user": "admin", "password": "…"},
   {"kind": "redfish", "url": "https://bmc-node2.example.com", "user": "root", "password": "…", "system_id": "1"},
+  {"kind": "pdu", "outlets": [{"pdu": "rack1-a", "outlet": "7"}, {"pdu": "rack1-b", "outlet": "7"}]},
   {"kind": "command", "off": "pdu-ctl off \"$ORBIVISOR_NODE_NAME\"", "status": "pdu-ctl status \"$ORBIVISOR_NODE_NAME\""}
 ]}
 ```
@@ -239,12 +240,23 @@ watchdog 기다림(`recover_after_secs`)은 나란히 흐른다 — 끄기가 �
   `ORBIVISOR_NODE_NAME`·`ORBIVISOR_NODE_ID`·`ORBIVISOR_NODE_ADDRESS`(노드 API 주소의 호스트)로 끌 노드를 알린다. 명령의
   환경은 비우고 `PATH`와 이 셋만 넘긴다(orbivisord의 환경 변수는 넘기지 않는다). `off`는 0으로 끝나야 하고 `status`는 첫 줄에
   `off`나 `on`을 찍는다(그 밖은 모름). 명령은 자기 프로세스 그룹에서 돌고 제한 시간을 넘기면 띄운 자식까지 끝낸다. 명령이
-  끝나면 백그라운드로 남긴 자식은 기다리지 않는다. PDU의 SNMP, iLO·iDRAC 전용 도구, 가상 환경의 API를 이것으로 부른다.
+  끝나면 백그라운드로 남긴 자식은 기다리지 않는다. iLO·iDRAC 전용 도구, 가상 환경의 API를 이것으로 부른다.
+- **PDU 콘센트(`pdu`).** 등록한 [스마트 PDU](energy.md#스마트-pdu)에서 노드에 매핑한 콘센트를 모두 끈다. 서버의 전원이 통째로 끊기면 BMC도 함께
+  죽어 `ipmi`·`redfish`는 꺼진 것을 확인하지 못하는데, PDU는 그때도 답한다. BMC 방법 **뒤에** 두는 것을 권한다.
+  - **서버의 모든 전원을 매핑해야 한다.** 이중 전원의 한쪽이 빠지면 켜져 있는 서버를 꺼졌다고 볼 수 있고, 그러면 같은 VM이 두 곳에서 돌 수 있다. 그래서
+    `outlets`는 노드의 콘센트 매핑(`node hardware set --pdu-outlet`)과 똑같아야 하고, 그 PDU 모두에 쓰기 계정이 있어야 한다(아니면 **400**). 매핑이 서버의
+    실제 전원 수와 맞는지는 Orbivisor가 알 수 없으므로 직접 확인한다.
+  - **꺼짐 확인.** 모든 콘센트가 "꺼짐"이고 재는 전력도 5 W 아래일 때만 꺼진 것이다. PDU 하나라도 읽지 못하거나 콘센트 매핑 확인(`pdu_check`)이 어긋나 있으면
+    아무 콘센트도 끄지 않고 실패한다. 콘센트가 하나라도 꺼지지 않으면 다음 방법으로 넘어간다(이미 끈 콘센트는 꺼진 채다).
+  - **저장한 뒤.** 이 방법이 있는 동안 노드의 콘센트 매핑(**409** `outlets_in_fencing`)과 PDU의 쓰기 계정(**409** `pdu_in_fencing`)은 뺄 수 없다. 서버를 다른
+    콘센트로 옮기면 이 방법을 빼고, 매핑을 바꾸고, 다시 넣는다.
+  - **다시 켜기.** 끈 콘센트는 저절로 켜지지 않는다. 고친 뒤 PDU에서 직접 켠다. 끈 시도는 모두 감사 `pdu.outlet`(`fence: rack1-a/7 off (node node2)`)에 남는다.
+  - 모든 노드가 기능 `pdu-fence`를 알아야 하고(**409** `cluster_upgrading`), 모든 노드가 PDU에 닿아야 한다.
 - **`command`는 root 명령이다.** `command` 방법은 리더·이웃 노드 등 **모든 노드에서 orbivisord 권한(root)으로 도는 셸 명령**이다.
   강제 차단을 쓸 수 있는 admin은 모든 노드에서 root로 명령을 실행할 수 있는 셈이므로 admin 계정을 그만큼 아낀다.
 - **오류 문구.** 모든 뷰어가 읽는 오류(작업 `node-power-off`, `status.fence_check`)에는 방법 종류와 일반 이유만 남긴다 —
   `ipmitool`·`command`는 종료 상태, Redfish는 HTTP 상태나 "connection failed"·"timed out", 시간 초과는 "timed out after
-  15s". BMC 주소·호스트와 명령 출력(비밀을 담을 수 있다)은 그 노드의 경고 로그에만 남는다(`fence-test`도 같은 문구).
+  15s", PDU는 "cannot read a PDU" 같은 말만. BMC 주소·호스트와 명령 출력(비밀을 담을 수 있다)은 그 노드의 경고 로그에만 남는다(`fence-test`도 같은 문구).
 - **순서와 실패.** 앞 방법부터: 끄기(명령·HTTP 하나 15초 제한) → 1초마다 상태를 15초까지 → 꺼졌으면 끝, 아니면 다음 방법.
   끄기 요청이 실패해도(이미 꺼진 노드에 409를 주는 BMC 등) 그 방법으로 상태를 한 번 읽어 꺼져 있으면 꺼진 것으로 본다.
   모두 실패하면 경고 로그와 실패한 작업 `node-power-off`(이유는 작업 오류에)를 남기고 이 리더는 그 노드를 다시 끄지 않으며

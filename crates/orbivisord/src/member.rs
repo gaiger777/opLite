@@ -809,7 +809,16 @@ impl Member {
         let metrics_source =
             Arc::new(StoreSource::new(node, metrics_store.clone()).with_history(history.clone()));
         // 전원 끄기 펜싱: API(`fence-test`)와 다른 노드의 이웃 확인이 쓴다.
-        let fence: Arc<dyn PowerFence> = Arc::new(config.ha.fencer());
+        // PDU 방법(계획 154)은 API·폴러와 같은 PDU 자물쇠를 쓴다.
+        let pdu_memory = Arc::new(orbivisor_api::pdu::PduMemory::default());
+        let fence: Arc<dyn PowerFence> = Arc::new(orbivisor_api::Fencer {
+            pdu: Some(orbivisor_api::pdu::fence::PduFencer {
+                cluster: cluster.clone(),
+                memory: pdu_memory.clone(),
+                audit: audit.clone(),
+            }),
+            ..config.ha.fencer()
+        });
         let fence_source = Arc::new(FenceStatusSource {
             cluster: cluster.clone(),
             fence: fence.clone(),
@@ -1037,6 +1046,7 @@ impl Member {
             state.dpm_history = config.dpm_history();
             state.dpm_minute_secs = config.dpm_minute_secs();
             state.fence = fence;
+            state.pdu = pdu_memory;
             state.placement = placement;
             state.fleet = fleet;
             state.fleet_tunnels = fleet_tunnels;

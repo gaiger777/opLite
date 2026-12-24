@@ -1211,6 +1211,61 @@ it("sets up power-off fencing for a node, then tests it", async () => {
   expect(rows[2]).toHaveTextContent("2IPMIUnknownconnection timed out");
 });
 
+it("fences with every mapped PDU outlet once the operator confirms them", async () => {
+  cluster();
+  mockLists({ node: [NODE, DOWN] });
+  const outlets = [
+    { pdu: "rack-a", outlet: "1" },
+    { pdu: "rack-b", outlet: "1" },
+  ];
+  const put: unknown[] = [];
+  server.use(
+    http.get(apiUrl("/nodes/n2/fence"), () =>
+      HttpResponse.json({ code: "not_found", message: "no fencing" }, { status: 404 }),
+    ),
+    http.get(apiUrl("/nodes/n2/hardware-settings"), () =>
+      HttpResponse.json({
+        node: "node-b",
+        revision: 2,
+        inband_ipmi: true,
+        smart: true,
+        ignore: [],
+        power: { outlets },
+      }),
+    ),
+    http.put(apiUrl("/nodes/n2/fence"), async ({ request }) => {
+      put.push(await request.json());
+      return HttpResponse.json({
+        node: "node-b",
+        revision: 3,
+        methods: [{ kind: "pdu", outlets }],
+      });
+    }),
+  );
+  renderPage(<NodesPage />);
+  await screen.findByRole("table", { name: "Nodes" });
+  await userEvent.click(await screen.findByRole("button", { name: "Actions for node-b" }));
+  await userEvent.click(
+    await screen.findByRole("menuitem", { name: "Force-isolate failed node…" }),
+  );
+  const dialog = await screen.findByRole("dialog", {
+    name: "Force-isolate node-b when it fails (power off)",
+  });
+  await userEvent.click(await within(dialog).findByRole("button", { name: "Add a method" }));
+  const method = within(dialog).getByRole("listitem", { name: "Method 1" });
+  await userEvent.selectOptions(within(method).getByLabelText("Method 1"), "pdu");
+  expect(
+    await within(dialog).findByText("Outlets to switch off: rack-a/1, rack-b/1"),
+  ).toBeVisible();
+  await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+  expect(within(dialog).getByRole("alert")).toHaveTextContent("Check that every power supply");
+  expect(put).toEqual([]);
+  await userEvent.click(within(dialog).getByLabelText(/^Every power supply of this server/));
+  await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+  await vi.waitFor(() => expect(put).toEqual([{ methods: [{ kind: "pdu", outlets }] }]));
+  expect(within(dialog).getByLabelText(/^Every power supply of this server/)).toBeChecked();
+});
+
 it("keeps the saved password and removes power-off fencing", async () => {
   cluster();
   mockLists({ node: [NODE, DOWN] });

@@ -510,3 +510,5 @@
 1 21dd497e79740d49f28771c58dd7541e09841c6700df58f4e8dee6876d323d68
 # 계획 152: 종류 update-bundle, Task 둘(node-update-prepare·node-package-install), 업그레이드의 file·bundle(모든 노드가 기능 update-bundles를 알 때만 저장) → 같은 번호
 1 5241cb8c5b1878a85b9ffcdcbfa694051b02880192ec287f9bb87b3ed66ce456
+# 계획 154: 강제 차단 방법 pdu(FenceMethod·FenceKind — 모든 노드가 기능 pdu-fence를 알 때만 저장) → 같은 번호
+1 a377af3d523e2b57440d7b77161274e31fb50eb5b66ff6e9bcf5fd0c66db13c1

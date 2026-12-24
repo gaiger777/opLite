@@ -4,6 +4,7 @@
 //! PDU마다 자물쇠 하나([`PduMemory::lock`])로 폴러·시험·제어가 한 번에 하나씩 묻는다(PDU 부하). 시험·지문은 주소마다 5초에 한
 //! 번([`PduMemory::allow`]).
 
+pub mod fence;
 pub mod poller;
 pub mod redfish;
 pub mod snmp;

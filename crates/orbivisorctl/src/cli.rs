@@ -808,7 +808,7 @@ enum FenceCmd {
 /// `node fence get`의 열
 const FENCE_HEADERS: &[&str] = &["#", "KIND", "TARGET", "USER", "PASSWORD"];
 
-/// `node fence get`의 행: 방법마다 종류, 대상(IPMI `주소:포트`, Redfish URL[`#시스템`], 명령은 `off`), 사용자,
+/// `node fence get`의 행: 방법마다 종류, 대상(IPMI `주소:포트`, Redfish URL[`#시스템`], 명령은 `off`, PDU는 콘센트들), 사용자,
 /// 비밀번호가 저장되어 있는지(`set`)
 fn fence_rows(view: &Value) -> Vec<Vec<String>> {
     let methods = view["methods"].as_array().cloned().unwrap_or_default();
@@ -822,6 +822,13 @@ fn fence_rows(view: &Value) -> Vec<Vec<String>> {
                     Some(id) => format!("{}#{id}", cell(&m["url"])),
                     None => cell(&m["url"]),
                 },
+                Some("pdu") => m["outlets"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|o| format!("{}/{}", cell(&o["pdu"]), cell(&o["outlet"])))
+                    .collect::<Vec<_>>()
+                    .join(" "),
                 _ => cell(&m["off"]),
             };
             let password = if m["has_password"] == json!(true) {
@@ -18081,6 +18088,7 @@ mod tests {
             { "kind": "ipmi", "address": "10.0.0.9", "port": 623, "user": "admin", "lanplus": true, "has_password": true },
             { "kind": "redfish", "url": "https://bmc", "user": "root", "system_id": "1", "insecure": false, "has_password": false },
             { "kind": "command", "off": "pdu off 3", "status": "pdu status 3" },
+            { "kind": "pdu", "outlets": [{ "pdu": "rack1-a", "outlet": "1" }, { "pdu": "rack1-b", "outlet": "1" }] },
         ]});
         assert_eq!(
             fence_rows(&view),
@@ -18088,6 +18096,7 @@ mod tests {
                 ["1", "ipmi", "10.0.0.9:623", "admin", "set"],
                 ["2", "redfish", "https://bmc#1", "root", "-"],
                 ["3", "command", "pdu off 3", "-", "-"],
+                ["4", "pdu", "rack1-a/1 rack1-b/1", "-", "-"],
             ]
         );
         let (client, seen) =

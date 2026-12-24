@@ -71,6 +71,7 @@ impl FakeIpmi {
 
     fn fencer(&self) -> Fencer {
         Fencer {
+            pdu: None,
             ipmitool: self.dir.path().join("ipmitool"),
             timeout: Duration::from_secs(5),
         }

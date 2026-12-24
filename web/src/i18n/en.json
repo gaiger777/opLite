@@ -2885,7 +2885,8 @@
       "kinds": {
         "ipmi": "IPMI",
         "redfish": "Redfish",
-        "command": "Command"
+        "command": "Command",
+        "pdu": "PDU outlets"
       },
       "moveUp": "Move method {{n}} up",
       "moveDown": "Move method {{n}} down",
@@ -2921,8 +2922,13 @@
         "port": "From 1 to 65535.",
         "url": "Start with http:// or https://.",
         "no_fence_checker": "No other online node can read this node's power. Test it from another node.",
-        "fence_check_failed": "The neighbour node did not answer: {{message}}"
-      }
+        "fence_check_failed": "The neighbour node did not answer: {{message}}",
+        "noOutlets": "No PDU outlets are mapped to this node. Map them first in Hardware › Power source on the node page.",
+        "allFeeds": "Check that every power supply is plugged into these outlets, then tick the box."
+      },
+      "outlets": "Outlets to switch off: {{list}}",
+      "allFeeds": "Every power supply of this server is plugged into these outlets",
+      "pduHint": "The node counts as off only when every outlet is switched off and confirmed. If a power supply is missing here, a running server could be taken for off. The outlets do not come back on by themselves: switch them on at the PDU after the repair."
     },
     "checks": "Health checks",
     "checksFailing_one": "{{count}} failing",

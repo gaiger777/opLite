@@ -1,4 +1,4 @@
-//! 노드 전원 끄기 펜싱의 실행기(설계 §8.1). `NodeFence`의 방법(IPMI·Redfish·명령)으로 노드를 끄고 전원을 읽는다.
+//! 노드 전원 끄기 펜싱의 실행기(설계 §8.1). `NodeFence`의 방법(IPMI·Redfish·명령·PDU 콘센트)으로 노드를 끄고 전원을 읽는다.
 //! 리더가 리스를 잃은 노드를 끌 때([`power_off`])와 `fence-test`·이웃 확인([`check`])이 쓴다. 오류는 모든 뷰어가 읽는
 //! `fence_check`·`node-power-off` Task로 가므로 일반 이유만 담는다(BMC 주소·호스트·명령 출력 없이). 자세한 것은 경고
 //! 로그에 남긴다.
@@ -50,6 +50,8 @@ pub struct Fencer {
     pub ipmitool: PathBuf,
     /// 명령 하나·HTTP 요청 하나의 제한 시간
     pub timeout: Duration,
+    /// PDU 콘센트 방법(계획 154)의 실행기. 없으면 그 방법은 실패한다.
+    pub pdu: Option<crate::pdu::fence::PduFencer>,
 }
 
 impl Default for Fencer {
@@ -57,6 +59,7 @@ impl Default for Fencer {
         Self {
             ipmitool: "ipmitool".into(),
             timeout: FENCE_CALL_TIMEOUT,
+            pdu: None,
         }
     }
 }
@@ -194,6 +197,7 @@ impl PowerFence for Fencer {
                 FenceMethod::Ipmi(ipmi) => self.ipmi(ipmi, "off").await.map(drop),
                 FenceMethod::Redfish(redfish) => self.redfish_off(redfish).await,
                 FenceMethod::Command(command) => run_shell(node, &command.off).await.map(drop),
+                FenceMethod::Pdu(pdu) => self.pdu()?.off(node, pdu).await,
             }
         };
         self.limited(call).await
@@ -208,6 +212,8 @@ impl PowerFence for Fencer {
                     run_shell(node, on).await.map(drop)
                 }
                 FenceMethod::Command(_) => Err("the command method has no on command".into()),
+                // 깨우기는 깨우기 방법 `pdu`(잠금 확인이 있다)가 한다.
+                FenceMethod::Pdu(_) => Err("the pdu method cannot power a node on".into()),
             }
         };
         self.limited(call).await
@@ -223,6 +229,7 @@ impl PowerFence for Fencer {
                 FenceMethod::Command(CommandFence { status, .. }) => {
                     run_shell(node, status).await.map(|out| command_power(&out))
                 }
+                FenceMethod::Pdu(pdu) => self.pdu()?.status(node, pdu).await,
             }
         };
         self.limited(call).await
@@ -230,6 +237,12 @@ impl PowerFence for Fencer {
 }
 
 impl Fencer {
+    fn pdu(&self) -> Result<&crate::pdu::fence::PduFencer, String> {
+        self.pdu
+            .as_ref()
+            .ok_or_else(|| "PDU outlets are not available here".into())
+    }
+
     /// `call`을 제한 시간까지만 기다린다. 넘으면 버린다(명령은 `kill_on_drop`으로 끝난다).
     async fn limited<T>(&self, call: impl Future<Output = Result<T, String>>) -> Result<T, String> {
         tokio::time::timeout(self.timeout, call)

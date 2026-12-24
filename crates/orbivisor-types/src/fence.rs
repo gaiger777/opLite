@@ -1,4 +1,4 @@
-//! 노드 전원 끄기 펜싱(설계 §8.1). 리더가 리스를 잃은 노드를 BMC(IPMI·Redfish)나 명령으로 끈 뒤 HA VM을
+//! 노드 전원 끄기 펜싱(설계 §8.1). 리더가 리스를 잃은 노드를 BMC(IPMI·Redfish)·PDU 콘센트나 명령으로 끈 뒤 HA VM을
 //! 옮긴다. 노드마다 `NodeFence` 리소스 하나(id·이름 = 노드 id·이름)에 방법을 차례로 둔다. `NodeSpec`은
 //! `deny_unknown_fields`라 옛 노드가 풀지 못하므로 따로 둔다.
 
@@ -7,6 +7,7 @@ use thiserror::Error;
 use uuid::Uuid;
 
 use crate::node::{FAST_HA, Node};
+use crate::pdu::{OutletRef, validate_outlets};
 use crate::resource::{Kind, Resource, ResourceSpec};
 
 pub type NodeFence = Resource<NodeFenceSpec, NodeFenceStatus>;
@@ -42,6 +43,8 @@ pub enum FenceMethod {
     Ipmi(IpmiFence),
     Redfish(RedfishFence),
     Command(CommandFence),
+    /// 스마트 PDU 콘센트(계획 154 — 모든 노드가 기능 `pdu-fence`를 알 때만 받는다)
+    Pdu(PduFence),
 }
 
 /// 방법의 종류
@@ -52,6 +55,7 @@ pub enum FenceKind {
     Ipmi,
     Redfish,
     Command,
+    Pdu,
 }
 
 impl FenceKind {
@@ -60,6 +64,7 @@ impl FenceKind {
             Self::Ipmi => "ipmi",
             Self::Redfish => "redfish",
             Self::Command => "command",
+            Self::Pdu => "pdu",
         }
     }
 }
@@ -70,6 +75,7 @@ impl FenceMethod {
             Self::Ipmi(_) => FenceKind::Ipmi,
             Self::Redfish(_) => FenceKind::Redfish,
             Self::Command(_) => FenceKind::Command,
+            Self::Pdu(_) => FenceKind::Pdu,
         }
     }
 }
@@ -166,6 +172,29 @@ pub struct CommandFence {
     pub on: Option<String>,
 }
 
+/// 노드에 전원을 주는 스마트 PDU 콘센트를 모두 끈다(계획 154). 전원 공급 장치 하나라도 남으면 노드는 계속 도는데 "꺼짐"으로 볼 수
+/// 있으므로 `outlets`는 노드의 콘센트 매핑(`PowerMeterConfig.outlets`)과 **똑같아야** 한다 — 저장할 때와 끌 때 모두 보고, 다르면
+/// 끄지 않는다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct PduFence {
+    /// 노드의 모든 전원 콘센트(1~8개)
+    pub outlets: Vec<OutletRef>,
+}
+
+impl PduFence {
+    /// 노드에 매핑한 콘센트와 같은가(차례는 상관없음)
+    pub fn covers(&self, mapped: &[OutletRef]) -> bool {
+        let sorted = |outlets: &[OutletRef]| {
+            let mut v = outlets.to_vec();
+            v.sort();
+            v
+        };
+        !mapped.is_empty() && sorted(&self.outlets) == sorted(mapped)
+    }
+}
+
 fn default_ipmi_port() -> u16 {
     DEFAULT_IPMI_PORT
 }
@@ -217,6 +246,8 @@ pub enum FenceError {
         "method {0}: system_id may hold only letters, digits, '.', '_' and '-', and must not be '.' or '..'"
     )]
     SystemId(usize),
+    #[error("method {0}: {1}")]
+    Outlets(usize, String),
 }
 
 impl NodeFenceSpec {
@@ -276,6 +307,14 @@ impl NodeFenceSpec {
                         return Err(FenceError::Empty(n, "on"));
                     }
                 }
+                FenceMethod::Pdu(pdu) => {
+                    if pdu.outlets.is_empty() {
+                        return Err(FenceError::Empty(n, "outlets"));
+                    }
+                    validate_outlets(&pdu.outlets).map_err(|e| {
+                        FenceError::Outlets(n, e.trim_start_matches("power.").to_string())
+                    })?;
+                }
             }
         }
         Ok(())
@@ -321,6 +360,35 @@ mod tests {
 
     fn spec(methods: serde_json::Value) -> Result<NodeFenceSpec, serde_json::Error> {
         serde_json::from_value(json!({ "methods": methods }))
+    }
+
+    /// 계획 154: PDU 방법은 콘센트가 있어야 하고, 매핑과 차례만 다르면 같으며 하나라도 빠지거나 더 있으면 다르다.
+    #[test]
+    fn pdu_outlets_must_cover_the_mapping_exactly() {
+        let ok = spec(json!([{ "kind": "pdu", "outlets": [
+            { "pdu": "a", "outlet": "1" }, { "pdu": "b", "outlet": "2" }
+        ] }]))
+        .unwrap();
+        assert_eq!(ok.validate(), Ok(()));
+        let FenceMethod::Pdu(p) = &ok.methods[0] else {
+            unreachable!()
+        };
+        let o = |pdu: &str, outlet: &str| OutletRef {
+            pdu: pdu.into(),
+            outlet: outlet.into(),
+        };
+        assert!(p.covers(&[o("b", "2"), o("a", "1")]));
+        assert!(!p.covers(&[o("a", "1")]));
+        assert!(!p.covers(&[o("a", "1"), o("b", "2"), o("b", "3")]));
+        assert!(!p.covers(&[]));
+        assert_eq!(serde_json::to_value(FenceKind::Pdu).unwrap(), "pdu");
+        let empty = spec(json!([{ "kind": "pdu", "outlets": [] }])).unwrap();
+        assert_eq!(empty.validate(), Err(FenceError::Empty(1, "outlets")));
+        let bad = spec(json!([{ "kind": "pdu", "outlets": [{ "pdu": "a", "outlet": "1/2" }] }]));
+        assert!(matches!(
+            bad.unwrap().validate(),
+            Err(FenceError::Outlets(1, _))
+        ));
     }
 
     #[test]

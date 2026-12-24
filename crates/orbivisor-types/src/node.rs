@@ -1034,6 +1034,7 @@ pub const FEATURES: &[&str] = &[
     GUEST_TOOLS_INJECT,
     AUDIT_HARDENING,
     UPDATE_BUNDLES,
+    PDU_FENCE,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -1402,6 +1403,9 @@ pub const AUDIT_HARDENING: &str = "audit-hardening";
 /// 업데이트 묶음(계획 152): 종류 `UpdateBundle`, Task `node-update-prepare`·`node-package-install`, 업그레이드의 `packages: file`·
 /// `bundle`, 노드 사이 RPC `UpdateBundleFile`. 옛 노드는 이것들을 풀지 못하므로 모든 노드가 알릴 때만 받는다.
 pub const UPDATE_BUNDLES: &str = "update-bundles";
+/// PDU 콘센트 강제 차단(계획 154): 펜싱 방법 `pdu`와 그 기록(`FenceKind::Pdu`). 옛 노드는 모르는 방법이 든 `NodeFence`를 풀지
+/// 못하므로 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
+pub const PDU_FENCE: &str = "pdu-fence";
 
 /// S3 저장소의 시점 되돌리기(계획 78 §4.2): Task `backup-store-recover`, 저장소 `protection`·`last_recover`. 옛 노드는
 /// 그 Task를 풀지 못하고 새 칸을 버리므로 모든 노드가 알릴 때만 Task를 만들고 칸을 쓴다(계획 78-3에서 알린다).
