@@ -17,8 +17,8 @@ use orbivisor_types::authz_eval::{AuthzTarget, chain_of, groups_of, reaches};
 use orbivisor_types::folder::FolderSpec;
 use orbivisor_types::network::NetworkSpec;
 use orbivisor_types::node::{
-    AI_ASSISTANT, BACKUP_LOCKS, DISK_ATTACH, FILE_RESTORE, FLEET_MIGRATE, FLOW_OBSERVE, FOLDERS,
-    GPU, VM_EXPORT,
+    AI_ASSISTANT, AUDIT_HARDENING, BACKUP_LOCKS, DISK_ATTACH, FILE_RESTORE, FLEET_MIGRATE,
+    FLOW_OBSERVE, FOLDERS, GPU, VM_EXPORT,
 };
 use orbivisor_types::resource::{Kind, Resource};
 use orbivisor_types::storage::StoragePoolSpec;
@@ -39,9 +39,6 @@ pub type AccessRole = Resource<AccessRoleSpec, AccessRoleStatus>;
 pub type Group = Resource<GroupSpec, GroupStatus>;
 pub type Grant = Resource<GrantSpec, GrantStatus>;
 
-/// 내장 역할(저장하지 않는다)
-const BUILTIN: [Role; 3] = [Role::Admin, Role::Operator, Role::Viewer];
-
 fn names(set: PrivSet) -> Vec<String> {
     set.names().into_iter().map(str::to_string).collect()
 }
@@ -54,7 +51,8 @@ fn bad(e: impl std::fmt::Display) -> ApiError {
 /// `backup.file_restore`(계획 69)는 옛 노드가 이름을 버려 권한 판단이 노드마다 달라지므로 모든 노드가 `file-restore`를
 /// 알 때만. `vm.export`(계획 72)도 같은 까닭으로 모든 노드가 `vm-export`를, `backup.lock`(계획 78)은 `backup-locks`를 알 때만.
 /// `assistant.use`(계획 84)는 `ai-assistant`를 알 때만, `vm.disk`(계획 88)는 `disk-attach`를 알 때만, `network.flows`(계획 89)는
-/// `flow-observe`를 알 때만, `vm.fleet_move`(계획 90)는 `fleet-migrate`를 알 때만, `gpu.use`(계획 94)는 `gpu`를 알 때만.
+/// `flow-observe`를 알 때만, `vm.fleet_move`(계획 90)는 `fleet-migrate`를 알 때만, `gpu.use`(계획 94)는 `gpu`를 알 때만,
+/// `audit.read`(계획 151)는 `audit-hardening`을 알 때만.
 pub(crate) fn check_privilege_features(
     cluster: &Cluster,
     privileges: &[String],
@@ -68,10 +66,37 @@ pub(crate) fn check_privilege_features(
         (Privilege::NetworkFlows, FLOW_OBSERVE),
         (Privilege::VmFleetMove, FLEET_MIGRATE),
         (Privilege::GpuUse, GPU),
+        (Privilege::AuditRead, AUDIT_HARDENING),
     ] {
         if privileges.iter().any(|p| p == privilege.as_str()) {
             require_feature(cluster, feature)?;
         }
+    }
+    Ok(())
+}
+
+/// 계획 151 전에 만든 사용자 정의 역할 `auditor`가 있는지. 있으면 그 이름은 지울 때까지 그 역할이다.
+fn auditor_name_taken(cluster: &Cluster) -> Result<bool, ApiError> {
+    Ok(cluster
+        .get_by_name::<AccessRoleSpec>(Role::Auditor.as_str())?
+        .is_some())
+}
+
+/// 저장할 내장 역할에 `auditor`가 있으면(계획 151) 모든 노드가 `audit-hardening`을 알아야 하고(409 `cluster_upgrading`),
+/// 같은 이름의 사용자 정의 역할이 없어야 한다(409 `role_name_taken`).
+pub(crate) fn check_auditor(
+    cluster: &Cluster,
+    roles: impl IntoIterator<Item = Role>,
+) -> Result<(), ApiError> {
+    if !roles.into_iter().any(|r| r == Role::Auditor) {
+        return Ok(());
+    }
+    require_feature(cluster, AUDIT_HARDENING)?;
+    if auditor_name_taken(cluster)? {
+        return Err(ApiError::conflict(
+            "role_name_taken",
+            "a custom role is named \"auditor\"; delete it before giving the built-in auditor role",
+        ));
     }
     Ok(())
 }
@@ -86,7 +111,7 @@ pub struct AccessRoleView {
     #[schema(nullable = false)]
     pub id: Option<Uuid>,
     pub name: String,
-    /// 내장 역할(`admin`·`operator`·`viewer`)이면 참이고 바꿀 수 없다.
+    /// 내장 역할(`admin`·`operator`·`viewer`·`auditor`)이면 참이고 바꿀 수 없다.
     pub builtin: bool,
     /// 권한 이름 목록(`vm.power` 등)
     pub privileges: Vec<String>,
@@ -119,7 +144,8 @@ impl From<AccessRole> for AccessRoleView {
     }
 }
 
-/// 내장 역할 셋과 사용자 정의 역할. 로그인한 누구나 본다(grant를 주는 위임자가 고른다).
+/// 내장 역할과 사용자 정의 역할. 로그인한 누구나 본다(grant를 주는 위임자가 고른다). 옛 사용자 정의 역할 `auditor`가 있으면
+/// 내장 `auditor`는 줄 수 없으므로 빠진다.
 #[utoipa::path(get, path = "/access-roles", tag = "permissions",
     responses((status = 200, body = List<AccessRoleView>), (status = "4XX", body = crate::error::ErrorBody)))]
 pub async fn list_access_roles(
@@ -127,7 +153,11 @@ pub async fn list_access_roles(
     _principal: Principal,
 ) -> Result<Json<List<AccessRoleView>>, ApiError> {
     let (revision, roles) = state.cluster.list::<AccessRoleSpec>()?;
-    let mut items: Vec<AccessRoleView> = BUILTIN.into_iter().map(builtin_view).collect();
+    let mut items: Vec<AccessRoleView> = Role::BUILTIN
+        .into_iter()
+        .filter(|b| *b != Role::Auditor || roles.iter().all(|r| r.name != b.as_str()))
+        .map(builtin_view)
+        .collect();
     items.extend(roles.into_iter().map(AccessRoleView::from));
     Ok(Json(List { revision, items }))
 }
@@ -141,7 +171,8 @@ pub struct CreateAccessRoleRequest {
     pub description: String,
 }
 
-/// 사용자 정의 역할을 만든다(`cluster.admin`). 이름 `admin`·`operator`·`viewer`·`none`은 400, 모르는 권한 이름은 400.
+/// 사용자 정의 역할을 만든다(`cluster.admin`). 이름 `admin`·`operator`·`viewer`·`auditor`·`none`은 400, 모르는 권한
+/// 이름은 400.
 #[utoipa::path(post, path = "/access-roles", tag = "permissions",
     request_body = CreateAccessRoleRequest,
     responses((status = 201, body = AccessRoleView), (status = "4XX", body = crate::error::ErrorBody)))]
@@ -169,20 +200,24 @@ pub async fn create_access_role(
     Ok((StatusCode::CREATED, Json(role.into())))
 }
 
-/// 내장 역할 이름이면 그 역할
-fn builtin_named(key: &str) -> Option<Role> {
-    BUILTIN.into_iter().find(|r| r.as_str() == key)
+/// 내장 역할 이름이면 그 역할(옛 사용자 정의 역할 `auditor`가 있으면 그 이름은 내장이 아니다)
+fn builtin_named(cluster: &Cluster, key: &str) -> Result<Option<Role>, ApiError> {
+    let found = Role::BUILTIN.into_iter().find(|r| r.as_str() == key);
+    if found == Some(Role::Auditor) && auditor_name_taken(cluster)? {
+        return Ok(None);
+    }
+    Ok(found)
 }
 
 #[utoipa::path(get, path = "/access-roles/{key}", tag = "permissions",
-    params(("key" = String, Path, description = "id or name (admin, operator and viewer are the built-in roles)")),
+    params(("key" = String, Path, description = "id or name (admin, operator, viewer and auditor are the built-in roles)")),
     responses((status = 200, body = AccessRoleView), (status = "4XX", body = crate::error::ErrorBody)))]
 pub async fn get_access_role(
     State(state): State<Arc<AppState>>,
     _principal: Principal,
     Path(key): Path<String>,
 ) -> Result<Json<AccessRoleView>, ApiError> {
-    if let Some(role) = builtin_named(&key) {
+    if let Some(role) = builtin_named(&state.cluster, &key)? {
         return Ok(Json(builtin_view(role)));
     }
     Ok(Json(lookup::<AccessRoleSpec>(&state.cluster, &key)?.into()))
@@ -218,7 +253,7 @@ pub async fn update_access_role(
         .require_root(&principal, Privilege::ClusterAdmin)?;
     require_feature(&state.cluster, FOLDERS)?;
     check_privilege_features(&state.cluster, &req.privileges)?;
-    if builtin_named(&key).is_some() {
+    if builtin_named(&state.cluster, &key)?.is_some() {
         return Err(builtin_fixed());
     }
     let role = lookup::<AccessRoleSpec>(&state.cluster, &key)?;
@@ -251,7 +286,7 @@ pub async fn delete_access_role(
     state
         .authz
         .require_root(&principal, Privilege::ClusterAdmin)?;
-    if builtin_named(&key).is_some() {
+    if builtin_named(&state.cluster, &key)?.is_some() {
         return Err(builtin_fixed());
     }
     let role = lookup::<AccessRoleSpec>(&state.cluster, &key)?;
@@ -934,6 +969,9 @@ pub async fn create_grant(
         propagate: req.propagate,
     };
     spec.validate().map_err(bad)?;
+    if let RoleRef::Builtin { role } = spec.role {
+        check_auditor(&state.cluster, [role])?;
+    }
     let (privileges, role_name) = role_set(&state, &spec.role)?;
     let who = principal_name(&state, &spec.principal)?;
     check_delegation(&state, &principal, &spec.target, spec.propagate, privileges)?;

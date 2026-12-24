@@ -330,8 +330,7 @@ fn arb_grant(n: usize) -> impl Strategy<Value = GrantSpec> {
         (0..GROUPS).prop_map(|i| PrincipalRef::Group { id: id(0x200 + i) }),
     ];
     let role = prop_oneof![
-        prop::sample::select(vec![Role::Admin, Role::Operator, Role::Viewer])
-            .prop_map(|role| RoleRef::Builtin { role }),
+        prop::sample::select(Role::BUILTIN.to_vec()).prop_map(|role| RoleRef::Builtin { role }),
         (0..3u128).prop_map(|i| RoleRef::Custom { id: id(0x300 + i) }),
     ];
     (principal, role, arb_target(n), any::<bool>()).prop_map(

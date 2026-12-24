@@ -1032,6 +1032,7 @@ pub const FEATURES: &[&str] = &[
     ENCRYPTED_DISK_MOVE,
     HOST_RESERVE,
     GUEST_TOOLS_INJECT,
+    AUDIT_HARDENING,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -1393,6 +1394,9 @@ pub const VOLUME_WIPE: &str = "volume-wipe";
 /// 옛 노드는 새 RPC·칸·조건을 모르므로 확인은 그 노드를 `unsupported`로 보이고, 닻·조건은 모든 노드가 알릴 때만 쓴다. 사슬
 /// 쓰기 자체는 노드 로컬이라 기능과 상관없이 늘 한다.
 pub const AUDIT_CHAIN: &str = "audit-chain";
+/// 감사 기록 강화(계획 151): 내장 역할 `auditor`와 권한 `audit.read`. 옛 노드는 그 역할인 사용자·매핑·grant·2단계 정책을 풀지
+/// 못하고 권한 이름은 버리므로 모든 노드가 알릴 때만 저장한다(409 `cluster_upgrading`).
+pub const AUDIT_HARDENING: &str = "audit-hardening";
 
 /// S3 저장소의 시점 되돌리기(계획 78 §4.2): Task `backup-store-recover`, 저장소 `protection`·`last_recover`. 옛 노드는
 /// 그 Task를 풀지 못하고 새 칸을 버리므로 모든 노드가 알릴 때만 Task를 만들고 칸을 쓴다(계획 78-3에서 알린다).
@@ -2261,6 +2265,7 @@ mod tests {
                 "encrypted-disk-move",
                 "host-reserve",
                 "guest-tools-inject",
+                "audit-hardening",
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
@@ -2610,6 +2615,13 @@ mod tests {
     fn volume_wipe_feature() {
         assert_eq!(VOLUME_WIPE, "volume-wipe");
         assert!(FEATURES.contains(&VOLUME_WIPE));
+    }
+
+    /// 계획 151: 감사 기록 강화는 `FEATURES`에 알린다.
+    #[test]
+    fn audit_hardening_feature() {
+        assert_eq!(AUDIT_HARDENING, "audit-hardening");
+        assert!(FEATURES.contains(&AUDIT_HARDENING));
     }
 
     /// 계획 127-1: 감사 사슬 확인은 `FEATURES`에 알리고, 닻이 없으면 옛 노드 상태 그대로다.

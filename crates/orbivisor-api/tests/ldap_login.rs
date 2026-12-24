@@ -448,3 +448,19 @@ async fn realm_logins_are_audited_with_the_realm() {
     let text = serde_json::to_string(&entries).unwrap();
     assert!(!text.contains("alice-pw"), "{text}");
 }
+
+/// 계획 151 §8: 매핑을 저장한 뒤 옛 노드가 들어오면 로그인이 `auditor`인 사용자를 새로 쓰지 않는다(옛 노드가 풀지 못한다).
+#[tokio::test]
+async fn a_login_mapped_to_auditor_waits_for_every_node() {
+    let env = Env::start().await;
+    let ldap = directory().await;
+    let mut body = corp(&ldap);
+    body["roles"]["groups"][0]["role"] = json!("auditor");
+    let (status, created) = env.admin().await.post("/realms", body).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    env.without_feature(orbivisor_types::node::AUDIT_HARDENING)
+        .await;
+    let got = login(&env, "bob", "bob-pw", Some("corp")).await;
+    assert_eq!(got.status, StatusCode::CONFLICT, "{}", got.body);
+    assert_eq!(got.body["code"], "cluster_upgrading", "{}", got.body);
+}

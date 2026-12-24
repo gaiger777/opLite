@@ -1052,7 +1052,7 @@ async fn members_move(
 
 // ---- 대상·주체·역할 ----
 
-/// 내장 역할 이름
+/// 이름만으로 아는 내장 역할(`auditor`는 옛 클러스터에 같은 이름의 사용자 정의 역할이 있을 수 있어 목록에서 찾는다)
 const BUILTIN_ROLES: [&str; 3] = ["admin", "operator", "viewer"];
 
 /// 대상 인자(`root`, 폴더 `/teamA`(VM 트리)·`network:/lan`·`folder/<id|경로>`, `vm/NAME`, `network/NAME`, `storage-pool/NAME`)를
@@ -1170,8 +1170,14 @@ pub(crate) async fn role_ref(client: &Client, key: &str) -> anyhow::Result<Value
     let roles = items(&client.get("/access-roles").await?);
     roles
         .iter()
-        .find(|r| r["builtin"] != true && (r["name"] == key || r["id"] == key))
-        .map(|r| json!({ "type": "custom", "id": r["id"] }))
+        .find(|r| r["name"] == key || r["id"] == key)
+        .map(|r| {
+            if r["builtin"] == true {
+                json!({ "type": "builtin", "role": r["name"] })
+            } else {
+                json!({ "type": "custom", "id": r["id"] })
+            }
+        })
         .with_context(|| format!("role {key} not found"))
 }
 
@@ -1278,7 +1284,7 @@ const GRANT_HEADERS: &[&str] = &["ID", "PRINCIPAL", "ROLE", "TARGET", "PROPAGATE
 
 #[derive(Subcommand)]
 pub(crate) enum RoleCmd {
-    /// 내장 역할(admin·operator·viewer)과 사용자 정의 역할
+    /// 내장 역할(admin·operator·viewer·auditor)과 사용자 정의 역할
     List,
     Get {
         role: String,
@@ -1591,7 +1597,7 @@ pub(crate) enum GrantCmd {
     Add {
         #[command(flatten)]
         who: Principal,
-        /// 내장 역할(admin·operator·viewer)이나 사용자 정의 역할
+        /// 내장 역할(admin·operator·viewer·auditor)이나 사용자 정의 역할
         #[arg(long)]
         role: String,
         /// `root`, 폴더(`/teamA`, `network:/lan`), `vm/NAME`, `network/NAME`, `storage-pool/NAME`
@@ -2231,6 +2237,7 @@ mod tests {
                 200,
                 json!({ "items": [
                     { "name": "operator", "builtin": true, "privileges": [] },
+                    { "name": "auditor", "builtin": true, "privileges": [] },
                     { "id": "role-id", "name": "vm-power", "builtin": false, "privileges": ["vm.power"] }
                 ]}),
             ),
@@ -2413,6 +2420,18 @@ mod tests {
                 "target": { "type": "folder", "id": A },
                 "propagate": true
             })
+        );
+        run(
+            &client,
+            &[
+                "grant", "add", "--user", A, "--role", "auditor", "--on", "root",
+            ],
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            seen.lock().unwrap().last().unwrap().body["role"],
+            json!({ "type": "builtin", "role": "auditor" })
         );
         run(
             &client,

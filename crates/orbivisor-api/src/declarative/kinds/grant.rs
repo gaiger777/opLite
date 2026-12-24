@@ -39,8 +39,6 @@ use crate::state::AppState;
 
 pub(crate) struct GrantAdapter;
 
-const BUILTIN: [Role; 3] = [Role::Admin, Role::Operator, Role::Viewer];
-
 /// 객체 대상이 될 수 있는 종류(경로 앞머리 `vm/`·`network/`…)
 const OBJECT_KINDS: [Kind; 7] = [
     Kind::Vm,
@@ -163,7 +161,7 @@ pub(crate) fn export_name(key: &str) -> String {
 }
 
 fn builtin(name: &str) -> Option<Role> {
-    BUILTIN.into_iter().find(|r| r.as_str() == name)
+    Role::BUILTIN.into_iter().find(|r| r.as_str() == name)
 }
 
 /// 같은 계획에서 먼저 만들 것(적용 때 다시 푼다)
@@ -221,10 +219,12 @@ impl GrantAdapter {
                     .ok_or_else(|| format!("user {:?} not found", d.who.1))?,
             }
         };
+        // 계획 151 전에 만든 사용자 정의 역할 `auditor`가 있으면 그 이름은 그 역할이다.
+        let custom = world.id_of(ManifestKind::AccessRole, &d.role);
         let role = match builtin(&d.role) {
-            Some(role) => RoleRef::Builtin { role },
-            None => RoleRef::Custom {
-                id: id_or_nil(world.id_of(ManifestKind::AccessRole, &d.role)),
+            Some(role) if role != Role::Auditor || custom.is_none() => RoleRef::Builtin { role },
+            _ => RoleRef::Custom {
+                id: id_or_nil(custom),
             },
         };
         let target = match &d.target {

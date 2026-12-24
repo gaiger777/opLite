@@ -806,7 +806,10 @@ async fn delegation_cannot_escalate() {
         StatusCode::BAD_REQUEST
     );
     let (_, roles) = w.alice.get("/access-roles").await;
-    assert_eq!(names(&roles), set(&["admin", "operator", "viewer", "lead"]));
+    assert_eq!(
+        names(&roles),
+        set(&["admin", "operator", "viewer", "auditor", "lead"])
+    );
 }
 
 /// 내 권한 표, 범위 토큰(주인 ∩ 범위), 범위 토큰은 토큰을 만들지 못한다.
@@ -1887,4 +1890,427 @@ async fn only_cluster_admins_turn_on_restricted_cpu_flags() {
     assert_eq!(flags["turn_on_restricted"], false, "{flags}");
     let (_, flags) = w.admin.get("/cpu/flags").await;
     assert_eq!(flags["turn_on_restricted"], true, "{flags}");
+}
+
+/// 사용자 id(사용자 하나를 읽는 경로는 없다)
+fn user_id(env: &Env, name: &str) -> String {
+    env.cluster
+        .get_by_name::<orbivisor_types::auth::UserSpec>(name)
+        .unwrap()
+        .unwrap()
+        .id
+        .to_string()
+}
+
+/// 내장 역할
+fn builtin(role: &str) -> Value {
+    json!({ "type": "builtin", "role": role })
+}
+
+/// `METHOD /path`를 `{}` 본문으로 부른 상태와 코드(본문은 읽지 않고 오류일 때만 읽는다 — 끝나지 않는 스트림이 있다)
+async fn probe(client: &Client, method: &str, path: &str) -> (StatusCode, String) {
+    let method = reqwest::Method::from_bytes(method.as_bytes()).unwrap();
+    let mut req = client
+        .http
+        .request(method.clone(), format!("{}/api/v1{path}", client.base))
+        .bearer_auth(client.token.as_ref().unwrap());
+    if method != reqwest::Method::GET {
+        req = req.json(&json!({}));
+    }
+    let resp = tokio::time::timeout(Duration::from_secs(60), req.send())
+        .await
+        .unwrap_or_else(|_| panic!("{method} {path} hangs"))
+        .unwrap();
+    let status = resp.status();
+    let code = if status.is_success() {
+        String::new()
+    } else {
+        let body: Value = resp.json().await.unwrap_or(Value::Null);
+        body["code"].as_str().unwrap_or_default().to_string()
+    };
+    (status, code)
+}
+
+/// 계획 151-4: 감사자는 감사 로그를 읽고, 그 밖의 모든 경로에서 viewer와 같은 답을 받는다(계정·grant는 못 보고 아무것도
+/// 바꾸지 못한다 — 자기 비밀번호·토큰은 된다).
+#[tokio::test]
+async fn auditor_reads_audit_but_not_accounts_or_grants_and_changes_nothing() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    let (status, vm) = admin.post("/vms", vm_request("web")).await;
+    assert_eq!(status, StatusCode::CREATED, "{vm}");
+    let viewer = env.user("vic", "viewer").await;
+    let auditor = env.user("ann", "auditor").await;
+    let admin_id = user_id(&env, "admin");
+    let (status, _) = admin
+        .post(
+            "/grants",
+            json!({ "principal": { "type": "user", "id": admin_id }, "role": builtin("operator"),
+                    "target": { "type": "object", "kind": "vm", "id": vm["id"] } }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+
+    for path in ["/audit", "/audit/verify"] {
+        let (status, body) = auditor.get(path).await;
+        assert_eq!(status, StatusCode::OK, "{path}: {body}");
+        let (status, _) = viewer.get(path).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{path}");
+    }
+
+    // 경로표 전부(문서의 모든 경로): 감사 읽기 말고는 viewer와 같고, 쓰기는 하나도 성공하지 않는다.
+    let doc = serde_json::to_value(orbivisor_api::openapi()).unwrap();
+    let mut seen = 0;
+    let mut accepted = BTreeSet::new();
+    for (template, item) in doc["paths"].as_object().unwrap() {
+        // 로그인·세션·자기 토큰(아래에서 따로 본다)
+        if template.starts_with("/auth/") || template.starts_with("/audit") {
+            continue;
+        }
+        for method in ["get", "post", "put", "patch", "delete"] {
+            if item.get(method).is_none() {
+                continue;
+            }
+            // 경로의 객체: 첫 인자는 있는 VM 이름, 나머지는 아무 글
+            let path: String = template
+                .split('/')
+                .map(|s| if s.starts_with('{') { "web" } else { s })
+                .collect::<Vec<_>>()
+                .join("/");
+            let method = method.to_uppercase();
+            let want = probe(&viewer, &method, &path).await;
+            let got = probe(&auditor, &method, &path).await;
+            assert_eq!(got, want, "{method} {template}");
+            if method != "GET" && got.0.is_success() {
+                accepted.insert(format!("{method} {template}"));
+            }
+            seen += 1;
+        }
+    }
+    assert!(seen > 300, "{seen}");
+    // 받는 것은 쓰지 않는 미리 보기 셋과, 문서가 없어 단계가 없는 빈 적용뿐이다.
+    assert_eq!(
+        accepted,
+        set(&[
+            "POST /apply",
+            "POST /cluster-upgrades/preview",
+            "POST /dpm/preview",
+            "POST /overcommit/preview",
+        ])
+    );
+
+    // 계정·grant·비밀을 담은 것은 못 본다.
+    for path in [
+        "/users",
+        "/realms",
+        "/groups",
+        "/notification-targets",
+        "/cluster/state-backup",
+        "/ai/settings",
+        "/pdus",
+        "/nodes/node1/logs",
+        "/nodes/node1/fence",
+        &format!("/permissions/effective?user={admin_id}&object=vm/web"),
+    ] {
+        let (status, body) = auditor.get(path).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{path}: {body}");
+    }
+    let (status, grants) = auditor.get("/grants").await;
+    assert_eq!(status, StatusCode::OK, "{grants}");
+    assert_eq!(grants["items"], json!([]), "{grants}");
+
+    // 제대로 된 본문의 쓰기도 거절한다.
+    let me = auditor.get("/auth/whoami").await.1["user"].clone();
+    for (path, body) in [
+        ("/vms", vm_request("db")),
+        (
+            "/users",
+            json!({ "name": "x", "password": "password-1", "role": "viewer" }),
+        ),
+        (
+            "/access-roles",
+            json!({ "name": "r", "privileges": ["vm.power"] }),
+        ),
+        (
+            "/grants",
+            json!({ "principal": { "type": "user", "id": me }, "role": builtin("admin"), "target": { "type": "root" } }),
+        ),
+    ] {
+        let (status, body) = auditor.post(path, body).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{path}: {body}");
+    }
+    let (status, body) = auditor
+        .patch("/settings", json!({ "voters": 3 }), None)
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let (status, body) = auditor
+        .put("/users/ann", json!({ "role": "admin" }), None)
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+
+    // 자기 토큰과 비밀번호는 된다.
+    let (status, token) = auditor.post("/tokens", json!({ "name": "mine" })).await;
+    assert_eq!(status, StatusCode::CREATED, "{token}");
+    let (status, body) = auditor
+        .put(
+            "/users/ann",
+            json!({ "password": "password-22", "current_password": "password-1" }),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+/// 계획 151-4: 사용자 정의 역할과 루트 grant의 `audit.read`도 감사 로그를 읽게 하고, 폴더 grant로는 읽지 못한다.
+#[tokio::test]
+async fn audit_read_works_by_root_grant_only() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    let bob = env.user("bob", "operator").await;
+    let bob_id = user_id(&env, "bob");
+    let team = folder(&admin, "team", "vm", None).await;
+    let (status, role) = admin
+        .post(
+            "/access-roles",
+            json!({ "name": "log-reader", "privileges": ["audit.read"] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{role}");
+    let custom = json!({ "type": "custom", "id": role["id"] });
+    grant(
+        &admin,
+        &bob_id,
+        custom,
+        json!({ "type": "folder", "id": team }),
+        true,
+    )
+    .await;
+    assert_eq!(bob.get("/audit").await.0, StatusCode::FORBIDDEN);
+    grant(
+        &admin,
+        &bob_id,
+        builtin("auditor"),
+        json!({ "type": "root" }),
+        true,
+    )
+    .await;
+    assert_eq!(bob.get("/audit").await.0, StatusCode::OK);
+}
+
+/// 계획 151 §8: 옛 노드가 있으면 `auditor`·`audit.read`를 저장하는 모든 길이 409 `cluster_upgrading`이다.
+#[tokio::test]
+async fn auditor_needs_every_node_to_know_the_feature() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    env.user("bob", "viewer").await;
+    let bob = user_id(&env, "bob");
+    let (status, role) = admin
+        .post(
+            "/access-roles",
+            json!({ "name": "r", "privileges": ["vm.power"] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{role}");
+    let (status, realm) = admin.post("/realms", ldap_realm("ldap", "viewer")).await;
+    assert_eq!(status, StatusCode::CREATED, "{realm}");
+    env.without_feature(orbivisor_types::node::AUDIT_HARDENING)
+        .await;
+    assert_auditor_refused(&admin, &bob, "cluster_upgrading").await;
+    for (what, got) in [
+        (
+            "role create",
+            admin
+                .post("/access-roles", json!({ "name": "a", "privileges": ["audit.read"] }))
+                .await,
+        ),
+        (
+            "role set",
+            admin
+                .put("/access-roles/r", json!({ "privileges": ["audit.read"] }), None)
+                .await,
+        ),
+        (
+            "token scope",
+            admin
+                .post(
+                    "/tokens",
+                    json!({ "name": "t", "scope": { "privileges": ["audit.read"], "targets": [{ "type": "root" }] } }),
+                )
+                .await,
+        ),
+    ] {
+        assert_eq!(got.0, StatusCode::CONFLICT, "{what}: {}", got.1);
+        assert_eq!(got.1["code"], "cluster_upgrading", "{what}: {}", got.1);
+    }
+    // 다른 역할은 그대로 된다.
+    let (status, body) = admin
+        .put("/users/bob", json!({ "role": "operator" }), None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+fn ldap_realm(name: &str, role: &str) -> Value {
+    json!({ "name": name, "backend": { "kind": "ldap", "url": "ldap://ldap.example.com",
+            "base_dn": "dc=example,dc=com" }, "roles": { "default": role } })
+}
+
+/// 내장 `auditor`를 저장하는 모든 길(사용자 만들기·바꾸기, 매핑 만들기·바꾸기, grant와 미리 보기, 2단계 정책, 선언형 적용)이
+/// 409 `code`다. 사용자 `bob`과 영역 `ldap`이 있어야 한다.
+async fn assert_auditor_refused(admin: &Client, bob: &str, code: &str) {
+    let grant = json!({ "principal": { "type": "user", "id": bob }, "role": builtin("auditor"),
+                        "target": { "type": "root" } });
+    let mut by_group = ldap_realm("ldap", "viewer");
+    by_group["roles"]["groups"] = json!([{ "group": "cn=audit", "role": "auditor" }]);
+    for (what, got) in [
+        (
+            "user create",
+            admin
+                .post(
+                    "/users",
+                    json!({ "name": "x", "password": "password-1", "role": "auditor" }),
+                )
+                .await,
+        ),
+        (
+            "user set",
+            admin
+                .put("/users/bob", json!({ "role": "auditor" }), None)
+                .await,
+        ),
+        (
+            "realm create",
+            admin.post("/realms", ldap_realm("other", "auditor")).await,
+        ),
+        (
+            "realm default",
+            admin
+                .put("/realms/ldap", ldap_realm("ldap", "auditor"), None)
+                .await,
+        ),
+        (
+            "realm group",
+            admin.put("/realms/ldap", by_group, None).await,
+        ),
+        ("grant", admin.post("/grants", grant.clone()).await),
+        (
+            "grant dry run",
+            admin.post("/grants?dry_run=true", grant).await,
+        ),
+        (
+            "2fa policy",
+            admin
+                .patch(
+                    "/settings",
+                    json!({ "two_factor": { "roles": ["auditor"] } }),
+                    None,
+                )
+                .await,
+        ),
+    ] {
+        assert_eq!(got.0, StatusCode::CONFLICT, "{what}: {}", got.1);
+        assert_eq!(got.1["code"], code, "{what}: {}", got.1);
+    }
+}
+
+/// 계획 151 §6: 계획 151 전에 만든 사용자 정의 역할 `auditor`가 있으면 내장 역할은 새로 주지 못하고(409 `role_name_taken`),
+/// 그 역할은 이름으로도 그대로 보고·바꾸고·지울 수 있다. 지우면 내장 역할을 쓴다.
+#[tokio::test]
+async fn a_custom_role_named_auditor_blocks_the_builtin() {
+    use orbivisor_types::authz::AccessRoleSpec;
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    let bob = env.user("bob", "none").await;
+    let bob_id = user_id(&env, "bob");
+    let (status, realm) = admin.post("/realms", ldap_realm("ldap", "viewer")).await;
+    assert_eq!(status, StatusCode::CREATED, "{realm}");
+    // 옛 판이 만든 것처럼 저장소에 바로 쓴다(지금은 예약한 이름이라 만들지 못한다).
+    let role = Resource::new(
+        "auditor",
+        AccessRoleSpec {
+            privileges: vec!["vm.power".into()],
+            description: String::new(),
+        },
+    );
+    env.cluster.create(&role).await.unwrap();
+
+    assert_auditor_refused(&admin, &bob_id, "role_name_taken").await;
+
+    // 목록에는 `auditor`가 하나(사용자 정의)이고, 이름으로 찾아도 그 역할이다.
+    let (_, roles) = admin.get("/access-roles").await;
+    let found: Vec<&Value> = roles["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["name"] == "auditor")
+        .collect();
+    assert_eq!(found.len(), 1, "{roles}");
+    assert_eq!(found[0]["builtin"], false, "{roles}");
+    let (status, got) = admin.get("/access-roles/auditor").await;
+    assert_eq!(
+        (status, &got["builtin"]),
+        (StatusCode::OK, &json!(false)),
+        "{got}"
+    );
+
+    // 그 역할의 grant와 바꾸기는 그대로 된다(권한은 정한 것만 — 감사 읽기가 아니다).
+    let custom = json!({ "type": "custom", "id": role.id });
+    let g = grant(&admin, &bob_id, custom, json!({ "type": "root" }), true).await;
+    assert_eq!(bob.get("/audit").await.0, StatusCode::FORBIDDEN);
+    let (status, body) = admin
+        .put(
+            "/access-roles/auditor",
+            json!({ "privileges": ["vm.power", "vm.console"] }),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    // 선언형 적용도 이름 `auditor`를 그 역할로 보고(이미 있는 grant와 같음), 그 역할 문서를 바꿀 수 있다.
+    let docs = json!([
+        { "apiVersion": "orbivisor.io/v1", "kind": "AccessRole", "metadata": { "name": "auditor" },
+          "spec": { "privileges": ["vm.power"] } },
+        { "apiVersion": "orbivisor.io/v1", "kind": "Grant", "metadata": { "name": "g" },
+          "spec": { "user": "bob", "role": "auditor", "target": "/" } }
+    ]);
+    let (status, plan) = admin
+        .post("/apply?dry_run=true", json!({ "documents": docs }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{plan}");
+    let actions: Vec<&str> = plan["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["action"].as_str().unwrap())
+        .collect();
+    assert_eq!(actions, ["update", "unchanged"], "{plan}");
+
+    // 지우면 내장 역할이 풀린다.
+    assert_eq!(
+        admin.delete(&format!("/grants/{g}")).await.0,
+        StatusCode::NO_CONTENT
+    );
+    let (status, body) = admin.delete("/access-roles/auditor").await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let (status, got) = admin.get("/access-roles/auditor").await;
+    assert_eq!(
+        (status, &got["builtin"]),
+        (StatusCode::OK, &json!(true)),
+        "{got}"
+    );
+    grant(
+        &admin,
+        &bob_id,
+        builtin("auditor"),
+        json!({ "type": "root" }),
+        true,
+    )
+    .await;
+    assert_eq!(bob.get("/audit").await.0, StatusCode::OK);
+    // 내장 역할 이름으로는 새로 만들지 못한다.
+    let (status, body) = admin
+        .post(
+            "/access-roles",
+            json!({ "name": "auditor", "privileges": ["vm.power"] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
 }

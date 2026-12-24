@@ -400,3 +400,32 @@ async fn a_vm_without_time_is_seen_at_its_last_failed_task() {
     let (_, body) = w.alice.get("/diagnose?kind=vm&id=web").await;
     assert!(body["at"].as_u64().unwrap() >= before, "{body}");
 }
+
+/// 계획 151-4: 감사 줄은 `audit.read`(감사자)면 받고, 노드 로그 줄은 여전히 `cluster.admin`만 받는다.
+#[tokio::test]
+async fn an_auditor_sees_audit_lines_but_no_node_logs() {
+    let w = world().await;
+    let auditor = w.env.user("ann", "auditor").await;
+    let viewer = w.env.user("vic", "viewer").await;
+    // `web`에 관한 쓰기 요청 하나(결과는 보지 않는다 — 감사 줄이 남는다)
+    w.admin.post("/vms/web/actions/stop", json!({})).await;
+    let start = Instant::now();
+    loop {
+        let (status, body) = auditor.get("/diagnose?kind=vm&id=web").await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let got = sources(&body);
+        assert!(!got.contains(&"log".to_string()), "{body}");
+        if got.contains(&"audit".to_string()) {
+            break;
+        }
+        assert!(start.elapsed() < WAIT, "{body}");
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+    let (status, body) = viewer.get("/diagnose?kind=vm&id=web").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let got = sources(&body);
+    assert!(
+        !got.contains(&"audit".to_string()) && !got.contains(&"log".to_string()),
+        "{body}"
+    );
+}

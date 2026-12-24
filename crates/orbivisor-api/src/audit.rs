@@ -344,7 +344,8 @@ fn folder_filter(state: &AppState, folder: Uuid, deep: bool) -> Result<HashSet<U
     Ok(set)
 }
 
-/// 모든 노드의 감사 로그를 새 것부터 읽는다. admin만 읽는다. 읽지 못한 노드는 `unreachable`에,
+/// 모든 노드의 감사 로그를 새 것부터 읽는다. 루트의 `audit.read`(admin·auditor)가 있어야 한다. 읽지 못한 노드는
+/// `unreachable`에,
 /// 감사 로그를 끈 노드는 `disabled`에, `limit`보다 많으면 잘라 `truncated`다.
 #[utoipa::path(get, path = "/audit", tag = "audit",
     params(AuditParams),
@@ -354,10 +355,10 @@ pub async fn list_audit(
     principal: Principal,
     Query(params): Query<AuditParams>,
 ) -> Result<Json<AuditResponse>, ApiError> {
-    // 감사 로그는 루트의 `cluster.admin`(폴더별 읽기는 없다, 계획 62 §16)
+    // 감사 로그는 루트의 `audit.read`(폴더별 읽기는 없다, 계획 62 §16)
     state
         .authz
-        .require_root(&principal, orbivisor_types::authz::Privilege::ClusterAdmin)?;
+        .require_root(&principal, orbivisor_types::authz::Privilege::AuditRead)?;
     let until = match &params.until {
         Some(s) => parse_time("until", s)?,
         None => now_ms(),
@@ -461,7 +462,7 @@ pub async fn list_audit(
     }))
 }
 
-/// 모든 노드의 감사 로그 해시 사슬을 확인한다(계획 127-1). 감사 로그 읽기와 같은 권한(루트의 `cluster.admin`)이다. 노드마다
+/// 모든 노드의 감사 로그 해시 사슬을 확인한다(계획 127-1). 감사 로그 읽기와 같은 권한(루트의 `audit.read`)이다. 노드마다
 /// Raft 노드 상태의 닻(`audit`)과도 견준다. 확인을 모르는 옛 노드는 `unsupported`, 닿지 않으면 `unreachable`, 감사 로그를
 /// 끈 노드는 `disabled`다. 모든 파일을 읽으므로 몇 초 걸릴 수 있다.
 #[utoipa::path(get, path = "/audit/verify", tag = "audit",
@@ -472,7 +473,7 @@ pub async fn verify_audit(
 ) -> Result<Json<AuditVerifyResponse>, ApiError> {
     state
         .authz
-        .require_root(&principal, orbivisor_types::authz::Privilege::ClusterAdmin)?;
+        .require_root(&principal, orbivisor_types::authz::Privilege::AuditRead)?;
     let nodes = state.cluster.list::<NodeSpec>()?.1;
     let members = state.cluster.members();
     let checks = members

@@ -215,11 +215,12 @@ pub fn same_group(a: &str, b: &str) -> bool {
     a.trim().eq_ignore_ascii_case(b.trim())
 }
 
-/// 역할의 높이: admin > operator > viewer > none
+/// 역할의 높이: admin > operator > auditor > viewer > none
 fn rank(role: Role) -> u8 {
     match role {
-        Role::Admin => 3,
-        Role::Operator => 2,
+        Role::Admin => 4,
+        Role::Operator => 3,
+        Role::Auditor => 2,
         Role::Viewer => 1,
         Role::None => 0,
     }
@@ -899,6 +900,29 @@ mod tests {
         assert_eq!(
             m.role_for(&groups(&["cn=viewers,dc=x"])),
             Some(Role::Viewer)
+        );
+    }
+
+    /// 계획 151: 감사자는 operator보다 낮고 viewer보다 높다.
+    #[test]
+    fn mapping_prefers_operator_over_auditor_over_viewer() {
+        let mut m = mapping();
+        m.groups.push(GroupRole {
+            group: "cn=audit,dc=x".into(),
+            role: Role::Auditor,
+        });
+        let role = |gs: &[&str]| m.role_for(&groups(gs));
+        assert_eq!(
+            role(&["cn=audit,dc=x", "cn=ops,dc=x"]),
+            Some(Role::Operator)
+        );
+        assert_eq!(
+            role(&["cn=viewers,dc=x", "cn=audit,dc=x"]),
+            Some(Role::Auditor)
+        );
+        assert_eq!(
+            role(&["cn=admins,dc=x", "cn=audit,dc=x"]),
+            Some(Role::Admin)
         );
     }
 

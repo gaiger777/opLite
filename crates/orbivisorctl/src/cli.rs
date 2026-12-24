@@ -362,7 +362,7 @@ enum Cmd {
         #[command(subcommand)]
         cmd: FolderCmd,
     },
-    /// 역할: 내장(admin·operator·viewer)과 권한 목록으로 만든 사용자 정의 역할
+    /// 역할: 내장(admin·operator·viewer·auditor)과 권한 목록으로 만든 사용자 정의 역할
     Role {
         #[command(subcommand)]
         cmd: RoleCmd,
@@ -7551,6 +7551,8 @@ enum Role {
     Admin,
     Operator,
     Viewer,
+    /// 읽기와 감사 로그 읽기(계획 151)
+    Auditor,
     /// 전역 역할 없음: 권한은 grant로만 받는다(계획 62).
     None,
 }
@@ -7821,7 +7823,7 @@ fn parse_group_role(s: &str) -> Result<(String, Role), String> {
         .rsplit_once('=')
         .ok_or_else(|| format!("invalid group {s:?}: use <group DN>=<role>"))?;
     let role = Role::from_str(role, true).map_err(|_| {
-        format!("invalid role {role:?} in {s:?}: use admin, operator, viewer or none")
+        format!("invalid role {role:?} in {s:?}: use admin, operator, viewer, auditor or none")
     })?;
     if group.trim().is_empty() {
         return Err(format!("invalid group {s:?}: use <group DN>=<role>"));
@@ -22945,8 +22947,12 @@ datastore1  db/db.vmx        error: memsize is missing  -          -    -       
 
         assert_eq!(
             parse_group_role("cn=a,dc=x=root").unwrap_err(),
-            "invalid role \"root\" in \"cn=a,dc=x=root\": use admin, operator, viewer or none"
+            "invalid role \"root\" in \"cn=a,dc=x=root\": use admin, operator, viewer, auditor or none"
         );
+        assert!(matches!(
+            parse_group_role("cn=audit,dc=x=auditor").unwrap().1,
+            Role::Auditor
+        ));
         assert!(parse_group_role("admins").is_err());
         assert!(parse_group_role("=admin").is_err());
 

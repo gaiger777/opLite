@@ -1623,6 +1623,7 @@ pub(crate) fn check_policy(cluster: &Cluster, policy: &TwoFactorPolicy) -> Resul
     policy
         .validate()
         .map_err(|e| ApiError::bad_request(e.to_string()))?;
+    crate::permissions::check_auditor(cluster, policy.roles.iter().copied())?;
     for realm in &policy.realms {
         if realm == orbivisor_types::two_factor::LOCAL_REALM {
             continue;

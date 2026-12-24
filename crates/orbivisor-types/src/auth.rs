@@ -23,19 +23,30 @@ pub enum Role {
     Operator,
     /// 읽기만 한다.
     Viewer,
+    /// 읽기와 감사 로그 읽기(계획 151). 옛 노드는 풀지 못하므로 기능 `audit-hardening` 뒤에만 쓴다.
+    Auditor,
     /// 전역 역할 없음(계획 62). 권한은 폴더·객체 grant로만 받는다. 옛 노드는 풀지 못하므로 기능 `folders` 뒤에만 쓴다.
     None,
 }
 
 impl Role {
-    /// 이름표(`admin`·`operator`·`viewer`·`none`). 사용자 정의 역할 이름은 이것과 겹치지 못한다.
-    pub const ALL: [Role; 4] = [Role::Admin, Role::Operator, Role::Viewer, Role::None];
+    /// 이름표(`admin`·`operator`·`viewer`·`auditor`·`none`). 사용자 정의 역할 이름은 이것과 겹치지 못한다.
+    pub const ALL: [Role; 5] = [
+        Role::Admin,
+        Role::Operator,
+        Role::Viewer,
+        Role::Auditor,
+        Role::None,
+    ];
+    /// 권한이 있는 내장 역할(`none` 빼고). grant와 역할 목록이 쓴다.
+    pub const BUILTIN: [Role; 4] = [Role::Admin, Role::Operator, Role::Viewer, Role::Auditor];
 
     pub fn as_str(self) -> &'static str {
         match self {
             Role::Admin => "admin",
             Role::Operator => "operator",
             Role::Viewer => "viewer",
+            Role::Auditor => "auditor",
             Role::None => "none",
         }
     }

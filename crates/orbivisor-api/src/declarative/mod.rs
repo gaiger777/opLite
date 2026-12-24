@@ -675,7 +675,7 @@ impl Modify for ManifestSchemas {
                     .property("group", text().description(Some("group name (or user)")))
                     .property(
                         "role",
-                        text().description(Some("built-in role (admin, operator, viewer) or access role name")),
+                        text().description(Some("built-in role (admin, operator, viewer, auditor) or access role name")),
                     )
                     .required("role")
                     .property(

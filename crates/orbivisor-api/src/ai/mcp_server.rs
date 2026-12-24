@@ -21,6 +21,8 @@ use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use orbivisor_types::ai::{AiAssistantSpec, AiProposalView, AiRedaction, AiToolStatus};
+use orbivisor_types::authz::Privilege;
+use orbivisor_types::authz_eval::AuthzTarget;
 use orbivisor_types::node::{AI_ASSISTANT, AI_MCP_SERVER};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -29,7 +31,7 @@ use super::Locked;
 use super::evidence::EvidenceIds;
 use super::proposal::{Draft, ProposalSink};
 use super::redact::Pseudonyms;
-use super::service::{is_admin, stored_spec};
+use super::service::stored_spec;
 use super::tools::dispatch::{Caller, ToolRun, run_tool};
 use super::tools::{ToolDef, definitions};
 use crate::audit::AuditNote;
@@ -49,7 +51,7 @@ pub const RATE_LIMIT: usize = 120;
 pub const RATE_WINDOW: Duration = Duration::from_secs(60);
 /// 제안 도구의 이름(도우미가 켜져 있을 때만 보인다)
 const PROPOSE: &str = "propose_change";
-/// 감사 기록 도구(루트 `cluster.admin`만 읽는다 — 아니면 목록에서 뺀다)
+/// 감사 기록 도구(루트 `audit.read`만 읽는다 — 아니면 목록에서 뺀다)
 const AUDIT_TOOL: &str = "audit_search";
 
 /// 토큰마다의 요청 시각(노드 메모리)
@@ -125,13 +127,15 @@ fn mcp_settings(spec: &AiAssistantSpec) -> AiAssistantSpec {
     }
 }
 
-/// 이 주체에게 보일 도구(관리자가 켠 묶음에서): 제안은 도우미가 켜져 있을 때만, 감사 기록은 admin만.
+/// 이 주체에게 보일 도구(관리자가 켠 묶음에서): 제안은 도우미가 켜져 있을 때만, 감사 기록은 `audit.read`가 있을 때만.
 fn visible_tools(state: &AppState, principal: &Principal, spec: &AiAssistantSpec) -> Vec<ToolDef> {
-    let admin = is_admin(state, principal);
+    let reads_audit = state
+        .authz
+        .allows(principal, Privilege::AuditRead, AuthzTarget::Root);
     definitions(&spec.tools)
         .into_iter()
         .filter(|d| d.name != PROPOSE || spec.enabled)
-        .filter(|d| d.name != AUDIT_TOOL || admin)
+        .filter(|d| d.name != AUDIT_TOOL || reads_audit)
         .collect()
 }
 
