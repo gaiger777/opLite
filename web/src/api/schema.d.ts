@@ -4845,7 +4845,7 @@ export interface paths {
         get: operations["get_load_balancer"];
         put?: never;
         post?: never;
-        /** 부하 분산기를 지운다(언제든 — VIP·바깥 VIP·건강 검사 주소가 풀린다). */
+        /** 부하 분산기를 지운다(언제든 — VIP·바깥 VIP·건강 검사 주소가 풀린다). 자동 확장의 복제가 있으면 409 `autoscale_has_clones`. */
         delete: operations["delete_load_balancer"];
         options?: never;
         head?: never;
@@ -11577,6 +11577,47 @@ export interface components {
             node: string;
             reason: string;
         };
+        /** @description 자동 확장이 만든 복제 VM 하나 */
+        AutoscaleClone: {
+            /** @description 원본 NIC → 복제 NIC(멤버 자리를 셈한다) */
+            macs?: components["schemas"]["MacPair"][];
+            /** @description VM 이름(만들기 전에 정한다) */
+            name: string;
+            phase: components["schemas"]["ClonePhase"];
+            /** @description `held`의 까닭 */
+            reason?: string;
+            /**
+             * Format: int64
+             * @description 이 단계가 시작한 때(유닉스 초)
+             */
+            since: number;
+            /**
+             * Format: uuid
+             * @description 복제 Task(만들기 전에 정한다). 복제 VM의 레이블 [`AUTOSCALE_LABEL`]도 이 값이다.
+             */
+            task: string;
+            /**
+             * Format: uuid
+             * @description VM id(만든 뒤)
+             */
+            vm?: string;
+            /** @description 복제가 만든 볼륨(id). VM과 함께 지우는 것은 이것뿐이다. */
+            volumes?: string[];
+        };
+        AutoscaleEvent: {
+            /**
+             * Format: int64
+             * @description 유닉스 초
+             */
+            at: number;
+            /** @description 까닭(영어) */
+            detail: string;
+            kind: components["schemas"]["AutoscaleEventKind"];
+            /** @description VM 이름 */
+            vm: string;
+        };
+        /** @enum {string} */
+        AutoscaleEventKind: "scale-out" | "attached" | "scale-in" | "removed" | "failed" | "held";
         /** @description 백업에 담은 디스크 하나. VM 스펙의 디스크 순서를 따른다. */
         BackupDisk: {
             /**
@@ -13229,6 +13270,8 @@ export interface components {
              */
             vcpus?: number;
         };
+        /** @enum {string} */
+        ClonePhase: "preparing" | "starting" | "in-service" | "draining" | "stopping" | "deleting" | "held";
         CloneRequest: {
             /**
              * @description 주어진·비지 않은 칸만 원본의 cloud-init 설정을 바꾼다. 평문 비밀번호는 SHA-512 crypt로 바꿔 Task에 담고,
@@ -20146,6 +20189,58 @@ export interface components {
             /** Format: uuid */
             run: string;
         };
+        /** @description 자동 확장 설정 */
+        LbAutoscale: {
+            /**
+             * @description 거짓이면 하던 단계만 끝내고 더 움직이지 않는다(복제 VM은 계속 쓴다).
+             * @default true
+             */
+            enabled: boolean;
+            /**
+             * Format: int32
+             * @description 복제 VM 최대 수(0~32). 지금 수보다 낮추면 부하와 상관없이 하나씩 줄인다.
+             * @default 3
+             */
+            max_clones: number;
+            scale_in?: components["schemas"]["ScaleIn"];
+            scale_out?: components["schemas"]["ScaleOut"];
+            /**
+             * Format: uuid
+             * @description 복제할 VM(이 부하 분산기의 멤버)
+             */
+            source: string;
+        };
+        /** @description 자동 확장의 지금 모습(리더만 쓴다) */
+        LbAutoscaleState: {
+            /**
+             * @description 만든 차례의 복제 VM. 이 목록에 있는 VM만 지운다.
+             * @default []
+             */
+            clones: components["schemas"]["AutoscaleClone"][];
+            /**
+             * Format: int64
+             * @description 이 때(유닉스 초)까지 새로 늘리거나 줄이지 않는다.
+             * @default 0
+             */
+            cooldown_until: number;
+            /**
+             * @description 최근 일(새것이 뒤)
+             * @default []
+             */
+            events: components["schemas"]["AutoscaleEvent"][];
+            /**
+             * Format: int32
+             * @description 이어진 실패 수와 다시 해 볼 때(유닉스 초), 마지막 까닭
+             * @default 0
+             */
+            failures: number;
+            last_error?: string;
+            /**
+             * Format: int64
+             * @default 0
+             */
+            retry_at: number;
+        };
         /** @description 바깥 VIP */
         LbExternal: {
             /**
@@ -23505,6 +23600,7 @@ export interface components {
              * @description 출발지 고정(초), `null`은 끄기
              */
             affinity_secs?: number | null;
+            autoscale?: components["schemas"]["LbAutoscale"] | null;
             /** @description 빈 글이면 설명을 지운다. */
             description?: string;
             external?: components["schemas"]["LbExternal"] | null;
@@ -23517,6 +23613,8 @@ export interface components {
              * @description 같은 클라이언트를 이 시간(초, 1~65535) 동안 같은 멤버로 보낸다. 없으면 연결마다 해시다.
              */
             affinity_secs?: number;
+            /** @description 자동 확장·축소(계획 156). 없으면 하지 않는다. */
+            autoscale?: components["schemas"]["LbAutoscale"];
             /** @description 200자 이하 */
             description?: string;
             /** @description 바깥 VIP(VIP 네트워크 라우터의 바깥 공급자 네트워크). 없으면 안쪽에서만 닿는다. */
@@ -23541,8 +23639,11 @@ export interface components {
              */
             vip?: string;
         };
-        /** @description 지금은 칸이 없다(멤버 건강·VIP 상태는 보기가 SB·NB에서 읽는다). */
-        LoadBalancerStatus: Record<string, never>;
+        /** @description 멤버 건강·VIP 상태는 여기 없다(보기가 SB·NB에서 읽는다). */
+        LoadBalancerStatus: {
+            /** @description 자동 확장이 만든 복제와 하던 일(계획 156) */
+            autoscale?: components["schemas"]["LbAutoscaleState"];
+        };
         /** @description `GET /load-balancers/{key}`: 부하 분산기와 VIP·바깥 VIP·멤버의 지금 모양 */
         LoadBalancerView: components["schemas"]["Resource_LoadBalancerSpec_LoadBalancerStatus"] & {
             external_state?: components["schemas"]["LbState"];
@@ -23700,6 +23801,10 @@ export interface components {
         };
         /** @description `52:54:00:12:34:56` 형식의 MAC 주소. */
         MacAddr: string;
+        MacPair: {
+            clone: string;
+            source: string;
+        };
         /** @enum {string} */
         MachineType: "q35" | "virt";
         /** @description `POST /nodes/{key}/maintenance`의 본문 */
@@ -30475,6 +30580,8 @@ export interface components {
                  * @description 같은 클라이언트를 이 시간(초, 1~65535) 동안 같은 멤버로 보낸다. 없으면 연결마다 해시다.
                  */
                 affinity_secs?: number;
+                /** @description 자동 확장·축소(계획 156). 없으면 하지 않는다. */
+                autoscale?: components["schemas"]["LbAutoscale"];
                 /** @description 200자 이하 */
                 description?: string;
                 /** @description 바깥 VIP(VIP 네트워크 라우터의 바깥 공급자 네트워크). 없으면 안쪽에서만 닿는다. */
@@ -30499,8 +30606,11 @@ export interface components {
                  */
                 vip?: string;
             };
-            /** @description 지금은 칸이 없다(멤버 건강·VIP 상태는 보기가 SB·NB에서 읽는다). */
-            status: Record<string, never>;
+            /** @description 멤버 건강·VIP 상태는 여기 없다(보기가 SB·NB에서 읽는다). */
+            status: {
+                /** @description 자동 확장이 만든 복제와 하던 일(계획 156) */
+                autoscale?: components["schemas"]["LbAutoscaleState"];
+            };
         };
         /** @description 모든 리소스가 공유하는 봉투. spec은 API가, status는 reconciler가 쓴다. */
         Resource_NetworkMigrationSpec_NetworkMigrationStatus: {
@@ -32752,6 +32862,40 @@ export interface components {
             path_style?: boolean;
             prefix?: string;
             region: string;
+        };
+        /** @description 줄이기: 켠 지표가 모두 `percent` 이하인 채로 `minutes`분 이어지면 가장 최근 복제를 떼고 지운다. */
+        ScaleIn: {
+            /**
+             * Format: int32
+             * @description 이어진 시간(분, 1~60 — 메모리 조건이 있으면 3 이상)
+             * @default 10
+             */
+            minutes: number;
+            /**
+             * Format: int32
+             * @description 평균 사용률 문턱(%, 1~99 — 늘리기 문턱보다 작다)
+             * @default 50
+             */
+            percent: number;
+        };
+        /** @description 늘리기: 켠 지표 가운데 하나라도 평균이 문턱 이상인 채로 `minutes`분 이어지면 하나 늘린다. */
+        ScaleOut: {
+            /**
+             * Format: int32
+             * @description 평균 vCPU 사용률 문턱(%, 1~100). 없으면 보지 않는다.
+             */
+            cpu_percent?: number;
+            /**
+             * Format: int32
+             * @description 게스트 메모리 평균 사용률 문턱(%, 1~100 — Orbivisor 게스트 에이전트가 있어야 한다). 없으면 보지 않는다.
+             */
+            memory_percent?: number;
+            /**
+             * Format: int32
+             * @description 이어진 시간(분, 1~60 — 메모리 조건이 있으면 3 이상)
+             * @default 5
+             */
+            minutes: number;
         };
         /**
          * @description 예약 스냅샷이 실패한 이유. `code`는 거절한 API 오류의 code(`vm_busy` 등)이고, Task가 실패했으면

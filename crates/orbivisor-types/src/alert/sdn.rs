@@ -509,8 +509,8 @@ fn lb_member_down(inputs: &SdnInputs, observed: Option<&SdnObservations>) -> Vec
         .iter()
         .filter_map(|lb| {
             // 건강 검사가 있는 NIC 멤버: (논리 포트, 멤버 포트, 프로토콜, 이름)
-            let checked: Vec<(String, u16, &str, String)> = lb
-                .spec
+            let spec = lb.effective_spec();
+            let checked: Vec<(String, u16, &str, String)> = spec
                 .listeners
                 .iter()
                 .filter(|l| l.health.is_some())

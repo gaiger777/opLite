@@ -94,7 +94,7 @@ pub(super) fn desired_rows(
     if lb.spec.vip.is_none() {
         return Vec::new();
     }
-    let mut spec = lb.spec.clone();
+    let mut spec = lb.effective_spec().into_owned();
     if spec
         .external
         .as_ref()

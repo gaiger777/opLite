@@ -381,6 +381,9 @@
       "hotplug": "켠 채로 장치 붙이기"
     },
     "system": {
+      "lb": {
+        "autoscale": "자동 확장 — 부하 분산기 {{key}}"
+      },
       "vm": {
         "logs": {
           "read": "VM {{key}} 로그 보기"

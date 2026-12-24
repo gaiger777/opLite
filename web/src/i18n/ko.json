@@ -132,6 +132,8 @@
     "folder_cycle": "폴더를 자기 하위 폴더로 옮길 수 없습니다.",
     "folder_too_deep": "폴더는 16단계까지만 겹칠 수 있습니다.",
     "folder_required": "폴더를 고르세요. 맨 위에는 만들 수 없습니다.",
+    "autoscale_busy": "자동 확장이 일하는 중입니다. 끝난 뒤에 다시 하세요.",
+    "autoscale_has_clones": "자동 확장이 만든 복제 VM이 있습니다. 최대 수를 0으로 바꿔 지우거나, 자동 확장을 꺼서 보통 VM으로 남긴 뒤에 하세요.",
     "quota_exceeded": "폴더 할당량을 넘습니다: {{message}}",
     "invalid_second_factor": "코드가 맞지 않습니다.",
     "second_factor_required": "둘째 단계를 마쳐 로그인하세요.",

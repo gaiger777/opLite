@@ -514,3 +514,5 @@
 1 a377af3d523e2b57440d7b77161274e31fb50eb5b66ff6e9bcf5fd0c66db13c1
 # 계획 157: Task vm-clone의 auto_snapshot(모든 노드가 기능 clone-snapshot을 알 때만 저장) → 같은 번호
 1 4b8ca788af51833ae8e4697787cf6044ff24604864dfe483d7ca9a4fa88e06c5
+# 계획 156: 부하 분산기의 autoscale 설정·상태(모든 노드가 기능 lb-autoscale을 알 때만 저장) → 같은 번호
+1 67eac41639b3d7a8ff6686a4c06695f9897f05039b335f85e2c75bc697a45263

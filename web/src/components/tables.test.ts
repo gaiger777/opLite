@@ -42,6 +42,7 @@ const ALLOWED: Record<string, number> = {
   "/src/backupStores/StoreSheet.tsx": 1, // 백업 저장소 서랍: 노드별 닿음
   "/src/sdn/NetworkSheet.tsx": 2, // 네트워크 서랍: 서브넷·IP
   "/src/lb/LoadBalancersPage.tsx": 1, // 부하 분산 서랍: 리스너 뒤 대상
+  "/src/lb/autoscale/AutoscaleSection.tsx": 1, // 부하 분산 서랍: 자동 확장의 복제 VM(계획 156)
   "/src/routing/RoutersPage.tsx": 3, // 라우터 서랍: 인터페이스·경로·게이트웨이
   "/src/routing/PoliciesSection.tsx": 1, // 라우터 서랍: 정책(계획 139-3)
   "/src/vmware/VmDrawer.tsx": 1, // VMware 이전 VM 서랍: 디스크

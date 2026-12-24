@@ -19,12 +19,13 @@ use orbivisor_cluster::{Cluster, ClusterError};
 use orbivisor_types::authz::Privilege;
 use orbivisor_types::floating_ip::{FloatingIp, FloatingIpSpec};
 use orbivisor_types::ipam;
+use orbivisor_types::lb_autoscale::LbAutoscale;
 use orbivisor_types::load_balancer::{
     LbExternal, LbListener, LbMember, LbMonitor, LbProtocol, LoadBalancer, LoadBalancerSpec,
-    LoadBalancerStatus,
+    LoadBalancerStatus, MAX_MEMBERS,
 };
 use orbivisor_types::network::{Network, NetworkSpec, Subnet};
-use orbivisor_types::node::{Node, NodeSpec, SDN_SERVICES};
+use orbivisor_types::node::{LB_AUTOSCALE, Node, NodeSpec, SDN_SERVICES};
 use orbivisor_types::resource::{Kind, Resource};
 use orbivisor_types::router::{Router, RouterSpec};
 use orbivisor_types::security_group::{
@@ -675,12 +676,54 @@ async fn read_monitors(state: &AppState) -> Result<Monitors, String> {
         .map_err(|e| e.to_string())
 }
 
+/// 복제 원본 VM을 읽을 수 없으면 자동 확장의 상태(복제 이름·id·최근 일)를 뺀다(계획 156).
+fn hide_autoscale(state: &AppState, principal: &Principal, lb: &mut LoadBalancer) {
+    let source = lb.spec.autoscale.as_ref().map(|a| a.source);
+    if lb.status.autoscale.is_some() && !sees_source(state, principal, source) {
+        lb.status.autoscale = None;
+    }
+}
+
+/// 원본을 읽을 수 있는지. 지워진 원본이면 모두를 읽는 사람만(까닭을 보고 치울 수 있게)
+fn sees_source(state: &AppState, principal: &Principal, source: Option<Uuid>) -> bool {
+    let Some(id) = source else { return false };
+    match state.cluster.get::<VmSpec>(id) {
+        Ok(Some(v)) => sees_vm(state, principal)(&v),
+        Ok(None) => state
+            .authz
+            .require_root(principal, Privilege::SystemRead)
+            .is_ok(),
+        Err(_) => false,
+    }
+}
+
+/// [`hide_autoscale`]의 JSON 판(watch 이벤트의 스펙·상태)
+pub(crate) fn redact_json(
+    state: &AppState,
+    principal: &Principal,
+    spec: &serde_json::Value,
+    status: &mut serde_json::Value,
+) {
+    let source = spec["autoscale"]["source"]
+        .as_str()
+        .and_then(|s| s.parse::<Uuid>().ok());
+    if !sees_source(state, principal, source)
+        && let Some(status) = status.as_object_mut()
+    {
+        status.remove("autoscale");
+    }
+}
+
 fn lb_view(
     world: &World,
     sees_vm: &dyn Fn(&Vm) -> bool,
+    hide: &dyn Fn(&mut LoadBalancer),
     monitors: Option<&Monitors>,
-    lb: LoadBalancer,
+    mut lb: LoadBalancer,
 ) -> LoadBalancerView {
+    // 자동 확장(계획 156)이 붙인 복제도 멤버로 보인다.
+    let spec = lb.effective_spec().into_owned();
+    hide(&mut lb);
     let label = |v: &Vm| {
         if sees_vm(v) {
             format!("VM {:?}", v.name)
@@ -710,7 +753,7 @@ fn lb_view(
         },
     });
     let mut members = Vec::new();
-    for l in &lb.spec.listeners {
+    for l in &spec.listeners {
         for m in &l.members {
             let vm = m.vm.and_then(|id| world.vms.iter().find(|v| v.id == id));
             let mut view = LbMemberView {
@@ -735,7 +778,7 @@ fn lb_view(
                 }
                 Ok((net, ip)) => {
                     view.ip = Some(ip);
-                    let warnings = member_warnings(world, &lb.spec, l, m, &net.name);
+                    let warnings = member_warnings(world, &spec, l, m, &net.name);
                     view.warning = (!warnings.is_empty()).then(|| warnings.join("; "));
                     if let (Some((vmid, mac)), Some(_), Some(seen)) = (m.nic(), l.health, monitors)
                     {
@@ -814,7 +857,10 @@ pub(crate) async fn views(
     let sees = sees_vm(state, principal);
     Ok(lbs
         .into_iter()
-        .map(|l| lb_view(&world, &sees, monitors.as_ref(), l))
+        .map(|l| {
+            let hide = |l: &mut LoadBalancer| hide_autoscale(state, principal, l);
+            lb_view(&world, &sees, &hide, monitors.as_ref(), l)
+        })
         .collect())
 }
 
@@ -843,7 +889,8 @@ pub async fn list_load_balancers(
     let items = lbs
         .into_iter()
         .map(|l| {
-            let mut v = lb_view(&world, &sees, monitors.as_ref(), l);
+            let hide = |l: &mut LoadBalancer| hide_autoscale(&state, &principal, l);
+            let mut v = lb_view(&world, &sees, &hide, monitors.as_ref(), l);
             v.live_error.clone_from(&error);
             v
         })
@@ -866,7 +913,8 @@ pub async fn get_load_balancer(
     let world = World::load(&state)?;
     let (monitors, error) = live_monitors(&state, query.live, std::slice::from_ref(&lb)).await;
     let sees = sees_vm(&state, &principal);
-    let mut view = lb_view(&world, &sees, monitors.as_ref(), lb);
+    let hide = |l: &mut LoadBalancer| hide_autoscale(&state, &principal, l);
+    let mut view = lb_view(&world, &sees, &hide, monitors.as_ref(), lb);
     view.live_error = error;
     Ok(Json(view))
 }
@@ -932,6 +980,204 @@ fn require_members(
         .require_networks(principal, networks.iter().map(String::as_str))
 }
 
+fn bad_autoscale(message: impl Into<String>) -> ApiError {
+    ApiError::bad_request(message).with_code("invalid_autoscale")
+}
+
+/// 자동 확장 설정(계획 156)을 쓸 수 있는지. 뒤에는 시스템이 사람 없이 복제하고 지우므로, 설정하는 사람이 그 일을 모두 할 수
+/// 있어야 한다: 원본의 `vm.clone`·`vm.config`, 원본 폴더의 `vm.create`(풀·네트워크 포함 — [`plan_clone`])·`vm.power`·
+/// `vm.delete`. 울타리 토큰은 쓸 수 없다. 복제할 수 없는 원본은 거절한다.
+async fn check_autoscale(
+    state: &AppState,
+    principal: &Principal,
+    cfg: &LbAutoscale,
+) -> Result<(), ApiError> {
+    require_feature(&state.cluster, LB_AUTOSCALE)?;
+    if crate::fence::of(state, principal)?.is_some() {
+        return Err(ApiError::forbidden());
+    }
+    let vm = lookup::<VmSpec>(&state.cluster, &cfg.source.to_string())?;
+    for p in [Privilege::VmClone, Privilege::VmConfig] {
+        state.authz.require(principal, p, &vm)?;
+    }
+    for p in [Privilege::VmPower, Privilege::VmDelete] {
+        state
+            .authz
+            .require_new(principal, p, Kind::Vm, vm.spec.folder)?;
+    }
+    check_source(&vm)?;
+    let name = crate::lb_autoscale::clone_name(&vm.name);
+    match crate::snapshots::plan_clone(
+        state,
+        Some(principal),
+        &vm,
+        crate::lb_autoscale::clone_request(name, Uuid::nil()),
+    ) {
+        Ok(_) => {}
+        // 지금 자리가 없어도 설정은 된다(늘릴 때 다시 보고, 못 하면 까닭을 남긴다).
+        Err(e) if e.code == "quota_exceeded" => {}
+        Err(e) => return Err(e),
+    }
+    if cfg.scale_out.memory_percent.is_some()
+        && crate::lb_autoscale::guest_memory(state, &vm)
+            .await
+            .is_none()
+    {
+        return Err(bad_autoscale(
+            "a memory threshold needs the running source VM to report guest memory; install the Orbivisor guest agent in it",
+        ));
+    }
+    Ok(())
+}
+
+/// 자동 확장이 복제할 수 있는 VM인지(설정할 때와 늘릴 때 본다)
+pub(crate) fn check_source(vm: &Vm) -> Result<(), ApiError> {
+    if vm.spec.template {
+        return Err(bad_autoscale("the source VM is a template"));
+    }
+    if !vm.spec.gpus.is_empty() {
+        return Err(bad_autoscale(
+            "the source VM has GPUs; its clones could not share them",
+        ));
+    }
+    crate::shared_disks::refuse_shared(vm, "cloning")
+}
+
+/// 자동 확장을 멈추거나 최대 수를 낮추거나 없애기만 하는 바꾸기인지. 원본이 꺼졌거나 지워졌어도 되어야 하므로 원본과
+/// 멤버를 다시 보지 않는다.
+fn eases(old: &LoadBalancerSpec, new: &LoadBalancerSpec) -> bool {
+    let rest = LoadBalancerSpec {
+        autoscale: old.autoscale.clone(),
+        ..new.clone()
+    };
+    let less = match (&old.autoscale, &new.autoscale) {
+        (Some(o), Some(n)) => {
+            let same = LbAutoscale {
+                enabled: o.enabled,
+                max_clones: o.max_clones,
+                ..n.clone()
+            };
+            same == *o && n.enabled <= o.enabled && n.max_clones <= o.max_clones
+        }
+        (Some(_), None) => true,
+        (None, _) => false,
+    };
+    rest == *old && less
+}
+
+/// 최대 수를 낮추면 복제를 지운다: 복제마다 `vm.power`·`vm.delete`가 있어야 하고 울타리 토큰은 못 한다.
+fn require_fewer(
+    state: &AppState,
+    principal: &Principal,
+    world: &World,
+    lb: &LoadBalancer,
+    new: &LoadBalancerSpec,
+) -> Result<(), ApiError> {
+    let max = |s: &LoadBalancerSpec| s.autoscale.as_ref().map(|a| a.max_clones);
+    if new.autoscale.is_none() || max(new) == max(&lb.spec) {
+        return Ok(());
+    }
+    if crate::fence::of(state, principal)?.is_some() {
+        return Err(ApiError::forbidden());
+    }
+    let source = lb.spec.autoscale.as_ref().map(|a| a.source);
+    for c in lb.status.autoscale.iter().flat_map(|a| &a.clones) {
+        // 아직 만드는 중이면 원본의 권한으로 본다(같은 폴더에 생긴다).
+        let id = c.vm.or(source);
+        let Some(vm) = world.vms.iter().find(|v| Some(v.id) == id) else {
+            if c.vm.is_some() {
+                continue;
+            }
+            return Err(ApiError::forbidden());
+        };
+        // `require`의 404는 가린 복제의 이름을 말한다.
+        let may = |p| state.authz.allows(principal, p, vm.authz_target());
+        if !may(Privilege::VmPower) || !may(Privilege::VmDelete) {
+            return Err(ApiError::forbidden());
+        }
+    }
+    Ok(())
+}
+
+/// 자동 확장 설정의 바꾸기 규칙(계획 156): 없애면 복제는 보통 VM으로 남고 그 멤버를 스펙에 옮긴다. 일하는 중에는 없앨 수
+/// 없고, 복제가 있는 동안 원본을 바꿀 수 없다.
+fn change_autoscale(lb: &LoadBalancer, spec: &mut LoadBalancerSpec) -> Result<(), ApiError> {
+    let Some(state) = &lb.status.autoscale else {
+        return Ok(());
+    };
+    match (&lb.spec.autoscale, &spec.autoscale) {
+        (Some(_), None) => {
+            if state.busy() {
+                return Err(ApiError::conflict(
+                    "autoscale_busy",
+                    "autoscale is adding or removing a clone; try again when it finishes",
+                ));
+            }
+            // 새 리스너의 원본 멤버를 따르고(포트를 함께 바꿔도), 저장된 리스너로도 셈한다(원본 멤버를 함께 빼도).
+            let mut merged = lb.clone();
+            merged.spec.listeners.clone_from(&spec.listeners);
+            spec.listeners = merged.effective_spec().into_owned().listeners;
+            let all = lb.effective_spec();
+            for (stored, all) in lb.spec.listeners.iter().zip(&all.listeners) {
+                let same = |l: &&mut LbListener| (l.protocol, l.port) == (all.protocol, all.port);
+                let Some(l) = spec.listeners.iter_mut().find(same) else {
+                    continue;
+                };
+                for m in &all.members[stored.members.len()..] {
+                    if !l.members.iter().any(|x| x.nic() == m.nic())
+                        && l.members.len() < MAX_MEMBERS
+                    {
+                        l.members.push(*m);
+                    }
+                }
+            }
+        }
+        (Some(old), Some(new)) if old.source != new.source && !state.clones.is_empty() => {
+            return Err(has_clones(state.clones.len()));
+        }
+        (None, Some(_)) => {
+            return Err(ApiError::conflict(
+                "autoscale_busy",
+                "the previous autoscale settings are still being cleared; try again in a few seconds",
+            ));
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn has_clones(n: usize) -> ApiError {
+    ApiError::conflict(
+        "autoscale_has_clones",
+        format!(
+            "autoscale still has {n} clone(s); set max_clones to 0 to remove them, or turn autoscale off to keep them"
+        ),
+    )
+}
+
+/// 감사의 자동 확장 설명
+fn autoscale_note(world: &World, name: &str, cfg: Option<&LbAutoscale>) -> String {
+    let Some(c) = cfg else {
+        return format!("lb autoscale clear {name}");
+    };
+    let source = world
+        .vms
+        .iter()
+        .find(|v| v.id == c.source)
+        .map_or_else(|| c.source.to_string(), |v| v.name.clone());
+    let pct = |p: Option<u8>| p.map_or_else(|| "-".into(), |p| format!("{p}%"));
+    format!(
+        "lb autoscale {name} {} source {source} max {} out cpu {} memory {} for {}m in {}% for {}m",
+        if c.enabled { "on" } else { "paused" },
+        c.max_clones,
+        pct(c.scale_out.cpu_percent),
+        pct(c.scale_out.memory_percent),
+        c.scale_out.minutes,
+        c.scale_in.percent,
+        c.scale_in.minutes
+    )
+}
+
 /// 감사의 리스너 설명: `tcp/80 → web1,web2`
 fn listener_note(world: &World, l: &LbListener) -> String {
     let members: Vec<String> = l
@@ -967,6 +1213,9 @@ pub async fn create_load_balancer(
     audit: AuditNote,
     Json(req): Json<CreateLoadBalancer>,
 ) -> Result<(StatusCode, HeaderMap, Json<LoadBalancer>), ApiError> {
+    if req.spec.autoscale.is_some() {
+        require_feature(&state.cluster, LB_AUTOSCALE)?;
+    }
     require_services(&state)?;
     check_name(&req.name)?;
     state.authz.require_new(
@@ -983,6 +1232,10 @@ pub async fn create_load_balancer(
         std::iter::once(req.spec.network.as_str())
             .chain(req.spec.external.iter().map(|e| e.network.as_str())),
     )?;
+    if let Some(a) = &req.spec.autoscale {
+        req.spec.validate().map_err(|e| invalid(e.to_string()))?;
+        Box::pin(check_autoscale(&state, &principal, a)).await?;
+    }
     // 울타리 토큰(계획 88)이 만드는 부하 분산기는 울타리 레이블을 가진다.
     let mut labels = req.labels.clone();
     crate::fence::label_new(crate::fence::of(&state, &principal)?.as_ref(), &mut labels)?;
@@ -1025,6 +1278,9 @@ pub async fn create_load_balancer(
                 e.ip.map(|v| v.to_string()).unwrap_or_default()
             ));
         }
+        if let Some(a) = &lb.spec.autoscale {
+            detail.push_str(&format!(", {}", autoscale_note(&world, &lb.name, Some(a))));
+        }
         audit.detail(detail);
         let warnings = write_warnings(&world, router, &lb.spec);
         return Ok((StatusCode::CREATED, warning_header(&warnings), Json(lb)));
@@ -1055,6 +1311,11 @@ pub struct LoadBalancerPatch {
     #[serde(default, deserialize_with = "present")]
     #[schema(value_type = Option<u32>)]
     pub affinity_secs: Option<Option<u32>>,
+    /// 자동 확장·축소(계획 156), `null`은 없애기(만든 복제는 보통 VM으로 남고 멤버로 옮겨 적는다). 원본 VM의
+    /// `vm.clone`·`vm.config`와 그 폴더의 `vm.create`·`vm.power`·`vm.delete`가 있어야 한다.
+    #[serde(default, deserialize_with = "present")]
+    #[schema(value_type = Option<LbAutoscale>)]
+    pub autoscale: Option<Option<LbAutoscale>>,
 }
 
 /// 감사 설명: 바뀐 것
@@ -1083,6 +1344,9 @@ fn lb_change(world: &World, name: &str, old: &LoadBalancerSpec, new: &LoadBalanc
             Some(a) => format!("lb affinity {name} {a}"),
             None => format!("lb affinity clear {name}"),
         });
+    }
+    if old.autoscale != new.autoscale {
+        parts.push(autoscale_note(world, name, new.autoscale.as_ref()));
     }
     if parts.is_empty() {
         parts.push(format!("lb update {name}"));
@@ -1136,6 +1400,9 @@ pub async fn patch_load_balancer(
         if let Some(a) = req.affinity_secs {
             spec.affinity_secs = a;
         }
+        if let Some(a) = &req.autoscale {
+            spec.autoscale.clone_from(a);
+        }
         state.authz.require_networks(
             &principal,
             std::iter::once(spec.network.as_str()).chain(
@@ -1145,9 +1412,26 @@ pub async fn patch_load_balancer(
                     .map(|e| e.network.as_str()),
             ),
         )?;
-        let router = check_lb(&world, &spec, &label)?;
-        require_members(&state, &principal, &world, router, &spec, Some(old))?;
-        let picked = fill_addresses(&world, router, &mut spec, Some(old), Some(lb.id), admin)?;
+        let router = if req.autoscale.is_some() && eases(old, &spec) {
+            require_fewer(&state, &principal, &world, &lb, &spec)?;
+            None
+        } else {
+            let router = check_lb(&world, &spec, &label)?;
+            require_members(&state, &principal, &world, router, &spec, Some(old))?;
+            if spec.autoscale != old.autoscale
+                && let Some(a) = &spec.autoscale
+            {
+                Box::pin(check_autoscale(&state, &principal, a)).await?;
+            }
+            Some(router)
+        };
+        if spec.autoscale != old.autoscale {
+            change_autoscale(&lb, &mut spec)?;
+        }
+        let picked = match router {
+            Some(r) => fill_addresses(&world, r, &mut spec, Some(old), Some(lb.id), admin)?,
+            None => false,
+        };
         let revision = expected.unwrap_or(lb.revision);
         match state
             .cluster
@@ -1156,10 +1440,11 @@ pub async fn patch_load_balancer(
         {
             Ok(written) => {
                 audit.detail(lb_change(&world, &lb.name, old, &spec));
-                let warnings = write_warnings(&world, router, &spec);
+                let warnings = router.map_or_else(Vec::new, |r| write_warnings(&world, r, &spec));
                 let mut out = lb;
                 out.spec = spec;
                 out.revision = written;
+                hide_autoscale(&state, &principal, &mut out);
                 return Ok((warning_header(&warnings), Json(out)));
             }
             Err(ClusterError::Rejected(Rejection::RevisionMismatch { .. }))
@@ -1174,7 +1459,7 @@ pub async fn patch_load_balancer(
     ))
 }
 
-/// 부하 분산기를 지운다(언제든 — VIP·바깥 VIP·건강 검사 주소가 풀린다).
+/// 부하 분산기를 지운다(언제든 — VIP·바깥 VIP·건강 검사 주소가 풀린다). 자동 확장의 복제가 있으면 409 `autoscale_has_clones`.
 #[utoipa::path(delete, path = "/load-balancers/{key}", tag = "load-balancers",
     params(("key" = String, Path, description = "id or name"), ("If-Match" = Option<u64>, Header)),
     responses((status = 204, description = "Deleted"), (status = "4XX", body = crate::error::ErrorBody)))]
@@ -1185,9 +1470,15 @@ pub async fn delete_load_balancer(
     headers: HeaderMap,
 ) -> Result<StatusCode, ApiError> {
     let lb = lookup::<LoadBalancerSpec>(&state.cluster, &key)?;
+    let clones = lb.status.autoscale.as_ref().map_or(0, |a| a.clones.len());
+    if clones > 0 {
+        return Err(has_clones(clones));
+    }
+    // 읽은 뒤에 자동 확장이 복제를 시작했으면 지우지 않게 읽은 리비전으로 지운다.
+    let revision = if_match(&headers)?.or(lb.spec.autoscale.as_ref().map(|_| lb.revision));
     state
         .cluster
-        .delete::<LoadBalancerSpec>(lb.id, if_match(&headers)?)
+        .delete::<LoadBalancerSpec>(lb.id, revision)
         .await?;
     crate::permissions::drop_orphans(&state.cluster).await;
     audit.detail(format!(
