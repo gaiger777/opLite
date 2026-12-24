@@ -319,18 +319,27 @@ async fn audit_on_set_run_download() {
         .get(&format!("/cluster/state-backup/files/{name}"))
         .await;
     assert_eq!(status, StatusCode::OK);
-    let (_, audit) = admin.get("/audit?limit=200").await;
-    let details: Vec<String> = audit["entries"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(|e| e["detail"].as_str().map(str::to_string))
-        .collect();
+    // 감사는 배경 스레드가 쓴다 — 마지막에 한 내려받기가 적힐 때까지 기다린다.
+    let download = format!("state-backup download {name}");
+    let mut details: Vec<String> = Vec::new();
+    for _ in 0..100 {
+        let (_, audit) = admin.get("/audit?limit=200").await;
+        details = audit["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|e| e["detail"].as_str().map(str::to_string))
+            .collect();
+        if details.iter().any(|d| d.starts_with(&download)) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
     for want in [
         "state-backup set store=s3",
         "state-backup key create",
         "state-backup run to s3",
-        &format!("state-backup download {name}"),
+        &download,
     ] {
         assert!(
             details.iter().any(|d| d.starts_with(want)),
