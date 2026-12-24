@@ -350,6 +350,127 @@ function Sdn() {
   );
 }
 
+/** 라우터: 사설망끼리 잇고, SNAT으로 밖에 내보낸다 */
+function Router() {
+  const d = useD("router");
+  return (
+    <Frame id="router" h={180}>
+      {[0, 1].map((i) => (
+        <g key={i}>
+          <Box x={10} y={10 + i * 66} w={112} h={52} tone="brand" />
+          <L x={66} y={22 + i * 66} size={10}>
+            {`${d("network")} ${i + 1}`}
+          </L>
+          <Vm x={26} y={34 + i * 66} />
+          <Vm x={72} y={34 + i * 66} />
+        </g>
+      ))}
+      <Arrow x1={138} y1={56} x2={124} y2={36} tone="brand" />
+      <Arrow x1={138} y1={82} x2={124} y2={102} tone="brand" />
+      <Box x={138} y={52} w={74} h={34} tone="warn" label={d("router")} />
+      <Arrow x1={214} y1={69} x2={250} y2={69} tone="warn" label={d("snat")} />
+      <Box x={252} y={52} w={60} h={34} tone="muted" label={d("internet")} />
+      <L x={160} y={148} size={10}>
+        {d("note")}
+      </L>
+      <L x={160} y={166} size={10} tone="muted">
+        {d("note2")}
+      </L>
+    </Frame>
+  );
+}
+
+/** 유동 IP: 바깥 주소 하나를 VM 하나에 1:1로 묶어 밖에서 들어오게 한다 */
+function FloatingIp() {
+  const d = useD("floatingIp");
+  return (
+    <Frame id="floatingIp" h={180}>
+      <Box x={8} y={24} w={60} h={34} tone="muted" label={d("internet")} />
+      <Arrow x1={70} y1={41} x2={94} y2={41} tone="ok" />
+      <Box x={96} y={16} w={100} h={50} tone="ok" />
+      <L x={146} y={32} size={10.5}>
+        {d("floating")}
+      </L>
+      <L x={146} y={50} size={10}>
+        203.0.113.100
+      </L>
+      <Arrow x1={198} y1={41} x2={234} y2={41} tone="ok" label={d("oneToOne")} />
+      <Box x={236} y={16} w={76} h={50} tone="brand" />
+      <L x={274} y={32} size={10.5}>
+        VM 1
+      </L>
+      <L x={274} y={50} size={10}>
+        10.10.0.5
+      </L>
+      <Box x={236} y={82} w={76} h={42} tone="plain" />
+      <L x={274} y={95} size={10.5}>
+        VM 2
+      </L>
+      <L x={274} y={112} size={10}>
+        10.10.0.6
+      </L>
+      <L x={226} y={103} anchor="end" size={10} tone="muted">
+        {d("without")}
+      </L>
+      <L x={160} y={148} size={10}>
+        {d("note")}
+      </L>
+      <L x={160} y={166} size={10} tone="muted">
+        {d("note2")}
+      </L>
+    </Frame>
+  );
+}
+
+/** 부하 분산: 주소 하나(VIP)로 온 연결을 여러 VM에 나누고, 죽은 VM은 뺀다 */
+function LoadBalancer() {
+  const d = useD("loadBalancer");
+  return (
+    <Frame id="loadBalancer" h={180}>
+      <Box x={8} y={52} w={72} h={34} tone="muted" label={d("client")} />
+      <Arrow x1={82} y1={69} x2={104} y2={69} tone="brand" />
+      <Box x={106} y={44} w={92} h={50} tone="warn" />
+      <L x={152} y={60} size={10.5}>
+        {d("lb")}
+      </L>
+      <L x={152} y={78} size={10}>
+        {d("vip")}
+      </L>
+      {[0, 1, 2].map((i) => {
+        const dead = i === 2;
+        const y = 24 + i * 45;
+        return (
+          <g key={i}>
+            <Arrow
+              x1={200}
+              y1={69 + (i - 1) * 12}
+              x2={234}
+              y2={y}
+              tone={dead ? "bad" : "ok"}
+              dashed={dead}
+            />
+            <Box
+              x={236}
+              y={y - 15}
+              w={76}
+              h={30}
+              tone={dead ? "bad" : "ok"}
+              dashed={dead}
+              label={dead ? d("dead") : `${d("server")} ${i + 1}`}
+            />
+          </g>
+        );
+      })}
+      <L x={160} y={148} size={10}>
+        {d("note")}
+      </L>
+      <L x={160} y={166} size={10} tone="muted">
+        {d("note2")}
+      </L>
+    </Frame>
+  );
+}
+
 /** 보안 그룹: 들어오는 규칙(허용·막음), 나가는 것 */
 function SecurityGroup() {
   const d = useD("securityGroup");
@@ -731,6 +852,9 @@ const DIAGRAMS: Record<DiagramId, () => React.ReactNode> = {
   backupChain: BackupChain,
   replicationDr: ReplicationDr,
   sdn: Sdn,
+  router: Router,
+  floatingIp: FloatingIp,
+  loadBalancer: LoadBalancer,
   securityGroup: SecurityGroup,
   placement: Placement,
   storageSharing: StorageSharing,
