@@ -1,4 +1,4 @@
-<!-- 상태: 구현·main 합침(96-8 남음) -->
+<!-- 상태: 구현·main 합침(96-8은 2026-12-24) -->
 # Orbivisor 계획 96: 게스트 도구 — 에이전트 자동 설치와 Orbivisor 게스트 에이전트 구현 계획
 
 **Goal:** VM을 만들 때 게스트 에이전트를 운영체제별로 자동으로 깔고(A — 배포판 qemu-guest-agent 또는 도구 CD의 에이전트, 망이 끊겨도),
@@ -32,7 +32,7 @@ qemu-ga 규약을 그대로 말하면서 지표·앱 일관 훅·앱 건강을 �
 - [ ] `orbivisor-agent`가 qemu-ga 호환 명령으로 지금 기능(정보·얼리기·끄기·비밀번호·파일 복원)을 모두 돌림 — 96-5·96-6
 - [ ] 확장 지표·훅·건강이 보이고 쓰임 — 96-6·96-9
 - [ ] Windows x64·ARM64 MSI와 FreeBSD 바이너리가 도구 ISO에 듦(실기는 실험실) — 96-7
-- [ ] cloud-init 없는 Linux 템플릿에 넣은 에이전트가 첫 부팅에 답함 — 96-8
+- [x] cloud-init 없는 Linux 템플릿에 넣은 에이전트가 첫 부팅에 답함 — [96-8](2026-12-24-plan96-8-inject.md)
 - [ ] fmt·clippy·전체 Rust·웹 tsc·lint·vitest·svc01 일반 시험·탐침 `linux-kvm`·main CI
 
 ## 알고 받아들인 제한
@@ -58,7 +58,7 @@ qemu-ga 규약을 그대로 말하면서 지표·앱 일관 훅·앱 건강을 �
   같은 키를 덮으므로). ③ RHEL `/etc/sysconfig/qemu-ga`는 고치지 않음(게스트 정책을 몰래 넓히지 않음). ④ 마이그레이션은 받는 쪽 ISO 판 확인 대신 **설치 중
   409 `vm_busy`**(받는 쪽은 빈 도구 드라이브). ⑤ 에이전트 요청 줄 상한 2 MiB(파일 복원 1 MiB 조각의 base64), 서명 공개 키는 빌드 때 `ORBIVISOR_TOOLS_PUBKEY`.
   ⑥ 게스트 지표는 `GuestInfo`가 `Eq`라 정수(반올림 %·부하×100). ⑦ 작성기의 "cloud-init 이미지면 자동 설치 기본 켬"은 아직(폼 기본 끔).
-- **남은 것**: 96-8 cloud-init 없는 템플릿에 넣기, 탐침 `linux-kvm` e2e(실제 qemu-ga·에이전트·FIFREEZE),
+- **남은 것**: 탐침 `linux-kvm` e2e(실제 qemu-ga·에이전트·FIFREEZE),
   HA `guest_watch` 모드 `app`(설계 §5.3), 작성기 기본값, svc01 일반 시험·main 합치기.
 
 ### 96-7 (2026-12-10, 가지 `feat/plan96-win` → 합침 93942180)

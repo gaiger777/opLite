@@ -192,6 +192,7 @@
 - [계획 94: GPU — passthrough·vGPU·MIG·GPU 풀·노드 그룹·이동 길·모니터링](superpowers/plans/2026-12-08-plan94-gpu.md)
 - [계획 95: 데이터센터 GPU·NPU 모델별 호환](superpowers/plans/2026-12-09-plan95-accel.md)
 - [계획 96: 게스트 도구 — 에이전트 자동 설치와 Orbivisor 게스트 에이전트](superpowers/plans/2026-12-10-plan96-guest-tools.md)
+- [계획 96-8: cloud-init 없는 Linux 템플릿에 게스트 에이전트 넣기](superpowers/plans/2026-12-24-plan96-8-inject.md)
 - [계획 97: 풀 가져오기 폴더와 볼륨에서 만들기(웹)](superpowers/plans/2026-12-10-plan97-pool-import.md)
 - [계획 98: QEMU 보안 강화(seccomp·root 내리기·VM끼리 가르기)](superpowers/plans/2026-12-10-plan98-qemu-harden.md)
 - [계획 99: 부채널 막기와 메모리 오버헤드 줄이기](superpowers/plans/2026-12-14-plan99-side-channel-memory.md)
