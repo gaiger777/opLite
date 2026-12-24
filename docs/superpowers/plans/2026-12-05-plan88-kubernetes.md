@@ -1,4 +1,4 @@
-<!-- 상태: 설계·계획 작성(2026-12-05, 가지 feat/plan88-k8s) — 구현 전. 주인 물음 9개는 권고안으로 진행(설계 §18) -->
+<!-- 상태: 완료(88-1~88-11, main 600560ad, 2026-12-06) -->
 # Orbivisor 계획 88: 쿠버네티스 연동 — CSI 드라이버·클라우드 컨트롤러 매니저·Cluster API 공급자와 서버의 디스크 붙이기·볼륨 스냅샷·토큰 울타리 구현 계획
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task.

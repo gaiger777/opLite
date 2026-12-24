@@ -1,4 +1,4 @@
-<!-- 상태: 계획(2026-12-14) -->
+<!-- 상태: 완료(105-1~105-4, main 5c58867e + 96d96aa7, 실험실 확인 2026-12-14) -->
 # Orbivisor 계획 105: 호스트 신뢰 — 측정 부팅·TPM 원격 증명·IMA·서명 체인
 
 **Goal:** 노드 TPM quote를 리더가 검증해 관리자가 승인한 PCR과 견주고(trusted·untrusted·unapproved·unavailable·unknown), 설정

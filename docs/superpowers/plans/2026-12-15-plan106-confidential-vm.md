@@ -1,4 +1,4 @@
-<!-- 상태: 계획(2026-12-15) -->
+<!-- 상태: 완료(main 30aa115e + 1da0c017, 2026-12-15) — 실기 SEV-SNP·TDX 확인은 남음 -->
 # Orbivisor 계획 106: 기밀 VM — AMD SEV-SNP·Intel TDX
 
 **Goal:** VM 스펙 `confidential: sev-snp | tdx`로 게스트 메모리를 하이퍼바이저에게서 가린 VM을 QEMU 그대로 켜고, 노드가 SNP·TDX
