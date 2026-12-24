@@ -28,18 +28,18 @@ use std::time::{Duration, Instant};
 use common::{Daemon, eventually};
 use orbivisor_types::alert::{DEFAULT_RULE_LABEL, default_safety_rules};
 use orbivisor_types::node::{
-    AI_ASSISTANT, AI_MCP_CLIENT, AI_MCP_SERVER, AI_OPENAI_COMPATIBLE, ALERT_SAFETY, ALERT_SILENCE,
-    API_TOKEN_POLICY, AUDIT_CHAIN, BACKUP_API, CAPACITY_FORECAST, CEPH_CRUSH_TOPOLOGY,
-    CEPH_KEY_ROTATION, CEPH_LIFECYCLE, CEPH_MAINTENANCE, CEPH_POOL_CHANGE, CEPH_POOL_POLICY,
-    CLUSTER_UPGRADE, CONFIDENTIAL_VM, DEPLOY_GPUS, DISK_ENCRYPTION, DISK_MOVE, DPM,
-    ENCRYPTED_DISK_MOVE, FEATURES, FOLDER_HOSTS, FOLDER_WORKSPACES, FREE_PAGE_REPORTING, GPU,
+    AI_ASSISTANT, AI_LOG_TOOLS, AI_MCP_CLIENT, AI_MCP_SERVER, AI_OPENAI_COMPATIBLE, ALERT_SAFETY,
+    ALERT_SILENCE, API_TOKEN_POLICY, AUDIT_CHAIN, BACKUP_API, CAPACITY_FORECAST,
+    CEPH_CRUSH_TOPOLOGY, CEPH_KEY_ROTATION, CEPH_LIFECYCLE, CEPH_MAINTENANCE, CEPH_POOL_CHANGE,
+    CEPH_POOL_POLICY, CLUSTER_UPGRADE, CONFIDENTIAL_VM, DEPLOY_GPUS, DISK_ENCRYPTION, DISK_MOVE,
+    DPM, ENCRYPTED_DISK_MOVE, FEATURES, FOLDER_HOSTS, FOLDER_WORKSPACES, FREE_PAGE_REPORTING, GPU,
     GPU_DEFAULT_POLICY, GUEST_AGENT_UPDATE, GUEST_TOOLS, GUEST_TOOLS_RERUN, HA_FLAP,
     HA_LIVE_ENABLE, HARDENED_VM, HARDWARE_HEALTH, HOST_RESERVE, HOST_TRUST, IMAGE_LIBRARY,
     KERNEL_IPAM, LICENSE_KEYS, LIVE_NIC_IP, LOCKDOWN, LOGIN_POLICY, METRICS_STREAM,
     MIGRATE_MACHINE_PIN, NETWORK_ZONES, NIC_ALLOWED_ADDRESSES, NIC_MULTIQUEUE, NODE_LOGS, OVN_CA,
-    PDU_POWER, POOL_IMPORT_FILES, POWER_METRICS, RECOVERY_CHECK, ROUTER_POLICIES, RULE_BUILDER,
-    SDN_BUILTIN, SECURITY_ADVISORIES, SHARED_DISKS, SINGLE_VOTER, SPACES_ONLY, STATE_BACKUP,
-    USAGE_ENERGY, VM_BATCH, VM_SERIAL_LOG, VOLUME_WIPE,
+    PDU_POWER, POOL_IMPORT_FILES, POWER_METRICS, RECOVERY_CHECK, RESTORE_RUNNING_ON,
+    ROUTER_POLICIES, RULE_BUILDER, SDN_BUILTIN, SECURITY_ADVISORIES, SHARED_DISKS, SINGLE_VOTER,
+    SPACES_ONLY, STATE_BACKUP, USAGE_ENERGY, VM_BATCH, VM_SERIAL_LOG, VOLUME_WIPE,
 };
 use serde_json::Value;
 
@@ -138,7 +138,7 @@ const MIXED_CHECKED: &[&str] = &[
     GUEST_AGENT_UPDATE,
     // 계획 141: 섞인 판의 다시 깔기는 표 없이(옛 노드가 상태를 풀 수 있게)
     GUEST_TOOLS_RERUN,
-    // 2026-12-21: 설정 `voters` 1이 섞인 판에서 409(옛 노드는 1을 모르고 기본 5로 본다)
+    // 2026-12-21: 옛 노드는 투표 멤버 상한 1을 모른다. 설정 `voters` 1은 400(계획 142-4 — 3·5만)
     SINGLE_VOTER,
     // 계획 143-4: 섞인 판에서는 옛 노드가 기능을 알리지 않아 QEMU 판 사이 라이브 이동을 받지 않는다(같은 판만)
     MIGRATE_MACHINE_PIN,
@@ -150,6 +150,10 @@ const MIXED_CHECKED: &[&str] = &[
     ENCRYPTED_DISK_MOVE,
     // 계획 147: 노드의 호스트 예약 메모리 설정이 섞인 판에서 409
     HOST_RESERVE,
+    // 계획 138-4: AI 도우미의 도구 묶음 `logs` 켜기가 섞인 판에서 409(2026-12-24 판 건너뛰기 시험이 빠진 단언을 찾음)
+    AI_LOG_TOOLS,
+    // 계획 143 남은 빈틈: 옛 노드가 기능을 알리지 않아 복구 보류에 `running_on`을 적지 않는다(위와 같이 찾음)
+    RESTORE_RUNNING_ON,
 ];
 
 /// 저장소 개발 키로 서명한 노드 기준 `opl2` 키(1년)
@@ -762,6 +766,8 @@ async fn rolling_upgrade_from_the_previous_build() {
     let state_backup_is_new = new.contains(&STATE_BACKUP);
     let encrypted_move_is_new = new.contains(&ENCRYPTED_DISK_MOVE);
     let host_reserve_is_new = new.contains(&HOST_RESERVE);
+    let ai_logs_is_new = new.contains(&AI_LOG_TOOLS);
+    let running_on_is_new = new.contains(&RESTORE_RUNNING_ON);
     let kept = snapshot(&nodes[0]).await;
     check_reads_and_writes(&nodes, "old", &kept, &token).await;
 
@@ -1510,8 +1516,8 @@ async fn rolling_upgrade_from_the_previous_build() {
             assert_eq!(body["code"], "cluster_upgrading", "{step}: {body}");
         }
         if i + 1 < nodes.len() && single_voter_is_new {
-            // 섞인 판: 옛 노드는 투표 멤버 상한 1을 모르고 기본(5)으로 보므로 새 노드가 설정 `voters` 1을 409 `cluster_upgrading`으로
-            // 거절한다.
+            // 옛 노드는 투표 멤버 상한 1을 모른다. 계획 142-4부터 설정은 3·5만 받으므로(노드 2대는 저절로) 섞인 판에서도 1은
+            // 400으로 거절되어 저장되지 않는다.
             let (status, body) = patch_api(
                 &nodes[i],
                 &token,
@@ -1519,8 +1525,41 @@ async fn rolling_upgrade_from_the_previous_build() {
                 serde_json::json!({"voters": 1}),
             )
             .await;
+            assert_eq!(status, reqwest::StatusCode::BAD_REQUEST, "{step}: {body}");
+            assert_eq!(body["code"], "invalid_request", "{step}: {body}");
+        }
+        if i + 1 < nodes.len() && ai_logs_is_new {
+            // 섞인 판: 옛 노드는 도구 묶음 `logs`를 풀지 못하므로 새 노드가 켜기를 409 `cluster_upgrading`으로 거절한다
+            // (계획 138-4).
+            let resp = reqwest::Client::builder()
+                .tls_danger_accept_invalid_certs(true)
+                .build()
+                .unwrap()
+                .put(format!("{}/api/v1/ai/settings", nodes[i].server()))
+                .bearer_auth(&token)
+                .json(&serde_json::json!({ "tools": ["inventory", "logs"] }))
+                .send()
+                .await
+                .unwrap();
+            let status = resp.status();
+            let body: Value = resp.json().await.unwrap_or(Value::Null);
             assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");
             assert_eq!(body["code"], "cluster_upgrading", "{step}: {body}");
+        }
+        if i + 1 < nodes.len() && running_on_is_new {
+            // 섞인 판: 옛 노드는 `RestoreHold.running_on`을 풀지 못하므로 기능을 알리지 않고, 새 노드는 모든 멤버가 알릴 때만
+            // 적는다(계획 143 — reconciler의 `restore_hold.rs`가 적기를 본다). 새 노드는 알린다.
+            let old_node = &nodes[nodes.len() - 1];
+            let old = features_of(&nodes[i], &old_node.name).await;
+            assert!(
+                !old.iter().any(|f| f == RESTORE_RUNNING_ON),
+                "{step}: {old:?}"
+            );
+            let new = features_of(&nodes[i], &nodes[i].name).await;
+            assert!(
+                new.iter().any(|f| f == RESTORE_RUNNING_ON),
+                "{step}: {new:?}"
+            );
         }
         if i + 1 < nodes.len() && machine_pin_is_new {
             // 섞인 판: 옛 노드는 판 있는 머신 꼴을 모르므로 기능을 알리지 않고, 받는 쪽은 모든 노드가 알릴 때만 다른 QEMU 판
@@ -1550,9 +1589,10 @@ async fn rolling_upgrade_from_the_previous_build() {
             assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");
             assert_eq!(body["code"], "cluster_upgrading", "{step}: {body}");
         }
-        if i + 1 < nodes.len() && tools_rerun_is_new {
+        if i + 1 < nodes.len() && tools_rerun_is_new && !guest_tools_is_new {
             // 섞인 판: 옛 노드는 `GuestToolsStatus.reinstall`을 풀지 못하므로 다시 깔기는 표 없이 `pending`만 쓰고(계획 141),
             // 옛 노드도 그 VM을 읽는다.
+            // 게스트 도구도 새 기능이면(앞 판이 계획 96 앞) 자동 설치 자체가 409다 — 위 `guest_tools_is_new`가 본다.
             let vm = format!("rerun-{step}");
             let (status, body) = post_api(
                 &nodes[i],

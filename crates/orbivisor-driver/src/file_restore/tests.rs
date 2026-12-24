@@ -806,6 +806,13 @@ async fn sweep_stops_leftover_helpers_and_removes_their_files() {
         .spawn()
         .unwrap();
     std::fs::write(paths_b.pid_file(), helper_b.id().to_string()).unwrap();
+    // spawn은 exec이 끝나기 조금 앞에 돌아온다: 그 사이 `/proc/<pid>/cmdline`이 비어 치우기가 도우미를 남의
+    // 프로세스로 보고 죽이지 않았다(svc01에서 600초 뒤 스스로 끝나 가끔 실패).
+    for (pid, id) in [(helper.id(), id), (helper_b.id(), id_b)] {
+        let shown =
+            || crate::tpm::process_cmdline(pid).is_some_and(|c| c.contains(&id.to_string()));
+        assert!(crate::qemu::wait_until(Duration::from_secs(10), shown).await);
+    }
 
     assert_eq!(sweep_leftovers(&run, &state, false).await, 2);
     // 리뷰 1(GitHub file-restore 실패): 다른 opld의 도우미·디렉터리·scope는 건드리지 않는다.
