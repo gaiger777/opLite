@@ -1135,15 +1135,18 @@ fn change_autoscale(lb: &LoadBalancer, spec: &mut LoadBalancerSpec) -> Result<()
         (Some(old), Some(new)) if old.source != new.source && !state.clones.is_empty() => {
             return Err(has_clones(state.clones.len()));
         }
-        (None, Some(_)) => {
-            return Err(ApiError::conflict(
-                "autoscale_busy",
-                "the previous autoscale settings are still being cleared; try again in a few seconds",
-            ));
-        }
+        (None, Some(_)) => return Err(still_clearing()),
         _ => {}
     }
     Ok(())
+}
+
+/// 없앤 뒤 리더가 복제를 보통 멤버로 넘기는 몇 초 동안
+fn still_clearing() -> ApiError {
+    ApiError::conflict(
+        "autoscale_busy",
+        "the previous autoscale settings are still being cleared; try again in a few seconds",
+    )
 }
 
 fn has_clones(n: usize) -> ApiError {
@@ -1459,7 +1462,8 @@ pub async fn patch_load_balancer(
     ))
 }
 
-/// 부하 분산기를 지운다(언제든 — VIP·바깥 VIP·건강 검사 주소가 풀린다). 자동 확장의 복제가 있으면 409 `autoscale_has_clones`.
+/// 부하 분산기를 지운다(언제든 — VIP·바깥 VIP·건강 검사 주소가 풀린다). 자동 확장의 복제가 있으면 409 `autoscale_has_clones`,
+/// 없앤 직후 몇 초는 409 `autoscale_busy`.
 #[utoipa::path(delete, path = "/load-balancers/{key}", tag = "load-balancers",
     params(("key" = String, Path, description = "id or name"), ("If-Match" = Option<u64>, Header)),
     responses((status = 204, description = "Deleted"), (status = "4XX", body = crate::error::ErrorBody)))]
@@ -1472,7 +1476,10 @@ pub async fn delete_load_balancer(
     let lb = lookup::<LoadBalancerSpec>(&state.cluster, &key)?;
     let clones = lb.status.autoscale.as_ref().map_or(0, |a| a.clones.len());
     if clones > 0 {
-        return Err(has_clones(clones));
+        return Err(match lb.spec.autoscale {
+            Some(_) => has_clones(clones),
+            None => still_clearing(),
+        });
     }
     // 읽은 뒤에 자동 확장이 복제를 시작했으면 지우지 않게 읽은 리비전으로 지운다.
     let revision = if_match(&headers)?.or(lb.spec.autoscale.as_ref().map(|_| lb.revision));

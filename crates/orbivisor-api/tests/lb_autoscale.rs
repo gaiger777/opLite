@@ -549,6 +549,11 @@ async fn turning_it_off_keeps_the_clones_as_members() {
         StatusCode::CONFLICT,
         "autoscale_busy",
     );
+    refused(
+        rig.admin.delete("/load-balancers/front").await,
+        StatusCode::CONFLICT,
+        "autoscale_busy",
+    );
     rig.after(10).await;
     assert!(rig.lb().status.autoscale.is_none());
     rig.load.set(1.0);
