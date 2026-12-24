@@ -272,7 +272,7 @@ export function LoadBalancersPage() {
         empty={t("lb.empty.title")}
         emptyState={
           <EmptyState
-            diagram="sdn"
+            diagram="loadBalancer"
             help="lb.page"
             title={t("lb.empty.title")}
             description={t("lb.empty.description")}

@@ -233,7 +233,7 @@ export function RoutersPage() {
         empty={t("router.empty.title")}
         emptyState={
           <EmptyState
-            diagram="sdn"
+            diagram="router"
             help="routers.page"
             title={t("router.empty.title")}
             description={t("router.empty.description")}
