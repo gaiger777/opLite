@@ -329,7 +329,7 @@ enum UsageRead {
 /// 노드별로 묶은 도는 VM(`groups`: 노드 id → VM id)의 점을 VM마다 끝에서 `last`개까지 읽는다(노드마다 동시에 `FAN_OUT`개
 /// 까지). 돌려주는 것: VM마다 (상태, 점), 닿지 않은 노드·옛 노드의 이름. 꺼진 것으로 기록되었거나 멤버가 아닌 노드는
 /// 묻지 않고 닿지 않는 노드다.
-async fn read_vm_usage(
+pub(crate) async fn read_vm_usage(
     state: &AppState,
     groups: &BTreeMap<Uuid, Vec<Uuid>>,
     since: Option<i64>,
@@ -430,7 +430,9 @@ async fn read_vm_usage(
 }
 
 /// 도는 VM을 노드별로 묶는다(QEMU가 있는 단계이고 상태에 노드가 있는 VM만).
-fn running_by_node<'a>(vms: impl IntoIterator<Item = &'a Vm>) -> BTreeMap<Uuid, Vec<Uuid>> {
+pub(crate) fn running_by_node<'a>(
+    vms: impl IntoIterator<Item = &'a Vm>,
+) -> BTreeMap<Uuid, Vec<Uuid>> {
     let mut groups: BTreeMap<Uuid, Vec<Uuid>> = BTreeMap::new();
     for vm in vms {
         if let (true, Some(node)) = (has_qemu(vm.status.phase), vm.status.node) {

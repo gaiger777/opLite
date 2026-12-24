@@ -92,6 +92,7 @@ mod janitor;
 pub mod key_providers;
 pub mod key_ring;
 pub mod kmip;
+mod lb_autoscale;
 pub mod ldap;
 pub mod limit;
 mod load_balancers;
@@ -238,6 +239,7 @@ pub use ip_transition::{
 };
 pub use janitor::{ClusterJanitor, ClusterJanitorConfig};
 pub use key_ring::{KeyRing, KeyRingKeeper, KeyRingKeeperConfig};
+pub use lb_autoscale::{AUTOSCALE_INTERVAL, AutoscaleKeeper, AutoscaleTicker};
 pub use overcommit_api::install_new_cluster_overcommit;
 pub use ovn_sync::{
     OvnSync, OvnSyncConfig, OvnSyncer, OvnTransport, SyncOutcome, client_tls as ovn_client_tls,

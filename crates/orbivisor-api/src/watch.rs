@@ -303,6 +303,13 @@ impl Filter {
             &mut event
         {
             match kind {
+                // 원본 VM을 읽을 수 없으면 자동 확장의 복제 목록(계획 156)
+                Kind::LoadBalancer => crate::load_balancers::redact_json(
+                    &self.state,
+                    &self.principal,
+                    &resource.spec,
+                    &mut resource.status,
+                ),
                 Kind::AcmeAccount => orbivisor_types::acme::redact_account_json(&mut resource.spec),
                 Kind::AcmeDns => orbivisor_types::acme::redact_dns_json(&mut resource.spec),
                 Kind::AiAssistant => orbivisor_types::ai::redact_json(&mut resource.spec),

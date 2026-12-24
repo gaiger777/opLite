@@ -15,6 +15,8 @@ pub const MAX_CLONES: u8 = 32;
 pub const MAX_MINUTES: u8 = 60;
 /// 메모리 조건을 켰을 때 이어진 시간의 하한(분) — 게스트 메모리는 60초마다 모은다
 pub const MIN_MEMORY_MINUTES: u8 = 3;
+/// 복제 VM의 레이블: 그것을 만든 복제 Task의 id
+pub const AUTOSCALE_LABEL: &str = "orbivisor.io/autoscale";
 /// 상태에 남기는 최근 일의 수
 pub const MAX_EVENTS: usize = 20;
 
@@ -168,12 +170,6 @@ impl LbAutoscale {
 pub struct LbAutoscaleState {
     /// 만든 차례의 복제 VM. 이 목록에 있는 VM만 지운다.
     pub clones: Vec<AutoscaleClone>,
-    /// 지울 임시 스냅샷(id)
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub stale_snapshots: Vec<Uuid>,
-    /// 지운 복제가 남긴, 지울 볼륨(id)
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub stale_volumes: Vec<Uuid>,
     /// 이 때(유닉스 초)까지 새로 늘리거나 줄이지 않는다.
     pub cooldown_until: u64,
     /// 이어진 실패 수와 다시 해 볼 때(유닉스 초), 마지막 까닭
@@ -189,12 +185,9 @@ pub struct LbAutoscaleState {
 impl LbAutoscaleState {
     /// 만들거나 지우는 일이 끝나지 않았다.
     pub fn busy(&self) -> bool {
-        !self.stale_snapshots.is_empty()
-            || !self.stale_volumes.is_empty()
-            || self
-                .clones
-                .iter()
-                .any(|c| !matches!(c.phase, ClonePhase::InService | ClonePhase::Held))
+        self.clones
+            .iter()
+            .any(|c| !matches!(c.phase, ClonePhase::InService | ClonePhase::Held))
     }
 
     pub fn push_event(&mut self, at: u64, kind: AutoscaleEventKind, vm: &str, detail: String) {
@@ -215,6 +208,8 @@ impl LbAutoscaleState {
 pub struct AutoscaleClone {
     /// VM 이름(만들기 전에 정한다)
     pub name: String,
+    /// 복제 Task(만들기 전에 정한다). 복제 VM의 레이블 [`AUTOSCALE_LABEL`]도 이 값이다.
+    pub task: Uuid,
     /// VM id(만든 뒤)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
@@ -247,7 +242,7 @@ pub struct MacPair {
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum ClonePhase {
-    /// 임시 스냅샷을 만들고 복제하는 중
+    /// 복제하는 중(복제 Task)
     Preparing,
     /// 켜지기와 준비 시간을 기다린다.
     Starting,
@@ -546,6 +541,7 @@ mod tests {
         lb.status.autoscale = Some(LbAutoscaleState {
             clones: vec![AutoscaleClone {
                 name: "web1-as-1".into(),
+                task: Uuid::from_u128(8),
                 vm: Some(Uuid::from_u128(9)),
                 macs: vec![MacPair {
                     source: "52:54:00:00:00:01".parse().unwrap(),

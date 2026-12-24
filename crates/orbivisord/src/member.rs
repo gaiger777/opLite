@@ -253,6 +253,8 @@ struct Services {
     /// 리더가 DPM대로 한가한 노드를 대기에 넣고 필요하면 깨운다(계획 93-6).
     power: orbivisor_api::PowerManager,
     pdu: orbivisor_api::pdu::poller::PduPoller,
+    /// 리더가 부하 분산기의 자동 확장·축소를 한다(계획 156).
+    autoscale: orbivisor_api::AutoscaleKeeper,
     /// ACME HTTP-01 리스너(`[api] http_listen`이 없으면 없다)
     http01: Option<orbivisor_api::acme::http01::Http01Server>,
     /// 리더가 SDN 네트워크를 OVN NB에 맞추고 지운 노드의 SB chassis를 지운다(계획 65).
@@ -359,6 +361,7 @@ impl Services {
         self.audit_anchor.shutdown().await;
         self.power.shutdown().await;
         self.pdu.shutdown().await;
+        self.autoscale.shutdown().await;
         if let Some(h) = self.http01 {
             h.shutdown().await;
         }
@@ -1576,6 +1579,10 @@ impl Member {
         let pdu = on(&rt.work, || {
             orbivisor_api::pdu::poller::PduPoller::spawn(state.clone(), config.pdu_tick())
         });
+        // 부하 분산 자동 확장·축소(계획 156)
+        let autoscale = on(&rt.work, || {
+            orbivisor_api::AutoscaleKeeper::spawn(state.clone(), orbivisor_api::AUTOSCALE_INTERVAL)
+        });
         let http01 = match http01_listener {
             Some(l) => Some(on(&rt.api, || {
                 orbivisor_api::acme::http01::Http01Server::spawn(
@@ -1715,6 +1722,7 @@ impl Member {
                 audit_anchor,
                 power,
                 pdu,
+                autoscale,
                 http01,
                 ovn_sync,
                 telemetry,

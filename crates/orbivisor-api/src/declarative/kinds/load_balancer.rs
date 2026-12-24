@@ -30,8 +30,13 @@ use crate::state::AppState;
 
 pub(crate) struct LbAdapter;
 
-/// 리스너 멤버의 `vm` 값마다 `f`
+/// 리스너 멤버의 `vm`과 자동 확장의 원본(`autoscale.source`) 값마다 `f`
 fn map_member_vms(spec: &mut Value, f: impl Fn(&str) -> String) {
+    if let Some(source) = spec.pointer_mut("/autoscale/source")
+        && let Some(s) = source.as_str().map(str::to_string)
+    {
+        *source = Value::String(f(&s));
+    }
     let Some(listeners) = spec.get_mut("listeners").and_then(Value::as_array_mut) else {
         return;
     };
@@ -130,6 +135,12 @@ impl Adapter for LbAdapter {
         {
             obj.insert("vip".into(), v.clone());
         }
+        // 매니페스트에 자동 확장이 없으면 지금 설정을 둔다(없애려면 `null`을 적는다, 계획 156).
+        if declared.get("autoscale").is_none()
+            && let Some(a) = live.get("autoscale")
+        {
+            obj.insert("autoscale".into(), a.clone());
+        }
         if let Some(m) = live.get("monitors") {
             obj.insert("monitors".into(), m.clone());
         }
@@ -158,6 +169,7 @@ impl Adapter for LbAdapter {
             "external",
             "listeners",
             "affinity_secs",
+            "autoscale",
             "monitors",
         ])
     }

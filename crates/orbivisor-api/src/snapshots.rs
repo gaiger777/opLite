@@ -92,7 +92,7 @@ pub struct DiskReserve {
     pub grow_bytes: u64,
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Default, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CloneRequest {
     /// 새 VM의 이름
@@ -1200,7 +1200,25 @@ pub async fn clone_vm(
     Path(key): Path<String>,
     Json(req): Json<CloneRequest>,
 ) -> Result<(StatusCode, Json<Task>), ApiError> {
-    // 원본의 `vm.clone`은 경로표가 봤다. 새 VM의 폴더·풀·네트워크는 아래에서 본다.
+    let vm = lookup::<VmSpec>(&state.cluster, &key)?;
+    check_not_busy(&state, &vm)?;
+    let (op, node, detail) = plan_clone(&state, Some(&principal), &vm, req)?;
+    let mut task = create_task(&state.cluster, op, vm.id, node).await?;
+    // 요청한 주체(VM 쓰기 권한)가 준 값이다.
+    crate::volumes::public_task(&mut task, true);
+    audit.detail(detail);
+    Ok((StatusCode::ACCEPTED, Json(task)))
+}
+
+/// 복제 요청 `req`를 검사해 Task의 동작·노드와 감사 설명을 만든다. `principal`이 없으면(자동 확장 — 설정할 때 이 함수로
+/// 권한을 봤다, 계획 156) 권한은 보지 않는다. 할당량은 마지막에 본다.
+pub(crate) fn plan_clone(
+    state: &AppState,
+    principal: Option<&Principal>,
+    vm: &Vm,
+    req: CloneRequest,
+) -> Result<(TaskOp, Uuid, String), ApiError> {
+    // 원본의 `vm.clone`은 부른 쪽이 봤다. 새 VM의 폴더·풀·네트워크는 아래에서 본다.
     // 새 칸은 옛 노드가 풀지 못한다(계획 58). 기능 검사는 검증보다 먼저다.
     if req.deploys() {
         require_feature(&state.cluster, TEMPLATES)?;
@@ -1215,7 +1233,6 @@ pub async fn clone_vm(
         require_feature(&state.cluster, orbivisor_types::node::DEPLOY_GPUS)?;
     }
     check_name(&req.name)?;
-    let vm = lookup::<VmSpec>(&state.cluster, &key)?;
     // 이름이 그새 쓰이면 Task가 VM을 만들 때 실패한다.
     if state.cluster.get_by_name::<VmSpec>(&req.name)?.is_some() {
         return Err(ApiError::conflict(
@@ -1223,10 +1240,9 @@ pub async fn clone_vm(
             format!("VM {:?} already exists", req.name),
         ));
     }
-    check_not_busy(&state, &vm)?;
     let (snapshot, spec) = match &req.snapshot {
         Some(key) => {
-            let snapshot = find_snapshot(&state, &vm, key)?;
+            let snapshot = find_snapshot(state, vm, key)?;
             check_ready(&snapshot)?;
             (Some(snapshot.id), snapshot.spec.vm_spec)
         }
@@ -1237,23 +1253,23 @@ pub async fn clone_vm(
     let auto_snapshot = if snapshot.is_some() || vm.spec.template {
         false
     } else {
-        match check_auto_snapshot(&state, &principal, &vm) {
+        match check_auto_snapshot(state, principal, vm) {
             Ok(()) => true,
-            Err(_) if is_stopped(&vm) => false,
+            Err(_) if is_stopped(vm) => false,
             Err(e) => return Err(e),
         }
     };
     if req.linked == Some(true) && (!vm.spec.template || snapshot.is_some()) {
         return Err(ApiError::bad_request(LINKED_ONLY_FROM_TEMPLATES));
     }
-    let node = template_node(&state, &vm);
+    let node = template_node(state, vm);
     let target = match &req.pool {
         Some(name) => {
             let pool = state
                 .cluster
                 .get_by_name::<StoragePoolSpec>(name)?
                 .ok_or_else(|| ApiError::bad_request(format!("storage pool {name:?} not found")))?;
-            check_pool_on(&state, &pool, node, || {
+            check_pool_on(state, &pool, node, || {
                 format!(
                     "storage pool {name:?} is not available on the node holding VM {:?}",
                     vm.name
@@ -1288,13 +1304,19 @@ pub async fn clone_vm(
         }
     }
     if let Some(flags) = &req.cpu_flags {
-        crate::cpu::check_flag_privilege(&state, &principal, flags, &spec.cpu.flags)?;
+        if let Some(p) = principal {
+            crate::cpu::check_flag_privilege(state, p, flags, &spec.cpu.flags)?;
+        }
     }
-    let overrides = overrides(&state, &vm, &spec, &req, &disks, target.as_ref(), node)?;
+    let overrides = overrides(state, vm, &spec, &req, &disks, target.as_ref(), node)?;
     let overrides = with_k8s_fields(
         overrides,
         &req,
-        crate::fence::of(&state, &principal)?.as_ref(),
+        match principal {
+            Some(p) => crate::fence::of(state, p)?,
+            None => None,
+        }
+        .as_ref(),
     )?;
     let source = spec.clone();
     let spec = match &overrides {
@@ -1317,11 +1339,13 @@ pub async fn clone_vm(
             )));
         }
     }
-    check_nic_qos(&state, &spec)?;
-    check_security_groups(&state, &spec)?;
-    state
-        .authz
-        .require_new(&principal, Privilege::VmCreate, Kind::Vm, spec.folder)?;
+    check_nic_qos(state, &spec)?;
+    check_security_groups(state, &spec)?;
+    if let Some(principal) = principal {
+        state
+            .authz
+            .require_new(principal, Privilege::VmCreate, Kind::Vm, spec.folder)?;
+    }
     // 배포가 준 GPU 청구: 풀·프로필 규칙(VM 만들기와 같은 검사), 바꾼 청구만 `gpu.use`·`allowed_folders`(물려받으면 보지 않는다)
     if req.gpus.is_some() {
         let pools = state.cluster.list::<orbivisor_types::gpu::GpuPoolSpec>()?.1;
@@ -1330,33 +1354,37 @@ pub async fn clone_vm(
         })
         .map_err(|e| ApiError::bad_request(e.to_string()))?;
     }
-    crate::vms::check_gpu_use(&state, &principal, &spec, Some(&source))?;
-    crate::vms::check_node_group_use(&state, &principal, &spec, Some(&source))?;
-    // 전용 CPU·hugepages VM을 만들면 새 폴더의 `vm.dedicated`(원본에서 물려받아도, 계획 64)
-    crate::numa::require_privilege(
-        &state,
-        &principal,
-        orbivisor_types::numa::uses_host_resources(&spec),
-        spec.folder,
-    )?;
-    state
-        .authz
-        .require_networks(&principal, spec.nics.iter().map(|n| n.network.as_str()))?;
-    // 복제본이 원본(템플릿)의 허용 주소를 가져오면 그 네트워크의 `network.config`(계획 139-2 — 새 VM이라 물려받아도 본다)
-    crate::vms::check_allowed_addresses(&state, &principal, &spec, None)?;
+    if let Some(principal) = principal {
+        crate::vms::check_gpu_use(state, principal, &spec, Some(&source))?;
+        crate::vms::check_node_group_use(state, principal, &spec, Some(&source))?;
+        // 전용 CPU·hugepages VM을 만들면 새 폴더의 `vm.dedicated`(원본에서 물려받아도, 계획 64)
+        crate::numa::require_privilege(
+            state,
+            principal,
+            orbivisor_types::numa::uses_host_resources(&spec),
+            spec.folder,
+        )?;
+        state
+            .authz
+            .require_networks(principal, spec.nics.iter().map(|n| n.network.as_str()))?;
+        // 복제본이 원본(템플릿)의 허용 주소를 가져오면 그 네트워크의 `network.config`(계획 139-2 — 새 VM이라 물려받아도 본다)
+        crate::vms::check_allowed_addresses(state, principal, &spec, None)?;
+    }
     // 준 SDN 주소(계획 65 §12)는 권한을 본 뒤에 미리 본다(리뷰 1 I-2, Task가 만들 때 다시 본다).
     crate::ipam::check_requested(
         &state.cluster,
         &spec,
         &req.ips,
-        &crate::ipam::readable(&state, Some(&principal)),
-        crate::ipam::chooses_any_ip(&state, Some(&principal)),
+        &crate::ipam::readable(state, principal),
+        crate::ipam::chooses_any_ip(state, principal),
     )?;
-    match &target {
-        Some(pool) => state.authz.require_pool(&principal, &pool.name)?,
-        None => {
-            for (_, pool) in &disks {
-                state.authz.require_pool(&principal, &pool.name)?;
+    if let Some(principal) = principal {
+        match &target {
+            Some(pool) => state.authz.require_pool(principal, &pool.name)?,
+            None => {
+                for (_, pool) in &disks {
+                    state.authz.require_pool(principal, &pool.name)?;
+                }
             }
         }
     }
@@ -1418,22 +1446,21 @@ pub async fn clone_vm(
         overrides: overrides.map(Box::new),
         auto_snapshot,
     };
-    let mut task = create_task(&state.cluster, op, vm.id, node).await?;
-    // 요청한 주체(VM 쓰기 권한)가 준 값이다.
-    crate::volumes::public_task(&mut task, true);
-    audit.detail(detail);
-    Ok((StatusCode::ACCEPTED, Json(task)))
+    Ok((op, node, detail))
 }
 
 /// 복제가 쓸 임시 스냅샷(메모리 없음)을 찍을 수 있는지
-fn check_auto_snapshot(state: &AppState, principal: &Principal, vm: &Vm) -> Result<(), ApiError> {
+fn check_auto_snapshot(
+    state: &AppState,
+    principal: Option<&Principal>,
+    vm: &Vm,
+) -> Result<(), ApiError> {
     require_feature(&state.cluster, orbivisor_types::node::CLONE_SNAPSHOT)?;
     // 울타리 토큰(계획 88)은 울타리 밖의 원본을 읽을 수만 있다: 스냅샷은 도는 게스트를 잠깐 멈춘다.
-    crate::fence::require_inside(
-        crate::fence::of(state, principal)?.as_ref(),
-        &format!("VM {:?}", vm.name),
-        &vm.labels,
-    )?;
+    if let Some(p) = principal {
+        let fence = crate::fence::of(state, p)?;
+        crate::fence::require_inside(fence.as_ref(), &format!("VM {:?}", vm.name), &vm.labels)?;
+    }
     crate::shared_disks::refuse_shared(vm, "cloning")?;
     plan_create(state, vm, Some(false), false).map(|_| ())
 }
