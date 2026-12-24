@@ -238,6 +238,10 @@ pub(crate) async fn create_task_with_id(
     if op.needs_vm_export() {
         crate::cluster::require_feature(cluster, orbivisor_types::node::VM_EXPORT)?;
     }
+    // 업데이트 묶음 Task도 옛 노드가 풀지 못한다(계획 152).
+    if op.needs_update_bundles() {
+        crate::cluster::require_feature(cluster, orbivisor_types::node::UPDATE_BUNDLES)?;
+    }
     // 볼륨 스냅샷·복사 Task도 옛 노드가 풀지 못한다(계획 88).
     if op.needs_volume_snapshots() {
         crate::cluster::require_feature(cluster, orbivisor_types::node::VOLUME_SNAPSHOTS)?;
@@ -430,6 +434,8 @@ pub struct TaskRunnerConfig {
     pub host_power: Option<Arc<dyn orbivisor_driver::HostPower>>,
     /// orbivisord 다시 켜기·재부팅(계획 118 `node-restart`). 없으면 그 Task는 실패한다.
     pub restart: Option<restart::RestartMethod>,
+    /// 업데이트 묶음 준비·설치(계획 152). 없으면 그 Task는 실패한다.
+    pub bundles: Option<Arc<crate::update_bundles::BundleInstaller>>,
     /// 시험 빌드(계획 118 `rolling-it`): 꾸러미 Task(`node-upgrade`)를 apt 대신 흉내 낸다 — 이 파일이 있으면 실패한다.
     pub fake_upgrade: Option<PathBuf>,
     /// 이동 입장 제어(계획 118)가 줄을 다시 보는 간격(기본 1초)
@@ -491,6 +497,7 @@ impl TaskRunnerConfig {
             wake: None,
             host_power: None,
             restart: None,
+            bundles: None,
             fake_upgrade: None,
             admission_poll: Duration::from_secs(1),
             migration_progress_interval: Duration::from_secs(5),
@@ -1113,6 +1120,9 @@ fn start(
         let resumes = matches!(
             task.spec.op,
             TaskOp::NodeUpgrade
+                | TaskOp::NodePackageInstall { .. }
+                // 다시 해도 같다(받은 파일은 해시로 보고 건너뛴다).
+                | TaskOp::NodeUpdatePrepare { .. }
                 | TaskOp::NetworkMigrate { .. }
                 | TaskOp::BackupLiveRestore { .. }
                 | TaskOp::VmwareSync { .. }
@@ -1155,6 +1165,9 @@ async fn execute(ctx: &Ctx, task: Task, resume: bool) {
             | TaskOp::BackupReplicate { .. }
             | TaskOp::VmImport { .. }
             | TaskOp::NodeUpgrade
+            | TaskOp::NodePackageInstall { .. }
+            // 패키지 크기만큼 걸린다(전송이 멈추면·설치 시험이 길면 스스로 끝낸다).
+            | TaskOp::NodeUpdatePrepare { .. }
             | TaskOp::NodeDrain
             | TaskOp::VmReplicate { .. }
             | TaskOp::VolumeDownload { .. }
@@ -1638,7 +1651,9 @@ async fn perform(ctx: &Ctx, task: &Task, resume: bool) -> Result<Option<String>,
             Some(updates) => Box::pin(updates.refresh_waiting(&ctx.cluster, ctx.config.node)).await,
             None => Err("updates are not enabled on this node".into()),
         },
-        TaskOp::NodeUpgrade if ctx.config.fake_upgrade.is_some() => {
+        TaskOp::NodeUpgrade | TaskOp::NodePackageInstall { .. }
+            if ctx.config.fake_upgrade.is_some() =>
+        {
             Box::pin(restart::fake_upgrade(ctx)).await
         }
         TaskOp::NodeRestart { reboot } => {
@@ -1649,6 +1664,14 @@ async fn perform(ctx: &Ctx, task: &Task, resume: bool) -> Result<Option<String>,
                 Box::pin(updates.upgrade(&ctx.cluster, ctx.config.node, task.id, resume)).await
             }
             None => Err("updates are not enabled on this node".into()),
+        },
+        TaskOp::NodeUpdatePrepare { bundle } => match &ctx.config.bundles {
+            Some(b) => Box::pin(b.prepare(ctx.config.node, *bundle)).await,
+            None => Err("this node cannot install update bundles".into()),
+        },
+        TaskOp::NodePackageInstall { bundle } => match &ctx.config.bundles {
+            Some(b) => Box::pin(b.install(ctx.config.node, task.id, *bundle, resume)).await,
+            None => Err("this node cannot install update bundles".into()),
         },
         TaskOp::NodeDrain => Box::pin(drain::drain(ctx, id)).await,
         TaskOp::NodeCpuProbe => match &ctx.config.cpu {

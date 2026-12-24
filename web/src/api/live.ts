@@ -89,7 +89,8 @@ export const REFRESH_ON: Partial<Record<ViewKind | WatchKind, readonly (readonly
   "recovery-plan": [["dr-plans"]],
   "dr-run": [["dr-runs"], ["dr-plans"]],
   // VM 내보내기(계획 72)는 watch 종류가 아니다 — 내보내기·지우기 Task가 바뀌면 목록을 다시 읽는다.
-  task: [["vm-exports"]],
+  // 업데이트 묶음의 "준비 중"은 준비 Task에서 온다(계획 152).
+  task: [["vm-exports"], ["update-bundles"]],
   // 영역 보기의 네트워크 수는 네트워크에서 셈한다(계획 107). 노드 준비는 노드 사건마다 다시 읽지 않는다(잦다).
   "network-zone": [["network-zones"]],
   // 계획 108: 복구 시험 목록(백업의 부팅 결과 `boot_check`는 백업 사건으로 따로 온다)

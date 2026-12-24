@@ -55,7 +55,7 @@ const EXIT_MARK: &str = "opl-upgrade: exit ";
 /// 업그레이드 셸이 맨 처음 로그에 남기는 줄. 없으면 유닛이 셸을 시작하지 못했다. 바꾸지 않는다.
 const START_MARK: &str = "opl-upgrade: start";
 /// apt가 다른 apt(무인 업그레이드 등)의 dpkg 잠금을 기다리는 시간(초)
-const LOCK_TIMEOUT: u32 = 600;
+pub(crate) const LOCK_TIMEOUT: u32 = 600;
 /// 실패한 업그레이드의 오류에 담는 로그 끝 줄 수
 const LOG_LINES: usize = 20;
 
@@ -214,7 +214,8 @@ impl Updates {
         }
         let (result, updates) = {
             let _guard = self.lock.lock().await;
-            let result = self.run_upgrade(task, resume).await;
+            let script = async { Ok(apt_script(&self.config.apt_get)) };
+            let result = self.run_unit(task, resume, script, true).await;
             (result, self.check_locked().await)
         };
         if let Err(e) = self.record_check(cluster, node, updates).await {
@@ -223,7 +224,27 @@ impl Updates {
         result
     }
 
-    async fn run_upgrade(&self, task: Uuid, resume: bool) -> Result<(), String> {
+    /// 업데이트 묶음(계획 152)의 설치 명령 `script`를 apt 업그레이드와 같은 일시 유닛에서 돌린다. 그동안 업데이트 확인을 막는다.
+    pub(crate) async fn run_bundle(
+        &self,
+        task: Uuid,
+        resume: bool,
+        script: impl Future<Output = Result<String, String>>,
+    ) -> Result<(), String> {
+        let _guard = self.lock.lock().await;
+        let dpkg = self.config.dpkg.exists();
+        self.run_unit(task, resume, script, dpkg).await
+    }
+
+    /// 셸 명령 `script`(유닛을 띄울 때만 만든다)를 일시 유닛에서 돌리고 끝까지 본다. `dpkg`면 끊겼을 때 `dpkg --audit`로 본다.
+    async fn run_unit(
+        &self,
+        task: Uuid,
+        resume: bool,
+        script: impl Future<Output = Result<String, String>>,
+        dpkg: bool,
+    ) -> Result<(), String> {
+        let mut script = Some(Box::pin(script));
         let mut unit = upgrade_unit(task);
         // 이름 바꾸기(계획 74) 앞의 데몬이 띄운 유닛(`opl-upgrade-…`)을 이어 본다 — 업그레이드가 그 데몬을 이 판으로
         // 바꾼다. 새 이름의 유닛이 없고 옛 이름의 유닛이 있으면 그것이다. 상태를 읽지 못하면 다시 본다(한 번 못 읽었다고
@@ -261,8 +282,8 @@ impl Updates {
         }
         // 이 opld가 유닛을 띄웠는지. 이어 볼 때는 이전 opld가 띄우지 못했을 수 있다.
         let mut started = !resume;
-        if started {
-            self.start_unit(&unit, &log).await?;
+        if started && let Some(script) = script.take() {
+            self.start_unit(&unit, &log, &script.await?).await?;
         }
         loop {
             match self.unit_state(&unit).await? {
@@ -272,13 +293,15 @@ impl Updates {
                 Some(UnitState::Gone) => {
                     let text = read_log(&log).await;
                     if text.lines().any(|l| l == START_MARK) {
-                        return self.judge_gone(&log, &text).await;
+                        return self.judge_gone(&log, &text, dpkg).await;
                     }
                     if started {
                         return Err("the upgrade did not start; try again".into());
                     }
                     // 이전 opld가 유닛을 띄우기 전에 멈췄다. apt는 다시 돌려도 된다.
-                    self.start_unit(&unit, &log).await?;
+                    if let Some(script) = script.take() {
+                        self.start_unit(&unit, &log, &script.await?).await?;
+                    }
                     started = true;
                     continue;
                 }
@@ -289,7 +312,7 @@ impl Updates {
 
     /// `systemd-run`으로 apt를 opld 밖의 일시 유닛에서 띄운다. 패키지의 postinst가 opld를 다시
     /// 시작해도 apt는 끊기지 않는다. 출력은 로그 파일에 더한다.
-    async fn start_unit(&self, unit: &str, log: &Path) -> Result<(), String> {
+    async fn start_unit(&self, unit: &str, log: &Path, script: &str) -> Result<(), String> {
         let c = &self.config;
         tokio::fs::create_dir_all(&c.log_dir)
             .await
@@ -305,7 +328,7 @@ impl Updates {
             .arg(format!("--property=StandardError=append:{}", log.display()))
             .arg("--setenv=DEBIAN_FRONTEND=noninteractive")
             .arg("--setenv=LANG=C")
-            .args(["/bin/sh", "-c", &upgrade_script(&c.apt_get)])
+            .args(["/bin/sh", "-c", &marked_script(script)])
             .stdin(std::process::Stdio::null())
             .output()
             .await
@@ -366,10 +389,11 @@ impl Updates {
     /// 셸을 시작한 유닛이 사라졌다(`--collect`가 치웠다). 로그 `text`의 종료 상태 줄이 있으면 그것으로
     /// 판단한다. 없으면 apt가 도중에 끊겼다(전원이 꺼진 경우 등): `dpkg --audit`가 무언가 알리면 dpkg를
     /// 마저 설정하라고, 아니면 다시 시작하라고 실패한다.
-    async fn judge_gone(&self, log: &Path, text: &str) -> Result<(), String> {
+    async fn judge_gone(&self, log: &Path, text: &str, dpkg: bool) -> Result<(), String> {
         match exit_status(text) {
             Some(0) => return Ok(()),
             Some(_) => return Err(upgrade_failed(log).await),
+            None if !dpkg => return Err("the upgrade was interrupted; start it again".into()),
             None => {}
         }
         let dpkg = &self.config.dpkg;
@@ -470,7 +494,7 @@ fn found(mut packages: Vec<PackageUpdate>, checked_at: u64) -> NodeUpdates {
 }
 
 /// 비지 않은 마지막 `n`줄
-fn tail(text: &str, n: usize) -> String {
+pub(crate) fn tail(text: &str, n: usize) -> String {
     let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
     lines[lines.len().saturating_sub(n)..].join("\n")
 }
@@ -490,18 +514,22 @@ const LEGACY_UPGRADE_PREFIX: &str = "opl-upgrade-";
 
 /// 업그레이드 유닛이 돌리는 셸 명령. 처음에 시작 줄([`START_MARK`]), 끝에 종료 상태 줄([`EXIT_MARK`])을
 /// 로그에 남긴다. apt는 다른 apt의 잠금을 [`LOCK_TIMEOUT`]초까지 기다린다.
-fn upgrade_script(apt_get: &Path) -> String {
+fn marked_script(script: &str) -> String {
+    format!("echo \"{START_MARK}\"; {script}; s=$?; echo \"{EXIT_MARK}$s\"; exit $s")
+}
+
+/// 저장소에서 모두 올리는 명령
+fn apt_script(apt_get: &Path) -> String {
     let apt = sh_quote(&apt_get.display().to_string());
     let lock = format!("-o DPkg::Lock::Timeout={LOCK_TIMEOUT}");
     format!(
-        "echo \"{START_MARK}\"; {apt} update -q {lock} && {apt} -y -q {lock} \
-         -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold dist-upgrade; \
-         s=$?; echo \"{EXIT_MARK}$s\"; exit $s"
+        "{apt} update -q {lock} && {apt} -y -q {lock} \
+         -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold dist-upgrade"
     )
 }
 
 /// 셸의 작은따옴표 인용
-fn sh_quote(s: &str) -> String {
+pub(crate) fn sh_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', r"'\''"))
 }
 
@@ -902,16 +930,16 @@ fn upgrading(cluster: &Cluster, node: Uuid) -> bool {
         return true;
     };
     tasks.iter().any(|t| {
-        t.spec.op == TaskOp::NodeUpgrade && t.spec.node == node && !t.status.state.is_finished()
+        t.spec.op.is_node_upgrade() && t.spec.node == node && !t.status.state.is_finished()
     })
 }
 
 /// 업그레이드 Task `task` 말고 running인 업그레이드가 있으면 그 노드 이름(없는 노드면 id). 두 요청이
 /// 함께 지나가 두 Task가 생겨도 running 쓰기는 Raft 순서대로 적용되므로 나중 것이 앞의 것을 본다.
-fn other_upgrade(cluster: &Cluster, task: Uuid) -> Option<String> {
+pub(crate) fn other_upgrade(cluster: &Cluster, task: Uuid) -> Option<String> {
     let (_, tasks) = cluster.list::<TaskSpec>().ok()?;
     let other = tasks.into_iter().find(|t| {
-        t.id != task && t.spec.op == TaskOp::NodeUpgrade && t.status.state == TaskState::Running
+        t.id != task && t.spec.op.is_node_upgrade() && t.status.state == TaskState::Running
     })?;
     Some(match cluster.get::<NodeSpec>(other.spec.node) {
         Ok(Some(node)) => node.name,
@@ -979,7 +1007,7 @@ pub async fn refresh_updates(
     let (_, tasks) = state.cluster.list::<TaskSpec>()?;
     // 업그레이드가 apt 잠금을 잡고 있다. 끝나면 실행기가 스스로 확인한다.
     if tasks.iter().any(|t| {
-        t.spec.op == TaskOp::NodeUpgrade && t.spec.node == node.id && !t.status.state.is_finished()
+        t.spec.op.is_node_upgrade() && t.spec.node == node.id && !t.status.state.is_finished()
     }) {
         return Err(ApiError::conflict(
             "upgrade_in_progress",
@@ -1026,7 +1054,7 @@ pub async fn upgrade_node(
     let (_, tasks) = state.cluster.list::<TaskSpec>()?;
     if let Some(task) = tasks
         .iter()
-        .find(|t| t.spec.op == TaskOp::NodeUpgrade && !t.status.state.is_finished())
+        .find(|t| t.spec.op.is_node_upgrade() && !t.status.state.is_finished())
     {
         return Err(ApiError::conflict(
             "upgrade_in_progress",
@@ -1263,7 +1291,7 @@ Conf orbivisor (1:0.2.1~rc1 opLite:trixie [amd64])
             "opl-upgrade-0193a1b2c3d47e5f8a9b0c1d2e3f4a5b"
         );
         assert_eq!(
-            upgrade_script(Path::new("/usr/bin/apt-get")),
+            marked_script(&apt_script(Path::new("/usr/bin/apt-get"))),
             "echo \"opl-upgrade: start\"; \
              '/usr/bin/apt-get' update -q -o DPkg::Lock::Timeout=600 && \
              '/usr/bin/apt-get' -y -q -o DPkg::Lock::Timeout=600 \
@@ -1289,7 +1317,10 @@ Conf orbivisor (1:0.2.1~rc1 opLite:trixie [amd64])
             let output = std::process::Command::new("/bin/sh")
                 .args([
                     "-c",
-                    &format!("chmod 755 \"$1\" && {}", upgrade_script(&apt_get)),
+                    &format!(
+                        "chmod 755 \"$1\" && {}",
+                        marked_script(&apt_script(&apt_get))
+                    ),
                     "sh",
                 ])
                 .arg(&apt_get)

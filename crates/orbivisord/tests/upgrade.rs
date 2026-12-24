@@ -39,7 +39,7 @@ use orbivisor_types::node::{
     MIGRATE_MACHINE_PIN, NETWORK_ZONES, NIC_ALLOWED_ADDRESSES, NIC_MULTIQUEUE, NODE_LOGS, OVN_CA,
     PDU_POWER, POOL_IMPORT_FILES, POWER_METRICS, RECOVERY_CHECK, RESTORE_RUNNING_ON,
     ROUTER_POLICIES, RULE_BUILDER, SDN_BUILTIN, SECURITY_ADVISORIES, SHARED_DISKS, SINGLE_VOTER,
-    SPACES_ONLY, STATE_BACKUP, USAGE_ENERGY, VM_BATCH, VM_SERIAL_LOG, VOLUME_WIPE,
+    SPACES_ONLY, STATE_BACKUP, UPDATE_BUNDLES, USAGE_ENERGY, VM_BATCH, VM_SERIAL_LOG, VOLUME_WIPE,
 };
 use serde_json::Value;
 
@@ -158,6 +158,8 @@ const MIXED_CHECKED: &[&str] = &[
     RESTORE_RUNNING_ON,
     // 계획 151-4: 감사자(`auditor`) 사용자 만들기가 섞인 판에서 409(옛 노드는 그 역할을 풀지 못한다)
     AUDIT_HARDENING,
+    // 계획 152: 업데이트 묶음 올리기가 섞인 판에서 409(본문을 보기 전에)
+    UPDATE_BUNDLES,
 ];
 
 /// 저장소 개발 키로 서명한 노드 기준 `opl2` 키(1년)
@@ -754,6 +756,7 @@ async fn rolling_upgrade_from_the_previous_build() {
     let volume_wipe_is_new = new.contains(&VOLUME_WIPE);
     let audit_chain_is_new = new.contains(&AUDIT_CHAIN);
     let audit_hardening_is_new = new.contains(&AUDIT_HARDENING);
+    let update_bundles_is_new = new.contains(&UPDATE_BUNDLES);
     let login_policy_is_new = new.contains(&LOGIN_POLICY);
     let ha_live_is_new = new.contains(&HA_LIVE_ENABLE);
     let ceph_pool_change_is_new = new.contains(&CEPH_POOL_CHANGE);
@@ -1218,6 +1221,13 @@ async fn rolling_upgrade_from_the_previous_build() {
                 .unwrap();
             let status = resp.status();
             let body: Value = resp.json().await.unwrap_or(Value::Null);
+            assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");
+            assert_eq!(body["code"], "cluster_upgrading", "{step}: {body}");
+        }
+        if i + 1 < nodes.len() && update_bundles_is_new {
+            // 섞인 판: 옛 노드는 묶음 리소스와 그 Task를 풀지 못한다(계획 152).
+            let (status, body) =
+                post_api(&nodes[i], &token, "/update-bundles", serde_json::json!({})).await;
             assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");
             assert_eq!(body["code"], "cluster_upgrading", "{step}: {body}");
         }

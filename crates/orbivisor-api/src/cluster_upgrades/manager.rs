@@ -123,7 +123,7 @@ async fn step(state: &Arc<AppState>, mut u: ClusterUpgrade) {
             Action::Wait => return,
             Action::Update(s) | Action::Finish(s) => (**s).clone(),
             _ => {
-                let result = Box::pin(act(state, &action)).await;
+                let result = Box::pin(act(state, u.spec.bundle, &action)).await;
                 if let ActResult::Failed(e) = &result {
                     tracing::warn!(upgrade = %u.name, ?action, error = %e, "cluster upgrade action failed");
                 } else {
@@ -283,7 +283,7 @@ fn open_task(cluster: &Cluster, node: Uuid, op: impl Fn(&TaskOp) -> bool) -> Opt
         .map(|t| t.id)
 }
 
-async fn act(state: &AppState, action: &Action) -> ActResult {
+async fn act(state: &AppState, bundle: Option<Uuid>, action: &Action) -> ActResult {
     let cluster = &state.cluster;
     let task = |r: Result<Task, crate::error::ApiError>| match r {
         Ok(t) => ActResult::Task(t.id),
@@ -303,10 +303,14 @@ async fn act(state: &AppState, action: &Action) -> ActResult {
             task(create_task(cluster, TaskOp::NodeDrain, *node, *node).await)
         }
         Action::Packages { node } => {
-            if let Some(t) = open_task(cluster, *node, |op| *op == TaskOp::NodeUpgrade) {
+            let op = match bundle {
+                Some(bundle) => TaskOp::NodePackageInstall { bundle },
+                None => TaskOp::NodeUpgrade,
+            };
+            if let Some(t) = open_task(cluster, *node, |open| *open == op) {
                 return ActResult::Task(t);
             }
-            task(create_task(cluster, TaskOp::NodeUpgrade, *node, *node).await)
+            task(create_task(cluster, op, *node, *node).await)
         }
         Action::Restart { node, reboot, .. } => {
             if let Some(t) = open_task(cluster, *node, |op| {

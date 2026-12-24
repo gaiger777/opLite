@@ -147,7 +147,7 @@ impl Default for FakeApt {
 
 /// 실행 파일 셸 스크립트를 쓴다. 이 프로세스가 연 쓰기 핸들이 다른 스레드의 fork에 새어 실행이
 /// `ETXTBSY`로 실패하지 않도록 `sh`가 쓴다.
-fn write_script(path: &Path, text: &str) {
+pub fn write_script(path: &Path, text: &str) {
     use std::io::Write;
     let mut sh = std::process::Command::new("/bin/sh")
         .args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"])

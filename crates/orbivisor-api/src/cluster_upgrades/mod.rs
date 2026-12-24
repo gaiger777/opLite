@@ -17,13 +17,14 @@ use crate::error::{ApiError, Json};
 use crate::resources::{List, lookup};
 use crate::scheduler::{Inventory, disk_moves};
 use crate::state::AppState;
+use crate::update_bundles::Chosen;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use orbivisor_cluster::ClusterError;
 use orbivisor_cluster::types::Rejection;
 use orbivisor_types::admission;
 use orbivisor_types::backup::default_backup_name;
-use orbivisor_types::node::{CLUSTER_UPGRADE, Node, NodeSpec};
+use orbivisor_types::node::{CLUSTER_UPGRADE, Node, NodeSpec, UPDATE_BUNDLES};
 use orbivisor_types::resource::Resource;
 use orbivisor_types::settings::{SETTINGS_NAME, SettingsSpec};
 use orbivisor_types::task::{TaskOp, TaskSpec, TaskState};
@@ -134,6 +135,72 @@ fn classify(
     )
 }
 
+/// `packages: file`이면 고른 묶음. 묶음과 꾸러미 단계가 맞지 않으면 400
+fn chosen_bundle(
+    c: &orbivisor_cluster::Cluster,
+    opts: &UpgradeOptions,
+) -> Result<Option<Chosen>, ApiError> {
+    match (opts.packages, &opts.bundle) {
+        (PackageStep::File, Some(key)) => Ok(Some(crate::update_bundles::choose(c, key)?)),
+        (PackageStep::File, None) => Err(ApiError::bad_request("packages \"file\" needs a bundle")),
+        (_, Some(_)) => Err(ApiError::bad_request(
+            "a bundle is only used with packages \"file\"",
+        )),
+        (_, None) => Ok(None),
+    }
+}
+
+/// 묶음으로 올릴 수 있는지: 노드마다 준비됐는지, 낮은 판이 아닌지, 할 일이 있는지
+fn bundle_checks(b: &Chosen, nodes: &[Node]) -> Vec<UpgradeCheck> {
+    let mut out = Vec::new();
+    let nodes: Vec<&Node> = nodes.iter().filter(|n| !n.spec.witness).collect();
+    let behind = |n: &&&Node| n.status.version.as_deref() != Some(&b.version);
+    let newer: Vec<String> = nodes
+        .iter()
+        .filter_map(|n| {
+            let v = n.status.version.as_deref()?;
+            orbivisor_types::version::compare(v, &b.version)
+                .is_gt()
+                .then(|| format!("{} ({v})", n.name))
+        })
+        .collect();
+    if !newer.is_empty() {
+        let mut k = check(
+            "bundle_older",
+            CheckLevel::Blocking,
+            format!("some nodes already run a newer version than {}", b.version),
+        );
+        k.params.insert("version".into(), b.version.clone());
+        k.nodes = newer;
+        out.push(k);
+        return out;
+    }
+    if nodes.iter().filter(behind).count() == 0 {
+        let mut k = check(
+            "bundle_same",
+            CheckLevel::Blocking,
+            format!("every node already runs {}", b.version),
+        );
+        k.params.insert("version".into(), b.version.clone());
+        out.push(k);
+    }
+    let not_ready: Vec<String> = nodes
+        .iter()
+        .filter(behind)
+        .filter_map(|n| Some(format!("{} ({})", n.name, b.not_ready.get(&n.id)?)))
+        .collect();
+    if !not_ready.is_empty() {
+        let mut k = check(
+            "bundle_not_ready",
+            CheckLevel::Blocking,
+            "some nodes have not prepared the update bundle",
+        );
+        k.nodes = not_ready;
+        out.push(k);
+    }
+    out
+}
+
 /// 사전 점검과 계획, 그리고 그대로 만들 업그레이드
 pub(crate) fn build_plan(
     state: &AppState,
@@ -154,6 +221,7 @@ pub(crate) fn build_plan(
     let tasks = c.list::<TaskSpec>()?.1;
     let gpu_default = crate::scheduler::cluster_gpu_policy(c);
     let mut checks = Vec::new();
+    let bundle = chosen_bundle(c, opts)?;
 
     // 도는 업그레이드
     if let Some(u) = c
@@ -246,6 +314,9 @@ pub(crate) fn build_plan(
             checks.push(k);
         }
     }
+    if let Some(b) = &bundle {
+        checks.extend(bundle_checks(b, &nodes));
+    }
     // 도는 이동·비우기·업그레이드·다시 켜기, 백업
     let busy: Vec<String> = tasks
         .iter()
@@ -256,6 +327,7 @@ pub(crate) fn build_plan(
                 TaskOp::VmMigrate { .. }
                     | TaskOp::NodeDrain
                     | TaskOp::NodeUpgrade
+                    | TaskOp::NodePackageInstall { .. }
                     | TaskOp::NodeRestart { .. }
                     | TaskOp::VmMoveCold { .. }
             )
@@ -312,7 +384,10 @@ pub(crate) fn build_plan(
                 .cmp(&orbivisor_types::upgrade::major_minor(b))
                 .then(a.cmp(b))
         });
-    let to_version = nodes.iter().filter_map(candidate).max();
+    let to_version = match &bundle {
+        Some(b) => Some(b.version.clone()),
+        None => nodes.iter().filter_map(candidate).max(),
+    };
     if let (Some(from), Some(to)) = (&from_version, &to_version)
         && skips_versions(from, to)
     {
@@ -373,7 +448,8 @@ pub(crate) fn build_plan(
             assumed.push(n.name.clone());
         }
         let reboot = match opts.restart {
-            RestartMode::Auto => kernel_update(n),
+            // 묶음에는 커널이 없다.
+            RestartMode::Auto => bundle.is_none() && kernel_update(n),
             RestartMode::Daemon => false,
             RestartMode::Reboot => true,
         };
@@ -389,7 +465,10 @@ pub(crate) fn build_plan(
             name: n.name.clone(),
             role: role.into(),
             version: n.status.version.clone(),
-            candidate: candidate(n),
+            candidate: match &bundle {
+                Some(b) => Some(b.version.clone()),
+                None => candidate(n),
+            },
             data_format: n.status.data_format,
             packages: n
                 .status
@@ -403,6 +482,19 @@ pub(crate) fn build_plan(
         };
         if n.spec.witness {
             pn.skip = Some("a witness node; upgrade its package yourself (it runs no VMs)".into());
+            spec_nodes.push(UpgradeNode {
+                node: n.id,
+                name: n.name.clone(),
+                skip: pn.skip.clone(),
+            });
+            plan_nodes.push(pn);
+            continue;
+        }
+        // 묶음의 판을 이미 도는 노드는 비우지 않는다(중단한 업그레이드를 다시 시작할 때).
+        if let Some(b) = &bundle
+            && n.status.version.as_deref() == Some(&b.version)
+        {
+            pn.skip = Some(format!("already runs {}", b.version));
             spec_nodes.push(UpgradeNode {
                 node: n.id,
                 name: n.name.clone(),
@@ -555,6 +647,7 @@ pub(crate) fn build_plan(
         nodes: spec_nodes,
         from_version: from_version.clone(),
         to_version: to_version.clone(),
+        bundle: bundle.map(|b| b.id),
     };
     Ok((
         UpgradePlan {
@@ -604,6 +697,9 @@ pub async fn create_upgrade(
 ) -> Result<(StatusCode, Json<ClusterUpgrade>), ApiError> {
     let c = &state.cluster;
     require_feature(c, CLUSTER_UPGRADE)?;
+    if opts.packages == PackageStep::File {
+        require_feature(c, UPDATE_BUNDLES)?;
+    }
     let (plan, spec) = build_plan(&state, &opts)?;
     if !plan.can_start {
         let blocking: Vec<&UpgradeCheck> = plan
@@ -643,7 +739,7 @@ pub async fn create_upgrade(
         Err(e) => return Err(e.into()),
     }
     audit.detail(format!(
-        "cluster-upgrade start {} (nodes {}; packages {:?}, restart {:?}{})",
+        "cluster-upgrade start {} (nodes {}; packages {:?}{}, restart {:?}{})",
         upgrade.name,
         upgrade
             .spec
@@ -653,6 +749,10 @@ pub async fn create_upgrade(
             .collect::<Vec<_>>()
             .join(", "),
         upgrade.spec.packages,
+        match (upgrade.spec.bundle, &upgrade.spec.to_version) {
+            (Some(id), Some(v)) => format!(" (update-bundle {v} {id})"),
+            _ => String::new(),
+        },
         upgrade.spec.restart,
         if upgrade.spec.move_back {
             ", move back"

@@ -61,6 +61,7 @@ use crate::replica::{
 };
 use crate::state_backup::{StateBackupDownloadRequest, StateBackupFilesReply};
 use crate::topology::TopologyRequest;
+use crate::update_bundle::UpdateBundleFileRequest;
 use crate::vm_export::ExportDownloadRequest;
 use crate::wire::FollowRequest;
 use crate::{
@@ -985,6 +986,30 @@ impl Peers {
         };
         relay_chunks(chunks, open_timeout, |w| {
             crate::state_backup::state_backup_unreachable(w)
+        })
+        .await
+    }
+
+    /// 노드 `node`(첫 링크 `addr`)가 가진 업데이트 묶음 패키지 하나를 가져온다: 머리와 조각 흐름. 머리는 `open_timeout` 안에
+    /// 와야 한다.
+    pub async fn update_bundle_file(
+        &self,
+        node: NodeId,
+        addr: &str,
+        req: UpdateBundleFileRequest,
+        open_timeout: Duration,
+    ) -> Result<(DownloadHead, DownloadStream), FileRestoreFault> {
+        let chunks = self
+            .send_bulk(addr, |mut client| {
+                let mut req = Request::new(req.clone());
+                addressed(&mut req, Some(node));
+                async move { within(open_timeout, client.update_bundle_file(req)).await }
+            })
+            .await
+            .map_err(|s| crate::update_bundle::package_unreachable(s.message()))?
+            .into_inner();
+        relay_chunks(chunks, open_timeout, |w| {
+            crate::update_bundle::package_unreachable(w)
         })
         .await
     }

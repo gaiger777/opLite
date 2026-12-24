@@ -132,11 +132,13 @@ pub enum Kind {
     Advisories,
     /// 클러스터 상태 백업 설정 — 싱글턴 `default`(계획 143)
     StateBackup,
+    /// 올린 업데이트 묶음 — 서명한 목록과 노드별 준비(계획 152)
+    UpdateBundle,
 }
 
 impl Kind {
     /// 모든 종류(선언 순서). 종류마다 도는 시험과 권한 표가 쓴다.
-    pub const ALL: [Kind; 66] = [
+    pub const ALL: [Kind; 67] = [
         Kind::Vm,
         Kind::StoragePool,
         Kind::Volume,
@@ -203,6 +205,7 @@ impl Kind {
         Kind::Pdu,
         Kind::Advisories,
         Kind::StateBackup,
+        Kind::UpdateBundle,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -272,6 +275,7 @@ impl Kind {
             Kind::ClusterUpgrade => "cluster-upgrade",
             Kind::Pdu => "pdu",
             Kind::Advisories => "advisories",
+            Kind::UpdateBundle => "update-bundle",
             Kind::StateBackup => "state-backup",
         }
     }
@@ -353,7 +357,9 @@ impl Kind {
             // 계획 105: 리더의 challenge가 10분마다 바뀐다(승인·취소는 감사 기록에 남는다).
             | Kind::NodeTrust
             // 계획 143-5b: 권고 파일은 서명한 덩어리 그대로다(가져오기는 감사 기록에 남는다).
-            | Kind::Advisories => false,
+            | Kind::Advisories
+            // 계획 152: 올린 묶음도 서명한 덩어리 그대로다(올리기·지우기는 감사 기록에 남는다).
+            | Kind::UpdateBundle => false,
         }
     }
 
@@ -503,7 +509,7 @@ mod tests {
         assert_eq!(set.len(), Kind::ALL.len());
         assert_eq!(
             Kind::ALL.last().map(|k| k.as_str()),
-            Some("state-backup"),
+            Some("update-bundle"),
             "새 종류는 ALL 끝에도 더한다"
         );
         assert_eq!(Kind::parse("apply-set"), Some(Kind::ApplySet));

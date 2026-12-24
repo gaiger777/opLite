@@ -508,3 +508,5 @@
 1 0096b545f8d56298c346df2b50863ee3b62160db4c2addb46de5d29799499770
 # 계획 151: 감사 설정(SettingsSpec.audit), 닻의 키·실패·보존 칸(NodeStatus.audit), 경보 조건 둘(모든 노드가 기능 audit-hardening을 알 때만 씀) → 같은 번호
 1 21dd497e79740d49f28771c58dd7541e09841c6700df58f4e8dee6876d323d68
+# 계획 152: 종류 update-bundle, Task 둘(node-update-prepare·node-package-install), 업그레이드의 file·bundle(모든 노드가 기능 update-bundles를 알 때만 저장) → 같은 번호
+1 5241cb8c5b1878a85b9ffcdcbfa694051b02880192ec287f9bb87b3ed66ce456

@@ -107,6 +107,7 @@ pub mod task;
 pub mod task_failure;
 pub mod template;
 pub mod two_factor;
+pub mod update_bundle;
 pub mod upgrade;
 pub mod version;
 pub mod vip;

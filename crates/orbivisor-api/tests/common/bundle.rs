@@ -1,0 +1,91 @@
+//! 시험용 업데이트 묶음(계획 152): 고정 seed 키로 서명한 `.orbu`와, 가짜 `rpm`·systemd로 까는 설치기.
+#![allow(dead_code)]
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use orbivisor_api::{BundleFiles, BundleInstaller, Updates};
+use orbivisor_peer::Peers;
+use orbivisor_types::update_bundle::SIGNING_CONTEXT;
+use ring::signature::{Ed25519KeyPair, KeyPair};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+
+use super::fake_apt::{FakeApt, write_script};
+use super::ustar::Tar;
+
+pub const VERSION: &str = "9.9.9";
+pub const RPM: &str = "orbivisor-9.9.9-1.el10.rpm";
+
+pub fn key() -> Ed25519KeyPair {
+    Ed25519KeyPair::from_seed_unchecked(&[42u8; 32]).unwrap()
+}
+
+pub fn public() -> [u8; 32] {
+    key().public_key().as_ref().try_into().unwrap()
+}
+
+/// 어느 아키텍처에나 맞는 패키지 하나의 목록 줄
+pub fn package(file: &str, data: &[u8]) -> Value {
+    json!({
+        "file": file, "kind": file.rsplit('.').next().unwrap(), "arch": "any", "os": ["rhel:10"],
+        "size": data.len(), "sha256": hex::encode(Sha256::digest(data)),
+    })
+}
+
+pub fn manifest(version: &str, packages: Vec<Value>) -> String {
+    json!({
+        "format": 1, "version": version, "created_at": "2026-12-24T00:00:00Z",
+        "notes": "test build", "packages": packages,
+    })
+    .to_string()
+}
+
+pub fn sign(manifest: &str) -> Vec<u8> {
+    key()
+        .sign(&[SIGNING_CONTEXT, manifest.as_bytes()].concat())
+        .as_ref()
+        .to_vec()
+}
+
+/// 목록·서명까지 담은 tar(패키지는 부르는 쪽이 더한다)
+pub fn head(manifest: &str) -> Tar {
+    Tar::new()
+        .file("manifest.json", manifest.as_bytes())
+        .file("manifest.sig", &sign(manifest))
+}
+
+/// 패키지 [`RPM`] 하나를 담은 바른 묶음
+pub fn bundle(version: &str, data: &[u8]) -> Vec<u8> {
+    head(&manifest(version, vec![package(RPM, data)]))
+        .file(RPM, data)
+        .finish()
+}
+
+/// 가짜 `rpm`: 인자를 `rpm.calls`에 더하고, `rpm.stderr`가 있으면 그것을 내고 실패한다.
+const FAKE_RPM: &str = r#"#!/bin/sh
+d=$(dirname "$0")
+echo "$*" >> "$d/rpm.calls"
+if [ -f "$d/rpm.stderr" ]; then cat "$d/rpm.stderr" >&2; exit 1; fi
+"#;
+
+pub fn installer(
+    apt: &FakeApt,
+    files: Arc<BundleFiles>,
+    peers: Option<Arc<Peers>>,
+) -> Arc<BundleInstaller> {
+    let rpm: PathBuf = apt.path("rpm");
+    write_script(&rpm, FAKE_RPM);
+    apt.set(
+        "os-release",
+        "ID=\"rocky\"\nID_LIKE=\"rhel centos fedora\"\nVERSION_ID=\"10.3\"\n",
+    );
+    Arc::new(BundleInstaller {
+        files,
+        key: Some(public()),
+        units: Arc::new(Updates::new(apt.config())),
+        rpm,
+        os_release: apt.path("os-release"),
+        peers,
+    })
+}

@@ -1540,6 +1540,7 @@ pub(crate) mod tests {
                 "host-reserve",
                 "guest-tools-inject",
                 "audit-hardening",
+                "update-bundles",
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1691,6 +1692,7 @@ pub(crate) mod tests {
                 "host-reserve",
                 "guest-tools-inject",
                 "audit-hardening",
+                "update-bundles",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1861,6 +1863,7 @@ pub(crate) mod tests {
                 "host-reserve",
                 "guest-tools-inject",
                 "audit-hardening",
+                "update-bundles",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -2210,6 +2213,7 @@ pub(crate) mod tests {
                     "host-reserve",
                     "guest-tools-inject",
                     "audit-hardening",
+                    "update-bundles",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
                 started_at: Some(process_started_at()),

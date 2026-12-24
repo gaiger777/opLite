@@ -177,6 +177,14 @@ pub enum TaskOp {
     /// 대상 노드(Task의 `node`와 같다)의 패키지를 `apt-get dist-upgrade`로 올린다. orbivisord 밖의 일시
     /// systemd 유닛에서 돌므로 orbivisord가 다시 시작해도 이어서 지켜본다.
     NodeUpgrade,
+    /// 올린 업데이트 묶음(계획 152)에서 이 노드에 맞는 패키지를 가져와 서명·해시와 설치 시험을 본다. 결과는 묶음 `status.nodes`.
+    NodeUpdatePrepare {
+        bundle: Uuid,
+    },
+    /// 준비한 묶음의 패키지를 이 노드에 깐다(계획 152). `NodeUpgrade`처럼 일시 유닛에서 돌고 이어 본다.
+    NodePackageInstall {
+        bundle: Uuid,
+    },
     /// 대상 노드(Task의 `node`와 같다)의 orbivisord를 다시 켠다 — `reboot`이면 호스트를 재부팅한다(계획 118 클러스터 업그레이드).
     /// Task를 `succeeded`로 쓰고 Raft에 닿은 것을 본 뒤 `systemd-run`으로 잠시 뒤에 한다. 다시 켜진 것은 노드 상태
     /// `started_at`으로 안다. 모든 노드가 `cluster-upgrade`를 알 때만 만든다.
@@ -609,6 +617,22 @@ pub enum TaskOp {
 }
 
 impl TaskOp {
+    /// 업데이트 묶음 Task(계획 152 — 옛 노드는 풀지 못한다)
+    pub fn needs_update_bundles(&self) -> bool {
+        matches!(
+            self,
+            TaskOp::NodeUpdatePrepare { .. } | TaskOp::NodePackageInstall { .. }
+        )
+    }
+
+    /// 이 노드의 꾸러미를 올리는 Task(apt 또는 묶음)
+    pub fn is_node_upgrade(&self) -> bool {
+        matches!(
+            self,
+            TaskOp::NodeUpgrade | TaskOp::NodePackageInstall { .. }
+        )
+    }
+
     /// Ceph 자동 구성 Task(대상이 `Ceph` 리소스)
     pub fn is_ceph(&self) -> bool {
         matches!(

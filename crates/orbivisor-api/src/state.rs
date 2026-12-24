@@ -173,6 +173,8 @@ pub struct AppState {
     /// 권고 파일 서명 확인 키(계획 143-5b): 기본은 빌드에 박은 릴리스 키, opld는 `[security] advisory_public_key`가 있으면 그것.
     /// 없으면 `POST /advisories`가 409다.
     pub advisory_key: Option<[u8; 32]>,
+    /// 이 노드가 가진 업데이트 묶음 파일(계획 152 — 올린 이미지 디렉터리 옆의 `updates`). Task·노드 사이 서버와 같은 것을 쓴다.
+    pub update_bundles: Arc<crate::update_bundles::BundleFiles>,
 }
 
 impl AppState {
@@ -193,7 +195,12 @@ impl AppState {
         let keys = Arc::new(crate::key_ring::KeyRing::open(
             upload_dir.with_file_name("keys"),
         ));
+        let update_bundles = Arc::new(crate::update_bundles::BundleFiles::new(
+            cluster.clone(),
+            upload_dir.with_file_name("updates"),
+        ));
         Self {
+            update_bundles,
             keys,
             pdu: Arc::default(),
             authz: Arc::new(crate::authz::Authz::new(cluster.clone())),

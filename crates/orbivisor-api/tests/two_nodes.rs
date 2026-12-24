@@ -122,6 +122,8 @@ struct Node {
     /// 클러스터 사이 옮기기 통로의 받는 끝(계획 90-6 — API와 노드 간 서버가 함께 쓴다). 받는 소켓은 짧은 `_tunnel_dir`에.
     tunnels: Arc<orbivisor_api::FleetTunnels>,
     _tunnel_dir: TempDir,
+    /// 업데이트 묶음을 까는 가짜 rpm·systemd(계획 152)
+    apt: common::fake_apt::FakeApt,
 }
 
 /// 계량기의 열린 칸(아직 장부에 넣지 않은 시간 칸)
@@ -195,6 +197,7 @@ impl Node {
         Node {
             tunnels,
             _tunnel_dir: tunnel_dir,
+            apt: common::fake_apt::FakeApt::new(),
             id,
             name: name.into(),
             addr,
@@ -303,6 +306,11 @@ impl Node {
             },
             CephOptions::default(),
         ));
+        // opld처럼 API·노드 간 서버·Task 실행기가 같은 업데이트 묶음 자리를 쓴다(계획 152).
+        let bundles = Arc::new(orbivisor_api::BundleFiles::new(
+            self.cluster.clone(),
+            work.join("updates"),
+        ));
         let mut service = PeerService::new(self.cluster.clone(), Some(hv.clone()))
             .with_migrations(Arc::new(incoming))
             .with_uefi_vars(work.join("state"))
@@ -318,6 +326,7 @@ impl Node {
                 cluster: self.cluster.clone(),
                 mount_root: MOUNT_ROOT.into(),
             }))
+            .with_update_bundles(bundles.clone())
             .with_ceph(Arc::new(CephPeerSource::new(
                 self.cluster.clone(),
                 self.id,
@@ -387,6 +396,8 @@ impl Node {
         state.file_restore = self.file_sessions.clone();
         state.placement = board;
         state.fleet = fleet;
+        state.update_bundles = bundles.clone();
+        state.advisory_key = Some(common::bundle::public());
         state.fleet_tunnels = self.tunnels.clone();
         state.ceph = Some(ceph);
         let state = Arc::new(state);
@@ -397,6 +408,11 @@ impl Node {
         // opld처럼 노드 비우기 Task가 API 상태를 쓴다.
         config.api = Some(state.clone());
         config.final_read = Some(self.meter.clone());
+        config.bundles = Some(common::bundle::installer(
+            &self.apt,
+            bundles,
+            Some(self.peers.clone()),
+        ));
         self.reconciler = Some(reconciler);
         self.runner_config = Some(config);
         self.start_runner().await;
@@ -5451,4 +5467,63 @@ async fn a_tunnel_reaching_another_api_node_is_forwarded_to_the_target_node() {
         assert!(Instant::now() < deadline);
     }
     server.abort();
+}
+
+/// 업데이트 묶음(계획 152): A가 받은 패키지를 B가 노드 사이 RPC로 가져와 확인한다. A의 파일이 바뀌었으면 B는 받지 않는다.
+#[tokio::test]
+async fn an_update_bundle_reaches_the_other_node_only_intact() {
+    use common::bundle::{RPM, VERSION, bundle};
+    let (root, a, b) = two_nodes().await;
+    let admin = login_at(&a.base, "admin", ADMIN_PASSWORD).await;
+    // 한 조각(1 MiB)보다 큰 패키지
+    let data: Vec<u8> = (0..2_500_000u32).map(|i| i as u8).collect();
+    let node2 = async |state: &str| {
+        let deadline = std::time::Instant::now() + WAIT;
+        loop {
+            let (_, list) = admin.get("/update-bundles").await;
+            let bundle = list["items"][0].clone();
+            if bundle["nodes"][1]["state"] == state {
+                return bundle;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "never {state}: {list}"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    let (status, body) = admin
+        .upload("/update-bundles", bundle(VERSION, &data))
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let ready = node2("ready").await;
+    let id = ready["id"].as_str().unwrap();
+    let path = |n: &Node| {
+        root.path()
+            .join(format!("{}-work/updates/{id}/{RPM}", n.id))
+    };
+    assert_eq!(std::fs::read(path(&b)).unwrap(), data);
+
+    // A의 파일이 바뀌었다: B의 것을 지우고 다시 준비하면 B는 해시가 달라 받지 않는다.
+    std::fs::remove_file(path(&b)).unwrap();
+    std::fs::write(path(&a), vec![0; data.len()]).unwrap();
+    let node = b.cluster.get::<NodeSpec>(b.id).unwrap().unwrap();
+    let task: orbivisor_types::task::Task = Resource::new(
+        "prepare-again",
+        orbivisor_types::task::TaskSpec {
+            op: TaskOp::NodeUpdatePrepare {
+                bundle: id.parse().unwrap(),
+            },
+            target: node.id,
+            node: node.id,
+        },
+    );
+    a.cluster.create(&task).await.unwrap();
+    let failed = node2("failed").await;
+    let error = failed["nodes"][1]["error"].as_str().unwrap();
+    assert!(
+        error.contains("does not match the signed manifest"),
+        "{error}"
+    );
+    assert!(!path(&b).exists());
 }

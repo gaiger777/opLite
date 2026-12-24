@@ -8,6 +8,7 @@
 - [알려진 취약점 보기](#알려진-취약점-보기)
 - [업그레이드 전에](#업그레이드-전에)
 - [롤링 업그레이드 순서](#롤링-업그레이드-순서)
+- [업데이트 파일로 올리기](#업데이트-파일로-올리기)
 - [QEMU 올리기](#qemu-올리기)
 - [되돌리기](#되돌리기)
 - [redb 판이 바뀔 때](#redb-판이-바뀔-때)
@@ -72,6 +73,38 @@ orbivisorctl advisories findings              # 끝난 뒤 걸린 것이 남았�
 
 판이 섞인 동안(일부 노드만 올라감) 새 기능은 모든 노드가 알 때까지 꺼져 있고, 옛 노드가 모르는 쓰기는 **409** `cluster_upgrading`으로
 거절된다 — 업그레이드를 끝내면 풀린다.
+
+## 업데이트 파일로 올리기
+
+인터넷이나 APT 저장소에 닿지 않는 클러스터, RPM 계열 노드(Rocky·Alma·RHEL 10)는 서명된 **업데이트 파일** 하나(`orbivisor-<판>.orbu`)로
+올린다. 파일 하나에 deb·rpm, x86_64·aarch64 패키지가 함께 들어 있고 노드마다 맞는 것만 쓴다.
+
+1. 설정 › 업데이트의 **업데이트 파일 올리기**로 올린다. 서명이 릴리스 키와 맞지 않으면 패키지를 받지 않고 거절한다.
+2. 노드마다 맞는 패키지를 가져가 서명·해시를 다시 확인하고 설치를 시험한다 — "준비됨"이 될 때까지 기다린다. "실패"면 까닭이 보인다
+   (모자란 의존성 등). 고친 뒤, 또는 꺼져 있던 노드를 켠 뒤 **다시 준비**를 누른다.
+3. "패키지"에서 올린 파일을 고르고 계획을 본 뒤 시작한다. 그다음은 위의 롤링 업그레이드와 같다.
+
+```bash
+orbivisorctl cluster upgrade upload orbivisor-0.2.0.orbu
+orbivisorctl cluster upgrade bundles                        # 노드마다 ready·failed와 까닭
+orbivisorctl cluster upgrade prepare-bundle 0.2.0           # 실패했거나 꺼져 있던 노드만 다시
+orbivisorctl cluster upgrade start --bundle 0.2.0 --wait
+orbivisorctl cluster upgrade delete-bundle 0.2.0
+```
+
+- **의존성은 받아 오지 않는다.** 새 판이 새 OS 패키지를 요구하면 준비 단계에서 그 이름을 보이고 실패한다. 먼저 노드에 깐다.
+- **낮은 판으로 내리지 않는다.** 이미 그 판인 노드는 건너뛴다. 되돌리기는 [아래](#되돌리기)의 손 절차다.
+- 업데이트 파일은 3개까지, 하나에 2 GiB까지다. 노드의 `/var/lib/orbivisor/updates`에 두고, 지우면 모든 노드에서 치운다.
+  노드에 파일 크기보다 1 GiB 더 비어 있어야 한다.
+- 올리기·지우기·시작은 클러스터 관리자만 하고 감사 기록에 남는다(올리기는 목록의 SHA-256도).
+- 확인 키는 권고 파일과 같다: 빌드에 박힌 릴리스 키, 또는 노드마다 `[security] advisory_public_key`. 키가 없으면 올릴 수 없고, 서명을
+  무시하는 길은 없다.
+- 이 기능을 모르는 옛 노드가 있으면 **409** `cluster_upgrading`이다. 이 기능이 든 첫 판까지는 지금까지의 방법으로 올린다.
+- 커널·QEMU 같은 OS 패키지는 들어 있지 않다. 다시 켜기 "자동"은 데몬만 다시 켠다.
+
+파일을 만드는 쪽은 el10에서 `packaging/rpm/build-rpm.sh <판> <out>`, Debian에서 `packaging/deb/build-deb.sh <판> <out>`으로 패키지를 만들고
+`NOTES="바뀐 점" ORBIVISOR_TOOLS_KEY=<비밀 키.pem> scripts/update-bundle.sh <판> <out> <패키지>…`로 묶는다. 처음 RPM으로 까는 노드는
+`dnf install ./orbivisor-<판>-1.el10.<arch>.rpm` 뒤 설정을 쓰고 `systemctl enable --now orbivisord`로 켠다.
 
 ## QEMU 올리기
 

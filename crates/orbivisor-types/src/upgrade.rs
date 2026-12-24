@@ -30,6 +30,8 @@ pub const KEEP_FINISHED: usize = 20;
 
 /// 예상 시간 어림: apt 꾸러미 단계(초)
 pub const PACKAGES_SECS: u64 = 120;
+/// 예상 시간 어림: 이미 받아 둔 묶음 깔기(초)
+pub const FILE_PACKAGES_SECS: u64 = 30;
 /// 예상 시간 어림: 데몬 다시 켜기(초)
 pub const RESTART_SECS: u64 = 30;
 /// 예상 시간 어림: 재부팅(초)
@@ -47,6 +49,8 @@ pub enum PackageStep {
     Apt,
     /// 꾸러미는 이미 다른 방법(RPM·바이너리 복사)으로 깔았다 — 다시 켜기만 한다.
     Skip,
+    /// 올린 업데이트 묶음(`bundle`, 계획 152)의 패키지를 깐다.
+    File,
 }
 
 /// 다시 켜기
@@ -102,6 +106,10 @@ pub struct UpgradeOptions {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub allow_no_quorum_margin: bool,
+    /// `packages: file`에서 깔 업데이트 묶음(id 또는 이름)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub bundle: Option<String>,
 }
 
 /// 업그레이드: 만들 때 고른 것과 정한 노드 차례
@@ -126,6 +134,10 @@ pub struct ClusterUpgradeSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub to_version: Option<String>,
+    /// `packages: file`에서 깔 업데이트 묶음
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub bundle: Option<Uuid>,
 }
 
 impl ResourceSpec for ClusterUpgradeSpec {
@@ -671,7 +683,8 @@ pub fn next(spec: &ClusterUpgradeSpec, s: &ClusterUpgradeStatus, obs: &Observati
                     return advance(s.clone(), i, UpgradeStep::ExitMaintenance, now);
                 }
                 let reboot = match spec.restart {
-                    RestartMode::Auto => seen.kernel_update,
+                    // 묶음에는 커널이 없다(노드가 알린 apt 커널 꾸러미는 이번에 깔지 않았다).
+                    RestartMode::Auto => seen.kernel_update && spec.packages != PackageStep::File,
                     RestartMode::Daemon => false,
                     RestartMode::Reboot => true,
                 };
@@ -709,7 +722,14 @@ pub fn next(spec: &ClusterUpgradeSpec, s: &ClusterUpgradeStatus, obs: &Observati
             Action::Wait
         }
         UpgradeStep::Health => {
-            let problems = health_problems(x, &seen, obs);
+            let mut problems = health_problems(x, &seen, obs);
+            // 묶음은 올릴 판을 정확히 안다. 다른 판이 돌면 새 바이너리가 돌지 않는 것이다.
+            if spec.packages == PackageStep::File
+                && let (Some(now), Some(want)) = (&seen.version, &spec.to_version)
+                && now != want
+            {
+                problems.push(format!("the node runs {now}, not {want}"));
+            }
             if problems.is_empty() {
                 match x.healthy_since {
                     None => {
@@ -1094,6 +1114,7 @@ pub fn node_eta_secs(
     let moving = crate::admission::makespan_secs(moves, send);
     let packages = match packages {
         PackageStep::Apt => PACKAGES_SECS,
+        PackageStep::File => FILE_PACKAGES_SECS,
         PackageStep::Skip => 0,
     };
     let restart = if reboot { REBOOT_SECS } else { RESTART_SECS };
@@ -1124,6 +1145,7 @@ mod tests {
                 .collect(),
             from_version: Some("0.1.0".into()),
             to_version: Some("0.2.0".into()),
+            bundle: None,
         }
     }
 
@@ -1448,6 +1470,33 @@ mod tests {
             Action::Update(n) => assert_eq!(n.nodes[1].step, UpgradeStep::Health),
             other => panic!("{other:?}"),
         }
+    }
+
+    /// 묶음으로 올렸으면 그 판이 돌아야 건강하다(다른 유닛·다른 바이너리가 떴으면 멈춘다).
+    #[test]
+    fn a_bundle_upgrade_is_healthy_only_on_the_bundles_version() {
+        let mut spec = spec(&[1, 2]);
+        spec.packages = PackageStep::File;
+        spec.to_version = Some("9.9.9".into());
+        let mut s = ClusterUpgradeStatus::new(&spec, 0, None);
+        let mut o = obs(&[1, 2], 1, 10_000);
+        let x = &mut s.nodes[1];
+        x.state = NodeState::Running;
+        x.step = UpgradeStep::Health;
+        x.step_started_at = Some(10_000);
+        o.nodes.get_mut(&id(2)).unwrap().version = Some("0.1.0".into());
+        assert_eq!(next(&spec, &s, &o), Action::Wait);
+        o.now += HEALTH_TIMEOUT_MS + 1;
+        let Action::Update(n) = next(&spec, &s, &o) else {
+            panic!()
+        };
+        let error = n.nodes[1].error.as_deref().unwrap();
+        assert!(error.contains("the node runs 0.1.0, not 9.9.9"), "{error}");
+        o.nodes.get_mut(&id(2)).unwrap().version = Some("9.9.9".into());
+        let Action::Update(n) = next(&spec, &s, &o) else {
+            panic!()
+        };
+        assert_eq!(n.nodes[1].healthy_since, Some(o.now));
     }
 
     #[test]

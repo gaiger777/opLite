@@ -232,4 +232,5 @@
 - [계획 147: 호스트 예약(메모리 예약·데몬 보호)](superpowers/plans/2026-12-23-plan147-host-reserve.md) — [용량 계획](guide/capacity.md#호스트-예약)
 - [계획 150: 옮긴 볼륨의 크기 기록](superpowers/plans/2026-12-24-plan150-moved-volume-size.md) — [저장소](guide/storage.md#디스크-옮기기)
 - [계획 151: 감사 기록 강화 — 노드 키 서명·저장 실패 때 막기·기간 보존·감사자 역할](superpowers/plans/2026-12-24-plan151-audit-hardening.md) — [감사 로그](guide/access.md#감사-로그)
+- [계획 152: 업데이트 파일을 올려 무중단 업그레이드](superpowers/plans/2026-12-24-plan152-package-upload.md) — [패치와 업그레이드](guide/patching.md#업데이트-파일로-올리기)
 - [화면 고도화 1: 화면 오류 다시 보기·인프라 지도 고도화(상태·장애 꼬리표, VM 많은 노드)](superpowers/plans/2026-12-04-infra-map-upgrade.md)

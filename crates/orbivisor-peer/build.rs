@@ -340,6 +340,17 @@ fn main() {
                 .server_streaming()
                 .build(),
         )
+        // 업데이트 묶음의 패키지(계획 152): 이 노드에 맞는 파일을 그것을 가진 노드에서 가져온다
+        .method(
+            Method::builder()
+                .name("update_bundle_file")
+                .route_name("UpdateBundleFile")
+                .input_type("crate::update_bundle::UpdateBundleFileRequest")
+                .output_type("crate::file_restore::FileRestoreChunk")
+                .codec_path("crate::codec::BinaryCodec")
+                .server_streaming()
+                .build(),
+        )
         .method(json(
             "ai_call",
             "AiCall",

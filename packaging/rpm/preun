@@ -1,0 +1,5 @@
+# orbivisor RPM %preun($1: 0 지움, 1 업그레이드). 지울 때만 데몬을 멈춘다. VM은 자기 scope에서 계속 돈다.
+if [ "$1" = 0 ] && [ -d "${ORBIVISOR_SYSTEMD_DIR:-/run/systemd/system}" ]; then
+	systemctl disable --now orbivisord.service || true
+fi
+exit 0

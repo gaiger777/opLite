@@ -1,0 +1,21 @@
+# orbivisor RPM %post($1: 1 처음 설치, 2 업그레이드). deb postinst와 같은 일: VM QEMU 사용자, SELinux 모듈, 켜져 있으면 다시 시작.
+# 처음 설치에서 유닛을 켜지는 않는다(RPM 계열의 관례 — 설정한 뒤 `systemctl enable --now orbivisord`).
+if ! getent passwd orbivisor-qemu >/dev/null; then
+	useradd --system --user-group --no-create-home --home-dir /nonexistent \
+		--shell /usr/sbin/nologin --comment "Orbivisor VM QEMU" orbivisor-qemu ||
+		echo "orbivisor: cannot create the user orbivisor-qemu; VMs will not start until it exists (or set [hypervisor] qemu_user = \"\")" >&2
+fi
+cil="${ORBIVISOR_SELINUX_CIL:-/usr/share/orbivisor/selinux/orbivisor.cil}"
+if [ -f "$cil" ] && command -v selinuxenabled >/dev/null 2>&1 && selinuxenabled &&
+	command -v semodule >/dev/null 2>&1; then
+	semodule -i "$cil" ||
+		echo "orbivisor: cannot load the SELinux policy module $cil; VMs run without SELinux separation" >&2
+fi
+if [ -d "${ORBIVISOR_SYSTEMD_DIR:-/run/systemd/system}" ]; then
+	systemctl daemon-reload || true
+	# VM의 QEMU는 자기 scope에 있어 데몬을 다시 시작해도 계속 돈다.
+	if systemctl is-enabled --quiet orbivisord.service; then
+		systemctl restart orbivisord.service || true
+	fi
+fi
+exit 0

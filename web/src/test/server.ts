@@ -77,6 +77,8 @@ export const server = setupServer(
   http.get(apiUrl("/recovery-checks"), () => HttpResponse.json({ revision: 1, items: [] })),
   // 계획 118: 클러스터 업그레이드 목록·이동 입장 제어 보기
   http.get(apiUrl("/cluster-upgrades"), () => HttpResponse.json({ revision: 1, items: [] })),
+  // 계획 152: 업데이트 묶음 — 기본은 없음
+  http.get(apiUrl("/update-bundles"), () => HttpResponse.json({ key: true, items: [] })),
   http.get(apiUrl("/migrations"), () =>
     HttpResponse.json({
       settings: { send: 2, receive: 2, bandwidth_pct: 80 },

@@ -7391,6 +7391,62 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/update-bundles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 올린 묶음(새것부터)과 노드마다의 준비, 이 노드에 확인 키가 있는지 */
+        get: operations["list_bundles"];
+        put?: never;
+        /**
+         * 업데이트 묶음 파일(`.orbu`)을 올린다(201). 본문은 파일 그대로다. 서명을 이 노드의 릴리스 키로 확인한 뒤에만 패키지를 받고, 다
+         *     받으면 노드마다 준비 Task(`node-update-prepare`)를 낸다. 서명이 틀리면 400 `bad_signature`, 꼴이 틀리면 400 `invalid_bundle`,
+         *     키가 없으면 409 `no_release_key`, 같은 판이 있으면 409 `name_taken`, 셋을 넘으면 409 `too_many_bundles`.
+         */
+        post: operations["upload_bundle"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/update-bundles/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** 묶음을 지운다(노드의 파일은 곧 치운다). 끝나지 않은 클러스터 업그레이드가 쓰면 409 `bundle_in_use`. */
+        delete: operations["delete_bundle"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/update-bundles/{key}/actions/prepare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 준비하지 못했거나 꺼져 있던 노드에 준비를 다시 시킨다(202). */
+        post: operations["prepare_bundle"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/uploads": {
         parameters: {
             query?: never;
@@ -12176,6 +12232,20 @@ export interface components {
          * @enum {string}
          */
         BucketVersioning: "enabled" | "suspended" | "disabled" | "unknown";
+        /** @description 묶음 안의 패키지 하나 */
+        BundlePackage: {
+            /** @description `x86_64`·`aarch64`(아키텍처와 상관없으면 `any`) */
+            arch: string;
+            /** @description 파일 이름(경로 없음) */
+            file: string;
+            kind: components["schemas"]["PackageKind"];
+            /** @description 깔 수 있는 OS(`<계열>:<큰 판>` — `rhel:10`, `debian:13`) */
+            os: string[];
+            /** @description 16진 소문자 */
+            sha256: string;
+            /** Format: int64 */
+            size: number;
+        };
         /** @description 라이브 복원 취소 본문 */
         CancelLiveRestoreRequest: {
             /** @description 게스트가 라이브 복원 뒤 쓴 것을 버린다는 확인(참이어야 한다) */
@@ -13366,6 +13436,11 @@ export interface components {
         };
         /** @description 업그레이드: 만들 때 고른 것과 정한 노드 차례 */
         ClusterUpgradeSpec: {
+            /**
+             * Format: uuid
+             * @description `packages: file`에서 깔 업데이트 묶음
+             */
+            bundle?: string;
             /** @description 만들 때 노드들의 판(가장 낮은 것) */
             from_version?: string;
             move_back?: boolean;
@@ -19977,7 +20052,7 @@ export interface components {
          * @description 클러스터 저장소가 구분하는 리소스 종류.
          * @enum {string}
          */
-        Kind: "vm" | "storage-pool" | "volume" | "node" | "task" | "user" | "api-token" | "cluster" | "join-token" | "network" | "snapshot" | "security-group" | "backup" | "backup-job" | "vm-import" | "settings" | "realm" | "remote" | "session" | "vip-holder" | "ha-group" | "placement-rule" | "node-fence" | "ha-check" | "ceph" | "alert-rule" | "notification-target" | "folder" | "grant" | "access-role" | "group" | "two-factor" | "cpu-catalog" | "sdn" | "router" | "floating-ip" | "load-balancer" | "network-migration" | "backup-store" | "vmware-source" | "vmware-migration" | "vmware-vm" | "vm-export" | "apply-set" | "acme-account" | "acme-dns" | "certificate" | "recovery-plan" | "dr-run" | "node-hardware" | "ai-assistant" | "volume-snapshot" | "flow-watch" | "flow-suggestion" | "node-power" | "gpu-pool" | "node-group" | "key-provider" | "node-trust" | "network-zone" | "recovery-check" | "alert-silence" | "cluster-upgrade" | "pdu" | "advisories" | "state-backup";
+        Kind: "vm" | "storage-pool" | "volume" | "node" | "task" | "user" | "api-token" | "cluster" | "join-token" | "network" | "snapshot" | "security-group" | "backup" | "backup-job" | "vm-import" | "settings" | "realm" | "remote" | "session" | "vip-holder" | "ha-group" | "placement-rule" | "node-fence" | "ha-check" | "ceph" | "alert-rule" | "notification-target" | "folder" | "grant" | "access-role" | "group" | "two-factor" | "cpu-catalog" | "sdn" | "router" | "floating-ip" | "load-balancer" | "network-migration" | "backup-store" | "vmware-source" | "vmware-migration" | "vmware-vm" | "vm-export" | "apply-set" | "acme-account" | "acme-dns" | "certificate" | "recovery-plan" | "dr-run" | "node-hardware" | "ai-assistant" | "volume-snapshot" | "flow-watch" | "flow-suggestion" | "node-power" | "gpu-pool" | "node-group" | "key-provider" | "node-trust" | "network-zone" | "recovery-check" | "alert-silence" | "cluster-upgrade" | "pdu" | "advisories" | "state-backup" | "update-bundle";
         /** @description KMIP 서버 연결 */
         KmipConfig: {
             /** @description `host:port`(앞부터 차례로 시도) */
@@ -21203,6 +21278,11 @@ export interface components {
                 revision: number;
                 /** @description 업그레이드: 만들 때 고른 것과 정한 노드 차례 */
                 spec: {
+                    /**
+                     * Format: uuid
+                     * @description `packages: file`에서 깔 업데이트 묶음
+                     */
+                    bundle?: string;
                     /** @description 만들 때 노드들의 판(가장 낮은 것) */
                     from_version?: string;
                     move_back?: boolean;
@@ -26796,11 +26876,13 @@ export interface components {
              */
             trusts_ovn_ca: boolean;
         };
+        /** @enum {string} */
+        PackageKind: "deb" | "rpm";
         /**
          * @description 꾸러미 단계
          * @enum {string}
          */
-        PackageStep: "apt" | "skip";
+        PackageStep: "apt" | "skip" | "file";
         /** @description 올릴 수 있는 패키지 하나 */
         PackageUpdate: {
             /** @description 올릴 버전 */
@@ -29854,6 +29936,11 @@ export interface components {
             revision: number;
             /** @description 업그레이드: 만들 때 고른 것과 정한 노드 차례 */
             spec: {
+                /**
+                 * Format: uuid
+                 * @description `packages: file`에서 깔 업데이트 묶음
+                 */
+                bundle?: string;
                 /** @description 만들 때 노드들의 판(가장 낮은 것) */
                 from_version?: string;
                 move_back?: boolean;
@@ -35053,6 +35140,16 @@ export interface components {
             /** @enum {string} */
             kind: "node-upgrade";
         } | {
+            /** Format: uuid */
+            bundle: string;
+            /** @enum {string} */
+            kind: "node-update-prepare";
+        } | {
+            /** Format: uuid */
+            bundle: string;
+            /** @enum {string} */
+            kind: "node-package-install";
+        } | {
             /** @enum {string} */
             kind: "node-restart";
             reboot?: boolean;
@@ -36080,6 +36177,46 @@ export interface components {
             description?: string;
             privileges: string[];
         };
+        /**
+         * Format: binary
+         * @description 묶음 파일의 본문(이진)
+         */
+        UpdateBundleFile: string;
+        UpdateBundleList: {
+            items: components["schemas"]["UpdateBundleView"][];
+            /** @description 이 노드에 확인 키가 있는지(없으면 올리기를 거절한다) */
+            key: boolean;
+        };
+        /** @description 노드 하나의 준비 상태(보기) */
+        UpdateBundleNodeView: {
+            error?: string;
+            files: string[];
+            name: string;
+            /** Format: uuid */
+            node: string;
+            /** @description `ready`·`failed`·`preparing`·`pending`(아직 하지 않음 — 꺼져 있었던 노드) */
+            state: string;
+        };
+        /** @description 올린 묶음(보기) */
+        UpdateBundleView: {
+            created_at: string;
+            /** Format: uuid */
+            id: string;
+            /** @description 위트니스가 아닌 노드마다(이름 순) */
+            nodes: components["schemas"]["UpdateBundleNodeView"][];
+            notes: string;
+            packages: components["schemas"]["BundlePackage"][];
+            /** Format: int64 */
+            size: number;
+            /**
+             * Format: int64
+             * @description 올린 때(유닉스 초)
+             */
+            uploaded_at: number;
+            uploaded_by?: string;
+            /** @description 이 묶음이 올리는 판(이름과 같다) */
+            version: string;
+        };
         /** @description 기본 바꾸기 본문 */
         UpdateKeyProviderRequest: {
             /**
@@ -36689,6 +36826,8 @@ export interface components {
              *     끊길 수 있다).
              */
             allow_no_quorum_margin?: boolean;
+            /** @description `packages: file`에서 깔 업데이트 묶음(id 또는 이름) */
+            bundle?: string;
             /** @description 노드를 올린 뒤 옮겼던 VM을 원래 노드로 되돌린다. */
             move_back?: boolean;
             packages?: components["schemas"]["PackageStep"];
@@ -54811,6 +54950,122 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TopologyUsage"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_bundles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpdateBundleList"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    upload_bundle: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/octet-stream": components["schemas"]["UpdateBundleFile"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpdateBundleView"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_bundle: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or version */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    prepare_bundle: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or version */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpdateBundleView"];
                 };
             };
             "4XX": {

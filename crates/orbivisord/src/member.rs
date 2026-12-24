@@ -211,6 +211,8 @@ struct Services {
     runner: TaskRunner,
     /// 이 노드의 복제본 기록을 청소한다(지운 VM·뺀 대상·뗀 디스크의 복제본, 끝난 회차의 겹층·받는 QEMU).
     replica_sweep: JoinHandle<()>,
+    /// 리소스가 없는 업데이트 묶음 디렉터리를 치운다(계획 152).
+    bundle_sweep: JoinHandle<()>,
     /// 파일 복원 도우미 이미지를 검사하고 노드 상태(`NodeStatus.file_restore`)에 쓴다(계획 69).
     file_restore: JoinHandle<()>,
     monitor: NodeMonitor,
@@ -392,6 +394,7 @@ impl Services {
             overlay.shutdown(left).await;
         }
         self.replica_sweep.abort();
+        self.bundle_sweep.abort();
         self.file_restore.abort();
         self.runner.shutdown().await;
         self.reconciler.shutdown().await;
@@ -938,6 +941,10 @@ impl Member {
                 .with_host_alloc(host_alloc.clone())
                 .with_fleet_in(config.run_dir.join("fleet-in")),
         );
+        let update_bundles = Arc::new(orbivisor_api::BundleFiles::new(
+            cluster.clone(),
+            config.data_dir.join("updates"),
+        ));
         let mut service = PeerService::new(cluster.clone(), Some(hv.clone()))
             .with_migrations(incoming.clone())
             .with_keks(key_ring.clone())
@@ -957,6 +964,8 @@ impl Member {
                 cluster: cluster.clone(),
                 mount_root: mount_root.clone(),
             }))
+            // 업데이트 묶음(계획 152): 다른 노드가 자기에게 맞는 패키지를 가져간다.
+            .with_update_bundles(update_bundles.clone())
             .with_audit(audit.clone())
             .with_alerts(Arc::new(alert_book.clone()))
             .with_metrics(metrics_source.clone())
@@ -1035,6 +1044,7 @@ impl Member {
             state.keys = key_ring.clone();
             // 권고 파일 확인 키(계획 143-5b — 설정을 읽을 때 이미 확인했다)
             state.advisory_key = config.security.advisory_key()?;
+            state.update_bundles = update_bundles.clone();
             // 헬스 체크가 실행기 확인과 HA 리스(아래에서 띄운 뒤)를 본다.
             state.runtimes = runtimes;
             // 노드 2대 넘겨받기(계획 142): 올라가거나 물러날 때 데몬을 다시 시작한다(systemd가 다시 띄운다).
@@ -1405,6 +1415,20 @@ impl Member {
             .updates_config()
             .map(|c| Arc::new(Updates::new(c)));
         runner_config.updates = updates.clone();
+        // 업데이트 묶음(계획 152): 업데이트를 확인하지 않는 RPM 노드도 같은 일시 유닛으로 깐다.
+        let bundle_sweep = rt.work.spawn(update_bundles.clone().sweep_every());
+        if cfg!(target_os = "linux") {
+            runner_config.bundles = Some(Arc::new(orbivisor_api::BundleInstaller {
+                files: update_bundles,
+                key: config.security.advisory_key()?,
+                units: updates
+                    .clone()
+                    .unwrap_or_else(|| Arc::new(Updates::new(config.updates.units_config()))),
+                rpm: config.updates.rpm.clone(),
+                os_release: "/etc/os-release".into(),
+                peers: Some(peers.clone()),
+            }));
+        }
         // 관리자 CPU 다시 읽기(Task `node-cpu-probe`)는 검사 루프의 탐침에 맡긴다(계획 63).
         runner_config.cpu = Some(Arc::new(cpu_watch.refresher(cluster.clone(), &config.name)));
         // Task 실행기의 고아 정리는 쓰기마다 10초까지 기다리므로 정족수 없이 다시 켤 때 systemd의 시작
@@ -1656,6 +1680,7 @@ impl Member {
                 reconciler,
                 runner,
                 replica_sweep,
+                bundle_sweep,
                 file_restore,
                 monitor,
                 voter_keeper,

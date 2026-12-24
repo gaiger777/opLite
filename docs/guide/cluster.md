@@ -952,7 +952,7 @@ orbivisorctl cluster upgrade list
 `GET …/cluster-upgrades[/{name}]`, `POST …/{name}/actions/pause|resume|abort|retry|skip`, `DELETE …/{name}`(끝난 것만)이다. 읽기는
 `cluster.read`, 만들기·동작은 admin.
 
-- **고를 것.** 패키지 `apt`(기본 — 노드 업그레이드 Task와 같은 `apt-get dist-upgrade`) 또는 `skip`(패키지는 이미 다른 방법으로
+- **고를 것.** 올린 업데이트 파일([업데이트 파일로 올리기](patching.md#업데이트-파일로-올리기)), 패키지 `apt`(기본 — 노드 업그레이드 Task와 같은 `apt-get dist-upgrade`) 또는 `skip`(패키지는 이미 다른 방법으로
   깔았다 — RPM·바이너리 복사 노드, 다시 켜기와 확인만). 다시 켜기 `auto`(기본 — 커널 패키지가 있으면 재부팅, 아니면 orbivisord만),
   `daemon`, `reboot`. `--move-back`이면 노드를 올린 뒤 그 노드에서 옮겼던 VM을 되돌린다. VM별 처리(`--vm VM=…`): `live`(라이브 이동 —
   기본), `cold`(콜드 마이그레이션), `stay`(옮기지 않음 — 노드가 다시 켜지는 동안 그대로·재부팅이면 멈춤), `skip`(그 VM이 있는 노드를 올리지

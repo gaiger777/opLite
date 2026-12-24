@@ -16,6 +16,7 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { formatDuration } from "@/dr/model";
 import i18n from "@/i18n";
 import { Pill, SettingsCard } from "@/settings/parts";
+import { BundleList, UploadBundleButton, useUpdateBundles } from "@/settings/UpdateBundles";
 
 type Schemas = components["schemas"];
 export type ClusterUpgrade = Schemas["Resource_ClusterUpgradeSpec_ClusterUpgradeStatus"];
@@ -88,7 +89,9 @@ export function ClusterUpgradeSection({ write }: { write: boolean }) {
       id="cluster-upgrade"
       title={t("settingsUi.upgrade.title")}
       sub={t("settingsUi.upgrade.sub")}
+      actions={write && <UploadBundleButton />}
     >
+      <BundleList write={write} />
       {active ? <Progress upgrade={active} write={write} /> : <Planner write={write} last={last} />}
     </SettingsCard>
   );
@@ -103,12 +106,18 @@ function Planner({ write, last }: { write: boolean; last: ClusterUpgrade | undef
   const { t } = useTranslation();
   const api = useApi();
   const queryClient = useQueryClient();
-  const [options, setOptions] = useState<UpgradeOptions>({
+  const [chosen, setOptions] = useState<UpgradeOptions>({
     packages: "apt",
     restart: "auto",
     move_back: false,
     allow_no_quorum_margin: false,
   });
+  const bundles = useUpdateBundles().data?.items ?? [];
+  // 고른 묶음이 그 사이 지워졌으면 기본(apt)으로 돌아간다.
+  const options: UpgradeOptions =
+    chosen.bundle && !bundles.some((b) => b.id === chosen.bundle)
+      ? { ...chosen, packages: "apt", bundle: undefined }
+      : chosen;
   const [vmActions, setVmActions] = useState<Record<string, VmAction>>({});
   const [plan, setPlan] = useState<UpgradePlan | null>(null);
   const [loading, setLoading] = useState(false);
@@ -147,10 +156,25 @@ function Planner({ write, last }: { write: boolean; last: ClusterUpgrade | undef
           <Label htmlFor="upgrade-packages">{t("settingsUi.upgrade.packages")}</Label>
           <NativeSelect
             id="upgrade-packages"
-            value={options.packages}
+            value={options.bundle ?? options.packages}
             disabled={!write}
-            onChange={(e) => change({ packages: e.target.value as UpgradeOptions["packages"] })}
+            onChange={(e) => {
+              const bundle = bundles.find((b) => b.id === e.target.value);
+              change(
+                bundle
+                  ? { packages: "file", bundle: bundle.id }
+                  : {
+                      packages: e.target.value as UpgradeOptions["packages"],
+                      bundle: undefined,
+                    },
+              );
+            }}
           >
+            {bundles.map((b) => (
+              <NativeSelectOption key={b.id} value={b.id}>
+                {t("settingsUi.upgrade.packagesFile", { version: b.version })}
+              </NativeSelectOption>
+            ))}
             <NativeSelectOption value="apt">
               {t("settingsUi.upgrade.packagesApt")}
             </NativeSelectOption>

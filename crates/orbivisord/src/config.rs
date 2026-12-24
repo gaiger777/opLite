@@ -952,6 +952,8 @@ pub struct UpdatesSection {
     pub systemctl: PathBuf,
     #[serde(default = "default_dpkg")]
     pub dpkg: PathBuf,
+    #[serde(default = "default_rpm")]
+    pub rpm: PathBuf,
     /// 업그레이드 로그를 두는 디렉터리
     #[serde(default = "default_log_dir")]
     pub log_dir: PathBuf,
@@ -975,6 +977,7 @@ impl Default for UpdatesSection {
             systemd_run: default_systemd_run(),
             systemctl: default_systemctl(),
             dpkg: default_dpkg(),
+            rpm: default_rpm(),
             log_dir: default_log_dir(),
             poll: default_upgrade_poll(),
         }
@@ -1008,15 +1011,17 @@ impl UpdatesSection {
 
     /// API의 업데이트 설정. 꺼졌으면 None이다.
     pub fn updates_config(&self) -> Option<UpdatesConfig> {
-        if !self.enabled() {
-            return None;
-        }
+        self.enabled().then(|| self.units_config())
+    }
+
+    /// 꾸러미를 까는 일시 유닛의 설정(계획 152 — 업데이트를 확인하지 않는 RPM 노드에도 있다)
+    pub fn units_config(&self) -> UpdatesConfig {
         let apt_url = if self.apt_url.is_empty() {
             orbivisor_types::version::APT_URL.to_string()
         } else {
             self.apt_url.clone()
         };
-        Some(UpdatesConfig {
+        UpdatesConfig {
             check_interval: self.check_interval,
             first_check: self.first_check,
             apt_url,
@@ -1029,7 +1034,7 @@ impl UpdatesSection {
             dpkg: self.dpkg.clone(),
             log_dir: self.log_dir.clone(),
             poll: self.poll,
-        })
+        }
     }
 }
 
@@ -2081,6 +2086,10 @@ fn default_systemd_run() -> PathBuf {
 fn default_systemctl() -> PathBuf {
     "/usr/bin/systemctl".into()
 }
+fn default_rpm() -> PathBuf {
+    "/usr/bin/rpm".into()
+}
+
 fn default_dpkg() -> PathBuf {
     "/usr/bin/dpkg".into()
 }

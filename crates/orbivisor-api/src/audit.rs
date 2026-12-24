@@ -2490,6 +2490,11 @@ impl Space {
     }
 }
 
+/// `dir`이 있는 파일시스템의 남은 바이트
+pub(crate) fn free_bytes(dir: &Path) -> Option<u64> {
+    space(dir).map(|s| s.free)
+}
+
 fn space(dir: &Path) -> Option<Space> {
     use std::os::unix::ffi::OsStrExt;
     let path = std::ffi::CString::new(dir.as_os_str().as_bytes()).ok()?;

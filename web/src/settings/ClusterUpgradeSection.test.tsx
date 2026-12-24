@@ -6,6 +6,7 @@ import { stepMarks } from "@/settings/ClusterUpgradeSection";
 import { parseMigration } from "@/settings/MigrationSection";
 import { SettingsPage } from "@/settings/SettingsPage";
 import { expectNoAxeViolations } from "@/test/axe";
+import { FakeXhr } from "@/test/fakeXhr";
 import { mockLists, renderPage } from "@/test/render";
 import { apiUrl, server } from "@/test/server";
 
@@ -285,4 +286,87 @@ it("saves the migration limits from the resources chapter", async () => {
     within(screen.getByRole("region", { name: "Save bar" })).getByRole("button", { name: "Save" }),
   );
   await waitFor(() => expect(sent).toEqual([{ migration: { send: 4 } }]));
+});
+
+const BUNDLE = {
+  id: "b1",
+  version: "0.11.0",
+  created_at: "2026-12-24T00:00:00Z",
+  notes: "Faster moves",
+  size: 52428800,
+  packages: [],
+  uploaded_at: 1766534400,
+  nodes: [
+    { node: "n1", name: "node-a", state: "ready", files: ["a.rpm"] },
+    { node: "n2", name: "node-b", state: "failed", error: "libfoo is needed", files: [] },
+  ],
+};
+
+it("uploads an update file, shows each node's preparation and upgrades from it", async () => {
+  vi.stubGlobal("XMLHttpRequest", FakeXhr);
+  let items: object[] = [];
+  const previews: unknown[] = [];
+  const calls: string[] = [];
+  server.use(
+    http.get(apiUrl("/update-bundles"), () => HttpResponse.json({ key: true, items })),
+    http.post(apiUrl("/update-bundles/:key/actions/prepare"), ({ params }) => {
+      calls.push(`prepare ${String(params.key)}`);
+      return HttpResponse.json(BUNDLE, { status: 202 });
+    }),
+    http.delete(apiUrl("/update-bundles/:key"), ({ params }) => {
+      calls.push(`delete ${String(params.key)}`);
+      items = [];
+      return new HttpResponse(null, { status: 204 });
+    }),
+    http.post(apiUrl("/cluster-upgrades/preview"), async ({ request }) => {
+      previews.push(await request.json());
+      return HttpResponse.json(PLAN);
+    }),
+  );
+  const user = userEvent.setup();
+  renderPage(<SettingsPage />, { path: "/settings/updates" });
+  const card = await screen.findByRole("region", { name: "Cluster upgrade" });
+  const button = within(card).getByRole("button", { name: "Upload update file" });
+  await waitFor(() => expect(button).toBeEnabled());
+  await user.upload(
+    within(card).getByLabelText("Update file (.orbu)"),
+    new File(["tar"], "orbivisor-0.11.0.orbu"),
+  );
+  await waitFor(() => expect(FakeXhr.last?.url).toContain("/api/v1/update-bundles"));
+  items = [BUNDLE];
+  FakeXhr.last!.respond(201, BUNDLE);
+  const list = await within(card).findByRole("list", { name: "Uploaded update files" });
+  expect(list).toHaveTextContent("Orbivisor 0.11.0");
+  expect(list).toHaveTextContent("Faster moves");
+  expect(list).toHaveTextContent("libfoo is needed");
+  await user.click(within(list).getByRole("button", { name: "Prepare again" }));
+  await waitFor(() => expect(calls).toEqual(["prepare b1"]));
+
+  await user.selectOptions(within(card).getByLabelText("Packages"), "Uploaded file 0.11.0");
+  await user.click(within(card).getByRole("button", { name: "Show plan" }));
+  await waitFor(() => expect(previews).toHaveLength(1));
+  expect(previews[0]).toMatchObject({ packages: "file", bundle: "b1" });
+  await expectNoAxeViolations(card);
+
+  await user.click(within(list).getByRole("button", { name: "Delete" }));
+  const dialog = await screen.findByRole("alertdialog");
+  await user.click(within(dialog).getByRole("button", { name: "Delete" }));
+  await waitFor(() => expect(calls).toEqual(["prepare b1", "delete b1"]));
+  await waitFor(() => expect(list).not.toBeInTheDocument());
+  vi.unstubAllGlobals();
+});
+
+it("does not offer an upload without a release key", async () => {
+  server.use(
+    http.get(apiUrl("/update-bundles"), () => HttpResponse.json({ key: false, items: [] })),
+  );
+  renderPage(<SettingsPage />, { path: "/settings/updates" });
+  const button = await screen.findByRole("button", { name: "Upload update file" });
+  await waitFor(() =>
+    expect(button).toHaveAttribute(
+      "title",
+      "This node has no release public key to check signatures",
+    ),
+  );
+  expect(button).toBeDisabled();
 });

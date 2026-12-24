@@ -63,6 +63,7 @@ use crate::replica::{
 };
 use crate::state_backup::{StateBackupDownloadRequest, StateBackupFilesReply, StateBackupSource};
 use crate::topology::{TopologyRequest, TopologySource};
+use crate::update_bundle::{UpdateBundleFileRequest, UpdateBundleSource};
 use crate::vm_export::{ExportDownloadRequest, ExportSource};
 use crate::wire::{
     AppendEntriesReply, AppendEntriesRequest, FollowRequest, IncomingReply, InstallSnapshotReply,
@@ -112,6 +113,8 @@ pub struct PeerService {
     exports: Option<Arc<dyn ExportSource>>,
     /// 이 노드에서 읽는 상태 백업 저장소(계획 143-2). 없으면 `unimplemented`로 거부한다(옛 노드와 같다).
     state_backups: Option<Arc<dyn StateBackupSource>>,
+    /// 이 노드가 가진 업데이트 묶음 패키지(계획 152). 없으면 `unimplemented`로 거부한다(옛 노드와 같다).
+    update_bundles: Option<Arc<dyn UpdateBundleSource>>,
     /// 이 노드 계량기의 열린 칸(계획 87-3). 없으면 `unimplemented`로 거부한다(옛 노드와 같다).
     open_usage: Option<Arc<dyn OpenUsageSource>>,
     /// 이 노드의 흐름 보관(계획 89-5). 없으면 `unimplemented`로 거부한다(옛 노드와 같다).
@@ -150,6 +153,7 @@ impl PeerService {
             ai: None,
             exports: None,
             state_backups: None,
+            update_bundles: None,
             open_usage: None,
             flows: None,
             fleet: None,
@@ -205,6 +209,12 @@ impl PeerService {
     /// 이 노드의 상태 백업 파일 목록·내려받기를 `source`로 한다. 없으면 `unimplemented`로 거부한다.
     pub fn with_state_backups(mut self, source: Arc<dyn StateBackupSource>) -> Self {
         self.state_backups = Some(source);
+        self
+    }
+
+    /// 이 노드가 가진 업데이트 묶음 패키지를 `source`로 준다. 없으면 `unimplemented`로 거부한다.
+    pub fn with_update_bundles(mut self, source: Arc<dyn UpdateBundleSource>) -> Self {
+        self.update_bundles = Some(source);
         self
     }
 
@@ -1398,6 +1408,23 @@ impl Peer for PeerService {
         let started = self
             .offload(async move { source.download(req).await })
             .await?;
+        Ok(Response::new(chunk_stream(started)))
+    }
+
+    type UpdateBundleFileStream = BoxStream<'static, Result<FileRestoreChunk, Status>>;
+
+    /// 업데이트 묶음의 패키지 하나: 머리(또는 거절) 하나 뒤 조각들.
+    async fn update_bundle_file(
+        &self,
+        req: Request<UpdateBundleFileRequest>,
+    ) -> Result<Response<Self::UpdateBundleFileStream>, Status> {
+        self.authorize(&req)?;
+        let source = self
+            .update_bundles
+            .clone()
+            .ok_or_else(|| Status::unimplemented("this node does not serve update bundles"))?;
+        let req = req.into_inner();
+        let started = self.offload(async move { source.file(req).await }).await?;
         Ok(Response::new(chunk_stream(started)))
     }
 

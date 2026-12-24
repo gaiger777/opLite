@@ -454,6 +454,7 @@
       "last": "Last upgrade",
       "packages": "Packages",
       "packagesApt": "Upgrade with apt",
+      "packagesFile": "Uploaded file {{version}}",
       "packagesSkip": "Already upgraded (restart and check only)",
       "restart": "Restart",
       "restartMode": {
@@ -582,13 +583,35 @@
         "evacuation": "Some VMs have nowhere to go while their node is upgraded. Free capacity, or choose stop and move, pause in place or skip for them.",
         "ha_reserve": "Emptying these nodes breaks the HA reserve. Free capacity or lower the reserve.",
         "unmovable_vms": "Some VMs cannot migrate live. Choose stop and move, pause in place (with the node) or skip (leave the node as is).",
-        "state_backup": "No cluster state backup succeeded in the last 24 hours. Take one before upgrading (Settings › State backup)."
+        "state_backup": "No cluster state backup succeeded in the last 24 hours. Take one before upgrading (Settings › State backup).",
+        "bundle_older": "Some nodes run a newer version than the update file . Nodes are never downgraded.",
+        "bundle_same": "Every node already runs {{to}}.",
+        "bundle_not_ready": "Some nodes have not prepared the update file. Fix the cause and choose \"Prepare again\"."
       },
       "checkWith": {
         "upgrade_running": "Cluster upgrade {{name}} has not finished.",
         "quorum_margin": "The cluster has {{voters}} voting node(s): while one restarts there is no quorum (writes stop for seconds and HA may lose nodes). Add a witness, or allow it.",
         "busy": "Migrations, drains or upgrades are running ({{kinds}}). Wait for them to finish.",
-        "backups": "{{count}} backup(s) are running. Their VMs move after the backup finishes."
+        "backups": "{{count}} backup(s) are running. Their VMs move after the backup finishes.",
+        "bundle_older": "Some nodes run a newer version than the update file ({{version}}). Nodes are never downgraded.",
+        "bundle_same": "Every node already runs {{version}}."
+      }
+    },
+    "bundles": {
+      "title": "Uploaded update files",
+      "upload": "Upload update file",
+      "file": "Update file (.orbu)",
+      "noKey": "This node has no release public key to check signatures",
+      "uploaded": "Uploaded the update file for Orbivisor {{version}}",
+      "noResponse": "The update file was sent, but the server is slow to answer",
+      "prepare": "Prepare again",
+      "deleteTitle": "Delete the update file for Orbivisor {{version}}?",
+      "deleteText": "The file is removed from every node. Nodes that are already upgraded stay as they are.",
+      "state": {
+        "ready": "Ready",
+        "preparing": "Preparing",
+        "failed": "Failed",
+        "pending": "Waiting"
       }
     },
     "migration": {

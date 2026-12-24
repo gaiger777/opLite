@@ -172,6 +172,7 @@ mod telemetry;
 mod token_rotation;
 mod topology;
 pub mod two_factor;
+mod update_bundles;
 mod updates;
 mod uploads;
 mod usage;
@@ -259,6 +260,7 @@ pub use tasks::sdn::update_sdn as update_sdn_status;
 pub use tasks::sdn::{ensure_ovn_ca, ensure_ovn_tls, make_ovn_ca, remove_node_key_copy};
 pub use tasks::{TaskRunner, TaskRunnerConfig};
 pub use telemetry::{TelemetryConfig, TelemetryReporter};
+pub use update_bundles::{BundleFiles, BundleInstaller};
 pub use updates::{AUTH_FILE, KEYRING, UpdateAgent, Updates, UpdatesConfig};
 pub use vip::{VipAgent, VipAgentConfig, VipManager, VipManagerConfig};
 pub use vm_exports::ExportFiles;
@@ -559,6 +561,12 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(state_backup::run_state_backup))
         .routes(routes!(state_backup::list_state_backup_files))
         .routes(routes!(state_backup::download_state_backup_file))
+        .routes(routes!(
+            update_bundles::list_bundles,
+            update_bundles::upload_bundle
+        ))
+        .routes(routes!(update_bundles::delete_bundle))
+        .routes(routes!(update_bundles::prepare_bundle))
         .routes(routes!(cluster_upgrades::check_upgrade))
         .routes(routes!(cluster_upgrades::preview_upgrade))
         .routes(routes!(

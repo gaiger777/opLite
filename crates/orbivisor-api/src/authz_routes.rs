@@ -908,6 +908,14 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     ),
     // 이동 입장 제어·클러스터 업그레이드(계획 118): 읽기 `cluster.read`, 바꾸기 `cluster.admin`
     ("GET", "/migrations", Root(ClusterRead)),
+    ("GET", "/update-bundles", Root(ClusterRead)),
+    ("POST", "/update-bundles", Root(ClusterAdmin)),
+    ("DELETE", "/update-bundles/{key}", Root(ClusterAdmin)),
+    (
+        "POST",
+        "/update-bundles/{key}/actions/prepare",
+        Root(ClusterAdmin),
+    ),
     ("GET", "/cluster-upgrades/check", Root(ClusterRead)),
     ("POST", "/cluster-upgrades/preview", Root(ClusterRead)),
     ("GET", "/cluster-upgrades", Root(ClusterRead)),

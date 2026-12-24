@@ -5,6 +5,7 @@
 //! 단계가 바뀔 때마다 stderr에 한 줄(`node2: restart`)을 쓴다.
 
 use std::io::Write;
+use std::path::PathBuf;
 use std::time::Duration;
 
 use clap::{Args, Subcommand, ValueEnum};
@@ -60,6 +61,9 @@ pub(crate) struct UpgradeArgs {
     /// 꾸러미 단계
     #[arg(long, value_enum, default_value = "apt")]
     packages: Packages,
+    /// 저장소 대신 올려 둔 업데이트 묶음(판 또는 id — `cluster upgrade upload`)의 패키지를 깐다.
+    #[arg(long, value_name = "VERSION", conflicts_with = "packages")]
+    bundle: Option<String>,
     /// 다시 켜기
     #[arg(long, value_enum, default_value = "auto")]
     restart: Restart,
@@ -94,6 +98,10 @@ impl UpgradeArgs {
                 Restart::Reboot => "reboot",
             },
         });
+        if let Some(bundle) = &self.bundle {
+            body["packages"] = json!("file");
+            body["bundle"] = json!(bundle);
+        }
         if self.move_back {
             body["move_back"] = json!(true);
         }
@@ -126,6 +134,14 @@ pub(crate) enum UpgradeCmd {
         #[arg(long)]
         wait: bool,
     },
+    /// 서명된 업데이트 묶음 파일(`.orbu`)을 올린다. 노드마다 맞는 패키지를 가져가 확인하고 설치를 시험한다.
+    Upload { file: PathBuf },
+    /// 올린 묶음과 노드마다의 준비
+    Bundles,
+    /// 준비하지 못했거나 꺼져 있던 노드에 준비를 다시 시킨다.
+    PrepareBundle { bundle: String },
+    /// 묶음을 지운다.
+    DeleteBundle { bundle: String },
     /// 업그레이드 하나(없으면 가장 최근): 머리 줄과 노드마다 상태·단계·판·까닭
     Status { upgrade: Option<String> },
     /// `NAME STATE NODES MOVED STARTED`(새것부터)
@@ -225,6 +241,61 @@ pub(crate) async fn upgrade(
                     cell(&done["status"]["state"])
                 );
             }
+        }
+        UpgradeCmd::Upload { file } => {
+            let b = client.upload("/update-bundles", &[], &file).await?;
+            if json_out {
+                print_json(out, &b)?;
+            } else {
+                let version = cell(&b["version"]);
+                writeln!(
+                    out,
+                    "update bundle {version} uploaded; nodes are preparing it (`orbivisorctl cluster upgrade bundles`), then run `orbivisorctl cluster upgrade start --bundle {version}`"
+                )?;
+            }
+        }
+        UpgradeCmd::Bundles => {
+            let list = client.get("/update-bundles").await?;
+            if json_out {
+                print_json(out, &list)?;
+                return Ok(());
+            }
+            if list["key"] != true {
+                writeln!(
+                    err,
+                    "warning: this node has no release public key; set [security] advisory_public_key to upload"
+                )?;
+            }
+            let rows = list["items"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .flat_map(|b| {
+                    b["nodes"].as_array().into_iter().flatten().map(|n| {
+                        vec![
+                            cell(&b["version"]),
+                            cell(&n["name"]),
+                            cell(&n["state"]),
+                            n["error"].as_str().unwrap_or("-").to_string(),
+                        ]
+                    })
+                });
+            table(
+                out,
+                &["VERSION", "NODE", "STATE", "ERROR"],
+                &rows.collect::<Vec<_>>(),
+            )?;
+        }
+        UpgradeCmd::PrepareBundle { bundle } => {
+            let path = format!("/update-bundles/{}/actions/prepare", seg(&bundle));
+            let b = client.post(&path, &json!({})).await?;
+            writeln!(out, "update bundle {}: preparing", cell(&b["version"]))?;
+        }
+        UpgradeCmd::DeleteBundle { bundle } => {
+            client
+                .delete(&format!("/update-bundles/{}", seg(&bundle)))
+                .await?;
+            writeln!(out, "update bundle {bundle} deleted")?;
         }
         UpgradeCmd::Status { upgrade } => {
             let name = resolve(client, upgrade).await?;

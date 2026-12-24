@@ -336,7 +336,7 @@ pub(crate) fn collect(state: &AppState) -> Result<Collected, ApiError> {
         .iter()
         .filter(|t| !t.status.state.is_finished())
         .collect();
-    let upgrading = open.iter().any(|t| t.spec.op == TaskOp::NodeUpgrade);
+    let upgrading = open.iter().any(|t| t.spec.op.is_node_upgrade());
     // 계획 94-5: HA가 GPU 자리를 기다리는 VM(`ha.waiting: insufficient_gpu`)이 쓰는 GPU 풀
     let gpu_waiting: BTreeSet<&str> = inv
         .vms

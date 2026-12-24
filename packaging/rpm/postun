@@ -1,0 +1,10 @@
+# orbivisor RPM %postun($1: 0 지움). /var/lib/orbivisor(Raft 자료·풀·볼륨)와 /etc/orbivisor는 지우지 않는다.
+if [ "$1" = 0 ]; then
+	if command -v semodule >/dev/null 2>&1 && semodule -l 2>/dev/null | grep -qx orbivisor; then
+		semodule -r orbivisor || true
+	fi
+	if [ -d "${ORBIVISOR_SYSTEMD_DIR:-/run/systemd/system}" ]; then
+		systemctl daemon-reload || true
+	fi
+fi
+exit 0
