@@ -1031,6 +1031,7 @@ pub const FEATURES: &[&str] = &[
     RESTORE_RUNNING_ON,
     ENCRYPTED_DISK_MOVE,
     HOST_RESERVE,
+    GUEST_TOOLS_INJECT,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -1368,6 +1369,10 @@ pub const GUEST_AGENT_UPDATE: &str = "guest-agent-update";
 /// 다시 깔기가 설치를 다시 돌게(계획 141): `GuestToolsStatus.reinstall`(다시 깔기 표). 옛 노드는 그 칸을 풀지 못하므로 모든
 /// 노드가 알릴 때만 다시 깔기가 표를 쓴다(아니면 표 없이 지금처럼).
 pub const GUEST_TOOLS_RERUN: &str = "guest-tools-rerun";
+
+/// 템플릿에 게스트 에이전트 넣기(계획 96-8): `POST /vms/{key}/template?guest_tools=true`, Task `vm-template-tools`, 이미지 받기 →
+/// 템플릿 초안의 `guest_tools`. 옛 노드는 새 Task와 칸을 풀지 못하므로 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
+pub const GUEST_TOOLS_INJECT: &str = "guest-tools-inject";
 /// QEMU 판 사이 라이브 이동(계획 143-4): 원본이 마이그레이션 요청에 판 있는 머신 꼴 이름(`machine`)을 보내고 대상이 그
 /// 이름으로 받는다. 옛 노드는 그 이름을 모르고 별칭(`q35`·`virt`)으로 켜므로 모든 노드가 알릴 때만 다른 판(대상이 같거나
 /// 더 새 판) 사이 이동을 받는다(아니면 같은 판만).
@@ -2255,6 +2260,7 @@ mod tests {
                 "restore-running-on",
                 "encrypted-disk-move",
                 "host-reserve",
+                "guest-tools-inject",
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);

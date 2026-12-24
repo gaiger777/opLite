@@ -352,6 +352,7 @@ impl Owners {
             | TaskOp::VmHotplug
             | TaskOp::VmReplicate { .. }
             | TaskOp::VmUntemplate
+            | TaskOp::VmTemplateTools
             | TaskOp::VmFirmwareReset { .. }
             | TaskOp::VmExport { .. } => Some(self.vm(t)),
             TaskOp::VolumeCreate

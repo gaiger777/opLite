@@ -291,6 +291,7 @@ export function describeProgress(task: Task, t: TFunction): string | null {
     progress?.stage === "checksum" ||
     progress?.stage === "verifying" ||
     progress?.stage === "importing" ||
+    progress?.stage === "guest_tools" ||
     progress?.stage === "template"
   ) {
     return t(`tasks.progress.${progress.stage}`);

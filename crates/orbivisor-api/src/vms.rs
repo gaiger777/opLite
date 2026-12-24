@@ -2578,15 +2578,31 @@ pub async fn set_vm_ha(
     Ok(Json(vm))
 }
 
+#[derive(Debug, Default, Deserialize, utoipa::IntoParams)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
+pub struct ConvertQuery {
+    /// 디스크의 Linux에 게스트 에이전트를 넣은 뒤 바꾼다(202 Task — cloud-init 없는 이미지)
+    #[serde(default)]
+    #[param(default = false)]
+    pub guest_tools: bool,
+}
+
 /// VM을 템플릿으로 바꾼다(계획 58 §3, Raft 쓰기 하나). 꺼져 있어야 하고(409 `vm_running`), 마이그레이션·스냅샷·
 /// 복제·백업 Task가 없어야 하며(409 `vm_busy`), 스냅샷이 없어야 한다(409 `vm_has_snapshots` — 템플릿의 되돌리기가
 /// 연결 복제의 기반을 바꾸면 안 된다). `ha`·`replication`·`snapshot_schedule`이 있거나 디스크가 연결 복제면 400이다.
 /// 모든 노드가 `templates`를 알아야 한다(409 `cluster_upgrading`). 이미 템플릿이면 그대로 200이다. 저장소에는
 /// 아무것도 하지 않는다(기반 스냅샷은 첫 연결 복제가 만든다).
+///
+/// `guest_tools=true`면(계획 96-8) 디스크의 Linux에 Orbivisor 게스트 에이전트를 넣은 뒤 바꾸는 Task(`vm-template-tools`)를
+/// 돌려준다(202). cloud-init이 없는 이미지용이고 ext4·XFS·Btrfs 루트만 된다. VM의 노드에 파일 복원 도우미 이미지(409
+/// `file_restore_unavailable`)와 게스트 도구 ISO(409 `guest_tools_missing`)가 있어야 하고, 모든 노드가 `guest-tools-inject`를
+/// 알아야 한다. 이미 템플릿이면 409 `vm_is_template`, Windows면 400이다.
 #[utoipa::path(post, path = "/vms/{key}/template", tag = "vms",
-    params(("key" = String, Path, description = "id or name"), ("If-Match" = Option<u64>, Header)),
+    params(("key" = String, Path, description = "id or name"), ConvertQuery, ("If-Match" = Option<u64>, Header)),
     responses(
         (status = 200, body = Resource<VmSpec, VmStatus>),
+        (status = 202, body = Resource<TaskSpec, TaskStatus>),
         (status = "4XX", body = crate::error::ErrorBody),
     ))]
 pub async fn convert_template(
@@ -2594,38 +2610,89 @@ pub async fn convert_template(
     _principal: Principal,
     audit: AuditNote,
     Path(key): Path<String>,
+    Query(query): Query<ConvertQuery>,
     headers: HeaderMap,
-) -> Result<Json<Vm>, ApiError> {
+) -> Result<Response, ApiError> {
     require_feature(&state.cluster, TEMPLATES)?;
     let expected = if_match(&headers)?;
     let vm = lookup::<VmSpec>(&state.cluster, &key)?;
+    if query.guest_tools {
+        let task = convert_with_tools(&state, &vm, expected).await?;
+        audit.detail(format!("vm template {} with guest tools", vm.name));
+        return Ok((StatusCode::ACCEPTED, Json(task)).into_response());
+    }
     if vm.spec.template {
-        return Ok(Json(public_vm(vm)));
+        return Ok(Json(public_vm(vm)).into_response());
     }
     // 마이그레이션·전원·스냅샷·복제·백업 Task가 도는 VM은 바꾸지 않는다(설계 §3).
     check_not_busy(&state, &vm)?;
     check_no_snapshot_task(&state, &vm)?;
     let (_, vm) = write_spec(&state, &key, expected, false, |current| {
-        if !is_stopped(current) {
-            return Err(vm_running(current, "make a template of"));
-        }
-        let snapshots = count_snapshots(&state, current.id)?;
-        if snapshots > 0 {
-            return Err(ApiError::conflict(
-                "vm_has_snapshots",
-                format!(
-                    "VM {:?} has {snapshots} snapshot(s); delete them before making a template",
-                    current.name
-                ),
-            ));
-        }
+        check_convertible(&state, current)?;
         let mut spec = current.spec.clone();
         spec.template = true;
         Ok((spec, current.labels.clone()))
     })
     .await?;
     audit.detail(format!("vm template {}", vm.name));
-    Ok(Json(vm))
+    Ok(Json(vm).into_response())
+}
+
+/// 템플릿으로 바꿀 VM: 꺼져 있고(409 `vm_running`) 스냅샷이 없다(409 `vm_has_snapshots`).
+fn check_convertible(state: &AppState, vm: &Vm) -> Result<(), ApiError> {
+    if !is_stopped(vm) {
+        return Err(vm_running(vm, "make a template of"));
+    }
+    let snapshots = count_snapshots(state, vm.id)?;
+    if snapshots > 0 {
+        return Err(ApiError::conflict(
+            "vm_has_snapshots",
+            format!(
+                "VM {:?} has {snapshots} snapshot(s); delete them before making a template",
+                vm.name
+            ),
+        ));
+    }
+    Ok(())
+}
+
+/// 에이전트를 넣고 템플릿으로 바꾸는 Task를 만든다(계획 96-8). 바꿀 수 없는 VM은 디스크에 쓰기 전에 여기서 막는다.
+async fn convert_with_tools(
+    state: &AppState,
+    vm: &Vm,
+    expected: Option<u64>,
+) -> Result<Task, ApiError> {
+    require_feature(&state.cluster, orbivisor_types::node::GUEST_TOOLS_INJECT)?;
+    check_not_template(vm)?;
+    // 켜기(`start`)와 엇갈리지 않게 검사와 Task 만들기를 한 잠금 안에서 한다.
+    let _lock = state.vm_lock.lock().await;
+    let vm = &lookup::<VmSpec>(&state.cluster, &vm.id.to_string())?;
+    if let Some(expected) = expected
+        && expected != vm.revision
+    {
+        return Err(ClusterError::Rejected(Rejection::RevisionMismatch {
+            expected,
+            actual: vm.revision,
+        })
+        .into());
+    }
+    check_not_template(vm)?;
+    check_not_busy(state, vm)?;
+    check_no_snapshot_task(state, vm)?;
+    check_no_untemplate_task(state, vm)?;
+    crate::snapshots::check_no_export_task(state, vm)?;
+    check_convertible(state, vm)?;
+    if vm.spec.guest_os == Some(orbivisor_types::vm::VmGuestOs::Windows) {
+        return Err(ApiError::bad_request(
+            "guest tools can be added to Linux disks only; install the agent inside Windows",
+        ));
+    }
+    let mut spec = vm.spec.clone();
+    spec.template = true;
+    check_template_spec(&vm.name, &spec, &Inventory::load(&state.cluster)?)?;
+    let node = crate::snapshots::vm_node(state, vm);
+    crate::guest::check_can_inject(state, node)?;
+    create_task(&state.cluster, TaskOp::VmTemplateTools, vm.id, node).await
 }
 
 /// 템플릿을 보통 VM으로 되돌릴 Task(`vm-untemplate`)를 VM의 노드에 만든다(202, 계획 58 §3). 템플릿이 아니면 400,

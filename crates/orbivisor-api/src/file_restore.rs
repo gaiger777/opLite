@@ -865,10 +865,13 @@ pub(crate) fn helper_error(volume: &str, e: HelperError) -> ApiError {
             ErrorCode::NotDir | ErrorCode::NotFile | ErrorCode::Symlink | ErrorCode::BadRequest => {
                 invalid_path(a.message)
             }
-            ErrorCode::NotMountable | ErrorCode::MountFailed => ApiError::conflict(
-                "volume_not_mountable",
-                format!("volume {volume:?} cannot be mounted: {}", a.message),
-            ),
+            // 파일 복원은 쓰기 도우미에만 있는 넣기를 부르지 않는다(계획 96-8).
+            ErrorCode::NotMountable | ErrorCode::MountFailed | ErrorCode::NotInjectable => {
+                ApiError::conflict(
+                    "volume_not_mountable",
+                    format!("volume {volume:?} cannot be mounted: {}", a.message),
+                )
+            }
             ErrorCode::Busy => busy(),
             ErrorCode::Io | ErrorCode::Cancelled => ApiError::new(
                 StatusCode::BAD_GATEWAY,

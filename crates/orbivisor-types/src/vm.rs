@@ -208,6 +208,14 @@ impl GuestAgentSpec {
         self.install || !self.kind.is_auto()
     }
 
+    /// 디스크에 Orbivisor 에이전트를 넣은 VM(계획 96-8)의 설정: 포트를 달고 그 에이전트를 쓴다. 나머지 칸은 그대로다.
+    pub fn with_injected(current: Option<Self>) -> Self {
+        GuestAgentSpec {
+            kind: AgentKind::Orbivisor,
+            ..current.unwrap_or_default()
+        }
+    }
+
     /// Orbivisor 에이전트 포트(`io.orbivisor.agent.0`)를 다는지: 자동 설치하거나 `qemu_ga`가 아닌 종류를 고른 VM
     pub fn orbivisor_port(&self) -> bool {
         self.install || self.kind == AgentKind::Orbivisor

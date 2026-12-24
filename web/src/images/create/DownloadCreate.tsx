@@ -28,6 +28,7 @@ import { useDownloadWorld } from "@/images/create/world";
 import { type CatalogEntry, defaultVolumeName } from "@/images/images";
 import { formatBytes } from "@/lib/format";
 import { poolCapacity } from "@/storage/pools";
+import { GuestToolsOption } from "@/templates/GuestToolsOption";
 import { vmPanels } from "@/vmBuilder/panelSet";
 
 type DownloadRequest = components["schemas"]["CatalogDownloadRequest"];
@@ -127,6 +128,13 @@ function TemplatePicker(p: P) {
             on ? p.set({ ...p.v, template: true }) : p.choose({ ...p.v, template: false }),
         }))}
       />
+      {p.v.template && (
+        <GuestToolsOption
+          id="image-guest-tools"
+          checked={p.v.guestTools}
+          onChange={(guestTools) => p.set({ ...p.v, guestTools })}
+        />
+      )}
       {p.v.template && (
         <Draft p={p}>
           {(d, set) => (

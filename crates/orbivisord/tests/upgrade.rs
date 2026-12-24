@@ -33,8 +33,8 @@ use orbivisor_types::node::{
     CEPH_CRUSH_TOPOLOGY, CEPH_KEY_ROTATION, CEPH_LIFECYCLE, CEPH_MAINTENANCE, CEPH_POOL_CHANGE,
     CEPH_POOL_POLICY, CLUSTER_UPGRADE, CONFIDENTIAL_VM, DEPLOY_GPUS, DISK_ENCRYPTION, DISK_MOVE,
     DPM, ENCRYPTED_DISK_MOVE, FEATURES, FOLDER_HOSTS, FOLDER_WORKSPACES, FREE_PAGE_REPORTING, GPU,
-    GPU_DEFAULT_POLICY, GUEST_AGENT_UPDATE, GUEST_TOOLS, GUEST_TOOLS_RERUN, HA_FLAP,
-    HA_LIVE_ENABLE, HARDENED_VM, HARDWARE_HEALTH, HOST_RESERVE, HOST_TRUST, IMAGE_LIBRARY,
+    GPU_DEFAULT_POLICY, GUEST_AGENT_UPDATE, GUEST_TOOLS, GUEST_TOOLS_INJECT, GUEST_TOOLS_RERUN,
+    HA_FLAP, HA_LIVE_ENABLE, HARDENED_VM, HARDWARE_HEALTH, HOST_RESERVE, HOST_TRUST, IMAGE_LIBRARY,
     KERNEL_IPAM, LICENSE_KEYS, LIVE_NIC_IP, LOCKDOWN, LOGIN_POLICY, METRICS_STREAM,
     MIGRATE_MACHINE_PIN, NETWORK_ZONES, NIC_ALLOWED_ADDRESSES, NIC_MULTIQUEUE, NODE_LOGS, OVN_CA,
     PDU_POWER, POOL_IMPORT_FILES, POWER_METRICS, RECOVERY_CHECK, RESTORE_RUNNING_ON,
@@ -152,6 +152,8 @@ const MIXED_CHECKED: &[&str] = &[
     HOST_RESERVE,
     // 계획 138-4: AI 도우미의 도구 묶음 `logs` 켜기가 섞인 판에서 409(2026-12-24 판 건너뛰기 시험이 빠진 단언을 찾음)
     AI_LOG_TOOLS,
+    // 계획 96-8: 템플릿에 에이전트 넣기가 섞인 판에서 409
+    GUEST_TOOLS_INJECT,
     // 계획 143 남은 빈틈: 옛 노드가 기능을 알리지 않아 복구 보류에 `running_on`을 적지 않는다(위와 같이 찾음)
     RESTORE_RUNNING_ON,
 ];
@@ -759,6 +761,7 @@ async fn rolling_upgrade_from_the_previous_build() {
     let vm_log_is_new = new.contains(&VM_SERIAL_LOG);
     let allowed_addresses_is_new = new.contains(&NIC_ALLOWED_ADDRESSES);
     let agent_update_is_new = new.contains(&GUEST_AGENT_UPDATE);
+    let tools_inject_is_new = new.contains(&GUEST_TOOLS_INJECT);
     let tools_rerun_is_new = new.contains(&GUEST_TOOLS_RERUN);
     let single_voter_is_new = new.contains(&SINGLE_VOTER);
     let machine_pin_is_new = new.contains(&MIGRATE_MACHINE_PIN);
@@ -1466,6 +1469,28 @@ async fn rolling_upgrade_from_the_previous_build() {
                 &nodes[i],
                 &token,
                 "/vms/no-such-vm/guest/tools/update",
+                serde_json::json!({}),
+            )
+            .await;
+            assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");
+            assert_eq!(body["code"], "cluster_upgrading", "{step}: {body}");
+        }
+        if i + 1 < nodes.len() && tools_inject_is_new {
+            // 섞인 판: 옛 노드는 새 Task를 풀지 못하므로 409(계획 96-8). 템플릿 바꾸기는 VM 찾기가 먼저라 꺼진 VM을 하나 만든다.
+            let name = format!("inject-{step}");
+            let (status, body) = post_api(
+                &nodes[i],
+                &token,
+                "/vms",
+                serde_json::json!({"name": name, "spec": {"cpu": {"cores": 1}, "memory_mib": 64,
+                    "nics": [], "power": "stopped"}}),
+            )
+            .await;
+            assert_eq!(status, reqwest::StatusCode::CREATED, "{step}: {body}");
+            let (status, body) = post_api(
+                &nodes[i],
+                &token,
+                &format!("/vms/{name}/template?guest_tools=true"),
                 serde_json::json!({}),
             )
             .await;

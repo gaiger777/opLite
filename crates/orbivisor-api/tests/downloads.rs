@@ -818,6 +818,27 @@ async fn a_failed_template_keeps_the_downloaded_volume() {
     assert_eq!(admin.get("/vms/other").await.0, StatusCode::NOT_FOUND);
 }
 
+/// 에이전트를 넣지 못하면(이 노드에 도우미 이미지가 없음 — 계획 96-8) 템플릿을 만들지 않고 받은 볼륨은 남긴다.
+#[tokio::test]
+async fn a_draft_with_guest_tools_fails_without_the_helper() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    let (_, base) = setup(&env, &admin).await;
+    let mut d = draft("alpine", None);
+    d.guest_tools = true;
+    let op = disk_download(format!("{base}/disk.qcow2"), None, None, Some(d));
+    let task = run_download(&env, &admin, "kept", op).await;
+    assert_eq!(task["status"]["state"], "failed", "{task}");
+    let error = task["status"]["error"].as_str().unwrap();
+    assert!(
+        error.starts_with("file restore is not set up on this node; volume \"kept\" is ready"),
+        "{error}"
+    );
+    let (_, volume) = admin.get("/volumes/kept").await;
+    assert_eq!(volume["status"]["phase"], "ready", "{volume}");
+    assert_eq!(admin.get("/vms/alpine").await.0, StatusCode::NOT_FOUND);
+}
+
 /// 가져오기를 마친 뒤(볼륨 Ready) 재시작으로 끊긴 받기 → 템플릿은 볼륨을 남기고, 오류에 손수 템플릿을 만드는 길을 붙인다.
 #[tokio::test]
 async fn an_interrupted_download_to_a_template_tells_how_to_finish() {

@@ -404,6 +404,33 @@ it("converts a stopped VM to a template from its page", async () => {
   expect(await screen.findByText("Converted db to a template.")).toBeInTheDocument();
 });
 
+it("adds the guest agent while converting when every node can", async () => {
+  const db = withDisks(vm("db", "stopped"), ["db-root"]);
+  const node = {
+    ...NODE,
+    status: { ...NODE.status, features: [...(NODE.status.features ?? []), "guest-tools-inject"] },
+  };
+  mockLists({ vm: [db], volume: [volume("db-root", "local")], node: [node] });
+  let query = "";
+  server.use(
+    http.post(apiUrl(`/vms/${db.id}/template`), ({ request }) => {
+      query = new URL(request.url).search;
+      return HttpResponse.json(task("t-tools", "vm-template-tools", db.id), { status: 202 });
+    }),
+  );
+  renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/db" });
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Actions for db" }));
+  await user.click(screen.getByRole("menuitem", { name: "Convert to template" }));
+  const dialog = await screen.findByRole("alertdialog", { name: "Convert db to a template?" });
+  const box = within(dialog).getByRole("checkbox", { name: "Add the guest agent to the disk" });
+  expect(box).not.toBeChecked();
+  await user.click(box);
+  await user.click(within(dialog).getByRole("button", { name: "Convert to template" }));
+  await waitFor(() => expect(query).toBe("?guest_tools=true"));
+  expect(screen.queryByText("Converted db to a template.")).not.toBeInTheDocument();
+});
+
 it("explains why a running VM cannot become a template", async () => {
   mockLists({ vm: [web1], volume: [cloneOf("web-1-root", root), root], node: [NODE] });
   renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/web-1" });

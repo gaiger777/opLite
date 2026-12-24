@@ -343,6 +343,11 @@ pub struct TemplateDraft {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub hugepages: Option<PageSize>,
+    /// 받은 디스크에 게스트 에이전트를 넣는다(계획 96-8 — cloud-init 없는 Linux 이미지). 기능 `guest-tools-inject`가 모든
+    /// 노드에 있을 때만 쓴다.
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub guest_tools: bool,
 }
 
 fn default_vcpus() -> u16 {

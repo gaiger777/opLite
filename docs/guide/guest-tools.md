@@ -73,7 +73,7 @@ orbivisorctl vm get web                      # guest agent: on (freeze fs, shutd
 | Linux(cloud-init) | 씨앗의 **vendor-data**를 MIME multipart로 바꿔 사용자 vendor-data(있으면 그대로) 옆에 셸 스크립트 부분을 더한다. cloud-init의 `scripts_vendor`가 첫 부팅에 한 번 돌려 `OBVTOOLS` CD를 붙이고 `linux/install.sh`를 돈다(apt·dnf·yum·zypper·apk·pacman, systemd·OpenRC·SysV). 사용자 user-data는 건드리지 않는다 |
 | FreeBSD(cloud-init) | 같은 스크립트가 `/dev/iso9660/OBVTOOLS`를 붙이고 `freebsd/install.sh`(`pkg install qemu-guest-agent`, 안 되면 CD의 에이전트) |
 | Windows(cloudbase-init) | cloudbase-init은 vendor-data를 읽지 않으므로 **user-data를 multipart로 감싸** `#ps1_sysnative` 부분(`orbivisor-guest-tools.ps1`)을 더한다. `windows\install.ps1`이 VirtIO Serial 드라이버를 확인하고(없으면 virtio-win CD가 붙어 있을 때 거기서 깖) MSI를 조용히 깐다. VM 스펙 `guest_os: windows`여야 이 길을 쓴다 |
-| cloud-init 없는 VM | 도구 CD만 단다 — [손으로 깔기](#손으로-깔기) |
+| cloud-init 없는 VM | 도구 CD만 단다 — [손으로 깔기](#손으로-깔기), Linux 템플릿은 [디스크에 넣기](#cloud-init-없는-linux-템플릿에-넣기) |
 
 - instance-id는 바꾸지 않는다: 설치가 끝나 이 부분을 빼도 cloud-init이 인스턴스 일(SSH 호스트 키 등)을 다시 하지 않는다.
 - 사용자가 user-data에서 `vendor_data: {enabled: false}`로 vendor-data를 끄면 설치가 돌지 않는다(→ `failed`).
@@ -104,6 +104,28 @@ VM 상태 `guest_tools`: `pending`(다음 시작 때 깖) → `installing`(CD를
   바이너리만 원자적으로 바꾸고 서비스를 다시 시작한다(기록 `updated orbivisor-agent`). 정책·훅·서비스 파일은 덮지 않는다. 같으면 아무것도
   하지 않는다(`orbivisor-agent is already installed`). 도는 VM을 다시 켜지 않고 바꾸려면 [에이전트 업데이트](#에이전트-업데이트).
 - 설치 중(`installing`)에는 라이브 마이그레이션이 **409** `vm_busy`다(받는 쪽은 도구 드라이브를 빈 채로 단다). 끝나거나 실패하면 옮길 수 있다.
+
+## cloud-init 없는 Linux 템플릿에 넣기
+
+cloud-init이 없는 이미지는 첫 부팅에 에이전트를 깔 길이 없다. 템플릿을 만들 때 꺼진 디스크에 넣어 두면 거기서 배포한 VM이 첫 부팅부터
+답한다.
+
+```bash
+orbivisorctl template convert alpine-base --guest-tools
+orbivisorctl image get alpine-3.20 --pool local --template alpine --network lan --guest-tools
+```
+
+웹은 "템플릿으로 바꾸기" 확인 창과 이미지 받기의 템플릿 칸에 **디스크에 게스트 에이전트 넣기**가 있다(처음에는 꺼짐).
+
+- **되는 디스크**: ext4·XFS·Btrfs 파티션(또는 통째 디스크)에 Linux 루트가 하나뿐이고 systemd·OpenRC·SysV로 뜨는 게스트. 루트가 없거나
+  둘이거나, `/usr`·`/etc`를 따로 떼었거나, CPU 종류가 다르거나, init을 모르면 아무것도 쓰지 않고 Task가 까닭과 함께 실패한다. VM은 그대로다.
+- **넣는 것**: 도구 ISO의 정적 에이전트(`/usr/local/sbin/orbivisor-agent`), 정책(`/etc/orbivisor-agent/policy.toml` — 있으면 두고 간다),
+  서비스 파일과 켜는 링크. 꾸러미는 깔지 않는다. VM의 `guest_agent`는 `orbivisor`가 된다.
+- **필요한 것**: VM(받기는 받는 노드)의 노드에 파일 복원 도우미 이미지(`orbivisor-restore` — 없으면 409 `file_restore_unavailable`)와 게스트 도구
+  ISO(없으면 409 `guest_tools_missing`). 도우미는 파일 복원과 같은 세션 상한을 나눠 쓴다. 모든 노드가 기능 `guest-tools-inject`를 알아야 한다.
+- **보안**: 호스트는 게스트 파일시스템을 마운트하지 않는다. 망이 없는 일회용 도우미 VM이 디스크를 열고, 넣는 파일의 자리는 도우미 안에 고정이며
+  이미지의 심볼릭 링크는 그 루트 안에서만 푼다. ISO의 파일은 `SHA256SUMS`와 맞아야 한다.
+- 이미지를 받아 넣다가 실패하면 받은 볼륨은 남는다.
 
 ## 손으로 깔기
 
@@ -235,7 +257,7 @@ CD가 없으면 VM에 `/usr/share/orbivisor/guest-tools/orbivisor-guest-tools-<�
   앱 일관 스냅샷이 필요한 Windows VM은 virtio-win의 qemu-ga를 쓴다(`kind: qemu_ga`). FreeBSD는 커널에 fsfreeze가 없어 늘 crash-consistent다.
 - Windows 기본 정책은 파일 복원이 보내는 `powershell.exe`를 `allow_exec`로 연다(사실상 모든 PowerShell 명령). 막으려면 빈 목록으로
   고친다(그러면 파일 복원의 새 폴더 만들기·덮어쓰기가 실패한다). `orbivisor-update`는 Windows·FreeBSD에 없다(MSI·CD로 다시 깐다).
-- cloud-init 없는 Linux 템플릿에 에이전트를 미리 넣는 일(계획 96-8)은 아직 없다.
+- 꺼진 디스크에 넣기는 Windows, LVM·LUKS 위의 루트, 따로 뗀 `/usr`, Orbivisor 밖에서 만든 특이한 init은 되지 않는다(까닭을 적고 쓰지 않음).
 - 에이전트 업데이트·다시 깔기의 바이너리 바꾸기는 Linux만이다. FreeBSD 에이전트는 ISO에 없고, Windows는 MSI로 다시 깐다. "새 판 있음"은
   판 번호만 견주므로 판 번호가 같은 개발 빌드는 표시하지 못한다(업데이트 단추는 그래도 쓸 수 있다). 쓴 디렉터리
   `/var/lib/orbivisor-agent/update/linux`는 빈 채 남는다.

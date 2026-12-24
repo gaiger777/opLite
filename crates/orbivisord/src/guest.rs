@@ -103,13 +103,7 @@ fn read_tools_update(iso: &Path, arch: Arch, binary: bool) -> Result<ToolsUpdate
             Arch::Aarch64 => "aarch64",
         }
     );
-    let want = String::from_utf8_lossy(&sums)
-        .lines()
-        .find_map(|line| {
-            let (hash, rest) = line.split_once(' ')?;
-            let path = rest.strip_prefix(' ').or_else(|| rest.strip_prefix('*'))?;
-            (path.strip_prefix("./").unwrap_or(path) == agent).then(|| hash.to_ascii_lowercase())
-        })
+    let want = orbivisor_driver::guest_tools::sum_of(&String::from_utf8_lossy(&sums), &agent)
         .ok_or_else(|| GuestAgentError::Unavailable(format!("{name} has no {agent}")))?;
     if binary {
         let data = read_file(&mut f, &agent, MAX_AGENT_BINARY_BYTES).map_err(bad)?;

@@ -1538,6 +1538,7 @@ pub(crate) mod tests {
                 "restore-running-on",
                 "encrypted-disk-move",
                 "host-reserve",
+                "guest-tools-inject",
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1687,6 +1688,7 @@ pub(crate) mod tests {
                 "restore-running-on",
                 "encrypted-disk-move",
                 "host-reserve",
+                "guest-tools-inject",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1855,6 +1857,7 @@ pub(crate) mod tests {
                 "restore-running-on",
                 "encrypted-disk-move",
                 "host-reserve",
+                "guest-tools-inject",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -2202,6 +2205,7 @@ pub(crate) mod tests {
                     "restore-running-on",
                     "encrypted-disk-move",
                     "host-reserve",
+                    "guest-tools-inject",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
                 started_at: Some(process_started_at()),

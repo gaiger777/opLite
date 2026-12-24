@@ -178,6 +178,7 @@ JSON은 그대로이고, 새 옵션 없는 `vm clone`은 이전과 같은 Task�
 
 ```bash
 orbivisorctl template convert ubuntu-base        # 꺼진 VM → 템플릿(POST /vms/{key}/template, 200)
+orbivisorctl template convert alpine --guest-tools  # 디스크에 게스트 에이전트를 넣은 뒤(?guest_tools=true, 202 Task vm-template-tools)
 orbivisorctl template list                       # NAME DISKS POOL CLONES
 orbivisorctl template unconvert ubuntu-base      # 템플릿 → 보통 VM(DELETE /vms/{key}/template, 202 Task vm-untemplate)
 orbivisorctl template delete ubuntu-base         # 되돌리기 Task를 기다린 뒤 VM을 지운다(디스크 볼륨은 남는다)
@@ -187,7 +188,8 @@ orbivisorctl template delete ubuntu-base         # 되돌리기 Task를 기다�
   스냅샷이 없고(**409** `vm_has_snapshots` — 되돌리기가 기반을 바꾸면 안 됨), `ha`·`replication`·`snapshot_schedule`이
   없고(**400**, 지우고 다시), 디스크가 모두 준비된 디스크 볼륨이며 연결 복제가 아니어야 한다(**400** `volume … is a linked
   clone; flatten it before making a template` — 사슬은 1단). 저장소에는 아무것도 하지 않는다(기반 스냅샷은 첫 연결 복제가
-  만든다). `POST /vms`에 `template: true`를 주어 처음부터 템플릿으로 만들 수도 있다(같은 규칙).
+  만든다 — 에이전트 넣기 `--guest-tools`만 디스크에 쓴다, [cloud-init 없는 Linux](guest-tools.md#cloud-init-없는-linux-템플릿에-넣기)).
+  `POST /vms`에 `template: true`를 주어 처음부터 템플릿으로 만들 수도 있다(같은 규칙).
 - **불변 규칙**(템플릿인 동안): 켜기·재시작·마이그레이션·복제(`replicate`)·스냅샷 만들기·스냅샷 되돌리기·CD 넣기는
   **409** `vm_is_template`(`VM "tmpl" is a template; deploy a VM from it or convert it back`). `PUT`이 디스크 목록(볼륨·
   버스·개수)을 바꾸면 **409** `vm_is_template`, `ha`·`replication`·`snapshot_schedule`은 **400**이다. CPU·메모리·NIC·

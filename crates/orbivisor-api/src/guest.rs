@@ -806,6 +806,30 @@ pub async fn guest_apply(
     Err(apply_refused(&vm, &errors.join("; ")))
 }
 
+/// 노드 `node`가 꺼진 디스크에 게스트 에이전트를 넣을 수 있는지(계획 96-8): 도우미 이미지와 도구 ISO가 있어야 한다.
+pub(crate) fn check_can_inject(state: &AppState, node: uuid::Uuid) -> Result<(), ApiError> {
+    let node = state
+        .cluster
+        .get::<NodeSpec>(node)?
+        .ok_or_else(|| ApiError::conflict("node_offline", "the node of the disk is gone"))?;
+    if node.status.file_restore.is_none() {
+        return Err(ApiError::conflict(
+            "file_restore_unavailable",
+            format!(
+                "node {:?} has no file restore helper image, which is needed to add the guest tools",
+                node.name
+            ),
+        ));
+    }
+    if node.status.guest_tools.is_none() {
+        return Err(ApiError::conflict(
+            "guest_tools_missing",
+            format!("node {:?} has no guest tools ISO", node.name),
+        ));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

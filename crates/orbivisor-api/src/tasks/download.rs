@@ -15,7 +15,7 @@ use orbivisor_types::storage::SourceFormat;
 use orbivisor_types::task::Task;
 use orbivisor_types::template::TemplateDraft;
 use orbivisor_types::version::BUILD;
-use orbivisor_types::vm::VmSpec;
+use orbivisor_types::vm::{GuestAgentSpec, VmSpec};
 use sha2::digest::DynDigest;
 use sha2::{Sha256, Sha512};
 use tokio::io::AsyncWriteExt;
@@ -209,9 +209,18 @@ async fn make_template(ctx: &Ctx, task: &Task, draft: &TemplateDraft) -> Result<
     {
         return Ok(());
     }
-    let spec = draft
+    if draft.guest_tools {
+        let disk = volume_and_pool(ctx, volume.id)?;
+        super::agent_inject::inject(ctx, task.id, &[disk])
+            .await
+            .map_err(keep)?;
+    }
+    let mut spec = draft
         .vm_spec(&volume.name)
         .map_err(|e| keep(format!("invalid template {:?}: {e}", draft.name)))?;
+    if draft.guest_tools {
+        spec.guest_agent = Some(GuestAgentSpec::with_injected(spec.guest_agent));
+    }
     clone::create_vm(
         ctx,
         task,

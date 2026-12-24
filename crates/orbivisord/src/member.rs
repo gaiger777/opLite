@@ -1339,6 +1339,8 @@ impl Member {
         runner_config.download_allow_private = config.download.allow_private;
         // 저장소 백업(계획 68): 꺼진 VM·옛 백업 읽기, NBD 소켓, fleecing 공간 지킴이, 복원 캐시
         runner_config.qemu_nbd = config.qemu_nbd();
+        runner_config.guest_tools =
+            crate::guest_tools::find(&config.guest_tools_dir()).map(|t| t.path);
         runner_config.backup_run_dir = config.data_dir.join(BACKUP_RUN_DIR);
         runner_config.fleece_reserve_min = config.backup.fleece_reserve_min_mib << 20;
         runner_config.fleece_min_free = config.backup.fleece_min_free_mib << 20;

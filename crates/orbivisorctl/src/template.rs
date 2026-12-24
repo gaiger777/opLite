@@ -25,7 +25,15 @@ pub(crate) enum TemplateCmd {
     /// 템플릿(켤 수 없는 원본 VM)과 디스크·풀·연결 복제 수
     List,
     /// 꺼진 VM을 템플릿으로 바꾼다. 스냅샷·HA·복제·스냅샷 예약이 없어야 한다.
-    Convert { vm: String },
+    Convert {
+        vm: String,
+        /// 디스크의 Linux에 게스트 에이전트를 넣은 뒤 바꾼다(cloud-init이 없는 이미지 — ext4·XFS·Btrfs).
+        #[arg(long)]
+        guest_tools: bool,
+        /// 에이전트를 넣는 Task를 기다리지 않는다.
+        #[arg(long, requires = "guest_tools")]
+        no_wait: bool,
+    },
     /// 템플릿을 보통 VM으로 되돌린다. 연결 복제가 남아 있으면 되돌리지 못한다(먼저 지우거나 평탄화).
     Unconvert {
         template: String,
@@ -362,10 +370,21 @@ pub(crate) async fn template(
             let volumes = items(&client.get("/volumes").await?);
             table(out, TEMPLATE_HEADERS, &template_rows(&vms, &volumes))?;
         }
-        TemplateCmd::Convert { vm } => {
-            client
-                .send(client.request(Method::POST, &format!("/vms/{}/template", seg(&vm))))
-                .await?;
+        TemplateCmd::Convert {
+            vm,
+            guest_tools,
+            no_wait,
+        } => {
+            let query = if guest_tools { "?guest_tools=true" } else { "" };
+            let path = format!("/vms/{}/template{query}", seg(&vm));
+            let answer = client.send(client.request(Method::POST, &path)).await?;
+            if guest_tools {
+                if no_wait {
+                    writeln!(out, "vm {vm}: task {} started", cell(&answer["id"]))?;
+                    return Ok(());
+                }
+                client.wait_task_for(&answer, IMPORT_WAIT).await?;
+            }
             writeln!(out, "vm {vm} is now a template")?;
         }
         TemplateCmd::Unconvert { template, no_wait } => {
@@ -644,6 +663,9 @@ pub(crate) struct ImageGet {
     /// 받은 디스크를 이 크기로 늘린다(이미지보다 클 때). 단위 K, M, G, T.
     #[arg(long, value_parser = parse_size, requires = "template")]
     size: Option<u64>,
+    /// 받은 디스크에 게스트 에이전트를 넣는다(cloud-init이 없는 Linux 이미지).
+    #[arg(long, requires = "template")]
+    guest_tools: bool,
     #[command(flatten)]
     cloud_init: CloudInitArgs,
     /// 받기 Task를 기다리지 않는다.
@@ -758,6 +780,9 @@ impl ImageGet {
             }
             self.cpu.request_fields(&mut t);
             self.numa.request_fields(&mut t, false)?;
+            if self.guest_tools {
+                t["guest_tools"] = json!(true);
+            }
             if !cloud_init.is_null() {
                 t["cloud_init"] = cloud_init.clone();
             }

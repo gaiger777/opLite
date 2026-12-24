@@ -20,7 +20,7 @@
 #   - `/dev/console`(문자 장치 5,1 — 커널이 init 전에 연다), 빈 `/proc /sys /run /mnt /tmp`,
 #     `/etc/lvm/lvm.conf`(메타데이터 읽기 전용), `/etc/orbivisor/image-version`.
 #   - 셸·busybox·udev는 없다. 에이전트가 `/proc /sys /dev(devtmpfs) /run /mnt`를 붙인다.
-#   커널 명령줄은 opld가 준다: `console=ttyS0|ttyAMA0 panic=-1 quiet opl.session=<id> opl.proto=<manifest proto>`.
+#   커널 명령줄은 opld가 준다: `console=ttyS0|ttyAMA0 panic=-1 quiet opl.session=<id> opl.proto=<manifest proto>`, 쓰기 도우미(계획 96-8)는 `opl.write=1`도.
 #
 # 재현: deb은 debian.lock의 SHA-256과 같아야 하고(어긋나면 실패), cpio는 imagetool.py가 직접 쓴다(소유자 0, 시각 0,
 #   정렬, 차례 inode — 장치 노드도 루트 없이). 같은 입력이면 같은 바이트다(zstd 판이 같을 때).

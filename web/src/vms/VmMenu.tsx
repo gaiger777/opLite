@@ -1,5 +1,5 @@
 import { MoreHorizontal } from "lucide-react";
-import { lazy, Suspense, useRef, type RefObject } from "react";
+import { lazy, Suspense, useRef, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { useHref, useNavigate } from "react-router";
 import { toast } from "sonner";
@@ -7,10 +7,11 @@ import { toast } from "sonner";
 import { call, useApi } from "@/api/client";
 import { useList } from "@/api/live";
 import { useTaskIndex } from "@/api/taskIndex";
-import type { Vm } from "@/api/types";
+import type { Task, Vm } from "@/api/types";
 import { usePermissions, useVmCan } from "@/auth/usePermissions";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { trackTask } from "@/tasks/tasks";
+import { GuestToolsOption } from "@/templates/GuestToolsOption";
 import { convertReason, isTemplate, revertReason } from "@/templates/templates";
 import { ReasonMenuItem } from "@/components/Reason";
 import { Button } from "@/components/ui/button";
@@ -298,6 +299,7 @@ export function VmConfirm({
   returnFocus?: RefObject<HTMLElement | null>;
 }) {
   const api = useApi();
+  const [withTools, setWithTools] = useState(false);
   const { t } = useTranslation();
   const vmTasks = useTaskIndex().get(vm.id) ?? [];
   return (
@@ -373,16 +375,33 @@ export function VmConfirm({
       )}
       <ConfirmDialog
         open={which === "template"}
-        onOpenChange={(open) => !open && onClose()}
+        onOpenChange={(open) => {
+          if (!open) {
+            setWithTools(false);
+            onClose();
+          }
+        }}
         title={t("templates.convertTitle", { name: vm.name })}
         description={t("templates.convertDescription")}
         confirmLabel={t("templates.convert")}
         returnFocus={returnFocus}
         onConfirm={async () => {
-          await call(api.POST("/vms/{key}/template", { params: { path: { key: vm.id } } }));
+          const params = { path: { key: vm.id } };
+          if (withTools) {
+            const task = await call(
+              api.POST("/vms/{key}/template", {
+                params: { ...params, query: { guest_tools: true } },
+              }),
+            );
+            trackTask(task as Task, t("tasks.op.vm-template-tools", { target: vm.name }));
+            return;
+          }
+          await call(api.POST("/vms/{key}/template", { params }));
           toast.success(t("templates.converted", { name: vm.name }));
         }}
-      />
+      >
+        <GuestToolsOption id="convert-guest-tools" checked={withTools} onChange={setWithTools} />
+      </ConfirmDialog>
       <ConfirmDialog
         open={which === "untemplate"}
         onOpenChange={(open) => !open && onClose()}

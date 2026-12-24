@@ -34,6 +34,8 @@ export interface DownloadValues {
   /** 받은 뒤 템플릿도 만듦 */
   template: boolean;
   tmplName: string;
+  /** 받은 디스크에 게스트 에이전트를 넣음(cloud-init 없는 이미지, 계획 96-8) */
+  guestTools: boolean;
   vm: VmShape;
 }
 
@@ -76,6 +78,7 @@ export function initialDownload(w: DownloadWorld): DownloadValues {
       `${defaultVolumeName(w.entry)}-tmpl`,
       w.vms.map((v) => v.name),
     ),
+    guestTools: false,
     vm: emptyShape(imageBase(w.entry), IMAGE_VM),
   };
 }
@@ -134,6 +137,7 @@ export function templateDraft(v: DownloadValues, w: DownloadWorld): CatalogTempl
     vcpus: r.vcpus ?? base.vcpus,
     memory_mib: r.memoryMib ?? base.memoryMib,
     ...(size != null && { size_bytes: size }),
+    ...(v.guestTools && { guest_tools: true }),
     ...(cloudInit && Object.keys(cloudInit).length > 0 && { cloud_init: cloudInit }),
   };
 }

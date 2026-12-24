@@ -345,6 +345,10 @@ pub enum TaskOp {
     /// 템플릿(대상 VM)을 보통 VM으로 되돌린다(계획 58): 디스크마다 기반 스냅샷을 풀고 마지막에 `template: false`를
     /// 쓴다. VM의 노드에서 돈다.
     VmUntemplate,
+    /// 꺼진 대상 VM의 디스크에 도구 ISO의 Orbivisor 게스트 에이전트를 넣고 템플릿으로 바꾼다(계획 96-8 — cloud-init 없는
+    /// Linux). VM의 노드에서 도우미 VM으로 쓴다. 이어 가지 않는다(다시 하면 된다). 기능 `guest-tools-inject`가 모든 노드에 있을
+    /// 때만 만든다.
+    VmTemplateTools,
     /// 꺼진 대상 VM의 펌웨어 상태를 초기화한다(계획 59): `uefi_vars`면 UEFI 변수, `tpm`이면 TPM 상태를 지우고
     /// `firmware_epoch`를 올린다. VM의 `firmware_node`(없거나 오프라인이면 요청 노드)에서 돈다.
     VmFirmwareReset {
@@ -830,6 +834,17 @@ impl TaskOp {
     /// 에이전트 업데이트(계획 140, `node::GUEST_AGENT_UPDATE`)를 모르는 노드가 풀지 못하는 Task인지
     pub fn needs_guest_agent_update(&self) -> bool {
         matches!(self, TaskOp::VmGuestAgentUpdate)
+    }
+
+    /// 에이전트 넣기(계획 96-8, `node::GUEST_TOOLS_INJECT`)를 모르는 노드가 풀지 못하는 Task인지
+    pub fn needs_guest_tools_inject(&self) -> bool {
+        match self {
+            TaskOp::VmTemplateTools => true,
+            TaskOp::VolumeDownload { template, .. } => {
+                template.as_ref().is_some_and(|t| t.guest_tools)
+            }
+            _ => false,
+        }
     }
 
     /// 상태 백업(계획 143, `node::STATE_BACKUP`)을 모르는 노드가 풀지 못하는 Task인지
@@ -2057,6 +2072,8 @@ mod tests {
             TaskOp::VmGuestAgentUpdate
         );
         assert!(TaskOp::VmGuestAgentUpdate.needs_guest_agent_update());
+        assert!(TaskOp::VmTemplateTools.needs_guest_tools_inject());
+        assert!(!TaskOp::VmUntemplate.needs_guest_tools_inject());
         assert!(!TaskOp::VmDecrypt.needs_guest_agent_update());
     }
 
@@ -2226,6 +2243,7 @@ mod tests {
         for (op, kind) in [
             (TaskOp::VolumeFlatten, "volume-flatten"),
             (TaskOp::VmUntemplate, "vm-untemplate"),
+            (TaskOp::VmTemplateTools, "vm-template-tools"),
         ] {
             let json = serde_json::to_value(&op).unwrap();
             assert_eq!(json, serde_json::json!({ "kind": kind }));

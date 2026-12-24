@@ -340,6 +340,7 @@ pub(crate) fn check_not_restoring(vm: &Vm) -> Result<(), ApiError> {
 /// [`check_not_busy`]에서 라이브 복원 검사를 뺀 것(라이브 복원 중에도 되는 핫플러그가 쓴다)
 pub(crate) fn check_settled(state: &AppState, vm: &Vm) -> Result<(), ApiError> {
     check_no_migration(state, vm)?;
+    check_no_inject_task(state, vm)?;
     let settled = match vm.spec.power {
         PowerState::Running => vm.status.phase == VmPhase::Running,
         PowerState::Stopped => is_stopped(vm),
@@ -427,6 +428,15 @@ pub(crate) fn check_no_export_task(state: &AppState, vm: &Vm) -> Result<(), ApiE
 pub(crate) fn check_no_untemplate_task(state: &AppState, vm: &Vm) -> Result<(), ApiError> {
     check_no_task(state, vm, "being converted back to a VM", |op| {
         *op == TaskOp::VmUntemplate
+    })?;
+    check_no_inject_task(state, vm)
+}
+
+/// 이 VM의 디스크에 에이전트를 넣는 Task(`vm-template-tools`, 계획 96-8)가 끝나지 않았으면 409 `vm_busy`: 그사이 켜거나 디스크를
+/// 다루면 도우미와 함께 쓰게 된다.
+pub(crate) fn check_no_inject_task(state: &AppState, vm: &Vm) -> Result<(), ApiError> {
+    check_no_task(state, vm, "getting the guest agent installed", |op| {
+        *op == TaskOp::VmTemplateTools
     })
 }
 

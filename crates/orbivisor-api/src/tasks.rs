@@ -3,6 +3,7 @@
 //! API는 Task를 저장소에 만들기만 한다. 실행기는 reconciler처럼 목록을 읽고 그 revision부터
 //! 구독하므로, 어느 노드의 API가 만든 Task든 대상 노드에서 실행된다.
 
+mod agent_inject;
 pub(crate) mod backup;
 mod backup_api;
 pub(crate) mod backup_store;
@@ -153,7 +154,7 @@ fn check_shared_disks(cluster: &Cluster, op: &TaskOp, target: Uuid) -> Result<()
         Err(ApiError::conflict(
             "shared_disk",
             format!(
-                "{what}; snapshots, backups, clones, exports and encryption do not support shared disks"
+                "{what}; snapshots, backups, clones, exports, encryption and adding guest tools do not support shared disks"
             ),
         ))
     };
@@ -162,6 +163,7 @@ fn check_shared_disks(cluster: &Cluster, op: &TaskOp, target: Uuid) -> Result<()
         | TaskOp::VmBackup { .. }
         | TaskOp::VmClone { .. }
         | TaskOp::VmExport { .. }
+        | TaskOp::VmTemplateTools
         | TaskOp::VmEncrypt { .. } => {
             if let Some(vm) = cluster.get::<VmSpec>(target)?
                 && let Some(d) = vm.spec.disks.iter().find(|d| d.shared)
@@ -293,6 +295,10 @@ pub(crate) async fn create_task_with_id(
     if op.needs_guest_agent_update() {
         crate::cluster::require_feature(cluster, orbivisor_types::node::GUEST_AGENT_UPDATE)?;
     }
+    // 에이전트를 넣는 Task·초안 칸도 옛 노드가 풀지 못한다(계획 96-8).
+    if op.needs_guest_tools_inject() {
+        crate::cluster::require_feature(cluster, orbivisor_types::node::GUEST_TOOLS_INJECT)?;
+    }
     // 상태 백업 Task도 옛 노드가 풀지 못한다(계획 143).
     if op.needs_state_backup() {
         crate::cluster::require_feature(cluster, orbivisor_types::node::STATE_BACKUP)?;
@@ -385,6 +391,8 @@ pub struct TaskRunnerConfig {
     pub migration_vm_wait: Duration,
     /// 꺼진 VM·옛 백업을 저장소로 읽는 `qemu-nbd`(계획 68 §8.2)
     pub qemu_nbd: PathBuf,
+    /// 이 노드의 게스트 도구 ISO(템플릿에 에이전트 넣기 — 계획 96-8). 없으면 그 Task는 실패한다.
+    pub guest_tools: Option<PathBuf>,
     /// 저장소 백업·복원의 유닉스 소켓 디렉터리(경로 길이 한도 안 — opld는 `{data_dir}/run`)
     pub backup_run_dir: PathBuf,
     /// fleecing 시작 전 남아 있어야 할 공간의 최소(디스크 크기 합의 10%와 큰 쪽, `[backup] fleece_reserve_min_mib`)
@@ -464,6 +472,7 @@ impl TaskRunnerConfig {
             cpu: None,
             migration_vm_wait: network_migrate::VM_WAIT,
             qemu_nbd: PathBuf::from("qemu-nbd"),
+            guest_tools: None,
             backup_run_dir: std::env::temp_dir(),
             fleece_reserve_min: 2 << 30,
             fleece_min_free: 1 << 30,
@@ -1033,6 +1042,7 @@ fn queue(ctx: &Ctx, task: &Task) -> Option<Uuid> {
                 | TaskOp::VmHotplug
                 | TaskOp::VmReplicate { .. }
                 | TaskOp::VmUntemplate
+                | TaskOp::VmTemplateTools
                 | TaskOp::VmFirmwareReset { .. }
                 | TaskOp::VmEncrypt { .. }
                 | TaskOp::VmDecrypt
@@ -1700,6 +1710,7 @@ async fn perform(ctx: &Ctx, task: &Task, resume: bool) -> Result<Option<String>,
         TaskOp::VolumeFlatten => Box::pin(template::flatten(ctx, id)).await,
         // SDN 주소를 다시 받지 못한 NIC는 Task 경고로 알린다(리뷰 2 N-4).
         TaskOp::VmUntemplate => return Box::pin(template::untemplate(ctx, task)).await,
+        TaskOp::VmTemplateTools => Box::pin(agent_inject::template(ctx, task)).await,
         TaskOp::VmFirmwareReset {
             uefi_vars,
             tpm,

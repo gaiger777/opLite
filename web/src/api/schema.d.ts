@@ -8834,6 +8834,10 @@ export interface paths {
          *     연결 복제의 기반을 바꾸면 안 된다). `ha`·`replication`·`snapshot_schedule`이 있거나 디스크가 연결 복제면 400이다.
          *     모든 노드가 `templates`를 알아야 한다(409 `cluster_upgrading`). 이미 템플릿이면 그대로 200이다. 저장소에는
          *     아무것도 하지 않는다(기반 스냅샷은 첫 연결 복제가 만든다).
+         * @description `guest_tools=true`면(계획 96-8) 디스크의 Linux에 Orbivisor 게스트 에이전트를 넣은 뒤 바꾸는 Task(`vm-template-tools`)를
+         *     돌려준다(202). cloud-init이 없는 이미지용이고 ext4·XFS·Btrfs 루트만 된다. VM의 노드에 파일 복원 도우미 이미지(409
+         *     `file_restore_unavailable`)와 게스트 도구 ISO(409 `guest_tools_missing`)가 있어야 하고, 모든 노드가 `guest-tools-inject`를
+         *     알아야 한다. 이미 템플릿이면 409 `vm_is_template`, Windows면 400이다.
          */
         post: operations["convert_template"];
         /**
@@ -12240,6 +12244,11 @@ export interface components {
             cpu_policy?: components["schemas"]["CpuPolicy"];
             /** @description 전용 CPU 스레드 정책(계획 64) */
             cpu_thread_policy?: components["schemas"]["ThreadPolicy"];
+            /**
+             * @description 받은 디스크에 게스트 에이전트를 넣는다(cloud-init 없는 Linux 이미지, 계획 96-8). 받는 노드에 파일 복원 도우미
+             *     이미지와 게스트 도구 ISO가 있어야 한다(409 `file_restore_unavailable`·`guest_tools_missing`).
+             */
+            guest_tools?: boolean;
             /** @description hugepages(계획 64). 권한 `vm.dedicated`가 든다. */
             hugepages?: components["schemas"]["PageSize"];
             /**
@@ -35066,6 +35075,9 @@ export interface components {
             kind: "vm-untemplate";
         } | {
             /** @enum {string} */
+            kind: "vm-template-tools";
+        } | {
+            /** @enum {string} */
             kind: "vm-firmware-reset";
             /**
              * @description 있으면 Task가 VM 스펙의 `secure_boot`도 이 값으로 바꾼다(UEFI 변수 초기화와 함께, 리뷰 1 M1). 스펙과 초기화를
@@ -35450,6 +35462,11 @@ export interface components {
             cpu_thread_policy?: components["schemas"]["ThreadPolicy"];
             /** @description 펌웨어. API가 카탈로그 항목의 것으로 채운다(없으면 UEFI). */
             firmware?: components["schemas"]["Firmware"];
+            /**
+             * @description 받은 디스크에 게스트 에이전트를 넣는다(계획 96-8 — cloud-init 없는 Linux 이미지). 기능 `guest-tools-inject`가 모든
+             *     노드에 있을 때만 쓴다.
+             */
+            guest_tools?: boolean;
             /** @description hugepages(계획 64) */
             hugepages?: components["schemas"]["PageSize"];
             /** @description 머신 타입. API가 카탈로그 항목의 아키텍처로 채운다(없으면 이 노드의 것). */
@@ -57459,7 +57476,10 @@ export interface operations {
     };
     convert_template: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 디스크의 Linux에 게스트 에이전트를 넣은 뒤 바꾼다(202 Task — cloud-init 없는 이미지) */
+                guest_tools?: boolean;
+            };
             header?: {
                 "If-Match"?: number | null;
             };
@@ -57477,6 +57497,14 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Resource_VmSpec_VmStatus"];
+                };
+            };
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
                 };
             };
             "4XX": {

@@ -354,6 +354,11 @@ pub struct CatalogTemplate {
     #[serde(default)]
     #[schema(nullable = false, default)]
     pub hugepages: Option<orbivisor_types::numa::PageSize>,
+    /// 받은 디스크에 게스트 에이전트를 넣는다(cloud-init 없는 Linux 이미지, 계획 96-8). 받는 노드에 파일 복원 도우미
+    /// 이미지와 게스트 도구 ISO가 있어야 한다(409 `file_restore_unavailable`·`guest_tools_missing`).
+    #[serde(default)]
+    #[schema(default)]
+    pub guest_tools: bool,
 }
 
 fn default_vcpus() -> u16 {
@@ -437,6 +442,9 @@ pub async fn download_catalog_image(
     let mut detail = format!("image download {} to pool {}", image.id, pool.name);
     if let Some(t) = &template {
         detail.push_str(&format!(" (template {})", t.name));
+        if t.guest_tools {
+            detail.push_str(" with guest tools");
+        }
         let asked = req.template.as_ref().and_then(|r| r.cpu_model.as_ref());
         if let Some(cpu) =
             crate::cpu::audit_requested_cpu(t.cpu_model.as_ref(), asked, &t.cpu_flags)
@@ -577,7 +585,12 @@ fn draft(
         cpu_emulator: t.cpu_emulator,
         numa: t.numa.clone(),
         hugepages: t.hugepages,
+        guest_tools: t.guest_tools,
     };
+    if draft.guest_tools {
+        require_feature(&state.cluster, orbivisor_types::node::GUEST_TOOLS_INJECT)?;
+        crate::guest::check_can_inject(state, crate::volumes::pool_node(state, pool)?)?;
+    }
     let mut draft = draft;
     let model = draft.cpu_model.clone().unwrap_or_default();
     crate::cpu::require_cpu_feature(&state.cluster, &model, &draft.cpu_flags)?;
