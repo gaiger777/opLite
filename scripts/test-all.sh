@@ -55,8 +55,10 @@ wipe
 
 web() {
   cd web || return 1
-  pnpm install --frozen-lockfile && pnpm typecheck && pnpm lint && pnpm test &&
-    pnpm gen:api && git diff --exit-code src/api/schema.d.ts && pnpm audit --prod && pnpm build
+  # tsc가 2.2 GB쯤 쓴다. 메모리가 작은 노드의 Node 기본 한도(메모리의 약 1/4)로는 모자란다.
+  local heap=--max-old-space-size=4096
+  pnpm install --frozen-lockfile && NODE_OPTIONS=$heap pnpm typecheck && pnpm lint && pnpm test &&
+    pnpm gen:api && git diff --exit-code src/api/schema.d.ts && pnpm audit --prod && NODE_OPTIONS=$heap pnpm build
   local r=$?
   git checkout -q tsconfig.tsbuildinfo 2>/dev/null
   cd ..

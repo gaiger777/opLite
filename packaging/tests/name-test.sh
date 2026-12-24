@@ -282,6 +282,9 @@ OLD_RULES=(
 	# 유닛: 옛 설정 경로 조건과 정적 별칭(옛 VM 스코프의 Before=opld.service)
 	'packaging/deb/orbivisord.service|ConditionPathExists=[|]/etc/opl/opld\.toml|별칭 Before=opld\.service'
 	'packaging/deb/build-deb.sh|유닛 opld\.service|Before=opld\.service|/usr/lib/systemd/system/opld\.service"'
+	'packaging/rpm/build-rpm.sh|/usr/lib/systemd/system/opld\.service"'
+	'packaging/rpm/orbivisor.spec|^/usr/lib/systemd/system/opld\.service$'
+	'packaging/tests/update-bundle-test.sh|\./usr/lib/systemd/system/opld\.service '
 	# 이름 바꾸기 앞에 뜬 swtpm이 옛 경로로 연 TPM 파일
 	'packaging/deb/apparmor/orbivisor-swtpm|/(var/lib|run)/opl/vm/|\(/var/lib/opl, /run/opl\)'
 	# 구조 문서가 적는 옛 이름 링크·별칭("옛 `…`", "별칭 링크 `opld.service`")
@@ -398,6 +401,8 @@ expect_old left docs/guide/cluster.md 'cargo run --bin opl-devserver'
 expect_old left packaging/deb/postinst '		systemctl restart opld.service || true'
 expect_old left packaging/deb/postinst '		systemctl enable opld.service'
 expect_old clean packaging/deb/postinst '		ln -s orbivisord.service.d "$SYSTEMD_ETC/opld.service.d" || return 2'
+expect_old clean packaging/rpm/orbivisor.spec '/usr/lib/systemd/system/opld.service'
+expect_old left packaging/rpm/orbivisor.spec 'systemctl restart opld.service'
 expect_old left packaging/tests/maint-test.sh 'restart opld.service" postinst configure 0.1.0'
 expect_old clean packaging/tests/maint-test.sh 'ln -sf /usr/lib/systemd/system/opld.service "$WANTS/opld.service"'
 expect_old clean crates/orbivisord/tests/smoke.rs '        .arg(d.path("opld.toml"))'
