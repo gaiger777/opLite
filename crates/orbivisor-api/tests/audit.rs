@@ -750,6 +750,9 @@ async fn block_refuses_audited_requests_until_the_log_is_written_again() {
         let (status, got) = admin.patch("/settings", body, None).await;
         assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{got}");
     }
+    // 옛 판으로 내린 노드가 섞여도 되돌릴 수 있다.
+    env.without_feature(orbivisor_types::node::AUDIT_HARDENING)
+        .await;
     let (status, body) = set_on_failure(&admin, "continue").await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let (status, body) = admin.post("/vms", json!({})).await;
@@ -761,14 +764,15 @@ async fn block_refuses_audited_requests_until_the_log_is_written_again() {
     let detail = back.detail.unwrap();
     assert!(detail.starts_with("reason=write since="), "{detail}");
     assert!(!detail.ends_with("refused_requests=0"), "{detail}");
-    // 되돌린 요청도 기다렸다가 적혔다.
-    entries_until(&env, |es| {
+    // 되돌린 요청도 기다렸다가 적혔다. 거절한 요청은 줄로 남지 않는다.
+    let entries = entries_until(&env, |es| {
         es.iter().any(|e| {
             let undo = e.detail.as_deref().unwrap_or_default();
             e.action == "PATCH /settings" && undo.contains("on_failure=continue")
         })
     })
     .await;
+    assert!(entries.iter().all(|e| e.status != 503), "{entries:?}");
     let report = env.state.audit.verify(None, true).await.unwrap().unwrap();
     assert!(!report.broken(), "{report:?}");
 }

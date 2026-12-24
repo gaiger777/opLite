@@ -507,7 +507,7 @@ orbivisorctl -o json audit --since 7d            # 응답 그대로(항목의 �
   경로는 `null`이다. `detail`은 핸들러가 남긴 짧은 문자열이다: 로그인은 `username=<이름>`(이름 형식이 아니면
   `username=<invalid>` — 비밀번호를 이름 칸에 넣었을 수 있다, 영역 로그인은 뒤에 ` realm=<영역>`), OIDC 콜백은 `realm=<영역> username=<이름>` 또는 `realm=<영역> error=<코드>`, 원격 클러스터 중계는 `remote=<이름> <메서드> /<경로>`, 구독 키 넣기는 `id=<키 id>`. 비밀번호·키·토큰은
   어디에도 넣지 않는다. 로그인에 성공하면 그 사용자, 로그아웃은 세션의 사용자가 `user`다. `path`·`target.key`·
-  `detail`·`user`는 512바이트까지만 적는다(넘으면 글자 경계에서 잘라 끝에 `…`). 계획 77-7부터 두 칸이 더 있을 수 있다(옛 노드의
+  `detail`·`user`·`action`은 512바이트, `method`는 32바이트까지만 적는다(넘으면 글자 경계에서 잘라 끝에 `…`). 계획 77-7부터 두 칸이 더 있을 수 있다(옛 노드의
   항목엔 없다): `outcome`은 상태만으로 알 수 없는 결과 — `dry_run`(`POST /apply?dry_run=true`·되돌리기 `dry_run`·SDN 잠금·네트워크
   옮기기의 미리 보기, 바꾼 것 없음 200), `failed`(302로 끝나는 OIDC 콜백의 실패) — 이고, `task`는 그 요청이 시작한 처음 Task id다(202 —
   일의 결과는 Task에).
@@ -588,7 +588,8 @@ orbivisorctl -o json audit --since 7d            # 응답 그대로(항목의 �
   경보 `audit_write_failed`(critical)가 울린다. 감사 로그를 끈 노드도 같은 경보다.
   - 설정 `audit.on_failure`: `continue`(기본 — 요청을 그대로 처리)나 `block`. **`block`**이면 쓰지 못하는 노드가 감사에 남는 요청(바꾸는
     요청, 콘솔 열기 등)을 **503** `audit_unavailable`(`Retry-After: 5`)로 거절한다. 보통 읽기와 로그인·로그아웃, 도는 VM, HA는 그대로다.
-    다른 노드로 보낸 요청도 그대로 된다.
+    다른 노드로 보낸 요청도 그대로 된다. 거절한 요청은 줄로 남기지 않고 `audit.recovered`에 수만 적는다.
+  - 로그인 없이 자기 토큰으로 받는 요청(`POST /cluster/join`, 백업 자료 `/backup-data/…`)은 막지 않는다. 항목은 대기열에서 기다린다.
   - 되돌리기: 막힌 노드에서도 `{"audit":{"on_failure":"continue"}}`**만** 담은 `PATCH /settings`는 받는다
     (`orbivisorctl settings set audit.on_failure=continue`). 이 줄도 기다렸다가 적힌다.
   - `block`은 모든 노드가 감사 로그를 쓰고 있을 때만 켜진다(아니면 **409** `audit_not_ready`).
@@ -602,10 +603,15 @@ orbivisorctl -o json audit --since 7d            # 응답 그대로(항목의 �
   - 감사 로그는 클러스터 상태(Raft)와 같은 디스크에 있다. 빈 자리가 바닥(2 GiB와 5 % 가운데 큰 것) 아래면 `continue`는 90일이 지난 것만
     일찍 지우고(`reason=disk`) 그래도 모자라 512 MiB 아래가 되면 쓰기를 멈춘다. `block`은 일찍 지우지 않고 바닥에서 막는다. 90일이 안 된
     파일은 어느 쪽도 지우지 않는다.
+  - **시계가 뛰면 멈춘다.** 노드의 시각이 흐른 시간과 하루 넘게 어긋나면(시계가 앞뒤로 뜀, 하루 넘게 꺼져 있었거나 아무 기록이 없다가
+    다시 켬) `audit.clock-jumped`를 적고 3일 동안 아무것도 지우지 않는다. 틀린 시계 하나로 최근 기록이 지워지지 않게 하려는 것이니, 이
+    항목이 보이면 그 안에 노드의 시각을 확인한다.
+  - 기간을 정한 클러스터의 노드가 기간 없는 클러스터로 옮겨 가도 그 노드는 옛 기간을 지킨다.
   - 지금 속도로 기간을 채우지 못할 것 같으면 경보 `audit_retention_short`(warning)가 울린다. 노드마다 보관량과 예상은 웹의 설정 ›
     잠금·신뢰·감사에 있다.
   - **옛 판으로 내리기 전에 복사한다.** 옛 판은 이 설정을 몰라 켤 때 `max_files`를 넘는 파일을 지운다. `{data_dir}/audit`을 먼저 다른 곳에
-    복사한다.
+    복사한다. 옛 판이 지운 범위에는 `audit.expired`가 없어, 다시 올린 뒤 그 앞부분이 기한을 넘길 때까지 확인이 `missing`으로 알리고
+    경보 `audit_chain_broken`이 이어진다.
 
 설정(노드마다, 생략하면 아래 기본값):
 

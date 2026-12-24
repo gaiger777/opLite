@@ -1045,8 +1045,18 @@ pub async fn patch_settings(
     }
     // 옛 노드는 설정 `audit`을 풀지 못한다(계획 151, 검증보다 먼저).
     if let Some(p) = &req.audit {
-        crate::cluster::require_feature(&state.cluster, orbivisor_types::node::AUDIT_HARDENING)?;
-        if p.on_failure == Some(orbivisor_types::settings::AuditOnFailure::Block) {
+        // 막힌 클러스터를 푸는 바꿈은 옛 판으로 내린 노드가 섞여도 받는다(이미 `audit`이 저장돼 있다).
+        use orbivisor_types::settings::AuditOnFailure::{Block, Continue};
+        let unblock = p.on_failure == Some(Continue)
+            && p.retention_days.is_none()
+            && current(&state.cluster)?.spec.audit().on_failure == Block;
+        if !unblock {
+            crate::cluster::require_feature(
+                &state.cluster,
+                orbivisor_types::node::AUDIT_HARDENING,
+            )?;
+        }
+        if p.on_failure == Some(Block) {
             check_audit_ready(&state.cluster)?;
         }
         if let Some(days) = p.retention_days {

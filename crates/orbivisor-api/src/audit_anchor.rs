@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use orbivisor_cluster::ClusterError;
 use orbivisor_cluster::types::Rejection;
 use orbivisor_types::audit::AuditTarget;
-use orbivisor_types::audit_chain::AuditAnchor;
+use orbivisor_types::audit_chain::{AuditAnchor, ChainReport};
 use orbivisor_types::node::{AUDIT_CHAIN, AUDIT_HARDENING, NodeSpec, all_have};
 use orbivisor_types::task::now_ms;
 use tokio::sync::oneshot;
@@ -48,6 +48,14 @@ pub struct AnchorState {
     broken: Option<String>,
     /// 마지막으로 로그 전체를 읽은 확인. 그 사이의 확인은 새로 생긴 부분만 읽는다(몇 GB를 매시간 읽지 않게).
     last_full: Option<Instant>,
+    /// 도는 확인. 큰 로그는 몇 분이 걸리므로 지킴이의 고리는 기다리지 않는다.
+    checking: Option<JoinHandle<Option<std::io::Result<ChainReport>>>>,
+}
+
+impl AnchorState {
+    fn check_ended(&self) -> bool {
+        self.checking.as_ref().is_some_and(JoinHandle::is_finished)
+    }
 }
 
 /// 로그 전체를 다시 읽는 간격
@@ -72,14 +80,22 @@ impl AuditAnchorKeeper {
                 tokio::select! {
                     _ = &mut rx => break,
                     _ = interval.tick() => {}
-                    _ = watch.tick() => if state.audit.failing() == failing { continue },
+                    _ = watch.tick() => {
+                        if state.audit.failing() == failing && !anchor.check_ended() {
+                            continue;
+                        }
+                    }
                 }
                 failing = state.audit.failing();
-                sync_once(&state, &mut anchor, config.check_every).await;
+                sync(&state, &mut anchor, Some(config.check_every), false).await;
+            }
+            // 도는 확인은 버린다(파일 읽기도 멈춘다). `checking`이 남아 있어 마지막 쓰기는 닻의 기준을 바꾸지 않는다.
+            if let Some(task) = &anchor.checking {
+                task.abort();
             }
             // 감사 로그를 닫은 뒤(member가 먼저 닫는다) 마지막 머리를 닻으로 남긴다 — 꺼져 있는 동안 꼬리를 잘라도 다음에 켤 때
             // 닻과 어긋난다.
-            let last = sync(&state, &mut anchor, None);
+            let last = sync(&state, &mut anchor, None, false);
             if tokio::time::timeout(FINAL_WRITE_TIMEOUT, last)
                 .await
                 .is_err()
@@ -103,12 +119,17 @@ const FINAL_WRITE_TIMEOUT: Duration = Duration::from_secs(5);
 const WRITE_ATTEMPTS: usize = 5;
 
 /// 한 회차(시험이 직접 부른다): 확인할 때가 되었으면 지난 닻과 견주어 확인하고, 사슬 머리·확인 결과가 바뀌었으면 쓴다.
-pub async fn sync_once(state: &AppState, s: &mut AnchorState, check_every: Duration) {
-    sync(state, s, Some(check_every)).await;
+pub async fn sync_once(state: &Arc<AppState>, s: &mut AnchorState, check_every: Duration) {
+    sync(state, s, Some(check_every), true).await;
 }
 
-/// `check_every`가 없으면 확인하지 않고 닻만 쓴다(끌 때).
-async fn sync(state: &AppState, s: &mut AnchorState, check_every: Option<Duration>) {
+/// `check_every`가 없으면 확인하지 않고 닻만 쓴다(끌 때). `wait`면 시작한 확인이 끝나기를 기다린다.
+async fn sync(
+    state: &Arc<AppState>,
+    s: &mut AnchorState,
+    check_every: Option<Duration>,
+    wait: bool,
+) {
     let Ok((_, nodes)) = state.cluster.list::<NodeSpec>() else {
         return;
     };
@@ -154,6 +175,7 @@ async fn sync(state: &AppState, s: &mut AnchorState, check_every: Option<Duratio
         .as_ref()
         .is_some_and(|a| head.as_ref().is_none_or(|h| h.seq < a.seq));
     if let Some(every) = check_every
+        && s.checking.is_none()
         && (s.last_check.is_none_or(|t| t.elapsed() >= every) || (behind && s.broken.is_none()))
     {
         s.last_check = Some(Instant::now());
@@ -161,8 +183,17 @@ async fn sync(state: &AppState, s: &mut AnchorState, check_every: Option<Duratio
         if full {
             s.last_full = Some(Instant::now());
         }
-        match state.audit.check(stored.as_ref(), full).await {
-            Some(Ok(report)) => {
+        let (log, anchor) = (state.audit.clone(), stored.clone());
+        s.checking = Some(tokio::spawn(async move {
+            log.check(anchor.as_ref(), full).await
+        }));
+    }
+    if check_every.is_some()
+        && (wait || s.check_ended())
+        && let Some(task) = s.checking.take()
+    {
+        match task.await {
+            Ok(Some(Ok(report))) => {
                 let broken = report.summary();
                 if let Some(why) = &broken
                     && s.broken.as_ref() != Some(why)
@@ -180,21 +211,24 @@ async fn sync(state: &AppState, s: &mut AnchorState, check_every: Option<Duratio
                 s.broken = broken;
                 s.checked_at = now_ms();
             }
-            Some(Err(e)) => {
+            Ok(Some(Err(e))) => {
                 tracing::warn!(error = %e, "cannot verify the audit log of this node");
             }
-            None => return,
+            Err(e) => {
+                tracing::warn!(error = %e, "the check of this node's audit log stopped");
+            }
+            Ok(None) => return,
         }
     }
     let Some(head) = head else {
         return;
     };
     let retention = state.audit.retention().filter(|_| hardened);
-    // 깨진 동안이나 로그 머리가 닻보다 뒤면 닻의 기준(줄·가장 오래된 줄)을 그대로 둔다: 닻을 덮어써 깨짐이 저절로 풀리거나
+    // 확인이 끝나기 전이나 깨진 동안, 로그 머리가 닻보다 뒤면 닻의 기준(줄·가장 오래된 줄)을 그대로 둔다: 닻을 덮어써 깨짐이 저절로 풀리거나
     // 닻이 뒤로 가지 않게. 깨짐은 그 기준과 견준 확인이 다시 맞을 때(예: 회전으로 그 줄이 지워짐) 풀린다.
     let next = match stored
         .clone()
-        .filter(|a| s.broken.is_some() || head.seq < a.seq)
+        .filter(|a| s.checking.is_some() || s.broken.is_some() || head.seq < a.seq)
     {
         Some(kept) => AuditAnchor {
             checked_at: s.checked_at,

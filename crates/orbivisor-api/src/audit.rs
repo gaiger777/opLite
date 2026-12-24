@@ -13,7 +13,7 @@ use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -56,8 +56,10 @@ const CHANNEL_CAPACITY: usize = 10_000;
 const SYNC_INTERVAL: Duration = Duration::from_secs(1);
 /// `shutdown`이 남은 것을 쓰기를 기다리는 최대 시간
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
-/// 항목의 문자열 필드(`path`·`target.key`·`detail`·`user`)의 최대 바이트. 넘으면 잘라 `…`을 붙인다.
+/// 항목의 문자열 필드(`path`·`target.key`·`detail`·`user`·`action`)의 최대 바이트. 넘으면 잘라 `…`을 붙인다.
 const MAX_FIELD_BYTES: usize = 512;
+/// `method`의 최대 바이트. HTTP는 메서드 이름의 길이를 막지 않는다.
+const MAX_METHOD_BYTES: usize = 32;
 /// 인증 없는 항목(`user` 없음)은 IP마다 이 창에 `UNAUTHENTICATED_PER_WINDOW`개까지만 적는다.
 const UNAUTHENTICATED_WINDOW: Duration = Duration::from_secs(60);
 const UNAUTHENTICATED_PER_WINDOW: u32 = 60;
@@ -357,12 +359,16 @@ impl AuditLog {
             }
         });
         let anchor = anchor.map(audit_chain::ChainAnchor::from);
+        // 이 확인을 버리면(요청이 끊김, 노드가 멈춤) 파일 읽기도 멈춘다.
+        let cancel = Arc::new(AtomicBool::new(false));
+        let _guard = CancelOnDrop(cancel.clone());
         let mut report = None;
         for attempt in 0..2 {
             if attempt > 0 {
                 tokio::time::sleep(Duration::from_millis(200)).await;
             }
             let (dir, anchor, trust) = (inner.dir.clone(), anchor.clone(), trust.clone());
+            let cancel = cancel.clone();
             // 서명을 보지 않는 확인(옛 노드의 요청)은 기억한 것을 쓰지도 바꾸지도 않는다.
             let known = if signatures { verified.take() } else { None };
             let known = known.filter(|_| !full && attempt == 0);
@@ -371,7 +377,11 @@ impl AuditLog {
                 if let Some(trust) = trust {
                     verifier = verifier.with_trust(trust);
                 }
-                verify_dir(&dir, verifier, anchor, known)
+                let known = known.map(|k| Verified {
+                    verifier: k.verifier.cancelled_by(cancel.clone()),
+                    ..k
+                });
+                verify_dir(&dir, verifier.cancelled_by(cancel), anchor, known)
             })
             .await
             .map_err(io::Error::other)
@@ -456,6 +466,15 @@ impl AuditLog {
         if tokio::time::timeout(timeout, finish).await.is_err() {
             tracing::warn!("the audit log did not finish writing within {timeout:?}; giving up");
         }
+    }
+}
+
+/// 버리면 참이 된다.
+struct CancelOnDrop(Arc<AtomicBool>);
+
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
     }
 }
 
@@ -974,6 +993,13 @@ pub(crate) fn note_token_name(parts: &Parts, name: &str) {
     }
 }
 
+/// 이 요청은 감사에 적지 않는다(감사 로그를 쓰지 못해 거절한 요청 — 수만 센다).
+pub(crate) fn note_quiet(parts: &Parts) {
+    if let Some(slot) = parts.extensions.get::<AuditSlot>() {
+        slot.0.lock().unwrap().quiet = true;
+    }
+}
+
 /// 인증 결과를 요청의 slot에 적는다. 실패해도 Bearer 토큰으로 시도했으면 그것은 남긴다.
 pub(crate) fn note_auth(parts: &Parts, principal: Option<&Principal>) {
     let Some(slot) = parts.extensions.get::<AuditSlot>() else {
@@ -1332,7 +1358,7 @@ fn run(
     };
     // 1초마다 끝난 인증 없는 창의 넘친 수를 적고 `sync_data`한다.
     let mut last_sync = Instant::now();
-    settle(&mut writer, &mut backlog, shared, dropped, node);
+    settle(&mut writer, &mut backlog, shared, dropped, node, capacity);
     loop {
         let wait = SYNC_INTERVAL.saturating_sub(last_sync.elapsed());
         match rx.recv_timeout(wait) {
@@ -1340,7 +1366,7 @@ fn run(
                 shared.queued.fetch_sub(1, Ordering::Relaxed);
                 accept(*entry, &mut backlog);
                 if writer.failed.is_none() {
-                    settle(&mut writer, &mut backlog, shared, dropped, node);
+                    settle(&mut writer, &mut backlog, shared, dropped, node, capacity);
                 }
             }
             Ok(Msg::Shutdown(ack)) => {
@@ -1349,7 +1375,7 @@ fn run(
                     accept(entry, &mut backlog);
                 }
                 writer.recover();
-                settle(&mut writer, &mut backlog, shared, dropped, node);
+                settle(&mut writer, &mut backlog, shared, dropped, node, capacity);
                 writer.sync();
                 if writer.failed.is_some() {
                     tracing::error!(
@@ -1378,30 +1404,32 @@ fn run(
             }
             writer.follow(*shared.policy.lock().unwrap(), now_ms());
             *shared.retention.lock().unwrap() = writer.retention;
-            settle(&mut writer, &mut backlog, shared, dropped, node);
+            settle(&mut writer, &mut backlog, shared, dropped, node, capacity);
             last_sync = Instant::now();
-        }
-        // 대기열이 절반 아래로 내려가면 넘침이 끝난 것이다.
-        if shared.reason() == Some(AuditFailReason::Overflow)
-            && shared.queued.load(Ordering::Relaxed) < capacity.div_ceil(2)
-        {
-            settle(&mut writer, &mut backlog, shared, dropped, node);
         }
     }
 }
 
-/// 쓰기의 실패 여부를 `shared`에 옮기고, 쓸 수 있으면 끝난 실패(`audit.recovered`)와 버린 수, 밀린 항목을 적는다.
+/// 쓰기의 실패 여부를 `shared`에 옮기고, 쓸 수 있으면 끝난 실패(`audit.recovered`)와 버린 수, 밀린 항목을 적는다. 넘침은
+/// 대기열이 절반 아래로 내려가야 끝난다.
 fn settle(
     writer: &mut Writer,
     backlog: &mut VecDeque<AuditEntry>,
     shared: &Shared,
     dropped: &AtomicU64,
     node: &str,
+    capacity: usize,
 ) {
     if let Some(reason) = writer.failed {
         return shared.fail(reason);
     }
-    let ended = shared.failing.lock().unwrap().take();
+    let overflowing = shared.reason() == Some(AuditFailReason::Overflow)
+        && shared.queued.load(Ordering::Relaxed) >= capacity.div_ceil(2);
+    let ended = if overflowing {
+        None
+    } else {
+        shared.failing.lock().unwrap().take()
+    };
     if let Some(f) = ended {
         let refused = shared.refused.swap(0, Ordering::Relaxed);
         let mut entry = system_entry(
@@ -1419,7 +1447,9 @@ fn settle(
         entry.node = node.into();
         writer.write(&entry);
     }
-    write_dropped(writer, dropped, node);
+    if !overflowing {
+        write_dropped(writer, dropped, node);
+    }
     while writer.failed.is_none()
         && let Some(entry) = backlog.pop_front()
     {
@@ -1526,14 +1556,17 @@ impl Inner {
 /// 긴 문자열 필드를 `MAX_FIELD_BYTES`로 자른다(UTF-8 글자 경계, 잘랐으면 끝에 `…`).
 fn truncate_fields(entry: &mut AuditEntry) {
     let fields = [
-        Some(&mut entry.path),
-        entry.target.as_mut().map(|t| &mut t.key),
-        entry.detail.as_mut(),
-        entry.user.as_mut(),
+        (Some(&mut entry.path), MAX_FIELD_BYTES),
+        (entry.target.as_mut().map(|t| &mut t.key), MAX_FIELD_BYTES),
+        (entry.detail.as_mut(), MAX_FIELD_BYTES),
+        (entry.user.as_mut(), MAX_FIELD_BYTES),
+        (Some(&mut entry.action), MAX_FIELD_BYTES),
+        (Some(&mut entry.method), MAX_METHOD_BYTES),
     ];
-    for field in fields.into_iter().flatten() {
-        if field.len() > MAX_FIELD_BYTES {
-            let mut end = MAX_FIELD_BYTES;
+    for (field, max) in fields {
+        let Some(field) = field else { continue };
+        if field.len() > max {
+            let mut end = max;
             while !field.is_char_boundary(end) {
                 end -= 1;
             }
@@ -1737,6 +1770,10 @@ struct Writer {
     /// 디스크 때문에 일찍 지운 마지막 때(유닉스 밀리초)
     cut_short: u64,
     retention: Option<AuditRetention>,
+    /// 믿는 벽시계 시각과 그것을 본 때(처음에는 로그의 마지막 줄). 여기서 흐른 시간과 벽시계가 어긋나면 시계가 뛴 것이다.
+    clock: (Instant, u64),
+    /// 시계가 뛰어 이때(유닉스 밀리초)까지 기한 지우기를 멈춘다.
+    hold_until: u64,
     #[cfg(test)]
     faults: Arc<tests::Faults>,
 }
@@ -1767,6 +1804,8 @@ impl Writer {
             expire_failed: None,
             cut_short: 0,
             retention: None,
+            clock: (Instant::now(), now_ms()),
+            hold_until: 0,
             #[cfg(test)]
             faults: Arc::default(),
         };
@@ -1774,24 +1813,31 @@ impl Writer {
         writer.reopen()?;
         writer.synced_size = writer.size;
         writer.count_oldest();
-        writer.resume()?;
-        // 지금 파일의 마지막 키 알림이 이 인증서가 아니면(처음, 다시 합류, 이름을 더해 다시 서명함) 알린다.
+        let signed = writer.resume()?;
+        // 지금 파일의 마지막 키 알림이 이 인증서가 아니면(처음, 다시 합류, 이름을 더해 다시 서명함) 알린다. 서명 없는 줄로
+        // 끝나도(옛 판으로 내렸다가 올림) 알려, 그 서명이 앞 줄들을 덮게 한다.
         let noted = audit_chain::last_detail(&file_path(&writer.dir, 0), audit_chain::KEY_NOTICE)?;
         if let Some(s) = &writer.signing
-            && noted.as_deref() != Some(s.signer.cert_pem())
+            && (!signed || noted.as_deref() != Some(s.signer.cert_pem()))
         {
             writer.write_key_notice();
         }
         // 회전 직후에 멈췄으면 표시가 바로 앞 파일에 있다.
         for n in [0, 1] {
-            let mark =
-                audit_chain::last_detail(&file_path(&writer.dir, n), audit_chain::RETENTION_MARK);
-            if let Ok(Some(d)) = mark {
+            let path = file_path(&writer.dir, n);
+            if writer.hold_until == 0
+                && let Ok(Some(d)) = audit_chain::last_detail(&path, audit_chain::CLOCK_JUMPED)
+            {
+                writer.hold_until = audit_chain::detail_number(&d, "hold_until").unwrap_or(0);
+            }
+            let mark = audit_chain::last_detail(&path, audit_chain::RETENTION_MARK);
+            if writer.marked.is_none()
+                && let Ok(Some(d)) = mark
+            {
                 let number = |key| audit_chain::detail_number(&d, key);
                 writer.marked = number("days")
                     .and_then(|days| u32::try_from(days).ok())
                     .zip(number("since_seq"));
-                break;
             }
         }
         Ok(writer)
@@ -1835,8 +1881,8 @@ impl Writer {
 
     /// 마지막 사슬 줄(가장 새 비지 않은 파일의 마지막 줄)에서 `seq`·해시를 이어받는다. 없거나 해시 없는 옛 줄(업그레이드 전)이면
     /// 새 사슬을 `audit.chain-started` 항목으로 시작한다. 회전한 파일 자리의 보통 파일이 아닌 것(심볼릭 링크 등)이나 읽지
-    /// 못하는 파일은 경고하고 건너뛴다(켜기를 막지 않는다 — 확인이 문제로 알린다).
-    fn resume(&mut self) -> io::Result<()> {
+    /// 못하는 파일은 경고하고 건너뛴다(켜기를 막지 않는다 — 확인이 문제로 알린다). 마지막 줄에 서명이 있거나 새 사슬이면 참
+    fn resume(&mut self) -> io::Result<bool> {
         let mut last = None;
         for path in audit_chain::log_files(&self.dir)?.into_iter().rev() {
             let mut file = match audit_chain::open_log(&path) {
@@ -1868,8 +1914,11 @@ impl Writer {
             }
         }
         let detail = match last {
-            Some(ChainLine::Chained { seq, hash, .. }) => {
+            Some(ChainLine::Chained {
+                seq, hash, signed, ..
+            }) => {
                 self.seq = seq;
+                self.clock.1 = signed.time;
                 self.prev = hash.clone();
                 let oldest = *self.oldest.get_or_insert(seq);
                 let key = self.key();
@@ -1879,7 +1928,7 @@ impl Writer {
                     oldest,
                     key,
                 });
-                return Ok(());
+                return Ok(signed.sig.is_some());
             }
             None => "new audit chain (empty log)",
             Some(_) => "new audit chain after entries without a hash",
@@ -1896,7 +1945,7 @@ impl Writer {
         // 서명하는 줄보다 키 알림이 먼저다.
         self.write_key_notice();
         self.write(&started);
-        Ok(())
+        Ok(true)
     }
 
     fn reopen(&mut self) -> io::Result<()> {
@@ -2058,8 +2107,8 @@ impl Writer {
             return Err(io::Error::other("the current file is not synced"));
         }
         self.file = None;
-        let last = self.numbers()?.first().copied().unwrap_or(0);
-        for n in (0..=last).rev() {
+        // 큰 번호부터, 있는 파일만
+        for n in self.numbers()?.into_iter().chain([0]) {
             rename(&file_path(&self.dir, n), &file_path(&self.dir, n + 1))?;
         }
         // 지금 파일은 이제 새 파일이다. 여는 데 실패해도 다시 쓰기가 옛 파일의 크기로 자르지 않게 먼저 비운다.
@@ -2093,7 +2142,10 @@ impl Writer {
                 self.start_file();
                 return Ok(());
             }
-            Keep::Days(days) => self.older_than(days, now, u64::MAX)?,
+            Keep::Days(days) => {
+                self.check_clock(now);
+                self.older_than(days, now, u64::MAX)?
+            }
         };
         self.expire(due, "age")
     }
@@ -2118,6 +2170,33 @@ impl Writer {
         if let Some((days, since)) = self.marked.filter(|(days, _)| *days > 0) {
             self.mark(days, since);
         }
+        // 유예 중에 다시 켜도 알게 가장 새 파일에 둔다.
+        if now_ms() < self.hold_until {
+            self.note_clock(self.clock.1);
+        }
+    }
+
+    /// 벽시계가 흐른 시간과 어긋나면(앞이나 뒤로 뜀, 오래 꺼져 있었음) [`CLOCK_HOLD_MS`] 동안 기한 지우기를 멈춘다. 틀린
+    /// 시각 하나로 모든 증거가 한꺼번에 기한을 넘기지 않게.
+    fn check_clock(&mut self, now: u64) {
+        let expected = self.clock.1 + self.clock.0.elapsed().as_millis() as u64;
+        if now.abs_diff(expected) <= CLOCK_JUMP_MS {
+            return;
+        }
+        tracing::warn!(
+            expected,
+            now,
+            "the clock does not match the audit log; old audit log files are kept for now"
+        );
+        self.clock = (Instant::now(), now);
+        self.hold_until = now + CLOCK_HOLD_MS;
+        self.note_clock(expected);
+    }
+
+    fn note_clock(&mut self, expected: u64) {
+        let (now, hold_until) = (self.clock.1, self.hold_until);
+        let detail = format!("expected={expected} now={now} hold_until={hold_until}");
+        self.write_own(audit_chain::CLOCK_JUMPED, &detail);
     }
 
     fn mark(&mut self, days: u32, since: u64) {
@@ -2127,16 +2206,19 @@ impl Writer {
     }
 
     /// 가장 새 줄도 `days`일이 지난 회전 파일(오래된 것부터 이어진 것만, 크기 합이 `bytes`를 채울 때까지). 시계가 뒤로 갔거나
-    /// 줄의 시각을 믿을 수 없을 때 일찍 지우지 않게 마지막 줄의 시각과 파일이 바뀐 시각 가운데 늦은 것을 본다.
+    /// 줄의 시각을 믿을 수 없을 때 일찍 지우지 않게 마지막 줄의 시각과 파일이 바뀐 시각 가운데 늦은 것을 본다. 시각이 앞날인
+    /// 파일(시계가 앞서 있던 때)은 그 뒤 파일이 기한을 넘겼을 때 함께 고른다. 시계가 뛴 뒤의 유예 동안에는 고르지 않는다.
     fn older_than(&self, days: u32, now: u64, mut bytes: u64) -> io::Result<Vec<Due>> {
         let age = u64::from(days) * DAY_MS;
         let mut out = Vec::new();
         if self
             .expire_failed
             .is_some_and(|t| t.elapsed() < COUNT_EVERY)
+            || now < self.hold_until
         {
             return Ok(out);
         }
+        let mut future = Vec::new();
         for n in self.numbers()? {
             let path = file_path(&self.dir, n);
             let audit_chain::LogFile::File(mut file) = audit_chain::open_log(&path)? else {
@@ -2147,17 +2229,23 @@ impl Writer {
                 .modified()?
                 .duration_since(UNIX_EPOCH)
                 .unwrap_or_default();
-            if bytes == 0 || changed.as_millis() as u64 + age >= now {
+            if bytes == 0 {
                 break;
             }
             let (_, tail) = read_tail(&mut file)?;
             let last = tail.split(|b| *b == b'\n').rev().find_map(line_place);
-            if last.is_some_and(|(_, time)| time + age >= now) {
+            let at = last.map_or(0, |(_, time)| time);
+            let at = at.max(changed.as_millis() as u64);
+            let ahead = at > now + CLOCK_JUMP_MS;
+            if !ahead && at + age >= now {
                 break;
             }
             let first = ends(&path)?.first;
             bytes = bytes.saturating_sub(meta.len());
-            out.push(Due { n, first, last });
+            future.push(Due { n, first, last });
+            if !ahead {
+                out.append(&mut future);
+            }
         }
         Ok(out)
     }
@@ -2165,10 +2253,11 @@ impl Writer {
     /// 회전하면서 `due`(오래된 것부터 이어진 회전 파일)를 지운다. 차례가 중요하다: 지운 기록을 먼저 디스크에 내리고, 회전해 닻 줄이
     /// 가장 새 파일에 있지 않게 한 뒤 지운다 — 어디서 멈춰도 까닭 없이 사라진 줄이 없고 옛 확인기도 속지 않는다.
     fn expire(&mut self, due: Vec<Due>, reason: &str) -> io::Result<()> {
-        if let (Some(oldest), Some(newest)) = (due.first(), due.last()) {
-            let (from_seq, from) = oldest.first.unwrap_or_default();
+        if !due.is_empty() {
+            let (from_seq, from) = due.iter().find_map(|d| d.first).unwrap_or_default();
             // 사슬 줄이 없는 파일(업그레이드 전)만 지우면 덮을 `seq`가 없다.
-            let (to_seq, to) = newest.last.unwrap_or_default();
+            let last = due.iter().filter_map(|d| d.last);
+            let (to_seq, to) = last.max_by_key(|(seq, _)| *seq).unwrap_or_default();
             self.write_own(
                 audit_chain::EXPIRED,
                 &format!("from_seq={from_seq} to_seq={to_seq} from={from} to={to} reason={reason}"),
@@ -2191,7 +2280,14 @@ impl Writer {
     }
 
     /// 클러스터 설정을 따른다(1초마다): 보존 표시, 하루 한 번 정리, 디스크 바닥, 1시간마다 셈.
-    fn follow(&mut self, policy: Policy, now: u64) {
+    fn follow(&mut self, mut policy: Policy, now: u64) {
+        // 기간은 한 번 정하면 없앨 수 없다. 기간 없는 다른 클러스터로 옮겨 와도 이 로그의 기간을 지킨다.
+        if policy.keep == Keep::Files
+            && let Some((days, _)) = self.marked
+            && days > 0
+        {
+            policy.keep = Keep::Days(days);
+        }
         if policy.keep != self.policy.keep {
             (self.housekept, self.counted) = (None, None);
         }
@@ -2203,13 +2299,16 @@ impl Writer {
             Keep::Days(days) => days,
             _ => 0,
         };
-        // 켠 때의 가장 오래된 줄은 일수를 바꿔도 그대로다. 껐다가(다른 클러스터로 옮김) 켜면 새로 센다.
+        // 켠 때의 가장 오래된 줄은 일수를 바꿔도 그대로다.
         let since = match self.marked {
             Some((was, since)) if was > 0 => since,
             _ => self.oldest.unwrap_or(1),
         };
         if self.marked.map_or(0, |(was, _)| was) != days {
             self.mark(days, since);
+        }
+        if days > 0 {
+            self.check_clock(now);
         }
         let due = |last: Option<Instant>, every| last.is_none_or(|t| t.elapsed() >= every);
         if due(self.housekept, HOUSEKEEP_EVERY) {
@@ -2313,7 +2412,7 @@ impl Writer {
         }
         let kept_ms = now.saturating_sub(oldest_at);
         // 하루도 안 된 로그는 속도를 알 수 없으므로 하루로 센다.
-        let per_day = recent * DAY_MS / kept_ms.clamp(DAY_MS, WEEK_MS);
+        let per_day = recent / (kept_ms.clamp(DAY_MS, WEEK_MS) / DAY_MS);
         let days_left = self
             .space()
             .and_then(|s| s.free.saturating_sub(s.floor()).checked_div(per_day))
@@ -2358,6 +2457,10 @@ const DAY_MS: u64 = 24 * 60 * 60 * 1000;
 const WEEK_MS: u64 = 7 * DAY_MS;
 /// 기간 보존이면 첫 줄이 이만큼 지난 지금 파일을 회전한다.
 const ROTATE_AFTER_MS: u64 = 30 * DAY_MS;
+/// 벽시계가 흐른 시간과 이만큼 넘게 어긋나면 시계가 뛴 것으로 본다.
+const CLOCK_JUMP_MS: u64 = DAY_MS;
+/// 시계가 뛴 뒤 기한 지우기를 멈추는 기간(고칠 시간)
+const CLOCK_HOLD_MS: u64 = 3 * DAY_MS;
 const HOUSEKEEP_EVERY: Duration = Duration::from_secs(24 * 3600);
 const COUNT_EVERY: Duration = Duration::from_secs(3600);
 /// `continue`에서도 Raft를 위해 남겨 두는 빈 자리
@@ -2437,7 +2540,10 @@ fn ends(path: &Path) -> io::Result<Ends> {
         .find(|e| {
             !matches!(
                 e.action.as_str(),
-                "audit.chain-started" | audit_chain::KEY_NOTICE | audit_chain::RETENTION_MARK
+                "audit.chain-started"
+                    | audit_chain::KEY_NOTICE
+                    | audit_chain::RETENTION_MARK
+                    | audit_chain::CLOCK_JUMPED
             )
         })
         .map(|e| e.time);
@@ -2490,21 +2596,27 @@ fn read_dir(dir: &Path, query: &AuditQuery) -> io::Result<Vec<AuditEntry>> {
     let mut out = Vec::new();
     // 읽는 중에 회전하면 같은 항목이 두 파일에서 보일 수 있다.
     let mut seen = std::collections::HashSet::new();
-    // 읽는 사이에 회전하면 번호가 하나씩 밀린다. 번호의 빈 자리(밀다가 멈춤)는 건너뛴다.
-    let last_number = || -> io::Result<usize> {
+    // 남은 파일의 번호(큰 것부터). 읽는 사이에 회전하면 번호가 하나씩 밀리므로 다 읽었거나 파일이 없어졌으면 다시 본다.
+    let numbers = |from: usize| -> io::Result<Vec<usize>> {
         let files = audit_chain::log_files(dir)?;
-        let name = files.first().and_then(|p| p.file_name()?.to_str());
-        Ok(name.and_then(audit_chain::log_file_number).unwrap_or(0))
+        let numbers = files.iter().filter_map(|p| {
+            audit_chain::log_file_number(p.file_name()?.to_str()?).filter(|n| *n >= from)
+        });
+        Ok(numbers.collect())
     };
-    let mut end = last_number()?;
-    for n in 0.. {
-        if n > end {
-            end = last_number()?;
-            if n > end {
-                break;
-            }
+    let mut left = Vec::new();
+    let mut next = 0;
+    loop {
+        if left.is_empty() {
+            left = numbers(next)?;
         }
+        let Some(n) = left.pop() else { break };
+        next = n + 1;
         let path = file_path(dir, n);
+        if !path.exists() {
+            left.clear();
+            continue;
+        }
         // 파일 안은 오래된 것부터다. 가장 새 것이 범위 앞이면 더 오래된 파일도 그렇고, 범위 밖인 파일은 본문을 읽지 않는다.
         let ends = match ends(&path) {
             Ok(ends) => ends,
@@ -2514,7 +2626,9 @@ fn read_dir(dir: &Path, query: &AuditQuery) -> io::Result<Vec<AuditEntry>> {
         if ends.last.is_some_and(|(_, time)| time < query.since) {
             break;
         }
-        if ends.began.is_some_and(|time| time > query.until) {
+        if ends.began.is_some_and(|time| time > query.until)
+            && ends.last.is_some_and(|(_, time)| time > query.until)
+        {
             continue;
         }
         let text = match std::fs::read_to_string(&path) {
@@ -2544,10 +2658,8 @@ fn parse(line: &str) -> Option<AuditEntry> {
 
 #[cfg(test)]
 mod tests {
-    use std::os::unix::fs::PermissionsExt;
-    use std::sync::atomic::AtomicBool;
-
     use super::*;
+    use std::os::unix::fs::PermissionsExt;
 
     /// 쓰기·fsync 실패를 넣는다.
     #[derive(Default)]
@@ -3202,14 +3314,14 @@ mod tests {
         let file = tmp.path().join("audit/audit.log");
         let written = lines(&file);
         assert_eq!(written.len(), 4);
-        // 넘침이 끝난 것을 먼저 적는다(계획 151-2).
-        assert_eq!(written[0].action, "audit.recovered");
-        let dropped = &written[1];
+        // 대기열이 절반 아래로 내려간 뒤에 넘침이 끝난 것을 적는다(계획 151-2).
+        assert_eq!(written[1].action, "audit.recovered");
+        let dropped = &written[2];
         assert_eq!(dropped.action, "audit.dropped");
         assert_eq!(dropped.detail.as_deref(), Some("3 entries dropped"));
         assert_eq!((dropped.status, dropped.method.as_str()), (0, ""));
         assert_eq!(dropped.node, "n1");
-        assert_eq!(times(&written[2..]), [1, 2]);
+        assert_eq!((written[0].time, written[3].time), (1, 2));
     }
 
     #[tokio::test]
@@ -3225,6 +3337,8 @@ mod tests {
         });
         // UTF-8 글자 경계에서 자른다(한 글자 3바이트).
         long.detail = Some("가".repeat(300));
+        long.method = "M".repeat(400_000);
+        long.action = format!("{} /vms", long.method);
         log.record(long);
         log.shutdown().await;
 
@@ -3235,6 +3349,8 @@ mod tests {
         assert_eq!(*key, format!("{}…", "k".repeat(512)));
         let detail = written.detail.as_deref().unwrap();
         assert_eq!(detail, format!("{}…", "가".repeat(170)));
+        assert_eq!(written.method, format!("{}…", "M".repeat(32)));
+        assert_eq!(written.action, format!("{}…", "M".repeat(512)));
         assert_eq!(
             *written.user.as_ref().unwrap(),
             format!("{}…", "u".repeat(512))
@@ -3735,6 +3851,22 @@ mod tests {
         open.send(()).unwrap();
         until("cleared", || log.failing().is_none()).await;
         log.shutdown().await;
+        // 쓰기가 멀쩡해도 대기열이 절반 넘게 차 있으면 넘침은 그대로다.
+        let shared = Shared::default();
+        shared.fail(AuditFailReason::Overflow);
+        shared.queued.store(5, Ordering::Relaxed);
+        let tmp = tempfile::tempdir().unwrap();
+        let mut w = keeping(tmp.path(), 90, false);
+        let dropped = AtomicU64::new(3);
+        let mut backlog = VecDeque::from([entry(1, "alice", "waiting")]);
+        settle(&mut w, &mut backlog, &shared, &dropped, "n1", 10);
+        assert_eq!(shared.reason(), Some(AuditFailReason::Overflow));
+        assert!(backlog.is_empty());
+        assert_eq!(dropped.load(Ordering::Relaxed), 3);
+        shared.queued.store(4, Ordering::Relaxed);
+        settle(&mut w, &mut backlog, &shared, &dropped, "n1", 10);
+        assert_eq!(shared.reason(), None);
+        assert_eq!(dropped.load(Ordering::Relaxed), 0);
         let got = lines(&tmp.path().join("audit").join(FILE_NAME));
         assert!(got.iter().any(|e| e.action == "audit.recovered"), "{got:?}");
         assert!(AuditLog::disabled().failing().is_some());
@@ -3906,6 +4038,7 @@ mod tests {
         // 지우다 멈춤: 가장 오래된 것 하나만 지워졌다.
         remove(&file_path(&w.dir, 4)).unwrap();
         w.count_oldest();
+        w.clock = (Instant::now(), after_days(91));
         w.follow(days_policy(90, false), after_days(91));
         w.sync();
         assert_clean(&w);
@@ -3958,12 +4091,129 @@ mod tests {
         w.follow(Policy::default(), after_days(4000));
         fill(&mut w, 7);
         assert_eq!(w.numbers().unwrap().len(), 7);
-        // 기간 없는 클러스터로 옮겨 왔으면 파일 수로 지우고, 그래도 확인은 맞다.
+        *w.faults.space.lock().unwrap() = Some(ROOMY);
+        // 기간 없는 클러스터로 옮겨 와도 앞 클러스터의 기간을 지킨다.
         w.follow(FILES, now_ms());
         w.sync();
+        assert_eq!(w.numbers().unwrap().len(), 7);
+        assert!(w.retention.is_some());
+        w.clock = (Instant::now(), after_days(91));
+        w.housekept = None;
+        w.follow(FILES, after_days(91));
+        w.sync();
         assert_eq!(w.numbers().unwrap(), [1]);
-        assert_eq!(w.retention, None);
+        assert_eq!(actions(&w, "audit.expired").len(), 1);
         assert_clean(&w);
+    }
+
+    /// 시계가 앞으로 뛰면 [`CLOCK_HOLD_MS`] 동안 지우지 않는다. 다시 켜도 그렇다.
+    #[test]
+    fn a_clock_jump_holds_expiry() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut w = keeping(tmp.path(), 90, false);
+        fill(&mut w, 4);
+        let jumped = after_days(400);
+        for _ in 0..2 {
+            w.housekept = None;
+            w.follow(days_policy(90, false), jumped);
+        }
+        w.rotate_out(jumped).unwrap();
+        w.sync();
+        let files = w.numbers().unwrap().len();
+        assert!(files > 4, "{files}");
+        assert!(!actions(&w, "audit.clock-jumped").is_empty());
+        assert!(actions(&w, "audit.expired").is_empty());
+        drop(w);
+        let mut w = Writer::open(&config(tmp.path(), 4096, 2), None).unwrap();
+        *w.faults.space.lock().unwrap() = Some(ROOMY);
+        w.clock = (Instant::now(), jumped);
+        w.follow(days_policy(90, false), jumped);
+        w.sync();
+        assert!(w.numbers().unwrap().len() >= files);
+        assert!(actions(&w, "audit.expired").is_empty());
+        // 유예가 지나도 그 시각이면 맞는 시각으로 본다.
+        let later = jumped + CLOCK_HOLD_MS + 1;
+        w.clock = (Instant::now(), later);
+        w.housekept = None;
+        w.follow(days_policy(90, false), later);
+        w.sync();
+        assert_eq!(w.numbers().unwrap(), [1]);
+        assert_clean(&w);
+    }
+
+    /// 꺼져 있던 동안(마지막 줄 뒤로) 시계가 뛴 것도 유예한다.
+    #[test]
+    fn a_clock_jump_while_stopped_holds_expiry() {
+        let tmp = tempfile::tempdir().unwrap();
+        fill(&mut keeping(tmp.path(), 90, false), 4);
+        let mut w = Writer::open(&config(tmp.path(), 4096, 2), None).unwrap();
+        *w.faults.space.lock().unwrap() = Some(ROOMY);
+        w.follow(days_policy(90, false), after_days(400));
+        w.sync();
+        assert!(w.numbers().unwrap().len() >= 4);
+        assert!(actions(&w, "audit.expired").is_empty());
+    }
+
+    /// 시계가 앞서 있던 때의 파일 하나가 뒤 파일의 기한을 막지 않고, 그 파일은 뒤 파일이 기한을 넘길 때 함께 지운다.
+    #[test]
+    fn a_file_from_the_future_does_not_stop_expiry() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut w = keeping(tmp.path(), 90, false);
+        fill(&mut w, 4);
+        let f = File::options()
+            .append(true)
+            .open(file_path(&w.dir, 3))
+            .unwrap();
+        f.set_modified(SystemTime::now() + Duration::from_secs(900 * 24 * 3600))
+            .unwrap();
+        assert!(w.older_than(90, now_ms(), u64::MAX).unwrap().is_empty());
+        let due = w.older_than(90, after_days(91), u64::MAX).unwrap();
+        assert_eq!(due.iter().map(|d| d.n).collect::<Vec<_>>(), [4, 3, 2, 1]);
+    }
+
+    /// 크고 띄엄띄엄한 번호가 있어도 회전·읽기는 있는 파일 수만큼만 일한다.
+    #[test]
+    fn a_large_file_number_does_not_slow_rotation() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut w = keeping(tmp.path(), 90, false);
+        fill(&mut w, 2);
+        std::fs::copy(file_path(&w.dir, 2), file_path(&w.dir, 4_000_000_000)).unwrap();
+        let start = Instant::now();
+        w.rotate().unwrap();
+        read_dir(&w.dir, &all(10_000)).unwrap();
+        assert!(start.elapsed() < Duration::from_secs(5));
+        assert_eq!(w.numbers().unwrap(), [4_000_000_001, 3, 2, 1]);
+    }
+
+    /// 서명을 모르는 옛 판이 쓴 줄로 끝나면 열 때 서명한 줄을 써 덮는다.
+    #[test]
+    fn opening_after_unsigned_lines_signs_again() {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = config(tmp.path(), 1 << 20, 8);
+        std::fs::create_dir_all(&config.dir).unwrap();
+        let signing = Arc::new(signing().0);
+        drop(Writer::open(&config, Some(signing.clone())).unwrap());
+        let mut old = Writer::open(&config, None).unwrap();
+        old.write(&entry(now_ms(), "alice", "old"));
+        old.sync();
+        drop(old);
+        drop(Writer::open(&config, Some(signing)).unwrap());
+        assert_eq!(notices(&file_path(&config.dir, 0)), 2);
+    }
+
+    /// 버린 확인은 읽기도 곧 멈춘다(끌 때, 요청이 끊겼을 때).
+    #[test]
+    fn a_cancelled_check_stops_reading() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut w = keeping(tmp.path(), 90, false);
+        fill(&mut w, 3);
+        let cancel = Arc::new(AtomicBool::new(false));
+        let guard = CancelOnDrop(cancel.clone());
+        let fresh = || ChainVerifier::new(None).cancelled_by(cancel.clone());
+        let (whole, _) = verify_dir(&w.dir, fresh(), None, None).unwrap();
+        drop(guard);
+        let (cut, _) = verify_dir(&w.dir, fresh(), None, None).unwrap();
+        assert!(whole.entries > 10 && cut.entries == 0, "{}", cut.entries);
     }
 
     /// 지우지 못하면 1초마다 지운 기록을 되풀이하지 않는다.
@@ -3973,6 +4223,7 @@ mod tests {
         let mut w = keeping(tmp.path(), 90, false);
         fill(&mut w, 3);
         w.faults.remove.store(true, Ordering::Relaxed);
+        w.clock = (Instant::now(), after_days(91));
         for _ in 0..3 {
             w.follow(days_policy(90, false), after_days(91));
             w.housekept = None;

@@ -1402,7 +1402,7 @@ const AUDITED_READS: &[&str] = &[
 pub(crate) fn audited(method: &Method, template: &str, path: &str) -> bool {
     if matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS) {
         return AUDITED_READS.contains(&template)
-            || (template == "/remotes/{key}/api/{*path}" && path.ends_with("/console"));
+            || (template == "/remotes/{key}/api/{*path}" && crate::remote_proxy::is_console(path));
     }
     !crate::audit::quiet_route(method, template)
 }
@@ -1437,7 +1437,9 @@ async fn refuse_unaudited(
     {
         return Ok(bytes.into());
     }
+    // 거절만으로 대기열이 차지 않게 줄로 쌓지 않는다.
     state.audit.count_refused();
+    crate::audit::note_quiet(parts);
     let mut e = ApiError::new(
         axum::http::StatusCode::SERVICE_UNAVAILABLE,
         "audit_unavailable",

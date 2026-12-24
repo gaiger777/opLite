@@ -7,6 +7,8 @@
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -30,6 +32,8 @@ pub const KEY_NOTICE: &str = "audit.signing-key";
 pub const RETENTION_MARK: &str = "audit.retention";
 /// 기한이 지나 지운 줄의 기록. `detail`은 `from_seq= to_seq= from= to= reason=age|disk`
 pub const EXPIRED: &str = "audit.expired";
+/// 시계가 뛴 기록(그 뒤 얼마 동안 기한 지우기를 멈춘다). `detail`은 `expected= now= hold_until=`(유닉스 밀리초)
+pub const CLOCK_JUMPED: &str = "audit.clock-jumped";
 /// 보고에 담는 문제의 최대 수(넘는 것은 `problem_count`로만 센다)
 pub const MAX_PROBLEMS: usize = 50;
 /// 줄 하나의 최대 길이. 넘는 줄은 읽을 수 없는 줄로 보고 끝까지 건너뛴다(쓰기는 그런 줄을 만들지 않는다).
@@ -492,6 +496,7 @@ pub struct ChainVerifier {
     expired_to: u64,
     /// 로그의 일부만 본다(떼어 온 파일 하나) — 앞이 없는 것이 정상이다.
     partial: bool,
+    cancel: Option<Arc<AtomicBool>>,
 }
 
 /// 서명 확인의 상태
@@ -535,7 +540,14 @@ impl ChainVerifier {
             retention: None,
             expired_to: 0,
             partial: false,
+            cancel: None,
         }
+    }
+
+    /// 참이 되면 읽기를 곧 멈춘다. 그때의 결과는 버려야 한다.
+    pub fn cancelled_by(mut self, cancel: Arc<AtomicBool>) -> Self {
+        self.cancel = Some(cancel);
+        self
     }
 
     /// 로그의 일부(떼어 온 파일 하나)만 확인한다: 지운 기록 없이 앞이 없어도 문제가 아니다.
@@ -888,7 +900,11 @@ impl ChainVerifier {
             self.check_pending();
         }
         name.clone_into(&mut self.last_file);
+        let cancel = self.cancel.clone();
         for_each_line(reader, newest, |number, line| {
+            if cancel.as_ref().is_some_and(|c| c.load(Ordering::Relaxed)) {
+                return false;
+            }
             match line {
                 Some(line) => self.line(name, number, line),
                 None => self.add(name, number, ChainLine::Unparsable),
@@ -987,7 +1003,7 @@ pub fn log_file_number(name: &str) -> Option<usize> {
     if n.is_empty() || n.starts_with('0') || !n.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
-    n.parse().ok()
+    n.parse::<u32>().ok().map(|n| n as usize)
 }
 
 /// 파일들(오래된 것부터)에서 첫 사슬 줄의 `seq`. 읽지 못하는 파일은 건너뛴다.

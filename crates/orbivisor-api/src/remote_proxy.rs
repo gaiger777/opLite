@@ -215,6 +215,14 @@ fn ws_route(segments: &[String]) -> Option<WsRoute> {
     }
 }
 
+/// 요청 경로(퍼센트 인코딩 그대로)가 원격 콘솔을 여는지
+pub(crate) fn is_console(path: &str) -> bool {
+    matches!(
+        ws_route(&segments(remote_path(path))),
+        Some(WsRoute::Console(_))
+    )
+}
+
 /// watch 쿼리의 `kinds`가 비지 않았고 모두 [`WATCH_READABLE`]인지
 fn watch_readable(query: Option<&str>) -> bool {
     let Some(kinds) = query.unwrap_or_default().split('&').find_map(|pair| {
@@ -678,6 +686,7 @@ mod tests {
             ("%77atch", Some(WsRoute::Watch)),
             ("vms/web/console", Some(WsRoute::Console("web".into()))),
             ("vms/%77eb/console", Some(WsRoute::Console("web".into()))),
+            ("vms/web/c%6Fnsole", Some(WsRoute::Console("web".into()))),
             ("watch/x", None),
             ("nodes/watch", None),
             ("vms/web/console/x", None),
