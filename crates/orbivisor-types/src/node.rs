@@ -2276,6 +2276,7 @@ mod tests {
                 "guest-tools-inject",
                 "audit-hardening",
                 "update-bundles",
+                "pdu-fence",
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
