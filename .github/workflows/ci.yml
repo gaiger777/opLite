@@ -251,9 +251,16 @@ jobs:
   package:
     runs-on: ubuntu-24.04
     # 도구 ISO에 Windows 에이전트 MSI를 넣는다(계획 129) — guest-agent-windows 작업이 만든 것을 받는다.
-    needs: guest-agent-windows
+    # SBOM(계획 153)은 바깥 도구(cdxgen)를 돌리는 sbom 작업에서 받는다 — 패키지를 만드는 작업에서 그 도구를 돌리지 않는다.
+    needs: [guest-agent-windows, sbom]
+    env:
+      ORBIVISOR_SBOM_DIR: dist/sbom
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: orbivisor-sbom
+          path: dist/sbom
       - uses: ./.github/actions/build-deb
         id: build
       # 파일 복원 도우미 이미지(계획 69): 에이전트를 정적 musl로(rust-lld) 빌드하고 debian.lock의 Debian 13 deb으로 x86_64
@@ -1349,7 +1356,7 @@ jobs:
       - uses: EmbarkStudios/cargo-deny-action@v2
 
   # SBOM(계획 127): Rust 작업 공간(크레이트마다, cargo-cyclonedx)과 웹(pnpm-lock.yaml, cdxgen)의 CycloneDX 1.5 JSON을 만들어
-  # 산출물 orbivisor-sbom으로 올린다. 받는 법은 docs/guide/security.md "SBOM".
+  # 산출물 orbivisor-sbom으로 올린다. package 작업이 받아 패키지에 싣는다(계획 153). 받는 법은 docs/guide/security.md "SBOM".
   sbom:
     runs-on: ubuntu-24.04
     # 바깥 도구(cdxgen)를 돌리므로 읽기만 주고 checkout 자격 증명을 남기지 않는다.
@@ -1366,7 +1373,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: scripts/sbom.sh dist/sbom
+      # 판은 package 작업의 패키지 판과 같다(.github/actions/build-deb)
+      - run: scripts/sbom.sh dist/sbom "$(grep '^version' Cargo.toml | head -n1 | cut -d'"' -f2)~ci${{ github.run_number }}"
       - uses: actions/upload-artifact@v4
         with:
           name: orbivisor-sbom

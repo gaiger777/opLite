@@ -130,6 +130,31 @@ if [ "$(build 0.2.0)" = "$WORK/rpms/$RPM" ] && [ "$(tr '\n' ' ' <"$WORK/rpms/$RP
 else
 	fail "RPM: $(cat "$WORK/stderr" "$WORK/rpms/$RPM" 2>&1)"
 fi
+# SBOM(계획 153): 확인은 deb와 같은 packaging/stage-sbom.sh(build-deb-test.sh가 자세히 본다)
+mkdir "$WORK/sbom"
+sha() { if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
+for f in orbivisord orbivisorctl orbivisor-agent orbivisor-restore web; do
+	lock=Cargo.lock
+	[ "$f" != web ] || lock=web/pnpm-lock.yaml
+	printf '{"name":"orbivisor:version","value":"0.2.0"},{"name":"orbivisor:lock-sha256","value":"%s"}\n' "$(sha "$ROOT/$lock")" >"$WORK/sbom/$f.cdx.json"
+done
+export ORBIVISOR_SBOM_DIR="$WORK/sbom"
+if build 0.2.0 >/dev/null && [ "$(grep -c '^./usr/share/orbivisor/sbom/.*\.cdx\.json$' "$WORK/rpms/$RPM")" = 5 ]; then
+	ok "RPM에 SBOM 다섯 파일"
+else
+	fail "RPM SBOM: $(cat "$WORK/stderr")"
+fi
+rm "$WORK/sbom/web.cdx.json"
+if build 0.2.0 >/dev/null; then fail "SBOM이 빠졌는데 만들었다"; else ok "SBOM 파일이 빠지면 거절"; fi
+unset ORBIVISOR_SBOM_DIR
+echo '# release-key' >>"$WORK/bin/orbivisord"
+if ORBIVISOR_LICENSE_KEYS=release-key build 0.2.0 >/dev/null; then
+	fail "SBOM 없이 정식 RPM을 만들었다"
+elif grep -q 'ORBIVISOR_SBOM_DIR is not set' "$WORK/stderr"; then
+	ok "정식 RPM은 SBOM이 있어야 한다"
+else
+	fail "정식 RPM: $(cat "$WORK/stderr")"
+fi
 
 [ "$FAILED" -eq 0 ] && echo "update-bundle-test: 모두 통과"
 exit "$FAILED"

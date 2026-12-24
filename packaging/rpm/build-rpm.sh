@@ -3,7 +3,7 @@
 # 쓰는 법: packaging/rpm/build-rpm.sh <version> <out dir>
 # 바이너리는 el10에서 ORBIVISOR_VERSION=<version>으로 빌드해 둔다(packaging/deb/build-deb.sh의 머리말과 같다. 위치는
 # target/release 또는 ORBIVISOR_BIN_DIR). 구독 키도 deb와 같다: 정식은 빌드에 쓴 ORBIVISOR_LICENSE_KEYS를 주고, 없으면
-# ORBIVISOR_DEV_LICENSE=1(개발 패키지)일 때만 만든다. 필요한 것: rpmbuild(rpm-build).
+# ORBIVISOR_DEV_LICENSE=1(개발 패키지)일 때만 만든다. SBOM(ORBIVISOR_SBOM_DIR)도 deb와 같다. 필요한 것: rpmbuild(rpm-build).
 set -eu
 umask 022
 
@@ -53,9 +53,12 @@ ln -s orbivisord.service "$STAGE/usr/lib/systemd/system/opld.service"
 install -m 0644 "$DEB_DIR/orbivisord.toml.example" "$STAGE/usr/share/orbivisor/orbivisord.toml.example"
 install -m 0644 "$DEB_DIR/selinux/orbivisor.cil" "$STAGE/usr/share/orbivisor/selinux/orbivisor.cil"
 install -m 0644 "$DEB_DIR/copyright" "$STAGE/usr/share/doc/orbivisor/copyright"
+sh "$ROOT/packaging/stage-sbom.sh" "$VERSION" "$STAGE"
+SBOM_FILES='%{nil}'
+[ ! -d "$STAGE/usr/share/orbivisor/sbom" ] || SBOM_FILES=/usr/share/orbivisor/sbom
 
 rpmbuild -bb --quiet --define "_topdir $WORK/rpm" --define "_rpmdir $WORK/out" \
-	--define "ver $VERSION" --define "stage $STAGE" --define "scripts $RPM_DIR" "$RPM_DIR/orbivisor.spec" >&2
+	--define "ver $VERSION" --define "stage $STAGE" --define "scripts $RPM_DIR" --define "sbom_files $SBOM_FILES" "$RPM_DIR/orbivisor.spec" >&2
 for rpm in "$WORK"/out/*/*.rpm; do
 	cp "$rpm" "$OUT_DIR/"
 	echo "$OUT_DIR/$(basename "$rpm")"

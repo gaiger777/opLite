@@ -8,7 +8,7 @@
 set -eu
 
 # 사용자 셸의 값에 결과가 흔들리지 않게 한다(아래 run이 ORBIVISOR_DEV_LICENSE 기본 1을 준다).
-unset ORBIVISOR_DEV_LICENSE ORBIVISOR_LICENSE_KEYS OPL_LICENSE_KEYS OPL_APT_KEY OPL_BIN_DIR
+unset ORBIVISOR_DEV_LICENSE ORBIVISOR_LICENSE_KEYS ORBIVISOR_SBOM_DIR OPL_LICENSE_KEYS OPL_APT_KEY OPL_BIN_DIR
 
 DEB_DIR="$(cd "$(dirname "$0")/../deb" && pwd)"
 WORK="$(mktemp -d)"
@@ -256,6 +256,58 @@ else
 	fail "armor ORBIVISOR_APT_KEY: 종료 코드 $code"
 fi
 
+# SBOM(계획 153): ORBIVISOR_SBOM_DIR의 다섯 파일을 /usr/share/orbivisor/sbom에 싣는다. 판이나 잠금 파일이 다르면 거절한다.
+sha() { if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
+# fake_sbom <판>: scripts/sbom.sh가 적는 표시(판·잠금 파일 해시)만 든 가짜 SBOM $WORK/sbom
+fake_sbom() {
+	rm -rf "${WORK:?}/sbom"
+	mkdir -p "$WORK/sbom"
+	for f in orbivisord orbivisorctl orbivisor-agent orbivisor-restore web; do
+		lock=Cargo.lock
+		[ "$f" != web ] || lock=web/pnpm-lock.yaml
+		printf '{"metadata":{"properties":[{"name":"orbivisor:version","value":"%s"},{"name":"orbivisor:lock-sha256","value":"%s"}]}}\n' \
+			"$1" "$(sha "$DEB_DIR/../../$lock")" >"$WORK/sbom/$f.cdx.json"
+	done
+	echo '{}' >"$WORK/sbom/orbivisor-api.cdx.json"
+}
+fake_bins 0.1.0 0.1.0
+run 0.1.0
+if [ "$code" -eq 0 ] && [ ! -e "$WORK/tree-orbivisor/usr/share/orbivisor/sbom" ]; then
+	ok "개발 패키지는 ORBIVISOR_SBOM_DIR 없이도 만든다"
+else
+	fail "SBOM 없는 개발 패키지: 종료 코드 $code"
+fi
+fake_sbom 0.1.0
+ORBIVISOR_SBOM_DIR="$WORK/sbom" run 0.1.0
+SB="$WORK/tree-orbivisor/usr/share/orbivisor/sbom"
+if [ "$code" -eq 0 ] && [ "$(cd "$SB" && find . -type f -perm 0644 | LC_ALL=C sort | tr '\n' ' ')" = "./orbivisor-agent.cdx.json ./orbivisor-restore.cdx.json ./orbivisorctl.cdx.json ./orbivisord.cdx.json ./web.cdx.json " ] &&
+	cmp -s "$WORK/sbom/web.cdx.json" "$SB/web.cdx.json" &&
+	grep -q ' usr/share/orbivisor/sbom/orbivisord.cdx.json$' "$WORK/tree-orbivisor/DEBIAN/md5sums"; then
+	ok "SBOM 다섯 파일을 싣는다"
+else
+	fail "SBOM: 종료 코드 $code $(cat "$WORK/stderr")"
+fi
+# check_sbom_error <이름> <stderr에 있을 말>
+check_sbom_error() {
+	if [ "$code" -eq 1 ] && grep -qF -- "$2" "$WORK/stderr" && [ ! -e "$WORK/out" ]; then
+		ok "$1"
+	else
+		fail "$1: 종료 코드 $code $(cat "$WORK/stderr")"
+	fi
+}
+fake_sbom 0.1.0~ci6
+ORBIVISOR_SBOM_DIR="$WORK/sbom" run 0.1.0
+check_sbom_error "다른 판의 SBOM은 거절" 'was not made for 0.1.0'
+fake_sbom 0.1.0
+sed 's/"orbivisor:lock-sha256","value":"[0-9a-f]*"/"orbivisor:lock-sha256","value":"00"/' "$WORK/sbom/web.cdx.json" >"$WORK/web.old"
+mv "$WORK/web.old" "$WORK/sbom/web.cdx.json"
+ORBIVISOR_SBOM_DIR="$WORK/sbom" run 0.1.0
+check_sbom_error "다른 잠금 파일로 만든 SBOM은 거절" 'was not made from this web/pnpm-lock.yaml'
+fake_sbom 0.1.0
+rm "$WORK/sbom/orbivisor-agent.cdx.json"
+ORBIVISOR_SBOM_DIR="$WORK/sbom" run 0.1.0
+check_sbom_error "SBOM 파일이 빠지면 거절" 'has no orbivisor-agent.cdx.json'
+
 # 구독 키 공개 키: ORBIVISOR_LICENSE_KEYS도 ORBIVISOR_DEV_LICENSE=1도 없으면 만들지 않는다.
 fake_bins 0.1.0 0.1.0
 ORBIVISOR_LICENSE_KEYS='' ORBIVISOR_DEV_LICENSE='' run 0.1.0
@@ -276,6 +328,9 @@ RELEASE_KEYS='Hk3pQ0m2u8Yx1bVd7cNf4sLw9gTzR6aJe5iKoP3qUyM=,mR8vT2wX4yZ6aB8cD0eF2
 DEV_KEY=$(cat "$DEB_DIR/../../crates/orbivisor-types/keys/dev-license.pub")
 fake_bins 0.1.0 0.1.0 "$RELEASE_KEYS"
 ORBIVISOR_LICENSE_KEYS=$RELEASE_KEYS ORBIVISOR_DEV_LICENSE='' run 0.1.0
+check_sbom_error "정식 패키지는 SBOM이 있어야 한다" 'ORBIVISOR_SBOM_DIR is not set'
+fake_sbom 0.1.0
+ORBIVISOR_SBOM_DIR="$WORK/sbom" ORBIVISOR_LICENSE_KEYS=$RELEASE_KEYS ORBIVISOR_DEV_LICENSE='' run 0.1.0
 if [ "$code" -eq 0 ] && [ -f "$WORK/out/orbivisor_0.1.0_amd64.deb" ] && [ -f "$WORK/out/oplite_0.1.0_amd64.deb" ]; then
 	ok "ORBIVISOR_LICENSE_KEYS가 있으면 만든다"
 else

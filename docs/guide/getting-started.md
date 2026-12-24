@@ -364,7 +364,9 @@ ORBIVISOR_LICENSE_KEYS=$KEYS ORBIVISOR_VERSION=0.2.0 ORBIVISOR_APT_URL=https://a
 # 파일 복원 도우미 이미지(백업 "파일 단위 복원"): ORBIVISOR_RESTORE_IMAGE_DIR을 주면 build-deb.sh가 셋째 패키지
 # orbivisor-restore-image(같은 판)도 만든다.
 packaging/restore-image/build.sh --arch x86_64 --version 0.2.0 --out dist/restore-image/x86_64
-ORBIVISOR_LICENSE_KEYS=$KEYS ORBIVISOR_APT_KEY=oplite-archive-keyring.gpg ORBIVISOR_RESTORE_IMAGE_DIR=dist/restore-image/x86_64 \
+# SBOM: 정식 패키지에는 꼭 있어야 한다(cargo install cargo-cyclonedx --locked, Node 22)
+scripts/sbom.sh dist/sbom 0.2.0
+ORBIVISOR_LICENSE_KEYS=$KEYS ORBIVISOR_SBOM_DIR=dist/sbom ORBIVISOR_APT_KEY=oplite-archive-keyring.gpg ORBIVISOR_RESTORE_IMAGE_DIR=dist/restore-image/x86_64 \
     packaging/deb/build-deb.sh 0.2.0 dist
 # 저장소: 채널(stable|testing|enterprise)에 패키지를 더하고 색인을 다시 만들어 서명한다(apt-ftparchive, apt-utils)
 ORBIVISOR_REPO_GPG_KEY_ID=$KEY_ID packaging/repo/build-repo.sh repo testing dist/*_0.2.0_amd64.deb   # orbivisor·전환 패키지·이미지 셋

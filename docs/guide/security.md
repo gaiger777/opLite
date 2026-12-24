@@ -461,8 +461,18 @@ agetty가 풀지 않게 두 번 적음), `/etc/issue.net`, sshd 드롭인 `/etc/
 
 ## SBOM(소프트웨어 구성 목록)
 
-계획 127. CI의 `sbom` 작업이 커밋마다 CycloneDX 1.5 JSON을 만들어 아티팩트 `orbivisor-sbom`으로 올린다: 크레이트마다
-`<크레이트>.cdx.json`(`cargo cyclonedx --all-features`, Cargo.lock의 판 그대로)과 웹의 `web.cdx.json`(cdxgen이 `pnpm-lock.yaml`만
-읽는다 — 설치·스크립트 없음). 손으로 만들려면 `cargo install cargo-cyclonedx` 뒤 `scripts/sbom.sh <출력 디렉터리>`(Node 22가 있으면
-cdxgen은 npx로 받는다). 권고 검사는 따로 `cargo deny`(CI `deny`)가 한다. 꾸러미에는 넣지 않는다 — 고객에게 줄 때는 그 판 커밋의
-아티팩트를 쓴다.
+계획 127. 패키지(deb·RPM)는 자기 SBOM을 `/usr/share/orbivisor/sbom/`에 싣는다(계획 153) — `orbivisord`·`orbivisorctl`·
+`orbivisor-agent`(게스트 도구)·`orbivisor-restore`(파일 복원 도우미)·`web`의 `<이름>.cdx.json`. 다른 파일처럼 패키지 해시에 들어 있어
+`dpkg --verify orbivisor`·`rpm -V orbivisor`로 바뀌지 않았는지 보고, 업데이트 파일(`.orbu`)의 서명도 이것까지 덮는다. 망이 끊긴 곳에서도
+취약점 검사기에 바로 넣는다(예: `grype sbom:/usr/share/orbivisor/sbom/orbivisord.cdx.json`). Rust 목록은 모든 대상 플랫폼과 빌드
+의존성을, 웹 목록은 개발 도구까지 담으므로 노드에서 실제로 도는 것보다 넓다. 복원 이미지에 든 Debian 바이너리는
+`/usr/share/doc/orbivisor-restore-image/debian.lock`에, QEMU 같은 OS 패키지는 배포판의 목록에 있다.
+
+패키지를 만들 때는 `scripts/sbom.sh dist/sbom <판>`으로 만들어 `ORBIVISOR_SBOM_DIR=dist/sbom`을 `build-deb.sh`·`build-rpm.sh`에 준다. 파일에
+적힌 판과 잠금 파일(`Cargo.lock`·`pnpm-lock.yaml`) 해시가 그 패키지와 다르면 멈춘다. 정식 빌드(`ORBIVISOR_LICENSE_KEYS`)는 SBOM 없이는
+만들지 않고, 개발 패키지는 없으면 빼고 만든다.
+
+CI의 `sbom` 작업이 커밋마다 CycloneDX 1.5 JSON을 만들어 아티팩트 `orbivisor-sbom`으로 올린다: 크레이트마다
+`<크레이트>.cdx.json`(`cargo cyclonedx --all-features --target all`, Cargo.lock의 판 그대로)과 웹의 `web.cdx.json`(cdxgen이 `pnpm-lock.yaml`만
+읽는다 — 설치·스크립트 없음). 손으로 만들려면 `cargo install cargo-cyclonedx` 뒤 `scripts/sbom.sh <출력 디렉터리> [판]`(Node 22가 있으면
+cdxgen은 npx로 받는다). 권고 검사는 따로 `cargo deny`(CI `deny`)가 한다.

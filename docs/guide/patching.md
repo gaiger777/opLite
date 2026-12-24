@@ -102,7 +102,8 @@ orbivisorctl cluster upgrade delete-bundle 0.2.0
 - 이 기능을 모르는 옛 노드가 있으면 **409** `cluster_upgrading`이다. 이 기능이 든 첫 판까지는 지금까지의 방법으로 올린다.
 - 커널·QEMU 같은 OS 패키지는 들어 있지 않다. 다시 켜기 "자동"은 데몬만 다시 켠다.
 
-파일을 만드는 쪽은 el10에서 `packaging/rpm/build-rpm.sh <판> <out>`, Debian에서 `packaging/deb/build-deb.sh <판> <out>`으로 패키지를 만들고
+파일을 만드는 쪽은 el10에서 `packaging/rpm/build-rpm.sh <판> <out>`, Debian에서 `packaging/deb/build-deb.sh <판> <out>`으로 패키지를 만들고(정식 빌드는
+[SBOM](security.md#sbom소프트웨어-구성-목록)도)
 `NOTES="바뀐 점" ORBIVISOR_TOOLS_KEY=<비밀 키.pem> scripts/update-bundle.sh <판> <out> <패키지>…`로 묶는다. 처음 RPM으로 까는 노드는
 `dnf install ./orbivisor-<판>-1.el10.<arch>.rpm` 뒤 설정을 쓰고 `systemctl enable --now orbivisord`로 켠다.
 

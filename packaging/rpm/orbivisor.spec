@@ -1,4 +1,4 @@
-# build-rpm.sh가 rpmbuild에 넘긴다: ver(판), stage(설치 트리). 바이너리는 이미 빌드했다 — 여기서 컴파일하지 않는다.
+# build-rpm.sh가 rpmbuild에 넘긴다: ver(판), stage(설치 트리), sbom_files(SBOM 디렉터리나 빈 값). 바이너리는 이미 빌드했다 — 여기서 컴파일하지 않는다.
 # 디버그 꾸러미를 만들거나 바이너리를 다시 깎지 않는다(빌드한 바이트 그대로 싣는다).
 %global debug_package %{nil}
 %global __os_install_post %{nil}
@@ -39,6 +39,7 @@ cp -a %{stage}/. %{buildroot}/
 %attr(0644,root,root) /usr/share/orbivisor/orbivisord.toml.example
 %dir /usr/share/orbivisor/selinux
 %attr(0644,root,root) /usr/share/orbivisor/selinux/orbivisor.cil
+%{sbom_files}
 %dir /usr/share/doc/orbivisor
 %attr(0644,root,root) /usr/share/doc/orbivisor/copyright
 

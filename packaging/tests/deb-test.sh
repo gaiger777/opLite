@@ -40,6 +40,12 @@ done
 for path in "$UNIT" /usr/share/orbivisor/orbivisord.toml.example /usr/share/doc/orbivisor/copyright; do
 	[ "$(stat -c '%a %U' "$path")" = "644 root" ] || fail "$path: $(stat -c '%a %U' "$path")"
 done
+# SBOM(계획 153): CI 패키지는 늘 싣는다. 판은 패키지 판이다.
+for name in orbivisord orbivisorctl orbivisor-agent orbivisor-restore web; do
+	path=/usr/share/orbivisor/sbom/$name.cdx.json
+	[ "$(stat -c '%a %U' "$path")" = "644 root" ] || fail "$path: $(stat -c '%a %U' "$path" 2>&1)"
+	grep -qF "\"name\":\"orbivisor:version\",\"value\":\"$VERSION\"" "$path" || fail "$path: 판이 $VERSION이 아니다"
+done
 # 옛 이름은 상대 심볼릭 링크
 [ "$(readlink /usr/bin/opld)" = orbivisord ] || fail "/usr/bin/opld: $(readlink /usr/bin/opld)"
 [ "$(readlink /usr/bin/oplctl)" = orbivisorctl ] || fail "/usr/bin/oplctl: $(readlink /usr/bin/oplctl)"

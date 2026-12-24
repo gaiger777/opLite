@@ -18,6 +18,8 @@
 # 이미지 판이 이 버전과 저장소의 packaging/restore-image/debian.lock으로 만든 것인지 본다.
 # 게스트 도구(계획 96): ORBIVISOR_GUEST_TOOLS_ISO(packaging/guest-tools/build.sh --version <version>의 ISO)가 있으면
 # orbivisor-guest-tools_<version>_all.deb(/usr/share/orbivisor/guest-tools/)도 만든다.
+# SBOM(계획 153): ORBIVISOR_SBOM_DIR(scripts/sbom.sh <dir> <version>의 결과)을 /usr/share/orbivisor/sbom에 싣는다. 정식 패키지는
+# 꼭 있어야 한다(packaging/stage-sbom.sh).
 set -eu
 # 만드는 파일·디렉터리 권한이 호출한 셸의 umask에 휘둘리지 않게 한다.
 umask 022
@@ -161,6 +163,7 @@ install -m 0644 "$DEB_DIR/orbivisord.toml.example" "$STAGE/usr/share/orbivisor/o
 mkdir -p "$STAGE/usr/share/orbivisor/selinux"
 install -m 0644 "$DEB_DIR/selinux/orbivisor.cil" "$STAGE/usr/share/orbivisor/selinux/orbivisor.cil"
 install -m 0644 "$DEB_DIR/copyright" "$STAGE/usr/share/doc/orbivisor/copyright"
+ORBIVISOR_LICENSE_KEYS=$ORBIVISOR_LICENSE_KEYS sh "$ROOT/packaging/stage-sbom.sh" "$VERSION" "$STAGE"
 # swtpm AppArmor 덧붙임(계획 59): Ubuntu·Debian swtpm 프로필의 local 파일이 이것을 include한다(postinst).
 mkdir -p "$STAGE/etc/apparmor.d/abstractions"
 install -m 0644 "$DEB_DIR/apparmor/orbivisor-swtpm" "$STAGE/etc/apparmor.d/abstractions/orbivisor-swtpm"
