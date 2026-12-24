@@ -45,3 +45,15 @@
    느린 검사 중에도 끄기가 됨.
 4. **CLI·화면·안내서**: `--guest-watch-mode`, 양식·상세(ko·en), `docs/guide/ha.md`.
 5. **확인**: 보안 검토, 서버 전체 시험, 병합, 실험실에서 앱만 죽여 다시 켜짐을 봄.
+
+## 실행 기록(2026-12-25)
+
+- main `c9f4e944`. 서버 시험은 이 커밋으로 svc01(`test-api`·`web`·`shell`)과 svc02(`fmt`·`clippy`·`test-rest`·`starve`·`metrics`·`vsphere`·`scale`·
+  `storage`)에서 모두 통과했다. 0.1.4를 두 노드에 배포했다.
+- 실험실(감시 60초, 첫 검사 90초 뒤 스스로 죽는 가짜 앱):
+  - 옛 에이전트(health_secs 없음)가 깔린 VM: 검사를 부르지 않았고 다시 켜지지 않았다. 옛 에이전트는 공개 키가 없어 `vm guest update`를 거절했고,
+    `vm guest reinstall` 뒤 껐다 켜니 30초마다 검사를 불렀다.
+  - 앱이 죽은 VM: "guest health checks failed for 60s (app)"로 다시 켰다. 다시 켠 뒤 앱이 살아난 VM은 계속 돌았다.
+  - 다시 켠 뒤에도 앱이 살아나지 않은 VM: 검사가 130초 이어서 실패해도 더 다시 켜지 않고 켜진 채 두었다.
+- 찾은 것(이 계획과 무관, 계획 109부터): wdmd를 쓰는 노드에서 HA VM이 도는 동안 `systemctl restart orbivisord`를 하면 새 데몬이 2초 만에
+  돌아와도 노드가 재부팅된다. svc01이 이렇게 한 번 재부팅됐다. [남은 작업](2026-12-04-remaining-work.md)에 올렸다.

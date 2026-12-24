@@ -154,6 +154,8 @@ ping = "ping"                     # HA 검사의 ping 대상이 부르는 실행
   기한 + 장치 제한 시간 + 2`다 — 기본값이면 10 + 20 + 60 + 2 = **92초**(장치를 직접 쓰면 22초). HA VM은 리스를 잃으면
   orbivisord가 `fence_after_secs` 안에 먼저 끄므로 이 긴 시간은 다른 노드에서 다시 켜는 데만 걸린다. 시작 로그 "the watchdog
   is shared through wdmd"에 두 시간이 찍힌다. 실험실 확인: [신뢰성 › 실험실 장애 주입](../reliability.md#실험실-장애-주입).
+  **HA VM이 도는 동안 orbivisord를 다시 시작하지 않는다** — `systemctl restart`로 정상 종료해도 옛 데몬의 기한이 wdmd에 남아 약 90초 안에
+  노드가 재부팅된다. 먼저 유지보수로 노드를 비운다.
   **`nowayout` 장치는 쓰지 않는다** — magic close가 듣지 않아 HA VM이 없어도 orbivisord를 멈추면 노드가 재시작된다
   (`cat /sys/class/watchdog/watchdog0/nowayout`이 0이어야 한다. 커널 `CONFIG_WATCHDOG_NOWAYOUT`이나 softdog의
   `nowayout=1`이면 1이다).
