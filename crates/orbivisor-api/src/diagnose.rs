@@ -3,8 +3,8 @@
 //! 기록·감사·노드 상태·노드 로그 오류 줄)를 모은다. 새 측정·새 쓰기는 없다(노드 로그를 읽으면 감사 줄 하나뿐).
 //!
 //! 권한: 대상을 볼 수 있어야 한다(경로표 `Read(Vm|Node|Task)`와 같은 검사 — 볼 수 없으면 404, 경보는 대상의 `alert.read`).
-//! 시간표는 기존 목록 API의 거르기를 그대로 지난 것만(작업·경보·설정 기록), 감사와 노드 로그 줄은 루트 `cluster.admin`만
-//! (`GET /audit`·`GET /nodes/{key}/logs`와 같다). QEMU 로그 점검은 그 VM의 `vm.console`이 없으면 건너뛴다.
+//! 시간표는 기존 목록 API의 거르기를 그대로 지난 것만(작업·경보·설정 기록), 감사 줄은 루트 `audit.read`만, 노드 로그 줄은 루트
+//! `cluster.admin`만(`GET /audit`·`GET /nodes/{key}/logs`와 같다). QEMU 로그 점검은 그 VM의 `vm.console`이 없으면 건너뛴다.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -70,9 +70,9 @@ pub struct DiagnoseParams {
 }
 
 /// 원인 찾기: 증상(대상과 상태로 고름), 점검 순서(문제·정상·모름·건너뜀), 사건 시각 앞뒤 15분 시간표(이른 것부터). 대상을 볼 수
-/// 없으면 404. 시간표에는 부르는 사람이 볼 수 있는 것만 넣고, 감사와 노드 로그 오류 줄(많아야 50줄, 가림)은 루트
-/// `cluster.admin`만 받는다. 아무것도 쓰지 않는다(노드 로그를 읽으면 감사 `node.logs.read` 한 줄). 사용자마다 로그 읽기와 함께
-/// 초당 5번(넘으면 429 `rate_limited`).
+/// 없으면 404. 시간표에는 부르는 사람이 볼 수 있는 것만 넣고, 감사 줄은 루트 `audit.read`, 노드 로그 오류 줄(많아야
+/// 50줄, 가림)은 루트 `cluster.admin`이 있어야 받는다. 아무것도 쓰지 않는다(노드 로그를 읽으면 감사 `node.logs.read` 한 줄).
+/// 사용자마다 로그 읽기와 함께 초당 5번(넘으면 429 `rate_limited`).
 #[utoipa::path(get, path = "/diagnose", tag = "diagnose",
     params(DiagnoseParams),
     responses((status = 200, body = Diagnosis), (status = "4XX", body = crate::error::ErrorBody)))]
@@ -102,9 +102,8 @@ pub async fn get_diagnose(
     let subject = resolve(&state, &principal, params.kind, &params.id).await?;
     let at = at.or(subject.at).unwrap_or_else(now_ms);
     let window = DiagnoseWindow::around(at);
-    let admin = state
-        .authz
-        .allows(&principal, Privilege::ClusterAdmin, AuthzTarget::Root);
+    let root = |p| state.authz.allows(&principal, p, AuthzTarget::Root);
+    let (admin, reads_audit) = (root(Privilege::ClusterAdmin), root(Privilege::AuditRead));
 
     let mut facts = gather(&state, &principal, subject, window).await?;
     // QEMU 로그는 `vm.console`이 있을 때만 읽는다(없으면 점검이 건너뜀).
@@ -125,16 +124,16 @@ pub async fn get_diagnose(
     let mut timeline = facts.timeline();
     timeline.extend(config_entries(&state, &principal, &facts, &mut notes).await);
     timeline.extend(alert_history_entries(&state, &principal, &facts).await);
-    if admin {
+    if reads_audit {
         timeline.extend(audit_entries(&state, &principal, &facts, &mut notes).await);
-        if let Some(node) = &facts.node {
-            timeline.extend(
-                log_entries(
-                    &state, &principal, ip, &uri, started, node, window, &via, &mut notes,
-                )
-                .await,
-            );
-        }
+    }
+    if admin && let Some(node) = &facts.node {
+        timeline.extend(
+            log_entries(
+                &state, &principal, ip, &uri, started, node, window, &via, &mut notes,
+            )
+            .await,
+        );
     }
     timeline.retain(|e| window.contains(e.at));
     timeline.sort_by(|a, b| a.at.cmp(&b.at).then(a.title_code.cmp(&b.title_code)));
@@ -1637,7 +1636,7 @@ async fn alert_history_entries(
         .collect()
 }
 
-/// 감사 기록(admin만): 대상·그 노드에 관한 쓰기 요청
+/// 감사 기록(`audit.read`만 — 부르는 쪽이 봤다): 대상·그 노드에 관한 쓰기 요청
 async fn audit_entries(
     state: &Arc<AppState>,
     principal: &Principal,

@@ -29,7 +29,7 @@ use common::{Daemon, eventually};
 use orbivisor_types::alert::{DEFAULT_RULE_LABEL, default_safety_rules};
 use orbivisor_types::node::{
     AI_ASSISTANT, AI_LOG_TOOLS, AI_MCP_CLIENT, AI_MCP_SERVER, AI_OPENAI_COMPATIBLE, ALERT_SAFETY,
-    ALERT_SILENCE, API_TOKEN_POLICY, AUDIT_CHAIN, BACKUP_API, CAPACITY_FORECAST,
+    ALERT_SILENCE, API_TOKEN_POLICY, AUDIT_CHAIN, AUDIT_HARDENING, BACKUP_API, CAPACITY_FORECAST,
     CEPH_CRUSH_TOPOLOGY, CEPH_KEY_ROTATION, CEPH_LIFECYCLE, CEPH_MAINTENANCE, CEPH_POOL_CHANGE,
     CEPH_POOL_POLICY, CLUSTER_UPGRADE, CONFIDENTIAL_VM, DEPLOY_GPUS, DISK_ENCRYPTION, DISK_MOVE,
     DPM, ENCRYPTED_DISK_MOVE, FEATURES, FOLDER_HOSTS, FOLDER_WORKSPACES, FREE_PAGE_REPORTING, GPU,
@@ -156,6 +156,8 @@ const MIXED_CHECKED: &[&str] = &[
     GUEST_TOOLS_INJECT,
     // 계획 143 남은 빈틈: 옛 노드가 기능을 알리지 않아 복구 보류에 `running_on`을 적지 않는다(위와 같이 찾음)
     RESTORE_RUNNING_ON,
+    // 계획 151-4: 감사자(`auditor`) 사용자 만들기가 섞인 판에서 409(옛 노드는 그 역할을 풀지 못한다)
+    AUDIT_HARDENING,
 ];
 
 /// 저장소 개발 키로 서명한 노드 기준 `opl2` 키(1년)
@@ -751,6 +753,7 @@ async fn rolling_upgrade_from_the_previous_build() {
     let ceph_pool_policy_is_new = new.contains(&CEPH_POOL_POLICY);
     let volume_wipe_is_new = new.contains(&VOLUME_WIPE);
     let audit_chain_is_new = new.contains(&AUDIT_CHAIN);
+    let audit_hardening_is_new = new.contains(&AUDIT_HARDENING);
     let login_policy_is_new = new.contains(&LOGIN_POLICY);
     let ha_live_is_new = new.contains(&HA_LIVE_ENABLE);
     let ceph_pool_change_is_new = new.contains(&CEPH_POOL_CHANGE);
@@ -1746,6 +1749,19 @@ async fn rolling_upgrade_from_the_previous_build() {
                 .find(|n| n["node"] == last.as_str())
                 .unwrap_or_else(|| panic!("{step}: {body}"));
             assert_eq!(old["state"], "unsupported", "{step}: {body}");
+        }
+        if i + 1 < nodes.len() && audit_hardening_is_new {
+            // 섞인 판: 옛 노드는 역할 `auditor`를 풀지 못하므로 새 노드가 그 사용자 만들기를 409 `cluster_upgrading`으로
+            // 거절한다(계획 151-4).
+            let (status, body) = post_api(
+                &nodes[i],
+                &token,
+                "/users",
+                serde_json::json!({ "name": "auditor-probe", "password": "password-1", "role": "auditor" }),
+            )
+            .await;
+            assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");
+            assert_eq!(body["code"], "cluster_upgrading", "{step}: {body}");
         }
         if i + 1 < nodes.len() && disk_move_is_new {
             // 섞인 판: 옛 노드는 볼륨 옮기기 Task를 풀지 못하므로 새 노드가 옮기기를 409 `cluster_upgrading`으로

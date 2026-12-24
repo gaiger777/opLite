@@ -504,3 +504,5 @@
 1 56bd928af7f4357d333fafa08420a3a7134c8a45752a5fb8bd7eed35ecee69ba
 # 템플릿에 에이전트 넣기(Task vm-template-tools, TemplateDraft.guest_tools — 모든 노드가 기능 guest-tools-inject를 알 때만 씀) → 같은 번호
 1 f5c4a4791cb493d380cac5e23fd9257f13a241be9c3a02a1bf8f06dcb8ed3c13
+# 계획 151-4: 내장 역할 auditor(Role)와 권한 audit.read(모든 노드가 기능 audit-hardening을 알 때만 저장) → 같은 번호
+1 0096b545f8d56298c346df2b50863ee3b62160db4c2addb46de5d29799499770

@@ -1100,8 +1100,8 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     ("POST", "/image-catalog/{id}/download", Handler),
     // 콘솔·watch·감사
     ("GET", "/watch", Handler),
-    ("GET", "/audit", Root(ClusterAdmin)),
-    ("GET", "/audit/verify", Root(ClusterAdmin)),
+    ("GET", "/audit", Root(AuditRead)),
+    ("GET", "/audit/verify", Root(AuditRead)),
     // 폴더(계획 62)
     ("GET", "/folders", List),
     // 부모 폴더(없으면 루트)의 `inventory.folder`(핸들러)
@@ -1533,6 +1533,26 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// 계획 151-4: 경로표 전부에서 감사자와 viewer의 권한이 갈리는 곳은 감사 읽기 둘뿐이고, 감사자가 권한으로 여는 쓰기는
+    /// viewer의 것과 같다.
+    #[test]
+    fn auditor_differs_from_viewer_only_on_the_audit_routes() {
+        use orbivisor_types::auth::Role;
+        use orbivisor_types::authz::builtin_privileges;
+        let (viewer, auditor) = (
+            builtin_privileges(Role::Viewer),
+            builtin_privileges(Role::Auditor),
+        );
+        let differ: Vec<_> = ROUTES
+            .iter()
+            .filter(|(_, _, r)| {
+                matches!(r, Root(p) | Object(_, p) if viewer.contains(*p) != auditor.contains(*p))
+            })
+            .map(|(m, p, _)| (*m, *p))
+            .collect();
+        assert_eq!(differ, [("GET", "/audit"), ("GET", "/audit/verify")]);
     }
 
     #[test]

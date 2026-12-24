@@ -425,3 +425,43 @@ async fn a_mixed_cluster_cannot_turn_it_on() {
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(body["code"], "cluster_upgrading");
 }
+
+/// 계획 151-4: 감사 기록 도구는 `audit.read`가 있을 때만 보인다(도우미를 쓰는 operator에게 루트 `auditor`를 더 주면 보인다).
+#[tokio::test]
+async fn the_audit_tool_follows_audit_read() {
+    let (env, admin) = start().await;
+    settings(
+        &admin,
+        json!({ "mcp_server": true, "tools": ["inventory", "audit"] }),
+    )
+    .await;
+    let op = env.user("olga", "operator").await;
+    let list = call(&op, 1, "tools/list", json!({})).await;
+    let names = tool_names(&list);
+    assert!(!names.contains(&"audit_search".to_string()), "{names:?}");
+    let id = env
+        .cluster
+        .get_by_name::<orbivisor_types::auth::UserSpec>("olga")
+        .unwrap()
+        .unwrap()
+        .id;
+    let (status, body) = admin
+        .post(
+            "/grants",
+            json!({ "principal": { "type": "user", "id": id },
+                    "role": { "type": "builtin", "role": "auditor" }, "target": { "type": "root" } }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let list = call(&op, 2, "tools/list", json!({})).await;
+    let names = tool_names(&list);
+    assert!(names.contains(&"audit_search".to_string()), "{names:?}");
+    let got = call(
+        &op,
+        3,
+        "tools/call",
+        json!({ "name": "audit_search", "arguments": {} }),
+    )
+    .await;
+    assert_eq!(got["result"]["isError"], false, "{got}");
+}

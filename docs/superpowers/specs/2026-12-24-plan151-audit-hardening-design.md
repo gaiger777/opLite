@@ -129,7 +129,7 @@
 권한 `audit.read`(루트만, 비트 맨 끝)와 내장 역할 `auditor`를 더한다.
 
 - `GET /audit`, `GET /audit/verify`, 도우미·진단의 감사 읽기, 웹 감사 메뉴·활동의 감사 줄은 `cluster.admin` 대신 `audit.read`를 본다. `admin`은 모든 권한이라
-  그대로 된다.
+  그대로 되고, `cluster.admin`만 가진 기존 사용자 정의 역할·토큰도 계속 읽는다(업그레이드로 동작이 바뀌지 않게).
 - `auditor` = `viewer`의 권한 + `audit.read`. 아무것도 바꾸지 못한다(자기 비밀번호·2단계·자기 토큰은 된다). VM 이름 등을 봐야 감사 줄을 읽을 수
   있어 보기를 함께 준다.
 - `operator`와 `viewer`에는 넣지 않는다. 사용자 정의 역할에도 `audit.read`를 넣을 수 있다(폴더 grant로는 받아도 효과가 없다 — 경로가 루트를 본다, `backup.lock`과 같게).

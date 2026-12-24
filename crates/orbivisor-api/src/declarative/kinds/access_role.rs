@@ -1,5 +1,5 @@
 //! 사용자 정의 역할(`AccessRole` — 루트): spec은 저장 꼴 그대로(`privileges`·`description`). 만들기·바꾸기 본문이 레이블을
-//! 싣지 않아 레이블은 따로 쓴다. 내장 역할(`admin`·`operator`·`viewer`)은 저장하지 않으므로 다루지 않는다.
+//! 싣지 않아 레이블은 따로 쓴다. 내장 역할(`admin`·`operator`·`viewer`·`auditor`)은 저장하지 않으므로 다루지 않는다.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -81,11 +81,13 @@ impl Adapter for RoleAdapter {
         ("DELETE", "/access-roles/{key}")
     }
 
-    /// 이름(내장 역할 이름은 쓸 수 없다)과 권한 이름
+    /// 이름(새 역할은 내장 역할 이름을 쓸 수 없다 — 계획 151 전에 만든 `auditor`는 그대로 바꾼다)과 권한 이름
     fn precheck<'a>(&'a self, check: Check<'a>) -> Fut<'a, Vec<Problem>> {
         Box::pin(async move {
             let mut out = Vec::new();
-            if let Err(e) = validate_role_name(check.name) {
+            if check.live.is_none()
+                && let Err(e) = validate_role_name(check.name)
+            {
                 out.push(problem(None, ApiError::bad_request(e.to_string())));
             }
             if let Ok(spec) = typed::<AccessRoleSpec>(check.desired)

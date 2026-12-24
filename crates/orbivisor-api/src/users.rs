@@ -439,6 +439,7 @@ pub(crate) async fn upsert_external(
             }
             Some(mut user) => {
                 if user.spec.role != role {
+                    crate::permissions::check_auditor(&state.cluster, [role])?;
                     user.spec.role = role;
                     user.spec.session_epoch += 1;
                 }
@@ -459,6 +460,7 @@ pub(crate) async fn upsert_external(
                     .map(|revision| User { revision, ..user })
             }
             None => {
+                crate::permissions::check_auditor(&state.cluster, [role])?;
                 let user: User = Resource::new(
                     name,
                     UserSpec {
@@ -722,6 +724,7 @@ pub async fn create_user(
     if req.role == Role::None {
         require_feature(&state.cluster, FOLDERS)?;
     }
+    crate::permissions::check_auditor(&state.cluster, [req.role])?;
     check_name(&req.name)?;
     let policy = crate::login_policy::policy(&state);
     crate::login_policy::check_new_password(&policy, None, &req.password).await?;
@@ -827,6 +830,7 @@ pub async fn update_user(
         if role == Role::None {
             require_feature(&state.cluster, FOLDERS)?;
         }
+        crate::permissions::check_auditor(&state.cluster, [role])?;
         if user.spec.role == Role::Admin && role != Role::Admin {
             let (_, users) = state.cluster.list::<UserSpec>()?;
             let admins = users.iter().filter(|u| u.spec.role == Role::Admin).count();

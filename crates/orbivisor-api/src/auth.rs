@@ -69,7 +69,7 @@ pub trait Authorizer: Send + Sync {
     }
 }
 
-/// 고정 역할 3개. 자기 API 토큰은 역할과 관계없이 누구나 다룬다(토큰 핸들러가 따로 확인한다).
+/// 고정 역할. 자기 API 토큰은 역할과 관계없이 누구나 다룬다(토큰 핸들러가 따로 확인한다).
 pub struct RoleAuthorizer;
 
 impl Authorizer for RoleAuthorizer {
@@ -115,7 +115,8 @@ impl Authorizer for RoleAuthorizer {
                     )
                 }
             },
-            Role::Viewer => action == Action::Read && !account,
+            // 감사자(계획 151)의 감사 읽기는 종류가 아니라 권한 `audit.read`로 본다.
+            Role::Viewer | Role::Auditor => action == Action::Read && !account,
             // 전역 역할 없음(계획 62): 권한은 grant로만 받는다.
             Role::None => false,
         }

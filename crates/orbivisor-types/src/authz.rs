@@ -109,7 +109,7 @@ privileges! {
     AlertManage = "alert.manage",
     /// 노드·클러스터·설정·HA·배치·Ceph·SDN·원격 읽기, 노드·클러스터 지표, Prometheus
     ClusterRead = "cluster.read",
-    /// 계정·영역·남의 토큰·알림 대상·감사 로그·설정·노드·HA·배치·Ceph·SDN·원격 쓰기, 역할·그룹·루트 grant
+    /// 계정·영역·남의 토큰·알림 대상·설정·노드·HA·배치·Ceph·SDN·원격 쓰기, 역할·그룹·루트 grant
     ClusterAdmin = "cluster.admin",
     /// 백업 안 파일 찾아보기·내려받기·게스트로 되돌려 쓰기(계획 69). VM 통째 복원과 다른 무게의 데이터 읽기라
     /// operator에 넣지 않는다(관리자가 따로 준다).
@@ -142,6 +142,8 @@ privileges! {
     NodeMaintain = "node.maintain",
     /// 노드 대기·깨우기·전원 시험(계획 101 — 노드 객체에 걸림, 폴더 상속). admin만.
     NodePower = "node.power",
+    /// 감사 로그 읽기·확인(계획 151, 루트만 — 폴더로 물려받지 않는다). admin과 `auditor`에 있고 operator·viewer에는 없다.
+    AuditRead = "audit.read",
 }
 
 impl Privilege {
@@ -314,6 +316,7 @@ pub fn builtin_privileges(role: Role) -> PrivSet {
                 .collect()
         }
         Role::Viewer => viewer,
+        Role::Auditor => viewer | AuditRead.into(),
         Role::None => PrivSet::EMPTY,
     }
 }
@@ -457,7 +460,7 @@ pub const MAX_GRANTS: usize = 10_000;
 /// 사용자 한 명의 API 토큰 수 상한(리뷰 2 N6)
 pub const MAX_USER_TOKENS: usize = 100;
 
-/// 사용자 정의 역할 이름 규칙: 리소스 이름 규칙이고 내장 역할 이름(`admin`·`operator`·`viewer`·`none`)이 아니다.
+/// 사용자 정의 역할 이름 규칙: 리소스 이름 규칙이고 내장 역할 이름(`admin`·`operator`·`viewer`·`auditor`·`none`)이 아니다.
 pub fn validate_role_name(name: &str) -> Result<(), AuthzError> {
     validate_name(name)?;
     if Role::ALL.iter().any(|r| r.as_str() == name) {
@@ -716,7 +719,7 @@ mod tests {
 
     #[test]
     fn privilege_names_round_trip() {
-        assert_eq!(Privilege::ALL.len(), 37);
+        assert_eq!(Privilege::ALL.len(), 38);
         // 계획 69·72·78: 새 권한은 목록 끝(비트 순서 유지)
         assert_eq!(Privilege::ALL[26], Privilege::BackupFileRestore);
         assert_eq!(Privilege::BackupFileRestore.as_str(), "backup.file_restore");
@@ -742,7 +745,7 @@ mod tests {
         // 계획 101
         assert_eq!(Privilege::ALL[34], Privilege::NodeGroupAssign);
         assert_eq!(Privilege::NodeGroupAssign.as_str(), "node_group.assign");
-        assert_eq!(Privilege::ALL.last(), Some(&Privilege::NodePower));
+        assert_eq!(Privilege::ALL[36], Privilege::NodePower);
         assert_eq!(Privilege::NodeMaintain.as_str(), "node.maintain");
         assert!(Privilege::ALL.len() <= 64);
         for (i, p) in Privilege::ALL.iter().enumerate() {
@@ -878,6 +881,28 @@ mod tests {
         assert!(op.contains(Privilege::GpuUse) && !viewer.contains(Privilege::GpuUse));
     }
 
+    /// 계획 151: 감사자는 viewer에 감사 읽기를 더한 것이다.
+    #[test]
+    fn auditor_is_viewer_plus_audit_read() {
+        assert_eq!(
+            builtin_privileges(Role::Auditor),
+            builtin_privileges(Role::Viewer) | Privilege::AuditRead.into()
+        );
+        assert_eq!(Privilege::AuditRead.as_str(), "audit.read");
+        assert_eq!(Privilege::ALL.last(), Some(&Privilege::AuditRead));
+    }
+
+    #[test]
+    fn operator_and_viewer_do_not_have_audit_read() {
+        for role in Role::ALL {
+            assert_eq!(
+                builtin_privileges(role).contains(Privilege::AuditRead),
+                matches!(role, Role::Admin | Role::Auditor),
+                "{role:?}"
+            );
+        }
+    }
+
     /// 지금 `RoleAuthorizer::check`(orbivisor-api, 계획 61 끝)의 규칙을 여기 그대로 옮긴 것. orbivisor-api도 진짜 구현과
     /// 같은 시험을 한다.
     fn old_check(role: Role, action: Action, kind: Kind) -> bool {
@@ -915,7 +940,7 @@ mod tests {
                         | Kind::VmImport
                 ),
             },
-            Role::Viewer => action == Action::Read && !account,
+            Role::Viewer | Role::Auditor => action == Action::Read && !account,
             Role::None => false,
         }
     }
@@ -977,7 +1002,7 @@ mod tests {
     #[test]
     fn role_names_are_reserved() {
         assert_eq!(validate_role_name("vm-operator"), Ok(()));
-        for r in ["admin", "operator", "viewer", "none"] {
+        for r in ["admin", "operator", "viewer", "auditor", "none"] {
             assert_eq!(
                 validate_role_name(r),
                 Err(AuthzError::ReservedRoleName(r.into()))

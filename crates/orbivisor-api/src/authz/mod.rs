@@ -403,10 +403,7 @@ impl Authz {
         principal: &Principal,
         privilege: Privilege,
     ) -> Result<(), ApiError> {
-        if self
-            .effective(principal, &AuthzTarget::Root)?
-            .contains(privilege)
-        {
+        if holds(self.effective(principal, &AuthzTarget::Root)?, privilege) {
             Ok(())
         } else {
             Err(ApiError::forbidden())
@@ -461,7 +458,7 @@ impl Authz {
     /// 대상에서 `privilege`가 있는지(오류 없이). 응답에서 가릴 것을 정할 때 쓴다.
     pub fn allows(&self, principal: &Principal, privilege: Privilege, target: AuthzTarget) -> bool {
         self.effective(principal, &target)
-            .is_ok_and(|set| set.contains(privilege))
+            .is_ok_and(|set| holds(set, privilege))
     }
 
     /// NIC를 붙일 네트워크마다 `network.assign`. 사용자 모드 NAT(`user`)와 없는 네트워크는 보지 않는다(검증이 400을 낸다).
@@ -708,4 +705,11 @@ impl Authz {
             Err(ApiError::not_found(format!("folder {folder} not found")))
         }
     }
+}
+
+/// 권한 묶음에 `privilege`가 있는지. `cluster.admin`은 감사 읽기도 한다: `audit.read`(계획 151) 전에 만든 사용자 정의 역할과
+/// 토큰이 업그레이드 뒤에도 감사 로그를 읽는다.
+fn holds(set: PrivSet, privilege: Privilege) -> bool {
+    set.contains(privilege)
+        || (privilege == Privilege::AuditRead && set.contains(Privilege::ClusterAdmin))
 }

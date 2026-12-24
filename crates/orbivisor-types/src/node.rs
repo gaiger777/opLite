@@ -2618,6 +2618,13 @@ mod tests {
         assert!(FEATURES.contains(&VOLUME_WIPE));
     }
 
+    /// 계획 151: 감사 기록 강화는 `FEATURES`에 알린다.
+    #[test]
+    fn audit_hardening_feature() {
+        assert_eq!(AUDIT_HARDENING, "audit-hardening");
+        assert!(FEATURES.contains(&AUDIT_HARDENING));
+    }
+
     /// 계획 127-1: 감사 사슬 확인은 `FEATURES`에 알리고, 닻이 없으면 옛 노드 상태 그대로다.
     #[test]
     fn audit_chain_feature_and_anchor() {
