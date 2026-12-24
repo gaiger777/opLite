@@ -294,7 +294,7 @@ pub(crate) fn build_plan(
             let mut k = check(
                 "updates",
                 CheckLevel::Blocking,
-                "some nodes do not check for updates (no apt); upgrade them by hand or skip the package step",
+                "some nodes do not check for updates (no apt); use an uploaded update file, or upgrade them by hand and skip the package step",
             );
             k.nodes = unsupported;
             checks.push(k);

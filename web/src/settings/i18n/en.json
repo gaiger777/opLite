@@ -574,7 +574,7 @@
         "quorum_margin": "Fewer than three voting nodes: while one restarts there is no quorum (writes stop for seconds and HA may lose nodes). Add a witness, or allow it.",
         "offline": "Some nodes are offline. Bring them back or remove them first.",
         "maintenance": "Some nodes are already in maintenance. The upgrade takes them out when it is done.",
-        "updates": "Some nodes do not check for updates (no apt). Upgrade them by hand or skip the package step.",
+        "updates": "Some nodes do not check for updates (no apt). Upload an update file and choose it under Packages, or upgrade them by hand and skip the package step.",
         "updates_failed": "The last update check failed on some nodes.",
         "busy": "Migrations, drains or upgrades are running. Wait for them to finish.",
         "backups": "Backups are running. Their VMs move after the backup finishes.",
