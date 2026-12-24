@@ -154,8 +154,12 @@ ping = "ping"                     # HA 검사의 ping 대상이 부르는 실행
   기한 + 장치 제한 시간 + 2`다 — 기본값이면 10 + 20 + 60 + 2 = **92초**(장치를 직접 쓰면 22초). HA VM은 리스를 잃으면
   orbivisord가 `fence_after_secs` 안에 먼저 끄므로 이 긴 시간은 다른 노드에서 다시 켜는 데만 걸린다. 시작 로그 "the watchdog
   is shared through wdmd"에 두 시간이 찍힌다. 실험실 확인: [신뢰성 › 실험실 장애 주입](../reliability.md#실험실-장애-주입).
-  **HA VM이 도는 동안 orbivisord를 다시 시작하지 않는다** — `systemctl restart`로 정상 종료해도 옛 데몬의 기한이 wdmd에 남아 약 90초 안에
-  노드가 재부팅된다. 먼저 유지보수로 노드를 비운다.
+  **orbivisord를 다시 시작해도 된다(계획 159).** 기한은 wdmd 연결에 붙어 있어 새 연결로는 풀지 못하므로, 데몬은 연결을 systemd에
+  맡기고(유닛 `FileDescriptorStoreMax`·`FileDescriptorStorePreserve`) 다시 뜬 데몬이 리스를 되찾은 뒤 같은 연결로 기한을 늘린다(로그
+  "took over the wdmd connection of the previous orbivisord"). 정상 재시작과 데몬이 죽은 경우 모두 같다. 데몬이 돌아오지 않으면
+  기한은 그대로 지나 노드가 재시작된다. **0.1.4 아래에서 올릴 때 한 번은** 옛 데몬이 연결을 맡기지 않았으므로 HA VM이 도는 채로
+  다시 시작하면 노드가 재부팅된다 — 먼저 유지보수로 노드를 비운다(무중단 업그레이드는 비우고 올린다). systemd 밖에서 손으로 띄운
+  데몬도 연결을 맡길 곳이 없다.
   **`nowayout` 장치는 쓰지 않는다** — magic close가 듣지 않아 HA VM이 없어도 orbivisord를 멈추면 노드가 재시작된다
   (`cat /sys/class/watchdog/watchdog0/nowayout`이 0이어야 한다. 커널 `CONFIG_WATCHDOG_NOWAYOUT`이나 softdog의
   `nowayout=1`이면 1이다).
@@ -380,7 +384,7 @@ sudo modprobe -r softdog                                        # 끝나면
 | 5 | 22초 넘어 다시 꽂음 | 리더가 이미 다른 노드에서 켰다. 돌아온 노드는 옮겨 간 VM을 켜지 않는다(배정이 바뀐 것을 본 뒤에만 켜기 때문) |
 | 6 | 잠깐 끊김이 되풀이(플랩) | 끊김마다 #3과 같고, 10분 안에 3번이면 노드를 "불안정"으로 표시하고 경보 `default-node-unstable`을 낸다(아래 "플랩 감지"). 미리 옮기기를 켜면 그 노드의 HA VM을 라이브로 옮긴다 |
 | 7 | 정상 재부팅·종료 | 설정 `shutdown_policy` 기본 `conditional`: **재부팅이면 freeze**(HA VM을 끄고 그 노드에 묶어 둠 — 돌아오면 그 노드에서 켬, 리더는 옮기지 않음), **전원 끄기면 failover**(HA VM을 끄고 리더가 마지막 갱신 + `recover_after`에 다른 노드에서 켬). `migrate`는 비우기(라이브)부터 한다 |
-| 8 | orbivisord만 죽음 | systemd가 2초 뒤 다시 띄우고(`Restart=on-failure`) 다시 뜬 데몬이 도는 HA VM에 그대로 붙는다 — watchdog 장치를 직접 쓰면 보통 아무 일 없다. **wdmd를 쓰는 노드**(sanlock 공유 LVM 풀, 아래 "wdmd와 함께 쓰기")는 HA VM이 돌고 있었으면 데몬이 다시 떠도 노드가 재시작된다: 죽은 데몬이 wdmd에 남긴 기한을 새 데몬(새 클라이언트)이 풀 수 없어 기한 + `fire_timeout` 안에 watchdog가 노드를 재시작하고(실험실 84초), 노드가 돌아오면 그 노드에서 HA VM을 다시 켠다. watchdog 시간 안에 못 뜨면 노드가 재시작되어 #1이 된다. 다시 등록까지 `fence_after`를 넘기고 전원 끄기 강제 차단이 있으면 리더가 전원을 끈다. `process` 강제 차단이면 리더가 옮긴 VM과 옛 VM이 함께 돌 수 있다(시험용) |
+| 8 | orbivisord만 죽음 | systemd가 2초 뒤 다시 띄우고(`Restart=on-failure`) 다시 뜬 데몬이 도는 HA VM에 그대로 붙는다 — 보통 아무 일 없다(wdmd를 쓰는 노드도 같다: 아래 "wdmd와 함께 쓰기"의 연결 넘기기). watchdog 시간 안에 못 뜨면 노드가 재시작되어 #1이 된다. 다시 등록까지 `fence_after`를 넘기고 전원 끄기 강제 차단이 있으면 리더가 전원을 끈다. `process` 강제 차단이면 리더가 옮긴 VM과 옛 VM이 함께 돌 수 있다(시험용) |
 | 9 | 리더 노드 장애 | 새 리더 선출(실측 3~7초) 뒤 새 리더가 임기 시작부터 리스를 다시 센다: 복구 = 선출 + `recover_after` |
 | 10 | 스토리지망만 끊김 | 리스는 관리망만 본다. 스토리지 역할 HA 검사가 있으면 기다릴 시간(기본 10초) 뒤 그 풀에 디스크가 있는 HA VM을 다른 노드에서 다시 켠다(역할 기본). 검사가 없으면 VM은 I/O 오류인 채 돈다 |
 | 11 | VM망만 끊김 | VM 역할 HA 검사가 있으면 기다릴 시간 뒤 그 망에 NIC가 있는 HA VM을 라이브로 옮긴다(역할 기본). 없으면 VM은 망이 끊긴 채 돈다 |

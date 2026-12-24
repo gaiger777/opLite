@@ -9,6 +9,8 @@
 
 use std::ffi::OsStr;
 use std::io;
+use std::mem::MaybeUninit;
+use std::os::fd::{BorrowedFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::net::{SocketAddr, UnixDatagram};
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -17,6 +19,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use orbivisor_api::RuntimeProbe;
+use rustix::net::{SendAncillaryBuffer, SendAncillaryMessage, SendFlags};
 
 use crate::runtime::Handles;
 
@@ -75,6 +78,86 @@ impl Notifier {
             tracing::warn!(error = %e, state, "cannot notify systemd");
         }
     }
+
+    /// systemd fd 저장소에 `fd`를 `name`으로 맡긴다. `None`이면 그 이름을 지운다.
+    fn store_fd(&self, name: &str, fd: Option<BorrowedFd<'_>>) {
+        let Some(fd) = fd else {
+            return self.notify(&format!("FDSTOREREMOVE=1\nFDNAME={name}"));
+        };
+        let Some(addr) = &self.addr else { return };
+        let state = format!("FDSTORE=1\nFDNAME={name}");
+        let send = || -> io::Result<()> {
+            let socket = UnixDatagram::unbound()?;
+            socket.connect_addr(addr)?;
+            let fds = [fd];
+            let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
+            let mut control = SendAncillaryBuffer::new(&mut space);
+            control.push(SendAncillaryMessage::ScmRights(&fds));
+            rustix::net::sendmsg(
+                &socket,
+                &[io::IoSlice::new(state.as_bytes())],
+                &mut control,
+                SendFlags::empty(),
+            )?;
+            Ok(())
+        };
+        if let Err(e) = send() {
+            tracing::warn!(error = %e, name, "cannot store a file descriptor in systemd");
+        }
+    }
+}
+
+/// systemd fd 저장소에 맡기는 wdmd 연결의 이름(계획 159)
+const WDMD_FD: &str = "wdmd";
+
+/// wdmd 연결을 systemd에 맡기거나(`Some`) 지운다. 유닛의 `FileDescriptorStoreMax`가 받아 준다. systemd 밖이면 아무것도 하지
+/// 않는다.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub fn store_wdmd(con: Option<BorrowedFd<'_>>) {
+    Notifier::from_env().store_fd(WDMD_FD, con);
+}
+
+/// 앞 데몬이 systemd에 맡긴 wdmd 연결을 받는다(`LISTEN_FDS`). 한 번만, 자식 프로세스를 띄우기 전에 부른다: systemd는 넘기는
+/// fd에 `CLOEXEC`를 달지 않아 그대로 두면 QEMU가 연결을 물려받는다.
+pub fn take_wdmd() -> Option<OwnedFd> {
+    let var = |name| std::env::var(name).ok();
+    let fds = passed_fds(
+        std::process::id(),
+        var("LISTEN_PID").as_deref(),
+        var("LISTEN_FDS").as_deref(),
+        var("LISTEN_FDNAMES").as_deref(),
+    );
+    let mut wdmd = None;
+    for (fd, name) in fds {
+        // SAFETY: systemd가 이 프로세스에 넘긴 fd이고(LISTEN_PID가 맞음) 여기서 한 번만 감싼다.
+        let fd = unsafe { OwnedFd::from_raw_fd(fd) };
+        if let Err(e) = rustix::io::fcntl_setfd(&fd, rustix::io::FdFlags::CLOEXEC) {
+            tracing::warn!(error = %e, name, "cannot use a file descriptor passed by systemd");
+            continue;
+        }
+        // 모르는 것은 닫는다.
+        if name == WDMD_FD {
+            wdmd = Some(fd);
+        }
+    }
+    wdmd
+}
+
+/// systemd가 넘긴 fd 번호(3부터)와 이름. 다른 프로세스에 준 것이면(물려받은 환경 변수) 없다.
+fn passed_fds(
+    pid: u32,
+    listen_pid: Option<&str>,
+    fds: Option<&str>,
+    names: Option<&str>,
+) -> Vec<(RawFd, String)> {
+    if listen_pid.and_then(|p| p.parse().ok()) != Some(pid) {
+        return vec![];
+    }
+    let count: RawFd = fds.and_then(|n| n.parse().ok()).unwrap_or(0);
+    let mut names = names.unwrap_or_default().split(':');
+    (3..3 + count.clamp(0, 1024))
+        .map(|fd| (fd, names.next().unwrap_or_default().to_owned()))
+        .collect()
 }
 
 fn socket_addr(socket: &OsStr) -> io::Result<SocketAddr> {
@@ -256,6 +339,70 @@ mod tests {
             assert!(!Notifier::new(none).enabled());
         }
         Notifier::new(Some(dir.path().join("missing").as_os_str())).notify("READY=1");
+    }
+
+    /// 맡긴 fd는 이름과 함께 가고, 받은 쪽의 것은 같은 연결이다.
+    #[test]
+    fn stores_and_removes_a_file_descriptor() {
+        use std::io::{Read, Write};
+        use std::os::fd::AsFd;
+        use std::os::unix::net::UnixStream;
+
+        use rustix::net::{RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags};
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("notify");
+        let socket = UnixDatagram::bind(&path).unwrap();
+        let notifier = Notifier::new(Some(path.as_os_str()));
+        let (ours, mut peer) = UnixStream::pair().unwrap();
+        notifier.store_fd("wdmd", Some(ours.as_fd()));
+        // 맡긴 쪽이 닫아도(데몬이 죽어도) 연결은 끊기지 않는다.
+        drop(ours);
+
+        let mut buf = [0u8; 64];
+        let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
+        let mut control = RecvAncillaryBuffer::new(&mut space);
+        let got = rustix::net::recvmsg(
+            &socket,
+            &mut [io::IoSliceMut::new(&mut buf)],
+            &mut control,
+            RecvFlags::empty(),
+        )
+        .unwrap();
+        assert_eq!(&buf[..got.bytes], b"FDSTORE=1\nFDNAME=wdmd");
+        let fd = control
+            .drain()
+            .find_map(|m| match m {
+                RecvAncillaryMessage::ScmRights(mut fds) => fds.next(),
+                _ => None,
+            })
+            .unwrap();
+        UnixStream::from(fd).write_all(b"x").unwrap();
+        let mut byte = [0u8; 1];
+        peer.read_exact(&mut byte).unwrap();
+        assert_eq!(&byte, b"x");
+
+        notifier.store_fd("wdmd", None);
+        assert_eq!(
+            recv(&socket, Duration::from_secs(1)).as_deref(),
+            Some("FDSTOREREMOVE=1\nFDNAME=wdmd")
+        );
+    }
+
+    #[test]
+    fn reads_the_file_descriptors_systemd_passed() {
+        let fds = |pid, n, names| passed_fds(7, pid, n, names);
+        assert_eq!(
+            fds(Some("7"), Some("2"), Some("other:wdmd")),
+            [(3, "other".to_owned()), (4, "wdmd".to_owned())]
+        );
+        // 이름이 모자라면 빈 이름이다.
+        assert_eq!(fds(Some("7"), Some("1"), None), [(3, String::new())]);
+        // 다른 프로세스에 준 것, 없는 것, 읽지 못하는 것은 받지 않는다.
+        assert!(fds(Some("8"), Some("1"), Some("wdmd")).is_empty());
+        assert!(fds(None, None, None).is_empty());
+        assert!(fds(Some("7"), Some("x"), Some("wdmd")).is_empty());
+        assert!(fds(Some("7"), Some("-1"), Some("wdmd")).is_empty());
     }
 
     #[cfg(target_os = "linux")]

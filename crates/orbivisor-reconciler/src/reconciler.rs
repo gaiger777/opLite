@@ -232,6 +232,7 @@ impl Dispatcher {
                         for &id in self.workers.keys() {
                             self.notify(id, Trigger::Sync);
                         }
+                        self.claim_watchdog().await;
                     }
                     Some(command) = commands.recv() => match command {
                         Command::ForceStop(id) => {
@@ -304,7 +305,27 @@ impl Dispatcher {
             }
             Err(e) => tracing::warn!(error = %e, "cannot list VMs on this node"),
         }
+        self.claim_watchdog().await;
         Ok(self.cluster.watch(revision)?)
+    }
+
+    /// 앞 데몬이 켜 둔 watchdog를 받았는데 도는 HA VM이 없으면(데몬이 없는 사이 꺼짐) 켤 작업자가 없어 기한이 지나 노드가
+    /// 재시작된다. 그때만 여기서 이어 쓴다. HA VM이 돌거나 볼 수 없으면 작업자에게 맡긴다: 도는 HA VM을 guard가 알기 전에
+    /// 이어 쓰면 리스를 잃어도 쓰다듬는다.
+    async fn claim_watchdog(&self) {
+        let Some(guard) = &self.config.ha else { return };
+        if !guard.unclaimed() || !guard.fresh() {
+            return;
+        }
+        let Ok(states) = self.hv.list().await else {
+            return;
+        };
+        let unused = states.iter().all(
+            |s| matches!(self.cluster.get::<VmSpec>(s.id), Ok(Some(vm)) if !vm.spec.ha_active()),
+        );
+        if unused && let Err(e) = guard.arm() {
+            tracing::warn!(error = %e, "cannot take over the watchdog of the previous orbivisord");
+        }
     }
 
     fn vm_changed(&mut self, id: Uuid) {

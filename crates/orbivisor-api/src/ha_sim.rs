@@ -111,8 +111,6 @@ struct NodeSim {
     watchdog_at: Option<u64>,
     /// 전원 끄기 펜싱으로 꺼짐(사람이 켤 때까지)
     fenced_off: bool,
-    /// watchdog를 wdmd로 쓴다(죽은 데몬의 클라이언트 기한은 다시 뜬 데몬이 풀지 못함)
-    wdmd: bool,
     /// 망에서 끊긴 때
     cut_at: Option<u64>,
 }
@@ -347,10 +345,7 @@ impl Sim<'_> {
                     && !n.daemon
                 {
                     n.daemon = true;
-                    // wdmd: 죽은 데몬이 남긴 클라이언트 기한은 다시 뜬 데몬(새 클라이언트)이 풀지 못한다.
-                    if !n.wdmd {
-                        n.watchdog_at = None;
-                    }
+                    n.watchdog_at = None;
                     // 리스는 orbivisord가 시작한 때부터 센다.
                     n.local_renew = t;
                     let e = HaSimEvent {
@@ -376,7 +371,7 @@ impl Sim<'_> {
                 self.nodes[i].boot_at,
                 self.nodes[i].watchdog_at,
             );
-            if wd == Some(t) && (!self.nodes[i].daemon || self.nodes[i].wdmd) {
+            if wd == Some(t) && !self.nodes[i].daemon {
                 self.event(K::WatchdogReset, Some(id), None, vec![]);
                 self.power_down(id);
                 self.nodes[i].boot_at = Some(t + NODE_BOOT_SECS);
@@ -1009,7 +1004,6 @@ pub(crate) fn simulate(mut w: World, req: &HaSimRequest) -> Result<HaSimResponse
             daemon_at: None,
             watchdog_at: None,
             fenced_off: false,
-            wdmd: n.status.ha_profile.is_some_and(|p| p.wdmd.is_some()),
             cut_at: None,
         })
         .collect();
@@ -1925,39 +1919,39 @@ mod tests {
         assert_eq!(at(&r, K::Recover), vec![22]);
     }
 
-    /// #8, wdmd 노드: 죽은 orbivisord는 wdmd의 클라이언트 기한을 남기고(refcount), 다시 뜬 데몬은 새 클라이언트라 그 기한을
-    /// 풀지 못한다 — HA VM이 돌던 노드는 데몬이 돌아와도 기한 + `fire_timeout` 안에 재시작된다(계획 117 실험실: 80초).
+    /// #8, wdmd 노드: 다시 뜬 데몬은 systemd가 맡아 둔 wdmd 연결을 이어 써 기한을 늘린다(계획 159). 돌아오지 않으면 기한 +
+    /// `fire_timeout`에 재시작된다.
     #[test]
-    fn a_daemon_kill_on_a_wdmd_node_resets_it() {
-        let mut w = world(3);
+    fn a_daemon_kill_on_a_wdmd_node_resets_it_only_without_a_restart() {
         let times = orbivisor_types::node::WdmdTimes {
             test_interval_secs: 10,
             fire_timeout_secs: 60,
         };
-        let n = &mut w.inv.nodes[1];
-        n.status.ha = Some(NodeHa::from_times(Fencing::Watchdog, 10, 10, Some(times)));
-        n.status.ha_profile = Some(orbivisor_types::node::NodeHaProfile {
-            profile: orbivisor_types::node::HaProfile::Fast,
-            default: false,
-            overridden: false,
-            wdmd: Some(times),
-        });
-        let r = simulate(
-            w,
-            &HaSimRequest {
-                scenario: HaScenario::DaemonKill {
-                    node: "svc02".into(),
-                    back_after_secs: None,
-                },
-                overrides: HaSimOverrides::default(),
-                horizon_secs: Some(300),
-            },
-        )
-        .unwrap();
+        let wdmd_world = || {
+            let mut w = world(3);
+            let n = &mut w.inv.nodes[1];
+            n.status.ha = Some(NodeHa::from_times(Fencing::Watchdog, 10, 10, Some(times)));
+            n.status.ha_profile = Some(orbivisor_types::node::NodeHaProfile {
+                profile: orbivisor_types::node::HaProfile::Fast,
+                default: false,
+                overridden: false,
+                wdmd: Some(times),
+            });
+            w
+        };
+        let kill = |back_after_secs| HaScenario::DaemonKill {
+            node: "svc02".into(),
+            back_after_secs,
+        };
+        let r = run(wdmd_world(), kill(None), HaSimOverrides::default());
         assert_eq!(at(&r, K::DaemonBack), vec![DAEMON_RESTART_SECS]);
+        assert!(at(&r, K::WatchdogReset).is_empty());
+        assert_eq!(outcome(&r, "ha2").0, HaSimOutcome::Unaffected);
+        let r = run(wdmd_world(), kill(Some(200)), HaSimOverrides::default());
         // 기한 20초(검사 간격의 두 배) + fire_timeout 60초
         assert_eq!(at(&r, K::WatchdogReset), vec![80]);
-        assert_eq!(outcome(&r, "ha2").0, HaSimOutcome::Restarted);
+        assert_eq!(at(&r, K::Recover), vec![92]);
+        assert_eq!(outcome(&r, "ha2").0, HaSimOutcome::Moved);
     }
 
     /// #7: 기본 conditional — 재부팅은 freeze(HA VM을 옮기지 않고 돌아오면 그 노드에서 켬), 끄기는 failover.

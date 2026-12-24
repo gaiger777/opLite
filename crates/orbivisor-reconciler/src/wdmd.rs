@@ -11,12 +11,27 @@
 //! 바깥 시간: orbivisord가 쓰다듬기(`test_live`)를 멈추면 기한(`expire_secs`)이 지나고, 그 뒤 늦어도 `fire_timeout`
 //! 안에 노드가 재시작된다(마지막으로 쓰다듬은 때는 기한 앞이다). 리더가 기다리는 시간은 이 합으로 셈한다
 //! (orbivisord `HaSection::node_ha`).
+//!
+//! 이어 쓰기(계획 159): 기한은 연결에 붙어 있고 연결이 끊겨도 남으므로, 다시 뜬 데몬이 새로 연결하면 옛 기한을 풀 수 없어 노드가
+//! 재시작된다. 그래서 연 연결을 [`StoreFd`]로 systemd에 맡기고(`FDSTORE=1`), 다시 뜬 데몬은 받은 연결을 [`inherit`]로 넣어
+//! 같은 클라이언트로 이어 쓴다. 받기만 해서는 기한이 늘지 않는다 — 리스가 살아난 뒤 여는 규칙(`HaGuard::arm`)은 그대로다.
 
 /// wdmd의 시간(계획 117에서 노드 기록에 싣느라 `orbivisor-types`로 옮김)
 pub use orbivisor_types::node::WdmdTimes;
 
 /// wdmd 소켓(sanlock 기본 자리). 있으면 wdmd가 돈다.
 pub const WDMD_SOCKET: &str = "/run/wdmd/wdmd.sock";
+
+/// 연 연결을 맡기거나(`Some`) 맡긴 것을 지운다(`None`, 기한을 푼 뒤).
+pub type StoreFd = fn(Option<std::os::fd::BorrowedFd<'_>>);
+
+/// 앞 데몬이 맡긴 연결. 처음 여는 watchdog가 가져간다.
+static INHERITED: std::sync::Mutex<Option<std::os::fd::OwnedFd>> = std::sync::Mutex::new(None);
+
+/// systemd에서 받은 앞 데몬의 연결을 넣어 둔다.
+pub fn inherit(con: std::os::fd::OwnedFd) {
+    *INHERITED.lock().unwrap() = Some(con);
+}
 
 #[cfg(target_os = "linux")]
 mod imp {
@@ -25,7 +40,7 @@ mod imp {
     use std::os::fd::{FromRawFd, OwnedFd, RawFd};
     use std::sync::OnceLock;
 
-    use super::WdmdTimes;
+    use super::{INHERITED, StoreFd, WdmdTimes};
     use crate::ha::{Watchdog, WatchdogOpener};
 
     type Connect = unsafe extern "C" fn() -> c_int;
@@ -120,7 +135,10 @@ mod imp {
     /// 지금 wdmd의 시간(`wdmd_status`)
     pub fn status() -> io::Result<WdmdTimes> {
         let lib = lib()?;
-        let con = connect(lib)?;
+        status_on(lib, &connect(lib)?)
+    }
+
+    fn status_on(lib: &Lib, con: &OwnedFd) -> io::Result<WdmdTimes> {
         let (mut interval, mut fire, mut last): (c_int, c_int, u64) = (0, 0, 0);
         use std::os::fd::AsRawFd;
         // SAFETY: 연결 fd와 쓸 수 있는 세 칸
@@ -148,6 +166,8 @@ mod imp {
         pub requested_secs: u64,
         /// 노드 기록(`recover_after_secs`)을 셈한 wdmd 시간. 열 때 wdmd가 이보다 긴 시간을 쓰면 받아들이지 않는다.
         pub times: WdmdTimes,
+        /// 연 연결을 맡길 곳
+        pub store: StoreFd,
     }
 
     impl WatchdogOpener for WdmdWatchdog {
@@ -166,27 +186,48 @@ mod imp {
                     self.times.fire_timeout_secs
                 )
             });
-            let con = connect(lib)?;
-            use std::os::fd::AsRawFd;
+            use std::os::fd::{AsFd, AsRawFd};
+            // 앞 데몬의 연결이 살아 있으면(그 사이 wdmd가 다시 뜨지 않았으면) 이미 등록된 그 클라이언트로 이어 쓴다.
+            let inherited = INHERITED.lock().unwrap().take();
+            let con = match inherited.filter(|con| status_on(lib, con).is_ok()) {
+                Some(con) => {
+                    tracing::info!("took over the wdmd connection of the previous orbivisord");
+                    con
+                }
+                None => {
+                    // 끊긴 옛 연결이 맡겨져 있으면 지운다: 다음 데몬이 받는 것은 지금 쓰는 연결 하나여야 한다.
+                    (self.store)(None);
+                    let con = connect(lib)?;
+                    let name = CString::new(self.name.as_str()).map_err(|_| {
+                        io::Error::new(io::ErrorKind::InvalidInput, "wdmd client name")
+                    })?;
+                    // SAFETY: 연결 fd와 NUL로 끝나는 이름(libwdmd는 읽기만 하고 128바이트로 자른다)
+                    check("register", unsafe {
+                        (lib.register)(con.as_raw_fd(), name.as_ptr() as *mut c_char)
+                    })?;
+                    // 기한을 걸기 전에 맡긴다: 그 사이 죽어도 풀 수 없는 기한이 남지 않는다.
+                    (self.store)(Some(con.as_fd()));
+                    con
+                }
+            };
             let fd = con.as_raw_fd();
-            let name = CString::new(self.name.as_str())
-                .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "wdmd client name"))?;
-            // SAFETY: 연결 fd와 NUL로 끝나는 이름(libwdmd는 읽기만 하고 128바이트로 자른다)
-            check("register", unsafe {
-                (lib.register)(fd, name.as_ptr() as *mut c_char)
-            })?;
             let expire_secs = self.times.expire_secs(self.requested_secs);
             let conn = Conn {
                 lib,
                 con,
                 expire_secs,
                 rejected,
+                store: self.store,
             };
             // 기한을 먼저 걸고 refcount를 세운다(refcount가 선 클라이언트는 wdmd가 늘 본다).
             conn.live()?;
             // SAFETY: 연결 fd
             check("refcount_set", unsafe { (lib.refcount_set)(fd) })?;
             Ok(Box::new(conn))
+        }
+
+        fn inherited(&self) -> bool {
+            INHERITED.lock().unwrap().is_some()
         }
     }
 
@@ -195,6 +236,7 @@ mod imp {
         con: OwnedFd,
         expire_secs: u64,
         rejected: Option<String>,
+        store: StoreFd,
     }
 
     impl Conn {
@@ -221,6 +263,7 @@ mod imp {
             // SAFETY: 연결 fd
             check("test_live", unsafe { (self.lib.test_live)(fd, 0, 0) })?;
             check("refcount_clear", unsafe { (self.lib.refcount_clear)(fd) })?;
+            (self.store)(None);
             Ok(())
         }
 

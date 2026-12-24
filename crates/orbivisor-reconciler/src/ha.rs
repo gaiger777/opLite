@@ -50,6 +50,10 @@ pub trait Watchdog: Send {
 /// watchdog 장치를 연다. 열면 장치의 타이머가 (다시) 돈다.
 pub trait WatchdogOpener: Send + Sync {
     fn open(&self) -> io::Result<Box<dyn Watchdog>>;
+    /// 앞 프로세스가 켜 둔 watchdog를 받아 두었고 아직 열지 않았다. 열어서 이어 쓰지 않으면 노드가 재시작된다.
+    fn inherited(&self) -> bool {
+        false
+    }
 }
 
 /// Linux watchdog 장치(`/dev/watchdog`, 하드웨어 또는 `softdog`). 다른 OS에서는 열기가 실패한다.
@@ -435,6 +439,12 @@ impl HaGuard {
             Some(reason) => Err(ArmError::Rejected(reason.to_owned())),
             None => Ok(()),
         }
+    }
+
+    /// 앞 프로세스가 켜 둔 watchdog를 받았는데 아직 아무도 이어 쓰지 않았다([`WatchdogOpener::inherited`]).
+    pub fn unclaimed(&self) -> bool {
+        self.shared.state.lock().unwrap().watchdog.is_none()
+            && self.opener.as_ref().is_some_and(|o| o.inherited())
     }
 
     /// 이 노드에서 HA VM `vm`이 도는지 알린다. 리스가 끝났는데 도는 HA VM이 있으면 쓰다듬지 않는다.

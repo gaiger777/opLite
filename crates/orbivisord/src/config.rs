@@ -893,6 +893,7 @@ impl HaSection {
                     name: "orbivisord".into(),
                     requested_secs: self.watchdog_timeout_secs(),
                     times,
+                    store: crate::notify::store_wdmd,
                 }),
                 _ => Arc::new(DeviceWatchdog {
                     path: self.watchdog_device.clone(),

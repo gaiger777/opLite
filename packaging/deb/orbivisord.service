@@ -25,6 +25,11 @@ Restart=on-failure
 # 죽은 데몬이 HA watchdog 장치의 제한 시간(기본 10초) 안에 다시 떠서 쓰다듬도록 짧게 둔다.
 RestartSec=2
 KillMode=process
+# wdmd(sanlock 노드의 HA watchdog) 연결을 systemd가 맡아 다시 뜬 데몬에 넘긴다: 기한은 연결에 붙어 있어 새 연결로는 풀지 못하고
+# 노드가 재시작된다(계획 159). yes는 stop 뒤 start까지 맡는다(systemd 254부터, 옛 판은 restart와 같다). 맡는 동안에도 기한은
+# 그대로 흐르므로 데몬이 돌아오지 않으면 노드는 펜싱된다.
+FileDescriptorStoreMax=1
+FileDescriptorStorePreserve=yes
 # 호스트가 꺼질 때 종료 정책(migrate는 비우기를 10분까지 기다린 뒤 HA VM을 끈다)이 끝날 시간. VM 스코프는
 # Before=orbivisord.service(이름 바꾸기 앞의 스코프는 별칭 Before=opld.service — 같은 유닛)라 데몬이 끝난 뒤에 멈춘다.
 TimeoutStopSec=15min

@@ -114,6 +114,13 @@ if grep -qx 'OOMScoreAdjust=-900' "$UNIT_DIR/orbivisord.service" && grep -qx 'CP
 else
 	fail "유닛 호스트 보호: $(grep -E '^(OOM|CPU|Memory)' "$UNIT_DIR/orbivisord.service")"
 fi
+# wdmd 연결 넘기기(계획 159): 없으면 HA VM이 도는 wdmd 노드에서 데몬을 다시 시작할 때 노드가 재시작된다.
+if grep -qx 'FileDescriptorStoreMax=1' "$UNIT_DIR/orbivisord.service" &&
+	grep -qx 'FileDescriptorStorePreserve=yes' "$UNIT_DIR/orbivisord.service"; then
+	ok "유닛은 fd 저장소로 wdmd 연결을 넘긴다"
+else
+	fail "유닛 fd 저장소: $(grep FileDescriptorStore "$UNIT_DIR/orbivisord.service")"
+fi
 # 내장 VIP(계획 46): 죽은 프로세스가 남긴 VIP를 멈춘 뒤 뗀다(SIGKILL 뒤에도 돈다).
 if grep -qx 'ExecStopPost=/usr/bin/orbivisord --release-vips' "$UNIT_DIR/orbivisord.service"; then
 	ok "유닛은 ExecStopPost로 남은 VIP를 뗀다"

@@ -58,6 +58,8 @@ impl LeaseRenewer for FakeRenewer {
 struct FakeWatchdog {
     log: Arc<Mutex<Vec<&'static str>>>,
     fail_open: Mutex<bool>,
+    /// 앞 프로세스가 켜 둔 것을 받았고 아직 열지 않았다.
+    inherited: Mutex<bool>,
 }
 
 impl FakeWatchdog {
@@ -91,7 +93,12 @@ impl WatchdogOpener for FakeWatchdog {
             return Err(io::Error::new(io::ErrorKind::ResourceBusy, "busy"));
         }
         self.log.lock().unwrap().push("open");
+        *self.inherited.lock().unwrap() = false;
         Ok(Box::new(FakeDevice(self.log.clone())))
+    }
+
+    fn inherited(&self) -> bool {
+        *self.inherited.lock().unwrap()
     }
 }
 
@@ -624,6 +631,69 @@ async fn running_ha_vm_arms_the_watchdog_once_the_lease_is_fresh() {
     }
     assert_eq!(env.pid(vm.id).await, pid);
     assert_eq!(env.get(vm.id).status.last_error, None);
+}
+
+/// 앞 데몬이 켜 둔 watchdog(계획 159): 그 사이 HA VM이 모두 꺼져 켤 작업자가 없어도 리스가 살아나면 이어 쓰고, 정상 종료 때
+/// 멈춘다. 리스 없이는 이어 쓰지 않는다.
+#[tokio::test]
+async fn an_inherited_watchdog_is_taken_over_without_ha_vms() {
+    let (mut env, ha) = start_with(false, Duration::from_secs(60), |w| {
+        *w.inherited.lock().unwrap() = true
+    })
+    .await;
+    let vm = vm("web", env.node);
+    env.create(&vm).await;
+    env.wait(vm.id, "running", running).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(ha.watchdog.count("open"), 0);
+
+    ha.renewer.set_ok(true);
+    let deadline = std::time::Instant::now() + common::WAIT;
+    while ha.watchdog.count("open") == 0 {
+        assert!(std::time::Instant::now() < deadline, "not taken over");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    env.stop_reconciler().await;
+    ha.guard.close();
+    assert_eq!(ha.watchdog.count("open"), 1);
+    assert_eq!(ha.watchdog.count("magic_close"), 1);
+}
+
+/// 이 노드에 배정되지 않은 HA VM이 돌고 있으면 앞 데몬의 watchdog를 이어 쓰지 않는다: guard가 모르는 HA VM이 도는 채로
+/// 쓰다듬으면 리스를 잃어도 노드가 재시작되지 않는다.
+#[tokio::test]
+async fn an_inherited_watchdog_is_not_taken_over_with_an_unknown_ha_vm() {
+    let (env, ha) = start_full(
+        true,
+        Duration::from_secs(60),
+        |_| {},
+        |c| c.resync_interval = Duration::from_millis(100),
+    )
+    .await;
+    let mut vm = common::vm("web", env.node);
+    env.create(&vm).await;
+    env.wait(vm.id, "running", running).await;
+    let current = env.get(vm.id);
+    vm.spec.node = Some(Uuid::now_v7());
+    vm.spec.ha = Some(VmHa::default());
+    env.cluster
+        .update_spec(vm.id, Some(current.revision), current.labels, &vm.spec)
+        .await
+        .unwrap();
+    *ha.watchdog.inherited.lock().unwrap() = true;
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert_eq!(ha.watchdog.count("open"), 0);
+
+    // 그 VM이 꺼지면 이어 쓴다.
+    env.hv
+        .stop(vm.id, orbivisor_driver::StopMode::Force)
+        .await
+        .unwrap();
+    let deadline = std::time::Instant::now() + common::WAIT;
+    while ha.watchdog.count("open") == 0 {
+        assert!(std::time::Instant::now() < deadline, "not taken over");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
 }
 
 /// 다른 노드로 옮겨졌어도 QEMU가 아직 돌면 도는 HA VM으로 남긴다: 정상 종료 때 watchdog를 그대로 둔다.

@@ -207,6 +207,10 @@ fn main() -> anyhow::Result<()> {
         release_vips_and_exit(&path);
         return Ok(());
     }
+    // 앞 데몬이 systemd에 맡긴 wdmd 연결(계획 159). 자식 프로세스를 띄우기 전에 받는다.
+    if let Some(con) = notify::take_wdmd() {
+        orbivisor_reconciler::wdmd::inherit(con);
+    }
     // 배치 맞추기(계획 74 설계 §3.4)는 설정을 읽기 전에 한다 — 옛 설정 파일도 새 자리로 옮긴다.
     let is_root = rustix::process::geteuid().is_root();
     let migrate = layout::should_migrate(is_root, args.config.as_deref());
