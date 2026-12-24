@@ -798,6 +798,7 @@ mod tests {
                 pool: None,
                 linked: None,
                 overrides: None,
+                auto_snapshot: false,
             },
         ] {
             for state in [TaskState::Pending, TaskState::Running] {

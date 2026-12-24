@@ -176,12 +176,12 @@ async fn clone_records_a_task_on_the_source_vm() {
     volume(&env, "root").await;
     let vm = vm_with_disks(&admin, "web", &["root"]).await;
 
-    // 꺼진 VM의 지금 상태에서. 배치되지 않은 VM이면 요청을 받은 노드에서 돈다.
+    // 지금 상태에서(임시 스냅샷 — 계획 157). 배치되지 않은 VM이면 요청을 받은 노드에서 돈다.
     let (status, task) = clone(&admin, "web", json!({ "name": "web-2" })).await;
     assert_eq!(status, StatusCode::ACCEPTED, "{task}");
     assert_eq!(
         task["spec"]["op"],
-        json!({ "kind": "vm-clone", "name": "web-2", "snapshot": null, "pool": null })
+        json!({ "kind": "vm-clone", "name": "web-2", "snapshot": null, "pool": null, "auto_snapshot": true })
     );
     assert_eq!(task["spec"]["target"], vm.to_string());
     assert_eq!(task["spec"]["node"], env.node.to_string());
@@ -369,7 +369,7 @@ async fn clone_needs_the_security_groups_of_the_source_spec() {
 }
 
 #[tokio::test]
-async fn running_vm_clones_only_from_a_snapshot() {
+async fn running_vm_clones_on_its_node() {
     let env = env().await;
     let admin = env.admin().await;
     pool(&env, "local", vec![]).await;
@@ -379,8 +379,7 @@ async fn running_vm_clones_only_from_a_snapshot() {
     let elsewhere = Uuid::now_v7();
     set_vm_status(&env, vm, VmPhase::Running, Some(elsewhere)).await;
 
-    assert_conflict(&admin, "web", json!({ "name": "web-2" }), "vm_running").await;
-    // 스냅샷에서는 된다. Task는 VM이 도는 노드에서 돈다.
+    // Task는 VM이 도는 노드에서 돈다.
     let (status, task) = clone(&admin, "web", json!({ "name": "web-2", "snapshot": "s1" })).await;
     assert_eq!(status, StatusCode::ACCEPTED, "{task}");
     assert_eq!(task["spec"]["node"], elsewhere.to_string());
@@ -606,7 +605,14 @@ async fn clone_copies_disks_into_a_new_stopped_vm() {
         assert_eq!(v.status.node, Some(env.node));
         copied.push(("copy", v.id));
     }
-    assert_eq!(storage.calls(), copied);
+    // 임시 스냅샷을 디스크마다 찍고, 복사하고, 지운다(계획 157).
+    let calls = storage.calls();
+    let kinds: Vec<&str> = calls.iter().map(|(k, _)| *k).collect();
+    assert_eq!(
+        kinds,
+        ["create", "create", "copy", "copy", "delete", "delete"]
+    );
+    assert_eq!(calls[2..4], copied);
     assert_eq!(
         std::fs::read(uefi_vars_path(&state_dir(&env), copy.id)).unwrap(),
         b"vars-1"
@@ -756,7 +762,7 @@ async fn a_clone_keeps_the_cdroms_and_cloud_init() {
     };
     assert_ne!(seed(&copy), seed(&source));
 
-    // 고정 IP·호스트 이름은 그대로 옮기고, 원본과 겹치지 않게 바꾸라고 Task 경고로 알린다.
+    // 고정 IP는 자동으로 받게 바꾸고(계획 157), 호스트 이름은 그대로 옮기되 바꾸라고 Task 경고로 알린다.
     let mut spec = source.spec.clone();
     let ci = spec.cloud_init.as_mut().unwrap();
     ci.hostname = Some("web-01".into());
@@ -775,11 +781,25 @@ async fn a_clone_keeps_the_cdroms_and_cloud_init() {
     succeeded(&task);
     assert_eq!(
         task["status"]["error"],
-        "the clone keeps the cloud-init static IP addresses 10.0.0.5/24 and host name \"web-01\"; change them before starting it"
+        "NIC 0: uses DHCP instead of the source's static address 10.0.0.5/24; the clone keeps the cloud-init host name \"web-01\"; change them before starting it"
     );
-    assert_eq!(
-        get_vm(&env, "web-3").unwrap().spec.cloud_init,
-        spec.cloud_init
+    use orbivisor_types::cloud_init::IpConfig;
+    let ci = get_vm(&env, "web-3").unwrap().spec.cloud_init.unwrap();
+    assert_eq!(ci.networks[0].ipv4, Some(IpConfig::Dhcp));
+    assert_eq!(ci.hostname.as_deref(), Some("web-01"));
+
+    // 요청이 준 주소는 그대로다.
+    let given = json!([{ "ipv4": { "mode": "static", "address": "10.0.0.9/24" } }]);
+    let task = clone_and_wait(
+        &admin,
+        "web",
+        json!({ "name": "web-4", "cloud_init": { "hostname": "web-04", "networks": given } }),
+    )
+    .await;
+    succeeded(&task);
+    let ci = get_vm(&env, "web-4").unwrap().spec.cloud_init.unwrap();
+    assert!(
+        matches!(&ci.networks[0].ipv4, Some(IpConfig::Static { address, .. }) if address == "10.0.0.9/24")
     );
 }
 
@@ -821,7 +841,8 @@ async fn failed_copy_removes_the_volumes_already_made() {
 
     let task = clone_and_wait(&admin, "web", json!({ "name": "web-2" })).await;
     failed_with(&task, "data");
-    assert_eq!(storage.calls().len(), 2);
+    let copies = storage.calls().iter().filter(|(k, _)| *k == "copy").count();
+    assert_eq!(copies, 2);
     assert!(volumes_named(&env, "web-2").is_empty());
     assert!(get_vm(&env, "web-2").is_none());
 }
@@ -867,10 +888,14 @@ async fn timed_out_clone_removes_the_volumes_it_made() {
     })
     .await;
     vm_with_disks(&admin, "web", &["root"]).await;
+    let (_, body) = admin
+        .post("/vms/web/snapshots", json!({ "name": "s1" }))
+        .await;
+    succeeded(&admin.wait_task(&body).await);
 
-    // 복사가 끝나지 않는다.
+    // 복사가 끝나지 않는다(있던 스냅샷에서 복제는 시간 한도가 있다).
     storage.pause();
-    let task = clone_and_wait(&admin, "web", json!({ "name": "web-2" })).await;
+    let task = clone_and_wait(&admin, "web", json!({ "name": "web-2", "snapshot": "s1" })).await;
     failed_with(&task, "timed out");
     assert!(volumes_named(&env, "web-2").is_empty());
     assert!(get_vm(&env, "web-2").is_none());

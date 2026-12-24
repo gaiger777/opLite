@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use orbivisor_cluster::ClusterError;
 use orbivisor_driver::uefi_vars_path;
-use orbivisor_types::cloud_init::IpConfig;
+use orbivisor_types::cloud_init::{CloudInit, IpConfig};
 use orbivisor_types::disk_key::Purpose;
 use orbivisor_types::key_provider::VolumeEncryption;
 use orbivisor_types::network::NetworkSpec;
@@ -136,7 +136,9 @@ pub(super) async fn clone(
                 return Err("snapshot is not ready".into());
             }
             check_settled(&vm)?;
-            let had_tpm = snapshot.status.tpm_node.is_some();
+            // 임시 스냅샷(계획 157)은 TPM을 담지 않으므로 원본을 본다.
+            let had_tpm = snapshot.status.tpm_node.is_some()
+                || (task.spec.op.needs_clone_snapshot() && vm.status.tpm_sha256.is_some());
             (snapshot.spec.vm_spec, Some(id.to_string()), had_tpm)
         }
         None if !stopped => return Err("VM is running; stop it or clone from a snapshot".into()),
@@ -364,6 +366,13 @@ pub(super) async fn clone(
             .cloned()
             .unwrap_or_default();
     }
+    // cloud-init에 적힌 원본의 고정 주소도 자동으로 받게 바꾼다(계획 157). 요청이 준 주소만 그대로 둔다.
+    let given = overrides
+        .and_then(|ov| ov.cloud_init.as_ref())
+        .is_some_and(|ci| !ci.networks.is_empty());
+    if let Some(ci) = new.spec.cloud_init.as_mut().filter(|_| !given) {
+        warnings.extend(automatic_addresses(ci));
+    }
     warnings.extend(identity_warning(
         "the clone",
         &kept_identity(&new.spec, overrides),
@@ -397,6 +406,25 @@ pub(super) async fn clone(
     )
     .await?;
     Ok((!warnings.is_empty()).then(|| warnings.join("; ")))
+}
+
+/// cloud-init의 고정 주소를 자동 할당(IPv4 DHCP, IPv6 SLAAC)으로 바꾸고, 바꾼 것마다 알림 한 줄을 돌려준다.
+fn automatic_addresses(ci: &mut CloudInit) -> Vec<String> {
+    let mut notes = Vec::new();
+    for (i, net) in ci.networks.iter_mut().enumerate() {
+        for (config, automatic, how) in [
+            (&mut net.ipv4, IpConfig::Dhcp, "DHCP"),
+            (&mut net.ipv6, IpConfig::Slaac, "SLAAC"),
+        ] {
+            if let Some(IpConfig::Static { address, .. }) = config {
+                notes.push(format!(
+                    "NIC {i}: uses {how} instead of the source's static address {address}"
+                ));
+                *config = Some(automatic);
+            }
+        }
+    }
+    notes
 }
 
 /// `linked: true`인데 원본이 템플릿이 아닐 때

@@ -263,6 +263,7 @@ async fn busy_vms_are_not_converted_and_templates_are_not_reverted() {
                 pool: None,
                 linked: None,
                 overrides: None,
+                auto_snapshot: false,
             },
             target: vm.id,
             node: other.id,

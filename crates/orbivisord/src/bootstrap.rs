@@ -1542,6 +1542,7 @@ pub(crate) mod tests {
                 "audit-hardening",
                 "update-bundles",
                 "pdu-fence",
+                "clone-snapshot",
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1695,6 +1696,7 @@ pub(crate) mod tests {
                 "audit-hardening",
                 "update-bundles",
                 "pdu-fence",
+                "clone-snapshot",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1867,6 +1869,7 @@ pub(crate) mod tests {
                 "audit-hardening",
                 "update-bundles",
                 "pdu-fence",
+                "clone-snapshot",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -2218,6 +2221,7 @@ pub(crate) mod tests {
                     "audit-hardening",
                     "update-bundles",
                     "pdu-fence",
+                    "clone-snapshot",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
                 started_at: Some(process_started_at()),

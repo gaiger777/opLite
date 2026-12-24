@@ -236,4 +236,5 @@
 - [계획 153: SBOM을 패키지 안에 넣기](superpowers/plans/2026-12-24-plan153-sbom-in-package.md) — [SBOM](guide/security.md#sbom소프트웨어-구성-목록)
 - [계획 154: PDU 콘센트로 강제 차단](superpowers/plans/2026-12-24-plan154-pdu-fence.md) — [HA](guide/ha.md)
 - [계획 155: 설치 ISO에서 처음 노드 만들기·합류](superpowers/plans/2026-12-24-plan155-iso-cluster.md) — [시작하기](guide/getting-started.md#설치하면서-클러스터-만들기합류)
+- [계획 157: 스냅샷으로 복제(켜진 VM도), IP 자동 할당](superpowers/plans/2026-12-24-plan157-clone-snapshot.md) — [가상 머신](guide/vms.md#vm-복제)
 - [화면 고도화 1: 화면 오류 다시 보기·인프라 지도 고도화(상태·장애 꼬리표, VM 많은 노드)](superpowers/plans/2026-12-04-infra-map-upgrade.md)

@@ -83,7 +83,7 @@ async fn fenced(env: &Env, admin: &Client, name: &str, cluster: &str) -> Client 
                 "name": name,
                 "expires_at": now() + 86_400,
                 "scope": {
-                    "privileges": ["vm.create", "vm.delete", "vm.config", "vm.power", "vm.disk",
+                    "privileges": ["vm.create", "vm.clone", "vm.delete", "vm.config", "vm.power", "vm.disk",
                                    "storage.allocate", "network.assign", "network.config", "system.read"],
                     "targets": [{ "type": "root" }],
                     "fence": { CLUSTER: cluster },
@@ -294,6 +294,22 @@ fn now_ish(v: &Value) -> Value {
     let at = v.as_u64().unwrap();
     assert!(at > now() + 3000 && at <= now() + 3600, "{at}");
     v.clone()
+}
+
+/// 울타리 토큰은 울타리 밖의 켜진 VM을 복제하지 못한다(스냅샷이 도는 게스트를 건드린다, 계획 157). 꺼진 VM은 읽기만 한다.
+#[tokio::test]
+async fn a_fenced_token_does_not_snapshot_a_running_vm_outside() {
+    let env = setup().await;
+    let admin = env.admin().await;
+    vm_labelled(&admin, "vm-b", "b").await;
+    let a = fenced(&env, &admin, "k8s-a", "a").await;
+    let (status, body) = a.post("/vms/vm-b/clone", json!({ "name": "c1" })).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    assert!(body["spec"]["op"].get("auto_snapshot").is_none(), "{body}");
+    admin.wait_task(&body).await;
+    admin.act("vm-b", "start").await;
+    let (status, body) = a.post("/vms/vm-b/clone", json!({ "name": "c2" })).await;
+    forbidden(status, &body);
 }
 
 /// `user_data`는 쓰기 권한이 있어도 가려 보이고, 가린 값을 되보내면 저장한 값이 남는다.

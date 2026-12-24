@@ -9,6 +9,8 @@ mod backup_api;
 pub(crate) mod backup_store;
 mod ceph;
 mod clone;
+mod clone_snapshot;
+pub(crate) use clone_snapshot::left_snapshot;
 mod download;
 pub(crate) mod drain;
 mod encrypt;
@@ -214,6 +216,10 @@ pub(crate) async fn create_task_with_id(
     // 템플릿 Task와 새 칸은 옛 노드가 풀지 못한다(계획 58). 경로마다 검증 전에 보지만, 빠뜨린 길이 없게 여기서도 본다.
     if op.needs_templates() {
         crate::cluster::require_feature(cluster, orbivisor_types::node::TEMPLATES)?;
+    }
+    // 임시 스냅샷에서 복제하는 새 칸도 옛 노드가 풀지 못한다(계획 157).
+    if op.needs_clone_snapshot() {
+        crate::cluster::require_feature(cluster, orbivisor_types::node::CLONE_SNAPSHOT)?;
     }
     // 펌웨어 초기화 Task는 옛 노드가 풀지 못한다(계획 59).
     if op.needs_vtpm() {
@@ -591,6 +597,7 @@ async fn run(ctx: Arc<Ctx>, mut shutdown: oneshot::Receiver<()>, unmounted: Vec<
     let idle = tokio::spawn(deactivate_idle_volumes_every(ctx.clone()));
     let migrations = tokio::spawn(migrate::sweep_every(ctx.clone()));
     let state_dirs = tokio::spawn(firmware::sweep_state_dirs_every(ctx.clone()));
+    let clones = tokio::spawn(clone_snapshot::settle_every(ctx.clone()));
     // 실행을 시작한 Task. 목록을 다시 읽을 때 같은 Task를 두 번 시작하지 않게 한다.
     let mut started: HashSet<Uuid> = HashSet::new();
     // 실행 중인 Task. 실행기가 멈출 때 함께 멈춘다.
@@ -689,6 +696,7 @@ async fn run(ctx: Arc<Ctx>, mut shutdown: oneshot::Receiver<()>, unmounted: Vec<
     idle.abort();
     migrations.abort();
     state_dirs.abort();
+    clones.abort();
     ctx.stopped.send_replace(true);
 }
 
@@ -1182,6 +1190,8 @@ async fn execute(ctx: &Ctx, task: Task, resume: bool) {
             | TaskOp::VmFleetMove { .. }
             // 꺼서 옮기기(계획 94-5)는 끄기·켜기마다 한도가 있고 노드를 바꾼 뒤 버리면 VM이 꺼진 채 남는다.
             | TaskOp::VmMoveCold { .. }
+            // 임시 스냅샷에서 복제(계획 157)는 디스크 크기만큼 복사한다.
+            | TaskOp::VmClone { auto_snapshot: true, .. }
             // 디스크 옮기기(계획 121)도 디스크 크기만큼 복사한다(라이브는 마이그레이션처럼 멈춤 한도가 있다).
             | TaskOp::VolumeMove { .. }
     ) || task.spec.op.is_ceph()
@@ -1383,6 +1393,13 @@ async fn cleanup(ctx: &Ctx, task: &Task, error: &str, unfinished: bool, code: Op
     {
         clone::discard(ctx, task.id).await;
     }
+    if let TaskOp::VmClone {
+        auto_snapshot: true,
+        ..
+    } = task.spec.op
+    {
+        clone_snapshot::settle(ctx, task.id).await;
+    }
     if let TaskOp::BackupLiveRestore { .. } = task.spec.op {
         clone::discard(ctx, task.id).await;
         live_restore::failed(ctx, task, error).await;
@@ -1567,7 +1584,7 @@ async fn perform(ctx: &Ctx, task: &Task, resume: bool) -> Result<Option<String>,
         TaskOp::VolumeDelete => Box::pin(delete_volume(ctx, task.id, id)).await,
         // 게스트 에이전트가 파일 시스템을 얼리지 못했으면 경고로 남긴다(계획 59 §9).
         TaskOp::SnapshotCreate { snapshot } => {
-            return Box::pin(snapshot::create(ctx, id, *snapshot)).await;
+            return Box::pin(snapshot::create(ctx, id, *snapshot, true)).await;
         }
         TaskOp::SnapshotRevert { snapshot } => {
             Box::pin(snapshot::revert(ctx, task, *snapshot)).await
@@ -1588,17 +1605,24 @@ async fn perform(ctx: &Ctx, task: &Task, resume: bool) -> Result<Option<String>,
             pool,
             linked,
             overrides,
+            auto_snapshot,
         } => {
-            return Box::pin(clone::clone(
-                ctx,
-                task,
-                name,
-                *snapshot,
-                pool.as_deref(),
-                *linked,
-                overrides.as_deref(),
-            ))
-            .await;
+            let copy = |snapshot| {
+                clone::clone(
+                    ctx,
+                    task,
+                    name,
+                    snapshot,
+                    pool.as_deref(),
+                    *linked,
+                    overrides.as_deref(),
+                )
+            };
+            return if *auto_snapshot {
+                Box::pin(clone_snapshot::run(ctx, task, copy)).await
+            } else {
+                Box::pin(copy(*snapshot)).await
+            };
         }
         TaskOp::VmMigrate { node, pool, pools } => {
             Box::pin(migrate::migrate(ctx, task, *node, pool.as_deref(), pools)).await
@@ -2876,7 +2900,11 @@ async fn sweep_orphans(ctx: &Ctx, revision: u64, tasks: &[Task]) -> Vec<Uuid> {
                 if s.revision > revision || s.status.phase != SnapshotPhase::Pending {
                     continue;
                 }
-                let creates = |t: &&Task| matches!(t.spec.op, TaskOp::SnapshotCreate { snapshot } if snapshot == s.id);
+                // 복제 Task의 임시 스냅샷(계획 157)은 그 Task가 스스로 치운다.
+                let creates = |t: &&Task| {
+                    matches!(t.spec.op, TaskOp::SnapshotCreate { snapshot } if snapshot == s.id)
+                        || clone_snapshot::left_snapshot(t) == Some(s.id)
+                };
                 if unfinished.iter().any(creates) {
                     continue;
                 }
