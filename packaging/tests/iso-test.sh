@@ -115,6 +115,8 @@ answer_exit "CRLF" 0 "$WORK/a-crlf.cfg"
 for line in 'd-i passwd/root-password password pw' 'd-i passwd/user-password-again password pw' \
 	'd-i preseed/include string other.cfg' 'd-i preseed/late_command string sh /x' \
 	'd-i preseed/include_command string echo x.cfg' 'd-i preseed/run string x.sh' \
+	'd-i preseed/early_command string sh /x' 'd-i orbivisor/join-url password opl-join://x' \
+	'd-i orbivisor/cluster select yes' 'd-i orbivisor/cluster select init' 'd-i orbivisor/sdn boolean no' \
 	'd-i netcfg/choose_interface select eno1' 'd-i time/zone string Asia/Seoul' \
 	"d-i netcfg/get_domain string \\"; do
 	{
@@ -122,6 +124,24 @@ for line in 'd-i passwd/root-password password pw' 'd-i passwd/user-password-aga
 		echo "$line"
 	} >"$WORK/a-bad.cfg"
 	answer_exit "거절: ${line#d-i }" 1 "$WORK/a-bad.cfg"
+done
+# 클러스터(계획 155): init은 이름이 맞아야 하고, join은 URL 없이 받는다(설치 화면이 묻는다).
+# cluster_exit <이름> <기대 종료 코드> <줄...>
+cluster_exit() {
+	local name=$1 want=$2
+	shift 2
+	{
+		cat "$GOOD_ANSWER"
+		printf '%s\n' "$@"
+	} >"$WORK/a-cluster.cfg"
+	answer_exit "$name" "$want" "$WORK/a-cluster.cfg"
+}
+cluster_exit "cluster none" 0 'd-i orbivisor/cluster select none'
+cluster_exit "cluster join" 0 'd-i orbivisor/cluster select join'
+cluster_exit "cluster init" 0 'd-i orbivisor/cluster select init' 'd-i orbivisor/cluster-name string prod-1' \
+	'd-i orbivisor/sdn boolean false'
+for n in Prod -a a- a.b "a b" "$(printf 'a%.0s' $(seq 64))"; do
+	cluster_exit "cluster init 이름 '$n'" 1 'd-i orbivisor/cluster select init' "d-i orbivisor/cluster-name string $n"
 done
 write_answer "$GOOD_ANSWER" "$WORK/answer-out.cfg"
 if [ "$(tail -n1 "$WORK/answer-out.cfg")" = "d-i preseed/include string orbivisor.cfg" ] &&
@@ -300,7 +320,8 @@ sums_want() {
 	local f
 	sed '/boot\/grub\/grub.cfg$/d' "$WORK/isoroot/$1"
 	echo "$("$2" "$WORK/isoout/boot/grub/grub.cfg")  ./boot/grub/grub.cfg"
-	for f in orbivisor/orbivisor_0.1.0_amd64.deb preseed/orbivisor.cfg preseed/orbivisor-setup.sh preseed/unattended.cfg \
+	for f in orbivisor/orbivisor_0.1.0_amd64.deb preseed/orbivisor.cfg preseed/orbivisor-ask.sh preseed/orbivisor.templates \
+		preseed/orbivisor-setup.sh preseed/orbivisor-firstboot.sh preseed/orbivisor-firstboot.service preseed/unattended.cfg \
 		preseed/orbivisor-ci-init.service; do
 		echo "$("$2" "$WORK/isoout/$f")  ./$f"
 	done

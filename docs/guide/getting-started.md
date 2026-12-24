@@ -138,7 +138,8 @@ packaging/iso/build-iso.sh --netinst netinst.iso --deb dist/orbivisor_0.1.0_amd6
 ```
 
 `orbivisor.iso`를 USB(`dd`)나 가상 CD로 부팅한다. "Install Orbivisor"가 기본으로 골라져 있다. UEFI 메뉴에서는 맨 위
-줄이고, BIOS 메뉴에서는 "Graphical install" 다음 두 번째 줄이다. 설치 화면은 다음만 묻는다: 네트워크(DHCP가
+줄이고, BIOS 메뉴에서는 "Graphical install" 다음 두 번째 줄이다. 설치 화면은 다음만 묻는다: 클러스터(아래 "설치하면서 클러스터
+만들기·합류"), 네트워크(DHCP가
 실패하면 수동), 호스트 이름, 도메인, root 비밀번호, 설치 디스크(디스크가 여럿이면 GRUB을 넣을 디스크도).
 나머지는 정해져 있다: 언어·키보드 en_US·us, 시간대 UTC(설치한 뒤 `timedatectl set-timezone Asia/Seoul`처럼 바꾼다),
 고른 디스크 전체에 LVM(`/`와 swap), 미러 `deb.debian.org`, 패키지 standard·ssh-server, 일반 사용자 없음.
@@ -161,6 +162,22 @@ packaging/iso/build-iso.sh --netinst netinst.iso --deb dist/orbivisor_0.1.0_amd6
 설치한 시스템의 root는 SSH로 비밀번호 로그인을 할 수 없다(Debian 기본 `PermitRootLogin prohibit-password`).
 콘솔에서 root로 로그인해 `adduser <이름>`으로 일반 사용자를 만들거나 `/root/.ssh/authorized_keys`에 공개 키를 넣는다.
 
+### 설치하면서 클러스터 만들기·합류
+
+설치 화면이 맨 처음에 이 노드를 어떻게 할지 묻는다(계획 155). 고른 일은 설치한 뒤 **첫 부팅에 한 번** 한다.
+
+| 고르기 | 첫 부팅에 하는 일 |
+|---|---|
+| Set up later (기본) | 없음. 아래처럼 콘솔에서 `cluster init`·`join`을 한다 |
+| Create a new cluster | 물은 이름으로 `cluster init`. 관리자 비밀번호와 CA 지문은 `/root/orbivisor-cluster-init.txt`(root만 읽음)에 쓴다 |
+| Join an existing cluster | 물은 합류 URL로 `cluster join`. URL은 설치 바로 전에 만든다(`orbivisorctl cluster join-token` — 한 번 쓰고 1시간. 더 걸리면 `--ttl`) |
+
+- **비밀번호 파일은 옮겨 적고 지운다.** 콘솔 화면과 저널에는 비밀번호를 찍지 않고 파일 자리만 알린다.
+- 합류 URL 칸은 가려져 보인다. BMC 원격 콘솔이면 붙여 넣는다. 비우면 합류하지 않고 설치만 한다.
+- 결과는 콘솔 로그인 화면에 나온다. 실패하면 `journalctl -u orbivisor-firstboot`에 까닭이 있고, 다시 하지 않으므로 콘솔에서 손으로
+  한다(합류 URL은 지워졌으니 새로 만든다). 합류는 상대에 닿지 못한 때만 5분쯤 다시 해 본다.
+- 첫 부팅의 주소가 설치 때와 다르면(DHCP) 아무것도 하지 않고 멈춘다 — 클러스터에 든 뒤에는 주소를 바꿀 수 없다.
+
 ### 응답 파일로 묻지 않고 설치
 
 서버가 여럿이면 응답 파일(Debian preseed 조각)을 ISO에 넣어 설치 화면이 아무것도 묻지 않게 한다(계획 114). 서버마다 호스트
@@ -175,8 +192,11 @@ packaging/iso/build-iso.sh --netinst netinst.iso --deb dist/orbivisor_0.1.0_amd6
 - **반드시 적을 것**: 설치 디스크(`partman-auto/disk`)와 GRUB 디스크(`grub-installer/bootdev`) — 둘 다 `/dev/…` 값, root 비밀번호 crypt
   해시(`passwd/root-password-crypted`, `$6$…`). 없거나 값이 비면 `build-iso.sh`가 ISO를 만들지 않는다 — 묻지 않는 설치는 디스크를 적지
   않으면 설치기가 디스크를 고르거나 멈춘다.
+- **클러스터**: `orbivisor/cluster`에 `init`(이름 `orbivisor/cluster-name`, SDN `orbivisor/sdn` — 기본 `true`)이나 `join`을 적는다. 없으면
+  `none`이다. `join`이면 설치 화면이 **합류 URL 하나만** 묻는다 — URL은 노드 root와 같은 비밀이라 ISO에 담지 않는다(`orbivisor/join-url`을
+  적으면 거절).
 - **받지 않는 것**: 평문 비밀번호(`passwd/root-password`·`passwd/user-password`와 `-again`), `preseed/include`·`include_command`·`run`·
-  `late_command`(ISO가 `orbivisor.cfg`를 붙여 Orbivisor를 설치한다), 줄 잇기(`\`), 견본의 자리표시 해시(`CHANGE.ME`). 주석 줄은 보지 않고
+  `early_command`·`late_command`(ISO가 `orbivisor.cfg`를 붙여 Orbivisor를 설치한다), 줄 잇기(`\`), 견본의 자리표시 해시(`CHANGE.ME`). 주석 줄은 보지 않고
   윈도 줄 끝(CRLF)은 받는다.
 - 언어·키보드·시간대·인터페이스 고르기(`auto` — 링크가 있는 것)·파티션 방식(LVM 전체 디스크)·미러·꾸러미는 `orbivisor.cfg`가 정한다.
   include한 그 파일이 나중에 읽혀 같은 키면 이기므로, 응답 파일에 같은 키가 있으면 조용히 무시되는 대신 `build-iso.sh`가 거절한다.
@@ -187,7 +207,7 @@ packaging/iso/build-iso.sh --netinst netinst.iso --deb dist/orbivisor_0.1.0_amd6
   `passwd`로 바꾸고, 다 쓴 ISO는 지운다.
 - `--unattended`는 CI 전용(평문 시험 비밀번호, 첫 부팅 `cluster init`)이라 `--answer-file`과 함께 줄 수 없다.
 
-클러스터는 설치한 뒤에 만든다. 첫 노드에서 `cluster init`을 하고, 다른 노드는 그 클러스터에 합류한다.
+설치할 때 "Set up later"를 골랐으면 클러스터를 콘솔에서 만든다. 첫 노드에서 `cluster init`을 하고, 다른 노드는 그 클러스터에 합류한다.
 
 ```bash
 # 첫 노드(root)

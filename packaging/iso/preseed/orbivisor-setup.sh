@@ -283,6 +283,31 @@ enable_ci_init() {
 	fi
 }
 
+# enable_firstboot <target>: 설치 맨 처음에 고른 클러스터 만들기·합류(orbivisor-ask.sh의 답)를 대상으로 옮기고 첫 부팅
+# 유닛을 켠다(계획 155). 답이 없으면("나중에") 아무것도 하지 않는다. 답에는 합류 토큰이 있을 수 있어 root만 읽는다.
+enable_firstboot() {
+	answers="$INSTALLER_ROOT/var/lib/orbivisor-setup"
+	if [ ! -f "$answers/action" ]; then
+		log "첫 부팅에 할 클러스터 작업이 없다"
+		return 0
+	fi
+	dir="$1/var/lib/orbivisor-firstboot"
+	mkdir -p "$dir"
+	chmod 0700 "$dir"
+	(
+		umask 077
+		for f in "$answers"/*; do
+			cat "$f" >"$dir/$(basename "$f")"
+		done
+	)
+	rm -rf "$answers"
+	cp "$CDROM/preseed/orbivisor-firstboot.sh" "$dir/run.sh"
+	cp "$CDROM/preseed/orbivisor-firstboot.service" "$1/etc/systemd/system/"
+	chmod 0644 "$1/etc/systemd/system/orbivisor-firstboot.service"
+	in-target systemctl enable orbivisor-firstboot.service
+	log "첫 부팅에 클러스터 작업을 한다: $(cat "$dir/action")"
+}
+
 main() {
 	target=$1
 	mkdir -p "$target/root"
@@ -295,6 +320,7 @@ main() {
 	step network setup_network "$target"
 	step config write_config "$target"
 	step ci-init enable_ci_init "$target"
+	step firstboot enable_firstboot "$target"
 
 	log "끝"
 }

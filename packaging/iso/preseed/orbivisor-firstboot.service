@@ -1,0 +1,15 @@
+# 설치 때 고른 클러스터 만들기·합류를 첫 부팅에 한 번 한다(계획 155). 끝나면(실패해도) 스크립트가 유닛과 답을 지운다.
+# orbivisord가 설정 오류로 못 떠도 까닭을 콘솔에 남기도록 Requires가 아니라 Wants다.
+[Unit]
+Description=Orbivisor first-boot cluster setup
+After=orbivisord.service
+Wants=orbivisord.service
+ConditionPathExists=/var/lib/orbivisor-firstboot/action
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh /var/lib/orbivisor-firstboot/run.sh
+TimeoutStartSec=20min
+
+[Install]
+WantedBy=multi-user.target
