@@ -200,7 +200,8 @@ sysctl -qw net.ipv4.ip_forward=1
 iptables -t nat -A POSTROUTING -s $NET.0/24 ! -d $NET.0/24 -j MASQUERADE
 iptables -I FORWARD -i $BR -j ACCEPT
 iptables -I FORWARD -o $BR -j ACCEPT
-dnsmasq --conf-file=/dev/null --interface=$BR --except-interface=lo --bind-interfaces --dhcp-range=$NET.50,$NET.99 \
+# 네임스페이스 안에서는 사용자·그룹을 바꿀 수 없어 root로 둔다.
+dnsmasq --user= --group= --conf-file=/dev/null --interface=$BR --except-interface=lo --bind-interfaces --dhcp-range=$NET.50,$NET.99 \
 	--dhcp-host=52:54:00:99:00:11,$NET.11 --dhcp-host=52:54:00:99:00:12,$NET.12 \
 	--dhcp-leasefile="$W/leases" --pid-file="$W/dnsmasq.pid"
 
