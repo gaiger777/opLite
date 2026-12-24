@@ -1,5 +1,5 @@
 // VM 복제(만들기 개편 CX-9): VM 메뉴·상세 머리·팔레트의 "복제"가 연다. 내용은 빠른 카드(`templates/create/CloneCard.tsx` — 조각과
-// 문구는 처음 열 때 받는다, VM 목록이 첫 화면이라)를 대화상자에 둔다. 원본은 꺼진 VM의 지금 상태나 `ready` 스냅샷이다.
+// 문구는 처음 열 때 받는다, VM 목록이 첫 화면이라)를 대화상자에 둔다. 원본은 지금 상태(켜져 있어도 된다)나 `ready` 스냅샷이다.
 import { lazy, type RefObject, Suspense } from "react";
 import { useTranslation } from "react-i18next";
 

@@ -2,7 +2,7 @@
   "vmSideCreate": {
     "clone": {
       "busy": "The VM is starting, stopping or migrating. Try again when it has settled.",
-      "current": "Current state (stopped VM only)",
+      "current": "Current state",
       "errors": {
         "exists": "A VM with this name already exists.",
         "poolNotOnNode": "That storage pool is not available on the node holding the VM.",
@@ -13,24 +13,22 @@
       "help": {
         "name": "Name of the new VM: 1–63 lowercase letters, digits or - (not at the start or end).",
         "pool": "Pool for the new disks. By default, the same pool as the source disks.",
-        "source": "What to copy. The current state works only for a stopped VM; pick a snapshot to copy a running VM as of that point."
+        "source": "What to copy. The current state works even while the VM is running: a snapshot is taken, copied, and removed afterwards. Pick an existing snapshot to copy the VM as of that point."
       },
       "name": "New VM name",
       "nicIps": "Interface {{n}} ({{network}}) IP addresses",
       "op": "Clone {{vm}} to {{name}}",
       "pool": "Storage pool for the disks",
-      "running": "The VM is not stopped. Stop it first or choose a snapshot.",
       "samePool": "Same pool as each source disk",
       "snapshot": "Snapshot {{name}}",
       "source": "Source",
       "submit": "Clone",
       "loading": "Reading the snapshots…",
       "why": {
-        "stopped": "A stopped VM — its current state",
-        "newest": "The newest ready snapshot",
-        "noSnapshot": "A running VM has no ready snapshot",
+        "current": "Takes a snapshot, copies it, removes it",
         "samePool": "The source pool works on the VM's node"
-      }
+      },
+      "note": "A snapshot is taken, copied, and removed afterwards; the VM may keep running. The new VM gets its IP addresses automatically."
     },
     "deploy": {
       "anyNode": "Not set (scheduler)",

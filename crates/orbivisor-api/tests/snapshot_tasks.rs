@@ -2169,3 +2169,171 @@ async fn lvm_snapshot_taken_but_not_resumed_is_kept() {
     assert_eq!(a.status.phase, SnapshotPhase::Ready);
     assert_eq!(position(&env, vm), Some(a.id));
 }
+
+/// 켜진 VM `web`(디스크 `root`)과 파일 없는 스토리지(계획 157)
+async fn clone_env() -> (Env, Client, Arc<FakeStorage>, Uuid) {
+    let mut env = Env::start().await;
+    let admin = env.admin().await;
+    pool_and_root(&env).await;
+    let storage = with_fake_storage(&mut env).await;
+    let vm = running_vm(&admin, "web", &["root"]).await;
+    (env, admin, storage, vm)
+}
+
+fn stored_vm(env: &Env, name: &str) -> orbivisor_types::vm::Vm {
+    env.cluster.get_by_name::<VmSpec>(name).unwrap().unwrap()
+}
+
+fn snapshots_left(env: &Env) -> usize {
+    env.cluster.list::<SnapshotSpec>().unwrap().1.len()
+}
+
+fn stored(env: &Env, task: &Value) -> Task {
+    let id = task["id"].as_str().unwrap().parse().unwrap();
+    env.cluster.get::<TaskSpec>(id).unwrap().unwrap()
+}
+
+async fn start_clone(admin: &Client, body: Value) -> Value {
+    let (status, task) = admin.post("/vms/web/clone", body).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+    task
+}
+
+/// 원본이 켜져 있든 꺼져 있든 전원은 그대로 두고 임시 스냅샷에서 복제한 뒤 스냅샷을 지운다.
+#[tokio::test]
+async fn clone_goes_through_a_temporary_snapshot_whatever_the_power() {
+    let (env, admin, storage, vm) = clone_env().await;
+    let before = env.pid(vm).await.unwrap();
+    let task = start_clone(&admin, json!({ "name": "web-2" })).await;
+    assert_eq!(task["spec"]["op"]["auto_snapshot"], true, "{task}");
+    succeeded(&admin.wait_task(&task).await);
+    assert_eq!(env.pid(vm).await.unwrap(), before);
+    assert_eq!(env.hv.snapshots(vm), vec![]);
+
+    succeeded(&admin.act("web", "stop").await);
+    let task = start_clone(&admin, json!({ "name": "web-3" })).await;
+    let done = admin.wait_task(&task).await;
+    succeeded(&done);
+    assert_eq!(stored_vm(&env, "web").spec.power, PowerState::Stopped);
+    // 두 번 모두 스냅샷 태그에서 복사했고 남은 것이 없다.
+    let sources = storage.copy_sources();
+    assert_eq!(sources.len(), 2);
+    assert!(sources.iter().all(|s| s.2.is_some()), "{sources:?}");
+    assert_eq!(snapshots_left(&env), 0);
+    assert_eq!(stored_vm(&env, "web").status.snapshot, None);
+    assert!(
+        stored(&env, &done).labels.is_empty()
+            || !stored(&env, &done)
+                .labels
+                .contains_key("orbivisor.io/clone-snapshot")
+    );
+    for name in ["web-2", "web-3"] {
+        assert_eq!(stored_vm(&env, name).spec.power, PowerState::Stopped);
+    }
+}
+
+/// 스냅샷을 찍지 못하면 원본은 그대로 돌고 아무것도 남기지 않는다.
+#[tokio::test]
+async fn failed_clone_leaves_the_source_alone() {
+    let (env, admin, storage, vm) = clone_env().await;
+    succeeded(&admin.act("web", "stop").await);
+    let root = env
+        .cluster
+        .get_by_name::<VolumeSpec>("root")
+        .unwrap()
+        .unwrap();
+    storage.fail_snapshot_create(root.id);
+    let task = start_clone(&admin, json!({ "name": "web-2" })).await;
+    let done = admin.wait_task(&task).await;
+    assert_eq!(done["status"]["state"], "failed", "{done}");
+    assert_eq!(snapshots_left(&env), 0);
+    assert!(
+        env.cluster
+            .get_by_name::<VmSpec>("web-2")
+            .unwrap()
+            .is_none()
+    );
+    succeeded(&admin.act("web", "start").await);
+    assert!(env.pid(vm).await.is_some());
+}
+
+/// 복사 도중 orbivisord가 멈추면 다시 시작할 때 임시 스냅샷·복사하던 볼륨은 지워진다.
+#[tokio::test]
+async fn interrupted_clone_is_settled_at_startup() {
+    let (mut env, admin, storage, _) = clone_env().await;
+    storage.pause();
+    let task = start_clone(&admin, json!({ "name": "web-2" })).await;
+    storage.reached().await;
+    env.stop_runner().await;
+    assert_eq!(snapshots_left(&env), 1);
+    storage.resume();
+    env.start_runner_with(storage.clone()).await;
+    let done = admin.wait_task(&task).await;
+    assert_eq!(done["status"]["state"], "failed", "{done}");
+    assert_eq!(snapshots_left(&env), 0);
+    let (_, volumes) = env.cluster.list::<VolumeSpec>().unwrap();
+    assert_eq!(volumes.len(), 1);
+}
+
+/// 노드가 죽은 사이 리더가 실패로 끝낸 Task의 임시 스냅샷도 지운다.
+#[tokio::test]
+async fn clones_failed_elsewhere_are_settled() {
+    let (mut env, admin, storage, vm) = clone_env().await;
+    succeeded(&snapshot(&admin, "web", json!({ "name": "left", "memory": false })).await);
+    let left = get(&env, vm, "left").id;
+    env.stop_runner().await;
+    let mut task: Task = Resource::new(
+        "",
+        TaskSpec {
+            op: TaskOp::VmClone {
+                name: "web-2".into(),
+                snapshot: None,
+                pool: None,
+                linked: None,
+                overrides: None,
+                auto_snapshot: true,
+            },
+            target: vm,
+            node: env.node,
+        },
+    );
+    task.name = task.id.to_string();
+    task.labels
+        .insert("orbivisor.io/clone-snapshot".into(), left.to_string());
+    env.cluster.create(&task).await.unwrap();
+    let failed = TaskStatus {
+        state: TaskState::Failed,
+        ..TaskStatus::default()
+    };
+    env.cluster
+        .update_status::<TaskSpec>(task.id, &failed)
+        .await
+        .unwrap();
+    env.start_runner_with(storage).await;
+    for _ in 0..500 {
+        if snapshots_left(&env) == 0 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert_eq!(stored_vm(&env, "web").status.phase, VmPhase::Running);
+    assert_eq!(snapshots_left(&env), 0);
+}
+
+/// 옛 노드가 있으면 켜진 VM은 거절하고 꺼진 VM은 앞처럼 지금 상태에서 복제한다.
+#[tokio::test]
+async fn clone_without_the_feature_needs_a_stopped_vm() {
+    let (env, admin, storage, _) = clone_env().await;
+    env.without_feature(orbivisor_types::node::CLONE_SNAPSHOT)
+        .await;
+    let (status, body) = admin
+        .post("/vms/web/clone", json!({ "name": "web-2" }))
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "cluster_upgrading");
+    succeeded(&admin.act("web", "stop").await);
+    let task = start_clone(&admin, json!({ "name": "web-2" })).await;
+    assert!(task["spec"]["op"].get("auto_snapshot").is_none(), "{task}");
+    succeeded(&admin.wait_task(&task).await);
+    assert!(storage.copy_sources()[0].2.is_none());
+}

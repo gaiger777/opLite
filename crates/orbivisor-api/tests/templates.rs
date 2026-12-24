@@ -138,6 +138,7 @@ fn deploy(name: &str, linked: Option<bool>, overrides: Option<CloneOverrides>) -
         pool: None,
         linked,
         overrides: overrides.map(Box::new),
+        auto_snapshot: false,
     }
 }
 

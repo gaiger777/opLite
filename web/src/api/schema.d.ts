@@ -13293,7 +13293,7 @@ export interface components {
             pool?: string | null;
             /** @description 새 VM에 virtio-scsi 컨트롤러를 둔다(계획 88 — 원본에 없어도) */
             scsi_controller?: boolean;
-            /** @description 복제할 스냅샷(이름이나 id). 없으면 꺼진 VM의 지금 상태에서 복제한다. */
+            /** @description 복제할 스냅샷(이름이나 id). 없으면 지금 상태다: 켜져 있든 꺼져 있든 임시 스냅샷을 찍어 거기서 복제하고 지운다(계획 157). */
             snapshot?: string | null;
             /** @description 만든 뒤 켠다. 놓을 노드가 없으면 꺼진 채 만들고 Task 경고를 남긴다. */
             start?: boolean;
@@ -35077,6 +35077,8 @@ export interface components {
             /** Format: int64 */
             size_bytes: number;
         } | {
+            /** @description 임시 스냅샷을 찍어 거기서 복제하고 지운다(계획 157 — 원본의 전원과 상관없다). 거짓이면 쓰지 않는다. */
+            auto_snapshot?: boolean;
             /** @enum {string} */
             kind: "vm-clone";
             /**

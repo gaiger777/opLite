@@ -512,3 +512,5 @@
 1 5241cb8c5b1878a85b9ffcdcbfa694051b02880192ec287f9bb87b3ed66ce456
 # 계획 154: 강제 차단 방법 pdu(FenceMethod·FenceKind — 모든 노드가 기능 pdu-fence를 알 때만 저장) → 같은 번호
 1 a377af3d523e2b57440d7b77161274e31fb50eb5b66ff6e9bcf5fd0c66db13c1
+# 계획 157: Task vm-clone의 auto_snapshot(모든 노드가 기능 clone-snapshot을 알 때만 저장) → 같은 번호
+1 4b8ca788af51833ae8e4697787cf6044ff24604864dfe483d7ca9a4fa88e06c5

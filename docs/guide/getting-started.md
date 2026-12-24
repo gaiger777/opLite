@@ -31,7 +31,7 @@ cargo run -p orbivisorctl -- vm create web --memory 512 --disk root --nic user -
 cargo run -p orbivisorctl -- vm console web            # 출력된 vnc:// 주소를 VNC 뷰어로 연다
 cargo run -p orbivisorctl -- vm snapshot create web before --description "업데이트 전"   # 실행 중이면 메모리 포함(--no-memory: 디스크만)
 cargo run -p orbivisorctl -- vm snapshot list web      # 나무 모양, 현재 위치 *
-cargo run -p orbivisorctl -- vm clone web web-copy --snapshot before   # 스냅샷에서 새 VM(꺼진 VM은 --snapshot 없이 지금 상태)
+cargo run -p orbivisorctl -- vm clone web web-copy   # 지금 상태에서 새 VM(켜져 있어도 된다, --snapshot before: 그 스냅샷에서)
 cargo run -p orbivisorctl -- vm snapshot revert web before
 cargo run -p orbivisorctl -- vm snapshot delete web before
 cargo run -p orbivisorctl -- vm snapshot schedule web --every daily --keep 7   # 예약 스냅샷(--memory, 끄기 --off)

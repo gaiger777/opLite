@@ -31,15 +31,16 @@ use orbivisor_types::node::{
     AI_ASSISTANT, AI_LOG_TOOLS, AI_MCP_CLIENT, AI_MCP_SERVER, AI_OPENAI_COMPATIBLE, ALERT_SAFETY,
     ALERT_SILENCE, API_TOKEN_POLICY, AUDIT_CHAIN, AUDIT_HARDENING, BACKUP_API, CAPACITY_FORECAST,
     CEPH_CRUSH_TOPOLOGY, CEPH_KEY_ROTATION, CEPH_LIFECYCLE, CEPH_MAINTENANCE, CEPH_POOL_CHANGE,
-    CEPH_POOL_POLICY, CLUSTER_UPGRADE, CONFIDENTIAL_VM, DEPLOY_GPUS, DISK_ENCRYPTION, DISK_MOVE,
-    DPM, ENCRYPTED_DISK_MOVE, FEATURES, FOLDER_HOSTS, FOLDER_WORKSPACES, FREE_PAGE_REPORTING, GPU,
-    GPU_DEFAULT_POLICY, GUEST_AGENT_UPDATE, GUEST_TOOLS, GUEST_TOOLS_INJECT, GUEST_TOOLS_RERUN,
-    HA_FLAP, HA_LIVE_ENABLE, HARDENED_VM, HARDWARE_HEALTH, HOST_RESERVE, HOST_TRUST, IMAGE_LIBRARY,
-    KERNEL_IPAM, LICENSE_KEYS, LIVE_NIC_IP, LOCKDOWN, LOGIN_POLICY, METRICS_STREAM,
-    MIGRATE_MACHINE_PIN, NETWORK_ZONES, NIC_ALLOWED_ADDRESSES, NIC_MULTIQUEUE, NODE_LOGS, OVN_CA,
-    PDU_FENCE, PDU_POWER, POOL_IMPORT_FILES, POWER_METRICS, RECOVERY_CHECK, RESTORE_RUNNING_ON,
-    ROUTER_POLICIES, RULE_BUILDER, SDN_BUILTIN, SECURITY_ADVISORIES, SHARED_DISKS, SINGLE_VOTER,
-    SPACES_ONLY, STATE_BACKUP, UPDATE_BUNDLES, USAGE_ENERGY, VM_BATCH, VM_SERIAL_LOG, VOLUME_WIPE,
+    CEPH_POOL_POLICY, CLONE_SNAPSHOT, CLUSTER_UPGRADE, CONFIDENTIAL_VM, DEPLOY_GPUS,
+    DISK_ENCRYPTION, DISK_MOVE, DPM, ENCRYPTED_DISK_MOVE, FEATURES, FOLDER_HOSTS,
+    FOLDER_WORKSPACES, FREE_PAGE_REPORTING, GPU, GPU_DEFAULT_POLICY, GUEST_AGENT_UPDATE,
+    GUEST_TOOLS, GUEST_TOOLS_INJECT, GUEST_TOOLS_RERUN, HA_FLAP, HA_LIVE_ENABLE, HARDENED_VM,
+    HARDWARE_HEALTH, HOST_RESERVE, HOST_TRUST, IMAGE_LIBRARY, KERNEL_IPAM, LICENSE_KEYS,
+    LIVE_NIC_IP, LOCKDOWN, LOGIN_POLICY, METRICS_STREAM, MIGRATE_MACHINE_PIN, NETWORK_ZONES,
+    NIC_ALLOWED_ADDRESSES, NIC_MULTIQUEUE, NODE_LOGS, OVN_CA, PDU_FENCE, PDU_POWER,
+    POOL_IMPORT_FILES, POWER_METRICS, RECOVERY_CHECK, RESTORE_RUNNING_ON, ROUTER_POLICIES,
+    RULE_BUILDER, SDN_BUILTIN, SECURITY_ADVISORIES, SHARED_DISKS, SINGLE_VOTER, SPACES_ONLY,
+    STATE_BACKUP, UPDATE_BUNDLES, USAGE_ENERGY, VM_BATCH, VM_SERIAL_LOG, VOLUME_WIPE,
 };
 use serde_json::Value;
 
@@ -162,6 +163,8 @@ const MIXED_CHECKED: &[&str] = &[
     UPDATE_BUNDLES,
     // 계획 154: 강제 차단 방법 `pdu` 저장이 섞인 판에서 409(콘센트 매핑을 보기 전에)
     PDU_FENCE,
+    // 계획 157: 켜진 VM의 복제(`auto_snapshot`)가 섞인 판에서 409
+    CLONE_SNAPSHOT,
 ];
 
 /// 저장소 개발 키로 서명한 노드 기준 `opl2` 키(1년)
@@ -744,6 +747,7 @@ async fn rolling_upgrade_from_the_previous_build() {
     let license_keys_is_new = new.contains(&LICENSE_KEYS);
     let pdu_power_is_new = new.contains(&PDU_POWER);
     let pdu_fence_is_new = new.contains(&PDU_FENCE);
+    let clone_snapshot_is_new = new.contains(&CLONE_SNAPSHOT);
     let api_token_policy_is_new = new.contains(&API_TOKEN_POLICY);
     let disk_move_is_new = new.contains(&DISK_MOVE);
     let shared_disks_is_new = new.contains(&SHARED_DISKS);
@@ -1296,6 +1300,19 @@ async fn rolling_upgrade_from_the_previous_build() {
                     "address": "192.0.2.10", "protocol": "snmp",
                     "read": { "user": "orbi", "password": "authpass1", "priv_password": "privpass1" }
                 }}),
+            )
+            .await;
+            assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");
+            assert_eq!(body["code"], "cluster_upgrading", "{step}: {body}");
+        }
+        if i + 1 < nodes.len() && clone_snapshot_is_new {
+            // 섞인 판: 옛 노드는 `auto_snapshot`이 든 복제 Task를 풀지 못하므로 새 노드가 켜진 VM의 복제를 409 `cluster_upgrading`으로
+            // 거절한다(계획 157).
+            let (status, body) = post_api(
+                &nodes[i],
+                &token,
+                "/vms/web/clone",
+                serde_json::json!({ "name": "web-live" }),
             )
             .await;
             assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");

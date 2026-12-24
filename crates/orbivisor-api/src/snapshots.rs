@@ -97,7 +97,7 @@ pub struct DiskReserve {
 pub struct CloneRequest {
     /// 새 VM의 이름
     pub name: String,
-    /// 복제할 스냅샷(이름이나 id). 없으면 꺼진 VM의 지금 상태에서 복제한다.
+    /// 복제할 스냅샷(이름이나 id). 없으면 지금 상태다: 켜져 있든 꺼져 있든 임시 스냅샷을 찍어 거기서 복제하고 지운다(계획 157).
     pub snapshot: Option<String>,
     /// 새 디스크를 둘 풀. 없으면 원본 볼륨마다 그 볼륨의 풀이다.
     pub pool: Option<String>,
@@ -1230,16 +1230,18 @@ pub async fn clone_vm(
             check_ready(&snapshot)?;
             (Some(snapshot.id), snapshot.spec.vm_spec)
         }
-        None if !is_stopped(&vm) => {
-            return Err(ApiError::conflict(
-                "vm_running",
-                format!(
-                    "VM {:?} is running; stop it or clone from a snapshot",
-                    vm.name
-                ),
-            ));
-        }
         None => (None, vm.spec.clone()),
+    };
+    // 스냅샷을 고르지 않았으면 전원과 상관없이 임시 스냅샷을 찍어 거기서 복제한다(계획 157). 템플릿은 스냅샷이 없고 늘 꺼져
+    // 있다. 스냅샷을 찍을 수 없는 VM(raw 디스크, 로컬 디스크 복제 중, 옛 노드가 있음)도 꺼져 있으면 지금 상태에서 복제한다.
+    let auto_snapshot = if snapshot.is_some() || vm.spec.template {
+        false
+    } else {
+        match check_auto_snapshot(&state, &vm) {
+            Ok(()) => true,
+            Err(_) if is_stopped(&vm) => false,
+            Err(e) => return Err(e),
+        }
     };
     if req.linked == Some(true) && (!vm.spec.template || snapshot.is_some()) {
         return Err(ApiError::bad_request(LINKED_ONLY_FROM_TEMPLATES));
@@ -1414,12 +1416,20 @@ pub async fn clone_vm(
         pool: req.pool,
         linked: req.linked,
         overrides: overrides.map(Box::new),
+        auto_snapshot,
     };
     let mut task = create_task(&state.cluster, op, vm.id, node).await?;
     // 요청한 주체(VM 쓰기 권한)가 준 값이다.
     crate::volumes::public_task(&mut task, true);
     audit.detail(detail);
     Ok((StatusCode::ACCEPTED, Json(task)))
+}
+
+/// 복제가 쓸 임시 스냅샷(메모리 없음)을 찍을 수 있는지
+fn check_auto_snapshot(state: &AppState, vm: &Vm) -> Result<(), ApiError> {
+    require_feature(&state.cluster, orbivisor_types::node::CLONE_SNAPSHOT)?;
+    crate::shared_disks::refuse_shared(vm, "cloning")?;
+    plan_create(state, vm, Some(false), false).map(|_| ())
 }
 
 /// 원본 스펙 `spec`에 적용할 배포 요청의 덮어쓰기(계획 58 §6). 바꾸는 것이 없으면 `None`(계획 57과 같은 Task). `node`는 있어야 하고(400) 위트니스가

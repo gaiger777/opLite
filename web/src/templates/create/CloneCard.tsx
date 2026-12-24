@@ -1,5 +1,5 @@
 // VM 복제 빠른 카드(만들기 개편 CX-9, 설계 §10 줄 37 — 동작에 붙음): 이름은 `<VM>-clone`(겹치지 않게)으로 채워 있고 Enter 한 번이면
-// 복제한다. 원본은 자동(꺼진 VM은 지금 상태, 켜진 VM은 최근 준비된 스냅샷), 풀은 자동(원본 디스크의 풀을 복제 Task가 도는 노드에서
+// 복제한다. 원본은 지금 상태(켜져 있어도 된다 — 서버가 임시 스냅샷을 찍어 복제하고 지운다, 계획 157)나 고른 스냅샷, 풀은 자동(원본 디스크의 풀을 복제 Task가 도는 노드에서
 // 쓸 수 있으면 "원본과 같은 풀" — 요청은 `pool: null` 그대로, 아니면 그 노드에서 여유가 가장 큰 풀). 둘 다 칩을 누르면 고른다.
 // "자세히…"는 SDN 주소·CPU 모델·NUMA 칸을 카드 안에 펼친다. 요청은 옛 대화상자 그대로(`POST /vms/{key}/clone`).
 import { useState } from "react";
@@ -24,7 +24,7 @@ import { ipsOverride, ipamNetworkNamed } from "@/sdn/ips";
 import { choosablePoolsOn } from "@/storage/pools";
 import { usePoolNodes } from "@/storage/usePoolNodes";
 import { trackTask } from "@/tasks/tasks";
-import { isBusy, isStopped } from "@/vms/actions";
+import { isBusy } from "@/vms/actions";
 import { validName } from "@/vms/form";
 import { cloneNode } from "@/vms/VmCloneDialog";
 
@@ -82,8 +82,6 @@ export function CloneCard({ vm, onClose }: { vm: Vm; onClose(): void }) {
   const ready = (snapshots.data ?? [])
     .filter((s) => s.spec.vm === vm.id && s.status.phase === "ready")
     .sort((a, b) => (a.id < b.id ? 1 : -1));
-  const stopped = isStopped(vm);
-  const autoSource = stopped ? CURRENT : (ready[0]?.id ?? CURRENT);
   // 놓인 노드가 없을 때만 접속한 노드(whoami)가 필요하다.
   const serving = useOptionalPrincipal()?.node?.id;
   // 노드를 정할 때까지는(목록을 읽는 중) 풀을 보이지 않는다.
@@ -94,7 +92,7 @@ export function CloneCard({ vm, onClose }: { vm: Vm; onClose(): void }) {
   // 서버는 시작·정지 중인 VM을 복제하지 않는다(vm_busy).
   const busy = isBusy(vm);
 
-  const sourceOf = (v: CloneValues) => v.source ?? autoSource;
+  const sourceOf = (v: CloneValues) => v.source ?? CURRENT;
   const specOf = (v: CloneValues) =>
     ready.find((s) => s.id === sourceOf(v))?.spec.vm_spec ?? vm.spec;
   /** 자동 풀: 원본 디스크의 풀을 그 노드에서 쓸 수 있으면 같은 풀(""), 아니면 여유가 가장 큰 풀 */
@@ -123,9 +121,6 @@ export function CloneCard({ vm, onClose }: { vm: Vm; onClose(): void }) {
     const source = sourceOf(v);
     if (busy) {
       return t("vmSideCreate.clone.busy");
-    }
-    if (source === CURRENT && !stopped) {
-      return t("vmSideCreate.clone.running");
     }
     // 고른 스냅샷이 사라졌거나 ready가 아니게 되었다. 다른 것으로 바꾸지 않고 다시 고르게 한다.
     if (source !== CURRENT && !ready.some((s) => s.id === source)) {
@@ -168,7 +163,7 @@ export function CloneCard({ vm, onClose }: { vm: Vm; onClose(): void }) {
         fields={(v, set) => {
           const spec = specOf(v);
           const sdn = sdnOf(v);
-          const why = blocked(v);
+          const why = blocked(v) ?? (sourceOf(v) === CURRENT ? t("vmSideCreate.clone.note") : null);
           // 전용 CPU·hugepages 원본을 `vm.dedicated` 없이 복제하면 서버가 거절한다: 배치 칸을 미리 펼친다(리뷰 1 웹 M3).
           const open = more || (usesHostResources(spec) && !perms.anywhere("vm.dedicated"));
           return (
@@ -249,16 +244,7 @@ export function CloneCard({ vm, onClose }: { vm: Vm; onClose(): void }) {
               id: "source",
               label: t("vmSideCreate.clone.source"),
               value: gone ? t("vmSideCreate.clone.goneOption") : sourceText(source),
-              why:
-                v.source === null
-                  ? t(
-                      stopped
-                        ? "vmSideCreate.clone.why.stopped"
-                        : ready[0]
-                          ? "vmSideCreate.clone.why.newest"
-                          : "vmSideCreate.clone.why.noSnapshot",
-                    )
-                  : undefined,
+              why: v.source === null ? t("vmSideCreate.clone.why.current") : undefined,
               field: (
                 <Field
                   id="clone-source"

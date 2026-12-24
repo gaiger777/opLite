@@ -34,6 +34,9 @@ impl ResourceSpec for TaskSpec {
     type Status = TaskStatus;
 }
 
+/// 복제 Task가 임시 스냅샷을 만들기 전에 적는 그 id(계획 157): 끊기면 지운다.
+pub const CLONE_SNAPSHOT_LABEL: &str = "orbivisor.io/clone-snapshot";
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "kebab-case", tag = "kind", deny_unknown_fields)]
@@ -116,6 +119,10 @@ pub enum TaskOp {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
         overrides: Option<Box<CloneOverrides>>,
+        /// 임시 스냅샷을 찍어 거기서 복제하고 지운다(계획 157 — 원본의 전원과 상관없다). 거짓이면 쓰지 않는다.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        #[cfg_attr(feature = "openapi", schema(default))]
+        auto_snapshot: bool,
     },
     /// 실행 중인 대상 VM을 `node`로 라이브 마이그레이션한다. 원본 노드(VM의 `spec.node`)에서 돈다.
     /// 노드 로컬 풀의 디스크는 `node`에 새로 만들어 복사한다.
@@ -745,6 +752,17 @@ impl TaskOp {
             } => sha512.is_some() || checksum_url.is_some() || template.is_some(),
             _ => false,
         }
+    }
+
+    /// 임시 스냅샷에서 복제(계획 157, `node::CLONE_SNAPSHOT`)를 모르는 노드가 풀지 못하는 Task인지
+    pub fn needs_clone_snapshot(&self) -> bool {
+        matches!(
+            self,
+            TaskOp::VmClone {
+                auto_snapshot: true,
+                ..
+            }
+        )
     }
 
     /// vTPM 기능(계획 59, `node::VTPM`)을 모르는 노드가 풀지 못하는 Task인지
@@ -1430,6 +1448,7 @@ mod tests {
             pool: Some("fast".into()),
             linked: None,
             overrides: None,
+            auto_snapshot: false,
         };
         let json = serde_json::to_value(&op).unwrap();
         assert_eq!(
@@ -1448,6 +1467,7 @@ mod tests {
             pool: None,
             linked: None,
             overrides: None,
+            auto_snapshot: false,
         };
         let json = serde_json::to_value(&op).unwrap();
         assert_eq!(serde_json::from_value::<TaskOp>(json).unwrap(), op);
@@ -2159,6 +2179,26 @@ mod tests {
     }
 
     #[test]
+    fn auto_snapshot_clone_round_trips_and_needs_its_feature() {
+        let op = |auto_snapshot| TaskOp::VmClone {
+            name: "web-2".into(),
+            snapshot: None,
+            pool: None,
+            linked: None,
+            overrides: None,
+            auto_snapshot,
+        };
+        let json = serde_json::to_value(op(true)).unwrap();
+        assert_eq!(json["auto_snapshot"], true);
+        assert_eq!(serde_json::from_value::<TaskOp>(json).unwrap(), op(true));
+        assert!(op(true).needs_clone_snapshot());
+        // 옛 노드가 읽는 모양 그대로다.
+        let old = serde_json::to_value(op(false)).unwrap();
+        assert!(old.get("auto_snapshot").is_none());
+        assert!(!op(false).needs_clone_snapshot());
+    }
+
+    #[test]
     fn template_fields_round_trip_and_need_templates() {
         let clone = TaskOp::VmClone {
             name: "web-1".into(),
@@ -2170,6 +2210,7 @@ mod tests {
                 start: true,
                 ..CloneOverrides::default()
             })),
+            auto_snapshot: false,
         };
         let json = serde_json::to_value(&clone).unwrap();
         assert_eq!(json["linked"], true);
@@ -2185,6 +2226,7 @@ mod tests {
             pool: None,
             linked: Some(false),
             overrides: None,
+            auto_snapshot: false,
         };
         assert!(full.needs_templates());
 
