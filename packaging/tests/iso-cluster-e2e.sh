@@ -1,11 +1,13 @@
 #!/bin/bash
-# 설치 ISO의 응답 파일 경로와 클러스터 만들기·합류(계획 155)를 KVM으로 끝까지 본다.
+# 설치 ISO의 응답 파일 경로와 클러스터 만들기·합류(계획 155)를 QEMU로 끝까지 본다.
 #   1. 응답 파일(cluster=init)로 node1 설치 → 첫 부팅이 새 클러스터를 만든다 → 디스크에서 관리자 비밀번호 파일을 읽는다
 #   2. 응답 파일(cluster=join)로 node2 설치 — 설치 화면이 묻는 합류 URL을 키보드로 넣는다 → 첫 부팅이 합류한다
 #   3. 두 노드 online, 디스크에 합류 토큰·답이 남지 않음
-# 쓰는 법: sudo packaging/tests/iso-cluster-e2e.sh <netinst.iso> <orbivisor_*_amd64.deb> <orbivisorctl> <작업 디렉터리>
-# x86_64 Linux root. 필요: KVM, qemu-system-x86, qemu-utils, xorriso, dnsmasq-base, iptables, lvm2, jq, openssl, python3.
-# 호스트에 브리지 orbe2e(10.99.0.1/24)와 NAT 규칙을 만들고 끝나면 지운다. nbd0을 쓴다. 15분쯤 걸린다.
+# 쓰는 법: packaging/tests/iso-cluster-e2e.sh <netinst.iso> <orbivisor_*_amd64.deb> <orbivisorctl> <작업 디렉터리>
+# Linux root(sudo). 필요: qemu-system-x86, qemu-utils, xorriso, dnsmasq-base, iptables, e2fsprogs(debugfs), jq, openssl, python3.
+# 브리지 orbe2e(10.99.0.1/24)와 NAT 규칙을 만들고 끝나면 지운다. KVM이면 15분쯤 걸린다.
+# KVM이 없으면(다른 아키텍처도) TCG로 돌고 기다리는 시간을 E2E_SLOW배(기본 8)로 늘린다. E2E_MEM: 노드 메모리(MiB, 기본 3072).
+# root 없이: pasta --config-net --no-map-gw -- packaging/tests/iso-cluster-e2e.sh ...(사용자·네트워크 네임스페이스 안의 root)
 set -euo pipefail
 
 NETINST=$1 DEB=$2 CTL=$3 W=$4
@@ -13,6 +15,11 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 BR=orbe2e NET=10.99.0
 export ORBIVISOR_CONFIG="$W/orbivisorctl.json"
 mkdir -p "$W"
+if [ -w /dev/kvm ] && [ "$(uname -m)" = x86_64 ]; then
+	ACCEL=(-accel kvm -cpu host) SLOW=1
+else
+	ACCEL=(-accel "tcg,thread=multi,tb-size=256" -cpu max) SLOW=${E2E_SLOW:-8}
+fi
 
 step() { echo "== $(date +%T) $*"; }
 die() {
@@ -22,20 +29,30 @@ die() {
 
 # mon <node> shot <png> | key <키...> | type <글자>: QEMU 모니터
 mon() {
-	python3 -I - "$W/$1.mon" "${@:2}" <<'EOF'
-import socket, sys, time
+	python3 -I - "$SLOW" "$W/$1.mon" "${@:2}" <<'EOF'
+import socket, struct, sys, time, zlib
 s = socket.socket(socket.AF_UNIX)
+slow = int(sys.argv.pop(1))
 s.connect(sys.argv[1])
 time.sleep(0.2)
 def cmd(c):
     s.sendall((c + "\n").encode())
-    time.sleep(0.1)
+    time.sleep(0.1 * slow)
 KEYS = {":": "shift-semicolon", "/": "slash", "?": "shift-slash", "=": "equal", "&": "shift-7",
         "-": "minus", "_": "shift-minus", ".": "dot"}
 what, args = sys.argv[2], sys.argv[3:]
 if what == "shot":
-    cmd("screendump " + args[0] + " -f png")
-    time.sleep(1)
+    # QEMU가 PNG 없이 빌드됐을 수 있어 PPM으로 받아 바꾼다.
+    ppm = args[0] + ".ppm"
+    cmd("screendump " + ppm)
+    time.sleep(slow)
+    _, size, _, rgb = open(ppm, "rb").read().split(b"\n", 3)
+    w, h = map(int, size.split())
+    chunk = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d))
+    rows = b"".join(b"\0" + rgb[y * w * 3:(y + 1) * w * 3] for y in range(h))
+    with open(args[0], "wb") as f:
+        f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+                + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
 elif what == "key":
     for k in args:
         cmd("sendkey " + k)
@@ -51,16 +68,13 @@ running() { [ -f "$W/$1.pid" ] && kill -0 "$(cat "$W/$1.pid")" 2>/dev/null; }
 
 # save_journal <node>: 실패한 까닭을 볼 수 있게 첫 부팅·orbivisord 저널을 남긴다(아티팩트는 공개라 토큰은 가린다).
 save_journal() {
-	mount_disk "$1" &&
+	read_disk "$1" &&
 		journalctl -D "$W/mnt/var/log/journal" -u orbivisor-firstboot -u orbivisord --no-pager |
 		sed 's/oplj_[A-Za-z0-9_-]*/oplj_***/g' >"$W/$1-journal.log"
-	unmount_disk "$1"
 }
 
 cleanup() {
 	local code=$?
-	unmount_disk node1 || true
-	unmount_disk node2 || true
 	for n in node1 node2; do
 		if running $n; then
 			mon $n shot "$W/$n-last.png" || true
@@ -88,16 +102,16 @@ start() {
 	ip tuntap add dev "$BR$i" mode tap 2>/dev/null || true
 	ip link set "$BR$i" master $BR up
 	rm -f "$W/$n.pid"
-	qemu-system-x86_64 -enable-kvm -cpu host -m 3072 -smp 2 -drive "file=$W/$n.qcow2,if=virtio" \
+	qemu-system-x86_64 "${ACCEL[@]}" -m "${E2E_MEM:-3072}" -smp 2 -drive "file=$W/$n.qcow2,if=virtio" \
 		-netdev "tap,id=n0,ifname=$BR$i,script=no,downscript=no" -device "virtio-net-pci,netdev=n0,mac=52:54:00:99:00:1$i" \
 		-monitor "unix:$W/$n.mon,server,nowait" -display none -daemonize -pidfile "$W/$n.pid" "$@"
 }
 
 # wait_exit <node> <초>: QEMU가 끝날 때까지(설치가 끝나면 전원을 끈다)
 wait_exit() {
-	local end=$((SECONDS + $2))
+	local end=$((SECONDS + $2 * SLOW))
 	while running "$1"; do
-		[ $SECONDS -lt $end ] || die "$1 이 $2 초 안에 꺼지지 않았다($1-last.png)"
+		[ $SECONDS -lt $end ] || die "$1 이 $(($2 * SLOW))초 안에 꺼지지 않았다($1-last.png)"
 		sleep 5
 	done
 }
@@ -122,24 +136,41 @@ answer() {
 	qemu-img create -q -f qcow2 "$W/$n.qcow2" 20G
 }
 
-# mount_disk·unmount_disk <node>: 꺼진 노드의 루트를 $W/mnt에 읽기 전용으로 붙인다.
-mount_disk() {
-	modprobe nbd max_part=8
-	qemu-nbd -r -c /dev/nbd0 "$W/$1.qcow2"
-	udevadm settle
-	partprobe /dev/nbd0 || true
-	vgchange -qq -ay "$1-vg"
-	mkdir -p "$W/mnt"
-	mount -o ro,noload "/dev/$1-vg/root" "$W/mnt"
-}
-unmount_disk() {
-	mountpoint -q "$W/mnt" || return 0
-	umount "$W/mnt"
-	vgchange -qq -an "$1-vg"
-	qemu-nbd -d /dev/nbd0 >/dev/null
+# root_offset <raw>: LVM 파티션(MBR)의 메타데이터에서 LV root가 시작하는 바이트 자리를 찾는다.
+root_offset() {
+	python3 -I - "$1" "$(sfdisk -J "$1" | jq '[.partitiontable.partitions[] | select(.type == "8e")][0].start * 512')" <<'EOF'
+import re, struct, sys
+pv = int(sys.argv[2])
+with open(sys.argv[1], "rb") as f:
+    f.seek(pv + 4096)
+    header = f.read(512)
+    assert header[4:20] == b" LVM2 x[5A%r0N*>", "LVM 메타데이터가 없다"
+    offset, size = struct.unpack_from("<QQ", header, 40)
+    f.seek(pv + 4096 + offset)
+    text = f.read(size).decode()
+extent = int(re.search(r"extent_size = (\d+)", text)[1])
+pe_start = int(re.search(r"pe_start = (\d+)", text)[1])
+root = text[re.search(r"\n\s*root \{", text).start():]
+first = int(re.search(r'stripes = \[\s*"pv0", (\d+)', root)[1])
+print(pv + (pe_start + first * extent) * 512)
+EOF
 }
 
-# check_clean <node>: 붙인 디스크에 답·유닛·합류 토큰이 남지 않았고, 설치 로그의 단계가 모두 끝났다.
+# read_disk <node>: 꺼진 노드의 루트에서 볼 디렉터리를 $W/mnt로 꺼낸다(호스트에 붙이지 않는다). $ROOTFS는 debugfs가 읽는 자리.
+read_disk() {
+	rm -rf "${W:?}/mnt"
+	mkdir -p "$W/mnt/var"
+	qemu-img convert -O raw "$W/$1.qcow2" "$W/$1.raw"
+	ROOTFS="$W/$1.raw?offset=$(root_offset "$W/$1.raw")"
+	debugfs -f - "$ROOTFS" >"$W/$1-debugfs.log" 2>&1 <<EOF
+rdump /etc /root $W/mnt
+rdump /var/log /var/lib $W/mnt/var
+EOF
+	# 꺼내지 못했는데 "남은 것이 없다"로 보지 않게
+	[ -s "$W/mnt/root/orbivisor-setup.log" ] && [ -s "$W/mnt/etc/fstab" ] && [ -d "$W/mnt/var/lib/dpkg" ] && [ -d "$W/mnt/var/log/journal" ]
+}
+
+# check_clean <node>: 꺼낸 디스크에 답·유닛·합류 토큰이 남지 않았고, 설치 로그의 단계가 모두 끝났다.
 check_clean() {
 	[ ! -e "$W/mnt/var/lib/orbivisor-firstboot" ] || die "$1: 첫 부팅 답이 남았다"
 	[ ! -e "$W/mnt/etc/systemd/system/orbivisor-firstboot.service" ] || die "$1: 첫 부팅 유닛이 남았다"
@@ -151,7 +182,7 @@ check_clean() {
 
 # until_ok <초> <설명> <명령...>
 until_ok() {
-	local end=$((SECONDS + $1)) what=$2
+	local end=$((SECONDS + $1 * SLOW)) what=$2
 	shift 2
 	until "$@" >/dev/null 2>&1; do
 		[ $SECONDS -lt $end ] || die "$what: 시간 안에 되지 않았다"
@@ -176,29 +207,29 @@ dnsmasq --conf-file=/dev/null --interface=$BR --except-interface=lo --bind-inter
 step "node1 설치(cluster=init)"
 answer node1 'd-i orbivisor/cluster select init' 'd-i orbivisor/cluster-name string e2e' 'd-i orbivisor/sdn boolean false'
 start node1 1 -cdrom "$W/node1.iso" -boot d -no-reboot
-sleep 10
+sleep $((10 * SLOW))
 mon node1 key ret # 부트 메뉴는 시한 없이 기다린다
-sleep 40
+sleep $((40 * SLOW))
 mon node1 shot "$W/node1-install.png"
 wait_exit node1 1500
 
 step "node1 첫 부팅"
 start node1 1
 until_ok 300 "node1 API" curl -fsk "https://$NET.11:8006/api/v1/cluster/ca"
-sleep 20
+sleep $((20 * SLOW))
 mon node1 shot "$W/node1-console.png"
 mon node1 cmd system_powerdown
 wait_exit node1 300
-mount_disk node1
+read_disk node1 || die "node1 디스크를 읽지 못했다(node1-debugfs.log)"
 check_clean node1
 out="$W/mnt/root/orbivisor-cluster-init.txt"
-[ "$(stat -c '%a %u' "$out")" = "600 0" ] || die "비밀번호 파일 권한: $(stat -c '%a %u' "$out")"
+owner=$(debugfs -R 'stat /root/orbivisor-cluster-init.txt' "$ROOTFS" 2>/dev/null | tr -s ' ')
+grep -q 'Mode: 0600 ' <<<"$owner" && grep -q '^User: 0 ' <<<"$owner" || die "비밀번호 파일 권한: $owner"
 sed -n 's/^admin password (shown only once): //p' "$out" >"$W/admin-password"
 fp=$(sed -n 's/^CA fingerprint: //p' "$out")
 password=$(cat "$W/admin-password")
 [ -n "$password" ] && [ -n "$fp" ] || die "관리자 비밀번호나 CA 지문이 없다"
 if grep -rlF -- "$password" "$W/mnt/var/log" "$W/mnt/etc"; then die "관리자 비밀번호가 로그에 남았다"; fi
-unmount_disk node1
 
 step "node1 다시 켜고 로그인, 합류 URL"
 start node1 1
@@ -210,13 +241,13 @@ step "node2 설치(cluster=join, URL은 키보드로)"
 answer node2 'd-i orbivisor/cluster select join'
 if grep -aq "${url#*token=}" "$W/node2.iso"; then die "ISO에 토큰이 들어 있다"; fi
 start node2 2 -cdrom "$W/node2.iso" -boot d -no-reboot
-sleep 10
+sleep $((10 * SLOW))
 mon node2 key ret
-sleep 40
+sleep $((40 * SLOW))
 mon node2 shot "$W/node2-ask.png"
 mon node2 type "$url"
 mon node2 key ret
-sleep 10
+sleep $((10 * SLOW))
 mon node2 shot "$W/node2-install.png"
 wait_exit node2 1500
 
@@ -225,12 +256,11 @@ start node2 2
 until_ok 300 "두 노드 online" online 2
 "$CTL" node list
 "$CTL" cluster status
-sleep 20
+sleep $((20 * SLOW))
 mon node2 shot "$W/node2-console.png"
 mon node2 cmd system_powerdown
 wait_exit node2 300
-mount_disk node2
+read_disk node2 || die "node2 디스크를 읽지 못했다(node2-debugfs.log)"
 check_clean node2
 [ ! -e "$W/mnt/root/orbivisor-cluster-init.txt" ] || die "합류한 노드에 비밀번호 파일이 있다"
-unmount_disk node2
 step "통과"

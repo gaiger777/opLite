@@ -262,7 +262,7 @@ jobs:
       - name: KVM, QEMU, xorriso
         run: |
           sudo apt-get update
-          sudo apt-get install -y xorriso qemu-system-x86 qemu-utils dnsmasq-base lvm2 iptables jq
+          sudo apt-get install -y xorriso qemu-system-x86 qemu-utils dnsmasq-base iptables jq
           ls -l /dev/kvm
       - name: netinst version
         id: lock
