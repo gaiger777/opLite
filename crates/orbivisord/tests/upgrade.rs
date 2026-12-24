@@ -37,7 +37,7 @@ use orbivisor_types::node::{
     HA_FLAP, HA_LIVE_ENABLE, HARDENED_VM, HARDWARE_HEALTH, HOST_RESERVE, HOST_TRUST, IMAGE_LIBRARY,
     KERNEL_IPAM, LICENSE_KEYS, LIVE_NIC_IP, LOCKDOWN, LOGIN_POLICY, METRICS_STREAM,
     MIGRATE_MACHINE_PIN, NETWORK_ZONES, NIC_ALLOWED_ADDRESSES, NIC_MULTIQUEUE, NODE_LOGS, OVN_CA,
-    PDU_POWER, POOL_IMPORT_FILES, POWER_METRICS, RECOVERY_CHECK, RESTORE_RUNNING_ON,
+    PDU_FENCE, PDU_POWER, POOL_IMPORT_FILES, POWER_METRICS, RECOVERY_CHECK, RESTORE_RUNNING_ON,
     ROUTER_POLICIES, RULE_BUILDER, SDN_BUILTIN, SECURITY_ADVISORIES, SHARED_DISKS, SINGLE_VOTER,
     SPACES_ONLY, STATE_BACKUP, UPDATE_BUNDLES, USAGE_ENERGY, VM_BATCH, VM_SERIAL_LOG, VOLUME_WIPE,
 };
@@ -160,6 +160,8 @@ const MIXED_CHECKED: &[&str] = &[
     AUDIT_HARDENING,
     // 계획 152: 업데이트 묶음 올리기가 섞인 판에서 409(본문을 보기 전에)
     UPDATE_BUNDLES,
+    // 계획 154: 강제 차단 방법 `pdu` 저장이 섞인 판에서 409(콘센트 매핑을 보기 전에)
+    PDU_FENCE,
 ];
 
 /// 저장소 개발 키로 서명한 노드 기준 `opl2` 키(1년)
@@ -741,6 +743,7 @@ async fn rolling_upgrade_from_the_previous_build() {
     let cluster_upgrade_is_new = new.contains(&CLUSTER_UPGRADE);
     let license_keys_is_new = new.contains(&LICENSE_KEYS);
     let pdu_power_is_new = new.contains(&PDU_POWER);
+    let pdu_fence_is_new = new.contains(&PDU_FENCE);
     let api_token_policy_is_new = new.contains(&API_TOKEN_POLICY);
     let disk_move_is_new = new.contains(&DISK_MOVE);
     let shared_disks_is_new = new.contains(&SHARED_DISKS);
@@ -1295,6 +1298,30 @@ async fn rolling_upgrade_from_the_previous_build() {
                 }}),
             )
             .await;
+            assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");
+            assert_eq!(body["code"], "cluster_upgrading", "{step}: {body}");
+        }
+        if i + 1 < nodes.len() && pdu_fence_is_new {
+            // 섞인 판: 옛 노드는 방법 `pdu`가 든 NodeFence를 풀지 못하므로 새 노드가 저장을 409 `cluster_upgrading`으로
+            // 거절한다(계획 154).
+            let resp = reqwest::Client::builder()
+                .tls_danger_accept_invalid_certs(true)
+                .build()
+                .unwrap()
+                .put(format!(
+                    "{}/api/v1/nodes/{}/fence",
+                    nodes[i].server(),
+                    nodes[i].name
+                ))
+                .bearer_auth(&token)
+                .json(&serde_json::json!({ "methods": [
+                    { "kind": "pdu", "outlets": [{ "pdu": "rack1-a", "outlet": "7" }] }
+                ]}))
+                .send()
+                .await
+                .unwrap();
+            let status = resp.status();
+            let body: Value = resp.json().await.unwrap_or(Value::Null);
             assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");
             assert_eq!(body["code"], "cluster_upgrading", "{step}: {body}");
         }
