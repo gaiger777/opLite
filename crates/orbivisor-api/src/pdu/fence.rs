@@ -178,7 +178,7 @@ impl PduFencer {
     }
 }
 
-/// PDU 하나의 콘센트들을 끈다. 시작하고 `READ_TIMEOUT`이 지나면 다음 콘센트는 끄지 않는다(늦게 끄다가 돌아온 노드를 끊지 않게).
+/// PDU 하나의 콘센트들을 끈다. 시작하고 `READ_TIMEOUT`이 지나면 그만둔다(늦게 끄다가 돌아온 노드를 끊지 않게).
 async fn switch_off(
     memory: Arc<PduMemory>,
     audit: Arc<AuditLog>,
@@ -193,10 +193,13 @@ async fn switch_off(
     let mut result = Ok(());
     for id in &ids {
         // 하나가 실패해도 나머지를 끈다(꺼짐은 어차피 모두 읽어 확인한다).
-        let switched = if started.elapsed() < READ_TIMEOUT {
-            client.switch(id, false).await
-        } else {
+        let left = READ_TIMEOUT.saturating_sub(started.elapsed());
+        let switched = if left.is_zero() {
             Err("not tried, out of time".into())
+        } else {
+            tokio::time::timeout(left, client.switch(id, false))
+                .await
+                .unwrap_or_else(|_| Err("no answer in time, result unknown".into()))
         };
         let what = match switched {
             Ok(()) => "off".to_string(),
