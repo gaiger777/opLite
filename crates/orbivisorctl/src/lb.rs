@@ -60,6 +60,60 @@ pub(crate) enum LbCmd {
         #[command(subcommand)]
         cmd: LbExternalCmd,
     },
+    /// 자동 확장·축소: 멤버 VM이 바쁘면 고른 멤버를 복제해 붙이고, 한가하면 그 복제만 떼고 지운다. 상태는 `lb get`이 보인다.
+    Autoscale {
+        #[command(subcommand)]
+        cmd: AutoscaleCmd,
+    },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum AutoscaleCmd {
+    /// 켜거나 바꾼다(주지 않은 값은 지금 값, 없으면 기본: 최대 3대, CPU 90% 5분 늘리기, 50% 10분 줄이기).
+    Set {
+        lb: String,
+        /// 복제할 VM(이 부하 분산기의 멤버). 처음 켤 때는 있어야 한다.
+        #[arg(long, value_name = "VM")]
+        source: Option<String>,
+        /// 복제 VM 최대 수(0~32). 지금 수보다 낮추면 하나씩 지운다.
+        #[arg(long, value_name = "N")]
+        max: Option<u8>,
+        /// 평균 CPU가 이 % 이상이면 늘린다. `off`는 CPU를 보지 않는다.
+        #[arg(long, value_name = "PERCENT|off", value_parser = parse_percent)]
+        out_cpu: Option<Value>,
+        /// 게스트 메모리 평균이 이 % 이상이면 늘린다(원본에 Orbivisor 게스트 에이전트가 있어야 한다). `off`는 보지 않는다.
+        #[arg(long, value_name = "PERCENT|off", value_parser = parse_percent)]
+        out_memory: Option<Value>,
+        /// 늘리기까지 이어져야 하는 시간(분)
+        #[arg(long, value_name = "MIN")]
+        out_minutes: Option<u8>,
+        /// 켠 지표가 모두 이 % 이하면 줄인다.
+        #[arg(long, value_name = "PERCENT")]
+        in_percent: Option<u8>,
+        /// 줄이기까지 이어져야 하는 시간(분)
+        #[arg(long, value_name = "MIN")]
+        in_minutes: Option<u8>,
+        /// 멈춤: 만든 복제는 그대로 두고 늘리거나 줄이지 않는다.
+        #[arg(long, conflicts_with = "resume")]
+        pause: bool,
+        /// 멈춘 것을 다시 움직인다.
+        #[arg(long)]
+        resume: bool,
+    },
+    /// 없앤다. 만든 복제는 보통 VM과 멤버로 남는다(지우려면 먼저 `set --max 0`).
+    Clear { lb: String },
+}
+
+/// `90` 또는 `off`(null)
+fn parse_percent(s: &str) -> Result<Value, String> {
+    if s == "off" {
+        return Ok(Value::Null);
+    }
+    let n: u8 = s
+        .trim_end_matches('%')
+        .parse()
+        .map_err(|_| format!("invalid percent {s:?}: use 1-100 or off"))?;
+    Ok(json!(n))
 }
 
 #[derive(Subcommand)]
@@ -282,6 +336,7 @@ fn print_lb(
             arr(&li["members"]).len()
         )?;
     }
+    print_autoscale(out, l)?;
     if let Some(e) = l["live_error"].as_str() {
         writeln!(err, "warning: cannot read member health from OVN: {e}")?;
     }
@@ -289,6 +344,74 @@ fn print_lb(
     if !rows.is_empty() {
         writeln!(out)?;
         table(out, MEMBER_HEADERS, &rows)?;
+    }
+    Ok(())
+}
+
+/// 지금 설정 `v`에 `path`의 값을 넣는다(`None`은 그대로, `null`은 뺀다).
+fn put(v: &mut Value, path: [&str; 2], value: Option<Value>) {
+    let Some(value) = value else { return };
+    let [outer, key] = path;
+    let target = if outer.is_empty() { v } else { &mut v[outer] };
+    if value.is_null() {
+        if let Some(o) = target.as_object_mut() {
+            o.remove(key);
+        }
+    } else {
+        target[key] = value;
+    }
+}
+
+/// `lb get`의 자동 확장 부분
+fn print_autoscale(out: &mut (dyn Write + Send), l: &Value) -> anyhow::Result<()> {
+    let a = &l["spec"]["autoscale"];
+    if !a.is_object() {
+        return Ok(());
+    }
+    let name = arr(&l["members"])
+        .iter()
+        .find(|m| m["vm"] == a["source"])
+        .and_then(|m| m["vm_name"].as_str().map(str::to_string));
+    let metric = |k: &str, label: &str| {
+        a["scale_out"][k]
+            .as_u64()
+            .map(|p| format!("{label} >= {p}%"))
+    };
+    let high: Vec<String> = [
+        metric("cpu_percent", "CPU"),
+        metric("memory_percent", "memory"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    writeln!(
+        out,
+        "autoscale: {}, source {}, up to {} clones, out at {} for {}m, in at <= {}% for {}m",
+        if a["enabled"] == false {
+            "paused"
+        } else {
+            "on"
+        },
+        name.unwrap_or_else(|| cell(&a["source"])),
+        cell(&a["max_clones"]),
+        high.join(" or "),
+        cell(&a["scale_out"]["minutes"]),
+        cell(&a["scale_in"]["percent"]),
+        cell(&a["scale_in"]["minutes"]),
+    )?;
+    let state = &l["status"]["autoscale"];
+    for c in arr(&state["clones"]) {
+        let why = c["reason"].as_str().map(|r| format!(" ({r})"));
+        writeln!(
+            out,
+            "clone {}: {}{}",
+            cell(&c["name"]),
+            cell(&c["phase"]),
+            why.unwrap_or_default()
+        )?;
+    }
+    if let Some(e) = state["last_error"].as_str() {
+        writeln!(out, "autoscale last error: {e}")?;
     }
     Ok(())
 }
@@ -452,6 +575,70 @@ pub(crate) async fn lb(
                 .delete(&format!("/load-balancers/{}", seg(&lb)))
                 .await?;
             writeln!(out, "load balancer {lb} deleted")?;
+        }
+        LbCmd::Autoscale {
+            cmd: AutoscaleCmd::Clear { lb },
+        } => {
+            patch_lb(client, &lb, |_| Ok(json!({ "autoscale": null })), err).await?;
+            writeln!(
+                out,
+                "autoscale of load balancer {lb} cleared; its clones were kept"
+            )?;
+        }
+        LbCmd::Autoscale {
+            cmd:
+                AutoscaleCmd::Set {
+                    lb,
+                    source,
+                    max,
+                    out_cpu,
+                    out_memory,
+                    out_minutes,
+                    in_percent,
+                    in_minutes,
+                    pause,
+                    resume,
+                },
+        } => {
+            let source = match source {
+                Some(vm) => Some(client.get(&format!("/vms/{}", seg(&vm))).await?["id"].clone()),
+                None => None,
+            };
+            patch_lb(
+                client,
+                &lb,
+                |spec| {
+                    let mut a = match &spec["autoscale"] {
+                        Value::Object(_) => spec["autoscale"].clone(),
+                        _ => json!({ "enabled": true, "max_clones": 3,
+                            "scale_out": { "cpu_percent": 90, "minutes": 5 },
+                            "scale_in": { "percent": 50, "minutes": 10 } }),
+                    };
+                    put(&mut a, ["", "source"], source);
+                    if a["source"].is_null() {
+                        bail!("give --source VM (a member of {lb}) to turn autoscale on");
+                    }
+                    put(&mut a, ["", "max_clones"], max.map(Value::from));
+                    put(
+                        &mut a,
+                        ["", "enabled"],
+                        (pause || resume).then_some(json!(resume)),
+                    );
+                    put(&mut a, ["scale_out", "cpu_percent"], out_cpu);
+                    put(&mut a, ["scale_out", "memory_percent"], out_memory);
+                    put(
+                        &mut a,
+                        ["scale_out", "minutes"],
+                        out_minutes.map(Value::from),
+                    );
+                    put(&mut a, ["scale_in", "percent"], in_percent.map(Value::from));
+                    put(&mut a, ["scale_in", "minutes"], in_minutes.map(Value::from));
+                    Ok(json!({ "autoscale": a }))
+                },
+                err,
+            )
+            .await?;
+            writeln!(out, "autoscale of load balancer {lb} saved")?;
         }
         LbCmd::Member { cmd } => {
             let (lb, listener, member, add) = match cmd {

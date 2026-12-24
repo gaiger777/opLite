@@ -32,22 +32,22 @@
 
 **Produces:**
 - `LbAutoscale { enabled: bool, source: Uuid, max_clones: u8, scale_out: ScaleOut { cpu_percent: Option<u8>, memory_percent: Option<u8>, minutes: u8 }, scale_in: ScaleIn { percent: u8, minutes: u8 } }`, `validate(&self) -> Result<(), AutoscaleError>`
-- `LbAutoscaleState { clones: Vec<AutoscaleClone>, stale_snapshots: Vec<Uuid>, stale_volumes: Vec<Uuid>, cooldown_until: u64, failures: u32, retry_at: u64, last_error: Option<String>, events: Vec<AutoscaleEvent> }`, `busy(&self) -> bool`
-- `AutoscaleClone { name, vm: Option<Uuid>, created_at: Option<..>, macs: Vec<MacPair { source, clone }>, volumes: Vec<Uuid>, phase: ClonePhase, since: u64, reason: Option<String> }`, `ClonePhase { Preparing, Starting, InService, Draining, Stopping, Deleting, Held }`
+- `LbAutoscaleState { clones: Vec<AutoscaleClone>, cooldown_until: u64, failures: u32, retry_at: u64, last_error: Option<String>, events: Vec<AutoscaleEvent> }`, `busy(&self) -> bool`
+- `AutoscaleClone { name, task: Uuid, vm: Option<Uuid>, macs: Vec<MacPair { source, clone }>, volumes: Vec<Uuid>, phase: ClonePhase, since: u64, reason: Option<String> }`, `ClonePhase { Preparing, Starting, InService, Draining, Stopping, Deleting, Held }`
 - `LoadBalancer::effective_spec(&self) -> Cow<LoadBalancerSpec>`
 - `Usage { cpu: Option<f64>, memory: Option<f64>, running: bool }`, `Tracker::observe(&mut self, cfg, members: &[Usage], clones_in_service: usize, now) -> Decision { Hold, Out(String), In(String) }`, `Tracker::{high_since, low_since}`
 
-- [ ] 시험: `validates_ranges`, `effective_spec_adds_clone_members_for_each_source_listener`, `effective_spec_ignores_clones_not_in_service_or_without_autoscale`, `scale_out_after_the_full_duration_when_any_metric_is_high`, `scale_in_needs_every_metric_low_and_no_missing_sample`, `stopped_members_do_not_count`, `scale_in_is_refused_when_the_rest_would_be_busy`, `max_clones_below_count_shrinks_without_load`
-- [ ] 구현, `effective_spec`을 `ovn_sync/lb.rs`·`load_balancers.rs`(`lb_view`·`live_monitors`)·`alert/sdn.rs`에 씀. 커밋
+- [x] 시험: `validates_ranges`, `effective_spec_adds_clone_members_for_each_source_listener`, `effective_spec_ignores_clones_not_in_service_or_without_autoscale`, `scale_out_after_the_full_duration_when_any_metric_is_high`, `scale_in_needs_every_metric_low_and_no_missing_sample`, `stopped_members_do_not_count`, `scale_in_is_refused_when_the_rest_would_be_busy`, `max_clones_below_count_shrinks_without_load`
+- [x] 구현, `effective_spec`을 `ovn_sync/lb.rs`·`load_balancers.rs`(`lb_view`·`live_monitors`)·`alert/sdn.rs`에 씀. 커밋
 
 ### Task 2: API와 권한
 
 **Files:** Modify `crates/orbivisor-api/src/{load_balancers,snapshots}.rs`, `declarative/kinds/load_balancer.rs`; Test `crates/orbivisor-api/tests/lb_autoscale.rs`.
 
-**Produces:** `LoadBalancerPatch.autoscale: Option<Option<LbAutoscale>>`; `snapshots::check_clone(state, principal, vm: &Vm) -> Result<(), ApiError>`(복제 처리기의 검사를 쓰지 않고 돌림).
+**Produces:** `LoadBalancerPatch.autoscale: Option<Option<LbAutoscale>>`; `snapshots::plan_clone(state, principal: Option<&Principal>, vm, req) -> Result<(TaskOp, Uuid, String), ApiError>`(복제 처리기의 검사 — 키퍼는 주체 없이 부름).
 
-- [ ] 시험: 기능 없음 409, 원본이 멤버가 아님 400 `invalid_autoscale`, 권한(원본 `vm.clone` 없음 → 403), 메모리 조건인데 에이전트 없음 400, 없애기가 복제를 멤버로 옮김, 단계 중 없애기 409 `autoscale_busy`, 복제가 있을 때 지우기·원본 바꾸기 409 `autoscale_has_clones`, 매니페스트에 없으면 드리프트 없음
-- [ ] 구현, 커밋
+- [x] 시험: 기능 없음 409, 원본이 멤버가 아님 400 `invalid_autoscale`, 권한(원본 `vm.clone` 없음 → 403), 메모리 조건인데 에이전트 없음 400, 없애기가 복제를 멤버로 옮김, 단계 중 없애기 409 `autoscale_busy`, 복제가 있을 때 지우기·원본 바꾸기 409 `autoscale_has_clones`, 매니페스트에 없으면 드리프트 없음
+- [x] 구현, 커밋
 
 ### Task 3: 리더 반복 작업
 
@@ -55,14 +55,14 @@
 
 **Produces:** `AutoscaleKeeper::spawn(Arc<AppState>, Duration)`, `AutoscaleTicker::tick_once(&mut self, now: u64)`.
 
-- [ ] 시험(가짜 지표·스토리지, 시각을 넣어 줌): 늘리기 끝까지(스냅샷 → 복제 → 스냅샷 지움 → 붙음), 줄이기 끝까지(뗌 → 끔 → VM·볼륨 지움, 원본 그대로), 새 `AutoscaleTicker`로 바꿔도 이어 감(복제는 하나), 복제 실패 → 치우고 물러남, 스냅샷 있는 복제 → `Held`로 두고 지우지 않음, 다른 디스크가 붙음 → `Held`, 사용자가 지운 복제 → 목록에서 빠짐
-- [ ] 구현, 커밋
+- [x] 시험(가짜 지표·스토리지, 시각을 넣어 줌): 늘리기 끝까지(복제 → 켜짐 → 붙음), 줄이기 끝까지(뗌 → 끔 → VM·볼륨 지움, 원본 그대로), 새 `AutoscaleTicker`로 바꿔도 이어 감(복제는 하나), 복제 실패 → 치우고 물러남, 스냅샷 있는 복제 → `Held`로 두고 지우지 않음, 다른 디스크가 붙음 → `Held`, 사용자가 지운 복제 → 목록에서 빠짐
+- [x] 구현, 커밋
 
 ### Task 4: CLI·화면·문서
 
 **Files:** Modify `crates/orbivisorctl/src/lb.rs`, `web/src/lb/{LoadBalancersPage.tsx,lb.ts}`, `web/src/i18n/{ko,en}.json`; Create `web/src/lb/{AutoscaleSection,AutoscaleDialog}.tsx`와 시험; `docs/guide`의 부하 분산 문서, OpenAPI·`schema.d.ts`, `data-format.txt`, 기능 목록(`node.rs`·`bootstrap.rs`·`tests/upgrade.rs`).
 
-- [ ] 시험 먼저(대화상자의 기본값·검사·보내는 본문, 상태 표시), 구현, 커밋
+- [x] 시험 먼저(대화상자의 기본값·검사·보내는 본문, 상태 표시), 구현, 커밋
 
 ### Task 5: 확인
 

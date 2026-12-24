@@ -50,6 +50,15 @@ const LbCreate = lazy(async () => {
   return { default: m.LbCreate };
 });
 
+// 자동 확장 칸은 서랍을 열 때 받는다(조각·문구 — 계획 156)
+const AutoscaleSection = lazy(async () => {
+  const [m] = await Promise.all([
+    import("@/lb/autoscale/AutoscaleSection"),
+    import("@/lb/autoscale/strings").then((x) => x.loadAutoscaleStrings()),
+  ]);
+  return { default: m.AutoscaleSection };
+});
+
 const HEALTH_TONE: Record<string, StatusTone> = {
   online: "success",
   offline: "danger",
@@ -502,6 +511,9 @@ function LbSheet({
               </section>
             );
           })}
+          <Suspense fallback={null}>
+            <AutoscaleSection lb={lb} writes={writes} />
+          </Suspense>
         </div>
       </SheetContent>
     </Sheet>

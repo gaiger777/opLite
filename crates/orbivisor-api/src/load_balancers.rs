@@ -1121,6 +1121,9 @@ pub async fn create_load_balancer(
     audit: AuditNote,
     Json(req): Json<CreateLoadBalancer>,
 ) -> Result<(StatusCode, HeaderMap, Json<LoadBalancer>), ApiError> {
+    if req.spec.autoscale.is_some() {
+        require_feature(&state.cluster, LB_AUTOSCALE)?;
+    }
     require_services(&state)?;
     check_name(&req.name)?;
     state.authz.require_new(

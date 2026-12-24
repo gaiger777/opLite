@@ -35,9 +35,9 @@ use orbivisor_types::node::{
     DISK_ENCRYPTION, DISK_MOVE, DPM, ENCRYPTED_DISK_MOVE, FEATURES, FOLDER_HOSTS,
     FOLDER_WORKSPACES, FREE_PAGE_REPORTING, GPU, GPU_DEFAULT_POLICY, GUEST_AGENT_UPDATE,
     GUEST_TOOLS, GUEST_TOOLS_INJECT, GUEST_TOOLS_RERUN, HA_FLAP, HA_LIVE_ENABLE, HARDENED_VM,
-    HARDWARE_HEALTH, HOST_RESERVE, HOST_TRUST, IMAGE_LIBRARY, KERNEL_IPAM, LICENSE_KEYS,
-    LIVE_NIC_IP, LOCKDOWN, LOGIN_POLICY, METRICS_STREAM, MIGRATE_MACHINE_PIN, NETWORK_ZONES,
-    NIC_ALLOWED_ADDRESSES, NIC_MULTIQUEUE, NODE_LOGS, OVN_CA, PDU_FENCE, PDU_POWER,
+    HARDWARE_HEALTH, HOST_RESERVE, HOST_TRUST, IMAGE_LIBRARY, KERNEL_IPAM, LB_AUTOSCALE,
+    LICENSE_KEYS, LIVE_NIC_IP, LOCKDOWN, LOGIN_POLICY, METRICS_STREAM, MIGRATE_MACHINE_PIN,
+    NETWORK_ZONES, NIC_ALLOWED_ADDRESSES, NIC_MULTIQUEUE, NODE_LOGS, OVN_CA, PDU_FENCE, PDU_POWER,
     POOL_IMPORT_FILES, POWER_METRICS, RECOVERY_CHECK, RESTORE_RUNNING_ON, ROUTER_POLICIES,
     RULE_BUILDER, SDN_BUILTIN, SECURITY_ADVISORIES, SHARED_DISKS, SINGLE_VOTER, SPACES_ONLY,
     STATE_BACKUP, UPDATE_BUNDLES, USAGE_ENERGY, VM_BATCH, VM_SERIAL_LOG, VOLUME_WIPE,
@@ -165,6 +165,8 @@ const MIXED_CHECKED: &[&str] = &[
     PDU_FENCE,
     // 계획 157: 켜진 VM의 복제(`auto_snapshot`)가 섞인 판에서 409
     CLONE_SNAPSHOT,
+    // 계획 156: 부하 분산 자동 확장 설정이 섞인 판에서 409(SDN·원본을 보기 전에)
+    LB_AUTOSCALE,
 ];
 
 /// 저장소 개발 키로 서명한 노드 기준 `opl2` 키(1년)
@@ -748,6 +750,7 @@ async fn rolling_upgrade_from_the_previous_build() {
     let pdu_power_is_new = new.contains(&PDU_POWER);
     let pdu_fence_is_new = new.contains(&PDU_FENCE);
     let clone_snapshot_is_new = new.contains(&CLONE_SNAPSHOT);
+    let lb_autoscale_is_new = new.contains(&LB_AUTOSCALE);
     let api_token_policy_is_new = new.contains(&API_TOKEN_POLICY);
     let disk_move_is_new = new.contains(&DISK_MOVE);
     let shared_disks_is_new = new.contains(&SHARED_DISKS);
@@ -1300,6 +1303,20 @@ async fn rolling_upgrade_from_the_previous_build() {
                     "address": "192.0.2.10", "protocol": "snmp",
                     "read": { "user": "orbi", "password": "authpass1", "priv_password": "privpass1" }
                 }}),
+            )
+            .await;
+            assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");
+            assert_eq!(body["code"], "cluster_upgrading", "{step}: {body}");
+        }
+        if i + 1 < nodes.len() && lb_autoscale_is_new {
+            // 섞인 판: 옛 노드는 `autoscale`이 든 부하 분산기를 풀지 못하므로 새 노드가 409 `cluster_upgrading`으로 거절한다(계획 156).
+            let (status, body) = post_api(
+                &nodes[i],
+                &token,
+                "/load-balancers",
+                serde_json::json!({ "name": "scaled", "spec": { "network": "none",
+                    "listeners": [{ "protocol": "tcp", "port": 80 }],
+                    "autoscale": { "source": uuid::Uuid::nil() } } }),
             )
             .await;
             assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");

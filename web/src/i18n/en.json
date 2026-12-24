@@ -132,6 +132,8 @@
     "folder_cycle": "A folder cannot move into its own subfolder.",
     "folder_too_deep": "Folders can be nested at most 16 deep.",
     "folder_required": "Choose a folder: you cannot create this at the top level.",
+    "autoscale_busy": "Autoscaling is working. Try again when it finishes.",
+    "autoscale_has_clones": "There are clones made by autoscaling. Set the maximum to 0 to delete them, or turn autoscaling off to keep them, then try again.",
     "quota_exceeded": "The folder quota does not allow this: {{message}}",
     "invalid_second_factor": "That code is not valid.",
     "second_factor_required": "Finish signing in with your second factor.",

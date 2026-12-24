@@ -1464,6 +1464,7 @@ orbivisorctl lb list                                      # NAME NETWORK VIP EXT
   본다.** 게이트웨이가 넘어가면 새 게이트웨이가 바깥 VIP도 GARP로 알린다 — 여러 노드 시험에서 게이트웨이 주인이 0.25초에 바뀌고 물리 쪽
   ARP 캐시를 그대로 둔 채 1.3초에 다시 닿았다. 게이트웨이 후보가 없으면 `external_state: unrouted`(까닭)이고 경보
   `sdn_gateway_unavailable`이 뜬다. 바깥 VIP는 폴더 할당량 `floating_ips`를 하나 쓴다.
+- **자동 확장.** 멤버 VM이 바쁘면 고른 VM을 복제해 붙이고, 한가하면 그 복제만 떼고 지운다 — [자동 확장](#자동-확장).
 - **다른 기능과.** 같은 멤버 NIC에 유동 IP를 붙여도 된다. 멤버 VM이 라이브 마이그레이션하면 검사 chassis가 따라간다. LB는 VM 복제·
   템플릿·원격 복제를 따라가지 않는다(멤버는 MAC으로 가리키고 복제본은 새 MAC). L7(HTTP 규칙·TLS 종료)이 필요하면 LB 뒤에 HAProxy VM을
   둔다.
@@ -1475,6 +1476,39 @@ orbivisorctl lb list                                      # NAME NETWORK VIP EXT
   "볼 수 없는 VM"으로 보인다. 웹 고치기(만들기와 같은 작성기 — 바꾼 칸만 `PATCH`)는 바깥 VIP나 주소를 바꿨을 때만 `external`을 보낸다 — 라우터의 외부
   네트워크를 볼 수 없어도 있는 바깥 VIP가 그대로 남는다. 라우터를 읽을 수 없으면 멤버 후보 NIC를 라우터에 붙은 모든 오버레이
   네트워크에서 내놓고, 닿지 않는 것은 서버(400 `lb_member_unreachable`)가 가린다.
+
+#### 자동 확장
+
+멤버 VM들이 바쁘면 고른 멤버 VM을 [복제](vms.md#vm-복제)해 붙이고, 한가해지면 **그렇게 만든 복제만** 떼고 지운다(계획 156). 처음부터 있던
+VM은 끄거나 지우지 않는다. 화면은 부하 분산기 서랍의 **자동 확장** 칸이다.
+
+```bash
+orbivisorctl lb autoscale set web-lb --source web1        # 기본: CPU 90% 이상 5분 → 1대 늘림, 50% 이하 10분 → 1대 줄임, 최대 3대
+orbivisorctl lb autoscale set web-lb --max 5 --out-cpu 80 --out-memory 85 --out-minutes 5 --in-percent 40 --in-minutes 10
+orbivisorctl lb autoscale set web-lb --pause              # 만든 복제는 그대로 쓰고 움직이지 않음(--resume으로 다시)
+orbivisorctl lb autoscale set web-lb --max 0              # 복제를 하나씩 모두 지움
+orbivisorctl lb autoscale clear web-lb                    # 없앰 — 복제는 보통 VM과 멤버로 남음
+orbivisorctl lb get web-lb                                # 설정, 복제마다의 단계, 마지막 문제
+```
+
+- **판단.** 켜져 있는 멤버 VM들의 **평균**(최근 60초)을 10초마다 본다. 늘리기는 켠 조건(CPU·메모리) 가운데 **하나라도** 문턱 이상으로
+  이어질 때, 줄이기는 **모두** 문턱 이하로 이어질 때다. 하나 줄인 뒤의 평균이 늘리기 문턱에 닿을 것 같으면 줄이지 않는다. 한 번에
+  1대이고, 끝난 뒤 5분 쉰다. 리더가 바뀌면 이어진 시간은 처음부터 센다.
+- **메모리**는 게스트 안에서 본 사용률이다. 원본에 Orbivisor 게스트 에이전트가 있어야 켤 수 있고(400 `invalid_autoscale`) 시간은 3분
+  이상이다.
+- **늘리기.** 원본의 전원은 건드리지 않고 임시 스냅샷에서 복제해 켠다. IP는 자동으로 받는다. 켜진 뒤 60초를 기다려, 원본이 든
+  리스너마다 같은 포트로 붙인다. 멤버는 스펙이 아니라 상태에 있어 리스너를 통째로 고치거나 매니페스트를 적용해도 남는다.
+- **줄이기.** 가장 최근 복제를 떼고 60초 뒤 게스트를 끄고(3분 안에 꺼지지 않으면 강제) VM과 그 디스크를 지운다.
+- **지우지 않는 것.** 복제에 스냅샷을 찍었거나, 다른 디스크를 붙였거나, 레이블 `orbivisor.io/autoscale`을 바꿨으면 떼기만 하고 "확인 필요"로
+  둔다(필요 없으면 직접 지운다). 사용자가 지운 복제는 목록에서 빠진다. 떼어 간 디스크는 두고 간다.
+- **실패**하면 만들던 것을 치우고 1분 → 2분 → … 30분으로 물러나며, 까닭은 화면·`lb get`·감사(`lb.autoscale`)에 남는다. 폴더
+  할당량을 넘거나 놓을 노드가 없을 때도 그렇다. 업그레이드 중이거나 상태 백업에서 되살린 것을 확인하기 전에는 움직이지 않는다.
+- **막히는 때.** 일하는 중에는 없앨 수 없다(409 `autoscale_busy`). 복제가 있는 동안에는 원본을 바꾸거나 부하 분산기를 지울 수 없다(409
+  `autoscale_has_clones`).
+- **맞지 않는 VM.** 복제는 디스크를 그대로 복사하므로 호스트 이름·SSH 호스트 키가 같다. 게스트 안에 IP를 직접 적은 VM은 주소가 겹치고,
+  디스크에 자료를 쌓는 VM(데이터베이스)은 자료가 갈라진다. GPU·공유 디스크가 붙은 VM과 템플릿은 고를 수 없다.
+- 모든 노드가 기능 `lb-autoscale`을 알려야 한다(아니면 409 `cluster_upgrading`). 매니페스트의 `autoscale.source`는 VM 이름이고, 칸이 없으면
+  지금 설정을 둔다(없애려면 `autoscale: null`).
 
 ### QoS
 
@@ -1781,6 +1815,7 @@ orbivisorctl alert rule create gw --condition sdn_gateway_unavailable --for 30s 
 | 유동 IP 만들기·지우기 | 유동 IP 폴더의 `network.config` + 바깥 네트워크의 `network.assign`(주소를 직접 주면 유동 IP 범위 안 — 밖은 루트 `cluster.admin`) |
 | 유동 IP 붙이기·떼기 | 유동 IP의 `network.config` + 대상 VM의 `vm.config`. 떼기는 유동 IP의 `network.config` **또는** 지금 붙은 VM의 `vm.config`(계획 67 — 유동 IP를 읽을 수 없어도 VM 주인이 뗄 수 있다) |
 | 부하 분산기 만들기·바꾸기·지우기 | LB(만들기는 폴더)의 `network.config` + VIP 네트워크의 `network.assign`(지우기는 LB의 `network.config`만) |
+| LB 자동 확장 | LB의 `network.config` + 원본 VM의 `vm.clone`·`vm.config` + 그 폴더의 `vm.create`·`vm.power`·`vm.delete` + 원본이 쓰는 풀·네트워크 권한. 울타리 토큰은 못 한다 |
 | LB 멤버 | NIC 멤버는 + 그 VM의 `vm.config`(남의 VM으로 트래픽을 보내지 않게), 주소 멤버는 + 그 서브넷 네트워크의 `network.assign` |
 | LB 바깥 VIP | + 공급자 네트워크의 `network.assign`(유동 IP 범위 밖 주소는 루트 `cluster.admin`) |
 | NIC `qos` | VM의 `vm.config` |
