@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as B64;
@@ -70,7 +70,8 @@ const HEALTH_DIR: &str = "health";
 
 /// 훅 하나의 시간 제한(설계 §5.3)
 pub const HOOK_TIMEOUT: Duration = Duration::from_secs(60);
-/// 건강 검사 하나의 시간 제한
+/// 건강 검사 모두의 시간 제한(그동안 에이전트는 다른 명령에 답하지 못한다). 남은 시간이 없으면 뒤의 검사는
+/// 돌리지 않고 시간 초과로 알린다.
 pub const HEALTH_TIMEOUT: Duration = Duration::from_secs(30);
 /// 한꺼번에 열어 둘 파일 핸들·`guest-exec` 자식 수 상한
 const MAX_HANDLES: usize = 64;
@@ -291,6 +292,8 @@ impl Agent {
             "os": { "id": id, "version": version },
             "commands": commands,
             "policy_sha256": self.cfg.policy_sha256,
+            // 건강 검사 모두의 시간 제한. 이 칸이 없는 옛 에이전트는 검사마다 30초라 호스트가 부르지 않는다(계획 158).
+            "health_secs": self.cfg.health_timeout.as_secs(),
         })
     }
 
@@ -344,9 +347,18 @@ impl Agent {
 
     fn health(&self) -> Value {
         let dir = self.cfg.config_dir.join(HEALTH_DIR);
+        let deadline = Instant::now() + self.cfg.health_timeout;
         let results: Vec<Value> = exec::scripts_in(&dir)
             .iter()
-            .map(|s| script_json(&exec::run_script(s, &[], self.cfg.health_timeout)))
+            .map(|s| {
+                let left = deadline.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    let name = s.file_name().unwrap_or_default().to_string_lossy();
+                    return json!({ "name": proto::cap(name.into_owned()), "ok": false,
+                        "output": "", "timed_out": true });
+                }
+                script_json(&exec::run_script(s, &[], left))
+            })
             .collect();
         json!({ "results": results })
     }
@@ -731,6 +743,36 @@ mod tests {
                 .contains(&json!("guest-get-host-name"))
         );
         assert_eq!(hello["policy_sha256"], "x");
+    }
+
+    /// 계획 158: 건강 검사는 모두 합쳐 시간 제한 안에 끝나고, 돌리지 못한 검사는 시간 초과로 알린다.
+    #[cfg(unix)]
+    #[test]
+    fn health_checks_share_one_deadline() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let mut a = agent("", dir.path());
+        let hello = call(&mut a, r#"{"execute":"orbivisor-hello"}"#)["return"].clone();
+        assert_eq!(hello["health_secs"], a.cfg.health_timeout.as_secs());
+        a.cfg.health_timeout = Duration::from_millis(500);
+        let checks = a.cfg.config_dir.join(HEALTH_DIR);
+        std::fs::create_dir_all(&checks).unwrap();
+        for name in ["10-a", "20-b", "30-c"] {
+            let p = checks.join(name);
+            std::fs::write(&p, "#!/bin/sh\nsleep 5\n").unwrap();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let t = Instant::now();
+        let got = call(&mut a, r#"{"execute":"orbivisor-health"}"#)["return"]["results"].clone();
+        assert!(t.elapsed() < Duration::from_secs(4));
+        let got = got.as_array().unwrap();
+        assert_eq!(got.len(), 3);
+        assert!(
+            got.iter()
+                .all(|r| r["ok"] == false && r["timed_out"] == true),
+            "{got:?}"
+        );
+        assert_eq!(got[2]["name"], "30-c");
     }
 
     /// 계획 128: `orbivisor-net-apply`는 기본으로 열려 있고(guest-info에 알림) 정책으로 막는다. 인자가 틀리면 아무것도 돌리지 않는다.

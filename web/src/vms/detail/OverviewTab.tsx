@@ -426,7 +426,9 @@ function Settings({ vm }: { vm: Vm }) {
         {ha && (
           <Row label={t("vms.guestWatch")} help={t("help.vms.guestWatch")} info="vmForm.guestWatch">
             {ha.guest_watch
-              ? t("vms.guestWatchSecs", { secs: ha.guest_watch.timeout_secs })
+              ? t(ha.guest_watch.mode === "app" ? "vms.guestWatchAppSecs" : "vms.guestWatchSecs", {
+                  secs: ha.guest_watch.timeout_secs,
+                })
               : t("vms.haOff")}
           </Row>
         )}

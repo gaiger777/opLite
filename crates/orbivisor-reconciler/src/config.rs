@@ -41,6 +41,8 @@ pub struct ReconcilerConfig {
     pub restart: RestartBackoff,
     /// 게스트 감시(`ha.guest_watch`)가 게스트 에이전트에 `guest-ping`을 보내는 간격
     pub guest_ping_interval: Duration,
+    /// 게스트 감시의 `app` 모드(계획 158)가 건강 검사를 부르는 간격
+    pub guest_health_interval: Duration,
     /// 다른 노드에 있는 UEFI 변수 파일을 받아 온다. 없으면 받지 않고 이 노드의 파일로 켠다. TPM VM(계획 59)의 TPM
     /// 상태도 받아 오고 사본을 밀어 둔다. 없으면 다른 노드의 TPM 상태가 필요한 VM은 켜지 않는다.
     pub firmware: Option<Arc<dyn FirmwareFetcher>>,
@@ -112,6 +114,7 @@ impl ReconcilerConfig {
                 window: Duration::from_secs(600),
             },
             guest_ping_interval: GUEST_PING_INTERVAL,
+            guest_health_interval: Duration::from_secs(30),
             firmware: None,
             state_dir: None,
             firmware_sync_interval: FIRMWARE_SYNC_INTERVAL,

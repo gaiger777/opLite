@@ -2598,6 +2598,10 @@ struct HaPolicy {
     /// 다음 시작부터 적용되고 게스트에 qemu-guest-agent가 있어야 한다.
     #[arg(long, value_name = "SECS")]
     guest_watch: Option<u32>,
+    /// 게스트 감시가 보는 것: `agent`(기본, 에이전트의 답) 또는 `app`(게스트의 건강 검사 `/etc/orbivisor-agent/health.d`도 —
+    /// Orbivisor 에이전트가 있어야 한다). 감시가 꺼져 있으면 60초로 켠다.
+    #[arg(long, value_name = "MODE", value_parser = ["agent", "app"], conflicts_with = "no_guest_watch")]
+    guest_watch_mode: Option<String>,
     /// 게스트 에이전트 감시를 끈다.
     #[arg(long, conflicts_with = "guest_watch")]
     no_guest_watch: bool,
@@ -2633,7 +2637,10 @@ impl HaPolicy {
             policy.insert("priority".into(), json!(n));
         }
         if let Some(secs) = self.guest_watch {
-            policy.insert("guest_watch".into(), json!({ "timeout_secs": secs }));
+            watch_of(&mut policy).insert("timeout_secs".into(), json!(secs));
+        }
+        if let Some(mode) = &self.guest_watch_mode {
+            watch_of(&mut policy).insert("mode".into(), json!(mode));
         }
         if self.no_guest_watch {
             policy.remove("guest_watch");
@@ -2644,6 +2651,15 @@ impl HaPolicy {
             Value::Object(policy)
         }
     }
+}
+
+/// 정책의 게스트 감시 객체(없으면 만든다 — 주지 않은 값은 그대로)
+fn watch_of(policy: &mut serde_json::Map<String, Value>) -> &mut serde_json::Map<String, Value> {
+    let watch = policy.entry("guest_watch").or_insert_with(|| json!({}));
+    if !watch.is_object() {
+        *watch = json!({});
+    }
+    watch.as_object_mut().expect("just made an object")
 }
 
 #[derive(Subcommand)]
@@ -3456,7 +3472,7 @@ fn nic_body(nic: &NicArg) -> Value {
 #[derive(Args)]
 #[command(group(ArgGroup::new("change").required(true).multiple(true).args([
     "ha", "no_ha", "ha_state", "ha_group", "max_restart", "max_relocate", "ha_priority",
-    "guest_watch", "no_guest_watch", "pinned", "no_pinned", "sockets", "cores", "memory",
+    "guest_watch", "guest_watch_mode", "no_guest_watch", "pinned", "no_pinned", "sockets", "cores", "memory",
     "max_vcpus", "no_max_vcpus", "max_memory", "no_max_memory", "replicate", "no_replicate", "boot",
     "cloud_init", "ci_hostname", "ci_user", "ci_password_file", "ci_password_prompt",
     "ci_password_hash", "ci_ssh_keys", "ci_ip", "ci_ip6", "ci_dns", "ci_search", "ci_user_data",
@@ -3476,7 +3492,7 @@ struct VmSet {
     /// HA를 끈다.
     #[arg(long, conflicts_with_all = [
         "ha", "ha_state", "ha_group", "max_restart", "max_relocate", "ha_priority", "guest_watch",
-        "no_guest_watch"
+        "guest_watch_mode", "no_guest_watch"
     ])]
     no_ha: bool,
     #[command(flatten)]
@@ -14120,6 +14136,16 @@ mod tests {
             ha_set(&watched, &set(&["--no-guest-watch"])),
             json!({ "group": "rack" })
         );
+        // 모드와 시간은 서로를 지우지 않는다(계획 158).
+        let app = json!({ "guest_watch": { "timeout_secs": 60, "mode": "app" } });
+        assert_eq!(
+            ha_set(&app, &set(&["--guest-watch", "90"])),
+            json!({ "guest_watch": { "timeout_secs": 90, "mode": "app" } })
+        );
+        assert_eq!(
+            ha_set(&json!(true), &set(&["--guest-watch-mode", "app"])),
+            json!({ "guest_watch": { "mode": "app" } })
+        );
         assert_eq!(
             ha_set(&json!(true), &set(&["--no-guest-watch"])),
             json!(true)
@@ -14147,6 +14173,7 @@ mod tests {
         );
         for bad in [
             &["--guest-watch", "30", "--no-guest-watch"][..],
+            &["--guest-watch-mode", "os"],
             &["--no-ha", "--ha-priority", "1"],
             &["--ha-priority", "high"],
         ] {

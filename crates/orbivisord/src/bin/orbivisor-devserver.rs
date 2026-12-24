@@ -310,6 +310,7 @@ fn reconciler_config(node: Uuid) -> ReconcilerConfig {
             window: Duration::from_secs(60),
         },
         guest_ping_interval: orbivisor_reconciler::GUEST_PING_INTERVAL,
+        guest_health_interval: Duration::from_secs(30),
         firmware: None,
         state_dir: None,
         firmware_sync_interval: orbivisor_reconciler::FIRMWARE_SYNC_INTERVAL,

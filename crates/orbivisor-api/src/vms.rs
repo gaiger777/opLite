@@ -17,9 +17,9 @@ use orbivisor_types::disk_key::Purpose;
 use orbivisor_types::hotplug;
 use orbivisor_types::network::{Network, NetworkSpec, USER_NETWORK};
 use orbivisor_types::node::{
-    AI_ASSISTANT, DISK_ATTACH, DISK_IDS, FAST_HA, FOLDERS, GUEST_AGENT, HA_LIVE_ENABLE,
-    HA_PLACEMENT, HOTPLUG, INSTALL_MEDIA, NODE_REPLICATION, Node, NodeSpec, PLACEMENT, TEMPLATES,
-    VTPM, ha_capable,
+    AI_ASSISTANT, DISK_ATTACH, DISK_IDS, FAST_HA, FOLDERS, GUEST_AGENT, GUEST_WATCH_APP,
+    HA_LIVE_ENABLE, HA_PLACEMENT, HOTPLUG, INSTALL_MEDIA, NODE_REPLICATION, Node, NodeSpec,
+    PLACEMENT, TEMPLATES, VTPM, ha_capable,
 };
 use orbivisor_types::placement::PlacementRuleSpec;
 use orbivisor_types::resource::{
@@ -478,6 +478,10 @@ pub(crate) fn prepare_with(
     // 우선순위·게스트 감시는 계획 50 노드도 풀지 못한다.
     if spec.ha.as_ref().is_some_and(VmHa::uses_fast_ha) {
         require_feature(&state.cluster, FAST_HA)?;
+    }
+    // 게스트 감시의 건강 검사(계획 158)는 옛 노드가 풀지 못한다.
+    if spec.ha.as_ref().is_some_and(VmHa::watches_app) {
+        require_feature(&state.cluster, GUEST_WATCH_APP)?;
     }
     // 고정하지 않음(`pinned: false`)이고 노드 그룹도 없으면 쓰지 않아 옛 VM 모양 그대로 둔다. 고정은 옛 노드가 풀지
     // 못한다. 노드 그룹(계획 94)이 없으면 그 세기(`mode`)도 뜻이 없어 버린다.

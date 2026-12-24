@@ -2647,6 +2647,15 @@ impl Hypervisor for QemuHypervisor {
         Ok(answered)
     }
 
+    async fn guest_health(&self, id: Uuid) -> Result<Option<Vec<String>>, DriverError> {
+        let handle = self.running_handle(id)?;
+        let sock = agent_socket(&handle, id)?;
+        let (_agent, mut session) = file_session(&handle, id, &sock).await?;
+        qga::health(&mut session)
+            .await
+            .map_err(|e| DriverError::GuestAgent(e.to_string()))
+    }
+
     async fn guest_info(&self, id: Uuid) -> Result<GuestInfo, DriverError> {
         let handle = self.running_handle(id)?;
         agent_socket(&handle, id)?;
@@ -4139,7 +4148,7 @@ async fn agent_lock(handle: &VmHandle) -> Option<tokio::sync::MutexGuard<'_, ()>
         .ok()
 }
 
-/// 파일 일 하나의 에이전트 잠금과 세션. 얼리기 창(녹이기 포함 25초쯤)이 끝나기를 기다릴 만큼 쥐어 본다 — 되돌려 쓰기
+/// 파일 일·건강 검사 하나의 에이전트 잠금과 세션. 얼리기 창(녹이기 포함 25초쯤)이 끝나기를 기다릴 만큼 쥐어 본다 — 되돌려 쓰기
 /// Task가 그 창 때문에 실패하지 않게.
 async fn file_session<'a>(
     handle: &'a VmHandle,
@@ -12834,6 +12843,41 @@ echo \"$@\" > '{}'\nexit 1\n",
             *seen.lock().unwrap(),
             ["guest-fsfreeze-freeze", "guest-fsfreeze-thaw", "guest-ping"]
         );
+    }
+
+    /// 계획 158: 실패한 검사의 이름만 다듬어 내고(출력은 버림), 검사가 없으면 None, 모르는 명령은 오류다.
+    #[tokio::test]
+    async fn guest_health_names_only_the_failed_checks() {
+        let tmp = short_tempdir();
+        let (hv, id, _fake, _qemu) = running_vm(tmp.path()).await;
+        let sock = hv.paths(id).unwrap().qga_socket.clone();
+        let _seen = fake_agent(&sock, |cmd| {
+            if cmd == "orbivisor-hello" {
+                return Some(json!({ "return": { "health_secs": 30 } }));
+            }
+            Some(json!({ "return": { "results": [
+                { "name": "db", "ok": true, "output": "up" },
+                { "name": "web\n\u{202e}x", "ok": false, "output": "secret" },
+                { "name": "z".repeat(500), "ok": false },
+            ] } }))
+        });
+        let failed = hv.guest_health(id).await.unwrap().unwrap();
+        assert_eq!(failed, ["web??x".to_string(), "z".repeat(64)]);
+        std::fs::remove_file(&sock).unwrap();
+        let _seen = fake_agent(&sock, |_| {
+            Some(json!({ "return": { "health_secs": 30, "results": [] } }))
+        });
+        assert_eq!(hv.guest_health(id).await.unwrap(), None);
+        // 검사마다 시간 제한이 따로인 옛 에이전트에는 부르지 않는다.
+        std::fs::remove_file(&sock).unwrap();
+        let seen = fake_agent(&sock, |_| Some(json!({ "return": { "results": [] } })));
+        assert!(hv.guest_health(id).await.is_err());
+        assert_eq!(*seen.lock().unwrap(), ["orbivisor-hello"]);
+        std::fs::remove_file(&sock).unwrap();
+        let _seen = fake_agent(&sock, |_| {
+            Some(json!({ "error": { "class": "CommandNotFound", "desc": "no" } }))
+        });
+        assert!(hv.guest_health(id).await.is_err());
     }
 
     /// 녹이지 못해 표시가 남으면 다음 ping·정보 수집이 먼저 녹인다(리뷰 1 I4). 녹이기 전에 버려진 얼리기도 녹인다.

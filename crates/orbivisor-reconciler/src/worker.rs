@@ -26,7 +26,7 @@ use orbivisor_types::snapshot::SnapshotSpec;
 use orbivisor_types::storage::{StoragePoolSpec, VolumeSpec};
 use orbivisor_types::vm::{
     AgentShutdown, Firmware, HaEvict, HaState, PendingChange, PendingReason, PowerState,
-    RestartPolicy, RunningHardware, Vm, VmHaStatus, VmPhase, VmSpec, VmStatus,
+    RestartPolicy, RunningHardware, Vm, VmHa, VmHaStatus, VmPhase, VmSpec, VmStatus,
 };
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -142,6 +142,21 @@ struct GuestAgent {
     seen_at: Option<Instant>,
     /// 다음으로 에이전트를 부를 때
     next_ping: Instant,
+    app: AppWatch,
+}
+
+/// 게스트 감시 `app` 모드(계획 158)의 상태. 이 QEMU에서 검사가 한 번이라도 모두 통과한 뒤에야 센다(다시 켜도 낫지 않는 앱
+/// 때문에 끝없이 다시 켜지 않게).
+#[derive(Default)]
+struct AppWatch {
+    healthy_once: bool,
+    /// 이어진 실패의 첫 때
+    failing_since: Option<Instant>,
+    /// 다음으로 검사를 부를 때(None이면 곧바로)
+    next: Option<Instant>,
+    /// 도는 검사. 게스트의 검사는 오래 걸릴 수 있어 작업자가 기다리지 않는다.
+    #[allow(clippy::type_complexity)]
+    call: Option<JoinHandle<Result<Option<Vec<String>>, DriverError>>>,
 }
 
 /// 게스트 정보 수집(계획 59 §8)의 상태. 이 QEMU(`pid`)에서 에이전트가 답했는지는 에이전트 종료를 고를 때도 쓴다.
@@ -415,6 +430,7 @@ impl Worker {
             // 마이그레이션 Task가 다루는 동안은 게스트 감시 시간을 세지 않는다.
             if let Some(agent) = &mut self.agent {
                 agent.seen_at = None;
+                agent.app.failing_since = None;
             }
             return Ok(());
         }
@@ -502,8 +518,11 @@ impl Worker {
         if let Some(agent) = &mut self.agent {
             if kind == EventKind::Reset {
                 agent.answered_once = false;
+                // 다시 부팅한 게스트의 앱은 처음부터 본다(도는 검사의 답도 버린다).
+                agent.app = AppWatch::default();
             }
             agent.seen_at = None;
+            agent.app.failing_since = None;
         }
         true
     }
@@ -811,12 +830,14 @@ impl Worker {
     /// 게스트 감시: `started` HA VM의 정책에 `guest_watch`가 있으면 도는 VM의 게스트 에이전트를
     /// `guest_ping_interval`마다 부른다. 이 QEMU에서 한 번 답한 에이전트가 정책의 시간 넘게 답하지 않으면 true다
     /// (다시 켤 때). VM이 실행 중(`running`)이 아닌 동안(일시 정지·스냅샷·마이그레이션)은 세지 않는다. 채널이 없는
-    /// VM(실행 중에 감시를 켬)은 부르기가 실패하므로 감시하지 않는다.
-    async fn guest_hung(&mut self, vm: &Vm, state: &ActualState) -> bool {
+    /// VM(실행 중에 감시를 켬)은 부르기가 실패하므로 감시하지 않는다. `app` 모드면 건강 검사도 본다
+    /// ([`Self::app_failed`]). 다시 켜야 하면 그 까닭이다.
+    async fn guest_hung(&mut self, vm: &Vm, state: &ActualState) -> Option<String> {
         let Some(limit) = guest_watch(vm) else {
             self.agent = None;
-            return false;
+            return None;
         };
+        let app = vm.spec.ha.as_ref().is_some_and(VmHa::watches_app);
         let now = Instant::now();
         let mut agent = self
             .agent
@@ -827,12 +848,20 @@ impl Worker {
                 answered_once: false,
                 seen_at: None,
                 next_ping: now,
+                app: AppWatch::default(),
             });
-        let mut hung = false;
+        let mut hung = None;
         if state.status != RuntimeStatus::Running {
             agent.seen_at = None;
+            agent.app.failing_since = None;
         }
-        if now >= agent.next_ping {
+        if app {
+            hung = self.app_failed(&mut agent, state, limit).await;
+        } else {
+            agent.app = AppWatch::default();
+        }
+        // 에이전트는 한 번에 한 명령만 한다: 검사가 도는 동안의 답 없음은 멈춤이 아니다.
+        if now >= agent.next_ping && agent.app.call.is_none() {
             agent.next_ping = now + self.config.guest_ping_interval;
             if state.status == RuntimeStatus::Running {
                 let answered = match self.hv.guest_ping(self.id).await {
@@ -848,21 +877,92 @@ impl Worker {
                     agent.seen_at = Some(now);
                 } else if agent.answered_once {
                     let since = *agent.seen_at.get_or_insert(now);
-                    hung = now.duration_since(since) >= limit;
+                    if now.duration_since(since) >= limit {
+                        hung = Some(format!(
+                            "guest agent did not answer for {}s",
+                            limit.as_secs()
+                        ));
+                    }
                 }
             }
         }
-        self.wake(agent.next_ping);
+        // 검사가 도는 동안은 부르기를 미뤘다: 끝났는지 이 간격으로 본다.
+        self.wake(if agent.next_ping > now {
+            agent.next_ping
+        } else {
+            now + self.config.guest_ping_interval / 2
+        });
         self.agent = Some(agent);
         hung
     }
 
+    /// 게스트의 건강 검사(계획 158): 끝난 검사의 답을 보고, 때가 되면 다음 검사를 띄운다. 한 번 건강했던 게스트의 검사가
+    /// `limit` 넘게 이어서 실패했으면 까닭을 돌려준다. 모르는 답(명령 없음·바쁨·시간 초과·검사 없음)은 세던 시간을 지운다.
+    async fn app_failed(
+        &self,
+        agent: &mut GuestAgent,
+        state: &ActualState,
+        limit: Duration,
+    ) -> Option<String> {
+        let now = Instant::now();
+        let watch = &mut agent.app;
+        let mut failed = None;
+        if watch.call.as_ref().is_some_and(JoinHandle::is_finished)
+            && let Some(call) = watch.call.take()
+        {
+            // 끝난 때부터 센다: 오래 걸리는 검사가 에이전트를 이어서 차지하지 않게.
+            watch.next = Some(now + self.config.guest_health_interval);
+            let answer = match call.await {
+                Ok(Ok(answer)) => {
+                    // 검사의 답도 에이전트의 답이다.
+                    agent.answered_once = true;
+                    agent.seen_at = Some(now);
+                    answer
+                }
+                Ok(Err(e)) => {
+                    tracing::debug!(vm = %self.id, error = %e, "cannot run the guest health checks");
+                    None
+                }
+                Err(_) => None,
+            };
+            match answer {
+                Some(names) if state.status == RuntimeStatus::Running && !names.is_empty() => {
+                    if watch.healthy_once {
+                        let since = *watch.failing_since.get_or_insert(now);
+                        if now.duration_since(since) >= limit {
+                            failed = Some(format!(
+                                "guest health checks failed for {}s ({})",
+                                limit.as_secs(),
+                                names.join(", ")
+                            ));
+                        }
+                    }
+                }
+                other => {
+                    watch.healthy_once |= other.is_some_and(|names| names.is_empty());
+                    watch.failing_since = None;
+                }
+            }
+        }
+        if watch.call.is_none()
+            && state.status == RuntimeStatus::Running
+            && watch.next.is_none_or(|at| now >= at)
+        {
+            let (hv, id) = (self.hv.clone(), self.id);
+            watch.call = Some(tokio::spawn(async move { hv.guest_health(id).await }));
+        }
+        failed
+    }
+
     /// 게스트가 멈췄다: 강제로 끄고 크래시 한 번으로 센다(창 안 첫 번째면 곧바로 다시 켜고, `max_restart`를
     /// 넘으면 다른 노드로 옮겨 달라고 한다). 우리가 요청한 종료로 표시해 뒤따르는 종료 이벤트는 세지 않는다.
-    async fn restart_hung(&mut self, vm: &Vm, mut status: VmStatus) -> Result<VmStatus, StepError> {
-        let secs = guest_watch(vm).unwrap_or_default().as_secs();
-        tracing::warn!(vm = %self.id, secs, "guest agent stopped answering; restarting the VM");
-        let reason = format!("guest agent did not answer for {secs}s");
+    async fn restart_hung(
+        &mut self,
+        vm: &Vm,
+        mut status: VmStatus,
+        reason: String,
+    ) -> Result<VmStatus, StepError> {
+        tracing::warn!(vm = %self.id, %reason, "guest watch: restarting the VM");
         self.keep_restart_cpu(vm);
         self.stopped_by_us = Some(Instant::now());
         self.stop_requested = None;
@@ -1085,8 +1185,8 @@ impl Worker {
                 if self.ha_running && self.fencing_ready() {
                     clear_ha(&mut status, |ha| ha.protect_pending = None);
                 }
-                if self.guest_hung(vm, &state).await {
-                    return self.restart_hung(vm, status).await;
+                if let Some(reason) = self.guest_hung(vm, &state).await {
+                    return self.restart_hung(vm, status, reason).await;
                 }
                 self.poll_guest(vm, &state, &mut status).await;
                 // 쓸 자리가 없어 멈춘 디스크가 있으면 상태 글로 알린다(계획 91 §7.3 안전망 — 공유 LVM 예약 셈이 틀렸다).
@@ -2251,7 +2351,9 @@ impl Worker {
                 }
             }
         };
-        if now >= poll.next {
+        // 건강 검사(계획 158)가 에이전트를 쓰는 동안은 미룬다: 기다리면 작업자가 막히고 실패로 끝난다.
+        let checking = self.agent.as_ref().is_some_and(|a| a.app.call.is_some());
+        if now >= poll.next && !checking {
             poll.next = now + self.config.guest_info_interval;
             if state.status == RuntimeStatus::Running {
                 match self.hv.guest_info(self.id).await {
@@ -2277,16 +2379,21 @@ impl Worker {
         self.guest_tools_timeout(vm, status);
         // 통째 넘긴 GPU의 게스트 지표(계획 94-6 §10.1): VM 설정이 켜졌고 GPU가 붙어 있으면 30초마다 `nvidia-smi`
         let gpus = vm.spec.gpu_guest_metrics && !status.gpus.is_empty();
-        if gpus && now >= poll.gpu_next {
+        if gpus && now >= poll.gpu_next && !checking {
             poll.gpu_next = now + crate::guest::GPU_GUEST_INTERVAL;
             if state.status == RuntimeStatus::Running {
                 self.poll_guest_gpus(poll.windows, status).await;
             }
         }
-        self.wake(if gpus {
+        let next = if gpus {
             poll.next.min(poll.gpu_next)
         } else {
             poll.next
+        };
+        self.wake(if checking {
+            next.max(now + self.config.guest_ping_interval / 2)
+        } else {
+            next
         });
         self.guest = Some(poll);
     }

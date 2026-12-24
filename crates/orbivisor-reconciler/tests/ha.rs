@@ -24,8 +24,8 @@ use orbivisor_types::resource::Resource;
 use orbivisor_types::runtime::{ImageFormat, VmRuntimeSpec};
 use orbivisor_types::storage::{PoolBackend, StoragePool, StoragePoolSpec, Volume, VolumeSpec};
 use orbivisor_types::vm::{
-    DiskBus, DiskSpec, GuestWatch, HaEvict, MigrationStatus, PowerState, RestartPolicy, Vm, VmHa,
-    VmHaStatus, VmPhase, VmSpec, VmStatus,
+    DiskBus, DiskSpec, GuestWatch, GuestWatchMode, HaEvict, MigrationStatus, PowerState,
+    RestartPolicy, Vm, VmHa, VmHaStatus, VmPhase, VmSpec, VmStatus,
 };
 use uuid::Uuid;
 
@@ -1272,7 +1272,10 @@ async fn first_crash_of_an_ha_vm_restarts_at_once() {
 fn watched_vm(name: &str, node: Uuid, timeout_secs: u32) -> Vm {
     let mut vm = ha_vm(name, node);
     vm.spec.ha = Some(VmHa {
-        guest_watch: Some(GuestWatch { timeout_secs }),
+        guest_watch: Some(GuestWatch {
+            timeout_secs,
+            ..Default::default()
+        }),
         ..Default::default()
     });
     vm
@@ -1348,6 +1351,106 @@ async fn hung_guest_is_restarted_and_counted_as_a_crash() {
     );
     assert_eq!(launches_of(&env, vm.id), 2);
     assert_eq!(env.pid(vm.id).await, None);
+}
+
+/// 게스트 감시 `app` 모드(계획 158)를 켠 HA VM. 에이전트는 늘 답한다.
+fn app_vm(env: &Env, name: &str) -> Vm {
+    let mut vm = watched_vm(name, env.node, 1);
+    let watch = vm.spec.ha.as_mut().unwrap().guest_watch.as_mut().unwrap();
+    watch.mode = GuestWatchMode::App;
+    env.hv.set_guest_agent(vm.id, GuestAnswer::Ok);
+    vm
+}
+
+fn failing() -> Option<Vec<String>> {
+    Some(vec!["web".into()])
+}
+
+/// 한 번 건강했던 앱의 검사가 `timeout_secs` 넘게 이어서 실패하면 다시 켠다. 다시 켠 뒤 앱이 한 번도 건강해지지 않으면 더는 다시
+/// 켜지 않고, 건강해진 뒤 또 죽으면 `max_restart`(1)를 넘어 옮겨 달라고 한다.
+#[tokio::test]
+async fn a_failing_app_restarts_the_vm_once_until_it_is_healthy_again() {
+    let (env, _ha) = start_with(true, Duration::from_secs(60), |_| {}).await;
+    let vm = app_vm(&env, "web");
+    env.hv.set_guest_health(vm.id, Some(vec![]), Duration::ZERO);
+    env.create(&vm).await;
+    let first = env.wait(vm.id, "running", running).await.status.pid;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+
+    env.hv.set_guest_health(vm.id, failing(), Duration::ZERO);
+    let failed = std::time::Instant::now();
+    env.wait(vm.id, "restarted", |v| running(v) && v.status.pid != first)
+        .await;
+    assert!(failed.elapsed() >= Duration::from_secs(1));
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(launches_of(&env, vm.id), 2);
+
+    env.hv.set_guest_health(vm.id, Some(vec![]), Duration::ZERO);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    env.hv.set_guest_health(vm.id, failing(), Duration::ZERO);
+    let got = wait_relocate(&env, vm.id).await;
+    assert_eq!(got.status.phase, VmPhase::Failed);
+    assert_eq!(launches_of(&env, vm.id), 2);
+}
+
+/// 다시 켜지 않는 것: `agent` 모드의 실패한 검사, 한 번도 건강하지 않은 앱, 모르는 답이나 건강이 사이에 낀 실패.
+#[tokio::test]
+async fn unknown_or_short_app_failures_do_not_restart() {
+    let (env, _ha) = start_with(true, Duration::from_secs(60), |_| {}).await;
+    let mut agent_only = app_vm(&env, "agent-only");
+    agent_only.spec.ha = watched_vm("x", env.node, 1).spec.ha;
+    let never = app_vm(&env, "never");
+    let flaky = app_vm(&env, "flaky");
+    let none = app_vm(&env, "none");
+    for vm in [&agent_only, &flaky, &none] {
+        env.hv.set_guest_health(vm.id, Some(vec![]), Duration::ZERO);
+    }
+    env.hv.set_guest_health(never.id, failing(), Duration::ZERO);
+    for vm in [&agent_only, &never, &flaky, &none] {
+        env.create(vm).await;
+        env.wait(vm.id, "running", running).await;
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    env.hv
+        .set_guest_health(agent_only.id, failing(), Duration::ZERO);
+    env.hv.set_guest_health(none.id, None, Duration::ZERO);
+    for _ in 0..4 {
+        env.hv.set_guest_health(flaky.id, failing(), Duration::ZERO);
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        env.hv
+            .set_guest_health(flaky.id, Some(vec![]), Duration::ZERO);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+    for vm in [&agent_only, &never, &flaky, &none] {
+        assert_eq!(launches_of(&env, vm.id), 1, "{}", vm.name);
+    }
+}
+
+/// 느린 검사가 도는 동안 에이전트가 답하지 못해도 멈춘 것으로 보지 않고, 작업자는 끄기를 곧바로 한다.
+#[tokio::test]
+async fn a_slow_health_check_neither_restarts_nor_blocks_the_worker() {
+    let (env, _ha) = start_with(true, Duration::from_secs(60), |_| {}).await;
+    let vm = app_vm(&env, "web");
+    env.hv.set_guest_health(vm.id, Some(vec![]), Duration::ZERO);
+    env.create(&vm).await;
+    env.wait(vm.id, "running", running).await;
+    wait_pings(&env, vm.id, 2).await;
+    env.hv
+        .set_guest_health(vm.id, Some(vec![]), Duration::from_secs(20));
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    env.hv.set_guest_agent(vm.id, GuestAnswer::Hang);
+    // 검사가 에이전트를 쓰는 동안 정보 수집은 미룬다(기다리면 작업자가 막힌다).
+    let infos = env.hv.guest_info_calls(vm.id);
+    assert!(infos > 0);
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(launches_of(&env, vm.id), 1);
+    assert_eq!(env.hv.guest_info_calls(vm.id), infos);
+
+    let asked = std::time::Instant::now();
+    env.set_power(vm.id, PowerState::Stopped).await;
+    env.wait(vm.id, "stopped", |v| v.status.phase == VmPhase::Stopped)
+        .await;
+    assert!(asked.elapsed() < Duration::from_secs(10));
 }
 
 /// 일시 정지한 동안은 감시 시간을 세지 않는다: 이어서 실행한 때부터 다시 센다.

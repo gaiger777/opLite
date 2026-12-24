@@ -245,6 +245,8 @@ export interface VmFormValues {
   /** 게스트 에이전트 감시를 켠다. 끄더라도 초는 남겨 다시 켤 때 쓴다. */
   guestWatch: boolean;
   guestWatchSecs: string;
+  /** 게스트의 건강 검사도 본다(`mode: "app"`, 계획 158) */
+  guestWatchApp: boolean;
   /** TPM 2.0(swtpm). UEFI가 있어야 한다. */
   tpm: boolean;
   /** Secure Boot 펌웨어. UEFI가 있어야 한다. */
@@ -491,6 +493,7 @@ function haFields(
   | "haPriority"
   | "guestWatch"
   | "guestWatchSecs"
+  | "guestWatchApp"
 > {
   const p = policy ?? DEFAULT_HA;
   return {
@@ -502,6 +505,7 @@ function haFields(
     haPriority: String(p.priority),
     guestWatch: p.guest_watch != null,
     guestWatchSecs: String(p.guest_watch?.timeout_secs ?? DEFAULT_GUEST_WATCH_SECS),
+    guestWatchApp: p.guest_watch?.mode === "app",
   };
 }
 
@@ -914,7 +918,13 @@ export function toSpec(
             max_restart: Number(v.maxRestart),
             max_relocate: Number(v.maxRelocate),
             priority: Number(v.haPriority),
-            ...(v.guestWatch && { guest_watch: { timeout_secs: Number(v.guestWatchSecs) } }),
+            // 기본 모드는 보내지 않는다(옛 클러스터는 이 필드를 모른다).
+            ...(v.guestWatch && {
+              guest_watch: {
+                timeout_secs: Number(v.guestWatchSecs),
+                ...(v.guestWatchApp && { mode: "app" as const }),
+              },
+            }),
           }
         : null,
     ),

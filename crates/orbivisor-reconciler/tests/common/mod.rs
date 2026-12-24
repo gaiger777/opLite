@@ -48,6 +48,7 @@ pub fn config(node: Uuid) -> ReconcilerConfig {
             window: Duration::from_secs(60),
         },
         guest_ping_interval: Duration::from_millis(50),
+        guest_health_interval: Duration::from_millis(50),
         firmware: None,
         state_dir: None,
         firmware_sync_interval: Duration::from_millis(100),

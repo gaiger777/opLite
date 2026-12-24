@@ -1544,6 +1544,7 @@ pub(crate) mod tests {
                 "pdu-fence",
                 "clone-snapshot",
                 "lb-autoscale",
+                "guest-watch-app",
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1699,6 +1700,7 @@ pub(crate) mod tests {
                 "pdu-fence",
                 "clone-snapshot",
                 "lb-autoscale",
+                "guest-watch-app",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1873,6 +1875,7 @@ pub(crate) mod tests {
                 "pdu-fence",
                 "clone-snapshot",
                 "lb-autoscale",
+                "guest-watch-app",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -2226,6 +2229,7 @@ pub(crate) mod tests {
                     "pdu-fence",
                     "clone-snapshot",
                     "lb-autoscale",
+                    "guest-watch-app",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
                 started_at: Some(process_started_at()),

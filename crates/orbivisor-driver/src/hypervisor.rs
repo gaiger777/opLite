@@ -508,6 +508,10 @@ pub trait Hypervisor: Send + Sync {
     /// false(게스트 에이전트가 없거나 멈춤). 채널 없이 띄운 VM(`guest_agent`가 아님)이면 오류다.
     async fn guest_ping(&self, id: Uuid) -> Result<bool, DriverError>;
 
+    /// 게스트의 건강 검사(`orbivisor-health`, 계획 158)에서 실패한 검사의 이름. 비면 건강하고, 검사가 없으면 None이다.
+    /// 다른 에이전트 일(얼리기)과 검사가 끝날 때까지 기다린다(1분 남짓까지). 에이전트가 없거나 그 명령을 모르거나 옛 판이면 오류다.
+    async fn guest_health(&self, id: Uuid) -> Result<Option<Vec<String>>, DriverError>;
+
     /// 실행 중인 VM의 게스트 에이전트에서 게스트 정보(에이전트 버전, OS, 호스트 이름, NIC/IP, 파일 시스템)를 모은다
     /// (계획 59). 오류로 답한 명령의 칸은 비운다. 결과는 상한으로 자른다. 채널이 없으면 `InvalidSpec`, 에이전트가
     /// 동기화에 답하지 않으면 `GuestAgent`다.

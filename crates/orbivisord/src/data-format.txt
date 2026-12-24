@@ -516,3 +516,5 @@
 1 4b8ca788af51833ae8e4697787cf6044ff24604864dfe483d7ca9a4fa88e06c5
 # 계획 156: 부하 분산기의 autoscale 설정·상태(모든 노드가 기능 lb-autoscale을 알 때만 저장) → 같은 번호
 1 67eac41639b3d7a8ff6686a4c06695f9897f05039b335f85e2c75bc697a45263
+# 계획 158: HA 게스트 감시의 mode(모든 노드가 기능 guest-watch-app을 알 때만 저장, 기본값은 쓰지 않음) → 같은 번호
+1 dfdcfaa98afe6b75c7e892906c142b34fe4913f814e0d8a1df75be9429c2f572

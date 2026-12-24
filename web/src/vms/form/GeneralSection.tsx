@@ -598,6 +598,22 @@ export function GeneralSection({
               )}
             </Field>
           )}
+          {values.guestWatch && (
+            <div className="space-y-1">
+              <div className="flex items-center gap-2">
+                <Switch
+                  id="vm-guest-watch-app"
+                  aria-describedby="vm-guest-watch-app-hint"
+                  checked={values.guestWatchApp}
+                  onCheckedChange={(guestWatchApp) => onChange({ guestWatchApp })}
+                />
+                <Label htmlFor="vm-guest-watch-app">{t("vmForm.guestWatchApp")}</Label>
+              </div>
+              <p id="vm-guest-watch-app-hint" className="text-xs text-muted-foreground">
+                {t("vmForm.guestWatchAppHint")}
+              </p>
+            </div>
+          )}
         </>
       )}
     </>

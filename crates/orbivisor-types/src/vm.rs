@@ -349,6 +349,12 @@ impl VmHa {
     pub fn uses_fast_ha(&self) -> bool {
         self.priority != DEFAULT_HA_PRIORITY || self.guest_watch.is_some()
     }
+
+    /// 게스트 감시가 건강 검사도 보는지(계획 158). 그러면 모든 노드가 `guest-watch-app`을 알아야 한다.
+    pub fn watches_app(&self) -> bool {
+        self.guest_watch
+            .is_some_and(|w| w.mode == GuestWatchMode::App)
+    }
 }
 
 /// 게스트 감시 시간 제한의 범위와 기본값(초). 최솟값은 놓친 재부팅(QMP `RESET`)에서도 게스트가 다시 뜨기를
@@ -368,12 +374,34 @@ pub struct GuestWatch {
         schema(default = 60, minimum = 30, maximum = 3600)
     )]
     pub timeout_secs: u32,
+    /// 무엇을 보는지(계획 158). 기본(`agent`)이면 쓰지 않아 옛 노드도 정책을 푼다.
+    #[serde(default, skip_serializing_if = "GuestWatchMode::is_agent")]
+    pub mode: GuestWatchMode,
+}
+
+/// 게스트 감시가 보는 것(계획 158)
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum GuestWatchMode {
+    /// 에이전트가 답하는지만
+    #[default]
+    Agent,
+    /// 에이전트의 답과 게스트의 건강 검사(`health.d`) 결과
+    App,
+}
+
+impl GuestWatchMode {
+    fn is_agent(&self) -> bool {
+        *self == GuestWatchMode::Agent
+    }
 }
 
 impl Default for GuestWatch {
     fn default() -> Self {
         GuestWatch {
             timeout_secs: DEFAULT_GUEST_WATCH_SECS,
+            mode: GuestWatchMode::Agent,
         }
     }
 }
@@ -2911,7 +2939,10 @@ mod tests {
         assert_eq!(serde_json::from_value::<VmSpec>(json).unwrap(), spec);
 
         spec.ha = Some(VmHa {
-            guest_watch: Some(GuestWatch { timeout_secs: 120 }),
+            guest_watch: Some(GuestWatch {
+                timeout_secs: 120,
+                ..Default::default()
+            }),
             ..Default::default()
         });
         assert!(spec.ha.as_ref().unwrap().uses_fast_ha());
@@ -2931,7 +2962,28 @@ mod tests {
         let mut json = sample_json();
         json["ha"] = serde_json::json!({ "guest_watch": {} });
         let ha = serde_json::from_value::<VmSpec>(json).unwrap().ha.unwrap();
-        assert_eq!(ha.guest_watch, Some(GuestWatch { timeout_secs: 60 }));
+        assert_eq!(ha.guest_watch, Some(GuestWatch::default()));
+    }
+
+    /// 계획 158: 모드가 기본이면 쓰지 않아 옛 노드의 정책과 같고, `app`은 나타나고 다시 읽힌다. 모르는 모드는 거절한다.
+    #[test]
+    fn guest_watch_mode_is_written_only_for_app() {
+        let old = serde_json::json!({ "timeout_secs": 60 });
+        let watch: GuestWatch = serde_json::from_value(old.clone()).unwrap();
+        assert_eq!(watch.mode, GuestWatchMode::Agent);
+        assert_eq!(serde_json::to_value(watch).unwrap(), old);
+        let app = serde_json::json!({ "timeout_secs": 60, "mode": "app" });
+        let watch: GuestWatch = serde_json::from_value(app.clone()).unwrap();
+        assert_eq!(serde_json::to_value(watch).unwrap(), app);
+        let ha = |guest_watch| VmHa {
+            guest_watch,
+            ..Default::default()
+        };
+        assert!(ha(Some(watch)).watches_app());
+        assert!(!ha(Some(GuestWatch::default())).watches_app());
+        assert!(!ha(None).watches_app());
+        let bad = serde_json::json!({ "mode": "os" });
+        assert!(serde_json::from_value::<GuestWatch>(bad).is_err());
     }
 
     /// 핫플러그 상한이 없으면 옛 VM 그대로 쓰고, 있으면 왕복한다. 소켓·모델을 뺀 CPU 객체도 읽는다.
@@ -3073,7 +3125,10 @@ mod tests {
             let mut s = sample();
             s.ha = Some(VmHa {
                 priority,
-                guest_watch: timeout_secs.map(|timeout_secs| GuestWatch { timeout_secs }),
+                guest_watch: timeout_secs.map(|timeout_secs| GuestWatch {
+                    timeout_secs,
+                    ..Default::default()
+                }),
                 ..Default::default()
             });
             s.validate()

@@ -625,7 +625,7 @@ fn copied_spec(got: &VmSpec) -> VmSpec {
 }
 
 /// 원본 VM 스펙 `local`을 원격이 받아 응답할 모양으로: 비밀을 가리고([`copied_spec`]), 받는 쪽이 늘 버리는 복제 대상을
-/// 버리고, 받는 쪽이 기능이 모자라 버린 필드(사본 `got`에 없는 핫플러그 상한, CD-ROM·cloud-init, 템플릿 표시)는 받는 쪽과 같은
+/// 버리고, 받는 쪽이 기능이 모자라 버린 필드(사본 `got`에 없는 핫플러그 상한, CD-ROM·cloud-init, 템플릿 표시, 게스트 감시의 모드)는 받는 쪽과 같은
 /// 규칙으로 버린다.
 fn expected_spec(local: &VmSpec, got: &VmSpec) -> VmSpec {
     let mut spec = copied_spec(local);
@@ -642,6 +642,14 @@ fn expected_spec(local: &VmSpec, got: &VmSpec) -> VmSpec {
     }
     if spec.template && !got.template {
         drop_templates(&mut spec);
+    }
+    if let Some(watch) = spec.ha.as_mut().and_then(|ha| ha.guest_watch.as_mut())
+        && got
+            .ha
+            .as_ref()
+            .is_some_and(|ha| ha.guest_watch.is_some() && !ha.watches_app())
+    {
+        watch.mode = Default::default();
     }
     spec
 }
@@ -1213,5 +1221,17 @@ mod tests {
         let mut kept = same.clone();
         kept.template = true;
         assert_eq!(expected_spec(&tmpl, &kept), copied_spec(&kept));
+        // 게스트 감시의 `app` 모드를 모르는 받는 쪽은 모드만 버린다(계획 158).
+        let watch = |mode: &str| {
+            let ha = serde_json::json!({ "guest_watch": { "timeout_secs": 90, "mode": mode } });
+            Some(serde_json::from_value(ha).unwrap())
+        };
+        let mut app = local.clone();
+        app.ha = watch("app");
+        let mut agent = same.clone();
+        agent.ha = watch("agent");
+        assert_eq!(expected_spec(&app, &agent), copied_spec(&agent));
+        agent.ha = watch("app");
+        assert_eq!(expected_spec(&app, &agent), copied_spec(&agent));
     }
 }

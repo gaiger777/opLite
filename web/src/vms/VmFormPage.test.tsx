@@ -616,7 +616,7 @@ it("keeps the HA policy of a VM when other fields change", async () => {
     max_restart: 0,
     max_relocate: 2,
     priority: 80,
-    guest_watch: { timeout_secs: 30 },
+    guest_watch: { timeout_secs: 30, mode: "app" },
   } as const;
   const app = vm("app", "stopped", { spec: { ...vm("app", "stopped").spec, ha: policy } });
   mockLists({ vm: [app], node: [FENCED] });

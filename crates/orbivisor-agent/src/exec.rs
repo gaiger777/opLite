@@ -15,6 +15,8 @@ use std::time::{Duration, Instant};
 pub const MAX_EXEC_OUTPUT: usize = 256 << 10;
 /// 스크립트(훅·건강) 출력 상한
 pub const MAX_SCRIPT_OUTPUT: usize = 4 << 10;
+/// 끝난 스크립트의 출력이 다 읽히기를 기다리는 시간
+const OUTPUT_GRACE: Duration = Duration::from_secs(1);
 
 /// 파이프를 끝까지 읽되 `max`까지만 담는다(나머지는 버려 자식이 막히지 않게) → (내용, 잘림)
 fn drain(mut r: impl Read + Send + 'static, max: usize) -> JoinHandle<(Vec<u8>, bool)> {
@@ -229,9 +231,16 @@ pub fn run_script(path: &Path, args: &[&str], timeout: Duration) -> ScriptResult
             }
         }
     };
+    // 스크립트가 남긴 자식이 파이프를 물고 있으면 읽기는 그 자식이 끝날 때까지 끝나지 않는다: 그 출력은 버리고 에이전트를 돌려준다.
     let mut output = Vec::new();
+    let grace = Instant::now() + OUTPUT_GRACE;
     for h in [out, err].into_iter().flatten() {
-        if let Ok((data, _)) = h.join() {
+        while !h.is_finished() && Instant::now() < grace {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        if !h.is_finished() {
+            output.extend_from_slice(b"[output still held by a child process]\n");
+        } else if let Ok((data, _)) = h.join() {
             output.extend_from_slice(&data);
         }
     }
@@ -356,6 +365,17 @@ mod tests {
         assert!(t.elapsed() < Duration::from_secs(10));
         assert!(r.timed_out && !r.ok);
         assert!(r.output.starts_with("start\n"), "{}", r.output);
+    }
+
+    /// 끝난 스크립트가 남긴 자식이 출력을 물고 있어도 기다리지 않는다(계획 158 검토 1).
+    #[test]
+    fn a_child_left_behind_does_not_hold_the_agent() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = script(dir.path(), "leaves", "sleep 8 & exit 0");
+        let t = Instant::now();
+        let r = run_script(&p, &[], Duration::from_secs(30));
+        assert!(t.elapsed() < Duration::from_secs(6));
+        assert!(r.ok && !r.timed_out, "{r:?}");
     }
 
     #[test]

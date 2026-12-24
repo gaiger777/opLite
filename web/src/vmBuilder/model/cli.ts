@@ -262,6 +262,9 @@ function vmCreate(
     }
     if (v.guestWatch) {
       a.push("--guest-watch", v.guestWatchSecs);
+      if (v.guestWatchApp) {
+        a.push("--guest-watch-mode", "app");
+      }
     }
   }
   if (v.pinned) {

@@ -13,8 +13,8 @@ use orbivisor_driver::DriverError;
 use orbivisor_reconciler::ha::LeaseRenewer;
 use orbivisor_reconciler::{HaConfig, HaGuard};
 use orbivisor_types::node::{
-    FAST_HA, FEATURES, Fencing, HA_LIVE_ENABLE, HA_PLACEMENT, HOTPLUG, NODE_REPLICATION, Node,
-    NodeHa, NodeSpec, NodeStatus, PLACEMENT,
+    FAST_HA, FEATURES, Fencing, GUEST_WATCH_APP, HA_LIVE_ENABLE, HA_PLACEMENT, HOTPLUG,
+    NODE_REPLICATION, Node, NodeHa, NodeSpec, NodeStatus, PLACEMENT,
 };
 use orbivisor_types::placement::{LoadSummary, PlacementRule, PlacementRuleSpec, RuleKind};
 use orbivisor_types::replication::ReplicaStatus;
@@ -1589,6 +1589,50 @@ async fn priority_and_guest_watch_wait_for_all_nodes() {
     );
 }
 
+/// 게스트 감시의 `app` 모드는 모든 노드가 `guest-watch-app`을 알 때만 받고, `agent`는 옛 노드가 있어도 받는다(계획 158).
+#[tokio::test]
+async fn guest_watch_app_waits_for_all_nodes() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    let mut status = env
+        .cluster
+        .get::<NodeSpec>(env.node)
+        .unwrap()
+        .unwrap()
+        .status;
+    let all = status.features.clone();
+    status.features.retain(|f| f != GUEST_WATCH_APP);
+    env.cluster
+        .update_status::<NodeSpec>(env.node, &status)
+        .await
+        .unwrap();
+    let mut req = vm_request("app");
+    req["spec"]["ha"] = json!({ "guest_watch": { "mode": "app" } });
+    let (code, body) = admin.post("/vms", req.clone()).await;
+    assert_eq!(code, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "cluster_upgrading");
+    let mut plain = vm_request("agent");
+    plain["spec"]["ha"] = json!({ "guest_watch": { "mode": "agent" } });
+    let (code, body) = admin.post("/vms", plain).await;
+    assert_eq!(code, StatusCode::CREATED, "{body}");
+    assert_eq!(
+        body["spec"]["ha"]["guest_watch"],
+        json!({ "timeout_secs": 60 })
+    );
+
+    status.features = all;
+    env.cluster
+        .update_status::<NodeSpec>(env.node, &status)
+        .await
+        .unwrap();
+    let (code, body) = admin.post("/vms", req).await;
+    assert_eq!(code, StatusCode::CREATED, "{body}");
+    assert_eq!(
+        body["spec"]["ha"]["guest_watch"],
+        json!({ "timeout_secs": 60, "mode": "app" })
+    );
+}
+
 /// HA 용량 예약: HA VM을 켜는 요청(켜진 채 만들기·켜기)은 예약을 남겨야 하고(409 `ha_capacity`), HA 아닌 VM과
 /// 이미 켜진 HA VM의 다른 고치기는 막지 않는다.
 #[tokio::test]
@@ -1769,6 +1813,12 @@ async fn guest_watch_is_turned_on_or_off_only_while_stopped() {
     let (_, vm) = admin.get("/vms/web").await;
     let mut spec = vm["spec"].clone();
     spec["ha"]["guest_watch"]["timeout_secs"] = json!(120);
+    let (code, body) = admin
+        .put("/vms/web", json!({ "spec": spec.clone() }), None)
+        .await;
+    assert_eq!(code, StatusCode::OK, "{body}");
+    // 모드도 장치를 바꾸지 않는다(계획 158).
+    spec["ha"]["guest_watch"]["mode"] = json!("app");
     let (code, body) = admin
         .put("/vms/web", json!({ "spec": spec.clone() }), None)
         .await;

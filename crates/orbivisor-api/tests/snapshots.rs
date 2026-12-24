@@ -916,7 +916,7 @@ async fn a_memory_snapshot_reverts_only_with_the_same_guest_watch() {
     mark_ready(&env, snap.id).await;
     finish_tasks(&env).await;
     let watched = Some(VmHa {
-        guest_watch: Some(GuestWatch { timeout_secs: 60 }),
+        guest_watch: Some(GuestWatch::default()),
         ..Default::default()
     });
     let set_snapshot = |memory: bool, ha: Option<VmHa>| {
@@ -977,7 +977,7 @@ async fn a_disk_only_snapshot_reverts_with_another_guest_watch() {
     let mut spec = snap.spec.clone();
     assert!(!spec.memory);
     spec.vm_spec.ha = Some(VmHa {
-        guest_watch: Some(GuestWatch { timeout_secs: 60 }),
+        guest_watch: Some(GuestWatch::default()),
         ..Default::default()
     });
     env.cluster

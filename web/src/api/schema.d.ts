@@ -4845,7 +4845,10 @@ export interface paths {
         get: operations["get_load_balancer"];
         put?: never;
         post?: never;
-        /** 부하 분산기를 지운다(언제든 — VIP·바깥 VIP·건강 검사 주소가 풀린다). 자동 확장의 복제가 있으면 409 `autoscale_has_clones`. */
+        /**
+         * 부하 분산기를 지운다(언제든 — VIP·바깥 VIP·건강 검사 주소가 풀린다). 자동 확장의 복제가 있으면 409 `autoscale_has_clones`,
+         *     없앤 직후 몇 초는 409 `autoscale_busy`.
+         */
         delete: operations["delete_load_balancer"];
         options?: never;
         head?: never;
@@ -18236,12 +18239,19 @@ export interface components {
         };
         /** @description 게스트 에이전트(QGA) 감시: 한 번 답한 에이전트가 `timeout_secs` 동안 답하지 않으면 VM을 강제로 다시 켠다. */
         GuestWatch: {
+            /** @description 무엇을 보는지(계획 158). 기본(`agent`)이면 쓰지 않아 옛 노드도 정책을 푼다. */
+            mode?: components["schemas"]["GuestWatchMode"];
             /**
              * Format: int32
              * @default 60
              */
             timeout_secs: number;
         };
+        /**
+         * @description 게스트 감시가 보는 것(계획 158)
+         * @enum {string}
+         */
+        GuestWatchMode: "agent" | "app";
         /**
          * @description `ha_capacity_insufficient`가 울리는 판정
          * @enum {string}

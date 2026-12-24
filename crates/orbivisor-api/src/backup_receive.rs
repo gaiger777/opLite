@@ -20,7 +20,8 @@ use orbivisor_types::backup::{
     default_backup_name,
 };
 use orbivisor_types::node::{
-    FAST_HA, GUEST_AGENT, HA_PLACEMENT, HOTPLUG, INSTALL_MEDIA, PLACEMENT, TEMPLATES, VTPM,
+    FAST_HA, GUEST_AGENT, GUEST_WATCH_APP, HA_PLACEMENT, HOTPLUG, INSTALL_MEDIA, PLACEMENT,
+    TEMPLATES, VTPM,
 };
 use orbivisor_types::resource::{Resource, validate_name};
 use orbivisor_types::storage::{StoragePool, is_shared};
@@ -267,6 +268,14 @@ fn adapt_spec(
     {
         ha.priority = VmHa::default().priority;
         ha.guest_watch = None;
+    }
+    // 옛 노드는 게스트 감시의 모드를 풀지 못한다: 에이전트의 답만 본다(계획 158).
+    if let Some(ha) = spec.ha.as_mut()
+        && ha.watches_app()
+        && !missing_feature(&state.cluster, GUEST_WATCH_APP)?.is_empty()
+        && let Some(watch) = ha.guest_watch.as_mut()
+    {
+        watch.mode = Default::default();
     }
     // 옛 노드는 기본이 아닌 HA 정책 객체를 풀지 못한다: HA는 켠 채 정책 세부(그룹·횟수·상태)는 버린다.
     if spec.ha.as_ref().is_some_and(|ha| *ha != VmHa::default())

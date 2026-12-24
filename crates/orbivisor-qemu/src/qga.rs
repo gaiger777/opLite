@@ -331,6 +331,47 @@ pub async fn set_user_password(
         .map(drop)
 }
 
+/// 건강 검사(`orbivisor-health`)의 답을 기다리는 시간. 에이전트의 한도(모두 30초)보다 길다.
+pub const HEALTH_TIMEOUT: Duration = Duration::from_secs(35);
+/// 알릴 실패한 검사 이름의 수와 길이(게스트가 정한 글이라 자른다)
+const MAX_HEALTH_NAMES: usize = 5;
+const MAX_HEALTH_NAME: usize = 64;
+
+/// 게스트의 건강 검사(`health.d`, 계획 158)에서 실패한 검사의 이름(비면 건강하다). 검사가 없으면 None이다. 이름은 믿을 수
+/// 없는 글이므로 보이는 ASCII만 남겨 자르고, 검사의 출력은 비밀이 섞일 수 있어 버린다.
+///
+/// 검사 모두의 시간 제한을 알리지 않는 옛 에이전트는 검사마다 30초를 쓰며 그동안 답하지 못해 멈춘 게스트로 보이므로 부르지 않는다.
+pub async fn health(session: &mut Session) -> Result<Option<Vec<String>>, QgaError> {
+    let hello = session
+        .execute("orbivisor-hello", None, AGENT_TIMEOUT)
+        .await?;
+    if hello["health_secs"].as_u64().is_none() {
+        return Err(QgaError::BadReply("orbivisor-hello (old agent)".into()));
+    }
+    let answer = session
+        .execute("orbivisor-health", None, HEALTH_TIMEOUT)
+        .await?;
+    let results = answer["results"]
+        .as_array()
+        .ok_or_else(|| QgaError::BadReply("orbivisor-health".into()))?;
+    Ok((!results.is_empty()).then(|| {
+        results
+            .iter()
+            .filter(|r| r["ok"].as_bool() != Some(true))
+            .take(MAX_HEALTH_NAMES)
+            .map(|r| {
+                r["name"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .chars()
+                    .take(MAX_HEALTH_NAME)
+                    .map(|c| if c.is_ascii_graphic() { c } else { '?' })
+                    .collect()
+            })
+            .collect()
+    }))
+}
+
 /// 파일 쓰기 명령 하나를 기다리는 시간(1 MiB `guest-file-write` — TCG 게스트에서도 넉넉히)
 pub const FILE_TIMEOUT: Duration = Duration::from_secs(30);
 

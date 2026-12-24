@@ -626,6 +626,8 @@ struct MockState {
     guest_answers: HashMap<Uuid, GuestAnswer>,
     /// `guest_ping` 호출(실패 포함)
     guest_pings: Vec<Uuid>,
+    /// `guest_health`의 답과 걸리는 시간([`MockHypervisor::set_guest_health`])
+    guest_healths: HashMap<Uuid, (Option<Vec<String>>, Duration)>,
     /// 새로 띄우려 한 VM의 런타임 스펙(`launches`와 같은 순서, 실패한 시도 포함)
     launch_specs: Vec<VmRuntimeSpec>,
     /// `start_incoming`으로 받으려 한 VM의 런타임 스펙(실패한 시도 포함)
@@ -922,6 +924,12 @@ impl MockHypervisor {
     /// VM은 `Hang`(게스트 OS 없음), 아니면 `None`이다.
     pub fn set_guest_agent(&self, id: Uuid, answer: GuestAnswer) {
         self.state.lock().unwrap().guest_answers.insert(id, answer);
+    }
+
+    /// 이후 이 VM의 `guest_health`가 `delay` 뒤 `failed`로 답한다. 정하지 않으면 오류(명령 없음)다.
+    pub fn set_guest_health(&self, id: Uuid, failed: Option<Vec<String>>, delay: Duration) {
+        let mut st = self.state.lock().unwrap();
+        st.guest_healths.insert(id, (failed, delay));
     }
 
     /// 이 VM에 부른 `guest_ping` 수(실패 포함)
@@ -2789,6 +2797,19 @@ impl Hypervisor for MockHypervisor {
             GuestAnswer::Ok => Ok(true),
             GuestAnswer::Hang => Ok(false),
         }
+    }
+
+    async fn guest_health(&self, id: Uuid) -> Result<Option<Vec<String>>, DriverError> {
+        let (failed, delay) = {
+            let st = self.state.lock().unwrap();
+            Self::controllable(&st, id)?;
+            Self::agent_session(&st, id)?;
+            st.guest_healths.get(&id).cloned().ok_or_else(|| {
+                DriverError::GuestAgent("the command orbivisor-health has not been found".into())
+            })?
+        };
+        tokio::time::sleep(delay).await;
+        Ok(failed)
     }
 
     /// 에이전트가 `Ok`로 답하면 `set_guest_info`로 정한 정보(없으면 빈 정보)다.
