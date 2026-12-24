@@ -28,6 +28,7 @@ fn launch() -> HelperLaunch {
             size: 1 << 30,
             key: None,
         }],
+        writable: false,
     }
 }
 
@@ -53,7 +54,7 @@ async fn read_all(s: &mut ReplyStream) -> Result<Vec<u8>, HelperError> {
 #[tokio::test]
 async fn the_fake_helper_answers_like_the_agent() {
     let l = launch();
-    let helper = fake_helper(&l, crate::mock::mock_restore_volumes(), quick())
+    let helper = fake_helper(&l, crate::mock::mock_restore_volumes(), None, quick())
         .await
         .unwrap();
     assert_eq!(helper.hello.image_version, l.image.image_version);
@@ -140,7 +141,7 @@ async fn the_fake_helper_answers_like_the_agent() {
 #[tokio::test]
 async fn concurrent_streams_are_limited_and_dropped_streams_are_cancelled() {
     // 창(4 MiB)보다 큰 파일이라야 받지 않는 흐름이 끝나지 않고 남는다.
-    let helper = fake_helper(&launch(), big_volumes(), quick())
+    let helper = fake_helper(&launch(), big_volumes(), None, quick())
         .await
         .unwrap();
     let c = helper.client.clone();
@@ -177,7 +178,7 @@ fn big_volumes() -> FakeVolumes {
 /// 초과(되풀이 세 번이면 세션 닫힘)를 세지 않으며, 멈춘 흐름은 `reply_timeout`보다 오래 쉬어도 이어서 끝까지 받는다.
 #[tokio::test]
 async fn a_stalled_stream_does_not_block_the_others() {
-    let helper = fake_helper(&launch(), big_volumes(), quick())
+    let helper = fake_helper(&launch(), big_volumes(), None, quick())
         .await
         .unwrap();
     let c = helper.client.clone();
@@ -216,7 +217,9 @@ async fn a_walk_over_the_limit_ends_only_that_stream() {
         max_entries: 10,
         ..quick()
     };
-    let helper = fake_helper(&launch(), big_volumes(), opts).await.unwrap();
+    let helper = fake_helper(&launch(), big_volumes(), None, opts)
+        .await
+        .unwrap();
     let c = helper.client.clone();
     let mut w = c
         .walk("disk0p1", vec![path_of("many")], false)
@@ -243,7 +246,9 @@ async fn a_walk_over_the_limit_ends_only_that_stream() {
         max_path_bytes: 64,
         ..quick()
     };
-    let helper2 = fake_helper(&launch(), big_volumes(), opts).await.unwrap();
+    let helper2 = fake_helper(&launch(), big_volumes(), None, opts)
+        .await
+        .unwrap();
     let mut w = helper2
         .client
         .walk("disk0p1", vec![path_of("many")], false)

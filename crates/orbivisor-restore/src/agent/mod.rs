@@ -3,6 +3,7 @@
 //! 호스트 시험과 opld의 가짜 도우미는 [`FixedVolumes`](임시 디렉터리나 메모리 나무)다.
 
 pub mod fs;
+pub mod inject;
 #[cfg(target_os = "linux")]
 pub mod linux;
 pub mod mount;
@@ -10,18 +11,22 @@ pub mod probe;
 
 use std::collections::{HashMap, HashSet};
 use std::io::{self, Read, Write};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use rustix::io::Errno;
 
 pub use fs::{DirFs, Fs, MemFs, Meta};
+pub use inject::{Injected, Root};
 
 use crate::proto::{
-    AgentError, Entry, EntryKind, ErrorCode, Frame, FrameKind, Hello, Item, MAX_PAGE_ENTRIES,
-    MAX_PATH_DEPTH, MAX_PAYLOAD, MAX_TEXT, MAX_WALK_PATHS, Name, Reply, Request, STREAM_WINDOW,
-    Volume, read_frame, write_frame,
+    AgentError, Entry, EntryKind, ErrorCode, Frame, FrameKind, Hello, InjectFile, Item,
+    MAX_PAGE_ENTRIES, MAX_PATH_DEPTH, MAX_PAYLOAD, MAX_TEXT, MAX_WALK_PATHS, Name, Reply, Request,
+    STREAM_WINDOW, Volume, read_frame, write_frame,
 };
 
 /// 붙인 볼륨
@@ -37,17 +42,36 @@ pub trait Volumes: Send + Sync {
     fn probe(&self) -> Result<Vec<Volume>, AgentError>;
     /// 볼륨을 붙인다(이미 붙었으면 그대로 — 여러 흐름이 함께 불러도 한 번만 붙인다)
     fn mount(&self, volume: &str) -> Result<Mounted, AgentError>;
+    /// 디스크의 하나뿐인 Linux 루트를 쓰기로 붙여 `write`를 부르고, 디스크에 다 쓴 뒤 뗀다(계획 96-8). 볼륨 id와 결과.
+    /// 읽기 전용 도우미(파일 복원)는 거절한다.
+    fn with_system_root(
+        &self,
+        _write: &dyn Fn(&Root) -> Result<Injected, AgentError>,
+    ) -> Result<(String, Injected), AgentError> {
+        Err(bad_request("this helper is read-only"))
+    }
 }
 
 /// 정해 둔 볼륨들(시험·가짜 도우미)
 pub struct FixedVolumes {
     volumes: Vec<(Volume, Option<Arc<dyn Fs>>)>,
+    /// 쓰기 도우미 흉내: (볼륨 id, 게스트 루트 디렉터리)
+    root: Option<(String, PathBuf)>,
 }
 
 impl FixedVolumes {
     /// `fs`가 없는 볼륨은 붙일 수 없다(`mountable`도 거짓이어야 맞다).
     pub fn new(volumes: Vec<(Volume, Option<Arc<dyn Fs>>)>) -> Self {
-        FixedVolumes { volumes }
+        FixedVolumes {
+            volumes,
+            root: None,
+        }
+    }
+
+    /// 쓰기 도우미처럼 `dir`을 볼륨 `volume`의 Linux 루트로 둔다.
+    pub fn with_root(mut self, volume: impl Into<String>, dir: impl Into<PathBuf>) -> Self {
+        self.root = Some((volume.into(), dir.into()));
+        self
     }
 }
 
@@ -69,6 +93,18 @@ impl Volumes for FixedVolumes {
             )
         })?;
         Ok(Mounted { fs, note: None })
+    }
+
+    fn with_system_root(
+        &self,
+        write: &dyn Fn(&Root) -> Result<Injected, AgentError>,
+    ) -> Result<(String, Injected), AgentError> {
+        let (volume, dir) = self
+            .root
+            .as_ref()
+            .ok_or_else(|| bad_request("this helper is read-only"))?;
+        let root = Root::open(dir).map_err(|e| fs_error(&e))?;
+        Ok((volume.clone(), write(&root)?))
     }
 }
 
@@ -250,6 +286,29 @@ pub fn cmdline_value<'a>(cmdline: &'a str, key: &str) -> Option<&'a str> {
 /// 흐름 표(취소 깃발·받을 몫)
 type Active = Arc<Mutex<HashMap<u32, Arc<Ctl>>>>;
 
+/// 연결에서 받은 넣을 파일들
+type Staged = Mutex<HashMap<InjectFile, Vec<u8>>>;
+
+/// 조각을 이어 붙인다(차례가 어긋나거나 상한을 넘으면 거절). 지금까지의 크기.
+fn stage(staged: &Staged, file: InjectFile, offset: u64, data: &str) -> Result<u64, AgentError> {
+    let data = STANDARD
+        .decode(data)
+        .map_err(|_| bad_request("bad base64"))?;
+    let mut files = staged.lock().unwrap_or_else(|e| e.into_inner());
+    let have = files.entry(file).or_default();
+    if offset == 0 {
+        have.clear();
+    }
+    if offset != have.len() as u64 {
+        return Err(bad_request("file pieces out of order"));
+    }
+    if have.len() as u64 + data.len() as u64 > file.max_bytes() {
+        return Err(bad_request("the file is too large"));
+    }
+    have.extend_from_slice(&data);
+    Ok(have.len() as u64)
+}
+
 /// 연결 하나를 처리한다: `Hello`를 보내고, 요청을 읽어 흐름마다 스레드로 답한다. `Shutdown`이나 읽는 쪽 끝(EOF)에서
 /// 돌아온다(도는 흐름은 취소한다). 규약을 어긴 틀은 연결을 끝낸다(opld가 세션을 닫는다).
 pub fn serve<V, R, W>(
@@ -269,6 +328,7 @@ where
     });
     out.send(&Frame::json(0, FrameKind::Resp, &Reply::Hello(hello)))?;
     let active: Active = Arc::new(Mutex::new(HashMap::new()));
+    let staged: Arc<Staged> = Arc::default();
     let result = loop {
         let frame = match read_frame(&mut reader) {
             Ok(Some(f)) => f,
@@ -343,6 +403,7 @@ where
                 }
                 let (volumes, out, active, opts) =
                     (volumes.clone(), out.clone(), active.clone(), opts.clone());
+                let staged = staged.clone();
                 std::thread::spawn(move || {
                     let mut s = Stream {
                         id,
@@ -350,7 +411,7 @@ where
                         ctl: &ctl,
                         last_sent: Instant::now(),
                     };
-                    let r = handle(&*volumes, &req, &mut s, &opts);
+                    let r = handle(&*volumes, &staged, &req, &mut s, &opts);
                     // 표에서 먼저 빼고 끝 틀을 보낸다 — 끝을 받은 opld가 같은 번호를 다시 써도 겹치지 않게.
                     active.lock().unwrap().remove(&id);
                     let _ = match r {
@@ -370,6 +431,7 @@ where
 
 fn handle<V: Volumes + ?Sized, W: Write>(
     volumes: &V,
+    staged: &Staged,
     req: &Request,
     s: &mut Stream<'_, W>,
     opts: &ServeOptions,
@@ -434,6 +496,19 @@ fn handle<V: Volumes + ?Sized, W: Write>(
                 bytes: 0,
             }
             .run(paths)
+        }
+        Request::InjectFile { file, offset, data } => {
+            let size = stage(staged, *file, *offset, data)?;
+            s.reply(&Reply::Stored { size })
+        }
+        Request::Inject => {
+            let files = staged.lock().unwrap_or_else(|e| e.into_inner());
+            let (volume, done) = volumes.with_system_root(&|root| inject::inject(root, &files))?;
+            s.reply(&Reply::Injected {
+                volume,
+                os: done.os,
+                init: done.init,
+            })
         }
         Request::Cancel { .. } | Request::Shutdown => Ok(()),
     }

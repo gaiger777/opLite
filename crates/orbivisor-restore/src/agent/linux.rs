@@ -21,6 +21,7 @@ use std::time::{Duration, Instant};
 use rustix::io::Errno;
 use rustix::mount::MountFlags;
 
+use super::inject::{Injected, Root, is_system_root};
 use super::mount::{FsClass, RETRY_NOTE, classify};
 use super::probe::{self, BlockProbe, DiskProbe, Found, LvProbe, PvReport};
 use super::{DirFs, Mounted, ServeOptions, Volumes, serve};
@@ -45,11 +46,30 @@ pub struct SystemVolumes {
     found: Mutex<HashMap<String, (String, Option<String>)>>,
     /// 붙인 볼륨(잠금을 쥔 채 붙인다 — 같은 볼륨을 두 흐름이 함께 붙이지 않게)
     mounts: Mutex<HashMap<String, Mounted>>,
+    /// 쓰기 도우미(커널 명령줄 `opl.write=1` — 디스크가 덮개가 아니라 볼륨 자신)
+    writable: bool,
 }
 
+/// 넣기에서 루트를 찾을 때 붙여 보는 옵션들(btrfs는 기본 하위 볼륨, 다음 흔한 루트 하위 볼륨 이름). 다른 종류는 보지 않는다.
+fn root_options(fs: &str) -> &'static [&'static str] {
+    match fs {
+        "ext2" | "ext3" | "ext4" => &[""],
+        "xfs" => &["nouuid"],
+        "btrfs" => &["", "subvol=root", "subvol=@", "subvol=@rootfs"],
+        _ => &[],
+    }
+}
+
+const SAFE: MountFlags = MountFlags::NODEV
+    .union(MountFlags::NOSUID)
+    .union(MountFlags::NOEXEC);
+
 impl SystemVolumes {
-    pub fn new() -> Self {
-        Self::default()
+    pub fn new(writable: bool) -> Self {
+        SystemVolumes {
+            writable,
+            ..Self::default()
+        }
     }
 }
 
@@ -189,7 +209,7 @@ fn mount_once(dev: &str, dir: &Path, fstype: &str, data: &str) -> io::Result<()>
         dev,
         dir,
         fstype,
-        MountFlags::RDONLY | MountFlags::NODEV | MountFlags::NOSUID | MountFlags::NOEXEC,
+        MountFlags::RDONLY | SAFE,
         Some(data.as_c_str()),
     )?;
     Ok(())
@@ -255,6 +275,85 @@ impl Volumes for SystemVolumes {
         };
         mounts.insert(volume.to_string(), m.clone());
         Ok(m)
+    }
+
+    fn with_system_root(
+        &self,
+        write: &dyn Fn(&Root) -> Result<Injected, AgentError>,
+    ) -> Result<(String, Injected), AgentError> {
+        if !self.writable {
+            return Err(AgentError::new(
+                ErrorCode::BadRequest,
+                "this helper is read-only",
+            ));
+        }
+        let io = |what: &str, e: io::Error| {
+            AgentError::new(ErrorCode::Io, super::short(format!("{what}: {e}")))
+        };
+        let refuse = |m: String| AgentError::new(ErrorCode::NotInjectable, super::short(m));
+        let mut found: Vec<(String, String, String)> = {
+            let map = self.found.lock().unwrap_or_else(|e| e.into_inner());
+            map.iter()
+                .filter_map(|(id, (dev, fs))| Some((id.clone(), dev.clone(), fs.clone()?)))
+                .collect()
+        };
+        found.sort();
+        let dir = Path::new("/run/orbivisor-root");
+        fs::create_dir_all(dir).map_err(|e| io("mkdir", e))?;
+        let unmount = || {
+            rustix::mount::unmount(dir, rustix::mount::UnmountFlags::empty())
+                .map_err(|e| io("unmount", e.into()))
+        };
+        // 읽기 전용으로 붙여 보고 루트인 볼륨만 고른다.
+        let mut roots = Vec::new();
+        let mut errors = Vec::new();
+        for (id, dev, fstype) in &found {
+            let FsClass::Mount(plan) = classify(fstype) else {
+                continue;
+            };
+            for data in root_options(fstype) {
+                if let Err(e) = mount_once(dev, dir, plan.fstype, data) {
+                    // 없는 하위 볼륨은 흔하다: 첫 옵션의 실패만 알린다.
+                    if *data == root_options(fstype)[0] {
+                        errors.push(format!("{id}: {e}"));
+                    }
+                    continue;
+                }
+                let is_root = Root::open(dir).is_ok_and(|r| is_system_root(&r));
+                unmount()?;
+                if is_root {
+                    roots.push((id.clone(), dev.clone(), plan.fstype, *data));
+                    break;
+                }
+            }
+        }
+        let (id, dev, fstype, data) = match roots.len() {
+            1 => roots.remove(0),
+            0 => {
+                let mut m = "no Linux system was found on an ext4, XFS or Btrfs volume".to_string();
+                if !errors.is_empty() {
+                    m.push_str(&format!(" (could not mount {})", errors.join(", ")));
+                }
+                return Err(refuse(m));
+            }
+            _ => {
+                let ids: Vec<_> = roots.iter().map(|r| r.0.as_str()).collect();
+                return Err(refuse(format!(
+                    "more than one Linux system was found ({})",
+                    ids.join(", ")
+                )));
+            }
+        };
+        let data = CString::new(data).expect("no NUL");
+        rustix::mount::mount(dev.as_str(), dir, fstype, SAFE, Some(data.as_c_str()))
+            .map_err(|e| io("mounting the root volume for writing", e.into()))?;
+        let done = Root::open(dir)
+            .map_err(|e| io("open", e))
+            .and_then(|root| write(&root));
+        rustix::fs::sync();
+        // 떼지 못하면 저널이 남는다 — 성공으로 알리지 않는다.
+        unmount()?;
+        done.map(|d| (id, d))
     }
 }
 
@@ -354,7 +453,9 @@ fn boot() -> io::Result<()> {
         kernel: probe::clip(&rustix::system::uname().release().to_string_lossy()),
     };
     serve(
-        Arc::new(SystemVolumes::new()),
+        Arc::new(SystemVolumes::new(
+            super::cmdline_value(&cmdline, "opl.write") == Some("1"),
+        )),
         hello,
         reader,
         writer,

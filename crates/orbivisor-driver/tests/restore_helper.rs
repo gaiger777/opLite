@@ -139,6 +139,7 @@ impl Env {
             id,
             image: self.image.clone(),
             disks,
+            writable: false,
         };
         let started = Instant::now();
         let helper = Box::pin(self.hv.start_restore_helper(cfg, &launch))

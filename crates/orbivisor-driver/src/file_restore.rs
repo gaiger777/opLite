@@ -26,8 +26,8 @@ use orbivisor_qemu::{
     build_restore_helper_cmdline,
 };
 use orbivisor_restore::proto::{
-    self, AgentError, Entry, EntryKind, Event, Frame, FrameDecoder, FrameKind, Hello, Name, Reply,
-    Request, StreamCheck, Volume,
+    self, AgentError, Entry, EntryKind, Event, Frame, FrameDecoder, FrameKind, Hello, InitSystem,
+    InjectFile, Name, Reply, Request, StreamCheck, Volume,
 };
 use orbivisor_types::file_restore::{
     self as fr, EntryView, FileRestoreNode, PartitionInfo, VolumeView,
@@ -610,6 +610,14 @@ pub struct HelperClient {
     inner: Arc<Inner>,
 }
 
+/// 넣은 결과([`HelperClient::inject`]). `os`는 게스트 값이다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InjectedAgent {
+    pub volume: String,
+    pub os: String,
+    pub init: InitSystem,
+}
+
 impl std::fmt::Debug for HelperClient {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("HelperClient")
@@ -873,6 +881,32 @@ impl HelperClient {
             true,
         )
         .await
+    }
+
+    /// 게스트 에이전트 파일들을 보내고 디스크의 Linux 루트에 넣는다(계획 96-8, 쓰기 도우미만 — `probe` 뒤)
+    pub async fn inject(
+        &self,
+        files: &[(InjectFile, Vec<u8>)],
+    ) -> Result<InjectedAgent, HelperError> {
+        for (file, data) in files {
+            let mut offset = 0;
+            for piece in data.chunks(proto::INJECT_CHUNK) {
+                let req = Request::InjectFile {
+                    file: *file,
+                    offset,
+                    data: STANDARD.encode(piece),
+                };
+                offset += piece.len() as u64;
+                match self.single(req).await? {
+                    Reply::Stored { size } if size == offset => {}
+                    _ => return Err(self.inner.violation("unexpected reply")),
+                }
+            }
+        }
+        match self.single(Request::Inject).await? {
+            Reply::Injected { volume, os, init } => Ok(InjectedAgent { volume, os, init }),
+            _ => Err(self.inner.violation("unexpected reply")),
+        }
     }
 
     /// 에이전트에 끝내라고 한다(`End`를 받으면 돌아옴 — 그 뒤 도우미는 전원을 끈다)
@@ -1202,6 +1236,15 @@ pub struct HelperLaunch {
     pub image: CheckedImage,
     /// 백업 디스크 차례(`disk{i}`)
     pub disks: Vec<HelperSource>,
+    /// 덮개 없이 원본(쓰기 NBD만)에 바로 쓰는 도우미 — 게스트 에이전트 넣기(계획 96-8)
+    pub writable: bool,
+}
+
+impl HelperLaunch {
+    /// 덮개가 있는 디스크 수(쓰기 도우미는 0)
+    fn overlays(&self) -> usize {
+        if self.writable { 0 } else { self.disks.len() }
+    }
 }
 
 /// 세션 하나의 파일 자리
@@ -1224,6 +1267,11 @@ impl HelperPaths {
     /// 에이전트 채널 소켓
     pub fn ctl_socket(&self) -> PathBuf {
         self.run.join("ctl.sock")
+    }
+
+    /// 쓰기 도우미의 디스크 `i`를 내보내는 `qemu-nbd` 소켓(계획 96-8)
+    pub fn disk_socket(&self, i: usize) -> PathBuf {
+        self.run.join(format!("nbd{i}.sock"))
     }
 
     /// 저장소 백업을 내보내는 opld NBD 서버의 소켓(세션이 띄운다 — 디렉터리와 함께 치워진다)
@@ -1493,7 +1541,7 @@ pub async fn start_helper(
             return Err(e);
         }
     };
-    let overlays: Vec<PathBuf> = (0..launch.disks.len()).map(|i| paths.overlay(i)).collect();
+    let overlays: Vec<PathBuf> = (0..launch.overlays()).map(|i| paths.overlay(i)).collect();
     let connected = tokio::select! {
         r = Box::pin(connect_helper(&mut child, &paths, cfg, launch, started)) => r,
         e = boot_guard(&paths, &overlays, cfg.overlay_max) => Err(e),
@@ -1551,7 +1599,7 @@ async fn launch_qemu(
     for i in 0..launch.disks.len() {
         remove_if_exists(&paths.overlay(i))?;
     }
-    for (i, d) in launch.disks.iter().enumerate() {
+    for (i, d) in launch.disks.iter().enumerate().take(launch.overlays()) {
         match &d.key {
             // 암호화 원본의 버리는 덮개도 같은 문구로 암호화한다(계획 103-3).
             Some(key) => {
@@ -1610,7 +1658,7 @@ async fn launch_qemu(
     let (drop, sandbox) = isolation(host, cfg.run_as.as_deref()).await?;
     if let Some(HelperDrop::RunWith(user) | HelperDrop::Runas(user)) = &drop {
         // QEMU는 내리기 전에 파일을 열지만, 내린 뒤 다시 열 일이 있어도 쓸 수 있게(§7.4).
-        let mut files: Vec<PathBuf> = (0..launch.disks.len()).map(|i| paths.overlay(i)).collect();
+        let mut files: Vec<PathBuf> = (0..launch.overlays()).map(|i| paths.overlay(i)).collect();
         files.push(paths.console_log());
         let out = tokio::process::Command::new("chown")
             .arg(user)
@@ -1658,6 +1706,7 @@ async fn launch_qemu(
             .iter()
             .any(Option::is_some)
             .then_some(master_file.as_path()),
+        writable: launch.writable,
     })
     .map_err(|e| DriverError::InvalidSpec(e.to_string()))?;
     let mut cmd = if systemd_scope {
@@ -1941,10 +1990,12 @@ fn session_scopes(ids: &std::collections::BTreeSet<Uuid>) -> Vec<String> {
 pub type FakeVolumes = Vec<(Volume, Option<Arc<dyn orbivisor_restore::agent::Fs>>)>;
 
 /// 가짜 도우미를 띄운다: 에이전트 몸통([`orbivisor_restore::agent::serve`])을 소켓 쌍 건너 스레드에서 돌리고 실제와 같은
-/// [`HelperClient`]로 붙는다. `Hello`의 이미지 판은 `launch.image`의 것이다.
+/// [`HelperClient`]로 붙는다. `Hello`의 이미지 판은 `launch.image`의 것이다. `root`는 쓰기 도우미가 `disk0p1`의 Linux 루트로
+/// 볼 디렉터리다.
 pub async fn fake_helper(
     launch: &HelperLaunch,
     volumes: FakeVolumes,
+    root: Option<PathBuf>,
     opts: ClientOptions,
 ) -> Result<RestoreHelper, DriverError> {
     let started = Instant::now();
@@ -1957,7 +2008,11 @@ pub async fn fake_helper(
         kernel: "fake".into(),
     };
     let (done_tx, done_rx) = oneshot::channel();
-    let fixed = Arc::new(orbivisor_restore::agent::FixedVolumes::new(volumes));
+    let mut fixed = orbivisor_restore::agent::FixedVolumes::new(volumes);
+    if let Some(dir) = root.filter(|_| launch.writable) {
+        fixed = fixed.with_root("disk0p1", dir);
+    }
+    let fixed = Arc::new(fixed);
     std::thread::Builder::new()
         .name("fake-restore-helper".into())
         .spawn(move || {

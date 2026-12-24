@@ -111,7 +111,12 @@ pub(super) async fn run(ctx: &Ctx, task: &Task, backup: Uuid) -> Result<Option<S
         .map_err(|e| format!("cannot create the session directories: {e}"))?;
     // 저장소 백업의 NBD 서버(버리면 멈춘다) — 도우미보다 먼저 띄우고 나중에 멈춘다.
     let (disks, _serving) = sources(ctx, &backup, &paths).await?;
-    let launch = HelperLaunch { id, image, disks };
+    let launch = HelperLaunch {
+        id,
+        image,
+        disks,
+        writable: false,
+    };
     tracing::info!(session = %id, backup = %backup.name, "starting a file restore helper");
     let helper = ctx
         .hv

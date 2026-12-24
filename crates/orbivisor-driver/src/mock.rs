@@ -568,6 +568,8 @@ struct MockState {
     fail_next_restore_helper: Option<DriverError>,
     /// 가짜 도우미가 보일 볼륨(없으면 [`mock_restore_volumes`])
     restore_volumes: Option<crate::file_restore::FakeVolumes>,
+    /// 쓰기 도우미(계획 96-8)가 게스트 루트로 볼 디렉터리
+    restore_root: Option<PathBuf>,
     /// `sweep_restore_helpers` 호출 수
     restore_sweeps: usize,
     /// 라이브 복원 배선(계획 68, `set_live_restore`)
@@ -1341,6 +1343,11 @@ impl MockHypervisor {
     /// 가짜 도우미가 보일 볼륨(에이전트 몸통이 그대로 답한다)
     pub fn set_restore_volumes(&self, volumes: crate::file_restore::FakeVolumes) {
         self.state.lock().unwrap().restore_volumes = Some(volumes);
+    }
+
+    /// 쓰기 도우미가 게스트 루트로 볼 디렉터리(계획 96-8)
+    pub fn set_restore_root(&self, dir: impl Into<PathBuf>) {
+        self.state.lock().unwrap().restore_root = Some(dir.into());
     }
 
     /// VM의 라이브 복원 배선(없으면 `None`)
@@ -3664,16 +3671,16 @@ impl Hypervisor for MockHypervisor {
         cfg: &crate::file_restore::HelperConfig,
         launch: &crate::file_restore::HelperLaunch,
     ) -> Result<crate::file_restore::RestoreHelper, DriverError> {
-        let volumes = {
+        let (volumes, root) = {
             let mut st = self.state.lock().unwrap();
             st.restore_launches.push(launch.clone());
             if let Some(e) = st.fail_next_restore_helper.take() {
                 return Err(e);
             }
-            st.restore_volumes.clone()
+            (st.restore_volumes.clone(), st.restore_root.clone())
         };
         let volumes = volumes.unwrap_or_else(mock_restore_volumes);
-        crate::file_restore::fake_helper(launch, volumes, cfg.client).await
+        crate::file_restore::fake_helper(launch, volumes, root, cfg.client).await
     }
 
     async fn sweep_restore_helpers(&self) -> usize {

@@ -105,7 +105,7 @@ mod tests {
             "initrd": "initrd.img",
             "kernel": "Image",
             "kernel_release": "6.12",
-            "proto": 2,
+            "proto": orbivisor_qemu::HELPER_PROTO,
         });
         std::fs::write(d.join("manifest.json"), manifest.to_string()).unwrap();
     }

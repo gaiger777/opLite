@@ -1,4 +1,4 @@
-//! opld ↔ 도우미 에이전트 통신 규약(판 2, 설계 §9.2). virtio-serial 위 바이트 흐름에 틀을 붙인다:
+//! opld ↔ 도우미 에이전트 통신 규약(판 3, 설계 §9.2). virtio-serial 위 바이트 흐름에 틀을 붙인다:
 //! `u32 길이(BE, 머리 9바이트 포함)` · `u32 흐름 번호(BE)` · `u8 종류` · 내용. `Req`·`Resp`·`Err`의 내용은 JSON,
 //! `Data`는 날 바이트, `End`는 비어 있다. 내용은 1 MiB를 넘지 않는다.
 //!
@@ -22,7 +22,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use thiserror::Error;
 
 /// 통신 규약 판. 커널 명령줄 `opl.proto=`·`Hello.proto`·이미지 `manifest.json`이 같아야 한다.
-pub const PROTO_VERSION: u32 = 2;
+pub const PROTO_VERSION: u32 = 3;
 /// 도우미 VM의 virtio-serial 포트 이름
 pub const PORT_NAME: &str = "org.orbivisor.restore.0";
 
@@ -55,6 +55,12 @@ pub const STREAM_WINDOW: u64 = 4 << 20;
 /// 걷기 한 번에 받는 경로 바이트 합의 기본 상한(항목·하드 링크 대상·건너뛴 경로) — opld가 아카이브를 쓰며 들고 있는
 /// 이름(zip 중앙 디렉터리·겹침 검사)을 바이트로 묶는다.
 pub const DEFAULT_MAX_PATH_BYTES: u64 = 256 << 20;
+/// 넣기(판 3)의 에이전트 바이너리 크기 상한. `orbivisor_types::guest_tools::MAX_AGENT_BINARY_BYTES`와 같다.
+pub const MAX_INJECT_AGENT: u64 = 64 << 20;
+/// 넣기의 나머지 파일(정책·서비스) 크기 상한
+pub const MAX_INJECT_TEXT: u64 = 64 << 10;
+/// 넣기 요청 하나에 싣는 날 바이트 상한(base64로 틀 안에 든다)
+pub const INJECT_CHUNK: usize = 512 << 10;
 
 // ---------------------------------------------------------------------------------------------------------------
 // 틀
@@ -491,10 +497,48 @@ pub enum Request {
         #[serde(default)]
         hardlinks: bool,
     },
+    /// 넣을 파일 `file`의 조각(base64)을 에이전트 메모리에 둔다(판 3, 쓰기 도우미만). `offset`은 지금까지 보낸 크기이고 0이면
+    /// 처음부터 다시다 → [`Reply::Stored`]
+    InjectFile {
+        file: InjectFile,
+        offset: u64,
+        data: String,
+    },
+    /// 받은 파일들을 디스크의 Linux 루트에 넣는다(판 3, 쓰기 도우미만 — `Probe` 뒤) → [`Reply::Injected`]
+    Inject,
     /// 흐름 `stream`을 멈춤(그 흐름은 `Err cancelled`로 끝남) → `End`
     Cancel { stream: u32 },
     /// 끝냄(`End` 뒤 에이전트는 전원을 끈다)
     Shutdown,
+}
+
+/// 넣는 파일의 종류. 게스트 안 자리는 에이전트가 정한다(호스트는 경로를 보내지 않는다).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InjectFile {
+    Agent,
+    Policy,
+    SystemdUnit,
+    OpenrcScript,
+    SysvScript,
+}
+
+impl InjectFile {
+    pub fn max_bytes(self) -> u64 {
+        match self {
+            InjectFile::Agent => MAX_INJECT_AGENT,
+            _ => MAX_INJECT_TEXT,
+        }
+    }
+}
+
+/// 게스트의 init(넣은 서비스의 종류)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InitSystem {
+    Systemd,
+    Openrc,
+    Sysv,
 }
 
 /// 항목 종류(장치·FIFO·소켓은 `other`)
@@ -654,6 +698,17 @@ pub enum Reply {
         entries: u64,
         bytes: u64,
     },
+    /// 넣을 파일을 지금까지 받은 크기
+    Stored {
+        size: u64,
+    },
+    /// 에이전트를 넣고 언마운트까지 했다
+    Injected {
+        volume: String,
+        /// 게스트 `/etc/os-release`의 이름(게스트 값)
+        os: String,
+        init: InitSystem,
+    },
 }
 
 /// 실패 까닭 종류
@@ -680,6 +735,8 @@ pub enum ErrorCode {
     Busy,
     /// `Cancel`로 멈췄다
     Cancelled,
+    /// 이 디스크에는 에이전트를 넣을 수 없다(Linux 루트 없음·여럿, 모르는 init …)
+    NotInjectable,
 }
 
 /// 흐름 실패(`Err` 틀)
@@ -860,6 +917,8 @@ enum Op {
     Stat,
     Read,
     Walk,
+    InjectFile,
+    Inject,
     Control,
 }
 
@@ -900,6 +959,8 @@ impl StreamCheck {
             Request::Stat { .. } => Op::Stat,
             Request::Read { .. } => Op::Read,
             Request::Walk { .. } => Op::Walk,
+            Request::InjectFile { .. } => Op::InjectFile,
+            Request::Inject => Op::Inject,
             Request::Cancel { .. } | Request::Shutdown => Op::Control,
         };
         StreamCheck {
@@ -1094,6 +1155,16 @@ impl StreamCheck {
                 State::Start | State::Walking | State::Data { .. },
                 Reply::Progress { .. },
             ) => {}
+            (Op::InjectFile, State::Start, Reply::Stored { .. }) => {
+                self.state = State::Answered;
+            }
+            (Op::Inject, State::Start, Reply::Injected { volume, os, .. }) => {
+                if !valid_volume_id(volume) {
+                    return Err(violation("bad volume id"));
+                }
+                check_text("os name", os)?;
+                self.state = State::Answered;
+            }
             _ => return Err(unexpected()),
         }
         Ok(())

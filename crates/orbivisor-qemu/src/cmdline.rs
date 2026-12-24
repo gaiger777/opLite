@@ -68,6 +68,8 @@ pub enum CmdlineError {
     ConfidentialUnavailable(&'static str),
     #[error("confidential_conflicts: a confidential VM cannot use {0}")]
     ConfidentialConflicts(String),
+    #[error("a writable helper takes only NBD disks")]
+    WritableHelperDisk,
     #[error(transparent)]
     Cpu(#[from] CpuError),
 }
@@ -1303,6 +1305,8 @@ pub struct RestoreHelperArgs<'a> {
     pub tcg_tb_size_mib: u32,
     /// 봉한 원본 문구가 있으면 그 실행 마스터 키 파일(계획 103-3 — `-object secret,id=master0,file=`)
     pub master_file: Option<&'a Path>,
+    /// 게스트 에이전트를 넣는 도우미(계획 96-8): 덮개 없이 NBD 디스크에 바로 쓰고 커널 명령줄에 `opl.write=1`을 준다.
+    pub writable: bool,
 }
 
 /// 도우미 VM 디스크 수 상한(virtio-blk-pci는 PCI 자리 하나씩 — q35·virt 모두 넉넉히 남는 수)
@@ -1310,7 +1314,7 @@ pub const MAX_HELPER_DISKS: usize = 24;
 
 /// 도우미 이미지의 통신 규약 판(`opl.proto=` — 에이전트가 다르면 끈다). `orbivisor_restore::proto::PROTO_VERSION`과 같아야
 /// 한다(orbivisor-driver 시험이 본다).
-pub const HELPER_PROTO: u32 = 2;
+pub const HELPER_PROTO: u32 = 3;
 
 /// 파일 복원 도우미 VM의 QEMU 인자(바이너리 제외, 계획 69 §7.4). 펌웨어 없이 커널을 바로 올리고(`-kernel`·`-initrd`),
 /// 장치는 디스크마다 virtio-blk(읽기 전용 원본 → 덮개), virtio-serial 하나, virtio-rng, 직렬 콘솔(파일)뿐이다 —
@@ -1370,8 +1374,9 @@ pub fn build_restore_helper_cmdline(
     v.opt(
         "-append",
         format!(
-            "console={console} panic=-1 quiet opl.session={} opl.proto={HELPER_PROTO}",
-            a.id
+            "console={console} panic=-1 quiet opl.session={} opl.proto={HELPER_PROTO}{}",
+            a.id,
+            if a.writable { " opl.write=1" } else { "" }
         ),
     );
     if let Some(master) = a.master_file {
@@ -1385,6 +1390,25 @@ pub fn build_restore_helper_cmdline(
         );
     }
     for (i, d) in a.disks.iter().enumerate() {
+        if a.writable {
+            // 암호화 볼륨은 `qemu-nbd`가 풀어 내보내므로 여기에는 문구가 없다.
+            let (LiveRestoreSource::Nbd { socket, export }, None) = (d.source, d.secret) else {
+                return Err(CmdlineError::WritableHelperDisk);
+            };
+            v.opt(
+                "-blockdev",
+                format!(
+                    "driver=nbd,server.type=unix,server.path={},export={},node-name=src{i}",
+                    esc_path(socket),
+                    esc(export)
+                ),
+            );
+            v.opt(
+                "-device",
+                format!("virtio-blk-pci,drive=src{i},serial=opl-disk{i}"),
+            );
+            continue;
+        }
         if let Some(sealed) = d.secret {
             v.opt("-object", sealed.object(&format!("src{i}-sec")));
         }
@@ -3752,6 +3776,7 @@ mod tests {
     ) -> RestoreHelperArgs<'a> {
         RestoreHelperArgs {
             master_file: None,
+            writable: false,
             id: Uuid::nil(),
             arch,
             accel,
@@ -3801,6 +3826,39 @@ mod tests {
             "{line}"
         );
         assert!(!line.contains("plain-passphrase"), "{line}");
+    }
+
+    /// 계획 96-8: 쓰기 도우미는 덮개 없이 NBD 디스크에 바로 붙고 `opl.write=1`을 준다. NBD가 아니면 거절한다.
+    #[test]
+    fn writable_helper_attaches_the_nbd_disk_directly() {
+        let nbd = LiveRestoreSource::Nbd {
+            socket: "/run/fr/nbd0.sock".into(),
+            export: String::new(),
+        };
+        let mut disks = [HelperDisk {
+            source: &nbd,
+            overlay: Path::new("/o0.qcow2"),
+            secret: None,
+        }];
+        let mut a = helper_args(Arch::Aarch64, Accel::Kvm, &disks, None, false);
+        a.writable = true;
+        let line = build_restore_helper_cmdline(&a).unwrap().join(" ");
+        assert!(line.contains(" opl.proto=3 opl.write=1 "), "{line}");
+        assert!(line.contains("server.path=/run/fr/nbd0.sock,export=,node-name=src0 -device virtio-blk-pci,drive=src0,serial=opl-disk0"), "{line}");
+        assert!(
+            !line.contains("read-only") && !line.contains("/o0.qcow2"),
+            "{line}"
+        );
+        let chain = LiveRestoreSource::Qcow2 {
+            chain: vec!["/b/disk0.qcow2".into()],
+        };
+        disks[0].source = &chain;
+        let mut a = helper_args(Arch::Aarch64, Accel::Kvm, &disks, None, false);
+        a.writable = true;
+        assert_eq!(
+            build_restore_helper_cmdline(&a),
+            Err(CmdlineError::WritableHelperDisk)
+        );
     }
 
     /// 계획 99 §5: TCG 도우미는 번역 캐시 크기를 `-accel`로 받고 `-machine`에는 `accel=`이 없다. KVM은 그대로다.
@@ -3855,7 +3913,7 @@ mod tests {
             "-name orbivisor-fr-00000000-0000-0000-0000-000000000000 -nodefaults -no-user-config -display none -net none",
             " -machine virt,accel=tcg,gic-version=max -cpu max,pauth-impdef=on -smp 2 -m 512M",
             " -kernel /usr/share/orbivisor/restore/aarch64/Image -initrd /usr/share/orbivisor/restore/aarch64/initrd.img",
-            " -append console=ttyAMA0 panic=-1 quiet opl.session=00000000-0000-0000-0000-000000000000 opl.proto=2",
+            " -append console=ttyAMA0 panic=-1 quiet opl.session=00000000-0000-0000-0000-000000000000 opl.proto=3",
             " -blockdev driver=nbd,server.type=unix,server.path=/run/orbivisor/file-restore/x/nbd,,1.sock,export=disk0,read-only=on,node-name=src0",
             " -blockdev driver=qcow2,file.driver=file,file.filename=/var/lib/orbivisor/file-restore/x/ov0.qcow2,backing=src0,node-name=ov0",
             " -device virtio-blk-pci,drive=ov0,serial=opl-disk0",
