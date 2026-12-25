@@ -82,11 +82,22 @@ impl MetricsSource for FakeHistory {
                 let col: Vec<Option<f32>> = (0..count)
                     .map(|k| (k + 1 < count).then(|| f(day(k))))
                     .collect();
+                // 날마다 한 칸에서 몇 분 거의 가득 찬다(빌드·백업): 그 칸의 MAX만 크고 AVG는 그대로다.
+                let spike = match name {
+                    "pool_used" | "fs_used" => 995.0,
+                    "pool_prov" => 2100.0,
+                    _ => 0.0,
+                };
+                let max = col
+                    .iter()
+                    .enumerate()
+                    .map(|(k, v)| v.map(|v| if k % 4 == 1 { v.max(spike) } else { v }))
+                    .collect();
                 (
                     name.to_string(),
                     Cf {
-                        avg: col.clone(),
-                        max: col,
+                        avg: col,
+                        max,
                         min: vec![],
                     },
                 )
@@ -273,6 +284,8 @@ async fn the_forecast_sums_demand_and_reads_nodes_and_pools() {
         "{}",
         nodes[0]["data_fs"]
     );
+    // 몇 분의 튐(995)이 아니라 가장 바쁜 6시간의 평균이 하루 값이다.
+    assert_eq!(nodes[0]["data_fs"]["current"], 127.0);
     assert_eq!(nodes[0]["memory"]["capacity"], 8192.0);
 
     // 풀: 사용은 하루 +10으로 1000에, 프로비전은 이미 넘음
@@ -282,6 +295,11 @@ async fn the_forecast_sums_demand_and_reads_nodes_and_pools() {
     assert_eq!(pools[0]["node"], "node1");
     assert_eq!(pools[0]["shared"], false);
     assert_eq!(pools[0]["used"]["status"], "ok", "{}", pools[0]["used"]);
+    assert_eq!(pools[0]["used"]["current"], 770.0, "{}", pools[0]["used"]);
+    let slope = pools[0]["used"]["slope_per_day"].as_f64().unwrap();
+    assert!((slope - 10.0).abs() < 1e-3, "{}", pools[0]["used"]);
+    // 프로비전은 약속한 양이라 MAX 그대로
+    assert_eq!(pools[0]["provisioned"]["current"], 2100.0);
     assert_eq!(pools[0]["provisioned"]["status"], "already_full");
 
     // 같은 조건은 15분 동안 다시 묻지 않고, 다른 창은 묻는다.
