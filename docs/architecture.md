@@ -1862,7 +1862,7 @@ graph LR
   `size_bytes` 합). 옛 파일은 `Rrd::open`이 옮긴다(새 칸 NaN — 과거 할당은 모름). 앞 판은 모르는 칸 id가 든 파일을 깨진 것으로 보고 옆으로
   옮기므로 데이터 형식 번호를 2로 올렸다. 파일은 VM 336 → 420 KiB, 노드 376 → 460 KiB, 풀 92 → 132 KiB.
 - **`forecast.rs`**(`crates/orbivisor-types/src/forecast.rs`, 순수 — 시계를 읽지 않는다): `fold_daily`(6시간 칸 → UTC 하루 값, 4칸 중 3칸,
-  사용 = AVG의 최대, 수준 = MAX의 최대), `fit`(창의 알려진 날에 최소제곱, 80 % 예측 구간 `t₀.₉₀` 표, 주의·가득 날, 상태 여섯, 지평선
+  사용(CPU·RSS·풀과 데이터 파일 시스템) = AVG의 최대, 수준(할당·프로비전) = MAX의 최대), `fit`(창의 알려진 날에 최소제곱, 80 % 예측 구간 `t₀.₉₀` 표, 주의·가득 날, 상태 여섯, 지평선
   `min(365, 3 × days_used)`, R² < 0.3이면 `unsteady`), 기준 `node_baseline`·`cluster_baseline`(공유 스레드, 메모리 − hugepages 풀, × `vcpu_ratio`).
 - **`GET /forecast`**(`crates/orbivisor-api/src/forecast.rs`): 클러스터는 peer 기록 범위 `HistoryScope::Demand`(노드가 자기가 주인인 VM 파일의
   6시간 칸을 칸마다 더함 — `busy_cores`·`mem_rss`·`vcpus_alloc`·`mem_alloc`, 노드 기록이 있던 칸 `covered`, 호스트 몫 `host_mem_mib`)의 노드

@@ -403,11 +403,11 @@ async fn compute(
         for (node, reply) in replies {
             let Ok(reply) = reply else { continue };
             let total = last_known(reply.columns.get("pool_total"));
-            let trend = |name: &str| {
+            let trend = |name: &str, kind| {
                 fit_column(
                     reply.columns.get(name),
                     reply.start,
-                    DayKind::Level,
+                    kind,
                     total,
                     TrendUnit::Mib,
                     now,
@@ -419,8 +419,8 @@ async fn compute(
                 pool: p.name.clone(),
                 shared: is_shared(p),
                 node: node.clone(),
-                used: trend("pool_used"),
-                provisioned: trend("pool_prov"),
+                used: trend("pool_used", DayKind::Usage),
+                provisioned: trend("pool_prov", DayKind::Level),
             });
         }
     }
@@ -531,7 +531,7 @@ fn node_forecast(
         data_fs: fit_column(
             col("fs_used"),
             reply.start,
-            DayKind::Level,
+            DayKind::Usage,
             last_known(col("fs_total")),
             TrendUnit::Mib,
             now,
