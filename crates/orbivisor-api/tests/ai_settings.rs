@@ -172,6 +172,7 @@ async fn the_api_key_is_write_only() {
     );
     assert!(text.contains("$secret"), "{text}");
     // 감사 로그에도 없다
+    env.audit_written().await;
     let (_, audit) = admin.get("/audit?limit=100").await;
     assert!(audit.to_string().contains("/ai/settings"), "{audit}");
     assert!(!audit.to_string().contains("s3cret"), "{audit}");
@@ -236,6 +237,7 @@ async fn deleting_the_settings_removes_the_key_from_the_cluster() {
     assert!(!format!("{rows:?}").contains("s3cret"), "{rows:?}");
     let (_, history) = admin.get("/history?kind=ai-assistant").await;
     assert!(!history.to_string().contains("s3cret"), "{history}");
+    env.audit_written().await;
     let (_, audit) = admin.get("/audit?limit=100").await;
     let audit = audit.to_string();
     assert!(audit.contains("ai.settings.delete"), "{audit}");

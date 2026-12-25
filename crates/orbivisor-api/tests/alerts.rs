@@ -869,6 +869,7 @@ async fn targets_are_admin_only_and_never_show_secrets() {
     );
 
     // 감사 로그에는 설명만 있고 비밀은 없다.
+    rig.env.audit_written().await;
     let (_, audit) = admin
         .get(&format!("/audit?since=0&until={}", u64::MAX / 2))
         .await;

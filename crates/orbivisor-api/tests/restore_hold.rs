@@ -63,7 +63,8 @@ fn fast_jobs(env: &Env) -> BackupJobScheduler {
     )
 }
 
-async fn audit_entries(admin: &common::Client) -> Vec<Value> {
+async fn audit_entries(env: &Env, admin: &common::Client) -> Vec<Value> {
+    env.audit_written().await;
     let (status, audit) = admin.get("/audit?limit=500").await;
     assert_eq!(status, StatusCode::OK, "{audit}");
     audit["entries"].as_array().unwrap().clone()
@@ -82,7 +83,7 @@ async fn audits_restore_once() {
     .await;
     tokio::time::sleep(Duration::from_millis(400)).await;
     drop(jobs);
-    let restores: Vec<Value> = audit_entries(&admin)
+    let restores: Vec<Value> = audit_entries(&env, &admin)
         .await
         .into_iter()
         .filter(|e| e["action"] == "cluster.restore")
@@ -310,7 +311,7 @@ async fn confirm_requires_admin_and_audits() {
     let (_, cluster) = admin.get("/cluster").await;
     assert!(cluster.get("restore_hold").is_none(), "{cluster}");
     assert!(
-        audit_entries(&admin).await.iter().any(|e| e["detail"]
+        audit_entries(&env, &admin).await.iter().any(|e| e["detail"]
             .as_str()
             .is_some_and(|d| d.starts_with("restore-confirm: restored from 20261222T023000Z.osb"))),
         "no restore-confirm audit"
@@ -560,7 +561,7 @@ async fn a_vm_running_on_another_node_is_assigned_there_on_confirm() {
     assert_eq!(untouched.spec.power, PowerState::Stopped);
     assert_eq!(untouched.spec.node, stale.spec.node);
     assert!(
-        audit_entries(&admin)
+        audit_entries(&env, &admin)
             .await
             .iter()
             .any(|e| e["detail"].as_str().is_some_and(|d| {

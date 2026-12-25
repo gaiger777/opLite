@@ -159,6 +159,7 @@ async fn setting_allowed_addresses_needs_network_config() {
     let nic = &vm["spec"]["nics"][0];
     assert_eq!(nic["allowed_addresses"], json!(["0.0.0.0/0"]), "{vm}");
     assert_eq!(nic["ips"].as_array().unwrap().len(), 1, "{vm}");
+    t.env.audit_written().await;
     let (_, audit) = t.admin.get("/audit?limit=50").await;
     assert!(
         audit.to_string().contains("nic[0].allowed=0.0.0.0/0"),

@@ -162,6 +162,7 @@ async fn policies_are_written_and_checked() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body["spec"].get("policies").is_none(), "{body}");
 
+    env.audit_written().await;
     let (_, audit) = admin
         .get(&format!("/audit?since=0&until={}", u64::MAX / 2))
         .await;

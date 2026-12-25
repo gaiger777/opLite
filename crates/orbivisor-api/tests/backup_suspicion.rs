@@ -321,6 +321,7 @@ async fn an_encrypted_disk_is_suspicious_and_locks_the_last_clean_backup() {
         at
     );
     // 감사
+    env.audit_written().await;
     let (_, audit) = admin.get("/audit?since=0").await;
     assert!(
         audit.to_string().contains("backup dismiss-suspicion x1"),

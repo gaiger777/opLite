@@ -142,6 +142,7 @@ async fn the_registry_hides_secrets_and_is_admin_only() {
     }
 
     // 감사에는 만들기가 남고 비밀은 없다.
+    env.audit_written().await;
     let (status, audit) = admin.get("/audit?action=pdu").await;
     assert_eq!(status, StatusCode::OK, "{audit}");
     let audit = text(&audit);
@@ -368,6 +369,7 @@ async fn pdu_wake_checks_the_interlock_and_cycles_the_outlets() {
             (oid(&format!("{control}.102")), SnmpValue::Int(1)),
         ]
     );
+    env.audit_written().await;
     let (_, audit) = admin.get("/audit?action=pdu.outlet").await;
     let audit = text(&audit);
     assert!(
@@ -598,6 +600,7 @@ async fn pdu_fencing_switches_off_every_supply_and_confirms() {
     for (p, _) in &d.pdus {
         assert!(!p.outlets.lock().unwrap()["A1"].2);
     }
+    d.env.audit_written().await;
     let (_, audit) = d.env.admin().await.get("/audit?action=pdu.outlet").await;
     let audit = text(&audit);
     for pdu in ["rack-a", "rack-b"] {
@@ -676,6 +679,7 @@ async fn pdu_fencing_finishes_and_audits_a_slow_switch() {
         }
     );
     assert_eq!(d.switched(), [1, 1]);
+    d.env.audit_written().await;
     let (_, audit) = d.env.admin().await.get("/audit?action=pdu.outlet").await;
     let audit = text(&audit);
     assert!(

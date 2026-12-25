@@ -274,6 +274,7 @@ async fn manual_locks_only_extend_and_need_an_admin() {
     assert_eq!(get(&env, b.id).status.locked_until, Some(until + 60));
 
     // 감사에 남는다.
+    env.audit_written().await;
     let (status, audit) = admin.get("/audit?since=0").await;
     assert_eq!(status, StatusCode::OK, "{audit}");
     assert!(

@@ -227,6 +227,7 @@ async fn a_running_vm_changes_its_address_and_the_guest_ends_the_transition() {
     assert!(vm["spec"]["nics"][0]["ip_transition"].is_null(), "{vm}");
     let (status, body) = t.admin.post("/vms", req).await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
+    t.env.audit_written().await;
     let (_, audit) = t.admin.get("/audit?limit=200").await;
     let text = audit.to_string();
     assert!(text.contains("vm.ip-transition.end"), "{audit}");
@@ -364,6 +365,7 @@ async fn applying_the_address_through_the_guest_agent() {
     let viewer = t.env.user("viewer1", "viewer").await;
     let (status, _) = viewer.post("/vms/a/nics/0/guest-apply", json!({})).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
+    t.env.audit_written().await;
     let (_, audit) = t.admin.get("/audit?limit=200").await;
     assert!(
         audit

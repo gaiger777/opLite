@@ -246,6 +246,7 @@ async fn the_mcp_server_is_off_by_default_and_reads_with_the_token() {
     assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{body}");
 
     // 감사: 요청마다 한 줄, 무엇을 불렀나가 detail에
+    env.audit_written().await;
     let (_, audit) = admin.get("/audit?limit=100").await;
     let audit = audit.to_string();
     assert!(

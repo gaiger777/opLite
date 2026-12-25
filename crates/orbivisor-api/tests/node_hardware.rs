@@ -285,6 +285,7 @@ async fn settings_never_show_the_bmc_password() {
     );
 
     // 감사 로그·설정 이력에 비밀번호가 없다
+    env.audit_written().await;
     let (status, audit) = admin.get("/audit?limit=100").await;
     assert_eq!(status, StatusCode::OK);
     assert!(audit.to_string().contains("/hardware-settings"), "{audit}");

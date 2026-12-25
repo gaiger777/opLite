@@ -408,6 +408,7 @@ async fn tool_results_equal_what_rest_shows_the_same_user() {
     ];
     for who in [&w.admin, &w.vera, &w.alice, &w.ci] {
         let convo = Convo::new();
+        w.env.audit_written().await;
         for (tool, input, path, (rest_at, rest_key), (tool_at, tool_key)) in &lists {
             let (status, rest) = who.rest.get(path).await;
             let out = convo.call(&w.env, &who.caller, tool, input.clone()).await;
@@ -1494,6 +1495,7 @@ async fn preview_posts_are_audited_with_the_conversation() {
         );
     }
     // 도구의 GET은 감사 줄을 만들지 않는다.
+    w.env.audit_written().await;
     let all = w
         .env
         .state

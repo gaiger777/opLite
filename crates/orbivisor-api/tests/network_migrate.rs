@@ -695,6 +695,7 @@ async fn a_removed_bridge_node_pauses_the_migration() {
     assert_eq!(resumed.spec.bridge_node, Some(t.env.node));
     assert_eq!(resumed.status.bridge.unwrap().node, t.env.node);
     assert_eq!(resumed.status.phase, MigrationPhase::Moved);
+    t.env.audit_written().await;
     let (_, audit) = t.admin.get("/audit?limit=5").await;
     assert!(
         audit

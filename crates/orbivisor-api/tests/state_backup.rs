@@ -253,6 +253,7 @@ async fn key_never_in_get_and_rotation_changes_the_fingerprint() {
     let (_, view) = admin.get("/cluster/state-backup").await;
     assert_eq!(view["key_fingerprint"], fp2, "{view}");
     // 감사에도 키가 없다.
+    env.audit_written().await;
     let (_, audit) = admin.get("/audit?limit=100").await;
     let audit = audit.to_string();
     assert!(

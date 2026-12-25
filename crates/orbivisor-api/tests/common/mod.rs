@@ -41,6 +41,7 @@ use orbivisor_driver::{
 use orbivisor_reconciler::{
     GUEST_PING_INTERVAL, Reconciler, ReconcilerConfig, ReconcilerHandle, RestartBackoff,
 };
+use orbivisor_types::audit::{AuditEntry, AuditQuery, AuditTarget};
 use orbivisor_types::auth::{Role, UserSpec};
 use orbivisor_types::cluster::ClusterSpec;
 use orbivisor_types::node::{FEATURES, NodeSpec, NodeStatus, PoolState};
@@ -377,6 +378,44 @@ impl Env {
             .update_status::<orbivisor_types::node::NodeSpec>(self.node, &node.status)
             .await
             .unwrap();
+    }
+
+    /// 지금까지 넣은 감사 항목이 파일에 적히기를 기다린다. 응답은 쓰기 스레드를 기다리지 않으므로 `GET /audit`를 한 번만 읽는
+    /// 시험은 먼저 부른다. 큐는 순서대로 쓰이므로 표식 항목이 보이면 앞의 것도 다 적힌 것이다.
+    pub async fn audit_written(&self) {
+        let target = AuditTarget {
+            kind: "test".into(),
+            key: "written".into(),
+        };
+        let marker = AuditEntry {
+            // 사용자 없는 항목은 IP별 제한에 걸린다.
+            user: Some("test".into()),
+            ..orbivisor_api::audit::system_entry("test.written", target, "")
+        };
+        let id = marker.id;
+        self.state.audit.record(marker);
+        let start = Instant::now();
+        loop {
+            let entries = self
+                .state
+                .audit
+                .read(AuditQuery {
+                    since: 0,
+                    until: u64::MAX,
+                    user: None,
+                    action: Some("test.written".into()),
+                    limit: 1000,
+                    folders: None,
+                    folder_paths: Vec::new(),
+                })
+                .await
+                .unwrap();
+            if entries.iter().any(|e| e.id == id) {
+                return;
+            }
+            assert!(start.elapsed() < WAIT, "the audit log is not written");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
     }
 
     pub async fn admin(&self) -> Client {

@@ -825,6 +825,7 @@ async fn the_host_memory_reserve_is_checked_gated_and_shown() {
         json!(2048),
         "{cap}"
     );
+    env.audit_written().await;
     let (_, audit) = admin.get("/audit?limit=50").await;
     assert!(
         audit

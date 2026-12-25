@@ -567,6 +567,7 @@ async fn auto_starts_at_most_two_migrations_and_audits_them() {
         assert_eq!(t.spec.node, c.a);
         assert!(c.vms.iter().any(|v| v.id == t.spec.target));
     }
+    c.env.audit_written().await;
     let (code, audit) = c.admin.get("/audit?action=placement.move").await;
     assert_eq!(code, StatusCode::OK, "{audit}");
     let entries = audit["entries"].as_array().unwrap();

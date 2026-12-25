@@ -373,6 +373,7 @@ async fn bootstrap_chassis_and_centrals_without_commands() {
     rig.tick(NOW + 55).await;
     assert_eq!(rig.env.cluster.revision(), after);
     // 감사 로그에 시스템 항목
+    rig.env.audit_written().await;
     let (status, audit) = admin.get("/audit?action=sdn.auto").await;
     assert_eq!(status, StatusCode::OK, "{audit}");
     let text = audit.to_string();

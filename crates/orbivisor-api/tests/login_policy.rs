@@ -232,6 +232,7 @@ async fn failed_logins_lock_the_account_until_unlocked() {
         .unwrap();
     web(&env, "carol", "password-1").await;
     // 잠금을 감사에 남긴다.
+    env.audit_written().await;
     let (_, audit) = admin.get("/audit?action=user.locked").await;
     assert!(audit.to_string().contains("user.locked"), "{audit}");
 }

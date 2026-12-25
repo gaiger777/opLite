@@ -177,6 +177,7 @@ async fn external_tools_are_allowlisted_masked_wrapped_and_warned() {
     assert_eq!(external["params"]["servers"], "wiki");
 
     // 감사: 바깥 도구 호출이 서버 호스트와 함께, 비밀은 없다.
+    env.audit_written().await;
     let (_, audit) = admin.get("/audit?limit=200").await;
     let audit = audit.to_string();
     assert!(audit.contains("tool=wiki__search"), "{audit}");
@@ -347,6 +348,7 @@ async fn settings_rules_and_the_connection_test() {
     let (status, _) = put(&admin, settings(&fake, &wiki, json!({}))).await;
     assert_eq!(status, StatusCode::OK);
     // 이력·감사·보기 어디에도 비밀은 없다.
+    env.audit_written().await;
     for path in [
         "/history/ai-assistant/default",
         "/audit?limit=200",

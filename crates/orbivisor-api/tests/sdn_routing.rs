@@ -1369,6 +1369,7 @@ async fn review2_provider_nics_router_owners_and_gateway_bridges() {
     assert!(message.contains("1 router(s) you cannot see"), "{body}");
 
     // m-8: 감사 설명
+    env.audit_written().await;
     let (_, audit) = admin
         .get(&format!("/audit?since=0&until={}", u64::MAX / 2))
         .await;
