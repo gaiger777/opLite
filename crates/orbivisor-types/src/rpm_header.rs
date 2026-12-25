@@ -273,8 +273,10 @@ pub fn verify(header: &[u8], keys: &[PgpKey]) -> Result<Package, String> {
     .concat();
 
     let signature = added
-        .chunks_exact(ENTRY)
-        .map(entry)
+        .as_chunks::<ENTRY>()
+        .0
+        .iter()
+        .map(|e| entry(e))
         .find(|e| e.tag == TAG_RSA_HEADER && e.kind == TYPE_BIN)
         .ok_or("the package is not signed")?;
     let signature = signature
@@ -286,8 +288,10 @@ pub fn verify(header: &[u8], keys: &[PgpKey]) -> Result<Package, String> {
 
     let find = |tag: u32, kind: u32| {
         signed_index
-            .chunks_exact(ENTRY)
-            .map(entry)
+            .as_chunks::<ENTRY>()
+            .0
+            .iter()
+            .map(|e| entry(e))
             .find(|e| e.tag == tag && e.kind == kind)
     };
     let text = |tag: u32| -> Result<String, String> {
