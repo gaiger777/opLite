@@ -1,7 +1,7 @@
 import i18n from "i18next";
 import { initReactI18next } from "react-i18next";
 
-import { readPref, writePref } from "@/lib/prefs";
+import { PREFS_LOADED, readPref, writePref } from "@/lib/prefs";
 
 export const LANGUAGES = ["ko", "en"] as const;
 export type Language = (typeof LANGUAGES)[number];
@@ -61,5 +61,13 @@ export function setLanguage(language: Language) {
   writePref("language", language);
   void loadLanguage(language).then(() => i18n.changeLanguage(language));
 }
+
+// 로그인한 사용자의 설정이 들어왔다(계획 161). 고른 적이 없으면 지금 언어 그대로다.
+window.addEventListener(PREFS_LOADED, () => {
+  const saved = readPref("language");
+  if ((saved === "ko" || saved === "en") && saved !== i18n.language) {
+    void loadLanguage(saved).then(() => i18n.changeLanguage(saved));
+  }
+});
 
 export default i18n;

@@ -1,7 +1,7 @@
 import type { Task } from "@/api/types";
 import { uuidTime } from "@/lib/format";
 import { TASK_LABELS } from "@/tasks/target";
-import { readUserPref, writeUserPref } from "@/lib/prefs";
+import { prefKeys, readPref, readUserPref, removePref, writeUserPref } from "@/lib/prefs";
 import { kindName, type Tf } from "@/rules/describe";
 import type { LeafKind } from "@/rules/tree";
 
@@ -179,6 +179,12 @@ export function isSnoozed(user: string, id: string, now: number): boolean {
 }
 
 export function snooze(user: string, id: string, now: number) {
+  // 지난 미룸은 지운다(경보마다 하나라 그대로 두면 끝없이 쌓인다).
+  for (const key of prefKeys(`${user}.${snoozeKey("")}`)) {
+    if (Number(readPref(key) ?? 0) <= now) {
+      removePref(key);
+    }
+  }
   writeUserPref(user, snoozeKey(id), String(now + SNOOZE_MS));
 }
 

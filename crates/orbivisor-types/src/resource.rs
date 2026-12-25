@@ -134,11 +134,13 @@ pub enum Kind {
     StateBackup,
     /// 올린 업데이트 묶음 — 서명한 목록과 노드별 준비(계획 152)
     UpdateBundle,
+    /// 사용자별 화면 설정(계획 161)
+    UserPrefs,
 }
 
 impl Kind {
     /// 모든 종류(선언 순서). 종류마다 도는 시험과 권한 표가 쓴다.
-    pub const ALL: [Kind; 67] = [
+    pub const ALL: [Kind; 68] = [
         Kind::Vm,
         Kind::StoragePool,
         Kind::Volume,
@@ -206,6 +208,7 @@ impl Kind {
         Kind::Advisories,
         Kind::StateBackup,
         Kind::UpdateBundle,
+        Kind::UserPrefs,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -276,6 +279,7 @@ impl Kind {
             Kind::Pdu => "pdu",
             Kind::Advisories => "advisories",
             Kind::UpdateBundle => "update-bundle",
+            Kind::UserPrefs => "user-prefs",
             Kind::StateBackup => "state-backup",
         }
     }
@@ -359,7 +363,9 @@ impl Kind {
             // 계획 143-5b: 권고 파일은 서명한 덩어리 그대로다(가져오기는 감사 기록에 남는다).
             | Kind::Advisories
             // 계획 152: 올린 묶음도 서명한 덩어리 그대로다(올리기·지우기는 감사 기록에 남는다).
-            | Kind::UpdateBundle => false,
+            | Kind::UpdateBundle
+            // 계획 161: 화면 설정은 클러스터의 설정이 아니다.
+            | Kind::UserPrefs => false,
         }
     }
 
@@ -509,7 +515,7 @@ mod tests {
         assert_eq!(set.len(), Kind::ALL.len());
         assert_eq!(
             Kind::ALL.last().map(|k| k.as_str()),
-            Some("update-bundle"),
+            Some("user-prefs"),
             "새 종류는 ALL 끝에도 더한다"
         );
         assert_eq!(Kind::parse("apply-set"), Some(Kind::ApplySet));

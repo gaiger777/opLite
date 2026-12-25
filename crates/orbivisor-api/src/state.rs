@@ -75,6 +75,8 @@ pub struct AppState {
     pub node_logs: Option<Arc<dyn orbivisor_peer::NodeLogsSource>>,
     /// 로그 읽기의 사용자별 속도 제한(계획 138 — 노드·VM 로그가 함께)
     pub(crate) log_reads: crate::log_reads::LogReadLimiter,
+    /// 화면 설정 쓰기의 사용자별 한도(계획 161)
+    pub(crate) pref_writes: crate::log_reads::LogReadLimiter,
     /// 기록된 흐름을 읽는 출처(흐름 제안 셈 — 계획 89-6). opld가 [`crate::RecordedFlows`](노드 `flows.redb`·`ReadFlows`, 계획 89-5)를 넣는다. 없으면 제안
     /// 셈 Task가 실패한다(`flow_source_missing`).
     pub flow_source: Option<Arc<dyn crate::flow_suggestions::SuggestSource>>,
@@ -229,6 +231,7 @@ impl AppState {
             hardware: None,
             node_logs: None,
             log_reads: Default::default(),
+            pref_writes: Default::default(),
             flow_source: None,
             oidc: OidcCache::default(),
             receiving_files: Default::default(),

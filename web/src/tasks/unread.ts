@@ -14,7 +14,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "reac
 import { type AlertView, subjectText } from "@/alerts/alerts";
 import type { Task } from "@/api/types";
 import { uuidTime } from "@/lib/format";
-import { readUserPref, writeUserPref } from "@/lib/prefs";
+import { PREFS_LOADED, readUserPref, writeUserPref } from "@/lib/prefs";
 import { isActive, isRinging } from "@/tasks/center";
 import { TASK_LABELS } from "@/tasks/target";
 
@@ -222,10 +222,11 @@ function subscribe(listener: () => void) {
   };
 }
 
-/** 시험: 기억한 읽음을 비운다(저장은 그대로 — 다음에 저장에서 다시 읽는다) */
+/** 기억한 읽음을 비운다(저장은 그대로 — 다음에 저장에서 다시 읽는다). 서버의 설정이 들어온 때(계획 161)와 시험이 부른다. */
 export function forgetReadStates() {
   states.clear();
 }
+window.addEventListener(PREFS_LOADED, forgetReadStates);
 
 /**
  * 이 사용자의 알림과 읽음. 종(숫자)과 서랍(목록·읽음 단추)이 함께 쓴다. `ready`는 작업 목록을 받았는지 — 받기 전에는 읽지 않은

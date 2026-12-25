@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useState } from "react";
 
-import { readPref, writePref } from "@/lib/prefs";
+import { PREFS_LOADED, readPref, writePref } from "@/lib/prefs";
 
 /** 표 행·입력 칸의 높이와 간격(`index.css`의 `--row-h`·`--control-h`·`--gap`) */
 export type Density = "comfortable" | "compact";
@@ -37,6 +37,13 @@ export function DensityProvider({ children }: { children: React.ReactNode }) {
     media.addEventListener("change", follow);
     return () => media.removeEventListener("change", follow);
   }, [density]);
+
+  // 로그인한 사용자의 설정이 들어왔다(계획 161).
+  useEffect(() => {
+    const reload = () => setDensityState(readDensity());
+    window.addEventListener(PREFS_LOADED, reload);
+    return () => window.removeEventListener(PREFS_LOADED, reload);
+  }, []);
 
   const setDensity = (next: Density) => {
     writePref("density", next);

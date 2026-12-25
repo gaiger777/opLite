@@ -14,6 +14,7 @@ import { api, call, setUnauthorizedHandler } from "@/api/client";
 import type { components } from "@/api/schema";
 import type { Principal, SecondFactorPrompt } from "@/api/types";
 import { forgetPlanEdits } from "@/dr/edits";
+import { applyPrefs, fetchPrefs, flushPrefs, stopPrefs } from "@/lib/prefsSync";
 import { resetChunked } from "@/storage/chunked";
 import { resetUploads } from "@/storage/upload";
 import { resetTasks } from "@/tasks/tasks";
@@ -51,6 +52,12 @@ export function isUnknownPrompt(prompt: SecondFactorPrompt): boolean {
   return prompt === UNKNOWN_PROMPT;
 }
 
+/** 로그인한 사용자와 그 화면 설정(계획 161 — 화면을 그리기 전에 넣는다) */
+async function loadMe() {
+  const me = await call(api.GET("/auth/whoami"));
+  return { me, prefs: await fetchPrefs() };
+}
+
 const AuthContext = createContext<Auth | null>(null);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
@@ -71,6 +78,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       resetUploads();
       resetChunked();
       forgetPlanEdits();
+      stopPrefs();
       toast.dismiss();
       // 로그아웃하는 중에 받은 401은 직접 로그아웃한 것으로 둔다(로그인이 다시 false로 바꾼다).
       setSignedOut((was) => explicit || was);
@@ -100,8 +108,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     );
     let live = true;
     const started = epoch.current;
-    call(api.GET("/auth/whoami")).then(
-      (p) => live && epoch.current === started && setPrincipal(p),
+    loadMe().then(
+      ({ me, prefs }) => {
+        if (live && epoch.current === started) {
+          applyPrefs(me.user, prefs);
+          setPrincipal(me);
+        }
+      },
       () => live && epoch.current === started && setPrincipal(null),
     );
     return () => {
@@ -111,11 +124,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   // 로그인이 끝났다: 사용자를 다시 읽는다.
   const finish = useCallback(async (mine: number) => {
-    const p = await call(api.GET("/auth/whoami"));
+    const { me, prefs } = await loadMe();
     if (epoch.current === mine) {
+      applyPrefs(me.user, prefs);
       setSignedOut(false);
       setPending(null);
-      setPrincipal(p);
+      setPrincipal(me);
     }
   }, []);
 
@@ -162,6 +176,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     // 남기지 못하게 한다.
     epoch.current += 1;
     setSignedOut(true);
+    // 서버가 느려도 로그아웃이 밀리지 않게 잠깐만 기다린다. 못 보낸 변경은 다음 로그인 때 보낸다.
+    await Promise.race([flushPrefs(), new Promise((done) => setTimeout(done, 1000))]);
     await call(api.POST("/auth/logout")).catch(() => {});
     clear(true);
   }, [clear]);

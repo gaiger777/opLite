@@ -177,6 +177,7 @@ mod update_bundles;
 mod updates;
 mod uploads;
 mod usage;
+pub mod user_prefs;
 pub mod users;
 pub mod vip;
 mod vm_batches;
@@ -320,6 +321,10 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(users::login))
         .routes(routes!(users::logout))
         .routes(routes!(users::whoami))
+        .routes(routes!(
+            user_prefs::get_preferences,
+            user_prefs::update_preferences
+        ))
         .routes(routes!(token_rotation::rotate_token))
         .routes(routes!(two_factor::second_factor))
         .routes(routes!(two_factor::get_two_factor))

@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { readPref, writePref } from "@/lib/prefs";
+import { PREFS_LOADED, readPref, writePref } from "@/lib/prefs";
 
 /**
  * 설명 보기(계획 110-1): 화면마다의 소개 띠와 빈 상태 그림을 한 번에 감춘다. 익숙한 운영자가 61곳의 띠를 하나씩 닫지 않게.
@@ -20,6 +20,9 @@ export function applyGuides(guides: Guides) {
     delete document.documentElement.dataset.guides;
   }
 }
+
+// 로그인한 사용자의 설정이 들어왔다(계획 161).
+window.addEventListener(PREFS_LOADED, () => applyGuides(readGuides()));
 
 export function useGuides() {
   const [guides, setState] = useState<Guides>(readGuides);

@@ -1114,6 +1114,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/auth/preferences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 내 화면 설정(테마·언어·대시보드 배치·표의 칸 등). 웹 세션만 쓴다(API 토큰은 403). */
+        get: operations["get_preferences"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * 내 화면 설정 가운데 적은 이름만 바꾼다. 값 하나 16 KiB, 모두 64 KiB까지다(넘으면 400 `preferences_too_large`).
+         *     `user`가 요청한 사용자가 아니면 409 `user_changed`, 사용자마다 1분에 60번을 넘으면 429.
+         */
+        patch: operations["update_preferences"];
+        trace?: never;
+    };
     "/auth/realms": {
         parameters: {
             query?: never;
@@ -20119,7 +20140,7 @@ export interface components {
          * @description 클러스터 저장소가 구분하는 리소스 종류.
          * @enum {string}
          */
-        Kind: "vm" | "storage-pool" | "volume" | "node" | "task" | "user" | "api-token" | "cluster" | "join-token" | "network" | "snapshot" | "security-group" | "backup" | "backup-job" | "vm-import" | "settings" | "realm" | "remote" | "session" | "vip-holder" | "ha-group" | "placement-rule" | "node-fence" | "ha-check" | "ceph" | "alert-rule" | "notification-target" | "folder" | "grant" | "access-role" | "group" | "two-factor" | "cpu-catalog" | "sdn" | "router" | "floating-ip" | "load-balancer" | "network-migration" | "backup-store" | "vmware-source" | "vmware-migration" | "vmware-vm" | "vm-export" | "apply-set" | "acme-account" | "acme-dns" | "certificate" | "recovery-plan" | "dr-run" | "node-hardware" | "ai-assistant" | "volume-snapshot" | "flow-watch" | "flow-suggestion" | "node-power" | "gpu-pool" | "node-group" | "key-provider" | "node-trust" | "network-zone" | "recovery-check" | "alert-silence" | "cluster-upgrade" | "pdu" | "advisories" | "state-backup" | "update-bundle";
+        Kind: "vm" | "storage-pool" | "volume" | "node" | "task" | "user" | "api-token" | "cluster" | "join-token" | "network" | "snapshot" | "security-group" | "backup" | "backup-job" | "vm-import" | "settings" | "realm" | "remote" | "session" | "vip-holder" | "ha-group" | "placement-rule" | "node-fence" | "ha-check" | "ceph" | "alert-rule" | "notification-target" | "folder" | "grant" | "access-role" | "group" | "two-factor" | "cpu-catalog" | "sdn" | "router" | "floating-ip" | "load-balancer" | "network-migration" | "backup-store" | "vmware-source" | "vmware-migration" | "vmware-vm" | "vm-export" | "apply-set" | "acme-account" | "acme-dns" | "certificate" | "recovery-plan" | "dr-run" | "node-hardware" | "ai-assistant" | "volume-snapshot" | "flow-watch" | "flow-suggestion" | "node-power" | "gpu-pool" | "node-group" | "key-provider" | "node-trust" | "network-zone" | "recovery-check" | "alert-silence" | "cluster-upgrade" | "pdu" | "advisories" | "state-backup" | "update-bundle" | "user-prefs";
         /** @description KMIP 서버 연결 */
         KmipConfig: {
             /** @description `host:port`(앞부터 차례로 시도) */
@@ -28196,6 +28217,28 @@ export interface components {
         PowerSourceSetting: "auto" | "pdu" | "bmc" | "ipmi_inband" | "hwmon" | "rapl" | "model" | "none";
         /** @enum {string} */
         PowerState: "running" | "stopped";
+        Preferences: {
+            /**
+             * Format: uuid
+             * @description 주인. 다른 탭이 그새 다른 사용자로 로그인했는지 웹이 본다(탭은 쿠키를 함께 쓴다).
+             */
+            user: string;
+            /** @description 이름 → 값. 값은 웹 화면이 정한 글자 그대로다. */
+            values: {
+                [key: string]: string;
+            };
+        };
+        PreferencesPatch: {
+            /**
+             * Format: uuid
+             * @description 이 변경의 주인. 요청한 사용자가 아니면 409 `user_changed`(다른 탭이 다른 사용자로 로그인했다).
+             */
+            user: string;
+            /** @description 바꿀 이름 → 값(`null`이면 지운다). 적지 않은 이름은 그대로다. */
+            values: {
+                [key: string]: string | null;
+            };
+        };
         /** @description 미리 확인의 답(문제가 있어도 200) */
         PreflightAnswer: {
             /**
@@ -41712,6 +41755,64 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PasswordPolicy"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_preferences: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Preferences"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    update_preferences: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreferencesPatch"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Preferences"];
                 };
             };
             "4XX": {

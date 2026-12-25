@@ -805,6 +805,8 @@ it("reads the physical topology only with the network layer on", async () => {
   expect(within(map).queryByText(/^vmbr0 · /)).toBeNull();
   unmount();
 
+  // 맞춘 표시(계획 161)를 지워야 여기서 둔 값을 "서버에서 지운 것"으로 보지 않는다.
+  localStorage.removeItem("opl.sync");
   localStorage.setItem(`opl.${ADMIN.user}.clusterMap.layers`, "load,network");
   renderPage(<ClusterMapPage />, { path: "/cluster/map" });
   const net = await picture();

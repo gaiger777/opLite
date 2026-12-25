@@ -32,6 +32,9 @@ export const server = setupServer(
       lockout_minutes: 30,
     }),
   ),
+  // 계획 161: 사용자의 화면 설정은 기본으로 비어 있다(로그인할 때 읽는다)
+  http.get(apiUrl("/auth/preferences"), () => HttpResponse.json({ user: "", values: {} })),
+  http.patch(apiUrl("/auth/preferences"), () => HttpResponse.json({ user: "", values: {} })),
   http.get(apiUrl("/permissions/mine"), () =>
     HttpResponse.json({ code: "not_found", message: "not found" }, { status: 404 }),
   ),

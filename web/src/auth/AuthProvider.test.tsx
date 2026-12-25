@@ -13,6 +13,7 @@ import { planEdits } from "@/dr/edits";
 import { emptyDraft } from "@/dr/model";
 import { planSpec } from "@/test/dr";
 import i18n from "@/i18n";
+import { writePref } from "@/lib/prefs";
 import { ThemeProvider } from "@/lib/theme";
 import { resetUploads, startUpload } from "@/storage/upload";
 import { settleTasks, trackTask } from "@/tasks/tasks";
@@ -230,4 +231,34 @@ it("does not sign out for an upload's 401 from before signing in again", async (
     await screen.findByText("Upload of img failed. Your session has ended. Sign in again."),
   ).toBeInTheDocument();
   expect(screen.getByText("admin")).toBeInTheDocument();
+});
+
+it("brings the signed-in user's theme from the server and saves the last change before signing out", async () => {
+  const calls: string[] = [];
+  server.use(
+    http.get(apiUrl("/auth/whoami"), () => HttpResponse.json(ADMIN)),
+    http.get(apiUrl("/auth/preferences"), () =>
+      HttpResponse.json({ user: ADMIN.user, values: { theme: "dark" } }),
+    ),
+    http.patch(apiUrl("/auth/preferences"), async ({ request }) => {
+      calls.push(JSON.stringify(await request.json()));
+      return HttpResponse.json({ values: {} });
+    }),
+    http.post(apiUrl("/auth/logout"), () => {
+      calls.push("logout");
+      return new HttpResponse(null, { status: 204 });
+    }),
+  );
+  renderAuth();
+  expect(await screen.findByText("admin")).toBeInTheDocument();
+  await vi.waitFor(() => expect(document.documentElement).toHaveClass("dark"));
+
+  writePref("theme", "light");
+  await userEvent.click(screen.getByRole("button", { name: "logout" }));
+  expect(await screen.findByText("signed out")).toBeInTheDocument();
+  expect(calls).toEqual([
+    JSON.stringify({ user: ADMIN.user, values: { theme: "light" } }),
+    "logout",
+  ]);
+  window.localStorage.clear();
 });

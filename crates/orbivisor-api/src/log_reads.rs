@@ -25,22 +25,31 @@ pub struct LogReadLimiter {
 impl LogReadLimiter {
     /// 사용자 `user`의 읽기 하나를 센다. 창이 찼으면 429.
     pub fn check(&self, user: Uuid) -> Result<(), ApiError> {
+        self.check_in(user, READS_PER_WINDOW, WINDOW, || {
+            format!("at most {READS_PER_WINDOW} log reads a second; try again in a moment")
+        })
+    }
+
+    /// 사용자 `user`의 요청 하나를 센다: `window` 안에 `max`번까지. 넘으면 429(`message`).
+    pub(crate) fn check_in(
+        &self,
+        user: Uuid,
+        max: usize,
+        window: Duration,
+        message: impl FnOnce() -> String,
+    ) -> Result<(), ApiError> {
         let now = Instant::now();
         let mut reads = self.reads.lock().unwrap();
         if reads.len() > MAX_USERS {
-            reads.retain(|_, q| q.back().is_some_and(|t| now.duration_since(*t) < WINDOW));
+            reads.retain(|_, q| q.back().is_some_and(|t| now.duration_since(*t) < window));
         }
         let q = reads.entry(user).or_default();
-        while q.front().is_some_and(|t| now.duration_since(*t) >= WINDOW) {
+        while q.front().is_some_and(|t| now.duration_since(*t) >= window) {
             q.pop_front();
         }
-        if q.len() >= READS_PER_WINDOW {
-            let mut e = ApiError::new(
-                StatusCode::TOO_MANY_REQUESTS,
-                "rate_limited",
-                format!("at most {READS_PER_WINDOW} log reads a second; try again in a moment"),
-            );
-            e.retry_after = Some(1);
+        if q.len() >= max {
+            let mut e = ApiError::new(StatusCode::TOO_MANY_REQUESTS, "rate_limited", message());
+            e.retry_after = Some(window.as_secs());
             return Err(e);
         }
         q.push_back(now);

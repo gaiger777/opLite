@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useState } from "react";
 
-import { readPref, writePref } from "@/lib/prefs";
+import { PREFS_LOADED, readPref, writePref } from "@/lib/prefs";
 
 export type Theme = "system" | "light" | "dark";
 
@@ -33,6 +33,13 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     media.addEventListener("change", follow);
     return () => media.removeEventListener("change", follow);
   }, [theme]);
+
+  // 로그인한 사용자의 설정이 들어왔다(계획 161).
+  useEffect(() => {
+    const reload = () => setThemeState(readTheme());
+    window.addEventListener(PREFS_LOADED, reload);
+    return () => window.removeEventListener(PREFS_LOADED, reload);
+  }, []);
 
   const setTheme = (next: Theme) => {
     writePref("theme", next);

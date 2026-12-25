@@ -5,6 +5,7 @@ import { type AlertView, useAlerts } from "@/alerts/alerts";
 import { useList } from "@/api/live";
 import type { Task } from "@/api/types";
 import type { NavItem } from "@/layout/nav";
+import { readPref, writePref } from "@/lib/prefs";
 import { isRinging } from "@/tasks/center";
 import { alertNoticeId } from "@/tasks/unread";
 
@@ -25,33 +26,17 @@ export function recentFailures(tasks: readonly Task[], now: number, seenAt = 0):
   ).length;
 }
 
-/** 본 실패의 마지막 끝 시각(이 브라우저에 둔다 — 화면 표시일 뿐 권한·기록과 무관). */
-const SEEN_KEY = "orbivisor.failedTasksSeenAt";
+/** 본 실패의 마지막 끝 시각(화면 표시일 뿐 권한·기록과 무관). 로그인한 사용자의 것이다(`prefsSync.ts`). */
+const SEEN_KEY = "seen.failedTasks";
 /**
  * 본 경보의 열쇠들(종과 같은 `alertNoticeId`). 시각이 아니라 id다: 경보의 `since`는 조건이 참이 된 때라 대기(`for`) 뒤에
  * 울리는 경보는 울릴 때 이미 옛 시각이다(tasks/unread.ts).
  */
-const ALERTS_SEEN_KEY = "orbivisor.alertsSeen";
+const ALERTS_SEEN_KEY = "seen.alerts";
 const seenListeners = new Set<() => void>();
-let seenAt = readSeen();
-let alertsSeen = readAlertsSeen();
 
-function readSeen(): number {
-  try {
-    const v = Number(localStorage.getItem(SEEN_KEY));
-    return Number.isFinite(v) ? v : 0;
-  } catch {
-    return 0;
-  }
-}
-
-function readAlertsSeen(): string {
-  try {
-    return localStorage.getItem(ALERTS_SEEN_KEY) ?? "[]";
-  } catch {
-    return "[]";
-  }
-}
+const readSeen = () => Number(readPref(SEEN_KEY)) || 0;
+const readAlertsSeen = () => readPref(ALERTS_SEEN_KEY) ?? "[]";
 
 function parseIds(raw: string): string[] {
   try {
@@ -72,15 +57,10 @@ export function markFailuresSeen(tasks: readonly Task[]): void {
         : [],
     ),
   );
-  if (latest <= seenAt) {
+  if (latest <= readSeen()) {
     return;
   }
-  seenAt = latest;
-  try {
-    localStorage.setItem(SEEN_KEY, String(latest));
-  } catch {
-    // 저장 못 하면 이 탭에서만 기억한다
-  }
+  writePref(SEEN_KEY, String(latest));
   seenListeners.forEach((notify) => notify());
 }
 
@@ -95,15 +75,10 @@ export function unseenAlerts(alerts: readonly AlertView[], seen: readonly string
 /** 지금 울리는 경보를 모두 본 것으로 둔다(경보 화면이 부른다). 끝난 경보의 열쇠는 버린다 — 목록이 자라지 않게. */
 export function markAlertsSeen(alerts: readonly AlertView[]): void {
   const next = JSON.stringify(alerts.filter(isRinging).map(alertNoticeId).sort());
-  if (next === alertsSeen) {
+  if (next === readAlertsSeen()) {
     return;
   }
-  alertsSeen = next;
-  try {
-    localStorage.setItem(ALERTS_SEEN_KEY, next);
-  } catch {
-    // 저장 못 하면 이 탭에서만 기억한다
-  }
+  writePref(ALERTS_SEEN_KEY, next);
   seenListeners.forEach((notify) => notify());
 }
 
@@ -118,8 +93,8 @@ export function useNavBadges(): Badges {
   const tasks = useList("task");
   const alerts = useAlerts();
   const folders = useList("folder");
-  const seenTasks = useSyncExternalStore(subscribeSeen, () => seenAt);
-  const seenAlerts = useSyncExternalStore(subscribeSeen, () => alertsSeen);
+  const seenTasks = useSyncExternalStore(subscribeSeen, readSeen);
+  const seenAlerts = useSyncExternalStore(subscribeSeen, readAlertsSeen);
   return {
     alerts: unseenAlerts(alerts.data?.alerts ?? [], parseIds(seenAlerts)),
     // 지금 시각 대신 목록을 마지막으로 받은 시각으로 잰다(그리기는 순수해야 한다 — 목록은 실시간으로 바뀐다).

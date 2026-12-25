@@ -371,6 +371,7 @@
       "POST /placement-rules/-preview": "배치 규칙 미리보기",
       "POST /security-groups/-check": "보안 그룹 통신 확인",
       "POST /vm-batches": "VM 여러 대 만들기",
+      "PATCH /auth/preferences": "내 화면 설정 저장",
       "POST /vm-batch-checks": "VM 여러 대 만들기 미리 확인",
       "POST /users/{key}/unlock": "사용자 {{key}}의 잠금 풀기"
     },

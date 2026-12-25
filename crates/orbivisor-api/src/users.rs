@@ -890,6 +890,10 @@ pub async fn delete_user(
             Err(e) => return Err(e.into()),
         }
     }
+    // 화면 설정(계획 161). 지우지 못한 것은 리더의 정리 작업이 지운다.
+    if let Err(e) = crate::user_prefs::delete_of(&state.cluster, user.id).await {
+        tracing::warn!(user = %user.name, error = %e, "preferences not deleted");
+    }
     // 그 사용자의 grant와 그룹 멤버 자리(리뷰 2 N4). 지우지 못한 것은 리더의 정리 작업이 지운다.
     crate::permissions::drop_orphans(&state.cluster).await;
     // 세션도 주인을 다시 읽으므로 이미 쓸 수 없다. 지우지 못한 것은 리더의 정리 작업이 지운다.

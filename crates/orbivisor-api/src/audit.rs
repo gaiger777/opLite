@@ -1113,11 +1113,14 @@ const QUIET_CHECK: &str = "/vm-checks";
 const QUIET_BATCH_CHECK: &str = "/vm-batch-checks";
 /// 적지 않는 조각 업로드의 조각(계획 77-8 리뷰 I9 — 100 GiB면 6,400줄). 열기·끝내기·버리기는 적는다.
 const QUIET_CHUNK: (Method, &str) = (Method::PUT, "/uploads/{id}");
+/// 적지 않는 자기 화면 설정(계획 161 — 화면을 옮길 때마다 최근 항목이 바뀐다. 권한·리소스와 무관)
+const QUIET_PREFS: &str = "/auth/preferences";
 
 /// 바꾸는 방식이지만 적지 않는 경로
 pub(crate) fn quiet_route(method: &Method, template: &str) -> bool {
     template == QUIET_CHECK
         || template == QUIET_BATCH_CHECK
+        || template == QUIET_PREFS
         || (*method == QUIET_CHUNK.0 && template == QUIET_CHUNK.1)
 }
 

@@ -94,6 +94,7 @@ impl Authorizer for RoleAuthorizer {
                 | Kind::Grant
                 | Kind::Group
                 | Kind::TwoFactor
+                | Kind::UserPrefs
                 | Kind::Pdu
                 | Kind::StateBackup
         );
@@ -1181,7 +1182,7 @@ mod tests {
             }
         }
         let op = principal(Role::Operator);
-        for kind in [Kind::TwoFactor, Kind::Grant, Kind::Group] {
+        for kind in [Kind::TwoFactor, Kind::UserPrefs, Kind::Grant, Kind::Group] {
             assert!(!a.check(&op, Action::Read, kind), "{kind:?}");
         }
         for kind in [Kind::Folder, Kind::AccessRole] {

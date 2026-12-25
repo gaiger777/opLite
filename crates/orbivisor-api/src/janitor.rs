@@ -532,6 +532,9 @@ async fn tick(state: &AppState, config: &ClusterJanitorConfig, seen: &mut Seen) 
                 "janitor: removed grants and group members of deleted objects"
             );
         }
+        if let Err(e) = crate::user_prefs::drop_ownerless(cluster).await {
+            tracing::info!(error = %e, "janitor: cannot remove preferences of deleted users");
+        }
     }
     // 흐름 관측(계획 89): 상태(NIC 수·노드·끝남)를 60초마다 바뀔 때만 쓰고 끝난 지 7일 지난 것을 지운다.
     crate::flow_watches::upkeep(cluster, &mut seen.flow_watches).await;

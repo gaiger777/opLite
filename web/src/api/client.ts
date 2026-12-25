@@ -58,6 +58,10 @@ const LOGIN_PATHS = ["/auth/login", "/auth/login/second-factor"];
 
 let lastWrite = -Infinity;
 
+/** 사용자가 방금 한 일로 칠 요청인지. 화면 설정 저장(계획 161)은 뒤에서 저절로 나간다. */
+const isOwnWrite = ({ method, url }: Request) =>
+  method !== "GET" && method !== "HEAD" && !url.endsWith("/auth/preferences");
+
 /**
  * 이 브라우저가 마지막으로 바꾸는 요청(GET이 아닌 것)을 보내거나 그 답을 받은 때(ms). 실시간 표가 "이 사용자가 방금 한 일"로
  * 온 줄 바뀜을 기다리게 하지 않는 데 쓴다(`data-table/calm.ts`).
@@ -68,7 +72,7 @@ export function lastOwnWrite(): number {
 
 const unauthorized: Middleware = {
   onRequest({ request }) {
-    if (request.method !== "GET" && request.method !== "HEAD") {
+    if (isOwnWrite(request)) {
       lastWrite = Date.now();
     }
     // 사용자가 1분 넘게 입력하지 않았으면 자동 새로 고침이다 — 서버가 유휴 시간을 그대로 센다(계획 127).
@@ -78,7 +82,7 @@ const unauthorized: Middleware = {
     sentAt.set(request, authEpoch());
   },
   async onResponse({ request, response }) {
-    if (request.method !== "GET" && request.method !== "HEAD") {
+    if (isOwnWrite(request)) {
       lastWrite = Date.now();
     }
     const path = new URL(request.url).pathname;

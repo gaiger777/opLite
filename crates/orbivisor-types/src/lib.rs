@@ -110,6 +110,7 @@ pub mod template;
 pub mod two_factor;
 pub mod update_bundle;
 pub mod upgrade;
+pub mod user_prefs;
 pub mod version;
 pub mod vip;
 pub mod vm;

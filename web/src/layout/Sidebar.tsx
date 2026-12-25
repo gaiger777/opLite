@@ -30,7 +30,7 @@ import {
   visibleGroups,
   visibleItems,
 } from "@/layout/nav";
-import { readUserPref, writeUserPref } from "@/lib/prefs";
+import { prefKeys, readUserPref, removePref, writeUserPref } from "@/lib/prefs";
 import { keyLabel } from "@/lib/shortcuts";
 
 const RAIL_PREF = "nav.rail";
@@ -59,16 +59,7 @@ export function useRail() {
 
 /** 예전 사이드바(계획 61)가 영역마다 남긴 마지막 탭 기억(`{user}.nav.last.*`)을 지운다. 이제 쓰지 않는다. */
 function dropLastTabs(user: string) {
-  try {
-    const prefix = `opl.${user}.nav.last.`;
-    for (const key of Object.keys(window.localStorage)) {
-      if (key.startsWith(prefix)) {
-        window.localStorage.removeItem(key);
-      }
-    }
-  } catch {
-    // 저장소를 못 쓰면 남은 것도 없다.
-  }
+  prefKeys(`${user}.nav.last.`).forEach(removePref);
 }
 
 /** 항목 옆 숫자의 뜻(화면 읽기 프로그램) */

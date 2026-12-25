@@ -208,6 +208,10 @@ beforeEach(async () => {
 afterEach(() => {
   cleanup();
   server.resetHandlers();
+  // 화면 설정을 서버와 맞춘 표시(계획 161): 남으면 다음 시험이 localStorage에 둔 값을 "서버에서 지운 것"으로 보고 지운다
+  Object.keys(window.localStorage)
+    .filter((key) => key === "opl.sync" || key.startsWith("opl.sync."))
+    .forEach((key) => window.localStorage.removeItem(key));
   // 도우미 서랍의 열림은 모듈 상태다 — 다음 시험으로 넘어가지 않게 한다
   resetAssistantEntry();
 });

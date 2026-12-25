@@ -240,4 +240,6 @@
 - [계획 157: 스냅샷으로 복제(켜진 VM도), IP 자동 할당](superpowers/plans/2026-12-24-plan157-clone-snapshot.md) — [가상 머신](guide/vms.md#vm-복제)
 - [계획 158: HA 게스트 감시 `app` 모드](superpowers/plans/2026-12-25-plan158-ha-app-watch.md) — [HA](guide/ha.md)
 - [계획 159: wdmd 노드에서 orbivisord 다시 시작이 노드를 재부팅하지 않게](superpowers/plans/2026-12-25-plan159-wdmd-handover.md) — [HA](guide/ha.md)
+- [계획 160: 앱 일관 스냅샷·백업(블록 풀의 훅·얼리기, DB 훅)](superpowers/plans/2026-12-25-plan160-app-consistent.md) — [가상 머신](guide/vms.md), [백업](guide/backup.md), [게스트 도구](guide/guest-tools.md)
+- [계획 161: 사용자별 화면 설정을 클러스터에](superpowers/plans/2026-12-25-plan161-user-prefs.md) — [웹 화면](guide/web-ui.md#내-화면-설정)
 - [화면 고도화 1: 화면 오류 다시 보기·인프라 지도 고도화(상태·장애 꼬리표, VM 많은 노드)](superpowers/plans/2026-12-04-infra-map-upgrade.md)
