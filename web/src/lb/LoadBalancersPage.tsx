@@ -46,6 +46,7 @@ const LbCreate = lazy(async () => {
   const [m] = await Promise.all([
     import("@/lb/create/LbCreate"),
     import("@/networks/create/strings").then((x) => x.loadNetCreateStrings()),
+    import("@/lb/autoscale/strings").then((x) => x.loadAutoscaleStrings()),
   ]);
   return { default: m.LbCreate };
 });

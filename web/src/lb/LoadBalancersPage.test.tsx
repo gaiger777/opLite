@@ -317,6 +317,66 @@ it("opens the member panel when a member is wrong", async () => {
   expect(within(again).getByLabelText("Address")).toHaveFocus();
 });
 
+it("sets up autoscaling while creating and needs a member VM to clone", async () => {
+  mockLists({ node: [N1], network: [EXT, T1, T2], vm: [WEB, API] });
+  ready([]);
+  const sent: { spec: Record<string, unknown> }[] = [];
+  server.use(
+    http.post(apiUrl("/load-balancers"), async ({ request }) => {
+      const body = (await request.json()) as { name: string; spec: Record<string, unknown> };
+      sent.push(body);
+      return HttpResponse.json(
+        { id: "019a0f3c-0000-7000-800c-00000000000e", revision: 1, status: {}, ...body },
+        { status: 201 },
+      );
+    }),
+  );
+  const user = userEvent.setup();
+  const { container } = renderPage(<LoadBalancersPage />);
+  await user.click(await screen.findByRole("button", { name: "Create a load balancer" }));
+  await screen.findByRole("dialog", { name: "Create a load balancer" });
+  // 대상 VM이 없으면 켤 수 없다
+  expect(screen.getByRole("button", { name: "Autoscaling: Off" })).toBeVisible();
+  let autoscale = await openPanel(user, "Autoscaling");
+  expect(within(autoscale).getByRole("checkbox", { name: "Turn on autoscaling" })).toBeDisabled();
+  await user.keyboard("{Escape}");
+
+  let targets = await openPanel(user, "Member VMs");
+  await choose(user, targets, "web #1");
+  await apply(user, targets);
+  autoscale = await openPanel(user, "Autoscaling");
+  await user.click(within(autoscale).getByRole("checkbox", { name: "Turn on autoscaling" }));
+  // 대상 VM이 하나면 그것을 고른다
+  expect(within(autoscale).getByLabelText("VM to clone")).toHaveValue(WEB.id);
+  await fillIn(user, "CPU (% or more)", "80", autoscale);
+  await expectNoAxeViolations(container);
+  await apply(user, autoscale);
+  expect(
+    screen.getByRole("button", { name: "Autoscaling: Clones web, up to 3 · CPU 80% or more" }),
+  ).toBeVisible();
+
+  // 복제할 VM을 대상에서 빼면 보내지 않고 그 칸을 연다
+  targets = await openPanel(user, "Member VMs");
+  await choose(user, targets, "web #1");
+  await choose(user, targets, "api #1");
+  await apply(user, targets);
+  await create(user);
+  autoscale = await screen.findByRole("dialog", { name: /^Autoscaling/ });
+  expect(within(autoscale).getByText("Choose a VM.")).toBeVisible();
+  expect(sent).toEqual([]);
+  await user.selectOptions(within(autoscale).getByLabelText("VM to clone"), API.id);
+  await apply(user, autoscale);
+  await create(user);
+  await waitFor(() => expect(sent).toHaveLength(1));
+  expect(sent[0]!.spec.autoscale).toEqual({
+    enabled: true,
+    source: API.id,
+    max_clones: 3,
+    scale_out: { cpu_percent: 80, minutes: 5 },
+    scale_in: { percent: 50, minutes: 10 },
+  });
+});
+
 it("starts from a preset or from an existing load balancer", async () => {
   mockLists({ node: [N1], network: [EXT, T1, T2], vm: [WEB, API] });
   ready([WEB_LB]);

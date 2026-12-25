@@ -6,6 +6,8 @@
     "settings": "Settings",
     "remove": "Turn off",
     "on": "On",
+    "off": "Off",
+    "summary": "Clones {{vm}}, up to {{max}} · {{metrics}} or more",
     "paused": "Paused",
     "source": "VM to clone",
     "count": "Clones",

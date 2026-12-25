@@ -6,6 +6,8 @@
     "settings": "설정",
     "remove": "끄기",
     "on": "켜짐",
+    "off": "꺼짐",
+    "summary": "{{vm}} 복제, 최대 {{max}}대 · {{metrics}} 이상",
     "paused": "멈춤",
     "source": "복제할 VM",
     "count": "복제 VM",

@@ -28,6 +28,8 @@ import { uniqueName } from "@/composer/suggest";
 import type { ComposerSpec, CreateCtx, PanelSpec, PickerProps } from "@/composer/types";
 import { useNewFolder } from "@/folders/FolderSelect";
 import type { CreateParams } from "@/lib/createParam";
+import { type AutoscaleForm, autoscaleForm, checkAutoscale } from "@/lb/autoscale/autoscale";
+import { AutoscaleFields } from "@/lb/autoscale/AutoscaleFields";
 import {
   checkListeners,
   type LbProtocol,
@@ -74,6 +76,8 @@ export interface LbForm {
   external: boolean;
   externalIp: string;
   affinity: string;
+  /** 자동 확장(만들 때만 — 만든 뒤에는 서랍의 칸). 끄면 null */
+  autoscale: AutoscaleForm | null;
   rows: ListenerRow[];
 }
 
@@ -111,6 +115,21 @@ function externalChanged(v: LbForm, lb: LoadBalancer | null): boolean {
   );
 }
 
+/** 자동 확장이 복제할 수 있는 것: 고른 대상 VM(id, 이름). 볼 수 없는 VM은 뺀다. */
+function autoscaleSources(v: LbForm, vms: readonly Vm[]): [string, string][] {
+  const chosen = new Set(v.rows.flatMap((r) => r.members.map((m) => m.vm)));
+  return vms
+    .filter((vm) => chosen.has(vm.id))
+    .map((vm): [string, string] => [vm.id, vm.name])
+    .sort((a, b) => a[1].localeCompare(b[1]));
+}
+
+/** 대상에서 뺀 VM은 고르지 않은 것으로 본다. */
+function checkedAutoscale(v: LbForm, a: AutoscaleForm) {
+  const target = v.rows.some((r) => r.members.some((m) => m.vm === a.source));
+  return checkAutoscale(target ? a : { ...a, source: "" });
+}
+
 /** 옛 서랍의 검사 그대로: 칸 열쇠 → 번역 키(듣개는 `checkListeners`의 `l<i>.…`) */
 export function lbErrors(v: LbForm, w: Pick<LbWorld, "lb" | "routed">): Record<string, string> {
   const found: Record<string, string> = {};
@@ -135,6 +154,11 @@ export function lbErrors(v: LbForm, w: Pick<LbWorld, "lb" | "routed">): Record<s
     found.affinity = "lb.errors.affinity";
   }
   Object.assign(found, checkListeners(v.rows).errors);
+  if (!w.lb && v.autoscale) {
+    for (const [key, msg] of Object.entries(checkedAutoscale(v, v.autoscale).errors)) {
+      found[`autoscale.${key}`] = msg;
+    }
+  }
   return found;
 }
 
@@ -172,6 +196,7 @@ export function lbRequest(v: LbForm, w: Pick<LbWorld, "lb" | "routed">): LbReque
         ...(v.vip.trim() !== "" && { vip: v.vip.trim() }),
         ...(externalSpec && { external: externalSpec }),
         ...(aff !== "" && { affinity_secs: Number(aff) }),
+        ...(v.autoscale && { autoscale: checkedAutoscale(v, v.autoscale).value }),
       },
     },
   };
@@ -188,6 +213,7 @@ export function initialLb(w: Pick<LbWorld, "lbs" | "candidates">, folder: string
     external: false,
     externalIp: "",
     affinity: "",
+    autoscale: null,
     rows: [newListener()],
   };
 }
@@ -203,13 +229,20 @@ export function lbForm(lb: LoadBalancer): LbForm {
     external: lb.spec.external !== undefined,
     externalIp: lb.spec.external?.ip ?? "",
     affinity: lb.spec.affinity_secs?.toString() ?? "",
+    autoscale: lb.spec.autoscale ? autoscaleForm(lb.spec.autoscale) : null,
     rows: listenerRows(lb.spec.listeners),
   };
 }
 
-/** 비슷하게 만들기: 같은 망·듣개·멤버·바깥 VIP 켬, 이름은 겹치지 않게, VIP·바깥 주소는 비워 서버가 다음 빈 것을 */
+/** 비슷하게 만들기: 같은 망·듣개·멤버·바깥 VIP 켬, 이름은 겹치지 않게, VIP·바깥 주소는 비워 서버가 다음 빈 것을. 자동 확장은 베끼지 않는다 */
 export function fromLb(lb: LoadBalancer, w: Pick<LbWorld, "lbs">): LbForm {
-  return { ...lbForm(lb), name: uniqueName(lb.name, w.lbs), vip: "", externalIp: "" };
+  return {
+    ...lbForm(lb),
+    name: uniqueName(lb.name, w.lbs),
+    vip: "",
+    externalIp: "",
+    autoscale: null,
+  };
 }
 
 const choiceLabel = (t: TFunction, c: MemberChoice) =>
@@ -239,6 +272,9 @@ function place(edit: boolean) {
               : undefined,
       };
     }
+    if (key.startsWith("autoscale.")) {
+      return { at: "autoscale", field: `lb-autoscale-${key.slice("autoscale.".length)}` };
+    }
     switch (key) {
       case "name":
         return { at: "name", field: "lb-name" };
@@ -258,9 +294,10 @@ function place(edit: boolean) {
   };
 }
 
-/** 듣개는 VIP 망 아래에 한 줄씩(오른쪽 옆이 그 듣개의 대상 VM). 바깥 VIP·출발지 고정은 그 아래 */
+/** 듣개는 VIP 망 아래에 한 줄씩(오른쪽 옆이 그 듣개의 대상 VM). 자동 확장, 바깥 VIP·출발지 고정은 그 아래 */
 const LISTENER_ROW = 3;
-const LAST_ROW = LISTENER_ROW + MAX_LISTENERS + 1;
+const AUTOSCALE_ROW = LISTENER_ROW + MAX_LISTENERS + 1;
+const LAST_ROW = AUTOSCALE_ROW + 1;
 
 export function lbSpec(
   t: TFunction,
@@ -402,6 +439,15 @@ export function lbSpec(
       },
       ...listenerPanels.flatMap((p, i) => [p, targetPanels[i]!]),
       ...addPanels,
+      {
+        id: "autoscale",
+        title: t("lbAutoscale.title"),
+        at: { col: 1, row: AUTOSCALE_ROW, span: 2 },
+        wide: true,
+        visible: () => !edit,
+        summary: (v, ctx) => autoscaleSummary(t, v, ctx.world.vms),
+        picker: (p) => <AutoscalePicker {...p} />,
+      },
       {
         id: "external",
         title: t("lb.externalVip"),
@@ -550,6 +596,68 @@ function targetSummary(t: TFunction, row: ListenerRow | undefined, vms: readonly
     return `${name || "?"}:${m.port}`;
   });
   return `${t("netCreate.lb.members", { count: names.length })} · ${names.join(", ")}`;
+}
+
+function autoscaleSummary(t: TFunction, v: LbForm, vms: readonly Vm[]): string {
+  const a = v.autoscale;
+  if (!a) {
+    return t("lbAutoscale.off");
+  }
+  const metrics = [
+    ...(a.useCpu ? [t("lbAutoscale.cpuAt", { n: a.cpu })] : []),
+    ...(a.useMemory ? [t("lbAutoscale.memoryAt", { n: a.memory })] : []),
+  ].join(t("lbAutoscale.or"));
+  const vm = autoscaleSources(v, vms).find(([id]) => id === a.source)?.[1] ?? "?";
+  return t("lbAutoscale.summary", { vm, max: a.max, metrics });
+}
+
+/** 자동 확장 켜기와 설정(만든 뒤에는 서랍의 "자동 확장" 칸). 복제할 VM은 고른 대상 VM 중 하나 */
+function AutoscalePicker(p: PickerProps<LbForm, LbWorld>) {
+  const { t } = useTranslation();
+  const choices = autoscaleSources(p.v, p.ctx.world.vms);
+  return (
+    <DraftForm p={p}>
+      {(d, set) => {
+        const a = d.autoscale;
+        const { source, ...errors } = a ? checkedAutoscale(d, a).errors : {};
+        return (
+          <div className="flex flex-col gap-3">
+            <p className="text-xs text-muted-foreground">
+              {t(choices.length === 0 ? "lbAutoscale.noSource" : "lbAutoscale.intro")}
+            </p>
+            <div className="flex items-center gap-2">
+              <Checkbox
+                id="lb-autoscale"
+                checked={a !== null}
+                disabled={choices.length === 0 && a === null}
+                onCheckedChange={(on) =>
+                  set({
+                    autoscale:
+                      on === true
+                        ? autoscaleForm(
+                            undefined,
+                            choices.length === 1 ? choices[0]![0] : undefined,
+                          )
+                        : null,
+                  })
+                }
+              />
+              <Label htmlFor="lb-autoscale">{t("lbAutoscale.turnOn")}</Label>
+            </div>
+            {a && (
+              <AutoscaleFields
+                id="lb-autoscale"
+                form={a}
+                set={(change) => set({ autoscale: { ...a, ...change } })}
+                errors={{ ...errors, ...(p.tried && source && { source }) }}
+                choices={choices}
+              />
+            )}
+          </div>
+        );
+      }}
+    </DraftForm>
+  );
 }
 
 function NameForm(p: PickerProps<LbForm, LbWorld> & { withName: boolean }) {

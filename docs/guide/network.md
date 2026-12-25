@@ -1480,7 +1480,8 @@ orbivisorctl lb list                                      # NAME NETWORK VIP EXT
 #### 자동 확장
 
 멤버 VM들이 바쁘면 고른 멤버 VM을 [복제](vms.md#vm-복제)해 붙이고, 한가해지면 **그렇게 만든 복제만** 떼고 지운다(계획 156). 처음부터 있던
-VM은 끄거나 지우지 않는다. 화면은 부하 분산기 서랍의 **자동 확장** 칸이다.
+VM은 끄거나 지우지 않는다. 화면은 부하 분산기 만들기의 **자동 확장** 칸이고(복제할 VM은 고른
+대상 VM 중 하나), 만든 뒤에는 서랍의 같은 이름 칸이다.
 
 ```bash
 orbivisorctl lb autoscale set web-lb --source web1        # 기본: CPU 90% 이상 5분 → 1대 늘림, 50% 이하 10분 → 1대 줄임, 최대 3대

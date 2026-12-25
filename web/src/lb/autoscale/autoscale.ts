@@ -46,12 +46,15 @@ function int(text: string, min: number, max: number): number | null {
   return n >= min && n <= max ? n : null;
 }
 
-/** 칸마다의 오류(번역 키)와 보낼 설정 */
+/** 칸마다의 오류(번역 키) */
+export type AutoscaleErrors = Partial<Record<keyof AutoscaleForm, string>>;
+
+/** 칸마다의 오류와 보낼 설정 */
 export function checkAutoscale(f: AutoscaleForm): {
-  errors: Partial<Record<keyof AutoscaleForm, string>>;
+  errors: AutoscaleErrors;
   value: Autoscale;
 } {
-  const errors: Partial<Record<keyof AutoscaleForm, string>> = {};
+  const errors: AutoscaleErrors = {};
   const read = (key: keyof AutoscaleForm, min: number, max: number, error: string) => {
     const n = int(String(f[key]), min, max);
     if (n === null) {
