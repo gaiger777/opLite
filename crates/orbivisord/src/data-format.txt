@@ -521,4 +521,4 @@
 # 계획 160: 스냅샷·백업 상태의 consistency(선택 칸 — 옛 판은 모르는 칸을 보지 않음, 없으면 쓰지 않음) → 같은 번호
 1 e5fdfc3909ab61aa3f9d5d11cbe0ac8a9d146dab4a710a478c6db1432f7511e4
 # 계획 161: 종류 user-prefs(모든 노드가 기능 user-prefs를 알 때만 저장) → 같은 번호
-1 17c891fe0fcd70555de5177b9dfb0f5243ea022de9ddee776d702609b9f43e4f
+1 9c88c5d678b90695df038afbe6ffe21a5eb1107ccb8305147da966be55b9ae10
