@@ -11,6 +11,12 @@ use orbivisor_agent::{Agent, Config, Policy};
 use orbivisor_qemu::qga::{self, SYNC_TIMEOUT, Session};
 use serde_json::json;
 
+/// 이 시험을 빌드할 때의 빌드 버전(`ORBIVISOR_VERSION`, 없거나 비었으면 크레이트 버전)
+const BUILD: &str = match option_env!("ORBIVISOR_VERSION") {
+    Some(v) if !v.is_empty() => v,
+    _ => env!("CARGO_PKG_VERSION"),
+};
+
 /// 에이전트를 소켓 하나에 띄운다(연결이 끊기면 다음 연결을 받는다 — 포트를 다시 여는 것과 같음). 에이전트 상태는 연결 사이에 남는다.
 fn start(dir: &Path, policy: &str) -> PathBuf {
     let path = dir.join("agent.sock");
@@ -71,10 +77,7 @@ async fn guest_info_is_filled() {
     let path = start(dir.path(), "");
     let mut s = Session::connect(&path, SYNC_TIMEOUT).await.unwrap();
     let info = qga::guest_info(&mut s, 7).await;
-    assert_eq!(
-        info.agent_version.as_deref(),
-        Some(env!("CARGO_PKG_VERSION"))
-    );
+    assert_eq!(info.agent_version.as_deref(), Some(BUILD));
     assert!(info.hostname.is_some_and(|h| !h.is_empty()));
     let os = info.os.expect("osinfo");
     assert!(os.kernel.is_some_and(|k| !k.is_empty()));
@@ -201,7 +204,7 @@ async fn orbivisor_hello_metrics_and_health() {
         .execute("orbivisor-hello", None, qga::AGENT_TIMEOUT)
         .await
         .unwrap();
-    assert_eq!(hello["version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(hello["version"], BUILD);
     assert_eq!(hello["policy_sha256"], "f".repeat(64));
     assert!(hello["os"]["id"].as_str().is_some_and(|s| !s.is_empty()));
     assert!(

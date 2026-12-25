@@ -38,6 +38,13 @@ pub fn before_open(
     if last.is_empty() || last == version {
         return Ok(None);
     }
+    // 이 업그레이드의 사본이 이미 있다: 새 판이 저장소를 열다 죽어 다시 떴다. 또 만들면 새 판이 건드린 저장소가 최근 사본을
+    // 채워 업그레이드 전의 것을 밀어낸다.
+    if copied_since(cluster_dir, &last, &marker)
+        .with_context(|| format!("cannot look for copies in {}", cluster_dir.display()))?
+    {
+        return Ok(None);
+    }
     if skip {
         tracing::warn!(
             from = %last,
@@ -74,10 +81,9 @@ pub fn mark_opened(cluster_dir: &Path, version: &str) -> io::Result<()> {
     fs::rename(&tmp, &marker)
 }
 
-/// `db`를 옆 임시 파일에 0600으로 베끼고 `sync_all` 뒤 사본 이름으로 바꾼다.
-fn copy_store(db: &Path, cluster_dir: &Path, last: &str) -> io::Result<PathBuf> {
-    // 파일 이름에 넣으므로 판 문자열의 낯선 글자(`/` 등)는 `_`로 바꾼다.
-    let old: String = last
+/// 파일 이름에 넣을 판: 낯선 글자(`/` 등)는 `_`로 바꾼다.
+fn name_part(version: &str) -> String {
+    version
         .chars()
         .map(|c| {
             if c.is_ascii_alphanumeric() || "._+-".contains(c) {
@@ -86,7 +92,31 @@ fn copy_store(db: &Path, cluster_dir: &Path, last: &str) -> io::Result<PathBuf> 
                 '_'
             }
         })
-        .collect();
+        .collect()
+}
+
+/// 옛 판 `last`가 마지막으로 저장소를 연 때(`marker`를 쓴 때) 뒤에 만든 그 판의 사본이 있는지
+fn copied_since(cluster_dir: &Path, last: &str, marker: &Path) -> io::Result<bool> {
+    let opened = fs::metadata(marker)?
+        .modified()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let prefix = format!("{COPY_PREFIX}{}-", name_part(last));
+    for entry in fs::read_dir(cluster_dir)? {
+        let name = entry?.file_name();
+        let at = name
+            .to_str()
+            .and_then(|n| n.strip_prefix(&prefix)?.parse::<u64>().ok());
+        if at.is_some_and(|at| at >= opened) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// `db`를 옆 임시 파일에 0600으로 베끼고 `sync_all` 뒤 사본 이름으로 바꾼다.
+fn copy_store(db: &Path, cluster_dir: &Path, last: &str) -> io::Result<PathBuf> {
+    let old = name_part(last);
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
@@ -208,6 +238,27 @@ mod tests {
         assert!(!left.contains(&oldest));
         assert!(left.contains(&older));
         assert!(left.contains(&copy.file_name().unwrap().to_str().unwrap().to_owned()));
+    }
+
+    /// 새 판이 저장소를 연 뒤 `mark_opened` 전에 죽어 다시 뜨기를 되풀이해도, 새 판이 건드리기 전의 사본이 남는다.
+    #[test]
+    fn restarts_keep_the_copy_taken_before_the_upgrade() {
+        let dir = store(Some("1.0.0"));
+        let copy = before_open(dir.path(), "1.1.0", false).unwrap().unwrap();
+        fs::write(dir.path().join(DB_FILE), b"changed by 1.1.0").unwrap();
+        for _ in 0..3 {
+            assert_eq!(before_open(dir.path(), "1.1.0", false).unwrap(), None);
+        }
+        assert_eq!(copies(dir.path()).len(), 1);
+        assert_eq!(fs::read(&copy).unwrap(), b"cluster store bytes");
+        // 옛 판이 다시 연 뒤(되돌림)의 업그레이드는 새 사본을 만든다.
+        mark_opened(dir.path(), "1.0.0").unwrap();
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
+        File::open(dir.path().join(LAST_VERSION_FILE))
+            .unwrap()
+            .set_modified(later)
+            .unwrap();
+        assert!(before_open(dir.path(), "1.1.0", false).unwrap().is_some());
     }
 
     #[test]

@@ -294,12 +294,18 @@ impl Dispatcher {
                 }
                 // 이벤트를 놓쳐 남은 것을 뺀다. 작업자가 있는 VM은 작업자가 맞춘다(켜는 중일 수 있다).
                 if let Some(guard) = &self.config.ha {
-                    let keep: HashSet<Uuid> = states
+                    let mut keep: HashSet<Uuid> = states
                         .iter()
                         .map(|s| s.id)
                         .chain(self.workers.keys().copied())
                         .chain(self.retired.keys().copied())
                         .collect();
+                    // `list`는 도는지 알 수 없는 VM을 빼고 답하므로, 꺼진 것을 확인한 VM만 뺀다.
+                    for id in guard.running() {
+                        if !keep.contains(&id) && !matches!(self.hv.inspect(id).await, Ok(None)) {
+                            keep.insert(id);
+                        }
+                    }
                     guard.retain_running(&keep);
                 }
             }

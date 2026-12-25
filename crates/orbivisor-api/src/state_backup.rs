@@ -34,6 +34,7 @@ use orbivisor_types::state_backup::{
 };
 use orbivisor_types::storage::is_shared;
 use orbivisor_types::task::{Task, TaskOp, TaskSpec};
+use orbivisor_types::version::BUILD;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
@@ -804,7 +805,7 @@ async fn write_backup(
         last_log_index: meta.last_log_id.map_or(0, |l| l.index),
         last_log_term: meta.last_log_id.map_or(0, |l| l.leader_id.term),
         schema_version: orbivisor_cluster::store::SCHEMA_VERSION,
-        orbivisord_version: env!("CARGO_PKG_VERSION").into(),
+        orbivisord_version: BUILD.into(),
         sha256: String::new(),
         key_fingerprint: String::new(),
     };

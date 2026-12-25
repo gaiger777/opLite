@@ -34,6 +34,9 @@ step fmt cargo fmt --all --check
 step clippy cargo clippy -j "$JOBS" --workspace --all-targets --all-features -- -D warnings
 wipe
 step test-rest cargo test -j "$JOBS" --workspace --exclude orbivisor-api
+# 빌드 버전을 준 빌드: 크레이트 버전(늘 0.1.0)을 제품 판으로 쓰는 곳을 잡는다.
+step version env ORBIVISOR_VERSION=9.9.9~t cargo test -j "$JOBS" -p orbivisor-types -p orbivisor-agent -p orbivisord -p orbivisorctl \
+  --lib --bins --test version --test smoke --test qga_compat
 wipe
 step test-api cargo test -j "$JOBS" -p orbivisor-api
 step starve cargo test -j "$JOBS" -p orbivisord --features starve-it --test starve

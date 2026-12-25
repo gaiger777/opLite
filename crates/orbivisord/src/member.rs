@@ -45,6 +45,7 @@ use orbivisor_types::host::same_host;
 use orbivisor_types::node::{NodeShutdown, NodeSpec, ShutdownAction};
 use orbivisor_types::settings::{SETTINGS_NAME, SettingsSpec};
 use orbivisor_types::task::TaskSpec;
+use orbivisor_types::version::BUILD;
 use orbivisor_types::vm::VmSpec;
 use tokio::net::TcpListener;
 use tokio::sync::{mpsc, oneshot};
@@ -503,7 +504,7 @@ impl Member {
         // 판이 바뀌었으면 저장소를 건드리기 전에(넘겨받기 지킴도 저장소를 고친다) 사본을 남긴다(계획 143-1).
         crate::upgrade_copy::before_open(
             &cluster_config.data_dir,
-            env!("CARGO_PKG_VERSION"),
+            BUILD,
             config.skip_upgrade_copy,
         )?;
         // 노드 2대 넘겨받기(계획 142): 저장소를 열기 전에 올라감 표시를 적용하고, 단독 투표 노드면 상대를 먼저 확인한다.
@@ -525,9 +526,7 @@ impl Member {
             .await?
             .with_forwarder(peers.clone()),
         );
-        if let Err(e) =
-            crate::upgrade_copy::mark_opened(&cluster_dir(config), env!("CARGO_PKG_VERSION"))
-        {
+        if let Err(e) = crate::upgrade_copy::mark_opened(&cluster_dir(config), BUILD) {
             tracing::warn!(error = %e, "cannot record the orbivisord version that opened the cluster store");
         }
         // 멤버십을 가진 저장소로 켜졌으면 합류 때 적어 둔 목록은 더 쓰지 않는다: 남기면 나중에 저장소만 비우고 다시 켤 때

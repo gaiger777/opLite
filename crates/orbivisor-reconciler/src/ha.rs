@@ -458,6 +458,12 @@ impl HaGuard {
         self.shared.set_running_any(&state);
     }
 
+    /// 이 노드에서 도는 것으로 알린 HA VM
+    pub fn running(&self) -> Vec<Uuid> {
+        let state = self.shared.state.lock().unwrap();
+        state.running.iter().copied().collect()
+    }
+
     /// 도는 HA VM 가운데 `keep`에 없는 것을 뺀다. 작업자가 없어 아무도 빼지 않는 VM(옮겨 간 뒤 멈춘
     /// 원본 등)을 reconciler가 정리한다.
     pub fn retain_running(&self, keep: &HashSet<Uuid>) {

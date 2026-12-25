@@ -282,7 +282,7 @@ impl Agent {
                 })
             })
             .collect();
-        json!({ "version": env!("CARGO_PKG_VERSION"), "supported_commands": list })
+        json!({ "version": crate::VERSION, "supported_commands": list })
     }
 
     fn hello(&self) -> Value {
@@ -293,7 +293,7 @@ impl Agent {
             .filter(|c| !self.cfg.policy.denies(c))
             .collect();
         json!({
-            "version": env!("CARGO_PKG_VERSION"),
+            "version": crate::VERSION,
             "os": { "id": id, "version": version },
             "commands": commands,
             "policy_sha256": self.cfg.policy_sha256,

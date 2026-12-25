@@ -268,7 +268,7 @@ $D/pre-freeze/50-postgresql freeze; echo $?                                     
 ## 노드의 도구 ISO
 
 - 꾸러미 `orbivisor-guest-tools`가 `/usr/share/orbivisor/guest-tools/orbivisor-guest-tools-<판>.iso`를 둔다(설정 `[guest_tools] dir`로 바꿈,
-  macOS 개발은 `{data_dir}/guest-tools`). 이 빌드의 판과 같은 ISO, 없으면 이름 순 마지막을 쓴다.
+  macOS 개발은 `{data_dir}/guest-tools`). 이 빌드의 판과 같은 ISO, 없으면 가장 높은 판을 쓴다.
 - 노드는 판과 SHA-256을 `NodeStatus.guest_tools`로 알린다 — `GET /guest-tools`(`cluster.read`)가 노드마다 보인다.
 - ISO 만들기: `packaging/guest-tools/build-agents.sh --out dist/agents` 뒤 `packaging/guest-tools/build.sh --out dist --version <판> --agents
   dist/agents`(xorriso, 같은 입력이면 같은 바이트, `ORBIVISOR_TOOLS_KEY`가 있으면 `SHA256SUMS.sig`).

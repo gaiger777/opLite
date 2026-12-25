@@ -18,3 +18,12 @@ pub mod sys;
 
 pub use agent::{Agent, Config};
 pub use policy::Policy;
+
+/// 이 빌드의 버전. `orbivisor_types::version::BUILD`와 같은 규칙이다(그 크레이트는 C를 쓰는 의존성이 있어 들이지 않는다).
+pub const VERSION: &str = match option_env!("ORBIVISOR_VERSION") {
+    Some(v) if !v.is_empty() => v,
+    _ => match option_env!("OPL_VERSION") {
+        Some(v) if !v.is_empty() => v,
+        _ => env!("CARGO_PKG_VERSION"),
+    },
+};

@@ -600,7 +600,7 @@ impl Worker {
         if !vm.spec.ha_active() || !self.config.ha.as_ref().is_some_and(|g| g.stale()) {
             return Ok(());
         }
-        if self.hv.inspect(self.id).await?.is_none() {
+        if self.inspect(vm).await?.is_none() {
             return Ok(());
         }
         tracing::warn!(vm = %self.id, "HA lease lost; force stopping the VM");
@@ -638,7 +638,7 @@ impl Worker {
         };
         let mut status = vm.status.clone();
         status.node = Some(node);
-        if self.hv.inspect(self.id).await?.is_some() {
+        if self.inspect(vm).await?.is_some() {
             tracing::warn!(vm = %self.id, check = %evict.check, "HA check failed on this node; killing the VM so that it restarts elsewhere");
             // 이 작업자가 켜지 않은 VM(opld 재시작 뒤 첫 단계)도 끈 뒤 디스크 볼륨을 끈다.
             self.disks_active = true;
@@ -769,6 +769,16 @@ impl Worker {
     /// 이 노드가 지금 HA VM을 펜싱할 수 있다: 리스가 살아 있고 watchdog를 열었다(`process` 펜싱이면 리스만).
     fn fencing_ready(&self) -> bool {
         self.config.ha.as_ref().is_some_and(|g| g.arm().is_ok())
+    }
+
+    /// 이 노드에서 VM이 도는지 본다. 알 수 없으면 도는 것으로 guard에 알린다: 다른 HA VM이 켠 watchdog를 리스를 잃고도
+    /// 쓰다듬으면 안 된다.
+    async fn inspect(&mut self, vm: &Vm) -> Result<Option<ActualState>, StepError> {
+        let actual = self.hv.inspect(self.id).await;
+        if actual.is_err() {
+            self.report_running(vm, true);
+        }
+        Ok(actual?)
     }
 
     /// 이 노드에서 HA VM이 도는지 guard에 알린다.
@@ -995,14 +1005,7 @@ impl Worker {
     /// 원하는 상태를 향해 한 걸음 움직이고, 기록해야 할 status를 돌려준다. 그 전에 status를 먼저
     /// 기록했으면 `vm`을 다시 읽은 것으로 바꾼다.
     async fn reconcile(&mut self, vm: &mut Vm) -> Result<VmStatus, StepError> {
-        let mut actual = match self.hv.inspect(self.id).await {
-            Ok(actual) => actual,
-            Err(e) => {
-                // 도는지 알 수 없으면 도는 것으로 본다: 다른 HA VM이 켠 watchdog를 리스를 잃고도 쓰다듬으면 안 된다.
-                self.report_running(vm, true);
-                return Err(e.into());
-            }
-        };
+        let mut actual = self.inspect(vm).await?;
         if let Some(state) = &actual
             && state.status == postmigrate()
             && !(vm.status.node == Some(self.config.node)

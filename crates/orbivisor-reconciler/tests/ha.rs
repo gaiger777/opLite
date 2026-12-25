@@ -721,6 +721,30 @@ async fn an_ha_vm_in_an_unknown_state_counts_as_running() {
     assert_eq!(ha.watchdog.count("magic_close"), 0);
 }
 
+/// 끄기 요청(`ha.evict`)이 남은 채 데몬이 다시 떠도 마찬가지다: 끄기 단계의 확인이 실패해도 도는 것으로 본다.
+#[tokio::test]
+async fn an_evicted_ha_vm_in_an_unknown_state_counts_as_running() {
+    let (mut env, ha) = start_with(true, Duration::from_secs(60), |_| {}).await;
+    let mut vm = ha_vm("db", env.node);
+    vm.status.ha = Some(VmHaStatus {
+        evict: Some(evict_from(env.node)),
+        ..Default::default()
+    });
+    env.hv.set_unknown(vm.id, true);
+    env.create(&vm).await;
+    let deadline = std::time::Instant::now() + common::WAIT;
+    while ha.guard.arm().is_err() {
+        assert!(std::time::Instant::now() < deadline, "not armed");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(env.get(vm.id).status.ha.unwrap().evict.is_some());
+    env.stop_reconciler().await;
+    ha.guard.close();
+    assert_eq!(ha.watchdog.count("open"), 1);
+    assert_eq!(ha.watchdog.count("magic_close"), 0);
+}
+
 /// 끄는 중인 HA VM만 있어도 watchdog를 이어 쓴다(계획 159): 끄는 동안 다시 뜬 데몬이 앞 데몬의 기한을 늘린다.
 #[tokio::test]
 async fn a_stopping_ha_vm_arms_the_watchdog() {
@@ -831,6 +855,38 @@ async fn resync_drops_ha_vms_no_longer_on_this_node() {
     env.stop_reconciler().await;
     ha.guard.close();
     assert_eq!(ha.watchdog.count("magic_close"), 1);
+}
+
+/// 옮겨 간 HA VM이 도는지 알 수 없으면 주기 재동기화가 도는 HA VM에서 빼지 않는다(목록에는 나오지 않는다). 꺼진 것을 알면 뺀다.
+#[tokio::test]
+async fn resync_keeps_ha_vms_in_an_unknown_state() {
+    for known_stopped in [false, true] {
+        let (mut env, ha) = start_full(
+            true,
+            Duration::from_secs(60),
+            |_| {},
+            |c| c.resync_interval = Duration::from_millis(100),
+        )
+        .await;
+        let vm = ha_vm("web", env.node);
+        env.create(&vm).await;
+        env.wait(vm.id, "running", running).await;
+        reassign(&env, vm.id).await;
+        env.hv.set_unknown(vm.id, true);
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        if known_stopped {
+            env.hv.set_unresponsive(vm.id, true);
+            env.hv.set_unknown(vm.id, false);
+            env.hv
+                .stop(vm.id, orbivisor_driver::StopMode::Force)
+                .await
+                .unwrap();
+            tokio::time::sleep(Duration::from_millis(600)).await;
+        }
+        env.stop_reconciler().await;
+        ha.guard.close();
+        assert_eq!(ha.watchdog.count("magic_close"), usize::from(known_stopped));
+    }
 }
 
 /// 다른 노드로 배정을 바꾼다.

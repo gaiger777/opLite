@@ -60,6 +60,11 @@ async fn single_node_cluster_serves_cli_over_https_and_survives_restarts() {
         );
         assert_eq!(mode & 0o777, want, "{name}");
     }
+    // 저장소를 연 판(업그레이드 전 사본의 기준)은 크레이트 버전이 아니라 빌드 버전이다.
+    assert_eq!(
+        read(d.data_dir().join("cluster/last-version")).trim(),
+        orbivisor_types::version::BUILD
+    );
     // 저장소에 CA 개인 키가 있으므로 데이터 디렉터리도 주인만 들어간다. 제어 소켓은 주인만 쓴다.
     for (path, want) in [(d.data_dir(), 0o700), (d.path("opld.sock"), 0o600)] {
         let mode = std::os::unix::fs::PermissionsExt::mode(

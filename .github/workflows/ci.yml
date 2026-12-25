@@ -328,7 +328,7 @@ jobs:
             bash /work/packaging/tests/repo-test.sh "/work/$DEB" "/work/$TRANS_DEB" "/work/$IMAGE_DEB"
       # 빌드 버전 시험을 ORBIVISOR_VERSION을 준 빌드로 다시 돌린다(clap 기본 version으로 되돌리면 실패한다).
       - name: Version tests with ORBIVISOR_VERSION
-        run: ORBIVISOR_VERSION=9.9.9~t cargo test -p orbivisor-types -p orbivisord -p orbivisorctl --lib --test version
+        run: ORBIVISOR_VERSION=9.9.9~t cargo test -p orbivisor-types -p orbivisor-agent -p orbivisord -p orbivisorctl --lib --bins --test version --test smoke --test qga_compat
       - uses: actions/upload-artifact@v4
         with:
           name: orbivisor-deb

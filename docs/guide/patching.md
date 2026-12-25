@@ -56,7 +56,9 @@ orbivisorctl advisories findings                                     # 노드·�
    않음). `orbivisorctl state-backup run`으로 지금 하나 만든다. 복구 키가 클러스터 밖에 있는지 확인한다.
 2. **업그레이드 전 사본은 저절로.** orbivisord는 켤 때 데이터 디렉터리의 `last-version`과 지금 판이 다르면 `cluster.redb`를 열기 전에
    `cluster.redb.before-upgrade-<옛판>-<unix초>`(0600)로 복사한다. 최근 둘만 남는다. 복사가 실패하면(디스크 부족 등) **열지 않고 멈춘다** —
-   자리를 비우고 다시 켜거나, 사본 없이 열려면 `orbivisord --skip-upgrade-copy`.
+   자리를 비우고 다시 켜거나, 사본 없이 열려면 `orbivisord --skip-upgrade-copy`. 새 판이 켜지다 죽어 다시 떠도 사본은 업그레이드마다
+   하나다(업그레이드 전의 것이 밀려나지 않는다). 0.1.8까지의 orbivisord는 `last-version`에 늘 `0.1.0`을 적어 사본을 만들지 않았다 —
+   그 뒤 판으로 처음 올릴 때부터 생기고, 그 첫 사본의 이름에는 옛판이 `0.1.0`으로 나온다.
 3. 대기 노드를 모두 깨우고(`orbivisorctl node wake --all`) `orbivisorctl cluster upgrade check`로 사전 점검을 본다.
 
 ## 롤링 업그레이드 순서

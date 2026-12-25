@@ -104,7 +104,7 @@ fn parse_args() -> Opts {
             #[cfg(windows)]
             Some("--console") => opts.console = true,
             Some("--version") => {
-                println!("orbivisor-agent {}", env!("CARGO_PKG_VERSION"));
+                println!("orbivisor-agent {}", orbivisor_agent::VERSION);
                 std::process::exit(0);
             }
             _ => usage(&format!("unknown argument {}", arg.to_string_lossy())),
