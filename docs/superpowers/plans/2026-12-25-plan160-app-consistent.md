@@ -58,3 +58,8 @@ Orbivisor의 VM 스냅샷은 모든 디스크의 **같은 시점**이다(블록 
 - 훅을 진짜 서버에서 시험했다(컨테이너): MySQL 8.4·MariaDB 11(`ANSI_QUOTES`, MyISAM)은 얼리기 약 1초, 그동안 쓰기가 막히고, 녹인 뒤
   8~14 ms에 풀렸다. 녹이기가 오지 않으면 정한 시간에 풀렸다. PostgreSQL 17은 체크포인트를 했고, 서버가 꺼져 있으면 실패를 알렸다. Oracle은
   가짜 명령으로만 시험했다.
+- 서버 전체 시험(실험실 두 노드에 나눠) 통과, main `d6b42416`, 실험실 0.1.6 배포.
+- 실험실 확인(LVM-thin 풀, Alpine 3.25, 디스크 둘 — PostgreSQL 17은 둘째 디스크, MariaDB 11.8은 뿌리, 둘 다 쓰는 중):
+  - 훅을 켠 스냅샷은 2초쯤 걸리고 `consistency`가 `app`이다. PostgreSQL 로그에 그 시각의 체크포인트가 남는다.
+  - 되돌려 켜면 두 DB가 열린다. PostgreSQL이 다시 적용한 로그는 100바이트가 안 되고 `pg_amcheck`가 통과했다. InnoDB·MyISAM `CHECK TABLE`은 OK다.
+  - 훅이 실패하면 2초, 끝나지 않으면 61초 뒤에 스냅샷이 `crash`로 찍히고 Task 경고에 훅 이름이 남는다. 두 경우 모두 바로 뒤에 게스트의 쓰기가 이어졌다.
