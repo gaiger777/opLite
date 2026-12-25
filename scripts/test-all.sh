@@ -73,7 +73,7 @@ wipe
 shell() {
   shopt -s globstar
   shellcheck packaging/**/*.sh packaging/deb/postinst packaging/deb/prerm packaging/deb/postrm .github/scripts/*.sh &&
-    for t in name build-deb update-bundle build-repo portal maint setup iso guest-tools restore-image; do
+    for t in name build-deb update-bundle sign-rpm build-repo portal maint setup iso guest-tools restore-image; do
       bash "packaging/tests/$t-test.sh" || return 1
     done
   if has busybox; then

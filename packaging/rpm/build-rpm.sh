@@ -4,6 +4,8 @@
 # 바이너리는 el10에서 ORBIVISOR_VERSION=<version>으로 빌드해 둔다(packaging/deb/build-deb.sh의 머리말과 같다. 위치는
 # target/release 또는 ORBIVISOR_BIN_DIR). 구독 키도 deb와 같다: 정식은 빌드에 쓴 ORBIVISOR_LICENSE_KEYS를 주고, 없으면
 # ORBIVISOR_DEV_LICENSE=1(개발 패키지)일 때만 만든다. SBOM(ORBIVISOR_SBOM_DIR)도 deb와 같다. 필요한 것: rpmbuild(rpm-build).
+# 서명 공개 키(계획 169): ORBIVISOR_RPM_KEYS_DIR의 RPM-GPG-KEY-orbivisor(armor, 바꾸는 중이면 여럿)와 ima-orbivisor.der(X.509)를
+# 싣는다. 이 판을 깐 노드는 다음 판의 RPM이 그 키로 서명됐는지 본다. 정식 빌드에는 꼭 있어야 한다. 서명은 따로 sign-rpm.sh로 한다.
 set -eu
 umask 022
 
@@ -57,8 +59,26 @@ sh "$ROOT/packaging/stage-sbom.sh" "$VERSION" "$STAGE"
 SBOM_FILES='%{nil}'
 [ ! -d "$STAGE/usr/share/orbivisor/sbom" ] || SBOM_FILES=/usr/share/orbivisor/sbom
 
+KEY_FILES='%{nil}'
+KEYS_DIR=${ORBIVISOR_RPM_KEYS_DIR:-}
+if [ -n "$KEYS_DIR" ]; then
+	gpg_key=$KEYS_DIR/RPM-GPG-KEY-orbivisor
+	ima_cert=$KEYS_DIR/ima-orbivisor.der
+	for f in "$gpg_key" "$ima_cert"; do
+		[ -f "$f" ] || die "$f is missing"
+		! grep -qa 'PRIVATE KEY' "$f" || die "$f contains a private key"
+	done
+	grep -q '^-----BEGIN PGP PUBLIC KEY BLOCK-----' "$gpg_key" || die "$gpg_key is not an armored OpenPGP public key"
+	openssl x509 -inform DER -in "$ima_cert" -noout 2>/dev/null || die "$ima_cert is not a DER certificate"
+	mkdir -p "$STAGE/usr/share/orbivisor/keys"
+	install -m 0644 "$gpg_key" "$ima_cert" "$STAGE/usr/share/orbivisor/keys/"
+	KEY_FILES=/usr/share/orbivisor/keys
+elif [ -n "${ORBIVISOR_LICENSE_KEYS:-}" ]; then
+	die "ORBIVISOR_RPM_KEYS_DIR is not set; a release package carries the public keys it is signed with"
+fi
+
 rpmbuild -bb --quiet --define "_topdir $WORK/rpm" --define "_rpmdir $WORK/out" \
-	--define "ver $VERSION" --define "stage $STAGE" --define "scripts $RPM_DIR" --define "sbom_files $SBOM_FILES" "$RPM_DIR/orbivisor.spec" >&2
+	--define "ver $VERSION" --define "stage $STAGE" --define "scripts $RPM_DIR" --define "sbom_files $SBOM_FILES" --define "key_files $KEY_FILES" "$RPM_DIR/orbivisor.spec" >&2
 for rpm in "$WORK"/out/*/*.rpm; do
 	cp "$rpm" "$OUT_DIR/"
 	echo "$OUT_DIR/$(basename "$rpm")"

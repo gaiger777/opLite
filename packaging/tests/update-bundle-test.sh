@@ -3,7 +3,7 @@
 # build-rpm.sh의 확인(가짜 rpmbuild)을 본다. bash, openssl 3, python3만 있으면 되고 macOS에서도 돈다.
 # 쓰는 법: bash packaging/tests/update-bundle-test.sh
 set -eu
-unset ORBIVISOR_LICENSE_KEYS ORBIVISOR_DEV_LICENSE ORBIVISOR_TOOLS_KEY NOTES
+unset ORBIVISOR_LICENSE_KEYS ORBIVISOR_RPM_KEYS_DIR ORBIVISOR_DEV_LICENSE ORBIVISOR_TOOLS_KEY NOTES
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -144,10 +144,30 @@ if build 0.2.0 >/dev/null && [ "$(grep -c '^./usr/share/orbivisor/sbom/.*\.cdx\.
 else
 	fail "RPM SBOM: $(cat "$WORK/stderr")"
 fi
+# 서명 공개 키(계획 169)
+mkdir "$WORK/keys"
+printf -- '-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nx\n-----END PGP PUBLIC KEY BLOCK-----\n' >"$WORK/keys/RPM-GPG-KEY-orbivisor"
+if ORBIVISOR_RPM_KEYS_DIR="$WORK/keys" build 0.2.0 >/dev/null; then fail "IMA 인증서 없이 만들었다"; else ok "서명 공개 키가 하나라도 빠지면 거절"; fi
+openssl req -new -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "$WORK/ima.pem" -subj /CN=test -days 30 \
+	-outform DER -out "$WORK/keys/ima-orbivisor.der" 2>/dev/null
+if ORBIVISOR_RPM_KEYS_DIR="$WORK/keys" build 0.2.0 >/dev/null && [ "$(grep '/keys/' "$WORK/rpms/$RPM" | LC_ALL=C sort | tr '\n' ' ')" = "./usr/share/orbivisor/keys/RPM-GPG-KEY-orbivisor ./usr/share/orbivisor/keys/ima-orbivisor.der " ]; then
+	ok "RPM에 서명 공개 키 둘"
+else
+	fail "RPM 서명 키: $(cat "$WORK/stderr")"
+fi
+echo '# release-key' >>"$WORK/bin/orbivisord"
+if ORBIVISOR_LICENSE_KEYS=release-key build 0.2.0 >/dev/null; then
+	fail "서명 공개 키 없이 정식 RPM을 만들었다"
+elif grep -q 'ORBIVISOR_RPM_KEYS_DIR is not set' "$WORK/stderr"; then
+	ok "정식 RPM은 서명 공개 키가 있어야 한다"
+else
+	fail "정식 RPM의 서명 키: $(cat "$WORK/stderr")"
+fi
+cp "$WORK/ima.pem" "$WORK/keys/ima-orbivisor.der"
+if ORBIVISOR_RPM_KEYS_DIR="$WORK/keys" build 0.2.0 >/dev/null; then fail "비밀 키를 실었다"; else ok "비밀 키가 섞이면 거절"; fi
 rm "$WORK/sbom/web.cdx.json"
 if build 0.2.0 >/dev/null; then fail "SBOM이 빠졌는데 만들었다"; else ok "SBOM 파일이 빠지면 거절"; fi
 unset ORBIVISOR_SBOM_DIR
-echo '# release-key' >>"$WORK/bin/orbivisord"
 if ORBIVISOR_LICENSE_KEYS=release-key build 0.2.0 >/dev/null; then
 	fail "SBOM 없이 정식 RPM을 만들었다"
 elif grep -q 'ORBIVISOR_SBOM_DIR is not set' "$WORK/stderr"; then
