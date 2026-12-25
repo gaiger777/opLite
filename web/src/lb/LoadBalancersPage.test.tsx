@@ -229,17 +229,17 @@ it("creates a load balancer with VM members and says why other interfaces are bl
   await fillIn(user, "Name", "app-lb", name);
   await apply(user, name);
 
-  const listener = await openPanel(user, "Listener 1");
+  // 대상 VM은 리스너와 따로 첫 화면에 있고, 고르기 전에는 비어 보인다
+  expect(screen.getByRole("button", { name: /^Listener 1: TCP\/80 · Health check/ })).toBeVisible();
+  const targets = await openPanel(user, "Member VMs");
   // 라우터의 다른 인터페이스(t2)의 NIC도 된다. 템플릿·IPv4 없는 NIC는 까닭과 함께 막힌다.
-  expect(within(listener).getByText("bare #1 (t1, —) — no IPv4 address on t1")).toBeVisible();
-  expect(within(listener).getByText("gold #1 (t1, 10.10.0.4) — a template")).toBeVisible();
-  expect(within(listener).queryByRole("option", { name: /^gold/ })).not.toBeInTheDocument();
-  await choose(user, listener, "api #1 (t2, 10.20.0.2)");
-  await fillIn(user, /^Port/, "8080", listener);
-  await apply(user, listener);
-  expect(
-    screen.getByRole("button", { name: /^Listener 1: TCP\/80 · 1 member · Health check/ }),
-  ).toBeVisible();
+  expect(within(targets).getByText("bare #1 (t1, —) — no IPv4 address on t1")).toBeVisible();
+  expect(within(targets).getByText("gold #1 (t1, 10.10.0.4) — a template")).toBeVisible();
+  expect(within(targets).queryByRole("option", { name: /^gold/ })).not.toBeInTheDocument();
+  await choose(user, targets, "api #1 (t2, 10.20.0.2)");
+  await fillIn(user, /^Port/, "8080", targets);
+  await apply(user, targets);
+  expect(screen.getByRole("button", { name: "Member VMs: 1 member · api:8080" })).toBeVisible();
 
   const external = await openPanel(user, "External VIP");
   await user.click(within(external).getByRole("checkbox", { name: /External VIP on ext/ }));
@@ -290,6 +290,8 @@ it("checks listeners before sending and adds listeners from the plus tile", asyn
   await fillIn(user, "VIP port", "80", add);
   await apply(user, add);
   expect(screen.getByRole("button", { name: /^Listener 2: TCP\/80/ })).toBeVisible();
+  // 리스너마다 대상 VM 칸이 있다
+  expect(screen.getByRole("button", { name: /^Member VMs of listener 2: / })).toBeVisible();
   await create(user);
   const second = await screen.findByRole("dialog", { name: /^Listener 2/ });
   expect(within(second).getByText("This protocol and port is already a listener.")).toBeVisible();
@@ -297,6 +299,22 @@ it("checks listeners before sending and adds listeners from the plus tile", asyn
   await apply(user, second);
   expect(screen.getByRole("button", { name: /^Listener 2: TCP\/8443/ })).toBeVisible();
   await expectNoAxeViolations(container);
+});
+
+it("opens the member panel when a member is wrong", async () => {
+  mockLists({ node: [N1], network: [EXT, T1, T2], vm: [WEB] });
+  ready([]);
+  const user = userEvent.setup();
+  renderPage(<LoadBalancersPage />);
+  await user.click(await screen.findByRole("button", { name: "Create a load balancer" }));
+  await screen.findByRole("dialog", { name: "Create a load balancer" });
+  const targets = await openPanel(user, "Member VMs");
+  await user.click(within(targets).getByRole("button", { name: "Add an address" }));
+  await fillIn(user, "Address", "nope", targets);
+  await apply(user, targets);
+  await create(user);
+  const again = await screen.findByRole("dialog", { name: "Member VMs" });
+  expect(within(again).getByLabelText("Address")).toHaveFocus();
 });
 
 it("starts from a preset or from an existing load balancer", async () => {
@@ -497,8 +515,8 @@ it("keeps an external VIP on a network the user can't see and sends it only when
   expect(within(external).getByRole("checkbox", { name: /External VIP on ext/ })).toBeChecked();
   await user.keyboard("{Escape}");
   // 라우터를 읽을 수 없어도 다른 인터페이스(t2)의 NIC를 고를 수 있다(서버가 판단).
-  const listener = await openPanel(user, "Listener 1");
-  expect(within(listener).getByRole("option", { name: "api #1 (t2, 10.20.0.2)" })).toBeVisible();
+  const targets = await openPanel(user, "Member VMs");
+  expect(within(targets).getByRole("option", { name: "api #1 (t2, 10.20.0.2)" })).toBeVisible();
   await user.keyboard("{Escape}");
   const description = await openPanel(user, "Description (optional)");
   await user.type(within(description).getByLabelText("Description (optional)"), "front");

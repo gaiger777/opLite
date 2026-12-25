@@ -6257,7 +6257,6 @@
     "timeout": "Timeout (s)",
     "rise": "Up after",
     "fall": "Down after",
-    "members": "Members",
     "addNicMember": "VM interface",
     "noUsableNic": "No VM interface on this router's networks can be a member.",
     "nicLabel": "{{vm}} #{{n}} ({{network}}, {{ip}})",

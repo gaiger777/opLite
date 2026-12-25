@@ -120,6 +120,9 @@ export function Canvas({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ids, linkKey]);
 
+  // 보이는 칸이 없는 줄은 건너뛴다(빈 줄도 격자 틈을 차지한다).
+  const rows = [...new Set(items.map((x) => x.at.row))].sort((a, b) => a - b);
+
   const keys = (e: KeyboardEvent<HTMLDivElement>) => {
     const dir = ARROWS[e.key];
     const target = e.target as HTMLElement;
@@ -189,7 +192,10 @@ export function Canvas({
           key={x.id}
           data-cell={x.id}
           className="cx-cell"
-          style={{ gridColumn: `${x.at.col} / span ${x.at.span ?? 1}`, gridRow: x.at.row }}
+          style={{
+            gridColumn: `${x.at.col} / span ${x.at.span ?? 1}`,
+            gridRow: rows.indexOf(x.at.row) + 1,
+          }}
         >
           {x.node}
         </div>

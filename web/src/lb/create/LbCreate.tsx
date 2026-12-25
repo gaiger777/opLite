@@ -1,6 +1,6 @@
 // 부하 분산기 작성기(CX-4, 설계 §11): 서랍 그릇, 만들기와 고치기가 같다(설계 §4.8). [이름]·[폴더], [VIP 망]·[VIP(자동 — 서버가
-// 할당 범위에서 다음 빈 주소)] → 듣개마다 [듣개: 프로토콜·포트·건강 · 멤버 여럿 고르기(닿는 NIC만, 막힌 것은 까닭) · 주소 멤버]
-// 패널이 선으로, 끝의 "＋"가 듣개를 더한다. [바깥 VIP]·[출발지 고정]. 요청·검사는 옛 서랍 그대로(고치기는 바꾼 칸만 `PATCH` +
+// 할당 범위에서 다음 빈 주소)] → 듣개마다 [듣개: 프로토콜·포트·건강] → [대상 VM: 여럿 고르기(닿는 NIC만, 막힌 것은 까닭) ·
+// 주소] 두 패널이 한 줄로, 끝의 "＋"가 듣개를 더한다. [바깥 VIP]·[출발지 고정]. 요청·검사는 옛 서랍 그대로(고치기는 바꾼 칸만 `PATCH` +
 // `If-Match`, 바깥 VIP는 바꿨을 때만).
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { X } from "lucide-react";
@@ -230,7 +230,7 @@ function place(edit: boolean) {
     if (m) {
       const [, i, j, field] = m;
       return {
-        at: `listener-${i}`,
+        at: j !== undefined || field === "members" ? `targets-${i}` : `listener-${i}`,
         field:
           j !== undefined
             ? `lb-l${i}-m${j}-${field}`
@@ -258,8 +258,9 @@ function place(edit: boolean) {
   };
 }
 
-/** 듣개는 VIP 망 아래 왼쪽 칸에 한 줄로(바깥 VIP·출발지 고정은 오른쪽 옆) */
+/** 듣개는 VIP 망 아래에 한 줄씩(오른쪽 옆이 그 듣개의 대상 VM). 바깥 VIP·출발지 고정은 그 아래 */
 const LISTENER_ROW = 3;
+const LAST_ROW = LISTENER_ROW + MAX_LISTENERS + 1;
 
 export function lbSpec(
   t: TFunction,
@@ -279,6 +280,19 @@ export function lbSpec(
       visible: (v) => i < v.rows.length,
       summary: (v) => listenerSummary(t, v.rows[i]),
       picker: (p) => <ListenerPicker {...p} index={i} />,
+    }),
+  );
+  const targetPanels: PanelSpec<LbForm, LbWorld>[] = Array.from(
+    { length: MAX_LISTENERS },
+    (_, i) => ({
+      id: `targets-${i}`,
+      title: i === 0 ? t("netCreate.lb.targets") : t("netCreate.lb.targetsN", { n: i + 1 }),
+      at: { col: 2, row: LISTENER_ROW + i },
+      wide: true,
+      visible: (v) => i < v.rows.length,
+      filled: (v) => (v.rows[i]?.members.length ?? 0) > 0,
+      summary: (v, ctx) => targetSummary(t, v.rows[i], ctx.world.vms),
+      picker: (p) => <TargetPicker {...p} index={i} />,
     }),
   );
   // 더하기 칸: 듣개 줄 끝 자리(i = 듣개 수)
@@ -386,10 +400,12 @@ export function lbSpec(
             </DraftForm>
           ),
       },
+      ...listenerPanels.flatMap((p, i) => [p, targetPanels[i]!]),
+      ...addPanels,
       {
         id: "external",
         title: t("lb.externalVip"),
-        at: { col: 2, row: 3 },
+        at: { col: 1, row: LAST_ROW },
         summary: (v, ctx) =>
           v.external
             ? `${externalOf(v, ctx.world) ?? "?"}${v.externalIp ? ` · ${v.externalIp}` : ""}`
@@ -399,7 +415,7 @@ export function lbSpec(
       {
         id: "affinity",
         title: t("lb.affinity"),
-        at: { col: 2, row: 4 },
+        at: { col: 2, row: LAST_ROW },
         summary: (v) =>
           v.affinity ? t("lb.affinitySecs", { secs: v.affinity }) : t("lb.affinityOff"),
         picker: (p) => (
@@ -426,15 +442,17 @@ export function lbSpec(
           </DraftForm>
         ),
       },
-      ...listenerPanels,
-      ...addPanels,
     ],
-    // VIP 망 → VIP, VIP 망 → 듣개 1 → 듣개 2 …(곧은 선)
+    // VIP 망 → VIP, VIP 망 → 듣개 1 → 듣개 2 …, 듣개 → 그 대상 VM(곧은 선)
     links: [
       { from: "network", to: "vip" },
       ...Array.from({ length: MAX_LISTENERS }, (_, i) => ({
         from: i === 0 ? "network" : `listener-${i - 1}`,
         to: `listener-${i}`,
+      })),
+      ...Array.from({ length: MAX_LISTENERS }, (_, i) => ({
+        from: `listener-${i}`,
+        to: `targets-${i}`,
       })),
     ],
     problems: (v, ctx) => problemsOf(lbErrors(v, ctx.world), place(edit)),
@@ -519,11 +537,19 @@ function listenerSummary(t: TFunction, row: ListenerRow | undefined): string {
     return "";
   }
   const head = `${listenerName({ protocol: row.protocol, port: Number(row.port) || 0 }).toUpperCase()}`;
-  const members =
-    row.members.length === 0
-      ? t("netCreate.lb.noMembers")
-      : t("netCreate.lb.members", { count: row.members.length });
-  return [head, members, ...(row.health ? [t("lb.healthOn")] : [])].join(" · ");
+  return [head, ...(row.health ? [t("lb.healthOn")] : [])].join(" · ");
+}
+
+/** 대상 수와 이름:포트(볼 수 없는 VM은 MAC) */
+function targetSummary(t: TFunction, row: ListenerRow | undefined, vms: readonly Vm[]): string {
+  if (!row || row.members.length === 0) {
+    return t("netCreate.lb.noMembers");
+  }
+  const names = row.members.map((m) => {
+    const name = m.vm ? (vms.find((vm) => vm.id === m.vm)?.name ?? m.mac) : m.ip;
+    return `${name || "?"}:${m.port}`;
+  });
+  return `${t("netCreate.lb.members", { count: names.length })} · ${names.join(", ")}`;
 }
 
 function NameForm(p: PickerProps<LbForm, LbWorld> & { withName: boolean }) {
@@ -671,13 +697,9 @@ function AddListener({ v, choose }: PickerProps<LbForm, LbWorld>) {
   );
 }
 
-/** 듣개 하나: 프로토콜·포트·건강 검사, 멤버(NIC 여럿 고르기 — 닿는 것만, 막힌 것은 까닭 — 과 주소), 빼기 */
+/** 듣개 하나: 프로토콜·포트·건강 검사, 빼기 */
 function ListenerPicker({ index: i, ...p }: PickerProps<LbForm, LbWorld> & { index: number }) {
   const { t } = useTranslation();
-  const choices = choicesOf(p.v, p.ctx.world);
-  const usable = choices.filter((c) => !c.reason);
-  const blocked = choices.filter((c) => c.reason);
-  const key = (vm?: string, mac?: string) => `${vm ?? ""}/${(mac ?? "").toLowerCase()}`;
   return (
     <DraftForm p={p}>
       {(d, set) => {
@@ -685,15 +707,6 @@ function ListenerPicker({ index: i, ...p }: PickerProps<LbForm, LbWorld> & { ind
         const errors = lbErrors(d, p.ctx.world);
         const setRow = (patch: Partial<ListenerRow>) =>
           set({ rows: d.rows.map((r, j) => (j === i ? { ...r, ...patch } : r)) });
-        // 고를 수 있는 NIC만 여럿 고르기에 — 숨은·막힌 VM의 멤버는 아래 줄에 그대로 남는다
-        const usableIds = new Set(usable.map((c) => key(c.vm.id, c.mac)));
-        const chosen = row.members
-          .filter((m) => m.vm && usableIds.has(key(m.vm, m.mac)))
-          .map((m) => key(m.vm, m.mac));
-        const label = (m: (typeof row.members)[number]) => {
-          const c = choices.find((x) => key(x.vm.id, x.mac) === key(m.vm, m.mac));
-          return c ? choiceLabel(t, c) : t("lb.nicMac", { mac: m.mac ?? "" });
-        };
         return (
           <div className="flex flex-col gap-3">
             <div className="grid grid-cols-[auto_minmax(6rem,1fr)] items-start gap-2">
@@ -765,124 +778,6 @@ function ListenerPicker({ index: i, ...p }: PickerProps<LbForm, LbWorld> & { ind
                 )}
               </div>
             )}
-            <div role="group" aria-label={t("lb.members")} className="flex flex-col gap-2">
-              <span className="text-sm font-medium">{t("lb.members")}</span>
-              {usable.length === 0 ? (
-                <p className="text-xs text-muted-foreground">{t("lb.noUsableNic")}</p>
-              ) : (
-                <>
-                  <p className="text-xs text-muted-foreground">{t("help.lb.pickNic")}</p>
-                  <MultiPick
-                    label={t("lb.addNicMember")}
-                    focus={false}
-                    items={usable.map((c) => ({
-                      id: key(c.vm.id, c.mac),
-                      label: choiceLabel(t, c),
-                    }))}
-                    value={chosen}
-                    onChange={(next) => {
-                      const kept = row.members.filter(
-                        (m) => !usableIds.has(key(m.vm, m.mac)) || next.includes(key(m.vm, m.mac)),
-                      );
-                      const added = next
-                        .filter((id) => !chosen.includes(id))
-                        .map((id) => {
-                          const c = usable.find((x) => key(x.vm.id, x.mac) === id)!;
-                          return { vm: c.vm.id, mac: c.mac, port: row.port };
-                        });
-                      setRow({ members: [...kept, ...added] });
-                    }}
-                  />
-                </>
-              )}
-              {blocked.length > 0 && (
-                <ul className="flex flex-col gap-0.5 text-xs text-muted-foreground">
-                  {blocked.map((c) => (
-                    <li key={`${c.vm.id}/${c.mac}/${c.index}`}>
-                      {t("lb.blockedNic", {
-                        nic: choiceLabel(t, c),
-                        reason: t(c.reason!.key, c.reason!.values),
-                      })}
-                    </li>
-                  ))}
-                </ul>
-              )}
-              {row.members.length === 0 && (
-                <p className="text-xs text-muted-foreground">{t("lb.noMembersReject")}</p>
-              )}
-              {errors[`l${i}.members`] && (
-                <p className="text-xs text-destructive">{t(errors[`l${i}.members`]!)}</p>
-              )}
-              {row.members.map((m, j) => (
-                <div key={j} className="grid grid-cols-[1fr_5.5rem_auto] items-end gap-2">
-                  {m.vm ? (
-                    <p className="pb-2 text-sm break-words">{label(m)}</p>
-                  ) : (
-                    <Field
-                      id={`lb-l${i}-m${j}-ip`}
-                      label={t("lb.address")}
-                      error={errors[`l${i}.m${j}.ip`]}
-                      help={t("help.lb.memberIp")}
-                    >
-                      {(a11y) => (
-                        <Input
-                          id={`lb-l${i}-m${j}-ip`}
-                          value={m.ip ?? ""}
-                          onChange={(e) =>
-                            setRow({
-                              members: row.members.map((x, k) =>
-                                k === j ? { ...x, ip: e.target.value } : x,
-                              ),
-                            })
-                          }
-                          {...a11y}
-                        />
-                      )}
-                    </Field>
-                  )}
-                  <Field
-                    id={`lb-l${i}-m${j}-port`}
-                    label={t("lb.port")}
-                    error={errors[`l${i}.m${j}.port`]}
-                    help={t("help.lb.memberPort")}
-                  >
-                    {(a11y) => (
-                      <Input
-                        id={`lb-l${i}-m${j}-port`}
-                        inputMode="numeric"
-                        value={m.port}
-                        onChange={(e) =>
-                          setRow({
-                            members: row.members.map((x, k) =>
-                              k === j ? { ...x, port: e.target.value } : x,
-                            ),
-                          })
-                        }
-                        {...a11y}
-                      />
-                    )}
-                  </Field>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    aria-label={t("lb.removeMember", { n: j + 1 })}
-                    onClick={() => setRow({ members: row.members.filter((_, k) => k !== j) })}
-                  >
-                    <X />
-                  </Button>
-                </div>
-              ))}
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className="self-start"
-                onClick={() => setRow({ members: [...row.members, { ip: "", port: row.port }] })}
-              >
-                {t("lb.addAddressMember")}
-              </Button>
-            </div>
             {d.rows.length > 1 && (
               <Button
                 type="button"
@@ -894,6 +789,153 @@ function ListenerPicker({ index: i, ...p }: PickerProps<LbForm, LbWorld> & { ind
                 {t("lb.removeListener", { n: i + 1 })}
               </Button>
             )}
+          </div>
+        );
+      }}
+    </DraftForm>
+  );
+}
+
+/** 듣개 하나의 대상: VM NIC 여럿 고르기(닿는 것만, 막힌 것은 까닭)와 주소 */
+function TargetPicker({ index: i, ...p }: PickerProps<LbForm, LbWorld> & { index: number }) {
+  const { t } = useTranslation();
+  const choices = choicesOf(p.v, p.ctx.world);
+  const usable = choices.filter((c) => !c.reason);
+  const blocked = choices.filter((c) => c.reason);
+  const key = (vm?: string, mac?: string) => `${vm ?? ""}/${(mac ?? "").toLowerCase()}`;
+  return (
+    <DraftForm p={p}>
+      {(d, set) => {
+        const row = d.rows[i]!;
+        const errors = lbErrors(d, p.ctx.world);
+        const setRow = (patch: Partial<ListenerRow>) =>
+          set({ rows: d.rows.map((r, j) => (j === i ? { ...r, ...patch } : r)) });
+        // 고를 수 있는 NIC만 여럿 고르기에 — 숨은·막힌 VM의 멤버는 아래 줄에 그대로 남는다
+        const usableIds = new Set(usable.map((c) => key(c.vm.id, c.mac)));
+        const chosen = row.members
+          .filter((m) => m.vm && usableIds.has(key(m.vm, m.mac)))
+          .map((m) => key(m.vm, m.mac));
+        const label = (m: (typeof row.members)[number]) => {
+          const c = choices.find((x) => key(x.vm.id, x.mac) === key(m.vm, m.mac));
+          return c ? choiceLabel(t, c) : t("lb.nicMac", { mac: m.mac ?? "" });
+        };
+        return (
+          <div className="flex flex-col gap-2">
+            {usable.length === 0 ? (
+              <p className="text-xs text-muted-foreground">{t("lb.noUsableNic")}</p>
+            ) : (
+              <>
+                <p className="text-xs text-muted-foreground">{t("help.lb.pickNic")}</p>
+                <MultiPick
+                  label={t("lb.addNicMember")}
+                  focus={false}
+                  items={usable.map((c) => ({
+                    id: key(c.vm.id, c.mac),
+                    label: choiceLabel(t, c),
+                  }))}
+                  value={chosen}
+                  onChange={(next) => {
+                    const kept = row.members.filter(
+                      (m) => !usableIds.has(key(m.vm, m.mac)) || next.includes(key(m.vm, m.mac)),
+                    );
+                    const added = next
+                      .filter((id) => !chosen.includes(id))
+                      .map((id) => {
+                        const c = usable.find((x) => key(x.vm.id, x.mac) === id)!;
+                        return { vm: c.vm.id, mac: c.mac, port: row.port };
+                      });
+                    setRow({ members: [...kept, ...added] });
+                  }}
+                />
+              </>
+            )}
+            {blocked.length > 0 && (
+              <ul className="flex flex-col gap-0.5 text-xs text-muted-foreground">
+                {blocked.map((c) => (
+                  <li key={`${c.vm.id}/${c.mac}/${c.index}`}>
+                    {t("lb.blockedNic", {
+                      nic: choiceLabel(t, c),
+                      reason: t(c.reason!.key, c.reason!.values),
+                    })}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {row.members.length === 0 && (
+              <p className="text-xs text-muted-foreground">{t("lb.noMembersReject")}</p>
+            )}
+            {errors[`l${i}.members`] && (
+              <p className="text-xs text-destructive">{t(errors[`l${i}.members`]!)}</p>
+            )}
+            {row.members.map((m, j) => (
+              <div key={j} className="grid grid-cols-[1fr_5.5rem_auto] items-end gap-2">
+                {m.vm ? (
+                  <p className="pb-2 text-sm break-words">{label(m)}</p>
+                ) : (
+                  <Field
+                    id={`lb-l${i}-m${j}-ip`}
+                    label={t("lb.address")}
+                    error={errors[`l${i}.m${j}.ip`]}
+                    help={t("help.lb.memberIp")}
+                  >
+                    {(a11y) => (
+                      <Input
+                        id={`lb-l${i}-m${j}-ip`}
+                        value={m.ip ?? ""}
+                        onChange={(e) =>
+                          setRow({
+                            members: row.members.map((x, k) =>
+                              k === j ? { ...x, ip: e.target.value } : x,
+                            ),
+                          })
+                        }
+                        {...a11y}
+                      />
+                    )}
+                  </Field>
+                )}
+                <Field
+                  id={`lb-l${i}-m${j}-port`}
+                  label={t("lb.port")}
+                  error={errors[`l${i}.m${j}.port`]}
+                  help={t("help.lb.memberPort")}
+                >
+                  {(a11y) => (
+                    <Input
+                      id={`lb-l${i}-m${j}-port`}
+                      inputMode="numeric"
+                      value={m.port}
+                      onChange={(e) =>
+                        setRow({
+                          members: row.members.map((x, k) =>
+                            k === j ? { ...x, port: e.target.value } : x,
+                          ),
+                        })
+                      }
+                      {...a11y}
+                    />
+                  )}
+                </Field>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  aria-label={t("lb.removeMember", { n: j + 1 })}
+                  onClick={() => setRow({ members: row.members.filter((_, k) => k !== j) })}
+                >
+                  <X />
+                </Button>
+              </div>
+            ))}
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="self-start"
+              onClick={() => setRow({ members: [...row.members, { ip: "", port: row.port }] })}
+            >
+              {t("lb.addAddressMember")}
+            </Button>
           </div>
         );
       }}
