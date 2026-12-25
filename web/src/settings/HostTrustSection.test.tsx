@@ -145,3 +145,48 @@ it("explains a node that does not support host trust and hides the card on old c
   await screen.findByText(/Nothing to set here yet/);
   expect(screen.queryByRole("region", { name: "Host trust" })).not.toBeInTheDocument();
 });
+
+// 계획 170: 노드가 알린 서명 키에서 골라 켠다. 옛 노드가 있으면 칸이 없다
+it("turns the executable watch on with the keys the nodes report", async () => {
+  const key = "ab".repeat(20);
+  const a = node("node-a", [HOST_TRUST_FEATURE, "exec-watch"]);
+  const withKeys = {
+    ...a,
+    status: {
+      ...a.status,
+      exec_watch: {
+        state: "off" as const,
+        entries: 0,
+        unknown_total: 0,
+        keys: [{ fingerprint: key, name: "Rocky" }],
+      },
+    },
+  };
+  mockLists({ node: [withKeys] });
+  const sent: unknown[] = [];
+  server.use(
+    http.patch(apiUrl("/settings"), async ({ request }) => {
+      sent.push(await request.json());
+      return HttpResponse.json({ ...SETTINGS, revision: 4 });
+    }),
+  );
+  const { unmount } = renderPage(<SettingsPage />, { path: "/settings/hardening" });
+  const user = userEvent.setup();
+  const card = await screen.findByRole("region", { name: "Host trust" });
+  await user.click(within(card).getByRole("button", { name: "Change Executable watch" }));
+  await user.click(within(card).getByRole("checkbox", { name: /Rocky/ }));
+  expect(within(card).getByRole("note")).toHaveTextContent(/until a node restarts/);
+  await saveAll();
+  await waitFor(() =>
+    expect(sent).toEqual([
+      {
+        host_trust: { mode: "off", pcrs: [0, 1, 2, 3, 4, 5, 6, 7], exec_watch_keys: [key] },
+      },
+    ]),
+  );
+  unmount();
+  mockLists({ node: [withKeys, node("node-b")] });
+  renderPage(<SettingsPage />, { path: "/settings/hardening" });
+  const old = await screen.findByRole("region", { name: "Host trust" });
+  expect(within(old).queryByText("Executable watch")).not.toBeInTheDocument();
+});

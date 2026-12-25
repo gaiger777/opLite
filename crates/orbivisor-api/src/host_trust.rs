@@ -8,6 +8,8 @@
 //!   키만 받고, 이미 승인한 노드가 [`TrustTiming::proof_grace_ms`] 안에 증명하지 못하면 `untrusted`다.
 //! - API: `GET /nodes/{key}/trust`(판정과 PCR 비교 표), `GET /node-trust`(볼 수 있는 노드 모두 — 목록 화면·CLI `TRUST` 열),
 //!   `POST /nodes/{key}/trust/approve`(루트 `cluster.admin`, 이름 확인), `DELETE /nodes/{key}/trust/approve`(승인 취소).
+//! - 실행 파일 감시(계획 170): 노드가 `NodeStatus.exec_watch`로 알린 모르는 파일을 `POST /nodes/{key}/trust/files`로 승인하고
+//!   `DELETE /nodes/{key}/trust/files/{sha256}`로 거둔다(루트 `cluster.admin`).
 //! - 강제(`enforce`)는 스케줄러의 [`crate::scheduler::Inventory`]가 신뢰되지 않은 노드를 거른다([`untrusted_nodes`]).
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -21,12 +23,14 @@ use base64::engine::general_purpose::STANDARD;
 use orbivisor_cluster::{Cluster, ClusterError};
 use orbivisor_types::attest;
 use orbivisor_types::host_trust::{
-    Challenge, Credential, HostTrustMode, HostTrustSettings, KeyProof, NodeTrust, NodeTrustSpec,
-    NodeTrustStatus, TrustApproval, TrustVerdict,
+    ApprovedFile, Challenge, Credential, HostTrustMode, HostTrustSettings, KeyProof,
+    MAX_APPROVED_FILES, NodeExecWatch, NodeTrust, NodeTrustSpec, NodeTrustStatus, TrustApproval,
+    TrustVerdict,
 };
-use orbivisor_types::node::{HOST_TRUST, Node, NodeSpec, TPM_IDENTITY};
+use orbivisor_types::node::{EXEC_WATCH, HOST_TRUST, Node, NodeSpec, TPM_IDENTITY};
 use orbivisor_types::resource::Resource;
 use orbivisor_types::tpm_identity::{self, CheckedIdentity, check_identity};
+use orbivisor_types::{ima, rpm_header};
 use ring::digest::{SHA256, digest};
 use ring::rand::{SecureRandom, SystemRandom};
 use rustls_pki_types::CertificateDer;
@@ -568,6 +572,14 @@ pub struct NodeTrustView {
     pub tpm_unverified_reason: Option<String>,
     /// PCR 비교 표: 정책의 PCR과 승인·알린 값에 나오는 번호(번호 순)
     pub pcrs: Vec<PcrRow>,
+    /// 실행 파일 감시(계획 170)의 노드 상태. 노드가 알리지 않았으면 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub exec_watch: Option<NodeExecWatch>,
+    /// 이 노드에서 승인한 실행 파일
+    #[serde(default)]
+    #[schema(default)]
+    pub approved_files: Vec<ApprovedFile>,
 }
 
 /// 같은 sha256 hex인지(대소문자 무시)
@@ -666,6 +678,10 @@ fn view(
         tpm_verified: maker.is_ok(),
         tpm_unverified_reason: maker.err(),
         pcrs,
+        exec_watch: node.status.exec_watch.clone(),
+        approved_files: trust
+            .map(|t| t.spec.approved_files.clone())
+            .unwrap_or_default(),
     }
 }
 
@@ -746,11 +762,20 @@ pub struct ApproveTrustRequest {
 
 /// 위트니스까지 모든 노드가 기능 `tpm-identity`를 알리는지(아니면 409 `feature_unavailable`). 위트니스도 승인·설정을 읽는다.
 pub(crate) fn require_tpm_identity(cluster: &Cluster) -> Result<(), ApiError> {
+    require_everywhere(cluster, TPM_IDENTITY, "TPM identity checks")
+}
+
+/// [`require_tpm_identity`]처럼 기능 `exec-watch`를 본다(계획 170).
+pub(crate) fn require_exec_watch(cluster: &Cluster) -> Result<(), ApiError> {
+    require_everywhere(cluster, EXEC_WATCH, "the executable watch")
+}
+
+fn require_everywhere(cluster: &Cluster, feature: &str, what: &str) -> Result<(), ApiError> {
     let mut old: Vec<String> = cluster
         .list::<NodeSpec>()?
         .1
         .into_iter()
-        .filter(|n| !n.status.features.iter().any(|f| f == TPM_IDENTITY))
+        .filter(|n| !n.status.features.iter().any(|f| f == feature))
         .map(|n| n.name)
         .collect();
     if old.is_empty() {
@@ -760,7 +785,7 @@ pub(crate) fn require_tpm_identity(cluster: &Cluster) -> Result<(), ApiError> {
     Err(ApiError::conflict(
         "feature_unavailable",
         format!(
-            "some nodes do not support TPM identity checks yet ({}); upgrade them first",
+            "some nodes do not support {what} yet ({}); upgrade them first",
             old.join(", ")
         ),
     ))
@@ -928,6 +953,7 @@ pub async fn approve_node_trust(
     };
     let spec = NodeTrustSpec {
         approved: Some(approval.clone()),
+        approved_files: trust.spec.approved_files.clone(),
     };
     state
         .cluster
@@ -989,7 +1015,10 @@ pub async fn revoke_node_trust(
             trust.id,
             Some(trust.revision),
             trust.labels.clone(),
-            &NodeTrustSpec { approved: None },
+            &NodeTrustSpec {
+                approved: None,
+                approved_files: trust.spec.approved_files.clone(),
+            },
         )
         .await?;
     let policy = crate::settings::current(&state.cluster)?.spec.host_trust();
@@ -1016,6 +1045,155 @@ pub async fn revoke_node_trust(
             .await?;
     }
     audit.detail(format!("node trust revoke {}", node.name));
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// 승인할 실행 파일
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FileToApprove {
+    /// sha256(hex 64자)
+    pub sha256: String,
+    /// 알아보려고 적어 두는 경로(견주지 않는다)
+    pub path: String,
+}
+
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ApproveFilesRequest {
+    /// 승인할 파일(1~4096개)
+    pub files: Vec<FileToApprove>,
+    /// 지금 있는 모든 노드에(위트니스 빼고) 승인한다. 뒤에 합류한 노드에는 다시 승인해야 한다.
+    #[serde(default)]
+    #[schema(default)]
+    pub all_nodes: bool,
+}
+
+/// 노드에서 실행해도 되는 파일을 승인한다(계획 170). 경로가 아니라 **해시**를 승인한다: 파일이 바뀌면 다시 승인해야 한다. 이미 승인한
+/// 해시는 그대로 둔다. 노드마다 4096개까지(400 `too_many_files`). 루트 `cluster.admin`.
+#[utoipa::path(post, path = "/nodes/{key}/trust/files", tag = "nodes",
+    params(("key" = String, Path, description = "node id or name")),
+    request_body = ApproveFilesRequest,
+    responses((status = 200, body = NodeTrustView), (status = "4XX", body = crate::error::ErrorBody)))]
+pub async fn approve_node_files(
+    State(state): State<Arc<AppState>>,
+    principal: Principal,
+    audit: AuditNote,
+    Path(key): Path<String>,
+    Json(req): Json<ApproveFilesRequest>,
+) -> Result<Json<NodeTrustView>, ApiError> {
+    let node = lookup::<NodeSpec>(&state.cluster, &key)?;
+    if req.files.is_empty() || req.files.len() > MAX_APPROVED_FILES {
+        return Err(ApiError::bad_request(format!(
+            "give 1 to {MAX_APPROVED_FILES} files"
+        )));
+    }
+    let now = now_ms();
+    let mut files: Vec<ApprovedFile> = Vec::new();
+    for f in &req.files {
+        let hash = rpm_header::sha256_hex(f.sha256.as_bytes()).ok_or_else(|| {
+            ApiError::bad_request(format!("{:?} is not a sha256 (64 hex digits)", f.sha256))
+        })?;
+        files.push(ApprovedFile {
+            sha256: attest::hex(&hash),
+            path: ima::printable(&f.path),
+            approved_at: now,
+            approved_by: principal.name.clone(),
+        });
+    }
+    require_exec_watch(&state.cluster)?;
+    let mut targets = vec![node.clone()];
+    if req.all_nodes {
+        targets = state.cluster.list::<NodeSpec>()?.1;
+        targets.retain(|n| !n.spec.witness);
+    }
+    // 모든 노드의 한도를 먼저 본다: 일부에만 쓰고 거절하지 않게.
+    let mut writes = Vec::new();
+    for n in &targets {
+        let trust = state.cluster.get::<NodeTrustSpec>(n.id)?;
+        let mut spec = trust.as_ref().map(|t| t.spec.clone()).unwrap_or_default();
+        let before = spec.approved_files.len();
+        for f in &files {
+            if !spec.approved_files.iter().any(|a| a.sha256 == f.sha256) {
+                spec.approved_files.push(f.clone());
+            }
+        }
+        if spec.approved_files.len() > MAX_APPROVED_FILES {
+            return Err(ApiError::bad_request(format!(
+                "node {:?} would have more than {MAX_APPROVED_FILES} approved files; sign the files in a package \
+                 instead",
+                n.name
+            ))
+            .with_code("too_many_files"));
+        }
+        if spec.approved_files.len() != before {
+            writes.push((n, trust, spec));
+        }
+    }
+    for (n, trust, spec) in writes {
+        match trust {
+            Some(t) => {
+                state
+                    .cluster
+                    .update_spec(t.id, Some(t.revision), t.labels.clone(), &spec)
+                    .await?;
+            }
+            None => {
+                let mut trust: NodeTrust = Resource::new(&n.name, spec);
+                trust.id = n.id;
+                state.cluster.create(&trust).await?;
+            }
+        }
+    }
+    // 감사에는 몇 개만 적고 나머지는 수로 적는다(해시는 `NodeTrust`에 남는다).
+    let shown: Vec<String> = files
+        .iter()
+        .take(10)
+        .map(|f| format!("{}={}", f.path, f.sha256))
+        .collect();
+    audit.detail(format!(
+        "node trust files approve {} count={} {}",
+        if req.all_nodes {
+            "(all nodes)"
+        } else {
+            &node.name
+        },
+        files.len(),
+        shown.join(" ")
+    ));
+    Ok(Json(view_of(&state, &node)?))
+}
+
+/// 실행 파일 하나의 승인을 거둔다. 승인하지 않은 해시면 그대로 204. 루트 `cluster.admin`.
+#[utoipa::path(delete, path = "/nodes/{key}/trust/files/{sha256}", tag = "nodes",
+    params(("key" = String, Path, description = "node id or name"),
+        ("sha256" = String, Path, description = "sha256 of the file (hex)")),
+    responses((status = 204), (status = "4XX", body = crate::error::ErrorBody)))]
+pub async fn revoke_node_file(
+    State(state): State<Arc<AppState>>,
+    audit: AuditNote,
+    Path((key, sha256)): Path<(String, String)>,
+) -> Result<StatusCode, ApiError> {
+    let node = lookup::<NodeSpec>(&state.cluster, &key)?;
+    let Some(trust) = state.cluster.get::<NodeTrustSpec>(node.id)? else {
+        return Ok(StatusCode::NO_CONTENT);
+    };
+    let mut spec = trust.spec.clone();
+    let before = spec.approved_files.len();
+    spec.approved_files
+        .retain(|f| !same_hex(&f.sha256, &sha256));
+    if spec.approved_files.len() == before {
+        return Ok(StatusCode::NO_CONTENT);
+    }
+    state
+        .cluster
+        .update_spec(trust.id, Some(trust.revision), trust.labels.clone(), &spec)
+        .await?;
+    audit.detail(format!(
+        "node trust files revoke {} {}",
+        node.name,
+        sha256.to_ascii_lowercase()
+    ));
     Ok(StatusCode::NO_CONTENT)
 }
 

@@ -2394,6 +2394,7 @@ mod tests {
             lockdown: None,
             security: None,
             attestation: None,
+            exec_watch: None,
             confidential: None,
             dhcp: None,
             sdn: None,

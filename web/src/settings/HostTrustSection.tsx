@@ -7,9 +7,10 @@ import { useTranslation } from "react-i18next";
 
 import { ApiError } from "@/api/client";
 import { SETTINGS_KEY, useSettings } from "@/api/live";
-import type { Settings } from "@/api/types";
+import type { Node, Settings } from "@/api/types";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Input } from "@/components/ui/input";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import {
@@ -39,7 +40,25 @@ export function untrustedNodes(err: unknown): { name: string; reason: string }[]
     : [];
 }
 
-export function HostTrustSection({ write, order }: { write: boolean; order: number }) {
+/** 노드들이 알린 RPM 서명 키(지문 → 이름). 저장된 키는 어느 노드에도 없어도 넣는다(뺄 수 있게). */
+function signingKeys(nodes: readonly Node[], saved: readonly string[]): [string, string][] {
+  const found = new Map<string, string>(saved.map((k) => [k, ""]));
+  for (const k of nodes.flatMap((n) => n.status.exec_watch?.keys ?? [])) {
+    found.set(k.fingerprint, k.name);
+  }
+  return [...found].sort(([a, x], [b, y]) => x.localeCompare(y) || a.localeCompare(b));
+}
+
+/** `execNodes`: 실행 파일 감시(계획 170)를 켤 수 있으면 노드 목록, 옛 노드가 있으면 null(칸을 숨긴다) */
+export function HostTrustSection({
+  write,
+  order,
+  execNodes,
+}: {
+  write: boolean;
+  order: number;
+  execNodes: readonly Node[] | null;
+}) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const settings = useSettings();
@@ -59,6 +78,12 @@ export function HostTrustSection({ write, order }: { write: boolean; order: numb
   const [require, setRequire] = useState<boolean | null>(null);
   const ca = (caText ?? savedCa).trim();
   const requireCert = require ?? savedRequire;
+  // 실행 파일 감시(계획 170): 믿는 서명 키. 비면 꺼짐
+  const savedKeys = saved?.exec_watch_keys ?? [];
+  const [keysDraft, setKeysDraft] = useState<string[] | null>(null);
+  const [keysOpen, setKeysOpen] = useState(false);
+  const keys = keysDraft ?? savedKeys;
+  const keysDirty = [...keys].sort().join() !== [...savedKeys].sort().join();
   const [error, setError] = useState<string | null>(null);
   const [untrusted, setUntrusted] = useState<{ name: string; reason: string }[] | null>(null);
   const m = mode ?? savedMode;
@@ -72,13 +97,15 @@ export function HostTrustSection({ write, order }: { write: boolean; order: numb
     m !== savedMode ||
     (pcrs ?? []).join(", ") !== savedPcrs ||
     ca !== savedCa ||
-    requireCert !== savedRequire;
+    requireCert !== savedRequire ||
+    keysDirty;
 
   const reset = () => {
     setMode(null);
     setPcrsText(null);
     setCaText(null);
     setRequire(null);
+    setKeysDraft(null);
     setChecked(false);
   };
   const send = async (revision: number, force: boolean) => {
@@ -88,6 +115,7 @@ export function HostTrustSection({ write, order }: { write: boolean; order: numb
         pcrs: pcrs ?? [],
         ...(ca !== savedCa && { tpm_ca_pem: ca }),
         ...(requireCert !== savedRequire && { require_tpm_cert: requireCert }),
+        ...(keysDirty && { exec_watch_keys: keys }),
         ...(force && { force: true }),
       },
     });
@@ -250,6 +278,52 @@ export function HostTrustSection({ write, order }: { write: boolean; order: numb
           />
         }
       />
+      {execNodes && (
+        <SettingRow
+          id="host-trust-exec"
+          name={h("exec")}
+          description={h("execShort")}
+          value={keys.length > 0 ? h("execOn", { count: keys.length }) : h("execOff")}
+          badge={keys.length > 0 ? "changed" : "default"}
+          canChange={write}
+          open={keysOpen}
+          onOpenChange={setKeysOpen}
+        >
+          <div className="flex flex-col gap-2 text-[13px]">
+            <p className="text-xs text-muted-foreground">{h("execHelp")}</p>
+            {signingKeys(execNodes, savedKeys).map(([key, name]) => (
+              <div key={key} className="flex items-start gap-2">
+                <Checkbox
+                  id={`exec-key-${key}`}
+                  checked={keys.includes(key)}
+                  disabled={off}
+                  onCheckedChange={(v) =>
+                    setKeysDraft(v === true ? [...keys, key] : keys.filter((k) => k !== key))
+                  }
+                />
+                <Label
+                  htmlFor={`exec-key-${key}`}
+                  className="flex min-w-0 flex-col items-start gap-0 font-normal"
+                >
+                  <span className="break-words">{name || h("execKeyGone")}</span>
+                  <span className="font-mono text-xs break-all text-muted-foreground">{key}</span>
+                </Label>
+              </div>
+            ))}
+            {signingKeys(execNodes, savedKeys).length === 0 && <p>{h("execNoKeys")}</p>}
+            {savedKeys.length === 0 && keys.length > 0 && (
+              <p role="note" className="break-keep text-warning-fg">
+                {h("execOnNote")}
+              </p>
+            )}
+            {savedKeys.length > 0 && keys.length === 0 && (
+              <p role="note" className="break-keep text-warning-fg">
+                {h("execOffNote")}
+              </p>
+            )}
+          </div>
+        </SettingRow>
+      )}
       <ConfirmDialog
         open={untrusted !== null}
         onOpenChange={(open) => !open && setUntrusted(null)}

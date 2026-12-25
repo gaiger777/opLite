@@ -10,7 +10,7 @@ use orbivisor_cluster::types::Rejection;
 use orbivisor_cluster::{Cluster, ClusterError};
 use orbivisor_types::energy::CarbonSettings;
 use orbivisor_types::history::HistorySettings;
-use orbivisor_types::host_trust::{HostTrustMode, HostTrustSettings, check_pcrs};
+use orbivisor_types::host_trust::{HostTrustMode, HostTrustSettings, check_exec_keys, check_pcrs};
 use orbivisor_types::lockdown::{LockdownMode, LockdownSettings, check_exception_users};
 use orbivisor_types::metering::MeteringSettings;
 use orbivisor_types::node::{
@@ -301,6 +301,11 @@ pub struct HostTrustPatch {
     #[serde(default)]
     #[schema(nullable = false)]
     pub require_tpm_cert: Option<bool>,
+    /// 실행 파일 감시(계획 170)가 믿는 RPM 서명 키의 지문. 빈 목록이면 감시를 끄고, 빼면 지금 값 그대로다. 켜면 노드가 커널에 IMA 측정
+    /// 규칙을 쓰고, 그 규칙은 감시를 꺼도 노드를 다시 켤 때까지 남는다.
+    #[serde(default)]
+    #[schema(nullable = false)]
+    pub exec_watch_keys: Option<Vec<String>>,
     /// `enforce`로 바꿀 때 신뢰되지 않은 노드에 VM이 돌아도 받는다.
     #[serde(default)]
     #[schema(default)]
@@ -318,6 +323,7 @@ impl HostTrustPatch {
                 None => now.tpm_ca_pem,
             },
             require_tpm_cert: self.require_tpm_cert.unwrap_or(now.require_tpm_cert),
+            exec_watch_keys: (self.exec_watch_keys.clone()).unwrap_or(now.exec_watch_keys),
         }
     }
 }
@@ -347,6 +353,13 @@ fn check_host_trust(cluster: &Cluster, patch: &HostTrustPatch) -> Result<(), Api
         check_pcrs(pcrs).map_err(|e| ApiError::bad_request(format!("host_trust.pcrs: {e}")))?;
     }
     check_tpm_policy(cluster, patch)?;
+    if let Some(keys) = &patch.exec_watch_keys {
+        check_exec_keys(keys)
+            .map_err(|e| ApiError::bad_request(format!("host_trust.exec_watch_keys: {e}")))?;
+        if !keys.is_empty() {
+            crate::host_trust::require_exec_watch(cluster)?;
+        }
+    }
     if patch.mode == HostTrustMode::Off {
         return Ok(());
     }
@@ -1554,7 +1567,7 @@ pub async fn patch_settings(
     if let Some(patch) = &req.host_trust {
         let h = written.spec.host_trust();
         audit.detail(format!(
-            "settings host-trust mode={} pcrs=[{}] tpm_cas={} require_tpm_cert={}{}",
+            "settings host-trust mode={} pcrs=[{}] tpm_cas={} require_tpm_cert={} exec_watch_keys=[{}]{}",
             h.mode.as_str(),
             h.pcrs
                 .iter()
@@ -1566,6 +1579,7 @@ pub async fn patch_settings(
                 .and_then(|p| crate::tpm_cert::parse_ca_pem(p).ok())
                 .map_or(0, |c| c.len()),
             h.require_tpm_cert,
+            h.exec_watch_keys.join(","),
             if patch.force { " (force)" } else { "" }
         ));
     }

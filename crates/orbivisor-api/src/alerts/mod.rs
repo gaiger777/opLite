@@ -146,6 +146,10 @@ fn check_rule(state: &AppState, spec: &AlertRuleSpec) -> Result<(), ApiError> {
     if spec.condition.is_host_trust() {
         require_feature(&state.cluster, orbivisor_types::node::HOST_TRUST)?;
     }
+    // 실행 파일 감시 조건(계획 170)도 옛 노드가 풀지 못한다.
+    if spec.condition.is_exec_watch() {
+        require_feature(&state.cluster, orbivisor_types::node::EXEC_WATCH)?;
+    }
     // 내장 DHCP 조건(계획 107)도 옛 노드가 풀지 못한다.
     if spec.condition.is_kernel_dhcp() {
         require_feature(&state.cluster, orbivisor_types::node::KERNEL_IPAM)?;

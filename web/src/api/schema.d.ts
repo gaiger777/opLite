@@ -6038,6 +6038,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/nodes/{key}/trust/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 노드에서 실행해도 되는 파일을 승인한다(계획 170). 경로가 아니라 **해시**를 승인한다: 파일이 바뀌면 다시 승인해야 한다. 이미 승인한
+         *     해시는 그대로 둔다. 노드마다 4096개까지(400 `too_many_files`). 루트 `cluster.admin`.
+         */
+        post: operations["approve_node_files"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/nodes/{key}/trust/files/{sha256}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** 실행 파일 하나의 승인을 거둔다. 승인하지 않은 해시면 그대로 204. 루트 `cluster.admin`. */
+        delete: operations["revoke_node_file"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/nodes/{key}/unfreeze": {
         parameters: {
             query?: never;
@@ -10894,6 +10931,9 @@ export interface components {
             kind: "node_trust_unapproved";
         } | {
             /** @enum {string} */
+            kind: "node_unknown_executable";
+        } | {
+            /** @enum {string} */
             kind: "dhcp_failing";
         } | {
             /** @enum {string} */
@@ -11256,12 +11296,31 @@ export interface components {
             plan: components["schemas"]["PlanView"];
             task: components["schemas"]["Resource_TaskSpec_TaskStatus"];
         };
+        ApproveFilesRequest: {
+            /** @description 지금 있는 모든 노드에(위트니스 빼고) 승인한다. 뒤에 합류한 노드에는 다시 승인해야 한다. */
+            all_nodes?: boolean;
+            /** @description 승인할 파일(1~4096개) */
+            files: components["schemas"]["FileToApprove"][];
+        };
         /** @description 승인 요청 */
         ApproveTrustRequest: {
             /** @description 제조사를 확인하지 못한 TPM임을 알고 받아들인다(계획 168). 없으면 409 `tpm_unverified`. */
             accept_unverified_tpm?: boolean;
             /** @description 노드 이름(확인) */
             confirm: string;
+        };
+        /** @description 관리자가 승인한 실행 파일(계획 170). 해시로만 견준다 — 경로는 승인할 때 본 것을 적어 둔 글이다. */
+        ApprovedFile: {
+            /**
+             * Format: int64
+             * @description 승인한 때(유닉스 ms)
+             */
+            approved_at: number;
+            /** @description 승인한 사용자 */
+            approved_by: string;
+            path: string;
+            /** @description sha256(소문자 hex 64자) */
+            sha256: string;
         };
         /**
          * @description CPU 아키텍처. 노드가 등록할 때 기록하고, 머신 타입마다 하나로 정해진다.
@@ -16123,6 +16182,8 @@ export interface components {
             /** Format: uuid */
             vm: string;
         };
+        /** @enum {string} */
+        ExecWatchState: "off" | "active" | "blocked" | "unsupported" | "error";
         ExportVmRequest: {
             /** @description OVF `vmw:osType`(VMware guestId, 예: `ubuntu64Guest`). 없으면 가져온 VM의 원본 값, 그것도 없으면 `otherGuest64`다. */
             guest_os?: string;
@@ -16363,6 +16424,13 @@ export interface components {
             phase: components["schemas"]["SessionPhase"];
             /** @description 볼륨(부팅 중이면 빈 목록) */
             volumes?: components["schemas"]["VolumeView"][];
+        };
+        /** @description 승인할 실행 파일 */
+        FileToApprove: {
+            /** @description 알아보려고 적어 두는 경로(견주지 않는다) */
+            path: string;
+            /** @description sha256(hex 64자) */
+            sha256: string;
         };
         /** @description 노드 하나의 구성 요소가 권고 하나에 걸림 */
         Finding: {
@@ -19136,6 +19204,11 @@ export interface components {
         HostTrustMode: "off" | "audit" | "enforce";
         /** @description 호스트 신뢰에서 바꿀 것(계획 105) */
         HostTrustPatch: {
+            /**
+             * @description 실행 파일 감시(계획 170)가 믿는 RPM 서명 키의 지문. 빈 목록이면 감시를 끄고, 빼면 지금 값 그대로다. 켜면 노드가 커널에 IMA 측정
+             *     규칙을 쓰고, 그 규칙은 감시를 꺼도 노드를 다시 켤 때까지 남는다.
+             */
+            exec_watch_keys?: string[];
             /** @description `enforce`로 바꿀 때 신뢰되지 않은 노드에 VM이 돌아도 받는다. */
             force?: boolean;
             mode: components["schemas"]["HostTrustMode"];
@@ -19148,6 +19221,8 @@ export interface components {
         };
         /** @description 클러스터 설정의 호스트 신뢰(`SettingsSpec.host_trust`). `off`이고 PCR이 기본이면 설정에 쓰지 않는다. */
         HostTrustSettings: {
+            /** @description 실행 파일 감시(계획 170)가 믿는 RPM 서명 키의 지문(소문자 hex 40자). 비면 감시하지 않는다. `mode`와 상관없다. */
+            exec_watch_keys?: string[];
             mode: components["schemas"]["HostTrustMode"];
             /**
              * @description quote에 넣을 PCR(0~23, 겹침 없이). 없으면 [`DEFAULT_PCRS`]이고 쓰지 않는다.
@@ -22162,6 +22237,11 @@ export interface components {
                      *     쓴다. 없으면(macOS·위트니스·옛 노드·아직 돌지 않음) 쓰지 않는다. 옛 노드는 무시한다.
                      */
                     dhcp?: components["schemas"]["DhcpStatus"];
+                    /**
+                     * @description 실행 파일 감시(계획 170). RPM 노드의 검사 루프가 바뀔 때만 쓴다. 없으면(옛 노드·macOS·위트니스) 모른다. 옛 노드는
+                     *     무시한다.
+                     */
+                    exec_watch?: components["schemas"]["NodeExecWatch"];
                     /**
                      * @description 이 노드의 orbivisord가 아는 기능(예: `node-drain`). 노드가 등록할 때 쓴다(옛 노드는 비어 있다). 새 기능을
                      *     쓰는 API는 모든 노드가 그 기능을 적었는지 본다(버전이 섞여도 된다).
@@ -25275,6 +25355,26 @@ export interface components {
             /** Format: int64 */
             size_bytes: number;
         };
+        /** @description 노드의 실행 파일 감시(계획 170, `NodeStatus.exec_watch`). RPM 노드의 검사 루프가 바뀔 때만 쓴다. */
+        NodeExecWatch: {
+            /**
+             * Format: int64
+             * @description 커널 측정 기록의 줄 수(1,000 단위로 내림). 노드를 다시 켤 때까지 커널 메모리에 쌓인다.
+             */
+            entries: number;
+            /** @description 이 노드에 있는 RPM 서명 키(감시를 켤 때 고른다). 감시가 꺼져 있어도 알린다. */
+            keys?: components["schemas"]["RpmKey"][];
+            /** @description `blocked`·`unsupported`·`error`의 까닭(영어) */
+            reason?: string;
+            state: components["schemas"]["ExecWatchState"];
+            /** @description 모르는 파일(먼저 본 것부터 [`MAX_UNKNOWN_FILES`]개까지) */
+            unknown?: components["schemas"]["UnknownFile"][];
+            /**
+             * Format: int64
+             * @description 모르는 파일의 수
+             */
+            unknown_total: number;
+        };
         /** @description 노드 하나가 죽으면(N+1의 한 경우) */
         NodeFailureSummary: {
             /** @description 어기고 놓는 규칙(이름 순) */
@@ -26250,6 +26350,11 @@ export interface components {
              */
             dhcp?: components["schemas"]["DhcpStatus"];
             /**
+             * @description 실행 파일 감시(계획 170). RPM 노드의 검사 루프가 바뀔 때만 쓴다. 없으면(옛 노드·macOS·위트니스) 모른다. 옛 노드는
+             *     무시한다.
+             */
+            exec_watch?: components["schemas"]["NodeExecWatch"];
+            /**
              * @description 이 노드의 orbivisord가 아는 기능(예: `node-drain`). 노드가 등록할 때 쓴다(옛 노드는 비어 있다). 새 기능을
              *     쓰는 API는 모든 노드가 그 기능을 적었는지 본다(버전이 섞여도 된다).
              */
@@ -26515,6 +26620,8 @@ export interface components {
             ak_fingerprint?: string;
             /** @description 승인. 없으면 승인 전이다. */
             approved?: components["schemas"]["TrustApprovalView"];
+            /** @description 이 노드에서 승인한 실행 파일 */
+            approved_files?: components["schemas"]["ApprovedFile"][];
             /** @description 승인한 값과 다른 PCR(번호 순) */
             changed_pcrs?: number[];
             /**
@@ -26524,6 +26631,8 @@ export interface components {
             checked_at?: number;
             /** @description 확인한 EK의 지문 */
             ek_fingerprint?: string;
+            /** @description 실행 파일 감시(계획 170)의 노드 상태. 노드가 알리지 않았으면 없다. */
+            exec_watch?: components["schemas"]["NodeExecWatch"];
             /**
              * Format: uuid
              * @description 노드 id
@@ -30969,6 +31078,11 @@ export interface components {
                  */
                 dhcp?: components["schemas"]["DhcpStatus"];
                 /**
+                 * @description 실행 파일 감시(계획 170). RPM 노드의 검사 루프가 바뀔 때만 쓴다. 없으면(옛 노드·macOS·위트니스) 모른다. 옛 노드는
+                 *     무시한다.
+                 */
+                exec_watch?: components["schemas"]["NodeExecWatch"];
+                /**
                  * @description 이 노드의 orbivisord가 아는 기능(예: `node-drain`). 노드가 등록할 때 쓴다(옛 노드는 비어 있다). 새 기능을
                  *     쓰는 API는 모든 노드가 그 기능을 적었는지 본다(버전이 섞여도 된다).
                  */
@@ -32776,6 +32890,13 @@ export interface components {
              *     SNAT를 끈 라우터는 IPv4 서브넷도. 예 `fd00:20::/64 via 2001:db8::5`
              */
             upstream_routes?: string[];
+        };
+        /** @description 노드의 RPM 서명 키 */
+        RpmKey: {
+            /** @description 지문(hex 40자) */
+            fingerprint: string;
+            /** @description 키에 적힌 이름(키를 만든 쪽이 쓴 글) */
+            name: string;
         };
         Rule: {
             action: components["schemas"]["Action"];
@@ -36428,6 +36549,17 @@ export interface components {
          * @enum {string}
          */
         Unit: "celsius" | "rpm" | "volts" | "watts" | "amps" | "percent";
+        /** @description 믿는 꾸러미의 것도, 승인한 것도 아닌 실행 파일. 경로는 노드가 보낸 글이다(제어 문자는 이스케이프됨). */
+        UnknownFile: {
+            /**
+             * Format: int64
+             * @description 노드가 처음 본 때(유닉스 ms)
+             */
+            first_seen: number;
+            path: string;
+            /** @description sha256(hex) */
+            sha256: string;
+        };
         /** @description 이 노드에 없는 네트워크에 붙은 VM NIC */
         Unreachable: {
             /**
@@ -52123,6 +52255,70 @@ export interface operations {
             path: {
                 /** @description node id or name */
                 key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    approve_node_files: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description node id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApproveFilesRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeTrustView"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    revoke_node_file: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description node id or name */
+                key: string;
+                /** @description sha256 of the file (hex) */
+                sha256: string;
             };
             cookie?: never;
         };

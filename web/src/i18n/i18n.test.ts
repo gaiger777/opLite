@@ -273,6 +273,7 @@ const ALERT_KINDS: Record<Exclude<AlertCondition["kind"], "all" | "any" | "not">
   node_offline: true,
   node_power_off: true,
   node_trust_unapproved: true,
+  node_unknown_executable: true,
   node_unstable: true,
   node_untrusted: true,
   node_wake_failed: true,

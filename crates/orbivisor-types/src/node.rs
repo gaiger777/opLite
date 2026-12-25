@@ -266,6 +266,11 @@ pub struct NodeStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub attestation: Option<crate::host_trust::NodeAttestation>,
+    /// 실행 파일 감시(계획 170). RPM 노드의 검사 루프가 바뀔 때만 쓴다. 없으면(옛 노드·macOS·위트니스) 모른다. 옛 노드는
+    /// 무시한다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub exec_watch: Option<crate::host_trust::NodeExecWatch>,
     /// 기밀 컴퓨팅 능력(계획 106 §3 — SEV-SNP·TDX마다 상태·까닭·자리·펌웨어). x86_64 Linux KVM 노드가 시작할 때와 검사 루프가
     /// 바뀌었다고 볼 때만 쓴다. 없으면(aarch64·macOS·위트니스·옛 노드) 기밀 VM을 켜지 못한다. 옛 노드는 무시한다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1041,6 +1046,7 @@ pub const FEATURES: &[&str] = &[
     USER_PREFS,
     CLONE_MANY,
     TPM_IDENTITY,
+    EXEC_WATCH,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -1253,6 +1259,10 @@ pub const HOST_TRUST: &str = "host-trust";
 /// TPM 신원 확인(계획 168): `TrustApproval.ek`, `HostTrustSettings`의 `tpm_ca_pem`·`require_tpm_cert`. 옛 노드는 모르는 칸을
 /// 거절하므로 위트니스까지 모든 노드가 알릴 때만 쓴다(409 `feature_unavailable`).
 pub const TPM_IDENTITY: &str = "tpm-identity";
+/// 실행 파일 감시(계획 170): `HostTrustSettings.exec_watch_keys`, `NodeTrustSpec.approved_files`, 경보 조건
+/// `node_unknown_executable`. 옛 노드는 모르는 칸과 조건을 거절하므로 위트니스까지 모든 노드가 알릴 때만 쓴다(409
+/// `feature_unavailable`).
+pub const EXEC_WATCH: &str = "exec-watch";
 /// 기밀 VM(계획 106): `VmSpec.confidential`·`VmRuntimeSpec.confidential`·`VmStatus.confidential`·`NodeStatus.confidential`.
 /// 노드가 새 칸과 기밀 VM 명령줄을 알 때 알린다(능력과 상관없이 — 능력은 `CvmSupport.state`, 계획 106-2부터 [`FEATURES`]
 /// 끝). 옛 노드는 VM 스펙의 모르는 칸을 거절하므로 모든 노드가 알릴 때만 기밀 VM을 받는다(409
@@ -2307,6 +2317,7 @@ mod tests {
                 "user-prefs",
                 "clone-many",
                 "tpm-identity",
+                "exec-watch",
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);

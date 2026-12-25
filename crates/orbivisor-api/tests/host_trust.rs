@@ -610,6 +610,7 @@ async fn legacy_approval(env: &Env, tpm: &Tpm) {
             approved_by: "admin".into(),
             ek: None,
         }),
+        approved_files: Vec::new(),
     };
     env.cluster
         .update_spec(t.id, Some(t.revision), t.labels.clone(), &spec)
@@ -870,4 +871,109 @@ async fn a_tpm_serves_one_node_and_old_nodes_block_approval() {
         .unwrap();
     let (status, view) = approve(&admin, true).await;
     assert_eq!(status, StatusCode::OK, "{view}");
+}
+
+/// 계획 170: 실행 파일 감시의 설정 검사(키 꼴·옛 노드), 파일 승인·거두기, TPM 승인과 서로 지우지 않음, 권한, 한도
+#[tokio::test]
+async fn executables_are_approved_by_hash() {
+    let (env, admin, ticker, base) = setup("audit").await;
+    let key = "ab".repeat(20);
+    let watch = |keys: Value| json!({ "mode": "audit", "exec_watch_keys": keys });
+    let (status, err) = set_mode(&admin, watch(json!(["6fedfc85"]))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{err}");
+    // 옛 노드가 있으면 켜지도 승인하지도 못한다. 끄기는 된다.
+    let features = |on: bool| {
+        let cluster = env.cluster.clone();
+        let id = env.node;
+        async move {
+            let mut status = cluster.get::<NodeSpec>(id).unwrap().unwrap().status;
+            status.features.retain(|f| f != "exec-watch");
+            if on {
+                status.features.push("exec-watch".into());
+            }
+            cluster
+                .update_status::<NodeSpec>(id, &status)
+                .await
+                .unwrap();
+        }
+    };
+    let file = |hash: &str, path: &str| json!({ "sha256": hash, "path": path });
+    let (a, b) = ("aa".repeat(32), "bb".repeat(32));
+    let body = json!({ "files": [file(&a, "/opt/a\nb"), file(&b.to_uppercase(), "/opt/b")] });
+    features(false).await;
+    let (status, err) = set_mode(&admin, watch(json!([key]))).await;
+    assert_eq!(
+        (status, &err["code"]),
+        (StatusCode::CONFLICT, &json!("feature_unavailable"))
+    );
+    let (status, err) = admin.post("/nodes/node1/trust/files", body.clone()).await;
+    assert_eq!(
+        (status, &err["code"]),
+        (StatusCode::CONFLICT, &json!("feature_unavailable"))
+    );
+    let (status, _) = set_mode(&admin, watch(json!([]))).await;
+    assert_eq!(status, StatusCode::OK);
+    features(true).await;
+    let (status, set) = set_mode(&admin, watch(json!([key]))).await;
+    assert_eq!(status, StatusCode::OK, "{set}");
+    assert_eq!(set["spec"]["host_trust"]["exec_watch_keys"], json!([key]));
+    // 칸을 빼면 그대로다.
+    let (_, set) = set_mode(&admin, json!({ "mode": "audit" })).await;
+    assert_eq!(set["spec"]["host_trust"]["exec_watch_keys"], json!([key]));
+
+    let operator = env.user("op", "operator").await;
+    let (status, _) = operator
+        .post("/nodes/node1/trust/files", body.clone())
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = operator
+        .delete(&format!("/nodes/node1/trust/files/{a}"))
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    for bad in [json!([]), json!([file("xyz", "/x")])] {
+        let (status, err) = admin
+            .post("/nodes/node1/trust/files", json!({ "files": bad }))
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{err}");
+    }
+    let (status, view) = admin.post("/nodes/node1/trust/files", body.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    let files = view["approved_files"].as_array().unwrap().clone();
+    assert_eq!(files.len(), 2);
+    assert_eq!(files[0]["path"], "/opt/a\\u{a}b");
+    assert_eq!(files[1]["sha256"], json!(b));
+    assert_eq!(files[1]["approved_by"], "admin");
+    // 다시 승인해도 늘지 않는다.
+    let mut all = body.clone();
+    all["all_nodes"] = json!(true);
+    let (_, view) = admin.post("/nodes/node1/trust/files", all).await;
+    assert_eq!(view["approved_files"], json!(files));
+
+    // TPM 승인과 거두기는 파일 승인을 지우지 않는다. 거꾸로도.
+    enroll(&env, &ticker, &Tpm::new(), base + MIN).await;
+    let (status, view) = approve(&admin, true).await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    assert_eq!(view["approved_files"], json!(files));
+    let (status, _) = admin
+        .delete(&format!("/nodes/node1/trust/files/{}", a.to_uppercase()))
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (_, view) = admin.get("/nodes/node1/trust").await;
+    assert_eq!(view["approved_files"], json!([files[1]]));
+    assert_eq!(view["verdict"], "trusted", "{view}");
+    let (status, _) = admin.delete("/nodes/node1/trust/approve").await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (_, view) = admin.get("/nodes/node1/trust").await;
+    assert_eq!(view["approved_files"], json!([files[1]]));
+
+    let many: Vec<Value> = (0..4096)
+        .map(|i| file(&format!("{i:064x}"), "/x"))
+        .collect();
+    let (status, err) = admin
+        .post("/nodes/node1/trust/files", json!({ "files": many }))
+        .await;
+    assert_eq!(
+        (status, &err["code"]),
+        (StatusCode::BAD_REQUEST, &json!("too_many_files"))
+    );
 }

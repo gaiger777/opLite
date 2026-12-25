@@ -710,7 +710,7 @@ mod tests {
             c.update_status::<NodeSpec>(n.id, &n.status).await.unwrap();
             nodes.push((n.id, name.to_string()));
         }
-        let mut trust = Resource::new(nodes[1].0.to_string(), NodeTrustSpec { approved: None });
+        let mut trust = Resource::new(nodes[1].0.to_string(), NodeTrustSpec::default());
         trust.id = nodes[1].0;
         c.create(&trust).await.unwrap();
         if encrypted {

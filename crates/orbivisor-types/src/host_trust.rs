@@ -60,6 +60,10 @@ pub struct HostTrustSettings {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub require_tpm_cert: bool,
+    /// 실행 파일 감시(계획 170)가 믿는 RPM 서명 키의 지문(소문자 hex 40자). 비면 감시하지 않는다. `mode`와 상관없다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub exec_watch_keys: Vec<String>,
 }
 
 impl Default for HostTrustSettings {
@@ -69,6 +73,7 @@ impl Default for HostTrustSettings {
             pcrs: default_pcrs(),
             tpm_ca_pem: None,
             require_tpm_cert: false,
+            exec_watch_keys: Vec::new(),
         }
     }
 }
@@ -86,6 +91,27 @@ fn default_pcrs() -> Vec<u8> {
 
 fn is_default_pcrs(pcrs: &[u8]) -> bool {
     pcrs == DEFAULT_PCRS
+}
+
+/// 믿는 RPM 서명 키의 상한
+pub const MAX_EXEC_KEYS: usize = 16;
+
+/// 실행 파일 감시의 키 목록을 검사한다: 지문 꼴, 겹치지 않음, [`MAX_EXEC_KEYS`]개까지.
+pub fn check_exec_keys(keys: &[String]) -> Result<(), String> {
+    if keys.len() > MAX_EXEC_KEYS {
+        return Err(format!("at most {MAX_EXEC_KEYS} keys (got {})", keys.len()));
+    }
+    for (i, k) in keys.iter().enumerate() {
+        if !crate::rpm_header::is_fingerprint(k) {
+            return Err(format!(
+                "{k:?} is not a key fingerprint (40 lowercase hex digits)"
+            ));
+        }
+        if keys[..i].contains(k) {
+            return Err(format!("key {k} is given twice"));
+        }
+    }
+    Ok(())
 }
 
 /// PCR 선택을 검사한다(설계 §3.3): 비지 않고, 0~23이고, 겹치지 않는다(그래서 24개까지).
@@ -191,6 +217,91 @@ pub struct NodeTrustSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub approved: Option<TrustApproval>,
+    /// 이 노드에서 실행해도 되는 파일(계획 170 — 기능 `exec-watch`가 모든 노드에 있을 때만 쓴다). [`MAX_APPROVED_FILES`]개까지.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub approved_files: Vec<ApprovedFile>,
+}
+
+/// 노드 하나가 승인하는 파일의 상한
+pub const MAX_APPROVED_FILES: usize = 4096;
+
+/// 관리자가 승인한 실행 파일(계획 170). 해시로만 견준다 — 경로는 승인할 때 본 것을 적어 둔 글이다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct ApprovedFile {
+    /// sha256(소문자 hex 64자)
+    pub sha256: String,
+    pub path: String,
+    /// 승인한 때(유닉스 ms)
+    pub approved_at: i64,
+    /// 승인한 사용자
+    pub approved_by: String,
+}
+
+/// 노드의 실행 파일 감시(계획 170, `NodeStatus.exec_watch`). RPM 노드의 검사 루프가 바뀔 때만 쓴다.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct NodeExecWatch {
+    pub state: ExecWatchState,
+    /// `blocked`·`unsupported`·`error`의 까닭(영어)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub reason: Option<String>,
+    /// 커널 측정 기록의 줄 수(1,000 단위로 내림). 노드를 다시 켤 때까지 커널 메모리에 쌓인다.
+    pub entries: u64,
+    /// 모르는 파일의 수
+    pub unknown_total: u64,
+    /// 모르는 파일(먼저 본 것부터 [`MAX_UNKNOWN_FILES`]개까지)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub unknown: Vec<UnknownFile>,
+    /// 이 노드에 있는 RPM 서명 키(감시를 켤 때 고른다). 감시가 꺼져 있어도 알린다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub keys: Vec<RpmKey>,
+}
+
+/// 노드가 알리는 모르는 파일의 상한
+pub const MAX_UNKNOWN_FILES: usize = 100;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum ExecWatchState {
+    /// 감시하지 않는다.
+    #[default]
+    Off,
+    /// 감시한다.
+    Active,
+    /// 노드에 다른 IMA 정책이 있어 건드리지 않았다.
+    Blocked,
+    /// 감시할 수 없는 노드다(RPM이 아님, 커널에 IMA 없음).
+    Unsupported,
+    /// 읽거나 확인하지 못했다.
+    Error,
+}
+
+/// 믿는 꾸러미의 것도, 승인한 것도 아닌 실행 파일. 경로는 노드가 보낸 글이다(제어 문자는 이스케이프됨).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct UnknownFile {
+    pub path: String,
+    /// sha256(hex)
+    pub sha256: String,
+    /// 노드가 처음 본 때(유닉스 ms)
+    pub first_seen: i64,
+}
+
+/// 노드의 RPM 서명 키
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct RpmKey {
+    /// 지문(hex 40자)
+    pub fingerprint: String,
+    /// 키에 적힌 이름(키를 만든 쪽이 쓴 글)
+    pub name: String,
 }
 
 impl ResourceSpec for NodeTrustSpec {
@@ -347,6 +458,32 @@ mod tests {
         );
     }
 
+    /// 감시 키는 비면 쓰지 않고, 지문 꼴만 받는다.
+    #[test]
+    fn exec_watch_keys_are_checked() {
+        let key = "fc226859c0860bf0ddb95b085b106c736fedfc85".to_string();
+        assert!(check_exec_keys(&[]).is_ok());
+        assert!(check_exec_keys(std::slice::from_ref(&key)).is_ok());
+        assert!(
+            check_exec_keys(&[key.clone(), key.clone()])
+                .unwrap_err()
+                .contains("twice")
+        );
+        assert!(check_exec_keys(&[key.to_uppercase()]).is_err());
+        assert!(check_exec_keys(&["6fedfc85".into()]).is_err());
+        let many: Vec<String> = (0..17).map(|i| format!("{i:040x}")).collect();
+        assert!(check_exec_keys(&many).unwrap_err().contains("at most 16"));
+        let s = HostTrustSettings {
+            exec_watch_keys: vec![key.clone()],
+            ..Default::default()
+        };
+        assert!(!s.is_default());
+        assert_eq!(
+            serde_json::to_value(&s).unwrap(),
+            json!({ "mode": "off", "exec_watch_keys": [key] })
+        );
+    }
+
     /// 판정 기본은 `unknown`이고, 빈 상태는 `verdict`만 쓴다. PCR 표의 키는 JSON 글자 번호다.
     #[test]
     fn node_trust_round_trips() {
@@ -371,6 +508,7 @@ mod tests {
                 approved_by: "admin".into(),
                 ek: None,
             }),
+            ..Default::default()
         };
         let v = serde_json::to_value(&spec).unwrap();
         assert_eq!(v["approved"]["pcrs"], json!({ "0": "aa", "7": "bb" }));

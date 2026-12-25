@@ -5657,6 +5657,13 @@ enum SettingsCmd {
         /// 제조사가 확인된 TPM만 승인한다(true|false). 이미 승인한 노드는 그대로다.
         #[arg(long, value_name = "BOOL")]
         require_tpm_cert: Option<bool>,
+        /// 실행 파일 감시를 켜고 믿을 RPM 서명 키를 정한다(지문, 쉼표로). 노드의 키는 `node trust files <노드>`가 보인다. 모드와 상관없이
+        /// 켤 수 있다. 노드의 커널에 쓴 측정 규칙은 감시를 꺼도 노드를 다시 켤 때까지 남는다.
+        #[arg(long, value_name = "FINGERPRINT,...", value_delimiter = ',')]
+        exec_watch_keys: Vec<String>,
+        /// 실행 파일 감시를 끈다.
+        #[arg(long, conflicts_with = "exec_watch_keys")]
+        no_exec_watch: bool,
         /// enforce로 바꿀 때 신뢰되지 않은 노드에서 VM이 돌아도 바꾼다(그 VM은 그대로 돈다).
         #[arg(long)]
         force: bool,
@@ -5977,6 +5984,8 @@ async fn settings(
             tpm_ca,
             clear_tpm_ca,
             require_tpm_cert,
+            exec_watch_keys,
+            no_exec_watch,
             force,
         } => {
             let pem = match tpm_ca {
@@ -5986,12 +5995,15 @@ async fn settings(
                 ),
                 None => clear_tpm_ca.then(String::new),
             };
+            let exec_keys =
+                (no_exec_watch || !exec_watch_keys.is_empty()).then_some(exec_watch_keys);
             crate::host_trust::set_host_trust(
                 client,
                 mode,
                 &pcrs,
                 pem.as_deref(),
                 require_tpm_cert,
+                exec_keys.as_deref(),
                 force,
                 out,
             )

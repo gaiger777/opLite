@@ -416,6 +416,8 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
             host_trust::approve_node_trust,
             host_trust::revoke_node_trust
         ))
+        .routes(routes!(host_trust::approve_node_files))
+        .routes(routes!(host_trust::revoke_node_file))
         // 노드 전원 관리(계획 93-5)
         .routes(routes!(
             node_power::get_power_settings,

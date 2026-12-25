@@ -15,6 +15,9 @@ export type HostTrustMode = Schemas["HostTrustMode"];
 /** 서버 `node::HOST_TRUST` — 위트니스 아닌 모든 노드가 알 때만 모드를 켤 수 있다(409 `feature_unavailable`) */
 export const HOST_TRUST_FEATURE = "host-trust";
 
+/** 서버 `node::EXEC_WATCH` — 위트니스까지 모든 노드가 알 때만 실행 파일 감시를 켤 수 있다 */
+export const EXEC_WATCH_FEATURE = "exec-watch";
+
 /** 서버 기본 PCR(펌웨어·부트 로더·Secure Boot 정책) */
 export const DEFAULT_PCRS = [0, 1, 2, 3, 4, 5, 6, 7];
 

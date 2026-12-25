@@ -276,6 +276,28 @@ VM 스펙 `hardened: true`(거짓이면 쓰지 않는다 — 옛 노드도 VM을
 - 패키지 저장소: Orbivisor apt 저장소는 서명된 `InRelease`·`Release.gpg`를 낸다(`packaging/repo/build-repo.sh`). 노드의 apt 소스는
   `signed-by=/usr/share/keyrings/<키>.gpg`로 그 저장소 키만 믿게 두고, `[trusted=yes]`는 쓰지 않는다.
 
+### 실행 파일 감시
+
+노드에서 **믿는 서명의 꾸러미에도 없고 승인한 적도 없는 파일**이 실행되면 알린다(계획 170). **실행을 막지 않는다.** 기본은 꺼짐이고 TPM이나
+호스트 신뢰 모드와 상관없이 켤 수 있다.
+
+1. 믿을 꾸러미 서명 키를 고른다: 설정 › 호스트 신뢰 › "실행 파일 감시", 또는 `orbivisorctl node trust files <노드>`가 보이는 지문으로
+   `orbivisorctl settings host-trust --mode <지금 모드> --exec-watch-keys <지문>,<지문>`. 배포판의 키(와 쓰는 저장소의 키)에 **이 제품의
+   키**까지 함께 고른다 — 빠뜨린 키의 꾸러미는 모두 모르는 파일이 된다.
+2. 1분쯤 뒤 노드 › 개요 › "실행 파일 감시"에 모르는 파일이 나온다. 꾸러미 없이 직접 설치한 프로그램은 확인하고 승인한다(고른 것만, 원하면 모든
+   노드에). 승인은 **해시**로 한다: 파일이 바뀌면 다시 알린다. "모든 노드"는 지금 있는 노드에만 쓴다 — 뒤에 합류한 노드는 다시 승인한다.
+3. 모르는 파일이 5분 넘게 있으면 경보 `node_unknown_executable`(`default-node-unknown-executable`, warning)이 울린다. 켰는데 노드가
+   감시하지 못할 때도 울린다.
+
+- 켜면 노드 커널에 IMA 측정 규칙(`BPRM_CHECK`·`MMAP_CHECK`·`MODULE_CHECK`)을 쓴다. 노드를 다시 켤 필요는 없지만, **쓴 규칙은 감시를 꺼도 노드를
+  다시 켤 때까지 남고** 실행된 파일마다 기록이 커널 메모리에 쌓인다. 노드에서 프로그램을 빌드하면 빨리 는다(10만 줄이 넘으면 화면이 알린다).
+- 노드에 이미 다른 IMA 정책(`ima_policy=tcb` 등)이 있으면 건드리지 않고 "감시하지 못함"과 까닭을 보인다.
+- `dnf update`로 파일이 바뀌어도 다시 승인할 것은 없다. 업데이트 앞에 실행한 파일의 서명된 헤더는 `<데이터 디렉터리>/exec-watch`에 둔다.
+- 알아채지 못하는 것: `sh 파일`·`python 파일`처럼 믿는 해석기로 돌린 스크립트(직접 실행한 `#!` 스크립트는 알아챔), 파일 없이 메모리에서만 도는
+  코드, 서명된 도구의 악용. 노드의 root를 빼앗은 공격자는 노드의 판정을 속일 수 있다.
+- RPM 노드만 된다. Debian 노드는 "지원하지 않음"이다(dpkg는 꾸러미의 서명을 남기지 않는다). 키는 OpenPGP v4 RSA만 읽는다.
+- 위트니스까지 모든 노드가 새 판이어야 켜고 승인할 수 있다(409 `feature_unavailable`).
+
 ### 점검 항목·경보
 
 | 항목 | 대상 | 통과 | 무게 |
@@ -426,8 +448,11 @@ orbivisorctl vm attestation web        # tech·node·started·measurement·host 
 | `node trust NODE [-o json]` | `GET /nodes/{key}/trust` → `{node, mode, verdict, reason?, checked_at?, last_quote_at?, changed_pcrs, approved?, ak_fingerprint?, pcrs: [{index, approved?, current?, changed}]}` |
 | `node trust approve NODE [--yes] [--accept-unverified-tpm]` | `POST /nodes/{key}/trust/approve` `{confirm: "<노드 이름>", accept_unverified_tpm?}`(400 `confirm_mismatch`, 409 `no_fresh_quote`·`key_not_proven`·`tpm_unverified`·`tpm_cert_required`·`tpm_in_use`) |
 | `node trust revoke NODE` | `DELETE /nodes/{key}/trust/approve` → 204 |
+| `node trust files NODE [-o json]` | `GET /nodes/{key}/trust` → `exec_watch: {state, reason?, entries, unknown_total, unknown, keys}`, `approved_files` |
+| `node trust approve-files NODE --sha256 H…\|--all-unknown [--all-nodes]` | `POST /nodes/{key}/trust/files` `{files: [{sha256, path}], all_nodes?}`(400 `too_many_files`, 409 `feature_unavailable`) |
+| `node trust revoke-file NODE SHA256` | `DELETE /nodes/{key}/trust/files/{sha256}` → 204 |
 | `node list`(`TRUST` 열 — 모드가 off면 없음) | `GET /node-trust` → `{mode, items: [NodeTrustView]}` |
-| `settings host-trust --mode off\|audit\|enforce [--pcrs 0,4,7] [--tpm-ca FILE\|--clear-tpm-ca] [--require-tpm-cert true\|false] [--force]` | `PATCH /settings` `{host_trust: {mode, pcrs?, tpm_ca_pem?, require_tpm_cert?, force?}}` |
+| `settings host-trust --mode off\|audit\|enforce [--pcrs 0,4,7] [--tpm-ca FILE\|--clear-tpm-ca] [--require-tpm-cert true\|false] [--exec-watch-keys F,…\|--no-exec-watch] [--force]` | `PATCH /settings` `{host_trust: {mode, pcrs?, tpm_ca_pem?, require_tpm_cert?, exec_watch_keys?, force?}}` |
 | `vm create … --confidential sev-snp\|tdx` | `POST /vms` `spec.confidential`(400 `confidential_conflicts`, 409 `confidential_unavailable`·`cluster_upgrading`) |
 | `vm set VM --confidential sev-snp\|tdx\|off` | `PUT /vms/{key}` `spec.confidential`(실행 중이면 409 `vm_running`) |
 | `vm get VM`·`vm attestation VM [-o json]` | `GET /vms/{key}` → `status.confidential` |
@@ -449,6 +474,7 @@ orbivisorctl vm attestation web        # tech·node·started·measurement·host 
 - **노드 › 개요 › 호스트 신뢰** 카드(노드가 `host-trust`를 알 때): 판정 칩과 까닭, 마지막 검사·마지막 quote, TPM 키(AK) 지문,
   승인(누가·언제), 노드 사실(TPM·측정 부팅·IMA·커널 lockdown·모듈 서명). "PCR 비교" 서랍(번호·승인 값·지금 값, 바뀐 줄은 빨강과
   "바뀜"). 루트 `cluster.admin`에게만 "승인…"(노드 이름을 다시 침)·"다시 승인…"·"승인 거두기…". 모드가 off면 그 뜻과 설정 링크.
+- **노드 › 개요 › 실행 파일 감시** 카드(감시가 켜진 노드): 모르는 파일 표(고르고 "N개 승인…", 모든 노드 확인란), 승인한 파일(거두기).
 - **노드 목록**: "호스트 신뢰" 칩 열(모드가 off면 없음, 풍선에 까닭).
 - **설정 › 일반 › 호스트 신뢰** 카드(위트니스 아닌 모든 노드가 `host-trust`를 알 때): 모드(끔·감사·강제 — 강제 경고), PCR 목록(서버와
   같은 검사). 강제로 바꿀 때 400 `untrusted_nodes`면 노드와 까닭을 보이고 "그래도 강제"를 묻는다. 보안 점검의 `host-trust` 칩이 이

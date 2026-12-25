@@ -1499,6 +1499,10 @@ impl Member {
                     security: lockdown.as_ref().map(|l| {
                         crate::security::SecurityEnv::new(&config.checker_net(), l, attest.clone())
                     }),
+                    exec_watch: lockdown.is_some().then(|| {
+                        let net = config.checker_net();
+                        crate::exec_watch::ExecEnv::new(&net.sys, &net.proc, &config.data_dir)
+                    }),
                     lockdown,
                     attest,
                 },

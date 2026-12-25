@@ -34,6 +34,7 @@ import { formatBytes, formatCapacity, uuidTime } from "@/lib/format";
 import { nodeNow } from "@/nodes/live";
 import { NodeComponentsCard } from "@/nodes/NodeComponentsCard";
 import { NodeConfidentialCard } from "@/nodes/NodeConfidentialCard";
+import { ExecWatchCard } from "@/nodes/ExecWatchCard";
 import { NodeTrustCard } from "@/nodes/NodeTrustCard";
 import { HOST_TRUST_FEATURE } from "@/nodes/trust";
 import { useCapacity } from "@/physical/api";
@@ -119,6 +120,12 @@ export function NodeOverview({ node }: { node: Node }) {
           {!witness && (node.status.features ?? []).includes(HOST_TRUST_FEATURE) && (
             <DetailSlot stack={2}>
               <NodeTrustCard node={node} />
+            </DetailSlot>
+          )}
+          {/* 실행 파일 감시(계획 170): 켜진 노드만 */}
+          {node.status.exec_watch && node.status.exec_watch.state !== "off" && (
+            <DetailSlot stack={2}>
+              <ExecWatchCard node={node} watch={node.status.exec_watch} />
             </DetailSlot>
           )}
         </>

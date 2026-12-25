@@ -198,6 +198,12 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     ("GET", "/node-trust", List),
     ("POST", "/nodes/{key}/trust/approve", Root(ClusterAdmin)),
     ("DELETE", "/nodes/{key}/trust/approve", Root(ClusterAdmin)),
+    ("POST", "/nodes/{key}/trust/files", Root(ClusterAdmin)),
+    (
+        "DELETE",
+        "/nodes/{key}/trust/files/{sha256}",
+        Root(ClusterAdmin),
+    ),
     // 하드웨어 감시 설정(BMC 비밀번호 — 펜싱과 같이 admin)
     ("GET", "/nodes/{key}/hardware-settings", Root(ClusterAdmin)),
     ("PUT", "/nodes/{key}/hardware-settings", Root(ClusterAdmin)),

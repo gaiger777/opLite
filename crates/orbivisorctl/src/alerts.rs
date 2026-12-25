@@ -392,7 +392,8 @@ struct ConditionArgs {
     /// pool_lock_host_conflict(같은 sanlock VG에 같은 host_id), DPM(계획 93) node_wake_failed(깨우지 못한 대기 노드),
     /// 디스크 암호화(계획 103) key_provider_unreachable(키 공급자의 KEK가 없는 노드), 잠금 모드(계획 104)
     /// node_lockdown_overridden(비상 해제·맞추기 오류인 노드), 호스트 신뢰(계획 105) node_untrusted(신뢰되지 않은 노드)·
-    /// node_trust_unapproved(승인을 기다리는 노드), 내장 DHCP(계획 107) dhcp_failing(tap에 붙지 못한 노드), 복구 시험(계획 108)
+    /// node_trust_unapproved(승인을 기다리는 노드), 실행 파일 감시(계획 170)
+    /// node_unknown_executable(모르는 파일이 실행된 노드), 내장 DHCP(계획 107) dhcp_failing(tap에 붙지 못한 노드), 복구 시험(계획 108)
     /// recovery_check_failed(모든 후보가 부팅 검증에 실패한 시험), HA 플랩(계획 117) node_unstable(리스가 자꾸 끊기는 노드),
     /// 감사 사슬(계획 127-1) audit_chain_broken(감사 로그 해시 사슬이 깨진 노드), 권고(계획 143-5b) security_advisory(높음 이상 권고에
     /// 걸린 노드), 감사 저장(계획 151) audit_write_failed(감사 로그를 쓰지 못하는 노드)·
@@ -451,6 +452,7 @@ const SDN_CONDITIONS: &[&str] = &[
     "node_lockdown_overridden",
     "node_untrusted",
     "node_trust_unapproved",
+    "node_unknown_executable",
     "dhcp_failing",
     "recovery_check_failed",
     "node_unstable",
@@ -1895,6 +1897,7 @@ mod tests {
         for kind in [
             "node_untrusted",
             "node_trust_unapproved",
+            "node_unknown_executable",
             "dhcp_failing",
             "recovery_check_failed",
             "node_unstable",

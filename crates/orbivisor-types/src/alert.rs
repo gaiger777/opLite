@@ -576,6 +576,9 @@ pub enum AlertCondition {
     /// 노드가 아직 승인되지 않음(계획 105 §3.5 — 기능 `host-trust`, 리더, 대상 노드): 모드가 `off`가 아니고 판정이
     /// `unapproved` — 합류한 새 노드를 승인하라는 알림.
     NodeTrustUnapproved,
+    /// 노드에서 모르는 파일이 실행됨(계획 170 — 기능 `exec-watch`, 리더가 노드 상태 `exec_watch`로 평가, 대상 노드): 믿는 키로
+    /// 서명된 꾸러미의 것도, 승인한 것도 아닌 파일이 있거나, 감시를 켰는데 노드가 감시하지 못함. 값 글은 파일이나 까닭.
+    NodeUnknownExecutable,
     /// 노드 내장 DHCP가 tap에 소켓을 열지 못함(계획 107 §5.3 — 기능 `kernel-ipam`, 리더가 노드 상태 `dhcp.errors`로 평가,
     /// 대상 노드): 그 tap의 게스트는 DHCP로 주소를 받지 못한다. 값 글은 tap과 까닭.
     DhcpFailing,
@@ -878,6 +881,7 @@ impl AlertCondition {
             Self::NodeLockdownOverridden => "node_lockdown_overridden",
             Self::NodeUntrusted => "node_untrusted",
             Self::NodeTrustUnapproved => "node_trust_unapproved",
+            Self::NodeUnknownExecutable => "node_unknown_executable",
             Self::DhcpFailing => "dhcp_failing",
             Self::RecoveryCheckFailed => "recovery_check_failed",
             Self::NodeUnstable => "node_unstable",
@@ -1094,6 +1098,16 @@ impl AlertCondition {
         matches!(self, Self::NodeUntrusted | Self::NodeTrustUnapproved)
     }
 
+    /// 계획 170 조건(기능 `exec-watch`)인지. 트리면 잎 가운데 하나라도
+    pub fn is_exec_watch(&self) -> bool {
+        if self.is_tree() {
+            return tree::leaves(self)
+                .iter()
+                .any(|(_, t)| t.condition.is_exec_watch());
+        }
+        matches!(self, Self::NodeUnknownExecutable)
+    }
+
     /// 계획 107 조건(기능 `kernel-ipam`)인지. 트리면 잎 가운데 하나라도
     pub fn is_kernel_dhcp(&self) -> bool {
         if self.is_tree() {
@@ -1213,6 +1227,7 @@ impl AlertCondition {
             | Self::NodeLockdownOverridden
             | Self::NodeUntrusted
             | Self::NodeTrustUnapproved
+            | Self::NodeUnknownExecutable
             | Self::DhcpFailing
             | Self::RecoveryCheckFailed
             | Self::NodeUnstable
@@ -1275,6 +1290,7 @@ impl AlertCondition {
             | Self::NodeLockdownOverridden
             | Self::NodeUntrusted
             | Self::NodeTrustUnapproved
+            | Self::NodeUnknownExecutable
             | Self::DhcpFailing
             | Self::NodeUnstable
             | Self::AuditChainBroken
@@ -2964,6 +2980,16 @@ pub fn default_safety_rules() -> Vec<(&'static str, AlertRuleSpec)> {
             "default-node-trust-unapproved",
             rule(AlertCondition::NodeTrustUnapproved, Severity::Warning, 0),
         ),
+        // 계획 170: 모르는 파일이 실행된 노드(기능 `exec-watch` — 모든 노드가 알 때 깐다). 꾸러미를 까는 도중에는 아직 rpm DB에
+        // 없는 파일이 돌 수 있어 5분 내내일 때. 감시가 꺼져 있으면 늘 거짓이다.
+        (
+            "default-node-unknown-executable",
+            rule(
+                AlertCondition::NodeUnknownExecutable,
+                Severity::Warning,
+                300,
+            ),
+        ),
         // 계획 107 §5.3: 내장 DHCP가 tap에 붙지 못한 노드(기능 `kernel-ipam` — 모든 노드가 알 때 깐다). VM이 켜지고 꺼지는
         // 사이의 잠깐 오류로 울리지 않게 5분 내내일 때.
         (
@@ -3285,6 +3311,23 @@ mod tests {
         }
     }
 
+    /// 계획 170: 모르는 실행 파일 조건은 리더가 노드마다 보고 기능 `exec-watch`다. 기본 규칙은 warning, 5분.
+    #[test]
+    fn exec_watch_condition() {
+        let c: AlertCondition =
+            serde_json::from_value(json!({ "kind": "node_unknown_executable" })).unwrap();
+        assert_eq!(c, AlertCondition::NodeUnknownExecutable);
+        assert_eq!(c.kind(), "node_unknown_executable");
+        assert_eq!(c.evaluator(), Evaluator::Leader);
+        assert_eq!(c.subject_kind(), SubjectKind::Node);
+        assert!(c.is_exec_watch() && !c.is_host_trust() && !c.is_event());
+        let (_, spec) = default_safety_rules()
+            .into_iter()
+            .find(|(n, _)| *n == "default-node-unknown-executable")
+            .unwrap();
+        assert_eq!((spec.severity, spec.for_secs), (Severity::Warning, 300));
+    }
+
     /// 계획 94-6: GPU 조건 다섯은 기능 `gpu`이고, Xid·ECC·온도는 노드가 GPU 표본으로, 사라짐·풀 다 참은 리더가 본다. 트리에
     /// 넣지 못하고, 기본 규칙 다섯이 목록 끝에 있다.
     #[test]
@@ -3431,7 +3474,7 @@ mod tests {
             );
             assert!(names.insert(*name));
         }
-        assert_eq!(rules.len(), 40);
+        assert_eq!(rules.len(), 41);
         assert_eq!(
             rules
                 .iter()
@@ -3448,6 +3491,7 @@ mod tests {
             || s.condition.is_disk_encryption()
             || s.condition.is_lockdown()
             || s.condition.is_host_trust()
+            || s.condition.is_exec_watch()
             || s.condition.is_kernel_dhcp()
             || s.condition.is_ha_flap()
             || s.condition.is_token_policy()

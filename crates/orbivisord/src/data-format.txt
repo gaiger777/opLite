@@ -526,3 +526,5 @@
 1 76857e5c244a70539bf785b2963b9d2874490017757becf7fa6c30b5fb2a8325
 # 계획 168: NodeAttestation identity·activation, NodeTrustStatus credential·proven·unproven_since(모두 없으면 안 씀 — 옛 판은 모르는 칸을 버림), TrustApproval ek·설정 host_trust의 tpm_ca_pem·require_tpm_cert(위트니스까지 모든 노드가 기능 tpm-identity를 알 때만 씀) → 같은 번호
 1 57c0a8a03d50ece5563b9f0b4bad62ddc1c88d6588412ec598a86b58f097c38d
+# 계획 170: NodeStatus exec_watch(옛 판은 모르는 칸을 버림), 설정 host_trust의 exec_watch_keys·NodeTrustSpec approved_files·경보 조건 node_unknown_executable(위트니스까지 모든 노드가 기능 exec-watch를 알 때만 씀) → 같은 번호
+1 678d51be2502590b6615445ecfd9c050d848a1f592a201608537b641392fc840

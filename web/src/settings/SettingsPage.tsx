@@ -13,7 +13,7 @@ import { CpuSettingsSection } from "@/cpu/CpuSettingsSection";
 import { clusterHas, DPM_FEATURE, POWER_FEATURE } from "@/energy/model";
 import { loadEnergyStrings } from "@/energy/strings";
 import { readPref, readUserPref, writePref, writeUserPref } from "@/lib/prefs";
-import { trustCapable } from "@/nodes/trust";
+import { EXEC_WATCH_FEATURE, trustCapable } from "@/nodes/trust";
 import { ClusterUpgradeSection } from "@/settings/ClusterUpgradeSection";
 import { SaveBar, SettingsDraftProvider } from "@/settings/draft";
 import { HaSection } from "@/settings/HaSection";
@@ -127,7 +127,8 @@ function PduSlot({ write }: { write: boolean }) {
 function HostTrustSlot({ write, order }: { write: boolean; order: number }) {
   const nodes = useList("node");
   if (!trustCapable(nodes.data)) return null;
-  return <HostTrustSection write={write} order={order} />;
+  const execNodes = clusterHas(nodes.data, EXEC_WATCH_FEATURE) ? (nodes.data ?? []) : null;
+  return <HostTrustSection write={write} order={order} execNodes={execNodes} />;
 }
 
 /** 설정 장(계획 110-9, 설계 D6 — 긴 한 화면을 주제별 짧은 화면으로): 주소 → 그 장의 카드 */

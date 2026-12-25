@@ -1108,6 +1108,18 @@ impl Engine {
                         None => continue,
                     }
                 }
+                // 모르는 실행 파일(계획 170): 설정과 노드 상태 `exec_watch`. 설정을 읽지 못하면 그대로 둔다.
+                AlertCondition::NodeUnknownExecutable => {
+                    match exec_findings(self.cluster(), &rule.spec, nodes) {
+                        Some(f) => self.subject_rule(
+                            now,
+                            &rule,
+                            f,
+                            "The node was removed from the cluster.",
+                        ),
+                        None => continue,
+                    }
+                }
                 // 사라진 GPU·꽉 찬 GPU 풀(계획 94-6): 목록을 읽지 못하면 그대로 둔다.
                 AlertCondition::GpuMissing => {
                     match gpu_missing_findings(self.cluster(), &rule.spec, nodes) {
@@ -1412,9 +1424,9 @@ impl Engine {
         };
         use orbivisor_types::node::{
             ALERT_SAFETY, API_TOKEN_POLICY, AUDIT_CHAIN, AUDIT_HARDENING, CAPACITY_FORECAST,
-            DISK_ENCRYPTION, DPM, GPU, HA_FLAP, HARDWARE_HEALTH, HOST_TRUST, KERNEL_IPAM, LOCKDOWN,
-            LVM_SHARED_IDENTITY, OVERCOMMIT, RULE_BUILDER, SDN_BUILTIN, SECURITY_ADVISORIES,
-            all_have,
+            DISK_ENCRYPTION, DPM, EXEC_WATCH, GPU, HA_FLAP, HARDWARE_HEALTH, HOST_TRUST,
+            KERNEL_IPAM, LOCKDOWN, LVM_SHARED_IDENTITY, OVERCOMMIT, RULE_BUILDER, SDN_BUILTIN,
+            SECURITY_ADVISORIES, all_have,
         };
         if !all_have(nodes, ALERT_SAFETY) {
             return;
@@ -1433,6 +1445,7 @@ impl Engine {
         let disk_encryption = all_have(nodes, DISK_ENCRYPTION);
         let lockdown = all_have(nodes, LOCKDOWN);
         let host_trust = all_have(nodes, HOST_TRUST);
+        let exec_watch = all_have(nodes, EXEC_WATCH);
         let kernel_ipam = all_have(nodes, KERNEL_IPAM);
         let ha_flap = all_have(nodes, HA_FLAP);
         let token_policy = all_have(nodes, API_TOKEN_POLICY);
@@ -1450,6 +1463,7 @@ impl Engine {
                 && (disk_encryption || !spec.condition.is_disk_encryption())
                 && (lockdown || !spec.condition.is_lockdown())
                 && (host_trust || !spec.condition.is_host_trust())
+                && (exec_watch || !spec.condition.is_exec_watch())
                 && (kernel_ipam || !spec.condition.is_kernel_dhcp())
                 && (ha_flap || !spec.condition.is_ha_flap())
                 && (token_policy || !spec.condition.is_token_policy())
@@ -1492,6 +1506,7 @@ impl Engine {
             && disk_encryption
             && lockdown
             && host_trust
+            && exec_watch
             && kernel_ipam
             && ha_flap;
         // 깔 것이 없고 표지도 그대로면 끝(아직 깔 수 없는 규칙이 남았으면 다음에 다시 본다).
@@ -3350,6 +3365,59 @@ pub(super) fn lockdown_findings(
                             n.name
                         )),
                         (None, false) => None,
+                    });
+                let subject = AlertSubject {
+                    kind: SubjectKind::Node,
+                    id: n.id,
+                    name: n.name.clone(),
+                    node: Some(n.name.clone()),
+                    port: None,
+                    component: None,
+                };
+                (subject, detail.is_some(), detail)
+            })
+            .collect(),
+    )
+}
+
+/// 실행 파일 감시(계획 170): 감시가 켜졌을 때 위트니스 아닌 노드마다 모르는 파일이 있거나 노드가 감시하지 못하는지. 노드가 아직
+/// 알리지 않았거나(`off`) 감시할 수 없는 노드(`unsupported`)는 울리지 않는다. 설정을 읽지 못하면 `None`이다.
+pub(super) fn exec_findings(
+    cluster: &Cluster,
+    spec: &AlertRuleSpec,
+    nodes: &[Node],
+) -> Option<Vec<(AlertSubject, bool, Option<String>)>> {
+    use orbivisor_types::host_trust::ExecWatchState;
+    let policy = crate::settings::current(cluster).ok()?.spec.host_trust();
+    let on = !policy.exec_watch_keys.is_empty();
+    Some(
+        nodes
+            .iter()
+            .filter(|n| !n.spec.witness && spec.applies_to_node(&n.name))
+            .map(|n| {
+                let detail = n
+                    .status
+                    .exec_watch
+                    .as_ref()
+                    .filter(|_| on)
+                    .and_then(|w| match w.state {
+                        ExecWatchState::Active => w.unknown.first().map(|f| {
+                            let more = match w.unknown_total.saturating_sub(1) {
+                                0 => String::new(),
+                                n => format!(" and {n} more"),
+                            };
+                            format!(
+                                "Node {} ran files that are not from a trusted package: {}{more}; review them and \
+                                 approve the ones you know (orbivisorctl node trust files {})",
+                                n.name, f.path, n.name
+                            )
+                        }),
+                        ExecWatchState::Blocked | ExecWatchState::Error => Some(format!(
+                            "Node {} is not watching executables: {}",
+                            n.name,
+                            w.reason.as_deref().unwrap_or("unknown reason")
+                        )),
+                        ExecWatchState::Off | ExecWatchState::Unsupported => None,
                     });
                 let subject = AlertSubject {
                     kind: SubjectKind::Node,

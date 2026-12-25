@@ -25,7 +25,7 @@ use orbivisor_driver::{Hypervisor, NetFs, PING_TIMEOUT, PROBE_TIMEOUT, ProbeErro
 use orbivisor_types::audit::AuditTarget;
 use orbivisor_types::ha_check::tree::{HaCondition, leaf_name};
 use orbivisor_types::ha_check::{AUTO_PREFIX, CheckReport, CheckState, HaCheckSpec, HaCheckTarget};
-use orbivisor_types::host_trust::NodeAttestation;
+use orbivisor_types::host_trust::{NodeAttestation, NodeExecWatch};
 use orbivisor_types::lockdown::{LockdownSettings, NodeLockdown};
 use orbivisor_types::node::{
     BondState, BondStatus, FirmwareCaps, HA_CHECKS, LldpNeighbor, NodeHotplug, NodeInterface,
@@ -43,6 +43,7 @@ use uuid::Uuid;
 use crate::attest::{AttestEnv, Wanted};
 use crate::bootstrap;
 use crate::cpu::{self, CpuWatch, Probed};
+use crate::exec_watch::ExecEnv;
 use crate::lockdown::LockdownEnv;
 use crate::sdn::{self, SdnReport};
 use crate::security::SecurityEnv;
@@ -72,6 +73,8 @@ const SECURITY_EVERY: u32 = 60;
 const ATTEST_TIMEOUT: Duration = Duration::from_secs(60);
 /// quote가 실패한 뒤 다시 하기까지의 회차 수(60초 — 리더는 challenge에 2분을 기다린다)
 const ATTEST_RETRY: u32 = 12;
+/// 실행 파일 감시의 간격(회차, 1분)
+const EXEC_EVERY: u32 = 12;
 
 /// 검사기 설정
 #[derive(Debug, Clone)]
@@ -108,6 +111,8 @@ pub struct CheckerConfig {
     /// TPM quote로 리더의 challenge에 답하기(계획 105 §3.2, Linux). None이면 하지 않고 `NodeStatus.attestation`을 건드리지
     /// 않는다.
     pub attest: Option<AttestEnv>,
+    /// 실행 파일 감시(계획 170, Linux). None이면 하지 않고 `NodeStatus.exec_watch`를 건드리지 않는다.
+    pub exec_watch: Option<ExecEnv>,
 }
 
 /// 디렉터리 풀 probe. 시험은 멈추는 가짜로 바꾼다.
@@ -238,6 +243,8 @@ pub struct State {
     security: Option<SecurityWatch>,
     /// 리더의 challenge에 TPM quote로 답하기(계획 105). 없으면 하지 않는다.
     attest: Option<AttestWatch>,
+    /// 실행 파일 감시(계획 170). 없으면 하지 않는다.
+    exec_watch: Option<ExecWatch>,
 }
 
 /// 잠금 모드를 [`LOCKDOWN_EVERY`] 회차(60초)마다, 설정이나 비상 해제 표시가 바뀌면 곧바로 맞춘다(설계 §2.2). 맞추기는 명령을
@@ -431,6 +438,58 @@ impl AttestWatch {
     }
 }
 
+/// 실행 파일 감시를 [`EXEC_EVERY`] 회차(1분)마다, 설정이나 승인이 바뀌면 곧바로 돌린다(계획 170). 파일을 많이 읽을 수 있어 따로 돈다.
+pub struct ExecWatch {
+    env: ExecEnv,
+    /// 도는 회차가 들고 갔으면 None
+    memory: Option<crate::exec_watch::Memory>,
+    applied: Option<crate::exec_watch::Wanted>,
+    wait: u32,
+    task: Option<JoinHandle<(crate::exec_watch::Memory, NodeExecWatch)>>,
+    report: Option<NodeExecWatch>,
+}
+
+impl ExecWatch {
+    pub fn new(env: ExecEnv, saved: Option<&NodeExecWatch>) -> Self {
+        Self {
+            env,
+            memory: Some(crate::exec_watch::Memory::resume(saved)),
+            applied: None,
+            wait: 0,
+            task: None,
+            report: None,
+        }
+    }
+
+    async fn poll(&mut self, want: crate::exec_watch::Wanted) {
+        if let Some(task) = &self.task {
+            if !task.is_finished() {
+                return;
+            }
+            match self.task.take().unwrap().await {
+                Ok((memory, report)) => {
+                    self.memory = Some(memory);
+                    self.report = Some(report);
+                }
+                Err(e) => tracing::warn!(error = %e, "the executable watch failed"),
+            }
+        }
+        if self.applied.as_ref() == Some(&want) && self.wait > 0 {
+            self.wait -= 1;
+            return;
+        }
+        self.wait = EXEC_EVERY - 1;
+        self.applied = Some(want.clone());
+        let env = self.env.clone();
+        let mut memory = self.memory.take().unwrap_or_default();
+        self.task = Some(tokio::spawn(async move {
+            let now = unix_now() as i64 * 1000;
+            let report = crate::exec_watch::pass(&env, &want, &mut memory, now).await;
+            (memory, report)
+        }));
+    }
+}
+
 /// `lldpcli`(계획 75): 처음 쓸 때 `PATH`에서 찾고, 없으면 [`LLDPCLI_SEARCH_EVERY`]마다 다시 찾는다.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Lldpcli {
@@ -503,6 +562,10 @@ impl State {
             };
             AttestWatch::new(env, answered)
         });
+        let exec_watch = config.exec_watch.clone().map(|env| {
+            let me = cluster.get::<NodeSpec>(node).ok().flatten();
+            ExecWatch::new(env, me.and_then(|m| m.status.exec_watch).as_ref())
+        });
         Self {
             cluster,
             node,
@@ -535,6 +598,7 @@ impl State {
             lockdown,
             security,
             attest,
+            exec_watch,
         }
     }
 
@@ -1080,6 +1144,12 @@ impl State {
                 status.attestation = Some(att.clone());
                 changed = true;
             }
+            if let Some(report) = self.exec_watch.as_ref().and_then(|w| w.report.as_ref())
+                && status.exec_watch.as_ref() != Some(report)
+            {
+                status.exec_watch = Some(report.clone());
+                changed = true;
+            }
             if let Some(s) = &node_sdn
                 && status.sdn.as_ref() != Some(s)
             {
@@ -1169,6 +1239,13 @@ pub async fn run_once(state: &mut State) -> Vec<CheckReport> {
         match crate::attest::wanted(&state.cluster, state.node) {
             Ok(want) => watch.poll(want).await,
             Err(e) => tracing::warn!(error = %e, "cannot read the host trust challenge"),
+        }
+    }
+    if let Some(watch) = &mut state.exec_watch {
+        // 설정·승인을 읽지 못하면 이번 회차는 건너뛴다(꺼진 것으로 보지 않게).
+        match crate::exec_watch::wanted(&state.cluster, state.node) {
+            Ok(want) => watch.poll(want).await,
+            Err(e) => tracing::warn!(error = %e, "cannot read the executable watch settings"),
         }
     }
     state.resolve_hosts().await;
@@ -1663,6 +1740,7 @@ mod tests {
                     lockdown: None,
                     security: None,
                     attest: None,
+                    exec_watch: None,
                     sdn: None,
                 },
                 self.audit.clone(),
