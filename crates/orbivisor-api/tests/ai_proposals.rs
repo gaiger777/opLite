@@ -1201,7 +1201,10 @@ async fn the_two_dry_runs_check_without_writing() {
     let tasks = task_count(&admin).await;
     let lines = |action: &'static str| {
         let env = &env;
-        async move { audit_lines(env, action, 0).await.len() }
+        async move {
+            env.audit_written().await;
+            audit_lines(env, action, 0).await.len()
+        }
     };
     let (action_lines, migrate_lines) = (
         lines("/vms/{key}/actions/{action}").await,

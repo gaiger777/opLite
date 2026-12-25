@@ -82,7 +82,7 @@ fn events(view: &Value) -> Vec<Value> {
 /// 허용한 도구만 보이고, 나가는 인자는 가려지고, 결과는 믿지 않는 자료로 감싸이며, 바깥 결과를 본 대화의 제안에는 경고가 붙는다.
 #[tokio::test]
 async fn external_tools_are_allowlisted_masked_wrapped_and_warned() {
-    let (_env, admin, fake, wiki) = start().await;
+    let (env, admin, fake, wiki) = start().await;
     let (status, view) = put(&admin, settings(&fake, &wiki, json!({}))).await;
     assert_eq!(status, StatusCode::OK, "{view}");
     assert_eq!(view["mcp_secrets_set"], json!(["wiki"]));
