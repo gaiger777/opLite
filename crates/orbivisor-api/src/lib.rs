@@ -70,6 +70,7 @@ mod gpu_equivalence;
 // GPU 풀·클러스터 GPU 표·준비 점검(계획 94-7)
 mod gpu_api;
 // GPU 풀·노드 그룹 상태(계획 94-3 — 리더 관리자)
+pub mod exec_log;
 mod flap;
 pub mod gpu_status;
 mod guest;
@@ -82,7 +83,7 @@ mod ha_sim;
 mod ha_tree;
 pub mod health;
 mod history;
-pub mod host_trust;
+mod host_trust;
 mod images;
 mod incoming;
 pub mod inventory;
@@ -225,6 +226,7 @@ pub use cpu::CpuRefresher;
 pub use dr::{DrProtection, DrProtectionConfig, DrScheduler, DrSchedulerConfig};
 pub use drain::start_drain;
 pub use drift::{DriftChecker, DriftCheckerConfig};
+pub use exec_log::{ExecLogTicker, ExecLogTiming};
 pub use file_restore::FileRestoreSessions;
 pub use firmware::UefiVarsFetcher;
 pub use fleet_collector::{FleetCache, FleetCacheSource, RemotePollerConfig};

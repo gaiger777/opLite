@@ -1120,6 +1120,18 @@ impl Engine {
                         None => continue,
                     }
                 }
+                // 실행 기록이 TPM과 맞지 않는 노드(계획 170-2)
+                AlertCondition::NodeExecLogTampered => {
+                    match exec_log_findings(self.cluster(), &rule.spec, nodes) {
+                        Some(f) => self.subject_rule(
+                            now,
+                            &rule,
+                            f,
+                            "The node was removed from the cluster.",
+                        ),
+                        None => continue,
+                    }
+                }
                 // 사라진 GPU·꽉 찬 GPU 풀(계획 94-6): 목록을 읽지 못하면 그대로 둔다.
                 AlertCondition::GpuMissing => {
                     match gpu_missing_findings(self.cluster(), &rule.spec, nodes) {
@@ -3388,37 +3400,75 @@ pub(super) fn exec_findings(
     nodes: &[Node],
 ) -> Option<Vec<(AlertSubject, bool, Option<String>)>> {
     use orbivisor_types::host_trust::ExecWatchState;
+    exec_subjects(cluster, spec, nodes, |n, log| {
+        // 노드가 알리지 않은 것도 리더가 기록에서 찾았으면 울린다.
+        let w = crate::host_trust::exec_watch(n, log)?;
+        if let Some(f) = w.unknown.first() {
+            let more = match w.unknown_total.saturating_sub(1) {
+                0 => String::new(),
+                n => format!(" and {n} more"),
+            };
+            return Some(format!(
+                "Node {} ran files that are not from a trusted package: {}{more}; review them and approve the ones \
+                 you know (orbivisorctl node trust files {})",
+                n.name, f.path, n.name
+            ));
+        }
+        // 켜져 있는데 5분 넘게 `off`라고 하는 노드도 감시하지 않는 것이다.
+        let blind = ExecWatchState::Active != w.state && ExecWatchState::Unsupported != w.state;
+        blind.then(|| {
+            format!(
+                "Node {} is not watching executables: {}",
+                n.name,
+                w.reason.as_deref().unwrap_or("it says the watch is off")
+            )
+        })
+    })
+}
+
+/// 실행 기록(계획 170-2): 리더의 확인에서 기록이 TPM과 맞지 않거나 노드가 보내지 않는 노드.
+pub(super) fn exec_log_findings(
+    cluster: &Cluster,
+    spec: &AlertRuleSpec,
+    nodes: &[Node],
+) -> Option<Vec<(AlertSubject, bool, Option<String>)>> {
+    use orbivisor_types::host_trust::ExecLogState;
+    exec_subjects(cluster, spec, nodes, |n, log| {
+        let log = log?;
+        let what = match log.state {
+            ExecLogState::Mismatch => "does not match its TPM",
+            ExecLogState::Unanswered => "cannot be checked",
+            ExecLogState::Verified | ExecLogState::Unmeasured => return None,
+        };
+        Some(format!(
+            "The execution log of node {} {what}: {}; someone with root access may be hiding what ran there",
+            n.name,
+            log.reason.as_deref().unwrap_or("unknown reason")
+        ))
+    })
+}
+
+/// 감시가 켜져 있을 때 위트니스 아닌 대상 노드마다 `detail`이 낸 값 글. 읽지 못하면 `None`이다.
+fn exec_subjects(
+    cluster: &Cluster,
+    spec: &AlertRuleSpec,
+    nodes: &[Node],
+    detail: impl Fn(&Node, Option<&orbivisor_types::host_trust::ExecLogCheck>) -> Option<String>,
+) -> Option<Vec<(AlertSubject, bool, Option<String>)>> {
+    use orbivisor_types::host_trust::NodeTrustSpec;
     let policy = crate::settings::current(cluster).ok()?.spec.host_trust();
     let on = !policy.exec_watch_keys.is_empty();
+    let trusts = cluster.list::<NodeTrustSpec>().ok()?.1;
     Some(
         nodes
             .iter()
             .filter(|n| !n.spec.witness && spec.applies_to_node(&n.name))
             .map(|n| {
-                let detail = n
-                    .status
-                    .exec_watch
-                    .as_ref()
-                    .filter(|_| on)
-                    .and_then(|w| match w.state {
-                        ExecWatchState::Active => w.unknown.first().map(|f| {
-                            let more = match w.unknown_total.saturating_sub(1) {
-                                0 => String::new(),
-                                n => format!(" and {n} more"),
-                            };
-                            format!(
-                                "Node {} ran files that are not from a trusted package: {}{more}; review them and \
-                                 approve the ones you know (orbivisorctl node trust files {})",
-                                n.name, f.path, n.name
-                            )
-                        }),
-                        ExecWatchState::Blocked | ExecWatchState::Error => Some(format!(
-                            "Node {} is not watching executables: {}",
-                            n.name,
-                            w.reason.as_deref().unwrap_or("unknown reason")
-                        )),
-                        ExecWatchState::Off | ExecWatchState::Unsupported => None,
-                    });
+                let log = trusts
+                    .iter()
+                    .find(|t| t.id == n.id)
+                    .and_then(|t| t.status.exec_log.as_ref());
+                let detail = on.then(|| detail(n, log)).flatten();
                 let subject = AlertSubject {
                     kind: SubjectKind::Node,
                     id: n.id,

@@ -367,6 +367,48 @@ pub struct NodeTrustStatus {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false))]
     pub unproven_since: Option<i64>,
+    /// 실행 기록 확인(계획 170-2). 감시가 꺼졌거나 승인하지 않은 노드에는 없다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub exec_log: Option<ExecLogCheck>,
+}
+
+/// 리더가 TPM(PCR 10)으로 확인한 노드의 실행 기록(계획 170-2)
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ExecLogCheck {
+    pub state: ExecLogState,
+    /// `verified`가 아닌 까닭(영어)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub reason: Option<String>,
+    /// 마지막으로 TPM과 맞은 때(유닉스 ms)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub checked_at: Option<i64>,
+    /// 확인한 기록의 줄 수
+    pub entries: u64,
+    /// 확인한 기록에서 리더가 찾은 모르는 파일의 수
+    pub unknown_total: u64,
+    /// 모르는 파일([`MAX_UNKNOWN_FILES`]개까지)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub unknown: Vec<UnknownFile>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum ExecLogState {
+    /// 기록이 TPM의 PCR 10과 맞는다.
+    Verified,
+    /// 기록이나 quote가 맞지 않는다 — 기록을 고쳤을 수 있다.
+    Mismatch,
+    /// 노드가 기록을 보내지 않는다.
+    Unanswered,
+    /// 커널이 이 TPM에 실행을 재지 않아 확인할 수 없다.
+    #[default]
+    Unmeasured,
 }
 
 /// 리더가 노드에 보낸 challenge

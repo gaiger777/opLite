@@ -23,9 +23,9 @@ use base64::engine::general_purpose::STANDARD;
 use orbivisor_cluster::{Cluster, ClusterError};
 use orbivisor_types::attest;
 use orbivisor_types::host_trust::{
-    ApprovedFile, Challenge, Credential, HostTrustMode, HostTrustSettings, KeyProof,
-    MAX_APPROVED_FILES, NodeExecWatch, NodeTrust, NodeTrustSpec, NodeTrustStatus, TrustApproval,
-    TrustVerdict,
+    ApprovedFile, Challenge, Credential, ExecLogCheck, HostTrustMode, HostTrustSettings, KeyProof,
+    MAX_APPROVED_FILES, MAX_UNKNOWN_FILES, NodeExecWatch, NodeTrust, NodeTrustSpec,
+    NodeTrustStatus, TrustApproval, TrustVerdict, UnknownFile,
 };
 use orbivisor_types::node::{EXEC_WATCH, HOST_TRUST, Node, NodeSpec, TPM_IDENTITY};
 use orbivisor_types::resource::Resource;
@@ -91,6 +91,8 @@ impl Default for HostTrustKeeperConfig {
 pub struct HostTrustKeeper {
     shutdown: oneshot::Sender<()>,
     task: JoinHandle<()>,
+    /// 실행 기록 확인(계획 170-2). quote를 기다리는 일이 판정을 늦추지 않게 따로 돈다.
+    exec_log: JoinHandle<()>,
 }
 
 impl HostTrustKeeper {
@@ -98,11 +100,14 @@ impl HostTrustKeeper {
         let (shutdown, rx) = oneshot::channel();
         Self {
             shutdown,
+            exec_log: tokio::spawn(crate::exec_log::run(state.clone(), config.tick)),
             task: tokio::spawn(run(state, config, rx)),
         }
     }
 
     pub async fn shutdown(self) {
+        self.exec_log.abort();
+        let _ = self.exec_log.await;
         let _ = self.shutdown.send(());
         let _ = self.task.await;
     }
@@ -244,7 +249,7 @@ pub(crate) fn now_ms() -> i64 {
 }
 
 /// 새 challenge(32바이트 난수 hex)
-fn new_challenge(now: i64) -> Option<Challenge> {
+pub(crate) fn new_challenge(now: i64) -> Option<Challenge> {
     let mut nonce = [0u8; 32];
     SystemRandom::new().fill(&mut nonce).ok()?;
     Some(Challenge {
@@ -572,14 +577,51 @@ pub struct NodeTrustView {
     pub tpm_unverified_reason: Option<String>,
     /// PCR 비교 표: 정책의 PCR과 승인·알린 값에 나오는 번호(번호 순)
     pub pcrs: Vec<PcrRow>,
-    /// 실행 파일 감시(계획 170)의 노드 상태. 노드가 알리지 않았으면 없다.
+    /// 실행 파일 감시(계획 170)의 노드 상태에 리더가 기록에서 찾은 모르는 파일을 더한 것. 노드가 알리지 않았으면 없다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub exec_watch: Option<NodeExecWatch>,
+    /// 리더가 TPM으로 확인한 실행 기록. 승인한 TPM이 없거나 감시가 꺼져 있으면 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub exec_log: Option<ExecLogCheck>,
     /// 이 노드에서 승인한 실행 파일
     #[serde(default)]
     #[schema(default)]
     pub approved_files: Vec<ApprovedFile>,
+}
+
+/// 노드가 알린 감시 상태에 리더가 확인한 기록에서 찾은 모르는 파일을 더한다. 리더의 것이 앞이고 같은 해시면 이긴다: 노드가 다른 경로를
+/// 붙이거나 거짓 줄로 밀어내지 못한다. 노드가 보낸 글의 제어 문자는 여기서 다시 바꾼다.
+pub(crate) fn exec_watch(node: &Node, log: Option<&ExecLogCheck>) -> Option<NodeExecWatch> {
+    let told = node.status.exec_watch.clone();
+    // 노드가 상태를 지워도 리더가 찾은 것은 남는다.
+    let mut watch = match log {
+        Some(_) => told.unwrap_or_default(),
+        None => told?,
+    };
+    let mut unknown: Vec<UnknownFile> = log.map(|l| l.unknown.clone()).unwrap_or_default();
+    for mut f in std::mem::take(&mut watch.unknown) {
+        if unknown.len() >= MAX_UNKNOWN_FILES {
+            break;
+        }
+        let valid = rpm_header::sha256_hex(f.sha256.as_bytes()).is_some();
+        if valid && unknown.iter().all(|u| !same_hex(&u.sha256, &f.sha256)) {
+            f.path = ima::printable(&f.path);
+            unknown.push(f);
+        }
+    }
+    watch.unknown_total = (watch.unknown_total)
+        .max(log.map_or(0, |l| l.unknown_total))
+        .max(unknown.len() as u64);
+    watch.unknown = unknown;
+    watch.reason = watch.reason.map(|r| ima::printable(&r));
+    watch.keys.truncate(64);
+    for key in &mut watch.keys {
+        key.name = ima::printable(&key.name);
+        key.fingerprint = ima::printable(&key.fingerprint);
+    }
+    Some(watch)
 }
 
 /// 같은 sha256 hex인지(대소문자 무시)
@@ -678,7 +720,8 @@ fn view(
         tpm_verified: maker.is_ok(),
         tpm_unverified_reason: maker.err(),
         pcrs,
-        exec_watch: node.status.exec_watch.clone(),
+        exec_watch: exec_watch(node, status.exec_log.as_ref()),
+        exec_log: status.exec_log,
         approved_files: trust
             .map(|t| t.spec.approved_files.clone())
             .unwrap_or_default(),

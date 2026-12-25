@@ -20,12 +20,17 @@ const MAX_DATA: usize = 64 * 1024;
 pub struct Entry {
     /// PCR에 더한 값(자료의 sha256, 위반이면 `ff`×32)
     pub extended: [u8; 32],
-    /// 파일의 sha256. 커널이 다른 해시를 쓰거나 위반 줄이면 None.
-    pub sha256: Option<[u8; 32]>,
+    /// 파일을 가리키는 값: 보통 파일의 sha256이다. `note`가 있으면 sha256이 아니라 이 줄만의 값이라 꾸러미의 것과 같을 수 없고,
+    /// 승인은 된다.
+    pub hash: [u8; 32],
+    /// 파일의 sha256을 모르는 까닭: root는 `security.ima` 속성으로 다른 해시를 쓰게 하거나, 쓰는 도중에 실행할 수 있다.
+    pub note: Option<String>,
     /// 경로. 커널이 빈칸을 `_`로 바꾼다. 제어 문자는 그대로다 — 보일 때 [`printable`]을 쓴다.
     pub path: String,
     /// 재는 동안 파일을 쓰는 쪽이 있었다(해시를 믿을 수 없음).
     pub violation: bool,
+    /// 기록에서 차지하는 바이트 수
+    pub size: usize,
 }
 
 fn take<'a>(rest: &mut &'a [u8], n: usize) -> Option<&'a [u8]> {
@@ -57,6 +62,7 @@ pub fn parse(bytes: &[u8]) -> Result<Vec<Entry>, String> {
 
 fn parse_one(rest: &mut &[u8]) -> Result<Entry, &'static str> {
     const CUT: &str = "truncated";
+    let start = rest.len();
     let pcr = le32(rest).ok_or(CUT)?;
     if pcr != usize::from(IMA_PCR) {
         return Err("not in PCR 10");
@@ -75,16 +81,55 @@ fn parse_one(rest: &mut &[u8]) -> Result<Entry, &'static str> {
         .strip_prefix(b"sha256:\0")
         .and_then(|h| h.try_into().ok())
         .filter(|_| !violation);
+    let own = |parts: &[&[u8]]| -> [u8; 32] {
+        let bytes = parts.concat();
+        digest(&SHA256, &bytes).as_ref().try_into().expect("sha256")
+    };
+    let (hash, note) = match sha256 {
+        Some(h) => (h, None),
+        // 위반 줄에는 해시가 없다: 경로로 가리킨다.
+        None if violation => (
+            own(&[b"violation\0", path]),
+            Some("written to while in use".to_string()),
+        ),
+        None => {
+            let name = hash.split(|b| *b == b':').next().unwrap_or_default();
+            let name = String::from_utf8_lossy(name);
+            (
+                own(&[b"other\0", hash]),
+                Some(format!("measured with {name}, not sha256")),
+            )
+        }
+    };
     Ok(Entry {
         extended: if violation {
             [0xff; 32]
         } else {
             digest(&SHA256, data).as_ref().try_into().expect("sha256")
         },
-        sha256,
+        hash,
+        note,
         path: String::from_utf8_lossy(path).into_owned(),
         violation,
+        size: start - rest.len(),
     })
+}
+
+impl Entry {
+    /// 기록의 첫 줄(`index` 0)인 `boot_aggregate`인지. 파일이 아니다. 다른 자리의 같은 이름은 파일이다 — 떼어 낸 마운트에서
+    /// 실행한 파일은 이름만 남는다.
+    pub fn is_boot(&self, index: u64) -> bool {
+        index == 0 && self.path == BOOT_AGGREGATE
+    }
+
+    /// 화면에 쓸 경로([`printable`] 전): `note`가 있으면 붙인다.
+    pub fn label(&self) -> String {
+        let path: String = self.path.chars().take(400).collect();
+        match &self.note {
+            Some(note) => format!("{path} ({note})"),
+            None => path,
+        }
+    }
 }
 
 /// 한 줄을 더한 뒤의 PCR 10(sha256 뱅크). 처음 값은 0×32다.
@@ -124,16 +169,17 @@ mod tests {
     fn a_real_log_replays_to_the_tpm_value() {
         let log = parse(LOG).unwrap();
         assert_eq!(log.len(), 8);
+        assert_eq!(log.iter().map(|e| e.size).sum::<usize>(), LOG.len());
         assert_eq!(replay(&log), PCR10);
         assert_eq!(log[0].path, BOOT_AGGREGATE);
         assert_eq!(log[1].path, "/bin/busybox");
         // 이름을 바꿔도 같은 해시다.
         assert_eq!(log[5].path, "/tmp/a_b");
-        assert_eq!(log[5].sha256, log[1].sha256);
+        assert_eq!(log[5].hash, log[1].hash);
         // 줄바꿈이 든 이름도 한 줄이다.
         assert_eq!(log[7].path, "/tmp/n\n10_fake");
         assert_eq!(printable(&log[7].path), "/tmp/n\\u{a}10_fake");
-        assert!(log.iter().all(|e| !e.violation && e.sha256.is_some()));
+        assert!(log.iter().all(|e| !e.violation && e.note.is_none()));
     }
 
     #[test]
@@ -174,8 +220,22 @@ mod tests {
         let mut log = LOG.to_vec();
         log[4..24].fill(0);
         let e = &parse(&log).unwrap()[0];
-        assert!(e.violation && e.sha256.is_none());
+        assert!(e.violation);
         assert_eq!(e.extended, [0xff; 32]);
+        assert_eq!(e.label(), "boot_aggregate (written to while in use)");
+        assert_ne!(e.hash, parse(LOG).unwrap()[0].hash);
+        // 다른 해시로 잰 줄도 파일로 센다.
+        let mut log = LOG.to_vec();
+        let at = log.windows(8).position(|w| w == b"sha256:\0").unwrap();
+        log[at..at + 6].copy_from_slice(b"sm3xyz");
+        let e = &parse(&log).unwrap()[0];
+        assert_eq!(
+            e.label(),
+            "boot_aggregate (measured with sm3xyz, not sha256)"
+        );
+        assert_ne!(e.hash, parse(LOG).unwrap()[0].hash);
+        // 첫 줄만 부팅 값이다.
+        assert!(e.is_boot(0) && !e.is_boot(1));
     }
 
     #[test]

@@ -31,6 +31,7 @@ use crate::ceph::{
     CephAdminRequest, CephSource, CephStatusReply, CephStatusRequest, NodeDisksReply,
     NodeDisksRequest,
 };
+use crate::exec_log::{ExecLogReply, ExecLogRequest, ExecLogSource};
 use crate::fence::{FenceSource, FenceStatusReply, FenceStatusRequest};
 use crate::file_restore::{
     DownloadHead, DownloadPiece, DownloadStream, FileRestoreCallRequest, FileRestoreChunk,
@@ -96,6 +97,7 @@ pub struct PeerService {
     topology: Option<Arc<dyn TopologySource>>,
     /// 이 노드 하드웨어의 지금 값(계획 82). 없으면 `unimplemented`로 거부한다(옛 노드·macOS·위트니스와 같다).
     hardware: Option<Arc<dyn HardwareSource>>,
+    exec_log: Option<Arc<dyn ExecLogSource>>,
     /// 이 노드의 journald 읽기(계획 138-1). 없으면 `unimplemented`로 거부한다(옛 노드·macOS와 같다).
     logs: Option<Arc<dyn crate::logs::NodeLogsSource>>,
     /// 이 노드가 가진 디스크 암호화 KEK(계획 103). 없으면 `unimplemented`로 거부한다(옛 노드·위트니스와 같다).
@@ -144,6 +146,7 @@ impl PeerService {
             ceph: None,
             topology: None,
             hardware: None,
+            exec_log: None,
             logs: None,
             keks: None,
             state_dir: None,
@@ -305,6 +308,12 @@ impl PeerService {
     /// 거부한다(옛 노드와 같다).
     pub fn with_hardware(mut self, source: Arc<dyn HardwareSource>) -> Self {
         self.hardware = Some(source);
+        self
+    }
+
+    /// 이 노드의 실행 기록을 `source`가 읽어 준다(계획 170-2 `ReadExecLog`). 없으면 `unimplemented`로 거부한다.
+    pub fn with_exec_log(mut self, source: Arc<dyn ExecLogSource>) -> Self {
+        self.exec_log = Some(source);
         self
     }
 
@@ -837,6 +846,23 @@ impl Peer for PeerService {
             .await?
             .map_err(Status::failed_precondition)?;
         Ok(Response::new(live))
+    }
+
+    async fn read_exec_log(
+        &self,
+        req: Request<ExecLogRequest>,
+    ) -> Result<Response<ExecLogReply>, Status> {
+        self.authorize(&req)?;
+        let source = self
+            .exec_log
+            .clone()
+            .ok_or_else(|| Status::unimplemented("this node does not measure executables"))?;
+        let req = req.into_inner();
+        let reply = self
+            .offload(async move { source.read(req).await })
+            .await?
+            .map_err(Status::failed_precondition)?;
+        Ok(Response::new(reply))
     }
 
     async fn read_logs(

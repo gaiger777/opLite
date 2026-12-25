@@ -2797,6 +2797,7 @@
     "exec": {
       "title": "실행 파일 감시",
       "state": {
+        "off": "감시하지 않는다고 함",
         "blocked": "감시하지 못함",
         "unsupported": "지원하지 않음",
         "error": "감시하지 못함"
@@ -2810,6 +2811,15 @@
       "pick": "{{path}} 고르기",
       "pickAll": "모두 고르기",
       "more": "그 밖에 {{count}}개",
+      "log": {
+        "verified": "TPM으로 확인함",
+        "mismatch": "실행 기록이 TPM과 맞지 않음",
+        "unanswered": "실행 기록을 받지 못함",
+        "unmeasured": "TPM으로 확인하지 못함",
+        "none": "TPM으로 확인하지 않음"
+      },
+      "logHint": "실행 기록을 고치거나 지우면 알 수 있습니다.",
+      "logNone": "호스트 신뢰에서 이 노드의 TPM을 승인하면 실행 기록이 바뀌지 않았는지 확인합니다.",
       "manyEntries": "커널 실행 기록이 {{count}}줄 넘게 쌓였습니다. 노드를 다시 켜면 비워집니다.",
       "approve": "{{count}}개 승인…",
       "approveTitle": "파일 {{count}}개를 승인할까요?",
@@ -4763,6 +4773,7 @@
       "node_untrusted": "노드 신뢰 안 됨(TPM 증명)",
       "node_trust_unapproved": "노드 호스트 신뢰 승인 전",
       "node_unknown_executable": "노드에서 모르는 파일 실행됨",
+      "node_exec_log_tampered": "노드의 실행 기록이 TPM과 맞지 않음",
       "dhcp_failing": "내장 DHCP 실패(노드)",
       "audit_chain_broken": "감사 로그 변조 의심(노드)",
       "audit_write_failed": "감사 로그 저장 실패(노드)",
@@ -4840,6 +4851,7 @@
       "node_lockdown_overridden": "노드 잠금 모드 풀림",
       "node_trust_unapproved": "노드 호스트 신뢰 승인 전",
       "node_unknown_executable": "노드에서 모르는 파일 실행됨",
+      "node_exec_log_tampered": "노드의 실행 기록이 TPM과 맞지 않음",
       "node_untrusted": "노드 신뢰 안 됨(TPM 증명)",
       "node_wake_failed": "노드 깨우기 실패",
       "pool_lock_host_conflict": "공유 LVM host_id 겹침",

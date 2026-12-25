@@ -48,6 +48,9 @@ const TPM_ALG_ECDSA: u16 = 0x0018;
 /// `TPM_ALG_SHA256`
 const TPM_ALG_SHA256: u16 = 0x000b;
 
+/// TPM을 쓰는 일을 한 번에 하나로 한다: 검사 루프와 `ReadExecLog`가 같은 작업 디렉터리를 쓰고, 세션을 비우는 명령이 서로를 끊는다.
+static TPM: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// TPM에 닿는 길
 #[derive(Debug, Clone)]
 pub struct AttestEnv {
@@ -197,6 +200,23 @@ pub async fn quote(
     selection: &[u8],
     credential: Option<&str>,
 ) -> Result<NodeAttestation, String> {
+    let _tpm = TPM.lock().await;
+    let mut att = signed(env, nonce, selection).await?;
+    (att.identity, att.activation) = identity(env, credential).await;
+    Ok(att)
+}
+
+/// [`quote`]에서 신원을 뺀 것(실행 기록 확인, 계획 170-2)
+pub async fn quote_pcrs(
+    env: &AttestEnv,
+    nonce: &str,
+    selection: &[u8],
+) -> Result<NodeAttestation, String> {
+    let _tpm = TPM.lock().await;
+    signed(env, nonce, selection).await
+}
+
+async fn signed(env: &AttestEnv, nonce: &str, selection: &[u8]) -> Result<NodeAttestation, String> {
     if nonce.is_empty() || hex::decode(nonce).is_err() {
         return Err(format!("the challenge nonce is not hex: {nonce:?}"));
     }
@@ -211,7 +231,6 @@ pub async fn quote(
     let result = quote_in(env, &dir, nonce, &pcrs).await;
     let _ = std::fs::remove_dir_all(&dir);
     let (message, signature, values) = result?;
-    let (identity, activation) = identity(env, credential).await;
     Ok(NodeAttestation {
         ak_public,
         nonce: nonce.to_string(),
@@ -219,8 +238,8 @@ pub async fn quote(
         signature: STANDARD.encode(signature),
         pcrs: values,
         at: unix_ms(),
-        identity,
-        activation,
+        identity: None,
+        activation: None,
     })
 }
 

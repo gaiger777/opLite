@@ -128,9 +128,10 @@ pub(crate) async fn node_trust(
             let view = client.get(&format!("/nodes/{}/trust", seg(&node))).await?;
             if json_out {
                 let (watch, approved) = (&view["exec_watch"], &view["approved_files"]);
+                let log = &view["exec_log"];
                 print_json(
                     out,
-                    &json!({ "exec_watch": watch, "approved_files": approved }),
+                    &json!({ "exec_watch": watch, "exec_log": log, "approved_files": approved }),
                 )?;
             } else {
                 write_files(out, &view)?;
@@ -223,6 +224,17 @@ fn write_files(out: &mut (dyn Write + Send), view: &Value) -> anyhow::Result<()>
     }
     writeln!(out, "measured:    {}+", cell(&watch["entries"]))?;
     writeln!(out, "unknown:     {}", cell(&watch["unknown_total"]))?;
+    let log = &view["exec_log"];
+    if log.is_null() {
+        writeln!(out, "tpm check:   no (the node's TPM is not approved)")?;
+    } else {
+        let at = log["checked_at"].as_i64().map(ms_time);
+        write!(out, "tpm check:   {}", cell(&log["state"]))?;
+        match log["reason"].as_str() {
+            Some(why) => writeln!(out, " ({why})")?,
+            None => writeln!(out, " (at {})", at.unwrap_or_else(|| "-".into()))?,
+        }
+    }
     let rows = |list: &Value, time: &str, extra: Option<&str>| -> Vec<Vec<String>> {
         list.as_array()
             .into_iter()
@@ -472,9 +484,23 @@ mod tests {
         let mut out = Vec::new();
         write_files(&mut out, &view).unwrap();
         let text = String::from_utf8(out).unwrap();
-        for want in ["active", "/opt/a", "/opt/b", "/opt/c", "admin", "Vendor"] {
+        for want in [
+            "active",
+            "/opt/a",
+            "/opt/b",
+            "/opt/c",
+            "admin",
+            "Vendor",
+            "not approved",
+        ] {
             assert!(text.contains(want), "{want}: {text}");
         }
+        let mut checked = view.clone();
+        checked["exec_log"] = json!({ "state": "mismatch", "reason": "edited" });
+        let mut out = Vec::new();
+        write_files(&mut out, &checked).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains("mismatch (edited)"), "{text}");
         let mut out = Vec::new();
         write_files(&mut out, &json!({ "node": "old" })).unwrap();
         assert!(String::from_utf8(out).unwrap().contains("does not report"));

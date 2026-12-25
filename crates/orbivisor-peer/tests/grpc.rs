@@ -2675,6 +2675,74 @@ async fn the_live_hardware_is_read_from_another_node() {
     assert_eq!(none, None);
 }
 
+/// 받은 요청을 그대로 답에 싣는 실행 기록 소스(계획 170-2)
+struct EchoLog;
+
+#[async_trait::async_trait]
+impl orbivisor_peer::ExecLogSource for EchoLog {
+    async fn read(
+        &self,
+        req: orbivisor_peer::ExecLogRequest,
+    ) -> Result<orbivisor_peer::ExecLogReply, String> {
+        let nonce = req.nonce.ok_or("no nonce")?;
+        Ok(orbivisor_peer::ExecLogReply {
+            log: format!("{nonce} {}", req.from),
+            headers: req.have,
+            more_log: true,
+            ..Default::default()
+        })
+    }
+}
+
+#[tokio::test]
+async fn the_execution_log_is_read_from_another_node() {
+    let (ca, root, nodes) = start(1).await;
+    let target = Node::start_serving(&ca, &root, |s| s.with_exec_log(Arc::new(EchoLog))).await;
+    nodes[0]
+        .cluster
+        .request(LeaderRequest::AddLearner {
+            id: target.id(),
+            addr: target.addr.clone(),
+            addrs: vec![],
+        })
+        .await
+        .unwrap();
+    let deadline = Instant::now() + WAIT;
+    while !target.cluster.members().contains(nodes[0].id()) {
+        assert!(
+            Instant::now() < deadline,
+            "membership never reached the target"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let request = orbivisor_peer::ExecLogRequest {
+        nonce: Some("ab".into()),
+        from: 7,
+        have: vec!["h".into()],
+        after: None,
+    };
+    let peers = &nodes[0].peers;
+    let got = peers
+        .read_exec_log(target.id(), &target.addr, WAIT, request.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!((got.log.as_str(), got.more_log), ("ab 7", true));
+    assert_eq!(got.headers, ["h"]);
+    let err = peers
+        .read_exec_log(target.id(), &target.addr, WAIT, Default::default())
+        .await
+        .unwrap_err();
+    assert_eq!(err.message(), "no nonce");
+    // 소스가 없는 노드(옛 노드)는 None이다.
+    let none = target
+        .peers
+        .read_exec_log(nodes[0].id(), &nodes[0].addr, WAIT, request)
+        .await
+        .unwrap();
+    assert_eq!(none, None);
+}
+
 /// 다른 노드의 로그(계획 138-1): 그 노드의 journald 읽기(가짜 실행기)가 답하고, 소스가 없는 노드는 Unavailable이다.
 #[tokio::test]
 async fn node_logs_are_read_from_another_node() {

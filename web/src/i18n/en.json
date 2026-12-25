@@ -2797,6 +2797,7 @@
     "exec": {
       "title": "Executable watch",
       "state": {
+        "off": "Says it is not watching",
         "blocked": "Not watching",
         "unsupported": "Not supported",
         "error": "Not watching"
@@ -2810,6 +2811,15 @@
       "pick": "Select {{path}}",
       "pickAll": "Select all",
       "more": "and {{count}} more",
+      "log": {
+        "verified": "Checked with the TPM",
+        "mismatch": "Execution log does not match the TPM",
+        "unanswered": "No execution log received",
+        "unmeasured": "Cannot check with the TPM",
+        "none": "Not checked with the TPM"
+      },
+      "logHint": "Editing or deleting the execution log would be noticed.",
+      "logNone": "Approve this node's TPM under Host trust to check that the execution log was not changed.",
       "manyEntries": "The kernel holds more than {{count}} execution records. Restarting the node clears them.",
       "approve": "Approve {{count}}…",
       "approveTitle": "Approve these files ({{count}})?",
@@ -4763,6 +4773,7 @@
       "node_untrusted": "Node not trusted (TPM attestation)",
       "node_trust_unapproved": "Node not approved for host trust",
       "node_unknown_executable": "Unknown file ran on a node",
+      "node_exec_log_tampered": "Node's execution log does not match its TPM",
       "dhcp_failing": "Built-in DHCP failing (node)",
       "audit_chain_broken": "Audit log tampering suspected (node)",
       "audit_write_failed": "Audit log not being written (node)",
@@ -4840,6 +4851,7 @@
       "node_lockdown_overridden": "Node lockdown overridden",
       "node_trust_unapproved": "Node not approved for host trust",
       "node_unknown_executable": "Unknown file ran on a node",
+      "node_exec_log_tampered": "Node's execution log does not match its TPM",
       "node_untrusted": "Node not trusted (TPM attestation)",
       "node_wake_failed": "Node wake failed",
       "pool_lock_host_conflict": "Shared LVM host_id conflict",

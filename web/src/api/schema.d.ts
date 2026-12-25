@@ -10934,6 +10934,9 @@ export interface components {
             kind: "node_unknown_executable";
         } | {
             /** @enum {string} */
+            kind: "node_exec_log_tampered";
+        } | {
+            /** @enum {string} */
             kind: "dhcp_failing";
         } | {
             /** @enum {string} */
@@ -16182,6 +16185,31 @@ export interface components {
             /** Format: uuid */
             vm: string;
         };
+        /** @description 리더가 TPM(PCR 10)으로 확인한 노드의 실행 기록(계획 170-2) */
+        ExecLogCheck: {
+            /**
+             * Format: int64
+             * @description 마지막으로 TPM과 맞은 때(유닉스 ms)
+             */
+            checked_at?: number;
+            /**
+             * Format: int64
+             * @description 확인한 기록의 줄 수
+             */
+            entries: number;
+            /** @description `verified`가 아닌 까닭(영어) */
+            reason?: string;
+            state: components["schemas"]["ExecLogState"];
+            /** @description 모르는 파일([`MAX_UNKNOWN_FILES`]개까지) */
+            unknown?: components["schemas"]["UnknownFile"][];
+            /**
+             * Format: int64
+             * @description 확인한 기록에서 리더가 찾은 모르는 파일의 수
+             */
+            unknown_total: number;
+        };
+        /** @enum {string} */
+        ExecLogState: "verified" | "mismatch" | "unanswered" | "unmeasured";
         /** @enum {string} */
         ExecWatchState: "off" | "active" | "blocked" | "unsupported" | "error";
         ExportVmRequest: {
@@ -26631,7 +26659,9 @@ export interface components {
             checked_at?: number;
             /** @description 확인한 EK의 지문 */
             ek_fingerprint?: string;
-            /** @description 실행 파일 감시(계획 170)의 노드 상태. 노드가 알리지 않았으면 없다. */
+            /** @description 리더가 TPM으로 확인한 실행 기록. 승인한 TPM이 없거나 감시가 꺼져 있으면 없다. */
+            exec_log?: components["schemas"]["ExecLogCheck"];
+            /** @description 실행 파일 감시(계획 170)의 노드 상태에 리더가 기록에서 찾은 모르는 파일을 더한 것. 노드가 알리지 않았으면 없다. */
             exec_watch?: components["schemas"]["NodeExecWatch"];
             /**
              * Format: uuid

@@ -36,7 +36,7 @@ import { NodeComponentsCard } from "@/nodes/NodeComponentsCard";
 import { NodeConfidentialCard } from "@/nodes/NodeConfidentialCard";
 import { ExecWatchCard } from "@/nodes/ExecWatchCard";
 import { NodeTrustCard } from "@/nodes/NodeTrustCard";
-import { HOST_TRUST_FEATURE } from "@/nodes/trust";
+import { EXEC_WATCH_FEATURE, HOST_TRUST_FEATURE, useNodeTrust } from "@/nodes/trust";
 import { useCapacity } from "@/physical/api";
 import { diskTotalText, nodeDisks } from "@/physical/disks";
 import { useTaskHref } from "@/tasks/taskLink";
@@ -85,6 +85,10 @@ export function useNodeTasks(node: Node) {
 export function NodeOverview({ node }: { node: Node }) {
   const { t } = useTranslation();
   const witness = node.spec.witness;
+  const watches = (node.status.features ?? []).includes(EXEC_WATCH_FEATURE);
+  const trust = useNodeTrust(node, !witness && watches);
+  // 서버의 뷰에는 노드가 알리지 않았지만 리더가 실행 기록에서 찾은 파일도 있다.
+  const watch = trust.data?.exec_watch ?? node.status.exec_watch;
   return (
     // 한 칸(1280px 아래·휴대폰)일 때의 차례: 사용 타일 → 최근 작업 → 할당 → 그 밖
     <DetailLayout
@@ -123,9 +127,9 @@ export function NodeOverview({ node }: { node: Node }) {
             </DetailSlot>
           )}
           {/* 실행 파일 감시(계획 170): 켜진 노드만 */}
-          {node.status.exec_watch && node.status.exec_watch.state !== "off" && (
+          {watch && (watch.state !== "off" || trust.data?.exec_log) && (
             <DetailSlot stack={2}>
-              <ExecWatchCard node={node} watch={node.status.exec_watch} />
+              <ExecWatchCard node={node} watch={watch} />
             </DetailSlot>
           )}
         </>

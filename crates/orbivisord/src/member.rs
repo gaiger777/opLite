@@ -858,6 +858,15 @@ impl Member {
         );
         let sdn_report = SdnReport::default();
         let ceph_source = Arc::new(CephPeerSource::new(cluster.clone(), node, ceph.clone()));
+        // 실행 기록(계획 170-2 `ReadExecLog`, Linux만): 리더가 PCR 10 quote와 함께 읽는다.
+        let exec_log: Option<Arc<dyn orbivisor_peer::ExecLogSource>> = cfg!(target_os = "linux")
+            .then(|| {
+                let net = config.checker_net();
+                Arc::new(crate::exec_log::ExecLog {
+                    attest: crate::attest::AttestEnv::new(&config.attest.tcti, &config.data_dir),
+                    env: crate::exec_watch::ExecEnv::new(&net.sys, &net.proc, &config.data_dir),
+                }) as Arc<dyn orbivisor_peer::ExecLogSource>
+            });
         // 토폴로지의 지금 값(계획 64 `ReadTopology`, Linux만): API와 다른 노드가 같은 읽기를 쓴다.
         let topology_source: Option<Arc<dyn orbivisor_peer::TopologySource>> =
             topology_watch.is_some().then(|| {
@@ -994,6 +1003,9 @@ impl Member {
         if let Some(source) = &hardware_source {
             service = service.with_hardware(source.clone());
         }
+        if let Some(source) = &exec_log {
+            service = service.with_exec_log(source.clone());
+        }
         if let Some(source) = &logs_source {
             service = service.with_logs(source.clone());
         }
@@ -1044,6 +1056,7 @@ impl Member {
             state.ai = ai.clone();
             state.topology = topology_source.clone();
             state.hardware = hardware_source.clone();
+            state.exec_log = exec_log.clone();
             state.node_logs = logs_source.clone();
             state.dpm_history = config.dpm_history();
             state.dpm_minute_secs = config.dpm_minute_secs();

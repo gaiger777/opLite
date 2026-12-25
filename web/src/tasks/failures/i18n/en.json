@@ -535,6 +535,10 @@
       "cause": "On a watched node, a file ran that is neither in a package signed by a trusted key nor approved. It can be a program you built yourself or a sign of an intrusion. The alert also fires when a node cannot watch.",
       "fix": "Check the path and first-seen time under Executable watch on the node page. Approve files you know; isolate and investigate the node otherwise. The alert clears when the list is empty."
     },
+    "node_exec_log_tampered": {
+      "cause": "The leader checked the node's kernel execution log against its TPM (PCR 10) and it does not match, or a node that was being checked has not sent its log for over 15 minutes. Someone with root access may have changed the log or the daemon to hide what ran. A node that switched kernels with kexec instead of rebooting does not match either.",
+      "fix": "See the reason under Executable watch on the node page. If kexec was used, reboot the node. Otherwise isolate the node and examine its disk and memory before rebooting (a reboot erases the log). The alert clears when the log matches again."
+    },
     "dhcp_failing": {
       "cause": "The node's built-in DHCP can't answer on one or more VM taps: it could not open the socket (permissions, kernel support, the tap went away, …). VMs on those NICs may not get their address by DHCP.",
       "fix": "See the built-in DHCP errors (tap and reason) on the node's Network tab. Restarting the VM recreates the tap and DHCP attaches again. If it persists, check orbivisord's log on the node. The alert clears when the errors go away."

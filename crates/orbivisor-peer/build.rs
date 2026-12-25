@@ -184,6 +184,12 @@ fn main() {
             "orbivisor_types::hardware::HardwareLive",
         ))
         .method(json(
+            "read_exec_log",
+            "ReadExecLog",
+            "crate::exec_log::ExecLogRequest",
+            "crate::exec_log::ExecLogReply",
+        ))
+        .method(json(
             "read_logs",
             "ReadLogs",
             "orbivisor_types::logs::NodeLogQuery",

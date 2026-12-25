@@ -69,7 +69,7 @@ impl ExecEnv {
         self.store.join("rpmdb.export")
     }
 
-    fn evidence(&self) -> PathBuf {
+    pub fn evidence(&self) -> PathBuf {
         self.store.join("evidence")
     }
 }
@@ -313,8 +313,8 @@ async fn output(program: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     Ok(out.stdout)
 }
 
-/// 노드에 있는 서명 키: rpm DB의 것과 이 제품의 것. 지원하지 않는 꼴(v4 RSA가 아님)은 뺀다.
-async fn read_keys(env: &ExecEnv) -> Vec<PgpKey> {
+/// 노드에 있는 서명 키의 글: rpm DB의 것과 이 제품의 것
+pub async fn key_blocks(env: &ExecEnv) -> Vec<String> {
     // 키가 하나도 없으면 rpm이 실패로 끝난다.
     let args = ["-q", "gpg-pubkey", "--qf", "%{DESCRIPTION}\\n"];
     let mut text = output(&env.rpm, &args)
@@ -322,9 +322,17 @@ async fn read_keys(env: &ExecEnv) -> Vec<PgpKey> {
         .map(|b| String::from_utf8_lossy(&b).into_owned())
         .unwrap_or_default();
     text.push_str(&std::fs::read_to_string(&env.key_file).unwrap_or_default());
+    text.split(KEY_BEGIN)
+        .skip(1)
+        .map(|block| format!("{KEY_BEGIN}{block}"))
+        .collect()
+}
+
+/// 노드에 있는 서명 키. 지원하지 않는 꼴(v4 RSA가 아님)은 뺀다.
+async fn read_keys(env: &ExecEnv) -> Vec<PgpKey> {
     let mut keys: Vec<PgpKey> = Vec::new();
-    for block in text.split(KEY_BEGIN).skip(1) {
-        match PgpKey::parse(&format!("{KEY_BEGIN}{block}")) {
+    for block in key_blocks(env).await {
+        match PgpKey::parse(&block) {
             Ok(k) if keys.iter().all(|o| o.fingerprint != k.fingerprint) => keys.push(k),
             Ok(_) => {}
             Err(e) => tracing::debug!(error = %e, "skipping an RPM signing key"),
@@ -393,14 +401,9 @@ async fn read_log(env: &ExecEnv, mem: &mut Memory, now: i64) -> Result<(), Failu
     .await
     .map_err(failed)?
     .map_err(failed)?;
-    for e in &log {
-        match e.sha256 {
-            Some(hash) if e.path != ima::BOOT_AGGREGATE => mem.see(hash, &e.path, now),
-            // 재는 동안 쓰던 파일은 커널이 해시한 줄을 따로 남긴다.
-            None if !e.violation => {
-                return Err(failed("the kernel does not measure files with SHA-256"));
-            }
-            _ => {}
+    for (i, e) in log.iter().enumerate() {
+        if !e.is_boot(i as u64) {
+            mem.see(e.hash, &e.label(), now);
         }
     }
     mem.entries = count;
@@ -722,6 +725,9 @@ mod tests {
         assert!(n.unknown().await.is_empty());
         n.want.approved.clear();
         assert_eq!(n.unknown().await, ["/tmp/a\\u{a}b"]);
+        // 첫 줄이 아닌 `boot_aggregate`는 파일이다.
+        n.ran([8; 32], ima::BOOT_AGGREGATE);
+        assert_eq!(n.unknown().await.len(), 2);
     }
 
     /// 업데이트로 옛 꾸러미가 DB에서 사라져도 이미 실행된 옛 파일은 통과한다 — 업데이트 직전에 실행돼 아직 판정하지 않은 것도,

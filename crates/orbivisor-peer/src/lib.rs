@@ -13,6 +13,7 @@ pub mod audit;
 pub mod ceph;
 mod client;
 mod codec;
+pub mod exec_log;
 #[cfg(feature = "fault-it")]
 pub mod fault;
 pub mod fence;
@@ -51,6 +52,7 @@ pub use ceph::{
     NodeDisksRequest,
 };
 pub use client::{ConsoleError, ConsoleReceiver, ConsoleSender, ConsoleStream, GrpcNetwork, Peers};
+pub use exec_log::{ExecLogReply, ExecLogRequest, ExecLogSource};
 pub use fence::{FenceSource, FenceStatusReply, FenceStatusRequest};
 pub use file_restore::{
     DownloadHead, DownloadPiece, DownloadStream, FileRestoreAnswer, FileRestoreCallRequest,

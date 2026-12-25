@@ -71,6 +71,8 @@ pub struct AppState {
     /// 이 노드 하드웨어의 지금 값(opld 하드웨어 수집기의 캐시, 계획 82 `ReadHardware`와 같은 것). 없으면(macOS·위트니스)
     /// 노드 하드웨어 응답이 `live_missing: unsupported`다.
     pub hardware: Option<Arc<dyn orbivisor_peer::HardwareSource>>,
+    /// 이 노드의 실행 기록 읽기(계획 170-2 `ReadExecLog`와 같은 것). 없으면 리더가 이 노드의 기록을 확인하지 못한다.
+    pub exec_log: Option<Arc<dyn orbivisor_peer::ExecLogSource>>,
     /// 이 노드의 journald 읽기(계획 138-1 `ReadLogs`와 같은 것). 없으면(macOS) 노드 로그가 409 `logs_unavailable`이다.
     pub node_logs: Option<Arc<dyn orbivisor_peer::NodeLogsSource>>,
     /// 로그 읽기의 사용자별 속도 제한(계획 138 — 노드·VM 로그가 함께)
@@ -229,6 +231,7 @@ impl AppState {
             guest: None,
             topology: None,
             hardware: None,
+            exec_log: None,
             node_logs: None,
             log_reads: Default::default(),
             pref_writes: Default::default(),

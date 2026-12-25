@@ -23,7 +23,12 @@ const WATCH: Watch = {
   ],
 };
 
-function open(watch: Watch, approved: Approved[] = [], as = ADMIN) {
+function open(
+  watch: Watch,
+  approved: Approved[] = [],
+  as = ADMIN,
+  extra: Partial<components["schemas"]["NodeTrustView"]> = {},
+) {
   server.use(
     http.get(apiUrl("/nodes/:key/trust"), () =>
       HttpResponse.json({
@@ -33,6 +38,7 @@ function open(watch: Watch, approved: Approved[] = [], as = ADMIN) {
         verdict: "unknown",
         pcrs: [],
         approved_files: approved,
+        ...extra,
       }),
     ),
   );
@@ -106,4 +112,19 @@ it("shows why a node is not watching, the rest of a long list, and no actions to
   expect(within(long).getByRole("note")).toHaveTextContent(/120,?000/);
   expect(within(long).queryByRole("checkbox")).not.toBeInTheDocument();
   expect(within(long).queryByRole("button")).not.toBeInTheDocument();
+});
+
+it("shows whether the log matches the TPM", async () => {
+  const hidden = { path: "/tmp/hidden", sha256: B, first_seen: 1_800_000_000_000 };
+  const clean: Watch = { state: "active", entries: 1000, unknown_total: 0 };
+  const { unmount } = open({ ...clean, unknown_total: 1, unknown: [hidden] }, [], ADMIN, {
+    exec_log: { state: "mismatch", reason: "the log was changed", entries: 3, unknown_total: 1 },
+  });
+  const card = await screen.findByRole("region", { name: "Executable watch" });
+  expect(within(card).getByText("/tmp/hidden")).toBeInTheDocument();
+  expect(await within(card).findByText("Execution log does not match the TPM")).toBeInTheDocument();
+  expect(within(card).getByText("the log was changed")).toBeInTheDocument();
+  unmount();
+  open(clean);
+  expect(await screen.findByText("Not checked with the TPM")).toBeInTheDocument();
 });

@@ -267,6 +267,7 @@ const ALERT_KINDS: Record<Exclude<AlertCondition["kind"], "all" | "any" | "not">
   hw_temperature: true,
   key_provider_unreachable: true,
   node_joined: true,
+  node_exec_log_tampered: true,
   node_link_down: true,
   node_lockdown_overridden: true,
   node_metric: true,

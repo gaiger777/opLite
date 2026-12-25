@@ -11,11 +11,11 @@ use aes::cipher::{BlockEncrypt, KeyInit};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use common::{Client, Env, WAIT, vm_request};
-use orbivisor_api::{HostTrustTicker, TrustTiming};
+use orbivisor_api::{ExecLogTicker, HostTrustTicker, TrustTiming};
 use orbivisor_types::attest::{hex, pcr_digest, public_key_pem, quote_bytes};
 use orbivisor_types::host_trust::{
-    Credential, DEFAULT_PCRS, NodeAttestation, NodeTrustSpec, NodeTrustStatus, TpmIdentity,
-    TrustVerdict,
+    Credential, DEFAULT_PCRS, ExecLogState, ExecWatchState, NodeAttestation, NodeExecWatch,
+    NodeTrustSpec, NodeTrustStatus, TpmIdentity, TrustVerdict,
 };
 use orbivisor_types::node::{HOST_TRUST, NodeSecurity, NodeSpec, TpmInfo};
 use orbivisor_types::vm::{VmPhase, VmSpec};
@@ -976,4 +976,423 @@ async fn executables_are_approved_by_hash() {
         (status, &err["code"]),
         (StatusCode::BAD_REQUEST, &json!("too_many_files"))
     );
+}
+
+/// 실행 기록을 내주는 가짜 노드(계획 170-2)
+#[derive(Default)]
+struct FakeLog(std::sync::Mutex<FakeKernel>);
+
+#[derive(Default)]
+struct FakeKernel {
+    tpm: Option<Tpm>,
+    log: Vec<u8>,
+    /// quote에 넣을 PCR 10. 없으면 `log`를 다시 계산한 값
+    pcr: Option<[u8; 32]>,
+    /// quote 뒤에 는 줄
+    late: Vec<u8>,
+    headers: Vec<Vec<u8>>,
+    /// 답하지 않는다.
+    down: bool,
+    /// 앞서 준 quote를 다시 쓴다.
+    replay: Option<NodeAttestation>,
+    /// 받은 요청의 (`from`, 새 nonce인지)
+    asked: Vec<(u64, bool)>,
+    /// 이어 받으려 하면 엉터리 기록을 준다.
+    junk_after_start: bool,
+    /// 한 답에 싣는 기록의 바이트 수
+    chunk: Option<usize>,
+}
+
+impl FakeLog {
+    fn with<T>(&self, f: impl FnOnce(&mut FakeKernel) -> T) -> T {
+        f(&mut self.0.lock().unwrap())
+    }
+
+    /// 커널이 파일 하나를 잰다.
+    fn ran(&self, hash: [u8; 32], path: &str) {
+        self.with(|k| k.log.extend(line(hash, path)));
+    }
+}
+
+/// `ima-sig` 틀의 기록 한 줄
+fn line(hash: [u8; 32], path: &str) -> Vec<u8> {
+    let hash = [b"sha256:\0", &hash[..]].concat();
+    let path = [path.as_bytes(), &[0]].concat();
+    let mut data = Vec::new();
+    for field in [&hash[..], &path, &[]] {
+        data.extend((field.len() as u32).to_le_bytes());
+        data.extend(field);
+    }
+    let mut out = 10u32.to_le_bytes().to_vec();
+    out.extend([7; 20]);
+    for field in [&b"ima-sig"[..], &data] {
+        out.extend((field.len() as u32).to_le_bytes());
+        out.extend(field);
+    }
+    out
+}
+
+fn replay(log: &[u8]) -> [u8; 32] {
+    let entries = orbivisor_types::ima::parse(log).unwrap();
+    entries.iter().fold([0; 32], orbivisor_types::ima::extend)
+}
+
+const ROCKY: &[u8] = include_bytes!("../../orbivisor-types/tests/fixtures/exec-watch/rocky.hdr");
+const ROCKY_KEY: &str = include_str!("../../orbivisor-types/tests/fixtures/exec-watch/rocky.asc");
+const ROCKY_FINGERPRINT: &str = "fc226859c0860bf0ddb95b085b106c736fedfc85";
+
+#[async_trait::async_trait]
+impl orbivisor_peer::ExecLogSource for FakeLog {
+    async fn read(
+        &self,
+        req: orbivisor_peer::ExecLogRequest,
+    ) -> Result<orbivisor_peer::ExecLogReply, String> {
+        self.with(|k| {
+            if k.down {
+                return Err("tpm2_quote failed".into());
+            }
+            k.asked.push((req.from, req.nonce.is_some()));
+            let quote = req.nonce.map(|nonce| {
+                if let Some(old) = &k.replay {
+                    return old.clone();
+                }
+                let pcr = k.pcr.unwrap_or_else(|| replay(&k.log));
+                let pcrs = BTreeMap::from([(10, hex(&pcr))]);
+                let tpm = k.tpm.as_ref().unwrap();
+                let bytes = quote_bytes(&unhex(&nonce), &[10], &pcr_digest(&pcrs, &[10]).unwrap());
+                let sig = tpm.key.sign(&tpm.rng, &bytes).unwrap();
+                NodeAttestation {
+                    ak_public: public_key_pem(tpm.key.public_key().as_ref()),
+                    nonce,
+                    quote: STANDARD.encode(&bytes),
+                    signature: STANDARD.encode(sig.as_ref()),
+                    pcrs,
+                    at: 1,
+                    identity: None,
+                    activation: None,
+                }
+            });
+            let log = [&k.log[..], &k.late].concat();
+            let rest = log.get(req.from as usize..).unwrap_or_default();
+            let mut part = &rest[..rest.len().min(k.chunk.unwrap_or(usize::MAX))];
+            if k.junk_after_start && req.from > 0 {
+                part = b"junk";
+            }
+            let new = |h: &&Vec<u8>| !req.have.contains(&hex(digest(&SHA256, h).as_ref()));
+            Ok(orbivisor_peer::ExecLogReply {
+                quote,
+                log: STANDARD.encode(part),
+                more_log: k.chunk.is_some() && part.len() < rest.len(),
+                headers: k
+                    .headers
+                    .iter()
+                    .filter(new)
+                    .map(|h| STANDARD.encode(h))
+                    .collect(),
+                next_header: None,
+                keys: vec![ROCKY_KEY.into()],
+            })
+        })
+    }
+}
+
+/// 승인된 노드, 켜진 감시, 실행 기록을 내주는 가짜 커널까지
+async fn exec_setup() -> (
+    Env,
+    Client,
+    HostTrustTicker,
+    ExecLogTicker,
+    std::sync::Arc<FakeLog>,
+    i64,
+) {
+    let fake = std::sync::Arc::new(FakeLog::default());
+    let source = fake.clone();
+    let env = Env::start_with_state(move |s| s.exec_log = Some(source)).await;
+    let admin = env.admin().await;
+    tpm_node(&env).await;
+    watch_state(&env, ExecWatchState::Active).await;
+    let body = json!({ "mode": "audit", "exec_watch_keys": [ROCKY_FINGERPRINT] });
+    let (status, body) = set_mode(&admin, body).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let ticker = ticker(&env);
+    let base = now_ms();
+    assert!(ticker.tick_at(base).await);
+    let tpm = Tpm::new();
+    enroll(&env, &ticker, &tpm, base).await;
+    let (status, view) = approve(&admin, true).await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    fake.with(|k| k.tpm = Some(tpm));
+    fake.ran([1; 32], "boot_aggregate");
+    let exec = ExecLogTicker::new(env.state.clone());
+    (env, admin, ticker, exec, fake, base)
+}
+
+async fn watch_state(env: &Env, state: ExecWatchState) {
+    let mut status = env
+        .cluster
+        .get::<NodeSpec>(env.node)
+        .unwrap()
+        .unwrap()
+        .status;
+    status.features.retain(|f| f != "exec-watch");
+    status.features.push("exec-watch".into());
+    status.exec_watch = Some(NodeExecWatch {
+        state,
+        ..Default::default()
+    });
+    env.cluster
+        .update_status::<NodeSpec>(env.node, &status)
+        .await
+        .unwrap();
+}
+
+fn packaged() -> [u8; 32] {
+    use orbivisor_types::rpm_header::{PgpKey, verify};
+    let keys = [PgpKey::parse(ROCKY_KEY).unwrap()];
+    verify(ROCKY, &keys).unwrap().digests[0]
+}
+
+/// 계획 170-2: 리더가 기록을 quote와 맞춰 확인하고, 노드가 숨긴 모르는 파일을 스스로 찾는다. 새 줄만 이어 받고, 승인하면 곧 사라진다.
+#[tokio::test]
+async fn the_leader_checks_the_execution_log() {
+    let (env, admin, _, mut exec, fake, base) = exec_setup().await;
+    fake.ran(packaged(), "/usr/bin/good");
+    fake.ran([9; 32], "/tmp/a\nb");
+    fake.with(|k| {
+        k.headers = vec![ROCKY.to_vec(), b"not a header".to_vec()];
+        k.chunk = Some(100);
+        k.late = line([8; 32], "/tmp/late");
+    });
+    exec.tick_at(base).await;
+    let log = trust(&env).exec_log.unwrap();
+    // quote 뒤에 는 줄은 아직 세지 않는다. 처음 본 모르는 파일은 한 번 더 확인한 뒤 알린다.
+    assert_eq!(
+        (log.state, log.entries),
+        (ExecLogState::Verified, 3),
+        "{log:?}"
+    );
+    assert_eq!((log.checked_at, log.unknown_total), (Some(base), 0));
+    let first = fake.with(|k| std::mem::take(&mut k.asked));
+    assert!(first.len() > 2 && first[0] == (0, true) && first[1..].iter().all(|a| !a.1));
+    let seen = fake.with(|k| k.log.len() as u64);
+    fake.with(|k| k.chunk = None);
+    exec.tick_at(base + 2 * MIN).await;
+    assert!(fake.with(|k| k.asked.is_empty()));
+    exec.tick_at(base + 3 * MIN).await;
+    assert_eq!(fake.with(|k| std::mem::take(&mut k.asked)), [(seen, true)]);
+    let log = trust(&env).exec_log.unwrap();
+    assert_eq!((log.unknown_total, log.unknown.len()), (1, 1), "{log:?}");
+    assert_eq!(log.unknown[0].path, "/tmp/a\\u{a}b");
+    assert_eq!(log.unknown[0].first_seen, base);
+    // 노드는 알리지 않았지만 뷰에는 보인다.
+    let (_, view) = admin.get("/nodes/node1/trust").await;
+    assert_eq!(view["exec_watch"]["unknown_total"], 1, "{view}");
+    assert_eq!(view["exec_watch"]["unknown"][0]["sha256"], "09".repeat(32));
+    assert_eq!(view["exec_log"]["state"], "verified");
+    // 리더가 바뀌어도 알린 것은 그대로 남는다.
+    exec = ExecLogTicker::new(env.state.clone());
+    exec.tick_at(base + 4 * MIN).await;
+    let again = trust(&env).exec_log.unwrap();
+    assert_eq!(again.unknown, log.unknown);
+    let files = json!({ "files": [{ "sha256": "09".repeat(32), "path": "/tmp/a" }] });
+    let (status, _) = admin.post("/nodes/node1/trust/files", files).await;
+    assert_eq!(status, StatusCode::OK);
+    exec.tick_at(base + 4 * MIN + 15_000).await;
+    assert_eq!(trust(&env).exec_log.unwrap().unknown_total, 0);
+    // 노드를 다시 켜면 기록이 짧아진다: 처음부터 다시 받는다.
+    fake.with(|k| (k.log, k.late) = (line([1; 32], "boot_aggregate"), Vec::new()));
+    exec.tick_at(base + 20 * MIN).await;
+    let log = trust(&env).exec_log.unwrap();
+    assert_eq!(
+        (log.state, log.entries),
+        (ExecLogState::Verified, 1),
+        "{log:?}"
+    );
+    // 감시를 끄면 결과도 없앤다.
+    let (status, _) = set_mode(&admin, json!({ "mode": "audit", "exec_watch_keys": [] })).await;
+    assert_eq!(status, StatusCode::OK);
+    exec.tick_at(base + 21 * MIN).await;
+    assert_eq!(trust(&env).exec_log, None);
+}
+
+/// 고치거나 지우거나 차례를 바꾼 기록, 다른 TPM, 다시 쓴 quote는 `mismatch`다. 바로잡히면 풀린다.
+#[tokio::test]
+async fn a_changed_execution_log_is_reported() {
+    let (env, _, _, mut exec, fake, base) = exec_setup().await;
+    fake.ran([2; 32], "/usr/bin/a");
+    fake.ran([3; 32], "/tmp/evil");
+    let honest = fake.with(|k| k.log.clone());
+    let pcr = replay(&honest);
+    exec.tick_at(base).await;
+    assert_eq!(trust(&env).exec_log.unwrap().state, ExecLogState::Verified);
+    let [a, b, evil] = [
+        line([1; 32], "boot_aggregate"),
+        line([2; 32], "/usr/bin/a"),
+        line([3; 32], "/tmp/evil"),
+    ];
+    let mut at = base + 10 * MIN;
+    let cases = [
+        ("removed", [&a[..], &b].concat()),
+        ("edited", [&a[..], &b, &line([4; 32], "/tmp/evil")].concat()),
+        ("reordered", [&a[..], &evil, &b].concat()),
+        ("cut", honest[..honest.len() - 1].to_vec()),
+        ("empty", Vec::new()),
+    ];
+    for (what, log) in cases {
+        fake.with(|k| (k.log, k.pcr) = (log, Some(pcr)));
+        // 이어 받는 것만 보면 앞부분을 고친 것을 모른다: 새 리더처럼 처음부터 본다.
+        exec = ExecLogTicker::new(env.state.clone());
+        exec.tick_at(at).await;
+        let got = trust(&env).exec_log.unwrap();
+        assert_eq!(got.state, ExecLogState::Mismatch, "{what}: {got:?}");
+        assert!(got.reason.is_some() && got.checked_at.is_some());
+        fake.with(|k| k.log = honest.clone());
+        at += MIN;
+        exec.tick_at(at).await;
+        let got = trust(&env).exec_log.unwrap();
+        assert_eq!((got.state, got.reason), (ExecLogState::Verified, None));
+        at += 10 * MIN;
+    }
+    // 앞서 맞던 quote를 다시 쓴다.
+    let source = env.state.exec_log.clone().unwrap();
+    let old = source
+        .read(orbivisor_peer::ExecLogRequest {
+            nonce: Some("ab".repeat(32)),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    fake.with(|k| k.replay = old.quote);
+    exec.tick_at(at).await;
+    let got = trust(&env).exec_log.unwrap();
+    assert!(got.reason.unwrap().contains("latest challenge"));
+    // 승인하지 않은 TPM
+    fake.with(|k| (k.replay, k.tpm) = (None, Some(Tpm::new())));
+    exec.tick_at(at + MIN).await;
+    let got = trust(&env).exec_log.unwrap();
+    assert_eq!(got.state, ExecLogState::Mismatch);
+    assert!(got.reason.unwrap().contains("approved TPM"));
+}
+
+/// 답하지 않는 노드는 15분 뒤에 알리고, 한 번 확인한 노드는 감시하지 않는다고 말해도 계속 본다. 커널이 이 TPM에 재지 않으면
+/// 처음에는 `unmeasured`, 재던 노드면 `mismatch`다.
+#[tokio::test]
+async fn a_silent_node_is_reported_after_the_grace() {
+    let (env, _, _, mut exec, fake, base) = exec_setup().await;
+    fake.with(|k| k.pcr = Some([0; 32]));
+    exec.tick_at(base).await;
+    let got = trust(&env).exec_log.unwrap();
+    assert_eq!(
+        (got.state, got.checked_at),
+        (ExecLogState::Unmeasured, None)
+    );
+    fake.with(|k| k.pcr = None);
+    exec.tick_at(base + MIN).await;
+    assert_eq!(trust(&env).exec_log.unwrap().state, ExecLogState::Verified);
+
+    watch_state(&env, ExecWatchState::Unsupported).await;
+    // 노드 상태를 쓰면서 quote가 지워지지 않았다: 판정은 그대로 `trusted`다.
+    assert_eq!(trust(&env).verdict, TrustVerdict::Trusted);
+    fake.with(|k| k.down = true);
+    let quiet = base + 11 * MIN;
+    exec.tick_at(quiet).await;
+    exec.tick_at(quiet + 14 * MIN).await;
+    assert_eq!(trust(&env).exec_log.unwrap().state, ExecLogState::Verified);
+    exec.tick_at(quiet + 16 * MIN).await;
+    let got = trust(&env).exec_log.unwrap();
+    assert_eq!(got.state, ExecLogState::Unanswered);
+    assert_eq!(got.reason.as_deref(), Some("tpm2_quote failed"));
+    fake.with(|k| (k.down, k.pcr) = (false, Some([0; 32])));
+    exec.tick_at(quiet + 18 * MIN).await;
+    let got = trust(&env).exec_log.unwrap();
+    assert_eq!(got.state, ExecLogState::Mismatch);
+    assert!(got.reason.unwrap().contains("no longer measures"));
+    fake.with(|k| k.pcr = None);
+    exec.tick_at(quiet + 20 * MIN).await;
+    assert_eq!(trust(&env).exec_log.unwrap().state, ExecLogState::Verified);
+}
+
+/// 보안 검토(계획 170-2): 노드의 root가 숨기려는 길 — 매번 처음부터 다시 받게 하기, `boot_aggregate`라는 이름, 다른 해시로 재기, 감시 상태
+/// 지우기, 같은 해시에 다른 경로 붙이기, 호스트 신뢰 판정 바꾸기.
+#[tokio::test]
+async fn a_rooted_node_cannot_hide_a_measured_file() {
+    let (env, admin, _, mut exec, fake, base) = exec_setup().await;
+    let mut other = line([5; 32], "/tmp/other-hash");
+    let at = other.windows(6).position(|w| w == b"sha256").unwrap();
+    other[at..at + 6].copy_from_slice(b"sm3xyz");
+    fake.ran([4; 32], "boot_aggregate");
+    fake.ran([9; 32], "/tmp/evil");
+    fake.with(|k| {
+        k.log.extend(other);
+        k.junk_after_start = true;
+    });
+    // 노드는 TPM이 없다고 하고 감시 상태를 지운다.
+    let mut status = env
+        .cluster
+        .get::<NodeSpec>(env.node)
+        .unwrap()
+        .unwrap()
+        .status;
+    exec.tick_at(base).await;
+    status.exec_watch = None;
+    status.security = None;
+    env.cluster
+        .update_status::<NodeSpec>(env.node, &status)
+        .await
+        .unwrap();
+    let mut t = env.cluster.get::<NodeTrustSpec>(env.node).unwrap().unwrap();
+    t.status.verdict = TrustVerdict::Unavailable;
+    env.cluster
+        .update_status::<NodeTrustSpec>(t.id, &t.status)
+        .await
+        .unwrap();
+    exec.tick_at(base + 3 * MIN).await;
+    let log = trust(&env).exec_log.unwrap();
+    assert_eq!(
+        (log.state, log.entries),
+        (ExecLogState::Verified, 4),
+        "{log:?}"
+    );
+    let paths: Vec<&str> = log.unknown.iter().map(|f| f.path.as_str()).collect();
+    assert_eq!(
+        paths,
+        [
+            "/tmp/evil",
+            "/tmp/other-hash (measured with sm3xyz, not sha256)",
+            "boot_aggregate"
+        ]
+    );
+    let (_, view) = admin.get("/nodes/node1/trust").await;
+    assert_eq!(view["exec_watch"]["unknown_total"], 3, "{view}");
+    // 노드가 붙인 이름은 리더가 확인한 이름을 이기지 못하고, 제어 문자와 해시가 아닌 줄은 걸러진다.
+    let file = |hash: String, path: &str| orbivisor_types::host_trust::UnknownFile {
+        path: path.into(),
+        sha256: hash,
+        first_seen: 1,
+    };
+    status.exec_watch = Some(NodeExecWatch {
+        state: ExecWatchState::Active,
+        unknown_total: 3,
+        unknown: vec![
+            file("09".repeat(32), "/usr/bin/ls"),
+            file("cc".repeat(32), "/x\u{1b}[2J"),
+            file("junk".into(), "/y"),
+        ],
+        ..Default::default()
+    });
+    env.cluster
+        .update_status::<NodeSpec>(env.node, &status)
+        .await
+        .unwrap();
+    let (_, view) = admin.get("/nodes/node1/trust").await;
+    let unknown = view["exec_watch"]["unknown"].as_array().unwrap();
+    assert_eq!(unknown.len(), 4, "{view}");
+    assert_eq!(unknown[0]["path"], "/tmp/evil");
+    assert_eq!(unknown[3]["path"], "/x\\u{1b}[2J");
+    // 어긋난 뒤에는 다시 맞을 때까지 옛 결과로 돌아가지 않는다.
+    fake.with(|k| k.pcr = Some([1; 32]));
+    exec.tick_at(base + 14 * MIN).await;
+    exec.tick_at(base + 14 * MIN + 15_000).await;
+    let got = trust(&env).exec_log.unwrap();
+    assert_eq!((got.state, got.unknown_total), (ExecLogState::Mismatch, 3));
 }

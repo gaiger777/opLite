@@ -1372,6 +1372,30 @@ impl Peers {
         }
     }
 
+    /// 노드 `node`(첫 링크 `addr`)의 실행 기록을 PCR 10 quote와 함께 읽는다(계획 170-2). 그 노드가 이 RPC를 모르면 None,
+    /// 읽지 못하면 `failed_precondition`이다.
+    pub async fn read_exec_log(
+        &self,
+        node: NodeId,
+        addr: &str,
+        timeout: Duration,
+        request: crate::exec_log::ExecLogRequest,
+    ) -> Result<Option<crate::exec_log::ExecLogReply>, Status> {
+        let reply = self
+            .send_bulk(addr, |mut client| {
+                let mut req = Request::new(request.clone());
+                req.set_timeout(timeout);
+                addressed(&mut req, Some(node));
+                async move { within(timeout, client.read_exec_log(req)).await }
+            })
+            .await;
+        match reply {
+            Ok(reply) => Ok(Some(reply.into_inner())),
+            Err(s) if s.code() == Code::Unimplemented => Ok(None),
+            Err(s) => Err(s),
+        }
+    }
+
     /// 노드 `node`(첫 링크 `addr`)의 로그를 읽는다(계획 138-1). 그 노드가 이 RPC를 모르거나 journald가 없으면 Unavailable,
     /// 묻지 못하면 Unreachable이다.
     pub async fn read_logs(

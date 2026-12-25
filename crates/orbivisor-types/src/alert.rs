@@ -579,6 +579,9 @@ pub enum AlertCondition {
     /// 노드에서 모르는 파일이 실행됨(계획 170 — 기능 `exec-watch`, 리더가 노드 상태 `exec_watch`로 평가, 대상 노드): 믿는 키로
     /// 서명된 꾸러미의 것도, 승인한 것도 아닌 파일이 있거나, 감시를 켰는데 노드가 감시하지 못함. 값 글은 파일이나 까닭.
     NodeUnknownExecutable,
+    /// 노드의 실행 기록이 TPM과 맞지 않거나, 확인하던 노드가 기록을 보내지 않음(계획 170-2 — 기능 `exec-watch`, 리더, 대상
+    /// 노드). 값 글은 까닭.
+    NodeExecLogTampered,
     /// 노드 내장 DHCP가 tap에 소켓을 열지 못함(계획 107 §5.3 — 기능 `kernel-ipam`, 리더가 노드 상태 `dhcp.errors`로 평가,
     /// 대상 노드): 그 tap의 게스트는 DHCP로 주소를 받지 못한다. 값 글은 tap과 까닭.
     DhcpFailing,
@@ -882,6 +885,7 @@ impl AlertCondition {
             Self::NodeUntrusted => "node_untrusted",
             Self::NodeTrustUnapproved => "node_trust_unapproved",
             Self::NodeUnknownExecutable => "node_unknown_executable",
+            Self::NodeExecLogTampered => "node_exec_log_tampered",
             Self::DhcpFailing => "dhcp_failing",
             Self::RecoveryCheckFailed => "recovery_check_failed",
             Self::NodeUnstable => "node_unstable",
@@ -1105,7 +1109,10 @@ impl AlertCondition {
                 .iter()
                 .any(|(_, t)| t.condition.is_exec_watch());
         }
-        matches!(self, Self::NodeUnknownExecutable)
+        matches!(
+            self,
+            Self::NodeUnknownExecutable | Self::NodeExecLogTampered
+        )
     }
 
     /// 계획 107 조건(기능 `kernel-ipam`)인지. 트리면 잎 가운데 하나라도
@@ -1228,6 +1235,7 @@ impl AlertCondition {
             | Self::NodeUntrusted
             | Self::NodeTrustUnapproved
             | Self::NodeUnknownExecutable
+            | Self::NodeExecLogTampered
             | Self::DhcpFailing
             | Self::RecoveryCheckFailed
             | Self::NodeUnstable
@@ -1291,6 +1299,7 @@ impl AlertCondition {
             | Self::NodeUntrusted
             | Self::NodeTrustUnapproved
             | Self::NodeUnknownExecutable
+            | Self::NodeExecLogTampered
             | Self::DhcpFailing
             | Self::NodeUnstable
             | Self::AuditChainBroken
@@ -2990,6 +2999,11 @@ pub fn default_safety_rules() -> Vec<(&'static str, AlertRuleSpec)> {
                 300,
             ),
         ),
+        // 계획 170-2: 실행 기록이 TPM과 맞지 않는 노드. 리더가 어긋남을 다시 받아 확인한 뒤에 적으므로 곧바로 울린다.
+        (
+            "default-node-exec-log-tampered",
+            rule(AlertCondition::NodeExecLogTampered, Severity::Critical, 0),
+        ),
         // 계획 107 §5.3: 내장 DHCP가 tap에 붙지 못한 노드(기능 `kernel-ipam` — 모든 노드가 알 때 깐다). VM이 켜지고 꺼지는
         // 사이의 잠깐 오류로 울리지 않게 5분 내내일 때.
         (
@@ -3326,6 +3340,12 @@ mod tests {
             .find(|(n, _)| *n == "default-node-unknown-executable")
             .unwrap();
         assert_eq!((spec.severity, spec.for_secs), (Severity::Warning, 300));
+        let c: AlertCondition =
+            serde_json::from_value(json!({ "kind": "node_exec_log_tampered" })).unwrap();
+        assert_eq!(c.kind(), "node_exec_log_tampered");
+        assert_eq!(c.evaluator(), Evaluator::Leader);
+        assert_eq!(c.subject_kind(), SubjectKind::Node);
+        assert!(c.is_exec_watch());
     }
 
     /// 계획 94-6: GPU 조건 다섯은 기능 `gpu`이고, Xid·ECC·온도는 노드가 GPU 표본으로, 사라짐·풀 다 참은 리더가 본다. 트리에
@@ -3474,7 +3494,7 @@ mod tests {
             );
             assert!(names.insert(*name));
         }
-        assert_eq!(rules.len(), 41);
+        assert_eq!(rules.len(), 42);
         assert_eq!(
             rules
                 .iter()

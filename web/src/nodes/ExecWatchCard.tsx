@@ -1,5 +1,5 @@
 // 노드 개요의 "실행 파일 감시" 카드(계획 170): 믿는 꾸러미의 것도 승인한 것도 아닌 파일(고른 것이나 모두를 해시로 승인), 승인한 파일
-// (거두기). 노드가 감시 상태를 알리고 꺼져 있지 않을 때만 그린다(부르는 쪽이 거른다). 막지 않는다 — 알리기만 한다.
+// (거두기). `watch`는 서버의 뷰가 더한 것이다(`NodeOverview`가 거르고 넘긴다). 막지 않는다 — 알리기만 한다.
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -33,6 +33,8 @@ export function ExecWatchCard({ node, watch }: { node: Node; watch: Watch }) {
   const [revoking, setRevoking] = useState<string | null>(null);
   const n = (key: string, values?: Record<string, unknown>) => t(`nodes.exec.${key}`, values);
 
+  const log = trust.data?.exec_log;
+  const broken = log?.state === "mismatch" || log?.state === "unanswered";
   const approved = trust.data?.approved_files ?? [];
   // 노드는 1분마다 다시 본다: 방금 승인한 것은 바로 뺀다.
   const done = new Set(approved.map((f) => f.sha256));
@@ -91,6 +93,18 @@ export function ExecWatchCard({ node, watch }: { node: Node; watch: Watch }) {
             <span className="min-w-0 break-words text-muted-foreground">{watch.reason}</span>
           )}
         </p>
+        {trust.data && (
+          <p className="flex min-w-0 flex-wrap items-center gap-2" data-exec-log={log?.state ?? ""}>
+            <StatusChip
+              tone={broken ? "danger" : log?.state === "verified" ? "success" : "neutral"}
+            >
+              {n(`log.${log?.state ?? "none"}`)}
+            </StatusChip>
+            <span className="min-w-0 break-keep text-muted-foreground">
+              {log?.reason ?? (log ? n("logHint") : n("logNone"))}
+            </span>
+          </p>
+        )}
         {watch.entries >= MANY_ENTRIES && (
           <p role="note" className="break-keep text-warning-fg">
             {n("manyEntries", { count: watch.entries })}
