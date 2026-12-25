@@ -420,6 +420,76 @@ async fn the_install_task_rechecks_the_files_and_runs_rpm_in_a_unit() {
     assert_eq!(apt.lines("rpm.calls").len(), calls);
 }
 
+/// 계획 169: 앞 판이 실어 온 RPM 서명 키가 있으면 그 키만 든 빈 rpm DB로 확인하고, 틀리면 시험도 설치도 하지 않는다. 키가 없는
+/// 판(서명 전)에서는 묻지 않는다.
+#[tokio::test]
+async fn a_package_that_the_installed_key_did_not_sign_is_refused() {
+    let apt = FakeApt::new();
+    // 준비를 다시 시키는 것은 실패한 노드뿐이라 실패로 시작한다.
+    apt.set("rpm.stderr", "error: Failed dependencies\n");
+    let env = env(&apt).await;
+    let admin = env.admin().await;
+    admin
+        .upload("/update-bundles", bundle::bundle(VERSION, b"package"))
+        .await;
+    let b = node_state(&admin, "failed").await;
+    assert!(apt.lines("rpmkeys.calls").is_empty());
+    std::fs::remove_file(apt.path("rpm.stderr")).unwrap();
+    let dir = env
+        .dir
+        .path()
+        .join("updates")
+        .join(b["id"].as_str().unwrap());
+    let prepare = async || {
+        let (status, _) = admin
+            .post(
+                &format!("/update-bundles/{VERSION}/actions/prepare"),
+                json!({}),
+            )
+            .await;
+        assert_eq!(status, StatusCode::ACCEPTED);
+    };
+
+    apt.set("RPM-GPG-KEY-orbivisor", "key");
+    apt.set("rpmkeys.bad", "Header SHA256 digest: OK\nno signature\n");
+    let tests = apt.lines("rpm.calls").len();
+    prepare().await;
+    let b = node_state(&admin, "failed").await;
+    let error = b["nodes"][0]["error"].as_str().unwrap();
+    assert!(
+        error.contains("is not signed with the package key") && error.contains("no signature"),
+        "{error}"
+    );
+    assert_eq!(apt.lines("rpm.calls").len(), tests);
+
+    std::fs::remove_file(apt.path("rpmkeys.bad")).unwrap();
+    prepare().await;
+    node_state(&admin, "ready").await;
+    let calls = apt.lines("rpmkeys.calls");
+    let [import, check] = &calls[calls.len() - 2..] else {
+        panic!("{calls:?}")
+    };
+    let key = apt.path("RPM-GPG-KEY-orbivisor");
+    assert!(
+        import.starts_with("--dbpath ")
+            && import.ends_with(&format!(" --import {}", key.display())),
+        "{import}"
+    );
+    assert!(
+        check.ends_with(&format!(
+            " --define _pkgverify_level all -Kv {}",
+            dir.join(RPM).display()
+        )),
+        "{check}"
+    );
+    // 임시 rpm DB를 남기지 않는다.
+    let left: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(left, [RPM]);
+}
+
 /// 도는 업그레이드가 쓰는 묶음은 지우지 못한다. 넷째 묶음은 받지 않는다.
 #[tokio::test]
 async fn bundles_in_use_stay_and_the_cluster_keeps_three() {

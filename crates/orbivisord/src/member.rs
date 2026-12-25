@@ -1437,6 +1437,7 @@ impl Member {
                     .clone()
                     .unwrap_or_else(|| Arc::new(Updates::new(config.updates.units_config()))),
                 rpm: config.updates.rpm.clone(),
+                rpm_key: orbivisor_api::RPM_KEY.into(),
                 os_release: "/etc/os-release".into(),
                 peers: Some(peers.clone()),
             }));

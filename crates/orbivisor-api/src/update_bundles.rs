@@ -711,13 +711,19 @@ async fn intact(path: &FsPath, package: &BundlePackage) -> bool {
 
 // ---- 노드에서 준비하고 깔기 ----
 
+/// 꾸러미가 싣는 RPM 서명 공개 키(계획 169, `packaging/rpm/build-rpm.sh`)
+pub const RPM_KEY: &str = "/usr/share/orbivisor/keys/RPM-GPG-KEY-orbivisor";
+
 /// 이 노드에 묶음을 준비하고 까는 것
 pub struct BundleInstaller {
     pub files: Arc<BundleFiles>,
     pub key: Option<[u8; 32]>,
     /// 일시 유닛을 띄우고 이어 보는 것(apt가 없는 노드에도 있다)
     pub units: Arc<Updates>,
+    /// `rpmkeys`는 이 옆의 것을 쓴다.
     pub rpm: PathBuf,
+    /// 지금 깔린 판의 꾸러미가 실어 온 RPM 서명 공개 키([`RPM_KEY`]). 없으면(서명 전의 판) RPM 서명을 보지 않는다.
+    pub rpm_key: PathBuf,
     pub os_release: PathBuf,
     pub peers: Option<Arc<Peers>>,
 }
@@ -899,8 +905,73 @@ impl BundleInstaller {
             .join(" ")
     }
 
-    /// 깔 수 있는지 시험한다(의존성·충돌·디스크). 네트워크에서 받지 않으므로 모자란 의존성은 여기서 이름과 함께 실패한다.
+    /// RPM의 서명을 이 판이 실어 온 키로만 확인한다(계획 169). 노드의 rpm DB에 있는 다른 키(배포판·EPEL)는 보지 않는다.
+    async fn check_signatures(&self, bundle: Uuid, plan: &Plan) -> Result<(), String> {
+        if plan.kind != PackageKind::Rpm || !self.rpm_key.exists() {
+            return Ok(());
+        }
+        let db = self
+            .files
+            .dir(bundle)
+            .join(format!(".rpmdb-{}", Uuid::new_v4()));
+        private_dir(&db)
+            .await
+            .map_err(|e| format!("cannot create {}: {e}", db.display()))?;
+        let checked = async {
+            self.rpmkeys(&db, &["--import".as_ref(), self.rpm_key.as_os_str()])
+                .await
+                .map_err(|e| format!("cannot read {}: {e}", self.rpm_key.display()))?;
+            for p in &plan.packages {
+                let file = self.files.path(bundle, p);
+                self.rpmkeys(
+                    &db,
+                    &[
+                        "--define".as_ref(),
+                        "_pkgverify_level all".as_ref(),
+                        "-Kv".as_ref(),
+                        file.as_os_str(),
+                    ],
+                )
+                .await
+                .map_err(|e| {
+                    format!(
+                        "{} is not signed with the package key of the installed version: {e}",
+                        p.file
+                    )
+                })?;
+            }
+            Ok(())
+        }
+        .await;
+        let _ = tokio::fs::remove_dir_all(&db).await;
+        checked
+    }
+
+    async fn rpmkeys(&self, db: &FsPath, args: &[&std::ffi::OsStr]) -> Result<(), String> {
+        let program = self.rpm.with_file_name("rpmkeys");
+        let run = tokio::process::Command::new(&program)
+            .arg("--dbpath")
+            .arg(db)
+            .args(args)
+            .env("LANG", "C")
+            .stdin(std::process::Stdio::null())
+            .kill_on_drop(true)
+            .output();
+        let out = tokio::time::timeout(TEST_TIMEOUT, run)
+            .await
+            .map_err(|_| "rpmkeys did not finish in time".to_string())?
+            .map_err(|e| format!("cannot run {}: {e}", program.display()))?;
+        if out.status.success() {
+            return Ok(());
+        }
+        // `-K`는 까닭을 표준 출력에 쓴다.
+        let text = [out.stdout, out.stderr].concat();
+        Err(tail(&String::from_utf8_lossy(&text), 10))
+    }
+
+    /// 깔 수 있는지 시험한다(서명·의존성·충돌·디스크). 네트워크에서 받지 않으므로 모자란 의존성은 여기서 이름과 함께 실패한다.
     async fn test_install(&self, bundle: Uuid, plan: &Plan) -> Result<(), String> {
+        self.check_signatures(bundle, plan).await?;
         let (program, args): (&FsPath, &[&str]) = match plan.kind {
             PackageKind::Rpm => (&self.rpm, &["-U", "--test", "--replacepkgs"]),
             PackageKind::Deb => (

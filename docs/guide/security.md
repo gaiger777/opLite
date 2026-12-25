@@ -482,6 +482,32 @@ agetty가 풀지 않게 두 번 적음), `/etc/issue.net`, sshd 드롭인 `/etc/
 `sshd -t`가 실패하면 드롭인을 지우고 sshd를 다시 읽지 않는다. Cockpit 로그인 화면은 `/etc/issue.net`을 따로 보이지 않는다(Cockpit의
 `[Session] Banner`는 범위 밖). 잠금 모드처럼 위트니스에도 놓는다.
 
+## RPM과 실행 파일 서명
+
+업데이트 묶음의 서명(Ed25519)과 따로, RPM 자체와 그 안의 파일마다 서명한다(계획 169). RPM은 GPG, 파일은 IMA 서명(ECDSA P-256)이고 공개 키는
+꾸러미가 `/usr/share/orbivisor/keys/`에 싣는다(`RPM-GPG-KEY-orbivisor`, `ima-orbivisor.der`).
+
+```bash
+rpm -qi orbivisor | grep Signature                                  # 깔린 꾸러미에 서명이 있는지
+sudo rpm --import RPM-GPG-KEY-orbivisor && rpmkeys -Kv orbivisor-<판>-1.el10.<arch>.rpm   # 손으로 깔기 전에
+rpm -q orbivisor --qf '[%{FILENAMES} %{FILESIGNATURES}\n]'          # 파일마다의 IMA 서명
+```
+
+- **업그레이드 때 확인.** 노드는 지금 깔린 판이 실어 온 공개 키로만 다음 판의 RPM을 확인한다. 노드의 rpm DB에 있는 다른 키(배포판·EPEL)로
+  서명한 것은 받지 않는다. 키를 싣지 않은 옛 판에서 올릴 때는 묶음 서명만 본다 — 키를 실은 판을 한 번 깔면 그 뒤로 강제된다.
+- **파일 서명으로 실행을 막지는 않는다.** 서명은 rpm DB에 남고, 커널의 IMA 정책은 바꾸지 않는다. deb에는 파일 서명이 없다(apt 색인 서명만).
+- 이 노드의 root는 막지 못한다: root는 키 파일과 rpm DB를 고칠 수 있다.
+
+**서명하는 쪽.** 빌드할 때 공개 키 둘이 든 폴더를 `ORBIVISOR_RPM_KEYS_DIR`로 준다(정식 빌드에는 꼭 필요). 서명은 비밀 키가 있는 다른 기계에서
+한 뒤 묶는다. 묶음 키와 RPM 키를 다른 곳에 두어야 하나가 새도 노드에 깔 수 없다.
+
+```bash
+ORBIVISOR_RPM_GPG_KEY_ID=<키> ORBIVISOR_IMA_KEY=ima.pem packaging/rpm/sign-rpm.sh orbivisor-<판>-1.el10.<arch>.rpm
+```
+
+**키 바꾸기.** ① 옛 키로 서명한 판 N에 옛 공개 키와 새 공개 키를 함께 싣는다(`RPM-GPG-KEY-orbivisor`에 이어 붙임). ② N+1부터 새 키로 서명한다.
+③ 그 뒤 판에서 옛 공개 키를 뺀다. N을 건너뛴 노드는 N+1을 거절하므로 N을 먼저 깐다.
+
 ## SBOM(소프트웨어 구성 목록)
 
 계획 127. 패키지(deb·RPM)는 자기 SBOM을 `/usr/share/orbivisor/sbom/`에 싣는다(계획 153) — `orbivisord`·`orbivisorctl`·

@@ -264,7 +264,7 @@ pub use tasks::sdn::update_sdn as update_sdn_status;
 pub use tasks::sdn::{ensure_ovn_ca, ensure_ovn_tls, make_ovn_ca, remove_node_key_copy};
 pub use tasks::{TaskRunner, TaskRunnerConfig};
 pub use telemetry::{TelemetryConfig, TelemetryReporter};
-pub use update_bundles::{BundleFiles, BundleInstaller};
+pub use update_bundles::{BundleFiles, BundleInstaller, RPM_KEY};
 pub use updates::{AUTH_FILE, KEYRING, UpdateAgent, Updates, UpdatesConfig};
 pub use vip::{VipAgent, VipAgentConfig, VipManager, VipManagerConfig};
 pub use vm_exports::ExportFiles;

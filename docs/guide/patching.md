@@ -101,12 +101,15 @@ orbivisorctl cluster upgrade delete-bundle 0.2.0
 - 올리기·지우기·시작은 클러스터 관리자만 하고 감사 기록에 남는다(올리기는 목록의 SHA-256도).
 - 확인 키는 권고 파일과 같다: 빌드에 박힌 릴리스 키, 또는 노드마다 `[security] advisory_public_key`. 키가 없으면 올릴 수 없고, 서명을
   무시하는 길은 없다.
+- **RPM 서명도 본다(계획 169).** 노드에 깔린 판이 서명 공개 키를 싣고 있으면 다음 판의 RPM이 그 키로 서명됐는지 준비와 설치 직전에
+  확인하고, 아니면 "is not signed with the package key of the installed version"으로 실패한다. 키를 싣지 않은 옛 판에서는 묶음 서명만 본다.
 - 이 기능을 모르는 옛 노드가 있으면 **409** `cluster_upgrading`이다. 이 기능이 든 첫 판까지는 지금까지의 방법으로 올린다.
 - 커널·QEMU 같은 OS 패키지는 들어 있지 않다. 다시 켜기 "자동"은 데몬만 다시 켠다.
 
 파일을 만드는 쪽은 el10에서 `packaging/rpm/build-rpm.sh <판> <out>`, Debian에서 `packaging/deb/build-deb.sh <판> <out>`으로 패키지를 만들고(정식 빌드는
 [SBOM](security.md#sbom소프트웨어-구성-목록)도)
-`NOTES="바뀐 점" ORBIVISOR_TOOLS_KEY=<비밀 키.pem> scripts/update-bundle.sh <판> <out> <패키지>…`로 묶는다. 처음 RPM으로 까는 노드는
+`NOTES="바뀐 점" ORBIVISOR_TOOLS_KEY=<비밀 키.pem> scripts/update-bundle.sh <판> <out> <패키지>…`로 묶는다. RPM은 묶기 전에
+[서명](security.md#rpm과-실행-파일-서명)한다. 처음 RPM으로 까는 노드는
 `dnf install ./orbivisor-<판>-1.el10.<arch>.rpm` 뒤 설정을 쓰고 `systemctl enable --now orbivisord`로 켠다.
 
 ## QEMU 올리기

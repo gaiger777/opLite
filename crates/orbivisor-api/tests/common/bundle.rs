@@ -62,6 +62,13 @@ pub fn bundle(version: &str, data: &[u8]) -> Vec<u8> {
         .finish()
 }
 
+/// 가짜 `rpmkeys`: 인자를 `rpmkeys.calls`에 더하고, `-K`는 `rpmkeys.bad`가 있으면 그것을 내고 실패한다.
+const FAKE_RPMKEYS: &str = r#"#!/bin/sh
+d=$(dirname "$0")
+echo "$*" >> "$d/rpmkeys.calls"
+case "$*" in *-Kv*) if [ -f "$d/rpmkeys.bad" ]; then cat "$d/rpmkeys.bad"; exit 1; fi ;; esac
+"#;
+
 /// 가짜 `rpm`: 인자를 `rpm.calls`에 더하고, `rpm.stderr`가 있으면 그것을 내고 실패한다.
 const FAKE_RPM: &str = r#"#!/bin/sh
 d=$(dirname "$0")
@@ -76,6 +83,7 @@ pub fn installer(
 ) -> Arc<BundleInstaller> {
     let rpm: PathBuf = apt.path("rpm");
     write_script(&rpm, FAKE_RPM);
+    write_script(&apt.path("rpmkeys"), FAKE_RPMKEYS);
     apt.set(
         "os-release",
         "ID=\"rocky\"\nID_LIKE=\"rhel centos fedora\"\nVERSION_ID=\"10.3\"\n",
@@ -85,6 +93,7 @@ pub fn installer(
         key: Some(public()),
         units: Arc::new(Updates::new(apt.config())),
         rpm,
+        rpm_key: apt.path("RPM-GPG-KEY-orbivisor"),
         os_release: apt.path("os-release"),
         peers,
     })
