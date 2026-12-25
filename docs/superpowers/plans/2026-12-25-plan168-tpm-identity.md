@@ -25,3 +25,15 @@ Task마다 커밋한다. 시험은 svc01에서 돌린다(GitHub CI를 시작하�
 
 **놓치기 쉬운 것(시험을 둔다):** 옛 노드가 섞인 업그레이드 도중의 판정, TPM을 비운 뒤(EK·AK 바뀜), credential을 받은 뒤 challenge가 바뀜,
 리더가 바뀜, 인증서가 없는 TPM.
+
+## 실행 후 기록 (2026-12-26)
+
+- 커밋 `4de78b25`(구현), `8496d714`(아래 결함), `main` 병합. 전체 시험은 svc01·svc02에 나눠 모두 통과(GitHub CI는 시작하지 않음).
+- **찾은 결함**: 호스트 신뢰를 껐다 켠 직후 승인하면 모드가 꺼지기 전의 옛 challenge에 답한 quote와 옛 키 증명으로 통과했다. 이제 challenge가
+  12분(묻는 간격 + 답을 기다리는 시간)보다 오래되면 409 `no_fresh_quote`. 시험 `an_old_quote_is_not_approved`.
+- 실험실(0.1.10 → 0.1.11, `swtpm`, svc01만 시험 CA로 만든 P-256 EK 인증서):
+  - 앞에 승인한 두 노드가 업그레이드 뒤에도 `trusted`로 남고, 조작 없이 키가 증명됨(challenge 두 번 안).
+  - 제조사를 모르는 TPM: 승인이 409 `tpm_unverified`, `--accept-unverified-tpm`이면 승인됨.
+  - CA를 넣으면 svc01은 `verified`로 바로 승인됨. 인증서가 없는 svc02는 까닭이 "the TPM has no ECC P-256 EK certificate"로 바뀜.
+  - 제조사 확인 필수: 이미 승인한 svc02는 `trusted`로 남고, 거둔 뒤 다시 승인하면 받아들임을 줘도 409 `tpm_cert_required`.
+- 확인하지 못한 것: 실제 제조사의 EK 인증서(장비 없음).
