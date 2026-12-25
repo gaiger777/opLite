@@ -789,6 +789,18 @@ pub fn usage_owner(
         })
 }
 
+/// NFS 풀을 마운트하는 중이라 아직 준비되지 않았다고 노드가 알리는 말
+pub const POOL_MOUNT_IN_PROGRESS: &str = "mount in progress";
+
+/// 노드가 풀의 첫 확인을 아직 끝내지 않았는지: 상태를 알리지 않았거나 마운트하는 중. 새 풀은 잠깐 이렇다. 오류를 알린
+/// 풀은 아니다.
+pub fn pool_check_pending(pool: &StoragePool, node: &Node) -> bool {
+    !node.spec.witness
+        && pool_listed_on(pool, node.id)
+        && pool_state_on(pool, node)
+            .is_none_or(|s| !s.ready && s.error.as_deref() == Some(POOL_MOUNT_IN_PROGRESS))
+}
+
 /// 노드에서 풀이 준비되지 않은 이유. 노드가 알린 오류이고, 상태를 아직 알리지 않았으면 그렇게 적는다.
 pub fn pool_error_on(pool: &StoragePool, node: &Node) -> String {
     if node.spec.witness {

@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path as FsPath, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::body::Body;
 use axum::extract::{Path, State};
@@ -23,13 +24,14 @@ use orbivisor_types::snapshot::SnapshotSpec;
 use orbivisor_types::storage::{
     PoolBackend, SourceFormat, StoragePool, StoragePoolSpec, Volume, VolumeContent, VolumePhase,
     VolumeSnapshotSpec, VolumeSnapshotState, VolumeSpec, default_pool_format, is_shared,
-    pool_error_on, pool_formats, pool_holds_isos, pool_is_block, pool_kind_supports_snapshots,
-    pool_listed_on, pool_usable_on, set_image,
+    pool_check_pending, pool_error_on, pool_formats, pool_holds_isos, pool_is_block,
+    pool_kind_supports_snapshots, pool_listed_on, pool_usable_on, set_image,
 };
 use orbivisor_types::task::{Task, TaskOp, TaskSpec, TaskStatus};
 use orbivisor_types::vm::{PowerState, Vm, VmPhase, VmSpec};
 use serde::Deserialize;
 use tokio::io::AsyncWriteExt;
+use tokio::time::Instant;
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
@@ -73,6 +75,38 @@ pub(crate) fn pool_node(state: &AppState, pool: &StoragePool) -> Result<Uuid, Ap
             format!("storage pool {:?} is not ready on any node", pool.name),
         )
     })
+}
+
+/// 노드가 새 풀의 첫 확인을 끝내기를 기다리는 시간
+const POOL_CHECK_WAIT: Duration = Duration::from_secs(10);
+
+/// `check`가 409 `pool_unavailable`인데 온라인 노드가 풀 `pool`의 첫 확인을 아직 끝내지 않았으면(막 만든 풀) 끝날 때까지
+/// ([`POOL_CHECK_WAIT`]까지) 기다려 다시 확인한다. 노드가 오류를 알렸으면 기다리지 않는다.
+pub(crate) async fn once_pool_checked<T>(
+    state: &AppState,
+    pool: &str,
+    check: impl Fn() -> Result<T, ApiError>,
+) -> Result<T, ApiError> {
+    let deadline = Instant::now() + POOL_CHECK_WAIT;
+    loop {
+        let result = check();
+        let unavailable = result.as_ref().is_err_and(|e| e.code == "pool_unavailable");
+        if !unavailable || Instant::now() >= deadline || !check_pending(&state.cluster, pool)? {
+            return result;
+        }
+        drop(result);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+fn check_pending(cluster: &Cluster, pool: &str) -> Result<bool, ClusterError> {
+    let Some(pool) = cluster.get_by_name::<StoragePoolSpec>(pool)? else {
+        return Ok(false);
+    };
+    let (_, nodes) = cluster.list::<NodeSpec>()?;
+    Ok(nodes
+        .iter()
+        .any(|n| n.status.online && pool_check_pending(&pool, n)))
 }
 
 /// 풀을 쓸 수 있는 온라인 노드: `prefer`가 그런 노드면 그 노드, 아니면 id가 가장 작은 노드.
@@ -413,7 +447,10 @@ pub async fn create_volume(
         source,
     } = req;
     let mut req = CreateRequest { name, labels, spec };
-    let (_, mut node) = check_new_volume(&state, &principal, &req)?;
+    let (_, mut node) = once_pool_checked(&state, &req.spec.pool, || {
+        check_new_volume(&state, &principal, &req)
+    })
+    .await?;
     // 울타리 토큰(계획 88)이 만드는 볼륨은 울타리 레이블을 가지고, 출처도 울타리 안이어야 한다.
     let fence = crate::fence::of(&state, &principal)?;
     crate::fence::label_new(fence.as_ref(), &mut req.labels)?;
@@ -508,7 +545,8 @@ pub async fn check_import(
     q: &ImportQuery,
     size: u64,
 ) -> Result<(StoragePool, ImageFormat), ApiError> {
-    let (pool, format) = check_import_target(state, principal, q)?;
+    let (pool, format) =
+        once_pool_checked(state, &q.pool, || check_import_target(state, principal, q)).await?;
     check_upload_space(state, size).await?;
     Ok((pool, format))
 }
@@ -814,7 +852,7 @@ pub(crate) async fn start_download(
             format!("volume {name:?} already exists"),
         ));
     }
-    let node = pool_node(state, pool)?;
+    let node = once_pool_checked(state, &pool.name, || pool_node(state, pool)).await?;
     let mut volume: Volume = Resource::new(
         name,
         VolumeSpec {

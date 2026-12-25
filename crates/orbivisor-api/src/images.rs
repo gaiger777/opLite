@@ -32,8 +32,8 @@ use crate::resources::{List, check_name};
 use crate::state::AppState;
 use crate::vms::crypt_password;
 use crate::volumes::{
-    DownloadCheck, check_volume_name, find_pool, new_volume_format, pool_node, redact_url,
-    start_download,
+    DownloadCheck, check_volume_name, find_pool, new_volume_format, once_pool_checked, pool_node,
+    redact_url, start_download,
 };
 
 /// 목록의 카탈로그 항목: 이미지와 출처, 이미 받은 볼륨
@@ -403,7 +403,7 @@ pub async fn download_catalog_image(
     let arch = match req.arch {
         Some(arch) => arch,
         None => {
-            let node = pool_node(&state, &pool)?;
+            let node = once_pool_checked(&state, &pool.name, || pool_node(&state, &pool)).await?;
             state
                 .cluster
                 .get::<NodeSpec>(node)?

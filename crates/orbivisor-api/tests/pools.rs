@@ -576,6 +576,53 @@ async fn other_node(env: &Env, name: &str, online: bool, pools: &[&str]) -> Uuid
     node.id
 }
 
+/// 막 만든 풀은 노드가 첫 확인을 끝낼 때까지 기다려 볼륨을 만들고 받는다(NFS를 마운트하는 동안도). 노드가 오류를 알렸으면
+/// 기다리지 않고 409다.
+#[tokio::test]
+async fn volumes_wait_for_the_first_check_of_a_new_pool() {
+    let mut env = Env::start().await;
+    env.stop_runner().await;
+    let admin = env.admin().await;
+    for name in ["a", "b", "c", "bad"] {
+        let backend =
+            json!({ "kind": "nfs", "server": "nas.lan", "export": format!("/srv/{name}") });
+        let (status, body) = admin.post("/storage-pools", pool(name, backend)).await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+    }
+    let create = |pool: &str| {
+        json!({ "name": format!("v-{pool}"),
+            "spec": { "pool": pool, "size_bytes": 1 << 20, "format": "qcow2" } })
+    };
+    let failed = |error: &str| PoolState {
+        ready: false,
+        error: Some(error.into()),
+        ..Default::default()
+    };
+    let ready_soon = async |pool: &str| {
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        env.pool_ready(pool).await;
+    };
+
+    let ((status, task), ()) = tokio::join!(admin.post("/volumes", create("a")), ready_soon("a"));
+    assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+
+    let download = json!({ "name": "d", "pool": "b", "url": "http://127.0.0.1:9/x.img" });
+    let ((status, task), ()) =
+        tokio::join!(admin.post("/volumes/download", download), ready_soon("b"));
+    assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+
+    common::set_pool_state(&env.cluster, env.node, "c", failed("mount in progress")).await;
+    let ((status, task), ()) = tokio::join!(admin.post("/volumes", create("c")), ready_soon("c"));
+    assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+
+    common::set_pool_state(&env.cluster, env.node, "bad", failed("no such export")).await;
+    let started = std::time::Instant::now();
+    let (status, body) = admin.post("/volumes", create("bad")).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "pool_unavailable");
+    assert!(started.elapsed() < std::time::Duration::from_secs(5));
+}
+
 /// 볼륨 파일 작업을 맡은 노드는 이 노드에서 풀이 준비됐으면 이 노드, 아니면 풀이 준비된 온라인
 /// 노드다(디렉터리 풀은 상태를 아직 알리지 않은 노드도 쓸 수 있다고 본다). 공유가 아닌 풀의 볼륨은 파일이 있는 노드에서 지운다.
 #[tokio::test]

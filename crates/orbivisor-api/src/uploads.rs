@@ -45,7 +45,7 @@ use crate::state::AppState;
 use crate::tasks::create_task;
 use crate::volumes::{
     ImportQuery, UPLOAD_RESERVE_BYTES, UploadGuard, check_import_target, check_space,
-    content_length, find_pool,
+    content_length, find_pool, once_pool_checked,
 };
 
 /// 웹이 보낼 조각 크기(권하는 값)
@@ -680,7 +680,10 @@ pub async fn create_upload(
         content: req.content,
         image: req.image,
     };
-    let (pool, format) = check_import_target(&state, &principal, &q)?;
+    let (pool, format) = once_pool_checked(&state, &q.pool, || {
+        check_import_target(&state, &principal, &q)
+    })
+    .await?;
     let sessions = sessions_dir(&state.upload_dir);
     tokio::fs::create_dir_all(&sessions)
         .await
@@ -1038,7 +1041,10 @@ pub async fn complete_upload(
         content: u.content,
         image: u.image,
     };
-    let (pool, format) = check_import_target(&state, &principal, &q)?;
+    let (pool, format) = once_pool_checked(&state, &q.pool, || {
+        check_import_target(&state, &principal, &q)
+    })
+    .await?;
     let mut volume: Volume = Resource::new(
         q.name,
         VolumeSpec {

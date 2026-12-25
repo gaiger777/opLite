@@ -26,8 +26,8 @@ use orbivisor_types::node::{
 };
 use orbivisor_types::resource::Kind;
 use orbivisor_types::storage::{
-    IscsiChap, IscsiTarget, PoolBackend, StoragePool, StoragePoolSpec, USAGE_MIN_CHANGE,
-    VolumeSpec, is_shared,
+    IscsiChap, IscsiTarget, POOL_MOUNT_IN_PROGRESS, PoolBackend, StoragePool, StoragePoolSpec,
+    USAGE_MIN_CHANGE, VolumeSpec, is_shared,
 };
 use orbivisor_types::vm::{VmPhase, VmSpec};
 use tokio::sync::{Notify, oneshot};
@@ -76,7 +76,6 @@ const ISCSI_AUTH_FAILED: i32 = 24;
 const INITIATOR_NAME_FILE: &str = "/etc/iscsi/initiatorname.iscsi";
 const NFS_NOT_RESPONDING: &str = "nfs server not responding";
 const DIR_NOT_RESPONDING: &str = "pool directory not responding";
-const MOUNT_IN_PROGRESS: &str = "mount in progress";
 /// 마운트에 실패한 뒤 다시 시도하기까지 처음 기다리는 시간. 실패할 때마다 두 배로 늘린다.
 const MOUNT_BACKOFF_INITIAL: Duration = Duration::from_secs(15);
 const MOUNT_BACKOFF_MAX: Duration = Duration::from_secs(300);
@@ -1322,7 +1321,7 @@ impl Pools {
         let dir = self.mount_root.join(pool.id.to_string());
         // 언마운트 중이면 mountinfo에 아직 보여도 곧 풀린다. 끝난 뒤에 다시 마운트한다.
         if self.unmounting.contains(&dir) {
-            return Step::State(not_ready(pool.id, MOUNT_IN_PROGRESS.into()));
+            return Step::State(not_ready(pool.id, POOL_MOUNT_IN_PROGRESS.into()));
         }
         if mounted.contains(&dir) {
             self.backoff.remove(&pool.id);
@@ -1344,7 +1343,7 @@ impl Pools {
             return Step::State(not_ready(pool.id, error));
         }
         if self.mounting.contains(&pool.id) {
-            return Step::State(not_ready(pool.id, MOUNT_IN_PROGRESS.into()));
+            return Step::State(not_ready(pool.id, POOL_MOUNT_IN_PROGRESS.into()));
         }
         if let Some(backoff) = self.backoff.get(&pool.id)
             && Instant::now() < backoff.until
@@ -1372,7 +1371,7 @@ impl Pools {
             finished.lock().unwrap().push(Finished::Mount(id, result));
             done.notify_one();
         });
-        Step::State(not_ready(pool.id, MOUNT_IN_PROGRESS.into()))
+        Step::State(not_ready(pool.id, POOL_MOUNT_IN_PROGRESS.into()))
     }
 
     /// 준비된 로컬 dir 풀마다 풀 디렉터리 아래 자료 크기를 [`DATA_EVERY`]마다 따로(blocking 작업) 잰다. 끝난 재기를 거두고
@@ -3948,7 +3947,7 @@ mod tests {
         s.pools.tick().await.unwrap();
         let state = &s.states()["nas"];
         assert!(!state.ready);
-        assert_eq!(state.error.as_deref(), Some(MOUNT_IN_PROGRESS));
+        assert_eq!(state.error.as_deref(), Some(POOL_MOUNT_IN_PROGRESS));
         s.cluster.shutdown().await.unwrap();
     }
 
