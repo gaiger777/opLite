@@ -8,6 +8,7 @@ import { useList } from "@/api/live";
 import type { Snapshot, Vm } from "@/api/types";
 import { useVmCan } from "@/auth/usePermissions";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { ConsistencyBadge } from "@/components/ConsistencyBadge";
 import { ListPending } from "@/components/ListPending";
 import { ReasonButton, ReasonList } from "@/components/Reason";
 import { TableMessage } from "@/components/TableMessage";
@@ -230,7 +231,10 @@ export function VmSnapshots({ vm }: { vm: Vm }) {
                   {!ready ? (
                     <Badge variant="secondary">{t("snapshots.pending")}</Badge>
                   ) : snapshot.status.created_at !== null ? (
-                    formatTime(new Date(snapshot.status.created_at * 1000), i18n.language)
+                    <>
+                      {formatTime(new Date(snapshot.status.created_at * 1000), i18n.language)}
+                      <ConsistencyBadge value={snapshot.status.consistency} />
+                    </>
                   ) : (
                     "—"
                   )}

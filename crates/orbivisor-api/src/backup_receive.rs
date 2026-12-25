@@ -456,6 +456,7 @@ pub async fn receive_backup(
         locked_until: None,
         suspicion: None,
         boot_check: None,
+        consistency: None,
     };
     // 그사이 같은 이름이 생겼으면 저장소가 거부한다(409 name_taken).
     state.cluster.create(&backup).await?;

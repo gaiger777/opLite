@@ -148,6 +148,7 @@ async fn ready_snapshot(env: &Env, admin: &Client, vm: &str, name: &str) -> Uuid
         created_at: Some(1),
         vmstate_bytes: None,
         tpm_node: None,
+        consistency: None,
     };
     env.cluster
         .update_status::<SnapshotSpec>(id, &status)

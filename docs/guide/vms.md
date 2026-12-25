@@ -746,10 +746,15 @@ channel; turn on guest_agent and restart the VM`) 에이전트가 답하지 않�
 복제](ha.md#로컬-디스크-복제와-ha) 회차가 시점을 고정하는 순간 바로 앞에서 `guest-fsfreeze-freeze`, 바로 뒤에서 `thaw`를
 보낸다(전송 내내 얼리지 않는다) — 그 시점은 crash-consistent가 아니라 파일 시스템이 일관된 시점이다(Windows는 VSS).
 
-- 얼리지 못하면(에이전트 없음, 10초 시간 초과, 오류) Task를 실패시키지 않고 경고 `guest agent did not freeze file systems
+- 모든 디스크의 시점은 늘 같다: qcow2는 한 transaction으로, **블록 스냅샷 디스크**(LVM-thin·ZFS·RBD·공유 LVM)는 VM을 잠깐 멈추고
+  저장소로 찍는다. 블록 디스크는 멈추기 **전에** 얼리고(게스트 훅 포함) 이어서 실행한 뒤에 녹인다(계획 160). 훅은 VM이 도는 동안 돌므로
+  멈추는 시간은 늘지 않는다.
+- 스냅샷·백업의 상태 `consistency`가 결과를 적는다(웹은 만든 시각 옆 배지): `app`(게스트의 얼리기 훅이 모두 성공한 뒤 얼림),
+  `file-system`(얼림), `crash`(못 얼림 — 전원이 끊긴 것과 같음). 꺼진 VM·메모리 스냅샷·계획 160 전의 것에는 없다. DB는
+  [데이터베이스 VM](guest-tools.md#데이터베이스-vm)을 본다.
+- 얼리지 못하면(에이전트 없음, 75초 시간 초과, 훅 실패, 오류) Task를 실패시키지 않고 경고 `guest agent did not freeze file systems
   (…); the snapshot is crash-consistent`를 남긴다.
-- **블록 스냅샷 디스크**(LVM-thin·ZFS·RBD·공유 LVM)의 스냅샷은 VM을 잠깐 멈추고 저장소로 찍으므로 얼리지 않는다(멈춘 게스트의
-  에이전트는 답하지 않음) — 경고 `… (lvm-thin disks are snapshotted with the VM paused); the snapshot is crash-consistent`.
+- `post-thaw` 훅이 실패하면 스냅샷은 성공이고 경고 `guest post-thaw hooks failed (…); check the application in the guest`가 남는다.
 - 녹이기는 실패해도 다시 해 보고, orbivisord가 그사이 죽어도 다시 붙을 때 표시 파일(`{run_dir}/vm/{id}/fsfrozen`)을 보고
   녹인다.
 - 메모리 스냅샷은 얼리지 않는다(메모리째 담는다).

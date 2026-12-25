@@ -518,3 +518,5 @@
 1 67eac41639b3d7a8ff6686a4c06695f9897f05039b335f85e2c75bc697a45263
 # 계획 158: HA 게스트 감시의 mode(모든 노드가 기능 guest-watch-app을 알 때만 저장, 기본값은 쓰지 않음) → 같은 번호
 1 dfdcfaa98afe6b75c7e892906c142b34fe4913f814e0d8a1df75be9429c2f572
+# 계획 160: 스냅샷·백업 상태의 consistency(선택 칸 — 옛 판은 모르는 칸을 보지 않음, 없으면 쓰지 않음) → 같은 번호
+1 e5fdfc3909ab61aa3f9d5d11cbe0ac8a9d146dab4a710a478c6db1432f7511e4

@@ -1,0 +1,21 @@
+#!/bin/sh
+# Orbivisor 얼리기 훅: PostgreSQL. 켜기:
+#   ln -s /usr/local/share/orbivisor-agent/hooks/postgresql /etc/orbivisor-agent/hooks.d/pre-freeze/50-postgresql
+# 스냅샷은 모든 디스크의 같은 시점이라 WAL로 복구된다. 체크포인트는 그 복구를 짧게 한다. 인스턴스마다 포트가 다르면
+# /etc/orbivisor-agent/postgresql.conf에 PGPORTS="5432 5433"처럼 적는다. 비밀번호는 쓰지 않는다(postgres 계정의 peer 인증).
+set -u
+[ "${1:-}" = freeze ] || exit 0
+CONF=${ORBIVISOR_HOOK_CONF:-/etc/orbivisor-agent}
+PGPORTS=5432 PGUSER_OS=postgres
+# shellcheck source=/dev/null
+[ ! -f "$CONF/postgresql.conf" ] || . "$CONF/postgresql.conf"
+rc=0
+# 에이전트가 이 훅을 끊어도 su 안의 접속은 남으므로 스스로 끝나게 한다. 훅 모두의 60초 안에서 나눈다.
+n=0
+for port in $PGPORTS; do n=$((n + 1)); done
+LIMIT=$((45 / (n > 0 ? n : 1)))
+[ "$LIMIT" -ge 5 ] || LIMIT=5
+for port in $PGPORTS; do
+	su "$PGUSER_OS" -s /bin/sh -c "PGCONNECT_TIMEOUT=5 exec timeout -k 2 $LIMIT psql -XAtq -v ON_ERROR_STOP=1 -d postgres -p '$port' -c CHECKPOINT" </dev/null || rc=1
+done
+exit $rc

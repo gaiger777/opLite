@@ -56,6 +56,23 @@ pub struct SnapshotStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub tpm_node: Option<Uuid>,
+    /// 켜진 VM의 디스크 시점이 얼마나 일관된지(계획 160). 꺼진 VM·메모리 스냅샷·계획 160 전의 것이면 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub consistency: Option<Consistency>,
+}
+
+/// 켜진 VM의 디스크를 찍은 시점의 일관성(계획 160). 모든 디스크는 늘 같은 시점이다. 게스트가 알린 것이라 표시에만 쓴다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum Consistency {
+    /// 얼리지 못했다: 그 순간 전원을 뽑은 것과 같다.
+    Crash,
+    /// 게스트 파일 시스템을 얼렸다.
+    FileSystem,
+    /// 게스트의 `pre-freeze` 훅이 모두 성공한 뒤 파일 시스템을 얼렸다.
+    App,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -155,6 +172,7 @@ mod tests {
             created_at: Some(1_790_000_000),
             vmstate_bytes: Some(1 << 20),
             tpm_node: None,
+            consistency: None,
         };
         assert_eq!(
             serde_json::to_value(&ready).unwrap(),
@@ -168,9 +186,11 @@ mod tests {
         let node = Uuid::now_v7();
         let with = SnapshotStatus {
             tpm_node: Some(node),
+            consistency: Some(Consistency::FileSystem),
             ..ready
         };
         let json = serde_json::to_value(&with).unwrap();
+        assert_eq!(json["consistency"], "file-system");
         assert_eq!(json["tpm_node"], node.to_string());
         assert_eq!(
             serde_json::from_value::<SnapshotStatus>(json).unwrap(),

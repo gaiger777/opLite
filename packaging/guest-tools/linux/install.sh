@@ -122,9 +122,27 @@ put_oga() {
 		mv -f "$R/usr/local/sbin/orbivisor-agent.new" "$R/usr/local/sbin/orbivisor-agent"
 }
 
+# 데이터베이스 얼리기 훅의 본보기(계획 160)를 놓는다. 켜는 것은 게스트 주인이다(hooks.d에 링크). CD의 체크섬과 다르면 놓지 않는다.
+put_hooks() {
+	d="$R/usr/local/share/orbivisor-agent/hooks"
+	for h in postgresql mysql oracle; do
+		f="$TOOLS/linux/hooks/$h"
+		[ -f "$f" ] || continue
+		want=$(grep " linux/hooks/$h\$" "$TOOLS/SHA256SUMS" | cut -d' ' -f1)
+		if [ -z "$want" ] || [ "$want" != "$(sha256_of "$f")" ]; then
+			log "checksum mismatch for $f"
+			continue
+		fi
+		if ! { mkdir -p "$d" && cp "$f" "$d/$h.new" && chmod 0755 "$d/$h.new" && mv -f "$d/$h.new" "$d/$h"; }; then
+			log "cannot install hook $h"
+		fi
+	done
+}
+
 # 이미 깔린 에이전트가 CD의 것과 다르면 바이너리만 바꾸고 다시 시작한다(계획 140). 같으면 아무것도 하지 않는다.
 update_oga() {
 	check_oga || return 1
+	put_hooks
 	if [ "$(sha256_of "$R/usr/local/sbin/orbivisor-agent")" = "$got" ]; then
 		log "orbivisor-agent is already installed"
 		return 0
@@ -144,6 +162,7 @@ install_oga() {
 	mkdir -p "$R/usr/local/sbin" "$R/etc/orbivisor-agent/hooks.d/pre-freeze" "$R/etc/orbivisor-agent/hooks.d/post-thaw" \
 		"$R/etc/orbivisor-agent/health.d" || return 1
 	put_oga || return 1
+	put_hooks
 	[ -f "$R/etc/orbivisor-agent/policy.toml" ] || cp "$TOOLS/linux/policy.toml" "$R/etc/orbivisor-agent/policy.toml"
 	case $(init_system) in
 	systemd)

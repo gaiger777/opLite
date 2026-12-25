@@ -38,6 +38,7 @@ import {
   verifyBadge,
 } from "@/backupStores/stores";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { ConsistencyBadge } from "@/components/ConsistencyBadge";
 import { Field } from "@/components/Field";
 import { FormDialog } from "@/components/FormDialog";
 import { ListPending } from "@/components/ListPending";
@@ -391,7 +392,12 @@ export function BackupTable({
       value: (backup) => backup.status.created_at ?? 0,
       cell: (backup) => {
         const { created } = rowInfo(backup);
-        return <>{created !== null ? formatTime(new Date(created * 1000), i18n.language) : "—"}</>;
+        return (
+          <>
+            {created !== null ? formatTime(new Date(created * 1000), i18n.language) : "—"}
+            <ConsistencyBadge value={backup.status.consistency} />
+          </>
+        );
       },
     },
     {

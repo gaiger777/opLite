@@ -7,13 +7,14 @@ mod common;
 use std::sync::{Arc, Mutex};
 
 use common::{Client, Env, FakeStorage, vm_request};
+use orbivisor_driver::mock::GuestAnswer;
 use orbivisor_driver::{DriverError, Hypervisor, RuntimeStatus, uefi_vars_path};
 use orbivisor_qemu::QmpError;
 use orbivisor_types::backup::{Backup, BackupPhase, BackupSpec};
 use orbivisor_types::node::NodeSpec;
 use orbivisor_types::resource::Resource;
 use orbivisor_types::runtime::{ImageFormat, VmRuntimeSpec};
-use orbivisor_types::snapshot::{Snapshot, SnapshotPhase, SnapshotSpec};
+use orbivisor_types::snapshot::{Consistency, Snapshot, SnapshotPhase, SnapshotSpec};
 use orbivisor_types::storage::{PoolBackend, StoragePoolSpec, VolumePhase, VolumeSpec};
 use orbivisor_types::task::{Task, TaskOp, TaskSpec, TaskState, TaskStatus};
 use orbivisor_types::vm::{Arch, HaState, PowerState, VmHa, VmPhase, VmSpec};
@@ -1162,6 +1163,59 @@ async fn running_vm_lvm_snapshot_pauses_it_while_the_disks_are_snapshotted() {
     );
     assert!(find(&env, vm, "a").is_none());
     assert!(env.pid(vm).await.is_some());
+}
+
+/// 계획 160: 블록 스냅샷은 VM을 멈추기 전에 얼리고(훅 포함) 이어서 실행한 뒤에 녹인다. 얼리지 못해도 찍고 경고를 남긴다. 저장소가
+/// 실패해도 녹인다.
+#[tokio::test]
+async fn lvm_snapshot_freezes_the_guest_around_the_pause() {
+    let mut env = Env::start().await;
+    let admin = env.admin().await;
+    let (lvs, storage) = lvm_volumes(&mut env, &["lv0"]).await;
+    let vm = running_block_vm(&env, &admin, "web", &["lv0"]).await;
+    let (status, mut body) = admin.get("/vms/web").await;
+    assert_eq!(status, StatusCode::OK);
+    body["spec"]["guest_agent"] = json!({});
+    let (status, body) = admin
+        .put("/vms/web", json!({ "spec": body["spec"] }), None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    env.hv.set_guest_agent(vm, GuestAnswer::Ok);
+
+    let task = snapshot(&admin, "web", json!({ "name": "a" })).await;
+    succeeded(&task);
+    assert_eq!(task["status"]["error"], Value::Null, "{task}");
+    assert_eq!(
+        env.hv.pause_calls(vm),
+        ["freeze", "pause", "resume", "thaw"]
+    );
+    assert_eq!(
+        get(&env, vm, "a").status.consistency,
+        Some(Consistency::FileSystem)
+    );
+
+    env.hv.fail_freeze(vm, Some("pre-freeze hook failed: db"));
+    let task = snapshot(&admin, "web", json!({ "name": "b" })).await;
+    succeeded(&task);
+    assert_eq!(
+        task["status"]["error"],
+        "guest agent did not freeze file systems (pre-freeze hook failed: db); the snapshot is crash-consistent",
+        "{task}"
+    );
+    assert_eq!(
+        get(&env, vm, "b").status.consistency,
+        Some(Consistency::Crash)
+    );
+
+    env.hv.fail_freeze(vm, None);
+    storage.fail_snapshot_create(lvs[0]);
+    let task = snapshot(&admin, "web", json!({ "name": "c" })).await;
+    assert_eq!(task["status"]["state"], "failed", "{task}");
+    assert!(!env.hv.is_paused(vm));
+    assert_eq!(
+        env.hv.pause_calls(vm)[8..],
+        ["freeze", "pause", "resume", "thaw"]
+    );
 }
 
 #[tokio::test]

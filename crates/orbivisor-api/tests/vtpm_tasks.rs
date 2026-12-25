@@ -253,6 +253,7 @@ async fn disk_snapshots_freeze_the_guest_and_warn_when_they_cannot() {
     succeeded(&task);
     assert_eq!(task["status"]["error"], Value::Null, "{task}");
     assert_eq!(env.hv.quiesce_calls(vm), [true]);
+    assert_eq!(consistency_of(&admin, "a").await, "file-system");
 
     env.hv.fail_freeze(vm, Some("fsfreeze is busy"));
     let task = snapshot(&admin, "win", json!({ "name": "b", "memory": false })).await;
@@ -262,6 +263,8 @@ async fn disk_snapshots_freeze_the_guest_and_warn_when_they_cannot() {
         "guest agent did not freeze file systems (fsfreeze is busy); the snapshot is crash-consistent",
         "{task}"
     );
+
+    assert_eq!(consistency_of(&admin, "b").await, "crash");
 
     // freeze_fs를 끈 VM은 얼리지 않는다.
     let (status, mut body) = admin.get("/vms/win").await;
@@ -273,6 +276,18 @@ async fn disk_snapshots_freeze_the_guest_and_warn_when_they_cannot() {
     assert_eq!(status, StatusCode::OK, "{body}");
     succeeded(&snapshot(&admin, "win", json!({ "name": "c", "memory": false })).await);
     assert_eq!(env.hv.quiesce_calls(vm), [true, true, false]);
+    assert_eq!(consistency_of(&admin, "c").await, "crash");
+
+    // 메모리 스냅샷에는 적지 않는다.
+    succeeded(&snapshot(&admin, "win", json!({ "name": "d", "memory": true })).await);
+    assert_eq!(consistency_of(&admin, "d").await, Value::Null);
+}
+
+/// `win` VM의 스냅샷 `name`에 적은 일관성(계획 160)
+async fn consistency_of(admin: &Client, name: &str) -> Value {
+    let (status, body) = admin.get(&format!("/vms/win/snapshots/{name}")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    body["status"]["consistency"].clone()
 }
 
 /// 백업은 TPM 상태를 `tpm2-00.permall`(0600)로 담고 `tpm_state`를 적는다. 복원은 새 VM의 TPM 디렉터리에 두고 해시와

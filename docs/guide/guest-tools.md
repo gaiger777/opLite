@@ -142,6 +142,37 @@ powershell -ExecutionPolicy Bypass -File D:\windows\install.ps1 -Kind auto
 
 CD가 없으면 VM에 `/usr/share/orbivisor/guest-tools/orbivisor-guest-tools-<판>.iso`를 CD로 넣어도 된다(그 경로를 가진 ISO 풀이 있을 때).
 
+## 데이터베이스 VM
+
+VM 스냅샷·백업은 **모든 디스크의 같은 시점**이다. 데이터·로그·ASM 디스크가 여러 볼륨·여러 풀에 나뉘어 있어도 같다. 그래서 아무것도 하지 않아도
+PostgreSQL·InnoDB·Oracle·SQL Server는 전원이 끊긴 뒤처럼 자기 로그로 복구해 열린다. 훅은 그 위에서 복구를 짧게 하고(체크포인트), 로그
+복구가 없는 표(MyISAM)까지 맞춘다. DB 자체의 백업(RMAN·`pg_basebackup`·덤프)과 시점 복구(PITR)를 대신하지는 않는다.
+
+Orbivisor 에이전트를 깔면 훅이 `/usr/local/share/orbivisor-agent/hooks`에 있다. **기본은 꺼짐**이고 링크로 켠다(게스트 안에서 root로).
+템플릿에 넣은 에이전트(오프라인 넣기)에는 훅이 없으므로 도구 CD의 `linux/hooks`에서 복사한다.
+
+```sh
+H=/usr/local/share/orbivisor-agent/hooks; D=/etc/orbivisor-agent/hooks.d
+ln -s $H/postgresql $D/pre-freeze/50-postgresql
+ln -s $H/mysql $D/pre-freeze/50-mysql && ln -s $H/mysql $D/post-thaw/50-mysql     # 두 곳 모두
+ln -s $H/oracle $D/pre-freeze/50-oracle
+$D/pre-freeze/50-postgresql freeze; echo $?                                       # 0이면 됨
+```
+
+| DB | 훅이 하는 일 | 접속 |
+| --- | --- | --- |
+| PostgreSQL | `CHECKPOINT`(포트가 여럿이면 `/etc/orbivisor-agent/postgresql.conf`에 `PGPORTS="5432 5433"`) | `postgres` 계정의 peer 인증 |
+| MySQL·MariaDB | 찍는 동안만 `FLUSH TABLES WITH READ LOCK`. 20초 안에 잠그지 못하면 실패, 녹이기가 오지 않아도 3분 뒤 풀림 | root 소켓 인증, 아니면 `/etc/orbivisor-agent/mysql.cnf`(root만 읽게 0600) |
+| Oracle(파일 시스템·ASM) | 도는 인스턴스마다 `ALTER SYSTEM CHECKPOINT`, ARCHIVELOG면 `ARCHIVE LOG CURRENT` | 인스턴스 주인의 OS 인증, `ORACLE_HOME`은 `/etc/oratab` |
+| SQL Server | 훅 대신 virtio-win의 qemu-ga(`kind: qemu_ga`)가 VSS로 얼린다 | — |
+
+- **Oracle을 `BEGIN BACKUP`에 넣지 않는다.** 백업 모드는 파일마다 시점이 다른 사본을 위한 것이다. 그 상태로 찍은 사본은 `ALTER DATABASE END
+  BACKUP`을 해야 열리고, 훅이 도중에 죽으면 운영 DB가 백업 모드에 남는다. ASM 디스크 그룹도 모든 디스크가 이 VM의 것이면 시점이 같다. 여러 VM이
+  나눠 쓰는 디스크(RAC)는 스냅샷·백업을 거절한다(409 `shared_disk`) — RMAN을 쓴다.
+- 도구를 다시 깔거나 올리면 `share/orbivisor-agent/hooks`의 파일은 새 판으로 바뀐다. 고쳐 쓰려면 링크 대신 `hooks.d`에 복사해 고친다.
+- 훅이 실패하면 스냅샷·백업은 성공하고 `consistency`가 `crash`, 경고에 훅 이름이 남는다. 훅의 출력은 호스트로 보내지 않는다.
+- HA 게스트 감시는 훅이 도는 동안을 무응답으로 세지 않는다.
+
 ## Orbivisor 게스트 에이전트
 
 - 바이너리 하나(`/usr/local/sbin/orbivisor-agent`, 정적 — glibc 판과 상관없음). 포트 `io.orbivisor.agent.0`이 있으면 그것을, 없으면
@@ -151,8 +182,10 @@ CD가 없으면 VM에 `/usr/share/orbivisor/guest-tools/orbivisor-guest-tools-<�
 - **게스트 안 지표**(`orbivisor-metrics`): CPU 사용률·CPU 수, 메모리(전체·쓸 수 있음·캐시·스왑), 부하 평균, CPU를 많이 쓰는 프로세스 10개.
   웹 게스트 탭 "게스트 안 지표", `GET /vms/{key}/guest`의 `info.metrics`, Prometheus `orbivisor_vm_guest_memory_available_bytes`·
   `orbivisor_vm_guest_memory_total_bytes`·`orbivisor_vm_guest_cpu_ratio`(레이블 `vm_id`, 그 VM이 도는 노드가 냄).
-- **얼리기 훅**: `/etc/orbivisor-agent/hooks.d/pre-freeze/*`(얼리기 전)와 `post-thaw/*`(녹인 뒤)를 이름 순으로 돈다(훅마다 60초). pre-freeze가
-  실패하면 얼리지 않고(그 스냅샷·백업은 crash-consistent 경고) post-thaw를 돈다. 데이터베이스를 일관되게 비우는 자리다.
+- **얼리기 훅**: `/etc/orbivisor-agent/hooks.d/pre-freeze/*`(얼리기 전)와 `post-thaw/*`(녹인 뒤)를 이름 순으로 돈다(단계마다 훅 모두 합쳐
+  60초, 넘으면 실패 — 호스트는 75초 기다린다. post-thaw는 앞의 훅이 시간을 다 써도 저마다 5초는 돈다). 모든 풀에서 돈다(계획 160). 인자는 `freeze`·`thaw`다. pre-freeze가
+  실패하면 얼리지 않고(그 스냅샷·백업은 crash-consistent 경고) post-thaw를 돈다. PostgreSQL·MySQL·Oracle 훅은
+  깔려 있고 켜기만 하면 된다([데이터베이스 VM](#데이터베이스-vm)). 로컬 디스크 복제는 회차마다 훅을 돈다.
 - **건강 검사**: `/etc/orbivisor-agent/health.d/*`(종료 0 = 건강, 30초) — `orbivisor-health`.
 - **정책 파일** `/etc/orbivisor-agent/policy.toml`(게스트 주인이 고침, 도구를 다시 깔아도 덮지 않음):
 

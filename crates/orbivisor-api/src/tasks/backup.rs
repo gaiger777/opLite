@@ -777,6 +777,8 @@ pub(super) async fn backup(ctx: &Ctx, task: &Task, id: Uuid) -> Result<Option<St
             lock_reason: None,
             suspicion: None,
             boot_check: None,
+            consistency: (vm.status.phase == VmPhase::Running && !vm.spec.disks.is_empty())
+                .then(|| super::snapshot::consistency(&quiesced)),
         };
         // 다 만든 백업이다. 실패로 끝내면 정리하면서 지우게 되므로 기록될 때까지 다시 시도한다. 그사이 걸린 잠금은 잇는다.
         loop {

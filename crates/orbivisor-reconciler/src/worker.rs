@@ -864,8 +864,15 @@ impl Worker {
         if now >= agent.next_ping && agent.app.call.is_none() {
             agent.next_ping = now + self.config.guest_ping_interval;
             if state.status == RuntimeStatus::Running {
+                let mut busy = false;
                 let answered = match self.hv.guest_ping(self.id).await {
                     Ok(answered) => answered,
+                    // 스냅샷·백업이 게스트를 얼리는 중(훅 포함)이다: 멈춘 것이 아니므로 처음부터 다시 센다.
+                    Err(DriverError::GuestAgentBusy) => {
+                        agent.seen_at = None;
+                        busy = true;
+                        false
+                    }
                     Err(e) => {
                         tracing::debug!(vm = %self.id, error = %e, "cannot ping the guest agent");
                         false
@@ -875,7 +882,7 @@ impl Worker {
                 if answered {
                     agent.answered_once = true;
                     agent.seen_at = Some(now);
-                } else if agent.answered_once {
+                } else if agent.answered_once && !busy {
                     let since = *agent.seen_at.get_or_insert(now);
                     if now.duration_since(since) >= limit {
                         hung = Some(format!(

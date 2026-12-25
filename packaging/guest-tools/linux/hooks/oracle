@@ -1,0 +1,41 @@
+#!/bin/sh
+# Orbivisor 얼리기 훅: Oracle Database(파일 시스템·ASM). 켜기:
+#   ln -s /usr/local/share/orbivisor-agent/hooks/oracle /etc/orbivisor-agent/hooks.d/pre-freeze/50-oracle
+# 도는 인스턴스(ora_pmon_*)마다 체크포인트를 하고, 읽기 쓰기로 열린 ARCHIVELOG DB면 로그를 넘긴다. BEGIN BACKUP은 하지 않는다:
+# 스냅샷은 모든 디스크(ASM 디스크 그룹 포함)의 같은 시점이라 충돌 복구로 열린다. 백업 모드로 찍은 사본은 END BACKUP을 해야 열리고, 훅이
+# 도중에 죽으면 운영 DB가 백업 모드에 남는다. ORACLE_HOME은 /etc/oratab에서 찾고, 접속은 인스턴스 주인의 OS 인증(/ as sysdba)이다.
+set -u
+[ "${1:-}" = freeze ] || exit 0
+ORATAB=${ORBIVISOR_HOOK_ORATAB:-/etc/oratab}
+[ -f "$ORATAB" ] || ORATAB=/var/opt/oracle/oratab
+rc=0
+list=$(ps -eo user:32=,args= | awk '$2 ~ /^ora_pmon_/ { sub(/^ora_pmon_/, "", $2); print $1, $2 }')
+# 에이전트가 이 훅을 끊어도 su 안의 접속은 남으므로 스스로 끝나게 한다. 훅 모두의 60초 안에서 인스턴스가 나눈다.
+n=$(printf '%s\n' "$list" | grep -c .)
+LIMIT=$((45 / (n > 0 ? n : 1)))
+[ "$LIMIT" -ge 5 ] || LIMIT=5
+while read -r owner sid; do
+	[ -n "$sid" ] || continue
+	case "$sid" in *[!A-Za-z0-9_\$#]*) echo "odd SID skipped"; rc=1; continue ;; esac
+	home=$(awk -F: -v s="$sid" '$1 == s { print $2; exit }' "$ORATAB" 2>/dev/null)
+	# RAC·정책 관리 DB의 인스턴스 이름은 끝에 번호가 붙는다.
+	[ -n "$home" ] || home=$(awk -F: -v s="${sid%[0-9]}" '$1 == s { print $2; exit }' "$ORATAB" 2>/dev/null)
+	[ -x "$home/bin/sqlplus" ] || { echo "$sid: no ORACLE_HOME in $ORATAB"; rc=1; continue; }
+	# 이름만 ora_pmon_*로 꾸민 다른 사용자의 프로세스는 인스턴스가 아니다.
+	[ -n "$(find -L "$home/bin/oracle" -prune -user "$owner" 2>/dev/null)" ] || { echo "$sid: $owner does not own $home/bin/oracle, skipped"; continue; }
+	# shellcheck disable=SC2016
+	if ! printf '%s\n' 'whenever sqlerror exit failure' 'set heading off feedback off' \
+		'declare m varchar2(20); l varchar2(20);' 'begin' \
+		'  select open_mode, log_mode into m, l from v$database;' \
+		"  if m = 'READ WRITE' then" \
+		"    execute immediate 'alter system checkpoint';" \
+		"    if l = 'ARCHIVELOG' then execute immediate 'alter system archive log current'; end if;" \
+		'  end if;' 'end;' '/' 'exit' |
+		su "$owner" -s /bin/sh -c 'ORACLE_SID=$1 ORACLE_HOME=$2; export ORACLE_SID ORACLE_HOME; exec timeout -k 2 "$3" "$2/bin/sqlplus" -S -L "/ as sysdba"' hook "$sid" "$home" "$LIMIT"; then
+		echo "$sid: checkpoint failed"
+		rc=1
+	fi
+done <<LIST
+$list
+LIST
+exit $rc

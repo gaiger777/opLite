@@ -14,11 +14,11 @@ sha() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 
 # 도구 CD 모양(에이전트는 가짜 바이너리)
 TOOLS="$WORK/tools"
 mkdir -p "$TOOLS/linux"
-cp "$GT"/linux/* "$TOOLS/linux/"
+cp -R "$GT"/linux/. "$TOOLS/linux/"
 printf '#!/bin/sh\necho fake agent\n' >"$TOOLS/linux/orbivisor-agent.x86_64"
 printf '#!/bin/sh\necho fake arm agent\n' >"$TOOLS/linux/orbivisor-agent.aarch64"
 echo "9.9.9" >"$TOOLS/VERSION"
-(cd "$TOOLS" && sha linux/orbivisor-agent.x86_64 linux/orbivisor-agent.aarch64) >"$TOOLS/SHA256SUMS"
+(cd "$TOOLS" && sha linux/orbivisor-agent.x86_64 linux/orbivisor-agent.aarch64 linux/hooks/*) >"$TOOLS/SHA256SUMS"
 
 # 가짜 명령: 부른 인자를 $FAKE_LOG에 한 줄씩. apt-get은 FAKE_APT=ok|fail, systemctl is-active는 FAKE_QGA=active|inactive,
 # uname -m은 FAKE_ARCH(기본 x86_64).
@@ -89,6 +89,11 @@ cmp -s "$ROOT/usr/local/sbin/orbivisor-agent" "$TOOLS/linux/orbivisor-agent.x86_
 [ -d "$ROOT/etc/orbivisor-agent/hooks.d/pre-freeze" ] || fail "auto-offline hooks dir"
 [ -f "$ROOT/etc/systemd/system/orbivisor-agent.service" ] || fail "auto-offline unit"
 has "$FAKE_LOG" "systemctl enable --now orbivisor-agent"
+# DB 훅의 본보기는 놓되 켜지 않는다(계획 160).
+for h in postgresql mysql oracle; do
+	[ -x "$ROOT/usr/local/share/orbivisor-agent/hooks/$h" ] || fail "auto-offline hook $h"
+done
+[ -z "$(ls "$ROOT/etc/orbivisor-agent/hooks.d/pre-freeze")" ] || fail "auto-offline enabled a hook"
 
 # 3. qemu_ga + 망 끊김 → 실패, 에이전트 없음
 FAKE_APT=fail run qga-offline systemd --kind qemu_ga
@@ -168,6 +173,74 @@ run newer-openrc openrc --kind orbivisor
 cmp -s "$ROOT/usr/local/sbin/orbivisor-agent" "$TOOLS/linux/orbivisor-agent.x86_64" || fail "newer-openrc agent binary"
 has "$FAKE_LOG" "rc-service orbivisor-agent restart"
 lacks "$FAKE_LOG" "rc-update add orbivisor-agent default"
+
+# 7e. DB 훅(계획 160): 가짜 su·ps·psql·sqlplus·mysql로 무엇을 부르는지, 실패를 알리는지
+H="$GT/linux/hooks" HB="$WORK/hookbin" HL="$WORK/hook.log"
+mkdir -p "$HB" "$WORK/ora/bin" "$WORK/hookconf"
+# su OWNER -s SHELL -c CMD [이름 인자…] → 그 셸로 그냥 돈다
+cat >"$HB/su" <<'EOF'
+#!/bin/sh
+echo "su $1" >>"$HL"; shift; sh=$2; shift 3; cmd=$1; shift
+exec "$sh" -c "$cmd" "$@"
+EOF
+cat >"$HB/psql" <<'EOF'
+#!/bin/sh
+echo "psql $*" >>"$HL"; [ "${FAKE_DB:-ok}" = ok ]
+EOF
+cat >"$HB/ps" <<'EOF'
+#!/bin/sh
+me=$(id -un); echo "$me ora_pmon_ORCL"; echo "grid asm_pmon_+ASM"; echo "$me ora_pmon_RAC1"; echo "nobody ora_pmon_ORCL"
+EOF
+# timeout -k N SECS CMD…(맥에는 없다)
+cat >"$HB/timeout" <<'EOF'
+#!/bin/sh
+echo "timeout $3" >>"$HL"; shift 3; exec "$@"
+EOF
+: >"$WORK/ora/bin/oracle"
+cat >"$WORK/ora/bin/sqlplus" <<'EOF'
+#!/bin/sh
+echo "sqlplus $ORACLE_SID $*" >>"$HL"; cat >>"$HL"; [ "${FAKE_DB:-ok}" = ok ]
+EOF
+chmod 0755 "$HB"/* "$WORK/ora/bin/sqlplus"
+printf '# 설명\nORCL:%s:N\nRAC:%s:N\n' "$WORK/ora" "$WORK/ora" >"$WORK/oratab"
+export HL
+hook() { : >"$HL"; PATH="$HB:$PATH" ORBIVISOR_HOOK_CONF="$WORK/hookconf" ORBIVISOR_HOOK_RUN="$WORK/hookrun" ORBIVISOR_HOOK_ORATAB="$WORK/oratab" $SH "$H/$1" "$2" </dev/null; }
+hook postgresql freeze || fail "postgresql hook"
+grep -q "^psql .*-p 5432 -c CHECKPOINT" "$HL" || fail "postgresql: $(cat "$HL")"
+if FAKE_DB=down hook postgresql freeze; then fail "postgresql hook hid a failure"; fi
+hook postgresql thaw && [ ! -s "$HL" ] || fail "postgresql thaw did something"
+hook oracle freeze || fail "oracle hook"
+[ "$(grep -c '^sqlplus ' "$HL")" = 2 ] || fail "oracle instances: $(cat "$HL")"
+has "$HL" "sqlplus RAC1 -S -L / as sysdba"
+has "$HL" "timeout 15"
+lacks "$HL" "su nobody"
+grep -q "alter system checkpoint" "$HL" || fail "oracle checkpoint"
+lacks "$HL" "begin backup"
+if FAKE_DB=down hook oracle freeze >/dev/null; then fail "oracle hook hid a failure"; fi
+# MySQL은 잠금을 쥔 접속을 남기고 녹일 때 끝낸다(/proc·setsid가 있는 Linux에서만).
+if [ -d /proc/self ] && command -v setsid >/dev/null; then
+	cat >"$HB/mysql" <<'EOF'
+#!/bin/sh
+echo "mysql $*" >>"$HL"
+while read -r l; do
+	echo "$l" >>"$HL"
+	case "$l" in "SELECT 'locked';") [ "${FAKE_DB:-ok}" = ok ] || exit 1; echo locked ;; esac
+done
+EOF
+	chmod 0755 "$HB/mysql"
+	hook mysql freeze || fail "mysql hook"
+	has "$HL" "FLUSH TABLES WITH READ LOCK;"
+	lacks "$HL" "SLEEP"
+	pid=$(cat "$WORK/hookrun/pid")
+	kill -0 "$pid" || fail "mysql hook does not hold the lock"
+	hook mysql thaw || fail "mysql thaw"
+	for _ in 1 2 3 4 5; do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
+	if kill -0 "$pid" 2>/dev/null; then fail "mysql lock left"; fi
+	if pgrep -f "^sleep 180$" >/dev/null; then fail "mysql client left"; fi
+	[ ! -e "$WORK/hookrun" ] || fail "mysql run dir left"
+	if FAKE_DB=down hook mysql freeze >/dev/null; then fail "mysql hook hid a failure"; fi
+	[ ! -e "$WORK/hookrun" ] || fail "mysql run dir left after a failure"
+fi
 
 # 8. 잘못된 종류
 run badkind systemd --kind vmware

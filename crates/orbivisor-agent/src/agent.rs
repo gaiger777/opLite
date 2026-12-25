@@ -68,8 +68,13 @@ const HOOKS_DIR: &str = "hooks";
 #[cfg(windows)]
 const HEALTH_DIR: &str = "health";
 
-/// 훅 하나의 시간 제한(설계 §5.3)
+/// 한 단계(`pre-freeze`·`post-thaw`)의 훅 모두의 시간 제한(계획 160 — 호스트는 얼리기를 75초 기다린다). 남은 시간이 없으면 뒤의
+/// 훅은 돌리지 않고 시간 초과로 알린다.
 pub const HOOK_TIMEOUT: Duration = Duration::from_secs(60);
+/// `post-thaw` 훅은 앞의 훅이 시간을 다 써도 저마다 이만큼은 돈다(DB 잠금을 푸는 훅이 건너뛰어지지 않게). 더하는 시간은 모두
+/// [`THAW_HOOKS_EXTRA`]까지다(호스트는 80초 동안 다시 녹여 본다).
+const THAW_HOOK_MIN: Duration = Duration::from_secs(5);
+const THAW_HOOKS_EXTRA: Duration = Duration::from_secs(15);
 /// 건강 검사 모두의 시간 제한(그동안 에이전트는 다른 명령에 답하지 못한다). 남은 시간이 없으면 뒤의 검사는
 /// 돌리지 않고 시간 초과로 알린다.
 pub const HEALTH_TIMEOUT: Duration = Duration::from_secs(30);
@@ -299,9 +304,28 @@ impl Agent {
 
     fn run_hooks(&mut self, phase: &str, arg: &str) -> Vec<ScriptResult> {
         let dir = self.cfg.config_dir.join(HOOKS_DIR).join(phase);
+        let deadline = Instant::now() + self.cfg.hook_timeout;
+        let undo = phase == "post-thaw";
         let results: Vec<ScriptResult> = exec::scripts_in(&dir)
             .iter()
-            .map(|s| exec::run_script(s, &[arg], self.cfg.hook_timeout))
+            .map(|s| {
+                let mut left = deadline.saturating_duration_since(Instant::now());
+                if undo && left < THAW_HOOK_MIN {
+                    let end = deadline + THAW_HOOKS_EXTRA;
+                    left =
+                        left.max(THAW_HOOK_MIN.min(end.saturating_duration_since(Instant::now())));
+                }
+                if left.is_zero() {
+                    let name = s.file_name().unwrap_or_default().to_string_lossy();
+                    return ScriptResult {
+                        name: name.into_owned(),
+                        ok: false,
+                        output: String::new(),
+                        timed_out: true,
+                    };
+                }
+                exec::run_script(s, &[arg], left)
+            })
             .collect();
         self.last_hooks
             .extend(results.iter().map(|r| (phase.to_string(), r.clone())));
@@ -985,6 +1009,26 @@ mod tests {
         let e = call(&mut a, r#"{"execute":"guest-fsfreeze-freeze"}"#);
         assert_eq!(e["error"]["desc"], "pre-freeze hook failed: slow");
         assert!(a.last_hooks[0].1.timed_out);
+
+        // 시간은 훅 모두의 것이다: 앞의 훅이 다 쓰면 뒤의 훅은 돌지 않는다.
+        std::fs::copy(&p, pre.join("tail")).unwrap();
+        let e = call(&mut a, r#"{"execute":"guest-fsfreeze-freeze"}"#);
+        assert_eq!(e["error"]["desc"], "pre-freeze hook failed: slow, tail");
+        assert!(a.last_hooks[1].1.timed_out);
+        assert_eq!(a.last_hooks[1].1.output, "");
+
+        // 되돌리는 훅은 앞의 훅이 시간을 다 써도 돈다.
+        let post = dir.path().join("hooks.d/post-thaw");
+        std::fs::create_dir_all(&post).unwrap();
+        for (name, body) in [("10-slow", "sleep 30"), ("50-unlock", "echo unlocked")] {
+            let p = post.join(name);
+            std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let r = a.run_hooks("post-thaw", "thaw");
+        assert!(r[0].timed_out);
+        assert!(r[1].ok);
+        assert_eq!(r[1].output, "unlocked\n");
     }
 
     #[test]

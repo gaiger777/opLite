@@ -33,6 +33,7 @@ stage=$(mktemp -d)
 trap 'rm -rf "${stage:?}"' EXIT
 mkdir -p "$stage/linux" "$stage/freebsd" "$stage/windows"
 cp "$here"/linux/{install.sh,bootstrap.sh,orbivisor-agent.service,orbivisor-agent.openrc,orbivisor-agent.sysv,policy.toml} "$stage/linux/"
+mkdir -p "$stage/linux/hooks" && cp "$here"/linux/hooks/{postgresql,mysql,oracle} "$stage/linux/hooks/"
 cp "$here"/freebsd/{install.sh,orbivisor_agent.rc} "$stage/freebsd/"
 cp "$here"/windows/install.ps1 "$stage/windows/"
 cp "$here"/README.txt "$stage/"
@@ -57,7 +58,8 @@ if [ -n "${ORBIVISOR_TOOLS_KEY:-}" ]; then
 fi
 find "$stage" -exec touch -h -d "@$epoch" {} + 2>/dev/null || find "$stage" -exec touch -h -t "$(date -u -r "$epoch" +%Y%m%d%H%M.%S)" {} +
 chmod -R u=rwX,go=rX "$stage"
-for f in linux/install.sh linux/bootstrap.sh linux/orbivisor-agent.openrc linux/orbivisor-agent.sysv freebsd/install.sh freebsd/orbivisor_agent.rc; do
+for f in linux/install.sh linux/bootstrap.sh linux/orbivisor-agent.openrc linux/orbivisor-agent.sysv \
+	linux/hooks/postgresql linux/hooks/mysql linux/hooks/oracle freebsd/install.sh freebsd/orbivisor_agent.rc; do
 	chmod 0755 "$stage/$f"
 done
 

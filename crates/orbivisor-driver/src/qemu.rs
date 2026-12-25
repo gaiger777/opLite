@@ -39,8 +39,8 @@ use uuid::Uuid;
 use crate::error::DriverError;
 use crate::hypervisor::{
     ActualState, AddOutcome, BackupTarget, CpuProbe, DiskBitmaps, DiskCounters, DiskIoError,
-    EventKind, FleeceExport, FleeceRequest, GuestExecOutput, Hypervisor, HypervisorEvent,
-    LiveRestoreJob, Quiesced, RuntimeStatus, StopMode, VcpuChange,
+    EventKind, FleeceExport, FleeceRequest, GuestExecOutput, GuestFreeze, Hypervisor,
+    HypervisorEvent, LiveRestoreJob, Quiesced, RuntimeStatus, StopMode, VcpuChange,
 };
 use crate::migration::{
     CANNOT_LISTEN_FOR_MIGRATION, CatchUp, CatchUpState, IncomingPorts, MIGRATION_TLS_ID,
@@ -88,8 +88,10 @@ const SHUTDOWN_EXIT_WAIT: Duration = Duration::from_secs(1);
 const GUEST_PING_TIMEOUT: Duration = Duration::from_secs(3);
 /// 게스트 에이전트 잠금을 기다리는 한도(그 뒤는 바쁨으로 본다)
 const AGENT_LOCK_WAIT: Duration = Duration::from_secs(2);
-/// 되돌려 쓰기의 파일 일이 에이전트 잠금을 기다리는 시간(얼리기 창 10초 + 녹이기 다시 하기 15초를 넘게)
-const GUEST_FILE_LOCK_WAIT: Duration = Duration::from_secs(30);
+/// 되돌려 쓰기의 파일 일이 에이전트 잠금을 기다리는 시간(얼리기와 녹이기 다시 하기를 넘게)
+const GUEST_FILE_LOCK_WAIT: Duration = qga::FREEZE_TIMEOUT
+    .saturating_add(agent::THAW_WINDOW)
+    .saturating_add(Duration::from_secs(5));
 /// 되돌려 쓰기의 `guest-exec`(mkdir·mv·rm)가 끝나기를 기다리는 시간
 const GUEST_EXEC_TIMEOUT: Duration = Duration::from_secs(60);
 /// 내부 스냅샷(저장·불러오기·삭제) 하나를 기다리는 한도. 메모리 스냅샷은 메모리 크기만큼 걸린다.
@@ -551,8 +553,17 @@ impl QemuHypervisor {
             match tokio::time::timeout(ATTACH_TIMEOUT, hv.attach(id, paths, false)).await {
                 Ok(Ok(())) => {
                     tracing::info!(%id, "reattached to running VM");
-                    // 앞선 opld가 얼린 채 죽었으면 게스트 파일 시스템을 녹인다.
-                    agent::thaw_left(id, &hv.paths(id)?).await;
+                    // 앞선 opld가 얼린 채 죽었으면 게스트 파일 시스템을 뒤에서 녹인다. 여기서 기다리면 그런 VM마다
+                    // 수십 초씩 늦게 떠서 wdmd 노드가 재부팅된다. 블록 스냅샷 중이었으면 VM도 멈춰 있어 작업자가 이어서
+                    // 실행한 뒤에야 답한다(그때까지 못 녹이면 다음 ping이 한다).
+                    if hv.paths(id)?.dir.join(agent::FSFROZEN_MARK).exists()
+                        && let Some(handle) = hv.handle(id)
+                    {
+                        tokio::spawn(async move {
+                            let _agent = handle.agent.lock().await;
+                            agent::thaw_left(id, &handle.paths).await;
+                        });
+                    }
                     // 앞선 opld가 복제 회차 도중에 죽었으면 플리싱이 남아 디스크 장치를 쥐고 있다.
                     if let Err(e) = hv.clear_left_fleecing(id).await {
                         tracing::warn!(%id, error = %e, "cannot remove the fleecing left by an earlier run");
@@ -2633,10 +2644,10 @@ impl Hypervisor for QemuHypervisor {
     async fn guest_ping(&self, id: Uuid) -> Result<bool, DriverError> {
         let handle = self.running_handle(id)?;
         agent_socket(&handle, id)?;
-        // 얼리는 중이면 답하지 않은 것으로 본다(게스트 감시는 한도 동안 이어진 무응답만 센다).
-        let Some(_agent) = agent_lock(&handle).await else {
-            return Ok(false);
-        };
+        // 얼리는 중(훅 포함)은 무응답이 아니다: 게스트 감시가 훅이 도는 게스트를 다시 켜지 않게 따로 알린다(계획 160).
+        let _agent = agent_lock(&handle)
+            .await
+            .ok_or(DriverError::GuestAgentBusy)?;
         agent::thaw_left(id, &handle.paths).await;
         pick_agent(&handle).await;
         let sock = agent_socket(&handle, id)?;
@@ -2645,6 +2656,13 @@ impl Hypervisor for QemuHypervisor {
             agent_port_failed(&handle);
         }
         Ok(answered)
+    }
+
+    async fn freeze_guest(&self, id: Uuid) -> Result<Box<dyn GuestFreeze>, DriverError> {
+        let handle = self.running_handle(id)?;
+        let mut freezer = Freezer::new(true, &handle.paths, &handle.agent, agent_path(&handle));
+        freezer.freeze(id).await;
+        Ok(Box::new(agent::Frozen { id, freezer }))
     }
 
     async fn guest_health(&self, id: Uuid) -> Result<Option<Vec<String>>, DriverError> {
@@ -4148,7 +4166,7 @@ async fn agent_lock(handle: &VmHandle) -> Option<tokio::sync::MutexGuard<'_, ()>
         .ok()
 }
 
-/// 파일 일·건강 검사 하나의 에이전트 잠금과 세션. 얼리기 창(녹이기 포함 25초쯤)이 끝나기를 기다릴 만큼 쥐어 본다 — 되돌려 쓰기
+/// 파일 일·건강 검사 하나의 에이전트 잠금과 세션. 얼리기 창(녹이기 포함)이 끝나기를 기다릴 만큼 쥐어 본다 — 되돌려 쓰기
 /// Task가 그 창 때문에 실패하지 않게.
 async fn file_session<'a>(
     handle: &'a VmHandle,
@@ -12801,6 +12819,63 @@ echo \"$@\" > '{}'\nexit 1\n",
         assert_eq!(sent(&fake, &["transaction"]).len(), 3);
     }
 
+    /// 계획 160: `freeze_guest`는 손잡이를 쥔 동안 얼려 두고 `thaw`로 녹인다. Orbivisor 에이전트의 `pre-freeze` 훅이 돌았으면
+    /// 앱 일관이고 실패한 `post-thaw` 훅의 이름을 다듬어 알린다. 버려지면 뒤에서 녹인다.
+    #[tokio::test]
+    async fn freeze_guest_holds_the_freeze_and_reports_the_hooks() {
+        let tmp = short_tempdir();
+        let (hv, id, _fake, _qemu) = running_vm(tmp.path()).await;
+        let paths = hv.paths(id).unwrap();
+        let mark = paths.dir.join(agent::FSFROZEN_MARK);
+        let seen = fake_agent(&paths.agent_socket, |cmd| match cmd {
+            "orbivisor-hooks" => Some(json!({ "return": { "results": [
+                { "phase": "pre-freeze", "name": "db", "ok": true, "output": "secret" },
+                { "phase": "post-thaw", "name": "db\n", "ok": false, "output": "secret" },
+            ] } })),
+            _ => Some(json!({ "return": 1 })),
+        });
+        let handle = hv.handle(id).unwrap();
+        let frozen = || async {
+            let mut freezer = Freezer::new(
+                true,
+                &handle.paths,
+                &handle.agent,
+                paths.agent_socket.clone(),
+            );
+            freezer.freeze(id).await;
+            Box::new(agent::Frozen { id, freezer }) as Box<dyn GuestFreeze>
+        };
+        let f = frozen().await;
+        assert!(mark.exists());
+        assert_eq!(*seen.lock().unwrap(), ["guest-fsfreeze-freeze"]);
+        let q = f.thaw().await;
+        assert!(!mark.exists());
+        assert_eq!(
+            q,
+            Quiesced::Hooks {
+                pre_freeze: true,
+                failed_thaw: vec!["db?".into()]
+            }
+        );
+        assert_eq!(
+            q.warning().unwrap(),
+            "guest post-thaw hooks failed (db?); check the application in the guest"
+        );
+
+        drop(frozen().await);
+        for _ in 0..100 {
+            if !mark.exists() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(!mark.exists());
+
+        // 채널이 없어도 성공이고 이유를 돌려준다.
+        let q = hv.freeze_guest(id).await.unwrap().thaw().await;
+        assert!(matches!(q, Quiesced::Skipped(_)), "{q:?}");
+    }
+
     /// 얼린 채 opld가 죽었으면(표시가 남음) 다시 붙을 때 녹인다.
     #[tokio::test]
     async fn reattaching_thaws_file_systems_left_frozen() {
@@ -12813,11 +12888,46 @@ echo \"$@\" > '{}'\nexit 1\n",
         std::fs::write(dir.join(agent::FSFROZEN_MARK), b"").unwrap();
         let seen = fake_agent(&dir.join("qga.sock"), |_| Some(json!({ "return": 1 })));
         let _hv = QemuHypervisor::new(cfg).await.unwrap();
+        for _ in 0..100 {
+            if !dir.join(agent::FSFROZEN_MARK).exists() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
         assert_eq!(*seen.lock().unwrap(), ["guest-fsfreeze-thaw"]);
         assert!(!dir.join(agent::FSFROZEN_MARK).exists());
     }
 
-    /// 에이전트 잠금은 얼리기부터 녹이기까지만 쥔다(리뷰 1 C1). 그 사이 ping은 기다리지 않고 답 없음, 정보는 바쁨이며,
+    /// 얼리고 멈춘 채 남은 VM(답하지 않는 에이전트)이 여럿이어도 드라이버는 기다리지 않고 뜬다: 늦게 뜨면 HA VM이 도는
+    /// wdmd 노드가 재부팅된다(계획 160 보안 검토).
+    #[tokio::test]
+    async fn guests_left_frozen_do_not_delay_the_start() {
+        let tmp = short_tempdir();
+        let cfg = config(tmp.path(), PathBuf::from("/nonexistent/qemu"));
+        let mut held = Vec::new();
+        for _ in 0..3 {
+            let dir = cfg.run_dir.join("vm").join(spec().id.to_string());
+            let qemu = hold_pidfile(&dir).await;
+            let fake = fake_qmp(&dir, "paused").await;
+            std::fs::write(dir.join(agent::FSFROZEN_MARK), b"").unwrap();
+            std::fs::write(dir.join(PAUSED_MARK), b"").unwrap();
+            let agent = fake_agent(&dir.join("qga.sock"), |_| None);
+            held.push((dir, qemu, fake, agent));
+        }
+        let start = std::time::Instant::now();
+        let _hv = QemuHypervisor::new(cfg).await.unwrap();
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "{:?}",
+            start.elapsed()
+        );
+        // 못 녹였으므로 표시는 남아 다음 ping이 녹인다.
+        for (dir, ..) in &held {
+            assert!(dir.join(agent::FSFROZEN_MARK).exists());
+        }
+    }
+
+    /// 에이전트 잠금은 얼리기부터 녹이기까지만 쥔다(리뷰 1 C1). 그 사이 ping과 정보는 기다리지 않고 바쁨이며,
     /// 녹인 뒤에는 곧바로 답한다.
     #[tokio::test]
     async fn the_agent_lock_covers_only_the_freeze_window() {
@@ -12829,7 +12939,8 @@ echo \"$@\" > '{}'\nexit 1\n",
         let mut freezer = Freezer::new(true, &handle.paths, &handle.agent, agent_path(&handle));
         freezer.freeze(id).await;
         let start = std::time::Instant::now();
-        assert!(!hv.guest_ping(id).await.unwrap());
+        let err = hv.guest_ping(id).await.unwrap_err();
+        assert!(matches!(err, DriverError::GuestAgentBusy), "{err}");
         let err = hv.guest_info(id).await.unwrap_err();
         assert!(
             matches!(&err, DriverError::GuestAgent(m) if m.contains("busy")),

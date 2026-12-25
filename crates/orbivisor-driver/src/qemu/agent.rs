@@ -12,19 +12,24 @@ use std::sync::Arc;
 use tokio::sync::{Mutex, OwnedMutexGuard};
 use uuid::Uuid;
 
-use crate::hypervisor::Quiesced;
+use crate::hypervisor::{GuestFreeze, Quiesced};
 
 /// 얼린 동안 실행 디렉터리에 두는 표시. opld가 그사이 죽으면 다시 붙을 때 녹인다.
 pub(super) const FSFROZEN_MARK: &str = "fsfrozen";
 /// 녹이기를 다시 해 보는 최소 횟수(세션마다 새로 맞춘다)
 const THAW_TRIES: u32 = 3;
-/// 녹이기를 다시 해 보는 시간. 시간이 넘은 freeze를 에이전트가 아직 하고 있을 수 있으므로 [`FREEZE_TIMEOUT`]보다 길다.
-const THAW_WINDOW: Duration = FREEZE_TIMEOUT.saturating_add(Duration::from_secs(5));
+/// 녹이기를 다시 해 보는 시간. 시간이 넘은 freeze나 `post-thaw` 훅(모두 60초)을 에이전트가 아직 하고 있을 수 있으므로
+/// [`FREEZE_TIMEOUT`]보다 길다.
+pub(super) const THAW_WINDOW: Duration = FREEZE_TIMEOUT.saturating_add(Duration::from_secs(5));
+/// 남은 얼림([`thaw_left`])을 녹여 보는 시간. 작업자가 기다리므로 짧다. 못 녹이면 다음 ping이 다시 한다.
+const THAW_LEFT_WINDOW: Duration = Duration::from_secs(15);
 /// 실패한 녹이기 사이의 쉼
 const THAW_PAUSE: Duration = Duration::from_millis(500);
 
 pub(super) struct Freezer {
     want: bool,
+    /// Orbivisor 에이전트 포트다(훅 결과를 물을 수 있다).
+    hooks: bool,
     sock: PathBuf,
     mark: PathBuf,
     lock: Option<Arc<Mutex<()>>>,
@@ -41,6 +46,7 @@ impl Freezer {
     pub(super) fn off() -> Self {
         Self {
             want: false,
+            hooks: false,
             sock: PathBuf::new(),
             mark: PathBuf::new(),
             lock: None,
@@ -63,6 +69,7 @@ impl Freezer {
     ) -> Self {
         Self {
             want,
+            hooks: sock == paths.agent_socket,
             sock,
             mark: paths.dir.join(FSFROZEN_MARK),
             lock: Some(lock.clone()),
@@ -113,7 +120,7 @@ impl Freezer {
                 self.outcome = Quiesced::Skipped(e.to_string());
                 // 실패한 freeze는 에이전트가 녹이지만, 시간 초과면 얼었을 수 있다.
                 let session = e.is_command().then_some(session);
-                if thaw_tries(&self.sock, session).await {
+                if thaw_tries(&self.sock, session, THAW_WINDOW).await.is_some() {
                     remove_mark(&self.mark);
                 } else {
                     tracing::error!(%id, "cannot thaw guest file systems after a failed freeze; will try again");
@@ -128,10 +135,22 @@ impl Freezer {
     /// ping·정보 수집([`thaw_left`])이나 다시 붙을 때 녹인다.
     pub(super) async fn thaw(&mut self, id: Uuid) {
         if self.outcome == Quiesced::Yes {
-            if thaw_tries(&self.sock, self.session.take()).await {
+            if let Some(mut session) =
+                thaw_tries(&self.sock, self.session.take(), THAW_WINDOW).await
+            {
                 remove_mark(&self.mark);
+                if self.hooks
+                    && let Ok(h) = qga::hooks(&mut session).await
+                    && (h.pre_freeze || !h.failed_thaw.is_empty())
+                {
+                    self.outcome = Quiesced::Hooks {
+                        pre_freeze: h.pre_freeze,
+                        failed_thaw: h.failed_thaw,
+                    };
+                }
             } else {
                 tracing::error!(%id, "cannot thaw guest file systems; will try again");
+                self.outcome = Quiesced::NotThawed;
             }
         }
         self.frozen = false;
@@ -140,6 +159,20 @@ impl Freezer {
 
     pub(super) fn outcome(mut self) -> Quiesced {
         std::mem::take(&mut self.outcome)
+    }
+}
+
+/// 저장소로 찍는 블록 스냅샷이 쥐는 얼린 게스트(계획 160)
+pub(super) struct Frozen {
+    pub(super) id: Uuid,
+    pub(super) freezer: Freezer,
+}
+
+#[async_trait::async_trait]
+impl GuestFreeze for Frozen {
+    async fn thaw(mut self: Box<Self>) -> Quiesced {
+        self.freezer.thaw(self.id).await;
+        self.freezer.outcome()
     }
 }
 
@@ -159,7 +192,7 @@ impl Drop for Freezer {
                 "freeze abandoned before thawing; thawing in the background"
             );
             rt.spawn(async move {
-                if thaw_tries(&sock, session).await {
+                if thaw_tries(&sock, session, THAW_WINDOW).await.is_some() {
                     remove_mark(&mark);
                 }
                 drop(guard);
@@ -178,7 +211,7 @@ pub(super) async fn thaw_left(id: Uuid, paths: &RuntimePaths) {
     tracing::warn!(%id, "guest file systems were left frozen; thawing");
     // 어느 포트의 에이전트로 얼렸는지 모른다(다시 붙음): 있는 포트를 차례로(qemu-ga, Orbivisor 에이전트 — 계획 96).
     for sock in [&paths.qga_socket, &paths.agent_socket] {
-        if sock.exists() && thaw_tries(sock, None).await {
+        if sock.exists() && thaw_tries(sock, None, THAW_LEFT_WINDOW).await.is_some() {
             remove_mark(&mark);
             return;
         }
@@ -186,26 +219,30 @@ pub(super) async fn thaw_left(id: Uuid, paths: &RuntimePaths) {
     tracing::error!(%id, "cannot thaw guest file systems left frozen; will try again");
 }
 
-/// `session`(없으면 새 세션)으로 녹이고, 안 되면 새 세션으로 다시 해 본다. 적어도 [`THAW_TRIES`]번, [`THAW_WINDOW`]가
-/// 지날 때까지 해 본다. 채널 소켓이 없으면(QEMU가 끝남) 곧바로 그만둔다.
-async fn thaw_tries(sock: &Path, mut session: Option<Session>) -> bool {
+/// `session`(없으면 새 세션)으로 녹이고, 안 되면 새 세션으로 다시 해 본다. 적어도 [`THAW_TRIES`]번, `window`가
+/// 지날 때까지 해 본다. 채널 소켓이 없으면(QEMU가 끝남) 곧바로 그만둔다. 녹였으면 그 세션이다.
+async fn thaw_tries(
+    sock: &Path,
+    mut session: Option<Session>,
+    window: Duration,
+) -> Option<Session> {
     let start = tokio::time::Instant::now();
     let mut tries = 0;
-    while tries < THAW_TRIES || start.elapsed() < THAW_WINDOW {
+    while tries < THAW_TRIES || start.elapsed() < window {
         tries += 1;
         let s = match session.take() {
             Some(s) => Some(s),
-            None if !sock.exists() => return false,
+            None if !sock.exists() => return None,
             None => Session::connect(sock, SYNC_TIMEOUT).await.ok(),
         };
         if let Some(mut s) = s
             && qga::thaw(&mut s).await.is_ok()
         {
-            return true;
+            return Some(s);
         }
         tokio::time::sleep(THAW_PAUSE).await;
     }
-    false
+    None
 }
 
 fn remove_mark(mark: &Path) {

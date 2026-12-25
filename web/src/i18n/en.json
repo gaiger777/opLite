@@ -1629,6 +1629,17 @@
     },
     "haPending": "HA protection pending"
   },
+  "consistency": {
+    "title": "Consistency",
+    "app": "App-consistent",
+    "file-system": "File-system-consistent",
+    "crash": "Crash-consistent",
+    "hint": {
+      "app": "Taken after every freeze hook in the guest succeeded and its file systems were frozen.",
+      "file-system": "Taken with the guest file systems frozen.",
+      "crash": "Taken without freezing the guest. It is like a power loss: file systems and databases recover when the VM starts."
+    }
+  },
   "snapshots": {
     "created": "Created",
     "memory": "Memory",

@@ -13,7 +13,9 @@ use orbivisor_driver::{
 };
 use orbivisor_types::firmware::tpm_is_current;
 use orbivisor_types::node::NodeSpec;
-use orbivisor_types::snapshot::{Snapshot, SnapshotPhase, SnapshotSpec, SnapshotStatus};
+use orbivisor_types::snapshot::{
+    Consistency, Snapshot, SnapshotPhase, SnapshotSpec, SnapshotStatus,
+};
 use orbivisor_types::storage::{
     RUNNING_SNAPSHOT_RESERVE, RunningReserve, StoragePool, StoragePoolSpec, Volume, VolumePhase,
     VolumeSpec, VolumeStatus, is_shared,
@@ -567,6 +569,8 @@ pub(super) async fn create(
         tpm_node: tpm_copied
             .load(std::sync::atomic::Ordering::Relaxed)
             .then_some(ctx.config.node),
+        consistency: (vm.status.phase == VmPhase::Running && !spec.memory && !disks.is_empty())
+            .then(|| consistency(&quiesced)),
     };
     // 다 만든 스냅샷이다. 실패로 끝내면 정리하면서 지우게 되므로 기록될 때까지 다시 시도한다.
     loop {
@@ -583,6 +587,11 @@ pub(super) async fn create(
     // 스냅샷은 다 만들었으므로 그대로 두고 Task만 실패로 끝낸다. VM은 다시 붙을 때 이어서 실행한다.
     resumed.map_err(|e| format!("snapshot taken; resuming the VM failed: {e}"))?;
     Ok(quiesced.warning())
+}
+
+/// 켜진 VM의 디스크를 찍은 시점의 일관성. 얼리지 않게 한 VM(`Quiesced::No`)이면 전원을 뽑은 것과 같다.
+pub(super) fn consistency(quiesced: &Quiesced) -> Consistency {
+    quiesced.consistency().unwrap_or(Consistency::Crash)
 }
 
 /// 공유 LVM qcow2 디스크마다 이제 찍을 내부 스냅샷의 자리를 LV에 잡는다(계획 91 §7.3): 대기 중인 스냅샷·백업·복사 리소스가
@@ -675,8 +684,8 @@ async fn remove_firmware_copies(ctx: &Ctx, vm: Uuid, snapshot: Uuid) {
 /// 내부 스냅샷이 실패한다).
 ///
 /// 실행 중이고 VM의 `guest_agent.freeze_fs`가 켜져 있으면 하이퍼바이저로 찍는 시점 앞뒤에 게스트 에이전트로 파일 시스템을
-/// 얼리고 녹인다(계획 59 §9). 그 결과([`Quiesced`])도 돌려준다. 메모리 스냅샷은 얼리지 않는다. 블록 스냅샷은 VM을 멈추고
-/// 저장소로 찍으므로 얼리지 않고 그 이유를 결과로 남긴다.
+/// 얼리고 녹인다(계획 59 §9). 그 결과([`Quiesced`])도 돌려준다. 메모리 스냅샷은 얼리지 않는다. 블록 스냅샷은 VM을 멈추기
+/// 전에 얼리고 이어서 실행한 뒤에 녹인다(계획 160 — 멈춘 게스트의 에이전트는 답하지 않는다).
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn take_tags<F, Fut>(
     ctx: &Ctx,
@@ -712,7 +721,20 @@ where
     // 실패해도 반드시 이어서 실행한다(설계 §5). 멈춘 구간은 `PAUSE_LIMIT`을 넘기지 않는다. QEMU가
     // 스스로 멈춘 VM(I/O 오류 등)은 멈추지도 이어서 실행하지도 않는다([`needs_pause`]).
     let block_running = running && block.is_some() && !disks.is_empty();
+    // `paused`보다 먼저 두어, 버려지면 이어서 실행하기를 띄운 뒤에 녹이기를 띄운다.
+    let mut frozen = None;
+    if block_running && quiesce {
+        if needs_pause(ctx, vm_id).await? {
+            match ctx.hv.freeze_guest(vm_id).await {
+                Ok(f) => frozen = Some(f),
+                Err(e) => quiesced = Quiesced::Skipped(e.to_string()),
+            }
+        } else {
+            quiesced = Quiesced::Skipped("the VM is not running".into());
+        }
+    }
     let mut paused = None;
+    // 얼리는 동안(훅은 1분까지 돈다) 상태가 바뀌었을 수 있으므로 다시 본다.
     if block_running && needs_pause(ctx, vm_id).await? {
         let mut guard = Paused::new(&ctx.hv, vm_id);
         if let Err(e) = ctx.hv.pause(vm_id).await {
@@ -736,12 +758,6 @@ where
                     .snapshot_many(pool, &ids, volume.spec.format, tag)
                     .await?;
                 taken.extend(group.into_iter().map(|(v, p)| (v, p)));
-            }
-            if quiesce {
-                quiesced = Quiesced::Skipped(format!(
-                    "{} disks are snapshotted with the VM paused",
-                    block.unwrap_or("block")
-                ));
             }
             // 비트맵을 만들지 못해도 스냅샷은 쓸 수 있다. 다음 백업이 전체가 될 뿐이다.
             if let Some(bitmap) = bitmap.filter(|_| running)
@@ -793,6 +809,12 @@ where
         }
         None => Ok(()),
     };
+    // 이어서 실행하지 못한 게스트의 에이전트는 답하지 않는다: 손잡이를 버려 뒤에서 녹이게 한다.
+    if let Some(f) = frozen
+        && resumed.is_ok()
+    {
+        quiesced = f.thaw().await;
+    }
     let copied = match &made {
         Ok(()) => copy_vars().await,
         Err(_) => Ok(()),

@@ -30,8 +30,9 @@ pub const SYNC_TIMEOUT: Duration = Duration::from_secs(2);
 const RESYNC_EVERY: Duration = Duration::from_millis(600);
 /// 명령 하나를 기다리는 시간
 pub const AGENT_TIMEOUT: Duration = Duration::from_secs(5);
-/// `guest-fsfreeze-freeze`를 기다리는 시간(게스트가 쓰기를 내려야 한다)
-pub const FREEZE_TIMEOUT: Duration = Duration::from_secs(10);
+/// `guest-fsfreeze-freeze`를 기다리는 시간. 에이전트의 `pre-freeze` 훅 모두(60초)에 게스트가 쓰기를 내리는 시간을 더한 것보다
+/// 길다. 짧게 끊어도 게스트가 덜 멈추지 않는다: 에이전트는 한 번에 한 명령만 하고 도는 얼리기를 멈출 수 없다(계획 160).
+pub const FREEZE_TIMEOUT: Duration = Duration::from_secs(75);
 
 #[derive(Debug, Error)]
 pub enum QgaError {
@@ -130,8 +131,8 @@ impl Session {
             serde_json::from_slice(&line).map_err(|_| QgaError::BadReply(cmd.to_string()))?;
         if let Some(err) = answer.get("error") {
             return Err(QgaError::Command {
-                class: err["class"].as_str().unwrap_or_default().to_string(),
-                desc: err["desc"].as_str().unwrap_or_default().to_string(),
+                class: clean(&err["class"], 64),
+                desc: clean(&err["desc"], 256),
             });
         }
         match answer.get_mut("return") {
@@ -333,9 +334,59 @@ pub async fn set_user_password(
 
 /// 건강 검사(`orbivisor-health`)의 답을 기다리는 시간. 에이전트의 한도(모두 30초)보다 길다.
 pub const HEALTH_TIMEOUT: Duration = Duration::from_secs(35);
-/// 알릴 실패한 검사 이름의 수와 길이(게스트가 정한 글이라 자른다)
-const MAX_HEALTH_NAMES: usize = 5;
-const MAX_HEALTH_NAME: usize = 64;
+/// 알릴 실패한 검사·훅 이름의 수와 길이(게스트가 정한 글이라 자른다)
+/// 에이전트가 답한 오류 글. 로그와 Task의 상태(복제됨)에 들어가므로 제어 문자를 바꾸고 `max`자로 자른다.
+fn clean(v: &Value, max: usize) -> String {
+    v.as_str()
+        .unwrap_or_default()
+        .chars()
+        .take(max)
+        .map(|c| if c.is_control() { '?' } else { c })
+        .collect()
+}
+
+const MAX_NAMES: usize = 5;
+const MAX_NAME: usize = 64;
+
+/// 스크립트 결과들 가운데 실패한 것의 이름. 믿을 수 없는 글이므로 보이는 ASCII만 남겨 자른다.
+fn failed_names<'a>(results: impl Iterator<Item = &'a Value>) -> Vec<String> {
+    results
+        .filter(|r| r["ok"].as_bool() != Some(true))
+        .take(MAX_NAMES)
+        .map(|r| {
+            r["name"]
+                .as_str()
+                .unwrap_or_default()
+                .chars()
+                .take(MAX_NAME)
+                .map(|c| if c.is_ascii_graphic() { c } else { '?' })
+                .collect()
+        })
+        .collect()
+}
+
+/// 마지막 얼리기·녹이기에서 돈 훅(`orbivisor-hooks`, 계획 160)
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Hooks {
+    /// `pre-freeze` 훅이 하나라도 돌았다(얼렸으면 모두 성공한 것이다).
+    pub pre_freeze: bool,
+    /// 실패한 `post-thaw` 훅의 이름
+    pub failed_thaw: Vec<String>,
+}
+
+/// 마지막 얼리기·녹이기의 훅 결과. Orbivisor 에이전트만 안다. 훅의 출력은 비밀이 섞일 수 있어 버린다.
+pub async fn hooks(session: &mut Session) -> Result<Hooks, QgaError> {
+    let answer = session
+        .execute("orbivisor-hooks", None, AGENT_TIMEOUT)
+        .await?;
+    let results = answer["results"]
+        .as_array()
+        .ok_or_else(|| QgaError::BadReply("orbivisor-hooks".into()))?;
+    Ok(Hooks {
+        pre_freeze: results.iter().any(|r| r["phase"] == "pre-freeze"),
+        failed_thaw: failed_names(results.iter().filter(|r| r["phase"] == "post-thaw")),
+    })
+}
 
 /// 게스트의 건강 검사(`health.d`, 계획 158)에서 실패한 검사의 이름(비면 건강하다). 검사가 없으면 None이다. 이름은 믿을 수
 /// 없는 글이므로 보이는 ASCII만 남겨 자르고, 검사의 출력은 비밀이 섞일 수 있어 버린다.
@@ -354,22 +405,7 @@ pub async fn health(session: &mut Session) -> Result<Option<Vec<String>>, QgaErr
     let results = answer["results"]
         .as_array()
         .ok_or_else(|| QgaError::BadReply("orbivisor-health".into()))?;
-    Ok((!results.is_empty()).then(|| {
-        results
-            .iter()
-            .filter(|r| r["ok"].as_bool() != Some(true))
-            .take(MAX_HEALTH_NAMES)
-            .map(|r| {
-                r["name"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .chars()
-                    .take(MAX_HEALTH_NAME)
-                    .map(|c| if c.is_ascii_graphic() { c } else { '?' })
-                    .collect()
-            })
-            .collect()
-    }))
+    Ok((!results.is_empty()).then(|| failed_names(results.iter())))
 }
 
 /// 파일 쓰기 명령 하나를 기다리는 시간(1 MiB `guest-file-write` — TCG 게스트에서도 넉넉히)
@@ -485,6 +521,16 @@ mod tests {
     use tokio::net::UnixListener;
 
     use super::*;
+
+    #[test]
+    fn error_text_is_cut_and_cleaned() {
+        assert_eq!(
+            clean(&serde_json::json!("a\nb\u{1b}[31m한"), 256),
+            "a?b?[31m한"
+        );
+        assert_eq!(clean(&serde_json::json!("x".repeat(9000)), 256).len(), 256);
+        assert_eq!(clean(&serde_json::json!(7), 256), "");
+    }
 
     /// 가짜 에이전트가 하는 일
     #[derive(Clone, Copy)]

@@ -1476,6 +1476,29 @@ async fn hung_guest_is_restarted_and_counted_as_a_crash() {
     assert_eq!(env.pid(vm.id).await, None);
 }
 
+/// 얼리기 훅이 `timeout_secs`보다 오래 돌아도(에이전트가 바쁨) 멈춘 게스트로 보지 않는다. 그 뒤 답하지 않으면 다시 켠다(계획 160).
+#[tokio::test]
+async fn a_guest_busy_freezing_is_not_hung() {
+    let (env, _ha) = start_with(true, Duration::from_secs(60), |_| {}).await;
+    let vm = watched_vm("web", env.node, 1);
+    env.hv.set_guest_agent(vm.id, GuestAnswer::Ok);
+    env.create(&vm).await;
+    env.wait(vm.id, "running", running).await;
+    wait_pings(&env, vm.id, 2).await;
+    env.hv.set_guest_agent(vm.id, GuestAnswer::Busy);
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(launches_of(&env, vm.id), 1);
+    env.hv.set_guest_agent(vm.id, GuestAnswer::Hang);
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    while launches_of(&env, vm.id) < 2 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the hung guest was not restarted"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
 /// 게스트 감시 `app` 모드(계획 158)를 켠 HA VM. 에이전트는 늘 답한다.
 fn app_vm(env: &Env, name: &str) -> Vm {
     let mut vm = watched_vm(name, env.node, 1);

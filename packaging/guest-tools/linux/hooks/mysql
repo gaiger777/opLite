@@ -1,0 +1,51 @@
+#!/bin/sh
+# Orbivisor 얼리기 훅: MySQL·MariaDB. 두 곳에 켠다:
+#   ln -s /usr/local/share/orbivisor-agent/hooks/mysql /etc/orbivisor-agent/hooks.d/pre-freeze/50-mysql
+#   ln -s /usr/local/share/orbivisor-agent/hooks/mysql /etc/orbivisor-agent/hooks.d/post-thaw/50-mysql
+# InnoDB는 스냅샷만으로 복구된다. 복구가 없는 MyISAM 표까지 맞도록 찍는 동안만 읽기 잠금을 쥔다. 잠금을 쥔 접속이 끝나면 잠금도 풀리고,
+# 녹이기가 오지 않아도 HOLD_SECS 뒤에 스스로 끝난다. 오래 도는 쿼리 때문에 잠금을 얻지 못하면 LOCK_SECS 뒤 실패한다.
+# 접속은 root의 소켓 인증이다. 비밀번호가 필요하면 root만 읽는 /etc/orbivisor-agent/mysql.cnf([client] user·password)에 둔다.
+set -u
+CONF=${ORBIVISOR_HOOK_CONF:-/etc/orbivisor-agent}
+RUN=${ORBIVISOR_HOOK_RUN:-/run/orbivisor-agent-mysql}
+HOLD_SECS=180 LOCK_SECS=20
+
+release() {
+	if [ -s "$RUN/pid" ]; then
+		pid=$(cat "$RUN/pid")
+		# 끝난 접속의 번호를 다른 프로그램이 쓰고 있으면 건드리지 않는다.
+		if tr '\0' ' ' <"/proc/$pid/cmdline" 2>/dev/null | grep -q "$RUN/sql"; then kill "$pid" 2>/dev/null; fi
+	fi
+	rm -rf "$RUN"
+}
+
+case "${1:-}" in
+freeze)
+	client=$(command -v mysql || command -v mariadb) || { echo "no mysql client"; exit 1; }
+	command -v setsid >/dev/null || { echo "no setsid"; exit 1; }
+	release
+	(umask 077 && mkdir "$RUN" && mkfifo "$RUN/sql") || exit 1
+	if [ -f "$CONF/mysql.cnf" ]; then set -- "--defaults-extra-file=$CONF/mysql.cnf"; else set --; fi
+	# 큰따옴표는 ANSI_QUOTES에서 열 이름이 된다.
+	sql="SET SESSION lock_wait_timeout=$LOCK_SECS;
+FLUSH TABLES WITH READ LOCK;
+SELECT 'locked';"
+	# 셸이 fifo 이름을 인자로 쥐고 있어 release가 이 접속을 알아본다. fifo의 쓰기 쪽은 sleep만 쥔다: 접속은 쉬는 채로 잠금을 쥐다가
+	# sleep이나 접속이 끝나는 즉시 푼다(서버에서 SLEEP()을 돌리면 끊긴 접속을 몇 초 뒤에야 알아챈다).
+	# shellcheck disable=SC2016
+	setsid sh -c 'fifo=$1; client=$2; hold=$3; sql=$4; shift 4; exec 3<>"$fifo"; printf "%s\n" "$sql" >&3; "$client" "$@" --batch --skip-column-names --unbuffered --connect-timeout=5 <"$fifo" >"${fifo%/*}/out" 2>&1 3>&- &
+		child=$!; sleep "$hold" & held=$!; exec 3>&-
+		trap "kill $child $held 2>/dev/null; exit 0" TERM; wait $child; kill $held 2>/dev/null' hook "$RUN/sql" "$client" "$HOLD_SECS" "$sql" "$@" </dev/null >/dev/null 2>&1 &
+	echo $! >"$RUN/pid"
+	i=0
+	while [ $i -lt $((LOCK_SECS + 10)) ]; do
+		if grep -qx locked "$RUN/out" 2>/dev/null; then exit 0; fi
+		kill -0 "$(cat "$RUN/pid")" 2>/dev/null || break
+		sleep 1
+		i=$((i + 1))
+	done
+	head -c 500 "$RUN/out" 2>/dev/null
+	release
+	exit 1 ;;
+thaw) release ;;
+esac

@@ -63,6 +63,9 @@ pub enum DriverError {
     /// 게스트 에이전트가 답하지 않았거나 오류로 답했다(계획 59). API는 409 `guest_agent_unavailable`로 알린다.
     #[error("guest agent unavailable: {0}")]
     GuestAgent(String),
+    /// 에이전트가 얼리기·녹이기(훅 포함)를 하고 있어 답할 수 없다. 멈춘 게스트와 다르다(계획 160).
+    #[error("the guest agent is busy freezing or thawing file systems")]
+    GuestAgentBusy,
     /// 노드 CPU 탐침(계획 63)이 QEMU에서 모델·플래그를 읽지 못했다.
     #[error("CPU probe failed: {0}")]
     CpuProbe(String),
@@ -115,6 +118,7 @@ impl DriverError {
             | DriverError::CpuProbe(_)
             | DriverError::FileRestore(_)
             | DriverError::GuestAgent(_)
+            | DriverError::GuestAgentBusy
             | DriverError::Overlay(_) => false,
         }
     }

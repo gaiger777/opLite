@@ -11,6 +11,7 @@ use orbivisor_types::node::{FirmwareCaps, NodeHotplug};
 use orbivisor_types::runtime::{
     LiveRestoreDisk, RuntimeDisk, RuntimeMedium, RuntimeNic, RuntimePinning, VmRuntimeSpec,
 };
+use orbivisor_types::snapshot::Consistency;
 use orbivisor_types::vm::{CpuSpec, RunningHardware};
 use tokio::sync::broadcast;
 use uuid::Uuid;
@@ -212,8 +213,16 @@ pub enum Quiesced {
     /// 얼리지 않았다(요청하지 않음, 메모리 스냅샷).
     #[default]
     No,
-    /// 시점을 고정하는 QMP 직전에 얼리고 직후에 녹였다.
+    /// 시점을 고정하기 직전에 얼리고 직후에 녹였다.
     Yes,
+    /// `Yes`에 더해 게스트의 훅이 돌았다(계획 160). `pre_freeze`면 `pre-freeze` 훅이 모두 성공한 뒤 얼렸다.
+    /// `failed_thaw`는 실패한 `post-thaw` 훅의 이름이다(다듬은 것).
+    Hooks {
+        pre_freeze: bool,
+        failed_thaw: Vec<String>,
+    },
+    /// 얼린 채 찍었지만 아직 녹이지 못했다(다음 ping이 다시 녹인다). 시점은 `Yes`와 같다.
+    NotThawed,
     /// 얼리려 했지만 못 했다(이유). 시점은 crash-consistent다.
     Skipped(String),
 }
@@ -225,9 +234,40 @@ impl Quiesced {
             Quiesced::Skipped(why) => Some(format!(
                 "guest agent did not freeze file systems ({why}); the snapshot is crash-consistent"
             )),
-            Quiesced::No | Quiesced::Yes => None,
+            Quiesced::Hooks { failed_thaw, .. } if !failed_thaw.is_empty() => Some(format!(
+                "guest post-thaw hooks failed ({}); check the application in the guest",
+                failed_thaw.join(", ")
+            )),
+            Quiesced::NotThawed => Some(
+                "guest file systems are still frozen (the guest agent did not thaw them); \
+                 writes in the guest wait until it answers"
+                    .into(),
+            ),
+            Quiesced::No | Quiesced::Yes | Quiesced::Hooks { .. } => None,
         }
     }
+
+    /// 스냅샷·백업의 상태에 적을 일관성. 얼리기를 묻지 않았으면 없다(켜진 VM이면 부르는 쪽이
+    /// `Crash`로 적는다).
+    pub fn consistency(&self) -> Option<Consistency> {
+        match self {
+            Quiesced::No => None,
+            Quiesced::Hooks {
+                pre_freeze: true, ..
+            } => Some(Consistency::App),
+            Quiesced::Yes | Quiesced::Hooks { .. } | Quiesced::NotThawed => {
+                Some(Consistency::FileSystem)
+            }
+            Quiesced::Skipped(_) => Some(Consistency::Crash),
+        }
+    }
+}
+
+/// 얼린 게스트([`Hypervisor::freeze_guest`]). 녹이기 전에 버려지면 뒤에서 녹인다.
+#[async_trait]
+pub trait GuestFreeze: Send {
+    /// 녹이고 얼린 결과를 돌려준다. 얼리지 못했으면 그 이유뿐이다.
+    async fn thaw(self: Box<Self>) -> Quiesced;
 }
 
 /// 실행 중 붙이기([`Hypervisor::add_disk`]·[`Hypervisor::add_nic`])의 결과
@@ -507,6 +547,10 @@ pub trait Hypervisor: Send + Sync {
     /// 실행 중인 VM의 게스트 에이전트에 `guest-ping`을 보낸다(QGA 채널, 3초). 답하면 true, 답이 없으면
     /// false(게스트 에이전트가 없거나 멈춤). 채널 없이 띄운 VM(`guest_agent`가 아님)이면 오류다.
     async fn guest_ping(&self, id: Uuid) -> Result<bool, DriverError>;
+
+    /// 게스트 파일 시스템을 얼린다(훅 포함, 계획 160). 하이퍼바이저가 아니라 저장소로 찍는 블록 스냅샷이 VM을 멈추기 전에
+    /// 부르고, 이어서 실행한 뒤 [`GuestFreeze::thaw`]로 녹인다. 얼리지 못해도 성공이고 이유는 `thaw`가 돌려준다.
+    async fn freeze_guest(&self, id: Uuid) -> Result<Box<dyn GuestFreeze>, DriverError>;
 
     /// 게스트의 건강 검사(`orbivisor-health`, 계획 158)에서 실패한 검사의 이름. 비면 건강하고, 검사가 없으면 None이다.
     /// 다른 에이전트 일(얼리기)과 검사가 끝날 때까지 기다린다(1분 남짓까지). 에이전트가 없거나 그 명령을 모르거나 옛 판이면 오류다.

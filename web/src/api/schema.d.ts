@@ -11867,6 +11867,8 @@ export interface components {
             base?: string;
             /** @description 마지막 부팅 검증 결과(계획 108 §3.2 — 복구 시험이 늘 마지막 것 하나만 씀). 검증한 적이 없으면 쓰지 않는다. */
             boot_check?: components["schemas"]["BootCheck"];
+            /** @description 켜진 VM의 디스크 시점이 얼마나 일관된지(계획 160). 꺼진 VM·메모리 스냅샷·계획 160 전의 것이면 없다. */
+            consistency?: components["schemas"]["Consistency"];
             /**
              * Format: int64
              * @description 만든 시각(유닉스 초)
@@ -13606,6 +13608,11 @@ export interface components {
          * @enum {string}
          */
         Confidence: "high" | "medium" | "low";
+        /**
+         * @description 켜진 VM의 디스크를 찍은 시점의 일관성(계획 160). 모든 디스크는 늘 같은 시점이다. 게스트가 알린 것이라 표시에만 쓴다.
+         * @enum {string}
+         */
+        Consistency: "crash" | "file-system" | "app";
         /**
          * @description 노드의 로컬 콘솔 로그인(getty) 상태
          * @enum {string}
@@ -22652,6 +22659,8 @@ export interface components {
                     vm_spec: components["schemas"]["VmSpec"];
                 };
                 status: {
+                    /** @description 켜진 VM의 디스크 시점이 얼마나 일관된지(계획 160). 꺼진 VM·메모리 스냅샷·계획 160 전의 것이면 없다. */
+                    consistency?: components["schemas"]["Consistency"];
                     /**
                      * Format: int64
                      * @description 만든 시각(유닉스 초)
@@ -29757,6 +29766,8 @@ export interface components {
                 base?: string;
                 /** @description 마지막 부팅 검증 결과(계획 108 §3.2 — 복구 시험이 늘 마지막 것 하나만 씀). 검증한 적이 없으면 쓰지 않는다. */
                 boot_check?: components["schemas"]["BootCheck"];
+                /** @description 켜진 VM의 디스크 시점이 얼마나 일관된지(계획 160). 꺼진 VM·메모리 스냅샷·계획 160 전의 것이면 없다. */
+                consistency?: components["schemas"]["Consistency"];
                 /**
                  * Format: int64
                  * @description 만든 시각(유닉스 초)
@@ -31587,6 +31598,8 @@ export interface components {
                 vm_spec: components["schemas"]["VmSpec"];
             };
             status: {
+                /** @description 켜진 VM의 디스크 시점이 얼마나 일관된지(계획 160). 꺼진 VM·메모리 스냅샷·계획 160 전의 것이면 없다. */
+                consistency?: components["schemas"]["Consistency"];
                 /**
                  * Format: int64
                  * @description 만든 시각(유닉스 초)
@@ -34239,6 +34252,8 @@ export interface components {
             vm_spec: components["schemas"]["VmSpec"];
         };
         SnapshotStatus: {
+            /** @description 켜진 VM의 디스크 시점이 얼마나 일관된지(계획 160). 꺼진 VM·메모리 스냅샷·계획 160 전의 것이면 없다. */
+            consistency?: components["schemas"]["Consistency"];
             /**
              * Format: int64
              * @description 만든 시각(유닉스 초)

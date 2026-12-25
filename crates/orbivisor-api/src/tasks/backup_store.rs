@@ -845,6 +845,7 @@ pub(super) async fn backup(
         sweeping: store_res.status.sweeping,
     };
     let bases = base.as_ref().map(|b| b.indexes.as_slice());
+    let mut consistency = None;
     let (written, warning) = if live {
         let req = fleece_request(ctx, &vm, id, base.as_ref().map(|b| b.backup.id));
         let export = ctx
@@ -879,6 +880,7 @@ pub(super) async fn backup(
             }
             (r, _) => r,
         };
+        consistency = Some(super::snapshot::consistency(&export.quiesced));
         (written, export.quiesced.warning())
     } else {
         let mut opened: Vec<NbdSource> = Vec::new();
@@ -984,6 +986,7 @@ pub(super) async fn backup(
         locked_until: None,
         suspicion: judged.map(|(s, _)| s),
         boot_check: None,
+        consistency,
     };
     mark_backup(ctx, id, &status).await?;
     Ok(warning)

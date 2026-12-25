@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::ops::RangeInclusive;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -27,8 +27,8 @@ use uuid::Uuid;
 use crate::error::DriverError;
 use crate::hypervisor::{
     ActualState, AddOutcome, BackupTarget, BitmapInfo, CpuProbe, DiskBitmaps, DiskCounters,
-    DiskIoError, EventKind, FleeceDisk, FleeceExport, FleeceRequest, GuestExecOutput, Hypervisor,
-    HypervisorEvent, LiveRestoreJob, Quiesced, RuntimeStatus, StopMode, VcpuChange,
+    DiskIoError, EventKind, FleeceDisk, FleeceExport, FleeceRequest, GuestExecOutput, GuestFreeze,
+    Hypervisor, HypervisorEvent, LiveRestoreJob, Quiesced, RuntimeStatus, StopMode, VcpuChange,
 };
 use crate::migration::{
     CatchUp, CatchUpState, IncomingPorts, MigrateOptions, MigrateTarget, MirrorOptions,
@@ -202,6 +202,26 @@ struct HotState {
     scsi: bool,
 }
 
+/// [`MockHypervisor::freeze_guest`]의 손잡이. 녹이거나 버려지면 `pause_calls`에 `thaw`를 적는다.
+struct MockFreeze {
+    state: Arc<Mutex<MockState>>,
+    id: Uuid,
+    quiesced: Option<Quiesced>,
+}
+
+#[async_trait]
+impl GuestFreeze for MockFreeze {
+    async fn thaw(mut self: Box<Self>) -> Quiesced {
+        self.quiesced.take().unwrap_or_default()
+    }
+}
+
+impl Drop for MockFreeze {
+    fn drop(&mut self) {
+        self.state.lock().unwrap().pauses.push((self.id, "thaw"));
+    }
+}
+
 /// 게스트 에이전트가 `guest_ping`에 어떻게 답하는지([`MockHypervisor::set_guest_agent`])
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GuestAnswer {
@@ -211,6 +231,8 @@ pub enum GuestAnswer {
     Ok,
     /// 답하지 않는다(false, 게스트 에이전트 없음·멈춤).
     Hang,
+    /// 얼리기·녹이기(훅)를 하는 중이다([`DriverError::GuestAgentBusy`]).
+    Busy,
 }
 
 /// 가짜 게스트 파일시스템([`MockHypervisor::set_guest_fs`]): 게스트 에이전트의 `guest-file-*`·`guest-exec`(Linux의
@@ -440,7 +462,7 @@ impl MockGuestFs {
 
 /// 메모리 안에서만 동작하는 하이퍼바이저. reconciler 테스트에서 장애를 주입하는 데 쓴다.
 pub struct MockHypervisor {
-    state: Mutex<MockState>,
+    state: Arc<Mutex<MockState>>,
     events: broadcast::Sender<HypervisorEvent>,
     /// 멈춘 `snapshot_save`가 들어왔다
     save_reached: Notify,
@@ -750,10 +772,10 @@ impl MockState {
 impl Default for MockHypervisor {
     fn default() -> Self {
         Self {
-            state: Mutex::new(MockState {
+            state: Arc::new(Mutex::new(MockState {
                 next_pid: 1000,
                 ..Default::default()
-            }),
+            })),
             events: broadcast::channel(64).0,
             save_reached: Notify::new(),
             start_reached: Notify::new(),
@@ -1116,6 +1138,7 @@ impl MockHypervisor {
             GuestAnswer::Hang => Err(DriverError::GuestAgent(
                 "the guest agent did not answer guest-sync-delimited in time".into(),
             )),
+            GuestAnswer::Busy => Err(DriverError::GuestAgentBusy),
             GuestAnswer::Ok => Ok(()),
         }
     }
@@ -2814,7 +2837,25 @@ impl Hypervisor for MockHypervisor {
             ))),
             GuestAnswer::Ok => Ok(true),
             GuestAnswer::Hang => Ok(false),
+            GuestAnswer::Busy => Err(DriverError::GuestAgentBusy),
         }
+    }
+
+    async fn freeze_guest(&self, id: Uuid) -> Result<Box<dyn GuestFreeze>, DriverError> {
+        let mut st = self.state.lock().unwrap();
+        Self::controllable(&st, id)?;
+        // 실제 드라이버처럼 멈춘 게스트의 에이전트는 답하지 않는다.
+        let quiesced = if st.paused.contains(&id) {
+            Quiesced::Skipped("the VM is paused".into())
+        } else {
+            Self::quiesce(&mut st, id, true)
+        };
+        st.pauses.push((id, "freeze"));
+        Ok(Box::new(MockFreeze {
+            state: self.state.clone(),
+            id,
+            quiesced: Some(quiesced),
+        }))
     }
 
     async fn guest_health(&self, id: Uuid) -> Result<Option<Vec<String>>, DriverError> {

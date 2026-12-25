@@ -275,6 +275,10 @@ pub struct BackupStatus {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub boot_check: Option<crate::recovery_check::BootCheck>,
+    /// 켜진 VM의 디스크 시점이 얼마나 일관된지(계획 160). 꺼진 VM·메모리 스냅샷·계획 160 전의 것이면 없다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub consistency: Option<crate::snapshot::Consistency>,
 }
 
 impl BackupStatus {
@@ -627,6 +631,7 @@ mod tests {
             locked_until: None,
             suspicion: None,
             boot_check: None,
+            consistency: None,
         };
         assert_eq!(
             serde_json::to_value(&ready).unwrap(),
