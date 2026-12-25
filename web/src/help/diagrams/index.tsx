@@ -62,6 +62,20 @@ function L({
   );
 }
 
+/** 그림 아래의 긴 설명: 그림 너비 안에서 줄을 바꾼다(SVG 글은 저절로 바뀌지 않는다). 세 줄까지 */
+function Note({ y, children }: { y: number; children: React.ReactNode }) {
+  return (
+    <foreignObject x={10} y={y} width={300} height={44}>
+      <p
+        className="m-0 text-center break-keep text-muted-foreground"
+        style={{ fontSize: 10, lineHeight: 1.4 }}
+      >
+        {children}
+      </p>
+    </foreignObject>
+  );
+}
+
 /** 둥근 상자(가운데 글은 `label`) */
 function Box({
   x,
@@ -286,7 +300,7 @@ function BackupChain() {
   const d = useD("backupChain");
   const inc = [0, 1, 2, 3];
   return (
-    <Frame id="backupChain" h={150}>
+    <Frame id="backupChain" h={164}>
       <Box x={10} y={30} w={70} h={56} tone="brand" label={d("full")} labelY={50} />
       <L x={45} y={70} size={9.5} tone="muted">
         {d("fullSize")}
@@ -300,9 +314,7 @@ function BackupChain() {
       <L x={160} y={104} size={10}>
         {d("restore")}
       </L>
-      <L x={160} y={124} tone="muted" size={10}>
-        {d("note")}
-      </L>
+      <Note y={116}>{d("note")}</Note>
     </Frame>
   );
 }
