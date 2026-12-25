@@ -438,6 +438,7 @@ async fn the_range_takes_milliseconds_or_rfc3339() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(times(&body), [3_000, 2_000]);
     // 기본은 지난 24시간이라 옛 항목은 없고 방금 로그인한 것은 있다.
+    entry(&env, "POST /auth/login", 200).await;
     let (status, body) = admin.get("/audit").await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let recent = times(&body);

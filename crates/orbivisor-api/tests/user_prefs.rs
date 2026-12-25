@@ -170,6 +170,8 @@ async fn preferences_are_not_audited() {
     let admin = env.admin().await;
     let web = Web::login(&env, "admin", common::ADMIN_PASSWORD).await;
     assert_eq!(web.patch(json!({"theme": "dark"})).await.0, StatusCode::OK);
+    // 쓰기 스레드가 앞의 요청까지 다 적게 한다.
+    env.state.audit.shutdown().await;
     let (status, audit) = admin.get("/audit").await;
     assert_eq!(status, StatusCode::OK);
     assert!(audit.to_string().contains("/auth/login"));
