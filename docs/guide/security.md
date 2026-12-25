@@ -488,18 +488,25 @@ agetty가 풀지 않게 두 번 적음), `/etc/issue.net`, sshd 드롭인 `/etc/
 꾸러미가 `/usr/share/orbivisor/keys/`에 싣는다(`RPM-GPG-KEY-orbivisor`, `ima-orbivisor.der`).
 
 ```bash
-rpm -qi orbivisor | grep Signature                                  # 깔린 꾸러미에 서명이 있는지
-sudo rpm --import RPM-GPG-KEY-orbivisor && rpmkeys -Kv orbivisor-<판>-1.el10.<arch>.rpm   # 손으로 깔기 전에
-rpm -q orbivisor --qf '[%{FILENAMES} %{FILESIGNATURES}\n]'          # 파일마다의 IMA 서명
+# 손으로 깔기 전에: 이 키만 든 빈 rpm DB로 확인한다(노드가 하는 것과 같다)
+db=$(mktemp -d)
+rpmkeys --dbpath "$db" --import RPM-GPG-KEY-orbivisor
+rpmkeys --dbpath "$db" --define '_pkgverify_level all' -Kv orbivisor-<판>-1.el10.<arch>.rpm && echo 맞음
+rpm -qi orbivisor | grep Signature                           # 깔린 꾸러미에 서명이 있는지(누구 것인지는 확인하지 않음)
+rpm -q orbivisor --qf '[%{FILENAMES} %{FILESIGNATURES}\n]'   # 파일마다의 IMA 서명
 ```
 
+`--define` 없이 `rpmkeys -K`만 쓰면 안 된다: el10의 기본값은 서명 없는 RPM도 통과시킨다. `dnf install ./….rpm`도 기본값에서는 서명을 보지 않는다.
+공개 키는 RPM과 다른 믿는 길로 받는다.
+
 - **업그레이드 때 확인.** 노드는 지금 깔린 판이 실어 온 공개 키로만 다음 판의 RPM을 확인한다. 노드의 rpm DB에 있는 다른 키(배포판·EPEL)로
-  서명한 것은 받지 않는다. 키를 싣지 않은 옛 판에서 올릴 때는 묶음 서명만 본다 — 키를 실은 판을 한 번 깔면 그 뒤로 강제된다.
+  서명한 것은 받지 않고, RPM이 아닌 꾸러미도 받지 않는다. 키를 싣지 않은 옛 판에서 올릴 때는 묶음 서명만 본다 — 키를 실은 판을 한 번 깔면 그 뒤로 강제된다.
 - **파일 서명으로 실행을 막지는 않는다.** 서명은 rpm DB에 남고, 커널의 IMA 정책은 바꾸지 않는다. deb에는 파일 서명이 없다(apt 색인 서명만).
 - 이 노드의 root는 막지 못한다: root는 키 파일과 rpm DB를 고칠 수 있다.
 
 **서명하는 쪽.** 빌드할 때 공개 키 둘이 든 폴더를 `ORBIVISOR_RPM_KEYS_DIR`로 준다(정식 빌드에는 꼭 필요). 서명은 비밀 키가 있는 다른 기계에서
-한 뒤 묶는다. 묶음 키와 RPM 키를 다른 곳에 두어야 하나가 새도 노드에 깔 수 없다.
+한 뒤 묶는다. 묶음 키와 RPM 키를 다른 곳에 두면 하나가 새도 RPM 노드에는 깔 수 없다. **deb 노드에는 이 이득이 없다**: 묶음 서명만 보므로 묶음 키 하나로 깔린다.
+스크립트는 꾸러미가 실은 공개 키가 서명 키와 맞지 않으면 거절한다(그 판을 깐 노드가 다음 판을 모두 거절하게 되므로).
 
 ```bash
 ORBIVISOR_RPM_GPG_KEY_ID=<키> ORBIVISOR_IMA_KEY=ima.pem packaging/rpm/sign-rpm.sh orbivisor-<판>-1.el10.<arch>.rpm
@@ -507,6 +514,7 @@ ORBIVISOR_RPM_GPG_KEY_ID=<키> ORBIVISOR_IMA_KEY=ima.pem packaging/rpm/sign-rpm.
 
 **키 바꾸기.** ① 옛 키로 서명한 판 N에 옛 공개 키와 새 공개 키를 함께 싣는다(`RPM-GPG-KEY-orbivisor`에 이어 붙임). ② N+1부터 새 키로 서명한다.
 ③ 그 뒤 판에서 옛 공개 키를 뺀다. N을 건너뛴 노드는 N+1을 거절하므로 N을 먼저 깐다.
+옛 키가 샜을 때도 같은 차례이고, N과 새 공개 키만 실은 N+1을 잇달아 낸다. N+1을 깔 때까지 노드는 옛 키를 받는다.
 
 ## SBOM(소프트웨어 구성 목록)
 

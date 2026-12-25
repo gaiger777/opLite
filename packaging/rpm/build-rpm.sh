@@ -69,6 +69,9 @@ if [ -n "$KEYS_DIR" ]; then
 		! grep -qa 'PRIVATE KEY' "$f" || die "$f contains a private key"
 	done
 	grep -q '^-----BEGIN PGP PUBLIC KEY BLOCK-----' "$gpg_key" || die "$gpg_key is not an armored OpenPGP public key"
+	# 못 읽는 키를 실으면 그 판을 깐 노드가 다음 판을 모두 거절한다.
+	mkdir "$WORK/keydb"
+	rpmkeys --dbpath "$WORK/keydb" --import "$gpg_key" >&2 || die "rpm cannot import $gpg_key"
 	openssl x509 -inform DER -in "$ima_cert" -noout 2>/dev/null || die "$ima_cert is not a DER certificate"
 	mkdir -p "$STAGE/usr/share/orbivisor/keys"
 	install -m 0644 "$gpg_key" "$ima_cert" "$STAGE/usr/share/orbivisor/keys/"

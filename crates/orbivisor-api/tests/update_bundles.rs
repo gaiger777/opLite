@@ -490,6 +490,26 @@ async fn a_package_that_the_installed_key_did_not_sign_is_refused() {
     assert_eq!(left, [RPM]);
 }
 
+/// RPM 서명 키가 있는 노드는 묶음 목록이 deb라고 적은 것으로 서명 확인을 피하게 두지 않는다.
+#[tokio::test]
+async fn a_node_with_a_package_key_takes_no_deb() {
+    let apt = FakeApt::new();
+    apt.set("RPM-GPG-KEY-orbivisor", "key");
+    let env = env(&apt).await;
+    let admin = env.admin().await;
+    let deb = "orbivisor_9.9.9.deb";
+    let file = bundle::head(&bundle::manifest(
+        VERSION,
+        vec![bundle::package(deb, b"package")],
+    ))
+    .file(deb, b"package")
+    .finish();
+    admin.upload("/update-bundles", file).await;
+    let b = node_state(&admin, "failed").await;
+    let error = b["nodes"][0]["error"].as_str().unwrap();
+    assert!(error.contains("only signed rpm packages"), "{error}");
+}
+
 /// 도는 업그레이드가 쓰는 묶음은 지우지 못한다. 넷째 묶음은 받지 않는다.
 #[tokio::test]
 async fn bundles_in_use_stay_and_the_cluster_keeps_three() {

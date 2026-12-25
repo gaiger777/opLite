@@ -44,6 +44,13 @@ ln -s a %{buildroot}/usr/share/signtest/link
 SPEC
 rpmbuild -bb --quiet --define "_topdir $WORK/rpm" "$WORK/t.spec" 2>/dev/null
 cp "$WORK"/rpm/RPMS/noarch/*.rpm "$WORK/plain.rpm"
+# carry <이름> <GPG 공개 키> <IMA 인증서>: 공개 키를 실은 꾸러미
+carry() {
+	sed -e "s|^echo hello.*|&\nmkdir -p %{buildroot}/usr/share/orbivisor/keys; cp $2 %{buildroot}/usr/share/orbivisor/keys/RPM-GPG-KEY-orbivisor; cp $3 %{buildroot}/usr/share/orbivisor/keys/ima-orbivisor.der|" \
+		-e 's|^/usr/share/signtest$|&\n/usr/share/orbivisor|' "$WORK/t.spec" >"$WORK/$1.spec"
+	rpmbuild -bb --quiet --define "_topdir $WORK/$1" "$WORK/$1.spec" 2>/dev/null
+	cp "$WORK/$1"/RPMS/noarch/*.rpm "$WORK/$1.rpm"
+}
 
 # sign <이름> <GPG 키>: plain.rpm의 사본에 서명한다.
 sign() {
@@ -88,4 +95,18 @@ unchanged "없는 GPG 키" none@test.invalid
 unchanged "GPG 키를 주지 않음" ""
 openssl genpkey -algorithm ed25519 -out "$WORK/ed.pem"
 IMA=$WORK/ed.pem unchanged "P-256이 아닌 IMA 키" one@test.invalid
+
+# 꾸러미가 실은 공개 키가 서명 키와 맞는지
+signs() { ORBIVISOR_RPM_GPG_KEY_ID=one@test.invalid ORBIVISOR_IMA_KEY=$WORK/ima.pem bash "$ROOT/packaging/rpm/sign-rpm.sh" "$1" >/dev/null 2>"$WORK/err"; }
+mismatch() {
+	carry "$2" "$3" "$4"
+	if signs "$WORK/$2.rpm"; then fail "$1: 거절하지 않았다"; elif grep -q "$5" "$WORK/err"; then ok "$1: 거절"; else fail "$1: $(cat "$WORK/err")"; fi
+}
+openssl req -new -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "$WORK/ima2.pem" -subj /CN=test2 -days 30 -outform DER -out "$WORK/ima2.der" 2>/dev/null
+mismatch "실은 GPG 키가 다름" wronggpg "$WORK/two.asc" "$WORK/ima.der" "does not carry the key"
+mismatch "실은 IMA 인증서가 다름" wrongima "$WORK/one.asc" "$WORK/ima2.der" "does not match"
+carry both "$WORK/both.asc" "$WORK/ima.der"
+if signs "$WORK/both.rpm" && ! grep -q warning "$WORK/err"; then ok "옛 키와 새 키를 함께 실음"; else fail "옛 키와 새 키: $(cat "$WORK/err")"; fi
+cp "$WORK/plain.rpm" "$WORK/nokeys.rpm"
+if signs "$WORK/nokeys.rpm" && grep -q "carries no public keys" "$WORK/err"; then ok "키를 싣지 않음: 경고"; else fail "키를 싣지 않음: $(cat "$WORK/err")"; fi
 exit $FAILED

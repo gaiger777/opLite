@@ -4,7 +4,8 @@
 # 쓰는 법: packaging/rpm/sign-rpm.sh <rpm>…
 #   ORBIVISOR_RPM_GPG_KEY_ID: GPG 서명 키(GPG 홈은 부르는 쪽 — GNUPGHOME)
 #   ORBIVISOR_IMA_KEY: IMA 서명 키(암호 없는 ECDSA P-256 PEM)
-# 필요한 것: rpm-sign, gnupg2, openssl.
+# RPM이 실은 공개 키와 서명 키가 맞지 않으면 거절한다(그 판을 깐 노드가 다음 판을 거절하게 되므로).
+# 필요한 것: rpm-sign, gnupg2, openssl, tar.
 set -eu
 umask 022
 
@@ -42,6 +43,19 @@ for rpm; do
 	rpmkeys --dbpath "$WORK/db" --define '_pkgverify_level all' -K "$signed" >&2 || die "the signature of $rpm does not verify"
 	bare=$(rpm --dbpath "$WORK/db" -qp --qf '[%{FILEMODES:perms} %{FILENAMES} %{FILESIGNATURES}\n]' "$signed" | awk '/^-/ && NF < 3 { print $2 }')
 	[ -z "$bare" ] || die "$rpm has files without a signature: $bare"
+	# 꾸러미가 실은 키: 다음 판을 확인할 키라 이 판의 서명에도 맞아야 한다(바꾸는 중에는 옛 키와 새 키를 함께 싣는다).
+	rm -rf "$WORK/files" "$WORK/shipped"
+	mkdir "$WORK/files" "$WORK/shipped"
+	rpm2archive -n - <"$signed" | tar -x -C "$WORK/files"
+	keys=$WORK/files/usr/share/orbivisor/keys
+	if [ -d "$keys" ]; then
+		rpmkeys --dbpath "$WORK/shipped" --import "$keys/RPM-GPG-KEY-orbivisor" || die "rpm cannot import the package key in $rpm"
+		rpmkeys --dbpath "$WORK/shipped" --define '_pkgverify_level all' -K "$signed" >&2 || die "$rpm does not carry the key that signed it"
+		[ "$(openssl x509 -inform DER -in "$keys/ima-orbivisor.der" -noout -pubkey)" = "$(openssl pkey -in "$IMA" -passin pass: -pubout)" ] ||
+			die "the IMA certificate in $rpm does not match $IMA"
+	else
+		echo "sign-rpm: warning: $rpm carries no public keys; nodes that install it do not check the next package" >&2
+	fi
 	cp "$signed" "$rpm.part"
 	mv "$rpm.part" "$rpm"
 	echo "$rpm"

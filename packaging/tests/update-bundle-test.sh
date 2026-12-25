@@ -118,6 +118,10 @@ done
 # shellcheck disable=SC2016 # 가짜 rpmbuild 안에서 풀린다
 printf '#!/bin/sh\nfor a; do case $a in "_rpmdir "*) d=${a#_rpmdir };; "stage "*) s=${a#stage };; esac; done\nmkdir -p "$d/aarch64"; (cd "$s" && find . ! -type d | sort) >"$d/aarch64/%s"\n' "$RPM" >"$WORK/fakebin/rpmbuild"
 chmod 0755 "$WORK/fakebin/rpmbuild"
+# 가짜 rpmkeys: 본문이 broken인 키는 읽지 못한다.
+# shellcheck disable=SC2016 # 가짜 rpmkeys 안에서 풀린다
+printf '#!/bin/sh\nfor a; do f=$a; done\n! grep -q "^broken" "$f"\n' >"$WORK/fakebin/rpmkeys"
+chmod 0755 "$WORK/fakebin/rpmkeys"
 build() {
 	PATH="$WORK/fakebin:$PATH" ORBIVISOR_BIN_DIR="$WORK/bin" sh "$ROOT/packaging/rpm/build-rpm.sh" "$1" "$WORK/rpms" 2>"$WORK/stderr"
 }
@@ -155,6 +159,16 @@ if ORBIVISOR_RPM_KEYS_DIR="$WORK/keys" build 0.2.0 >/dev/null && [ "$(grep '/key
 else
 	fail "RPM 서명 키: $(cat "$WORK/stderr")"
 fi
+cp "$WORK/keys/RPM-GPG-KEY-orbivisor" "$WORK/good.asc"
+sed 's/^x$/broken/' "$WORK/good.asc" >"$WORK/keys/RPM-GPG-KEY-orbivisor"
+if ORBIVISOR_RPM_KEYS_DIR="$WORK/keys" build 0.2.0 >/dev/null; then
+	fail "rpm이 못 읽는 공개 키를 실었다"
+elif grep -q 'rpm cannot import' "$WORK/stderr"; then
+	ok "rpm이 못 읽는 공개 키는 거절"
+else
+	fail "못 읽는 공개 키: $(cat "$WORK/stderr")"
+fi
+cp "$WORK/good.asc" "$WORK/keys/RPM-GPG-KEY-orbivisor"
 echo '# release-key' >>"$WORK/bin/orbivisord"
 if ORBIVISOR_LICENSE_KEYS=release-key build 0.2.0 >/dev/null; then
 	fail "서명 공개 키 없이 정식 RPM을 만들었다"

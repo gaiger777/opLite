@@ -907,8 +907,16 @@ impl BundleInstaller {
 
     /// RPM의 서명을 이 판이 실어 온 키로만 확인한다(계획 169). 노드의 rpm DB에 있는 다른 키(배포판·EPEL)는 보지 않는다.
     async fn check_signatures(&self, bundle: Uuid, plan: &Plan) -> Result<(), String> {
-        if plan.kind != PackageKind::Rpm || !self.rpm_key.exists() {
+        let has_key = self
+            .rpm_key
+            .try_exists()
+            .map_err(|e| format!("cannot read {}: {e}", self.rpm_key.display()))?;
+        if !has_key {
             return Ok(());
+        }
+        // 종류는 묶음의 목록이 정한다: deb라고 적어 이 확인을 피하지 못하게 한다.
+        if plan.kind != PackageKind::Rpm {
+            return Err("this node takes only signed rpm packages".into());
         }
         let db = self
             .files
