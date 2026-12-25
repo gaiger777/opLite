@@ -241,6 +241,46 @@ function HaFencing() {
   );
 }
 
+/** HA 검사: 노드는 살아 있지만 스위치·스토리지에 닿지 못함 → 기다림 → VM을 닿는 노드로 */
+function HaCheck() {
+  const d = useD("haCheck");
+  return (
+    <Frame id="haCheck">
+      <Step x={112} y={14} n={1} />
+      <L x={126} y={14} anchor="start" size={10}>
+        {d("step1")}
+      </L>
+      <Box x={10} y={30} w={84} h={62} tone="warn" label={d("nodeA")} labelY={44} />
+      <Vm x={35} y={62} tone="muted" />
+      <Box x={122} y={38} w={76} h={44} label={d("device")} labelY={53} />
+      <L x={160} y={69} size={9.5} tone="muted">
+        {d("device2")}
+      </L>
+      <Box x={226} y={30} w={84} h={62} tone="ok" label={d("nodeB")} labelY={44} />
+      <Vm x={251} y={62} tone="ok" />
+      <Arrow x1={96} y1={60} x2={120} y2={60} tone="bad" dashed />
+      <path d="M103 55 l9 10 m0 -10 l-9 10" stroke="var(--danger)" strokeWidth={2} />
+      <Arrow x1={224} y1={60} x2={200} y2={60} tone="ok" />
+      <Step x={40} y={108} n={2} />
+      <L x={54} y={108} anchor="start" size={10}>
+        {d("step2")}
+      </L>
+      <path d="M22 94 V122 H268" fill="none" stroke="var(--brand)" strokeWidth={1.5} />
+      <Arrow x1={268} y1={122} x2={268} y2={95} tone="brand" />
+      <Step x={146} y={108} n={3} />
+      <L x={160} y={108} anchor="start" size={10}>
+        {d("step3")}
+      </L>
+      <L x={160} y={142} tone="muted" size={10}>
+        {d("note")}
+      </L>
+      <L x={160} y={157} tone="muted" size={10}>
+        {d("note2")}
+      </L>
+    </Frame>
+  );
+}
+
 /** 백업 전체 1번 + 증분(바뀐 부분) 사슬 */
 function BackupChain() {
   const d = useD("backupChain");
@@ -849,6 +889,7 @@ function Ransomware() {
 
 const DIAGRAMS: Record<DiagramId, () => React.ReactNode> = {
   haFencing: HaFencing,
+  haCheck: HaCheck,
   backupChain: BackupChain,
   replicationDr: ReplicationDr,
   sdn: Sdn,

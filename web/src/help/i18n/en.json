@@ -21,6 +21,18 @@
         "note": "Fencing stops a node we think is dead from running the",
         "note2": "same VM at the same time and corrupting its disk."
       },
+      "haCheck": {
+        "alt": "HA check diagram: when a running node cannot reach a switch or storage, its HA VMs move to, or restart on, a node that can.",
+        "step1": "Check every 5 s",
+        "step2": "Fails over 10 s",
+        "step3": "Move or restart VMs",
+        "nodeA": "Node A",
+        "nodeB": "Node B",
+        "device": "Switch",
+        "device2": "Storage",
+        "note": "Finds nodes that run but have lost a connection.",
+        "note2": "If most nodes fail together, it only warns."
+      },
       "backupChain": {
         "alt": "Backup pool incremental diagram: one full backup, then only what changed (incremental) is chained on. Only when incremental is on; a backup store has no such chain.",
         "full": "Full",
@@ -1248,13 +1260,13 @@
         "what": "HA checks rescue VMs from a node that is still alive but cannot reach its switch or storage — half dead.",
         "how": "Node ─(checks every 5 s)→ switch and storage. Failing for more than 10 s → this node's VMs start on another node.\nIf many nodes fail at once, the problem is shared equipment (a switch or NAS), not the node, so it only warns. Only VMs with HA on are moved.",
         "when": "When nodes use shared storage (NFS, Ceph, iSCSI) or have a single uplink.",
-        "diagram": "haFencing",
+        "diagram": "haCheck",
         "caution": "A node that dies completely is noticed by HA through its heartbeat, even without checks."
       },
       "role": {
         "what": "The kind of connection this check looks at. It decides which VMs are affected and the default reaction.",
         "how": "Management network: warns by default.\nShared storage connection: VMs with disks on that storage are started again on another node (a VM with stuck disks cannot move while running).\nVM network: VMs on that network are moved while running.",
-        "diagram": "haFencing"
+        "diagram": "haCheck"
       },
       "kind": {
         "what": "How the connection is checked.",
