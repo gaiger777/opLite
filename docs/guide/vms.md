@@ -168,6 +168,7 @@ strict=on`은 모든 VM 명령줄을 바꾸므로 쓰지 않음). 받기 Task의
 ```bash
 orbivisorctl vm clone web web-copy                    # 지금 상태(켜져 있어도 된다)
 orbivisorctl vm clone web web-copy --snapshot before  # 있던 스냅샷에서
+orbivisorctl vm clone web 'web-{n}' --count 5         # 똑같은 VM 5대: web-1 … web-5
 ```
 
 - **하는 일**: 스냅샷(메모리 없음)을 찍고, 그 스냅샷에서 디스크를 복사해 새 VM을 만들고, 끝나면 스냅샷을 지운다. 원본의 전원은
@@ -175,6 +176,10 @@ orbivisorctl vm clone web web-copy --snapshot before  # 있던 스냅샷에서
 - **IP는 자동**: 새 VM은 MAC과 IP를 새로 받는다. 서브넷이 있는 네트워크에서는 빈 주소를 할당받고, cloud-init에 적힌 고정 주소는
   DHCP(IPv6는 SLAAC)로 바뀐다(바꾼 주소는 Task 경고에 남는다). `--ip`나 요청의 `cloud_init.networks`로 준 주소만 그대로 쓴다.
   cloud-init 없이 게스트 안에 손으로 적은 고정 주소는 바꿀 수 없다 — 새 VM을 켜서 바꾼다.
+- **여러 대**(계획 162): 복제 창의 "개수"나 `--count`(100까지, `--first`·`--pad`는 `vm create`와 같다)로 똑같은 VM을 한 번에 만든다. 스냅샷을
+  한 번만 찍어 모두 거기서 복제하므로 디스크가 같은 시점이다. 이름·MAC·IP는 대마다 새로 받고 호스트 이름은 저마다 VM 이름이며, 할당량은 모두 합쳐 미리 본다. 차례로 만들며, 한
+  대가 실패하면 멈춘다 — 만든 VM은 남고 만들지 못한 이름이 Task에 적힌다. API는 `more: ["web-2", …]`이고 `ips`·cloud-init 호스트 이름·고정
+  주소처럼 한 대에만 맞는 값과 함께 쓸 수 없다(400). 이 버전이 아닌 노드가 있으면 409 `cluster_upgrading`(한 대 복제는 된다).
 - 스냅샷을 찍을 수 없는 VM(raw 디스크, 로컬 디스크 복제 중)이나 이 버전이 아닌 노드가 있는 클러스터(기능 `clone-snapshot`)에서는
   꺼진 VM만 복제한다(켜져 있으면 **409** `snapshot_unsupported`·`cluster_upgrading`). 템플릿은 지금처럼 연결 복제다.
 - 실패하면 스냅샷과 만들던 디스크를 지운다. 도중에 orbivisord나 노드가 죽었으면 그 노드가 다시 시작할 때 지운다. 복제가 끝날

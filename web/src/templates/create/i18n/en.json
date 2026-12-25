@@ -2,8 +2,10 @@
   "vmSideCreate": {
     "clone": {
       "busy": "The VM is starting, stopping or migrating. Try again when it has settled.",
+      "count": "Count",
       "current": "Current state",
       "errors": {
+        "count": "Enter a count from 1 to 100.",
         "exists": "A VM with this name already exists.",
         "poolNotOnNode": "That storage pool is not available on the node holding the VM.",
         "poolUnavailable": "That storage pool is not ready on the node holding the VM."
@@ -11,11 +13,13 @@
       "gone": "The chosen snapshot no longer exists or is not ready. Choose another source.",
       "goneOption": "Chosen snapshot (no longer available)",
       "help": {
+        "count": "How many identical VMs to make (1–100). With several, a number is added to the name and all disks are from the same moment.",
         "name": "Name of the new VM: 1–63 lowercase letters, digits or - (not at the start or end).",
         "pool": "Pool for the new disks. By default, the same pool as the source disks.",
         "source": "What to copy. The current state works even while the VM is running: a snapshot is taken, copied, and removed afterwards. Pick an existing snapshot to copy the VM as of that point."
       },
       "name": "New VM name",
+      "names": "VMs to make: {{names}}",
       "nicIps": "Interface {{n}} ({{network}}) IP addresses",
       "op": "Clone {{vm}} to {{name}}",
       "pool": "Storage pool for the disks",

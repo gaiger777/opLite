@@ -13346,6 +13346,11 @@ export interface components {
             linked?: boolean;
             /** Format: int32 */
             memory_mib?: number;
+            /**
+             * @description 같은 원본에서 더 만들 VM의 이름(계획 162 — `name`까지 100대, 서로 다름). 스냅샷 하나에서 차례로 복제하므로 모두 같은 시점이다.
+             *     한 대에만 맞는 값(`ips`, cloud-init의 호스트 이름·고정 주소)과 함께 쓸 수 없다(400).
+             */
+            more?: string[];
             /** @description 새 VM의 이름 */
             name: string;
             /** @description NIC 순번별 새 네트워크 이름. null은 그대로다. */
@@ -35298,6 +35303,8 @@ export interface components {
              *     연결(안 되면 실패), 거짓 = 전체 복사. 없으면 쓰지 않는다.
              */
             linked?: boolean;
+            /** @description `name` 다음으로 같은 원본에서 차례로 더 복제할 이름(계획 162). 비면 쓰지 않는다. */
+            more?: string[];
             name: string;
             /** @description 배포 때 바꾸는 값(계획 58). 없으면 쓰지 않는다. */
             overrides?: components["schemas"]["CloneOverrides"];

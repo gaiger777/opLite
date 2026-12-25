@@ -102,6 +102,76 @@ fn pool_by_name(ctx: &Ctx, name: &str) -> Result<StoragePool, String> {
         .ok_or_else(|| format!("storage pool {name:?} not found"))
 }
 
+/// `name`과 `more`의 이름으로 차례로 복제한다(계획 162 — 같은 스냅샷이라 모두 같은 시점). 하나가 실패하면 그 대가 만들던 것을
+/// 지우고 멈춘다: 이름은 미리 봤으므로 까닭(풀 여유·할당량·노드)은 다음 대에도 같다. 앞에 만든 VM은 남는다.
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn clone_all(
+    ctx: &Ctx,
+    task: &Task,
+    name: &str,
+    more: &[String],
+    snapshot: Option<Uuid>,
+    pool: Option<&str>,
+    linked: Option<bool>,
+    overrides: Option<&CloneOverrides>,
+) -> Result<Option<String>, String> {
+    if more.is_empty() {
+        let warnings = clone(ctx, task, name, snapshot, pool, linked, overrides).await?;
+        return Ok((!warnings.is_empty()).then(|| warnings.join("; ")));
+    }
+    let names: Vec<&str> = std::iter::once(name)
+        .chain(more.iter().map(String::as_str))
+        .collect();
+    let total = names.len();
+    let mut warnings: Vec<String> = Vec::new();
+    for (i, name) in names.iter().enumerate() {
+        // 노드가 끊긴 사이 다른 노드가 이 Task를 실패로 끝냈으면(HA가 원본을 옮김) 더 만들지 않는다.
+        let running = ctx
+            .cluster
+            .get::<TaskSpec>(task.id)
+            .map_err(|e| e.to_string())?
+            .is_some_and(|t| !t.status.state.is_finished());
+        if !running {
+            return Err(format!(
+                "{i} of {total} clones were made and kept; the task was ended by another node"
+            ));
+        }
+        crate::declarative::task_progress(
+            &ctx.cluster,
+            task.id,
+            &format!("{}/{total} {name}", i + 1),
+            i as u64,
+            total as u64,
+        )
+        .await;
+        match Box::pin(clone(ctx, task, name, snapshot, pool, linked, overrides)).await {
+            Ok(notes) => {
+                // 다 만든 VM의 볼륨이다. 뒤의 대가 실패해도 정리가 지우지 않게 뺀다.
+                ctx.cloned.lock().unwrap().remove(&task.id);
+                // 대마다 같은 경고는 한 번만 남긴다.
+                for note in notes {
+                    if !warnings.contains(&note) {
+                        warnings.push(note);
+                    }
+                }
+            }
+            Err(e) => {
+                discard(ctx, task.id).await;
+                let mut error =
+                    format!("{i} of {total} clones were made and kept; {name:?} failed: {e}");
+                if i + 1 < total {
+                    error += &format!("; not started: {}", names[i + 1..].join(", "));
+                }
+                for note in warnings {
+                    error += &format!("; {note}");
+                }
+                return Err(error);
+            }
+        }
+    }
+    Ok((!warnings.is_empty()).then(|| warnings.join("; ")))
+}
+
 /// 원본(스냅샷이나 꺼진 VM의 지금 상태)의 디스크를 이 노드에서 새 볼륨으로 복사하고 UEFI 변수를
 /// 복사한 뒤 새 VM을 만든다. 새 VM은 꺼져 있고 노드·예약·스냅샷이 없으며 MAC은 새로 받는다. TPM 상태는 복사하지
 /// 않는다: 새 VM은 처음 켤 때 새 TPM을 받고, 원본에 TPM 상태가 있었으면 그 경고를 남긴다(계획 59 §10).
@@ -109,7 +179,7 @@ fn pool_by_name(ctx: &Ctx, name: &str) -> Result<StoragePool, String> {
 /// 템플릿에서 배포하면(계획 58 §6) `linked`에 따라 디스크마다 연결 복제(기반을 함께 쓰는 볼륨, 기록에 `base`)나 전체
 /// 복사를 하고, `overrides`(vCPU·메모리·노드·NIC 네트워크·디스크 크기·cloud-init)를 적용하고, `start`면 놓을 노드를
 /// 골라 켠 채로 만든다. 연결하지 못해 전체 복사한 디스크, 켜지 못한 이유는 경고로 남긴다.
-pub(super) async fn clone(
+async fn clone(
     ctx: &Ctx,
     task: &Task,
     name: &str,
@@ -117,7 +187,8 @@ pub(super) async fn clone(
     pool: Option<&str>,
     linked: Option<bool>,
     overrides: Option<&CloneOverrides>,
-) -> Result<Option<String>, String> {
+) -> Result<Vec<String>, String> {
+    let many = task.spec.op.needs_clone_many();
     let vm = get_vm(ctx, task.spec.target)?;
     // API가 확인했지만 줄에서 기다리는 사이 VM으로 되돌려졌을 수 있다.
     if linked == Some(true) && (!vm.spec.template || snapshot.is_some()) {
@@ -135,7 +206,10 @@ pub(super) async fn clone(
             if snapshot.status.phase != SnapshotPhase::Ready {
                 return Err("snapshot is not ready".into());
             }
-            check_settled(&vm)?;
+            // 여러 대(계획 162)는 도중에 원본이 다시 켜져도 이어 간다: 읽는 것은 바뀌지 않는 스냅샷이다.
+            if !many {
+                check_settled(&vm)?;
+            }
             // 임시 스냅샷(계획 157)은 TPM을 담지 않으므로 원본을 본다.
             let had_tpm = snapshot.status.tpm_node.is_some()
                 || (task.spec.op.needs_clone_snapshot() && vm.status.tpm_sha256.is_some());
@@ -373,13 +447,24 @@ pub(super) async fn clone(
     if let Some(ci) = new.spec.cloud_init.as_mut().filter(|_| !given) {
         warnings.extend(automatic_addresses(ci));
     }
+    // 여러 대가 원본의 호스트 이름을 함께 쓰지 않게 저마다 VM 이름을 쓴다(계획 162).
+    if let Some(ci) = new.spec.cloud_init.as_mut().filter(|_| many) {
+        ci.hostname = None;
+    }
     warnings.extend(identity_warning(
         "the clone",
         &kept_identity(&new.spec, overrides),
     ));
     // 새 VM의 TPM은 켤 때 새로 만든다(`tpm_sha256` 없음). UEFI 변수(Secure Boot 키 포함)는 위에서 복사했다.
     if new.spec.tpm && had_tpm {
-        warnings.push(new_tpm_warning(name, &vm.name));
+        warnings.push(if many {
+            format!(
+                "each clone got a new TPM; secrets sealed to the TPM of {:?} do not carry over",
+                vm.name
+            )
+        } else {
+            new_tpm_warning(name, &vm.name)
+        });
     }
     // 켜라고 했으면 놓을 노드를 고른다(주어진 노드는 그 노드가 켤 수 있는지 본다). 없으면 꺼진 채 만든다.
     // 원본의 노드는 받지 않는다: 배포 때 준 노드만(`spec.node`, 켤 곳).
@@ -405,7 +490,7 @@ pub(super) async fn clone(
         &mut warnings,
     )
     .await?;
-    Ok((!warnings.is_empty()).then(|| warnings.join("; ")))
+    Ok(warnings)
 }
 
 /// cloud-init의 고정 주소를 자동 할당(IPv4 DHCP, IPv6 SLAAC)으로 바꾸고, 바꾼 것마다 알림 한 줄을 돌려준다.

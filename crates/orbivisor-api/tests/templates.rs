@@ -139,6 +139,7 @@ fn deploy(name: &str, linked: Option<bool>, overrides: Option<CloneOverrides>) -
         linked,
         overrides: overrides.map(Box::new),
         auto_snapshot: false,
+        more: Vec::new(),
     }
 }
 

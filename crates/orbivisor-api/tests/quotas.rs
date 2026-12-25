@@ -221,6 +221,12 @@ async fn clone_and_restore_are_checked_before_the_task() {
     let (status, body) = admin.post("/vms/a/clone", json!({"name": "a2"})).await;
     assert_exceeded(status, &body, "folder /team would use 2 of 1 VMs");
 
+    // 여러 대(계획 162)는 모두 더해 본다.
+    let trio = folder(&admin, "trio", None, json!({"vms": 2})).await;
+    let body = json!({"name": "b1", "more": ["b2", "b3"], "folder": trio});
+    let (status, body) = admin.post("/vms/a/clone", body).await;
+    assert_exceeded(status, &body, "folder /trio would use 3 of 2 VMs");
+
     let (_, vm) = admin.get("/vms/a").await;
     let mut backup = Resource::new(
         "a-backup",

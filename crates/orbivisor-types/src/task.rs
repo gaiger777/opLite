@@ -123,6 +123,10 @@ pub enum TaskOp {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         #[cfg_attr(feature = "openapi", schema(default))]
         auto_snapshot: bool,
+        /// `name` 다음으로 같은 원본에서 차례로 더 복제할 이름(계획 162). 비면 쓰지 않는다.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[cfg_attr(feature = "openapi", schema(default))]
+        more: Vec<String>,
     },
     /// 실행 중인 대상 VM을 `node`로 라이브 마이그레이션한다. 원본 노드(VM의 `spec.node`)에서 돈다.
     /// 노드 로컬 풀의 디스크는 `node`에 새로 만들어 복사한다.
@@ -763,6 +767,11 @@ impl TaskOp {
                 ..
             }
         )
+    }
+
+    /// 한 번에 여러 대 복제(계획 162, `node::CLONE_MANY`)를 모르는 노드가 풀지 못하는 Task인지
+    pub fn needs_clone_many(&self) -> bool {
+        matches!(self, TaskOp::VmClone { more, .. } if !more.is_empty())
     }
 
     /// vTPM 기능(계획 59, `node::VTPM`)을 모르는 노드가 풀지 못하는 Task인지
@@ -1449,6 +1458,7 @@ mod tests {
             linked: None,
             overrides: None,
             auto_snapshot: false,
+            more: Vec::new(),
         };
         let json = serde_json::to_value(&op).unwrap();
         assert_eq!(
@@ -1468,6 +1478,7 @@ mod tests {
             linked: None,
             overrides: None,
             auto_snapshot: false,
+            more: Vec::new(),
         };
         let json = serde_json::to_value(&op).unwrap();
         assert_eq!(serde_json::from_value::<TaskOp>(json).unwrap(), op);
@@ -2187,6 +2198,7 @@ mod tests {
             linked: None,
             overrides: None,
             auto_snapshot,
+            more: Vec::new(),
         };
         let json = serde_json::to_value(op(true)).unwrap();
         assert_eq!(json["auto_snapshot"], true);
@@ -2196,6 +2208,15 @@ mod tests {
         let old = serde_json::to_value(op(false)).unwrap();
         assert!(old.get("auto_snapshot").is_none());
         assert!(!op(false).needs_clone_snapshot());
+        assert!(old.get("more").is_none());
+        assert!(!op(false).needs_clone_many());
+        let mut many = op(true);
+        if let TaskOp::VmClone { more, .. } = &mut many {
+            more.push("web-3".into());
+        }
+        let json = serde_json::to_value(&many).unwrap();
+        assert_eq!(serde_json::from_value::<TaskOp>(json).unwrap(), many);
+        assert!(many.needs_clone_many());
     }
 
     #[test]
@@ -2211,6 +2232,7 @@ mod tests {
                 ..CloneOverrides::default()
             })),
             auto_snapshot: false,
+            more: Vec::new(),
         };
         let json = serde_json::to_value(&clone).unwrap();
         assert_eq!(json["linked"], true);
@@ -2227,6 +2249,7 @@ mod tests {
             linked: Some(false),
             overrides: None,
             auto_snapshot: false,
+            more: Vec::new(),
         };
         assert!(full.needs_templates());
 

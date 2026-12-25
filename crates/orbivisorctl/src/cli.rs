@@ -2830,8 +2830,17 @@ enum VmCmd {
     /// 디스크는 연결 복제다(바꾸는 배포는 `template deploy`).
     Clone {
         vm: String,
-        /// 새 VM 이름
+        /// 새 VM 이름. `--count`면 틀이다: `{n}` 자리에 번호(`{n}`이 없으면 끝에 `-{n}`).
         name: String,
+        /// 똑같은 VM을 여러 대(100까지) 한꺼번에 복제한다. 스냅샷 하나에서 복제해 모두 같은 시점이다.
+        #[arg(long, conflicts_with = "ips", value_parser = clap::value_parser!(u16).range(1..=100))]
+        count: Option<u16>,
+        /// 첫 번호(기본 1)
+        #[arg(long, requires = "count", default_value_t = 1)]
+        first: u32,
+        /// 번호 자릿수(0 채움, 기본은 마지막 번호의 자릿수)
+        #[arg(long, requires = "count", value_parser = clap::value_parser!(u8).range(0..=6))]
+        pad: Option<u8>,
         /// 이 스냅샷(이름이나 id)의 상태에서 복제한다. 생략하면 지금 상태다(켜져 있어도 된다 — 임시 스냅샷을 찍어 복제하고 지운다).
         #[arg(long)]
         snapshot: Option<String>,
@@ -12300,6 +12309,9 @@ async fn vm(
         VmCmd::Clone {
             vm,
             name,
+            count,
+            first,
+            pad,
             snapshot,
             pool,
             linked,
@@ -12307,7 +12319,14 @@ async fn vm(
             numa,
             ips,
         } => {
-            let mut body = json!({ "name": name, "snapshot": snapshot, "pool": pool });
+            let names = match count {
+                Some(count) => batch_names(&name, first, pad, count)?,
+                None => vec![name],
+            };
+            let mut body = json!({ "name": names[0], "snapshot": snapshot, "pool": pool });
+            if names.len() > 1 {
+                body["more"] = json!(names[1..]);
+            }
             if !ips.is_empty() {
                 body["ips"] = crate::sdn::ips_by_index(&ips);
             }
@@ -12319,7 +12338,9 @@ async fn vm(
                 .post(&format!("/vms/{}/clone", seg(&vm)), &body)
                 .await?;
             let done = client.wait_task_for(&task, IMPORT_WAIT).await?;
-            writeln!(out, "vm {name} cloned from {vm}")?;
+            for name in &names {
+                writeln!(out, "vm {name} cloned from {vm}")?;
+            }
             if let Some(warning) = done["status"]["error"].as_str() {
                 eprintln!("warning: {warning}");
             }
@@ -13831,6 +13852,14 @@ mod tests {
         assert!(
             Cli::try_parse_from(["oplctl", "vm", "clone", "t", "w", "--linked", "--full"]).is_err()
         );
+        // 여러 대(계획 162)
+        let clone = |args: &[&str]| {
+            Cli::try_parse_from(["oplctl", "vm", "clone", "web"].iter().chain(args))
+        };
+        assert!(clone(&["w-{n}", "--count", "3", "--first", "4", "--pad", "2"]).is_ok());
+        assert!(clone(&["w-{n}", "--count", "101"]).is_err());
+        assert!(clone(&["w-{n}", "--first", "4"]).is_err());
+        assert!(clone(&["w-{n}", "--count", "2", "--ip", "10.0.0.5"]).is_err());
         // SDN 주소(계획 65): NIC 순번별
         let cli = Cli::try_parse_from([
             "oplctl",

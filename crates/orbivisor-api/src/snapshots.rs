@@ -9,7 +9,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use orbivisor_cluster::{Cluster, ClusterError};
 use orbivisor_types::authz::Privilege;
-use orbivisor_types::cloud_init::{CloudInit, PASSWORD_MASK, is_crypt_hash};
+use orbivisor_types::cloud_init::{CloudInit, IpConfig, PASSWORD_MASK, is_crypt_hash};
 use orbivisor_types::cpu::{CpuFlag, CpuModel};
 use orbivisor_types::network::{NetworkSpec, USER_NETWORK};
 use orbivisor_types::node::{
@@ -97,6 +97,10 @@ pub struct DiskReserve {
 pub struct CloneRequest {
     /// 새 VM의 이름
     pub name: String,
+    /// 같은 원본에서 더 만들 VM의 이름(계획 162 — `name`까지 100대, 서로 다름). 스냅샷 하나에서 차례로 복제하므로 모두 같은 시점이다.
+    /// 한 대에만 맞는 값(`ips`, cloud-init의 호스트 이름·고정 주소)과 함께 쓸 수 없다(400).
+    #[serde(default)]
+    pub more: Vec<String>,
     /// 복제할 스냅샷(이름이나 id). 없으면 지금 상태다: 켜져 있든 꺼져 있든 임시 스냅샷을 찍어 거기서 복제하고 지운다(계획 157).
     pub snapshot: Option<String>,
     /// 새 디스크를 둘 풀. 없으면 원본 볼륨마다 그 볼륨의 풀이다.
@@ -1232,13 +1236,19 @@ pub(crate) fn plan_clone(
     if req.gpus.is_some() {
         require_feature(&state.cluster, orbivisor_types::node::DEPLOY_GPUS)?;
     }
-    check_name(&req.name)?;
-    // 이름이 그새 쓰이면 Task가 VM을 만들 때 실패한다.
-    if state.cluster.get_by_name::<VmSpec>(&req.name)?.is_some() {
-        return Err(ApiError::conflict(
-            "name_taken",
-            format!("VM {:?} already exists", req.name),
-        ));
+    if !req.more.is_empty() {
+        require_feature(&state.cluster, orbivisor_types::node::CLONE_MANY)?;
+        check_many(&req)?;
+    }
+    for name in std::iter::once(&req.name).chain(&req.more) {
+        check_name(name)?;
+        // 이름이 그새 쓰이면 Task가 VM을 만들 때 실패한다.
+        if state.cluster.get_by_name::<VmSpec>(name)?.is_some() {
+            return Err(ApiError::conflict(
+                "name_taken",
+                format!("VM {name:?} already exists"),
+            ));
+        }
     }
     let (snapshot, spec) = match &req.snapshot {
         Some(key) => {
@@ -1405,7 +1415,7 @@ pub(crate) fn plan_clone(
             replaces: None,
             folder: spec.folder,
             usage: orbivisor_types::folder::FolderUsage::of_vm(&new_vm, bytes),
-            count: 1,
+            count: 1 + req.more.len() as u64,
         },
     )?;
     let how = match (vm.spec.template && snapshot.is_none(), req.linked) {
@@ -1413,7 +1423,11 @@ pub(crate) fn plan_clone(
         (true, _) => " (linked)",
         (false, _) => "",
     };
-    let mut detail = format!("vm clone {} -> {}{how}", vm.name, req.name);
+    let names = match req.more.last() {
+        Some(last) => format!("{} … {last} ({} VMs)", req.name, 1 + req.more.len()),
+        None => req.name.clone(),
+    };
+    let mut detail = format!("vm clone {} -> {names}{how}", vm.name);
     // 복제가 바꾼 CPU 모델·플래그(별칭에서 고정한 이름 포함, 리뷰 2 #7)
     let from = req
         .cpu_model
@@ -1443,8 +1457,43 @@ pub(crate) fn plan_clone(
         linked: req.linked,
         overrides: overrides.map(Box::new),
         auto_snapshot,
+        more: req.more,
     };
     Ok((op, node, detail))
+}
+
+/// 여러 대 복제(계획 162)의 이름 수·겹침과, 한 대에만 맞는 값이 없는지
+fn check_many(req: &CloneRequest) -> Result<(), ApiError> {
+    use orbivisor_types::vm_batch::MAX_BATCH;
+    if req.more.len() >= MAX_BATCH {
+        return Err(ApiError::bad_request(format!(
+            "more: at most {MAX_BATCH} clones at a time"
+        )));
+    }
+    let mut seen = std::collections::BTreeSet::from([&req.name]);
+    if let Some(name) = req.more.iter().find(|n| !seen.insert(n)) {
+        return Err(ApiError::bad_request(format!(
+            "more: {name:?} is given more than once"
+        )));
+    }
+    let one_vm = |what: &str| {
+        Err(ApiError::bad_request(format!(
+            "{what} fits only one VM; leave it out to make several clones"
+        )))
+    };
+    if req.ips.iter().any(|ips| !ips.is_empty()) {
+        return one_vm("ips");
+    }
+    if let Some(ci) = &req.cloud_init {
+        if ci.hostname.is_some() {
+            return one_vm("cloud_init.hostname");
+        }
+        let fixed = |c: &Option<IpConfig>| matches!(c, Some(IpConfig::Static { .. }));
+        if ci.networks.iter().any(|n| fixed(&n.ipv4) || fixed(&n.ipv6)) {
+            return one_vm("a static address in cloud_init.networks");
+        }
+    }
+    Ok(())
 }
 
 /// 복제가 쓸 임시 스냅샷(메모리 없음)을 찍을 수 있는지

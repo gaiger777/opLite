@@ -1039,6 +1039,7 @@ pub const FEATURES: &[&str] = &[
     LB_AUTOSCALE,
     GUEST_WATCH_APP,
     USER_PREFS,
+    CLONE_MANY,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -1422,6 +1423,9 @@ pub const GUEST_WATCH_APP: &str = "guest-watch-app";
 /// 사용자별 화면 설정(계획 161): 종류 `UserPrefs`, `/auth/preferences`. 옛 노드는 새 종류를 풀지 못하므로 모든 노드가 알릴 때만
 /// 쓴다(409 `cluster_upgrading` — 웹은 그동안 브라우저에만 두었다가 나중에 보낸다).
 pub const USER_PREFS: &str = "user-prefs";
+/// 한 번에 여러 대 복제(계획 162): `vm-clone` Task의 `more`. 옛 노드는 그 칸이 든 Task를 풀지 못하므로 모든 노드가 알릴 때만
+/// 받는다(409 `cluster_upgrading`).
+pub const CLONE_MANY: &str = "clone-many";
 
 /// S3 저장소의 시점 되돌리기(계획 78 §4.2): Task `backup-store-recover`, 저장소 `protection`·`last_recover`. 옛 노드는
 /// 그 Task를 풀지 못하고 새 칸을 버리므로 모든 노드가 알릴 때만 Task를 만들고 칸을 쓴다(계획 78-3에서 알린다).
@@ -2297,6 +2301,7 @@ mod tests {
                 "lb-autoscale",
                 "guest-watch-app",
                 "user-prefs",
+                "clone-many",
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);

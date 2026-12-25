@@ -1,6 +1,7 @@
 // VM 복제 빠른 카드(만들기 개편 CX-9, 설계 §10 줄 37 — 동작에 붙음): 이름은 `<VM>-clone`(겹치지 않게)으로 채워 있고 Enter 한 번이면
 // 복제한다. 원본은 지금 상태(켜져 있어도 된다 — 서버가 임시 스냅샷을 찍어 복제하고 지운다, 계획 157)나 고른 스냅샷, 풀은 자동(원본 디스크의 풀을 복제 Task가 도는 노드에서
 // 쓸 수 있으면 "원본과 같은 풀" — 요청은 `pool: null` 그대로, 아니면 그 노드에서 여유가 가장 큰 풀). 둘 다 칩을 누르면 고른다.
+// 개수가 2 이상이면 이름에 번호를 붙여 한 번에 복제한다(계획 162 — 요청 하나, 스냅샷 하나라 모두 같은 시점).
 // "자세히…"는 SDN 주소·CPU 모델·NUMA 칸을 카드 안에 펼친다. 요청은 옛 대화상자 그대로(`POST /vms/{key}/clone`).
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -27,12 +28,15 @@ import { trackTask } from "@/tasks/tasks";
 import { isBusy } from "@/vms/actions";
 import { validName } from "@/vms/form";
 import { cloneNode } from "@/vms/VmCloneDialog";
+import { defaultPattern, expandNames, MAX_BATCH } from "@/vmBuilder/model/batch";
 
 /** 원본 칸에서 "지금 상태"를 뜻하는 값(스냅샷은 id를 쓴다) */
 const CURRENT = "current";
 
 interface CloneValues {
   name: string;
+  /** 만들 VM 수(칸의 글자) */
+  count: string;
   /** 고른 원본(null — 자동) */
   source: string | null;
   /** 고른 풀(null — 자동, "" — 원본과 같은 풀) */
@@ -45,7 +49,7 @@ interface CloneValues {
 
 /** 옛 대화상자의 요청 본문 그대로 */
 export function cloneRequest(
-  v: { name: string; source: string; pool: string; ips?: string[][] },
+  v: { name: string; more?: string[]; source: string; pool: string; ips?: string[][] },
   cpu: ReturnType<typeof cpuOverride>,
   numa: ReturnType<typeof numaOverride>,
 ) {
@@ -56,8 +60,36 @@ export function cloneRequest(
     ...cpu,
     ...numa,
     ...(v.ips && { ips: v.ips }),
+    ...(v.more?.length && { more: v.more }),
   };
 }
+
+/**
+ * 만들 VM 이름: 하나면 적은 그대로, 여럿이면 번호를 붙인다(`db-clone` → `db-clone-1`, …; `{n}`을 적으면 그 자리). 번호는 1부터,
+ * 이미 있는 이름과 겹치지 않는 데서 시작한다. 개수가 틀리면 빈 목록.
+ */
+export function cloneNames(name: string, count: string, taken: readonly string[]): string[] {
+  const n = /^\d+$/.test(count.trim()) ? Number(count) : 0;
+  if (n < 1 || n > MAX_BATCH) {
+    return [];
+  }
+  // 빈 이름이나 `{n}`이 둘인 이름은 그대로 돌려줘 이름 검사에 걸리게 한다.
+  if (n === 1 || name === "" || name.split("{n}").length > 2) {
+    return [name];
+  }
+  const used = new Set(taken);
+  const at = (first: number) =>
+    expandNames({ pattern: defaultPattern(name), first, pad: null, count: n });
+  let first = 1;
+  // 있는 VM마다 많아야 번호 하나를 막으므로 끝난다.
+  while (at(first).some((x) => used.has(x))) {
+    first += 1;
+  }
+  return at(first);
+}
+
+const namesText = (names: readonly string[]) =>
+  names.length > 3 ? `${names[0]}, ${names[1]}, … ${names.at(-1)}` : names.join(", ");
 
 const cpuOf = (spec: VmSpec): CpuPick => ({
   model: spec.cpu.model ?? "host",
@@ -128,7 +160,13 @@ export function CloneCard({ vm, onClose }: { vm: Vm; onClose(): void }) {
     }
     return null;
   };
+  const namesOf = (v: CloneValues) => cloneNames(v.name, v.count, taken);
+  const many = (v: CloneValues) => namesOf(v).length > 1;
   const ipsOf = (v: CloneValues, errors: Record<string, string>) => {
+    // 주소는 한 대의 것이다. 여럿이면 저마다 자동으로 받는다.
+    if (many(v)) {
+      return undefined;
+    }
     const sdn = sdnOf(v);
     return ipsOverride(
       nicsOf(v).map((_, i) => (sdn[i] ? (v.ips[i] ?? "") : "")),
@@ -154,6 +192,7 @@ export function CloneCard({ vm, onClose }: { vm: Vm; onClose(): void }) {
         className="border-0 p-0 shadow-none"
         initial={() => ({
           name: nameFrom("clone", { taken, source: vm.name }),
+          count: "1",
           source: null,
           pool: null,
           ips: [],
@@ -171,7 +210,11 @@ export function CloneCard({ vm, onClose }: { vm: Vm; onClose(): void }) {
               <Field
                 id="clone-name"
                 label={t("vmSideCreate.clone.name")}
-                help={t("vmSideCreate.clone.help.name")}
+                help={
+                  many(v)
+                    ? t("vmSideCreate.clone.names", { names: namesText(namesOf(v)) })
+                    : t("vmSideCreate.clone.help.name")
+                }
               >
                 {(a11y) => (
                   <Input
@@ -183,12 +226,28 @@ export function CloneCard({ vm, onClose }: { vm: Vm; onClose(): void }) {
                   />
                 )}
               </Field>
+              <Field
+                id="clone-count"
+                label={t("vmSideCreate.clone.count")}
+                help={t("vmSideCreate.clone.help.count")}
+              >
+                {(a11y) => (
+                  <Input
+                    id="clone-count"
+                    inputMode="numeric"
+                    value={v.count}
+                    onChange={(e) => set({ count: e.target.value })}
+                    {...a11y}
+                  />
+                )}
+              </Field>
               {why && (
                 <p role="status" className="col-span-full text-sm text-muted-foreground">
                   {why}
                 </p>
               )}
               {open &&
+                !many(v) &&
                 nicsOf(v).map(
                   (nic, i) =>
                     sdn[i] && (
@@ -321,10 +380,14 @@ export function CloneCard({ vm, onClose }: { vm: Vm; onClose(): void }) {
           if (why) {
             return why;
           }
-          if (!validName(v.name)) {
+          const names = namesOf(v);
+          if (names.length === 0) {
+            return t("vmSideCreate.clone.errors.count");
+          }
+          if (!names.every(validName)) {
             return t("forms.name");
           }
-          if (taken.includes(v.name)) {
+          if (names.some((n) => taken.includes(n))) {
             return t("vmSideCreate.clone.errors.exists");
           }
           const errors: Record<string, string> = {};
@@ -335,13 +398,14 @@ export function CloneCard({ vm, onClose }: { vm: Vm; onClose(): void }) {
         onMore={more ? undefined : () => setMore(true)}
         onCreate={async (v) => {
           const spec = specOf(v);
+          const [name = v.name, ...more] = namesOf(v);
           let task;
           try {
             task = await call(
               api.POST("/vms/{key}/clone", {
                 params: { path: { key: vm.id } },
                 body: cloneRequest(
-                  { name: v.name, source: sourceOf(v), pool: poolOf(v), ips: ipsOf(v, {}) },
+                  { name, more, source: sourceOf(v), pool: poolOf(v), ips: ipsOf(v, {}) },
                   cpuOverride(v.cpu, cpuOf(spec)),
                   numaOverride(v.numa, numaFrom(spec)),
                 ),
@@ -358,7 +422,10 @@ export function CloneCard({ vm, onClose }: { vm: Vm; onClose(): void }) {
             }
             throw err;
           }
-          trackTask(task, t("vmSideCreate.clone.op", { vm: vm.name, name: v.name }));
+          trackTask(
+            task,
+            t("vmSideCreate.clone.op", { vm: vm.name, name: namesText([name, ...more]) }),
+          );
           onClose();
         }}
       />

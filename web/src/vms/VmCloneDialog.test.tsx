@@ -125,6 +125,42 @@ it("clones a stopped VM's current state from the list menu", async () => {
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 });
 
+it("clones one VM into several with numbered names that are still free", async () => {
+  mockLists({
+    vm: [db, vm("db-clone-1", "stopped")],
+    node: [NODE],
+    volume: [volume("db-root", "local")],
+    "storage-pool": [pool("local")],
+  });
+  const bodies = captureClone(db);
+  renderPage(<VmListPage />, { as: OPERATOR });
+  await userEvent.click(await screen.findByRole("button", { name: "Actions for db" }));
+  await userEvent.click(await screen.findByRole("menuitem", { name: "Clone" }));
+  const dialog = await screen.findByRole("dialog", { name: "Clone db" });
+  const count = await within(dialog).findByLabelText("Count");
+  await userEvent.clear(count);
+  await userEvent.type(count, "101");
+  await userEvent.click(within(dialog).getByRole("button", { name: "Clone" }));
+  expect(within(dialog).getByRole("alert")).toHaveTextContent("Enter a count from 1 to 100.");
+  await userEvent.clear(count);
+  await userEvent.type(count, "3");
+  const name = within(dialog).getByLabelText("New VM name");
+  await userEvent.clear(name);
+  await userEvent.click(within(dialog).getByRole("button", { name: "Clone" }));
+  expect(within(dialog).getByRole("alert")).not.toHaveTextContent("count");
+  expect(bodies).toEqual([]);
+  await userEvent.type(name, "db-clone");
+  expect(
+    within(dialog).getByText("VMs to make: db-clone-2, db-clone-3, db-clone-4"),
+  ).toBeInTheDocument();
+  await userEvent.click(within(dialog).getByRole("button", { name: "Clone" }));
+  await waitFor(() =>
+    expect(bodies).toEqual([
+      { name: "db-clone-2", more: ["db-clone-3", "db-clone-4"], snapshot: null, pool: null },
+    ]),
+  );
+});
+
 it("clones a stopped VM with one Enter, keeping the source pool", async () => {
   mockLists({
     vm: [db],

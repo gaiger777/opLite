@@ -221,6 +221,9 @@ pub(crate) async fn create_task_with_id(
     if op.needs_clone_snapshot() {
         crate::cluster::require_feature(cluster, orbivisor_types::node::CLONE_SNAPSHOT)?;
     }
+    if op.needs_clone_many() {
+        crate::cluster::require_feature(cluster, orbivisor_types::node::CLONE_MANY)?;
+    }
     // 펌웨어 초기화 Task는 옛 노드가 풀지 못한다(계획 59).
     if op.needs_vtpm() {
         crate::cluster::require_feature(cluster, orbivisor_types::node::VTPM)?;
@@ -1194,7 +1197,8 @@ async fn execute(ctx: &Ctx, task: Task, resume: bool) {
             | TaskOp::VmClone { auto_snapshot: true, .. }
             // 디스크 옮기기(계획 121)도 디스크 크기만큼 복사한다(라이브는 마이그레이션처럼 멈춤 한도가 있다).
             | TaskOp::VolumeMove { .. }
-    ) || task.spec.op.is_ceph()
+    ) || task.spec.op.needs_clone_many()
+        || task.spec.op.is_ceph()
         || task.spec.op.is_sdn()
         // 저장소 Task(계획 68)는 저장소 크기만큼 읽고 쓴다(S3는 다시 하기 60초를 품는다).
         || matches!(
@@ -1606,12 +1610,14 @@ async fn perform(ctx: &Ctx, task: &Task, resume: bool) -> Result<Option<String>,
             linked,
             overrides,
             auto_snapshot,
+            more,
         } => {
             let copy = |snapshot| {
-                clone::clone(
+                clone::clone_all(
                     ctx,
                     task,
                     name,
+                    more,
                     snapshot,
                     pool.as_deref(),
                     *linked,

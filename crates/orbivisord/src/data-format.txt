@@ -522,3 +522,5 @@
 1 e5fdfc3909ab61aa3f9d5d11cbe0ac8a9d146dab4a710a478c6db1432f7511e4
 # 계획 161: 종류 user-prefs(모든 노드가 기능 user-prefs를 알 때만 저장) → 같은 번호
 1 9c88c5d678b90695df038afbe6ffe21a5eb1107ccb8305147da966be55b9ae10
+# 계획 162: Task vm-clone의 more(모든 노드가 기능 clone-many를 알 때만 저장, 비면 쓰지 않음) → 같은 번호
+1 76857e5c244a70539bf785b2963b9d2874490017757becf7fa6c30b5fb2a8325

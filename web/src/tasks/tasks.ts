@@ -310,6 +310,10 @@ export function describeProgress(task: Task, t: TFunction): string | null {
   if (progress && task.spec.op.kind === "file-restore-session") {
     return t(`tasks.fileRestoreStage.${progress.stage}`, { defaultValue: progress.stage });
   }
+  // 여러 대 복제(계획 162): "2/5 web-3"
+  if (progress && task.spec.op.kind === "vm-clone") {
+    return progress.stage;
+  }
   // SDN(OVN) Task도 단계 이름만 알린다.
   if (progress && task.spec.op.kind.startsWith("sdn-")) {
     return t(`tasks.sdnStage.${progress.stage}`, { defaultValue: progress.stage });

@@ -800,6 +800,7 @@ mod tests {
                 linked: None,
                 overrides: None,
                 auto_snapshot: false,
+                more: Vec::new(),
             },
         ] {
             for state in [TaskState::Pending, TaskState::Running] {

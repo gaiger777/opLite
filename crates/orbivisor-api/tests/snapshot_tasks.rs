@@ -4,6 +4,7 @@
 
 mod common;
 
+use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
 use common::{Client, Env, FakeStorage, vm_request};
@@ -2286,6 +2287,147 @@ async fn clone_goes_through_a_temporary_snapshot_whatever_the_power() {
     }
 }
 
+/// 여러 대(계획 162)는 스냅샷 하나에서 차례로 복제한다.
+#[tokio::test]
+async fn many_clones_come_from_one_snapshot() {
+    let (env, admin, storage, vm) = clone_env().await;
+    let before = env.pid(vm).await.unwrap();
+    // 원본의 cloud-init 호스트 이름을 물려받지 않는다.
+    let source = stored_vm(&env, "web");
+    let mut spec = source.spec.clone();
+    spec.cloud_init = Some(serde_json::from_value(json!({ "hostname": "db" })).unwrap());
+    env.cluster
+        .update_spec(vm, None, source.labels.clone(), &spec)
+        .await
+        .unwrap();
+    let body = json!({ "name": "web-2", "more": ["web-3", "web-4"] });
+    let task = start_clone(&admin, body).await;
+    assert_eq!(
+        task["spec"]["op"]["more"],
+        json!(["web-3", "web-4"]),
+        "{task}"
+    );
+    succeeded(&admin.wait_task(&task).await);
+    assert_eq!(env.pid(vm).await.unwrap(), before);
+    let sources = storage.copy_sources();
+    assert_eq!(sources.len(), 3);
+    assert!(sources[0].2.is_some());
+    assert!(sources.iter().all(|s| s.2 == sources[0].2), "{sources:?}");
+    assert_eq!(snapshots_left(&env), 0);
+    let clones = ["web-2", "web-3", "web-4"].map(|n| stored_vm(&env, n));
+    let disks: BTreeSet<_> = clones.iter().map(|v| &v.spec.disks[0].volume).collect();
+    assert_eq!(disks.len(), 3);
+    for clone in &clones {
+        assert_eq!(clone.spec.cloud_init.as_ref().unwrap().hostname, None);
+    }
+}
+
+/// 도는 사이 다른 노드가 Task를 끝냈으면(HA) 만들던 대까지만 하고 멈춘다.
+#[tokio::test]
+async fn a_task_ended_elsewhere_makes_no_more_clones() {
+    let (env, admin, storage, _) = clone_env().await;
+    storage.pause();
+    let body = json!({ "name": "web-2", "more": ["web-3"] });
+    let task = start_clone(&admin, body).await;
+    storage.reached().await;
+    let running = stored(&env, &task);
+    let mut status = running.status.clone();
+    status.state = orbivisor_types::task::TaskState::Failed;
+    env.cluster
+        .update_status::<TaskSpec>(running.id, &status)
+        .await
+        .unwrap();
+    storage.resume();
+    for _ in 0..500 {
+        if snapshots_left(&env) == 0 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert_eq!(snapshots_left(&env), 0);
+    assert_eq!(storage.copy_sources().len(), 1);
+    let third = env.cluster.get_by_name::<VmSpec>("web-3").unwrap();
+    assert!(third.is_none());
+}
+
+/// 도중에 실패하면 만든 대와 그 디스크는 남기고, 실패한 대의 것과 스냅샷만 지우고 멈춘다.
+#[tokio::test]
+async fn a_failure_keeps_the_clones_already_made() {
+    let (env, admin, storage, _) = clone_env().await;
+    storage.pause();
+    let body = json!({ "name": "web-2", "more": ["web-3", "web-4"] });
+    let task = start_clone(&admin, body).await;
+    storage.reached().await;
+    // 그새 다른 사람이 둘째 이름을 썼다.
+    let taken = orbivisor_types::resource::Resource::new("web-3", stored_vm(&env, "web").spec);
+    let mut taken: orbivisor_types::vm::Vm = taken;
+    taken.spec.disks.clear();
+    taken.spec.nics.clear();
+    taken.spec.power = PowerState::Stopped;
+    env.cluster.create(&taken).await.unwrap();
+    storage.resume();
+    let done = admin.wait_task(&task).await;
+    assert_eq!(done["status"]["state"], "failed", "{done}");
+    let error = done["status"]["error"].as_str().unwrap();
+    assert!(
+        error.contains("1 of 3 clones were made and kept"),
+        "{error}"
+    );
+    assert!(error.contains("\"web-3\" failed"), "{error}");
+    assert!(error.ends_with("not started: web-4"), "{error}");
+    let made = stored_vm(&env, "web-2");
+    let (_, volumes) = env.cluster.list::<VolumeSpec>().unwrap();
+    let names: BTreeSet<_> = volumes.iter().map(|v| v.name.as_str()).collect();
+    assert_eq!(
+        names,
+        BTreeSet::from(["root", made.spec.disks[0].volume.as_str()])
+    );
+    assert!(
+        env.cluster
+            .get_by_name::<VmSpec>("web-4")
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(snapshots_left(&env), 0);
+}
+
+/// 여러 대의 검사: 이름 수·겹침·있는 이름, 한 대에만 맞는 값, 섞인 판
+#[tokio::test]
+async fn many_clones_are_checked_first() {
+    let (env, admin, _, _) = clone_env().await;
+    let many: Vec<String> = (0..100).map(|i| format!("w-{i}")).collect();
+    let fixed = json!({ "networks": [{ "ipv4": { "mode": "static", "address": "10.0.0.5/24" } }] });
+    for (body, status, text) in [
+        (json!({ "more": many }), 400, "at most 100"),
+        (json!({ "more": ["a", "a"] }), 400, "more than once"),
+        (json!({ "more": ["web-2"] }), 400, "more than once"),
+        (json!({ "more": ["Bad"] }), 400, "Bad"),
+        (json!({ "more": ["web"] }), 409, "already exists"),
+        (json!({ "more": ["a"], "ips": [["10.0.0.5"]] }), 400, "ips"),
+        (
+            json!({ "more": ["a"], "cloud_init": { "hostname": "h" } }),
+            400,
+            "hostname",
+        ),
+        (
+            json!({ "more": ["a"], "cloud_init": fixed }),
+            400,
+            "static address",
+        ),
+    ] {
+        let mut body = body;
+        body["name"] = json!("web-2");
+        let (got, answer) = admin.post("/vms/web/clone", body).await;
+        assert_eq!(got.as_u16(), status, "{answer}");
+        assert!(answer.to_string().contains(text), "{answer}");
+    }
+    env.without_feature(orbivisor_types::node::CLONE_MANY).await;
+    let body = json!({ "name": "web-2", "more": ["web-3"] });
+    let (status, answer) = admin.post("/vms/web/clone", body).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(answer["code"], "cluster_upgrading");
+}
+
 /// 스냅샷을 찍지 못하면 원본은 그대로 돌고 아무것도 남기지 않는다.
 #[tokio::test]
 async fn failed_clone_leaves_the_source_alone() {
@@ -2353,6 +2495,7 @@ async fn settles_a_failed_clone(gone: bool) {
                 linked: None,
                 overrides: None,
                 auto_snapshot: true,
+                more: Vec::new(),
             },
             target: vm,
             node: if gone { Uuid::now_v7() } else { env.node },
