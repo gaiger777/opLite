@@ -63,11 +63,11 @@ function L({
 }
 
 /** 그림 아래의 긴 설명: 그림 너비 안에서 줄을 바꾼다(SVG 글은 저절로 바뀌지 않는다). 세 줄까지 */
-function Note({ y, children }: { y: number; children: React.ReactNode }) {
+function Note({ y, children, plain }: { y: number; children: React.ReactNode; plain?: boolean }) {
   return (
     <foreignObject x={10} y={y} width={300} height={44}>
       <p
-        className="m-0 text-center break-keep text-muted-foreground"
+        className={`m-0 text-center break-keep text-balance ${plain ? "text-foreground" : "text-muted-foreground"}`}
         style={{ fontSize: 10, lineHeight: 1.4 }}
       >
         {children}
@@ -563,7 +563,7 @@ function SecurityGroup() {
 function Placement() {
   const d = useD("placement");
   return (
-    <Frame id="placement" h={150}>
+    <Frame id="placement" h={168}>
       <L x={80} y={14} size={10.5} bold>
         {d("together")}
       </L>
@@ -583,9 +583,9 @@ function Placement() {
       <L x={240} y={104} size={10} tone="muted">
         {d("apartNote")}
       </L>
-      <L x={160} y={134} size={10}>
+      <Note y={122} plain>
         {d("note")}
-      </L>
+      </Note>
     </Frame>
   );
 }
@@ -594,7 +594,7 @@ function Placement() {
 function StorageSharing() {
   const d = useD("storageSharing");
   return (
-    <Frame id="storageSharing" h={170}>
+    <Frame id="storageSharing" h={184}>
       <L x={80} y={12} size={10.5} bold>
         {d("local")}
       </L>
@@ -620,9 +620,7 @@ function StorageSharing() {
       <L x={240} y={122} size={10} tone="ok">
         {d("sharedMove")}
       </L>
-      <L x={160} y={152} size={10} tone="muted">
-        {d("note")}
-      </L>
+      <Note y={138}>{d("note")}</Note>
     </Frame>
   );
 }
@@ -637,7 +635,7 @@ function ThinOvercommit() {
   ];
   // 1 GiB = 1.5px, 실제 디스크 100 GiB = 150px
   return (
-    <Frame id="thinOvercommit" h={160}>
+    <Frame id="thinOvercommit" h={164}>
       <L x={10} y={14} anchor="start" size={10.5} bold>
         {d("promised")}
       </L>
@@ -683,12 +681,12 @@ function ThinOvercommit() {
       <L x={170} y={97} anchor="start" size={10}>
         {d("actualNote")}
       </L>
-      <L x={160} y={128} size={10}>
+      <Note y={118} plain>
         {d("note")}
-      </L>
-      <L x={160} y={146} size={10} tone="warn">
-        {d("warn")}
-      </L>
+        <span className="block" style={{ color: STROKE.warn }}>
+          {d("warn")}
+        </span>
+      </Note>
     </Frame>
   );
 }
