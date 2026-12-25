@@ -257,7 +257,7 @@ VM 스펙 `hardened: true`(거짓이면 쓰지 않는다 — 옛 노드도 VM을
    판정은 `unapproved`, 경보 `node_trust_unapproved`(warning)가 울린다.
 2. 노드가 기대한 펌웨어·부트 로더·커널로 부팅했음을 확인하고 승인한다 — `orbivisorctl node trust approve <노드>`(노드 이름을
    다시 친다, 스크립트는 `--yes`) 또는 웹 노드 › 개요 › 호스트 신뢰 › "승인…". 승인은 루트 `cluster.admin`, 노드가 **최신
-   challenge에 맞는 검증된 quote**로 답했어야 한다(아니면 409 `no_fresh_quote` — 몇 분 뒤 다시). 감사 `node trust approve <노드>
+   challenge(12분 안의 것)에 맞는 검증된 quote**로 답했어야 한다(아니면 409 `no_fresh_quote` — 몇 분 뒤 다시). 감사 `node trust approve <노드>
    ak=<지문> pcrs=[…]`.
 3. 펌웨어·커널 업데이트처럼 PCR을 바꾸는 일을 하면 노드는 다시 켠 뒤 `untrusted`(경보 `node_untrusted`, critical)가 된다. PCR
    비교(`node trust <노드>`·웹 "PCR 비교")로 바뀐 번호를 보고, 예상한 바뀜이면 **다시 승인**한다. 예상하지 못했으면 노드를 빼고

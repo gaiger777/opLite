@@ -842,8 +842,8 @@ fn approvable_tpm(
     Ok((id.ek, false))
 }
 
-/// 노드의 지금 TPM 상태(AK와 PCR 값)를 승인한다. 노드가 리더의 최신 challenge에 답했고 그 quote가 맞아야 한다(서명·nonce·
-/// PCR 선택·다이제스트 — 아니면 409 `no_fresh_quote`). 본문 `confirm`은 노드 이름이어야 한다(400 `confirm_mismatch`).
+/// 노드의 지금 TPM 상태(AK와 PCR 값)를 승인한다. 노드가 리더의 최신 challenge(12분 안의 것)에 답했고 그 quote가 맞아야 한다(서명·
+/// nonce·PCR 선택·다이제스트 — 아니면 409 `no_fresh_quote`). 본문 `confirm`은 노드 이름이어야 한다(400 `confirm_mismatch`).
 /// TPM 키가 증명돼야 하고(409 `key_not_proven`), 다른 노드가 승인받은 TPM이면 거절한다(409 `tpm_in_use`). 제조사를 확인하지 못한
 /// TPM은 `accept_unverified_tpm`이 있어야 하며(409 `tpm_unverified`), 설정 `require_tpm_cert`면 받지 않는다(409 `tpm_cert_required`).
 /// 승인을 쓰고 곧바로 다시 판정한다(보통 `trusted`). 루트 `cluster.admin`.
@@ -887,6 +887,14 @@ pub async fn approve_node_trust(
         .challenge
         .clone()
         .ok_or_else(|| no_quote("the leader has not challenged it yet".into()))?;
+    // 리더는 10분마다 새로 묻는다. 더 오래된 것은 모드가 꺼져 있던 때의 것이라 지금 상태의 증거가 아니다.
+    let timing = TrustTiming::default();
+    if now_ms() - challenge.issued_at > timing.challenge_every_ms + timing.answer_wait_ms {
+        return Err(no_quote(
+            "its last quote is old; wait for the leader's next challenge and try again in a minute"
+                .into(),
+        ));
+    }
     let att = node
         .status
         .attestation

@@ -617,6 +617,28 @@ async fn legacy_approval(env: &Env, tpm: &Tpm) {
         .unwrap();
 }
 
+/// 오래된 challenge에 답한 quote로는 승인하지 않는다(모드를 껐다 켜면 옛 quote와 증명이 남아 있다). 새 challenge에 답하면 된다.
+#[tokio::test]
+async fn an_old_quote_is_not_approved() {
+    let (env, admin, ticker, base) = setup("audit").await;
+    let tpm = Tpm::new();
+    enroll(&env, &ticker, &tpm, base).await;
+    let mut status = trust(&env);
+    status.challenge.as_mut().unwrap().issued_at = base - 13 * MIN;
+    env.cluster
+        .update_status::<NodeTrustSpec>(env.node, &status)
+        .await
+        .unwrap();
+    let (code, err) = approve(&admin, true).await;
+    assert_eq!(code, StatusCode::CONFLICT, "{err}");
+    assert_eq!(err["code"], "no_fresh_quote", "{err}");
+
+    assert!(ticker.tick_at(base).await);
+    enroll(&env, &ticker, &tpm, base).await;
+    let (code, view) = approve(&admin, true).await;
+    assert_eq!(code, StatusCode::OK, "{view}");
+}
+
 /// 계획 168: 키가 증명되기 전에는 승인하지 않는다. 증명 뒤에도 제조사를 모르면 받아들여야 승인된다. 비밀은 저장하지 않고 증명 뒤
 /// 지운다.
 #[tokio::test]
