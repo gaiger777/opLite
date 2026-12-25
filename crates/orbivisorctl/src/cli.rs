@@ -5648,6 +5648,15 @@ enum SettingsCmd {
         /// quote에 넣을 PCR(쉼표로, 0~23). 주지 않으면 지금 값(기본 0~7 — 펌웨어·부트 로더·Secure Boot 정책)
         #[arg(long, value_name = "N,...", value_delimiter = ',')]
         pcrs: Vec<u8>,
+        /// 신뢰할 TPM 제조사 CA 인증서(PEM 묶음 파일). 이 CA로 이어지는 TPM은 "제조사 확인"이 된다.
+        #[arg(long, value_name = "FILE")]
+        tpm_ca: Option<std::path::PathBuf>,
+        /// 넣은 TPM 제조사 CA를 모두 지운다.
+        #[arg(long, conflicts_with = "tpm_ca")]
+        clear_tpm_ca: bool,
+        /// 제조사가 확인된 TPM만 승인한다(true|false). 이미 승인한 노드는 그대로다.
+        #[arg(long, value_name = "BOOL")]
+        require_tpm_cert: Option<bool>,
         /// enforce로 바꿀 때 신뢰되지 않은 노드에서 VM이 돌아도 바꾼다(그 VM은 그대로 돈다).
         #[arg(long)]
         force: bool,
@@ -5962,8 +5971,31 @@ async fn settings(
             except,
             yes_strict,
         } => crate::security::set_lockdown(client, mode, &except, yes_strict, out).await?,
-        SettingsCmd::HostTrust { mode, pcrs, force } => {
-            crate::host_trust::set_host_trust(client, mode, &pcrs, force, out).await?
+        SettingsCmd::HostTrust {
+            mode,
+            pcrs,
+            tpm_ca,
+            clear_tpm_ca,
+            require_tpm_cert,
+            force,
+        } => {
+            let pem = match tpm_ca {
+                Some(path) => Some(
+                    std::fs::read_to_string(&path)
+                        .with_context(|| format!("cannot read {}", path.display()))?,
+                ),
+                None => clear_tpm_ca.then(String::new),
+            };
+            crate::host_trust::set_host_trust(
+                client,
+                mode,
+                &pcrs,
+                pem.as_deref(),
+                require_tpm_cert,
+                force,
+                out,
+            )
+            .await?
         }
     }
     Ok(())
@@ -26033,7 +26065,7 @@ datastore1  db/db.vmx        error: memsize is missing  -          -    -       
             Cli::try_parse_from(["oplctl", "node", "trust", "approve", "svc02", "--yes"]).unwrap();
         assert!(matches!(
             cli.cmd,
-            Cmd::Node { cmd: NodeCmd::Trust(NodeTrustArgs { cmd: Some(TrustCmd::Approve { node, yes: true }), .. }) }
+            Cmd::Node { cmd: NodeCmd::Trust(NodeTrustArgs { cmd: Some(TrustCmd::Approve { node, yes: true, accept_unverified_tpm: false }), .. }) }
                 if node == "svc02"
         ));
         let cli = Cli::try_parse_from(["oplctl", "node", "trust", "revoke", "svc02"]).unwrap();
@@ -26060,7 +26092,7 @@ datastore1  db/db.vmx        error: memsize is missing  -          -    -       
         .unwrap();
         assert!(matches!(
             cli.cmd,
-            Cmd::Settings { cmd: SettingsCmd::HostTrust { mode: HostTrustModeArg::Enforce, pcrs, force: true } }
+            Cmd::Settings { cmd: SettingsCmd::HostTrust { mode: HostTrustModeArg::Enforce, pcrs, force: true, .. } }
                 if pcrs == [0, 4, 7]
         ));
         assert!(

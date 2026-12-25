@@ -6026,6 +6026,8 @@ export interface paths {
         /**
          * 노드의 지금 TPM 상태(AK와 PCR 값)를 승인한다. 노드가 리더의 최신 challenge에 답했고 그 quote가 맞아야 한다(서명·nonce·
          *     PCR 선택·다이제스트 — 아니면 409 `no_fresh_quote`). 본문 `confirm`은 노드 이름이어야 한다(400 `confirm_mismatch`).
+         *     TPM 키가 증명돼야 하고(409 `key_not_proven`), 다른 노드가 승인받은 TPM이면 거절한다(409 `tpm_in_use`). 제조사를 확인하지 못한
+         *     TPM은 `accept_unverified_tpm`이 있어야 하며(409 `tpm_unverified`), 설정 `require_tpm_cert`면 받지 않는다(409 `tpm_cert_required`).
          *     승인을 쓰고 곧바로 다시 판정한다(보통 `trusted`). 루트 `cluster.admin`.
          */
         post: operations["approve_node_trust"];
@@ -11256,6 +11258,8 @@ export interface components {
         };
         /** @description 승인 요청 */
         ApproveTrustRequest: {
+            /** @description 제조사를 확인하지 못한 TPM임을 알고 받아들인다(계획 168). 없으면 409 `tpm_unverified`. */
+            accept_unverified_tpm?: boolean;
             /** @description 노드 이름(확인) */
             confirm: string;
         };
@@ -19137,6 +19141,10 @@ export interface components {
             mode: components["schemas"]["HostTrustMode"];
             /** @description quote에 넣을 PCR. 빼면 지금 값 그대로다. */
             pcrs?: number[];
+            /** @description 제조사가 확인된 TPM만 승인한다(CA가 있어야 켠다). 빼면 지금 값 그대로다. 이미 승인한 노드는 그대로다. */
+            require_tpm_cert?: boolean;
+            /** @description 신뢰할 TPM 제조사 CA(PEM 묶음, 계획 168). 빈 글이면 지우고, 빼면 지금 값 그대로다. */
+            tpm_ca_pem?: string;
         };
         /** @description 클러스터 설정의 호스트 신뢰(`SettingsSpec.host_trust`). `off`이고 PCR이 기본이면 설정에 쓰지 않는다. */
         HostTrustSettings: {
@@ -19155,6 +19163,10 @@ export interface components {
              *     ]
              */
             pcrs: number[];
+            /** @description 제조사가 확인된 TPM만 승인한다. */
+            require_tpm_cert?: boolean;
+            /** @description 신뢰할 TPM 제조사 CA(PEM 묶음, 계획 168). 없으면 어떤 TPM도 "제조사 확인"이 되지 않는다. */
+            tpm_ca_pem?: string;
         };
         /**
          * @description 핫플러그 배치(계획 54): 켤 때 둔 vCPU 자리·virtio-mem·빈 루트 포트와 지금 그 안에서 바뀐 것. 마이그레이션 대상은
@@ -25109,6 +25121,8 @@ export interface components {
         NodeAlertMetric: "cpu" | "mem_percent" | "fs_percent" | "disk_read" | "disk_write" | "net_rx" | "net_tx" | "temp_max" | "net_errors" | "power_w";
         /** @description 노드가 리더의 challenge에 답한 TPM quote(`NodeStatus.attestation`, 설계 §3.1). 새 nonce일 때만 쓴다. */
         NodeAttestation: {
+            /** @description 리더의 [`Credential`]을 TPM이 푼 비밀(hex, 32바이트) */
+            activation?: string;
             /** @description AK 공개 키(PEM `PUBLIC KEY` — SubjectPublicKeyInfo, ECC P-256) */
             ak_public: string;
             /**
@@ -25116,6 +25130,8 @@ export interface components {
              * @description 만든 때(유닉스 ms)
              */
             at: number;
+            /** @description TPM 신원(계획 168). 옛 노드는 쓰지 않는다. */
+            identity?: components["schemas"]["TpmIdentity"];
             /** @description 답한 challenge의 nonce(hex) */
             nonce: string;
             /** @description 선택한 PCR의 sha256 값(번호 → hex) */
@@ -26506,11 +26522,15 @@ export interface components {
              * @description 마지막으로 판정이 바뀐(또는 quote를 검증한) 때(유닉스 ms)
              */
             checked_at?: number;
+            /** @description 확인한 EK의 지문 */
+            ek_fingerprint?: string;
             /**
              * Format: uuid
              * @description 노드 id
              */
             id: string;
+            /** @description 그 AK가 노드의 TPM 안에 있음을 확인했다(계획 168). 승인의 조건이다. */
+            key_proven?: boolean;
             /**
              * Format: int64
              * @description 마지막으로 검증한 quote를 노드가 만든 때(유닉스 ms)
@@ -26524,6 +26544,10 @@ export interface components {
             pcrs: components["schemas"]["PcrRow"][];
             /** @description 판정 까닭(영어) */
             reason?: string;
+            /** @description 제조사를 확인하지 못한 까닭(영어) */
+            tpm_unverified_reason?: string;
+            /** @description EK 인증서가 설정의 TPM 제조사 CA로 이어진다. */
+            tpm_verified?: boolean;
             verdict: components["schemas"]["TrustVerdict"];
         };
         /** @description 불안정 표시(`NodeStatus.unstable`, 계획 117 §b) */
@@ -36244,6 +36268,15 @@ export interface components {
         TotpEnrollment: {
             secret: string;
             uri: string;
+        };
+        /** @description 노드가 알린 TPM 신원(계획 168 §3). 리더가 [`crate::tpm_identity::check_identity`]로 본다. */
+        TpmIdentity: {
+            /** @description AK의 `TPMT_PUBLIC`(base64) */
+            ak_area: string;
+            /** @description EK 인증서(base64 DER — NV `0x01c0000a`에 있으면) */
+            ek_cert?: string;
+            /** @description EK 공개 키(PEM, ECC P-256 표준 템플릿) */
+            ek_public: string;
         };
         /** @description 노드의 TPM(계획 105 §2) */
         TpmInfo: {

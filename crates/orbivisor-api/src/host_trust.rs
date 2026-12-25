@@ -4,6 +4,8 @@
 //!   기능 `host-trust`를 알리는 동안, 노드마다 10분에 한 번 `NodeTrust.status.challenge`(32바이트 난수)를 쓰고(없으면
 //!   `NodeTrust`를 만든다) 노드가 `NodeStatus.attestation`으로 답한 quote를 [`attest::verify`]로 판정한다([`evaluate`]).
 //!   상태는 판정·까닭·바뀐 PCR·검증한 quote 시각이 바뀔 때와 challenge를 쓸 때만 쓴다.
+//! - TPM 신원(계획 168): quote에 실린 신원으로 노드마다 한 번 AK가 EK와 같은 TPM에 있음을 증명받는다([`prove`]). 승인은 증명된
+//!   키만 받고, 이미 승인한 노드가 [`TrustTiming::proof_grace_ms`] 안에 증명하지 못하면 `untrusted`다.
 //! - API: `GET /nodes/{key}/trust`(판정과 PCR 비교 표), `GET /node-trust`(볼 수 있는 노드 모두 — 목록 화면·CLI `TRUST` 열),
 //!   `POST /nodes/{key}/trust/approve`(루트 `cluster.admin`, 이름 확인), `DELETE /nodes/{key}/trust/approve`(승인 취소).
 //! - 강제(`enforce`)는 스케줄러의 [`crate::scheduler::Inventory`]가 신뢰되지 않은 노드를 거른다([`untrusted_nodes`]).
@@ -14,16 +16,20 @@ use std::time::Duration;
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use orbivisor_cluster::{Cluster, ClusterError};
 use orbivisor_types::attest;
 use orbivisor_types::host_trust::{
-    Challenge, HostTrustMode, NodeTrust, NodeTrustSpec, NodeTrustStatus, TrustApproval,
-    TrustVerdict,
+    Challenge, Credential, HostTrustMode, HostTrustSettings, KeyProof, NodeTrust, NodeTrustSpec,
+    NodeTrustStatus, TrustApproval, TrustVerdict,
 };
-use orbivisor_types::node::{HOST_TRUST, Node, NodeSpec};
+use orbivisor_types::node::{HOST_TRUST, Node, NodeSpec, TPM_IDENTITY};
 use orbivisor_types::resource::Resource;
+use orbivisor_types::tpm_identity::{self, CheckedIdentity, check_identity};
 use ring::digest::{SHA256, digest};
 use ring::rand::{SecureRandom, SystemRandom};
+use rustls_pki_types::CertificateDer;
 use serde::{Deserialize, Serialize};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
@@ -35,6 +41,7 @@ use crate::auth::Principal;
 use crate::error::{ApiError, Json};
 use crate::resources::lookup;
 use crate::state::AppState;
+use crate::tpm_cert;
 
 /// 판정의 시간 문턱(유닉스 ms). 시험이 줄여 쓴다.
 #[derive(Debug, Clone, Copy)]
@@ -45,6 +52,8 @@ pub struct TrustTiming {
     pub answer_wait_ms: i64,
     /// 답이 없어도 `trusted`를 두는 시간(마지막 판정부터 15분 — 노드 재시작·느린 TPM)
     pub trusted_grace_ms: i64,
+    /// 승인한 노드가 키를 증명해야 하는 시간(24시간 — 계획 168 앞에 승인한 노드가 롤링 업그레이드를 마칠 때까지)
+    pub proof_grace_ms: i64,
 }
 
 impl Default for TrustTiming {
@@ -53,6 +62,7 @@ impl Default for TrustTiming {
             challenge_every_ms: 10 * 60_000,
             answer_wait_ms: 2 * 60_000,
             trusted_grace_ms: 15 * 60_000,
+            proof_grace_ms: 24 * 60 * 60_000,
         }
     }
 }
@@ -186,8 +196,11 @@ impl HostTrustTicker {
                     return wrote;
                 };
                 next.challenge = Some(challenge);
+                // 비밀은 challenge마다 새로 낸다(늦은 답을 받지 않게).
+                next.credential = None;
             }
             let approved = existing.and_then(|t| t.spec.approved.as_ref());
+            prove(&mut next, approved, node, &policy.pcrs, now);
             next = evaluate(&next, approved, node, &policy.pcrs, now, &self.timing);
             let result = match existing {
                 None => {
@@ -236,6 +249,88 @@ fn new_challenge(now: i64) -> Option<Challenge> {
     })
 }
 
+/// 노드의 최신 quote에 실린, quote가 맞는 신원. quote가 없거나 틀리면 None, 신원이 틀리면 Err.
+fn identity_of(
+    status: &NodeTrustStatus,
+    node: &Node,
+    pcrs: &[u8],
+) -> Option<Result<CheckedIdentity, String>> {
+    let challenge = status.challenge.as_ref()?;
+    let att = node.status.attestation.as_ref()?;
+    if attest::verify(None, challenge, att, pcrs).verdict != TrustVerdict::Unapproved {
+        return None;
+    }
+    let id = att.identity.as_ref()?;
+    Some(check_identity(id, &att.ak_public))
+}
+
+/// 키 증명을 한 걸음 나아가게 한다(계획 168 §3): 증명하지 않은 (AK, EK)에 비밀을 내고, 노드가 푼 답의 sha256이 맞으면 증명을 적는다.
+fn prove(
+    next: &mut NodeTrustStatus,
+    approved: Option<&TrustApproval>,
+    node: &Node,
+    pcrs: &[u8],
+    now: i64,
+) {
+    if let Some(Ok(id)) = identity_of(next, node, pcrs) {
+        let same = |ak: &str, ek: &str| ak == id.ak && ek == id.ek;
+        if next.proven.as_ref().is_some_and(|p| same(&p.ak, &p.ek)) {
+            next.credential = None;
+        } else {
+            next.proven = None;
+            let issued = next.credential.as_ref().filter(|c| same(&c.ak, &c.ek));
+            let answer = node.status.attestation.as_ref();
+            match issued {
+                Some(c) if answer.is_some_and(|a| opens(c, a.activation.as_deref())) => {
+                    next.proven = Some(KeyProof {
+                        ak: id.ak,
+                        ek: id.ek,
+                        at: now,
+                    });
+                    next.credential = None;
+                }
+                Some(_) => {}
+                None => next.credential = new_credential(&id),
+            }
+        }
+    }
+    next.unproven_since = match approved {
+        Some(a) if !proves(next, a) => Some(next.unproven_since.unwrap_or(now)),
+        _ => None,
+    };
+}
+
+/// 노드의 답(hex)이 그 비밀인지
+fn opens(credential: &Credential, answer: Option<&str>) -> bool {
+    answer
+        .filter(|a| a.len() == 64)
+        .and_then(|a| hex::decode(a).ok())
+        .is_some_and(|s| attest::hex(digest(&SHA256, &s).as_ref()) == credential.secret_sha256)
+}
+
+/// EK와 AK 이름으로 새 비밀을 잠근다. 비밀은 여기서 버리고 sha256만 남긴다.
+fn new_credential(id: &CheckedIdentity) -> Option<Credential> {
+    let mut secret = zeroize::Zeroizing::new([0u8; 32]);
+    SystemRandom::new().fill(&mut secret[..]).ok()?;
+    let blob = tpm_identity::make_credential(id, &secret)
+        .map_err(|e| tracing::debug!(error = %e, "cannot make a TPM credential"))
+        .ok()?;
+    Some(Credential {
+        blob: STANDARD.encode(blob),
+        secret_sha256: attest::hex(digest(&SHA256, &secret[..]).as_ref()),
+        ak: id.ak.clone(),
+        ek: id.ek.clone(),
+    })
+}
+
+/// 승인한 키가 증명됐는지
+fn proves(status: &NodeTrustStatus, approved: &TrustApproval) -> bool {
+    status.proven.as_ref().is_some_and(|p| {
+        ak_fingerprint(&approved.ak_public).as_ref() == Some(&p.ak)
+            && approved.ek.as_ref().is_none_or(|ek| *ek == p.ek)
+    })
+}
+
 /// 노드에 TPM 2.0이 없거나 quote를 만들 수 없으면 그 까닭(`unavailable`). 사실을 알리지 않은 노드는 모른다(None).
 fn tpm_unavailable(node: &Node) -> Option<&'static str> {
     let security = node.status.security.as_ref()?;
@@ -274,7 +369,25 @@ pub(crate) fn evaluate(
         };
         match &node.status.attestation {
             Some(att) if att.nonce.eq_ignore_ascii_case(&challenge.nonce) => {
-                let out = attest::verify(approved, challenge, att, pcrs);
+                let mut out = attest::verify(approved, challenge, att, pcrs);
+                let overdue = prev
+                    .unproven_since
+                    .is_some_and(|since| now - since >= timing.proof_grace_ms);
+                if out.verdict == TrustVerdict::Trusted
+                    && overdue
+                    && approved.is_some_and(|a| !proves(prev, a))
+                {
+                    out.verdict = TrustVerdict::Untrusted;
+                    out.reason = Some(match identity_of(prev, node, pcrs) {
+                        Some(Err(e)) => format!("the TPM key is not proven: {e}"),
+                        Some(Ok(_)) => "the TPM key is not proven: the TPM did not open the \
+                                        leader's credential"
+                            .into(),
+                        None => "the TPM key is not proven: the node does not report its TPM \
+                                 identity (upgrade it)"
+                            .into(),
+                    });
+                }
                 (out.verdict, out.reason, out.changed_pcrs, Some(att.at))
             }
             _ => {
@@ -437,6 +550,22 @@ pub struct NodeTrustView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub ak_fingerprint: Option<String>,
+    /// 그 AK가 노드의 TPM 안에 있음을 확인했다(계획 168). 승인의 조건이다.
+    #[serde(default)]
+    #[schema(default)]
+    pub key_proven: bool,
+    /// 확인한 EK의 지문
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub ek_fingerprint: Option<String>,
+    /// EK 인증서가 설정의 TPM 제조사 CA로 이어진다.
+    #[serde(default)]
+    #[schema(default)]
+    pub tpm_verified: bool,
+    /// 제조사를 확인하지 못한 까닭(영어)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub tpm_unverified_reason: Option<String>,
     /// PCR 비교 표: 정책의 PCR과 승인·알린 값에 나오는 번호(번호 순)
     pub pcrs: Vec<PcrRow>,
 }
@@ -446,12 +575,47 @@ fn same_hex(a: &str, b: &str) -> bool {
     a.trim().eq_ignore_ascii_case(b.trim())
 }
 
+/// 설정의 CA로 노드 TPM의 제조사를 확인한다. `ek`는 증명된 EK의 지문.
+fn check_manufacturer(node: &Node, ek: &str, cas: &[CertificateDer<'_>]) -> Result<(), String> {
+    if cas.is_empty() {
+        return Err("no TPM manufacturer CA is configured (settings host-trust --tpm-ca)".into());
+    }
+    let id = node
+        .status
+        .attestation
+        .as_ref()
+        .and_then(|a| a.identity.as_ref())
+        .ok_or("the node does not report its TPM identity")?;
+    let point = attest::ak_point(&id.ek_public).map_err(|_| "the EK is not a P-256 public key")?;
+    if tpm_identity::fingerprint(&point) != ek {
+        return Err("the TPM key is not proven yet".into());
+    }
+    let cert = id
+        .ek_cert
+        .as_ref()
+        .ok_or("the TPM has no ECC P-256 EK certificate")?;
+    let der = STANDARD
+        .decode(cert)
+        .map_err(|_| "the EK certificate is not base64")?;
+    tpm_cert::verify_ek_cert(&der, &point, cas, now_ms())
+}
+
+/// 설정의 TPM 제조사 CA(없으면 빔). 쓸 때 검사했으므로 풀지 못하면 빈 것으로 본다 — 아무 TPM도 확인되지 않는다.
+fn manufacturer_cas(policy: &HostTrustSettings) -> Vec<CertificateDer<'static>> {
+    policy
+        .tpm_ca_pem
+        .as_deref()
+        .and_then(|pem| tpm_cert::parse_ca_pem(pem).ok())
+        .unwrap_or_default()
+}
+
 fn view(
     node: &Node,
     trust: Option<&NodeTrust>,
-    mode: HostTrustMode,
-    selection: &[u8],
+    policy: &HostTrustSettings,
+    cas: &[CertificateDer<'_>],
 ) -> NodeTrustView {
+    let (mode, selection) = (policy.mode, &policy.pcrs);
     let status = trust.map(|t| t.status.clone()).unwrap_or_default();
     let approval = trust.and_then(|t| t.spec.approved.as_ref());
     let att = node.status.attestation.as_ref();
@@ -476,6 +640,12 @@ fn view(
             }
         })
         .collect();
+    let ak = att.and_then(|a| ak_fingerprint(&a.ak_public));
+    let proven = status.proven.filter(|p| ak.as_ref() == Some(&p.ak));
+    let maker = match &proven {
+        Some(p) => check_manufacturer(node, &p.ek, cas),
+        None => Err("the TPM key is not proven yet".into()),
+    };
     NodeTrustView {
         node: node.name.clone(),
         id: node.id,
@@ -490,7 +660,11 @@ fn view(
             approved_at: a.approved_at,
             approved_by: a.approved_by.clone(),
         }),
-        ak_fingerprint: att.and_then(|a| ak_fingerprint(&a.ak_public)),
+        ak_fingerprint: ak,
+        key_proven: proven.is_some(),
+        ek_fingerprint: proven.map(|p| p.ek),
+        tpm_verified: maker.is_ok(),
+        tpm_unverified_reason: maker.err(),
         pcrs,
     }
 }
@@ -498,7 +672,12 @@ fn view(
 fn view_of(state: &AppState, node: &Node) -> Result<NodeTrustView, ApiError> {
     let policy = crate::settings::current(&state.cluster)?.spec.host_trust();
     let trust = state.cluster.get::<NodeTrustSpec>(node.id)?;
-    Ok(view(node, trust.as_ref(), policy.mode, &policy.pcrs))
+    Ok(view(
+        node,
+        trust.as_ref(),
+        &policy,
+        &manufacturer_cas(&policy),
+    ))
 }
 
 /// 노드의 호스트 신뢰: 판정·까닭·마지막 검사, 승인(AK 지문·때·사람)과 PCR 비교 표(번호마다 승인 값·지금 값·바뀜).
@@ -542,9 +721,10 @@ pub async fn list_node_trust(
         .into_iter()
         .map(|t| (t.id, t))
         .collect();
+    let cas = manufacturer_cas(&policy);
     let items = nodes
         .iter()
-        .map(|n| view(n, trusts.get(&n.id), policy.mode, &policy.pcrs))
+        .map(|n| view(n, trusts.get(&n.id), &policy, &cas))
         .collect();
     Ok(Json(NodeTrustList {
         mode: policy.mode,
@@ -558,10 +738,114 @@ pub async fn list_node_trust(
 pub struct ApproveTrustRequest {
     /// 노드 이름(확인)
     pub confirm: String,
+    /// 제조사를 확인하지 못한 TPM임을 알고 받아들인다(계획 168). 없으면 409 `tpm_unverified`.
+    #[serde(default)]
+    #[schema(default)]
+    pub accept_unverified_tpm: bool,
+}
+
+/// 위트니스까지 모든 노드가 기능 `tpm-identity`를 알리는지(아니면 409 `feature_unavailable`). 위트니스도 승인·설정을 읽는다.
+pub(crate) fn require_tpm_identity(cluster: &Cluster) -> Result<(), ApiError> {
+    let mut old: Vec<String> = cluster
+        .list::<NodeSpec>()?
+        .1
+        .into_iter()
+        .filter(|n| !n.status.features.iter().any(|f| f == TPM_IDENTITY))
+        .map(|n| n.name)
+        .collect();
+    if old.is_empty() {
+        return Ok(());
+    }
+    old.sort();
+    Err(ApiError::conflict(
+        "feature_unavailable",
+        format!(
+            "some nodes do not support TPM identity checks yet ({}); upgrade them first",
+            old.join(", ")
+        ),
+    ))
+}
+
+/// 승인할 노드의 TPM(계획 168 §4): 키가 증명됐고, 다른 승인한 노드의 TPM이 아니고, 제조사가 확인됐거나 관리자가 받아들인다.
+/// (EK 지문, 제조사 확인 여부)
+fn approvable_tpm(
+    cluster: &Cluster,
+    node: &Node,
+    trust: &NodeTrust,
+    policy: &HostTrustSettings,
+    accept_unverified: bool,
+) -> Result<(String, bool), ApiError> {
+    let not_proven = |why: String| {
+        ApiError::conflict(
+            "key_not_proven",
+            format!(
+                "node {:?} has not proven that its key is inside its TPM: {why}",
+                node.name
+            ),
+        )
+    };
+    let id = match identity_of(&trust.status, node, &policy.pcrs) {
+        Some(Ok(id)) => id,
+        Some(Err(e)) => return Err(not_proven(e)),
+        None => return Err(not_proven("it does not report its TPM identity".into())),
+    };
+    if !trust
+        .status
+        .proven
+        .as_ref()
+        .is_some_and(|p| p.ak == id.ak && p.ek == id.ek)
+    {
+        return Err(not_proven(
+            "the check is not done yet; try again in a minute".into(),
+        ));
+    }
+    let twin = cluster.list::<NodeTrustSpec>()?.1.into_iter().find(|t| {
+        let proven = t.status.proven.as_ref().map(|p| &p.ek);
+        t.id != node.id
+            && (t.spec.approved.as_ref()).is_some_and(|a| a.ek.as_ref().or(proven) == Some(&id.ek))
+    });
+    if let Some(twin) = twin {
+        return Err(ApiError::conflict(
+            "tpm_in_use",
+            format!(
+                "node {:?} answers with the TPM that is approved for node {:?}",
+                node.name, twin.name
+            ),
+        ));
+    }
+    let Err(why) = check_manufacturer(node, &id.ek, &manufacturer_cas(policy)) else {
+        return Ok((id.ek, true));
+    };
+    let refuse = |code, hint: &str| {
+        let mut e = ApiError::conflict(
+            code,
+            format!(
+                "the manufacturer of node {:?}'s TPM is not verified: {why}; {hint}",
+                node.name
+            ),
+        );
+        e.details = Some(serde_json::json!({ "reason": why }));
+        e
+    };
+    if policy.require_tpm_cert {
+        return Err(refuse(
+            "tpm_cert_required",
+            "the cluster approves only TPMs with a verified manufacturer",
+        ));
+    }
+    if !accept_unverified {
+        return Err(refuse(
+            "tpm_unverified",
+            "it may be a software TPM; accept it explicitly (accept_unverified_tpm) to approve it",
+        ));
+    }
+    Ok((id.ek, false))
 }
 
 /// 노드의 지금 TPM 상태(AK와 PCR 값)를 승인한다. 노드가 리더의 최신 challenge에 답했고 그 quote가 맞아야 한다(서명·nonce·
 /// PCR 선택·다이제스트 — 아니면 409 `no_fresh_quote`). 본문 `confirm`은 노드 이름이어야 한다(400 `confirm_mismatch`).
+/// TPM 키가 증명돼야 하고(409 `key_not_proven`), 다른 노드가 승인받은 TPM이면 거절한다(409 `tpm_in_use`). 제조사를 확인하지 못한
+/// TPM은 `accept_unverified_tpm`이 있어야 하며(409 `tpm_unverified`), 설정 `require_tpm_cert`면 받지 않는다(409 `tpm_cert_required`).
 /// 승인을 쓰고 곧바로 다시 판정한다(보통 `trusted`). 루트 `cluster.admin`.
 #[utoipa::path(post, path = "/nodes/{key}/trust/approve", tag = "nodes",
     params(("key" = String, Path, description = "node id or name")),
@@ -619,11 +903,20 @@ pub async fn approve_node_trust(
                 .unwrap_or_else(|| "the quote does not verify".into()),
         ));
     }
+    require_tpm_identity(&state.cluster)?;
+    let (ek, verified) = approvable_tpm(
+        &state.cluster,
+        &node,
+        &trust,
+        &policy,
+        req.accept_unverified_tpm,
+    )?;
     let approval = TrustApproval {
         ak_public: att.ak_public.clone(),
         pcrs: att.pcrs.clone(),
         approved_at: now_ms(),
         approved_by: principal.name.clone(),
+        ek: Some(ek),
     };
     let spec = NodeTrustSpec {
         approved: Some(approval.clone()),
@@ -647,9 +940,15 @@ pub async fn approve_node_trust(
             .await?;
     }
     audit.detail(format!(
-        "node trust approve {} ak={} pcrs=[{}]",
+        "node trust approve {} ak={} ek={} tpm={} pcrs=[{}]",
         node.name,
         ak_fingerprint(&approval.ak_public).unwrap_or_default(),
+        approval.ek.as_deref().unwrap_or_default(),
+        if verified {
+            "verified"
+        } else {
+            "unverified(accepted)"
+        },
         approval
             .pcrs
             .keys()
@@ -754,6 +1053,7 @@ mod tests {
         challenge_every_ms: 600_000,
         answer_wait_ms: 120_000,
         trusted_grace_ms: 900_000,
+        proof_grace_ms: 86_400_000,
     };
 
     /// TPM이 없거나 AK가 없으면 `unavailable`, 사실을 모르면 답을 기다린다.

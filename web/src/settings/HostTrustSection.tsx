@@ -10,6 +10,7 @@ import { SETTINGS_KEY, useSettings } from "@/api/live";
 import type { Settings } from "@/api/types";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import {
   DEFAULT_PCRS,
@@ -50,6 +51,14 @@ export function HostTrustSection({ write, order }: { write: boolean; order: numb
   const [pcrsText, setPcrsText] = useState<string | null>(null);
   const [pcrsOpen, setPcrsOpen] = useState(false);
   const [checked, setChecked] = useState(false);
+  // TPM 제조사 확인(계획 168)
+  const savedCa = saved?.tpm_ca_pem ?? "";
+  const savedRequire = saved?.require_tpm_cert ?? false;
+  const [caText, setCaText] = useState<string | null>(null);
+  const [caOpen, setCaOpen] = useState(false);
+  const [require, setRequire] = useState<boolean | null>(null);
+  const ca = (caText ?? savedCa).trim();
+  const requireCert = require ?? savedRequire;
   const [error, setError] = useState<string | null>(null);
   const [untrusted, setUntrusted] = useState<{ name: string; reason: string }[] | null>(null);
   const m = mode ?? savedMode;
@@ -59,16 +68,28 @@ export function HostTrustSection({ write, order }: { write: boolean; order: numb
   const title = t("settingsUi.hostTrust.title");
   const h = (key: string, values?: Record<string, unknown>) =>
     t(`settingsUi.hostTrust.${key}`, values);
-  const dirty = m !== savedMode || (pcrs ?? []).join(", ") !== savedPcrs;
+  const dirty =
+    m !== savedMode ||
+    (pcrs ?? []).join(", ") !== savedPcrs ||
+    ca !== savedCa ||
+    requireCert !== savedRequire;
 
   const reset = () => {
     setMode(null);
     setPcrsText(null);
+    setCaText(null);
+    setRequire(null);
     setChecked(false);
   };
   const send = async (revision: number, force: boolean) => {
     await patchSettings(queryClient, revision, {
-      host_trust: { mode: m, pcrs: pcrs ?? [], ...(force && { force: true }) },
+      host_trust: {
+        mode: m,
+        pcrs: pcrs ?? [],
+        ...(ca !== savedCa && { tpm_ca_pem: ca }),
+        ...(requireCert !== savedRequire && { require_tpm_cert: requireCert }),
+        ...(force && { force: true }),
+      },
     });
     void queryClient.invalidateQueries({ queryKey: TRUST_LIST_KEY });
   };
@@ -185,6 +206,50 @@ export function HostTrustSection({ write, order }: { write: boolean; order: numb
           )}
         </div>
       </SettingRow>
+      <SettingRow
+        id="host-trust-ca"
+        name={h("ca")}
+        description={h("caShort")}
+        value={h(ca ? "caSet" : "caNone")}
+        badge={ca ? "changed" : "default"}
+        canChange={write}
+        open={caOpen}
+        onOpenChange={setCaOpen}
+      >
+        <div className="flex flex-col gap-1">
+          <Label htmlFor="host-trust-ca" className="text-xs font-normal text-muted-foreground">
+            {h("caLabel")}
+          </Label>
+          <textarea
+            id="host-trust-ca"
+            rows={5}
+            spellCheck={false}
+            autoComplete="off"
+            value={caText ?? savedCa}
+            disabled={off}
+            aria-describedby="host-trust-ca-help"
+            onChange={(e) => setCaText(e.target.value)}
+            className="w-full min-w-0 rounded-lg border border-input bg-transparent px-2.5 py-1 font-mono text-xs break-all outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50 dark:bg-input/30"
+          />
+          <p id="host-trust-ca-help" className="text-xs text-muted-foreground">
+            {h("caHelp")}
+          </p>
+        </div>
+      </SettingRow>
+      <SettingRow
+        id="host-trust-require-cert"
+        name={h("requireCert")}
+        description={h("requireCertShort")}
+        badge={requireCert ? "changed" : "default"}
+        control={
+          <Switch
+            checked={requireCert}
+            disabled={off || (!ca && !requireCert)}
+            aria-labelledby="setting-host-trust-require-cert-name"
+            onCheckedChange={(v) => setRequire(v)}
+          />
+        }
+      />
       <ConfirmDialog
         open={untrusted !== null}
         onOpenChange={(open) => !open && setUntrusted(null)}

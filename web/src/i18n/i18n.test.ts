@@ -691,7 +691,14 @@ it("explains host trust refusals in both languages", () => {
   expect(errorMessage(i18n.getFixedT("en"), other)).toBe(
     "No node can run this VM: no node has room",
   );
-  for (const code of ["confirm_mismatch", "no_fresh_quote"]) {
+  for (const code of [
+    "confirm_mismatch",
+    "no_fresh_quote",
+    "key_not_proven",
+    "tpm_unverified",
+    "tpm_cert_required",
+    "tpm_in_use",
+  ]) {
     expect(en.errors).toHaveProperty(code);
     expect(ko.errors).toHaveProperty(code);
   }

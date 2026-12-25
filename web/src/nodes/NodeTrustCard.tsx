@@ -17,6 +17,8 @@ import { Section } from "@/components/Section";
 import { Stamp } from "@/components/Stamp";
 import { StatusChip } from "@/components/StatusChip";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Label } from "@/components/ui/label";
 import {
   Sheet,
   SheetContent,
@@ -76,6 +78,7 @@ export function NodeTrustCard({ node }: { node: Node }) {
   const admin = usePermissions().has("cluster.admin");
   const trust = useNodeTrust(node, true);
   const [dialog, setDialog] = useState<"approve" | "revoke" | "pcrs" | null>(null);
+  const [accept, setAccept] = useState(false);
   const n = (key: string, values?: Record<string, unknown>) => t(`nodes.trust.${key}`, values);
   const view = trust.data;
 
@@ -90,6 +93,8 @@ export function NodeTrustCard({ node }: { node: Node }) {
   };
 
   const off = view?.mode === "off";
+  // 키는 증명됐는데 제조사를 모르는 TPM(계획 168): 관리자가 알고 받아들여야 승인된다. 옛 서버는 까닭을 알리지 않는다.
+  const unverified = view?.key_proven === true && view.tpm_unverified_reason !== undefined;
   return (
     <Section
       title={n("title")}
@@ -139,6 +144,18 @@ export function NodeTrustCard({ node }: { node: Node }) {
                   "—"
                 )}
               </Row>
+              {view.key_proven !== undefined && (
+                <>
+                  <Row name={n("tpmKey")}>{n(view.key_proven ? "keyProven" : "keyPending")}</Row>
+                  {view.key_proven && (
+                    <Row name={n("tpmMaker")}>
+                      <span title={view.tpm_unverified_reason}>
+                        {n(view.tpm_verified ? "makerVerified" : "makerUnverified")}
+                      </span>
+                    </Row>
+                  )}
+                </>
+              )}
               <Row name={n("approval")}>
                 {view.approved ? (
                   <span className="inline-flex flex-wrap items-baseline gap-x-1.5">
@@ -152,7 +169,14 @@ export function NodeTrustCard({ node }: { node: Node }) {
             </dl>
             {admin && (
               <div className="flex flex-wrap gap-2">
-                <Button size="sm" variant="outline" onClick={() => setDialog("approve")}>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    setAccept(false);
+                    setDialog("approve");
+                  }}
+                >
                   {n(view.approved ? "reapprove" : "approve")}
                 </Button>
                 {view.approved && (
@@ -174,12 +198,13 @@ export function NodeTrustCard({ node }: { node: Node }) {
         description={n("approveDescription")}
         confirmLabel={n("approveConfirm")}
         typeToConfirm={node.name}
+        confirmDisabled={unverified && !accept}
         onConfirm={async () => {
           store(
             await call(
               api.POST("/nodes/{key}/trust/approve", {
                 params: { path: { key: node.id } },
-                body: { confirm: node.name },
+                body: { confirm: node.name, ...(unverified && { accept_unverified_tpm: accept }) },
               }),
             ),
           );
@@ -192,6 +217,22 @@ export function NodeTrustCard({ node }: { node: Node }) {
               {view.ak_fingerprint}
             </span>
           </p>
+        )}
+        {unverified && (
+          <div className="flex flex-col gap-1 text-[13px]">
+            <div className="flex items-center gap-2">
+              <Checkbox
+                id="trust-accept-unverified"
+                checked={accept}
+                aria-describedby="trust-accept-why"
+                onCheckedChange={(v) => setAccept(v === true)}
+              />
+              <Label htmlFor="trust-accept-unverified">{n("acceptUnverified")}</Label>
+            </div>
+            <p id="trust-accept-why" className="break-keep text-muted-foreground">
+              {n("acceptWhy")}
+            </p>
+          </div>
         )}
       </ConfirmDialog>
       <ConfirmDialog

@@ -293,10 +293,51 @@ pub struct HostTrustPatch {
     #[serde(default)]
     #[schema(nullable = false)]
     pub pcrs: Option<Vec<u8>>,
+    /// 신뢰할 TPM 제조사 CA(PEM 묶음, 계획 168). 빈 글이면 지우고, 빼면 지금 값 그대로다.
+    #[serde(default)]
+    #[schema(nullable = false)]
+    pub tpm_ca_pem: Option<String>,
+    /// 제조사가 확인된 TPM만 승인한다(CA가 있어야 켠다). 빼면 지금 값 그대로다. 이미 승인한 노드는 그대로다.
+    #[serde(default)]
+    #[schema(nullable = false)]
+    pub require_tpm_cert: Option<bool>,
     /// `enforce`로 바꿀 때 신뢰되지 않은 노드에 VM이 돌아도 받는다.
     #[serde(default)]
     #[schema(default)]
     pub force: bool,
+}
+
+impl HostTrustPatch {
+    /// `now`에 이 바꾸기를 더한 설정(뺀 칸은 지금 값)
+    fn apply(&self, now: HostTrustSettings) -> HostTrustSettings {
+        HostTrustSettings {
+            mode: self.mode,
+            pcrs: self.pcrs.clone().unwrap_or(now.pcrs),
+            tpm_ca_pem: match &self.tpm_ca_pem {
+                Some(pem) => Some(pem.trim().to_string()).filter(|p| !p.is_empty()),
+                None => now.tpm_ca_pem,
+            },
+            require_tpm_cert: self.require_tpm_cert.unwrap_or(now.require_tpm_cert),
+        }
+    }
+}
+
+/// TPM 제조사 확인(계획 168)의 설정: CA 묶음(400), CA 없이 필수(400), 위트니스까지 모든 노드의 기능 `tpm-identity`(409).
+fn check_tpm_policy(cluster: &Cluster, patch: &HostTrustPatch) -> Result<(), ApiError> {
+    let next = patch.apply(current(cluster)?.spec.host_trust());
+    if let Some(pem) = patch.tpm_ca_pem.as_ref().and(next.tpm_ca_pem.as_ref()) {
+        crate::tpm_cert::parse_ca_pem(pem)
+            .map_err(|e| ApiError::bad_request(format!("host_trust.tpm_ca_pem: {e}")))?;
+    }
+    if next.require_tpm_cert && next.tpm_ca_pem.is_none() {
+        return Err(ApiError::bad_request(
+            "host_trust.require_tpm_cert needs at least one TPM manufacturer CA (tpm_ca_pem)",
+        ));
+    }
+    if next.require_tpm_cert || next.tpm_ca_pem.is_some() {
+        crate::host_trust::require_tpm_identity(cluster)?;
+    }
+    Ok(())
 }
 
 /// 호스트 신뢰 바꾸기를 검사한다: PCR(400), `off`가 아니면 위트니스 아닌 모든 노드의 기능 `host-trust`(409), `enforce`면
@@ -305,6 +346,7 @@ fn check_host_trust(cluster: &Cluster, patch: &HostTrustPatch) -> Result<(), Api
     if let Some(pcrs) = &patch.pcrs {
         check_pcrs(pcrs).map_err(|e| ApiError::bad_request(format!("host_trust.pcrs: {e}")))?;
     }
+    check_tpm_policy(cluster, patch)?;
     if patch.mode == HostTrustMode::Off {
         return Ok(());
     }
@@ -1321,10 +1363,7 @@ pub async fn patch_settings(
         }
         // `off`이고 기본 PCR이면 쓰지 않는다. PCR을 빼면 지금 값이다.
         if let Some(patch) = &req.host_trust {
-            let next = HostTrustSettings {
-                mode: patch.mode,
-                pcrs: patch.pcrs.clone().unwrap_or_else(|| spec.host_trust().pcrs),
-            };
+            let next = patch.apply(spec.host_trust());
             spec.host_trust = (!next.is_default()).then_some(next);
         }
         // 모두 기본값이면 쓰지 않는다.
@@ -1515,13 +1554,18 @@ pub async fn patch_settings(
     if let Some(patch) = &req.host_trust {
         let h = written.spec.host_trust();
         audit.detail(format!(
-            "settings host-trust mode={} pcrs=[{}]{}",
+            "settings host-trust mode={} pcrs=[{}] tpm_cas={} require_tpm_cert={}{}",
             h.mode.as_str(),
             h.pcrs
                 .iter()
                 .map(|p| p.to_string())
                 .collect::<Vec<_>>()
                 .join(","),
+            h.tpm_ca_pem
+                .as_deref()
+                .and_then(|p| crate::tpm_cert::parse_ca_pem(p).ok())
+                .map_or(0, |c| c.len()),
+            h.require_tpm_cert,
             if patch.force { " (force)" } else { "" }
         ));
     }

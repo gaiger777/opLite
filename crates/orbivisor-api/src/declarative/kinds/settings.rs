@@ -74,7 +74,9 @@ fn patch_body(spec: &SettingsSpec, fields: &[String]) -> Value {
             // 돌면 400 `untrusted_nodes`(먼저 승인하거나 `settings host-trust --force`).
             "host_trust" => {
                 let h = spec.host_trust();
-                json!({ "mode": h.mode, "pcrs": h.pcrs })
+                json!({ "mode": h.mode, "pcrs": h.pcrs,
+                        "tpm_ca_pem": h.tpm_ca_pem.unwrap_or_default(),
+                        "require_tpm_cert": h.require_tpm_cert })
             }
             "placement" => {
                 let p = spec.placement();
@@ -462,12 +464,12 @@ mod tests {
         let body = patch_body(&spec, &fields);
         assert_eq!(
             body,
-            json!({ "host_trust": { "mode": "enforce", "pcrs": [0, 7] } })
+            json!({ "host_trust": { "mode": "enforce", "pcrs": [0, 7], "tpm_ca_pem": "", "require_tpm_cert": false } })
         );
         let _: SettingsPatch = typed(&body).unwrap();
         assert_eq!(
             patch_body(&SettingsSpec::default(), &fields),
-            json!({ "host_trust": { "mode": "off", "pcrs": [0, 1, 2, 3, 4, 5, 6, 7] } })
+            json!({ "host_trust": { "mode": "off", "pcrs": [0, 1, 2, 3, 4, 5, 6, 7], "tpm_ca_pem": "", "require_tpm_cert": false } })
         );
     }
 

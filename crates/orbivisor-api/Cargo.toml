@@ -98,6 +98,7 @@ zeroize.workspace = true
 roxmltree.workspace = true
 rustls.workspace = true
 rustls-pki-types.workspace = true
+rustls-webpki.workspace = true
 # 가짜 vSphere의 자체 서명 인증서(기능 fake-vsphere), ACME 인증서 키·CSR(계획 73)
 rcgen.workspace = true
 serde.workspace = true

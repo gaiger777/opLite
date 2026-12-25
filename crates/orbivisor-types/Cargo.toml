@@ -12,6 +12,7 @@ repository.workspace = true
 openapi = ["dep:utoipa"]
 
 [dependencies]
+aes.workspace = true
 base64.workspace = true
 data-encoding.workspace = true
 jiff.workspace = true

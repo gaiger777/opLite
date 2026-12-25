@@ -107,6 +107,7 @@ pub mod subscription;
 pub mod task;
 pub mod task_failure;
 pub mod template;
+pub mod tpm_identity;
 pub mod two_factor;
 pub mod update_bundle;
 pub mod upgrade;

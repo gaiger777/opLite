@@ -1040,6 +1040,7 @@ pub const FEATURES: &[&str] = &[
     GUEST_WATCH_APP,
     USER_PREFS,
     CLONE_MANY,
+    TPM_IDENTITY,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -1249,6 +1250,9 @@ pub const HARDENED_VM: &str = "hardened-vm";
 /// (계획 105-2부터 — TPM이 없는 노드·macOS 노드도 알린다: 판정은 `unavailable`). 옛 노드는 설정의 모르는 칸과 새 종류를
 /// 풀지 못하므로 모든 노드가 알릴 때만 `off`가 아닌 모드를 받고 `NodeTrust`를 쓴다(409 `feature_unavailable`).
 pub const HOST_TRUST: &str = "host-trust";
+/// TPM 신원 확인(계획 168): `TrustApproval.ek`, `HostTrustSettings`의 `tpm_ca_pem`·`require_tpm_cert`. 옛 노드는 모르는 칸을
+/// 거절하므로 위트니스까지 모든 노드가 알릴 때만 쓴다(409 `feature_unavailable`).
+pub const TPM_IDENTITY: &str = "tpm-identity";
 /// 기밀 VM(계획 106): `VmSpec.confidential`·`VmRuntimeSpec.confidential`·`VmStatus.confidential`·`NodeStatus.confidential`.
 /// 노드가 새 칸과 기밀 VM 명령줄을 알 때 알린다(능력과 상관없이 — 능력은 `CvmSupport.state`, 계획 106-2부터 [`FEATURES`]
 /// 끝). 옛 노드는 VM 스펙의 모르는 칸을 거절하므로 모든 노드가 알릴 때만 기밀 VM을 받는다(409
@@ -2302,6 +2306,7 @@ mod tests {
                 "guest-watch-app",
                 "user-prefs",
                 "clone-many",
+                "tpm-identity",
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);

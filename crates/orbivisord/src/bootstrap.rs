@@ -1547,6 +1547,7 @@ pub(crate) mod tests {
                 "guest-watch-app",
                 "user-prefs",
                 "clone-many",
+                "tpm-identity",
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1705,6 +1706,7 @@ pub(crate) mod tests {
                 "guest-watch-app",
                 "user-prefs",
                 "clone-many",
+                "tpm-identity",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1882,6 +1884,7 @@ pub(crate) mod tests {
                 "guest-watch-app",
                 "user-prefs",
                 "clone-many",
+                "tpm-identity",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -2238,6 +2241,7 @@ pub(crate) mod tests {
                     "guest-watch-app",
                     "user-prefs",
                     "clone-many",
+                    "tpm-identity",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
                 started_at: Some(process_started_at()),

@@ -52,6 +52,14 @@ pub struct HostTrustSettings {
     #[serde(default = "default_pcrs", skip_serializing_if = "is_default_pcrs")]
     #[cfg_attr(feature = "openapi", schema(default = json!([0, 1, 2, 3, 4, 5, 6, 7])))]
     pub pcrs: Vec<u8>,
+    /// 신뢰할 TPM 제조사 CA(PEM 묶음, 계획 168). 없으면 어떤 TPM도 "제조사 확인"이 되지 않는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub tpm_ca_pem: Option<String>,
+    /// 제조사가 확인된 TPM만 승인한다.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub require_tpm_cert: bool,
 }
 
 impl Default for HostTrustSettings {
@@ -59,6 +67,8 @@ impl Default for HostTrustSettings {
         Self {
             mode: HostTrustMode::Off,
             pcrs: default_pcrs(),
+            tpm_ca_pem: None,
+            require_tpm_cert: false,
         }
     }
 }
@@ -119,6 +129,54 @@ pub struct NodeAttestation {
     pub pcrs: BTreeMap<u8, String>,
     /// 만든 때(유닉스 ms)
     pub at: i64,
+    /// TPM 신원(계획 168). 옛 노드는 쓰지 않는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub identity: Option<TpmIdentity>,
+    /// 리더의 [`Credential`]을 TPM이 푼 비밀(hex, 32바이트)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub activation: Option<String>,
+}
+
+/// 노드가 알린 TPM 신원(계획 168 §3). 리더가 [`crate::tpm_identity::check_identity`]로 본다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct TpmIdentity {
+    /// AK의 `TPMT_PUBLIC`(base64)
+    pub ak_area: String,
+    /// EK 공개 키(PEM, ECC P-256 표준 템플릿)
+    pub ek_public: String,
+    /// EK 인증서(base64 DER — NV `0x01c0000a`에 있으면)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub ek_cert: Option<String>,
+}
+
+/// 리더가 EK와 AK 이름으로 잠근 비밀(계획 168 §3). 비밀 자체는 저장하지 않는다 — 모든 노드가 이 상태를 읽는다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Credential {
+    /// `tpm2_activatecredential -i`가 읽는 바이트(base64)
+    pub blob: String,
+    /// 비밀의 sha256(hex)
+    pub secret_sha256: String,
+    /// 잠근 AK의 지문
+    pub ak: String,
+    /// 잠근 EK의 지문
+    pub ek: String,
+}
+
+/// AK가 EK와 같은 TPM에 있음을 확인한 기록
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct KeyProof {
+    /// AK의 지문(비압축 P-256 점의 sha256 hex)
+    pub ak: String,
+    /// EK의 지문
+    pub ek: String,
+    /// 확인한 때(유닉스 ms)
+    pub at: i64,
 }
 
 /// 노드 하나의 신뢰 상태. 리소스 id·이름은 노드의 것이다.
@@ -154,6 +212,10 @@ pub struct TrustApproval {
     pub approved_at: i64,
     /// 승인한 사용자
     pub approved_by: String,
+    /// 증명된 EK의 지문(계획 168 — 기능 `tpm-identity`가 모든 노드에 있을 때만 쓴다)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub ek: Option<String>,
 }
 
 /// 리더가 쓰는 것(설계 §3.3). 바뀔 때만 쓴다.
@@ -182,6 +244,18 @@ pub struct NodeTrustStatus {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false))]
     pub last_quote_at: Option<i64>,
+    /// 노드 TPM이 풀 비밀. 키가 증명되면 없다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub credential: Option<Credential>,
+    /// 확인한 키 증명
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub proven: Option<KeyProof>,
+    /// 승인한 노드의 키가 증명되지 않은 것을 처음 본 때(유닉스 ms)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub unproven_since: Option<i64>,
 }
 
 /// 리더가 노드에 보낸 challenge
@@ -260,6 +334,7 @@ mod tests {
         let s = HostTrustSettings {
             mode: HostTrustMode::Enforce,
             pcrs: vec![0, 4, 8, 9],
+            ..Default::default()
         };
         assert_eq!(
             serde_json::to_value(&s).unwrap(),
@@ -294,6 +369,7 @@ mod tests {
                 pcrs: BTreeMap::from([(0, "aa".into()), (7, "bb".into())]),
                 approved_at: 1,
                 approved_by: "admin".into(),
+                ek: None,
             }),
         };
         let v = serde_json::to_value(&spec).unwrap();
@@ -309,6 +385,7 @@ mod tests {
             checked_at: Some(3),
             changed_pcrs: vec![4],
             last_quote_at: Some(2),
+            ..Default::default()
         };
         let v = serde_json::to_value(&status).unwrap();
         assert_eq!(v["verdict"], "untrusted");

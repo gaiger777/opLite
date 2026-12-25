@@ -403,6 +403,8 @@ mod tests {
                 signature: STANDARD.encode(sig.as_ref()),
                 pcrs: pcrs.clone(),
                 at: 1,
+                identity: None,
+                activation: None,
             }
         }
 
@@ -438,6 +440,7 @@ mod tests {
             pcrs: pcrs.clone(),
             approved_at: 0,
             approved_by: "admin".into(),
+            ek: None,
         }
     }
 

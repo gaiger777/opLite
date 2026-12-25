@@ -32,6 +32,9 @@ pub(crate) enum TrustCmd {
         node: String,
         #[arg(long)]
         yes: bool,
+        /// 제조사를 확인하지 못한 TPM(소프트웨어 TPM일 수 있음)임을 알고 승인한다.
+        #[arg(long)]
+        accept_unverified_tpm: bool,
     },
     /// 노드의 승인을 거둔다(admin) — 판정은 unapproved가 된다.
     Revoke { node: String },
@@ -68,7 +71,14 @@ pub(crate) async fn node_trust(
     err: &mut (dyn Write + Send),
 ) -> anyhow::Result<()> {
     match (args.cmd, args.node) {
-        (Some(TrustCmd::Approve { node, yes }), _) => {
+        (
+            Some(TrustCmd::Approve {
+                node,
+                yes,
+                accept_unverified_tpm,
+            }),
+            _,
+        ) => {
             if !yes {
                 use std::io::IsTerminal;
                 let stdin = std::io::stdin();
@@ -82,7 +92,7 @@ pub(crate) async fn node_trust(
             let view = client
                 .post(
                     &format!("/nodes/{}/trust/approve", seg(&node)),
-                    &json!({ "confirm": node }),
+                    &json!({ "confirm": node, "accept_unverified_tpm": accept_unverified_tpm }),
                 )
                 .await?;
             write_view(out, &view, json_out)?;
@@ -138,6 +148,15 @@ fn write_view(out: &mut (dyn Write + Send), view: &Value, json_out: bool) -> any
     writeln!(out, "checked:     {}", time(&view["checked_at"]))?;
     writeln!(out, "last quote:  {}", time(&view["last_quote_at"]))?;
     writeln!(out, "tpm key:     {}", cell(&view["ak_fingerprint"]))?;
+    // 옛 서버는 알리지 않는다(계획 168).
+    if let Some(proven) = view["key_proven"].as_bool() {
+        let proven = if proven { "yes" } else { "no" };
+        writeln!(out, "key in tpm:  {proven}")?;
+        match view["tpm_unverified_reason"].as_str() {
+            Some(why) => writeln!(out, "tpm maker:   not verified ({why})")?,
+            None => writeln!(out, "tpm maker:   verified")?,
+        }
+    }
     let approved = &view["approved"];
     if approved.is_null() {
         writeln!(out, "approved:    no")?;
@@ -171,10 +190,22 @@ fn write_view(out: &mut (dyn Write + Send), view: &Value, json_out: bool) -> any
 }
 
 /// `settings host-trust`의 `PATCH /settings` 본문. `pcrs`가 비면 지금 값을 둔다.
-pub(crate) fn host_trust_body(mode: HostTrustModeArg, pcrs: &[u8], force: bool) -> Value {
+pub(crate) fn host_trust_body(
+    mode: HostTrustModeArg,
+    pcrs: &[u8],
+    tpm_ca: Option<&str>,
+    require_tpm_cert: Option<bool>,
+    force: bool,
+) -> Value {
     let mut h = json!({ "mode": mode.name() });
     if !pcrs.is_empty() {
         h["pcrs"] = json!(pcrs);
+    }
+    if let Some(pem) = tpm_ca {
+        h["tpm_ca_pem"] = json!(pem);
+    }
+    if let Some(on) = require_tpm_cert {
+        h["require_tpm_cert"] = json!(on);
     }
     if force {
         h["force"] = json!(true);
@@ -187,11 +218,16 @@ pub(crate) async fn set_host_trust(
     client: &Client,
     mode: HostTrustModeArg,
     pcrs: &[u8],
+    tpm_ca: Option<&str>,
+    require_tpm_cert: Option<bool>,
     force: bool,
     out: &mut (dyn Write + Send),
 ) -> anyhow::Result<()> {
     let settings = client
-        .patch("/settings", &host_trust_body(mode, pcrs, force))
+        .patch(
+            "/settings",
+            &host_trust_body(mode, pcrs, tpm_ca, require_tpm_cert, force),
+        )
         .await?;
     let selected = settings["spec"]["host_trust"]["pcrs"]
         .as_array()
@@ -238,12 +274,16 @@ mod tests {
     #[test]
     fn host_trust_bodies() {
         assert_eq!(
-            host_trust_body(HostTrustModeArg::Audit, &[], false),
+            host_trust_body(HostTrustModeArg::Audit, &[], None, None, false),
             json!({ "host_trust": { "mode": "audit" } })
         );
         assert_eq!(
-            host_trust_body(HostTrustModeArg::Enforce, &[0, 7, 8], true),
+            host_trust_body(HostTrustModeArg::Enforce, &[0, 7, 8], None, None, true),
             json!({ "host_trust": { "mode": "enforce", "pcrs": [0, 7, 8], "force": true } })
+        );
+        assert_eq!(
+            host_trust_body(HostTrustModeArg::Audit, &[], Some("PEM"), Some(true), false),
+            json!({ "host_trust": { "mode": "audit", "tpm_ca_pem": "PEM", "require_tpm_cert": true } })
         );
     }
 

@@ -130,6 +130,50 @@ it("approves only after the node name is typed and explains a missing quote", as
   expect(await within(card).findByText("Trusted")).toBeInTheDocument();
 });
 
+// 계획 168: 키는 증명됐지만 제조사를 모르는 TPM은 알고 받아들여야 승인된다
+it("asks to accept a TPM whose maker is not verified", async () => {
+  const sent: unknown[] = [];
+  const view: TrustView = {
+    ...UNTRUSTED,
+    verdict: "unapproved",
+    approved: undefined,
+    key_proven: true,
+    tpm_verified: false,
+    tpm_unverified_reason: "no TPM manufacturer CA is configured",
+  };
+  open(view);
+  server.use(
+    http.post(apiUrl("/nodes/:key/trust/approve"), async ({ request }) => {
+      sent.push(await request.json());
+      return HttpResponse.json({ ...view, verdict: "trusted" });
+    }),
+  );
+  const user = userEvent.setup();
+  const card = await screen.findByRole("region", { name: "Host trust" });
+  expect(await within(card).findByText("Key is inside the TPM")).toBeInTheDocument();
+  expect(within(card).getByText("Not verified")).toHaveAttribute(
+    "title",
+    "no TPM manufacturer CA is configured",
+  );
+  await user.click(within(card).getByRole("button", { name: "Approve…" }));
+  const dialog = await screen.findByRole("alertdialog");
+  await user.type(within(dialog).getByRole("textbox"), "node-a");
+  const confirm = within(dialog).getByRole("button", { name: "Approve" });
+  expect(confirm).toBeDisabled();
+  await user.click(within(dialog).getByRole("checkbox", { name: /maker is not verified/ }));
+  await user.click(confirm);
+  await waitFor(() => expect(sent).toEqual([{ confirm: "node-a", accept_unverified_tpm: true }]));
+});
+
+it("approves a verified TPM without the extra question", async () => {
+  open({ ...UNTRUSTED, key_proven: true, tpm_verified: true });
+  const user = userEvent.setup();
+  const card = await screen.findByRole("region", { name: "Host trust" });
+  expect(await within(card).findByText("Verified")).toBeInTheDocument();
+  await user.click(within(card).getByRole("button", { name: "Approve again…" }));
+  expect(within(await screen.findByRole("alertdialog")).queryByRole("checkbox")).toBeNull();
+});
+
 it("revokes the approval", async () => {
   let revoked = false;
   open(UNTRUSTED);

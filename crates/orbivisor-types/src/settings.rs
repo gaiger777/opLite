@@ -1575,6 +1575,7 @@ mod tests {
             HostTrustSettings {
                 mode: HostTrustMode::Enforce,
                 pcrs: vec![0, 7],
+                ..Default::default()
             }
         );
         assert!(

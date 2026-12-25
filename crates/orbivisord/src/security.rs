@@ -608,6 +608,10 @@ mod tests {
             "tpm2_evictcontrol",
             "tpm2_quote",
             "tpm2_flushcontext",
+            "tpm2_nvread",
+            "tpm2_startauthsession",
+            "tpm2_policysecret",
+            "tpm2_activatecredential",
         ] {
             f.script(&f.dir.join("tools").join(tool), "", 0);
         }

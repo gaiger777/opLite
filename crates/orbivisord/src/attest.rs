@@ -4,6 +4,8 @@
 //!
 //! - AK: EK(ECC P-256, 표준 템플릿) 아래 AK(ECC P-256, ECDSA-SHA256, restricted sign). 이미 있으면 `tpm2_readpublic`으로
 //!   공개 키만 다시 읽는다. 공개 키는 PEM `PUBLIC KEY`.
+//! - 신원(계획 168): AK의 `TPMT_PUBLIC`, EK 공개 키, EK 인증서([`EK_CERT_NV`])를 함께 싣고, 리더가 EK와 AK 이름으로 잠근
+//!   비밀이 있으면 `tpm2_activatecredential`로 풀어 싣는다. 신원을 읽거나 풀지 못해도 quote는 보낸다(까닭은 로그에).
 //! - 서명: `tpm2_quote`의 `TPMT_SIGNATURE`(sigAlg·hashAlg·TPM2B r·TPM2B s)를 r‖s 64바이트로 바꾼다(32바이트보다 짧으면 앞을
 //!   0으로 채움).
 //! - `swtpm`에는 리소스 관리자가 없으므로 단계마다 `tpm2_flushcontext -t`·`-s`를 부른다(`/dev/tpmrm0`에서도 무해하다).
@@ -17,22 +19,29 @@ use std::time::Duration;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use orbivisor_cluster::Cluster;
-use orbivisor_types::host_trust::{HostTrustMode, NodeAttestation, NodeTrustSpec};
+use orbivisor_types::host_trust::{HostTrustMode, NodeAttestation, NodeTrustSpec, TpmIdentity};
 use orbivisor_types::settings::{SETTINGS_NAME, SettingsSpec};
+use orbivisor_types::tpm_identity::MAX_EK_CERT;
 use uuid::Uuid;
 
 /// AK의 영구 핸들(소유자 계층)
 pub const AK_HANDLE: &str = "0x81010002";
+/// EK 인증서의 NV 자리(TCG EK 프로파일 L-2 — ECC P-256 표준 템플릿, `tpm2_createek -G ecc`가 만드는 EK)
+const EK_CERT_NV: &str = "0x01c0000a";
 /// 명령 하나의 시간 한도
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(20);
 /// 부르는 tpm2-tools 명령
-const TOOLS: [&str; 6] = [
+const TOOLS: [&str; 10] = [
     "tpm2_readpublic",
     "tpm2_createek",
     "tpm2_createak",
     "tpm2_evictcontrol",
     "tpm2_quote",
     "tpm2_flushcontext",
+    "tpm2_nvread",
+    "tpm2_startauthsession",
+    "tpm2_policysecret",
+    "tpm2_activatecredential",
 ];
 /// `TPM_ALG_ECDSA`
 const TPM_ALG_ECDSA: u16 = 0x0018;
@@ -96,9 +105,19 @@ pub fn available(env: &AttestEnv) -> bool {
             .all(|t| crate::security::installed(&env.tool(t)))
 }
 
-/// 이 노드가 답할 challenge: 호스트 신뢰 모드가 off가 아니고 리더가 이 노드의 `NodeTrust`에 challenge를 썼으면 (nonce,
-/// PCR 선택). 읽지 못하면 Err(없는 것으로 보지 않게).
-pub fn wanted(cluster: &Cluster, node: Uuid) -> anyhow::Result<Option<(String, Vec<u8>)>> {
+/// 리더가 이 노드에 바라는 답
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Wanted {
+    pub nonce: String,
+    /// PCR 선택
+    pub pcrs: Vec<u8>,
+    /// TPM으로 풀 비밀(base64 `cred.blob`, 계획 168)
+    pub credential: Option<String>,
+}
+
+/// 이 노드가 답할 challenge: 호스트 신뢰 모드가 off가 아니고 리더가 이 노드의 `NodeTrust`에 challenge를 썼으면 그것.
+/// 읽지 못하면 Err(없는 것으로 보지 않게).
+pub fn wanted(cluster: &Cluster, node: Uuid) -> anyhow::Result<Option<Wanted>> {
     let settings = cluster
         .get_by_name::<SettingsSpec>(SETTINGS_NAME)?
         .map(|s| s.spec.host_trust())
@@ -106,10 +125,13 @@ pub fn wanted(cluster: &Cluster, node: Uuid) -> anyhow::Result<Option<(String, V
     if settings.mode == HostTrustMode::Off {
         return Ok(None);
     }
-    Ok(cluster
-        .get::<NodeTrustSpec>(node)?
-        .and_then(|t| t.status.challenge)
-        .map(|c| (c.nonce, settings.pcrs)))
+    Ok(cluster.get::<NodeTrustSpec>(node)?.and_then(|t| {
+        Some(Wanted {
+            nonce: t.status.challenge?.nonce,
+            pcrs: settings.pcrs,
+            credential: t.status.credential.map(|c| c.blob),
+        })
+    }))
 }
 
 /// AK를 (없으면 만들어) 영구 핸들에 두고 PEM 공개 키를 돌려준다.
@@ -168,11 +190,12 @@ async fn ensure_ak_in(env: &AttestEnv, dir: &Path) -> Result<String, String> {
     std::fs::read_to_string(&public).map_err(|e| format!("cannot read the AK public key: {e}"))
 }
 
-/// `nonce`(hex)를 넣어 `selection`의 sha256 PCR을 AK로 quote한다.
+/// `nonce`(hex)를 넣어 `selection`의 sha256 PCR을 AK로 quote하고 TPM 신원을 싣는다. `credential`이 있으면 풀어 싣는다.
 pub async fn quote(
     env: &AttestEnv,
     nonce: &str,
     selection: &[u8],
+    credential: Option<&str>,
 ) -> Result<NodeAttestation, String> {
     if nonce.is_empty() || hex::decode(nonce).is_err() {
         return Err(format!("the challenge nonce is not hex: {nonce:?}"));
@@ -188,6 +211,7 @@ pub async fn quote(
     let result = quote_in(env, &dir, nonce, &pcrs).await;
     let _ = std::fs::remove_dir_all(&dir);
     let (message, signature, values) = result?;
+    let (identity, activation) = identity(env, credential).await;
     Ok(NodeAttestation {
         ak_public,
         nonce: nonce.to_string(),
@@ -195,7 +219,125 @@ pub async fn quote(
         signature: STANDARD.encode(signature),
         pcrs: values,
         at: unix_ms(),
+        identity,
+        activation,
     })
+}
+
+/// TPM 신원과 푼 비밀. 읽지 못한 것은 None이다 — quote는 그대로 쓸모가 있다.
+async fn identity(
+    env: &AttestEnv,
+    credential: Option<&str>,
+) -> (Option<TpmIdentity>, Option<String>) {
+    let warn = |what: &str, e: String| tracing::warn!(error = %e, "cannot {what}");
+    let dir = match fresh_dir(env, "identity") {
+        Ok(d) => d,
+        Err(e) => {
+            warn("read the TPM identity", e);
+            return (None, None);
+        }
+    };
+    let identity = identity_in(env, &dir)
+        .await
+        .map_err(|e| warn("read the TPM identity", e))
+        .ok();
+    let activation = match credential.filter(|_| identity.is_some()) {
+        Some(blob) => activate_in(env, &dir, blob)
+            .await
+            .map_err(|e| warn("activate the host trust credential", e))
+            .ok(),
+        None => None,
+    };
+    flush(env).await;
+    let _ = std::fs::remove_dir_all(&dir);
+    (identity, activation)
+}
+
+/// 신원을 읽는다. EK 컨텍스트를 `{dir}/ek.ctx`에 남긴다.
+async fn identity_in(env: &AttestEnv, dir: &Path) -> Result<TpmIdentity, String> {
+    let path = |f: &str| dir.join(f).to_string_lossy().into_owned();
+    let (area, ek, ek_pub, cert) = (
+        path("ak.tss"),
+        path("ek.ctx"),
+        path("ek.pem"),
+        path("ek.der"),
+    );
+    run(
+        env,
+        "tpm2_readpublic",
+        &["-c", AK_HANDLE, "-f", "tss", "-o", &area],
+    )
+    .await?;
+    flush(env).await;
+    run(
+        env,
+        "tpm2_createek",
+        &["-c", &ek, "-G", "ecc", "-u", &ek_pub, "-f", "pem"],
+    )
+    .await?;
+    flush(env).await;
+    // 인증서가 없는 TPM이 많다.
+    let has_cert = run(env, "tpm2_nvread", &["-C", "o", EK_CERT_NV, "-o", &cert])
+        .await
+        .is_ok();
+    flush(env).await;
+    let read = |p: &str| std::fs::read(p).map_err(|e| format!("cannot read {p}: {e}"));
+    // `TPM2B_PUBLIC` = 길이(u16) + `TPMT_PUBLIC`
+    let area = read(&area)?;
+    let body = match area.split_first_chunk::<2>() {
+        Some((n, body)) if usize::from(u16::from_be_bytes(*n)) == body.len() => body,
+        _ => return Err("the AK public area has a wrong size".into()),
+    };
+    let ek_cert = match has_cert.then(|| read(&cert)).transpose()? {
+        Some(c) if c.is_empty() || c.len() > MAX_EK_CERT => None,
+        c => c.map(|c| STANDARD.encode(c)),
+    };
+    Ok(TpmIdentity {
+        ak_area: STANDARD.encode(body),
+        ek_public: String::from_utf8(read(&ek_pub)?).map_err(|_| "the EK is not PEM")?,
+        ek_cert,
+    })
+}
+
+/// 리더가 잠근 비밀을 푼다(hex). EK의 정책은 보증 계층 비밀(`PolicySecret(TPM_RH_ENDORSEMENT)`)이다.
+async fn activate_in(env: &AttestEnv, dir: &Path, blob: &str) -> Result<String, String> {
+    let path = |f: &str| dir.join(f).to_string_lossy().into_owned();
+    let (ek, cred, session, secret) = (
+        path("ek.ctx"),
+        path("cred.blob"),
+        path("session.ctx"),
+        path("secret"),
+    );
+    let bytes = STANDARD
+        .decode(blob)
+        .map_err(|_| "the credential is not base64")?;
+    std::fs::write(&cred, bytes).map_err(|e| format!("cannot write {cred}: {e}"))?;
+    run(
+        env,
+        "tpm2_startauthsession",
+        &["--policy-session", "-S", &session],
+    )
+    .await?;
+    run(env, "tpm2_policysecret", &["-S", &session, "-c", "e"]).await?;
+    run(
+        env,
+        "tpm2_activatecredential",
+        &[
+            "-c",
+            AK_HANDLE,
+            "-C",
+            &ek,
+            "-i",
+            &cred,
+            "-o",
+            &secret,
+            "-P",
+            &format!("session:{session}"),
+        ],
+    )
+    .await?;
+    let secret = std::fs::read(&secret).map_err(|e| format!("cannot read {secret}: {e}"))?;
+    Ok(hex::encode(secret))
 }
 
 type Quoted = (Vec<u8>, [u8; 64], BTreeMap<u8, String>);
@@ -369,6 +511,8 @@ pub(crate) mod tests {
             sig.extend([0x00, 33, 0x00]);
             sig.extend([0x22; 32]);
             std::fs::write(dir.join("sig.bin"), sig).unwrap();
+            // `TPM2B_PUBLIC`: 길이 4 + 영역
+            std::fs::write(dir.join("ak.tss"), [0, 4, 1, 2, 3, 4]).unwrap();
             let d = dir.display();
             let script = format!(
                 r#"#!/bin/sh
@@ -377,8 +521,10 @@ echo "$name $* tcti=$TPM2TOOLS_TCTI" >> '{d}/log'
 [ -e '{d}/fail-'"$name" ] && {{ echo "$name broke" >&2; exit 1; }}
 out() {{ while [ $# -gt 1 ]; do [ "$1" = "$want" ] && {{ echo "$2"; return; }}; shift; done; }}
 case "$name" in
-tpm2_readpublic) [ -e '{d}/tpm/persisted' ] || exit 1; want=-o; cp '{d}/ak.pem' "$(out "$@")" ;;
-tpm2_createek) want=-c; echo ek > "$(out "$@")" ;;
+tpm2_readpublic) [ -e '{d}/tpm/persisted' ] || exit 1; want=-f; f=$(out "$@"); want=-o; cp '{d}/ak.'"$f" "$(out "$@")" ;;
+tpm2_createek) want=-c; echo ek > "$(out "$@")"; want=-u; cp '{d}/ak.pem' "$(out "$@")" ;;
+tpm2_nvread) [ -e '{d}/ek.der' ] || exit 1; want=-o; cp '{d}/ek.der' "$(out "$@")" ;;
+tpm2_activatecredential) want=-i; i=$(out "$@"); want=-o; cp "$i" "$(out "$@")" ;;
 tpm2_createak) want=-u; cp '{d}/ak.pem' "$(out "$@")"; want=-c; echo ak > "$(out "$@")" ;;
 tpm2_evictcontrol) touch '{d}/tpm/persisted' ;;
 tpm2_quote)
@@ -460,7 +606,7 @@ exit 0
     async fn a_quote_answers_the_nonce() {
         let f = Fake::new();
         let nonce = "ab".repeat(32);
-        let att = quote(&f.env, &nonce, &[7, 0, 4]).await.unwrap();
+        let att = quote(&f.env, &nonce, &[7, 0, 4], None).await.unwrap();
         assert_eq!(att.ak_public, pem());
         assert_eq!(att.nonce, nonce);
         assert_eq!(
@@ -485,25 +631,56 @@ exit 0
         assert!(!f.env.work.join("quote").exists());
     }
 
+    /// 신원: AK 영역(길이 머리를 떼고)·EK·인증서를 싣고, 비밀이 있으면 정책 세션으로 푼다. 신원·풀기가 실패해도 quote는 낸다.
+    #[tokio::test]
+    async fn a_quote_carries_the_identity_and_the_activation() {
+        let f = Fake::new();
+        let att = quote(&f.env, "00", &[0], None).await.unwrap();
+        let id = att.identity.unwrap();
+        assert_eq!(STANDARD.decode(&id.ak_area).unwrap(), [1, 2, 3, 4]);
+        assert_eq!(id.ek_public, pem());
+        assert_eq!(id.ek_cert, None);
+        assert_eq!(att.activation, None);
+        assert!(!f.log().contains(&"tpm2_activatecredential".to_string()));
+
+        std::fs::write(f.dir.join("ek.der"), b"cert").unwrap();
+        let blob = STANDARD.encode([0xab, 0xcd]);
+        let att = quote(&f.env, "00", &[0], Some(&blob)).await.unwrap();
+        assert_eq!(att.identity.unwrap().ek_cert, Some(STANDARD.encode("cert")));
+        assert_eq!(att.activation.as_deref(), Some("abcd"));
+        let log = f.log();
+        let at = |n: &str| log.iter().rposition(|l| l == n).unwrap();
+        assert!(at("tpm2_startauthsession") < at("tpm2_policysecret"));
+        assert!(at("tpm2_policysecret") < at("tpm2_activatecredential"));
+        assert!(!f.env.work.join("identity").exists());
+
+        std::fs::write(f.dir.join("fail-tpm2_activatecredential"), "").unwrap();
+        let att = quote(&f.env, "00", &[0], Some(&blob)).await.unwrap();
+        assert!(att.identity.is_some() && att.activation.is_none());
+        std::fs::write(f.dir.join("ak.tss"), [0, 9, 1]).unwrap();
+        let att = quote(&f.env, "00", &[0], Some(&blob)).await.unwrap();
+        assert!(att.identity.is_none() && att.activation.is_none());
+    }
+
     /// 실패: hex가 아닌 nonce(명령을 부르지 않음), 빈 선택, 실패한 `tpm2_quote`(표준 오류를 실음), 장치가 없는 장치 TCTI.
     #[tokio::test]
     async fn failures_are_reported() {
         let f = Fake::new();
         assert!(
-            quote(&f.env, "-x", &[0])
+            quote(&f.env, "-x", &[0], None)
                 .await
                 .unwrap_err()
                 .contains("not hex")
         );
         assert!(f.log().is_empty());
         assert!(
-            quote(&f.env, "00", &[])
+            quote(&f.env, "00", &[], None)
                 .await
                 .unwrap_err()
                 .contains("no PCR")
         );
         std::fs::write(f.dir.join("fail-tpm2_quote"), "").unwrap();
-        let err = quote(&f.env, "00", &[0]).await.unwrap_err();
+        let err = quote(&f.env, "00", &[0], None).await.unwrap_err();
         assert!(
             err.contains("tpm2_quote failed") && err.contains("tpm2_quote broke"),
             "{err}"
@@ -644,7 +821,9 @@ mod real {
             nonce: nonce(),
             issued_at: 1,
         };
-        let att = quote(&env, &challenge.nonce, &SELECTION).await.unwrap();
+        let att = quote(&env, &challenge.nonce, &SELECTION, None)
+            .await
+            .unwrap();
         println!("{}", serde_json::to_string_pretty(&att).unwrap());
         assert_eq!(att.ak_public, ak);
         assert_eq!(
@@ -656,6 +835,7 @@ mod real {
             pcrs: att.pcrs.clone(),
             approved_at: 1,
             approved_by: "root".into(),
+            ek: None,
         };
         let outcome = verify(Some(&approval), &challenge, &att, &SELECTION);
         assert_eq!(outcome.verdict, TrustVerdict::Trusted, "{outcome:?}");
@@ -671,7 +851,9 @@ mod real {
             nonce: nonce(),
             issued_at: 2,
         };
-        let att = quote(&env, &challenge.nonce, &SELECTION).await.unwrap();
+        let att = quote(&env, &challenge.nonce, &SELECTION, None)
+            .await
+            .unwrap();
         let outcome = verify(Some(&approval), &challenge, &att, &SELECTION);
         assert_eq!(outcome.verdict, TrustVerdict::Untrusted, "{outcome:?}");
         assert_eq!(outcome.changed_pcrs, [4]);
@@ -686,5 +868,29 @@ mod real {
         );
         // AK는 영구 핸들에 남아 같다.
         assert_eq!(ensure_ak(&env).await.unwrap(), ak);
+    }
+
+    /// 계획 168: 리더의 `make_credential`을 진짜 TPM 구현이 푼다. 다른 AK 이름으로 잠근 것은 풀지 않는다.
+    #[tokio::test]
+    async fn swtpm_opens_our_credential_only_for_its_ak() {
+        use orbivisor_types::tpm_identity::{check_identity, make_credential};
+        let tpm = Swtpm::start();
+        let env = tpm.env();
+        let att = quote(&env, &nonce(), &SELECTION, None).await.unwrap();
+        let id = check_identity(&att.identity.unwrap(), &att.ak_public).unwrap();
+        let secret = [0x5a; 32];
+        let blob = STANDARD.encode(make_credential(&id, &secret).unwrap());
+        let att = quote(&env, &nonce(), &SELECTION, Some(&blob))
+            .await
+            .unwrap();
+        assert_eq!(att.activation, Some(hex::encode(secret)));
+        let mut other = id.clone();
+        other.ak_name[7] ^= 1;
+        let blob = STANDARD.encode(make_credential(&other, &secret).unwrap());
+        let att = quote(&env, &nonce(), &SELECTION, Some(&blob))
+            .await
+            .unwrap();
+        assert!(att.identity.is_some());
+        assert_eq!(att.activation, None);
     }
 }

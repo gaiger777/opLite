@@ -71,6 +71,8 @@ jiff = "1.0.3"
 rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "logging"] }
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "logging"] }
 rustls-pki-types = "1.15.1"
+# TPM EK 인증서의 사슬 검증(계획 168). rustls가 이미 끌어온다.
+rustls-webpki = { version = "0.103.16", default-features = false, features = ["ring", "std"] }
 hyper = { version = "1.12.0", default-features = false, features = ["client", "http1", "http2"] }
 hyper-util = { version = "0.1.21", default-features = false, features = ["tokio"] }
 tower = { version = "0.5.3", default-features = false, features = ["util"] }

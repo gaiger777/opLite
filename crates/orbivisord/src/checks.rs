@@ -40,7 +40,7 @@ use tokio::task::JoinHandle;
 use tokio::time::Instant;
 use uuid::Uuid;
 
-use crate::attest::AttestEnv;
+use crate::attest::{AttestEnv, Wanted};
 use crate::bootstrap;
 use crate::cpu::{self, CpuWatch, Probed};
 use crate::lockdown::LockdownEnv;
@@ -68,8 +68,8 @@ const BOND_ALERT_EVERY: Duration = Duration::from_secs(600);
 const LOCKDOWN_EVERY: u32 = 12;
 /// 보안 사실을 다시 읽는 회차 수(5분, 계획 104 §3)
 const SECURITY_EVERY: u32 = 60;
-/// TPM quote 하나(AK 읽기·만들기 포함)의 시간 한도(계획 105 §3.2)
-const ATTEST_TIMEOUT: Duration = Duration::from_secs(30);
+/// TPM quote 하나(AK 읽기·만들기, 신원 읽기·비밀 풀기 포함)의 시간 한도(계획 105 §3.2 — 리더는 2분을 기다린다)
+const ATTEST_TIMEOUT: Duration = Duration::from_secs(60);
 /// quote가 실패한 뒤 다시 하기까지의 회차 수(60초 — 리더는 challenge에 2분을 기다린다)
 const ATTEST_RETRY: u32 = 12;
 
@@ -342,8 +342,10 @@ pub struct AttestWatch {
     env: AttestEnv,
     /// 마지막으로 답한 nonce(다시 시작하면 노드 상태의 attestation에서)
     answered: Option<String>,
-    /// 도는 quote(그 nonce)
-    task: Option<(String, JoinHandle<Result<NodeAttestation, String>>)>,
+    /// 마지막으로 풀어 본 비밀(계획 168 — 비밀마다 한 번)
+    activated: Option<String>,
+    /// 도는 quote(답하는 것)
+    task: Option<(Wanted, JoinHandle<Result<NodeAttestation, String>>)>,
     /// 다시 하기까지 남은 회차
     wait: u32,
     /// 마지막 오류(같은 오류를 되풀이해 적지 않는다)
@@ -359,6 +361,7 @@ impl AttestWatch {
         Self {
             env,
             answered,
+            activated: None,
             task: None,
             wait: 0,
             error: None,
@@ -367,16 +370,17 @@ impl AttestWatch {
         }
     }
 
-    async fn poll(&mut self, want: Option<(String, Vec<u8>)>) {
+    async fn poll(&mut self, want: Option<Wanted>) {
         if let Some((_, task)) = &self.task {
             if !task.is_finished() {
                 return;
             }
-            let (nonce, task) = self.task.take().unwrap();
+            let (asked, task) = self.task.take().unwrap();
             match task.await {
                 Ok(Ok(att)) => {
-                    tracing::info!(nonce = %nonce, "answered the host trust challenge");
-                    self.answered = Some(nonce);
+                    tracing::info!(nonce = %asked.nonce, "answered the host trust challenge");
+                    self.answered = Some(asked.nonce);
+                    self.activated = asked.credential;
                     self.report = Some(att);
                     self.ready = Some(true);
                     self.error = None;
@@ -395,11 +399,13 @@ impl AttestWatch {
                 }
             }
         }
-        let Some((nonce, pcrs)) = want else {
+        let Some(want) = want else {
             self.ready = None;
             return;
         };
-        if self.answered.as_ref() == Some(&nonce) {
+        if self.answered.as_ref() == Some(&want.nonce)
+            && (want.credential.is_none() || self.activated == want.credential)
+        {
             return;
         }
         if self.wait > 0 {
@@ -407,11 +413,17 @@ impl AttestWatch {
             return;
         }
         let env = self.env.clone();
-        let asked = nonce.clone();
+        let asked = want.clone();
         self.task = Some((
-            nonce,
+            want,
             tokio::spawn(async move {
-                tokio::time::timeout(ATTEST_TIMEOUT, crate::attest::quote(&env, &asked, &pcrs))
+                let quote = crate::attest::quote(
+                    &env,
+                    &asked.nonce,
+                    &asked.pcrs,
+                    asked.credential.as_deref(),
+                );
+                tokio::time::timeout(ATTEST_TIMEOUT, quote)
                     .await
                     .unwrap_or_else(|_| Err("the TPM quote timed out".into()))
             }),
@@ -1909,6 +1921,7 @@ mod tests {
                 host_trust: Some(HostTrustSettings {
                     mode: HostTrustMode::Audit,
                     pcrs: vec![0, 7],
+                    ..Default::default()
                 }),
                 ..Default::default()
             },
@@ -1964,6 +1977,34 @@ mod tests {
         run_once(&mut state).await;
         assert_eq!(quotes(), 2);
         assert_eq!(s.node().status.attestation.unwrap().nonce, "02".repeat(32));
+        // 같은 challenge에 비밀이 오면 한 번 더 답하고, 비밀이 사라져도 다시 하지 않는다.
+        let mut status = s
+            .cluster
+            .get::<NodeTrustSpec>(s.node)
+            .unwrap()
+            .unwrap()
+            .status;
+        status.credential = Some(orbivisor_types::host_trust::Credential {
+            blob: "q80=".into(),
+            secret_sha256: String::new(),
+            ak: String::new(),
+            ek: String::new(),
+        });
+        for credential in [status.credential.clone(), None] {
+            status.credential = credential;
+            s.cluster
+                .update_status::<NodeTrustSpec>(s.node, &status)
+                .await
+                .unwrap();
+            run_once(&mut state).await;
+            while settle(&mut state) == Some(false) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            run_once(&mut state).await;
+            assert_eq!(quotes(), 3);
+            let att = s.node().status.attestation.unwrap();
+            assert_eq!(att.activation.as_deref(), Some("abcd"));
+        }
     }
 
     /// quote가 실패하면 `attest_ready`를 거짓으로 쓰고 [`ATTEST_RETRY`] 회차 뒤에 다시 한다.
@@ -1972,7 +2013,11 @@ mod tests {
         let fake = crate::attest::tests::Fake::new();
         std::fs::write(fake.dir.join("fail-tpm2_quote"), "").unwrap();
         let mut watch = AttestWatch::new(fake.env.clone(), None);
-        let want = Some(("03".repeat(32), vec![0]));
+        let want = Some(Wanted {
+            nonce: "03".repeat(32),
+            pcrs: vec![0],
+            credential: None,
+        });
         watch.poll(want.clone()).await;
         while !watch.task.as_ref().unwrap().1.is_finished() {
             tokio::time::sleep(Duration::from_millis(10)).await;

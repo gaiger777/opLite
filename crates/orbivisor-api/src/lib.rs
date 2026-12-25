@@ -108,6 +108,7 @@ mod network_zones;
 mod node_fence;
 mod node_hardware;
 pub mod node_logs;
+mod tpm_cert;
 // 노드 그룹(계획 94-7)
 mod node_groups;
 // 노드 전원 관리(계획 93-5 — DPM 대기·깨우기)

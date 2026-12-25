@@ -81,6 +81,39 @@ it("sends the mode and PCRs, and forces enforce after showing the untrusted node
   await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
 });
 
+// 계획 168: 제조사 CA와 필수. CA가 없으면 필수를 켤 수 없고, 바꾼 칸만 보낸다
+it("sends the TPM maker CAs and requires a verified maker", async () => {
+  mockLists({ node: [node("node-a")] });
+  const sent: unknown[] = [];
+  server.use(
+    http.patch(apiUrl("/settings"), async ({ request }) => {
+      sent.push(await request.json());
+      return HttpResponse.json({ ...SETTINGS, revision: 4 });
+    }),
+  );
+  renderPage(<SettingsPage />, { path: "/settings/hardening" });
+  const user = userEvent.setup();
+  const card = await screen.findByRole("region", { name: "Host trust" });
+  const require = within(card).getByRole("switch", { name: "Require a verified maker" });
+  expect(require).toBeDisabled();
+  await user.click(within(card).getByRole("button", { name: "Change TPM maker CAs" }));
+  await user.type(within(card).getByLabelText(/CA certificates/), "PEM text");
+  await user.click(require);
+  await saveAll();
+  await waitFor(() =>
+    expect(sent).toEqual([
+      {
+        host_trust: {
+          mode: "off",
+          pcrs: [0, 1, 2, 3, 4, 5, 6, 7],
+          tpm_ca_pem: "PEM text",
+          require_tpm_cert: true,
+        },
+      },
+    ]),
+  );
+});
+
 it("explains a node that does not support host trust and hides the card on old clusters", async () => {
   mockLists({ node: [node("node-a")] });
   server.use(

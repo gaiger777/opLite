@@ -173,9 +173,10 @@ VM 스펙 `hardened: true`(거짓이면 쓰지 않는다 — 옛 노드도 VM을
 [호스트 신뢰 설계](../superpowers/specs/2026-12-14-host-trust-design.md).
 
 - **막는다**: 부트 로더·커널·펌웨어·Secure Boot 정책을 바꾸고 다시 켠 노드(PCR이 바뀜), TPM 없이 흉내 낸 노드(승인한 AK로 서명하지
-  못함), 옛 quote 되풀이(리더의 난수).
+  못하고, 새 키는 TPM 안에 있음을 증명해야 승인됨), 옛 quote 되풀이(리더의 난수).
 - **막지 않는다**(첫 판의 한계): 켜진 채 root가 된 공격자의 실행 중 변조(IMA 런타임 허용 목록 검증은 아직 없음 — IMA는 노드 사실과
-  점검으로만), 승인하는 순간 이미 변조된 노드(첫 승인을 믿는다 — 노드를 설치한 직후에 승인한다), EK 인증서 체인 검증, 물리 TPM 공격.
+  점검으로만), 승인하는 순간 이미 변조된 노드(첫 승인을 믿는다 — 노드를 설치한 직후에 승인한다), 제조사를
+  확인하지 않은 소프트웨어 TPM([TPM 신원 확인](#tpm-신원-확인)), 물리 TPM 공격.
   승인 값은 노드마다다.
 
 ### 판정
@@ -227,6 +228,28 @@ VM 스펙 `hardened: true`(거짓이면 쓰지 않는다 — 옛 노드도 VM을
 - 노드 사실(`NodeStatus.security`): `tpm{present, version}`, `measured_boot`(이벤트 로그 `/sys/kernel/security/tpm0/
   binary_bios_measurements`), `ima`(off·measure·appraise_log·appraise_enforce), `kernel_lockdown`(none·integrity·confidentiality),
   `module_sig_enforce`, `attest_ready`. 5분마다 읽어 바뀔 때만 쓴다.
+
+### TPM 신원 확인
+
+승인하기 전에 리더가 두 가지를 본다(계획 168).
+
+- **키 확인**(필수): 노드가 서명에 쓰는 키(AK)가 정말 그 노드의 TPM 안에 있는지. 리더가 그 TPM만 풀 수 있게 잠근 난수를 보내고 답을 견준다.
+  노드가 답한 뒤 1분 안에 끝나고, 키가 바뀌지 않으면 다시 하지 않는다. 끝나지 않으면 승인은 409 `key_not_proven`.
+- **제조사 확인**: TPM의 인증서(EK 인증서)가 설정에 넣은 **TPM 제조사 CA**로 이어지는지. 이어지지 않으면 화면에 "제조사 미확인"으로 보이고,
+  승인할 때 확인란(`--accept-unverified-tpm`)을 켜야 한다. **키 확인만으로는 소프트웨어 TPM(swtpm)을 가려내지 못한다** — 진짜 칩인지는
+  제조사 확인으로만 안다.
+
+제조사 CA는 제품에 들어 있지 않다. TPM 제조사(Infineon·STMicroelectronics·Nuvoton·AMD·Intel 등)가 공개한 루트나 중간 인증서를 PEM으로 모아
+넣는다 — `orbivisorctl settings host-trust --mode audit --tpm-ca tpm-ca.pem`, 또는 설정 › 호스트 신뢰 › "TPM 제조사 CA". 64KiB·64개까지.
+넣은 인증서는 저마다 신뢰 뿌리가 된다. `--require-tpm-cert true`("제조사 확인 필수")면 확인되지 않은 TPM은 승인할 수 없다(409
+`tpm_cert_required`). 이미 승인한 노드는 그대로 둔다.
+
+- 노드의 인증서는 TPM NV `0x01c0000a`(ECC P-256)에서 읽는다. RSA·P-384 인증서만 있거나 인증서를 인터넷에서 받아야 하는 TPM(일부 펌웨어
+  TPM)은 "제조사 미확인"이다. 인증서 폐기 목록은 보지 않는다.
+- TPM 하나로 두 노드가 답하면 뒤의 노드는 승인하지 않는다(409 `tpm_in_use`).
+- **이 기능 앞에 승인한 노드**는 업그레이드 뒤 자동으로 키를 확인한다. 할 일은 없다. 24시간 안에 확인하지 못하면 `untrusted`("the TPM key is
+  not proven")와 경보가 된다.
+- 위트니스까지 모든 노드가 새 판이어야 승인하고 CA를 넣을 수 있다(409 `feature_unavailable`) — 롤링 업그레이드 동안은 기다린다.
 
 ### 승인·다시 승인·거두기
 
@@ -401,10 +424,10 @@ orbivisorctl vm attestation web        # tech·node·started·measurement·host 
 | `vm create … --hardened --dry-run` | `POST /vm-checks`(암호화 요청 `{}`·`{provider}`도 받는다) |
 | `node get NODE` | `GET /nodes/{key}` → `status.lockdown`·`status.security` |
 | `node trust NODE [-o json]` | `GET /nodes/{key}/trust` → `{node, mode, verdict, reason?, checked_at?, last_quote_at?, changed_pcrs, approved?, ak_fingerprint?, pcrs: [{index, approved?, current?, changed}]}` |
-| `node trust approve NODE [--yes]` | `POST /nodes/{key}/trust/approve` `{confirm: "<노드 이름>"}`(400 `confirm_mismatch`, 409 `no_fresh_quote`) |
+| `node trust approve NODE [--yes] [--accept-unverified-tpm]` | `POST /nodes/{key}/trust/approve` `{confirm: "<노드 이름>", accept_unverified_tpm?}`(400 `confirm_mismatch`, 409 `no_fresh_quote`·`key_not_proven`·`tpm_unverified`·`tpm_cert_required`·`tpm_in_use`) |
 | `node trust revoke NODE` | `DELETE /nodes/{key}/trust/approve` → 204 |
 | `node list`(`TRUST` 열 — 모드가 off면 없음) | `GET /node-trust` → `{mode, items: [NodeTrustView]}` |
-| `settings host-trust --mode off\|audit\|enforce [--pcrs 0,4,7] [--force]` | `PATCH /settings` `{host_trust: {mode, pcrs?, force?}}` |
+| `settings host-trust --mode off\|audit\|enforce [--pcrs 0,4,7] [--tpm-ca FILE\|--clear-tpm-ca] [--require-tpm-cert true\|false] [--force]` | `PATCH /settings` `{host_trust: {mode, pcrs?, tpm_ca_pem?, require_tpm_cert?, force?}}` |
 | `vm create … --confidential sev-snp\|tdx` | `POST /vms` `spec.confidential`(400 `confidential_conflicts`, 409 `confidential_unavailable`·`cluster_upgrading`) |
 | `vm set VM --confidential sev-snp\|tdx\|off` | `PUT /vms/{key}` `spec.confidential`(실행 중이면 409 `vm_running`) |
 | `vm get VM`·`vm attestation VM [-o json]` | `GET /vms/{key}` → `status.confidential` |

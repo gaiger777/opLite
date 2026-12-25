@@ -7,17 +7,21 @@ mod common;
 use std::collections::BTreeMap;
 use std::time::Duration;
 
+use aes::cipher::{BlockEncrypt, KeyInit};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use common::{Client, Env, WAIT, vm_request};
 use orbivisor_api::{HostTrustTicker, TrustTiming};
 use orbivisor_types::attest::{hex, pcr_digest, public_key_pem, quote_bytes};
 use orbivisor_types::host_trust::{
-    DEFAULT_PCRS, NodeAttestation, NodeTrustSpec, NodeTrustStatus, TrustVerdict,
+    Credential, DEFAULT_PCRS, NodeAttestation, NodeTrustSpec, NodeTrustStatus, TpmIdentity,
+    TrustVerdict,
 };
 use orbivisor_types::node::{HOST_TRUST, NodeSecurity, NodeSpec, TpmInfo};
 use orbivisor_types::vm::{VmPhase, VmSpec};
 use reqwest::StatusCode;
+use ring::digest::{SHA256, digest};
+use ring::hmac;
 use ring::rand::SystemRandom;
 use ring::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair};
 use serde_json::{Value, json};
@@ -28,6 +32,8 @@ const MIN: i64 = 60_000;
 struct Tpm {
     key: EcdsaKeyPair,
     rng: SystemRandom,
+    /// EK 인증서(base64 DER)
+    cert: Option<String>,
 }
 
 impl Tpm {
@@ -36,7 +42,11 @@ impl Tpm {
         let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &rng).unwrap();
         let key = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, pkcs8.as_ref(), &rng)
             .unwrap();
-        Self { key, rng }
+        Self {
+            key,
+            rng,
+            cert: None,
+        }
     }
 
     /// `nonce`에 답하는 맞는 quote(정책 PCR 0~7)
@@ -51,8 +61,79 @@ impl Tpm {
             signature: STANDARD.encode(sig.as_ref()),
             pcrs: pcrs.clone(),
             at,
+            identity: Some(self.identity()),
+            activation: None,
         }
     }
+
+    /// AK의 `TPMT_PUBLIC`(tpm2_createak와 같은 속성)과 EK(개인 키 1 — 점 G)
+    fn identity(&self) -> TpmIdentity {
+        let point = self.key.public_key().as_ref();
+        let mut area = unhex("0023000b00050072000000100018000b00030010");
+        for half in point[1..].chunks(32) {
+            area.extend([0, 32]);
+            area.extend(half);
+        }
+        TpmIdentity {
+            ak_area: STANDARD.encode(area),
+            ek_public: public_key_pem(&unhex(G)),
+            ek_cert: self.cert.clone(),
+        }
+    }
+
+    /// 리더의 비밀을 푼다(`TPM2_ActivateCredential`). EK의 개인 키가 1이라 ECDH의 Z는 상대 점의 x다.
+    fn activate(&self, credential: &Credential) -> String {
+        let area = STANDARD.decode(self.identity().ak_area).unwrap();
+        let mut name = vec![0x00, 0x0b];
+        name.extend(digest(&SHA256, &area).as_ref());
+        let blob = STANDARD.decode(&credential.blob).unwrap();
+        // 머리 8, 객체 길이 2, HMAC 2+32, 잠긴 값 34, 점: 길이 2, x 2+32, y 2+32
+        assert_eq!(blob.len(), 8 + 2 + 34 + 34 + 2 + 34 + 34);
+        let (locked, x) = (&blob[44..78], &blob[82..114]);
+        let g = unhex(G);
+        let mut seed = unhex("00000001");
+        seed.extend(x);
+        seed.extend(b"IDENTITY\0");
+        seed.extend(x);
+        seed.extend(&g[1..33]);
+        let seed = digest(&SHA256, &seed);
+        let mut info = unhex("00000001");
+        info.extend(b"STORAGE\0");
+        info.extend(&name);
+        info.extend(128u32.to_be_bytes());
+        let key = hmac::sign(&hmac::Key::new(hmac::HMAC_SHA256, seed.as_ref()), &info);
+        let cipher = aes::Aes128::new_from_slice(&key.as_ref()[..16]).unwrap();
+        let mut feedback = [0u8; 16];
+        let mut plain = Vec::new();
+        for chunk in locked.chunks(16) {
+            let mut stream = feedback.into();
+            cipher.encrypt_block(&mut stream);
+            plain.extend(chunk.iter().zip(stream).map(|(c, s)| c ^ s));
+            feedback[..chunk.len()].copy_from_slice(chunk);
+        }
+        hex(&plain[2..])
+    }
+}
+
+/// P-256 기저점(비압축)
+const G: &str = "046b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c2964fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5";
+
+/// 최신 challenge에 답하고 키를 증명한다: quote → 리더의 비밀 → 푼 답.
+async fn enroll(env: &Env, ticker: &HostTrustTicker, tpm: &Tpm, at: i64) {
+    let mut att = tpm.quote(&nonce(env), &pcrs(None), at);
+    answer(env, att.clone()).await;
+    ticker.tick_at(at).await;
+    if let Some(credential) = trust(env).credential {
+        att.activation = Some(tpm.activate(&credential));
+        answer(env, att).await;
+        ticker.tick_at(at).await;
+    }
+    assert!(trust(env).proven.is_some(), "{:?}", trust(env));
+}
+
+async fn approve(admin: &Client, accept: bool) -> (StatusCode, Value) {
+    let body = json!({ "confirm": "node1", "accept_unverified_tpm": accept });
+    admin.post("/nodes/node1/trust/approve", body).await
 }
 
 fn unhex(s: &str) -> Vec<u8> {
@@ -197,9 +278,8 @@ async fn challenge_quote_approve_and_revoke() {
     let (status, err) = operator.delete("/nodes/node1/trust/approve").await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{err}");
 
-    let (status, view) = admin
-        .post("/nodes/node1/trust/approve", json!({ "confirm": "node1" }))
-        .await;
+    enroll(&env, &ticker, &tpm, base + 2 * MIN).await;
+    let (status, view) = approve(&admin, true).await;
     assert_eq!(status, StatusCode::OK, "{view}");
     assert_eq!(view["verdict"], "trusted", "{view}");
     assert_eq!(view["approved"]["approved_by"], "admin", "{view}");
@@ -292,9 +372,8 @@ async fn stale_answers_become_unknown_after_the_grace() {
     let (env, admin, ticker, base) = setup("audit").await;
     let tpm = Tpm::new();
     answer(&env, tpm.quote(&nonce(&env), &pcrs(None), base)).await;
-    let (status, view) = admin
-        .post("/nodes/node1/trust/approve", json!({ "confirm": "node1" }))
-        .await;
+    enroll(&env, &ticker, &tpm, base).await;
+    let (status, view) = approve(&admin, true).await;
     assert_eq!(status, StatusCode::OK, "{view}");
     assert_eq!(trust(&env).verdict, TrustVerdict::Trusted);
     // 10분: 새 challenge, 노드는 답하지 않는다.
@@ -449,9 +528,8 @@ async fn enforce_keeps_vms_off_untrusted_nodes() {
     let tpm = Tpm::new();
     answer(&env, tpm.quote(&nonce(&env), &pcrs(None), base)).await;
     assert!(ticker.tick_at(base + MIN).await);
-    let (status, view) = admin
-        .post("/nodes/node1/trust/approve", json!({ "confirm": "node1" }))
-        .await;
+    enroll(&env, &ticker, &tpm, base + MIN).await;
+    let (status, view) = approve(&admin, true).await;
     assert_eq!(status, StatusCode::OK, "{view}");
     let (status, vm) = admin.post("/vms", running("a", false)).await;
     assert_eq!(status, StatusCode::CREATED, "{vm}");
@@ -487,9 +565,8 @@ async fn the_baseline_shows_the_trust_verdict() {
     assert!(ticker.tick_at(base + MIN).await);
     let (_, baseline) = admin.get("/security-baseline").await;
     assert_eq!(result(&baseline), "fail", "{baseline}");
-    let (status, _) = admin
-        .post("/nodes/node1/trust/approve", json!({ "confirm": "node1" }))
-        .await;
+    enroll(&env, &ticker, &tpm, base + MIN).await;
+    let (status, _) = approve(&admin, true).await;
     assert_eq!(status, StatusCode::OK);
     let (_, baseline) = admin.get("/security-baseline").await;
     assert_eq!(result(&baseline), "pass", "{baseline}");
@@ -520,4 +597,255 @@ async fn deleting_a_node_deletes_its_trust() {
     // 모르는 노드
     let (status, _) = admin.get("/nodes/gone/trust").await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+/// 이 노드의 `NodeTrust`를 바꾼다(계획 168 앞의 기록을 흉내 낸다).
+async fn legacy_approval(env: &Env, tpm: &Tpm) {
+    let t = env.cluster.get::<NodeTrustSpec>(env.node).unwrap().unwrap();
+    let spec = NodeTrustSpec {
+        approved: Some(orbivisor_types::host_trust::TrustApproval {
+            ak_public: public_key_pem(tpm.key.public_key().as_ref()),
+            pcrs: pcrs(None),
+            approved_at: 1,
+            approved_by: "admin".into(),
+            ek: None,
+        }),
+    };
+    env.cluster
+        .update_spec(t.id, Some(t.revision), t.labels.clone(), &spec)
+        .await
+        .unwrap();
+}
+
+/// 계획 168: 키가 증명되기 전에는 승인하지 않는다. 증명 뒤에도 제조사를 모르면 받아들여야 승인된다. 비밀은 저장하지 않고 증명 뒤
+/// 지운다.
+#[tokio::test]
+async fn approval_needs_a_proven_key_and_an_accepted_tpm() {
+    let (env, admin, ticker, base) = setup("audit").await;
+    let tpm = Tpm::new();
+    let mut att = tpm.quote(&nonce(&env), &pcrs(None), base);
+
+    // 소프트웨어 키: 신원을 알리지 않거나, restricted 키가 아니다.
+    let mut fake = att.clone();
+    fake.identity = None;
+    answer(&env, fake).await;
+    ticker.tick_at(base).await;
+    let (status, err) = approve(&admin, true).await;
+    assert_eq!(
+        (status, &err["code"]),
+        (StatusCode::CONFLICT, &json!("key_not_proven")),
+        "{err}"
+    );
+    let mut fake = att.clone();
+    let id = fake.identity.as_mut().unwrap();
+    let mut area = STANDARD.decode(&id.ak_area).unwrap();
+    area[5] &= !1; // restricted
+    id.ak_area = STANDARD.encode(area);
+    answer(&env, fake).await;
+    ticker.tick_at(base).await;
+    assert!(trust(&env).credential.is_none());
+    let (_, err) = approve(&admin, true).await;
+    assert_eq!(err["code"], "key_not_proven", "{err}");
+    assert!(
+        err["message"].as_str().unwrap().contains("restricted"),
+        "{err}"
+    );
+
+    // 비밀을 받고 틀린 답·답 없음
+    answer(&env, att.clone()).await;
+    assert!(ticker.tick_at(base).await);
+    let credential = trust(&env).credential.unwrap();
+    for wrong in [
+        None,
+        Some("00".repeat(32)),
+        Some(credential.secret_sha256.clone()),
+    ] {
+        att.activation = wrong;
+        answer(&env, att.clone()).await;
+        ticker.tick_at(base).await;
+        assert!(trust(&env).proven.is_none());
+        assert_eq!(trust(&env).credential.as_ref(), Some(&credential));
+        let (_, err) = approve(&admin, true).await;
+        assert_eq!(err["code"], "key_not_proven", "{err}");
+    }
+    // 다음 challenge에는 새 비밀이라 앞 비밀의 답은 쓸모가 없다.
+    let old = tpm.activate(&credential);
+    assert!(ticker.tick_at(base + 10 * MIN).await);
+    assert!(trust(&env).credential.is_none());
+    let mut late = tpm.quote(&nonce(&env), &pcrs(None), base);
+    late.activation = Some(old);
+    answer(&env, late).await;
+    ticker.tick_at(base + 10 * MIN).await;
+    ticker.tick_at(base + 10 * MIN).await;
+    assert!(trust(&env).proven.is_none());
+    assert_ne!(trust(&env).credential.as_ref(), Some(&credential));
+
+    enroll(&env, &ticker, &tpm, base + 11 * MIN).await;
+    assert!(trust(&env).credential.is_none());
+    let (_, view) = admin.get("/nodes/node1/trust").await;
+    assert_eq!(view["key_proven"], true, "{view}");
+    assert_eq!(view["tpm_verified"], false, "{view}");
+    let (status, err) = approve(&admin, false).await;
+    assert_eq!(
+        (status, &err["code"]),
+        (StatusCode::CONFLICT, &json!("tpm_unverified")),
+        "{err}"
+    );
+    assert!(
+        err["details"]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("no TPM manufacturer CA"),
+        "{err}"
+    );
+    let (status, view) = approve(&admin, true).await;
+    assert_eq!(
+        (status, &view["verdict"]),
+        (StatusCode::OK, &json!("trusted")),
+        "{view}"
+    );
+}
+
+/// 계획 168: 설정의 CA로 이어지는 EK 인증서면 묻지 않고 승인한다. 필수로 켜면 확인되지 않은 TPM은 받아들여도 승인하지 않는다.
+#[tokio::test]
+async fn manufacturer_certificates_are_checked_against_the_settings() {
+    use rcgen::{
+        BasicConstraints, CertificateParams, CertifiedIssuer, ExtendedKeyUsagePurpose, IsCa,
+        KeyPair as CertKey, SubjectPublicKeyInfo,
+    };
+    let mut p = CertificateParams::new(vec![]).unwrap();
+    p.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+    let ca = CertifiedIssuer::self_signed(p, CertKey::generate().unwrap()).unwrap();
+    let mut p = CertificateParams::new(vec![]).unwrap();
+    p.extended_key_usages = vec![ExtendedKeyUsagePurpose::Other(vec![2, 23, 133, 8, 1])];
+    let ek = SubjectPublicKeyInfo::from_pem(&public_key_pem(&unhex(G))).unwrap();
+    let cert = p.signed_by(&ek, &ca).unwrap();
+
+    let (env, admin, ticker, base) = setup("audit").await;
+    let bad = |body: Value| {
+        let admin = &admin;
+        async move { set_mode(admin, body).await }
+    };
+    let (status, err) = bad(json!({ "mode": "audit", "require_tpm_cert": true })).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{err}");
+    let (status, err) = bad(json!({ "mode": "audit", "tpm_ca_pem": cert.pem() })).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{err}");
+    let body = json!({ "mode": "audit", "tpm_ca_pem": ca.pem(), "require_tpm_cert": true });
+    let (status, body) = set_mode(&admin, body).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let mut tpm = Tpm::new();
+    enroll(&env, &ticker, &tpm, base).await;
+    let (status, err) = approve(&admin, true).await;
+    assert_eq!(
+        (status, &err["code"]),
+        (StatusCode::CONFLICT, &json!("tpm_cert_required")),
+        "{err}"
+    );
+    // 인증서를 알리는 것만으로는 증명된 EK가 바뀌지 않는다.
+    tpm.cert = Some(STANDARD.encode(cert.der()));
+    answer(&env, tpm.quote(&nonce(&env), &pcrs(None), base)).await;
+    let (_, view) = admin.get("/nodes/node1/trust").await;
+    assert_eq!(view["tpm_verified"], true, "{view}");
+    assert!(view.get("tpm_unverified_reason").is_none(), "{view}");
+    let (status, view) = approve(&admin, false).await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+
+    // 모드만 바꾸면 CA·필수는 그대로고, 빈 글이면 지운다.
+    let (_, body) = set_mode(&admin, json!({ "mode": "audit" })).await;
+    assert_eq!(
+        body["spec"]["host_trust"]["require_tpm_cert"], true,
+        "{body}"
+    );
+    let clear = json!({ "mode": "audit", "tpm_ca_pem": "" });
+    let (status, err) = set_mode(&admin, clear).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{err}");
+    let clear = json!({ "mode": "audit", "tpm_ca_pem": "", "require_tpm_cert": false });
+    let (status, body) = set_mode(&admin, clear).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        body["spec"]["host_trust"].get("tpm_ca_pem").is_none(),
+        "{body}"
+    );
+    // CA를 지워도 이미 한 승인은 그대로다.
+    assert_eq!(trust(&env).verdict, TrustVerdict::Trusted);
+}
+
+/// 계획 168: 앞서 승인한 노드는 관리자 없이 증명한다. 증명하지 못하면 24시간까지 판정을 두고, 그 뒤 untrusted다.
+#[tokio::test]
+async fn nodes_approved_before_must_prove_their_key_within_a_day() {
+    const DAY: i64 = 24 * 60 * MIN;
+    let (env, _admin, ticker, base) = setup("audit").await;
+    let tpm = Tpm::new();
+    legacy_approval(&env, &tpm).await;
+    let old_node = |at: i64| {
+        let mut att = tpm.quote(&nonce(&env), &pcrs(None), at);
+        att.identity = None;
+        att
+    };
+    answer(&env, old_node(base)).await;
+    ticker.tick_at(base).await;
+    assert_eq!(trust(&env).verdict, TrustVerdict::Trusted);
+    assert_eq!(trust(&env).unproven_since, Some(base));
+    ticker.tick_at(base + DAY - MIN).await;
+    answer(&env, old_node(base + DAY - MIN)).await;
+    ticker.tick_at(base + DAY - MIN).await;
+    assert_eq!(trust(&env).verdict, TrustVerdict::Trusted);
+    assert!(ticker.tick_at(base + DAY).await);
+    let t = trust(&env);
+    assert_eq!(t.verdict, TrustVerdict::Untrusted);
+    assert!(t.reason.unwrap().contains("not proven"));
+    // 판정이 같으면 쓰지 않는다.
+    assert!(!ticker.tick_at(base + DAY + MIN).await);
+    // 증명하면 승인 없이 되돌아온다.
+    enroll(&env, &ticker, &tpm, base + DAY + 2 * MIN).await;
+    assert_eq!(trust(&env).verdict, TrustVerdict::Trusted);
+    assert_eq!(trust(&env).unproven_since, None);
+}
+
+/// 계획 168: 다른 노드가 승인받은 TPM은 승인하지 않는다. 기능을 모르는 노드(위트니스 포함)가 있으면 승인·CA 설정을 받지 않는다.
+#[tokio::test]
+async fn a_tpm_serves_one_node_and_old_nodes_block_approval() {
+    let (env, admin, ticker, base) = setup("audit").await;
+    let tpm = Tpm::new();
+    enroll(&env, &ticker, &tpm, base).await;
+    let mut twin: orbivisor_types::host_trust::NodeTrust =
+        orbivisor_types::resource::Resource::new("twin", NodeTrustSpec::default());
+    twin.spec.approved = Some(orbivisor_types::host_trust::TrustApproval {
+        ak_public: public_key_pem(Tpm::new().key.public_key().as_ref()),
+        pcrs: pcrs(None),
+        approved_at: 1,
+        approved_by: "admin".into(),
+        ek: trust(&env).proven.map(|p| p.ek),
+    });
+    env.cluster.create(&twin).await.unwrap();
+    let (status, err) = approve(&admin, true).await;
+    assert_eq!(
+        (status, &err["code"]),
+        (StatusCode::CONFLICT, &json!("tpm_in_use")),
+        "{err}"
+    );
+    env.cluster
+        .delete::<NodeTrustSpec>(twin.id, None)
+        .await
+        .unwrap();
+
+    let mut witness: orbivisor_types::node::Node = orbivisor_types::resource::Resource::new(
+        "witness",
+        env.cluster.get::<NodeSpec>(env.node).unwrap().unwrap().spec,
+    );
+    witness.spec.witness = true;
+    env.cluster.create(&witness).await.unwrap();
+    let (status, err) = approve(&admin, true).await;
+    assert_eq!(
+        (status, &err["code"]),
+        (StatusCode::CONFLICT, &json!("feature_unavailable")),
+        "{err}"
+    );
+    env.cluster
+        .delete::<NodeSpec>(witness.id, None)
+        .await
+        .unwrap();
+    let (status, view) = approve(&admin, true).await;
+    assert_eq!(status, StatusCode::OK, "{view}");
 }
