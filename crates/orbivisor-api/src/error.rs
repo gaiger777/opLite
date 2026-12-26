@@ -198,6 +198,11 @@ impl From<ClusterError> for ApiError {
                 }));
                 e
             }
+            e @ ClusterError::SecretsLocked => ApiError::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "secrets_locked",
+                e.to_string(),
+            ),
             other => ApiError::internal(other),
         }
     }

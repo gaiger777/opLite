@@ -54,6 +54,25 @@ pub struct ClusterSpec {
     /// 시작·자동 배치·예약 작업을 하지 않는다 — 관리자가 확인(`restore-confirm`)하면 지운다. 없으면 쓰지 않는다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub restore_hold: Option<RestoreHold>,
+    /// 저장된 비밀을 잠그는 키의 id들(계획 172). 없으면 잠그지 않는 클러스터다. 위트니스까지 모든 노드가 기능
+    /// `sealed-secrets`를 알릴 때만 쓴다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secrets: Option<SecretKeys>,
+}
+
+/// 저장된 비밀을 잠그는 키의 id들. 키 자체는 노드의 키 고리(`{data_dir}/keys`)에만 있다.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SecretKeys {
+    /// 새로 쓰는 비밀을 잠그는 키. 없으면 아직 켜는 중이다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current: Option<String>,
+    /// 노드들이 나눠 갖는 중인 키. 모두 가지면 `current`가 된다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<String>,
+    /// 물러난 키(id → 물러난 때, unix 초). 이 키로 잠근 기록이 없어지면 지운다.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub retired: BTreeMap<String, u64>,
 }
 
 impl ClusterSpec {
@@ -138,6 +157,7 @@ impl fmt::Debug for ClusterSpec {
             .field("ca_rotation", &self.ca_rotation)
             .field("ovn_ca", &self.ovn_ca)
             .field("restore_hold", &self.restore_hold)
+            .field("secrets", &self.secrets)
             .finish()
     }
 }

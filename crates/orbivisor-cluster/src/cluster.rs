@@ -9,10 +9,12 @@ use futures_util::stream::BoxStream;
 use openraft::error::{CheckIsLeaderError, ClientWriteError, RaftError};
 use openraft::{Raft, RaftMetrics, RaftNetworkFactory};
 use orbivisor_types::cluster::ClusterStatus;
+use orbivisor_types::disk_key::KekLookup;
 use orbivisor_types::ha_check::CheckReport;
 use orbivisor_types::placement::LoadSummary;
 use orbivisor_types::resource::{Kind, Resource, ResourceSpec};
 use redb::Database;
+use serde_json::Value;
 use uuid::Uuid;
 
 use crate::change::ChangeContext;
@@ -113,6 +115,11 @@ pub enum ClusterError {
     Io(#[from] std::io::Error),
     #[error("resource encoding: {0}")]
     Encoding(#[from] serde_json::Error),
+    /// 비밀이 든 기록인데 이 노드에 그 비밀을 잠그거나 풀 키가 없다(계획 172).
+    #[error(
+        "this node does not have the key of the stored secrets yet; use another node or try again"
+    )]
+    SecretsLocked,
 }
 
 impl From<RaftError<NodeId, ClientWriteError<NodeId, OrbNode>>> for ClusterError {
@@ -167,6 +174,8 @@ pub struct Cluster {
     elect_held: std::sync::atomic::AtomicBool,
     /// 저장소 디렉터리(메모리 저장소면 None). 돌아오는 중 표시를 본다([`Cluster::failover_view`]).
     data_dir: Option<PathBuf>,
+    /// 저장된 비밀을 잠그고 푸는 키(계획 172)
+    pub(crate) secret_keys: Arc<dyn KekLookup>,
 }
 
 /// 노드의 부하 요약과 보낸 정도. `seq`는 `set_lease_load`마다 오르고, `sent`는 리더가 받은 마지막 `seq`다.
@@ -413,6 +422,7 @@ impl Cluster {
             lease_load: Default::default(),
             elect_held: std::sync::atomic::AtomicBool::new(!config.raft.enable_elect),
             data_dir: (!config.in_memory).then(|| config.data_dir.clone()),
+            secret_keys: Arc::new(crate::secrets::NoKeys),
         }
     }
 
@@ -716,6 +726,12 @@ impl Cluster {
         if let Some(id) = crate::change::take_reused_id(S::KIND) {
             resource.id = id;
         }
+        self.seal(
+            S::KIND,
+            resource.id,
+            &mut resource.spec,
+            &mut resource.status,
+        )?;
         self.write(Command::Create {
             kind: S::KIND,
             resource,
@@ -730,12 +746,14 @@ impl Cluster {
         labels: BTreeMap<String, String>,
         spec: &S,
     ) -> Result<u64, ClusterError> {
+        let mut spec = serde_json::to_value(spec)?;
+        self.seal(S::KIND, id, &mut spec, &mut Value::Null)?;
         self.write(Command::UpdateSpec {
             kind: S::KIND,
             id,
             expected_revision,
             labels,
-            spec: serde_json::to_value(spec)?,
+            spec,
         })
         .await
     }
@@ -745,10 +763,12 @@ impl Cluster {
         id: Uuid,
         status: &S::Status,
     ) -> Result<u64, ClusterError> {
+        let mut status = serde_json::to_value(status)?;
+        self.seal(S::KIND, id, &mut Value::Null, &mut status)?;
         self.write(Command::UpdateStatus {
             kind: S::KIND,
             id,
-            status: serde_json::to_value(status)?,
+            status,
         })
         .await
     }
@@ -761,11 +781,13 @@ impl Cluster {
         expected_revision: u64,
         status: &S::Status,
     ) -> Result<u64, ClusterError> {
+        let mut status = serde_json::to_value(status)?;
+        self.seal(S::KIND, id, &mut Value::Null, &mut status)?;
         self.write(Command::UpdateStatusIf {
             kind: S::KIND,
             id,
             expected_revision,
-            status: serde_json::to_value(status)?,
+            status,
         })
         .await
     }
@@ -1573,7 +1595,7 @@ impl Cluster {
     /// 최신 값이 필요하면 먼저 `read_barrier`를 부른다.
     pub fn get<S: ResourceSpec>(&self, id: Uuid) -> Result<Option<Typed<S>>, ClusterError> {
         get_object(self.store.db(), S::KIND, id)?
-            .map(from_raw)
+            .map(|r| self.opened(r))
             .transpose()
     }
 
@@ -1600,14 +1622,17 @@ impl Cluster {
         name: &str,
     ) -> Result<Option<Typed<S>>, ClusterError> {
         get_object_by_name(self.store.db(), S::KIND, name)?
-            .map(from_raw)
+            .map(|r| self.opened(r))
             .transpose()
     }
 
     /// 한 종류의 리소스 전체와 그 목록의 revision. `watch(revision)`으로 이어서 구독한다.
     pub fn list<S: ResourceSpec>(&self) -> Result<(u64, Vec<Typed<S>>), ClusterError> {
         let (revision, raw) = list_objects(self.store.db(), S::KIND)?;
-        let items = raw.into_iter().map(from_raw).collect::<Result<_, _>>()?;
+        let items = raw
+            .into_iter()
+            .map(|r| self.opened(r))
+            .collect::<Result<_, _>>()?;
         Ok((revision, items))
     }
 
@@ -2013,7 +2038,7 @@ fn to_raw<S: ResourceSpec>(r: &Typed<S>) -> Result<RawResource, serde_json::Erro
     })
 }
 
-fn from_raw<S: ResourceSpec>(r: RawResource) -> Result<Typed<S>, ClusterError> {
+pub(crate) fn from_raw<S: ResourceSpec>(r: RawResource) -> Result<Typed<S>, ClusterError> {
     Ok(Resource {
         id: r.id,
         name: r.name,

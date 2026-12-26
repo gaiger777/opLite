@@ -19,6 +19,7 @@ pub mod recover;
 mod replica;
 pub mod restore;
 mod roles;
+mod secrets;
 mod state_machine;
 pub mod store;
 pub mod twonode;

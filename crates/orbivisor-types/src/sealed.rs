@@ -75,6 +75,11 @@ pub fn has_secrets(kind: Kind) -> bool {
     !fields(kind).is_empty()
 }
 
+/// 이 종류의 비밀이 status에 있는지(나머지는 spec에 있다)
+pub fn in_status(kind: Kind) -> bool {
+    kind == Kind::Certificate
+}
+
 /// 값이 잠근 꼴인지(풀리는지는 모른다)
 pub fn is_sealed(value: &str) -> bool {
     parse(value).is_some()
@@ -371,6 +376,7 @@ mod tests {
         let id = Uuid::from_u128(7);
         for (kind, spec, status) in samples() {
             assert!(has_secrets(kind));
+            assert_eq!(in_status(kind), status.to_string().contains("MARK"));
             assert_eq!(
                 keys_used(kind, &spec, &status),
                 BTreeSet::from([String::new()])
