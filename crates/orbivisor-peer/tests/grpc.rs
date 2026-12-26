@@ -4373,3 +4373,88 @@ async fn restore_hold_refuses_raft_rpcs_from_non_members() {
         .await
         .unwrap();
 }
+
+struct OneKey;
+
+#[async_trait::async_trait]
+impl orbivisor_peer::KekSource for OneKey {
+    async fn kek(&self, kek_id: &str) -> Option<[u8; 32]> {
+        (kek_id == "kek-1").then_some([7; 32])
+    }
+}
+
+/// 디스크 키와 저장된 비밀의 키(계획 172)는 VM을 돌리는 멤버에게만 준다: 위트니스, 노드 기록이 없는 멤버(합류를 마치지 않음), 멤버십
+/// 없는 노드에게 묻는 요청, 복구 보류 중 Raft 멤버십 밖의 노드는 거절한다.
+#[tokio::test]
+async fn keys_go_only_to_registered_members_that_are_not_witnesses() {
+    let ca = ClusterCa::generate("test").unwrap();
+    let root = TempDir::new().unwrap();
+    let from = Node::start_serving(&ca, &root, |s| s.with_keks(Arc::new(OneKey))).await;
+    let ask = |peers: Arc<Peers>| {
+        let (id, addr) = (from.id(), from.addr.clone());
+        async move { peers.kek_fetch(id, &addr, "kek-1", WAIT).await }
+    };
+    let refused = |r: Result<Option<[u8; 32]>, tonic::Status>| {
+        let err = r.unwrap_err();
+        assert_eq!(err.code(), tonic::Code::PermissionDenied, "{err:?}");
+    };
+    let nodes = [
+        Node::start(&ca, &root).await,
+        Node::start(&ca, &root).await,
+        Node::start(&ca, &root).await,
+    ];
+    let [member, witness, observer] = &nodes;
+    // 멤버십이 아직 없는 노드는 다른 RPC를 받아도 키는 주지 않는다.
+    refused(ask(member.peers.clone()).await);
+
+    from.cluster
+        .initialize(BTreeMap::from([(from.id(), OrbNode::single(&from.addr))]))
+        .await
+        .unwrap();
+    for n in [member, witness] {
+        from.cluster
+            .request(LeaderRequest::AddLearner {
+                id: n.id(),
+                addr: n.addr.clone(),
+                addrs: vec![],
+            })
+            .await
+            .unwrap();
+    }
+    set_observers(&from, &[(observer.id(), observer.addr.clone())]).await;
+    refused(ask(member.peers.clone()).await);
+    for (name, n) in [("m", member), ("w", witness), ("o", observer)] {
+        let mut r: Resource<NodeSpec, NodeStatus> = Resource::new(
+            name,
+            serde_json::from_value(
+                serde_json::json!({ "address": n.addr, "witness": name == "w" }),
+            )
+            .unwrap(),
+        );
+        r.id = n.id().0;
+        from.cluster.create(&r).await.unwrap();
+    }
+    assert_eq!(ask(member.peers.clone()).await.unwrap(), Some([7; 32]));
+    assert_eq!(ask(observer.peers.clone()).await.unwrap(), Some([7; 32]));
+    refused(ask(witness.peers.clone()).await);
+    let outsider = Node::start(&ca, &root).await;
+    refused(ask(outsider.peers.clone()).await);
+
+    let info = from.cluster.list::<ClusterSpec>().unwrap().1.remove(0);
+    let mut spec = info.spec.clone();
+    spec.restore_hold = Some(orbivisor_types::cluster::RestoreHold {
+        file: "x.osb".into(),
+        created_at: 1,
+        restored_at: 2,
+        as_node: None,
+        audited: false,
+        started: vec![],
+        running_on: Default::default(),
+    });
+    from.cluster
+        .update_spec(info.id, None, info.labels.clone(), &spec)
+        .await
+        .unwrap();
+    refused(ask(observer.peers.clone()).await);
+    assert_eq!(ask(member.peers.clone()).await.unwrap(), Some([7; 32]));
+}

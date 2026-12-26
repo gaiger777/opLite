@@ -472,6 +472,22 @@ impl PeerService {
         }
         Ok(id)
     }
+
+    /// 디스크 키와 저장된 비밀의 키(계획 172)를 줄 노드: 노드 기록이 있는 지금 멤버이고 위트니스가 아니다. 멤버십이 아직 없을 때 합류
+    /// 목록으로 받아 주는 노드와, 복구 보류 중 Raft 멤버십 밖의 노드에게는 주지 않는다.
+    fn authorize_keys<T>(&self, req: &Request<T>) -> Result<NodeId, Status> {
+        let id = self.authorize_raft(req)?;
+        let node = self
+            .cluster
+            .get::<orbivisor_types::node::NodeSpec>(id.0)
+            .map_err(|e| Status::unavailable(e.to_string()))?;
+        if self.cluster.members().contains(id) && node.is_some_and(|n| !n.spec.witness) {
+            return Ok(id);
+        }
+        Err(Status::permission_denied(format!(
+            "node {id} does not run VMs in this cluster; it gets no keys"
+        )))
+    }
 }
 
 #[tonic::async_trait]
@@ -923,7 +939,7 @@ impl Peer for PeerService {
         &self,
         req: Request<KekFetchRequest>,
     ) -> Result<Response<KekFetchReply>, Status> {
-        self.authorize(&req)?;
+        self.authorize_keys(&req)?;
         let source = self
             .keks
             .clone()
