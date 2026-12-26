@@ -1498,7 +1498,7 @@ graph LR
   같은 몸 — 같은 검사·`pending`) → `waiting`·`last_action`을 바뀔 때만 쓴다. 꺼진 중앙의 "꺼진 지 얼마"는 메모리 표라 리더가 바뀌면 다시 센다.
   Task 실패는 `OvnError::failure_code()`로 코드(`sdn_unsupported_host`·`sdn_foreign_ovn`·`sdn_release_mismatch`·`sdn_no_ovn_packages` — 영구,
   `package_install_failed` — 일시)가 되고, 드라이버 `check` 단계가 firewalld를 읽어 경고 줄만 남긴다(바꾸지 않음). 켜는 길은 `cluster init`
-  (소켓 `/v1/init`의 `sdn: true` → `bootstrap::create_cluster`가 순수 `sdn_init_blocker`로 보고 첫 `ClusterSpec`에 OVN CA, 이어 `Sdn{lockdown, auto}`)과
+  (소켓 `/v1/init`의 `sdn: true` → `bootstrap::create_cluster`가 순수 `sdn_init_blocker`로 보고 `Sdn{lockdown, auto}`를 만든다)과
   `PUT /sdn/auto`(`?dry_run=true` 미리 보기), 끄는 길은 `DELETE /sdn/auto`(손 관리로)·`DELETE /sdn`(준비 전만)이다. 모두 기능 `sdn-builtin` 뒤(§14),
   경보 조건 `sdn_auto_failed`(§12.5)와 기본 안전 규칙 `default-sdn-auto-failed`.
 - **없는 것.** 부하 분산·QoS·단순 → SDN 옮기기·SB RBAC·OVN 알림은 계획 67이다(라우팅·보안 그룹은 §11.5). EVPN/BGP/FRR은
@@ -1955,7 +1955,7 @@ graph LR
 | 백업 저장소(계획 68) | 노드에서 AES-256-GCM(HKDF로 나눈 키, HMAC 청크 id, 결정적 nonce, 매니페스트 HMAC 인증), 주 키는 Raft에(API·watch·감사·`Debug`에서 뺌), 복구 키·저장소 안 argon2id escrow, S3는 rustls + SigV4(인증서 검증 실패는 다시 하지 않음), `backup-serve` 소켓 0600·설정은 표준 입력 | §10.3 |
 
 **저장된 비밀은 암호화하지 않는다.** LDAP `bind_password`, OIDC `client_secret`, IPMI/Redfish 비밀번호, SMTP 비밀번호,
-webhook 토큰, TOTP 비밀, 백업 저장소의 암호화 주 키와 S3 비밀 키(계획 68), ACME 계정 키·EAB·DNS 비밀·공유 인증서 키(계획 73), OVN CA 키가 Raft(redb)에 평문으로 있다. 클러스터 CA 개인 키는 복구 코드로 잠근다(계획 171. 교체하지 않은 옛 클러스터는 아직 평문). API 응답·watch·설정 기록·`Debug` 출력에서만 숨긴다
+webhook 토큰, TOTP 비밀, 백업 저장소의 암호화 주 키와 S3 비밀 키(계획 68), ACME 계정 키·EAB·DNS 비밀·공유 인증서 키(계획 73)가 Raft(redb)에 평문으로 있다. 클러스터 CA 개인 키는 복구 코드로 잠근다(계획 171. 교체하지 않은 옛 클러스터는 아직 평문). API 응답·watch·설정 기록·`Debug` 출력에서만 숨긴다
 (`crates/orbivisor-types/src/` 아래 `realm.rs:59,111`, `fence.rs:92,123`, `alert.rs:764`, `two_factor.rs:133`, `cluster.rs:23`).
 보호는 0700 데이터 디렉터리뿐이다(계획 62 설계도 그렇게 적었다). 그래서 노드 하나의 `cluster.redb`를 얻으면
 이 비밀들을 읽는다(CA 키를 잠그지 않은 클러스터면 노드 인증서도 만들 수 있다). 2단계 인증 복구 코드와 API 토큰·세션·합류 토큰은 해시, 패스키는 공개 키만, cloud-init

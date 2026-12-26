@@ -258,8 +258,8 @@ fn nb_endpoint(ip: &str) -> Endpoint {
     }
 }
 
-/// 이 노드의 OVN TLS(`/etc/orbivisor/ovn` — CA 묶음과 OVN 인증서)로 붙는다. 노드 인증서(클러스터 CA)는 OVN CA로 옮긴 뒤
-/// 중앙이 받지 않는다(계획 79 리뷰 2).
+/// 이 노드의 OVN TLS(`/etc/orbivisor/ovn` — 믿는 인증서 묶음과 OVN 인증서)로 붙는다. 노드 신원 인증서는 중앙이 받지
+/// 않는다(계획 173).
 fn client_tls(_d: &Daemon) -> Transport {
     Transport::Tls(OvsdbTls::from_dir(std::path::Path::new("/etc/orbivisor/ovn")).unwrap())
 }
@@ -390,8 +390,7 @@ async fn orbivisord_sets_up_ovn() {
     assert_eq!(mode("/etc/orbivisor/ovn"), 0o700);
     assert_eq!(mode("/etc/orbivisor/ovn/node.key"), 0o600);
 
-    // OVN TLS: 이 노드의 OVN 인증서만 붙는다. 혼자인 노드는 OVN CA가 생기면(리더의 청소 틱) 곧바로 OVN CA로만 옮기고, 그 뒤
-    // 노드 신원 인증서(클러스터 CA)로는 붙지 못한다.
+    // OVN TLS: 이 노드의 OVN 인증서만 붙는다. 노드 신원 인증서(클러스터 CA)로는 붙지 못한다.
     let pki = d.data_dir().join("pki");
     let identity = (
         pki.join("node.key").display().to_string(),

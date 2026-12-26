@@ -22781,6 +22781,11 @@ export interface components {
                     /** @default false */
                     online: boolean;
                     /**
+                     * @description 이 노드의 OVN 인증서(계획 173): 지금 것과 갈 때의 다음 것. SDN이 있고 모든 노드가 `ovn-pins`를 알릴 때만 쓴다. OVN 판을
+                     *     잠깐 읽지 못해도 지워지지 않게 `sdn`과 따로 둔다. 옛 노드는 무시한다.
+                     */
+                    ovn_pins?: components["schemas"]["OvnPin"][];
+                    /**
                      * @description 이 노드가 쓸 수 있는 스토리지 풀(풀 이름 → 상태). 노드가 주기적으로 기록한다.
                      * @default {}
                      */
@@ -26934,6 +26939,11 @@ export interface components {
             /** @default false */
             online: boolean;
             /**
+             * @description 이 노드의 OVN 인증서(계획 173): 지금 것과 갈 때의 다음 것. SDN이 있고 모든 노드가 `ovn-pins`를 알릴 때만 쓴다. OVN 판을
+             *     잠깐 읽지 못해도 지워지지 않게 `sdn`과 따로 둔다. 옛 노드는 무시한다.
+             */
+            ovn_pins?: components["schemas"]["OvnPin"][];
+            /**
              * @description 이 노드가 쓸 수 있는 스토리지 풀(풀 이름 → 상태). 노드가 주기적으로 기록한다.
              * @default {}
              */
@@ -27629,16 +27639,34 @@ export interface components {
                 [key: string]: components["schemas"]["NodeOvercommit"];
             };
         };
+        /** @description 노드가 올리는 OVN 인증서 하나(`NodeStatus.ovn_pins`) */
+        OvnPin: {
+            /** @description 스스로 서명한 OVN 인증서 */
+            cert_pem: string;
+            /** @description 보증한 노드 인증서(클러스터 CA가 냈다) */
+            node_cert_pem: string;
+            /** @description 노드 키로 한 서명: 클러스터 id, 노드 id, OVN 인증서 */
+            sig: string;
+        };
         /**
          * @description 노드 OVN TLS가 무엇을 믿고 무엇을 내미는지(`NodeSdn.ovn_tls`). 클러스터 CA로 돌던 OVN을 OVN 전용 CA로 끊김 없이 옮기는
          *     단계를 노드들이 서로 보고 정한다([`ovn_tls_plan`]).
          */
         OvnTlsState: {
+            /** @description 고정한 인증서를 내밀면 그 짧은 지문 */
+            cert?: string;
             /**
              * @description 내미는 인증서를 OVN CA가 냈다(아니면 클러스터 CA — 옮기기 전).
              * @default false
              */
             cert_from_ovn_ca: boolean;
+            /**
+             * Format: int64
+             * @description 내미는 고정한 인증서가 끝나는 때(유닉스 초)
+             */
+            expires_at?: number;
+            /** @description 믿는 고정한 인증서들의 짧은 지문(계획 173 — DER SHA-256의 앞 16글자) */
+            trusts?: string[];
             /**
              * @description 믿는 CA 묶음에 클러스터 CA가 있다(옮기는 동안, 또는 OVN CA가 아직 없을 때).
              * @default false
@@ -31675,6 +31703,11 @@ export interface components {
                 memory_mib: number;
                 /** @default false */
                 online: boolean;
+                /**
+                 * @description 이 노드의 OVN 인증서(계획 173): 지금 것과 갈 때의 다음 것. SDN이 있고 모든 노드가 `ovn-pins`를 알릴 때만 쓴다. OVN 판을
+                 *     잠깐 읽지 못해도 지워지지 않게 `sdn`과 따로 둔다. 옛 노드는 무시한다.
+                 */
+                ovn_pins?: components["schemas"]["OvnPin"][];
                 /**
                  * @description 이 노드가 쓸 수 있는 스토리지 풀(풀 이름 → 상태). 노드가 주기적으로 기록한다.
                  * @default {}

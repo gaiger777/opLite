@@ -37,10 +37,11 @@ use orbivisor_types::node::{
     GUEST_TOOLS, GUEST_TOOLS_INJECT, GUEST_TOOLS_RERUN, HA_FLAP, HA_LIVE_ENABLE, HARDENED_VM,
     HARDWARE_HEALTH, HOST_RESERVE, HOST_TRUST, IMAGE_LIBRARY, KERNEL_IPAM, LB_AUTOSCALE,
     LICENSE_KEYS, LIVE_NIC_IP, LOCKDOWN, LOGIN_POLICY, METRICS_STREAM, MIGRATE_MACHINE_PIN,
-    NETWORK_ZONES, NIC_ALLOWED_ADDRESSES, NIC_MULTIQUEUE, NODE_LOGS, OVN_CA, PDU_FENCE, PDU_POWER,
-    POOL_IMPORT_FILES, POWER_METRICS, RECOVERY_CHECK, RESTORE_RUNNING_ON, ROUTER_POLICIES,
-    RULE_BUILDER, SDN_BUILTIN, SEALED_SECRETS, SECURITY_ADVISORIES, SHARED_DISKS, SINGLE_VOTER,
-    SPACES_ONLY, STATE_BACKUP, UPDATE_BUNDLES, USAGE_ENERGY, VM_BATCH, VM_SERIAL_LOG, VOLUME_WIPE,
+    NETWORK_ZONES, NIC_ALLOWED_ADDRESSES, NIC_MULTIQUEUE, NODE_LOGS, OVN_CA, OVN_PINS, PDU_FENCE,
+    PDU_POWER, POOL_IMPORT_FILES, POWER_METRICS, RECOVERY_CHECK, RESTORE_RUNNING_ON,
+    ROUTER_POLICIES, RULE_BUILDER, SDN_BUILTIN, SEALED_SECRETS, SECURITY_ADVISORIES, SHARED_DISKS,
+    SINGLE_VOTER, SPACES_ONLY, STATE_BACKUP, UPDATE_BUNDLES, USAGE_ENERGY, VM_BATCH, VM_SERIAL_LOG,
+    VOLUME_WIPE,
 };
 use serde_json::Value;
 
@@ -49,6 +50,8 @@ use serde_json::Value;
 const MIXED_CHECKED: &[&str] = &[
     ALERT_SAFETY,
     OVN_CA,
+    // 계획 173: OVN 인증서를 고정하지 않고 OVN CA를 그대로 둔다
+    OVN_PINS,
     CAPACITY_FORECAST,
     FOLDER_WORKSPACES,
     RULE_BUILDER,
@@ -719,6 +722,16 @@ async fn rolling_upgrade_from_the_previous_build() {
     );
     let alert_safety_is_new = new.contains(&ALERT_SAFETY);
     let ovn_ca_is_new = new.contains(&OVN_CA);
+    let ovn_pins_is_new = new.contains(&OVN_PINS);
+    // 앞 판의 리더는 청소 틱에 OVN CA를 만든다. 섞인 판에서 그대로인지 보려면 먼저 있어야 한다.
+    if ovn_pins_is_new && !ovn_ca_is_new {
+        wait_for("the OVN CA of the old build", SLOW, || async {
+            let view = nodes[0].ctl_json(&["cluster", "status"]).await;
+            view["ovn_ca_fingerprint"].is_string()
+        })
+        .await;
+    }
+    let old_ovn_ca = nodes[0].ctl_json(&["cluster", "status"]).await["ovn_ca_fingerprint"].clone();
     let forecast_is_new = new.contains(&CAPACITY_FORECAST);
     let workspaces_is_new = new.contains(&FOLDER_WORKSPACES);
     let rule_builder_is_new = new.contains(&RULE_BUILDER);
@@ -1060,6 +1073,12 @@ async fn rolling_upgrade_from_the_previous_build() {
             tokio::time::sleep(Duration::from_secs(11)).await;
             let view = nodes[i].ctl_json(&["cluster", "status"]).await;
             assert!(view.get("ovn_ca_fingerprint").is_none(), "{step}: {view}");
+        }
+        if i + 1 < nodes.len() && ovn_pins_is_new && !ovn_ca_is_new {
+            // 섞인 판: 옛 노드의 OVN은 OVN CA의 인증서를 쓰므로 리더가 지우지 않는다(계획 173).
+            tokio::time::sleep(Duration::from_secs(11)).await;
+            let view = nodes[i].ctl_json(&["cluster", "status"]).await;
+            assert_eq!(view["ovn_ca_fingerprint"], old_ovn_ca, "{step}: {view}");
         }
         if i + 1 < nodes.len() && forecast_is_new {
             // 섞인 판: 옛 노드가 할당 기록을 남기지 않으므로 새 노드도 용량 예측을 409 `cluster_upgrading`으로 거절한다(계획 81).
@@ -1972,13 +1991,11 @@ async fn rolling_upgrade_from_the_previous_build() {
             );
         }
     }
-    // 모두 새 판: 리더가 OVN 전용 CA를 만든다(클러스터 CA와 다르다).
-    wait_for("the OVN CA", SLOW, || async {
-        nodes[0].ctl_json(&["cluster", "status"]).await["ovn_ca_fingerprint"].is_string()
+    // 모두 새 판: OVN을 쓰는 노드가 없으므로 리더가 OVN 전용 CA를 지운다(계획 173).
+    wait_for("the OVN CA to go away", SLOW, || async {
+        nodes[0].ctl_json(&["cluster", "status"]).await["ovn_ca_fingerprint"].is_null()
     })
     .await;
-    let view = nodes[1].ctl_json(&["cluster", "status"]).await;
-    assert_ne!(view["ovn_ca_fingerprint"], view["ca_fingerprint"], "{view}");
     // 업그레이드로 처음 이 판이 되면 기본 안전 규칙이 한 번 깔린다(앞 판이 이미 알았으면 그때 깔려 있다).
     let mut want: Vec<String> = default_safety_rules()
         .into_iter()

@@ -407,7 +407,7 @@ main → 이 커밋"이다 — 커밋 여럿을 건너뛰는 업그레이드는 
 - 단계마다: 켜진 모든 노드로 읽기·쓰기(VM 만들기·지우기), 앞 판 자료의 `id`·`spec`과 토큰 그대로, 리더를 멈추면 다른 노드가 리더.
 - 섞인 판: 새 기능에 `alert-safety`(대상 없는 경보 규칙)가 있으면 새 노드에서 409 `cluster_upgrading`, 옛 노드는 "give 1-16 targets, not 0"
   으로 거절(단언), 경보 평가 한 번(7초) 뒤에도 기본 안전 규칙이 깔리지 않음. `ovn-ca`가 새 기능이면 리더 청소 틱(10초) 뒤에도 OVN 전용 CA가
-  없음(`cluster status`에 `ovn_ca_fingerprint` 없음), 모두 바꾼 뒤에는 생기고 클러스터 CA와 다름.
+  없음(`cluster status`에 `ovn_ca_fingerprint` 없음). `ovn-pins`가 새 기능이면 섞인 동안 그 CA가 그대로이고, 모두 바꾼 뒤에는 없어짐.
 - 모두 바꾼 뒤: 모든 노드가 이 빌드의 기능을 다 알리고, 기본 안전 규칙이 깔려 있으며, 대상 없는 규칙·기본 규칙 대상 붙이기·백업 잠금 정책이 된다.
 - 되돌리기: 계획 79 판부터는 데이터 디렉터리에 데이터 형식 번호(`{data_dir}/data-format`, 지금 1)를 적고, 더 큰 번호가 적힌 디렉터리를
   "was last used by a newer orbivisord (data format N, this build reads up to M); downgrading is not supported … delete

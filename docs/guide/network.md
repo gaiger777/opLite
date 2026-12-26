@@ -625,20 +625,24 @@ ML2/OVN이 하는 자리(OVN에 원하는 상태를 쓰는 관리 시스템)를 
   0750·파일 0640이다(Debian은 root 0700·0600). 노드 SDN 에이전트가 이 권한도 맞춘다. OVS가 다른 그룹으로 돌면(DPDK 꾸러미의
   `openvswitch:hugetlbfs`처럼 다른 서비스와 함께 쓰는 그룹) 키를 열지 않고 오류로 알린다 — `OVS_USER_ID="openvswitch:openvswitch"`로
   바꾸고 openvswitch를 다시 켠다.
-- **OVN TLS는 노드 신원이 아니고 따로 된 CA를 쓴다(계획 79 리뷰 1·2).** `/etc/orbivisor/ovn/`의 `ca.crt`는 OVN이 믿는 CA 묶음,
-  `node.crt`·`node.key`는 이 노드의 OVN 인증서(CN은 노드 id — SB 잠금의 chassis 이름, OU `orbivisor-ovn`)다. 클러스터마다 **OVN 전용
-  CA**가 따로 있다(키는 클러스터 CA처럼 Raft에, 모든 노드가 기능 `ovn-ca`를 알리면 리더가 한 번 만든다 — `orbivisorctl cluster status`의
-  `ovn_ca_fingerprint`). OVN 인증서는 그 CA로만 내고 OVSDB·ovn-controller는 그 CA만 믿는다. 노드 간 통신·QEMU 마이그레이션·NBD는
-  클러스터 CA만 믿으므로, OVS 사용자가 읽는 OVN 키로는 그쪽에 붙지도, 그쪽 서버인 척하지도 못한다. Orbivisor 자신이 중앙에 붙을 때도
-  OVN CA로 그 자리에서 낸 인증서를 쓴다.
-- **클러스터 CA로 돌던 SDN의 옮기기.** 계획 79 전·리뷰 1 판의 OVN은 클러스터 CA 인증서를 쓴다. 판을 올리면 SDN 에이전트(1분마다)가
-  노드들이 서로 알린 단계(`node get`의 `status.sdn.ovn_tls`)를 보고 끊김 없이 옮긴다: ① OVN CA가 생기면 모든 노드가 두 CA를 함께 믿고,
-  ② OVN이 깔린 다른 노드가 모두 OVN CA를 믿는다고 알리면 OVN CA 인증서로 바꾸고, ③ 모두 바꿨다고 알리면 클러스터 CA를 믿지 않는다.
-  중앙과 chassis의 차례는 따로 없다 — 어느 단계에서도 양쪽이 서로를 믿는다. 알리지 않은 노드(꺼진 노드, 옛 판)가 있으면 그 자리에서
-  멈춘다(끊기는 쪽을 고르지 않는다). 새로 OVN을 까는 노드는 곧바로 OVN CA 인증서를 받고, 다른 노드는 그 노드가 알릴 때까지 클러스터
-  CA를 다시 믿는다. 옮기는 동안(②까지)은 클러스터 CA가 낸 OVN 인증서가 남아 있다 — 이것은 peer 서버가 OU로 거절하지만, 같은 CA를 믿는
-  QEMU·peer 클라이언트에는 구별되지 않으므로 옮기기가 끝나야(③) 분리가 완전하다. 파일은 임시 파일에 모드·그룹까지 맞춘 뒤 이름을 바꾸고
-  (CA 묶음 → 인증서 → 키), SDN Task와 에이전트는 한 프로세스 안 잠금으로 차례로 쓴다.
+- **OVN 인증서는 노드끼리 서로 고정한다(계획 173).** `/etc/orbivisor/ovn/`의 `node.crt`·`node.key`는 이 노드가 **스스로 서명한** OVN
+  인증서(CN은 노드 id — SB 잠금의 chassis 이름, OU `orbivisor-ovn`)이고, `ca.crt`는 믿는 노드들의 인증서를 모은 묶음이다. 인증서를 내는
+  CA가 없으므로 빼앗을 키도 없다. 노드는 자기 인증서를 노드 신원 키로 보증해 `status.ovn_pins`에 올리고, 다른 노드는 자기 디스크의 클러스터
+  CA로 그 보증을 확인한 것만 믿는다. Orbivisor 자신이 중앙에 붙을 때는 그 중앙이 올린 인증서와 바이트까지 같은지 본다. 노드 간 통신·QEMU
+  마이그레이션·NBD는 클러스터 CA만 믿으므로, OVS 사용자가 읽는 OVN 키로는 그쪽에 붙지 못한다.
+  - 인증서는 824일짜리이고 만료 30일 전이나 노드 인증서의 이름이 바뀌면 저절로 새로 만든다. 다른 노드가 새것을 믿는다고 알린 뒤에 바꾼다.
+  - 단계는 `orbivisorctl node get NAME -o json`의 `status.sdn.ovn_tls`에 보인다(`cert`는 내미는 것, `trusts`는 믿는 것들의 지문). 확인하지
+    못해 뺀 노드가 있으면 `status.sdn.error`가 이름과 까닭을 적는다.
+  - **OVN 키가 샌 것 같으면** 그 노드에서 `{data_dir}/pki/ovn.pem`을 지운다. 1분쯤 안에 새로 만들고 다른 노드는 옛것을 믿지 않는다.
+    그동안 그 노드의 OVN 제어 연결이 잠깐 끊길 수 있다(이미 만든 연결 규칙은 그대로다). 노드를 빼면 그 인증서도 곧바로 믿지 않는다.
+  - **막지 못하는 것:** 빼앗긴 노드는 **자기** 인증서로 여전히 붙는다. NB(6641)와 northd 포트(6645)는 역할로 나뉘지 않아 믿는 인증서면
+    쓸 수 있다(중앙의 주소 허용 목록이 줄일 뿐이다). 신원 키까지 빼앗긴 노드는 클러스터에서 뺀다. 묶음은 TLS 규격 때문에 OVN 노드 600대쯤이
+    한계다.
+- **앞 판에서 올리기.** 0.1.17까지는 클러스터에 저장한 OVN 전용 CA(그 전에는 클러스터 CA)가 OVN 인증서를 냈다. 모든 노드를 올리고 업그레이드가
+  끝나면 SDN 에이전트가 끊김 없이 옮긴다: ① 옛 CA와 다른 노드들의 인증서를 함께 믿고, ② OVN이 깔린 다른 노드가 모두 자기 것을 믿는다고 알리면
+  자기 인증서를 내밀고, ③ 모두 그렇게 했다고 알리면 옛 CA를 믿지 않는다. 그다음 리더가 저장된 OVN CA를 지운다(`cluster status`에서
+  `ovn_ca_fingerprint`가 사라진다). 꺼진 노드가 있으면 그 자리에서 기다린다. **옮긴 뒤에는 0.1.17 이하로 되돌리지 못한다.** 그 판에서 만든 상태
+  백업에는 OVN CA 키가 남아 있지만, 옮긴 뒤에는 아무도 그 CA를 믿지 않는다.
 - **옛 노드 키 사본.** 계획 79 전 판은 여기에 **노드 신원 키 사본**을 두었다. 에이전트는 SDN을 뗀 노드에서도, OVS 그룹을 거절하는
   노드에서도(거절보다 먼저) 그 사본을 지운다. **RHEL 계열에서 계획 79 전 판으로 SDN을 썼다면** 그 키가 OVS 사용자(와 그 그룹 —
   DPDK 꾸러미면 `hugetlbfs`)에게 열려 있었다. 노드 키를 새로 만드는 절차는 없으므로 그런 노드는 클러스터에서 빼고(`cluster
@@ -750,7 +754,7 @@ refresh_secs = 60             # 에이전트가 다시 맞추는 간격
 그리고 30초마다 깨어, 순수 판단(`orbivisor_types::sdn::auto::plan`)이 고른 일을 손 명령과 **같은 Task**(`sdn-init`·`sdn-central-add`·
 `sdn-central-remove`·`sdn-chassis-install` — 같은 검사·같은 409)로 만든다. 감사 로그는 `system`의 `sdn.auto` 줄이다.
 
-**새 클러스터는 켜진 채로.** `orbivisorctl cluster init`은 기본으로 SDN을 켠다 — 첫 노드에 `Sdn{lockdown: true, auto: 기본값}`과 OVN 전용 CA를
+**새 클러스터는 켜진 채로.** `orbivisorctl cluster init`은 기본으로 SDN을 켠다 — 첫 노드에 `Sdn{lockdown: true, auto: 기본값}`을
 같은 init에서 만들고, 자동 관리자가 곧 그 노드에 첫 중앙을 세운다. 출력 끝 줄이 결과를 말한다:
 
 ```bash
