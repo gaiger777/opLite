@@ -112,6 +112,16 @@ pub fn short_fingerprint(cert_pem: &str) -> Result<String, PkiError> {
     Ok(hex::encode(digest)[..SHORT_LEN].to_string())
 }
 
+/// CN이 노드 `node`인지. 읽지 못하면 거짓
+pub fn names_node(cert_pem: &str, node: Uuid) -> bool {
+    first_cert(cert_pem).is_ok_and(|der| {
+        x509_parser::parse_x509_certificate(&der).is_ok_and(|(_, cert)| {
+            let mut names = cert.subject().iter_common_name();
+            names.any(|n| n.as_str().ok() == Some(node.to_string().as_str()))
+        })
+    })
+}
+
 /// 스스로 서명한 인증서인지(고정하는 것은 그렇고, CA가 낸 것은 아니다)
 pub fn self_signed(cert_pem: &str) -> Result<bool, PkiError> {
     issued_by(cert_pem, cert_pem)

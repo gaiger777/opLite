@@ -576,7 +576,8 @@ pub fn ensure_ovn_tls(
     let (_, nodes) = cluster.list::<NodeSpec>().map_err(|e| e.to_string())?;
     // 고정한 인증서(계획 173). 이미 내밀고 있으면 다른 노드의 상태를 읽지 못해도 옛 길로 돌아가지 않는다.
     let pinned = match &have {
-        Some(h) => ovn_pin::self_signed(&h.cert_pem).map_err(|e| e.to_string())?,
+        // 읽지 못하는 인증서는 새로 쓴다.
+        Some(h) => ovn_pin::self_signed(&h.cert_pem).unwrap_or(false),
         None => false,
     };
     if pinned || crate::ovn_pins::enabled(cluster, &nodes).map_err(|e| e.to_string())? {
@@ -686,6 +687,14 @@ fn pinned_tls(
         pinned.then(|| short(&h.cert_pem)).transpose()
     };
     let has = |h: &TlsFiles, ca: &str| h.ca_pem.contains(ca.trim());
+    let issued = |h: &TlsFiles, ca: &str| ovn_pin::issued_by(&h.cert_pem, ca).unwrap_or(false);
+    // 앞서 다른 클러스터에 있었거나 깨진 파일은 없는 것과 같다.
+    let have = have.filter(|h| {
+        ovn_pin::names_node(&h.cert_pem, node)
+            && (issued(h, &h.cert_pem)
+                || issued(h, cas.cluster)
+                || cas.ovn.is_some_and(|ca| issued(h, ca)))
+    });
     let mine = match have {
         Some(h) => Some(OvnTlsState {
             trusts_ovn_ca: cas.ovn.is_some_and(|ca| has(h, ca)),
@@ -699,11 +708,13 @@ fn pinned_tls(
     let own = crate::ovn_pins::files(pki, node_tls, node, shown).map_err(text)?;
     let own_fp = short(&own.own.cert_pem)?;
     let next_fp = own.next.as_ref().map(|n| short(&n.cert_pem)).transpose()?;
+    // 내밀던 것이 이 노드가 올리는 것이 아니면(파일을 지워 새로 만들었다) 아무도 믿지 않게 되므로 기다리지 않는다.
+    let known = shown.is_none_or(|s| s == own_fp || Some(s) == next_fp.as_deref());
     let usable = match have {
-        Some(h) => {
+        Some(h) if known => {
             !ovn_pin::expires_within(&h.cert_pem, crate::ovn_pins::LAST_DAYS).map_err(text)?
         }
-        None => false,
+        _ => false,
     };
     let plan = ovn_pin_plan(&PinInput {
         mine: mine.as_ref(),
@@ -949,18 +960,19 @@ impl Run<'_> {
         self.stage("writing-tls").await;
         // 막 합류한 노드는 클러스터 정보가 아직 적용되지 않았을 수 있다 — 잠시 기다렸다 다시 본다.
         let mut tries = 0;
-        let state = loop {
+        loop {
             match ensure_ovn_tls(&self.ctx.cluster, self.host, self.me.id) {
                 Err(e) if e.contains("not known yet") && tries < 15 => {
                     tries += 1;
                     tokio::time::sleep(Duration::from_secs(2)).await;
                 }
-                other => break other?.1,
+                other => {
+                    other?;
+                    break;
+                }
             }
-        };
-        if let Some(cert) = &state.cert {
-            self.wait_trusted(cert).await?;
         }
+        self.wait_trusted().await?;
         if central {
             let units = self
                 .host
@@ -974,14 +986,18 @@ impl Run<'_> {
         Ok(())
     }
 
-    /// 켜진 중앙이 모두 이 노드의 고정한 인증서(짧은 지문 `cert`)를 믿는다고 알릴 때까지 기다린다(계획 173). 그 전에는 붙지
+    /// 켜진 중앙이 모두 이 노드가 내미는 고정한 인증서를 믿는다고 알릴 때까지 기다린다(계획 173). 그 전에는 붙지
     /// 못한다. 꺼진 중앙은 돌아와서 스스로 믿는다.
-    async fn wait_trusted(&self, cert: &str) -> Result<(), String> {
+    async fn wait_trusted(&self) -> Result<(), String> {
         let me = self.me.id;
         let deadline = tokio::time::Instant::now() + PIN_WAIT;
         loop {
             // 데몬의 되풀이보다 먼저 올린다.
             crate::ovn_pins::publish(&self.ctx.cluster, me, &self.host.paths().pki).await?;
+            let (_, state) = ensure_ovn_tls(&self.ctx.cluster, self.host, me)?;
+            let Some(cert) = state.cert else {
+                return Ok(());
+            };
             let (_, nodes) = self
                 .ctx
                 .cluster
@@ -993,7 +1009,7 @@ impl Run<'_> {
                 n.id != me
                     && n.status.online
                     && centrals.iter().any(|c| c.node == n.id)
-                    && !tls.is_some_and(|t| t.trusts.iter().any(|f| f == cert))
+                    && !tls.is_some_and(|t| t.trusts.contains(&cert))
             });
             let Some(central) = waits else {
                 return Ok(());

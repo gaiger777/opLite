@@ -128,11 +128,10 @@ fn waiting(info: &ClusterInfo, r: &CaRotation, next: &str, nodes: &[Node]) -> Ve
         CaStep::Reissue => Some(&r.new_ca_pem),
         CaStep::Abort => Some(&info.spec.ca_cert_pem),
     };
-    let signed = |n: &Node| {
-        left.is_none_or(|ca| {
-            let mut pins = n.status.ovn_pins.iter();
-            pins.all(|p| ovn_pin::check_pin(ca, info.id, n.id, p).is_ok())
-        })
+    let unsigned = |n: &Node| {
+        let ca = left?;
+        let mut pins = n.status.ovn_pins.iter();
+        pins.find_map(|p| ovn_pin::check_pin(ca, info.id, n.id, p).err())
     };
     let what = match step {
         CaStep::Trust => "has not trusted the new CA yet",
@@ -146,8 +145,11 @@ fn waiting(info: &ClusterInfo, r: &CaRotation, next: &str, nodes: &[Node]) -> Ve
                 return Some(format!("node {} is offline", n.name));
             }
             if done(n, step, next) {
-                return (!signed(n))
-                    .then(|| format!("node {} has not re-signed its OVN certificate yet", n.name));
+                let why = unsigned(n)?;
+                return Some(format!(
+                    "node {} has not re-signed its OVN certificate yet: {why}",
+                    n.name
+                ));
             }
             let why = n.status.ca.as_ref().and_then(|ca| ca.error.as_deref());
             Some(match why {

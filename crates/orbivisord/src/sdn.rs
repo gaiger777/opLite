@@ -418,14 +418,21 @@ impl Agent {
             .as_ref()
             .is_some_and(|p| p.node == self.node && other_task(Some(p)));
 
+        let ids = host.external_ids().await;
         let configured = matches!(
-            host.external_ids().await,
+            &ids,
             Ok(Some(ids)) if ids.get(orbivisor_driver::ovn::TAG_KEY).map(String::as_str) == Some(host.tag())
         );
         // OVN TLS(계획 79 리뷰 1·2): chassis·중앙이면 OVN CA 옮기기 단계까지 맞춘다(Task와는 프로세스 안 잠금으로 차례).
         // 아니어도(SDN을 뗀 노드) 옛 판이 둔 노드 신원 키 사본은 지운다.
         let mut ovn_tls = None;
-        if configured || mine.is_some() {
+        // OVS를 잠깐 읽지 못한 chassis도 단계를 이어 알린다. 알리지 않으면 다른 노드가 이 노드를 세지 않고 옛 CA를 버린다.
+        let was = ids.is_err()
+            && nodes.iter().flatten().any(|n| {
+                let sdn = n.status.sdn.as_ref().filter(|_| n.id == self.node);
+                sdn.is_some_and(|s| s.ovn_tls.is_some())
+            });
+        if configured || was || mine.is_some() {
             match orbivisor_api::ensure_ovn_tls(&self.cluster, host, self.node) {
                 Ok((changed, state)) => {
                     if changed {
@@ -2775,6 +2782,63 @@ mod tests {
             .unwrap();
         peers[0].round(&s.cluster).await.unwrap();
         assert!(writes(&s.cluster, &leader, &peers[0]).await.is_err());
+    }
+
+    /// 지금 내미는 것이 아무도 믿지 않게 될 것이면(파일을 지웠거나, 다시 합류했거나, 깨졌거나) 꺼진 OVN 노드를 기다리지 않고 곧바로
+    /// 자기 인증서를 내민다. 기다리면 그 노드가 돌아올 때까지 끊긴다.
+    #[tokio::test]
+    async fn a_lost_or_foreign_certificate_is_replaced_without_waiting() {
+        use orbivisor_peer::pki::{ClusterCa, ovn_cert, ovn_pin};
+        let (s, peers) = two_ovn_nodes().await;
+        all_know_pins(&s, &peers).await;
+        let me = &peers[1];
+        let ovn_ca = ca_of(&s.cluster).ovn_ca.unwrap().cert_pem;
+        let shows_own = async || {
+            me.round(&s.cluster).await.unwrap();
+            let own = ovn_pin::load(&me.pki).unwrap().unwrap();
+            assert_eq!(me.files().cert_pem.trim(), own.cert_pem.trim());
+        };
+        // 옮기기 전, 다른 노드(꺼짐)는 아직 아무것도 알리지 않는다. 앞서 있던 클러스터의 OVN CA가 낸 인증서가 남아 있다.
+        let foreign = ClusterCa::generate_ovn("other").unwrap();
+        let node_cert = std::fs::read_to_string(me.pki.join("node.crt")).unwrap();
+        let (cert_pem, key_pem) = ovn_cert(&foreign, &node_cert, me.node).unwrap();
+        let left = orbivisor_driver::ovn::TlsFiles {
+            ca_pem: foreign.cert_pem.clone(),
+            cert_pem,
+            key_pem,
+        };
+        me.host.write_tls(&left).unwrap();
+        shows_own().await;
+        // 다른 노드는 아직 OVN CA의 인증서를 내민다.
+        assert!(me.files().ca_pem.contains(ovn_ca.trim()));
+
+        settle(&s, &peers).await;
+        // 다른 노드가 꺼진 채 키 파일을 지웠다. 옛 CA를 다시 믿지는 않는다.
+        std::fs::remove_file(me.pki.join("ovn.pem")).unwrap();
+        shows_own().await;
+        assert!(!me.files().ca_pem.contains(ovn_ca.trim()));
+        // 깨진 인증서 파일
+        std::fs::write(me.host.paths().etc.join("node.crt"), "garbage").unwrap();
+        shows_own().await;
+    }
+
+    /// OVS를 잠깐 읽지 못해도 OVN TLS 단계를 알린다: 알리지 않으면 다른 노드가 이 노드를 세지 않고 옛 CA를 버린다.
+    #[tokio::test]
+    async fn an_unreadable_ovs_keeps_the_ovn_tls_state() {
+        let (s, peers) = two_ovn_nodes().await;
+        let f = &s.runner.fake;
+        f.reply("ovn-controller --version", CmdOutput::ok(OVN_VERSION));
+        f.reply("ovs-vsctl --version", CmdOutput::ok(OVS_VERSION));
+        let list = "ovs-vsctl --format=json --columns=external_ids";
+        f.reply(list, CmdOutput::fail(1, "database connection failed"));
+        let stage = async || {
+            s.agent.tick().await;
+            s.agent.report.get().and_then(|r| r.ovn_tls)
+        };
+        assert!(stage().await.is_some());
+        // chassis였던 적이 없으면 그대로 알리지 않는다.
+        other_reports(&s.cluster, peers[0].node, None).await;
+        assert!(stage().await.is_none());
     }
 
     /// CA를 교체하는 동안(둘 다 믿기 → 노드 인증서 바꾸기 → 새것만) 묶음에서 빠지는 노드가 없다. SDN을 지우면 올린 것도 지운다.

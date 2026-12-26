@@ -32,6 +32,8 @@ fn pin(node: Uuid) -> ApiTls {
 
 /// OVN TLS 파일을 쓰는 차례대로(묶음 → 인증서 → 키), 이름을 바꿔 놓는다.
 fn write_tls(dir: &Path, own: &ApiTls, bundle: &[&str]) {
+    // OVS는 수정 시각이 바뀐 파일만 다시 읽는다. 커널 시계의 눈금(10ms까지)보다 띄운다.
+    std::thread::sleep(Duration::from_millis(50));
     let files = [
         ("ca.crt", bundle.concat()),
         ("node.crt", own.cert_pem.clone()),
