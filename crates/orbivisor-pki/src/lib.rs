@@ -11,6 +11,7 @@ use std::net::IpAddr;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 
+use orbivisor_types::cluster::ClusterSpec;
 use rcgen::{
     BasicConstraints, CertificateParams, CertificateSigningRequestParams, DnType,
     ExtendedKeyUsagePurpose, IsCa, Issuer, KeyPair, KeyUsagePurpose, PublicKeyData, SerialNumber,
@@ -229,6 +230,32 @@ pub fn certs(pem: &str) -> Result<Vec<CertificateDer<'static>>, PkiError> {
 pub fn fingerprint(cert_pem: &str) -> Result<String, PkiError> {
     let der = first_cert(cert_pem)?;
     Ok(format!("sha256:{}", hex::encode(Sha256::digest(&der))))
+}
+
+/// 클러스터 태그의 길이(16진수 글자 수)
+const TAG_LEN: usize = 12;
+
+/// 클러스터 id(`sha256:<16진수>`): 굳힌 값, 없으면 지금 CA의 지문. TLS로 고정할 지문이 아니다 — CA를 교체하면 둘이 다르다.
+pub fn cluster_identity(spec: &ClusterSpec) -> Result<String, PkiError> {
+    match &spec.identity {
+        Some(id) => Ok(id.clone()),
+        None => fingerprint(&spec.ca_cert_pem),
+    }
+}
+
+/// 클러스터 태그: 굳힌 값, 없으면 지금 CA 지문(16진수)의 앞 12자
+pub fn cluster_tag(spec: &ClusterSpec) -> Result<String, PkiError> {
+    match &spec.tag {
+        Some(tag) => Ok(tag.clone()),
+        None => ca_tag(&spec.ca_cert_pem),
+    }
+}
+
+/// CA 인증서(PEM) 지문(16진수)의 앞 12자
+pub fn ca_tag(ca_pem: &str) -> Result<String, PkiError> {
+    let fingerprint = fingerprint(ca_pem)?;
+    let hex = fingerprint.trim_start_matches("sha256:");
+    Ok(hex[..TAG_LEN].to_string())
 }
 
 /// 인증서(PEM)의 키 용도가 keyEncipherment를 허용하는지(키 용도 확장이 없으면 허용). 계획 20 전에

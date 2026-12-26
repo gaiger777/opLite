@@ -1047,6 +1047,7 @@ pub const FEATURES: &[&str] = &[
     CLONE_MANY,
     TPM_IDENTITY,
     EXEC_WATCH,
+    CA_LOCK,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -1437,6 +1438,10 @@ pub const GUEST_WATCH_APP: &str = "guest-watch-app";
 /// 사용자별 화면 설정(계획 161): 종류 `UserPrefs`, `/auth/preferences`. 옛 노드는 새 종류를 풀지 못하므로 모든 노드가 알릴 때만
 /// 쓴다(409 `cluster_upgrading` — 웹은 그동안 브라우저에만 두었다가 나중에 보낸다).
 pub const USER_PREFS: &str = "user-prefs";
+/// 잠근 클러스터 CA 키(계획 171): `ClusterSpec`의 `ca_key_locked`·`shared_key`·`identity`·`tag`·`ca_history`와 새 꼴의 합류
+/// 토큰, 종류 `CaRequest`. 옛 노드는 모르는 칸이 든 클러스터 정보를 풀지 못하므로 위트니스까지 모든 노드가 알릴 때만 쓴다
+/// (409 `cluster_upgrading`).
+pub const CA_LOCK: &str = "ca-lock";
 /// 한 번에 여러 대 복제(계획 162): `vm-clone` Task의 `more`. 옛 노드는 그 칸이 든 Task를 풀지 못하므로 모든 노드가 알릴 때만
 /// 받는다(409 `cluster_upgrading`).
 pub const CLONE_MANY: &str = "clone-many";
@@ -2318,6 +2323,7 @@ mod tests {
                 "clone-many",
                 "tpm-identity",
                 "exec-watch",
+                "ca-lock",
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);

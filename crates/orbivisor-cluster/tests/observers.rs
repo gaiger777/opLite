@@ -104,8 +104,7 @@ impl Harness {
             ClusterSpec {
                 ca_cert_pem: "CERT".into(),
                 ca_key_pem: "KEY".into(),
-                ovn_ca: None,
-                restore_hold: None,
+                ..Default::default()
             },
         );
         info.status = ClusterStatus::default();

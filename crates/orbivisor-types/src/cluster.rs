@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use uuid::Uuid;
 
+use crate::ca::{LockedCaKey, PastCa, SharedKey};
 use crate::cpu::Baseline;
 use crate::resource::{Kind, Resource, ResourceSpec};
 use crate::vm::Arch;
@@ -16,13 +17,31 @@ pub type ClusterInfo = Resource<ClusterSpec, ClusterStatus>;
 /// 노드 합류 토큰. 한 번 쓰면 지운다. 리소스 이름은 id 문자열이다.
 pub type JoinToken = Resource<JoinTokenSpec, JoinTokenStatus>;
 
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ClusterSpec {
     /// 클러스터 CA 인증서(PEM)
     pub ca_cert_pem: String,
-    /// CA 개인키(PEM). 어느 노드든 합류 요청에 서명할 수 있게 복제한다. API로 내보내지 않는다.
+    /// CA 개인키(PEM, 평문). 어느 노드든 합류 요청에 서명할 수 있게 복제한다. API로 내보내지 않는다. 계획 171부터 새
+    /// 클러스터와 CA를 교체한 클러스터에는 없고(빈 글자) [`Self::ca_key_locked`]가 있다.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub ca_key_pem: String,
+    /// 복구 코드로 잠근 CA 개인 키(계획 171). 이 칸부터 `ca_history`까지는 모든 노드가 기능 `ca-lock`을 알릴 때만 쓴다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ca_key_locked: Option<LockedCaKey>,
+    /// 노드들이 함께 쓰는 HMAC 비밀([`Self::shared_secret`]). 없으면 옛 방식대로 CA 키에서 뽑는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared_key: Option<SharedKey>,
+    /// 굳힌 클러스터 id(`sha256:<16진수>` — 처음 CA의 지문). 없으면 지금 CA의 지문이다. 라이선스·백업 저장소의 주인·DR이
+    /// 이것을 쓰므로 CA를 교체해도 그대로다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identity: Option<String>,
+    /// 굳힌 클러스터 태그(VXLAN 장치·OVN 행의 주인 표시). 없으면 지금 CA 지문의 앞 12자다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag: Option<String>,
+    /// 교체해서 더 믿지 않는 CA들. 그때의 감사 줄을 확인할 때만 쓴다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ca_history: Vec<PastCa>,
     /// OVN 전용 CA(계획 79 리뷰 2). OVN(중앙 OVSDB·ovn-controller)의 인증서는 이 CA로만 내고 OVN은 이 CA만 믿는다 — 노드 간
     /// 통신·QEMU 마이그레이션·NBD는 클러스터 CA만 믿으므로 OVS 사용자가 읽는 OVN 키로는 그쪽에 붙지도, 그쪽인 척하지도 못한다.
     /// 모든 노드가 기능 `ovn-ca`를 알리면 리더가 한 번 만든다(옛 노드는 이 칸을 풀지 못한다). 없으면 아직 만들지 않았다.
@@ -32,6 +51,18 @@ pub struct ClusterSpec {
     /// 시작·자동 배치·예약 작업을 하지 않는다 — 관리자가 확인(`restore-confirm`)하면 지운다. 없으면 쓰지 않는다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub restore_hold: Option<RestoreHold>,
+}
+
+impl ClusterSpec {
+    /// 노드들이 함께 쓰는 HMAC 키의 재료. 공용 비밀이 없는 클러스터는 CA 키다(계획 171 전과 같은 값). 둘 다 없으면 None —
+    /// 부르는 쪽은 빈 비밀로 서명하지 말고 실패해야 한다.
+    pub fn shared_secret(&self) -> Option<&[u8]> {
+        let secret = match &self.shared_key {
+            Some(key) => key.as_str(),
+            None => self.ca_key_pem.as_str(),
+        };
+        (!secret.is_empty()).then_some(secret.as_bytes())
+    }
 }
 
 /// 복구 보류의 내용: 무엇을 언제 되살렸나
@@ -88,6 +119,11 @@ impl fmt::Debug for ClusterSpec {
         f.debug_struct("ClusterSpec")
             .field("ca_cert_pem", &self.ca_cert_pem)
             .field("ca_key_pem", &"<redacted>")
+            .field("ca_key_locked", &self.ca_key_locked)
+            .field("shared_key", &self.shared_key)
+            .field("identity", &self.identity)
+            .field("tag", &self.tag)
+            .field("ca_history", &self.ca_history)
             .field("ovn_ca", &self.ovn_ca)
             .field("restore_hold", &self.restore_hold)
             .finish()
@@ -181,7 +217,7 @@ mod tests {
                 cert_pem: "OVN-CERT".into(),
                 key_pem: "OVN-SECRET".into(),
             }),
-            restore_hold: None,
+            ..Default::default()
         };
         let shown = format!("{spec:?}");
         assert!(shown.contains("CERT") && shown.contains("OVN-CERT"));
@@ -191,6 +227,44 @@ mod tests {
         let parsed: ClusterSpec = serde_json::from_str(old).unwrap();
         assert_eq!(parsed.ovn_ca, None);
         assert_eq!(serde_json::to_string(&parsed).unwrap(), old);
+    }
+
+    /// 계획 171의 칸은 없으면 쓰지 않고, 잠근 클러스터에는 평문 키 칸이 없다. Debug에 공용 비밀이 찍히지 않는다.
+    #[test]
+    fn locked_clusters_round_trip_without_a_plain_key() {
+        let spec = ClusterSpec {
+            ca_cert_pem: "C".into(),
+            ca_key_locked: Some(LockedCaKey {
+                nonce: "bm9uY2U=".into(),
+                sealed: "c2VhbGVk".into(),
+            }),
+            shared_key: Some(SharedKey::new("SHARED-SECRET")),
+            identity: Some("sha256:aa".into()),
+            tag: Some("aa".into()),
+            ca_history: vec![PastCa {
+                cert_pem: "OLD".into(),
+                node_certs: vec!["sha256:bb".into()],
+                until: 7,
+            }],
+            ..Default::default()
+        };
+        let json = serde_json::to_string(&spec).unwrap();
+        assert!(!json.contains("ca_key_pem"), "{json}");
+        assert_eq!(serde_json::from_str::<ClusterSpec>(&json).unwrap(), spec);
+        assert!(!format!("{spec:?}").contains("SHARED-SECRET"));
+    }
+
+    /// 공용 비밀이 없으면 CA 키(옛 값 그대로), 있으면 그것, 둘 다 없으면 없음
+    #[test]
+    fn the_shared_secret_falls_back_to_the_ca_key() {
+        let mut spec: ClusterSpec =
+            serde_json::from_str(r#"{"ca_cert_pem":"C","ca_key_pem":"K"}"#).unwrap();
+        assert_eq!(spec.shared_secret(), Some(b"K".as_slice()));
+        spec.shared_key = Some(SharedKey::new("S"));
+        assert_eq!(spec.shared_secret(), Some(b"S".as_slice()));
+        spec.shared_key = None;
+        spec.ca_key_pem = String::new();
+        assert_eq!(spec.shared_secret(), None);
     }
 
     /// 복구 보류는 없으면 쓰지 않고, 있으면 그대로 오간다.

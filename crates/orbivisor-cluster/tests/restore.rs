@@ -39,8 +39,7 @@ async fn three_node_export() -> (
         ClusterSpec {
             ca_cert_pem: "CERT".into(),
             ca_key_pem: "KEY".into(),
-            ovn_ca: None,
-            restore_hold: None,
+            ..Default::default()
         },
     );
     c.create(&info).await.unwrap();

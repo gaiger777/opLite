@@ -145,7 +145,7 @@ pub(crate) async fn write_new_cluster(
             ca_cert_pem: ca.cert_pem.clone(),
             ca_key_pem: ca.key_pem.clone(),
             ovn_ca,
-            restore_hold: None,
+            ..Default::default()
         },
     );
     cluster.create(&info).await?;
@@ -1552,6 +1552,7 @@ pub(crate) mod tests {
                 "clone-many",
                 "tpm-identity",
                 "exec-watch",
+                "ca-lock",
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1712,6 +1713,7 @@ pub(crate) mod tests {
                 "clone-many",
                 "tpm-identity",
                 "exec-watch",
+                "ca-lock",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1891,6 +1893,7 @@ pub(crate) mod tests {
                 "clone-many",
                 "tpm-identity",
                 "exec-watch",
+                "ca-lock",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -2249,6 +2252,7 @@ pub(crate) mod tests {
                     "clone-many",
                     "tpm-identity",
                     "exec-watch",
+                    "ca-lock",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
                 started_at: Some(process_started_at()),
