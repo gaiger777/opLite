@@ -80,6 +80,19 @@ async fn without_a_service_account_the_search_is_anonymous() {
     assert_eq!(ldap.binds(), 1);
 }
 
+/// 풀지 못한 비밀(계획 172)은 빈 글자로 읽힌다. 빈 비밀번호의 바인드는 많은 서버가 익명으로 받아 준다.
+#[tokio::test]
+async fn an_empty_service_password_is_never_sent() {
+    let ldap = FakeLdap::start(Mode::Ldaps, Directory::with(vec![bob()])).await;
+    for password in [None, Some(String::new())] {
+        let mut realm = realm(&ldap);
+        realm.bind_password = password;
+        let got = authenticate(&realm, "bob", "bob-pw").await;
+        assert!(matches!(got, Err(LdapError::Unavailable(_))), "{got:?}");
+    }
+    assert_eq!(ldap.binds(), 0);
+}
+
 #[tokio::test]
 async fn wrong_credentials_are_invalid() {
     let mut directory = Directory::with(vec![alice(), bob()]);

@@ -176,7 +176,11 @@ async fn steps(
     let limit = timeout(realm);
     match &realm.bind_dn {
         Some(dn) => {
-            let pw = realm.bind_password.as_deref().unwrap_or("");
+            // 빈 비밀번호의 바인드는 익명으로 받아들여질 수 있다(RFC 4513 §5.1.2). 풀지 못한 비밀도 빈 글자다(계획 172).
+            let Some(pw) = realm.bind_password.as_deref().filter(|p| !p.is_empty()) else {
+                let e = unavailable("the service account password is not available on this node");
+                return Err(trace.fail(STEP_SERVICE_BIND, e));
+            };
             match ldap.with_timeout(limit).simple_bind(dn, pw).await {
                 Ok(r) if r.rc == 0 => trace.ok(STEP_SERVICE_BIND, format!("bound as {dn}")),
                 Ok(r) => {

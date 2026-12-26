@@ -448,10 +448,19 @@ pub fn history_mask(kind: Kind, prev: Option<&Value>, next: &Value) -> Value {
             Pointer(segs) => mask_pointer(&mut out, prev, segs),
             Key(key) => mask_key(&mut out, prev, key),
             Values(segs) => mask_values(&mut out, prev, segs),
+            // 잠근 URL(계획 172)은 여기서 풀 수 없다: 다른 비밀처럼 표시만 남긴다.
+            Url(segs, _) if is_sealed_at(&out, segs) => mask_pointer(&mut out, prev, segs),
             Url(segs, redact) => redact_at(&mut out, segs, *redact),
         }
     }
     out
+}
+
+fn is_sealed_at(spec: &Value, segs: &[&str]) -> bool {
+    segs.iter()
+        .try_fold(spec, |v, s| v.get(*s))
+        .and_then(Value::as_str)
+        .is_some_and(crate::sealed::is_sealed)
 }
 
 fn mask_pointer(out: &mut Value, prev: Option<&Value>, segs: &[&str]) {
@@ -723,6 +732,26 @@ mod tests {
                 "token": mark("same") } })
         );
         assert!(!masked.to_string().contains("SECRET"));
+        // 잠근 URL(계획 172)은 상태 머신이 풀 수 없으므로 비밀 표시로 남는다.
+        let sealed = |url: &str, key: &crate::disk_key::Kek| {
+            let mut spec = json!({ "target": { "kind": "webhook", "url": url } });
+            let id = uuid::Uuid::nil();
+            crate::sealed::seal(
+                Kind::NotificationTarget,
+                id,
+                &mut spec,
+                &mut json!({}),
+                key,
+                None,
+            );
+            spec
+        };
+        let key = crate::disk_key::Kek::generate();
+        let (a, b) = (sealed("https://h/A", &key), sealed("https://h/B", &key));
+        for (prev, want) in [(None, "set"), (Some(&a), "same"), (Some(&b), "changed")] {
+            let masked = history_mask(Kind::NotificationTarget, prev, &a);
+            assert_eq!(masked["target"]["url"], mark(want));
+        }
         // SMTP 대상에는 URL·헤더가 없다.
         let smtp = json!({ "target": { "kind": "smtp", "host": "mx", "password": "p" } });
         assert_eq!(
