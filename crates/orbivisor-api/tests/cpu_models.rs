@@ -519,6 +519,7 @@ async fn add_x86_node(env: &Env, name: &str, catalog: &str) -> Uuid {
         },
     );
     node.status = NodeStatus {
+        ovn_pins: Vec::new(),
         ha_profile: None,
         lease_losses: Vec::new(),
         unstable: None,

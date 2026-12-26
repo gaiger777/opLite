@@ -457,13 +457,10 @@ async fn init_sets_up_the_first_central_and_chassis() {
         .unwrap()
         .unwrap();
     assert_ne!(ovn.key_pem, node_tls.key_pem);
-    assert!(orbivisor_peer::pki::ovn_cert_fits(
-        &ovn.cert_pem,
-        &ovn.key_pem,
-        &node_tls.ca_pem,
-        &node_tls.cert_pem,
-        s.env.node
-    ));
+    // 노드가 스스로 서명한 것이고(계획 173) 노드 상태에 올렸다.
+    assert!(orbivisor_peer::pki::ovn_pin::self_signed(&ovn.cert_pem).unwrap());
+    assert!(ovn.ca_pem.contains(ovn.cert_pem.trim()));
+    assert_eq!(pins_of(&s), [ovn.cert_pem.trim()]);
     assert_eq!(
         h.calls_of("systemctl disable"),
         [
@@ -799,6 +796,66 @@ async fn central_remove_leaves_and_keeps_the_files() {
     s.hold(&task).await;
     let done = s.run(task).await;
     assert_eq!(state(&done), "succeeded", "{done}");
+}
+
+/// 이 노드가 올린 OVN 인증서
+fn pins_of(s: &Sdn) -> Vec<String> {
+    let me = s.env.cluster.get::<NodeSpec>(s.env.node).unwrap().unwrap();
+    let pins = me.status.ovn_pins.into_iter();
+    pins.map(|p| p.cert_pem.trim().to_string()).collect()
+}
+
+/// 설치 작업은 켜진 중앙이 이 노드의 OVN 인증서를 믿는다고 알린 뒤에 chassis를 구성한다. 꺼진 중앙은 기다리지 않는다(죽은 중앙을
+/// 바꿀 수 있게).
+#[tokio::test]
+async fn chassis_install_waits_for_the_centrals_that_are_up() {
+    let s = Sdn::start().await;
+    s.host.installed();
+    let mut status = s.ready();
+    let mut up = s.env.cluster.get::<NodeSpec>(s.env.node).unwrap().unwrap();
+    up.id = Uuid::now_v7();
+    up.name = "central".into();
+    let mut down = up.clone();
+    (down.id, down.name) = (Uuid::now_v7(), "dead".into());
+    down.status.online = false;
+    status.centrals = [(&up, "10.0.0.10"), (&down, "10.0.0.11")]
+        .map(|(n, address)| SdnCentral {
+            node: n.id,
+            address: ip(address),
+        })
+        .to_vec();
+    s.env.cluster.create(&up).await.unwrap();
+    s.env.cluster.create(&down).await.unwrap();
+    s.create(status).await;
+    let configured = || {
+        let calls = s.host.calls_of("ovs-vsctl");
+        calls.iter().any(|c| c.contains("ovn-remote="))
+    };
+    let agent = async {
+        while pins_of(&s).is_empty() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(!configured());
+        let mut n = s.env.cluster.get::<NodeSpec>(up.id).unwrap().unwrap();
+        let cert = orbivisor_peer::pki::ovn_pin::short_fingerprint(&pins_of(&s)[0]).unwrap();
+        n.status.sdn = Some(orbivisor_types::sdn::NodeSdn {
+            ovn_tls: Some(orbivisor_types::sdn::OvnTlsState {
+                trusts: vec![cert],
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        let status = n.status;
+        s.env
+            .cluster
+            .update_status::<NodeSpec>(up.id, &status)
+            .await
+            .unwrap();
+    };
+    let (done, ()) = tokio::join!(s.run_op(TaskOp::SdnChassisInstall, s.env.node), agent);
+    assert_eq!(state(&done), "succeeded", "{done}");
+    assert!(configured());
 }
 
 /// chassis 설치: SDN이 준비돼야 하고, 대상은 노드다. chassis 꾸러미만 깔고 SB는 중앙 모두다.

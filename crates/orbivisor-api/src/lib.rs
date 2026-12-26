@@ -124,7 +124,8 @@ mod oidc_login;
 mod overcommit_api;
 #[cfg(test)]
 mod overcommit_equivalence;
-pub mod ovn_sync;
+pub mod ovn_pins;
+mod ovn_sync;
 pub mod pdu;
 pub mod pdus;
 mod permissions;
@@ -250,6 +251,9 @@ pub use key_ring::TpmSeal;
 pub use key_ring::{KeyRing, KeyRingKeeper, KeyRingKeeperConfig};
 pub use lb_autoscale::{AUTOSCALE_INTERVAL, AutoscaleKeeper, AutoscaleTicker};
 pub use overcommit_api::install_new_cluster_overcommit;
+pub use ovn_pins::{
+    problems as ovn_pin_problems, publish as publish_ovn_pins, trusted_pins as trusted_ovn_pins,
+};
 pub use ovn_sync::{
     OvnSync, OvnSyncConfig, OvnSyncer, OvnTransport, SyncOutcome, client_tls as ovn_client_tls,
 };

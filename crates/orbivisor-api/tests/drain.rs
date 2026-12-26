@@ -45,6 +45,7 @@ async fn add_node(env: &Env, name: &str, edit: impl FnOnce(&mut Node)) -> Uuid {
         },
     );
     node.status = NodeStatus {
+        ovn_pins: Vec::new(),
         ha_profile: None,
         lease_losses: Vec::new(),
         unstable: None,

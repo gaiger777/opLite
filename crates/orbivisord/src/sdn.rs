@@ -37,10 +37,11 @@ use orbivisor_types::network::{NetworkSpec, tap_name};
 use orbivisor_types::network_migration::NetworkMigrationSpec;
 use orbivisor_types::node::{Node, NodeSpec, SDN, SDN_ROUTING, SDN_SERVICES};
 use orbivisor_types::resource::Kind;
+use orbivisor_types::sdn::pin::OvnPin;
 use orbivisor_types::sdn::{
     AllowSets, CentralHealth, ChassisState, LOCKDOWN_RAFT_CUT, LockdownNodeState, NodeSdn,
-    NodeSdnConfig, PhysnetState, RaftRole, SDN_NAME, Sdn, SdnCentral, SdnPending, SdnPhase,
-    SdnSpec, allow_sets,
+    NodeSdnConfig, OvnTlsState, PhysnetState, RaftRole, SDN_NAME, Sdn, SdnCentral, SdnPending,
+    SdnPhase, SdnSpec, allow_sets,
 };
 use orbivisor_types::task::TaskOp;
 use orbivisor_types::vm::VmSpec;
@@ -165,6 +166,8 @@ struct Inputs {
     health: Vec<(Uuid, bool, Option<CentralHealth>)>,
     /// 이 노드가 놓을 옮기기 다리(physnet → 원본 Linux 브리지)
     bridges: BTreeMap<String, String>,
+    /// 노드마다 올린 OVN 인증서와 알린 OVN TLS(계획 173 — 옮기기가 다른 노드의 다음 단계를 곧바로 따라간다)
+    ovn_tls: Vec<(Uuid, Vec<OvnPin>, Option<OvnTlsState>)>,
 }
 
 /// 이 노드 `node`가 다리 노드인 끝나지 않은 옮기기의 physnet → 원본 네트워크의 Linux 브리지(계획 67 §9.5)
@@ -354,6 +357,13 @@ impl Agent {
             underlay: me.status.underlay,
             config: me.spec.sdn,
             bridges: migration_physnets(&self.cluster, self.node),
+            ovn_tls: nodes
+                .into_iter()
+                .map(|n| {
+                    let state = n.status.sdn.and_then(|s| s.ovn_tls);
+                    (n.id, n.status.ovn_pins, state)
+                })
+                .collect(),
         })
     }
 
@@ -420,6 +430,11 @@ impl Agent {
                 Ok((changed, state)) => {
                     if changed {
                         tracing::info!(?state, "updated the OVN TLS");
+                    }
+                    // 확인하지 못해 뺀 노드가 있으면 알린다(그 노드는 OVN에 붙지 못한다).
+                    if state.cert.is_some() || !state.trusts.is_empty() {
+                        let nodes = nodes.as_deref().unwrap_or_default();
+                        errors.extend(orbivisor_api::ovn_pin_problems(&self.cluster, host, nodes));
                     }
                     ovn_tls = Some(state);
                 }
@@ -996,7 +1011,7 @@ mod tests {
     use orbivisor_driver::DriverError;
     use orbivisor_driver::ovn::{Cmd, CmdOutput, CommandRunner, FakeRunner, OvnOptions, OvnPaths};
     use orbivisor_types::resource::Resource;
-    use orbivisor_types::sdn::{OvnTlsState, SdnPhase, SdnStatus};
+    use orbivisor_types::sdn::{SdnPhase, SdnStatus};
 
     use super::*;
     use crate::bootstrap::tests::single_node;
@@ -2339,8 +2354,8 @@ mod tests {
 
         // OVN CA가 생김(모든 노드가 기능을 알림): 두 CA를 믿고 인증서는 그대로
         let nodes = s.cluster.list::<NodeSpec>().unwrap().1;
-        set_features(&s.cluster, other, orbivisor_types::node::FEATURES).await;
-        set_features(&s.cluster, node, orbivisor_types::node::FEATURES).await;
+        set_features(&s.cluster, other, &before_pins()).await;
+        set_features(&s.cluster, node, &before_pins()).await;
         let nodes_now = s.cluster.list::<NodeSpec>().unwrap().1;
         assert!(nodes.len() == nodes_now.len());
         assert!(orbivisor_api::ensure_ovn_ca(&s.cluster, &nodes_now).await);
@@ -2427,6 +2442,293 @@ mod tests {
 
         // Orbivisor의 OVSDB 클라이언트도 같은 규칙을 따른다(모두가 OVN CA를 믿기 전에는 노드 인증서).
         assert!(orbivisor_api::ovn_client_tls(&s.cluster, &s.root.join("pki")).is_ok());
+    }
+
+    /// 고정한 인증서를 모르는 판의 기능
+    fn before_pins() -> Vec<&'static str> {
+        let all = orbivisor_types::node::FEATURES.iter().copied();
+        all.filter(|f| *f != orbivisor_types::node::OVN_PINS)
+            .collect()
+    }
+
+    /// 같은 클러스터의 노드 하나와 그 노드의 디스크
+    struct Peer {
+        node: Uuid,
+        host: Arc<OvnHost>,
+        pki: std::path::PathBuf,
+    }
+
+    impl Peer {
+        /// 데몬의 한 바퀴: 인증서 올리기, 파일 맞추기, 알리기
+        async fn round(&self, cluster: &Cluster) -> Result<OvnTlsState, String> {
+            orbivisor_api::publish_ovn_pins(cluster, self.node, &self.pki).await?;
+            let (_, state) = orbivisor_api::ensure_ovn_tls(cluster, &self.host, self.node)?;
+            other_reports(cluster, self.node, Some(state.clone())).await;
+            Ok(state)
+        }
+
+        fn files(&self) -> orbivisor_driver::ovn::TlsFiles {
+            self.host.read_tls().unwrap().unwrap()
+        }
+    }
+
+    fn accepts(by: &Peer, cert_pem: &str, cas: &[&str]) -> bool {
+        let bundle = by.files().ca_pem;
+        bundle.contains(cert_pem.trim())
+            || cas.iter().any(|ca| {
+                bundle.contains(ca.trim())
+                    && orbivisor_peer::pki::ovn_pin::issued_by(cert_pem, ca).unwrap()
+            })
+    }
+
+    /// OVN CA로 도는 노드 둘. 모든 노드가 새 기능을 안다.
+    async fn two_ovn_nodes() -> (Setup, Vec<Peer>) {
+        let s = setup(false).await;
+        create_sdn(&s.cluster, SdnStatus::default()).await;
+        let second = add_node(&s.cluster, "n2", "10.0.0.2", true, None).await;
+        let ca = {
+            let spec = ca_of(&s.cluster);
+            orbivisor_peer::pki::ClusterCa {
+                cert_pem: spec.ca_cert_pem,
+                key_pem: spec.ca_key_pem,
+            }
+        };
+        let root = s.root.join("second");
+        let pki = root.join("pki");
+        issue_node_cert(&ca, second, &["10.0.0.2"])
+            .save(&pki)
+            .unwrap();
+        let host = OvnHost::new(
+            s.runner.clone(),
+            OvnPaths {
+                etc: root.join("etc"),
+                var_lib: root.join("var"),
+                run: root.join("run"),
+                log: root.join("log"),
+                systemd: root.join("systemd"),
+                pki: pki.clone(),
+                schemas: root.join("share"),
+                distro_nb_db: root.join("distro/ovnnb_db.db"),
+                ovs_system_id: root.join("system-id.conf"),
+                ovs_sysconfig: root.join("sysconfig-openvswitch"),
+            },
+            OvnOptions {
+                any_os: true,
+                ..OvnOptions::default()
+            },
+            TAG.into(),
+        );
+        let peers = vec![
+            Peer {
+                node: s.agent.node,
+                host: s.agent.host.clone(),
+                pki: s.root.join("pki"),
+            },
+            Peer {
+                node: second,
+                host: Arc::new(host),
+                pki,
+            },
+        ];
+        // 옛 판: OVN CA로 옮겨 둔 모양
+        let old = before_pins();
+        for p in &peers {
+            set_features(&s.cluster, p.node, &old).await;
+        }
+        let nodes = s.cluster.list::<NodeSpec>().unwrap().1;
+        assert!(orbivisor_api::ensure_ovn_ca(&s.cluster, &nodes).await);
+        for _ in 0..3 {
+            for p in &peers {
+                p.round(&s.cluster).await.unwrap();
+            }
+        }
+        for p in &peers {
+            assert!(p.files().ca_pem.trim() == ca_of(&s.cluster).ovn_ca.unwrap().cert_pem.trim());
+        }
+        (s, peers)
+    }
+
+    fn issue_node_cert(
+        ca: &orbivisor_peer::pki::ClusterCa,
+        node: Uuid,
+        names: &[&str],
+    ) -> orbivisor_peer::pki::NodeTls {
+        let (key_pem, csr) = orbivisor_peer::pki::node_key_and_csr().unwrap();
+        let names: Vec<String> = names.iter().map(|n| n.to_string()).collect();
+        orbivisor_peer::pki::NodeTls {
+            cert_pem: ca.sign_node(&csr, node, &names).unwrap(),
+            ca_pem: ca.cert_pem.clone(),
+            key_pem,
+        }
+    }
+
+    fn replace_node_cert(peer: &Peer, tls: orbivisor_peer::pki::NodeTls) {
+        std::fs::write(peer.pki.join("node.crt"), tls.cert_pem).unwrap();
+        std::fs::write(peer.pki.join("node.key"), tls.key_pem).unwrap();
+    }
+
+    async fn all_know_pins(s: &Setup, peers: &[Peer]) {
+        for p in peers {
+            set_features(&s.cluster, p.node, orbivisor_types::node::FEATURES).await;
+        }
+    }
+
+    fn node_of(cluster: &Cluster, node: Uuid) -> Node {
+        cluster.get::<NodeSpec>(node).unwrap().unwrap()
+    }
+
+    /// OVN CA에서 서로 고정한 인증서로 끝까지 옮긴다. 도중의 어느 순간에도 내미는 인증서를 상대의 파일이 받는다.
+    #[tokio::test]
+    async fn the_ovn_tls_moves_to_pinned_certs_without_a_gap() {
+        let (s, peers) = two_ovn_nodes().await;
+        // 한 노드라도 옛 판이면 그대로다.
+        set_features(&s.cluster, peers[0].node, orbivisor_types::node::FEATURES).await;
+        let before = peers[0].files();
+        let st = peers[0].round(&s.cluster).await.unwrap();
+        assert!(st.cert.is_none() && peers[0].files() == before);
+        assert!(
+            node_of(&s.cluster, peers[0].node)
+                .status
+                .ovn_pins
+                .is_empty()
+        );
+
+        all_know_pins(&s, &peers).await;
+        let ovn_ca = ca_of(&s.cluster).ovn_ca.unwrap().cert_pem;
+        let mut last = Vec::new();
+        for _ in 0..5 {
+            last.clear();
+            for p in &peers {
+                last.push(p.round(&s.cluster).await.unwrap());
+                let (a, b) = (peers[0].files(), peers[1].files());
+                assert!(accepts(&peers[1], &a.cert_pem, &[&ovn_ca]));
+                assert!(accepts(&peers[0], &b.cert_pem, &[&ovn_ca]));
+            }
+        }
+        for (p, st) in peers.iter().zip(&last) {
+            assert!(st.cert.is_some() && st.expires_at.is_some());
+            assert!(!st.trusts_ovn_ca && !st.trusts_cluster_ca && !st.cert_from_ovn_ca);
+            assert_eq!(st.trusts.len(), 2);
+            let own = orbivisor_peer::pki::ovn_pin::load(&p.pki).unwrap().unwrap();
+            assert_eq!(p.files().cert_pem.trim(), own.cert_pem.trim());
+            assert!(!p.files().ca_pem.contains(ovn_ca.trim()));
+        }
+        assert!(orbivisor_types::sdn::ovn_ca_unused(
+            &s.cluster.list::<NodeSpec>().unwrap().1
+        ));
+        // 같으면 다시 쓰지 않는다.
+        let host = &peers[0].host;
+        assert!(
+            !orbivisor_api::ensure_ovn_tls(&s.cluster, host, peers[0].node)
+                .unwrap()
+                .0
+        );
+    }
+
+    async fn settle(s: &Setup, peers: &[Peer]) {
+        for _ in 0..5 {
+            for p in peers {
+                p.round(&s.cluster).await.unwrap();
+            }
+        }
+    }
+
+    /// 노드 인증서가 갈리면 같은 OVN 인증서를 다시 보증하고, 이름이 바뀌었으면 다음 인증서로 간다. 상대는 줄곧 믿는다.
+    #[tokio::test]
+    async fn a_new_node_cert_reendorses_and_new_names_replace_the_pin() {
+        let (s, peers) = two_ovn_nodes().await;
+        all_know_pins(&s, &peers).await;
+        settle(&s, &peers).await;
+        let ca = {
+            let spec = ca_of(&s.cluster);
+            orbivisor_peer::pki::ClusterCa {
+                cert_pem: spec.ca_cert_pem,
+                key_pem: spec.ca_key_pem,
+            }
+        };
+        let me = &peers[1];
+        let old = me.files();
+        // 이름이 같은 새 노드 인증서
+        replace_node_cert(me, issue_node_cert(&ca, me.node, &["10.0.0.2"]));
+        let before = node_of(&s.cluster, me.node).status.ovn_pins;
+        me.round(&s.cluster).await.unwrap();
+        let after = node_of(&s.cluster, me.node).status.ovn_pins;
+        assert_eq!(before[0].cert_pem, after[0].cert_pem);
+        assert_ne!(before[0].node_cert_pem, after[0].node_cert_pem);
+        peers[0].round(&s.cluster).await.unwrap();
+        assert!(accepts(&peers[0], &old.cert_pem, &[]));
+        // 이름이 다른 새 노드 인증서: 상대가 다음 것을 믿기 전에는 옛것을 내민다.
+        replace_node_cert(me, issue_node_cert(&ca, me.node, &["10.0.0.22"]));
+        me.round(&s.cluster).await.unwrap();
+        assert_eq!(node_of(&s.cluster, me.node).status.ovn_pins.len(), 2);
+        assert_eq!(me.files().cert_pem, old.cert_pem);
+        for _ in 0..4 {
+            for p in &peers {
+                p.round(&s.cluster).await.unwrap();
+                assert!(accepts(&peers[0], &me.files().cert_pem, &[]));
+            }
+        }
+        assert_ne!(me.files().cert_pem, old.cert_pem);
+        assert_eq!(node_of(&s.cluster, me.node).status.ovn_pins.len(), 1);
+        assert!(!accepts(&peers[0], &old.cert_pem, &[]));
+        // 관리자가 파일을 지우면(키가 샌 것 같을 때) 새로 만든다.
+        let leaked = me.files().cert_pem;
+        std::fs::remove_file(me.pki.join("ovn.pem")).unwrap();
+        settle(&s, &peers).await;
+        assert_ne!(me.files().cert_pem, leaked);
+        assert!(accepts(&peers[0], &me.files().cert_pem, &[]));
+        assert!(!accepts(&peers[0], &leaked, &[]));
+    }
+
+    /// 확인되지 않는 노드 하나만 빠지고, 뺀 노드는 묶음에서 사라진다. 이 노드를 아직 모르면 파일을 건드리지 않는다.
+    #[tokio::test]
+    async fn an_unproven_or_removed_node_leaves_the_bundle() {
+        let (s, peers) = two_ovn_nodes().await;
+        all_know_pins(&s, &peers).await;
+        settle(&s, &peers).await;
+        let theirs = peers[1].files().cert_pem;
+        let mut n = node_of(&s.cluster, peers[1].node);
+        // 남의 인증서를 바꿔 끼웠다.
+        let fake = orbivisor_peer::pki::ovn_pin::generate(n.id, &["10.0.0.2".into()]).unwrap();
+        n.status.ovn_pins[0].cert_pem = fake.cert_pem.clone();
+        s.cluster
+            .update_status::<NodeSpec>(n.id, &n.status)
+            .await
+            .unwrap();
+        let nodes = s.cluster.list::<NodeSpec>().unwrap().1;
+        let info = s
+            .cluster
+            .list::<orbivisor_types::cluster::ClusterSpec>()
+            .unwrap()
+            .1
+            .remove(0);
+        let (pins, problems) =
+            orbivisor_api::trusted_ovn_pins(&nodes, &info.spec.ca_cert_pem, info.id);
+        assert_eq!(pins.len(), 1);
+        assert!(
+            problems.len() == 1 && problems[0].contains("n2"),
+            "{problems:?}"
+        );
+        peers[0].round(&s.cluster).await.unwrap();
+        assert!(!accepts(&peers[0], &fake.cert_pem, &[]));
+        // 그 노드가 다시 올리면 돌아온다.
+        settle(&s, &peers).await;
+        assert!(accepts(&peers[0], &theirs, &[]));
+        s.cluster
+            .delete::<NodeSpec>(peers[1].node, None)
+            .await
+            .unwrap();
+        peers[0].round(&s.cluster).await.unwrap();
+        assert!(!accepts(&peers[0], &theirs, &[]));
+        // 이 노드가 목록에 없다(저장소가 뒤처짐): 파일 그대로
+        let before = peers[0].files();
+        s.cluster
+            .delete::<NodeSpec>(peers[0].node, None)
+            .await
+            .unwrap();
+        let err = orbivisor_api::ensure_ovn_tls(&s.cluster, &peers[0].host, peers[0].node);
+        assert!(err.unwrap_err().contains("not known yet"));
+        assert!(peers[0].files() == before);
     }
 
     /// 계획 79 전 판이 둔 노드 신원 키 사본은 OVS 그룹을 거절하는 노드에서도, SDN을 뗀 노드에서도 지운다(리뷰 2 I2).

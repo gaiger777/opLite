@@ -25,7 +25,7 @@ const SHORT_LEN: usize = 16;
 
 /// 새 키와 스스로 서명한 인증서. 이름(subject)에 무작위 `serialNumber`를 넣는다: 가는 동안 옛것과 이름이 겹치면 OpenSSL이 한쪽만 본다.
 pub fn generate(node: Uuid, names: &[String]) -> Result<ApiTls, PkiError> {
-    self_signed(params(node, names)?)
+    sign_self(params(node, names)?)
 }
 
 fn params(node: Uuid, names: &[String]) -> Result<CertificateParams, PkiError> {
@@ -51,7 +51,7 @@ fn params(node: Uuid, names: &[String]) -> Result<CertificateParams, PkiError> {
     Ok(params)
 }
 
-fn self_signed(params: CertificateParams) -> Result<ApiTls, PkiError> {
+fn sign_self(params: CertificateParams) -> Result<ApiTls, PkiError> {
     let key = KeyPair::generate()?;
     Ok(ApiTls {
         cert_pem: params.self_signed(&key)?.pem(),
@@ -92,19 +92,38 @@ pub fn needs_new(cert_pem: &str, node_cert_pem: &str) -> Result<bool, PkiError> 
     Ok(names != want || expires_within(cert_pem, OVN_RENEW_DAYS)?)
 }
 
-/// `days`일 안에 끝나는지(이미 끝난 것도)
-pub fn expires_within(cert_pem: &str, days: i64) -> Result<bool, PkiError> {
+/// 끝나는 때(유닉스 초)
+pub fn expires_at(cert_pem: &str) -> Result<u64, PkiError> {
     let der = first_cert(cert_pem)?;
     let (_, cert) =
         x509_parser::parse_x509_certificate(&der).map_err(|e| PkiError::Pem(e.to_string()))?;
+    Ok(cert.validity().not_after.timestamp().max(0) as u64)
+}
+
+/// `days`일 안에 끝나는지(이미 끝난 것도)
+pub fn expires_within(cert_pem: &str, days: i64) -> Result<bool, PkiError> {
     let now = time::OffsetDateTime::now_utc().unix_timestamp();
-    Ok(cert.validity().not_after.timestamp() - now < days * 86400)
+    Ok((expires_at(cert_pem)? as i64) - now < days * 86400)
 }
 
 /// 노드 상태에 싣는 짧은 지문: DER SHA-256의 앞 16글자(16진수)
 pub fn short_fingerprint(cert_pem: &str) -> Result<String, PkiError> {
     let digest = Sha256::digest(first_cert(cert_pem)?);
     Ok(hex::encode(digest)[..SHORT_LEN].to_string())
+}
+
+/// 스스로 서명한 인증서인지(고정하는 것은 그렇고, CA가 낸 것은 아니다)
+pub fn self_signed(cert_pem: &str) -> Result<bool, PkiError> {
+    issued_by(cert_pem, cert_pem)
+}
+
+/// `cert_pem`을 `ca_pem`이 냈는지(서명까지)
+pub fn issued_by(cert_pem: &str, ca_pem: &str) -> Result<bool, PkiError> {
+    let text = |e: x509_parser::nom::Err<_>| PkiError::Pem(e.to_string());
+    let (der, ca_der) = (first_cert(cert_pem)?, first_cert(ca_pem)?);
+    let (_, cert) = x509_parser::parse_x509_certificate(&der).map_err(text)?;
+    let (_, ca) = x509_parser::parse_x509_certificate(&ca_der).map_err(text)?;
+    Ok(cert.issuer() == ca.subject() && cert.verify_signature(Some(ca.public_key())).is_ok())
 }
 
 /// 보증을 믿지 않는 까닭
@@ -261,7 +280,7 @@ mod tests {
         fn altered(&self, change: impl Fn(&mut CertificateParams)) -> Result<String, PinError> {
             let mut params = params(self.node, &names()).unwrap();
             change(&mut params);
-            self.check(&self.endorse(&self_signed(params).unwrap().cert_pem))
+            self.check(&self.endorse(&sign_self(params).unwrap().cert_pem))
         }
     }
 
@@ -462,7 +481,7 @@ mod tests {
         assert!(needs_new(&cert, &like(&["node-a", "10.0.0.6"])).unwrap());
         let mut soon = params(node, &names()).unwrap();
         set_validity(&mut soon, 20);
-        let soon = self_signed(soon).unwrap().cert_pem;
+        let soon = sign_self(soon).unwrap().cert_pem;
         assert!(needs_new(&soon, &cert).unwrap());
         assert!(expires_within(&soon, 21).unwrap() && !expires_within(&soon, 19).unwrap());
     }

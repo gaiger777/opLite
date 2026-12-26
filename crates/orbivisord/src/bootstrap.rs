@@ -393,7 +393,18 @@ async fn record_node(
         let audit = status.audit.take();
         // 구성 요소 판(계획 143-5)은 등록 작업이 따로 잰다. 지우지 않는다.
         let components = std::mem::take(&mut status.components);
+        // OVN 인증서(계획 173)는 `CertKeeper`가 바뀔 때만 쓴다. 지우면 다른 노드가 믿음을 거둔다.
+        let ovn_pins = std::mem::take(&mut status.ovn_pins);
+        // SDN 상태는 에이전트가 다시 읽는다. OVN TLS 단계만 이어 둔다: 없으면 다른 노드가 이 노드를 기다리지 않고 옛것을 버린다.
+        let sdn = status.sdn.take().and_then(|s| {
+            let ovn_tls = Some(s.ovn_tls?);
+            Some(orbivisor_types::sdn::NodeSdn {
+                ovn_tls,
+                ..Default::default()
+            })
+        });
         *status = NodeStatus {
+            ovn_pins,
             crypto: None,
             lockdown,
             security,
@@ -407,7 +418,7 @@ async fn record_node(
             backup_stores: stores,
             // 파일 복원 도우미(계획 69): 검사한 이미지와 지금 세션 수(검사 전이면 None — 알림 루프가 검사 뒤 쓴다).
             file_restore: file_restore.clone(),
-            sdn: None,
+            sdn,
             qos: if qos_ready { host.qos } else { status.qos },
             // 시작할 때 열어 본 vhost-net(계획 139-1). 위트니스는 VM을 돌리지 않는다.
             vhost_net: host.vhost_net && !config.witness,
@@ -1998,6 +2009,47 @@ pub(crate) mod tests {
         assert_eq!(node.status.version, None);
         guard.close();
         cluster.shutdown().await.unwrap();
+    }
+
+    /// OVN 인증서와 OVN TLS 단계(계획 173)는 다시 등록해도 남는다: 지우면 다른 노드가 믿음을 거두거나 이 노드를 세지 않고
+    /// 앞서간다.
+    #[tokio::test]
+    async fn registration_keeps_the_ovn_pins() {
+        use orbivisor_types::sdn::{NodeSdn, OvnTlsState, pin::OvnPin};
+        let dir = tempfile::tempdir().unwrap();
+        let (cluster, _) = single_node(dir.path()).await;
+        let config = test_config();
+        let mut host = Host::from_config(&config, "t").unwrap();
+        host.net = None;
+        register_node(&cluster, &config, &host).await.unwrap();
+        let pins = vec![OvnPin {
+            cert_pem: "c".into(),
+            node_cert_pem: "n".into(),
+            sig: "s".into(),
+        }];
+        let tls = OvnTlsState {
+            trusts: vec!["a1".into()],
+            cert: Some("a1".into()),
+            ..Default::default()
+        };
+        update_node_status(&cluster, |status| {
+            status.ovn_pins = pins.clone();
+            status.sdn = Some(NodeSdn {
+                ovn_version: Some("24.03.4".into()),
+                ovn_tls: Some(tls.clone()),
+                ..Default::default()
+            });
+            true
+        })
+        .await
+        .unwrap();
+        register_node(&cluster, &config, &host).await.unwrap();
+        let (_, nodes) = cluster.list::<NodeSpec>().unwrap();
+        assert_eq!(nodes[0].status.ovn_pins, pins);
+        let sdn = nodes[0].status.sdn.clone().unwrap();
+        assert_eq!(sdn.ovn_tls, Some(tls));
+        // 나머지 칸은 SDN 에이전트가 다시 읽을 때까지 모른다.
+        assert_eq!(sdn.ovn_version, None);
     }
 
     /// 다시 등록해도 이웃 확인 결과(`fence_check`, `FenceWatch`가 쓴다)와 인터페이스·HA 검사 결과(검사기가 쓴다)를

@@ -16,12 +16,13 @@ use orbivisor_cluster::types::Rejection;
 use orbivisor_cluster::{Cluster, ClusterError};
 use orbivisor_driver::MirrorProgress;
 use orbivisor_driver::ovn::{Chassis, Db, KnownCids, OvnHost, OvnVersions, TlsFiles, major_minor};
-use orbivisor_peer::pki::{ClusterCa, NodeTls, ovn_cert, ovn_cert_fits};
+use orbivisor_peer::pki::{ClusterCa, NodeTls, PkiError, ovn_cert, ovn_cert_fits, ovn_pin};
 use orbivisor_types::cluster::ClusterSpec;
 use orbivisor_types::node::{Node, NodeSpec};
 use orbivisor_types::sdn::{
-    ChassisState, LOCKDOWN_RAFT_CUT, MAX_CENTRALS, OvnTlsState, SDN_NAME, Sdn, SdnCentral,
-    SdnPhase, SdnSpec, SdnStatus, central_address, ovn_tls_plan,
+    ChassisState, LOCKDOWN_RAFT_CUT, MAX_CENTRALS, OvnPresent, OvnTlsState, PinInput, SDN_NAME,
+    Sdn, SdnCentral, SdnPhase, SdnSpec, SdnStatus, central_address, ovn_peers, ovn_pin_plan,
+    ovn_tls_plan,
 };
 use orbivisor_types::task::{Task, TaskOp};
 use orbivisor_types::task_failure::{TaskFailure, code};
@@ -494,7 +495,7 @@ pub fn make_ovn_ca(name: &str) -> Result<orbivisor_types::cluster::OvnCa, String
 /// `{etc}`에 계획 79 전 판이 둔 노드 신원 키 사본이 있으면 지운다(SDN을 뗀 노드처럼 [`ensure_ovn_tls`]를 부르지 않는 노드도
 /// 에이전트가 부른다). 지웠으면 참
 pub fn remove_node_key_copy(host: &OvnHost) -> Result<bool, String> {
-    let _one = OVN_TLS.lock().unwrap_or_else(|e| e.into_inner());
+    let _one = ovn_tls_lock();
     let Some(node_tls) = NodeTls::load(&host.paths().pki).map_err(|e| e.to_string())? else {
         return Ok(false);
     };
@@ -512,6 +513,10 @@ pub fn remove_node_key_copy(host: &OvnHost) -> Result<bool, String> {
 
 /// 한 프로세스 안에서 OVN TLS를 한 번에 하나만 맞춘다(SDN Task와 에이전트가 함께 새 키를 받아 짝이 어긋나지 않게).
 static OVN_TLS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+pub(crate) fn ovn_tls_lock() -> std::sync::MutexGuard<'static, ()> {
+    OVN_TLS.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 /// PEM 끝을 줄바꿈 하나로
 fn pem_line(pem: &str) -> String {
@@ -531,7 +536,7 @@ pub fn ensure_ovn_tls(
     host: &OvnHost,
     node: Uuid,
 ) -> Result<(bool, OvnTlsState), String> {
-    let _one = OVN_TLS.lock().unwrap_or_else(|e| e.into_inner());
+    let _one = ovn_tls_lock();
     let pki = &host.paths().pki;
     let node_tls = NodeTls::load(pki)
         .map_err(|e| format!("cannot read the node TLS in {}: {e}", pki.display()))?
@@ -565,6 +570,22 @@ pub fn ensure_ovn_tls(
         cert_pem: c.cert_pem.clone(),
         key_pem: c.key_pem.clone(),
     });
+    let (_, nodes) = cluster.list::<NodeSpec>().map_err(|e| e.to_string())?;
+    // 고정한 인증서(계획 173). 이미 내밀고 있으면 다른 노드의 상태를 읽지 못해도 옛 길로 돌아가지 않는다.
+    let pinned = match &have {
+        Some(h) => ovn_pin::self_signed(&h.cert_pem).map_err(|e| e.to_string())?,
+        None => false,
+    };
+    if pinned || crate::ovn_pins::enabled(cluster, &nodes).map_err(|e| e.to_string())? {
+        let cas = LegacyCas {
+            cluster: &cluster_ca.cert_pem,
+            ovn: ovn_ca.as_ref().map(|c| c.cert_pem.as_str()),
+        };
+        let (files, state) =
+            pinned_tls(&nodes, info.id, node, pki, &node_tls, have.as_ref(), &cas)?;
+        changed |= host.write_tls(&files).map_err(|e| e.to_string())?;
+        return Ok((changed, state));
+    }
     // 지금 파일의 모양
     let mine = have.as_ref().map(|h| OvnTlsState {
         trusts_ovn_ca: ovn_ca
@@ -582,10 +603,7 @@ pub fn ensure_ovn_tls(
         }),
         ..OvnTlsState::default()
     });
-    let others: Vec<Option<OvnTlsState>> = cluster
-        .list::<NodeSpec>()
-        .map_err(|e| e.to_string())?
-        .1
+    let others: Vec<Option<OvnTlsState>> = nodes
         .into_iter()
         .filter(|n| n.id != node && !n.spec.witness)
         .filter_map(|n| n.status.sdn)
@@ -616,6 +634,10 @@ pub fn ensure_ovn_tls(
         {
             (h.cert_pem.clone(), h.key_pem.clone())
         }
+        // 고정한 인증서로 옮긴 클러스터에는 OVN CA가 없고 클러스터 CA 키는 잠겼다: 다른 노드의 상태가 올 때까지 기다린다.
+        _ if issuer.key_pem.is_empty() => {
+            return Err("the CA for the OVN certificates is not known yet".into());
+        }
         _ => {
             let issued = ovn_cert(issuer, &node_tls.cert_pem, node).map_err(|e| e.to_string())?;
             tracing::info!(
@@ -634,6 +656,110 @@ pub fn ensure_ovn_tls(
         .map_err(|e| e.to_string())?;
     Ok((changed, want))
 }
+
+/// 고정한 인증서로 옮기기 전에 OVN이 믿던 CA
+struct LegacyCas<'a> {
+    cluster: &'a str,
+    ovn: Option<&'a str>,
+}
+
+/// 고정한 인증서를 쓰는 OVN TLS 파일과 그 모양(계획 173): 확인한 노드들의 인증서와, 옮기는 동안 지금 믿는 옛 CA를 믿는다.
+fn pinned_tls(
+    nodes: &[Node],
+    cluster: Uuid,
+    node: Uuid,
+    pki: &std::path::Path,
+    node_tls: &NodeTls,
+    have: Option<&TlsFiles>,
+    cas: &LegacyCas,
+) -> Result<(TlsFiles, OvnTlsState), String> {
+    let text = |e: PkiError| e.to_string();
+    if !nodes.iter().any(|n| n.id == node) {
+        return Err("this node is not known yet".into());
+    }
+    let short = |pem: &str| ovn_pin::short_fingerprint(pem).map_err(text);
+    let shows = |h: &TlsFiles| -> Result<Option<String>, String> {
+        let pinned = ovn_pin::self_signed(&h.cert_pem).map_err(text)?;
+        pinned.then(|| short(&h.cert_pem)).transpose()
+    };
+    let has = |h: &TlsFiles, ca: &str| h.ca_pem.contains(ca.trim());
+    let mine = match have {
+        Some(h) => Some(OvnTlsState {
+            trusts_ovn_ca: cas.ovn.is_some_and(|ca| has(h, ca)),
+            trusts_cluster_ca: has(h, cas.cluster),
+            cert: shows(h)?,
+            ..OvnTlsState::default()
+        }),
+        None => None,
+    };
+    let shown = mine.as_ref().and_then(|m| m.cert.as_deref());
+    let own = crate::ovn_pins::files(pki, node_tls, node, shown).map_err(text)?;
+    let own_fp = short(&own.own.cert_pem)?;
+    let next_fp = own.next.as_ref().map(|n| short(&n.cert_pem)).transpose()?;
+    let usable = match have {
+        Some(h) => {
+            !ovn_pin::expires_within(&h.cert_pem, crate::ovn_pins::LAST_DAYS).map_err(text)?
+        }
+        None => false,
+    };
+    let plan = ovn_pin_plan(&PinInput {
+        mine: mine.as_ref(),
+        own: &own_fp,
+        next: next_fp.as_deref(),
+        usable,
+        others: &ovn_peers(nodes, node),
+    });
+    let (cert_pem, key_pem) = match (plan.present, &own.next, have) {
+        (OvnPresent::Keep, _, Some(h)) => (h.cert_pem.clone(), h.key_pem.clone()),
+        (OvnPresent::Next, Some(n), _) => (n.cert_pem.clone(), n.key_pem.clone()),
+        _ => (own.own.cert_pem.clone(), own.own.key_pem.clone()),
+    };
+    // 옛 CA는 지금 믿는 것만 이어 믿는다. 처음 쓰는 노드는 둘 다 믿는다(다른 노드가 어느 것을 내밀지 모른다).
+    let keeps =
+        |trusted: fn(&OvnTlsState) -> bool| plan.keep_legacy && mine.as_ref().is_none_or(trusted);
+    let mut bundle = String::new();
+    let trusts_cluster_ca = keeps(|m| m.trusts_cluster_ca);
+    if trusts_cluster_ca {
+        bundle.push_str(&pem_line(cas.cluster));
+    }
+    let ovn_ca = cas.ovn.filter(|_| keeps(|m| m.trusts_ovn_ca));
+    bundle.extend(ovn_ca.map(pem_line));
+    let (mut pins, _) = crate::ovn_pins::trusted_pins(nodes, &node_tls.ca_pem, cluster);
+    // 이 노드의 것은 아직 올리지 않았어도 믿는다(스스로에게 붙는다).
+    pins.retain(|(id, _)| *id != node);
+    let mine_now = [Some(&own.own), own.next.as_ref()];
+    pins.extend(
+        mine_now
+            .into_iter()
+            .flatten()
+            .map(|c| (node, c.cert_pem.clone())),
+    );
+    let mut trusts = Vec::new();
+    for (_, cert) in &pins {
+        bundle.push_str(&pem_line(cert));
+        trusts.push(short(cert)?);
+    }
+    let files = TlsFiles {
+        ca_pem: bundle,
+        cert_pem,
+        key_pem,
+    };
+    let state = OvnTlsState {
+        trusts_ovn_ca: ovn_ca.is_some(),
+        trusts_cluster_ca,
+        cert_from_ovn_ca: match cas.ovn {
+            Some(ca) => ovn_pin::issued_by(&files.cert_pem, ca).map_err(text)?,
+            None => false,
+        },
+        trusts,
+        cert: shows(&files)?,
+        expires_at: Some(ovn_pin::expires_at(&files.cert_pem).map_err(text)?),
+    };
+    Ok((files, state))
+}
+
+/// 중앙이 이 노드의 OVN 인증서를 믿을 때까지 기다리는 시간
+const PIN_WAIT: Duration = Duration::from_secs(120);
 
 /// 도는 SDN Task 하나
 struct Run<'a> {
@@ -820,17 +946,17 @@ impl Run<'_> {
         self.stage("writing-tls").await;
         // 막 합류한 노드는 클러스터 정보가 아직 적용되지 않았을 수 있다 — 잠시 기다렸다 다시 본다.
         let mut tries = 0;
-        loop {
+        let state = loop {
             match ensure_ovn_tls(&self.ctx.cluster, self.host, self.me.id) {
                 Err(e) if e.contains("not known yet") && tries < 15 => {
                     tries += 1;
                     tokio::time::sleep(Duration::from_secs(2)).await;
                 }
-                other => {
-                    other?;
-                    break;
-                }
+                other => break other?.1,
             }
+        };
+        if let Some(cert) = &state.cert {
+            self.wait_trusted(cert).await?;
         }
         if central {
             let units = self
@@ -843,6 +969,40 @@ impl Run<'_> {
             }
         }
         Ok(())
+    }
+
+    /// 켜진 중앙이 모두 이 노드의 고정한 인증서(짧은 지문 `cert`)를 믿는다고 알릴 때까지 기다린다(계획 173). 그 전에는 붙지
+    /// 못한다. 꺼진 중앙은 돌아와서 스스로 믿는다.
+    async fn wait_trusted(&self, cert: &str) -> Result<(), String> {
+        let me = self.me.id;
+        let deadline = tokio::time::Instant::now() + PIN_WAIT;
+        loop {
+            // 데몬의 되풀이보다 먼저 올린다.
+            crate::ovn_pins::publish(&self.ctx.cluster, me, &self.host.paths().pki).await?;
+            let (_, nodes) = self
+                .ctx
+                .cluster
+                .list::<NodeSpec>()
+                .map_err(|e| e.to_string())?;
+            let centrals = &self.status().centrals;
+            let waits = nodes.iter().find(|n| {
+                let tls = n.status.sdn.as_ref().and_then(|s| s.ovn_tls.as_ref());
+                n.id != me
+                    && n.status.online
+                    && centrals.iter().any(|c| c.node == n.id)
+                    && !tls.is_some_and(|t| t.trusts.iter().any(|f| f == cert))
+            });
+            let Some(central) = waits else {
+                return Ok(());
+            };
+            if tokio::time::Instant::now() >= deadline {
+                return Err(format!(
+                    "SDN central {:?} does not trust this node's OVN certificate yet; retry",
+                    central.name
+                ));
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
     }
 
     /// `starting`: Orbivisor 단위를 쓰고 켠다. 잠금(`SdnSpec.lockdown`, 계획 67 §10.4)이면 이 노드의 SB도 처음부터

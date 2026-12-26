@@ -121,6 +121,7 @@ async fn node_with(
         },
     );
     node.status = NodeStatus {
+        ovn_pins: Vec::new(),
         ha_profile: None,
         lease_losses: Vec::new(),
         unstable: None,

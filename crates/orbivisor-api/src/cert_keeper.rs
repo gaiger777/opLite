@@ -381,6 +381,11 @@ impl CertKeeper {
                 Ok(false) => {}
                 Err(e) => tracing::warn!(error = %e, "cannot ask for this node's certificates"),
             }
+            if let Err(e) =
+                crate::ovn_pins::publish(&self.cluster, self.cluster.id().0, &self.pki).await
+            {
+                tracing::warn!(error = %e, "cannot publish this node's OVN certificate");
+            }
             tokio::time::sleep(INTERVAL).await;
         }
     }

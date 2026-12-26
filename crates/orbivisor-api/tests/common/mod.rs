@@ -205,6 +205,7 @@ impl Env {
         );
         me.id = node;
         me.status = NodeStatus {
+            ovn_pins: Vec::new(),
             ha_profile: None,
             lease_losses: Vec::new(),
             unstable: None,
