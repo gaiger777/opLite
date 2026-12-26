@@ -1,8 +1,11 @@
 //! 시스템 컨테이너(계획 175): systemd가 도는 권한 없는 리눅스 컨테이너. [`VmSpec::container`]가 있는 VM을 노드가 QEMU 대신 `crun`으로
 //! 돌린다. 노드의 커널을 함께 쓰므로 VM만큼 격리되지 않는다.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
+use crate::cloud_init::CloudInit;
 use crate::cpu::CpuModel;
 use crate::task::TaskOp;
 use crate::vm::VmSpec;
@@ -16,6 +19,36 @@ pub struct ContainerSpec {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub nesting: bool,
+}
+
+/// 이미지로 만들 컨테이너(Task `container-create`의 내용). API가 모두 확인하고 채운 값이다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct ContainerDraft {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub labels: BTreeMap<String, String>,
+    /// 만들 스펙. 디스크는 만들 루트 볼륨 하나이고, `node`는 요청이 준 노드이거나 켜려고 고른 노드다.
+    pub spec: VmSpec,
+    pub pool: String,
+    pub size_bytes: u64,
+    /// 루트 파일 묶음. 아래 셋 가운데 하나로 확인한다.
+    pub url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub sha512: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub checksum_url: Option<String>,
+    /// 루트에 적을 값: `hostname`, root의 `password`(crypt 해시)와 `ssh_keys`, `networks`, `dns`
+    #[serde(default)]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub cloud_init: CloudInit,
 }
 
 /// 노드가 컨테이너를 켤 수 있는지(`NodeStatus.containers`)
@@ -113,7 +146,8 @@ pub fn container_allows(op: &TaskOp) -> bool {
         | TaskOp::VolumeResize { .. }
         | TaskOp::VolumeMove { .. } => true,
         // VM이 대상이 아닌 것
-        TaskOp::VolumeCreate
+        TaskOp::ContainerCreate { .. }
+        | TaskOp::VolumeCreate
         | TaskOp::VolumeImport { .. }
         | TaskOp::VolumeImportPoolFile { .. }
         | TaskOp::VolumeDownload { .. }

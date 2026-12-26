@@ -18,7 +18,7 @@ use orbivisor_types::runtime::{
 };
 use orbivisor_types::vm::{CpuSpec, RunningHardware};
 
-use crate::container::ContainerHypervisor;
+use crate::container::{ContainerHypervisor, RootfsRequest};
 use crate::error::DriverError;
 use crate::file_restore::{HelperConfig, HelperLaunch, RestoreHelper};
 use crate::hypervisor::*;
@@ -98,6 +98,10 @@ impl Hypervisor for SplitHypervisor {
             return Ok(self.containers.inspect(id));
         }
         self.qemu.inspect(id).await
+    }
+
+    async fn build_rootfs(&self, volume: Uuid, req: &RootfsRequest) -> Result<(), DriverError> {
+        self.containers.build_rootfs(volume, req).await
     }
 
     async fn console_endpoint(&self, id: Uuid) -> Result<PathBuf, DriverError> {

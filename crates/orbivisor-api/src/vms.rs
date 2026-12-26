@@ -179,6 +179,9 @@ fn no_node_error(state: &AppState, vm: &Vm, inv: &Inventory, e: ScheduleError) -
     if err.code != "no_node" {
         return err;
     }
+    if let Some(e) = crate::containers::unavailable(vm, inv, &inv.nodes) {
+        return e;
+    }
     crate::power_manager::record_shortfall(state, &err.message);
     let arch = vm.spec.machine.arch();
     let reasons: BTreeMap<String, String> = inv
@@ -206,7 +209,9 @@ pub(crate) fn hide_node_reasons(
     principal: &Principal,
     mut e: ApiError,
 ) -> ApiError {
-    if e.code == "no_node" && e.details.is_some() && !crate::cpu::sees_node_names(state, principal)
+    if matches!(e.code, "no_node" | "container_unavailable")
+        && e.details.is_some()
+        && !crate::cpu::sees_node_names(state, principal)
     {
         e.message = ScheduleError::NoNode.to_string();
         e.details = None;
@@ -262,6 +267,11 @@ fn starts_on(
     // 계획 106 §6: 기밀 VM은 그 기술이 ready이고 자리가 남은 노드에서만 켠다.
     if let Some(why) =
         crate::scheduler::not_confidential(&vm.spec, inv, node, vm.id, &Assign::default())
+    {
+        return Err(why);
+    }
+    if let Some(why) =
+        crate::scheduler::no_container(&vm.spec, inv, node, vm.id, &Assign::default())
     {
         return Err(why);
     }
@@ -342,6 +352,8 @@ pub(crate) struct Planned {
     pub rules: Vec<orbivisor_types::placement::PlacementRule>,
     /// 아직 만들지 않은 다른 VM(계획 124 묶음 미리 보기의 앞 대 — MAC·주소·놓일 노드를 쓴 것으로 본다)
     pub vms: Vec<Vm>,
+    /// `volumes` 가운데 만들 노드를 아직 고르지 않은 것([`Inventory::unplaced`])
+    pub unplaced: BTreeSet<Uuid>,
     /// 미리 확인이다: 평문 cloud-init 비밀번호를 해시하지 않는다(저장하지 않으니 검증만 하면 된다 — 리뷰 1 4).
     pub preview: bool,
 }
@@ -359,6 +371,7 @@ pub(crate) fn prepare_with(
     inv.volumes.extend(planned.volumes.iter().cloned());
     inv.rules.extend(planned.rules.iter().cloned());
     inv.vms.extend(planned.vms.iter().cloned());
+    inv.unplaced.clone_from(&planned.unplaced);
     let inv = inv;
     let others = inv.vms.iter().filter(|v| v.id != id);
 
@@ -694,6 +707,13 @@ pub(crate) fn prepare_with(
         check_firewall(node, &vm.spec, &inv.networks)?;
         check_qos_node(node, &vm.spec, &inv.networks)?;
         check_cdrom_node(&inv, node, &vm.spec, current)?;
+        if vm.spec.power == PowerState::Running
+            && let Some(e) = crate::containers::unavailable(vm, &inv, [node])
+            && current
+                .is_none_or(|v| v.spec.power != PowerState::Running || v.spec.node != Some(node_id))
+        {
+            return Err(e);
+        }
         // 계획 104 §5: 켜진 채 노드를 준 강화 VM은 강화 노드여야 한다. 계획 106 §6: 기밀 VM은 그 기술이 ready이고 자리가
         // 남은 노드여야 한다. 계획 105 §3.5: 호스트 신뢰 enforce면 신뢰된 노드여야 한다(모두 이미 그 노드에서 도는 VM은
         // 막지 않는다).
@@ -703,6 +723,9 @@ pub(crate) fn prepare_with(
             && let Some(why) = crate::scheduler::not_hardened(&vm.spec, node)
                 .or_else(|| {
                     crate::scheduler::not_confidential(&vm.spec, &inv, node, id, &Assign::default())
+                })
+                .or_else(|| {
+                    crate::scheduler::no_container(&vm.spec, &inv, node, id, &Assign::default())
                 })
                 .or_else(|| inv.not_trusted(node))
                 .or_else(|| crate::scheduler::no_kernel_dhcp(&vm.spec, &inv, node))

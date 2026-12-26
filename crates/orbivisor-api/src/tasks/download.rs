@@ -138,6 +138,25 @@ pub(super) async fn download(
 ) -> Result<(), String> {
     let volume = task.spec.target;
     volume_and_pool(ctx, volume)?;
+    let (file, done) = fetch_checked(ctx, task, url, expected).await?;
+    write_progress(ctx, task.id, "importing", done).await;
+    import_volume(ctx, task.id, volume, &file, source_format).await?;
+    match template {
+        Some(draft) => {
+            write_progress(ctx, task.id, "template", done).await;
+            make_template(ctx, task, draft).await
+        }
+        None => Ok(()),
+    }
+}
+
+/// `url`을 업로드 디렉터리의 [`path`]에 받아 `expected`로 확인한다. 실패하면 Task 정리가 파일을 지운다.
+pub(super) async fn fetch_checked(
+    ctx: &Ctx,
+    task: &Task,
+    url: &str,
+    expected: Expected<'_>,
+) -> Result<(PathBuf, MirrorProgress), String> {
     let dir = ctx
         .config
         .upload_dir
@@ -161,7 +180,7 @@ pub(super) async fn download(
         None => Want::fixed(&expected),
     };
     let algorithm = want.as_ref().map_or(Algorithm::Sha256, |w| w.algorithm);
-    let file = path(dir, volume);
+    let file = path(dir, task.spec.target);
     let (size, sum) = fetch(ctx, &client, task.id, url, dir, &file, algorithm).await?;
     let done = MirrorProgress {
         done_bytes: size,
@@ -171,15 +190,7 @@ pub(super) async fn download(
     if let Some(want) = &want {
         want.check(&sum)?;
     }
-    write_progress(ctx, task.id, "importing", done).await;
-    import_volume(ctx, task.id, volume, &file, source_format).await?;
-    match template {
-        Some(draft) => {
-            write_progress(ctx, task.id, "template", done).await;
-            make_template(ctx, task, draft).await
-        }
-        None => Ok(()),
-    }
+    Ok((file, done))
 }
 
 /// 받은 볼륨을 남긴 실패의 오류: 그 볼륨으로 손수 템플릿을 만드는 길을 붙인다.

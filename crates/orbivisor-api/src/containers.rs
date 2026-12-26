@@ -1,23 +1,44 @@
 //! 시스템 컨테이너(계획 175 §3)의 API 규칙: 스펙 검사, 권한, 루트 볼륨, 하지 못하는 작업.
 
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use axum::extract::State;
 use axum::http::StatusCode;
 use orbivisor_cluster::Cluster;
 use orbivisor_types::authz::Privilege;
 use orbivisor_types::backup::BackupSpec;
-use orbivisor_types::container::container_allows;
-use orbivisor_types::node::CONTAINERS;
-use orbivisor_types::resource::Kind;
+use orbivisor_types::cloud_init::{CloudInit, PASSWORD_MASK, is_crypt_hash};
+use orbivisor_types::container::{ContainerDraft, container_allows};
+use orbivisor_types::image_catalog::{CatalogImage, Checksum, find};
+use orbivisor_types::node::{CONTAINERS, FOLDERS, Node};
+use orbivisor_types::resource::{Kind, Resource};
+use orbivisor_types::runtime::ImageFormat;
 use orbivisor_types::snapshot::SnapshotSpec;
-use orbivisor_types::storage::{Volume, VolumeContent, VolumeSpec};
-use orbivisor_types::task::TaskOp;
-use orbivisor_types::vm::{Vm, VmSpec};
+use orbivisor_types::storage::{
+    PoolBackend, StoragePool, Volume, VolumeContent, VolumePhase, VolumeSpec, pool_usable_on,
+};
+use orbivisor_types::task::{Task, TaskOp, TaskSpec, TaskStatus};
+use orbivisor_types::vm::{DiskBus, DiskSpec, PowerState, Vm, VmSpec};
+use serde::Deserialize;
+use utoipa::ToSchema;
 use uuid::Uuid;
 
+use crate::audit::AuditNote;
 use crate::auth::Principal;
 use crate::cluster::require_feature;
-use crate::error::ApiError;
+use crate::error::{ApiError, Json};
+use crate::images::{arch_name, catalog};
+use crate::placement::Assign;
+use crate::resources::check_name;
+use crate::scheduler::{Inventory, no_container};
 use crate::state::AppState;
-use crate::vms::{is_stopped, vm_uses_volume};
+use crate::tasks::{create_task, volume_name};
+use crate::vms::{
+    Planned, check_attachments, crypt_password, fill_machine, hide_node_reasons, is_stopped,
+    parse_spec, prepare_with, vm_uses_volume,
+};
+use crate::volumes::{find_pool, public_task};
 
 /// 컨테이너를 만들거나(`current` 없음) 격리를 푸는 것(`nesting` 바꾸기)은 `vm.container`가 든다.
 pub(crate) fn check_privilege(
@@ -186,6 +207,307 @@ pub(crate) fn check_op(cluster: &Cluster, op: &TaskOp, target: Uuid) -> Result<(
         _ => {}
     }
     Ok(())
+}
+
+/// 컨테이너를 `nodes`(위트니스 빼고) 어디에서도 켤 수 없으면 409 `container_unavailable`(`details.nodes`에 노드마다 까닭).
+/// 컨테이너가 아니거나 다른 까닭으로 막힌 노드가 있으면 None.
+pub(crate) fn unavailable<'a>(
+    vm: &Vm,
+    inv: &Inventory,
+    nodes: impl IntoIterator<Item = &'a Node>,
+) -> Option<ApiError> {
+    vm.spec.container?;
+    let reasons: BTreeMap<String, String> = nodes
+        .into_iter()
+        .filter(|n| !n.spec.witness)
+        .map(|n| {
+            no_container(&vm.spec, inv, n, vm.id, &Assign::default())
+                .map(|why| (n.name.clone(), why))
+        })
+        .collect::<Option<_>>()?;
+    let list: Vec<&str> = reasons.values().map(String::as_str).collect();
+    let mut e = ApiError::conflict(
+        "container_unavailable",
+        format!("no node can run the container: {}", list.join("; ")),
+    );
+    e.details = Some(serde_json::json!({ "nodes": reasons }));
+    Some(e)
+}
+
+/// `POST /containers`
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ContainerCreateRequest {
+    pub name: String,
+    #[serde(default)]
+    #[schema(default)]
+    pub labels: BTreeMap<String, String>,
+    /// 컨테이너의 스펙. `container`가 있어야 하고 `disks`는 비운다(루트 볼륨 `{name}-root`를 만들어 단다). `machine`을 빼면 `POST /vms`와
+    /// 같이 채운다.
+    #[schema(value_type = VmSpec)]
+    pub spec: serde_json::Value,
+    /// 종류가 `rootfs`인 카탈로그 이미지의 id
+    pub image: String,
+    /// 루트 볼륨을 둘 풀
+    pub pool: String,
+    /// 루트 볼륨의 크기(바이트, 512의 배수, 이미지의 `min_size_bytes` 이상)
+    pub size_bytes: u64,
+    /// 루트에 한 번 적는 값: `hostname`(없으면 이름), root의 `password`와 `ssh_keys`, `networks`, `dns`. 다른 칸은 400이다.
+    #[serde(default)]
+    #[schema(default)]
+    pub cloud_init: CloudInit,
+}
+
+/// 이미지를 받아 루트 볼륨을 만들고 그것으로 컨테이너를 만드는 Task(`container-create`, 대상은 새 컨테이너의 id)를 돌려준다(202).
+/// `POST /vms`와 같은 검사를 먼저 하고, 실패하면 아무것도 남기지 않는다. 컨테이너를 켤 수 있는 노드가 없으면 409
+/// `container_unavailable`, 이미지가 루트 묶음이 아니면 400 `rootfs_image`다. 권한 `vm.create`와 `vm.container`, 풀을 쓸 권한이 든다.
+#[utoipa::path(post, path = "/containers", tag = "vms",
+    request_body = ContainerCreateRequest,
+    responses((status = 202, body = orbivisor_types::resource::Resource<TaskSpec, TaskStatus>), (status = "4XX", body = crate::error::ErrorBody)))]
+pub async fn create_container(
+    State(state): State<Arc<AppState>>,
+    principal: Principal,
+    audit: AuditNote,
+    Json(req): Json<ContainerCreateRequest>,
+) -> Result<(StatusCode, Json<Task>), ApiError> {
+    require_feature(&state.cluster, CONTAINERS)?;
+    check_name(&req.name)?;
+    let mut spec = req.spec;
+    fill_machine(&state, &mut spec)?;
+    let spec = parse_spec(spec)?;
+    if spec.container.is_none() || !spec.disks.is_empty() {
+        return Err(ApiError::bad_request(
+            "spec must have container and no disks; the root volume is made from the image",
+        ));
+    }
+    if spec.folder.is_some() {
+        require_feature(&state.cluster, FOLDERS)?;
+    }
+    state
+        .authz
+        .require_new(&principal, Privilege::VmCreate, Kind::Vm, spec.folder)?;
+    check_privilege(&state, &principal, &spec, None)?;
+    check_attachments(&state, &principal, &spec, None)?;
+    crate::numa::check_privilege(&state, &principal, &spec, None)?;
+    let pool = find_pool(&state, &req.pool)?;
+    state.authz.require_vm_disk_pool(&principal, &pool)?;
+    if matches!(pool.spec.backend, PoolBackend::Rbd { .. }) {
+        return Err(ApiError::bad_request(format!(
+            "pool {:?} is Ceph RBD; a container root needs a pool whose volumes nodes can mount",
+            pool.name
+        )));
+    }
+
+    let arch = spec.machine.arch();
+    let images: Vec<CatalogImage> = catalog(&state)?.into_iter().map(|(i, _)| i).collect();
+    let image = find(&images, &req.image, arch).ok_or_else(|| {
+        ApiError::not_found(format!(
+            "image {:?} ({}) not found in the catalog",
+            req.image,
+            arch_name(arch)
+        ))
+    })?;
+    if image.kind.is_disk() {
+        return Err(ApiError::bad_request(format!(
+            "image {:?} is a VM disk, not a root file system archive",
+            req.image
+        ))
+        .with_code("rootfs_image"));
+    }
+    if req.size_bytes % 512 != 0 || req.size_bytes < image.min_size_bytes.max(1) {
+        return Err(ApiError::bad_request(format!(
+            "size_bytes must be a multiple of 512 and at least {} (the size of image {:?})",
+            image.min_size_bytes, image.id
+        )));
+    }
+    let cloud_init = guest_values(req.cloud_init, spec.nics.len())?;
+    let held_start =
+        spec.power == PowerState::Running && crate::restore_hold::check_start(&state, &principal)?;
+
+    let mut vm: Vm = Resource::new(req.name, spec);
+    vm.labels = req.labels;
+    crate::fence::label_new(
+        crate::fence::of(&state, &principal)?.as_ref(),
+        &mut vm.labels,
+    )?;
+    let start = vm.spec.power == PowerState::Running;
+    let scoring = crate::score::scorer(&state, start && vm.spec.node.is_none()).await;
+    let _lock = state.vm_lock.lock().await;
+    // 만들고 있는 컨테이너의 이름, 볼륨, 주소도 쓰인 것으로 본다.
+    let pending = pending(&state.cluster)?;
+    let used = |name: &str| pending.iter().any(|(vm, _)| vm.name == name);
+    if used(&vm.name) || state.cluster.get_by_name::<VmSpec>(&vm.name)?.is_some() {
+        return Err(ApiError::conflict(
+            "name_taken",
+            format!("VM {:?} already exists", vm.name),
+        ));
+    }
+    let (_, volumes) = state.cluster.list::<VolumeSpec>()?;
+    let root = volume_name(&vm.name, "root", |n| {
+        volumes.iter().any(|v| v.name == n) || pending.iter().any(|(_, v)| v.name == n)
+    });
+    vm.spec.disks = vec![DiskSpec {
+        volume: root.clone(),
+        bus: DiskBus::VirtioBlk,
+        boot_order: None,
+        serial: None,
+        wwn: None,
+        read_only: false,
+        shared: false,
+    }];
+    let mut planned = Planned::default();
+    for (vm, volume) in pending {
+        planned.vms.push(vm);
+        planned.volumes.push(volume);
+    }
+    let mut volume = root_volume(root, &pool.name, req.size_bytes);
+    volume.status.node = vm.spec.node;
+    let sizes = [(volume.name.clone(), req.size_bytes)].into();
+    crate::quota::precheck_new_vm(&state.cluster, &vm.spec, &sizes)?;
+    if volume.status.node.is_none() {
+        planned.unplaced.insert(volume.id);
+    }
+    planned.volumes.push(volume);
+    prepare_with(&state, &mut vm, &scoring.scorer(), &planned)
+        .map_err(|e| hide_node_reasons(&state, &principal, e))?;
+    let node = match vm.spec.node.filter(|_| start) {
+        Some(node) => node,
+        None => {
+            build_node(&state, &vm, &pool).map_err(|e| hide_node_reasons(&state, &principal, e))?
+        }
+    };
+
+    let mut detail = format!(
+        "container create {} from image {} in pool {}",
+        vm.name, image.id, pool.name
+    );
+    if vm.spec.container.is_some_and(|c| c.nesting) {
+        detail.push_str(" with nesting");
+    }
+    let mut draft = ContainerDraft {
+        name: vm.name,
+        labels: vm.labels,
+        spec: vm.spec,
+        pool: pool.name,
+        size_bytes: req.size_bytes,
+        url: image.url.clone(),
+        sha256: None,
+        sha512: None,
+        checksum_url: None,
+        cloud_init,
+    };
+    match image.checksum.clone() {
+        Checksum::Sha256 { value } => draft.sha256 = Some(value),
+        Checksum::Sha512 { value } => draft.sha512 = Some(value),
+        Checksum::Sums { url } => draft.checksum_url = Some(url),
+    }
+    let op = TaskOp::ContainerCreate {
+        draft: Box::new(draft),
+    };
+    let mut task = create_task(&state.cluster, op, vm.id, node).await?;
+    if held_start {
+        crate::restore_hold::allow_start(&state.cluster, vm.id).await?;
+    }
+    audit.detail(detail);
+    public_task(&mut task, true);
+    Ok((StatusCode::ACCEPTED, Json(task)))
+}
+
+/// 루트에 적을 값을 검사하고 비밀번호를 해시한다. 컨테이너에는 cloud-init이 돌지 않으므로 스크립트와 사용자는 받지 않는다.
+fn guest_values(mut ci: CloudInit, nics: usize) -> Result<CloudInit, ApiError> {
+    if ci.user.is_some()
+        || ci.user_data.is_some()
+        || ci.vendor_data.is_some()
+        || !ci.instance_id.is_content()
+    {
+        return Err(ApiError::bad_request(
+            "cloud_init of a container can have only hostname, password, ssh_keys, networks and dns",
+        ));
+    }
+    ci.validate(nics)
+        .map_err(|e| ApiError::bad_request(e.to_string()))?;
+    if let Some(password) = &mut ci.password {
+        if password == PASSWORD_MASK {
+            return Err(ApiError::bad_request(
+                "cloud_init.password: give a new password",
+            ));
+        }
+        if !is_crypt_hash(password) {
+            *password = crypt_password(password);
+        }
+    }
+    Ok(ci)
+}
+
+fn root_volume(name: String, pool: &str, size_bytes: u64) -> Volume {
+    let mut volume: Volume = Resource::new(
+        name,
+        VolumeSpec {
+            shared: false,
+            encryption: None,
+            pool: pool.into(),
+            size_bytes,
+            format: ImageFormat::Raw,
+            content: VolumeContent::Rootfs,
+            base: None,
+        },
+    );
+    volume.status.phase = VolumePhase::Ready;
+    volume
+}
+
+/// 끝나지 않은 만들기 Task가 만들 컨테이너와 그 볼륨
+fn pending(cluster: &Cluster) -> Result<Vec<(Vm, Volume)>, ApiError> {
+    let (_, tasks) = cluster.list::<TaskSpec>()?;
+    Ok(tasks
+        .into_iter()
+        .filter(|t| !t.status.state.is_finished())
+        .filter_map(|t| {
+            let TaskOp::ContainerCreate { draft } = t.spec.op else {
+                return None;
+            };
+            let root = draft.spec.disks.first()?.volume.clone();
+            let mut volume = root_volume(root, &draft.pool, draft.size_bytes);
+            volume.status.node = Some(t.spec.node);
+            let mut vm: Vm = Resource::new(draft.name, draft.spec);
+            vm.id = t.spec.target;
+            Some((vm, volume))
+        })
+        // 이미 만들어 끝나 가는 것은 저장된 것으로 본다.
+        .filter(|(vm, _)| !matches!(cluster.get::<VmSpec>(vm.id), Ok(Some(_))))
+        .collect())
+}
+
+/// 꺼진 채 만들 컨테이너의 루트를 만들 노드: 요청이 준 노드, 아니면 풀을 쓸 수 있고 컨테이너가 준비된 노드(이 노드 먼저)
+fn build_node(state: &AppState, vm: &Vm, pool: &StoragePool) -> Result<Uuid, ApiError> {
+    let inv = Inventory::load(&state.cluster)?;
+    let mut nodes: Vec<&Node> = inv
+        .nodes
+        .iter()
+        .filter(|n| vm.spec.node.is_none_or(|id| n.id == id))
+        .collect();
+    if let Some(e) = unavailable(vm, &inv, nodes.iter().copied()) {
+        return Err(e);
+    }
+    nodes.sort_by_key(|n| n.id != state.node);
+    nodes
+        .into_iter()
+        .find(|n| {
+            n.status.online
+                && n.status.arch == Some(vm.spec.machine.arch())
+                && pool_usable_on(pool, n)
+                && no_container(&vm.spec, &inv, n, vm.id, &Assign::default()).is_none()
+        })
+        .map(|n| n.id)
+        .ok_or_else(|| {
+            ApiError::conflict(
+                "no_node",
+                format!(
+                    "no online node can both run containers and use pool {:?}",
+                    pool.name
+                ),
+            )
+        })
 }
 
 #[cfg(test)]

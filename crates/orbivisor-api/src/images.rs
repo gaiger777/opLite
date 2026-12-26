@@ -67,7 +67,7 @@ pub struct CatalogQuery {
 }
 
 /// 내장 항목과 관리자 항목(그 순서)
-fn catalog(state: &AppState) -> Result<Vec<(CatalogImage, CatalogSource)>, ApiError> {
+pub(crate) fn catalog(state: &AppState) -> Result<Vec<(CatalogImage, CatalogSource)>, ApiError> {
     let custom = crate::settings::current(&state.cluster)?.spec.image_catalog;
     Ok(builtin()
         .into_iter()
@@ -226,6 +226,9 @@ pub async fn add_catalog_image(
 ) -> Result<(StatusCode, Json<CatalogImage>), ApiError> {
     state.authorize(&principal, Action::Write, SettingsSpec::KIND)?;
     require_feature(&state.cluster, TEMPLATES)?;
+    if !image.kind.is_disk() {
+        require_feature(&state.cluster, orbivisor_types::node::CONTAINERS)?;
+    }
     let image = normalize(image);
     image.validate().map_err(catalog_error)?;
     crate::settings::write(&state.cluster, None, |spec| {
@@ -418,6 +421,12 @@ pub async fn download_catalog_image(
             arch_name(arch)
         )));
     };
+    if !image.kind.is_disk() {
+        return Err(ApiError::bad_request(format!(
+            "image {id:?} is a root file system archive; create a container from it"
+        ))
+        .with_code("rootfs_image"));
+    }
     let name = req
         .name
         .clone()
@@ -473,7 +482,7 @@ pub async fn download_catalog_image(
     Ok((StatusCode::ACCEPTED, Json(task)))
 }
 
-fn arch_name(arch: Arch) -> &'static str {
+pub(crate) fn arch_name(arch: Arch) -> &'static str {
     match arch {
         Arch::X86_64 => "x86_64",
         Arch::Aarch64 => "aarch64",

@@ -772,6 +772,13 @@ pub(crate) fn public_task(task: &mut Task, writer: bool) {
             }
             template.as_mut().and_then(|t| t.cloud_init.as_mut())
         }
+        TaskOp::ContainerCreate { draft } => {
+            draft.url = redact_url(&draft.url);
+            if let Some(sums) = &mut draft.checksum_url {
+                *sums = redact_url(sums);
+            }
+            Some(&mut draft.cloud_init)
+        }
         TaskOp::VmClone { overrides, .. } => overrides.as_mut().and_then(|o| o.cloud_init.as_mut()),
         _ => None,
     };

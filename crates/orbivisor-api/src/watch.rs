@@ -504,14 +504,21 @@ fn public(mut event: WatchEvent, writer: bool) -> WatchEvent {
 /// 거짓)에게는 user-data·vendor-data도 가린다.
 fn redact_task_json(spec: &mut serde_json::Value, writer: bool) {
     let op = &mut spec["op"];
+    let redact_urls = |v: &mut serde_json::Value| {
+        for field in ["url", "checksum_url"] {
+            if let Some(url) = v[field].as_str() {
+                v[field] = crate::volumes::redact_url(url).into();
+            }
+        }
+    };
     let ci = match op["kind"].as_str() {
         Some("volume-download") => {
-            for field in ["url", "checksum_url"] {
-                if let Some(url) = op[field].as_str() {
-                    op[field] = crate::volumes::redact_url(url).into();
-                }
-            }
+            redact_urls(op);
             op.get_mut("template")
+        }
+        Some("container-create") => {
+            redact_urls(&mut op["draft"]);
+            op.get_mut("draft")
         }
         Some("vm-clone") => op.get_mut("overrides"),
         _ => None,

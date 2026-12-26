@@ -1009,6 +1009,7 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(images::remove_catalog_image))
         .routes(routes!(images::catalog_reachability))
         .routes(routes!(images::download_catalog_image))
+        .routes(routes!(containers::create_container))
         .routes(routes!(console::console))
         .routes(routes!(watch::watch))
         .routes(routes!(audit::list_audit))

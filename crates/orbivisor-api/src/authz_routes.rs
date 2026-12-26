@@ -1136,6 +1136,8 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     ("DELETE", "/image-catalog/{id}", Root(ClusterAdmin)),
     // 받을 풀 `storage.allocate`(핸들러)
     ("POST", "/image-catalog/{id}/download", Handler),
+    // 폴더의 `vm.create`·`vm.container`와 루트 볼륨을 둘 풀(핸들러)
+    ("POST", "/containers", Handler),
     // 콘솔·watch·감사
     ("GET", "/watch", Handler),
     ("GET", "/audit", Root(AuditRead)),

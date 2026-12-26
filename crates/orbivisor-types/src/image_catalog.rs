@@ -43,6 +43,24 @@ pub fn redact_source_url(url: &str) -> String {
     }
 }
 
+/// 이미지의 종류
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum ImageKind {
+    /// VM 디스크
+    #[default]
+    Disk,
+    /// 시스템 컨테이너(계획 175)의 루트 파일 묶음(`tar`, `tar.xz`, `tar.gz`)
+    Rootfs,
+}
+
+impl ImageKind {
+    pub fn is_disk(&self) -> bool {
+        *self == Self::Disk
+    }
+}
+
 /// 카탈로그 이미지 하나
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -50,6 +68,10 @@ pub fn redact_source_url(url: &str) -> String {
 pub struct CatalogImage {
     /// 항목 id(소문자·숫자·`.`·`-`, 57자까지, 소문자·숫자로 시작하고 끝남). 아키텍처마다 같은 id를 쓴다.
     pub id: String,
+    /// 디스크 이미지면 쓰지 않는다. `rootfs`는 모든 노드가 컨테이너를 알아야 더할 수 있다.
+    #[serde(default, skip_serializing_if = "ImageKind::is_disk")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub kind: ImageKind,
     pub title: String,
     /// 배포판(예: `ubuntu`)
     pub os: String,
@@ -58,7 +80,7 @@ pub struct CatalogImage {
     /// 이미지 URL(`http`·`https`, 사용자 정보 없음)
     pub url: String,
     pub checksum: Checksum,
-    /// `qcow2` 또는 `raw`
+    /// `qcow2` 또는 `raw`. 루트 파일 묶음은 `raw`로 적는다.
     pub source_format: SourceFormat,
     pub firmware: Firmware,
     /// cloud-init 기본 사용자 이름(예: `ubuntu`)
@@ -104,6 +126,8 @@ pub enum CatalogError {
     SumsUrl(String, String),
     #[error("image {0}: source_format must be qcow2 or raw")]
     SourceFormat(String),
+    #[error("image {0}: source_format of a root file system archive must be raw")]
+    RootfsFormat(String),
     #[error("image {0}: aarch64 images need uefi firmware")]
     Aarch64Bios(String),
     #[error("image id {0:?} is a built-in image")]
@@ -163,6 +187,9 @@ impl CatalogImage {
         }
         if self.source_format == SourceFormat::Vmdk {
             return Err(CatalogError::SourceFormat(id.clone()));
+        }
+        if !self.kind.is_disk() && self.source_format != SourceFormat::Raw {
+            return Err(CatalogError::RootfsFormat(id.clone()));
         }
         if self.arch == Arch::Aarch64 && self.firmware == Firmware::Bios {
             return Err(CatalogError::Aarch64Bios(id.clone()));
@@ -330,6 +357,7 @@ fn digest(algo: Option<&str>, hash: &str) -> Option<Checksum> {
 /// 내장 항목 한 줄(정적 데이터). 늘 같은 디렉터리의 체크섬 파일로 확인한다.
 pub struct Builtin {
     pub id: &'static str,
+    pub kind: ImageKind,
     pub title: &'static str,
     pub os: &'static str,
     pub version: &'static str,
@@ -345,6 +373,7 @@ impl Builtin {
     pub fn image(&self) -> CatalogImage {
         CatalogImage {
             id: self.id.into(),
+            kind: self.kind,
             title: self.title.into(),
             os: self.os.into(),
             version: self.version.into(),
@@ -353,7 +382,10 @@ impl Builtin {
             checksum: Checksum::Sums {
                 url: self.sums.into(),
             },
-            source_format: SourceFormat::Qcow2,
+            source_format: match self.kind {
+                ImageKind::Disk => SourceFormat::Qcow2,
+                ImageKind::Rootfs => SourceFormat::Raw,
+            },
             firmware: self.firmware,
             default_user: Some(self.default_user.into()),
             min_size_bytes: self.min_size_bytes,
@@ -379,6 +411,7 @@ macro_rules! builtin {
      $user:literal, $size:expr, $url:expr, $sums:expr) => {
         Builtin {
             id: $id,
+            kind: ImageKind::Disk,
             title: $title,
             os: $os,
             version: $version,
@@ -563,6 +596,34 @@ pub const BUILTIN: &[Builtin] = &[
         "https://dl-cdn.alpinelinux.org/alpine/v3.20/releases/cloud/nocloud_alpine-3.20.10-aarch64-uefi-cloudinit-r0.qcow2",
         "https://dl-cdn.alpinelinux.org/alpine/v3.20/releases/cloud/nocloud_alpine-3.20.10-aarch64-uefi-cloudinit-r0.qcow2.sha512"
     ),
+    Builtin {
+        id: "ubuntu-24.04-container",
+        kind: ImageKind::Rootfs,
+        title: "Ubuntu 24.04 LTS",
+        os: "ubuntu",
+        version: "24.04",
+        arch: Arch::X86_64,
+        url: "https://cloud-images.ubuntu.com/releases/24.04/release/ubuntu-24.04-server-cloudimg-amd64-root.tar.xz",
+        sums: "https://cloud-images.ubuntu.com/releases/24.04/release/SHA256SUMS",
+        firmware: Firmware::Uefi,
+        // 묶음에는 일반 사용자가 없다.
+        default_user: "root",
+        min_size_bytes: 2 * GIB,
+    },
+    Builtin {
+        id: "ubuntu-24.04-container",
+        kind: ImageKind::Rootfs,
+        title: "Ubuntu 24.04 LTS",
+        os: "ubuntu",
+        version: "24.04",
+        arch: Arch::Aarch64,
+        url: "https://cloud-images.ubuntu.com/releases/24.04/release/ubuntu-24.04-server-cloudimg-arm64-root.tar.xz",
+        sums: "https://cloud-images.ubuntu.com/releases/24.04/release/SHA256SUMS",
+        firmware: Firmware::Uefi,
+        // 묶음에는 일반 사용자가 없다.
+        default_user: "root",
+        min_size_bytes: 2 * GIB,
+    },
 ];
 
 #[cfg(test)]
@@ -578,6 +639,7 @@ mod tests {
     fn image() -> CatalogImage {
         CatalogImage {
             id: "corp-ubuntu".into(),
+            kind: ImageKind::Disk,
             title: "Corp Ubuntu".into(),
             os: "ubuntu".into(),
             version: "24.04".into(),
@@ -929,5 +991,34 @@ mod tests {
             .collect();
         assert_eq!(validate_custom(&many), Err(CatalogError::TooMany));
         assert_eq!(validate_custom(&many[1..]), Ok(()));
+    }
+
+    /// 루트 파일 묶음은 따로 적고, 종류가 없는 옛 항목은 디스크다.
+    #[test]
+    fn root_archives_are_marked() {
+        let disk = serde_json::to_value(image()).unwrap();
+        assert!(disk.get("kind").is_none());
+        let rootfs = CatalogImage {
+            kind: ImageKind::Rootfs,
+            source_format: SourceFormat::Raw,
+            ..image()
+        };
+        assert_eq!(serde_json::to_value(&rootfs).unwrap()["kind"], "rootfs");
+        assert_eq!(rootfs.validate(), Ok(()));
+        let wrong = CatalogImage {
+            source_format: SourceFormat::Qcow2,
+            ..rootfs
+        };
+        assert!(matches!(
+            wrong.validate(),
+            Err(CatalogError::RootfsFormat(_))
+        ));
+        for arch in [Arch::X86_64, Arch::Aarch64] {
+            let ubuntu = find(&builtin(), "ubuntu-24.04-container", arch)
+                .cloned()
+                .unwrap();
+            assert_eq!(ubuntu.kind, ImageKind::Rootfs);
+            assert_eq!(ubuntu.validate(), Ok(()));
+        }
     }
 }

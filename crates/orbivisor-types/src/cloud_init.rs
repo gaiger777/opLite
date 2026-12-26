@@ -654,6 +654,94 @@ fn managed_subnets<'a>(nic: &NicSpec, net: &ManagedNic) -> Vec<Subnet<'a>> {
         .collect()
 }
 
+/// NIC `i`의 주소 설정과 RA를 받는지(없으면 배포판 기본)
+fn nic_subnets<'a>(
+    ci: &'a CloudInit,
+    i: usize,
+    nic: &NicSpec,
+    sdn: &'a ManagedSubnets,
+) -> (Vec<Subnet<'a>>, Option<bool>) {
+    if let Some(net) = sdn.get(&nic.network) {
+        let subnets = managed_subnets(nic, net);
+        let static6 = subnets.iter().any(|s| matches!(s, Subnet::Static6 { .. }));
+        return (
+            subnets,
+            (net.spec.is_provider() && static6).then_some(false),
+        );
+    }
+    let net = ci.networks.get(i);
+    let ipv6_only = net.is_some_and(|n| n.ipv4.is_none() && n.ipv6.is_some());
+    let mut subnets = Vec::new();
+    if !ipv6_only {
+        subnets.push(match net.and_then(|n| n.ipv4.as_ref()) {
+            None | Some(IpConfig::Dhcp) | Some(IpConfig::Slaac) => Subnet::Dhcp,
+            Some(IpConfig::Static { address, gateway }) => Subnet::Static {
+                address: address.as_str().into(),
+                gateway: gateway.as_deref().map(Into::into),
+                dns_nameservers: Vec::new(),
+            },
+        });
+    }
+    match net.and_then(|n| n.ipv6.as_ref()) {
+        None => {}
+        Some(IpConfig::Dhcp) => subnets.push(Subnet::Dhcp6),
+        Some(IpConfig::Slaac) => subnets.push(Subnet::Ipv6Slaac),
+        Some(IpConfig::Static { address, gateway }) => subnets.push(Subnet::Static6 {
+            address: address.as_str().into(),
+            gateway: gateway.as_deref().map(Into::into),
+            dns_nameservers: Vec::new(),
+        }),
+    }
+    (subnets, None)
+}
+
+/// 컨테이너(계획 175)의 NIC마다 systemd-networkd 설정(`eth0`부터). 컨테이너에는 cloud-init이 돌지 않으므로 루트를 만들 때 적는다.
+/// 주소를 얻는 방법은 VM의 network-config와 같다.
+pub fn networkd(ci: &CloudInit, nics: &[NicSpec], sdn: &ManagedSubnets) -> Vec<String> {
+    let one = |(i, nic): (usize, &NicSpec)| {
+        let (subnets, accept_ra) = nic_subnets(ci, i, nic, sdn);
+        let (mut v4, mut v6, mut lines) = (false, false, Vec::new());
+        for subnet in &subnets {
+            match subnet {
+                Subnet::Dhcp => v4 = true,
+                Subnet::Dhcp6 | Subnet::Ipv6Dhcpv6Stateful => v6 = true,
+                // RA가 주소를 정한다(networkd의 기본).
+                Subnet::Ipv6Slaac | Subnet::Ipv6Dhcpv6Stateless => {}
+                Subnet::Static {
+                    address,
+                    gateway,
+                    dns_nameservers,
+                }
+                | Subnet::Static6 {
+                    address,
+                    gateway,
+                    dns_nameservers,
+                } => {
+                    lines.push(format!("Address={address}"));
+                    lines.extend(gateway.iter().map(|g| format!("Gateway={g}")));
+                    lines.extend(dns_nameservers.iter().map(|d| format!("DNS={d}")));
+                }
+            }
+        }
+        if accept_ra == Some(false) {
+            lines.push("IPv6AcceptRA=no".into());
+        }
+        if let Some(dns) = &ci.dns {
+            lines.extend(dns.servers.iter().map(|d| format!("DNS={d}")));
+            lines.extend(dns.search.iter().map(|d| format!("Domains={d}")));
+        }
+        let dhcp = match (v4, v6) {
+            (true, true) => "yes",
+            (true, false) => "ipv4",
+            (false, true) => "ipv6",
+            (false, false) => "no",
+        };
+        let rest: String = lines.iter().map(|l| format!("{l}\n")).collect();
+        format!("[Match]\nName=eth{i}\n\n[Network]\nDHCP={dhcp}\n{rest}")
+    };
+    nics.iter().enumerate().map(one).collect()
+}
+
 /// network-config. 주소 설정도 DNS도 주소를 관리하는 NIC(`sdn`의 네트워크)도 없으면 파일을 두지 않는다(cloud-init 기본 — 첫 NIC
 /// DHCP). 있으면 모든 NIC를 적고, 설정이 없는(항목이 없거나 빈) NIC는 IPv4 DHCP다. IPv6만 설정한 NIC에는 IPv4를 두지
 /// 않는다(IPv6 전용 망에 DHCPv4를 기다리지 않게). 주소를 관리하는 NIC는 `cloud_init.networks` 대신 IPAM 주소로 적는다
@@ -671,43 +759,11 @@ fn network_config(ci: &CloudInit, nics: &[NicSpec], sdn: &ManagedSubnets) -> Opt
         .iter()
         .enumerate()
         .map(|(i, nic)| {
-            if let Some(net) = sdn.get(&nic.network) {
-                let subnets = managed_subnets(nic, net);
-                let static6 = subnets.iter().any(|s| matches!(s, Subnet::Static6 { .. }));
-                return NetEntry::Physical {
-                    name: format!("eth{i}"),
-                    mac_address: nic.mac.map(|m| m.to_string()),
-                    accept_ra: (net.spec.is_provider() && static6).then_some(false),
-                    subnets,
-                };
-            }
-            let net = ci.networks.get(i);
-            let ipv6_only = net.is_some_and(|n| n.ipv4.is_none() && n.ipv6.is_some());
-            let mut subnets = Vec::new();
-            if !ipv6_only {
-                subnets.push(match net.and_then(|n| n.ipv4.as_ref()) {
-                    None | Some(IpConfig::Dhcp) | Some(IpConfig::Slaac) => Subnet::Dhcp,
-                    Some(IpConfig::Static { address, gateway }) => Subnet::Static {
-                        address: address.as_str().into(),
-                        gateway: gateway.as_deref().map(Into::into),
-                        dns_nameservers: Vec::new(),
-                    },
-                });
-            }
-            match net.and_then(|n| n.ipv6.as_ref()) {
-                None => {}
-                Some(IpConfig::Dhcp) => subnets.push(Subnet::Dhcp6),
-                Some(IpConfig::Slaac) => subnets.push(Subnet::Ipv6Slaac),
-                Some(IpConfig::Static { address, gateway }) => subnets.push(Subnet::Static6 {
-                    address: address.as_str().into(),
-                    gateway: gateway.as_deref().map(Into::into),
-                    dns_nameservers: Vec::new(),
-                }),
-            }
+            let (subnets, accept_ra) = nic_subnets(ci, i, nic, sdn);
             NetEntry::Physical {
                 name: format!("eth{i}"),
                 mac_address: nic.mac.map(|m| m.to_string()),
-                accept_ra: None,
+                accept_ra,
                 subnets,
             }
         })
@@ -1954,5 +2010,42 @@ mod guest_tools_tests {
         let mut s = seed(None);
         add_guest_tools(&mut s, AgentKind::Auto, true, Some(TOKEN));
         assert_eq!(s, plain);
+    }
+
+    /// 컨테이너의 networkd 설정은 VM의 network-config와 같은 주소를 쓴다.
+    #[test]
+    fn networkd_follows_the_same_addresses() {
+        let ci: CloudInit = serde_json::from_value(serde_json::json!({
+            "networks": [
+                {},
+                { "ipv4": { "mode": "static", "address": "10.0.0.5/24", "gateway": "10.0.0.1" },
+                  "ipv6": { "mode": "dhcp" } },
+                { "ipv6": { "mode": "slaac" } },
+            ],
+            "dns": { "servers": ["9.9.9.9"], "search": ["example.com"] },
+        }))
+        .unwrap();
+        let nic = |json| serde_json::from_value::<NicSpec>(json).unwrap();
+        let mut nics = vec![nic(serde_json::json!({ "network": "lan", "model": "virtio" })); 3];
+        nics.push(nic(serde_json::json!({
+            "network": "db", "model": "virtio", "ips": ["10.9.0.7"],
+        })));
+        let sdn: ManagedSubnets = serde_json::from_value(serde_json::json!({
+            "db": { "spec": { "bridge": "br0", "subnets": [
+                { "cidr": "10.9.0.0/24", "dns_servers": ["10.9.0.2"], "dhcp": false },
+            ] } },
+        }))
+        .unwrap();
+        let dns = "DNS=9.9.9.9\nDomains=example.com\n";
+        let want = [
+            "DHCP=ipv4\n",
+            "DHCP=ipv6\nAddress=10.0.0.5/24\nGateway=10.0.0.1\n",
+            "DHCP=no\n",
+            "DHCP=no\nAddress=10.9.0.7/24\nDNS=10.9.0.2\n",
+        ];
+        for (i, text) in networkd(&ci, &nics, &sdn).iter().enumerate() {
+            let head = format!("[Match]\nName=eth{i}\n\n[Network]\n");
+            assert_eq!(*text, format!("{head}{}{dns}", want[i]));
+        }
     }
 }

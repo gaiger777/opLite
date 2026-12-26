@@ -16,6 +16,7 @@ use orbivisor_types::vm::{CpuSpec, RunningHardware};
 use tokio::sync::broadcast;
 use uuid::Uuid;
 
+use crate::container::RootfsRequest;
 use crate::error::DriverError;
 use crate::file_restore::{HelperConfig, HelperLaunch, RestoreHelper};
 use crate::migration::{
@@ -300,6 +301,13 @@ pub trait Hypervisor: Send + Sync {
     async fn inspect(&self, id: Uuid) -> Result<Option<ActualState>, DriverError>;
 
     async fn list(&self) -> Result<Vec<ActualState>, DriverError>;
+
+    /// 볼륨 `volume`에 컨테이너의 루트를 만든다(계획 175). 실패하거나 도중에 죽은 볼륨은 켜지지 않는다.
+    async fn build_rootfs(&self, _volume: Uuid, _req: &RootfsRequest) -> Result<(), DriverError> {
+        Err(DriverError::InvalidSpec(
+            "this node cannot run containers".into(),
+        ))
+    }
 
     /// VNC 유닉스 소켓 경로
     async fn console_endpoint(&self, id: Uuid) -> Result<PathBuf, DriverError>;

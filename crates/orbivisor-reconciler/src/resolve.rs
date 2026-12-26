@@ -633,7 +633,7 @@ pub async fn runtime_medium(
 /// NIC들 `nics`가 쓰는 주소 관리 네트워크마다 그 스펙과 라우터 인터페이스인지(cloud-init network-config용, 계획 65·66·107):
 /// SDN 네트워크와 서브넷이 있는 커널 네트워크(계획 107 §4.3 — `routed: false`, 게이트웨이는 준 경우만). 서브넷 없는 커널
 /// 네트워크는 넣지 않는다(지금처럼 `cloud_init.networks`).
-fn managed_subnets(
+pub fn managed_subnets(
     cluster: &Cluster,
     nics: &[orbivisor_types::vm::NicSpec],
 ) -> Result<cloud_init::ManagedSubnets, ResolveError> {

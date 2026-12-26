@@ -24,6 +24,7 @@ use orbivisor_types::vm::{Arch, CpuSpec, DiskBus, MachineType, RunningHardware};
 use tokio::sync::{Notify, broadcast};
 use uuid::Uuid;
 
+use crate::container::RootfsRequest;
 use crate::error::DriverError;
 use crate::hypervisor::{
     ActualState, AddOutcome, BackupTarget, BitmapInfo, CpuProbe, DiskBitmaps, DiskCounters,
@@ -499,6 +500,9 @@ struct MockState {
     start_delay: Option<Duration>,
     /// 다음 `start` 한 번을 `release_start`까지 멈춘다.
     hold_next_start: bool,
+    /// 만든 컨테이너 루트와 다음 한 번을 실패시킬 오류
+    rootfs_builds: Vec<(Uuid, RootfsRequest)>,
+    fail_next_rootfs: Option<DriverError>,
     /// 다음 `snapshot_save`·`snapshot_delete` 한 번을 실패시킬 오류
     fail_next_snapshot: Option<DriverError>,
     /// 다음 `snapshot_save` 한 번을 VM이 꺼지거나 `release_snapshot_save`까지 멈춘다.
@@ -831,6 +835,15 @@ impl MockHypervisor {
     /// 멈춘 `start`를 놓아준다.
     pub fn release_start(&self) {
         self.start_released.notify_one();
+    }
+
+    /// `build_rootfs`로 만든 것(실패한 것 포함)
+    pub fn rootfs_builds(&self) -> Vec<(Uuid, RootfsRequest)> {
+        self.state.lock().unwrap().rootfs_builds.clone()
+    }
+
+    pub fn fail_next_rootfs(&self, err: DriverError) {
+        self.state.lock().unwrap().fail_next_rootfs = Some(err);
     }
 
     /// 다음 `snapshot_save`나 `snapshot_delete` 한 번을 이 오류로 실패시킨다. `snapshot_save`는
@@ -2102,6 +2115,12 @@ impl Hypervisor for MockHypervisor {
             .filter(|(id, _)| !st.unknown.contains(id))
             .map(|(&id, &pid)| Self::state_of(&st, id, pid))
             .collect())
+    }
+
+    async fn build_rootfs(&self, volume: Uuid, req: &RootfsRequest) -> Result<(), DriverError> {
+        let mut st = self.state.lock().unwrap();
+        st.rootfs_builds.push((volume, req.clone()));
+        st.fail_next_rootfs.take().map_or(Ok(()), Err)
     }
 
     async fn console_endpoint(&self, id: Uuid) -> Result<PathBuf, DriverError> {

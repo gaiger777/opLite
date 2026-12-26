@@ -83,6 +83,8 @@ pub struct Inventory {
     /// 호스트 신뢰 `enforce`(계획 105 §3.5)에서 VM을 새로 받지 못하는 노드(판정이 `trusted`가 아님) → 까닭. 모드가
     /// enforce가 아니면 비었다.
     pub untrusted: BTreeMap<Uuid, String>,
+    /// 아직 만들지 않은 볼륨(계획 175 컨테이너 루트): 풀을 쓸 수 있으면 어느 노드에든 만들 수 있다.
+    pub unplaced: BTreeSet<Uuid>,
 }
 
 /// 풀어 둔 CPU 카탈로그(이름 = 내용의 해시라 한 번 풀면 바뀌지 않는다). `Inventory::load`는 VM API·HA·균형 조정·건강
@@ -399,7 +401,7 @@ impl Inventory {
                     None => pool.spec.nodes == [node.id],
                 };
                 pool_usable_on(pool, node)
-                    && (is_shared(pool) || here)
+                    && (is_shared(pool) || here || self.unplaced.contains(&volume.id))
                     && pool_format_known_on(&pool.spec.backend, volume.spec.format, node)
             })
     }
@@ -2032,6 +2034,41 @@ pub(crate) fn not_hardened(spec: &VmSpec, node: &Node) -> Option<String> {
     })
 }
 
+/// 컨테이너(계획 175)인데 노드가 켤 수 없거나, 컨테이너와 강화 VM이 한 노드에 있게 되면 그 까닭. 컨테이너는 노드의 커널을 함께 쓰므로
+/// 강화 VM이 막으려는 이웃이다.
+pub(crate) fn no_container(
+    spec: &VmSpec,
+    inv: &Inventory,
+    node: &Node,
+    skip: Uuid,
+    assign: &Assign,
+) -> Option<String> {
+    let name = &node.name;
+    if spec.container.is_some() {
+        let ready = node.status.containers.as_ref();
+        if !ready.is_some_and(|c| c.ready) {
+            let why = ready
+                .and_then(|c| c.reason.as_deref())
+                .unwrap_or("not reported by the node");
+            return Some(format!("node {name:?} cannot run containers: {why}"));
+        }
+    } else if !spec.hardened {
+        return None;
+    }
+    let (clashes, what): (fn(&VmSpec) -> bool, _) = match spec.container {
+        Some(_) => (|s| s.hardened, "a hardened VM"),
+        None => (|s| s.container.is_some(), "a container"),
+    };
+    inv.vms
+        .iter()
+        .any(|v| {
+            v.id != skip && clashes(&v.spec) && placement::occupied(v, assign).contains(&node.id)
+        })
+        .then(|| {
+            format!("node {name:?} runs {what}; hardened VMs and containers do not share a node")
+        })
+}
+
 /// 기밀 VM(계획 106 §6)인데 노드가 그 기술을 켤 수 없으면 그 까닭: `ready`가 아님(`not_confidential_capable`), 자리(`slots`)가
 /// 있고 그 노드에 켜기로 된 같은 기술 VM(`skip` 빼고, [`Assign`]을 따름)이 다 채움(`confidential_slots_full`). 기밀 VM이
 /// 아니면 None.
@@ -2125,6 +2162,9 @@ fn base_fits(
         return Err(why);
     }
     if let Some(why) = not_confidential(spec, inv, node, skip, assign) {
+        return Err(why);
+    }
+    if let Some(why) = no_container(spec, inv, node, skip, assign) {
         return Err(why);
     }
     if let Some(why) = inv.not_trusted(node) {
@@ -3859,6 +3899,89 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(sched(&me, &inv), Err(NoNode));
+    }
+
+    /// 노드 로컬 풀에 아직 만들지 않은 볼륨은 풀을 쓸 수 있는 어느 노드에든 만들 수 있다. 자리를 모르는 있는 볼륨은 그렇지 않다.
+    #[test]
+    fn a_volume_to_be_made_fits_every_node_of_its_pool() {
+        let (a, b) = (node(8192), node(8192));
+        let pool: StoragePool = Resource::new(
+            "local",
+            serde_json::from_value(serde_json::json!({
+                "backend": { "kind": "dir", "path": "/pools/local" }, "nodes": [b.id, a.id],
+            }))
+            .unwrap(),
+        );
+        let volume: Volume = Resource::new(
+            "root",
+            serde_json::from_value(serde_json::json!({
+                "pool": "local", "size_bytes": 1, "format": "raw", "content": "rootfs",
+            }))
+            .unwrap(),
+        );
+        let mut ct = spec(256, None, PowerState::Running);
+        ct.disks = serde_json::from_value(serde_json::json!([
+            { "volume": "root", "bus": "virtio-blk" },
+        ]))
+        .unwrap();
+        let mut inv = Inventory {
+            nodes: vec![a.clone(), b.clone()],
+            pools: vec![pool],
+            volumes: vec![volume.clone()],
+            ..Default::default()
+        };
+        assert_eq!(sched(&ct, &inv), Err(NoNode));
+        inv.unplaced.insert(volume.id);
+        assert!(node_fits(&ct, &inv, &a).is_ok() && node_fits(&ct, &inv, &b).is_ok());
+        inv.pools[0].spec.nodes = vec![b.id];
+        assert_eq!(sched(&ct, &inv), Ok(b.id));
+    }
+
+    /// 컨테이너는 준비된 노드에만 가고, 강화 VM과 한 노드에 있지 않는다(어느 쪽이 먼저든).
+    #[test]
+    fn containers_need_a_ready_node_without_hardened_vms() {
+        use orbivisor_types::container::NodeContainers;
+        use orbivisor_types::node::{CoreScheduling, QemuIsolation};
+        let ready = |name: &str| {
+            let mut n = node(8192);
+            n.name = name.into();
+            n.status.containers = Some(NodeContainers {
+                ready: true,
+                reason: None,
+                lxcfs: false,
+            });
+            n.status.qemu_isolation = Some(QemuIsolation {
+                seccomp: true,
+                user: Some("orbivisor-qemu".into()),
+                core_scheduling: Some(CoreScheduling::On),
+                ..Default::default()
+            });
+            n
+        };
+        let (a, b, plain) = (ready("a"), ready("b"), node(8192));
+        let mut ct = spec(256, None, PowerState::Running);
+        ct.container = Some(Default::default());
+        let mut hard = spec(256, None, PowerState::Running);
+        hard.hardened = true;
+        for (first, second) in [(&ct, &hard), (&hard, &ct)] {
+            let mut on_a = first.clone();
+            on_a.node = Some(a.id);
+            let inv = Inventory {
+                nodes: vec![plain.clone(), a.clone(), b.clone()],
+                vms: vec![Resource::new("first", on_a)],
+                ..Default::default()
+            };
+            assert_eq!(sched(second, &inv), Ok(b.id));
+            let why = node_fits(second, &inv, &a).unwrap_err();
+            assert!(why.contains("do not share a node"), "{why}");
+            assert!(node_fits(first, &inv, &a).is_ok());
+        }
+        let inv = Inventory {
+            nodes: vec![plain.clone()],
+            ..Default::default()
+        };
+        let why = node_fits(&ct, &inv, &plain).unwrap_err();
+        assert!(why.contains("cannot run containers"), "{why}");
     }
 
     /// 계획 104 §5: 강화 VM은 강화 노드(seccomp·QEMU 사용자·오류 없음·core scheduling `on`/`no_smt`)에만 놓고, 없으면

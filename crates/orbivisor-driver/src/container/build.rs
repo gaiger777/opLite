@@ -22,25 +22,13 @@ pub struct RootfsRequest {
     pub archive: PathBuf,
     /// 볼륨의 파일이나 블록 장치. 있던 내용은 지워진다.
     pub volume: PathBuf,
-    /// 만드는 동안 마운트할 빈 디렉터리
-    pub mount: PathBuf,
     pub hostname: String,
     /// root의 SSH 공개 키
     pub ssh_keys: Vec<String>,
     /// root 비밀번호의 crypt 해시. 없으면 비밀번호로 들어가지 못한다.
     pub password_hash: Option<String>,
-    /// NIC(`eth0`부터)
-    pub nics: Vec<RootfsNic>,
-}
-
-/// NIC 하나의 주소. 주소가 없으면 DHCP다.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct RootfsNic {
-    /// `주소/접두사 길이`
-    pub addresses: Vec<String>,
-    pub gateways: Vec<String>,
-    pub dns: Vec<String>,
-    pub search: Vec<String>,
+    /// NIC마다 systemd-networkd 설정(`eth0`부터)
+    pub networks: Vec<String>,
 }
 
 /// 볼륨 `volume_id`에 루트를 만든다. 실패하거나 도중에 죽으면 볼륨에 이름표가 없어 켜지지 않는다. `exe`는 `orbivisord`다.
@@ -67,8 +55,6 @@ pub async fn build_rootfs(
         let _ = stdin.write_all(&request).await;
     }
     let out = child.wait_with_output().await?;
-    // 죽었으면 도우미가 치우지 못했다(마운트는 그 이름공간과 함께 사라졌다).
-    let _ = std::fs::remove_dir(&req.mount);
     if out.status.success() {
         return Ok(());
     }
@@ -91,6 +77,15 @@ pub async fn build_rootfs(
     })
 }
 
+/// 앞 데몬이 띄운 도우미를 멈춘다.
+pub(super) async fn stop_unfinished() {
+    let _ = tokio::process::Command::new("systemctl")
+        .args(["stop", "--quiet", "opl-rootfs-*.service"])
+        .stderr(Stdio::null())
+        .status()
+        .await;
+}
+
 /// 도우미가 까닭을 적는 줄의 앞
 const FAILED: &str = "orbivisor: ";
 
@@ -102,6 +97,12 @@ fn service_args(unit: &str) -> Vec<String> {
         "--pipe".into(),
         format!("--unit={unit}"),
         format!("--property=RuntimeMaxSec={TIME_LIMIT_S}"),
+        // 마운트할 자리. 도우미가 죽어도 systemd가 치운다. 컨테이너의 사용자가 지나가야 해 0711이다.
+        format!(
+            "--property=RuntimeDirectory={}",
+            unit.trim_end_matches(".service")
+        ),
+        "--property=RuntimeDirectoryMode=0711".into(),
         "--property=PrivateNetwork=yes".into(),
         "--property=PrivateMounts=yes".into(),
         "--property=NoNewPrivileges=yes".into(),
@@ -147,12 +148,13 @@ mod helper {
                 .args(["-q", "-F", "-m", "0"])
                 .arg(&req.volume),
         )?;
-        std::fs::create_dir_all(&req.mount).map_err(|e| e.to_string())?;
-        tool(Command::new("mount").args(mount_args(&req.volume, is_file, base, None, &req.mount)))?;
-        let unpacked = confined(base, || inside(archive, &req));
+        let mount = std::env::var_os("RUNTIME_DIRECTORY")
+            .map(PathBuf::from)
+            .ok_or("the helper has no runtime directory")?;
+        tool(Command::new("mount").args(mount_args(&req.volume, is_file, base, None, &mount)))?;
+        let unpacked = confined(base, || inside(archive, &mount, &req));
         // 내려야 다 쓰인다. 실패했어도 내린다.
-        let down = tool(Command::new("umount").arg(&req.mount));
-        let _ = std::fs::remove_dir(&req.mount);
+        let down = tool(Command::new("umount").arg(&mount));
         unpacked?;
         down?;
         tool(Command::new("e2label").arg(&req.volume).arg(FINISHED_LABEL))?;
@@ -161,10 +163,10 @@ mod helper {
     }
 
     /// 묶음을 풀고 고친다(권한 없는 이름공간 안).
-    fn inside(archive: File, req: &RootfsRequest) -> Result<(), String> {
+    fn inside(archive: File, mount: &Path, req: &RootfsRequest) -> Result<(), String> {
         // 압축은 `chroot`하기 전에 노드의 프로그램으로 푼다. 그 프로그램도 이 이름공간의 권한뿐이다.
         let (mut plain, mut child) = decompress(archive).map_err(|e| e.to_string())?;
-        std::os::unix::fs::chroot(&req.mount).map_err(|e| format!("chroot: {e}"))?;
+        std::os::unix::fs::chroot(mount).map_err(|e| format!("chroot: {e}"))?;
         std::env::set_current_dir("/").map_err(|e| e.to_string())?;
         let root = Path::new("/");
         let unpacked = unpack(&mut plain, root, MAX_FILES, true);

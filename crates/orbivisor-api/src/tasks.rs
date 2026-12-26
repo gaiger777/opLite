@@ -10,6 +10,7 @@ pub(crate) mod backup_store;
 mod ceph;
 mod clone;
 mod clone_snapshot;
+mod container;
 pub(crate) use clone_snapshot::left_snapshot;
 mod download;
 pub(crate) mod drain;
@@ -312,6 +313,9 @@ pub(crate) async fn create_task_with_id(
     // 에이전트를 넣는 Task·초안 칸도 옛 노드가 풀지 못한다(계획 96-8).
     if op.needs_guest_tools_inject() {
         crate::cluster::require_feature(cluster, orbivisor_types::node::GUEST_TOOLS_INJECT)?;
+    }
+    if op.needs_containers() {
+        crate::cluster::require_feature(cluster, orbivisor_types::node::CONTAINERS)?;
     }
     // 상태 백업 Task도 옛 노드가 풀지 못한다(계획 143).
     if op.needs_state_backup() {
@@ -1183,6 +1187,8 @@ async fn execute(ctx: &Ctx, task: Task, resume: bool) {
             | TaskOp::NodeDrain
             | TaskOp::VmReplicate { .. }
             | TaskOp::VolumeDownload { .. }
+            // 풀기에는 한도가 있다(드라이버).
+            | TaskOp::ContainerCreate { .. }
             | TaskOp::VolumeFlatten
             // 볼륨 복사(계획 88)도 디스크 크기만큼 복사한다.
             | TaskOp::VolumeCopy { .. }
@@ -1388,11 +1394,14 @@ async fn cleanup(ctx: &Ctx, task: &Task, error: &str, unfinished: bool, code: Op
     {
         pool_file::give_back(ctx, task.spec.target, *source_pool, file).await;
     }
-    if let (TaskOp::VolumeDownload { .. }, Some(dir)) = (&task.spec.op, &ctx.config.upload_dir) {
+    if let (TaskOp::VolumeDownload { .. } | TaskOp::ContainerCreate { .. }, Some(dir)) =
+        (&task.spec.op, &ctx.config.upload_dir)
+    {
         let _ = tokio::fs::remove_file(download::path(dir, task.spec.target)).await;
     }
     if let TaskOp::VmClone { .. }
     | TaskOp::BackupRestore { .. }
+    | TaskOp::ContainerCreate { .. }
     | TaskOp::VmEncrypt { .. }
     | TaskOp::VmDecrypt = task.spec.op
     {
@@ -1739,6 +1748,9 @@ async fn perform(ctx: &Ctx, task: &Task, resume: bool) -> Result<Option<String>,
         // 단순 → SDN 옮기기(계획 67 §9). 원본에 남은 NIC·걷지 못한 다리는 경고로 남긴다.
         TaskOp::NetworkMigrate { .. } => {
             return Box::pin(network_migrate::perform(ctx, task)).await;
+        }
+        TaskOp::ContainerCreate { draft } => {
+            return Box::pin(container::create(ctx, task, draft)).await;
         }
         TaskOp::VolumeDownload {
             url,
@@ -2967,7 +2979,9 @@ async fn sweep_orphans(ctx: &Ctx, revision: u64, tasks: &[Task]) -> Vec<Uuid> {
                 &source.to_string_lossy(),
                 &path.to_string_lossy(),
             ),
-            TaskOp::VolumeDownload { .. } => download::path(dir, t.spec.target) == path,
+            TaskOp::VolumeDownload { .. } | TaskOp::ContainerCreate { .. } => {
+                download::path(dir, t.spec.target) == path
+            }
             _ => false,
         });
         if !wanted {

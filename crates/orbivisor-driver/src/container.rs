@@ -23,7 +23,7 @@ mod unpack;
 
 #[cfg(target_os = "linux")]
 pub use build::unpack_helper;
-pub use build::{CONTAINER_UNPACK_COMMAND, RootfsNic, RootfsRequest, build_rootfs};
+pub use build::{CONTAINER_UNPACK_COMMAND, RootfsRequest, build_rootfs};
 pub use config::{Launch, oci_config};
 pub use driver::{ContainerConfig, ContainerHypervisor};
 pub use ended::Ended;

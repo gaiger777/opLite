@@ -370,7 +370,7 @@ async fn the_driver_takes_over_and_changes_a_running_container() {
 /// 배포판의 묶음으로 만든 루트가 켜진다. 볼륨에 들어가지 않는 묶음은 까닭을 알리고, 그 볼륨은 켜지지 않는다.
 #[tokio::test]
 async fn an_image_becomes_a_container() {
-    use orbivisor_driver::container::{RootfsNic, RootfsRequest, build_rootfs};
+    use orbivisor_driver::container::{RootfsRequest, build_rootfs};
 
     let dir = tempfile::Builder::new().tempdir_in("/var/tmp").unwrap();
     let exe = PathBuf::from(env("ORBIVISOR_TEST_DAEMON"));
@@ -385,14 +385,10 @@ async fn an_image_becomes_a_container() {
     let request = |volume: &Path, archive: &str| RootfsRequest {
         archive: archive.into(),
         volume: volume.into(),
-        mount: format!("/run/opl-it-{}", Uuid::now_v7()).into(),
         hostname: "from-image".into(),
         ssh_keys: vec!["ssh-ed25519 AAAA it".into()],
         password_hash: None,
-        nics: vec![RootfsNic {
-            addresses: vec!["10.9.0.7/24".into()],
-            ..Default::default()
-        }],
+        networks: vec!["[Match]\nName=eth0\n[Network]\nAddress=10.9.0.7/24\n".into()],
     };
     let label = |volume: &Path| {
         let out = Command::new("e2label").arg(volume).output().unwrap();
@@ -432,7 +428,7 @@ async fn an_image_becomes_a_container() {
     assert_eq!(label(&root), "opl-rootfs");
     assert!(!std::fs::read_dir("/run").unwrap().any(|e| {
         let name = e.unwrap().file_name();
-        name.to_string_lossy().starts_with("opl-it-")
+        name.to_string_lossy().starts_with("opl-rootfs-")
     }));
 
     let ct = Container::new();

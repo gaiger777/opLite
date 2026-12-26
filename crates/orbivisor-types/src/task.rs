@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::container::ContainerDraft;
 use crate::cpu::BaselineSource;
 use crate::fence::FenceKind;
 use crate::ha_check::HaCheckAction;
@@ -625,6 +626,11 @@ pub enum TaskOp {
     /// 클러스터 상태 백업(계획 143-2): 상태 전체를 봉인해 대상 `StateBackup` 설정의 백업 저장소에 쓰고 보관 개수를 넘는 오래된
     /// 파일을 지운다. 저장소를 쓸 수 있는 노드에서 돈다. 기능 `state-backup`이 모든 노드에 있을 때만 만든다.
     StateBackup,
+    /// 이미지를 받아 루트 볼륨을 만들고 그것으로 컨테이너(대상 — 아직 없는 새 VM의 id)를 만든다(계획 175). 실패하면 볼륨을
+    /// 남기지 않는다. 기능 `containers`가 모든 노드에 있을 때만 만든다.
+    ContainerCreate {
+        draft: Box<ContainerDraft>,
+    },
 }
 
 impl TaskOp {
@@ -917,6 +923,11 @@ impl TaskOp {
             }
             _ => false,
         }
+    }
+
+    /// 컨테이너(계획 175, `node::CONTAINERS`)를 모르는 노드가 풀지 못하는 Task인지
+    pub fn needs_containers(&self) -> bool {
+        matches!(self, TaskOp::ContainerCreate { .. })
     }
 
     /// 상태 백업(계획 143, `node::STATE_BACKUP`)을 모르는 노드가 풀지 못하는 Task인지

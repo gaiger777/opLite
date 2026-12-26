@@ -450,6 +450,7 @@ async fn plan(
                 .flatten();
         }
         let planned = crate::vms::Planned {
+            unplaced: Default::default(),
             volumes: planned_volumes.clone(),
             rules: Vec::new(),
             vms: Vec::new(),

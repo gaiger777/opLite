@@ -19,7 +19,7 @@ use super::config::{CPU_PERIOD, Launch, cpu_quota};
 use super::ended::Ended;
 use super::ids::UidRanges;
 use super::unit::{self, CONSOLE_SOCKET, LAUNCH_FILE, MONITOR_PID_FILE, PID_FILE};
-use super::{nic, rootfs};
+use super::{RootfsRequest, build, nic, rootfs};
 use crate::error::DriverError;
 use crate::hypervisor::{
     ActualState, AddOutcome, DiskCounters, EventKind, GuestFreeze, HypervisorEvent, Quiesced,
@@ -58,6 +58,7 @@ pub struct ContainerConfig {
 pub(crate) trait Units: Send + Sync {
     async fn start(&self, dir: &Path, id: Uuid) -> Result<(), DriverError>;
     async fn signal(&self, id: Uuid, signal: &str, all: bool) -> Result<(), DriverError>;
+    async fn build_rootfs(&self, volume: Uuid, req: &RootfsRequest) -> Result<(), DriverError>;
 }
 
 struct Systemd {
@@ -73,6 +74,10 @@ impl Units for Systemd {
 
     async fn signal(&self, id: Uuid, signal: &str, all: bool) -> Result<(), DriverError> {
         unit::signal(id, signal, all).await
+    }
+
+    async fn build_rootfs(&self, volume: Uuid, req: &RootfsRequest) -> Result<(), DriverError> {
+        build::build_rootfs(&self.exe, volume, req).await
     }
 }
 
@@ -107,7 +112,13 @@ impl Drop for ContainerHypervisor {
 impl ContainerHypervisor {
     /// `exe`는 지킴이로 띄울 `orbivisord`다. 앞 데몬이 켠 컨테이너를 이어받는다.
     pub async fn new(config: ContainerConfig, exe: PathBuf) -> Result<Self, DriverError> {
+        // 앞 데몬이 만들던 루트는 Task와 함께 버려진다.
+        build::stop_unfinished().await;
         Self::with_units(config, Arc::new(Systemd { exe })).await
+    }
+
+    pub async fn build_rootfs(&self, volume: Uuid, req: &RootfsRequest) -> Result<(), DriverError> {
+        self.inner.units.build_rootfs(volume, req).await
     }
 
     pub(crate) async fn with_units(
@@ -832,6 +843,10 @@ time.sleep(60)
             }
             child.kill().await?;
             Ok(())
+        }
+
+        async fn build_rootfs(&self, _: Uuid, _: &RootfsRequest) -> Result<(), DriverError> {
+            unreachable!("covered by tests/container.rs")
         }
     }
 

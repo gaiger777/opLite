@@ -3119,6 +3119,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/containers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 이미지를 받아 루트 볼륨을 만들고 그것으로 컨테이너를 만드는 Task(`container-create`, 대상은 새 컨테이너의 id)를 돌려준다(202).
+         *     `POST /vms`와 같은 검사를 먼저 하고, 실패하면 아무것도 남기지 않는다. 컨테이너를 켤 수 있는 노드가 없으면 409
+         *     `container_unavailable`, 이미지가 루트 묶음이 아니면 400 `rootfs_image`다. 권한 `vm.create`와 `vm.container`, 풀을 쓸 권한이 든다.
+         */
+        post: operations["create_container"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/cpu/baseline": {
         parameters: {
             query?: never;
@@ -12883,6 +12904,8 @@ export interface components {
             firmware: components["schemas"]["Firmware"];
             /** @description 항목 id(소문자·숫자·`.`·`-`, 57자까지, 소문자·숫자로 시작하고 끝남). 아키텍처마다 같은 id를 쓴다. */
             id: string;
+            /** @description 디스크 이미지면 쓰지 않는다. `rootfs`는 모든 노드가 컨테이너를 알아야 더할 수 있다. */
+            kind?: components["schemas"]["ImageKind"];
             /**
              * Format: int64
              * @description 이미지의 디스크 크기(가상 크기, 바이트). 모르면 0이다.
@@ -12890,7 +12913,7 @@ export interface components {
             min_size_bytes?: number;
             /** @description 배포판(예: `ubuntu`) */
             os: string;
-            /** @description `qcow2` 또는 `raw` */
+            /** @description `qcow2` 또는 `raw`. 루트 파일 묶음은 `raw`로 적는다. */
             source_format: components["schemas"]["SourceFormat"];
             title: string;
             /** @description 이미지 URL(`http`·`https`, 사용자 정보 없음) */
@@ -14111,6 +14134,48 @@ export interface components {
          * @enum {string}
          */
         ConsoleState: "on" | "off";
+        /** @description `POST /containers` */
+        ContainerCreateRequest: {
+            /** @description 루트에 한 번 적는 값: `hostname`(없으면 이름), root의 `password`와 `ssh_keys`, `networks`, `dns`. 다른 칸은 400이다. */
+            cloud_init?: components["schemas"]["CloudInit"];
+            /** @description 종류가 `rootfs`인 카탈로그 이미지의 id */
+            image: string;
+            labels?: {
+                [key: string]: string;
+            };
+            name: string;
+            /** @description 루트 볼륨을 둘 풀 */
+            pool: string;
+            /**
+             * Format: int64
+             * @description 루트 볼륨의 크기(바이트, 512의 배수, 이미지의 `min_size_bytes` 이상)
+             */
+            size_bytes: number;
+            /**
+             * @description 컨테이너의 스펙. `container`가 있어야 하고 `disks`는 비운다(루트 볼륨 `{name}-root`를 만들어 단다). `machine`을 빼면 `POST /vms`와
+             *     같이 채운다.
+             */
+            spec: components["schemas"]["VmSpec"];
+        };
+        /** @description 이미지로 만들 컨테이너(Task `container-create`의 내용). API가 모두 확인하고 채운 값이다. */
+        ContainerDraft: {
+            checksum_url?: string;
+            /** @description 루트에 적을 값: `hostname`, root의 `password`(crypt 해시)와 `ssh_keys`, `networks`, `dns` */
+            cloud_init?: components["schemas"]["CloudInit"];
+            labels?: {
+                [key: string]: string;
+            };
+            name: string;
+            pool: string;
+            sha256?: string;
+            sha512?: string;
+            /** Format: int64 */
+            size_bytes: number;
+            /** @description 만들 스펙. 디스크는 만들 루트 볼륨 하나이고, `node`는 요청이 준 노드이거나 켜려고 고른 노드다. */
+            spec: components["schemas"]["VmSpec"];
+            /** @description 루트 파일 묶음. 아래 셋 가운데 하나로 확인한다. */
+            url: string;
+        };
         /** @description 컨테이너 설정. 만든 뒤에는 더하거나 뺄 수 없다. */
         ContainerSpec: {
             /** @description 컨테이너 안에서 컨테이너를 돌린다(`/proc` 가리기를 푼다). 기본 거짓이면 쓰지 않는다. */
@@ -19833,6 +19898,11 @@ export interface components {
         ImageFile: string;
         /** @enum {string} */
         ImageFormat: "qcow2" | "raw";
+        /**
+         * @description 이미지의 종류
+         * @enum {string}
+         */
+        ImageKind: "disk" | "rootfs";
         /** @description 이미지 라이브러리 설정(계획 116 — 설계 §2 "어디에 저장하나") */
         ImageSettings: {
             /** @description 이 클러스터는 인터넷에 닿지 않는다(폐쇄망): 화면이 인터넷 카탈로그를 감춘다. */
@@ -36540,6 +36610,10 @@ export interface components {
         } | {
             /** @enum {string} */
             kind: "state-backup";
+        } | {
+            draft: components["schemas"]["ContainerDraft"];
+            /** @enum {string} */
+            kind: "container-create";
         };
         /** @description Task의 진행률: 단계(`copying-disks`, `migrating-memory`, 계획 118의 `queued`)와 복사한 바이트 */
         TaskProgress: {
@@ -46437,6 +46511,37 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    create_container: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ContainerCreateRequest"];
+            };
+        };
         responses: {
             202: {
                 headers: {

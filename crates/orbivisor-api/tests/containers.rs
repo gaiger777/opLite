@@ -4,7 +4,10 @@
 
 mod common;
 
-use common::{Client, Env, vm_request};
+use axum::Router;
+use axum::routing::get;
+use common::{Client, Env, FakeStorage, vm_request};
+use orbivisor_driver::DriverError;
 use orbivisor_types::container::NodeContainers;
 use orbivisor_types::node::{CONTAINERS, NodeSpec};
 use orbivisor_types::resource::Resource;
@@ -268,4 +271,233 @@ async fn unsupported_actions_say_so() {
             "{path}: {body}"
         );
     }
+}
+
+/// 루트 파일 묶음을 내놓는 서버와 그것을 가리키는 카탈로그 항목 `mini`(체크섬이 틀린 것은 `bad`). 볼륨 파일은 만들지 않는다.
+async fn images(env: &mut Env, admin: &Client) {
+    let sum = |data: &[u8]| {
+        use sha2::Digest;
+        hex::encode(sha2::Sha256::digest(data))
+    };
+    let app = Router::new().route("/root.tar.xz", get(|| async { "archive" }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/root.tar.xz", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    for (id, sum) in [("mini", sum(b"archive")), ("bad", sum(b"other"))] {
+        let image = json!({
+            "id": id, "kind": "rootfs", "title": id, "os": "ubuntu", "version": "1",
+            "arch": "aarch64", "url": url, "checksum": { "kind": "sha256", "value": sum },
+            "source_format": "raw", "firmware": "uefi", "min_size_bytes": 1 << 20,
+        });
+        let (status, body) = admin.post("/image-catalog", image).await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+    }
+    env.stop_runner().await;
+    env.start_runner_with(std::sync::Arc::new(FakeStorage::default()))
+        .await;
+}
+
+fn create(name: &str, image: &str) -> Value {
+    let mut spec = vm_request(name)["spec"].clone();
+    spec["container"] = json!({});
+    spec["power"] = "running".into();
+    json!({
+        "name": name, "spec": spec, "image": image, "pool": "local", "size_bytes": 1 << 30,
+        "cloud_init": { "password": "hunter2", "ssh_keys": ["ssh-ed25519 AAAA me"] },
+    })
+}
+
+#[tokio::test]
+async fn one_request_makes_a_running_container() {
+    let (mut env, admin) = rig().await;
+    images(&mut env, &admin).await;
+    let (status, task) = admin.post("/containers", create("web", "mini")).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+    let shown = &task["spec"]["op"]["draft"]["cloud_init"]["password"];
+    assert_eq!(shown, "********", "{task}");
+    let done = admin.wait_task(&task).await;
+    assert_eq!(done["status"]["state"], "succeeded", "{done}");
+
+    let (status, vm) = admin.get("/vms/web").await;
+    assert_eq!(status, StatusCode::OK, "{vm}");
+    assert_eq!(vm["id"], task["spec"]["target"]);
+    assert_eq!(vm["spec"]["power"], "running");
+    assert_eq!(vm["spec"]["node"], json!(env.node));
+    assert_eq!(vm["spec"]["disks"][0]["volume"], "web-root");
+    let (_, volume) = admin.get("/volumes/web-root").await;
+    assert_eq!(volume["spec"]["content"], "rootfs", "{volume}");
+    assert_eq!(volume["spec"]["format"], "raw");
+    assert_eq!(volume["spec"]["size_bytes"], 1 << 30);
+    assert_eq!(volume["status"]["phase"], "ready");
+
+    let builds = env.hv.rootfs_builds();
+    let [(id, req)] = &builds[..] else {
+        panic!("{builds:?}");
+    };
+    assert_eq!(volume["id"], json!(id));
+    assert!(req.volume.ends_with(format!("{id}.raw")), "{req:?}");
+    assert_eq!(req.hostname, "web");
+    assert_eq!(req.ssh_keys, ["ssh-ed25519 AAAA me"]);
+    assert!(req.password_hash.as_ref().unwrap().starts_with("$6$"));
+    assert_eq!(req.networks.len(), 1);
+    assert!(!req.archive.exists());
+}
+
+/// 이미지를 확인하지 못하거나 풀지 못하면 볼륨도 컨테이너도 남지 않고, 같은 이름으로 다시 만들 수 있다.
+#[tokio::test]
+async fn a_failed_build_leaves_nothing() {
+    let (mut env, admin) = rig().await;
+    images(&mut env, &admin).await;
+    let failed = async |image: &str| {
+        let (status, task) = admin.post("/containers", create("web", image)).await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+        let done = admin.wait_task(&task).await;
+        assert_eq!(done["status"]["state"], "failed", "{done}");
+        for path in ["/vms/web", "/volumes/web-root"] {
+            assert_eq!(admin.get(path).await.0, StatusCode::NOT_FOUND, "{path}");
+        }
+        let uploads = std::fs::read_dir(env.dir.path().join("uploads")).unwrap();
+        assert_eq!(uploads.count(), 0);
+        done["status"]["error"].as_str().unwrap().to_string()
+    };
+    let error = failed("bad").await;
+    assert!(error.contains("checksum mismatch"), "{error}");
+    assert!(env.hv.rootfs_builds().is_empty());
+    env.hv.fail_next_rootfs(DriverError::ToolFailed {
+        tool: "building the container root",
+        stderr: "the image has no systemd".into(),
+    });
+    let error = failed("mini").await;
+    assert!(error.contains("no systemd"), "{error}");
+    let (_, task) = admin.post("/containers", create("web", "mini")).await;
+    let done = admin.wait_task(&task).await;
+    assert_eq!(done["status"]["state"], "succeeded", "{done}");
+}
+
+/// 켤 수 있는 노드가 없으면 노드마다의 까닭을 알린다.
+#[tokio::test]
+async fn a_container_goes_only_to_a_ready_node() {
+    let (mut env, admin) = rig().await;
+    images(&mut env, &admin).await;
+    let me = env.cluster.get::<NodeSpec>(env.node).unwrap().unwrap();
+    let mut status = me.status.clone();
+    status.containers.as_mut().unwrap().ready = false;
+    status.containers.as_mut().unwrap().reason = Some("crun is missing".into());
+    env.cluster
+        .update_status::<NodeSpec>(env.node, &status)
+        .await
+        .unwrap();
+    for power in ["running", "stopped"] {
+        let mut body = create("web", "mini");
+        body["spec"]["power"] = power.into();
+        for node in [None, Some(env.node)] {
+            body["spec"]["node"] = json!(node);
+            let e = refused(
+                admin.post("/containers", body.clone()).await,
+                CONFLICT,
+                "container_unavailable",
+            );
+            let why = e["details"]["nodes"]["node1"].as_str().unwrap();
+            assert!(why.contains("crun is missing"), "{e}");
+        }
+    }
+    // 있는 컨테이너를 켤 때도 같다.
+    let (code, body) = admin.post("/vms", request("ct")).await;
+    assert_eq!(code, StatusCode::CREATED, "{body}");
+    refused(
+        admin.post("/vms/ct/actions/start", Value::Null).await,
+        CONFLICT,
+        "container_unavailable",
+    );
+}
+
+#[tokio::test]
+async fn creation_requests_are_checked_before_anything_is_made() {
+    let (mut env, admin) = rig().await;
+    images(&mut env, &admin).await;
+    let tweak = |f: fn(&mut Value)| {
+        let mut body = create("web", "mini");
+        f(&mut body);
+        body
+    };
+    type Case = (fn(&mut Value), StatusCode, &'static str);
+    let cases: [Case; 9] = [
+        (
+            |b| b["image"] = "none".into(),
+            StatusCode::NOT_FOUND,
+            "not_found",
+        ),
+        (|b| b["image"] = "ubuntu-24.04".into(), BAD, "rootfs_image"),
+        (|b| b["size_bytes"] = 512.into(), BAD, "invalid_request"),
+        (|b| b["pool"] = "none".into(), BAD, "invalid_request"),
+        (
+            |b| b["spec"]["container"] = Value::Null,
+            BAD,
+            "invalid_request",
+        ),
+        (
+            |b| b["spec"]["disks"] = json!([{ "volume": "disk", "bus": "virtio-blk" }]),
+            BAD,
+            "invalid_request",
+        ),
+        (
+            |b| b["spec"]["tpm"] = true.into(),
+            BAD,
+            "container_conflicts",
+        ),
+        (
+            |b| b["cloud_init"]["user_data"] = "#!".into(),
+            BAD,
+            "invalid_request",
+        ),
+        (
+            |b| b["cloud_init"]["hostname"] = "a b".into(),
+            BAD,
+            "invalid_request",
+        ),
+    ];
+    for (f, status, code) in cases {
+        refused(admin.post("/containers", tweak(f)).await, status, code);
+    }
+    // 루트 묶음은 VM 디스크로 받지 않는다.
+    refused(
+        admin
+            .post("/image-catalog/mini/download", json!({ "pool": "local" }))
+            .await,
+        BAD,
+        "rootfs_image",
+    );
+    let op = env.user("op", "operator").await;
+    let (status, body) = op.post("/containers", create("web", "mini")).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(
+        admin.get("/volumes/web-root").await.0,
+        StatusCode::NOT_FOUND
+    );
+
+    env.without_feature(CONTAINERS).await;
+    refused(
+        admin.post("/containers", create("web", "mini")).await,
+        CONFLICT,
+        "cluster_upgrading",
+    );
+}
+
+/// 만들고 있는 컨테이너의 이름과 볼륨은 쓰인 것이다.
+#[tokio::test]
+async fn names_are_taken_while_a_container_is_being_made() {
+    let (mut env, admin) = rig().await;
+    images(&mut env, &admin).await;
+    env.stop_runner().await;
+    let (status, task) = admin.post("/containers", create("web", "mini")).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+    refused(
+        admin.post("/containers", create("web", "mini")).await,
+        CONFLICT,
+        "name_taken",
+    );
+    let (status, other) = admin.post("/containers", create("db", "mini")).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{other}");
+    let mac = |t: &Value| t["spec"]["op"]["draft"]["spec"]["nics"][0]["mac"].clone();
+    assert!(mac(&task).is_string() && mac(&task) != mac(&other));
 }

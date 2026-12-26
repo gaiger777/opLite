@@ -8,7 +8,7 @@ use std::path::{Component, Path};
 
 use tar::EntryType;
 
-use super::build::{RootfsNic, RootfsRequest};
+use super::build::RootfsRequest;
 
 /// 묶음 하나의 파일 수 상한
 pub(super) const MAX_FILES: u64 = 2_000_000;
@@ -123,9 +123,9 @@ pub(super) fn personalise(root: &Path, req: &RootfsRequest) -> io::Result<()> {
         }
     }
 
-    for (i, nic) in req.nics.iter().enumerate() {
+    for (i, text) in req.networks.iter().enumerate() {
         let name = format!("etc/systemd/network/10-orbivisor-eth{i}.network");
-        put(&name, &network(i, nic), 0o644)?;
+        put(&name, text, 0o644)?;
     }
     if root.join(system).join("systemd-networkd.service").exists() {
         link(
@@ -166,26 +166,6 @@ fn with_password(shadow: &str, hash: Option<&str>) -> io::Result<String> {
 }
 
 /// `eth<index>`의 systemd-networkd 설정
-fn network(index: usize, nic: &RootfsNic) -> String {
-    let dhcp = if nic.addresses.is_empty() {
-        "yes"
-    } else {
-        "no"
-    };
-    let mut text = format!("[Match]\nName=eth{index}\n\n[Network]\nDHCP={dhcp}\n");
-    for (key, values) in [
-        ("Address", &nic.addresses),
-        ("Gateway", &nic.gateways),
-        ("DNS", &nic.dns),
-        ("Domains", &nic.search),
-    ] {
-        for value in values {
-            text += &format!("{key}={value}\n");
-        }
-    }
-    text
-}
-
 /// 있던 것(링크도)을 지우고 새 파일로 쓴다.
 fn put(path: &Path, text: &str, mode: u32) -> io::Result<()> {
     remove(path)?;
@@ -339,19 +319,10 @@ mod tests {
         RootfsRequest {
             archive: "/img.tar.xz".into(),
             volume: "/vol.raw".into(),
-            mount: "/run/x".into(),
             hostname: "web-1".into(),
             ssh_keys: vec!["ssh-ed25519 AAAA a".into(), "ssh-ed25519 BBBB b".into()],
             password_hash: None,
-            nics: vec![
-                RootfsNic::default(),
-                RootfsNic {
-                    addresses: vec!["10.0.0.5/24".into(), "fd00::5/64".into()],
-                    gateways: vec!["10.0.0.1".into()],
-                    dns: vec!["10.0.0.2".into()],
-                    search: vec!["lab.example".into()],
-                },
-            ],
+            networks: vec!["first\n".into(), "second\n".into()],
         }
     }
 
@@ -411,19 +382,9 @@ mod tests {
             fs::metadata(root.join("root/.ssh")).unwrap().mode() & 0o777,
             0o700
         );
-        let first = read("etc/systemd/network/10-orbivisor-eth0.network");
-        assert!(first.contains("Name=eth0\n") && first.contains("DHCP=yes\n"));
-        let second = read("etc/systemd/network/10-orbivisor-eth1.network");
-        for line in [
-            "Name=eth1",
-            "DHCP=no",
-            "Address=10.0.0.5/24",
-            "Address=fd00::5/64",
-            "Gateway=10.0.0.1",
-            "DNS=10.0.0.2",
-            "Domains=lab.example",
-        ] {
-            assert!(second.lines().any(|l| l == line), "{line}: {second}");
+        for (i, text) in request().networks.iter().enumerate() {
+            let name = format!("etc/systemd/network/10-orbivisor-eth{i}.network");
+            assert_eq!(read(&name), *text);
         }
         let wants = root.join("etc/systemd/system/multi-user.target.wants");
         assert!(fs::symlink_metadata(wants.join("systemd-networkd.service")).is_ok());
