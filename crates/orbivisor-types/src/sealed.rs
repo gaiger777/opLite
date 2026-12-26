@@ -154,6 +154,14 @@ pub fn keys_used(kind: Kind, spec: &Value, status: &Value) -> BTreeSet<String> {
         .collect()
 }
 
+/// 값이 있는 비밀 칸의 자리(`/spec/…`·`/status/…`). 값은 담지 않는다.
+pub fn stored(kind: Kind, spec: &Value, status: &Value) -> Vec<String> {
+    paths(kind, spec, status)
+        .into_iter()
+        .filter(|p| at(spec, status, p).and_then(Value::as_str) != Some(""))
+        .collect()
+}
+
 /// `oplsec1:<키 id>:<base64>`를 키 id와 바이트로
 fn parse(value: &str) -> Option<(&str, Vec<u8>)> {
     let (key_id, sealed) = value.strip_prefix(PREFIX)?.split_once(':')?;

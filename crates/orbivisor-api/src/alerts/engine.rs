@@ -1047,6 +1047,18 @@ impl Engine {
                     let f = key_provider_findings(&rule.spec, nodes);
                     self.subject_rule(now, &rule, f, "The node was removed from the cluster.")
                 }
+                // 저장된 비밀을 푸는 키가 없는 노드(계획 172)
+                AlertCondition::NodeSecretsLocked => {
+                    match secrets_locked_findings(self.cluster(), &rule.spec, nodes) {
+                        Some(f) => self.subject_rule(
+                            now,
+                            &rule,
+                            f,
+                            "The node was removed from the cluster.",
+                        ),
+                        None => continue,
+                    }
+                }
                 // 불안정 노드(계획 117 §b): 리더가 쓴 노드 상태 `unstable`
                 AlertCondition::NodeUnstable => {
                     let f = unstable_findings(&rule.spec, nodes);
@@ -1450,7 +1462,7 @@ impl Engine {
             ALERT_SAFETY, API_TOKEN_POLICY, AUDIT_CHAIN, AUDIT_HARDENING, CA_LOCK,
             CAPACITY_FORECAST, DISK_ENCRYPTION, DPM, EXEC_WATCH, GPU, HA_FLAP, HARDWARE_HEALTH,
             HOST_TRUST, KERNEL_IPAM, LOCKDOWN, LVM_SHARED_IDENTITY, OVERCOMMIT, RULE_BUILDER,
-            SDN_BUILTIN, SECURITY_ADVISORIES, all_have,
+            SDN_BUILTIN, SEALED_SECRETS, SECURITY_ADVISORIES, all_have,
         };
         if !all_have(nodes, ALERT_SAFETY) {
             return;
@@ -1471,6 +1483,7 @@ impl Engine {
         let host_trust = all_have(nodes, HOST_TRUST);
         let exec_watch = all_have(nodes, EXEC_WATCH);
         let ca_lock = all_have(nodes, CA_LOCK);
+        let sealed_secrets = all_have(nodes, SEALED_SECRETS);
         let kernel_ipam = all_have(nodes, KERNEL_IPAM);
         let ha_flap = all_have(nodes, HA_FLAP);
         let token_policy = all_have(nodes, API_TOKEN_POLICY);
@@ -1490,6 +1503,7 @@ impl Engine {
                 && (host_trust || !spec.condition.is_host_trust())
                 && (exec_watch || !spec.condition.is_exec_watch())
                 && (ca_lock || !spec.condition.is_ca_lock())
+                && (sealed_secrets || !spec.condition.is_sealed_secrets())
                 && (kernel_ipam || !spec.condition.is_kernel_dhcp())
                 && (ha_flap || !spec.condition.is_ha_flap())
                 && (token_policy || !spec.condition.is_token_policy())
@@ -3139,6 +3153,49 @@ pub(super) fn key_provider_findings(
             (subject, !errors.is_empty(), detail)
         })
         .collect()
+}
+
+/// 저장된 비밀을 푸는 지금 키가 없는 노드(계획 172): 온라인 노드마다 상태 `crypto.ready_keks`에 클러스터의 지금 키가 없으면 참.
+/// 켜지 않은 클러스터와 꺼진 노드(상태가 낡음)는 거짓이고, 클러스터 정보를 읽지 못하면 None이다.
+pub(super) fn secrets_locked_findings(
+    cluster: &Cluster,
+    spec: &AlertRuleSpec,
+    nodes: &[Node],
+) -> Option<Vec<(AlertSubject, bool, Option<String>)>> {
+    let current = cluster
+        .list::<orbivisor_types::cluster::ClusterSpec>()
+        .ok()?
+        .1
+        .into_iter()
+        .next()
+        .and_then(|c| c.spec.secrets?.current);
+    Some(
+        nodes
+            .iter()
+            .filter(|n| !n.spec.witness && spec.applies_to_node(&n.name))
+            .map(|n| {
+                let ready = n.status.crypto.as_ref().map_or(&[][..], |c| &c.ready_keks[..]);
+                let locked =
+                    n.status.online && current.as_ref().is_some_and(|id| !ready.contains(id));
+                let detail = locked.then(|| {
+                    format!(
+                        "Node {} does not have the key that opens the stored secrets. Logins, backups and fencing \
+                         that use a stored password fail on it. It gets the key from another online node.",
+                        n.name
+                    )
+                });
+                let subject = AlertSubject {
+                    kind: SubjectKind::Node,
+                    id: n.id,
+                    name: n.name.clone(),
+                    node: Some(n.name.clone()),
+                    port: None,
+                    component: None,
+                };
+                (subject, locked, detail)
+            })
+            .collect(),
+    )
 }
 
 /// 내장 DHCP가 tap에 소켓을 열지 못한 노드(계획 107 §5.3): 온라인 노드마다 상태 `dhcp.errors`가 비지 않으면 참(값 글은

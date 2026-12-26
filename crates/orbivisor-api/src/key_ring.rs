@@ -4,8 +4,11 @@
 //! 준다(builtin만). kmip KEK(103-4)는 KMS에서 `Get`해 메모리에만 둔다 — 파일에 쓰지 않고 다른 노드에게도 주지 않는다. KMS에
 //! 닿지 않으면 다시 묻는 간격을 늘린다(10초에서 두 배씩, 5분까지). 노드 상태 `crypto`에 가진 KEK id(`ready_keks`)와 키를
 //! 갖지 못한 공급자(`provider_errors`)를 적는다.
+//!
+//! TPM 2.0이 있으면(계획 172) 키 파일을 `systemd-creds`로 봉인해 `<kek_id>.cred`로 두고 `.key`를 지운다. PCR에는 묶지 않는다(펌웨어
+//! 업데이트로 잠기지 않게). TPM을 비우거나 바꾸면 풀지 못하므로 다른 노드나 상태 백업에도 있는 키만 봉인한다([`KeyRing::seal`]).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
@@ -16,9 +19,11 @@ use async_trait::async_trait;
 use orbivisor_cluster::ClusterError;
 use orbivisor_cluster::types::{NodeId, Rejection};
 use orbivisor_peer::KekSource;
+use orbivisor_types::cluster::ClusterSpec;
 use orbivisor_types::disk_key::{KEY_BYTES, Kek};
 use orbivisor_types::key_provider::{KeyProviderKind, KeyProviderSpec, KmipConfig};
 use orbivisor_types::node::{KeyProviderError, NodeCrypto, NodeSpec};
+use orbivisor_types::state_backup::StateBackupSpec;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
@@ -30,6 +35,72 @@ const FETCH_TIMEOUT: Duration = Duration::from_secs(10);
 const KMIP_RETRY_MIN: Duration = Duration::from_secs(10);
 const KMIP_RETRY_MAX: Duration = Duration::from_secs(300);
 
+/// TPM 명령 하나의 시간 한도와, 실패한 뒤 다시 부르기까지의 간격
+const TPM_TIMEOUT: Duration = Duration::from_secs(5);
+const TPM_RETRY: Duration = Duration::from_secs(60);
+
+/// 키 파일을 TPM으로 봉인하는 길
+#[derive(Debug, Clone)]
+pub struct TpmSeal {
+    /// `systemd-creds`
+    pub command: PathBuf,
+    /// TPM에 닿는 TCTI(설정 `[attest] tcti`)
+    pub device: String,
+}
+
+impl TpmSeal {
+    /// `systemd-creds`에 `input`을 넣고 나온 것을 돌려준다. 키 id를 이름으로 묶어 다른 키의 파일로 바꿔치기하지 못하게 한다.
+    async fn run(
+        &self,
+        args: &[&str],
+        id: &str,
+        input: &[u8],
+    ) -> Result<zeroize::Zeroizing<Vec<u8>>, String> {
+        use tokio::io::AsyncWriteExt;
+        let mut child = tokio::process::Command::new(&self.command)
+            .args(args)
+            .arg(format!("--tpm2-device={}", self.device))
+            .arg(format!("--name={id}"))
+            .args(["-", "-"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .map_err(|e| format!("cannot run {}: {e}", self.command.display()))?;
+        let mut stdin = child.stdin.take().expect("piped");
+        let work = async {
+            // 입력을 다 읽지 않고 끝난 까닭은 종료 상태와 stderr에 있다.
+            let _ = stdin.write_all(input).await;
+            drop(stdin);
+            child.wait_with_output().await
+        };
+        let out = tokio::time::timeout(TPM_TIMEOUT, work)
+            .await
+            .map_err(|_| "the TPM did not answer in time".to_string())?
+            .map_err(|e| e.to_string())?;
+        let stdout = zeroize::Zeroizing::new(out.stdout);
+        if !out.status.success() {
+            let why = String::from_utf8_lossy(&out.stderr);
+            return Err(why.lines().last().unwrap_or("it failed").to_string());
+        }
+        Ok(stdout)
+    }
+
+    async fn encrypt(&self, kek: &Kek, id: &str) -> Result<Vec<u8>, String> {
+        let args = ["encrypt", "--with-key=tpm2", "--tpm2-pcrs="];
+        let sealed = self.run(&args, id, kek.as_bytes()).await?;
+        Ok(sealed.to_vec())
+    }
+
+    async fn decrypt(&self, sealed: &[u8], id: &str) -> Result<Kek, String> {
+        let bytes = self.run(&["decrypt"], id, sealed).await?;
+        parse_kek(&bytes)
+            .filter(|k| k.id() == id)
+            .ok_or_else(|| "it is not the key that the file name says".into())
+    }
+}
+
 /// 이 노드가 가진 KEK(id → 키)
 pub struct KeyRing {
     dir: PathBuf,
@@ -39,6 +110,11 @@ pub struct KeyRing {
     memory: RwLock<BTreeMap<String, Kek>>,
     /// KMS에서 받지 못한 KEK(id → 다시 물을 때)
     retry: Mutex<BTreeMap<String, Retry>>,
+    tpm: Option<TpmSeal>,
+    /// `.cred`로 봉인된 파일의 키 id
+    sealed: Mutex<BTreeSet<String>>,
+    /// 실패한 TPM을 다시 부를 때
+    tpm_next: Mutex<Option<Instant>>,
 }
 
 struct Retry {
@@ -61,14 +137,18 @@ impl KeyRing {
     pub fn open(dir: impl Into<PathBuf>) -> KeyRing {
         let dir = dir.into();
         let mut keks = BTreeMap::new();
+        let mut sealed = BTreeSet::new();
         if let Ok(entries) = std::fs::read_dir(&dir) {
             for entry in entries.flatten() {
                 let path = entry.path();
-                let Some(id) = path
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .and_then(|n| n.strip_suffix(".key"))
-                else {
+                let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                    continue;
+                };
+                if let Some(id) = name.strip_suffix(".cred") {
+                    sealed.insert(id.to_string());
+                    continue;
+                }
+                let Some(id) = name.strip_suffix(".key") else {
                     continue;
                 };
                 match read_kek(&path) {
@@ -84,7 +164,107 @@ impl KeyRing {
             keks: RwLock::new(keks),
             memory: RwLock::default(),
             retry: Mutex::default(),
+            tpm: None,
+            sealed: Mutex::new(sealed),
+            tpm_next: Mutex::default(),
         }
+    }
+
+    /// 키 파일을 이 TPM으로 봉인하고 푼다.
+    pub fn with_tpm(mut self, tpm: Option<TpmSeal>) -> KeyRing {
+        self.tpm = tpm;
+        self
+    }
+
+    fn file(&self, kek_id: &str, suffix: &str) -> PathBuf {
+        self.dir.join(format!("{kek_id}.{suffix}"))
+    }
+
+    fn sealed(&self) -> BTreeSet<String> {
+        self.sealed.lock().expect("key ring lock").clone()
+    }
+
+    /// 지금 TPM을 불러도 되면 그것
+    fn tpm(&self) -> Option<&TpmSeal> {
+        let next = *self.tpm_next.lock().expect("key ring lock");
+        self.tpm
+            .as_ref()
+            .filter(|_| next.is_none_or(|at| at <= Instant::now()))
+    }
+
+    fn tpm_failed(&self) {
+        *self.tpm_next.lock().expect("key ring lock") = Some(Instant::now() + TPM_RETRY);
+    }
+
+    /// 봉인된 파일 가운데 아직 풀지 않은 것을 푼다. 풀지 못한 키는 부른 쪽이 다른 노드에게 받는다.
+    pub async fn unseal(&self) {
+        let locked = self
+            .sealed()
+            .into_iter()
+            .filter(|id| self.stored(id).is_none());
+        for id in locked {
+            let Some(tpm) = self.tpm() else { return };
+            let opened = match std::fs::read(self.file(&id, "cred")) {
+                Ok(sealed) => tpm.decrypt(&sealed, &id).await,
+                Err(e) => Err(e.to_string()),
+            };
+            match opened {
+                Ok(kek) => {
+                    self.keks.write().expect("key ring lock").insert(id, kek);
+                }
+                Err(e) => {
+                    tracing::warn!(kek_id = %id, error = %e, "the TPM cannot open a key file; asking the other nodes for the key");
+                    self.tpm_failed();
+                }
+            }
+        }
+    }
+
+    /// `ids` 가운데 평문 파일로 있는 키를 TPM으로 봉인한다. 풀리는 것을 확인한 뒤에만 평문 파일을 지운다.
+    pub async fn seal(&self, ids: &BTreeSet<String>) {
+        for id in ids {
+            let Some(tpm) = self.tpm() else { return };
+            let Some(kek) = self.stored(id).filter(|_| self.file(id, "key").exists()) else {
+                continue;
+            };
+            let done = async {
+                let sealed = tpm.encrypt(&kek, id).await?;
+                tpm.decrypt(&sealed, id).await?;
+                self.write_file(id, "cred", &sealed)
+                    .map_err(|e| e.to_string())?;
+                self.sealed
+                    .lock()
+                    .expect("key ring lock")
+                    .insert(id.clone());
+                std::fs::remove_file(self.file(id, "key")).map_err(|e| e.to_string())
+            };
+            match done.await {
+                Ok(()) => tracing::info!(kek_id = %id, "sealed a key file with the TPM"),
+                Err(e) => {
+                    tracing::warn!(kek_id = %id, error = %e, "cannot seal a key file with the TPM");
+                    self.tpm_failed();
+                }
+            }
+        }
+    }
+
+    /// 임시 파일에 쓰고 이름을 바꾼다. 디렉터리까지 디스크에 내린다: 이 파일을 믿고 옛 파일을 지운다.
+    fn write_file(&self, kek_id: &str, suffix: &str, bytes: &[u8]) -> std::io::Result<()> {
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&self.dir)?;
+        let tmp = self.dir.join(format!(".{kek_id}.{suffix}.tmp"));
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&tmp)?;
+        f.write_all(bytes)?;
+        f.sync_all()?;
+        std::fs::rename(&tmp, self.file(kek_id, suffix))?;
+        std::fs::File::open(&self.dir)?.sync_all()
     }
 
     pub fn get(&self, kek_id: &str) -> Option<Kek> {
@@ -160,34 +340,48 @@ impl KeyRing {
     /// KEK를 키 디렉터리에 쓰고(임시 파일 → 이름 바꾸기) 고리에 넣는다. 돌려주는 것은 그 id다.
     pub fn store(&self, kek: &Kek) -> std::io::Result<String> {
         let id = kek.id();
-        std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(&self.dir)?;
-        let path = self.dir.join(format!("{id}.key"));
-        let tmp = self.dir.join(format!(".{id}.key.tmp"));
-        {
-            let mut f = std::fs::OpenOptions::new()
-                .write(true)
-                .create(true)
-                .truncate(true)
-                .mode(0o600)
-                .open(&tmp)?;
-            f.write_all(kek.as_bytes())?;
-            f.sync_all()?;
-        }
-        std::fs::rename(&tmp, &path)?;
+        self.write_file(&id, "key", kek.as_bytes())?;
+        // 풀지 못한 옛 봉인 파일이 있으면 이것으로 갈음한다.
+        self.remove_sealed(&id)?;
         self.keks
             .write()
             .expect("key ring lock")
             .insert(id.clone(), kek.clone());
         Ok(id)
     }
+
+    /// 키 디렉터리와 고리에서 지운다(물러난 비밀 키 — 계획 172). 없으면 아무것도 하지 않는다.
+    pub fn remove(&self, kek_id: &str) -> std::io::Result<()> {
+        self.remove_sealed(kek_id)?;
+        if self.stored(kek_id).is_some() {
+            absent_ok(std::fs::remove_file(self.file(kek_id, "key")))?;
+            self.keks.write().expect("key ring lock").remove(kek_id);
+        }
+        Ok(())
+    }
+
+    fn remove_sealed(&self, kek_id: &str) -> std::io::Result<()> {
+        if self.sealed().contains(kek_id) {
+            absent_ok(std::fs::remove_file(self.file(kek_id, "cred")))?;
+            self.sealed.lock().expect("key ring lock").remove(kek_id);
+        }
+        Ok(())
+    }
+}
+
+fn absent_ok(done: std::io::Result<()>) -> std::io::Result<()> {
+    match done {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        done => done,
+    }
 }
 
 fn read_kek(path: &Path) -> Option<Kek> {
-    let bytes = zeroize::Zeroizing::new(std::fs::read(path).ok()?);
-    let arr: [u8; KEY_BYTES] = bytes.as_slice().try_into().ok()?;
+    parse_kek(&zeroize::Zeroizing::new(std::fs::read(path).ok()?))
+}
+
+fn parse_kek(bytes: &[u8]) -> Option<Kek> {
+    let arr: [u8; KEY_BYTES] = bytes.try_into().ok()?;
     Some(Kek::from_bytes(arr))
 }
 
@@ -316,6 +510,10 @@ impl KeyRingKeeper {
                     _ = interval.tick() => {}
                 }
                 sync_once(&state).await;
+                let now = crate::backups::now();
+                if let Err(e) = crate::stored_secrets::tick(&state, now).await {
+                    tracing::debug!(error = %e, "cannot go on sealing the stored secrets");
+                }
             }
         });
         Self { shutdown, task }
@@ -327,8 +525,37 @@ impl KeyRingKeeper {
     }
 }
 
+/// 저장된 비밀(계획 172)의 키 가운데 이 노드에 없는 것을 다른 노드에게 받는다. 모두 있으면 참이다. 물러난 키도 받는다: 그 키로 잠근
+/// 기록이 아직 있을 수 있다.
+pub async fn sync_secret_keys(state: &AppState) -> bool {
+    let secrets = match state.cluster.list::<ClusterSpec>() {
+        Ok((_, list)) => list.into_iter().next().and_then(|c| c.spec.secrets),
+        Err(_) => return false,
+    }
+    .unwrap_or_default();
+    for id in &secrets.dropped {
+        if let Err(e) = state.keys.remove(id) {
+            tracing::warn!(kek_id = %id, error = %e, "cannot delete the file of a replaced key");
+        }
+    }
+    state.keys.unseal().await;
+    let mut all = true;
+    for id in [secrets.current, secrets.next]
+        .into_iter()
+        .flatten()
+        .chain(secrets.retired.into_keys())
+    {
+        if kek(state, &id).await.is_none() {
+            tracing::warn!(kek_id = %id, "no online node has this key of the stored secrets yet");
+            all = false;
+        }
+    }
+    all
+}
+
 /// 한 번 맞추기(시험이 직접 부른다)
 pub async fn sync_once(state: &AppState) {
+    sync_secret_keys(state).await;
     let Ok((_, providers)) = state.cluster.list::<KeyProviderSpec>() else {
         return;
     };
@@ -363,13 +590,34 @@ pub async fn sync_once(state: &AppState) {
     if providers.is_empty() && state.keys.ids().is_empty() {
         return;
     }
+    match kept_elsewhere(state) {
+        Ok(ids) => state.keys.seal(&ids).await,
+        Err(e) => tracing::debug!(error = %e, "cannot tell which keys can be sealed"),
+    }
     let crypto = NodeCrypto {
         ready_keks: state.keys.ids(),
+        tpm_keks: state.keys.sealed().into_iter().collect(),
         provider_errors,
     };
     if let Err(e) = write_crypto(state, crypto).await {
         tracing::debug!(error = %e, "cannot write the node crypto status");
     }
+}
+
+/// 이 노드의 TPM을 잃어도 되찾을 수 있는 키: 온라인인 다른 노드가 가졌다고 알렸거나 마지막 상태 백업에 들었다.
+fn kept_elsewhere(state: &AppState) -> Result<BTreeSet<String>, ClusterError> {
+    let mut ids: BTreeSet<String> = state
+        .cluster
+        .list::<NodeSpec>()?
+        .1
+        .into_iter()
+        .filter(|n| n.id != state.node && n.status.online)
+        .filter_map(|n| n.status.crypto)
+        .flat_map(|c| c.ready_keks)
+        .collect();
+    let backups = state.cluster.list::<StateBackupSpec>()?.1;
+    ids.extend(backups.into_iter().flat_map(|b| b.status.secret_keys));
+    Ok(ids)
 }
 
 async fn write_crypto(state: &AppState, crypto: NodeCrypto) -> Result<(), ClusterError> {
@@ -417,5 +665,89 @@ mod tests {
         let again = KeyRing::open(&keys);
         assert_eq!(again.ids(), vec![id.clone()]);
         assert_eq!(again.get(&id), Some(kek));
+    }
+
+    /// 가짜 `systemd-creds`: 봉인한 것 앞에 TPM 번호(`tpm` 파일)와 이름을 적고, 둘이 맞을 때만 푼다.
+    fn fake_tpm(dir: &Path) -> TpmSeal {
+        let command = dir.join("systemd-creds");
+        let script = r#"#!/bin/sh
+tpm=$(cat "$(dirname "$0")/tpm") || exit 1
+for a; do case $a in --name=*) name=${a#--name=};; esac; done
+case $1 in
+encrypt) echo "$tpm $name"; base64;;
+decrypt) read -r t n; [ "$t $n" = "$tpm $name" ] || { echo "State not recoverable" >&2; exit 1; }; base64 -d;;
+esac
+"#;
+        std::fs::write(&command, script).unwrap();
+        std::fs::set_permissions(&command, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(dir.join("tpm"), "tpm1").unwrap();
+        TpmSeal {
+            command,
+            device: "device:/dev/tpmrm0".into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn key_files_are_sealed_with_the_tpm_and_replaced_after_a_tpm_reset() {
+        let dir = tempfile::tempdir().unwrap();
+        let keys = dir.path().join("keys");
+        let tpm = fake_tpm(dir.path());
+        let open = || KeyRing::open(&keys).with_tpm(Some(tpm.clone()));
+        let names = || {
+            let mut v: Vec<String> = std::fs::read_dir(&keys)
+                .unwrap()
+                .map(|e| e.unwrap().file_name().into_string().unwrap())
+                .collect();
+            v.sort();
+            v
+        };
+        let ring = open();
+        let (kek, alone) = (Kek::generate(), Kek::generate());
+        let id = ring.store(&kek).unwrap();
+        let alone = ring.store(&alone).unwrap();
+        // 다른 곳에도 있는 키만 봉인한다.
+        ring.seal(&BTreeSet::from([id.clone()])).await;
+        let mut want = vec![format!("{id}.cred"), format!("{alone}.key")];
+        want.sort();
+        assert_eq!(names(), want);
+        let mode = std::fs::metadata(keys.join(format!("{id}.cred"))).unwrap();
+        assert_eq!(mode.permissions().mode() & 0o777, 0o600);
+        assert_eq!(ring.get(&id), Some(kek.clone()));
+
+        // 다시 시작: TPM으로 푼다.
+        let ring = open();
+        assert_eq!(ring.get(&id), None);
+        ring.unseal().await;
+        assert_eq!(ring.get(&id), Some(kek.clone()));
+
+        // 봉인 파일을 다른 키의 이름으로 바꿔치기하면 풀리지 않는다.
+        let other = Kek::generate().id();
+        std::fs::copy(
+            keys.join(format!("{id}.cred")),
+            keys.join(format!("{other}.cred")),
+        )
+        .unwrap();
+        let ring = open();
+        ring.unseal().await;
+        assert_eq!(ring.get(&other), None);
+        ring.remove(&other).unwrap();
+
+        // TPM을 비웠다: 풀지 못하고, 다른 노드에게 받은 키가 옛 파일을 갈음한다.
+        std::fs::write(dir.path().join("tpm"), "tpm2").unwrap();
+        let ring = open();
+        ring.unseal().await;
+        assert_eq!(ring.get(&id), None);
+        ring.store(&kek).unwrap();
+        assert!(!keys.join(format!("{id}.cred")).exists());
+        let ring = open();
+        assert_eq!(ring.get(&id), Some(kek.clone()));
+        ring.seal(&BTreeSet::from([id.clone()])).await;
+        ring.remove(&id).unwrap();
+        assert_eq!(names(), [format!("{alone}.key")]);
+
+        // TPM이 답하지 않으면 평문 파일이 그대로 남는다.
+        std::fs::remove_file(dir.path().join("tpm")).unwrap();
+        ring.seal(&BTreeSet::from([alone.clone()])).await;
+        assert_eq!(names(), [format!("{alone}.key")]);
     }
 }

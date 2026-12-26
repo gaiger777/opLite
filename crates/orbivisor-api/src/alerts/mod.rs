@@ -154,6 +154,10 @@ fn check_rule(state: &AppState, spec: &AlertRuleSpec) -> Result<(), ApiError> {
     if spec.condition.is_ca_lock() {
         require_feature(&state.cluster, orbivisor_types::node::CA_LOCK)?;
     }
+    // 저장된 비밀 조건(계획 172)도 옛 노드가 풀지 못한다.
+    if spec.condition.is_sealed_secrets() {
+        require_feature(&state.cluster, orbivisor_types::node::SEALED_SECRETS)?;
+    }
     // 내장 DHCP 조건(계획 107)도 옛 노드가 풀지 못한다.
     if spec.condition.is_kernel_dhcp() {
         require_feature(&state.cluster, orbivisor_types::node::KERNEL_IPAM)?;

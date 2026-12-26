@@ -172,7 +172,10 @@ impl Env {
             election_timeout_max: 600,
             ..Default::default()
         };
-        let cluster = Arc::new(Cluster::open(config, router.network(id)).await.unwrap());
+        // opld처럼 저장된 비밀을 API의 키 고리로 푼다(계획 172).
+        let keys = Arc::new(orbivisor_api::KeyRing::open(dir.path().join("keys")));
+        let cluster = Cluster::open(config, router.network(id)).await.unwrap();
+        let cluster = Arc::new(cluster.with_secret_keys(keys.clone()));
         router.register(id, &cluster);
         cluster
             .initialize(BTreeMap::from([(id, OrbNode::single(id.to_string()))]))
@@ -292,6 +295,7 @@ impl Env {
             dir.path().join("uploads"),
         );
         state.import_credentials = credentials;
+        state.keys = keys;
         // 감사 로그는 `{dir}/audit`에 적는다.
         state.audit = Arc::new(
             AuditLog::open(AuditConfig {

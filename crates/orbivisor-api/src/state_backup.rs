@@ -751,12 +751,13 @@ pub(crate) async fn run_task(
     mount_root: &FsPath,
 ) -> Result<Option<String>, String> {
     match write_backup(cluster, node, mount_root).await {
-        Ok((name, warning)) => {
+        Ok((name, secret_keys, warning)) => {
             let now = now();
             update_status(cluster, |s| {
                 s.last_ok = Some(now);
                 s.last_error = None;
                 s.last_file = Some(name.clone());
+                s.secret_keys = secret_keys.clone();
             })
             .await
             .map_err(|e| e.to_string())?;
@@ -775,7 +776,7 @@ async fn write_backup(
     cluster: &Arc<Cluster>,
     node: Uuid,
     mount_root: &FsPath,
-) -> Result<(String, Option<String>), String> {
+) -> Result<(String, Vec<String>, Option<String>), String> {
     let sb = stored(cluster)
         .map_err(|e| e.to_string())?
         .ok_or("the state backup is not set up")?;
@@ -796,6 +797,12 @@ async fn write_backup(
         .map_err(|e| e.to_string())?
         .map_err(|e| e.to_string())?;
     let plain = Zeroizing::new(plain);
+    // 저장된 비밀(계획 172)을 푸는 키. 상태를 뜬 뒤에 모은다: 그새 교체됐어도 옛 키는 물러난 키로 남아 있다.
+    let in_use = cluster.secret_keys_in_use().map_err(|e| e.to_string())?;
+    let secret_keys: Vec<_> = in_use
+        .iter()
+        .map(|k| Zeroizing::new(*k.as_bytes()))
+        .collect();
     let created_at = now();
     let header = StateFileHeader {
         format: state_file::FORMAT,
@@ -809,7 +816,11 @@ async fn write_backup(
         sha256: String::new(),
         key_fingerprint: String::new(),
     };
-    let bytes = state_file::encode(&header, &plain, &key);
+    let bytes = if secret_keys.is_empty() {
+        state_file::encode(&header, &plain, &key)
+    } else {
+        state_file::encode_with_keys(&header, &plain, &secret_keys, &key)
+    };
     drop(plain);
     let name = free_name(backend.as_ref(), cluster_id, created_at)
         .await
@@ -822,7 +833,7 @@ async fn write_backup(
         .await
         .err()
         .map(|e| format!("cannot remove old state backups: {e}"));
-    Ok((name, warning))
+    Ok((name, in_use.iter().map(|k| k.id()).collect(), warning))
 }
 
 /// 시각의 파일 이름 중 저장소에 아직 없는 것(같은 초에 또 쓰면 `-1`, `-2` …를 붙인다 — 덮어쓰지 않게).

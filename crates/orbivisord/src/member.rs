@@ -91,6 +91,8 @@ const DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
 /// 쓰기가 커밋되기를 기다리는 시간. 리더를 잃으면 새 리더를 뽑는 데 보통 선거 제한 시간의 두 배쯤
 /// 걸리므로(openraft는 리더 임기 동안 다른 노드에 투표하지 않는다) 그보다 넉넉히 둔다.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
+/// 시작할 때 저장된 비밀의 키를 다른 노드에게 받느라 기다리는 최대 시간
+const SECRET_KEYS_WAIT: Duration = Duration::from_secs(10);
 /// 다시 시작한 노드가 Node 리소스를 다시 기록하는 간격(과반수가 없으면 될 때까지)
 const REGISTER_RETRY: Duration = Duration::from_secs(2);
 /// HA 펜싱을 쓰지 않는 노드(펜싱을 끈 노드, 위트니스)가 생존 표시로 리스를 갱신하는 간격. `HaGuard`의
@@ -556,6 +558,11 @@ impl Member {
         cluster_config.write_timeout = WRITE_TIMEOUT;
         cluster_config.store_cache_bytes = Some(config.runtime.store_cache_bytes());
         let network = GrpcNetwork::new(peers.clone());
+        // 디스크 암호화 KEK(계획 103)와 저장된 비밀의 키(계획 172): 드라이버의 state_dir(데이터 디렉터리) 아래 `keys`. API·노드 사이
+        // 서버·reconciler·받는 마이그레이션이 함께 쓴다. 클러스터 저장소가 비밀을 읽으므로 먼저 연다.
+        let tpm = crate::attest::key_seal(&config.attest.tcti, &config.data_dir);
+        let key_ring = orbivisor_api::KeyRing::open(config.data_dir.join("keys")).with_tpm(tpm);
+        let key_ring = Arc::new(key_ring);
         // 저장소에 적힌 모드로 연다: 관찰 노드로 내려간 노드는 Raft 없이 투표 멤버 하나를 따른다(설계 §6).
         let cluster = Arc::new(
             run_on(
@@ -563,7 +570,8 @@ impl Member {
                 Cluster::open_node(cluster_config, network, peers.clone()),
             )
             .await?
-            .with_forwarder(peers.clone()),
+            .with_forwarder(peers.clone())
+            .with_secret_keys(key_ring.clone()),
         );
         if let Err(e) = crate::upgrade_copy::mark_opened(&cluster_dir(config), BUILD) {
             tracing::warn!(error = %e, "cannot record the orbivisord version that opened the cluster store");
@@ -777,9 +785,7 @@ impl Member {
         // 노드 GPU 할당기(계획 94-4): 작업자와 노드 GPU 루프가 잠금을 나눈다. 도는 QEMU의 GPU는 예약으로 남긴다.
         let gpu_alloc = Arc::new(GpuAllocator::new(node, config.gpu_root()));
         gpu_alloc.hold_saved(&*hv).await;
-        // 디스크 암호화 KEK(계획 103): 드라이버의 state_dir(데이터 디렉터리) 아래 `keys`. API·노드 사이 서버·reconciler·
-        // 받는 마이그레이션이 함께 쓴다. qemu-img·qemu-nbd의 비밀 파일은 `{run_dir}/secrets`(tmpfs)에 둔다.
-        let key_ring = Arc::new(orbivisor_api::KeyRing::open(config.data_dir.join("keys")));
+        // qemu-img·qemu-nbd의 비밀 파일은 `{run_dir}/secrets`(tmpfs)에 둔다.
         orbivisor_driver::set_secret_dir(config.run_dir.join("secrets"));
         // 저장소가 암호화 볼륨을 qemu-img로 열 때(스냅샷·늘리기·복사 — 103-3) 볼륨 기록의 DEK를 이 고리로 푼다.
         orbivisor_driver::add_volume_keys(Arc::new(
@@ -1097,9 +1103,19 @@ impl Member {
                 } => {
                     let me = OrbNode::new(config.cluster_links());
                     cluster.initialize(BTreeMap::from([(id, me)])).await?;
+                    let secret_key = key_ring
+                        .store(&orbivisor_types::disk_key::Kek::generate())
+                        .context("cannot write the key of the stored secrets")?;
                     password = Some(
                         bootstrap::create_cluster(
-                            &cluster, config, &host, &name, &ca, sdn, lock_ca,
+                            &cluster,
+                            config,
+                            &host,
+                            &name,
+                            &ca,
+                            sdn,
+                            lock_ca,
+                            Some(secret_key),
                         )
                         .await?,
                     );
@@ -1522,6 +1538,13 @@ impl Member {
         state.ceph_status_ttl = config.ceph.status_cache();
         // 노드 비우기 Task가 이 노드의 API와 같은 확인으로 마이그레이션 Task를 만든다.
         let state = Arc::new(state);
+        // 저장된 비밀(계획 172)을 쓰는 일을 띄우기 전에 그 키를 받는다. 받지 못해도 노드와 VM은 막지 않는다(키 맞추기가 이어 간다).
+        let secret_keys = orbivisor_api::key_ring::sync_secret_keys(&state);
+        if tokio::time::timeout(SECRET_KEYS_WAIT, secret_keys).await != Ok(true) {
+            tracing::warn!(
+                "this node cannot open the stored secrets yet; it keeps asking the other nodes for the key"
+            );
+        }
         runner_config.api = Some(state.clone());
         // 업데이트 확인은 주기 에이전트와 다시 확인 Task가 함께 쓴다(한 번에 하나만 돈다).
         let updates = config

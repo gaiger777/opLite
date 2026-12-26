@@ -242,3 +242,58 @@ async fn a_node_without_the_key_cannot_wipe_a_secret() {
     assert_eq!(one.token(r.id), MARK);
     one.cluster.delete::<RemoteSpec>(r.id, None).await.unwrap();
 }
+
+/// 켜기 전에 평문이던 기록과 옛 키로 잠긴 기록을 다시 잠근다. 이력에는 비밀이 바뀐 것으로 남지 않는다.
+#[tokio::test]
+async fn resealing_covers_every_record_and_leaves_no_history() {
+    let one = one().await;
+    let r = remote(MARK);
+    one.cluster.create(&r).await.unwrap();
+    assert_eq!(one.cluster.reseal().await.unwrap(), 0);
+    let first = one.turn_on().await;
+    let first_key = first.spec.secrets.clone().unwrap().current.unwrap();
+    let used = || one.cluster.secret_key_use().unwrap();
+    assert_eq!(
+        used(),
+        BTreeMap::from([(String::new(), 1), (first_key.clone(), 1)])
+    );
+    assert_eq!(one.cluster.reseal().await.unwrap(), 1);
+    assert_eq!(used(), BTreeMap::from([(first_key.clone(), 2)]));
+    assert_eq!(one.cluster.reseal().await.unwrap(), 0);
+    assert_eq!(one.token(r.id), MARK);
+
+    // 교체: 클러스터 정보는 켜는 쓰기가, 나머지는 다시 잠그기가 새 키로 옮긴다.
+    let next = Kek::generate();
+    one.keys.0.lock().unwrap().push(next.clone());
+    let mut c = one.cluster.get::<ClusterSpec>(first.id).unwrap().unwrap();
+    c.spec.secrets.as_mut().unwrap().current = Some(next.id());
+    one.cluster
+        .update_spec(c.id, None, Default::default(), &c.spec)
+        .await
+        .unwrap();
+    assert_eq!(one.cluster.reseal().await.unwrap(), 1);
+    assert_eq!(used(), BTreeMap::from([(next.id(), 2)]));
+    assert_eq!(one.token(r.id), MARK);
+    let mut spec = r.spec.clone();
+    spec.url = "https://r2".into();
+    one.cluster
+        .update_spec(r.id, None, Default::default(), &spec)
+        .await
+        .unwrap();
+    let rows = one.cluster.history_of(Kind::Remote, r.id).unwrap();
+    let seen: Vec<_> = rows
+        .iter()
+        .map(|h| (h.op, h.spec["token"]["$secret"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        seen,
+        [(HistoryOp::Create, "set"), (HistoryOp::Update, "same")]
+    );
+
+    // 지금 키가 없는 노드는 다시 잠그지 않는다.
+    one.keys.0.lock().unwrap().clear();
+    assert!(matches!(
+        one.cluster.reseal().await,
+        Err(ClusterError::SecretsLocked)
+    ));
+}

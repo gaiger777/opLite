@@ -585,6 +585,9 @@ pub enum AlertCondition {
     /// 노드가 새 인증서의 서명을 기다림(계획 171 §5 — 기능 `ca-lock`, 리더가 서명 요청으로 평가, 대상 노드): CA 키가 잠겨 관리자가
     /// `orbivisorctl cluster ca sign`으로 서명해야 한다. 값 글은 까닭.
     CaRequestWaiting,
+    /// 노드가 저장된 비밀을 푸는 지금 키를 갖지 못함(계획 172 — 기능 `sealed-secrets`, 리더가 노드 상태 `crypto.ready_keks`로 평가,
+    /// 대상 노드): 그 노드에서는 저장된 비밀번호를 쓰는 로그인·백업·HA 차단이 되지 않는다. VM은 그대로 돈다.
+    NodeSecretsLocked,
     /// 노드 내장 DHCP가 tap에 소켓을 열지 못함(계획 107 §5.3 — 기능 `kernel-ipam`, 리더가 노드 상태 `dhcp.errors`로 평가,
     /// 대상 노드): 그 tap의 게스트는 DHCP로 주소를 받지 못한다. 값 글은 tap과 까닭.
     DhcpFailing,
@@ -890,6 +893,7 @@ impl AlertCondition {
             Self::NodeUnknownExecutable => "node_unknown_executable",
             Self::NodeExecLogTampered => "node_exec_log_tampered",
             Self::CaRequestWaiting => "ca_request_waiting",
+            Self::NodeSecretsLocked => "node_secrets_locked",
             Self::DhcpFailing => "dhcp_failing",
             Self::RecoveryCheckFailed => "recovery_check_failed",
             Self::NodeUnstable => "node_unstable",
@@ -1116,6 +1120,16 @@ impl AlertCondition {
         matches!(self, Self::CaRequestWaiting)
     }
 
+    /// 계획 172 조건(기능 `sealed-secrets`)인지. 트리면 잎 가운데 하나라도
+    pub fn is_sealed_secrets(&self) -> bool {
+        if self.is_tree() {
+            return tree::leaves(self)
+                .iter()
+                .any(|(_, t)| t.condition.is_sealed_secrets());
+        }
+        matches!(self, Self::NodeSecretsLocked)
+    }
+
     /// 계획 170 조건(기능 `exec-watch`)인지. 트리면 잎 가운데 하나라도
     pub fn is_exec_watch(&self) -> bool {
         if self.is_tree() {
@@ -1251,6 +1265,7 @@ impl AlertCondition {
             | Self::NodeUnknownExecutable
             | Self::NodeExecLogTampered
             | Self::CaRequestWaiting
+            | Self::NodeSecretsLocked
             | Self::DhcpFailing
             | Self::RecoveryCheckFailed
             | Self::NodeUnstable
@@ -1316,6 +1331,7 @@ impl AlertCondition {
             | Self::NodeUnknownExecutable
             | Self::NodeExecLogTampered
             | Self::CaRequestWaiting
+            | Self::NodeSecretsLocked
             | Self::DhcpFailing
             | Self::NodeUnstable
             | Self::AuditChainBroken
@@ -3010,6 +3026,12 @@ pub fn default_safety_rules() -> Vec<(&'static str, AlertRuleSpec)> {
             "default-ca-request-waiting",
             rule(AlertCondition::CaRequestWaiting, Severity::Warning, 300),
         ),
+        // 계획 172: 저장된 비밀을 푸는 키가 없는 노드(기능 `sealed-secrets`). 켜지거나 합류한 노드가 키를 받는 사이에 울리지 않게 1분
+        // 내내일 때
+        (
+            "default-node-secrets-locked",
+            rule(AlertCondition::NodeSecretsLocked, Severity::Critical, 60),
+        ),
         // 계획 170: 모르는 파일이 실행된 노드(기능 `exec-watch` — 모든 노드가 알 때 깐다). 꾸러미를 까는 도중에는 아직 rpm DB에
         // 없는 파일이 돌 수 있어 5분 내내일 때. 감시가 꺼져 있으면 늘 거짓이다.
         (
@@ -3362,6 +3384,22 @@ mod tests {
         assert_eq!((spec.severity, spec.for_secs), (Severity::Warning, 300));
     }
 
+    /// 계획 172: 비밀을 풀지 못하는 노드 조건은 리더가 노드마다 보고 기능 `sealed-secrets`다. 기본 규칙은 critical, 1분.
+    #[test]
+    fn node_secrets_locked_condition() {
+        let c: AlertCondition =
+            serde_json::from_value(json!({ "kind": "node_secrets_locked" })).unwrap();
+        assert_eq!(c.kind(), "node_secrets_locked");
+        assert_eq!(c.evaluator(), Evaluator::Leader);
+        assert_eq!(c.subject_kind(), SubjectKind::Node);
+        assert!(c.is_sealed_secrets() && !c.is_disk_encryption() && !c.is_event());
+        let (_, spec) = default_safety_rules()
+            .into_iter()
+            .find(|(n, _)| *n == "default-node-secrets-locked")
+            .unwrap();
+        assert_eq!((spec.severity, spec.for_secs), (Severity::Critical, 60));
+    }
+
     /// 계획 170: 모르는 실행 파일 조건은 리더가 노드마다 보고 기능 `exec-watch`다. 기본 규칙은 warning, 5분.
     #[test]
     fn exec_watch_condition() {
@@ -3531,7 +3569,7 @@ mod tests {
             );
             assert!(names.insert(*name));
         }
-        assert_eq!(rules.len(), 43);
+        assert_eq!(rules.len(), 44);
         assert_eq!(
             rules
                 .iter()
@@ -3550,6 +3588,7 @@ mod tests {
             || s.condition.is_host_trust()
             || s.condition.is_exec_watch()
             || s.condition.is_ca_lock()
+            || s.condition.is_sealed_secrets()
             || s.condition.is_kernel_dhcp()
             || s.condition.is_ha_flap()
             || s.condition.is_token_policy()

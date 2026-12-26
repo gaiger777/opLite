@@ -46,6 +46,7 @@ mod power;
 mod recovery_check;
 mod routing;
 mod sdn;
+mod secrets;
 mod security;
 mod simulate;
 mod state_backup;

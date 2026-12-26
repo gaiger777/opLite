@@ -55,5 +55,12 @@ pub async fn get_security_baseline(
             .filter(|t| t.spec.expires_at.is_none())
             .count(),
         pdus: &pdus,
+        secrets_sealed: state
+            .cluster
+            .list::<orbivisor_types::cluster::ClusterSpec>()?
+            .1
+            .iter()
+            .any(|c| c.spec.secrets.as_ref().is_some_and(|s| s.current.is_some()))
+            && !state.cluster.secret_key_use()?.contains_key(""),
     })))
 }

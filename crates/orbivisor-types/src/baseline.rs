@@ -96,7 +96,7 @@ const fn check(id: &'static str, target: TargetKind, weight: u8, warn: bool) -> 
 }
 
 /// 점검 항목 표(설계 §4.2). 답의 항목 순서도 이것을 따른다.
-pub const CHECKS: [BaselineCheck; 33] = [
+pub const CHECKS: [BaselineCheck; 34] = [
     check("lockdown", TargetKind::Cluster, 3, false),
     check("two-factor", TargetKind::Cluster, 2, false),
     check("default-key-provider", TargetKind::Cluster, 1, false),
@@ -108,6 +108,8 @@ pub const CHECKS: [BaselineCheck; 33] = [
     check("api-token-expiry", TargetKind::Cluster, 2, true),
     // 계획 123 §11: 평문 SNMP v2c·SHA-1 인증 PDU가 없다
     check("pdu-legacy", TargetKind::Cluster, 1, true),
+    // 계획 172: 저장된 비밀을 노드만 가진 키로 잠갔다
+    check("stored-secrets", TargetKind::Cluster, 2, false),
     check("node-lockdown", TargetKind::Node, 3, false),
     check("ssh-root-login", TargetKind::Node, 3, false),
     check("ssh-password-auth", TargetKind::Node, 1, true),
@@ -156,6 +158,8 @@ pub struct BaselineInput<'a> {
     pub trust: &'a BTreeMap<Uuid, TrustVerdict>,
     /// 기한 없는 API 토큰 수(계획 122)
     pub tokens_without_expiry: usize,
+    /// 저장된 비밀 잠그기를 켰고 평문이 남은 기록이 없는지(계획 172)
+    pub secrets_sealed: bool,
 }
 
 /// 항목 하나를 판단한 것: 결과와 설명. `fail`은 `warn` 항목이면 `warn`이 된다.
@@ -323,6 +327,8 @@ fn cluster_check(id: &str, input: &BaselineInput) -> Verdict {
             HostTrustMode::Audit => warn("host trust is audited but not enforced"),
             HostTrustMode::Off => fail("host trust is off"),
         },
+        "stored-secrets" if input.secrets_sealed => pass(),
+        "stored-secrets" => fail("stored passwords and keys are not all sealed"),
         "cvm-firmware-same" => cvm_firmware_same(input.nodes),
         "api-token-expiry" => api_token_expiry(input),
         "pdu-legacy" => {
@@ -791,6 +797,7 @@ mod tests {
             vms: &[],
             trust: &trust,
             tokens_without_expiry: 0,
+            secrets_sealed: true,
         })
         .items
         .into_iter()
@@ -1099,6 +1106,7 @@ mod tests {
             vms: &[],
             trust: &BTreeMap::new(),
             tokens_without_expiry: 0,
+            secrets_sealed: true,
         })
         .items
         .into_iter()
@@ -1135,6 +1143,7 @@ mod tests {
                 ("cvm-firmware-same".to_string(), Pass),
                 ("api-token-expiry".to_string(), Unknown),
                 ("pdu-legacy".to_string(), Pass),
+                ("stored-secrets".to_string(), Pass),
             ]
         );
         // 계획 105: 호스트 신뢰 audit는 경고, enforce는 통과
@@ -1178,6 +1187,7 @@ mod tests {
                 vms: &[],
                 trust: &BTreeMap::new(),
                 tokens_without_expiry: without,
+                secrets_sealed: true,
             })
             .items
             .into_iter()
@@ -1228,6 +1238,7 @@ mod tests {
                 vms: &[],
                 trust: &BTreeMap::new(),
                 tokens_without_expiry: 0,
+                secrets_sealed: true,
             })
             .items
             .into_iter()
@@ -1275,6 +1286,7 @@ mod tests {
             vms: &vms,
             trust: &BTreeMap::new(),
             tokens_without_expiry: 0,
+            secrets_sealed: true,
         });
         let rows: Vec<(&str, &str, BaselineResult)> = got
             .items
@@ -1317,6 +1329,7 @@ mod tests {
                 vms,
                 trust: &BTreeMap::new(),
                 tokens_without_expiry: 0,
+                secrets_sealed: true,
             })
             .items[0]
                 .result
@@ -1344,6 +1357,7 @@ mod tests {
                 vms: &[],
                 trust: &BTreeMap::new(),
                 tokens_without_expiry: 0,
+                secrets_sealed: true,
             });
             let item = got
                 .items
@@ -1383,6 +1397,7 @@ mod tests {
                 vms: &[],
                 trust: &BTreeMap::new(),
                 tokens_without_expiry: 0,
+                secrets_sealed: true,
             });
             let item = got
                 .items
@@ -1452,6 +1467,7 @@ mod tests {
                 vms: std::slice::from_ref(vm),
                 trust: &BTreeMap::new(),
                 tokens_without_expiry: 0,
+                secrets_sealed: true,
             })
             .items
             .into_iter()

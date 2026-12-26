@@ -545,6 +545,11 @@ enum ClusterCmd {
         #[command(subcommand)]
         cmd: Option<crate::ca::CaCmd>,
     },
+    /// 클러스터에 저장된 비밀번호·토큰·키를, 위트니스가 아닌 노드만 가진 키로 잠그기(계획 172)
+    Secrets {
+        #[command(subcommand)]
+        cmd: crate::secrets::SecretsCmd,
+    },
     /// 앞단(로드 밸런서)이 부를 API 노드(`api` 역할)의 이름·주소·zone. `-o haproxy`면 HAProxy `server` 줄
     ApiEndpoints,
     /// 새 노드를 더할 조인 URL을 만든다. 한 번만 쓸 수 있다. CA 키를 잠근 클러스터에서는 새 노드의 `--name`·`--address`와 복구
@@ -11083,6 +11088,9 @@ async fn cluster(
             if !pem.ends_with('\n') {
                 writeln!(out)?;
             }
+        }
+        ClusterCmd::Secrets { cmd } => {
+            crate::secrets::run(client, cmd, json_out, out, &mut crate::ask::confirm_stdin).await?
         }
         ClusterCmd::ApiEndpoints => {
             let list = client.get("/cluster/api-endpoints").await?;

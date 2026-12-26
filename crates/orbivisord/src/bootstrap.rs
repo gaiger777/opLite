@@ -15,7 +15,7 @@ use orbivisor_peer::pki::{ClusterCa, NodeTls, cert_names};
 use orbivisor_reconciler::HaGuard;
 use orbivisor_types::auth::{Role, UserSpec};
 use orbivisor_types::ca::SharedKey;
-use orbivisor_types::cluster::ClusterSpec;
+use orbivisor_types::cluster::{ClusterSpec, SecretKeys};
 use orbivisor_types::host::same_host;
 use orbivisor_types::node::{FEATURES, NodeHa, NodeShutdown, NodeSpec, NodeStatus};
 use orbivisor_types::resource::Resource;
@@ -100,6 +100,7 @@ pub fn sdn_init_blocker(
 /// 저장하지 않는다(해시만 남는다). `sdn`은 제어 소켓 요청의 칸이다(계획 92 §4.2): `Some(true)`면 이 노드가 OVN을 돌릴 수
 /// 있을 때만 SDN(자동 관리)과 OVN CA를 함께 만들고, 없거나 `Some(false)`면 계획 92 전과 같다. SDN을 어떻게 했는지를
 /// 함께 돌려준다(요청에 칸이 없었으면 None).
+#[allow(clippy::too_many_arguments)]
 pub async fn create_cluster(
     cluster: &Cluster,
     config: &Config,
@@ -108,6 +109,7 @@ pub async fn create_cluster(
     ca: &ClusterCa,
     sdn: Option<bool>,
     lock_ca: bool,
+    secret_key: Option<String>,
 ) -> anyhow::Result<(String, Option<RecoveryCode>, Option<InitSdn>)> {
     let decided = match sdn {
         None => None,
@@ -129,12 +131,14 @@ pub async fn create_cluster(
         }
     };
     let on = decided.as_ref().is_some_and(|d| d.on);
-    let (password, code) = write_new_cluster(cluster, config, host, name, ca, on, lock_ca).await?;
+    let (password, code) =
+        write_new_cluster(cluster, config, host, name, ca, on, lock_ca, secret_key).await?;
     Ok((password, code, decided))
 }
 
 /// [`create_cluster`]의 쓰기. `sdn`이면 OVN CA를 클러스터 정보에 넣고(첫 `sdn-init`이 리더 청소 틱을 기다리지 않게) 자동
 /// 관리를 켠 SDN을 만든다.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn write_new_cluster(
     cluster: &Cluster,
     config: &Config,
@@ -143,6 +147,7 @@ pub(crate) async fn write_new_cluster(
     ca: &ClusterCa,
     sdn: bool,
     lock_ca: bool,
+    secret_key: Option<String>,
 ) -> anyhow::Result<(String, Option<RecoveryCode>)> {
     let ovn_ca = if sdn {
         Some(orbivisor_api::make_ovn_ca(name).map_err(anyhow::Error::msg)?)
@@ -154,6 +159,11 @@ pub(crate) async fn write_new_cluster(
         ClusterSpec {
             ca_cert_pem: ca.cert_pem.clone(),
             ovn_ca,
+            // 비밀은 처음부터 잠가 쓴다(계획 172). 키는 이 노드의 키 고리에 있다.
+            secrets: secret_key.map(|id| SecretKeys {
+                current: Some(id),
+                ..Default::default()
+            }),
             ..Default::default()
         },
     );
@@ -842,7 +852,7 @@ pub(crate) mod tests {
             let config = test_config();
             let mut host = Host::from_config(&config, "t").unwrap();
             host.net = None;
-            write_new_cluster(&cluster, &config, &host, "c", &ca, sdn, false)
+            write_new_cluster(&cluster, &config, &host, "c", &ca, sdn, false, None)
                 .await
                 .unwrap();
             let info = cluster.list::<ClusterSpec>().unwrap().1.remove(0);
@@ -883,9 +893,10 @@ pub(crate) mod tests {
             let config = test_config();
             let mut host = Host::from_config(&config, "t").unwrap();
             host.net = None;
-            let (_, _, sdn) = create_cluster(&cluster, &config, &host, "c", &ca, asked, false)
-                .await
-                .unwrap();
+            let (_, _, sdn) =
+                create_cluster(&cluster, &config, &host, "c", &ca, asked, false, None)
+                    .await
+                    .unwrap();
             assert_eq!(sdn, want);
             assert!(cluster.get_by_name::<SdnSpec>(SDN_NAME).unwrap().is_none());
             cluster.shutdown().await.unwrap();
@@ -1574,6 +1585,7 @@ pub(crate) mod tests {
                 "tpm-identity",
                 "exec-watch",
                 "ca-lock",
+                "sealed-secrets",
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1735,6 +1747,7 @@ pub(crate) mod tests {
                 "tpm-identity",
                 "exec-watch",
                 "ca-lock",
+                "sealed-secrets",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1915,6 +1928,7 @@ pub(crate) mod tests {
                 "tpm-identity",
                 "exec-watch",
                 "ca-lock",
+                "sealed-secrets",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -2274,6 +2288,7 @@ pub(crate) mod tests {
                     "tpm-identity",
                     "exec-watch",
                     "ca-lock",
+                    "sealed-secrets",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
                 started_at: Some(process_started_at()),

@@ -3261,6 +3261,7 @@ async fn plan79_marks_become_a_list_without_reinstalling() {
             "default-key-provider-unreachable",
             "default-node-exec-log-tampered",
             "default-node-lockdown-overridden",
+            "default-node-secrets-locked",
             "default-node-trust-unapproved",
             "default-node-unknown-executable",
             "default-node-unstable",
@@ -3281,7 +3282,7 @@ async fn plan79_marks_become_a_list_without_reinstalling() {
     engine.shutdown().await;
     let engine = rig.engine();
     settle().await;
-    assert_eq!(names(&rig.env).len(), 29);
+    assert_eq!(names(&rig.env).len(), 30);
     engine.shutdown().await;
 }
 
@@ -3336,6 +3337,7 @@ async fn plan81_capacity_mark_is_kept_in_the_list() {
             "default-key-provider-unreachable",
             "default-node-exec-log-tampered",
             "default-node-lockdown-overridden",
+            "default-node-secrets-locked",
             "default-node-trust-unapproved",
             "default-node-unknown-executable",
             "default-node-unstable",
@@ -3393,7 +3395,7 @@ async fn hardware_defaults_wait_for_every_node() {
     };
     // 하드웨어 넷만 기다린다(이 시험의 옛 노드는 `overcommit`·`lvm-shared-identity`·`sdn-builtin`·`dpm`은 안다 — 계획
     // 86·91-4·92·93 규칙 하나씩과 94-6 GPU 다섯·103-4 키 공급자 하나는 깔린다).
-    assert_eq!(default_rules(&rig.env).len(), 37 + host_trust_defaults());
+    assert_eq!(default_rules(&rig.env).len(), 38 + host_trust_defaults());
     assert_eq!(hw(&rig.env), 0);
     assert!(
         !defaults_listed(&rig.env)
@@ -3422,10 +3424,10 @@ async fn hardware_defaults_wait_for_every_node() {
         .await
         .unwrap();
     until("the hardware defaults", || {
-        hw(&rig.env) == 4 && defaults_listed(&rig.env).len() == 41 + host_trust_defaults()
+        hw(&rig.env) == 4 && defaults_listed(&rig.env).len() == 42 + host_trust_defaults()
     })
     .await;
-    assert_eq!(default_rules(&rig.env).len(), 41 + host_trust_defaults());
+    assert_eq!(default_rules(&rig.env).len(), 42 + host_trust_defaults());
     engine.shutdown().await;
 }
 
@@ -3459,7 +3461,7 @@ async fn lockdown_default_waits_for_the_last_node() {
             .count()
     };
     until("the other defaults", || {
-        default_rules(&rig.env).len() == 40 + host_trust_defaults()
+        default_rules(&rig.env).len() == 41 + host_trust_defaults()
     })
     .await;
     assert_eq!(lockdown(&rig.env), 0);
@@ -3477,7 +3479,7 @@ async fn lockdown_default_waits_for_the_last_node() {
         .await
         .unwrap();
     until("the lockdown default", || lockdown(&rig.env) == 1).await;
-    assert_eq!(default_rules(&rig.env).len(), 41 + host_trust_defaults());
+    assert_eq!(default_rules(&rig.env).len(), 42 + host_trust_defaults());
     engine.shutdown().await;
 }
 
@@ -3531,7 +3533,7 @@ async fn host_trust_defaults_wait_for_the_last_node() {
             .filter(|r| r.spec.condition.is_host_trust())
             .count()
     };
-    until("the other defaults", || default_rules(&rig.env).len() == 41).await;
+    until("the other defaults", || default_rules(&rig.env).len() == 42).await;
     assert_eq!(trust(&rig.env), 0);
     let mut status = rig
         .env
@@ -3547,7 +3549,7 @@ async fn host_trust_defaults_wait_for_the_last_node() {
         .await
         .unwrap();
     until("the host trust defaults", || trust(&rig.env) == 2).await;
-    assert_eq!(default_rules(&rig.env).len(), 43);
+    assert_eq!(default_rules(&rig.env).len(), 44);
     let severity = |name: &str| {
         default_rules(&rig.env)
             .into_iter()
@@ -3947,6 +3949,7 @@ async fn default_rules_are_installed_once_after_every_node_knows_alert_safety() 
             "default-node-link-down",
             "default-node-lockdown-overridden",
             "default-node-offline",
+            "default-node-secrets-locked",
             "default-node-trust-unapproved",
             "default-node-unknown-executable",
             "default-node-unstable",
@@ -3983,7 +3986,7 @@ async fn default_rules_are_installed_once_after_every_node_knows_alert_safety() 
     engine.shutdown().await;
     let engine = rig.engine();
     settle().await;
-    assert_eq!(default_rules(&rig.env).len(), 39 + host_trust_defaults());
+    assert_eq!(default_rules(&rig.env).len(), 40 + host_trust_defaults());
     assert!(
         admin
             .get("/alert-rules/default-node-joined")
@@ -4718,7 +4721,7 @@ async fn capacity_default_rules_are_added_once_after_every_node_knows_capacity_f
     .await;
     // 용량 둘과 하드웨어 넷(계획 82), 오버커밋 하나(계획 86), host_id 겹침 하나(계획 91-4), SDN 자동 관리 하나(계획 92),
     // 깨우기 실패 하나(계획 93), 키 공급자 하나(계획 103-4), 내장 DHCP 하나(계획 107), 노드 불안정 하나(계획 117)
-    assert_eq!(default_rules(&rig.env).len(), 41 + host_trust_defaults());
+    assert_eq!(default_rules(&rig.env).len(), 42 + host_trust_defaults());
     let (_, ha) = admin
         .get("/alert-rules/default-ha-capacity-insufficient")
         .await;
@@ -4741,7 +4744,7 @@ async fn capacity_default_rules_are_added_once_after_every_node_knows_capacity_f
     engine.shutdown().await;
     let engine = rig.engine();
     settle().await;
-    assert_eq!(default_rules(&rig.env).len(), 40 + host_trust_defaults());
+    assert_eq!(default_rules(&rig.env).len(), 41 + host_trust_defaults());
     assert!(!has(&rig.env, "default-capacity-runway"));
     engine.shutdown().await;
 }
@@ -5118,6 +5121,7 @@ async fn a_node_without_a_provider_key_raises_key_provider_unreachable() {
             node.status.crypto = Some(NodeCrypto {
                 ready_keks: Vec::new(),
                 provider_errors: errors,
+                tpm_keks: Vec::new(),
             });
             cluster
                 .update_status::<NodeSpec>(me, &node.status)
@@ -5148,6 +5152,56 @@ async fn a_node_without_a_provider_key_raises_key_provider_unreachable() {
     let deadline = tokio::time::Instant::now() + WAIT;
     loop {
         let (_, rule) = admin.get("/alert-rules/keys").await;
+        if rule["status"]["active"][0]["clear_since"].is_i64() {
+            break;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "{rule}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    engine.shutdown().await;
+}
+
+/// 계획 172: 저장된 비밀의 지금 키가 없는 온라인 노드에 `node_secrets_locked`가 울리고, 키를 가지면 풀린다.
+#[tokio::test]
+async fn a_node_without_the_secrets_key_raises_node_secrets_locked() {
+    use orbivisor_types::cluster::{ClusterSpec, SecretKeys};
+    let rig = Rig::start().await;
+    rig.target("ops", "slack").await;
+    let key = orbivisor_types::disk_key::Kek::generate();
+    let (state, cluster) = (&rig.env.state, &rig.env.cluster);
+    assert!(orbivisor_api::key_ring::sync_secret_keys(state).await);
+    let info = cluster.list::<ClusterSpec>().unwrap().1.remove(0);
+    let mut spec = info.spec.clone();
+    spec.secrets = Some(SecretKeys {
+        current: Some(key.id()),
+        ..Default::default()
+    });
+    // 키를 가진 노드가 켠 것처럼: 키 없이는 쓰지 못한다.
+    state.keys.store(&key).unwrap();
+    cluster
+        .update_spec(info.id, None, info.labels.clone(), &spec)
+        .await
+        .unwrap();
+    state.keys.remove(&key.id()).unwrap();
+    assert!(!orbivisor_api::key_ring::sync_secret_keys(state).await);
+    rig.rule(
+        "locked",
+        json!({"condition": {"kind": "node_secrets_locked"}, "severity": "critical", "targets": ["ops"]}),
+    )
+    .await;
+    let engine = rig.engine();
+    let hits = rig.hook.wait(1).await;
+    let text = hits[0].json()["text"].as_str().unwrap().to_string();
+    assert!(
+        text.contains("does not have the key that opens the stored secrets"),
+        "{text}"
+    );
+    state.keys.store(&key).unwrap();
+    orbivisor_api::key_ring::sync_once(state).await;
+    let admin = rig.env.admin().await;
+    let deadline = tokio::time::Instant::now() + WAIT;
+    loop {
+        let (_, rule) = admin.get("/alert-rules/locked").await;
         if rule["status"]["active"][0]["clear_since"].is_i64() {
             break;
         }

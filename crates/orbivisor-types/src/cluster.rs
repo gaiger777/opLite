@@ -1,6 +1,6 @@
 //! 클러스터 자체의 정보와 노드 합류 토큰. 클러스터를 만들고 노드를 더할 때만 쓴다.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
@@ -73,6 +73,10 @@ pub struct SecretKeys {
     /// 물러난 키(id → 물러난 때, unix 초). 이 키로 잠근 기록이 없어지면 지운다.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub retired: BTreeMap<String, u64>,
+    /// 다 물러난 키: 어느 기록도 쓰지 않는다. 노드마다 이 키의 파일을 지운다(오래 꺼져 있던 노드도 돌아와서). 디스크 키와 같은
+    /// 폴더에 있으므로 여기 적힌 것만 지운다.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub dropped: BTreeSet<String>,
 }
 
 impl ClusterSpec {

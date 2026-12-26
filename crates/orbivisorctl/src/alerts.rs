@@ -394,7 +394,8 @@ struct ConditionArgs {
     /// node_lockdown_overridden(비상 해제·맞추기 오류인 노드), 호스트 신뢰(계획 105) node_untrusted(신뢰되지 않은 노드)·
     /// node_trust_unapproved(승인을 기다리는 노드), 실행 파일 감시(계획 170)
     /// node_unknown_executable(모르는 파일이 실행된 노드)·node_exec_log_tampered(실행 기록이 TPM과 맞지 않는 노드), 잠근 CA 키(계획 171)
-    /// ca_request_waiting(인증서 서명을 기다리는 노드), 내장 DHCP(계획 107) dhcp_failing(tap에 붙지 못한 노드), 복구 시험(계획 108)
+    /// ca_request_waiting(인증서 서명을 기다리는 노드), 저장된 비밀(계획 172)
+    /// node_secrets_locked(비밀을 푸는 키가 없는 노드), 내장 DHCP(계획 107) dhcp_failing(tap에 붙지 못한 노드), 복구 시험(계획 108)
     /// recovery_check_failed(모든 후보가 부팅 검증에 실패한 시험), HA 플랩(계획 117) node_unstable(리스가 자꾸 끊기는 노드),
     /// 감사 사슬(계획 127-1) audit_chain_broken(감사 로그 해시 사슬이 깨진 노드), 권고(계획 143-5b) security_advisory(높음 이상 권고에
     /// 걸린 노드), 감사 저장(계획 151) audit_write_failed(감사 로그를 쓰지 못하는 노드)·
@@ -456,6 +457,7 @@ const SDN_CONDITIONS: &[&str] = &[
     "node_unknown_executable",
     "node_exec_log_tampered",
     "ca_request_waiting",
+    "node_secrets_locked",
     "dhcp_failing",
     "recovery_check_failed",
     "node_unstable",
@@ -1903,6 +1905,7 @@ mod tests {
             "node_unknown_executable",
             "node_exec_log_tampered",
             "ca_request_waiting",
+            "node_secrets_locked",
             "dhcp_failing",
             "recovery_check_failed",
             "node_unstable",

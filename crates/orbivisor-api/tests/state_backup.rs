@@ -154,6 +154,51 @@ async fn run_writes_encrypted_file_and_prunes() {
     assert_eq!(store_of(&data), store_of(&now));
 }
 
+/// 저장된 비밀을 잠근 클러스터(계획 172): 파일의 본문에 그 키가 들고, 스냅숏에는 평문 비밀이 없다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_sealed_cluster_puts_its_keys_inside_the_file() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    let s3 = s3_store(&admin).await;
+    set(&admin, 2).await;
+    let (recovery, _) = new_key(&admin).await;
+    let (status, v) = admin.post("/cluster/secrets/seal", json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{v}");
+    orbivisor_api::key_ring::sync_once(&env.state).await;
+    orbivisor_api::stored_secrets::tick(&env.state, 1)
+        .await
+        .unwrap();
+    let task = run(&admin).await;
+    assert_eq!(task["status"]["state"], "succeeded", "{task}");
+    let files = state_files(&s3, &cluster_id(&env));
+    let bytes = s3.objects().get(&files[0]).await.unwrap();
+    let mk = MasterKey::from_recovery_key(&recovery).unwrap();
+    let file = state_file::decode_with_keys(&bytes, &mk).unwrap();
+    let (_, v) = admin.get("/cluster/secrets").await;
+    let key = env.state.keys.get(v["current"].as_str().unwrap()).unwrap();
+    assert_eq!(file.secret_keys.len(), 1);
+    assert_eq!(file.secret_keys[0][..], key.as_bytes()[..]);
+    // S3 저장소의 비밀 키는 잠근 꼴로만 있고, 파일의 키로 풀린다.
+    let mut data: Value = serde_json::from_slice(&file.plain).unwrap();
+    let objects = data["objects"].as_array_mut().unwrap();
+    let store = objects.iter_mut().find(|o| o[0] == "backup-store").unwrap();
+    let field = "/1/spec/backend/s3/secret_access_key";
+    let sealed = store.pointer(field).unwrap().as_str().unwrap().to_string();
+    assert!(orbivisor_types::sealed::is_sealed(&sealed), "{sealed}");
+    let id: uuid::Uuid = serde_json::from_value(store[1]["id"].clone()).unwrap();
+    let mut spec = store[1]["spec"].take();
+    let kind = orbivisor_types::resource::Kind::BackupStore;
+    let ring = &*env.state.keys;
+    assert!(orbivisor_types::sealed::open(
+        kind,
+        id,
+        &mut spec,
+        &mut Value::Null,
+        ring
+    ));
+    assert_ne!(spec["backend"]["s3"]["secret_access_key"], sealed);
+}
+
 /// 키·저장소가 없으면 409, 이름이 꼴에 맞지 않으면 400, 없는 파일은 404
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn no_key_no_store_and_file_names() {

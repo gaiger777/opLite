@@ -573,6 +573,10 @@ pub struct NodeCrypto {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub provider_errors: Vec<KeyProviderError>,
+    /// 파일을 이 노드의 TPM으로 봉인한 KEK id(계획 172). 나머지 builtin KEK의 파일은 평문이다.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub tpm_keks: Vec<String>,
 }
 
 /// 노드가 키를 받지 못한 공급자
@@ -1052,6 +1056,7 @@ pub const FEATURES: &[&str] = &[
     TPM_IDENTITY,
     EXEC_WATCH,
     CA_LOCK,
+    SEALED_SECRETS,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -1446,6 +1451,9 @@ pub const USER_PREFS: &str = "user-prefs";
 /// 토큰, 종류 `CaRequest`. 옛 노드는 모르는 칸이 든 클러스터 정보를 풀지 못하므로 위트니스까지 모든 노드가 알릴 때만 쓴다
 /// (409 `cluster_upgrading`).
 pub const CA_LOCK: &str = "ca-lock";
+/// 저장된 비밀 잠그기(계획 172): `ClusterSpec.secrets`와 잠근 비밀 값(`oplsec1:…`), 경보 조건 `node_secrets_locked`. 옛 노드는
+/// 모르는 칸이 든 클러스터 정보와 잠근 값을 풀지 못하므로 위트니스까지 모든 노드가 알릴 때만 켠다(409 `cluster_upgrading`).
+pub const SEALED_SECRETS: &str = "sealed-secrets";
 /// 한 번에 여러 대 복제(계획 162): `vm-clone` Task의 `more`. 옛 노드는 그 칸이 든 Task를 풀지 못하므로 모든 노드가 알릴 때만
 /// 받는다(409 `cluster_upgrading`).
 pub const CLONE_MANY: &str = "clone-many";
@@ -2328,6 +2336,7 @@ mod tests {
                 "tpm-identity",
                 "exec-watch",
                 "ca-lock",
+                "sealed-secrets",
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);

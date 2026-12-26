@@ -110,6 +110,9 @@ pub struct StateBackupStatus {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false))]
     pub next_run: Option<u64>,
+    /// 마지막으로 성공한 파일에 든, 저장된 비밀의 키 id(계획 172)
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub secret_keys: Vec<String>,
 }
 
 /// `PUT /api/v1/cluster/state-backup` 몸. 키는 받지 않는다(`POST …/key`로 만든다).

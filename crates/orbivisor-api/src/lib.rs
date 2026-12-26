@@ -171,6 +171,7 @@ mod snapshots;
 mod spaces;
 mod state;
 pub mod state_backup;
+pub mod stored_secrets;
 pub mod stores;
 mod subscription;
 mod tasks;
@@ -245,6 +246,7 @@ pub use ip_transition::{
     EndReason, IP_TRANSITION_INTERVAL, IpTransitionKeeper, IpTransitionTicker, TRANSITION_TIMEOUT,
 };
 pub use janitor::{ClusterJanitor, ClusterJanitorConfig};
+pub use key_ring::TpmSeal;
 pub use key_ring::{KeyRing, KeyRingKeeper, KeyRingKeeperConfig};
 pub use lb_autoscale::{AUTOSCALE_INTERVAL, AutoscaleKeeper, AutoscaleTicker};
 pub use overcommit_api::install_new_cluster_overcommit;
@@ -522,6 +524,10 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
             ca_rotation::start_rotation
         ))
         .routes(routes!(ca_rotation::advance_rotation))
+        .routes(routes!(stored_secrets::get_secrets))
+        .routes(routes!(stored_secrets::list_stored_secrets))
+        .routes(routes!(stored_secrets::seal_secrets))
+        .routes(routes!(stored_secrets::rotate_secrets))
         .routes(routes!(ca_rotation::abort_rotation))
         .routes(routes!(ca_rotation::get_next_ca))
         .routes(routes!(ca_rotation::get_ca_trust))

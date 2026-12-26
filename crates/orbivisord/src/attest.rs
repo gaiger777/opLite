@@ -108,6 +108,18 @@ pub fn available(env: &AttestEnv) -> bool {
             .all(|t| crate::security::installed(&env.tool(t)))
 }
 
+/// 키 파일(계획 172)을 봉인할 TPM. 장치나 `systemd-creds`가 없으면 None이고 키 파일은 평문이다.
+pub fn key_seal(tcti: &str, data_dir: &Path) -> Option<orbivisor_api::TpmSeal> {
+    let env = AttestEnv::new(tcti, data_dir);
+    let command = PathBuf::from("systemd-creds");
+    (env.device().is_none_or(|d| d.exists()) && crate::security::installed(&command)).then(|| {
+        orbivisor_api::TpmSeal {
+            command,
+            device: tcti.to_string(),
+        }
+    })
+}
+
 /// 리더가 이 노드에 바라는 답
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Wanted {

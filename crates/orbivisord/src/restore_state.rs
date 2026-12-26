@@ -22,9 +22,10 @@ use orbivisor_cluster::types::{NodeId, OrbNode, RawResource};
 use orbivisor_peer::pki::lock::{RecoveryCode, unlock};
 use orbivisor_peer::pki::{ClusterCa, NodeTls, PKI_DIR, node_key_and_csr};
 use orbivisor_store::crypto::MasterKey;
-use orbivisor_store::state_file::{self, StateFileHeader};
+use orbivisor_store::state_file::{self, StateFile, StateFileHeader};
 use orbivisor_types::ca::LockedCaKey;
 use orbivisor_types::cluster::{ClusterSpec, RestoreHold};
+use orbivisor_types::disk_key::Kek;
 use orbivisor_types::resource::Kind;
 use uuid::Uuid;
 use zeroize::Zeroizing;
@@ -62,6 +63,8 @@ pub(crate) struct Prepared {
     /// `--as`면 `node-id`에 쓸 id
     new_node_id: Option<Uuid>,
     tls: NodeTls,
+    /// 저장된 비밀을 푸는 키들(계획 172)
+    secret_keys: Vec<Zeroizing<[u8; 32]>>,
     notes: Vec<String>,
 }
 
@@ -167,8 +170,11 @@ fn now() -> u64 {
 
 /// 풀고 확인한 뒤 옆 파일에 새 저장소를 만든다. 지금 저장소·`pki`·`node-id`는 건드리지 않는다.
 pub(crate) fn prepare(target: &Target, req: Request) -> anyhow::Result<Prepared> {
-    let (header, plain) = state_file::decode(&req.bytes, &req.key)?;
-    let plain = Zeroizing::new(plain);
+    let StateFile {
+        header,
+        plain,
+        secret_keys,
+    } = state_file::decode_with_keys(&req.bytes, &req.key)?;
     drop(req.bytes);
     check_schema(header.schema_version, &header.orbivisord_version)?;
     let objects = objects(&plain)?;
@@ -332,6 +338,7 @@ pub(crate) fn prepare(target: &Target, req: Request) -> anyhow::Result<Prepared>
         me,
         new_node_id,
         tls,
+        secret_keys,
         notes,
     })
 }
@@ -352,6 +359,12 @@ pub(crate) fn commit(target: &Target, p: Prepared) -> anyhow::Result<String> {
             "the old cluster state is kept at {}",
             aside.display()
         ));
+    }
+    // 저장소보다 먼저 쓴다. 여기서 끊겨도 쓰지 않는 키 파일이 남을 뿐이다.
+    let ring = orbivisor_api::KeyRing::open(target.data_dir.join("keys"));
+    for key in &p.secret_keys {
+        ring.store(&Kek::from_bytes(**key))
+            .context("cannot write the keys of the stored secrets")?;
     }
     // 새 인증서를 옆 디렉터리에 다 써 둔다(지금 `pki`는 아직 그대로).
     let pki = target.data_dir.join(PKI_DIR);
@@ -921,6 +934,90 @@ mod tests {
         assert_eq!(hold.file, "20261222T023000Z.osb");
         assert_eq!(hold.created_at, 1_766_370_600);
         assert_eq!(hold.as_node, None);
+        c.shutdown().await.unwrap();
+    }
+
+    /// 비밀을 잠근 클러스터(계획 172): 백업 하나만으로 빈 노드에서 비밀을 읽는다.
+    #[tokio::test]
+    async fn the_keys_of_the_stored_secrets_come_back_with_the_state() {
+        use orbivisor_types::cluster::SecretKeys;
+        let dir = tempfile::tempdir().unwrap();
+        let ring = std::sync::Arc::new(orbivisor_api::KeyRing::open(dir.path().join("keys")));
+        let key_id = ring.store(&Kek::generate()).unwrap();
+        let router = MemRouter::default();
+        let id = NodeId(Uuid::now_v7());
+        let c = Cluster::open(
+            ClusterConfig::new(id, dir.path().join("cluster")),
+            router.network(id),
+        )
+        .await
+        .unwrap()
+        .with_secret_keys(ring);
+        router.register(id, &c);
+        c.initialize(BTreeMap::from([(id, OrbNode::single("x"))]))
+            .await
+            .unwrap();
+        let ca = ClusterCa::generate("prod").unwrap();
+        let info = Resource::new(
+            "prod",
+            ClusterSpec {
+                ca_cert_pem: ca.cert_pem.clone(),
+                ca_key_pem: ca.key_pem.clone(),
+                shared_key: Some(orbivisor_types::ca::SharedKey::new("MARK-shared")),
+                secrets: Some(SecretKeys {
+                    current: Some(key_id.clone()),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        );
+        c.create(&info).await.unwrap();
+        let spec: NodeSpec = serde_json::from_value(json!({ "address": "node-a:8006" })).unwrap();
+        let mut node: orbivisor_types::node::Node = Resource::new("node-a", spec);
+        node.id = id.0;
+        c.create(&node).await.unwrap();
+        let (meta, plain) = c.export_state().unwrap();
+        assert!(!plain.windows(11).any(|w| w == b"MARK-shared"));
+        let keys: Vec<_> = c
+            .secret_keys_in_use()
+            .unwrap()
+            .iter()
+            .map(|k| Zeroizing::new(*k.as_bytes()))
+            .collect();
+        c.shutdown().await.unwrap();
+        let key = MasterKey::generate();
+        let header = StateFileHeader {
+            format: state_file::FORMAT,
+            cluster_id: info.id,
+            cluster_name: "prod".into(),
+            created_at: 1,
+            last_log_index: meta.last_log_id.unwrap().index,
+            last_log_term: meta.last_log_id.unwrap().leader_id.term,
+            schema_version: orbivisor_cluster::store::SCHEMA_VERSION,
+            orbivisord_version: "0.1.0".into(),
+            sha256: String::new(),
+            key_fingerprint: String::new(),
+        };
+        let b = Backup {
+            bytes: state_file::encode_with_keys(&header, &plain, &keys, &key),
+            key,
+            nodes: vec![(id.0, "node-a".into())],
+            ca_pem: ca.cert_pem,
+            code: String::new(),
+        };
+
+        let empty = tempfile::tempdir().unwrap();
+        let mut req = request(&b);
+        req.as_node = Some("node-a".into());
+        let p = prepare(&target(empty.path()), req).unwrap();
+        commit(&target(empty.path()), p).unwrap();
+        let ring = orbivisor_api::KeyRing::open(empty.path().join("keys"));
+        assert_eq!(ring.ids(), [key_id]);
+        let c = open(empty.path())
+            .await
+            .with_secret_keys(std::sync::Arc::new(ring));
+        let info = c.get_by_name::<ClusterSpec>("prod").unwrap().unwrap();
+        assert_eq!(info.spec.shared_secret(), Some(&b"MARK-shared"[..]));
         c.shutdown().await.unwrap();
     }
 
