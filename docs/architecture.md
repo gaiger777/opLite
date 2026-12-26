@@ -729,11 +729,11 @@ BMC·명령은 리더가 `PowerFence::on` 뒤 끝난 기록 Task). 대기 노드
 
 - **클러스터 CA.** `cluster init` 때 rcgen으로 ECDSA P-256, path length 0, CN `Orbivisor cluster {name} CA`, 20년 짜리를
   만든다(`crates/orbivisor-peer/src/pki.rs:23,59-81`, `crates/orbivisord/src/main.rs:423-438`). **CA 개인 키는 파일이 아니라 Raft의
-  `ClusterSpec { ca_cert_pem, ca_key_pem }`에 있다**(`crates/orbivisord/src/bootstrap.rs:57-67`). 그래서 어느 멤버든 합류하는
-  노드의 CSR에 서명할 수 있다.
+  `ClusterSpec`에 있다.** 새 클러스터와 CA를 교체한 클러스터는 복구 코드로 잠근 `ca_key_locked`만 갖고, 서명은 관리자의 CLI·브라우저가
+  한다(계획 171). 옛 판에서 만들고 아직 교체하지 않은 클러스터는 평문 `ca_key_pem`을 가져 어느 멤버든 합류하는 노드의 CSR에 서명한다.
 - **노드 인증서.** CN = 노드 UUID, EKU serverAuth + clientAuth, keyEncipherment(QEMU/GnuTLS가 필요), 824일
-  (`pki.rs:24-26,84-139`). 자동 갱신은 없다. 설정의 주소가 바뀌어 SAN이 모자라면 시작할 때 같은 키로 다시 서명한다
-  (`member.rs:100-135`).
+  (`pki.rs:24-26,84-139`). 만료가 가깝거나 설정의 주소가 바뀌어 SAN이 모자라면, CA 키를 잠근 클러스터에서는
+  서명 요청을 올려 관리자가 서명하고(`cert_keeper.rs`), 잠그지 않은 클러스터에서는 시작할 때 SAN만 같은 키로 다시 서명한다.
 - **확인(`authorize`, `server.rs:246-277`).** 모든 RPC에서 클라이언트 인증서가 클러스터 CA에 이어지고, CN이 UUID이고,
   그 노드가 멤버여야 한다. 멤버십이 아직 빈 노드(막 합류함, 넘겨받기 뒤 빈 저장소로 돌아오는 중)는 저장소 디렉터리의
   `join-peers`에 적힌 노드만 받는다 — 합류 응답의 Raft 멤버(`JoinResponse.members`, 투표 멤버와 learner)나 돌아오는 노드의
@@ -1951,13 +1951,13 @@ graph LR
 | 백업 저장소(계획 68) | 노드에서 AES-256-GCM(HKDF로 나눈 키, HMAC 청크 id, 결정적 nonce, 매니페스트 HMAC 인증), 주 키는 Raft에(API·watch·감사·`Debug`에서 뺌), 복구 키·저장소 안 argon2id escrow, S3는 rustls + SigV4(인증서 검증 실패는 다시 하지 않음), `backup-serve` 소켓 0600·설정은 표준 입력 | §10.3 |
 
 **저장된 비밀은 암호화하지 않는다.** LDAP `bind_password`, OIDC `client_secret`, IPMI/Redfish 비밀번호, SMTP 비밀번호,
-webhook 토큰, TOTP 비밀, 백업 저장소의 암호화 주 키와 S3 비밀 키(계획 68), ACME 계정 키·EAB·DNS 비밀·공유 인증서 키(계획 73), **클러스터 CA 개인 키**가 Raft(redb)에 평문으로 있다. API 응답·watch·설정 기록·`Debug` 출력에서만 숨긴다
+webhook 토큰, TOTP 비밀, 백업 저장소의 암호화 주 키와 S3 비밀 키(계획 68), ACME 계정 키·EAB·DNS 비밀·공유 인증서 키(계획 73), OVN CA 키가 Raft(redb)에 평문으로 있다. 클러스터 CA 개인 키는 복구 코드로 잠근다(계획 171. 교체하지 않은 옛 클러스터는 아직 평문). API 응답·watch·설정 기록·`Debug` 출력에서만 숨긴다
 (`crates/orbivisor-types/src/` 아래 `realm.rs:59,111`, `fence.rs:92,123`, `alert.rs:764`, `two_factor.rs:133`, `cluster.rs:23`).
-보호는 0700 데이터 디렉터리뿐이다(계획 62 설계도 그렇게 적었다). 그래서 노드 하나의 `cluster.redb`나 백업을 얻으면
-클러스터 CA로 노드 인증서를 만들 수 있다. 복구 코드와 API 토큰·세션·합류 토큰은 해시, 패스키는 공개 키만, cloud-init
+보호는 0700 데이터 디렉터리뿐이다(계획 62 설계도 그렇게 적었다). 그래서 노드 하나의 `cluster.redb`를 얻으면
+이 비밀들을 읽는다(CA 키를 잠그지 않은 클러스터면 노드 인증서도 만들 수 있다). 2단계 인증 복구 코드와 API 토큰·세션·합류 토큰은 해시, 패스키는 공개 키만, cloud-init
 비밀번호는 SHA-512 crypt 해시(`crates/orbivisor-types/src/crypt.rs:1-2`)로 둔다.
 
-내부 인증서 자동 갱신·CA 교체는 없다. 노드 인증서는 824일(경보 `certificate_expiring`이 만료를 알린다), CA는 20년이다. 공개 API 인증서는
+노드 인증서 갱신은 관리자의 서명(`cluster ca sign`)이 필요하고, CA는 `cluster ca rotate`로 교체한다(계획 171). 노드 인증서는 824일(경보 `certificate_expiring`이 만료를 알린다), CA는 20년이다. 공개 API 인증서는
 ACME로 자동 갱신할 수 있다(계획 73).
 
 ---
