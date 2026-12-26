@@ -25,3 +25,9 @@
 
 ; /opt/qemu(소스로 빌드한 QEMU)도 배포판 QEMU처럼 svirt_t의 입구다.
 (filecon "/opt/qemu/bin/qemu-system-.*" file (system_u object_r qemu_exec_t ((s0) (s0))))
+
+; 배포판 logrotate의 OVN postrotate(`ovn-appctl vlog/reopen`): ovs-appctl은 openvswitch_exec_t라 도메인이 바뀌지만 ovn-appctl은
+; bin_t라 logrotate_t 그대로 돌고, OVN 데몬은 unconfined_service_t다. 그 제어 소켓에 붙는 것만 연다. 이 타입이 없는 정책이면 건너뛴다.
+(optional orbivisor_logrotate_ovn
+  (allow logrotate_t openvswitch_var_run_t (sock_file (write)))
+  (allow logrotate_t unconfined_service_t (unix_stream_socket (connectto))))
