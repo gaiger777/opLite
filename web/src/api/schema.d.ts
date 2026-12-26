@@ -25822,6 +25822,8 @@ export interface components {
         NodeContainers: {
             /** @description `lxcfs`가 있어 컨테이너 안의 `free`가 제한값을 보인다. 없으면 노드 전체를 보인다. */
             lxcfs?: boolean;
+            /** @description SELinux가 꺼져 있어 컨테이너끼리, 컨테이너와 노드의 파일을 가르는 겹 하나가 없다. */
+            no_selinux?: boolean;
             ready: boolean;
             /** @description 켤 수 없는 까닭 */
             reason?: string;

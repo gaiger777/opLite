@@ -3956,6 +3956,7 @@ mod tests {
                 ready: true,
                 reason: None,
                 lxcfs: false,
+                no_selinux: false,
             });
             n.status.qemu_isolation = Some(QemuIsolation {
                 seccomp: true,

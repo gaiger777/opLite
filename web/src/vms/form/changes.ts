@@ -32,6 +32,7 @@ const STEP_OF: Record<string, FormStep> = {
   restart: "general",
   ha: "general",
   placement: "general",
+  container: "general",
   disks: "disks",
   nics: "nics",
   cdroms: "cdroms",

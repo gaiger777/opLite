@@ -212,4 +212,17 @@ it("hides approve and revoke from users without cluster.admin and says when trus
 it("says that programs in containers are not measured", async () => {
   open(UNTRUSTED);
   expect(await screen.findByText(/Programs inside containers are not checked/)).toBeInTheDocument();
+  expect(screen.queryByText(/cannot run containers/)).toBeNull();
+  expect(screen.queryByText(/SELinux is off/)).toBeNull();
+});
+
+it("says why a node takes no containers and which layer is missing", async () => {
+  const containers = { ready: false, reason: "crun is not installed", no_selinux: true };
+  const node = { ...TRUSTED_NODE, status: { ...TRUSTED_NODE.status, containers } };
+  server.use(http.get(apiUrl("/nodes/:key/trust"), () => HttpResponse.json(UNTRUSTED)));
+  renderPage(<NodeTrustCard node={node} />, { as: ADMIN });
+  expect(
+    await screen.findByText("This node cannot run containers: crun is not installed"),
+  ).toBeInTheDocument();
+  expect(screen.getByText(/SELinux is off/)).toBeInTheDocument();
 });

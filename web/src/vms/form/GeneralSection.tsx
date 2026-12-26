@@ -217,6 +217,24 @@ export function GeneralSection({
           )}
         </Field>
       )}
+      {values.container && (
+        <div className="flex flex-col gap-1.5 sm:col-span-2">
+          <div className="flex items-center gap-2">
+            <Switch
+              id="ct-nesting"
+              aria-describedby="ct-nesting-hint"
+              checked={values.container.nesting ?? false}
+              // 켜진 컨테이너의 격리는 바꾸지 못한다(서버의 409).
+              disabled={live}
+              onCheckedChange={(nesting) => onChange({ container: { nesting } })}
+            />
+            <Label htmlFor="ct-nesting">{t("vmForm.nesting")}</Label>
+          </div>
+          <p id="ct-nesting-hint" className="text-xs text-muted-foreground">
+            {t(live ? "vmForm.nestingRunning" : "vmForm.nestingHint")}
+          </p>
+        </div>
+      )}
       {!container && (
         <>
           <Field

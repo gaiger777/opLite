@@ -1062,6 +1062,7 @@ pub async fn revert_snapshot(
     reverted.spec.power = PowerState::Stopped;
     reverted.spec.ha = vm.spec.ha.clone();
     reverted.spec.placement = vm.spec.placement.clone();
+    reverted.spec.container = vm.spec.container;
     // 되돌리기가 지금보다 넓은 허용 주소를 되살리면 그 네트워크의 `network.config`(계획 139-2 — 뒤에 줄인 것을 되돌려 열지 않게)
     crate::vms::check_allowed_addresses(&state, &principal, &reverted.spec, Some(&vm.spec))?;
     // 꺼진 채 검증하므로 노드를 고르지 않는다(부하를 읽지 않는다).

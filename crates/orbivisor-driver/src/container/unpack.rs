@@ -87,6 +87,9 @@ Name=eth*
 DHCP=yes
 ";
 
+/// `/etc/hosts`를 이어 쓰는 크기의 상한
+const MAX_HOSTS: u64 = 1 << 20;
+
 /// 루트에 호스트 이름과 네트워크를 적고 이 컨테이너만의 id를 갖게 한다. 묶음에서 막 푼 루트면 로그인과 부팅 설정도 적는다.
 pub(super) fn personalise(root: &Path, req: &RootfsRequest) -> io::Result<()> {
     if !root.join("usr/lib/systemd/systemd").exists() && !root.join("lib/systemd/systemd").exists()
@@ -98,7 +101,11 @@ pub(super) fn personalise(root: &Path, req: &RootfsRequest) -> io::Result<()> {
     let put = |name: &str, text: &str, mode: u32| put(&root.join(name), text, mode);
     let host = &req.hostname;
     put("etc/hostname", &format!("{host}\n"), 0o644)?;
-    let hosts: String = fs::read_to_string(root.join("etc/hosts"))
+    // 복제한 루트의 것은 원본 컨테이너가 썼다: 파이프거나 터무니없이 크면 읽지 않는다.
+    let hosts = root.join("etc/hosts");
+    let plain = fs::symlink_metadata(&hosts).is_ok_and(|m| m.is_file() && m.len() <= MAX_HOSTS);
+    let hosts = plain.then(|| fs::read_to_string(&hosts).unwrap_or_default());
+    let hosts: String = hosts
         .unwrap_or_default()
         .lines()
         .filter(|l| l.split_whitespace().next() != Some("127.0.1.1"))
@@ -188,7 +195,6 @@ fn with_password(shadow: &str, hash: Option<&str>) -> io::Result<String> {
         .collect())
 }
 
-/// `eth<index>`의 systemd-networkd 설정
 /// 있던 것(링크도)을 지우고 새 파일로 쓴다.
 fn put(path: &Path, text: &str, mode: u32) -> io::Result<()> {
     remove(path)?;
@@ -453,6 +459,33 @@ mod tests {
         assert!(read("root/.ssh/authorized_keys").contains("AAAA a"));
         let network = |i| read(&format!("etc/systemd/network/10-orbivisor-eth{i}.network"));
         assert_eq!((network(0), network(1)), ("first\n".into(), "new\n".into()));
+    }
+
+    /// 원본 컨테이너가 심은 파이프나 큰 파일을 읽느라 멈추지 않는다.
+    #[test]
+    fn a_strange_hosts_file_is_replaced_without_reading_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        system(root);
+        let hosts = root.join("etc/hosts");
+        for huge in [true, false] {
+            fs::remove_file(&hosts).unwrap();
+            if huge {
+                fs::write(&hosts, "10.0.0.9 db\n".repeat(100_000)).unwrap();
+            } else {
+                let made = std::process::Command::new("mkfifo").arg(&hosts).status();
+                assert!(made.unwrap().success());
+            }
+            let (done, wait) = std::sync::mpsc::channel();
+            let to = root.to_path_buf();
+            std::thread::spawn(move || {
+                personalise(&to, &request()).unwrap();
+                done.send(()).unwrap();
+            });
+            wait.recv_timeout(std::time::Duration::from_secs(10))
+                .expect("it waits for the pipe");
+            assert_eq!(fs::read_to_string(&hosts).unwrap(), "127.0.1.1 web-1\n");
+        }
     }
 
     #[test]

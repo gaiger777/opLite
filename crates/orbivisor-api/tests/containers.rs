@@ -34,6 +34,7 @@ async fn rig() -> (Env, Client) {
                 ready: true,
                 reason: None,
                 lxcfs: false,
+                no_selinux: false,
             });
             cluster
                 .update_status::<NodeSpec>(me.id, &status)
@@ -271,6 +272,7 @@ async fn unsupported_actions_say_so() {
         ("/vms/ct/encrypt", json!({ "provider": "main" })),
         ("/vms/ct/migrate", json!({ "node": node })),
         ("/vms/ct/firmware/reset", json!({ "uefi_vars": true })),
+        ("/vms/ct/template", json!({})),
     ] {
         let (status, body) = admin.post(path, body).await;
         assert_eq!(
@@ -604,7 +606,7 @@ async fn backup_targets(env: &Env, admin: &Client) {
     env.cluster.create(&store).await.unwrap();
 }
 
-/// LVM-thin 풀 `thin`의 루트를 쓰는 켜진 컨테이너 `web`. 맥에서는 그 풀을 켜지 못해 가짜 하이퍼바이저에 바로 띄운다.
+/// LVM-thin 풀 `thin`의 루트를 쓰는 켜진 컨테이너 `web`
 async fn running_on_thin(env: &mut Env, admin: &Client) -> std::sync::Arc<FakeStorage> {
     let thin = json!({
         "name": "thin",
@@ -612,8 +614,13 @@ async fn running_on_thin(env: &mut Env, admin: &Client) -> std::sync::Arc<FakeSt
     });
     let (status, body) = admin.post("/storage-pools", thin).await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
-    env.pool_ready("thin").await;
-    volume_in(env, "thin", "web-root", VolumeContent::Rootfs).await;
+    running_on(env, admin, "thin").await
+}
+
+/// 풀 `pool`의 루트를 쓰는 켜진 컨테이너 `web`. 맥에서는 켜지 못하는 풀이 있어 가짜 하이퍼바이저에 바로 띄운다.
+async fn running_on(env: &mut Env, admin: &Client, pool: &str) -> std::sync::Arc<FakeStorage> {
+    env.pool_ready(pool).await;
+    volume_in(env, pool, "web-root", VolumeContent::Rootfs).await;
     let storage = std::sync::Arc::new(FakeStorage::default());
     env.stop_runner().await;
     env.start_runner_with(storage.clone()).await;
@@ -662,6 +669,68 @@ async fn snapshots_freeze_the_file_system_and_always_thaw_it() {
     let done = snapshot("b").await;
     assert_eq!(done["status"]["state"], "failed", "{done}");
     assert_eq!(env.hv.pause_calls(id)[4..], calls);
+}
+
+/// 되돌리기는 격리를 풀지 않는다: 스냅샷 뒤에 끈 `nesting`이 `vm.container` 없이 되살아나지 않는다.
+#[tokio::test]
+async fn a_revert_keeps_the_isolation_of_now() {
+    let (mut env, admin) = rig().await;
+    running_on_thin(&mut env, &admin).await;
+    let (status, task) = admin
+        .post("/vms/web/snapshots", json!({ "name": "a" }))
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+    let done = admin.wait_task(&task).await;
+    assert_eq!(done["status"]["state"], "succeeded", "{done}");
+    // 스냅샷 때는 켜져 있었던 것으로
+    let (_, snapshots) = env.cluster.list::<SnapshotSpec>().unwrap();
+    let mut spec = snapshots[0].spec.clone();
+    spec.vm_spec.container.as_mut().unwrap().nesting = true;
+    env.cluster
+        .update_spec(snapshots[0].id, None, snapshots[0].labels.clone(), &spec)
+        .await
+        .unwrap();
+    let (status, task) = admin.post("/vms/web/snapshots/a/revert", json!({})).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+    let done = admin.wait_task(&task).await;
+    assert_eq!(done["status"]["state"], "succeeded", "{done}");
+    let nesting = vm(&env, "web").spec.container.unwrap().nesting;
+    assert!(!nesting);
+}
+
+/// 루트를 늘린다. 켜진 컨테이너는 QEMU가 없으므로 파일 풀에서도 저장소가 먼저 늘리고, 노드가 파일 시스템을 늘린다.
+#[tokio::test]
+async fn a_root_grows_running_or_stopped() {
+    for pool in ["local", "thin", "stopped"] {
+        let (mut env, admin) = rig().await;
+        let (storage, name) = match pool {
+            "local" => (running_on(&mut env, &admin, pool).await, "web-root"),
+            "thin" => (running_on_thin(&mut env, &admin).await, "web-root"),
+            _ => {
+                let storage = std::sync::Arc::new(FakeStorage::default());
+                env.stop_runner().await;
+                env.start_runner_with(storage.clone()).await;
+                let (status, body) = admin.post("/vms", request("ct")).await;
+                assert_eq!(status, StatusCode::CREATED, "{body}");
+                (storage, "ct-root")
+            }
+        };
+        let (_, volumes) = env.cluster.list::<VolumeSpec>().unwrap();
+        let root = volumes.iter().find(|v| v.name == name).unwrap().id;
+        storage.set_size(root, 1 << 30);
+        let path = format!("/volumes/{name}/resize");
+        let (status, task) = admin.post(&path, json!({ "size_bytes": 2u64 << 30 })).await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{pool}: {task}");
+        let done = admin.wait_task(&task).await;
+        assert_eq!(done["status"]["state"], "succeeded", "{pool}: {done}");
+        assert!(storage.calls().contains(&("resize", root)), "{pool}");
+        let volume = env.cluster.get::<VolumeSpec>(root).unwrap().unwrap();
+        assert_eq!(volume.spec.size_bytes, 2 << 30, "{pool}");
+        if name == "web-root" {
+            let id = vm(&env, "web").id;
+            assert_eq!(env.hv.disk_size(id, 0), Some(2 << 30), "{pool}");
+        }
+    }
 }
 
 /// 스냅샷이 없는 풀에서 켜진 컨테이너를 찍거나 백업하면 될 수 있는 길을 알린다.

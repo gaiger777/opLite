@@ -2344,6 +2344,7 @@ async fn drain_restarts_containers_and_migrates_the_vms() {
             ready: true,
             reason: None,
             lxcfs: false,
+            no_selinux: false,
         });
         a.cluster
             .update_status::<NodeSpec>(node.id, &status)

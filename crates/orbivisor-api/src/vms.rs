@@ -2651,8 +2651,8 @@ pub async fn convert_template(
     require_feature(&state.cluster, TEMPLATES)?;
     let expected = if_match(&headers)?;
     let vm = lookup::<VmSpec>(&state.cluster, &key)?;
+    crate::containers::refuse(&vm, "templates")?;
     if query.guest_tools {
-        crate::containers::refuse(&vm, "guest tools")?;
         let task = convert_with_tools(&state, &vm, expected).await?;
         audit.detail(format!("vm template {} with guest tools", vm.name));
         return Ok((StatusCode::ACCEPTED, Json(task)).into_response());

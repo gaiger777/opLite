@@ -46,7 +46,12 @@ pub async fn probe(env: &ProbeEnv) -> NodeContainers {
         ready: reason.is_none(),
         reason,
         lxcfs: env.lxcfs.join("proc/meminfo").exists(),
+        no_selinux: !has_selinux(env),
     }
+}
+
+fn has_selinux(env: &ProbeEnv) -> bool {
+    env.sys.join("fs/selinux/enforce").exists()
 }
 
 /// 켤 수 없는 까닭
@@ -83,7 +88,7 @@ async fn not_ready(env: &ProbeEnv) -> Option<String> {
     if !namespaces.is_ok_and(|n| n.trim().parse::<u64>().is_ok_and(|n| n > 0)) {
         return Some("user namespaces are turned off (user.max_user_namespaces is 0)".into());
     }
-    if env.sys.join("fs/selinux/enforce").exists()
+    if has_selinux(env)
         && !(env.context_valid)(&format!("system_u:system_r:{CONTAINER_DOMAIN}:s0:c0,c1"))
     {
         return Some(
@@ -94,10 +99,15 @@ async fn not_ready(env: &ProbeEnv) -> Option<String> {
     // 읽지 못하면(RPM이 아닌 노드) 우리가 넣은 규칙이 없다.
     let policy = std::fs::read_to_string(env.sys.join("kernel/security/ima/policy"));
     if policy.is_ok_and(|p| records_containers(&p)) {
-        return Some(
-            "the kernel already records every program that runs, including those in containers; restart this node"
-                .into(),
-        );
+        // SELinux가 없으면 감시가 컨테이너를 빼지 못하므로 다시 켜도 같다.
+        let how = if has_selinux(env) {
+            "restart this node"
+        } else {
+            "this node has no SELinux to leave them out; turn off the executable watch and restart this node"
+        };
+        return Some(format!(
+            "the kernel already records every program that runs, including those in containers; {how}"
+        ));
     }
     None
 }
@@ -268,7 +278,21 @@ mod tests {
         assert!(n.ready().await);
         n.policy("appraise func=KEXEC_KERNEL_CHECK appraise_type=imasig \n");
         assert!(n.ready().await);
+        // SELinux가 없으면 컨테이너를 빼는 규칙도 못 쓴다: 다시 켜기만 해서는 풀리지 않는다.
+        std::fs::remove_file(n.env.sys.join("fs/selinux/enforce")).unwrap();
+        n.policy(old);
+        let reason = n.reason().await;
+        assert!(reason.contains("turn off the executable watch"), "{reason}");
         std::fs::remove_file(n.env.sys.join("kernel/security/ima/policy")).unwrap();
         assert!(n.ready().await);
+    }
+
+    /// SELinux가 없으면 컨테이너끼리 가르는 겹 하나가 없다: 노드 상태에 적는다.
+    #[tokio::test]
+    async fn the_missing_selinux_layer_is_reported() {
+        let n = Node::new();
+        assert!(!probe(&n.env).await.no_selinux);
+        std::fs::remove_file(n.env.sys.join("fs/selinux/enforce")).unwrap();
+        assert!(probe(&n.env).await.no_selinux);
     }
 }

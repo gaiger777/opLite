@@ -542,3 +542,4 @@
 1 ef7508d2286e0cd45452baa333a8b560fb81191d8026be14f1e28e8d806d943f
 # 계획 175: VmSpec의 container, NodeStatus의 containers, 볼륨 내용 rootfs, 권한 vm.container, 카탈로그 항목의 kind, Task container-create(모든 노드가 기능 containers를 알 때만 씀) → 같은 번호
 1 4f3a3cc23b4e37dca98064c23fed8c4e4a821f58cd5eb4be2d02a97ed0fcde14
+1 77fca03af6cfca5b1890c62feb2fdb3e0decf9e86475440073ed98ffb1f48ecd

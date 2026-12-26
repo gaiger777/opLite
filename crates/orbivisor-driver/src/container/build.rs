@@ -336,3 +336,33 @@ mod helper {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 푸는 도우미의 격리. 하나라도 빠지면 받은 묶음을 노드의 권한으로 다룬다.
+    #[test]
+    fn the_helper_is_confined() {
+        let args = service_args("orbivisor-rootfs-1.service");
+        for want in [
+            "--unit=orbivisor-rootfs-1.service",
+            "--property=RuntimeMaxSec=600",
+            "--property=RuntimeDirectory=orbivisor-rootfs-1",
+            "--property=PrivateNetwork=yes",
+            "--property=PrivateMounts=yes",
+            "--property=NoNewPrivileges=yes",
+            "--property=MemoryMax=1G",
+            "--property=TasksMax=64",
+        ] {
+            assert!(args.iter().any(|a| a == want), "{want}");
+        }
+        let calls = args
+            .iter()
+            .find(|a| a.contains("SystemCallFilter=~"))
+            .unwrap();
+        for group in ["@module", "@reboot", "@raw-io", "bpf"] {
+            assert!(calls.contains(group), "{group}");
+        }
+    }
+}

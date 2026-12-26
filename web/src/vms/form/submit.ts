@@ -42,10 +42,7 @@ export async function updateVm(
         },
         body: {
           labels: vm.labels,
-          spec: {
-            ...toSpec(values, vm.spec.power ?? "stopped", sdn),
-            ...(vm.spec.container && { container: vm.spec.container }),
-          },
+          spec: toSpec(values, vm.spec.power ?? "stopped", sdn),
         },
       })
       .then((result) => {

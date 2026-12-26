@@ -29,6 +29,9 @@ use crate::qemu::vm_log;
 const CRUN_TIMEOUT: Duration = Duration::from_secs(30);
 /// 끄라는 신호를 다시 보내는 간격: 안쪽 systemd가 아직 뜨는 중이면 첫 신호를 놓친다.
 const HALT_AGAIN: Duration = Duration::from_secs(5);
+/// 이보다 짧게 돌고 재부팅하면 [`REBOOT_PAUSE`]만큼 쉰다: 안에서 되풀이하는 재부팅이 컨테이너의 상한 밖에서 노드의 CPU를 쓰지 않게 한다.
+const SHORT_RUN: Duration = Duration::from_secs(10);
+const REBOOT_PAUSE: Duration = Duration::from_secs(5);
 const CGROUP_ROOT: &str = "/sys/fs/cgroup";
 
 /// 상태 디렉터리 `dir`의 컨테이너를 켜고 끝날 때까지 지킨다. 켜지 못하면 까닭을 [`START_ERROR`]에 적고 오류로 끝난다.
@@ -82,6 +85,7 @@ async fn watch(dir: &Path) -> Result<(), DriverError> {
         dir: dir.into(),
     };
     let ended = loop {
+        let started = tokio::time::Instant::now();
         let (init, pty) = match monitor.start(&launch).await {
             Ok(started) => started,
             Err(e) => {
@@ -101,6 +105,12 @@ async fn watch(dir: &Path) -> Result<(), DriverError> {
             } else {
                 ended
             };
+        }
+        if started.elapsed() < SHORT_RUN {
+            tokio::select! {
+                () = tokio::time::sleep(REBOOT_PAUSE) => {}
+                _ = monitor.term.recv() => break Ended::Halt,
+            }
         }
         // 도는 동안 NIC·CPU·메모리가 바뀌었을 수 있다.
         launch = read_launch(dir)?;

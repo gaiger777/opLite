@@ -2563,7 +2563,10 @@ async fn grow_storage(
         // ZFS는 1 MiB 단위로 올린다)를 알린다. 그래야 게스트가 보는 크기가 기록하는 크기와 같다.
         Some((vm, disk)) if vm.status.phase == VmPhase::Running => {
             let mut size_bytes = size_bytes;
-            if orbivisor_types::storage::pool_is_block(&pool.spec.backend) {
+            // 컨테이너의 루트는 QEMU가 없어 파일이어도 저장소가 늘린다(노드는 그 위의 파일 시스템만 늘린다).
+            if orbivisor_types::storage::pool_is_block(&pool.spec.backend)
+                || vm.spec.container.is_some()
+            {
                 ctx.storage
                     .resize_volume(pool, id, volume.spec.format, size_bytes)
                     .await

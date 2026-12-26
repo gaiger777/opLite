@@ -385,7 +385,7 @@ pub(crate) fn check_source(
     };
     require_volume_data(state, principal, &volume)?;
     if !volume.spec.content.is_disk() {
-        return Err(ApiError::bad_request("ISO volumes cannot be copied"));
+        return Err(ApiError::bad_request("only disk volumes can be copied"));
     }
     if volume.status.phase != VolumePhase::Ready {
         return Err(ApiError::conflict(
@@ -1291,7 +1291,7 @@ pub async fn set_volume_role(
     let volume = lookup::<VolumeSpec>(&state.cluster, &key)?;
     if !volume.spec.content.is_disk() {
         return Err(ApiError::bad_request(
-            "ISO volumes are installation media, not images; only disk volumes can be images",
+            "only disk volumes can be images, not ISO images or container roots",
         ));
     }
     if volume.status.phase != VolumePhase::Ready {
@@ -1356,7 +1356,7 @@ pub async fn resize_volume(
     Json(req): Json<ResizeRequest>,
 ) -> Result<(StatusCode, Json<Task>), ApiError> {
     let volume = lookup::<VolumeSpec>(&state.cluster, &key)?;
-    if !volume.spec.content.is_disk() {
+    if volume.spec.content == VolumeContent::Iso {
         return Err(ApiError::bad_request("ISO volumes cannot be resized"));
     }
     // 볼륨(붙은 VM 또는 풀)의 권한은 경로표가 봤다. 늘리는 것은 풀의 몫도 쓴다.

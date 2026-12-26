@@ -1,5 +1,6 @@
 // 컨테이너(계획 175)의 상세·편집 화면: VM의 부품을 고치는 칸을 내지 않는다.
 import { screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 
 import { memoryReason } from "@/backups/create/SnapshotCard";
 import { exportReason } from "@/exports/exports";
@@ -71,4 +72,23 @@ it("says what applies at once to a running container", async () => {
   renderPage(<VmEditPage />, { path: "/vms/:name/edit", url: "/vms/ct/edit" });
   expect(await screen.findByText(/The container is running/)).toBeInTheDocument();
   expect(screen.queryByText(/maximum vCPUs/)).toBeNull();
+});
+
+it("turns nesting off only while the container is stopped", async () => {
+  const ct = container();
+  ct.spec.container = { nesting: true };
+  mockLists({ vm: [ct], node: [NODE] });
+  const page = { path: "/vms/:name/edit", url: "/vms/ct/edit" };
+  const { unmount } = renderPage(<VmEditPage />, page);
+  const nesting = await screen.findByRole("switch", { name: "Allow containers inside" });
+  expect(nesting).toBeChecked();
+  await userEvent.click(nesting);
+  expect(nesting).not.toBeChecked();
+  unmount();
+
+  const running = container("running");
+  running.status.hardware = hardware();
+  mockLists({ vm: [running], node: [NODE] });
+  renderPage(<VmEditPage />, page);
+  expect(await screen.findByRole("switch", { name: "Allow containers inside" })).toBeDisabled();
 });

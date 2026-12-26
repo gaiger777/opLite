@@ -398,10 +398,52 @@ mod tests {
         ] {
             assert!(!allowed.contains(&call), "{call}");
         }
-        // vsock은 노드의 다른 VM에 닿을 수 있다.
-        assert!(rules.iter().any(|r| r["names"] == json!(["socket"])
-            && r["action"] == "SCMP_ACT_ERRNO"
-            && r["args"][0]["value"] == 40));
+        // vsock(40)은 노드의 다른 VM에 닿을 수 있다. 커널은 앞 32비트를 버리므로 40과 같은지로 막으면 0x100000028이 지난다.
+        let socket: Vec<_> = rules
+            .iter()
+            .filter(|r| r["names"] == json!(["socket"]))
+            .map(|r| (&r["action"], &r["args"][0]["op"], &r["args"][0]["value"]))
+            .collect();
+        assert_eq!(
+            json!(socket),
+            json!([
+                ["SCMP_ACT_ERRNO", "SCMP_CMP_GE", 40],
+                ["SCMP_ACT_ALLOW", "SCMP_CMP_LT", 40]
+            ])
+        );
+        // 32비트 프로그램의 같은 길: 인자가 메모리에 있어 필터가 보지 못한다.
+        assert!(!allowed.contains(&"socketcall"));
+    }
+
+    /// 노드를 바꾸는 권한이 없고 노드의 정보가 보이는 자리를 가린다.
+    #[test]
+    fn capabilities_and_masks_name_the_right_things() {
+        for cap in [
+            "CAP_SYS_MODULE",
+            "CAP_SYS_RAWIO",
+            "CAP_SYS_TIME",
+            "CAP_MKNOD",
+            "CAP_BPF",
+            "CAP_PERFMON",
+            "CAP_SYSLOG",
+            "CAP_MAC_ADMIN",
+            "CAP_MAC_OVERRIDE",
+            "CAP_DAC_READ_SEARCH",
+            "CAP_NET_BROADCAST",
+        ] {
+            assert!(!CAPABILITIES.contains(&cap), "{cap}");
+        }
+        for path in [
+            "/proc/kcore",
+            "/proc/keys",
+            "/proc/timer_list",
+            "/sys/firmware",
+        ] {
+            assert!(MASKED.contains(&path), "{path}");
+        }
+        for path in ["/proc/sys", "/proc/sysrq-trigger", "/proc/irq", "/proc/bus"] {
+            assert!(READ_ONLY.contains(&path), "{path}");
+        }
     }
 
     #[test]

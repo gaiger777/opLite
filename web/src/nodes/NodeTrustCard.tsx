@@ -77,6 +77,7 @@ export function NodeTrustCard({ node }: { node: Node }) {
   const queryClient = useQueryClient();
   const admin = usePermissions().has("cluster.admin");
   const trust = useNodeTrust(node, true);
+  const containers = node.status.containers;
   const [dialog, setDialog] = useState<"approve" | "revoke" | "pcrs" | null>(null);
   const [accept, setAccept] = useState(false);
   const n = (key: string, values?: Record<string, unknown>) => t(`nodes.trust.${key}`, values);
@@ -189,6 +190,12 @@ export function NodeTrustCard({ node }: { node: Node }) {
           </>
         )}
         <IntegrityFacts node={node} />
+        {containers?.reason && (
+          <p className="text-[13px] break-words">
+            {n("containersBlocked", { reason: containers.reason })}
+          </p>
+        )}
+        {containers?.no_selinux && <p className="text-[13px]">{n("containersNoSelinux")}</p>}
         <p className="text-xs text-muted-foreground">{n("containers")}</p>
       </div>
       {view && dialog === "pcrs" && <PcrDrawer view={view} onClose={() => setDialog(null)} />}

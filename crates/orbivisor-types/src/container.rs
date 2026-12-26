@@ -64,6 +64,10 @@ pub struct NodeContainers {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub lxcfs: bool,
+    /// SELinux가 꺼져 있어 컨테이너끼리, 컨테이너와 노드의 파일을 가르는 겹 하나가 없다.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub no_selinux: bool,
 }
 
 impl VmSpec {

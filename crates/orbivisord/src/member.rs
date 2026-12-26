@@ -2249,9 +2249,6 @@ pub const SHUTDOWN_MIGRATE_LIMIT: Duration = Duration::from_secs(600);
 /// 비우기 Task를 다시 읽는 간격
 const SHUTDOWN_MIGRATE_POLL: Duration = Duration::from_secs(1);
 
-/// 지금 시각(유닉스 초)
-/// 경보 장부를 연다. 열지 못하면(권한, 이름 바꾸기 실패 …) 경고하고 메모리 장부로 시작한다: 경보는 돌지만 다시
-/// 시작하면 상태와 보낸 기록을 잊는다(기록 파일을 열지 못하면 기록만 끄는 것처럼 opld 시작을 막지 않는다).
 fn container_config(config: &Config, host: &Host, tag: &str) -> ContainerConfig {
     let fs = config.checker_net();
     let env = orbivisor_driver::container::ProbeEnv::new(&fs.sys, &fs.proc);
@@ -2267,6 +2264,8 @@ fn container_config(config: &Config, host: &Host, tag: &str) -> ContainerConfig 
     }
 }
 
+/// 경보 장부를 연다. 열지 못하면(권한, 이름 바꾸기 실패 …) 경고하고 메모리 장부로 시작한다: 경보는 돌지만 다시
+/// 시작하면 상태와 보낸 기록을 잊는다(기록 파일을 열지 못하면 기록만 끄는 것처럼 opld 시작을 막지 않는다).
 async fn open_alert_book(dir: PathBuf, name: String) -> AlertBook {
     let (d, n) = (dir.clone(), name.clone());
     let error = match tokio::task::spawn_blocking(move || AlertBook::open(d, n)).await {
@@ -2278,6 +2277,7 @@ async fn open_alert_book(dir: PathBuf, name: String) -> AlertBook {
     AlertBook::memory(name)
 }
 
+/// 지금 시각(유닉스 초)
 fn unix_now() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
