@@ -46,7 +46,7 @@ check_address() {
 
 # last_error: 마지막 오류 한 줄(토큰은 가린다)
 last_error() {
-	sed 's/oplj_[A-Za-z0-9_-]*/oplj_***/g' "$DIR/err" | tail -n1
+	sed 's/\(opl[jk]_\)[A-Za-z0-9_-]*/\1***/g' "$DIR/err" | tail -n1
 }
 
 create() {

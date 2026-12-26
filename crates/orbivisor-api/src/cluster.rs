@@ -10,13 +10,15 @@ use std::str::FromStr;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::http::header::CONTENT_TYPE;
 use axum::response::IntoResponse;
 use orbivisor_cluster::types::{LeaderRequest, NodeId, Rejection};
 use orbivisor_cluster::{ClusterError, MULTI_LINK};
+use orbivisor_peer::pki::bundle::TOKEN_PREFIX;
 use orbivisor_peer::pki::{ClusterCa, fingerprint};
+use orbivisor_types::ca::{LockedCaKey, SignedJoin, WrappedBundle};
 use orbivisor_types::cluster::{ClusterInfo, ClusterSpec, JoinToken, JoinTokenSpec};
 use orbivisor_types::host::{same_link, valid_host};
 use orbivisor_types::node::{Fencing, NodeSpec, NodeStatus};
@@ -24,7 +26,7 @@ use orbivisor_types::resource::{Resource, ResourceSpec};
 use orbivisor_types::version;
 use orbivisor_types::vm::VmSpec;
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use crate::auth::{Action, Principal, constant_time_eq, random_hex, sha256_hex};
@@ -38,8 +40,12 @@ pub const DEFAULT_JOIN_TTL: Duration = Duration::from_secs(3600);
 const MAX_JOIN_TTL: Duration = Duration::from_secs(7 * 24 * 3600);
 const JOIN_TOKEN_PREFIX: &str = "oplj_";
 const JOIN_SCHEME: &str = "opl-join://";
+/// 감싼 노드 묶음(base64)의 최대 크기. 이름이 많은 노드도 들어간다.
+const MAX_BUNDLE: usize = 64 * 1024;
 
-/// `opl-join://<API 주소>?token=<토큰>&ca=<CA 지문>`. `orbivisorctl cluster join`에 그대로 넘긴다.
+/// `opl-join://<API 주소>?token=<토큰>&ca=<CA 지문>`. `orbivisorctl cluster join`에 그대로 넘긴다. 미리 서명한 토큰
+/// (`oplk_` — 계획 171)이면 끝에 `&v=2`가 붙는다: 옛 판의 노드는 모르는 칸을 보고 그 자리에서 거절하므로, 서버가 몰라야
+/// 하는 토큰의 비밀을 통째로 보내지 않는다.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JoinUrl {
     /// 합류 요청을 받을 노드의 API 주소(`host:port`)
@@ -53,9 +59,19 @@ impl fmt::Display for JoinUrl {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "{JOIN_SCHEME}{}?token={}&ca={}",
-            self.address, self.token, self.ca_fingerprint
+            "{JOIN_SCHEME}{}?token={}&ca={}{}",
+            self.address,
+            self.token,
+            self.ca_fingerprint,
+            if self.signed() { "&v=2" } else { "" }
         )
+    }
+}
+
+impl JoinUrl {
+    /// 미리 서명한 토큰인지
+    pub fn signed(&self) -> bool {
+        self.token.starts_with(TOKEN_PREFIX)
     }
 }
 
@@ -64,9 +80,8 @@ impl FromStr for JoinUrl {
 
     fn from_str(s: &str) -> Result<Self, String> {
         let bad = || {
-            format!(
-                "invalid join URL {s:?}: expected {JOIN_SCHEME}<host:port>?token=...&ca=sha256:..."
-            )
+            // 토큰이 들어 있으므로 받은 글은 되풀이하지 않는다.
+            format!("invalid join URL: expected {JOIN_SCHEME}<host:port>?token=...&ca=sha256:...")
         };
         let rest = s.trim().strip_prefix(JOIN_SCHEME).ok_or_else(bad)?;
         let (address, query) = rest.split_once('?').ok_or_else(bad)?;
@@ -75,6 +90,7 @@ impl FromStr for JoinUrl {
             match pair.split_once('=') {
                 Some(("token", v)) => token = Some(v.to_string()),
                 Some(("ca", v)) => ca = Some(v.to_string()),
+                Some(("v", "2")) => {}
                 _ => return Err(bad()),
             }
         }
@@ -388,6 +404,12 @@ pub async fn issue_join_token(
     ttl: Duration,
 ) -> Result<CreatedJoinToken, ApiError> {
     let info = cluster_info(state)?;
+    if info.spec.ca_key_pem.is_empty() {
+        return Err(ApiError::conflict(
+            "ca_locked",
+            "the cluster CA key is locked; create the join token with `orbivisorctl cluster join-token --name <node> --address <address>` and the recovery code",
+        ));
+    }
     let me = state
         .cluster
         .get::<NodeSpec>(state.node)?
@@ -399,6 +421,7 @@ pub async fn issue_join_token(
         JoinTokenSpec {
             secret_hash: sha256_hex(&secret),
             expires_at,
+            signed: None,
         },
     );
     token.name = token.id.to_string();
@@ -423,24 +446,198 @@ pub async fn create_join_token(
     Json(req): Json<JoinTokenRequest>,
 ) -> Result<(StatusCode, Json<CreatedJoinToken>), ApiError> {
     state.authorize(&principal, Action::Write, JoinTokenSpec::KIND)?;
-    let ttl = req.ttl_secs.map_or(DEFAULT_JOIN_TTL, Duration::from_secs);
-    if ttl.is_zero() || ttl > MAX_JOIN_TTL {
-        return Err(ApiError::bad_request(
-            "ttl_secs must be between 1 and 604800",
-        ));
-    }
+    let ttl = join_ttl(req.ttl_secs)?;
     Ok((
         StatusCode::CREATED,
         Json(issue_join_token(&state, ttl).await?),
     ))
 }
 
+/// CLI·브라우저가 CA 키를 풀어 토큰을 만들 때 읽는 것(계획 171). 잠근 키는 복구 코드 없이 풀 수 없다.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct CaLockView {
+    /// 잠근 키가 묶인 클러스터 정보의 id
+    pub cluster: Uuid,
+    pub name: String,
+    pub ca_pem: String,
+    /// 없으면 아직 잠그지 않은 클러스터다(옛 토큰을 쓴다)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub locked: Option<LockedCaKey>,
+    /// 새 노드의 묶음에 넣을 클러스터 태그
+    pub tag: String,
+    /// API 인증서에 더할 이름(설정 `api_names`)
+    pub api_names: Vec<String>,
+    /// 조인 URL에 넣을 이 노드의 API 주소
+    pub address: String,
+}
+
+/// 잠근 CA 키와 새 노드의 인증서를 만드는 데 필요한 값(admin)
+#[utoipa::path(get, path = "/cluster/ca/lock", tag = "cluster",
+    responses((status = 200, body = CaLockView), (status = "4XX", body = crate::error::ErrorBody)))]
+pub async fn get_ca_lock(
+    State(state): State<Arc<AppState>>,
+    principal: Principal,
+) -> Result<Json<CaLockView>, ApiError> {
+    state.authorize(&principal, Action::Write, JoinTokenSpec::KIND)?;
+    let info = cluster_info(&state)?;
+    let me = state
+        .cluster
+        .get::<NodeSpec>(state.node)?
+        .ok_or_else(|| ApiError::internal("this node has no Node resource"))?;
+    Ok(Json(CaLockView {
+        cluster: info.id,
+        tag: orbivisor_peer::pki::cluster_tag(&info.spec).map_err(ApiError::internal)?,
+        name: info.name,
+        ca_pem: info.spec.ca_cert_pem,
+        locked: info.spec.ca_key_locked,
+        api_names: crate::settings::current(&state.cluster)?.spec.api_names,
+        address: me.spec.address,
+    }))
+}
+
+#[derive(Debug, Deserialize, IntoParams)]
+pub struct JoinNodeIdQuery {
+    /// 새 노드의 이름
+    pub name: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct JoinNodeId {
+    pub node: Uuid,
+}
+
+/// 토큰을 만들 노드의 id: 합류하다 멈춘 같은 이름의 오프라인 노드면 그 노드의 것, 아니면 새 id. 그 이름의 노드가 이미
+/// 구성원이면 409 `name_taken`.
+#[utoipa::path(get, path = "/cluster/join-tokens/node-id", tag = "cluster",
+    params(JoinNodeIdQuery),
+    responses((status = 200, body = JoinNodeId), (status = "4XX", body = crate::error::ErrorBody)))]
+pub async fn join_node_id(
+    State(state): State<Arc<AppState>>,
+    principal: Principal,
+    Query(q): Query<JoinNodeIdQuery>,
+) -> Result<Json<JoinNodeId>, ApiError> {
+    state.authorize(&principal, Action::Write, JoinTokenSpec::KIND)?;
+    check_name(&q.name)?;
+    let node = match state.cluster.get_by_name::<NodeSpec>(&q.name)? {
+        Some(n) => {
+            check_rejoin(&state, n.id, &q.name)?;
+            n.id
+        }
+        None => Uuid::now_v7(),
+    };
+    Ok(Json(JoinNodeId { node }))
+}
+
+/// 이름 `name`의 노드가 이미 있을 때 그 id로 다시 합류할 수 있는지: 투표 멤버가 아니고 오프라인이어야 한다.
+fn check_rejoin(state: &AppState, node: Uuid, name: &str) -> Result<(), ApiError> {
+    let known = state.cluster.get_by_name::<NodeSpec>(name)?;
+    let free = known.is_none_or(|n| n.id == node && !n.status.online)
+        && !state.cluster.members().voters.contains_key(&NodeId(node));
+    if free {
+        return Ok(());
+    }
+    Err(ApiError::conflict(
+        "name_taken",
+        format!("node name {name:?} is already taken by a cluster member"),
+    ))
+}
+
+/// 미리 서명한 합류 토큰(계획 171 §4). 서버는 비밀도 새 노드의 키도 받지 않는다.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SignedTokenRequest {
+    /// 토큰의 id(묶음이 여기에 묶여 있어 만드는 쪽이 정한다)
+    pub token: Uuid,
+    /// 확인 값의 SHA-256(16진수)
+    pub check_hash: String,
+    pub join: SignedJoin,
+    /// 유효 시간(초). 기본 1시간, 최대 7일
+    #[serde(default)]
+    pub ttl_secs: Option<u64>,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct SignedTokenCreated {
+    /// 만료 시각(유닉스 초)
+    pub expires_at: u64,
+}
+
+fn join_ttl(secs: Option<u64>) -> Result<Duration, ApiError> {
+    let ttl = secs.map_or(DEFAULT_JOIN_TTL, Duration::from_secs);
+    if ttl.is_zero() || ttl > MAX_JOIN_TTL {
+        return Err(ApiError::bad_request(
+            "ttl_secs must be between 1 and 604800",
+        ));
+    }
+    Ok(ttl)
+}
+
+/// CA 키를 잠근 클러스터의 합류 토큰을 올린다. 잠그지 않은 클러스터면 409 `ca_not_locked`.
+#[utoipa::path(post, path = "/cluster/join-tokens/signed", tag = "cluster",
+    request_body = SignedTokenRequest,
+    responses((status = 201, body = SignedTokenCreated), (status = "4XX", body = crate::error::ErrorBody)))]
+pub async fn create_signed_token(
+    State(state): State<Arc<AppState>>,
+    principal: Principal,
+    audit: crate::audit::AuditNote,
+    Json(req): Json<SignedTokenRequest>,
+) -> Result<(StatusCode, Json<SignedTokenCreated>), ApiError> {
+    state.authorize(&principal, Action::Write, JoinTokenSpec::KIND)?;
+    let ttl = join_ttl(req.ttl_secs)?;
+    // 잠근 클러스터의 노드는 모두 이것을 안다(기능 `ca-lock`). 다시 보면 합류하다 멈춘 노드의 토큰을 만들지 못한다.
+    if cluster_info(&state)?.spec.ca_key_locked.is_none() {
+        return Err(ApiError::conflict(
+            "ca_not_locked",
+            "the cluster CA key is not locked; use an ordinary join token",
+        ));
+    }
+    let join = &req.join;
+    check_name(&join.name)?;
+    let hosts_ok = !join.cluster_addresses.is_empty()
+        && std::iter::once(&join.address)
+            .chain(&join.cluster_addresses)
+            .all(|a| host_of(a).is_some_and(valid_host));
+    if !hosts_ok || join.node.is_nil() || req.token.is_nil() {
+        return Err(ApiError::bad_request(
+            "node and token must be ids, and address and cluster_addresses must be host:port with an IP address or a host name",
+        ));
+    }
+    if req.check_hash.len() != 64 || !req.check_hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(ApiError::bad_request(
+            "check_hash must be 64 hexadecimal digits",
+        ));
+    }
+    if join.bundle.sealed.len() > MAX_BUNDLE {
+        return Err(ApiError::bad_request("the node bundle is too large"));
+    }
+    check_rejoin(&state, join.node, &join.name)?;
+    let expires_at = now_secs() + ttl.as_secs();
+    let mut token: JoinToken = Resource::new(
+        req.token.to_string(),
+        JoinTokenSpec {
+            secret_hash: req.check_hash.to_ascii_lowercase(),
+            expires_at,
+            signed: Some(req.join),
+        },
+    );
+    token.id = req.token;
+    state.cluster.create(&token).await?;
+    if let Some(join) = &token.spec.signed {
+        audit.detail(format!(
+            "signed join token for node {} ({}) at {}",
+            join.name, join.node, join.address
+        ));
+    }
+    Ok((StatusCode::CREATED, Json(SignedTokenCreated { expires_at })))
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct JoinRequest {
-    /// 조인 URL의 토큰
+    /// 조인 URL의 토큰. 미리 서명한 토큰이면 비밀 대신 확인 값을 넣은 `oplk_<id>_<확인 값>`이다.
     pub token: String,
-    /// 새 노드의 id(Raft 노드 id, Node 리소스 id)
+    /// 새 노드의 id(Raft 노드 id, Node 리소스 id). 미리 서명한 토큰이면 토큰이 정하므로 보지 않는다.
     pub node: Uuid,
     /// 새 노드의 이름
     pub name: String,
@@ -452,7 +649,7 @@ pub struct JoinRequest {
     /// 때만 보낸다(옛 노드는 이 필드를 모른다).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cluster_addresses: Vec<String>,
-    /// 새 노드가 만든 키의 CSR(PEM)
+    /// 새 노드가 만든 키의 CSR(PEM). 미리 서명한 토큰이면 비운다.
     pub csr_pem: String,
     /// 새 노드가 위트니스(투표만 하고 VM을 돌리지 않는 노드)인지
     #[serde(default)]
@@ -466,8 +663,12 @@ pub struct JoinRequest {
 pub struct JoinResponse {
     pub cluster: String,
     pub ca_pem: String,
-    /// 새 노드의 인증서(PEM)
+    /// 새 노드의 인증서(PEM). 미리 서명한 토큰이면 비고 `bundle`에 들어 있다.
     pub cert_pem: String,
+    /// 토큰의 비밀로 감싼 노드 묶음(미리 서명한 토큰만)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub bundle: Option<WrappedBundle>,
     /// 투표 멤버의 노드 간 통신 주소(이 노드가 투표 멤버면 이 노드, 아니면 리더나 다른 투표 멤버). 새 노드는
     /// 여기로 승격을 요청한다.
     pub via: String,
@@ -598,6 +799,42 @@ fn invalid_token() -> ApiError {
     )
 }
 
+/// 합류하는 노드의 이름·역할·주소가 토큰에 적힌 것과 같은지. 다르면 409 — 토큰은 쓰지 않으므로 고쳐서 다시 할 수 있다.
+fn check_signed(join: &SignedJoin, req: &JoinRequest, links: &[String]) -> Result<(), ApiError> {
+    if join.name != req.name || join.witness != req.witness {
+        let role = |witness: bool| if witness { "witness" } else { "node" };
+        return Err(ApiError::conflict(
+            "join_token_mismatch",
+            format!(
+                "the join token is for {} {:?}, but this is {} {:?}",
+                role(join.witness),
+                join.name,
+                role(req.witness),
+                req.name
+            ),
+        ));
+    }
+    let same = same_link(&join.address, &req.address)
+        && join.cluster_addresses.len() == links.len()
+        && join
+            .cluster_addresses
+            .iter()
+            .zip(links)
+            .all(|(a, b)| same_link(a, b));
+    if same {
+        return Ok(());
+    }
+    let shown = |api: &str, links: &[String]| format!("{api} (cluster {})", links.join(", "));
+    Err(ApiError::conflict(
+        "join_address_mismatch",
+        format!(
+            "the join token was made for address {}, but this node is set up with {}; fix the node's configuration or create a token with these addresses",
+            shown(&join.address, &join.cluster_addresses),
+            shown(&req.address, links)
+        ),
+    ))
+}
+
 /// 새 노드의 합류 요청. 조인 토큰으로 인증한다(사용자 인증 없음).
 #[utoipa::path(post, path = "/cluster/join", tag = "cluster", security(()),
     request_body = JoinRequest,
@@ -605,12 +842,17 @@ fn invalid_token() -> ApiError {
 pub async fn join(
     State(state): State<Arc<AppState>>,
     audit: crate::audit::AuditNote,
-    Json(req): Json<JoinRequest>,
+    Json(mut req): Json<JoinRequest>,
 ) -> Result<Json<JoinResponse>, ApiError> {
     // 토큰부터 확인해, 토큰 없는 요청에는 클러스터에 대해 아무것도 알려 주지 않는다.
+    let presigned = req.token.starts_with(TOKEN_PREFIX);
     let (id, secret) = req
         .token
-        .strip_prefix(JOIN_TOKEN_PREFIX)
+        .strip_prefix(if presigned {
+            TOKEN_PREFIX
+        } else {
+            JOIN_TOKEN_PREFIX
+        })
         .and_then(|rest| rest.split_once('_'))
         .and_then(|(id, secret)| Some((Uuid::try_parse(id).ok()?, secret)))
         .ok_or_else(invalid_token)?;
@@ -620,8 +862,12 @@ pub async fn join(
         .ok_or_else(invalid_token)?;
     if !constant_time_eq(&sha256_hex(secret), &token.spec.secret_hash)
         || token.spec.expires_at <= now_secs()
+        || token.spec.signed.is_some() != presigned
     {
         return Err(invalid_token());
+    }
+    if let Some(join) = &token.spec.signed {
+        req.node = join.node;
     }
 
     check_version(&state, req.node, req.version.as_deref())?;
@@ -659,6 +905,9 @@ pub async fn join(
         return Err(ApiError::bad_request(
             "cluster_addresses must not repeat an address",
         ));
+    }
+    if let Some(join) = &token.spec.signed {
+        check_signed(join, &req, &links)?;
     }
     // 옛 노드는 여러 링크의 멤버십을 첫 링크 하나로 읽으므로 모든 노드가 링크를 알 때만 받는다. 다시 합류하는
     // 노드 자신의 옛 기록(등록 전이면 기능이 비어 있다)은 세지 않는다.
@@ -734,20 +983,28 @@ pub async fn join(
     let via = via_voter(&state.cluster.members(), NodeId(state.node))
         .ok_or_else(|| ApiError::internal("this node knows no voter"))?;
 
-    let mut sans = vec![api_host.to_string()];
-    for host in cluster_hosts {
-        if !sans.iter().any(|s| s == host) {
-            sans.push(host.to_string());
-        }
-    }
-    sans.extend(["localhost".into(), "127.0.0.1".into(), "::1".into()]);
-    let ca = ClusterCa {
-        cert_pem: info.spec.ca_cert_pem.clone(),
-        key_pem: info.spec.ca_key_pem.clone(),
+    let cert_pem = if presigned {
+        String::new()
+    } else if info.spec.ca_key_pem.is_empty() {
+        // 잠그기 전에 만든 옛 토큰
+        return Err(ApiError::conflict(
+            "ca_locked",
+            "the cluster CA key is locked; ask for a new join token",
+        ));
+    } else {
+        let mut hosts = vec![api_host];
+        hosts.extend(cluster_hosts);
+        let ca = ClusterCa {
+            cert_pem: info.spec.ca_cert_pem.clone(),
+            key_pem: info.spec.ca_key_pem.clone(),
+        };
+        ca.sign_node(
+            &req.csr_pem,
+            req.node,
+            &orbivisor_peer::pki::node_names(&hosts),
+        )
+        .map_err(|e| ApiError::bad_request(format!("cannot sign the CSR: {e}")))?
     };
-    let cert_pem = ca
-        .sign_node(&req.csr_pem, req.node, &sans)
-        .map_err(|e| ApiError::bad_request(format!("cannot sign the CSR: {e}")))?;
 
     // 토큰을 지운다. 동시에 같은 토큰을 쓴 요청은 하나만 성공한다.
     match state
@@ -844,6 +1101,7 @@ pub async fn join(
         cluster: info.name,
         ca_pem: info.spec.ca_cert_pem,
         cert_pem,
+        bundle: token.spec.signed.map(|join| join.bundle),
         via,
         members,
     }))
@@ -912,6 +1170,7 @@ pub async fn delete_node(
     crate::node_hardware::delete_with_node(&state, &node).await?;
     crate::node_power::delete_with_node(&state, &node).await?;
     crate::host_trust::delete_with_node(&state, &node).await?;
+    crate::ca_requests::delete_with_node(&state.cluster, node.id).await?;
     drop_replication_target(&state, node.id).await?;
     crate::settings::forget_overcommit_node(&state.cluster, node.id).await?;
     crate::sdn::forget_auto_node(&state.cluster, node.id).await;

@@ -25,6 +25,7 @@ use orbivisor_cluster::{
 };
 use orbivisor_types::alert::{AlertsQuery, AlertsReply};
 use orbivisor_types::audit::{AuditEntry, AuditQuery};
+use orbivisor_types::ca::SignRequest;
 use orbivisor_types::ceph::{CephReport, NodeDisk};
 use orbivisor_types::fence::FenceMethodStatus;
 use orbivisor_types::metrics::{HistoryQuery, HistoryReply, MetricsQuery};
@@ -37,6 +38,7 @@ use tonic::{Code, Request, Status, Streaming};
 use uuid::Uuid;
 
 use crate::ceph::{CephAdminRequest, CephStatusRequest, NodeDisksRequest};
+use crate::certs::{CertSyncRequest, IssuedCert};
 use crate::fence::FenceStatusRequest;
 use crate::file_restore::{
     DownloadHead, DownloadPiece, DownloadStream, FileRestoreCallRequest, FileRestoreChunk,
@@ -1246,6 +1248,29 @@ impl Peers {
             Err(s) if s.code() == Code::Unimplemented => Ok(None),
             Err(s) => Err(s),
         }
+    }
+}
+
+impl Peers {
+    /// 노드 `to`(첫 링크 `addr`)에 이 노드가 바라는 인증서를 알리고 서명된 것을 받는다. 위트니스·옛 노드는 `unimplemented`다.
+    pub async fn sync_certs(
+        &self,
+        to: NodeId,
+        addr: &str,
+        wants: Vec<SignRequest>,
+        timeout: Duration,
+    ) -> Result<Vec<IssuedCert>, Status> {
+        let reply = self
+            .send_bulk(addr, |mut client| {
+                let mut req = Request::new(CertSyncRequest {
+                    wants: wants.clone(),
+                });
+                req.set_timeout(timeout);
+                addressed(&mut req, Some(to));
+                async move { within(timeout, client.sync_certs(req)).await }
+            })
+            .await?;
+        Ok(reply.into_inner().certs)
     }
 }
 

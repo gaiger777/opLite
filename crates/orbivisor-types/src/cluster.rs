@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use uuid::Uuid;
 
-use crate::ca::{LockedCaKey, PastCa, SharedKey};
+use crate::ca::{LockedCaKey, PastCa, SharedKey, SignedJoin};
 use crate::cpu::Baseline;
 use crate::resource::{Kind, Resource, ResourceSpec};
 use crate::vm::Arch;
@@ -155,10 +155,13 @@ pub struct ClusterStatus {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct JoinTokenSpec {
-    /// 비밀 값의 SHA-256 (16진수)
+    /// 비밀 값의 SHA-256 (16진수). `signed`가 있으면 비밀이 아니라 확인 값의 해시다 — 비밀은 서버에 오지 않는다.
     pub secret_hash: String,
     /// 만료 시각(유닉스 초)
     pub expires_at: u64,
+    /// CA 키를 잠근 클러스터의 토큰(기능 `ca-lock`)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signed: Option<SignedJoin>,
 }
 
 impl ResourceSpec for JoinTokenSpec {

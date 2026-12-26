@@ -253,10 +253,10 @@ ask_lib() {
 	# shellcheck disable=SC2016 # $0·$@는 안쪽 셸이 푼다.
 	ORBIVISOR_ASK_LIB=1 "${SH[@]}" -c '. "$0"; "$@"' "$ASK" "$@"
 }
-for u in "$URL" "opl-join://[fd00::1]:8006?token=$TOKEN&ca=$CA" "opl-join://node1.example:8006?token=$TOKEN&ca=$CA"; do
+for u in "$URL" "opl-join://10.0.0.11:8006?token=oplk_0a1b_2c3d&ca=$CA&v=2" "opl-join://[fd00::1]:8006?token=$TOKEN&ca=$CA" "opl-join://node1.example:8006?token=$TOKEN&ca=$CA"; do
 	if ask_lib valid_join_url "$u"; then ok "valid_join_url"; else fail "valid_join_url 거짓: $u"; fi
 done
-for u in "" "https://10.0.0.11:8006" "${URL%?}" "${URL}0" "opl-join://h?token=$TOKEN&ca=$CA" "$URL;reboot" \
+for u in "" "https://10.0.0.11:8006" "${URL%?}" "${URL}0" "opl-join://h?token=$TOKEN&ca=$CA" "$URL;reboot" "$URL&v=3" \
 	"opl-join://\$(id):1?token=$TOKEN&ca=$CA" "$URL
 $URL"; do
 	if ask_lib valid_join_url "$u"; then fail "valid_join_url 참: $u"; else ok "valid_join_url 거절"; fi
@@ -421,6 +421,8 @@ firstboot "join" 0 1 join
 firstboot "join 다시 하기" 0 4 join 3 "cannot reach 10.0.0.11:8006"
 firstboot "join 끝내 닿지 못함" 1 10 join 99 "cannot reach 10.0.0.11:8006"
 firstboot "join 거절(토큰 가림)" 1 1 join 99 "invalid join URL $URL"
+URL="opl-join://10.0.0.11:8006?token=oplk_0a1b_2c3d&ca=$CA&v=2" TOKEN=oplk_0a1b_2c3d
+firstboot "join 거절(서명한 토큰 가림)" 1 1 join 99 "invalid join URL $URL"
 firstboot "주소가 다름" 1 0 join 0 "" 192.168.10.99
 
 if [ "$FAILED" -ne 0 ]; then

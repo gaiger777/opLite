@@ -94,13 +94,53 @@ impl RecoveryCode {
     }
 
     fn key(&self) -> aead::LessSafeKey {
-        let prk = hkdf::Salt::new(hkdf::HKDF_SHA256, &[]).extract(self.0.as_slice());
-        let info = [KEY_INFO];
-        let okm = prk
-            .expand(&info, &aead::AES_256_GCM)
-            .expect("a 32-byte key is a valid HKDF length");
-        aead::LessSafeKey::new(aead::UnboundKey::from(okm))
+        aead_key(self.0.as_slice(), KEY_INFO)
     }
+}
+
+/// `secret`에서 HKDF-SHA256(salt 없음)으로 뽑은 AES-256-GCM 키
+pub(crate) fn aead_key(secret: &[u8], info: &[u8]) -> aead::LessSafeKey {
+    let prk = hkdf::Salt::new(hkdf::HKDF_SHA256, &[]).extract(secret);
+    let info = [info];
+    let okm = prk
+        .expand(&info, &aead::AES_256_GCM)
+        .expect("a 32-byte key is a valid HKDF length");
+    aead::LessSafeKey::new(aead::UnboundKey::from(okm))
+}
+
+/// 무작위 nonce로 잠근 것: base64 (nonce, 암호문 ‖ 태그)
+pub(crate) fn seal(key: &aead::LessSafeKey, aad: &[u8], plain: &[u8]) -> (String, String) {
+    let mut nonce = [0u8; aead::NONCE_LEN];
+    getrandom::fill(&mut nonce).expect("system random source");
+    let mut buf = plain.to_vec();
+    key.seal_in_place_append_tag(
+        aead::Nonce::assume_unique_for_key(nonce),
+        aead::Aad::from(aad),
+        &mut buf,
+    )
+    .expect("AES-GCM seal");
+    (STANDARD.encode(nonce), STANDARD.encode(buf))
+}
+
+/// [`seal`]한 것을 푼다. 키나 `aad`가 다르거나 바뀌었으면 None
+pub(crate) fn open(
+    key: &aead::LessSafeKey,
+    aad: &[u8],
+    nonce: &str,
+    sealed: &str,
+) -> Option<Zeroizing<Vec<u8>>> {
+    let nonce: [u8; aead::NONCE_LEN] = STANDARD.decode(nonce).ok()?.try_into().ok()?;
+    let mut buf = Zeroizing::new(STANDARD.decode(sealed).ok()?);
+    let len = key
+        .open_in_place(
+            aead::Nonce::assume_unique_for_key(nonce),
+            aead::Aad::from(aad),
+            &mut buf,
+        )
+        .ok()?
+        .len();
+    buf.truncate(len);
+    Some(buf)
 }
 
 /// 잠근 키가 어느 클러스터의 어느 CA 것인지: 클러스터 id ‖ CA 지문
@@ -115,20 +155,12 @@ pub fn lock(ca: &ClusterCa, code: &RecoveryCode, cluster: Uuid) -> Result<Locked
     if key_matches(&ca.cert_pem, &ca.key_pem) != Some(true) {
         return Err(LockError::NotThisCa);
     }
-    let mut nonce = [0u8; aead::NONCE_LEN];
-    getrandom::fill(&mut nonce).expect("system random source");
-    let mut buf = ca.key_pem.as_bytes().to_vec();
-    code.key()
-        .seal_in_place_append_tag(
-            aead::Nonce::assume_unique_for_key(nonce),
-            aead::Aad::from(aad(cluster, &ca.cert_pem)?),
-            &mut buf,
-        )
-        .expect("AES-GCM seal");
-    Ok(LockedCaKey {
-        nonce: STANDARD.encode(nonce),
-        sealed: STANDARD.encode(buf),
-    })
+    let (nonce, sealed) = seal(
+        &code.key(),
+        &aad(cluster, &ca.cert_pem)?,
+        ca.key_pem.as_bytes(),
+    );
+    Ok(LockedCaKey { nonce, sealed })
 }
 
 /// 잠근 키를 풀어 `ca_cert_pem`(믿는 CA 인증서)의 CA를 돌려준다. 키가 그 인증서와 짝이 아니면 거절한다.
@@ -138,25 +170,14 @@ pub fn unlock(
     cluster: Uuid,
     ca_cert_pem: &str,
 ) -> Result<ClusterCa, LockError> {
-    let nonce: [u8; aead::NONCE_LEN] = STANDARD
-        .decode(&locked.nonce)
-        .ok()
-        .and_then(|n| n.try_into().ok())
-        .ok_or(LockError::WrongCode)?;
-    let mut buf = Zeroizing::new(
-        STANDARD
-            .decode(&locked.sealed)
-            .map_err(|_| LockError::WrongCode)?,
-    );
-    let plain = code
-        .key()
-        .open_in_place(
-            aead::Nonce::assume_unique_for_key(nonce),
-            aead::Aad::from(aad(cluster, ca_cert_pem)?),
-            &mut buf,
-        )
-        .map_err(|_| LockError::WrongCode)?;
-    let key_pem = std::str::from_utf8(plain).map_err(|_| LockError::NotThisCa)?;
+    let plain = open(
+        &code.key(),
+        &aad(cluster, ca_cert_pem)?,
+        &locked.nonce,
+        &locked.sealed,
+    )
+    .ok_or(LockError::WrongCode)?;
+    let key_pem = std::str::from_utf8(&plain).map_err(|_| LockError::NotThisCa)?;
     if key_matches(ca_cert_pem, key_pem) != Some(true) {
         return Err(LockError::NotThisCa);
     }

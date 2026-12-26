@@ -6,6 +6,7 @@ mod alerts;
 mod ask;
 mod audit_verify;
 mod backup_store;
+mod ca;
 mod ceph;
 mod cert;
 mod cli;

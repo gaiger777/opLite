@@ -42,6 +42,9 @@ pub enum SignError {
 /// 사용량 보고서 서명의 앞말(형식 2 — 계획 171)
 const REPORT_DOMAIN: &[u8] = b"orbivisor-usage-report-v2\n";
 
+/// 인증서 서명 요청의 앞말(계획 171)
+const REQUEST_DOMAIN: &[u8] = b"orbivisor-sign-request-v1\n";
+
 fn message(domain: &[u8], body: &[u8]) -> Vec<u8> {
     [domain, body].concat()
 }
@@ -87,6 +90,11 @@ impl LineSigner {
     /// 사용량 보고서(형식 2)의 서명. 감사 줄의 서명으로 쓸 수 없게 앞말이 다르다.
     pub fn sign_report(&self, body: &[u8]) -> Result<String, SignError> {
         self.sign_as(REPORT_DOMAIN, body)
+    }
+
+    /// 인증서 서명 요청([`crate::ca::SignRequest`])의 서명
+    pub fn sign_request(&self, body: &[u8]) -> Result<String, SignError> {
+        self.sign_as(REQUEST_DOMAIN, body)
     }
 
     fn sign_as(&self, domain: &[u8], body: &[u8]) -> Result<String, SignError> {
@@ -152,6 +160,11 @@ impl KeyCert {
     /// `sig`가 이 키로 사용량 보고서 `body`에 한 서명인지
     pub fn verify_report(&self, body: &[u8], sig: &str) -> bool {
         self.verify_as(REPORT_DOMAIN, body, sig)
+    }
+
+    /// `sig`가 이 키로 인증서 서명 요청 `body`에 한 서명인지
+    pub fn verify_request(&self, body: &[u8], sig: &str) -> bool {
+        self.verify_as(REQUEST_DOMAIN, body, sig)
     }
 
     fn verify_as(&self, domain: &[u8], body: &[u8], sig: &str) -> bool {

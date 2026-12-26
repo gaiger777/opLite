@@ -26,6 +26,7 @@ jiff.workspace = true
 reqwest.workspace = true
 rpassword.workspace = true
 native-tls.workspace = true
+orbivisor-pki.workspace = true
 orbivisor-types.workspace = true
 rustls-pki-types.workspace = true
 serde.workspace = true
@@ -37,6 +38,7 @@ tokio.workspace = true
 tokio-tungstenite = { workspace = true, features = ["native-tls"] }
 tokio-util.workspace = true
 uuid.workspace = true
+zeroize.workspace = true
 
 [dev-dependencies]
 rcgen.workspace = true

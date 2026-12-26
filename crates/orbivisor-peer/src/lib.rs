@@ -11,6 +11,7 @@ pub mod ai;
 pub mod alerts;
 pub mod audit;
 pub mod ceph;
+pub mod certs;
 mod client;
 mod codec;
 pub mod exec_log;
@@ -51,6 +52,7 @@ pub use ceph::{
     CephAdminRequest, CephSource, CephStatusReply, CephStatusRequest, NodeDisksReply,
     NodeDisksRequest,
 };
+pub use certs::{CertDesk, CertSyncReply, CertSyncRequest, IssuedCert};
 pub use client::{ConsoleError, ConsoleReceiver, ConsoleSender, ConsoleStream, GrpcNetwork, Peers};
 pub use exec_log::{ExecLogReply, ExecLogRequest, ExecLogSource};
 pub use fence::{FenceSource, FenceStatusReply, FenceStatusRequest};

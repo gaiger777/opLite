@@ -151,6 +151,21 @@ fn resign_node_cert(
     }))
 }
 
+/// 합류해 받은 노드 TLS 자료를 남긴다. `pki` 디렉터리가 생기면 이 노드는 멤버다. 그 뒤에 죽어 `issued`가 남지 않아도 API
+/// 인증서는 다시 받을 수 있고 태그는 복제된 클러스터 정보에서 읽는다.
+fn save_joined(
+    config: &Config,
+    tls: &NodeTls,
+    issued: Option<&crate::join::Issued>,
+) -> anyhow::Result<()> {
+    let dir = pki_dir(config);
+    tls.save(&dir)?;
+    if let Some(issued) = issued {
+        issued.save(&dir)?;
+    }
+    Ok(())
+}
+
 /// 멤버가 되는 방법
 pub enum Bootstrap {
     /// 이미 멤버다(다시 시작).
@@ -164,7 +179,12 @@ pub enum Bootstrap {
     /// 합류가 받아들여졌다(이 노드는 이미 learner다). 인증서를 저장한 뒤 `via`(받아 준 노드의
     /// 노드 간 주소)로 투표 멤버 승격을 요청한다. `members`(받아 준 클러스터의 Raft 멤버, 옛 노드가 받아 주었으면 빔)는
     /// 멤버십을 받기 전까지 노드 간 호출을 받을 노드다.
-    Join { via: String, members: Vec<Uuid> },
+    /// `issued`는 미리 서명한 토큰이 준 API 인증서와 클러스터 태그다(계획 171).
+    Join {
+        via: String,
+        members: Vec<Uuid>,
+        issued: Option<crate::join::Issued>,
+    },
 }
 
 /// 새 클러스터를 만든 결과. 사용자에게 한 번만 보여 준다.
@@ -592,7 +612,18 @@ impl Member {
         };
         // 이 클러스터가 만든 VXLAN 장치의 표시. 남의 관리 이름 브리지는 브리지 목록에서 뺀다.
         let info = cluster.list::<ClusterSpec>()?.1.into_iter().next();
-        let host = cluster_tag(info.as_ref().map(|i| &i.spec), &tls.ca_pem).and_then(|tag| {
+        let told = match &bootstrap {
+            Bootstrap::Join {
+                issued: Some(issued),
+                ..
+            } => Some(issued.tag.clone()),
+            _ => orbivisor_peer::pki::load_tag(&pki_dir(config))?,
+        };
+        let tag = match (&info, told) {
+            (None, Some(tag)) => Ok(tag),
+            _ => cluster_tag(info.as_ref().map(|i| &i.spec), &tls.ca_pem),
+        };
+        let host = tag.and_then(|tag| {
             let host = Host::from_config(config, &tag)?;
             Ok((host, tag))
         });
@@ -1028,8 +1059,8 @@ impl Member {
                         bootstrap::create_cluster(&cluster, config, &host, &name, &ca, sdn).await?,
                     );
                 }
-                Bootstrap::Join { via, .. } => {
-                    tls.save(&pki_dir(config))?;
+                Bootstrap::Join { via, issued, .. } => {
+                    save_joined(config, &tls, issued.as_ref())?;
                     if !leader_picks_voters_after_join(&cluster).await {
                         promote(&cluster, &peers, Some(&via)).await?;
                     }
@@ -1822,8 +1853,8 @@ impl Member {
             match bootstrap {
                 Bootstrap::Restart => {}
                 Bootstrap::Init { .. } => anyhow::bail!(WITNESS_CANNOT_INIT),
-                Bootstrap::Join { via, .. } => {
-                    tls.save(&pki_dir(config))?;
+                Bootstrap::Join { via, issued, .. } => {
+                    save_joined(config, &tls, issued.as_ref())?;
                     promote(&cluster, &peers, Some(&via)).await?;
                     bootstrap::register_witness(&cluster, config).await?;
                 }

@@ -226,8 +226,17 @@ impl StateMachine {
 
     /// 한 읽기 트랜잭션에서 상태 전체를 떠서 스냅샷 본문을 만든다. 저장은 부른 쪽이 한다.
     fn snapshot_data(db: &Database) -> Result<(Meta, Vec<u8>), StoreError> {
+        Self::snapshot_data_without(db, None)
+    }
+
+    /// 종류 `skip`의 리소스를 뺀 스냅샷
+    fn snapshot_data_without(
+        db: &Database,
+        skip: Option<Kind>,
+    ) -> Result<(Meta, Vec<u8>), StoreError> {
         let txn = db.begin_read()?;
-        let (last_log_id, last_membership, objects) = snapshot_in(&txn)?;
+        let (last_log_id, last_membership, mut objects) = snapshot_in(&txn)?;
+        objects.retain(|(kind, _)| Some(*kind) != skip);
         let history = crate::history::snapshot_rows(&txn)?;
         drop(txn);
         let data = serde_json::to_vec(&SnapshotData {
@@ -394,9 +403,10 @@ pub(crate) fn save_current_snapshot(db: &Database) -> Result<(), StoreError> {
     StateMachine::save_snapshot(db, &meta, &data)
 }
 
-/// 상태 백업(계획 143-2)이 쓰는 지금 상태 전체의 스냅샷 머리·본문. 저장하지 않는다.
+/// 상태 백업(계획 143-2)이 쓰는 지금 상태 전체의 스냅샷 머리·본문. 저장하지 않는다. 합류 토큰은 뺀다: 감싼 노드 키가 들어
+/// 있어, 이미 쓴 토큰의 비밀과 옛 백업을 함께 가진 사람이 그 노드의 키를 얻게 된다(계획 171).
 pub(crate) fn export_state(db: &Database) -> Result<(Meta, Vec<u8>), StoreError> {
-    StateMachine::snapshot_data(db)
+    StateMachine::snapshot_data_without(db, Some(Kind::JoinToken))
 }
 
 /// 복구(계획 143-3)가 빈 저장소에 스냅샷 본문을 설치한다(`StateMachine::install`).

@@ -329,6 +329,7 @@ pub fn is_account_kind(kind: Kind) -> bool {
         Kind::User
             | Kind::ApiToken
             | Kind::JoinToken
+            | Kind::CaRequest
             | Kind::Realm
             | Kind::Session
             | Kind::NodeFence
@@ -912,6 +913,7 @@ mod tests {
             Kind::User
                 | Kind::ApiToken
                 | Kind::JoinToken
+                | Kind::CaRequest
                 | Kind::Realm
                 | Kind::Session
                 | Kind::NodeFence

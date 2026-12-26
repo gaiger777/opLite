@@ -70,7 +70,7 @@ running() { [ -f "$W/$1.pid" ] && kill -0 "$(cat "$W/$1.pid")" 2>/dev/null; }
 save_journal() {
 	read_disk "$1" &&
 		journalctl -D "$W/mnt/var/log/journal" -u orbivisor-firstboot -u orbivisord --no-pager |
-		sed 's/oplj_[A-Za-z0-9_-]*/oplj_***/g' >"$W/$1-journal.log"
+		sed 's/\(opl[jk]_\)[A-Za-z0-9_-]*/\1***/g' >"$W/$1-journal.log"
 }
 
 cleanup() {
@@ -185,7 +185,7 @@ check_clean() {
 	[ ! -e "$W/mnt/var/lib/orbivisor-firstboot" ] || die "$1: 첫 부팅 답이 남았다"
 	[ ! -e "$W/mnt/etc/systemd/system/orbivisor-firstboot.service" ] || die "$1: 첫 부팅 유닛이 남았다"
 	grep -q 'done firstboot' "$W/mnt/root/orbivisor-setup.log" || die "$1: 설치 로그에 firstboot 단계가 없다"
-	if grep -rl 'token=oplj_' "$W/mnt/var/log" "$W/mnt/var/lib/cdebconf" "$W/mnt/root/orbivisor-setup.log" "$W/mnt/etc" 2>/dev/null; then
+	if grep -rl 'token=opl[jk]_' "$W/mnt/var/log" "$W/mnt/var/lib/cdebconf" "$W/mnt/root/orbivisor-setup.log" "$W/mnt/etc" 2>/dev/null; then
 		die "$1: 로그나 설정에 합류 토큰이 남았다"
 	fi
 }

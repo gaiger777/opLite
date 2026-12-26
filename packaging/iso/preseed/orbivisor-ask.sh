@@ -25,7 +25,7 @@ valid_join_url() {
 "*) return 1 ;;
 	esac
 	printf '%s\n' "$1" |
-		grep -Eq '^opl-join://[][A-Za-z0-9.:-]+:[0-9]+[?]token=oplj_[A-Za-z0-9_-]+&ca=sha256:[0-9a-f]{64}$'
+		grep -Eq '^opl-join://[][A-Za-z0-9.:-]+:[0-9]+[?]token=opl[jk]_[A-Za-z0-9_-]+&ca=sha256:[0-9a-f]{64}(&v=2)?$'
 }
 
 # save <파일> <값>

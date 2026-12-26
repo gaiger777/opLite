@@ -45,6 +45,15 @@ async fn three_node_export() -> (
     c.create(&info).await.unwrap();
     let v = volume("disk-kept");
     c.create(&v).await.unwrap();
+    let token: orbivisor_types::cluster::JoinToken = Resource::new(
+        "token",
+        orbivisor_types::cluster::JoinTokenSpec {
+            secret_hash: "TOKEN-HASH".into(),
+            expires_at: 1,
+            signed: None,
+        },
+    );
+    c.create(&token).await.unwrap();
     let (meta, data) = c.export_state().unwrap();
     (tc, data, meta, v.spec)
 }
@@ -53,6 +62,8 @@ async fn three_node_export() -> (
 async fn restored_store_opens_as_single_member_leader() {
     let (_tc, data, meta, spec) = three_node_export().await;
     assert_eq!(meta.last_membership.membership().voter_ids().count(), 3);
+    // 합류 토큰은 백업에 넣지 않는다(계획 171 — 감싼 노드 키가 들어 있다).
+    assert!(!String::from_utf8_lossy(&data).contains("TOKEN-HASH"));
     let me = node(7);
     let dir = tempfile::TempDir::new().unwrap();
     let path = dir.path().join(DB_FILE);

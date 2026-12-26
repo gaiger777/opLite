@@ -3,7 +3,9 @@
 //! 노드는 자기 키를 직접 만들고 CSR만 보낸다. CA를 가진 노드는 CSR에서 공개키만 쓰고, 이름과 용도와
 //! 기간은 스스로 정해 서명한다(CSR이 CA 권한을 요청해도 따르지 않는다). 노드 인증서의 CN은 노드 id다.
 
+pub mod bundle;
 pub mod lock;
+pub mod request;
 
 use std::fmt;
 use std::io::Write;
@@ -42,6 +44,11 @@ pub const PKI_DIR: &str = "pki";
 const CA_FILE: &str = "ca.crt";
 const CERT_FILE: &str = "node.crt";
 const KEY_FILE: &str = "node.key";
+/// API 인증서와 키를 함께 두는 파일(짝이 어긋나지 않게 하나로)
+const API_FILE: &str = "api.pem";
+/// 합류 묶음이 알려 준 클러스터 태그
+const TAG_FILE: &str = "cluster-tag";
+const KEY_BEGIN: &str = "-----BEGIN PRIVATE KEY-----";
 
 #[derive(Debug, thiserror::Error)]
 pub enum PkiError {
@@ -328,6 +335,50 @@ pub fn node_id_of(cert_der: &[u8]) -> Option<Uuid> {
     Uuid::try_parse(cn.as_str().ok()?).ok()
 }
 
+/// `cert_pem`이 `ca_pem`의 CA가 노드 `node`에게 낸 노드 인증서인지(서명과 CN. 기간은 보지 않는다)
+pub fn signed_node_cert(ca_pem: &str, cert_pem: &str, node: Uuid) -> bool {
+    signed_as(ca_pem, cert_pem, |der| node_id_of(der) == Some(node))
+}
+
+/// `cert_pem`이 `ca_pem`의 CA가 낸 API 인증서인지
+pub(crate) fn signed_api_cert(ca_pem: &str, cert_pem: &str) -> bool {
+    signed_as(ca_pem, cert_pem, |der| {
+        x509_parser::parse_x509_certificate(der).is_ok_and(|(_, cert)| {
+            let mut names = cert.subject().iter_common_name();
+            names.next().and_then(|cn| cn.as_str().ok()) == Some(API_CERT_CN)
+        })
+    })
+}
+
+fn signed_as(ca_pem: &str, cert_pem: &str, subject: impl Fn(&[u8]) -> bool) -> bool {
+    let signed = || -> Option<bool> {
+        let (der, ca_der) = (first_cert(cert_pem).ok()?, first_cert(ca_pem).ok()?);
+        let (_, cert) = x509_parser::parse_x509_certificate(&der).ok()?;
+        let (_, ca) = x509_parser::parse_x509_certificate(&ca_der).ok()?;
+        Some(
+            subject(&der)
+                && cert.issuer() == ca.subject()
+                && cert.verify_signature(Some(ca.public_key())).is_ok(),
+        )
+    };
+    signed().unwrap_or(false)
+}
+
+/// 노드 인증서에 넣을 이름: 노드에 닿는 호스트들(겹친 것은 하나로)과 이 노드 자신
+pub fn node_names(hosts: &[&str]) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for host in hosts
+        .iter()
+        .copied()
+        .chain(["localhost", "127.0.0.1", "::1"])
+    {
+        if !names.iter().any(|n| n == host) {
+            names.push(host.to_string());
+        }
+    }
+    names
+}
+
 /// 새 OVN 인증서와 키(PEM): `ca`(OVN CA — 옮기는 동안은 클러스터 CA)가 내고, CN은 노드 id, OU [`OVN_CERT_OU`], 이름은 노드
 /// 인증서와 같다(Orbivisor의 OVSDB 클라이언트가 중앙의 이름을 본다).
 pub fn ovn_cert(
@@ -386,6 +437,77 @@ pub fn ovn_cert_fits(
         )
     };
     fits().unwrap_or(false)
+}
+
+/// `dir`의 파일 `name`을 통째로 바꾼다. 옆 임시 파일에 다 쓴 뒤 이름을 바꾸므로 도중에 죽어도 옛것이나 새것 하나가 남는다.
+fn replace_file(dir: &Path, name: &str, content: &str, mode: u32) -> Result<(), PkiError> {
+    let tmp = dir.join(format!("{name}.tmp"));
+    if tmp.exists() {
+        std::fs::remove_file(&tmp)?;
+    }
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(mode)
+        .open(&tmp)?;
+    file.write_all(content.as_bytes())?;
+    file.sync_all()?;
+    std::fs::rename(&tmp, dir.join(name))?;
+    std::fs::File::open(dir)?.sync_all()?;
+    Ok(())
+}
+
+fn read_optional(path: &Path) -> Result<Option<String>, PkiError> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => Ok(Some(text)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// 합류 묶음이 알려 준 클러스터 태그를 노드 TLS 자료 옆에 둔다.
+pub fn save_tag(dir: &Path, tag: &str) -> Result<(), PkiError> {
+    replace_file(dir, TAG_FILE, tag, 0o644)
+}
+
+/// [`save_tag`]가 둔 태그
+pub fn load_tag(dir: &Path) -> Result<Option<String>, PkiError> {
+    Ok(read_optional(&dir.join(TAG_FILE))?.map(|t| t.trim().to_string()))
+}
+
+/// 내부 CA가 낸 API 인증서와 키. 노드가 CA 키로 스스로 서명할 수 없으므로(계획 171) 디스크에 두고 다시 쓴다.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ApiTls {
+    pub cert_pem: String,
+    pub key_pem: String,
+}
+
+impl fmt::Debug for ApiTls {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ApiTls").finish_non_exhaustive()
+    }
+}
+
+impl ApiTls {
+    /// 노드 TLS 자료의 디렉터리 `dir`에서 읽는다. 없거나 인증서와 키가 짝이 아니면 `None`이다.
+    pub fn load(dir: &Path) -> Result<Option<Self>, PkiError> {
+        let Some(text) = read_optional(&dir.join(API_FILE))? else {
+            return Ok(None);
+        };
+        let Some(at) = text.find(KEY_BEGIN) else {
+            return Ok(None);
+        };
+        let (cert, key) = text.split_at(at);
+        Ok((key_matches(cert, key) == Some(true)).then(|| Self {
+            cert_pem: cert.to_string(),
+            key_pem: key.to_string(),
+        }))
+    }
+
+    pub fn save(&self, dir: &Path) -> Result<(), PkiError> {
+        let text = zeroize::Zeroizing::new(format!("{}\n{}", self.cert_pem.trim(), self.key_pem));
+        replace_file(dir, API_FILE, &text, 0o600)
+    }
 }
 
 /// 노드가 디스크에 두는 TLS 자료: 클러스터 CA 인증서, 자기 인증서와 키
@@ -454,20 +576,7 @@ impl NodeTls {
     /// `dir`(이미 저장한 노드 TLS 자료)의 노드 인증서만 `cert_pem`으로 바꾼다. 옆 임시 파일에 다 쓴 뒤 이름을
     /// 바꾸므로 도중에 죽어도 옛 인증서나 새 인증서 하나가 남는다.
     pub fn save_cert(dir: &Path, cert_pem: &str) -> Result<(), PkiError> {
-        let tmp = dir.join(format!("{CERT_FILE}.tmp"));
-        if tmp.exists() {
-            std::fs::remove_file(&tmp)?;
-        }
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o644)
-            .open(&tmp)?;
-        file.write_all(cert_pem.as_bytes())?;
-        file.sync_all()?;
-        std::fs::rename(&tmp, dir.join(CERT_FILE))?;
-        std::fs::File::open(dir)?.sync_all()?;
-        Ok(())
+        replace_file(dir, CERT_FILE, cert_pem, 0o644)
     }
 }
 
@@ -787,6 +896,41 @@ mod tests {
         assert_eq!(back.key_pem, tls.key_pem);
         assert_eq!(back.ca_pem, tls.ca_pem);
         assert!(!pki.join(format!("{CERT_FILE}.tmp")).exists());
+    }
+
+    /// API 인증서와 태그는 노드 TLS 자료 옆에 남고, 짝이 아닌 것은 쓰지 않는다.
+    #[test]
+    fn the_api_certificate_and_tag_are_kept_beside_the_node_certificate() {
+        let dir = tempfile::TempDir::new().unwrap();
+        assert_eq!(ApiTls::load(dir.path()).unwrap(), None);
+        assert_eq!(load_tag(dir.path()).unwrap(), None);
+        let ca = ClusterCa::generate("c").unwrap();
+        let make = || {
+            let (key_pem, csr) = node_key_and_csr().unwrap();
+            let cert_pem = ca.sign_api(&csr, &["h".into()]).unwrap();
+            ApiTls { cert_pem, key_pem }
+        };
+        let api = make();
+        api.save(dir.path()).unwrap();
+        let back = ApiTls::load(dir.path()).unwrap().unwrap();
+        assert_eq!(back.cert_pem.trim(), api.cert_pem.trim());
+        assert_eq!(back.key_pem, api.key_pem);
+        let mode = std::fs::metadata(dir.path().join(API_FILE))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+        let mixed = ApiTls {
+            key_pem: make().key_pem,
+            ..api
+        };
+        mixed.save(dir.path()).unwrap();
+        assert_eq!(ApiTls::load(dir.path()).unwrap(), None);
+        save_tag(dir.path(), "0123456789ab").unwrap();
+        assert_eq!(
+            load_tag(dir.path()).unwrap().as_deref(),
+            Some("0123456789ab")
+        );
     }
 
     #[test]

@@ -370,7 +370,7 @@ async fn run(
     data_format::check_and_record(&config.data_dir)?;
     // 지난 프로세스가 붙인 채 죽은 VIP는 리스를 받기 전에 쥐면 안 되므로 지금 설정과 관계없이 뗀다.
     release_vips(&config.data_dir).await;
-    let node = bootstrap::node_id(&config.data_dir)?;
+    let mut node = bootstrap::node_id(&config.data_dir)?;
     let status = Arc::new(Mutex::new(Status {
         node,
         name: config.name.clone(),
@@ -417,7 +417,11 @@ async fn run(
                             req = control.recv() => req,
                         };
                         let Some(req) = req else { return Ok(()) };
-                        if let Some(member) = become_member(&config, node, req, &rt, &probe).await {
+                        let member = become_member(&config, node, req, &rt, &probe).await;
+                        // 미리 서명한 합류 토큰은 노드 id도 정한다(계획 171).
+                        node = bootstrap::node_id(&config.data_dir)?;
+                        status.lock().unwrap().node = node;
+                        if let Some(member) = member {
                             break member;
                         }
                         // 인증서를 저장한 뒤 실패했으면 이미 멤버(learner)다. 멤버로 다시 띄워 승격을 이어 간다.
@@ -523,6 +527,7 @@ async fn become_member(
     rt: &Handles,
     probe: &Arc<dyn RuntimeProbe>,
 ) -> Option<Member> {
+    let mut node = node;
     let (bootstrap, tls, reply, cluster) = match req {
         Request::Leave { reply } | Request::UnlockUser { reply, .. } => {
             let _ = reply.send(Err(ControlError::conflict(
@@ -561,18 +566,26 @@ async fn become_member(
                 let url: JoinUrl = url.parse().map_err(anyhow::Error::msg)?;
                 // 포트가 쓰이고 있으면 조인 토큰을 쓰기 전에 실패한다.
                 check_ports(config)?;
-                join::request(config, node, &url).await
+                let joined = join::request(config, node, &url).await?;
+                if joined.node != node {
+                    bootstrap::set_node_id(&config.data_dir, joined.node)?;
+                }
+                anyhow::Ok(joined)
             };
             match joined.await {
-                Ok(joined) => (
-                    Bootstrap::Join {
-                        via: joined.via,
-                        members: joined.members,
-                    },
-                    joined.tls,
-                    reply,
-                    joined.cluster,
-                ),
+                Ok(joined) => {
+                    node = joined.node;
+                    (
+                        Bootstrap::Join {
+                            via: joined.via,
+                            members: joined.members,
+                            issued: joined.issued,
+                        },
+                        joined.tls,
+                        reply,
+                        joined.cluster,
+                    )
+                }
                 Err(e) => {
                     let _ = reply.send(Err(ControlError::failed(e)));
                     return None;

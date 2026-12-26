@@ -320,6 +320,15 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     ("GET", "/health", Public),
     ("GET", "/cluster/api-endpoints", Root(ClusterRead)),
     ("POST", "/cluster/join-tokens", Root(ClusterAdmin)),
+    ("POST", "/cluster/join-tokens/signed", Root(ClusterAdmin)),
+    ("GET", "/cluster/join-tokens/node-id", Root(ClusterAdmin)),
+    ("GET", "/cluster/ca/lock", Root(ClusterAdmin)),
+    ("GET", "/cluster/ca/requests", Root(ClusterAdmin)),
+    (
+        "POST",
+        "/cluster/ca/requests/{id}/certificate",
+        Root(ClusterAdmin),
+    ),
     ("POST", "/cluster/join", Public),
     // 계획 142: 노드 2대 넘겨받기 — 상태는 읽기, 손으로 올리기는 노드 빼기처럼 관리자만
     ("GET", "/cluster/failover", Root(ClusterRead)),

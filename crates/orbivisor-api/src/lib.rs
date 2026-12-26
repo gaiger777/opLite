@@ -25,6 +25,7 @@ mod backups;
 pub mod balance;
 mod balancer;
 mod bubble;
+pub mod ca_requests;
 mod ceph;
 mod ceph_agent;
 mod ceph_crush;
@@ -509,6 +510,11 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(health::get_health))
         .routes(routes!(cluster::list_api_endpoints))
         .routes(routes!(cluster::create_join_token))
+        .routes(routes!(cluster::create_signed_token))
+        .routes(routes!(cluster::join_node_id))
+        .routes(routes!(cluster::get_ca_lock))
+        .routes(routes!(ca_requests::list_requests))
+        .routes(routes!(ca_requests::answer_request))
         .routes(routes!(cluster::join))
         .routes(routes!(settings::get_settings, settings::patch_settings))
         .routes(routes!(security_baseline::get_security_baseline))

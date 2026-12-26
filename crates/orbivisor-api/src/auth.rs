@@ -85,6 +85,7 @@ impl Authorizer for RoleAuthorizer {
             Kind::User
                 | Kind::ApiToken
                 | Kind::JoinToken
+                | Kind::CaRequest
                 | Kind::Realm
                 | Kind::Session
                 | Kind::NodeFence

@@ -40,16 +40,22 @@ pub fn node_id(data_dir: &Path) -> anyhow::Result<Uuid> {
         Ok(s) => Uuid::try_parse(s.trim()).with_context(|| format!("bad {}", path.display())),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             let id = Uuid::now_v7();
-            // 임시 파일에 쓰고 바꿔 넣어, 도중에 죽어도 반쯤 쓴 id가 남지 않게 한다.
-            let tmp = data_dir.join(NODE_ID_TMP_FILE);
-            let mut file = std::fs::File::create(&tmp)?;
-            writeln!(file, "{id}")?;
-            file.sync_all()?;
-            std::fs::rename(&tmp, &path)?;
+            set_node_id(data_dir, id)?;
             Ok(id)
         }
         Err(e) => Err(e.into()),
     }
+}
+
+/// 노드 id를 `id`로 바꾼다. 아직 클러스터에 속하지 않은 노드만 — 미리 서명한 합류 토큰이 id를 정한다(계획 171).
+pub fn set_node_id(data_dir: &Path, id: Uuid) -> anyhow::Result<()> {
+    // 임시 파일에 쓰고 바꿔 넣어, 도중에 죽어도 반쯤 쓴 id가 남지 않게 한다.
+    let tmp = data_dir.join(NODE_ID_TMP_FILE);
+    let mut file = std::fs::File::create(&tmp)?;
+    writeln!(file, "{id}")?;
+    file.sync_all()?;
+    std::fs::rename(&tmp, data_dir.join(NODE_ID_FILE))?;
+    Ok(())
 }
 
 /// `cluster init`의 SDN(계획 92 §4.2 — 제어 소켓 응답의 `sdn`): 켰는지, 못 켰으면 그 까닭

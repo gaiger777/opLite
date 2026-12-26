@@ -31,6 +31,7 @@ use crate::ceph::{
     CephAdminRequest, CephSource, CephStatusReply, CephStatusRequest, NodeDisksReply,
     NodeDisksRequest,
 };
+use crate::certs::{CertDesk, CertSyncReply, CertSyncRequest};
 use crate::exec_log::{ExecLogReply, ExecLogRequest, ExecLogSource};
 use crate::fence::{FenceSource, FenceStatusReply, FenceStatusRequest};
 use crate::file_restore::{
@@ -91,6 +92,8 @@ pub struct PeerService {
     alerts: Option<Arc<dyn AlertsSource>>,
     metrics: Option<Arc<dyn MetricsSource>>,
     fence: Option<Arc<dyn FenceSource>>,
+    /// 인증서 서명 요청을 받는 처리(계획 171). 없으면 `unimplemented`로 거부한다(옛 노드·위트니스와 같다).
+    certs: Option<Arc<dyn CertDesk>>,
     placement: Option<Arc<dyn PlacementSource>>,
     ceph: Option<Arc<dyn CephSource>>,
     /// 이 노드 토폴로지의 지금 값(계획 64). 없으면 `unimplemented`로 거부한다(옛 노드·macOS·위트니스와 같다).
@@ -142,6 +145,7 @@ impl PeerService {
             alerts: None,
             metrics: None,
             fence: None,
+            certs: None,
             placement: None,
             ceph: None,
             topology: None,
@@ -281,6 +285,12 @@ impl PeerService {
     /// 같다).
     pub fn with_fence(mut self, source: Arc<dyn FenceSource>) -> Self {
         self.fence = Some(source);
+        self
+    }
+
+    /// 인증서 서명 요청을 받는다.
+    pub fn with_certs(mut self, desk: Arc<dyn CertDesk>) -> Self {
+        self.certs = Some(desk);
         self
     }
 
@@ -735,6 +745,23 @@ impl Peer for PeerService {
             .await?
             .map_err(Status::failed_precondition)?;
         Ok(Response::new(FenceStatusReply { methods }))
+    }
+
+    async fn sync_certs(
+        &self,
+        req: Request<CertSyncRequest>,
+    ) -> Result<Response<CertSyncReply>, Status> {
+        let node = self.authorize(&req)?;
+        let desk = self
+            .certs
+            .clone()
+            .ok_or_else(|| Status::unimplemented("this node does not take certificate requests"))?;
+        let wants = req.into_inner().wants;
+        let certs = self
+            .offload(async move { desk.sync(node.0, wants).await })
+            .await?
+            .map_err(Status::failed_precondition)?;
+        Ok(Response::new(CertSyncReply { certs }))
     }
 
     async fn read_placement(

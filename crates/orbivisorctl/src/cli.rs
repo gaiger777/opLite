@@ -541,11 +541,14 @@ enum ClusterCmd {
     Ca,
     /// 앞단(로드 밸런서)이 부를 API 노드(`api` 역할)의 이름·주소·zone. `-o haproxy`면 HAProxy `server` 줄
     ApiEndpoints,
-    /// 새 노드를 더할 조인 URL을 만든다. 한 번만 쓸 수 있다.
+    /// 새 노드를 더할 조인 URL을 만든다. 한 번만 쓸 수 있다. CA 키를 잠근 클러스터에서는 새 노드의 `--name`·`--address`와 복구
+    /// 코드가 필요하고, 인증서는 이 명령을 돌리는 컴퓨터에서 만든다.
     JoinToken {
         /// 유효 시간(초)
         #[arg(long, default_value_t = 3600)]
         ttl: u64,
+        #[command(flatten)]
+        node: crate::ca::NewNodeArgs,
     },
     /// 죽은 노드를 클러스터에서 뺀다. 되돌릴 수 없다.
     RemoveNode {
@@ -11037,7 +11040,11 @@ async fn cluster(
                 })?;
             }
         }
-        ClusterCmd::JoinToken { ttl } => {
+        ClusterCmd::JoinToken { ttl, node } if node.name.is_some() => {
+            let url = crate::ca::signed_join_url(client, &node, ttl, || node.code.read()).await?;
+            writeln!(out, "{}", *url)?;
+        }
+        ClusterCmd::JoinToken { ttl, .. } => {
             let created = client
                 .post("/cluster/join-tokens", &json!({ "ttl_secs": ttl }))
                 .await?;
