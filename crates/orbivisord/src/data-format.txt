@@ -532,3 +532,5 @@
 1 1a21b9981a1c36c73f92add4de8380826ff032e005c3e963d175bb0283ab15e6
 # 계획 171: NodeStatus ca(옛 판은 모르는 칸을 버림), RemoteSpec next_ca_fingerprint·cluster_identity·JoinTokenSpec signed·종류 CaRequest와 스키마에 없는 ClusterSpec의 새 칸(위트니스까지 모든 노드가 기능 ca-lock을 알 때만 씀) → 같은 번호
 1 0f379e52a125e9a5cde5f89bedad00524573b51c23665c891184cf7cc1d512d1
+# 계획 172: NodeCrypto tpm_keks·StateBackupStatus secret_keys(옛 판은 모르는 칸을 버림), 경보 조건 node_secrets_locked와 스키마에 없는 ClusterSpec secrets·잠근 값(위트니스까지 모든 노드가 기능 sealed-secrets를 알 때만 씀) → 같은 번호
+1 8240cd824354f1e7534272eedc4d8404b8ada4ccc1f24bf3730b504d11c7d90d

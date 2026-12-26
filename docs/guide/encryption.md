@@ -32,9 +32,9 @@ orbivisorctl key-provider list                      # NAME KIND DEFAULT KEK READ
   Raft DB 사본. 볼륨 파일·장치에는 LUKS 암호문만 있고, 디스크 키(DEK)는 감싼 꼴로만 Raft에 있다.
 - **막지 않는다**: 켜진 노드의 root(QEMU 메모리에 풀린 키가 있다 — 기밀 VM은 보안 로드맵 6번), 게스트 안의 공격, 웹·API의
   권한을 가진 사람(평문 OVF 내보내기는 `vm.export` 권한으로 된다 — 감사 로그에 "plaintext export of encrypted VM").
-- **내장 공급자의 한계**: 내장 공급자의 KEK는 각 노드의 `{data_dir}/keys/<kek_id>.key`(0600 root)에 있다. 노드 디스크 **하나를
-  통째로** 가져가면 KEK와 감싼 DEK(Raft DB)가 함께 있어 풀 수 있다. 그래서 내장 공급자는 "공유 스토리지·백업·떨어진 디스크"를
-  지킨다. 노드 디스크까지 지키려면 KMIP 공급자(KEK는 노드 메모리에만)를 쓴다. KEK를 TPM에 봉인하기는 보안 로드맵 5번(호스트 신뢰).
+- **내장 공급자의 한계**: 내장 공급자의 KEK는 각 노드의 `{data_dir}/keys/<kek_id>.key`(0600 root)에 있다. TPM 2.0이 있는 노드는 이 파일을
+  [TPM으로 봉인](cluster.md#tpm-봉인)한다(다른 노드도 그 KEK를 가졌을 때). TPM이 없는 노드의 디스크 **하나를 통째로** 가져가면 KEK와 감싼
+  DEK(Raft DB)가 함께 있어 풀 수 있다. 그런 노드까지 지키려면 KMIP 공급자(KEK는 노드 메모리에만)를 쓴다.
 - ISO·도구 CD는 평문이다(읽기 전용 매체). 노드 OS·Raft DB 자체는 암호화하지 않는다.
 
 ## 키 계층

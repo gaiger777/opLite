@@ -39,8 +39,8 @@ use orbivisor_types::node::{
     LICENSE_KEYS, LIVE_NIC_IP, LOCKDOWN, LOGIN_POLICY, METRICS_STREAM, MIGRATE_MACHINE_PIN,
     NETWORK_ZONES, NIC_ALLOWED_ADDRESSES, NIC_MULTIQUEUE, NODE_LOGS, OVN_CA, PDU_FENCE, PDU_POWER,
     POOL_IMPORT_FILES, POWER_METRICS, RECOVERY_CHECK, RESTORE_RUNNING_ON, ROUTER_POLICIES,
-    RULE_BUILDER, SDN_BUILTIN, SECURITY_ADVISORIES, SHARED_DISKS, SINGLE_VOTER, SPACES_ONLY,
-    STATE_BACKUP, UPDATE_BUNDLES, USAGE_ENERGY, VM_BATCH, VM_SERIAL_LOG, VOLUME_WIPE,
+    RULE_BUILDER, SDN_BUILTIN, SEALED_SECRETS, SECURITY_ADVISORIES, SHARED_DISKS, SINGLE_VOTER,
+    SPACES_ONLY, STATE_BACKUP, UPDATE_BUNDLES, USAGE_ENERGY, VM_BATCH, VM_SERIAL_LOG, VOLUME_WIPE,
 };
 use serde_json::Value;
 
@@ -169,6 +169,8 @@ const MIXED_CHECKED: &[&str] = &[
     LB_AUTOSCALE,
     // 계획 171: CA 교체가 섞인 판에서 409
     CA_LOCK,
+    // 계획 172: 저장된 비밀 잠그기 켜기가 섞인 판에서 409(옛 노드는 잠근 값을 비밀번호로 쓴다)
+    SEALED_SECRETS,
 ];
 
 /// 저장소 개발 키로 서명한 노드 기준 `opl2` 키(1년)
@@ -726,6 +728,7 @@ async fn rolling_upgrade_from_the_previous_build() {
     let power_is_new = new.contains(&POWER_METRICS);
     let dpm_is_new = new.contains(&DPM);
     let ca_lock_is_new = new.contains(&CA_LOCK);
+    let sealed_secrets_is_new = new.contains(&SEALED_SECRETS);
     let usage_energy_is_new = new.contains(&USAGE_ENERGY);
     let gpu_is_new = new.contains(&GPU);
     let deploy_gpus_is_new = new.contains(&DEPLOY_GPUS);
@@ -939,6 +942,14 @@ async fn rolling_upgrade_from_the_previous_build() {
                 err.to_string().ends_with("(cluster_upgrading)"),
                 "{step}: {err}"
             );
+        }
+        if i + 1 < nodes.len() && sealed_secrets_is_new {
+            // 섞인 판: 저장된 비밀을 잠그지 않는다(계획 172).
+            let err = nodes[i]
+                .ctl(&["cluster", "secrets", "seal", "--yes"])
+                .await
+                .unwrap_err();
+            assert!(err.to_string().ends_with("(cluster_upgrading)"), "{err:#}");
         }
         if i + 1 < nodes.len() && ca_lock_is_new {
             // 섞인 판: 옛 노드는 클러스터 정보의 새 칸을 풀지 못하므로 새 노드가 CA 교체를 409 `cluster_upgrading`으로

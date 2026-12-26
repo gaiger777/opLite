@@ -731,6 +731,10 @@ BMC·명령은 리더가 `PowerFence::on` 뒤 끝난 기록 Task). 대기 노드
   만든다(`crates/orbivisor-peer/src/pki.rs:23,59-81`, `crates/orbivisord/src/main.rs:423-438`). **CA 개인 키는 파일이 아니라 Raft의
   `ClusterSpec`에 있다.** 새 클러스터와 CA를 교체한 클러스터는 복구 코드로 잠근 `ca_key_locked`만 갖고, 서명은 관리자의 CLI·브라우저가
   한다(계획 171). 옛 판에서 만들고 아직 교체하지 않은 클러스터는 평문 `ca_key_pem`을 가져 어느 멤버든 합류하는 노드의 CSR에 서명한다.
+- **저장된 비밀(계획 172).** 비밀 칸(`orbivisor-types/src/sealed.rs`의 표)은 `Cluster`의 타입 있는 쓰기가 잠그고 타입 있는 읽기가 푼다. 로그·상태
+  머신·스냅숏·watch·`get_raw`에는 `oplsec1:<키 id>:<base64>`(AES-256-GCM, AAD는 종류·id·칸)만 있다. 키는 KEK 고리(`{data_dir}/keys`,
+  `orbivisor-api/src/key_ring.rs`)에 있고 `KekFetch`로 위트니스 아닌 멤버끼리 나눈다. `ClusterSpec.secrets`가 지금·다음·물러난 키의 id를
+  가리키고, 켜기와 교체는 리더의 되풀이(`stored_secrets.rs`)가 이어 간다.
 - **노드 인증서.** CN = 노드 UUID, EKU serverAuth + clientAuth, keyEncipherment(QEMU/GnuTLS가 필요), 824일
   (`pki.rs:24-26,84-139`). 만료가 가깝거나 설정의 주소가 바뀌어 SAN이 모자라면, CA 키를 잠근 클러스터에서는
   서명 요청을 올려 관리자가 서명하고(`cert_keeper.rs`), 잠그지 않은 클러스터에서는 시작할 때 SAN만 같은 키로 다시 서명한다.

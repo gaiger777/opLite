@@ -247,6 +247,6 @@
 - [계획 169: 호스트 신뢰 강화 2단계 — RPM과 실행 파일 서명](superpowers/plans/2026-12-26-plan169-rpm-signing.md) — [보안](guide/security.md#rpm과-실행-파일-서명)
 - [계획 170: 호스트 신뢰 강화 3단계 — 실행 파일 감시(경보만)](superpowers/plans/2026-12-26-plan170-ima-watch.md) — [보안](guide/security.md#실행-파일-감시)
 - [계획 171: 클러스터 CA 개인 키를 복구 코드로 잠그기·CA 교체](superpowers/plans/2026-12-26-plan171-ca-key.md) — [설계](superpowers/specs/2026-12-26-plan171-ca-key-design.md), [클러스터](guide/cluster.md#클러스터-ca와-복구-코드)
-- [계획 172: 저장된 비밀을 클러스터 상태 밖의 키로 잠그기](superpowers/plans/2026-12-26-plan172-stored-secrets.md) — [설계](superpowers/specs/2026-12-26-plan172-stored-secrets-design.md)
+- [계획 172: 저장된 비밀을 클러스터 상태 밖의 키로 잠그기](superpowers/plans/2026-12-26-plan172-stored-secrets.md) — [설계](superpowers/specs/2026-12-26-plan172-stored-secrets-design.md), [클러스터](guide/cluster.md#저장된-비밀-잠그기)
 - [계획 171 검토: 구성원이 넘기는 쓰기를 종류별로 제한하기(구현하지 않음)](superpowers/specs/2026-12-26-plan171-member-writes-review.md)
 - [화면 고도화 1: 화면 오류 다시 보기·인프라 지도 고도화(상태·장애 꼬리표, VM 많은 노드)](superpowers/plans/2026-12-04-infra-map-upgrade.md)
