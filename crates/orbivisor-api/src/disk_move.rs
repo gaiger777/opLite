@@ -10,8 +10,8 @@ use orbivisor_types::node::{DISK_MOVE, ENCRYPTED_DISK_MOVE, Node, NodeSpec};
 use orbivisor_types::resource::Resource;
 use orbivisor_types::runtime::ImageFormat;
 use orbivisor_types::storage::{
-    StoragePool, StoragePoolSpec, Volume, VolumePhase, VolumeSnapshotSpec, VolumeSpec, is_shared,
-    pool_formats, pool_state_on, pool_usable_on,
+    StoragePool, StoragePoolSpec, Volume, VolumeContent, VolumePhase, VolumeSnapshotSpec,
+    VolumeSpec, is_shared, pool_formats, pool_state_on, pool_usable_on,
 };
 use orbivisor_types::task::{
     CANCEL_LABEL, CANCEL_REQUESTED, Task, TaskOp, TaskSpec, TaskState, TaskStatus,
@@ -208,7 +208,8 @@ pub(crate) fn plan_move(
     let vm = using.first().copied();
     let live = using.iter().any(|vm| vm_live(vm));
     let mut problems = Vec::new();
-    let to_format = if volume.spec.shared {
+    // 공유 볼륨과 컨테이너 루트는 raw만 된다.
+    let to_format = if volume.spec.shared || volume.spec.content == VolumeContent::Rootfs {
         ImageFormat::Raw
     } else {
         move_format(volume.spec.format, &to, qcow2_ok)
@@ -251,8 +252,16 @@ pub(crate) fn plan_move(
             volume.name, to.name
         )));
     }
-    if !volume.spec.content.is_disk() {
+    if volume.spec.content == VolumeContent::Iso {
         problems.push(ApiError::bad_request("ISO volumes cannot be moved"));
+    }
+    // 켜진 컨테이너의 루트는 노드 커널이 마운트하고 있다(계획 175).
+    if volume.spec.content == VolumeContent::Rootfs
+        && let Some(vm) = using.iter().find(|vm| vm_live(vm))
+    {
+        problems.extend(
+            crate::containers::refuse(vm, "moving its volume while it runs; stop it first").err(),
+        );
     }
     if volume.status.phase != VolumePhase::Ready {
         problems.push(ApiError::conflict(

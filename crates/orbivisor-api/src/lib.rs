@@ -36,6 +36,7 @@ pub mod cert_keeper;
 pub mod cluster;
 pub mod cluster_upgrades;
 mod console;
+mod containers;
 mod cpu;
 mod cpu_baseline;
 mod dashboard;

@@ -181,6 +181,7 @@ pub async fn reset_firmware(
     // 검사와 Task·스펙 쓰기 사이에 켜기·고치기가 끼지 않게 한다(켜기는 끝나지 않은 초기화 Task를 본다).
     let _lock = state.vm_lock.lock().await;
     let vm = lookup::<VmSpec>(&state.cluster, &key)?;
+    crate::containers::refuse(&vm, "a firmware reset")?;
     if !is_stopped(&vm) {
         return Err(ApiError::conflict(
             "vm_running",

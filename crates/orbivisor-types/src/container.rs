@@ -4,6 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::cpu::CpuModel;
+use crate::task::TaskOp;
 use crate::vm::VmSpec;
 
 /// 컨테이너 설정. 만든 뒤에는 더하거나 뺄 수 없다.
@@ -72,6 +73,115 @@ impl VmSpec {
         .filter(|(_, ok)| !ok)
         .map(|(name, _)| name)
         .collect()
+    }
+}
+
+/// 컨테이너에도 되는 작업인지. 새 작업을 더하면 여기서 정하기 전에는 컴파일되지 않는다. 켜진 채로만 안 되는 것(볼륨 옮기기)은 참이고
+/// 부르는 쪽이 본다.
+pub fn container_allows(op: &TaskOp) -> bool {
+    match op {
+        // QEMU나 게스트 에이전트, 펌웨어가 있어야 하는 것
+        TaskOp::VmMigrate { .. }
+        | TaskOp::VmReplicate { .. }
+        | TaskOp::BackupLiveRestore { .. }
+        | TaskOp::BackupApiSession { .. }
+        | TaskOp::FileRestoreToGuest { .. }
+        | TaskOp::VmTemplateTools
+        | TaskOp::VmGuestAgentUpdate
+        | TaskOp::VmFirmwareReset { .. }
+        | TaskOp::VmEncrypt { .. }
+        | TaskOp::VmDecrypt
+        // 루트를 클러스터 밖으로 내거나 밖에서 받는 것
+        | TaskOp::VmExport { .. }
+        | TaskOp::VmFleetMigrate { .. }
+        | TaskOp::VmFleetMove { .. } => false,
+        TaskOp::VmStart
+        | TaskOp::VmStop
+        | TaskOp::VmForceStop
+        | TaskOp::VmReboot
+        | TaskOp::VmHotplug
+        | TaskOp::VmHaRecover { .. }
+        | TaskOp::VmMoveCold { .. }
+        | TaskOp::VmClone { .. }
+        | TaskOp::VmUntemplate
+        | TaskOp::VmBackup { .. }
+        | TaskOp::BackupRestore { .. }
+        | TaskOp::SnapshotCreate { .. }
+        | TaskOp::SnapshotRevert { .. }
+        | TaskOp::SnapshotDelete { .. }
+        | TaskOp::NetworkMigrate { .. }
+        | TaskOp::VolumeResize { .. }
+        | TaskOp::VolumeMove { .. } => true,
+        // VM이 대상이 아닌 것
+        TaskOp::VolumeCreate
+        | TaskOp::VolumeImport { .. }
+        | TaskOp::VolumeImportPoolFile { .. }
+        | TaskOp::VolumeDownload { .. }
+        | TaskOp::VolumeDelete
+        | TaskOp::VolumeFlatten
+        | TaskOp::BackupDelete
+        | TaskOp::BackupReplicate { .. }
+        | TaskOp::VmImport { .. }
+        | TaskOp::VmImportDelete
+        | TaskOp::NodeUpdateCheck
+        | TaskOp::NodeUpgrade
+        | TaskOp::NodeUpdatePrepare { .. }
+        | TaskOp::NodePackageInstall { .. }
+        | TaskOp::NodeRestart { .. }
+        | TaskOp::NodeCpuProbe
+        | TaskOp::NodeDrain
+        | TaskOp::NodePowerOff { .. }
+        | TaskOp::NodeLeaseLost { .. }
+        | TaskOp::NodeStandby
+        | TaskOp::NodeWake { .. }
+        | TaskOp::HaCheck { .. }
+        | TaskOp::HaCheckObserve { .. }
+        | TaskOp::BondDegraded { .. }
+        | TaskOp::CephInit
+        | TaskOp::CephMonAdd
+        | TaskOp::CephMgrAdd
+        | TaskOp::CephOsdAdd { .. }
+        | TaskOp::CephPoolCreate { .. }
+        | TaskOp::CephClientInstall
+        | TaskOp::CephOsdRemove { .. }
+        | TaskOp::CephOsdReplace { .. }
+        | TaskOp::CephMonRemove
+        | TaskOp::CephMgrRemove
+        | TaskOp::CephRollingRestart { .. }
+        | TaskOp::CephNodeRestart { .. }
+        | TaskOp::CephPoolChange { .. }
+        | TaskOp::CephCrushSync { .. }
+        | TaskOp::CephKeyRotate { .. }
+        | TaskOp::CephKeyRevoke { .. }
+        | TaskOp::CpuBaseline { .. }
+        | TaskOp::SdnInit { .. }
+        | TaskOp::SdnCentralAdd
+        | TaskOp::SdnCentralRemove
+        | TaskOp::SdnCentralKick { .. }
+        | TaskOp::SdnChassisInstall
+        | TaskOp::SdnLockdown { .. }
+        | TaskOp::BackupStoreInit
+        | TaskOp::BackupStoreGc
+        | TaskOp::BackupStoreVerify { .. }
+        | TaskOp::BackupStoreScan
+        | TaskOp::BackupStoreRecover { .. }
+        | TaskOp::BackupConvert { .. }
+        | TaskOp::BackupCopy { .. }
+        | TaskOp::FileRestoreSession { .. }
+        | TaskOp::VmwareSync { .. }
+        | TaskOp::VmwareCutover
+        | TaskOp::VmwareRevert
+        | TaskOp::VmwareCleanup { .. }
+        | TaskOp::VmExportDelete
+        | TaskOp::Apply { .. }
+        | TaskOp::AcmeOrder { .. }
+        | TaskOp::VolumeSnapshot
+        | TaskOp::VolumeSnapshotDelete
+        | TaskOp::VolumeCopy { .. }
+        | TaskOp::FlowSuggest
+        | TaskOp::FlowSuggestionApply
+        | TaskOp::VmBatchCreate { .. }
+        | TaskOp::StateBackup => true,
     }
 }
 

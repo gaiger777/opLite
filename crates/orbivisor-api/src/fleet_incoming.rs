@@ -302,6 +302,13 @@ async fn plan(
             "every disk of the VM must be listed in disks",
         ));
     }
+    // 컨테이너의 루트는 이 클러스터가 만든 것이어야 한다(계획 175 §7).
+    if req.vm.spec.container.is_some() {
+        return Err(ApiError::conflict(
+            "container_unsupported",
+            "containers cannot be moved between clusters",
+        ));
+    }
     // 진행 중 예약 상한(설계 §13)
     let (_, vms) = cluster.list::<VmSpec>()?;
     if vms.iter().filter(|v| v.status.incoming.is_some()).count() >= fm::MAX_INCOMING {

@@ -947,7 +947,13 @@ pub(crate) async fn start_restore(
             orbivisor_types::numa::uses_host_resources(&backup.spec.vm_spec),
             folder,
         )?;
+        let new = VmSpec {
+            folder,
+            ..remapped.clone()
+        };
+        crate::containers::check_privilege(&state, principal, &new, None)?;
     }
+    crate::containers::require_containers(&state.cluster, &remapped)?;
     // 계획 64 칸은 모든 노드가 `numa`를 알아야 한다.
     crate::numa::require_numa_feature(&state.cluster, &backup.spec.vm_spec)?;
     if let Some(principal) = principal {

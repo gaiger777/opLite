@@ -429,6 +429,7 @@ pub(crate) fn prepare_with(
     if spec.confidential.is_some() {
         require_feature(&state.cluster, orbivisor_types::node::CONFIDENTIAL_VM)?;
     }
+    crate::containers::require_containers(&state.cluster, spec)?;
     // `host`·`max` 밖의 CPU 모델과 플래그는 옛 노드가 풀지 못한다(계획 63, 검증보다 먼저).
     crate::cpu::require_cpu_feature(&state.cluster, &spec.cpu.model, &spec.cpu.flags)?;
     // CPU 정책·vNUMA·hugepages는 옛 노드가 풀지 못한다(계획 64, 검증보다 먼저).
@@ -573,6 +574,7 @@ pub(crate) fn prepare_with(
     if spec.template {
         check_template_spec(&vm.name, spec, &inv)?;
     }
+    crate::containers::check_spec(spec, inv.vms.iter().find(|v| v.id == id))?;
     let mut disks = BTreeSet::new();
     for disk in &spec.disks {
         if !disks.insert(&disk.volume) {
@@ -593,6 +595,7 @@ pub(crate) fn prepare_with(
                 disk.volume
             )));
         }
+        crate::containers::check_volume(spec, volume)?;
         if volume.status.phase != VolumePhase::Ready {
             return Err(ApiError::conflict(
                 "volume_not_ready",
@@ -1902,6 +1905,7 @@ pub async fn create_vm(
     check_attachments(&state, &principal, &req.spec, None)?;
     crate::cpu::check_flag_privilege(&state, &principal, &req.spec.cpu.flags, &[])?;
     crate::numa::check_privilege(&state, &principal, &req.spec, None)?;
+    crate::containers::check_privilege(&state, &principal, &req.spec, None)?;
     crate::quota::precheck_vm(&state.cluster, None, &req.spec)?;
     // 복구 보류(계획 143-3) 중 켜진 채 만들기는 루트 `cluster.admin`만(다른 사용자는 409 `restore_hold`) — 만든 뒤에 적는다.
     let held_start = req.spec.power == PowerState::Running
@@ -2209,6 +2213,7 @@ pub async fn update_vm(
             &current.spec.cpu.flags,
         )?;
         crate::numa::check_privilege(&state, &principal, &req.spec, Some(current))?;
+        crate::containers::check_privilege(&state, &principal, &req.spec, Some(current))?;
         // 템플릿 표시는 바꾸기·되돌리기 경로(`/vms/{key}/template`)로만 바꾼다. 이 필드를 모르는 옛 클라이언트의
         // PUT이 템플릿을 보통 VM으로 만들지 않게 저장된 값을 둔다.
         let mut spec = req.spec.clone();
@@ -2624,6 +2629,7 @@ pub async fn convert_template(
     let expected = if_match(&headers)?;
     let vm = lookup::<VmSpec>(&state.cluster, &key)?;
     if query.guest_tools {
+        crate::containers::refuse(&vm, "guest tools")?;
         let task = convert_with_tools(&state, &vm, expected).await?;
         audit.detail(format!("vm template {} with guest tools", vm.name));
         return Ok((StatusCode::ACCEPTED, Json(task)).into_response());
@@ -3825,6 +3831,7 @@ pub async fn migrate_vm(
         RuleCheck::Enforce
     };
     let vm = lookup::<VmSpec>(&state.cluster, &key)?;
+    crate::containers::refuse(&vm, "live migration")?;
     let target = match &req.node {
         Some(node) => lookup::<NodeSpec>(&state.cluster, node)?,
         // 자동으로 고른 노드는 규칙을 넘지 않는다 — 넘으려면 노드를 집어 준다.

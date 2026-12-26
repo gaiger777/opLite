@@ -378,6 +378,7 @@ pub async fn fleet_migrate_vm(
 ) -> Result<Response, ApiError> {
     let cluster = &state.cluster;
     let vm = lookup::<VmSpec>(cluster, &key)?;
+    crate::containers::refuse(&vm, "moving to another cluster")?;
     require_feature(cluster, FLEET_MIGRATE)?;
     if req.force_cpu {
         state
@@ -829,6 +830,7 @@ pub async fn fleet_move_vm(
     use axum::response::IntoResponse;
     let cluster = &state.cluster;
     let vm = lookup::<VmSpec>(cluster, &key)?;
+    crate::containers::refuse(&vm, "moving to another cluster")?;
     require_feature(cluster, FLEET_MIGRATE)?;
     if req.force_cpu {
         return Err(ApiError::bad_request(

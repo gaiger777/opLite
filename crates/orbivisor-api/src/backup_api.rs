@@ -430,6 +430,7 @@ pub async fn open_backup_session(
 ) -> Result<(StatusCode, Json<SessionOpened>), ApiError> {
     require_feature(&state.cluster, BACKUP_API)?;
     let vm = lookup::<VmSpec>(&state.cluster, &key)?;
+    crate::containers::refuse(&vm, "backup API sessions")?;
     let lease_s = lease(req.lease_s).map_err(ApiError::bad_request)?;
     crate::snapshots::check_not_busy(&state, &vm)?;
     let disks = crate::backups::vm_disks(&state, &vm)?;

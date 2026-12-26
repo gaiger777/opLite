@@ -1093,6 +1093,15 @@ fn state_not_savable(spec: &VmSpec, vm: &Vm, instead: &str) -> Option<ApiError> 
             ),
         ));
     }
+    if spec.container.is_some() {
+        return Some(ApiError::conflict(
+            "container_unsupported",
+            format!(
+                "{:?} is a container whose memory cannot be saved; {instead}",
+                vm.name
+            ),
+        ));
+    }
     is_confidential(spec, vm).then(|| {
         ApiError::conflict(
             "confidential_state_not_savable",
@@ -1372,6 +1381,7 @@ pub(crate) fn plan_clone(
             orbivisor_types::numa::uses_host_resources(&spec),
             spec.folder,
         )?;
+        crate::containers::check_privilege(state, principal, &spec, None)?;
         state
             .authz
             .require_networks(principal, spec.nics.iter().map(|n| n.network.as_str()))?;

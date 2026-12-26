@@ -284,6 +284,7 @@ pub(crate) fn check_new_volume(
     req: &CreateRequest<VolumeSpec>,
 ) -> Result<(StoragePool, Uuid), ApiError> {
     check_volume_name(&req.name)?;
+    crate::containers::check_new_content(req.spec.content)?;
     if !req.spec.content.is_disk() {
         return Err(ApiError::bad_request(
             "create ISO volumes by uploading or downloading an image",
@@ -585,6 +586,7 @@ pub(crate) fn check_import_target_on(
     node: Uuid,
     not_on_node: impl FnOnce() -> String,
 ) -> Result<(StoragePool, ImageFormat), ApiError> {
+    crate::containers::check_new_content(q.content)?;
     let iso = !q.content.is_disk();
     if iso {
         require_feature(&state.cluster, INSTALL_MEDIA)?;
@@ -903,6 +905,7 @@ pub async fn download_volume(
         require_feature(&state.cluster, TEMPLATES)?;
     }
     check_volume_name(&req.name)?;
+    crate::containers::check_new_content(req.content)?;
     check_http_url("url", &req.url)?;
     let check = DownloadCheck::parse(
         req.sha256.as_deref(),

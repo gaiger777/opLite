@@ -706,6 +706,7 @@ async fn move_one(
                     orbivisor_types::numa::uses_host_resources(spec),
                     spec.folder,
                 )?;
+                crate::containers::check_privilege(state, principal, spec, None)?;
                 crate::quota::precheck_vm(&state.cluster, Some((r.id, &r.spec)), spec)
             })
         }

@@ -196,6 +196,7 @@ pub async fn export_vm(
 ) -> Result<(StatusCode, Json<VmExportStarted>), ApiError> {
     require_feature(&state.cluster, VM_EXPORT)?;
     let vm = lookup::<VmSpec>(&state.cluster, &key)?;
+    crate::containers::refuse(&vm, "export")?;
     let mut spec = VmExportSpec {
         vm: vm.id,
         pool: req.pool.clone(),

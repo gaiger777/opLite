@@ -213,6 +213,7 @@ pub(crate) async fn create_task_with_id(
     node: Uuid,
 ) -> Result<Task, ApiError> {
     check_shared_disks(cluster, &op, target)?;
+    crate::containers::check_op(cluster, &op, target)?;
     // 템플릿 Task와 새 칸은 옛 노드가 풀지 못한다(계획 58). 경로마다 검증 전에 보지만, 빠뜨린 길이 없게 여기서도 본다.
     if op.needs_templates() {
         crate::cluster::require_feature(cluster, orbivisor_types::node::TEMPLATES)?;
@@ -2978,7 +2979,7 @@ async fn sweep_orphans(ctx: &Ctx, revision: u64, tasks: &[Task]) -> Vec<Uuid> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use orbivisor_types::node::{FEATURES, Node, NodeSpec, NodeStatus};
 
@@ -3075,7 +3076,7 @@ mod tests {
     }
 
     /// 노드 하나짜리 클러스터
-    async fn one_node_cluster(dir: &std::path::Path) -> Cluster {
+    pub(crate) async fn one_node_cluster(dir: &std::path::Path) -> Cluster {
         use orbivisor_cluster::ClusterConfig;
         use orbivisor_cluster::memnet::MemRouter;
         use orbivisor_cluster::types::{NodeId, OrbNode};

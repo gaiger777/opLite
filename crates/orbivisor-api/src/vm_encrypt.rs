@@ -77,6 +77,7 @@ pub async fn encrypt_vm(
 ) -> Result<(StatusCode, Json<Task>), ApiError> {
     let _lock = state.vm_lock.lock().await;
     let vm = lookup::<VmSpec>(&state.cluster, &key)?;
+    crate::containers::refuse(&vm, "encryption")?;
     check(&state, &vm)?;
     if vm.spec.encryption.is_some() {
         return Err(ApiError::conflict(
