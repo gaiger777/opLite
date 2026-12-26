@@ -10,7 +10,8 @@
 //! - 공급자에게 가는 글(질문·맥락·도구 결과)은 기록에 들어가기 **전에** 가리고, 사용자에게 가는 글(답·진행 요약)은 가명을
 //!   풀어 보낸다. 답의 인용 `[e7]`은 흐름에서 검사해 없는 근거 id를 지운다([`Citations`]).
 //! - OpenAI 호환(로컬 모델, 계획 125-4): 맥락에 "도구부터" 줄을 넣고, 도구 없이 근거 없는 답이면 그 글을 버리고 한 번만
-//!   [`GROUNDING_NUDGE`]를 붙여 다시 부르며, 도구를 부르며 쓴 글은 답에서 버린다.
+//!   [`GROUNDING_NUDGE`]를 붙여 다시 부르며, 도구를 부르며 쓴 글은 답에서 버린다. 마무리 호출의 `tool_choice: none`을
+//!   무시하고 도구를 부르면 그 응답을 버리고 도구 정의 없이 한 번만 다시 부른다.
 
 use crate::ai::Locked;
 use std::sync::Arc;
@@ -922,6 +923,20 @@ pub async fn run(
             });
             nudge = true;
             nudged = true;
+            continue;
+        }
+        // `tool_choice: none`을 무시하는 OpenAI 호환 서버: 부른 도구는 돌리지 않고 기록에도 남기지 않으며, 도구 정의를 비워
+        // 한 번만 다시 부른다(또 부르면 아래에서 오류로 끝난다).
+        if local
+            && response.stop_reason == StopReason::ToolUse
+            && choice == ToolChoice::None
+            && !tools.is_empty()
+        {
+            stream.reset("the model asked for tools after the limit; asking again without them");
+            turn.emit(AiEvent::Usage {
+                usage: response.usage.clone(),
+            });
+            tools.clear();
             continue;
         }
         // OpenAI 호환 모델이 도구를 부르며 쓴 글("I'll check …", 때로 지어낸 값)은 답이 아니다: 화면에서 버리고 기록에도

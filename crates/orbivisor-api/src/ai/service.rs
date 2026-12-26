@@ -23,7 +23,7 @@ use orbivisor_peer::{
 use orbivisor_types::ai::{
     AI_ASSISTANT_NAME, AiAssistantSpec, AiContextRef, AiConversationMeta, AiConversationView,
     AiEvent, AiLimits, AiProposalCounts, AiProposalKind, AiProposalState, AiProposalView,
-    AiSentView, AiSeqEvent, AiWarning, MAX_QUESTION_CHARS,
+    AiProvider, AiSentView, AiSeqEvent, AiWarning, MAX_QUESTION_CHARS,
 };
 use orbivisor_types::audit::{AuditAuth, AuditEntry, AuditTarget};
 use orbivisor_types::auth::UserSpec;
@@ -859,7 +859,7 @@ pub struct AiService {
     created: Mutex<HashMap<Uuid, VecDeque<Instant>>>,
     /// 사용자마다 이 노드에 열린 흐름 수
     streams: Mutex<HashMap<Uuid, usize>>,
-    client_config: Mutex<ClientConfig>,
+    client_config: Mutex<Option<ClientConfig>>,
     /// 시험이 끼우는 모델 클라이언트(없으면 설정으로 만든 Anthropic 클라이언트)
     model_client: Mutex<Option<Arc<dyn ModelClient>>>,
     /// 제안이 사는 시간(시험이 줄인다)
@@ -1015,7 +1015,7 @@ impl AiService {
             summaries: Mutex::default(),
             created: Mutex::default(),
             streams: Mutex::default(),
-            client_config: Mutex::new(ClientConfig::default()),
+            client_config: Mutex::new(None),
             model_client: Mutex::new(None),
             proposal_ttl: Mutex::new(PROPOSAL_TTL),
             mcp_rate: Default::default(),
@@ -1056,18 +1056,21 @@ impl AiService {
         self.router.locked().take();
     }
 
-    /// 모델 클라이언트의 시한·재시도(시험이 물러남을 줄인다)
     /// 차례가 부를 모델 클라이언트를 바꾼다(시험 — `None`이면 설정의 공급자).
     pub fn set_model_client(&self, client: Option<Arc<dyn ModelClient>>) {
         *self.model_client.locked() = client;
     }
 
+    /// 모델 클라이언트의 시한·재시도를 바꾼다(시험이 물러남을 줄인다 — 없으면 공급자의 기본값).
     pub fn set_client_config(&self, config: ClientConfig) {
-        *self.client_config.locked() = config;
+        *self.client_config.locked() = Some(config);
     }
 
-    pub(crate) fn client_config(&self) -> ClientConfig {
-        self.client_config.locked().clone()
+    pub(crate) fn client_config(&self, provider: AiProvider) -> ClientConfig {
+        self.client_config
+            .locked()
+            .clone()
+            .unwrap_or_else(|| ClientConfig::for_provider(provider))
     }
 
     // ---- 대화 찾기 ----
@@ -1664,7 +1667,7 @@ impl AiService {
         }
         let client: Arc<dyn ModelClient> = match self.model_client.locked().clone() {
             Some(client) => client,
-            None => super::client::from_spec(&spec, self.client_config())
+            None => super::client::from_spec(&spec, self.client_config(spec.provider))
                 .map_err(|e| ApiError::conflict("ai_not_configured", e.message))?,
         };
 

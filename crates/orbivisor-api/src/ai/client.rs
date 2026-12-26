@@ -1029,6 +1029,21 @@ impl Default for ClientConfig {
     }
 }
 
+impl ClientConfig {
+    /// 공급자의 기본 시한. OpenAI 호환(로컬 모델)은 모델을 올리고 긴 프롬프트를 읽는 데 오래 걸려 두 배를 준다.
+    pub fn for_provider(provider: AiProvider) -> Self {
+        let config = Self::default();
+        match provider {
+            AiProvider::Anthropic => config,
+            AiProvider::OpenaiCompatible => Self {
+                first_byte: config.first_byte * 2,
+                total: config.total * 2,
+                ..config
+            },
+        }
+    }
+}
+
 /// Anthropic Messages API(또는 호환 게이트웨이)
 pub struct AnthropicClient {
     http: reqwest::Client,
@@ -1231,6 +1246,17 @@ mod tests {
             messages: vec![json!({ "role": "user", "content": "why is vm-3 slow?" })],
             ..ModelRequest::new(&AiAssistantSpec::default())
         }
+    }
+
+    /// 로컬 모델은 모델 올리기와 긴 프롬프트 읽기에 시간이 더 든다. 질문 하나의 한도(5분) 안이다.
+    #[test]
+    fn local_models_get_twice_the_time() {
+        let anthropic = ClientConfig::for_provider(AiProvider::Anthropic);
+        assert_eq!(anthropic, ClientConfig::default());
+        let local = ClientConfig::for_provider(AiProvider::OpenaiCompatible);
+        assert_eq!(local.first_byte, Duration::from_secs(120));
+        assert_eq!(local.total, Duration::from_secs(240));
+        assert_eq!(local.retries, anthropic.retries);
     }
 
     /// 요청 몸 고정 표: Opus 5.5가 받는 칸만 있고 금지 칸은 없다.

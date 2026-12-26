@@ -220,9 +220,10 @@ async fn a_local_model_that_skips_the_tools_is_asked_once_more() {
         "{third}"
     );
 
-    // 다음 질문: 다시 물어도 도구 없이 답하면 그 답을 낸다(한 번뿐 — 호출 둘).
-    fake.push(Reply::text("모릅니다."));
-    fake.push(Reply::text("여전히 모릅니다."));
+    // 인사·감사: 도구 없이 답해도 된다고 두 글(맥락의 줄, 다시 묻는 알림)이 모두 말한다. 다시 물어도 도구 없이 답하면 그
+    // 답을 낸다(한 번뿐 — 호출 둘).
+    fake.push(Reply::text("천만에요."));
+    fake.push(Reply::text("또 물어보세요."));
     let (status, got) = admin
         .post(
             &format!("/ai/conversations/{id}/messages"),
@@ -235,12 +236,69 @@ async fn a_local_model_that_skips_the_tools_is_asked_once_more() {
         .into_iter()
         .skip_while(|e| e["type"] != "turn_start" || e["turn"] != 2)
         .collect();
-    assert_eq!(answer(&turn), "여전히 모릅니다.", "{turn:?}");
+    assert_eq!(answer(&turn), "또 물어보세요.", "{turn:?}");
+    assert!(!turn.iter().any(|e| e["type"] == "tool_call"), "{turn:?}");
     assert!(
         turn.iter()
             .any(|e| e["type"] == "notice" && e["code"] == "no_evidence")
     );
-    assert_eq!(fake.requests().len(), 5);
+    let requests = fake.requests();
+    assert_eq!(requests.len(), 5);
+    let thanked = last_user(&requests[4].body);
+    assert!(
+        thanked.contains("reply to it briefly without tools"),
+        "{thanked}"
+    );
+    assert!(
+        thanked.contains("reply to it again briefly without tools"),
+        "{thanked}"
+    );
+}
+
+/// 한도에 이른 마무리 호출도 도구 정의를 그대로 보낸다: 빼면 프롬프트 앞부분이 달라져 로컬 서버가 대화 전체를 다시 읽는다
+/// (실험실 2026-12-26: 2만 토큰 61초 → 60초 시한 초과). `tool_choice: none`을 무시하고 도구를 부르는 서버에는 도구를 빼고
+/// 한 번 더 묻는다.
+#[tokio::test]
+async fn the_final_call_keeps_the_tools_and_falls_back_without_them() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    let fake = FakeOpenAi::start().await;
+    let (status, view) = admin
+        .put(
+            "/ai/settings",
+            local(&fake, json!({ "limits": { "max_calls": 1 } })),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    let ask = async || {
+        let (status, got) = admin
+            .post("/ai/conversations", json!({ "question": "VM 몇 대야?" }))
+            .await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{got}");
+        events(&finished(&admin, got["id"].as_str().unwrap()).await)
+    };
+
+    fake.push(Reply::tools(&[("call_1", "cluster_overview", json!({}))]));
+    fake.push(Reply::text("VM은 없습니다 [e1]."));
+    assert_eq!(answer(&ask().await), "VM은 없습니다 [e1].");
+    let requests = fake.requests();
+    assert_eq!(requests.len(), 2);
+    assert!(requests[0].body.get("tool_choice").is_none());
+    assert_eq!(requests[1].body["tool_choice"], "none");
+    assert_eq!(requests[0].body["tools"], requests[1].body["tools"]);
+
+    // `none`을 무시하는 서버: 도구를 돌리지 않고, 도구 없이 한 번 더
+    fake.push(Reply::tools(&[("call_1", "cluster_overview", json!({}))]));
+    fake.push(Reply::tools(&[("call_2", "cluster_overview", json!({}))]));
+    fake.push(Reply::text("없습니다 [e1]."));
+    let got = ask().await;
+    assert_eq!(answer(&got), "없습니다 [e1].", "{got:?}");
+    assert_eq!(got.iter().filter(|e| e["type"] == "tool_call").count(), 1);
+    let requests = fake.requests();
+    assert_eq!(requests.len(), 5);
+    assert!(requests[4].body.get("tools").is_none());
+    assert!(!requests[4].body.to_string().contains("call_2"));
 }
 
 /// 계획 125-4: 로컬 모델이 도구를 부르며 쓴 글("I'll check …" — 때로 지어낸 값)은 답이 아니다: 화면·기록에서 버린다.
