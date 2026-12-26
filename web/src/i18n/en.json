@@ -6302,6 +6302,7 @@
     "fall": "Down after",
     "addNicMember": "VM interface",
     "noUsableNic": "No VM interface on this router's networks can be a member.",
+    "pickNetworkFirst": "Choose the VIP network first. VM interfaces its router can reach are listed here.",
     "nicLabel": "{{vm}} #{{n}} ({{network}}, {{ip}})",
     "nicMac": "Interface {{mac}}",
     "blockedNic": "{{nic}} — {{reason}}",

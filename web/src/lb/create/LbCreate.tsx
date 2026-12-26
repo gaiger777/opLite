@@ -250,6 +250,9 @@ const choiceLabel = (t: TFunction, c: MemberChoice) =>
 
 /** VIP 망에서 닿는 NIC 멤버 후보(막힌 것은 까닭) */
 function choicesOf(v: LbForm, w: LbWorld): MemberChoice[] {
+  if (v.network === "") {
+    return [];
+  }
   const reachable = memberNetworks(v.network, w.routers, w.routed);
   return memberChoices(reachable, w.vms).map((c) =>
     c.reason || w.configures(c.vm) ? c : { ...c, reason: { key: "lb.why.denied" } },
@@ -930,7 +933,9 @@ function TargetPicker({ index: i, ...p }: PickerProps<LbForm, LbWorld> & { index
         return (
           <div className="flex flex-col gap-2">
             {usable.length === 0 ? (
-              <p className="text-xs text-muted-foreground">{t("lb.noUsableNic")}</p>
+              <p className="text-xs text-muted-foreground">
+                {t(p.v.network === "" ? "lb.pickNetworkFirst" : "lb.noUsableNic")}
+              </p>
             ) : (
               <>
                 <p className="text-xs text-muted-foreground">{t("help.lb.pickNic")}</p>

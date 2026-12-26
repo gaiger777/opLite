@@ -6302,6 +6302,7 @@
     "fall": "빼는 실패 수",
     "addNicMember": "VM NIC",
     "noUsableNic": "이 라우터의 네트워크에 대상이 될 수 있는 VM NIC가 없습니다.",
+    "pickNetworkFirst": "먼저 VIP 네트워크를 고르세요. 그 라우터에 닿는 VM NIC가 여기에 나옵니다.",
     "nicLabel": "{{vm}} #{{n}} ({{network}}, {{ip}})",
     "nicMac": "NIC {{mac}}",
     "blockedNic": "{{nic}} — {{reason}}",

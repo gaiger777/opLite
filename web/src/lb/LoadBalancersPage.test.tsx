@@ -275,6 +275,20 @@ it("creates a load balancer with VM members and says why other interfaces are bl
   ).toBeInTheDocument();
 });
 
+it("asks for the VIP network before talking about member VMs", async () => {
+  mockLists({ node: [N1], network: [EXT], vm: [WEB] });
+  ready([]);
+  const user = userEvent.setup();
+  renderPage(<LoadBalancersPage />, {
+    path: "/load-balancers",
+    url: "/load-balancers?create=1",
+  });
+  await screen.findByRole("dialog", { name: "Create a load balancer" });
+  const targets = await openPanel(user, "Member VMs");
+  expect(within(targets).getByText(/^Choose the VIP network first\./)).toBeVisible();
+  expect(within(targets).queryByText(/No VM interface on this router/)).not.toBeInTheDocument();
+});
+
 it("checks listeners before sending and adds listeners from the plus tile", async () => {
   mockLists({ node: [N1], network: [EXT, T1, T2], vm: [WEB] });
   ready([WEB_LB]);
