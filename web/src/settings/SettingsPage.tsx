@@ -10,6 +10,7 @@ import { PageHeader } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { CA_LOCK_FEATURE, ClusterCaSection } from "@/settings/ClusterCaSection";
+import { SEALED_SECRETS_FEATURE, StoredSecretsSection } from "@/settings/StoredSecretsSection";
 import { CpuSettingsSection } from "@/cpu/CpuSettingsSection";
 import { clusterHas, DPM_FEATURE, POWER_FEATURE } from "@/energy/model";
 import { loadEnergyStrings } from "@/energy/strings";
@@ -124,6 +125,13 @@ function ClusterCaSlot({ write }: { write: boolean }) {
   return <ClusterCaSection />;
 }
 
+/** 저장된 비밀 카드(계획 172): 관리자이고 모든 노드가 기능 `sealed-secrets`를 알 때만 */
+function StoredSecretsSlot({ write }: { write: boolean }) {
+  const nodes = useList("node");
+  if (!write || !clusterHas(nodes.data, SEALED_SECRETS_FEATURE)) return null;
+  return <StoredSecretsSection />;
+}
+
 /** 스마트 PDU 카드(계획 123): 관리자이고 모든 노드가 기능 `pdu-power`를 알 때만 */
 function PduSlot({ write }: { write: boolean }) {
   const nodes = useList("node");
@@ -148,7 +156,7 @@ export const CHAPTERS = {
   // 클러스터 상태 백업(계획 143-2c)
   "/settings/state-backup": ["state-backup"],
   "/settings/resources": ["overcommit", "cpu", "migration"],
-  "/settings/hardening": ["lockdown", "host-trust", "cluster-ca", "audit"],
+  "/settings/hardening": ["lockdown", "host-trust", "cluster-ca", "stored-secrets", "audit"],
 } as const;
 export type Chapter = keyof typeof CHAPTERS;
 
@@ -304,6 +312,7 @@ export function SettingsPage() {
           {has("lockdown") && <LockdownSlot write={write} order={9} />}
           {has("host-trust") && <HostTrustSlot write={write} order={10} />}
           {has("cluster-ca") && <ClusterCaSlot write={write} />}
+          {has("stored-secrets") && <StoredSecretsSlot write={write} />}
           {has("audit") && <AuditSlot write={write} order={13} />}
         </div>
         <SaveBar />

@@ -269,6 +269,7 @@ const ALERT_KINDS: Record<Exclude<AlertCondition["kind"], "all" | "any" | "not">
   node_joined: true,
   node_exec_log_tampered: true,
   ca_request_waiting: true,
+  node_secrets_locked: true,
   node_link_down: true,
   node_lockdown_overridden: true,
   node_metric: true,

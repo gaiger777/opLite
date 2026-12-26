@@ -805,6 +805,28 @@
       "download": "Download",
       "downloadOf": "Download {{name}}"
     },
+    "storedSecrets": {
+      "title": "Stored secrets",
+      "sub": "Seal the passwords, tokens and keys stored in the cluster with a key that only the nodes hold",
+      "state": "Sealing",
+      "on": "On",
+      "off": "Off",
+      "progress": "In progress",
+      "onNote": "The witness, an old disk or a copy of the store file is not enough to read them. Replace the key after you remove a node.",
+      "offNote": "Passwords and tokens are stored as plain text, so the witness or anyone with an old disk can read them.",
+      "seal": "Turn on sealing",
+      "rotate": "Replace key",
+      "waitingNodes": "Nodes waiting for the key: {{nodes}}",
+      "plain": "Records still in plain text: {{count}}",
+      "oldKey": "Records sealed with an old key: {{count}}",
+      "noTpm": "Nodes whose key file is not sealed by a TPM: {{nodes}}",
+      "sealTitle": "Seal the stored secrets?",
+      "sealText": "The secrets are sealed once every node has the key. VMs keep running. Afterwards the cluster cannot go back to a version without this feature.",
+      "rotateTitle": "Replace the key?",
+      "rotateText": "Once every node has the new key, the secrets are sealed again, and the old key is deleted an hour later. VMs keep running.",
+      "noBackup": "There is no state backup. If every node is lost, the sealed passwords and keys are lost too. A state backup made afterwards contains the key.",
+      "oldCopies": "Earlier state backups and removed disks still hold the old values. If that worries you, change the passwords and tokens themselves. This command lists them."
+    },
     "clusterCa": {
       "title": "Cluster CA",
       "sub": "The key that signs node certificates",

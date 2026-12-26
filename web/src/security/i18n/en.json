@@ -198,6 +198,10 @@
         "title": "Same confidential VM firmware",
         "fix": "Install the same OVMF/TDVF firmware on every node of one technology. The launch measurement depends on the firmware, so a VM restarted by HA on a node with other firmware gets a different measurement and its verifier rejects it."
       },
+      "stored-secrets": {
+        "title": "Sealing of stored secrets",
+        "fix": "BMC, storage and LDAP passwords and tokens are plain text in the cluster state, so the witness or anyone with an old disk can read them. Turn on sealing in Settings › Lockdown, trust, audit › Stored secrets. If it is already on, wait until every node has the key."
+      },
       "pdu-legacy": {
         "title": "Smart PDU security protocol",
         "fix": "SNMP v2c sends the community in clear text and SHA-1 is a weak hash. Create an SNMPv3 user (SHA-256 or stronger, AES) on the PDU, switch to it in Settings › General › Smart PDUs and turn off legacy."

@@ -2927,6 +2927,80 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/cluster/secrets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 저장된 비밀 잠그기의 상태 */
+        get: operations["get_secrets"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/cluster/secrets/exposure": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 저장된 비밀의 이름 목록(값 없음). 위트니스가 아닌 노드는 모두 읽을 수 있으므로, 노드 하나가 뚫렸거나 빠졌을 때 바꿀 비밀번호와
+         *     토큰이다.
+         */
+        get: operations["list_stored_secrets"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/cluster/secrets/rotate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 비밀을 잠그는 키를 새 것으로 바꾼다. 켜지 않았으면 409 `secrets_not_sealed`, 켜기나 앞 교체가 끝나지 않았으면 409
+         *     `secrets_busy`.
+         */
+        post: operations["rotate_secrets"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/cluster/secrets/seal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 저장된 비밀 잠그기를 켠다. 켠 뒤에는 이 기능이 없는 옛 판으로 되돌릴 수 없다. 이미 켰으면 409 `secrets_sealed`. */
+        post: operations["seal_secrets"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/cluster/state-backup": {
         parameters: {
             query?: never;
@@ -11118,6 +11192,9 @@ export interface components {
         } | {
             /** @enum {string} */
             kind: "ca_request_waiting";
+        } | {
+            /** @enum {string} */
+            kind: "node_secrets_locked";
         } | {
             /** @enum {string} */
             kind: "dhcp_failing";
@@ -25716,6 +25793,8 @@ export interface components {
             provider_errors?: components["schemas"]["KeyProviderError"][];
             /** @description 이 노드가 가진 KEK id(이름 순). 이 KEK로 감싼 DEK의 볼륨·VM을 이 노드가 열 수 있다. */
             ready_keks?: string[];
+            /** @description 파일을 이 노드의 TPM으로 봉인한 KEK id(계획 172). 나머지 builtin KEK의 파일은 평문이다. */
+            tpm_keks?: string[];
         };
         /** @description 노드의 디스크 하나(`lsblk`의 최상위 디스크)와 OSD로 쓸 수 있는지 */
         NodeDisk: components["schemas"]["DiskState"] & {
@@ -33752,6 +33831,31 @@ export interface components {
             /** @description 패스키 응답(`navigator.credentials.get`) */
             webauthn?: components["schemas"]["AssertionCredential"];
         };
+        /** @description 저장된 비밀 잠그기의 상태. 키와 비밀 값은 담지 않는다. */
+        SecretsView: {
+            /** @description 지금 키의 id */
+            current?: string;
+            /** @description 노드들이 나눠 갖는 중인 새 키의 id */
+            next?: string;
+            /** @description 새 키(없으면 지금 키)를 아직 갖지 못한 노드의 이름. 위트니스는 키를 받지 않는다. */
+            nodes_without_key: string[];
+            /** @description 지금 키의 파일을 TPM으로 봉인하지 않은 노드의 이름(TPM이 없거나, 키가 아직 다른 곳에 없다) */
+            nodes_without_tpm: string[];
+            /**
+             * Format: int32
+             * @description 지금 키가 아닌 키로 잠긴 기록 수
+             */
+            old_key_records: number;
+            /**
+             * Format: int32
+             * @description 평문이 남은 기록 수
+             */
+            plain_records: number;
+            /** @description 물러났지만 아직 지우지 않은 키의 id */
+            retired: string[];
+            /** @description 새로 쓰는 비밀을 잠그는지 */
+            sealed: boolean;
+        };
         /** @description 점검의 답 */
         SecurityBaseline: {
             /** @description 클러스터 → 노드(이름 순) → VM(이름 순), 대상마다 [`CHECKS`] 순서 */
@@ -35110,6 +35214,11 @@ export interface components {
              * @default null
              */
             next_run: number;
+            /**
+             * @description 마지막으로 성공한 파일에 든, 저장된 비밀의 키 id(계획 172)
+             * @default []
+             */
+            secret_keys: string[];
         };
         /** @description `GET /api/v1/cluster/state-backup` 응답. 키는 지문만. */
         StateBackupView: {
@@ -35450,6 +35559,15 @@ export interface components {
         StoreVerifyRequest: {
             /** @description 검증할 백업(이름이나 id). 비면 일정의 규칙대로 고른다(검증한 적 없거나 오래된 백업). */
             backups?: string[];
+        };
+        /** @description 저장된 비밀 하나의 자리. 값은 담지 않는다. */
+        StoredSecret: {
+            /** @description 비밀 칸(예: `/spec/password`) */
+            field: string;
+            /** @description 리소스 종류 */
+            kind: string;
+            /** @description 리소스 이름 */
+            name: string;
         };
         /**
          * @description 반드시(hard) 또는 되도록(soft). 수동 고정 `pin`, VM `placement.mode`, 노드 그룹 아끼기 `reserve.mode`가 쓴다.
@@ -45908,6 +46026,114 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_secrets: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecretsView"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_stored_secrets: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StoredSecret"][];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    rotate_secrets: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecretsView"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    seal_secrets: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecretsView"];
+                };
             };
             "4XX": {
                 headers: {
