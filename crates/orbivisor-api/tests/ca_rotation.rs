@@ -238,3 +238,85 @@ async fn a_rotation_can_be_undone_before_it_ends() {
     assert_eq!(after.ca_key_pem, before.spec.ca_key_pem);
     assert!(after.ca_rotation.is_none() && after.ca_key_locked.is_none());
 }
+
+/// 노드가 올린 OVN 인증서(계획 173)를 남을 CA의 노드 인증서로 다시 보증하기 전에는 교체도 되돌리기도 끝나지 않는다. OVN이 클러스터
+/// CA를 쓰면 시작하지 않지만, 고정한 인증서를 내미는 노드는 그렇지 않다.
+#[tokio::test]
+async fn a_rotation_waits_for_the_ovn_certificates() {
+    use orbivisor_peer::pki::{NodeTls, node_key_and_csr, ovn_pin};
+    use orbivisor_types::sdn::{NodeSdn, OvnTlsState, pin::OvnPin};
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    let before = info(&env);
+    let old = ClusterCa {
+        cert_pem: before.spec.ca_cert_pem.clone(),
+        key_pem: before.spec.ca_key_pem.clone(),
+    };
+    let new = ClusterCa::generate("c").unwrap();
+    let (old_fp, next) = (fp(&old), fp(&new));
+    let own = ovn_pin::generate(env.node, &["10.0.0.1".into()]).unwrap();
+    let pin_by = |ca: &ClusterCa| -> OvnPin {
+        let (key_pem, csr) = node_key_and_csr().unwrap();
+        let tls = NodeTls {
+            ca_pem: ca.cert_pem.clone(),
+            cert_pem: ca.sign_node(&csr, env.node, &["10.0.0.1".into()]).unwrap(),
+            key_pem,
+        };
+        ovn_pin::endorse(&tls, before.id, env.node, &own.cert_pem).unwrap()
+    };
+    let publish = async |pin: OvnPin, cert: Option<&str>| {
+        let mut node = env.cluster.get::<NodeSpec>(env.node).unwrap().unwrap();
+        node.status.ovn_pins = vec![pin];
+        node.status.sdn = Some(NodeSdn {
+            ovn_tls: Some(OvnTlsState {
+                cert: cert.map(String::from),
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        env.cluster
+            .update_status::<NodeSpec>(env.node, &node.status)
+            .await
+            .unwrap();
+    };
+    let recovery = RecoveryCode::generate();
+    let locked = lock(&new, &recovery, before.id).unwrap();
+    let start = json!({ "new_ca_pem": new.cert_pem, "new_key": locked });
+    report(&env, true, None).await;
+    publish(pin_by(&old), None).await;
+    let got = admin.post("/cluster/ca/rotation", start.clone()).await;
+    assert_eq!(code(&got), "ca_rotation_blocked", "{got:?}");
+    publish(pin_by(&old), Some("a1")).await;
+    let why = "has not re-signed its OVN certificate yet";
+    for (path, step, ca, wrong) in [
+        ("advance", CaStep::Reissue, &new, &old),
+        ("abort", CaStep::Abort, &old, &new),
+    ] {
+        publish(pin_by(&old), Some("a1")).await;
+        let got = admin.post("/cluster/ca/rotation", start.clone()).await;
+        assert_eq!(got.0, StatusCode::OK, "{got:?}");
+        // 둘 다 믿기는 OVN 인증서를 기다리지 않는다.
+        report(&env, true, done(CaStep::Trust, &old_fp, &next)).await;
+        let got = call(&admin, path, "trust", &next).await;
+        assert_eq!(got.0, StatusCode::OK, "{got:?}");
+        let name = got.1["rotation"]["step"].as_str().unwrap().to_string();
+        report(&env, true, done(step, &old_fp, &next)).await;
+        publish(pin_by(wrong), Some("a1")).await;
+        let got = call(&admin, "advance", &name, &next).await;
+        assert_eq!(code(&got), "ca_rotation_waiting");
+        assert!(got.1.to_string().contains(why), "{got:?}");
+        publish(pin_by(ca), Some("a1")).await;
+        // 앞 차례(되돌리기)를 나중에 볼 수 있게 끝내기는 되돌린다.
+        let kept = info(&env);
+        let got = call(&admin, "advance", &name, &next).await;
+        assert_eq!(got.0, StatusCode::OK, "{got:?}");
+        assert!(info(&env).spec.ca_rotation.is_none());
+        let mut spec = kept.spec;
+        spec.ca_rotation = None;
+        env.cluster
+            .update_spec(kept.id, None, kept.labels.clone(), &spec)
+            .await
+            .unwrap();
+        report(&env, true, None).await;
+    }
+}

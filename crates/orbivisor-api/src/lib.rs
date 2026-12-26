@@ -270,7 +270,7 @@ pub use state_backup::StateBackupFiles;
 pub use tasks::live_restore::request_cancel as request_live_restore_cancel;
 pub use tasks::restart::RestartMethod;
 pub use tasks::sdn::update_sdn as update_sdn_status;
-pub use tasks::sdn::{ensure_ovn_ca, ensure_ovn_tls, make_ovn_ca, remove_node_key_copy};
+pub use tasks::sdn::{ensure_ovn_tls, keep_ovn_ca, remove_node_key_copy};
 pub use tasks::{TaskRunner, TaskRunnerConfig};
 pub use telemetry::{TelemetryConfig, TelemetryReporter};
 pub use update_bundles::{BundleFiles, BundleInstaller, RPM_KEY};

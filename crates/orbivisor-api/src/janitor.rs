@@ -441,8 +441,8 @@ async fn tick(state: &AppState, config: &ClusterJanitorConfig, seen: &mut Seen) 
     let Ok((nodes, tasks, snapshots, backups, sessions, users, catalogs, tokens)) = lists else {
         return;
     };
-    // OVN 전용 CA는 모든 노드가 알 때 리더가 한 번 만든다(계획 79 리뷰 2).
-    crate::tasks::sdn::ensure_ovn_ca(cluster, &nodes).await;
+    // OVN 전용 CA는 노드가 모두 서로 고정할 때까지만 둔다(계획 79 리뷰 2, 계획 173).
+    crate::tasks::sdn::keep_ovn_ca(cluster, &nodes).await;
     // 계량은 모든 노드가 알 때 리더가 한 번 켠다(계획 87 §8.2).
     crate::metering::ensure_enabled(cluster, &nodes).await;
     // 종류 폴더는 모든 노드가 알 때 리더가 공간으로 바꾼다(계획 102-2).

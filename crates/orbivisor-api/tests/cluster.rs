@@ -9,6 +9,7 @@ use orbivisor_peer::pki::{cert_names, fingerprint, first_cert, node_id_of, node_
 use orbivisor_types::cluster::{ClusterSpec, ClusterStatus, JoinTokenSpec};
 use orbivisor_types::node::{Fencing, NodeHa, NodeSpec, NodeStatus};
 use orbivisor_types::resource::Resource;
+use orbivisor_types::sdn::{NodeSdn, OvnTlsState};
 use orbivisor_types::version::BUILD;
 use reqwest::StatusCode;
 use serde_json::json;
@@ -865,10 +866,10 @@ async fn reads_wait_for_the_min_revision_header() {
 }
 
 /// OVN 전용 CA(계획 79 리뷰 2): 모든 노드가 기능 `ovn-ca`를 알릴 때만 한 번 만들고, 클러스터 CA는 그대로다. `GET /cluster`가 그
-/// 지문을 보인다.
+/// 지문을 보인다. 모든 노드가 서로 고정하는 인증서를 알고(계획 173) 그 CA를 쓰는 노드가 없으면 지우고 다시 만들지 않는다.
 #[tokio::test]
-async fn the_ovn_ca_is_made_once_every_node_knows_it() {
-    use orbivisor_types::node::OVN_CA;
+async fn the_ovn_ca_is_made_once_and_dropped_when_nodes_pin_each_other() {
+    use orbivisor_types::node::{OVN_CA, OVN_PINS};
     let env = Env::start().await;
     let admin = env.admin().await;
     let (_, view) = admin.get("/cluster").await;
@@ -878,6 +879,8 @@ async fn the_ovn_ca_is_made_once_every_node_knows_it() {
 
     // 옛 노드(기능 없음)가 있으면 만들지 않는다.
     let mut node = env.cluster.get::<NodeSpec>(env.node).unwrap().unwrap();
+    let all = node.status.features.clone();
+    node.status.features.retain(|f| f != OVN_PINS);
     let features = node.status.features.clone();
     node.status.features.retain(|f| f != OVN_CA);
     env.cluster
@@ -885,7 +888,7 @@ async fn the_ovn_ca_is_made_once_every_node_knows_it() {
         .await
         .unwrap();
     let nodes = env.cluster.list::<NodeSpec>().unwrap().1;
-    assert!(!orbivisor_api::ensure_ovn_ca(&env.cluster, &nodes).await);
+    assert!(!orbivisor_api::keep_ovn_ca(&env.cluster, &nodes).await);
 
     node.status.features = features;
     env.cluster
@@ -893,8 +896,8 @@ async fn the_ovn_ca_is_made_once_every_node_knows_it() {
         .await
         .unwrap();
     let nodes = env.cluster.list::<NodeSpec>().unwrap().1;
-    assert!(orbivisor_api::ensure_ovn_ca(&env.cluster, &nodes).await);
-    assert!(!orbivisor_api::ensure_ovn_ca(&env.cluster, &nodes).await);
+    assert!(orbivisor_api::keep_ovn_ca(&env.cluster, &nodes).await);
+    assert!(!orbivisor_api::keep_ovn_ca(&env.cluster, &nodes).await);
     let after = env.cluster.list::<ClusterSpec>().unwrap().1.remove(0);
     assert_eq!(after.spec.ca_cert_pem, before.spec.ca_cert_pem);
     let ovn = after.spec.ovn_ca.unwrap();
@@ -906,6 +909,65 @@ async fn the_ovn_ca_is_made_once_every_node_knows_it() {
         "{view}"
     );
     assert_ne!(view["ovn_ca_fingerprint"], view["ca_fingerprint"]);
+
+    // 새 판: OVN이 그 CA를 쓰는 동안은 둔다.
+    let mut report = async |ovn_tls: Option<OvnTlsState>| {
+        node.status.features = all.clone();
+        node.status.sdn = Some(NodeSdn {
+            error: ovn_tls.is_none().then(|| "starting".into()),
+            ovn_tls,
+            ..Default::default()
+        });
+        env.cluster
+            .update_status::<NodeSpec>(env.node, &node.status)
+            .await
+            .unwrap();
+        env.cluster.list::<NodeSpec>().unwrap().1
+    };
+    let mut tls = OvnTlsState {
+        trusts_ovn_ca: true,
+        cert: Some("a1".into()),
+        ..Default::default()
+    };
+    for state in [None, Some(tls.clone())] {
+        let nodes = report(state).await;
+        assert!(!orbivisor_api::keep_ovn_ca(&env.cluster, &nodes).await);
+    }
+    tls.trusts_ovn_ca = false;
+    let nodes = report(Some(tls)).await;
+    assert!(orbivisor_api::keep_ovn_ca(&env.cluster, &nodes).await);
+    let spec = env.cluster.list::<ClusterSpec>().unwrap().1.remove(0).spec;
+    assert!(spec.ovn_ca.is_none());
+    assert!(!orbivisor_api::keep_ovn_ca(&env.cluster, &nodes).await);
+    let (_, view) = admin.get("/cluster").await;
+    assert_eq!(view.get("ovn_ca_fingerprint"), None, "{view}");
+}
+
+/// OVN이 없는 클러스터에서도 OVN CA를 지우고, 업그레이드하는 동안 다시 만들지 않는다.
+#[tokio::test]
+async fn a_cluster_without_ovn_drops_the_ovn_ca_too() {
+    let env = Env::start().await;
+    let mut info = env.cluster.list::<ClusterSpec>().unwrap().1.remove(0);
+    let ca = orbivisor_peer::pki::ClusterCa::generate_ovn("c").unwrap();
+    info.spec.ovn_ca = Some(orbivisor_types::cluster::OvnCa {
+        cert_pem: ca.cert_pem,
+        key_pem: ca.key_pem,
+    });
+    env.cluster
+        .update_spec(info.id, None, info.labels.clone(), &info.spec)
+        .await
+        .unwrap();
+    let nodes = env.cluster.list::<NodeSpec>().unwrap().1;
+    assert!(orbivisor_api::keep_ovn_ca(&env.cluster, &nodes).await);
+    let upgrade: orbivisor_types::upgrade::ClusterUpgrade = Resource::new(
+        "up",
+        serde_json::from_value(json!({ "packages": "skip", "restart": "daemon", "nodes": [] }))
+            .unwrap(),
+    );
+    env.cluster.create(&upgrade).await.unwrap();
+    assert!(!orbivisor_api::keep_ovn_ca(&env.cluster, &nodes).await);
+    let spec = env.cluster.list::<ClusterSpec>().unwrap().1.remove(0).spec;
+    assert!(spec.ovn_ca.is_none());
 }
 
 /// 계획 88-5: 이름·버전·기능은 루트 권한 없는 범위 토큰도 읽고(멤버는 없음), 한 노드라도 알리지 않는 기능은 빠진다.

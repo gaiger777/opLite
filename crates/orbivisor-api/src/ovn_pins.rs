@@ -129,9 +129,13 @@ fn prepare(cluster: &Cluster, node: Uuid, pki: &Path) -> Result<Option<(u64, Nod
         return Ok(None);
     };
     let sdn = cluster.get_by_name::<SdnSpec>(SDN_NAME);
-    if sdn.map_err(|e| e.to_string())?.is_none()
-        || !enabled(cluster, &nodes).map_err(|e| e.to_string())?
-    {
+    if sdn.map_err(|e| e.to_string())?.is_none() {
+        // SDN을 지웠으면 올린 것도 지운다(다시 보증하지 않는 것이 남으면 CA 교체가 끝나지 않는다).
+        let mut status = me.status.clone();
+        let had = !std::mem::take(&mut status.ovn_pins).is_empty();
+        return Ok(had.then_some((me.revision, status)));
+    }
+    if !enabled(cluster, &nodes).map_err(|e| e.to_string())? {
         return Ok(None);
     }
     let (_, infos) = cluster.list::<ClusterSpec>().map_err(|e| e.to_string())?;

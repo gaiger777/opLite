@@ -2358,7 +2358,7 @@ mod tests {
         set_features(&s.cluster, node, &before_pins()).await;
         let nodes_now = s.cluster.list::<NodeSpec>().unwrap().1;
         assert!(nodes.len() == nodes_now.len());
-        assert!(orbivisor_api::ensure_ovn_ca(&s.cluster, &nodes_now).await);
+        assert!(orbivisor_api::keep_ovn_ca(&s.cluster, &nodes_now).await);
         let spec = ca_of(&s.cluster);
         let ovn_ca = spec.ovn_ca.clone().unwrap();
         // set_features가 sdn 칸을 지웠을 수 있으니 다시 알린다.
@@ -2540,7 +2540,7 @@ mod tests {
             set_features(&s.cluster, p.node, &old).await;
         }
         let nodes = s.cluster.list::<NodeSpec>().unwrap().1;
-        assert!(orbivisor_api::ensure_ovn_ca(&s.cluster, &nodes).await);
+        assert!(orbivisor_api::keep_ovn_ca(&s.cluster, &nodes).await);
         for _ in 0..3 {
             for p in &peers {
                 p.round(&s.cluster).await.unwrap();
@@ -2775,6 +2775,51 @@ mod tests {
             .unwrap();
         peers[0].round(&s.cluster).await.unwrap();
         assert!(writes(&s.cluster, &leader, &peers[0]).await.is_err());
+    }
+
+    /// CA를 교체하는 동안(둘 다 믿기 → 노드 인증서 바꾸기 → 새것만) 묶음에서 빠지는 노드가 없다. SDN을 지우면 올린 것도 지운다.
+    #[tokio::test]
+    async fn a_ca_rotation_never_shrinks_the_bundle() {
+        use orbivisor_peer::pki::ClusterCa;
+        let (s, peers) = two_ovn_nodes().await;
+        all_know_pins(&s, &peers).await;
+        settle(&s, &peers).await;
+        let old = ca_of(&s.cluster).ca_cert_pem;
+        let new = ClusterCa::generate("t").unwrap();
+        let both = format!("{old}{}", new.cert_pem);
+        let round = async || {
+            for p in &peers {
+                p.round(&s.cluster).await.unwrap();
+                for (a, b) in [(0, 1), (1, 0)] {
+                    assert!(accepts(&peers[a], &peers[b].files().cert_pem, &[]));
+                }
+            }
+        };
+        for p in &peers {
+            std::fs::write(p.pki.join("ca.crt"), &both).unwrap();
+            round().await;
+        }
+        for (p, name) in peers.iter().zip(["10.0.0.1", "10.0.0.2"]) {
+            let names = orbivisor_peer::pki::cert_names(
+                &std::fs::read_to_string(p.pki.join("node.crt")).unwrap(),
+            )
+            .unwrap();
+            let names: Vec<&str> = names.iter().map(String::as_str).collect();
+            assert!(names.contains(&name), "{names:?}");
+            replace_node_cert(p, issue_node_cert(&new, p.node, &names));
+            round().await;
+        }
+        for p in &peers {
+            std::fs::write(p.pki.join("ca.crt"), &new.cert_pem).unwrap();
+            round().await;
+        }
+        let id = s.cluster.get_by_name::<SdnSpec>(SDN_NAME).unwrap().unwrap();
+        s.cluster.delete::<SdnSpec>(id.id, None).await.unwrap();
+        orbivisor_api::publish_ovn_pins(&s.cluster, peers[1].node, &peers[1].pki)
+            .await
+            .unwrap();
+        let left = node_of(&s.cluster, peers[1].node).status.ovn_pins;
+        assert!(left.is_empty());
     }
 
     /// 확인되지 않는 노드 하나만 빠지고, 뺀 노드는 묶음에서 사라진다. 이 노드를 아직 모르면 파일을 건드리지 않는다.

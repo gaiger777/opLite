@@ -136,8 +136,7 @@ pub async fn create_cluster(
     Ok((password, code, decided))
 }
 
-/// [`create_cluster`]의 쓰기. `sdn`이면 OVN CA를 클러스터 정보에 넣고(첫 `sdn-init`이 리더 청소 틱을 기다리지 않게) 자동
-/// 관리를 켠 SDN을 만든다.
+/// [`create_cluster`]의 쓰기. `sdn`이면 자동 관리를 켠 SDN을 만든다.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn write_new_cluster(
     cluster: &Cluster,
@@ -149,16 +148,10 @@ pub(crate) async fn write_new_cluster(
     lock_ca: bool,
     secret_key: Option<String>,
 ) -> anyhow::Result<(String, Option<RecoveryCode>)> {
-    let ovn_ca = if sdn {
-        Some(orbivisor_api::make_ovn_ca(name).map_err(anyhow::Error::msg)?)
-    } else {
-        None
-    };
     let mut info = Resource::new(
         name,
         ClusterSpec {
             ca_cert_pem: ca.cert_pem.clone(),
-            ovn_ca,
             // 비밀은 처음부터 잠가 쓴다(계획 172). 키는 이 노드의 키 고리에 있다.
             secrets: secret_key.map(|id| SecretKeys {
                 current: Some(id),
@@ -851,8 +844,8 @@ pub(crate) mod tests {
         }
     }
 
-    /// 계획 92 §4.2: SDN을 켠 새 클러스터는 OVN CA와 자동 관리 SDN(잠금·표지·첫 노드)을 같은 차례에 만들고, 끈 클러스터는
-    /// 계획 92 전과 같다(SDN·OVN CA 없음).
+    /// 계획 92 §4.2: SDN을 켠 새 클러스터는 자동 관리 SDN(잠금·표지·첫 노드)을 같은 차례에 만들고, 끈 클러스터는 계획 92
+    /// 전과 같다(SDN 없음).
     #[tokio::test]
     async fn new_cluster_with_and_without_sdn() {
         use orbivisor_types::sdn::{SDN_NAME, SdnAuto, SdnPhase, SdnSpec};
@@ -867,7 +860,8 @@ pub(crate) mod tests {
                 .await
                 .unwrap();
             let info = cluster.list::<ClusterSpec>().unwrap().1.remove(0);
-            assert_eq!(info.spec.ovn_ca.is_some(), sdn);
+            // OVN 인증서는 노드끼리 고정한다(계획 173).
+            assert!(info.spec.ovn_ca.is_none());
             let found = cluster.get_by_name::<SdnSpec>(SDN_NAME).unwrap();
             if !sdn {
                 assert!(found.is_none());

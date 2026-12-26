@@ -11,7 +11,9 @@ use axum::http::header::CONTENT_TYPE;
 use axum::response::IntoResponse;
 use orbivisor_cluster::types::{NodeId, Rejection};
 use orbivisor_cluster::{Cluster, ClusterError};
-use orbivisor_peer::pki::{ClusterCa, cluster_identity, cluster_tag, fingerprint, rotation};
+use orbivisor_peer::pki::{
+    ClusterCa, cluster_identity, cluster_tag, fingerprint, ovn_pin, rotation,
+};
 use orbivisor_types::ca::{
     CaRequestSpec, CaRotation, CaStep, LockedCaKey, NodeCa, PastCa, SharedKey,
 };
@@ -117,8 +119,21 @@ pub(crate) fn done(n: &Node, step: CaStep, next: &str) -> bool {
         .is_some_and(|ca| ca.done == Some(step) && ca.next.as_deref() == Some(next))
 }
 
-/// 단계 `step`을 아직 마치지 않은 노드와 그 까닭
-fn waiting(step: CaStep, next: &str, nodes: &[Node]) -> Vec<String> {
+/// 지금 단계를 아직 마치지 않은 노드와 그 까닭
+fn waiting(info: &ClusterInfo, r: &CaRotation, next: &str, nodes: &[Node]) -> Vec<String> {
+    let step = r.step;
+    // 끝낸 뒤 남을 CA: 노드가 올린 OVN 인증서(계획 173)는 모두 그 CA의 노드 인증서로 보증돼 있어야 한다.
+    let left = match step {
+        CaStep::Trust => None,
+        CaStep::Reissue => Some(&r.new_ca_pem),
+        CaStep::Abort => Some(&info.spec.ca_cert_pem),
+    };
+    let signed = |n: &Node| {
+        left.is_none_or(|ca| {
+            let mut pins = n.status.ovn_pins.iter();
+            pins.all(|p| ovn_pin::check_pin(ca, info.id, n.id, p).is_ok())
+        })
+    };
     let what = match step {
         CaStep::Trust => "has not trusted the new CA yet",
         CaStep::Reissue => "does not use a certificate of the new CA yet",
@@ -131,7 +146,8 @@ fn waiting(step: CaStep, next: &str, nodes: &[Node]) -> Vec<String> {
                 return Some(format!("node {} is offline", n.name));
             }
             if done(n, step, next) {
-                return None;
+                return (!signed(n))
+                    .then(|| format!("node {} has not re-signed its OVN certificate yet", n.name));
             }
             let why = n.status.ca.as_ref().and_then(|ca| ca.error.as_deref());
             Some(match why {
@@ -171,7 +187,7 @@ fn blockers(
         }
         // OVN을 클러스터 CA로 돌리는 노드가 있으면 CA를 바꾸는 순간 OVN이 끊긴다.
         let ovn = n.status.sdn.as_ref().and_then(|s| s.ovn_tls.as_ref());
-        if ovn.is_some_and(|o| o.trusts_cluster_ca || !o.cert_from_ovn_ca) {
+        if ovn.is_some_and(|o| o.trusts_cluster_ca || !o.cert_from_ovn_ca && o.cert.is_none()) {
             out.push(format!("node {} still uses the cluster CA for OVN", n.name));
         }
     }
@@ -197,7 +213,7 @@ fn view(state: &AppState) -> Result<CaRotationView, ApiError> {
     let waiting = match &info.spec.ca_rotation {
         Some(r) => {
             let next = fingerprint(&r.new_ca_pem).map_err(ApiError::internal)?;
-            waiting(r.step, &next, &nodes)
+            waiting(&info, r, &next, &nodes)
         }
         None => blockers(&state.cluster, &info.spec, &nodes)?,
     };
@@ -363,7 +379,7 @@ pub async fn advance_rotation(
         return Err(changed());
     }
     let (_, nodes) = state.cluster.list::<NodeSpec>()?;
-    let waiting = waiting(r.step, &req.new_ca, &nodes);
+    let waiting = waiting(&info, &r, &req.new_ca, &nodes);
     if !waiting.is_empty() {
         return Err(ApiError::conflict(
             "ca_rotation_waiting",
