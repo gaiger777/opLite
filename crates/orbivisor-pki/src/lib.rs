@@ -5,6 +5,7 @@
 
 pub mod bundle;
 pub mod lock;
+pub mod ovn_pin;
 pub mod request;
 pub mod rotation;
 
