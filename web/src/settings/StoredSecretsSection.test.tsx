@@ -10,6 +10,7 @@ import { apiUrl, server } from "@/test/server";
 
 const off = {
   sealed: false,
+  next_lost: false,
   retired: [],
   plain_records: 3,
   old_key_records: 0,
@@ -58,4 +59,17 @@ it("shows a sealed cluster and offers a new key", async () => {
     screen.getByText("Nodes whose key file is not sealed by a TPM: node-a"),
   ).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Replace key" })).toBeInTheDocument();
+});
+
+it("offers another key when the node that made the new one is lost", async () => {
+  const { posted } = show({
+    ...off,
+    next: "kek-a",
+    next_lost: true,
+    nodes_without_key: ["node-a"],
+  });
+  expect(await screen.findByText(/No online node has the new key/)).toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Turn on sealing" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Turn on sealing" }));
+  await waitFor(() => expect(posted).toEqual(["seal"]));
 });

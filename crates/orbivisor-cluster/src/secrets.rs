@@ -60,11 +60,25 @@ impl Cluster {
         let Some(key_id) = key_id else {
             return Ok(());
         };
+        let stored = self.get_raw(kind, id)?;
+        // 비밀이 없는 기록(CHAP 없는 풀 따위)은 키가 없어도 쓴다.
+        if sealed::stored(kind, spec, status).is_empty()
+            && stored
+                .as_ref()
+                .is_none_or(|r| sealed::stored(kind, &r.spec, &r.status).is_empty())
+        {
+            return Ok(());
+        }
+        // 키 없이 읽은 뒤 이 쓰기 전에 키가 왔을 수 있다.
+        if let Some(r) = &stored
+            && sealed::blanks(kind, spec, status, (&r.spec, &r.status))
+        {
+            return Err(ClusterError::SecretsLocked);
+        }
         let key = self
             .secret_keys
             .kek(&key_id)
             .ok_or(ClusterError::SecretsLocked)?;
-        let stored = self.get_raw(kind, id)?;
         if let Some(mut r) = stored.clone()
             && !sealed::open(kind, id, &mut r.spec, &mut r.status, &*self.secret_keys)
         {

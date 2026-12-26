@@ -1370,6 +1370,13 @@ impl Member {
         reconciler_config.gpu_alloc = gpu_alloc.clone();
         reconciler_config.guest_tools = crate::guest_tools::find(&config.guest_tools_dir());
         reconciler_config.free_page_reporting = config.hypervisor.free_page_reporting;
+        // TPM으로 봉인한 키(계획 172)를 비밀을 쓰는 일(풀 마운트·BMC 읽기)보다 먼저 푼다. 이 노드에 없는 키는 아래에서 받는다.
+        if tokio::time::timeout(SECRET_KEYS_WAIT, key_ring.unseal())
+            .await
+            .is_err()
+        {
+            tracing::warn!("the TPM is slow to open the key files; trying again later");
+        }
         let reconciler = on(&rt.work, || {
             Reconciler::spawn(cluster.clone(), hv.clone(), reconciler_config)
         });
@@ -1538,7 +1545,8 @@ impl Member {
         state.ceph_status_ttl = config.ceph.status_cache();
         // 노드 비우기 Task가 이 노드의 API와 같은 확인으로 마이그레이션 Task를 만든다.
         let state = Arc::new(state);
-        // 저장된 비밀(계획 172)을 쓰는 일을 띄우기 전에 그 키를 받는다. 받지 못해도 노드와 VM은 막지 않는다(키 맞추기가 이어 간다).
+        // 저장된 비밀(계획 172)의 키 가운데 이 노드에 없는 것을 받는다. 받지 못해도 노드와 VM은 막지 않는다(키 맞추기가 이어 간다).
+        // 앞서 띄운 일은 키가 올 때까지 비밀이 빈 로그인을 하지 않는다.
         let secret_keys = orbivisor_api::key_ring::sync_secret_keys(&state);
         if tokio::time::timeout(SECRET_KEYS_WAIT, secret_keys).await != Ok(true) {
             tracing::warn!(

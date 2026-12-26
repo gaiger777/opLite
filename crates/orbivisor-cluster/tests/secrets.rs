@@ -243,6 +243,38 @@ async fn a_node_without_the_key_cannot_wipe_a_secret() {
     one.cluster.delete::<RemoteSpec>(r.id, None).await.unwrap();
 }
 
+/// 키 없이 읽은 빈 비밀을, 그새 키가 온 뒤에 되쓴다: 저장된 비밀을 지우지 않게 거절한다.
+#[tokio::test]
+async fn a_blank_read_before_the_key_came_is_not_written_back() {
+    let one = one().await;
+    one.turn_on().await;
+    let r = remote(MARK);
+    one.cluster.create(&r).await.unwrap();
+    let keys = std::mem::take(&mut *one.keys.0.lock().unwrap());
+    let blank = one.cluster.get::<RemoteSpec>(r.id).unwrap().unwrap();
+    *one.keys.0.lock().unwrap() = keys;
+    let done = one
+        .cluster
+        .update_spec(r.id, None, Default::default(), &blank.spec)
+        .await;
+    assert!(matches!(done, Err(ClusterError::SecretsLocked)), "{done:?}");
+    assert_eq!(one.token(r.id), MARK);
+}
+
+/// 비밀이 없는 기록은 키가 없는 노드도 쓴다.
+#[tokio::test]
+async fn a_record_without_secrets_needs_no_key() {
+    let one = one().await;
+    one.turn_on().await;
+    one.keys.0.lock().unwrap().clear();
+    let r = remote("");
+    one.cluster.create(&r).await.unwrap();
+    one.cluster
+        .update_spec(r.id, None, Default::default(), &r.spec)
+        .await
+        .unwrap();
+}
+
 /// 켜기 전에 평문이던 기록과 옛 키로 잠긴 기록을 다시 잠근다. 이력에는 비밀이 바뀐 것으로 남지 않는다.
 #[tokio::test]
 async fn resealing_covers_every_record_and_leaves_no_history() {

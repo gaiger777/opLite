@@ -299,6 +299,12 @@ pub async fn iscsi_login_discovery(
 /// 타깃의 세션이 포털 수보다 적으면 포털마다 로그인 → `udevadm settle`. 한 포털이라도 세션이 있으면 성공이다(다른 경로가 빠진
 /// 것은 상태의 세션 수와 HA 경로 검사가 보인다). 오류 글에는 명령 인자(비밀)를 넣지 않는다.
 pub async fn iscsi_login_static(run: &dyn Runner, login: &IscsiLogin) -> Result<(), String> {
+    // 저장된 비밀을 풀지 못했다(계획 172): 빈 비밀로 노드 기록을 덮지 않는다.
+    if login.chap.as_ref().is_some_and(|c| {
+        c.secret.is_empty() || c.mutual.as_ref().is_some_and(|m| m.secret.is_empty())
+    }) {
+        return Err("this node does not have the key that opens the stored chap secret yet".into());
+    }
     let target = login.target.as_str();
     let portals = login.all_portals();
     let mut created = false;
@@ -3400,6 +3406,26 @@ mod tests {
             target: IQN.into(),
             chap,
             applied: dir.join("iscsi/pool.applied"),
+        }
+    }
+
+    /// 저장된 비밀을 풀지 못한 노드(계획 172)는 빈 비밀을 노드 기록에 쓰지 않는다.
+    #[tokio::test]
+    async fn a_blank_chap_secret_is_not_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut blank = chap(Some("san"));
+        blank.mutual.as_mut().unwrap().secret = Default::default();
+        for chap in [
+            IscsiChap {
+                secret: Default::default(),
+                ..chap(None)
+            },
+            blank,
+        ] {
+            let run = FakeRunner::default();
+            let e = iscsi_login_static(&run, &login(dir.path(), &[], Some(chap))).await;
+            assert!(e.unwrap_err().contains("does not have the key"));
+            assert!(run.calls().is_empty());
         }
     }
 

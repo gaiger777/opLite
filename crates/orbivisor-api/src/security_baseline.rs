@@ -60,7 +60,11 @@ pub async fn get_security_baseline(
             .list::<orbivisor_types::cluster::ClusterSpec>()?
             .1
             .iter()
-            .any(|c| c.spec.secrets.as_ref().is_some_and(|s| s.current.is_some()))
+            .any(|c| {
+                // 평문 CA 키가 있으면 위트니스도 비밀의 키를 받아 갈 수 있다.
+                c.spec.ca_key_pem.is_empty()
+                    && c.spec.secrets.as_ref().is_some_and(|s| s.current.is_some())
+            })
             && !state.cluster.secret_key_use()?.contains_key(""),
     })))
 }

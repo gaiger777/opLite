@@ -363,6 +363,12 @@ impl Session {
     }
 
     async fn do_login(&self) -> Result<(), VsphereError> {
+        // 저장된 비밀을 풀지 못한 노드(계획 172): 틀린 로그인이 쌓이면 vCenter가 계정을 잠근다.
+        if self.login.password.is_empty() {
+            return Err(invalid(
+                "this node does not have the key that opens the stored password yet",
+            ));
+        }
         let args = format!(
             "{}{}",
             el("userName", &self.login.user),

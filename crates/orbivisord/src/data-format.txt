@@ -534,3 +534,5 @@
 1 0f379e52a125e9a5cde5f89bedad00524573b51c23665c891184cf7cc1d512d1
 # 계획 172: NodeCrypto tpm_keks·StateBackupStatus secret_keys(옛 판은 모르는 칸을 버림), 경보 조건 node_secrets_locked와 스키마에 없는 ClusterSpec secrets·잠근 값(위트니스까지 모든 노드가 기능 sealed-secrets를 알 때만 씀) → 같은 번호
 1 8240cd824354f1e7534272eedc4d8404b8ada4ccc1f24bf3730b504d11c7d90d
+# 계획 172 검토 수정: 응답 자료형만 — SecretsView.next_lost(저장 자료형 변경 없음 — 같은 번호)
+1 7c5a147b7d4e7d551360739c35aef68bc8d612fa830531c01c05721c3878a653

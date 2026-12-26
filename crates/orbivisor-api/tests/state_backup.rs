@@ -162,6 +162,7 @@ async fn a_sealed_cluster_puts_its_keys_inside_the_file() {
     let s3 = s3_store(&admin).await;
     set(&admin, 2).await;
     let (recovery, _) = new_key(&admin).await;
+    common::lock_ca(&env.cluster).await;
     let (status, v) = admin.post("/cluster/secrets/seal", json!({})).await;
     assert_eq!(status, StatusCode::OK, "{v}");
     orbivisor_api::key_ring::sync_once(&env.state).await;

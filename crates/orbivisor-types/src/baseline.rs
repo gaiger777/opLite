@@ -158,7 +158,7 @@ pub struct BaselineInput<'a> {
     pub trust: &'a BTreeMap<Uuid, TrustVerdict>,
     /// 기한 없는 API 토큰 수(계획 122)
     pub tokens_without_expiry: usize,
-    /// 저장된 비밀 잠그기를 켰고 평문이 남은 기록이 없는지(계획 172)
+    /// 저장된 비밀 잠그기를 켰고 평문이 남은 기록과 평문 CA 키가 없는지(계획 172)
     pub secrets_sealed: bool,
 }
 
@@ -837,7 +837,7 @@ mod tests {
             ]
         );
         let total: u32 = CHECKS.iter().map(|c| u32::from(c.weight)).sum();
-        assert_eq!(total, 54);
+        assert_eq!(total, 56);
     }
 
     #[test]

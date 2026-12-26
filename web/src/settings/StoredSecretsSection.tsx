@@ -41,6 +41,7 @@ export function StoredSecretsSection() {
   const left =
     view && started
       ? [
+          view.next_lost && c("nextLost"),
           view.nodes_without_key.length > 0 && c("waitingNodes", nodes(view.nodes_without_key)),
           view.plain_records > 0 && c("plain", { count: view.plain_records }),
           view.old_key_records > 0 && c("oldKey", { count: view.old_key_records }),
@@ -78,7 +79,7 @@ export function StoredSecretsSection() {
                 )}
               </ul>
             )}
-            {view.next === undefined && (
+            {(view.next === undefined || view.next_lost) && (
               <Button
                 variant="outline"
                 size="sm"

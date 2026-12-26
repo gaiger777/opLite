@@ -100,6 +100,14 @@ async fn sealing_waits_for_every_node_and_rotation_drops_the_old_key() {
         .await
         .unwrap();
 
+    // CA 키가 평문이면 위트니스가 다른 노드인 척해 키를 받을 수 있다.
+    let (s, b) = admin.post("/cluster/secrets/seal", json!({})).await;
+    assert_eq!(
+        (s, &b["code"]),
+        (StatusCode::CONFLICT, &json!("ca_key_not_locked"))
+    );
+    common::lock_ca(&env.cluster).await;
+
     let (s, v) = admin.post("/cluster/secrets/seal", json!({})).await;
     assert_eq!(s, StatusCode::OK, "{v}");
     let first = key(&v, "next");
@@ -211,4 +219,50 @@ async fn sealing_waits_for_every_node_and_rotation_drops_the_old_key() {
     let (_, audit) = admin.get("/audit").await;
     let text = audit.to_string();
     assert!(text.contains(&second) && !text.contains(MARK), "{text}");
+}
+
+/// 새 키를 만든 노드를 다른 노드가 받기 전에 잃었다: 다시 켜거나 바꾸면 새 키로 갈음한다.
+#[tokio::test]
+async fn a_new_key_that_no_node_has_is_replaced() {
+    let env = Env::start().await;
+    common::lock_ca(&env.cluster).await;
+    let admin = env.admin().await;
+    let lost = || env.state.keys.remove(&next_of(&env)).unwrap();
+    for (action, sealed) in [("seal", false), ("rotate", true)] {
+        let path = format!("/cluster/secrets/{action}");
+        let (s, v) = admin.post(&path, json!({})).await;
+        assert_eq!((s, &v["next_lost"]), (StatusCode::OK, &json!(false)), "{v}");
+        let first = next_of(&env);
+        let (s, _) = admin.post(&path, json!({})).await;
+        assert_eq!(s, StatusCode::CONFLICT);
+        lost();
+        let (_, v) = admin.get("/cluster/secrets").await;
+        assert_eq!(
+            (&v["next_lost"], &v["sealed"]),
+            (&json!(true), &json!(sealed))
+        );
+        let (s, v) = admin.post(&path, json!({})).await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+        let second = next_of(&env);
+        assert_ne!(first, second);
+        // 잃은 줄 안 노드가 돌아오면 그 키 파일을 지운다.
+        let keys = env
+            .cluster
+            .list::<ClusterSpec>()
+            .unwrap()
+            .1
+            .remove(0)
+            .spec
+            .secrets;
+        assert!(keys.unwrap().dropped.contains(&first));
+        sync_once(&env.state).await;
+        tick(&env.state, 1).await.unwrap();
+        let (_, v) = admin.get("/cluster/secrets").await;
+        assert_eq!(key(&v, "current"), second, "{v}");
+    }
+}
+
+fn next_of(env: &Env) -> String {
+    let info = env.cluster.list::<ClusterSpec>().unwrap().1.remove(0);
+    info.spec.secrets.unwrap().next.unwrap()
 }

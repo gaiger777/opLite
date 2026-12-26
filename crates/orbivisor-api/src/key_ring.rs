@@ -113,8 +113,8 @@ pub struct KeyRing {
     tpm: Option<TpmSeal>,
     /// `.cred`로 봉인된 파일의 키 id
     sealed: Mutex<BTreeSet<String>>,
-    /// 실패한 TPM을 다시 부를 때
-    tpm_next: Mutex<Option<Instant>>,
+    /// TPM이 실패한 키를 다시 해 볼 때. 키마다 둔다: 영영 풀리지 않는 파일(TPM을 비운 뒤의 옛 키)이 다른 키를 막지 않게.
+    tpm_next: Mutex<BTreeMap<String, Instant>>,
 }
 
 struct Retry {
@@ -184,16 +184,19 @@ impl KeyRing {
         self.sealed.lock().expect("key ring lock").clone()
     }
 
-    /// 지금 TPM을 불러도 되면 그것
-    fn tpm(&self) -> Option<&TpmSeal> {
-        let next = *self.tpm_next.lock().expect("key ring lock");
+    /// 이 키로 지금 TPM을 불러도 되면 그것
+    fn tpm(&self, kek_id: &str) -> Option<&TpmSeal> {
+        let next = self.tpm_next.lock().expect("key ring lock");
         self.tpm
             .as_ref()
-            .filter(|_| next.is_none_or(|at| at <= Instant::now()))
+            .filter(|_| next.get(kek_id).is_none_or(|at| *at <= Instant::now()))
     }
 
-    fn tpm_failed(&self) {
-        *self.tpm_next.lock().expect("key ring lock") = Some(Instant::now() + TPM_RETRY);
+    fn tpm_failed(&self, kek_id: &str) {
+        self.tpm_next
+            .lock()
+            .expect("key ring lock")
+            .insert(kek_id.to_string(), Instant::now() + TPM_RETRY);
     }
 
     /// 봉인된 파일 가운데 아직 풀지 않은 것을 푼다. 풀지 못한 키는 부른 쪽이 다른 노드에게 받는다.
@@ -203,7 +206,7 @@ impl KeyRing {
             .into_iter()
             .filter(|id| self.stored(id).is_none());
         for id in locked {
-            let Some(tpm) = self.tpm() else { return };
+            let Some(tpm) = self.tpm(&id) else { continue };
             let opened = match std::fs::read(self.file(&id, "cred")) {
                 Ok(sealed) => tpm.decrypt(&sealed, &id).await,
                 Err(e) => Err(e.to_string()),
@@ -214,7 +217,7 @@ impl KeyRing {
                 }
                 Err(e) => {
                     tracing::warn!(kek_id = %id, error = %e, "the TPM cannot open a key file; asking the other nodes for the key");
-                    self.tpm_failed();
+                    self.tpm_failed(&id);
                 }
             }
         }
@@ -223,7 +226,7 @@ impl KeyRing {
     /// `ids` 가운데 평문 파일로 있는 키를 TPM으로 봉인한다. 풀리는 것을 확인한 뒤에만 평문 파일을 지운다.
     pub async fn seal(&self, ids: &BTreeSet<String>) {
         for id in ids {
-            let Some(tpm) = self.tpm() else { return };
+            let Some(tpm) = self.tpm(id) else { continue };
             let Some(kek) = self.stored(id).filter(|_| self.file(id, "key").exists()) else {
                 continue;
             };
@@ -242,7 +245,7 @@ impl KeyRing {
                 Ok(()) => tracing::info!(kek_id = %id, "sealed a key file with the TPM"),
                 Err(e) => {
                     tracing::warn!(kek_id = %id, error = %e, "cannot seal a key file with the TPM");
-                    self.tpm_failed();
+                    self.tpm_failed(id);
                 }
             }
         }
@@ -512,7 +515,7 @@ impl KeyRingKeeper {
                 sync_once(&state).await;
                 let now = crate::backups::now();
                 if let Err(e) = crate::stored_secrets::tick(&state, now).await {
-                    tracing::debug!(error = %e, "cannot go on sealing the stored secrets");
+                    tracing::warn!(error = %e, "cannot go on sealing the stored secrets");
                 }
             }
         });
@@ -749,5 +752,23 @@ esac
         std::fs::remove_file(dir.path().join("tpm")).unwrap();
         ring.seal(&BTreeSet::from([alone.clone()])).await;
         assert_eq!(names(), [format!("{alone}.key")]);
+    }
+
+    /// 풀리지 않는 봉인 파일(교체된 옛 키)이 다른 키를 막지 않는다.
+    #[tokio::test]
+    async fn a_file_that_does_not_open_does_not_block_the_others() {
+        let dir = tempfile::tempdir().unwrap();
+        let keys = dir.path().join("keys");
+        let tpm = fake_tpm(dir.path());
+        let ring = KeyRing::open(&keys).with_tpm(Some(tpm.clone()));
+        let good = ring.store(&Kek::generate()).unwrap();
+        ring.seal(&BTreeSet::from([good.clone()])).await;
+        // id 순서로 앞과 뒤에 하나씩
+        for bad in ["kek-0", "kek-zzzz"] {
+            std::fs::write(keys.join(format!("{bad}.cred")), "old\n").unwrap();
+        }
+        let ring = KeyRing::open(&keys).with_tpm(Some(tpm));
+        ring.unseal().await;
+        assert_eq!(ring.ids(), [good]);
     }
 }

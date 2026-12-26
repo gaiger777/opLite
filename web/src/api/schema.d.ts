@@ -2993,7 +2993,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 저장된 비밀 잠그기를 켠다. 켠 뒤에는 이 기능이 없는 옛 판으로 되돌릴 수 없다. 이미 켰으면 409 `secrets_sealed`. */
+        /**
+         * 저장된 비밀 잠그기를 켠다. 켠 뒤에는 이 기능이 없는 옛 판으로 되돌릴 수 없다. 이미 켰으면 409 `secrets_sealed`,
+         *     클러스터 CA의 키가 평문이면 409 `ca_key_not_locked`.
+         */
         post: operations["seal_secrets"];
         delete?: never;
         options?: never;
@@ -33837,6 +33840,8 @@ export interface components {
             current?: string;
             /** @description 노드들이 나눠 갖는 중인 새 키의 id */
             next?: string;
+            /** @description 새 키를 어느 온라인 노드도 갖지 않음(만든 노드를 잃음). 켜기나 바꾸기를 다시 하면 다른 새 키로 갈음한다. */
+            next_lost?: boolean;
             /** @description 새 키(없으면 지금 키)를 아직 갖지 못한 노드의 이름. 위트니스는 키를 받지 않는다. */
             nodes_without_key: string[];
             /** @description 지금 키의 파일을 TPM으로 봉인하지 않은 노드의 이름(TPM이 없거나, 키가 아직 다른 곳에 없다) */

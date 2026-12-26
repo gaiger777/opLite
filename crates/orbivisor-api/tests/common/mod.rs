@@ -794,6 +794,20 @@ pub async fn seed_cluster_info(cluster: &Cluster) {
     cluster.create(&info).await.unwrap();
 }
 
+/// CA를 교체해 CA 키를 잠근 클러스터처럼 평문 CA 키를 지운다(계획 171).
+#[allow(dead_code)]
+pub async fn lock_ca(cluster: &Cluster) {
+    use orbivisor_types::ca::SharedKey;
+    use orbivisor_types::cluster::ClusterSpec;
+    let info = cluster.list::<ClusterSpec>().unwrap().1.remove(0);
+    let mut spec = info.spec;
+    spec.shared_key = Some(SharedKey::new(std::mem::take(&mut spec.ca_key_pem)));
+    cluster
+        .update_spec(info.id, None, info.labels, &spec)
+        .await
+        .unwrap();
+}
+
 /// 디스크 없는 작은 VM 생성 요청
 pub fn vm_request(name: &str) -> Value {
     json!({

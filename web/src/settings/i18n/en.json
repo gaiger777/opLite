@@ -816,6 +816,7 @@
       "offNote": "Passwords and tokens are stored as plain text, so the witness or anyone with an old disk can read them.",
       "seal": "Turn on sealing",
       "rotate": "Replace key",
+      "nextLost": "No online node has the new key. If the node that made it is lost, press the button again to make another one.",
       "waitingNodes": "Nodes waiting for the key: {{nodes}}",
       "plain": "Records still in plain text: {{count}}",
       "oldKey": "Records sealed with an old key: {{count}}",

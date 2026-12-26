@@ -382,6 +382,7 @@ async fn round(
             let Some(bin) = bin.clone() else {
                 return Err("ipmitool not found: install ipmitool".into());
             };
+            orbivisor_api::power_fence::usable_password(target.password.as_deref())?;
             let password = target.password.clone().unwrap_or_default();
             let env = [("IPMI_PASSWORD", password.as_str())];
             let run = |what: Vec<String>| {

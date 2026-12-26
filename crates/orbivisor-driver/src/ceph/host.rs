@@ -97,6 +97,16 @@ pub enum CephError {
     Io(#[from] std::io::Error),
 }
 
+/// 빈 키는 이 노드가 저장된 비밀을 풀지 못한 것이다(계획 172). 키링에 쓰지 않는다.
+fn opened(key: &str) -> Result<(), CephError> {
+    if key.is_empty() {
+        return Err(CephError::Command(
+            "this node does not have the key that opens the stored Ceph keys yet".into(),
+        ));
+    }
+    Ok(())
+}
+
 impl From<DriverError> for CephError {
     fn from(e: DriverError) -> Self {
         match e {
@@ -491,8 +501,11 @@ impl CephHost {
     /// 클라이언트 설정(`conf`는 [`render_client_conf`](super::render_client_conf)의 결과)과 클라이언트
     /// 키링(0600 — 지금·다음·옛 세대의 키를 모두, 계획 131-3)을 쓴다. 둘 다 같으면 `false`다.
     pub fn write_client(&self, conf: &str, keys: &CephKeys) -> Result<bool, CephError> {
-        let entries: Vec<(String, &str)> = keys
-            .client_keys()
+        let keyed = keys.client_keys();
+        for (_, key) in &keyed {
+            opened(key)?;
+        }
+        let entries: Vec<(String, &str)> = keyed
             .into_iter()
             .map(|(generation, key)| (format!("client.{}", client_id(generation)), key))
             .collect();
@@ -509,6 +522,7 @@ impl CephHost {
 
     /// mon·mgr 노드의 admin 키링(`/etc/ceph/ceph.client.admin.keyring`, 0600)
     pub fn write_admin_keyring(&self, key: &str) -> Result<bool, CephError> {
+        opened(key)?;
         let keyring = render_keyring(&[("client.admin", key, ADMIN_CAPS)]);
         write_file(
             &self.paths.etc_ceph.join("ceph.client.admin.keyring"),
@@ -519,6 +533,7 @@ impl CephHost {
 
     /// OSD 노드의 `bootstrap-osd` 키링(`/var/lib/ceph/bootstrap-osd/ceph.keyring`, ceph:ceph 0600)
     pub async fn write_bootstrap_osd(&self, key: &str) -> Result<bool, CephError> {
+        opened(key)?;
         let keyring = render_keyring(&[("client.bootstrap-osd", key, BOOTSTRAP_OSD_CAPS)]);
         let path = self.paths.var_lib_ceph.join("bootstrap-osd/ceph.keyring");
         let changed = write_file(&path, keyring.as_bytes(), 0o600)?;
@@ -570,6 +585,7 @@ impl CephHost {
         let monmap = tmp.join("monmap");
         let store = tmp.join("mon");
         let keys = mon.keys;
+        opened(&keys.mon)?;
         let text = match mon.monmap {
             // mkfs가 키링의 모든 항목을 auth DB에 넣는다(`ceph auth`가 따로 필요 없다).
             MonmapSource::New => render_keyring(&[
@@ -1823,6 +1839,19 @@ mod tests {
              [client.orbivisor]\n\tkey = AQclient\n"
         );
         assert_eq!(*env.host.client_id.lock().unwrap(), "orbivisor-1");
+        // 저장된 비밀을 풀지 못한 노드(계획 172)는 빈 키로 덮지 않는다.
+        let before = std::fs::read_to_string(env.host.client_keyring()).unwrap();
+        let blank = CephKeys {
+            client: String::new(),
+            ..rotating.clone()
+        };
+        assert!(env.host.write_client(&client, &blank).is_err());
+        assert_eq!(
+            std::fs::read_to_string(env.host.client_keyring()).unwrap(),
+            before
+        );
+        assert!(env.host.write_admin_keyring("").is_err());
+        assert!(env.host.write_bootstrap_osd("").await.is_err());
 
         assert!(env.host.write_admin_keyring("AQadmin").unwrap());
         assert_eq!(

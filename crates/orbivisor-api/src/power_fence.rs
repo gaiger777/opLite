@@ -252,6 +252,7 @@ impl Fencer {
 
     /// `ipmitool … chassis power <action>`의 표준 출력. 비밀번호는 `IPMI_PASSWORD` 환경 변수로 넘긴다.
     async fn ipmi(&self, ipmi: &IpmiFence, action: &str) -> Result<String, String> {
+        usable_password(ipmi.password.as_deref())?;
         let mut command = tokio::process::Command::new(&self.ipmitool);
         command.args(ipmi_args(ipmi, action)).env("LANG", "C");
         match &ipmi.password {
@@ -583,6 +584,17 @@ fn host_port(url: &reqwest::Url) -> String {
     }
 }
 
+/// 빈 비밀번호는 이 노드가 저장된 비밀을 풀지 못한 것이다(계획 172 — API는 빈 비밀번호를 저장하지 않는다). 틀린 로그인이 쌓이면 BMC가
+/// 계정을 잠그므로 해 보지 않는다.
+pub fn usable_password(password: Option<&str>) -> Result<(), String> {
+    match password {
+        Some("") => {
+            Err("this node does not have the key that opens the stored password yet".into())
+        }
+        _ => Ok(()),
+    }
+}
+
 /// Redfish 응답 본문의 상한(펜싱·하드웨어 감시 — 고장 난 BMC가 끝없이 보내도 메모리를 채우지 않는다)
 pub const REDFISH_BODY_LIMIT: usize = 1 << 20;
 
@@ -597,6 +609,7 @@ pub async fn redfish_json(
     url: reqwest::Url,
     body: Option<Value>,
 ) -> Result<Value, String> {
+    usable_password(redfish.password.as_deref())?;
     let mut request = client
         .request(method.clone(), url.clone())
         .basic_auth(&redfish.user, redfish.password.as_deref())
@@ -680,6 +693,22 @@ mod tests {
                 "-H", "10.0.0.9", "-p", "6230", "-U", "admin", "chassis", "power", "status"
             ]
         );
+    }
+
+    /// 저장된 비밀을 풀지 못한 노드(계획 172)는 빈 비밀번호로 BMC에 로그인하지 않는다(계정이 잠긴다).
+    #[tokio::test]
+    async fn a_blank_password_is_not_tried() {
+        assert!(usable_password(None).is_ok() && usable_password(Some("pw")).is_ok());
+        let redfish: RedfishFence = serde_json::from_value(
+            serde_json::json!({ "url": "http://127.0.0.1:9", "user": "u", "password": "" }),
+        )
+        .unwrap();
+        let client = redfish_client(&redfish, Duration::from_secs(1)).unwrap();
+        let url = reqwest::Url::parse(&redfish.url).unwrap();
+        let e = redfish_json(&client, &redfish, reqwest::Method::GET, url, None)
+            .await
+            .unwrap_err();
+        assert!(e.contains("does not have the key"), "{e}");
     }
 
     /// 계획 93-5: 켜기도 비밀번호를 인자에 넣지 않는다.

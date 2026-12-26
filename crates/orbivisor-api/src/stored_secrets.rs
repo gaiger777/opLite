@@ -38,6 +38,9 @@ pub struct SecretsView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub next: Option<String>,
+    /// 새 키를 어느 온라인 노드도 갖지 않음(만든 노드를 잃음). 켜기나 바꾸기를 다시 하면 다른 새 키로 갈음한다.
+    #[serde(default)]
+    pub next_lost: bool,
     /// 물러났지만 아직 지우지 않은 키의 id
     pub retired: Vec<String>,
     /// 평문이 남은 기록 수
@@ -80,6 +83,7 @@ fn view(state: &AppState) -> Result<SecretsView, ApiError> {
             Some(id) => nodes_where(state, |c| !c.tpm_keks.contains(id))?,
             None => Vec::new(),
         },
+        next_lost: next_lost(state, &keys)?,
         retired: keys.retired.into_keys().collect(),
         current: keys.current,
         next: keys.next,
@@ -100,6 +104,19 @@ fn nodes_where(
         .filter(|n| lacking(&n.status.crypto.clone().unwrap_or_default()))
         .map(|n| n.name)
         .collect())
+}
+
+/// `next`를 이 노드도, 온라인인 다른 노드도 갖지 않는다: 기다려도 나눠 갖지 못한다.
+fn next_lost(state: &AppState, keys: &SecretKeys) -> Result<bool, ClusterError> {
+    let Some(next) = &keys.next else {
+        return Ok(false);
+    };
+    let held = state.keys.get(next).is_some()
+        || state.cluster.list::<NodeSpec>()?.1.iter().any(|n| {
+            let crypto = n.status.crypto.as_ref();
+            n.status.online && crypto.is_some_and(|c| c.ready_keks.contains(next))
+        });
+    Ok(!held)
 }
 
 /// 저장된 비밀 잠그기의 상태
@@ -134,7 +151,8 @@ pub async fn list_stored_secrets(
     ))
 }
 
-/// 저장된 비밀 잠그기를 켠다. 켠 뒤에는 이 기능이 없는 옛 판으로 되돌릴 수 없다. 이미 켰으면 409 `secrets_sealed`.
+/// 저장된 비밀 잠그기를 켠다. 켠 뒤에는 이 기능이 없는 옛 판으로 되돌릴 수 없다. 이미 켰으면 409 `secrets_sealed`,
+/// 클러스터 CA의 키가 평문이면 409 `ca_key_not_locked`.
 #[utoipa::path(post, path = "/cluster/secrets/seal", tag = "cluster",
     responses((status = 200, body = SecretsView), (status = "4XX", body = crate::error::ErrorBody)))]
 pub async fn seal_secrets(
@@ -144,10 +162,22 @@ pub async fn seal_secrets(
 ) -> Result<Json<SecretsView>, ApiError> {
     state.authorize(&principal, Action::Write, CaRequestSpec::KIND)?;
     let info = cluster_info(&state)?;
-    if info.spec.secrets.is_some() {
+    if let Some(s) = &info.spec.secrets
+        && (s.current.is_some() || !next_lost(&state, s)?)
+    {
         return Err(ApiError::conflict(
             "secrets_sealed",
             "sealing the stored secrets is already on",
+        ));
+    }
+    // 판이 섞인 동안에는 CA 교체도 할 수 없으므로 그 안내를 먼저 한다.
+    require_feature(&state.cluster, SEALED_SECRETS)?;
+    // 위트니스도 가진 평문 CA 키로 다른 노드의 인증서를 만들면 비밀의 키를 받아 갈 수 있다.
+    if !info.spec.ca_key_pem.is_empty() {
+        return Err(ApiError::conflict(
+            "ca_key_not_locked",
+            "every node, the witness included, has the key of the cluster CA in plain text and could use it to get the \
+             key of the stored secrets; replace the CA first (orbivisorctl cluster ca rotate)",
         ));
     }
     let id = add_next(&state, info).await?;
@@ -173,7 +203,7 @@ pub async fn rotate_secrets(
                 "the stored secrets are not sealed yet; seal them first",
             ));
         }
-        Some(s) if s.next.is_some() => {
+        Some(s) if s.next.is_some() && !next_lost(&state, s)? => {
             return Err(ApiError::conflict(
                 "secrets_busy",
                 "the nodes are still getting a new key; wait until it is in use",
@@ -195,10 +225,11 @@ async fn add_next(state: &AppState, mut info: ClusterInfo) -> Result<String, Api
         .keys
         .store(&Kek::generate())
         .map_err(|e| ApiError::internal(format!("cannot write the key file: {e}")))?;
-    info.spec
-        .secrets
-        .get_or_insert_with(SecretKeys::default)
-        .next = Some(id.clone());
+    let keys = info.spec.secrets.get_or_insert_with(SecretKeys::default);
+    if let Some(lost) = keys.next.replace(id.clone()) {
+        // 아무것도 잠그지 않은 키다. 가진 노드가 돌아오면 지운다.
+        keys.dropped.insert(lost);
+    }
     let done = state
         .cluster
         .update_spec(info.id, Some(info.revision), info.labels, &info.spec)

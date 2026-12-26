@@ -66,7 +66,67 @@ fn fields(kind: Kind) -> &'static [Field] {
         Kind::Certificate => &[At("/status/shared_key")],
         Kind::TwoFactor => &[At("/spec/totp/secret")],
         Kind::Cluster => &[At("/spec/shared_key"), At("/spec/ovn_ca/key_pem")],
-        _ => &[],
+        Kind::Ceph => &[
+            At("/spec/keys/mon"),
+            At("/spec/keys/admin"),
+            At("/spec/keys/bootstrap_osd"),
+            At("/spec/keys/client"),
+            At("/spec/keys/client_next"),
+            // `client_old`의 칸마다
+            Key("key"),
+        ],
+        // 잠글 비밀이 없는 종류. 새 종류를 더하면 여기서 컴파일이 멈춘다: 비밀 칸이 있는지 보고 고른다.
+        Kind::Vm
+        | Kind::Volume
+        | Kind::Node
+        | Kind::Task
+        | Kind::User
+        | Kind::ApiToken
+        | Kind::JoinToken
+        | Kind::Network
+        | Kind::Snapshot
+        | Kind::SecurityGroup
+        | Kind::Backup
+        | Kind::BackupJob
+        | Kind::VmImport
+        | Kind::Settings
+        | Kind::Session
+        | Kind::VipHolder
+        | Kind::HaGroup
+        | Kind::PlacementRule
+        | Kind::HaCheck
+        | Kind::AlertRule
+        | Kind::Folder
+        | Kind::Grant
+        | Kind::AccessRole
+        | Kind::Group
+        | Kind::CpuCatalog
+        | Kind::Sdn
+        | Kind::Router
+        | Kind::FloatingIp
+        | Kind::LoadBalancer
+        | Kind::NetworkMigration
+        | Kind::VmwareMigration
+        | Kind::VmwareVm
+        | Kind::VmExport
+        | Kind::ApplySet
+        | Kind::RecoveryPlan
+        | Kind::DrRun
+        | Kind::VolumeSnapshot
+        | Kind::FlowWatch
+        | Kind::FlowSuggestion
+        | Kind::NodePower
+        | Kind::GpuPool
+        | Kind::NodeGroup
+        | Kind::NodeTrust
+        | Kind::NetworkZone
+        | Kind::RecoveryCheck
+        | Kind::AlertSilence
+        | Kind::ClusterUpgrade
+        | Kind::Advisories
+        | Kind::UpdateBundle
+        | Kind::UserPrefs
+        | Kind::CaRequest => &[],
     }
 }
 
@@ -160,6 +220,13 @@ pub fn stored(kind: Kind, spec: &Value, status: &Value) -> Vec<String> {
         .into_iter()
         .filter(|p| at(spec, status, p).and_then(Value::as_str) != Some(""))
         .collect()
+}
+
+/// `stored`에 값이 있는 비밀 칸이 새 값에서 빈 글자가 되는지: 키 없이 읽은 값을 되쓰는 것이다. 칸을 없애는 것은 아니다.
+pub fn blanks(kind: Kind, spec: &Value, status: &Value, stored: (&Value, &Value)) -> bool {
+    self::stored(kind, stored.0, stored.1)
+        .iter()
+        .any(|p| at(spec, status, p).and_then(Value::as_str) == Some(""))
 }
 
 /// `oplsec1:<키 id>:<base64>`를 키 id와 바이트로
@@ -369,6 +436,12 @@ mod tests {
             spec(
                 Kind::TwoFactor,
                 json!({ "totp": { "secret": "MARK", "confirmed": true } }),
+            ),
+            spec(
+                Kind::Ceph,
+                json!({ "fsid": "f", "keys": { "mon": "MARK1", "admin": "MARK2", "bootstrap_osd": "MARK3",
+                "client": "MARK4", "client_next": "MARK5",
+                "client_old": [{ "generation": 0, "key": "MARK6", "retired_at": 1 }] } }),
             ),
             spec(
                 Kind::Cluster,

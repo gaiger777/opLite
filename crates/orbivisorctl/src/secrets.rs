@@ -57,6 +57,18 @@ fn print_status(out: &mut (dyn Write + Send), v: &Value) -> anyhow::Result<()> {
         (Some(_), Some(_)) => "on; the nodes are getting a new key",
     };
     writeln!(out, "Sealing of stored secrets: {state}")?;
+    if v["next_lost"] == true {
+        let again = if v["current"].is_null() {
+            "seal"
+        } else {
+            "rotate"
+        };
+        writeln!(
+            out,
+            "No online node has the new key. If the node that made it is lost, run `orbivisorctl cluster secrets {again}` \
+             again to make another one"
+        )?;
+    }
     if let Some(id) = v["current"].as_str() {
         writeln!(out, "Key: {}", clean(id))?;
     }
