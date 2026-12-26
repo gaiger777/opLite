@@ -31,3 +31,43 @@
 (optional orbivisor_logrotate_ovn
   (allow logrotate_t openvswitch_var_run_t (sock_file (write)))
   (allow logrotate_t unconfined_service_t (unix_stream_socket (connectto))))
+
+; 시스템 컨테이너(계획 175)의 도메인. container-selinux의 container_init_t와 같은 속성에, 안쪽 systemd가 자기 마운트 이름공간의
+; /proc·/sys를 더 좁게 다시 거는 데 필요한 것만 더한다. 다른 컨테이너 제품에 번지지 않게 container_init_t는 넓히지 않는다.
+; 그 꾸러미가 없는 노드에서는 건너뛴다(opld가 도메인이 있는지 보고 컨테이너를 켜지 않는다).
+(optional orbivisor_container
+  (type orbivisor_container_t)
+  (roletype system_r orbivisor_container_t)
+  (typeattributeset domain (orbivisor_container_t))
+  (typeattributeset container_domain (orbivisor_container_t))
+  (typeattributeset container_init_domain (orbivisor_container_t))
+  (typeattributeset container_net_domain (orbivisor_container_t))
+  (typeattributeset mcs_constrained_type (orbivisor_container_t))
+  (typeattributeset process_user_target (orbivisor_container_t))
+  ; 자기 범주의 파일. 블록 장치는 주지 않는다.
+  (allow orbivisor_container_t container_file_t (dir (create ioctl link lock map mounton read write add_name remove_name relabelfrom relabelto rename reparent rmdir setattr unlink watch watch_reads)))
+  (allow orbivisor_container_t container_file_t (file (append create execute execute_no_trans getattr ioctl link lock map mounton open read relabelfrom relabelto rename setattr unlink watch watch_reads write)))
+  (allow orbivisor_container_t container_file_t (lnk_file (append create getattr ioctl link lock map read relabelfrom relabelto rename setattr unlink watch watch_reads write)))
+  (allow orbivisor_container_t container_file_t (fifo_file (append create getattr ioctl link lock map open read relabelfrom relabelto rename setattr unlink write)))
+  (allow orbivisor_container_t container_file_t (sock_file (append create getattr ioctl link lock map open read relabelfrom relabelto rename setattr unlink watch write)))
+  (allow orbivisor_container_t container_file_t (chr_file (create link map open relabelfrom relabelto rename setattr unlink watch watch_reads)))
+  (allow orbivisor_container_t container_file_t (filesystem (mount remount unmount)))
+  (typetransition orbivisor_container_t tmpfs_t dir container_file_t)
+  (typetransition orbivisor_container_t tmpfs_t file container_file_t)
+  (typetransition orbivisor_container_t tmpfs_t lnk_file container_file_t)
+  ; 사용자 이름공간 안의 권한(드라이버가 주는 capability와 같은 목록). 배포판의 불리언 virt_sandbox_use_all_caps가 켜져 있으면
+  ; container_domain 속성이 노드의 권한까지 열므로, 노드의 권한은 이 정책이 아니라 사용자 이름공간이 막는다.
+  (allow orbivisor_container_t self (cap_userns (chown dac_override fowner fsetid kill setgid setuid setpcap net_bind_service net_admin net_raw sys_chroot sys_admin sys_boot sys_ptrace sys_resource audit_write setfcap)))
+  ; 새 /proc 마운트는 거절해도 systemd가 있는 것을 다시 걸어 쓴다.
+  (dontaudit orbivisor_container_t proc_t (filesystem (mount)))
+  ; 안쪽 systemd가 자기 마운트 이름공간의 /proc·/sys를 더 좁게 다시 거는 것
+  (allow orbivisor_container_t sysfs_t (filesystem (remount)))
+  (allow orbivisor_container_t cgroup_t (filesystem (remount)))
+  (allow orbivisor_container_t proc_t (filesystem (remount unmount)))
+  (allow orbivisor_container_t device_t (filesystem (remount unmount)))
+  (allow orbivisor_container_t proc_t (file (getattr ioctl lock open read)))
+  (allow orbivisor_container_t proc_t (dir (mounton)))
+  (allow orbivisor_container_t proc_t (file (mounton)))
+  (allow orbivisor_container_t sysctl_t (dir (mounton)))
+  (allow orbivisor_container_t sysctl_kernel_t (dir (mounton)))
+  (allow orbivisor_container_t sysctl_kernel_t (file (mounton))))

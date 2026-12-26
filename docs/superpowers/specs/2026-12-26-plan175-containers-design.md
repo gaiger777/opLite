@@ -79,7 +79,7 @@ Proxmox·VMware와 견줌:
 
 SELinux 기본 정책(`container_init_t`)만으로는 `logind` 등이 뜨지 못한다. 제품 정책(`orbivisor.cil`)에 더할 것: `sysfs_t`·`cgroup_t`·`proc_t` 파일 시스템의 `remount`,
 `proc_t`·`sysctl_t`·`sysctl_kernel_t`의 `mounton`, 자기 범주 `container_file_t` 소켓의 `watch`. 자기 마운트 이름공간 안에서 더 좁게 다시 거는 일이고 커널이 읽기 전용을 풀지 못하게
-막는다. 다른 컨테이너 제품에 번지지 않게 `container_init_t`를 넓히지 않고 **우리 도메인 `orbivisor_container_t`를 새로 둔다**(실험은 `container_init_t`로 했으므로 175-2에서 다시 본다).
+막는다. 다른 컨테이너 제품에 번지지 않게 `container_init_t`를 넓히지 않고 **우리 도메인 `orbivisor_container_t`를 새로 둔다**. 블록 장치와 `mknod`는 이 도메인에서 뺐다. 새 도메인으로도 systemd가 `running`이고 남의 루트, 디스크, `/etc/shadow`는 거절된다(12-27, 버리는 VM). `container-selinux`가 없는 노드에서는 정책의 이 부분만 빠지고 컨테이너를 켜지 않는다.
 
 ## 6. 보이는 것
 - 만들기 버튼은 그대로 하나다. 만들기 화면의 첫 칸에서 `VM`과 `컨테이너`를 고른다. 컨테이너를 고르면 그 아래에 한 줄로 적는다:
@@ -106,7 +106,7 @@ SELinux 기본 정책(`container_init_t`)만으로는 `logind` 등이 뜨지 못
 
 **남음**(안내서에 적는다)
 - 커널 취약점, 같은 CPU를 나눠 쓰는 부채널, 커널 전체에 걸린 자원(inotify, conntrack)의 고갈.
-- 강화 노드(계획 104)에서는 컨테이너를 켜지 않는다. 노드 커널을 게스트와 나누지 않는다는 약속과 맞지 않는다.
+- 강화 VM(계획 104)과 컨테이너는 같은 노드에 놓지 않는다. 노드 커널을 다른 손님과 나누지 않는다는 약속과 맞지 않는다. (처음에는 강화 노드에서 컨테이너를 막기로 했으나, 기본 설정의 정상 노드가 모두 강화 노드라 켤 곳이 남지 않는다.)
 - 암호화 볼륨은 이번에 되지 않는다. 암호화 풀 정책이 있는 곳에서는 만들기를 거절한다.
 
 ## 8. 시험

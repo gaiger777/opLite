@@ -48,6 +48,8 @@ use crate::lockdown::LockdownEnv;
 use crate::sdn::{self, SdnReport};
 use crate::security::SecurityEnv;
 use crate::topology::{self, PROBE_EVERY, TopologyWatch};
+use orbivisor_driver::container::ProbeEnv;
+use orbivisor_types::container::NodeContainers;
 
 /// 검사 회차의 간격
 pub const CHECK_INTERVAL: Duration = Duration::from_secs(5);
@@ -69,6 +71,8 @@ const BOND_ALERT_EVERY: Duration = Duration::from_secs(600);
 const LOCKDOWN_EVERY: u32 = 12;
 /// 보안 사실을 다시 읽는 회차 수(5분, 계획 104 §3)
 const SECURITY_EVERY: u32 = 60;
+/// 컨테이너를 켤 수 있는지 다시 보는 회차
+const CONTAINERS_EVERY: u32 = 12;
 /// TPM quote 하나(AK 읽기·만들기, 신원 읽기·비밀 풀기 포함)의 시간 한도(계획 105 §3.2 — 리더는 2분을 기다린다)
 const ATTEST_TIMEOUT: Duration = Duration::from_secs(60);
 /// quote가 실패한 뒤 다시 하기까지의 회차 수(60초 — 리더는 challenge에 2분을 기다린다)
@@ -96,6 +100,8 @@ pub struct CheckerConfig {
     /// 이 노드의 기밀 컴퓨팅 능력(계획 106 §3). `firmware_caps`처럼 노드 상태의 값이 다르면 다시 쓴다. None이면(x86_64 KVM
     /// 노드가 아님) 건드리지 않는다.
     pub confidential: Option<orbivisor_types::cvm::NodeConfidential>,
+    /// 컨테이너를 켤 수 있는지 살피기(계획 175, Linux). None이면 하지 않고 `NodeStatus.containers`를 건드리지 않는다.
+    pub containers: Option<ProbeEnv>,
     /// tap에 tc 속도 제한을 걸 수 있는지(계획 67 §8.2). 모든 노드가 `sdn-services`를 알 때만 `NodeStatus.qos`에 쓴다
     /// (다르면 다시 쓴다). None이면 건드리지 않는다.
     pub qos: Option<bool>,
@@ -241,6 +247,8 @@ pub struct State {
     lockdown: Option<LockdownWatch>,
     /// 보안 사실 수집(계획 104). 없으면 하지 않는다.
     security: Option<SecurityWatch>,
+    /// 컨테이너를 켤 수 있는지 살피기(계획 175). 없으면 하지 않는다.
+    containers: Option<ContainerWatch>,
     /// 리더의 challenge에 TPM quote로 답하기(계획 105). 없으면 하지 않는다.
     attest: Option<AttestWatch>,
     /// 실행 파일 감시(계획 170). 없으면 하지 않는다.
@@ -339,6 +347,47 @@ impl SecurityWatch {
         self.task = Some(tokio::spawn(
             async move { crate::security::collect(&env).await },
         ));
+    }
+}
+
+/// 컨테이너를 켤 수 있는지 [`CONTAINERS_EVERY`] 회차(1분)마다 본다: 꾸러미를 깔거나 실행 파일 감시를 켜면 데몬을 다시 시작하지
+/// 않아도 바뀐다. 명령을 부르므로 따로 돈다.
+pub struct ContainerWatch {
+    env: ProbeEnv,
+    wait: u32,
+    task: Option<JoinHandle<NodeContainers>>,
+    report: Option<NodeContainers>,
+}
+
+impl ContainerWatch {
+    pub fn new(env: ProbeEnv) -> Self {
+        Self {
+            env,
+            wait: 0,
+            task: None,
+            report: None,
+        }
+    }
+
+    async fn poll(&mut self) {
+        if let Some(task) = &self.task {
+            if !task.is_finished() {
+                return;
+            }
+            match self.task.take().unwrap().await {
+                Ok(report) => self.report = Some(report),
+                Err(e) => tracing::warn!(error = %e, "the container probe failed"),
+            }
+        }
+        if self.wait > 0 {
+            self.wait -= 1;
+            return;
+        }
+        self.wait = CONTAINERS_EVERY - 1;
+        let env = self.env.clone();
+        self.task = Some(tokio::spawn(async move {
+            orbivisor_driver::container::probe(&env).await
+        }));
     }
 }
 
@@ -554,6 +603,7 @@ impl State {
             .collect();
         let lockdown = config.lockdown.clone().map(LockdownWatch::new);
         let security = config.security.clone().map(SecurityWatch::new);
+        let containers = config.containers.clone().map(ContainerWatch::new);
         // 다시 시작한 뒤 이미 답한 nonce에 다시 답하지 않게 저장된 attestation의 nonce를 둔다.
         let attest = config.attest.clone().map(|env| {
             let answered = match cluster.get::<NodeSpec>(node) {
@@ -597,6 +647,7 @@ impl State {
             pins: None,
             lockdown,
             security,
+            containers,
             attest,
             exec_watch,
         }
@@ -1138,6 +1189,12 @@ impl State {
                     changed = true;
                 }
             }
+            if let Some(report) = self.containers.as_ref().and_then(|w| w.report.as_ref())
+                && status.containers.as_ref() != Some(report)
+            {
+                status.containers = Some(report.clone());
+                changed = true;
+            }
             if let Some(att) = self.attest.as_ref().and_then(|w| w.report.as_ref())
                 && status.attestation.as_ref() != Some(att)
             {
@@ -1230,6 +1287,9 @@ pub async fn run_once(state: &mut State) -> Vec<CheckReport> {
             Ok((want, banner)) => watch.poll(want, banner).await,
             Err(e) => tracing::warn!(error = %e, "cannot read the lockdown settings"),
         }
+    }
+    if let Some(watch) = &mut state.containers {
+        watch.poll().await;
     }
     if let Some(watch) = &mut state.security {
         watch.poll().await;
@@ -1739,6 +1799,7 @@ mod tests {
                     qemu_isolation: None,
                     lockdown: None,
                     security: None,
+                    containers: None,
                     attest: None,
                     exec_watch: None,
                     sdn: None,
@@ -1940,6 +2001,30 @@ mod tests {
         let watch = state.security.as_ref().unwrap();
         assert!(watch.task.is_none());
         assert_eq!(watch.wait, SECURITY_EVERY - 3);
+    }
+
+    /// 컨테이너를 켤 수 있는지(계획 175): 살핀 결과를 노드 상태에 쓰고 같으면 다시 쓰지 않는다.
+    #[tokio::test]
+    async fn the_container_probe_is_written_on_change() {
+        let s = setup().await;
+        let mut state = s.state(&[]);
+        let dir = s.dir.path().join("probe");
+        let mut watch = ContainerWatch::new(ProbeEnv {
+            crun: dir.join("none/crun"),
+            ..ProbeEnv::new(&dir.join("sys"), &dir.join("proc"))
+        });
+        watch.poll().await;
+        while !watch.task.as_ref().unwrap().is_finished() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        state.containers = Some(watch);
+        run_once(&mut state).await;
+        let containers = s.node().status.containers.unwrap();
+        assert!(!containers.ready);
+        assert_eq!(containers.reason.as_deref(), Some("crun is not installed"));
+        let revision = s.node().revision;
+        run_once(&mut state).await;
+        assert_eq!(s.node().revision, revision);
     }
 
     /// 호스트 신뢰(계획 105 §3.2): 모드가 off면 challenge가 있어도 quote하지 않는다. 켜면 새 nonce에 한 번 quote해 끝난 뒤

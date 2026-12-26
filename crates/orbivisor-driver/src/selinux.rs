@@ -13,6 +13,8 @@ use uuid::Uuid;
 
 /// 꾸러미 정책 모듈(`packaging/selinux/orbivisor.cil`)이 선언하는 표시 타입
 pub const POLICY_MARKER: &str = "orbivisor_policy_t";
+/// 시스템 컨테이너의 도메인(계획 175). 꾸러미 모듈이 `container-selinux`가 있는 노드에만 둔다.
+pub const CONTAINER_DOMAIN: &str = "orbivisor_container_t";
 /// 범주 수(`c0`~`c1023`, targeted 정책)
 const CATEGORIES: u16 = 1024;
 /// QEMU 실행 파일의 타입: `svirt_t`가 이 타입의 파일로만 들어간다(entrypoint).
@@ -119,7 +121,7 @@ pub fn resolve(qemu: &Path, want: bool, tcg: bool) -> Mcs {
 }
 
 /// 정책이 문맥 `ctx`를 아는지(`/sys/fs/selinux/context`에 써 본다)
-fn context_valid(ctx: &str) -> bool {
+pub(crate) fn context_valid(ctx: &str) -> bool {
     std::fs::OpenOptions::new()
         .read(true)
         .write(true)

@@ -25,7 +25,11 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 /// 쓰는 규칙(커널이 되돌려 보이는 꼴 — `FILE_MMAP`은 `MMAP_CHECK`로 나온다)
-const RULES: [&str; 3] = [
+///
+/// 컨테이너 안의 실행은 기록하지 않는다(계획 175 §7 — 새 파일을 만들어 돌리기를 되풀이하면 지울 수 없는 커널 메모리가 는다).
+/// 먼저 맞는 규칙이 이기므로 맨 앞이다.
+const RULES: [&str; 4] = [
+    orbivisor_driver::container::LEAVE_OUT_CONTAINERS,
     "measure func=BPRM_CHECK",
     "measure func=MMAP_CHECK mask=MAY_EXEC",
     "measure func=MODULE_CHECK",
@@ -42,6 +46,8 @@ pub struct ExecEnv {
     /// `/sys/kernel/security/ima`
     pub ima: PathBuf,
     pub proc: PathBuf,
+    /// `/sys/fs/selinux/enforce`(SELinux가 켜져 있으면 있다)
+    pub selinux: PathBuf,
     pub rpm: PathBuf,
     pub rpmdb: PathBuf,
     /// 바뀌었는지 볼 rpm DB 파일
@@ -57,6 +63,7 @@ impl ExecEnv {
         Self {
             ima: sys.join("kernel/security/ima"),
             proc: proc.into(),
+            selinux: sys.join("fs/selinux/enforce"),
             rpm: "rpm".into(),
             rpmdb: "rpmdb".into(),
             db: "/var/lib/rpm/rpmdb.sqlite".into(),
@@ -241,7 +248,7 @@ async fn pass_in(
     if trusted.is_empty() {
         return Err(failed("none of the trusted signing keys is on this node"));
     }
-    ensure_policy(&env.ima)?;
+    ensure_policy(&env.ima, env.selinux.exists())?;
     std::fs::create_dir_all(env.evidence())
         .map_err(|e| failed(format!("cannot create {}: {e}", env.evidence().display())))?;
 
@@ -342,8 +349,10 @@ async fn read_keys(env: &ExecEnv) -> Vec<PgpKey> {
     keys
 }
 
-/// 커널에 우리 규칙이 있게 한다. 다른 정책이 있으면 건드리지 않는다.
-fn ensure_policy(ima: &Path) -> Result<(), Failure> {
+/// 커널에 우리 규칙이 있게 한다. 다른 정책이 있으면 건드리지 않는다. 컨테이너를 빼는 줄이 없는 앞 판의 규칙도 우리 것이다: 뒤에
+/// 붙이면 듣지 않으므로 그대로 둔다(그 노드는 다시 켤 때까지 컨테이너를 받지 않는다). `selinux`가 거짓이면 커널이 그 줄을 받지
+/// 않으므로 쓰지 않는다.
+fn ensure_policy(ima: &Path, selinux: bool) -> Result<(), Failure> {
     if !ima.join("binary_runtime_measurements").exists() {
         return Err((
             ExecWatchState::Unsupported,
@@ -359,7 +368,7 @@ fn ensure_policy(ima: &Path) -> Result<(), Failure> {
         let lines = text.lines().map(|l| l.trim().to_string());
         Ok(lines.filter(|l| !l.is_empty()).collect())
     };
-    let ours = |have: &[String]| RULES.iter().all(|r| have.iter().any(|h| h == r));
+    let ours = |have: &[String]| RULES[1..].iter().all(|r| have.iter().any(|h| h == r));
     let have = rules()?;
     if ours(&have) {
         return Ok(());
@@ -373,7 +382,9 @@ fn ensure_policy(ima: &Path) -> Result<(), Failure> {
             format!("another IMA policy is loaded ({})", printable(other)),
         ));
     }
-    std::fs::write(&path, RULES.map(|r| format!("{r}\n")).concat()).map_err(|e| {
+    let wanted = if selinux { &RULES[..] } else { &RULES[1..] };
+    let rules_text: String = wanted.iter().map(|r| format!("{r}\n")).collect();
+    std::fs::write(&path, rules_text).map_err(|e| {
         let why = format!("the kernel did not take the IMA policy: {e}");
         (ExecWatchState::Blocked, why)
     })?;
@@ -595,6 +606,8 @@ mod tests {
             std::fs::create_dir_all(&env.ima).unwrap();
             std::fs::create_dir_all(&env.proc).unwrap();
             std::fs::write(env.ima.join("policy"), "").unwrap();
+            std::fs::create_dir_all(env.selinux.parent().unwrap()).unwrap();
+            std::fs::write(&env.selinux, "1").unwrap();
             std::fs::write(d.join("keys"), KEY).unwrap();
             for (path, body) in [
                 (&env.rpm, format!("cat {}/keys", d.display())),
@@ -805,11 +818,33 @@ mod tests {
         )
         .unwrap();
         assert!(n.unknown().await.is_empty());
-        assert_eq!(n.policy().lines().count(), 3);
+        assert_eq!(n.policy().lines().collect::<Vec<_>>(), RULES);
         std::fs::remove_file(n.env.ima.join("binary_runtime_measurements")).unwrap();
         assert_eq!(n.pass().await.state, ExecWatchState::Unsupported);
         std::fs::remove_file(&n.env.db).unwrap();
         assert_eq!(n.pass().await.state, ExecWatchState::Unsupported);
+    }
+
+    /// 컨테이너 안의 실행은 기록하지 않는다(계획 175 §7). 그 줄은 맨 앞이어야 들으므로 옛 규칙이 든 커널에는 붙이지 않고 감시를
+    /// 이어 간다. SELinux가 없으면 커널이 그 줄을 받지 않는다.
+    #[tokio::test]
+    async fn containers_are_left_out_first_or_not_at_all() {
+        const CONTAINERS: &str = "dont_measure obj_type=container_file_t";
+        let mut n = Node::new();
+        assert!(n.unknown().await.is_empty());
+        assert_eq!(n.policy().lines().next(), Some(CONTAINERS));
+
+        let mut n = Node::new();
+        let old: String = RULES[1..].iter().map(|r| format!("{r} \n")).collect();
+        std::fs::write(n.env.ima.join("policy"), &old).unwrap();
+        n.ran([9; 32], "/tmp/x");
+        assert_eq!(n.unknown().await, ["/tmp/x"]);
+        assert_eq!(n.policy(), old);
+
+        let mut n = Node::new();
+        std::fs::remove_file(&n.env.selinux).unwrap();
+        assert!(n.unknown().await.is_empty());
+        assert_eq!(n.policy().lines().collect::<Vec<_>>(), RULES[1..]);
     }
 
     /// 끄면 판정만 멈추고 규칙은 남는다. 다시 켜면 처음부터 본다.
@@ -821,7 +856,7 @@ mod tests {
         let keys = std::mem::take(&mut n.want.keys);
         let out = n.pass().await;
         assert_eq!((out.state, out.unknown_total), (ExecWatchState::Off, 0));
-        assert_eq!(n.policy().lines().count(), 3);
+        assert_eq!(n.policy().lines().collect::<Vec<_>>(), RULES);
         n.want.keys = keys;
         assert_eq!(n.unknown().await.len(), 1);
     }

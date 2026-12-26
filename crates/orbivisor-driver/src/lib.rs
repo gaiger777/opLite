@@ -3,6 +3,8 @@
 pub mod affinity;
 pub mod backup_serve;
 pub mod ceph;
+// 시스템 컨테이너(계획 175)
+pub mod container;
 pub mod core_sched;
 // 기밀 VM 능력·증명 재료(계획 106)
 pub mod cvm;

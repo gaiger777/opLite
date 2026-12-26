@@ -705,6 +705,14 @@ impl Member {
         // 기억해 기밀 VM을 켤 때 쓴다.
         host.confidential = hv.confidential_caps().await;
         let confidential = host.confidential.clone();
+        // 컨테이너를 켤 수 있는지(계획 175)도 등록 전에 살핀다. 그 뒤로는 검사 루프가 다시 본다.
+        let containers = cfg!(target_os = "linux").then(|| {
+            let net = config.checker_net();
+            orbivisor_driver::container::ProbeEnv::new(&net.sys, &net.proc)
+        });
+        if let Some(env) = &containers {
+            host.containers = Some(orbivisor_driver::container::probe(env).await);
+        }
         let host_qos = host.qos;
         let host_isolation = host.qemu_isolation();
         // CPU 모델·플래그(계획 63)도 등록 전에 한 번 읽는다. 그 뒤로는 검사 루프가 QEMU 바뀜을 보고 다시 읽는다.
@@ -1626,6 +1634,7 @@ impl Member {
                     hotplug: Some(hotplug),
                     firmware_caps: Some(firmware_caps),
                     confidential,
+                    containers,
                     qos: Some(host_qos),
                     qemu_isolation: host_isolation,
                     sdn: Some(sdn_report.clone()),
