@@ -6,7 +6,7 @@ use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use orbivisor_driver::ovn::{Endpoint, NB_DB, OvsdbClient, OvsdbTls, Transport};
+use orbivisor_driver::ovn::{Endpoint, NB_DB, OvsdbClient, OvsdbError, OvsdbTls, Transport};
 use orbivisor_peer::pki::{ApiTls, ClusterCa, node_key_and_csr, ovn_cert, ovn_pin};
 use rustls_pki_types::{CertificateDer, pem::PemObject};
 use uuid::Uuid;
@@ -60,7 +60,6 @@ fn start(dir: &Path) -> Server {
         .arg(format!("--unixctl={}", path("ctl")))
         .arg("--no-chdir")
         .arg(path("db"))
-        .stderr(Stdio::null())
         .spawn()
         .unwrap();
     Server { child, port }
@@ -68,16 +67,25 @@ fn start(dir: &Path) -> Server {
 
 /// `own`을 내미는 노드가 `server`를 내미는 중앙에 붙어 묻고 답을 받는지
 async fn talks(port: u16, server: &ApiTls, own: &ApiTls) -> bool {
+    match ask(port, server, own).await {
+        Ok(_) => true,
+        Err(e) => {
+            eprintln!("refused: {e}");
+            false
+        }
+    }
+}
+
+async fn ask(port: u16, server: &ApiTls, own: &ApiTls) -> Result<(), OvsdbError> {
     let tls = OvsdbTls::pinned(None, &own.cert_pem, &own.key_pem).unwrap();
     let endpoint = Endpoint {
         pins: vec![CertificateDer::from_pem_slice(server.cert_pem.as_bytes()).unwrap()],
         trusts_own: true,
         ..Endpoint::ip(([127, 0, 0, 1], port).into())
     };
-    match OvsdbClient::connect(&Transport::Tls(tls), &endpoint, Duration::from_secs(5)).await {
-        Ok(c) => c.server_db(NB_DB).await.is_ok(),
-        Err(_) => false,
-    }
+    let wait = Duration::from_secs(5);
+    let c = OvsdbClient::connect(&Transport::Tls(tls), &endpoint, wait).await?;
+    c.server_db(NB_DB).await.map(|_| ())
 }
 
 /// 바꾼 파일을 서버가 읽을 때까지 기다린다.
