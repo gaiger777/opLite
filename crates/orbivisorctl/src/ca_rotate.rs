@@ -2,6 +2,7 @@
 //! 인증서를 새 CA로 서명한 뒤 옛 CA를 버린다. 도중에 끊겨도 다시 부르면 이어 간다. 이어 갈 때마다 새 코드로 새 CA의 잠근 키를
 //! 풀어 보므로, 서버가 새 CA를 바꿔치기했으면 여기서 걸린다.
 
+use std::collections::HashMap;
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
@@ -18,7 +19,9 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::ask::{Confirm, clean};
-use crate::ca::{RecoveryCodeArgs, Requests, read_file, sign_waiting};
+use crate::ca::{
+    Approver, NodeKeys, RecoveryCodeArgs, Requests, parse_node_key, read_file, sign_waiting,
+};
 use crate::client::{Client, NotLoggedIn};
 
 /// 한 단계를 기다리는 시간. 넘으면 멈추고, 다시 부르면 이어 간다.
@@ -31,6 +34,9 @@ pub struct RotateArgs {
     /// 옛 CA의 서명 없이 바꾼다(복구 코드를 잃었거나 옛 키가 샜을 때). 노드마다 root가 `orbivisord trust-ca <지문>`을 돌려야 한다.
     #[arg(long, conflicts_with_all = ["finish", "abort"])]
     confirm_on_nodes: bool,
+    /// 노드에서 `trust-ca`가 찍은 그대로(노드마다 하나). 이 키에는 묻지 않고 서명한다.
+    #[arg(long, value_name = "NODE=KEYS", value_parser = parse_node_key, requires = "confirm_on_nodes")]
+    node_key: Vec<(Uuid, Vec<String>)>,
     /// 옛 CA를 버리고 끝낸다. 되돌릴 수 없다. 앞서 새 지문을 다른 CLI·원격 클러스터·자동화 도구에 더한다.
     #[arg(long, conflicts_with = "abort")]
     finish: bool,
@@ -107,11 +113,21 @@ pub async fn run(
     confirm: Confirm<'_>,
     pin: Pin<'_>,
 ) -> anyhow::Result<()> {
+    let mut keys = NodeKeys::new();
+    for (id, key) in &args.node_key {
+        if keys.insert(*id, key.clone()).is_some() {
+            bail!("--node-key was given twice for node {id}; ask each node again");
+        }
+    }
+    let Some(pinned) = &client.ca_pem else {
+        bail!(
+            "this CLI does not pin the cluster CA; log in to a node address with \
+             `orbivisorctl login --server https://<node>:8006 --ca-fingerprint <fingerprint>` first"
+        );
+    };
     let view = View::get(client).await?;
     // 서버가 말하는 지금 CA가 이 CLI가 믿는 CA인지. 아니면 서버의 말로 새 CA를 만들지 않는다.
-    if let Some(pinned) = &client.ca_pem
-        && !rotation::fingerprints(pinned)?.contains(&fingerprint(&view.ca_pem)?)
-    {
+    if !rotation::fingerprints(pinned)?.contains(&fingerprint(&view.ca_pem)?) {
         bail!("the cluster CA the server reports is not the one this CLI trusts; log in again");
     }
     if args.finish {
@@ -121,7 +137,7 @@ pub async fn run(
         return abort(client, view, &args, out, confirm, pin).await;
     }
     let (new, view) = match &view.rotation {
-        None => start(client, &view, &args, out, confirm).await?,
+        None => start(client, &view, &args, out, &mut *confirm).await?,
         Some(r) if r.step == CaStep::Abort => {
             bail!("the replacement is being undone; run this with --abort to end it")
         }
@@ -133,16 +149,19 @@ pub async fn run(
     let next = fingerprint(&new.cert_pem)?;
     let r = view.running()?;
     let mut step = r.step;
+    // 이어 갈 때 서버의 말만 믿지 않는다.
+    let on_nodes = r.confirm_on_nodes || args.confirm_on_nodes;
     if step == CaStep::Trust {
-        if r.confirm_on_nodes {
+        if on_nodes {
             writeln!(
                 out,
-                "run this as root on every node:\n  orbivisord trust-ca {next}"
+                "run this as root on every node and keep what it prints:\n  orbivisord trust-ca {next}\n\
+                 if this command stops, run it again WITH --confirm-on-nodes"
             )?;
         }
         writeln!(out, "step 1 of 2: every node trusts the new CA")?;
         wait(client, &next, CaStep::Trust, None, out).await?;
-        ask_every_node(client, &view.nodes, &next, out).await?;
+        ask_every_node(client, &view, &next, out).await?;
         advance(client, CaStep::Trust, &next).await?;
         step = CaStep::Reissue;
     }
@@ -151,14 +170,28 @@ pub async fn run(
             out,
             "step 2 of 2: every node gets a certificate of the new CA"
         )?;
-        wait(client, &next, CaStep::Reissue, Some(&new), out).await?;
+        if on_nodes && args.yes && keys.is_empty() {
+            bail!(
+                "every node trusts the new CA; run this again with --confirm-on-nodes and the --node-key \
+                 that `orbivisord trust-ca` printed on each node"
+            );
+        }
+        let mut approver = Approver {
+            keys: on_nodes.then_some(keys),
+            yes: args.yes,
+            confirm,
+            decided: HashMap::new(),
+        };
+        let sign = Some((&new, &mut approver));
+        wait(client, &next, CaStep::Reissue, sign, out).await?;
     }
     writeln!(
         out,
         "\nevery node is ready. Before the last step, add the new CA fingerprint\n  {next}\n\
          next to the old one wherever this cluster is pinned: other clusters (orbivisorctl remote),\n\
-         the Terraform provider, the Kubernetes integration and scripts. Other orbivisorctl users log in\n\
-         again after the last step. Then run:\n  orbivisorctl cluster ca rotate --finish"
+         the Terraform provider, the Kubernetes integration and scripts.\n\
+         HAProxy and Prometheus need the new CA certificate itself (/api/v1/cluster/ca/next) appended to their\n\
+         CA file. Other orbivisorctl users log in again after the last step. Then run:\n  orbivisorctl cluster ca rotate --finish"
     )?;
     Ok(())
 }
@@ -262,11 +295,11 @@ async fn wait(
     client: &Client,
     next: &str,
     step: CaStep,
-    sign: Option<&ClusterCa>,
+    mut sign: Option<(&ClusterCa, &mut Approver<'_>)>,
     out: &mut (dyn Write + Send),
 ) -> anyhow::Result<()> {
     let since = Instant::now();
-    let mut shown = String::new();
+    let (mut shown, mut shown_refused) = (String::new(), String::new());
     loop {
         let state = match View::get(client).await {
             Ok(view) => {
@@ -286,7 +319,7 @@ async fn wait(
             writeln!(out, "  {state}")?;
             shown = state;
         }
-        if let Some(ca) = sign
+        if let Some((ca, approver)) = &mut sign
             && let Ok(requests) = Requests::get(client).await
         {
             if requests.ca_pem != ca.cert_pem {
@@ -294,13 +327,22 @@ async fn wait(
             }
             let refused = requests.refused();
             if !refused.is_empty() {
-                bail!(
+                let text = format!(
                     "certificate requests were refused:\n  {}",
                     clean_lines(&refused)
                 );
+                // 옛 키를 훔친 사람의 요청일 수 있다. 진짜 노드의 것은 계속 기다린다.
+                if approver.keys.is_none() {
+                    bail!(text);
+                }
+                if text != shown_refused {
+                    writeln!(out, "  {text}")?;
+                    shown_refused = text;
+                }
             }
             // 받는 노드가 다시 시작하는 중이면 다음 번에 한다.
-            if let Err(e) = sign_waiting(client, &requests, ca, out).await {
+            let list = approver.approved(&requests, out)?;
+            if let Err(e) = sign_waiting(client, &list, ca, out).await {
                 writeln!(out, "  {e:#}; trying again")?;
             }
         }
@@ -311,16 +353,17 @@ async fn wait(
     }
 }
 
-/// 노드마다 직접 물어 도는 데몬이 새 CA를 믿는지 본다. 상태의 말만 믿고 넘어가면 그 노드가 통신에서 떨어질 수 있다. 위트니스에는
-/// API가 없어 상태로 본다.
+/// 노드마다 직접 물어 도는 데몬이 옛 CA와 새 CA `next` 둘만 믿는지 본다. 상태의 말만 믿고 넘어가면 그 노드가 통신에서 떨어질 수
+/// 있다. 위트니스에는 API가 없어 상태로 본다.
 async fn ask_every_node(
     client: &Client,
-    nodes: &[Node],
+    view: &View,
     next: &str,
     out: &mut (dyn Write + Send),
 ) -> anyhow::Result<()> {
+    let both = json!([fingerprint(&view.ca_pem)?, next]);
     let scheme = client.base.split("://").next().unwrap_or("https");
-    for n in nodes.iter().filter(|n| !n.witness) {
+    for n in view.nodes.iter().filter(|n| !n.witness) {
         let base = format!("{scheme}://{}", n.address);
         let node = Client::new(&base, client.token.clone(), client.ca_pem.clone())?;
         let answer: Value = node.get("/cluster/ca/trust").await.with_context(|| {
@@ -333,11 +376,11 @@ async fn ask_every_node(
         if answer["node"] != json!(n.id) {
             bail!("another node answers at {}", clean(&n.address));
         }
-        if !answer["trusted"]
-            .as_array()
-            .is_some_and(|t| t.contains(&json!(next)))
-        {
-            bail!("node {} does not trust the new CA", clean(&n.name));
+        if answer["trusted"] != both {
+            bail!(
+                "node {} does not trust exactly the old and the new CA",
+                clean(&n.name)
+            );
         }
         writeln!(out, "  node {} trusts the new CA", clean(&n.name))?;
     }
@@ -414,6 +457,7 @@ async fn finish(
     // 되돌릴 수 없는 일에 앞서 새 코드가 있는지, 새 CA가 그 주인의 것인지 본다.
     let new = unlock_new(&view, r, args)?;
     let next = fingerprint(&new.cert_pem)?;
+    ask_every_node(client, &view, &next, out).await?;
     writeln!(
         out,
         "Clients that trust only the old CA stop working. The new fingerprint is\n  {next}"

@@ -250,7 +250,17 @@ it("reads host and port like the CLI", () => {
   expect(endpoint("n2:9000", 8006)).toEqual({ host: "n2", full: "n2:9000" });
   expect(endpoint("fd00::7", 8007)).toEqual({ host: "fd00::7", full: "[fd00::7]:8007" });
   expect(endpoint("[fd00::7]:9", 8007)).toEqual({ host: "fd00::7", full: "[fd00::7]:9" });
-  for (const bad of ["", "a b", "n2:", "n2:0", "n2:70000", "https://n2", "[fd00::7"]) {
+  for (const bad of [
+    "a';reboot;'",
+    "$(id):1",
+    "",
+    "a b",
+    "n2:",
+    "n2:0",
+    "n2:70000",
+    "https://n2",
+    "[fd00::7",
+  ]) {
     expect(endpoint(bad, 8006)).toBeNull();
   }
 });

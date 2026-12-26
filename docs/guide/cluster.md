@@ -643,13 +643,21 @@ orbivisorctl cluster ca rotate --finish                              # 옛 CA를
 2. 새 지문을 이 클러스터를 믿는 곳마다 **옛 지문 옆에** 더한다.
    - 다른 클러스터: `orbivisorctl remote set NAME --next-ca-fingerprint sha256:…`(토큰을 다시 넣는다)
    - Terraform `ca_fingerprint`, 쿠버네티스 Secret의 `ca_fingerprint`: 쉼표로 둘을 적는다.
+   - HAProxy `ca-file`, Prometheus `ca_file`: 새 CA의 PEM을 옛 것 뒤에 이어 붙이고 다시 읽게 한다. 끝낸 뒤 옛 것은 지운다.
+     `curl --cacert orbivisor-ca.pem https://<노드>:8006/api/v1/cluster/ca/next >> orbivisor-ca.pem`
 3. `orbivisorctl cluster ca rotate --finish` — 옛 CA를 버린다. 되돌릴 수 없다. 옛 지문만 믿는 클라이언트는 끊긴다. 다른
    `orbivisorctl` 사용자는 새 지문으로 다시 로그인한다.
 
 - **되돌리기**: `--finish` 앞이면 `rotate --abort`.
-- 교체하는 동안에는 노드가 합류할 수 없고, 꺼진 노드가 있으면 시작하거나 넘어가지 않는다.
-- **코드를 잃었거나 옛 CA 키가 샜으면** `rotate --confirm-on-nodes`를 쓴다. 옛 CA의 서명 대신 노드마다 root가
-  `orbivisord trust-ca <새 지문>`을 돌려야 그 노드가 새 CA를 믿는다.
+- 교체하는 동안에는 노드가 합류하거나 업그레이드할 수 없다. 꺼진 노드나 도는 VM 이동이 있으면 시작하지 않는다.
+- `rotate`는 클러스터 CA를 고정한 로그인(`login --ca-fingerprint`)에서만 돈다. 서버가 말하는 옛 CA를 그대로 믿지 않으려는 것이다.
+- 노드가 지금 인증서에 없는 이름이나 주소를 달라고 하면 `rotate`가 보이고 묻는다(`--yes`면 멈춘다).
+- **코드를 잃었거나 옛 CA 키가 샜으면** `rotate --confirm-on-nodes`를 쓴다. 옛 CA의 서명을 믿지 않는 길이다.
+  1. `rotate --confirm-on-nodes`가 새 지문을 보인다. 노드마다 root가 `orbivisord trust-ca <새 지문>`을 돌려야 그 노드가 새 CA를 믿는다.
+  2. `trust-ca`는 그 노드가 새 인증서를 받을 키의 지문을 `--node-key <노드 id>=sha256:…` 꼴로 찍는다. `rotate`는 이 키에만 서명한다.
+     인증서를 바꾸는 단계에서 키를 보이고 물으면 그 노드에서 찍힌 것과 견주거나, 찍힌 `--node-key`를 모두 붙여 다시 부른다.
+  3. 끊겨 이어 갈 때도 `--confirm-on-nodes`를 붙인다. 묻는 키가 노드에서 찍힌 것과 다르면 `n`으로 답한다 — 옛 키를 훔친 사람의
+     요청이다. 진짜 요청은 계속 기다린다.
 - 클러스터 ID(라이선스)는 교체해도 그대로다. 교체 앞의 감사 기록은 교체 때 남긴 노드 키로 확인한다.
   `orbivisorctl audit verify --ca`에는 옛 CA와 새 CA를 이어 붙인 파일을 준다.
 - **앞서 만든 상태 백업에는 옛 키가 평문으로 있다.** 교체한 뒤 새로 백업하고 옛 것은 지운다. 옛 백업으로 되살렸으면 다시 교체한다.

@@ -700,6 +700,7 @@ pub async fn create_upgrade(
     if opts.packages == PackageStep::File {
         require_feature(c, UPDATE_BUNDLES)?;
     }
+    crate::ca_rotation::refuse_during_rotation(&crate::cluster::cluster_info(&state)?.spec)?;
     let (plan, spec) = build_plan(&state, &opts)?;
     if !plan.can_start {
         let blocking: Vec<&UpgradeCheck> = plan
@@ -859,6 +860,7 @@ pub async fn resume_upgrade(
     audit: AuditNote,
     Path(key): Path<String>,
 ) -> Result<Json<ClusterUpgrade>, ApiError> {
+    crate::ca_rotation::refuse_during_rotation(&crate::cluster::cluster_info(&state)?.spec)?;
     let u = mark(&state, &key, |u| {
         let mut s = u.status.clone();
         s.pause_requested = false;

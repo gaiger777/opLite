@@ -39,7 +39,7 @@ const TTLS = [3600, 86400, 604800] as const;
 export function endpoint(text: string, port: number): { host: string; full: string } | null {
   const v6 = /^\[([0-9a-fA-F:.]+)\](?::(\d+))?$/.exec(text);
   const bare = (text.match(/:/g)?.length ?? 0) > 1;
-  const v4 = bare ? null : /^([^\s:/[\]]+)(?::(\d+))?$/.exec(text);
+  const v4 = bare ? null : /^([A-Za-z0-9.-]+)(?::(\d+))?$/.exec(text);
   const host = v6?.[1] ?? v4?.[1] ?? (bare && /^[0-9a-fA-F:.]+$/.test(text) ? text : "");
   const at = Number(v6?.[2] ?? v4?.[2] ?? port);
   if (host === "" || at < 1 || at > 65535) {
@@ -130,6 +130,11 @@ function IssueDialog({
     if (!address || Object.keys(errors).length > 0) {
       return false;
     }
+    // 서버가 준 주소도 명령에 넣기 앞서 본다.
+    const server = endpoint(lock.data.address, 8006);
+    if (!server) {
+      throw new Error(t("cluster.signed.errors.server"));
+    }
     const ends = links.filter((l) => l !== null);
     const { CaCodeError, fingerprint, signNodeToken } = await import("@/lib/clusterCa");
     const { node: id } = await call(
@@ -162,7 +167,7 @@ function IssueDialog({
       }),
     );
     const ca = await fingerprint(lock.data.ca_pem);
-    const url = `opl-join://${lock.data.address}?token=${made.secret}&ca=${ca}&v=2`;
+    const url = `opl-join://${server.full}?token=${made.secret}&ca=${ca}&v=2`;
     onIssued({ url, expires_at });
   }
 

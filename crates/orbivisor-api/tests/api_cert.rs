@@ -125,8 +125,34 @@ async fn a_locked_cluster_serves_the_certificate_kept_on_disk() {
     renewed.notify_one();
     wait_verifies(&env, addr, name, true).await;
     agent.shutdown().await;
-    let (again, agent, _) = start().await;
+    let (again, agent, renewed) = start().await;
     assert!(verifies(&env, again, name).await);
+    // 같은 이름으로 갱신한 것도 다시 시작하지 않고 내보인다.
+    let served = async || {
+        let http = reqwest::Client::builder()
+            .danger_accept_invalid_certs(true)
+            .tls_info(true)
+            .build()
+            .unwrap();
+        let resp = http.get(format!("https://{again}/")).send().await.unwrap();
+        let info = resp.extensions().get::<reqwest::tls::TlsInfo>().unwrap();
+        info.peer_certificate().unwrap().to_vec()
+    };
+    let before = served().await;
+    let (cert_pem, key_pem) =
+        orbivisor_peer::pki::api_cert(&ca, &tls.cert_pem, &[name.into()]).unwrap();
+    orbivisor_peer::pki::ApiTls { cert_pem, key_pem }
+        .save(dir.path())
+        .unwrap();
+    renewed.notify_one();
+    let deadline = Instant::now() + WAIT;
+    while served().await == before {
+        assert!(
+            Instant::now() < deadline,
+            "the renewed certificate is not served"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
     agent.shutdown().await;
 }
 

@@ -4,6 +4,7 @@ use orbivisor_types::audit_sign::{KeyCert, LineSigner, SignError};
 use orbivisor_types::ca::{CertPurpose, SignRequest};
 use orbivisor_types::host::{same_host, valid_host};
 use rcgen::{CertificateSigningRequestParams, PublicKeyData};
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::{ClusterCa, NodeTls, PkiError, cert_names, csr_for_key, first_cert, signed_node_cert};
@@ -76,23 +77,45 @@ pub fn check(req: &SignRequest, ca_pem: &str) -> Result<(), RequestError> {
     Ok(())
 }
 
-/// 다른 노드의 주소를 달라는 요청인지. 루프백은 어느 노드에나 있다.
-pub fn check_names(req: &SignRequest, nodes: &[NodeHosts]) -> Result<(), RequestError> {
-    let loopback = |h: &str| {
-        h.eq_ignore_ascii_case("localhost")
-            || h.parse::<std::net::IpAddr>()
-                .is_ok_and(|ip| ip.is_loopback())
-    };
+/// CSR의 공개 키 지문(`sha256:<16진수>`). 관리자가 요청의 키를 노드에서 본 것과 견준다.
+pub fn csr_key(csr_pem: &str) -> Result<String, PkiError> {
+    let csr = CertificateSigningRequestParams::from_pem(csr_pem)?;
+    let key = csr.public_key.subject_public_key_info();
+    Ok(format!("sha256:{}", hex::encode(Sha256::digest(key))))
+}
+
+/// 루프백은 어느 노드에나 있다.
+fn loopback(host: &str) -> bool {
+    host.eq_ignore_ascii_case("localhost")
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.to_canonical().is_loopback())
+}
+
+/// `name`이 `req`의 노드 말고 다른 노드의 주소면 그 노드
+fn owner<'a>(req: &SignRequest, nodes: &'a [NodeHosts], name: &str) -> Option<&'a NodeHosts> {
+    nodes
+        .iter()
+        .filter(|n| n.id != req.node)
+        .find(|n| n.hosts.iter().any(|h| same_host(h, name)))
+}
+
+/// 클러스터 설정의 API 이름 `api_names`를 바라는 API 인증서인지
+fn is_api_name(req: &SignRequest, api_names: &[String], name: &str) -> bool {
+    req.purpose == CertPurpose::Api && api_names.iter().any(|n| same_host(n, name))
+}
+
+/// 다른 노드의 주소를 달라는 요청인지. 자기 설정에 남의 주소를 적은 노드도 거절한다. 모든 노드가 함께 쓰는 API 이름은 노드의
+/// 주소여도 된다([`new_names`]가 알린다).
+pub fn check_names(
+    req: &SignRequest,
+    nodes: &[NodeHosts],
+    api_names: &[String],
+) -> Result<(), RequestError> {
     for name in req.names.iter().filter(|n| !loopback(n)) {
-        let owner = nodes
-            .iter()
-            .filter(|n| n.id != req.node)
-            .find(|n| n.hosts.iter().any(|h| same_host(h, name)));
-        // 두 노드가 함께 쓰는 호스트(한 기계의 시험 클러스터)는 남의 것이 아니다.
-        let mine = nodes
-            .iter()
-            .any(|n| n.id == req.node && n.hosts.iter().any(|h| same_host(h, name)));
-        if let (Some(owner), false) = (owner, mine) {
+        if let Some(owner) = owner(req, nodes, name)
+            && !is_api_name(req, api_names, name)
+        {
             return Err(RequestError::TakenName {
                 name: name.clone(),
                 owner: owner.name.clone(),
@@ -100,6 +123,25 @@ pub fn check_names(req: &SignRequest, nodes: &[NodeHosts]) -> Result<(), Request
         }
     }
     Ok(())
+}
+
+/// 지금 노드 인증서에 없는 이름. 노드가 스스로 적은 것이라 관리자가 봐야 한다. 클러스터 설정의 API 이름은 다른 노드의 주소일 때만
+/// 든다.
+pub fn new_names(
+    req: &SignRequest,
+    nodes: &[NodeHosts],
+    api_names: &[String],
+) -> Result<Vec<String>, PkiError> {
+    let have = cert_names(&req.cert_pem)?;
+    Ok(req
+        .names
+        .iter()
+        .filter(|name| {
+            let expected = is_api_name(req, api_names, name) && owner(req, nodes, name).is_none();
+            !loopback(name) && !expected && !have.iter().any(|h| same_host(h, name))
+        })
+        .cloned()
+        .collect())
 }
 
 /// 확인한 요청에 서명한다.
@@ -271,9 +313,46 @@ mod tests {
             hosts(Uuid::now_v7(), "b", "fd00::2"),
         ];
         let ask =
-            |names: &[&str]| check_names(&request(id, &tls, CertPurpose::Node, names), &nodes);
+            |names: &[&str]| check_names(&request(id, &tls, CertPurpose::Node, names), &nodes, &[]);
         ask(&["10.0.0.1", "10.0.0.9", "localhost", "127.0.0.1", "::1"]).unwrap();
         let err = ask(&["10.0.0.1", "fd00:0::2"]).unwrap_err();
         assert!(matches!(err, RequestError::TakenName { owner, .. } if owner == "b"));
+        // 자기 설정을 남의 주소로 바꿔도 남의 것이다.
+        let mut moved = nodes.clone();
+        moved[0].hosts.push("fd00::2".into());
+        let req = request(id, &tls, CertPurpose::Node, &["fd00::2"]);
+        assert!(check_names(&req, &moved, &[]).is_err());
+    }
+
+    #[test]
+    fn names_the_certificate_does_not_have_are_told() {
+        let ca = ClusterCa::generate("c").unwrap();
+        let (id, tls) = node(&ca, "10.0.0.1");
+        let other = NodeHosts {
+            id: Uuid::now_v7(),
+            name: "b".into(),
+            hosts: vec!["10.0.0.2".into()],
+        };
+        let nodes = [other];
+        let api_names = ["vm.example.com".to_string(), "10.0.0.2".into()];
+        let ask = |purpose, names: &[&str]| {
+            let req = request(id, &tls, purpose, names);
+            check_names(&req, &nodes, &api_names)
+                .map(|()| new_names(&req, &nodes, &api_names).unwrap())
+        };
+        let same = ["10.0.0.1", "::ffff:10.0.0.1", "localhost", "::1"];
+        assert!(ask(CertPurpose::Node, &same).unwrap().is_empty());
+        assert_eq!(
+            ask(CertPurpose::Node, &["10.0.0.1", "vm.example.com"]).unwrap(),
+            ["vm.example.com"]
+        );
+        // API 이름은 API 인증서에만 저절로 된다. 다른 노드의 주소면 알린다.
+        assert!(
+            ask(CertPurpose::Api, &["10.0.0.1", "vm.example.com"])
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(ask(CertPurpose::Api, &["10.0.0.2"]).unwrap(), ["10.0.0.2"]);
+        assert!(ask(CertPurpose::Node, &["10.0.0.2"]).is_err());
     }
 }

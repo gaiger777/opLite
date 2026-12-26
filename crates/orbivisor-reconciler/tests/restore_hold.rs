@@ -37,8 +37,8 @@ async fn set_hold(env: &Env, hold: Option<RestoreHold>) {
                 ClusterSpec {
                     ca_cert_pem: "cert".into(),
                     ca_key_pem: "key".into(),
-                    ovn_ca: None,
                     restore_hold: hold,
+                    ..Default::default()
                 },
             );
             env.cluster.create(&c).await.unwrap();

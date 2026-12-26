@@ -172,6 +172,8 @@ pub struct CaRequests {
     pub requests: Vec<CaRequestView>,
     /// 다른 노드의 주소를 달라는 요청을 가려내는 데 쓴다.
     pub nodes: Vec<NodeHostsView>,
+    /// 모든 노드의 API 인증서에 넣는 이름(설정 `api_names`)
+    pub api_names: Vec<String>,
 }
 
 /// 기다리는 인증서 서명 요청(admin)
@@ -230,6 +232,7 @@ pub async fn list_requests(
         locked,
         requests,
         nodes,
+        api_names: crate::settings::current(&state.cluster)?.spec.api_names,
     }))
 }
 

@@ -9,6 +9,7 @@ use orbivisor_cluster::restore::{check_schema, objects, restore_fresh};
 use orbivisor_cluster::store::{SCHEMA_VERSION, StoreError};
 use orbivisor_cluster::types::OrbNode;
 use orbivisor_cluster::{Cluster, ClusterConfig, DB_FILE};
+use orbivisor_types::ca::{CaRotation, CaStep, LockedCaKey};
 use orbivisor_types::cluster::{ClusterInfo, ClusterSpec, RestoreHold};
 use orbivisor_types::resource::{Kind, Resource};
 use orbivisor_types::storage::VolumeSpec;
@@ -39,6 +40,17 @@ async fn three_node_export() -> (
         ClusterSpec {
             ca_cert_pem: "CERT".into(),
             ca_key_pem: "KEY".into(),
+            ca_rotation: Some(CaRotation {
+                step: CaStep::Reissue,
+                new_ca_pem: "NEW".into(),
+                signature: None,
+                new_key: LockedCaKey {
+                    nonce: String::new(),
+                    sealed: String::new(),
+                },
+                started_at: 1,
+                node_keys: Vec::new(),
+            }),
             ..Default::default()
         },
     );
@@ -100,6 +112,8 @@ async fn restored_store_opens_as_single_member_leader() {
     let info = c.get_by_name::<ClusterSpec>("restored").unwrap().unwrap();
     assert_eq!(info.spec.restore_hold, Some(hold()));
     assert_eq!(info.spec.ca_key_pem, "KEY");
+    // 되살린 노드는 옛 CA의 새 인증서로 뜬다. 도중이던 교체를 남기면 꺼진 노드를 기다리며 합류를 막는다.
+    assert_eq!(info.spec.ca_rotation, None);
     // 쓰기도 된다.
     c.create(&volume("after-restore")).await.unwrap();
     c.shutdown().await.unwrap();

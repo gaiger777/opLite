@@ -248,13 +248,14 @@ impl CertKeeper {
             .is_ok_and(|(_, nodes)| nodes.iter().filter(|n| n.id < me).all(ready))
     }
 
-    /// 이 노드에서 도는 작업이 있는지. 교체하느라 다시 시작해 끊지 않는다.
+    /// 이 노드에서 돌거나 이 노드로 VM을 옮기는 작업이 있는지. 교체하느라 다시 시작해 끊지 않는다.
     fn busy(&self) -> bool {
         let me = self.cluster.id().0;
         self.cluster.list::<TaskSpec>().is_ok_and(|(_, tasks)| {
-            tasks
-                .iter()
-                .any(|t| t.spec.node == me && t.status.state == TaskState::Running)
+            tasks.iter().any(|t| {
+                (t.spec.node == me || t.spec.op.target_node() == Some(me))
+                    && t.status.state == TaskState::Running
+            })
         })
     }
 

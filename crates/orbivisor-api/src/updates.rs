@@ -1046,6 +1046,7 @@ pub async fn upgrade_node(
     check_updates_supported(&node)?;
     check_online(&state, node.id)?;
     crate::cluster::require_upgraded(&state.cluster)?;
+    crate::ca_rotation::refuse_during_rotation(&crate::cluster::cluster_info(&state)?.spec)?;
     check_license(&state.cluster)?;
     // 이 프로세스에 함께 온 요청이 둘 다 검사를 지나 업그레이드 둘을 만들지 않게 한다. 다른 노드로 온
     // 요청과의 경합은 실행기가 막는다(`other_upgrade`).

@@ -642,6 +642,13 @@ impl Member {
             (None, Some(tag)) => Ok(tag),
             _ => cluster_tag(info.as_ref().map(|i| &i.spec), &tls.ca_pem),
         };
+        // CA를 교체한 뒤 저장소를 비우고 다시 합류하면 새 CA에서는 이 태그를 뽑지 못한다. 알 때 디스크에 둔다.
+        if info.is_some()
+            && let Ok(tag) = &tag
+            && let Err(e) = orbivisor_peer::pki::save_tag(&pki_dir(config), tag)
+        {
+            tracing::warn!(error = %e, "cannot keep the cluster tag");
+        }
         let host = tag.and_then(|tag| {
             let host = Host::from_config(config, &tag)?;
             Ok((host, tag))
@@ -3063,7 +3070,9 @@ mod tests {
 
                     // 끝내기
                     let locked = lock::lock(&new, &lock::RecoveryCode::generate(), node).unwrap();
+                    let tag = orbivisor_peer::pki::ca_tag(&old.cert_pem).unwrap();
                     edit(&member, |s| {
+                        s.tag = Some(tag.clone());
                         s.ca_cert_pem = new.cert_pem.clone();
                         s.ca_key_pem.clear();
                         s.ca_key_locked = Some(locked);
@@ -3073,6 +3082,8 @@ mod tests {
                     let member = restarted(member, &config, node, &rt).await;
                     reports(&member, node, |ca| ca.trusted == [new_fp.clone()]).await;
                     assert!(ApiTls::load(&pki).unwrap().is_none());
+                    // 저장소를 비우고 다시 합류해도 자기 장치를 알아보게 옛 CA에서 뽑은 태그를 디스크에 둔다.
+                    assert_eq!(orbivisor_peer::pki::load_tag(&pki).unwrap(), Some(tag));
                     member.close(true).await.unwrap();
                 });
             })

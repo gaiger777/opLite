@@ -617,7 +617,7 @@ impl NodeTls {
     /// [`load`](Self::load)가 마저 한다.
     pub fn install(dir: &Path, cert_pem: &str) -> Result<(), PkiError> {
         let pending = read_optional(&dir.join(PENDING_NODE_KEY))?.map(zeroize::Zeroizing::new);
-        if !pending.is_some_and(|key| key_matches(cert_pem, &key) == Some(true)) {
+        if pending.is_none_or(|key| key_matches(cert_pem, &key) != Some(true)) {
             return Err(PkiError::Pem(
                 "the new node certificate does not match the waiting key".into(),
             ));

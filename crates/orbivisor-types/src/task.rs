@@ -636,6 +636,27 @@ impl TaskOp {
         )
     }
 
+    /// VM을 다른 노드나 클러스터로 옮기는 작업인지
+    pub fn moves_vm(&self) -> bool {
+        matches!(
+            self,
+            TaskOp::VmMigrate { .. }
+                | TaskOp::VmMoveCold { .. }
+                | TaskOp::VmFleetMigrate { .. }
+                | TaskOp::VmFleetMove { .. }
+        )
+    }
+
+    /// 작업이 도는 노드 말고 받는 쪽으로 함께 쓰는 노드
+    pub fn target_node(&self) -> Option<Uuid> {
+        match self {
+            TaskOp::VmMigrate { node, .. }
+            | TaskOp::VmMoveCold { node }
+            | TaskOp::VmReplicate { node } => Some(*node),
+            _ => None,
+        }
+    }
+
     /// 이 노드의 꾸러미를 올리는 Task(apt 또는 묶음)
     pub fn is_node_upgrade(&self) -> bool {
         matches!(

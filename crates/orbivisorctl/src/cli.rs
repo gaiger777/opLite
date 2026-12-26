@@ -10922,6 +10922,13 @@ async fn cluster_local(
                         "join URL for the next node (single use, valid for 1 hour):"
                     )?;
                     writeln!(out, "  {}", cell(&r["join_url"]))?;
+                    if !unlocked_ca {
+                        writeln!(
+                            out,
+                            "warning: this orbivisord is older and did not lock the cluster CA key; after the \
+                             upgrade run `orbivisorctl cluster ca rotate`"
+                        )?;
+                    }
                 }
                 writeln!(out, "log in with:")?;
                 writeln!(

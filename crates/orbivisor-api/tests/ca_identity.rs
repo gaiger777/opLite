@@ -137,6 +137,9 @@ async fn a_rotated_remote_is_known_by_its_first_ca() {
 #[test]
 fn only_tls_pinning_uses_the_current_ca_fingerprint() {
     let allowed = [
+        // CA 교체: 노드가 믿는 CA를 지문으로 가린다.
+        ("orbivisor-api/src/ca_rotation.rs", 1),
+        ("orbivisor-api/src/cert_keeper.rs", 1),
         ("orbivisor-api/src/cluster.rs", 1),
         ("orbivisor-api/src/remotes.rs", 1),
         ("orbivisor-api/src/remote_login.rs", 1),

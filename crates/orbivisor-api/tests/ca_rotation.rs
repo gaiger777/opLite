@@ -8,6 +8,8 @@ use orbivisor_peer::pki::{ClusterCa, cluster_identity, cluster_tag, fingerprint,
 use orbivisor_types::ca::{CaStep, NodeCa};
 use orbivisor_types::cluster::{ClusterInfo, ClusterSpec, JoinTokenSpec};
 use orbivisor_types::node::NodeSpec;
+use orbivisor_types::resource::Resource;
+use orbivisor_types::task::{Task, TaskOp, TaskSpec};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
@@ -76,6 +78,26 @@ async fn a_rotation_goes_on_only_when_every_node_is_done() {
         (StatusCode::CONFLICT, "ca_rotation_blocked")
     );
     report(&env, true, None).await;
+    // 도는 이동이 있어도 시작하지 않는다.
+    let op = TaskOp::VmMoveCold {
+        node: uuid::Uuid::now_v7(),
+    };
+    let spec = TaskSpec {
+        op,
+        target: uuid::Uuid::now_v7(),
+        node: env.node,
+    };
+    let moving: Task = Resource::new("moving", spec);
+    env.cluster.create(&moving).await.unwrap();
+    let got = post(&start).await;
+    assert_eq!(
+        (got.0, code(&got)),
+        (StatusCode::CONFLICT, "ca_rotation_blocked")
+    );
+    env.cluster
+        .delete::<TaskSpec>(moving.id, None)
+        .await
+        .unwrap();
     // 지금 CA를 다시 쓰거나 다른 CA가 한 서명이면 거절한다.
     let mut same = start.clone();
     same["new_ca_pem"] = json!(before.spec.ca_cert_pem);
@@ -118,6 +140,7 @@ async fn a_rotation_goes_on_only_when_every_node_is_done() {
     for got in [
         post(&start).await,
         admin.post("/cluster/join-tokens", json!({})).await,
+        admin.post("/cluster-upgrades", json!({})).await,
     ] {
         assert_eq!(
             (got.0, code(&got)),

@@ -12601,6 +12601,8 @@ export interface components {
         };
         /** @description 서명하는 쪽(CLI)이 요청을 스스로 확인하는 데 필요한 것 */
         CaRequests: {
+            /** @description 모든 노드의 API 인증서에 넣는 이름(설정 `api_names`) */
+            api_names: string[];
             /** @description 서명할 CA. 교체에서 인증서를 바꾸는 동안은 새 CA다. */
             ca_pem: string;
             /**

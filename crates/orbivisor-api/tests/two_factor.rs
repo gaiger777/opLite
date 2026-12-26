@@ -352,6 +352,8 @@ async fn a_pending_session_is_rejected_on_every_route() {
         "GET /auth/oidc/{realm}/start",
         "GET /auth/realms",
         "GET /cluster/ca",
+        // 계획 171: 교체하는 동안의 새 CA. CA 인증서와 같은 공개 값이다
+        "GET /cluster/ca/next",
         "GET /version",
         "GET /health",
         "POST /cluster/join",

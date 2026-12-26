@@ -183,22 +183,36 @@ fn limit_malloc_arenas() {
     }
 }
 
-/// `trust-ca`: 도는 데몬이 다음 확인 때 읽는다.
-fn trust_ca(data_dir: &Path, fingerprint: &str) -> anyhow::Result<()> {
+/// `trust-ca`: 도는 데몬이 다음 확인 때 읽는다. 이 노드가 새 인증서를 받을 키도 미리 만들어 지문을 돌려준다: 옛 CA의 인증서는
+/// 훔친 키로도 만들 수 있으므로, 관리자는 노드에서 본 이 지문의 키에만 서명한다.
+fn trust_ca(config: &Config, fingerprint: &str) -> anyhow::Result<String> {
+    use orbivisor_peer::pki;
+    use orbivisor_types::ca::CertPurpose;
     let hex = fingerprint.strip_prefix("sha256:").unwrap_or_default();
     if hex.len() != 64 || !hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
         anyhow::bail!("expected a CA fingerprint: sha256: and 64 lowercase hexadecimal digits");
     }
-    let dir = data_dir.join(orbivisor_peer::pki::PKI_DIR);
-    if !dir.is_dir() {
+    let dir = config.data_dir.join(pki::PKI_DIR);
+    let id = pki::NodeTls::load(&dir)?
+        .map(|tls| pki::first_cert(&tls.cert_pem))
+        .transpose()?
+        .and_then(|cert| pki::node_id_of(&cert));
+    let Some(id) = id else {
         anyhow::bail!(
-            "this node is not in a cluster ({} does not exist)",
+            "this node is not in a cluster (no node certificate in {})",
             dir.display()
         );
+    };
+    let mut purposes = vec![CertPurpose::Node];
+    if !config.witness {
+        purposes.push(CertPurpose::Api);
     }
-    orbivisor_peer::pki::rotation::confirm_ca(&dir, fingerprint)?;
-    println!("this node will trust the new cluster CA {fingerprint}");
-    Ok(())
+    let keys = purposes
+        .into_iter()
+        .map(|p| pki::request::csr_key(&pki::csr_for_key(&pki::pending_key(&dir, p)?)?))
+        .collect::<Result<Vec<_>, _>>()?;
+    pki::rotation::confirm_ca(&dir, fingerprint)?;
+    Ok(format!("{id}={}", keys.join(",")))
 }
 
 fn main() -> anyhow::Result<()> {
@@ -230,7 +244,13 @@ fn main() -> anyhow::Result<()> {
     }
     if let Some(Command::TrustCa { fingerprint }) = args.command {
         let (path, _) = layout::config_path(args.config.as_deref(), root);
-        return trust_ca(&Config::load(&path)?.data_dir, &fingerprint);
+        let key = trust_ca(&Config::load(&path)?, &fingerprint)?;
+        println!(
+            "this node will trust the new cluster CA {fingerprint}\n\
+             give this to the administrator who replaces the CA; only these keys are signed for this node:\n  \
+             --node-key {key}"
+        );
+        return Ok(());
     }
     if args.release_vips {
         let (path, _) = layout::config_path(args.config.as_deref(), root);
@@ -837,5 +857,47 @@ mod tests {
             "a witness cannot start a cluster; join an existing cluster instead"
         );
         assert!(!member::pki_dir(&config).exists());
+    }
+
+    /// 찍는 것은 이 노드의 id와 데몬이 새 인증서를 받을 바로 그 키다. 위트니스는 API 인증서가 없다.
+    #[test]
+    fn trust_ca_prints_the_keys_this_node_will_ask_with() {
+        use orbivisor_peer::pki;
+        use orbivisor_types::ca::CertPurpose;
+        let fingerprint = format!("sha256:{}", "ab".repeat(32));
+        for witness in [false, true] {
+            let data = tempfile::tempdir().unwrap();
+            let mut config: Config = toml::from_str(&format!(
+                "name = \"n\"\naddress = \"127.0.0.1\"\nwitness = {witness}"
+            ))
+            .unwrap();
+            config.data_dir = data.path().to_path_buf();
+            // 클러스터에 없는 노드에는 아무것도 만들지 않는다.
+            assert!(trust_ca(&config, &fingerprint).is_err());
+            let dir = member::pki_dir(&config);
+            assert!(!dir.exists());
+
+            let (ca, id) = (pki::ClusterCa::generate("c").unwrap(), Uuid::now_v7());
+            let (key_pem, csr) = pki::node_key_and_csr().unwrap();
+            pki::NodeTls {
+                ca_pem: ca.cert_pem.clone(),
+                cert_pem: ca.sign_node(&csr, id, &["127.0.0.1".into()]).unwrap(),
+                key_pem,
+            }
+            .save(&dir)
+            .unwrap();
+            assert!(trust_ca(&config, "sha256:ab").is_err());
+            let printed = trust_ca(&config, &fingerprint).unwrap();
+            assert_eq!(trust_ca(&config, &fingerprint).unwrap(), printed);
+            let key = |purpose| {
+                let key = pki::pending_key(&dir, purpose).unwrap();
+                pki::request::csr_key(&pki::csr_for_key(&key).unwrap()).unwrap()
+            };
+            let mut keys = vec![key(CertPurpose::Node)];
+            if !witness {
+                keys.push(key(CertPurpose::Api));
+            }
+            assert_eq!(printed, format!("{id}={}", keys.join(",")));
+        }
     }
 }

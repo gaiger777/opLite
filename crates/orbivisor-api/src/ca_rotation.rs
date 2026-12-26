@@ -18,6 +18,7 @@ use orbivisor_types::ca::{
 use orbivisor_types::cluster::{ClusterInfo, ClusterSpec, JoinTokenSpec};
 use orbivisor_types::node::{Node, NodeSpec};
 use orbivisor_types::resource::ResourceSpec;
+use orbivisor_types::task::TaskSpec;
 use orbivisor_types::upgrade::ClusterUpgradeSpec;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -177,6 +178,14 @@ fn blockers(
     for u in cluster.list::<ClusterUpgradeSpec>()?.1 {
         if !u.status.state.is_finished() {
             out.push(format!("cluster upgrade {} has not finished", u.name));
+        }
+    }
+    for t in cluster.list::<TaskSpec>()?.1 {
+        if (t.spec.op.moves_vm() || t.spec.op.is_node_upgrade()) && !t.status.state.is_finished() {
+            out.push(format!(
+                "a VM move or node upgrade is running (task {})",
+                t.id
+            ));
         }
     }
     Ok(out)
@@ -435,7 +444,7 @@ fn running(spec: &ClusterSpec, new_ca: &str) -> Result<CaRotation, ApiError> {
     Ok(r)
 }
 
-/// CA를 교체하는 동안 하지 않는 일(새 교체, 합류)이면 409 `ca_rotation_running`
+/// CA를 교체하는 동안 하지 않는 일(새 교체, 합류, 업그레이드)이면 409 `ca_rotation_running`
 pub(crate) fn refuse_during_rotation(spec: &ClusterSpec) -> Result<(), ApiError> {
     if spec.ca_rotation.is_none() {
         return Ok(());

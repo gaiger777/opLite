@@ -1,5 +1,6 @@
 //! 잠근 클러스터 CA 키를 쓰는 명령(계획 171). 복구 코드는 묻거나 파일로만 받고, 이 프로세스 밖으로 내지 않는다.
 
+use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -7,7 +8,7 @@ use anyhow::{Context, bail};
 use clap::{Args, Subcommand};
 use orbivisor_pki::bundle::{NodeBundle, TokenSecret};
 use orbivisor_pki::lock::{RecoveryCode, unlock};
-use orbivisor_pki::request::{NodeHosts, check, check_names, issue};
+use orbivisor_pki::request::{NodeHosts, check, check_names, csr_key, issue, new_names};
 use orbivisor_pki::{ClusterCa, fingerprint, node_names, rotation};
 use orbivisor_types::ca::{LockedCaKey, SignRequest};
 use orbivisor_types::host::valid_host;
@@ -139,6 +140,9 @@ pub async fn signed_join_url(
     let locked = LockedCa::get(client)
         .await
         .context("run `cluster join-token` without --name if the CA key is not locked")?;
+    // 서버가 준 주소는 root가 셸에 붙여 넣을 명령에 들어간다.
+    let server: String = serde_json::from_value(locked.view["address"].clone())?;
+    let (_, server) = endpoint(&server, API_PORT).context("the server reports a bad address")?;
     let id = client
         .get(&format!(
             "/cluster/join-tokens/node-id?name={}",
@@ -174,7 +178,6 @@ pub async fn signed_join_url(
             }),
         )
         .await?;
-    let server: String = serde_json::from_value(locked.view["address"].clone())?;
     Ok(Zeroizing::new(format!(
         "opl-join://{server}?token={}&ca={}&v=2",
         *secret.token(token),
@@ -209,10 +212,11 @@ pub(crate) struct Requests {
     locked: Option<LockedCaKey>,
     list: Vec<Pending>,
     nodes: Vec<NodeHosts>,
+    api_names: Vec<String>,
     view: Value,
 }
 
-struct Pending {
+pub(crate) struct Pending {
     id: Uuid,
     node: String,
     created_at: i64,
@@ -235,11 +239,11 @@ impl Requests {
                 &client.ca_pem,
             ) {
                 (Some(old), Some(pinned))
-                    if !rotation::fingerprints(pinned)?.contains(&fingerprint(&old)?) =>
+                    if rotation::fingerprints(pinned)?.contains(&fingerprint(&old)?) =>
                 {
-                    None
+                    Some(old)
                 }
-                (old, _) => old,
+                _ => None,
             },
             locked: field(&view, "locked")?,
             list: list("requests")
@@ -264,6 +268,7 @@ impl Requests {
                     })
                 })
                 .collect::<anyhow::Result<_>>()?,
+            api_names: field(&view, "api_names")?,
             view,
         })
     }
@@ -275,9 +280,16 @@ impl Requests {
                 Some(old) => check(request, old),
                 None => Err(e),
             })
-            .and_then(|()| check_names(request, &self.nodes))
+            .and_then(|()| check_names(request, &self.nodes, &self.api_names))
             .err()
             .map(|e| e.to_string())
+    }
+
+    /// 서명하지 않았고 거절할 것이 아닌 요청
+    fn signable(&self) -> Vec<&Pending> {
+        let open = self.list.iter().filter(|r| !r.signed);
+        open.filter(|r| self.refusal(&r.request).is_none())
+            .collect()
     }
 
     /// 서명하지 않은 요청 가운데 거절할 것과 까닭
@@ -287,6 +299,11 @@ impl Requests {
             .filter(|r| !r.signed)
             .filter_map(|r| Some(format!("{}: {}", r.node, self.refusal(&r.request)?)))
             .collect()
+    }
+
+    /// 노드가 새로 바라는 이름. 관리자가 봐야 한다.
+    fn new_names(&self, request: &SignRequest) -> anyhow::Result<String> {
+        Ok(new_names(request, &self.nodes, &self.api_names)?.join(", "))
     }
 
     fn print(&self, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
@@ -303,6 +320,7 @@ impl Requests {
                     &r.node,
                     r.request.purpose.as_str(),
                     &r.request.names.join(", "),
+                    &self.new_names(&r.request).unwrap_or_default(),
                     &r.request.reason,
                     &unix_time(r.created_at),
                     &state,
@@ -313,7 +331,15 @@ impl Requests {
             .collect();
         table(
             out,
-            &["NODE", "FOR", "NAMES", "REASON", "ASKED", "STATE"],
+            &[
+                "NODE",
+                "FOR",
+                "NAMES",
+                "NEW NAMES",
+                "REASON",
+                "ASKED",
+                "STATE",
+            ],
             &rows,
         )?;
         Ok(())
@@ -359,6 +385,9 @@ async fn sign(
     let Some(locked) = &all.locked else {
         bail!("the cluster CA key is not locked: nodes sign their own certificates");
     };
+    if !all.view["old_ca_pem"].is_null() {
+        bail!("the cluster CA is being replaced; `cluster ca rotate` signs these certificates");
+    }
     let waiting = all.list.iter().filter(|r| !r.signed).count();
     if waiting == 0 {
         writeln!(out, "no certificate is waiting to be signed")?;
@@ -371,7 +400,7 @@ async fn sign(
             bail!("nothing was signed");
         }
         let ca = unlock(locked, &code()?, all.cluster, &all.ca_pem)?;
-        sign_waiting(client, all, &ca, out).await?;
+        sign_waiting(client, &all.signable(), &ca, out).await?;
     }
     if refused > 0 {
         bail!("{refused} request(s) were refused and not signed");
@@ -379,17 +408,113 @@ async fn sign(
     Ok(())
 }
 
-/// 거절할 것이 아닌 요청에 모두 서명해 올린다.
+/// 노드 id마다 `orbivisord trust-ca`가 찍은 키의 지문
+pub(crate) type NodeKeys = HashMap<Uuid, Vec<String>>;
+
+/// `--node-key <노드 id>=sha256:…[,sha256:…]`
+pub(crate) fn parse_node_key(text: &str) -> Result<(Uuid, Vec<String>), String> {
+    let parse = || {
+        let (id, keys) = text.split_once('=')?;
+        let keys: Vec<String> = keys.split(',').map(str::to_string).collect();
+        let ok = |k: &String| {
+            k.strip_prefix("sha256:")
+                .is_some_and(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+        };
+        keys.iter()
+            .all(ok)
+            .then_some((Uuid::try_parse(id).ok()?, keys))
+    };
+    parse().ok_or_else(|| "expected what `orbivisord trust-ca` printed on the node".into())
+}
+
+/// CA를 교체하는 동안 요청마다 관리자가 볼 것을 본다. 같은 것은 한 번만 묻는다.
+pub(crate) struct Approver<'a> {
+    /// 노드에서 확인한 키. 있으면(옛 CA를 믿을 수 없는 교체) 여기 없는 키는 묻는다.
+    pub keys: Option<NodeKeys>,
+    pub yes: bool,
+    pub confirm: Confirm<'a>,
+    pub decided: HashMap<(Uuid, String, Vec<String>), bool>,
+}
+
+impl Approver<'_> {
+    /// 서명할 수 있는 요청 가운데 관리자가 허락한 것
+    pub fn approved<'r>(
+        &mut self,
+        all: &'r Requests,
+        out: &mut (dyn Write + Send),
+    ) -> anyhow::Result<Vec<&'r Pending>> {
+        let mut list = Vec::new();
+        for r in all.signable() {
+            if self.approve(all, r, out)? {
+                list.push(r);
+            }
+        }
+        Ok(list)
+    }
+
+    fn approve(
+        &mut self,
+        all: &Requests,
+        r: &Pending,
+        out: &mut (dyn Write + Send),
+    ) -> anyhow::Result<bool> {
+        let (id, key) = (r.request.node, csr_key(&r.request.csr_pem)?);
+        let asked = (id, key.clone(), r.request.names.clone());
+        if let Some(known) = self.decided.get(&asked) {
+            return Ok(*known);
+        }
+        let ok = self.ask(all, r, &key, out)?;
+        if !ok {
+            writeln!(out, "  not signed: {id}={key}")?;
+        }
+        self.decided.insert(asked, ok);
+        Ok(ok)
+    }
+
+    fn ask(
+        &mut self,
+        all: &Requests,
+        r: &Pending,
+        key: &str,
+        out: &mut (dyn Write + Send),
+    ) -> anyhow::Result<bool> {
+        let (node, id) = (clean(&r.node), r.request.node);
+        if let Some(keys) = &self.keys
+            && !keys.get(&id).is_some_and(|k| k.iter().any(|k| k == key))
+        {
+            writeln!(
+                out,
+                "  node {node} asks for a certificate with a key that was not given with --node-key:\n    {id}={key}"
+            )?;
+            let question =
+                format!("Did `orbivisord trust-ca` print this node ID and key on node {node}?");
+            if self.yes || !(self.confirm)(&question)? {
+                return Ok(false);
+            }
+        }
+        let new = clean(&all.new_names(&r.request)?);
+        if !new.is_empty() {
+            if self.yes {
+                bail!(
+                    "node {node} asks for names its certificate does not have: {new}; run this without --yes to check them"
+                );
+            }
+            return (self.confirm)(&format!(
+                "Node {node} asks for names its certificate does not have: {new}. Sign them?"
+            ));
+        }
+        Ok(true)
+    }
+}
+
+/// 요청 `list`에 서명해 올린다.
 pub(crate) async fn sign_waiting(
     client: &Client,
-    all: &Requests,
+    list: &[&Pending],
     ca: &ClusterCa,
     out: &mut (dyn Write + Send),
 ) -> anyhow::Result<()> {
-    for r in all.list.iter().filter(|r| !r.signed) {
-        if all.refusal(&r.request).is_some() {
-            continue;
-        }
+    for r in list {
         let path = format!("/cluster/ca/requests/{}/certificate", r.id);
         let cert_pem = issue(ca, &r.request)?;
         client.post(&path, &json!({ "cert_pem": cert_pem })).await?;
@@ -502,6 +627,25 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_server_address_with_shell_text_is_refused() {
+        let ca = ClusterCa::generate("c").unwrap();
+        let (code, cluster) = (RecoveryCode::generate(), Uuid::now_v7());
+        let view = json!({
+            "cluster": cluster, "name": "c", "ca_pem": ca.cert_pem, "tag": "0123456789ab",
+            "api_names": [], "address": "10.0.0.1:8006';reboot;'",
+            "locked": lock(&ca, &code, cluster).unwrap(),
+        });
+        let (client, _) = fake_api(move |method, path| match method {
+            "GET" if path.contains("/node-id") => (200, json!({ "node": NODE })),
+            "GET" => (200, view.clone()),
+            _ => (201, json!({ "expires_at": 1 })),
+        })
+        .await;
+        let r = signed_join_url(&client, &args("10.0.0.7", &[]), 60, || Ok(code)).await;
+        assert!(r.is_err());
+    }
+
+    #[tokio::test]
     async fn an_unlocked_cluster_never_asks_for_the_code() {
         let (client, ..) = server(false).await;
         let r = signed_join_url(&client, &args("10.0.0.7", &[]), 60, || panic!("asked")).await;
@@ -535,6 +679,7 @@ mod tests {
                 "id": id, "node_name": "node2", "created_at": 1, "signed": false,
                 "request": request,
             }],
+            "api_names": [],
             "nodes": [
                 { "id": other, "name": "node1", "hosts": ["10.0.0.1"] },
                 { "id": node, "name": "node2", "hosts": ["10.0.0.2"] },
@@ -608,6 +753,103 @@ mod tests {
             "{text}"
         );
         assert!(seen.lock().unwrap().iter().all(|s| s.method() == "GET"));
+    }
+
+    /// 교체하는 동안: 노드가 옛 CA의 인증서로 요청했다. 서버가 말한 옛 CA는 이 CLI가 고정한 것일 때만 믿는다.
+    #[tokio::test]
+    async fn the_old_ca_counts_only_if_this_cli_pinned_it() {
+        let (client, _, old, _, request) = asking(&["10.0.0.2"]).await;
+        let new = ClusterCa::generate("c").unwrap();
+        let mut view = client.get("/cluster/ca/requests").await.unwrap();
+        view["ca_pem"] = json!(new.cert_pem);
+        view["old_ca_pem"] = json!(old.cert_pem);
+        let (client, _) = fake_api(move |_, _| (200, view.clone())).await;
+        for (pinned, refused) in [
+            (None, true),
+            (Some(&new.cert_pem), true),
+            (Some(&old.cert_pem), false),
+        ] {
+            let client = Client::new(&client.base, None, pinned.cloned()).unwrap();
+            let all = Requests::get(&client).await.unwrap();
+            assert_eq!(all.refusal(&request).is_some(), refused);
+        }
+    }
+
+    /// 옛 키가 샌 교체: 노드에서 찍힌 그 노드의 키에만 서명한다. 교체에서는 늘어난 이름도 묻는다.
+    #[tokio::test]
+    async fn only_keys_seen_on_the_node_are_signed() {
+        let (client, seen, ca, _, request) = asking(&["10.0.0.2"]).await;
+        let all = Requests::get(&client).await.unwrap();
+        let (id, key) = (request.node, csr_key(&request.csr_pem).unwrap());
+        let posts = || {
+            let seen = seen.lock().unwrap();
+            seen.iter().filter(|s| s.method() == "POST").count()
+        };
+        let other = format!("sha256:{}", "0".repeat(64));
+        // (준 키, --yes, 답) → (물은 수, 서명한 수)
+        for (keys, yes, answer, want) in [
+            (Some((id, &key)), true, false, (0, 1)),
+            (Some((id, &other)), true, true, (0, 0)),
+            // 다른 노드의 키로는 이 노드의 인증서를 받지 못한다.
+            (Some((Uuid::now_v7(), &key)), true, true, (0, 0)),
+            (Some((id, &other)), false, false, (1, 0)),
+            (Some((id, &other)), false, true, (1, 1)),
+            (None, true, false, (0, 1)),
+        ] {
+            let (mut questions, before) = (0, posts());
+            let mut confirm = |_: &str| {
+                questions += 1;
+                Ok(answer)
+            };
+            let mut approver = Approver {
+                keys: keys.map(|(id, k)| HashMap::from([(id, vec![k.clone()])])),
+                yes,
+                confirm: &mut confirm,
+                decided: HashMap::new(),
+            };
+            for _ in 0..2 {
+                let mut out = Vec::new();
+                let list = approver.approved(&all, &mut out).unwrap();
+                sign_waiting(&client, &list, &ca, &mut out).await.unwrap();
+            }
+            // 두 번 돌아도 한 번만 묻는다(가짜 서버는 서명한 요청을 그대로 두어 두 번 올린다).
+            assert_eq!((questions, (posts() - before) / 2), want, "{keys:?} {yes}");
+        }
+
+        let (client, ..) = asking(&["10.0.0.2", "10.0.0.9"]).await;
+        let all = Requests::get(&client).await.unwrap();
+        for (yes, answer) in [(true, true), (false, false)] {
+            let mut confirm = |q: &str| {
+                assert!(q.contains("10.0.0.9") && !q.contains("10.0.0.2"), "{q}");
+                Ok(answer)
+            };
+            let mut approver = Approver {
+                keys: None,
+                yes,
+                confirm: &mut confirm,
+                decided: HashMap::new(),
+            };
+            match approver.approved(&all, &mut Vec::new()) {
+                Ok(list) => assert!(!yes && list.is_empty()),
+                Err(_) => assert!(yes),
+            }
+        }
+    }
+
+    #[test]
+    fn a_node_key_is_read_as_the_node_printed_it() {
+        let (id, key) = (Uuid::now_v7(), format!("sha256:{}", "ab".repeat(32)));
+        assert_eq!(
+            parse_node_key(&format!("{id}={key},{key}")).unwrap(),
+            (id, vec![key.clone(), key.clone()])
+        );
+        for bad in [
+            key.clone(),
+            format!("node1={key}"),
+            format!("{id}=sha256:ab"),
+        ] {
+            assert!(parse_node_key(&bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

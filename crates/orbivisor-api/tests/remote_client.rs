@@ -227,9 +227,10 @@ async fn fetch_ca_reads_the_ca_without_verifying() {
     );
 }
 
-/// 검증하지 않고 받으므로 CA는 정확히 인증서 하나여야 한다(덧붙인 CA를 믿게 되지 않게).
+/// 검증하지 않고 받으므로 CA는 정확히 인증서 하나여야 한다(덧붙인 CA를 믿게 되지 않게). 저장한 것은 하나하나 지문을 확인한
+/// 것이라, 원격이 CA를 교체하는 동안은 둘을 함께 믿는다(계획 171).
 #[tokio::test]
-async fn the_ca_must_be_a_single_certificate() {
+async fn a_fetched_ca_must_be_a_single_certificate() {
     let server = start().await;
     let other = start().await;
     let bundle = format!("{}{}", server.ca_pem, other.ca_pem);
@@ -239,13 +240,14 @@ async fn the_ca_must_be_a_single_certificate() {
         matches!(&err, RemoteError::Invalid(m) if m.contains("single certificate")),
         "{err:?}"
     );
-    // 첫 인증서의 지문이 맞아도 덧붙인 CA가 서명한 서버는 믿지 않는다.
-    let err = RemoteClient::new(&other.url, &bundle, TOKEN).unwrap_err();
-    assert!(
-        matches!(&err, RemoteError::Invalid(m) if m.contains("single certificate")),
-        "{err:?}"
-    );
+    let info = async |ca: &str| {
+        let client = RemoteClient::new(&other.url, ca, TOKEN).unwrap();
+        client.get_json::<Value>("/info").await
+    };
+    let err = info(&server.ca_pem).await.unwrap_err();
+    assert!(matches!(err, RemoteError::Tls(_)), "{err:?}");
     assert_eq!(other.site.info_hits.load(Ordering::SeqCst), 0);
+    info(&bundle).await.unwrap();
 }
 
 /// 아무 주소에나 검증 없이 연결하므로 원격이 준 말은 옮기지 않는다.

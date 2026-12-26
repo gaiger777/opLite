@@ -45,6 +45,8 @@ struct Issuer {
     cert: Arc<ApiCert>,
     /// 지금 인증서에 더한 이름(처음에는 노드 인증서 그대로라 비어 있다)
     served: Vec<String>,
+    /// 그때 디스크에 남아 있던 API 인증서. 같은 이름으로 갱신한 것을 알아본다.
+    served_kept: Option<String>,
     /// 노드마다 ACME 인증서의 키 디렉터리(없으면 ACME 인증서를 끼우지 않는다)
     acme_keys: Option<PathBuf>,
     /// 노드 TLS 자료의 디렉터리. 내부 CA가 낸 API 인증서를 여기 남긴다(계획 171). 없으면(시험) 남기지 않는다.
@@ -114,7 +116,12 @@ impl Issuer {
             return Ok(());
         }
         let wanted = crate::settings::current(&self.cluster)?.spec.api_names;
-        if wanted == self.served {
+        let kept = match &self.pki {
+            Some(dir) => ApiTls::load(dir)?,
+            None => None,
+        };
+        let mut kept_pem = kept.as_ref().map(|k| k.cert_pem.clone());
+        if wanted == self.served && kept_pem == self.served_kept {
             return Ok(());
         }
         if wanted.is_empty() {
@@ -127,10 +134,6 @@ impl Issuer {
                 .into_iter()
                 .next()
                 .ok_or(ApiCertError::NoCa)?;
-            let kept = match &self.pki {
-                Some(dir) => ApiTls::load(dir)?,
-                None => None,
-            };
             let locked = info.spec.ca_key_pem.is_empty();
             let ca = ClusterCa {
                 cert_pem: info.spec.ca_cert_pem,
@@ -153,11 +156,13 @@ impl Issuer {
                 self.cert.replace(&cert_pem, &key_pem)?;
                 if let Some(dir) = &self.pki {
                     ApiTls { cert_pem, key_pem }.save(dir)?;
+                    kept_pem = ApiTls::load(dir)?.map(|k| k.cert_pem);
                 }
             }
         }
         tracing::info!(names = ?wanted, "API certificate replaced");
         self.served = wanted;
+        self.served_kept = kept_pem;
         Ok(())
     }
 }
@@ -200,6 +205,7 @@ impl ApiCertAgent {
             tls,
             cert,
             served: Vec::new(),
+            served_kept: None,
             acme_keys,
             pki,
             served_acme: Vec::new(),

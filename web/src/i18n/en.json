@@ -3396,7 +3396,8 @@
         "name": "Enter a name.",
         "address": "Enter a host name or IP (port optional).",
         "code": "This is not a recovery code. Check for a missing or mistyped character.",
-        "wrong": "This is not the recovery code of this cluster."
+        "wrong": "This is not the recovery code of this cluster.",
+        "server": "The address the server reports for itself is not valid. Check address in that node's configuration."
       }
     }
   },

@@ -119,7 +119,7 @@ async fn a_cluster_replaces_its_ca_while_it_runs() {
         assert!(err.contains("does not open the new CA"), "{err}");
     }
     std::fs::remove_file(second).unwrap();
-    assert_eq!(pinned(), [old_fp.clone()]);
+    assert_eq!(pinned(), [old_fp.as_str()]);
     let out = run(with(&["--finish"], first)).await.unwrap();
     assert!(out.contains("its key is locked"), "{out}");
     let new_fp = pinned();
@@ -265,6 +265,8 @@ async fn a_rotation_confirmed_on_the_nodes_survives_crashes() {
         ctl(&config, &args).await
     };
     let configs: Vec<_> = nodes.iter().map(|d| d.path("opld.toml")).collect();
+    // `trust-ca`가 노드마다 찍은 `--node-key`
+    let printed = std::sync::Mutex::new(vec!["--confirm-on-nodes".to_string()]);
     let next_url = format!("{}/api/v1/cluster/ca/next", nodes[0].server());
     let nodes = Arc::new(Mutex::new(nodes));
     let stop = Arc::new(AtomicBool::new(false));
@@ -299,6 +301,10 @@ async fn a_rotation_confirmed_on_the_nodes_survives_crashes() {
                 .output()
                 .unwrap();
             assert!(done.status.success(), "{done:?}");
+            let text = String::from_utf8(done.stdout).unwrap();
+            let line = text.lines().find(|l| l.trim().starts_with("--node-key"));
+            let words = line.unwrap().split_whitespace().map(str::to_string);
+            printed.lock().unwrap().extend(words);
         }
         next
     };
@@ -317,27 +323,28 @@ async fn a_rotation_confirmed_on_the_nodes_survives_crashes() {
             }
         })
     };
-    // 노드가 죽어 멈추면 같은 명령을 다시 부른다. 첫 부름만 `--confirm-on-nodes`다.
-    let resume = async |first: &[&str], again: &[&str], done: &str| {
-        let mut more = first;
+    // 노드가 죽어 멈추면 같은 명령을 다시 부른다. 새 지문을 넣은 노드의 키는 그때까지 찍힌 것을 준다.
+    let resume = async |more: &dyn Fn() -> Vec<String>, done: &str| {
         let mut last = String::new();
         for _ in 0..40 {
-            match rotate(more).await {
-                Ok(out) if out.contains(done) => return,
+            let more = more();
+            let more: Vec<&str> = more.iter().map(String::as_str).collect();
+            match rotate(&more).await {
+                Ok(out) if out.contains(done) => return last,
                 Ok(out) => last = out,
                 Err(e) => last = e.to_string(),
-            }
-            if std::path::Path::new(&code).exists() {
-                more = again;
             }
             tokio::time::sleep(Duration::from_secs(1)).await;
         }
         panic!("the rotation did not get through: {last}");
     };
-    let (next, ()) = tokio::join!(
-        confirm,
-        resume(&["--confirm-on-nodes"], &[], "every node is ready")
-    );
+    // 노드 셋의 것이 다 모이기 전에는 키 없이 부른다(다 믿은 뒤 멈춘다).
+    let given = || {
+        let all = printed.lock().unwrap();
+        let n = if all.len() == 7 { 7 } else { 1 };
+        all[..n].to_vec()
+    };
+    let (next, _) = tokio::join!(confirm, resume(&given, "every node is ready"));
     crash.await.unwrap();
     eventually("all nodes online after the crashes", &online).await;
 
@@ -351,7 +358,7 @@ async fn a_rotation_confirmed_on_the_nodes_survives_crashes() {
     assert!(err.contains("not ready to finish"), "{err}");
     nodes.lock().await[2].start().await;
     eventually("node3 is back", &online).await;
-    resume(&["--finish"], &["--finish"], "its key is locked").await;
+    resume(&|| vec!["--finish".into()], "its key is locked").await;
     eventually("all nodes online with the new CA", &online).await;
 
     let new = {

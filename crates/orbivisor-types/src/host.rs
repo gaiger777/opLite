@@ -21,10 +21,10 @@ pub fn valid_host(host: &str) -> bool {
         })
 }
 
-/// 같은 호스트인지: IP는 값으로(`fd00:0::5` = `fd00::5`), 이름은 대소문자 없이
+/// 같은 호스트인지: IP는 값으로(`fd00:0::5` = `fd00::5`, `::ffff:10.0.0.1` = `10.0.0.1`), 이름은 대소문자 없이
 pub fn same_host(a: &str, b: &str) -> bool {
     match (a.parse::<IpAddr>(), b.parse::<IpAddr>()) {
-        (Ok(a), Ok(b)) => a == b,
+        (Ok(a), Ok(b)) => a.to_canonical() == b.to_canonical(),
         _ => a.eq_ignore_ascii_case(b),
     }
 }
@@ -85,6 +85,7 @@ mod tests {
     fn hosts_and_links_compare_by_value() {
         assert!(same_host("fd00::5", "fd00:0::5"));
         assert!(same_host("Node1.LAN", "node1.lan"));
+        assert!(same_host("::ffff:10.0.0.1", "10.0.0.1"));
         assert!(!same_host("10.0.0.5", "10.0.0.6"));
         assert!(same_link("[fd00::5]:8007", "[fd00:0:0::5]:8007"));
         assert!(same_link("Node1.lan:8007", "node1.LAN:8007"));

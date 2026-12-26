@@ -126,7 +126,7 @@ pub fn restore_fresh(
     Ok(())
 }
 
-/// 복구 보류를 클러스터 객체에 쓰고, 새 하드웨어면 `me`의 노드 상태·호스트 신뢰 기록을 비운다.
+/// 복구 보류를 클러스터 객체에 쓰고, 도중이던 CA 교체를 지우고, 새 하드웨어면 `me`의 노드 상태·호스트 신뢰 기록을 비운다.
 fn rewrite_objects(
     objects: &mut Vec<(Kind, RawResource)>,
     me: NodeId,
@@ -139,6 +139,8 @@ fn rewrite_objects(
             Kind::Cluster => {
                 if let Some(spec) = r.spec.as_object_mut() {
                     spec.insert("restore_hold".into(), hold_value.clone());
+                    // 되살린 노드는 지금 CA의 새 인증서로 뜬다. 도중이던 CA 교체는 이어 갈 노드가 없다(계획 171).
+                    spec.remove("ca_rotation");
                     found = true;
                 }
             }
@@ -148,6 +150,8 @@ fn rewrite_objects(
             _ => {}
         }
     }
+    // 옛 노드들이 올린 서명 요청: 다시 합류한 노드가 새로 올린다.
+    objects.retain(|(kind, _)| *kind != Kind::CaRequest);
     if hold.as_node.is_some() {
         objects.retain(|(kind, r)| !(*kind == Kind::NodeTrust && r.id == me.0));
     }
