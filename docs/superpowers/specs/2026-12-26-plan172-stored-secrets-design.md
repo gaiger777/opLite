@@ -26,19 +26,21 @@ VM을 돌리지 않는 위트니스 하나만 얻어도 모두 읽는다.
 | C | 비밀마다 쓸 노드의 공개 키로 잠금 | 가장 좁다. 하지만 HA 차단·로그인·백업은 어느 노드나 해야 해서 실제로는 거의 모든 노드가 받는다 |
 
 ## 4. 잠그는 법
-- **비밀 키**: 무작위 32바이트. `{state_dir}/keys/`에 두고 계획 103의 `KekFetch`로 다른 노드에서 받는다. 지금 키의 id만 `ClusterSpec.secrets_key`에 둔다.
+- **비밀 키**: 무작위 32바이트. `{state_dir}/keys/`에 두고 계획 103의 `KekFetch`로 다른 노드에서 받는다. 키의 id만 `ClusterSpec.secrets`에 둔다
+  (`current` 지금 키, `next` 나눠 갖는 중인 키, `retired` 물러난 키와 그 시각).
 - **잠근 값**: 같은 자리의 문자열 `oplsec1:<키 id>:<base64(nonce‖암호문‖태그)>`. AAD는 종류, 리소스 id, 칸 경로다. 다른 리소스나 칸으로 옮겨 붙이면
   풀리지 않는다.
 - **쓰기**(`Cluster::write`, 리더에 넘기기 전): 지금 저장된 값을 풀어 같으면 **저장된 암호문을 그대로** 쓴다. 설정 이력은 앞뒤 값이 같은지로
   "바뀜"을 정하므로(`history_mask`), 매번 새로 잠그면 바꾸지 않은 비밀이 바뀐 것으로 보인다. 사용자가 넣은 값은 `oplsec1:`로 시작해도 평문으로 본다.
 - **읽기**(`get`·`get_by_name`·`list`): 푼다. `get_raw`·`list_raw`·watch·Follow·스냅샷은 잠근 채 둔다. 이 길에서 비밀을 쓰는 곳이 있는지는
-  172-1에서 하나씩 확인한다(지울 것 살리기 `history.rs`가 후보).
+  하나씩 보았다: 거의 모두 바뀜을 아는 신호나 폴더·이름만 쓴다. 예외는 알림 대상의 URL이다 — watch 응답은 줄인 URL을 내므로 그 종류만 풀어서
+  줄이고, 상태 기계의 이력은 잠근 URL을 비밀 표시(`$secret`)로 남긴다.
 - **키가 없을 때**: 비밀 칸은 빈 문자열로 읽히고, 그 종류의 spec 쓰기는 `secrets_locked`로 거절한다(빈 값으로 덮지 않게). 노드는 경보를 올린다.
   빈 비밀을 인증에 받아 주면 안 되는 곳(TOTP, 공용 HMAC 비밀, LDAP 서비스 계정 bind)은 빈 값을 거절하고 시험으로 지킨다.
 - **시작 순서**: 데몬은 비밀을 쓰는 일을 띄우기 전에 키를 받는다. 받지 못해도 VM과 Raft는 막지 않는다.
 
 **잠그는 칸**: `Realm`, `NodeFence`, `NodeHardware`, `Pdu`, `Remote`, `NotificationTarget`(머리글 값과 URL 포함), `BackupStore`, `StateBackup`, `VmwareSource`,
-`StoragePool`(CHAP), `AiAssistant`, `KeyProvider`(KMIP 키), `AcmeAccount`, `AcmeDns`, `TwoFactor`(TOTP), `Cluster`(`shared_key`, `ovn_ca.key_pem`).
+`StoragePool`(CHAP), `AiAssistant`, `KeyProvider`(KMIP 키), `AcmeAccount`, `AcmeDns`, `TwoFactor`(TOTP), `Certificate`(**status**의 `shared_key` — 공유 TLS 키), `Cluster`(`shared_key`, `ovn_ca.key_pem`).
 칸 목록은 `history::secret_paths`를 바탕으로 하되 따로 둔다: 거기는 해시와 감싼 키도 들고, `TwoFactor`·`StateBackup`·`Cluster`는 없다.
 
 **잠그지 않는 것**: 비밀번호·토큰의 해시, 이미 감싼 디스크 키, 잠근 CA 키. VM의 cloud-init `user_data`도 이번에는 뺀다. VM을 읽는 길마다 풀어야
@@ -48,7 +50,7 @@ VM을 돌리지 않는 위트니스 하나만 얻어도 모두 읽는다.
 - 새 클러스터는 처음부터 켠다.
 - 있는 클러스터는 모든 노드가 기능 `sealed-secrets`를 알린 뒤 `orbivisorctl cluster secrets seal`로 켠다. 옛 판은 잠근 값을 풀지 못해 **켠 뒤에는 옛 판으로
   되돌릴 수 없으므로** 업그레이드가 저절로 켜지 않는다. 켜지 않으면 보안 점검과 잠금·신뢰·감사 화면이 알린다.
-- 켤 때 리더 한 곳이 키를 만들고, 위트니스를 뺀 모든 노드가 키를 가졌다고 알린 뒤에만 `secrets_key`를 적고 있는 기록을 하나씩 다시 쓴다. 끊기면
+- 켤 때 리더 한 곳이 키를 만들고, 위트니스를 뺀 모든 노드가 키를 가졌다고 알린(`NodeStatus.crypto.ready_keks`) 뒤에만 `next`를 `current`로 올리고 있는 기록을 하나씩 다시 쓴다. 끊기면
   이어 간다.
 - 켜기 전의 로그·스냅샷·`cluster.redb.before-*` 사본·옛 상태 백업에는 평문이 남는다. 명령이 이것과 **바깥 비밀번호를 바꿔야 옛 사본이 쓸모없어진다**는
   것을 알린다.
@@ -56,7 +58,8 @@ VM을 돌리지 않는 위트니스 하나만 얻어도 모두 읽는다.
 ## 6. 키를 잃을 때, 샐 때
 - **상태 백업에 비밀 키를 함께 넣는다.** `.osb`는 이미 그 백업의 복구 키로 봉인하므로 관리자가 적어 둘 코드가 늘지 않는다. `restore-state`가 키 파일을
   되살린다. 상태 백업이 없는데 켜려 하면 경고하고 확인을 받는다.
-- **교체** `cluster secrets rotate`: 새 키를 나눠 갖고 기록을 모두 다시 잠근 뒤 옛 키 파일을 지운다.
+- **교체** `cluster secrets rotate`: 새 키를 나눠 갖고 기록을 모두 다시 잠근 뒤 옛 키 파일을 지운다. 뒤처진 노드가 옛 키로 잠근 쓰기가
+  늦게 올 수 있으므로 물러난 지 1시간이 지나고 옛 키로 잠근 기록이 없을 때만 지운다.
 - **노드를 뺄 때**: 위트니스가 아닌 노드를 빼면 교체를 권하고, `cluster secrets exposure <노드>`가 그 노드가 읽을 수 있던 비밀의 **이름**(값 아님)과 바꿀 곳을
   늘어놓는다. 그 노드는 이미 읽었을 수 있어 키 교체만으로는 부족하기 때문이다. Proxmox와 vCenter에서 이런 목록은 찾지 못했다.
 - **TPM 봉인**: TPM 2.0이 있으면 키 파일을 `systemd-creds encrypt --with-key=tpm2`로 봉인한다(PCR에는 묶지 않아 펌웨어 업데이트로 잠기지 않음). 풀지 못하면
