@@ -125,7 +125,7 @@ mod overcommit_api;
 #[cfg(test)]
 mod overcommit_equivalence;
 pub mod ovn_pins;
-mod ovn_sync;
+pub mod ovn_sync;
 pub mod pdu;
 pub mod pdus;
 mod permissions;
