@@ -17,7 +17,7 @@ Requires:       edk2-aarch64
 Requires:       edk2-ovmf
 %endif
 Requires(post): shadow-utils
-Recommends:     nfs-utils, lvm2, device-mapper-persistent-data, iscsi-initiator-utils, lvm2-lockd, sanlock, swtpm, swtpm-tools, crun, container-selinux
+Recommends:     nfs-utils, lvm2, device-mapper-persistent-data, iscsi-initiator-utils, lvm2-lockd, sanlock, swtpm, swtpm-tools, crun, container-selinux, e2fsprogs, xz
 
 %description
 Orbivisor runs QEMU/KVM virtual machines on a cluster of Linux nodes.
