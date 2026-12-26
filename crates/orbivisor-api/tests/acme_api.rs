@@ -425,11 +425,12 @@ async fn acme_certificates_are_installed_and_picked_by_sni() {
         key_pem: node_key,
     };
     let cert = orbivisor_peer::tls::ApiCert::new(&tls.cert_pem, &tls.key_pem).unwrap();
-    let agent = ApiCertAgent::spawn_with_acme(
+    let agent = ApiCertAgent::spawn_with(
         env.cluster.clone(),
         tls,
         cert.clone(),
         Some(keys.path().to_path_buf()),
+        None,
     );
     let tcp = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = tcp.local_addr().unwrap();

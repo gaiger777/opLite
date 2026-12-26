@@ -66,12 +66,8 @@ pub fn check(req: &SignRequest, ca_pem: &str) -> Result<(), RequestError> {
     if !ours {
         return Err(RequestError::NotFromTheNode);
     }
-    let names_ok = (1..=MAX_NAMES).contains(&req.names.len())
-        && req.names.iter().all(|n| {
-            // API 이름은 와일드카드일 수 있다.
-            let api = req.purpose == CertPurpose::Api;
-            valid_host(n.strip_prefix("*.").filter(|_| api).unwrap_or(n))
-        });
+    let names_ok =
+        (1..=MAX_NAMES).contains(&req.names.len()) && req.names.iter().all(|n| valid_host(n));
     let reason_ok =
         req.reason.chars().count() <= MAX_REASON && !req.reason.chars().any(char::is_control);
     if !names_ok || !reason_ok || CertificateSigningRequestParams::from_pem(&req.csr_pem).is_err() {
@@ -239,19 +235,13 @@ mod tests {
             CertPurpose::Node,
             &["10.0.0.9"]
         )));
-        // 노드 인증서만 와일드카드를 받지 않는다. 까닭의 제어 문자는 단말을 속일 수 있다.
+        // 이름은 호스트와 IP뿐이다. 까닭의 제어 문자는 단말을 속일 수 있다.
         let malformed =
             |r: &SignRequest| matches!(check(r, &ca.cert_pem), Err(RequestError::Malformed));
         assert!(malformed(&request(
             id,
             &tls,
             CertPurpose::Node,
-            &["*.example.com"]
-        )));
-        assert!(!malformed(&request(
-            id,
-            &tls,
-            CertPurpose::Api,
             &["*.example.com"]
         )));
         assert!(malformed(&request(id, &tls, CertPurpose::Node, &[])));

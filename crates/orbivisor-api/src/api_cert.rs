@@ -9,13 +9,14 @@ use std::time::Duration;
 
 use orbivisor_cluster::watch::{Watch, WatchEvent};
 use orbivisor_cluster::{Cluster, ClusterError};
-use orbivisor_peer::pki::{ClusterCa, NodeTls, PkiError, api_cert};
+use orbivisor_peer::pki::{ApiTls, ClusterCa, NodeTls, PkiError, api_cert};
 use orbivisor_peer::tls::ApiCert;
 use orbivisor_types::acme::CertificateSpec;
 use orbivisor_types::cluster::ClusterSpec;
+use orbivisor_types::host::same_host;
 use orbivisor_types::resource::Kind;
 use orbivisor_types::settings::SettingsSpec;
-use tokio::sync::oneshot;
+use tokio::sync::{Notify, oneshot};
 use tokio::task::JoinHandle;
 
 /// 인증서를 만들지 못했을 때 다시 해 보기까지 기다리는 시간
@@ -44,6 +45,8 @@ struct Issuer {
     served: Vec<String>,
     /// 노드마다 ACME 인증서의 키 디렉터리(없으면 ACME 인증서를 끼우지 않는다)
     acme_keys: Option<PathBuf>,
+    /// 노드 TLS 자료의 디렉터리. 내부 CA가 낸 API 인증서를 여기 남긴다(계획 171). 없으면(시험) 남기지 않는다.
+    pki: Option<PathBuf>,
     /// 지금 끼운 ACME 인증서들
     served_acme: Vec<crate::acme::install::Installable>,
 }
@@ -105,17 +108,48 @@ impl Issuer {
                 .into_iter()
                 .next()
                 .ok_or(ApiCertError::NoCa)?;
+            let kept = match &self.pki {
+                Some(dir) => ApiTls::load(dir)?,
+                None => None,
+            };
+            let locked = info.spec.ca_key_pem.is_empty();
             let ca = ClusterCa {
                 cert_pem: info.spec.ca_cert_pem,
                 key_pem: info.spec.ca_key_pem,
             };
-            let (cert_pem, key_pem) = api_cert(&ca, &self.tls.cert_pem, &wanted)?;
-            self.cert.replace(&cert_pem, &key_pem)?;
+            if locked {
+                // 스스로 서명하지 못한다. 빠진 이름은 `CertKeeper`가 요청해 받아 오고, 그동안 있는 것으로 돈다.
+                let fits = kept
+                    .as_ref()
+                    .is_some_and(|k| has_names(&k.cert_pem, &wanted));
+                match kept {
+                    Some(kept) => self.cert.replace(&kept.cert_pem, &kept.key_pem)?,
+                    None => self.cert.replace(&self.tls.cert_pem, &self.tls.key_pem)?,
+                }
+                if !fits {
+                    return Ok(());
+                }
+            } else {
+                let (cert_pem, key_pem) = api_cert(&ca, &self.tls.cert_pem, &wanted)?;
+                self.cert.replace(&cert_pem, &key_pem)?;
+                if let Some(dir) = &self.pki {
+                    ApiTls { cert_pem, key_pem }.save(dir)?;
+                }
+            }
         }
         tracing::info!(names = ?wanted, "API certificate replaced");
         self.served = wanted;
         Ok(())
     }
+}
+
+/// 인증서 `cert_pem`에 `wanted`의 이름이 모두 있는지
+fn has_names(cert_pem: &str, wanted: &[String]) -> bool {
+    orbivisor_peer::pki::cert_names(cert_pem).is_ok_and(|names| {
+        wanted
+            .iter()
+            .all(|want| names.iter().any(|n| same_host(n, want)))
+    })
 }
 
 /// API 인증서를 설정의 API 이름에 맞추는 반복 작업. API가 있는 노드마다 띄운다.
@@ -128,29 +162,34 @@ impl ApiCertAgent {
     /// `cert`는 노드 인증서(`tls`)로 시작한 리스너 인증서다. 리스너를 열기 전에 지금 설정에 한 번
     /// 맞추고(다시 시작한 노드도 처음부터 API 이름을 쓴다), 그 뒤로는 설정 변경을 따른다.
     pub fn spawn(cluster: Arc<Cluster>, tls: NodeTls, cert: Arc<ApiCert>) -> Self {
-        Self::spawn_with_acme(cluster, tls, cert, None)
+        Self::spawn_with(cluster, tls, cert, None, None)
     }
 
-    /// [`spawn`](Self::spawn)과 같되 ACME 인증서(노드마다 키는 `acme_keys` 아래)도 끼운다(계획 73).
-    pub fn spawn_with_acme(
+    /// [`spawn`](Self::spawn)과 같되 ACME 인증서(노드마다 키는 `acme_keys` 아래)도 끼운다(계획 73). `pki`는 API 인증서를 남겨
+    /// 다시 쓸 노드 TLS 자료의 디렉터리와, 그 인증서를 `CertKeeper`가 바꾸었다는 신호다(계획 171).
+    pub fn spawn_with(
         cluster: Arc<Cluster>,
         tls: NodeTls,
         cert: Arc<ApiCert>,
         acme_keys: Option<PathBuf>,
+        pki: Option<(PathBuf, Arc<Notify>)>,
     ) -> Self {
+        let (pki, renewed) = pki.unzip();
+        let renewed = renewed.unwrap_or_default();
         let mut issuer = Issuer {
             cluster,
             tls,
             cert,
             served: Vec::new(),
             acme_keys,
+            pki,
             served_acme: Vec::new(),
         };
         let pending = sync_logged(&mut issuer);
         let (shutdown, rx) = oneshot::channel();
         Self {
             shutdown,
-            task: tokio::spawn(run(issuer, pending, rx)),
+            task: tokio::spawn(run(issuer, pending, renewed, rx)),
         }
     }
 
@@ -171,7 +210,12 @@ fn sync_logged(issuer: &mut Issuer) -> bool {
     }
 }
 
-async fn run(mut issuer: Issuer, mut pending: bool, mut shutdown: oneshot::Receiver<()>) {
+async fn run(
+    mut issuer: Issuer,
+    mut pending: bool,
+    renewed: Arc<Notify>,
+    mut shutdown: oneshot::Receiver<()>,
+) {
     let mut watch = None;
     loop {
         // 이번에 읽을 설정 뒤의 변경을 놓치지 않게 먼저 구독하고 다시 맞춘다.
@@ -190,6 +234,7 @@ async fn run(mut issuer: Issuer, mut pending: bool, mut shutdown: oneshot::Recei
         tokio::select! {
             _ = &mut shutdown => return,
             () = changed(&mut watch) => pending = true,
+            () = renewed.notified() => pending = true,
             () = tokio::time::sleep(RETRY), if pending => {}
             () = tokio::time::sleep(RECHECK) => pending = true,
         }

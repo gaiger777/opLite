@@ -48,6 +48,11 @@ const KEY_FILE: &str = "node.key";
 const API_FILE: &str = "api.pem";
 /// 합류 묶음이 알려 준 클러스터 태그
 const TAG_FILE: &str = "cluster-tag";
+/// 새 인증서를 기다리는 키(`pending-<쓰임>.key`)
+const PENDING_NODE_KEY: &str = "pending-node.key";
+const PENDING_API_KEY: &str = "pending-api.key";
+/// 노드·API 인증서를 만료 며칠 전부터 다시 받는지
+const RENEW_DAYS: i64 = 60;
 const KEY_BEGIN: &str = "-----BEGIN PRIVATE KEY-----";
 
 #[derive(Debug, thiserror::Error)]
@@ -465,6 +470,50 @@ fn read_optional(path: &Path) -> Result<Option<String>, PkiError> {
     }
 }
 
+/// 서명을 기다리는 새 키. 처음이면 만들어 `dir`에 둔다 — 데몬을 다시 켜도 같은 키라 관리자의 서명을 버리지 않는다.
+pub fn pending_key(
+    dir: &Path,
+    purpose: orbivisor_types::ca::CertPurpose,
+) -> Result<zeroize::Zeroizing<String>, PkiError> {
+    let name = pending_file(purpose);
+    if let Some(key) = read_optional(&dir.join(name))?
+        && KeyPair::from_pem(&key).is_ok()
+    {
+        return Ok(zeroize::Zeroizing::new(key));
+    }
+    let key = zeroize::Zeroizing::new(KeyPair::generate()?.serialize_pem());
+    replace_file(dir, name, &key, 0o600)?;
+    Ok(key)
+}
+
+/// 기다리던 키를 지운다.
+pub fn drop_pending_key(
+    dir: &Path,
+    purpose: orbivisor_types::ca::CertPurpose,
+) -> Result<(), PkiError> {
+    match std::fs::remove_file(dir.join(pending_file(purpose))) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+        _ => Ok(()),
+    }
+}
+
+fn pending_file(purpose: orbivisor_types::ca::CertPurpose) -> &'static str {
+    match purpose {
+        orbivisor_types::ca::CertPurpose::Node => PENDING_NODE_KEY,
+        orbivisor_types::ca::CertPurpose::Api => PENDING_API_KEY,
+    }
+}
+
+/// 다시 받을 때가 됐는지: [`RENEW_DAYS`]일 안에 만료되거나 이미 만료됐다.
+pub fn needs_renewal(cert_pem: &str) -> Result<bool, PkiError> {
+    let der = first_cert(cert_pem)?;
+    let (_, cert) =
+        x509_parser::parse_x509_certificate(&der).map_err(|e| PkiError::Pem(e.to_string()))?;
+    let left =
+        cert.validity().not_after.timestamp() - time::OffsetDateTime::now_utc().unix_timestamp();
+    Ok(left < RENEW_DAYS * 86400)
+}
+
 /// 합류 묶음이 알려 준 클러스터 태그를 노드 TLS 자료 옆에 둔다.
 pub fn save_tag(dir: &Path, tag: &str) -> Result<(), PkiError> {
     replace_file(dir, TAG_FILE, tag, 0o644)
@@ -531,11 +580,35 @@ impl NodeTls {
             return Ok(None);
         }
         let read = |name: &str| std::fs::read_to_string(dir.join(name));
+        let (cert_pem, mut key_pem) = (read(CERT_FILE)?, read(KEY_FILE)?);
+        // [`install`](Self::install)이 인증서만 바꾸고 죽었으면 마저 한다.
+        if key_matches(&cert_pem, &key_pem) == Some(false)
+            && let Some(pending) = read_optional(&dir.join(PENDING_NODE_KEY))?
+            && key_matches(&cert_pem, &pending) == Some(true)
+        {
+            std::fs::rename(dir.join(PENDING_NODE_KEY), dir.join(KEY_FILE))?;
+            key_pem = pending;
+        }
         Ok(Some(Self {
             ca_pem: read(CA_FILE)?,
-            cert_pem: read(CERT_FILE)?,
-            key_pem: read(KEY_FILE)?,
+            cert_pem,
+            key_pem,
         }))
+    }
+
+    /// 기다리던 키([`pending_key`])로 받은 노드 인증서를 그 키와 함께 끼운다. 인증서를 먼저 바꾸므로 도중에 죽어도
+    /// [`load`](Self::load)가 마저 한다.
+    pub fn install(dir: &Path, cert_pem: &str) -> Result<(), PkiError> {
+        let pending = read_optional(&dir.join(PENDING_NODE_KEY))?.map(zeroize::Zeroizing::new);
+        if !pending.is_some_and(|key| key_matches(cert_pem, &key) == Some(true)) {
+            return Err(PkiError::Pem(
+                "the new node certificate does not match the waiting key".into(),
+            ));
+        }
+        Self::save_cert(dir, cert_pem)?;
+        std::fs::rename(dir.join(PENDING_NODE_KEY), dir.join(KEY_FILE))?;
+        std::fs::File::open(dir)?.sync_all()?;
+        Ok(())
     }
 
     /// `dir`에 쓴다. 옆의 임시 디렉터리에 다 쓴 뒤 이름을 바꾸므로, 도중에 죽으면 `dir`은 생기지
@@ -931,6 +1004,47 @@ mod tests {
             load_tag(dir.path()).unwrap().as_deref(),
             Some("0123456789ab")
         );
+    }
+
+    /// 새 키의 인증서를 끼우다 어디서 죽어도 짝이 맞는 옛것이나 새것으로 뜬다.
+    #[test]
+    fn a_new_node_certificate_brings_its_key() {
+        use orbivisor_types::ca::CertPurpose::Node;
+        let root = tempfile::TempDir::new().unwrap();
+        let dir = root.path().join("pki");
+        let ca = ClusterCa::generate("c").unwrap();
+        let node = Uuid::now_v7();
+        let (key_pem, csr) = node_key_and_csr().unwrap();
+        let old = NodeTls {
+            ca_pem: ca.cert_pem.clone(),
+            cert_pem: ca.sign_node(&csr, node, &["a".into()]).unwrap(),
+            key_pem,
+        };
+        old.save(&dir).unwrap();
+        assert!(!needs_renewal(&old.cert_pem).unwrap());
+        let pending = pending_key(&dir, Node).unwrap();
+        assert_eq!(
+            *pending_key(&dir, Node).unwrap(),
+            *pending,
+            "the key is kept"
+        );
+        // 다른 키의 인증서는 끼우지 않는다.
+        assert!(NodeTls::install(&dir, &old.cert_pem).is_err());
+        let csr = csr_for_key(&pending).unwrap();
+        let new = ca.sign_node(&csr, node, &["b".into()]).unwrap();
+        // 인증서만 바꾸고 죽은 때
+        NodeTls::save_cert(&dir, &new).unwrap();
+        let tls = NodeTls::load(&dir).unwrap().unwrap();
+        assert_eq!((&tls.cert_pem, &tls.key_pem), (&new, &*pending));
+        assert!(!dir.join(PENDING_NODE_KEY).exists());
+        // 끝까지 간 때
+        let pending = pending_key(&dir, Node).unwrap();
+        let new = ca
+            .sign_node(&csr_for_key(&pending).unwrap(), node, &["c".into()])
+            .unwrap();
+        NodeTls::install(&dir, &new).unwrap();
+        let tls = NodeTls::load(&dir).unwrap().unwrap();
+        assert_eq!((&tls.cert_pem, &tls.key_pem), (&new, &*pending));
     }
 
     #[test]

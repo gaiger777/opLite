@@ -37,6 +37,11 @@ async fn serve(env: &Env) -> (SocketAddr, ApiCertAgent) {
     let tls = node_tls(env);
     let cert = ApiCert::new(&tls.cert_pem, &tls.key_pem).unwrap();
     let agent = ApiCertAgent::spawn(env.cluster.clone(), tls, cert.clone());
+    (listen(cert).await, agent)
+}
+
+/// `cert`를 내보이는 HTTPS 리스너
+async fn listen(cert: Arc<ApiCert>) -> SocketAddr {
     let tcp = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = tcp.local_addr().unwrap();
     let listener = TlsListener::new(tcp, api_server_config_with(cert).unwrap()).unwrap();
@@ -44,7 +49,7 @@ async fn serve(env: &Env) -> (SocketAddr, ApiCertAgent) {
     tokio::spawn(async move {
         let _ = axum::serve(listener, app).await;
     });
-    (addr, agent)
+    addr
 }
 
 /// 서버 인증서를 클러스터 CA와 이름 `name`으로 확인하며 연결되는지
@@ -72,6 +77,57 @@ async fn wait_verifies(env: &Env, addr: SocketAddr, name: &str, expected: bool) 
         assert!(Instant::now() < deadline, "{name}: never became {expected}");
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
+}
+
+/// CA 키를 잠근 클러스터(계획 171): 스스로 서명하지 못하는 노드는 있는 인증서로 돌다가, 서명받아 온 것을 신호에 끼우고 다시
+/// 띄워도 그것을 쓴다.
+#[tokio::test]
+async fn a_locked_cluster_serves_the_certificate_kept_on_disk() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    let tls = node_tls(&env);
+    let info = env.cluster.list::<ClusterSpec>().unwrap().1.remove(0);
+    let ca = orbivisor_peer::pki::ClusterCa {
+        cert_pem: info.spec.ca_cert_pem.clone(),
+        key_pem: info.spec.ca_key_pem.clone(),
+    };
+    let spec = ClusterSpec {
+        ca_key_pem: String::new(),
+        ..info.spec
+    };
+    env.cluster
+        .update_spec(info.id, None, info.labels, &spec)
+        .await
+        .unwrap();
+    let name = "orbivisor.example.com";
+    let (status, body) = admin
+        .patch("/settings", json!({ "api_names": [name] }), None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let dir = tempfile::TempDir::new().unwrap();
+    let start = async || {
+        let cert = ApiCert::new(&tls.cert_pem, &tls.key_pem).unwrap();
+        let renewed = Arc::new(tokio::sync::Notify::new());
+        let own = Some((dir.path().to_path_buf(), renewed.clone()));
+        let agent =
+            ApiCertAgent::spawn_with(env.cluster.clone(), tls.clone(), cert.clone(), None, own);
+        (listen(cert).await, agent, renewed)
+    };
+    let (addr, agent, renewed) = start().await;
+    assert!(verifies(&env, addr, "127.0.0.1").await);
+    assert!(!verifies(&env, addr, name).await);
+    let (cert_pem, key_pem) =
+        orbivisor_peer::pki::api_cert(&ca, &tls.cert_pem, &[name.into()]).unwrap();
+    orbivisor_peer::pki::ApiTls { cert_pem, key_pem }
+        .save(dir.path())
+        .unwrap();
+    renewed.notify_one();
+    wait_verifies(&env, addr, name, true).await;
+    agent.shutdown().await;
+    let (again, agent, _) = start().await;
+    assert!(verifies(&env, again, name).await);
+    agent.shutdown().await;
 }
 
 #[tokio::test]

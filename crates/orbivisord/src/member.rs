@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use anyhow::Context;
 use axum::serve::ListenerExt;
+use orbivisor_api::cert_keeper::CertKeeper;
 use orbivisor_api::cluster::{DEFAULT_JOIN_TTL, issue_join_token};
 use orbivisor_api::{
     ALERTS_DIR, AlertBook, AlertEngine, ApiCertAgent, AppState, AuditLog, BackupJobScheduler,
@@ -30,7 +31,9 @@ use orbivisor_driver::{
     StopMode, Storage, Storages, SystemLvm, SystemRbd, SystemZfs, VipRecord, ZfsStorage,
     migration_tls_dir, write_migration_tls,
 };
-use orbivisor_peer::pki::{ClusterCa, NodeTls, PKI_DIR, cert_names, csr_for_key, fingerprint};
+use orbivisor_peer::pki::{
+    ClusterCa, NodeTls, PKI_DIR, cert_names, csr_for_key, fingerprint, needs_renewal,
+};
 use orbivisor_peer::tls::{ApiCert, TlsListener, api_server_config_with};
 use orbivisor_peer::{
     GrpcNetwork, NodeMonitor, NodeMonitorConfig, PeerService, Peers, VarsTemplates, renew_liveness,
@@ -113,8 +116,8 @@ pub fn cluster_dir_of(data_dir: &Path) -> PathBuf {
 }
 
 /// 노드 인증서에 설정의 이름([`Config::cert_names`], 모든 링크의 호스트)이 빠졌으면 저장소의 클러스터 CA로 같은
-/// 키에 다시 서명해(옛 이름에 빠진 이름을 더해) `pki` 디렉터리에 저장하고 새 TLS 자료를 돌려준다. 빠진 것이
-/// 없으면 `None`. 클러스터 CA를 아직 모르면(막 합류한 노드) 경고하고 `None`.
+/// 키에 다시 서명해(옛 이름에 빠진 이름을 더해) `pki` 디렉터리에 저장하고 새 TLS 자료를 돌려준다. 곧 만료될 때도 그런다.
+/// 빠진 것이 없으면 `None`. 클러스터 CA를 아직 모르면(막 합류한 노드) 경고하고 `None`.
 fn resign_node_cert(
     cluster: &Cluster,
     config: &Config,
@@ -127,7 +130,7 @@ fn resign_node_cert(
         .into_iter()
         .filter(|want| !names.iter().any(|have| same_host(have, want)))
         .collect();
-    if missing.is_empty() {
+    if missing.is_empty() && !needs_renewal(&tls.cert_pem)? {
         return Ok(None);
     }
     let Some(info) = cluster.list::<ClusterSpec>()?.1.into_iter().next() else {
@@ -137,6 +140,10 @@ fn resign_node_cert(
         );
         return Ok(None);
     };
+    if info.spec.ca_key_pem.is_empty() {
+        // 잠긴 클러스터: `CertKeeper`가 요청해 받아 온다(계획 171).
+        return Ok(None);
+    }
     let ca = ClusterCa {
         cert_pem: info.spec.ca_cert_pem,
         key_pem: info.spec.ca_key_pem,
@@ -460,6 +467,8 @@ pub struct Member {
     liveness: Option<JoinHandle<()>>,
     /// Raft가 멈추면 `exited`로 알린다. 정상 종료는 저장소를 닫기 전에 이것부터 멈춘다.
     raft_watch: JoinHandle<()>,
+    /// CA 키가 잠긴 클러스터에서 이 노드의 인증서를 지킨다(계획 171).
+    certs: JoinHandle<()>,
     /// 서버 태스크가 끝나거나 Raft가 멈추면 그 이유가 온다.
     exited: mpsc::Receiver<String>,
     /// 노드 2대 넘겨받기 감시(계획 142). 위트니스면 없다.
@@ -853,6 +862,9 @@ impl Member {
             }),
             ..config.ha.fencer()
         });
+        let cert_desk = Arc::new(orbivisor_api::ca_requests::RequestDesk {
+            cluster: cluster.clone(),
+        });
         let fence_source = Arc::new(FenceStatusSource {
             cluster: cluster.clone(),
             fence: fence.clone(),
@@ -1024,6 +1036,7 @@ impl Member {
             .with_open_usage(meter_collector.clone())
             .with_flows(flow_node.clone())
             .with_fence(fence_source)
+            .with_certs(cert_desk.clone())
             .with_placement(placement_source)
             .with_fleet(fleet_source)
             .with_fleet_tunnels(fleet_tunnels.clone())
@@ -1561,6 +1574,7 @@ impl Member {
                 Some(hv),
             )
         });
+        let keeper_peers = peers.clone();
         let monitor = on(&rt.core, || {
             NodeMonitor::spawn(cluster.clone(), peers, NodeMonitorConfig::default())
         });
@@ -1575,16 +1589,34 @@ impl Member {
             SdnAgent::spawn(cluster.clone(), ovn, sdn_report, config.sdn.refresh())
         });
 
+        let api_renewed = Arc::new(tokio::sync::Notify::new());
         let api_cert = config.api.tls_cert.is_none().then(|| {
             on(&rt.work, || {
-                ApiCertAgent::spawn_with_acme(
+                ApiCertAgent::spawn_with(
                     cluster.clone(),
                     tls.clone(),
                     api_cert,
                     Some(pki_dir(config).join("acme")),
+                    Some((pki_dir(config), api_renewed.clone())),
                 )
             })
         });
+        let certs = {
+            let restart_tx = exited_tx.clone();
+            let keeper = CertKeeper {
+                cluster: cluster.clone(),
+                peers: keeper_peers,
+                desk: Some(cert_desk),
+                pki: pki_dir(config),
+                tls: tls.clone(),
+                names: config.cert_names(),
+                api: config.api.tls_cert.is_none().then_some(api_renewed),
+                restart: Box::new(move |why| {
+                    let _ = restart_tx.try_send(why);
+                }),
+            };
+            rt.work.spawn(keeper.run())
+        };
         // ACME: 리더가 인증서를 주문하고(Task `acme-order`), 포트 80이 도전에 답한다(계획 73 §11.2·§11.3).
         let acme = on(&rt.work, || {
             orbivisor_api::acme::AcmeRenewer::spawn(state.clone(), Default::default())
@@ -1812,6 +1844,7 @@ impl Member {
             roles,
             liveness,
             raft_watch,
+            certs,
             exited,
             failover,
         };
@@ -1838,7 +1871,7 @@ impl Member {
                 return Err(e);
             }
         };
-        let (exited_tx, exited) = mpsc::channel(2);
+        let (exited_tx, exited) = mpsc::channel(3);
         // 마이그레이션과 UEFI 변수는 받지 않는다. 리더가 되면 다른 노드의 API에 리스로 받은 노드 부하를 보인다.
         let placement = Arc::new(PlacementStatusSource::new(
             cluster.clone(),
@@ -1873,6 +1906,22 @@ impl Member {
         let roles = on(&rt.core, || {
             RoleKeeper::spawn(cluster.clone(), RoleKeeperConfig::default())
         });
+        let certs = {
+            let restart_tx = exited_tx.clone();
+            let keeper = CertKeeper {
+                cluster: cluster.clone(),
+                peers: peers.clone(),
+                desk: None,
+                pki: pki_dir(config),
+                tls: tls.clone(),
+                names: config.cert_names(),
+                api: None,
+                restart: Box::new(move |why| {
+                    let _ = restart_tx.try_send(why);
+                }),
+            };
+            rt.work.spawn(keeper.run())
+        };
         let raft_watch = on(&rt.core, || watch_raft(&cluster, exited_tx));
         // 위트니스는 HA 펜싱이 없으므로 생존 표시로만 리스를 갱신한다.
         let liveness = on(&rt.core, || renew_liveness(cluster.clone(), LIVENESS_RENEW));
@@ -1914,6 +1963,7 @@ impl Member {
             roles,
             liveness: Some(liveness),
             raft_watch,
+            certs,
             exited,
             failover: None,
         })
@@ -2051,6 +2101,7 @@ impl Member {
     pub async fn close(mut self, left: bool) -> anyhow::Result<()> {
         // 아래에서 저장소를 닫아 Raft가 멈춰도 실패로 알리지 않는다.
         self.raft_watch.abort();
+        self.certs.abort();
         if let Some(f) = &self.failover {
             f.abort();
         }
@@ -2733,6 +2784,107 @@ mod tests {
                     assert_eq!(again.cert_pem, saved.cert_pem);
                     // 빠진 것처럼 닫아 root로 도는 Linux CI에서 만든 방화벽 테이블도 지운다.
                     let member = restart_member(&config, node, &rt).await;
+                    member.close(true).await.unwrap();
+                });
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    /// CA 키를 잠근 클러스터(계획 171): 링크를 더한 노드는 옛 인증서로 뜬 채 서명을 요청하고, 관리자가 서명하면 새 키와 인증서를
+    /// 끼우고 다시 시작을 부탁한다. 다시 뜨면 요청을 치운다.
+    #[test]
+    fn a_locked_cluster_node_asks_for_its_new_names() {
+        use orbivisor_peer::pki::{lock, request};
+        use orbivisor_types::ca::{CaRequestSpec, CaRequestStatus};
+        let dir = tempfile::tempdir().unwrap();
+        let config = member_config(dir.path());
+        let runtimes = Runtimes::new(2, 2).unwrap();
+        let rt = runtimes.handles();
+        let caller = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        async fn until<T>(what: &str, mut check: impl FnMut() -> Option<T>) -> T {
+            for _ in 0..600 {
+                if let Some(found) = check() {
+                    return found;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            panic!("{what}: too late");
+        }
+        std::thread::Builder::new()
+            .stack_size(8 << 20)
+            .spawn(move || {
+                caller.block_on(async {
+                    let node = Uuid::now_v7();
+                    let (ca, tls) = crate::new_cluster_tls(&config, node, "c").unwrap();
+                    let old = tls.clone();
+                    let signer = ClusterCa {
+                        cert_pem: ca.cert_pem.clone(),
+                        key_pem: ca.key_pem.clone(),
+                    };
+                    let bootstrap = Bootstrap::Init {
+                        name: "c".into(),
+                        ca,
+                        sdn: None,
+                    };
+                    let (member, _) =
+                        Box::pin(Member::start(&config, node, tls, bootstrap, &rt, None))
+                            .await
+                            .unwrap();
+                    let info = member.cluster().list::<ClusterSpec>().unwrap().1.remove(0);
+                    let code = lock::RecoveryCode::generate();
+                    let spec = ClusterSpec {
+                        ca_key_pem: String::new(),
+                        ca_key_locked: Some(lock::lock(&signer, &code, info.id).unwrap()),
+                        ..info.spec
+                    };
+                    member
+                        .cluster()
+                        .update_spec(info.id, None, info.labels, &spec)
+                        .await
+                        .unwrap();
+                    member.close(false).await.unwrap();
+
+                    let config = Config {
+                        cluster_addresses: vec!["127.0.0.2".into(), "127.0.0.1".into()],
+                        ..config
+                    };
+                    let mut member = restart_member(&config, node, &rt).await;
+                    let requests = |m: &Member| m.cluster().list::<CaRequestSpec>().unwrap().1;
+                    let asked = until("the request", || requests(&member).pop()).await;
+                    let wanted = &asked.spec.request;
+                    assert_eq!(wanted.names, config.cert_names());
+                    request::check(wanted, &signer.cert_pem).unwrap();
+                    let kept = NodeTls::load(&pki_dir(&config)).unwrap().unwrap();
+                    assert_eq!(kept.cert_pem, old.cert_pem, "still the old certificate");
+
+                    let cert = request::issue(&signer, wanted).unwrap();
+                    let status = CaRequestStatus {
+                        cert_pem: Some(cert.clone()),
+                    };
+                    member
+                        .cluster()
+                        .update_status::<CaRequestSpec>(asked.id, &status)
+                        .await
+                        .unwrap();
+                    let why = tokio::time::timeout(Duration::from_secs(30), member.failed())
+                        .await
+                        .unwrap();
+                    assert!(why.to_string().contains("new node certificate"), "{why}");
+                    member.close(false).await.unwrap();
+                    let new = NodeTls::load(&pki_dir(&config)).unwrap().unwrap();
+                    assert_eq!(new.cert_pem, cert);
+                    assert_ne!(new.key_pem, old.key_pem);
+
+                    let member = restart_member(&config, node, &rt).await;
+                    until("the request to go", || {
+                        requests(&member).is_empty().then_some(())
+                    })
+                    .await;
                     member.close(true).await.unwrap();
                 });
             })

@@ -386,11 +386,12 @@ async fn http01_per_node_issue_install_and_renew() {
         key_pem: node_key,
     };
     let api_cert = orbivisor_peer::tls::ApiCert::new(&tls.cert_pem, &tls.key_pem).unwrap();
-    let agent = ApiCertAgent::spawn_with_acme(
+    let agent = ApiCertAgent::spawn_with(
         rig.env.cluster.clone(),
         tls,
         api_cert.clone(),
         Some(rig.keys.path().to_path_buf()),
+        None,
     );
     let tcp = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = tcp.local_addr().unwrap();

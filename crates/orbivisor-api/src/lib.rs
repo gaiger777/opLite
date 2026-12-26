@@ -31,6 +31,7 @@ mod ceph_agent;
 mod ceph_crush;
 mod ceph_keys;
 mod ceph_pools;
+pub mod cert_keeper;
 pub mod cluster;
 pub mod cluster_upgrades;
 mod console;
