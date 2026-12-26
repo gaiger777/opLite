@@ -267,6 +267,7 @@ OLD_RULES=(
 	'crates/orbivisor-driver/src/ovn/host/tests.rs|opl-ovn-'
 	# 옛 빌드 변수 이름으로 빌드한 값 받기
 	'crates/orbivisor-types/src/version.rs|OPL_(VERSION|APT_URL|TELEMETRY_URL)'
+	'crates/orbivisor-agent/src/lib.rs|OPL_VERSION'
 	'crates/orbivisor-types/src/subscription.rs|OPL_LICENSE_KEYS'
 	'crates/orbivisord/tests/version.rs|OPL_VERSION'
 	'crates/orbivisorctl/tests/version.rs|OPL_VERSION'

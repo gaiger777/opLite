@@ -72,10 +72,12 @@ wipe
 
 shell() {
   shopt -s globstar
-  shellcheck packaging/**/*.sh packaging/deb/postinst packaging/deb/prerm packaging/deb/postrm .github/scripts/*.sh &&
-    for t in name build-deb update-bundle sign-rpm build-repo portal maint setup iso guest-tools restore-image; do
-      bash "packaging/tests/$t-test.sh" || return 1
-    done
+  # SC2015(A && B || C)는 새 shellcheck만 알린다. 시험의 `… || die`는 뜻한 것이다.
+  shellcheck -e SC2015 packaging/**/*.sh packaging/deb/postinst packaging/deb/prerm packaging/deb/postrm .github/scripts/*.sh ||
+    return 1
+  for t in name build-deb update-bundle sign-rpm build-repo portal maint setup iso guest-tools restore-image; do
+    bash "packaging/tests/$t-test.sh" || return 1
+  done
   if has busybox; then
     ORBIVISOR_SH="busybox sh" ORBIVISOR_AWK="busybox awk" bash packaging/tests/setup-test.sh
   fi
