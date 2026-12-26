@@ -661,6 +661,7 @@ orbivisorctl cluster ca rotate --finish                              # 옛 CA를
 - 클러스터 ID(라이선스)는 교체해도 그대로다. 교체 앞의 감사 기록은 교체 때 남긴 노드 키로 확인한다.
   `orbivisorctl audit verify --ca`에는 옛 CA와 새 CA를 이어 붙인 파일을 준다.
 - **앞서 만든 상태 백업에는 옛 키가 평문으로 있다.** 교체한 뒤 새로 백업하고 옛 것은 지운다. 옛 백업으로 되살렸으면 다시 교체한다.
+  노드의 `{data_dir}/cluster/cluster.redb.before-*` 사본(업그레이드·넘겨받기 때 남긴 것)도 같다.
 
 웹에서는 설정 › 잠금·신뢰·감사의 "클러스터 CA" 카드가 상태와 다음에 돌릴 명령을 보인다.
 
