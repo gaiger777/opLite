@@ -1320,11 +1320,11 @@ struct RegistrationState {
     expires_at: u64,
 }
 
-/// 등록 토큰 HMAC 키(클러스터 CA 개인키에서 HKDF, OIDC 상태 쿠키와 다른 info)
+/// 등록 토큰 HMAC 키(클러스터 공용 비밀에서 HKDF, OIDC 상태 쿠키와 다른 info)
 fn registration_key(state: &AppState) -> Result<hmac::Key, ApiError> {
     let info = crate::cluster::cluster_info(state)?;
     let prk = ring::hkdf::Salt::new(ring::hkdf::HKDF_SHA256, &[])
-        .extract(info.spec.ca_key_pem.as_bytes());
+        .extract(crate::cluster::shared_secret(&info)?);
     let okm = prk
         .expand(&[REGISTRATION_KEY_INFO], hmac::HMAC_SHA256)
         .map_err(|_| ApiError::internal("HKDF expand"))?;

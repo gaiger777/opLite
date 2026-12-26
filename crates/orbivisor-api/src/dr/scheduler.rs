@@ -320,7 +320,7 @@ async fn observe(
     let err = |e: ClusterError| e.to_string();
     let mut obs = DrObservation {
         now: now(),
-        source_ca: remote.map(|r| r.spec.ca_fingerprint.clone()),
+        source_ca: remote.map(|r| r.spec.identity().to_string()),
         ..Default::default()
     };
     for t in run
@@ -1083,7 +1083,7 @@ pub(super) async fn settle(cluster: &Cluster, run: &DrRun) {
                 .get_by_name::<RemoteSpec>(&run.spec.plan_spec.source)
                 .ok()
                 .flatten()
-                .map(|r| r.spec.ca_fingerprint);
+                .map(|r| r.spec.identity().to_string());
             let mut all = status.source_fence_pending.clone();
             for st in &run.status.steps {
                 let Some(id) = st.vm_id else { continue };
@@ -1204,8 +1204,8 @@ pub(super) fn path_segment(s: &str) -> String {
 /// 운영 클러스터(원격) 쪽
 pub(super) struct SourceSide {
     client: RemoteClient,
-    /// 이 클러스터의 CA 지문(운영 쪽이 이 클러스터를 등록한 원격 이름을 찾는다)
-    pub(super) local_ca: Option<String>,
+    /// 이 클러스터의 id와 CA 지문(운영 쪽이 이 클러스터를 등록한 원격 이름을 찾는다 — [`Self::is_here`])
+    local_ids: Vec<String>,
     /// 운영 쪽에 등록된 이 클러스터의 원격 이름(처음 물을 때 찾음)
     here: Option<Option<String>>,
     /// 이번 걸음에서 읽은 운영 쪽 백업(이름 → JSON)
@@ -1217,12 +1217,12 @@ impl SourceSide {
         let client = RemoteClient::new(&remote.spec.url, &remote.spec.ca_pem, &remote.spec.token)
             .map_err(|e| tracing::warn!(remote = %remote.name, error = %e, "cannot make the remote client"))
             .ok()?;
-        let local_ca = crate::cluster::cluster_info(state)
-            .ok()
-            .and_then(|i| orbivisor_peer::pki::fingerprint(&i.spec.ca_cert_pem).ok());
+        let local_ids = crate::cluster::cluster_info(state)
+            .and_then(|i| crate::cluster::identities(&i))
+            .unwrap_or_default();
         Some(Self {
             client,
-            local_ca,
+            local_ids,
             here: None,
             backups: BTreeMap::new(),
         })
@@ -1281,6 +1281,17 @@ impl SourceSide {
             .unwrap_or_else(|_| Err((None, String::new(), "timed out".into())))
     }
 
+    /// 운영 쪽 원격 목록의 한 줄이 이 클러스터인지. CA를 교체한 뒤에는 운영 쪽이 옛 지문·새 지문·굳힌 id 가운데 무엇을 적어
+    /// 두었는지 모르므로 어느 것이든 맞으면 된다.
+    pub(super) fn is_here(&self, remote: &Value) -> bool {
+        [&remote["spec"], remote].iter().any(|r| {
+            ["cluster_identity", "ca_fingerprint"]
+                .iter()
+                .filter_map(|f| r[*f].as_str())
+                .any(|have| self.local_ids.iter().any(|id| id == have))
+        })
+    }
+
     /// 운영 쪽에 등록된 이 클러스터의 원격 이름
     async fn here(&mut self) -> Result<Option<String>, RemoteError> {
         if let Some(h) = &self.here {
@@ -1291,12 +1302,7 @@ impl SourceSide {
             .as_array()
             .into_iter()
             .flatten()
-            .find(|r| {
-                self.local_ca.as_deref().is_some_and(|ca| {
-                    r["spec"]["ca_fingerprint"].as_str() == Some(ca)
-                        || r["ca_fingerprint"].as_str() == Some(ca)
-                })
-            })
+            .find(|r| self.is_here(r))
             .and_then(|r| r["name"].as_str())
             .map(str::to_string);
         self.here = Some(found.clone());

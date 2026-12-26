@@ -67,10 +67,10 @@ fn conflict(r: IncomingRefusal) -> ApiError {
 // 통로 표(HMAC)
 // ---------------------------------------------------------------------------------------------------------------
 
-/// 표 서명 키(클러스터 CA 키에서 — 모든 노드가 같다)
+/// 표 서명 키(클러스터 공용 비밀에서 — 모든 노드가 같다)
 pub(crate) fn ticket_key(state: &AppState) -> Result<hmac::Key, ApiError> {
     let info = crate::cluster::cluster_info(state)?;
-    Ok(ticket_key_from(&info.spec.ca_key_pem))
+    Ok(ticket_key_from(crate::cluster::shared_secret(&info)?))
 }
 
 /// [`ticket_key`]와 같되 저장소에서 바로(대상 노드의 통로 받기 — 계획 90-6). 클러스터 정보가 없으면 없음.
@@ -78,11 +78,11 @@ pub(crate) fn ticket_key_of(cluster: &Cluster) -> Option<hmac::Key> {
     let (_, infos) = cluster
         .list::<orbivisor_types::cluster::ClusterSpec>()
         .ok()?;
-    infos.first().map(|i| ticket_key_from(&i.spec.ca_key_pem))
+    infos.first()?.spec.shared_secret().map(ticket_key_from)
 }
 
-fn ticket_key_from(ca_key_pem: &str) -> hmac::Key {
-    let prk = hkdf::Salt::new(hkdf::HKDF_SHA256, &[]).extract(ca_key_pem.as_bytes());
+fn ticket_key_from(secret: &[u8]) -> hmac::Key {
+    let prk = hkdf::Salt::new(hkdf::HKDF_SHA256, &[]).extract(secret);
     let okm = prk
         .expand(&[TICKET_KEY_INFO], hmac::HMAC_SHA256)
         .expect("HKDF-SHA256 expands to one HMAC key");
@@ -186,14 +186,14 @@ fn target_format(
     }
 }
 
-/// 받는 쪽 클러스터가 원본 클러스터를 원격으로 등록했는지(같은 CA 지문 — 같은 저장소 모드의 조건, 설계 §13)
+/// 받는 쪽 클러스터가 원본 클러스터를 원격으로 등록했는지(같은 클러스터 id — 같은 저장소 모드의 조건, 설계 §13)
 fn origin_registered(cluster: &Cluster, ca_fingerprint: &str) -> Result<bool, ApiError> {
     let want = ca_fingerprint.trim().to_ascii_lowercase();
     Ok(cluster
         .list::<RemoteSpec>()?
         .1
         .iter()
-        .any(|r| r.spec.ca_fingerprint.to_ascii_lowercase() == want))
+        .any(|r| r.spec.identity().eq_ignore_ascii_case(&want)))
 }
 
 /// 만들기 검사(`prepare_with`)의 오류를 예약의 오류 코드로 바꾼다(설계 §11 — `mac_conflict`·`ip_conflict`·
@@ -1307,7 +1307,7 @@ mod tests {
 
     #[test]
     fn tickets_round_trip_and_reject_other_vms_channels_and_expiry() {
-        let key = ticket_key_from("ca key");
+        let key = ticket_key_from(b"ca key");
         let (vm, task, id) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
         let t = sign_ticket(&key, vm, task, id, channels_for(true), 1000);
         assert_eq!(check_ticket(&key, &t, vm, task, "migration", 999), Some(id));
@@ -1320,7 +1320,7 @@ mod tests {
         assert_eq!(check_ticket(&key, &t, Uuid::now_v7(), task, "nbd", 1), None);
         assert_eq!(check_ticket(&key, &t, vm, Uuid::now_v7(), "nbd", 1), None);
         assert_eq!(
-            check_ticket(&ticket_key_from("other"), &t, vm, task, "nbd", 1),
+            check_ticket(&ticket_key_from(b"other"), &t, vm, task, "nbd", 1),
             None
         );
         // 채널 접두를 바꾸면 서명이 틀린다

@@ -123,6 +123,24 @@ pub(crate) fn cluster_info(state: &AppState) -> Result<ClusterInfo, ApiError> {
         })
 }
 
+/// 노드들이 함께 쓰는 HMAC 재료([`ClusterSpec::shared_secret`]). 없으면 500 — 빈 비밀로 서명하지 않는다.
+pub(crate) fn shared_secret(info: &ClusterInfo) -> Result<&[u8], ApiError> {
+    info.spec
+        .shared_secret()
+        .ok_or_else(|| ApiError::internal("the cluster has no shared secret"))
+}
+
+/// 이 클러스터를 가리키는 값들: 굳힌 id와 지금 CA의 지문(교체 전에는 같다)
+pub(crate) fn identities(info: &ClusterInfo) -> Result<Vec<String>, ApiError> {
+    let mut ids =
+        vec![orbivisor_peer::pki::cluster_identity(&info.spec).map_err(ApiError::internal)?];
+    let ca = ca_fingerprint(info)?;
+    if ids[0] != ca {
+        ids.push(ca);
+    }
+    Ok(ids)
+}
+
 fn ca_fingerprint(info: &ClusterInfo) -> Result<String, ApiError> {
     fingerprint(&info.spec.ca_cert_pem).map_err(ApiError::internal)
 }

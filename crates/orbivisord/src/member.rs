@@ -591,7 +591,8 @@ impl Member {
             }
         };
         // 이 클러스터가 만든 VXLAN 장치의 표시. 남의 관리 이름 브리지는 브리지 목록에서 뺀다.
-        let host = cluster_tag(&tls.ca_pem).and_then(|tag| {
+        let info = cluster.list::<ClusterSpec>()?.1.into_iter().next();
+        let host = cluster_tag(info.as_ref().map(|i| &i.spec), &tls.ca_pem).and_then(|tag| {
             let host = Host::from_config(config, &tag)?;
             Ok((host, tag))
         });
@@ -1046,6 +1047,10 @@ impl Member {
             state.secure_cookies = true;
             state.trusted_proxies = config.api.trusted_proxies.clone();
             state.audit = audit;
+            state.node_signer =
+                orbivisor_types::audit_sign::LineSigner::new(&tls.key_pem, &tls.cert_pem)
+                    .ok()
+                    .map(Arc::new);
             state.metrics = Some(metrics_source);
             state.open_usage = Some(meter_collector.clone());
             state.flows = Some(flow_node.clone());

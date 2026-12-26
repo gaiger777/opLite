@@ -44,7 +44,7 @@ impl Adapter for RemoteAdapter {
     }
 
     fn to_manifest(&self, spec: &Value, _world: &World) -> Value {
-        without(spec, &["ca_pem"])
+        without(spec, &["ca_pem", "cluster_identity"])
     }
 
     fn to_store(
@@ -55,7 +55,7 @@ impl Adapter for RemoteAdapter {
         _state: Option<ManifestState>,
         _world: &World,
     ) -> Result<Value, String> {
-        let mut out = without(spec, &["ca_pem"]);
+        let mut out = without(spec, &["ca_pem", "cluster_identity"]);
         secret::refs_to_keep(&mut out, SECRETS);
         if let Some(m) = out.as_object_mut() {
             m.insert("ca_pem".into(), json!(""));
@@ -82,6 +82,9 @@ impl Adapter for RemoteAdapter {
         secret::restore_kept_if(desired, live, SECRETS, same);
         if same && let (Some(m), Some(pem)) = (desired.as_object_mut(), live.get("ca_pem")) {
             m.insert("ca_pem".into(), pem.clone());
+            if let Some(id) = live.get("cluster_identity") {
+                m.insert("cluster_identity".into(), id.clone());
+            }
         }
     }
 

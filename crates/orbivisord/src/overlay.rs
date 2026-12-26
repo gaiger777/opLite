@@ -18,6 +18,8 @@ use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
+use orbivisor_types::cluster::ClusterSpec;
+
 use crate::bootstrap;
 use crate::config::Config;
 use crate::host::Host;
@@ -26,20 +28,13 @@ use crate::host::Host;
 const OVERLAY_REFRESH: Duration = Duration::from_secs(60);
 /// Network·Node가 바뀌면 이만큼 모아 한 번에 맞춘다.
 const DEBOUNCE: Duration = Duration::from_secs(1);
-/// 클러스터 태그의 길이(16진수 글자 수)
-const TAG_LEN: usize = 12;
-
-/// 이 클러스터가 만든 장치의 표시(`alias opl:<태그>`). 클러스터 CA 인증서 지문(16진수)의 앞 12자다.
-pub fn cluster_tag(ca_pem: &str) -> anyhow::Result<String> {
-    let fingerprint = orbivisor_peer::pki::fingerprint(ca_pem)?;
-    // `sha256:` 머리를 떼고 16진수 글자만 쓴다.
-    let hex = fingerprint.rsplit(':').next().unwrap_or_default();
-    Ok(hex
-        .chars()
-        .filter(char::is_ascii_hexdigit)
-        .map(|c| c.to_ascii_lowercase())
-        .take(TAG_LEN)
-        .collect())
+/// 이 클러스터가 만든 장치의 표시(`alias opl:<태그>`): 클러스터 정보의 태그. 클러스터 정보를 아직 받지 못했으면(막 합류한
+/// 노드) 믿는 CA 지문의 앞 12자다.
+pub fn cluster_tag(info: Option<&ClusterSpec>, ca_pem: &str) -> anyhow::Result<String> {
+    Ok(match info {
+        Some(info) => orbivisor_peer::pki::cluster_tag(info)?,
+        None => orbivisor_peer::pki::ca_tag(ca_pem)?,
+    })
 }
 
 /// 이 노드(`me`)에 있어야 할 VXLAN 네트워크. 내 Node가 없거나, 내가 위트니스거나, 내 underlay가
@@ -346,7 +341,7 @@ mod tests {
     #[test]
     fn the_cluster_tag_is_the_start_of_the_ca_fingerprint() {
         let ca = ClusterCa::generate("c").unwrap();
-        let tag = cluster_tag(&ca.cert_pem).unwrap();
+        let tag = cluster_tag(None, &ca.cert_pem).unwrap();
         let fingerprint = orbivisor_peer::pki::fingerprint(&ca.cert_pem).unwrap();
         assert_eq!(tag.len(), 12);
         assert!(
@@ -357,7 +352,17 @@ mod tests {
         assert_eq!(format!("sha256:{tag}"), fingerprint[..19]);
         assert_ne!(
             tag,
-            cluster_tag(&ClusterCa::generate("c").unwrap().cert_pem).unwrap()
+            cluster_tag(None, &ClusterCa::generate("c").unwrap().cert_pem).unwrap()
+        );
+        // CA를 교체해 태그를 굳힌 클러스터는 새 CA가 아니라 굳힌 태그를 쓴다.
+        let spec = ClusterSpec {
+            ca_cert_pem: ca.cert_pem.clone(),
+            tag: Some("0123456789ab".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            cluster_tag(Some(&spec), &ca.cert_pem).unwrap(),
+            "0123456789ab"
         );
     }
 

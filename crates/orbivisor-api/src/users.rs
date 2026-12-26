@@ -550,6 +550,10 @@ pub struct WhoAmI {
     pub user: Uuid,
     pub name: String,
     pub role: Role,
+    /// 이 클러스터의 ID(16진수). 원격으로 등록하는 쪽이 읽는다 — CA를 교체한 클러스터는 CA 지문과 다르다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub cluster_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub node: Option<ServingNode>,
@@ -662,6 +666,7 @@ pub async fn whoami(State(state): State<Arc<AppState>>, principal: Principal) ->
         .map(|s| s.spec.sessions().idle_minutes)
         .filter(|m| *m != 0 && principal.token.is_none());
     Json(WhoAmI {
+        cluster_id: crate::remote_tokens::local_cluster_id(&state),
         user: principal.user,
         name: principal.name,
         role: principal.role,

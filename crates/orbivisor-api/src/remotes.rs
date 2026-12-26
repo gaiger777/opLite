@@ -71,6 +71,10 @@ pub struct RemoteView {
     pub revision: u64,
     pub url: String,
     pub ca_fingerprint: String,
+    /// 원격 클러스터의 id. CA를 교체한 클러스터만 지문과 다르고, 같으면 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub cluster_identity: Option<String>,
     /// 저장한 API 토큰의 id
     #[schema(required = true)]
     pub token_id: Option<Uuid>,
@@ -86,6 +90,7 @@ impl From<Remote> for RemoteView {
             token_id: token_id(&r.spec.token),
             url: r.spec.url,
             ca_fingerprint: r.spec.ca_fingerprint,
+            cluster_identity: r.spec.cluster_identity,
             status: r.status,
         }
     }
@@ -99,13 +104,21 @@ pub(crate) fn remote_unreachable(e: impl std::fmt::Display) -> ApiError {
 /// CA를 받아(실패 502 `remote_unreachable`) 지문을 비교하고(다르면 400 `remote_fingerprint_mismatch`),
 /// 이 클러스터 자신이 아닌지 보고(400 `remote_is_local`), `spec.ca_pem`에 둔다. 그 CA로 토큰을 써
 /// `GET /auth/whoami`를 읽는다(401이면 400 `remote_unauthorized`, 그 밖의 실패는 502).
-async fn verify(state: &AppState, spec: &mut RemoteSpec) -> Result<(), ApiError> {
-    tokio::time::timeout(VERIFY_TIMEOUT, verify_now(state, spec))
+async fn verify(
+    state: &AppState,
+    spec: &mut RemoteSpec,
+    this: Option<Uuid>,
+) -> Result<(), ApiError> {
+    tokio::time::timeout(VERIFY_TIMEOUT, verify_now(state, spec, this))
         .await
         .unwrap_or_else(|_| Err(remote_unreachable("timed out checking the remote cluster")))
 }
 
-async fn verify_now(state: &AppState, spec: &mut RemoteSpec) -> Result<(), ApiError> {
+async fn verify_now(
+    state: &AppState,
+    spec: &mut RemoteSpec,
+    this: Option<Uuid>,
+) -> Result<(), ApiError> {
     if spec.ca_pem.is_empty() {
         let pem = fetch_ca(&spec.url).await.map_err(remote_unreachable)?;
         let actual = orbivisor_peer::pki::fingerprint(&pem).map_err(remote_unreachable)?;
@@ -134,7 +147,7 @@ async fn verify_now(state: &AppState, spec: &mut RemoteSpec) -> Result<(), ApiEr
     let client =
         RemoteClient::new(&spec.url, &spec.ca_pem, &spec.token).map_err(remote_unreachable)?;
     match client.get_json::<serde_json::Value>("/auth/whoami").await {
-        Ok(_) => Ok(()),
+        Ok(me) => set_identity(state, spec, me["cluster_id"].as_str(), this),
         Err(RemoteError::Status(401, message)) => Err(ApiError::new(
             StatusCode::BAD_REQUEST,
             "remote_unauthorized",
@@ -142,6 +155,50 @@ async fn verify_now(state: &AppState, spec: &mut RemoteSpec) -> Result<(), ApiEr
         )),
         Err(e) => Err(remote_unreachable(e)),
     }
+}
+
+/// 원격이 알려 준 클러스터 id(`whoami`의 `cluster_id`)를 `spec.cluster_identity`에 둔다. 지문과 같거나 원격이 알려 주지 않으면
+/// (옛 판) 비운다. id는 백업의 출처를 가르는 값이라, 이 클러스터나 이미 등록한 다른 원격의 것을 대는 원격은 거절한다.
+fn set_identity(
+    state: &AppState,
+    spec: &mut RemoteSpec,
+    told: Option<&str>,
+    this: Option<Uuid>,
+) -> Result<(), ApiError> {
+    let told = match told {
+        Some(id) => Some(
+            orbivisor_types::remote::normalize_ca_fingerprint(&format!("sha256:{id}"))
+                .ok_or_else(|| remote_unreachable("the remote sent a malformed cluster ID"))?,
+        ),
+        None => None,
+    };
+    spec.cluster_identity = told.filter(|id| *id != spec.ca_fingerprint);
+    let Some(id) = &spec.cluster_identity else {
+        return Ok(());
+    };
+    crate::cluster::require_feature(&state.cluster, orbivisor_types::node::CA_LOCK)?;
+    if crate::cluster::identities(&crate::cluster::cluster_info(state)?)?.contains(id) {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "remote_is_local",
+            "the remote says it is this cluster",
+        ));
+    }
+    let taken = state.cluster.list::<RemoteSpec>()?.1.into_iter().find(|r| {
+        Some(r.id) != this
+            && r.spec.ca_fingerprint != spec.ca_fingerprint
+            && r.spec.identity() == id
+    });
+    if let Some(other) = taken {
+        return Err(ApiError::conflict(
+            "remote_identity_taken",
+            format!(
+                "the remote reports the cluster ID of remote {:?}; one of them is not what it says",
+                other.name
+            ),
+        ));
+    }
+    Ok(())
 }
 
 /// 요청을 저장할 spec으로. `stored`는 바꿀 때의 지금 값이다(빠진 토큰을 채운다). 연결 대상(`url`·
@@ -169,6 +226,7 @@ fn spec_of(req: &RemoteRequest, stored: Option<&RemoteSpec>) -> Result<RemoteSpe
         ca_fingerprint,
         token,
         ca_pem: same.map(|old| old.ca_pem.clone()).unwrap_or_default(),
+        cluster_identity: same.and_then(|old| old.cluster_identity.clone()),
     };
     spec.normalize().map_err(bad)?;
     Ok(spec)
@@ -214,7 +272,7 @@ pub async fn create_remote(
     // 옛 노드는 새 종류를 풀지 못한다.
     crate::cluster::require_current(&state.cluster)?;
     check_remote_limit(&state.cluster)?;
-    verify(&state, &mut spec).await?;
+    verify(&state, &mut spec, None).await?;
     let mut remote: Remote = Resource::new(name, spec);
     remote.revision = state.cluster.create(&remote).await?;
     let remote = refresh(&state, remote).await;
@@ -289,7 +347,7 @@ pub async fn update_remote(
                     return Ok(Json(remote.into()));
                 }
                 crate::cluster::require_current(&state.cluster)?;
-                verify(&state, &mut spec).await?;
+                verify(&state, &mut spec, Some(remote.id)).await?;
                 spec
             }
         };
@@ -533,6 +591,7 @@ mod tests {
             ca_fingerprint: fp.clone(),
             token: "opl_0192f0c15d2e70008000000000000000_secret".into(),
             ca_pem: "pem".into(),
+            cluster_identity: None,
         };
         let req = |url: &str, ca: &str, token: Option<&str>| RemoteRequest {
             name: None,
@@ -614,6 +673,7 @@ mod tests {
                 ca_fingerprint: format!("sha256:{}", "ab".repeat(32)),
                 token: "opl_0192f0c15d2e70008000000000000000_secret".into(),
                 ca_pem: "pem".into(),
+                cluster_identity: None,
             },
         );
         remote.revision = cluster.create(&remote).await.unwrap();

@@ -149,10 +149,10 @@ fn oidc_realm(state: &AppState, name: &str) -> Result<(RealmKey, OidcRealm, Role
     }
 }
 
-/// 상태 쿠키의 HMAC 키(클러스터 CA 개인키에서)
+/// 상태 쿠키의 HMAC 키(클러스터 공용 비밀에서)
 fn state_key(state: &AppState) -> Result<ring::hmac::Key, Failed> {
     let info = crate::cluster::cluster_info(state)?;
-    Ok(oidc::state_key(&info.spec.ca_key_pem))
+    Ok(oidc::state_key(crate::cluster::shared_secret(&info)?))
 }
 
 /// 영역의 IdP로 로그인을 시작한다. 로그인 상태(state·nonce·PKCE 검증자)를 서명한 쿠키

@@ -254,7 +254,7 @@ pub(crate) fn base_incoming_request(
     let cluster = &state.cluster;
     let info = crate::cluster::cluster_info(state)?;
     let ca_fingerprint =
-        orbivisor_peer::pki::fingerprint(&info.spec.ca_cert_pem).map_err(ApiError::internal)?;
+        orbivisor_peer::pki::cluster_identity(&info.spec).map_err(ApiError::internal)?;
     let (_, volumes) = cluster.list::<VolumeSpec>()?;
     let (_, pools) = cluster.list::<StoragePoolSpec>()?;
     let (_, nodes) = cluster.list::<NodeSpec>()?;

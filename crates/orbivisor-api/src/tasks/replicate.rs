@@ -732,7 +732,7 @@ async fn file_sha256(path: &std::path::Path) -> Result<String, String> {
     }
 }
 
-/// 원격 사본의 출처: 이 클러스터 이름과 CA 지문, 원본 id, 원본 작업 이름(작업이 아직 있으면)
+/// 원격 사본의 출처: 이 클러스터 이름과 id, 원본 id, 원본 작업 이름(작업이 아직 있으면)
 fn origin(ctx: &Ctx, backup: &Backup) -> Result<BackupOrigin, String> {
     let info = ctx
         .cluster
@@ -743,7 +743,7 @@ fn origin(ctx: &Ctx, backup: &Backup) -> Result<BackupOrigin, String> {
         .next()
         .ok_or("the cluster has not been initialized")?;
     let ca_fingerprint =
-        orbivisor_peer::pki::fingerprint(&info.spec.ca_cert_pem).map_err(|e| e.to_string())?;
+        orbivisor_peer::pki::cluster_identity(&info.spec).map_err(|e| e.to_string())?;
     let job = match backup.spec.job {
         Some(job) => ctx
             .cluster

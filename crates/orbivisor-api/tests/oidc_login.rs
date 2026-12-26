@@ -452,7 +452,7 @@ async fn the_state_cookie_must_be_present_signed_fresh_and_match() {
             redirect_uri: format!("{}{CALLBACK}", env.base),
             created,
         };
-        format!("orbivisor_oidc={}", state.seal(&state_key(key)))
+        format!("orbivisor_oidc={}", state.seal(&state_key(key.as_bytes())))
     };
     assert_failed(
         &open(&callback, Some(&forged("other", unix_now()))).await,

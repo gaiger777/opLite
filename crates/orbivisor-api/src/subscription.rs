@@ -64,7 +64,7 @@ pub(crate) fn context(cluster: &Cluster) -> Result<LicenseContext, ClusterError>
         .list::<ClusterSpec>()?
         .1
         .first()
-        .and_then(|c| orbivisor_peer::pki::fingerprint(&c.spec.ca_cert_pem).ok())
+        .and_then(|c| orbivisor_peer::pki::cluster_identity(&c.spec).ok())
         .and_then(|f| subscription::normalize_cluster_id(&f))
         .unwrap_or_default();
     Ok(LicenseContext { nodes, cluster_id })
@@ -378,13 +378,21 @@ pub(crate) fn check_join(
     ))
 }
 
-/// 공급자에게 보내는 사용 보고서. `payload`는 보고 JSON의 base64, `signature`는 그 바이트에 대한 클러스터 CA 키의
-/// ECDSA P-256 SHA-256 서명(DER)의 base64, `certificate`는 클러스터 CA 인증서(PEM)다.
+/// 공급자에게 보내는 사용 보고서. `payload`는 보고 JSON의 base64다.
+///
+/// 형식 1(`payload.schema` 1, CA 키를 잠그지 않은 클러스터): `signature`는 그 바이트에 대한 클러스터 CA 키의 ECDSA P-256 SHA-256
+/// 서명(DER)의 base64, `certificate`는 클러스터 CA 인증서(PEM)다.
+///
+/// 형식 2(계획 171): 만든 노드의 키로 `orbivisor-usage-report-v2\n` ‖ payload 바이트에 서명한다(r‖s의 base64url). `certificate`는 그
+/// 노드의 인증서, `ca_certificate`는 그것을 낸 클러스터 CA다. 클러스터 id는 payload의 `cluster_id`에만 있다(CA 지문과 다를 수 있다).
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct UsageReport {
     pub payload: String,
     pub signature: String,
     pub certificate: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub ca_certificate: Option<String>,
 }
 
 /// 사용 보고서의 내용
@@ -423,8 +431,9 @@ pub async fn license_report(
     state.authorize(&principal, Action::Write, SettingsSpec::KIND)?;
     let info = crate::cluster::cluster_info(&state)?;
     let status = status(&state.cluster)?;
+    let locked = info.spec.ca_key_pem.is_empty();
     let payload = UsageReportPayload {
-        schema: 1,
+        schema: if locked { 2 } else { 1 },
         cluster_id: status.cluster_id.clone(),
         cluster: info.name.clone(),
         generated_at: now(),
@@ -447,11 +456,24 @@ pub async fn license_report(
         nodes: status.nodes,
     };
     let bytes = serde_json::to_vec(&payload).map_err(ApiError::internal)?;
+    if locked {
+        let signer = state
+            .node_signer
+            .as_ref()
+            .ok_or_else(|| ApiError::internal("this node cannot sign with its key"))?;
+        return Ok(Json(UsageReport {
+            payload: STANDARD.encode(&bytes),
+            signature: signer.sign_report(&bytes).map_err(ApiError::internal)?,
+            certificate: signer.cert_pem().to_string(),
+            ca_certificate: Some(info.spec.ca_cert_pem),
+        }));
+    }
     let signature = sign_with_ca(&info.spec.ca_key_pem, &bytes)?;
     Ok(Json(UsageReport {
         payload: STANDARD.encode(&bytes),
         signature: STANDARD.encode(signature),
         certificate: info.spec.ca_cert_pem.clone(),
+        ca_certificate: None,
     }))
 }
 

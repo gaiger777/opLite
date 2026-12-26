@@ -37,7 +37,7 @@ fn get_store(ctx: &Ctx, id: Uuid) -> Result<BackupStore, String> {
         .ok_or_else(|| "backup store was deleted".into())
 }
 
-/// 이 클러스터의 이름과 CA 지문(`owner.json`)
+/// 이 클러스터의 이름과 id(`owner.json`)
 fn this_cluster(ctx: &Ctx) -> Result<(String, String), String> {
     stores::this_cluster(&ctx.cluster)
 }

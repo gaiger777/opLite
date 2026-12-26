@@ -459,6 +459,7 @@ async fn confidential_vm_is_never_migrated_live() {
             ca_fingerprint: format!("sha256:{}", "0".repeat(64)),
             token: "opl_x".into(),
             ca_pem: String::new(),
+            cluster_identity: None,
         },
     );
     rig.env.cluster.create(&remote).await.unwrap();

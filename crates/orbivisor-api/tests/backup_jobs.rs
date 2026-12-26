@@ -352,6 +352,7 @@ async fn remote(env: &Env, name: &str) {
             ca_fingerprint: format!("sha256:{}", "0".repeat(64)),
             token: "opl_secret".into(),
             ca_pem: String::new(),
+            cluster_identity: None,
         },
     );
     env.cluster.create(&remote).await.unwrap();

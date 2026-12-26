@@ -5555,6 +5555,7 @@ async fn remote_tokens_and_reuse_raise_alerts() {
                     ca_fingerprint: format!("sha256:{}", "a".repeat(64)),
                     token: "opl_0192f0c15d2e70008000000000000000_x".into(),
                     ca_pem: String::new(),
+                    cluster_identity: None,
                 },
             );
             cluster.create(&r).await.unwrap();

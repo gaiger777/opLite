@@ -132,8 +132,10 @@ pub async fn remote_token(
     let local = crate::cluster::cluster_info(&state)?;
     let local_fp =
         orbivisor_peer::pki::fingerprint(&local.spec.ca_cert_pem).map_err(ApiError::internal)?;
-    let cluster_id = orbivisor_types::subscription::normalize_cluster_id(&local_fp)
-        .ok_or_else(|| ApiError::internal("the cluster CA fingerprint is not a cluster ID"))?;
+    let identity =
+        orbivisor_peer::pki::cluster_identity(&local.spec).map_err(ApiError::internal)?;
+    let cluster_id = orbivisor_types::subscription::normalize_cluster_id(&identity)
+        .ok_or_else(|| ApiError::internal("the cluster identity is not a cluster ID"))?;
     let name = token_name(&local.name);
     // 감사: 누가 어느 원격에서 어느 사용자로 — 암호·토큰은 넣지 않는다.
     audit.detail(format!("token for remote {url} as user {username}"));

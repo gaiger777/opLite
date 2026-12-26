@@ -718,10 +718,10 @@ pub fn code_challenge(verifier: &str) -> String {
     URL_SAFE_NO_PAD.encode(digest::digest(&digest::SHA256, verifier.as_bytes()))
 }
 
-/// 상태 쿠키의 HMAC 키. 클러스터 CA 개인키(PEM)에서 HKDF-SHA256(salt 없음, 정보 `opl-oidc-state`)으로
+/// 상태 쿠키의 HMAC 키. 클러스터 공용 비밀(`ClusterSpec::shared_secret`)에서 HKDF-SHA256(salt 없음, 정보 `opl-oidc-state`)으로
 /// 만든 32바이트라 모든 노드가 같은 키를 얻는다.
-pub fn state_key(ca_key_pem: &str) -> hmac::Key {
-    let prk = hkdf::Salt::new(hkdf::HKDF_SHA256, &[]).extract(ca_key_pem.as_bytes());
+pub fn state_key(secret: &[u8]) -> hmac::Key {
+    let prk = hkdf::Salt::new(hkdf::HKDF_SHA256, &[]).extract(secret);
     let okm = prk
         .expand(&[STATE_KEY_INFO], hmac::HMAC_SHA256)
         .expect("32 bytes is a valid HKDF length");
@@ -1190,7 +1190,7 @@ mod tests {
 
     #[test]
     fn state_cookies_are_signed_and_expire() {
-        let key = state_key("-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n");
+        let key = state_key(b"-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n");
         let state = LoginState::new(
             "okta",
             "https://opl.example.com/api/v1/auth/oidc/callback",
@@ -1223,7 +1223,7 @@ mod tests {
             fail("the state does not match the login state cookie")
         );
         // 다른 클러스터의 키
-        let other = state_key("other");
+        let other = state_key(b"other");
         assert_eq!(
             open(&cookie, &other, &state.state, NOW),
             fail("the login state cookie signature is not valid")
@@ -1254,7 +1254,7 @@ mod tests {
             );
         }
         // 같은 CA 키에서는 같은 쿠키 키(다른 노드도 확인할 수 있다)
-        let again = state_key("-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n");
+        let again = state_key(b"-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n");
         assert!(LoginState::open(&cookie, &again, &state.state, NOW).is_ok());
         // 로그에 검증자·state를 내지 않는다.
         let shown = format!("{state:?}");

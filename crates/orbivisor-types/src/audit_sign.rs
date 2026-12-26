@@ -39,8 +39,11 @@ pub enum SignError {
     Sign,
 }
 
-fn message(body: &[u8]) -> Vec<u8> {
-    [DOMAIN, body].concat()
+/// 사용량 보고서 서명의 앞말(형식 2 — 계획 171)
+const REPORT_DOMAIN: &[u8] = b"orbivisor-usage-report-v2\n";
+
+fn message(domain: &[u8], body: &[u8]) -> Vec<u8> {
+    [domain, body].concat()
 }
 
 /// PEM 하나의 DER. 뒤에 다른 것이 있거나 이름표가 다르면 오류
@@ -78,9 +81,18 @@ impl LineSigner {
     }
 
     pub fn sign(&self, body: &[u8]) -> Result<String, SignError> {
+        self.sign_as(DOMAIN, body)
+    }
+
+    /// 사용량 보고서(형식 2)의 서명. 감사 줄의 서명으로 쓸 수 없게 앞말이 다르다.
+    pub fn sign_report(&self, body: &[u8]) -> Result<String, SignError> {
+        self.sign_as(REPORT_DOMAIN, body)
+    }
+
+    fn sign_as(&self, domain: &[u8], body: &[u8]) -> Result<String, SignError> {
         let sig = self
             .key
-            .sign(&self.rng, &message(body))
+            .sign(&self.rng, &message(domain, body))
             .map_err(|_| SignError::Sign)?;
         Ok(BASE64URL_NOPAD.encode(sig.as_ref()))
     }
@@ -134,9 +146,18 @@ impl KeyCert {
 
     /// `sig`가 이 키로 `body`에 한 서명인지
     pub fn verify(&self, body: &[u8], sig: &str) -> bool {
+        self.verify_as(DOMAIN, body, sig)
+    }
+
+    /// `sig`가 이 키로 사용량 보고서 `body`에 한 서명인지
+    pub fn verify_report(&self, body: &[u8], sig: &str) -> bool {
+        self.verify_as(REPORT_DOMAIN, body, sig)
+    }
+
+    fn verify_as(&self, domain: &[u8], body: &[u8], sig: &str) -> bool {
         BASE64URL_NOPAD.decode(sig.as_bytes()).is_ok_and(|sig| {
             UnparsedPublicKey::new(&ECDSA_P256_SHA256_FIXED, &self.public_key)
-                .verify(&message(body), &sig)
+                .verify(&message(domain, body), &sig)
                 .is_ok()
         })
     }

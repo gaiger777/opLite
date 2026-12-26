@@ -87,6 +87,7 @@ async fn remote(env: &Env, name: &str, ca: &str) -> Uuid {
             ca_fingerprint: ca.into(),
             token: "opl_x".into(),
             ca_pem: String::new(),
+            cluster_identity: None,
         },
     );
     env.cluster.create(&r).await.unwrap();

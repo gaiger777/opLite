@@ -697,6 +697,27 @@ mod tests {
         assert_ne!(a, b);
     }
 
+    /// 굳힌 id와 태그가 있으면 CA를 바꿔도 그대로고, 없으면 지금 CA에서 나온다.
+    #[test]
+    fn identity_and_tag_survive_a_new_ca() {
+        let old = ClusterCa::generate("c").unwrap();
+        let mut spec = ClusterSpec {
+            ca_cert_pem: old.cert_pem.clone(),
+            ..Default::default()
+        };
+        let (id, tag) = (
+            cluster_identity(&spec).unwrap(),
+            cluster_tag(&spec).unwrap(),
+        );
+        assert_eq!(id, fingerprint(&old.cert_pem).unwrap());
+        assert_eq!(id[7..19], tag);
+        spec.identity = Some(id.clone());
+        spec.tag = Some(tag.clone());
+        spec.ca_cert_pem = ClusterCa::generate("c").unwrap().cert_pem;
+        assert_eq!(cluster_identity(&spec).unwrap(), id);
+        assert_eq!(cluster_tag(&spec).unwrap(), tag);
+    }
+
     #[test]
     fn fingerprint_is_sha256_of_the_der() {
         let ca = ClusterCa::generate("prod").unwrap();

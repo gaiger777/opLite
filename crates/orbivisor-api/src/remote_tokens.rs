@@ -155,10 +155,10 @@ pub(crate) async fn tick(state: &AppState, keeper: &mut TokenKeeper, remotes: &[
     }
 }
 
-/// 이 클러스터의 ID(CA 지문 16진수) — 교체 묶기
-fn local_cluster_id(state: &AppState) -> Option<String> {
+/// 이 클러스터의 ID(16진수) — 교체 묶기
+pub(crate) fn local_cluster_id(state: &AppState) -> Option<String> {
     let info = crate::cluster::cluster_info(state).ok()?;
-    let fp = orbivisor_peer::pki::fingerprint(&info.spec.ca_cert_pem).ok()?;
+    let fp = orbivisor_peer::pki::cluster_identity(&info.spec).ok()?;
     orbivisor_types::subscription::normalize_cluster_id(&fp)
 }
 

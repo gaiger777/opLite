@@ -98,13 +98,13 @@ fn check_plan(
         remotes
             .iter()
             .find(|r| r.name == name)
-            .map(|r| r.spec.ca_fingerprint.clone())
+            .map(|r| r.spec.identity().to_string())
     };
     for other in c.list::<RecoveryPlanSpec>()?.1 {
         // 같은 이름(만들기)은 이름 겹침 409 `name_taken`으로 따로 거절된다.
         if Some(other.id) == this
             || other.name == name
-            || ca_of(&other.spec.source).as_deref() != Some(remote.spec.ca_fingerprint.as_str())
+            || ca_of(&other.spec.source).as_deref() != Some(remote.spec.identity())
         {
             continue;
         }
@@ -917,7 +917,7 @@ pub async fn test_plan(
             return Err(e);
         }
     }
-    let ca = source.spec.ca_fingerprint.clone();
+    let ca = source.spec.identity().to_string();
     check_points(
         &state,
         &plan,
@@ -1067,12 +1067,11 @@ async fn planned_preflight(
     }
     match side.get("/remotes").await {
         Ok(list) => {
-            let here = list["items"].as_array().into_iter().flatten().any(|r| {
-                side.local_ca.as_deref().is_some_and(|ca| {
-                    r["spec"]["ca_fingerprint"].as_str() == Some(ca)
-                        || r["ca_fingerprint"].as_str() == Some(ca)
-                })
-            });
+            let here = list["items"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|r| side.is_here(r));
             if !here {
                 out.push(problem(
                     "no_remote_here",
@@ -1140,7 +1139,7 @@ async fn planned_preflight(
                 ),
             ));
         }
-        let copy_pool = dr::recovery_point(&v.vm, &local, &remote.spec.ca_fingerprint)
+        let copy_pool = dr::recovery_point(&v.vm, &local, remote.spec.identity())
             .is_some_and(|b| b.spec.store.is_none());
         receive &= copy_pool || backup_pools;
     }
@@ -1334,7 +1333,7 @@ pub async fn failover_plan(
             check_points(
                 &state,
                 &plan,
-                &source.spec.ca_fingerprint,
+                source.spec.identity(),
                 req.point_in_time,
                 req.allow_missing,
                 &req.skip_vms,
@@ -1632,7 +1631,7 @@ pub async fn fence_source(
         let vm = f.vm.as_str();
         if f.ca_fingerprint
             .as_deref()
-            .is_some_and(|ca| ca != source.spec.ca_fingerprint)
+            .is_some_and(|ca| ca != source.spec.identity())
         {
             results.push(fenced(
                 vm,

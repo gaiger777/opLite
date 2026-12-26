@@ -1327,6 +1327,7 @@ mod tests {
                 ca_fingerprint: format!("sha256:{}", "ab".repeat(32)),
                 token: "opl_0192f0c15d2e70008000000000000000_secret".into(),
                 ca_pem: "pem".into(),
+                cluster_identity: None,
             },
         )
     }

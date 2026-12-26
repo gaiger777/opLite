@@ -27,6 +27,11 @@ pub struct RemoteSpec {
     /// 등록하거나 바꿀 때 서버가 받아 `ca_fingerprint`와 맞는지 확인한 원격 클러스터 CA 인증서(PEM, 정확히
     /// 하나). 노드는 연결할 때 CA를 다시 받지 않고 이것만 믿는다.
     pub ca_pem: String,
+    /// 원격 클러스터의 id(원격이 알려 준 값). CA를 교체한 클러스터는 id가 지금 CA의 지문과 다르며, 백업·복구 지점의 출처는
+    /// id로 적힌다. 지문과 같으면 쓰지 않는다. 기능 `ca-lock`을 모든 노드가 알릴 때만 저장한다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub cluster_identity: Option<String>,
 }
 
 impl ResourceSpec for RemoteSpec {
@@ -40,6 +45,7 @@ impl std::fmt::Debug for RemoteSpec {
         f.debug_struct("RemoteSpec")
             .field("url", &self.url)
             .field("ca_fingerprint", &self.ca_fingerprint)
+            .field("cluster_identity", &self.cluster_identity)
             .field("token", &"***")
             .finish_non_exhaustive()
     }
@@ -103,6 +109,13 @@ pub struct VmCounts {
 }
 
 impl RemoteSpec {
+    /// 원격 클러스터의 id(백업의 `origin.ca_fingerprint`와 견줄 값). TLS로 고정하는 [`Self::ca_fingerprint`]와 다를 수 있다.
+    pub fn identity(&self) -> &str {
+        self.cluster_identity
+            .as_deref()
+            .unwrap_or(&self.ca_fingerprint)
+    }
+
     /// 검증하고 저장할 모양으로 바꾼다: url의 앞뒤 공백과 끝 `/`를 떼고, 지문을 `sha256:<소문자>`로.
     pub fn normalize(&mut self) -> Result<(), RemoteSpecError> {
         self.url = normalize_url(&self.url)?;
@@ -212,6 +225,7 @@ mod tests {
             ca_fingerprint: FP.into(),
             token: TOKEN.into(),
             ca_pem: CA_PEM.into(),
+            cluster_identity: None,
         }
     }
 
@@ -244,6 +258,17 @@ mod tests {
                 "{field}"
             );
         }
+    }
+
+    /// CA를 교체한 원격: id는 고정 지문이 아니라 원격이 알려 준 값이다.
+    #[test]
+    fn a_rotated_remote_keeps_its_identity() {
+        let mut s = spec();
+        assert_eq!(s.identity(), FP);
+        s.cluster_identity = Some("sha256:first".into());
+        assert_eq!(s.identity(), "sha256:first");
+        let json = serde_json::to_value(&s).unwrap();
+        assert_eq!(serde_json::from_value::<RemoteSpec>(json).unwrap(), s);
     }
 
     #[test]
@@ -418,6 +443,7 @@ mod tests {
             ca_fingerprint: "x".into(),
             token: "x".into(),
             ca_pem: String::new(),
+            cluster_identity: None,
         };
         assert_eq!(s.normalize(), Err(RemoteSpecError::Url));
     }

@@ -1,7 +1,7 @@
 //! 복구 계획의 보호 상태(계획 76 설계 §3.1): 리더가 1분마다, 그리고 계획·백업·원격이 바뀌면 곧 계획마다
 //! [`orbivisor_types::dr::protection`]을 다시 세어 바뀌었을 때만 `status.protection`에 쓴다(Raft 부하). 나이(`age_secs`)만
 //! 바뀐 것은 바뀜으로 보지 않는다 — 저장된 나이는 `checked_at` 때의 것이고, 지금 나이는 보고(`/report`)가 다시 센다.
-//! RPO를 넘는 순간은 `ok`가 바뀌므로 1분 안에 적힌다. 원격의 CA 지문은 저장된 원격(`RemoteSpec.ca_fingerprint`)에서
+//! RPO를 넘는 순간은 `ok`가 바뀌므로 1분 안에 적힌다. 원격의 id는 저장된 원격(`RemoteSpec::identity`)에서
 //! 읽으므로 원격에 닿지 않아도 센다.
 
 use std::sync::Arc;
@@ -122,7 +122,7 @@ pub(crate) fn source_ca<'a>(plan: &RecoveryPlanSpec, remotes: &'a [Remote]) -> O
     remotes
         .iter()
         .find(|r| r.name == plan.source)
-        .map(|r| r.spec.ca_fingerprint.as_str())
+        .map(|r| r.spec.identity())
 }
 
 /// 나이를 빼고 같은지

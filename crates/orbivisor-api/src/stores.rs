@@ -153,7 +153,7 @@ pub fn store_busy(
     Ok(None)
 }
 
-/// 이 클러스터의 이름과 CA 지문(`owner.json`)
+/// 이 클러스터의 이름과 id(`owner.json`의 `ca_fingerprint` — CA를 교체해도 그대로인 굳힌 값)
 pub fn this_cluster(cluster: &Cluster) -> Result<(String, String), String> {
     let info = cluster
         .list::<orbivisor_types::cluster::ClusterSpec>()
@@ -162,7 +162,7 @@ pub fn this_cluster(cluster: &Cluster) -> Result<(String, String), String> {
         .into_iter()
         .next()
         .ok_or("the cluster has not been initialized")?;
-    let fp = orbivisor_peer::pki::fingerprint(&info.spec.ca_cert_pem).map_err(|e| e.to_string())?;
+    let fp = orbivisor_peer::pki::cluster_identity(&info.spec).map_err(|e| e.to_string())?;
     Ok((info.name, fp))
 }
 

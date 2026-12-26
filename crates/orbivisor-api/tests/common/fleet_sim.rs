@@ -434,6 +434,7 @@ impl FleetSim {
                 ca_fingerprint: self.fingerprint(),
                 token: "opl_0192f0c15d2e70008000000000000000_simtoken".into(),
                 ca_pem: self.state.ca_pem.clone(),
+                cluster_identity: None,
             },
         );
         remote.revision = cluster.create(&remote).await.unwrap();

@@ -391,11 +391,10 @@ async fn open_here(state: &AppState, store: &BackupStore) -> Result<Store, ApiEr
         .map_err(|e| store_failed(&store.name, e))
 }
 
-/// 이 클러스터의 이름과 CA 지문(주인 표식)
+/// 이 클러스터의 이름과 id(주인 표식)
 fn this_cluster(state: &AppState) -> Result<(String, String), ApiError> {
     let info = crate::cluster::cluster_info(state)?;
-    let fp =
-        orbivisor_peer::pki::fingerprint(&info.spec.ca_cert_pem).map_err(ApiError::internal)?;
+    let fp = orbivisor_peer::pki::cluster_identity(&info.spec).map_err(ApiError::internal)?;
     Ok((info.name, fp))
 }
 

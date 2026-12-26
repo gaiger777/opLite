@@ -336,10 +336,11 @@ fn link_expired() -> ApiError {
     )
 }
 
-/// 링크 서명 키(클러스터 CA 키에서 — 모든 노드가 같다)
+/// 링크 서명 키(클러스터 공용 비밀에서 — 모든 노드가 같다)
 fn link_key(state: &AppState) -> Result<hmac::Key, ApiError> {
     let info = crate::cluster::cluster_info(state)?;
-    let prk = hkdf::Salt::new(hkdf::HKDF_SHA256, &[]).extract(info.spec.ca_key_pem.as_bytes());
+    let prk =
+        hkdf::Salt::new(hkdf::HKDF_SHA256, &[]).extract(crate::cluster::shared_secret(&info)?);
     let okm = prk
         .expand(&[LINK_KEY_INFO], hmac::HMAC_SHA256)
         .map_err(|_| ApiError::internal("cannot derive the link key"))?;

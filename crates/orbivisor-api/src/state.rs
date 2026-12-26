@@ -52,6 +52,8 @@ pub struct AppState {
     pub import_credentials: Arc<ImportCredentials>,
     /// 이 노드의 감사 로그. 기본은 꺼져 있다(opld가 연다).
     pub audit: Arc<AuditLog>,
+    /// 이 노드의 키로 하는 서명(사용량 보고서 형식 2). 노드 키를 쓸 수 없으면 없다.
+    pub node_signer: Option<Arc<orbivisor_types::audit_sign::LineSigner>>,
     /// 이 노드의 지표(opld의 측정기 저장소). 없으면 지표 API가 이 노드를 `unsupported`로 보인다.
     pub metrics: Option<Arc<dyn MetricsSource>>,
     /// 이 노드 계량기의 열린 칸(계획 87-3 `ReadOpenUsage`와 같은 것 — 87-4 질의의 "지금 시간"). 없으면 이 노드의 열린 칸은 빠진다.
@@ -223,6 +225,7 @@ impl AppState {
             vm_lock: tokio::sync::Mutex::new(()),
             import_credentials: Arc::default(),
             audit: Arc::new(AuditLog::disabled()),
+            node_signer: None,
             metrics: None,
             metrics_router: Arc::default(),
             open_usage: None,
