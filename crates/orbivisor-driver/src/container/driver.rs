@@ -36,6 +36,11 @@ const FROZEN_MARK: &str = "fsfrozen";
 const WATCH_EVERY: Duration = Duration::from_millis(500);
 /// 강제로 죽인 뒤 사라지기를 기다리는 한도
 const KILL_TIMEOUT: Duration = Duration::from_secs(20);
+/// 데몬이 없는 동안 끝난 것을 알리기까지. 그 전에 reconciler가 듣기 시작한다.
+#[cfg(not(test))]
+const REPORT_AFTER: Duration = Duration::from_secs(5);
+#[cfg(test)]
+const REPORT_AFTER: Duration = Duration::from_millis(500);
 const FREEZE_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Clone)]
@@ -98,6 +103,8 @@ struct Inner {
     pausing: Mutex<HashSet<Uuid>>,
     /// UID 범위와 SELinux 범주를 고르고 적는 동안
     allocating: Mutex<()>,
+    /// 데몬이 없는 동안 스스로 꺼졌고 아직 알리지 않은 컨테이너
+    unreported: Mutex<HashSet<Uuid>>,
 }
 
 /// 버리면 감시도 멈춘다. 다음 드라이버가 끝난 까닭을 읽기 전에 치우지 않게.
@@ -134,9 +141,15 @@ impl ContainerHypervisor {
             killed: Mutex::default(),
             pausing: Mutex::default(),
             allocating: Mutex::default(),
+            unreported: Mutex::default(),
         });
         for id in inner.ids()? {
             match inner.liveness(id) {
+                // 데몬이 없는 동안 스스로 껐다. 알리기 전에 치우면 죽은 것과 가리지 못해 다시 켜진다.
+                Liveness::Dead if Ended::read(&inner.dir(id)) == Some(Ended::Halt) => {
+                    inner.unreported.lock().unwrap().insert(id);
+                    Inner::watch(&inner, id);
+                }
                 Liveness::Dead => inner.clean(id).await,
                 _ => {
                     if inner.dir(id).join(FROZEN_MARK).exists()
@@ -233,6 +246,9 @@ impl ContainerHypervisor {
 
     pub fn inspect(&self, id: Uuid) -> Option<ActualState> {
         let status = match self.inner.liveness(id) {
+            Liveness::Dead if self.inner.unreported.lock().unwrap().contains(&id) => {
+                RuntimeStatus::Busy("reporting its end")
+            }
             Liveness::Dead => return None,
             Liveness::Unknown => RuntimeStatus::Other("unknown".into()),
             Liveness::Alive(_) if self.inner.paused(id) => RuntimeStatus::Paused,
@@ -576,8 +592,12 @@ impl Inner {
             while this.liveness(id) != Liveness::Dead {
                 tokio::time::sleep(WATCH_EVERY).await;
             }
+            if this.unreported.lock().unwrap().contains(&id) {
+                tokio::time::sleep(REPORT_AFTER).await;
+            }
             let ended = Ended::read(&this.dir(id));
             this.clean(id).await;
+            this.unreported.lock().unwrap().remove(&id);
             let killed = this.killed.lock().unwrap().remove(&id);
             this.pausing.lock().unwrap().remove(&id);
             let kind = match ended {
@@ -953,6 +973,28 @@ time.sleep(60)
         units.signal(vm.id, "TERM", false).await.unwrap();
         tokio::time::sleep(WATCH_EVERY * 3).await;
         assert_eq!(Ended::read(&runtime), Some(Ended::Halt));
+    }
+
+    /// 데몬이 없는 동안 스스로 껐으면 다음 데몬이 그 까닭을 알린다. 알리기 전에는 없는 것으로 보이지 않아 다시 켜지지 않는다.
+    #[tokio::test]
+    async fn a_halt_without_a_daemon_is_still_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let units = Arc::new(FakeUnits::default());
+        let hv = fake(dir.path(), units.clone()).await;
+        let vm = spec(&root(dir.path(), "opl-rootfs"));
+        hv.start(&vm).await.unwrap();
+        drop(hv);
+        units.signal(vm.id, "TERM", false).await.unwrap();
+        let next = fake(dir.path(), units.clone()).await;
+        let status = next.inspect(vm.id).map(|s| s.status);
+        assert!(matches!(status, Some(RuntimeStatus::Busy(_))), "{status:?}");
+        let mut events = next.subscribe();
+        let event = tokio::time::timeout(REPORT_AFTER * 2, events.recv()).await;
+        let halted = EventKind::Stopped {
+            guest_initiated: true,
+        };
+        assert_eq!(event.unwrap().unwrap().kind, halted);
+        assert!(next.inspect(vm.id).is_none() && !next.has(vm.id));
     }
 
     #[tokio::test]
