@@ -238,8 +238,10 @@ async fn a_local_model_that_skips_the_tools_is_asked_once_more() {
         .collect();
     assert_eq!(answer(&turn), "또 물어보세요.", "{turn:?}");
     assert!(!turn.iter().any(|e| e["type"] == "tool_call"), "{turn:?}");
+    // 인사·감사에는 "근거 없음" 알림이 붙지 않는다.
     assert!(
-        turn.iter()
+        !turn
+            .iter()
             .any(|e| e["type"] == "notice" && e["code"] == "no_evidence")
     );
     let requests = fake.requests();
