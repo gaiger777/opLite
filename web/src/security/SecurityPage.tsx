@@ -123,6 +123,8 @@ function FixAction({ item, onEncrypt }: { item: BaselineItem; onEncrypt(name: st
     case "vm-hardened":
     case "vm-confidential":
       return link(`/vms/${name}/edit?section=security`, "vmEdit");
+    case "container-nesting":
+      return link(`/vms/${name}`, "vmOpen");
     case "vm-encryption":
       return (
         <Button

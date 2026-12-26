@@ -1,5 +1,28 @@
 {
   "vmBuilder": {
+    "container": {
+      "title": "컨테이너 만들기",
+      "kind": "만들 것",
+      "vm": "VM",
+      "needsPrivilege": "컨테이너를 만들려면 vm.container 권한이 있어야 합니다.",
+      "upgrading": "모든 노드를 업그레이드해야 컨테이너를 만들 수 있습니다.",
+      "shared": "노드의 커널을 함께 씁니다. 믿지 못하는 사용자나 프로그램에는 VM을 쓰세요.",
+      "old": "업그레이드가 필요합니다",
+      "noNode": "컨테이너를 켤 수 있는 노드가 없습니다.",
+      "image": "이미지",
+      "noImages": "이 노드에 맞는 컨테이너 이미지가 카탈로그에 없습니다.",
+      "pool": "스토리지 풀",
+      "noPools": "루트 볼륨을 둘 수 있는 풀이 없습니다(Ceph RBD와 백업 풀은 안 됨).",
+      "size": "루트 볼륨(GiB)",
+      "tooSmall": "이 이미지는 {{min}} GiB 이상이어야 합니다.",
+      "noNetwork": "없음",
+      "password": "root 비밀번호",
+      "keys": "root SSH 키",
+      "noLogin": "비밀번호나 SSH 키가 없으면 아무도 로그인할 수 없습니다.",
+      "start": "만든 뒤 켜기",
+      "nesting": "안에서 컨테이너 돌리기 허용",
+      "nestingHint": "노드와의 격리가 약해집니다. 믿는 프로그램에만 켜세요."
+    },
     "reason": {
       "gone": "{{name}}이(가) 더는 없습니다.",
       "permPool": "풀 {{name}}에 디스크를 만들 권한이 없습니다.",

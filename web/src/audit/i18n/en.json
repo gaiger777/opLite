@@ -256,6 +256,7 @@
       "DELETE /vm-exports/{key}": "Delete VM export {{key}}",
       "POST /vm-exports/{key}/download-link": "Create a download link for VM export {{key}}",
       "GET /vm-exports/{key}/download/{token}": "Download VM export {{key}}",
+      "POST /containers": "Create a container",
       "POST /vm-imports/esxi": "Import a VM from ESXi",
       "POST /vm-imports/esxi/browse": "Browse ESXi VMs",
       "POST /vm-imports/ova": "Import a VM from an OVA",

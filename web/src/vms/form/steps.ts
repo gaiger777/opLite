@@ -1,5 +1,6 @@
 // VM 만들기·고치기의 단계 목록과 프리셋(설계 §5.6). 화면 없이 시험하는 순수 함수다.
 import type { components } from "@/api/schema";
+import type { Vm } from "@/api/types";
 import { windows11, type VmFormValues } from "@/vms/form";
 
 /** 폼의 구획 순서(편집 화면의 구획 탭). 검토 구획은 없다 — 저장 막대의 "바뀐 것 n개"가 대신한다(계획 85-2). */
@@ -16,6 +17,11 @@ export const FORM_STEPS = [
   "replication",
 ] as const;
 export type FormStep = (typeof FORM_STEPS)[number];
+
+/** 이 VM을 고치는 구획. 컨테이너(계획 175)에는 부팅·펌웨어·CD·cloud-init이 없고 루트 볼륨은 바꾸지 않는다. */
+export function formSteps(vm: Vm): readonly FormStep[] {
+  return vm.spec.container ? ["general", "nics", "schedule"] : FORM_STEPS;
+}
 
 /** 입력 오류 키(`validate()`)가 있는 단계. 모르는 키는 일반이다. */
 export function stepOf(key: string): FormStep {

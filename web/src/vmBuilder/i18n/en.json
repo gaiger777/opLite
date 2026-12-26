@@ -1,5 +1,28 @@
 {
   "vmBuilder": {
+    "container": {
+      "title": "Create a container",
+      "kind": "What to create",
+      "vm": "VM",
+      "needsPrivilege": "Creating a container needs the privilege vm.container.",
+      "upgrading": "All nodes must be upgraded before containers can be created.",
+      "shared": "A container shares the kernel of its node. Use a VM for users or programs you do not trust.",
+      "old": "needs an upgrade",
+      "noNode": "No node can run a container.",
+      "image": "Image",
+      "noImages": "The catalog has no container image for these nodes.",
+      "pool": "Storage pool",
+      "noPools": "No pool can hold the root volume (Ceph RBD and backup pools cannot).",
+      "size": "Root volume (GiB)",
+      "tooSmall": "This image needs at least {{min}} GiB.",
+      "noNetwork": "None",
+      "password": "root password",
+      "keys": "root SSH keys",
+      "noLogin": "Without a password or an SSH key nobody can log in.",
+      "start": "Start after creating",
+      "nesting": "Allow containers inside",
+      "nestingHint": "Weakens the isolation from the node. Turn it on only for programs you trust."
+    },
     "reason": {
       "gone": "{{name}} no longer exists.",
       "permPool": "You may not create disks in pool {{name}}.",

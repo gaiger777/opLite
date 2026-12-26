@@ -67,6 +67,7 @@
       "lockdown": "잠금 모드 설정 열기",
       "twoFactor": "2단계 인증 설정 열기",
       "keyProviders": "키 공급자 열기",
+      "vmOpen": "컨테이너 열기",
       "vmEdit": "VM 보안 고치기",
       "encrypt": "VM 암호화…",
       "node": "노드 열기",
@@ -185,6 +186,14 @@
       "host-trust": {
         "title": "호스트 신뢰 모드",
         "fix": "설정 › 호스트 신뢰에서 audit(확인·경보)나 enforce(신뢰 안 된 노드는 새 VM을 받지 않음)를 씁니다."
+      },
+      "container-node": {
+        "title": "컨테이너가 없는 노드",
+        "fix": "프로그램을 노드 커널에서 떼어 놓으려면 VM에서 돌리거나, 배치 규칙으로 컨테이너를 따로 정한 노드에만 두세요."
+      },
+      "container-nesting": {
+        "title": "컨테이너 안의 컨테이너",
+        "fix": "그 컨테이너의 \"안에서 컨테이너 돌리기 허용\"을 끄거나, 그 프로그램을 VM으로 옮기세요."
       },
       "cvm-support": {
         "title": "기밀 컴퓨팅(SEV-SNP·TDX)",

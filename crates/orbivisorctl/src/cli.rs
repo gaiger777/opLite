@@ -3012,6 +3012,38 @@ struct VmCreate {
     /// 노드에 고르게 나누지 않는다(기본은 켜진 채 만드는 대를 서로 다른 노드에 — soft anti-affinity)
     #[arg(long, requires = "count")]
     no_spread: bool,
+    /// VM 대신 시스템 컨테이너로 만든다: 이미지의 루트 묶음을 풀어 루트 볼륨을 만든다. 노드의 커널을 함께 쓴다(믿지 못하는 사용자나
+    /// 프로그램에는 VM을 쓴다). 호스트 이름, root의 비밀번호·SSH 키, 주소는 `--ci-*`로 준다.
+    #[arg(long, requires_all = ["image", "pool", "size"], conflicts_with_all = ["disks", "count", "dry_run", "preset"])]
+    container: bool,
+    /// 컨테이너의 루트를 만들 카탈로그 이미지의 id(종류 `rootfs`)
+    #[arg(long, requires = "container")]
+    image: Option<String>,
+    /// 컨테이너의 루트 볼륨을 둘 풀
+    #[arg(long, requires = "container")]
+    pool: Option<String>,
+    /// 컨테이너의 루트 볼륨 크기(GiB)
+    #[arg(long, value_name = "GIB", requires = "container")]
+    size: Option<u32>,
+    /// 컨테이너 안에서 컨테이너를 돌릴 수 있게 한다(격리가 약해진다).
+    #[arg(long, requires = "container")]
+    nesting: bool,
+}
+
+/// `POST /vms`의 본문을 `POST /containers`의 것으로: 디스크는 서버가 만들고, 게스트에 적을 값은 스펙 밖에 있다.
+fn container_body(mut body: Value, args: &VmCreate) -> Value {
+    let spec = body["spec"].as_object_mut().expect("the spec is an object");
+    spec.insert("container".into(), json!({ "nesting": args.nesting }));
+    if args.start {
+        spec.insert("power".into(), json!("running"));
+    }
+    if let Some(ci) = spec.remove("cloud_init") {
+        body["cloud_init"] = ci;
+    }
+    body["image"] = json!(args.image);
+    body["pool"] = json!(args.pool);
+    body["size_bytes"] = json!(args.size.map(|gib| u64::from(gib) << 30));
+    body
 }
 
 /// `--new-disk POOL:GIB[:IMAGE]`
@@ -12028,6 +12060,16 @@ async fn vm(
                 }
                 let check = post_vm_check(client, &body).await?;
                 return print_vm_check(out, &check, json_out);
+            }
+            if args.container {
+                let body = container_body(body, &args);
+                let task = client
+                    .send(client.request(Method::POST, "/containers").json(&body))
+                    .await?;
+                // 이미지를 받아 푼다.
+                client.wait_task_for(&task, IMPORT_WAIT).await?;
+                writeln!(out, "container {} created", args.name)?;
+                return Ok(());
             }
             let r = client.request(Method::POST, "/vms").json(&body);
             let (headers, _) = client.send_with_headers(r).await?;
@@ -25789,6 +25831,65 @@ datastore1  db/db.vmx        error: memsize is missing  -          -    -       
     /// `vm create --dry-run`(계획 71)은 만들기와 같은 본문을 `/vm-checks`로만 보내고(VM을 만들지 않음) 문제를 표로, 통과면
     /// 고를 노드를 찍으며, 오류가 있으면 실패(끝 코드 1)다. `-o json`은 답 그대로다. `--start`면 켠 채로(`power: running`)
     /// 확인해 서버가 놓을 노드를 고른다. 그 API가 없는 옛 서버·올리는 중인 클러스터는 그렇게 알린다.
+    #[tokio::test]
+    async fn vm_create_container_builds_it_from_an_image() {
+        let (client, seen) = crate::fake_api::fake_api(|method, path| match (method, path) {
+            ("POST", "/api/v1/containers") => (
+                202,
+                json!({ "id": "t1", "status": { "state": "succeeded" } }),
+            ),
+            ("GET", "/api/v1/tasks/t1") => (
+                200,
+                json!({ "id": "t1", "status": { "state": "succeeded" } }),
+            ),
+            _ => (500, json!({ "code": "internal", "message": "unexpected" })),
+        })
+        .await;
+        let base = "oplctl vm create ct --container --machine virt --memory 512 --nic lan";
+        let run = |more: &str| {
+            let argv: Vec<String> = format!("{base} {more}")
+                .split_whitespace()
+                .map(String::from)
+                .collect();
+            Cli::try_parse_from(argv)
+        };
+        let cli = run(
+            "--image ubuntu-24.04-rootfs --pool local --size 8 --nesting --start --ci-hostname web",
+        );
+        let Ok(Cli {
+            cmd: Cmd::Vm { cmd },
+            ..
+        }) = cli
+        else {
+            panic!("not a vm command");
+        };
+        let mut out = Vec::new();
+        vm(&client, cmd, false, &mut out).await.unwrap();
+        assert_eq!(String::from_utf8(out).unwrap(), "container ct created\n");
+        let seen = seen.lock().unwrap().clone();
+        assert_eq!(seen[0].line, "POST /api/v1/containers HTTP/1.1");
+        let body = &seen[0].body;
+        assert_eq!(body["image"], "ubuntu-24.04-rootfs");
+        assert_eq!(body["pool"], "local");
+        assert_eq!(body["size_bytes"], 8u64 << 30);
+        assert_eq!(body["cloud_init"], json!({ "hostname": "web" }));
+        assert_eq!(body["spec"]["container"], json!({ "nesting": true }));
+        assert_eq!(body["spec"]["power"], "running");
+        assert_eq!(body["spec"]["disks"], json!([]));
+        assert!(body["spec"].get("cloud_init").is_none());
+
+        for bad in [
+            "",
+            "--image i --pool local",
+            "--image i --pool local --size 8 --count 3",
+            "--image i --pool local --size 8 --dry-run",
+            "--image i --pool local --size 8 --disk d",
+        ] {
+            assert!(run(bad).is_err(), "{bad}");
+        }
+        assert!(Cli::try_parse_from(["oplctl", "vm", "create", "w", "--image", "i"]).is_err());
+    }
+
     #[tokio::test]
     async fn vm_create_dry_run_checks_without_creating() {
         let passed = json!({ "ok": true, "node": "n3", "machine": "virt", "cpu_model": "host",

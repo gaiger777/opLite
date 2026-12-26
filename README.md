@@ -45,6 +45,7 @@ cargo run -p orbivisorctl -- login --server https://127.0.0.1:8006 --ca-fingerpr
 |---|---|
 | [시작하기](docs/guide/getting-started.md) | macOS·Linux에서 실행, 설치 ISO와 패키지, 업데이트, 이름 바꾸기 |
 | [가상 머신](docs/guide/vms.md) | 설치 매체·cloud-init, 템플릿·링크드 클론, 이미지, vTPM·Secure Boot, 게스트 에이전트, 무중단 유형 변경, CPU 모델과 플래그, NUMA·전용 CPU·hugepages, 라이브 마이그레이션, 만들기 전 미리 확인 |
+| [컨테이너](docs/guide/containers.md) | 노드의 커널을 함께 쓰는 가벼운 리눅스 서버: 노드 준비, 만들기, VM과 다른 점, 격리와 남는 위험 |
 | [게스트 도구](docs/guide/guest-tools.md) | VM을 만들 때 게스트 에이전트 자동 설치(운영체제별·망 끊김), Orbivisor 게스트 에이전트(게스트 안 지표·얼리기 훅·정책) |
 | [스토리지](docs/guide/storage.md) | NFS, LVM-thin, ZFS, Ceph 자동 구성과 RBD, 공유 LVM(iSCSI) |
 | [디스크 암호화](docs/guide/encryption.md) | 키 공급자(내장·KMIP), 암호화 VM·볼륨, 복구 키, 키 바꾸기 |

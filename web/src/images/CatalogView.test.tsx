@@ -427,3 +427,25 @@ it("explains an empty catalog with an add button and more help", async () => {
   await userEvent.click(screen.getByRole("button", { name: "Add entry" }));
   expect(await screen.findByRole("form", { name: "Add a catalog entry" })).toBeInTheDocument();
 });
+
+it("does not download a container image as a volume", async () => {
+  server.use(
+    http.get(apiUrl("/image-catalog"), () =>
+      HttpResponse.json({
+        revision: 1,
+        items: [entry({ id: "ubuntu-rootfs", title: "Ubuntu root", kind: "rootfs" })],
+      }),
+    ),
+  );
+  mockLists({ node: [NODE] });
+  const { router } = renderPage(<ImagesPage />, {
+    path: "/images",
+    url: "/images?tab=catalog",
+  });
+  await userEvent.click(
+    await screen.findByRole("button", { name: "Create container Ubuntu root (x86_64)" }),
+  );
+  expect(router.state.location.pathname + router.state.location.search).toBe(
+    "/vms/-new?kind=container",
+  );
+});

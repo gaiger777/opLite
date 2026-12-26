@@ -174,6 +174,7 @@ export function useVmEdit(vm: Vm, prepare?: (values: VmFormValues) => VmFormValu
             nodes={nodes.data}
             groups={groups.data?.map((g) => g.name).sort()}
             creating={false}
+            container={vm.spec.container != null}
             locked={locked}
             // 켜진 VM의 HA 켜기(계획 135)는 모든 노드가 `ha-live-enable`을 알 때만. 켜면 노드가 확인할 때까지 보호 준비 중.
             haLocked={locked && !haEnabled(vm.spec) && !liveHa}
@@ -269,7 +270,13 @@ export function useVmEdit(vm: Vm, prepare?: (values: VmFormValues) => VmFormValu
         );
       case "schedule":
         return (
-          <ScheduleSection values={values} errors={errors} onChange={change} support={support} />
+          <ScheduleSection
+            values={values}
+            errors={errors}
+            onChange={change}
+            support={support}
+            container={vm.spec.container != null}
+          />
         );
       case "replication":
         return (
@@ -320,10 +327,19 @@ export function rebase(
 }
 
 /** 실행 중인 VM을 고칠 때의 안내(어디까지 켠 채로 되는지) */
-export function RunningNotes({ mode }: { mode: ReturnType<typeof deviceMode> }) {
+export function RunningNotes({
+  mode,
+  container,
+}: {
+  mode: ReturnType<typeof deviceMode>;
+  container: boolean;
+}) {
   const { t } = useTranslation();
   if (mode === "free") {
     return null;
+  }
+  if (container && mode === "live") {
+    return <p className="text-sm text-muted-foreground">{t("vmForm.runningNoteContainer")}</p>;
   }
   return (
     <div className="flex flex-col gap-1 text-sm text-muted-foreground">

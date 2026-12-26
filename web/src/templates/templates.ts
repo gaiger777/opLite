@@ -179,6 +179,9 @@ export function convertReason(
   snapshots: readonly Snapshot[] | undefined,
   volumes: readonly Volume[] | undefined,
 ): string | null {
+  if (vm.spec.container) {
+    return "vms.reason.containerUnsupported";
+  }
   if (!isStopped(vm)) {
     return "templates.reason.notStopped";
   }

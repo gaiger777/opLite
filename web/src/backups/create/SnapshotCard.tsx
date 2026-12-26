@@ -35,6 +35,9 @@ export function memoryReason(vm: Vm, block: boolean): string | null {
   if (isConfidential(vm)) {
     return "protectCreate.snapshot.memoryConfidential";
   }
+  if (vm.spec.container) {
+    return "vms.reason.containerUnsupported";
+  }
   if (vm.status.phase !== "running") {
     return "protectCreate.snapshot.memoryStopped";
   }

@@ -69,7 +69,13 @@ export function shortReason(raw: string): string {
 }
 
 /** 새 VM을 만드는 작업 — 대상 VM이 목록에 없어도 지워진 것이 아니다 */
-const CREATES_VM = new Set(["backup-restore", "backup-live-restore", "vm-import", "vm-clone"]);
+const CREATES_VM = new Set([
+  "backup-restore",
+  "backup-live-restore",
+  "container-create",
+  "vm-import",
+  "vm-clone",
+]);
 
 /**
  * 대상이 이미 지워진 실패 작업인지: 원문이 "… was deleted"이거나, VM 작업인데 그 VM이 목록에 없다(`vms`를 아직 못 읽었으면

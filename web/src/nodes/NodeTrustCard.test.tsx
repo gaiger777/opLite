@@ -208,3 +208,8 @@ it("hides approve and revoke from users without cluster.admin and says when trus
     "/settings#card-host-trust",
   );
 });
+
+it("says that programs in containers are not measured", async () => {
+  open(UNTRUSTED);
+  expect(await screen.findByText(/Programs inside containers are not checked/)).toBeInTheDocument();
+});

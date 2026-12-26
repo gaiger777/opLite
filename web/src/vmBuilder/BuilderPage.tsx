@@ -59,7 +59,9 @@ import {
   setName,
   undo,
 } from "@/vmBuilder/model/state";
+import { ContainerCreate } from "@/vmBuilder/ContainerCreate";
 import { HardenedSwitch } from "@/vmBuilder/HardenedSwitch";
+import { KindSwitch } from "@/vmBuilder/KindSwitch";
 import { Purposes } from "@/vmBuilder/Purposes";
 import { BatchDialog } from "@/vmBuilder/BatchDialog";
 import { CodeSheet, CreateBar, focusProblem, NameFields, Summary } from "@/vmBuilder/Summary";
@@ -146,6 +148,9 @@ export function BuilderPage() {
   const readsNodes = perms.reads("node");
   if (!ready || (readsNodes && !nodes.data) || !folders.data) {
     return <ListPending error={nodes.error ?? folders.error} />;
+  }
+  if (params.get("kind") === "container") {
+    return <ContainerCreate />;
   }
   const folder = defaultFolder(perms, folderTree(folders.data, "vm"), params.get("folder"));
   return <Builder machine={readsNodes ? defaultMachine(nodes.data ?? []) : ""} folder={folder} />;
@@ -776,6 +781,7 @@ function Builder({ machine, folder }: { machine: VmFormValues["machine"]; folder
       <div className="vb vb-page flex flex-col gap-3">
         <div className="flex min-h-(--control-h) flex-wrap items-center gap-2">
           <h1 className="text-xl font-semibold">{t("vmForm.createTitle")}</h1>
+          <KindSwitch kind="vm" />
           {purpose && (
             <p className="flex items-center gap-1 text-sm text-muted-foreground">
               <span>

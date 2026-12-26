@@ -40,7 +40,13 @@ export async function updateVm(
           path: { key: vm.id },
           header: { "If-Match": revision },
         },
-        body: { labels: vm.labels, spec: toSpec(values, vm.spec.power ?? "stopped", sdn) },
+        body: {
+          labels: vm.labels,
+          spec: {
+            ...toSpec(values, vm.spec.power ?? "stopped", sdn),
+            ...(vm.spec.container && { container: vm.spec.container }),
+          },
+        },
       })
       .then((result) => {
         response = result.response;

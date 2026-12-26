@@ -223,6 +223,11 @@ export function VmHeader({ vm, onRaw }: { vm: Vm; onRaw(): void }) {
               {t("vms.hardened")}
             </Badge>
           )}
+          {vm.spec.container && (
+            <Badge variant="outline" title={t("vms.containerTitle")}>
+              {t("vms.container")}
+            </Badge>
+          )}
           {vm.spec.confidential && (
             <Badge variant="outline" title={t("vms.confidentialTitle")}>
               {t("vms.confidential", { tech: techLabel(vm.spec.confidential) })}

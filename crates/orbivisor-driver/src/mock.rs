@@ -3390,7 +3390,7 @@ impl Hypervisor for MockHypervisor {
         }
     }
 
-    /// 실제 드라이버처럼 켤 때 수 아래·상한 위는 `InvalidSpec`이다. 지금 수에서 `to`로 바꾼다(`from`은 기록만).
+    /// 실제 드라이버처럼 켤 때 수 아래·상한 위는 `InvalidSpec`이다(컨테이너에는 상한이 없다). 지금 수에서 `to`로 바꾼다(`from`은 기록만).
     async fn set_vcpus(
         &self,
         id: Uuid,
@@ -3407,7 +3407,8 @@ impl Hypervisor for MockHypervisor {
         let mut st = self.state.lock().unwrap();
         Self::hotplug_call(&mut st, HotplugCall::SetVcpus { id, from, to })?;
         let (boot, max) = (cpu.vcpus(), cpu.max());
-        if max <= boot || !(boot..=max).contains(&u32::from(to)) {
+        let container = st.containers.contains(&id);
+        if !container && (max <= boot || !(boot..=max).contains(&u32::from(to))) {
             return Err(DriverError::InvalidSpec(format!(
                 "VM {id} can run {boot} to {max} vCPUs, not {to}"
             )));
@@ -3425,7 +3426,7 @@ impl Hypervisor for MockHypervisor {
         })
     }
 
-    /// virtio-mem이 없는 VM은 실제 QEMU처럼 `DeviceNotFound`, 크기를 넘으면 오류다.
+    /// virtio-mem이 없는 VM은 실제 QEMU처럼 `DeviceNotFound`, 크기를 넘으면 오류다. 컨테이너는 virtio-mem 없이 바뀐다.
     async fn set_memory(
         &self,
         id: Uuid,
@@ -3435,7 +3436,12 @@ impl Hypervisor for MockHypervisor {
         let mut st = self.state.lock().unwrap();
         Self::hotplug_call(&mut st, HotplugCall::SetMemory { id, plugged_mib })?;
         let held = st.hold_unplug.contains(&id);
+        let container = st.containers.contains(&id);
         let hot = st.hot.entry(id).or_default();
+        if container {
+            hot.plugged_mib = plugged_mib;
+            return Ok(plugged_mib);
+        }
         if hot.vmem_mib == 0 {
             return Err(qmp_error("DeviceNotFound", "Device 'vmem0-dev' not found"));
         }

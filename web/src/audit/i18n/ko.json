@@ -256,6 +256,7 @@
       "DELETE /vm-exports/{key}": "VM 내보내기 {{key}} 지우기",
       "POST /vm-exports/{key}/download-link": "VM 내보내기 {{key}} 내려받기 링크 만들기",
       "GET /vm-exports/{key}/download/{token}": "VM 내보내기 {{key}} 내려받기",
+      "POST /containers": "컨테이너 만들기",
       "POST /vm-imports/esxi": "ESXi에서 VM 가져오기",
       "POST /vm-imports/esxi/browse": "ESXi VM 목록 보기",
       "POST /vm-imports/ova": "OVA에서 VM 가져오기",

@@ -15,12 +15,15 @@ export function ScheduleSection({
   errors,
   onChange,
   support,
+  container = false,
 }: {
   values: VmFormValues;
   errors: Record<string, string>;
   onChange: (patch: Partial<VmFormValues>) => void;
   /** 디스크의 스냅샷 가능 여부. 볼륨·풀 목록을 아직 읽지 못했으면 `undefined`다. */
   support: SnapshotSupport | undefined;
+  /** 컨테이너(계획 175)는 메모리를 담지 않으므로 묻지 않는다. */
+  container?: boolean;
 }) {
   const { t } = useTranslation();
   const setSchedule = (patch: Partial<ScheduleRow>) =>
@@ -93,7 +96,7 @@ export function ScheduleSection({
               )}
             </Field>
             {/* 기밀 VM(계획 106)의 예약 스냅샷은 디스크만 담는다(서버가 메모리 요청을 끈다) */}
-            {noSnapshots ? null : block || values.confidential !== "" ? (
+            {noSnapshots || container ? null : block || values.confidential !== "" ? (
               <p className="text-xs text-muted-foreground sm:col-span-2">
                 {t(block ? "snapshots.blockHint" : "vmForm.scheduleMemoryConfidential")}
               </p>

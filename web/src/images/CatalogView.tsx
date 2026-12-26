@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Download, Plus } from "lucide-react";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useNavigate } from "react-router";
 
 import { api, call } from "@/api/client";
 import { useList } from "@/api/live";
@@ -43,6 +44,7 @@ const FIT = { rowHeight: 52 };
 export function CatalogView({ header }: { header(actions: React.ReactNode): React.ReactNode }) {
   const { t } = useTranslation();
   const perms = usePermissions();
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const state = useTableState("images", ARCH_KEY);
   // 아키텍처 거름은 주소(`?arch=`)의 칩이고, 서버도 그 아키텍처만 준다
@@ -147,11 +149,21 @@ export function CatalogView({ header }: { header(actions: React.ReactNode): Reac
         <RowActions
           name={labelOf(entry)}
           primary={
-            write && {
-              id: "download",
-              label: t("images.download"),
-              onSelect: (el) => opener.from(el, () => setDownloading(entry)),
-            }
+            entry.kind === "rootfs"
+              ? {
+                  // 루트 묶음은 볼륨이 아니라 컨테이너로 만든다(계획 175)
+                  id: "container",
+                  label: t("tasks.kind.container-create"),
+                  reason: perms.anywhere("vm.container")
+                    ? undefined
+                    : t("vmBuilder.container.needsPrivilege"),
+                  onSelect: () => void navigate("/vms/-new?kind=container"),
+                }
+              : write && {
+                  id: "download",
+                  label: t("images.download"),
+                  onSelect: (el) => opener.from(el, () => setDownloading(entry)),
+                }
           }
           items={[
             admin &&

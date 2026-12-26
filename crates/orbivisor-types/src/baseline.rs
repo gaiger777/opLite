@@ -96,7 +96,7 @@ const fn check(id: &'static str, target: TargetKind, weight: u8, warn: bool) -> 
 }
 
 /// 점검 항목 표(설계 §4.2). 답의 항목 순서도 이것을 따른다.
-pub const CHECKS: [BaselineCheck; 34] = [
+pub const CHECKS: [BaselineCheck; 36] = [
     check("lockdown", TargetKind::Cluster, 3, false),
     check("two-factor", TargetKind::Cluster, 2, false),
     check("default-key-provider", TargetKind::Cluster, 1, false),
@@ -133,13 +133,19 @@ pub const CHECKS: [BaselineCheck; 34] = [
     check("node-trust", TargetKind::Node, 3, false),
     // 계획 106 §8: 기밀 VM을 켤 수 있다
     check("cvm-support", TargetKind::Node, 1, true),
+    // 계획 175: 노드의 커널을 함께 쓰는 컨테이너가 없다
+    check("container-node", TargetKind::Node, 1, true),
     check("vm-secure-boot", TargetKind::Vm, 1, false),
     check("vm-tpm", TargetKind::Vm, 1, true),
     check("vm-encryption", TargetKind::Vm, 1, false),
     check("vm-hardened", TargetKind::Vm, 1, true),
     // 계획 106 §8: 기밀 VM이다(켤 수 있는 노드가 있는데 아니면 경고)
     check("vm-confidential", TargetKind::Vm, 1, true),
+    // 계획 175: 컨테이너에만. 안에서 컨테이너를 돌리게 격리를 풀지 않았다
+    check(CONTAINER_NESTING, TargetKind::Vm, 1, true),
 ];
+
+const CONTAINER_NESTING: &str = "container-nesting";
 
 /// 점검에 넣을 것. API가 묻는 주체의 권한으로 고른다.
 #[derive(Debug, Clone, Copy)]
@@ -221,23 +227,21 @@ pub fn evaluate(input: &BaselineInput) -> SecurityBaseline {
         nodes.sort_by(|a, b| a.name.cmp(&b.name));
         for node in nodes {
             for c in of(TargetKind::Node) {
-                push(
-                    c,
-                    &node.name,
-                    node_check(
-                        c.id,
-                        input.settings,
-                        input.trust.get(&node.id).copied(),
-                        node,
-                    ),
-                );
+                let trust = input.trust.get(&node.id).copied();
+                let verdict = match c.id {
+                    "container-node" => container_node(input.vms, node),
+                    id => node_check(id, input.settings, trust, node),
+                };
+                push(c, &node.name, verdict);
             }
         }
     }
     let mut vms: Vec<&Vm> = input.vms.iter().filter(|v| !v.spec.template).collect();
     vms.sort_by(|a, b| a.name.cmp(&b.name));
     for vm in vms {
-        for c in of(TargetKind::Vm) {
+        // 컨테이너에는 펌웨어·TPM·암호화가 없다. 그 항목은 묻지 않는다.
+        let container = vm.spec.container.is_some();
+        for c in of(TargetKind::Vm).filter(|c| (c.id == CONTAINER_NESTING) == container) {
             push(c, &vm.name, vm_check(c.id, input.nodes, vm));
         }
     }
@@ -346,6 +350,14 @@ fn cluster_check(id: &str, input: &BaselineInput) -> Verdict {
             }
         }
         _ => unreachable!("unknown cluster check {id}"),
+    }
+}
+
+fn container_node(vms: &[Vm], node: &Node) -> Verdict {
+    let on = |v: &&Vm| v.spec.container.is_some() && v.status.node == Some(node.id);
+    match vms.iter().filter(on).count() {
+        0 => pass(),
+        n => fail(format!("{n} containers share the kernel of the node")),
     }
 }
 
@@ -619,6 +631,10 @@ fn vm_check(id: &str, nodes: &[Node], vm: &Vm) -> Verdict {
         }
         "vm-tpm" => fact(Some(spec.tpm), "the VM has no vTPM"),
         "vm-encryption" => fact(Some(spec.encryption.is_some()), "the VM is not encrypted"),
+        CONTAINER_NESTING => fact(
+            Some(spec.container.is_none_or(|c| !c.nesting)),
+            "the container may run containers inside",
+        ),
         "vm-hardened" => fact(Some(spec.hardened), "the VM is not hardened"),
         "vm-confidential" => {
             let ready = |n: &Node| {
@@ -831,20 +847,65 @@ mod tests {
                 "host-tpm",
                 "measured-boot",
                 "cvm-support",
+                "container-node",
                 "vm-tpm",
                 "vm-hardened",
-                "vm-confidential"
+                "vm-confidential",
+                "container-nesting"
             ]
         );
         let total: u32 = CHECKS.iter().map(|c| u32::from(c.weight)).sum();
-        assert_eq!(total, 56);
+        assert_eq!(total, 58);
+    }
+
+    /// 컨테이너(계획 175): VM의 항목(펌웨어·TPM·암호화)은 묻지 않고, 도는 노드와 격리를 푼 컨테이너를 알린다.
+    #[test]
+    fn containers_are_shown_on_their_node() {
+        use crate::container::ContainerSpec;
+        let nodes = [node("n1", good_status()), node("n2", good_status())];
+        let ct = |name: &str, nesting: bool| {
+            let mut ct = vm(name, |s| s.container = Some(ContainerSpec { nesting }));
+            ct.status.node = Some(nodes[0].id);
+            ct
+        };
+        let mut plain = vm("vm", |_| {});
+        plain.status.node = Some(nodes[1].id);
+        let items = evaluate(&BaselineInput {
+            settings: &settings(LockdownMode::Off),
+            nodes: &nodes,
+            key_providers: &[],
+            pdus: &[],
+            cluster_items: true,
+            vms: &[ct("a", false), ct("b", true), plain],
+            trust: &BTreeMap::new(),
+            tokens_without_expiry: 0,
+            secrets_sealed: true,
+        })
+        .items;
+        let of = |name: &str| {
+            let of: Vec<_> = items.iter().filter(|i| i.target.name == name).collect();
+            of
+        };
+        let node_item = |name: &str| {
+            let item = of(name).into_iter().find(|i| i.check == "container-node");
+            let item = item.unwrap();
+            (item.result, item.detail.clone())
+        };
+        let shared = "2 containers share the kernel of the node".to_string();
+        assert_eq!(node_item("n1"), (Warn, Some(shared)));
+        assert_eq!(node_item("n2"), (Pass, None));
+        for (name, result) in [("a", Pass), ("b", Warn)] {
+            let of: Vec<_> = of(name).iter().map(|i| (&*i.check, i.result)).collect();
+            assert_eq!(of, [("container-nesting", result)]);
+        }
+        assert!(of("vm").iter().all(|i| i.check != "container-nesting"));
     }
 
     #[test]
     fn a_hardened_node_passes_every_node_check() {
         let s = with_trust(settings(LockdownMode::Normal), HostTrustMode::Enforce);
         let results = node_results(&s, good_status());
-        assert_eq!(results.len(), 21);
+        assert_eq!(results.len(), 22);
         for (id, r) in &results {
             assert_eq!(*r, Pass, "{id}");
         }
@@ -987,7 +1048,13 @@ mod tests {
         let s = with_trust(settings(LockdownMode::Normal), HostTrustMode::Audit);
         let results = node_results_with(&s, NodeStatus::default(), None);
         for (id, r) in &results {
-            assert_eq!(*r, Unknown, "{id}");
+            // 컨테이너가 어디서 도는지는 노드가 아니라 클러스터의 기록이 안다.
+            let want = if id == "container-node" {
+                Pass
+            } else {
+                Unknown
+            };
+            assert_eq!(*r, want, "{id}");
         }
         // 잠금이 꺼져 있으면 노드는 설정을 따르는 것이다.
         let results = node_results(&settings(LockdownMode::Off), NodeStatus::default());

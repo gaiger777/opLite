@@ -293,3 +293,10 @@ it("cold-migrates a stopped or running VM, and opens the move menu when either w
   const template = { ...stopped, spec: { ...stopped.spec, template: true } };
   expect(moveAvailability(template, [])).toEqual({ ok: false, reason: "vms.reason.template" });
 });
+
+it("does not migrate a container live but moves it", () => {
+  const ct = vm("ct", "running");
+  ct.spec.container = {};
+  expect(availability(ct, "migrate", [])).toEqual({ ok: false, reason: "vms.reason.container" });
+  expect(moveAvailability(ct, [])).toEqual({ ok: true });
+});

@@ -79,7 +79,12 @@ export function useEncryptItem(
     return null;
   }
   const which = isEncrypted(vm) ? "decrypt" : encryptionReady(nodes.data) ? "encrypt" : null;
-  return which && { which, reason: isStopped(vm) ? null : "errors.vm_running" };
+  const reason = vm.spec.container
+    ? "vms.reason.containerUnsupported"
+    : isStopped(vm)
+      ? null
+      : "errors.vm_running";
+  return which && { which, reason };
 }
 
 /** 목록 행의 동작 메뉴 */

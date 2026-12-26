@@ -958,6 +958,9 @@ fn cpu_changes(
     }
     let why = if hw.layout.is_none() {
         Some((PendingReason::Unsupported, Some(NO_LAYOUT.to_string())))
+    } else if spec.container.is_some() {
+        // 컨테이너(계획 175)의 vCPU는 커널이 매기는 상한이라 준비 없이 바뀐다.
+        None
     } else if !caps.cpu {
         Some((PendingReason::Unsupported, Some(NO_CPU_HOTPLUG.to_string())))
     } else if want < boot || want > max {
@@ -1015,6 +1018,14 @@ fn memory_changes(
     }
     let why = if hw.layout.is_none() {
         Some((PendingReason::Unsupported, Some(NO_LAYOUT.to_string())))
+    } else if spec.container.is_some() {
+        (want < hw.memory_mib).then(|| {
+            let detail = format!(
+                "memory can change from {} MiB up while the container runs",
+                hw.memory_mib
+            );
+            (PendingReason::Limit, Some(detail))
+        })
     } else if !virtio {
         if !caps.memory && spec.max_memory_mib.is_some() {
             Some((PendingReason::Unsupported, Some(NO_VIRTIO_MEM.to_string())))
@@ -1209,6 +1220,33 @@ mod tests {
             plan(VM, "web", &s, &hw, ALL).unwrap().steps,
             [Step::SetVcpus(2)]
         );
+    }
+
+    /// 컨테이너(계획 175)의 자원은 커널의 상한일 뿐이라 준비 없이 바로 바뀐다. 메모리는 켤 때 크기 아래로는 다시 켜야 한다.
+    #[test]
+    fn a_container_changes_without_a_maximum() {
+        let mut s = spec();
+        s.container = Some(Default::default());
+        s.cpu.max_vcpus = None;
+        s.max_memory_mib = None;
+        // 노드의 QEMU가 핫플러그를 못 해도 된다.
+        let caps = NodeHotplug::default();
+        let mut hw = started(&s, caps);
+        s.cpu.cores = 1;
+        s.memory_mib = 6145;
+        let grown = plan(VM, "ct", &s, &hw, caps).unwrap();
+        let steps = [Step::SetVcpus(1), Step::SetMemory { plugged_mib: 2049 }];
+        assert_eq!(grown.steps, steps);
+        assert!(grown.pending.is_empty());
+
+        layout(&mut hw).vcpus = 1;
+        layout(&mut hw).plugged_mib = 2049;
+        assert!(plan(VM, "ct", &s, &hw, caps).unwrap().steps.is_empty());
+        assert!(pending(VM, "ct", &s, &hw, caps, &[], None).is_empty());
+
+        s.memory_mib = 2048;
+        let pending = only_pending(plan(VM, "ct", &s, &hw, caps).unwrap());
+        assert_eq!(reasons(&pending), [("memory_mib", PendingReason::Limit)]);
     }
 
     #[test]

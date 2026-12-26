@@ -351,6 +351,32 @@ async fn one_request_makes_a_running_container() {
     assert!(!req.archive.as_ref().unwrap().exists());
 }
 
+/// 켜진 컨테이너의 vCPU와 메모리는 상한을 미리 정하지 않아도 바로 바뀐다.
+#[tokio::test]
+async fn a_running_container_is_resized_at_once() {
+    let (mut env, admin) = rig().await;
+    images(&mut env, &admin).await;
+    let mut body = create("web", "mini");
+    body["spec"]["power"] = "stopped".into();
+    let (status, task) = admin.post("/containers", body).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+    let done = admin.wait_task(&task).await;
+    assert_eq!(done["status"]["state"], "succeeded", "{done}");
+    let done = admin.act("web", "start").await;
+    assert_eq!(done["status"]["state"], "succeeded", "{done}");
+
+    let web = vm(&env, "web");
+    let mut spec = serde_json::to_value(&web.spec).unwrap();
+    spec["cpu"]["cores"] = json!(3);
+    spec["memory_mib"] = json!(web.spec.memory_mib + 100);
+    let (status, task, body) = admin.put_task("/vms/web", json!({ "spec": spec })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let done = admin.wait_task(&json!({ "id": task.expect("task") })).await;
+    assert_eq!(done["status"]["state"], "succeeded", "{done}");
+    assert_eq!(env.hv.vcpus(web.id), Some(3));
+    assert_eq!(env.hv.plugged_mib(web.id), Some(100));
+}
+
 /// 이미지를 확인하지 못하거나 풀지 못하면 볼륨도 컨테이너도 남지 않고, 같은 이름으로 다시 만들 수 있다.
 #[tokio::test]
 async fn a_failed_build_leaves_nothing() {

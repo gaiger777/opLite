@@ -130,6 +130,8 @@ export function HardwareTab({ vm }: { vm: Vm }) {
   // NIC QoS(계획 67)가 하나라도 있으면 칸을 보인다.
   const qos = (vm.spec.nics ?? []).some((nic) => nic.qos);
   const { cpu } = vm.spec;
+  // 컨테이너(계획 175)에는 가상 하드웨어가 없다: 자원·루트 볼륨·네트워크만 보인다.
+  const container = vm.spec.container != null;
   return (
     <div className="flex w-full max-w-[1440px] flex-col gap-6 pt-2">
       <PendingChanges vm={vm} />
@@ -152,7 +154,7 @@ export function HardwareTab({ vm }: { vm: Vm }) {
             {t("vms.cpuValue", {
               sockets: cpu.sockets ?? 1,
               cores: cpu.cores,
-              model: describeSpec(cpu),
+              model: container ? t("vms.containerCpu") : describeSpec(cpu),
             })}
             {/* 켤 때 실제로 쓴 CPU(기준·숨김 목록을 적용한 것, 계획 63) */}
             {hw?.cpu_resolved && (
@@ -182,8 +184,8 @@ export function HardwareTab({ vm }: { vm: Vm }) {
         title={t("vms.disks")}
         actions={
           <>
-            {add("disks", t("vms.hw.addDisk"), t("vms.hw.addDiskLabel"))}
-            {edit("disks", t("vms.disks"))}
+            {!container && add("disks", t("vms.hw.addDisk"), t("vms.hw.addDiskLabel"))}
+            {!container && edit("disks", t("vms.disks"))}
           </>
         }
       >
@@ -229,7 +231,7 @@ export function HardwareTab({ vm }: { vm: Vm }) {
           </TableBody>
         </Table>
       </Section>
-      <Cdroms vm={vm} action={edit("cdroms", t("vms.cdroms"))} />
+      {!container && <Cdroms vm={vm} action={edit("cdroms", t("vms.cdroms"))} />}
       <Section
         title={t("vms.nics")}
         actions={
@@ -297,30 +299,34 @@ export function HardwareTab({ vm }: { vm: Vm }) {
           </TableBody>
         </Table>
       </Section>
-      <Section
-        title={t("vms.hw.firmware")}
-        description={write ? t("vms.hw.firmwareNote") : undefined}
-        card
-        actions={edit(
-          "boot",
-          t("vms.bootOrder"),
-          t("vms.hw.editNamed", { name: t("vms.bootOrder") }),
-        )}
-      >
-        <dl className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-          <Field label={t("vms.firmware")} help={t("help.vms.firmware")} info="vmForm.firmware">
-            {(vm.spec.firmware ?? "uefi").toUpperCase()}
-          </Field>
-          <Field label={t("vms.machine")} help={t("help.vms.machine")} info="vms.machine">
-            {vm.spec.machine}
-          </Field>
-          <Field label={t("vms.bootOrder")} help={t("help.vms.bootOrder")} info="vms.bootOrder">
-            {bootLine(vm) || t("vms.bootNone")}
-          </Field>
-        </dl>
-      </Section>
-      <VmSecurity vm={vm} action={edit("security", t("vms.security.title"))} />
-      <VmPlacement vm={vm} />
+      {!container && (
+        <>
+          <Section
+            title={t("vms.hw.firmware")}
+            description={write ? t("vms.hw.firmwareNote") : undefined}
+            card
+            actions={edit(
+              "boot",
+              t("vms.bootOrder"),
+              t("vms.hw.editNamed", { name: t("vms.bootOrder") }),
+            )}
+          >
+            <dl className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <Field label={t("vms.firmware")} help={t("help.vms.firmware")} info="vmForm.firmware">
+                {(vm.spec.firmware ?? "uefi").toUpperCase()}
+              </Field>
+              <Field label={t("vms.machine")} help={t("help.vms.machine")} info="vms.machine">
+                {vm.spec.machine}
+              </Field>
+              <Field label={t("vms.bootOrder")} help={t("help.vms.bootOrder")} info="vms.bootOrder">
+                {bootLine(vm) || t("vms.bootNone")}
+              </Field>
+            </dl>
+          </Section>
+          <VmSecurity vm={vm} action={edit("security", t("vms.security.title"))} />
+          <VmPlacement vm={vm} />
+        </>
+      )}
       {sheet && (
         <Suspense fallback={null}>
           <HardwareSheet

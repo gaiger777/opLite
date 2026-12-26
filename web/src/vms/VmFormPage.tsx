@@ -19,7 +19,7 @@ import { ListPending } from "@/components/ListPending";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { HOTPLUG_ERROR_CODES, serverErrorMessage } from "@/i18n/errors";
-import { errorCounts, FORM_STEPS } from "@/vms/form/steps";
+import { errorCounts, formSteps } from "@/vms/form/steps";
 import { isConflict, trackHotplug } from "@/vms/form/submit";
 import { ChangeList, RunningNotes, useVmEdit } from "@/vms/form/useVmEdit";
 import type { CarriedEdit } from "@/vms/detail/HardwareSheet";
@@ -65,7 +65,8 @@ function VmForm({ vm }: { vm: Vm }) {
   const carried = useLocation().state as CarriedEdit | null;
   const form = useVmEdit(vm, carried?.vm === vm.id ? () => carried.values : undefined);
   const [params, setParams] = useSearchParams();
-  const step = FORM_STEPS.find((s) => s === params.get("section")) ?? "general";
+  const steps = formSteps(vm);
+  const step = steps.find((s) => s === params.get("section")) ?? "general";
   const show = (next: string) =>
     setParams(
       (p) => {
@@ -117,7 +118,7 @@ function VmForm({ vm }: { vm: Vm }) {
     const found = form.check();
     if (Object.keys(found).length > 0) {
       // 오류가 있는 첫 구획을 열고 그 안의 첫 틀린 입력에 포커스를 준다(긴 폼·좁은 화면·화면 읽기 프로그램).
-      const first = FORM_STEPS.find((s) => errorCounts(found)[s]) ?? "general";
+      const first = steps.find((s) => errorCounts(found)[s]) ?? "general";
       focusIn.current = first;
       if (first !== step) {
         show(first);
@@ -164,10 +165,10 @@ function VmForm({ vm }: { vm: Vm }) {
       <h1 className="flex min-h-(--control-h) items-center text-[22px] leading-tight font-[650] tracking-[-0.015em]">
         {t("vmForm.editTitle", { name: vm.name })}
       </h1>
-      <RunningNotes mode={form.mode} />
+      <RunningNotes mode={form.mode} container={vm.spec.container != null} />
       <Tabs value={step} onValueChange={show}>
         <TabsList variant="line" aria-label={t("vmForm.steps")} className="border-b pb-1">
-          {FORM_STEPS.map((s) => {
+          {steps.map((s) => {
             const errors = counts[s] ?? 0;
             const changed = form.changes.some((c) => c.step === s);
             return (

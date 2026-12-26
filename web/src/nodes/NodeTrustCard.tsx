@@ -189,6 +189,7 @@ export function NodeTrustCard({ node }: { node: Node }) {
           </>
         )}
         <IntegrityFacts node={node} />
+        <p className="text-xs text-muted-foreground">{n("containers")}</p>
       </div>
       {view && dialog === "pcrs" && <PcrDrawer view={view} onClose={() => setDialog(null)} />}
       <ConfirmDialog

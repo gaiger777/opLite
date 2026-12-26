@@ -1,0 +1,126 @@
+import { screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { http, HttpResponse } from "msw";
+
+import type { Node } from "@/api/types";
+import { CEPH, LOCAL, network, NODE_A } from "@/test/builder";
+import { task } from "@/test/fixtures";
+import { ADMIN, mockLists, renderPage } from "@/test/render";
+import { apiUrl, server } from "@/test/server";
+import { BuilderPage } from "@/vmBuilder/BuilderPage";
+
+const NODE: Node = {
+  ...NODE_A,
+  status: { ...NODE_A.status, features: ["containers"], containers: { ready: true } },
+};
+const IMAGE = {
+  id: "ubuntu-24.04-rootfs",
+  title: "Ubuntu 24.04 container",
+  arch: "x86_64",
+  kind: "rootfs",
+  min_size_bytes: 4 * 1024 ** 3,
+  source: "builtin",
+  volumes: [],
+};
+
+function world(node = NODE, images: object[] = [IMAGE, { ...IMAGE, id: "disk", kind: "disk" }]) {
+  const rbd = {
+    ...CEPH,
+    id: "rbd",
+    name: "rbd",
+    spec: { ...CEPH.spec, backend: { kind: "rbd" as const, pool: "p", namespace: "n" } },
+  };
+  mockLists({
+    node: [node],
+    "storage-pool": [LOCAL, rbd as typeof CEPH],
+    network: [network("lan")],
+  });
+  server.use(
+    http.get(apiUrl("/image-catalog"), () => HttpResponse.json({ revision: 1, items: images })),
+  );
+}
+
+const page = (query = "?kind=container") => ({ path: "/vms/-new", url: `/vms/-new${query}` });
+
+it("creates a container from an image", async () => {
+  const user = userEvent.setup();
+  world();
+  const bodies: Record<string, unknown>[] = [];
+  server.use(
+    http.post(apiUrl("/containers"), async ({ request }) => {
+      bodies.push((await request.json()) as Record<string, unknown>);
+      return HttpResponse.json(task("t1", "container-create", "ct"), { status: 202 });
+    }),
+  );
+  renderPage(<BuilderPage />, page());
+  expect(await screen.findByText(/shares the kernel of its node/)).toBeInTheDocument();
+  await screen.findByRole("option", { name: "Ubuntu 24.04 container" });
+  // VM 디스크 이미지와, 노드가 마운트할 수 없는 RBD 풀은 고를 수 없다.
+  expect(screen.getAllByRole("option", { name: /Ubuntu/ })).toHaveLength(1);
+  expect(screen.queryByRole("option", { name: "rbd" })).toBeNull();
+
+  await user.type(screen.getByLabelText("Name"), "ct");
+  expect(screen.getByText(/nobody can log in/)).toBeInTheDocument();
+  await user.type(screen.getByLabelText("root password"), "secret");
+  expect(screen.queryByText(/nobody can log in/)).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Create" }));
+  await waitFor(() => expect(bodies).toHaveLength(1));
+  expect(bodies[0]).toEqual({
+    name: "ct",
+    image: IMAGE.id,
+    pool: "local",
+    size_bytes: 8 * 1024 ** 3,
+    cloud_init: { password: "secret" },
+    spec: {
+      container: {},
+      cpu: { sockets: 1, cores: 1 },
+      memory_mib: 1024,
+      firmware: "uefi",
+      machine: "q35",
+      disks: [],
+      nics: [{ network: "lan", model: "virtio" }],
+      power: "running",
+      restart: "never",
+    },
+  });
+});
+
+it("shows what is wrong before it sends anything", async () => {
+  const user = userEvent.setup();
+  world();
+  renderPage(<BuilderPage />, page());
+  await screen.findByRole("option", { name: "Ubuntu 24.04 container" });
+  await user.clear(screen.getByLabelText("Root volume (GiB)"));
+  await user.type(screen.getByLabelText("Root volume (GiB)"), "3");
+  await user.click(screen.getByRole("button", { name: "Create" }));
+  expect(screen.getByLabelText("Name")).toHaveAccessibleDescription(/lowercase/);
+  expect(screen.getByLabelText("Root volume (GiB)")).toHaveAccessibleDescription(/at least 4 GiB/);
+});
+
+it("says why no node can run a container", async () => {
+  world({
+    ...NODE,
+    status: { ...NODE.status, containers: { ready: false, reason: "crun is not installed" } },
+  });
+  renderPage(<BuilderPage />, page());
+  expect(await screen.findByText(/node-a: crun is not installed/)).toBeInTheDocument();
+});
+
+it("offers the kind first and only to those who may create containers", async () => {
+  const user = userEvent.setup();
+  world();
+  const { router, unmount } = renderPage(<BuilderPage />, page(""));
+  await user.click(await screen.findByRole("radio", { name: "Container" }));
+  expect(router.state.location.search).toBe("?kind=container");
+  await user.click(await screen.findByRole("radio", { name: "VM" }));
+  expect(await screen.findByText("Use: Linux server")).toBeInTheDocument();
+  unmount();
+
+  renderPage(<BuilderPage />, { ...page(""), as: { ...ADMIN, role: "operator" } });
+  const container = await screen.findByRole("radio", { name: "Container" });
+  expect(container).toBeDisabled();
+  expect(container.closest("[title]")).toHaveAttribute(
+    "title",
+    "Creating a container needs the privilege vm.container.",
+  );
+});

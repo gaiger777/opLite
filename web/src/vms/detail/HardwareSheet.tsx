@@ -105,7 +105,7 @@ export function HardwareSheet({
       onClose={onClose}
       onSubmit={submit}
     >
-      <RunningNotes mode={form.mode} />
+      <RunningNotes mode={form.mode} container={vm.spec.container != null} />
       {conflict && (
         <div
           role="status"

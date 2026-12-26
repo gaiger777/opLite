@@ -1,0 +1,74 @@
+// 컨테이너(계획 175)의 상세·편집 화면: VM의 부품을 고치는 칸을 내지 않는다.
+import { screen, within } from "@testing-library/react";
+
+import { memoryReason } from "@/backups/create/SnapshotCard";
+import { exportReason } from "@/exports/exports";
+import { convertReason } from "@/templates/templates";
+import { hardware, NODE, vm } from "@/test/fixtures";
+import { mockLists, renderPage } from "@/test/render";
+import { HardwareTab } from "@/vms/detail/HardwareTab";
+import { VmDetailPage } from "@/vms/VmDetailPage";
+import { VmEditPage } from "@/vms/VmFormPage";
+
+function container(phase: "running" | "stopped" = "stopped") {
+  const ct = vm("ct", phase);
+  ct.spec.container = {};
+  ct.spec.disks = [{ volume: "ct-root", bus: "virtio-blk" }];
+  return ct;
+}
+
+it("edits only what a container has", async () => {
+  mockLists({ vm: [container()], node: [NODE] });
+  const { unmount } = renderPage(<VmEditPage />, {
+    path: "/vms/:name/edit",
+    url: "/vms/ct/edit?section=security",
+  });
+  const tabs = await screen.findAllByRole("tab");
+  expect(tabs.map((tab) => tab.textContent)).toEqual(["General", "Network", "Snapshots"]);
+  // 없는 구획의 주소는 일반을 연다
+  expect(screen.getByLabelText("Memory (MiB)")).toBeInTheDocument();
+  expect(screen.getByLabelText("High availability (HA)")).toBeInTheDocument();
+  for (const id of ["vm-max-vcpus", "vm-max-memory", "vm-cpu-model", "vm-firmware", "vm-machine"]) {
+    expect(document.getElementById(id)).toBeNull();
+  }
+  unmount();
+
+  mockLists({ vm: [vm("web", "stopped")], node: [NODE] });
+  renderPage(<VmEditPage />, { path: "/vms/:name/edit", url: "/vms/web/edit" });
+  expect(await screen.findAllByRole("tab")).toHaveLength(10);
+});
+
+it("shows no virtual hardware of a container", async () => {
+  mockLists({ node: [NODE] });
+  renderPage(<HardwareTab vm={container()} />);
+  expect(await screen.findByRole("table", { name: "Disks" })).toBeInTheDocument();
+  expect(screen.getByRole("table", { name: "Network interfaces" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /disk/i })).toBeNull();
+  expect(screen.queryByText("CD/DVD drives")).toBeNull();
+  expect(screen.queryByText("Machine")).toBeNull();
+  expect(screen.queryByText("TPM 2.0")).toBeNull();
+});
+
+it("marks a container and says it has no guest agent", async () => {
+  mockLists({ vm: [container()], node: [NODE] });
+  renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/ct?tab=guest" });
+  const main = await screen.findByText(/A container has no guest agent/);
+  expect(main).toBeInTheDocument();
+  expect(within(document.body).getAllByTitle("Shares the kernel of its node")).not.toHaveLength(0);
+});
+
+it("gives the reason for what a container cannot do", () => {
+  const ct = container();
+  expect(exportReason(ct)).toBe("vms.reason.containerUnsupported");
+  expect(convertReason(ct, [], [])).toBe("vms.reason.containerUnsupported");
+  expect(memoryReason(container("running"), false)).toBe("vms.reason.containerUnsupported");
+});
+
+it("says what applies at once to a running container", async () => {
+  const ct = container("running");
+  ct.status.hardware = hardware();
+  mockLists({ vm: [ct], node: [NODE] });
+  renderPage(<VmEditPage />, { path: "/vms/:name/edit", url: "/vms/ct/edit" });
+  expect(await screen.findByText(/The container is running/)).toBeInTheDocument();
+  expect(screen.queryByText(/maximum vCPUs/)).toBeNull();
+});

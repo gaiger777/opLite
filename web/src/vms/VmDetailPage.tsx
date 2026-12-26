@@ -142,7 +142,10 @@ export function VmDetailPage() {
         </TabsContent>
         <TabsContent value="guest">
           {/* 탭을 열 때만 묻는다. */}
-          {tab === "guest" && (
+          {tab === "guest" && vm.spec.container && (
+            <p className="pt-2 text-sm text-muted-foreground">{t("vms.containerGuest")}</p>
+          )}
+          {tab === "guest" && !vm.spec.container && (
             <div className="flex flex-col gap-6 pt-2">
               <VmGuestCard vm={vm} />
               <VmGuestTab vm={vm} />

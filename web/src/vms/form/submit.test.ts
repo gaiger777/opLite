@@ -39,3 +39,17 @@ it("returns the hotplug task id from the response header", async () => {
   server.use(http.put(apiUrl(`/vms/${web.id}`), () => HttpResponse.json(web)));
   expect(await updateVm(web, 1, fromVm(web))).toBeNull();
 });
+
+it("keeps a container a container", async () => {
+  const ct = vm("ct", "stopped");
+  ct.spec.container = { nesting: true };
+  let body: { spec: { container?: object } } | undefined;
+  server.use(
+    http.put(apiUrl(`/vms/${ct.id}`), async ({ request }) => {
+      body = (await request.json()) as typeof body;
+      return HttpResponse.json(ct);
+    }),
+  );
+  await updateVm(ct, 1, fromVm(ct));
+  expect(body?.spec.container).toEqual({ nesting: true });
+});

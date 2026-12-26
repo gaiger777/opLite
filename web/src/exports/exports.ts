@@ -35,6 +35,9 @@ export function filePools(pools: readonly StoragePool[]): StoragePool[] {
 
 /** 내보낼 수 없는 까닭(번역 키): 켜져 있거나 바뀌는 중이면 막는다(서버 409 `vm_running`·`vm_busy`). 템플릿은 된다. */
 export function exportReason(vm: Vm): string | null {
+  if (vm.spec.container) {
+    return "vms.reason.containerUnsupported";
+  }
   return vm.status.phase === "stopped" && vm.spec.power !== "running" ? null : "vms.reason.running";
 }
 

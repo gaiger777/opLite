@@ -2360,6 +2360,7 @@ mod tests {
                 "sealed-secrets",
                 "cluster-rename",
                 "ovn-pins",
+                "containers",
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);

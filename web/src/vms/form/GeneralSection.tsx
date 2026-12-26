@@ -54,6 +54,7 @@ export function GeneralSection({
   vmId,
   own,
   advanced = false,
+  container = false,
 }: {
   values: VmFormValues;
   errors: Record<string, string>;
@@ -85,6 +86,8 @@ export function GeneralSection({
    * 없이
    */
   advanced?: boolean;
+  /** 컨테이너(계획 175): 가상 하드웨어(핫플러그 상한·CPU 모델·펌웨어·머신·NUMA)와 게스트 감시가 없다. */
+  container?: boolean;
 }) {
   const { t } = useTranslation();
   const perms = usePermissions();
@@ -147,7 +150,7 @@ export function GeneralSection({
   const basic = !advanced;
   const body = (
     <>
-      {live && (
+      {live && !container && (
         <p className="text-sm text-muted-foreground sm:col-span-2">{t("vmForm.liveHint")}</p>
       )}
       {creating && basic && (
@@ -214,146 +217,150 @@ export function GeneralSection({
           )}
         </Field>
       )}
-      <Field
-        id="vm-max-vcpus"
-        label={t("vmForm.maxVcpus")}
-        error={errors.maxVcpus}
-        help={t("vmForm.maxVcpusHint")}
-        info="vmForm.maxVcpus"
-      >
-        {(a11y) => (
-          <Input
+      {!container && (
+        <>
+          <Field
             id="vm-max-vcpus"
-            {...a11y}
-            type="number"
-            min={1}
-            max={MAX_VCPUS}
-            disabled={cvm}
-            title={cvmTitle}
-            value={values.maxVcpus}
-            onChange={(e) => onChange({ maxVcpus: e.target.value })}
-          />
-        )}
-      </Field>
-      <Field
-        id="vm-max-memory"
-        label={t("vmForm.maxMemory")}
-        error={errors.maxMemory}
-        help={t("vmForm.maxMemoryHint")}
-        info="vmForm.maxMemory"
-      >
-        {(a11y) => (
-          <Input
-            id="vm-max-memory"
-            {...a11y}
-            type="number"
-            min={MEMORY_HOTPLUG_ALIGN_MIB}
-            max={MAX_HOTPLUG_MEMORY_MIB}
-            step={MEMORY_HOTPLUG_ALIGN_MIB}
-            disabled={cvm}
-            title={cvmTitle}
-            value={values.maxMemory}
-            onChange={(e) => onChange({ maxMemory: e.target.value })}
-          />
-        )}
-      </Field>
-      <CpuModelPicker
-        id="vm-cpu-model"
-        label={t("vmForm.cpuModel")}
-        value={values.model}
-        arch={archOf(values.machine)}
-        disabled={cvm}
-        onChange={(model) => {
-          chose.current = true;
-          autoCluster.current = false;
-          setArchReset(false);
-          onChange({ model });
-        }}
-      />
-      {archReset && (
-        <p role="status" className="text-xs text-muted-foreground sm:col-span-2">
-          {t("cpu.model.archReset")}
-        </p>
-      )}
-      <Field
-        id="vm-firmware"
-        label={t("vms.firmware")}
-        help={t("help.vmForm.firmware")}
-        info="vmForm.firmware"
-      >
-        {(a11y) => (
-          <NativeSelect
-            {...a11y}
-            id="vm-firmware"
-            className="w-full"
-            value={values.firmware}
-            // 강화 VM(계획 104)·기밀 VM(계획 106)은 UEFI를 요구한다 — 끄면 풀린다
-            disabled={values.hardened || cvm}
-            title={cvmTitle ?? (values.hardened ? t("vmForm.hardenedLocked") : undefined)}
-            onChange={(e) => onChange({ firmware: e.target.value as VmFormValues["firmware"] })}
+            label={t("vmForm.maxVcpus")}
+            error={errors.maxVcpus}
+            help={t("vmForm.maxVcpusHint")}
+            info="vmForm.maxVcpus"
           >
-            <NativeSelectOption value="uefi">UEFI</NativeSelectOption>
-            <NativeSelectOption value="bios">BIOS</NativeSelectOption>
-          </NativeSelect>
-        )}
-      </Field>
-      <Field
-        id="vm-machine"
-        label={t("vms.machine")}
-        help={t("help.vmForm.machine")}
-        info="vmForm.machine"
-      >
-        {(a11y) => (
-          <NativeSelect
-            {...a11y}
-            id="vm-machine"
-            className="w-full"
-            value={values.machine}
-            disabled={cvm}
-            title={cvmTitle}
-            onChange={(e) => {
-              onMachineChosen();
-              onChange(withMachine({ machine: e.target.value as VmFormValues["machine"] }));
-            }}
-          >
-            {/* 노드를 모르면(폴더 사용자) 서버가 클러스터 아키텍처로 고른다. */}
-            {(nodes === undefined || values.machine === "") && (
-              <NativeSelectOption value="">{t("vmForm.machineAuto")}</NativeSelectOption>
+            {(a11y) => (
+              <Input
+                id="vm-max-vcpus"
+                {...a11y}
+                type="number"
+                min={1}
+                max={MAX_VCPUS}
+                disabled={cvm}
+                title={cvmTitle}
+                value={values.maxVcpus}
+                onChange={(e) => onChange({ maxVcpus: e.target.value })}
+              />
             )}
-            <NativeSelectOption value="q35">q35 (x86_64)</NativeSelectOption>
-            <NativeSelectOption value="virt">virt (aarch64)</NativeSelectOption>
-          </NativeSelect>
-        )}
-      </Field>
-      <CpuFlagsInput
-        id="vm-cpu-flags"
-        label={t("cpu.flags.label")}
-        help={live ? t("cpu.flags.liveHint") : t("cpu.flags.hint")}
-        info="cpu.flags"
-        flags={values.cpuFlags}
-        arches={[archOf(values.machine)]}
-        signed
-        disabled={cvm}
-        onChange={(cpuFlags) => onChange({ cpuFlags })}
-      />
-      <NumaSection
-        sockets={values.sockets}
-        cores={values.cores}
-        maxVcpus={values.maxVcpus}
-        value={values.numa}
-        onChange={(numa) => onChange({ numa })}
-        onSockets={(sockets) => {
-          // vCPU 수(소켓 × 코어)를 그대로 둔다(리뷰 1 웹 — 소켓을 늘리면 vCPU가 곱해졌다).
-          const cores = coresFor(values.sockets, values.cores, sockets);
-          onChange(cores === null ? { sockets } : { sockets, cores: String(cores) });
-        }}
-        own={own}
-        errors={errors}
-        canDedicate={canDedicate}
-        spec={toSpec(values, "stopped")}
-        running={!creating && locked}
-        confidential={cvm}
-      />
+          </Field>
+          <Field
+            id="vm-max-memory"
+            label={t("vmForm.maxMemory")}
+            error={errors.maxMemory}
+            help={t("vmForm.maxMemoryHint")}
+            info="vmForm.maxMemory"
+          >
+            {(a11y) => (
+              <Input
+                id="vm-max-memory"
+                {...a11y}
+                type="number"
+                min={MEMORY_HOTPLUG_ALIGN_MIB}
+                max={MAX_HOTPLUG_MEMORY_MIB}
+                step={MEMORY_HOTPLUG_ALIGN_MIB}
+                disabled={cvm}
+                title={cvmTitle}
+                value={values.maxMemory}
+                onChange={(e) => onChange({ maxMemory: e.target.value })}
+              />
+            )}
+          </Field>
+          <CpuModelPicker
+            id="vm-cpu-model"
+            label={t("vmForm.cpuModel")}
+            value={values.model}
+            arch={archOf(values.machine)}
+            disabled={cvm}
+            onChange={(model) => {
+              chose.current = true;
+              autoCluster.current = false;
+              setArchReset(false);
+              onChange({ model });
+            }}
+          />
+          {archReset && (
+            <p role="status" className="text-xs text-muted-foreground sm:col-span-2">
+              {t("cpu.model.archReset")}
+            </p>
+          )}
+          <Field
+            id="vm-firmware"
+            label={t("vms.firmware")}
+            help={t("help.vmForm.firmware")}
+            info="vmForm.firmware"
+          >
+            {(a11y) => (
+              <NativeSelect
+                {...a11y}
+                id="vm-firmware"
+                className="w-full"
+                value={values.firmware}
+                // 강화 VM(계획 104)·기밀 VM(계획 106)은 UEFI를 요구한다 — 끄면 풀린다
+                disabled={values.hardened || cvm}
+                title={cvmTitle ?? (values.hardened ? t("vmForm.hardenedLocked") : undefined)}
+                onChange={(e) => onChange({ firmware: e.target.value as VmFormValues["firmware"] })}
+              >
+                <NativeSelectOption value="uefi">UEFI</NativeSelectOption>
+                <NativeSelectOption value="bios">BIOS</NativeSelectOption>
+              </NativeSelect>
+            )}
+          </Field>
+          <Field
+            id="vm-machine"
+            label={t("vms.machine")}
+            help={t("help.vmForm.machine")}
+            info="vmForm.machine"
+          >
+            {(a11y) => (
+              <NativeSelect
+                {...a11y}
+                id="vm-machine"
+                className="w-full"
+                value={values.machine}
+                disabled={cvm}
+                title={cvmTitle}
+                onChange={(e) => {
+                  onMachineChosen();
+                  onChange(withMachine({ machine: e.target.value as VmFormValues["machine"] }));
+                }}
+              >
+                {/* 노드를 모르면(폴더 사용자) 서버가 클러스터 아키텍처로 고른다. */}
+                {(nodes === undefined || values.machine === "") && (
+                  <NativeSelectOption value="">{t("vmForm.machineAuto")}</NativeSelectOption>
+                )}
+                <NativeSelectOption value="q35">q35 (x86_64)</NativeSelectOption>
+                <NativeSelectOption value="virt">virt (aarch64)</NativeSelectOption>
+              </NativeSelect>
+            )}
+          </Field>
+          <CpuFlagsInput
+            id="vm-cpu-flags"
+            label={t("cpu.flags.label")}
+            help={live ? t("cpu.flags.liveHint") : t("cpu.flags.hint")}
+            info="cpu.flags"
+            flags={values.cpuFlags}
+            arches={[archOf(values.machine)]}
+            signed
+            disabled={cvm}
+            onChange={(cpuFlags) => onChange({ cpuFlags })}
+          />
+          <NumaSection
+            sockets={values.sockets}
+            cores={values.cores}
+            maxVcpus={values.maxVcpus}
+            value={values.numa}
+            onChange={(numa) => onChange({ numa })}
+            onSockets={(sockets) => {
+              // vCPU 수(소켓 × 코어)를 그대로 둔다(리뷰 1 웹 — 소켓을 늘리면 vCPU가 곱해졌다).
+              const cores = coresFor(values.sockets, values.cores, sockets);
+              onChange(cores === null ? { sockets } : { sockets, cores: String(cores) });
+            }}
+            own={own}
+            errors={errors}
+            canDedicate={canDedicate}
+            spec={toSpec(values, "stopped")}
+            running={!creating && locked}
+            confidential={cvm}
+          />
+        </>
+      )}
       {creating && basic && (
         <FolderField value={values.folder} onChange={(folder) => onChange({ folder })} />
       )}
@@ -559,60 +566,64 @@ export function GeneralSection({
               />
             )}
           </Field>
-          <div className="flex flex-col gap-1.5 sm:col-span-2">
-            <div className="flex items-center gap-2">
-              <Switch
-                id="vm-guest-watch"
-                aria-describedby="vm-guest-watch-hint"
-                checked={values.guestWatch}
-                onCheckedChange={(guestWatch) => onChange({ guestWatch })}
-              />
-              <Label htmlFor="vm-guest-watch">{t("vmForm.guestWatch")}</Label>
-              <InfoButton
-                topic="vmForm.guestWatch"
-                label={t("vmForm.guestWatch")}
-                line={t("vmForm.guestWatchHint")}
-              />
-            </div>
-            <p id="vm-guest-watch-hint" className="text-xs text-muted-foreground">
-              {t("vmForm.guestWatchHint")}
-            </p>
-          </div>
-          {values.guestWatch && (
-            <Field
-              id="vm-guest-watch-secs"
-              label={t("vmForm.guestWatchSecs")}
-              error={errors.guestWatchSecs}
-              help={t("vmForm.guestWatchSecsHint")}
-            >
-              {(a11y) => (
-                <Input
-                  id="vm-guest-watch-secs"
-                  {...a11y}
-                  type="number"
-                  min={MIN_GUEST_WATCH_SECS}
-                  max={MAX_GUEST_WATCH_SECS}
-                  value={values.guestWatchSecs}
-                  onChange={(e) => onChange({ guestWatchSecs: e.target.value })}
-                />
-              )}
-            </Field>
-          )}
-          {values.guestWatch && (
-            <div className="space-y-1">
-              <div className="flex items-center gap-2">
-                <Switch
-                  id="vm-guest-watch-app"
-                  aria-describedby="vm-guest-watch-app-hint"
-                  checked={values.guestWatchApp}
-                  onCheckedChange={(guestWatchApp) => onChange({ guestWatchApp })}
-                />
-                <Label htmlFor="vm-guest-watch-app">{t("vmForm.guestWatchApp")}</Label>
+          {!container && (
+            <>
+              <div className="flex flex-col gap-1.5 sm:col-span-2">
+                <div className="flex items-center gap-2">
+                  <Switch
+                    id="vm-guest-watch"
+                    aria-describedby="vm-guest-watch-hint"
+                    checked={values.guestWatch}
+                    onCheckedChange={(guestWatch) => onChange({ guestWatch })}
+                  />
+                  <Label htmlFor="vm-guest-watch">{t("vmForm.guestWatch")}</Label>
+                  <InfoButton
+                    topic="vmForm.guestWatch"
+                    label={t("vmForm.guestWatch")}
+                    line={t("vmForm.guestWatchHint")}
+                  />
+                </div>
+                <p id="vm-guest-watch-hint" className="text-xs text-muted-foreground">
+                  {t("vmForm.guestWatchHint")}
+                </p>
               </div>
-              <p id="vm-guest-watch-app-hint" className="text-xs text-muted-foreground">
-                {t("vmForm.guestWatchAppHint")}
-              </p>
-            </div>
+              {values.guestWatch && (
+                <Field
+                  id="vm-guest-watch-secs"
+                  label={t("vmForm.guestWatchSecs")}
+                  error={errors.guestWatchSecs}
+                  help={t("vmForm.guestWatchSecsHint")}
+                >
+                  {(a11y) => (
+                    <Input
+                      id="vm-guest-watch-secs"
+                      {...a11y}
+                      type="number"
+                      min={MIN_GUEST_WATCH_SECS}
+                      max={MAX_GUEST_WATCH_SECS}
+                      value={values.guestWatchSecs}
+                      onChange={(e) => onChange({ guestWatchSecs: e.target.value })}
+                    />
+                  )}
+                </Field>
+              )}
+              {values.guestWatch && (
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2">
+                    <Switch
+                      id="vm-guest-watch-app"
+                      aria-describedby="vm-guest-watch-app-hint"
+                      checked={values.guestWatchApp}
+                      onCheckedChange={(guestWatchApp) => onChange({ guestWatchApp })}
+                    />
+                    <Label htmlFor="vm-guest-watch-app">{t("vmForm.guestWatchApp")}</Label>
+                  </div>
+                  <p id="vm-guest-watch-app-hint" className="text-xs text-muted-foreground">
+                    {t("vmForm.guestWatchAppHint")}
+                  </p>
+                </div>
+              )}
+            </>
           )}
         </>
       )}
