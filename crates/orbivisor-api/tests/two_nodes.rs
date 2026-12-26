@@ -40,6 +40,7 @@ use orbivisor_peer::{GrpcNetwork, HistoryError, MetricsReply, MetricsSource, Pee
 use orbivisor_reconciler::ha::LeaseRenewer;
 use orbivisor_reconciler::{FirmwareFetcher, HaConfig, HaGuard, Reconciler};
 use orbivisor_types::auth::{Role, SessionSpec, UserSpec};
+use orbivisor_types::disk_key::Kek;
 use orbivisor_types::metrics::{
     Cf as HistoryCf, HistoryQuery, HistoryReply, HistoryScope, MetricsQuery, MetricsScope,
     NodeSample, NodeSeries, Tier, TopVm, VmSample, VmSeries,
@@ -311,7 +312,10 @@ impl Node {
             self.cluster.clone(),
             work.join("updates"),
         ));
+        // opld처럼 API와 노드 간 서버가 같은 키 고리를 쓴다.
+        let keys = Arc::new(orbivisor_api::key_ring::KeyRing::open(work.join("keys")));
         let mut service = PeerService::new(self.cluster.clone(), Some(hv.clone()))
+            .with_keks(keys.clone())
             .with_migrations(Arc::new(incoming))
             .with_uefi_vars(work.join("state"))
             .with_audit(audit.clone())
@@ -388,6 +392,7 @@ impl Node {
         // opld처럼 API와 노드 간 서버가 같은 AI 도우미를 쓴다(대화 파일은 `work/ai`).
         state.ai = self.ai.clone();
         state.peers = Some(self.peers.clone());
+        state.keys = keys;
         state.audit = audit;
         state.metrics = metrics;
         state.open_usage = Some(self.open_usage.clone());
@@ -499,6 +504,42 @@ async fn two_nodes_with(
     );
     a.cluster.create(&admin).await.unwrap();
     (root, a, b)
+}
+
+/// TPM을 잃어 풀지 못하는 봉인 파일은 지금 쓰는 곳이 없는 키라도 다른 노드에게 다시 받아 바꾼다(계획 172의 남은 것 — 실험실에서
+/// 쓰지 않는 디스크 암호화 키가 죽은 `.cred`로 남았다).
+#[tokio::test]
+async fn a_sealed_key_nobody_uses_is_fetched_again() {
+    let ca = ClusterCa::generate("test").unwrap();
+    let root = TempDir::new().unwrap();
+    let mut a = Node::open(&ca, &root, "node1").await;
+    let mut b = Node::open(&ca, &root, "node2").await;
+    let (kek, lost) = (Kek::generate(), Kek::generate().id());
+    let keys = root.path().join(format!("{}-work", b.id)).join("keys");
+    std::fs::create_dir_all(&keys).unwrap();
+    for id in [&kek.id(), &lost] {
+        std::fs::write(keys.join(format!("{id}.cred")), "sealed by a lost TPM").unwrap();
+    }
+    a.serve(&root).await;
+    b.serve(&root).await;
+    let members = [&a, &b].map(|n| (NodeId(n.id), OrbNode::single(&n.addr)));
+    a.cluster.initialize(members.into()).await.unwrap();
+    for node in [&a, &b] {
+        a.cluster.create(&node_resource(node, None)).await.unwrap();
+    }
+    let id = a.state.as_ref().unwrap().keys.store(&kek).unwrap();
+    let state = b.state.as_ref().unwrap();
+    for _ in 0..50 {
+        orbivisor_api::key_ring::sync_once(state).await;
+        if state.keys.get(&id).is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(keys.join(format!("{id}.key")).exists());
+    assert!(!keys.join(format!("{id}.cred")).exists());
+    // 아무도 갖지 않은 키의 파일은 지우지 않는다(그 TPM이 돌아올 수 있다).
+    assert!(keys.join(format!("{lost}.cred")).exists());
 }
 
 /// 세 노드 클러스터(계획 84-9 — AI 도우미의 "받은 노드·집 노드·셋째 노드"가 모두 다른 경우). 두 노드와 같은 준비다.

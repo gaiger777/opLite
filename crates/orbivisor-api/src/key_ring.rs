@@ -559,6 +559,10 @@ pub async fn sync_secret_keys(state: &AppState) -> bool {
 /// 한 번 맞추기(시험이 직접 부른다)
 pub async fn sync_once(state: &AppState) {
     sync_secret_keys(state).await;
+    // TPM을 잃어 풀지 못한 봉인 파일은 지금 쓰는 곳이 없는 키라도 다시 받는다. 가진 노드가 없으면 파일을 그대로 둔다.
+    for id in state.keys.sealed() {
+        kek(state, &id).await;
+    }
     let Ok((_, providers)) = state.cluster.list::<KeyProviderSpec>() else {
         return;
     };
