@@ -367,6 +367,44 @@ async fn transacts_against_the_fake_server_like_the_real_one() {
 
 // ---- mTLS ----
 
+/// `clients`(CA나 고정한 인증서)가 낸 클라이언트만 받는 서버 설정
+fn server_config(clients: &[&str], cert: &str, key: &str) -> rustls::ServerConfig {
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let mut roots = RootCertStore::empty();
+    for pem in clients {
+        roots
+            .add(CertificateDer::from_pem_slice(pem.as_bytes()).unwrap())
+            .unwrap();
+    }
+    let verifier = rustls::server::WebPkiClientVerifier::builder_with_provider(
+        Arc::new(roots),
+        provider.clone(),
+    )
+    .build()
+    .unwrap();
+    rustls::ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_client_cert_verifier(verifier)
+        .with_single_cert(
+            vec![CertificateDer::from_pem_slice(cert.as_bytes()).unwrap()],
+            PrivateKeyDer::from_pem_slice(key.as_bytes()).unwrap(),
+        )
+        .unwrap()
+}
+
+/// 스스로 서명한 OVN 인증서(계획 173)와 키
+fn pinned_cert(sans: &[&str], key: &rcgen::KeyPair) -> String {
+    let sans: Vec<String> = sans.iter().map(|s| s.to_string()).collect();
+    let mut params = rcgen::CertificateParams::new(sans).unwrap();
+    params.is_ca = rcgen::IsCa::ExplicitNoCa;
+    params.extended_key_usages = vec![
+        rcgen::ExtendedKeyUsagePurpose::ServerAuth,
+        rcgen::ExtendedKeyUsagePurpose::ClientAuth,
+    ];
+    params.self_signed(key).unwrap().pem()
+}
+
 struct Pki {
     ca_pem: String,
     issuer: rcgen::Issuer<'static, rcgen::KeyPair>,
@@ -404,26 +442,7 @@ impl Pki {
     /// 이 CA의 클라이언트 인증서를 요구하는 서버 설정
     fn server(&self, sans: &[&str]) -> rustls::ServerConfig {
         let (cert, key) = self.node(sans);
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
-        let mut roots = RootCertStore::empty();
-        roots
-            .add(CertificateDer::from_pem_slice(self.ca_pem.as_bytes()).unwrap())
-            .unwrap();
-        let verifier = rustls::server::WebPkiClientVerifier::builder_with_provider(
-            Arc::new(roots),
-            provider.clone(),
-        )
-        .build()
-        .unwrap();
-        rustls::ServerConfig::builder_with_provider(provider)
-            .with_safe_default_protocol_versions()
-            .unwrap()
-            .with_client_cert_verifier(verifier)
-            .with_single_cert(
-                vec![CertificateDer::from_pem_slice(cert.as_bytes()).unwrap()],
-                PrivateKeyDer::from_pem_slice(key.as_bytes()).unwrap(),
-            )
-            .unwrap()
+        server_config(&[&self.ca_pem], &cert, &key)
     }
 
     fn client(&self) -> Transport {
@@ -439,6 +458,7 @@ async fn mutual_tls_checks_the_ca_and_the_server_name() {
     let at = |names: &[&str]| Endpoint {
         addr: fake.addr(),
         names: names.iter().map(|s| s.to_string()).collect(),
+        ..Endpoint::ip(fake.addr())
     };
     let t = Duration::from_secs(5);
     let c = OvsdbClient::connect(&pki.client(), &at(&["127.0.0.1"]), t)
@@ -478,6 +498,143 @@ async fn mutual_tls_checks_the_ca_and_the_server_name() {
     .await
     .unwrap();
     assert!(c.echo().await.is_err());
+}
+
+/// 중앙마다 그 중앙이 올린 인증서만 믿는다(계획 173): 다른 노드가 자기 키로 이 중앙의 이름을 대도 붙지 않는다.
+#[tokio::test]
+async fn a_central_is_trusted_only_by_the_certificates_it_published() {
+    let t = Duration::from_secs(5);
+    let new_key = || rcgen::KeyPair::generate().unwrap();
+    let (central_key, next_key, other_key, own_key) = (new_key(), new_key(), new_key(), new_key());
+    let central = pinned_cert(&["127.0.0.1"], &central_key);
+    let next = pinned_cert(&["10.7.7.7"], &next_key);
+    // 다른 노드의 키로 낸, 이 중앙의 이름을 대는 인증서
+    let forged = pinned_cert(&["127.0.0.1"], &other_key);
+    let own = pinned_cert(&["10.9.9.9"], &own_key);
+    let der = |pem: &str| CertificateDer::from_pem_slice(pem.as_bytes()).unwrap();
+    let ours = Transport::Tls(OvsdbTls::pinned(None, &own, &own_key.serialize_pem()).unwrap());
+    let serve = async |cert: &str, key: &rcgen::KeyPair| {
+        let config = server_config(&[&own], cert, &key.serialize_pem());
+        FakeOvsdb::start_tls(NB_DB, config).await
+    };
+    let at = |fake: &FakeOvsdb, pins: &[&str]| Endpoint {
+        pins: pins.iter().map(|p| der(p)).collect(),
+        trusts_own: true,
+        ..Endpoint::ip(fake.addr())
+    };
+    let real = serve(&central, &central_key).await;
+    let c = OvsdbClient::connect(&ours, &at(&real, &[&central]), t)
+        .await
+        .unwrap();
+    c.echo().await.unwrap();
+    // 옛것과 새것을 함께 올린 중앙: 어느 쪽을 내밀어도 붙고, 고정한 것은 이름을 보지 않는다.
+    let moved = serve(&next, &next_key).await;
+    for fake in [&real, &moved] {
+        let c = OvsdbClient::connect(&ours, &at(fake, &[&central, &next]), t)
+            .await
+            .unwrap();
+        c.echo().await.unwrap();
+    }
+    // 묶음을 CA처럼 믿으면 다른 노드의 인증서도 이름만 맞으면 받는다. 고정하면 받지 않는다.
+    let thief = serve(&forged, &other_key).await;
+    let bundle = format!("{central}{forged}");
+    let as_cas = OvsdbTls::from_pem(&bundle, &own, &own_key.serialize_pem()).unwrap();
+    OvsdbClient::connect(&Transport::Tls(as_cas), &Endpoint::ip(thief.addr()), t)
+        .await
+        .unwrap()
+        .echo()
+        .await
+        .unwrap();
+    let e = OvsdbClient::connect(&ours, &at(&thief, &[&central]), t)
+        .await
+        .unwrap_err();
+    assert!(e.to_string().contains("TLS"), "{e}");
+    // 올린 것이 없는 중앙은 믿을 길이 없다.
+    assert!(
+        OvsdbClient::connect(&ours, &at(&real, &[]), t)
+            .await
+            .is_err()
+    );
+}
+
+/// 인증서가 같아도 그 키로 서명하지 못하면 받지 않는다.
+#[test]
+fn a_copied_pin_without_its_key_is_refused() {
+    use rustls::sign::{CertifiedKey, SingleCertAndKey};
+    let (key, stolen) = (
+        rcgen::KeyPair::generate().unwrap(),
+        rcgen::KeyPair::generate().unwrap(),
+    );
+    let cert = pinned_cert(&["127.0.0.1"], &key);
+    let der = CertificateDer::from_pem_slice(cert.as_bytes()).unwrap();
+    let handshake = |signer: &rcgen::KeyPair| -> Result<(), rustls::Error> {
+        let signer = PrivateKeyDer::from_pem_slice(signer.serialize_pem().as_bytes()).unwrap();
+        let signer = rustls::crypto::ring::sign::any_supported_type(&signer).unwrap();
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let server = rustls::ServerConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_cert_resolver(Arc::new(SingleCertAndKey::from(CertifiedKey::new(
+                vec![der.clone()],
+                signer,
+            ))));
+        let endpoint = Endpoint {
+            pins: vec![der.clone()],
+            trusts_own: true,
+            ..Endpoint::ip("127.0.0.1:1".parse().unwrap())
+        };
+        let config = OvsdbTls::pinned(None, &cert, &key.serialize_pem())
+            .unwrap()
+            .config(&endpoint)
+            .unwrap();
+        let name = ServerName::try_from("127.0.0.1").unwrap();
+        let mut c = rustls::ClientConnection::new(Arc::new(config), name).unwrap();
+        let mut s = rustls::ServerConnection::new(Arc::new(server)).unwrap();
+        while c.is_handshaking() {
+            let mut buf = Vec::new();
+            while c.wants_write() {
+                c.write_tls(&mut buf).unwrap();
+            }
+            s.read_tls(&mut buf.as_slice()).unwrap();
+            s.process_new_packets()?;
+            let mut buf = Vec::new();
+            while s.wants_write() {
+                s.write_tls(&mut buf).unwrap();
+            }
+            let mut rest = buf.as_slice();
+            while !rest.is_empty() {
+                c.read_tls(&mut rest).unwrap();
+                c.process_new_packets()?;
+            }
+        }
+        Ok(())
+    };
+    handshake(&key).unwrap();
+    assert!(matches!(
+        handshake(&stolen),
+        Err(rustls::Error::InvalidCertificate(
+            CertificateError::BadSignature
+        ))
+    ));
+}
+
+/// 옮기는 동안: 이 노드를 믿는다고 알린 중앙에만 고정하는 인증서를 내민다.
+#[test]
+fn the_client_shows_its_own_certificate_only_where_it_is_trusted() {
+    let pki = Pki::new();
+    let (cert, key) = pki.node(&["10.9.9.9"]);
+    let own_key = rcgen::KeyPair::generate().unwrap();
+    let own = pinned_cert(&["10.9.9.9"], &own_key);
+    let ca = OvsdbTls::from_pem(&pki.ca_pem, &cert, &key).unwrap();
+    let both = OvsdbTls::pinned(Some(ca.clone()), &own, &own_key.serialize_pem()).unwrap();
+    let only = OvsdbTls::pinned(None, &own, &own_key.serialize_pem()).unwrap();
+    let shows = |tls: &OvsdbTls, trusts_own| tls.identity(trusts_own).unwrap().chain.clone();
+    let der = |pem: &str| vec![CertificateDer::from_pem_slice(pem.as_bytes()).unwrap()];
+    assert_eq!(shows(&both, false), der(&cert));
+    assert_eq!(shows(&both, true), der(&own));
+    assert_eq!(shows(&ca, true), der(&cert));
+    assert_eq!(shows(&only, false), der(&own));
 }
 
 #[test]

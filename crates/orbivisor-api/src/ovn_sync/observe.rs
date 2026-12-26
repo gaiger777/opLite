@@ -14,7 +14,7 @@ use orbivisor_types::node::NodeSpec;
 use orbivisor_types::sdn::{SDN_NAME, SdnPhase, SdnSpec};
 use tokio::sync::Notify;
 
-use super::{OvnSyncConfig, OvnSyncer, central_hosts, nb, now_ms, parse_monitor};
+use super::{CentralHost, OvnSyncConfig, central_hosts, nb, now_ms, parse_monitor};
 
 /// 관찰 읽기의 붙기·요청 시간 제한(OvnSync 쓰기의 `timeout`보다 짧다 — 꺼진 중앙을 오래 기다리지 않게)
 pub(crate) const OBSERVE_TIMEOUT: Duration = Duration::from_secs(2);
@@ -49,7 +49,7 @@ impl Observer {
     async fn client(
         &self,
         current: Option<OvsdbClient>,
-        centrals: &[(std::net::IpAddr, Option<String>)],
+        centrals: &[CentralHost],
         db: &str,
         port: u16,
         prefer: Option<SocketAddr>,
@@ -64,8 +64,7 @@ impl Observer {
                 Err(e) => tracing::debug!(error = %e, "reconnecting the SDN observer"),
             }
         }
-        let transport = self.config.transport.transport()?;
-        let endpoints = OvnSyncer::endpoints(centrals, port, prefer);
+        let (transport, endpoints) = self.config.transport.open(centrals, port, prefer)?;
         OvsdbClient::connect_any(&transport, &endpoints, db, false, self.timeout()).await
     }
 

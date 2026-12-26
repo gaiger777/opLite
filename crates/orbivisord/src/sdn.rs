@@ -2441,7 +2441,11 @@ mod tests {
         assert_eq!(host.read_tls().unwrap().unwrap().key_pem, switched.key_pem);
 
         // Orbivisor의 OVSDB 클라이언트도 같은 규칙을 따른다(모두가 OVN CA를 믿기 전에는 노드 인증서).
-        assert!(orbivisor_api::ovn_client_tls(&s.cluster, &s.root.join("pki")).is_ok());
+        let transport = orbivisor_api::OvnTransport::Tls {
+            pki: s.root.join("pki"),
+            cluster: s.cluster.clone(),
+        };
+        assert!(transport.open(&[], 1, None).is_ok());
     }
 
     /// 고정한 인증서를 모르는 판의 기능
@@ -2678,6 +2682,99 @@ mod tests {
         assert_ne!(me.files().cert_pem, leaked);
         assert!(accepts(&peers[0], &me.files().cert_pem, &[]));
         assert!(!accepts(&peers[0], &leaked, &[]));
+    }
+
+    /// `central`의 지금 파일로 연 중앙에 `leader`가 붙어 쓸 수 있는지
+    async fn writes(cluster: &Arc<Cluster>, leader: &Peer, central: &Peer) -> Result<(), String> {
+        use orbivisor_driver::ovn::{FakeOvsdb, NB_DB, OvsdbClient};
+        use rustls_pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
+        let files = central.files();
+        let mut roots = rustls::RootCertStore::empty();
+        for ca in CertificateDer::pem_slice_iter(files.ca_pem.as_bytes()) {
+            roots.add(ca.unwrap()).unwrap();
+        }
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let clients = rustls::server::WebPkiClientVerifier::builder_with_provider(
+            Arc::new(roots),
+            provider.clone(),
+        );
+        let config = rustls::ServerConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_client_cert_verifier(clients.build().unwrap())
+            .with_single_cert(
+                vec![CertificateDer::from_pem_slice(files.cert_pem.as_bytes()).unwrap()],
+                PrivateKeyDer::from_pem_slice(files.key_pem.as_bytes()).unwrap(),
+            )
+            .unwrap();
+        let fake = FakeOvsdb::start_tls(NB_DB, config).await;
+        let host = node_of(cluster, central.node).spec.address;
+        let host = host.rsplit_once(':').map(|(h, _)| h.to_string());
+        let at = orbivisor_api::CentralHost {
+            node: central.node,
+            address: fake.addr().ip(),
+            host,
+        };
+        let transport = orbivisor_api::OvnTransport::Tls {
+            pki: leader.pki.clone(),
+            cluster: cluster.clone(),
+        };
+        let text = |e: orbivisor_driver::ovn::OvsdbError| e.to_string();
+        let (transport, endpoints) = transport
+            .open(&[at], fake.addr().port(), None)
+            .map_err(text)?;
+        let wait = Duration::from_secs(5);
+        let c = OvsdbClient::connect(&transport, &endpoints[0], wait)
+            .await
+            .map_err(text)?;
+        c.echo().await.map_err(text)
+    }
+
+    /// 리더에 OVN이 없어도(macOS 노드도) 옮기기 앞·중간·뒤 모두 중앙에 쓴다. OVN CA가 지워진 뒤에는 CA로 붙지 않는다.
+    #[tokio::test]
+    async fn a_leader_without_ovn_reaches_the_centrals_all_the_way() {
+        let (s, peers) = two_ovn_nodes().await;
+        let third = add_node(&s.cluster, "n3", "10.0.0.3", true, None).await;
+        let spec = ca_of(&s.cluster);
+        let ca = orbivisor_peer::pki::ClusterCa {
+            cert_pem: spec.ca_cert_pem,
+            key_pem: spec.ca_key_pem,
+        };
+        let leader = Peer {
+            node: third,
+            host: peers[0].host.clone(),
+            pki: s.root.join("third/pki"),
+        };
+        let tls = issue_node_cert(&ca, third, &["10.0.0.3"]);
+        tls.save(&leader.pki).unwrap();
+        set_features(&s.cluster, third, &before_pins()).await;
+        for p in &peers {
+            writes(&s.cluster, &leader, p).await.unwrap();
+        }
+        set_features(&s.cluster, third, orbivisor_types::node::FEATURES).await;
+        all_know_pins(&s, &peers).await;
+        for _ in 0..5 {
+            orbivisor_api::publish_ovn_pins(&s.cluster, third, &leader.pki)
+                .await
+                .unwrap();
+            for p in &peers {
+                p.round(&s.cluster).await.unwrap();
+                for central in &peers {
+                    writes(&s.cluster, &leader, central).await.unwrap();
+                }
+            }
+        }
+        let nodes = s.cluster.list::<NodeSpec>().unwrap().1;
+        assert!(orbivisor_types::sdn::ovn_ca_unused(&nodes));
+        // 중앙이 이 노드를 믿지 않으면 옛 길로도 붙지 못한다.
+        let mut n = node_of(&s.cluster, third);
+        n.status.ovn_pins.clear();
+        s.cluster
+            .update_status::<NodeSpec>(third, &n.status)
+            .await
+            .unwrap();
+        peers[0].round(&s.cluster).await.unwrap();
+        assert!(writes(&s.cluster, &leader, &peers[0]).await.is_err());
     }
 
     /// 확인되지 않는 노드 하나만 빠지고, 뺀 노드는 묶음에서 사라진다. 이 노드를 아직 모르면 파일을 건드리지 않는다.

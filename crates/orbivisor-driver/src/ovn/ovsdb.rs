@@ -2,7 +2,7 @@
 //! 지우며, API가 NB를 읽는다. `ovn-nbctl`을 부르지 않는다 — 리더 노드에 OVN 꾸러미가 없을 수 있고(macOS 리더도),
 //! "다른 것만 한 트랜잭션에 + 펜싱 `wait`"는 JSON으로 만드는 편이 낫다.
 //!
-//! - **전송**: 클러스터 CA mTLS([`OvsdbTls`]: 노드 인증서로 붙고 서버 인증서를 클러스터 CA와 중앙의 이름(SAN)으로
+//! - **전송**: mTLS([`OvsdbTls`]: 중앙마다 올린 인증서와 바이트를 견주고, 옮기는 동안은 CA와 중앙의 이름(SAN)으로도
 //!   확인한다). 시험은 평문 TCP([`Transport::Tcp`])도 쓴다.
 //! - **메시지**: 연결마다 읽기·쓰기 작업 하나가 돌며, 답을 `id`로 짝짓고 서버의 `echo`(비활성 탐침)에 곧바로 답한다
 //!   — 답하지 않으면 서버가 끊는다. 쓰는 메서드는 `transact`·`get_schema`·`echo`·`list_dbs`뿐이다.
@@ -20,6 +20,7 @@ use std::time::Duration;
 
 use rustls::client::WebPkiServerVerifier;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
+use rustls::crypto::{WebPkiSupportedAlgorithms, verify_tls12_signature, verify_tls13_signature};
 use rustls::{
     CertificateError, ClientConfig, DigitallySignedStruct, RootCertStore, SignatureScheme,
 };
@@ -85,6 +86,10 @@ impl OvsdbError {
 pub struct Endpoint {
     pub addr: SocketAddr,
     pub names: Vec<String>,
+    /// 그 중앙이 올린, 확인된 OVN 인증서(계획 173). 바이트가 같은 서버 인증서는 이름을 보지 않고 믿는다.
+    pub pins: Vec<CertificateDer<'static>>,
+    /// 그 중앙이 이 노드의 고정하는 인증서를 믿는다고 알렸는지
+    pub trusts_own: bool,
 }
 
 impl Endpoint {
@@ -93,6 +98,8 @@ impl Endpoint {
         Self {
             addr,
             names: vec![addr.ip().to_string()],
+            pins: Vec::new(),
+            trusts_own: false,
         }
     }
 }
@@ -103,12 +110,36 @@ impl fmt::Display for Endpoint {
     }
 }
 
-/// 클러스터 CA mTLS 자료: 믿는 CA, 내보일 노드 인증서와 키
+/// 내보일 인증서와 키
 #[derive(Clone)]
-pub struct OvsdbTls {
-    roots: Arc<RootCertStore>,
+struct Identity {
     chain: Vec<CertificateDer<'static>>,
     key: Arc<PrivateKeyDer<'static>>,
+}
+
+impl Identity {
+    fn from_pem(cert_pem: &str, key_pem: &str) -> Result<Self, OvsdbError> {
+        let tls = |e: &dyn fmt::Display| OvsdbError::Tls(e.to_string());
+        let chain = CertificateDer::pem_slice_iter(cert_pem.as_bytes())
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| tls(&e))?;
+        if chain.is_empty() {
+            return Err(OvsdbError::Tls("no node certificate".into()));
+        }
+        let key = PrivateKeyDer::from_pem_slice(key_pem.as_bytes()).map_err(|e| tls(&e))?;
+        Ok(Self {
+            chain,
+            key: Arc::new(key),
+        })
+    }
+}
+
+/// mTLS 자료. 중앙마다 올린 인증서를 고정해 믿고 이 노드의 고정하는 인증서(`own`)를 내민다(계획 173). 옮기기 전과 옮기는 동안은
+/// CA(`legacy`: 믿는 CA와 CA가 낸 인증서)도 쓴다.
+#[derive(Clone)]
+pub struct OvsdbTls {
+    legacy: Option<(Arc<RootCertStore>, Identity)>,
+    own: Option<Identity>,
 }
 
 impl fmt::Debug for OvsdbTls {
@@ -128,17 +159,17 @@ impl OvsdbTls {
         if roots.is_empty() {
             return Err(OvsdbError::Tls("no CA certificate".into()));
         }
-        let chain = CertificateDer::pem_slice_iter(cert_pem.as_bytes())
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|e| tls(&e))?;
-        if chain.is_empty() {
-            return Err(OvsdbError::Tls("no node certificate".into()));
-        }
-        let key = PrivateKeyDer::from_pem_slice(key_pem.as_bytes()).map_err(|e| tls(&e))?;
         Ok(Self {
-            roots: Arc::new(roots),
-            chain,
-            key: Arc::new(key),
+            legacy: Some((Arc::new(roots), Identity::from_pem(cert_pem, key_pem)?)),
+            own: None,
+        })
+    }
+
+    /// 이 노드의 고정하는 인증서를 쓴다. `legacy`가 없으면 어떤 CA도 믿지 않는다.
+    pub fn pinned(legacy: Option<Self>, cert_pem: &str, key_pem: &str) -> Result<Self, OvsdbError> {
+        Ok(Self {
+            legacy: legacy.and_then(|l| l.legacy),
+            own: Some(Identity::from_pem(cert_pem, key_pem)?),
         })
     }
 
@@ -152,42 +183,112 @@ impl OvsdbTls {
         Self::from_pem(&read("ca.crt")?, &read("node.crt")?, &read("node.key")?)
     }
 
-    /// `names` 가운데 하나에 맞는 서버 인증서만 믿는 설정
-    fn config(&self, names: &[String]) -> Result<ClientConfig, OvsdbError> {
+    /// 내밀 것: 중앙이 믿으면 고정하는 인증서, 아니면 CA가 낸 것(없으면 고정하는 것)
+    fn identity(&self, trusts_own: bool) -> Result<&Identity, OvsdbError> {
+        let own = self.own.as_ref();
+        let ca = self.legacy.as_ref().map(|(_, id)| id);
+        let id = if trusts_own { own.or(ca) } else { ca.or(own) };
+        id.ok_or_else(|| OvsdbError::Tls("no node certificate".into()))
+    }
+
+    /// `endpoint`의 서버 인증서만 믿는 설정
+    fn config(&self, endpoint: &Endpoint) -> Result<ClientConfig, OvsdbError> {
         let tls = |e: &dyn fmt::Display| OvsdbError::Tls(e.to_string());
         let provider = Arc::new(rustls::crypto::ring::default_provider());
-        let webpki =
-            WebPkiServerVerifier::builder_with_provider(self.roots.clone(), provider.clone())
-                .build()
-                .map_err(|e| tls(&e))?;
-        let names = names
-            .iter()
-            .map(|n| ServerName::try_from(n.clone()).map_err(|e| tls(&e)))
-            .collect::<Result<Vec<_>, _>>()?;
+        let legacy = match &self.legacy {
+            Some((roots, _)) => {
+                let webpki =
+                    WebPkiServerVerifier::builder_with_provider(roots.clone(), provider.clone())
+                        .build()
+                        .map_err(|e| tls(&e))?;
+                let names = endpoint.names.iter();
+                let names = names
+                    .map(|n| ServerName::try_from(n.clone()).map_err(|e| tls(&e)))
+                    .collect::<Result<Vec<_>, _>>()?;
+                Some(AnyOf { webpki, names })
+            }
+            None => None,
+        };
+        let id = self.identity(endpoint.trusts_own)?;
+        let verifier = CentralCert {
+            pins: endpoint.pins.clone(),
+            legacy,
+            algorithms: provider.signature_verification_algorithms,
+        };
         ClientConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()
             .map_err(|e| tls(&e))?
             .dangerous()
-            .with_custom_certificate_verifier(Arc::new(AnyOf { webpki, names }))
-            .with_client_auth_cert(self.chain.clone(), self.key.clone_key())
+            .with_custom_certificate_verifier(Arc::new(verifier))
+            .with_client_auth_cert(id.chain.clone(), id.key.clone_key())
             .map_err(|e| tls(&e))
     }
 }
 
-/// 클러스터 CA가 서명했고 `names` 가운데 하나에 맞는 서버 인증서를 믿는다. 연결할 때 준 이름은 보지 않는다(`names`의
-/// 첫 것이다).
+/// 중앙 하나의 서버 인증서를 믿는 규칙: 그 중앙이 올린 것과 바이트가 같거나, CA를 아직 쓰면 CA가 냈고 이름이 맞는 것. 어느 쪽이든
+/// 그 인증서의 키로 손 흔들기에 서명해야 한다. 고정한 것의 기간은 올린 것을 확인할 때마다(붙을 때마다) 본다.
+#[derive(Debug)]
+struct CentralCert {
+    pins: Vec<CertificateDer<'static>>,
+    legacy: Option<AnyOf>,
+    algorithms: WebPkiSupportedAlgorithms,
+}
+
+impl ServerCertVerifier for CentralCert {
+    fn verify_server_cert(
+        &self,
+        end_entity: &CertificateDer<'_>,
+        intermediates: &[CertificateDer<'_>],
+        _server_name: &ServerName<'_>,
+        ocsp_response: &[u8],
+        now: UnixTime,
+    ) -> Result<ServerCertVerified, rustls::Error> {
+        if self.pins.iter().any(|p| p == end_entity) {
+            return Ok(ServerCertVerified::assertion());
+        }
+        match &self.legacy {
+            Some(ca) => ca.verify(end_entity, intermediates, ocsp_response, now),
+            None => Err(rustls::Error::InvalidCertificate(
+                CertificateError::UnknownIssuer,
+            )),
+        }
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        verify_tls12_signature(message, cert, dss, &self.algorithms)
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        verify_tls13_signature(message, cert, dss, &self.algorithms)
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        self.algorithms.supported_schemes()
+    }
+}
+
+/// CA가 서명했고 `names` 가운데 하나에 맞는 서버 인증서를 믿는다.
 #[derive(Debug)]
 struct AnyOf {
     webpki: Arc<WebPkiServerVerifier>,
     names: Vec<ServerName<'static>>,
 }
 
-impl ServerCertVerifier for AnyOf {
-    fn verify_server_cert(
+impl AnyOf {
+    fn verify(
         &self,
         end_entity: &CertificateDer<'_>,
         intermediates: &[CertificateDer<'_>],
-        _server_name: &ServerName<'_>,
         ocsp_response: &[u8],
         now: UnixTime,
     ) -> Result<ServerCertVerified, rustls::Error> {
@@ -213,34 +314,12 @@ impl ServerCertVerifier for AnyOf {
         }
         Err(last)
     }
-
-    fn verify_tls12_signature(
-        &self,
-        message: &[u8],
-        cert: &CertificateDer<'_>,
-        dss: &DigitallySignedStruct,
-    ) -> Result<HandshakeSignatureValid, rustls::Error> {
-        self.webpki.verify_tls12_signature(message, cert, dss)
-    }
-
-    fn verify_tls13_signature(
-        &self,
-        message: &[u8],
-        cert: &CertificateDer<'_>,
-        dss: &DigitallySignedStruct,
-    ) -> Result<HandshakeSignatureValid, rustls::Error> {
-        self.webpki.verify_tls13_signature(message, cert, dss)
-    }
-
-    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        self.webpki.supported_verify_schemes()
-    }
 }
 
 /// 연결 방법
 #[derive(Debug, Clone)]
 pub enum Transport {
-    /// 클러스터 CA mTLS(OVN 중앙의 `pssl`)
+    /// mTLS(OVN 중앙의 `pssl`)
     Tls(OvsdbTls),
     /// 평문 TCP. 시험(가짜 서버)만 쓴다 — Orbivisor 중앙은 평문 포트를 열지 않는다.
     Tcp,
@@ -321,7 +400,7 @@ impl OvsdbClient {
             let io: Box<dyn Io> = match transport {
                 Transport::Tcp => Box::new(tcp),
                 Transport::Tls(tls) => {
-                    let config = tls.config(&endpoint.names)?;
+                    let config = tls.config(endpoint)?;
                     let name = endpoint
                         .names
                         .first()

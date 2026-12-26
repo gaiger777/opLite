@@ -254,9 +254,7 @@ pub use overcommit_api::install_new_cluster_overcommit;
 pub use ovn_pins::{
     problems as ovn_pin_problems, publish as publish_ovn_pins, trusted_pins as trusted_ovn_pins,
 };
-pub use ovn_sync::{
-    OvnSync, OvnSyncConfig, OvnSyncer, OvnTransport, SyncOutcome, client_tls as ovn_client_tls,
-};
+pub use ovn_sync::{CentralHost, OvnSync, OvnSyncConfig, OvnSyncer, OvnTransport, SyncOutcome};
 pub use placement_board::{PlacementBoard, PlacementStatusSource};
 pub use power_fence::{FenceStatusSource, Fencer, PowerFence, PowerOff, power_off};
 pub use power_manager::{PowerManager, PowerManagerConfig, PowerTicker};

@@ -1876,7 +1876,7 @@ pub async fn network_ips(
 /// OVN을 읽을 설정과 중앙들(보기의 `live` — 이 노드가 OVN을 읽지 않거나 SDN이 준비되지 않았으면 까닭)
 pub(crate) type OvnReader<'a> = (
     &'a crate::ovn_sync::OvnSyncConfig,
-    Vec<(IpAddr, Option<String>)>,
+    Vec<crate::ovn_sync::CentralHost>,
     Vec<Node>,
 );
 

@@ -253,6 +253,8 @@ fn nb_endpoint(ip: &str) -> Endpoint {
     Endpoint {
         addr: format!("{ip}:6641").parse().unwrap(),
         names: vec!["127.0.0.1".into()],
+        pins: Vec::new(),
+        trusts_own: false,
     }
 }
 
@@ -681,6 +683,8 @@ async fn orbivisord_sets_up_ovn() {
     let wrong = Endpoint {
         addr: both[1].addr,
         names: vec!["10.255.0.1".into()],
+        pins: Vec::new(),
+        trusts_own: false,
     };
     assert!(OvsdbClient::connect(&tls, &wrong, t10).await.is_err());
     drop((c, f));
