@@ -24,6 +24,7 @@ interface Entry {
 
 /** 설정 줄 id → 그 줄이 있는 장(`SettingsPage`의 `CHAPTERS`와 같게 — 시험이 맞춘다) */
 export const ROW_CHAPTER: Record<string, string> = {
+  clusterName: "/settings",
   telemetry: "/settings",
   telemetryEndpoint: "/settings",
   channel: "/settings/updates",
@@ -50,6 +51,12 @@ function useEntries(): Entry[] {
     return !found || pageVisible(found, perms);
   };
   const here: Entry[] = [
+    {
+      id: "clusterName",
+      name: t("settingsUi.clusterName.title"),
+      description: t("settingsUi.clusterName.description"),
+      keywords: "cluster name rename",
+    },
     {
       id: "telemetry",
       name: t("settingsUi.general.telemetry"),

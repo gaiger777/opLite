@@ -136,7 +136,7 @@ pub async fn remote_token(
         orbivisor_peer::pki::cluster_identity(&local.spec).map_err(ApiError::internal)?;
     let cluster_id = orbivisor_types::subscription::normalize_cluster_id(&identity)
         .ok_or_else(|| ApiError::internal("the cluster identity is not a cluster ID"))?;
-    let name = token_name(&local.name);
+    let name = token_name(local.shown_name());
     // 감사: 누가 어느 원격에서 어느 사용자로 — 암호·토큰은 넣지 않는다.
     audit.detail(format!("token for remote {url} as user {username}"));
     let work = obtain(

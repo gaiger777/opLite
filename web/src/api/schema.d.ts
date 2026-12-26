@@ -2886,6 +2886,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/cluster/name": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** 화면·알림·다른 클러스터에 보이는 클러스터 이름을 바꾼다. `GET /cluster/features`의 이름(쿠버네티스 region)은 그대로다. */
+        put: operations["rename_cluster"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/cluster/promote": {
         parameters: {
             query?: never;
@@ -13865,7 +13882,7 @@ export interface components {
         ClusterFeatures: {
             /** @description 모든 노드(위트니스 포함)가 알리는 기능(이름 순). 여기 없는 기능의 끝점은 409 `cluster_upgrading`이다. */
             features: string[];
-            /** @description 클러스터 이름(쿠버네티스 region) */
+            /** @description 클러스터를 만들 때의 이름(쿠버네티스 region). 이름을 바꿔도 그대로다 — 이미 만든 볼륨이 이 region에 묶여 있다. */
             name: string;
             /** @description 이 응답을 보낸 노드의 orbivisord 빌드 버전 */
             version: string;
@@ -29749,6 +29766,10 @@ export interface components {
             running: number;
             /** Format: int64 */
             total: number;
+        };
+        RenameClusterRequest: {
+            /** @description 새 이름(영문 소문자·숫자·`-`, 63자까지) */
+            name: string;
         };
         RenewPolicy: {
             /** @enum {string} */
@@ -45975,6 +45996,36 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["SignedTokenCreated"];
                 };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    rename_cluster: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RenameClusterRequest"];
+            };
+        };
+        responses: {
+            /** @description The cluster has the new name */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             "4XX": {
                 headers: {

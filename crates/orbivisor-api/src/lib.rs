@@ -504,6 +504,7 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         ))
         .routes(routes!(alerts::test_notification_target))
         .routes(routes!(cluster::get_cluster))
+        .routes(routes!(cluster::rename_cluster))
         .routes(routes!(cluster::get_ca))
         .routes(routes!(cluster::get_cluster_features))
         .routes(routes!(failover::get_failover))

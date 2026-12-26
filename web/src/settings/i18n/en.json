@@ -42,6 +42,11 @@
       "none": "No setting matches.",
       "otherPage": "Another page"
     },
+    "clusterName": {
+      "title": "Cluster name",
+      "description": "The name shown on screens, in alerts and to other clusters.",
+      "help": "Lowercase letters, digits and hyphens, up to 63 characters. The Kubernetes region and the names already written in backups and tokens do not change."
+    },
     "general": {
       "title": "General",
       "telemetry": "Send usage reports",

@@ -73,7 +73,7 @@ pub(crate) async fn leader_tick(state: &AppState) -> bool {
                     .list::<ClusterSpec>()
                     .ok()
                     .and_then(|(_, l)| l.into_iter().next())
-                    .map(|c| c.name)
+                    .map(|c| c.shown_name().to_string())
                     .unwrap_or_default();
                 state.audit.record(system_entry(
                     "cluster.restore",

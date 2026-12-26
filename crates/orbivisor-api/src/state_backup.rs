@@ -63,7 +63,7 @@ fn this_cluster(cluster: &Cluster) -> Result<(Uuid, String), String> {
         .into_iter()
         .next()
         .ok_or("the cluster has not been initialized")?;
-    Ok((info.id, info.name))
+    Ok((info.id, info.shown_name().to_string()))
 }
 
 /// 저장소 안 상태 백업 파일의 접두사

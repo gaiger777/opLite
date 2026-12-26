@@ -753,7 +753,7 @@ fn origin(ctx: &Ctx, backup: &Backup) -> Result<BackupOrigin, String> {
         None => None,
     };
     Ok(BackupOrigin {
-        cluster: info.name,
+        cluster: info.shown_name().to_string(),
         ca_fingerprint,
         backup: backup.id,
         job,

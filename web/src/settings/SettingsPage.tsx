@@ -10,6 +10,7 @@ import { PageHeader } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { CA_LOCK_FEATURE, ClusterCaSection } from "@/settings/ClusterCaSection";
+import { CLUSTER_RENAME_FEATURE, ClusterNameSection } from "@/settings/ClusterNameSection";
 import { SEALED_SECRETS_FEATURE, StoredSecretsSection } from "@/settings/StoredSecretsSection";
 import { CpuSettingsSection } from "@/cpu/CpuSettingsSection";
 import { clusterHas, DPM_FEATURE, POWER_FEATURE } from "@/energy/model";
@@ -118,6 +119,13 @@ function AuditSlot({ write, order }: { write: boolean; order: number }) {
   return <AuditSection write={write} order={order} />;
 }
 
+/** 클러스터 이름 카드(계획 174): 관리자이고 모든 노드가 기능 `cluster-rename`을 알 때만 */
+function ClusterNameSlot({ write, order }: { write: boolean; order: number }) {
+  const nodes = useList("node");
+  if (!write || !clusterHas(nodes.data, CLUSTER_RENAME_FEATURE)) return null;
+  return <ClusterNameSection order={order} />;
+}
+
 /** 클러스터 CA 카드(계획 171): 관리자이고 모든 노드가 기능 `ca-lock`을 알 때만 */
 function ClusterCaSlot({ write }: { write: boolean }) {
   const nodes = useList("node");
@@ -149,7 +157,7 @@ function HostTrustSlot({ write, order }: { write: boolean; order: number }) {
 
 /** 설정 장(계획 110-9, 설계 D6 — 긴 한 화면을 주제별 짧은 화면으로): 주소 → 그 장의 카드 */
 export const CHAPTERS = {
-  "/settings": ["general", "monitoring", "energy-carbon", "energy-dpm", "pdus"],
+  "/settings": ["cluster-name", "general", "monitoring", "energy-carbon", "energy-dpm", "pdus"],
   // 업데이트 채널과 클러스터 업그레이드(계획 118)
   "/settings/updates": ["updates", "cluster-upgrade"],
   "/settings/ha": ["ha", "quorum"],
@@ -297,6 +305,7 @@ export function SettingsPage() {
           data-only-changed={onlyChanged ? "" : undefined}
           className="flex flex-col gap-3.5"
         >
+          {has("cluster-name") && <ClusterNameSlot write={write} order={0} />}
           {has("general") && <TelemetrySection write={write} order={1} />}
           {has("updates") && <UpdatesSection write={write} order={2} />}
           {has("cluster-upgrade") && <ClusterUpgradeSection write={write} />}

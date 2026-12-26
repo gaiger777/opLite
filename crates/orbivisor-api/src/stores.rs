@@ -163,7 +163,7 @@ pub fn this_cluster(cluster: &Cluster) -> Result<(String, String), String> {
         .next()
         .ok_or("the cluster has not been initialized")?;
     let fp = orbivisor_peer::pki::cluster_identity(&info.spec).map_err(|e| e.to_string())?;
-    Ok((info.name, fp))
+    Ok((info.shown_name().to_string(), fp))
 }
 
 /// 저장소 `store.json`의 id: 만든 저장소는 리소스 id, 붙인 저장소는 초기화가 읽은 남의 id

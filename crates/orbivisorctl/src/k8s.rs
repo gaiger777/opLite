@@ -405,7 +405,7 @@ async fn create(
                 .to_string(),
         );
     }
-    let region = client.get("/cluster").await?["name"]
+    let region = client.get("/cluster/features").await?["name"]
         .as_str()
         .unwrap_or_default()
         .to_string();

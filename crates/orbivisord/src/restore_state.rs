@@ -150,7 +150,7 @@ fn contents(objects: &[(Kind, RawResource)]) -> anyhow::Result<Contents> {
         .count();
     Ok(Contents {
         cluster_id: cluster.id,
-        cluster_name: cluster.name.clone(),
+        cluster_name: spec.display_name.unwrap_or_else(|| cluster.name.clone()),
         ca: ClusterCa {
             cert_pem: spec.ca_cert_pem,
             key_pem: spec.ca_key_pem,

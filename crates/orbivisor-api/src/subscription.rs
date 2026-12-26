@@ -435,7 +435,7 @@ pub async fn license_report(
     let payload = UsageReportPayload {
         schema: if locked { 2 } else { 1 },
         cluster_id: status.cluster_id.clone(),
-        cluster: info.name.clone(),
+        cluster: info.shown_name().to_string(),
         generated_at: now(),
         version: version::BUILD.to_string(),
         state: status.state,

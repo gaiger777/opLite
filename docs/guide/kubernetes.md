@@ -54,7 +54,7 @@ graph LR
 - **CSI 노드 플러그인은 Orbivisor 자격이 없다.** 노드 id는 DMI `product_uuid`(= VM id)에서, 디스크는 WWN으로 찾는다. 자격은 CSI
   컨트롤러·CCM 파드의 Secret에만 있다.
 - 이름 규칙: providerID `orbivisor://<vm-id>`, CSI 볼륨 id = 볼륨 id, 디스크 serial `ov` + 볼륨 id 16진 뒤 18자, WWN NAA-5
-  `0x5` + 볼륨 id 16진 뒤 15자, region = Orbivisor 클러스터 이름, zone = VM이 도는 노드의 레이블 `zone`(없으면 노드 이름),
+  `0x5` + 볼륨 id 16진 뒤 15자, region = Orbivisor 클러스터를 만들 때의 이름([이름을 바꿔도](cluster.md#클러스터-이름-바꾸기) 그대로), zone = VM이 도는 노드의 레이블 `zone`(없으면 노드 이름),
   instance-type `c<vCPU>m<GiB>`.
 
 ## 시작하기
@@ -85,7 +85,7 @@ kubectl --kubeconfig prod.kubeconfig apply -f <(yq 'select(.metadata.name != "or
 helm install orbivisor-ccm k8s/charts/orbivisor-ccm -n kube-system --kubeconfig prod.kubeconfig \
   --set loadBalancer.lbNetwork=k8s-nodes --set loadBalancer.lbFolder=network:/k8s --set loadBalancer.externalNetwork=public
 helm install orbivisor-csi k8s/charts/orbivisor-csi -n kube-system --kubeconfig prod.kubeconfig \
-  --set region=<Orbivisor 클러스터 이름> --set storageClass.pool=ceph --set snapshotController.install=true
+  --set region=<Secret의 region> --set storageClass.pool=ceph --set snapshotController.install=true
 ```
 
 `cluster-template-crs.yaml`을 쓰면 4의 Secret·차트를 ClusterResourceSet이 넣는다(템플릿 머리 주석).
@@ -127,7 +127,7 @@ helm install orbivisor-csi k8s/charts/orbivisor-csi -n kube-system --kubeconfig 
 
 | 값 | 뜻 |
 |---|---|
-| `region` | **필수.** Orbivisor 클러스터 이름(Secret의 `region`과 같아야 함). 노드 플러그인은 Secret이 없어 여기서 받는다 |
+| `region` | **필수.** Orbivisor 클러스터를 만들 때의 이름(`GET /cluster/features`의 `name`, Secret의 `region`과 같아야 함). 노드 플러그인은 Secret이 없어 여기서 받는다 |
 | `storageClass.pool` | 공유 풀(필수) |
 | `storageClass.fsType` | `ext4`(기본)·`xfs` |
 | `storageClass.format` | `qcow2`·`raw`(비면 풀 종류로 — 블록 풀 raw, 파일 풀 qcow2) |

@@ -1057,6 +1057,7 @@ pub const FEATURES: &[&str] = &[
     EXEC_WATCH,
     CA_LOCK,
     SEALED_SECRETS,
+    CLUSTER_RENAME,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -1454,6 +1455,9 @@ pub const CA_LOCK: &str = "ca-lock";
 /// 저장된 비밀 잠그기(계획 172): `ClusterSpec.secrets`와 잠근 비밀 값(`oplsec1:…`), 경보 조건 `node_secrets_locked`. 옛 노드는
 /// 모르는 칸이 든 클러스터 정보와 잠근 값을 풀지 못하므로 위트니스까지 모든 노드가 알릴 때만 켠다(409 `cluster_upgrading`).
 pub const SEALED_SECRETS: &str = "sealed-secrets";
+/// 클러스터 이름 바꾸기(계획 174): `ClusterSpec.display_name`. 옛 노드는 모르는 칸이 든 클러스터 정보를 풀지 못하므로
+/// 위트니스까지 모든 노드가 알릴 때만 바꾼다(409 `cluster_upgrading`).
+pub const CLUSTER_RENAME: &str = "cluster-rename";
 /// 한 번에 여러 대 복제(계획 162): `vm-clone` Task의 `more`. 옛 노드는 그 칸이 든 Task를 풀지 못하므로 모든 노드가 알릴 때만
 /// 받는다(409 `cluster_upgrading`).
 pub const CLONE_MANY: &str = "clone-many";
@@ -2337,6 +2341,7 @@ mod tests {
                 "exec-watch",
                 "ca-lock",
                 "sealed-secrets",
+                "cluster-rename",
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);

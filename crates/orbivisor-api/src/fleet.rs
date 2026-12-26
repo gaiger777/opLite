@@ -293,7 +293,7 @@ async fn local_summary(
         let cap = capacity::build(&inv.nodes, &inv.vms, &volumes, &pools, &[]);
         Ok::<_, ApiError>((capacity_part(&cap), ha_part(&inv.nodes, &inv.vms)))
     })?;
-    let (cluster_info, upgrading) = cluster_part(info.name, info.id, &nodes);
+    let (cluster_info, upgrading) = cluster_part(info.shown_name().to_string(), info.id, &nodes);
     let summary = FleetSummary {
         cluster: cluster_info,
         revision,
@@ -551,7 +551,7 @@ pub async fn fleet_cluster(
         };
     }
     let info = crate::cluster::cluster_info(&state)?;
-    if key != info.name {
+    if key != info.shown_name() {
         return Err(ApiError::not_found(format!(
             "no cluster {key:?} in the fleet"
         )));
@@ -588,12 +588,12 @@ pub async fn fleet_search(
     let q = crate::fleet_search::parse(&p).map_err(ApiError::bad_request)?;
     let info = crate::cluster::cluster_info(&state)?;
     let mut hits = Vec::new();
-    if q.wants_cluster(&info.name) {
+    if q.wants_cluster(info.shown_name()) {
         let index = state.authz.index(Subject::from(&principal))?;
         let snap = state.inventory.snapshot().await?;
         let inv = crate::fleet_search::Indexed::new(inventory::fleet_rows(&snap, &index));
         let me = FleetHitCluster {
-            name: info.name.clone(),
+            name: info.shown_name().to_string(),
             remote: None,
             state: FleetFreshness::Fresh,
         };

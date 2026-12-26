@@ -948,3 +948,32 @@ async fn cluster_features_are_read_by_any_principal() {
     let (status, _) = env.anonymous().get("/cluster/features").await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
+
+/// 이름 바꾸기(계획 174): 보이는 이름만 바뀌고 쿠버네티스 region(`/cluster/features`)은 처음 이름이다. 처음 이름으로 되돌리면
+/// 새 칸이 없어진다.
+#[tokio::test]
+async fn an_admin_renames_the_cluster_and_the_region_stays() {
+    let env = Env::start().await;
+    let operator = env.user("op", "operator").await;
+    let admin = env.admin().await;
+    let rename = |name: &str| json!({ "name": name });
+    assert_eq!(
+        operator.put("/cluster/name", rename("seoul"), None).await.0,
+        StatusCode::FORBIDDEN
+    );
+    for bad in ["", "Seoul", "a b", "-x", &"a".repeat(64)] {
+        let (status, body) = admin.put("/cluster/name", rename(bad), None).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}: {body}");
+    }
+    let (status, body) = admin.put("/cluster/name", rename("seoul"), None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    assert_eq!(admin.get("/cluster").await.1["name"], "seoul");
+    assert_eq!(admin.get("/cluster/features").await.1["name"], "test");
+    assert_eq!(admin.get("/fleet/clusters/seoul").await.0, StatusCode::OK);
+
+    let (status, _) = admin.put("/cluster/name", rename("test"), None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let info = &env.cluster.list::<ClusterSpec>().unwrap().1[0];
+    assert_eq!(info.spec.display_name, None);
+    assert_eq!(admin.get("/cluster").await.1["name"], "test");
+}

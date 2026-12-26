@@ -1262,7 +1262,7 @@ impl Engine {
                             .list::<ClusterSpec>()
                             .ok()
                             .and_then(|(_, c)| c.into_iter().next())
-                            .map(|c| (c.id, c.name));
+                            .map(|c| (c.id, c.shown_name().to_string()));
                         let found = runway_left(&rule, days, resources, f, cluster);
                         let left: HashMap<String, f64> = found
                             .iter()
@@ -4360,7 +4360,7 @@ pub(crate) fn cluster_name(cluster: &Cluster) -> String {
         .list::<ClusterSpec>()
         .ok()
         .and_then(|(_, c)| c.into_iter().next())
-        .map_or_else(|| "orbivisor".into(), |c| c.name)
+        .map_or_else(|| "orbivisor".into(), |c| c.shown_name().to_string())
 }
 
 /// 이 노드가 가진 `firing` 경보 수(심각도 순: info, warning, critical). 노드 경보와, 리더면 리더 경보다. 장부가 없으면

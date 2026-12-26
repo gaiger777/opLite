@@ -58,6 +58,17 @@ pub struct ClusterSpec {
     /// `sealed-secrets`를 알릴 때만 쓴다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub secrets: Option<SecretKeys>,
+    /// 바꾼 클러스터 이름(계획 174). 리소스 이름은 만들 때 그대로 남는다 — 쿠버네티스 CSI의 region과 CA의 이름이 그것이다.
+    /// 없으면 리소스 이름을 보인다. 위트니스까지 모든 노드가 기능 `cluster-rename`을 알릴 때만 쓴다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+}
+
+impl ClusterInfo {
+    /// 사람에게 보이는 클러스터 이름
+    pub fn shown_name(&self) -> &str {
+        self.spec.display_name.as_deref().unwrap_or(&self.name)
+    }
 }
 
 /// 저장된 비밀을 잠그는 키의 id들. 키 자체는 노드의 키 고리(`{data_dir}/keys`)에만 있다.

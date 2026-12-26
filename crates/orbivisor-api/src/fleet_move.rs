@@ -307,7 +307,7 @@ pub(crate) fn base_incoming_request(
     Ok(FleetIncomingRequest {
         protocol: fm::INCOMING_PROTOCOL,
         from: FleetOrigin {
-            cluster: info.name.clone(),
+            cluster: info.shown_name().to_string(),
             cluster_id: info.id,
             ca_fingerprint,
             vm: vm.id,

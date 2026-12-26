@@ -395,7 +395,7 @@ async fn open_here(state: &AppState, store: &BackupStore) -> Result<Store, ApiEr
 fn this_cluster(state: &AppState) -> Result<(String, String), ApiError> {
     let info = crate::cluster::cluster_info(state)?;
     let fp = orbivisor_peer::pki::cluster_identity(&info.spec).map_err(ApiError::internal)?;
-    Ok((info.name, fp))
+    Ok((info.shown_name().to_string(), fp))
 }
 
 /// 저장소 안 escrow를 암호 문구로 풀어 주 키를 얻는다.

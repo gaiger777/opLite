@@ -564,7 +564,7 @@ fn read_cluster_name(member: &Member) -> Option<String> {
         .list::<orbivisor_types::cluster::ClusterSpec>()
         .ok()
         .and_then(|(_, l)| l.into_iter().next())
-        .map(|c| c.name)
+        .map(|c| c.shown_name().to_string())
 }
 
 /// 미초기화 노드가 받은 요청을 처리한다. 멤버가 되면 그 멤버를 돌려준다.

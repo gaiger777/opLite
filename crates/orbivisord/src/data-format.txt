@@ -536,3 +536,5 @@
 1 8240cd824354f1e7534272eedc4d8404b8ada4ccc1f24bf3730b504d11c7d90d
 # 계획 172 검토 수정: 응답 자료형만 — SecretsView.next_lost(저장 자료형 변경 없음 — 같은 번호)
 1 7c5a147b7d4e7d551360739c35aef68bc8d612fa830531c01c05721c3878a653
+# 계획 174: 요청 자료형 RenameClusterRequest와 스키마에 없는 ClusterSpec display_name(위트니스까지 모든 노드가 기능 cluster-rename을 알 때만 씀) → 같은 번호
+1 7538efc1899bddb64cb0e20fe057902eed97bd3f32e594a37f77bd93b7946987

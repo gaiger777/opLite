@@ -76,6 +76,7 @@
     "ca_key_not_locked": "The key of the cluster CA is in plain text, so sealing cannot be turned on yet: the witness could use it to get the key. Replace the cluster CA first.",
     "secrets_busy": "The nodes are still getting a new key. Try again when the new key is in use.",
     "secrets_locked": "This node does not have the key of the stored secrets, so it cannot change this. Try again when the node has the key.",
+    "cluster_changed": "The cluster information changed in the meantime. Try again.",
     "cluster_upgrading": "The cluster is being upgraded: {{message}}",
     "subscription_required": "An active subscription is required for the enterprise channel.",
     "invalid_subscription_key": "The subscription key is not valid: {{message}}",

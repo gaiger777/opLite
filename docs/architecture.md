@@ -1975,7 +1975,7 @@ ACME로 자동 갱신할 수 있다(계획 73).
 - 새 기능을 쓰는 API는 `require_feature`로 **모든 노드**가 그 기능을 알리는지 보고, 아니면 **409 `cluster_upgrading`**을
   준다. `require_current`는 이 빌드보다 옛 노드가 있는지, `require_upgraded`는 버전이 없는 노드가 있는지 본다
   (`crates/orbivisor-api/src/cluster.rs:434-519`). 호출하는 곳은 약 100곳이다.
-- 바깥 구성 요소(쿠버네티스 CSI·CCM·Cluster API 공급자)는 `GET /cluster/features`(로그인한 누구나 — 클러스터 이름·판·모든 노드가
+- 바깥 구성 요소(쿠버네티스 CSI·CCM·Cluster API 공급자)는 `GET /cluster/features`(로그인한 누구나 — 클러스터의 처음 이름·판·모든 노드가
   아는 기능의 교집합, 계획 88)로 확인한다. 이 끝점이 없는 옛 서버는 기능이 하나도 없는 것으로 본다.
 - 배경 루프도 같은 방식으로 옛 동작으로 돌아간다: `VoterKeeper`(`voter-limit`), 관찰 노드(`observer`), 리스 기반
   생존(`lease-liveness`, 없으면 Ping), 세션 공유(`shared-sessions`, 없으면 노드 메모리), 지표 기록 넘기기

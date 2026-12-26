@@ -21,7 +21,7 @@ use orbivisor_peer::pki::{ClusterCa, fingerprint};
 use orbivisor_types::ca::{LockedCaKey, SignedJoin, WrappedBundle};
 use orbivisor_types::cluster::{ClusterInfo, ClusterSpec, JoinToken, JoinTokenSpec};
 use orbivisor_types::host::{same_link, valid_host};
-use orbivisor_types::node::{Fencing, NodeSpec, NodeStatus};
+use orbivisor_types::node::{CLUSTER_RENAME, Fencing, NodeSpec, NodeStatus};
 use orbivisor_types::resource::{Resource, ResourceSpec};
 use orbivisor_types::version;
 use orbivisor_types::vm::VmSpec;
@@ -29,6 +29,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
+use crate::audit::AuditNote;
 use crate::auth::{Action, Principal, constant_time_eq, random_hex, sha256_hex};
 use crate::error::{ApiError, Json};
 use crate::resources::{check_name, lookup};
@@ -266,7 +267,7 @@ pub async fn get_cluster(
             .map(|(id, addr)| view(*id, addr, MemberRole::Observer)),
     );
     Ok(Json(ClusterView {
-        name: info.name.clone(),
+        name: info.shown_name().to_string(),
         ca_fingerprint: ca_fingerprint(&info)?,
         ovn_ca_fingerprint: match &info.spec.ovn_ca {
             Some(c) => Some(fingerprint(&c.cert_pem).map_err(ApiError::internal)?),
@@ -277,6 +278,51 @@ pub async fn get_cluster(
         members: list,
         restore_hold: info.spec.restore_hold.clone(),
     }))
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RenameClusterRequest {
+    /// 새 이름(영문 소문자·숫자·`-`, 63자까지)
+    pub name: String,
+}
+
+/// 화면·알림·다른 클러스터에 보이는 클러스터 이름을 바꾼다. `GET /cluster/features`의 이름(쿠버네티스 region)은 그대로다.
+#[utoipa::path(put, path = "/cluster/name", tag = "cluster",
+    request_body = RenameClusterRequest,
+    responses((status = 204, description = "The cluster has the new name"),
+              (status = "4XX", body = crate::error::ErrorBody)))]
+pub async fn rename_cluster(
+    State(state): State<Arc<AppState>>,
+    principal: Principal,
+    audit: AuditNote,
+    Json(req): Json<RenameClusterRequest>,
+) -> Result<StatusCode, ApiError> {
+    state.authorize(&principal, Action::Write, ClusterSpec::KIND)?;
+    require_feature(&state.cluster, CLUSTER_RENAME)?;
+    check_name(&req.name)?;
+    let mut info = cluster_info(&state)?;
+    let before = info.shown_name().to_string();
+    if before == req.name {
+        return Ok(StatusCode::NO_CONTENT);
+    }
+    info.spec.display_name = (req.name != info.name).then(|| req.name.clone());
+    match state
+        .cluster
+        .update_spec(info.id, Some(info.revision), info.labels, &info.spec)
+        .await
+    {
+        Ok(_) => {}
+        Err(ClusterError::Rejected(Rejection::RevisionMismatch { .. })) => {
+            return Err(ApiError::conflict(
+                "cluster_changed",
+                "the cluster information changed in the meantime; try again",
+            ));
+        }
+        Err(e) => return Err(e.into()),
+    }
+    audit.detail(format!("renamed the cluster from {before} to {}", req.name));
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// 앞단(로드 밸런서)이 부를 API 노드 하나
@@ -338,7 +384,7 @@ pub async fn get_version() -> Json<VersionInfo> {
 
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct ClusterFeatures {
-    /// 클러스터 이름(쿠버네티스 region)
+    /// 클러스터를 만들 때의 이름(쿠버네티스 region). 이름을 바꿔도 그대로다 — 이미 만든 볼륨이 이 region에 묶여 있다.
     pub name: String,
     /// 이 응답을 보낸 노드의 orbivisord 빌드 버전
     pub version: String,
@@ -1102,7 +1148,7 @@ pub async fn join(
         .map(|id| id.0)
         .collect();
     Ok(Json(JoinResponse {
-        cluster: info.name,
+        cluster: info.shown_name().to_string(),
         ca_pem: info.spec.ca_cert_pem,
         cert_pem,
         bundle: token.spec.signed.map(|join| join.bundle),

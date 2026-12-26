@@ -427,7 +427,7 @@ async fn pipe(socket: WebSocket, remote: RemoteSocket, lost: Option<impl Future<
 /// 퍼센트 인코딩한다(머리 값으로 늘 쓸 수 있게).
 fn on_behalf_of(state: &AppState, principal: &Principal) -> HeaderValue {
     let cluster = crate::cluster::cluster_info(state)
-        .map(|c| c.name)
+        .map(|c| c.shown_name().to_string())
         .unwrap_or_default();
     on_behalf_of_value(&cluster, &principal.name)
 }
