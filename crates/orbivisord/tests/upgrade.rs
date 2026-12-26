@@ -32,16 +32,16 @@ use orbivisor_types::node::{
     ALERT_SILENCE, API_TOKEN_POLICY, AUDIT_CHAIN, AUDIT_HARDENING, BACKUP_API, CA_LOCK,
     CAPACITY_FORECAST, CEPH_CRUSH_TOPOLOGY, CEPH_KEY_ROTATION, CEPH_LIFECYCLE, CEPH_MAINTENANCE,
     CEPH_POOL_CHANGE, CEPH_POOL_POLICY, CLONE_SNAPSHOT, CLUSTER_UPGRADE, CONFIDENTIAL_VM,
-    DEPLOY_GPUS, DISK_ENCRYPTION, DISK_MOVE, DPM, ENCRYPTED_DISK_MOVE, FEATURES, FOLDER_HOSTS,
-    FOLDER_WORKSPACES, FREE_PAGE_REPORTING, GPU, GPU_DEFAULT_POLICY, GUEST_AGENT_UPDATE,
-    GUEST_TOOLS, GUEST_TOOLS_INJECT, GUEST_TOOLS_RERUN, HA_FLAP, HA_LIVE_ENABLE, HARDENED_VM,
-    HARDWARE_HEALTH, HOST_RESERVE, HOST_TRUST, IMAGE_LIBRARY, KERNEL_IPAM, LB_AUTOSCALE,
-    LICENSE_KEYS, LIVE_NIC_IP, LOCKDOWN, LOGIN_POLICY, METRICS_STREAM, MIGRATE_MACHINE_PIN,
-    NETWORK_ZONES, NIC_ALLOWED_ADDRESSES, NIC_MULTIQUEUE, NODE_LOGS, OVN_CA, OVN_PINS, PDU_FENCE,
-    PDU_POWER, POOL_IMPORT_FILES, POWER_METRICS, RECOVERY_CHECK, RESTORE_RUNNING_ON,
-    ROUTER_POLICIES, RULE_BUILDER, SDN_BUILTIN, SEALED_SECRETS, SECURITY_ADVISORIES, SHARED_DISKS,
-    SINGLE_VOTER, SPACES_ONLY, STATE_BACKUP, UPDATE_BUNDLES, USAGE_ENERGY, VM_BATCH, VM_SERIAL_LOG,
-    VOLUME_WIPE,
+    CONTAINERS, DEPLOY_GPUS, DISK_ENCRYPTION, DISK_MOVE, DPM, ENCRYPTED_DISK_MOVE, FEATURES,
+    FOLDER_HOSTS, FOLDER_WORKSPACES, FREE_PAGE_REPORTING, GPU, GPU_DEFAULT_POLICY,
+    GUEST_AGENT_UPDATE, GUEST_TOOLS, GUEST_TOOLS_INJECT, GUEST_TOOLS_RERUN, HA_FLAP,
+    HA_LIVE_ENABLE, HARDENED_VM, HARDWARE_HEALTH, HOST_RESERVE, HOST_TRUST, IMAGE_LIBRARY,
+    KERNEL_IPAM, LB_AUTOSCALE, LICENSE_KEYS, LIVE_NIC_IP, LOCKDOWN, LOGIN_POLICY, METRICS_STREAM,
+    MIGRATE_MACHINE_PIN, NETWORK_ZONES, NIC_ALLOWED_ADDRESSES, NIC_MULTIQUEUE, NODE_LOGS, OVN_CA,
+    OVN_PINS, PDU_FENCE, PDU_POWER, POOL_IMPORT_FILES, POWER_METRICS, RECOVERY_CHECK,
+    RESTORE_RUNNING_ON, ROUTER_POLICIES, RULE_BUILDER, SDN_BUILTIN, SEALED_SECRETS,
+    SECURITY_ADVISORIES, SHARED_DISKS, SINGLE_VOTER, SPACES_ONLY, STATE_BACKUP, UPDATE_BUNDLES,
+    USAGE_ENERGY, VM_BATCH, VM_SERIAL_LOG, VOLUME_WIPE,
 };
 use serde_json::Value;
 
@@ -52,6 +52,8 @@ const MIXED_CHECKED: &[&str] = &[
     OVN_CA,
     // 계획 173: OVN 인증서를 고정하지 않고 OVN CA를 그대로 둔다
     OVN_PINS,
+    // 계획 175: 컨테이너 만들기가 섞인 판에서 409
+    CONTAINERS,
     CAPACITY_FORECAST,
     FOLDER_WORKSPACES,
     RULE_BUILDER,
@@ -423,6 +425,26 @@ async fn create_node_group(d: &Daemon, secret: &str) -> (reqwest::StatusCode, Va
     (status, resp.json().await.unwrap_or(Value::Null))
 }
 
+/// 토큰 `secret`으로 `d`에 컨테이너 `probe`를 만들어 달라고 한 응답(상태, 본문)
+async fn create_container(d: &Daemon, secret: &str) -> (reqwest::StatusCode, Value) {
+    let resp = reqwest::Client::builder()
+        .tls_danger_accept_invalid_certs(true)
+        .build()
+        .unwrap()
+        .post(format!("{}/api/v1/containers", d.server()))
+        .bearer_auth(secret)
+        .json(&serde_json::json!({
+            "name": "probe", "image": "ubuntu-24.04-container", "pool": "none", "size_bytes": 4u64 << 30,
+            "spec": { "cpu": { "sockets": 1, "cores": 1, "threads": 1, "model": "host" },
+                      "memory_mib": 256, "container": {} },
+        }))
+        .send()
+        .await
+        .unwrap();
+    let status = resp.status();
+    (status, resp.json().await.unwrap_or(Value::Null))
+}
+
 /// 토큰 `secret`으로 `d`에 builtin 키 공급자 `probe`를 만들어 달라고 한 응답(상태, 본문)
 async fn create_key_provider(d: &Daemon, secret: &str) -> (reqwest::StatusCode, Value) {
     let resp = reqwest::Client::builder()
@@ -744,6 +766,7 @@ async fn rolling_upgrade_from_the_previous_build() {
     let sealed_secrets_is_new = new.contains(&SEALED_SECRETS);
     let usage_energy_is_new = new.contains(&USAGE_ENERGY);
     let gpu_is_new = new.contains(&GPU);
+    let containers_is_new = new.contains(&CONTAINERS);
     let deploy_gpus_is_new = new.contains(&DEPLOY_GPUS);
     let gpu_default_policy_is_new = new.contains(&GPU_DEFAULT_POLICY);
     let guest_tools_is_new = new.contains(&GUEST_TOOLS);
@@ -1007,6 +1030,13 @@ async fn rolling_upgrade_from_the_previous_build() {
             // 섞인 판: 옛 노드는 종류 `NodeGroup`·`GpuPool`과 VM `gpus`를 풀지 못하므로 새 노드가 노드 그룹 만들기를 409
             // `cluster_upgrading`으로 거절한다(계획 94).
             let (status, body) = create_node_group(&nodes[i], &token).await;
+            assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");
+            assert_eq!(body["code"], "cluster_upgrading", "{step}: {body}");
+        }
+        if i + 1 < nodes.len() && containers_is_new {
+            // 섞인 판: 옛 노드는 VM의 `container`와 만들기 Task를 풀지 못하므로 새 노드가 컨테이너 만들기를 409
+            // `cluster_upgrading`으로 거절한다(계획 175).
+            let (status, body) = create_container(&nodes[i], &token).await;
             assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");
             assert_eq!(body["code"], "cluster_upgrading", "{step}: {body}");
         }
