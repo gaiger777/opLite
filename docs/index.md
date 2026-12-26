@@ -243,5 +243,8 @@
 - [계획 160: 앱 일관 스냅샷·백업(블록 풀의 훅·얼리기, DB 훅)](superpowers/plans/2026-12-25-plan160-app-consistent.md) — [가상 머신](guide/vms.md), [백업](guide/backup.md), [게스트 도구](guide/guest-tools.md)
 - [계획 161: 사용자별 화면 설정을 클러스터에](superpowers/plans/2026-12-25-plan161-user-prefs.md) — [웹 화면](guide/web-ui.md#내-화면-설정)
 - [계획 162: VM 하나에서 여러 대 복제](superpowers/plans/2026-12-25-plan162-multi-clone.md) — [가상 머신](guide/vms.md#vm-복제)
+- [계획 168: 호스트 신뢰 강화 1단계 — TPM 신원 확인](superpowers/plans/2026-12-25-plan168-tpm-identity.md) — [보안](guide/security.md#tpm-신원-확인)
+- [계획 169: 호스트 신뢰 강화 2단계 — RPM과 실행 파일 서명](superpowers/plans/2026-12-26-plan169-rpm-signing.md) — [보안](guide/security.md#rpm과-실행-파일-서명)
 - [계획 170: 호스트 신뢰 강화 3단계 — 실행 파일 감시(경보만)](superpowers/plans/2026-12-26-plan170-ima-watch.md) — [보안](guide/security.md#실행-파일-감시)
+- [계획 171 검토: 구성원이 넘기는 쓰기를 종류별로 제한하기(구현하지 않음)](superpowers/specs/2026-12-26-plan171-member-writes-review.md)
 - [화면 고도화 1: 화면 오류 다시 보기·인프라 지도 고도화(상태·장애 꼬리표, VM 많은 노드)](superpowers/plans/2026-12-04-infra-map-upgrade.md)
