@@ -13,6 +13,8 @@ use crate::error::DriverError;
 pub(crate) const LAUNCH_FILE: &str = "container.json";
 /// 컨테이너 첫 프로세스의 노드 pid
 pub(crate) const PID_FILE: &str = "pid";
+/// 지킴이가 잠그고 있는 파일
+pub(crate) const MONITOR_PID_FILE: &str = "monitor.pid";
 /// 글자 콘솔
 pub(crate) const CONSOLE_SOCKET: &str = "console.sock";
 /// 지킴이가 켜지 못한 까닭
@@ -69,6 +71,18 @@ pub async fn start(exe: &Path, dir: &Path, id: Uuid) -> Result<(), DriverError> 
     let reason = std::fs::read_to_string(dir.join(START_ERROR))
         .unwrap_or_else(|_| crate::net::failure_text(&out.stderr, out.status));
     Err(DriverError::StartFailed(reason))
+}
+
+/// 서비스의 프로세스에 신호를 보낸다: `all`이면 컨테이너 안까지 모두, 아니면 지킴이에게만.
+pub(crate) async fn signal(id: Uuid, signal: &str, all: bool) -> Result<(), DriverError> {
+    let whom = if all { "all" } else { "main" };
+    let args = [
+        "kill".to_string(),
+        format!("--kill-whom={whom}"),
+        format!("--signal={signal}"),
+        unit_name(id),
+    ];
+    crate::net::run("systemctl", &args).await.map(|_| ())
 }
 
 #[cfg(test)]

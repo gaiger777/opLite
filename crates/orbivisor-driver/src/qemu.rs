@@ -6295,7 +6295,7 @@ pub(crate) async fn clear_stale_scope(unit: &str) {
 
 /// pidfile로 본 QEMU의 생존 여부
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Liveness {
+pub(crate) enum Liveness {
     /// 이 pid가 pidfile 잠금을 쥐고 있다.
     Alive(u32),
     Dead,
@@ -6306,7 +6306,7 @@ enum Liveness {
 /// QEMU는 수명 내내 `-pidfile`에 POSIX 잠금(lockf)을 쥐고 있다(SIGSTOP 상태에서도).
 /// `F_GETLK`로 잠금을 잡지 않고 소유자를 조회한다. 잠금이 없으면 QEMU는 없다.
 /// 같은 프로세스가 쥔 잠금은 보이지 않지만, opld는 pidfile을 잠그지 않는다.
-fn liveness(pidfile: &Path) -> Liveness {
+pub(crate) fn liveness(pidfile: &Path) -> Liveness {
     let file = match std::fs::File::open(pidfile) {
         Ok(f) => f,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Liveness::Dead,

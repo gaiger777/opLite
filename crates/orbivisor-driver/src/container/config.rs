@@ -64,6 +64,9 @@ const LXCFS_FILES: [&str; 6] = ["cpuinfo", "diskstats", "meminfo", "stat", "swap
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Launch {
     pub spec: VmRuntimeSpec,
+    /// 지금 vCPU 수와 메모리(켠 뒤 바뀌면 `spec`의 켤 때 값과 다르다)
+    pub vcpus: u16,
+    pub memory_mib: u32,
     /// 컨테이너 0번 사용자의 노드 UID
     pub uid_base: u32,
     /// SELinux 범주. SELinux가 꺼진 노드면 없다.
@@ -72,6 +75,8 @@ pub struct Launch {
     pub cpus: Option<CpuSet>,
     /// 루트 볼륨의 파일이나 블록 장치
     pub root: PathBuf,
+    /// 콘솔 기록
+    pub log: PathBuf,
     /// 이 노드의 클러스터 태그(관리 이름 브리지를 가린다)
     pub cluster_tag: Option<String>,
     pub crun: PathBuf,
@@ -144,8 +149,8 @@ pub fn oci_config(launch: &Launch, rootfs: &Path, cgroup: &str) -> Value {
         }
     }
     let map = json!([{ "containerID": 0, "hostID": launch.uid_base, "size": UID_COUNT }]);
-    let memory = u64::from(spec.memory_mib) << 20;
-    let mut cpu = json!({ "quota": cpu_quota(spec.cpu.vcpus()), "period": CPU_PERIOD });
+    let memory = u64::from(launch.memory_mib) << 20;
+    let mut cpu = json!({ "quota": cpu_quota(launch.vcpus.into()), "period": CPU_PERIOD });
     if let Some(cpus) = &launch.cpus {
         cpu["cpus"] = cpus.to_string().into();
     }
@@ -261,6 +266,9 @@ mod tests {
         });
         Launch {
             spec: serde_json::from_value(spec).unwrap(),
+            vcpus: 2,
+            memory_mib: 512,
+            log: "/state/serial.log".into(),
             uid_base: 1_065_536,
             categories: Some(Categories(3, 4)),
             cpus: Some("2-3".parse().unwrap()),

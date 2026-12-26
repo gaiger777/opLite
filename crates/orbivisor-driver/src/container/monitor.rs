@@ -10,7 +10,6 @@ use std::os::fd::{AsFd, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use orbivisor_types::runtime::NicBackend;
 use rustix::net::{RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags};
 use rustix::process::{Pid, WaitOptions};
 use tokio::net::UnixListener;
@@ -20,10 +19,10 @@ use tokio::sync::mpsc;
 use super::config::{Launch, oci_config};
 use super::console::{Console, pump};
 use super::ended::Ended;
-use super::unit::{CONSOLE_SOCKET, LAUNCH_FILE, PID_FILE, START_ERROR};
-use super::{netlink, rootfs};
+use super::unit::{CONSOLE_SOCKET, LAUNCH_FILE, MONITOR_PID_FILE, PID_FILE, START_ERROR};
+use super::{nic, rootfs};
 use crate::error::DriverError;
-use crate::net::{HostNet, IpRoute, Tap, Veth};
+use crate::net::{HostNet, IpRoute};
 use crate::qemu::vm_log;
 
 /// `crun` 명령 하나의 한도
@@ -65,6 +64,8 @@ async fn watch(dir: &Path) -> Result<(), DriverError> {
     // `crun create`가 남기고 간 컨테이너의 첫 프로세스를 내 자식으로 받는다.
     rustix::process::set_child_subreaper(Some(rustix::process::getpid()))
         .map_err(io::Error::from)?;
+    // 이 잠금으로 데몬이 내가 살아 있는지 안다(QEMU의 pidfile과 같다). 끝날 때까지 쥔다.
+    let _alive = hold(&dir.join(MONITOR_PID_FILE))?;
     let mut launch = read_launch(dir)?;
     let rootfs = dir.join("root");
     rootfs::mount(&launch, &rootfs).await?;
@@ -74,7 +75,7 @@ async fn watch(dir: &Path) -> Result<(), DriverError> {
         cgroup: format!("{}/ct", own_cgroup()?),
         console,
         input,
-        log: vm_log::create(&dir.join("serial.log"))?,
+        log: vm_log::create(&launch.log)?,
         term,
         child,
         stopping: false,
@@ -106,6 +107,13 @@ async fn watch(dir: &Path) -> Result<(), DriverError> {
     };
     ended.write(dir)?;
     Ok(())
+}
+
+/// `path`를 만들고 잠근다. 이미 다른 지킴이가 쥐고 있으면 오류다.
+fn hold(path: &Path) -> io::Result<File> {
+    let file = File::create(path)?;
+    rustix::fs::fcntl_lock(&file, rustix::fs::FlockOperation::NonBlockingLockExclusive)?;
+    Ok(file)
 }
 
 fn read_launch(dir: &Path) -> Result<Launch, DriverError> {
@@ -211,9 +219,14 @@ impl Monitor {
     /// NIC마다 veth를 만들어 브리지에 붙이고 안쪽 끝을 컨테이너에 넣는다.
     async fn connect(&self, launch: &Launch, init: Pid) -> Result<(), DriverError> {
         let net = host_net(launch);
-        for tap in launch.spec.nics.iter().filter_map(|n| veth(launch, n)) {
+        for tap in launch
+            .spec
+            .nics
+            .iter()
+            .filter_map(|n| nic::veth(launch.spec.id, n))
+        {
             net.create_tap(&tap).await?;
-            plug(&tap, init)?;
+            nic::plug(&tap, init.as_raw_nonzero().get() as u32)?;
         }
         Ok(())
     }
@@ -268,28 +281,6 @@ fn host_net(launch: &Launch) -> IpRoute {
         Some(tag) => IpRoute::default().with_cluster_tag(tag),
         None => IpRoute::default(),
     }
-}
-
-/// NIC `nic`의 veth. 안쪽 끝의 이름은 바깥쪽(`op…`)의 앞 글자만 바꾼 것이다.
-pub(super) fn veth(launch: &Launch, nic: &orbivisor_types::runtime::RuntimeNic) -> Option<Tap> {
-    let NicBackend::Tap { ifname, .. } = &nic.backend else {
-        return None;
-    };
-    let peer = format!("oc{}", ifname.get(2..)?);
-    let mut tap = Tap::from_nic(launch.spec.id, nic)?;
-    tap.veth = Some(Veth { peer, mac: nic.mac });
-    Some(tap)
-}
-
-/// 만든 veth의 안쪽 끝을 첫 프로세스 `init`의 이름공간에 `eth<n>`으로 넣는다. `n`은 바깥쪽 이름 끝의 NIC 순번이다.
-pub(super) fn plug(tap: &Tap, init: Pid) -> Result<(), DriverError> {
-    let Some(veth) = &tap.veth else {
-        return Ok(());
-    };
-    let index = tap.ifname.rsplit('n').next().unwrap_or("0");
-    let netns = File::open(format!("/proc/{}/ns/net", init.as_raw_nonzero()))?;
-    netlink::move_link(&veth.peer, &format!("eth{index}"), netns.as_fd())?;
-    Ok(())
 }
 
 /// 안쪽 systemd에게 끄라고 알린다(`halt.target`).

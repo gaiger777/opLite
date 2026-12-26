@@ -4,12 +4,14 @@
 mod config;
 #[cfg(target_os = "linux")]
 mod console;
+mod driver;
 mod ended;
 mod ids;
 #[cfg(target_os = "linux")]
 pub mod monitor;
 #[cfg(target_os = "linux")]
 mod netlink;
+mod nic;
 mod probe;
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod rootfs;
@@ -17,7 +19,11 @@ mod rootfs;
 mod unit;
 
 pub use config::{Launch, oci_config};
+pub use driver::{ContainerConfig, ContainerHypervisor};
 pub use ended::Ended;
 pub use ids::UidRanges;
 pub use probe::{LEAVE_OUT_CONTAINERS, ProbeEnv, probe};
 pub use unit::{CONTAINER_MONITOR_COMMAND, start, unit_name};
+
+#[cfg(test)]
+pub(crate) use driver::tests;

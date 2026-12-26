@@ -33,6 +33,8 @@ pub mod qemu;
 pub mod qemu_user;
 pub mod replication;
 pub mod selinux;
+// VM과 컨테이너를 한 하이퍼바이저로(계획 175)
+pub mod split;
 pub mod storage;
 pub mod tpm;
 pub mod vip;

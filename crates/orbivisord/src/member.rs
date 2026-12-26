@@ -26,10 +26,12 @@ use orbivisor_cluster::{
     CATCH_UP_TIMEOUT, Cluster, ClusterConfig, ClusterError, Members, RoleKeeper, RoleKeeperConfig,
     Typed, VoterKeeper, VoterKeeperConfig, leader_manages_voters,
 };
+use orbivisor_driver::container::{ContainerConfig, ContainerHypervisor};
+use orbivisor_driver::split::SplitHypervisor;
 use orbivisor_driver::{
-    DirStorage, Hypervisor, IpVip, LvmSharedStorage, LvmThinStorage, QemuHypervisor, RbdStorage,
-    StopMode, Storage, Storages, SystemLvm, SystemRbd, SystemZfs, VipRecord, ZfsStorage,
-    migration_tls_dir, write_migration_tls,
+    DirStorage, DriverError, Hypervisor, IpVip, LvmSharedStorage, LvmThinStorage, QemuHypervisor,
+    RbdStorage, StopMode, Storage, Storages, SystemLvm, SystemRbd, SystemZfs, VipRecord,
+    ZfsStorage, migration_tls_dir, write_migration_tls,
 };
 use orbivisor_peer::pki::{
     ClusterCa, NodeTls, PKI_DIR, cert_names, csr_for_key, fingerprint, needs_renewal,
@@ -692,6 +694,24 @@ impl Member {
                     return Err(e.into());
                 }
             }
+        };
+        // 컨테이너(계획 175)는 systemd가 있는 노드에서만 켠다.
+        let hv: Arc<dyn Hypervisor> = if cfg!(target_os = "linux") && host.systemd_scope {
+            let containers = container_config(config, &host, &tag);
+            let split = async move {
+                let exe = std::env::current_exe()?;
+                let containers = ContainerHypervisor::new(containers, exe).await?;
+                Ok::<_, DriverError>(SplitHypervisor::new(hv, Arc::new(containers)))
+            };
+            match run_on(&rt.work, split).await {
+                Ok(hv) => Arc::new(hv),
+                Err(e) => {
+                    let _ = cluster.shutdown().await;
+                    return Err(e.into());
+                }
+            }
+        } else {
+            hv
         };
         #[cfg(feature = "cpu-it")]
         crate::cpu_hook::set_member(Arc::downgrade(&cluster), &hv);
@@ -2232,6 +2252,21 @@ const SHUTDOWN_MIGRATE_POLL: Duration = Duration::from_secs(1);
 /// 지금 시각(유닉스 초)
 /// 경보 장부를 연다. 열지 못하면(권한, 이름 바꾸기 실패 …) 경고하고 메모리 장부로 시작한다: 경보는 돌지만 다시
 /// 시작하면 상태와 보낸 기록을 잊는다(기록 파일을 열지 못하면 기록만 끄는 것처럼 opld 시작을 막지 않는다).
+fn container_config(config: &Config, host: &Host, tag: &str) -> ContainerConfig {
+    let fs = config.checker_net();
+    let env = orbivisor_driver::container::ProbeEnv::new(&fs.sys, &fs.proc);
+    ContainerConfig {
+        run_dir: config.run_dir.clone(),
+        state_dir: config.data_dir.clone(),
+        net: host.net.clone(),
+        cluster_tag: Some(tag.to_string()),
+        sys: env.sys,
+        proc: env.proc,
+        crun: env.crun,
+        lxcfs: env.lxcfs,
+    }
+}
+
 async fn open_alert_book(dir: PathBuf, name: String) -> AlertBook {
     let (d, n) = (dir.clone(), name.clone());
     let error = match tokio::task::spawn_blocking(move || AlertBook::open(d, n)).await {
