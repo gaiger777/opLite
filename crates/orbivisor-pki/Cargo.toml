@@ -1,0 +1,27 @@
+[package]
+name = "orbivisor-pki"
+description = "Cluster CA, node certificates and the locked CA key for Orbivisor"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+base64.workspace = true
+data-encoding.workspace = true
+getrandom.workspace = true
+hex.workspace = true
+orbivisor-types.workspace = true
+rcgen.workspace = true
+ring.workspace = true
+rustls-pki-types.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+time.workspace = true
+uuid.workspace = true
+x509-parser.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

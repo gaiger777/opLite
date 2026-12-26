@@ -20,6 +20,7 @@ pub mod backup_lock;
 pub mod backup_store;
 pub mod backup_suspicion;
 pub mod baseline;
+pub mod ca;
 pub mod capacity;
 pub mod ceph;
 pub mod clock;

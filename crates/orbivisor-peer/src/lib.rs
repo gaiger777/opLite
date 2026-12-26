@@ -30,7 +30,7 @@ pub mod metering;
 pub mod metrics;
 pub mod migration;
 pub mod monitor;
-pub mod pki;
+pub use orbivisor_pki as pki;
 pub mod placement;
 pub mod replica;
 mod server;

@@ -13,6 +13,7 @@ repository = "https://github.com/gaiger777/opLite"
 orbivisor-types = { path = "crates/orbivisor-types" }
 orbivisor-qemu = { path = "crates/orbivisor-qemu" }
 orbivisor-cluster = { path = "crates/orbivisor-cluster" }
+orbivisor-pki = { path = "crates/orbivisor-pki" }
 orbivisor-peer = { path = "crates/orbivisor-peer" }
 orbivisor-driver = { path = "crates/orbivisor-driver" }
 orbivisor-reconciler = { path = "crates/orbivisor-reconciler" }

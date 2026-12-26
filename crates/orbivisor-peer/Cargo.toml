@@ -23,6 +23,7 @@ hyper.workspace = true
 openraft.workspace = true
 orbivisor-cluster.workspace = true
 orbivisor-driver.workspace = true
+orbivisor-pki.workspace = true
 orbivisor-types.workspace = true
 rcgen.workspace = true
 rustls.workspace = true

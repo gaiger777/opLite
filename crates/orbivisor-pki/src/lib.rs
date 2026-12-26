@@ -3,6 +3,8 @@
 //! 노드는 자기 키를 직접 만들고 CSR만 보낸다. CA를 가진 노드는 CSR에서 공개키만 쓰고, 이름과 용도와
 //! 기간은 스스로 정해 서명한다(CSR이 CA 권한을 요청해도 따르지 않는다). 노드 인증서의 CN은 노드 id다.
 
+pub mod lock;
+
 use std::fmt;
 use std::io::Write;
 use std::net::IpAddr;
@@ -11,7 +13,7 @@ use std::path::Path;
 
 use rcgen::{
     BasicConstraints, CertificateParams, CertificateSigningRequestParams, DnType,
-    ExtendedKeyUsagePurpose, IsCa, Issuer, KeyPair, KeyUsagePurpose, SerialNumber,
+    ExtendedKeyUsagePurpose, IsCa, Issuer, KeyPair, KeyUsagePurpose, PublicKeyData, SerialNumber,
 };
 use rustls_pki_types::CertificateDer;
 use rustls_pki_types::pem::PemObject;
@@ -313,6 +315,14 @@ pub fn ovn_cert(
     ))
 }
 
+/// 개인 키(PEM)가 인증서(PEM)의 공개 키와 짝인지. 둘 중 하나라도 읽지 못하면 None
+pub(crate) fn key_matches(cert_pem: &str, key_pem: &str) -> Option<bool> {
+    let der = first_cert(cert_pem).ok()?;
+    let (_, cert) = x509_parser::parse_x509_certificate(&der).ok()?;
+    let key = KeyPair::from_pem(key_pem).ok()?;
+    Some(key.subject_public_key_info() == cert.public_key().raw)
+}
+
 /// `cert_pem`·`key_pem`이 이 노드의 쓸 만한 OVN 인증서인지: `issuer_pem`(CA)이 서명했고(서명 확인), OU [`OVN_CERT_OU`],
 /// CN `node`, 이름이 노드 인증서(`node_cert_pem`)와 같고, [`OVN_RENEW_DAYS`]일 넘게 남았고, 키가 맞는다. 아니면(옛 판이 둔
 /// 노드 인증서 사본·다른 CA·이름 더함·곧 끝남) 새로 받는다.
@@ -345,7 +355,7 @@ pub fn ovn_cert_fits(
                 && cert.verify_signature(Some(ca.public_key())).is_ok()
                 && left > OVN_RENEW_DAYS * 86400
                 && names == want
-                && crate::tls::check_pair(cert_pem, key_pem).is_ok(),
+                && key_matches(cert_pem, key_pem)?,
         )
     };
     fits().unwrap_or(false)
