@@ -104,6 +104,7 @@ async fn taps_join_bridges_with_vlans_and_are_removed_per_vm() {
         ovn: None,
         qos: None,
         queues: 1,
+        veth: None,
     };
     let untagged = Tap {
         ifname: tap_name(vm, 1),
@@ -112,6 +113,7 @@ async fn taps_join_bridges_with_vlans_and_are_removed_per_vm() {
         ovn: None,
         qos: None,
         queues: 1,
+        veth: None,
     };
     net.create_tap(&tagged).await.unwrap();
     net.create_tap(&untagged).await.unwrap();
@@ -133,6 +135,7 @@ async fn taps_join_bridges_with_vlans_and_are_removed_per_vm() {
         ovn: None,
         qos: None,
         queues: 1,
+        veth: None,
     };
     net.create_tap(&other_tap).await.unwrap();
     net.delete_vm_taps(vm).await.unwrap();
@@ -158,6 +161,7 @@ async fn missing_or_vlan_unaware_bridges_are_refused() {
         ovn: None,
         qos: None,
         queues: 1,
+        veth: None,
     };
     let err = net.create_tap(&missing).await.unwrap_err();
     assert!(matches!(err, DriverError::InvalidSpec(_)), "{err:?}");
@@ -169,6 +173,7 @@ async fn missing_or_vlan_unaware_bridges_are_refused() {
         ovn: None,
         qos: None,
         queues: 1,
+        veth: None,
     };
     let err = net.create_tap(&vlan_on_plain).await.unwrap_err();
     assert!(matches!(err, DriverError::InvalidSpec(_)), "{err:?}");
@@ -195,6 +200,7 @@ async fn taps_take_the_bridge_mtu() {
         ovn: None,
         qos: None,
         queues: 1,
+        veth: None,
     };
     net.create_tap(&tap).await.unwrap();
     assert_eq!(master_of(&tap.ifname), Some(br.0.clone()));
@@ -243,6 +249,7 @@ async fn tap_rate_limits_use_tc_police() {
         ovn: None,
         qos: Some(qos),
         queues: 1,
+        veth: None,
     };
     net.create_tap(&tap).await.unwrap();
     let dev = tap.ifname.as_str();

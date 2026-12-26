@@ -114,6 +114,10 @@ struct Args {
 enum Command {
     /// 저장소 백업의 디스크를 읽기 전용 NBD로 내보내는 헬퍼(opld가 띄운다). 설정은 표준 입력의 JSON이다.
     BackupServe,
+    /// 컨테이너 하나를 켜고 지키는 프로세스(계획 175 — opld가 systemd 서비스로 띄운다). 상태 디렉터리를 준다.
+    #[cfg(target_os = "linux")]
+    #[command(hide = true)]
+    ContainerMonitor { dir: PathBuf },
     /// 잠금 모드 비상 해제(계획 104 §2.4, 이 노드에서 root로 — API·Raft 없이)
     #[command(subcommand)]
     Lockdown(LockdownCommand),
@@ -228,6 +232,10 @@ fn main() -> anyhow::Result<()> {
     let args = Args::parse();
     if let Some(Command::BackupServe) = args.command {
         return backup_serve::run();
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(Command::ContainerMonitor { dir }) = &args.command {
+        return Ok(orbivisor_driver::container::monitor::run(dir)?);
     }
     let root = Path::new("/");
     if let Some(Command::Lockdown(action)) = args.command {

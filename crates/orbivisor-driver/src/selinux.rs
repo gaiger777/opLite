@@ -37,7 +37,7 @@ pub enum Mcs {
 }
 
 /// VM 하나의 범주 쌍(`a < b`)
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Categories(pub u16, pub u16);
 
 impl std::fmt::Display for Categories {

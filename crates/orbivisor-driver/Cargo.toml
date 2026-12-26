@@ -34,6 +34,9 @@ rbd-it = []
 # qemu-img, qemu-io와 잠금을 시작한 공유 VG(`ORBIVISOR_TEST_LVM_SHARED=VG`, 테스트가 LV를 만들고 지워도 된다)가
 # 필요하다.
 lvm-shared-it = []
+# 실제 시스템 컨테이너를 켜는 시험(계획 175). Linux에서 root, systemd, crun, (SELinux면) container-selinux와 정책 모듈, 데몬
+# `ORBIVISOR_TEST_DAEMON`, systemd가 든 루트의 ext4 이미지 `ORBIVISOR_TEST_ROOTFS`, 브리지 `ORBIVISOR_TEST_BRIDGE`가 필요하다.
+container-it = []
 # 실제 도우미 이미지로 파일 복원 도우미 VM을 띄우는 시험(계획 69). qemu-it에 더해 `ORBIVISOR_RESTORE_IMAGE_DIR`(이미지 디렉터리 —
 # packaging/restore-image/build.sh)와 `ORBIVISOR_RESTORE_FIXTURES`(고정물 디스크 — crates/orbivisor-restore/tests/fixtures/make-disks.sh)가
 # 필요하다. 권한 내림·sandbox는 root로 돌릴 때만 본다.

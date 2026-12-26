@@ -20,6 +20,7 @@ pub struct ProbeEnv {
     pub proc: PathBuf,
     /// 이름이면 `PATH`에서 찾는다.
     pub crun: PathBuf,
+    pub mount: PathBuf,
     /// lxcfs가 마운트되는 디렉터리
     pub lxcfs: PathBuf,
     /// SELinux 정책이 이 문맥을 아는지
@@ -32,6 +33,7 @@ impl ProbeEnv {
             sys: sys.into(),
             proc: proc.into(),
             crun: "crun".into(),
+            mount: "mount".into(),
             lxcfs: "/var/lib/lxcfs".into(),
             context_valid: crate::selinux::context_valid,
         }
@@ -65,6 +67,14 @@ async fn not_ready(env: &ProbeEnv) -> Option<String> {
     if crun_version(&version).is_none_or(|v| v < MIN_CRUN) {
         let found = version.lines().next().unwrap_or_default();
         return Some(format!("crun 1.8 or newer is needed (found {found:?})"));
+    }
+    // 루트를 idmap으로 올린다(util-linux 2.39).
+    let mount = tokio::process::Command::new(&env.mount)
+        .arg("--version")
+        .output()
+        .await;
+    if !mount.is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains("idmapping")) {
+        return Some("the mount command cannot shift user IDs; util-linux 2.39 is needed".into());
     }
     if !env.sys.join("fs/cgroup/cgroup.controllers").exists() {
         return Some("this node does not use cgroup v2".into());
@@ -129,12 +139,17 @@ mod tests {
                     sys: d.join("sys"),
                     proc: d.join("proc"),
                     crun: d.join("crun"),
+                    mount: d.join("mount"),
                     lxcfs: d.join("lxcfs"),
                     context_valid: |c| c == "system_u:system_r:orbivisor_container_t:s0:c0,c1",
                 },
                 _dir: dir,
             };
             node.crun("crun version 1.31");
+            node.program(
+                &node.env.mount,
+                "mount from util-linux 2.40.2 (idmapping, assert)",
+            );
             node.write(&node.env.sys.join("fs/cgroup/cgroup.controllers"), "cpu\n");
             node.write(&node.env.sys.join("fs/selinux/enforce"), "1");
             node.write(
@@ -150,9 +165,13 @@ mod tests {
             std::fs::write(path, text).unwrap();
         }
 
+        fn program(&self, path: &Path, version: &str) {
+            self.write(path, &format!("#!/bin/sh\necho '{version}'\n"));
+            std::fs::set_permissions(path, PermissionsExt::from_mode(0o755)).unwrap();
+        }
+
         fn crun(&self, version: &str) {
-            self.write(&self.env.crun, &format!("#!/bin/sh\necho '{version}'\n"));
-            std::fs::set_permissions(&self.env.crun, PermissionsExt::from_mode(0o755)).unwrap();
+            self.program(&self.env.crun, version);
         }
 
         fn policy(&self, rules: &str) {
@@ -201,6 +220,13 @@ mod tests {
         }
         std::fs::remove_file(&n.env.crun).unwrap();
         assert!(n.reason().await.contains("crun is not installed"));
+    }
+
+    #[tokio::test]
+    async fn mount_must_shift_ids() {
+        let n = Node::new();
+        n.program(&n.env.mount, "mount from util-linux 2.38 (selinux, assert)");
+        assert!(n.reason().await.contains("util-linux 2.39"));
     }
 
     #[tokio::test]

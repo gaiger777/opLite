@@ -58,7 +58,7 @@ mod disk_move;
 mod live_restore;
 mod store_backup;
 // VM 로그 파일 돌리기·줄이기·읽기(계획 138-2)
-mod vm_log;
+pub(crate) mod vm_log;
 
 use agent::Freezer;
 

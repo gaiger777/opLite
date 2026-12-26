@@ -33,6 +33,15 @@ pub struct Tap {
     pub qos: Option<NicQos>,
     /// 큐 수(계획 139-1). 둘 이상이면 `multi_queue` tap으로 만든다.
     pub queues: u8,
+    /// 컨테이너의 NIC(계획 175)면 tap 대신 veth를 만든다. 브리지·OVS·속도 제한은 tap과 같다.
+    pub veth: Option<Veth>,
+}
+
+/// 컨테이너에 넣을 veth의 안쪽 끝. 노드에 만들어 두면 지킴이가 컨테이너의 네트워크 이름공간으로 옮긴다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Veth {
+    pub peer: String,
+    pub mac: MacAddr,
 }
 
 /// OVS 통합 브리지에 붙이는 SDN tap의 OVN 칸(`Interface.external_ids`)
@@ -71,6 +80,7 @@ impl Tap {
                 }),
                 qos: *qos,
                 queues: nic.queues,
+                veth: None,
             }),
             NicBackend::User => None,
         }
@@ -1003,6 +1013,31 @@ fn stale_devices(
     (stale, errors)
 }
 
+/// NIC 장치를 만드는 `ip` 인자: tap이거나 veth 한 쌍(안쪽 끝도 MTU `mtu`)
+fn device_add(tap: &Tap, mtu: Option<u32>) -> Vec<String> {
+    let Some(veth) = &tap.veth else {
+        return tuntap_add(tap);
+    };
+    let mac = veth.mac.to_string();
+    let mut cmd = args(&[
+        "link",
+        "add",
+        "dev",
+        &tap.ifname,
+        "type",
+        "veth",
+        "peer",
+        "name",
+        &veth.peer,
+        "address",
+        &mac,
+    ]);
+    if let Some(mtu) = mtu {
+        cmd.extend(["mtu".into(), mtu.to_string()]);
+    }
+    cmd
+}
+
 /// tap 장치를 만드는 `ip` 인자. 큐가 둘 이상이면 `multi_queue`(계획 139-1 — 큐마다 `IFF_MULTI_QUEUE`로 연다).
 fn tuntap_add(tap: &Tap) -> Vec<String> {
     let mut cmd = args(&["tuntap", "add", "dev", &tap.ifname, "mode", "tap"]);
@@ -1017,7 +1052,7 @@ fn tuntap_add(tap: &Tap) -> Vec<String> {
 /// 그 VLAN만 태그 없이 주고받게 한다.
 fn tap_commands(tap: &Tap, default_pvid: u16, mtu: Option<u32>) -> Vec<Command> {
     let dev = tap.ifname.as_str();
-    let mut cmds = vec![("ip", tuntap_add(tap))];
+    let mut cmds = vec![("ip", device_add(tap, mtu))];
     if let Some(mtu) = mtu {
         let mtu = mtu.to_string();
         cmds.push(("ip", args(&["link", "set", "dev", dev, "mtu", &mtu])));
@@ -1047,7 +1082,7 @@ fn tap_commands(tap: &Tap, default_pvid: u16, mtu: Option<u32>) -> Vec<Command> 
 /// 다시 쓴다.
 fn ovs_tap_commands(tap: &Tap, ovn: &OvnPort, tag: Option<&str>) -> Vec<Command> {
     let dev = tap.ifname.as_str();
-    let mut cmds = vec![("ip", tuntap_add(tap))];
+    let mut cmds = vec![("ip", device_add(tap, ovn.mtu.map(u32::from)))];
     if let Some(mtu) = ovn.mtu {
         let mtu = mtu.to_string();
         cmds.push(("ip", args(&["link", "set", "dev", dev, "mtu", &mtu])));
@@ -1324,6 +1359,7 @@ mod tests {
             ovn: None,
             qos: None,
             queues: 1,
+            veth: None,
         }
     }
 
@@ -1453,6 +1489,7 @@ filter protocol all pref 49152 matchall chain 0 handle 0x1 \n\
             ovn: None,
             qos: None,
             queues: 1,
+            veth: None,
         };
         let sdn = Tap {
             bridge: "br-int".into(),
@@ -1506,6 +1543,7 @@ filter protocol all pref 49152 matchall chain 0 handle 0x1 \n\
     fn multi_queue_taps() {
         let mq = Tap {
             queues: 4,
+            veth: None,
             ..tap(None)
         };
         assert_eq!(
@@ -1586,6 +1624,32 @@ filter protocol all pref 49152 matchall chain 0 handle 0x1 \n\
         cmds.into_iter()
             .map(|(p, a)| format!("{p} {}", a.join(" ")))
             .collect()
+    }
+
+    /// 컨테이너의 NIC: 장치 만들기만 veth로 바뀌고 나머지는 tap과 같다. 안쪽 끝도 같은 MTU·스펙의 MAC이다.
+    #[test]
+    fn a_container_nic_is_a_veth_pair() {
+        let plain = tap(Some(30));
+        let veth = Tap {
+            veth: Some(Veth {
+                peer: "oc1n0".into(),
+                mac: "52:54:00:00:00:07".parse().unwrap(),
+            }),
+            ..plain.clone()
+        };
+        let (a, b) = (
+            tap_commands(&plain, 1, Some(1450)),
+            tap_commands(&veth, 1, Some(1450)),
+        );
+        assert_eq!(a[1..], b[1..]);
+        assert_eq!(
+            b[0].1.join(" "),
+            format!(
+                "link add dev {} type veth peer name oc1n0 address 52:54:00:00:00:07 mtu 1450",
+                veth.ifname
+            )
+        );
+        assert!(!tap_commands(&veth, 1, None)[0].1.join(" ").contains("mtu"));
     }
 
     #[test]

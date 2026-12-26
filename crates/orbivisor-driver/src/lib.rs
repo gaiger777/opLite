@@ -70,7 +70,7 @@ pub use mock::{
     CatchUpCall, GuestAnswer, HotplugCall, IncrementalCall, MOCK_INCREMENT_BYTES, MockGuestFs,
     MockHypervisor, ReplicationCall, mock_cpu_probe,
 };
-pub use net::{HostNet, IpRoute, Overlay, OverlayChanges, Tap};
+pub use net::{HostNet, IpRoute, Overlay, OverlayChanges, Tap, Veth};
 pub use orbivisor_types::runtime::{LiveRestoreDisk, LiveRestoreSource};
 pub use orbivisor_types::storage::SourceFormat;
 pub use qemu::{QemuConfig, QemuHypervisor, sandbox_supported, uefi_vars_path, vm_state_dir};

@@ -58,16 +58,17 @@
   ; 사용자 이름공간 안의 권한(드라이버가 주는 capability와 같은 목록). 배포판의 불리언 virt_sandbox_use_all_caps가 켜져 있으면
   ; container_domain 속성이 노드의 권한까지 열므로, 노드의 권한은 이 정책이 아니라 사용자 이름공간이 막는다.
   (allow orbivisor_container_t self (cap_userns (chown dac_override fowner fsetid kill setgid setuid setpcap net_bind_service net_admin net_raw sys_chroot sys_admin sys_boot sys_ptrace sys_resource audit_write setfcap)))
-  ; 새 /proc 마운트는 거절해도 systemd가 있는 것을 다시 걸어 쓴다.
-  (dontaudit orbivisor_container_t proc_t (filesystem (mount)))
+  ; 안에서 컨테이너를 돌리는 것(nesting). 켜지 않은 컨테이너의 /proc·/sys에는 가린 자리가 있어, 새로 거는 것을 커널이 막는다.
+  (allow orbivisor_container_t proc_t (filesystem (mount)))
+  (allow orbivisor_container_t sysfs_t (filesystem (mount)))
   ; 안쪽 systemd가 자기 마운트 이름공간의 /proc·/sys를 더 좁게 다시 거는 것
   (allow orbivisor_container_t sysfs_t (filesystem (remount)))
   (allow orbivisor_container_t cgroup_t (filesystem (remount)))
   (allow orbivisor_container_t proc_t (filesystem (remount unmount)))
   (allow orbivisor_container_t device_t (filesystem (remount unmount)))
   (allow orbivisor_container_t proc_t (file (getattr ioctl lock open read)))
-  (allow orbivisor_container_t proc_t (dir (mounton)))
-  (allow orbivisor_container_t proc_t (file (mounton)))
-  (allow orbivisor_container_t sysctl_t (dir (mounton)))
-  (allow orbivisor_container_t sysctl_kernel_t (dir (mounton)))
-  (allow orbivisor_container_t sysctl_kernel_t (file (mounton))))
+  ; 가리려고 덮어 거는 것(ProtectKernelTunables 등). 읽고 쓰는 권한은 늘지 않는다.
+  (allow orbivisor_container_t proc_type (dir (mounton)))
+  (allow orbivisor_container_t proc_type (file (mounton)))
+  (allow orbivisor_container_t sysctl_type (dir (mounton)))
+  (allow orbivisor_container_t sysctl_type (file (mounton))))
