@@ -104,7 +104,8 @@ fn convert(message: &Value, out: &mut Vec<Value>) -> Result<(), String> {
     Ok(())
 }
 
-/// 요청 몸(chat completions). 도구는 이름 순, `tool_choice: none`이면 도구를 빼고 보낸다(서버마다 `tool_choice` 지원이 달라서).
+/// 요청 몸(chat completions). 도구는 이름 순. `tool_choice: none`이어도 도구 정의는 그대로 보낸다 — 빼면 프롬프트 앞부분이
+/// 달라져 로컬 서버의 캐시가 깨지고 대화 전체를 다시 읽는다. `none`을 무시하는 서버는 차례 루프가 도구를 비워 다시 부른다.
 pub fn chat_body(request: &ModelRequest) -> Result<Value, String> {
     let (Some(first), Some(last)) = (request.messages.first(), request.messages.last()) else {
         return Err("messages must not be empty".into());
@@ -126,7 +127,7 @@ pub fn chat_body(request: &ModelRequest) -> Result<Value, String> {
         "stream_options": { "include_usage": true },
         "messages": messages,
     });
-    if request.tool_choice == ToolChoice::Auto && !request.tools.is_empty() {
+    if !request.tools.is_empty() {
         let mut tools: Vec<_> = request.tools.iter().collect();
         tools.sort_by(|a, b| a.name.cmp(&b.name));
         if tools.windows(2).any(|pair| pair[0].name == pair[1].name) {
@@ -139,6 +140,9 @@ pub fn chat_body(request: &ModelRequest) -> Result<Value, String> {
                     "name": t.name, "description": t.description, "parameters": t.input_schema } })
             })
             .collect();
+        if request.tool_choice == ToolChoice::None {
+            body["tool_choice"] = json!("none");
+        }
     }
     Ok(body)
 }
@@ -675,10 +679,12 @@ mod tests {
             .map(|t| t["function"]["name"].as_str().unwrap())
             .collect();
         assert_eq!(names, ["alerts", "metrics"]);
-        // tool_choice none은 도구를 빼고 보낸다
+        // tool_choice none도 도구는 그대로 보낸다(앞부분이 같아야 서버의 프롬프트 캐시가 산다)
         let mut none = request(vec![json!({ "role": "user", "content": "x" })]);
         none.tool_choice = ToolChoice::None;
-        assert!(chat_body(&none).unwrap().get("tools").is_none());
+        let none = chat_body(&none).unwrap();
+        assert_eq!(none["tools"], body["tools"]);
+        assert_eq!(none["tool_choice"], "none");
         // assistant로 끝나는 요청은 받지 않는다
         assert!(
             chat_body(&request(vec![

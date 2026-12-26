@@ -134,7 +134,8 @@ pub fn user_text(
 
 /// 로컬 모델의 `[context]`에 넣는 줄(계획 125-4)
 pub const LOCAL_HINT: &str = "tools: call the tools to look up the current data of this cluster before you \
-answer; do not answer from memory";
+answer; do not answer from memory. The only exception is a message that asks nothing, such as just a greeting or \
+thanks: reply to it briefly without tools";
 
 /// 질문 글자로 본 답 언어(한글이 있으면 한국어). 모르면 None — 시스템 프롬프트의 "묻는 언어로"에 맡긴다.
 fn question_language(question: &str) -> Option<&'static str> {
@@ -155,8 +156,9 @@ cluster; only propose_change can, and a person must approve it.";
 
 /// 도구 없이 근거 없는 답을 낸 OpenAI 호환 모델에 한 번 다시 물을 때 그 호출의 질문 끝에 붙이는 글(계획 125-4)
 pub const GROUNDING_NUDGE: &str = "(Your previous reply called no tool and cited no evidence, so it was \
-discarded. If the question is about this cluster, call the tools to look it up and answer from their results; \
-do not answer from memory or copy examples. If it needs no cluster data, answer it again.)";
+discarded. If the message asks nothing, such as just a greeting or thanks, reply to it again briefly without \
+tools. If the question is about this cluster, call the tools to look it up and answer from their results; do not \
+answer from memory or copy examples. If it needs no cluster data, answer it again.)";
 
 /// 도구·호출 한도에 이르렀을 때 마지막 `tool_result` 메시지 끝에 붙이는 글(다음 호출은 `tool_choice: none`)
 pub const LIMIT_NOTE: &str = "The tool limit for this question has been reached. Do not call more tools. \
