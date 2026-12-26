@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use orbivisor_cluster::ClusterError;
 use orbivisor_driver::uefi_vars_path;
-use orbivisor_types::cloud_init::{CloudInit, IpConfig};
+use orbivisor_types::cloud_init::{CloudInit, CloudInitNet, IpConfig};
 use orbivisor_types::disk_key::Purpose;
 use orbivisor_types::key_provider::VolumeEncryption;
 use orbivisor_types::network::NetworkSpec;
@@ -16,9 +16,9 @@ use orbivisor_types::resource::Resource;
 use orbivisor_types::runtime::ImageFormat;
 use orbivisor_types::snapshot::SnapshotPhase;
 use orbivisor_types::storage::{
-    PoolBackend, StoragePool, StoragePoolSpec, Volume, VolumeSpec, default_pool_format,
-    pool_error_on, pool_formats, pool_is_block, pool_listed_on, pool_supports_linked_clones,
-    pool_usable_on,
+    PoolBackend, StoragePool, StoragePoolSpec, Volume, VolumeContent, VolumeSpec,
+    default_pool_format, pool_error_on, pool_formats, pool_is_block, pool_listed_on,
+    pool_supports_linked_clones, pool_usable_on,
 };
 use orbivisor_types::task::{Task, TaskOp, TaskSpec};
 use orbivisor_types::template::{CloneOverrides, apply_overrides, grown_disks};
@@ -305,6 +305,8 @@ async fn clone(
         taken.insert(copy_name.clone());
         let format = if links[i] {
             linked_format(target)
+        } else if source.spec.content == VolumeContent::Rootfs {
+            ImageFormat::Raw
         } else {
             copy_format(source_pool, target, source.spec.format, qcow2_ok)
         };
@@ -316,7 +318,7 @@ async fn clone(
                 pool: target.name.clone(),
                 size_bytes: source.spec.size_bytes,
                 format,
-                content: Default::default(),
+                content: source.spec.content,
                 // 기반 기록이 먼저다: 저장소 작업 전에 남겨 끊겨도 기반을 지울 수 없다(설계 §4).
                 base: links[i].then_some(source.id),
             },
@@ -455,6 +457,17 @@ async fn clone(
         "the clone",
         &kept_identity(&new.spec, overrides),
     ));
+    // 복제한 컨테이너의 루트에 적힌 원본의 주소는 쓰지 않는다. 주소를 관리하지 않는 네트워크에서는 DHCP로 받는다.
+    if new.spec.container.is_some() {
+        let dhcp = CloudInitNet {
+            ipv4: Some(IpConfig::Dhcp),
+            ..Default::default()
+        };
+        new.spec.cloud_init = Some(CloudInit {
+            networks: vec![dhcp; new.spec.nics.len()],
+            ..Default::default()
+        });
+    }
     // 새 VM의 TPM은 켤 때 새로 만든다(`tpm_sha256` 없음). UEFI 변수(Secure Boot 키 포함)는 위에서 복사했다.
     if new.spec.tpm && had_tpm {
         warnings.push(if many {
@@ -527,6 +540,14 @@ pub(crate) fn unlinkable(
         return Some(format!(
             "disk{disk}: pool {:?} is not the pool {:?} of template disk {:?}",
             target.name, source_pool.name, source.name
+        ));
+    }
+    if source.spec.content == VolumeContent::Rootfs
+        && linked_format(source_pool) != ImageFormat::Raw
+    {
+        return Some(format!(
+            "disk{disk}: pool {:?} cannot hold linked clones of a container root",
+            source_pool.name
         ));
     }
     if !pool_supports_linked_clones(&source_pool.spec.backend, source.spec.format) {
@@ -645,7 +666,7 @@ impl From<bool> for StrictIps {
 /// 계획 65 §9), 예약 없는 VM이다. 노드는 `node`이고
 /// (복원·가져오기는 없음), `start`면 켠 채로(그 노드의 reconciler가 켠다), 아니면 꺼진 채로 만든다. `placement`를 모르는
 /// 노드가 있으면 VM 고정을, `templates`를 모르는 노드가 있으면 템플릿 표시(복원)를 버린다. 성공하면 Task가 만든 것을 더는
-/// 정리하지 않는다.
+/// 정리하지 않는다. 컨테이너의 `cloud_init`은 스펙에 남지 않고 루트에 적힌다([`super::container::adopt`]).
 pub(super) async fn create_vm(
     ctx: &Ctx,
     task: &Task,
@@ -722,6 +743,10 @@ pub(super) async fn create_vm(
         crate::cluster::missing_feature(&ctx.cluster, orbivisor_types::node::SDN_ROUTING)
             .map_err(|e| e.to_string())?
             .is_empty();
+    let settings = match new.spec.container {
+        Some(_) => new.spec.cloud_init.take().unwrap_or_default(),
+        None => CloudInit::default(),
+    };
     warnings.extend(crate::ipam::strip_sdn_nic_config(
         &mut new.spec,
         &networks,
@@ -773,6 +798,11 @@ pub(super) async fn create_vm(
             }
             _ => {}
         }
+        // 이미지로 만드는 컨테이너의 루트에는 이미 적었다.
+        let mut kept = None;
+        if new.spec.container.is_some() && !matches!(task.spec.op, TaskOp::ContainerCreate { .. }) {
+            kept = super::container::adopt(ctx, &new, &settings).await?;
+        }
         // 이름이나 MAC이 그새 쓰였으면 저장소가 거부한다.
         match ctx.cluster.create(&new).await {
             Err(e) if crate::ipam::is_ip_taken(&e) && retries < crate::ipam::RETRIES => {
@@ -781,6 +811,7 @@ pub(super) async fn create_vm(
             r => {
                 if r.is_ok() {
                     warnings.extend(notes);
+                    warnings.extend(kept);
                 }
                 break r;
             }

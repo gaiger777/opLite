@@ -134,6 +134,7 @@ fn check_source_vm(state: &AppState, vm: &Vm) -> Result<(), ApiError> {
                 ),
             ));
         }
+        Some("container") => crate::containers::refuse(vm, "live migration")?,
         Some(_) => return Err(crate::vms::confidential_live_migration(vm, "fleet-move")),
         None => {}
     }

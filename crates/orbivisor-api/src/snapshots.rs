@@ -595,7 +595,12 @@ pub(crate) fn check_disks(state: &AppState, vm: &Vm) -> Result<Option<&'static s
             })?;
         if !pool_kind_supports_snapshots(&pool.spec.backend, volume.spec.format) {
             // 공유 LVM 풀의 raw(두꺼운 LV)는 스냅샷이 없다 — qcow2로 복사하면 된다(계획 91 §7.2).
-            let why = if matches!(pool.spec.backend, PoolBackend::LvmShared { .. }) {
+            let why = if vm.spec.container.is_some() {
+                format!(
+                    "storage pool {:?} has no snapshots of container roots; use an LVM-thin or ZFS pool",
+                    pool.name
+                )
+            } else if matches!(pool.spec.backend, PoolBackend::LvmShared { .. }) {
                 format!(
                     "raw disks in storage pool {:?} have no snapshots; copy the volume to a qcow2 \
                      volume (volume create --from-volume {} --format qcow2) and use that, or back \
@@ -1314,6 +1319,11 @@ pub(crate) fn plan_clone(
             })?;
         disks.push((volume, pool));
     }
+    if spec.container.is_some() {
+        for (_, pool) in &disks {
+            crate::containers::check_root_pool(target.as_ref().unwrap_or(pool))?;
+        }
+    }
     // 모두 연결하라고 했으면 디스크마다 될 수 있어야 한다(Task가 줄에서 기다린 뒤 다시 본다).
     if req.linked == Some(true) {
         for (i, (volume, pool)) in disks.iter().enumerate() {
@@ -1343,6 +1353,7 @@ pub(crate) fn plan_clone(
         })?,
         None => spec,
     };
+    crate::containers::check_spec(&spec, None)?;
     // 새 VM은 원본 스펙의 NIC를 그대로 가진다(VM 만들기와 같은 검사).
     for nic in spec.nics.iter().filter(|n| n.network != USER_NETWORK) {
         if state

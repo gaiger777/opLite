@@ -500,6 +500,8 @@ struct MockState {
     start_delay: Option<Duration>,
     /// 다음 `start` 한 번을 `release_start`까지 멈춘다.
     hold_next_start: bool,
+    /// 켠 컨테이너. 에이전트 없이 얼린다.
+    containers: HashSet<Uuid>,
     /// 만든 컨테이너 루트와 다음 한 번을 실패시킬 오류
     rootfs_builds: Vec<(Uuid, RootfsRequest)>,
     fail_next_rootfs: Option<DriverError>,
@@ -1164,6 +1166,9 @@ impl MockHypervisor {
         }
         if let Some(why) = st.freeze_failures.get(&id) {
             return Quiesced::Skipped(why.clone());
+        }
+        if st.containers.contains(&id) {
+            return Quiesced::Yes;
         }
         match Self::agent_session(st, id) {
             Ok(()) => Quiesced::Yes,
@@ -1887,6 +1892,9 @@ impl MockHypervisor {
             .or_default()
             .resize(formats.len(), Vec::new());
         st.disk_formats.insert(vm.id, formats);
+        if vm.container.is_some() {
+            st.containers.insert(vm.id);
+        }
         if vm.guest_agent {
             st.guest_channels.insert(vm.id);
         } else {

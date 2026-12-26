@@ -216,13 +216,17 @@ pub(super) async fn drain(ctx: &Ctx, node: Uuid) -> Result<(), String> {
     let (blocked, not_moved): (Vec<_>, Vec<_>) = not_moved
         .into_iter()
         .partition(|(id, _)| gpu_blocked.contains_key(id));
-    let (gpus, confidential): (Vec<_>, Vec<_>) = blocked
+    let (gpus, blocked): (Vec<_>, Vec<_>) = blocked
         .into_iter()
         .partition(|(id, _)| gpu_blocked[id] == "has GPUs");
+    let (containers, confidential): (Vec<_>, Vec<_>) = blocked
+        .into_iter()
+        .partition(|(id, _)| gpu_blocked[id] == "container");
     let mut parts = Vec::new();
     for (list, what) in [
         (gpus, "GPU VM(s) block the drain"),
         (confidential, "confidential VM(s) block the drain"),
+        (containers, "container(s) block the drain"),
         (not_moved, "VM(s) were not moved"),
     ] {
         if list.is_empty() {
@@ -647,6 +651,12 @@ pub(crate) fn target(
             return Err(Blocked::coded(
                 "gpu_live_migration_unsupported",
                 "GPU VM (not migrated live)",
+            ));
+        }
+        Some("container") => {
+            return Err(Blocked::coded(
+                "container_live_migration_unsupported",
+                "container (not migrated live)",
             ));
         }
         Some(_) => {

@@ -35,19 +35,21 @@ use orbivisor_types::backup_store::{
     chunk_count, chunk_ranges,
 };
 use orbivisor_types::resource::Resource;
-use orbivisor_types::storage::{StoragePool, Volume, VolumeSpec};
+use orbivisor_types::runtime::ImageFormat;
+use orbivisor_types::storage::{StoragePool, Volume, VolumeContent, VolumeSpec};
 use orbivisor_types::task::{Task, TaskOp};
 use orbivisor_types::vm::{PowerState, Vm, VmPhase, VmSpec};
 use uuid::Uuid;
 
 use super::backup::{
-    VARS_FILE, apply_remap, available_media, backup_root, get_backup, read_chain, read_manifest,
-    ready_pool, regular_file,
+    NO_BITMAPS, VARS_FILE, apply_remap, available_media, backup_root, get_backup, read_chain,
+    read_manifest, ready_pool, regular_file, temp_tag,
 };
 use super::clone::{create_vm, made, volume_name};
 use super::firmware::{current_tpm, place_private_bytes};
 use super::snapshot::{
-    check_local, check_settled, fetch_vars, get_vm, is_down, now_secs, ready_disks,
+    check_local, check_settled, fetch_vars, get_vm, is_down, now_secs, ready_disks, remove_tags,
+    resume_vm, take_tags,
 };
 use super::{Ctx, mark_ready};
 use crate::stores;
@@ -787,9 +789,16 @@ pub(super) async fn backup(
             .map_err(|e| e.to_string())?;
     }
     // base는 만드는 동안 보인다(지우기를 막는다 — §8.3).
-    let live = running && !disks.is_empty();
+    // 컨테이너에는 fleecing이 없다: 켜져 있으면 임시 스냅샷을 읽는다(계획 175).
+    let container = vm.spec.container.is_some();
+    let live = running && !disks.is_empty() && !container;
     let base = if !live {
-        Err(backup.spec.incremental.then(|| "VM is stopped".to_string()))
+        let why = if container {
+            NO_BITMAPS
+        } else {
+            "VM is stopped"
+        };
+        Err(backup.spec.incremental.then(|| why.to_string()))
     } else if backup.spec.incremental {
         choose_base(ctx, &backup, &vm, &store, &disks)
             .await?
@@ -883,6 +892,20 @@ pub(super) async fn backup(
         consistency = Some(super::snapshot::consistency(&export.quiesced));
         (written, export.quiesced.warning())
     } else {
+        let mut warning = None;
+        let tag = (running && !disks.is_empty()).then(|| temp_tag(id));
+        if let Some(tag) = &tag {
+            let (resumed, quiesced) =
+                take_tags(ctx, &vm, &disks, id, tag, false, None, async || Ok(())).await?;
+            if let Err(e) = resumed {
+                tracing::warn!(vm = %vm.id, error = %e, "cannot resume the container after the temporary snapshot; retrying");
+                if let Err(e) = resume_vm(&*ctx.hv, vm.id).await {
+                    tracing::error!(vm = %vm.id, error = %e, "cannot resume the container after the temporary snapshot");
+                }
+            }
+            consistency = Some(super::snapshot::consistency(&quiesced));
+            warning = quiesced.warning();
+        }
         let mut opened: Vec<NbdSource> = Vec::new();
         let mut sources = Vec::new();
         let mut released = Vec::new();
@@ -890,7 +913,7 @@ pub(super) async fn backup(
         for (i, (volume, pool)) in disks.iter().enumerate() {
             let src = match ctx
                 .storage
-                .volume_source(pool, volume.id, volume.spec.format, None)
+                .volume_source(pool, volume.id, volume.spec.format, tag.as_deref())
                 .await
             {
                 Ok(s) => s,
@@ -926,14 +949,20 @@ pub(super) async fn backup(
         for (volume, pool) in released {
             if let Err(e) = ctx
                 .storage
-                .release_source(pool, volume.id, volume.spec.format, None)
+                .release_source(pool, volume.id, volume.spec.format, tag.as_deref())
                 .await
             {
                 tracing::warn!(volume = %volume.name, error = %e, "cannot release backup source");
             }
         }
+        // 결과와 상관없이 지운다. 남으면 태그 청소가 지운다.
+        if let Some(tag) = &tag
+            && let Err(e) = remove_tags(ctx, vm.id, true, &vm.spec, tag).await
+        {
+            tracing::warn!(backup = %id, error = %e, "cannot remove temporary snapshot of backup");
+        }
         // 꺼진 VM은 잠금을 쥐고 읽었다. qcow2 디스크에 비트맵을 두어 다음 실행 중 백업이 증분이 되게 한다.
-        if written.is_ok() && !vm.spec.template {
+        if written.is_ok() && !vm.spec.template && !container {
             for (volume, pool) in &disks {
                 if let Err(e) = ctx
                     .storage
@@ -944,7 +973,7 @@ pub(super) async fn backup(
                 }
             }
         }
-        (written, None)
+        (written, warning)
     };
     let (disks, stats) = written?;
     // 의심 백업 탐지(계획 78 §5): 의심이면 마지막 깨끗한 백업을 먼저 잠그고 판정을 `ready` 쓰기에 함께 넣는다.
@@ -1246,7 +1275,13 @@ pub(super) async fn restore(
         .list::<VolumeSpec>()
         .map_err(|e| e.to_string())?;
     let mut taken: HashSet<String> = volumes.into_iter().map(|v| v.name).collect();
-    let format = crate::volumes::pool_default(&ctx.cluster, &target).map_err(|e| e.to_string())?;
+    let (content, format) = match spec.container {
+        Some(_) => (VolumeContent::Rootfs, ImageFormat::Raw),
+        None => (
+            VolumeContent::Disk,
+            crate::volumes::pool_default(&ctx.cluster, &target).map_err(|e| e.to_string())?,
+        ),
+    };
     let mut copies: Vec<Volume> = Vec::with_capacity(m.disks.len());
     for disk in &m.disks {
         let copy_name = volume_name(name, &disk.name, |n| taken.contains(n));
@@ -1259,7 +1294,7 @@ pub(super) async fn restore(
                 pool: target.name.clone(),
                 size_bytes: disk.virtual_bytes,
                 format,
-                content: Default::default(),
+                content,
                 base: None,
             },
         );

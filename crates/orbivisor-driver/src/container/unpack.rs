@@ -79,7 +79,15 @@ WantedBy=multi-user.target
 /// 컨테이너에서는 돌지 않는 서비스. snapd는 스냅 이미지를 마운트하지 못하고, 끌 때 30초를 기다리게 한다.
 const MASKED: [&str; 3] = ["snapd.service", "snapd.socket", "snapd.seeded.service"];
 
-/// 푼 루트에 호스트 이름, 네트워크, 로그인을 적는다.
+/// 따로 적지 않은 NIC(켠 뒤 더한 것)
+const OTHER_NICS: &str = "[Match]
+Name=eth*
+
+[Network]
+DHCP=yes
+";
+
+/// 루트에 호스트 이름과 네트워크를 적고 이 컨테이너만의 id를 갖게 한다. 묶음에서 막 푼 루트면 로그인과 부팅 설정도 적는다.
 pub(super) fn personalise(root: &Path, req: &RootfsRequest) -> io::Result<()> {
     if !root.join("usr/lib/systemd/systemd").exists() && !root.join("lib/systemd/systemd").exists()
     {
@@ -90,23 +98,37 @@ pub(super) fn personalise(root: &Path, req: &RootfsRequest) -> io::Result<()> {
     let put = |name: &str, text: &str, mode: u32| put(&root.join(name), text, mode);
     let host = &req.hostname;
     put("etc/hostname", &format!("{host}\n"), 0o644)?;
-    let hosts = fs::read_to_string(root.join("etc/hosts")).unwrap_or_default();
+    let hosts: String = fs::read_to_string(root.join("etc/hosts"))
+        .unwrap_or_default()
+        .lines()
+        .filter(|l| l.split_whitespace().next() != Some("127.0.1.1"))
+        .map(|l| format!("{l}\n"))
+        .collect();
     put("etc/hosts", &format!("{hosts}127.0.1.1 {host}\n"), 0o644)?;
-    // VM 디스크의 이름표를 찾는 줄이 남으면 부팅이 실패한다.
-    put("etc/fstab", "", 0o644)?;
     // 빈 파일이면 systemd가 처음 켤 때 새로 정한다.
     put("etc/machine-id", "", 0o444)?;
-    put("etc/cloud/cloud-init.disabled", "", 0o644)?;
-
-    let units = Path::new("etc/systemd/system");
-    let wants = root.join(units).join("multi-user.target.wants");
-    fs::create_dir_all(&wants)?;
     for entry in fs::read_dir(root.join("etc/ssh")).into_iter().flatten() {
         let entry = entry?;
         if entry.file_name().to_string_lossy().starts_with("ssh_host_") {
             fs::remove_file(entry.path())?;
         }
     }
+    for (i, text) in req.networks.iter().enumerate() {
+        if let Some(text) = text {
+            let name = format!("etc/systemd/network/10-orbivisor-eth{i}.network");
+            put(&name, text, 0o644)?;
+        }
+    }
+    if req.archive.is_none() {
+        return Ok(());
+    }
+
+    // VM 디스크의 이름표를 찾는 줄이 남으면 부팅이 실패한다.
+    put("etc/fstab", "", 0o644)?;
+    put("etc/cloud/cloud-init.disabled", "", 0o644)?;
+    let units = Path::new("etc/systemd/system");
+    let wants = root.join(units).join("multi-user.target.wants");
+    fs::create_dir_all(&wants)?;
     put(
         "etc/systemd/system/orbivisor-host-keys.service",
         HOST_KEYS,
@@ -123,10 +145,11 @@ pub(super) fn personalise(root: &Path, req: &RootfsRequest) -> io::Result<()> {
         }
     }
 
-    for (i, text) in req.networks.iter().enumerate() {
-        let name = format!("etc/systemd/network/10-orbivisor-eth{i}.network");
-        put(&name, text, 0o644)?;
-    }
+    put(
+        "etc/systemd/network/99-orbivisor-default.network",
+        OTHER_NICS,
+        0o644,
+    )?;
     if root.join(system).join("systemd-networkd.service").exists() {
         link(
             "/usr/lib/systemd/system/systemd-networkd.service",
@@ -317,12 +340,12 @@ mod tests {
 
     fn request() -> RootfsRequest {
         RootfsRequest {
-            archive: "/img.tar.xz".into(),
+            archive: Some("/img.tar.xz".into()),
             volume: "/vol.raw".into(),
             hostname: "web-1".into(),
             ssh_keys: vec!["ssh-ed25519 AAAA a".into(), "ssh-ed25519 BBBB b".into()],
             password_hash: None,
-            networks: vec!["first\n".into(), "second\n".into()],
+            networks: vec![Some("first\n".into()), Some("second\n".into())],
         }
     }
 
@@ -384,13 +407,52 @@ mod tests {
         );
         for (i, text) in request().networks.iter().enumerate() {
             let name = format!("etc/systemd/network/10-orbivisor-eth{i}.network");
-            assert_eq!(read(&name), *text);
+            assert_eq!(Some(read(&name)), *text);
         }
+        // 나중에 더한 NIC도 주소를 받는다.
+        let others = read("etc/systemd/network/99-orbivisor-default.network");
+        assert!(others.contains("Name=eth*") && others.contains("DHCP=yes"));
         let wants = root.join("etc/systemd/system/multi-user.target.wants");
         assert!(fs::symlink_metadata(wants.join("systemd-networkd.service")).is_ok());
         // 컨테이너에서는 되지 않고 끄기만 30초 늦춘다.
         let masked = fs::read_link(root.join("etc/systemd/system/snapd.service")).unwrap();
         assert_eq!(masked, Path::new("/dev/null"));
+    }
+
+    /// 복제하거나 되살린 루트: 이름과 id, 준 네트워크만 바꾸고 사용자가 고친 것은 둔다.
+    #[test]
+    fn a_copied_root_gets_a_new_identity_and_keeps_the_rest() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        system(root);
+        personalise(root, &request()).unwrap();
+        let write = |p: &str, text: &str| {
+            remove(&root.join(p)).unwrap();
+            fs::write(root.join(p), text).unwrap();
+        };
+        write("etc/hosts", "127.0.1.1 web-1\n10.0.0.9 db\n");
+        write("etc/fstab", "tmpfs /tmp tmpfs defaults 0 0\n");
+        write("etc/shadow", "root:$6$mine:1:0:99999:7:::\n");
+        write("etc/machine-id", "0123456789abcdef0123456789abcdef\n");
+        write("etc/ssh/ssh_host_rsa_key", "of the source");
+        let copy = RootfsRequest {
+            archive: None,
+            hostname: "web-2".into(),
+            ssh_keys: Vec::new(),
+            networks: vec![None, Some("new\n".into())],
+            ..request()
+        };
+        personalise(root, &copy).unwrap();
+        let read = |p: &str| fs::read_to_string(root.join(p)).unwrap();
+        assert_eq!(read("etc/hostname"), "web-2\n");
+        assert_eq!(read("etc/hosts"), "10.0.0.9 db\n127.0.1.1 web-2\n");
+        assert_eq!(read("etc/machine-id"), "");
+        assert!(!root.join("etc/ssh/ssh_host_rsa_key").exists());
+        assert!(read("etc/fstab").contains("/tmp"));
+        assert!(read("etc/shadow").starts_with("root:$6$mine:"));
+        assert!(read("root/.ssh/authorized_keys").contains("AAAA a"));
+        let network = |i| read(&format!("etc/systemd/network/10-orbivisor-eth{i}.network"));
+        assert_eq!((network(0), network(1)), ("first\n".into(), "new\n".into()));
     }
 
     #[test]

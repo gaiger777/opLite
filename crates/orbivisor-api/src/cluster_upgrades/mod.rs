@@ -101,10 +101,10 @@ fn classify(
             GpuMovePolicy::Restart => VmAction::Cold,
             _ => VmAction::Stay,
         };
-        let code = if crate::scheduler::gpu_vm(vm) {
-            "gpu"
-        } else {
-            "confidential"
+        let code = match why {
+            "has GPUs" => "gpu",
+            "container" => "container",
+            _ => "confidential",
         };
         return (
             vec![VmAction::Cold, VmAction::Stay, VmAction::Skip],

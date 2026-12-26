@@ -1810,6 +1810,11 @@ pub(crate) fn pick_live(
         Some("has GPUs") => {
             return Pick::NoNode(Some(format!("{NO_NODE}: GPU VMs cannot be migrated live")));
         }
+        Some("container") => {
+            return Pick::NoNode(Some(format!(
+                "{NO_NODE}: containers cannot be migrated live"
+            )));
+        }
         Some(_) => {
             return Pick::NoNode(Some(format!(
                 "{NO_NODE}: confidential VMs cannot be migrated live"

@@ -4231,6 +4231,7 @@ async fn check_migration(
                 ),
             ));
         }
+        Some("container") => crate::containers::refuse(&vm, "live migration")?,
         Some(_) => return Err(confidential_live_migration(&vm, "`vm move --cold`")),
         None => {}
     }

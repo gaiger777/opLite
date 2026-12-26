@@ -255,6 +255,9 @@ pub(crate) fn plan_move(
     if volume.spec.content == VolumeContent::Iso {
         problems.push(ApiError::bad_request("ISO volumes cannot be moved"));
     }
+    if volume.spec.content == VolumeContent::Rootfs {
+        problems.extend(crate::containers::check_root_pool(&to).err());
+    }
     // 켜진 컨테이너의 루트는 노드 커널이 마운트하고 있다(계획 175).
     if volume.spec.content == VolumeContent::Rootfs
         && let Some(vm) = using.iter().find(|vm| vm_live(vm))

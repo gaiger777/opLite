@@ -1285,24 +1285,31 @@ pub fn gpu_vm(vm: &Vm) -> bool {
 }
 
 /// 라이브로 옮기지 못하는 VM이면 그 까닭(`has GPUs` — 계획 94-5, `confidential VM` — 계획 106 §6: SNP·TDX 이주가 QEMU·KVM에
-/// 없다). 균형 조정·DPM·비우기·HA 되돌아가기·마이그레이션이 같은 길을 탄다 — 옮기려면 끄고 다른 노드에서 켠다(정책
+/// 없다, `container` — 계획 175). 균형 조정·DPM·비우기·HA 되돌아가기·마이그레이션이 같은 길을 탄다 — 옮기려면 끄고 다른 노드에서 켠다(정책
 /// `gpu_policy`).
 pub fn cold_only(vm: &Vm) -> Option<&'static str> {
     if gpu_vm(vm) {
         Some("has GPUs")
     } else if vm.spec.confidential.is_some() || vm.status.confidential.is_some() {
         Some("confidential VM")
+    } else if vm.spec.container.is_some() {
+        Some("container")
     } else {
         None
     }
 }
 
-/// GPU VM의 이동 정책(계획 94-5 — VM의 `gpu_policy`, 없으면 클러스터 설정 `gpu_policy`, 그것도 없으면 `block`)
+/// GPU VM의 이동 정책(계획 94-5 — VM의 `gpu_policy`, 없으면 클러스터 설정 `gpu_policy`, 그것도 없으면 `block`). 컨테이너는
+/// 클러스터 설정과 상관없이 꺼서 옮긴다.
 pub fn gpu_policy(
     vm: &Vm,
     cluster_default: Option<orbivisor_types::gpu::GpuMovePolicy>,
 ) -> orbivisor_types::gpu::GpuMovePolicy {
-    vm.spec.gpu_policy.or(cluster_default).unwrap_or_default()
+    let default = match vm.spec.container {
+        Some(_) => Some(orbivisor_types::gpu::GpuMovePolicy::Restart),
+        None => cluster_default,
+    };
+    vm.spec.gpu_policy.or(default).unwrap_or_default()
 }
 
 /// 클러스터 설정의 기본 GPU 이동 정책(읽지 못하면 없음 — `block`)
@@ -4153,6 +4160,18 @@ mod tests {
         assert_eq!(cold_only(&vm), Some("confidential VM"));
         vm.spec.gpus = vec![orbivisor_types::gpu::GpuRequest::new("a100")];
         assert_eq!(cold_only(&vm), Some("has GPUs"));
+    }
+
+    /// 계획 175: 컨테이너는 꺼서만 옮긴다. GPU VM을 위한 클러스터 기본 정책은 컨테이너에 쓰지 않는다.
+    #[test]
+    fn containers_are_moved_by_a_restart() {
+        use orbivisor_types::gpu::GpuMovePolicy::{Block, Restart};
+        let mut vm = Resource::new("c", spec(1024, None, PowerState::Running));
+        vm.spec.container = Some(Default::default());
+        assert_eq!(cold_only(&vm), Some("container"));
+        assert_eq!(gpu_policy(&vm, Some(Block)), Restart);
+        vm.spec.gpu_policy = Some(Block);
+        assert_eq!(gpu_policy(&vm, None), Block);
     }
 
     #[test]

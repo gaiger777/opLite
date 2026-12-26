@@ -2334,6 +2334,62 @@ async fn drain_moves_running_vms_to_the_other_node() {
     assert!(node.spec.maintenance);
 }
 
+/// 계획 175: 컨테이너는 꺼서 옮기고 다시 켠다. 함께 있는 VM은 그대로 라이브로 옮겨진다.
+#[tokio::test]
+async fn drain_restarts_containers_and_migrates_the_vms() {
+    let (_root, a, b) = two_nodes().await;
+    for node in [&a, &b] {
+        let mut status = a.cluster.get::<NodeSpec>(node.id).unwrap().unwrap().status;
+        status.containers = Some(orbivisor_types::container::NodeContainers {
+            ready: true,
+            reason: None,
+            lxcfs: false,
+        });
+        a.cluster
+            .update_status::<NodeSpec>(node.id, &status)
+            .await
+            .unwrap();
+    }
+    let admin = login_at(&a.base, "admin", ADMIN_PASSWORD).await;
+    dir_pool(&a, "nas", true).await;
+    let app = running_vm_on_pool(&a, &admin, "app", "nas", a.id).await;
+    let mut root: Volume = Resource::new(
+        "web-root",
+        VolumeSpec {
+            shared: false,
+            encryption: None,
+            pool: "nas".into(),
+            size_bytes: 1 << 20,
+            format: ImageFormat::Raw,
+            content: orbivisor_types::storage::VolumeContent::Rootfs,
+            base: None,
+        },
+    );
+    root.status.phase = VolumePhase::Ready;
+    a.cluster.create(&root).await.unwrap();
+    let mut req = vm_request("web");
+    req["spec"]["node"] = serde_json::json!(a.id);
+    req["spec"]["container"] = serde_json::json!({});
+    req["spec"]["disks"] = serde_json::json!([{ "volume": "web-root", "bus": "virtio-blk" }]);
+    let (status, body) = admin.post("/vms", req).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let task = admin.act("web", "start").await;
+    assert_eq!(task["status"]["state"], "succeeded", "{task}");
+    let web = a.cluster.get_by_name::<VmSpec>("web").unwrap().unwrap();
+
+    let task = admin.wait_task(&drain(&admin, "node1").await).await;
+    assert_eq!(task["status"]["state"], "succeeded", "{task}");
+    let live: Vec<Uuid> = a.hv.migrations().into_iter().map(|(id, _)| id).collect();
+    assert_eq!(live, [app.id]);
+    for vm in [&app, &web] {
+        assert_eq!(node_of(&a, vm.id), Some(b.id));
+        wait_vm(&b, vm.id, "running on B", |v| {
+            v.status.phase == VmPhase::Running && v.status.node == Some(b.id)
+        })
+        .await;
+    }
+}
+
 /// 로컬 디스크 VM도 B의 같은 이름 풀로 디스크를 복사해 옮긴다(볼륨 기록이 B로 가고 A의 원본이
 /// 지워진다). 스냅샷이 있는 로컬 디스크 VM은 이유와 함께 남아 A에서 계속 돈다.
 #[tokio::test]

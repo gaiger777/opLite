@@ -517,6 +517,10 @@ pub(crate) fn check_backup(state: &AppState, vm: &Vm, dest: &Dest) -> Result<Uui
             check_store(store, true)?;
             check_not_busy(state, vm)?;
             let disks = vm_disks(state, vm)?;
+            // 켜진 컨테이너에는 fleecing이 없어 임시 스냅샷에서 읽는다(계획 175).
+            if vm.spec.container.is_some() && !is_stopped(vm) {
+                check_disks(state, vm)?;
+            }
             let node = backup_node(state, vm, dest, &disks)?;
             check_store_on(state, store, node)?;
             return Ok(node);
@@ -532,6 +536,7 @@ pub(crate) fn check_backup(state: &AppState, vm: &Vm, dest: &Dest) -> Result<Uui
     let disks = vm_disks(state, vm)?;
     // 실행 중인 VM은 임시 스냅샷에서 읽는다.
     if !is_stopped(vm)
+        && vm.spec.container.is_none()
         && let Some((volume, _)) = disks
             .iter()
             .find(|(v, p)| !pool_kind_supports_snapshots(&p.spec.backend, v.spec.format))
@@ -1023,6 +1028,9 @@ pub(crate) async fn start_restore(
     check_security_groups(&state, spec)?;
     check_gpu_pools(&state, spec)?;
     let target = find_pool(&state, &req.pool)?;
+    if remapped.container.is_some() {
+        crate::containers::check_root_pool(&target)?;
+    }
     let node = if let Some(store) = &backup.spec.store {
         restore_store_node(&state, &backup, store, &target, req.node.as_deref())?
     } else {

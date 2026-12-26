@@ -519,6 +519,7 @@
       "vmReason": {
         "hvf": "hvf node (VMs cannot migrate)",
         "gpu": "has GPUs (not migrated live)",
+        "container": "container (not migrated live)",
         "confidential": "confidential VM (not migrated live)",
         "local_cdrom": "ISO {{iso}} from node-local pool {{pool}} is in a CD-ROM drive; eject it or keep ISOs in a shared pool",
         "hvf_node": "hvf node (VMs cannot migrate)",

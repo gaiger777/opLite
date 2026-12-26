@@ -87,7 +87,14 @@ impl Container {
 
     fn booted(&self) {
         until("systemd to finish starting", || {
-            self.exec(&["systemctl", "is-system-running"]) == "running"
+            let state = self.exec(&["systemctl", "is-system-running"]);
+            assert_ne!(
+                state,
+                "degraded",
+                "{}",
+                self.exec(&["systemctl", "--failed", "--no-legend"])
+            );
+            state == "running"
         });
     }
 
@@ -389,12 +396,14 @@ async fn an_image_becomes_a_container() {
         path
     };
     let request = |volume: &Path, archive: &str| RootfsRequest {
-        archive: archive.into(),
+        archive: Some(archive.into()),
         volume: volume.into(),
         hostname: "from-image".into(),
         ssh_keys: vec!["ssh-ed25519 AAAA it".into()],
         password_hash: None,
-        networks: vec!["[Match]\nName=eth0\n[Network]\nAddress=10.9.0.7/24\n".into()],
+        networks: vec![Some(
+            "[Match]\nName=eth0\n[Network]\nAddress=10.9.0.7/24\n".into(),
+        )],
     };
     let label = |volume: &Path| {
         let out = Command::new("e2label").arg(volume).output().unwrap();
@@ -437,11 +446,15 @@ async fn an_image_becomes_a_container() {
         name.to_string_lossy().starts_with("opl-rootfs-")
     }));
 
-    let ct = Container::new();
-    let path = ct.dir.path().join("container.json");
-    let text = std::fs::read_to_string(&path).unwrap();
-    let text = text.replace(&env("ORBIVISOR_TEST_ROOTFS"), root.to_str().unwrap());
-    std::fs::write(&path, text).unwrap();
+    let on = |root: &Path| {
+        let ct = Container::new();
+        let path = ct.dir.path().join("container.json");
+        let text = std::fs::read_to_string(&path).unwrap();
+        let text = text.replace(&env("ORBIVISOR_TEST_ROOTFS"), root.to_str().unwrap());
+        std::fs::write(&path, text).unwrap();
+        ct
+    };
+    let ct = on(&root);
     ct.start().await;
     ct.booted();
     assert_eq!(ct.exec(&["hostname"]), "from-image");
@@ -463,6 +476,8 @@ async fn an_image_becomes_a_container() {
     let mut banner = [0; 4];
     ssh.unwrap().read_exact(&mut banner).unwrap();
     assert_eq!(&banner, b"SSH-");
+    let key = |ct: &Container| ct.exec(&["cat", "/etc/ssh/ssh_host_ed25519_key.pub"]);
+    let source_key = key(&ct);
     let start = Instant::now();
     assert!(
         Command::new("systemctl")
@@ -473,6 +488,41 @@ async fn an_image_becomes_a_container() {
     );
     eprintln!("stop: {:.1?}", start.elapsed());
     assert_eq!(ct.ended(), Ended::Halt);
+
+    // 복사한 루트는 새 이름과 주소, 자기만의 SSH 호스트 키를 갖는다. 우리가 만들지 않은 파일 시스템은 마운트하지 않는다.
+    let copy = dir.path().join("copy.raw");
+    std::fs::copy(&root, &copy).unwrap();
+    let adopt = |volume: &Path| RootfsRequest {
+        archive: None,
+        hostname: "the-copy".into(),
+        networks: vec![Some(
+            "[Match]\nName=eth0\n[Network]\nAddress=10.9.0.8/24\n".into(),
+        )],
+        ..request(volume, &archive)
+    };
+    build_rootfs(&exe, Uuid::now_v7(), &adopt(&copy))
+        .await
+        .unwrap();
+    assert_eq!(label(&copy), "opl-rootfs");
+    let copied = on(&copy);
+    copied.start().await;
+    copied.booted();
+    assert_eq!(copied.exec(&["hostname"]), "the-copy");
+    assert!(copied.exec(&["ip", "-o", "addr"]).contains("10.9.0.8/24"));
+    assert!(key(&copied).starts_with("ssh-ed25519") && key(&copied) != source_key);
+    let foreign = volume("foreign.raw", 64);
+    Command::new("mkfs.ext4")
+        .args(["-q", "-F"])
+        .arg(&foreign)
+        .status()
+        .unwrap();
+    let e = build_rootfs(&exe, Uuid::now_v7(), &adopt(&foreign))
+        .await
+        .unwrap_err();
+    assert!(
+        e.to_string().contains("does not hold a container root"),
+        "{e}"
+    );
 }
 
 /// 브리지에 붙은 이웃 `10.9.0.2`. 끝나면 방화벽 표와 함께 지운다.

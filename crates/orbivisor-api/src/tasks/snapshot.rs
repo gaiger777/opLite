@@ -707,7 +707,9 @@ where
     let quiesce = running
         && !memory
         && !disks.is_empty()
-        && vm.spec.guest_agent.as_ref().is_some_and(|g| g.freeze_fs);
+        // 컨테이너의 파일 시스템은 노드가 마운트하고 있어 에이전트 없이 얼린다(계획 175).
+        && (vm.spec.container.is_some()
+            || vm.spec.guest_agent.as_ref().is_some_and(|g| g.freeze_fs));
     let mut quiesced = Quiesced::No;
     if running
         && !disks.is_empty()

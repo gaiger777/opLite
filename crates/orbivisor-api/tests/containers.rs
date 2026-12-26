@@ -7,12 +7,16 @@ mod common;
 use axum::Router;
 use axum::routing::get;
 use common::{Client, Env, FakeStorage, vm_request};
-use orbivisor_driver::DriverError;
+use orbivisor_driver::{DriverError, Hypervisor};
+use orbivisor_store::format::StoreInfo;
+use orbivisor_types::backup_store::{BackupStore, BackupStoreSpec, StorePhase};
 use orbivisor_types::container::NodeContainers;
 use orbivisor_types::node::{CONTAINERS, NodeSpec};
 use orbivisor_types::resource::Resource;
-use orbivisor_types::runtime::ImageFormat;
+use orbivisor_types::runtime::{ImageFormat, VmRuntimeSpec};
+use orbivisor_types::snapshot::SnapshotSpec;
 use orbivisor_types::storage::{Volume, VolumeContent, VolumePhase, VolumeSpec};
+use orbivisor_types::vm::{PowerState, Vm, VmPhase, VmSpec};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
@@ -51,12 +55,16 @@ async fn rig() -> (Env, Client) {
 }
 
 async fn volume(env: &Env, name: &str, content: VolumeContent) {
+    volume_in(env, "local", name, content).await;
+}
+
+async fn volume_in(env: &Env, pool: &str, name: &str, content: VolumeContent) {
     let mut volume: Volume = Resource::new(
         name,
         VolumeSpec {
             shared: false,
             encryption: None,
-            pool: "local".into(),
+            pool: pool.into(),
             size_bytes: 1 << 30,
             format: ImageFormat::Raw,
             content,
@@ -340,7 +348,7 @@ async fn one_request_makes_a_running_container() {
     assert_eq!(req.ssh_keys, ["ssh-ed25519 AAAA me"]);
     assert!(req.password_hash.as_ref().unwrap().starts_with("$6$"));
     assert_eq!(req.networks.len(), 1);
-    assert!(!req.archive.exists());
+    assert!(!req.archive.as_ref().unwrap().exists());
 }
 
 /// 이미지를 확인하지 못하거나 풀지 못하면 볼륨도 컨테이너도 남지 않고, 같은 이름으로 다시 만들 수 있다.
@@ -500,4 +508,294 @@ async fn names_are_taken_while_a_container_is_being_made() {
     assert_eq!(status, StatusCode::ACCEPTED, "{other}");
     let mac = |t: &Value| t["spec"]["op"]["draft"]["spec"]["nics"][0]["mac"].clone();
     assert!(mac(&task).is_string() && mac(&task) != mac(&other));
+}
+
+fn vm(env: &Env, name: &str) -> Vm {
+    env.cluster.get_by_name::<VmSpec>(name).unwrap().unwrap()
+}
+
+fn volume_of(env: &Env, name: &str) -> Volume {
+    let spec = vm(env, name).spec;
+    let root = &spec.disks[0].volume;
+    env.cluster.get_by_name(root).unwrap().unwrap()
+}
+
+fn runtime(vm: &Vm) -> VmRuntimeSpec {
+    VmRuntimeSpec {
+        id: vm.id,
+        name: vm.name.clone(),
+        cpu: vm.spec.cpu.clone(),
+        memory_mib: vm.spec.memory_mib,
+        firmware: vm.spec.firmware,
+        machine: vm.spec.machine,
+        container: vm.spec.container,
+        tpm_key: None,
+        gpus: Vec::new(),
+        guest_os: None,
+        scsi_controller: false,
+        disks: vec![],
+        nics: vec![],
+        guest_agent: false,
+        agent_port: false,
+        tools_cd: false,
+        tools_iso: None,
+        hotplug: None,
+        cdroms: vec![],
+        cloud_init: None,
+        tpm: None,
+        secure_boot: false,
+        freeze_fs: false,
+        firmware_epoch: 0,
+        keep_tpm: false,
+        cpu_resolved: None,
+        numa: None,
+        host_placement: None,
+        pinning: None,
+        free_page_reporting: false,
+        hardened: false,
+        confidential: None,
+    }
+}
+
+/// 백업 풀 `bk`와 그 안의 준비된 저장소 `st`
+async fn backup_targets(env: &Env, admin: &Client) {
+    let path = env.dir.path().join("bk");
+    let pool = json!({
+        "name": "bk", "spec": { "backend": { "kind": "dir", "path": path }, "backups": true },
+    });
+    let (status, body) = admin.post("/storage-pools", pool).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    env.pool_ready("bk").await;
+    let spec: BackupStoreSpec = serde_json::from_value(json!({"backend": {"pool": "bk"}})).unwrap();
+    let mut store: BackupStore = Resource::new("st", spec);
+    store.status.phase = StorePhase::Ready;
+    store.status.store_id = Some(store.id);
+    store.status.node = Some(env.node);
+    let dir = path.join("store").join(store.id.to_string());
+    std::fs::create_dir_all(&dir).unwrap();
+    let info = StoreInfo::new(store.id, None, 1);
+    std::fs::write(dir.join("store.json"), serde_json::to_vec(&info).unwrap()).unwrap();
+    env.cluster.create(&store).await.unwrap();
+}
+
+/// LVM-thin 풀 `thin`의 루트를 쓰는 켜진 컨테이너 `web`. 맥에서는 그 풀을 켜지 못해 가짜 하이퍼바이저에 바로 띄운다.
+async fn running_on_thin(env: &mut Env, admin: &Client) -> std::sync::Arc<FakeStorage> {
+    let thin = json!({
+        "name": "thin",
+        "spec": { "backend": { "kind": "lvm-thin", "vg": "vg0", "thinpool": "tp" } },
+    });
+    let (status, body) = admin.post("/storage-pools", thin).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    env.pool_ready("thin").await;
+    volume_in(env, "thin", "web-root", VolumeContent::Rootfs).await;
+    let storage = std::sync::Arc::new(FakeStorage::default());
+    env.stop_runner().await;
+    env.start_runner_with(storage.clone()).await;
+    let mut body = request("web");
+    body["spec"]["disks"][0]["volume"] = json!("web-root");
+    let (status, body) = admin.post("/vms", body).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let web = vm(env, "web");
+    let runtime = runtime(&web);
+    env.hv.start(&runtime, None).await.unwrap();
+    let mut spec = web.spec.clone();
+    spec.node = Some(env.node);
+    spec.power = PowerState::Running;
+    env.cluster
+        .update_spec(web.id, None, web.labels.clone(), &spec)
+        .await
+        .unwrap();
+    let deadline = std::time::Instant::now() + common::WAIT;
+    while vm(env, "web").status.phase != VmPhase::Running {
+        assert!(std::time::Instant::now() < deadline, "it did not run");
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    storage
+}
+
+/// 켜진 컨테이너는 에이전트 없이 얼리고 찍는다. 찍기가 실패해도 녹인다.
+#[tokio::test]
+async fn snapshots_freeze_the_file_system_and_always_thaw_it() {
+    let (mut env, admin) = rig().await;
+    let storage = running_on_thin(&mut env, &admin).await;
+    let id = vm(&env, "web").id;
+    let snapshot = async |name: &str| {
+        let body = json!({ "name": name });
+        let (status, task) = admin.post("/vms/web/snapshots", body).await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+        admin.wait_task(&task).await
+    };
+    let done = snapshot("a").await;
+    assert_eq!(done["status"]["state"], "succeeded", "{done}");
+    let calls = ["freeze", "pause", "resume", "thaw"];
+    assert_eq!(env.hv.pause_calls(id), calls);
+    let (_, snapshots) = env.cluster.list::<SnapshotSpec>().unwrap();
+    let consistency = serde_json::to_value(snapshots[0].status.consistency).unwrap();
+    assert_eq!(consistency, "file-system");
+    storage.fail_snapshot_create(volume_of(&env, "web").id);
+    let done = snapshot("b").await;
+    assert_eq!(done["status"]["state"], "failed", "{done}");
+    assert_eq!(env.hv.pause_calls(id)[4..], calls);
+}
+
+/// 스냅샷이 없는 풀에서 켜진 컨테이너를 찍거나 백업하면 될 수 있는 길을 알린다.
+#[tokio::test]
+async fn pools_without_snapshots_say_which_pools_have_them() {
+    let (_env, admin) = rig().await;
+    let (status, body) = admin.post("/vms", request("ct")).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let err = refused(
+        admin
+            .post("/vms/ct/snapshots", json!({ "name": "s" }))
+            .await,
+        CONFLICT,
+        "snapshot_unsupported",
+    );
+    let text = err["message"].as_str().unwrap();
+    assert!(text.contains("LVM-thin or ZFS"), "{text}");
+}
+
+/// 복제본은 원본의 이름, 주소, id로 켜지지 않는다. 고치지 못하면 아무것도 남지 않는다.
+#[tokio::test]
+async fn a_clone_is_a_container_with_its_own_identity() {
+    let (mut env, admin) = rig().await;
+    let storage = std::sync::Arc::new(FakeStorage::default());
+    env.stop_runner().await;
+    env.start_runner_with(storage.clone()).await;
+    let (status, body) = admin.post("/vms", request("ct")).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    storage.set_size(volume_of(&env, "ct").id, 1 << 30);
+    let clone = async |body: Value| {
+        let (status, task) = admin.post("/vms/ct/clone", body).await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+        admin.wait_task(&task).await
+    };
+    let done = clone(json!({ "name": "ct2" })).await;
+    assert_eq!(done["status"]["state"], "succeeded", "{done}");
+    let (copy, root) = (vm(&env, "ct2"), volume_of(&env, "ct2"));
+    assert!(copy.spec.container.is_some() && copy.spec.cloud_init.is_none());
+    assert_eq!(root.spec.content, VolumeContent::Rootfs);
+    assert_eq!(root.spec.format, ImageFormat::Raw);
+    let builds = env.hv.rootfs_builds();
+    let [(id, req)] = &builds[..] else {
+        panic!("{builds:?}");
+    };
+    assert_eq!((*id, req.hostname.as_str()), (root.id, "ct2"));
+    assert!(req.archive.is_none());
+    assert!(req.networks[0].as_ref().unwrap().contains("DHCP=ipv4"));
+
+    env.hv.fail_next_rootfs(DriverError::ToolFailed {
+        tool: "building the container root",
+        stderr: "broken".into(),
+    });
+    let done = clone(json!({ "name": "ct3" })).await;
+    assert_eq!(done["status"]["state"], "failed", "{done}");
+    assert_eq!(admin.get("/vms/ct3").await.0, StatusCode::NOT_FOUND);
+    let (_, volumes) = env.cluster.list::<VolumeSpec>().unwrap();
+    assert!(!volumes.iter().any(|v| v.name.starts_with("ct3")));
+
+    let body = json!({ "name": "ct4", "cloud_init": { "hostname": "x" } });
+    refused(
+        admin.post("/vms/ct/clone", body).await,
+        BAD,
+        "container_conflicts",
+    );
+}
+
+/// 컨테이너의 백업은 컨테이너로만 돌아온다: 루트 볼륨이고, 이름과 id가 새것이다.
+#[tokio::test]
+async fn a_backup_comes_back_as_a_container() {
+    let (env, admin) = rig().await;
+    env.pool_ready("local").await;
+    backup_targets(&env, &admin).await;
+    let (status, body) = admin.post("/vms", request("ct")).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let pool = env.dir.path().join("pool");
+    std::fs::create_dir_all(&pool).unwrap();
+    let mut data = vec![0u8; 8 << 20];
+    data[5 << 20..][..4096].fill(0x5a);
+    std::fs::write(
+        pool.join(format!("{}.raw", volume_of(&env, "ct").id)),
+        &data,
+    )
+    .unwrap();
+    for (name, to) in [
+        ("b1", json!({ "pool": "bk" })),
+        ("b2", json!({ "store": "st" })),
+    ] {
+        let mut body = to.clone();
+        body["name"] = name.into();
+        let (status, task) = admin.post("/vms/ct/backups", body).await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+        let done = admin.wait_task(&task).await;
+        assert_eq!(done["status"]["state"], "succeeded", "{done}");
+        let new = format!("from-{name}");
+        let body = json!({ "name": new, "pool": "local" });
+        let (status, task) = admin.post(&format!("/backups/{name}/restore"), body).await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+        let done = admin.wait_task(&task).await;
+        assert_eq!(done["status"]["state"], "succeeded", "{done}");
+        // 루트 안의 주소는 그대로 두고 알린다.
+        let warning = done["status"]["error"].as_str().unwrap();
+        assert!(
+            warning.contains("keeps the address settings of eth0"),
+            "{warning}"
+        );
+        let root = volume_of(&env, &new);
+        assert!(vm(&env, &new).spec.container.is_some());
+        assert_eq!(root.spec.content, VolumeContent::Rootfs);
+        let file = pool.join(format!("{}.raw", root.id));
+        assert!(
+            std::fs::read(file).unwrap() == data,
+            "{name}: the content differs"
+        );
+        let (id, req) = env.hv.rootfs_builds().pop().unwrap();
+        assert_eq!((id, req.hostname.as_str()), (root.id, new.as_str()));
+        assert_eq!((req.archive, req.networks), (None, vec![None]));
+    }
+}
+
+/// 켜진 컨테이너의 저장소 백업은 임시 스냅샷을 읽는다. 읽지 못해도 스냅샷을 지우고 녹인 채 둔다.
+#[tokio::test]
+async fn a_running_container_is_backed_up_from_a_snapshot() {
+    let (mut env, admin) = rig().await;
+    backup_targets(&env, &admin).await;
+    let storage = running_on_thin(&mut env, &admin).await;
+    let body = json!({ "name": "b", "store": "st", "incremental": true });
+    let (status, task) = admin.post("/vms/web/backups", body).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+    // 가짜 저장소의 볼륨은 읽을 수 없다.
+    let done = admin.wait_task(&task).await;
+    let error = done["status"]["error"].as_str().unwrap();
+    assert!(error.contains("cannot read volume"), "{error}");
+    let web = vm(&env, "web");
+    let root = volume_of(&env, "web").id;
+    assert_eq!(storage.calls(), [("create", root), ("delete", root)]);
+    assert_eq!(
+        env.hv.pause_calls(web.id),
+        ["freeze", "pause", "resume", "thaw"]
+    );
+}
+
+/// 다른 클러스터가 보낸 디스크에는 무엇이든 들어 있을 수 있다. 노드 커널이 마운트할 루트로 받지 않는다.
+#[tokio::test]
+async fn containers_are_not_received_from_other_clusters() {
+    let (env, admin) = rig().await;
+    backup_targets(&env, &admin).await;
+    let id = uuid::Uuid::now_v7();
+    let manifest = json!({
+        "version": 1, "backup": id, "vm": uuid::Uuid::now_v7(), "vm_name": "ct",
+        "vm_spec": request("ct")["spec"],
+        "disks": [{ "name": "disk0", "file": "disk0.qcow2", "virtual_bytes": 1 << 20, "stored_bytes": 3 }],
+        "uefi_vars": false, "created_at": 1_793_077_629u64,
+    });
+    let origin = json!({
+        "cluster": "main", "ca_fingerprint": format!("sha256:{}", "ab".repeat(32)), "backup": id,
+    });
+    let body = json!({ "pool": "bk", "manifest": manifest, "origin": origin });
+    refused(
+        admin.post("/backups/receive", body).await,
+        CONFLICT,
+        "container_unsupported",
+    );
 }

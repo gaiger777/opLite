@@ -18,20 +18,21 @@ const TIME_LIMIT_S: u32 = 600;
 /// 루트 하나를 만드는 데 드는 것
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RootfsRequest {
-    /// 체크섬을 확인한 이미지 묶음(`tar`, `tar.xz`, `tar.gz`)
-    pub archive: PathBuf,
-    /// 볼륨의 파일이나 블록 장치. 있던 내용은 지워진다.
+    /// 체크섬을 확인한 이미지 묶음(`tar`, `tar.xz`, `tar.gz`). 없으면 볼륨에 이미 있는 루트(복제·복원한 것)를 고친다.
+    pub archive: Option<PathBuf>,
+    /// 볼륨의 파일이나 블록 장치. `archive`가 있으면 있던 내용은 지워진다.
     pub volume: PathBuf,
     pub hostname: String,
-    /// root의 SSH 공개 키
+    /// root의 SSH 공개 키(`archive`가 있을 때만)
     pub ssh_keys: Vec<String>,
-    /// root 비밀번호의 crypt 해시. 없으면 비밀번호로 들어가지 못한다.
+    /// root 비밀번호의 crypt 해시(`archive`가 있을 때만). 없으면 비밀번호로 들어가지 못한다.
     pub password_hash: Option<String>,
-    /// NIC마다 systemd-networkd 설정(`eth0`부터)
-    pub networks: Vec<String>,
+    /// NIC마다 systemd-networkd 설정(`eth0`부터). None이면 루트에 있는 것을 둔다.
+    pub networks: Vec<Option<String>>,
 }
 
-/// 볼륨 `volume_id`에 루트를 만든다. 실패하거나 도중에 죽으면 볼륨에 이름표가 없어 켜지지 않는다. `exe`는 `orbivisord`다.
+/// 볼륨 `volume_id`에 루트를 만들거나 있는 루트를 고친다. 만들다 실패하거나 도중에 죽으면 볼륨에 이름표가 없어 켜지지 않는다. `exe`는
+/// `orbivisord`다.
 pub async fn build_rootfs(
     exe: &Path,
     volume_id: Uuid,
@@ -130,44 +131,67 @@ mod helper {
     use rustix::process::{WaitOptions, waitpid};
 
     use super::super::ids::{UID_COUNT, UidRanges};
-    use super::super::rootfs::{FINISHED_LABEL, mount_args};
+    use super::super::rootfs::{FINISHED_LABEL, finished, mount_args};
     use super::super::unpack::{MAX_FILES, personalise, unpack};
     use super::*;
 
     pub(super) fn run() -> Result<(), String> {
         let req: RootfsRequest =
             serde_json::from_reader(io::stdin()).map_err(|e| format!("bad request: {e}"))?;
-        let archive = File::open(&req.archive)
-            .map_err(|e| format!("cannot open {}: {e}", req.archive.display()))?;
+        let archive = match &req.archive {
+            Some(path) => {
+                Some(File::open(path).map_err(|e| format!("cannot open {}: {e}", path.display()))?)
+            }
+            // 우리가 만들지 않은 파일 시스템은 마운트하지 않는다.
+            None if !finished(&req.volume).map_err(|e| e.to_string())? => {
+                return Err("the volume does not hold a container root".into());
+            }
+            None => None,
+        };
         let base = UidRanges::of_host()
             .for_unpacking()
             .ok_or("this node has no free user ID range")?;
         let is_file = req.volume.metadata().map_err(|e| e.to_string())?.is_file();
-        tool(
-            Command::new("mkfs.ext4")
-                .args(["-q", "-F", "-m", "0"])
-                .arg(&req.volume),
-        )?;
+        if archive.is_some() {
+            tool(
+                Command::new("mkfs.ext4")
+                    .args(["-q", "-F", "-m", "0"])
+                    .arg(&req.volume),
+            )?;
+        }
         let mount = std::env::var_os("RUNTIME_DIRECTORY")
             .map(PathBuf::from)
             .ok_or("the helper has no runtime directory")?;
         tool(Command::new("mount").args(mount_args(&req.volume, is_file, base, None, &mount)))?;
-        let unpacked = confined(base, || inside(archive, &mount, &req));
+        let fresh = archive.is_some();
+        let unpacked = confined(base, || match archive {
+            Some(archive) => inside(archive, &mount, &req),
+            None => {
+                enter(&mount)?;
+                personalise(Path::new("/"), &req).map_err(|e| e.to_string())
+            }
+        });
         // 내려야 다 쓰인다. 실패했어도 내린다.
         let down = tool(Command::new("umount").arg(&mount));
         unpacked?;
         down?;
-        tool(Command::new("e2label").arg(&req.volume).arg(FINISHED_LABEL))?;
+        if fresh {
+            tool(Command::new("e2label").arg(&req.volume).arg(FINISHED_LABEL))?;
+        }
         let volume = File::open(&req.volume).map_err(|e| e.to_string())?;
         volume.sync_all().map_err(|e| e.to_string())
+    }
+
+    fn enter(mount: &Path) -> Result<(), String> {
+        std::os::unix::fs::chroot(mount).map_err(|e| format!("chroot: {e}"))?;
+        std::env::set_current_dir("/").map_err(|e| e.to_string())
     }
 
     /// 묶음을 풀고 고친다(권한 없는 이름공간 안).
     fn inside(archive: File, mount: &Path, req: &RootfsRequest) -> Result<(), String> {
         // 압축은 `chroot`하기 전에 노드의 프로그램으로 푼다. 그 프로그램도 이 이름공간의 권한뿐이다.
         let (mut plain, mut child) = decompress(archive).map_err(|e| e.to_string())?;
-        std::os::unix::fs::chroot(mount).map_err(|e| format!("chroot: {e}"))?;
-        std::env::set_current_dir("/").map_err(|e| e.to_string())?;
+        enter(mount)?;
         let root = Path::new("/");
         let unpacked = unpack(&mut plain, root, MAX_FILES, true);
         // 묶음 뒤의 채움까지 읽어야 압축 프로그램이 정상으로 끝난다.

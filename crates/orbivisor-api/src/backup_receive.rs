@@ -261,6 +261,13 @@ fn adapt_spec(
     tpm_state: bool,
     backup: Uuid,
 ) -> Result<(), ApiError> {
+    // 노드 커널은 이 클러스터가 만든 파일 시스템만 마운트한다(계획 175). 받은 디스크는 보낸 쪽이 무엇이든 담을 수 있다.
+    if spec.container.is_some() {
+        return Err(ApiError::conflict(
+            "container_unsupported",
+            "backups of containers cannot be received from another cluster; nodes mount only file systems made in their own cluster",
+        ));
+    }
     // 계획 50 노드는 우선순위·게스트 감시를 풀지 못한다: 그 둘은 기본값으로 둔다.
     if let Some(ha) = spec.ha.as_mut()
         && ha.uses_fast_ha()

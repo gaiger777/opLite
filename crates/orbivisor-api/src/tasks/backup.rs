@@ -50,9 +50,12 @@ pub(super) fn get_backup(ctx: &Ctx, id: Uuid) -> Result<Option<Backup>, String> 
 
 /// 실행 중인 VM의 디스크에 찍는 임시 스냅샷의 태그: 백업 id의 simple 문자열. 스냅샷 태그(하이픈 있는
 /// id)와 구분되고, 남으면 태그 청소가 백업 리소스를 보고 지운다.
-fn temp_tag(backup: Uuid) -> String {
+pub(super) fn temp_tag(backup: Uuid) -> String {
     backup.simple().to_string()
 }
+
+/// 컨테이너의 백업이 늘 전체인 까닭
+pub(super) const NO_BITMAPS: &str = "changed blocks of a container are not tracked";
 
 /// 이 노드에서 준비된 풀 `name`. 준비되지 않았으면(마운트되지 않은 NFS 풀의 빈 마운트 지점에 쓰지
 /// 않는다) 오류다.
@@ -263,6 +266,9 @@ async fn choose_parent(
 ) -> Result<Result<Parent, String>, String> {
     if vm.status.phase != VmPhase::Running {
         return Ok(Err("VM is stopped".into()));
+    }
+    if vm.spec.container.is_some() {
+        return Ok(Err(NO_BITMAPS.into()));
     }
     // 증분 대상 파일은 QEMU가 평문으로 쓴다 — 암호화 디스크(계획 103-3)는 늘 같은 DEK로 암호화한 전체 백업이다.
     if disks.iter().any(|(v, _)| v.spec.encryption.is_some()) {
@@ -690,7 +696,7 @@ pub(super) async fn backup(ctx: &Ctx, task: &Task, id: Uuid) -> Result<Option<St
     let bitmap = bitmap_name(id);
     // 템플릿 디스크(연결 복제의 기반)에는 비트맵을 두지 않는다(계획 58): 그 qcow2는 연결 복제의 backing 파일이라 바뀌면
     // 안 되고, 템플릿은 켜지지 않아 증분 백업이 쓸 일도 없다.
-    let bitmaps = bitmaps && !is_base(ctx, &vm, &disks)?;
+    let bitmaps = bitmaps && vm.spec.container.is_none() && !is_base(ctx, &vm, &disks)?;
     // 실행 중인 VM의 전체 백업은 임시 스냅샷과 함께 새 비트맵을 만든다. 끝나면 다른 비트맵을 지우고,
     // 실패하면 새 비트맵만 지운다.
     let live_bitmap = bitmaps && running && !disks.is_empty() && matches!(plan, Plan::Full(_));
@@ -1123,7 +1129,13 @@ pub(super) async fn restore(
         .map_err(|e| e.to_string())?;
     let mut taken: HashSet<String> = volumes.into_iter().map(|v| v.name).collect();
     let qcow2_ok = crate::volumes::lvm_shared_qcow2(&ctx.cluster).map_err(|e| e.to_string())?;
-    let format = copy_format(&source, &target, ImageFormat::Qcow2, qcow2_ok);
+    let (content, format) = match spec.container {
+        Some(_) => (VolumeContent::Rootfs, ImageFormat::Raw),
+        None => (
+            VolumeContent::Disk,
+            copy_format(&source, &target, ImageFormat::Qcow2, qcow2_ok),
+        ),
+    };
     let mut copies: Vec<Volume> = Vec::with_capacity(manifest.disks.len());
     for (i, (disk, chain)) in manifest.disks.iter().zip(&chains).enumerate() {
         let failed =
@@ -1150,7 +1162,7 @@ pub(super) async fn restore(
                 pool: target.name.clone(),
                 size_bytes: disk.virtual_bytes,
                 format,
-                content: Default::default(),
+                content,
                 base: None,
             },
         );

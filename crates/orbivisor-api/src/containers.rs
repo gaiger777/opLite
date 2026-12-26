@@ -147,6 +147,17 @@ fn rootfs_volume(message: &str) -> ApiError {
     ApiError::bad_request(message).with_code("rootfs_volume")
 }
 
+/// 컨테이너의 루트를 담을 수 있는 풀인지
+pub(crate) fn check_root_pool(pool: &StoragePool) -> Result<(), ApiError> {
+    if matches!(pool.spec.backend, PoolBackend::Rbd { .. }) {
+        return Err(ApiError::bad_request(format!(
+            "pool {:?} is Ceph RBD; a container root needs a pool whose volumes nodes can mount",
+            pool.name
+        )));
+    }
+    Ok(())
+}
+
 fn unsupported(name: &str, what: &str) -> ApiError {
     ApiError::conflict(
         "container_unsupported",
@@ -291,12 +302,7 @@ pub async fn create_container(
     crate::numa::check_privilege(&state, &principal, &spec, None)?;
     let pool = find_pool(&state, &req.pool)?;
     state.authz.require_vm_disk_pool(&principal, &pool)?;
-    if matches!(pool.spec.backend, PoolBackend::Rbd { .. }) {
-        return Err(ApiError::bad_request(format!(
-            "pool {:?} is Ceph RBD; a container root needs a pool whose volumes nodes can mount",
-            pool.name
-        )));
-    }
+    check_root_pool(&pool)?;
 
     let arch = spec.machine.arch();
     let images: Vec<CatalogImage> = catalog(&state)?.into_iter().map(|(i, _)| i).collect();
