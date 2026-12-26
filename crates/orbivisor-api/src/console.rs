@@ -1,4 +1,5 @@
-//! `GET /api/v1/vms/{id}/console`: WebSocket 바이너리 메시지를 VM의 VNC 유닉스 소켓으로 잇는다.
+//! `GET /api/v1/vms/{id}/console`: WebSocket 바이너리 메시지를 VM의 VNC 유닉스 소켓으로 잇는다(컨테이너는 지킴이의
+//! 글자 콘솔 소켓 — 꼴은 드라이버의 `container/console.rs`).
 //! VM이 다른 노드에서 돌면 노드 간 gRPC로 그 노드에 중계한다.
 
 use std::sync::Arc;
@@ -31,7 +32,7 @@ pub(crate) const RECHECK: Duration = Duration::from_secs(2);
 
 #[utoipa::path(get, path = "/vms/{key}/console", tag = "vms",
     params(("key" = String, Path, description = "id or name")),
-    responses((status = 101, description = "WebSocket carrying the VNC (RFB) stream"), (status = "4XX", body = crate::error::ErrorBody)))]
+    responses((status = 101, description = "WebSocket carrying the VNC (RFB) stream. Of a container: its terminal output as is, and from the client messages with big-endian u16 numbers — 0, length, keys; or 1, columns, rows (1 to 1000)"), (status = "4XX", body = crate::error::ErrorBody)))]
 pub async fn console(
     State(state): State<Arc<AppState>>,
     principal: Principal,

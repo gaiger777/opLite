@@ -58496,7 +58496,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description WebSocket carrying the VNC (RFB) stream */
+            /** @description WebSocket carrying the VNC (RFB) stream. Of a container: its terminal output as is, and from the client messages with big-endian u16 numbers — 0, length, keys; or 1, columns, rows (1 to 1000) */
             101: {
                 headers: {
                     [name: string]: unknown;

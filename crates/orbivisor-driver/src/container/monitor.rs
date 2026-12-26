@@ -17,7 +17,7 @@ use tokio::signal::unix::{Signal, SignalKind, signal};
 use tokio::sync::mpsc;
 
 use super::config::{Launch, oci_config};
-use super::console::{Console, pump};
+use super::console::{Console, Input, pump};
 use super::ended::Ended;
 use super::unit::{CONSOLE_SOCKET, LAUNCH_FILE, MONITOR_PID_FILE, PID_FILE, START_ERROR};
 use super::{nic, rootfs};
@@ -49,7 +49,7 @@ struct Monitor {
     /// 컨테이너의 cgroup(뿌리에서)
     cgroup: String,
     console: Console,
-    input: mpsc::Receiver<Vec<u8>>,
+    input: mpsc::Receiver<Input>,
     log: File,
     term: Signal,
     child: Signal,

@@ -55,7 +55,7 @@ orbivisor-restore.workspace = true
 # 저장소 백업의 NBD 서버(가짜 하이퍼바이저의 fleecing 내보내기, 계획 68)
 orbivisor-store.workspace = true
 orbivisor-types.workspace = true
-rustix.workspace = true
+rustix = { workspace = true, features = ["termios"] }
 tar.workspace = true
 # OVN NB·SB OVSDB JSON-RPC의 클러스터 CA mTLS(계획 65)
 rustls.workspace = true

@@ -5,22 +5,13 @@ import { toast } from "sonner";
 
 import type { Vm } from "@/api/types";
 import { Button } from "@/components/ui/button";
+import { consoleUrl } from "@/vms/consoleUrl";
 import { keyEvents } from "@/vms/keysyms";
 
 type State = "connecting" | "connected" | "failed";
 
 /** 한 번에 입력할 최대 글자 수 */
 export const PASTE_LIMIT = 4096;
-
-/**
- * 콘솔 WebSocket 주소. 원격 범위(계획 90-4)면 이 클러스터의 콘솔 중계다(`api/client.ts`의 `wsUrl`과 같은 꼴 — noVNC 조각이
- * API 클라이언트 모듈을 가져오지 않게 여기서 짓는다).
- */
-export function consoleUrl(vm: Vm, remote: string | null = null) {
-  const scheme = window.location.protocol === "https:" ? "wss" : "ws";
-  const base = remote ? `/api/v1/remotes/${encodeURIComponent(remote)}/api` : "/api/v1";
-  return `${scheme}://${window.location.host}${base}/vms/${encodeURIComponent(vm.id)}/console`;
-}
 
 /**
  * VM 화면(VNC). API가 WebSocket으로 RFB를 그대로 넘기므로 noVNC가 곧바로 붙는다. 세션 쿠키는 같은

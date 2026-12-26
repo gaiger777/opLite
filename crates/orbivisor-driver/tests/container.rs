@@ -1,7 +1,7 @@
 //! 실제 `crun`으로 시스템 컨테이너를 켜고 끄는 시험(계획 175). 필요한 것은 `Cargo.toml`의 `container-it`에 있다.
 #![cfg(all(target_os = "linux", feature = "container-it"))]
 
-use std::io::Read;
+use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -300,6 +300,30 @@ async fn the_driver_takes_over_and_changes_a_running_container() {
     until("systemd to finish starting", || {
         ct(&["systemctl", "is-system-running"]) == "running"
     });
+    // 콘솔의 크기와 글자가 안쪽 터미널에 닿는다.
+    let path = hv.console_endpoint(id).unwrap();
+    let mut console = UnixStream::connect(path).unwrap();
+    console.write_all(b"\x01\x00\x84\x00\x2b").unwrap();
+    until("the terminal to change its size", || {
+        ct(&["stty", "-F", "/dev/console", "size"]) == "43 132"
+    });
+    console
+        .set_read_timeout(Some(Duration::from_secs(20)))
+        .unwrap();
+    let mut seen = Vec::new();
+    let mut wait_for = |console: &mut UnixStream, text: &str| {
+        until(text, || {
+            let mut buf = [0; 4096];
+            let n = console.read(&mut buf).unwrap();
+            seen.extend_from_slice(&buf[..n]);
+            String::from_utf8_lossy(&seen).contains(text)
+        });
+    };
+    // 로그인 화면이 뜨기 전에 친 글자는 `agetty`가 버린다.
+    wait_for(&mut console, "login:");
+    console.write_all(b"\x00\x00\x0anobody-xy\r").unwrap();
+    wait_for(&mut console, "nobody-xy");
+    wait_for(&mut console, "Password:");
     hv.set_vcpus(id, 2).unwrap();
     assert_eq!(ct(&["cat", "/sys/fs/cgroup/cpu.max"]), "200000 100000");
     assert_eq!(hv.set_memory(id, 256).unwrap(), 256);

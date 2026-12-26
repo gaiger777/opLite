@@ -15,7 +15,7 @@ import { fleetCluster } from "@/test/fleet";
 import { NODE, remote, vm } from "@/test/fixtures";
 import { ADMIN, mockLists } from "@/test/render";
 import { apiUrl, server } from "@/test/server";
-import { consoleUrl } from "@/vms/VmConsole";
+import { consoleUrl } from "@/vms/consoleUrl";
 
 const LISTS: Record<WatchKind, string> = {
   vm: "/vms",

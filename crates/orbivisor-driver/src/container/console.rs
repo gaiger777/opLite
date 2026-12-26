@@ -1,5 +1,9 @@
 //! 컨테이너의 글자 콘솔. 지킴이가 pty를 쥐고 유닉스 소켓으로 나눠 준다. 붙는 쪽에는 지난 출력의 끝을 먼저 보낸다. 읽는 이가 없거나 느려도
 //! 컨테이너를 막지 않는다.
+//!
+//! 내보내는 쪽은 글자 그대로다. 받는 쪽은 메시지의 열이다(수는 big-endian u16). 웹의 `terminalMessages.ts`와 같다.
+//! - `0`, 길이, 글자: 입력
+//! - `1`, 열, 줄: 화면 크기
 
 use std::collections::VecDeque;
 use std::io;
@@ -9,8 +13,9 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use rustix::termios::Winsize;
 use tokio::io::unix::AsyncFd;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{broadcast, mpsc};
 
@@ -18,11 +23,41 @@ use tokio::sync::{broadcast, mpsc};
 const HISTORY: usize = 64 << 10;
 /// 느린 쪽이 밀려도 되는 출력 조각 수. 넘으면 그쪽만 끊는다.
 const BACKLOG: usize = 256;
+/// 화면의 가장 큰 열과 줄
+const MAX_SIZE: u16 = 1000;
+
+/// 붙은 쪽이 보낸 것
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Input {
+    Keys(Vec<u8>),
+    Size { cols: u16, rows: u16 },
+}
+
+impl Input {
+    async fn read(from: &mut (impl AsyncRead + Unpin)) -> io::Result<Self> {
+        match from.read_u8().await? {
+            0 => {
+                let mut keys = vec![0; from.read_u16().await?.into()];
+                from.read_exact(&mut keys).await?;
+                Ok(Self::Keys(keys))
+            }
+            1 => {
+                let (cols, rows) = (from.read_u16().await?, from.read_u16().await?);
+                if [cols, rows].iter().all(|n| (1..=MAX_SIZE).contains(n)) {
+                    Ok(Self::Size { cols, rows })
+                } else {
+                    Err(io::ErrorKind::InvalidData.into())
+                }
+            }
+            _ => Err(io::ErrorKind::InvalidData.into()),
+        }
+    }
+}
 
 #[derive(Clone)]
 pub(super) struct Console {
     shared: Arc<Mutex<Shared>>,
-    input: mpsc::Sender<Vec<u8>>,
+    input: mpsc::Sender<Input>,
 }
 
 struct Shared {
@@ -31,8 +66,8 @@ struct Shared {
 }
 
 impl Console {
-    /// `path`에서 듣기 시작한다. 받은 글자는 돌려준 통로로 온다.
-    pub fn listen(path: &Path) -> io::Result<(Self, mpsc::Receiver<Vec<u8>>)> {
+    /// `path`에서 듣기 시작한다. 받은 것은 돌려준 통로로 온다.
+    pub fn listen(path: &Path) -> io::Result<(Self, mpsc::Receiver<Input>)> {
         match std::fs::remove_file(path) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
             _ => {}
@@ -79,7 +114,7 @@ impl Console {
             let history: Vec<u8> = shared.history.iter().copied().collect();
             (history, shared.output.subscribe())
         };
-        let (mut read, mut write) = stream.into_split();
+        let (read, mut write) = stream.into_split();
         let send = async {
             if write.write_all(&history).await.is_err() {
                 return;
@@ -92,9 +127,9 @@ impl Console {
             }
         };
         let receive = async {
-            let mut buf = [0u8; 4096];
-            while let Ok(n @ 1..) = read.read(&mut buf).await {
-                if self.input.send(buf[..n].to_vec()).await.is_err() {
+            let mut read = BufReader::new(read);
+            while let Ok(input) = Input::read(&mut read).await {
+                if self.input.send(input).await.is_err() {
                     return;
                 }
             }
@@ -110,7 +145,7 @@ impl Console {
 pub(super) async fn pump(
     pty: OwnedFd,
     console: &Console,
-    input: &mut mpsc::Receiver<Vec<u8>>,
+    input: &mut mpsc::Receiver<Input>,
     log: &mut impl io::Write,
 ) -> io::Result<()> {
     rustix::io::ioctl_fionbio(&pty, true)?;
@@ -135,9 +170,17 @@ pub(super) async fn pump(
                     Err(_would_block) => closed,
                 }
             }
-            Some(bytes) = input.recv() => {
-                // 안에서 읽지 않아 차 있으면 버린다. 기다리면 출력도 멈춘다.
-                let _ = rustix::io::write(pty.as_fd(), &bytes);
+            Some(input) = input.recv() => {
+                match input {
+                    // 안에서 읽지 않아 차 있으면 버린다. 기다리면 출력도 멈춘다.
+                    Input::Keys(keys) => {
+                        let _ = rustix::io::write(pty.as_fd(), &keys);
+                    }
+                    Input::Size { cols, rows } => {
+                        let size = Winsize { ws_col: cols, ws_row: rows, ws_xpixel: 0, ws_ypixel: 0 };
+                        let _ = rustix::termios::tcsetwinsize(pty.as_fd(), size);
+                    }
+                }
                 false
             }
         };
@@ -181,10 +224,38 @@ mod tests {
         let mut a = UnixStream::connect(&path).await.unwrap();
         let history = read(&mut a, HISTORY).await;
         assert!(history.starts_with(b".") && history.ends_with(b"login"));
-        a.write_all(b"root\n").await.unwrap();
-        assert_eq!(input.recv().await.unwrap(), b"root\n");
+        a.write_all(b"\x00\x00\x05root\n").await.unwrap();
+        assert_eq!(input.recv().await.unwrap(), Input::Keys(b"root\n".into()));
         console.put(b"more");
         assert_eq!(read(&mut a, 4).await, b"more");
+    }
+
+    /// 크기는 1~1000만 받는다. 넘거나 모르는 메시지를 보낸 쪽은 끊는다.
+    #[tokio::test]
+    async fn sizes_are_limited() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("c.sock");
+        let (_console, mut input) = Console::listen(&path).unwrap();
+        let mut a = UnixStream::connect(&path).await.unwrap();
+        a.write_all(b"\x01\x03\xe8\x00\x01").await.unwrap();
+        let size = Input::Size {
+            cols: 1000,
+            rows: 1,
+        };
+        assert_eq!(input.recv().await.unwrap(), size);
+        for bad in [
+            &b"\x01\x03\xe9\x00\x01"[..],
+            b"\x01\x00\x50\x03\xe9",
+            b"\x01\x00\x00\x00\x18",
+            b"\x02",
+        ] {
+            let mut a = UnixStream::connect(&path).await.unwrap();
+            a.write_all(bad).await.unwrap();
+            let closed = tokio::time::timeout(Duration::from_secs(5), a.read(&mut [0; 1])).await;
+            // 읽지 않은 글자를 두고 끊으면 끝이 아니라 오류로 보인다.
+            assert!(matches!(closed.unwrap(), Ok(0) | Err(_)), "{bad:?}");
+        }
+        assert!(input.try_recv().is_err());
     }
 
     /// 읽지 않는 이가 붙어 있어도 컨테이너와 다른 이는 막히지 않는다.
