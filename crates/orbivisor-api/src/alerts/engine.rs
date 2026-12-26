@@ -1132,6 +1132,18 @@ impl Engine {
                         None => continue,
                     }
                 }
+                // 서명을 기다리는 인증서(계획 171): 요청을 읽지 못하면 그대로 둔다.
+                AlertCondition::CaRequestWaiting => {
+                    match ca_request_findings(self.cluster(), &rule.spec, nodes) {
+                        Some(f) => self.subject_rule(
+                            now,
+                            &rule,
+                            f,
+                            "The node was removed from the cluster.",
+                        ),
+                        None => continue,
+                    }
+                }
                 // 사라진 GPU·꽉 찬 GPU 풀(계획 94-6): 목록을 읽지 못하면 그대로 둔다.
                 AlertCondition::GpuMissing => {
                     match gpu_missing_findings(self.cluster(), &rule.spec, nodes) {
@@ -1435,10 +1447,10 @@ impl Engine {
             DEFAULT_RULE_LABEL, PLAN79_DEFAULT_RULES, default_safety_rules,
         };
         use orbivisor_types::node::{
-            ALERT_SAFETY, API_TOKEN_POLICY, AUDIT_CHAIN, AUDIT_HARDENING, CAPACITY_FORECAST,
-            DISK_ENCRYPTION, DPM, EXEC_WATCH, GPU, HA_FLAP, HARDWARE_HEALTH, HOST_TRUST,
-            KERNEL_IPAM, LOCKDOWN, LVM_SHARED_IDENTITY, OVERCOMMIT, RULE_BUILDER, SDN_BUILTIN,
-            SECURITY_ADVISORIES, all_have,
+            ALERT_SAFETY, API_TOKEN_POLICY, AUDIT_CHAIN, AUDIT_HARDENING, CA_LOCK,
+            CAPACITY_FORECAST, DISK_ENCRYPTION, DPM, EXEC_WATCH, GPU, HA_FLAP, HARDWARE_HEALTH,
+            HOST_TRUST, KERNEL_IPAM, LOCKDOWN, LVM_SHARED_IDENTITY, OVERCOMMIT, RULE_BUILDER,
+            SDN_BUILTIN, SECURITY_ADVISORIES, all_have,
         };
         if !all_have(nodes, ALERT_SAFETY) {
             return;
@@ -1458,6 +1470,7 @@ impl Engine {
         let lockdown = all_have(nodes, LOCKDOWN);
         let host_trust = all_have(nodes, HOST_TRUST);
         let exec_watch = all_have(nodes, EXEC_WATCH);
+        let ca_lock = all_have(nodes, CA_LOCK);
         let kernel_ipam = all_have(nodes, KERNEL_IPAM);
         let ha_flap = all_have(nodes, HA_FLAP);
         let token_policy = all_have(nodes, API_TOKEN_POLICY);
@@ -1476,6 +1489,7 @@ impl Engine {
                 && (lockdown || !spec.condition.is_lockdown())
                 && (host_trust || !spec.condition.is_host_trust())
                 && (exec_watch || !spec.condition.is_exec_watch())
+                && (ca_lock || !spec.condition.is_ca_lock())
                 && (kernel_ipam || !spec.condition.is_kernel_dhcp())
                 && (ha_flap || !spec.condition.is_ha_flap())
                 && (token_policy || !spec.condition.is_token_policy())
@@ -1519,6 +1533,7 @@ impl Engine {
             && lockdown
             && host_trust
             && exec_watch
+            && ca_lock
             && kernel_ipam
             && ha_flap;
         // 깔 것이 없고 표지도 그대로면 끝(아직 깔 수 없는 규칙이 남았으면 다음에 다시 본다).
@@ -3446,6 +3461,44 @@ pub(super) fn exec_log_findings(
             log.reason.as_deref().unwrap_or("unknown reason")
         ))
     })
+}
+
+/// 서명을 기다리는 인증서(계획 171): 위트니스까지 대상 노드마다 아직 서명되지 않은 요청이 있는지. 값 글은 까닭과 할 일.
+pub(super) fn ca_request_findings(
+    cluster: &Cluster,
+    spec: &AlertRuleSpec,
+    nodes: &[Node],
+) -> Option<Vec<(AlertSubject, bool, Option<String>)>> {
+    let requests = cluster.list::<orbivisor_types::ca::CaRequestSpec>().ok()?.1;
+    Some(
+        nodes
+            .iter()
+            .filter(|n| spec.applies_to_node(&n.name))
+            .map(|n| {
+                let detail = requests
+                    .iter()
+                    .find(|r| r.spec.request.node == n.id && r.status.cert_pem.is_none())
+                    .map(|r| {
+                        format!(
+                            "Node {} is waiting for its {} certificate to be signed ({}): \
+                             review and sign it (orbivisorctl cluster ca sign)",
+                            n.name,
+                            r.spec.request.purpose.as_str(),
+                            r.spec.request.reason
+                        )
+                    });
+                let subject = AlertSubject {
+                    kind: SubjectKind::Node,
+                    id: n.id,
+                    name: n.name.clone(),
+                    node: Some(n.name.clone()),
+                    port: None,
+                    component: None,
+                };
+                (subject, detail.is_some(), detail)
+            })
+            .collect(),
+    )
 }
 
 /// 감시가 켜져 있을 때 위트니스 아닌 대상 노드마다 `detail`이 낸 값 글. 읽지 못하면 `None`이다.

@@ -535,6 +535,10 @@
       "cause": "On a watched node, a file ran that is neither in a package signed by a trusted key nor approved. It can be a program you built yourself or a sign of an intrusion. The alert also fires when a node cannot watch.",
       "fix": "Check the path and first-seen time under Executable watch on the node page. Approve files you know; isolate and investigate the node otherwise. The alert clears when the list is empty."
     },
+    "ca_request_waiting": {
+      "cause": "The CA key is locked, so the node cannot make its own certificate and is waiting for an administrator to sign it. The node's address or the API names changed, or the certificate expires soon. Until then the node keeps using its current certificate.",
+      "fix": "On an administrator computer, review the node, names and reason with orbivisorctl cluster ca status, then sign with orbivisorctl cluster ca sign (it needs the recovery code). If you do not recognize the request, do not sign it and investigate the node."
+    },
     "node_exec_log_tampered": {
       "cause": "The leader checked the node's kernel execution log against its TPM (PCR 10) and it does not match, or a node that was being checked has not sent its log for over 15 minutes. Someone with root access may have changed the log or the daemon to hide what ran. A node that switched kernels with kexec instead of rebooting does not match either.",
       "fix": "See the reason under Executable watch on the node page. If kexec was used, reboot the node. Otherwise isolate the node and examine its disk and memory before rebooting (a reboot erases the log). The alert clears when the log matches again."

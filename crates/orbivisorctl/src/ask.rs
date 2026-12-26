@@ -1570,7 +1570,7 @@ pub(crate) fn confirm_from(
     Ok(matches!(answer.trim(), "y" | "Y" | "yes"))
 }
 
-fn confirm_stdin(question: &str) -> anyhow::Result<bool> {
+pub(crate) fn confirm_stdin(question: &str) -> anyhow::Result<bool> {
     let stdin = std::io::stdin();
     let interactive = stdin.is_terminal();
     confirm_from(

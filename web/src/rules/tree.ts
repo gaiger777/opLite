@@ -509,6 +509,7 @@ export function subjectOf(kind: LeafKind): Subject {
     case "node_trust_unapproved":
     case "node_unknown_executable":
     case "node_exec_log_tampered":
+    case "ca_request_waiting":
     case "dhcp_failing":
     case "audit_chain_broken":
     case "audit_write_failed":

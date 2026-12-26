@@ -3245,6 +3245,7 @@ async fn plan79_marks_become_a_list_without_reinstalling() {
             "default-audit-chain-broken",
             "default-audit-retention-short",
             "default-audit-write-failed",
+            "default-ca-request-waiting",
             "default-capacity-runway",
             "default-dhcp-failing",
             "default-gpu-ecc-uncorrectable",
@@ -3280,7 +3281,7 @@ async fn plan79_marks_become_a_list_without_reinstalling() {
     engine.shutdown().await;
     let engine = rig.engine();
     settle().await;
-    assert_eq!(names(&rig.env).len(), 28);
+    assert_eq!(names(&rig.env).len(), 29);
     engine.shutdown().await;
 }
 
@@ -3321,6 +3322,7 @@ async fn plan81_capacity_mark_is_kept_in_the_list() {
             "default-audit-chain-broken",
             "default-audit-retention-short",
             "default-audit-write-failed",
+            "default-ca-request-waiting",
             "default-dhcp-failing",
             "default-gpu-ecc-uncorrectable",
             "default-gpu-missing",
@@ -3391,7 +3393,7 @@ async fn hardware_defaults_wait_for_every_node() {
     };
     // 하드웨어 넷만 기다린다(이 시험의 옛 노드는 `overcommit`·`lvm-shared-identity`·`sdn-builtin`·`dpm`은 안다 — 계획
     // 86·91-4·92·93 규칙 하나씩과 94-6 GPU 다섯·103-4 키 공급자 하나는 깔린다).
-    assert_eq!(default_rules(&rig.env).len(), 36 + host_trust_defaults());
+    assert_eq!(default_rules(&rig.env).len(), 37 + host_trust_defaults());
     assert_eq!(hw(&rig.env), 0);
     assert!(
         !defaults_listed(&rig.env)
@@ -3420,10 +3422,10 @@ async fn hardware_defaults_wait_for_every_node() {
         .await
         .unwrap();
     until("the hardware defaults", || {
-        hw(&rig.env) == 4 && defaults_listed(&rig.env).len() == 40 + host_trust_defaults()
+        hw(&rig.env) == 4 && defaults_listed(&rig.env).len() == 41 + host_trust_defaults()
     })
     .await;
-    assert_eq!(default_rules(&rig.env).len(), 40 + host_trust_defaults());
+    assert_eq!(default_rules(&rig.env).len(), 41 + host_trust_defaults());
     engine.shutdown().await;
 }
 
@@ -3457,7 +3459,7 @@ async fn lockdown_default_waits_for_the_last_node() {
             .count()
     };
     until("the other defaults", || {
-        default_rules(&rig.env).len() == 39 + host_trust_defaults()
+        default_rules(&rig.env).len() == 40 + host_trust_defaults()
     })
     .await;
     assert_eq!(lockdown(&rig.env), 0);
@@ -3475,7 +3477,7 @@ async fn lockdown_default_waits_for_the_last_node() {
         .await
         .unwrap();
     until("the lockdown default", || lockdown(&rig.env) == 1).await;
-    assert_eq!(default_rules(&rig.env).len(), 40 + host_trust_defaults());
+    assert_eq!(default_rules(&rig.env).len(), 41 + host_trust_defaults());
     engine.shutdown().await;
 }
 
@@ -3529,7 +3531,7 @@ async fn host_trust_defaults_wait_for_the_last_node() {
             .filter(|r| r.spec.condition.is_host_trust())
             .count()
     };
-    until("the other defaults", || default_rules(&rig.env).len() == 40).await;
+    until("the other defaults", || default_rules(&rig.env).len() == 41).await;
     assert_eq!(trust(&rig.env), 0);
     let mut status = rig
         .env
@@ -3545,7 +3547,7 @@ async fn host_trust_defaults_wait_for_the_last_node() {
         .await
         .unwrap();
     until("the host trust defaults", || trust(&rig.env) == 2).await;
-    assert_eq!(default_rules(&rig.env).len(), 42);
+    assert_eq!(default_rules(&rig.env).len(), 43);
     let severity = |name: &str| {
         default_rules(&rig.env)
             .into_iter()
@@ -3657,6 +3659,59 @@ async fn an_untrusted_node_raises_node_untrusted() {
     loop {
         let (_, rule) = admin.get("/alert-rules/unapproved").await;
         if rule["status"]["active"][0]["subject"]["name"] == "node1" {
+            break;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "{rule}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    engine.shutdown().await;
+}
+
+/// 계획 171: 노드의 인증서 요청이 서명을 기다리면 `ca_request_waiting`이 울리고(값 글에 까닭과 서명하는 길), 서명하면 풀린다.
+#[tokio::test]
+async fn a_waiting_certificate_request_raises_an_alert() {
+    use orbivisor_types::ca::{CaRequestSpec, CaRequestStatus, CertPurpose, SignRequest};
+    let rig = Rig::start().await;
+    rig.target("ops", "slack").await;
+    let request = Resource::new(
+        format!("{}.node", rig.env.node),
+        CaRequestSpec {
+            request: SignRequest {
+                node: rig.env.node,
+                purpose: CertPurpose::Node,
+                csr_pem: String::new(),
+                names: vec!["10.0.0.9".into()],
+                reason: "new names: 10.0.0.9".into(),
+                cert_pem: String::new(),
+                signature: String::new(),
+            },
+            created_at: 1,
+        },
+    );
+    rig.env.cluster.create(&request).await.unwrap();
+    rig.rule(
+        "waiting",
+        json!({"condition": {"kind": "ca_request_waiting"}, "severity": "warning", "targets": ["ops"]}),
+    )
+    .await;
+    let engine = rig.engine();
+    let hits = rig.hook.wait(1).await;
+    let text = hits[0].json()["text"].as_str().unwrap().to_string();
+    assert!(text.contains("new names: 10.0.0.9"), "{text}");
+    assert!(text.contains("orbivisorctl cluster ca sign"), "{text}");
+    let signed = CaRequestStatus {
+        cert_pem: Some("x".into()),
+    };
+    rig.env
+        .cluster
+        .update_status::<CaRequestSpec>(request.id, &signed)
+        .await
+        .unwrap();
+    let admin = rig.env.admin().await;
+    let deadline = tokio::time::Instant::now() + WAIT;
+    loop {
+        let (_, rule) = admin.get("/alert-rules/waiting").await;
+        if rule["status"]["active"][0]["clear_since"].is_i64() {
             break;
         }
         assert!(tokio::time::Instant::now() < deadline, "{rule}");
@@ -3869,6 +3924,7 @@ async fn default_rules_are_installed_once_after_every_node_knows_alert_safety() 
             "default-backup-suspicious",
             "default-backup-verify-failed",
             "default-bond-degraded",
+            "default-ca-request-waiting",
             "default-capacity-runway",
             "default-certificate-expiring",
             "default-dhcp-failing",
@@ -3927,7 +3983,7 @@ async fn default_rules_are_installed_once_after_every_node_knows_alert_safety() 
     engine.shutdown().await;
     let engine = rig.engine();
     settle().await;
-    assert_eq!(default_rules(&rig.env).len(), 38 + host_trust_defaults());
+    assert_eq!(default_rules(&rig.env).len(), 39 + host_trust_defaults());
     assert!(
         admin
             .get("/alert-rules/default-node-joined")
@@ -4662,7 +4718,7 @@ async fn capacity_default_rules_are_added_once_after_every_node_knows_capacity_f
     .await;
     // 용량 둘과 하드웨어 넷(계획 82), 오버커밋 하나(계획 86), host_id 겹침 하나(계획 91-4), SDN 자동 관리 하나(계획 92),
     // 깨우기 실패 하나(계획 93), 키 공급자 하나(계획 103-4), 내장 DHCP 하나(계획 107), 노드 불안정 하나(계획 117)
-    assert_eq!(default_rules(&rig.env).len(), 40 + host_trust_defaults());
+    assert_eq!(default_rules(&rig.env).len(), 41 + host_trust_defaults());
     let (_, ha) = admin
         .get("/alert-rules/default-ha-capacity-insufficient")
         .await;
@@ -4685,7 +4741,7 @@ async fn capacity_default_rules_are_added_once_after_every_node_knows_capacity_f
     engine.shutdown().await;
     let engine = rig.engine();
     settle().await;
-    assert_eq!(default_rules(&rig.env).len(), 39 + host_trust_defaults());
+    assert_eq!(default_rules(&rig.env).len(), 40 + host_trust_defaults());
     assert!(!has(&rig.env, "default-capacity-runway"));
     engine.shutdown().await;
 }

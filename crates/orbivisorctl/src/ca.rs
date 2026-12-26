@@ -1,20 +1,25 @@
 //! 잠근 클러스터 CA 키를 쓰는 명령(계획 171). 복구 코드는 묻거나 파일로만 받고, 이 프로세스 밖으로 내지 않는다.
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, bail};
-use clap::Args;
+use clap::{Args, Subcommand};
 use orbivisor_pki::bundle::{NodeBundle, TokenSecret};
 use orbivisor_pki::lock::{RecoveryCode, unlock};
+use orbivisor_pki::request::{NodeHosts, check, check_names, issue};
 use orbivisor_pki::{ClusterCa, fingerprint, node_names};
-use orbivisor_types::ca::LockedCaKey;
+use orbivisor_types::ca::{LockedCaKey, SignRequest};
 use orbivisor_types::host::valid_host;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+use crate::ask::{Confirm, clean};
+use crate::cli::unix_time;
 use crate::client::Client;
+use crate::output::{json as print_json, table};
 
 const API_PORT: u16 = 8006;
 const CLUSTER_PORT: u16 = 8007;
@@ -177,9 +182,191 @@ pub async fn signed_join_url(
     )))
 }
 
+#[derive(Debug, Subcommand)]
+pub enum CaCmd {
+    /// CA 키가 잠겼는지와, 서명을 기다리는 노드 인증서
+    Status,
+    /// 기다리는 노드 인증서를 보이고, 묻고, 복구 코드로 CA 키를 풀어 이 컴퓨터에서 서명한다. 다른 노드의 주소를 달라는 요청은
+    /// 거절한다.
+    Sign {
+        /// 묻지 않는다.
+        #[arg(long)]
+        yes: bool,
+        #[command(flatten)]
+        code: RecoveryCodeArgs,
+    },
+}
+
+/// `GET /cluster/ca/requests`에서 서명에 쓰는 것
+struct Requests {
+    cluster: Uuid,
+    ca_pem: String,
+    locked: Option<LockedCaKey>,
+    list: Vec<Pending>,
+    nodes: Vec<NodeHosts>,
+    view: Value,
+}
+
+struct Pending {
+    id: Uuid,
+    node: String,
+    created_at: i64,
+    signed: bool,
+    request: SignRequest,
+}
+
+impl Requests {
+    async fn get(client: &Client) -> anyhow::Result<Self> {
+        fn field<T: serde::de::DeserializeOwned>(v: &Value, key: &str) -> anyhow::Result<T> {
+            serde_json::from_value(v[key].clone()).with_context(|| format!("bad {key:?} in reply"))
+        }
+        let view = client.get("/cluster/ca/requests").await?;
+        let list = |key: &str| view[key].as_array().cloned().unwrap_or_default();
+        Ok(Self {
+            cluster: field(&view, "cluster")?,
+            ca_pem: field(&view, "ca_pem")?,
+            locked: field(&view, "locked")?,
+            list: list("requests")
+                .iter()
+                .map(|r| {
+                    Ok(Pending {
+                        id: field(r, "id")?,
+                        node: field(r, "node_name")?,
+                        created_at: field(r, "created_at")?,
+                        signed: field(r, "signed")?,
+                        request: field(r, "request")?,
+                    })
+                })
+                .collect::<anyhow::Result<_>>()?,
+            nodes: list("nodes")
+                .iter()
+                .map(|n| {
+                    Ok(NodeHosts {
+                        id: field(n, "id")?,
+                        name: field(n, "name")?,
+                        hosts: field(n, "hosts")?,
+                    })
+                })
+                .collect::<anyhow::Result<_>>()?,
+            view,
+        })
+    }
+
+    /// 서명하지 않을 까닭. 서버가 아니라 여기서 다시 본다.
+    fn refusal(&self, request: &SignRequest) -> Option<String> {
+        check(request, &self.ca_pem)
+            .and_then(|()| check_names(request, &self.nodes))
+            .err()
+            .map(|e| e.to_string())
+    }
+
+    fn print(&self, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
+        let rows: Vec<Vec<String>> = self
+            .list
+            .iter()
+            .map(|r| {
+                let state = match self.refusal(&r.request) {
+                    Some(why) => format!("refused: {why}"),
+                    None if r.signed => "signed".into(),
+                    None => "waiting".into(),
+                };
+                [
+                    &r.node,
+                    r.request.purpose.as_str(),
+                    &r.request.names.join(", "),
+                    &r.request.reason,
+                    &unix_time(r.created_at),
+                    &state,
+                ]
+                .map(clean)
+                .to_vec()
+            })
+            .collect();
+        table(
+            out,
+            &["NODE", "FOR", "NAMES", "REASON", "ASKED", "STATE"],
+            &rows,
+        )?;
+        Ok(())
+    }
+}
+
+pub async fn run(
+    client: &Client,
+    cmd: CaCmd,
+    json_out: bool,
+    out: &mut (dyn Write + Send),
+    confirm: Confirm<'_>,
+) -> anyhow::Result<()> {
+    let all = Requests::get(client).await?;
+    match cmd {
+        CaCmd::Status if json_out => print_json(out, &all.view)?,
+        CaCmd::Status => {
+            let state = if all.locked.is_some() {
+                "locked with a recovery code"
+            } else {
+                "not locked (every node can sign certificates)"
+            };
+            writeln!(out, "CA key: {state}")?;
+            writeln!(out, "CA fingerprint: {}", fingerprint(&all.ca_pem)?)?;
+            if !all.list.is_empty() {
+                all.print(out)?;
+            }
+        }
+        CaCmd::Sign { yes, code } => sign(client, &all, yes, || code.read(), out, confirm).await?,
+    }
+    Ok(())
+}
+
+async fn sign(
+    client: &Client,
+    all: &Requests,
+    yes: bool,
+    code: impl FnOnce() -> anyhow::Result<RecoveryCode>,
+    out: &mut (dyn Write + Send),
+    confirm: Confirm<'_>,
+) -> anyhow::Result<()> {
+    let Some(locked) = &all.locked else {
+        bail!("the cluster CA key is not locked: nodes sign their own certificates");
+    };
+    let waiting: Vec<&Pending> = all.list.iter().filter(|r| !r.signed).collect();
+    if waiting.is_empty() {
+        writeln!(out, "no certificate is waiting to be signed")?;
+        return Ok(());
+    }
+    all.print(out)?;
+    let (good, refused): (Vec<&Pending>, Vec<_>) = waiting
+        .into_iter()
+        .partition(|r| all.refusal(&r.request).is_none());
+    if !good.is_empty() {
+        if !yes && !confirm(&format!("Sign {} certificate(s)?", good.len()))? {
+            bail!("nothing was signed");
+        }
+        let ca = unlock(locked, &code()?, all.cluster, &all.ca_pem)?;
+        for r in good {
+            let path = format!("/cluster/ca/requests/{}/certificate", r.id);
+            let cert_pem = issue(&ca, &r.request)?;
+            client.post(&path, &json!({ "cert_pem": cert_pem })).await?;
+            let purpose = r.request.purpose.as_str();
+            writeln!(
+                out,
+                "signed the {purpose} certificate of {}",
+                clean(&r.node)
+            )?;
+        }
+    }
+    if !refused.is_empty() {
+        bail!("{} request(s) were refused and not signed", refused.len());
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use orbivisor_pki::lock::lock;
+    use orbivisor_pki::request::{answers, sign_request};
+    use orbivisor_pki::{NodeTls, node_key_and_csr};
+    use orbivisor_types::ca::CertPurpose;
 
     use super::*;
     use crate::fake_api::{SeenLog, fake_api};
@@ -277,6 +464,108 @@ mod tests {
         let (client, ..) = server(false).await;
         let r = signed_join_url(&client, &args("10.0.0.7", &[]), 60, || panic!("asked")).await;
         assert!(format!("{:#}", r.unwrap_err()).contains("not locked"));
+    }
+
+    /// node2가 `names`를 바라는 잠근 클러스터(node1은 10.0.0.1)
+    async fn asking(names: &[&str]) -> (Client, SeenLog, ClusterCa, RecoveryCode, SignRequest) {
+        let ca = ClusterCa::generate("c").unwrap();
+        let (code, cluster) = (RecoveryCode::generate(), Uuid::now_v7());
+        let (node, other, id) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
+        let (key_pem, csr) = node_key_and_csr().unwrap();
+        let tls = NodeTls {
+            ca_pem: ca.cert_pem.clone(),
+            cert_pem: ca.sign_node(&csr, node, &["10.0.0.2".into()]).unwrap(),
+            key_pem,
+        };
+        let request = sign_request(
+            &tls,
+            node,
+            CertPurpose::Node,
+            &node_key_and_csr().unwrap().0,
+            names.iter().map(|n| n.to_string()).collect(),
+            "new names: 10.0.0.9".into(),
+        )
+        .unwrap();
+        let view = json!({
+            "cluster": cluster, "ca_pem": ca.cert_pem,
+            "locked": lock(&ca, &code, cluster).unwrap(),
+            "requests": [{
+                "id": id, "node_name": "node2", "created_at": 1, "signed": false,
+                "request": request,
+            }],
+            "nodes": [
+                { "id": other, "name": "node1", "hosts": ["10.0.0.1"] },
+                { "id": node, "name": "node2", "hosts": ["10.0.0.2"] },
+            ],
+        });
+        let (client, seen) = fake_api(move |method, _| match method {
+            "GET" => (200, view.clone()),
+            _ => (204, Value::Null),
+        })
+        .await;
+        (client, seen, ca, code, request)
+    }
+
+    #[tokio::test]
+    async fn a_certificate_is_signed_only_after_it_is_shown_and_approved() {
+        let (client, seen, ca, code, request) = asking(&["10.0.0.9"]).await;
+        let shown = code.reveal();
+        let all = Requests::get(&client).await.unwrap();
+        let mut out = Vec::new();
+        let no = sign(
+            &client,
+            &all,
+            false,
+            || panic!("asked"),
+            &mut out,
+            &mut |_| Ok(false),
+        )
+        .await;
+        assert!(no.is_err());
+        let text = String::from_utf8(out).unwrap();
+        for part in ["node2", "10.0.0.9", "new names: 10.0.0.9"] {
+            assert!(text.contains(part), "{text}");
+        }
+        assert!(seen.lock().unwrap().iter().all(|s| s.method() == "GET"));
+
+        let mut out = Vec::new();
+        sign(&client, &all, false, || Ok(code), &mut out, &mut |_| {
+            Ok(true)
+        })
+        .await
+        .unwrap();
+        let sent = seen.lock().unwrap().last().unwrap().body.clone();
+        let cert = sent["cert_pem"].as_str().unwrap();
+        assert!(answers(cert, &request, &ca.cert_pem));
+        let log = format!(
+            "{:?}{}",
+            seen.lock().unwrap(),
+            String::from_utf8(out).unwrap()
+        );
+        assert!(!log.contains(shown.as_str()) && !log.contains("PRIVATE KEY"));
+    }
+
+    #[tokio::test]
+    async fn another_nodes_address_is_never_signed() {
+        let (client, seen, ..) = asking(&["10.0.0.1"]).await;
+        let all = Requests::get(&client).await.unwrap();
+        let mut out = Vec::new();
+        let r = sign(
+            &client,
+            &all,
+            true,
+            || panic!("asked"),
+            &mut out,
+            &mut |_| panic!("asked"),
+        )
+        .await;
+        assert!(r.unwrap_err().to_string().contains("refused"));
+        let text = String::from_utf8(out).unwrap();
+        assert!(
+            text.contains("10.0.0.1 is an address of node node1"),
+            "{text}"
+        );
+        assert!(seen.lock().unwrap().iter().all(|s| s.method() == "GET"));
     }
 
     #[test]

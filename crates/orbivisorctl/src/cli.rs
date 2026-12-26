@@ -537,8 +537,11 @@ enum ClusterCmd {
     },
     /// 클러스터 이름, CA 지문, 멤버
     Status,
-    /// 클러스터 CA 인증서(PEM). 앞단 프록시가 노드 인증서를 확인할 때 쓴다.
-    Ca,
+    /// 클러스터 CA 인증서(PEM). 앞단 프록시가 노드 인증서를 확인할 때 쓴다. 하위 명령은 CA 키를 잠근 클러스터의 것이다(계획 171).
+    Ca {
+        #[command(subcommand)]
+        cmd: Option<crate::ca::CaCmd>,
+    },
     /// 앞단(로드 밸런서)이 부를 API 노드(`api` 역할)의 이름·주소·zone. `-o haproxy`면 HAProxy `server` 줄
     ApiEndpoints,
     /// 새 노드를 더할 조인 URL을 만든다. 한 번만 쓸 수 있다. CA 키를 잠근 클러스터에서는 새 노드의 `--name`·`--address`와 복구
@@ -11018,7 +11021,10 @@ async fn cluster(
                 writeln!(out, "{line}")?;
             }
         }
-        ClusterCmd::Ca => {
+        ClusterCmd::Ca { cmd: Some(cmd) } => {
+            crate::ca::run(client, cmd, json_out, out, &mut crate::ask::confirm_stdin).await?
+        }
+        ClusterCmd::Ca { cmd: None } => {
             let pem = client.get("/cluster/ca").await?;
             let pem = pem
                 .as_str()
@@ -20276,9 +20282,14 @@ datastore1  db/db.vmx        error: memsize is missing  -          -    -       
             fake_api(|_| json!("-----BEGIN CERTIFICATE-----\nAAA\n-----END CERTIFICATE-----\n"))
                 .await;
         let mut out = Vec::new();
-        cluster(&client, ClusterCmd::Ca, Output::Table, &mut out)
-            .await
-            .unwrap();
+        cluster(
+            &client,
+            ClusterCmd::Ca { cmd: None },
+            Output::Table,
+            &mut out,
+        )
+        .await
+        .unwrap();
         assert_eq!(
             String::from_utf8(out).unwrap(),
             "-----BEGIN CERTIFICATE-----\nAAA\n-----END CERTIFICATE-----\n"
@@ -20292,7 +20303,7 @@ datastore1  db/db.vmx        error: memsize is missing  -          -    -       
                 .unwrap()
                 .cmd,
             Cmd::Cluster {
-                cmd: ClusterCmd::Ca
+                cmd: ClusterCmd::Ca { cmd: None }
             }
         ));
     }
