@@ -27,7 +27,9 @@ use super::client::{
     ToolChoice, ToolDef,
 };
 use super::mcp_client;
-use super::prompt::{EXTERNAL_PROMPT, GROUNDING_NUDGE, LIMIT_NOTE, SYSTEM_PROMPT, user_text};
+use super::prompt::{
+    EXTERNAL_PROMPT, GROUNDING_NUDGE, LIMIT_NOTE, SYSTEM_PROMPT, is_greeting, user_text,
+};
 use super::redact::{StreamRestorer, mask_secrets, truncate_chars};
 use super::service::{AiService, Conversation, ConversationProposals, is_admin};
 use super::store;
@@ -1057,7 +1059,9 @@ pub async fn run(
                         message: format!("{removed} citation(s) pointed at evidence that does not exist and were removed"),
                     });
                 }
-                if kept == 0 && !turn.proposed {
+                // 인사에 도구 없이 답했으면 인용할 사실이 없다.
+                let greeting = turn.report.tools == 0 && is_greeting(&input.question);
+                if kept == 0 && !turn.proposed && !greeting {
                     turn.emit(AiEvent::Notice {
                         code: "no_evidence".into(),
                         message: "this answer cites no evidence".into(),

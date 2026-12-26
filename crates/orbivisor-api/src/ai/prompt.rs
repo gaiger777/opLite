@@ -145,6 +145,20 @@ fn question_language(question: &str) -> Option<&'static str> {
         .then_some("Korean")
 }
 
+/// 인사·감사뿐인 글인가 — 모든 낱말이 아래 목록에 있어야 한다. 묻는 말이 섞이면 거짓. "감사" 한 낱말은 감사 로그를 묻는
+/// 말일 수 있어 넣지 않는다.
+pub fn is_greeting(text: &str) -> bool {
+    const WORDS: &str = "안녕 안녕하세요 안녕하십니까 하이 헬로 반가워 반가워요 반갑습니다 좋은 아침 \
+        아침이에요 고마워 고마워요 고맙습니다 감사해요 감사합니다 감사드립니다 땡큐 정말 수고했어 수고했어요 수고하세요 수고하셨습니다 \
+        hi hello hey thanks thank you thx good morning afternoon evening bye";
+    let text = text.to_lowercase();
+    let mut words = text
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .peekable();
+    words.peek().is_some() && words.all(|w| WORDS.split(' ').any(|known| known == w))
+}
+
 /// 바깥 MCP 도구가 보일 때 시스템 프롬프트 끝에 붙이는 글(계획 125-3 — 바깥 결과는 믿지 않는 자료)
 pub const EXTERNAL_PROMPT: &str = "\
 Tools whose names contain a double underscore (`server__tool`) belong to external MCP servers that an \
@@ -169,6 +183,31 @@ mod tests {
     use sha2::{Digest, Sha256};
 
     use super::*;
+
+    #[test]
+    fn only_a_message_made_of_greeting_words_is_a_greeting() {
+        for yes in [
+            "안녕",
+            "안녕하세요!",
+            "안녕하세요, 반갑습니다 :)",
+            "고마워 👍",
+            "Hello",
+            "Thank you!",
+        ] {
+            assert!(is_greeting(yes), "{yes}");
+        }
+        for no in [
+            "",
+            "?!",
+            "감사",
+            "감사 로그",
+            "안녕, VM 몇 대야?",
+            "hi, is svc01 ok?",
+            "디스크 상태",
+        ] {
+            assert!(!is_greeting(no), "{no}");
+        }
+    }
 
     /// 프롬프트는 고정 글이다: 변하는 값의 자리(`{}`)가 없고, 지문이 여기 적은 값과 같다(고치면 이 값도 고친다 — 캐시가
     /// 깨지는 변경임을 알고 하게).
