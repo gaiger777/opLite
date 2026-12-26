@@ -1,7 +1,11 @@
-//! 데몬 없이 컨테이너의 지킴이만 띄우는 실행 파일(`tests/container.rs`의 `ORBIVISOR_TEST_DAEMON`). 데몬의 하위 명령과 인자가 같다.
+//! 데몬 없이 컨테이너의 지킴이와 루트 만들기만 띄우는 실행 파일(`tests/container.rs`의 `ORBIVISOR_TEST_DAEMON`). 데몬의 하위 명령과 인자가 같다.
 
 #[cfg(target_os = "linux")]
 fn main() -> Result<(), orbivisor_driver::error::DriverError> {
+    if std::env::args().nth(1).as_deref() == Some("container-unpack") {
+        return orbivisor_driver::container::unpack_helper()
+            .map_err(orbivisor_driver::error::DriverError::StartFailed);
+    }
     let dir = std::env::args_os().nth(2).expect("the state directory");
     orbivisor_driver::container::monitor::run(dir.as_ref())
 }

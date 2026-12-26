@@ -35,7 +35,8 @@ rbd-it = []
 # 필요하다.
 lvm-shared-it = []
 # 실제 시스템 컨테이너를 켜는 시험(계획 175). Linux에서 root, systemd, crun, (SELinux면) container-selinux와 정책 모듈, 데몬
-# `ORBIVISOR_TEST_DAEMON`, systemd가 든 루트의 ext4 이미지 `ORBIVISOR_TEST_ROOTFS`, 브리지 `ORBIVISOR_TEST_BRIDGE`가 필요하다.
+# `ORBIVISOR_TEST_DAEMON`, systemd가 든 루트의 ext4 이미지 `ORBIVISOR_TEST_ROOTFS`, 브리지 `ORBIVISOR_TEST_BRIDGE`, 이미지 묶음
+# `ORBIVISOR_TEST_IMAGE`가 필요하다.
 container-it = []
 # 실제 도우미 이미지로 파일 복원 도우미 VM을 띄우는 시험(계획 69). qemu-it에 더해 `ORBIVISOR_RESTORE_IMAGE_DIR`(이미지 디렉터리 —
 # packaging/restore-image/build.sh)와 `ORBIVISOR_RESTORE_FIXTURES`(고정물 디스크 — crates/orbivisor-restore/tests/fixtures/make-disks.sh)가
@@ -55,6 +56,7 @@ orbivisor-restore.workspace = true
 orbivisor-store.workspace = true
 orbivisor-types.workspace = true
 rustix.workspace = true
+tar.workspace = true
 # OVN NB·SB OVSDB JSON-RPC의 클러스터 CA mTLS(계획 65)
 rustls.workspace = true
 rustls-pki-types.workspace = true

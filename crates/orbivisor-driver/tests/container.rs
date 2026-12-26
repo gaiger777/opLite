@@ -366,3 +366,109 @@ async fn the_driver_takes_over_and_changes_a_running_container() {
     hv.stop(id, StopMode::Force).await.unwrap();
     assert!(hv.list().unwrap().is_empty());
 }
+
+/// 배포판의 묶음으로 만든 루트가 켜진다. 볼륨에 들어가지 않는 묶음은 까닭을 알리고, 그 볼륨은 켜지지 않는다.
+#[tokio::test]
+async fn an_image_becomes_a_container() {
+    use orbivisor_driver::container::{RootfsNic, RootfsRequest, build_rootfs};
+
+    let dir = tempfile::Builder::new().tempdir_in("/var/tmp").unwrap();
+    let exe = PathBuf::from(env("ORBIVISOR_TEST_DAEMON"));
+    let volume = |name: &str, mib: u64| {
+        let path = dir.path().join(name);
+        std::fs::File::create(&path)
+            .unwrap()
+            .set_len(mib << 20)
+            .unwrap();
+        path
+    };
+    let request = |volume: &Path, archive: &str| RootfsRequest {
+        archive: archive.into(),
+        volume: volume.into(),
+        mount: format!("/run/opl-it-{}", Uuid::now_v7()).into(),
+        hostname: "from-image".into(),
+        ssh_keys: vec!["ssh-ed25519 AAAA it".into()],
+        password_hash: None,
+        nics: vec![RootfsNic {
+            addresses: vec!["10.9.0.7/24".into()],
+            ..Default::default()
+        }],
+    };
+    let label = |volume: &Path| {
+        let out = Command::new("e2label").arg(volume).output().unwrap();
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    let archive = env("ORBIVISOR_TEST_IMAGE");
+    let small = volume("small.raw", 300);
+    let e = build_rootfs(&exe, Uuid::now_v7(), &request(&small, &archive))
+        .await
+        .unwrap_err();
+    assert!(e.to_string().contains("does not fit"), "{e}");
+    assert_eq!(label(&small), "");
+
+    // 도중에 죽으면 다 만든 것으로 보지 않는다.
+    let killed = volume("killed.raw", 4096);
+    let id = Uuid::now_v7();
+    let kill = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(4));
+        let unit = format!("opl-rootfs-{id}.service");
+        Command::new("systemctl")
+            .args(["kill", "--signal=KILL", &unit])
+            .status()
+    });
+    let e = build_rootfs(&exe, id, &request(&killed, &archive))
+        .await
+        .unwrap_err();
+    kill.join().unwrap().unwrap();
+    assert!(e.to_string().contains("ended early"), "{e}");
+    assert_eq!(label(&killed), "");
+
+    let root = volume("root.raw", 4096);
+    let start = Instant::now();
+    build_rootfs(&exe, Uuid::now_v7(), &request(&root, &archive))
+        .await
+        .unwrap();
+    eprintln!("build: {:.1?}", start.elapsed());
+    assert_eq!(label(&root), "opl-rootfs");
+    assert!(!std::fs::read_dir("/run").unwrap().any(|e| {
+        let name = e.unwrap().file_name();
+        name.to_string_lossy().starts_with("opl-it-")
+    }));
+
+    let ct = Container::new();
+    let path = ct.dir.path().join("container.json");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let text = text.replace(&env("ORBIVISOR_TEST_ROOTFS"), root.to_str().unwrap());
+    std::fs::write(&path, text).unwrap();
+    ct.start().await;
+    ct.booted();
+    assert_eq!(ct.exec(&["hostname"]), "from-image");
+    assert!(ct.exec(&["ip", "-o", "addr"]).contains("10.9.0.7/24"));
+    assert!(
+        ct.exec(&["ls", "/etc/ssh"])
+            .contains("ssh_host_ed25519_key")
+    );
+    assert!(
+        ct.exec(&["stat", "-c", "%U %a", "/usr/bin/sudo"])
+            .starts_with("root 4755")
+    );
+    let ping = ct.exec(&["getcap", "/usr/bin/ping"]);
+    assert!(ping.contains("cap_net_raw"), "{ping}");
+    let ssh = std::net::TcpStream::connect_timeout(
+        &"10.9.0.7:22".parse().unwrap(),
+        Duration::from_secs(5),
+    );
+    let mut banner = [0; 4];
+    ssh.unwrap().read_exact(&mut banner).unwrap();
+    assert_eq!(&banner, b"SSH-");
+    let start = Instant::now();
+    assert!(
+        Command::new("systemctl")
+            .args(["stop", &unit_name(ct.id)])
+            .status()
+            .unwrap()
+            .success()
+    );
+    eprintln!("stop: {:.1?}", start.elapsed());
+    assert_eq!(ct.ended(), Ended::Halt);
+}

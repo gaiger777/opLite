@@ -3,9 +3,12 @@
 
 use std::path::Path;
 
-use super::config::{Launch, file_label};
+#[cfg(target_os = "linux")]
+use super::config::Launch;
+use super::config::file_label;
 use super::ids::UID_COUNT;
 use crate::error::DriverError;
+use crate::selinux::Categories;
 
 /// 다 만든 루트에 붙이는 ext4 이름표
 pub(crate) const FINISHED_LABEL: &str = "opl-rootfs";
@@ -23,15 +26,21 @@ pub(super) fn finished(volume: &Path) -> std::io::Result<bool> {
     Ok(block[0x38..0x3a] == [0x53, 0xef] && label == Some(FINISHED_LABEL.as_bytes()))
 }
 
-/// `launch`의 루트 볼륨을 `target`에 마운트하는 `mount` 인자
-fn mount_args(launch: &Launch, is_file: bool, target: &Path) -> Vec<String> {
-    let base = launch.uid_base;
+/// 볼륨 `volume`을 UID를 `base`만큼 밀어 `target`에 마운트하는 `mount` 인자. `categories`가 있으면 모든 파일이 그 SELinux 범주를
+/// 갖는다.
+pub(super) fn mount_args(
+    volume: &Path,
+    is_file: bool,
+    base: u32,
+    categories: Option<Categories>,
+    target: &Path,
+) -> Vec<String> {
     // 안에서 만든 장치 파일은 노드의 장치를 열지 못한다. 지운 자리는 풀에 돌려준다.
     let mut options = format!("nodev,discard,X-mount.idmap=b:0:{base}:{UID_COUNT}");
     if is_file {
         options.push_str(",loop");
     }
-    if let Some(c) = launch.categories {
+    if let Some(c) = categories {
         options.push_str(&format!(",context=\"{}\"", file_label(c)));
     }
     vec![
@@ -39,7 +48,7 @@ fn mount_args(launch: &Launch, is_file: bool, target: &Path) -> Vec<String> {
         "ext4".into(),
         "-o".into(),
         options,
-        launch.root.display().to_string(),
+        volume.display().to_string(),
         target.display().to_string(),
     ]
 }
@@ -76,7 +85,17 @@ pub(super) async fn grow(source: &str, monitor: Option<u32>) -> Result<(), Drive
 pub(super) async fn mount(launch: &Launch, target: &Path) -> Result<(), DriverError> {
     std::fs::create_dir_all(target)?;
     let is_file = std::fs::metadata(&launch.root)?.is_file();
-    crate::net::run("mount", &mount_args(launch, is_file, target)).await?;
+    crate::net::run(
+        "mount",
+        &mount_args(
+            &launch.root,
+            is_file,
+            launch.uid_base,
+            launch.categories,
+            target,
+        ),
+    )
+    .await?;
     // 꺼져 있는 동안 볼륨을 늘렸을 수 있다. 못 늘려도 켜는 데는 문제없다.
     let mounts = std::fs::read_to_string("/proc/self/mountinfo")?;
     if let Some((_, source)) = mounted(&mounts, target)
@@ -90,35 +109,18 @@ pub(super) async fn mount(launch: &Launch, target: &Path) -> Result<(), DriverEr
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::selinux::Categories;
 
     #[test]
     fn the_root_is_mounted_with_shifted_ids_and_its_own_label() {
-        let spec = serde_json::json!({
-            "id": "0192d2a0-0000-7000-8000-000000000001", "name": "c", "cpu": { "cores": 1 },
-            "memory_mib": 256, "firmware": "uefi", "machine": "virt", "disks": [], "nics": [],
-        });
-        let mut launch = Launch {
-            spec: serde_json::from_value(spec).unwrap(),
-            vcpus: 1,
-            memory_mib: 256,
-            log: "/state/serial.log".into(),
-            uid_base: 1_000_000,
-            categories: Some(Categories(1, 2)),
-            cpus: None,
-            root: "/pool/root.raw".into(),
-            cluster_tag: None,
-            crun: "crun".into(),
-            lxcfs: None,
-        };
-        let args = mount_args(&launch, true, "/run/ct".as_ref());
+        let label = Some(Categories(1, 2));
+        let root = Path::new("/pool/root.raw");
+        let args = mount_args(root, true, 1_000_000, label, "/run/ct".as_ref());
         assert_eq!(
             args[3],
             "nodev,discard,X-mount.idmap=b:0:1000000:65536,loop,context=\"system_u:object_r:container_file_t:s0:c1,c2\""
         );
         assert_eq!(args[4..], ["/pool/root.raw", "/run/ct"]);
-        launch.categories = None;
-        let args = mount_args(&launch, false, "/run/ct".as_ref());
+        let args = mount_args(root, false, 1_000_000, None, "/run/ct".as_ref());
         assert_eq!(args[3], "nodev,discard,X-mount.idmap=b:0:1000000:65536");
     }
 }

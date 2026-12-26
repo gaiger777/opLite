@@ -91,6 +91,8 @@ lz4_flex = { version = "0.14.2", default-features = false, features = ["safe-enc
 # 파일 단위 복원의 zip(deflate)·tar.gz(계획 69). 기본 백엔드 miniz_oxide·crc32fast — 순수 Rust(도우미 에이전트를
 # musl로 C 없이 빌드한다).
 flate2 = "1.1.11"
+# 컨테이너 루트 묶음 풀기(계획 175)
+tar = "0.4"
 # S3 백엔드의 시스템 루트 인증서(계획 68). lettre가 이미 끌어온다.
 rustls-native-certs = "0.8.5"
 # TOTP 비밀의 base32(계획 62). 이미 트리에 있다.

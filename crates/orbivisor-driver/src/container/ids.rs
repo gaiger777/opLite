@@ -46,16 +46,27 @@ impl UidRanges {
         }
     }
 
+    /// 컨테이너를 켤 때와 반대쪽 끝에서 고른 자리. 이미지를 푸는 동안만 쓴다(디스크에는 0부터 적힌다).
+    pub fn for_unpacking(&self) -> Option<u32> {
+        let steps = (LAST - FIRST - 1) / UID_COUNT;
+        (0..=steps)
+            .rev()
+            .map(|n| FIRST + n * UID_COUNT)
+            .find(|&base| self.is_free(base))
+    }
+
+    fn is_free(&self, base: u32) -> bool {
+        let (start, end) = (u64::from(base), u64::from(base) + u64::from(UID_COUNT));
+        self.taken
+            .iter()
+            .all(|&(from, to)| to <= start || end <= from)
+    }
+
     /// 노드가 쓰는 구간과 `used`(다른 컨테이너의 첫 UID)를 피한 첫 자리
     pub fn allocate(&self, used: &BTreeSet<u32>) -> Option<u32> {
-        (FIRST..LAST).step_by(UID_COUNT as usize).find(|&base| {
-            let (start, end) = (u64::from(base), u64::from(base) + u64::from(UID_COUNT));
-            let free = |from: u64, to: u64| to <= start || end <= from;
-            self.taken.iter().all(|&(from, to)| free(from, to))
-                && used
-                    .iter()
-                    .all(|&u| free(u64::from(u), u64::from(u) + u64::from(UID_COUNT)))
-        })
+        (FIRST..LAST)
+            .step_by(UID_COUNT as usize)
+            .find(|&base| self.is_free(base) && used.iter().all(|&u| base.abs_diff(u) >= UID_COUNT))
     }
 }
 
@@ -100,5 +111,14 @@ mod tests {
     fn a_full_node_gives_nothing() {
         let ranges = UidRanges::parse("all:0:4294967295\n", "");
         assert_eq!(ranges.allocate(&BTreeSet::new()), None);
+    }
+
+    #[test]
+    fn unpacking_uses_the_far_end() {
+        let ranges = UidRanges::parse("top:1878900000:200000\n", "");
+        let base = ranges.for_unpacking().unwrap();
+        assert!(base > 1_800_000_000 && u64::from(base) + u64::from(UID_COUNT) <= 1_878_900_000);
+        let full = UidRanges::parse("all:0:4294967295\n", "");
+        assert_eq!(full.for_unpacking(), None);
     }
 }
