@@ -540,3 +540,5 @@
 1 7538efc1899bddb64cb0e20fe057902eed97bd3f32e594a37f77bd93b7946987
 # 계획 173: NodeStatus의 ovn_pins와 OvnTlsState의 trusts·cert·expires_at(모든 노드가 기능 ovn-pins를 알 때만 씀) → 같은 번호
 1 ef7508d2286e0cd45452baa333a8b560fb81191d8026be14f1e28e8d806d943f
+# 계획 175: VmSpec의 container, NodeStatus의 containers, 볼륨 내용 rootfs, 권한 vm.container(모든 노드가 기능 containers를 알 때만 씀) → 같은 번호
+1 8888df1507297c4196414ed0d653f63f58f424fa30edce23d56765a66a8c91e5

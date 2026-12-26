@@ -144,6 +144,9 @@ privileges! {
     NodePower = "node.power",
     /// 감사 로그 읽기·확인(계획 151, 루트만 — 폴더로 물려받지 않는다). admin과 `auditor`에 있고 operator·viewer에는 없다.
     AuditRead = "audit.read",
+    /// 시스템 컨테이너 만들기(계획 175 — VM 폴더에 걸림, 폴더 상속). 컨테이너는 노드의 커널을 함께 쓰므로 operator에 넣지
+    /// 않는다. 켜고 끄기는 `vm.power`다.
+    VmContainer = "vm.container",
 }
 
 impl Privilege {
@@ -721,7 +724,7 @@ mod tests {
 
     #[test]
     fn privilege_names_round_trip() {
-        assert_eq!(Privilege::ALL.len(), 38);
+        assert_eq!(Privilege::ALL.len(), 39);
         // 계획 69·72·78: 새 권한은 목록 끝(비트 순서 유지)
         assert_eq!(Privilege::ALL[26], Privilege::BackupFileRestore);
         assert_eq!(Privilege::BackupFileRestore.as_str(), "backup.file_restore");
@@ -891,7 +894,7 @@ mod tests {
             builtin_privileges(Role::Viewer) | Privilege::AuditRead.into()
         );
         assert_eq!(Privilege::AuditRead.as_str(), "audit.read");
-        assert_eq!(Privilege::ALL.last(), Some(&Privilege::AuditRead));
+        assert_eq!(Privilege::ALL[37], Privilege::AuditRead);
     }
 
     #[test]

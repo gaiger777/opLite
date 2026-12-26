@@ -488,6 +488,7 @@ async fn resolve(
             .spec
             .confidential
             .map(|t| orbivisor_types::cvm::RuntimeCvm::new(t, vm.id)),
+        container: vm.spec.container,
     };
     set_boot_order(&mut spec);
     if let Some(hw) = hardware {

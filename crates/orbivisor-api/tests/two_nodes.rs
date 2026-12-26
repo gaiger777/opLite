@@ -611,6 +611,7 @@ fn node_resource(node: &Node, node_ha: Option<NodeHa>) -> Resource<NodeSpec, Nod
         exec_watch: None,
         ca: None,
         confidential: None,
+        containers: None,
         dhcp: None,
         sdn: None,
         qos: false,

@@ -103,8 +103,10 @@ export const PRIVILEGES = [
   "node_group.assign",
   "node.maintain",
   "node.power",
-  // 감사 로그 읽기·확인(계획 151, 루트만). 내장 admin과 auditor에 있다. 서버 차례대로 마지막이다.
+  // 감사 로그 읽기·확인(계획 151, 루트만). 내장 admin과 auditor에 있다.
   "audit.read",
+  // 시스템 컨테이너 만들기(계획 175, VM 폴더). 노드의 커널을 함께 쓰므로 내장 admin에만 있다.
+  "vm.container",
 ] as const;
 export type Privilege = (typeof PRIVILEGES)[number];
 

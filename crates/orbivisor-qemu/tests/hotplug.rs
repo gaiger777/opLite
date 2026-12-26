@@ -98,6 +98,7 @@ fn spec(host: &HostProfile, id: Uuid, disk: PathBuf, layout: HotplugLayout) -> V
         free_page_reporting: false,
         hardened: false,
         confidential: None,
+        container: None,
     }
 }
 

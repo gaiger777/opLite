@@ -421,6 +421,7 @@ impl TemplateDraft {
             gpus: vec![],
             hardened: false,
             confidential: None,
+            container: None,
         };
         spec.validate()?;
         Ok(spec)

@@ -2398,6 +2398,7 @@ mod tests {
             exec_watch: None,
             ca: None,
             confidential: None,
+            containers: None,
             dhcp: None,
             sdn: None,
             qos: false,
@@ -2531,6 +2532,7 @@ mod tests {
             gpus: vec![],
             hardened: false,
             confidential: None,
+            container: None,
         }
     }
 

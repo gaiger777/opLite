@@ -2665,6 +2665,7 @@ mod tests {
                 gpus: vec![],
                 hardened: false,
                 confidential: None,
+                container: None,
             },
         )
     }

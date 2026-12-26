@@ -216,6 +216,7 @@ impl Env {
             exec_watch: None,
             ca: None,
             confidential: None,
+            containers: None,
             dhcp: None,
             sdn: None,
             qos: false,

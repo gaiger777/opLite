@@ -406,6 +406,7 @@ async fn record_node(
             ca,
             // 드라이버가 살핀 기밀 컴퓨팅 능력(계획 106 §3). x86_64 KVM 노드가 아니면(위트니스 포함) 없다.
             confidential: host.confidential.clone(),
+            containers: None,
             dhcp,
             audit,
             backup_stores: stores,

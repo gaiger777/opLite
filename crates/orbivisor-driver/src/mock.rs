@@ -3927,6 +3927,7 @@ mod tests {
             free_page_reporting: false,
             hardened: false,
             confidential: None,
+            container: None,
         }
     }
 

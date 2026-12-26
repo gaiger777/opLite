@@ -579,6 +579,7 @@ mod tests {
                 gpus: vec![],
                 hardened: false,
                 confidential: None,
+                container: None,
             };
             let mut v: Vm = Resource::new("v", spec);
             v.status.phase = phase;

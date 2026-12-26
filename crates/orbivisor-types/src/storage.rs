@@ -1012,6 +1012,8 @@ pub enum VolumeContent {
     Disk,
     /// 설치 매체(ISO 9660·UDF 이미지, raw). dir·NFS 풀에만 두고 VM의 CD-ROM 드라이브에 읽기 전용으로 넣는다.
     Iso,
+    /// 시스템 컨테이너의 루트(ext4, raw — 계획 175). 노드 커널이 마운트하므로 Orbivisor만 만든다: 올리거나 VM에 붙일 수 없다.
+    Rootfs,
 }
 
 impl VolumeContent {

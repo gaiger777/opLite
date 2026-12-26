@@ -285,6 +285,10 @@ pub struct NodeStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub confidential: Option<crate::cvm::NodeConfidential>,
+    /// 시스템 컨테이너를 켤 수 있는지(계획 175). 없으면(macOS·위트니스·옛 노드) 켜지 못한다. 옛 노드는 무시한다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub containers: Option<crate::container::NodeContainers>,
     /// 내장 DHCP(계획 107 §5.3): 답하는 tap 수와 소켓을 열지 못한 tap의 까닭. Linux 노드의 DHCP 에이전트가 바뀔 때만
     /// 쓴다. 없으면(macOS·위트니스·옛 노드·아직 돌지 않음) 쓰지 않는다. 옛 노드는 무시한다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1470,6 +1474,9 @@ pub const OVN_PINS: &str = "ovn-pins";
 /// 한 번에 여러 대 복제(계획 162): `vm-clone` Task의 `more`. 옛 노드는 그 칸이 든 Task를 풀지 못하므로 모든 노드가 알릴 때만
 /// 받는다(409 `cluster_upgrading`).
 pub const CLONE_MANY: &str = "clone-many";
+/// 시스템 컨테이너(계획 175): `VmSpec.container`, 볼륨 내용 `rootfs`, 카탈로그 항목의 종류, 권한 `vm.container`. 옛 노드는 이것들을
+/// 풀지 못하거나 버리므로 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
+pub const CONTAINERS: &str = "containers";
 
 /// S3 저장소의 시점 되돌리기(계획 78 §4.2): Task `backup-store-recover`, 저장소 `protection`·`last_recover`. 옛 노드는
 /// 그 Task를 풀지 못하고 새 칸을 버리므로 모든 노드가 알릴 때만 Task를 만들고 칸을 쓴다(계획 78-3에서 알린다).

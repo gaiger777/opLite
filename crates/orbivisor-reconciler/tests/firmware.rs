@@ -193,6 +193,7 @@ async fn received_vm_is_not_fetched() {
         free_page_reporting: false,
         hardened: false,
         confidential: None,
+        container: None,
     };
     env.hv
         .start_incoming(&spec, Uuid::now_v7(), "127.0.0.1", 60000..=60099, &[], None)

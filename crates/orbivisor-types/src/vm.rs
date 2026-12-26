@@ -158,6 +158,11 @@ pub struct VmSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub confidential: Option<crate::cvm::CvmTech>,
+    /// 시스템 컨테이너(계획 175): 있으면 QEMU 대신 `crun`으로 돌린다. 만든 뒤에는 더하거나 뺄 수 없다. 함께 쓸 수 없는 칸은
+    /// [`VmSpec::container_conflicts`]. 없으면 쓰지 않아 옛 노드도 VM을 푼다(넣기는 기능 `containers` 뒤).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub container: Option<crate::container::ContainerSpec>,
 }
 
 /// VM의 게스트 OS(장치를 고르는 데 쓴다 — [`VmSpec::guest_os`])

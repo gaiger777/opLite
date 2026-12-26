@@ -107,6 +107,10 @@ pub struct VmRuntimeSpec {
     /// `sev-snp-guest`/`tdx-guest`)로 켠다. 없으면 쓰지 않아 옛 정의·명령줄과 바이트까지 같다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub confidential: Option<crate::cvm::RuntimeCvm>,
+    /// 시스템 컨테이너(계획 175). 없으면 VM이고 쓰지 않아 옛 정의와 바이트까지 같다. UID 범위는 여기 두지 않는다:
+    /// 켜는 노드의 드라이버가 고른다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub container: Option<crate::container::ContainerSpec>,
 }
 
 /// QEMU에 붙일 GPU 하나(`vfio-pci`, 계획 94-4)

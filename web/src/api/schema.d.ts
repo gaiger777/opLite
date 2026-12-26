@@ -14111,6 +14111,11 @@ export interface components {
          * @enum {string}
          */
         ConsoleState: "on" | "off";
+        /** @description 컨테이너 설정. 만든 뒤에는 더하거나 뺄 수 없다. */
+        ContainerSpec: {
+            /** @description 컨테이너 안에서 컨테이너를 돌린다(`/proc` 가리기를 푼다). 기본 거짓이면 쓰지 않는다. */
+            nesting?: boolean;
+        };
         ContentsResponse: {
             /** @description 바로 아래 하위 폴더(볼 수 있는 것, 이름순). 첫 페이지(`after` 없음)에만 있다. */
             folders: components["schemas"]["Resource_FolderSpec_FolderStatus"][];
@@ -15012,6 +15017,11 @@ export interface components {
                  *     않는다. 없으면 쓰지 않아 옛 노드도 VM을 푼다(넣기는 기능 `confidential-vm` 뒤).
                  */
                 confidential?: components["schemas"]["CvmTech"];
+                /**
+                 * @description 시스템 컨테이너(계획 175): 있으면 QEMU 대신 `crun`으로 돌린다. 만든 뒤에는 더하거나 뺄 수 없다. 함께 쓸 수 없는 칸은
+                 *     [`VmSpec::container_conflicts`]. 없으면 쓰지 않아 옛 노드도 VM을 푼다(넣기는 기능 `containers` 뒤).
+                 */
+                container?: components["schemas"]["ContainerSpec"];
                 cpu: components["schemas"]["CpuSpec"];
                 disks?: components["schemas"]["DiskSpec"][];
                 /**
@@ -22652,6 +22662,8 @@ export interface components {
                      *     바뀌었다고 볼 때만 쓴다. 없으면(aarch64·macOS·위트니스·옛 노드) 기밀 VM을 켜지 못한다. 옛 노드는 무시한다.
                      */
                     confidential?: components["schemas"]["NodeConfidential"];
+                    /** @description 시스템 컨테이너를 켤 수 있는지(계획 175). 없으면(macOS·위트니스·옛 노드) 켜지 못한다. 옛 노드는 무시한다. */
+                    containers?: components["schemas"]["NodeContainers"];
                     /**
                      * @description 이 노드의 QEMU CPU 카탈로그(계획 63: 해시와 QEMU·가속기·호스트 CPU). 노드가 시작할 때와 QEMU가 바뀔 때 쓴다.
                      *     없으면(옛 노드·위트니스) `host`·`max`만 켤 수 있다. 옛 노드는 이 필드를 무시한다.
@@ -23486,6 +23498,11 @@ export interface components {
                      *     않는다. 없으면 쓰지 않아 옛 노드도 VM을 푼다(넣기는 기능 `confidential-vm` 뒤).
                      */
                     confidential?: components["schemas"]["CvmTech"];
+                    /**
+                     * @description 시스템 컨테이너(계획 175): 있으면 QEMU 대신 `crun`으로 돌린다. 만든 뒤에는 더하거나 뺄 수 없다. 함께 쓸 수 없는 칸은
+                     *     [`VmSpec::container_conflicts`]. 없으면 쓰지 않아 옛 노드도 VM을 푼다(넣기는 기능 `containers` 뒤).
+                     */
+                    container?: components["schemas"]["ContainerSpec"];
                     cpu: components["schemas"]["CpuSpec"];
                     disks?: components["schemas"]["DiskSpec"][];
                     /**
@@ -25731,6 +25748,14 @@ export interface components {
             sev_snp: components["schemas"]["CvmSupport"];
             tdx: components["schemas"]["CvmSupport"];
         };
+        /** @description 노드가 컨테이너를 켤 수 있는지(`NodeStatus.containers`) */
+        NodeContainers: {
+            /** @description `lxcfs`가 있어 컨테이너 안의 `free`가 제한값을 보인다. 없으면 노드 전체를 보인다. */
+            lxcfs?: boolean;
+            ready: boolean;
+            /** @description 켤 수 없는 까닭 */
+            reason?: string;
+        };
         NodeCounts: {
             /** Format: int64 */
             total: number;
@@ -26810,6 +26835,8 @@ export interface components {
              *     바뀌었다고 볼 때만 쓴다. 없으면(aarch64·macOS·위트니스·옛 노드) 기밀 VM을 켜지 못한다. 옛 노드는 무시한다.
              */
             confidential?: components["schemas"]["NodeConfidential"];
+            /** @description 시스템 컨테이너를 켤 수 있는지(계획 175). 없으면(macOS·위트니스·옛 노드) 켜지 못한다. 옛 노드는 무시한다. */
+            containers?: components["schemas"]["NodeContainers"];
             /**
              * @description 이 노드의 QEMU CPU 카탈로그(계획 63: 해시와 QEMU·가속기·호스트 CPU). 노드가 시작할 때와 QEMU가 바뀔 때 쓴다.
              *     없으면(옛 노드·위트니스) `host`·`max`만 켤 수 있다. 옛 노드는 이 필드를 무시한다.
@@ -31575,6 +31602,8 @@ export interface components {
                  *     바뀌었다고 볼 때만 쓴다. 없으면(aarch64·macOS·위트니스·옛 노드) 기밀 VM을 켜지 못한다. 옛 노드는 무시한다.
                  */
                 confidential?: components["schemas"]["NodeConfidential"];
+                /** @description 시스템 컨테이너를 켤 수 있는지(계획 175). 없으면(macOS·위트니스·옛 노드) 켜지 못한다. 옛 노드는 무시한다. */
+                containers?: components["schemas"]["NodeContainers"];
                 /**
                  * @description 이 노드의 QEMU CPU 카탈로그(계획 63: 해시와 QEMU·가속기·호스트 CPU). 노드가 시작할 때와 QEMU가 바뀔 때 쓴다.
                  *     없으면(옛 노드·위트니스) `host`·`max`만 켤 수 있다. 옛 노드는 이 필드를 무시한다.
@@ -32556,6 +32585,11 @@ export interface components {
                  *     않는다. 없으면 쓰지 않아 옛 노드도 VM을 푼다(넣기는 기능 `confidential-vm` 뒤).
                  */
                 confidential?: components["schemas"]["CvmTech"];
+                /**
+                 * @description 시스템 컨테이너(계획 175): 있으면 QEMU 대신 `crun`으로 돌린다. 만든 뒤에는 더하거나 뺄 수 없다. 함께 쓸 수 없는 칸은
+                 *     [`VmSpec::container_conflicts`]. 없으면 쓰지 않아 옛 노드도 VM을 푼다(넣기는 기능 `containers` 뒤).
+                 */
+                container?: components["schemas"]["ContainerSpec"];
                 cpu: components["schemas"]["CpuSpec"];
                 disks?: components["schemas"]["DiskSpec"][];
                 /**
@@ -37643,6 +37677,11 @@ export interface components {
                  *     않는다. 없으면 쓰지 않아 옛 노드도 VM을 푼다(넣기는 기능 `confidential-vm` 뒤).
                  */
                 confidential?: components["schemas"]["CvmTech"];
+                /**
+                 * @description 시스템 컨테이너(계획 175): 있으면 QEMU 대신 `crun`으로 돌린다. 만든 뒤에는 더하거나 뺄 수 없다. 함께 쓸 수 없는 칸은
+                 *     [`VmSpec::container_conflicts`]. 없으면 쓰지 않아 옛 노드도 VM을 푼다(넣기는 기능 `containers` 뒤).
+                 */
+                container?: components["schemas"]["ContainerSpec"];
                 cpu: components["schemas"]["CpuSpec"];
                 disks?: components["schemas"]["DiskSpec"][];
                 /**
@@ -39085,6 +39124,11 @@ export interface components {
              *     않는다. 없으면 쓰지 않아 옛 노드도 VM을 푼다(넣기는 기능 `confidential-vm` 뒤).
              */
             confidential?: components["schemas"]["CvmTech"];
+            /**
+             * @description 시스템 컨테이너(계획 175): 있으면 QEMU 대신 `crun`으로 돌린다. 만든 뒤에는 더하거나 뺄 수 없다. 함께 쓸 수 없는 칸은
+             *     [`VmSpec::container_conflicts`]. 없으면 쓰지 않아 옛 노드도 VM을 푼다(넣기는 기능 `containers` 뒤).
+             */
+            container?: components["schemas"]["ContainerSpec"];
             cpu: components["schemas"]["CpuSpec"];
             disks?: components["schemas"]["DiskSpec"][];
             /**
@@ -39794,7 +39838,7 @@ export interface components {
          * @description 볼륨의 내용 종류
          * @enum {string}
          */
-        VolumeContent: "disk" | "iso";
+        VolumeContent: "disk" | "iso" | "rootfs";
         /** @description `POST /volumes/download`: URL에서 이미지를 받아 볼륨을 만든다(계획 57). */
         VolumeDownloadRequest: {
             /**
@@ -60650,7 +60694,7 @@ export interface operations {
                 format?: "qcow2" | "raw";
                 source_format: "vmdk" | "qcow2" | "raw";
                 /** @description 내용 종류(기본 disk). iso는 dir·nfs 풀에 raw로 둔다. */
-                content?: "disk" | "iso";
+                content?: "disk" | "iso" | "rootfs";
                 /** @description 이미지 라이브러리의 이미지로 표시한다(계획 116 — 디스크만) */
                 image?: boolean;
             };
@@ -60691,7 +60735,7 @@ export interface operations {
                 format?: "qcow2" | "raw";
                 source_format: "vmdk" | "qcow2" | "raw";
                 /** @description 내용 종류(기본 disk) */
-                content?: "disk" | "iso";
+                content?: "disk" | "iso" | "rootfs";
                 /** @description 올릴 파일 크기(바이트) */
                 size: number;
             };

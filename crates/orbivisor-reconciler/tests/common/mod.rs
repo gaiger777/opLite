@@ -163,6 +163,7 @@ pub fn vm(name: &str, node: Uuid) -> Vm {
             gpus: vec![],
             hardened: false,
             confidential: None,
+            container: None,
         },
     )
 }

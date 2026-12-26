@@ -46,6 +46,7 @@ async fn add_node(env: &Env, name: &str) -> Uuid {
         exec_watch: None,
         ca: None,
         confidential: None,
+        containers: None,
         dhcp: None,
         sdn: None,
         qos: false,
