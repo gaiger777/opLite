@@ -1298,6 +1298,7 @@ mod tests {
                 trusts_ovn_ca: false,
                 trusts_cluster_ca: true,
                 cert_from_ovn_ca: false,
+                ..Default::default()
             })
         );
 
@@ -2327,6 +2328,7 @@ mod tests {
                 trusts_ovn_ca: false,
                 trusts_cluster_ca: true,
                 cert_from_ovn_ca: false,
+                ..Default::default()
             }),
         )
         .await;
@@ -2352,6 +2354,7 @@ mod tests {
                 trusts_ovn_ca: false,
                 trusts_cluster_ca: true,
                 cert_from_ovn_ca: false,
+                ..Default::default()
             }),
         )
         .await;
@@ -2374,6 +2377,7 @@ mod tests {
                 trusts_ovn_ca: true,
                 trusts_cluster_ca: true,
                 cert_from_ovn_ca: false,
+                ..Default::default()
             }),
         )
         .await;
@@ -2397,6 +2401,7 @@ mod tests {
                 trusts_ovn_ca: true,
                 trusts_cluster_ca: true,
                 cert_from_ovn_ca: true,
+                ..Default::default()
             }),
         )
         .await;

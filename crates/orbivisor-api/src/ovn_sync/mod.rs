@@ -158,7 +158,7 @@ pub fn client_tls(
         .filter(|n| !n.spec.witness)
         .filter_map(|n| n.status.sdn)
         .filter(|s| s.ovn_version.is_some())
-        .all(|s| s.ovn_tls.is_some_and(|t| t.trusts_ovn_ca));
+        .all(|s| s.ovn_tls.as_ref().is_some_and(|t| t.trusts_ovn_ca));
     if !all_trust {
         return OvsdbTls::from_pem(&roots, &node_tls.cert_pem, &node_tls.key_pem);
     }

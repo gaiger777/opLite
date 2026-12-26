@@ -580,6 +580,7 @@ pub fn ensure_ovn_tls(
                 node,
             )
         }),
+        ..OvnTlsState::default()
     });
     let others: Vec<Option<OvnTlsState>> = cluster
         .list::<NodeSpec>()

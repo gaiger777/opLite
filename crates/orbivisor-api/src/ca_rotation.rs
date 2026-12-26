@@ -170,7 +170,7 @@ fn blockers(
             out.push(format!("node {} still trusts another CA", n.name));
         }
         // OVN을 클러스터 CA로 돌리는 노드가 있으면 CA를 바꾸는 순간 OVN이 끊긴다.
-        let ovn = n.status.sdn.as_ref().and_then(|s| s.ovn_tls);
+        let ovn = n.status.sdn.as_ref().and_then(|s| s.ovn_tls.as_ref());
         if ovn.is_some_and(|o| o.trusts_cluster_ca || !o.cert_from_ovn_ca) {
             out.push(format!("node {} still uses the cluster CA for OVN", n.name));
         }

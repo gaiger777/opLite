@@ -506,7 +506,7 @@ pub struct NodeSdn {
 
 /// 노드 OVN TLS가 무엇을 믿고 무엇을 내미는지(`NodeSdn.ovn_tls`). 클러스터 CA로 돌던 OVN을 OVN 전용 CA로 끊김 없이 옮기는
 /// 단계를 노드들이 서로 보고 정한다([`ovn_tls_plan`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(default)]
 pub struct OvnTlsState {
@@ -516,6 +516,18 @@ pub struct OvnTlsState {
     pub trusts_cluster_ca: bool,
     /// 내미는 인증서를 OVN CA가 냈다(아니면 클러스터 CA — 옮기기 전).
     pub cert_from_ovn_ca: bool,
+    /// 믿는 고정한 인증서들의 짧은 지문(계획 173 — DER SHA-256의 앞 16글자)
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub trusts: Vec<String>,
+    /// 고정한 인증서를 내밀면 그 짧은 지문
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub cert: Option<String>,
+    /// 내미는 고정한 인증서가 끝나는 때(유닉스 초)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub expires_at: Option<u64>,
 }
 
 /// 이 노드 OVN TLS가 가야 할 모양(계획 79 리뷰 2 — OVN CA로 옮기기). `ovn_ca`는 OVN CA가 있는지, `others`는 OVN이 깔린 다른
@@ -537,7 +549,7 @@ pub fn ovn_tls_plan(
         return OvnTlsState {
             trusts_ovn_ca: false,
             trusts_cluster_ca: true,
-            cert_from_ovn_ca: false,
+            ..OvnTlsState::default()
         };
     }
     let all = |f: fn(&OvnTlsState) -> bool| others.iter().all(|o| o.as_ref().is_some_and(f));
@@ -546,7 +558,124 @@ pub fn ovn_tls_plan(
         trusts_ovn_ca: true,
         trusts_cluster_ca: !(cert_from_ovn_ca && all(|o| o.cert_from_ovn_ca)),
         cert_from_ovn_ca,
+        ..OvnTlsState::default()
     }
+}
+
+/// 이 노드가 내밀 OVN 인증서([`ovn_pin_plan`])
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OvnPresent {
+    /// 지금 내미는 것 그대로(OVN CA나 클러스터 CA가 낸 것)
+    Keep,
+    /// 고정한 지금 것
+    Own,
+    /// 고정한 다음 것(갈기)
+    Next,
+}
+
+/// [`ovn_pin_plan`]이 보는 것
+pub struct PinInput<'a> {
+    /// 이 노드의 지금 파일
+    pub mine: Option<&'a OvnTlsState>,
+    /// 이 노드가 올린 지금 인증서의 짧은 지문
+    pub own: &'a str,
+    /// 갈 때의 다음 인증서
+    pub next: Option<&'a str>,
+    /// 지금 내미는 것이 있고 만료가 7일보다 멀다.
+    pub usable: bool,
+    /// 다른 OVN 노드들이 알린 상태([`ovn_peers`])
+    pub others: &'a [Option<OvnTlsState>],
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PinPlan {
+    pub present: OvnPresent,
+    /// 옛 CA(OVN CA·클러스터 CA)를 아직 믿는다.
+    pub keep_legacy: bool,
+}
+
+/// 서로 고정한 OVN 인증서로 옮기고 가는 규칙(계획 173): 새 인증서는 다른 OVN 노드가 **모두 믿는다고 알린 뒤에** 내민다. 내밀
+/// 것이 없거나 지금 것이 7일 안에 끝나면 기다리지 않는다. 옛 CA는 모두가 고정한 것을 내밀면 버리고, 한 번 버리면 다시 믿지 않는다.
+pub fn ovn_pin_plan(i: &PinInput) -> PinPlan {
+    let trusted = |cert: &str| {
+        let mut others = i.others.iter();
+        others.all(|o| {
+            o.as_ref()
+                .is_some_and(|t| t.trusts.iter().any(|c| c == cert))
+        })
+    };
+    let shown = i.mine.and_then(|m| m.cert.as_deref());
+    let present = match i.next {
+        Some(next) if shown == Some(next) || !i.usable || trusted(next) => OvnPresent::Next,
+        _ if shown == Some(i.own) || !i.usable || trusted(i.own) => OvnPresent::Own,
+        _ => OvnPresent::Keep,
+    };
+    let pinned = present != OvnPresent::Keep || shown.is_some();
+    let dropped = i
+        .mine
+        .is_some_and(|m| m.cert.is_some() && !m.trusts_ovn_ca && !m.trusts_cluster_ca);
+    let mut others = i.others.iter();
+    let all_pinned = others.all(|o| o.as_ref().is_some_and(|t| t.cert.is_some()));
+    PinPlan {
+        present,
+        keep_legacy: !(dropped || pinned && all_pinned),
+    }
+}
+
+/// 다음 인증서를 지금 것으로 올려도 되는지. 올리면 옛것을 더 알리지 않아 다른 노드가 믿지 않게 되므로, OVN 노드(`mine`)면 파일이
+/// 이미 다음 것을 내민다고 알린 뒤다. OVN이 없는 노드(`None`)는 다른 OVN 노드가 모두 믿거나 지금 것이 곧 끝날 때다.
+pub fn ovn_pin_promotes(
+    mine: Option<&Option<OvnTlsState>>,
+    next: &str,
+    usable: bool,
+    others: &[Option<OvnTlsState>],
+) -> bool {
+    let has = |t: &OvnTlsState| t.trusts.iter().any(|c| c == next);
+    match mine {
+        Some(mine) => mine
+            .as_ref()
+            .is_some_and(|m| m.cert.as_deref() == Some(next)),
+        None => !usable || others.iter().all(|o| o.as_ref().is_some_and(has)),
+    }
+}
+
+/// 이 노드의 OVN TLS 상태를 기다려야 하는지: SDN을 쓰거나 상태를 읽지 못했다. 꾸러미만 있고 chassis도 중앙도 아닌 노드는 아니다.
+fn runs_ovn(sdn: &NodeSdn) -> bool {
+    sdn.error.is_some()
+        || sdn.ovn_tls.is_some()
+        || sdn.central.is_some()
+        || sdn.chassis != ChassisState::Missing
+}
+
+/// 노드 `node`의 OVN TLS 상태. OVN 노드가 아니면 바깥이 None, 아직 알리지 않았으면 안이 None이다.
+pub fn ovn_tls_of(node: &Node) -> Option<Option<OvnTlsState>> {
+    let sdn = node.status.sdn.as_ref().filter(|_| !node.spec.witness)?;
+    runs_ovn(sdn).then(|| sdn.ovn_tls.clone())
+}
+
+/// `me`가 아닌 OVN 노드들이 알린 상태
+pub fn ovn_peers(nodes: &[Node], me: Uuid) -> Vec<Option<OvnTlsState>> {
+    let others = nodes.iter().filter(|n| n.id != me);
+    others.filter_map(ovn_tls_of).collect()
+}
+
+/// 고정하기가 켜졌는지: 모든 노드가 `ovn-pins`를 알리고 끝나지 않은 클러스터 업그레이드가 없다(마지막 노드가 옛 판으로 되돌아가면
+/// 끊기지 않게). 이미 고정한 인증서를 믿거나 내미는 노드가 있으면 그 뒤로는 멈추지 않는다.
+pub fn ovn_pins_on(nodes: &[Node], upgrading: bool) -> bool {
+    let started = nodes
+        .iter()
+        .filter_map(ovn_tls_of)
+        .flatten()
+        .any(|t| t.cert.is_some() || !t.trusts.is_empty());
+    started || !upgrading && crate::node::all_have(nodes, crate::node::OVN_PINS)
+}
+
+/// OVN CA를 지워도 되는지: OVN 노드가 모두 고정한 인증서를 내밀고 옛 CA를 믿지 않는다고 알렸다.
+pub fn ovn_ca_unused(nodes: &[Node]) -> bool {
+    nodes
+        .iter()
+        .filter_map(ovn_tls_of)
+        .all(|t| t.is_some_and(|t| t.cert.is_some() && !t.trusts_ovn_ca && !t.trusts_cluster_ca))
 }
 
 /// 노드의 OVN 주소 허용 목록 상태(`NodeSdn.lockdown`)
@@ -1047,6 +1176,7 @@ mod tests {
                 trusts_ovn_ca: t_ovn,
                 trusts_cluster_ca: t_cl,
                 cert_from_ovn_ca: c_ovn,
+                ..Default::default()
             })
         };
         let start = st(false, true, false).unwrap();
@@ -1062,7 +1192,7 @@ mod tests {
         assert_eq!(
             ovn_tls_plan(
                 true,
-                Some(both),
+                Some(both.clone()),
                 &[st(true, true, false), st(true, true, true)]
             ),
             switched
@@ -1072,7 +1202,7 @@ mod tests {
         assert_eq!(
             ovn_tls_plan(
                 true,
-                Some(switched),
+                Some(switched.clone()),
                 &[st(true, true, true), st(true, false, true)]
             ),
             done
@@ -1081,7 +1211,7 @@ mod tests {
         assert_eq!(ovn_tls_plan(true, None, &[]), done);
         // 새 노드가 나타나면(아직 알리지 않음) 다른 노드는 인증서를 되돌리지 않고 클러스터 CA만 다시 믿는다.
         assert_eq!(
-            ovn_tls_plan(true, Some(done), &[st(true, false, true), None]),
+            ovn_tls_plan(true, Some(done.clone()), &[st(true, false, true), None]),
             switched
         );
         // 새 노드 자신은 다른 노드가 모두 OVN CA를 믿으면 곧바로 OVN CA 인증서(모두 바꿨으면 클러스터 CA도 버린다)
@@ -1096,8 +1226,280 @@ mod tests {
     }
 
     use super::*;
-    use crate::node::{NodeSpec, NodeStatus};
+    use crate::node::{NodeSpec, NodeStatus, OVN_PINS};
     use serde_json::json;
+    use std::collections::{HashSet, VecDeque};
+
+    /// 옮기기 모형의 노드 하나. 인증서는 `0`(옛 CA가 낸 것), `노드*2+1`(처음 고정한 것), `노드*2+2`(간 것).
+    #[derive(Clone, PartialEq, Eq, Hash, Default, Debug)]
+    struct Sim {
+        exists: bool,
+        off: bool,
+        /// 올린 인증서(지금 것, 다음 것)
+        pins: Vec<u8>,
+        /// 파일: 옛 CA를 믿는지, 믿는 고정한 것(비트), 내미는 것
+        file: Option<(bool, u16, u8)>,
+        /// 알린 파일
+        told: Option<(bool, u16, u8)>,
+        rotated: bool,
+    }
+
+    type World = Vec<Sim>;
+
+    fn state(f: (bool, u16, u8)) -> OvnTlsState {
+        OvnTlsState {
+            trusts_ovn_ca: f.0,
+            cert_from_ovn_ca: f.2 == 0,
+            trusts: (1..16)
+                .filter(|c| f.1 & (1 << c) != 0)
+                .map(|c| c.to_string())
+                .collect(),
+            cert: (f.2 != 0).then(|| f.2.to_string()),
+            ..Default::default()
+        }
+    }
+
+    fn trusts(by: &Sim, cert: u8) -> bool {
+        by.file
+            .is_some_and(|(old, pins, _)| (cert == 0 && old) || pins & (1 << cert) != 0)
+    }
+
+    fn sim_others(w: &World, me: usize) -> Vec<Option<OvnTlsState>> {
+        let others = w.iter().enumerate().filter(|(i, n)| *i != me && n.exists);
+        // 새 노드는 처음 알리기 전에는 OVN 노드로 보이지 않는다.
+        others
+            .filter_map(|(_, n)| n.told.map(|t| Some(state(t))))
+            .collect()
+    }
+
+    /// 데몬의 되풀이: 인증서 올리기와 다음 것을 지금 것으로
+    fn publish(w: &mut World, me: usize) {
+        if w[me].pins.is_empty() {
+            w[me].pins = vec![me as u8 * 2 + 1];
+        } else if let [_, next] = w[me].pins[..]
+            && let mine = Some(w[me].told.map(state))
+            && ovn_pin_promotes(mine.as_ref(), &next.to_string(), true, &sim_others(w, me))
+        {
+            w[me].pins = vec![next];
+        }
+    }
+
+    /// SDN 에이전트: 파일 맞추기
+    fn sync(w: &mut World, me: usize) {
+        let Some(own) = w[me].pins.first().map(u8::to_string) else {
+            return;
+        };
+        let next = w[me].pins.get(1).map(u8::to_string);
+        let mine = w[me].file.map(state);
+        let plan = ovn_pin_plan(&PinInput {
+            mine: mine.as_ref(),
+            own: &own,
+            next: next.as_deref(),
+            usable: mine.is_some(),
+            others: &sim_others(w, me),
+        });
+        let cert = match plan.present {
+            OvnPresent::Keep => w[me].file.unwrap().2,
+            OvnPresent::Own => w[me].pins[0],
+            OvnPresent::Next => w[me].pins[1],
+        };
+        let pins = w.iter().filter(|n| n.exists).flat_map(|n| n.pins.clone());
+        let pins = pins.fold(0, |bits, c| bits | (1u16 << c));
+        w[me].file = Some((plan.keep_legacy, pins, cert));
+    }
+
+    /// 둘 다 알린 뒤 한 번 붙은 짝은 둘 다 켜져 있는 한 끊기지 않는다. `linked`는 지금까지 붙었던 짝이다.
+    fn check(w: &World, linked: &mut u8, path: &str) {
+        let mut bit = 1u8;
+        for a in 0..w.len() {
+            for b in a + 1..w.len() {
+                let (Some(fa), Some(fb)) = (w[a].file, w[b].file) else {
+                    bit = bit.wrapping_shl(1);
+                    continue;
+                };
+                let ok = trusts(&w[a], fb.2) && trusts(&w[b], fa.2);
+                // 한 번이라도 알린 짝부터 센다: 설치 중인 새 노드는 첫 맞추기까지 붙지 못할 수 있다.
+                if ok && w[a].told.is_some() && w[b].told.is_some() {
+                    *linked |= bit;
+                } else if *linked & bit != 0 && !w[a].off && !w[b].off {
+                    panic!("{path}: nodes {a} and {b} were cut: {w:#?}");
+                }
+                bit = bit.wrapping_shl(1);
+            }
+        }
+    }
+
+    fn settles(mut w: World, path: &str) {
+        for n in &mut w {
+            n.off = false;
+        }
+        for _ in 0..8 {
+            for me in 0..w.len() {
+                if w[me].exists {
+                    publish(&mut w, me);
+                    sync(&mut w, me);
+                    w[me].told = w[me].file;
+                }
+            }
+        }
+        for n in w.iter().filter(|n| n.exists) {
+            let (old, _, cert) = n.told.unwrap();
+            assert!(!old && cert != 0 && n.pins == [cert], "{path}: {w:#?}");
+        }
+    }
+
+    /// 노드마다의 모든 차례(올리기·맞추기·알리기)에 꺼짐·켜짐, 갈기, 새 노드를 섞어 모든 상태를 훑는다.
+    fn explore(nodes: usize, switches: Option<usize>, rotates: Option<usize>, joins: bool) {
+        let old = (true, 0u16, 0u8);
+        let mut start: World = (0..nodes)
+            .map(|_| Sim {
+                exists: true,
+                file: Some(old),
+                told: Some(old),
+                ..Sim::default()
+            })
+            .collect();
+        if joins {
+            start.push(Sim::default());
+        }
+        let mut linked = 0;
+        check(&start, &mut linked, "start");
+        let mut seen = HashSet::from([(start.clone(), linked)]);
+        let mut queue = VecDeque::from([(start, linked)]);
+        while let Some((w, linked)) = queue.pop_front() {
+            if seen.len() % 97 == 0 {
+                settles(w.clone(), "settles");
+            }
+            for me in 0..w.len() {
+                for action in ["publish", "sync", "tell", "switch", "rotate", "join"] {
+                    let mut next = w.clone();
+                    let n = &w[me];
+                    match action {
+                        "join" if joins && !n.exists => next[me].exists = true,
+                        "join" => continue,
+                        _ if !n.exists => continue,
+                        "switch" if switches == Some(me) => next[me].off = !n.off,
+                        _ if n.off => continue,
+                        "publish" => publish(&mut next, me),
+                        "sync" => sync(&mut next, me),
+                        "tell" => next[me].told = n.file,
+                        "rotate" if rotates == Some(me) && !n.rotated && n.pins.len() == 1 => {
+                            next[me].pins.push(me as u8 * 2 + 2);
+                            next[me].rotated = true;
+                        }
+                        _ => continue,
+                    }
+                    let mut linked = linked;
+                    check(&next, &mut linked, action);
+                    if seen.insert((next.clone(), linked)) {
+                        queue.push_back((next, linked));
+                    }
+                }
+            }
+        }
+        assert!(seen.len() > 100, "{}", seen.len());
+    }
+
+    #[test]
+    fn pins_never_cut_a_pair() {
+        explore(3, Some(2), None, false);
+    }
+
+    #[test]
+    fn replacing_a_pinned_cert_never_cuts_a_pair() {
+        explore(2, Some(1), Some(0), false);
+    }
+
+    #[test]
+    fn a_new_node_never_cuts_the_others() {
+        explore(2, None, None, true);
+    }
+
+    fn pinned(cert: &str, trusts: &[&str]) -> OvnTlsState {
+        OvnTlsState {
+            trusts: trusts.iter().map(|t| t.to_string()).collect(),
+            cert: Some(cert.into()),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_cert_about_to_end_is_replaced_without_waiting() {
+        let (mine, off) = (pinned("a1", &["a1", "a2", "b1"]), pinned("b1", &["a1"]));
+        let plan = |usable, others: &[Option<OvnTlsState>]| {
+            ovn_pin_plan(&PinInput {
+                mine: Some(&mine),
+                own: "a1",
+                next: Some("a2"),
+                usable,
+                others,
+            })
+            .present
+        };
+        assert_eq!(plan(true, &[Some(off.clone())]), OvnPresent::Own);
+        assert_eq!(plan(false, &[Some(off.clone())]), OvnPresent::Next);
+        // 상태를 알리지 못한 노드도 기다린다.
+        assert_eq!(plan(true, &[None]), OvnPresent::Own);
+        // OVN이 없는 노드도 다른 노드가 새것을 믿거나 옛것이 곧 끝날 때만 올린다.
+        assert!(!ovn_pin_promotes(None, "a2", true, &[Some(off.clone())]));
+        assert!(ovn_pin_promotes(None, "a2", false, &[Some(off)]));
+        assert!(ovn_pin_promotes(
+            None,
+            "a2",
+            true,
+            &[Some(pinned("b1", &["a1", "a2"]))]
+        ));
+    }
+
+    fn sdn_node(sdn: Option<NodeSdn>, features: &[&str]) -> Node {
+        let mut n = Node::new(
+            "n",
+            serde_json::from_value(json!({ "address": "10.0.0.1:8006" })).unwrap(),
+        );
+        n.status.features = features.iter().map(|f| f.to_string()).collect();
+        n.status.sdn = sdn;
+        n
+    }
+
+    #[test]
+    fn pins_start_only_when_every_node_knows_them_and_then_stay_on() {
+        let chassis = |tls| NodeSdn {
+            chassis: ChassisState::Ready,
+            ovn_version: Some("24.03.4".into()),
+            ovn_tls: tls,
+            ..Default::default()
+        };
+        let new = sdn_node(Some(chassis(None)), &[OVN_PINS]);
+        let old = sdn_node(Some(chassis(None)), &[]);
+        assert!(ovn_pins_on(&[new.clone(), new.clone()], false));
+        assert!(!ovn_pins_on(&[new.clone(), new.clone()], true));
+        assert!(!ovn_pins_on(&[new.clone(), old.clone()], false));
+        let moving = sdn_node(Some(chassis(Some(pinned("a1", &["a1"])))), &[OVN_PINS]);
+        assert!(ovn_pins_on(&[moving.clone(), old.clone()], true));
+        // 옛 CA는 모두 고정한 것을 내밀고 믿지 않는다고 알린 뒤에 지운다.
+        assert!(!ovn_ca_unused(&[moving.clone(), new.clone()]));
+        assert!(ovn_ca_unused(&[moving.clone(), moving.clone()]));
+        let mut trusting = pinned("a1", &["a1"]);
+        trusting.trusts_ovn_ca = true;
+        let trusting = sdn_node(Some(chassis(Some(trusting))), &[OVN_PINS]);
+        assert!(!ovn_ca_unused(&[moving, trusting]));
+        assert!(ovn_ca_unused(&[sdn_node(None, &[OVN_PINS])]));
+    }
+
+    #[test]
+    fn a_node_that_cannot_read_its_ovn_is_waited_for() {
+        let failed = NodeSdn {
+            error: Some("ovn-controller --version failed".into()),
+            ..Default::default()
+        };
+        let packages_only = NodeSdn {
+            ovn_version: Some("24.03.4".into()),
+            ..Default::default()
+        };
+        assert_eq!(ovn_tls_of(&sdn_node(Some(failed), &[])), Some(None));
+        assert_eq!(ovn_tls_of(&sdn_node(Some(packages_only), &[])), None);
+        assert_eq!(ovn_tls_of(&sdn_node(Some(NodeSdn::default()), &[])), None);
+    }
 
     fn ip(s: &str) -> IpAddr {
         s.parse().unwrap()
@@ -1196,6 +1598,7 @@ mod tests {
                 trusts_ovn_ca: true,
                 trusts_cluster_ca: false,
                 cert_from_ovn_ca: true,
+                ..Default::default()
             }),
             error: None,
         };
