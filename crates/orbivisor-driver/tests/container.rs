@@ -7,7 +7,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use orbivisor_driver::container::{self, Ended, Launch, ProbeEnv, UidRanges, unit_name};
+use orbivisor_driver::container::{
+    self, ContainerConfig, ContainerHypervisor, Ended, Launch, ProbeEnv, UidRanges, unit_name,
+};
 use orbivisor_driver::selinux::Categories;
 use serde_json::json;
 use uuid::Uuid;
@@ -233,10 +235,35 @@ async fn a_failed_start_tells_why() {
     assert!(!ct.active() && !ct.device().exists());
 }
 
+async fn driver(dir: &Path) -> Result<ContainerHypervisor, orbivisor_driver::DriverError> {
+    let config = ContainerConfig {
+        run_dir: dir.join("run"),
+        state_dir: dir.join("state"),
+        net: Some(std::sync::Arc::new(orbivisor_driver::IpRoute::default())),
+        cluster_tag: None,
+        sys: "/sys".into(),
+        proc: "/proc".into(),
+        crun: "crun".into(),
+        lxcfs: "/var/lib/lxcfs".into(),
+    };
+    ContainerHypervisor::new(config, env("ORBIVISOR_TEST_DAEMON").into()).await
+}
+
+/// `driver(dir)`가 켠 컨테이너 안에서 명령을 돌려 출력을 돌려준다.
+fn exec_in(dir: &Path, id: Uuid, args: &[&str]) -> String {
+    let out = Command::new("crun")
+        .arg("--root")
+        .arg(dir.join(format!("run/ct/{id}/crun")))
+        .args(["exec", &id.to_string()])
+        .args(args)
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
 /// 데몬이 하는 길 그대로: 켠 채 데몬이 다시 떠도 이어서 다루고, 도는 동안 자원·NIC·디스크를 바꾼다.
 #[tokio::test]
 async fn the_driver_takes_over_and_changes_a_running_container() {
-    use orbivisor_driver::container::{ContainerConfig, ContainerHypervisor};
     use orbivisor_driver::hypervisor::{EventKind, Quiesced, RuntimeStatus, StopMode};
     use orbivisor_types::runtime::{RuntimeNic, VmRuntimeSpec};
 
@@ -253,19 +280,7 @@ async fn the_driver_takes_over_and_changes_a_running_container() {
         "disks": [{ "path": env("ORBIVISOR_TEST_ROOTFS"), "format": "raw", "bus": "virtio-blk", "boot_order": null }],
     }))
     .unwrap();
-    let daemon = || {
-        let config = ContainerConfig {
-            run_dir: dir.path().join("run"),
-            state_dir: dir.path().join("state"),
-            net: Some(std::sync::Arc::new(orbivisor_driver::IpRoute::default())),
-            cluster_tag: None,
-            sys: "/sys".into(),
-            proc: "/proc".into(),
-            crun: "crun".into(),
-            lxcfs: "/var/lib/lxcfs".into(),
-        };
-        ContainerHypervisor::new(config, env("ORBIVISOR_TEST_DAEMON").into())
-    };
+    let daemon = || driver(dir.path());
     let hv = daemon().await.unwrap();
     hv.start(&spec).await.unwrap();
     drop(hv);
@@ -274,16 +289,7 @@ async fn the_driver_takes_over_and_changes_a_running_container() {
     assert_eq!((listed.len(), listed[0].id), (1, id));
     assert_eq!(listed[0].status, RuntimeStatus::Running);
 
-    let ct = |args: &[&str]| {
-        let out = Command::new("crun")
-            .arg("--root")
-            .arg(dir.path().join(format!("run/ct/{id}/crun")))
-            .args(["exec", &id.to_string()])
-            .args(args)
-            .output()
-            .unwrap();
-        String::from_utf8_lossy(&out.stdout).trim().to_string()
-    };
+    let ct = |args: &[&str]| exec_in(dir.path(), id, args);
     until("systemd to finish starting", || {
         ct(&["systemctl", "is-system-running"]) == "running"
     });
@@ -467,4 +473,161 @@ async fn an_image_becomes_a_container() {
     );
     eprintln!("stop: {:.1?}", start.elapsed());
     assert_eq!(ct.ended(), Ended::Halt);
+}
+
+/// 브리지에 붙은 이웃 `10.9.0.2`. 끝나면 방화벽 표와 함께 지운다.
+struct Neighbor {
+    ns: String,
+    table: String,
+}
+
+impl Neighbor {
+    fn new(tag: &str) -> Self {
+        let ns = format!("oplt-{tag}");
+        let dev = format!("ot{}", &tag[..8]);
+        for line in [
+            format!("ip netns add {ns}"),
+            format!("ip link add {dev} type veth peer name eth0 netns {ns}"),
+            format!(
+                "ip link set {dev} master {} up",
+                env("ORBIVISOR_TEST_BRIDGE")
+            ),
+            format!("ip -n {ns} addr add 10.9.0.2/24 dev eth0"),
+            format!("ip -n {ns} addr add 10.9.0.3/24 dev eth0"),
+            format!("ip -n {ns} link set eth0 up"),
+            format!("ip -n {ns} route add 10.9.1.0/24 dev eth0"),
+        ] {
+            assert!(sh(&line).0, "{line}");
+        }
+        Self {
+            ns,
+            table: format!("opl_{tag}"),
+        }
+    }
+
+    /// 컨테이너의 포트에 붙어 끊길 때까지 읽은 양(바이트)과 걸린 초. 붙지 못하면 None.
+    fn read(&self, port: u16) -> Option<(f64, f64)> {
+        let code = "import socket,sys,time\ns=socket.create_connection(('10.9.0.1',int(sys.argv[1])),timeout=2)\ns.settimeout(30)\nt=time.time();n=0\nwhile True:\n  b=s.recv(1<<16)\n  if not b: break\n  n+=len(b)\nprint(n,time.time()-t)";
+        let out = Command::new("ip")
+            .args(["netns", "exec", &self.ns, "python3", "-c", code])
+            .arg(port.to_string())
+            .output()
+            .unwrap();
+        let text = String::from_utf8(out.stdout).unwrap();
+        let (n, secs) = text.trim().split_once(' ')?;
+        Some((n.parse().unwrap(), secs.parse().unwrap()))
+    }
+}
+
+impl Drop for Neighbor {
+    fn drop(&mut self) {
+        sh(&format!("ip netns del {}", self.ns));
+        sh(&format!("nft delete table bridge {}", self.table));
+    }
+}
+
+fn sh(line: &str) -> (bool, String) {
+    let out = Command::new("sh").args(["-c", line]).output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    (out.status.success(), text)
+}
+
+/// 컨테이너의 NIC에도 VM과 같은 보안 그룹·위조 막기·속도 제한이 걸린다. 안쪽 root는 MAC과 주소를 바꿀 수 있지만 나가지 못한다.
+#[tokio::test]
+async fn the_node_polices_the_nic_of_a_container() {
+    use orbivisor_driver::hypervisor::StopMode;
+    use orbivisor_driver::{Firewall, FirewallNic, Nft, PortSecurity, ruleset};
+    use orbivisor_types::runtime::{RuntimeNic, VmRuntimeSpec};
+
+    let dir = tempfile::Builder::new().tempdir_in("/run").unwrap();
+    let id = Uuid::now_v7();
+    let tag = Uuid::new_v4().simple().to_string()[..12].to_string();
+    let neighbor = Neighbor::new(&tag);
+    let tap = orbivisor_types::network::tap_name(id, 0);
+    let nic = json!({ "mac": "52:54:00:aa:dd:01", "model": "virtio", "backend": {
+        "kind": "tap", "ifname": tap, "bridge": env("ORBIVISOR_TEST_BRIDGE"), "vlan": null } });
+    let spec: VmRuntimeSpec = serde_json::from_value(json!({
+        "id": id, "name": "it", "cpu": { "cores": 1 }, "memory_mib": 512, "firmware": "uefi",
+        "machine": "virt", "container": {}, "nics": [nic],
+        "disks": [{ "path": env("ORBIVISOR_TEST_ROOTFS"), "format": "raw", "bus": "virtio-blk", "boot_order": null }],
+    }))
+    .unwrap();
+    let hv = driver(dir.path()).await.unwrap();
+    hv.start(&spec).await.unwrap();
+    let ct = |args: &[&str]| exec_in(dir.path(), id, args);
+    until("systemd to finish starting", || {
+        ct(&["systemctl", "is-system-running"]) == "running"
+    });
+    // 붙으면 16 MiB를 보내고 끊는 서버 둘
+    let server = "import socket,sys,threading\ndef f(p):\n  s=socket.create_server(('',p))\n  while True:\n    c,_=s.accept(); c.sendall(bytes(16<<20)); c.close()\n[threading.Thread(target=f,args=(int(p),)).start() for p in sys.argv[1:]]";
+    ct(&[
+        "systemd-run",
+        "--collect",
+        "python3",
+        "-c",
+        server,
+        "8022",
+        "8023",
+    ]);
+    until("the servers", || {
+        neighbor.read(8022).is_some() && neighbor.read(8023).is_some()
+    });
+    let ping = |from: &str| {
+        // 이웃 둘 가운데 안 쓰던 쪽의 ARP까지 새로 묻는다.
+        ct(&["ip", "neigh", "flush", "all"]);
+        ct(&[
+            "sh",
+            "-c",
+            &format!("ping -c2 -W1 -I {from} 10.9.0.2 >/dev/null && echo ok"),
+        ]) == "ok"
+    };
+    ct(&["ip", "addr", "add", "10.9.1.7/32", "dev", "eth0"]);
+    assert!(ping("10.9.0.1") && ping("10.9.1.7"));
+
+    let rules = [
+        json!({ "direction": "in", "action": "accept", "protocol": "tcp", "ports": "8022" }),
+        json!({ "direction": "out", "action": "drop", "remote": "10.9.0.3/32" }),
+    ];
+    let guard = FirewallNic {
+        tap: tap.clone(),
+        mac: "52:54:00:aa:dd:01".parse().unwrap(),
+        rules: rules.map(|r| serde_json::from_value(r).unwrap()).into(),
+        audit: Default::default(),
+        audit_default_in: false,
+        observe: None,
+        port: Some(PortSecurity {
+            ips: vec!["10.9.0.1".parse().unwrap()],
+            prefixes: vec![],
+            dhcp_guard: false,
+            only: false,
+        }),
+    };
+    Nft::default()
+        .apply(&ruleset(&tag, &[guard], &[]))
+        .await
+        .unwrap();
+    assert!(neighbor.read(8022).is_some(), "the allowed port");
+    assert!(neighbor.read(8023).is_none(), "the other port");
+    assert!(ping("10.9.0.1"));
+    assert!(ct(&["sh", "-c", "ping -c1 -W1 10.9.0.3 >/dev/null || echo no"]) == "no");
+    assert!(!ping("10.9.1.7"), "a forged address leaves the node");
+    let mac = |mac: &str| ct(&["ip", "link", "set", "eth0", "address", mac]);
+    mac("52:54:00:aa:dd:99");
+    assert!(ct(&["cat", "/sys/class/net/eth0/address"]).ends_with(":99"));
+    assert!(!ping("10.9.0.1"), "a forged MAC leaves the node");
+    mac("52:54:00:aa:dd:01");
+    assert!(ping("10.9.0.1"));
+
+    let mbps = || neighbor.read(8022).map(|(n, secs)| n * 8.0 / secs / 1e6);
+    let free = mbps().unwrap();
+    let mut slow = nic.clone();
+    slow["backend"]["qos"] = json!({ "out_mbps": 40 });
+    let slow: RuntimeNic = serde_json::from_value(slow).unwrap();
+    hv.set_nic_qos(id, &slow).await.unwrap();
+    let limited = mbps().unwrap();
+    eprintln!("{free:.0} Mbit/s, limited to 40: {limited:.0}");
+    assert!(free > 200.0 && limited < 60.0);
+
+    hv.stop(id, StopMode::Force).await.unwrap();
+    assert!(!Path::new("/sys/class/net").join(&tap).exists());
 }
