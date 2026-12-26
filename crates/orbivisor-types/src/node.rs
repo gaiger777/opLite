@@ -197,6 +197,11 @@ pub struct NodeStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub sdn: Option<NodeSdn>,
+    /// 이 노드의 OVN 인증서(계획 173): 지금 것과 갈 때의 다음 것. SDN이 있고 모든 노드가 `ovn-pins`를 알릴 때만 쓴다. OVN 판을
+    /// 잠깐 읽지 못해도 지워지지 않게 `sdn`과 따로 둔다. 옛 노드는 무시한다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub ovn_pins: Vec<crate::sdn::pin::OvnPin>,
     /// 이 노드가 단순 NIC의 tap에 tc 속도 제한(`clsact`·police, 계획 67 §8.2)을 걸 수 있다. 검사 루프가 쓴다. 거짓이면
     /// 쓰지 않는다(옛 노드·macOS·위트니스). 옛 노드는 무시한다.
     #[serde(default, skip_serializing_if = "is_false")]
@@ -1058,6 +1063,7 @@ pub const FEATURES: &[&str] = &[
     CA_LOCK,
     SEALED_SECRETS,
     CLUSTER_RENAME,
+    OVN_PINS,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -1458,6 +1464,9 @@ pub const SEALED_SECRETS: &str = "sealed-secrets";
 /// 클러스터 이름 바꾸기(계획 174): `ClusterSpec.display_name`. 옛 노드는 모르는 칸이 든 클러스터 정보를 풀지 못하므로
 /// 위트니스까지 모든 노드가 알릴 때만 바꾼다(409 `cluster_upgrading`).
 pub const CLUSTER_RENAME: &str = "cluster-rename";
+/// 서로 고정한 OVN 인증서(계획 173): `NodeStatus.ovn_pins`와 OVN CA 없는 OVN TLS. 옛 노드는 고정한 인증서를 믿지 않으므로 모든
+/// 노드가 알릴 때만 옮기기를 시작한다.
+pub const OVN_PINS: &str = "ovn-pins";
 /// 한 번에 여러 대 복제(계획 162): `vm-clone` Task의 `more`. 옛 노드는 그 칸이 든 Task를 풀지 못하므로 모든 노드가 알릴 때만
 /// 받는다(409 `cluster_upgrading`).
 pub const CLONE_MANY: &str = "clone-many";
@@ -2342,6 +2351,7 @@ mod tests {
                 "ca-lock",
                 "sealed-secrets",
                 "cluster-rename",
+                "ovn-pins",
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);

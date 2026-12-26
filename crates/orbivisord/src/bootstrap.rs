@@ -1587,6 +1587,7 @@ pub(crate) mod tests {
                 "ca-lock",
                 "sealed-secrets",
                 "cluster-rename",
+                "ovn-pins",
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1750,6 +1751,7 @@ pub(crate) mod tests {
                 "ca-lock",
                 "sealed-secrets",
                 "cluster-rename",
+                "ovn-pins",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1932,6 +1934,7 @@ pub(crate) mod tests {
                 "ca-lock",
                 "sealed-secrets",
                 "cluster-rename",
+                "ovn-pins",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -2293,6 +2296,7 @@ pub(crate) mod tests {
                     "ca-lock",
                     "sealed-secrets",
                     "cluster-rename",
+                    "ovn-pins",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
                 started_at: Some(process_started_at()),

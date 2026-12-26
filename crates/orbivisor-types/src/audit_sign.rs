@@ -48,6 +48,9 @@ const REQUEST_DOMAIN: &[u8] = b"orbivisor-sign-request-v1\n";
 /// 옛 CA가 새 CA에 하는 서명의 앞말
 const CA_DOMAIN: &[u8] = b"orbivisor-next-ca-v1\n";
 
+/// OVN 인증서 보증의 앞말(계획 173)
+const OVN_PIN_DOMAIN: &[u8] = b"orbivisor-ovn-pin-v1\n";
+
 fn message(domain: &[u8], body: &[u8]) -> Vec<u8> {
     [domain, body].concat()
 }
@@ -103,6 +106,11 @@ impl LineSigner {
     /// 옛 CA가 새 CA의 지문에 하는 서명(계획 171 §6)
     pub fn sign_ca(&self, body: &[u8]) -> Result<String, SignError> {
         self.sign_as(CA_DOMAIN, body)
+    }
+
+    /// OVN 인증서의 보증([`crate::sdn::pin::OvnPin`])
+    pub fn sign_ovn_pin(&self, body: &[u8]) -> Result<String, SignError> {
+        self.sign_as(OVN_PIN_DOMAIN, body)
     }
 
     fn sign_as(&self, domain: &[u8], body: &[u8]) -> Result<String, SignError> {
@@ -178,6 +186,11 @@ impl KeyCert {
     /// `sig`가 이 키(옛 CA)로 새 CA의 지문 `body`에 한 서명인지
     pub fn verify_ca(&self, body: &[u8], sig: &str) -> bool {
         self.verify_as(CA_DOMAIN, body, sig)
+    }
+
+    /// `sig`가 이 키로 OVN 인증서 `body`를 보증한 서명인지
+    pub fn verify_ovn_pin(&self, body: &[u8], sig: &str) -> bool {
+        self.verify_as(OVN_PIN_DOMAIN, body, sig)
     }
 
     fn verify_as(&self, domain: &[u8], body: &[u8], sig: &str) -> bool {

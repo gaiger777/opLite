@@ -62,7 +62,7 @@ pub fn fingerprints(ca_pem: &str) -> Result<Vec<String>, PkiError> {
     split(ca_pem)?.iter().map(|pem| fingerprint(pem)).collect()
 }
 
-fn split(ca_pem: &str) -> Result<Vec<String>, PkiError> {
+pub(crate) fn split(ca_pem: &str) -> Result<Vec<String>, PkiError> {
     const END: &str = "-----END CERTIFICATE-----";
     certs(ca_pem)?;
     Ok(ca_pem

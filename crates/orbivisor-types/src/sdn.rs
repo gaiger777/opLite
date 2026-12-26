@@ -14,6 +14,7 @@ use crate::resource::{Kind, Resource, ResourceSpec};
 use crate::vm::MacAddr;
 
 pub mod auto;
+pub mod pin;
 pub use auto::{
     AutoNodeState, AutoPreview, AutoRole, AutoSkipped, SdnAuto, SdnAutoNodeView, SdnAutoState,
     SdnAutoView,

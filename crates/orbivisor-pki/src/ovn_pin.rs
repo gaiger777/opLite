@@ -2,13 +2,18 @@
 
 use std::path::Path;
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD as BASE64;
+use orbivisor_types::audit_sign::{KeyCert, LineSigner, SignError};
+use orbivisor_types::sdn::pin::OvnPin;
 use rcgen::{CertificateParams, DnType, ExtendedKeyUsagePurpose, IsCa, KeyPair, KeyUsagePurpose};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
+use crate::rotation::split;
 use crate::{
-    ApiTls, NODE_DAYS, OVN_CERT_OU, OVN_RENEW_DAYS, PkiError, cert_names, first_cert,
-    random_serial, set_validity,
+    ApiTls, NODE_DAYS, NodeTls, OVN_CERT_OU, OVN_RENEW_DAYS, PkiError, cert_names, certs,
+    first_cert, random_serial, set_validity, signed_node_cert,
 };
 
 /// 지금 내미는(또는 내밀) OVN 인증서와 키
@@ -102,10 +107,278 @@ pub fn short_fingerprint(cert_pem: &str) -> Result<String, PkiError> {
     Ok(hex::encode(digest)[..SHORT_LEN].to_string())
 }
 
+/// 보증을 믿지 않는 까닭
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum PinError {
+    #[error("its node certificate was not issued to this node by the cluster CA")]
+    NodeCert,
+    #[error("its OVN certificate is not signed with the node key")]
+    Signature,
+    #[error("its OVN certificate is not one P-256 certificate")]
+    NotACertificate,
+    #[error("its OVN certificate names another node or purpose")]
+    Subject,
+    #[error("its OVN certificate could issue other certificates")]
+    Issuer,
+    #[error("its OVN certificate is not valid now")]
+    Expired,
+}
+
+fn body(cluster: Uuid, node: Uuid, der: &[u8]) -> String {
+    format!("{cluster}\n{node}\n{}", hex::encode(Sha256::digest(der)))
+}
+
+/// 노드 신원 키로 OVN 인증서를 보증한다.
+pub fn endorse(
+    tls: &NodeTls,
+    cluster: Uuid,
+    node: Uuid,
+    cert_pem: &str,
+) -> Result<OvnPin, SignError> {
+    let der = first_cert(cert_pem).map_err(|_| SignError::NotACertificate)?;
+    let signer = LineSigner::new(&tls.key_pem, &tls.cert_pem)?;
+    Ok(OvnPin {
+        cert_pem: cert_pem.trim().to_string(),
+        node_cert_pem: signer.cert_pem().to_string(),
+        sig: signer.sign_ovn_pin(body(cluster, node, &der).as_bytes())?,
+    })
+}
+
+/// 노드 `node`가 올린 보증을 확인하고 믿을 인증서를 돌려준다. `ca_pem`은 이 노드의 디스크에 있는 CA이고 묶음일 수 있다(어느
+/// 하나가 냈으면 된다). 노드 인증서의 기간은 보지 않는다: 갱신이 막힌 노드의 OVN까지 끊지 않는다. 돌려주는 PEM은 확인한 DER로
+/// 다시 만든 것이다 — 올린 글에 끼워 넣은 것이 OpenSSL이 읽는 묶음에 들어가지 않는다.
+pub fn check_pin(
+    ca_pem: &str,
+    cluster: Uuid,
+    node: Uuid,
+    pin: &OvnPin,
+) -> Result<String, PinError> {
+    let signer = KeyCert::parse(&pin.node_cert_pem).map_err(|_| PinError::NodeCert)?;
+    let issued = split(ca_pem).is_ok_and(|cas| {
+        cas.iter()
+            .any(|ca| signed_node_cert(ca, &pin.node_cert_pem, node))
+    });
+    if !issued {
+        return Err(PinError::NodeCert);
+    }
+    let der = match certs(&pin.cert_pem).as_deref() {
+        Ok([der]) => der.clone(),
+        _ => return Err(PinError::NotACertificate),
+    };
+    let cert_pem = to_pem(&der);
+    KeyCert::parse(&cert_pem).map_err(|_| PinError::NotACertificate)?;
+    if !signer.verify_ovn_pin(body(cluster, node, &der).as_bytes(), &pin.sig) {
+        return Err(PinError::Signature);
+    }
+    check_cert(&der, node)?;
+    Ok(cert_pem)
+}
+
+fn check_cert(der: &[u8], node: Uuid) -> Result<(), PinError> {
+    let (_, cert) =
+        x509_parser::parse_x509_certificate(der).map_err(|_| PinError::NotACertificate)?;
+    let subject = cert.subject();
+    let cn: Vec<_> = subject
+        .iter_common_name()
+        .map(|n| n.as_str().ok())
+        .collect();
+    let ou: Vec<_> = subject
+        .iter_organizational_unit()
+        .map(|n| n.as_str().ok())
+        .collect();
+    if cn != [Some(node.to_string().as_str())] || ou != [Some(OVN_CERT_OU)] {
+        return Err(PinError::Subject);
+    }
+    // 기본 제한이 아예 없으면 OpenSSL은 키 용도만 보고 CA로 받아 주므로 `CA:FALSE`가 적혀 있어야 한다.
+    let leaf = matches!(cert.basic_constraints(), Ok(Some(c)) if !c.value.ca)
+        && matches!(cert.key_usage(), Ok(Some(u)) if !u.value.key_cert_sign())
+        && cert.issuer() == subject
+        && cert.verify_signature(None).is_ok();
+    if !leaf {
+        return Err(PinError::Issuer);
+    }
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    let validity = cert.validity();
+    if now < validity.not_before.timestamp() || now >= validity.not_after.timestamp() {
+        return Err(PinError::Expired);
+    }
+    Ok(())
+}
+
+fn to_pem(der: &[u8]) -> String {
+    let text = BASE64.encode(der);
+    let mut pem = String::from("-----BEGIN CERTIFICATE-----\n");
+    for line in text.as_bytes().chunks(64) {
+        pem.extend(line.iter().map(|b| char::from(*b)));
+        pem.push('\n');
+    }
+    pem + "-----END CERTIFICATE-----\n"
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::node_id_of;
+    use crate::{ClusterCa, node_id_of, node_key_and_csr};
+    use rcgen::BasicConstraints;
+
+    fn node_tls(ca: &ClusterCa, node: Uuid) -> NodeTls {
+        let (key_pem, csr) = node_key_and_csr().unwrap();
+        NodeTls {
+            ca_pem: ca.cert_pem.clone(),
+            cert_pem: ca.sign_node(&csr, node, &names()).unwrap(),
+            key_pem,
+        }
+    }
+
+    struct World {
+        ca: ClusterCa,
+        cluster: Uuid,
+        node: Uuid,
+        tls: NodeTls,
+    }
+
+    impl World {
+        fn new() -> Self {
+            let (ca, node) = (ClusterCa::generate("prod").unwrap(), Uuid::now_v7());
+            let tls = node_tls(&ca, node);
+            Self {
+                ca,
+                cluster: Uuid::now_v7(),
+                node,
+                tls,
+            }
+        }
+
+        fn endorse(&self, cert_pem: &str) -> OvnPin {
+            endorse(&self.tls, self.cluster, self.node, cert_pem).unwrap()
+        }
+
+        fn check(&self, pin: &OvnPin) -> Result<String, PinError> {
+            check_pin(&self.ca.cert_pem, self.cluster, self.node, pin)
+        }
+
+        /// 이 노드가 스스로 보증한, `change`로 바꾼 인증서
+        fn altered(&self, change: impl Fn(&mut CertificateParams)) -> Result<String, PinError> {
+            let mut params = params(self.node, &names()).unwrap();
+            change(&mut params);
+            self.check(&self.endorse(&self_signed(params).unwrap().cert_pem))
+        }
+    }
+
+    #[test]
+    fn an_endorsed_cert_is_trusted_even_while_the_ca_is_replaced() {
+        let w = World::new();
+        let own = generate(w.node, &names()).unwrap();
+        let pin = w.endorse(&own.cert_pem);
+        let got = w.check(&pin).unwrap();
+        assert_eq!(
+            first_cert(&got).unwrap(),
+            first_cert(&own.cert_pem).unwrap()
+        );
+        let other = ClusterCa::generate("prod").unwrap();
+        let both = format!("{}\n{}", other.cert_pem, w.ca.cert_pem);
+        assert!(check_pin(&both, w.cluster, w.node, &pin).is_ok());
+        assert_eq!(
+            check_pin(&other.cert_pem, w.cluster, w.node, &pin),
+            Err(PinError::NodeCert)
+        );
+    }
+
+    #[test]
+    fn a_pin_binds_the_node_the_cluster_and_the_purpose() {
+        let w = World::new();
+        let own = generate(w.node, &names()).unwrap().cert_pem;
+        let pin = w.endorse(&own);
+        // 다른 노드가 이 노드의 이름으로 낸 것
+        let thief = node_tls(&w.ca, Uuid::now_v7());
+        let forged = endorse(&thief, w.cluster, w.node, &own).unwrap();
+        assert_eq!(w.check(&forged), Err(PinError::NodeCert));
+        let mut mixed = forged.clone();
+        mixed.node_cert_pem = pin.node_cert_pem.clone();
+        assert_eq!(w.check(&mixed), Err(PinError::Signature));
+        // 다른 클러스터의 것
+        let elsewhere = endorse(&w.tls, Uuid::now_v7(), w.node, &own).unwrap();
+        assert_eq!(w.check(&elsewhere), Err(PinError::Signature));
+        // 같은 내용에 한 감사 줄의 서명
+        let der = first_cert(&own).unwrap();
+        let mut audit = pin.clone();
+        audit.sig = LineSigner::new(&w.tls.key_pem, &w.tls.cert_pem)
+            .unwrap()
+            .sign(body(w.cluster, w.node, &der).as_bytes())
+            .unwrap();
+        assert_eq!(w.check(&audit), Err(PinError::Signature));
+        // 보증하지 않은 인증서
+        let mut swapped = pin.clone();
+        swapped.cert_pem = generate(w.node, &names()).unwrap().cert_pem;
+        assert_eq!(w.check(&swapped), Err(PinError::Signature));
+        // OVN CA가 낸 인증서를 노드 인증서 자리에
+        let (key_pem, csr) = node_key_and_csr().unwrap();
+        let ovn_tls = NodeTls {
+            ca_pem: w.ca.cert_pem.clone(),
+            cert_pem: w.ca.sign_ovn(&csr, w.node, &names()).unwrap(),
+            key_pem,
+        };
+        let from_ovn = endorse(&ovn_tls, w.cluster, w.node, &own).unwrap();
+        assert_eq!(w.check(&from_ovn), Err(PinError::NodeCert));
+    }
+
+    #[test]
+    fn a_node_cannot_pin_a_cert_that_names_another_or_could_issue_one() {
+        let w = World::new();
+        assert!(w.altered(|_| ()).is_ok());
+        let subject = |cn: String, ou: &'static str| {
+            move |p: &mut CertificateParams| {
+                p.distinguished_name.push(DnType::CommonName, cn.clone());
+                p.distinguished_name
+                    .push(DnType::OrganizationalUnitName, ou);
+            }
+        };
+        let (me, other) = (w.node.to_string(), Uuid::now_v7().to_string());
+        assert_eq!(
+            w.altered(subject(other, OVN_CERT_OU)),
+            Err(PinError::Subject)
+        );
+        assert_eq!(w.altered(subject(me, "x")), Err(PinError::Subject));
+        assert_eq!(
+            w.altered(|p| p.is_ca = IsCa::Ca(BasicConstraints::Unconstrained)),
+            Err(PinError::Issuer)
+        );
+        // 기본 제한이 없으면 OpenSSL은 키 용도만 보고 CA로 받아 준다.
+        assert_eq!(
+            w.altered(|p| {
+                p.is_ca = IsCa::NoCa;
+                p.key_usages.push(KeyUsagePurpose::KeyCertSign);
+            }),
+            Err(PinError::Issuer)
+        );
+        assert_eq!(
+            w.altered(|p| p.key_usages.push(KeyUsagePurpose::KeyCertSign)),
+            Err(PinError::Issuer)
+        );
+        assert_eq!(
+            w.altered(|p| set_validity(p, 0)),
+            Err(PinError::Expired),
+            "ended"
+        );
+    }
+
+    #[test]
+    fn only_the_checked_cert_reaches_the_bundle() {
+        let w = World::new();
+        let own = generate(w.node, &names()).unwrap().cert_pem;
+        let extra = ClusterCa::generate("evil").unwrap().cert_pem;
+        let mut pin = w.endorse(&own);
+        pin.cert_pem = format!("{own}\n{extra}");
+        assert_eq!(w.check(&pin), Err(PinError::NotACertificate));
+        // 인증서로 세지 않는 이름표도 묶음으로 새지 않는다.
+        let hidden = extra.replace("CERTIFICATE", "TRUSTED CERTIFICATE");
+        pin.cert_pem = format!("{hidden}\n{own}");
+        if let Ok(got) = w.check(&pin) {
+            assert_eq!(got.matches("BEGIN").count(), 1, "{got}");
+        }
+        pin.cert_pem = "x".into();
+        assert_eq!(w.check(&pin), Err(PinError::NotACertificate));
+    }
 
     fn names() -> Vec<String> {
         vec!["10.0.0.5".into(), "node-a".into()]
