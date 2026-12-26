@@ -21,7 +21,7 @@ use crate::auth::{Action, Principal};
 use crate::backups::now;
 use crate::error::{ApiError, Json};
 use crate::fleet_collector::{Prev, RemotePollerConfig};
-use crate::remote_client::{RemoteClient, RemoteError, fetch_ca};
+use crate::remote_client::{RemoteClient, RemoteError, fetch_ca, fetch_next_ca};
 use crate::resources::{List, check_name, if_match, lookup};
 use crate::state::AppState;
 
@@ -45,6 +45,10 @@ pub struct RemoteRequest {
     pub url: String,
     /// 원격 클러스터 CA의 지문(`sha256:<16진수>` — 대문자·`:` 구분도 받는다)
     pub ca_fingerprint: String,
+    /// 원격이 CA를 교체하는 동안의 새 CA 지문. 둘 다 믿는다. 바꿀 때 빼면 그대로 두고 빈 글이면 지운다.
+    #[serde(default)]
+    #[schema(nullable = false, default)]
+    pub next_ca_fingerprint: Option<String>,
     /// 원격 클러스터에서 만든 API 토큰. 만들 때 필요하다.
     #[serde(default)]
     #[schema(nullable = false, default)]
@@ -71,6 +75,10 @@ pub struct RemoteView {
     pub revision: u64,
     pub url: String,
     pub ca_fingerprint: String,
+    /// 원격이 CA를 교체하는 동안 함께 믿는 새 CA의 지문
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub next_ca_fingerprint: Option<String>,
     /// 원격 클러스터의 id. CA를 교체한 클러스터만 지문과 다르고, 같으면 없다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
@@ -90,6 +98,7 @@ impl From<Remote> for RemoteView {
             token_id: token_id(&r.spec.token),
             url: r.spec.url,
             ca_fingerprint: r.spec.ca_fingerprint,
+            next_ca_fingerprint: r.spec.next_ca_fingerprint,
             cluster_identity: r.spec.cluster_identity,
             status: r.status,
         }
@@ -120,17 +129,27 @@ async fn verify_now(
     this: Option<Uuid>,
 ) -> Result<(), ApiError> {
     if spec.ca_pem.is_empty() {
-        let pem = fetch_ca(&spec.url).await.map_err(remote_unreachable)?;
+        let mut pem = fetch_ca(&spec.url).await.map_err(remote_unreachable)?;
         let actual = orbivisor_peer::pki::fingerprint(&pem).map_err(remote_unreachable)?;
-        if actual != spec.ca_fingerprint {
+        if !spec.pins().any(|p| *p == actual) {
             return Err(ApiError::new(
                 StatusCode::BAD_REQUEST,
                 "remote_fingerprint_mismatch",
                 format!(
-                    "the remote CA fingerprint is {actual}, not {}",
+                    "the remote CA fingerprint is {actual}, not {}; if the remote replaced its CA, check \
+                     the new fingerprint and register it",
                     spec.ca_fingerprint
                 ),
             ));
+        }
+        // 원격이 CA를 교체하는 중이면 새 CA도 받아 둔다.
+        if spec.next_ca_fingerprint.is_some()
+            && let Ok(next) = fetch_next_ca(&spec.url).await
+        {
+            let next_fp = orbivisor_peer::pki::fingerprint(&next).map_err(remote_unreachable)?;
+            if next_fp != actual && spec.pins().any(|p| *p == next_fp) {
+                pem = format!("{}\n{next}", pem.trim_end());
+            }
         }
         let local = crate::cluster::cluster_info(state)?;
         let local = orbivisor_peer::pki::fingerprint(&local.spec.ca_cert_pem)
@@ -201,6 +220,14 @@ fn set_identity(
     Ok(())
 }
 
+/// 옛 노드는 `next_ca_fingerprint`를 모른다.
+fn check_next_ca(state: &AppState, spec: &RemoteSpec) -> Result<(), ApiError> {
+    match spec.next_ca_fingerprint {
+        Some(_) => crate::cluster::require_feature(&state.cluster, orbivisor_types::node::CA_LOCK),
+        None => Ok(()),
+    }
+}
+
 /// 요청을 저장할 spec으로. `stored`는 바꿀 때의 지금 값이다(빠진 토큰을 채운다). 연결 대상(`url`·
 /// `ca_fingerprint`)이 그대로면 확인한 CA도 그대로 두고, 아니면 비워 [`verify`]가 다시 받게 한다.
 fn spec_of(req: &RemoteRequest, stored: Option<&RemoteSpec>) -> Result<RemoteSpec, ApiError> {
@@ -209,11 +236,31 @@ fn spec_of(req: &RemoteRequest, stored: Option<&RemoteSpec>) -> Result<RemoteSpe
     let ca_fingerprint = orbivisor_types::remote::normalize_ca_fingerprint(&req.ca_fingerprint)
         .ok_or(orbivisor_types::remote::RemoteSpecError::Fingerprint)
         .map_err(bad)?;
-    let same = stored.filter(|old| old.url == url && old.ca_fingerprint == ca_fingerprint);
+    let next_ca_fingerprint = match req.next_ca_fingerprint.as_deref() {
+        Some("") => None,
+        Some(next) => Some(
+            orbivisor_types::remote::normalize_ca_fingerprint(next)
+                .ok_or(orbivisor_types::remote::RemoteSpecError::Fingerprint)
+                .map_err(bad)?,
+        ),
+        None => stored
+            .filter(|old| old.ca_fingerprint == ca_fingerprint)
+            .and_then(|old| old.next_ca_fingerprint.clone()),
+    };
+    // 이미 믿던 CA만 남기는 것은(교체가 끝난 뒤 옛 지문을 지움) 연결 대상이 바뀐 것이 아니다.
+    let known = |old: &RemoteSpec, fp: &String| old.pins().any(|p| p == fp);
+    let trusted = stored.filter(|old| {
+        old.url == url
+            && known(old, &ca_fingerprint)
+            && next_ca_fingerprint.iter().all(|next| known(old, next))
+    });
+    let same = trusted.filter(|old| {
+        old.ca_fingerprint == ca_fingerprint && old.next_ca_fingerprint == next_ca_fingerprint
+    });
     let token = match (&req.token, stored) {
         (Some(token), _) => token.clone(),
         // 저장된 토큰을 다른 곳으로 보내지 않는다.
-        (None, Some(old)) if same.is_some() => old.token.clone(),
+        (None, Some(old)) if trusted.is_some() => old.token.clone(),
         (None, Some(_)) => {
             return Err(ApiError::bad_request(
                 "token must be given again when url or ca_fingerprint changes",
@@ -224,6 +271,7 @@ fn spec_of(req: &RemoteRequest, stored: Option<&RemoteSpec>) -> Result<RemoteSpe
     let mut spec = RemoteSpec {
         url,
         ca_fingerprint,
+        next_ca_fingerprint,
         token,
         ca_pem: same.map(|old| old.ca_pem.clone()).unwrap_or_default(),
         cluster_identity: same.and_then(|old| old.cluster_identity.clone()),
@@ -269,6 +317,7 @@ pub async fn create_remote(
         )));
     }
     let mut spec = spec_of(&req, None)?;
+    check_next_ca(&state, &spec)?;
     // 옛 노드는 새 종류를 풀지 못한다.
     crate::cluster::require_current(&state.cluster)?;
     check_remote_limit(&state.cluster)?;
@@ -343,6 +392,7 @@ pub async fn update_remote(
                     .into());
                 }
                 let mut spec = spec_of(&req, Some(&remote.spec))?;
+                check_next_ca(&state, &spec)?;
                 if spec == remote.spec {
                     return Ok(Json(remote.into()));
                 }
@@ -592,11 +642,13 @@ mod tests {
             token: "opl_0192f0c15d2e70008000000000000000_secret".into(),
             ca_pem: "pem".into(),
             cluster_identity: None,
+            next_ca_fingerprint: None,
         };
         let req = |url: &str, ca: &str, token: Option<&str>| RemoteRequest {
             name: None,
             url: url.into(),
             ca_fingerprint: ca.into(),
+            next_ca_fingerprint: None,
             token: token.map(str::to_string),
         };
         // 정규화한 뒤 비교한다. 확인한 CA도 그대로 둔다.
@@ -628,6 +680,29 @@ mod tests {
             );
         }
         assert!(spec_of(&req("https://dr", &fp, None), None).is_err());
+        // 새 CA를 더하려면 토큰을 다시 준다. 믿던 것 가운데 하나만 남길 때는 그대로 쓴다.
+        let next = format!("sha256:{}", "ef".repeat(32));
+        let add = |ca: &str, next: Option<&str>, token: Option<&str>| RemoteRequest {
+            next_ca_fingerprint: next.map(str::to_string),
+            ..req("https://dr:8443", ca, token)
+        };
+        assert!(spec_of(&add(&fp, Some(&next), None), Some(&stored)).is_err());
+        let both = spec_of(&add(&fp, Some(&next), Some(new_token)), Some(&stored)).unwrap();
+        assert_eq!(
+            (both.next_ca_fingerprint.as_ref(), both.ca_pem.as_str()),
+            (Some(&next), "")
+        );
+        let both = RemoteSpec {
+            ca_pem: "pem".into(),
+            ..both
+        };
+        // 새 칸을 모르는 화면이 저장해도 지워지지 않는다.
+        assert_eq!(spec_of(&add(&fp, None, None), Some(&both)).unwrap(), both);
+        for (ca, kept) in [(&fp, Some("")), (&next, None)] {
+            let one = spec_of(&add(ca, kept, None), Some(&both)).unwrap();
+            assert_eq!((&one.ca_fingerprint, &one.next_ca_fingerprint), (ca, &None));
+            assert_eq!((one.token.as_str(), one.ca_pem.as_str()), (new_token, ""));
+        }
         let debug = format!("{:?}", req("https://dr", &fp, Some("opl_x_s3cret")));
         assert!(!debug.contains("s3cret"), "{debug}");
     }
@@ -674,6 +749,7 @@ mod tests {
                 token: "opl_0192f0c15d2e70008000000000000000_secret".into(),
                 ca_pem: "pem".into(),
                 cluster_identity: None,
+                next_ca_fingerprint: None,
             },
         );
         remote.revision = cluster.create(&remote).await.unwrap();

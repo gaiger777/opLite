@@ -19,9 +19,11 @@ use anyhow::{Context, bail};
 use openraft::{CommittedLeaderId, LogId, SnapshotMeta};
 use orbivisor_cluster::restore::{check_schema, objects, restore_fresh};
 use orbivisor_cluster::types::{NodeId, OrbNode, RawResource};
+use orbivisor_peer::pki::lock::{RecoveryCode, unlock};
 use orbivisor_peer::pki::{ClusterCa, NodeTls, PKI_DIR, node_key_and_csr};
 use orbivisor_store::crypto::MasterKey;
 use orbivisor_store::state_file::{self, StateFileHeader};
+use orbivisor_types::ca::LockedCaKey;
 use orbivisor_types::cluster::{ClusterSpec, RestoreHold};
 use orbivisor_types::resource::Kind;
 use uuid::Uuid;
@@ -39,6 +41,8 @@ pub(crate) struct Request {
     /// 감사·보류에 남길 파일 이름(경로의 마지막 조각 또는 S3 키)
     pub file: String,
     pub key: MasterKey,
+    /// 백업의 CA 키가 잠겼을 때만 부른다(계획 171).
+    pub code: Box<dyn FnOnce() -> anyhow::Result<RecoveryCode>>,
     pub as_node: Option<String>,
     pub force: bool,
     pub yes: bool,
@@ -107,6 +111,8 @@ struct Contents {
     cluster_id: Uuid,
     cluster_name: String,
     ca: ClusterCa,
+    /// 잠근 CA 키. 있으면 `ca.key_pem`은 비었다.
+    ca_locked: Option<LockedCaKey>,
     /// (노드 id, 이름)
     nodes: Vec<(Uuid, String)>,
     /// 내장 키 공급자로 감싼 디스크·VM 수
@@ -146,6 +152,7 @@ fn contents(objects: &[(Kind, RawResource)]) -> anyhow::Result<Contents> {
             cert_pem: spec.ca_cert_pem,
             key_pem: spec.ca_key_pem,
         },
+        ca_locked: spec.ca_key_locked,
         nodes,
         builtin_encrypted,
     })
@@ -236,7 +243,20 @@ pub(crate) fn prepare(target: &Target, req: Request) -> anyhow::Result<Prepared>
 
     // 백업 안 CA로 이 노드의 인증서를 새로 낸다(새 키).
     let (key_pem, csr) = node_key_and_csr()?;
-    let cert_pem = found.ca.sign_node(&csr, me, &target.cert_names)?;
+    let unlocked = match &found.ca_locked {
+        Some(locked) => Some(unlock(
+            locked,
+            &(req.code)()?,
+            found.cluster_id,
+            &found.ca.cert_pem,
+        )?),
+        None => None,
+    };
+    let cert_pem =
+        unlocked
+            .as_ref()
+            .unwrap_or(&found.ca)
+            .sign_node(&csr, me, &target.cert_names)?;
     let tls = NodeTls {
         ca_pem: found.ca.cert_pem.clone(),
         cert_pem,
@@ -285,6 +305,13 @@ pub(crate) fn prepare(target: &Target, req: Request) -> anyhow::Result<Prepared>
     std::fs::set_permissions(&staging, std::fs::Permissions::from_mode(0o600))?;
 
     let mut notes = Vec::new();
+    if found.ca_locked.is_none() {
+        notes.push(
+            "the cluster CA key in this backup is not locked: every node that joins can read it. When all nodes \
+             are back, replace the CA (`orbivisorctl cluster ca rotate`), also if it was replaced after this backup."
+                .into(),
+        );
+    }
     if let Some(name) = &req.as_node {
         notes.push(format!(
             "this machine takes over node {name:?}: its hardware facts and host trust record were cleared \
@@ -473,6 +500,9 @@ pub(crate) struct Args {
     /// 복구 키 파일. 없으면 표준 입력에서 한 줄
     #[arg(long)]
     pub recovery_key_file: Option<PathBuf>,
+    /// 클러스터 CA의 복구 코드 파일(백업의 CA 키가 잠겼을 때). 없으면 터미널에서 묻는다
+    #[arg(long)]
+    pub ca_recovery_code_file: Option<PathBuf>,
     /// 이 기계가 백업 안의 이 노드를 맡는다(새 하드웨어)
     #[arg(long = "as", value_name = "NODE")]
     pub as_node: Option<String>,
@@ -586,6 +616,16 @@ fn read_key(path: Option<&Path>) -> anyhow::Result<MasterKey> {
     Ok(MasterKey::from_recovery_key(line)?)
 }
 
+fn read_code(path: Option<&Path>) -> anyhow::Result<RecoveryCode> {
+    let text = Zeroizing::new(match path {
+        Some(p) => {
+            std::fs::read_to_string(p).with_context(|| format!("cannot read {}", p.display()))?
+        }
+        None => rpassword::prompt_password("recovery code of the cluster CA: ")?,
+    });
+    Ok(RecoveryCode::parse(&text)?)
+}
+
 /// `orbivisord restore-state`
 pub(crate) fn run(config: &crate::config::Config, args: Args) -> anyhow::Result<()> {
     let rt = tokio::runtime::Builder::new_current_thread()
@@ -640,6 +680,7 @@ pub(crate) fn run(config: &crate::config::Config, args: Args) -> anyhow::Result<
             bytes,
             file: label,
             key,
+            code: Box::new(move || read_code(args.ca_recovery_code_file.as_deref())),
             as_node: args.as_node,
             force: args.force,
             yes: args.yes,
@@ -669,10 +710,16 @@ mod tests {
         key: MasterKey,
         nodes: Vec<(Uuid, String)>,
         ca_pem: String,
+        /// CA 키를 잠근 백업의 복구 코드
+        code: String,
     }
 
     /// 노드 둘(a, b), b의 호스트 신뢰 기록, 키 공급자를 쓰면 내장 공급자로 감싼 볼륨 하나가 있는 클러스터의 상태 백업
     async fn backup(encrypted: bool) -> Backup {
+        backup_with(encrypted, false).await
+    }
+
+    async fn backup_with(encrypted: bool, locked: bool) -> Backup {
         let dir = tempfile::tempdir().unwrap();
         let router = MemRouter::default();
         let id = NodeId(Uuid::now_v7());
@@ -698,6 +745,12 @@ mod tests {
                 ..Default::default()
             },
         );
+        let code = RecoveryCode::generate();
+        if locked {
+            info.spec.ca_key_pem.clear();
+            info.spec.ca_key_locked =
+                Some(orbivisor_peer::pki::lock::lock(&ca, &code, info.id).unwrap());
+        }
         info.revision = c.create(&info).await.unwrap();
         let mut nodes = Vec::new();
         for name in ["node-a", "node-b"] {
@@ -764,6 +817,7 @@ mod tests {
             key,
             nodes,
             ca_pem: ca.cert_pem,
+            code: code.reveal().to_string(),
         }
     }
 
@@ -780,6 +834,10 @@ mod tests {
             bytes: b.bytes.clone(),
             file: "20261222T023000Z.osb".into(),
             key: MasterKey::from_bytes(*b.key.as_bytes()),
+            code: {
+                let code = b.code.clone();
+                Box::new(move || Ok(RecoveryCode::parse(&code)?))
+            },
             as_node: None,
             force: false,
             yes: false,
@@ -864,6 +922,36 @@ mod tests {
         assert_eq!(hold.created_at, 1_766_370_600);
         assert_eq!(hold.as_node, None);
         c.shutdown().await.unwrap();
+    }
+
+    /// CA 키를 잠근 백업은 복구 코드가 있어야 되살린다. 잠그지 않은 백업이면 교체를 권한다.
+    #[tokio::test]
+    async fn a_locked_backup_needs_the_recovery_code() {
+        let b = backup_with(false, true).await;
+        let dir = tempfile::tempdir().unwrap();
+        set_node_id(dir.path(), b.nodes[0].0);
+        let wrong = Request {
+            code: Box::new(|| Ok(RecoveryCode::generate())),
+            ..request(&b)
+        };
+        let e = prepare(&target(dir.path()), wrong).err().unwrap();
+        assert!(e.to_string().contains("recovery code"), "{e:#}");
+        assert!(!db_path(dir.path()).exists());
+        let p = prepare(&target(dir.path()), request(&b)).unwrap();
+        assert!(!p.notes.iter().any(|n| n.contains("not locked")));
+        commit(&target(dir.path()), p).unwrap();
+        let tls = NodeTls::load(&dir.path().join(PKI_DIR)).unwrap().unwrap();
+        assert!(orbivisor_peer::pki::signed_node_cert(
+            &b.ca_pem,
+            &tls.cert_pem,
+            b.nodes[0].0
+        ));
+
+        let plain = backup(false).await;
+        let dir = tempfile::tempdir().unwrap();
+        set_node_id(dir.path(), plain.nodes[0].0);
+        let p = prepare(&target(dir.path()), request(&plain)).unwrap();
+        assert!(p.notes.iter().any(|n| n.contains("not locked")));
     }
 
     #[tokio::test]
@@ -1219,6 +1307,7 @@ mod tests {
         let args = |list: bool, insecure_http: bool| Args {
             file: (!list).then(|| key.to_string()),
             recovery_key_file: Some(rk.clone()),
+            ca_recovery_code_file: None,
             as_node: None,
             force: false,
             yes: false,

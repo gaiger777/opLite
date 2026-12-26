@@ -71,6 +71,7 @@ async fn node(env: &Env, name: &str) -> Uuid {
         security: None,
         attestation: None,
         exec_watch: None,
+        ca: None,
         confidential: None,
         dhcp: None,
         sdn: None,

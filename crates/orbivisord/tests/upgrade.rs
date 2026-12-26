@@ -29,10 +29,10 @@ use common::{Daemon, eventually};
 use orbivisor_types::alert::{DEFAULT_RULE_LABEL, default_safety_rules};
 use orbivisor_types::node::{
     AI_ASSISTANT, AI_LOG_TOOLS, AI_MCP_CLIENT, AI_MCP_SERVER, AI_OPENAI_COMPATIBLE, ALERT_SAFETY,
-    ALERT_SILENCE, API_TOKEN_POLICY, AUDIT_CHAIN, AUDIT_HARDENING, BACKUP_API, CAPACITY_FORECAST,
-    CEPH_CRUSH_TOPOLOGY, CEPH_KEY_ROTATION, CEPH_LIFECYCLE, CEPH_MAINTENANCE, CEPH_POOL_CHANGE,
-    CEPH_POOL_POLICY, CLONE_SNAPSHOT, CLUSTER_UPGRADE, CONFIDENTIAL_VM, DEPLOY_GPUS,
-    DISK_ENCRYPTION, DISK_MOVE, DPM, ENCRYPTED_DISK_MOVE, FEATURES, FOLDER_HOSTS,
+    ALERT_SILENCE, API_TOKEN_POLICY, AUDIT_CHAIN, AUDIT_HARDENING, BACKUP_API, CA_LOCK,
+    CAPACITY_FORECAST, CEPH_CRUSH_TOPOLOGY, CEPH_KEY_ROTATION, CEPH_LIFECYCLE, CEPH_MAINTENANCE,
+    CEPH_POOL_CHANGE, CEPH_POOL_POLICY, CLONE_SNAPSHOT, CLUSTER_UPGRADE, CONFIDENTIAL_VM,
+    DEPLOY_GPUS, DISK_ENCRYPTION, DISK_MOVE, DPM, ENCRYPTED_DISK_MOVE, FEATURES, FOLDER_HOSTS,
     FOLDER_WORKSPACES, FREE_PAGE_REPORTING, GPU, GPU_DEFAULT_POLICY, GUEST_AGENT_UPDATE,
     GUEST_TOOLS, GUEST_TOOLS_INJECT, GUEST_TOOLS_RERUN, HA_FLAP, HA_LIVE_ENABLE, HARDENED_VM,
     HARDWARE_HEALTH, HOST_RESERVE, HOST_TRUST, IMAGE_LIBRARY, KERNEL_IPAM, LB_AUTOSCALE,
@@ -167,6 +167,8 @@ const MIXED_CHECKED: &[&str] = &[
     CLONE_SNAPSHOT,
     // 계획 156: 부하 분산 자동 확장 설정이 섞인 판에서 409(SDN·원본을 보기 전에)
     LB_AUTOSCALE,
+    // 계획 171: CA 교체가 섞인 판에서 409
+    CA_LOCK,
 ];
 
 /// 저장소 개발 키로 서명한 노드 기준 `opl2` 키(1년)
@@ -723,6 +725,7 @@ async fn rolling_upgrade_from_the_previous_build() {
     let sdn_builtin_is_new = new.contains(&SDN_BUILTIN);
     let power_is_new = new.contains(&POWER_METRICS);
     let dpm_is_new = new.contains(&DPM);
+    let ca_lock_is_new = new.contains(&CA_LOCK);
     let usage_energy_is_new = new.contains(&USAGE_ENERGY);
     let gpu_is_new = new.contains(&GPU);
     let deploy_gpus_is_new = new.contains(&DEPLOY_GPUS);
@@ -930,6 +933,26 @@ async fn rolling_upgrade_from_the_previous_build() {
             // 거절한다(계획 93).
             let err = nodes[i]
                 .ctl(&["dpm", "set", "mode=recommend"])
+                .await
+                .unwrap_err();
+            assert!(
+                err.to_string().ends_with("(cluster_upgrading)"),
+                "{step}: {err}"
+            );
+        }
+        if i + 1 < nodes.len() && ca_lock_is_new {
+            // 섞인 판: 옛 노드는 클러스터 정보의 새 칸을 풀지 못하므로 새 노드가 CA 교체를 409 `cluster_upgrading`으로
+            // 거절한다(계획 171).
+            let code = nodes[i].path("ca-code");
+            let err = nodes[i]
+                .ctl(&[
+                    "cluster",
+                    "ca",
+                    "rotate",
+                    "--yes",
+                    "--new-recovery-code-file",
+                    code.to_str().unwrap(),
+                ])
                 .await
                 .unwrap_err();
             assert!(

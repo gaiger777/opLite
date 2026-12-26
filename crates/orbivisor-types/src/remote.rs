@@ -22,10 +22,13 @@ pub struct RemoteSpec {
     pub url: String,
     /// 원격 클러스터 CA 인증서의 지문 `sha256:<소문자 16진수 64자>`. TLS는 이 CA 하나만 믿는다.
     pub ca_fingerprint: String,
+    /// 원격이 CA를 교체하는 동안의 새 CA 지문(계획 171 §6). 있으면 이 CA도 믿는다. 기능 `ca-lock`을 모든 노드가 알릴 때만 저장한다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub next_ca_fingerprint: Option<String>,
     /// 원격 클러스터에서 만든 API 토큰. API는 내보내지 않는다.
     pub token: String,
-    /// 등록하거나 바꿀 때 서버가 받아 `ca_fingerprint`와 맞는지 확인한 원격 클러스터 CA 인증서(PEM, 정확히
-    /// 하나). 노드는 연결할 때 CA를 다시 받지 않고 이것만 믿는다.
+    /// 등록하거나 바꿀 때 서버가 받아 지문과 맞는지 확인한 원격 클러스터 CA 인증서(PEM, 지문마다 하나까지). 노드는 연결할 때 CA를 다시 받지 않고 이것만 믿는다.
     pub ca_pem: String,
     /// 원격 클러스터의 id(원격이 알려 준 값). CA를 교체한 클러스터는 id가 지금 CA의 지문과 다르며, 백업·복구 지점의 출처는
     /// id로 적힌다. 지문과 같으면 쓰지 않는다. 기능 `ca-lock`을 모든 노드가 알릴 때만 저장한다.
@@ -116,11 +119,22 @@ impl RemoteSpec {
             .unwrap_or(&self.ca_fingerprint)
     }
 
+    /// 이 원격의 CA로 받을 지문들
+    pub fn pins(&self) -> impl Iterator<Item = &String> {
+        std::iter::once(&self.ca_fingerprint).chain(&self.next_ca_fingerprint)
+    }
+
     /// 검증하고 저장할 모양으로 바꾼다: url의 앞뒤 공백과 끝 `/`를 떼고, 지문을 `sha256:<소문자>`로.
     pub fn normalize(&mut self) -> Result<(), RemoteSpecError> {
         self.url = normalize_url(&self.url)?;
         self.ca_fingerprint =
             normalize_ca_fingerprint(&self.ca_fingerprint).ok_or(RemoteSpecError::Fingerprint)?;
+        if let Some(next) = &mut self.next_ca_fingerprint {
+            *next = normalize_ca_fingerprint(next).ok_or(RemoteSpecError::Fingerprint)?;
+        }
+        if self.next_ca_fingerprint.as_ref() == Some(&self.ca_fingerprint) {
+            self.next_ca_fingerprint = None;
+        }
         if token_id(&self.token).is_none() {
             return Err(RemoteSpecError::Token);
         }
@@ -226,6 +240,7 @@ mod tests {
             token: TOKEN.into(),
             ca_pem: CA_PEM.into(),
             cluster_identity: None,
+            next_ca_fingerprint: None,
         }
     }
 
@@ -444,6 +459,7 @@ mod tests {
             token: "x".into(),
             ca_pem: String::new(),
             cluster_identity: None,
+            next_ca_fingerprint: None,
         };
         assert_eq!(s.normalize(), Err(RemoteSpecError::Url));
     }

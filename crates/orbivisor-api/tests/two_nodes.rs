@@ -567,6 +567,7 @@ fn node_resource(node: &Node, node_ha: Option<NodeHa>) -> Resource<NodeSpec, Nod
         security: None,
         attestation: None,
         exec_watch: None,
+        ca: None,
         confidential: None,
         dhcp: None,
         sdn: None,

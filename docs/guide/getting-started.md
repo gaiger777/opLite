@@ -55,8 +55,9 @@ data_dir = "/tmp/opl/node2"
 run_dir = "/tmp/opl/run2"
 TOML
 cargo run -p orbivisord -- --config /tmp/opl/node2.toml &
-cargo run -p orbivisorctl -- cluster join "$(cargo run -q -p orbivisorctl -- cluster join-token)" \
-    --socket /tmp/opl/run2/orbivisord.sock
+cargo run -p orbivisorctl -- cluster join-token --name node2 --address 127.0.0.1:8016 \
+    --cluster-address 127.0.0.1:8017             # cluster init이 보인 CA 복구 코드를 묻는다
+cargo run -p orbivisorctl -- cluster join 'opl-join://…' --socket /tmp/opl/run2/orbivisord.sock
 cargo run -p orbivisorctl -- cluster status
 ```
 
@@ -170,10 +171,10 @@ packaging/iso/build-iso.sh --netinst netinst.iso --deb dist/orbivisor_0.1.0_amd6
 | 고르기 | 첫 부팅에 하는 일 |
 |---|---|
 | Set up later (기본) | 없음. 아래처럼 콘솔에서 `cluster init`·`join`을 한다 |
-| Create a new cluster | 물은 이름으로 `cluster init`. 관리자 비밀번호와 CA 지문은 `/root/orbivisor-cluster-init.txt`(root만 읽음)에 쓴다 |
-| Join an existing cluster | 물은 합류 URL로 `cluster join`. URL은 설치 바로 전에 만든다(`orbivisorctl cluster join-token` — 한 번 쓰고 1시간. 더 걸리면 `--ttl`) |
+| Create a new cluster | 물은 이름으로 `cluster init`. 관리자 비밀번호, CA 지문, [CA 복구 코드](cluster.md#클러스터-ca와-복구-코드)는 `/root/orbivisor-cluster-init.txt`(root만 읽음)에 쓴다 |
+| Join an existing cluster | 물은 합류 URL로 `cluster join`. URL은 설치 바로 전에 만든다(`orbivisorctl cluster join-token --name … --address …` — 한 번 쓰고 1시간. 더 걸리면 `--ttl`) |
 
-- **비밀번호 파일은 옮겨 적고 지운다.** 콘솔 화면과 저널에는 비밀번호를 찍지 않고 파일 자리만 알린다.
+- **비밀번호 파일은 옮겨 적고 지운다.** 복구 코드가 노드에 남아 있으면 CA 키를 잠근 뜻이 없다. 콘솔 화면과 저널에는 비밀번호를 찍지 않고 파일 자리만 알린다.
 - 합류 URL 칸은 가려져 보인다. BMC 원격 콘솔이면 붙여 넣는다. 비우면 합류하지 않고 설치만 한다.
 - 결과는 콘솔 로그인 화면에 나온다. 실패하면 `journalctl -u orbivisor-firstboot`에 까닭이 있고, 다시 하지 않으므로 콘솔에서 손으로
   한다(합류 URL은 지워졌으니 새로 만든다). 합류는 상대에 닿지 못한 때만 5분쯤 다시 해 본다.
@@ -212,10 +213,10 @@ packaging/iso/build-iso.sh --netinst netinst.iso --deb dist/orbivisor_0.1.0_amd6
 
 ```bash
 # 첫 노드(root)
-orbivisorctl cluster init --name prod            # admin 비밀번호(한 번만 나온다), CA 지문, 합류 URL, 끝 줄에 SDN
+orbivisorctl cluster init --name prod            # admin 비밀번호와 CA 복구 코드(한 번만 나온다 — 클러스터 밖에 적어 둔다), CA 지문, 끝 줄에 SDN
 # SDN (OVN): setting up in the background on node1; follow it with `orbivisorctl sdn status`
 orbivisorctl login --server https://10.0.0.11:8006 --ca-fingerprint sha256:...
-orbivisorctl cluster join-token                  # 합류 URL은 한 번 쓰고 1시간 간다. 노드마다 새로 만든다
+orbivisorctl cluster join-token --name node2 --address 10.0.0.12   # 복구 코드를 묻는다. 합류 URL은 한 번 쓰고 1시간 간다. 노드마다 새로 만든다
 # 다른 노드(root)
 orbivisorctl cluster join 'opl-join://…'
 ```

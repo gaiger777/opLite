@@ -2,7 +2,8 @@ import { act, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 
-import { joinCommand } from "@/nodes/JoinDialogs";
+import fixture from "@/lib/clusterCa.fixture.json";
+import { endpoint, joinCommand } from "@/nodes/JoinDialogs";
 import { NodesPage } from "@/nodes/NodesPage";
 import { expectNoAxeViolations } from "@/test/axe";
 import { NODE } from "@/test/fixtures";
@@ -22,8 +23,12 @@ const member = (id: string, name: string | null, extra = {}) => ({
   ...extra,
 });
 
+// 아직 CA 키를 잠그지 않은 클러스터
+const LOCK = { ...fixture.lock, name: "lab", address: "node-b:8006", locked: undefined };
+
 beforeEach(() =>
   server.use(
+    http.get(apiUrl("/cluster/ca/lock"), () => HttpResponse.json(LOCK)),
     http.get(apiUrl("/cluster"), () =>
       HttpResponse.json({
         name: "lab",
@@ -238,4 +243,71 @@ it("keeps the form open when issuing fails", async () => {
     "You do not have permission to do this.",
   );
   expect(screen.queryByRole("dialog", { name: "Join a new node" })).not.toBeInTheDocument();
+});
+
+it("reads host and port like the CLI", () => {
+  expect(endpoint("10.0.0.7", 8006)).toEqual({ host: "10.0.0.7", full: "10.0.0.7:8006" });
+  expect(endpoint("n2:9000", 8006)).toEqual({ host: "n2", full: "n2:9000" });
+  expect(endpoint("fd00::7", 8007)).toEqual({ host: "fd00::7", full: "[fd00::7]:8007" });
+  expect(endpoint("[fd00::7]:9", 8007)).toEqual({ host: "fd00::7", full: "[fd00::7]:9" });
+  for (const bad of ["", "a b", "n2:", "n2:0", "n2:70000", "https://n2", "[fd00::7"]) {
+    expect(endpoint(bad, 8006)).toBeNull();
+  }
+});
+
+it("signs the new node's certificates in the browser when the CA key is locked", async () => {
+  const user = userEvent.setup();
+  const node = "0198f0a0-0000-7000-8000-000000000009";
+  let sent = "";
+  server.use(
+    http.get(apiUrl("/cluster/ca/lock"), () =>
+      HttpResponse.json({ ...LOCK, locked: fixture.lock.locked }),
+    ),
+    http.get(apiUrl("/cluster/join-tokens/node-id"), ({ request }) => {
+      expect(new URL(request.url).searchParams.get("name")).toBe("node-new");
+      return HttpResponse.json({ node });
+    }),
+    http.post(apiUrl("/cluster/join-tokens/signed"), async ({ request }) => {
+      sent = await request.text();
+      return HttpResponse.json({ expires_at: 1_900_000_000 }, { status: 201 });
+    }),
+  );
+  mockLists({ node: [NODE] });
+  renderPage(<NodesPage />);
+  await user.click(await screen.findByRole("button", { name: "Add a node" }));
+  const form = await screen.findByRole("dialog", { name: "Issue a join token" });
+  const code = await within(form).findByLabelText("CA recovery code");
+  const submit = within(form).getByRole("button", { name: "Issue a join token" });
+  await user.click(submit);
+  expect(within(form).getByText("Enter a name.")).toBeInTheDocument();
+
+  await user.type(within(form).getByLabelText("New node name"), "node-new");
+  await user.type(within(form).getByLabelText("New node address"), "10.0.0.9");
+  await user.type(code, "OCA1-nope");
+  await user.click(submit);
+  expect(await within(form).findByText(/This is not a recovery code/)).toBeInTheDocument();
+  expect(sent).toBe("");
+
+  await user.clear(code);
+  await user.type(code, fixture.code);
+  await user.click(submit);
+  const dialog = await screen.findByRole("dialog", { name: "Join a new node" });
+  const command = within(dialog).getByLabelText<HTMLInputElement>("Command").value;
+  const url =
+    /^orbivisorctl cluster join 'opl-join:\/\/node-b:8006\?token=(oplk_\w+)&ca=sha256:\w{64}&v=2'$/;
+  const token = url.exec(command)?.[1] ?? "";
+  expect(JSON.parse(sent)).toMatchObject({
+    ttl_secs: 3600,
+    join: {
+      node,
+      name: "node-new",
+      address: "10.0.0.9:8006",
+      cluster_addresses: ["10.0.0.9:8007"],
+      witness: false,
+    },
+  });
+  // 코드와 토큰의 비밀은 서버로 가지 않는다.
+  expect(sent).not.toContain(fixture.code);
+  expect(token.split("_")[2]).toHaveLength(64);
+  expect(sent).not.toContain(token.split("_")[2]);
 });

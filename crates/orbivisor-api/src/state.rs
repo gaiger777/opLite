@@ -54,6 +54,8 @@ pub struct AppState {
     pub audit: Arc<AuditLog>,
     /// 이 노드의 키로 하는 서명(사용량 보고서 형식 2). 노드 키를 쓸 수 없으면 없다.
     pub node_signer: Option<Arc<orbivisor_types::audit_sign::LineSigner>>,
+    /// 이 노드가 노드 사이 통신에서 지금 믿는 CA(PEM, 교체하는 동안은 둘)
+    pub trusted_ca_pem: Option<String>,
     /// 이 노드의 지표(opld의 측정기 저장소). 없으면 지표 API가 이 노드를 `unsupported`로 보인다.
     pub metrics: Option<Arc<dyn MetricsSource>>,
     /// 이 노드 계량기의 열린 칸(계획 87-3 `ReadOpenUsage`와 같은 것 — 87-4 질의의 "지금 시간"). 없으면 이 노드의 열린 칸은 빠진다.
@@ -226,6 +228,7 @@ impl AppState {
             import_credentials: Arc::default(),
             audit: Arc::new(AuditLog::disabled()),
             node_signer: None,
+            trusted_ca_pem: None,
             metrics: None,
             metrics_router: Arc::default(),
             open_usage: None,

@@ -287,12 +287,22 @@ impl Daemon {
 
     /// `oplctl cluster init --no-sdn`으로 새 클러스터를 만들고 출력(비밀번호, CA 지문, 조인 URL)을 기억한다.
     pub async fn init(&mut self, cluster: &str) -> String {
-        self.init_with(cluster, &["--no-sdn"]).await
+        self.init_with(cluster, &["--no-sdn", "--unlocked-ca"])
+            .await
     }
 
     /// `oplctl cluster init`(SDN 기본 켬, 계획 92) — 출력은 [`Self::init`]과 같이 기억한다.
     pub async fn init_sdn(&mut self, cluster: &str) -> String {
-        self.init_with(cluster, &[]).await
+        self.init_with(cluster, &["--unlocked-ca"]).await
+    }
+
+    /// 사용자가 하듯 CA 키를 잠그고 만든다. 복구 코드를 돌려준다. 첫 합류 URL은 없다.
+    pub async fn init_locked(&mut self, cluster: &str) -> String {
+        let out = self.init_with(cluster, &["--no-sdn"]).await;
+        out.lines()
+            .find_map(|l| Some(l.trim()).filter(|l| l.starts_with("OCA1-")))
+            .unwrap_or_else(|| panic!("no recovery code in {out}"))
+            .to_string()
     }
 
     async fn init_with(&mut self, cluster: &str, extra: &[&str]) -> String {
@@ -308,7 +318,10 @@ impl Daemon {
         };
         self.admin_password = Some(field("admin password (shown only once): "));
         self.ca_fingerprint = Some(field("CA fingerprint: "));
-        self.join_url = Some(format!("opl-join://{}", field("opl-join://")));
+        self.join_url = out.lines().find_map(|l| {
+            let l = l.trim();
+            l.starts_with("opl-join://").then(|| l.to_string())
+        });
         self.wait_api().await;
         out
     }

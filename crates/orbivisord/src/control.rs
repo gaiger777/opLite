@@ -25,6 +25,8 @@ pub enum Request {
     Init {
         cluster_name: String,
         sdn: Option<bool>,
+        /// CA 키를 복구 코드로 잠그고 만든다(계획 171). 답에 `recovery_code`가 한 번 있다.
+        lock_ca: bool,
         reply: Reply,
     },
     Join {
@@ -98,6 +100,9 @@ struct InitBody {
     cluster_name: String,
     #[serde(default)]
     sdn: Option<bool>,
+    /// 없으면 잠그지 않는다: 복구 코드를 보일 줄 모르는 옛 `orbivisorctl`이다.
+    #[serde(default)]
+    lock_ca: bool,
 }
 
 #[derive(Deserialize)]
@@ -148,6 +153,7 @@ fn router(ctx: Ctx) -> Router {
                     ask(&ctx, |reply| Request::Init {
                         cluster_name: b.cluster_name,
                         sdn: b.sdn,
+                        lock_ca: b.lock_ca,
                         reply,
                     })
                     .await

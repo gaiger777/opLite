@@ -81,14 +81,19 @@ impl RequestDesk {
 impl CertDesk for RequestDesk {
     async fn sync(&self, node: Uuid, wants: Vec<SignRequest>) -> Result<Vec<IssuedCert>, String> {
         let spec = cluster_spec(&self.cluster).map_err(|e| e.to_string())?;
-        if spec.ca_key_locked.is_none() {
+        // 잠그지 않은 클러스터도 CA를 바꾸는 동안에는 새 CA의 키가 없다.
+        let (issuer, key) = spec.issuing_ca();
+        if key.is_none() {
             return Err("the cluster CA key is not locked".into());
         }
         for (i, want) in wants.iter().enumerate() {
             if want.node != node || wants[..i].iter().any(|w| w.purpose == want.purpose) {
                 return Err("a node asks for its own certificates, one for each purpose".into());
             }
-            check(want, &spec.ca_cert_pem).map_err(|e| e.to_string())?;
+            // 교체하는 동안 노드는 옛 인증서나 새 인증서의 키로 서명한다.
+            check(want, &spec.ca_cert_pem)
+                .or_else(|_| check(want, issuer))
+                .map_err(|e| e.to_string())?;
         }
         for purpose in [CertPurpose::Node, CertPurpose::Api] {
             if wants.iter().any(|w| w.purpose == purpose) {
@@ -106,7 +111,7 @@ impl CertDesk for RequestDesk {
         }
         let mut certs = Vec::new();
         for want in wants {
-            certs.extend(self.put(want, &spec.ca_cert_pem).await?);
+            certs.extend(self.put(want, issuer).await?);
         }
         Ok(certs)
     }
@@ -154,7 +159,12 @@ pub struct NodeHostsView {
 pub struct CaRequests {
     /// 잠근 키가 묶인 클러스터 정보의 id
     pub cluster: Uuid,
+    /// 서명할 CA. 교체에서 인증서를 바꾸는 동안은 새 CA다.
     pub ca_pem: String,
+    /// 교체하는 동안의 옛 CA. 노드가 요청에 서명한 키의 인증서는 이것이 냈을 수 있다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub old_ca_pem: Option<String>,
     /// 없으면 잠그지 않은 클러스터다(요청도 없다).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
@@ -211,10 +221,13 @@ pub async fn list_requests(
             request: r.spec.request,
         })
         .collect();
+    let (ca_pem, locked) = info.spec.issuing_ca();
+    let (ca_pem, locked) = (ca_pem.to_string(), locked.cloned());
     Ok(Json(CaRequests {
         cluster: info.id,
-        ca_pem: info.spec.ca_cert_pem,
-        locked: info.spec.ca_key_locked,
+        old_ca_pem: (ca_pem != info.spec.ca_cert_pem).then_some(info.spec.ca_cert_pem),
+        ca_pem,
+        locked,
         requests,
         nodes,
     }))
@@ -255,9 +268,10 @@ pub async fn answer_request(
         .cluster
         .get::<CaRequestSpec>(id)?
         .ok_or_else(|| ApiError::not_found("certificate request not found"))?;
-    let ca_pem = crate::cluster::cluster_info(&state)?.spec.ca_cert_pem;
+    let info = crate::cluster::cluster_info(&state)?;
+    let (ca_pem, _) = info.spec.issuing_ca();
     let wanted = &request.spec.request;
-    if !answers(&answer.cert_pem, wanted, &ca_pem) {
+    if !answers(&answer.cert_pem, wanted, ca_pem) {
         return Err(ApiError::conflict(
             "ca_request_changed",
             "the certificate does not answer this request; list the requests and sign again",

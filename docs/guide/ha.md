@@ -474,7 +474,7 @@ address = "10.0.0.13"
 witness = true
 TOML
 sudo orbivisord --config /etc/orbivisor/orbivisord.toml &
-orbivisorctl cluster join-token                  # 일반 노드의 API에 로그인한 곳에서
+orbivisorctl cluster join-token --name wit --address 10.0.0.13 --witness   # 일반 노드의 API에 로그인한 곳에서
 sudo orbivisorctl cluster join 'opl-join://…'    # 위트니스에서
 orbivisorctl cluster status                      # WITNESS 열이 true, 경고 없음
 ```

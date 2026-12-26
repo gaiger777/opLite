@@ -162,7 +162,7 @@ pub(crate) async fn dummy_hash() -> String {
     .clone()
 }
 
-pub(crate) fn random_hex(bytes: usize) -> String {
+pub fn random_hex(bytes: usize) -> String {
     let mut buf = vec![0u8; bytes];
     getrandom::fill(&mut buf).expect("system random source");
     hex::encode(buf)

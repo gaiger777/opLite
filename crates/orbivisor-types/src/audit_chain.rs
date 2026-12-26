@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::audit::AuditEntry;
-use crate::audit_sign::{KeyCert, LineSigner, SIGNATURE_LEN};
+use crate::audit_sign::{KeyCert, LineSigner, SIGNATURE_LEN, SignError};
 
 /// 감사 로그 파일 이름(회전한 것은 `audit.log.1`, `.2`… — 수가 클수록 오래됨)
 pub const LOG_FILE_NAME: &str = "audit.log";
@@ -225,6 +225,8 @@ pub fn last_detail(path: &Path, action: &str) -> io::Result<Option<String>> {
 pub struct Trust {
     /// 클러스터 CA. 없으면 서명이 로그 안의 인증서와 맞는지만 본다.
     pub ca_pem: Option<String>,
+    /// 교체한 옛 CA들. 교체할 때 노드들이 쓰던 키의 줄만 믿는다.
+    pub past: Vec<crate::ca::PastCa>,
     /// 이 로그의 노드. 모르면(바깥 사본) 노드 인증서이기만 하면 된다.
     pub node: Option<Uuid>,
     /// 마지막 키의 지문(감사자가 미리 받은 것)
@@ -233,6 +235,21 @@ pub struct Trust {
     pub every_signature: bool,
     /// 서명이 하나도 없으면 문제로 본다.
     pub required: bool,
+}
+
+impl Trust {
+    /// 때 `at_ms`의 줄에 서명한 키를 믿는지. 옛 CA의 키는 샜을 수 있으므로, 옛 CA의 인증서는 교체 때 남긴 지문의 것이고 교체
+    /// 앞의 줄일 때만 받는다.
+    fn check(&self, key: &KeyCert, ca_pem: &str, at_ms: u64) -> Result<(), SignError> {
+        key.trusted(ca_pem, self.node, at_ms).or_else(|e| {
+            self.past
+                .iter()
+                .filter(|p| at_ms / 1000 <= p.until)
+                .filter(|p| p.node_certs.iter().any(|f| f == key.fingerprint()))
+                .find_map(|p| key.trusted(&p.cert_pem, self.node, at_ms).ok())
+                .ok_or(e)
+        })
+    }
 }
 
 /// 줄에 서명한 키 하나(키 알림마다)
@@ -604,7 +621,7 @@ impl ChainVerifier {
             Some(key) => {
                 if s.distrust.is_none()
                     && let Some(ca) = &s.trust.ca_pem
-                    && let Err(e) = key.trusted(ca, s.trust.node, p.time)
+                    && let Err(e) = s.trust.check(key, ca, p.time)
                 {
                     s.distrust = Some(e.to_string());
                 }
@@ -649,7 +666,7 @@ impl ChainVerifier {
                 .trust
                 .ca_pem
                 .as_ref()
-                .and_then(|ca| cert.trusted(ca, s.trust.node, line.time).err())
+                .and_then(|ca| s.trust.check(&cert, ca, line.time).err())
                 .map(|e| e.to_string());
             let key = ChainKey {
                 fingerprint: cert.fingerprint().to_string(),
@@ -1526,6 +1543,35 @@ mod tests {
         };
         let r = trusted(&signed_chain(&[&mine, &again]), t);
         assert_eq!(kinds(&r), [ChainProblemKind::UnknownKey], "{r:?}");
+    }
+
+    /// CA를 교체한 뒤에도 옛 줄은 맞다. 옛 CA의 키를 가진 사람이 만든 다른 인증서나 교체 뒤의 줄은 믿지 않는다.
+    #[test]
+    fn lines_from_before_a_ca_rotation_need_a_kept_key() {
+        let (old, new, node) = (ca(), ca(), Uuid::now_v7());
+        let mine = old.node(node, 0, 100, None);
+        let past = |keys: &[&LineSigner], until: u64| crate::ca::PastCa {
+            cert_pem: old.pem.clone(),
+            node_certs: keys.iter().map(|k| k.fingerprint().to_string()).collect(),
+            until,
+        };
+        let lines = signed_chain(&[&mine]);
+        for (past, broken) in [
+            (vec![past(&[&mine], 50)], false),
+            (vec![], true),
+            (vec![past(&[&old.node(node, 0, 100, None)], 50)], true),
+            (vec![past(&[&mine], 0)], true),
+        ] {
+            let t = Trust {
+                past,
+                ..trust(&new.pem, node)
+            };
+            let r = trusted(&lines, t);
+            assert_eq!(r.broken(), broken, "{r:?}");
+        }
+        // 교체하는 동안은 둘 다 믿는다.
+        let both = format!("{}{}", old.pem, new.pem);
+        assert!(!trusted(&lines, trust(&both, node)).broken());
     }
 
     /// 줄의 시각은 1초다. 지금은 끝난 인증서여도 그때 유효했으면 맞다.

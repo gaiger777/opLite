@@ -6,17 +6,20 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use orbivisor_cluster::Cluster;
 use orbivisor_cluster::types::NodeId;
+use orbivisor_cluster::{Cluster, ClusterError};
 use orbivisor_peer::pki::request::sign_request;
 use orbivisor_peer::pki::{
-    ApiTls, NodeTls, PkiError, cert_names, drop_pending_key, needs_renewal, pending_key,
+    ApiTls, NodeTls, PkiError, cert_names, drop_pending_key, fingerprint, needs_renewal,
+    pending_key, rotation, signed_api_cert, signed_node_cert,
 };
 use orbivisor_peer::{CertDesk, IssuedCert, Peers};
-use orbivisor_types::ca::{CaRequestSpec, CertPurpose, SignRequest};
+use orbivisor_types::audit_sign::KeyCert;
+use orbivisor_types::ca::{CaRequestSpec, CaStep, CertPurpose, NodeCa, SignRequest};
 use orbivisor_types::cluster::ClusterSpec;
 use orbivisor_types::host::same_host;
-use orbivisor_types::node::NodeSpec;
+use orbivisor_types::node::{Node, NodeSpec};
+use orbivisor_types::task::{TaskSpec, TaskState};
 use tokio::sync::Notify;
 
 /// 바라는 것과 서명된 것을 견주는 간격
@@ -59,13 +62,19 @@ fn reason(cert_pem: &str, names: &[String]) -> Result<Option<String>, PkiError> 
 }
 
 impl CertKeeper {
-    /// 잠긴 클러스터인지(스스로 서명할 CA 키가 없는지)
-    fn locked(&self) -> bool {
-        self.cluster
-            .list::<ClusterSpec>()
-            .ok()
-            .and_then(|(_, l)| l.into_iter().next())
-            .is_some_and(|c| c.spec.ca_key_pem.is_empty() && c.spec.ca_key_locked.is_some())
+    fn spec(&self) -> Option<ClusterSpec> {
+        let (_, list) = self.cluster.list::<ClusterSpec>().ok()?;
+        list.into_iter().next().map(|c| c.spec)
+    }
+
+    /// 이 노드가 스스로 서명하지 못하는지: CA 키가 잠겼거나, 새 CA로 인증서를 바꾸는 중이다.
+    fn asks(spec: &ClusterSpec) -> bool {
+        reissuing(spec) || (spec.ca_key_pem.is_empty() && spec.ca_key_locked.is_some())
+    }
+
+    fn api_names(&self) -> Result<Vec<String>, String> {
+        let settings = crate::settings::current(&self.cluster).map_err(|e| e.to_string())?;
+        Ok(settings.spec.api_names)
     }
 
     fn request(
@@ -80,18 +89,27 @@ impl CertKeeper {
     }
 
     /// 지금 바라는 인증서 전부
-    fn wants(&self) -> Result<Vec<SignRequest>, String> {
+    fn wants(&self, spec: &ClusterSpec) -> Result<Vec<SignRequest>, String> {
         let text = |e: PkiError| e.to_string();
+        let new_ca = || Some("the cluster CA was replaced".to_string());
+        let (issuer, _) = spec.issuing_ca();
         let mut wants = Vec::new();
-        if let Some(why) = reason(&self.tls.cert_pem, &self.names).map_err(text)? {
+        let why = if signed_node_cert(issuer, &self.tls.cert_pem, self.cluster.id().0) {
+            reason(&self.tls.cert_pem, &self.names).map_err(text)?
+        } else {
+            new_ca()
+        };
+        if let Some(why) = why {
             wants.push(self.request(CertPurpose::Node, self.names.clone(), why)?);
         }
         if self.api.is_some() {
-            let extra = crate::settings::current(&self.cluster)
-                .map_err(|e| e.to_string())?
-                .spec
-                .api_names;
-            let kept = ApiTls::load(&self.pki).map_err(text)?;
+            let extra = self.api_names()?;
+            let kept = if reissuing(spec) {
+                rotation::next_api(&self.pki)
+            } else {
+                ApiTls::load(&self.pki)
+            }
+            .map_err(text)?;
             // API 이름이 없으면 노드 인증서를 그대로 쓴다.
             if !extra.is_empty() {
                 let mut names = self.names.clone();
@@ -101,6 +119,7 @@ impl CertKeeper {
                     }
                 }
                 let why = match &kept {
+                    Some(k) if !signed_api_cert(issuer, &k.cert_pem) => new_ca(),
                     Some(k) => reason(&k.cert_pem, &names).map_err(text)?,
                     None => Some("API names were set".into()),
                 };
@@ -145,8 +164,13 @@ impl CertKeeper {
 
     /// 새 노드 인증서로 다시 시작할 차례인지. 여러 노드가 함께 서명받아도 과반수가 함께 끊기지 않게, 서명을 받고 아직 다시
     /// 시작하지 않은(요청이 남은) 온라인 노드 가운데 id가 가장 작은 것부터 한다.
-    fn my_turn(&self) -> bool {
+    fn my_turn(&self, spec: &ClusterSpec) -> bool {
         let me = self.cluster.id().0;
+        if let Some(r) = &spec.ca_rotation
+            && let Ok(next) = fingerprint(&r.new_ca_pem)
+        {
+            return self.after_lower(|n| crate::ca_rotation::done(n, r.step, &next));
+        }
         let Ok((_, requests)) = self.cluster.list::<CaRequestSpec>() else {
             return true;
         };
@@ -160,20 +184,33 @@ impl CertKeeper {
     }
 
     /// 서명된 인증서를 끼운다. 노드 인증서를 끼웠으면 true(데몬을 다시 시작한다).
-    fn install(&self, certs: Vec<IssuedCert>) -> Result<bool, PkiError> {
+    fn install(&self, spec: &ClusterSpec, certs: Vec<IssuedCert>) -> Result<bool, String> {
+        let text = |e: PkiError| e.to_string();
+        let (issuer, _) = spec.issuing_ca();
         let mut restart = false;
         for cert in certs {
+            let ours = match cert.purpose {
+                CertPurpose::Node => signed_node_cert(issuer, &cert.cert_pem, self.cluster.id().0),
+                CertPurpose::Api => signed_api_cert(issuer, &cert.cert_pem),
+            };
+            if !ours {
+                return Err("a received certificate is not from the cluster CA".into());
+            }
             match cert.purpose {
                 CertPurpose::Api => {
-                    let key = pending_key(&self.pki, CertPurpose::Api)?;
-                    save_api(&self.pki, &cert.cert_pem, &key)?;
+                    let key = pending_key(&self.pki, CertPurpose::Api).map_err(text)?;
+                    save_api(&self.pki, &cert.cert_pem, &key, reissuing(spec)).map_err(text)?;
                     tracing::info!("installed the API certificate an administrator signed");
                     if let Some(api) = &self.api {
                         api.notify_one();
                     }
                 }
-                CertPurpose::Node if self.my_turn() => {
-                    NodeTls::install(&self.pki, &cert.cert_pem)?;
+                CertPurpose::Node if self.my_turn(spec) && !self.busy() => {
+                    if reissuing(spec) {
+                        let serve_old = self.api_names()?.is_empty();
+                        rotation::keep_old(&self.pki, &self.tls, serve_old).map_err(text)?;
+                    }
+                    NodeTls::install(&self.pki, &cert.cert_pem).map_err(text)?;
                     restart = true;
                 }
                 CertPurpose::Node => {}
@@ -184,16 +221,150 @@ impl CertKeeper {
 
     /// 한 번 맞춘다. `asked`는 서버에 남아 있을 수 있는 요청이 있는지다(처음에는 지난 데몬이 남긴 것이 있을 수 있어 true).
     async fn step(&self, asked: &mut bool) -> Result<bool, String> {
-        if !self.locked() {
+        let Some(spec) = self.spec() else {
+            return Ok(false);
+        };
+        if self.follow_rotation(&spec).await? {
+            return Ok(true);
+        }
+        if !Self::asks(&spec) {
             return Ok(false);
         }
-        let wants = self.wants()?;
+        let wants = self.wants(&spec)?;
         if wants.is_empty() && !*asked {
             return Ok(false);
         }
         let certs = self.sync(&wants).await?;
         *asked = !wants.is_empty();
-        self.install(certs).map_err(|e| e.to_string())
+        self.install(&spec, certs)
+    }
+
+    /// id가 더 작은 노드가 모두 `ready`인지. CA를 교체할 때 노드는 이 차례로 하나씩 다시 시작한다. 꺼진 노드도 기다린다: 다시
+    /// 뜨는 중인 노드일 수 있고, 어차피 교체는 모든 노드가 있어야 끝난다.
+    fn after_lower(&self, ready: impl Fn(&Node) -> bool) -> bool {
+        let me = self.cluster.id().0;
+        self.cluster
+            .list::<NodeSpec>()
+            .is_ok_and(|(_, nodes)| nodes.iter().filter(|n| n.id < me).all(ready))
+    }
+
+    /// 이 노드에서 도는 작업이 있는지. 교체하느라 다시 시작해 끊지 않는다.
+    fn busy(&self) -> bool {
+        let me = self.cluster.id().0;
+        self.cluster.list::<TaskSpec>().is_ok_and(|(_, tasks)| {
+            tasks
+                .iter()
+                .any(|t| t.spec.node == me && t.status.state == TaskState::Running)
+        })
+    }
+
+    /// CA 교체의 지금 단계를 이 노드에서 한다. 디스크의 TLS 자료를 바꾸어 다시 시작해야 하면 true. 마친 단계와 막힌 까닭은 노드
+    /// 상태에 알린다.
+    async fn follow_rotation(&self, spec: &ClusterSpec) -> Result<bool, String> {
+        let text = |e: PkiError| e.to_string();
+        let mut now = NodeCa {
+            trusted: rotation::fingerprints(&self.tls.ca_pem).map_err(text)?,
+            key: KeyCert::parse(&self.tls.cert_pem)
+                .map_err(|e| e.to_string())?
+                .fingerprint()
+                .to_string(),
+            done: None,
+            next: None,
+            error: None,
+        };
+        let restart = self.rotation_step(spec, &mut now).unwrap_or_else(|e| {
+            now.error = Some(e);
+            false
+        });
+        self.report(now).await?;
+        Ok(restart)
+    }
+
+    fn rotation_step(&self, spec: &ClusterSpec, now: &mut NodeCa) -> Result<bool, String> {
+        let text = |e: PkiError| e.to_string();
+        let Some(r) = &spec.ca_rotation else {
+            // 끝났거나 되돌렸다: 지금 CA 하나만 믿는다.
+            let current = [fingerprint(&spec.ca_cert_pem).map_err(text)?];
+            if now.trusted == current {
+                return Ok(false);
+            }
+            let settled = |n: &Node| n.status.ca.as_ref().is_some_and(|ca| ca.trusted == current);
+            if !self.after_lower(settled) || self.busy() {
+                return Ok(false);
+            }
+            if !now.trusted.contains(&current[0]) {
+                return Err("this node does not trust the cluster CA".into());
+            }
+            rotation::settle(&self.pki).map_err(text)?;
+            rotation::keep_only(&self.pki, &spec.ca_cert_pem).map_err(text)?;
+            return Ok(true);
+        };
+        let next = fingerprint(&r.new_ca_pem).map_err(text)?;
+        now.next = Some(next.clone());
+        let me = self.cluster.id().0;
+        let turn = || self.my_turn(spec) && !self.busy();
+        let new_cert = signed_node_cert(&r.new_ca_pem, &self.tls.cert_pem, me);
+        match r.step {
+            CaStep::Trust if now.trusted.contains(&next) => now.done = Some(CaStep::Trust),
+            CaStep::Trust => {
+                let signature = r.signature.as_deref();
+                let may =
+                    rotation::may_trust(&self.pki, &self.tls.ca_pem, &r.new_ca_pem, signature);
+                if !may.map_err(text)? {
+                    return Err(match signature {
+                        Some(_) => "the new CA is not signed by the CA this node trusts".into(),
+                        None => format!("run `orbivisord trust-ca {next}` as root on this node"),
+                    });
+                }
+                if turn() {
+                    rotation::add_trust(&self.pki, &r.new_ca_pem).map_err(text)?;
+                    return Ok(true);
+                }
+            }
+            CaStep::Reissue => {
+                // 노드 인증서와 (이름이 있으면) 바깥 API의 새 인증서까지 받아 두었다.
+                if new_cert && self.wants(spec)?.is_empty() {
+                    now.done = Some(CaStep::Reissue);
+                }
+            }
+            CaStep::Abort if new_cert => {
+                if turn() {
+                    rotation::restore_old(&self.pki).map_err(text)?;
+                    return Ok(true);
+                }
+            }
+            CaStep::Abort => {
+                rotation::restore_old(&self.pki).map_err(text)?;
+                now.done = Some(CaStep::Abort);
+            }
+        }
+        Ok(false)
+    }
+
+    /// 노드 상태 `ca`를 바뀔 때만 쓴다.
+    async fn report(&self, ca: NodeCa) -> Result<(), String> {
+        let me = self.cluster.id().0;
+        let Some(node) = self
+            .cluster
+            .get::<NodeSpec>(me)
+            .map_err(|e| e.to_string())?
+        else {
+            return Ok(());
+        };
+        if node.status.ca.as_ref() == Some(&ca) {
+            return Ok(());
+        }
+        let mut status = node.status;
+        status.ca = Some(ca);
+        // 그새 다른 곳이 상태를 썼으면 다음 번에 다시 쓴다.
+        match self
+            .cluster
+            .update_status_checked::<NodeSpec>(me, node.revision, &status)
+            .await
+        {
+            Ok(_) | Err(ClusterError::Rejected(_)) => Ok(()),
+            Err(e) => Err(e.to_string()),
+        }
     }
 
     /// 데몬이 도는 동안 맞춘다. 새 노드 인증서를 끼우면 다시 시작을 부탁하고 끝난다.
@@ -214,13 +385,23 @@ impl CertKeeper {
     }
 }
 
-fn save_api(dir: &Path, cert_pem: &str, key: &str) -> Result<(), PkiError> {
+/// 새 CA로 노드 인증서를 바꾸는 단계인지
+fn reissuing(spec: &ClusterSpec) -> bool {
+    matches!(&spec.ca_rotation, Some(r) if r.step == CaStep::Reissue)
+}
+
+/// 받은 API 인증서를 둔다. 교체하는 동안(`next`)의 것은 끝날 때까지 쓰지 않는다.
+fn save_api(dir: &Path, cert_pem: &str, key: &str, next: bool) -> Result<(), PkiError> {
     let api = ApiTls {
         cert_pem: cert_pem.to_string(),
         key_pem: key.to_string(),
     };
     orbivisor_peer::tls::check_pair(&api.cert_pem, &api.key_pem)?;
-    api.save(dir)?;
+    if next {
+        rotation::save_next_api(dir, &api)?;
+    } else {
+        api.save(dir)?;
+    }
     drop_pending_key(dir, CertPurpose::Api)
 }
 

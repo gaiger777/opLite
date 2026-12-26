@@ -26,6 +26,7 @@ pub mod balance;
 mod balancer;
 mod bubble;
 pub mod ca_requests;
+pub mod ca_rotation;
 mod ceph;
 mod ceph_agent;
 mod ceph_crush;
@@ -218,7 +219,7 @@ pub use alerts::{ALERTS_DIR, AlertBook, AlertEngine, AlertEngineConfig, SenderCo
 pub use api_cert::{ApiCertAgent, ApiCertError};
 pub use audit::{AuditConfig, AuditLog, AuditSigning};
 pub use audit_anchor::{AuditAnchorKeeper, AuditAnchorKeeperConfig};
-pub use auth::{Action, Authorizer, Principal, RoleAuthorizer, hash_password};
+pub use auth::{Action, Authorizer, Principal, RoleAuthorizer, hash_password, random_hex};
 pub use backup_jobs::{BackupJobScheduler, BackupJobSchedulerConfig};
 pub use balancer::{Balancer, BalancerConfig};
 pub use ceph::CephPeerSource;
@@ -516,6 +517,14 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(cluster::get_ca_lock))
         .routes(routes!(ca_requests::list_requests))
         .routes(routes!(ca_requests::answer_request))
+        .routes(routes!(
+            ca_rotation::get_rotation,
+            ca_rotation::start_rotation
+        ))
+        .routes(routes!(ca_rotation::advance_rotation))
+        .routes(routes!(ca_rotation::abort_rotation))
+        .routes(routes!(ca_rotation::get_next_ca))
+        .routes(routes!(ca_rotation::get_ca_trust))
         .routes(routes!(cluster::join))
         .routes(routes!(settings::get_settings, settings::patch_settings))
         .routes(routes!(security_baseline::get_security_baseline))

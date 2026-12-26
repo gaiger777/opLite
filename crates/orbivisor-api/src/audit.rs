@@ -96,6 +96,8 @@ pub struct AuditSigning {
     pub signer: LineSigner,
     /// 확인할 때 믿는 클러스터 CA
     pub ca_pem: String,
+    /// 교체한 옛 CA들
+    pub past_cas: Vec<orbivisor_types::ca::PastCa>,
     /// 이 노드
     pub node: Uuid,
 }
@@ -352,6 +354,7 @@ impl AuditLog {
         let trust = inner.signing.as_ref().filter(|_| signatures).map(|s| {
             audit_chain::Trust {
                 ca_pem: Some(s.ca_pem.clone()),
+                past: s.past_cas.clone(),
                 node: Some(s.node),
                 // 서명한 줄을 닻으로 둔 적이 있으면 서명이 사라질 수 없다.
                 required: anchor.is_some_and(|a| a.key.is_some()),
@@ -3686,6 +3689,7 @@ mod tests {
         let signing = AuditSigning {
             signer: LineSigner::new(&key, &cert).unwrap(),
             ca_pem: ca.cert_pem.clone(),
+            past_cas: Vec::new(),
             node,
         };
         (signing, node)

@@ -2,12 +2,17 @@ package orbclient
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -409,5 +414,54 @@ func TestPoolKinds(t *testing.T) {
 	p.Spec.Shared = true
 	if !p.IsShared() {
 		t.Error("shared dir")
+	}
+}
+
+func selfSigned(t *testing.T) string {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ca := &x509.Certificate{SerialNumber: big.NewInt(1), IsCA: true, BasicConstraintsValid: true}
+	der, err := x509.CreateCertificate(rand.Reader, ca, ca, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
+}
+
+// While the cluster replaces its CA, a client with both fingerprints trusts both CAs; a next CA that is
+// not pinned is not trusted.
+func TestTwoFingerprints(t *testing.T) {
+	oldCA, newCA := selfSigned(t), selfSigned(t)
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/cluster/ca":
+			_, _ = w.Write([]byte(oldCA))
+		case "/api/v1/cluster/ca/next":
+			_, _ = w.Write([]byte(newCA))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	oldFP, _ := Fingerprint(oldCA)
+	newFP, _ := Fingerprint(newCA)
+	other := "sha256:" + strings.Repeat("00", 32)
+	for list, want := range map[string]string{
+		oldFP: oldCA, oldFP + "," + other: oldCA, newFP + ", " + oldFP: oldCA + newCA, newFP: "", other: "",
+	} {
+		pins, err := parseFingerprints(list)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := pinnedCA(srv.URL, pins, time.Minute)
+		if got != want || (err == nil) != (want != "") {
+			t.Fatalf("%s: %q %v", list, got, err)
+		}
+	}
+	if _, err := parseFingerprints(oldFP + ","); err == nil {
+		t.Fatal("empty fingerprint accepted")
 	}
 }

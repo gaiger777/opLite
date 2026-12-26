@@ -804,6 +804,31 @@
       },
       "download": "Download",
       "downloadOf": "Download {{name}}"
+    },
+    "clusterCa": {
+      "title": "Cluster CA",
+      "sub": "The key that signs node certificates",
+      "key": "CA key",
+      "locked": "Locked",
+      "unlocked": "Not locked",
+      "lockedNote": "Adding a node or signing a certificate needs the recovery code. The code is not kept in the cluster.",
+      "unlockedNote": "Every node holds the CA key, so one compromised node could pose as any other. Replacing the CA from your computer locks the new key. VMs keep running.",
+      "rotation": "CA replacement",
+      "inProgress": "In progress",
+      "stepDone": "Ready for the next step",
+      "step": {
+        "trust": "1 of 2 — every node is starting to trust the new CA too",
+        "reissue": "2 of 2 — node certificates are being replaced. Before finishing, add the new fingerprint wherever this cluster is registered.",
+        "abort": "Going back to the old CA"
+      },
+      "requests": "Certificates waiting to be signed",
+      "requestsNote": "Check and sign them with this command on your computer. A node drops out of the cluster when its certificate expires.",
+      "count_one": "{{count}} waiting",
+      "count_other": "{{count}} waiting",
+      "purpose": {
+        "node": "node certificate",
+        "api": "API certificate"
+      }
     }
   }
 }

@@ -61,7 +61,7 @@ func (p *orbivisor) Schema(_ context.Context, _ provider.SchemaRequest, resp *pr
 			},
 			"ca_fingerprint": schema.StringAttribute{
 				Optional:            true,
-				MarkdownDescription: "Pin the cluster CA by its fingerprint `sha256:<hex>` (or `ORBIVISOR_CA_FINGERPRINT`): without `ca_pem` the CA is read from the server and accepted only with this fingerprint. The CA (read or `ca_pem`) must then be exactly one certificate.",
+				MarkdownDescription: "Pin the cluster CA by its fingerprint `sha256:<hex>` (or `ORBIVISOR_CA_FINGERPRINT`): without `ca_pem` the CA is read from the server and accepted only with this fingerprint. While the cluster replaces its CA, give the old and the new fingerprint, comma separated. The CA (read or `ca_pem`) must then be exactly one certificate.",
 			},
 			"timeout": schema.StringAttribute{
 				Optional:            true,

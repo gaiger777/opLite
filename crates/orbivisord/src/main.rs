@@ -128,6 +128,12 @@ enum Command {
     /// `--recovery-key-file` 또는 표준 입력으로 준다. 되살린 클러스터는 복구 보류로 시작한다 — 확인 뒤
     /// `orbivisorctl cluster restore-confirm`.
     RestoreState(Box<restore_state::Args>),
+    /// 클러스터 CA를 교체할 때(계획 171) 이 노드가 새 CA를 믿게 한다. 옛 CA의 서명이 없는 교체에서 노드마다 root가 돌린다. 지문은
+    /// 교체를 시작한 관리자에게 클러스터 밖의 길로 받은 것이어야 한다.
+    TrustCa {
+        /// 새 CA의 지문(`sha256:<16진수>`)
+        fingerprint: String,
+    },
 }
 
 #[derive(clap::Subcommand)]
@@ -177,6 +183,24 @@ fn limit_malloc_arenas() {
     }
 }
 
+/// `trust-ca`: 도는 데몬이 다음 확인 때 읽는다.
+fn trust_ca(data_dir: &Path, fingerprint: &str) -> anyhow::Result<()> {
+    let hex = fingerprint.strip_prefix("sha256:").unwrap_or_default();
+    if hex.len() != 64 || !hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+        anyhow::bail!("expected a CA fingerprint: sha256: and 64 lowercase hexadecimal digits");
+    }
+    let dir = data_dir.join(orbivisor_peer::pki::PKI_DIR);
+    if !dir.is_dir() {
+        anyhow::bail!(
+            "this node is not in a cluster ({} does not exist)",
+            dir.display()
+        );
+    }
+    orbivisor_peer::pki::rotation::confirm_ca(&dir, fingerprint)?;
+    println!("this node will trust the new cluster CA {fingerprint}");
+    Ok(())
+}
+
 fn main() -> anyhow::Result<()> {
     limit_malloc_arenas();
     tracing_subscriber::fmt()
@@ -203,6 +227,10 @@ fn main() -> anyhow::Result<()> {
     if let Some(Command::RestoreState(restore)) = args.command {
         let (path, _) = layout::config_path(args.config.as_deref(), root);
         return restore_state::run(&Config::load(&path)?, *restore);
+    }
+    if let Some(Command::TrustCa { fingerprint }) = args.command {
+        let (path, _) = layout::config_path(args.config.as_deref(), root);
+        return trust_ca(&Config::load(&path)?.data_dir, &fingerprint);
     }
     if args.release_vips {
         let (path, _) = layout::config_path(args.config.as_deref(), root);
@@ -542,6 +570,7 @@ async fn become_member(
         Request::Init {
             cluster_name,
             sdn,
+            lock_ca,
             reply,
         } => {
             match check_ports(config).and_then(|()| new_cluster_tls(config, node, &cluster_name)) {
@@ -550,6 +579,7 @@ async fn become_member(
                         name: cluster_name.clone(),
                         ca,
                         sdn,
+                        lock_ca,
                     },
                     tls,
                     reply,
@@ -607,7 +637,12 @@ async fn become_member(
             if let Some(c) = created {
                 answer["admin_password"] = json!(c.admin_password);
                 answer["ca_fingerprint"] = json!(c.ca_fingerprint);
-                answer["join_url"] = json!(c.join_url);
+                if let Some(url) = c.join_url {
+                    answer["join_url"] = json!(url);
+                }
+                if let Some(code) = c.recovery_code {
+                    answer["recovery_code"] = json!(*code.reveal());
+                }
                 answer["api_address"] = json!(config.api_address());
                 if let Some(sdn) = c.sdn {
                     answer["sdn"] = json!(sdn);
@@ -780,6 +815,7 @@ mod tests {
         let req = Request::Init {
             cluster_name: "c".into(),
             sdn: None,
+            lock_ca: false,
             reply,
         };
         let current = tokio::runtime::Handle::current();

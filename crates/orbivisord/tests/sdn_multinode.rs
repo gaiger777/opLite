@@ -287,7 +287,7 @@ impl Node {
     /// 켬 — 계획 92 자동 판)이다. 출력을 돌려준다.
     async fn init(&mut self, cluster: &str, sdn: bool) -> String {
         let socket = self.path("opld.sock").display().to_string();
-        let mut args = vec!["cluster", "init", "--name", cluster];
+        let mut args = vec!["cluster", "init", "--name", cluster, "--unlocked-ca"];
         if !sdn {
             args.push("--no-sdn");
         }

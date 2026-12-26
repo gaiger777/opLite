@@ -90,9 +90,9 @@ orbivisorctl settings set updates.channel=enterprise  # admin. 라이선스가 a
 
 ### 클러스터 ID와 사용 보고서
 
-- **클러스터 ID**는 클러스터 CA 인증서의 SHA-256 16진수 64자다(`cluster status`의 `ca_fingerprint`에서 `sha256:`을 뺀 것).
-  폐쇄망에서도 공급자에게 이 값을 보내면 그 클러스터에만 쓰는 키(`cluster_id`)를 받는다. CA를 새로 만들면 ID가 바뀌므로 묶인
-  키를 다시 받아야 한다.
+- **클러스터 ID**는 클러스터를 만들 때의 CA 인증서의 SHA-256 16진수 64자다(`cluster status`의 `ca_fingerprint`에서 `sha256:`을 뺀 것.
+  [CA를 교체](cluster.md#ca-교체)하면 지문은 바뀌지만 ID는 그대로다 — `orbivisorctl license report`의 `cluster_id`로 본다).
+  폐쇄망에서도 공급자에게 이 값을 보내면 그 클러스터에만 쓰는 키(`cluster_id`)를 받는다.
 - **사용 보고서**(`GET /api/v1/license/report`, `orbivisorctl license report`)는 `{"payload","signature","certificate"}`다.
   `payload`는 JSON(`schema` 1, `cluster_id`, `cluster`, `generated_at`, `version`, `state`, `metric`, `used_nodes`, `used_cores`,
   `entitled`, 키 id·상태, 노드별 소켓·코어)의 base64, `signature`는 그 바이트에 대한 클러스터 CA 키의 ECDSA P-256 SHA-256
@@ -104,6 +104,11 @@ orbivisorctl settings set updates.channel=enterprise  # admin. 라이선스가 a
   jq -r .certificate usage.json | openssl x509 -pubkey -noout > ca.pub
   openssl dgst -sha256 -verify ca.pub -signature payload.sig payload.json   # Verified OK
   ```
+
+  위는 CA 키를 잠그지 않은 클러스터의 형식 1이다. [CA 키를 잠근 클러스터](cluster.md#클러스터-ca와-복구-코드)는 형식 2(`schema` 2)를
+  낸다: 보고서를 만든 노드의 키로 `orbivisor-usage-report-v2` 줄(줄바꿈까지)과 `payload` 바이트를 이은 것에 서명하고(ECDSA P-256
+  SHA-256, r‖s 64바이트의 base64url), `certificate`는 그 노드의 인증서, `ca_certificate`는 그것을 낸 클러스터 CA다. 확인하려면
+  `certificate`가 `ca_certificate`로 이어지는지 보고, 그 공개 키로 서명을 확인한다.
 
 ### enterprise 채널
 

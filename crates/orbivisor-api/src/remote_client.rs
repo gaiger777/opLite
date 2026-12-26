@@ -76,6 +76,15 @@ fn invalid(e: impl std::fmt::Display) -> RemoteError {
 /// 읽으므로, 부르는 쪽이 지문을 비교해야 한다. 아무 주소에나 연결하므로 오류에 원격이 준 말(오류 본문,
 /// 연결·TLS 오류의 자세한 내용)을 옮기지 않는다.
 pub async fn fetch_ca(url: &str) -> Result<String, RemoteError> {
+    fetch_cert(url, "/cluster/ca").await
+}
+
+/// CA를 교체하는 원격의 새 CA. 교체하지 않는 원격이면 오류다. 조심할 것은 [`fetch_ca`]와 같다.
+pub async fn fetch_next_ca(url: &str) -> Result<String, RemoteError> {
+    fetch_cert(url, "/cluster/ca/next").await
+}
+
+async fn fetch_cert(url: &str, path: &str) -> Result<String, RemoteError> {
     let target = Target::parse(url)?;
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let verifier = Arc::new(AnyCert {
@@ -88,7 +97,7 @@ pub async fn fetch_ca(url: &str) -> Result<String, RemoteError> {
         .with_custom_certificate_verifier(verifier)
         .with_no_client_auth();
     config.alpn_protocols = vec![b"http/1.1".to_vec()];
-    let request = Request::get(target.uri("/cluster/ca")?)
+    let request = Request::get(target.uri(path)?)
         .header(HOST, &target.authority)
         .body(Empty::<Bytes>::new())
         .map_err(invalid)?;
@@ -165,11 +174,14 @@ impl RemoteClient {
         })
     }
 
-    /// 토큰 없는 클라이언트(계획 122 §4 — 로그인해 토큰을 받을 때). TLS는 [`Self::new`]와 같이 `ca_pem` 하나만 믿는다.
+    /// 토큰 없는 클라이언트(계획 122 §4 — 로그인해 토큰을 받을 때). TLS는 [`Self::new`]와 같이 `ca_pem`만 믿는다.
     pub fn anonymous(url: &str, ca_pem: &str) -> Result<Self, RemoteError> {
         let target = Target::parse(url)?;
         let mut roots = RootCertStore::empty();
-        roots.add(single_cert(ca_pem)?).map_err(invalid)?;
+        // 원격이 CA를 교체하는 동안은 둘이다. 하나하나 지문을 확인해 저장한 것이다.
+        for ca in orbivisor_peer::pki::certs(ca_pem).map_err(invalid)? {
+            roots.add(ca).map_err(invalid)?;
+        }
         let provider = Arc::new(rustls::crypto::ring::default_provider());
         let webpki = WebPkiServerVerifier::builder_with_provider(Arc::new(roots), provider.clone())
             .build()

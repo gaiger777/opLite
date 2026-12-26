@@ -108,7 +108,7 @@ helm install orbivisor-csi k8s/charts/orbivisor-csi -n kube-system --kubeconfig 
 | CSI | VM 폴더 `k8s-csi-vms`(`vm.disk storage.allocate` — `vm.config` 없음: CPU·메모리·NIC를 못 바꾼다), 풀마다 `k8s-allocate` |
 | CCM | VM 폴더 `k8s-lb`(노드 VM을 LB 멤버로만), `--network`·`--external-network`마다 `k8s-assign`, `--lb-network` 폴더 `k8s-lb`, 루트 `k8s-cluster-read` |
 
-- Secret의 `config.yaml`은 `{url, token, ca_fingerprint, cluster, region}`이다. `url`은 `orbivisorctl`이 로그인한 서버 주소라
+- Secret의 `config.yaml`은 `{url, token, ca_fingerprint, cluster, region}`이다(CA를 교체하는 동안은 `ca_fingerprint`에 옛 지문과 새 지문을 쉼표로 잇는다). `url`은 `orbivisorctl`이 로그인한 서버 주소라
   관리 클러스터·작업 클러스터 파드가 닿는 주소로 로그인한 뒤 만든다(`127.0.0.1`로 로그인했으면 쓸 수 없다).
 - **레이블 울타리**(서버 쪽): 울타리 토큰은 VM·볼륨·볼륨 스냅샷·LB를 만들 때 울타리 레이블을 붙이고, 바꾸기·지우기·붙이기·켜기는
   그 레이블이 있는 것만, 울타리 레이블을 지우거나 바꾸지 못한다 — **403** `fence_violation`. 같은 풀·같은 SDN을 나눠 쓰는

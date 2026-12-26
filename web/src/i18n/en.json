@@ -3380,7 +3380,25 @@
     "caCheck": "How to check the fingerprint",
     "caCheckNote": "Browsers show the SHA-256 fingerprint in uppercase hex, in pairs separated by colons or spaces. Compare it with the hex after sha256: above (letter case does not matter).",
     "caFingerprint": "CA fingerprint",
-    "joinSdnAuto": "SDN automatic management is on: the new node gets the SDN connector (chassis) by itself."
+    "joinSdnAuto": "SDN automatic management is on: the new node gets the SDN connector (chassis) by itself.",
+    "signed": {
+      "name": "New node name",
+      "nameHelp": "Must match name in the new node's settings.",
+      "address": "New node address",
+      "addressHelp": "The host name or IP set as address on the new node. The certificate is made for it. The default port is 8006.",
+      "links": "Cluster addresses (optional)",
+      "linksHelp": "If nodes talk over other or several addresses, list them separated by commas. Empty means the address above with port 8007.",
+      "witness": "Add as a vote-only node",
+      "code": "CA recovery code",
+      "codeHelp": "The code starting with OCA1- you got when the cluster was created or its CA was replaced. It is used only in this browser and never sent to the server.",
+      "cli": "If a node may be compromised, do not type the code here. Run this on your own computer instead:",
+      "errors": {
+        "name": "Enter a name.",
+        "address": "Enter a host name or IP (port optional).",
+        "code": "This is not a recovery code. Check for a missing or mistyped character.",
+        "wrong": "This is not the recovery code of this cluster."
+      }
+    }
   },
   "remotes": {
     "signIn": {

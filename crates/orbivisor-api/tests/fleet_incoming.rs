@@ -742,6 +742,7 @@ async fn shared_lvm_reservations_hand_over_or_refuse_clearly() {
             token: "t".into(),
             ca_pem: String::new(),
             cluster_identity: None,
+            next_ca_fingerprint: None,
         },
     );
     env.cluster.create(&remote).await.unwrap();

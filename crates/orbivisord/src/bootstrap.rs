@@ -10,9 +10,11 @@ use anyhow::Context;
 use orbivisor_cluster::types::{NodeId, Rejection};
 use orbivisor_cluster::{Cluster, ClusterError, ZONE_LABEL};
 use orbivisor_driver::distro::Distro;
+use orbivisor_peer::pki::lock::{RecoveryCode, lock};
 use orbivisor_peer::pki::{ClusterCa, NodeTls, cert_names};
 use orbivisor_reconciler::HaGuard;
 use orbivisor_types::auth::{Role, UserSpec};
+use orbivisor_types::ca::SharedKey;
 use orbivisor_types::cluster::ClusterSpec;
 use orbivisor_types::host::same_host;
 use orbivisor_types::node::{FEATURES, NodeHa, NodeShutdown, NodeSpec, NodeStatus};
@@ -105,7 +107,8 @@ pub async fn create_cluster(
     name: &str,
     ca: &ClusterCa,
     sdn: Option<bool>,
-) -> anyhow::Result<(String, Option<InitSdn>)> {
+    lock_ca: bool,
+) -> anyhow::Result<(String, Option<RecoveryCode>, Option<InitSdn>)> {
     let decided = match sdn {
         None => None,
         Some(false) => Some(InitSdn {
@@ -126,8 +129,8 @@ pub async fn create_cluster(
         }
     };
     let on = decided.as_ref().is_some_and(|d| d.on);
-    let password = write_new_cluster(cluster, config, host, name, ca, on).await?;
-    Ok((password, decided))
+    let (password, code) = write_new_cluster(cluster, config, host, name, ca, on, lock_ca).await?;
+    Ok((password, code, decided))
 }
 
 /// [`create_cluster`]의 쓰기. `sdn`이면 OVN CA를 클러스터 정보에 넣고(첫 `sdn-init`이 리더 청소 틱을 기다리지 않게) 자동
@@ -139,21 +142,30 @@ pub(crate) async fn write_new_cluster(
     name: &str,
     ca: &ClusterCa,
     sdn: bool,
-) -> anyhow::Result<String> {
+    lock_ca: bool,
+) -> anyhow::Result<(String, Option<RecoveryCode>)> {
     let ovn_ca = if sdn {
         Some(orbivisor_api::make_ovn_ca(name).map_err(anyhow::Error::msg)?)
     } else {
         None
     };
-    let info = Resource::new(
+    let mut info = Resource::new(
         name,
         ClusterSpec {
             ca_cert_pem: ca.cert_pem.clone(),
-            ca_key_pem: ca.key_pem.clone(),
             ovn_ca,
             ..Default::default()
         },
     );
+    // 잠그면 평문 키는 저장소에 한 번도 닿지 않는다. 저장소는 지운 값도 한동안 갖고 있다.
+    let code = lock_ca.then(RecoveryCode::generate);
+    match &code {
+        Some(code) => {
+            info.spec.ca_key_locked = Some(lock(ca, code, info.id)?);
+            info.spec.shared_key = Some(SharedKey::new(orbivisor_api::random_hex(32)));
+        }
+        None => info.spec.ca_key_pem = ca.key_pem.clone(),
+    }
     cluster.create(&info).await?;
     register_node(cluster, config, host).await?;
     let password = Uuid::new_v4().simple().to_string();
@@ -179,7 +191,7 @@ pub(crate) async fn write_new_cluster(
         let NodeId(id) = cluster.id();
         orbivisor_api::install_new_cluster_sdn(cluster, id).await?;
     }
-    Ok(password)
+    Ok((password, code))
 }
 
 /// 다시 시작한 노드의 역할(합류할 때 정해진 Node `spec.witness`)이 설정의 `witness`와 같은지 본다.
@@ -363,6 +375,8 @@ async fn record_node(
         let attestation = status.attestation.take();
         // 실행 파일 감시(계획 170)는 검사 루프가 쓴다. "처음 본 때"를 이어 가므로 지우지 않는다.
         let exec_watch = status.exec_watch.take();
+        // 쓰는 CA(계획 171)는 `CertKeeper`가 바뀔 때만 쓴다.
+        let ca = status.ca.take();
         // 내장 DHCP 상태(계획 107 §5.3)는 DHCP 에이전트가 바뀔 때만 쓴다.
         let dhcp = status.dhcp.take();
         // 감사 사슬 닻(계획 127-1)은 닻 루프가 쓴다. 켤 때 자기 로그를 지난 닻과 견주므로 지우지 않는다.
@@ -375,6 +389,7 @@ async fn record_node(
             security,
             attestation,
             exec_watch,
+            ca,
             // 드라이버가 살핀 기밀 컴퓨팅 능력(계획 106 §3). x86_64 KVM 노드가 아니면(위트니스 포함) 없다.
             confidential: host.confidential.clone(),
             dhcp,
@@ -827,7 +842,7 @@ pub(crate) mod tests {
             let config = test_config();
             let mut host = Host::from_config(&config, "t").unwrap();
             host.net = None;
-            write_new_cluster(&cluster, &config, &host, "c", &ca, sdn)
+            write_new_cluster(&cluster, &config, &host, "c", &ca, sdn, false)
                 .await
                 .unwrap();
             let info = cluster.list::<ClusterSpec>().unwrap().1.remove(0);
@@ -868,7 +883,7 @@ pub(crate) mod tests {
             let config = test_config();
             let mut host = Host::from_config(&config, "t").unwrap();
             host.net = None;
-            let (_, sdn) = create_cluster(&cluster, &config, &host, "c", &ca, asked)
+            let (_, _, sdn) = create_cluster(&cluster, &config, &host, "c", &ca, asked, false)
                 .await
                 .unwrap();
             assert_eq!(sdn, want);

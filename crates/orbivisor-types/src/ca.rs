@@ -44,11 +44,65 @@ impl fmt::Debug for SharedKey {
 #[serde(deny_unknown_fields)]
 pub struct PastCa {
     pub cert_pem: String,
-    /// 교체할 때 노드들이 쓰던 인증서의 지문. 옛 CA가 낸 인증서는 여기 있을 때만 믿는다(옛 키를 가진 사람이 날짜를 앞당긴
+    /// 교체할 때 노드들이 쓰던 키의 지문. 옛 CA가 낸 인증서는 여기 있을 때만 믿는다(옛 키를 가진 사람이 날짜를 앞당긴
     /// 인증서를 새로 만들 수 있어 유효 기간만으로는 부족하다).
     pub node_certs: Vec<String>,
     /// 교체를 끝낸 때(unix 초)
     pub until: u64,
+}
+
+/// CA 교체의 단계(계획 171 §6). 모든 구성원이 마쳤다고 알려야 다음으로 간다. 끝내기는 단계가 아니라 새 CA를 `ca_cert_pem`으로
+/// 옮기고 교체를 비우는 한 번의 바꿈이다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum CaStep {
+    /// 새 CA를 함께 믿는다.
+    Trust,
+    /// 노드 인증서를 새 CA의 것으로 바꾼다. 바깥 API는 옛 인증서를 쓴다.
+    Reissue,
+    /// 옛 노드 인증서로 돌아간다.
+    Abort,
+}
+
+/// 도는 CA 교체
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CaRotation {
+    pub step: CaStep,
+    pub new_ca_pem: String,
+    /// 옛 CA가 새 CA에 한 서명. 없으면 노드마다 root가 `orbivisord trust-ca`로 확인해야 믿는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signature: Option<String>,
+    /// 새 CA의 잠근 키
+    pub new_key: LockedCaKey,
+    /// 시작한 때(unix 초)
+    pub started_at: u64,
+    /// 노드들이 옛 CA의 인증서와 쓰던 키의 지문. 끝나면 [`PastCa::node_certs`]가 된다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub node_keys: Vec<String>,
+}
+
+/// 노드가 지금 쓰는 CA(도는 데몬의 것 — 디스크에 바꿔 두고 아직 다시 시작하지 않은 것은 아니다)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct NodeCa {
+    /// 노드 사이 통신에서 믿는 CA들의 지문
+    pub trusted: Vec<String>,
+    /// 노드 키의 지문(감사 줄의 서명 키와 같다)
+    pub key: String,
+    /// 마친 교체 단계. 어느 교체의 것인지는 `next`가 말한다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub done: Option<CaStep>,
+    /// 그 교체의 새 CA 지문
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub next: Option<String>,
+    /// 단계를 마치지 못하는 까닭
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub error: Option<String>,
 }
 
 /// 합류 토큰의 비밀로 감싼 노드 묶음(노드 키·API 키와 인증서, CA). 서버는 풀 수 없다.

@@ -314,6 +314,7 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     // 클러스터·설정
     ("GET", "/cluster", Root(ClusterRead)),
     ("GET", "/cluster/ca", Public),
+    ("GET", "/cluster/ca/next", Public),
     // 계획 88-5: 이름·버전·기능(범위 토큰의 구성 요소가 시작할 때 — 멤버·주소 없음)
     ("GET", "/cluster/features", Handler),
     ("GET", "/version", Public),
@@ -324,6 +325,11 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     ("GET", "/cluster/join-tokens/node-id", Root(ClusterAdmin)),
     ("GET", "/cluster/ca/lock", Root(ClusterAdmin)),
     ("GET", "/cluster/ca/requests", Root(ClusterAdmin)),
+    ("GET", "/cluster/ca/trust", Root(ClusterAdmin)),
+    ("GET", "/cluster/ca/rotation", Root(ClusterAdmin)),
+    ("POST", "/cluster/ca/rotation", Root(ClusterAdmin)),
+    ("POST", "/cluster/ca/rotation/advance", Root(ClusterAdmin)),
+    ("POST", "/cluster/ca/rotation/abort", Root(ClusterAdmin)),
     (
         "POST",
         "/cluster/ca/requests/{id}/certificate",

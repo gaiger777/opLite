@@ -520,6 +520,9 @@ enum ClusterCmd {
         /// SDN(OVN)을 켜지 않는다(나중에 `orbivisorctl sdn enable`로 켤 수 있다).
         #[arg(long)]
         no_sdn: bool,
+        /// CA 키를 잠그지 않는다: 모든 노드가 키를 갖고, 합류 토큰에 노드 이름이 필요 없다. 시험용.
+        #[arg(long, hide = true)]
+        unlocked_ca: bool,
         #[command(flatten)]
         local: LocalArgs,
     },
@@ -6748,6 +6751,9 @@ struct RemoteSet {
     url: Option<String>,
     #[arg(long)]
     ca_fingerprint: Option<String>,
+    /// 원격이 CA를 교체하는 동안 함께 믿을 새 CA의 지문(빈 글이면 지운다). 더할 때는 토큰을 다시 준다.
+    #[arg(long, value_name = "SHA256")]
+    next_ca_fingerprint: Option<String>,
     /// 새 API 토큰이 든 파일(`-`면 표준 입력). 주지 않으면 저장된 토큰을 그대로 둔다.
     #[arg(long)]
     token_file: Option<PathBuf>,
@@ -6862,10 +6868,14 @@ fn remote_lines(r: &Value) -> Vec<String> {
         Some(gib) => format!("{gib} GiB"),
         None => "-".into(),
     };
+    let next = r["next_ca_fingerprint"].as_str();
+    let next = next.map_or_else(String::new, |n| {
+        format!(", {} (next)", crate::ask::clean(n))
+    });
     vec![
         format!("name: {}", cell(&r["name"])),
         format!("url: {}", cell(&r["url"])),
-        format!("ca fingerprint: {}", cell(&r["ca_fingerprint"])),
+        format!("ca fingerprint: {}{next}", cell(&r["ca_fingerprint"])),
         format!("token id: {}", cell(&r["token_id"])),
         format!("status: {}", remote_state(s)),
         format!("changed at: {checked}"),
@@ -6887,6 +6897,9 @@ fn remote_set_body(current: &Value, args: &RemoteSet, token: Option<String>) -> 
             .as_deref()
             .map_or_else(|| current["ca_fingerprint"].clone(), |f| json!(f)),
     });
+    if let Some(next) = &args.next_ca_fingerprint {
+        body["next_ca_fingerprint"] = json!(next);
+    }
     if let Some(token) = token {
         body["token"] = json!(token);
     }
@@ -8727,6 +8740,7 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
         let trust = orbivisor_types::audit_chain::Trust {
             required: ca_pem.is_some(),
             ca_pem,
+            past: Vec::new(),
             node: None,
             fingerprint: key_fingerprint.clone(),
             every_signature: *every_signature,
@@ -8739,6 +8753,19 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
     let json_out = cli.output == Output::Json;
     match cli.cmd {
         Cmd::Login(_) => unreachable!(),
+        Cmd::Cluster {
+            cmd:
+                ClusterCmd::Ca {
+                    cmd: Some(crate::ca::CaCmd::Rotate(args)),
+                },
+        } => {
+            let mut pin = |pem: &str| {
+                config.ca_pem = Some(pem.to_string());
+                config.save(&config_path)
+            };
+            let confirm = &mut crate::ask::confirm_stdin;
+            crate::ca_rotate::run(&client, args, out, confirm, &mut pin).await?
+        }
         Cmd::Cluster { cmd } => cluster(&client, cmd, cli.output, out).await?,
         Cmd::Logout => {
             // login이 만든 토큰(`oplctl-…`)만 서버에서 지운다. 이미 지워진 토큰이어도 로컬에서는 지운다.
@@ -10857,10 +10884,12 @@ async fn cluster_local(
             ClusterCmd::Init {
                 name,
                 no_sdn,
+                unlocked_ca,
                 local: l,
             } => {
                 let socket = l.socket();
-                let r = match local(&socket, "/init", &init_body(name, *no_sdn)).await {
+                let body = init_body(name, *no_sdn, !unlocked_ca);
+                let r = match local(&socket, "/init", &body).await {
                     // 계획 92 앞 orbivisord는 `sdn`을 모르는 칸으로 거절한다(본문 해석 실패 = 메시지 없는 422) — 그 판에는 SDN이
                     // 없으니 `sdn` 없이 다시 보낸다(롤링 업그레이드 시험·옛 데몬에 새 oplctl).
                     Err(e) if e.to_string() == OLD_INIT_REJECTION => {
@@ -10875,11 +10904,25 @@ async fn cluster_local(
                     cell(&r["admin_password"])
                 )?;
                 writeln!(out, "CA fingerprint: {}", cell(&r["ca_fingerprint"]))?;
-                writeln!(
-                    out,
-                    "join URL for the next node (single use, valid for 1 hour):"
-                )?;
-                writeln!(out, "  {}", cell(&r["join_url"]))?;
+                if r["recovery_code"].is_string() {
+                    writeln!(out, "\nrecovery code of the cluster CA (shown only once):")?;
+                    writeln!(out, "  {}", cell(&r["recovery_code"]))?;
+                    writeln!(
+                        out,
+                        "Keep it off the cluster. Adding a node and signing its certificate need it.\n\n\
+                         to add a node, log in and run this on your computer:"
+                    )?;
+                    writeln!(
+                        out,
+                        "  orbivisorctl cluster join-token --name <node> --address <host>"
+                    )?;
+                } else {
+                    writeln!(
+                        out,
+                        "join URL for the next node (single use, valid for 1 hour):"
+                    )?;
+                    writeln!(out, "  {}", cell(&r["join_url"]))?;
+                }
                 writeln!(out, "log in with:")?;
                 writeln!(
                     out,
@@ -10925,8 +10968,8 @@ async fn cluster_local(
 const OLD_INIT_REJECTION: &str = "request failed: 422 Unprocessable Entity";
 
 /// `cluster init`의 제어 소켓 본문(계획 92 §4.2 — 늘 `sdn`을 보낸다: 기본 켬, `--no-sdn`이면 끔)
-fn init_body(name: &str, no_sdn: bool) -> Value {
-    json!({ "cluster_name": name, "sdn": !no_sdn })
+fn init_body(name: &str, no_sdn: bool, lock_ca: bool) -> Value {
+    json!({ "cluster_name": name, "sdn": !no_sdn, "lock_ca": lock_ca })
 }
 
 /// `cluster init` 출력 끝의 SDN 줄(응답의 `sdn` — 옛 orbivisord는 보내지 않는다)
@@ -13473,9 +13516,10 @@ async fn server_ca(
     let actual = fingerprint(&pem)?;
     match &args.ca_fingerprint {
         Some(expected) if expected.eq_ignore_ascii_case(&actual) => Ok(Some(pem)),
-        Some(expected) => {
-            bail!("the server's cluster CA does not match: expected {expected}, got {actual}")
-        }
+        Some(expected) => bail!(
+            "the server's cluster CA does not match: expected {expected}, got {actual}; if the cluster \
+             replaced its CA, check the new fingerprint with an administrator"
+        ),
         None => bail!(
             "the server's cluster CA fingerprint is {actual}; check it (from `orbivisorctl cluster init` \
              or `orbivisorctl cluster status` on a node you trust) and log in again with --ca-fingerprint {actual}"
@@ -18472,12 +18516,12 @@ mod tests {
     #[test]
     fn cluster_init_and_status_sdn_lines() {
         assert_eq!(
-            init_body("prod", false),
-            json!({ "cluster_name": "prod", "sdn": true })
+            init_body("prod", false, true),
+            json!({ "cluster_name": "prod", "sdn": true, "lock_ca": true })
         );
         assert_eq!(
-            init_body("prod", true),
-            json!({ "cluster_name": "prod", "sdn": false })
+            init_body("prod", true, false),
+            json!({ "cluster_name": "prod", "sdn": false, "lock_ca": false })
         );
         let parse = |args: &[&str]| match Cli::try_parse_from(args).unwrap().cmd {
             Cmd::Cluster {

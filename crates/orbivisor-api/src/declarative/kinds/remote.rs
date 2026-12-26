@@ -34,6 +34,8 @@ fn request(desired: &Value, name: Option<String>) -> Result<RemoteRequest, ApiEr
         name,
         url: spec.url,
         ca_fingerprint: spec.ca_fingerprint,
+        // 매니페스트에 없으면 지운다.
+        next_ca_fingerprint: Some(spec.next_ca_fingerprint.unwrap_or_default()),
         token: Some(spec.token),
     })
 }
@@ -75,7 +77,7 @@ impl Adapter for RemoteAdapter {
         desired: &mut Value,
         live: &Value,
     ) {
-        let same = ["url", "ca_fingerprint"]
+        let same = ["url", "ca_fingerprint", "next_ca_fingerprint"]
             .iter()
             .all(|f| desired.get(f) == live.get(f));
         // 토큰도 연결 대상이 같을 때만(다르면 `secret_target_changed` — 처리기의 "다시 달라"와 같다)

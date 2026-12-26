@@ -2636,6 +2636,149 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/cluster/ca/lock": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 잠근 CA 키와 새 노드의 인증서를 만드는 데 필요한 값(admin) */
+        get: operations["get_ca_lock"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/cluster/ca/next": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 교체하는 동안의 새 CA 인증서(PEM). `/cluster/ca`는 끝날 때까지 옛 CA다. 교체가 돌지 않으면 404다. */
+        get: operations["get_next_ca"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/cluster/ca/requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 기다리는 인증서 서명 요청(admin) */
+        get: operations["list_requests"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/cluster/ca/requests/{id}/certificate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 서명한 인증서를 올린다. 클러스터 CA가 그 요청의 키와 이름에 낸 것이 아니면 409 `ca_request_changed`(노드가 그새 다른 것을
+         *     바란 때도 그렇다 — 목록부터 다시 읽는다).
+         */
+        post: operations["answer_request"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/cluster/ca/rotation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** CA 교체의 상태와 기다리는 것 */
+        get: operations["get_rotation"];
+        put?: never;
+        /** 새 CA로 교체를 시작한다. 남은 합류 토큰은 지운다(옛 CA의 것이다). 시작하지 못하면 409 `ca_rotation_blocked`. */
+        post: operations["start_rotation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/cluster/ca/rotation/abort": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 교체를 되돌린다. 노드가 모두 옛 인증서로 돌아오면 `advance`로 끝낸다. */
+        post: operations["abort_rotation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/cluster/ca/rotation/advance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 모든 구성원이 지금 단계를 마쳤으면 다음으로 간다: 둘 다 믿기 → 인증서 바꾸기 → 끝, 되돌리기 → 끝. 아직이면 409
+         *     `ca_rotation_waiting`.
+         */
+        post: operations["advance_rotation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/cluster/ca/trust": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 이 노드가 지금 믿는 CA. 교체하는 CLI가 노드마다 직접 물어 자기가 만든 CA인지 본다. */
+        get: operations["get_ca_trust"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/cluster/failover": {
         parameters: {
             query?: never;
@@ -2700,6 +2843,43 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["create_join_token"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/cluster/join-tokens/node-id": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 토큰을 만들 노드의 id: 합류하다 멈춘 같은 이름의 오프라인 노드면 그 노드의 것, 아니면 새 id. 그 이름의 노드가 이미
+         *     구성원이면 409 `name_taken`.
+         */
+        get: operations["join_node_id"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/cluster/join-tokens/signed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** CA 키를 잠근 클러스터의 합류 토큰을 올린다. 잠그지 않은 클러스터면 409 `ca_not_locked`. */
+        post: operations["create_signed_token"];
         delete?: never;
         options?: never;
         head?: never;
@@ -10937,6 +11117,9 @@ export interface components {
             kind: "node_exec_log_tampered";
         } | {
             /** @enum {string} */
+            kind: "ca_request_waiting";
+        } | {
+            /** @enum {string} */
             kind: "dhcp_failing";
         } | {
             /** @enum {string} */
@@ -12380,6 +12563,120 @@ export interface components {
             /** Format: int64 */
             size: number;
         };
+        /** @description 요청에 답하는 인증서 */
+        CaAnswer: {
+            cert_pem: string;
+        };
+        /** @description CLI·브라우저가 CA 키를 풀어 토큰을 만들 때 읽는 것(계획 171). 잠근 키는 복구 코드 없이 풀 수 없다. */
+        CaLockView: {
+            /** @description 조인 URL에 넣을 이 노드의 API 주소 */
+            address: string;
+            /** @description API 인증서에 더할 이름(설정 `api_names`) */
+            api_names: string[];
+            ca_pem: string;
+            /**
+             * Format: uuid
+             * @description 잠근 키가 묶인 클러스터 정보의 id
+             */
+            cluster: string;
+            /** @description 없으면 아직 잠그지 않은 클러스터다(옛 토큰을 쓴다) */
+            locked?: components["schemas"]["LockedCaKey"];
+            name: string;
+            /** @description 새 노드의 묶음에 넣을 클러스터 태그 */
+            tag: string;
+        };
+        /** @description 기다리는 요청 하나 */
+        CaRequestView: {
+            /**
+             * Format: int64
+             * @description 처음 올린 때(unix 초)
+             */
+            created_at: number;
+            /** Format: uuid */
+            id: string;
+            node_name: string;
+            request: components["schemas"]["SignRequest"];
+            /** @description 서명해 올렸고 노드가 아직 가져가지 않았다. */
+            signed: boolean;
+        };
+        /** @description 서명하는 쪽(CLI)이 요청을 스스로 확인하는 데 필요한 것 */
+        CaRequests: {
+            /** @description 서명할 CA. 교체에서 인증서를 바꾸는 동안은 새 CA다. */
+            ca_pem: string;
+            /**
+             * Format: uuid
+             * @description 잠근 키가 묶인 클러스터 정보의 id
+             */
+            cluster: string;
+            /** @description 없으면 잠그지 않은 클러스터다(요청도 없다). */
+            locked?: components["schemas"]["LockedCaKey"];
+            /** @description 다른 노드의 주소를 달라는 요청을 가려내는 데 쓴다. */
+            nodes: components["schemas"]["NodeHostsView"][];
+            /** @description 교체하는 동안의 옛 CA. 노드가 요청에 서명한 키의 인증서는 이것이 냈을 수 있다. */
+            old_ca_pem?: string;
+            requests: components["schemas"]["CaRequestView"][];
+        };
+        /** @description 교체에서 본 노드 하나 */
+        CaRotationNode: {
+            /** @description API 주소(`host:port`). 위트니스에는 API가 없다. */
+            address: string;
+            ca?: components["schemas"]["NodeCa"];
+            /** Format: uuid */
+            id: string;
+            name: string;
+            online: boolean;
+            witness: boolean;
+        };
+        /** @description 도는 교체 */
+        CaRotationState: {
+            /** @description 옛 CA의 서명 없이 시작했다: 노드마다 root가 `orbivisord trust-ca <지문>`을 돌려야 한다. */
+            confirm_on_nodes: boolean;
+            new_ca_pem: string;
+            /** @description 새 CA의 잠근 키(복구 코드 없이는 풀 수 없다) */
+            new_key: components["schemas"]["LockedCaKey"];
+            /**
+             * Format: int64
+             * @description 시작한 때(unix 초)
+             */
+            started_at: number;
+            step: components["schemas"]["CaStep"];
+        };
+        CaRotationView: {
+            /** @description 지금 CA */
+            ca_pem: string;
+            /**
+             * Format: uuid
+             * @description 잠근 키가 묶인 클러스터 정보의 id
+             */
+            cluster: string;
+            /** @description 지금 CA의 잠근 키. 없으면 아직 잠그지 않은 클러스터다. */
+            locked?: components["schemas"]["LockedCaKey"];
+            name: string;
+            nodes: components["schemas"]["CaRotationNode"][];
+            rotation?: components["schemas"]["CaRotationState"];
+            /** @description 다음으로 가지 못하는 까닭(노드마다 한 줄). 교체가 돌지 않으면 시작하지 못하는 까닭이다. */
+            waiting: string[];
+        };
+        /**
+         * @description CA 교체의 단계(계획 171 §6). 모든 구성원이 마쳤다고 알려야 다음으로 간다. 끝내기는 단계가 아니라 새 CA를 `ca_cert_pem`으로
+         *     옮기고 교체를 비우는 한 번의 바꿈이다.
+         * @enum {string}
+         */
+        CaStep: "trust" | "reissue" | "abort";
+        /** @description 넘어가려는 단계. 그새 바뀌었으면 409 `ca_rotation_changed`다. */
+        CaStepRequest: {
+            /** @description 새 CA의 지문 */
+            new_ca: string;
+            /** @description 지금 단계 */
+            step: components["schemas"]["CaStep"];
+        };
+        /** @description 이 노드의 도는 데몬이 믿는 CA. 복제된 상태가 아니라 이 프로세스가 쓰는 것이다. */
+        CaTrustView: {
+            /** Format: uuid */
+            node: string;
+            /** @description 믿는 CA들의 지문 */
+            trusted: string[];
+        };
         /** @description 라이브 복원 취소 본문 */
         CancelLiveRestoreRequest: {
             /** @description 게스트가 라이브 복원 뒤 쓴 것을 버린다는 확인(참이어야 한다) */
@@ -12997,6 +13294,11 @@ export interface components {
             /** @description 끝나지 않은 Ceph Task */
             tasks: string[];
         };
+        /**
+         * @description 서명받을 인증서의 쓰임
+         * @enum {string}
+         */
+        CertPurpose: "node" | "api";
         /** @enum {string} */
         CertificateInstall: "api" | "none";
         /** @enum {string} */
@@ -20130,6 +20432,10 @@ export interface components {
             at: string;
             days?: components["schemas"]["Weekday"][];
         };
+        JoinNodeId: {
+            /** Format: uuid */
+            node: string;
+        };
         JoinRequest: {
             /** @description 새 노드의 API 주소(`host:port`) */
             address: string;
@@ -20140,16 +20446,16 @@ export interface components {
              *     때만 보낸다(옛 노드는 이 필드를 모른다).
              */
             cluster_addresses?: string[];
-            /** @description 새 노드가 만든 키의 CSR(PEM) */
+            /** @description 새 노드가 만든 키의 CSR(PEM). 미리 서명한 토큰이면 비운다. */
             csr_pem: string;
             /** @description 새 노드의 이름 */
             name: string;
             /**
              * Format: uuid
-             * @description 새 노드의 id(Raft 노드 id, Node 리소스 id)
+             * @description 새 노드의 id(Raft 노드 id, Node 리소스 id). 미리 서명한 토큰이면 토큰이 정하므로 보지 않는다.
              */
             node: string;
-            /** @description 조인 URL의 토큰 */
+            /** @description 조인 URL의 토큰. 미리 서명한 토큰이면 비밀 대신 확인 값을 넣은 `oplk_<id>_<확인 값>`이다. */
             token: string;
             /** @description 새 노드의 orbivisord 빌드 버전. 옛 버전 노드는 보내지 않는다. */
             version?: string | null;
@@ -20157,8 +20463,10 @@ export interface components {
             witness?: boolean;
         };
         JoinResponse: {
+            /** @description 토큰의 비밀로 감싼 노드 묶음(미리 서명한 토큰만) */
+            bundle?: components["schemas"]["WrappedBundle"];
             ca_pem: string;
-            /** @description 새 노드의 인증서(PEM) */
+            /** @description 새 노드의 인증서(PEM). 미리 서명한 토큰이면 비고 `bundle`에 들어 있다. */
             cert_pem: string;
             cluster: string;
             /**
@@ -20260,7 +20568,7 @@ export interface components {
          * @description 클러스터 저장소가 구분하는 리소스 종류.
          * @enum {string}
          */
-        Kind: "vm" | "storage-pool" | "volume" | "node" | "task" | "user" | "api-token" | "cluster" | "join-token" | "network" | "snapshot" | "security-group" | "backup" | "backup-job" | "vm-import" | "settings" | "realm" | "remote" | "session" | "vip-holder" | "ha-group" | "placement-rule" | "node-fence" | "ha-check" | "ceph" | "alert-rule" | "notification-target" | "folder" | "grant" | "access-role" | "group" | "two-factor" | "cpu-catalog" | "sdn" | "router" | "floating-ip" | "load-balancer" | "network-migration" | "backup-store" | "vmware-source" | "vmware-migration" | "vmware-vm" | "vm-export" | "apply-set" | "acme-account" | "acme-dns" | "certificate" | "recovery-plan" | "dr-run" | "node-hardware" | "ai-assistant" | "volume-snapshot" | "flow-watch" | "flow-suggestion" | "node-power" | "gpu-pool" | "node-group" | "key-provider" | "node-trust" | "network-zone" | "recovery-check" | "alert-silence" | "cluster-upgrade" | "pdu" | "advisories" | "state-backup" | "update-bundle" | "user-prefs";
+        Kind: "vm" | "storage-pool" | "volume" | "node" | "task" | "user" | "api-token" | "cluster" | "join-token" | "network" | "snapshot" | "security-group" | "backup" | "backup-job" | "vm-import" | "settings" | "realm" | "remote" | "session" | "vip-holder" | "ha-group" | "placement-rule" | "node-fence" | "ha-check" | "ceph" | "alert-rule" | "notification-target" | "folder" | "grant" | "access-role" | "group" | "two-factor" | "cpu-catalog" | "sdn" | "router" | "floating-ip" | "load-balancer" | "network-migration" | "backup-store" | "vmware-source" | "vmware-migration" | "vmware-vm" | "vm-export" | "apply-set" | "acme-account" | "acme-dns" | "certificate" | "recovery-plan" | "dr-run" | "node-hardware" | "ai-assistant" | "volume-snapshot" | "flow-watch" | "flow-suggestion" | "node-power" | "gpu-pool" | "node-group" | "key-provider" | "node-trust" | "network-zone" | "recovery-check" | "alert-silence" | "cluster-upgrade" | "pdu" | "advisories" | "state-backup" | "update-bundle" | "user-prefs" | "ca-request";
         /** @description KMIP 서버 연결 */
         KmipConfig: {
             /** @description `host:port`(앞부터 차례로 시도) */
@@ -20948,9 +21256,13 @@ export interface components {
         List_RemoteView: {
             items: {
                 ca_fingerprint: string;
+                /** @description 원격 클러스터의 id. CA를 교체한 클러스터만 지문과 다르고, 같으면 없다. */
+                cluster_identity?: string;
                 /** Format: uuid */
                 id: string;
                 name: string;
+                /** @description 원격이 CA를 교체하는 동안 함께 믿는 새 CA의 지문 */
+                next_ca_fingerprint?: string;
                 /** Format: int64 */
                 revision: number;
                 status: components["schemas"]["RemoteStatus"];
@@ -22214,6 +22526,8 @@ export interface components {
                      * @default []
                      */
                     bridges: components["schemas"]["BridgeInfo"][];
+                    /** @description 도는 데몬이 쓰는 클러스터 CA와 교체의 진행(계획 171 §6). `CertKeeper`가 바뀔 때만 쓴다. 옛 노드는 무시한다. */
+                    ca?: components["schemas"]["NodeCa"];
                     /**
                      * Format: int32
                      * @description 이 노드의 Ceph 클라이언트 키링에 쓴 가장 새 키 세대(계획 131-3 — Ceph 에이전트가 쓴다). 키 교체 Task는 온라인 노드가 모두
@@ -23910,6 +24224,13 @@ export interface components {
             /** @description 중앙을 바꾸는 중이다. */
             pending?: boolean;
         };
+        /** @description 복구 코드로 잠근 클러스터 CA 개인 키. 코드 없이는 풀 수 없으므로 복제한다. */
+        LockedCaKey: {
+            /** @description AES-256-GCM nonce(base64, 12바이트) */
+            nonce: string;
+            /** @description 잠근 키 PEM과 태그(base64) */
+            sealed: string;
+        };
         /**
          * @description 로그 수준. 질의에서는 "이 수준 이상"이다.
          * @enum {string}
@@ -25118,6 +25439,16 @@ export interface components {
             /** @description bridge 영역만: 브리지가 있는 모든 노드에서 VLAN-aware(`vlan_filtering 1`)인지 — 태그 네트워크를 만들 수 있는지 */
             vlan_aware?: boolean;
         };
+        /** @description 새 CA. 서명이 없고 `confirm_on_nodes`도 아니면 아직 잠그지 않은 클러스터의 서버가 서명한다. */
+        NewCaRequest: {
+            /** @description 서명 대신 노드마다 root가 확인한다(옛 키가 샜거나 복구 코드를 잃었을 때). */
+            confirm_on_nodes?: boolean;
+            new_ca_pem: string;
+            /** @description 새 CA의 잠근 키 */
+            new_key: components["schemas"]["LockedCaKey"];
+            /** @description 옛 CA가 새 CA에 한 서명(CA 키가 잠긴 클러스터) */
+            signature?: string | null;
+        };
         /** @description VM NIC 하나의 그룹 목록을 이것으로 */
         NicChange: {
             /**
@@ -25253,6 +25584,19 @@ export interface components {
              *     출력을 이 꼴로 바꿔 쓴다.
              */
             signature: string;
+        };
+        /** @description 노드가 지금 쓰는 CA(도는 데몬의 것 — 디스크에 바꿔 두고 아직 다시 시작하지 않은 것은 아니다) */
+        NodeCa: {
+            /** @description 마친 교체 단계. 어느 교체의 것인지는 `next`가 말한다. */
+            done?: components["schemas"]["CaStep"];
+            /** @description 단계를 마치지 못하는 까닭 */
+            error?: string;
+            /** @description 노드 키의 지문(감사 줄의 서명 키와 같다) */
+            key: string;
+            /** @description 그 교체의 새 CA 지문 */
+            next?: string;
+            /** @description 노드 사이 통신에서 믿는 CA들의 지문 */
+            trusted: string[];
         };
         /** @description 노드 하나의 용량 */
         NodeCapacity: {
@@ -25647,6 +25991,13 @@ export interface components {
              */
             revision?: number;
             smart: boolean;
+        };
+        /** @description 노드와 그 주소의 호스트들 */
+        NodeHostsView: {
+            hosts: string[];
+            /** Format: uuid */
+            id: string;
+            name: string;
         };
         /** @description 노드의 핫플러그 능력. 디스크·NIC(루트 포트)는 `hotplug` 기능이 있는 모든 노드가 하므로 적지 않는다. */
         NodeHotplug: {
@@ -26326,6 +26677,8 @@ export interface components {
              * @default []
              */
             bridges: components["schemas"]["BridgeInfo"][];
+            /** @description 도는 데몬이 쓰는 클러스터 CA와 교체의 진행(계획 171 §6). `CertKeeper`가 바뀔 때만 쓴다. 옛 노드는 무시한다. */
+            ca?: components["schemas"]["NodeCa"];
             /**
              * Format: int32
              * @description 이 노드의 Ceph 클라이언트 키링에 쓴 가장 새 키 세대(계획 131-3 — Ceph 에이전트가 쓴다). 키 교체 Task는 온라인 노드가 모두
@@ -29179,6 +29532,8 @@ export interface components {
             ca_fingerprint: string;
             /** @description 만들 때 필요하다. 바꿀 때 주면 지금 이름과 같아야 한다. */
             name?: string;
+            /** @description 원격이 CA를 교체하는 동안의 새 CA 지문. 둘 다 믿는다. 바꿀 때 빼면 그대로 두고 빈 글이면 지운다. */
+            next_ca_fingerprint?: string;
             /** @description 원격 클러스터에서 만든 API 토큰. 만들 때 필요하다. */
             token?: string;
             /** @description `https://<호스트>[:포트]` */
@@ -29288,9 +29643,13 @@ export interface components {
         /** @description 응답의 원격. 토큰 대신 토큰의 id만 보인다(원격에서 어느 토큰인지 알아보게). */
         RemoteView: {
             ca_fingerprint: string;
+            /** @description 원격 클러스터의 id. CA를 교체한 클러스터만 지문과 다르고, 같으면 없다. */
+            cluster_identity?: string;
             /** Format: uuid */
             id: string;
             name: string;
+            /** @description 원격이 CA를 교체하는 동안 함께 믿는 새 CA의 지문 */
+            next_ca_fingerprint?: string;
             /** Format: int64 */
             revision: number;
             status: components["schemas"]["RemoteStatus"];
@@ -31056,6 +31415,8 @@ export interface components {
                  * @default []
                  */
                 bridges: components["schemas"]["BridgeInfo"][];
+                /** @description 도는 데몬이 쓰는 클러스터 CA와 교체의 진행(계획 171 §6). `CertKeeper`가 바뀔 때만 쓴다. 옛 노드는 무시한다. */
+                ca?: components["schemas"]["NodeCa"];
                 /**
                  * Format: int32
                  * @description 이 노드의 Ceph 클라이언트 키링에 쓴 가장 새 키 세대(계획 131-3 — Ceph 에이전트가 쓴다). 키 교체 Task는 온라인 노드가 모두
@@ -33924,6 +34285,60 @@ export interface components {
          * @enum {string}
          */
         ShutdownPolicy: "conditional" | "freeze" | "failover" | "migrate";
+        /** @description CA 키가 잠겨 스스로 서명하지 못하는 노드의 서명 요청. 노드가 지금 키로 서명하므로 다른 노드의 이름으로는 지어낼 수 없다. */
+        SignRequest: {
+            /** @description 지금 쓰는 노드 인증서(PEM) */
+            cert_pem: string;
+            /** @description 새 키의 CSR(PEM). 이름은 여기 말고 `names`에 있다. */
+            csr_pem: string;
+            /** @description 인증서에 넣을 이름과 IP */
+            names: string[];
+            /** Format: uuid */
+            node: string;
+            purpose: components["schemas"]["CertPurpose"];
+            /** @description 관리자에게 보여 줄 까닭(영어) */
+            reason: string;
+            /** @description 그 인증서의 키로 한 서명(위 칸들) */
+            signature: string;
+        };
+        /** @description 미리 서명한 합류(계획 171 §4): 이 토큰으로는 여기 적힌 노드 하나만 합류한다. */
+        SignedJoin: {
+            /** @description 새 노드의 API 주소(`host:port`) */
+            address: string;
+            bundle: components["schemas"]["WrappedBundle"];
+            /** @description 새 노드의 노드 간 링크(`host:port`, 앞이 우선). 하나 이상 */
+            cluster_addresses: string[];
+            name: string;
+            /**
+             * Format: uuid
+             * @description 새 노드의 id(인증서의 CN). 새 노드가 아니라 토큰이 정한다.
+             */
+            node: string;
+            witness?: boolean;
+        };
+        SignedTokenCreated: {
+            /**
+             * Format: int64
+             * @description 만료 시각(유닉스 초)
+             */
+            expires_at: number;
+        };
+        /** @description 미리 서명한 합류 토큰(계획 171 §4). 서버는 비밀도 새 노드의 키도 받지 않는다. */
+        SignedTokenRequest: {
+            /** @description 확인 값의 SHA-256(16진수) */
+            check_hash: string;
+            join: components["schemas"]["SignedJoin"];
+            /**
+             * Format: uuid
+             * @description 토큰의 id(묶음이 여기에 묶여 있어 만드는 쪽이 정한다)
+             */
+            token: string;
+            /**
+             * Format: int64
+             * @description 유효 시간(초). 기본 1시간, 최대 7일
+             */
+            ttl_secs?: number | null;
+        };
         SimAddNodes: {
             /**
              * Format: int32
@@ -37606,10 +38021,16 @@ export interface components {
             window: components["schemas"]["UsageWindow"];
         };
         /**
-         * @description 공급자에게 보내는 사용 보고서. `payload`는 보고 JSON의 base64, `signature`는 그 바이트에 대한 클러스터 CA 키의
-         *     ECDSA P-256 SHA-256 서명(DER)의 base64, `certificate`는 클러스터 CA 인증서(PEM)다.
+         * @description 공급자에게 보내는 사용 보고서. `payload`는 보고 JSON의 base64다.
+         *
+         *     형식 1(`payload.schema` 1, CA 키를 잠그지 않은 클러스터): `signature`는 그 바이트에 대한 클러스터 CA 키의 ECDSA P-256 SHA-256
+         *     서명(DER)의 base64, `certificate`는 클러스터 CA 인증서(PEM)다.
+         *
+         *     형식 2(계획 171): 만든 노드의 키로 `orbivisor-usage-report-v2\n` ‖ payload 바이트에 서명한다(r‖s의 base64url). `certificate`는 그
+         *     노드의 인증서, `ca_certificate`는 그것을 낸 클러스터 CA다. 클러스터 id는 payload의 `cluster_id`에만 있다(CA 지문과 다를 수 있다).
          */
         UsageReport: {
+            ca_certificate?: string;
             certificate: string;
             payload: string;
             signature: string;
@@ -39509,6 +39930,8 @@ export interface components {
          *     화면이 "이 노드"를 안다). 옛 응답과 같은 칸에 `node`만 더해진다(노드 기록을 읽지 못하면 빠진다).
          */
         WhoAmI: {
+            /** @description 이 클러스터의 ID(16진수). 원격으로 등록하는 쪽이 읽는다 — CA를 교체한 클러스터는 CA 지문과 다르다. */
+            cluster_id?: string;
             /**
              * Format: int64
              * @description 마지막 대화형 로그인 때(유닉스 초) — 대개 지금 세션의 로그인이다. 적힌 적이 없으면 없다. 자기 것만 보인다.
@@ -39603,6 +40026,13 @@ export interface components {
             iface: string;
             /** @description 깨울 노드의 MAC */
             mac: string;
+        };
+        /** @description 합류 토큰의 비밀로 감싼 노드 묶음(노드 키·API 키와 인증서, CA). 서버는 풀 수 없다. */
+        WrappedBundle: {
+            /** @description AES-256-GCM nonce(base64, 12바이트) */
+            nonce: string;
+            /** @description 감싼 묶음(JSON)과 태그(base64) */
+            sealed: string;
         };
         /** @description Xid 하나의 누적(계획 94-6) */
         XidCount: {
@@ -44993,6 +45423,267 @@ export interface operations {
             };
         };
     };
+    get_ca_lock: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaLockView"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_next_ca: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description new CA certificate */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/x-pem-file": string;
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_requests: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaRequests"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    answer_request: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 요청의 id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CaAnswer"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_rotation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaRotationView"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    start_rotation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewCaRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaRotationView"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    abort_rotation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CaStepRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaRotationView"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    advance_rotation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CaStepRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaRotationView"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_ca_trust: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaTrustView"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     get_failover: {
         parameters: {
             query?: never;
@@ -45097,6 +45788,67 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CreatedJoinToken"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    join_node_id: {
+        parameters: {
+            query: {
+                /** @description 새 노드의 이름 */
+                name: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JoinNodeId"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    create_signed_token: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SignedTokenRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignedTokenCreated"];
                 };
             };
             "4XX": {

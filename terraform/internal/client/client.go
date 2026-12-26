@@ -35,7 +35,8 @@ type Config struct {
 	// CAPEM is the cluster CA (PEM). Empty means the system roots.
 	CAPEM string
 	// CAFingerprint pins the cluster CA ("sha256:<hex>"): ca_pem (or, when empty, the CA read from
-	// GET /cluster/ca) must have this fingerprint.
+	// GET /cluster/ca) must have this fingerprint. While the cluster replaces its CA, give the old and
+	// the new fingerprint, comma separated.
 	CAFingerprint string
 	// Timeout bounds one apply or delete (waiting for its Task).
 	Timeout time.Duration
@@ -62,23 +63,19 @@ func New(cfg Config) (*Client, error) {
 	}
 	caPEM := cfg.CAPEM
 	if cfg.CAFingerprint != "" {
-		want, err := parseFingerprint(cfg.CAFingerprint)
+		pins, err := parseFingerprints(cfg.CAFingerprint)
 		if err != nil {
 			return nil, err
 		}
 		if caPEM == "" {
 			// The cluster CA is not in any system store: read it unverified and accept it only if it has
-			// the pinned fingerprint (as `orbivisorctl login` does).
-			if caPEM, err = fetchCA(u.String()); err != nil {
-				return nil, err
-			}
+			// a pinned fingerprint (as `orbivisorctl login` does).
+			caPEM, err = pinnedCA(u.String(), pins)
+		} else {
+			err = checkPin(caPEM, pins)
 		}
-		got, err := Fingerprint(caPEM)
 		if err != nil {
-			return nil, fmt.Errorf("the cluster CA: %w", err)
-		}
-		if g, _ := parseFingerprint(got); !bytes.Equal(g, want) {
-			return nil, fmt.Errorf("the cluster CA's fingerprint is %s, not %s (ca_fingerprint)", got, cfg.CAFingerprint)
+			return nil, err
 		}
 	}
 	tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12}
@@ -120,8 +117,55 @@ func parseFingerprint(fp string) ([]byte, error) {
 	return b, nil
 }
 
-// fetchCA reads GET /api/v1/cluster/ca without verifying the server (the caller checks the fingerprint).
-func fetchCA(base string) (string, error) {
+// pinnedCA reads the cluster CA from the server and accepts it only with one of the pinned
+// fingerprints. While the cluster replaces its CA, GET /cluster/ca/next has the new one: when it is
+// pinned too, both are trusted, so the client goes on working when the old CA is dropped.
+func pinnedCA(base string, pins [][]byte) (string, error) {
+	caPEM, err := fetchCA(base, "/api/v1/cluster/ca")
+	if err != nil {
+		return "", err
+	}
+	if err := checkPin(caPEM, pins); err != nil {
+		return "", err
+	}
+	if len(pins) > 1 {
+		if next, err := fetchCA(base, "/api/v1/cluster/ca/next"); err == nil && checkPin(next, pins) == nil {
+			caPEM = strings.TrimRight(caPEM, "\n") + "\n" + next
+		}
+	}
+	return caPEM, nil
+}
+
+// checkPin refuses a CA (exactly one certificate) that has none of the pinned fingerprints.
+func checkPin(caPEM string, pins [][]byte) error {
+	got, err := Fingerprint(caPEM)
+	if err != nil {
+		return fmt.Errorf("the cluster CA: %w", err)
+	}
+	sum, _ := parseFingerprint(got)
+	for _, pin := range pins {
+		if bytes.Equal(sum, pin) {
+			return nil
+		}
+	}
+	return fmt.Errorf("the cluster CA's fingerprint is %s, which ca_fingerprint does not list; if the cluster replaced its CA, check the new fingerprint and add it (comma separated)", got)
+}
+
+// parseFingerprints reads one or more comma separated fingerprints.
+func parseFingerprints(list string) ([][]byte, error) {
+	var pins [][]byte
+	for _, fp := range strings.Split(list, ",") {
+		pin, err := parseFingerprint(fp)
+		if err != nil {
+			return nil, err
+		}
+		pins = append(pins, pin)
+	}
+	return pins, nil
+}
+
+// fetchCA reads a CA certificate without verifying the server (the caller checks the fingerprint).
+func fetchCA(base, path string) (string, error) {
 	h := &http.Client{
 		Timeout: 30 * time.Second,
 		Transport: &http.Transport{
@@ -129,7 +173,7 @@ func fetchCA(base string) (string, error) {
 		},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	resp, err := h.Get(base + "/api/v1/cluster/ca")
+	resp, err := h.Get(base + path)
 	if err != nil {
 		return "", fmt.Errorf("cannot read the cluster CA: %w", err)
 	}

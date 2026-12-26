@@ -530,3 +530,5 @@
 1 678d51be2502590b6615445ecfd9c050d848a1f592a201608537b641392fc840
 # 계획 170-2: NodeTrustStatus exec_log(옛 판은 모르는 칸을 버림), 경보 조건 node_exec_log_tampered(위트니스까지 모든 노드가 기능 exec-watch를 알 때만 씀) → 같은 번호
 1 1a21b9981a1c36c73f92add4de8380826ff032e005c3e963d175bb0283ab15e6
+# 계획 171: NodeStatus ca(옛 판은 모르는 칸을 버림), RemoteSpec next_ca_fingerprint·cluster_identity·JoinTokenSpec signed·종류 CaRequest와 스키마에 없는 ClusterSpec의 새 칸(위트니스까지 모든 노드가 기능 ca-lock을 알 때만 씀) → 같은 번호
+1 2a6ac793e397a412452667f543cc635cbc7d29e8ce9e7e03f49b90896812d541

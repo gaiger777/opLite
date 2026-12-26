@@ -129,6 +129,7 @@ async fn node_with(
         security: None,
         attestation: None,
         exec_watch: None,
+        ca: None,
         confidential: None,
         dhcp: None,
         sdn: None,

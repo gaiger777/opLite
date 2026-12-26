@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query";
 import { Check, Plus } from "lucide-react";
 import { useRef, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
@@ -11,6 +12,7 @@ import { Field } from "@/components/Field";
 import { focusBack } from "@/components/focusBack";
 import { FormDialog } from "@/components/FormDialog";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
@@ -20,6 +22,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { formatStamp } from "@/lib/format";
 import { useSdn } from "@/sdn/sdn";
@@ -31,6 +34,19 @@ type JoinToken = components["schemas"]["CreatedJoinToken"];
 
 /** 조인 토큰의 유효 시간(초). 서버의 기본은 1시간, 최대는 7일이다. */
 const TTLS = [3600, 86400, 604800] as const;
+
+/** `host[:port]`(IPv6은 `[주소]:포트`나 `주소`) → 호스트와 `host:port`. 틀렸으면 null. `orbivisorctl`의 `endpoint`와 같다. */
+export function endpoint(text: string, port: number): { host: string; full: string } | null {
+  const v6 = /^\[([0-9a-fA-F:.]+)\](?::(\d+))?$/.exec(text);
+  const bare = (text.match(/:/g)?.length ?? 0) > 1;
+  const v4 = bare ? null : /^([^\s:/[\]]+)(?::(\d+))?$/.exec(text);
+  const host = v6?.[1] ?? v4?.[1] ?? (bare && /^[0-9a-fA-F:.]+$/.test(text) ? text : "");
+  const at = Number(v6?.[2] ?? v4?.[2] ?? port);
+  if (host === "" || at < 1 || at > 65535) {
+    return null;
+  }
+  return { host, full: host.includes(":") ? `[${host}]:${at}` : `${host}:${at}` };
+}
 
 /** 새 노드에서 실행할 명령. URL에 `?`와 `&`가 있어 작은따옴표로 감싸고, 안의 `'`는 `'\''`로 바꾼다. */
 export function joinCommand(url: string): string {
@@ -82,16 +98,98 @@ function IssueDialog({
   const api = useApi();
   const { t } = useTranslation();
   const [ttl, setTtl] = useState<number>(TTLS[0]);
+  const [node, setNode] = useState({ name: "", address: "", links: "", witness: false, code: "" });
+  const [bad, setBad] = useState<Partial<Record<"name" | "address" | "links" | "code", string>>>(
+    {},
+  );
+  // CA 키를 잠근 클러스터(계획 171)에서는 관리자가 새 노드의 인증서에 미리 서명한다.
+  const lock = useQuery({
+    queryKey: ["cluster-ca", "lock"],
+    queryFn: () => call(api.GET("/cluster/ca/lock")),
+  });
+  const locked = lock.data?.locked;
 
   async function submit() {
-    onIssued(await call(api.POST("/cluster/join-tokens", { body: { ttl_secs: ttl } })));
+    if (!lock.data || !locked) {
+      onIssued(await call(api.POST("/cluster/join-tokens", { body: { ttl_secs: ttl } })));
+      return;
+    }
+    const name = node.name.trim();
+    const address = endpoint(node.address.trim(), 8006);
+    const typed = node.links.split(/[\s,]+/).filter((l) => l !== "");
+    const links = (typed.length > 0 ? typed : address ? [address.host] : []).map((l) =>
+      endpoint(l, 8007),
+    );
+    const errors: typeof bad = {
+      ...(name === "" && { name: t("cluster.signed.errors.name") }),
+      ...(!address && { address: t("cluster.signed.errors.address") }),
+      ...(links.includes(null) && { links: t("cluster.signed.errors.address") }),
+      ...(node.code.trim() === "" && { code: t("cluster.signed.errors.code") }),
+    };
+    setBad(errors);
+    if (!address || Object.keys(errors).length > 0) {
+      return false;
+    }
+    const ends = links.filter((l) => l !== null);
+    const { CaCodeError, fingerprint, signNodeToken } = await import("@/lib/clusterCa");
+    const { node: id } = await call(
+      api.GET("/cluster/join-tokens/node-id", { params: { query: { name } } }),
+    );
+    const hosts = [address.host, ...ends.map((l) => l.host)];
+    let made: Awaited<ReturnType<typeof signNodeToken>>;
+    try {
+      made = await signNodeToken({ ...lock.data, locked }, node.code, { id, name, hosts });
+    } catch (err) {
+      if (!(err instanceof CaCodeError)) throw err;
+      setBad({ code: t(`cluster.signed.errors.${err.kind}`) });
+      return false;
+    }
+    const { expires_at } = await call(
+      api.POST("/cluster/join-tokens/signed", {
+        body: {
+          token: made.token,
+          check_hash: made.checkHash,
+          ttl_secs: ttl,
+          join: {
+            bundle: made.bundle,
+            node: id,
+            name,
+            address: address.full,
+            cluster_addresses: ends.map((l) => l.full),
+            witness: node.witness,
+          },
+        },
+      }),
+    );
+    const ca = await fingerprint(lock.data.ca_pem);
+    const url = `opl-join://${lock.data.address}?token=${made.secret}&ca=${ca}&v=2`;
+    onIssued({ url, expires_at });
   }
+
+  const text = (key: "name" | "address" | "links" | "code", extra = {}) => (
+    <Field
+      id={`join-${key}`}
+      label={t(`cluster.signed.${key}`)}
+      help={t(`cluster.signed.${key}Help`)}
+      error={bad[key]}
+    >
+      <Input
+        id={`join-${key}`}
+        autoComplete="off"
+        spellCheck={false}
+        value={node[key]}
+        onChange={(e) => setNode((n) => ({ ...n, [key]: e.target.value }))}
+        {...extra}
+      />
+    </Field>
+  );
 
   return (
     <FormDialog
       title={t("cluster.issueTitle")}
       description={t("cluster.issueDescription")}
       submitLabel={t("cluster.issue")}
+      submitDisabled={lock.isPending}
       returnFocus={returnFocus}
       onClose={onClose}
       onSubmit={submit}
@@ -111,6 +209,27 @@ function IssueDialog({
           ))}
         </NativeSelect>
       </Field>
+      {locked && (
+        <>
+          {text("name")}
+          {text("address", { placeholder: "10.0.0.7" })}
+          {text("links", { placeholder: "10.0.0.7, 10.1.0.7" })}
+          <Label className="flex items-center gap-2 font-normal">
+            <Checkbox
+              checked={node.witness}
+              onCheckedChange={(on) => setNode((n) => ({ ...n, witness: on === true }))}
+            />
+            {t("cluster.signed.witness")}
+          </Label>
+          {text("code", { type: "password" })}
+          <p className="text-xs text-muted-foreground">
+            {t("cluster.signed.cli")}{" "}
+            <code className="font-mono break-all">
+              orbivisorctl cluster join-token --name … --address …
+            </code>
+          </p>
+        </>
+      )}
     </FormDialog>
   );
 }

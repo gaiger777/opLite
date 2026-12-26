@@ -45,6 +45,9 @@ const REPORT_DOMAIN: &[u8] = b"orbivisor-usage-report-v2\n";
 /// 인증서 서명 요청의 앞말(계획 171)
 const REQUEST_DOMAIN: &[u8] = b"orbivisor-sign-request-v1\n";
 
+/// 옛 CA가 새 CA에 하는 서명의 앞말
+const CA_DOMAIN: &[u8] = b"orbivisor-next-ca-v1\n";
+
 fn message(domain: &[u8], body: &[u8]) -> Vec<u8> {
     [domain, body].concat()
 }
@@ -95,6 +98,11 @@ impl LineSigner {
     /// 인증서 서명 요청([`crate::ca::SignRequest`])의 서명
     pub fn sign_request(&self, body: &[u8]) -> Result<String, SignError> {
         self.sign_as(REQUEST_DOMAIN, body)
+    }
+
+    /// 옛 CA가 새 CA의 지문에 하는 서명(계획 171 §6)
+    pub fn sign_ca(&self, body: &[u8]) -> Result<String, SignError> {
+        self.sign_as(CA_DOMAIN, body)
     }
 
     fn sign_as(&self, domain: &[u8], body: &[u8]) -> Result<String, SignError> {
@@ -167,6 +175,11 @@ impl KeyCert {
         self.verify_as(REQUEST_DOMAIN, body, sig)
     }
 
+    /// `sig`가 이 키(옛 CA)로 새 CA의 지문 `body`에 한 서명인지
+    pub fn verify_ca(&self, body: &[u8], sig: &str) -> bool {
+        self.verify_as(CA_DOMAIN, body, sig)
+    }
+
     fn verify_as(&self, domain: &[u8], body: &[u8], sig: &str) -> bool {
         BASE64URL_NOPAD.decode(sig.as_bytes()).is_ok_and(|sig| {
             UnparsedPublicKey::new(&ECDSA_P256_SHA256_FIXED, &self.public_key)
@@ -180,17 +193,21 @@ impl KeyCert {
     pub fn trusted(&self, ca_pem: &str, node: Option<Uuid>, at_ms: u64) -> Result<(), SignError> {
         let (_, cert) =
             X509Certificate::from_der(&self.der).map_err(|_| SignError::NotACertificate)?;
-        let ca_der = single_pem(ca_pem, "CERTIFICATE").ok_or(SignError::UnknownIssuer)?;
-        let (_, ca) = X509Certificate::from_der(&ca_der).map_err(|_| SignError::UnknownIssuer)?;
-        if !is_p256(ca.public_key())
-            || cert.issuer() != ca.subject()
-            || UnparsedPublicKey::new(
-                &ECDSA_P256_SHA256_ASN1,
-                &ca.public_key().subject_public_key.data,
-            )
-            .verify(cert.tbs_certificate.as_ref(), &cert.signature_value.data)
-            .is_err()
-        {
+        let issued = |ca: &X509Certificate| {
+            is_p256(ca.public_key())
+                && cert.issuer() == ca.subject()
+                && UnparsedPublicKey::new(
+                    &ECDSA_P256_SHA256_ASN1,
+                    &ca.public_key().subject_public_key.data,
+                )
+                .verify(cert.tbs_certificate.as_ref(), &cert.signature_value.data)
+                .is_ok()
+        };
+        // CA를 교체하는 동안에는 둘이다.
+        let ours = x509_parser::pem::Pem::iter_from_buffer(ca_pem.as_bytes())
+            .filter_map(Result::ok)
+            .any(|pem| pem.label == "CERTIFICATE" && pem.parse_x509().is_ok_and(|ca| issued(&ca)));
+        if !ours {
             return Err(SignError::UnknownIssuer);
         }
         let cn = cert

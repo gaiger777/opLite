@@ -441,6 +441,7 @@ sequenceDiagram
   participant New as 새 노드
   participant Any as 기존 노드 API
   participant Leader as 리더
+  Note over Admin,Any: CA 키를 잠그지 않은 클러스터(옛 토큰). 잠근 클러스터는 아래 글
   Admin->>Any: cluster join-token 만들기
   Any-->>Admin: opl-join://host:8006?token=oplj_…&ca=sha256:…
   Admin->>New: orbivisorctl cluster join <URL> (제어 소켓)
@@ -460,6 +461,10 @@ sequenceDiagram
   (`crates/orbivisor-api/src/cluster.rs:39-42,305-345`). 합류는 HTTPS API로 한다(gRPC가 아님).
 - 새 노드는 URL의 지문으로 CA를 고정한 뒤 그 CA만 믿는다(`crates/orbivisord/src/join.rs:46-112`). 인증서 SAN에는 API 주소,
   모든 링크 주소, localhost가 들어간다(`cluster.rs:535-556,664-677`).
+- **CA 키를 잠근 클러스터(계획 171)** 에서는 관리자의 CLI·브라우저가 복구 코드로 키를 풀어 새 노드의 키와 인증서를 만들고, 토큰의
+  비밀로 감싼 묶음만 서버에 올린다(`oplk_…`, URL `&v=2`). 새 노드는 토큰에서 뽑은 확인 값을 내고 묶음을 받아 풀며, 서버는 비밀도 노드
+  키도 보지 못한다(`crates/orbivisor-pki/src/bundle.rs`). 갱신은 노드가 서명 요청을 올리고 관리자가 서명한다
+  (`crates/orbivisor-api/src/ca_requests.rs`, `cert_keeper.rs`). 교체는 `ca_rotation.rs`.
 - **떠나기(`leave`).** 유일한 투표 멤버이거나 남는 투표 멤버가 모두 위트니스이거나 이 노드에 VM이 배정되어 있으면
   거부한다. 아니면 `Node`를 지우고 `Remove`를 보낸다(`member.rs:1112-1134,1359-1377`).
 - **죽은 노드 지우기(`DELETE /nodes/{key}`).** 오프라인 노드만. Ceph 기록 → `Remove`(투표 멤버에서 빼고 노드 빼기) →

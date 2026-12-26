@@ -271,6 +271,10 @@ pub struct NodeStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub exec_watch: Option<crate::host_trust::NodeExecWatch>,
+    /// 도는 데몬이 쓰는 클러스터 CA와 교체의 진행(계획 171 §6). `CertKeeper`가 바뀔 때만 쓴다. 옛 노드는 무시한다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub ca: Option<crate::ca::NodeCa>,
     /// 기밀 컴퓨팅 능력(계획 106 §3 — SEV-SNP·TDX마다 상태·까닭·자리·펌웨어). x86_64 Linux KVM 노드가 시작할 때와 검사 루프가
     /// 바뀌었다고 볼 때만 쓴다. 없으면(aarch64·macOS·위트니스·옛 노드) 기밀 VM을 켜지 못한다. 옛 노드는 무시한다.
     #[serde(default, skip_serializing_if = "Option::is_none")]

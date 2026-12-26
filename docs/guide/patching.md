@@ -174,6 +174,7 @@ Raft 상태의 스키마 판(`SCHEMA_VERSION`)은 상태 백업 머리에 남는
    #         orbivisord restore-state --s3 https://s3.example --bucket bk --s3-credentials /root/s3.cred \
    #           --file state/<클러스터 id>/<시각>.osb   # 버킷 접두사가 있으면 --prefix, MinIO·RGW는 --path-style
    #         사설 CA 끝점은 --s3-ca-file ca.pem, http:// 끝점은 --insecure-http(백업 저장소 설정의 ca_pem·insecure_http와 같게)
+   # CA 키를 잠근 클러스터의 백업은 CA 복구 코드도 묻는다. 파일로: --ca-recovery-code-file /root/ca-code
    # 백업 안 노드 목록에 없는 새 기계면: --as <백업 안의 노드 이름>
    systemctl start orbivisord
    ```

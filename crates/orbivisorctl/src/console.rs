@@ -39,12 +39,15 @@ async fn open(
             .insert("authorization", format!("Bearer {token}").parse()?);
     }
     let connector = match &client.ca_pem {
-        Some(pem) => Some(Connector::NativeTls(
-            native_tls::TlsConnector::builder()
-                .add_root_certificate(native_tls::Certificate::from_pem(pem.as_bytes())?)
-                .disable_built_in_roots(true)
-                .build()?,
-        )),
+        Some(pem) => {
+            let mut tls = native_tls::TlsConnector::builder();
+            for ca in native_tls::Certificate::stack_from_pem(pem.as_bytes())? {
+                tls.add_root_certificate(ca);
+            }
+            Some(Connector::NativeTls(
+                tls.disable_built_in_roots(true).build()?,
+            ))
+        }
         None => None,
     };
     let (ws, _) = tokio_tungstenite::connect_async_tls_with_config(req, None, false, connector)

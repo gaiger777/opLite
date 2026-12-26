@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use uuid::Uuid;
 
-use crate::ca::{LockedCaKey, PastCa, SharedKey, SignedJoin};
+use crate::ca::{CaRotation, CaStep, LockedCaKey, PastCa, SharedKey, SignedJoin};
 use crate::cpu::Baseline;
 use crate::resource::{Kind, Resource, ResourceSpec};
 use crate::vm::Arch;
@@ -42,6 +42,9 @@ pub struct ClusterSpec {
     /// 교체해서 더 믿지 않는 CA들. 그때의 감사 줄을 확인할 때만 쓴다.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ca_history: Vec<PastCa>,
+    /// 도는 CA 교체
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ca_rotation: Option<CaRotation>,
     /// OVN 전용 CA(계획 79 리뷰 2). OVN(중앙 OVSDB·ovn-controller)의 인증서는 이 CA로만 내고 OVN은 이 CA만 믿는다 — 노드 간
     /// 통신·QEMU 마이그레이션·NBD는 클러스터 CA만 믿으므로 OVS 사용자가 읽는 OVN 키로는 그쪽에 붙지도, 그쪽인 척하지도 못한다.
     /// 모든 노드가 기능 `ovn-ca`를 알리면 리더가 한 번 만든다(옛 노드는 이 칸을 풀지 못한다). 없으면 아직 만들지 않았다.
@@ -54,6 +57,14 @@ pub struct ClusterSpec {
 }
 
 impl ClusterSpec {
+    /// 지금 노드 인증서를 내는 CA와 그 잠근 키: 교체에서 인증서를 바꾸는 동안은 새 CA다.
+    pub fn issuing_ca(&self) -> (&str, Option<&LockedCaKey>) {
+        match &self.ca_rotation {
+            Some(r) if r.step == CaStep::Reissue => (&r.new_ca_pem, Some(&r.new_key)),
+            _ => (&self.ca_cert_pem, self.ca_key_locked.as_ref()),
+        }
+    }
+
     /// 노드들이 함께 쓰는 HMAC 키의 재료. 공용 비밀이 없는 클러스터는 CA 키다(계획 171 전과 같은 값). 둘 다 없으면 None —
     /// 부르는 쪽은 빈 비밀로 서명하지 말고 실패해야 한다.
     pub fn shared_secret(&self) -> Option<&[u8]> {
@@ -124,6 +135,7 @@ impl fmt::Debug for ClusterSpec {
             .field("identity", &self.identity)
             .field("tag", &self.tag)
             .field("ca_history", &self.ca_history)
+            .field("ca_rotation", &self.ca_rotation)
             .field("ovn_ca", &self.ovn_ca)
             .field("restore_hold", &self.restore_hold)
             .finish()

@@ -7,6 +7,7 @@ mod ask;
 mod audit_verify;
 mod backup_store;
 mod ca;
+mod ca_rotate;
 mod ceph;
 mod cert;
 mod cli;

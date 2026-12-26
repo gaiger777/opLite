@@ -33,6 +33,7 @@ use orbivisor_driver::{
 };
 use orbivisor_peer::pki::{
     ClusterCa, NodeTls, PKI_DIR, cert_names, csr_for_key, fingerprint, needs_renewal,
+    signed_node_cert,
 };
 use orbivisor_peer::tls::{ApiCert, TlsListener, api_server_config_with};
 use orbivisor_peer::{
@@ -144,6 +145,10 @@ fn resign_node_cert(
         // 잠긴 클러스터: `CertKeeper`가 요청해 받아 온다(계획 171).
         return Ok(None);
     }
+    if !signed_node_cert(&info.spec.ca_cert_pem, &tls.cert_pem, node) {
+        // CA를 교체하는 동안 새 CA의 인증서를 옛 CA의 것으로 되돌리지 않는다.
+        return Ok(None);
+    }
     let ca = ClusterCa {
         cert_pem: info.spec.ca_cert_pem,
         key_pem: info.spec.ca_key_pem,
@@ -182,6 +187,8 @@ pub enum Bootstrap {
         name: String,
         ca: ClusterCa,
         sdn: Option<bool>,
+        /// CA 키를 복구 코드로 잠근다(계획 171).
+        lock_ca: bool,
     },
     /// 합류가 받아들여졌다(이 노드는 이미 learner다). 인증서를 저장한 뒤 `via`(받아 준 노드의
     /// 노드 간 주소)로 투표 멤버 승격을 요청한다. `members`(받아 준 클러스터의 Raft 멤버, 옛 노드가 받아 주었으면 빔)는
@@ -197,7 +204,10 @@ pub enum Bootstrap {
 /// 새 클러스터를 만든 결과. 사용자에게 한 번만 보여 준다.
 pub struct Created {
     pub admin_password: String,
-    pub join_url: String,
+    /// 다음 노드의 합류 URL. CA 키를 잠갔으면 노드마다 관리자가 만든다.
+    pub join_url: Option<String>,
+    /// CA 키를 푸는 복구 코드(잠갔을 때). 어디에도 저장하지 않는다.
+    pub recovery_code: Option<orbivisor_peer::pki::lock::RecoveryCode>,
     pub ca_fingerprint: String,
     /// SDN을 어떻게 했나(요청에 SDN 칸이 없었으면 None)
     pub sdn: Option<bootstrap::InitSdn>,
@@ -799,6 +809,12 @@ impl Member {
                 keys: Some(key_ring.clone()),
             },
         );
+        // 교체한 옛 CA들: 그때의 감사 줄을 확인할 때 쓴다(계획 171).
+        let past_cas = match cluster.list::<ClusterSpec>() {
+            Ok((_, list)) => list.into_iter().next().map(|c| c.spec.ca_history),
+            Err(_) => None,
+        }
+        .unwrap_or_default();
         // API가 적고, 다른 노드가 노드 간 서버로 읽는다.
         let audit = match config.audit.audit_config(&config.data_dir, &config.name) {
             Some(audit) => {
@@ -812,6 +828,7 @@ impl Member {
                 let signing = signer.ok().map(|signer| orbivisor_api::AuditSigning {
                     signer,
                     ca_pem: tls.ca_pem.clone(),
+                    past_cas,
                     node,
                 });
                 match AuditLog::open_signed(audit, signing) {
@@ -1065,11 +1082,19 @@ impl Member {
             let mut password = None;
             match bootstrap {
                 Bootstrap::Restart => {}
-                Bootstrap::Init { name, ca, sdn } => {
+                Bootstrap::Init {
+                    name,
+                    ca,
+                    sdn,
+                    lock_ca,
+                } => {
                     let me = OrbNode::new(config.cluster_links());
                     cluster.initialize(BTreeMap::from([(id, me)])).await?;
                     password = Some(
-                        bootstrap::create_cluster(&cluster, config, &host, &name, &ca, sdn).await?,
+                        bootstrap::create_cluster(
+                            &cluster, config, &host, &name, &ca, sdn, lock_ca,
+                        )
+                        .await?,
                     );
                 }
                 Bootstrap::Join { via, issued, .. } => {
@@ -1091,6 +1116,7 @@ impl Member {
             state.secure_cookies = true;
             state.trusted_proxies = config.api.trusted_proxies.clone();
             state.audit = audit;
+            state.trusted_ca_pem = Some(tls.ca_pem.clone());
             state.node_signer =
                 orbivisor_types::audit_sign::LineSigner::new(&tls.key_pem, &tls.cert_pem)
                     .ok()
@@ -1138,13 +1164,20 @@ impl Member {
                 failover_timing(config),
             )));
             let created = match password {
-                Some((admin_password, sdn)) => {
-                    let token = issue_join_token(&state, DEFAULT_JOIN_TTL)
-                        .await
-                        .map_err(|e| anyhow::anyhow!(e.message))?;
+                Some((admin_password, recovery_code, sdn)) => {
+                    let join_url = match recovery_code {
+                        Some(_) => None,
+                        None => {
+                            let token = issue_join_token(&state, DEFAULT_JOIN_TTL)
+                                .await
+                                .map_err(|e| anyhow::anyhow!(e.message))?;
+                            Some(token.url)
+                        }
+                    };
                     Some(Created {
                         admin_password,
-                        join_url: token.url,
+                        join_url,
+                        recovery_code,
                         ca_fingerprint: fingerprint(&tls.ca_pem)?,
                         sdn,
                     })
@@ -2660,6 +2693,7 @@ mod tests {
                 name: "c".into(),
                 ca,
                 sdn: None,
+                lock_ca: false,
             };
             let (member, created) =
                 Box::pin(Member::start(&config, node, tls, bootstrap, &rt, None))
@@ -2706,6 +2740,7 @@ mod tests {
                 name: "c".into(),
                 ca,
                 sdn: None,
+                lock_ca: false,
             };
             let (mut member, _) = Box::pin(Member::start(&config, node, tls, bootstrap, &rt, None))
                 .await
@@ -2750,6 +2785,7 @@ mod tests {
                         name: "c".into(),
                         ca,
                         sdn: None,
+                        lock_ca: false,
                     };
                     let (member, _) =
                         Box::pin(Member::start(&config, node, tls, bootstrap, &rt, None))
@@ -2830,6 +2866,7 @@ mod tests {
                         name: "c".into(),
                         ca,
                         sdn: None,
+                        lock_ca: false,
                     };
                     let (member, _) =
                         Box::pin(Member::start(&config, node, tls, bootstrap, &rt, None))
@@ -2885,6 +2922,157 @@ mod tests {
                         requests(&member).is_empty().then_some(())
                     })
                     .await;
+                    member.close(true).await.unwrap();
+                });
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    /// CA 교체(계획 171 §6)를 노드 하나가 끝까지 겪는다: 새 CA를 함께 믿고, 새 CA의 인증서로 바꾸고(바깥 API는 옛 것), 끝나면 새 CA만
+    /// 믿는다. 디스크를 바꿀 때마다 다시 시작을 부탁한다.
+    #[test]
+    fn a_node_follows_a_ca_rotation() {
+        use orbivisor_peer::pki::{ApiTls, lock, request, rotation, signed_node_cert};
+        use orbivisor_types::ca::{
+            CaRequestSpec, CaRequestStatus, CaRotation, CaStep, LockedCaKey, NodeCa,
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let config = member_config(dir.path());
+        let runtimes = Runtimes::new(2, 2).unwrap();
+        let rt = runtimes.handles();
+        let caller = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        async fn edit(m: &Member, change: impl FnOnce(&mut ClusterSpec)) {
+            let info = m.cluster().list::<ClusterSpec>().unwrap().1.remove(0);
+            let mut spec = info.spec;
+            change(&mut spec);
+            m.cluster()
+                .update_spec(info.id, None, info.labels, &spec)
+                .await
+                .unwrap();
+        }
+        async fn restarted(mut m: Member, config: &Config, node: Uuid, rt: &Handles) -> Member {
+            let why = tokio::time::timeout(Duration::from_secs(30), m.failed())
+                .await
+                .unwrap();
+            assert!(why.to_string().contains("restarting"), "{why}");
+            m.close(false).await.unwrap();
+            restart_member(config, node, rt).await
+        }
+        async fn reports(m: &Member, node: Uuid, want: impl Fn(&NodeCa) -> bool) {
+            let mut last = None;
+            for _ in 0..600 {
+                last = m
+                    .cluster()
+                    .get::<NodeSpec>(node)
+                    .unwrap()
+                    .unwrap()
+                    .status
+                    .ca;
+                if last.as_ref().is_some_and(&want) {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            panic!("too late: {last:?}");
+        }
+        std::thread::Builder::new()
+            .stack_size(8 << 20)
+            .spawn(move || {
+                caller.block_on(async {
+                    let node = Uuid::now_v7();
+                    let (ca, tls) = crate::new_cluster_tls(&config, node, "c").unwrap();
+                    let old = ClusterCa {
+                        cert_pem: ca.cert_pem.clone(),
+                        key_pem: ca.key_pem.clone(),
+                    };
+                    let old_tls = tls.clone();
+                    let bootstrap = Bootstrap::Init {
+                        name: "c".into(),
+                        ca,
+                        sdn: None,
+                        lock_ca: false,
+                    };
+                    let (member, _) =
+                        Box::pin(Member::start(&config, node, tls, bootstrap, &rt, None))
+                            .await
+                            .unwrap();
+                    let new = ClusterCa::generate("c").unwrap();
+                    let (old_fp, new_fp) = (
+                        fingerprint(&old.cert_pem).unwrap(),
+                        fingerprint(&new.cert_pem).unwrap(),
+                    );
+                    let rotation = CaRotation {
+                        step: CaStep::Trust,
+                        new_ca_pem: new.cert_pem.clone(),
+                        signature: None,
+                        new_key: LockedCaKey {
+                            nonce: String::new(),
+                            sealed: String::new(),
+                        },
+                        started_at: 1,
+                        node_keys: vec![],
+                    };
+                    // 서명도 확인도 없으면 믿지 않고 할 일을 알린다.
+                    edit(&member, |s| s.ca_rotation = Some(rotation.clone())).await;
+                    reports(&member, node, |ca| {
+                        let error = ca.error.as_deref().unwrap_or_default();
+                        ca.trusted == [old_fp.clone()] && error.contains("trust-ca")
+                    })
+                    .await;
+                    let signed = CaRotation {
+                        signature: Some(rotation::cross_sign(&old, &new.cert_pem).unwrap()),
+                        ..rotation
+                    };
+                    edit(&member, |s| s.ca_rotation = Some(signed)).await;
+                    let member = restarted(member, &config, node, &rt).await;
+                    reports(&member, node, |ca| ca.done == Some(CaStep::Trust)).await;
+
+                    edit(&member, |s| {
+                        s.ca_rotation.as_mut().unwrap().step = CaStep::Reissue
+                    })
+                    .await;
+                    let mut asked = None;
+                    for _ in 0..600 {
+                        asked = member.cluster().list::<CaRequestSpec>().unwrap().1.pop();
+                        if asked.is_some() {
+                            break;
+                        }
+                        tokio::time::sleep(Duration::from_millis(50)).await;
+                    }
+                    let asked = asked.expect("no request");
+                    let status = CaRequestStatus {
+                        cert_pem: Some(request::issue(&new, &asked.spec.request).unwrap()),
+                    };
+                    member
+                        .cluster()
+                        .update_status::<CaRequestSpec>(asked.id, &status)
+                        .await
+                        .unwrap();
+                    let member = restarted(member, &config, node, &rt).await;
+                    reports(&member, node, |ca| ca.done == Some(CaStep::Reissue)).await;
+                    let pki = pki_dir(&config);
+                    let now = NodeTls::load(&pki).unwrap().unwrap();
+                    assert!(signed_node_cert(&new.cert_pem, &now.cert_pem, node));
+                    let outside = ApiTls::load(&pki).unwrap().unwrap();
+                    assert_eq!(outside.cert_pem.trim(), old_tls.cert_pem.trim());
+
+                    // 끝내기
+                    let locked = lock::lock(&new, &lock::RecoveryCode::generate(), node).unwrap();
+                    edit(&member, |s| {
+                        s.ca_cert_pem = new.cert_pem.clone();
+                        s.ca_key_pem.clear();
+                        s.ca_key_locked = Some(locked);
+                        s.ca_rotation = None;
+                    })
+                    .await;
+                    let member = restarted(member, &config, node, &rt).await;
+                    reports(&member, node, |ca| ca.trusted == [new_fp.clone()]).await;
+                    assert!(ApiTls::load(&pki).unwrap().is_none());
                     member.close(true).await.unwrap();
                 });
             })

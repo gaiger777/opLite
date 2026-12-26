@@ -149,7 +149,8 @@ impl Client {
         headers.insert("orbivisor-client", HeaderValue::from_static(CLIENT));
         let mut http = reqwest::Client::builder().default_headers(headers);
         if let Some(pem) = &ca_pem {
-            http = http.tls_certs_only([reqwest::Certificate::from_pem(pem.as_bytes())?]);
+            // CA를 교체하는 동안은 둘이다.
+            http = http.tls_certs_only(reqwest::Certificate::from_pem_bundle(pem.as_bytes())?);
         }
         Ok(Self {
             base: base.trim_end_matches('/').to_string(),
@@ -181,6 +182,18 @@ impl Client {
         let resp = r
             .send()
             .await
+            .map_err(|e| {
+                // 믿는 CA의 것이 아닌 서버: 중간자이거나, 클러스터가 CA를 교체했다.
+                let cause = format!("{:?}", e);
+                let e = anyhow::Error::new(e);
+                if self.ca_pem.is_some() && cause.contains("UnknownIssuer") {
+                    return e.context(
+                        "the server's certificate is not from the pinned cluster CA; if the cluster replaced its CA, \
+                         check the new fingerprint and run `orbivisorctl login --ca-fingerprint <new>`",
+                    );
+                }
+                e
+            })
             .with_context(|| format!("cannot reach {}", self.base))?;
         let status = resp.status();
         let headers = resp.headers().clone();

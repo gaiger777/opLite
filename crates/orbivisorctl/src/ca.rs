@@ -8,7 +8,7 @@ use clap::{Args, Subcommand};
 use orbivisor_pki::bundle::{NodeBundle, TokenSecret};
 use orbivisor_pki::lock::{RecoveryCode, unlock};
 use orbivisor_pki::request::{NodeHosts, check, check_names, issue};
-use orbivisor_pki::{ClusterCa, fingerprint, node_names};
+use orbivisor_pki::{ClusterCa, fingerprint, node_names, rotation};
 use orbivisor_types::ca::{LockedCaKey, SignRequest};
 use orbivisor_types::host::valid_host;
 use serde_json::{Value, json};
@@ -41,7 +41,7 @@ impl RecoveryCodeArgs {
     }
 }
 
-fn read_file(file: &Path) -> anyhow::Result<String> {
+pub(crate) fn read_file(file: &Path) -> anyhow::Result<String> {
     std::fs::read_to_string(file).with_context(|| format!("cannot read {}", file.display()))
 }
 
@@ -195,12 +195,17 @@ pub enum CaCmd {
         #[command(flatten)]
         code: RecoveryCodeArgs,
     },
+    /// 클러스터 CA를 새 것으로 바꾸고 새 키를 복구 코드로 잠근다. 다시 부르면 이어 간다.
+    Rotate(crate::ca_rotate::RotateArgs),
 }
 
 /// `GET /cluster/ca/requests`에서 서명에 쓰는 것
-struct Requests {
+pub(crate) struct Requests {
     cluster: Uuid,
-    ca_pem: String,
+    /// 서명할 CA(교체에서 인증서를 바꾸는 동안은 새 CA)
+    pub ca_pem: String,
+    /// 교체하는 동안의 옛 CA. 이 CLI가 믿는 것일 때만 있다.
+    old_ca_pem: Option<String>,
     locked: Option<LockedCaKey>,
     list: Vec<Pending>,
     nodes: Vec<NodeHosts>,
@@ -216,7 +221,7 @@ struct Pending {
 }
 
 impl Requests {
-    async fn get(client: &Client) -> anyhow::Result<Self> {
+    pub async fn get(client: &Client) -> anyhow::Result<Self> {
         fn field<T: serde::de::DeserializeOwned>(v: &Value, key: &str) -> anyhow::Result<T> {
             serde_json::from_value(v[key].clone()).with_context(|| format!("bad {key:?} in reply"))
         }
@@ -225,6 +230,17 @@ impl Requests {
         Ok(Self {
             cluster: field(&view, "cluster")?,
             ca_pem: field(&view, "ca_pem")?,
+            old_ca_pem: match (
+                field::<Option<String>>(&view, "old_ca_pem")?,
+                &client.ca_pem,
+            ) {
+                (Some(old), Some(pinned))
+                    if !rotation::fingerprints(pinned)?.contains(&fingerprint(&old)?) =>
+                {
+                    None
+                }
+                (old, _) => old,
+            },
             locked: field(&view, "locked")?,
             list: list("requests")
                 .iter()
@@ -255,9 +271,22 @@ impl Requests {
     /// 서명하지 않을 까닭. 서버가 아니라 여기서 다시 본다.
     fn refusal(&self, request: &SignRequest) -> Option<String> {
         check(request, &self.ca_pem)
+            .or_else(|e| match &self.old_ca_pem {
+                Some(old) => check(request, old),
+                None => Err(e),
+            })
             .and_then(|()| check_names(request, &self.nodes))
             .err()
             .map(|e| e.to_string())
+    }
+
+    /// 서명하지 않은 요청 가운데 거절할 것과 까닭
+    pub fn refused(&self) -> Vec<String> {
+        self.list
+            .iter()
+            .filter(|r| !r.signed)
+            .filter_map(|r| Some(format!("{}: {}", r.node, self.refusal(&r.request)?)))
+            .collect()
     }
 
     fn print(&self, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
@@ -313,6 +342,7 @@ pub async fn run(
                 all.print(out)?;
             }
         }
+        CaCmd::Rotate(_) => unreachable!("handled with the login file"),
         CaCmd::Sign { yes, code } => sign(client, &all, yes, || code.read(), out, confirm).await?,
     }
     Ok(())
@@ -329,34 +359,46 @@ async fn sign(
     let Some(locked) = &all.locked else {
         bail!("the cluster CA key is not locked: nodes sign their own certificates");
     };
-    let waiting: Vec<&Pending> = all.list.iter().filter(|r| !r.signed).collect();
-    if waiting.is_empty() {
+    let waiting = all.list.iter().filter(|r| !r.signed).count();
+    if waiting == 0 {
         writeln!(out, "no certificate is waiting to be signed")?;
         return Ok(());
     }
     all.print(out)?;
-    let (good, refused): (Vec<&Pending>, Vec<_>) = waiting
-        .into_iter()
-        .partition(|r| all.refusal(&r.request).is_none());
-    if !good.is_empty() {
-        if !yes && !confirm(&format!("Sign {} certificate(s)?", good.len()))? {
+    let refused = all.refused().len();
+    if waiting > refused {
+        if !yes && !confirm(&format!("Sign {} certificate(s)?", waiting - refused))? {
             bail!("nothing was signed");
         }
         let ca = unlock(locked, &code()?, all.cluster, &all.ca_pem)?;
-        for r in good {
-            let path = format!("/cluster/ca/requests/{}/certificate", r.id);
-            let cert_pem = issue(&ca, &r.request)?;
-            client.post(&path, &json!({ "cert_pem": cert_pem })).await?;
-            let purpose = r.request.purpose.as_str();
-            writeln!(
-                out,
-                "signed the {purpose} certificate of {}",
-                clean(&r.node)
-            )?;
-        }
+        sign_waiting(client, all, &ca, out).await?;
     }
-    if !refused.is_empty() {
-        bail!("{} request(s) were refused and not signed", refused.len());
+    if refused > 0 {
+        bail!("{refused} request(s) were refused and not signed");
+    }
+    Ok(())
+}
+
+/// 거절할 것이 아닌 요청에 모두 서명해 올린다.
+pub(crate) async fn sign_waiting(
+    client: &Client,
+    all: &Requests,
+    ca: &ClusterCa,
+    out: &mut (dyn Write + Send),
+) -> anyhow::Result<()> {
+    for r in all.list.iter().filter(|r| !r.signed) {
+        if all.refusal(&r.request).is_some() {
+            continue;
+        }
+        let path = format!("/cluster/ca/requests/{}/certificate", r.id);
+        let cert_pem = issue(ca, &r.request)?;
+        client.post(&path, &json!({ "cert_pem": cert_pem })).await?;
+        let purpose = r.request.purpose.as_str();
+        writeln!(
+            out,
+            "signed the {purpose} certificate of {}",
+            clean(&r.node)
+        )?;
     }
     Ok(())
 }

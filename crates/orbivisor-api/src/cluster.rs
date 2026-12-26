@@ -404,6 +404,7 @@ pub async fn issue_join_token(
     ttl: Duration,
 ) -> Result<CreatedJoinToken, ApiError> {
     let info = cluster_info(state)?;
+    crate::ca_rotation::refuse_during_rotation(&info.spec)?;
     if info.spec.ca_key_pem.is_empty() {
         return Err(ApiError::conflict(
             "ca_locked",
@@ -497,6 +498,7 @@ pub async fn get_ca_lock(
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct JoinNodeIdQuery {
     /// 새 노드의 이름
     pub name: String,
@@ -586,7 +588,9 @@ pub async fn create_signed_token(
     state.authorize(&principal, Action::Write, JoinTokenSpec::KIND)?;
     let ttl = join_ttl(req.ttl_secs)?;
     // 잠근 클러스터의 노드는 모두 이것을 안다(기능 `ca-lock`). 다시 보면 합류하다 멈춘 노드의 토큰을 만들지 못한다.
-    if cluster_info(&state)?.spec.ca_key_locked.is_none() {
+    let spec = cluster_info(&state)?.spec;
+    crate::ca_rotation::refuse_during_rotation(&spec)?;
+    if spec.ca_key_locked.is_none() {
         return Err(ApiError::conflict(
             "ca_not_locked",
             "the cluster CA key is not locked; use an ordinary join token",

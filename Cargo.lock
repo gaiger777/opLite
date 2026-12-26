@@ -2294,6 +2294,7 @@ dependencies = [
  "rcgen",
  "redb",
  "reqwest",
+ "rpassword",
  "rust-embed",
  "rustix",
  "rustls",

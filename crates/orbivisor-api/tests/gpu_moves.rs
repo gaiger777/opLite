@@ -658,6 +658,7 @@ async fn fleet_migrate_refuses_gpu_vms() {
             token: "opl_x".into(),
             ca_pem: String::new(),
             cluster_identity: None,
+            next_ca_fingerprint: None,
         },
     );
     env.cluster.create(&remote).await.unwrap();

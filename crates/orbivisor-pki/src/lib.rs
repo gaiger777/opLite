@@ -6,6 +6,7 @@
 pub mod bundle;
 pub mod lock;
 pub mod request;
+pub mod rotation;
 
 use std::fmt;
 use std::io::Write;
@@ -78,9 +79,13 @@ impl fmt::Debug for ClusterCa {
 }
 
 impl ClusterCa {
-    /// 새 CA를 만든다(ECDSA P-256).
+    /// 새 CA를 만든다(ECDSA P-256). 이름에 무작위 꼬리를 붙인다: 교체하는 동안 이름이 같은 CA 둘을 함께 믿으면 OpenSSL과
+    /// GnuTLS가 한쪽이 낸 인증서를 거절한다(계획 171 §6).
     pub fn generate(cluster_name: &str) -> Result<Self, PkiError> {
-        Self::generate_named(&format!("Orbivisor cluster {cluster_name} CA"))
+        let mut tail = [0u8; 4];
+        getrandom::fill(&mut tail).expect("system random source");
+        let tail = u32::from_be_bytes(tail);
+        Self::generate_named(&format!("Orbivisor cluster {cluster_name} CA {tail:08x}"))
     }
 
     /// 클러스터의 OVN 전용 CA를 만든다(계획 79 리뷰 2). 노드 간 통신·QEMU는 이 CA를 믿지 않는다.
@@ -346,7 +351,7 @@ pub fn signed_node_cert(ca_pem: &str, cert_pem: &str, node: Uuid) -> bool {
 }
 
 /// `cert_pem`이 `ca_pem`의 CA가 낸 API 인증서인지
-pub(crate) fn signed_api_cert(ca_pem: &str, cert_pem: &str) -> bool {
+pub fn signed_api_cert(ca_pem: &str, cert_pem: &str) -> bool {
     signed_as(ca_pem, cert_pem, |der| {
         x509_parser::parse_x509_certificate(der).is_ok_and(|(_, cert)| {
             let mut names = cert.subject().iter_common_name();
@@ -540,7 +545,11 @@ impl fmt::Debug for ApiTls {
 impl ApiTls {
     /// 노드 TLS 자료의 디렉터리 `dir`에서 읽는다. 없거나 인증서와 키가 짝이 아니면 `None`이다.
     pub fn load(dir: &Path) -> Result<Option<Self>, PkiError> {
-        let Some(text) = read_optional(&dir.join(API_FILE))? else {
+        Self::load_from(dir, API_FILE)
+    }
+
+    pub(crate) fn load_from(dir: &Path, name: &str) -> Result<Option<Self>, PkiError> {
+        let Some(text) = read_optional(&dir.join(name))? else {
             return Ok(None);
         };
         let Some(at) = text.find(KEY_BEGIN) else {
@@ -554,8 +563,12 @@ impl ApiTls {
     }
 
     pub fn save(&self, dir: &Path) -> Result<(), PkiError> {
+        self.save_as(dir, API_FILE)
+    }
+
+    pub(crate) fn save_as(&self, dir: &Path, name: &str) -> Result<(), PkiError> {
         let text = zeroize::Zeroizing::new(format!("{}\n{}", self.cert_pem.trim(), self.key_pem));
-        replace_file(dir, API_FILE, &text, 0o600)
+        replace_file(dir, name, &text, 0o600)
     }
 }
 
@@ -580,7 +593,7 @@ impl NodeTls {
             return Ok(None);
         }
         let read = |name: &str| std::fs::read_to_string(dir.join(name));
-        let (cert_pem, mut key_pem) = (read(CERT_FILE)?, read(KEY_FILE)?);
+        let (mut cert_pem, mut key_pem) = (read(CERT_FILE)?, read(KEY_FILE)?);
         // [`install`](Self::install)이 인증서만 바꾸고 죽었으면 마저 한다.
         if key_matches(&cert_pem, &key_pem) == Some(false)
             && let Some(pending) = read_optional(&dir.join(PENDING_NODE_KEY))?
@@ -588,6 +601,10 @@ impl NodeTls {
         {
             std::fs::rename(dir.join(PENDING_NODE_KEY), dir.join(KEY_FILE))?;
             key_pem = pending;
+        }
+        // [`rotation::restore_old`]가 키만 되돌리고 죽었으면 마저 한다.
+        if key_matches(&cert_pem, &key_pem) == Some(false) && rotation::restore_old(dir)? {
+            (cert_pem, key_pem) = (read(CERT_FILE)?, read(KEY_FILE)?);
         }
         Ok(Some(Self {
             ca_pem: read(CA_FILE)?,

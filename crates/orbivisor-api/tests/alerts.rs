@@ -5612,6 +5612,7 @@ async fn remote_tokens_and_reuse_raise_alerts() {
                     token: "opl_0192f0c15d2e70008000000000000000_x".into(),
                     ca_pem: String::new(),
                     cluster_identity: None,
+                    next_ca_fingerprint: None,
                 },
             );
             cluster.create(&r).await.unwrap();

@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use orbivisor_cluster::watch::{Watch, WatchEvent};
 use orbivisor_cluster::{Cluster, ClusterError};
-use orbivisor_peer::pki::{ApiTls, ClusterCa, NodeTls, PkiError, api_cert};
+use orbivisor_peer::pki::{ApiTls, ClusterCa, NodeTls, PkiError, api_cert, signed_node_cert};
 use orbivisor_peer::tls::ApiCert;
 use orbivisor_types::acme::CertificateSpec;
 use orbivisor_types::cluster::ClusterSpec;
@@ -25,6 +25,8 @@ const RETRY: Duration = Duration::from_secs(10);
 const RECHECK: Duration = Duration::from_secs(3600);
 /// ACME 인증서를 끼운 동안 `served`에 두는 표시(내부 CA로 돌아갈 때 다시 서명하게)
 const ACME_SERVED: &str = "\0acme";
+/// `served`가 CA를 교체하는 동안의 옛 인증서임을 나타내는 표지
+const OLD_CA_SERVED: &str = "\0old-ca";
 
 #[derive(Debug, thiserror::Error)]
 pub enum ApiCertError {
@@ -93,6 +95,23 @@ impl Issuer {
                 self.cert.set_named(&[])?;
                 self.served_acme.clear();
             }
+        }
+        // CA를 교체하는 동안 새 CA의 노드 인증서를 쓰는 노드도 바깥에는 옛 인증서를 내보인다(계획 171 §6).
+        if let Some(dir) = &self.pki
+            && let Some(info) = self.cluster.list::<ClusterSpec>()?.1.into_iter().next()
+            && info.spec.ca_rotation.is_some()
+            && !signed_node_cert(
+                &info.spec.ca_cert_pem,
+                &self.tls.cert_pem,
+                self.cluster.id().0,
+            )
+            && let Some(old) = ApiTls::load(dir)?
+        {
+            if self.served != [OLD_CA_SERVED] {
+                self.cert.replace(&old.cert_pem, &old.key_pem)?;
+                self.served = vec![OLD_CA_SERVED.into()];
+            }
+            return Ok(());
         }
         let wanted = crate::settings::current(&self.cluster)?.spec.api_names;
         if wanted == self.served {

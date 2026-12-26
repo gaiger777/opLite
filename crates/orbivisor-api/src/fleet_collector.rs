@@ -1328,6 +1328,7 @@ mod tests {
                 token: "opl_0192f0c15d2e70008000000000000000_secret".into(),
                 ca_pem: "pem".into(),
                 cluster_identity: None,
+                next_ca_fingerprint: None,
             },
         )
     }

@@ -86,7 +86,7 @@ write_result() {
 			# \4{vmbr0}는 agetty가 주소로 바꾼다.
 			printf '%s\n' 'Orbivisor: https://\4{vmbr0}:8006/ (web UI and API)'
 			if [ "$action" = init ]; then
-				echo "  The cluster was created. Admin password and CA fingerprint (root only):"
+				echo "  The cluster was created. Admin password, CA recovery code and fingerprint (root only):"
 				echo "  /root/orbivisor-cluster-init.txt - save them, then delete the file"
 			else
 				echo "  This node joined its cluster."

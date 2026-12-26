@@ -245,7 +245,9 @@ step "node1 다시 켜고 로그인, 합류 URL"
 start node1 1
 until_ok 300 "로그인" "$CTL" login --server "https://$NET.11:8006" --ca-fingerprint "$fp" --password-file "$W/admin-password"
 until_ok 180 "node1 online" online 1
-url=$("$CTL" cluster join-token)
+# CA 키가 잠긴 클러스터: 복구 코드로 node2의 인증서에 미리 서명한 토큰(계획 171)
+grep -o 'OCA1-[A-Z0-9-]*' "$out" >"$W/recovery-code"
+url=$("$CTL" cluster join-token --name node2 --address "$NET.12" --recovery-code-file "$W/recovery-code")
 
 step "node2 설치(cluster=join, URL은 키보드로)"
 answer node2 'd-i orbivisor/cluster select join'
