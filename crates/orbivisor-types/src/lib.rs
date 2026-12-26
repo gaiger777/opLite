@@ -98,6 +98,7 @@ pub mod router;
 pub mod rpm_header;
 pub mod runtime;
 pub mod sdn;
+pub mod sealed;
 pub mod secret;
 pub mod security_group;
 pub mod settings;

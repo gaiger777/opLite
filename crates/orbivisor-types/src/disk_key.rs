@@ -104,7 +104,7 @@ impl Kek {
         format!("kek-{hex}")
     }
 
-    fn aead(&self) -> aead::LessSafeKey {
+    pub(crate) fn aead(&self) -> aead::LessSafeKey {
         aead::LessSafeKey::new(
             aead::UnboundKey::new(&aead::AES_256_GCM, &self.0).expect("32-byte AES key"),
         )
