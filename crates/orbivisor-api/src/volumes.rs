@@ -87,11 +87,21 @@ pub(crate) async fn once_pool_checked<T>(
     pool: &str,
     check: impl Fn() -> Result<T, ApiError>,
 ) -> Result<T, ApiError> {
+    wait_checked(|| check_pending(&state.cluster, pool), check).await
+}
+
+/// [`once_pool_checked`]의 기다림. `pending`(첫 확인을 기다리는지)이 거짓이면 `check`의 답을 그대로 돌려준다.
+async fn wait_checked<T>(
+    pending: impl Fn() -> Result<bool, ClusterError>,
+    check: impl Fn() -> Result<T, ApiError>,
+) -> Result<T, ApiError> {
     let deadline = Instant::now() + POOL_CHECK_WAIT;
     loop {
+        // `check`보다 먼저 읽는다: 나중에 읽으면 그 사이 준비된 풀을 "기다릴 것 없음"으로 보고 낡은 409를 돌려준다.
+        let waiting = Instant::now() < deadline && pending()?;
         let result = check();
         let unavailable = result.as_ref().is_err_and(|e| e.code == "pool_unavailable");
-        if !unavailable || Instant::now() >= deadline || !check_pending(&state.cluster, pool)? {
+        if !unavailable || !waiting {
             return result;
         }
         drop(result);
@@ -1512,6 +1522,20 @@ fn check_flatten_space(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `check`가 준비 안 됨을 읽은 바로 뒤에 노드가 첫 확인을 끝내도(기다림이 거짓이 됨) 낡은 답을 돌려주지 않는다.
+    #[tokio::test]
+    async fn a_pool_that_becomes_ready_right_after_the_check_is_checked_again() {
+        let ready = std::cell::Cell::new(false);
+        let check = || {
+            if ready.replace(true) {
+                Ok(())
+            } else {
+                Err(ApiError::conflict("pool_unavailable", "not ready"))
+            }
+        };
+        assert!(wait_checked(|| Ok(!ready.get()), check).await.is_ok());
+    }
 
     #[test]
     fn linked_clone_messages_list_three_names() {
