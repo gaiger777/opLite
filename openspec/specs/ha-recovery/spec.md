@@ -717,6 +717,11 @@ Task `vm-ha-recover`를 남겨야 한다(SHALL).
 - **WHEN** 기본 5초 간격의 ping 차례에 이전 `orbivisor-health` 호출이 아직 실행 중이다
 - **THEN** 같은 채널에 ping을 추가하지 않는다. 건강 검사 응답을 처리한 뒤 기본 30초가 지나면 다음 검사를 시도한다
 
+#### Scenario: 동결 중인 에이전트의 잠금을 기다렸다
+
+- **WHEN** 한 번 답했던 게스트의 ping이 `GuestAgentBusy`로 끝난다
+- **THEN** 기존 미응답 시간을 지운다. 이후 바쁨이 아닌 첫 미응답부터 다시 세며 이전 시간을 더하지 않는다
+
 ### Requirement: 게스트 감시는 멈춘 VM에서만 켜고 끈다
 
 API는 꺼지지 않은 VM의 `ha.guest_watch`가 생기거나 없어지는 `PUT /vms/{key}`를 409 `vm_running`으로 거절해야 한다(SHALL).
@@ -731,6 +736,11 @@ API는 꺼지지 않은 VM의 `ha.guest_watch`가 생기거나 없어지는 `PUT
 
 - **WHEN** 같은 VM의 `timeout_secs`를 60에서 120으로 바꾼다
 - **THEN** 200이다
+
+#### Scenario: 실행 중 감시 모드만 바꾼다
+
+- **WHEN** 모든 노드가 앱 감시를 지원하며 켜져 있는 감시의 모드만 `agent`에서 `app`으로 바꾼다
+- **THEN** 200으로 처리한다. 감시를 켜거나 끌 때의 정지 조건을 적용하지 않는다
 
 ### Requirement: 복구가 끝나면 경보로 알린다
 
@@ -750,7 +760,7 @@ API는 꺼지지 않은 VM의 `ha.guest_watch`가 생기거나 없어지는 `PUT
 
 ### Requirement: CLI는 준 HA 값만 바꾸고 HA를 끄면 정책을 없앤다
 
-CLI는 `orbivisorctl vm create`와 `vm set`에서 `--ha-state`·`--ha-group`·`--max-restart`·`--max-relocate`·`--ha-priority`·`--guest-watch`·`--no-guest-watch`로 준
+CLI는 `orbivisorctl vm create`와 `vm set`에서 `--ha-state`·`--ha-group`·`--max-restart`·`--max-relocate`·`--ha-priority`·`--guest-watch`·`--guest-watch-mode`·`--no-guest-watch`로 준
 값만 지금 정책에 덮어 보내고, `vm set --no-ha`면 정책 전체를 `false`로 바꿔야 한다(SHALL).
 
 #### Scenario: 값 하나를 바꾼다
@@ -775,6 +785,12 @@ CLI는 `orbivisorctl vm create`와 `vm set`에서 `--ha-state`·`--ha-group`·`-
 
 - **WHEN** `vm list`를 부른다
 - **THEN** HA 열은 정책 객체가 있으면 `state` 이름, 없으면 `true`나 `false`다
+
+#### Scenario: 감시 시간과 모드를 따로 지정한다
+
+- **WHEN** `vm set`에서 `app` 감시의 기한만 `--guest-watch 90`으로 바꾼다
+- **THEN** 모드는 `app`이고 기한은 90초다
+- **AND** `--guest-watch-mode app`만 주면 기존 기한을 그대로 쓰고 기한이 없으면 기본값을 따른다
 
 ### Requirement: 웹 VM 목록은 HA 보호 상태를 보이고 켤 수 없으면 까닭을 보인다
 
@@ -833,7 +849,7 @@ CLI는 `orbivisorctl vm create`와 `vm set`에서 `--ha-state`·`--ha-group`·`-
 | 복구하는 동안 죽은 노드의 리스 갱신을 거절한다 | `crates/orbivisor-api/src/ha.rs::Fence` `crates/orbivisor-api/src/ha.rs::settled` `crates/orbivisor-api/src/ha.rs::settled_by_term` `crates/orbivisor-cluster/src/lease.rs::begin_fence` | `crates/orbivisor-cluster/tests/lease.rs::fenced_node_is_rejected_until_the_mark_is_cleared` `crates/orbivisor-api/tests/ha.rs::holds_the_fence_until_an_unknown_write_settles` `crates/orbivisor-api/tests/ha.rs::finishes_a_spec_write_settled_by_a_new_term` | 시험 |
 | 크래시한 HA VM은 같은 노드에서 먼저 다시 켠다 | `crates/orbivisor-reconciler/src/worker.rs::record_crash` `crates/orbivisor-reconciler/src/worker.rs::ha_restarts` `crates/orbivisor-reconciler/src/backoff.rs::record_first_free` `crates/orbivisor-reconciler/src/worker.rs::record_failure` | `crates/orbivisor-reconciler/tests/ha.rs::first_crash_of_an_ha_vm_restarts_at_once` `crates/orbivisor-reconciler/tests/ha.rs::ha_vm_crashing_past_max_restart_asks_to_be_relocated` `crates/orbivisor-reconciler/tests/ha.rs::with_an_old_node_ha_vm_crashes_follow_the_restart_policy` `crates/orbivisor-reconciler/tests/ha.rs::max_restart_zero_asks_to_be_relocated_on_the_first_crash` | 시험 |
 | 거듭 실패한 VM은 정한 횟수까지만 다른 노드로 옮긴다 | `crates/orbivisor-api/src/ha.rs::relocate_vm` `crates/orbivisor-api/src/ha.rs::give_up` `crates/orbivisor-api/src/ha.rs::RELOCATE_WINDOW` | `crates/orbivisor-api/tests/ha.rs::relocates_a_vm_that_failed_too_often_then_gives_up` `crates/orbivisor-api/tests/ha.rs::relocations_outside_the_window_are_dropped` `crates/orbivisor-reconciler/tests/ha.rs::restarting_clears_the_relocation_request_and_the_ha_error` | 시험 |
-| 게스트 감시는 답하다 멈춘 게스트를 다시 켠다 | `crates/orbivisor-reconciler/src/worker.rs::guest_hung` `crates/orbivisor-reconciler/src/worker.rs::restart_hung` `crates/orbivisor-reconciler/src/worker.rs::app_failed` `crates/orbivisor-api/src/vms.rs::prepare_with` `crates/orbivisor-qemu/src/qga.rs::health` | `crates/orbivisor-reconciler/tests/ha.rs::hung_guest_is_restarted_and_counted_as_a_crash` `crates/orbivisor-reconciler/tests/ha.rs::guest_agents_that_never_answered_are_not_watched` `crates/orbivisor-reconciler/tests/ha.rs::paused_time_does_not_count_against_the_guest` `crates/orbivisor-reconciler/tests/ha.rs::a_rebooting_guest_is_not_watched_until_its_agent_answers_again` `crates/orbivisor-reconciler/tests/ha.rs::a_failing_app_restarts_the_vm_once_until_it_is_healthy_again` `crates/orbivisor-api/tests/vms.rs::guest_watch_app_waits_for_all_nodes` `crates/orbivisor-reconciler/tests/ha.rs::unknown_or_short_app_failures_do_not_restart` `crates/orbivisor-reconciler/tests/ha.rs::a_slow_health_check_neither_restarts_nor_blocks_the_worker` | 시험 |
+| 게스트 감시는 답하다 멈춘 게스트를 다시 켠다 | `crates/orbivisor-reconciler/src/worker.rs::guest_hung` `crates/orbivisor-reconciler/src/worker.rs::restart_hung` `crates/orbivisor-reconciler/src/worker.rs::app_failed` `crates/orbivisor-api/src/vms.rs::prepare_with` `crates/orbivisor-qemu/src/qga.rs::health` | `crates/orbivisor-reconciler/tests/ha.rs::hung_guest_is_restarted_and_counted_as_a_crash` `crates/orbivisor-reconciler/tests/ha.rs::guest_agents_that_never_answered_are_not_watched` `crates/orbivisor-reconciler/tests/ha.rs::paused_time_does_not_count_against_the_guest` `crates/orbivisor-reconciler/tests/ha.rs::a_rebooting_guest_is_not_watched_until_its_agent_answers_again` `crates/orbivisor-reconciler/tests/ha.rs::a_failing_app_restarts_the_vm_once_until_it_is_healthy_again` `crates/orbivisor-api/tests/vms.rs::guest_watch_app_waits_for_all_nodes` `crates/orbivisor-reconciler/tests/ha.rs::unknown_or_short_app_failures_do_not_restart` `crates/orbivisor-reconciler/tests/ha.rs::a_slow_health_check_neither_restarts_nor_blocks_the_worker` `crates/orbivisor-reconciler/tests/ha.rs::a_guest_busy_freezing_is_not_hung` | 시험 |
 | 게스트 감시는 멈춘 VM에서만 켜고 끈다 | `crates/orbivisor-api/src/vms.rs::write_spec` | `crates/orbivisor-api/tests/vms.rs::guest_watch_is_turned_on_or_off_only_while_stopped` | 시험 |
 | 복구가 끝나면 경보로 알린다 | `crates/orbivisor-api/src/alerts/engine.rs::on_task` `crates/orbivisor-types/src/alert.rs::HaRecovery` | — | 코드 |
 | CLI는 준 HA 값만 바꾸고 HA를 끄면 정책을 없앤다 | `crates/orbivisorctl/src/cli.rs::ha_set` `crates/orbivisorctl/src/cli.rs::HaPolicy` `crates/orbivisorctl/src/cli.rs::ha_cell` | `crates/orbivisorctl/src/cli.rs::parses_vm_ha_commands` `crates/orbivisorctl/src/cli.rs::ha_values_keep_the_old_shape_unless_a_policy_is_given` `crates/orbivisorctl/src/cli.rs::priority_and_guest_watch_flags_change_the_policy` | 시험 |

@@ -14,7 +14,7 @@
 
 #### Scenario: 초기화와 위트니스 합류
 
-- **WHEN** 새 클러스터에 위트니스 한 대를 더하고 `cluster secrets status`를 실행한다
+- **WHEN** 새 클러스터에 위트니스 한 대를 더하고 `cluster secrets status`를 전역 출력 옵션 `-o json`으로 실행한다
 - **THEN** `sealed=true`이고 `plain_records=0`이며 위트니스에는 키 파일이 없다
 
 ### Requirement: 비밀은 지정한 칸에서만 잠근다
@@ -70,7 +70,7 @@
 
 #### Scenario: 비밀이 없는 기록
 
-- **WHEN** 키가 없는 노드가 기존 값과 새 값 모두에 비밀이 없는 저장소 풀을 쓴다
+- **WHEN** 키가 없는 노드가 토큰이 빈 원격 연결을 만들고 토큰을 비워 둔 채 다시 갱신한다
 - **THEN** `SecretsLocked`가 발생하지 않는다
 
 ### Requirement: 비밀을 잠글 수 없는 쓰기는 서비스 불가로 답한다
@@ -229,6 +229,29 @@ API는 배포 중인 키를 수신 노드가 갖지 않고 가진 것으로 보�
 - **WHEN** 현재 키가 없던 `node2`가 `ready_keks`에 현재 키 id를 보고한다
 - **THEN** `node_secrets_locked` 조건이 거짓이 된다
 
+### Requirement: CLI는 잠금과 키 교체 전에 승인을 받는다
+
+CLI는 `seal`이나 `rotate`에서 `--yes`를 주지 않으면 승인 후에만 변경 요청을 보내야 한다(SHALL).
+
+#### Scenario: 성공한 상태 백업이 없다
+
+- **WHEN** `seal`이 `GET /cluster/state-backup`을 조회해 `status.last_ok`가 없고 대화형으로 진행한다
+- **THEN** 모든 노드를 잃을 경우 키도 잃는다는 경고를 확인 문구에 넣는다
+
+#### Scenario: 잠금이나 교체를 취소한다
+
+- **WHEN** 관리자가 확인을 거부한다
+- **THEN** 변경 POST를 보내지 않고 오류로 끝낸다
+
+### Requirement: 웹에서 배포 중인 키를 잃어버렸을 때만 교체를 다시 제안한다
+
+웹은 `next`가 있으면 `next_lost`가 참일 때만 키 교체 버튼을 보여야 한다(SHALL).
+
+#### Scenario: 분배 중 유실
+
+- **WHEN** 새 키가 배포 중이고 `next_lost`가 거짓에서 참으로 바뀐다
+- **THEN** 숨겼던 교체 버튼을 다시 표시한다
+
 ## 구현 근거 (코드 앵커)
 
 | 요구사항 | 코드 | 시험 | 근거 |
@@ -253,6 +276,8 @@ API는 배포 중인 키를 수신 노드가 갖지 않고 가진 것으로 보�
 | TPM 봉인은 복구할 사본이 있는 키만 대상으로 한다 | `crates/orbivisor-api/src/key_ring.rs::kept_elsewhere` `crates/orbivisor-api/src/key_ring.rs::sync_once` | — | 코드 |
 | TPM 봉인 결과를 확인한 뒤 원래 파일을 지운다 | `crates/orbivisor-api/src/key_ring.rs::seal` `crates/orbivisor-api/src/key_ring.rs::unseal` | `crates/orbivisor-api/src/key_ring.rs::key_files_are_sealed_with_the_tpm_and_replaced_after_a_tpm_reset` | 시험 |
 | 현재 키가 없는 온라인 노드를 경보 대상으로 한다 | `crates/orbivisor-api/src/alerts/engine.rs::secrets_locked_findings` | `crates/orbivisor-api/tests/alerts.rs::a_node_without_the_secrets_key_raises_node_secrets_locked` | 시험 |
+| CLI는 잠금과 키 교체 전에 승인을 받는다 | `crates/orbivisorctl/src/secrets.rs::run` | — | 코드 |
+| 웹에서 배포 중인 키를 잃어버렸을 때만 교체를 다시 제안한다 | `web/src/settings/StoredSecretsSection.tsx::StoredSecretsSection` | `web/src/settings/StoredSecretsSection.test.tsx` | 시험 |
 
 ## 확인 메모
 

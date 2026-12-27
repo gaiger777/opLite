@@ -59,7 +59,7 @@ API는 일반 격리 컨테이너를 만들거나 복제할 때 대상 폴더에
 
 ### Requirement: 격리는 끈 뒤 강한 쪽으로만 바꾼다
 
-API는 컨테이너 설정을 바꿀 때 원하는 전원이 `stopped`이고 실제 단계가 `stopped` 또는 `failed`인 경우에만 변경을 허용하며 강한 격리에서 일반 격리로 돌아가는 요청은 거부해야 한다(SHALL).
+API는 기존 VM의 `spec.container` 값이 달라질 때 변경 전 `spec.power`가 `stopped`이고 변경 전 `status.phase`가 `stopped` 또는 `failed`인 경우에만 변경을 허용하며 강한 격리에서 일반 격리로 돌아가는 요청은 거부해야 한다(SHALL).
 
 #### Scenario: 일반 컨테이너를 끄지 않았다
 
@@ -337,6 +337,22 @@ CLI는 `vm create --container`의 격리와 중첩을 생략하면 모든 노드
 - **WHEN** 관리자가 유일한 노드의 `isolation.ready=false`인 상태에서 만들기 화면을 연다
 - **THEN** 일반 격리가 기본이고 강한 격리를 고르면 `node-a: no KVM`처럼 노드별 까닭이 나온다
 
+### Requirement: 복구 보류 중 즉시 시작할 컨테이너에는 관리자 권한이 필요하다
+
+API는 복구 보류 중 `POST /containers`로 즉시 실행을 요청하면 루트의 `cluster.admin` 권한을 확인해야 한다(SHALL).
+
+#### Scenario: 즉시 실행과 정지 생성
+
+- **WHEN** 관리 권한 없이 `spec.power=running`으로 요청한다
+- **THEN** 작업을 만들기 전에 409 `restore_hold`로 거절한다
+- **AND** 정지 상태로 만들 때는 이 검사를 거치지 않는다
+
+#### Scenario: 관리자가 즉시 실행을 허용한다
+
+- **WHEN** 권한이 있는 관리자의 즉시 실행 요청으로 작업이 만들어진다
+- **THEN** 해당 VM을 복구 보류 중에도 시작할 수 있도록 기록한다
+- **AND** 감사 상세에는 이름·이미지·풀과 중첩 허용 시 `with nesting`이 남는다
+
 ## 구현 근거 (코드 앵커)
 
 | 요구사항 | 코드 | 시험 | 근거 |
@@ -366,6 +382,7 @@ CLI는 `vm create --container`의 격리와 중첩을 생략하면 모든 노드
 | 지원하지 않는 작업은 실행기에 넘기지 않는다 | `crates/orbivisor-api/src/containers.rs::refuse` `crates/orbivisor-api/src/containers.rs::check_op` `crates/orbivisor-types/src/container.rs::container_allows` `crates/orbivisor-api/src/backup_receive.rs::adapt_spec` | `crates/orbivisor-api/tests/containers.rs::unsupported_actions_say_so` `crates/orbivisor-api/src/containers.rs::tasks_that_a_container_cannot_do_are_not_created` `crates/orbivisor-api/tests/containers.rs::containers_are_not_received_from_other_clusters` | 시험 |
 | CLI는 노드 기능과 준비 상태로 기본 격리를 정한다 | `crates/orbivisorctl/src/cli.rs::default_isolation` `crates/orbivisorctl/src/cli.rs::container_body` | `crates/orbivisorctl/src/cli.rs::vm_create_container_prefers_strong_isolation` `crates/orbivisorctl/src/cli.rs::vm_create_container_builds_it_from_an_image` | 시험 |
 | 웹 화면은 사용할 수 있는 격리 방식을 표시한다 | `web/src/vmBuilder/ContainerCreate.tsx::ContainerCreate` | `web/src/vmBuilder/ContainerCreate.test.tsx` | 시험 |
+| 복구 보류 중 즉시 시작할 컨테이너에는 관리자 권한이 필요하다 | `crates/orbivisor-api/src/containers.rs::create_container` `crates/orbivisor-api/src/restore_hold.rs::check_start` `crates/orbivisor-api/src/restore_hold.rs::allow_start` | — | 코드 |
 
 ## 확인 메모
 

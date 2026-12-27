@@ -235,6 +235,12 @@ API는 `POST /image-catalog/{id}/download`에서 디스크 이미지를 받으�
 - **WHEN** `kind: rootfs`인 항목 `mini`로 `POST /image-catalog/mini/download`를 요청한다
 - **THEN** 400 `rootfs_image`이고 해당 이미지는 컨테이너 생성에 사용한다
 
+#### Scenario: 풀의 첫 확인이 진행 중이다
+
+- **WHEN** 온라인 노드의 첫 풀 확인이 남아 있고 받기 노드 선택이 `pool_unavailable`로 실패한다
+- **THEN** 100ms 간격으로 최대 10초 동안 다시 확인한다
+- **AND** 확인이 끝났거나 다른 오류이면 기다리지 않고 검사 결과를 반환한다
+
 ### Requirement: 적지 않은 아키텍처와 볼륨 이름은 받는 노드와 id로 정한다
 
 API는 받기 요청에 `arch`가 없으면 풀에서 받을 노드의 아키텍처로 항목을 고르고, `name`이 없으면 항목 id의 `.`을 `-`로 바꾸고 `aarch64`면 `-arm64`를 붙인
@@ -651,6 +657,12 @@ API는 모든 노드가 `image-library`를 알릴 때만 `PATCH /settings`의 `i
 - **WHEN** 받기 Task가 `succeeded`로 끝난다
 - **THEN** 카탈로그를 다시 읽어 새 볼륨의 이름이 그 항목의 줄에 나타난다
 
+#### Scenario: 카탈로그 항목이 컨테이너 루트다
+
+- **WHEN** `rootfs` 항목에 대한 작업을 선택한다
+- **THEN** 일반 받기 카드 대신 `/vms/-new?kind=container`로 이동한다
+- **AND** 어느 곳에도 `vm.container` 권한이 없으면 이 작업을 선택할 수 없다
+
 ### Requirement: 웹의 받기 카드는 고르지 않은 값을 채우고 틀린 템플릿을 보내지 않는다
 
 웹의 카탈로그 보기는 받기 카드에서 여유가 가장 큰 풀과 서버의 기본 볼륨 이름을 채우고, 템플릿 이름이 쓰였거나 네트워크를 고르지 않았거나 디스크가
@@ -702,7 +714,7 @@ Terraform 데이터 소스 `orbivisor_image`는 `id`와 적은 `arch`에 맞는 
 | 지우기는 관리자 항목만 빼고 받은 것은 남긴다 | `crates/orbivisor-api/src/images.rs::remove_catalog_image` | `crates/orbivisor-api/tests/templates_api.rs::the_image_catalog_lists_adds_and_removes_images` | 시험 |
 | 항목 URL의 비밀은 관리자에게만 보인다 | `crates/orbivisor-api/src/images.rs::redact_image` `crates/orbivisor-api/src/settings.rs::get_settings` `crates/orbivisor-api/src/watch.rs::public` `crates/orbivisor-types/src/history.rs::history_mask` | `crates/orbivisor-api/tests/templates_api.rs::catalog_urls_carry_no_user_info_and_are_redacted_for_non_admins` `crates/orbivisor-api/src/watch.rs::settings_events_hide_catalog_url_queries` `crates/orbivisor-api/src/images.rs::history_masks_what_the_catalog_view_hides` | 시험 |
 | 닿음은 노드가 짧게 묻고 10분 동안 기억한다 | `crates/orbivisor-api/src/images.rs::catalog_reachability` `crates/orbivisor-api/src/images.rs::probe` `crates/orbivisor-api/src/images.rs::REACH_TTL` | `crates/orbivisor-api/tests/image_library.rs::an_offline_cluster_does_not_reach_the_catalog` `crates/orbivisor-api/src/images.rs::probe_tells_whether_a_server_answers` | 시험 |
-| 받기는 항목의 URL과 체크섬으로 받기 Task를 만든다 | `crates/orbivisor-api/src/images.rs::download_catalog_image` `crates/orbivisor-api/src/volumes.rs::start_download` `crates/orbivisor-api/src/volumes.rs::new_volume_format` | `crates/orbivisor-api/tests/templates_api.rs::download_a_catalog_image_as_a_template` `crates/orbivisord/tests/templates.rs::image_catalog_downloads_a_template` `crates/orbivisor-api/tests/containers.rs::creation_requests_are_checked_before_anything_is_made` | 시험 |
+| 받기는 항목의 URL과 체크섬으로 받기 Task를 만든다 | `crates/orbivisor-api/src/images.rs::download_catalog_image` `crates/orbivisor-api/src/volumes.rs::start_download` `crates/orbivisor-api/src/volumes.rs::new_volume_format` `crates/orbivisor-api/src/volumes.rs::once_pool_checked` `crates/orbivisor-api/src/volumes.rs::wait_checked` | `crates/orbivisor-api/tests/templates_api.rs::download_a_catalog_image_as_a_template` `crates/orbivisord/tests/templates.rs::image_catalog_downloads_a_template` `crates/orbivisor-api/tests/containers.rs::creation_requests_are_checked_before_anything_is_made` | 시험 |
 | 적지 않은 아키텍처와 볼륨 이름은 받는 노드와 id로 정한다 | `crates/orbivisor-api/src/images.rs::download_catalog_image` `crates/orbivisor-types/src/image_catalog.rs::default_volume_name` `crates/orbivisor-api/src/volumes.rs::pool_node` `crates/orbivisor-api/src/volumes.rs::check_volume_name` | `crates/orbivisor-api/tests/templates_api.rs::download_a_catalog_image_as_a_template` `crates/orbivisor-types/src/image_catalog.rs::default_volume_names` `crates/orbivisord/tests/templates.rs::image_catalog_downloads_a_template` | 시험 |
 | 받기에는 풀의 할당 권한이, 템플릿에는 루트의 만들기 권한도 든다 | `crates/orbivisor-api/src/images.rs::download_catalog_image` | — | 코드 |
 | 카탈로그를 쓰는 요청은 모든 노드가 알 때만 받는다 | `crates/orbivisor-api/src/images.rs::download_catalog_image` `crates/orbivisor-api/src/images.rs::add_catalog_image` `crates/orbivisor-api/src/images.rs::draft` | `crates/orbivisor-api/tests/templates_api.rs::old_nodes_refuse_template_requests` | 시험 |
@@ -747,6 +759,8 @@ Terraform 데이터 소스 `orbivisor_image`는 `id`와 적은 `arch`에 맞는 
   - `docs/guide/web-ui.md` VM 만들기 화면의 용도 카드와 OS 고르기 — 라이브러리에서 받은 이미지는 템플릿이 된다 — 대장 D-179와 뿌리가 같다. `template`을 준
     받기만 템플릿이 되고, 아니면 이미지로 표시한 볼륨이 된다.
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
+  - 카탈로그의 컨테이너 만들기 권한 검사와 이동 경로는 코드로 확인했다.
+  - 카탈로그에서 받을 때 풀의 첫 확인을 기다리는 시간과 즉시 반환 조건은 코드로 확인했다.
   - 카탈로그는 내장 항목 뒤에 관리자 항목을 이어 보인다: 내장 항목이 16개라는 것(시험은 id마다 두 아키텍처가 있음을 본다), 모르는 아키텍처의 400.
   - 카탈로그는 시스템을 읽는 사람과 공간 구성원이 본다: "볼 수 없는 볼륨", 닿음 경로의 권한, 아래로 내려가지 않는 grant만 있을 때의 403.
   - 항목은 그 URL에서 받아 둔 볼륨을 함께 알린다: "템플릿을 만들지 못한 받기", 같은 URL의 다른 아키텍처 항목.

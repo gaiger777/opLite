@@ -5,9 +5,9 @@
 
 증분 기준 main `79184548` (2026-12-27) · 이전 기준 `6f633c4b` (2026-12-24)
 
-[증분 검토](revision-79184548.md)에서 새 스펙 9개와 수정한 스펙 45개, 시험 결과와 미확인 범위를 확인할 수 있다. 주 계약 2,038개는 모두 한 capability에 배정했다.
-증분 초안 54개와 별도로 [홈과 인프라 맵 5개](revision-79184548.md#홈과-인프라-맵-검증)를 검증했다. 지도에는 `verified` 159개, `draft` 54개, `excluded` 1개가 남았으며 `planned`는 없다.
-이전부터 검증된 154개는 각 문서 머리의 기준을 따른다. 이전 도메인별 집계는 당시의 기록이다.
+[증분 검토](revision-79184548.md)에서 주 계약 2,038개와 [증분 54개 대조 결과](reviews/79184548/independent.tsv)를 확인할 수 있다.
+[홈과 인프라 맵 5개](revision-79184548.md#홈과-인프라-맵-검증)를 포함해 `verified` 213개와 `excluded` 1개다. `planned`와 `draft`는 없다.
+기존 검증본 141개의 영향 검토와 추가 시험은 후속 단계에 남겨 두었다.
 
 ## 1. 구조
 
@@ -1805,7 +1805,7 @@ python3 openspec/tools/extract_contracts.py --openapi /tmp/openapi.json
 | Q-267 | `numa-pinning` | 결함 의심: `orbivisorctl vm numa`의 `running:` 줄이 vCPU를 적게 센다 | 1소켓 4코어 VM을 `1 vCPU`로 찍는다 | CPU 기록을 넘기지 않아 소켓당 1로 본다. `vm get`의 같은 줄은 맞다 | crates/orbivisorctl/src/numa.rs::vm_numa | 높음 |
 | Q-268 | `numa-pinning` | 결함 의심: `orbivisorctl` 복제·배포의 NUMA 옵션 하나가 원본의 다른 값을 지운다 | `--numa-memory`만 주면 노드 나눔이 `auto`가 되고 `--numa N`만 주면 묶기가 사라진다 | `vm set`은 둘 다 남기고, 안내서는 복제·배포가 같은 여섯 플래그를 받는다고만 한다 | crates/orbivisorctl/src/numa.rs::NumaArgs | 중간 |
 | Q-269 | `host-reserve` `node-topology` | 결함 의심: 예약 CPU 고정 실패 경고가 예약을 지워도 남는다 | 한 번도 고정하지 못한 채 예약을 지우면 `cannot pin orbivisord to the reserved CPUs …`가 다시 시작할 때까지 `warnings`에 남는다 | 고정할 것이 없는데 오류를 지우지 않고 돌아간다 | crates/orbivisord/src/topology.rs::TopologyWatch | 높음 |
-| Q-270 | `templates-clones` | 결함 의심: 디스크를 전체 복사하는 vm-clone이 10분에서 끊긴다 | 기본 한도 600초를 넘으면 실패하고 만든 볼륨을 지운다 | execute의 주석은 디스크 크기만큼 걸리는 일에 한도를 두지 않는다고 하고 volume-copy는 그 목록에 있다. 뿌리는 Q-43 Q-70 Q-73 Q-80 Q-158과 같다 | crates/orbivisor-api/src/tasks.rs::execute | 높음 |
+| Q-270 | `templates-clones` | 결함 의심 · 자동 스냅샷이 없는 단일 복제의 시간 제한 | 단일 `vm-clone`에서 임시 스냅샷을 쓰지 않으면 600초 한도가 적용된다. 자동 스냅샷이나 여러 대 복제는 제외된다 | execute의 주석은 디스크 크기만큼 걸리는 일에 한도를 두지 않는다고 하고 volume-copy는 그 목록에 있다. 뿌리는 Q-43 Q-70 Q-73 Q-80 Q-158과 같다 | `crates/orbivisor-api/src/tasks.rs::execute` `crates/orbivisor-types/src/task.rs::needs_clone_many` | 높음 |
 | Q-271 | `templates-clones` | 결함 의심: 스냅샷에서 복제하면 스냅샷을 찍을 때의 폴더에 든다 | folder가 없으면 스냅샷에 담긴 폴더로 권한과 할당량을 보고 새 VM도 그 폴더에 만든다 | 폴더 설계의 리뷰 1 기록은 이것을 막는다고 하고 안내서는 원본 VM의 폴더라고 하며 되돌리기는 지금 폴더를 지킨다 | crates/orbivisor-api/src/snapshots.rs::clone_vm | 높음 |
 | Q-272 | `templates-clones` | 결함 의심: 켜면서 복제하면 폴더의 GPU 할당량을 보지 않는다 | start가 참이면 요청과 Task 모두 GPU 할당량을 세지 않고 켜진 VM을 만든다 | 안내서는 켜진 채 만들기도 세어 409 quota_exceeded라고 하고 POST /vms와 켜기는 그렇게 한다. 상태 머신도 세지 않는다 | crates/orbivisor-api/src/tasks/clone.rs::start_node | 높음 |
 | Q-273 | `templates-clones` | 결함 의심: vm.delete가 없는 사용자가 템플릿을 지우면 보통 VM으로 풀린 채 남는다 | 웹과 CLI가 되돌리기를 끝낸 뒤 부르는 DELETE /vms/{key}가 403이다 | VM 메뉴의 지우기는 vm.delete로 숨기는데 템플릿 화면은 vm.config만 보아 일부만 하고 실패한다 | web/src/templates/TemplatesPage.tsx::TemplatesPage | 중간 |
@@ -1826,7 +1826,7 @@ python3 openspec/tools/extract_contracts.py --openapi /tmp/openapi.json
 | Q-288 | `guest-agent` | 결함 의심: 시간을 넘기거나 끊긴 에이전트 연결을 그대로 이어 쓴다 | 명령이 시간을 넘기면 모은 데까지만 성공으로 저장하고 같은 연결로 `orbivisor-hello`를 보낸다. 에이전트 종류가 틀리고 거의 빈 정보가 앞 정보를 덮을 수 있다 | 시간을 넘긴 연결은 버린다는 것이 `qga.rs`의 전제다 | `crates/orbivisor-driver/src/qemu.rs::guest_info`, `crates/orbivisor-qemu/src/qga.rs::guest_info` | 중간 |
 | Q-289 | `guest-agent` `guest-agent-update` | 결함 의심: 에이전트가 거절한 값을 답하지 않았다고 알린다 | 비밀번호의 줄바꿈, 이름의 `:`, 정책이 막은 명령, 없는 사용자가 모두 409 `guest_agent_unavailable`과 `did not answer`로 나온다. `guest-agent-update`의 도구 ISO를 읽지 못한 오류도 같다 | 에이전트는 답했거나 묻지도 않았고, 고칠 것은 입력·정책·ISO다 | `crates/orbivisor-api/src/guest.rs::agent_error`, `crates/orbivisord/src/guest.rs::read_tools_update` | 높음 |
 | Q-290 | `guest-agent` | 결함 의심: 멈춘 에이전트의 지표가 Prometheus에 계속 지금 값으로 나온다 | 답이 없으면 앞 정보를 두고 모은 때를 보지 않은 채 그 지표를 낸다 | 같은 저장소의 게스트 GPU 지표는 90초가 지나면 버린다 | `crates/orbivisor-api/src/prometheus.rs::guest_families`, `crates/orbivisord/src/guest.rs::GUEST_GPU_MAX_AGE` | 중간 |
-| Q-291 | `guest-agent` | 결함 의심: 10초를 넘는 `pre-freeze` 훅은 60초 안에 끝나도 얼리기를 실패로 만든다 | 노드는 얼리기의 답을 10초만 기다린다. 훅이 더 걸리면 노드가 그만둔 뒤 게스트가 얼어 다음 물음까지 남을 수 있다(뒤늦게 어는지는 확인하지 못함) | 안내서와 에이전트는 훅마다 60초를 준다 | `crates/orbivisor-qemu/src/qga.rs::FREEZE_TIMEOUT`, `crates/orbivisor-driver/src/qemu/agent.rs::THAW_WINDOW`, `crates/orbivisor-agent/src/agent.rs::HOOK_TIMEOUT` | 중간 |
+| Q-291 | `guest-agent` | 이전 의심 해소(`79184548`) · 동결 응답 10초 제한 | 응답 대기는 75초다. 사전 훅은 기본 60초를 공유하며 최초 해동 재시도의 기준 시간은 80초다 | 이전 10초 대기와 훅마다 60초라는 전제가 현재 코드와 다르다. 실제 DB의 동결 시험은 별개다 | `crates/orbivisor-qemu/src/qga.rs::FREEZE_TIMEOUT`, `crates/orbivisor-driver/src/qemu/agent.rs::THAW_WINDOW`, `crates/orbivisor-agent/src/agent.rs::HOOK_TIMEOUT` | 중간 |
 | Q-292 | `guest-agent` | 결함 의심: 웹의 게스트 카드가 기본 설정의 VM을 얼리지 않는 것으로 보인다 | 서버는 `freeze_fs`가 참이면 칸을 빼고 카드는 없는 칸을 거짓으로 읽는다 | 같은 웹의 편집 폼과 CLI `vm get`은 없는 칸을 켬으로 본다 | `web/src/vms/VmGuest.tsx::settingLine`, `crates/orbivisor-types/src/vm.rs::GuestAgentSpec` | 높음 |
 | Q-293 | `guest-agent` | 의문: 실행 중에 `guest_agent`를 뺀 VM의 채널 판단이 둘이다 | 다시 켤 때까지 정보는 `no_agent`인데 비밀번호는 바뀐다 | 노드의 정보 읽기는 스펙만, API는 도는 하드웨어도 본다. 의도인지 확인하지 못했다 | `crates/orbivisor-api/src/guest.rs::has_channel`, `crates/orbivisord/src/guest.rs::info` | 중간 |
 | Q-294 | `guest-agent` | 의문: 비밀번호 바꾸기와 에이전트 종료는 포트를 다시 고르지 않는다 | Orbivisor 에이전트가 막 멈췄으면 `qemu-ga`가 돌아도 다음 수집까지 비밀번호는 409다 | 정보 수집과 ping은 다시 고른다 | `crates/orbivisor-driver/src/qemu.rs::set_user_password` | 중간 |

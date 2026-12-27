@@ -270,9 +270,9 @@ API는 VNC 쪽(중계면 상대 노드의 스트림)이나 클라이언트 쪽 �
 - **WHEN** 옮기기가 확정돼 원본 QEMU가 끝난다
 - **THEN** 콘솔이 닫히고, 다시 열면 `status.node`가 가리키는 대상 노드의 화면이 열린다
 
-### Requirement: 콘솔 열기는 성공·실패 모두 감사 로그에 남긴다
+### Requirement: 감사 실패로 차단되지 않은 콘솔 열기는 성공·실패 모두 기록한다
 
-API는 콘솔 요청마다 `action`이 `GET /vms/{key}/console`인 감사 항목 하나를 응답 상태와 함께 남겨야 한다(SHALL).
+API는 감사 실패 정책에 의해 차단된 요청을 제외한 콘솔 요청마다 `action`이 `GET /vms/{key}/console`인 감사 항목 하나를 응답 상태와 함께 남겨야 한다(SHALL).
 
 #### Scenario: 없는 VM의 콘솔
 
@@ -294,6 +294,12 @@ API는 콘솔 요청마다 `action`이 `GET /vms/{key}/console`인 감사 항목
 
 - **WHEN** 콘솔에 글자를 넣고 닫는다
 - **THEN** 입력한 내용과 닫은 시각은 감사 로그에 남지 않는다
+
+#### Scenario: 감사 기록 실패로 차단한다
+
+- **WHEN** 권한 검사를 통과했지만 이 노드의 감사 기록이 실패 중이고 실패 정책이 `block`이다
+- **THEN** 처리 전에 503 `audit_unavailable`과 `Retry-After: 5`를 돌려준다
+- **AND** 거절 횟수만 세고 이 거절을 별도의 감사 항목으로 쌓지 않는다
 
 ### Requirement: CLI는 로컬 포트로 VNC 뷰어를 콘솔에 잇는다
 
@@ -586,6 +592,12 @@ VM 상세의 개요는 사용자가 미리 보기를 켰을 때만 콘솔을 보
 - **THEN** 게스트에는 키만 전달되고 두 사용자가 같은 출력을 받는다
 - **AND** 웹에서는 100열 30줄로 바꿔도 크기 메시지를 보내지 않고 80×24 고정을 안내한다
 
+#### Scenario: 직렬 연결이 끊기거나 게스트가 입력을 읽지 않는다
+
+- **WHEN** 강한 격리에서 직렬 소켓 연결이 끊어진다
+- **THEN** 드라이버는 500ms 뒤 다시 연결을 시도한다
+- **AND** 입력은 기다리지 않고 쓰기를 시도하므로 버퍼가 차서 쓰지 못한 키는 버리며 출력은 계속 읽는다
+
 ### Requirement: 터미널 미리 보기에서는 입력을 차단한다
 
 웹 화면은 컨테이너 콘솔 미리 보기에서 키 입력과 크기 전송을 막고 본 화면에서도 사용자가 직접 입력하기 전까지 터미널의 자동 응답을 보내지 않아야 한다(SHALL).
@@ -611,22 +623,23 @@ VM 상세의 개요는 사용자가 미리 보기를 켰을 때만 콘솔을 보
 | 권한을 잃은 콘솔은 닫는다 | `crates/orbivisor-api/src/console.rs::revoked` `crates/orbivisor-api/src/console.rs::RECHECK` | `crates/orbivisor-api/tests/permissions.rs::token_cap_task_requester_and_console_revocation` | 시험 |
 | 로그인 세션이 끝나면 그 세션으로 연 콘솔도 닫는다 | `crates/orbivisor-api/src/console.rs::revoked` `crates/orbivisor-api/src/auth.rs::session_alive` `crates/orbivisor-api/src/auth.rs::find_session_any` | — | 코드 |
 | 한쪽이 끝나면 콘솔 전체를 닫는다 | `crates/orbivisor-api/src/console.rs::bridge` `crates/orbivisor-api/src/console.rs::relay` `crates/orbivisor-peer/src/server.rs::bridge` | — | 코드 |
-| 콘솔 열기는 성공·실패 모두 감사 로그에 남긴다 | `crates/orbivisor-api/src/audit.rs::layer` `crates/orbivisor-api/src/audit.rs::target` `crates/orbivisor-api/src/lib.rs::router` | `crates/orbivisor-api/tests/audit.rs::reads_are_not_recorded_but_opening_a_console_is` | 시험 |
+| 감사 실패로 차단되지 않은 콘솔 열기는 성공·실패 모두 기록한다 | `crates/orbivisor-api/src/audit.rs::layer` `crates/orbivisor-api/src/audit.rs::target` `crates/orbivisor-api/src/lib.rs::router` `crates/orbivisor-api/src/authz_routes.rs::refuse_unaudited` `crates/orbivisor-api/src/authz_routes.rs::AUDITED_READS` | `crates/orbivisor-api/tests/audit.rs::reads_are_not_recorded_but_opening_a_console_is` | 시험 |
 | CLI는 로컬 포트로 VNC 뷰어를 콘솔에 잇는다 | `crates/orbivisorctl/src/cli.rs::Console` `crates/orbivisorctl/src/console.rs::serve` `crates/orbivisorctl/src/console.rs::open` `crates/orbivisorctl/src/console.rs::bridge` | `crates/orbivisord/tests/e2e.rs::cli_creates_vm_opens_console_and_survives_kill_9` | 시험 |
 | 웹은 vm.console이 있는 도는 VM에만 콘솔을 권한다 | `web/src/vms/actions.ts::availability` `web/src/vms/VmListPage.tsx::ConsoleLink` `web/src/vms/VmMenu.tsx::VmMenu` `web/src/vms/VmPeek.tsx::VmPeek` `web/src/vms/detail/VmHeader.tsx` `web/src/vms/detail/OverviewTab.tsx::OverviewTab` `web/src/palette/CommandPalette.tsx::usePaletteItems` | `web/src/vms/VmListPage.test.tsx` `web/src/vms/VmDetailPage.test.tsx` `web/src/vms/actions.test.ts` | 시험 |
 | 콘솔 화면은 권한과 VM 상태를 확인하고 연다 | `web/src/vms/ConsolePage.tsx::ConsolePage` `web/src/vms/VmConsole.tsx::VmConsole` `web/src/vms/detail/tabs.ts::legacyTarget` | `web/src/vms/ConsolePage.test.tsx` `web/src/vms/VmConsole.test.tsx` `web/src/vms/detail/tabs.test.ts` `web/src/vms/detail/VmDetail.test.tsx` | 시험 |
-| 도는 VM에서 끊긴 웹 콘솔은 사용자가 다시 잇는다 | `web/src/vms/VmConsole.tsx::VmConsole` `web/src/vms/consoleUrl.ts::consoleUrl` | `web/src/vms/VmConsole.test.tsx` | 시험 |
+| 도는 VM에서 끊긴 웹 콘솔은 사용자가 다시 잇는다 | `web/src/vms/VmConsole.tsx::VmConsole` `web/src/vms/consoleUrl.ts::consoleUrl` `web/src/vms/ContainerConsole.tsx::ContainerConsole` | `web/src/vms/VmConsole.test.tsx` `web/src/vms/ContainerConsole.test.tsx` | 시험 |
 | 웹 콘솔은 브라우저가 가로채는 입력을 단추로 보낸다 | `web/src/vms/VmConsole.tsx::PASTE_LIMIT` `web/src/vms/VmConsole.tsx::VmConsole` `web/src/vms/keysyms.ts::keyEvents` | `web/src/vms/VmConsole.test.tsx` | 시험 |
 | 웹 콘솔은 VM 화면을 칸에 맞춰 보인다 | `web/src/vms/VmConsole.tsx::VmConsole` `web/src/vms/ConsolePage.tsx::ConsolePage` | `web/src/vms/VmConsole.test.tsx` | 시험 |
 | 개요의 화면 미리 보기는 보기 전용이고 스스로 끊는다 | `web/src/vms/detail/OverviewTab.tsx::ConsoleCard` `web/src/vms/detail/OverviewTab.tsx::PREVIEW_IDLE_MS` `web/src/vms/VmConsole.tsx::VmConsole` | `web/src/vms/detail/VmDetail.test.tsx` | 시험 |
 | 콘솔 화면에서는 웹 단축키를 받지 않는다 | `web/src/layout/nav.ts::isFullWidth` `web/src/layout/AppLayout.tsx` | `web/src/layout/HeaderTools.test.tsx` `web/src/layout/nav.test.ts` `web/src/layout/AppLayout.test.tsx` | 시험 |
 | 컨테이너 콘솔은 터미널 입력과 크기 변경을 구분한다 | `crates/orbivisor-api/src/console.rs::bridge` `crates/orbivisor-driver/src/container/console.rs::read` `crates/orbivisor-driver/src/container/console.rs::serve` `web/src/vms/terminalMessages.ts::keyMessages` `web/src/vms/terminalMessages.ts::sizeMessage` | `crates/orbivisor-driver/src/container/console.rs::sizes_are_limited` `web/src/vms/ContainerConsole.test.tsx` | 시험 |
 | 같은 컨테이너의 출력을 여러 연결에 나눈다 | `crates/orbivisor-driver/src/container/console.rs::put` `crates/orbivisor-driver/src/container/console.rs::serve` | `crates/orbivisor-driver/src/container/console.rs::late_readers_get_the_end_of_the_history` `crates/orbivisor-driver/src/container/console.rs::a_stuck_reader_blocks_nobody` | 시험 |
-| 강한 격리에서는 직렬 포트의 크기를 바꾸지 않는다 | `crates/orbivisor-driver/src/qemu.rs::console_endpoint` `crates/orbivisor-driver/src/qemu/serial_console.rs::pump` `web/src/vms/ContainerConsole.tsx::ContainerConsole` | `crates/orbivisor-driver/src/qemu/serial_console.rs::one_serial_port_is_shared` `web/src/vms/ContainerConsole.test.tsx` | 시험 |
+| 강한 격리에서는 직렬 포트의 크기를 바꾸지 않는다 | `crates/orbivisor-driver/src/qemu.rs::console_endpoint` `crates/orbivisor-driver/src/qemu/serial_console.rs::pump` `web/src/vms/ContainerConsole.tsx::ContainerConsole` `crates/orbivisor-driver/src/qemu/serial_console.rs::attach` | `crates/orbivisor-driver/src/qemu/serial_console.rs::one_serial_port_is_shared` `web/src/vms/ContainerConsole.test.tsx` | 시험 |
 | 터미널 미리 보기에서는 입력을 차단한다 | `web/src/vms/ContainerConsole.tsx::ContainerConsole` | `web/src/vms/ContainerConsole.test.tsx` | 시험 |
 
 ## 확인 메모
 
+- 감사 실패 중 차단 조건과 거절 횟수 집계는 `audit-policy`의 공통 처리 코드에서 확인했다.
 - **계보**(계획 문서는 콘솔이 나오는 곳만 검색해 읽었다):
   - 계획 1이 QEMU 인자(VNC 소켓, 화면·태블릿·키보드 장치)를 만들었고, 계획 94가 GPU를 주 화면으로 쓰면 흉내 화면을 빼게 했다(설계
     `docs/superpowers/specs/2026-12-08-gpu-design.md`).
@@ -656,6 +669,7 @@ VM 상세의 개요는 사용자가 미리 보기를 켰을 때만 콘솔을 보
     그렇다. 권한 색인을 다시 만들다가 읽기가 실패하면 권한이 없는 것과 같이 보고 콘솔을 닫는다. `/watch`도 색인을 만들지 못하면 닫는다
     (`crates/orbivisor-api/src/authz/mod.rs::index`, `crates/orbivisor-api/src/watch.rs::still_valid`).
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
+  - 이전 소켓 이벤트 무시와 직렬 연결 재시도 간격은 코드에서 확인했다.
   - 콘솔은 VM의 VNC 바이트를 WebSocket으로 잇는다: "바이너리가 아닌 메시지", "HTTP/2로 연다"(HTTP/2 위의 WebSocket은 `/watch`로만
     시험한다 — `crates/orbivisor-api/tests/h2.rs::the_api_speaks_h2_with_rest_same_origin_cookies_and_websockets`).
   - 화면은 노드 안의 유닉스 소켓으로만 낸다: "앞 실행이 남긴 소켓". VNC 인자가 유닉스 소켓 하나뿐인 것은 QEMU 인자 전체를 견주는 스냅샷
@@ -668,7 +682,7 @@ VM 상세의 개요는 사용자가 미리 보기를 켰을 때만 콘솔을 보
   - 돌지 않는 VM의 콘솔은 열지 않는다: "기록보다 먼저 꺼진 VM"의 API 응답(gRPC의 거절까지만 시험한다), 소켓 연결 실패.
   - 다른 노드에서 도는 VM은 그 노드로 중계한다: "클라이언트가 화면을 늦게 받는다", "노드가 아닌 상대가 연다".
   - 권한을 잃은 콘솔은 닫는다: "VM을 다른 폴더로 옮긴다", "VM 기록을 읽지 못한다". 시험은 닫히는 것을 10초 안에서만 본다.
-  - 콘솔 열기는 성공·실패 모두 감사 로그에 남긴다: "열린 콘솔", "권한이 없다", "닫은 때와 입력".
+  - 감사 실패로 차단되지 않은 콘솔 열기는 성공·실패 모두 기록한다: "열린 콘솔", "권한이 없다", "닫은 때와 입력".
   - CLI는 로컬 포트로 VNC 뷰어를 콘솔에 잇는다: 출력 문구와 `--output json`, "정한 포트를 쓸 수 없다", "포트를 정하지 않는다", "없는 VM",
     "콘솔을 열지 못한다", "저장한 클러스터 CA".
   - 웹은 vm.console이 있는 도는 VM에만 콘솔을 권한다: "명령 팔레트"의 막힌 항목과 없는 항목, 미리 보기 서랍이 숨기는 것.

@@ -70,6 +70,11 @@ API는 VM이 켜지거나 꺼지는 중이거나 마이그레이션·전원 Task
 - **THEN** 409 `vm_busy`이고 문구는 `VM "web" is starting; try again when it has settled`다
 - **AND** `web`을 꺼 `spec.power`가 `stopped`가 되면 단계가 `failed`여도 꺼진 VM으로 백업된다
 
+#### Scenario: 템플릿용 에이전트 설치 중
+
+- **WHEN** 같은 VM의 `vm-template-tools` 작업이 끝나기 전에 저장소 또는 풀을 지정해 백업을 요청한다
+- **THEN** 409 `vm_busy`로 거절한다
+
 ### Requirement: 켜진 VM을 풀에 백업하려면 모든 디스크를 같은 방식으로 스냅샷할 수 있어야 한다
 
 API는 꺼지지 않은 VM을 풀에 백업하는 요청에서 스냅샷할 수 없는 디스크가 있으면 일반 격리 컨테이너에는 409 `snapshot_unsupported`, 그 밖에는 409 `vm_running`으로, 디스크들의 스냅샷 방식이 섞였으면 409
@@ -697,7 +702,7 @@ CLI는 `orbivisorctl backup list`에 만든 때의 VM 이름, 백업할 곳, 단
 |---|---|---|---|
 | 백업은 VM과 따로 남는다 | `crates/orbivisor-api/src/backups.rs::start_backup`, `crates/orbivisor-types/src/backup.rs::BackupSpec` | `crates/orbivisor-api/tests/backups.rs::backup_records_a_pending_backup_and_a_task_on_the_vm`, `crates/orbivisord/tests/backup.rs::running_vm_backup_restores_to_a_new_vm` | 시험 |
 | 백업할 곳은 풀 하나나 저장소 하나다 | `crates/orbivisor-api/src/backups.rs::create_backup`, `crates/orbivisor-api/src/backups.rs::check_store` | `crates/orbivisor-api/tests/backup_stores.rs::store_backup_requests_copy_and_cancel`, `crates/orbivisor-api/tests/backups.rs::backup_validates_the_request` | 시험 |
-| 자리 잡은 VM만 백업한다 | `crates/orbivisor-api/src/snapshots.rs::check_not_busy`, `crates/orbivisor-api/src/snapshots.rs::check_settled`, `crates/orbivisor-api/src/backups.rs::vm_disks` | `crates/orbivisor-api/tests/backups.rs::backup_validates_the_request` | 시험 |
+| 자리 잡은 VM만 백업한다 | `crates/orbivisor-api/src/snapshots.rs::check_not_busy`, `crates/orbivisor-api/src/snapshots.rs::check_settled`, `crates/orbivisor-api/src/backups.rs::vm_disks` `crates/orbivisor-api/src/snapshots.rs::check_settled` `crates/orbivisor-api/src/snapshots.rs::check_no_inject_task` | `crates/orbivisor-api/tests/backups.rs::backup_validates_the_request` | 시험 |
 | 켜진 VM을 풀에 백업하려면 모든 디스크를 같은 방식으로 스냅샷할 수 있어야 한다 | `crates/orbivisor-api/src/backups.rs::check_backup`, `crates/orbivisor-api/src/snapshots.rs::check_disks` | `crates/orbivisor-api/tests/backups.rs::running_vms_need_disks_that_can_be_snapshotted`, `crates/orbivisor-api/tests/backups.rs::running_vms_with_mixed_snapshot_methods_are_refused` | 시험 |
 | 백업 Task는 디스크와 백업할 곳을 함께 쓰는 노드에서 돈다 | `crates/orbivisor-api/src/backups.rs::backup_node`, `crates/orbivisor-api/src/backups.rs::first_node`, `crates/orbivisor-api/src/volumes.rs::check_pool_on` | `crates/orbivisor-api/tests/backups.rs::stopped_vms_without_a_node_run_where_the_disks_and_the_backup_pool_are`, `crates/orbivisor-api/tests/backups.rs::backup_validates_the_request` | 시험 |
 | 백업 이름은 클러스터에서 하나다 | `crates/orbivisor-types/src/backup.rs::default_backup_name`, `crates/orbivisor-api/src/backups.rs::start_backup` | `crates/orbivisor-api/tests/backups.rs::backup_records_a_pending_backup_and_a_task_on_the_vm`, `crates/orbivisor-types/src/backup.rs::default_names_are_utc_seconds` | 시험 |
@@ -728,6 +733,7 @@ CLI는 `orbivisorctl backup list`에 만든 때의 VM 이름, 백업할 곳, 단
 
 ## 확인 메모
 
+- 템플릿용 에이전트 설치와 겹치는 경우의 `vm_busy`는 공통 검사 코드로 확인했다.
 - **계보**: 설계 `docs/superpowers/specs/2026-11-04-backup-design.md`(계획 27: 백업 풀, `Backup` 리소스, 백업·지우기 Task, CLI)의 규칙 부분만 찾아 읽었다. 그 뒤의 번호는 계획 문서의 제목과
   코드 주석에서 확인했다 — 계획 59(TPM 상태와 게스트 얼리기), 68(저장소 백업), 91(공유 LVM qcow2의 실행 중 풀 백업과 임시 스냅샷 자리), 103(암호화 디스크). 이 계획들의 본문은 읽지
   않았다. 계획 40(증분, 매니페스트 버전 2)은 `incremental-backups`의 것이고 여기에는 부모의 지우기 거절만 닿는다.

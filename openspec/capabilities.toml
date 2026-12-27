@@ -17,7 +17,7 @@
 id = "cluster-membership"
 domain = "cluster"
 title = "클러스터 만들기·노드 합류와 탈퇴"
-status = "draft"
+status = "verified"
 owns = [
   "api:PUT /cluster/name",
   "feature:cluster-rename",
@@ -263,7 +263,7 @@ tests = [
 id = "multi-link"
 domain = "cluster"
 title = "클러스터 통신 다중 링크"
-status = "draft"
+status = "verified"
 owns = ["feature:multi-link"]
 uses = [
   "api:GET /cluster",
@@ -322,7 +322,7 @@ tests = [
 id = "api-availability"
 domain = "cluster"
 title = "API 가용성(헬스 체크·API 노드·내장 VIP·앞단 프록시)"
-status = "draft"
+status = "verified"
 owns = [
   "api:GET /health",
   "api:GET /cluster/api-endpoints",
@@ -511,7 +511,7 @@ tests = [
 id = "cluster-upgrade"
 domain = "cluster"
 title = "클러스터 업그레이드 조율"
-status = "draft"
+status = "verified"
 owns = [
   "api:* /cluster-upgrades*",
   "cli:cluster upgrade",
@@ -600,13 +600,14 @@ tests = [
   "crates/orbivisor-cluster/src/exclusive.rs",
   "crates/orbivisor-types/src/upgrade.rs",
   "crates/orbivisord/src/upgrade_copy.rs",
+  "crates/orbivisor-api/src/scheduler.rs",
 ]
 
 [[capability]]
 id = "state-backup"
 domain = "cluster"
 title = "클러스터 상태 백업"
-status = "draft"
+status = "verified"
 owns = [
   "api:* /cluster/state-backup*",
   "cli:state-backup",
@@ -653,6 +654,7 @@ code = [
   "crates/orbivisor-peer/src/state_backup.rs",
   "crates/orbivisor-cluster/src/secrets.rs",
   "crates/orbivisor-cluster/src/state_machine.rs",
+  "crates/orbivisor-api/src/authz_routes.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/state_backup.rs",
@@ -670,7 +672,7 @@ tests = [
 id = "cluster-restore"
 domain = "cluster"
 title = "상태 백업에서 되살리기와 복구 보류"
-status = "draft"
+status = "verified"
 owns = [
   "api:POST /cluster/restore-confirm",
   "cli:cluster restore-confirm",
@@ -821,7 +823,7 @@ tests = [
 id = "tasks"
 domain = "cluster"
 title = "작업(Task) 실행과 조회"
-status = "draft"
+status = "verified"
 owns = [
   "api:GET /tasks",
   "api:GET /tasks/{key}",
@@ -862,6 +864,11 @@ uses = [
   "task:node-package-install",
   "task:node-update-prepare",
   "task:vm-template-tools",
+  "feature:clone-many",
+  "feature:clone-snapshot",
+  "feature:containers",
+  "feature:guest-tools-inject",
+  "feature:update-bundles",
 ]
 plans = [5, 12, 45, 152, 157, 175]
 docs = [
@@ -1176,7 +1183,7 @@ tests = [
 id = "remotes"
 domain = "cluster"
 title = "원격 클러스터 연결(등록·토큰 자동 교체)"
-status = "draft"
+status = "verified"
 owns = [
   "api:GET /remotes",
   "api:POST /remotes",
@@ -1489,7 +1496,7 @@ tests = [
 id = "vm-config"
 domain = "compute"
 title = "VM 만들기·보기·설정 바꾸기·지우기"
-status = "draft"
+status = "verified"
 owns = [
   "api:GET /vms",
   "api:POST /vms",
@@ -1593,6 +1600,7 @@ code = [
   "web/src/vms/form/submit.ts",
   "web/src/vms/form/useVmEdit.tsx",
   "web/src/vms/quick.ts",
+  "crates/orbivisor-api/src/volumes.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/vms.rs",
@@ -1808,7 +1816,7 @@ tests = [
 id = "vm-power"
 domain = "compute"
 title = "VM 켜기·끄기·재시작"
-status = "draft"
+status = "verified"
 owns = [
   "api:POST /vms/{key}/actions/{action}",
   "cli:vm start",
@@ -2455,7 +2463,7 @@ tests = [
 id = "vm-snapshots"
 domain = "compute"
 title = "VM 스냅샷과 예약 스냅샷"
-status = "draft"
+status = "verified"
 owns = [
   "api:GET /snapshots",
   "api:* /vms/{key}/snapshots*",
@@ -2485,6 +2493,7 @@ uses = [
   "error:restore_hold",
   "error:container_unsupported",
   "feature:containers",
+  "task:vm-template-tools",
 ]
 plans = [10, 11, 12, 54, 59, 91, 94, 106, 160, 175, 176]
 docs = [
@@ -2514,6 +2523,7 @@ code = [
   "crates/orbivisor-cluster/src/exclusive.rs",
   "crates/orbivisor-types/src/authz.rs",
   "crates/orbivisor-types/src/vm.rs",
+  "crates/orbivisor-api/src/tasks/clone_snapshot.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/snapshots.rs",
@@ -2545,7 +2555,7 @@ tests = [
 id = "templates-clones"
 domain = "compute"
 title = "템플릿과 VM 복제(링크드 클론)"
-status = "draft"
+status = "verified"
 owns = [
   "feature:clone-many",
   "feature:clone-snapshot",
@@ -2618,6 +2628,7 @@ uses = [
   "error:container_unsupported",
   "feature:containers",
   "priv:vm.container",
+  "error:fence_violation",
 ]
 plans = [11, 58, 94, 96, 157, 162, 175, 176]
 docs = [
@@ -2662,6 +2673,7 @@ code = [
   "crates/orbivisor-api/src/tasks/clone_snapshot.rs",
   "crates/orbivisor-api/src/tasks/container.rs",
   "crates/orbivisorctl/src/cli.rs",
+  "crates/orbivisor-api/src/fence.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/clones.rs",
@@ -2697,7 +2709,7 @@ tests = [
 id = "image-library"
 domain = "compute"
 title = "이미지 라이브러리(카탈로그·이미지 저장소·폐쇄망)"
-status = "draft"
+status = "verified"
 owns = [
   "api:* /image-catalog*",
   "api:PUT /volumes/{key}/role",
@@ -2745,6 +2757,7 @@ uses = [
   "error:rootfs_image",
   "feature:containers",
   "feature:guest-tools-inject",
+  "priv:vm.container",
 ]
 plans = [58, 73, 96, 102, 116, 175]
 docs = [
@@ -2808,7 +2821,7 @@ tests = [
 id = "guest-agent"
 domain = "compute"
 title = "게스트 에이전트(게스트 정보·비밀번호·게스트 지표)"
-status = "draft"
+status = "verified"
 owns = [
   "api:GET /vms/{key}/guest",
   "api:POST /vms/{key}/guest/password",
@@ -2827,6 +2840,7 @@ uses = [
   "error:guest_agent_unavailable",
   "error:node_unreachable",
   "error:vm_not_running",
+  "feature:guest-watch-app",
 ]
 plans = [59, 96, 158, 160]
 docs = [
@@ -2887,13 +2901,14 @@ tests = [
   "crates/orbivisord/src/guest.rs",
   "web/src/vms/VmGuest.test.tsx",
   "web/src/vms/guest.test.ts",
+  "crates/orbivisor-reconciler/tests/ha.rs",
 ]
 
 [[capability]]
 id = "guest-tools"
 domain = "compute"
 title = "게스트 도구 자동 설치"
-status = "draft"
+status = "verified"
 owns = [
   "api:GET /guest-tools",
   "api:POST /vms/{key}/guest/tools/reinstall",
@@ -3019,7 +3034,7 @@ tests = [
 id = "vm-console"
 domain = "compute"
 title = "VM 콘솔"
-status = "draft"
+status = "verified"
 owns = ["api:GET /vms/{key}/console", "cli:vm console", "priv:vm.console", "web:/vms/:name/console"]
 uses = [
   "api:GET /vms",
@@ -3344,7 +3359,7 @@ tests = [
 id = "ha-recovery"
 domain = "placement"
 title = "HA VM 복구와 자기 강제 차단"
-status = "draft"
+status = "verified"
 owns = [
   "feature:guest-watch-app",
 
@@ -3439,7 +3454,7 @@ tests = [
 id = "node-fencing"
 domain = "placement"
 title = "장애 노드 강제 차단(IPMI·Redfish·명령)"
-status = "draft"
+status = "verified"
 owns = [
   "feature:pdu-fence",
 
@@ -3722,7 +3737,7 @@ tests = [
 id = "ha-simulation"
 domain = "placement"
 title = "HA 대비 판정(N+1)과 시뮬레이션"
-status = "draft"
+status = "verified"
 owns = [
   "api:GET /ha/readiness",
   "api:POST /ha/simulate",
@@ -4150,7 +4165,7 @@ tests = [
 id = "capacity"
 domain = "placement"
 title = "용량 보기와 용량 예측"
-status = "draft"
+status = "verified"
 owns = [
   "api:GET /capacity",
   "api:GET /forecast",
@@ -4736,7 +4751,7 @@ tests = [
 id = "volumes"
 domain = "storage"
 title = "볼륨 만들기·늘리기·지우기(데이터 지우기)"
-status = "draft"
+status = "verified"
 owns = [
   "api:GET /volumes",
   "api:POST /volumes",
@@ -4781,6 +4796,8 @@ uses = [
   "api:POST /volumes/{key}/restore-sessions",
   "api:POST /cluster/restore-confirm",
   "failure:pool_out_of_space",
+  "error:rootfs_volume",
+  "feature:backup-api",
 ]
 plans = [2, 5, 10, 88, 127]
 docs = [
@@ -4827,6 +4844,7 @@ code = [
   "web/src/composer/suggest.ts",
   "web/src/storage/VolumesPage.tsx",
   "web/src/storage/wipe.ts",
+  "crates/orbivisor-api/src/containers.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/volumes.rs",
@@ -4858,13 +4876,14 @@ tests = [
   "crates/orbivisor-driver/src/storage/zfs.rs",
   "crates/orbivisor-types/src/storage.rs",
   "crates/orbivisorctl/src/cli.rs",
+  "crates/orbivisor-api/tests/containers.rs",
 ]
 
 [[capability]]
 id = "volume-import"
 domain = "storage"
 title = "볼륨 가져오기(올리기·URL 받기)"
-status = "draft"
+status = "verified"
 owns = [
   "api:* /uploads*",
   "api:POST /volumes/download",
@@ -6598,7 +6617,7 @@ tests = [
 id = "sdn-lockdown"
 domain = "network"
 title = "OVN 접근 잠금과 전용 CA"
-status = "draft"
+status = "verified"
 owns = [
   "feature:ovn-pins",
 "api:POST /sdn/lockdown", "cli:sdn lockdown", "task:sdn-lockdown", "feature:ovn-ca"]
@@ -6888,7 +6907,7 @@ tests = [
 id = "load-balancers"
 domain = "network"
 title = "부하 분산기"
-status = "draft"
+status = "verified"
 owns = [
   "api:* /load-balancers*",
   "cli:lb",
@@ -6958,6 +6977,7 @@ code = [
   "web/src/lb/LoadBalancersPage.tsx",
   "web/src/lb/create/LbCreate.tsx",
   "web/src/lb/lb.ts",
+  "crates/orbivisor-types/src/lb_autoscale.rs",
 ]
 tests = [
   "crates/orbivisor-api/src/ovn_sync/services_tests.rs",
@@ -6970,6 +6990,7 @@ tests = [
   "crates/orbivisord/tests/sdn_multinode.rs",
   "web/src/lb/LoadBalancersPage.test.tsx",
   "crates/orbivisor-api/tests/lb_autoscale.rs",
+  "crates/orbivisor-types/src/lb_autoscale.rs",
 ]
 
 [[capability]]
@@ -7435,7 +7456,7 @@ tests = [
 id = "live-migration"
 domain = "mobility"
 title = "라이브 마이그레이션"
-status = "draft"
+status = "verified"
 owns = [
   "api:POST /vms/{key}/migrate",
   "cli:vm migrate",
@@ -7684,7 +7705,7 @@ tests = [
 id = "cold-move"
 domain = "mobility"
 title = "꺼서 옮기기와 GPU 이동 정책"
-status = "draft"
+status = "verified"
 owns = [
   "api:POST /vms/{key}/move",
   "cli:vm move",
@@ -7723,6 +7744,7 @@ uses = [
   "error:vm_is_template",
   "error:vm_restoring",
   "feature:containers",
+  "task:vm-template-tools",
 ]
 plans = [94, 106, 148, 175, 176]
 docs = [
@@ -8020,7 +8042,7 @@ tests = [
 id = "backups"
 domain = "protection"
 title = "VM 백업 만들기·보기·지우기"
-status = "draft"
+status = "verified"
 owns = [
   "api:GET /backups",
   "api:GET /backups/{key}",
@@ -8064,6 +8086,7 @@ uses = [
   "priv:vm.config",
   "priv:cluster.admin",
   "feature:containers",
+  "task:vm-template-tools",
 ]
 plans = [27, 59, 68, 91, 103, 160, 175, 176]
 docs = [
@@ -8181,7 +8204,7 @@ tests = [
 id = "backup-restore"
 domain = "protection"
 title = "백업에서 새 VM 만들기와 복원 맵"
-status = "draft"
+status = "verified"
 owns = [
   "api:POST /backups/{key}/restore",
   "cli:backup restore",
@@ -10006,7 +10029,7 @@ tests = [
 id = "login-sessions"
 domain = "access"
 title = "로그인과 세션"
-status = "draft"
+status = "verified"
 owns = [
   "api:POST /auth/login",
   "api:POST /auth/logout",
@@ -10167,7 +10190,7 @@ tests = [
 id = "users"
 domain = "access"
 title = "로컬 사용자"
-status = "draft"
+status = "verified"
 owns = [
   "api:GET /users",
   "api:POST /users",
@@ -10354,7 +10377,7 @@ tests = [
 id = "auth-realms"
 domain = "access"
 title = "인증 영역과 LDAP 로그인"
-status = "draft"
+status = "verified"
 owns = [
   "api:GET /auth/realms",
   "api:* /realms*",
@@ -10865,7 +10888,7 @@ tests = [
 id = "permissions"
 domain = "access"
 title = "역할과 권한 주기·빼기"
-status = "draft"
+status = "verified"
 owns = [
   "api:* /access-roles*",
   "api:* /grants*",
@@ -10957,7 +10980,7 @@ tests = [
 id = "permission-screens"
 domain = "access"
 title = "권한과 역할 화면"
-status = "draft"
+status = "verified"
 owns = [
   "web:/settings/permissions",
   "web:/settings/roles",
@@ -11013,7 +11036,7 @@ tests = [
 id = "effective-permissions"
 domain = "access"
 title = "유효 권한의 계산과 조회"
-status = "draft"
+status = "verified"
 owns = [
   "api:GET /permissions/*",
   "cli:perm",
@@ -11149,7 +11172,7 @@ tests = [
 id = "audit-log"
 domain = "access"
 title = "감사 로그의 보관과 조회"
-status = "draft"
+status = "verified"
 owns = [
   "api:GET /audit",
   "cli:audit",
@@ -11214,7 +11237,7 @@ tests = [
 id = "audit-recording"
 domain = "access"
 title = "감사 기록에 남는 것과 한 줄의 꼴"
-status = "draft"
+status = "verified"
 owns = []
 plans = [34, 73, 77, 83, 84, 90, 151, 161]
 docs = [
@@ -11291,7 +11314,7 @@ tests = [
 id = "audit-chain"
 domain = "access"
 title = "감사 로그 해시 사슬과 확인"
-status = "draft"
+status = "verified"
 owns = [
   "api:GET /audit/verify",
   "cli:audit verify",
@@ -11405,7 +11428,7 @@ tests = [
 id = "security-baseline"
 domain = "access"
 title = "보안 기준 점검"
-status = "draft"
+status = "verified"
 owns = ["api:GET /security-baseline", "cli:security", "cli:security baseline", "web:/security"]
 uses = [
   "feature:api-token-policy",
@@ -11538,7 +11561,7 @@ tests = [
 id = "host-trust"
 domain = "access"
 title = "호스트 신뢰(TPM 원격 증명)"
-status = "draft"
+status = "verified"
 owns = [
   "alert:node_exec_log_tampered",
   "alert:node_unknown_executable",
@@ -12139,7 +12162,7 @@ tests = [
 id = "alert-defaults"
 domain = "observe"
 title = "기본 안전 규칙과 권장 규칙 묶음"
-status = "draft"
+status = "verified"
 owns = [
   "api:POST /alert-rules/attach-defaults",
   "api:POST /alert-rules/link-defaults",
@@ -13970,7 +13993,7 @@ tests = [
 id = "ai-chat"
 domain = "automation"
 title = "AI 도우미 대화(묻기·이어 묻기·보기·지우기)"
-status = "draft"
+status = "verified"
 owns = [
   "api:GET /ai/conversations",
   "api:POST /ai/conversations",
@@ -14317,7 +14340,7 @@ tests = [
 id = "node-updates"
 domain = "lifecycle"
 title = "노드 패키지 업데이트와 채널"
-status = "draft"
+status = "verified"
 owns = [
   "api:POST /nodes/{key}/updates/refresh",
   "api:POST /nodes/{key}/upgrade",
@@ -14343,6 +14366,9 @@ uses = [
   "error:upgrade_in_progress",
   "priv:cluster.admin",
   "priv:cluster.read",
+  "error:ca_rotation_running",
+  "task:node-package-install",
+  "task:node-update-prepare",
 ]
 plans = [32, 33, 74, 93, 119, 143, 152]
 docs = [
@@ -14379,6 +14405,8 @@ code = [
   "web/src/nodes/NodeUpdatesDialog.tsx",
   "web/src/nodes/NodesPage.tsx",
   "web/src/settings/UpdatesSection.tsx",
+  "crates/orbivisor-api/src/ca_rotation.rs",
+  "crates/orbivisor-types/src/task.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/settings.rs",
@@ -14400,7 +14428,7 @@ tests = [
 id = "license"
 domain = "lifecycle"
 title = "라이선스와 구독 키"
-status = "draft"
+status = "verified"
 owns = [
   "api:* /license*",
   "api:* /subscription",
@@ -14622,7 +14650,7 @@ tests = [
 id = "web-shell"
 domain = "web"
 title = "화면 틀(메뉴·화면 탭·머리줄·단축키·옛 주소·없는 주소)"
-status = "draft"
+status = "verified"
 owns = [
   "web:/*",
   # 옛 주소 넘기기(`LEGACY_REDIRECTS`)
@@ -14703,6 +14731,7 @@ uses = [
   "web:/volumes",
   "api:GET /auth/preferences",
   "api:PATCH /auth/preferences",
+  "priv:audit.read",
 ]
 plans = [61, 77, 80, 83, 85, 87, 88, 90, 110, 116, 119, 151, 161]
 docs = [
@@ -14924,7 +14953,7 @@ tests = [
 id = "home-dashboard"
 domain = "web"
 title = "홈의 배치·편집과 작은 카드"
-status = "draft"
+status = "verified"
 owns = [
   "web:/",
 ]
@@ -15630,7 +15659,7 @@ tests = [
 id = "cluster-ca"
 domain = "cluster"
 title = "CA 잠금과 인증서 교체"
-status = "draft"
+status = "verified"
 owns = ["alert:ca_request_waiting", "api:GET /cluster/ca/lock", "api:GET /cluster/ca/next", "api:GET /cluster/ca/requests", "api:GET /cluster/ca/rotation", "api:GET /cluster/ca/trust", "api:GET /cluster/join-tokens/node-id", "api:POST /cluster/ca/requests/{id}/certificate", "api:POST /cluster/ca/rotation", "api:POST /cluster/ca/rotation/abort", "api:POST /cluster/ca/rotation/advance", "api:POST /cluster/join-tokens/signed", "cli:cluster ca rotate", "cli:cluster ca sign", "cli:cluster ca status", "feature:ca-lock", "kind:ca-request"]
 uses = [
   "error:ca_locked",
@@ -15690,7 +15719,7 @@ tests = [
 id = "stored-secrets"
 domain = "cluster"
 title = "저장된 비밀의 보호와 교체"
-status = "draft"
+status = "verified"
 owns = ["alert:node_secrets_locked", "api:GET /cluster/secrets", "api:GET /cluster/secrets/exposure", "api:POST /cluster/secrets/rotate", "api:POST /cluster/secrets/seal", "cli:cluster secrets", "cli:cluster secrets exposure", "cli:cluster secrets rotate", "cli:cluster secrets seal", "cli:cluster secrets status", "feature:sealed-secrets"]
 uses = [
   "error:ca_key_not_locked",
@@ -15702,6 +15731,7 @@ uses = [
   "feature:state-backup",
   "priv:cluster.admin",
   "task:state-backup",
+  "api:GET /cluster/state-backup",
 ]
 plans = [172]
 docs = [
@@ -15721,6 +15751,7 @@ code = [
   "crates/orbivisorctl/src/secrets.rs",
   "crates/orbivisord/src/bootstrap.rs",
   "crates/orbivisord/src/member.rs",
+  "web/src/settings/StoredSecretsSection.tsx",
 ]
 tests = [
   "crates/orbivisor-api/tests/stored_secrets.rs",
@@ -15731,13 +15762,14 @@ tests = [
   "crates/orbivisor-types/src/sealed.rs",
   "crates/orbivisorctl/src/secrets.rs",
   "crates/orbivisord/tests/secrets.rs",
+  "web/src/settings/StoredSecretsSection.test.tsx",
 ]
 
 [[capability]]
 id = "containers"
 domain = "compute"
 title = "컨테이너 생성과 격리"
-status = "draft"
+status = "verified"
 owns = ["api:POST /containers", "feature:container-vm", "feature:containers", "priv:vm.container", "task:container-create"]
 uses = [
   "error:cluster_upgrading",
@@ -15757,6 +15789,8 @@ uses = [
   "task:backup-restore",
   "task:vm-hotplug",
   "task:volume-import",
+  "error:restore_hold",
+  "priv:cluster.admin",
 ]
 plans = [175, 176]
 docs = [
@@ -15788,6 +15822,7 @@ code = [
   "crates/orbivisor-types/src/container.rs",
   "crates/orbivisorctl/src/cli.rs",
   "web/src/vmBuilder/ContainerCreate.tsx",
+  "crates/orbivisor-api/src/restore_hold.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/containers.rs",
@@ -15808,7 +15843,7 @@ tests = [
 id = "update-bundles"
 domain = "lifecycle"
 title = "서명한 업데이트 묶음"
-status = "draft"
+status = "verified"
 owns = [
   "api:DELETE /update-bundles/{key}",
   "api:GET /update-bundles",
@@ -15857,7 +15892,7 @@ tests = [
 id = "user-preferences"
 domain = "web"
 title = "화면 설정 동기화"
-status = "draft"
+status = "verified"
 owns = ["api:GET /auth/preferences", "api:PATCH /auth/preferences", "feature:user-prefs", "kind:user-prefs"]
 uses = [
   "error:cluster_upgrading",
@@ -15887,7 +15922,7 @@ tests = [
 id = "audit-policy"
 domain = "access"
 title = "감사 기록 보존과 쓰기 실패"
-status = "draft"
+status = "verified"
 owns = ["alert:audit_retention_short", "alert:audit_write_failed", "feature:audit-hardening", "priv:audit.read", "setting:audit"]
 uses = [
   "error:audit_not_ready",
@@ -15925,7 +15960,7 @@ tests = [
 id = "lb-autoscale"
 domain = "network"
 title = "부하 분산 자동 확장"
-status = "draft"
+status = "verified"
 owns = [
   "feature:lb-autoscale",
   "cli:lb autoscale",
@@ -15970,7 +16005,7 @@ tests = [
 id = "iso-firstboot"
 domain = "lifecycle"
 title = "ISO 설치와 첫 부팅의 클러스터 구성"
-status = "draft"
+status = "verified"
 owns = []
 uses = [
   "cli:cluster init",
@@ -16004,7 +16039,7 @@ tests = [
 id = "package-integrity"
 domain = "lifecycle"
 title = "패키지 구성 목록과 RPM 서명"
-status = "draft"
+status = "verified"
 owns = []
 uses = [
   "feature:host-trust",

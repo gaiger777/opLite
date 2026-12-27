@@ -161,7 +161,7 @@ RPM 빌더는 정식 빌드에서 `ORBIVISOR_RPM_KEYS_DIR`을 요구하고 이 �
 #### Scenario: 파일별 서명을 추가한다
 
 - **WHEN** 일반 파일 두 개와 심볼릭 링크 하나를 담은 RPM에 서명한다
-- **THEN** `rpmsign --addsign --signfiles`로 서명하고 일반 파일의 `FILESIGNATURES`가 빠지면 실패한다. 링크에는 이 조건을 적용하지 않는다
+- **THEN** `rpmsign --addsign --signfiles`로 서명하고 RPM 질의 결과에서 `-`로 시작하고 공백으로 구분한 필드가 세 개 미만인 줄을 일반 파일의 `FILESIGNATURES` 누락으로 판정해 실패한다. 링크는 이 조건에 들지 않는다
 
 #### Scenario: 서명이 맞지 않는다
 

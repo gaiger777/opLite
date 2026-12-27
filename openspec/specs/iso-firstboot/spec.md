@@ -169,7 +169,8 @@ ISO 빌더는 응답 파일의 클러스터 선택을 `none`, `init`, `join`으�
 #### Scenario: 기본 설정으로 생성
 
 - **WHEN** `name=prod`, `sdn=true`로 첫 부팅한다
-- **THEN** `cluster init --name prod`가 기본으로 CA 키를 잠그고 관리자 비밀번호, CA 지문, 복구 코드를 root 소유 `0600` 파일에 쓴다
+- **THEN** `cluster init --name prod`가 기본으로 CA 키를 잠그고 관리자 비밀번호, CA 지문, 복구 코드를 파일에 쓴다
+- **AND** root로 처음 만들면 `umask 077`로 권한이 `0600`이 된다. 기존 파일을 덮어쓸 때 소유자와 권한을 다시 설정하지 않는다
 - **AND** 로그인 화면은 파일 경로와 보관 후 삭제할 것을 안내한다
 
 #### Scenario: SDN 제외
@@ -234,6 +235,26 @@ ISO 빌더는 응답 파일의 클러스터 선택을 `none`, `init`, `join`으�
 - **WHEN** 초기화가 `port in use`로 실패한다
 - **THEN** `/etc/issue.d/orbivisor.issue`에 `FAILED`, `journalctl -u orbivisor-firstboot`와 기존 `cluster init --name` 안내가 함께 남는다
 
+### Requirement: 응답 파일은 설치 대상과 root 암호 해시를 명시한다
+
+ISO 빌드는 응답 파일에서 설치 디스크·부트 로더 대상과 root 암호 해시를 확인하고 기본 설치 설정을 덮어쓰거나 외부 명령을 실행하는 항목을 거절해야 한다(SHALL).
+
+#### Scenario: 설치 대상 누락
+
+- **WHEN** `partman-auto/disk`와 `grub-installer/bootdev` 중 하나의 마지막 값이 `/dev/`로 시작하지 않거나 그 뒤가 비어 있다
+- **THEN** 빌드를 거부한다
+
+#### Scenario: 암호나 견본 값 오류
+
+- **WHEN** `passwd/root-password-crypted`의 마지막 값이 `$`, 숫자 또는 영문 소문자 한 자 이상, `$`, 공백 없는 한 자 이상으로 구성되지 않는다
+- **THEN** 빌드를 거부한다
+- **AND** 해시가 있어도 평문 root·사용자 암호나 `CHANGE.ME` 견본 값이 남으면 거부한다
+
+#### Scenario: 기본 설정 충돌
+
+- **WHEN** `orbivisor.cfg`에 있는 키, `preseed/include`·`include_command`·`run`·`late_command` 중 하나 또는 줄 끝 역슬래시가 있다
+- **THEN** 빌드를 거부한다
+
 ## 구현 근거 (코드 앵커)
 
 | 요구사항 | 코드 | 시험 | 근거 |
@@ -252,6 +273,7 @@ ISO 빌더는 응답 파일의 클러스터 선택을 `none`, `init`, `join`으�
 | 상대에 닿지 못할 때만 합류를 재시도한다 | `packaging/iso/preseed/orbivisor-firstboot.sh::join` `packaging/iso/preseed/orbivisor-firstboot.sh::last_error` | `packaging/tests/setup-test.sh::firstboot` `packaging/tests/iso-cluster-e2e.sh::online` `packaging/tests/iso-cluster-e2e.sh` | 시험 (실기 미확인) |
 | 작업을 마치면 실패해도 예약을 지운다 | `packaging/iso/preseed/orbivisor-firstboot.sh` | `packaging/tests/setup-test.sh::firstboot` `packaging/tests/iso-cluster-e2e.sh::check_clean` | 시험 (실기 미확인) |
 | 실패 안내에 합류 토큰을 노출하지 않는다 | `packaging/iso/preseed/orbivisor-firstboot.sh::last_error` `packaging/iso/preseed/orbivisor-firstboot.sh::write_result` | `packaging/tests/setup-test.sh::firstboot` `packaging/tests/setup-test.sh` | 시험 (실기 미확인) |
+| 응답 파일은 설치 대상과 root 암호 해시를 명시한다 | `packaging/iso/build-iso.sh::check_answer_file` `packaging/iso/build-iso.sh::answer_value` | `packaging/tests/iso-test.sh::answer_exit` | 시험 |
 
 ## 확인 메모
 

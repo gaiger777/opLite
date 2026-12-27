@@ -342,9 +342,9 @@ Orbivisor 에이전트를 깔며, `qemu_ga`면 앞의 것만, `orbivisor`면 뒤
 - **WHEN** 종류 `auto`로 돌렸는데 qemu-ga가 이미 돌거나 배포판에서 깔린다
 - **THEN** 체크섬을 보지 않고 종료 코드 0이다
 
-### Requirement: 깔린 Orbivisor 에이전트는 바이너리만 바꾼다
+### Requirement: 깔린 Orbivisor 에이전트를 갱신할 때 정책과 서비스 파일을 보존한다
 
-Linux 설치 스크립트는 종류가 `orbivisor`이거나, `auto`이고 qemu-ga가 돌지 않을 때, 이미 깔린 Orbivisor 에이전트가 CD의 것과 다르면 바이너리만
+Linux 설치 스크립트는 종류가 `orbivisor`이거나, `auto`이고 qemu-ga가 돌지 않을 때, 이미 깔린 Orbivisor 에이전트가 CD의 것과 다르면 바이너리를
 바꾼 뒤 서비스를 다시 시작하고, 정책 파일과 서비스 파일은 덮지 않아야 한다(SHALL).
 
 #### Scenario: CD의 것과 다르다
@@ -589,6 +589,20 @@ CLI는 `vm get`에 설치 상태를 종류·판이나 실패 까닭과 함께 �
 - **WHEN** 설치 시점에 파일 복원과 공유하는 도우미 세션 자리가 없다
 - **THEN** 작업은 `this node already runs its maximum number of file restore helpers`로 실패한다
 
+### Requirement: Linux의 데이터베이스 훅 예제는 체크섬을 확인해 별도로 둔다
+
+Linux 설치 스크립트는 Orbivisor 에이전트를 설치하거나 갱신할 때 체크섬이 맞는 데이터베이스 훅 예제만 복사하고 자동으로 활성화하지 않아야 한다(SHALL).
+
+#### Scenario: 설치 매체에 예제가 있다
+
+- **WHEN** `postgresql`·`mysql`·`oracle`의 예제 파일이 있고 각 SHA-256이 매체의 `SHA256SUMS`와 일치한다
+- **THEN** `/usr/local/share/orbivisor-agent/hooks`에 `0755`로 두고 실행 훅 디렉터리에는 연결하지 않는다
+
+#### Scenario: 한 예제의 체크섬이 다르다
+
+- **WHEN** 설치된 에이전트와 매체의 바이너리가 같지만 한 예제의 체크섬이 다르다
+- **THEN** 바이너리가 같은지 비교하기 전에 예제를 확인하고 불일치를 기록한 뒤 해당 파일을 건너뛴다
+
 ## 구현 근거 (코드 앵커)
 
 | 요구사항 | 코드 | 시험 | 근거 |
@@ -608,7 +622,7 @@ CLI는 `vm get`에 설치 상태를 종류·판이나 실패 까닭과 함께 �
 | Linux와 FreeBSD 설치 스크립트는 종류대로 에이전트를 고른다 | `packaging/guest-tools/linux/install.sh::install_qga` `packaging/guest-tools/linux/install.sh::install_oga` `packaging/guest-tools/freebsd/install.sh` | `packaging/tests/guest-tools-test.sh` | 시험 |
 | Windows 설치 스크립트는 드라이버를 먼저 보고 종류대로 MSI를 고른다 | `packaging/guest-tools/windows/install.ps1` | — | 코드 (실기 미확인) |
 | 체크섬이 다른 에이전트는 깔지 않는다 | `packaging/guest-tools/linux/install.sh::check_oga` `packaging/guest-tools/windows/install.ps1` `packaging/guest-tools/freebsd/install.sh` | `packaging/tests/guest-tools-test.sh` | 시험 |
-| 깔린 Orbivisor 에이전트는 바이너리만 바꾼다 | `packaging/guest-tools/linux/install.sh::update_oga` | `packaging/tests/guest-tools-test.sh` | 시험 |
+| 깔린 Orbivisor 에이전트를 갱신할 때 정책과 서비스 파일을 보존한다 | `packaging/guest-tools/linux/install.sh::update_oga` | `packaging/tests/guest-tools-test.sh` | 시험 |
 | Orbivisor 에이전트는 서비스로 깔고 게스트 주인의 정책을 지킨다 | `packaging/guest-tools/linux/install.sh::install_oga` `packaging/guest-tools/linux/orbivisor-agent.service` `packaging/guest-tools/linux/orbivisor-agent.openrc` `packaging/guest-tools/freebsd/install.sh` `packaging/guest-tools/wix/orbivisor-agent.wxs` | — | 코드 |
 | 도구 ISO는 같은 입력이면 같은 바이트다 | `packaging/guest-tools/build.sh` | `packaging/tests/guest-tools-test.sh` | 시험 |
 | 다시 깔기는 설치 상태를 pending으로 되돌린다 | `crates/orbivisor-api/src/guest.rs::reinstall_guest_tools` | `crates/orbivisor-api/tests/guest_tools_api.rs::reinstall_resets_the_install_state` | 시험 |
@@ -621,6 +635,7 @@ CLI는 `vm get`에 설치 상태를 종류·판이나 실패 까닭과 함께 �
 | CLI는 VM 보기에 설치 상태를 보인다 | `crates/orbivisorctl/src/firmware.rs::firmware_lines` `crates/orbivisorctl/src/cli.rs::vm_get` `crates/orbivisorctl/src/firmware.rs::guest` | `crates/orbivisorctl/src/firmware.rs::firmware_lines_show_tpm_secure_boot_and_agent` | 시험 |
 | 웹 게스트 탭은 설치 상태를 보인다 | `web/src/vms/VmGuest.tsx::ToolsStatus` `web/src/vms/VmGuest.tsx::StateMessage` | `web/src/vms/VmGuest.test.tsx` | 시험 |
 | 꺼진 Linux 디스크에 에이전트를 설치한 뒤에만 템플릿으로 바꾼다 | `crates/orbivisor-api/src/tasks/agent_inject.rs::inject` `crates/orbivisor-api/src/tasks/agent_inject.rs::template` `crates/orbivisor-driver/src/guest_tools.rs::inject_files` `crates/orbivisor-api/src/tasks/download.rs::make_template` | `crates/orbivisor-api/tests/template_tools.rs::the_agent_is_added_before_the_vm_becomes_a_template` `crates/orbivisor-api/tests/template_tools.rs::a_disk_that_cannot_take_the_agent_stays_a_vm` `crates/orbivisor-driver/src/guest_tools.rs::files_must_match_the_checksums_of_the_iso` | 시험 |
+| Linux의 데이터베이스 훅 예제는 체크섬을 확인해 별도로 둔다 | `packaging/guest-tools/linux/install.sh::put_hooks` `packaging/guest-tools/linux/install.sh::update_oga` | `packaging/tests/guest-tools-test.sh` | 시험 |
 
 ## 확인 메모
 
@@ -645,6 +660,7 @@ CLI는 `vm get`에 설치 상태를 종류·판이나 실패 까닭과 함께 �
   - `crates/orbivisor-types/src/guest_tools.rs::NodeGuestTools`의 주석 — `sha256`으로 마이그레이션 받는 쪽이 같은 ISO를 가졌는지 본다 — 견주는
     코드가 없다. 받는 쪽은 늘 빈 드라이브다.
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
+  - 바이너리가 같은 경우의 예제 검사 순서와 잘못된 예제의 건너뛰기는 코드로 확인했다.
   - 자동 설치와 다시 깔기는 모든 노드가 기능을 알릴 때만 받는다: 다시 깔기의 409.
   - 기본값인 자동 설치와 종류는 스펙에 남기지 않는다: "모르는 종류"의 400(시험은 스펙을 풀지 못하는 것만 본다).
   - 자동 설치나 orbivisor 종류는 둘째 에이전트 포트를 단다: "도는 VM에서 켠다"(시험의 VM은 게스트 에이전트가 이미 켜져 있다).
@@ -657,7 +673,7 @@ CLI는 `vm get`에 설치 상태를 종류·판이나 실패 까닭과 함께 �
   - 끝난 뒤 바뀐 에이전트 판을 따라간다: "다른 종류가 답한다".
   - Linux와 FreeBSD 설치 스크립트는 종류대로 에이전트를 고른다: "FreeBSD".
   - 체크섬이 다른 에이전트는 깔지 않는다: "Windows와 FreeBSD", "Orbivisor 에이전트를 건드리지 않는다".
-  - 깔린 Orbivisor 에이전트는 바이너리만 바꾼다: "Windows와 FreeBSD", "깔린 에이전트를 보지 않는 종류".
+  - 깔린 Orbivisor 에이전트를 갱신할 때 정책과 서비스 파일을 보존한다: "Windows와 FreeBSD", "깔린 에이전트를 보지 않는 종류".
   - 도구 ISO는 같은 입력이면 같은 바이트다: "서명 키가 있다". 나머지도 시험 기계에 `xorriso`가 없으면 건너뛴다.
   - 다시 깔기는 설치 상태를 pending으로 되돌린다: 감사 로그의 설명.
   - 다시 깔기 스크립트는 설치가 성공해야 표를 적는다: 설치 상태가 `done`이 아닌 채 껐다 켠 뒤 다시 하는 것.

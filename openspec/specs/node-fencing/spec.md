@@ -111,6 +111,12 @@ API는 강제 차단 설정을 답할 때 BMC 비밀번호를 빼고 `has_passwo
 - **WHEN** `command` 방법이 있는 설정을 읽는다
 - **THEN** `off`·`status`·`on`의 글은 가리지 않고 그대로 보인다
 
+#### Scenario: 저장한 비밀번호를 아직 열 수 없다
+
+- **WHEN** IPMI나 Redfish에 쓸 비밀번호가 빈 문자열로 전달된다
+- **THEN** 저장된 비밀번호를 열 키가 없다는 오류를 돌려주고 빈 값으로 접속을 시도하지 않는다
+- **AND** 비밀번호 필드 자체가 없는 경우에는 이 검사를 통과한다
+
 ### Requirement: 뺀 비밀번호는 같은 BMC일 때만 이어 쓴다
 
 API는 `password`를 뺀 방법에 저장된 비밀번호를 보낼 곳이 같을 때만(IPMI는 `address`·`port`·`user`, Redfish는 `url`·`user`·`ca_pem`·`insecure`가
@@ -705,13 +711,23 @@ CLI의 `node fence set`은 파일(`-`면 표준 입력)의 방법을 그대로 `
 - **WHEN** 두 콘센트 중 하나만 켜짐을 보고하고 다른 하나는 모른다
 - **THEN** 켜짐으로 판단한다. 켜진 것이 없지만 상태가 빠지거나 목록이 비면 모름이다
 
+#### Scenario: 콘센트 매핑 확인 결과가 다르다
+
+- **WHEN** 노드의 `status.power.pdu_check`에 문제가 기록되어 있다
+- **THEN** PDU 대상을 정할 때 끄기와 상태 확인을 모두 거절한다
+
+#### Scenario: 차단에 쓰는 PDU의 제어 대상 변경
+
+- **WHEN** 연결된 PDU의 제어 자격을 제거하거나 주소·`protocol`·`vendor`·`rack_pdu` 중 하나를 바꾼다
+- **THEN** 409 `pdu_in_fencing`으로 거절한다
+
 ## 구현 근거 (코드 앵커)
 
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
 | 노드마다 끄는 방법을 한 벌 둔다 | `crates/orbivisor-api/src/node_fence.rs::put_node_fence` `crates/orbivisor-api/src/node_fence.rs::get_node_fence` `crates/orbivisor-api/src/node_fence.rs::delete_node_fence` `crates/orbivisor-types/src/fence.rs::NodeFenceSpec` | `crates/orbivisor-api/tests/node_fence.rs::fencing_is_set_read_and_deleted_without_showing_passwords` `crates/orbivisor-types/src/fence.rs::missing_fields_take_their_defaults` | 시험 |
 | 방법의 형식을 저장하기 전에 본다 | `crates/orbivisor-types/src/fence.rs::validate` `crates/orbivisor-api/src/node_fence.rs::spec_of` `crates/orbivisor-api/src/error.rs::ApiError` `crates/orbivisor-api/src/node_fence.rs::put_node_fence` `crates/orbivisor-api/src/node_fence.rs::check_pdu` `crates/orbivisor-api/src/pdu/fence.rs::targets` `crates/orbivisor-api/src/node_hardware.rs::check_fenced_outlets` `crates/orbivisor-api/src/pdus.rs::check_not_fencing` | `crates/orbivisor-types/src/fence.rs::validates_methods` `crates/orbivisor-types/src/fence.rs::unknown_fields_and_kinds_are_rejected` `crates/orbivisor-api/tests/node_fence.rs::fencing_is_set_read_and_deleted_without_showing_passwords` `crates/orbivisor-api/tests/pdu.rs::pdu_fencing_needs_every_mapped_outlet_and_keeps_it` | 시험 |
-| 비밀번호는 저장되어 있는지만 보인다 | `crates/orbivisor-api/src/node_fence.rs::NodeFenceView` `crates/orbivisor-types/src/fence.rs::IpmiFence` `crates/orbivisor-types/src/fence.rs::RedfishFence` `crates/orbivisor-api/src/watch.rs::parse_kinds` `crates/orbivisor-api/src/audit.rs::layer` | `crates/orbivisor-api/tests/node_fence.rs::fencing_is_set_read_and_deleted_without_showing_passwords` `crates/orbivisor-types/src/fence.rs::debug_hides_passwords` | 시험 |
+| 비밀번호는 저장되어 있는지만 보인다 | `crates/orbivisor-api/src/node_fence.rs::NodeFenceView` `crates/orbivisor-types/src/fence.rs::IpmiFence` `crates/orbivisor-types/src/fence.rs::RedfishFence` `crates/orbivisor-api/src/watch.rs::parse_kinds` `crates/orbivisor-api/src/audit.rs::layer` `crates/orbivisor-api/src/power_fence.rs::usable_password` | `crates/orbivisor-api/tests/node_fence.rs::fencing_is_set_read_and_deleted_without_showing_passwords` `crates/orbivisor-types/src/fence.rs::debug_hides_passwords` `crates/orbivisor-api/src/power_fence.rs::a_blank_password_is_not_tried` | 시험 |
 | 뺀 비밀번호는 같은 BMC일 때만 이어 쓴다 | `crates/orbivisor-api/src/node_fence.rs::spec_of` `crates/orbivisor-api/src/node_fence.rs::same_target` | `crates/orbivisor-api/tests/node_fence.rs::fencing_is_set_read_and_deleted_without_showing_passwords` | 시험 |
 | 강제 차단은 클러스터 관리자만 다룬다 | `crates/orbivisor-api/src/authz_routes.rs::ROUTES` `crates/orbivisor-types/src/authz.rs::is_account_kind` | `crates/orbivisor-api/tests/node_fence.rs::only_admins_handle_fencing` | 시험 |
 | 위트니스에는 강제 차단을 두지 않는다 | `crates/orbivisor-api/src/node_fence.rs::fenceable` | `crates/orbivisor-api/tests/node_fence.rs::witnesses_and_old_clusters_are_refused` | 시험 |
@@ -738,7 +754,7 @@ CLI의 `node fence set`은 파일(`-`면 표준 입력)의 방법을 그대로 `
 | 경보는 꺼진 노드의 전원을 읽기만 한다 | `crates/orbivisor-api/src/alerts/power.rs::refresh` `crates/orbivisor-api/src/alerts/power.rs::summarize` `crates/orbivisor-api/src/alerts/engine.rs::power_findings` `crates/orbivisor-api/src/alerts/preview.rs::PreviewNote` | `crates/orbivisor-api/tests/alerts.rs::offline_nodes_carry_the_power_reading` `crates/orbivisor-api/src/alerts/power.rs::methods_fold_into_one_reading` | 시험 |
 | CLI는 파일로 설정하고 읽은 판을 함께 보낸다 | `crates/orbivisorctl/src/cli.rs::node_fence` `crates/orbivisorctl/src/cli.rs::fence_body` `crates/orbivisorctl/src/cli.rs::node_fence_test` | `crates/orbivisorctl/src/cli.rs::node_fence_set_sends_the_revision_of_the_file_as_if_match` `crates/orbivisorctl/src/cli.rs::fence_body_drops_the_read_only_fields_of_get` `crates/orbivisorctl/src/cli.rs::node_fence_puts_the_file_and_shows_methods` `crates/orbivisorctl/src/cli.rs::node_fence_test_shows_the_power_of_each_method` | 시험 |
 | 웹은 저장된 설정만 시험한다 | `web/src/nodes/NodeFenceDialog.tsx::NodeFenceDialog` `web/src/nodes/fence.ts::toMethod` `web/src/nodes/fence.ts::fenceErrors` `web/src/nodes/NodeActions.tsx::useNodeActions` `web/src/nodes/NodesPage.tsx::NodesPage` | `web/src/nodes/NodesPage.test.tsx` `web/src/nodes/fence.test.ts` | 시험 |
-| PDU 차단은 상태를 먼저 읽고 전원별로 확인한다 | `crates/orbivisor-api/src/pdu/fence.rs::off` `crates/orbivisor-api/src/pdu/fence.rs::switch_off` `crates/orbivisor-api/src/pdu/fence.rs::judge` | `crates/orbivisor-api/tests/pdu.rs::pdu_fencing_switches_off_every_supply_and_confirms` `crates/orbivisor-api/tests/pdu.rs::pdu_fencing_cuts_nothing_when_it_cannot_be_sure` `crates/orbivisor-api/tests/pdu.rs::pdu_fencing_finishes_and_audits_a_slow_switch` `crates/orbivisor-api/src/pdu/fence.rs::only_every_outlet_off_and_idle_means_off` | 시험 (실기 미확인) |
+| PDU 차단은 상태를 먼저 읽고 전원별로 확인한다 | `crates/orbivisor-api/src/pdu/fence.rs::off` `crates/orbivisor-api/src/pdu/fence.rs::switch_off` `crates/orbivisor-api/src/pdu/fence.rs::judge` `crates/orbivisor-api/src/pdu/fence.rs::targets` `crates/orbivisor-api/src/pdus.rs::check_not_fencing` | `crates/orbivisor-api/tests/pdu.rs::pdu_fencing_switches_off_every_supply_and_confirms` `crates/orbivisor-api/tests/pdu.rs::pdu_fencing_cuts_nothing_when_it_cannot_be_sure` `crates/orbivisor-api/tests/pdu.rs::pdu_fencing_finishes_and_audits_a_slow_switch` `crates/orbivisor-api/src/pdu/fence.rs::only_every_outlet_off_and_idle_means_off` | 시험 (실기 미확인) |
 
 ## 확인 메모
 
@@ -767,6 +783,7 @@ CLI의 `node fence set`은 파일(`-`면 표준 입력)의 방법을 그대로 `
   - 같은 절 "종류" — `command { off, status }` — 선택 칸 `on`도 받는다(`docs/guide/energy.md`의 기능 `dpm`만 이 칸을 말한다).
   - 설계 2026-12-01 §7.4 — 오프라인이 된 노드의 전원을 한 번 읽는다 — 오프라인인 동안 5분마다 다시 읽는다(안내서는 맞다).
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
+  - 매핑 불일치 시 대상 선택과 연결된 PDU의 변경 제한을 코드에서 대조했다. 실제 전원 장비는 U-155에 남겨 둔다.
   - PDU별 15초 공유 기한과 5 W 경계값, 켜짐이 모름에 앞서는 순서는 코드로 확인했다.
   - 노드마다 끄는 방법을 한 벌 둔다: "같은 내용을 다시 저장한다".
   - 방법의 형식을 저장하기 전에 본다: API 시험은 400과 422를 모두 통과시킨다. 400으로 정해지는 것은 코드로 확인했다.

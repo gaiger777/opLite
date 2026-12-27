@@ -205,6 +205,11 @@ MAC이 없는 NIC에는 `52:54:00:`으로 시작하는 MAC을 채워 저장하�
 - **WHEN** `disk0`을 붙여 VM을 만들거나 고친다
 - **THEN** 409 `volume_in_use`이고 글에 그 Task의 id가 있다
 
+#### Scenario: 받은 볼륨에 템플릿용 에이전트를 설치 중이다
+
+- **WHEN** 카탈로그에서 받은 볼륨에 에이전트를 넣는 작업이 끝나기 전에 VM 디스크로 붙인다
+- **THEN** 409 `volume_in_use`로 거절하고 진행 중인 작업 id를 알린다
+
 ### Requirement: 지정한 노드는 VM을 둘 수 있어야 한다
 
 `spec.node`로 준 노드가 없으면 400으로, 위트니스이거나 새로 줄 때 유지보수 중이면 409 `node_unavailable`로 거절해야 한다(SHALL).
@@ -767,7 +772,7 @@ VM을 지우면 Task 없이 204로 끝내고, 그 VM의 볼륨과 백업은 남�
 | 스펙은 저장 전에 검증하고 빠진 칸은 기본값으로 채운다 | `crates/orbivisor-types/src/vm.rs::validate` | `crates/orbivisor-api/tests/vms.rs::create_assigns_mac_and_validates_spec` `crates/orbivisor-api/tests/vms.rs::hotplug_maximums_are_stored_as_given_and_wait_for_all_nodes` | 시험 |
 | 머신 종류는 노드의 CPU 아키텍처를 따른다 | `crates/orbivisor-api/src/vms.rs::fill_machine` `crates/orbivisor-api/src/vms.rs::default_machine` `crates/orbivisor-api/src/vms.rs::check_node_arch` | `crates/orbivisor-api/tests/vms.rs::create_without_machine_uses_the_cluster_architecture` `crates/orbivisor-api/tests/vms.rs::machine_must_match_the_node_architecture` | 시험 |
 | NIC의 MAC은 서버가 채우고 겹치지 않는다 | `crates/orbivisor-api/src/vms.rs::prepare_with` `crates/orbivisor-cluster/src/exclusive.rs::exclusive_values` | `crates/orbivisor-api/tests/vms.rs::create_assigns_mac_and_validates_spec` `crates/orbivisor-api/tests/vms.rs::update_checks_if_match_revision` | 시험 |
-| 디스크와 네트워크는 있는 것만 붙인다 | `crates/orbivisor-api/src/vms.rs::prepare_with` `crates/orbivisor-api/src/vms.rs::deleting_volumes` | `crates/orbivisor-api/tests/vms.rs::disks_must_exist_and_belong_to_one_vm` `crates/orbivisor-api/tests/vms.rs::create_assigns_mac_and_validates_spec` | 시험 |
+| 디스크와 네트워크는 있는 것만 붙인다 | `crates/orbivisor-api/src/vms.rs::prepare_with` `crates/orbivisor-api/src/vms.rs::deleting_volumes` `crates/orbivisor-api/src/volumes.rs::check_not_injecting` | `crates/orbivisor-api/tests/vms.rs::disks_must_exist_and_belong_to_one_vm` `crates/orbivisor-api/tests/vms.rs::create_assigns_mac_and_validates_spec` `crates/orbivisor-api/tests/template_tools.rs::a_downloaded_volume_is_not_attached_while_the_agent_is_added` | 시험 |
 | 지정한 노드는 VM을 둘 수 있어야 한다 | `crates/orbivisor-api/src/vms.rs::prepare_with` | `crates/orbivisor-api/tests/vms.rs::a_witness_cannot_hold_vms` `crates/orbivisor-api/tests/vms.rs::a_maintenance_node_cannot_be_chosen` | 시험 |
 | 켜진 채 만들면 노드를 고른다 | `crates/orbivisor-api/src/vms.rs::prepare_with` `crates/orbivisor-api/src/scheduler.rs::schedule_with` `crates/orbivisor-api/src/vms.rs::hide_node_reasons` | `crates/orbivisor-api/tests/vms.rs::running_creation_follows_placement_rules` `crates/orbivisor-api/tests/permissions.rs::objects_out_of_view_are_404_and_missing_privileges_are_403` | 시험 |
 | guest_os는 Arm용 Windows의 장치를 정한다 | `crates/orbivisor-qemu/src/cmdline.rs::build_cmdline` `crates/orbivisor-types/src/node.rs::GUEST_OS` `crates/orbivisor-api/src/vms.rs::write_spec` | `crates/orbivisor-qemu/src/cmdline.rs::windows_on_arm_uses_ramfb_and_usb_cdroms` `crates/orbivisor-api/tests/vtpm_api.rs::windows_on_arm_spec_is_accepted` | 시험 |

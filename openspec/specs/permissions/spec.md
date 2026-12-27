@@ -477,6 +477,11 @@ CLI는 `grant add`와 `grant list`에서 사용자·그룹·역할의 이름과 
 - **THEN** `cannot look up user <이름>; give the user id`로 시작하는 문구로 실패하고, 사용자 id를 주면 된다
 - **AND** `--group`에 이름을 주어도 `GET /groups/{key}`가 403이라 실패하고, 그룹 id를 주면 된다
 
+#### Scenario: 내장 역할과 같은 이름을 이전 판에서 사용했다
+
+- **WHEN** CLI에서 `auditor`를 이름으로 지정한다
+- **THEN** 목록의 `builtin`이 참이면 내장 역할 이름을, 거짓이면 사용자 정의 역할 id를 쓴다
+
 ### Requirement: 선언형 문서와 Terraform의 grant는 내용 전체가 열쇠다
 
 API는 선언형 `Grant` 문서를 `user`나 `group`, `role`, `target`, `propagate`의 이름으로 받아 그 내용 전체로 같은 grant인지 가리고, 내용이 바뀐 문서는 다른 grant로 보아 새로 주어야 한다(SHALL).
@@ -505,6 +510,11 @@ API는 선언형 `Grant` 문서를 `user`나 `group`, `role`, `target`, `propaga
 - **THEN** 자원을 새로 만들어 바꾼다
 - **AND** `terraform import`의 id는 `group:web-team operator vm:/prod/web`처럼 grant의 열쇠다
 
+#### Scenario: 선언형 grant에서 기존 감사자 이름을 참조한다
+
+- **WHEN** 이전 판에서 만든 사용자 정의 `auditor` 역할이 있는데 선언형 문서가 그 이름을 참조한다
+- **THEN** 기존 역할의 id를 쓴다. 이 이름으로 만든 역할이 없을 때만 내장 감사자를 가리킨다
+
 ### Requirement: 선언형 계획은 줄 수 없는 grant를 막는다
 
 API는 `POST /apply`의 계획에서 `Grant` 문서를 주기와 같은 위임 규칙으로 보고, 요청한 사람이 줄 수 없으면 그 단계를 `forbidden`으로 막아야 한다(SHALL).
@@ -529,7 +539,7 @@ API는 `POST /apply`의 계획에서 `Grant` 문서를 주기와 같은 위임 �
 
 ### Requirement: 선언형 문서와 Terraform의 역할은 제자리에서 고친다
 
-API는 이미 있는 사용자 정의 역할의 `AccessRole` 문서가 바뀌면 같은 역할을 제자리에서 고치고, 내장 역할의 이름이나 모르는 권한이 든 문서는 계획에서 막아야 한다(SHALL).
+API는 이미 있는 사용자 정의 역할의 `AccessRole` 문서가 바뀌면 같은 역할을 제자리에서 고치고, 새 역할에 내장 역할 이름을 쓰거나 알 수 없는 권한을 지정하면 계획에서 막아야 한다(SHALL).
 
 #### Scenario: 권한을 하나 더한다
 
@@ -547,6 +557,11 @@ API는 이미 있는 사용자 정의 역할의 `AccessRole` 문서가 바뀌면
 
 - **WHEN** `orbivisor_access_role`의 `privileges`를 바꾼다
 - **THEN** 자원을 새로 만들지 않고 제자리에서 고친다
+
+#### Scenario: 이전 판에서 만든 사용자 정의 감사자 역할을 고친다
+
+- **WHEN** 기존 사용자 정의 `auditor`를 같은 이름으로 두고 유효한 권한을 수정한다
+- **THEN** 신규 역할에 적용하는 예약 이름 검사를 생략하고 권한은 검사한다
 
 ### Requirement: 내장 감사자 부여에는 기능과 역할 이름을 확인한다
 
@@ -616,6 +631,7 @@ API는 기존 사용자 정의 `auditor`가 있으면 목록과 이름 조회에
 
 ## 확인 메모
 
+- 기존 사용자 정의 `auditor`를 가리키는 CLI와 선언형 문서의 분기는 코드로 확인했다.
 - **계보**:
   - 계획 151이 내장 감사자와 `audit.read`, 이전 사용자 정의 역할과의 이름 충돌 처리를 더했다. 계획 175는 `vm.container`를 더했다.
   - 설계 `docs/superpowers/specs/2026-11-18-folders-permissions-quotas-2fa-design.md`와 계획 62가 역할·grant·위임을 만들었다. 닿는 모든 곳의 확인(`everywhere inside`)은 계획 62의 첫 보안 검토, 고아

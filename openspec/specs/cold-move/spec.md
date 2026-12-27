@@ -77,7 +77,7 @@ API는 기능 `gpu`를 알리지 않은 노드가 하나라도 있으면 GPU를 
 ### Requirement: 자리 잡은 VM만 받는다
 
 API는 VM이 템플릿이거나, 켜지는·꺼지는·옮기는 중이거나, 전원·라이브 마이그레이션·스냅샷 만들기·스냅샷 되돌리기·복제본 VM 만들기(`vm-clone`)·백업·
-내보내기·핫플러그·꺼서 옮기기 Task가 끝나지 않았거나, 라이브 복원 중이거나, 다른 클러스터와 주고받는 중이면 꺼서 옮기기를 409로 거절해야 한다(SHALL).
+내보내기·핫플러그·템플릿용 에이전트 설치·꺼서 옮기기 Task가 끝나지 않았거나, 라이브 복원 중이거나, 다른 클러스터와 주고받는 중이면 꺼서 옮기기를 409로 거절해야 한다(SHALL).
 
 #### Scenario: 템플릿
 
@@ -100,6 +100,11 @@ API는 VM이 템플릿이거나, 켜지는·꺼지는·옮기는 중이거나, �
 
 - **WHEN** 라이브 복원 중인 VM과, `vm-export` Task가 끝나지 않은 VM을 각각 꺼서 옮긴다
 - **THEN** 차례로 409 `vm_restoring`, 409 `vm_exporting`이다
+
+#### Scenario: 템플릿용 에이전트 설치 중
+
+- **WHEN** 같은 VM의 `vm-template-tools` 작업이 끝나기 전에 VM을 꺼서 옮긴다
+- **THEN** 409 `vm_busy`로 거절한다
 
 ### Requirement: 디스크가 모두 공유 풀에 있는 VM만 꺼서 옮긴다
 
@@ -436,7 +441,7 @@ CLI `orbivisorctl gpu policy`는 값이 없으면 지금 설정(칸이 없으면
 | 대상은 지금과 다른, 있는 노드다 | `crates/orbivisor-api/src/vms.rs::move_vm` `crates/orbivisor-api/src/vms.rs::start_cold_move` `crates/orbivisor-api/src/resources.rs::lookup` | `crates/orbivisor-api/tests/gpu_moves.rs::a_cold_move_restarts_the_vm_on_the_target_or_back_on_its_node` | 시험 |
 | 옮기는 권한은 VM의 `vm.migrate` 하나다 | `crates/orbivisor-api/src/authz_routes.rs::ROUTES` `crates/orbivisor-api/src/vms.rs::move_vm` | — | 코드 |
 | 모든 노드가 `gpu` 기능을 알릴 때만 꺼서 옮긴다 | `crates/orbivisor-api/src/vms.rs::start_cold_move` `crates/orbivisor-api/src/tasks.rs::create_task_with_id` `crates/orbivisor-types/src/task.rs::needs_gpu` `crates/orbivisor-types/src/node.rs::GPU` | — | 코드 |
-| 자리 잡은 VM만 받는다 | `crates/orbivisor-api/src/vms.rs::start_cold_move` `crates/orbivisor-api/src/snapshots.rs::check_not_busy` `crates/orbivisor-api/src/snapshots.rs::check_settled` `crates/orbivisor-api/src/snapshots.rs::check_no_snapshot_task` `crates/orbivisor-api/src/snapshots.rs::check_no_export_task` | — | 코드 |
+| 자리 잡은 VM만 받는다 | `crates/orbivisor-api/src/vms.rs::start_cold_move` `crates/orbivisor-api/src/snapshots.rs::check_not_busy` `crates/orbivisor-api/src/snapshots.rs::check_settled` `crates/orbivisor-api/src/snapshots.rs::check_no_snapshot_task` `crates/orbivisor-api/src/snapshots.rs::check_no_export_task` `crates/orbivisor-api/src/snapshots.rs::check_no_inject_task` | — | 코드 |
 | 디스크가 모두 공유 풀에 있는 VM만 꺼서 옮긴다 | `crates/orbivisor-api/src/vms.rs::start_cold_move` `crates/orbivisor-api/src/scheduler.rs::disk_moves` | — | 코드 |
 | 대상은 그 VM을 새로 켤 수 있는 노드여야 한다 | `crates/orbivisor-api/src/vms.rs::cold_move_fits` `crates/orbivisor-api/src/scheduler.rs::vm_fits_why` `crates/orbivisor-api/src/scheduler.rs::base_fits` `crates/orbivisor-api/src/scheduler.rs::FitError` | `crates/orbivisor-api/tests/gpu_moves.rs::a_cold_move_restarts_the_vm_on_the_target_or_back_on_its_node` `crates/orbivisor-api/tests/confidential.rs::confidential_vm_is_never_migrated_live` | 시험 (실기 미확인) |
 | 꺼서 옮기기는 hard 배치 규칙을 넘지 못한다 | `crates/orbivisor-api/src/vms.rs::cold_move_fits` `crates/orbivisor-api/src/vms.rs::VmMoveRequest` `crates/orbivisor-api/src/placement.rs::hard_violations` | — | 코드 |
@@ -458,6 +463,7 @@ CLI `orbivisorctl gpu policy`는 값이 없으면 지금 설정(칸이 없으면
 
 ## 확인 메모
 
+- 템플릿용 에이전트 설치와 겹치는 경우의 `vm_busy`는 공통 검사 코드로 확인했다.
 - **계보**:
   - 설계 `docs/superpowers/specs/2026-12-08-gpu-design.md` §9와 계획 94(94-5)가 `POST /vms/{key}/move`, Task `vm-move-cold`, VM의 `gpu_policy`를 만들었다.
     클러스터 기본 정책(설정 `gpu_policy`, 기능 `gpu-default-policy`, `gpu policy`, 웹 GPU 화면의 칸)은 계획 94의 남은 것으로 뒤에 더해졌다.

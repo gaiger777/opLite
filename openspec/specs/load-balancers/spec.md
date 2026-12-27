@@ -360,6 +360,12 @@ API는 `GET /load-balancers`에서 부른 사용자가 `system.read`를 가진 �
 - **WHEN** UUID 꼴이거나 이름 규칙에 맞지 않는 `name`으로 만든다
 - **THEN** 400 `invalid_request`다(키 하나로 id와 이름을 모두 찾는다)
 
+#### Scenario: 서비스 중인 자동 확장 복제가 있다
+
+- **WHEN** 원본이 속한 리스너에 `in-service`인 복제가 추가된다
+- **THEN** 저장된 리스너를 바꾸지 않고 실제 표시용 설정에 해당 복제를 원본과 같은 포트로 합친다
+- **AND** 조회에 적용하는 멤버 구성은 OVN 설정 계산과 `lb_member_down` 평가에도 쓰인다
+
 ### Requirement: 보기는 VIP마다 닿는지와 까닭을 알린다
 
 API는 `GET /load-balancers`와 `GET /load-balancers/{key}`에서 VIP의 `vip_state`와, 바깥 VIP가 있으면 `external_state`를 `ready`나 까닭(`reason`)이 있는
@@ -553,6 +559,11 @@ API는 부하 분산기의 만들기·바꾸기·지우기마다 이름과 바�
 - **WHEN** VIP가 `10.10.0.50`인 `web`을 지운다
 - **THEN** 설명은 `lb delete web (10.10.0.50)`이다
 
+#### Scenario: 자동 확장 설정을 바꾼다
+
+- **WHEN** 기존 설정을 일시정지하거나 없앤다
+- **THEN** 감사 설명에 일시정지 시 `lb autoscale`과 이름·`paused`·원본·상한·문턱·기간을 더하고 해제 시 `lb autoscale clear`와 이름을 더한다
+
 ### Requirement: orbivisorctl lb는 읽은 부하 분산기에서 준 항목만 고쳐 쓴다
 
 `orbivisorctl`의 `lb member add`·`lb member remove`·`lb health set`·`lb external set`·`lb external clear`는 부하 분산기를 읽어 준 항목만 고치고, 읽은 리비전을
@@ -627,6 +638,17 @@ API는 부하 분산기의 만들기·바꾸기·지우기마다 이름과 바�
 - **WHEN** `tcp/80`이 있는데 둘째 리스너도 `tcp/80`으로 두고 만든다
 - **THEN** 요청을 보내지 않고 둘째 리스너에 오류를 보인다
 
+#### Scenario: 새 부하 분산기의 자동 확장 원본을 제외했다
+
+- **WHEN** VIP 네트워크를 고르고 리스너 대상 VM 중 하나를 원본으로 선택한 뒤 모든 리스너에서 해당 VM을 뺀다
+- **THEN** 원본 후보에는 현재 선택한 대상 VM만 남고, 제거한 VM은 원본을 고르지 않은 것으로 처리해 만들기를 막는다
+- **AND** VIP 네트워크를 고르기 전에는 네트워크 선택을 먼저 안내한다
+
+#### Scenario: 자동 확장 설정이 있는 항목으로 비슷하게 만들기
+
+- **WHEN** 기존 부하 분산기를 바탕으로 새 항목을 만든다
+- **THEN** 중복되지 않는 이름을 고르고 VIP와 외부 주소를 비운다. 자동 확장 설정도 복사하지 않는다
+
 ### Requirement: 웹의 고치기는 바깥 VIP를 바꿨을 때만 보낸다
 
 웹은 부하 분산기를 고치거나 지울 때 읽은 리비전을 `If-Match`로 보내고, 고칠 때 `external`은 사용자가 바깥 VIP를 바꿨을 때만 보내야 한다(SHALL).
@@ -698,7 +720,7 @@ API는 종류 `LoadBalancer`의 문서에서 멤버의 `vm`을 VM 이름으로 �
 | VM을 고쳐 멤버 NIC의 네트워크가 바뀌면 출발 주소를 다시 고른다 | `crates/orbivisor-api/src/load_balancers.rs::refresh_monitors` `crates/orbivisor-api/src/vms.rs::update_vm` | `crates/orbivisor-api/tests/sdn_services.rs::load_balancers` | 시험 |
 | 바꾸기는 준 칸만 바꾸고 다른 쓰기를 덮지 않는다 | `crates/orbivisor-api/src/load_balancers.rs::LoadBalancerPatch` `crates/orbivisor-api/src/load_balancers.rs::patch_load_balancer` `crates/orbivisor-api/src/error.rs::ApiError` | — | 코드 |
 | 트래픽이 막힐 설정은 받고 경고한다 | `crates/orbivisor-api/src/load_balancers.rs::write_warnings` `crates/orbivisor-api/src/load_balancers.rs::member_warnings` `crates/orbivisor-api/src/load_balancers.rs::external_unrouted` `crates/orbivisor-api/src/load_balancers.rs::lb_view` | `crates/orbivisor-api/tests/sdn_services.rs::lb_warnings_count_remote_group_members` | 시험 |
-| 목록과 조회는 볼 수 있는 부하 분산기만 준다 | `crates/orbivisor-api/src/load_balancers.rs::list_load_balancers` `crates/orbivisor-api/src/load_balancers.rs::get_load_balancer` `crates/orbivisor-api/src/authz_routes.rs::ROUTES` `crates/orbivisor-api/src/resources.rs::LabelFilter` `crates/orbivisor-api/src/resources.rs::check_name` | — | 코드 |
+| 목록과 조회는 볼 수 있는 부하 분산기만 준다 | `crates/orbivisor-api/src/load_balancers.rs::list_load_balancers` `crates/orbivisor-api/src/load_balancers.rs::get_load_balancer` `crates/orbivisor-api/src/authz_routes.rs::ROUTES` `crates/orbivisor-api/src/resources.rs::LabelFilter` `crates/orbivisor-api/src/resources.rs::check_name` `crates/orbivisor-types/src/lb_autoscale.rs::effective_spec` `crates/orbivisor-api/src/load_balancers.rs::lb_view` `crates/orbivisor-api/src/ovn_sync/lb.rs::desired_rows` `crates/orbivisor-types/src/alert/sdn.rs::lb_member_down` | `crates/orbivisor-types/src/lb_autoscale.rs::effective_spec_adds_clone_members_for_each_source_listener` | 시험 |
 | 보기는 VIP마다 닿는지와 까닭을 알린다 | `crates/orbivisor-api/src/load_balancers.rs::lb_view` `crates/orbivisor-api/src/load_balancers.rs::external_unrouted` | `crates/orbivisor-api/tests/sdn_services.rs::load_balancers` | 시험 |
 | 보기는 멤버의 건강을 OVN에서 읽는다 | `crates/orbivisor-api/src/load_balancers.rs::lb_view` `crates/orbivisor-api/src/load_balancers.rs::live_monitors` `crates/orbivisor-api/src/ovn_sync/mod.rs::read_monitors` | `crates/orbivisord/tests/sdn.rs::orbivisord_sets_up_ovn` `crates/orbivisor-api/tests/sdn_services.rs::load_balancers` `crates/orbivisord/tests/sdn_multinode.rs::three_container_nodes_run_ovn` | 시험 |
 | 닿지 않게 된 멤버는 스펙에 두고 트래픽에서만 뺀다 | `crates/orbivisor-api/src/ovn_sync/lb.rs::desired_rows` `crates/orbivisor-types/src/load_balancer.rs::vips` `crates/orbivisor-api/src/load_balancers.rs::lb_view` `crates/orbivisor-api/src/routing.rs::check_lost_lbs` | `crates/orbivisor-api/src/ovn_sync/services_tests.rs::load_balancers_reach_the_nb_attach_and_go` `crates/orbivisor-types/src/load_balancer.rs::vips_cover_both_vips_per_protocol` | 시험 |
@@ -707,9 +729,9 @@ API는 종류 `LoadBalancer`의 문서에서 멤버의 `vm`을 VM 이름으로 �
 | 건강 검사는 NIC 멤버만 하고 죽은 멤버를 뺀다 | `crates/orbivisor-types/src/load_balancer.rs::health_rows` `crates/orbivisor-types/src/load_balancer.rs::ip_port_mappings` | `crates/orbivisor-types/src/load_balancer.rs::health_rows_and_mappings` `crates/orbivisor-api/src/ovn_sync/services_tests.rs::a_load_balancer_becomes_a_row_per_protocol_attached_to_the_router_and_its_switches` `crates/orbivisord/tests/sdn.rs::orbivisord_sets_up_ovn` `crates/orbivisord/tests/sdn_multinode.rs::three_container_nodes_run_ovn` | 시험 |
 | 자동 확장 복제가 남지 않았을 때 지우고 주소를 푼다 | `crates/orbivisor-api/src/load_balancers.rs::delete_load_balancer` | `crates/orbivisor-api/tests/sdn_services.rs::load_balancers` `crates/orbivisor-api/tests/lb_autoscale.rs::turning_it_off_keeps_the_clones_as_members` | 시험 |
 | 건강 검사에서 멤버가 죽으면 부하 분산기마다 경보 하나가 된다 | `crates/orbivisor-types/src/alert/sdn.rs::lb_member_down` `crates/orbivisor-types/src/alert/sdn.rs::evaluate` | `crates/orbivisor-types/src/alert/sdn/tests.rs::lb_member_down_per_load_balancer` `crates/orbivisord/tests/sdn_multinode.rs::three_container_nodes_run_ovn` | 시험 |
-| 쓰기는 바뀐 것을 감사 설명에 남긴다 | `crates/orbivisor-api/src/load_balancers.rs::listener_note` `crates/orbivisor-api/src/load_balancers.rs::lb_change` `crates/orbivisor-api/src/load_balancers.rs::delete_load_balancer` | — | 코드 |
+| 쓰기는 바뀐 것을 감사 설명에 남긴다 | `crates/orbivisor-api/src/load_balancers.rs::listener_note` `crates/orbivisor-api/src/load_balancers.rs::lb_change` `crates/orbivisor-api/src/load_balancers.rs::delete_load_balancer` `crates/orbivisor-api/src/load_balancers.rs::autoscale_note` | — | 코드 |
 | orbivisorctl lb는 읽은 부하 분산기에서 준 항목만 고쳐 쓴다 | `crates/orbivisorctl/src/lb.rs::patch_lb` `crates/orbivisorctl/src/lb.rs::member_value` `crates/orbivisorctl/src/lb.rs::lb` `crates/orbivisorctl/src/lb.rs::print_lb` | `crates/orbivisorctl/src/lb.rs::create_and_member_add_send_the_spec` `crates/orbivisorctl/src/lb.rs::listeners_and_externals_parse` `crates/orbivisorctl/src/lb.rs::rows_show_health_and_reasons` | 시험 |
-| 웹은 서버가 거절할 입력을 보내기 전에 거른다 | `web/src/lb/lb.ts::checkListeners` `web/src/lb/lb.ts::memberChoices` `web/src/lb/LoadBalancersPage.tsx::LoadBalancersPage` `web/src/lb/lb.ts::memberNetworks` `web/src/lb/create/LbCreate.tsx::fromLb` | `web/src/lb/LoadBalancersPage.test.tsx` | 시험 |
+| 웹은 서버가 거절할 입력을 보내기 전에 거른다 | `web/src/lb/lb.ts::checkListeners` `web/src/lb/lb.ts::memberChoices` `web/src/lb/LoadBalancersPage.tsx::LoadBalancersPage` `web/src/lb/lb.ts::memberNetworks` `web/src/lb/create/LbCreate.tsx::fromLb` `web/src/lb/create/LbCreate.tsx::autoscaleSources` `web/src/lb/create/LbCreate.tsx::checkedAutoscale` | `web/src/lb/LoadBalancersPage.test.tsx` | 시험 |
 | 웹의 고치기는 바깥 VIP를 바꿨을 때만 보낸다 | `web/src/lb/create/LbCreate.tsx::externalChanged` `web/src/lb/create/LbCreate.tsx::lbRequest` `web/src/lb/LoadBalancersPage.tsx::LoadBalancersPage` | `web/src/lb/LoadBalancersPage.test.tsx` | 시험 |
 | 웹 목록은 멤버의 건강을 30초마다 따로 읽는다 | `web/src/lb/lb.ts::useLoadBalancers` `web/src/lb/lb.ts::withHealth` | `web/src/lb/LoadBalancersPage.test.tsx` | 시험 |
 | 선언형 문서와 Terraform은 멤버 VM을 이름으로 적고 서버가 고른 주소를 지킨다 | `crates/orbivisor-api/src/declarative/kinds/load_balancer.rs::LbAdapter` `terraform/internal/resources/kinds.go` `crates/orbivisor-api/src/declarative/plan.rs::plan_doc` | `crates/orbivisor-api/tests/declarative_kinds_b.rs::load_balancers_name_their_member_vms_and_keep_server_addresses` | 시험 |
@@ -732,7 +754,7 @@ API는 종류 `LoadBalancer`의 문서에서 멤버의 `vm`을 VM 이름으로 �
   - `docs/guide/web-ui.md`의 부하 분산 줄 — 만들기·고치기가 대화상자이고 멤버 후보는 읽을 수 있는 같은 라우터의 NIC만이다 — 옆 서랍의 작성기이고, 라우터를 읽을 수 없으면 라우터에 이어진 오버레이
     네트워크 모두의 NIC를 내놓는다. `web/src/lb/lb.ts::memberNetworks`
   - `lb member`의 도움말 — VM NIC 멤버의 포트도 뒤에 `:PORT`로 적는다 — VM 멤버는 `@PORT`이고 `:` 뒤는 NIC 순번이나 MAC으로 읽는다(`lb member add`의 도움말은 맞게 적는다). `crates/orbivisorctl/src/lb.rs::member_value`
-- **시험이 없는 시나리오**: 근거가 `시험`인 요구사항 안에서 코드로만 확인한 것이다. 시나리오 전체를 단언하는 시험이 없는 것은 23개다.
+- **시험이 없는 시나리오**: 근거가 `시험`인 요구사항 안에서 코드로만 확인한 것이다. 자동 확장 변경 감사와 비슷하게 만들기의 설정 초기화도 코드로 확인했다.
   - 기능: "읽기와 지우기". 새 멤버: "이미 있던 멤버". VIP 네트워크: "공급자 네트워크나 브리지 네트워크", "없는 네트워크". 멤버가 닿는지: "쓸 수 없는 VM이나 NIC".
   - VIP: "범위 밖의 주소를 준다", "예약 주소를 준다", "쓰는 주소이거나 남은 주소가 없다"(시험은 VM이 VIP를 달라는 쪽만 본다). 바깥 VIP: "범위 밖의 주소를 준다", "관리자도 줄 수 없는 주소",
     "외부 네트워크에 IPv4 서브넷이 없다". 출발 주소 다시 고르기: "고를 주소가 없다".

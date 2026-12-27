@@ -259,18 +259,24 @@ API는 차단 중 관리자의 `PATCH /settings` 본문이 1024바이트 이내�
 
 ### Requirement: 기간 보존 중 노드마다 남은 공간을 추산한다
 
-노드는 기간 보존 중 1시간마다 보관량과 남은 일수를 추산하고 목표 기간을 채우지 못할 전망이거나 공간 부족으로 파일을 일찍 지운 지 7일이 지나지 않았으면 `short`를 참으로 두어야 한다(SHALL).
+노드는 기간 보존 중 1시간마다 보관량과 남은 일수를 추산하고 목표 기간을 채우지 못할 전망이거나 현재 기록기가 공간 부족으로 파일을 일찍 지운 지 7일이 지나지 않았으면 `short`를 참으로 두어야 한다(SHALL).
 
 #### Scenario: 목표에 필요한 일수보다 부족함
 
 - **WHEN** 365일 중 100일을 보관했고 디스크 기준을 뺀 여유가 최근 속도로 200일분이다
 - **THEN** `retention.days_left=200`이고 265일보다 작으므로 `short=true`다
-- **AND** `bytes`는 전체 파일 크기이고 속도는 7일 안에 수정한 파일 크기의 합을 보관 일수를 1~7일로 제한한 값로 나눈 값이다
+- **AND** `bytes`는 전체 파일 크기이고 속도는 7일 안에 수정한 파일 크기의 합을 보관 일수를 1~7일로 제한한 값으로 나눈 값이다
 
 #### Scenario: 남은 일수를 계산할 수 없음
 
 - **WHEN** 하루당 크기가 0이거나 계산한 일수가 3650보다 크다
 - **THEN** `days_left` 값이 없으며 추산만으로 `short`가 되지 않는다
+
+#### Scenario: 조기 삭제 후 기록기 재시작
+
+- **WHEN** 조기 삭제한 지 7일 안에 기록기를 다시 열고 보관량을 추산한다
+- **THEN** 기존 조기 삭제 시각은 복원되지 않는다
+- **AND** 새 추산으로 목표 기간을 채울 수 있다면 이전 삭제만으로는 `short`가 되지 않는다
 
 ### Requirement: 쓰기 실패와 보존 부족을 노드별로 따로 경보한다
 
@@ -346,7 +352,7 @@ CLI는 `settings set`에서 주어진 감사 설정을 `audit` 아래에 넣고 
 | 시계가 하루 넘게 뛰면 사흘간 삭제를 유예한다 | `crates/orbivisor-api/src/audit.rs::check_clock` `crates/orbivisor-api/src/audit.rs::note_clock` `crates/orbivisor-api/src/audit.rs::older_than` `crates/orbivisor-api/src/audit.rs::open` | `crates/orbivisor-api/src/audit.rs::a_clock_jump_holds_expiry` `crates/orbivisor-api/src/audit.rs::a_clock_jump_while_stopped_holds_expiry` `crates/orbivisor-api/src/audit.rs::a_hold_from_the_future_is_shortened_and_early_jumps_are_noted` | 시험 |
 | 계속 모드는 공간이 부족할 때 90일을 넘긴 파일부터 줄인다 | `crates/orbivisor-api/src/audit.rs::floor` `crates/orbivisor-api/src/audit.rs::check_disk` `crates/orbivisor-api/src/audit.rs::stop_below` | `crates/orbivisor-api/src/audit.rs::nothing_under_90_days_goes_even_below_the_floor` `crates/orbivisor-api/src/audit.rs::continue_stops_writing_at_512_mib_and_block_fails_at_the_floor` | 시험 |
 | 차단 모드는 공간 부족으로 일찍 지우지 않는다 | `crates/orbivisor-api/src/audit.rs::check_disk` `crates/orbivisor-api/src/audit.rs::floor` `crates/orbivisor-api/src/audit.rs::recover` | `crates/orbivisor-api/src/audit.rs::continue_stops_writing_at_512_mib_and_block_fails_at_the_floor` | 시험 |
-| 기간 보존 중 노드마다 남은 공간을 추산한다 | `crates/orbivisor-api/src/audit.rs::count` | — | 코드 |
+| 기간 보존 중 노드마다 남은 공간을 추산한다 | `crates/orbivisor-api/src/audit.rs::count` `crates/orbivisor-api/src/audit.rs::open` `crates/orbivisor-api/src/audit.rs::check_disk` | — | 코드 |
 | 쓰기 실패와 보존 부족을 노드별로 따로 경보한다 | `crates/orbivisor-api/src/alerts/engine.rs::audit_write_findings` `crates/orbivisor-api/src/alerts/engine.rs::audit_retention_findings` `crates/orbivisor-types/src/alert.rs::default_safety_rules` `crates/orbivisor-api/src/audit_anchor.rs::sync` | — | 코드 |
 | 새 감사 경보 조건도 기능을 확인한다 | `crates/orbivisor-api/src/alerts/mod.rs::check_rule` `crates/orbivisor-api/src/alerts/engine.rs::install_defaults` `crates/orbivisor-types/src/alert.rs::is_audit_hardening` | — | 코드 |
 | CLI는 지정한 감사 설정만 보낸다 | `crates/orbivisorctl/src/cli.rs::settings_set_body` | `crates/orbivisorctl/src/cli.rs::settings_set_two_factor_policy` | 시험 |

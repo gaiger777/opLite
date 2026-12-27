@@ -116,6 +116,11 @@ API는 도는 VM의 `guest_agent`를 켜거나 꺼서 에이전트 채널이 도
 - **WHEN** 게스트 정보를 읽는다
 - **THEN** `state`는 `no_agent`다
 
+#### Scenario: 앱 건강 검사와 수집 주기가 겹친다
+
+- **WHEN** 앱 감시 호출이 끝나기 전에 게스트 정보와 GPU 수집 시점이 된다
+- **THEN** 두 수집을 모두 뒤로 미뤄 건강 검사와 겹치지 않게 한다
+
 ### Requirement: 꺼지거나 떠난 VM의 정보는 지운다
 
 노드는 VM의 QEMU가 끝나거나, 새 QEMU로 바뀌거나, VM이 노드를 떠나거나, 채널이 없어지면 모아 둔 게스트 정보를 지워야 한다(SHALL).
@@ -398,8 +403,8 @@ HA 게스트 감시에 한 번이라도 답했으면 ACPI 대신 에이전트에
 - **GIVEN** 스냅샷이 게스트 파일 시스템을 얼리고 있다
 - **WHEN** 다른 호출이 에이전트를 쓰려 한다
 - **THEN** 정보 수집과 비밀번호 바꾸기는 2초까지 기다리고, 그래도 얼리는 중이면 `the guest agent is busy freezing or thawing file systems`로 끝난다
-- **AND** 에이전트 종료는 2초 뒤 ACPI 종료로 넘어가고, HA 게스트 감시의 ping은 오류가 아니라 답이 없는 것으로 친다
-- **AND** 게스트 파일 일(되돌려 쓰기, NIC 주소 적용, 에이전트 업데이트)은 30초까지 기다린다
+- **AND** 에이전트 종료는 2초 뒤 ACPI 종료로 넘어가고, HA 감시의 ping이 `GuestAgentBusy`를 받으면 미응답 시간을 초기화한다
+- **AND** 게스트 파일 일(되돌려 쓰기, NIC 주소 적용, 에이전트 업데이트)은 160초(얼리기 75초와 녹이기 80초, 여유 5초)까지 기다린다
 
 #### Scenario: 앞 물음의 답이 늦게 온다
 
@@ -432,7 +437,8 @@ HA 게스트 감시에 한 번이라도 답했으면 ACPI 대신 에이전트에
 #### Scenario: 녹이기가 거듭 실패한다
 
 - **WHEN** 에이전트가 녹이기에 답하지 않는다
-- **THEN** 적어도 3번, 15초가 지날 때까지 다시 하고, 그래도 안 되면 `fsfrozen`을 남겨 다음 물음에 넘긴다
+- **THEN** 얼리기 직후에는 적어도 3번, 시작 후 80초가 지날 때까지 다시 하고, 그래도 안 되면 `fsfrozen`을 남겨 다음 물음에 넘긴다
+- **AND** 다음 물음이 남은 표시를 보고 시도할 때는 적어도 3번, 15초가 지날 때까지 다시 한다
 
 ### Requirement: Orbivisor 에이전트는 qemu-ga 규약으로 답하고 포트를 스스로 다시 연다
 
@@ -471,9 +477,15 @@ HA 게스트 감시에 한 번이라도 답했으면 ACPI 대신 에이전트에
 
 #### Scenario: 앱 감시의 호스트 호출
 
-- **WHEN** 노드가 `orbivisor-hello`에서 숫자 `health_secs`를 확인한다
+- **WHEN** 노드가 `orbivisor-hello`에서 부호 없는 64비트 정수인 `health_secs`를 확인한다
 - **THEN** `orbivisor-health`를 최대 35초 기다리고 실패한 검사 이름만 전달한다. 검사 목록이 비면 결과를 모름으로 본다
-- **AND** 전체 시간 한도를 알리지 않는 옛 에이전트에는 건강 검사를 요청하지 않는다
+- **AND** 한도가 없거나 음수·소수이면 `BadReply`로 끝내고 건강 검사를 요청하지 않는다
+
+#### Scenario: 실패한 검사와 해동 훅의 이름 제한
+
+- **WHEN** 앱 검사 결과 또는 `post-thaw` 결과에 `ok=true`가 아닌 항목이 여섯 개 있다
+- **THEN** 해당 결과의 순서대로 앞 다섯 개의 이름만 전달한다
+- **AND** 이름별로 처음 64문자만 쓰며 공백과 그 밖의 표시 가능한 ASCII 범위 밖 문자는 `?`로 바꾼다. 문자열 이름이 없으면 빈 문자열을 쓴다
 
 ### Requirement: Orbivisor 에이전트는 정책 파일이 막은 일을 하지 않는다
 
@@ -514,7 +526,7 @@ HA 게스트 감시에 한 번이라도 답했으면 ACPI 대신 에이전트에
 ### Requirement: Orbivisor 에이전트는 얼리기 앞뒤에 훅을 돌린다
 
 게스트 안의 Orbivisor 에이전트는 파일 시스템을 얼리기 전에 `pre-freeze` 훅을, 녹인 뒤에 `post-thaw` 훅을 이름 순으로 돌리고, `pre-freeze` 훅
-하나라도 실패하거나 60초를 넘기면 얼리지 않아야 한다(SHALL).
+하나라도 실패하거나 훅들이 공유하는 전체 기한(기본 60초)을 넘기면 얼리지 않아야 한다(SHALL).
 
 #### Scenario: 데이터베이스를 멈추는 훅
 
@@ -542,6 +554,12 @@ HA 게스트 감시에 한 번이라도 답했으면 ACPI 대신 에이전트에
 - **GIVEN** `pre-freeze`에 실행 권한이 없는 파일, `.hidden`, `x~`, 실행할 수 있는 `10-good`이 있다
 - **WHEN** 얼리기를 요청한다
 - **THEN** `10-good`만 돌린다(Windows는 실행 권한 대신 `*.ps1`인지를 본다)
+
+#### Scenario: 앞선 훅이 기한을 소진한다
+
+- **WHEN** 앞에서 실행한 훅이 해당 단계의 공통 기한을 소진한다
+- **THEN** `pre-freeze`의 나머지는 실행하지 않고 시간 초과로 남긴다
+- **AND** `post-thaw`는 남은 시간이 5초 미만이면 공통 기한 뒤 15초 한도 안에서 각 훅에 최대 5초를 확보한다. 여유 시간도 없으면 시간 초과로 남긴다
 
 ### Requirement: CLI는 게스트 정보를 줄과 표로 보인다
 
@@ -665,11 +683,11 @@ CLI `vm guest password`는 비밀번호를 터미널에서 두 번 묻거나 표
 | 모든 노드가 기능을 알 때만 쓴다 | `crates/orbivisor-types/src/node.rs::GUEST_AGENT` `crates/orbivisor-api/src/guest.rs::set_guest_password` `crates/orbivisor-api/src/vms.rs` | `crates/orbivisor-api/tests/vtpm_api.rs::old_nodes_refuse_tpm_secure_boot_and_the_guest_agent` | 시험 |
 | 에이전트가 답한 VM은 에이전트로 끈다 | `crates/orbivisor-reconciler/src/worker.rs::stop_mode` `crates/orbivisor-qemu/src/qga.rs::shutdown` | `crates/orbivisor-reconciler/tests/tpm.rs::an_answering_agent_is_polled_and_shuts_the_vm_down` `crates/orbivisor-reconciler/tests/tpm.rs::vms_without_an_answering_agent_shut_down_with_acpi` `crates/orbivisor-qemu/src/qga.rs::shutdown_without_a_reply_counts_as_sent` | 시험 |
 | 에이전트로 끄지 못하면 곧바로 ACPI로 끈다 | `crates/orbivisor-driver/src/qemu.rs::agent_shutdown` | `crates/orbivisor-driver/src/qemu.rs::agent_stop_falls_back_to_acpi` | 시험 |
-| 에이전트와의 말은 VM마다 한 번에 하나다 | `crates/orbivisor-driver/src/qemu.rs::agent_lock` `crates/orbivisor-driver/src/qemu.rs::file_session` `crates/orbivisor-driver/src/qemu.rs::guest_ping` `crates/orbivisor-driver/src/qemu.rs::agent_shutdown` `crates/orbivisor-qemu/src/qga.rs::Session` | `crates/orbivisor-driver/src/qemu.rs::the_agent_lock_covers_only_the_freeze_window` `crates/orbivisor-qemu/src/qga.rs::a_hanging_agent_times_out_and_a_new_session_resyncs` | 시험 |
-| 얼린 채 남은 게스트는 다음에 물을 때 먼저 녹인다 | `crates/orbivisor-driver/src/qemu/agent.rs::thaw_left` `crates/orbivisor-driver/src/qemu/agent.rs::thaw_tries` `crates/orbivisor-driver/src/qemu/agent.rs::Freezer` | `crates/orbivisor-driver/src/qemu.rs::file_systems_left_frozen_are_thawed_by_the_next_poll` `crates/orbivisor-driver/src/qemu.rs::reattaching_thaws_file_systems_left_frozen` `crates/orbivisor-driver/src/qemu.rs::an_abandoned_freeze_keeps_the_agent_lock_until_thawed` | 시험 |
-| Orbivisor 에이전트는 qemu-ga 규약으로 답하고 포트를 스스로 다시 연다 | `crates/orbivisor-agent/src/main.rs::run` `crates/orbivisor-agent/src/main.rs::open_port` `crates/orbivisor-agent/src/proto.rs::LineReader` `crates/orbivisor-agent/src/agent.rs::FROZEN_ALLOWED` `crates/orbivisor-agent/src/agent.rs::health` `crates/orbivisor-qemu/src/qga.rs::health` `crates/orbivisor-driver/src/qemu.rs::guest_health` | `crates/orbivisor-agent/tests/qga_compat.rs::guest_info_is_filled` `crates/orbivisor-agent/src/agent.rs::sync_ping_and_unknown_commands` `crates/orbivisor-agent/src/proto.rs::an_overlong_line_is_dropped_once_and_the_next_line_works` `crates/orbivisor-agent/src/agent.rs::a_frozen_agent_refuses_file_commands` `crates/orbivisor-agent/tests/qga_compat.rs::orbivisor_hello_metrics_and_health` `crates/orbivisor-agent/src/agent.rs::health_checks_share_one_deadline` `crates/orbivisor-driver/src/qemu.rs::guest_health_names_only_the_failed_checks` | 시험 |
+| 에이전트와의 말은 VM마다 한 번에 하나다 | `crates/orbivisor-driver/src/qemu.rs::agent_lock` `crates/orbivisor-driver/src/qemu.rs::file_session` `crates/orbivisor-driver/src/qemu.rs::guest_ping` `crates/orbivisor-driver/src/qemu.rs::agent_shutdown` `crates/orbivisor-qemu/src/qga.rs::Session` `crates/orbivisor-driver/src/qemu.rs::GUEST_FILE_LOCK_WAIT` `crates/orbivisor-reconciler/src/worker.rs::guest_hung` | `crates/orbivisor-driver/src/qemu.rs::the_agent_lock_covers_only_the_freeze_window` `crates/orbivisor-qemu/src/qga.rs::a_hanging_agent_times_out_and_a_new_session_resyncs` `crates/orbivisor-reconciler/tests/ha.rs::a_guest_busy_freezing_is_not_hung` | 시험 |
+| 얼린 채 남은 게스트는 다음에 물을 때 먼저 녹인다 | `crates/orbivisor-driver/src/qemu/agent.rs::thaw_left` `crates/orbivisor-driver/src/qemu/agent.rs::thaw_tries` `crates/orbivisor-driver/src/qemu/agent.rs::Freezer` `crates/orbivisor-driver/src/qemu/agent.rs::THAW_WINDOW` `crates/orbivisor-driver/src/qemu/agent.rs::THAW_LEFT_WINDOW` | `crates/orbivisor-driver/src/qemu.rs::file_systems_left_frozen_are_thawed_by_the_next_poll` `crates/orbivisor-driver/src/qemu.rs::reattaching_thaws_file_systems_left_frozen` `crates/orbivisor-driver/src/qemu.rs::an_abandoned_freeze_keeps_the_agent_lock_until_thawed` | 시험 |
+| Orbivisor 에이전트는 qemu-ga 규약으로 답하고 포트를 스스로 다시 연다 | `crates/orbivisor-agent/src/main.rs::run` `crates/orbivisor-agent/src/main.rs::open_port` `crates/orbivisor-agent/src/proto.rs::LineReader` `crates/orbivisor-agent/src/agent.rs::FROZEN_ALLOWED` `crates/orbivisor-agent/src/agent.rs::health` `crates/orbivisor-qemu/src/qga.rs::health` `crates/orbivisor-driver/src/qemu.rs::guest_health` `crates/orbivisor-qemu/src/qga.rs::failed_names` | `crates/orbivisor-agent/tests/qga_compat.rs::guest_info_is_filled` `crates/orbivisor-agent/src/agent.rs::sync_ping_and_unknown_commands` `crates/orbivisor-agent/src/proto.rs::an_overlong_line_is_dropped_once_and_the_next_line_works` `crates/orbivisor-agent/src/agent.rs::a_frozen_agent_refuses_file_commands` `crates/orbivisor-agent/tests/qga_compat.rs::orbivisor_hello_metrics_and_health` `crates/orbivisor-agent/src/agent.rs::health_checks_share_one_deadline` `crates/orbivisor-driver/src/qemu.rs::guest_health_names_only_the_failed_checks` | 시험 |
 | Orbivisor 에이전트는 정책 파일이 막은 일을 하지 않는다 | `crates/orbivisor-agent/src/policy.rs::denies` `crates/orbivisor-agent/src/policy.rs::allows_file` `crates/orbivisor-agent/src/policy.rs::ALWAYS_ALLOWED` `crates/orbivisor-agent/src/agent.rs::COMMANDS` `crates/orbivisor-agent/src/main.rs::run` | `crates/orbivisor-agent/tests/qga_compat.rs::the_host_client_sees_the_commands_and_the_policy` `crates/orbivisor-agent/tests/qga_compat.rs::exec_runs_allowed_programs_only` `crates/orbivisor-agent/tests/qga_compat.rs::file_restore_writes_inside_the_allowed_paths` `crates/orbivisor-agent/src/policy.rs::deny_and_path_prefixes` `crates/orbivisor-agent/src/policy.rs::the_default_policy_opens_only_what_file_restore_uses` `crates/orbivisor-agent/src/policy.rs::a_bad_policy_is_an_error_and_a_missing_one_is_the_default` `crates/orbivisor-agent/src/agent.rs::policy_denies_and_guest_info_says_so` | 시험 |
-| Orbivisor 에이전트는 얼리기 앞뒤에 훅을 돌린다 | `crates/orbivisor-agent/src/agent.rs::run_hooks` `crates/orbivisor-agent/src/agent.rs::freeze` `crates/orbivisor-agent/src/agent.rs::thaw` `crates/orbivisor-agent/src/exec.rs::scripts_in` | `crates/orbivisor-agent/src/agent.rs::hooks_run_around_a_freeze_and_a_failing_pre_freeze_hook_aborts_it` `crates/orbivisor-agent/src/agent.rs::a_hook_over_its_time_limit_fails` `crates/orbivisor-agent/src/agent.rs::windows_hooks_run_and_freeze_reports_that_it_cannot_hold_vss` `crates/orbivisor-agent/src/exec.rs::scripts_are_listed_in_order_and_run` | 시험 |
+| Orbivisor 에이전트는 얼리기 앞뒤에 훅을 돌린다 | `crates/orbivisor-agent/src/agent.rs::run_hooks` `crates/orbivisor-agent/src/agent.rs::freeze` `crates/orbivisor-agent/src/agent.rs::thaw` `crates/orbivisor-agent/src/exec.rs::scripts_in` `crates/orbivisor-qemu/src/qga.rs::FREEZE_TIMEOUT` | `crates/orbivisor-agent/src/agent.rs::hooks_run_around_a_freeze_and_a_failing_pre_freeze_hook_aborts_it` `crates/orbivisor-agent/src/agent.rs::a_hook_over_its_time_limit_fails` `crates/orbivisor-agent/src/agent.rs::windows_hooks_run_and_freeze_reports_that_it_cannot_hold_vss` `crates/orbivisor-agent/src/exec.rs::scripts_are_listed_in_order_and_run` | 시험 |
 | CLI는 게스트 정보를 줄과 표로 보인다 | `crates/orbivisorctl/src/firmware.rs::guest` `crates/orbivisorctl/src/firmware.rs::guest_state_line` `crates/orbivisorctl/src/firmware.rs::guest_lines` | `crates/orbivisorctl/src/firmware.rs::guest_info_is_shown_as_lines_and_tables` `crates/orbivisorctl/src/cli.rs::firmware_reset_and_guest_requests` | 시험 |
 | CLI는 비밀번호를 인자로 받지 않는다 | `crates/orbivisorctl/src/firmware.rs::guest_password` `crates/orbivisorctl/src/firmware.rs::read_guest_password` | `crates/orbivisorctl/src/firmware.rs::the_password_is_the_first_line_of_stdin` `crates/orbivisorctl/src/cli.rs::firmware_reset_and_guest_requests` | 시험 |
 | 웹의 게스트 탭은 알린 정보나 답하지 않은 까닭을 보인다 | `web/src/vms/VmGuest.tsx::VmGuestCard` `web/src/vms/VmGuest.tsx::VmGuestTab` `web/src/vms/AgentCapabilities.tsx::AgentCapabilities` `web/src/vms/guest.ts::useGuest` | `web/src/vms/VmGuest.test.tsx` `web/src/vms/guest.test.ts` | 시험 |
@@ -706,6 +724,8 @@ CLI `vm guest password`는 비밀번호를 터미널에서 두 번 묻거나 표
   - `crates/orbivisor-types/src/guest.rs::GuestMetrics`의 주석 — 첫 표본에는 CPU 사용률이 없다 — 세 OS의 에이전트가 첫 표본에 0을 보내 정보와
     Prometheus에 0으로 나온다.
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
+  - 앱 검사 중 정보 수집 연기와 해동 훅의 추가 기한, 최초 해동과 후속 해동의 시간 차이는 코드로 확인했다.
+  - 호스트가 음수·소수 한도를 거절하는 조건과 실패 이름의 개수·문자 제한은 코드에서 확인했다.
   - 앱 감시의 호스트 호출에서 35초 제한은 코드에서 확인했다.
   - 게스트 정보 읽기: "끄는 중이거나 켜는 중인 VM", "없는 VM".
   - 게스트 에이전트를 켜고 끄기: 얼리기와 끄는 방법만 바꿀 때 보류가 없다는 것(시험은 200만 본다), "게스트 감시가 이미 채널을 달았다".
@@ -718,7 +738,7 @@ CLI `vm guest password`는 비밀번호를 터미널에서 두 번 묻거나 표
   - 비밀번호를 바꾸지 못하면 까닭을 답한다: 15초 한도, 없는 VM의 404.
   - 모든 노드가 기능을 알 때만 쓴다: "정보 읽기는 막지 않는다".
   - 에이전트가 답한 VM은 에이전트로 끈다: "게스트 감시만 켠 VM", 게스트 감시에 답한 것도 답한 것으로 치는 것.
-  - 에이전트와의 말은 VM마다 한 번에 하나다: 오류 글의 전체(시험은 `busy`가 든 것까지 본다), 비밀번호와 종료의 2초, 파일 일의 30초.
+  - 에이전트와의 말은 VM마다 한 번에 하나다: 오류 글의 전체(시험은 `busy`가 든 것까지 본다), 비밀번호와 종료의 2초, 파일 일의 160초.
   - 얼린 채 남은 게스트: "녹이기가 거듭 실패한다", 정보 수집과 파일 일이 먼저 녹이는 것(시험은 ping으로 본다).
   - Orbivisor 에이전트의 규약과 포트: 포트를 고르는 차례와 0.5초·2초 뒤 다시 열기, 얼어 있는 동안의 비밀번호 거절, 건강 검사의 30초.
   - 정책 파일: 종료 코드 1(정책 읽기가 오류인 것만 시험이 있다), `deny`에 적은 다섯 가운데 `guest-ping`과 `guest-info`가 아닌 셋.
@@ -754,10 +774,7 @@ CLI `vm guest password`는 비밀번호를 터미널에서 두 번 묻거나 표
   - 결함 의심: 멈춘 에이전트의 지표가 Prometheus에 계속 지금 값으로 나온다. 지금 동작 — 답이 없으면 앞 정보를 두고, Prometheus는 모은 때를 보지 않고
     그 `metrics`를 낸다. 의심하는 까닭 — 같은 저장소의 게스트 GPU 지표는 90초가 지나면 버린다. 앵커 — `crates/orbivisor-api/src/prometheus.rs::guest_families`,
     `crates/orbivisord/src/guest.rs::GUEST_GPU_MAX_AGE`.
-  - 결함 의심: 10초를 넘는 `pre-freeze` 훅은 허용한 60초 안에 끝나도 얼리기를 실패로 만든다. 지금 동작 — 노드는 얼리기의 답을 10초만 기다려 얼리지 못한
-    것으로 보고 15초쯤 녹이기를 되풀이한다. 에이전트는 한 번에 명령 하나를 하므로 훅이 더 걸리면 노드가 그만둔 뒤에 얼릴 수 있고, 그러면 `fsfrozen`을 본
-    다음 물음이 녹일 때까지 얼어 있을 수 있다(뒤늦게 어는지는 확인하지 못했다). 의심하는 까닭 — 안내서와 에이전트는 훅마다 60초를 준다. 앵커 —
-    `crates/orbivisor-qemu/src/qga.rs::FREEZE_TIMEOUT`, `crates/orbivisor-driver/src/qemu/agent.rs::THAW_WINDOW`, `crates/orbivisor-agent/src/agent.rs::HOOK_TIMEOUT`.
+  - `Q-291`의 10초 제한은 해소됐다. `crates/orbivisor-qemu/src/qga.rs::FREEZE_TIMEOUT`은 75초이고 사전 훅 전체의 기본 기한은 60초다.
   - 결함 의심: 웹의 게스트 카드가 기본 설정의 VM을 얼리지 않는 것으로 보인다. 지금 동작 — 서버는 `freeze_fs`가 참이면 칸을 빼고, 카드는 없는 칸을 거짓으로
     읽는다. `guest_agent`가 `{}`인 VM이 그렇다. 의심하는 까닭 — 같은 웹의 편집 폼과 CLI `vm get`은 없는 칸을 켬으로 본다. 앵커 —
     `web/src/vms/VmGuest.tsx::settingLine`, `web/src/vms/form.ts`, `crates/orbivisor-types/src/vm.rs::GuestAgentSpec`.

@@ -189,6 +189,16 @@ API는 사용자를 지울 때 그 설정도 삭제하고 남아 있는 주인 �
 - **WHEN** 화면 설정 조회나 쓰기 응답이 늦어진다
 - **THEN** 조회에 2초, 각 쓰기에 5초의 시간 제한을 둔다
 
+#### Scenario: 보내는 동안 같은 항목을 다시 수정한다
+
+- **WHEN** 단독 전송이 성공했으나 현재 사본이 방금 보낸 값과 다르다
+- **THEN** 미전송 표시를 지우지 않고 방금 보낸 값을 다음 동기화에서 비교할 기준으로 삼는다
+
+#### Scenario: 숨김 전송과 기존 전송이 겹친다
+
+- **WHEN** 전송이 끝나기 전에 다른 요청이 시작되거나 이미 진행 중인 요청이 있을 때 보낸다
+- **THEN** 응답이 성공해도 반영 순서를 정하지 않고 미전송 표시를 남겨 다시 전송하도록 예약한다
+
 ## 구현 근거 (코드 앵커)
 
 | 요구사항 | 코드 | 시험 | 근거 |
@@ -205,7 +215,7 @@ API는 사용자를 지울 때 그 설정도 삭제하고 남아 있는 주인 �
 | 다른 계정의 사본을 보호한다 | `web/src/lib/prefsSync.ts::applyPrefs` `web/src/lib/prefsSync.ts::send` | `web/src/lib/prefsSync.test.ts` | 시험 |
 | 미전송 변경은 서버가 그대로일 때 재시도한다 | `web/src/lib/prefsSync.ts::fetchPrefs` `web/src/lib/prefsSync.ts::applyPrefs` `web/src/lib/prefsSync.ts::merge` `web/src/lib/prefsSync.ts::settle` | `web/src/lib/prefsSync.test.ts` | 시험 |
 | 전송할 수 있는 변경만 묶어 보낸다 | `web/src/lib/prefsSync.ts::send` `web/src/lib/prefsSync.ts::fits` `web/src/lib/prefsSync.ts::flushPrefs` `web/src/lib/prefsSync.ts::settle` | `web/src/lib/prefsSync.test.ts` | 시험 |
-| 전송 시점을 제한한다 | `web/src/lib/prefsSync.ts::schedule` `web/src/lib/prefsSync.ts::flushPrefs` `web/src/lib/prefsSync.ts::send` `web/src/lib/prefsSync.ts::fetchPrefs` `web/src/auth/AuthProvider.tsx::logout` | — | 코드 |
+| 전송 시점을 제한한다 | `web/src/lib/prefsSync.ts::schedule` `web/src/lib/prefsSync.ts::flushPrefs` `web/src/lib/prefsSync.ts::send` `web/src/lib/prefsSync.ts::fetchPrefs` `web/src/auth/AuthProvider.tsx::logout` `web/src/lib/prefsSync.ts::settle` | — | 코드 |
 
 ## 확인 메모
 

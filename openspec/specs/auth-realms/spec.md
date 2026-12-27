@@ -491,6 +491,12 @@ API는 LDAP 로그인에 성공하면 `<사용자>@<영역>` 사용자가 없을
 - **WHEN** 디렉터리에서 `bob`의 계정을 막거나 그룹을 바꾸거나, 관리자가 영역의 그룹 매핑을 바꾼다
 - **THEN** `bob`이 다시 로그인할 때까지 앞선 세션은 통하고 역할과 적어 둔 그룹 값은 그대로다
 
+#### Scenario: 로그인할 때 감사자 역할을 다시 확인한다
+
+- **WHEN** 외부 사용자를 처음 만들거나 이전 역할을 `auditor`로 바꾼다
+- **THEN** `audit-hardening` 지원을 확인하고 같은 이름의 사용자 정의 역할이 있으면 409 `role_name_taken`으로 거절한다
+- **AND** 기존 역할이 그대로면 그룹만 바뀌어도 이 검사는 다시 하지 않는다
+
 ### Requirement: 로그인 때 본 그룹을 외부 사용자에 적는다
 
 API는 LDAP 로그인 때 읽은 그룹 값을 앞뒤 공백을 떼고 빈 값과 겹친 값을 뺀 뒤 외부 사용자에 적고, 이 값만 바뀌었을 때는 세션을 끝내지 않아야
@@ -765,7 +771,7 @@ CLI는 `orbivisorctl realm test`의 단계 표를 보인 뒤 실패한 단계가
 | 디렉터리를 쓸 수 없으면 503으로 답한다 | `crates/orbivisor-api/src/users.rs::login_realm` `crates/orbivisor-api/src/ldap.rs::steps` | `crates/orbivisor-api/tests/ldap_login.rs::failed_realm_logins_give_distinct_errors` `crates/orbivisor-api/tests/ldap.rs::an_unreachable_directory_is_unavailable` | 시험 |
 | 디렉터리 확인은 정해진 시간 안에 끝난다 | `crates/orbivisor-api/src/ldap.rs::deadline` `crates/orbivisor-api/src/ldap.rs::authenticate` | `crates/orbivisor-api/tests/ldap.rs::the_whole_check_has_a_deadline` `crates/orbivisor-api/tests/ldap.rs::an_unreachable_directory_is_unavailable` | 시험 |
 | 역할은 맞는 그룹 매핑 가운데 가장 높은 것이다 | `crates/orbivisor-types/src/realm.rs::RoleMapping` `crates/orbivisor-types/src/realm.rs::same_group` `crates/orbivisor-api/src/users.rs::login_realm` | `crates/orbivisor-types/src/realm.rs::mapping_prefers_operator_over_auditor_over_viewer` `crates/orbivisor-types/src/realm.rs::role_for_picks_the_highest_matching_role` `crates/orbivisor-types/src/realm.rs::role_for_ignores_ascii_case_and_surrounding_spaces` `crates/orbivisor-types/src/realm.rs::role_for_falls_back_to_default_or_none` `crates/orbivisor-types/src/realm.rs::role_for_accepts_none` `crates/orbivisor-api/tests/ldap_login.rs::failed_realm_logins_give_distinct_errors` | 시험 |
-| 로그인은 외부 사용자를 만들고 역할이 바뀌면 옛 세션을 끝낸다 | `crates/orbivisor-api/src/users.rs::upsert_external` `crates/orbivisor-api/src/users.rs::login_realm` `crates/orbivisor-api/src/auth.rs::principal_for` | `crates/orbivisor-api/tests/ldap_login.rs::the_first_login_creates_the_external_user_and_later_logins_do_not_write` `crates/orbivisor-api/tests/ldap_login.rs::a_changed_group_changes_the_role_and_ends_old_sessions` `crates/orbivisor-api/tests/ldap_login.rs::concurrent_first_logins_make_one_user` `crates/orbivisor-api/tests/ldap_login.rs::the_password_of_an_external_user_cannot_be_changed` | 시험 |
+| 로그인은 외부 사용자를 만들고 역할이 바뀌면 옛 세션을 끝낸다 | `crates/orbivisor-api/src/users.rs::upsert_external` `crates/orbivisor-api/src/users.rs::login_realm` `crates/orbivisor-api/src/auth.rs::principal_for` `crates/orbivisor-api/src/permissions.rs::check_auditor` | `crates/orbivisor-api/tests/ldap_login.rs::the_first_login_creates_the_external_user_and_later_logins_do_not_write` `crates/orbivisor-api/tests/ldap_login.rs::a_changed_group_changes_the_role_and_ends_old_sessions` `crates/orbivisor-api/tests/ldap_login.rs::concurrent_first_logins_make_one_user` `crates/orbivisor-api/tests/ldap_login.rs::the_password_of_an_external_user_cannot_be_changed` | 시험 |
 | 로그인 때 본 그룹을 외부 사용자에 적는다 | `crates/orbivisor-api/src/users.rs::upsert_external` | — | 코드 |
 | 섞인 판에서는 영역 로그인을 거절한다 | `crates/orbivisor-api/src/users.rs::login_realm` `crates/orbivisor-api/src/cluster.rs::require_current` | `crates/orbivisor-api/tests/ldap_login.rs::realm_logins_wait_until_every_node_runs_this_build` | 시험 |
 | 끝까지 성공하지 못한 영역 로그인은 실패로 센다 | `crates/orbivisor-api/src/users.rs::login_realm` `crates/orbivisor-api/src/limit.rs::AttemptLimiter` | `crates/orbivisor-api/tests/ldap_login.rs::realm_logins_are_throttled_by_the_external_name` `crates/orbivisor-api/tests/ldap_login.rs::logins_without_a_role_are_throttled` | 시험 |
@@ -803,6 +809,7 @@ CLI는 `orbivisorctl realm test`의 단계 표를 보인 뒤 실패한 단계가
   - `web/src/realms/realms.ts`의 `checkForm` 주석 — 서버의 검사와 같다 — `ldaps://[]:636`처럼 대괄호 안이 빈 URL은 웹을 지나고 서버가 400으로 거절한다.
     `web/src/realms/realms.ts::checkLdap`
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
+  - 로그인할 때 새 사용자 및 역할 변경에만 적용하는 감사자 재검사는 코드로 확인했다.
   - 영역의 비밀은 있는지만 보인다: "웹의 요청 보기"의 `client_secret`(시험은 `bind_password`만 본다).
   - 영역 이름은 리소스 이름이고 바꿀 수 없다: "이미 있는 이름"은 상태 409만 단언하고 코드 `name_taken`은 보지 않는다.
   - LDAP 칸과 그룹 매핑은 저장하기 전에 검사한다: "OIDC 영역의 그룹 매핑"(시험은 LDAP 영역으로 한다).

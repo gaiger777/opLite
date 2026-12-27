@@ -51,8 +51,8 @@
 
 #### Scenario: 다르게 적은 같은 호스트
 
-- **WHEN** `["fd00::5", "fd00:0::5"]`나 `["node1.lan", "NODE1.lan"]`을 적는다
-- **THEN** `cluster_addresses must not repeat a host`로 실패한다(IP는 값으로, 이름은 대소문자 없이 견준다)
+- **WHEN** `["10.0.0.5", "::ffff:10.0.0.5"]`, `["fd00::5", "fd00:0::5"]`나 `["node1.lan", "NODE1.lan"]`을 적는다
+- **THEN** `cluster_addresses must not repeat a host`로 실패한다(IPv4 매핑 IPv6는 IPv4로 바꾼 뒤 IP는 값으로, 이름은 대소문자 없이 견준다)
 
 ### Requirement: 링크가 여럿인데 한 주소만 들으면 경고한다
 

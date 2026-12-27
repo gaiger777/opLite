@@ -320,10 +320,16 @@ API는 다시 확인과 올리기에서 루트의 `cluster.admin`이 없으면 4
 
 #### Scenario: 거절할 까닭이 겹친다
 
-- **GIVEN** `node1`의 올리기가 끝나지 않았고, 채널이 `enterprise`이며 라이선스의 업데이트가 막혔다
+- **GIVEN** CA 교체가 진행 중이지 않고 `node1`의 올리기가 끝나지 않았으며, 채널이 `enterprise`이며 라이선스의 업데이트가 막혔다
 - **WHEN** 관리자가 두 경로를 부른다
 - **THEN** 올리기는 409 `license_required`이고, 라이선스를 보지 않는 다시 확인은 409 `upgrade_in_progress`다
 - **AND** 판을 적지 않은 노드까지 있으면 둘 다 409 `cluster_upgrading`이다
+
+#### Scenario: CA 교체 중 올리기와 다시 확인의 차이
+
+- **WHEN** 노드 판과 지원 여부 검사를 통과했으나 클러스터가 CA 교체 중이다
+- **THEN** 수동 올리기는 라이선스 확인에 앞서 409 `ca_rotation_running`으로 거절한다
+- **AND** 다시 확인에는 이 교체 검사가 없다
 
 ### Requirement: 올리는 노드의 확인은 올리기가 끝날 때까지 쉰다
 
@@ -348,7 +354,7 @@ API는 다시 확인과 올리기에서 루트의 `cluster.admin`이 없으면 4
 
 ### Requirement: 클러스터에서 한 번에 한 노드만 올린다
 
-API는 클러스터 어디든 끝나지 않은(`pending` 포함) `node-upgrade`가 있으면 올리기 요청을 거절하고, 노드는 다른 `node-upgrade`가 `running`이면
+API는 클러스터 어디든 끝나지 않은(`pending` 포함) `node-upgrade` 또는 `node-package-install`이 있으면 올리기 요청을 거절하고, 노드는 이 두 종류의 다른 작업이 `running`이면
 새로 맡은 올리기를 시작하지 않아야 한다(SHALL).
 
 #### Scenario: 다른 올리기가 끝나지 않았다
@@ -365,7 +371,7 @@ API는 클러스터 어디든 끝나지 않은(`pending` 포함) `node-upgrade`�
 
 #### Scenario: 앞의 올리기가 끝났다
 
-- **WHEN** 앞의 `node-upgrade`가 `succeeded`나 `failed`인 뒤 부른다
+- **WHEN** 앞의 `node-upgrade`가 `succeeded`나 `failed`이고 다른 미완료 올리기가 없을 때 부른다
 - **THEN** 202이고 새 Task `node-upgrade`다
 
 #### Scenario: 올리던 노드가 꺼진 채다
@@ -374,6 +380,12 @@ API는 클러스터 어디든 끝나지 않은(`pending` 포함) `node-upgrade`�
 - **WHEN** `POST /nodes/node1/upgrade`를 부른다
 - **THEN** `node2`가 돌아와 그 Task를 끝내거나 `node2`를 클러스터에서 지워 리더가 그 Task를 실패로 끝낼 때까지 409 `upgrade_in_progress`다
 - **AND** 아직 `pending`이던 Task면 리더가 오프라인 유예 60초 뒤 실패로 끝내므로 그 뒤에는 202다
+
+#### Scenario: 묶음에서 패키지를 설치하는 중이다
+
+- **WHEN** 끝나지 않은 `node-package-install`이 있을 때 그 노드의 갱신 확인 또는 클러스터 내 다른 수동 업그레이드를 요청한다
+- **THEN** `node-upgrade`와 마찬가지로 409 `upgrade_in_progress`로 거절한다
+- **AND** `node-update-prepare`만 진행 중이면 이 조건에는 걸리지 않는다
 
 ### Requirement: 라이선스의 업데이트가 막히면 enterprise 채널에서 올리지 않는다
 
@@ -713,9 +725,9 @@ CLI `node upgrade`는 올리기 Task를 만들고 Task를 따라가는 명령을
 | enterprise 채널이면 저장소 인증 파일을 둔다 | `crates/orbivisor-api/src/updates.rs::sync_auth` `crates/orbivisor-api/src/updates.rs::auth_contents` `crates/orbivisor-api/src/updates.rs::write_auth` `crates/orbivisor-api/src/subscription.rs::apt_credential` | `crates/orbivisor-api/tests/updates.rs::the_agent_writes_the_apt_credentials_for_the_enterprise_channel` `crates/orbivisor-api/src/updates.rs::auth_contents_need_the_enterprise_channel_and_a_signed_key` `crates/orbivisor-api/src/updates.rs::auth_fields_must_be_single_tokens` `crates/orbivisor-api/src/updates.rs::write_auth_writes_0600_replaces_removes_and_leaves_unmanaged_files` | 시험 |
 | 관리 표시가 없는 파일은 건드리지 않는다 | `crates/orbivisor-api/src/updates.rs::SOURCES_MARK` `crates/orbivisor-api/src/updates.rs::write_sources` `crates/orbivisor-api/src/updates.rs::write_auth` `packaging/deb/postrm` | `crates/orbivisor-api/src/updates.rs::write_sources_writes_replaces_and_leaves_unmanaged_files` `crates/orbivisor-api/src/updates.rs::write_auth_writes_0600_replaces_removes_and_leaves_unmanaged_files` `packaging/tests/maint-test.sh` | 시험 |
 | 다시 확인 요청은 그 노드에서 도는 확인 Task 하나를 돌려준다 | `crates/orbivisor-api/src/updates.rs::refresh_updates` `crates/orbivisor-api/src/updates.rs::refresh_waiting` `crates/orbivisor-api/src/updates.rs::check_waiting` `crates/orbivisor-api/src/tasks.rs::start` `crates/orbivisor-api/src/tasks.rs::execute` `crates/orbivisor-api/src/tasks.rs::perform` | `crates/orbivisor-api/tests/updates.rs::refresh_runs_a_task_that_records_the_updates` `crates/orbivisor-api/tests/updates.rs::refresh_returns_the_unfinished_check` `crates/orbivisor-api/tests/updates.rs::refresh_checks_the_node_and_the_caller` `crates/orbivisor-api/src/updates.rs::a_waiting_check_waits_for_the_running_one` | 시험 |
-| 업데이트 요청은 확인하는 온라인 노드에만 받는다 | `crates/orbivisor-api/src/authz_routes.rs::ROUTES` `crates/orbivisor-api/src/updates.rs::refresh_updates` `crates/orbivisor-api/src/updates.rs::upgrade_node` `crates/orbivisor-api/src/updates.rs::check_updates_supported` `crates/orbivisor-api/src/backups.rs::check_online` `crates/orbivisor-api/src/cluster.rs::require_upgraded` `crates/orbivisor-api/src/updates.rs::check_license` | `crates/orbivisor-api/tests/updates.rs::refresh_checks_the_node_and_the_caller` `crates/orbivisor-api/tests/updates.rs::refresh_waits_until_every_node_is_upgraded` `crates/orbivisor-api/tests/updates.rs::upgrade_checks_the_node_the_caller_and_other_upgrades` | 시험 |
+| 업데이트 요청은 확인하는 온라인 노드에만 받는다 | `crates/orbivisor-api/src/authz_routes.rs::ROUTES` `crates/orbivisor-api/src/updates.rs::refresh_updates` `crates/orbivisor-api/src/updates.rs::upgrade_node` `crates/orbivisor-api/src/updates.rs::check_updates_supported` `crates/orbivisor-api/src/backups.rs::check_online` `crates/orbivisor-api/src/cluster.rs::require_upgraded` `crates/orbivisor-api/src/updates.rs::check_license` `crates/orbivisor-api/src/ca_rotation.rs::refuse_during_rotation` | `crates/orbivisor-api/tests/updates.rs::refresh_checks_the_node_and_the_caller` `crates/orbivisor-api/tests/updates.rs::refresh_waits_until_every_node_is_upgraded` `crates/orbivisor-api/tests/updates.rs::upgrade_checks_the_node_the_caller_and_other_upgrades` | 시험 |
 | 올리는 노드의 확인은 올리기가 끝날 때까지 쉰다 | `crates/orbivisor-api/src/updates.rs::refresh_updates` `crates/orbivisor-api/src/updates.rs::upgrading` `crates/orbivisor-api/src/updates.rs::run_agent` `crates/orbivisor-api/src/updates.rs::refresh_waiting` `crates/orbivisor-api/src/updates.rs::check_waiting` | `crates/orbivisor-api/tests/updates.rs::upgrade_runs_apt_in_a_transient_unit_and_checks_afterwards` `crates/orbivisor-api/tests/updates.rs::a_check_task_during_an_upgrade_succeeds_without_checking` `crates/orbivisor-api/tests/updates.rs::the_agent_skips_checks_while_the_node_is_upgrading` `crates/orbivisor-api/src/updates.rs::a_waiting_check_gives_up_during_an_upgrade` | 시험 |
-| 클러스터에서 한 번에 한 노드만 올린다 | `crates/orbivisor-api/src/updates.rs::upgrade_node` `crates/orbivisor-api/src/updates.rs::other_upgrade` `crates/orbivisor-api/src/updates.rs::upgrade` `crates/orbivisor-api/src/janitor.rs::decide` | `crates/orbivisor-api/tests/updates.rs::upgrade_checks_the_node_the_caller_and_other_upgrades` `crates/orbivisor-api/tests/updates.rs::the_runner_refuses_an_upgrade_while_another_runs` | 시험 |
+| 클러스터에서 한 번에 한 노드만 올린다 | `crates/orbivisor-api/src/updates.rs::upgrade_node` `crates/orbivisor-api/src/updates.rs::other_upgrade` `crates/orbivisor-api/src/updates.rs::upgrade` `crates/orbivisor-api/src/janitor.rs::decide` `crates/orbivisor-api/src/updates.rs::refresh_updates` `crates/orbivisor-api/src/updates.rs::upgrading` `crates/orbivisor-types/src/task.rs::is_node_upgrade` | `crates/orbivisor-api/tests/updates.rs::upgrade_checks_the_node_the_caller_and_other_upgrades` `crates/orbivisor-api/tests/updates.rs::the_runner_refuses_an_upgrade_while_another_runs` | 시험 |
 | 라이선스의 업데이트가 막히면 enterprise 채널에서 올리지 않는다 | `crates/orbivisor-api/src/updates.rs::check_license` `crates/orbivisor-api/src/subscription.rs::status_of` `crates/orbivisor-types/src/license.rs::evaluate` | — | 코드 |
 | 올리기는 도는 VM을 멈추거나 옮기지 않고 노드를 재부팅하지 않는다 | `crates/orbivisor-api/src/updates.rs::upgrade_node` `crates/orbivisor-api/src/updates.rs::apt_script` `packaging/deb/postinst` `packaging/deb/orbivisord.service` | — | 코드 (실기 미확인) |
 | 올리기는 데몬 밖의 일시 유닛에서 돈다 | `crates/orbivisor-api/src/updates.rs::start_unit` `crates/orbivisor-api/src/updates.rs::apt_script` `crates/orbivisor-api/src/updates.rs::upgrade_unit` | `crates/orbivisor-api/tests/updates.rs::upgrade_runs_apt_in_a_transient_unit_and_checks_afterwards` `crates/orbivisor-api/src/updates.rs::upgrade_script_runs_in_sh` `crates/orbivisor-api/src/updates.rs::upgrade_unit_and_script` | 시험 (실기 미확인) |
@@ -759,6 +771,7 @@ CLI `node upgrade`는 올리기 Task를 만들고 Task를 따라가는 명령을
   - 설계 §3.8의 웹 — 행 메뉴 "업데이트…"는 admin에게만 있다 — `cluster.read`가 있으면 보인다. `web/src/nodes/NodeActions.tsx::useNodeActions`
   - `GET /settings`를 로그인한 누구나 읽는다는 글은 대장 D-458이다.
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
+  - 묶음 준비와 패키지 설치 중 동시 요청을 다르게 처리하는 조건은 코드로 확인했다.
   - 노드는 시작 1분 뒤와…: "다른 확인이 도는 중이다"의 상태를 고치지 않는 것(시험은 기다리지 않는 것까지 본다). 한 번 확인한 뒤의 둘째 확인(건너뛴 회차 뒤에 `check_interval`로 다음 회차가 도는 것은 시험이 있다).
   - enterprise 채널은 구독이…: 끝난 구독(`expired`)의 400(시험은 키가 없을 때와 노드가 한도를 넘은 때를 본다).
   - 채널이 바뀌면…: "채널과 무관한 설정이 바뀌었다", "인증 파일을 지우기만 했다"의 확인을 앞당기지 않는 것.

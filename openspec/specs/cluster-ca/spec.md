@@ -160,19 +160,34 @@ API는 `POST /cluster/join`에서 유효한 서명 토큰의 확인 값을 검�
 - **THEN** 옛 인증서를 돌려주지 않고 `GET /cluster/ca/requests`의 새 요청은 `signed=false`다
 - **AND** 이 노드가 빈 목록으로 동기화하면 남은 요청은 0건이다
 
-### Requirement: 관리자 서명은 다른 노드의 주소를 제외한다
+### Requirement: 관리자 서명은 루프백과 공용 API 이름을 제외하고 다른 노드의 주소를 거절한다
 
-CLI는 `cluster ca sign`에서 요청의 서명과 이름을 검사한 뒤 허용할 수 있는 미서명 요청만 관리자 확인을 거쳐 서명해야 한다(SHALL).
+CLI는 `cluster ca sign`에서 요청의 서명과 이름을 검사한 뒤 허용할 수 있는 미서명 요청만 관리자가 승인하거나 `--yes`를 준 경우에 서명해야 한다(SHALL).
 
 #### Scenario: 다른 노드만 쓰는 주소
 
-- **WHEN** `node1`이 `node2`만 쓰는 링크 호스트를 자기 인증서 이름으로 요청한다
+- **WHEN** `node1`이 루프백도 공용 API 이름도 아닌 `node2`의 링크 호스트를 자기 인증서 이름으로 요청한다
 - **THEN** CLI가 해당 요청에 인증서를 올리지 않는다
 
 #### Scenario: 확인 취소
 
 - **WHEN** 관리자가 표시된 요청을 보고 서명을 거절한다
 - **THEN** 인증서를 0건 올린다
+
+#### Scenario: 주소 검사에서 제외하는 이름
+
+- **WHEN** 루프백을 요청하거나 API 인증서에 `api_names`에 등록된 이름을 요청한다
+- **THEN** 다른 노드가 그 주소를 써도 이 검사에서 거절하지 않는다
+
+#### Scenario: 일부만 서명할 수 있는 요청
+
+- **WHEN** 거절할 요청과 적격 요청이 함께 있고 관리자가 `--yes`로 잠금 해제에 성공한다
+- **THEN** 적격 요청에 인증서를 올린 뒤 거절한 수를 알리고 오류로 끝난다
+
+#### Scenario: CA 교체 중의 일반 서명
+
+- **WHEN** 응답에 `old_ca_pem`이 있는 상태에서 `cluster ca sign`을 실행한다
+- **THEN** 일반 서명을 중단하고 `cluster ca rotate`를 안내한다
 
 ### Requirement: 서명한 인증서는 요청과 일치해야 한다
 
@@ -242,13 +257,13 @@ API는 기존 CA와 이름과 공개 키가 모두 다른 자체 서명 P-256 CA
 
 #### Scenario: 다른 CA의 서명
 
-- **WHEN** 관리자가 다른 CA의 서명을 `signature`로 보낸다
+- **WHEN** `confirm_on_nodes=false`일 때 관리자가 다른 CA의 서명을 `signature`로 보낸다
 - **THEN** 400이다
 
 #### Scenario: 노드에서 지문 확인
 
-- **WHEN** `confirm_on_nodes=true`로 시작한다
-- **THEN** 교체 상태에 서명이 없고 노드는 `orbivisord trust-ca`로 같은 새 지문을 확인하기 전에는 신뢰를 추가하지 않는다
+- **WHEN** `confirm_on_nodes=true`로 시작하면서 `signature`도 보낸다
+- **THEN** 제출한 서명을 무시해 교체 상태에 서명이 없고 노드는 `orbivisord trust-ca`로 같은 새 지문을 확인하기 전에는 신뢰를 추가하지 않는다
 
 ### Requirement: 교체 시작은 클러스터 신원을 고정한다
 
@@ -358,6 +373,25 @@ API는 `POST /cluster/ca/rotation/abort`로 `abort` 단계에 들어가고 노�
 - **THEN** 200 `rotation.step=abort`이며 `done=trust`만 보고한 노드가 남으면 진행 요청은 409 `ca_rotation_waiting`이다
 - **AND** 전부 `done=abort`로 돌아오면 진행 요청이 200이고 기존 CA가 남는다
 
+### Requirement: 현장 확인 방식의 재발급은 노드별 키를 대조한다
+
+CLI는 현장 확인 방식에서 `--node-key`가 해당 노드의 요청 키와 일치하거나 관리자가 현장에서 확인한 키라고 승인한 경우에만 재발급해야 한다(SHALL).
+
+#### Scenario: 자동 진행에 필요한 키
+
+- **WHEN** `--yes`를 주고 노드 키를 하나도 주지 않는다
+- **THEN** CLI가 진행을 중단한다
+
+#### Scenario: 지정한 키와 다른 요청
+
+- **WHEN** 다른 키는 지정했지만 이 요청의 노드와 키가 목록에 없다
+- **THEN** `--yes`이면 해당 요청을 서명하지 않고 대화형이면 확인을 받는다
+
+#### Scenario: 키는 일치하지만 확인할 이름이 남았다
+
+- **WHEN** `new_names`에 새 이름이 남는다
+- **THEN** `--yes`이면 오류로 중단하고 대화형이면 그 이름의 승인을 별도로 받는다
+
 ## 구현 근거 (코드 앵커)
 
 | 요구사항 | 코드 | 시험 | 근거 |
@@ -373,7 +407,7 @@ API는 `POST /cluster/ca/rotation/abort`로 `abort` 단계에 들어가고 노�
 | 노드의 갱신 요청은 필요한 용도로 한정한다 | `crates/orbivisor-api/src/cert_keeper.rs::asks` `crates/orbivisor-api/src/cert_keeper.rs::wants` `crates/orbivisor-api/src/cert_keeper.rs::reason` `crates/orbivisor-pki/src/lib.rs::needs_renewal` | — | 코드 |
 | 노드는 자기 용도별로 한 건씩만 요청한다 | `crates/orbivisor-api/src/ca_requests.rs::sync` `crates/orbivisor-pki/src/request.rs::check` | `crates/orbivisor-api/tests/ca_requests.rs::a_node_cannot_ask_for_another_node` | 시험 |
 | 달라진 요청에 옛 답을 내주지 않는다 | `crates/orbivisor-api/src/ca_requests.rs::sync` `crates/orbivisor-api/src/ca_requests.rs::put` `crates/orbivisor-pki/src/request.rs::same_wish` | `crates/orbivisor-api/tests/ca_requests.rs::a_node_gets_the_certificate_an_admin_signed` | 시험 |
-| 관리자 서명은 다른 노드의 주소를 제외한다 | `crates/orbivisorctl/src/ca.rs::sign` `crates/orbivisorctl/src/ca.rs::refusal` `crates/orbivisor-pki/src/request.rs::check_names` | `crates/orbivisorctl/src/ca.rs::another_nodes_address_is_never_signed` `crates/orbivisorctl/src/ca.rs::a_certificate_is_signed_only_after_it_is_shown_and_approved` | 시험 |
+| 관리자 서명은 루프백과 공용 API 이름을 제외하고 다른 노드의 주소를 거절한다 | `crates/orbivisorctl/src/ca.rs::sign` `crates/orbivisorctl/src/ca.rs::refusal` `crates/orbivisor-pki/src/request.rs::check_names` `crates/orbivisor-pki/src/request.rs::is_api_name` | `crates/orbivisorctl/src/ca.rs::another_nodes_address_is_never_signed` `crates/orbivisorctl/src/ca.rs::a_certificate_is_signed_only_after_it_is_shown_and_approved` | 시험 |
 | 서명한 인증서는 요청과 일치해야 한다 | `crates/orbivisor-api/src/ca_requests.rs::list_requests` `crates/orbivisor-api/src/ca_requests.rs::answer_request` `crates/orbivisor-pki/src/request.rs::answers` | `crates/orbivisor-api/tests/ca_requests.rs::a_node_gets_the_certificate_an_admin_signed` `crates/orbivisor-pki/src/request.rs::a_request_is_signed_and_the_certificate_answers_it` | 시험 |
 | 서명 대기는 노드별 경보 조건이다 | `crates/orbivisor-api/src/alerts/engine.rs::ca_request_findings` | `crates/orbivisor-api/tests/alerts.rs::a_waiting_certificate_request_raises_an_alert` | 시험 |
 | 교체를 시작할 수 없는 이유를 알린다 | `crates/orbivisor-api/src/ca_rotation.rs::blockers` `crates/orbivisor-api/src/ca_rotation.rs::view` `crates/orbivisor-api/src/ca_rotation.rs::start_rotation` `crates/orbivisor-api/src/cluster.rs::require_feature` | `crates/orbivisor-api/tests/ca_rotation.rs::a_rotation_goes_on_only_when_every_node_is_done` `crates/orbivisor-api/tests/ca_rotation.rs::a_rotation_waits_for_the_ovn_certificates` | 시험 |
@@ -388,11 +422,12 @@ API는 `POST /cluster/ca/rotation/abort`로 `abort` 단계에 들어가고 노�
 | 교체 뒤 남을 CA로 OVN 인증서를 보증한다 | `crates/orbivisor-api/src/ca_rotation.rs::waiting` `crates/orbivisor-pki/src/ovn_pin.rs::check_pin` | `crates/orbivisor-api/tests/ca_rotation.rs::a_rotation_waits_for_the_ovn_certificates` | 시험 |
 | 마지막 진행에서만 새 CA로 확정한다 | `crates/orbivisor-api/src/ca_rotation.rs::advance_rotation` `crates/orbivisorctl/src/ca_rotate.rs::finish` | `crates/orbivisor-api/tests/ca_rotation.rs::a_rotation_goes_on_only_when_every_node_is_done` `crates/orbivisord/tests/ca_rotation.rs::a_cluster_replaces_its_ca_while_it_runs` | 시험 |
 | 되돌리기도 모든 노드가 복귀한 뒤에 끝낸다 | `crates/orbivisor-api/src/ca_rotation.rs::abort_rotation` `crates/orbivisor-api/src/ca_rotation.rs::advance_rotation` `crates/orbivisor-api/src/cert_keeper.rs::rotation_step` | `crates/orbivisor-api/tests/ca_rotation.rs::a_rotation_can_be_undone_before_it_ends` | 시험 |
+| 현장 확인 방식의 재발급은 노드별 키를 대조한다 | `crates/orbivisorctl/src/ca_rotate.rs::run` `crates/orbivisorctl/src/ca.rs::approve` `crates/orbivisorctl/src/ca.rs::ask` `crates/orbivisor-pki/src/request.rs::new_names` | `crates/orbivisorctl/src/ca.rs::only_keys_seen_on_the_node_are_signed` | 시험 |
 
 ## 확인 메모
 
 - **계보**: `docs/superpowers/specs/2026-12-26-plan171-ca-key-design.md`와 `docs/superpowers/plans/2026-12-26-plan171-ca-key.md`의 키 잠금·합류·갱신·교체를 대조했다. 계획 173에서 노드가 보증하는 OVN 인증서가 완료 조건에 더해졌다.
 - **문서와 코드의 차이**: `D-1334` 설계 171 §5는 만료 60일 전으로 적는다. `crates/orbivisor-pki/src/lib.rs::needs_renewal`의 비교는 남은 초가 60일보다 작을 때다. 안내서의 새 클러스터 기본 잠금은 현재 CLI 기준이다. `--unlocked-ca`와 `lock_ca`를 생략하는 제어 소켓 요청은 예외다.
-- **시험이 없는 시나리오**: 섞인 판의 `cluster_upgrading`, 교체 중 서명 토큰 거절, `/cluster/ca/next`의 성공 응답 형식, 교체가 없을 때의 `ca_rotation_missing`은 코드로 확인했다. 서명한 토큰 재사용·만료 시험은 401을 단언하며 `invalid_token`은 코드로 확인했다.
+- **시험이 없는 시나리오**: 일반 서명의 부분 성공과 교체 중 중단, 현장 확인 시 제출 서명 무시와 자동 진행 중단 조건은 코드로 확인했다. 섞인 판의 `cluster_upgrading`, 교체 중 서명 토큰 거절, `/cluster/ca/next`의 성공 응답 형식, 교체가 없을 때의 `ca_rotation_missing`은 코드로 확인했다. 서명한 토큰 재사용·만료 시험은 401을 단언하며 `invalid_token`은 코드로 확인했다.
 - **다루지 않는 것**: 멤버 등록·삭제와 일반 토큰은 `cluster-membership`, OVN 보증은 `sdn-lockdown`, 감사 이력 검증은 `audit-chain`, 라이선스 id는 `license`, 비밀의 저장 키는 `stored-secrets`, 상태 복구는 `cluster-restore`가 다룬다.
 - **남은 의문**: 결함 의심(`Q-1874`). 안내서는 교체 중 합류할 수 없다고 한다. `crates/orbivisor-api/src/ca_rotation.rs::start_rotation`은 교체 상태를 쓴 뒤 토큰을 따로 지우며 `crates/orbivisor-api/src/cluster.rs::join`은 교체 상태를 재확인하지 않는다. 두 쓰기 사이에 기존 토큰으로 진행 중인 합류까지 차단되는지는 동시 실행 시험으로 확인하지 못했다.

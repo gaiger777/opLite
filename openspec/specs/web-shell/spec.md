@@ -36,7 +36,7 @@
 
 #### Scenario: 운영자
 
-- **WHEN** 역할 `operator`인 사용자가 메뉴를 본다
+- **WHEN** 루트에 감사 읽기나 클러스터 관리자 권한이 없는 `operator`가 메뉴를 본다
 - **THEN** 관리에는 전체 클러스터와 설정만 있고 사용자·권한은 없다
 - **AND** 활동의 화면 탭에 감사 로그가 없다
 
@@ -53,6 +53,12 @@
 - **WHEN** 메뉴를 본다
 - **THEN** 볼 수 있는 노드가 있으면 노드·클러스터 항목이 있고 그 화면은 `/nodes`와 `/node-groups`다
 - **AND** 볼 수 있는 노드가 없으면 그 항목이 없다
+
+#### Scenario: 감사 기록을 읽을 수 있는 사용자
+
+- **WHEN** 루트에서 `audit.read` 또는 `cluster.admin`을 갖고 있다
+- **THEN** 메뉴의 감사 로그와 활동 화면의 감사 로그 탭이 모두 보인다
+- **AND** 둘 다 없으면 두 곳에서 모두 숨긴다. 주소로 직접 접근한 뒤의 처리는 `audit-log`에서 다룬다
 
 ### Requirement: 클러스터에 없는 기능은 메뉴에서만 빠진다
 
@@ -711,7 +717,7 @@ GPU를 화면 탭에서 빼되 주소로 연 화면은 막지 않아야 한다(S
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
 | 메뉴는 할 일 네 묶음과 아래에 고정된 관리로 나뉜다 | `web/src/layout/nav.ts::GROUPS` `web/src/layout/nav.ts::ADMIN_GROUP` `web/src/layout/Sidebar.tsx::NavTree` `web/src/layout/UserMenu.tsx::UserMenu` | `web/src/layout/AppLayout.test.tsx` `web/src/layout/nav.test.ts` | 시험 |
-| 메뉴는 볼 수 있는 화면만 잇는다 | `web/src/layout/nav.ts::pageVisible` `web/src/layout/nav.ts::visibleItems` `web/src/layout/nav.ts::visibleGroups` `web/src/layout/nav.ts::itemHome` `web/src/layout/menuGate.ts::useMenuGate` | `web/src/layout/nav.test.ts` `web/src/layout/AppLayout.test.tsx` | 시험 |
+| 메뉴는 볼 수 있는 화면만 잇는다 | `web/src/layout/nav.ts::pageVisible` `web/src/layout/nav.ts::visibleItems` `web/src/layout/nav.ts::visibleGroups` `web/src/layout/nav.ts::itemHome` `web/src/layout/menuGate.ts::useMenuGate` `web/src/layout/nav.ts::readsAudit` `web/src/activity/ActivityPage.tsx::ActivityPage` | `web/src/layout/nav.test.ts` `web/src/layout/AppLayout.test.tsx` | 시험 |
 | 클러스터에 없는 기능은 메뉴에서만 빠진다 | `web/src/layout/menuGate.ts::useMenuGate` `web/src/layout/nav.ts::visibleItems` `web/src/layout/PageTabs.tsx::areaTabs` | `web/src/usage/UsagePage.test.tsx` `web/src/kubernetes/chip.test.tsx` `web/src/routes.test.tsx` | 시험 |
 | 지금 항목은 주소에 맞는 가장 긴 앞부분으로 정한다 | `web/src/layout/nav.ts::navOf` `web/src/layout/nav.ts::isCurrentItem` | `web/src/layout/nav.test.ts` `web/src/layout/AppLayout.test.tsx` | 시험 |
 | 메뉴는 보지 않은 경보와 실패를 점으로 알린다 | `web/src/layout/badges.ts::useNavBadges` `web/src/layout/badges.ts::recentFailures` `web/src/layout/badges.ts::unseenAlerts` `web/src/layout/badges.ts::markFailuresSeen` `web/src/layout/badges.ts::markAlertsSeen` `web/src/layout/Sidebar.tsx::BadgeCount` `web/src/layout/Sidebar.tsx::ItemLink` | `web/src/layout/AppLayout.test.tsx` | 시험 |

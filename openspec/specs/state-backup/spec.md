@@ -270,7 +270,7 @@ API는 `GET /cluster/state-backup/files`에 이 클러스터의 상태 백업 �
 
 ### Requirement: 내려받기는 암호화된 파일을 그대로 주고 감사에 남긴다
 
-API는 `GET /cluster/state-backup/files/{name}`에 저장소의 바이트를 그대로 `application/octet-stream`으로 답하고 감사 기록을 남기되, 이름이 상태 백업 파일 꼴이 아니면
+API는 감사 실패 정책으로 차단되지 않은 `GET /cluster/state-backup/files/{name}`에 저장소의 바이트를 그대로 `application/octet-stream`으로 답하고 감사 기록을 남기되, 이름이 상태 백업 파일 꼴이 아니면
 저장소를 읽지 않고 400으로 거절해야 한다(SHALL).
 
 #### Scenario: 있는 파일
@@ -288,6 +288,12 @@ API는 `GET /cluster/state-backup/files/{name}`에 저장소의 바이트를 그
 
 - **WHEN** `orbivisorctl state-backup download 20261222T023000Z.osb`를 실행한다
 - **THEN** 같은 이름의 파일을 주인만 읽고 쓰게(0600) 쓴다
+
+#### Scenario: 감사 기록 실패로 차단한다
+
+- **WHEN** 권한 검사를 통과했지만 이 노드의 감사 기록이 실패 중이고 실패 정책이 `block`이다
+- **THEN** 처리 전에 503 `audit_unavailable`과 `Retry-After: 5`를 돌려준다
+- **AND** 거절 횟수만 세고 이 거절을 별도의 감사 항목으로 쌓지 않는다
 
 ### Requirement: 저장소가 다른 노드의 로컬 풀에 있으면 그 노드에 묻는다
 
@@ -386,13 +392,14 @@ API는 상태 백업 저장소가 공유가 아닌 풀에 있고 그 저장소�
 | 실패한 백업은 까닭을 남기고 있던 파일을 지우지 않는다 | `crates/orbivisor-api/src/state_backup.rs::run_task` `crates/orbivisor-api/src/state_backup.rs::write_backup` | `crates/orbivisor-api/tests/state_backup.rs::backend_failure_sets_last_error_and_keeps_files` | 시험 |
 | 리더는 정한 시각에 백업 하나를 만든다 | `crates/orbivisor-api/src/state_backup.rs::schedule` `crates/orbivisor-api/src/state_backup.rs::put_state_backup` `crates/orbivisor-api/src/backup_jobs.rs::tick` | `crates/orbivisor-api/tests/state_backup.rs::scheduler_only_on_leader` | 시험 |
 | 파일 목록은 키 없이 머리만 읽어 새것부터 보인다 | `crates/orbivisor-api/src/state_backup.rs::files_in` `crates/orbivisor-api/src/state_backup.rs::read_head` `crates/orbivisor-api/src/state_backup.rs::configured_store` `crates/orbivisor-api/src/state_backup.rs::open_here` | `crates/orbivisor-api/tests/state_backup.rs::prune_orders_by_log_index_not_name` `crates/orbivisor-api/tests/state_backup.rs::same_second_name_gets_a_suffix` | 시험 |
-| 내려받기는 암호화된 파일을 그대로 주고 감사에 남긴다 | `crates/orbivisor-api/src/state_backup.rs::download_state_backup_file` `crates/orbivisor-types/src/state_backup.rs::valid_file_name` `crates/orbivisor-api/src/audit.rs::layer` `crates/orbivisorctl/src/state_backup.rs::write_private` | `crates/orbivisor-api/tests/state_backup.rs::run_writes_encrypted_file_and_prunes` `crates/orbivisor-api/tests/state_backup.rs::no_key_no_store_and_file_names` `crates/orbivisor-api/tests/state_backup.rs::audit_on_set_run_download` `crates/orbivisorctl/src/state_backup.rs::download_writes_the_file_owner_only` | 시험 |
+| 내려받기는 암호화된 파일을 그대로 주고 감사에 남긴다 | `crates/orbivisor-api/src/state_backup.rs::download_state_backup_file` `crates/orbivisor-types/src/state_backup.rs::valid_file_name` `crates/orbivisor-api/src/audit.rs::layer` `crates/orbivisorctl/src/state_backup.rs::write_private` `crates/orbivisor-api/src/authz_routes.rs::refuse_unaudited` `crates/orbivisor-api/src/authz_routes.rs::AUDITED_READS` | `crates/orbivisor-api/tests/state_backup.rs::run_writes_encrypted_file_and_prunes` `crates/orbivisor-api/tests/state_backup.rs::no_key_no_store_and_file_names` `crates/orbivisor-api/tests/state_backup.rs::audit_on_set_run_download` `crates/orbivisorctl/src/state_backup.rs::download_writes_the_file_owner_only` | 시험 |
 | 저장소가 다른 노드의 로컬 풀에 있으면 그 노드에 묻는다 | `crates/orbivisor-api/src/state_backup.rs::locate` `crates/orbivisor-api/src/state_backup.rs::owner_link` `crates/orbivisor-api/src/state_backup.rs::relay_bytes` `crates/orbivisor-peer/src/state_backup.rs::state_backup_unsupported` `crates/orbivisor-peer/src/state_backup.rs::decode` `crates/orbivisor-api/src/state_backup.rs::StateBackupFiles` | `crates/orbivisor-api/tests/two_nodes.rs::state_backup_files_on_another_node_are_relayed` `crates/orbivisor-api/src/state_backup.rs::the_relay_keeps_to_the_announced_size` `crates/orbivisor-peer/src/state_backup.rs::other_names_are_refused` | 시험 |
 | 웹은 클러스터 밖 저장소를 권하고 맞지 않는 값을 저장하지 않는다 | `web/src/settings/StateBackupSection.tsx::StateBackupSection` | `web/src/settings/StateBackupSection.test.tsx` | 시험 |
 | 저장된 비밀의 키는 봉인한 본문에 넣는다 | `crates/orbivisor-api/src/state_backup.rs::write_backup` `crates/orbivisor-api/src/state_backup.rs::run_task` `crates/orbivisor-cluster/src/secrets.rs::secret_keys_in_use` `crates/orbivisor-store/src/state_file.rs::encode_with_keys` | `crates/orbivisor-api/tests/state_backup.rs::a_sealed_cluster_puts_its_keys_inside_the_file` `crates/orbivisor-store/src/state_file.rs::keys_travel_inside_the_sealed_body` | 시험 |
 
 ## 확인 메모
 
+- 감사 실패 중 차단 조건과 거절 횟수 집계는 `audit-policy`의 공통 처리 코드에서 확인했다.
 - **계보**: 설계 `docs/superpowers/specs/2026-12-22-plan143-state-backup-patching-design.md`(143-2 상태 백업)와 계획
   `docs/superpowers/plans/2026-12-22-plan143-state-backup-patching.md`(Task 2·3·4, 실행 후 기록, 보안 검토 뒤 고친 것)가 만들었다. 보안 검토 뒤 로그 위치 차례의 보관 정리가
   더해졌다. 계획 171은 토큰을 제외하고 172는 비밀 키를 봉인된 본문에 넣으며 174는 새 백업에 표시 이름을 쓴다. 같은 계획의 업그레이드 전 사본, QEMU 판 사이 이동, 취약점 권고는 이 스펙이 아니다.

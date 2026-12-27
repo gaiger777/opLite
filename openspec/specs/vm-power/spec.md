@@ -366,6 +366,16 @@ Task 실행기는 `vm-reboot`이 끄기 전이나 다시 켜기 전에 같은 VM
 - **THEN** 드라이버가 SIGKILL을 보내고 10초를 더 기다린다
 - **AND** 그래도 남아 있으면 `phase`를 `stopped`로 적지 않고 2초 뒤 다시 강제로 끈다
 
+#### Scenario: 일반 격리 컨테이너가 이미 종료됐다
+
+- **WHEN** 드라이버가 종료 요청을 받아 컨테이너가 이미 종료된 것을 확인한다
+- **THEN** 추가 신호 없이 성공으로 끝낸다
+
+#### Scenario: 일반 격리 컨테이너의 감시 작업이 끝나지 않는다
+
+- **WHEN** 강제 종료 신호를 보낸 뒤 남아 있는 감시 작업이 20초 안에 끝나지 않는다
+- **THEN** 감시 작업을 다시 등록하고 `DriverError::Timeout`을 돌려준다
+
 ### Requirement: 끄기를 취소한 VM은 게스트가 꺼져도 다시 켠다
 
 노드는 끄기를 요청한 뒤 `spec.power`가 다시 `running`이 되면 그 끄기를 취소하고, 요청한 지 `acpi_timeout_secs` 안에 게스트가 앞선 요청대로
@@ -669,7 +679,7 @@ CLI는 `vm start`·`vm stop`·`vm reboot`을 같은 API로 보내고 Task가 끝
 | 뒤에 온 전원 요청이 앞의 전원 Task를 대체한다 | `crates/orbivisor-api/src/tasks.rs::superseded` `crates/orbivisor-api/src/tasks.rs::reboot` `crates/orbivisor-api/src/tasks.rs::stopped` | `crates/orbivisor-api/tests/vms.rs::force_stop_during_reboot_wins` `crates/orbivisor-api/tests/vms.rs::start_right_after_reboot_leaves_the_vm_running` `crates/orbivisor-api/tests/snapshot_tasks.rs::snapshot_tasks_do_not_supersede_a_reboot` | 시험 |
 | 노드는 자기에게 배정된 VM만 켜고 실제 상태를 적는다 | `crates/orbivisor-reconciler/src/worker.rs::start_stopped` `crates/orbivisor-reconciler/src/reconciler.rs::full_sync` `crates/orbivisor-reconciler/src/worker.rs::unassigned` | `crates/orbivisor-reconciler/tests/reconcile.rs::starts_assigned_vm_and_records_status` `crates/orbivisor-reconciler/tests/reconcile.rs::ignores_vms_not_assigned_to_this_node` `crates/orbivisor-reconciler/tests/reconcile.rs::the_start_time_is_set_on_start_and_cleared_on_stop` | 시험 |
 | 끄기는 게스트에 종료를 요청하고 시간이 지나면 강제로 끈다 | `crates/orbivisor-reconciler/src/worker.rs::reconcile` `crates/orbivisor-reconciler/src/worker.rs::stop_mode` `crates/orbivisord/src/config.rs::ReconcilerSection` | `crates/orbivisor-reconciler/tests/reconcile.rs::acpi_stop_completes_when_guest_shuts_down` `crates/orbivisor-reconciler/tests/reconcile.rs::stop_escalates_to_force_when_guest_ignores_acpi` `crates/orbivisor-reconciler/tests/reconcile.rs::unresponsive_vm_is_forced_off_after_acpi_timeout` `crates/orbivisor-reconciler/tests/tpm.rs::an_answering_agent_is_polled_and_shuts_the_vm_down` | 시험 |
-| 강제 정지는 게스트를 기다리지 않는다 | `crates/orbivisor-reconciler/src/reconciler.rs::force_stop` `crates/orbivisor-driver/src/qemu.rs::stop` | `crates/orbivisor-reconciler/tests/reconcile.rs::force_stop_does_not_wait_for_acpi` `crates/orbivisor-reconciler/tests/reconcile.rs::force_stop_is_ignored_while_power_is_running` | 시험 |
+| 강제 정지는 게스트를 기다리지 않는다 | `crates/orbivisor-reconciler/src/reconciler.rs::force_stop` `crates/orbivisor-driver/src/qemu.rs::stop` `crates/orbivisor-driver/src/container/driver.rs::stop` | `crates/orbivisor-reconciler/tests/reconcile.rs::force_stop_does_not_wait_for_acpi` `crates/orbivisor-reconciler/tests/reconcile.rs::force_stop_is_ignored_while_power_is_running` | 시험 |
 | 끄기를 취소한 VM은 게스트가 꺼져도 다시 켠다 | `crates/orbivisor-reconciler/src/worker.rs::on_event` | `crates/orbivisor-reconciler/tests/reconcile.rs::cancelled_stop_restarts_vm_when_guest_finishes_shutdown` `crates/orbivisor-reconciler/tests/reconcile.rs::new_stop_after_cancelled_stop_sends_acpi_again` | 시험 |
 | QMP를 붙잡는 작업 중에는 끄기를 미룬다 | `crates/orbivisor-reconciler/src/worker.rs::reconcile` | `crates/orbivisor-reconciler/tests/reconcile.rs::busy_vm_is_neither_unresponsive_nor_forced_off` | 시험 |
 | 요청하지 않은 종료는 게스트가 껐는지로 가른다 | `crates/orbivisor-reconciler/src/worker.rs::on_event` `crates/orbivisor-reconciler/src/worker.rs::write_power_off` | `crates/orbivisor-reconciler/tests/reconcile.rs::guest_shutdown_turns_power_off` `crates/orbivisor-reconciler/tests/reconcile.rs::host_kill_does_not_turn_power_off` | 시험 |
@@ -704,7 +714,7 @@ CLI는 `vm start`·`vm stop`·`vm reboot`을 같은 API로 보내고 Task가 끝
     고른다(`crates/orbivisor-api/src/vms.rs::start_spec`).
   - `docs/guide/vms.md`의 펌웨어 "한계"는 노드가 이미 정해진 VM의 `vm start`가 스케줄러를 거치지 않는다고 적었다 — 코드는 고정된 노드가 유지보수,
     배치 규칙, CPU·NUMA·GPU 같은 조건에 막히면 스케줄러로 다른 노드를 고른다. 펌웨어 능력은 이 조건에 없어 그 줄의 결론(켜다 실패)은 맞다.
-- **시험이 없는 시나리오**(코드로만 확인): 전원 동작에서 그 VM을 볼 권한도 없을 때의 404, 배치된 적 없는 VM의 끄기, 409 `busy`, 복제·백업 중의 `stop`·`reboot` 거절, 디스크 암호화·풀기 중의
+- **시험이 없는 시나리오**(코드로만 확인): 일반 격리 컨테이너의 강제 종료 뒤 감시 작업 시간 초과, 전원 동작에서 그 VM을 볼 권한도 없을 때의 404, 배치된 적 없는 VM의 끄기, 409 `busy`, 복제·백업 중의 `stop`·`reboot` 거절, 디스크 암호화·풀기 중의
   거절, 표시가 남은 템플릿 되돌리기 중의 거절, 켜기에서 노드마다의 까닭을 숨기는 것(같은 함수를 VM 만들기로 본 시험은
   `crates/orbivisor-api/tests/permissions.rs`에 있다), 저장소가 거절한 노드를 빼고 다시 고르는 것, GPU·보안·내장 DHCP 때문에 다른 노드를 고르는 것,
   디스크·NIC 밖의 장치를 바꾼 채 꺼지는 VM, 재시작 전의 오버커밋 한도 검사, HA VM의 미리 보기 경고 차례, 미리 보기의 409 `cluster_upgrading`,

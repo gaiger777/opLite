@@ -78,6 +78,11 @@ API는 앞 판이 풀지 못하는 종류나 칸을 쓴 Task를, 그 종류가 �
 - **WHEN** 그 노드가 두 기능을 알린 뒤 같은 Task를 만든다
 - **THEN** 만들어진다
 
+#### Scenario: 새 작업에 필요한 기능이 클러스터 일부에 없다
+
+- **WHEN** 작업 내용에 따라 `clone-snapshot`, `clone-many`, `update-bundles`, `guest-tools-inject` 또는 `containers`가 필요한데 해당 기능을 알리지 않은 노드가 있다
+- **THEN** 해당 기능을 필요로 하는 작업은 저장하기 전에 409 `cluster_upgrading`으로 거절한다
+
 ### Requirement: 목록은 볼 수 있는 Task만 준다
 
 API는 `GET /tasks`에 200으로 답하고, 요청한 주체가 읽을 수 있는 Task만 `items`에 담으며, `label` 질의가 있으면 그 조건에 모두 맞는
@@ -105,7 +110,7 @@ Task를 루트의 `cluster.read`로 읽게 하고, 읽을 수 없는 Task는 `GE
 
 - **WHEN** 다음 종류의 Task를 읽는다
 - **THEN** VM: `vm-start`, `vm-stop`, `vm-force-stop`, `vm-reboot`, `snapshot-create`, `snapshot-revert`, `snapshot-delete`, `vm-clone`,
-  `vm-migrate`, `vm-ha-recover`, `vm-backup`, `vm-hotplug`, `vm-replicate`, `vm-untemplate`, `vm-firmware-reset`, `vm-export`,
+  `vm-migrate`, `vm-ha-recover`, `vm-backup`, `vm-hotplug`, `vm-replicate`, `vm-untemplate`, `vm-template-tools`, `vm-firmware-reset`, `vm-export`,
   `file-restore-to-guest`는 대상 VM을 따른다
 - **AND** 볼륨: `volume-create`, `volume-import`, `volume-import-pool-file`, `volume-download`, `volume-delete`, `volume-flatten`, `volume-resize`,
   `volume-copy`는 그 볼륨을 쓰는 VM, 없으면 풀을, `volume-snapshot`, `volume-snapshot-delete`는 그 볼륨의 풀을 따른다
@@ -134,6 +139,12 @@ Task를 루트의 `cluster.read`로 읽게 하고, 읽을 수 없는 Task는 `GE
 - **WHEN** `{key}`에 Task의 id를 적는다
 - **THEN** 그 Task가 오고, UUID 모양이 아니면 이름으로 찾는다
 
+#### Scenario: 컨테이너 만들기 도중의 권한
+
+- **WHEN** 아직 VM이 등록되지 않은 `container-create` 작업을 읽는다
+- **THEN** 만들 VM의 id와 `draft.spec.folder`로 권한을 판단한다
+- **AND** VM이 등록된 뒤에는 실제 VM을 대상으로 판단한다
+
 ### Requirement: Task의 답은 비밀을 가린다
 
 API는 Task를 답할 때 받기 Task의 URL에서 사용자 정보와 질의 문자열을, 받기의 템플릿 초안과 복제의 덮어쓰기에서 cloud-init 비밀번호와
@@ -150,6 +161,11 @@ user-data를 가리고, `GET /tasks`와 `GET /tasks/{key}`에서는 그 Task의 
 - **WHEN** 관리자와 보기만 하는 사용자가 차례로 읽는다
 - **THEN** 두 답 모두 비밀번호가 `********`다
 - **AND** vendor-data는 관리자에게만 원문이고 보기만 하는 사용자에게는 `********`다
+
+#### Scenario: 컨테이너 초안의 다운로드 정보
+
+- **WHEN** `container-create` 작업에 원본 URL, 체크섬 URL과 초기화 비밀이 있다
+- **THEN** `draft.url`과 값이 있는 `draft.checksum_url`의 민감한 부분을 가리고 `draft.cloud_init`에도 초기화 정보의 공통 가림 규칙을 적용한다
 
 ### Requirement: 실행기는 자기 노드의 Task만 실행한다
 
@@ -272,7 +288,7 @@ user-data를 가리고, `GET /tasks`와 `GET /tasks/{key}`에서는 그 Task의 
 
 #### Scenario: 새 작업의 제한 시간
 
-- **WHEN** `node-package-install`, `node-update-prepare`, `container-create`, `vm-template-tools` 또는 자동 스냅샷 복제가 600초를 넘긴다
+- **WHEN** `node-package-install`, `node-update-prepare`, `container-create`, `vm-template-tools` 또는 임시 스냅샷을 쓰거나 `more`가 비어 있지 않은 여러 대 복제가 600초를 넘긴다
 - **THEN** 전체 시간 제한으로 끊지 않는다
 
 #### Scenario: 제한이 없는 종류
@@ -294,7 +310,7 @@ user-data를 가리고, `GET /tasks`와 `GET /tasks/{key}`에서는 그 Task의 
 
 ### Requirement: 재시작으로 끊긴 Task는 이어 하는 종류만 잇는다
 
-실행기는 다시 뜰 때 자기 노드의 `running` Task를, `node-upgrade`·`network-migrate`·`backup-live-restore`·`vmware-sync`·`vmware-cutover`·
+실행기는 다시 뜰 때 자기 노드의 `running` Task를, `node-upgrade`·`node-package-install`·`node-update-prepare`·`network-migrate`·`backup-live-restore`·`vmware-sync`·`vmware-cutover`·
 `vmware-revert`·`vmware-cleanup`이면 이어서 실행하고 그 밖의 종류면 실패로 끝내야 한다(SHALL).
 
 #### Scenario: 끊긴 VM 정지
@@ -309,6 +325,11 @@ user-data를 가리고, `GET /tasks`와 `GET /tasks/{key}`에서는 그 Task의 
 - **GIVEN** `node-upgrade` Task가 `running`이고 업그레이드 유닛이 아직 돈다
 - **WHEN** orbivisord가 다시 뜬다
 - **THEN** Task는 `running`으로 남고 유닛을 다시 띄우지 않으며, 유닛이 성공하면 `succeeded`다
+
+#### Scenario: 묶음 준비 또는 패키지 설치 도중 재시작
+
+- **WHEN** 이 노드의 `node-update-prepare` 또는 `node-package-install` 작업이 `running`인 채 데몬이 다시 시작한다
+- **THEN** `task_interrupted`로 끝내지 않고 이어서 실행한다
 
 ### Requirement: 실패는 원문과 원인 코드를 남긴다
 
@@ -660,7 +681,7 @@ Task를 만들고 기다리는 CLI 명령은 0.2초마다 Task를 다시 읽어 
 | 시작 전에 끝났거나 지워진 Task는 실행하지 않는다 | `crates/orbivisor-api/src/tasks.rs::begin` `crates/orbivisor-api/src/janitor.rs::apply` | `crates/orbivisor-api/tests/snapshot_tasks.rs::task_failed_by_someone_else_before_it_starts_is_not_run` `crates/orbivisor-api/src/janitor.rs::failing_a_task_the_executor_started_meanwhile_is_rejected` | 시험 |
 | 상태는 네 가지이고 시작·끝 시각과 진행률을 남긴다 | `crates/orbivisor-types/src/task.rs::TaskStatus` `crates/orbivisor-types/src/task.rs::TaskState` `crates/orbivisor-api/src/tasks.rs::set_status` | `crates/orbivisor-types/src/task.rs::status_times_are_optional_and_carried_over` `crates/orbivisor-api/tests/downloads.rs::shows_download_progress_and_takes_bodies_without_a_length` | 시험 |
 | 같은 대상의 Task는 맡은 노드에서 차례로 돈다 | `crates/orbivisor-api/src/tasks.rs::queue` `crates/orbivisor-api/src/tasks.rs::start` `crates/orbivisor-api/src/tasks.rs::set_status` | `crates/orbivisor-api/tests/clones.rs::clone_fails_cleanly_when_the_source_is_gone` `crates/orbivisor-api/tests/snapshot_tasks.rs::force_stop_during_a_memory_snapshot_fails_it_and_removes_the_tag` `crates/orbivisor-api/tests/tasks.rs::a_task_deleted_while_running_does_not_block_its_queue` | 시험 |
-| Task의 기본 제한 시간은 600초다 | `crates/orbivisor-api/src/tasks.rs::TaskRunnerConfig` `crates/orbivisor-api/src/tasks.rs::execute` `crates/orbivisor-api/src/tasks/failure.rs::resolve` | `crates/orbivisor-api/tests/clones.rs::timed_out_clone_removes_the_volumes_it_made` `crates/orbivisor-api/src/tasks/failure.rs::executor_errors` | 시험 |
+| Task의 기본 제한 시간은 600초다 | `crates/orbivisor-api/src/tasks.rs::TaskRunnerConfig` `crates/orbivisor-api/src/tasks.rs::execute` `crates/orbivisor-api/src/tasks/failure.rs::resolve` `crates/orbivisor-types/src/task.rs::needs_clone_many` | `crates/orbivisor-api/tests/clones.rs::timed_out_clone_removes_the_volumes_it_made` `crates/orbivisor-api/src/tasks/failure.rs::executor_errors` | 시험 |
 | 크기나 단계마다 한도가 따로 있는 종류에는 제한 시간을 두지 않는다 | `crates/orbivisor-api/src/tasks.rs` `crates/orbivisor-api/src/tasks.rs::execute` `crates/orbivisor-types/src/task.rs::is_ceph` `crates/orbivisor-types/src/task.rs::is_sdn` | `crates/orbivisor-api/tests/backup_tasks.rs::restore_makes_a_stopped_vm_from_the_backup` `crates/orbivisor-api/tests/vm_import_tasks.rs::imports_an_ova_into_a_stopped_vm` | 시험 |
 | 재시작으로 끊긴 Task는 이어 하는 종류만 잇는다 | `crates/orbivisor-api/src/tasks.rs::start` `crates/orbivisor-api/src/tasks/failure.rs::INTERRUPTED` | `crates/orbivisor-api/tests/tasks.rs::tasks_left_running_by_a_previous_opld_are_failed` `crates/orbivisor-api/tests/updates.rs::a_restarted_opld_keeps_watching_the_upgrade_unit` `crates/orbivisor-api/tests/network_migrate.rs::an_interrupted_migration_task_resumes` `crates/orbivisor-api/tests/vmware_sync.rs::a_restart_resumes_from_the_checkpoint_and_keeps_the_volumes` `crates/orbivisor-api/tests/live_restore_tasks.rs::store_backup_live_restore_runs_survives_restarts_and_pivots` | 시험 |
 | 실패는 원문과 원인 코드를 남긴다 | `crates/orbivisor-api/src/tasks.rs::fail` `crates/orbivisor-api/src/tasks/failure.rs::resolve` `crates/orbivisor-api/src/tasks/failure.rs::coded_over` `crates/orbivisor-types/src/task_failure.rs::TaskFailure` | `crates/orbivisor-api/src/tasks/failure.rs::picks_the_innermost_code_still_in_the_error` `crates/orbivisor-api/src/tasks/failure.rs::coded_over_replaces_the_inner_codes` `crates/orbivisor-api/src/tasks/failure.rs::outside_a_task_nothing_is_recorded` | 시험 |
@@ -701,6 +722,7 @@ Task를 만들고 기다리는 CLI 명령은 0.2초마다 Task를 다시 읽어 
     지우기 등 다른 종류도 적는다.
   - `crates/orbivisor-api/src/tasks.rs`의 `execute` 주석 — 이어 하는 것은 업그레이드만 — `start`는 일곱 종류를 잇는다.
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
+  - 묶음 준비·설치 재개와 컨테이너 생성 작업의 VM 등록 전후 권한 및 초안 가림은 코드에서 확인했다.
   - Task에 요청자와 대상의 이름을 남긴다: "사람이 시키지 않은 Task"(SDN 자동 관리 Task만 `sdn_auto.rs`가 본다), "대상을 지운 뒤".
   - 이미 일어난 일은 끝난 채 만드는 기록 Task로 남긴다: "기록으로만 쓰는 종류"는 HA 검사 기록만 `ha.rs`의 시험이 시각까지 본다.
   - 목록은 볼 수 있는 Task만 준다: "레이블로 거른다"(VM·볼륨 목록의 시험만 있다).
@@ -738,7 +760,7 @@ Task를 만들고 기다리는 CLI 명령은 0.2초마다 Task를 다시 읽어 
   - 요청의 감사 기록 — `audit-recording`, 실패의 원인 찾기 — `diagnose`, 홈과 머리줄 — `web-shell`
 - **남은 의문**(결함 의심은 모두 코드로만 확인, 재현하지 않음. 번호는 `openspec/README.md` 6절의 차이 대장):
   - 결함 의심(Q-43·Q-70·Q-80·Q-158): 크기에 비례해 오래 걸리는 종류가 600초에 끊긴다. 지금 동작 — `volume-import`, `volume-import-pool-file`,
-    `volume-delete`의 데이터 지우기, `volume-resize`, `vm-encrypt`·`vm-decrypt`는 제한이 없는 목록에 없다. 디스크를 전체 복사하는 `vm-clone`도
+    `volume-delete`의 데이터 지우기, `volume-resize`, `vm-encrypt`·`vm-decrypt`는 제한이 없는 목록에 없다. 디스크를 전체 복사하는 자동 스냅샷이 없는 한 대의 `vm-clone`도
     같다(대장에 없는 종류). 의심하는 까닭 — `execute`의 주석은 디스크 크기만큼 걸리는 일에 제한을 두지 않는다고 하고, 같은 일을 하는
     `volume-download`·`volume-copy`는 목록에 있다. Q-73은 일부만 겹친다: 크기를 먼저 적고 끊기면 되돌리지 않는 문제라, 제한을 없애도
     재시작으로 끊기면 남는다. 앵커 — `crates/orbivisor-api/src/tasks.rs::execute`.

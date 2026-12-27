@@ -65,6 +65,17 @@ API는 tar 앞의 `manifest.json`과 `manifest.sig`를 순서대로 읽고 서�
 - **WHEN** 서로 다른 패키지 두 개의 파일명이 같다
 - **THEN** 서명이 맞아도 400 `invalid_bundle`이다
 
+#### Scenario: 목록과 이름의 길이
+
+- **WHEN** 목록이 1 MiB를 넘거나 판이 64자 또는 파일 이름이 99자를 넘는다
+- **THEN** 400 `invalid_bundle`이다
+- **AND** 판과 이름은 첫 글자가 ASCII 영숫자이고 이후에도 ASCII 영숫자와 `._+~-`만 허용한다
+
+#### Scenario: 패키지 항목 형식
+
+- **WHEN** 패키지 크기가 0이거나 종류와 확장자가 다르거나 SHA-256이 소문자 16진수 64자와 다르다
+- **THEN** 서명이 맞아도 400 `invalid_bundle`이다
+
 ### Requirement: 패키지 순서와 실제 내용이 목록과 일치해야 한다
 
 API는 목록 순서대로 일반 파일의 이름·길이·SHA-256을 확인하고 파일 검증에 실패하면 임시 저장분을 치워야 한다(SHALL).
@@ -96,7 +107,7 @@ API는 검증한 목록을 `update-bundle`로 등록한 뒤 자동 준비를 시
 #### Scenario: 준비 요청 생성 실패
 
 - **WHEN** 묶음을 등록했으나 자동 준비 작업 생성이 실패한다
-- **THEN** 해당 실패를 기록하고 등록을 유지한다
+- **THEN** 등록을 유지하고 경고 로그를 남긴다. 작업을 만들지 못한 노드는 `failed`로 바꾸지 않고 `pending`에 남긴다
 
 ### Requirement: 다시 준비할 노드를 고른다
 
@@ -171,7 +182,7 @@ API는 온라인인 비위트니스 노드 중 `pending` 또는 `failed`인 노�
 
 #### Scenario: 형식 제한
 
-- **WHEN** 패키지 키를 가진 노드에 deb가 선택됐다
+- **WHEN** 설치한 판과 묶음의 판이 다르고 RPM 검증 키를 가진 노드에 deb가 선택됐다
 - **THEN** 해당 노드의 준비가 실패한다
 
 #### Scenario: 키를 싣지 않은 판
@@ -261,7 +272,7 @@ CLI는 묶음 관리 명령을 해당 API로 보내고 미리 보기와 시작�
 |---|---|---|---|
 | 조회와 쓰기에 필요한 권한이 다르다 | `crates/orbivisor-api/src/authz_routes.rs::ROUTES` `crates/orbivisor-api/src/update_bundles.rs::list_bundles` `crates/orbivisor-api/src/update_bundles.rs::upload_bundle` `crates/orbivisor-api/src/update_bundles.rs::prepare_bundle` `crates/orbivisor-api/src/update_bundles.rs::delete_bundle` | `crates/orbivisor-api/tests/update_bundles.rs::only_administrators_upload_and_mixed_or_keyless_clusters_refuse` | 시험 |
 | 업로드 전에 기능·키와 보관 수를 확인한다 | `crates/orbivisor-api/src/update_bundles.rs::receive` `crates/orbivisor-api/src/update_bundles.rs::release_key` | `crates/orbivisor-api/tests/update_bundles.rs::only_administrators_upload_and_mixed_or_keyless_clusters_refuse` `crates/orbivisor-api/tests/update_bundles.rs::bundles_in_use_stay_and_the_cluster_keeps_three` `crates/orbivisor-api/tests/update_bundles.rs::a_signed_bundle_is_stored_prepared_and_deleted` | 시험 |
-| 서명한 목록을 먼저 검사한다 | `crates/orbivisor-api/src/update_bundles.rs::receive` `crates/orbivisor-api/src/update_bundles.rs::bundle_error` `crates/orbivisor-types/src/update_bundle.rs::verify` `crates/orbivisor-types/src/update_bundle.rs::parse` | `crates/orbivisor-api/tests/update_bundles.rs::broken_or_unsigned_bundles_leave_nothing_behind` `crates/orbivisor-types/src/update_bundle.rs::edited_or_foreign_signatures_are_refused_before_parsing` `crates/orbivisor-types/src/update_bundle.rs::bad_names_sizes_and_formats_are_refused_even_when_signed` | 시험 |
+| 서명한 목록을 먼저 검사한다 | `crates/orbivisor-api/src/update_bundles.rs::receive` `crates/orbivisor-api/src/update_bundles.rs::bundle_error` `crates/orbivisor-types/src/update_bundle.rs::verify` `crates/orbivisor-types/src/update_bundle.rs::parse` `crates/orbivisor-types/src/update_bundle.rs::plain` | `crates/orbivisor-api/tests/update_bundles.rs::broken_or_unsigned_bundles_leave_nothing_behind` `crates/orbivisor-types/src/update_bundle.rs::edited_or_foreign_signatures_are_refused_before_parsing` `crates/orbivisor-types/src/update_bundle.rs::bad_names_sizes_and_formats_are_refused_even_when_signed` | 시험 |
 | 패키지 순서와 실제 내용이 목록과 일치해야 한다 | `crates/orbivisor-api/src/update_bundles.rs::receive` `crates/orbivisor-api/src/update_bundles.rs::entry` `crates/orbivisor-api/src/update_bundles.rs::finish` `crates/orbivisor-api/src/update_bundles.rs::Part` | `crates/orbivisor-api/tests/update_bundles.rs::broken_or_unsigned_bundles_leave_nothing_behind` | 시험 |
 | 업로드와 노드별 준비는 따로 완료된다 | `crates/orbivisor-api/src/update_bundles.rs::receive` `crates/orbivisor-api/src/update_bundles.rs::prepare_all` `crates/orbivisor-api/src/update_bundles.rs::prepare` `crates/orbivisor-api/src/update_bundles.rs::view` | `crates/orbivisor-api/tests/update_bundles.rs::a_signed_bundle_is_stored_prepared_and_deleted` `crates/orbivisor-api/tests/update_bundles.rs::a_node_that_cannot_install_says_why_and_can_prepare_again` | 시험 |
 | 다시 준비할 노드를 고른다 | `crates/orbivisor-api/src/update_bundles.rs::prepare_bundle` `crates/orbivisor-api/src/update_bundles.rs::prepare_all` `crates/orbivisor-api/src/update_bundles.rs::view` | `crates/orbivisor-api/tests/update_bundles.rs::a_node_that_cannot_install_says_why_and_can_prepare_again` | 시험 |
