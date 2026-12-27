@@ -1,6 +1,6 @@
 # vm-firmware
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 compute · 계보 계획 21, 59 · 안내서 `docs/guide/vms.md#vtpm과-secure-boot`
+> 기준 main `79184548` (2026-12-27) · 도메인 compute · 계보 계획 21, 59 · 안내서 `docs/guide/vms.md#vtpm과-secure-boot`
 
 ## Purpose
 
@@ -60,6 +60,11 @@ Task나 라이브 복원이 걸린 VM의 초기화를 409로 거절해야 한다
 
 - **WHEN** 백업 Task가 끝나지 않은 꺼진 VM의 초기화를 부른다
 - **THEN** 409 `vm_busy`다(내보내기 Task면 `vm_exporting`, 라이브 복원이면 `vm_restoring`)
+
+#### Scenario: 컨테이너와 도구 설치 중인 VM
+
+- **WHEN** 다른 조건이 맞는 컨테이너 또는 `vm-template-tools`가 끝나지 않은 꺼진 VM에 펌웨어 초기화 요청을 보낸다
+- **THEN** 컨테이너는 409 `container_unsupported`, 도구 설치 중인 VM은 409 `vm_busy`다
 
 ### Requirement: 초기화는 UEFI 변수를 가진 노드에서 돈다
 
@@ -591,7 +596,7 @@ CLI와 웹 화면은 VM의 TPM 상태를 가진 노드와 사본 노드, 그리�
 |---|---|---|---|
 | 초기화는 설정 권한으로 받아 Task로 한다 | `crates/orbivisor-api/src/vm_firmware.rs::reset_firmware` `crates/orbivisor-api/src/vm_firmware.rs::reset_detail` `crates/orbivisor-api/src/authz_routes.rs::ROUTES` | `crates/orbivisor-api/tests/vtpm_api.rs::firmware_reset_makes_a_task_for_a_stopped_vm` `crates/orbivisor-api/src/vm_firmware.rs::the_audit_detail_names_what_was_reset` | 시험 |
 | 초기화 요청은 지울 것을 적는다 | `crates/orbivisor-api/src/vm_firmware.rs::reset_firmware` `crates/orbivisor-api/src/vm_firmware.rs::FirmwareResetRequest` | `crates/orbivisor-api/tests/vtpm_api.rs::firmware_reset_makes_a_task_for_a_stopped_vm` | 시험 |
-| 꺼져 있고 자리 잡은 VM만 초기화한다 | `crates/orbivisor-api/src/vm_firmware.rs::reset_firmware` `crates/orbivisor-api/src/snapshots.rs::check_not_busy` `crates/orbivisor-api/src/snapshots.rs::check_no_snapshot_task` `crates/orbivisor-api/src/tasks/firmware.rs::reset` | `crates/orbivisor-api/tests/vtpm_api.rs::firmware_reset_makes_a_task_for_a_stopped_vm` `crates/orbivisor-api/tests/vtpm_tasks.rs::firmware_reset_bumps_the_epoch_and_removes_this_nodes_files` | 시험 |
+| 꺼져 있고 자리 잡은 VM만 초기화한다 | `crates/orbivisor-api/src/vm_firmware.rs::reset_firmware` `crates/orbivisor-api/src/snapshots.rs::check_not_busy` `crates/orbivisor-api/src/snapshots.rs::check_no_snapshot_task` `crates/orbivisor-api/src/tasks/firmware.rs::reset` `crates/orbivisor-api/src/containers.rs::refuse` `crates/orbivisor-api/src/snapshots.rs::check_settled` `crates/orbivisor-api/src/snapshots.rs::check_no_inject_task` | `crates/orbivisor-api/tests/vtpm_api.rs::firmware_reset_makes_a_task_for_a_stopped_vm` `crates/orbivisor-api/tests/vtpm_tasks.rs::firmware_reset_bumps_the_epoch_and_removes_this_nodes_files` `crates/orbivisor-api/tests/containers.rs::unsupported_actions_say_so` | 시험 |
 | 초기화는 UEFI 변수를 가진 노드에서 돈다 | `crates/orbivisor-api/src/vm_firmware.rs::reset_node` `crates/orbivisor-api/src/snapshots.rs::vm_placement` | `crates/orbivisor-api/tests/vtpm_api.rs::a_vars_only_reset_of_a_tpm_vm_needs_its_node` | 시험 |
 | 초기화는 회차를 올리고 고른 것만 버린다 | `crates/orbivisor-api/src/tasks/firmware.rs::reset` `crates/orbivisor-api/src/tasks/firmware.rs::reset_status` `crates/orbivisor-api/src/tasks/firmware.rs::write_reset` | `crates/orbivisor-api/tests/vtpm_tasks.rs::firmware_reset_bumps_the_epoch_and_removes_this_nodes_files` `crates/orbivisor-api/tests/vtpm_tasks.rs::a_reset_also_drops_files_left_from_an_older_reset` `crates/orbivisor-api/src/tasks/firmware.rs::reset_of_the_vars_keeps_the_tpm_holder_and_copies` `crates/orbivisor-api/src/tasks/firmware.rs::reset_of_the_tpm_keeps_the_vars_of_this_node` | 시험 |
 | 초기화는 다른 노드에 남은 옛 파일도 지운다 | `crates/orbivisor-api/src/tasks/firmware.rs::purge_elsewhere` `crates/orbivisor-peer/src/server.rs::purge_firmware` `crates/orbivisor-peer/src/firmware.rs::purge` | `crates/orbivisor-api/tests/two_nodes.rs::a_tpm_reset_removes_old_tpm_states_on_other_nodes` `crates/orbivisor-peer/tests/grpc.rs::firmware_purge_removes_old_files_only` | 시험 |

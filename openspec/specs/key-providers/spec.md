@@ -1,6 +1,6 @@
 # key-providers
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 storage · 계보 계획 103 · 안내서 `docs/guide/encryption.md#키-공급자-내장과-kmip`, `docs/guide/encryption.md#복구-키`, `docs/guide/encryption.md#키-바꾸기회전`
+> 기준 main `79184548` (2026-12-27) · 도메인 storage · 계보 계획 103 · 안내서 `docs/guide/encryption.md#키-공급자-내장과-kmip`, `docs/guide/encryption.md#복구-키`, `docs/guide/encryption.md#키-바꾸기회전`
 
 ## Purpose
 
@@ -118,7 +118,7 @@ API는 공급자 목록·조회에 루트의 `cluster.read`를, 만들기·기�
 
 ### Requirement: 내장 공급자의 KEK는 노드의 키 파일에만 둔다
 
-노드는 내장 공급자의 KEK를 데이터 디렉터리의 `keys/<kek_id>.key`에 날 32바이트로 쓰고(디렉터리 0700, 파일 0600), 클러스터 저장소에는 KEK의
+노드는 내장 공급자의 KEK를 먼저 데이터 디렉터리의 `keys/<kek_id>.key`에 날 32바이트로 쓰고(디렉터리 0700, 파일 0600), 클러스터 저장소에는 KEK의
 지문인 `kek_id`만 두어야 한다(SHALL).
 
 #### Scenario: 만든 노드의 키 파일
@@ -130,7 +130,17 @@ API는 공급자 목록·조회에 루트의 `cluster.read`를, 만들기·기�
 #### Scenario: 노드를 다시 켠다
 
 - **WHEN** orbivisord가 시작한다
-- **THEN** 키 디렉터리의 `.key` 파일을 모두 메모리로 읽는다
+- **THEN** 키 디렉터리의 유효한 `.key` 파일을 메모리로 읽고 `.cred` 파일은 TPM으로 풀기를 시도한다
+
+#### Scenario: 다른 곳에서 되찾을 수 있는 키
+
+- **WHEN** TPM을 쓸 수 있는 노드가 키를 맞출 때 다른 온라인 노드의 `ready_keks`나 상태 백업의 `secret_keys`에 해당 id가 있다
+- **THEN** 봉인한 키를 다시 풀어 확인하고 `keys/<kek_id>.cred`에 쓴 뒤에만 평문 `.key` 파일을 지운다
+
+#### Scenario: 다른 사본이나 TPM을 쓸 수 없다
+
+- **WHEN** 다른 사본이 확인되지 않거나 TPM으로 봉인한 키를 풀어 확인하지 못한다
+- **THEN** 평문 키 파일을 지우지 않는다
 
 ### Requirement: 복구 키는 만들기와 회전의 답에만 나온다
 
@@ -273,9 +283,14 @@ KMS에서 받아야 한다(SHALL).
 - **WHEN** 새 노드가 KEK를 맞춘다
 - **THEN** 위트니스가 아닌 온라인 노드에게 차례로(노드마다 10초까지) 물어 받은 KEK를 자기 키 디렉터리에 쓴다
 
+#### Scenario: TPM이 바뀌었다
+
+- **WHEN** 노드가 봉인 파일을 풀지 못해 해당 KEK가 메모리에 없는 채로 키를 맞춘다
+- **THEN** 지금 쓰는 공급자가 없는 키도 다른 노드에서 다시 받으려 한다. 구하지 못하면 봉인 파일을 남긴다
+
 ### Requirement: 내장 KEK는 클러스터 멤버에게만 준다
 
-노드는 노드 사이 RPC `KekFetch`를 클라이언트 인증서가 클러스터 멤버를 가리키는 상대에게만 답하고, 메모리에만 둔 KMIP KEK는 주지 않아야
+노드는 노드 사이 RPC `KekFetch`를 클라이언트 인증서로 확인한 현재 멤버 중 위트니스가 아닌 노드 기록이 있는 상대에게만 허용하고, 메모리에만 둔 KMIP KEK는 주지 않아야
 한다(SHALL).
 
 #### Scenario: 멤버가 아닌 상대
@@ -288,6 +303,11 @@ KMS에서 받아야 한다(SHALL).
 - **GIVEN** 노드가 KMIP KEK를 메모리에 갖고 있다
 - **WHEN** 다른 노드가 그 `kek_id`를 묻는다
 - **THEN** 키가 없다고 답한다(`not_found`)
+
+#### Scenario: 키를 받을 수 없는 노드
+
+- **WHEN** 위트니스 또는 합류 목록에만 있고 아직 멤버가 아닌 노드의 인증서로 `KekFetch`를 부른다
+- **THEN** `permission_denied`이고 키가 없다
 
 ### Requirement: 실패한 KMS에는 간격을 늘려 다시 묻는다
 
@@ -307,12 +327,12 @@ KMS에서 받아야 한다(SHALL).
 
 ### Requirement: 노드는 가진 KEK와 받지 못한 공급자를 상태로 알린다
 
-공급자가 있는 클러스터에서 위트니스가 아닌 노드는 KEK를 맞출 때마다 가진 모든 KEK의 id를 `status.crypto.ready_keks`에, 지금 KEK를 갖지 못한
+공급자가 있거나 노드에 키가 남아 있는 클러스터에서 위트니스가 아닌 노드는 KEK를 맞출 때마다 가진 모든 KEK의 id를 `status.crypto.ready_keks`에, 지금 KEK를 갖지 못한
 공급자의 이름과 까닭을 `status.crypto.provider_errors`에 적어야 한다(SHALL).
 
 #### Scenario: 모두 받았다
 
-- **WHEN** 공급자가 하나이고 노드가 그 KEK를 갖고 있다
+- **WHEN** 다른 키가 없고 노드가 공급자 하나의 KEK만 봉인하지 않은 채 갖고 있다
 - **THEN** `status.crypto`는 `{"ready_keks": [<kek_id>]}`이고 `provider_errors` 칸은 없다
 
 #### Scenario: KMS에 문제가 있다
@@ -337,6 +357,11 @@ KMS에서 받아야 한다(SHALL).
 
 - **WHEN** 공급자를 만들거나 회전한 답을 받은 직후 노드 상태를 본다
 - **THEN** 그 일을 맡은 노드도 다음 맞추기(10초 간격)까지는 `ready_keks`에 새 `kek_id`가 없다
+
+#### Scenario: 봉인한 파일이 있다
+
+- **WHEN** 내장 공급자의 KEK를 메모리에 가지고 있고 같은 id의 파일을 TPM으로 봉인했다
+- **THEN** `ready_keks`와 `tpm_keks`에 그 id가 함께 나타난다. `tpm_keks`는 빈 목록이면 생략한다
 
 ### Requirement: KEK를 받지 못한 노드에 경보가 울린다
 
@@ -625,15 +650,15 @@ CLI는 `key-provider list`에서 공급자마다 지금 KEK를 `ready_keks`로 �
 | 만든 뒤에는 기본 여부만 바꾼다 | `crates/orbivisor-api/src/key_providers.rs::UpdateKeyProviderRequest` `crates/orbivisor-api/src/key_providers.rs::update_key_provider` `crates/orbivisor-api/src/error.rs::ApiError` | — | 코드 |
 | 모든 노드가 디스크 암호화를 알 때만 KEK를 만들거나 되살린다 | `crates/orbivisor-api/src/cluster.rs::require_feature` `crates/orbivisor-types/src/node.rs::DISK_ENCRYPTION` `crates/orbivisor-api/src/key_providers.rs::rotate_key_provider` `crates/orbivisor-api/src/key_providers.rs::restore_key_provider` | `crates/orbivisor-api/tests/key_providers.rs::mixed_versions_and_non_admins_are_refused` | 시험 |
 | 보기는 클러스터 읽기, 바꾸기는 클러스터 관리 권한이 있어야 한다 | `crates/orbivisor-api/src/authz_routes.rs::ROUTES` `crates/orbivisor-api/src/resources.rs::lookup` | `crates/orbivisor-api/tests/key_providers.rs::mixed_versions_and_non_admins_are_refused` | 시험 |
-| 내장 공급자의 KEK는 노드의 키 파일에만 둔다 | `crates/orbivisor-api/src/key_ring.rs::KeyRing` `crates/orbivisor-api/src/key_ring.rs::store` `crates/orbivisor-api/src/key_providers.rs::new_kek` `crates/orbivisor-types/src/disk_key.rs::Kek` | `crates/orbivisor-api/tests/key_providers.rs::create_returns_the_recovery_key_once_and_writes_the_kek_locally` `crates/orbivisor-api/src/key_ring.rs::stores_with_private_modes_and_reopens` | 시험 |
+| 내장 공급자의 KEK는 노드의 키 파일에만 둔다 | `crates/orbivisor-api/src/key_ring.rs::KeyRing` `crates/orbivisor-api/src/key_ring.rs::store` `crates/orbivisor-api/src/key_providers.rs::new_kek` `crates/orbivisor-types/src/disk_key.rs::Kek` `crates/orbivisor-api/src/key_ring.rs::kept_elsewhere` `crates/orbivisor-api/src/key_ring.rs::seal` `crates/orbivisor-api/src/key_ring.rs::unseal` | `crates/orbivisor-api/tests/key_providers.rs::create_returns_the_recovery_key_once_and_writes_the_kek_locally` `crates/orbivisor-api/src/key_ring.rs::stores_with_private_modes_and_reopens` `crates/orbivisor-api/src/key_ring.rs::key_files_are_sealed_with_the_tpm_and_replaced_after_a_tpm_reset` | 시험 |
 | 복구 키는 만들기와 회전의 답에만 나온다 | `crates/orbivisor-api/src/key_providers.rs::KeyProviderWithRecovery` `crates/orbivisor-api/src/key_providers.rs::recovery_key` | `crates/orbivisor-api/tests/key_providers.rs::create_returns_the_recovery_key_once_and_writes_the_kek_locally` `crates/orbivisor-api/tests/key_providers.rs::rotate_rewraps_volume_keys_and_delete_waits_for_users` `crates/orbivisor-api/tests/key_providers.rs::kmip_provider_keeps_the_kek_in_memory_and_rotates` | 시험 |
 | KMIP 클라이언트 키는 쓰기 전용이다 | `crates/orbivisor-types/src/key_provider.rs::redact` `crates/orbivisor-api/src/resources.rs::list_key_providers` `crates/orbivisor-api/src/key_providers.rs::public` `crates/orbivisor-api/src/watch.rs::redact` `crates/orbivisor-types/src/key_provider.rs::redact_provider_json` `crates/orbivisor-types/src/history.rs::history_mask` | `crates/orbivisor-api/tests/key_providers.rs::kmip_provider_keeps_the_kek_in_memory_and_rotates` `crates/orbivisor-types/src/key_provider.rs::redaction_drops_secrets_only` `crates/orbivisor-types/src/history.rs::view_redaction_is_covered_by_history_mask` | 시험 |
 | KMIP 공급자의 KEK는 KMS에 만들고 노드 메모리에만 둔다 | `crates/orbivisor-api/src/key_providers.rs::new_kmip_kek` `crates/orbivisor-api/src/kmip.rs::create_key` `crates/orbivisor-api/src/key_ring.rs::keep_in_memory` | `crates/orbivisor-api/tests/key_providers.rs::kmip_provider_keeps_the_kek_in_memory_and_rotates` | 시험 |
 | KMS에는 상호 TLS로 주소를 차례로 시도한다 | `crates/orbivisor-api/src/kmip.rs::connect` `crates/orbivisor-api/src/kmip.rs::call` `crates/orbivisor-api/src/kmip.rs::DEFAULT_PORT` `crates/orbivisor-api/src/kmip.rs::TIMEOUT` | `crates/orbivisor-api/tests/key_providers.rs::kmip_provider_keeps_the_kek_in_memory_and_rotates` `crates/orbivisor-api/tests/key_providers.rs::kmip_create_reports_unreachable_and_bad_settings` `crates/orbivisor-api/src/kmip.rs::addresses_default_to_port_5696` | 시험 |
 | KMS에 새 키를 만들지 못하면 502로 알리고 공급자를 바꾸지 않는다 | `crates/orbivisor-api/src/key_providers.rs::new_kmip_kek` `crates/orbivisor-api/src/key_providers.rs::kmip_error` `crates/orbivisor-api/src/kmip.rs::KmipError` `crates/orbivisor-api/src/kmip.rs::read_message` | `crates/orbivisor-api/tests/key_providers.rs::kmip_create_reports_unreachable_and_bad_settings` | 시험 |
 | 지문이 맞는 32바이트 키만 KEK로 쓴다 | `crates/orbivisor-api/src/key_ring.rs::read_kek` `crates/orbivisor-api/src/key_ring.rs::kmip_fetch` `crates/orbivisor-api/src/key_ring.rs::kek` `crates/orbivisor-api/src/kmip.rs::key_from_get` | `crates/orbivisor-api/src/key_ring.rs::stores_with_private_modes_and_reopens` `crates/orbivisor-api/src/kmip.rs::replies_give_the_payload_or_a_readable_failure` | 시험 |
-| 노드는 없는 KEK를 스스로 받아 온다 | `crates/orbivisor-api/src/key_ring.rs::KeyRingKeeper` `crates/orbivisor-api/src/key_ring.rs::sync_once` `crates/orbivisor-api/src/key_ring.rs::kek` `crates/orbivisor-api/src/key_ring.rs::FETCH_TIMEOUT` | `crates/orbivisor-api/tests/key_providers.rs::keeper_gets_kmip_keys_and_reports_provider_errors` | 시험 |
-| 내장 KEK는 클러스터 멤버에게만 준다 | `crates/orbivisor-peer/src/server.rs::kek_fetch` `crates/orbivisor-peer/src/server.rs::authorize` `crates/orbivisor-api/src/key_ring.rs::stored` `crates/orbivisor-peer/src/keys.rs::KekSource` | — | 코드 |
+| 노드는 없는 KEK를 스스로 받아 온다 | `crates/orbivisor-api/src/key_ring.rs::KeyRingKeeper` `crates/orbivisor-api/src/key_ring.rs::sync_once` `crates/orbivisor-api/src/key_ring.rs::kek` `crates/orbivisor-api/src/key_ring.rs::FETCH_TIMEOUT` `crates/orbivisor-api/src/key_ring.rs::unseal` | `crates/orbivisor-api/tests/key_providers.rs::keeper_gets_kmip_keys_and_reports_provider_errors` `crates/orbivisor-api/src/key_ring.rs::key_files_are_sealed_with_the_tpm_and_replaced_after_a_tpm_reset` | 시험 |
+| 내장 KEK는 클러스터 멤버에게만 준다 | `crates/orbivisor-peer/src/server.rs::kek_fetch` `crates/orbivisor-peer/src/server.rs::authorize` `crates/orbivisor-api/src/key_ring.rs::stored` `crates/orbivisor-peer/src/keys.rs::KekSource` `crates/orbivisor-peer/src/server.rs::authorize_keys` `crates/orbivisor-peer/src/server.rs::authorize_raft` | — | 코드 |
 | 실패한 KMS에는 간격을 늘려 다시 묻는다 | `crates/orbivisor-api/src/key_ring.rs::retry_due` `crates/orbivisor-api/src/key_ring.rs::failed` `crates/orbivisor-api/src/key_ring.rs::KMIP_RETRY_MIN` `crates/orbivisor-api/src/key_ring.rs::KMIP_RETRY_MAX` | — | 코드 |
 | 노드는 가진 KEK와 받지 못한 공급자를 상태로 알린다 | `crates/orbivisor-api/src/key_ring.rs::sync_once` `crates/orbivisor-api/src/key_ring.rs::write_crypto` `crates/orbivisor-types/src/node.rs::NodeCrypto` | `crates/orbivisor-api/tests/key_providers.rs::keeper_gets_kmip_keys_and_reports_provider_errors` `crates/orbivisor-api/tests/key_providers.rs::kmip_provider_keeps_the_kek_in_memory_and_rotates` | 시험 |
 | KEK를 받지 못한 노드에 경보가 울린다 | `crates/orbivisor-api/src/alerts/engine.rs::key_provider_findings` `crates/orbivisor-types/src/alert.rs::applies_to_node` `crates/orbivisor-types/src/alert.rs::is_disk_encryption` `crates/orbivisor-types/src/alert.rs::KeyProviderUnreachable` | `crates/orbivisor-api/tests/alerts.rs::a_node_without_a_provider_key_raises_key_provider_unreachable` `crates/orbivisor-types/src/alert.rs::key_provider_unreachable_condition` | 시험 |

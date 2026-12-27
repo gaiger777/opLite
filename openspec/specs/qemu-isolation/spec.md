@@ -1,6 +1,6 @@
 # qemu-isolation
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 compute · 계보 계획 98, 99 · 안내서 `docs/guide/vms.md#qemu-격리`, `docs/guide/vms.md#부채널과-메모리-줄이기`
+> 기준 main `79184548` (2026-12-27) · 도메인 compute · 계보 계획 98, 99 · 안내서 `docs/guide/vms.md#qemu-격리`, `docs/guide/vms.md#부채널과-메모리-줄이기`
 
 ## Purpose
 
@@ -517,6 +517,11 @@ Linux 노드는 `ksm = true`로 시작하면 `/sys/kernel/mm/ksm/run`이 `0`일 
 
 - **WHEN** GPU나 hugepages를 쓰는 VM, 또는 기밀 VM을 켠다
 - **THEN** 장치를 달지 않는다
+
+#### Scenario: 별도 커널로 부팅한다
+
+- **WHEN** 노드 설정이 꺼져 있지만 모든 노드가 `free-page-reporting`을 알리고 장치 조건을 갖춘 강한 격리 컨테이너를 시작한다
+- **THEN** 이 컨테이너는 빈 페이지 반환을 켠다. 기능과 장치 조건은 그대로 적용한다
 
 ### Requirement: 받는 쪽은 켤 때 기록한 풍선 장치 유무를 따른다
 

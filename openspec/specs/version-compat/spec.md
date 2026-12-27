@@ -1,6 +1,6 @@
 # version-compat
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 cluster · 계보 계획 32, 74, 79, 88 · 안내서 `docs/guide/patching.md#스키마-판-규칙`
+> 기준 main `79184548` (2026-12-27) · 도메인 cluster · 계보 계획 32, 74, 79, 88 · 안내서 `docs/guide/patching.md#스키마-판-규칙`
 
 ## Purpose
 
@@ -178,7 +178,7 @@ API는 판의 유무로 막는 쓰기에서 `version`을 적지 않은 노드가
 
 ### Requirement: 클러스터가 쓸 수 있는 기능을 한 번에 읽는다
 
-API는 `GET /cluster/features`에 클러스터 이름 `name`, 답한 노드의 판 `version`, 모든 노드가 알리는 기능만 이름 순으로 담은 `features`를 200으로
+API는 `GET /cluster/features`에 클러스터의 최초 이름 `name`, 답한 노드의 판 `version`, 모든 노드가 알리는 기능만 이름 순으로 담은 `features`를 200으로
 답해야 한다(SHALL).
 
 #### Scenario: 한 노드가 기능 하나를 모른다
@@ -201,6 +201,11 @@ API는 `GET /cluster/features`에 로그인만 요구하고 권한은 보지 않
 
 - **WHEN** 인증 없이 부른다
 - **THEN** 401이다
+
+#### Scenario: 클러스터 이름을 바꿨다
+
+- **WHEN** 최초 이름이 `lab`인 클러스터의 표시 이름을 `east`로 바꾸고 로그인한 사용자가 `GET /cluster/features`를 부른다
+- **THEN** `name`은 `lab`으로 남는다. 이 값으로 쿠버네티스의 `region`을 유지한다
 
 ### Requirement: 웹 홈은 판이 섞인 동안 경고한다
 

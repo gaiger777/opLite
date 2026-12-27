@@ -1,6 +1,6 @@
 # watch-stream
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 cluster · 계보 계획 62, 100 · 안내서 `docs/guide/web-ui.md`, `docs/guide/folders.md#404와-403-거르는-곳`
+> 기준 main `79184548` (2026-12-27) · 도메인 cluster · 계보 계획 62, 100 · 안내서 `docs/guide/web-ui.md`, `docs/guide/folders.md#404와-403-거르는-곳`
 
 ## Purpose
 
@@ -274,6 +274,11 @@ API는 변경의 `resource`에 저장된 객체를 담고, 백업의 잠금과 �
 - **WHEN** `router`, `floating-ip`, `load-balancer`의 변경이 온다
 - **THEN** 목록이 덧붙이는 `gateways`·`hosting`(라우터), `state`·`vm_name`(유동 IP), `vip_state`·`members`(부하 분산기)가 없다
 
+#### Scenario: 자동 확장의 원본을 볼 수 없다
+
+- **WHEN** 부하 분산기는 볼 수 있지만 자동 확장의 원본 VM을 볼 수 없는 주체가 변경을 구독한다
+- **THEN** 그 부하 분산기의 변경에서 `status.autoscale`은 빠진다
+
 ### Requirement: 비밀은 변경에 싣지 않는다
 
 API는 목록·조회 응답이 빼거나 가리는 비밀을 변경 메시지에서도 빼거나 가려야 한다(SHALL).
@@ -301,6 +306,11 @@ API는 목록·조회 응답이 빼거나 가리는 비밀을 변경 메시지�
 - **THEN** `spec.op.url`은 `https://***@a.example/x.iso?***`다
 - **AND** `settings`의 이미지 카탈로그 주소와 체크섬 주소도 같은 방식으로 가리며, `GET /settings`가 그대로 주는 관리자에게도 변경에서는 가린다
 
+#### Scenario: 컨테이너 생성 작업
+
+- **WHEN** `container-create` Task의 변경을 받는다
+- **THEN** `draft.url`과 `draft.checksum_url`에서 비밀 부분을 가리며 `draft.cloud_init`의 문자열 `password`와 `user_data`는 관리자에게도 가린다
+
 ### Requirement: vendor-data는 VM을 고칠 수 있는 구독자에게만 보인다
 
 API는 VM·스냅샷·백업의 변경과 cloud-init을 실은 Task의 변경에서, 구독자에게 그 변경의 주인에 대한 `vm.config`가 없으면 `vendor_data`도 가려야 한다(SHALL).
@@ -319,6 +329,11 @@ API는 VM·스냅샷·백업의 변경과 cloud-init을 실은 Task의 변경에
 
 - **WHEN** cloud-init을 실은 `vm-clone`이나, 템플릿 초안을 실은 `volume-download` Task의 변경이 온다
 - **THEN** `vm-clone`은 새 VM이 아니라 원본 VM에서, `volume-download`는 받는 볼륨의 주인(붙지 않았으면 풀)에서 `vm.config`를 본다
+
+#### Scenario: 컨테이너의 초안
+
+- **WHEN** `container-create` 작업에 `draft.cloud_init.vendor_data`가 있다
+- **THEN** 대상 VM이 있으면 그 VM에서, 없으면 초안 폴더와 대상 id로 정한 VM에서 `vm.config`를 확인하고 없으면 가린다
 
 ### Requirement: 백업의 변경은 셈한 잠금을 담는다
 
@@ -622,7 +637,7 @@ API는 연결 하나에 보내지 못한 지표 묶음(노드 하나의 틱 하�
 | 딸린 객체의 보임이 바뀌는 이동이면 연결을 닫는다 | `crates/orbivisor-api/src/watch.rs::judge` `crates/orbivisor-api/src/watch.rs::derived` `crates/orbivisor-api/src/authz/owners.rs::apply` | `crates/orbivisor-api/tests/permissions.rs::watch_of_derived_kinds_closes_when_a_vm_moves_out` | 시험 |
 | 흐름 관측과 제안은 범위의 VM을 모두 볼 수 있을 때만 보낸다 | `crates/orbivisor-api/src/flow_watches.rs::visible_json` `crates/orbivisor-api/src/flow_suggestions.rs::present_json` | `crates/orbivisor-api/tests/flow_watches.rs::network_flows_is_required_per_vm` `crates/orbivisor-api/tests/flow_suggestions.rs::suggestions_follow_permissions_and_limits` | 시험 |
 | 네트워크 옮기기의 변경에서 볼 수 없는 VM의 기록을 뺀다 | `crates/orbivisor-api/src/watch.rs::redact` `crates/orbivisor-api/src/network_migrations.rs::redact_json` | `crates/orbivisor-api/tests/network_migrate.rs::unreadable_vms_are_left_out_of_plans_and_records` | 시험 |
-| 변경은 저장된 객체를 담는다 | `crates/orbivisor-api/src/watch.rs::redact` `crates/orbivisor-api/src/security_groups.rs::count_nics` `crates/orbivisor-types/src/alert.rs::AlertRuleStatus` `crates/orbivisor-api/src/routing.rs::fip_view` `crates/orbivisor-api/src/load_balancers.rs::lb_view` | — | 코드 |
+| 변경은 저장된 객체를 담는다 | `crates/orbivisor-api/src/watch.rs::redact` `crates/orbivisor-api/src/security_groups.rs::count_nics` `crates/orbivisor-types/src/alert.rs::AlertRuleStatus` `crates/orbivisor-api/src/routing.rs::fip_view` `crates/orbivisor-api/src/load_balancers.rs::lb_view` `crates/orbivisor-api/src/load_balancers.rs::redact_json` | — | 코드 |
 | 비밀은 변경에 싣지 않는다 | `crates/orbivisor-api/src/watch.rs::redact` `crates/orbivisor-api/src/watch.rs::public` `crates/orbivisor-api/src/watch.rs::redact_task_json` | `crates/orbivisor-api/src/watch.rs::events_hide_the_cloud_init_password` `crates/orbivisor-api/src/watch.rs::events_hide_download_credentials` `crates/orbivisor-api/src/watch.rs::task_events_hide_template_passwords_and_checksum_urls` `crates/orbivisor-api/src/watch.rs::settings_events_hide_catalog_url_queries` `crates/orbivisor-api/tests/subscription.rs::watch_does_not_send_the_key` `crates/orbivisor-api/tests/pools_chap.rs::chap_secrets_are_write_only_everywhere` `crates/orbivisor-api/tests/vmware_types.rs::vmware_source_events_hide_the_password` `crates/orbivisor-api/tests/ai_settings.rs::the_api_key_is_write_only` | 시험 |
 | vendor-data는 VM을 고칠 수 있는 구독자에게만 보인다 | `crates/orbivisor-api/src/watch.rs::writer` `crates/orbivisor-api/src/watch.rs::public` `crates/orbivisor-api/src/watch.rs::redact_task_json` `crates/orbivisor-api/src/authz/owners.rs::task` | — | 코드 |
 | 백업의 변경은 셈한 잠금을 담는다 | `crates/orbivisor-api/src/watch.rs::redact` `crates/orbivisor-api/src/backup_locks.rs::lock_json` | `crates/orbivisor-api/tests/backup_locks.rs::watch_events_carry_the_lock` | 시험 |

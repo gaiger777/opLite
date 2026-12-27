@@ -1,6 +1,6 @@
 # settings-ui
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 cluster · 계보 계획 80, 85, 86, 92, 110, 118, 143 · 안내서 `docs/guide/web-ui.md#설정-화면`
+> 기준 main `79184548` (2026-12-27) · 도메인 cluster · 계보 계획 80, 85, 86, 92, 110, 118, 143 · 안내서 `docs/guide/web-ui.md#설정-화면`
 
 ## Purpose
 
@@ -19,6 +19,11 @@
 
 - **WHEN** `/settings#card-overcommit`을 연다
 - **THEN** 주소가 `/settings/resources#card-overcommit`으로 바뀐다
+
+#### Scenario: 클러스터와 보안 설정의 링크
+
+- **WHEN** `#card-cluster-name`이나 `#card-cluster-ca`·`#card-stored-secrets`·`#card-audit`가 붙은 설정 주소를 연다
+- **THEN** 클러스터 이름은 일반 장, 나머지 세 카드는 `/settings/hardening`으로 가며 카드 조각은 남는다
 
 ### Requirement: 웹의 설정 목차는 볼 수 있는 화면만 보인다
 
@@ -48,9 +53,15 @@
 
 #### Scenario: 보일 줄이 없는 장
 
-- **GIVEN** `lockdown`과 `host-trust`를 알리지 않은 노드만 있다
+- **GIVEN** `lockdown`과 `host-trust`를 알리지 않은 노드만 있고 `audit-hardening`·`ca-lock`·`sealed-secrets`도 지원하지 않는다
 - **WHEN** `/settings/hardening`을 연다
 - **THEN** 카드 없이, 아직 정할 것이 없고 모든 노드가 그 기능을 알면 보인다는 글이 보인다
+
+#### Scenario: 호스트 신뢰와 보안 카드
+
+- **WHEN** 보안 강화 장을 연다
+- **THEN** `audit-hardening`이 있어야 감사 카드가, `ca-lock`·`sealed-secrets`가 각각 있고 쓸 권한도 있어야 CA·저장 비밀 카드가 보인다
+- **AND** 호스트 신뢰의 실행 감시 설정은 모든 노드가 `exec-watch`를 지원할 때만 쓴다
 
 ### Requirement: 웹 설정 화면은 관리자가 아니면 읽기만 한다
 
@@ -68,6 +79,11 @@
 - **GIVEN** 텔레메트리가 켜져 있다
 - **WHEN** `operator`가 일반 장을 연다
 - **THEN** 사용 통계 보내기 스위치는 켜진 채 막혀 있고, 보고 받을 주소의 입력 칸은 없다
+
+#### Scenario: 클러스터 관리 권한이 없다
+
+- **WHEN** 모든 노드가 `cluster-rename`·`ca-lock`·`sealed-secrets`·`audit-hardening`을 지원할 때 설정 읽기만 가진 사용자가 일반 장과 보안 강화 장을 연다
+- **THEN** 클러스터 이름 변경, CA와 저장 비밀 카드는 없고 감사 설정은 읽기 전용이다
 
 ### Requirement: 웹은 기본값과 다른 줄만 골라 보인다
 
@@ -88,7 +104,7 @@
 
 ### Requirement: 웹의 설정 찾기는 다른 장의 줄까지 찾아 연다
 
-웹 화면은 설정 찾기에 적은 낱말을 찾기 목록에 든 설정 줄 14개와 다른 설정 화면 6개의 이름, 설명, 옛 이름과 견줘, 줄을 고르면 그 줄이 있는 장으로 가서 줄을 강조하고
+웹 화면은 설정 찾기에 적은 낱말을 찾기 목록에 든 설정 줄 15개와 다른 설정 화면 6개의 이름, 설명, 옛 이름과 견줘, 줄을 고르면 그 줄이 있는 장으로 가서 줄을 강조하고
 첫 입력에 포커스를 주며 화면을 고르면 그 화면을 열어야 한다(SHALL).
 
 #### Scenario: 옛 이름으로 찾는다
@@ -111,6 +127,11 @@
 
 - **WHEN** `zzz`를 적는다
 - **THEN** 맞는 설정이 없다는 글이 보인다
+
+#### Scenario: 클러스터 이름을 찾는다
+
+- **WHEN** 이름을 바꿀 수 있는 클러스터에서 관리자가 다른 장의 검색에 `cluster name`을 입력하고 클러스터 이름 줄을 고른다
+- **THEN** 일반 장 `/settings`의 `clusterName` 줄로 간다
 
 ### Requirement: 웹은 넓은 창에서 고른 줄의 설명과 도움말을 옆 칸에 보인다
 
@@ -328,10 +349,10 @@ HA 여유 수준의 전과 후를 보여야 한다(SHALL).
 |---|---|---|---|
 | 웹은 설정을 장으로 나누고 옛 카드 주소를 그 장으로 보낸다 | `web/src/settings/SettingsPage.tsx::CHAPTERS` `web/src/settings/SettingsPage.tsx::chapterOf` | `web/src/settings/SettingsPage.test.tsx` | 시험 |
 | 웹의 설정 목차는 볼 수 있는 화면만 보인다 | `web/src/settings/SettingsLayout.tsx::SettingsLayout` `web/src/layout/nav.ts::pageVisible` | `web/src/settings/SettingsPage.test.tsx` | 시험 |
-| 웹은 모든 노드가 기능을 알 때만 그 절의 카드를 보인다 | `web/src/settings/SettingsPage.tsx::EnergySlot` `web/src/settings/SettingsPage.tsx::LockdownSlot` `web/src/settings/SettingsPage.tsx::HostTrustSlot` `web/src/settings/SettingsPage.tsx::PduSlot` `web/src/overcommit/model.ts::supportsOvercommit` | `web/src/settings/OvercommitSection.test.tsx` `web/src/settings/LockdownSection.test.tsx` `web/src/settings/HostTrustSection.test.tsx` `web/src/settings/EnergySection.test.tsx` | 시험 |
-| 웹 설정 화면은 관리자가 아니면 읽기만 한다 | `web/src/settings/SettingsPage.tsx::SettingsPage` `web/src/settings/parts.tsx::SettingRow` `web/src/settings/parts.tsx::ChoiceCards` | `web/src/settings/SettingsPage.test.tsx` | 시험 |
+| 웹은 모든 노드가 기능을 알 때만 그 절의 카드를 보인다 | `web/src/settings/SettingsPage.tsx::EnergySlot` `web/src/settings/SettingsPage.tsx::LockdownSlot` `web/src/settings/SettingsPage.tsx::HostTrustSlot` `web/src/settings/SettingsPage.tsx::PduSlot` `web/src/overcommit/model.ts::supportsOvercommit` `web/src/settings/SettingsPage.tsx::AuditSlot` `web/src/settings/SettingsPage.tsx::ClusterCaSlot` `web/src/settings/SettingsPage.tsx::StoredSecretsSlot` | `web/src/settings/OvercommitSection.test.tsx` `web/src/settings/LockdownSection.test.tsx` `web/src/settings/HostTrustSection.test.tsx` `web/src/settings/EnergySection.test.tsx` | 시험 |
+| 웹 설정 화면은 관리자가 아니면 읽기만 한다 | `web/src/settings/SettingsPage.tsx::SettingsPage` `web/src/settings/parts.tsx::SettingRow` `web/src/settings/parts.tsx::ChoiceCards` `web/src/settings/SettingsPage.tsx::ClusterNameSlot` `web/src/settings/SettingsPage.tsx::ClusterCaSlot` `web/src/settings/SettingsPage.tsx::StoredSecretsSlot` | `web/src/settings/SettingsPage.test.tsx` | 시험 |
 | 웹은 기본값과 다른 줄만 골라 보인다 | `web/src/settings/SettingsPage.tsx::SettingsPage` `web/src/settings/parts.tsx::ValueBadge` | `web/src/settings/SettingsPage.test.tsx` | 시험 |
-| 웹의 설정 찾기는 다른 장의 줄까지 찾아 연다 | `web/src/settings/SettingsSearch.tsx::SettingsSearch` `web/src/settings/SettingsSearch.tsx::ROW_CHAPTER` `web/src/settings/SettingsSearch.tsx::revealSetting` | `web/src/settings/SettingsPage.test.tsx` | 시험 |
+| 웹의 설정 찾기는 다른 장의 줄까지 찾아 연다 | `web/src/settings/SettingsSearch.tsx::SettingsSearch` `web/src/settings/SettingsSearch.tsx::ROW_CHAPTER` `web/src/settings/SettingsSearch.tsx::revealSetting` `web/src/settings/SettingsSearch.tsx::useEntries` | `web/src/settings/SettingsPage.test.tsx` | 시험 |
 | 웹은 넓은 창에서 고른 줄의 설명과 도움말을 옆 칸에 보인다 | `web/src/settings/SettingsLayout.tsx::HelpColumn` | `web/src/settings/SettingsPage.test.tsx` `web/src/settings/SettingsHelpColumn.test.tsx` | 시험 |
 | 웹은 바뀐 카드마다 `PATCH` 하나를 위에서부터 보낸다 | `web/src/settings/draft.tsx::SettingsDraftProvider` `web/src/settings/save.ts::patchSettings` `web/src/settings/save.ts::storeSettings` `web/src/cpu/CpuSettingsSection.tsx::CpuSettingsSection` | `web/src/settings/save.test.tsx` `web/src/settings/SettingsPage.test.tsx` | 시험 |
 | 웹은 저장하지 못한 카드의 값을 남긴다 | `web/src/settings/draft.tsx::SettingsDraftProvider` `web/src/settings/draft.tsx::SaveBar` | `web/src/settings/SettingsPage.test.tsx` `web/src/settings/OvercommitSection.test.tsx` | 시험 |
@@ -349,7 +370,7 @@ HA 여유 수준의 전과 후를 보여야 한다(SHALL).
 - **문서와 코드의 차이**:
   - `docs/guide/web-ui.md` 설정 화면과 홈과 첫 걸음 — 처음 설정 도우미는 6단계(클러스터 이름·시간, 관리 네트워크 포함)다 — 네 단계(스토리지 풀, VM 네트워크, 백업, 알림 받을 곳)다. `web/src/components/setupMode.tsx::SETUP_STEPS`
   - `docs/guide/web-ui.md` 설정 화면 — 목차의 클러스터 묶음은 일반, 업데이트, 고가용성, 자원·CPU, 구독이고 장은 업데이트까지 다섯이다 — 상태 백업(`/settings/state-backup`)까지 여섯 장이고 목차에도 있다. `web/src/settings/SettingsPage.tsx::CHAPTERS`
-  - `docs/guide/web-ui.md` 설정 화면의 설정 찾기 — 이름, 설명, 옛 이름으로 찾아 그 줄로 가고 다른 설정 화면의 줄이면 그 화면을 연 뒤 그 줄로 간다 — 찾는 줄은 14개뿐이라 에너지, 이동 입장 제어, 잠금 모드, 호스트 신뢰, 상태 백업의 줄은 찾지 못하고, 다른 설정 화면은 여섯 곳을 화면째로 열기만 한다. `web/src/settings/SettingsSearch.tsx::ROW_CHAPTER`
+  - `docs/guide/web-ui.md` 설정 화면의 설정 찾기 — 이름, 설명, 옛 이름으로 찾아 그 줄로 가고 다른 설정 화면의 줄이면 그 화면을 연 뒤 그 줄로 간다 — 찾는 줄은 15개뿐이라 에너지, 이동 입장 제어, 잠금 모드, 호스트 신뢰, 상태 백업의 줄은 찾지 못하고, 다른 설정 화면은 여섯 곳을 화면째로 열기만 한다. `web/src/settings/SettingsSearch.tsx::ROW_CHAPTER`
   - `docs/guide/web-ui.md` 설정 화면의 목차와 "같은 틀의 다른 화면" — 화면 이름이 구독이다 — 화면 이름은 라이선스다. `web/src/settings/SettingsLayout.tsx::SettingsLayout`
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
   - "탭을 닫거나 새로 고친다", "세션이 끝나 로그인 화면으로 간다", 고치는 사이 CPU 절이 바뀐 때의 판, 스마트 PDU 카드의 조건, "모두 기본값인 장"과 "바꾼 것만"이 줄과 카드를 실제로 감추는 것(CSS가 한다), `viewer`의 목차에 상태 백업과 AI 도우미가 없는 것, 미리 보기의 400 ms(시험은 한 번만 묻는 것을 본다)와 "미리 보기를 받지 못했다".

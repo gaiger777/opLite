@@ -1,6 +1,6 @@
 # dr-plans
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 protection · 계보 계획 76, 79, 80, 94, 만들기 개편 CX-11 · 안내서 `docs/guide/backup.md#계획-만들기`
+> 기준 main `79184548` (2026-12-27) · 도메인 protection · 계보 계획 76, 79, 80, 94, 만들기 개편 CX-11 · 안내서 `docs/guide/backup.md#계획-만들기`
 
 ## Purpose
 
@@ -164,7 +164,7 @@ API는 계획과 VM의 복원 풀, VM의 노드, `networks`·`test_networks`의 
 
 ### Requirement: 한 VM은 한 계획에만 넣는다
 
-API는 원격의 CA 지문이 같은 다른 계획에 이미 있는 VM을 담은 계획 만들기와 바꾸기를 409 `dr_vm_in_other_plan`으로 거절하고 그 VM과 계획의 이름을 `details`에
+API는 원격의 고정 식별자(없으면 CA 지문)가 같은 다른 계획에 이미 있는 VM을 담은 계획 만들기와 바꾸기를 409 `dr_vm_in_other_plan`으로 거절하고 그 VM과 계획의 이름을 `details`에
 담아야 한다(SHALL).
 
 #### Scenario: 다른 계획에 든 VM
@@ -180,9 +180,9 @@ API는 원격의 CA 지문이 같은 다른 계획에 이미 있는 VM을 담은
 
 #### Scenario: 원격의 이름이 다르다
 
-- **GIVEN** 같은 운영 클러스터를 두 이름으로 등록해 CA 지문이 같다
+- **GIVEN** 같은 운영 클러스터를 두 이름으로 등록해 현재 CA 지문은 다르지만 `cluster_identity`가 같다
 - **WHEN** 다른 이름의 원격으로 `db1`을 담은 계획을 만든다
-- **THEN** 409 `dr_vm_in_other_plan`이다. 이름이 아니라 CA 지문으로 견준다
+- **THEN** 409 `dr_vm_in_other_plan`이다. 두 원격의 식별자로 견준다
 
 #### Scenario: 웹이 그 계획으로 잇는다
 
@@ -325,7 +325,7 @@ API는 계획을 지우면 204로 답하고 그 계획의 실행 기록을 함�
 
 ### Requirement: 복구 지점은 운영 클러스터에서 온 가장 새 준비된 사본이다
 
-리더와 API는 계획의 VM마다, 출처(`spec.origin`)의 CA 지문이 계획의 원격과 같고 원본 VM 이름이 같은 `ready` 사본 가운데 만든 때가 가장 새 것을 복구 지점으로 골라야 한다(SHALL).
+리더와 API는 계획의 VM마다, `spec.origin.ca_fingerprint`가 계획의 원격 식별자(`cluster_identity`, 없으면 `ca_fingerprint`)와 같고 원본 VM 이름이 같은 `ready` 사본 가운데 만든 때가 가장 새 것을 복구 지점으로 골라야 한다(SHALL).
 
 #### Scenario: 여러 사본
 
@@ -342,7 +342,7 @@ API는 계획을 지우면 204로 답하고 그 계획의 실행 기록을 함�
 #### Scenario: 원격을 지웠다
 
 - **WHEN** 계획의 `source` 원격을 지운다
-- **THEN** 모든 VM이 `no-recovery-point`가 된다. 원격이 등록돼 있고 닿지 않기만 하면 저장된 지문으로 그대로 센다
+- **THEN** 모든 VM이 `no-recovery-point`가 된다. 원격이 등록돼 있고 닿지 않기만 하면 저장된 원격 식별자로 그대로 센다
 
 ### Requirement: 증분 사본은 체인이 모두 준비돼 있을 때만 복구 지점이다
 
@@ -726,14 +726,14 @@ CLI는 `dr plan list`에서 계획마다 VM 수와 RPO를 지키는 수를, `dr 
 | NIC마다 주소 체계 하나에 규칙 하나만 둔다 | `crates/orbivisor-types/src/dr.rs::validate_ip_rules` | `crates/orbivisor-types/src/dr/tests.rs::ip_rule_validation` | 시험 |
 | 운영 클러스터가 원격으로 등록돼 있어야 한다 | `crates/orbivisor-api/src/dr/mod.rs::check_plan` `crates/orbivisor-types/src/dr.rs::ERR_SOURCE_MISSING` | `crates/orbivisor-api/tests/dr.rs::plans_are_checked` | 시험 |
 | 계획이 가리키는 이 클러스터의 자원이 있어야 한다 | `crates/orbivisor-api/src/dr/mod.rs::check_plan` | `crates/orbivisor-api/tests/dr.rs::plans_are_checked` | 시험 |
-| 한 VM은 한 계획에만 넣는다 | `crates/orbivisor-api/src/dr/mod.rs::check_plan` `crates/orbivisor-types/src/dr.rs::ERR_VM_IN_OTHER_PLAN` | `crates/orbivisor-api/tests/dr.rs::plans_are_checked` | 시험 |
+| 한 VM은 한 계획에만 넣는다 | `crates/orbivisor-api/src/dr/mod.rs::check_plan` `crates/orbivisor-types/src/dr.rs::ERR_VM_IN_OTHER_PLAN` `crates/orbivisor-types/src/remote.rs::identity` | `crates/orbivisor-api/tests/dr.rs::plans_are_checked` | 시험 |
 | 만든 계획의 답에는 첫 보호 상태가 있다 | `crates/orbivisor-api/src/dr/mod.rs::first_status` `crates/orbivisor-api/src/dr/mod.rs::create_plan` | `crates/orbivisor-api/tests/dr.rs::admins_manage_plans_and_viewers_read_them` | 시험 |
 | 바꾸기는 계획을 통째로 바꾸고 판을 맞춰 본다 | `crates/orbivisor-api/src/dr/mod.rs::update_plan` | `crates/orbivisor-api/tests/dr.rs::admins_manage_plans_and_viewers_read_them` | 시험 |
 | 계획을 지켜보는 경보가 없으면 만들기와 바꾸기의 답이 알린다 | `crates/orbivisor-api/src/dr/mod.rs::alert_warnings` `crates/orbivisor-types/src/alert.rs::applies_to_plan` | `crates/orbivisor-api/tests/dr.rs::plan_writes_warn_when_dr_alerts_are_missing` | 시험 |
 | 이전 출처 레이블은 서버만 단다 | `crates/orbivisor-api/src/resources.rs::MigratedFromQuery` `crates/orbivisor-api/src/dr/mod.rs::create_plan` `crates/orbivisor-types/src/resource.rs::keep_migrated_from` | `crates/orbivisor-api/tests/dr.rs::a_migration_plan_gets_the_migrated_from_label_from_the_server` | 시험 |
 | 도는 실행이나 남은 시험이 있는 계획은 지우지 않는다 | `crates/orbivisor-api/src/dr/mod.rs::delete_plan` `crates/orbivisor-api/src/dr/mod.rs::leftovers` | `crates/orbivisor-api/tests/dr.rs::plans_with_test_leftovers_are_not_deleted` `crates/orbivisor-api/tests/dr.rs::actions_check_the_request_and_make_run_records` | 시험 |
 | 계획을 지우면 그 실행 기록도 지운다 | `crates/orbivisor-api/src/dr/mod.rs::delete_plan` `crates/orbivisor-api/src/dr/mod.rs::delete_run` | `crates/orbivisor-api/tests/dr.rs::the_report_and_run_records_show_tests_and_failovers` `crates/orbivisor-api/tests/dr.rs::admins_manage_plans_and_viewers_read_them` | 시험 |
-| 복구 지점은 운영 클러스터에서 온 가장 새 준비된 사본이다 | `crates/orbivisor-types/src/dr.rs::points` `crates/orbivisor-types/src/dr.rs::from_source` `crates/orbivisor-api/src/dr/protection.rs::source_ca` | `crates/orbivisor-types/src/dr/tests.rs::protection_picks_newest_ready_copy_from_the_source` `crates/orbivisor-api/tests/dr.rs::the_leader_recounts_protection_when_copies_change_and_writes_only_changes` | 시험 |
+| 복구 지점은 운영 클러스터에서 온 가장 새 준비된 사본이다 | `crates/orbivisor-types/src/dr.rs::points` `crates/orbivisor-types/src/dr.rs::from_source` `crates/orbivisor-api/src/dr/protection.rs::source_ca` `crates/orbivisor-types/src/remote.rs::identity` | `crates/orbivisor-types/src/dr/tests.rs::protection_picks_newest_ready_copy_from_the_source` `crates/orbivisor-api/tests/dr.rs::the_leader_recounts_protection_when_copies_change_and_writes_only_changes` | 시험 |
 | 증분 사본은 체인이 모두 준비돼 있을 때만 복구 지점이다 | `crates/orbivisor-types/src/dr.rs::chain_ready` | `crates/orbivisor-types/src/dr/tests.rs::incremental_copies_need_a_ready_chain` | 시험 |
 | 검증에 실패한 사본은 쓰지 않고 까닭을 남긴다 | `crates/orbivisor-types/src/dr.rs::chain_verify_failed` `crates/orbivisor-types/src/dr.rs::newest_verify_failed` | `crates/orbivisor-types/src/dr/tests.rs::protection_flags_a_newest_copy_that_failed_verification` | 시험 |
 | 복구 지점이 RPO 목표보다 오래되면 보호하지 못한 것이다 | `crates/orbivisor-types/src/dr.rs::protection_at` | `crates/orbivisor-types/src/dr/tests.rs::protection_picks_newest_ready_copy_from_the_source` | 시험 |
@@ -764,7 +764,7 @@ CLI는 `dr plan list`에서 계획마다 VM 수와 RPO를 지키는 수를, `dr 
   - `docs/guide/backup.md` "설정·권한·기능·오류" — 모든 온라인 노드가 기능 `dr-plans`를 알아야 한다 — 코드는 등록된 모든 노드를 보므로 꺼진 노드가 알리지 않은 채 남아 있어도 막는다
     (`crates/orbivisor-api/src/cluster.rs::missing_feature`). 설계 §3 끝과 `docs/architecture.md`의 "섞인 판"도 같은 말을 한다.
   - 설계 §3.1 — 읽기 권한은 `dr.read` — 코드는 루트의 `cluster.read`다(안내서는 코드와 같다).
-  - 설계 §3.1 — 사본의 `origin.cluster`(원격의 `cluster_name`)와 CA 지문으로 맞춘다 — 코드는 CA 지문만 본다.
+  - 설계 §3.1 — 사본의 `origin.cluster`(원격의 `cluster_name`)와 CA 지문으로 맞춘다 — 서버는 `origin.ca_fingerprint`와 원격의 `identity()`를 대조한다. 웹 후보 목록은 `web/src/dr/model.ts::candidates`에 현재 CA 지문을 넘기므로 고정 식별자와 지문이 갈라지면 서버와 다를 수 있다.
   - 설계 §3.1 — `ip`의 NIC 범위는 복원 때 확인하고 경고한다 — 코드는 0~15 밖이면 계획을 400으로 거절하고, 되살린 VM에 그 NIC가 있는지만 복원 때 본다.
   - `docs/guide/backup.md` "시험 장애 조치"의 장애 조치 준비 — `issues`의 종류를 `recovery-point`, `network`, `security-group`, `pool`, `node` 다섯으로 적는다 — 코드에는 `gpu-pool`도 있다
     (`crates/orbivisor-types/src/dr.rs::ReadinessKind`). `docs/guide/gpu.md`는 적었다.

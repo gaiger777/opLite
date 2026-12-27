@@ -1,6 +1,6 @@
 # dpm
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 placement · 계보 계획 93, 94, 143 · 안내서 `docs/guide/energy.md#dpm-모드와-설정`
+> 기준 main `79184548` (2026-12-27) · 도메인 placement · 계보 계획 93, 94, 143 · 안내서 `docs/guide/energy.md#dpm-모드와-설정`
 
 ## Purpose
 
@@ -270,6 +270,11 @@ API는 `PATCH /settings`의 `energy.dpm`에서 준 칸만 지금 설정에 합�
 
 - **WHEN** GPU를 쓰는 VM이 도는 노드를 본다
 - **THEN** 코드 `gpu_vms`로 끄지 않고, GPU가 있어도 도는 GPU VM이 없는 노드는 끌 수 있다
+
+#### Scenario: 번들 설치
+
+- **WHEN** 패키지 설치 작업 `node-package-install`이 끝나지 않은 노드를 자동 전원 관리가 평가한다
+- **THEN** 업그레이드 작업이 진행 중인 노드로 보아 끄지 않는다
 
 ### Requirement: 깨울 수 있다고 확인된 노드만 끈다
 
@@ -673,7 +678,7 @@ CLI는 `dpm status`로 `GET /dpm`을, `dpm set`으로 준 칸만 담은 `PATCH /
 | 어제와 지난주의 같은 시간대를 내다본다 | `crates/orbivisor-types/src/dpm.rs::plan` `crates/orbivisor-api/src/power_manager.rs::loads` | `crates/orbivisor-types/src/dpm/tests.rs::lookahead_blocks_power_off_and_wakes_ahead_of_load` | 시험 |
 | 한 번에 노드 하나만 끄고 멈춘 까닭은 하나만 알린다 | `crates/orbivisor-types/src/dpm.rs::plan` `crates/orbivisor-types/src/dpm.rs::OffHold` | `crates/orbivisor-types/src/dpm/tests.rs::only_one_node_changes_at_a_time` `crates/orbivisor-types/src/dpm/tests.rs::mixed_versions_and_upgrades_stop_power_off_but_not_waking` `crates/orbivisor-api/tests/dpm.rs::upgrades_and_mixed_versions_pause_standby` | 시험 |
 | 클러스터 구성원의 여유를 지키는 노드만 끈다 | `crates/orbivisor-types/src/dpm.rs::cheap_rules` `crates/orbivisor-types/src/dpm.rs::MIN_SPARE_MEMBERS` | `crates/orbivisor-types/src/dpm/tests.rs::every_rule_refuses_with_its_code_and_passes_otherwise` `crates/orbivisor-types/src/dpm/tests.rs::a_cluster_of_voters_only_has_no_candidate` `crates/orbivisor-api/tests/dpm.rs::voters_only_stay_on` | 시험 |
-| 다른 일을 맡은 노드는 끄지 않는다 | `crates/orbivisor-types/src/dpm.rs::cheap_rules` `crates/orbivisor-api/src/node_power.rs::collect` | `crates/orbivisor-types/src/dpm/tests.rs::every_rule_refuses_with_its_code_and_passes_otherwise` `crates/orbivisor-api/tests/dpm.rs::a_node_running_gpu_vms_is_not_put_in_standby` | 시험 |
+| 다른 일을 맡은 노드는 끄지 않는다 | `crates/orbivisor-types/src/dpm.rs::cheap_rules` `crates/orbivisor-api/src/node_power.rs::collect` `crates/orbivisor-types/src/task.rs::is_node_upgrade` | `crates/orbivisor-types/src/dpm/tests.rs::every_rule_refuses_with_its_code_and_passes_otherwise` `crates/orbivisor-api/tests/dpm.rs::a_node_running_gpu_vms_is_not_put_in_standby` | 시험 |
 | 깨울 수 있다고 확인된 노드만 끈다 | `crates/orbivisor-types/src/dpm.rs::cheap_rules` | `crates/orbivisor-types/src/dpm/tests.rs::every_rule_refuses_with_its_code_and_passes_otherwise` `crates/orbivisor-types/src/dpm/tests.rs::recommend_shows_an_untested_wake_as_a_note_not_a_refusal` `crates/orbivisor-types/src/dpm/tests.rs::rules_pass_at_their_edges` | 시험 |
 | 비운 뒤의 클러스터가 건강할 때만 끈다 | `crates/orbivisor-types/src/dpm.rs::simulated_rules` `crates/orbivisor-api/src/simulate_api.rs::simulate_off` `crates/orbivisor-api/src/tasks/drain.rs::target` | `crates/orbivisor-types/src/dpm/tests.rs::every_rule_refuses_with_its_code_and_passes_otherwise` `crates/orbivisor-types/src/dpm/tests.rs::a_not_ok_readiness_now_refuses_before_simulating` | 시험 |
 | 켜 둘 노드 수와 끄기 간격과 허용 창을 지킨다 | `crates/orbivisor-types/src/dpm.rs::cheap_rules` `crates/orbivisor-types/src/dpm.rs::in_windows` `crates/orbivisor-api/src/power_manager.rs::timezone` | `crates/orbivisor-types/src/dpm/tests.rs::every_rule_refuses_with_its_code_and_passes_otherwise` `crates/orbivisor-types/src/dpm/tests.rs::the_window_follows_the_time_zone_and_crosses_midnight` `crates/orbivisor-api/tests/dpm.rs::an_idle_cluster_puts_one_learner_in_standby_at_a_time` | 시험 |

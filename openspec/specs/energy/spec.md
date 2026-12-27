@@ -1,6 +1,6 @@
 # energy
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 observe · 계보 계획 93, 94, 123 · 안내서 `docs/guide/energy.md#전력-읽기-원천과-차례`
+> 기준 main `79184548` (2026-12-27) · 도메인 observe · 계보 계획 93, 94, 123 · 안내서 `docs/guide/energy.md#전력-읽기-원천과-차례`
 
 ## Purpose
 
@@ -76,6 +76,11 @@ API는 `PUT /nodes/{key}/hardware-settings`의 `power`에서 `idle_w`·`max_w`·
 - **WHEN** `node hardware set svc01 --power-source model --idle-w 90 --max-w 400 --rapl-overhead-w 0`을 부른다
 - **THEN** `power`로 `source` `model`, `idle_w` 90, `max_w` 400을 보낸다(0은 덧셈을 지운다)
 - **AND** 전력 선택지를 주지 않은 바꾸기는 저장된 `power`를 그대로 보낸다
+
+#### Scenario: 강제 차단이 쓰는 콘센트
+
+- **WHEN** 차단 방법에 `pdu`가 있는 노드의 콘센트 매핑을 바꾼다
+- **THEN** 409 `outlets_in_fencing`이다. 같은 목록의 순서만 바꾼 경우에는 이 검사로 막지 않는다
 
 ### Requirement: BMC 전력은 시스템 전체 값을 먼저 쓴다
 
@@ -649,7 +654,7 @@ CLI는 `energy`, `energy history`, `node power`로 전력량을 kWh 소수 셋�
 |---|---|---|---|
 | 노드는 차례가 앞선 새 값의 원천을 쓴다 | `crates/orbivisor-types/src/power.rs::pick_source` `crates/orbivisor-types/src/power.rs::PowerSource` `crates/orbivisord/src/hardware/power.rs::PowerCache` | `crates/orbivisor-types/src/power.rs::pick_source_table` `crates/orbivisord/src/hardware/power.rs::the_cache_falls_back_when_the_bmc_goes_quiet` `crates/orbivisord/src/hardware/power.rs::pdu_readings_come_first_and_need_mapped_outlets` | 시험 |
 | 전력 설정이 쓸 원천을 좁힌다 | `crates/orbivisor-types/src/power.rs::PowerSourceSetting` `crates/orbivisord/src/hardware/power.rs::PowerCache` `crates/orbivisord/src/hardware/power.rs::PowerReader` `crates/orbivisord/src/hardware/mod.rs::load_settings` | `crates/orbivisor-types/src/power.rs::pick_source_table` | 시험 |
-| 노드의 전력 설정은 범위와 짝이 맞아야 받는다 | `crates/orbivisor-types/src/power.rs::PowerMeterConfig` `crates/orbivisor-api/src/node_hardware.rs::put_hardware_settings` `crates/orbivisorctl/src/hardware.rs::node_hardware_set` | `crates/orbivisor-types/src/power.rs::config_checks` `crates/orbivisor-api/tests/node_hardware.rs::power_settings_are_checked_and_need_every_node` `crates/orbivisorctl/src/hardware.rs::set_power_fields_keep_the_rest` | 시험 |
+| 노드의 전력 설정은 범위와 짝이 맞아야 받는다 | `crates/orbivisor-types/src/power.rs::PowerMeterConfig` `crates/orbivisor-api/src/node_hardware.rs::put_hardware_settings` `crates/orbivisorctl/src/hardware.rs::node_hardware_set` `crates/orbivisor-api/src/node_hardware.rs::check_fenced_outlets` `crates/orbivisor-api/src/node_fence.rs::uses_pdu` | `crates/orbivisor-types/src/power.rs::config_checks` `crates/orbivisor-api/tests/node_hardware.rs::power_settings_are_checked_and_need_every_node` `crates/orbivisorctl/src/hardware.rs::set_power_fields_keep_the_rest` `crates/orbivisor-api/tests/pdu.rs::pdu_fencing_needs_every_mapped_outlet_and_keeps_it` | 시험 |
 | BMC 전력은 시스템 전체 값을 먼저 쓴다 | `crates/orbivisord/src/hardware/redfish.rs::power` `crates/orbivisord/src/hardware/redfish.rs::old_power_watts` `crates/orbivisord/src/hardware/ipmi.rs::parse_dcmi` `crates/orbivisord/src/hardware/ipmi.rs::sdr_watts` `crates/orbivisord/src/hardware/bmc.rs::round` `crates/orbivisord/src/hardware/power.rs::PowerReader` | `crates/orbivisord/src/hardware/redfish.rs::system_power_from_new_old_and_psus` `crates/orbivisord/src/hardware/mod.rs::the_bmc_reads_the_system_power` `crates/orbivisord/src/hardware/ipmi.rs::dcmi_power_reading` `crates/orbivisord/src/hardware/ipmi.rs::sdr_watts_prefers_the_total` | 시험 (실기 미확인) |
 | 파일 원천은 전력계 값과 RAPL 카운터의 차이로 읽는다 | `crates/orbivisord/src/hardware/power.rs::read_power_meter` `crates/orbivisord/src/hardware/power.rs::read_rapl` `crates/orbivisord/src/hardware/power.rs::rapl_watts` `crates/orbivisord/src/hardware/power.rs::PowerReader` | `crates/orbivisord/src/hardware/power.rs::the_acpi_power_meter_is_read_in_microwatts` `crates/orbivisord/src/hardware/power.rs::rapl_takes_packages_and_dram_and_survives_the_wrap` | 시험 (실기 미확인) |
 | 노드 전체를 재지 않는 원천은 추정으로 표시한다 | `crates/orbivisor-types/src/power.rs::estimated` `crates/orbivisor-types/src/power.rs::model_watts` `crates/orbivisord/src/hardware/power.rs::PowerCache` `crates/orbivisord/src/metrics/sampler.rs::attach_gpus` | `crates/orbivisor-types/src/power.rs::model_is_a_line_between_idle_and_max` `crates/orbivisord/src/hardware/power.rs::the_cache_falls_back_when_the_bmc_goes_quiet` | 시험 (실기 미확인) |

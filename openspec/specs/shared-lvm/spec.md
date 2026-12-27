@@ -1,6 +1,6 @@
 # shared-lvm
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 storage · 계보 계획 19, 91 · 안내서 `docs/guide/storage.md#공유-lvmiscsi-풀`
+> 기준 main `79184548` (2026-12-27) · 도메인 storage · 계보 계획 19, 91 · 안내서 `docs/guide/storage.md#공유-lvmiscsi-풀`
 
 ## Purpose
 
@@ -189,6 +189,11 @@ SHA-256이 앞서 적은 값과 다를 때만 써야 한다(SHALL).
 
 - **WHEN** 타깃의 세션이 없는 노드가 포털과 타깃만 적은 풀을 준비한다
 - **THEN** `sendtargets` 발견 뒤 로그인하고, 세션이 이미 있으면 아무것도 바꾸지 않는다
+
+#### Scenario: 저장 비밀이 잠겨 있다
+
+- **WHEN** 노드가 CHAP 또는 상호 CHAP의 저장 비밀을 열지 못해 빈 값을 읽는다
+- **THEN** 정적 로그인에 들어가기 전에 키가 없다는 오류로 끝난다
 
 ### Requirement: 포털 하나라도 붙으면 풀을 쓴다
 

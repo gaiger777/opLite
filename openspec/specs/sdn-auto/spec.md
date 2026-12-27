@@ -1,6 +1,6 @@
 # sdn-auto
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 network · 계보 계획 92 · 안내서 `docs/guide/network.md#자동-관리-계획-92`
+> 기준 main `79184548` (2026-12-27) · 도메인 network · 계보 계획 92 · 안내서 `docs/guide/network.md#자동-관리-계획-92`
 
 ## Purpose
 
@@ -203,13 +203,13 @@ API는 `DELETE /sdn`을 받으면 SDN이 준비되지 않았고 중앙이 없으
 
 ### Requirement: SDN을 켠 새 클러스터는 첫 노드에 세울 SDN을 함께 만든다
 
-노드는 SDN을 켠 채 새 클러스터를 만들면 OVN 전용 CA와, 자동 관리가 기본값이고 첫 노드가 자기 자신인 SDN을 함께 만들어야 한다(SHALL).
+노드는 SDN을 켠 채 새 클러스터를 만들면 자동 관리가 기본값이고 첫 노드가 자기 자신인 SDN을 함께 만들어야 한다(SHALL).
 
 #### Scenario: 켠 채로 만든다
 
 - **WHEN** 노드가 SDN을 켠 클러스터를 만든다
 - **THEN** SDN의 `phase`는 `bootstrapping`, `auto`는 `centrals` 3·`replace_after_secs` 1800, 첫 노드는 그 노드이고 `created_with_cluster`가 참이다
-- **AND** 클러스터 기록에 OVN 전용 CA가 이미 있고, 클러스터 만들기는 꾸러미 설치를 기다리지 않는다
+- **AND** 클러스터 기록에 OVN 전용 CA가 없고, 클러스터 만들기는 꾸러미 설치를 기다리지 않는다
 
 #### Scenario: 끈 채로 만든다
 

@@ -1,6 +1,6 @@
 # vm-export
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 protection · 계보 계획 72, 103 · 안내서 `docs/guide/vms.md#ova로-내보내기`
+> 기준 main `79184548` (2026-12-27) · 도메인 protection · 계보 계획 72, 103 · 안내서 `docs/guide/vms.md#ova로-내보내기`
 
 ## Purpose
 
@@ -142,6 +142,11 @@ API와 실행기는 원하는 전원과 실제 상태가 모두 꺼진 VM(템플
 - **GIVEN** 꺼진 `web`의 스냅샷·복제·백업이나 다른 내보내기 Task가 끝나지 않았다
 - **WHEN** `web`을 내보낸다
 - **THEN** 202로 받고, 같은 노드에 맡긴 `web`의 앞 Task가 끝난 뒤에 쓰기 시작한다
+
+#### Scenario: 컨테이너와 도구 설치 중인 VM
+
+- **WHEN** 다른 조건이 맞는 컨테이너 또는 `vm-template-tools`가 끝나지 않은 꺼진 VM에 내보내기 요청을 보낸다
+- **THEN** 컨테이너는 409 `container_unsupported`, 도구 설치 중인 VM은 409 `vm_busy`다
 
 ### Requirement: 디스크와 풀을 함께 쓰는 노드에서 쓴다
 
@@ -386,7 +391,7 @@ API는 `POST /vm-exports/{key}/download-link`에 `{url, expires_in}`으로 600�
 #### Scenario: 링크를 만들지 않은 노드
 
 - **WHEN** `node1`의 API에서 받은 `url`을 같은 사용자가 기한 안에 `node2`의 API로 부른다
-- **THEN** `node2`도 그 링크를 받아들인다(서명 키를 클러스터의 CA 키에서 뽑아 노드마다 같다)
+- **THEN** `node2`도 그 링크를 받아들인다(서명 키를 클러스터 공용 비밀(`shared_key`, 없으면 CA 개인키)에서 뽑아 노드마다 같다)
 
 ### Requirement: 다 쓴 내보내기만 내려받는다
 
@@ -567,6 +572,11 @@ CLI는 `export list`·`export get`·`export download`·`export delete`로 내보
 - **THEN** 본문은 `storage.allocate`가 있는 파일 풀 가운데 여유가 가장 큰 것과 `"guest_os": "ubuntu64Guest"`다
 - **AND** 하드웨어 버전을 7~21 밖으로 고치면 보내지 않는다
 
+#### Scenario: 컨테이너
+
+- **WHEN** 내보내기 권한이 있는 사용자가 꺼진 컨테이너의 내보내기를 열려고 한다
+- **THEN** 컨테이너는 지원하지 않는다는 까닭을 보이고 내보내기 카드를 열지 않는다
+
 ### Requirement: 웹 목록은 끝난 내보내기만 내려받고 지우게 한다
 
 웹의 `/vm-exports` 화면은 `ready`인 내보내기에만 내려받기를, `ready`나 `failed`인 것에만 쓸 수 있는 지우기를 두고, 내려받기는 링크를 받아 브라우저가 직접 받게 해야 한다(SHALL).
@@ -606,7 +616,7 @@ CLI는 `export list`·`export get`·`export download`·`export delete`로 내보
 | 만들기에는 VM의 내보내기 권한과 풀의 할당 권한이 든다 | `crates/orbivisor-api/src/authz_routes.rs::ROUTES` `crates/orbivisor-api/src/vm_exports.rs::export_vm` `crates/orbivisor-api/src/authz/mod.rs::require_pool` `crates/orbivisor-api/src/authz/mod.rs::require_vm_disk_pool` | `crates/orbivisor-api/tests/vm_exports.rs::refuses_what_it_cannot_export` | 시험 |
 | 내보낸 것은 원본 VM의 권한을 따른다 | `crates/orbivisor-api/src/authz_routes.rs::ROUTES` `crates/orbivisor-api/src/resources.rs::list_vm_exports` `crates/orbivisor-api/src/resources.rs::get_vm_export` `crates/orbivisor-api/src/authz/owners.rs::around_export` | — | 코드 |
 | 파일을 둘 수 있는 풀에만 쓴다 | `crates/orbivisor-api/src/vm_exports.rs::is_file_pool` `crates/orbivisor-api/src/vm_exports.rs::export_vm` `crates/orbivisor-api/src/backups.rs::find_pool` | `crates/orbivisor-api/tests/vm_exports.rs::refuses_what_it_cannot_export` | 시험 |
-| 꺼지고 자리 잡은 VM만 내보낸다 | `crates/orbivisor-api/src/vm_exports.rs::export_vm` `crates/orbivisor-api/src/snapshots.rs::check_not_busy` `crates/orbivisor-api/src/vms.rs::is_stopped` `crates/orbivisor-api/src/tasks/export.rs::export` `crates/orbivisor-api/src/tasks.rs::queue` | `crates/orbivisor-api/tests/vm_exports.rs::refuses_what_it_cannot_export` | 시험 |
+| 꺼지고 자리 잡은 VM만 내보낸다 | `crates/orbivisor-api/src/vm_exports.rs::export_vm` `crates/orbivisor-api/src/snapshots.rs::check_not_busy` `crates/orbivisor-api/src/vms.rs::is_stopped` `crates/orbivisor-api/src/tasks/export.rs::export` `crates/orbivisor-api/src/tasks.rs::queue` `crates/orbivisor-api/src/containers.rs::refuse` `crates/orbivisor-api/src/snapshots.rs::check_settled` `crates/orbivisor-api/src/snapshots.rs::check_no_inject_task` | `crates/orbivisor-api/tests/vm_exports.rs::refuses_what_it_cannot_export` `crates/orbivisor-api/tests/containers.rs::unsupported_actions_say_so` | 시험 |
 | 디스크와 풀을 함께 쓰는 노드에서 쓴다 | `crates/orbivisor-api/src/backups.rs::backup_node` `crates/orbivisor-api/src/backups.rs::vm_disks` `crates/orbivisor-api/src/volumes.rs::check_pool_on` | — | 코드 |
 | 대상 풀에 디스크의 합과 1 GiB가 남아 있어야 한다 | `crates/orbivisor-api/src/vm_exports.rs::check_space` `crates/orbivisor-api/src/vm_exports.rs::SPACE_RESERVE` | — | 코드 |
 | 디스크마다 streamOptimized VMDK 하나를 쓴다 | `crates/orbivisor-api/src/tasks/export.rs::export` `crates/orbivisor-api/src/tasks/export.rs::export_dir` `crates/orbivisor-driver/src/storage.rs::export_vmdk_to` `crates/orbivisor-driver/src/storage.rs::BackingKey` | `crates/orbivisor-api/tests/vm_exports.rs::exports_a_stopped_vm_and_streams_an_ova_that_imports_back` `crates/orbivisor-driver/tests/dir_storage.rs::export_vmdk_writes_stream_optimized_vmdk` `crates/orbivisor-driver/src/storage.rs::export_vmdk_writes_stream_optimized_through_a_part_file` | 시험 |
@@ -617,7 +627,7 @@ CLI는 `export list`·`export get`·`export download`·`export delete`로 내보
 | 넣지 못한 설정은 경고로 알린다 | `crates/orbivisor-api/src/vm_imports/ovf_write.rs::export_warnings` | `crates/orbivisor-api/src/vm_imports/ovf_write.rs::warns_about_what_is_left_out` | 시험 |
 | 다 쓴 내보내기는 파일마다 크기와 SHA-256을 가진다 | `crates/orbivisor-api/src/tasks/export.rs::export` `crates/orbivisor-api/src/tasks/export.rs::hash_file` `crates/orbivisor-api/src/vm_imports/ovf_write.rs::write_manifest` | `crates/orbivisor-api/tests/vm_exports.rs::exports_a_stopped_vm_and_streams_an_ova_that_imports_back` `crates/orbivisor-api/src/vm_imports/ovf_write.rs::manifest_reads_back` | 시험 |
 | 실패한 내보내기는 파일을 남기지 않는다 | `crates/orbivisor-api/src/tasks/export.rs::discard` `crates/orbivisor-api/src/tasks/export.rs::remove_dir` | `crates/orbivisor-api/tests/vm_exports.rs::a_failed_export_leaves_no_files` | 시험 |
-| 내려받기 링크는 10분 동안 만든 사용자만 쓴다 | `crates/orbivisor-api/src/vm_exports.rs::export_download_link` `crates/orbivisor-api/src/vm_exports.rs::check_link` `crates/orbivisor-api/src/vm_exports.rs::link_key` `crates/orbivisor-api/src/vm_exports.rs::LINK_TTL_SECS` | `crates/orbivisor-api/tests/vm_exports.rs::links_belong_to_their_user` `crates/orbivisor-api/src/vm_exports.rs::links_are_bound_to_export_user_and_time` | 시험 |
+| 내려받기 링크는 10분 동안 만든 사용자만 쓴다 | `crates/orbivisor-api/src/vm_exports.rs::export_download_link` `crates/orbivisor-api/src/vm_exports.rs::check_link` `crates/orbivisor-api/src/vm_exports.rs::link_key` `crates/orbivisor-api/src/vm_exports.rs::LINK_TTL_SECS` `crates/orbivisor-api/src/cluster.rs::shared_secret` `crates/orbivisor-types/src/cluster.rs::shared_secret` | `crates/orbivisor-api/tests/vm_exports.rs::links_belong_to_their_user` `crates/orbivisor-api/src/vm_exports.rs::links_are_bound_to_export_user_and_time` | 시험 |
 | 다 쓴 내보내기만 내려받는다 | `crates/orbivisor-api/src/vm_exports.rs::not_ready` `crates/orbivisor-api/src/vm_exports.rs::export_download_link` `crates/orbivisor-api/src/vm_exports.rs::download_export` | `crates/orbivisor-api/tests/vm_exports.rs::refuses_what_it_cannot_export` `crates/orbivisor-api/tests/vm_exports.rs::a_failed_export_leaves_no_files` | 시험 |
 | 내려받기는 OVA 하나나 파일 하나를 흘린다 | `crates/orbivisor-api/src/vm_exports.rs::download_export` `crates/orbivisor-api/src/vm_exports.rs::open_local` `crates/orbivisor-api/src/vm_exports/tar.rs::ova_size` `crates/orbivisor-api/src/vm_exports/tar.rs::spawn` | `crates/orbivisor-api/tests/vm_exports.rs::exports_a_stopped_vm_and_streams_an_ova_that_imports_back` `crates/orbivisor-api/src/vm_exports/tar.rs::headers_are_valid_ustar` | 시험 |
 | 기록과 크기가 다른 파일은 온전한 것처럼 보내지 않는다 | `crates/orbivisor-api/src/vm_exports/tar.rs::send_file` `crates/orbivisor-api/src/vm_exports.rs::download_export` | `crates/orbivisor-api/src/vm_exports/tar.rs::stream_size_matches_and_the_ova_reader_reads_it_back` | 시험 |

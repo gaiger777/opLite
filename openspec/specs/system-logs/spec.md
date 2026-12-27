@@ -1,6 +1,6 @@
 # system-logs
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 observe · 계보 계획 138 · 안내서 `docs/guide/logs.md#노드-로그`
+> 기준 main `79184548` (2026-12-27) · 도메인 observe · 계보 계획 138 · 안내서 `docs/guide/logs.md#노드-로그`
 
 ## Purpose
 
@@ -410,9 +410,9 @@ API는 VM의 `status.node`(없으면 `spec.node`)에 있는 로그를 읽고, �
 - **WHEN** VM을 끈 뒤 로그를 읽는다
 - **THEN** 마지막 실행의 기록이 그대로 나온다
 
-### Requirement: 직렬 콘솔은 `virt` 보드의 VM만 기록한다
+### Requirement: 일반 VM의 직렬 콘솔은 `virt` 보드에서만 기록한다
 
-노드는 `virt` 보드의 VM을 켤 때 보드에 늘 있는 직렬 포트에 기록만 하는 백엔드를 달고, 다른 보드의 VM에는 직렬 포트를 새로 달지 않아야 한다(SHALL).
+노드는 일반 VM 중 `virt` 보드의 VM을 켤 때 보드에 늘 있는 직렬 포트에 기록만 하는 백엔드를 달고, 다른 보드의 VM에는 직렬 포트를 새로 달지 않아야 한다(SHALL).
 
 #### Scenario: `virt` VM
 
@@ -423,6 +423,11 @@ API는 VM의 `status.node`(없으면 `spec.node`)에 있는 로그를 읽고, �
 
 - **WHEN** `q35` VM을 켠다
 - **THEN** QEMU 명령줄에 직렬 포트 인자가 없고 직렬 콘솔 기록도 없다
+
+#### Scenario: 전용 커널로 부팅하는 컨테이너
+
+- **WHEN** 암호화 디스크와 기밀 설정이 없는 강한 격리 컨테이너를 x86_64 노드에서 시작한다
+- **THEN** 보드가 `virt`가 아니어도 `ttyS0`와 직렬 소켓을 사용하고 콘솔 기록을 준비한다
 
 ### Requirement: 암호화 디스크가 있거나 기밀인 VM은 직렬 콘솔을 기록하지 않는다
 
@@ -608,7 +613,7 @@ API는 VM이 `virt` 보드가 아니거나 VM 암호화를 켰거나 기밀 VM�
 | 없는 VM 로그는 오류가 아니라 빈 답이다 | `crates/orbivisor-api/src/vm_logs.rs::get_vm_logs` `crates/orbivisor-driver/src/qemu/vm_log.rs::read_tail` | `crates/orbivisor-api/tests/vm_logs.rs::reads_the_tail_of_a_local_log_and_masks_secrets` `crates/orbivisor-driver/src/qemu/vm_log.rs::read_tail_drops_the_partial_first_line` | 시험 |
 | VM 로그는 VM이 놓인 노드의 것을 읽는다 | `crates/orbivisor-api/src/vm_logs.rs::read` `crates/orbivisor-api/src/vm_logs.rs::PEER_READ_TIMEOUT` `crates/orbivisor-peer/src/client.rs::read_vm_log` | `crates/orbivisor-peer/tests/grpc.rs::vm_logs_are_read_from_a_member` `crates/orbivisor-api/tests/vm_logs.rs::a_vm_on_an_old_or_offline_node_cannot_be_read` | 시험 |
 | 켤 때마다 이번 로그를 지난 로그로 돌린다 | `crates/orbivisor-driver/src/qemu.rs::spawn_detached` `crates/orbivisor-driver/src/qemu.rs::launch` `crates/orbivisor-driver/src/qemu/vm_log.rs::rotate` `crates/orbivisor-driver/src/qemu/vm_log.rs::create` | — | 코드 |
-| 직렬 콘솔은 `virt` 보드의 VM만 기록한다 | `crates/orbivisor-qemu/src/cmdline.rs::build_vm_cmdline` `crates/orbivisor-driver/src/qemu.rs::launch` `crates/orbivisor-driver/src/disk_fds.rs::keep_serial_log` | `crates/orbivisor-qemu/src/cmdline.rs::serial_log_backs_the_virt_uart_only` | 시험 |
+| 일반 VM의 직렬 콘솔은 `virt` 보드에서만 기록한다 | `crates/orbivisor-qemu/src/cmdline.rs::build_vm_cmdline` `crates/orbivisor-driver/src/qemu.rs::launch` `crates/orbivisor-driver/src/disk_fds.rs::keep_serial_log` `crates/orbivisor-qemu/src/cmdline.rs::build` | `crates/orbivisor-qemu/src/cmdline.rs::serial_log_backs_the_virt_uart_only` | 시험 |
 | 암호화 디스크가 있거나 기밀인 VM은 직렬 콘솔을 기록하지 않는다 | `crates/orbivisor-driver/src/qemu.rs::launch` `crates/orbivisor-types/src/runtime.rs::DiskSecrets` | — | 코드 |
 | 응답은 `virt`가 아닌 VM과 암호화·기밀 VM에 직렬 기록이 없음을 알린다 | `crates/orbivisor-api/src/vm_logs.rs::get_vm_logs` | `crates/orbivisor-api/tests/vm_logs.rs::a_q35_vm_has_no_serial_port` `crates/orbivisor-api/tests/vm_logs.rs::a_confidential_vm_does_not_record_its_serial_console` | 시험 |
 | 직렬 콘솔 기록은 4 MiB를 넘으면 끝 2 MiB만 남긴다 | `crates/orbivisor-driver/src/qemu/vm_log.rs::trim_all` `crates/orbivisor-driver/src/qemu/vm_log.rs::trim` `crates/orbivisor-driver/src/qemu/vm_log.rs::TRIM_EVERY` | `crates/orbivisor-driver/src/qemu/vm_log.rs::trim_all_walks_vm_dirs` `crates/orbivisor-driver/src/qemu/vm_log.rs::trim_keeps_the_tail_only_above_the_limit` | 시험 |
@@ -653,7 +658,7 @@ API는 VM이 `virt` 보드가 아니거나 VM 암호화를 켰거나 기밀 VM�
   - VM 로그는 고른 종류의 끝만 준다: "한 줄이 끝 범위보다 길다".
   - 없는 VM 로그는 오류가 아니라 빈 답이다: "놓이지 않은 VM", "없는 VM".
   - VM 로그는 VM이 놓인 노드의 것을 읽는다: 5초, "옮긴 VM".
-  - 직렬 콘솔은 `virt` 보드의 VM만 기록한다: 시험은 QEMU의 명령줄만 본다.
+  - 일반 VM의 직렬 콘솔은 `virt` 보드에서만 기록한다: 시험은 QEMU의 명령줄만 본다.
   - 응답은 `virt`가 아닌 VM과 암호화·기밀 VM에 직렬 기록이 없음을 알린다: VM 암호화를 켠 VM.
   - 직렬 콘솔 기록은 4 MiB를 넘으면 끝 2 MiB만 남긴다: 30초 간격.
   - 웹의 노드 로그는 주의 이상 1시간으로 열고 실시간으로 잇는다: 30초 뒤의 다시 읽기(시험은 2초마다 묻지 않는 것만 본다), 실시간을 켜면 지금 로그로 돌아가는 것, "읽다가 실패했다", "화면이 숨었거나 답이 늦다".

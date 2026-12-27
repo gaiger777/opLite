@@ -1,6 +1,6 @@
 # node-maintenance
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 placement · 계보 계획 39, 101, 148 (함께 읽음 42, 50, 94, 106, 118, 149) · 안내서 `docs/guide/cluster.md#노드-유지보수와-비우기`
+> 기준 main `79184548` (2026-12-27) · 도메인 placement · 계보 계획 39, 101, 148 (함께 읽음 42, 50, 94, 106, 118, 149) · 안내서 `docs/guide/cluster.md#노드-유지보수와-비우기`
 
 ## Purpose
 
@@ -359,6 +359,11 @@ API는 위트니스를 포함해 기능 `node-drain`을 알리지 않은 노드�
 - **WHEN** `[migration] timeout` 안에 꺼지지 않거나, 꺼지기를 기다리는 사이 누가 다시 켠다
 - **THEN** 까닭은 차례로 `did not stop in time`, `started again during the drain`이고 비우기는 실패한다
 
+#### Scenario: 커널을 공유하는 컨테이너의 기본 정책
+
+- **WHEN** 클러스터의 GPU 이동 기본값은 `block`이고 커널을 공유하는 컨테이너에 별도 정책이 없는 상태에서 노드를 비운다
+- **THEN** 이 컨테이너에는 `restart`를 적용해 꺼서 옮긴다. 명시한 `gpu_policy`가 있으면 그 값을 따른다
+
 ### Requirement: 기다림마다 한도가 있고 Task 전체에는 없다
 
 비우기 Task는 VM의 다른 작업이나 들어오는 마이그레이션이 끝나기와 끈 VM이 꺼지기를 저마다 `[migration] timeout`(기본 30분)까지, 옮기기 하나가 끝나기를 그 두 배에 1분을
@@ -440,6 +445,11 @@ API는 위트니스를 포함해 기능 `node-drain`을 알리지 않은 노드�
 
 - **WHEN** 비우기가 도는 동안 그 노드의 orbivisord가 다시 시작한다
 - **THEN** 비우기 Task는 이어 하지 않고 `interrupted`로 시작하는 오류로 실패하며, 노드는 유지보수로 남아 다시 비울 수 있다
+
+#### Scenario: 컨테이너가 비우기를 막는다
+
+- **WHEN** 커널을 공유하는 컨테이너가 이동 정책 때문에 비우기를 막는다
+- **THEN** 실패 설명에서 `container(s) block the drain`으로 따로 묶는다
 
 ### Requirement: 받을 노드가 없으면 막은 조건을 가려 적는다
 
@@ -621,10 +631,10 @@ CLI `node drain`은 비우기 Task를 만들고, `--wait`이면 Task가 끝나�
 | 라이브로 옮길 노드는 스케줄러의 조건과 점수로 고른다 | `crates/orbivisor-api/src/tasks/drain.rs::pick_target` `crates/orbivisor-api/src/tasks/drain.rs::mark_planned` `crates/orbivisor-api/src/scheduler.rs::migration_fits_with` `crates/orbivisor-api/src/placement.rs::score_with` `crates/orbivisor-api/src/placement.rs::small_free` `crates/orbivisor-api/src/placement.rs::compare` | `crates/orbivisor-api/tests/drain.rs::drain_skips_nodes_that_cannot_take_the_vm` `crates/orbivisor-api/tests/drain.rs::drain_picks_the_less_busy_node` `crates/orbivisor-api/tests/drain.rs::drain_keeps_anti_affinity` | 시험 |
 | 노드 로컬 디스크는 대상 노드의 같은 이름 풀로 복사한다 | `crates/orbivisor-api/src/tasks/drain.rs::begin_move` `crates/orbivisor-api/src/tasks/drain.rs::pick_target` `crates/orbivisor-api/src/scheduler.rs::migration_moves` `crates/orbivisor-api/src/scheduler.rs::replica_moves` | `crates/orbivisor-api/tests/drain.rs::local_disk_vms_go_to_a_node_that_can_use_the_same_pool` `crates/orbivisor-api/tests/drain.rs::local_disk_vms_go_to_their_replica_node_first` `crates/orbivisor-api/tests/drain.rs::a_replication_target_fits_with_its_replica_pool` `crates/orbivisor-api/tests/two_nodes.rs::drain_moves_vms_with_local_disks` | 시험 |
 | hard affinity 묶음은 한 노드로 함께 간다 | `crates/orbivisor-api/src/tasks/drain.rs::bundle` `crates/orbivisor-api/src/tasks/drain.rs::begin_move` `crates/orbivisor-api/src/tasks/drain.rs::disks_blocked` `crates/orbivisor-api/src/tasks/drain.rs::target` `crates/orbivisor-api/src/placement.rs::affinity_partners` | `crates/orbivisor-api/tests/drain.rs::drain_moves_an_affinity_bundle_to_one_node` `crates/orbivisor-api/tests/drain.rs::drain_keeps_a_bundle_whose_partner_cannot_move_its_disks` `crates/orbivisor-api/tests/two_nodes.rs::a_partner_whose_migration_fails_stays_behind` | 시험 |
-| GPU VM과 기밀 VM은 이동 정책대로 한다 | `crates/orbivisor-api/src/tasks/drain.rs::move_gpu_vm` `crates/orbivisor-api/src/tasks/drain.rs::mark_planned` `crates/orbivisor-api/src/scheduler.rs::schedule_with` `crates/orbivisor-api/src/scheduler.rs::gpu_step` `crates/orbivisor-api/src/scheduler.rs::cold_only` `crates/orbivisor-api/src/scheduler.rs::gpu_policy` `crates/orbivisor-api/src/scheduler.rs::cluster_gpu_policy` | `crates/orbivisor-api/tests/gpu_moves.rs::a_drain_follows_the_gpu_policy_of_each_vm` `crates/orbivisor-api/tests/gpu_moves.rs::a_drain_uses_the_cluster_gpu_policy_when_the_vm_has_none` `crates/orbivisor-api/tests/confidential.rs::a_drain_follows_the_gpu_policy_for_confidential_vms` `crates/orbivisor-api/tests/confidential.rs::a_drain_moves_cold_vms_together_and_counts_their_slots` | 시험 |
+| GPU VM과 기밀 VM은 이동 정책대로 한다 | `crates/orbivisor-api/src/tasks/drain.rs::move_gpu_vm` `crates/orbivisor-api/src/tasks/drain.rs::mark_planned` `crates/orbivisor-api/src/scheduler.rs::schedule_with` `crates/orbivisor-api/src/scheduler.rs::gpu_step` `crates/orbivisor-api/src/scheduler.rs::cold_only` `crates/orbivisor-api/src/scheduler.rs::gpu_policy` `crates/orbivisor-api/src/scheduler.rs::cluster_gpu_policy` `crates/orbivisor-api/src/tasks/drain.rs::drain` | `crates/orbivisor-api/tests/gpu_moves.rs::a_drain_follows_the_gpu_policy_of_each_vm` `crates/orbivisor-api/tests/gpu_moves.rs::a_drain_uses_the_cluster_gpu_policy_when_the_vm_has_none` `crates/orbivisor-api/tests/confidential.rs::a_drain_follows_the_gpu_policy_for_confidential_vms` `crates/orbivisor-api/tests/confidential.rs::a_drain_moves_cold_vms_together_and_counts_their_slots` `crates/orbivisor-api/src/scheduler.rs::containers_are_moved_by_a_restart` | 시험 |
 | 기다림마다 한도가 있고 Task 전체에는 없다 | `crates/orbivisor-api/src/tasks/drain.rs::settle` `crates/orbivisor-api/src/tasks/drain.rs::migration_wait` `crates/orbivisor-api/src/tasks/drain.rs::wait_migration` `crates/orbivisor-api/src/tasks/drain.rs::wait_for_incoming` `crates/orbivisor-api/src/tasks/drain.rs::begin_move` `crates/orbivisor-api/src/tasks.rs::execute` | `crates/orbivisor-api/tests/drain.rs::a_vm_that_stays_busy_is_reported` `crates/orbivisor-api/src/tasks/drain.rs::waiting_for_a_disk_copy_adds_the_disk_timeout` | 시험 |
 | 다시 나타난 VM을 끝없이 옮기지 않는다 | `crates/orbivisor-api/src/tasks/drain.rs::drain` `crates/orbivisor-api/src/tasks/drain.rs::MAX_GONE` | — | 코드 |
-| 옮기지 못한 VM은 까닭과 함께 남기고 Task를 실패로 끝낸다 | `crates/orbivisor-api/src/tasks/drain.rs::drain` `crates/orbivisor-api/src/tasks/drain.rs::settle_outcome` `crates/orbivisor-api/src/tasks/drain.rs::rejected` `crates/orbivisor-api/src/tasks.rs::start` | `crates/orbivisor-api/tests/drain.rs::vms_that_cannot_move_are_reported` `crates/orbivisor-api/tests/two_nodes.rs::drain_moves_vms_with_local_disks` `crates/orbivisor-api/tests/drain.rs::drain_skips_nodes_that_cannot_take_the_vm` | 시험 |
+| 옮기지 못한 VM은 까닭과 함께 남기고 Task를 실패로 끝낸다 | `crates/orbivisor-api/src/tasks/drain.rs::drain` `crates/orbivisor-api/src/tasks/drain.rs::settle_outcome` `crates/orbivisor-api/src/tasks/drain.rs::rejected` `crates/orbivisor-api/src/tasks.rs::start` `crates/orbivisor-api/src/scheduler.rs::cold_only` | `crates/orbivisor-api/tests/drain.rs::vms_that_cannot_move_are_reported` `crates/orbivisor-api/tests/two_nodes.rs::drain_moves_vms_with_local_disks` `crates/orbivisor-api/tests/drain.rs::drain_skips_nodes_that_cannot_take_the_vm` | 시험 |
 | 받을 노드가 없으면 막은 조건을 가려 적는다 | `crates/orbivisor-api/src/tasks/drain.rs::target` `crates/orbivisor-api/src/tasks/drain.rs::without_disks` `crates/orbivisor-api/src/tasks/drain.rs::disks_blocked` `crates/orbivisor-api/src/scheduler.rs::blocks_every_move` | `crates/orbivisor-api/tests/drain.rs::vms_that_cannot_move_are_reported` `crates/orbivisor-api/tests/drain.rs::local_disk_vms_that_cannot_move_are_reported` `crates/orbivisor-api/tests/drain.rs::local_disk_vms_without_room_anywhere_lack_capacity` `crates/orbivisor-api/tests/drain.rs::drain_reports_the_rules_that_leave_no_node` `crates/orbivisor-api/tests/drain.rs::a_partner_left_behind_without_room_lacks_capacity` | 시험 |
 | 유지보수가 끝나면 비우기를 멈춘다 | `crates/orbivisor-api/src/tasks/drain.rs::in_maintenance` `crates/orbivisor-api/src/tasks/drain.rs::drain` `crates/orbivisor-api/src/disk_move.rs::cancel_task` | `crates/orbivisor-api/tests/two_nodes.rs::ending_maintenance_stops_the_drain` | 시험 |
 | 비우기는 그 노드의 파일 복원 세션을 먼저 닫는다 | `crates/orbivisor-api/src/tasks/drain.rs::drain` `crates/orbivisor-api/src/file_restore.rs::close_node_sessions` | `crates/orbivisor-api/tests/file_restore.rs::draining_the_node_closes_its_sessions` | 시험 |

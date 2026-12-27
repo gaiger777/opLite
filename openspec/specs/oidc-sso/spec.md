@@ -1,6 +1,6 @@
 # oidc-sso
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 access · 계보 계획 36, 62, 74, 77, 127 · 안내서 `docs/guide/access.md#ssooidc`
+> 기준 main `79184548` (2026-12-27) · 도메인 access · 계보 계획 36, 62, 74, 77, 127 · 안내서 `docs/guide/access.md#ssooidc`
 
 ## Purpose
 
@@ -32,7 +32,7 @@ authorization endpoint로 302해야 한다(SHALL).
 
 ### Requirement: 로그인 상태는 서명한 쿠키에 담아 어느 노드나 끝낼 수 있다
 
-API는 영역 이름·`state`·`nonce`·PKCE 검증자·리디렉트 URI·만든 시각을 서버에 저장하지 않고 클러스터 CA 개인키에서 뽑은 키로 서명한 쿠키에 담고,
+API는 영역 이름·`state`·`nonce`·PKCE 검증자·리디렉트 URI·만든 시각을 서버에 저장하지 않고 클러스터의 공용 비밀(`shared_key`, 없으면 CA 개인키)에서 뽑은 키로 서명한 쿠키에 담고,
 콜백은 요청의 `Host`가 아니라 그 쿠키의 값으로 로그인을 끝내야 한다(SHALL).
 
 #### Scenario: 쿠키의 속성
@@ -287,6 +287,11 @@ API는 `groups_claim`의 문자열들을 영역의 역할 매핑에 맞춰 로�
 - **WHEN** 모든 노드가 기능 `folders`를 알리는 클러스터에서 로그인한다
 - **THEN** 그룹 값의 앞뒤 공백과 빈 값·겹친 값을 빼고 정렬해 사용자의 `external_groups`에 적는다
 - **AND** 그룹만 바뀌고 역할이 같으면 다른 세션을 끝내지 않는다
+
+#### Scenario: 감사자 역할을 쓴다
+
+- **WHEN** 외부 사용자 생성이나 로그인 때의 역할 변경으로 내장 `auditor`를 부여한다
+- **THEN** `audit-hardening`을 모르는 노드가 있으면 409 `cluster_upgrading`이다. 모든 노드가 알아도 같은 이름의 사용자 정의 역할이 남아 있으면 409 `role_name_taken`이다
 
 ### Requirement: 외부 사용자는 처음 로그인한 IdP 사용자에 묶인다
 
@@ -684,7 +689,7 @@ CLI는 `realm set-oidc`에서 지금 영역을 읽어 준 칸만 바꾼 전체�
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
 | 시작은 state·nonce·PKCE를 실어 IdP로 보낸다 | `crates/orbivisor-api/src/oidc_login.rs::oidc_start` `crates/orbivisor-api/src/oidc_login.rs::begin` `crates/orbivisor-api/src/oidc.rs::random_value` `crates/orbivisor-api/src/oidc.rs::code_challenge` | `crates/orbivisor-api/tests/oidc_login.rs::a_login_goes_through_the_identity_provider` `crates/orbivisor-api/tests/oidc_login.rs::the_authorization_endpoint_keeps_its_query` | 시험 |
-| 로그인 상태는 서명한 쿠키에 담아 어느 노드나 끝낼 수 있다 | `crates/orbivisor-api/src/oidc.rs::LoginState` `crates/orbivisor-api/src/oidc.rs::state_key` `crates/orbivisor-api/src/oidc_login.rs::state_cookie` | `crates/orbivisor-api/tests/two_nodes.rs::an_oidc_login_started_on_one_node_finishes_on_the_other` `crates/orbivisor-api/tests/oidc_login.rs::the_callback_uses_the_redirect_uri_from_the_state` `crates/orbivisor-api/tests/oidc_login.rs::a_login_goes_through_the_identity_provider` | 시험 |
+| 로그인 상태는 서명한 쿠키에 담아 어느 노드나 끝낼 수 있다 | `crates/orbivisor-api/src/oidc.rs::LoginState` `crates/orbivisor-api/src/oidc.rs::state_key` `crates/orbivisor-api/src/oidc_login.rs::state_cookie` `crates/orbivisor-api/src/oidc_login.rs::state_key` `crates/orbivisor-api/src/cluster.rs::shared_secret` `crates/orbivisor-types/src/cluster.rs::shared_secret` | `crates/orbivisor-api/tests/two_nodes.rs::an_oidc_login_started_on_one_node_finishes_on_the_other` `crates/orbivisor-api/tests/oidc_login.rs::the_callback_uses_the_redirect_uri_from_the_state` `crates/orbivisor-api/tests/oidc_login.rs::a_login_goes_through_the_identity_provider` | 시험 |
 | 리디렉트 URI는 시작 요청의 주소로 만든다 | `crates/orbivisor-api/src/oidc_login.rs::redirect_uri` `crates/orbivisor-api/src/oidc_login.rs::no_host` `crates/orbivisor-api/src/proxy.rs::valid_host` | `crates/orbivisor-api/tests/oidc_login.rs::start_needs_a_valid_host_and_the_callback_does_not` `crates/orbivisor-api/tests/oidc_login.rs::behind_a_trusted_proxy_the_callback_uses_the_forwarded_host` | 시험 |
 | 시작할 수 없으면 코드와 함께 로그인 화면으로 돌려보낸다 | `crates/orbivisor-api/src/oidc_login.rs::oidc_start` `crates/orbivisor-api/src/oidc_login.rs::oidc_realm` `crates/orbivisor-api/src/oidc_login.rs::begin` | `crates/orbivisor-api/tests/oidc_login.rs::starting_fails_for_other_realms_and_unreachable_providers` | 시험 |
 | 콜백은 서명이 맞고 10분 안이며 state가 같은 쿠키만 받는다 | `crates/orbivisor-api/src/oidc_login.rs::open_state` `crates/orbivisor-api/src/oidc.rs::LoginState` `crates/orbivisor-api/src/oidc.rs::STATE_TTL_SECS` | `crates/orbivisor-api/tests/oidc_login.rs::the_state_cookie_must_be_present_signed_fresh_and_match` `crates/orbivisor-api/tests/oidc_login.rs::the_callback_accepts_the_legacy_state_cookie` `crates/orbivisor-api/src/oidc.rs::state_cookies_are_signed_and_expire` | 시험 |
@@ -694,7 +699,7 @@ CLI는 `realm set-oidc`에서 지금 영역을 읽어 준 칸만 바꾼 전체�
 | ID 토큰의 클레임은 이 로그인의 것이어야 한다 | `crates/orbivisor-api/src/oidc.rs::check_claims` `crates/orbivisor-api/src/oidc.rs::CLOCK_SKEW_SECS` | `crates/orbivisor-api/src/oidc.rs::claims_are_checked` `crates/orbivisor-api/src/oidc.rs::crit_headers_and_future_nbf_are_rejected` `crates/orbivisor-api/tests/oidc_login.rs::the_id_token_must_carry_the_nonce` | 시험 |
 | ID 토큰에 없는 이름·그룹은 userinfo에서 채운다 | `crates/orbivisor-api/src/oidc_login.rs::complete` `crates/orbivisor-api/src/oidc.rs::get_json` | `crates/orbivisor-api/tests/oidc_login.rs::missing_claims_are_read_from_userinfo` `crates/orbivisor-api/tests/oidc_login.rs::a_login_goes_through_the_identity_provider` | 시험 |
 | 이름 클레임은 외부 사용자의 이름이 된다 | `crates/orbivisor-types/src/auth.rs::external_name_oidc` `crates/orbivisor-types/src/auth.rs::validate_oidc_external_name` `crates/orbivisor-api/src/users.rs::upsert_external` | `crates/orbivisor-api/tests/oidc_login.rs::usernames_must_follow_the_external_name_rules` `crates/orbivisor-types/src/auth.rs::validates_oidc_external_names` `crates/orbivisor-api/tests/oidc_login.rs::a_login_goes_through_the_identity_provider` | 시험 |
-| 그룹 클레임으로 로그인할 때마다 역할을 정한다 | `crates/orbivisor-api/src/oidc_login.rs::complete` `crates/orbivisor-types/src/realm.rs::RoleMapping` `crates/orbivisor-api/src/users.rs::upsert_external` `crates/orbivisor-api/src/auth.rs::principal_for` | `crates/orbivisor-api/tests/oidc_login.rs::groups_without_a_role_fail_with_no_role` `crates/orbivisor-api/tests/oidc_login.rs::a_changed_group_changes_the_role_and_ends_old_sessions` | 시험 |
+| 그룹 클레임으로 로그인할 때마다 역할을 정한다 | `crates/orbivisor-api/src/oidc_login.rs::complete` `crates/orbivisor-types/src/realm.rs::RoleMapping` `crates/orbivisor-api/src/users.rs::upsert_external` `crates/orbivisor-api/src/auth.rs::principal_for` `crates/orbivisor-api/src/permissions.rs::check_auditor` | `crates/orbivisor-api/tests/oidc_login.rs::groups_without_a_role_fail_with_no_role` `crates/orbivisor-api/tests/oidc_login.rs::a_changed_group_changes_the_role_and_ends_old_sessions` | 시험 |
 | 외부 사용자는 처음 로그인한 IdP 사용자에 묶인다 | `crates/orbivisor-api/src/users.rs::upsert_external` `crates/orbivisor-types/src/auth.rs::UserSpec` | `crates/orbivisor-api/tests/oidc_login.rs::users_are_bound_to_their_subject` `crates/orbivisor-api/tests/oidc_login.rs::users_without_a_subject_get_one` | 시험 |
 | 확인을 마친 로그인은 세션 쿠키를 받고 첫 화면으로 간다 | `crates/orbivisor-api/src/oidc_login.rs::oidc_callback` `crates/orbivisor-api/src/users.rs::new_session` `crates/orbivisor-api/src/users.rs::session_set_cookie` `crates/orbivisor-api/src/auth.rs::create_session` `crates/orbivisor-api/src/users.rs::upsert_external` | `crates/orbivisor-api/tests/oidc_login.rs::a_login_goes_through_the_identity_provider` | 시험 |
 | 콜백의 실패는 코드만 알리고 까닭은 로그에 남긴다 | `crates/orbivisor-api/src/oidc_login.rs::failure` `crates/orbivisor-api/src/oidc_login.rs::Failed` `crates/orbivisor-api/src/oidc_login.rs::open_state` `crates/orbivisor-api/src/oidc_login.rs::complete` `crates/orbivisor-api/src/oidc_login.rs::oidc_realm` `crates/orbivisor-api/src/oidc.rs::read_json` `crates/orbivisor-api/src/oidc.rs::OidcError` | `crates/orbivisor-api/tests/oidc_login.rs::token_endpoint_failures` `crates/orbivisor-api/tests/oidc_login.rs::userinfo_failures` `crates/orbivisor-api/tests/oidc_login.rs::an_error_from_the_identity_provider_fails_the_login` `crates/orbivisor-api/tests/oidc_login.rs::discovery_failures_at_the_callback_mean_the_realm_is_unavailable` | 시험 |

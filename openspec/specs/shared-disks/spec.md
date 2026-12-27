@@ -1,6 +1,6 @@
 # shared-disks
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 storage · 계보 계획 121 · 안내서 `docs/guide/storage.md#공유-디스크여러-vm이-함께-쓰기`
+> 기준 main `79184548` (2026-12-27) · 도메인 storage · 계보 계획 121 · 안내서 `docs/guide/storage.md#공유-디스크여러-vm이-함께-쓰기`
 
 ## Purpose
 
@@ -254,8 +254,7 @@ API는 공유 볼륨을 디스크로 가진 VM을 템플릿으로 바꾸는 요�
 
 ### Requirement: 공유 디스크가 있는 VM은 한 시점을 잡는 작업을 하지 않는다
 
-API는 공유 디스크가 하나라도 있는 VM의 VM 스냅샷은 스냅샷을 찍을 수 있는지 보기 전에, VM 백업·VM 복제·내보내기·암호화는 그 요청의 다른
-검사를 모두 지난 뒤에 Task를 만들지 않고 409 `shared_disk`로 거절해야 한다(SHALL).
+API는 공유 디스크가 하나라도 있는 VM의 스냅샷·백업·복제·내보내기·암호화·게스트 도구 설치에 대해 다른 선행 검사에서 거절하지 않은 경우 Task를 만들지 않고 409 `shared_disk`로 거절해야 한다(SHALL).
 
 #### Scenario: VM 스냅샷
 
@@ -272,10 +271,15 @@ API는 공유 디스크가 하나라도 있는 VM의 VM 스냅샷은 스냅샷�
 
 #### Scenario: 켜진 VM
 
-- **GIVEN** `node-a`가 켜져 있고 `quorum`은 NFS 풀에 있다
+- **GIVEN** `node-a`가 켜져 있고 `quorum`은 NFS 풀에 있다. 모든 노드가 `clone-snapshot`을 지원하고 원본의 임시 스냅샷을 시도할 권한이 있다
 - **WHEN** VM 스냅샷, 백업 저장소로의 백업, 백업 풀로의 백업, 스냅샷을 주지 않은 복제, 내보내기, 암호화를 차례로 부른다
-- **THEN** VM 스냅샷과 백업 저장소로의 백업은 409 `shared_disk`이고, 나머지는 켜진 VM을 막는 검사가 먼저라 409 `vm_running`이다
+- **THEN** VM 스냅샷, 백업 저장소로의 백업과 스냅샷을 지정하지 않은 복제는 409 `shared_disk`이고, 나머지는 켜진 VM을 막는 검사가 먼저라 409 `vm_running`이다
 - **AND** VM의 디스크가 모두 RBD 풀에 있으면 백업 풀로의 백업도 409 `shared_disk`다
+
+#### Scenario: 공유 디스크에 게스트 도구를 설치한다
+
+- **WHEN** 다른 조건을 갖춘 공유 디스크 VM에 게스트 도구를 설치해 템플릿으로 바꾸는 Task를 만들려 한다
+- **THEN** 공유 디스크 검사에서 409 `shared_disk`로 막는다
 
 ### Requirement: 공유 볼륨은 볼륨 스냅샷과 볼륨 복사의 출처가 되지 않는다
 
@@ -486,7 +490,7 @@ CLI의 `volume create --shared`는 `--format`이 없으면 풀의 기본 형식 
 | 디스크 줄의 공유 표시는 볼륨을 따른다 | `crates/orbivisor-api/src/vms.rs::prepare_with` `crates/orbivisor-api/src/vm_disks.rs::attach_disk` | `crates/orbivisor-api/tests/disk_move.rs::shared_volumes_attach_to_several_vms` | 시험 |
 | 상태 머신의 볼륨 배타 검사는 공유 디스크를 뺀다 | `crates/orbivisor-cluster/src/exclusive.rs::exclusive_values` | `crates/orbivisor-cluster/src/exclusive.rs::shared_disks_are_not_exclusive` | 시험 |
 | 템플릿은 공유 볼륨을 갖지 않는다 | `crates/orbivisor-api/src/vms.rs::prepare_with` `crates/orbivisor-api/src/vms.rs::convert_template` | — | 코드 |
-| 공유 디스크가 있는 VM은 한 시점을 잡는 작업을 하지 않는다 | `crates/orbivisor-api/src/tasks.rs::check_shared_disks` `crates/orbivisor-api/src/shared_disks.rs::refuse_shared` `crates/orbivisor-api/src/snapshots.rs::create_snapshot` `crates/orbivisor-api/src/snapshots.rs::clone_vm` `crates/orbivisor-api/src/backups.rs::check_backup` `crates/orbivisor-api/src/backups.rs::start_backup` `crates/orbivisor-api/src/vm_exports.rs::export_vm` `crates/orbivisor-api/src/vm_encrypt.rs::encrypt_vm` | `crates/orbivisor-api/tests/disk_move.rs::shared_volumes_attach_to_several_vms` | 시험 |
+| 공유 디스크가 있는 VM은 한 시점을 잡는 작업을 하지 않는다 | `crates/orbivisor-api/src/tasks.rs::check_shared_disks` `crates/orbivisor-api/src/shared_disks.rs::refuse_shared` `crates/orbivisor-api/src/snapshots.rs::create_snapshot` `crates/orbivisor-api/src/snapshots.rs::clone_vm` `crates/orbivisor-api/src/backups.rs::check_backup` `crates/orbivisor-api/src/backups.rs::start_backup` `crates/orbivisor-api/src/vm_exports.rs::export_vm` `crates/orbivisor-api/src/vm_encrypt.rs::encrypt_vm` `crates/orbivisor-api/src/snapshots.rs::plan_clone` `crates/orbivisor-api/src/snapshots.rs::check_auto_snapshot` | `crates/orbivisor-api/tests/disk_move.rs::shared_volumes_attach_to_several_vms` | 시험 |
 | 공유 볼륨은 볼륨 스냅샷과 볼륨 복사의 출처가 되지 않는다 | `crates/orbivisor-api/src/tasks.rs::check_shared_disks` `crates/orbivisor-api/src/volume_snapshots.rs::create_volume_snapshot` `crates/orbivisor-api/src/volume_snapshots.rs::check_snapshot_support` `crates/orbivisor-types/src/storage.rs::pool_kind_supports_snapshots` `crates/orbivisor-api/src/volumes.rs::check_source` `crates/orbivisor-api/src/volumes.rs::create_volume` | — | 코드 |
 | 백업 작업은 공유 디스크가 있는 VM을 건너뛴다 | `crates/orbivisor-api/src/backup_jobs.rs::dispatch` `crates/orbivisor-api/src/backup_jobs.rs::take` | — | 코드 |
 | 공유 볼륨은 쓰는 VM이 모두 꺼졌을 때만 늘린다 | `crates/orbivisor-api/src/volumes.rs::resize_volume` | — | 코드 |

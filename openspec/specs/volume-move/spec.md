@@ -1,6 +1,6 @@
 # volume-move
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 storage · 계보 계획 121, 145, 150 · 안내서 `docs/guide/storage.md#디스크-옮기기`
+> 기준 main `79184548` (2026-12-27) · 도메인 storage · 계보 계획 121, 145, 150 · 안내서 `docs/guide/storage.md#디스크-옮기기`
 
 ## Purpose
 
@@ -108,7 +108,7 @@ API는 `disk-move`를 알리지 않은 노드가 하나라도 있으면 모든 �
 - **THEN** 미리보기는 200이고 `problems[0].code`가 `cluster_upgrading`이며, 옮기기는 409 `cluster_upgrading`이다
 - **AND** 평문 볼륨 `data`의 미리보기는 `problems`가 비어 있다
 
-### Requirement: 준비된 홀로 선 디스크 볼륨만 옮긴다
+### Requirement: 준비된 독립 디스크와 조건에 맞는 컨테이너 루트만 옮긴다
 
 API는 볼륨이 ISO이거나, 준비되지 않았거나, 연결 복제의 기반이거나, 볼륨 스냅샷이 있거나, 쓰는 VM에 VM 스냅샷이 있으면 옮기기를
 거절해야 한다(SHALL).
@@ -134,6 +134,12 @@ API는 볼륨이 ISO이거나, 준비되지 않았거나, 연결 복제의 기�
 
 - **WHEN** 볼륨 스냅샷이 있는 볼륨이나 VM 스냅샷이 있는 VM의 디스크에 옮기기를 부른다
 - **THEN** 앞의 것은 409 `volume_has_snapshots`, 뒤의 것은 409 `vm_has_snapshots`다
+
+#### Scenario: 컨테이너 루트를 옮긴다
+
+- **WHEN** 다른 조건을 갖춘 컨테이너 루트 볼륨을 옮긴다
+- **THEN** 형식은 `raw`다. 대상이 Ceph RBD이면 거절한다
+- **AND** `rootfs`를 쓰는 컨테이너가 실행 중이면 먼저 꺼야 하며 409 `container_unsupported`로 막는다
 
 ### Requirement: 다른 작업이 걸린 볼륨과 자리 잡지 않은 VM의 디스크는 받지 않는다
 
@@ -168,6 +174,11 @@ API는 볼륨에 끝나지 않은 옮기기나 지우기 Task가 있거나, 쓰�
 - **GIVEN** 볼륨을 쓰는 VM이 다른 클러스터로 옮겨 가는 중이다(`status.fleet_move`)
 - **WHEN** 옮기기를 부른다
 - **THEN** 409 `vm_busy`다
+
+#### Scenario: 게스트 도구 설치 중
+
+- **WHEN** 해당 볼륨을 쓰는 VM의 `vm-template-tools` 작업이 끝나기 전에 볼륨 이동을 요청한다
+- **THEN** 다른 조건이 맞아도 409 `vm_busy`다
 
 ### Requirement: 공유 볼륨은 모두 꺼진 뒤 공유 풀로만 옮긴다
 
@@ -674,8 +685,8 @@ ISO가 아닌 볼륨에 옮기기 메뉴를 보이고, 고른 대상 풀의 미�
 | 볼륨과 대상 풀 양쪽의 할당 권한이 있어야 한다 | `crates/orbivisor-api/src/authz_routes.rs::ROUTES` `crates/orbivisor-api/src/disk_move.rs::require_target` `crates/orbivisor-api/src/authz/owners.rs::pool_target` `crates/orbivisor-api/src/authz/owners.rs::around_volume` `crates/orbivisor-api/src/authz/mod.rs::require` | — | 코드 |
 | 공유 볼륨은 쓰는 VM마다 디스크 권한도 있어야 한다 | `crates/orbivisor-api/src/authz/mod.rs::require_shared_users` `crates/orbivisor-api/src/authz/mod.rs::require_volumes` | `crates/orbivisor-api/tests/disk_move.rs::a_shared_volume_needs_rights_on_the_vms_using_it` | 시험 |
 | 모든 노드가 기능을 알릴 때만 옮긴다 | `crates/orbivisor-api/src/disk_move.rs::plan_move` `crates/orbivisor-api/src/cluster.rs::require_feature` `crates/orbivisor-types/src/node.rs::DISK_MOVE` `crates/orbivisor-types/src/node.rs::ENCRYPTED_DISK_MOVE` | `crates/orbivisor-api/tests/disk_move.rs::encrypted_moves_wait_for_every_node_to_know_them` `crates/orbivisord/tests/upgrade.rs::rolling_upgrade_from_the_previous_build` | 시험 |
-| 준비된 홀로 선 디스크 볼륨만 옮긴다 | `crates/orbivisor-api/src/disk_move.rs::plan_move` `crates/orbivisor-api/src/snapshots.rs::count_snapshots` | — | 코드 |
-| 다른 작업이 걸린 볼륨과 자리 잡지 않은 VM의 디스크는 받지 않는다 | `crates/orbivisor-api/src/disk_move.rs::move_volume` `crates/orbivisor-api/src/volumes.rs::check_not_deleting` `crates/orbivisor-api/src/snapshots.rs::check_not_busy` `crates/orbivisor-api/src/snapshots.rs::check_not_migrating` `crates/orbivisor-api/src/snapshots.rs::check_settled` | — | 코드 |
+| 준비된 독립 디스크와 조건에 맞는 컨테이너 루트만 옮긴다 | `crates/orbivisor-api/src/disk_move.rs::plan_move` `crates/orbivisor-api/src/snapshots.rs::count_snapshots` `crates/orbivisor-api/src/containers.rs::check_root_pool` `crates/orbivisor-api/src/containers.rs::refuse` | — | 코드 |
+| 다른 작업이 걸린 볼륨과 자리 잡지 않은 VM의 디스크는 받지 않는다 | `crates/orbivisor-api/src/disk_move.rs::move_volume` `crates/orbivisor-api/src/volumes.rs::check_not_deleting` `crates/orbivisor-api/src/snapshots.rs::check_not_busy` `crates/orbivisor-api/src/snapshots.rs::check_not_migrating` `crates/orbivisor-api/src/snapshots.rs::check_settled` `crates/orbivisor-api/src/snapshots.rs::check_no_inject_task` | — | 코드 |
 | 공유 볼륨은 모두 꺼진 뒤 공유 풀로만 옮긴다 | `crates/orbivisor-api/src/disk_move.rs::plan_move` `crates/orbivisor-types/src/storage.rs::is_shared` | — | 코드 |
 | 방식은 쓰는 VM이 켜져 있는지로 정한다 | `crates/orbivisor-api/src/disk_move.rs::vm_live` `crates/orbivisor-api/src/disk_move.rs::MoveMode` | `crates/orbivisor-api/tests/disk_move.rs::preview_shows_the_plan_and_its_problems` `crates/orbivisor-api/tests/disk_move.rs::a_running_disk_moves_live_and_can_be_cancelled` | 시험 |
 | 두 풀을 모두 쓸 수 있는 노드에서 실행한다 | `crates/orbivisor-api/src/disk_move.rs::pick_node` `crates/orbivisor-types/src/storage.rs::pool_usable_on` | — | 코드 |

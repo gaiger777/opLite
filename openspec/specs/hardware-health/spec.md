@@ -1,6 +1,6 @@
 # hardware-health
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 observe · 계보 계획 82, 93 · 안내서 `docs/guide/hardware.md#무엇을-읽나`
+> 기준 main `79184548` (2026-12-27) · 도메인 observe · 계보 계획 82, 93 · 안내서 `docs/guide/hardware.md#무엇을-읽나`
 
 ## Purpose
 
@@ -341,6 +341,11 @@ API는 노드마다 종류 `node-hardware` 설정 하나를 `PUT`으로 통째�
 
 - **WHEN** 저장된 것과 같은 내용을 `PUT`한다
 - **THEN** 200이고 `revision`은 오르지 않는다
+
+#### Scenario: 감시 설정이 강제 차단에 쓰인다
+
+- **WHEN** `pdu` 강제 차단에 쓰는 콘센트 목록이 든 감시 설정을 지우거나 다른 목록으로 바꾼다
+- **THEN** 409 `outlets_in_fencing`이다. 목록을 없애려면 먼저 `pdu` 차단 방법을 제거해야 한다
 
 ### Requirement: 틀린 감시 설정을 저장하지 않는다
 
@@ -721,7 +726,7 @@ CLI의 `node hardware set`과 `node hardware ignore`는 지금 설정을 읽어 
 | 이벤트 기록은 처음 읽은 뒤의 새 항목만 싣는다 | `crates/orbivisord/src/hardware/ipmi.rs::new_entries` `crates/orbivisord/src/hardware/redfish.rs::fresh_entries` `crates/orbivisord/src/hardware/mod.rs::take_ipmi` | `crates/orbivisord/src/hardware/ipmi.rs::sel_reports_only_new_entries` `crates/orbivisord/src/hardware/redfish.rs::seen_entries_forget_the_oldest_first` `crates/orbivisord/src/hardware/mod.rs::writes_the_summary_only_when_it_changes` | 시험 (실기 미확인) |
 | 모든 노드가 hardware-health를 알릴 때만 쓴다 | `crates/orbivisord/src/hardware/mod.rs::ready` `crates/orbivisor-api/src/node_hardware.rs::put_hardware_settings` `crates/orbivisor-api/src/alerts/mod.rs::check_rule` | `crates/orbivisord/src/hardware/mod.rs::nothing_is_written_until_every_node_knows_hardware_health` `crates/orbivisor-api/tests/node_hardware.rs::witnesses_and_old_clusters_are_refused_settings` `crates/orbivisor-api/tests/alerts.rs::hardware_defaults_wait_for_every_node` | 시험 |
 | 감시 설정은 cluster.admin만 다룬다 | `crates/orbivisor-api/src/node_hardware.rs::get_hardware_settings` `crates/orbivisor-api/src/node_hardware.rs::test_hardware_settings` | `crates/orbivisor-api/tests/node_hardware.rs::only_admins_handle_hardware_settings` | 시험 |
-| 감시 설정은 노드마다 하나이고 없으면 기본값이다 | `crates/orbivisor-api/src/node_hardware.rs::put_hardware_settings` `crates/orbivisor-api/src/node_hardware.rs::delete_hardware_settings` `crates/orbivisor-api/src/node_hardware.rs::settings_view` | `crates/orbivisor-api/tests/node_hardware.rs::settings_never_show_the_bmc_password` | 시험 |
+| 감시 설정은 노드마다 하나이고 없으면 기본값이다 | `crates/orbivisor-api/src/node_hardware.rs::put_hardware_settings` `crates/orbivisor-api/src/node_hardware.rs::delete_hardware_settings` `crates/orbivisor-api/src/node_hardware.rs::settings_view` `crates/orbivisor-api/src/node_hardware.rs::check_fenced_outlets` `crates/orbivisor-api/src/node_fence.rs::uses_pdu` | `crates/orbivisor-api/tests/node_hardware.rs::settings_never_show_the_bmc_password` `crates/orbivisor-api/tests/pdu.rs::pdu_fencing_needs_every_mapped_outlet_and_keeps_it` | 시험 |
 | 틀린 감시 설정을 저장하지 않는다 | `crates/orbivisor-types/src/node_hardware.rs::validate` `crates/orbivisor-api/src/node_hardware.rs::watched` `crates/orbivisor-api/src/node_hardware.rs::put_hardware_settings` | `crates/orbivisor-types/src/node_hardware.rs::validates_like_fencing` `crates/orbivisor-api/tests/node_hardware.rs::from_fence_needs_a_bmc_fencing_method` `crates/orbivisor-api/tests/node_hardware.rs::witnesses_and_old_clusters_are_refused_settings` | 시험 |
 | 저장한 BMC 비밀번호는 보이지 않고 같은 BMC에만 쓴다 | `crates/orbivisor-api/src/node_hardware.rs::settings_of` `crates/orbivisor-api/src/node_fence.rs::same_target` `crates/orbivisord/src/hardware/redfish.rs::url` | `crates/orbivisor-api/tests/node_hardware.rs::settings_never_show_the_bmc_password` | 시험 |
 | BMC가 있으면 호스트 안 IPMI를 읽지 않는다 | `crates/orbivisord/src/hardware/mod.rs::load_settings` `crates/orbivisord/src/hardware/mod.rs::step_bmc` `crates/orbivisor-types/src/node_hardware.rs::resolve` | `crates/orbivisord/src/hardware/mod.rs::the_redfish_bmc_is_read_without_leaking_the_password` `crates/orbivisord/src/hardware/mod.rs::from_fence_reads_ipmi_over_lan_with_the_password_in_the_environment` | 시험 (실기 미확인) |

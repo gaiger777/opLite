@@ -1,6 +1,6 @@
 # home-attention
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 web · 계보 계획 80, 82, 85, 110, 115, 117, 119, 120 · 안내서 `docs/guide/web-ui.md#홈과-첫-걸음`, `docs/guide/web-ui.md#활동-계획-110-8`
+> 기준 main `79184548` (2026-12-27) · 도메인 web · 계보 계획 80, 82, 85, 110, 115, 117, 119, 120 · 안내서 `docs/guide/web-ui.md#홈과-첫-걸음`, `docs/guide/web-ui.md#활동-계획-110-8`
 
 ## Purpose
 
@@ -463,7 +463,7 @@
 
 ### Requirement: "나중에"는 그 사용자의 그 줄을 7일 숨긴다
 
-웹의 "지금 처리할 것"은 경보가 아닌 줄에 "나중에" 단추를 두고, 누르면 그 줄을 그 브라우저의 그 사용자에게 7일 동안 숨겨야 한다(SHALL).
+웹의 "지금 처리할 것"은 경보가 아닌 줄에 "나중에" 단추를 두고, 누르면 그 줄을 그 사용자에게 7일 동안 숨겨야 한다(SHALL).
 
 #### Scenario: 풀 만들기를 미룬다
 
@@ -485,6 +485,11 @@
 
 - **WHEN** VM `web`의 `vm-start` 실패 줄을 미룬 다음 날 같은 작업이 새로 실패한다
 - **THEN** 7일이 지나지 않았어도 줄이 다시 보인다
+
+#### Scenario: 다시 미룬다
+
+- **WHEN** 사용자의 이전 미루기 중 일부가 만료된 뒤 다른 줄에서 “나중에”를 누른다
+- **THEN** 그 사용자의 만료된 미루기를 지우고 새 기한을 저장한다. 서버에 동기화한 기한은 같은 계정으로 다시 로그인하면 다른 브라우저에도 적용된다
 
 ### Requirement: 홈의 두 목록은 앞의 몇 줄만 먼저 보인다
 
@@ -582,7 +587,7 @@
 
 ### Requirement: 활동은 작업·변경·요청을 한 시간줄로 보인다
 
-웹의 활동 화면(`/activity`)은 작업, 설정 변경, 감사 로그의 요청을 한 표에 새 것부터 보이되, 감사 줄은 전역 역할이 `admin`인 사용자에게만 읽어 보이고 이미 보이는
+웹의 활동 화면(`/activity`)은 작업, 설정 변경, 감사 로그의 요청을 한 표에 새 것부터 보이되, 감사 줄은 루트 `audit.read` 또는 `cluster.admin`을 가진 사용자에게만 읽어 보이고 이미 보이는
 작업이나 변경을 만든 요청의 감사 줄은 빼야 한다(SHALL).
 
 #### Scenario: 관리자가 연다
@@ -598,10 +603,15 @@
 - **THEN** 작업 줄은 곧바로 생긴다
 - **AND** 변경과 요청은 되읽는 주기가 없어, 화면을 다시 열거나 기간을 바꾸면 보인다
 
-#### Scenario: 관리자가 아니다
+#### Scenario: 감사 읽기 권한이 없다
 
-- **WHEN** `operator`가 연다
+- **WHEN** 추가 권한이 없는 `operator`가 연다
 - **THEN** 요청 줄이 없고 종류 거르기에도 "요청"이 없다
+
+#### Scenario: 감사 권한을 따로 받았다
+
+- **WHEN** 전역 관리자가 아닌 사용자가 루트 `audit.read` 또는 `cluster.admin`을 받아 활동을 연다
+- **THEN** 요청 필터가 보이고 감사 목록을 읽는다
 
 ### Requirement: 활동의 기간과 거르기는 주소에 남는다
 
@@ -645,14 +655,14 @@
 
 ### Requirement: 활동 화면은 어디까지의 실패를 봤는지 적는다
 
-웹의 활동 화면은 열려 있는 동안 작업 목록을 받을 때마다 그 목록에 있는 실패 작업의 가장 늦은 끝 시각을 브라우저에 본 때로 적되, 이미 적은 때보다 앞으로
+웹의 활동 화면은 열려 있는 동안 작업 목록을 받을 때마다 그 목록에 있는 실패 작업의 가장 늦은 끝 시각을 계정별 화면 설정에 본 때로 적되, 이미 적은 때보다 앞으로
 되돌리지 않아야 한다(SHALL).
 
 #### Scenario: 거른 채 연다
 
 - **GIVEN** 1분 전에 끝난 실패 작업이 있다
 - **WHEN** `/activity?kind=change`를 연다
-- **THEN** 작업 줄이 보이지 않아도 그 실패의 끝 시각을 `orbivisor.failedTasksSeenAt`에 적는다
+- **THEN** 작업 줄이 보이지 않아도 그 실패의 끝 시각을 `opl.seen.failedTasks`에 적고 사용자 설정 `seen.failedTasks`로 동기화한다
 - **AND** 그 값으로 메뉴의 점을 켜고 끄는 것은 `web-shell`의 규칙이다
 
 #### Scenario: 열어 둔 동안 또 실패한다
@@ -688,15 +698,15 @@
 | 대상이 지워진 실패는 처리할 것에서 뺀다 | `web/src/dashboard/attentionItems.ts::targetGone` `web/src/dashboard/Attention.tsx::useAttentionItems` | `web/src/dashboard/attentionItems.test.ts` | 시험 |
 | 남은 처음 설정은 할 일로 적는다 | `web/src/dashboard/Attention.tsx::useAttentionItems` `web/src/settings/SetupGuide.tsx::useSetupSteps` `web/src/dashboard/FirstSteps.tsx::useFirstStepsShown` | `web/src/dashboard/Home.test.tsx` | 시험 |
 | 라이선스 안내는 상태에 맞는 급으로 적는다 | `web/src/dashboard/Attention.tsx::useAttentionItems` `web/src/settings/licenseNotice.ts::licenseNotice` `web/src/api/live.ts::useLicense` | — | 코드 |
-| "나중에"는 그 사용자의 그 줄을 7일 숨긴다 | `web/src/dashboard/attentionItems.ts::snooze` `web/src/dashboard/attentionItems.ts::isSnoozed` `web/src/dashboard/Attention.tsx::Attention` `web/src/dashboard/Attention.tsx::useAttentionItems` `web/src/lib/prefs.ts::writeUserPref` | `web/src/dashboard/attentionItems.test.ts` `web/src/dashboard/Home.test.tsx` | 시험 |
+| "나중에"는 그 사용자의 그 줄을 7일 숨긴다 | `web/src/dashboard/attentionItems.ts::snooze` `web/src/dashboard/attentionItems.ts::isSnoozed` `web/src/dashboard/Attention.tsx::Attention` `web/src/dashboard/Attention.tsx::useAttentionItems` `web/src/lib/prefs.ts::writeUserPref` `web/src/lib/prefsSync.ts::applyPrefs` `web/src/lib/prefsSync.ts::flushPrefs` | `web/src/dashboard/attentionItems.test.ts` `web/src/dashboard/Home.test.tsx` | 시험 |
 | 홈의 두 목록은 앞의 몇 줄만 먼저 보인다 | `web/src/dashboard/Attention.tsx::Attention` `web/src/dashboard/Recent24h.tsx::Recent24h` | — | 코드 |
 | 지난 24시간은 실패와 복구 작업을 새 것부터 적는다 | `web/src/dashboard/recent.ts::recentRows` `web/src/dashboard/Recent24h.tsx::Recent24h` | `web/src/dashboard/recent.test.ts` | 시험 |
 | 지난 24시간은 경보의 울림과 풀림을 한 줄로 잇는다 | `web/src/dashboard/recent.ts::recentRows` `web/src/alerts/alerts.ts::useAlertHistory` | `web/src/dashboard/recent.test.ts` | 시험 |
 | 앞 로그인을 알면 창을 마지막 접속 이후로 고를 수 있다 | `web/src/dashboard/Recent24h.tsx::Recent24h` | `web/src/dashboard/Recent24h.test.tsx` `web/src/dashboard/recent.test.ts` | 시험 |
-| 활동은 작업·변경·요청을 한 시간줄로 보인다 | `web/src/activity/ActivityPage.tsx::ActivityPage` `web/src/history/api.ts::useTimeline` | `web/src/activity/ActivityPage.test.tsx` | 시험 |
+| 활동은 작업·변경·요청을 한 시간줄로 보인다 | `web/src/activity/ActivityPage.tsx::ActivityPage` `web/src/history/api.ts::useTimeline` `web/src/layout/nav.ts::readsAudit` | `web/src/activity/ActivityPage.test.tsx` | 시험 |
 | 활동의 기간과 거르기는 주소에 남는다 | `web/src/activity/ActivityPage.tsx::ActivityPage` `web/src/components/data-table/state.ts::useTableState` | `web/src/activity/ActivityPage.test.tsx` | 시험 |
 | 활동의 줄은 원래 기록으로 이어진다 | `web/src/activity/ActivityPage.tsx::ActivityDetail` | — | 코드 |
-| 활동 화면은 어디까지의 실패를 봤는지 적는다 | `web/src/activity/ActivityPage.tsx::ActivityPage` `web/src/layout/badges.ts::markFailuresSeen` | — | 코드 |
+| 활동 화면은 어디까지의 실패를 봤는지 적는다 | `web/src/activity/ActivityPage.tsx::ActivityPage` `web/src/layout/badges.ts::markFailuresSeen` `web/src/lib/prefsSync.ts::applyPrefs` `web/src/lib/prefsSync.ts::flushPrefs` | — | 코드 |
 
 ## 확인 메모
 
@@ -755,7 +765,7 @@
   - 처음 설정 도우미와 숨기기 — `settings-ui`. 홈의 배치·머리 줄의 나머지·첫 걸음 카드·활성 경보와 최근 작업 카드 — `home-dashboard`, 자원 카드 — `home-usage`,
     표의 찾기·정렬·쪽·옆 상세의 틀 — `data-table`
 - **남은 의문**(모두 코드로만 확인, 재현하지 않음):
-  - 이미 대장에 있는 것: `Q-843` — 활동의 감사 줄이 전역 역할만 본다. 루트 grant로 `cluster.admin`을 받은 사용자에게는 요청 줄이 없다. `Q-1480` — 경보 응답의 답하지 않은 노드를
+  - 이미 대장에 있는 것: `Q-843` — 활동과 메뉴 모두 `readsAudit`를 사용한다. 루트 grant가 있는 계정의 실제 브라우저 동작은 별도 확인이 필요하다. `Q-1480` — 경보 응답의 답하지 않은 노드를
     권한으로 거르지 않아, 루트 권한이 없는 사용자의 경보 타일에도 그 수가 보인다(이름은 나오지 않는다).
   - 결함 의심: 활동 화면이 잘리거나 빠진 기록을 알리지 않는다. 지금 동작 — 변경은 첫 쪽 100줄만 읽고 더 읽는 길이 없다. 감사는 `limit`을 주지 않아 서버 기본 200줄이고 답의
     `truncated`·`unreachable`·`disabled`를 버린다. 작업과 변경이 함께 실패할 때만 오류를 보여, 한쪽이나 감사만 실패하면 그 줄이 말없이 빠진다. 끝난 작업은 1000개까지만 남아

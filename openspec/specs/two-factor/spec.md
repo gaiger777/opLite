@@ -1,6 +1,6 @@
 # two-factor
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 access · 계보 계획 62 · 안내서 `docs/guide/folders.md#2단계-인증`
+> 기준 main `79184548` (2026-12-27) · 도메인 access · 계보 계획 62 · 안내서 `docs/guide/folders.md#2단계-인증`
 
 ## Purpose
 
@@ -372,7 +372,7 @@ API는 `POST /auth/2fa/webauthn/register`에 브라우저 옵션과 그 사용�
 #### Scenario: 다른 노드에서 끝낸다
 
 - **WHEN** 등록을 시작한 노드가 아닌 노드에 끝내기를 보낸다
-- **THEN** 토큰의 서명 키를 클러스터 CA 키에서 얻으므로 그대로 받는다
+- **THEN** 토큰의 서명 키를 클러스터 공용 비밀(`shared_key`, 없으면 CA 개인키)에서 얻으므로 그대로 받는다
 
 ### Requirement: 패스키는 도메인 이름과 그에 맞는 출처에서만 쓴다
 
@@ -449,6 +449,11 @@ API는 `PATCH /settings`의 `two_factor`를 정책 전체로 받아 저장하고
 
 - **WHEN** `{"two_factor": {}}`를 보낸다
 - **THEN** 200이고 설정에 `two_factor`가 없다(아무에게도 요구하지 않는다)
+
+#### Scenario: 감사자 역할을 쓴다
+
+- **WHEN** `two_factor.roles`에 내장 `auditor`를 넣어 정책을 저장한다
+- **THEN** `audit-hardening`을 모르는 노드가 있으면 409 `cluster_upgrading`이다. 모든 노드가 알아도 같은 이름의 사용자 정의 역할이 남아 있으면 409 `role_name_taken`이다
 
 ### Requirement: 요구받는데 요소가 없으면 등록해야 로그인이 끝난다
 
@@ -740,11 +745,11 @@ CLI `2fa`는 상태 보기(`2fa status`), TOTP(`2fa totp`)의 켜기 `2fa totp e
 | 요소가 있으면 본인 확인을 해야 더 넣는다 | `crates/orbivisor-api/src/two_factor.rs::proof_for_adding` `crates/orbivisor-api/src/two_factor.rs::check_adding` `crates/orbivisor-api/src/two_factor.rs::confirm_totp` `crates/orbivisor-api/src/two_factor.rs::finish_passkey` | `crates/orbivisor-api/tests/two_factor.rs::passkeys_register_and_sign_in` | 시험 |
 | 본인 확인은 코드나 로컬 비밀번호 하나로 한다 | `crates/orbivisor-api/src/two_factor.rs::check_proof` | `crates/orbivisor-api/tests/two_factor.rs::totp_login_rejects_reuse_and_recovery_codes_work_once` | 시험 |
 | 요소 빼기는 본인 확인을 받고 정책이 요구하는 마지막 요소는 남긴다 | `crates/orbivisor-api/src/two_factor.rs::disable_totp` `crates/orbivisor-api/src/two_factor.rs::delete_passkey` `crates/orbivisor-api/src/two_factor.rs::after_removal` | `crates/orbivisor-api/tests/two_factor.rs::totp_login_rejects_reuse_and_recovery_codes_work_once` `crates/orbivisor-api/tests/two_factor.rs::passkeys_register_and_sign_in` `crates/orbivisor-api/tests/two_factor.rs::the_policy_forces_enrollment_and_keeps_the_last_factor` `crates/orbivisor-api/src/two_factor.rs::removing_the_last_factor` | 시험 |
-| 패스키 등록은 서명한 토큰으로 5분 안에 끝낸다 | `crates/orbivisor-api/src/two_factor.rs::start_passkey` `crates/orbivisor-api/src/two_factor.rs::finish_passkey` `crates/orbivisor-api/src/two_factor.rs::registration_key` `crates/orbivisor-api/src/two_factor.rs::REGISTRATION_SECS` `crates/orbivisor-api/src/webauthn.rs::verify_registration` | `crates/orbivisor-api/tests/two_factor.rs::passkeys_register_and_sign_in` `crates/orbivisor-api/src/two_factor.rs::registration_tokens_are_signed` `crates/orbivisor-api/tests/webauthn.rs::rejects_wrong_challenge_origin_type_and_rp_id_on_registration` | 시험 |
+| 패스키 등록은 서명한 토큰으로 5분 안에 끝낸다 | `crates/orbivisor-api/src/two_factor.rs::start_passkey` `crates/orbivisor-api/src/two_factor.rs::finish_passkey` `crates/orbivisor-api/src/two_factor.rs::registration_key` `crates/orbivisor-api/src/two_factor.rs::REGISTRATION_SECS` `crates/orbivisor-api/src/webauthn.rs::verify_registration` `crates/orbivisor-api/src/cluster.rs::shared_secret` `crates/orbivisor-types/src/cluster.rs::shared_secret` | `crates/orbivisor-api/tests/two_factor.rs::passkeys_register_and_sign_in` `crates/orbivisor-api/src/two_factor.rs::registration_tokens_are_signed` `crates/orbivisor-api/tests/webauthn.rs::rejects_wrong_challenge_origin_type_and_rp_id_on_registration` | 시험 |
 | 패스키는 도메인 이름과 그에 맞는 출처에서만 쓴다 | `crates/orbivisor-api/src/two_factor.rs::rp_id` `crates/orbivisor-api/src/two_factor.rs::origins` `crates/orbivisor-api/src/two_factor.rs::host_name` | `crates/orbivisor-api/tests/two_factor.rs::passkeys_register_and_sign_in` | 시험 |
 | 패스키는 이름을 붙여 열여섯 개까지 둔다 | `crates/orbivisor-api/src/two_factor.rs::check_passkey_name` `crates/orbivisor-api/src/two_factor.rs::MAX_PASSKEYS` `crates/orbivisor-api/src/two_factor.rs::start_passkey` `crates/orbivisor-api/src/two_factor.rs::finish_passkey` | — | 코드 |
 | 정책은 전역 역할과 로그인 영역으로 대상을 정한다 | `crates/orbivisor-api/src/two_factor.rs::required` `crates/orbivisor-types/src/two_factor.rs::requires` | `crates/orbivisor-types/src/two_factor.rs::policy_requires_by_role_or_realm` `crates/orbivisor-api/tests/two_factor.rs::the_admin_policy_covers_admins_by_grant` | 시험 |
-| 정책은 통째로 바꾸고 틀린 값을 받지 않는다 | `crates/orbivisor-api/src/two_factor.rs::check_policy` `crates/orbivisor-types/src/two_factor.rs::validate` `crates/orbivisor-api/src/settings.rs::patch_settings` | `crates/orbivisor-api/tests/two_factor.rs::the_policy_forces_enrollment_and_keeps_the_last_factor` `crates/orbivisor-types/src/two_factor.rs::policy_validation` | 시험 |
+| 정책은 통째로 바꾸고 틀린 값을 받지 않는다 | `crates/orbivisor-api/src/two_factor.rs::check_policy` `crates/orbivisor-types/src/two_factor.rs::validate` `crates/orbivisor-api/src/settings.rs::patch_settings` `crates/orbivisor-api/src/permissions.rs::check_auditor` | `crates/orbivisor-api/tests/two_factor.rs::the_policy_forces_enrollment_and_keeps_the_last_factor` `crates/orbivisor-types/src/two_factor.rs::policy_validation` | 시험 |
 | 요구받는데 요소가 없으면 등록해야 로그인이 끝난다 | `crates/orbivisor-api/src/two_factor.rs::login_prompt` `crates/orbivisor-api/src/two_factor.rs::Enroller` `crates/orbivisor-api/src/two_factor.rs::finish_enrollment` `crates/orbivisor-api/src/two_factor.rs::second_factor` | `crates/orbivisor-api/tests/two_factor.rs::the_policy_forces_enrollment_and_keeps_the_last_factor` | 시험 |
 | OIDC 사용자에게는 로컬 2단계 인증을 쓰지 않는다 | `crates/orbivisor-api/src/two_factor.rs::oidc_user` `crates/orbivisor-api/src/two_factor.rs::required` `crates/orbivisor-api/src/two_factor.rs::may_change` `crates/orbivisor-api/src/oidc_login.rs::oidc_callback` `crates/orbivisor-api/src/users.rs::new_session` | — | 코드 |
 | API 토큰은 둘째 단계를 거치지 않고 범위 토큰은 요소를 바꾸지 못한다 | `crates/orbivisor-api/src/auth.rs::authenticate` `crates/orbivisor-api/src/two_factor.rs::not_scoped` | `crates/orbivisor-api/tests/two_factor.rs::an_admin_reset_ends_sessions_and_tokens_bypass_two_factor` | 시험 |

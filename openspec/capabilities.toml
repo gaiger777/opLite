@@ -975,6 +975,7 @@ uses = [
   "api:GET /vms/{key}/metrics",
   "task:volume-download",
   "task:vm-clone",
+  "task:container-create",
 ]
 plans = [62, 100]
 docs = [
@@ -1079,6 +1080,9 @@ uses = [
   "feature:login-policy",
   "feature:lockdown",
   "feature:host-trust",
+  "feature:audit-hardening",
+  "feature:exec-watch",
+  "feature:tpm-identity",
 ]
 plans = [32]
 docs = [
@@ -1098,6 +1102,7 @@ code = [
   "crates/orbivisor-types/src/settings.rs",
   "crates/orbivisorctl/src/cli.rs",
   "crates/orbivisorctl/src/client.rs",
+  "crates/orbivisor-api/src/host_trust.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/cluster_upgrades.rs",
@@ -1146,6 +1151,11 @@ uses = [
   "web:/networks",
   "web:/settings/notifications",
   "web:/sdn",
+  "feature:audit-hardening",
+  "feature:ca-lock",
+  "feature:cluster-rename",
+  "feature:exec-watch",
+  "feature:sealed-secrets",
 ]
 plans = [80, 85, 86, 92, 110, 118, 143]
 docs = [
@@ -1334,6 +1344,7 @@ code = [
   "crates/orbivisorctl/src/cli.rs",
   "web/src/remotes/RemotePage.tsx",
   "web/src/remotes/remotes.ts",
+  "crates/orbivisor-types/src/cluster.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/remotes.rs",
@@ -1409,6 +1420,7 @@ code = [
   "web/src/fleet/MovesPage.tsx",
   "web/src/fleet/NodeTiles.tsx",
   "web/src/fleet/model.ts",
+  "crates/orbivisor-types/src/cluster.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/fleet.rs",
@@ -1659,6 +1671,7 @@ uses = [
   "error:rule_conflict",
   "error:no_node",
   "error:disk_not_encrypted",
+  "priv:vm.container",
 ]
 plans = [71, 77]
 docs = [
@@ -1679,6 +1692,7 @@ code = [
   "crates/orbivisor-types/src/vm_check.rs",
   "crates/orbivisor-types/src/node.rs",
   "crates/orbivisorctl/src/cli.rs",
+  "crates/orbivisor-api/src/containers.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/vm_checks.rs",
@@ -1945,6 +1959,7 @@ uses = [
   "task:vm-backup",
   "api:PUT /vms/{key}",
   "api:POST /vms/{key}/actions/{action}",
+  "task:vm-template-tools",
 ]
 plans = [54, 129, 136]
 docs = ["docs/guide/vms.md#vm-무중단-유형-변경", "docs/superpowers/specs/2026-11-11-availability-scale-design.md"]
@@ -2026,6 +2041,8 @@ uses = [
   "error:vm_running",
   "error:volume_in_use",
   "error:volume_not_ready",
+  "error:rootfs_volume",
+  "task:vm-template-tools",
 ]
 plans = [54, 88]
 docs = [
@@ -2054,6 +2071,8 @@ code = [
   "crates/orbivisord/src/config.rs",
   "web/src/vms/form/DisksSection.tsx",
   "web/src/vms/hotplug.ts",
+  "crates/orbivisor-api/src/containers.rs",
+  "crates/orbivisor-api/src/volumes.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/vm_disks.rs",
@@ -2402,6 +2421,8 @@ uses = [
   "error:vm_running",
   "error:hardened_requires",
   "error:confidential_conflicts",
+  "error:container_unsupported",
+  "task:vm-template-tools",
 ]
 plans = [21, 59]
 docs = [
@@ -2433,6 +2454,7 @@ code = [
   "web/src/nodes/NodesPage.tsx",
   "web/src/vms/form/FirmwareSection.tsx",
   "web/src/vms/form.ts",
+  "crates/orbivisor-api/src/containers.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/vtpm_api.rs",
@@ -2457,6 +2479,7 @@ tests = [
   "web/src/nodes/NodesPage.test.tsx",
   "web/src/vms/VmFormPage.test.tsx",
   "web/src/vms/form.test.ts",
+  "crates/orbivisor-api/tests/containers.rs",
 ]
 
 [[capability]]
@@ -4333,6 +4356,7 @@ uses = [
   "error:recommendation_not_found",
   "error:no_node",
   "error:ha_capacity",
+  "task:node-package-install",
 ]
 plans = [93, 94, 143]
 docs = [
@@ -4361,6 +4385,7 @@ code = [
   "web/src/energy/api.ts",
   "web/src/energy/settings.ts",
   "web/src/energy/PlanView.tsx",
+  "crates/orbivisor-types/src/task.rs",
 ]
 tests = [
   "crates/orbivisor-types/src/dpm/tests.rs",
@@ -4536,6 +4561,8 @@ uses = [
   "priv:vm.disk",
   "priv:vm.config",
   "web:/volumes",
+  "error:container_unsupported",
+  "task:vm-template-tools",
 ]
 plans = [121, 145, 150]
 docs = [
@@ -4559,6 +4586,7 @@ code = [
   "crates/orbivisorctl/src/disk_move.rs",
   "web/src/storage/MoveVolumeDialog.tsx",
   "web/src/storage/VolumesPage.tsx",
+  "crates/orbivisor-api/src/containers.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/disk_move.rs",
@@ -5079,6 +5107,7 @@ uses = [
   "priv:system.read",
   "task:volume-delete",
   "web:/volumes",
+  "task:vm-template-tools",
 ]
 plans = [88]
 docs = ["docs/guide/storage.md#볼륨-스냅샷과-출처-볼륨", "docs/superpowers/specs/2026-12-05-kubernetes-design.md"]
@@ -5157,6 +5186,7 @@ uses = [
   "error:vm_has_snapshots",
   "error:volume_has_snapshots",
   "error:volume_in_use",
+  "feature:clone-snapshot",
 ]
 plans = [121]
 docs = [
@@ -5248,6 +5278,8 @@ uses = [
   "error:disk_not_encrypted",
   "error:vm_encrypted",
   "error:vm_not_encrypted",
+  "error:container_unsupported",
+  "task:vm-template-tools",
 ]
 plans = [103]
 docs = [
@@ -5305,6 +5337,7 @@ code = [
   "web/src/vms/VmListPage.tsx",
   "web/src/vms/VmMenu.tsx",
   "web/src/vms/detail/VmHeader.tsx",
+  "crates/orbivisor-api/src/containers.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/encryption.rs",
@@ -5322,6 +5355,7 @@ tests = [
   "crates/orbivisorctl/src/key_provider.rs",
   "web/src/storage/VolumesPage.test.tsx",
   "web/src/vms/VmEncryptDialog.test.tsx",
+  "crates/orbivisor-api/tests/containers.rs",
 ]
 
 [[capability]]
@@ -6431,6 +6465,7 @@ code = [
   "web/src/sdn/SdnStatusView.tsx",
   "web/src/sdn/sdn.ts",
   "web/src/sdn/create/SdnSetup.tsx",
+  "crates/orbivisor-api/src/ovn_pins.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/sdn.rs",
@@ -6514,6 +6549,7 @@ code = [
   "web/src/sdn/SdnStatusView.tsx",
   "web/src/sdn/chips.tsx",
   "web/src/sdn/sdn.ts",
+  "crates/orbivisor-api/src/ovn_pins.rs",
 ]
 tests = [
   "crates/orbivisor-api/src/ovn_sync/tests.rs",
@@ -7847,6 +7883,7 @@ uses = [
   "error:fleet_not_in_doubt",
   "error:ticket_invalid",
   "api:GET /fleet/incoming/{vm}/tunnel/{channel}",
+  "error:container_unsupported",
 ]
 plans = [90, 91, 94, 106]
 docs = [
@@ -7886,6 +7923,9 @@ code = [
   "web/src/fleet/MovesPage.tsx",
   "web/src/fleet/model.ts",
   "web/src/vms/VmMigrateDialog.tsx",
+  "crates/orbivisor-api/src/containers.rs",
+  "crates/orbivisor-pki/src/lib.rs",
+  "crates/orbivisor-types/src/cluster.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/confidential.rs",
@@ -7952,6 +7992,7 @@ uses = [
   "error:vm_busy",
   "error:vm_exists",
   "error:vtpm_encrypted",
+  "error:container_unsupported",
 ]
 plans = [90, 91, 103, 143]
 docs = [
@@ -7974,6 +8015,7 @@ code = [
   "crates/orbivisor-types/src/fleet_move.rs",
   "crates/orbivisor-types/src/storage.rs",
   "crates/orbivisor-types/src/vm.rs",
+  "crates/orbivisor-types/src/remote.rs",
 ]
 tests = [
   "crates/orbivisor-api/src/fleet_incoming.rs",
@@ -8706,6 +8748,10 @@ uses = [
   "priv:cluster.admin",
   "kind:backup",
   "kind:backup-store",
+  "error:container_unsupported",
+  "feature:container-vm",
+  "feature:containers",
+  "feature:guest-watch-app",
 ]
 plans = [38, 41, 68]
 docs = [
@@ -8732,6 +8778,9 @@ code = [
   "crates/orbivisorctl/src/cli.rs",
   "web/src/backups/BackupTable.tsx",
   "web/src/backups/RemoteTargetFields.tsx",
+  "crates/orbivisor-api/src/containers.rs",
+  "crates/orbivisor-types/src/cluster.rs",
+  "crates/orbivisor-types/src/vm.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/backup_receive.rs",
@@ -8742,6 +8791,7 @@ tests = [
   "crates/orbivisor-api/tests/permissions.rs",
   "crates/orbivisord/tests/replicate.rs",
   "web/src/backups/storeReplicate.test.tsx",
+  "crates/orbivisor-api/tests/containers.rs",
 ]
 
 [[capability]]
@@ -8773,6 +8823,7 @@ uses = [
   "error:not_found",
   "error:vm_not_restoring",
   "error:vm_restoring",
+  "error:container_unsupported",
 ]
 plans = [68]
 docs = ["docs/guide/backup.md#라이브-복원", "docs/superpowers/specs/2026-11-23-backup-store2-design.md"]
@@ -8800,6 +8851,7 @@ code = [
   "web/src/backups/LiveRestoreStrip.tsx",
   "web/src/backups/VmBackups.tsx",
   "web/src/vms/actions.ts",
+  "crates/orbivisor-api/src/containers.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/backup_stores.rs",
@@ -9212,6 +9264,9 @@ uses = [
   "error:range_too_large",
   "error:read_only_session",
   "error:write_only_session",
+  "error:container_unsupported",
+  "task:vm-template-tools",
+  "task:volume-download",
 ]
 plans = [113]
 docs = [
@@ -9240,6 +9295,9 @@ code = [
   "scripts/backup-api-client.py",
   "web/src/audit/i18n/ko.json",
   "web/src/i18n/ko.json",
+  "crates/orbivisor-api/src/containers.rs",
+  "crates/orbivisor-api/src/volumes.rs",
+  "crates/orbivisor-types/src/task.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/backup_api.rs",
@@ -9302,6 +9360,9 @@ code = [
   "crates/orbivisor-types/src/resource.rs",
   "crates/orbivisorctl/src/dr.rs",
   "web/src/dr",
+  "crates/orbivisor-types/src/remote.rs",
+  "web/src/dr/VmPickerDialog.tsx",
+  "web/src/dr/create/plan.tsx",
 ]
 tests = [
   "crates/orbivisor-api/tests/dr.rs",
@@ -9435,6 +9496,8 @@ code = [
   "web/src/dr/api.ts",
   "web/src/dr/dialogs.tsx",
   "crates/orbivisor-api/src/tasks/replicate.rs",
+  "crates/orbivisor-api/src/cluster.rs",
+  "crates/orbivisor-types/src/remote.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/alerts.rs",
@@ -9910,6 +9973,8 @@ uses = [
   "error:export_busy",
   "error:export_not_ready",
   "error:pool_not_file",
+  "error:container_unsupported",
+  "task:vm-template-tools",
 ]
 plans = [72, 103, 145]
 docs = ["docs/guide/vms.md#ova로-내보내기", "docs/superpowers/specs/2026-11-25-vmware2-design.md"]
@@ -9924,6 +9989,9 @@ code = [
   "web/src/exports/ExportsPage.tsx",
   "web/src/exports/exports.ts",
   "web/src/exports/create/ExportCard.tsx",
+  "crates/orbivisor-api/src/cluster.rs",
+  "crates/orbivisor-api/src/containers.rs",
+  "crates/orbivisor-types/src/cluster.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/vm_exports.rs",
@@ -9934,6 +10002,7 @@ tests = [
   "web/src/exports/ExportsPage.test.tsx",
   "web/src/exports/create/ExportCard.test.ts",
   "web/e2e/vmware.spec.ts",
+  "crates/orbivisor-api/tests/containers.rs",
 ]
 
 # ---- access ----------------------------------------------------------------
@@ -10338,6 +10407,8 @@ uses = [
   "cli:login",
   "setting:web_origins",
   "web:/login",
+  "error:role_name_taken",
+  "feature:audit-hardening",
 ]
 plans = [62]
 docs = [
@@ -10363,6 +10434,9 @@ code = [
   "web/src/accounts/webauthn.ts",
   "web/src/auth/AuthProvider.tsx",
   "web/src/pages/LoginPage.tsx",
+  "crates/orbivisor-api/src/cluster.rs",
+  "crates/orbivisor-api/src/permissions.rs",
+  "crates/orbivisor-types/src/cluster.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/two_factor.rs",
@@ -10462,6 +10536,9 @@ uses = [
   "error:invalid_request",
   "error:no_role",
   "error:realm_unavailable",
+  "error:cluster_upgrading",
+  "error:role_name_taken",
+  "feature:audit-hardening",
 ]
 plans = [36, 62, 74, 77, 127]
 docs = ["docs/guide/access.md#ssooidc", "docs/superpowers/specs/2026-11-06-enterprise-design.md"]
@@ -10478,6 +10555,8 @@ code = [
   "crates/orbivisor-types/src/auth.rs",
   "crates/orbivisorctl/src/cli.rs",
   "web/src/pages/LoginPage.tsx",
+  "crates/orbivisor-api/src/permissions.rs",
+  "crates/orbivisor-types/src/cluster.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/oidc.rs",
@@ -10679,6 +10758,7 @@ uses = [
   "cli:network list",
   "cli:pool list",
   "web:/inventory",
+  "priv:vm.container",
 ]
 plans = [62, 66, 67, 83, 101, 102]
 docs = [
@@ -10714,6 +10794,7 @@ code = [
   "web/src/networks/create/common.tsx",
   "web/src/routing/create/FipQuick.tsx",
   "web/src/vms/VmListPage.tsx",
+  "crates/orbivisor-api/src/containers.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/node_folders.rs",
@@ -12068,6 +12149,16 @@ uses = [
   "feature:backup-suspicion",
   "alert:node_joined",
   "alert:node_power_off",
+  "alert:audit_retention_short",
+  "alert:audit_write_failed",
+  "alert:ca_request_waiting",
+  "alert:node_exec_log_tampered",
+  "alert:node_secrets_locked",
+  "alert:node_unknown_executable",
+  "feature:audit-hardening",
+  "feature:ca-lock",
+  "feature:exec-watch",
+  "feature:sealed-secrets",
 ]
 plans = [60, 79, 82, 85]
 docs = [
@@ -12423,6 +12514,7 @@ uses = [
   "alert:node_power_off",
   "alert:node_metric",
   "alert:node_link_down",
+  "error:outlets_in_fencing",
 ]
 plans = [82, 93]
 docs = [
@@ -12466,6 +12558,7 @@ tests = [
   "web/src/hardware/BmcDialog.test.tsx",
   "web/src/hardware/HardwareTab.test.tsx",
   "web/src/hardware/surfaces.test.tsx",
+  "crates/orbivisor-api/tests/pdu.rs",
 ]
 
 [[capability]]
@@ -12503,6 +12596,7 @@ uses = [
   "error:forbidden",
   "error:invalid_request",
   "alert:node_metric",
+  "error:outlets_in_fencing",
 ]
 plans = [93, 94, 123]
 docs = [
@@ -12547,6 +12641,7 @@ code = [
   "web/src/pages/DashboardPage.tsx",
   "web/src/settings/SettingsPage.tsx",
   "web/src/vms/detail/OverviewTab.tsx",
+  "crates/orbivisor-api/src/node_fence.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/node_hardware.rs",
@@ -12554,6 +12649,7 @@ tests = [
   "web/src/dashboard/EnergyWidget.test.tsx",
   "web/src/nodes/power.test.tsx",
   "web/src/settings/EnergySection.test.tsx",
+  "crates/orbivisor-api/tests/pdu.rs",
 ]
 
 [[capability]]
@@ -12581,6 +12677,7 @@ uses = [
   "error:pdu_in_use",
   "error:outlet_in_use",
   "error:cluster_upgrading",
+  "error:pdu_in_fencing",
 ]
 plans = [123]
 docs = ["docs/guide/energy.md#스마트-pdu", "docs/superpowers/specs/2026-12-17-plan123-smart-pdu-design.md"]
@@ -12609,6 +12706,7 @@ code = [
   "web/src/nodes/PowerMeterDialog.tsx",
   "web/src/settings/PduSection.tsx",
   "web/src/settings/pdu.ts",
+  "crates/orbivisor-api/src/pdu/fence.rs",
 ]
 tests = [
   "crates/orbivisor-api/src/pdu/vendors.rs",
@@ -12867,6 +12965,7 @@ uses = [
   "alert:hw_raid_degraded",
   "alert:dhcp_failing",
   "alert:certificate_expiring",
+  "priv:audit.read",
 ]
 plans = [138, 147]
 docs = [
@@ -13819,6 +13918,7 @@ uses = [
   "priv:vm.config",
   "priv:vm.disk",
   "feature:disk-ids",
+  "api:GET /cluster/ca/next",
 ]
 plans = [88]
 docs = [
@@ -13841,6 +13941,7 @@ code = [
   "k8s/templates",
   "web/src/kubernetes",
   "web/src/layout/nav.ts",
+  "crates/orbivisor-api/src/cluster.rs",
 ]
 tests = [
   "k8s/api/v1alpha1/defaults_test.go",
@@ -14099,6 +14200,8 @@ uses = [
   "error:rate_limited",
   "feature:ai-assistant",
   "priv:assistant.use",
+  "priv:audit.read",
+  "priv:cluster.admin",
 ]
 plans = [84, 138, 146]
 docs = [
@@ -14117,6 +14220,9 @@ code = [
   "crates/orbivisor-api/src/ai/turn.rs",
   "crates/orbivisor-types/src/ai.rs",
   "crates/orbivisor-types/src/node.rs",
+  "crates/orbivisor-api/src/ai/openai.rs",
+  "crates/orbivisor-api/src/authz/mod.rs",
+  "crates/orbivisor-api/src/authz_routes.rs",
 ]
 tests = [
   "crates/orbivisor-api/src/ai/redact.rs",
@@ -14240,6 +14346,7 @@ uses = [
   "api:POST /simulate",
   "cli:ai settings set",
   "cli:ai settings show",
+  "priv:audit.read",
 ]
 plans = [125, 146]
 docs = [
@@ -14268,6 +14375,7 @@ code = [
   "crates/orbivisor-types/src/node.rs",
   "crates/orbivisorctl/src/ask.rs",
   "web/src/assistant/AiSettingsPage.tsx",
+  "crates/orbivisor-api/src/authz/mod.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/ai_mcp_client.rs",
@@ -14301,6 +14409,7 @@ uses = [
   "tf:orbivisor_node_group",
   "tf:orbivisor_backup_store",
   "tf:data.orbivisor_network",
+  "api:GET /cluster/ca/next",
 ]
 plans = [73, 74]
 docs = [
@@ -14890,6 +14999,8 @@ uses = [
   "web:/storage-pools",
   "web:/networks",
   "web:/capacity-planning",
+  "priv:audit.read",
+  "priv:cluster.admin",
 ]
 plans = [61, 62, 70, 77, 78, 80, 83, 84, 87, 88, 110]
 docs = [
@@ -14934,6 +15045,7 @@ code = [
   "web/src/vms/actions.ts",
   "web/src/vms/guest.ts",
   "web/src/vms/migrate.ts",
+  "web/src/lib/prefsSync.ts",
 ]
 tests = [
   "crates/orbivisord/tests/web.rs",
@@ -15287,6 +15399,7 @@ uses = [
   "web:/tasks",
   "web:/vms",
   "web:/vms/:name",
+  "priv:audit.read",
 ]
 plans = [80, 82, 85, 110, 115, 117, 119, 120]
 docs = [
@@ -15331,6 +15444,8 @@ code = [
   "web/src/tasks/center.ts",
   "web/src/tasks/failures/failure.ts",
   "web/src/tasks/target.ts",
+  "web/src/layout/nav.ts",
+  "web/src/lib/prefsSync.ts",
 ]
 tests = [
   "web/src/activity/ActivityPage.test.tsx",

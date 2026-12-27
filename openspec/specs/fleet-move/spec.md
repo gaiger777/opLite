@@ -1,6 +1,6 @@
 # fleet-move
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 mobility · 계보 계획 90, 91, 94, 106 · 안내서 `docs/guide/fleet.md#라이브로-옮기기`, `docs/guide/fleet.md#콜드-마이그레이션`, `docs/guide/fleet.md#모르는-확정-풀기in_doubt`
+> 기준 main `79184548` (2026-12-27) · 도메인 mobility · 계보 계획 90, 91, 94, 106 · 안내서 `docs/guide/fleet.md#라이브로-옮기기`, `docs/guide/fleet.md#콜드-마이그레이션`, `docs/guide/fleet.md#모르는-확정-풀기in_doubt`
 
 ## Purpose
 
@@ -94,6 +94,11 @@ API는 `POST /vms/{key}/fleet-migrate`에서 템플릿, 바쁜 VM, GPU VM, 기�
 - **WHEN** 라이브 복원 중인 VM과, 끝나지 않은 Task `vm-export`가 있는 VM을 보낸다
 - **THEN** 차례로 409 `vm_restoring`, 409 `vm_exporting`이다(꺼진 채 옮기기도 같다)
 
+#### Scenario: 컨테이너의 클러스터 간 이동
+
+- **WHEN** 다른 조건이 맞는 일반 격리 또는 강한 격리 컨테이너를 켜진 채 다른 클러스터로 옮긴다
+- **THEN** 409 `container_unsupported`이며 대상에 예약 요청을 보내지 않는다
+
 ### Requirement: 꺼진 채 옮기기는 꺼진 VM을 받고 shutdown이면 먼저 끈다
 
 API는 `POST /vms/{key}/fleet-move`에서 켜진 VM을 409 `vm_running`으로 거절하되, `shutdown=true`면 원하는 전원 상태를 `stopped`로 바꾸고 받아야 한다(SHALL).
@@ -113,6 +118,11 @@ API는 `POST /vms/{key}/fleet-move`에서 켜진 VM을 409 `vm_running`으로 �
 
 - **WHEN** `{"remote": "b", "force_cpu": true}`로 `POST /vms/web/fleet-move`를 부른다
 - **THEN** 400이다(꺼진 VM은 켤 때 CPU를 해석한다)
+
+#### Scenario: 컨테이너의 클러스터 간 이동
+
+- **WHEN** 다른 조건이 맞는 일반 격리 또는 강한 격리 컨테이너를 꺼진 채 다른 클러스터로 옮긴다
+- **THEN** 409 `container_unsupported`이며 대상에 예약 요청을 보내지 않는다
 
 ### Requirement: 스냅샷이나 복제가 있는 VM은 보내지 않는다
 
@@ -190,7 +200,7 @@ API는 옮기기를 받으면 VM의 `status.fleet_move`에 원격·대상 클러
 
 ### Requirement: 예약 요청은 같은 VM id와 요청의 맵을 싣는다
 
-원본은 대상의 `POST /fleet/incoming`에 규약 판 1, 원본 클러스터의 이름·CA 지문·Task id, 원본과 같은 VM id·볼륨 id, 디스크마다 대상 풀, 네트워크·보안 그룹 맵을 보내야 한다(SHALL).
+원본은 대상의 `POST /fleet/incoming`에 규약 판 1, 원본 클러스터의 표시 이름·고정 식별자·Task id, 원본과 같은 VM id·볼륨 id, 디스크마다 대상 풀, 네트워크·보안 그룹 맵을 보내야 한다(SHALL).
 
 #### Scenario: 이름이 맵에 없다
 
@@ -219,6 +229,11 @@ API는 옮기기를 받으면 VM의 `status.fleet_move`에 원격·대상 클러
 
 - **WHEN** 공유 LVM 풀의 디스크와 보안 그룹이 붙은 NIC가 있는 VM을 옮긴다
 - **THEN** 디스크마다 풀의 정체·VG UUID·그 VG를 준비한 노드들의 `host_id`를, 네트워크마다 L2 모양(`network_l2`)을, 보안 그룹마다 규칙의 해시를 싣는다
+
+#### Scenario: 이름과 CA를 바꾼 원본
+
+- **WHEN** 최초 이름과 다른 표시 이름 및 고정 식별자가 있는 클러스터가 이동을 예약한다
+- **THEN** `from.cluster`에는 표시 이름, `from.ca_fingerprint`에는 고정 식별자를 담는다. 각각 없으면 최초 이름과 현재 CA 지문을 쓴다
 
 ### Requirement: 켜진 채 옮기는 예약은 VM을 켤 때 해석한 CPU를 싣는다
 
@@ -614,13 +629,13 @@ CLI는 `orbivisorctl vm fleet-migrate`에서 `--wait`를 줄 때만, `orbivisorc
 | 옮기기는 VM의 vm.fleet_move와 원격 읽기 권한이 있어야 한다 | `crates/orbivisor-api/src/authz_routes.rs::ROUTES` `crates/orbivisor-api/src/fleet_move.rs::fleet_migrate_vm` `crates/orbivisor-types/src/authz.rs::VmFleetMove` | `crates/orbivisor-api/tests/fleet_incoming.rs::source_preview_asks_the_remote_and_maps_its_refusals` | 시험 |
 | 이 클러스터의 모든 노드가 fleet-migrate를 알릴 때만 옮긴다 | `crates/orbivisor-api/src/fleet_move.rs::require_identity_feature` `crates/orbivisor-api/src/cluster.rs::require_feature` `crates/orbivisor-types/src/node.rs::FLEET_MIGRATE` `crates/orbivisor-api/src/permissions.rs::check_privilege_features` | `crates/orbivisor-api/tests/fleet_incoming.rs::source_preview_asks_the_remote_and_maps_its_refusals` | 시험 |
 | 대상이 모르는 기능이 필요한 VM은 보내지 않는다 | `crates/orbivisor-api/src/fleet_move.rs::check_remote_feature` | `crates/orbivisor-api/tests/fleet_incoming.rs::source_preview_asks_the_remote_and_maps_its_refusals` `crates/orbivisor-api/tests/fleet_move.rs::a_gpu_vm_waits_for_a_receiver_that_knows_gpus` | 시험 |
-| 켜진 채 옮기기는 다른 작업이 없는 실행 중인 VM만 받는다 | `crates/orbivisor-api/src/fleet_move.rs::check_source_vm` `crates/orbivisor-api/src/snapshots.rs::check_not_busy` `crates/orbivisor-api/src/snapshots.rs::check_not_restoring` `crates/orbivisor-api/src/snapshots.rs::check_no_export_task` | `crates/orbivisor-api/tests/fleet_incoming.rs::source_checks_refuse_snapshots_and_stopped_vms` `crates/orbivisor-api/tests/fleet_incoming.rs::source_preview_asks_the_remote_and_maps_its_refusals` `crates/orbivisor-api/tests/gpu_moves.rs::fleet_migrate_refuses_gpu_vms` `crates/orbivisor-api/tests/confidential.rs::confidential_vm_is_never_migrated_live` | 시험 |
-| 꺼진 채 옮기기는 꺼진 VM을 받고 shutdown이면 먼저 끈다 | `crates/orbivisor-api/src/fleet_move.rs::check_cold_source` `crates/orbivisor-api/src/fleet_move.rs::fleet_move_vm` `crates/orbivisor-api/src/tasks/fleet_move.rs::STOP_WAIT` | `crates/orbivisor-api/tests/fleet_move.rs::a_stopped_move_copies_the_disk_and_commits_on_another_qemu` | 시험 |
+| 켜진 채 옮기기는 다른 작업이 없는 실행 중인 VM만 받는다 | `crates/orbivisor-api/src/fleet_move.rs::check_source_vm` `crates/orbivisor-api/src/snapshots.rs::check_not_busy` `crates/orbivisor-api/src/snapshots.rs::check_not_restoring` `crates/orbivisor-api/src/snapshots.rs::check_no_export_task` `crates/orbivisor-api/src/containers.rs::refuse` | `crates/orbivisor-api/tests/fleet_incoming.rs::source_checks_refuse_snapshots_and_stopped_vms` `crates/orbivisor-api/tests/fleet_incoming.rs::source_preview_asks_the_remote_and_maps_its_refusals` `crates/orbivisor-api/tests/gpu_moves.rs::fleet_migrate_refuses_gpu_vms` `crates/orbivisor-api/tests/confidential.rs::confidential_vm_is_never_migrated_live` | 시험 |
+| 꺼진 채 옮기기는 꺼진 VM을 받고 shutdown이면 먼저 끈다 | `crates/orbivisor-api/src/fleet_move.rs::check_cold_source` `crates/orbivisor-api/src/fleet_move.rs::fleet_move_vm` `crates/orbivisor-api/src/tasks/fleet_move.rs::STOP_WAIT` `crates/orbivisor-api/src/containers.rs::refuse` | `crates/orbivisor-api/tests/fleet_move.rs::a_stopped_move_copies_the_disk_and_commits_on_another_qemu` | 시험 |
 | 스냅샷이나 복제가 있는 VM은 보내지 않는다 | `crates/orbivisor-api/src/fleet_move.rs::check_movable` | `crates/orbivisor-api/tests/fleet_incoming.rs::source_checks_refuse_snapshots_and_stopped_vms` | 시험 |
 | 꺼진 채 옮기기는 디스크가 있는 온라인 노드에서 돈다 | `crates/orbivisor-api/src/fleet_move.rs::cold_source_node` | — | 코드 |
 | 미리 보기는 대상의 판단에 원본의 경고를 더한다 | `crates/orbivisor-api/src/fleet_move.rs::fleet_migrate_vm` `crates/orbivisor-api/src/fleet_move.rs::source_warnings` `crates/orbivisor-api/src/fleet_move.rs::remote_rejected` | `crates/orbivisor-api/tests/fleet_incoming.rs::source_preview_asks_the_remote_and_maps_its_refusals` | 시험 |
 | 받은 옮기기는 VM에 표시를 쓰고 원본 노드의 Task로 돈다 | `crates/orbivisor-api/src/fleet_move.rs::start_fleet_migrate` `crates/orbivisor-api/src/fleet_move.rs::write_fleet_move` `crates/orbivisor-types/src/fleet_move.rs::FleetMove` | — | 코드 |
-| 예약 요청은 같은 VM id와 요청의 맵을 싣는다 | `crates/orbivisor-api/src/fleet_move.rs::base_incoming_request` `crates/orbivisor-api/src/fleet_move.rs::gpu_mapped` `crates/orbivisor-types/src/fleet_move.rs::mapped` `crates/orbivisor-types/src/fleet_move.rs::network_l2` | `crates/orbivisor-api/tests/fleet_move.rs::a_stopped_move_copies_the_disk_and_commits_on_another_qemu` `crates/orbivisor-api/src/fleet_move.rs::gpu_claims_follow_the_pool_map_without_devices` | 시험 |
+| 예약 요청은 같은 VM id와 요청의 맵을 싣는다 | `crates/orbivisor-api/src/fleet_move.rs::base_incoming_request` `crates/orbivisor-api/src/fleet_move.rs::gpu_mapped` `crates/orbivisor-types/src/fleet_move.rs::mapped` `crates/orbivisor-types/src/fleet_move.rs::network_l2` `crates/orbivisor-pki/src/lib.rs::cluster_identity` `crates/orbivisor-types/src/cluster.rs::shown_name` | `crates/orbivisor-api/tests/fleet_move.rs::a_stopped_move_copies_the_disk_and_commits_on_another_qemu` `crates/orbivisor-api/src/fleet_move.rs::gpu_claims_follow_the_pool_map_without_devices` | 시험 |
 | 켜진 채 옮기는 예약은 VM을 켤 때 해석한 CPU를 싣는다 | `crates/orbivisor-api/src/fleet_move.rs::incoming_request` `crates/orbivisor-api/src/fleet_move.rs::resolved_cpu` | — | 코드 |
 | 켜진 채 옮기기는 디스크를 미러한 뒤 메모리를 보낸다 | `crates/orbivisor-api/src/tasks/fleet_migrate.rs::run` `crates/orbivisor-api/src/tasks/fleet_migrate.rs::plan_copies` `crates/orbivisor-api/src/tasks/migrate.rs::DISK_STALL` | `crates/orbivisor-api/tests/fleet_migrate.rs::a_running_vm_moves_live_with_its_disk_copied` | 시험 |
 | 꺼진 채 옮기기는 디스크와 펌웨어 파일을 보낸다 | `crates/orbivisor-api/src/tasks/fleet_move.rs::copy_disks` `crates/orbivisor-api/src/tasks/fleet_move.rs::send_firmware` `crates/orbivisor-types/src/fleet_move.rs::cold_disk_channel` | `crates/orbivisor-api/tests/fleet_move.rs::a_stopped_move_copies_the_disk_and_commits_on_another_qemu` `crates/orbivisor-api/tests/fleet_move.rs::uefi_variables_follow_or_are_dropped_with_a_warning` | 시험 |

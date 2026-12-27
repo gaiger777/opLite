@@ -1,12 +1,13 @@
 # pdu
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 observe · 계보 계획 123 · 안내서 `docs/guide/energy.md#스마트-pdu`
+> 기준 main `79184548` (2026-12-27) · 도메인 observe · 계보 계획 123 · 안내서 `docs/guide/energy.md#스마트-pdu`
 
 ## Purpose
 
 스마트 PDU는 콘센트마다 전력을 재는 랙 전원 장치다. 클러스터 관리자가 PDU를 등록하고 노드에 전원을 주는 콘센트를 짝지으면, 리더가 PDU를
 주기적으로 읽어 노드마다 콘센트 합을 보내고 노드는 그것을 자기 전력으로 쓴다. 쓰기 계정을 따로 두면 대기에 들어간 노드의 콘센트를 끄고, 깨울 때
-끄고 켠다. 언제 재우고 깨우는지는 `node-standby`가, 노드 전력의 원천 차례와 기록은 `energy`가 다룬다.
+끄고 켠다. 강제 차단에 등록한 콘센트는 모두 끄고 전원이 차단됐는지 확인한다. 언제 재우고 깨우는지는 `node-standby`가,
+강제 차단의 설정과 판정은 `node-fencing`이, 노드 전력의 원천 차례와 기록은 `energy`가 다룬다.
 
 ## Requirements
 
@@ -212,6 +213,11 @@ API는 `PUT /pdus/{key}`를 받으면 보낸 `labels`와 `spec`으로 통째로 
 - **WHEN** 읽은 뒤 리더가 그 PDU의 `status`를 바꿔 썼다
 - **THEN** 상태 쓰기도 판을 올리므로 옛 판의 `If-Match`는 412다
 
+#### Scenario: 이 PDU가 강제 차단에 쓰인다
+
+- **WHEN** 노드의 `pdu` 차단 방법이 쓰는 PDU에서 `control`을 없애거나 `address`·`protocol`·`vendor`·`rack_pdu` 중 하나를 바꾼다
+- **THEN** 409 `pdu_in_fencing`이다. 해당 차단 방법을 먼저 제거해야 한다
+
 ### Requirement: 노드가 콘센트를 쓰는 PDU는 지우지 않는다
 
 API는 `DELETE /pdus/{key}`를 그 PDU의 콘센트를 매핑한 노드가 있으면 409 `pdu_in_use`로 거절하고, 없으면 지우고 204로 답해야 한다(SHALL).
@@ -328,6 +334,16 @@ API는 같은 PDU의 시험이나 같은 `호스트:포트`의 지문 재기를 
 
 - **WHEN** 콘센트의 W가 음수이거나 100,000을 넘는다
 - **THEN** 그 콘센트의 `watts`는 없음이다
+
+#### Scenario: Raritan 전원 상태
+
+- **WHEN** Raritan의 전원 값으로 7, 8, -1을 읽는다
+- **THEN** `on`은 차례로 참, 거짓, 모름이다
+
+#### Scenario: APC 번호가 겹친다
+
+- **WHEN** APC의 계량 표나 스위치 표 한 곳에서 같은 콘센트 번호를 두 번 읽는다
+- **THEN** 해당 번호의 전원 상태는 모름이다
 
 ### Requirement: SNMPv3는 늘 인증하고 암호화하며 확인한 답만 읽는다
 
@@ -542,9 +558,9 @@ API는 같은 PDU의 시험이나 같은 `호스트:포트`의 지문 재기를 
 - **THEN** 끝나기를 기다렸다가 새로 읽어 잠금 확인을 한다
 - **AND** 60초 안에 차례가 오지 않으면 까닭이 `PDU rack1-a is busy`인 실패이고 콘센트는 그대로다
 
-### Requirement: 콘센트는 대기와 깨우기에서만 쓰기 계정으로 켜고 끈다
+### Requirement: 대기·깨우기·강제 차단에서 쓰기 계정으로 콘센트를 제어한다
 
-콘센트를 다루는 노드는 대기에서는 매핑한 콘센트를 모두 끄고, 깨우기에서는 모두 끈 뒤 5초를 기다려 모두 켜되, 켜고 끄기에는 PDU의 `control` 계정을
+콘센트를 다루는 노드는 대기에서는 매핑한 콘센트를 모두 끄고, 깨우기에서는 모두 끈 뒤 5초를 기다려 모두 켜고, 강제 차단에서는 모든 전원을 끄고 확인해야 한다(SHALL). 켜고 끄기에는 PDU의 `control` 계정을
 쓰고 시도마다 감사 `pdu.outlet`을 남겨야 한다(SHALL).
 
 #### Scenario: 깨우기
@@ -570,6 +586,16 @@ API는 같은 PDU의 시험이나 같은 `호스트:포트`의 지문 재기를 
 - **GIVEN** 계량만 하고 제어 표에 콘센트 3이 없는 APC PDU가 있다
 - **WHEN** 콘센트 3을 쓰는 노드를 콘센트로 깨운다
 - **THEN** PDU에 쓰기를 보내지 않고 까닭에 `outlet 3 has no switch on the PDU`가 있는 실패다
+
+#### Scenario: 강제 차단
+
+- **WHEN** `pdu` 방법으로 노드의 전원을 차단한다
+- **THEN** 매핑을 검증하고 모든 전원을 읽은 뒤 각 콘센트를 끄고 모두 꺼졌는지 확인한다. 시도는 `pdu.outlet`에 기록한다
+
+#### Scenario: APC 제어 표에서 같은 번호가 여러 번 나온다
+
+- **WHEN** 콘센트 번호만으로 제어할 행을 하나로 고를 수 없다
+- **THEN** 노드는 임의의 행에 쓰지 않고 실패한다
 
 ### Requirement: Prometheus에는 리더만 PDU 지표를 낸다
 
@@ -710,7 +736,7 @@ CLI와 웹 화면은 노드의 콘센트 목록을 준 것으로 통째로 바�
 | PDU 설정은 프로토콜에 맞는 칸과 범위만 받는다 | `crates/orbivisor-types/src/pdu.rs::validate` `crates/orbivisor-types/src/pdu.rs::credential` `crates/orbivisor-types/src/pdu.rs::tidy` `crates/orbivisor-types/src/pdu.rs::normalize_fingerprint` | `crates/orbivisor-types/src/pdu.rs::secure_defaults_need_an_explicit_opt_in_for_legacy` `crates/orbivisor-types/src/pdu.rs::defaults_stay_out_of_the_bytes` | 시험 |
 | Redfish PDU는 확인한 인증서 지문이 있어야 등록하고 읽는다 | `crates/orbivisor-api/src/pdus.rs::require_fingerprint` `crates/orbivisor-api/src/pdus.rs::put_pdu` `crates/orbivisor-api/src/pdus.rs::probe_pdu` `crates/orbivisor-api/src/vmware/http.rs::probe` `crates/orbivisor-api/src/vmware/http.rs::connect` `crates/orbivisor-api/src/pdu/redfish.rs::http_error` | `crates/orbivisor-api/tests/pdu.rs::redfish_needs_a_pinned_fingerprint` | 시험 (실기 미확인) |
 | 빠진 비밀번호는 같은 곳일 때만 저장된 것을 쓴다 | `crates/orbivisor-api/src/pdus.rs::merge_secrets` `crates/orbivisor-types/src/pdu.rs::same_target` | `crates/orbivisor-api/tests/pdu.rs::the_registry_hides_secrets_and_is_admin_only` `crates/orbivisor-api/src/pdus.rs::keeps_secrets_only_for_the_same_target` `crates/orbivisor-types/src/pdu.rs::same_target_follows_address_user_and_protocol` | 시험 |
-| PDU 바꾸기는 스펙 전체를 판을 확인하고 바꾼다 | `crates/orbivisor-api/src/pdus.rs::put_pdu` `crates/orbivisor-api/src/resources.rs::if_match` `crates/orbivisor-cluster/src/state_machine.rs::apply_command_keeping` | — | 코드 |
+| PDU 바꾸기는 스펙 전체를 판을 확인하고 바꾼다 | `crates/orbivisor-api/src/pdus.rs::put_pdu` `crates/orbivisor-api/src/resources.rs::if_match` `crates/orbivisor-cluster/src/state_machine.rs::apply_command_keeping` `crates/orbivisor-api/src/pdus.rs::check_not_fencing` | `crates/orbivisor-api/tests/pdu.rs::pdu_fencing_needs_every_mapped_outlet_and_keeps_it` | 코드 |
 | 노드가 콘센트를 쓰는 PDU는 지우지 않는다 | `crates/orbivisor-api/src/pdus.rs::delete_pdu` `crates/orbivisor-api/src/pdus.rs::mapped` | `crates/orbivisor-api/tests/pdu.rs::the_leader_reads_snmp_outlets_and_feeds_the_node` | 시험 |
 | 노드에는 있는 PDU의 콘센트를 여덟 개까지 짝짓는다 | `crates/orbivisor-api/src/node_hardware.rs::check_outlets` `crates/orbivisor-types/src/pdu.rs::validate_outlets` `crates/orbivisor-types/src/power.rs::PowerMeterConfig` | `crates/orbivisor-api/tests/pdu.rs::the_leader_reads_snmp_outlets_and_feeds_the_node` `crates/orbivisor-types/src/pdu.rs::outlets_are_checked` `crates/orbivisor-types/src/power.rs::config_checks` | 시험 |
 | 콘센트 하나는 한 노드에만 짝짓는다 | `crates/orbivisor-api/src/node_hardware.rs::check_outlets` | — | 코드 |
@@ -726,7 +752,7 @@ CLI와 웹 화면은 노드의 콘센트 목록을 준 것으로 통째로 바�
 | 노드는 콘센트가 있을 때 리더가 보낸 값만 받는다 | `crates/orbivisord/src/hardware/power.rs::pdu` `crates/orbivisord/src/hardware/power.rs::sample` `crates/orbivisor-peer/src/server.rs::pdu_power` `crates/orbivisor-types/src/pdu.rs::plausible` | `crates/orbivisord/src/hardware/power.rs::pdu_readings_come_first_and_need_mapped_outlets` | 시험 |
 | 콘센트 값이 다른 원천과 5분 어긋나면 노드 상태에 알린다 | `crates/orbivisor-types/src/pdu.rs::judge_pdu` `crates/orbivisor-types/src/pdu.rs::MismatchWatch` `crates/orbivisord/src/hardware/power.rs::pdu` `crates/orbivisord/src/hardware/power.rs::sample` | `crates/orbivisor-types/src/pdu.rs::judges_a_wrong_outlet` `crates/orbivisor-types/src/pdu.rs::mismatch_needs_five_minutes_both_ways` | 시험 |
 | 콘센트는 꺼진 노드의 것만 잠금 확인 뒤에 켜고 끈다 | `crates/orbivisor-api/src/pdu/mod.rs::switch_node` `crates/orbivisor-api/src/pdu/mod.rs::lock` `crates/orbivisor-api/src/pdu/mod.rs::INTERLOCK_MIN_W` `crates/orbivisor-api/src/pdu/mod.rs::INTERLOCK_MAX_W` | `crates/orbivisor-api/tests/pdu.rs::pdu_wake_checks_the_interlock_and_cycles_the_outlets` | 시험 (실기 미확인) |
-| 콘센트는 대기와 깨우기에서만 쓰기 계정으로 켜고 끈다 | `crates/orbivisor-api/src/pdu/mod.rs::switch_node` `crates/orbivisor-api/src/pdu/mod.rs::switch_inner` `crates/orbivisor-api/src/pdu/redfish.rs::switch` `crates/orbivisor-api/src/pdu/vendors.rs::switch_target` | `crates/orbivisor-api/tests/pdu.rs::pdu_wake_checks_the_interlock_and_cycles_the_outlets` | 시험 (실기 미확인) |
+| 대기·깨우기·강제 차단에서 쓰기 계정으로 콘센트를 제어한다 | `crates/orbivisor-api/src/pdu/mod.rs::switch_node` `crates/orbivisor-api/src/pdu/mod.rs::switch_inner` `crates/orbivisor-api/src/pdu/redfish.rs::switch` `crates/orbivisor-api/src/pdu/vendors.rs::switch_target` `crates/orbivisor-api/src/pdu/vendors.rs::apc_control_row` `crates/orbivisor-api/src/pdu/fence.rs::PduFencer` | `crates/orbivisor-api/tests/pdu.rs::pdu_wake_checks_the_interlock_and_cycles_the_outlets` `crates/orbivisor-api/tests/pdu.rs::pdu_fencing_switches_off_every_supply_and_confirms` | 시험 (실기 미확인) |
 | Prometheus에는 리더만 PDU 지표를 낸다 | `crates/orbivisor-api/src/prometheus.rs::render` `crates/orbivisor-api/src/prometheus.rs::get_prometheus` `crates/orbivisor-api/src/pdu/mod.rs::Board` | `crates/orbivisor-api/src/prometheus.rs::renders_standby_lines` | 시험 |
 | CLI는 비밀번호를 명령줄에 받지 않고 PDU를 다룬다 | `crates/orbivisorctl/src/pdu.rs::read_secrets` `crates/orbivisorctl/src/pdu.rs::prompt_missing` `crates/orbivisorctl/src/pdu.rs::apply` `crates/orbivisorctl/src/pdu.rs::PduArgs` `crates/orbivisorctl/src/pdu.rs::pdu` | `crates/orbivisorctl/src/pdu.rs::reads_secret_files` `crates/orbivisorctl/src/pdu.rs::set_keeps_the_view_without_secrets` `crates/orbivisorctl/src/pdu.rs::add_and_test_print_outlets` | 시험 |
 | 웹의 PDU 대화상자는 잘못된 입력을 보내기 전에 막는다 | `web/src/settings/pdu.ts::pduErrors` `web/src/settings/pdu.ts::pduSpecOf` `web/src/settings/PduSection.tsx::PduDialog` | `web/src/settings/pdu.test.ts` | 시험 |
@@ -776,7 +802,7 @@ CLI와 웹 화면은 노드의 콘센트 목록을 준 것으로 통째로 바�
   - SNMP PDU는…: "모르는 제조사"의 까닭 글, 100,000을 넘는 W(시험은 음수만 본다).
   - 리더는 회차의 결과를…: 다를 때만 쓰는 것, "읽지 못했다"에서 `vendor`·`model`·`outlets`가 남는 것과 오류의 200자. 보내는 전력은…: 20 kW와 두 눈금의 한도를 정하는 것(시험은 한도를 받아 견주는 함수만 본다). 콘센트 값이
     다른…: "매핑을 지우거나 바꾼다"에서 노드가 판정을 지우는 자리. 노드는 콘센트가…: "리더가 아닌 구성원"과 받을 범위.
-  - 콘센트는 꺼진 노드의…: "문턱", "읽지 못한다", "같은 노드가 그 PDU를 쓰고 있다", `control`이 없는 PDU가 섞였을 때 멈추는 것(시험은 설정의 400만 본다). 콘센트는 대기와 깨우기에서만…: 5초를 기다리는 것, "PDU가 거절한다", "끄고 켤 수 없는
+  - 콘센트는 꺼진 노드의…: "문턱", "읽지 못한다", "같은 노드가 그 PDU를 쓰고 있다", `control`이 없는 PDU가 섞였을 때 멈추는 것(시험은 설정의 400만 본다). 대기·깨우기·강제 차단에서…: 5초를 기다리는 것, "PDU가 거절한다", "끄고 켤 수 없는
     콘센트"에서 쓰기가 나가지 않는 것, 대기에서 끄기, 쓰기 계정을
     쓰는 것(시험의 두 계정이 같다).
   - CLI는…: 파일이 없을 때 터미널에서 묻는 것, "Redfish의 지문", "등록에 빠진 옵션과 레거시 경고", "쓰기 계정을 지우고 프로토콜을 바꾼다", `pdu set`의 `If-Match`, `pdu list`·`pdu show`·`pdu remove`의 출력.
@@ -787,7 +813,7 @@ CLI와 웹 화면은 노드의 콘센트 목록을 준 것으로 통째로 바�
 - **다루지 않는 것**:
   - 언제 콘센트를 끄고 켜는지(대기에 들어간 뒤, 깨우기 시도와 기록 Task `node-wake`), 끄지 못했을 때의 단계 — `node-standby`
   - 깨우기 방법 `pdu`를 두는 설정과 그 400·403·409, `standby_w` — `node-power-settings`, 노드를 고르는 DPM — `dpm`
-  - 강제 차단(펜싱)의 방법 — `node-fencing`(PDU 콘센트는 강제 차단 방법이 아니다. PDU 도구를 `command` 방법으로 부를 수는 있다)
+  - 강제 차단(펜싱)의 방법과 순서, PDU 콘센트의 차단 성공 판정 — `node-fencing`
   - 전력 원천의 차례와 오래된 값, kWh 기록, `GET /nodes/{key}/power`와 `node power`의 표시 — `energy`
   - `power`의 `source`·`idle_w`·`max_w`·`rapl_overhead_w`와 웹 전력 원천 대화상자의 나머지 — `energy`, `/nodes/{key}/hardware-settings`의 공통 규칙과
     나머지 칸, `node hardware set`의 나머지 — `hardware-health`

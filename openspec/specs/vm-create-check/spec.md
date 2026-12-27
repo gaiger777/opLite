@@ -1,6 +1,6 @@
 # vm-create-check
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 compute · 계보 계획 71, 77, 86, 94, 104 · 안내서 `docs/guide/vms.md#만들기-전-미리-확인`
+> 기준 main `79184548` (2026-12-27) · 도메인 compute · 계보 계획 71, 77, 86, 94, 104 · 안내서 `docs/guide/vms.md#만들기-전-미리-확인`
 
 ## Purpose
 
@@ -152,7 +152,7 @@ API는 `spec.machine`이 없고 지정한 노드나 클러스터의 아키텍처
 
 ### Requirement: 권한 거절이 있으면 더 깊은 검사를 하지 않는다
 
-API는 붙이거나 만들 것, CPU 플래그, 노드 자원 가운데 403이나 404로 거절된 것이 하나라도 있으면, 거절을 자리마다 모두 담되 할당량·배치·주소 검사는 하지 않고
+API는 붙이거나 만들 것, CPU 플래그, 노드 자원과 커널 공유 컨테이너 권한 가운데 403이나 404로 거절된 것이 하나라도 있으면, 거절을 자리마다 모두 담되 할당량·배치·주소 검사는 하지 않고
 `node`·`machine`·`cpu_model`을 `null`, `ips`를 빈 배열로 답해야 한다(SHALL).
 
 #### Scenario: 볼 수 없는 볼륨
@@ -184,6 +184,11 @@ API는 붙이거나 만들 것, CPU 플래그, 노드 자원 가운데 403이나
 - **GIVEN** `alice`에게 VM을 만들 폴더의 `vm.dedicated`가 없다
 - **WHEN** 전용 CPU처럼 노드 자원을 쓰는 VM을 확인한다
 - **THEN** `at` `compute`의 403 거절이 있고 `machine`은 `null`이다
+
+#### Scenario: 커널 공유 컨테이너를 만들 권한이 없다
+
+- **WHEN** 폴더의 `vm.create`는 있으나 `vm.container`가 없는 주체가 커널 공유 컨테이너를 미리 확인한다
+- **THEN** `compute`에 `forbidden` 문제가 생긴다. 강한 격리에는 이 추가 권한이 필요 없다
 
 ### Requirement: 거절이 없으면 할당량과 준비 단계의 문제를 함께 알린다
 
@@ -385,7 +390,7 @@ CLI는 `vm create`에 `--dry-run`이 있으면(`--count` 없이) VM을 만들지
 | 풀 수 없거나 너무 큰 본문은 받지 않는다 | `crates/orbivisor-api/src/vm_checks.rs::VmCheckRequest` `crates/orbivisor-api/src/vm_checks.rs::MAX_PLANNED_VOLUMES` `crates/orbivisor-api/src/vm_checks.rs::MAX_PLANNED_RULES` `crates/orbivisor-api/src/vms.rs::parse_spec` | `crates/orbivisor-api/tests/vm_checks.rs::planned_lists_are_capped` `crates/orbivisor-api/tests/vm_checks.rs::a_folder_without_vm_create_is_refused` | 시험 |
 | 문제마다 만들기 화면의 자리와 만들기의 오류 코드를 붙인다 | `crates/orbivisor-api/src/vm_checks.rs::area_of` `crates/orbivisor-api/src/vm_checks.rs::slot_of` `crates/orbivisor-api/src/vm_checks.rs::params_of` `crates/orbivisor-api/src/vms.rs::attachment_problems` | `crates/orbivisor-api/src/vm_checks.rs::each_code_has_its_slot` `crates/orbivisor-api/src/vm_checks.rs::named_items_narrow_the_slot` `crates/orbivisor-api/src/vm_checks.rs::the_same_slot_and_code_is_kept_once` `crates/orbivisor-api/tests/vm_checks.rs::planned_zone_rules_steer_the_node` `crates/orbivisor-api/tests/nic_allowed_addresses.rs::setting_allowed_addresses_needs_network_config` | 시험 |
 | 머신을 정하지 못하면 이름과 머신의 문제만 답한다 | `crates/orbivisor-api/src/vm_checks.rs::check_planned_in` `crates/orbivisor-api/src/vms.rs::default_machine` | `crates/orbivisor-api/tests/vm_checks.rs::names_and_machines_are_checked_too` | 시험 |
-| 권한 거절이 있으면 더 깊은 검사를 하지 않는다 | `crates/orbivisor-api/src/vm_checks.rs::is_refusal` `crates/orbivisor-api/src/vm_checks.rs::check_planned_in` `crates/orbivisor-api/src/vms.rs::attachment_problems` | `crates/orbivisor-api/tests/vm_checks.rs::refused_attachments_do_not_run_the_deeper_checks` `crates/orbivisor-api/tests/vm_checks.rs::independent_problems_are_collected_with_their_slots` `crates/orbivisor-api/tests/vm_checks.rs::creates_keep_the_first_refusal_by_volume_name` | 시험 |
+| 권한 거절이 있으면 더 깊은 검사를 하지 않는다 | `crates/orbivisor-api/src/vm_checks.rs::is_refusal` `crates/orbivisor-api/src/vm_checks.rs::check_planned_in` `crates/orbivisor-api/src/vms.rs::attachment_problems` `crates/orbivisor-api/src/containers.rs::check_privilege` | `crates/orbivisor-api/tests/vm_checks.rs::refused_attachments_do_not_run_the_deeper_checks` `crates/orbivisor-api/tests/vm_checks.rs::independent_problems_are_collected_with_their_slots` `crates/orbivisor-api/tests/vm_checks.rs::creates_keep_the_first_refusal_by_volume_name` | 시험 |
 | 거절이 없으면 할당량과 준비 단계의 문제를 함께 알린다 | `crates/orbivisor-api/src/vm_checks.rs::check_planned_in` `crates/orbivisor-api/src/quota.rs::precheck_new_vm` `crates/orbivisor-api/src/vms.rs::prepare_with` | `crates/orbivisor-api/tests/vm_checks.rs::independent_problems_are_collected_with_their_slots` | 시험 |
 | 만들 볼륨은 볼륨 만들기의 검사를 거쳐 준비된 볼륨으로 본다 | `crates/orbivisor-api/src/vm_checks.rs::check_planned_in` `crates/orbivisor-api/src/volumes.rs::check_new_volume` `crates/orbivisor-api/src/authz/mod.rs::require_vm_disk_pool` | `crates/orbivisor-api/tests/vm_checks.rs::planned_volumes_are_checked_like_volume_creates` `crates/orbivisor-api/tests/vm_checks.rs::planned_volumes_in_hidden_pools_are_refused_before_other_checks` | 시험 |
 | 만들 배치 규칙은 규칙을 만들 수 있는 사용자의 것만 얹는다 | `crates/orbivisor-api/src/vm_checks.rs::check_planned_in` `crates/orbivisor-api/src/placement_rules.rs::check` | `crates/orbivisor-api/tests/vm_checks.rs::planned_zone_rules_steer_the_node` `crates/orbivisor-api/tests/vm_checks.rs::rules_the_caller_may_not_create_do_not_steer_the_check` | 시험 |

@@ -1,6 +1,6 @@
 # remote-proxy
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 cluster · 계보 계획 37, 90 · 안내서 `docs/guide/backup.md#원격-클러스터`, `docs/guide/fleet.md#쓸-수-있는-때와-권한`, `docs/guide/fleet.md#원격-화면에-들어가기`
+> 기준 main `79184548` (2026-12-27) · 도메인 cluster · 계보 계획 37, 90 · 안내서 `docs/guide/backup.md#원격-클러스터`, `docs/guide/fleet.md#쓸-수-있는-때와-권한`, `docs/guide/fleet.md#원격-화면에-들어가기`
 
 ## Purpose
 
@@ -117,6 +117,11 @@ API는 `GET`·`HEAD`·`OPTIONS`가 아닌 중계를 감사에 원격 이름과 �
 - **WHEN** 사용자 이름에 보이는 ASCII가 아닌 글자나 `%`가 있다
 - **THEN** 그 바이트를 퍼센트 인코딩해 보내고, 받는 쪽은 200바이트까지만 남긴다
 
+#### Scenario: 허브의 이름을 바꿨다
+
+- **WHEN** 표시 이름이 `east`인 허브의 `alice`가 요청을 중계한다
+- **THEN** 보낸 사람은 `east/alice`로 전달한다. 표시 이름이 없으면 최초 이름을 쓴다
+
 ### Requirement: watch 중계는 구독한 종류로 권한을 정한다
 
 API는 `GET /remotes/{key}/api/watch`를 원격의 watch에 WebSocket으로 잇되, `kinds`가 비지 않고 모두 허용한 종류이면 루트의 `cluster.read`를,
@@ -214,7 +219,7 @@ CLI는 `remote vms`와 `remote vm`으로 중계를 불러 원격 VM을 보이거
 | 점 조각과 빈 조각이 든 중계 경로는 거절한다 | `crates/orbivisor-api/src/remote_proxy.rs::check_path` | `crates/orbivisor-api/tests/remotes.rs::the_proxy_refuses_dot_empty_and_plain_watch_and_console_paths` | 시험 |
 | 중계는 정한 헤더만 옮기고 본문이 이 클러스터의 화면으로 실행되지 않게 한다 | `crates/orbivisor-api/src/remote_proxy.rs::response_headers` `crates/orbivisor-api/src/remote_proxy.rs::REQUEST_HEADERS` | `crates/orbivisor-api/tests/remotes.rs::proxied_responses_cannot_run_in_the_browser` `crates/orbivisor-api/src/remote_proxy.rs::only_listed_headers_cross` | 시험 |
 | 연결 실패와 토큰 거절은 원격의 문제로 알린다 | `crates/orbivisor-api/src/remote_proxy.rs::proxy` `crates/orbivisor-api/src/remote_proxy.rs::refusal` `web/src/remotes/remotes.ts::proxy` | `crates/orbivisor-api/tests/remotes.rs::the_proxy_answers_502_when_the_remote_is_down` `crates/orbivisor-api/tests/remotes.rs::a_refused_remote_token_is_a_502` `crates/orbivisor-api/src/remote_proxy.rs::remote_refusals_become_close_reasons` `crates/orbivisorctl/src/cli.rs::a_refused_remote_token_is_not_a_login_problem` `web/src/remotes/RemotePage.test.tsx` | 시험 |
-| 중계한 변경은 두 클러스터의 감사에 남고 보낸 사람을 알린다 | `crates/orbivisor-api/src/remote_proxy.rs::on_behalf_of` `crates/orbivisor-api/src/audit.rs::on_behalf_of` `crates/orbivisor-api/src/audit.rs::layer` | `crates/orbivisor-api/tests/remotes.rs::proxied_changes_are_audited_here` `crates/orbivisor-api/src/remote_proxy.rs::on_behalf_of_is_percent_encoded` `crates/orbivisor-api/src/audit.rs::on_behalf_of_keeps_visible_ascii_only` | 시험 |
+| 중계한 변경은 두 클러스터의 감사에 남고 보낸 사람을 알린다 | `crates/orbivisor-api/src/remote_proxy.rs::on_behalf_of` `crates/orbivisor-api/src/audit.rs::on_behalf_of` `crates/orbivisor-api/src/audit.rs::layer` `crates/orbivisor-types/src/cluster.rs::shown_name` | `crates/orbivisor-api/tests/remotes.rs::proxied_changes_are_audited_here` `crates/orbivisor-api/src/remote_proxy.rs::on_behalf_of_is_percent_encoded` `crates/orbivisor-api/src/audit.rs::on_behalf_of_keeps_visible_ascii_only` | 시험 |
 | watch 중계는 구독한 종류로 권한을 정한다 | `crates/orbivisor-api/src/remote_proxy.rs::relay` `crates/orbivisor-api/src/remote_proxy.rs::watch_readable` `crates/orbivisor-api/src/remote_proxy.rs::WATCH_READABLE` `crates/orbivisor-api/src/remote_proxy.rs::pipe` | `crates/orbivisor-api/tests/remotes.rs::the_proxy_relays_watch_events` `crates/orbivisor-api/src/remote_proxy.rs::watch_kinds_decide_who_may_subscribe` | 시험 (실기 미확인) |
 | 콘솔 중계는 루트의 콘솔 권한을 열린 동안 다시 본다 | `crates/orbivisor-api/src/remote_proxy.rs::relay` `crates/orbivisor-api/src/remote_proxy.rs::revoked` `crates/orbivisor-api/src/console.rs::RECHECK` | `crates/orbivisor-api/tests/remotes.rs::the_proxy_relays_the_console` | 시험 (실기 미확인) |
 | 노드마다 원격 하나에 WebSocket 중계를 32개까지 연다 | `crates/orbivisor-api/src/remote_proxy.rs::SocketSlot` `crates/orbivisor-api/src/remote_proxy.rs::MAX_SOCKETS` | `crates/orbivisor-api/tests/remotes.rs::websocket_relays_are_capped_per_remote` | 시험 (실기 미확인) |

@@ -1,6 +1,6 @@
 # folder-members
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 access · 계보 계획 62, 66, 67, 83, 101, 102 · 안내서 `docs/guide/folders.md#폴더`
+> 기준 main `79184548` (2026-12-27) · 도메인 access · 계보 계획 62, 66, 67, 83, 101, 102 · 안내서 `docs/guide/folders.md#폴더`
 
 ## Purpose
 
@@ -105,6 +105,11 @@ API는 `POST /folders/{id}/members`에 대상 폴더 자체의 `inventory.move`�
 - **GIVEN** 사용자가 VM 하나에 건 grant로 그 VM의 `inventory.move`를, 자기 폴더에서 `inventory.move`를 받았다
 - **WHEN** 그 VM을 자기 폴더로 옮긴다
 - **THEN** 옮겨지고, 그 뒤 그 VM은 새 폴더의 권한을 따른다
+
+#### Scenario: 컨테이너를 옮긴다
+
+- **WHEN** 양쪽의 이동 권한은 있지만 도착 폴더에 `vm.container`가 없는 사용자가 커널을 공유하는 컨테이너를 그 폴더로 옮긴다
+- **THEN** 해당 항목은 `forbidden`으로 거절한다. 강한 격리에는 이 추가 권한이 필요 없다
 
 ### Requirement: 맨 위로 옮기면 폴더가 없는 자원이 된다
 
@@ -494,7 +499,7 @@ CLI의 `network list`와 `pool list`는 `--folder`를 받으면 그 폴더에 �
 |---|---|---|---|
 | 자원은 자기 종류를 받는 폴더나 공간에만 옮긴다 | `crates/orbivisor-api/src/folders.rs::move_one` `crates/orbivisor-types/src/folder.rs::FolderKind` | `crates/orbivisor-api/tests/node_folders.rs::a_host_folder_grant_delegates_maintenance_only` `crates/orbivisor-api/tests/workspaces.rs::workspace_parent_rules` `crates/orbivisor-api/tests/workspaces.rs::one_workspace_one_grant_covers_every_kind` `crates/orbivisor-api/tests/shared_resources.rs::security_groups_live_in_workspaces_and_root_ones_are_shared` `crates/orbivisor-types/src/folder.rs::workspace_accepts_every_tree` | 시험 |
 | 없거나 받지 않는 폴더를 가리키는 쓰기는 저장되지 않는다 | `crates/orbivisor-cluster/src/folders.rs::check_write` | `crates/orbivisor-cluster/src/folders.rs::a_missing_folder_is_refused_even_when_no_folder_is_left` `crates/orbivisor-cluster/src/folders.rs::a_resource_must_point_to_a_folder_of_its_tree` `crates/orbivisor-cluster/src/folders.rs::an_unchanged_folder_reference_is_not_checked` `crates/orbivisor-api/tests/workspaces.rs::workspace_parent_rules` | 시험 |
-| 옮기기에는 대상 폴더와 자원 양쪽의 권한이 든다 | `crates/orbivisor-api/src/authz_routes.rs::ROUTES` `crates/orbivisor-api/src/authz_routes.rs::check` `crates/orbivisor-api/src/folders.rs::move_one` `crates/orbivisor-types/src/authz.rs::InventoryMove` `crates/orbivisor-types/src/authz_eval.rs::reaches` | `crates/orbivisor-api/tests/permissions.rs::moving_members_needs_both_sides_and_changes_the_view` `crates/orbivisor-api/tests/numa.rs::moving_a_dedicated_vm_needs_the_privilege_in_the_new_folder` | 시험 |
+| 옮기기에는 대상 폴더와 자원 양쪽의 권한이 든다 | `crates/orbivisor-api/src/authz_routes.rs::ROUTES` `crates/orbivisor-api/src/authz_routes.rs::check` `crates/orbivisor-api/src/folders.rs::move_one` `crates/orbivisor-types/src/authz.rs::InventoryMove` `crates/orbivisor-types/src/authz_eval.rs::reaches` `crates/orbivisor-api/src/containers.rs::check_privilege` | `crates/orbivisor-api/tests/permissions.rs::moving_members_needs_both_sides_and_changes_the_view` `crates/orbivisor-api/tests/numa.rs::moving_a_dedicated_vm_needs_the_privilege_in_the_new_folder` | 시험 |
 | 맨 위로 옮기면 폴더가 없는 자원이 된다 | `crates/orbivisor-api/src/folders.rs::move_members` | `crates/orbivisor-api/tests/permissions.rs::moving_members_needs_both_sides_and_changes_the_view` | 시험 |
 | 항목의 실패는 그 항목에만 남는다 | `crates/orbivisor-api/src/folders.rs::move_members` `crates/orbivisor-api/src/folders.rs::MemberRef` | `crates/orbivisor-api/tests/permissions.rs::moving_members_needs_both_sides_and_changes_the_view` `crates/orbivisor-api/tests/quotas.rs::creating_past_the_vm_count_is_refused_with_the_folder_path` `crates/orbivisor-api/tests/sdn_routing.rs::routers_follow_network_folders` | 시험 |
 | 이미 그 폴더에 있는 자원은 다시 쓰지 않는다 | `crates/orbivisor-api/src/folders.rs::move_one` | — | 코드 |

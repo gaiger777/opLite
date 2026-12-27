@@ -1,6 +1,6 @@
 # fleet-view
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 cluster · 계보 계획 90 · 안내서 `docs/guide/fleet.md#한-화면으로-보기`
+> 기준 main `79184548` (2026-12-27) · 도메인 cluster · 계보 계획 90 · 안내서 `docs/guide/fleet.md#한-화면으로-보기`
 
 ## Purpose
 
@@ -96,6 +96,11 @@ API는 `GET /fleet/summary`에서 리더에 묻지 않고 답하는 노드의 �
 - **WHEN** 요약을 부른다
 - **THEN** `role`은 차례로 `witness`, `observer`, `voter`이고 `n1`의 `vms_running`은 3이다
 - **AND** 칸의 `alerts`는 대상이 그 노드이거나 그 노드에서 난 위험·주의 경보의 수다
+
+#### Scenario: 표시 이름이 있다
+
+- **WHEN** 최초 이름이 `prod`이고 표시 이름이 `east`인 클러스터의 요약을 읽는다
+- **THEN** 클러스터 이름은 `east`다. 표시 이름이 없으면 최초 이름을 쓴다
 
 ### Requirement: 인벤토리는 노드와 볼 수 있는 VM·네트워크·풀의 줄이다
 
@@ -425,7 +430,7 @@ API는 허브 쪽 끝점의 답에 허브 자신의 VM·네트워크·풀은 부
 
 ### Requirement: 클러스터 하나의 인벤토리를 쪽으로 나눠 준다
 
-API는 `GET /fleet/clusters/{cluster}`에서 원격 이름이나 허브의 클러스터 이름이 가리키는 클러스터의 칸과, `kind`로 거른 줄을 `offset`부터
+API는 `GET /fleet/clusters/{cluster}`에서 원격 이름이나 허브의 표시 이름(없으면 최초 이름)이 가리키는 클러스터의 칸과, `kind`로 거른 줄을 `offset`부터
 `limit`개(기본 200, 1~1,000으로 묶음) 답해야 한다(SHALL).
 
 #### Scenario: 가운데 쪽
@@ -473,6 +478,11 @@ API는 `GET /fleet/search`에서 `q`의 낱말(이름의 부분, `ip:`·`mac:`·
 
 - **WHEN** `q` 없이 `kind=vm`으로, 이어 `cluster=nope`로 찾는다
 - **THEN** 앞은 볼 수 있는 모든 VM 줄을 `limit`개까지 주고, 뒤는 404가 아니라 200에 빈 `items`다
+
+#### Scenario: 허브 이름이 바뀌었다
+
+- **WHEN** 허브의 표시 이름을 `east`로 바꾼 뒤 `cluster=east`로 찾는다
+- **THEN** 다른 조건을 만족하는 허브의 줄이 포함되고 클러스터 이름은 `east`다
 
 ### Requirement: 찾은 줄은 이름이 잘 맞는 것부터 limit개까지다
 
@@ -688,7 +698,7 @@ CLI는 `fleet search`의 낱말들을 빈칸으로 이어 `GET /fleet/search`에
 |---|---|---|---|
 | fleet 끝점은 루트의 읽기 권한을 요구한다 | `crates/orbivisor-api/src/authz_routes.rs::ROUTES` | `crates/orbivisor-api/tests/fleet.rs::inventory_follows_the_principal` `crates/orbivisor-api/tests/fleet.rs::hub_endpoints_need_cluster_read_every_node_and_a_remote_limit` | 시험 |
 | 허브 쪽 끝점은 모든 노드가 기능을 알릴 때만 답한다 | `crates/orbivisor-api/src/fleet.rs::fleet_overview` `crates/orbivisor-api/src/fleet.rs::fleet_cluster` `crates/orbivisor-api/src/fleet.rs::fleet_search` `crates/orbivisor-api/src/cluster.rs::require_feature` | `crates/orbivisor-api/tests/fleet.rs::hub_endpoints_need_cluster_read_every_node_and_a_remote_limit` | 시험 |
-| 요약은 답하는 노드가 아는 클러스터 전체를 센다 | `crates/orbivisor-api/src/fleet.rs::local_summary` `crates/orbivisor-api/src/fleet.rs::cluster_part` `crates/orbivisor-api/src/fleet.rs::vm_counts` `crates/orbivisor-api/src/fleet.rs::node_tiles` `crates/orbivisor-api/src/fleet.rs::ha_part` `crates/orbivisor-api/src/fleet.rs::firing` | `crates/orbivisor-api/tests/fleet.rs::summary_and_inventory_describe_the_cluster` `crates/orbivisor-api/tests/fleet.rs::inventory_follows_the_principal` | 시험 |
+| 요약은 답하는 노드가 아는 클러스터 전체를 센다 | `crates/orbivisor-api/src/fleet.rs::local_summary` `crates/orbivisor-api/src/fleet.rs::cluster_part` `crates/orbivisor-api/src/fleet.rs::vm_counts` `crates/orbivisor-api/src/fleet.rs::node_tiles` `crates/orbivisor-api/src/fleet.rs::ha_part` `crates/orbivisor-api/src/fleet.rs::firing` `crates/orbivisor-types/src/cluster.rs::shown_name` | `crates/orbivisor-api/tests/fleet.rs::summary_and_inventory_describe_the_cluster` `crates/orbivisor-api/tests/fleet.rs::inventory_follows_the_principal` | 시험 |
 | 인벤토리는 노드와 볼 수 있는 VM·네트워크·풀의 줄이다 | `crates/orbivisor-api/src/inventory.rs::fleet_rows` `crates/orbivisor-api/src/inventory.rs::entry_of` `crates/orbivisor-api/src/inventory.rs::node_gpu_text` `crates/orbivisor-api/src/inventory.rs::vm_gpu_text` | `crates/orbivisor-api/src/inventory.rs::fleet_rows_from_the_table` `crates/orbivisor-api/src/inventory.rs::fleet_rows_carry_gpu_text` `crates/orbivisor-api/tests/fleet.rs::inventory_follows_the_principal` | 시험 |
 | 인벤토리의 판이 그대로면 본문을 보내지 않는다 | `crates/orbivisor-api/src/fleet.rs::fleet_inventory` `crates/orbivisor-api/src/fleet.rs::not_modified` `crates/orbivisor-api/src/fleet.rs::accepts_gzip` `crates/orbivisor-api/src/inventory.rs::rows_etag` | `crates/orbivisor-api/tests/fleet.rs::inventory_answers_304_until_rows_change` `crates/orbivisor-api/tests/fleet.rs::inventories_are_gzipped_on_request` `crates/orbivisor-api/src/inventory.rs::fleet_etag_follows_rows_only` | 시험 |
 | 인벤토리는 20,000줄과 8 MiB에서 자른다 | `crates/orbivisor-api/src/inventory.rs::fleet_inventory` `crates/orbivisor-api/src/inventory.rs::cap_rows` `crates/orbivisor-types/src/fleet.rs::INVENTORY_MAX_ROWS` | `crates/orbivisor-api/src/inventory.rs::fleet_rows_are_capped` | 시험 |
@@ -704,8 +714,8 @@ CLI는 `fleet search`의 낱말들을 빈칸으로 이어 `GET /fleet/search`에
 | 리더가 아닌 노드는 원격의 값을 리더에 묻는다 | `crates/orbivisor-api/src/fleet.rs::remote_part` `crates/orbivisor-api/src/fleet_collector.rs::cached_read` `crates/orbivisor-peer/src/client.rs::read_fleet` `crates/orbivisor-api/src/fleet_collector.rs::FleetCacheSource` | `crates/orbivisor-api/tests/two_nodes.rs::a_follower_reads_the_fleet_from_the_leader` `crates/orbivisor-api/src/fleet_collector.rs::read_replies_are_cached_for_five_seconds` | 시험 |
 | 목록은 허브 자신이 먼저이고 늘 최신이다 | `crates/orbivisor-api/src/fleet.rs::fleet_overview` `crates/orbivisor-api/src/fleet.rs::local_cluster` `crates/orbivisor-api/src/fleet_collector.rs::overview` | `crates/orbivisor-api/tests/fleet.rs::the_hub_collects_remotes_with_freshness` `crates/orbivisor-api/src/fleet_collector.rs::leader_reads_overview_pages_and_search` | 시험 |
 | 허브 자신의 줄만 사용자마다 거르고 원격의 줄은 토큰이 받은 그대로 준다 | `crates/orbivisor-api/src/fleet.rs::fleet_search` `crates/orbivisor-api/src/fleet.rs::fleet_cluster` `crates/orbivisor-api/src/fleet.rs::local_summary` `crates/orbivisor-api/src/fleet.rs::remote_part` `crates/orbivisor-peer/src/fleet.rs::ReadFleetRequest` | — | 코드 |
-| 클러스터 하나의 인벤토리를 쪽으로 나눠 준다 | `crates/orbivisor-api/src/fleet.rs::fleet_cluster` `crates/orbivisor-api/src/fleet_collector.rs::page` `crates/orbivisor-api/src/fleet_collector.rs::page_of` | `crates/orbivisor-api/tests/fleet.rs::search_finds_rows_across_the_fleet` | 시험 |
-| 찾기는 모든 조건을 만족하는 줄만 고른다 | `crates/orbivisor-api/src/fleet.rs::fleet_search` `crates/orbivisor-api/src/fleet_search.rs::parse` `crates/orbivisor-api/src/fleet_search.rs::score` `crates/orbivisor-api/src/fleet_search.rs::wants_cluster` | `crates/orbivisor-api/tests/fleet.rs::search_finds_rows_across_the_fleet` `crates/orbivisor-api/src/fleet_search.rs::queries_parse_prefixes_and_bounds` `crates/orbivisor-api/src/fleet_search.rs::rows_match_every_term_and_score_by_name` | 시험 |
+| 클러스터 하나의 인벤토리를 쪽으로 나눠 준다 | `crates/orbivisor-api/src/fleet.rs::fleet_cluster` `crates/orbivisor-api/src/fleet_collector.rs::page` `crates/orbivisor-api/src/fleet_collector.rs::page_of` `crates/orbivisor-types/src/cluster.rs::shown_name` | `crates/orbivisor-api/tests/fleet.rs::search_finds_rows_across_the_fleet` | 시험 |
+| 찾기는 모든 조건을 만족하는 줄만 고른다 | `crates/orbivisor-api/src/fleet.rs::fleet_search` `crates/orbivisor-api/src/fleet_search.rs::parse` `crates/orbivisor-api/src/fleet_search.rs::score` `crates/orbivisor-api/src/fleet_search.rs::wants_cluster` `crates/orbivisor-types/src/cluster.rs::shown_name` | `crates/orbivisor-api/tests/fleet.rs::search_finds_rows_across_the_fleet` `crates/orbivisor-api/src/fleet_search.rs::queries_parse_prefixes_and_bounds` `crates/orbivisor-api/src/fleet_search.rs::rows_match_every_term_and_score_by_name` | 시험 |
 | 찾은 줄은 이름이 잘 맞는 것부터 limit개까지다 | `crates/orbivisor-api/src/fleet_search.rs::rank` `crates/orbivisor-api/src/fleet_search.rs::finish` `crates/orbivisor-api/src/fleet_search.rs::parse` | `crates/orbivisor-api/src/fleet_search.rs::moving_vms_merge_into_one_line_and_rank` `crates/orbivisor-api/src/fleet_search.rs::queries_parse_prefixes_and_bounds` `crates/orbivisor-api/tests/fleet.rs::search_finds_rows_across_the_fleet` | 시험 |
 | 온전하지 않은 원격을 찾기 답에 밝힌다 | `crates/orbivisor-api/src/fleet_collector.rs::search` `crates/orbivisor-api/src/fleet_collector.rs::incomplete_reason` | `crates/orbivisor-api/tests/fleet.rs::search_finds_rows_across_the_fleet` `crates/orbivisor-api/src/fleet_collector.rs::leader_reads_overview_pages_and_search` | 시험 |
 | 켜진 채 옮기는 VM은 한 줄로 보인다 | `crates/orbivisor-api/src/fleet_search.rs::finish` `crates/orbivisor-api/src/fleet_search.rs::is_source` `crates/orbivisor-api/src/fleet_move.rs::start_fleet_migrate` | `crates/orbivisor-api/tests/fleet.rs::search_finds_rows_across_the_fleet` `crates/orbivisor-api/src/fleet_search.rs::moving_vms_merge_into_one_line_and_rank` | 시험 |

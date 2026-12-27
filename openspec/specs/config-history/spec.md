@@ -1,6 +1,6 @@
 # config-history
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 automation · 계보 계획 73 · 안내서 `docs/guide/declarative.md#설정-기록`
+> 기준 main `79184548` (2026-12-27) · 도메인 automation · 계보 계획 73 · 안내서 `docs/guide/declarative.md#설정-기록`
 
 ## Purpose
 
@@ -171,7 +171,7 @@ API로 온 바뀜이면, 이력 줄은 사용자와 인증 방식(세션, 또는
 
 #### Scenario: webhook과 카탈로그의 URL
 
-- **GIVEN** 알림 대상의 webhook URL은 경로에 비밀이 들어갈 수 있다
+- **GIVEN** 아직 봉인하지 않은 webhook URL의 경로에 비밀이 들어 있다
 - **WHEN** 그 대상을 만들고 이력을 읽는다
 - **THEN** URL은 `https://hooks.example.com/…`처럼 줄인 글로, 헤더의 값은 비밀 표시로 남는다
 - **AND** 설정의 이미지 카탈로그 URL도 비밀이 들어갈 수 있는 부분을 뺀 글로 남는다
@@ -185,6 +185,11 @@ API로 온 바뀜이면, 이력 줄은 사용자와 인증 방식(세션, 또는
 
 - **WHEN** 비밀이 있는 리소스의 이력을 목록, 줄 하나, `compare=live`로 읽는다
 - **THEN** 어느 답에도 비밀 값이 없다
+
+#### Scenario: 봉인한 webhook 주소
+
+- **WHEN** URL을 봉인한 알림 대상을 저장하고 주소를 유지한 뒤 다른 주소로 바꾼다
+- **THEN** 주소 자리에 차례로 `set`, `same`, `changed` 비밀 표시가 남는다
 
 ### Requirement: 보존 한도를 넘은 줄은 오래된 것부터 지운다
 
@@ -759,7 +764,7 @@ API로 온 바뀜이면, 이력 줄은 사용자와 인증 방식(세션, 또는
 | 모든 노드가 기능을 알 때만 이력이 남고 열린다 | `crates/orbivisor-cluster/src/cluster.rs::attribute` `crates/orbivisor-api/src/history.rs::timeline` `crates/orbivisor-api/src/history.rs::restore_one` | `crates/orbivisor-cluster/tests/history.rs::writes_are_not_attributed_until_every_node_has_the_feature` | 시험 |
 | 줄은 누가 어디서 왜 바꿨는지 담는다 | `crates/orbivisor-api/src/audit.rs::change_meta` `crates/orbivisor-api/src/audit.rs::set_principal` `crates/orbivisor-api/src/audit.rs::note_token_name` `crates/orbivisor-types/src/history.rs::from_client` `crates/orbivisor-types/src/history.rs::clean_reason` | `crates/orbivisor-api/tests/config_history.rs::api_writes_carry_actor_client_reason_and_audit_id` `crates/orbivisor-api/tests/config_history.rs::session_writes_come_from_the_web` `crates/orbivisor-types/src/history.rs::sources_from_client_header` `crates/orbivisor-types/src/history.rs::reasons_are_cleaned` | 시험 |
 | 요청 뒤에서 일어난 바뀜의 출처를 구별한다 | `crates/orbivisor-api/src/tasks.rs::task_change` `crates/orbivisor-api/src/declarative/apply.rs::run` `crates/orbivisor-api/src/audit.rs::layer` `crates/orbivisor-api/src/declarative/kinds/volume.rs` | `crates/orbivisor-api/tests/config_history.rs::task_writes_carry_the_requester_and_the_task` `crates/orbivisor-api/tests/declarative.rs::apply_creates_in_order_and_reapplying_changes_nothing` `crates/orbivisor-api/tests/declarative.rs::pools_terraform_labels_and_single_deletes` `crates/orbivisor-api/tests/ai_proposals.rs::a_proposal_is_previewed_by_the_server_and_applied_as_the_approver` `crates/orbivisor-cluster/tests/history.rs::followers_forward_attributed_writes_and_every_node_keeps_the_same_history` | 시험 |
-| 비밀은 값 없이 바뀜 표시만 남는다 | `crates/orbivisor-types/src/history.rs::history_mask` `crates/orbivisor-types/src/history.rs::secret_paths` `crates/orbivisor-types/src/acme.rs::CertificateStatus` | `crates/orbivisor-cluster/src/state_machine.rs::labels_count_and_secrets_never_reach_history` `crates/orbivisor-types/src/history.rs::masks_webhook_urls_headers_and_catalog_urls` `crates/orbivisor-types/src/history.rs::view_redaction_is_covered_by_history_mask` `crates/orbivisor-api/tests/declarative_kinds_a.rs::alerting_realms_and_settings_apply_round_trip` `crates/orbivisor-api/tests/ai_settings.rs::deleting_the_settings_removes_the_key_from_the_cluster` | 시험 |
+| 비밀은 값 없이 바뀜 표시만 남는다 | `crates/orbivisor-types/src/history.rs::history_mask` `crates/orbivisor-types/src/history.rs::secret_paths` `crates/orbivisor-types/src/acme.rs::CertificateStatus` `crates/orbivisor-types/src/history.rs::is_sealed_at` | `crates/orbivisor-cluster/src/state_machine.rs::labels_count_and_secrets_never_reach_history` `crates/orbivisor-types/src/history.rs::masks_webhook_urls_headers_and_catalog_urls` `crates/orbivisor-types/src/history.rs::view_redaction_is_covered_by_history_mask` `crates/orbivisor-api/tests/declarative_kinds_a.rs::alerting_realms_and_settings_apply_round_trip` `crates/orbivisor-api/tests/ai_settings.rs::deleting_the_settings_removes_the_key_from_the_cluster` | 시험 |
 | 보존 한도를 넘은 줄은 오래된 것부터 지운다 | `crates/orbivisor-cluster/src/history.rs::record` `crates/orbivisor-cluster/src/history.rs::read_limits` | `crates/orbivisor-cluster/src/state_machine.rs::retention_per_resource_keeps_the_newest_rows` `crates/orbivisor-cluster/src/state_machine.rs::retention_by_age_uses_the_command_time` `crates/orbivisor-cluster/src/state_machine.rs::retention_by_total_bytes_drops_the_oldest` | 시험 |
 | 보존 한도는 설정으로 바꾼다 | `crates/orbivisor-api/src/settings.rs::HistorySettingsPatch` | `crates/orbivisor-api/tests/declarative_kinds_a.rs::settings_history_is_patched_in_range_behind_its_feature` | 시험 |
 | 타임라인을 조건으로 거른다 | `crates/orbivisor-api/src/history.rs::timeline` `crates/orbivisor-api/src/history.rs::matches` `crates/orbivisor-api/src/history.rs::parse_folder` `crates/orbivisor-api/src/history.rs::within` | `crates/orbivisor-api/tests/history_api.rs::timeline_shows_changed_paths_sources_and_comparisons` `crates/orbivisor-api/src/history.rs::folders_filter_by_path_and_tree` | 시험 |

@@ -1,6 +1,6 @@
 # gpu-monitoring
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 accel · 계보 계획 94, 95 · 안내서 `docs/guide/gpu.md#모니터링`
+> 기준 main `79184548` (2026-12-27) · 도메인 accel · 계보 계획 94, 95 · 안내서 `docs/guide/gpu.md#모니터링`
 
 ## Purpose
 
@@ -141,7 +141,7 @@ GPU 지표는 노드가 자기 GPU와 VM이 쓰는 GPU의 사용률·메모리·
 
 ### Requirement: 게스트 GPU 지표는 켠 VM에서만 읽는다
 
-노드는 `gpu_guest_metrics`가 켜져 있고 게스트 에이전트 채널과 GPU 할당이 있는 실행 중인 VM에서만 30초마다 에이전트로 `nvidia-smi`(Windows 게스트는
+노드는 `gpu_guest_metrics`가 켜져 있고 게스트 에이전트 채널과 GPU 할당이 있는 실행 중인 VM에서만 앱 건강 검사 호출이 진행 중인 때를 피해 30초마다 에이전트로 `nvidia-smi`(Windows 게스트는
 `nvidia-smi.exe`)를 돌려야 한다(SHALL).
 
 #### Scenario: 켠 VM과 끈 VM
@@ -161,6 +161,11 @@ GPU 지표는 노드가 자기 GPU와 VM이 쓰는 GPU의 사용률·메모리·
 
 - **WHEN** 게스트의 `nvidia-smi`가 실패하거나 답하지 않는다
 - **THEN** 앞서 읽은 값을 바꾸지 않고, 30초 뒤 다시 돌린다
+
+#### Scenario: 앱 건강 검사를 실행 중이다
+
+- **WHEN** 게스트 GPU를 읽을 때가 됐지만 에이전트가 앱 건강 검사 호출을 처리하고 있다
+- **THEN** 이번에는 GPU 조회를 시작하지 않는다
 
 ### Requirement: 게스트 값은 통째 넘긴 할당의 차례로 붙인다
 

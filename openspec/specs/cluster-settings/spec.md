@@ -1,6 +1,6 @@
 # cluster-settings
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 cluster · 계보 계획 32 · 안내서 `docs/guide/getting-started.md#업데이트`
+> 기준 main `79184548` (2026-12-27) · 도메인 cluster · 계보 계획 32 · 안내서 `docs/guide/getting-started.md#업데이트`
 
 ## Purpose
 
@@ -220,7 +220,7 @@ API는 이 빌드보다 낮은 판의 노드가 있으면 `enterprise` 채널, `
 
 ### Requirement: 기능에 딸린 절은 모든 노드가 그 기능을 알릴 때만 쓴다
 
-API는 절에 딸린 기능을 알리지 않은 노드가 하나라도 있으면 판이 섞였는지와 상관없이 그 절을 담은 `PATCH /settings`를 409로 거절해야 한다(SHALL).
+API는 아래의 해제 예외를 빼고, 절에 딸린 기능을 알리지 않은 노드가 하나라도 있으면 판이 섞였는지와 상관없이 그 절을 담은 `PATCH /settings`를 409로 거절해야 한다(SHALL).
 
 #### Scenario: 기능 이름과 절
 
@@ -229,7 +229,7 @@ API는 절에 딸린 기능을 알리지 않은 노드가 하나라도 있으면
   `placement`(`placement`), `metrics-history`(`prometheus`), `two-factor`(`two_factor`), `cpu-models`(`cpu`), `acme`(`acme`), `config-history`(`history`),
   `dr-plans`(`dr_max_parallel`), `metering`(`metering`), `overcommit`(`overcommit`), `power-metrics`(`energy.carbon`), `dpm`(`energy.dpm`),
   `gpu-default-policy`(`gpu_policy`), `image-library`(`images`), `cluster-upgrade`(`migration`), `api-token-policy`(`api_tokens`),
-  `login-policy`(`passwords`, `sessions`, `login_notice`)
+  `login-policy`(`passwords`, `sessions`, `login_notice`), `audit-hardening`(`audit`, 차단 해제 예외는 아래와 같다)
 
 #### Scenario: 같은 판이지만 기능이 없다
 
@@ -249,6 +249,16 @@ API는 절에 딸린 기능을 알리지 않은 노드가 하나라도 있으면
 - **WHEN** `lockdown`의 `mode`를 `normal`로, 이어서 `off`로 보낸다
 - **THEN** `normal`은 409 `feature_unavailable`이고 `off`는 200이다
 - **AND** `host_trust`도 같은 코드로 답하되 위트니스가 아닌 노드의 `host-trust`만 본다
+
+#### Scenario: 감사 차단을 푼다
+
+- **WHEN** 현재 `audit.on_failure`가 `block`이고 `audit-hardening`을 모르는 노드가 섞였을 때 `{"audit":{"on_failure":"continue"}}`만 보낸다
+- **THEN** 다른 검사도 통과하면 기능 누락으로는 거절하지 않는다. 보존 기간까지 함께 주면 이 예외가 없다
+
+#### Scenario: 호스트 신뢰의 추가 기능
+
+- **WHEN** 기능을 모르는 노드가 있는 상태에서 유효한 TPM 제조사 CA를 두거나 비어 있지 않은 실행 감시 키 목록을 저장한다
+- **THEN** 위트니스를 포함하여 앞의 경우 `tpm-identity`, 뒤의 경우 `exec-watch`가 필요하며 누락되면 409 `feature_unavailable`이다
 
 ### Requirement: 기본값으로 돌아간 절은 저장하지 않는다
 
@@ -296,8 +306,8 @@ API는 바꾼 결과가 기본값과 같은 절을 저장된 설정과 응답에
 
 ### Requirement: 설정 바꾸기는 감사 로그에 남는다
 
-노드는 로그인한 주체의 `PATCH /settings`를 성공과 거절을 가리지 않고 동작 `PATCH /settings`로 감사 로그에 적고, 받아들인 바꾸기가 `energy`, `overcommit`, `cpu`, `metering`,
-`prometheus`, `two_factor`, `lockdown`, `migration`, `host_trust`, `api_tokens`, `passwords`, `sessions`, `login_notice`, `images` 가운데 꼭 한 절의 값을 바꿨으면
+노드는 로그인한 주체의 `PATCH /settings`를 감사 쓰기 실패로 차단한 요청을 제외하고 성공과 거절 모두 동작 `PATCH /settings`로 감사 로그에 적고, 받아들인 바꾸기가 `energy`, `overcommit`, `cpu`, `metering`,
+`prometheus`, `two_factor`, `lockdown`, `migration`, `host_trust`, `api_tokens`, `passwords`, `sessions`, `login_notice`, `images`, `audit` 가운데 꼭 한 절의 값을 바꿨으면
 그 절의 이름과 새 값의 요약을 설명에 적어야 한다(SHALL).
 
 #### Scenario: 잠금 모드를 세 번 바꾼다
@@ -314,6 +324,12 @@ API는 바꾼 결과가 기본값과 같은 절을 저장된 설정과 응답에
 
 - **WHEN** 관리자가 `{"prometheus": {}}`를 보낸다
 - **THEN** 감사 로그에 상태 200인 줄이 남고 설명은 없다
+
+#### Scenario: 감사 설정과 차단된 요청
+
+- **WHEN** 관리자가 `audit`만 바꿔 실패 대응을 `block`, 보존 기간을 180일로 정한다
+- **THEN** 변경 감사 설명은 `settings audit on_failure=block retention_days=180`이다
+- **AND** 이후 로그를 쓰지 못하는 노드에서 503 `audit_unavailable`로 차단한 요청은 거절 수만 올리고 새 감사 줄로 쌓지 않는다
 
 ### Requirement: CLI는 저장된 절을 키와 값 줄로 보인다
 
@@ -342,7 +358,7 @@ CLI `settings set`은 `KEY=VALUE` 인자를 한 `PATCH /settings`의 본문으�
 #### Scenario: 모르는 키
 
 - **WHEN** `updates.mirror=x`를 준다
-- **THEN** `unknown setting updates.mirror; known: …`로 실패하고 아는 키 23개를 늘어놓는다
+- **THEN** `unknown setting updates.mirror; known: …`로 실패하고 아는 키 25개를 늘어놓는다
 
 #### Scenario: `=`가 없다
 
@@ -355,6 +371,11 @@ CLI `settings set`은 `KEY=VALUE` 인자를 한 `PATCH /settings`의 본문으�
 - **THEN** 보내지 않고 차례로 `voters must be 3 or 5 (got "five")`, `ha_start_concurrency must be a number 1-32 (got "many")`,
   `ha_reserve must be none, nodes:N or percent:P (got "hosts:1")`로 실패한다
 - **AND** 꼴이 맞고 범위만 틀린 `voters=4`는 보내고 서버가 400 `invalid_request`로 거절한다
+
+#### Scenario: 감사 정책을 바꾼다
+
+- **WHEN** `settings set audit.on_failure=continue audit.retention_days=180`을 실행한다
+- **THEN** `audit` 절의 `on_failure`에는 문자열 `continue`, `retention_days`에는 수 180이 들어간다
 
 ### Requirement: CLI는 통째로 바꾸는 정책의 나머지 칸을 지금 값으로 채운다
 
@@ -387,12 +408,12 @@ CLI `settings set`은 `two_factor.*` 키를 받으면 지금 설정을 먼저 �
 | 같은 값이면 쓰지 않는다 | `crates/orbivisor-api/src/settings.rs::write` | `crates/orbivisor-api/tests/settings.rs::settings_default_until_the_first_patch_creates_them` | 시험 |
 | 판을 알리지 않은 노드가 있으면 아무 절도 바꾸지 않는다 | `crates/orbivisor-api/src/cluster.rs::require_upgraded` `crates/orbivisor-api/src/settings.rs::patch_settings` | `crates/orbivisor-api/tests/settings.rs::settings_wait_until_every_node_is_upgraded` | 시험 |
 | 처음부터 있던 확장 절은 모든 노드가 이 빌드 이상일 때만 쓴다 | `crates/orbivisor-api/src/cluster.rs::require_current` `crates/orbivisor-api/src/settings.rs::patch_settings` | `crates/orbivisor-api/tests/telemetry.rs::telemetry_waits_until_every_node_runs_this_build` `crates/orbivisor-api/tests/subscription.rs::the_enterprise_channel_waits_until_every_node_runs_this_build` | 시험 |
-| 기능에 딸린 절은 모든 노드가 그 기능을 알릴 때만 쓴다 | `crates/orbivisor-api/src/cluster.rs::require_feature` `crates/orbivisor-api/src/settings.rs::patch_settings` `crates/orbivisor-api/src/settings.rs::check_lockdown` `crates/orbivisor-api/src/settings.rs::check_host_trust` | `crates/orbivisor-api/tests/settings.rs::shutdown_policy_is_written_unless_default_and_waits_for_the_feature` `crates/orbivisor-api/tests/settings.rs::ha_reserve_and_start_concurrency_are_checked_and_wait_for_the_feature` `crates/orbivisor-api/tests/settings.rs::lockdown_is_checked_confirmed_and_audited` `crates/orbivisor-api/tests/overcommit.rs::overcommit_waits_for_every_node_to_know_it` `crates/orbivisor-api/tests/host_trust.rs::settings_are_checked` `crates/orbivisor-api/tests/cpu_models.rs::cpu_models_and_flags_are_gated` `crates/orbivisor-api/tests/energy.rs::carbon_settings_are_checked_gated_and_cleared` `crates/orbivisor-api/tests/image_library.rs::image_settings_wait_for_every_node_to_know_image_library` `crates/orbivisor-api/tests/cluster_upgrades.rs::mixed_versions_refuse_upgrades_and_migration_settings` `crates/orbivisor-api/tests/prometheus.rs::turning_it_on_needs_every_node_to_know_metrics_history` `crates/orbivisor-api/tests/two_factor.rs::two_factor_fails_closed_while_a_node_lacks_the_feature` | 시험 |
+| 기능에 딸린 절은 모든 노드가 그 기능을 알릴 때만 쓴다 | `crates/orbivisor-api/src/cluster.rs::require_feature` `crates/orbivisor-api/src/settings.rs::patch_settings` `crates/orbivisor-api/src/settings.rs::check_lockdown` `crates/orbivisor-api/src/settings.rs::check_host_trust` `crates/orbivisor-api/src/settings.rs::check_tpm_policy` `crates/orbivisor-api/src/host_trust.rs::require_everywhere` | `crates/orbivisor-api/tests/settings.rs::shutdown_policy_is_written_unless_default_and_waits_for_the_feature` `crates/orbivisor-api/tests/settings.rs::ha_reserve_and_start_concurrency_are_checked_and_wait_for_the_feature` `crates/orbivisor-api/tests/settings.rs::lockdown_is_checked_confirmed_and_audited` `crates/orbivisor-api/tests/overcommit.rs::overcommit_waits_for_every_node_to_know_it` `crates/orbivisor-api/tests/host_trust.rs::settings_are_checked` `crates/orbivisor-api/tests/cpu_models.rs::cpu_models_and_flags_are_gated` `crates/orbivisor-api/tests/energy.rs::carbon_settings_are_checked_gated_and_cleared` `crates/orbivisor-api/tests/image_library.rs::image_settings_wait_for_every_node_to_know_image_library` `crates/orbivisor-api/tests/cluster_upgrades.rs::mixed_versions_refuse_upgrades_and_migration_settings` `crates/orbivisor-api/tests/prometheus.rs::turning_it_on_needs_every_node_to_know_metrics_history` `crates/orbivisor-api/tests/two_factor.rs::two_factor_fails_closed_while_a_node_lacks_the_feature` | 시험 |
 | 기본값으로 돌아간 절은 저장하지 않는다 | `crates/orbivisor-api/src/settings.rs::patch_settings` `crates/orbivisor-types/src/settings.rs::SettingsSpec` | `crates/orbivisor-api/tests/settings.rs::placement_settings_merge_and_wait_for_the_feature` `crates/orbivisor-api/tests/settings.rs::voters_are_three_or_five` `crates/orbivisor-api/tests/overcommit.rs::memory_overcommit_needs_an_acknowledgement_that_is_recorded` `crates/orbivisor-types/src/settings.rs::empty_spec_means_the_stable_channel` | 시험 |
 | 없거나 범위 밖인 저장 값은 기본값으로 읽는다 | `crates/orbivisor-types/src/settings.rs::SettingsSpec` `crates/orbivisor-types/src/admission.rs::limits` `crates/orbivisor-types/src/metering.rs::effective` | `crates/orbivisor-types/src/settings.rs::empty_spec_means_the_stable_channel` `crates/orbivisor-types/src/settings.rs::placement_is_written_only_when_set` `crates/orbivisor-types/src/settings.rs::history_and_acme_are_written_only_when_set` `crates/orbivisor-types/src/settings.rs::voters_are_written_only_when_set` `crates/orbivisor-types/src/settings.rs::shutdown_policy_is_written_only_when_set` `crates/orbivisor-types/src/settings.rs::ha_reserve_and_start_concurrency_are_written_only_when_set` | 시험 |
-| 설정 바꾸기는 감사 로그에 남는다 | `crates/orbivisor-api/src/audit.rs::layer` `crates/orbivisor-api/src/settings.rs::patch_settings` | `crates/orbivisor-api/tests/settings.rs::lockdown_is_checked_confirmed_and_audited` `crates/orbivisor-api/tests/prometheus.rs::the_endpoint_is_off_until_turned_on_and_needs_a_token` `crates/orbivisor-api/tests/cpu_models.rs::cpu_settings_are_checked_and_count_the_affected_vms` | 시험 |
+| 설정 바꾸기는 감사 로그에 남는다 | `crates/orbivisor-api/src/audit.rs::layer` `crates/orbivisor-api/src/settings.rs::patch_settings` `crates/orbivisor-api/src/authz_routes.rs::refuse_unaudited` | `crates/orbivisor-api/tests/settings.rs::lockdown_is_checked_confirmed_and_audited` `crates/orbivisor-api/tests/prometheus.rs::the_endpoint_is_off_until_turned_on_and_needs_a_token` `crates/orbivisor-api/tests/cpu_models.rs::cpu_settings_are_checked_and_count_the_affected_vms` | 시험 |
 | CLI는 저장된 절을 키와 값 줄로 보인다 | `crates/orbivisorctl/src/cli.rs::settings` `crates/orbivisorctl/src/cli.rs::setting_lines` | `crates/orbivisorctl/src/cli.rs::settings_get_and_set` | 시험 |
-| CLI는 준 키만 `PATCH`로 보낸다 | `crates/orbivisorctl/src/cli.rs::settings_set_body` `crates/orbivisorctl/src/cli.rs::ha_reserve_value` `crates/orbivisorctl/src/cli.rs::SETTING_KEYS` `crates/orbivisorctl/src/client.rs::patch` | `crates/orbivisorctl/src/cli.rs::settings_set_body_maps_known_keys` `crates/orbivisorctl/src/cli.rs::settings_get_and_set` | 시험 |
+| CLI는 준 키만 `PATCH`로 보낸다 | `crates/orbivisorctl/src/cli.rs::settings_set_body` `crates/orbivisorctl/src/cli.rs::ha_reserve_value` `crates/orbivisorctl/src/cli.rs::SETTING_KEYS` `crates/orbivisorctl/src/client.rs::patch` | `crates/orbivisorctl/src/cli.rs::settings_set_body_maps_known_keys` `crates/orbivisorctl/src/cli.rs::settings_get_and_set` `crates/orbivisorctl/src/cli.rs::settings_set_two_factor_policy` | 시험 |
 | CLI는 통째로 바꾸는 정책의 나머지 칸을 지금 값으로 채운다 | `crates/orbivisorctl/src/cli.rs::settings` `crates/orbivisorctl/src/cli.rs::settings_set_body` | `crates/orbivisorctl/src/cli.rs::settings_set_two_factor_policy` | 시험 |
 
 ## 확인 메모

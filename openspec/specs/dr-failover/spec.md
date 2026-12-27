@@ -1,6 +1,6 @@
 # dr-failover
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 protection · 계보 계획 76 · 안내서 `docs/guide/backup.md#장애-조치disasterplanned`
+> 기준 main `79184548` (2026-12-27) · 도메인 protection · 계보 계획 76 · 안내서 `docs/guide/backup.md#장애-조치disasterplanned`
 
 ## Purpose
 
@@ -55,6 +55,11 @@ API는 `mode: planned`를 받으면 운영 클러스터에 10초 안에 닿는�
 - **THEN** `problems`에 차례로 `no_remote_here`, `no_backup_pool`, `unreadable`이 있다
 - **AND** 운영 VM의 지금 NIC로 본 네트워크·보안 그룹의 대상이나 복원 풀·노드가 이 클러스터에 없으면 `dr_readiness`, 이 계획이 되살리지 않은 같은 이름의 VM이 있으면
   `dr_name_taken`이다
+
+#### Scenario: 등록한 뒤 CA를 교체했다
+
+- **WHEN** 운영 쪽 원격 목록의 `cluster_identity` 또는 `ca_fingerprint`가 이 클러스터의 고정 식별자나 현재 CA 지문과 일치한다
+- **THEN** 이 클러스터가 운영 쪽에 등록된 것으로 본다
 
 ### Requirement: 계획된 이전은 뒤 그룹부터 끄고 마지막 백업을 받은 뒤 되살린다
 
@@ -184,14 +189,14 @@ API는 시험이 도는 계획에 장애 조치를 받으면 거절하지 않고
 
 ### Requirement: 재해 장애 조치가 끝나면 멈춰야 할 운영 VM을 적는다
 
-리더는 재해 장애 조치가 끝나면 그 실행이 만들거나 이어 받아 지금 있는 VM마다 이름, 운영 쪽 VM id, 운영 클러스터의 CA 지문을 계획의
+리더는 재해 장애 조치가 끝나면 그 실행이 만들거나 이어 받아 지금 있는 VM마다 이름, 운영 쪽 VM id, 운영 원격의 고정 식별자(없으면 CA 지문)를 계획의
 `status.source_fence_pending`에 더해야 한다(SHALL).
 
 #### Scenario: 재해 장애 조치가 끝난다
 
 - **GIVEN** 재해 장애 조치가 `db1`과 `web1`을 되살렸다
 - **WHEN** 실행이 끝난다
-- **THEN** 목록에 `db1`과 `web1`이 `source_id`, `ca_fingerprint`와 함께 있다. 켜지지 못한 VM도 있으면 든다
+- **THEN** 목록에 `db1`과 `web1`이 `source_id`, `ca_fingerprint`와 함께 있다. 뒤 칸은 원격의 식별자다. 켜지지 못한 VM도 있으면 든다
 
 ### Requirement: 운영 클러스터가 돌아오면 두 벌을 알린다
 
@@ -207,14 +212,14 @@ API는 시험이 도는 계획에 장애 조치를 받으면 거절하지 않고
 ### Requirement: 운영 쪽 VM 막기는 기록한 id가 맞는 VM을 끈다
 
 API는 `POST /dr-plans/{key}/actions/fence-source`를 받으면 목록에 `source_id`가 있는 VM을 운영 클러스터에서 이름으로 찾아 id가 같을 때만 강제로 끄고 원하는 상태를
-`stopped`로 두며, 기록한 CA 지문이 원격의 것과 다르면 끄지 않아야 한다(SHALL).
+`stopped`로 두며, 기록한 식별자가 있고 원격의 고정 식별자(없으면 CA 지문)와 다르면 끄지 않아야 한다(SHALL).
 
 #### Scenario: 돌아온 운영 VM을 끈다
 
 - **GIVEN** 목록에 `db1`과 `web1`이 있고, 운영 쪽 `web1`은 그 뒤에 새로 만든 다른 VM이다
 - **WHEN** `fence-source`를 부른다
 - **THEN** 200이고 `results`는 `db1`이 `stopped`, `web1`이 `different_vm`이며 둘 다 목록에서 빠진다
-- **AND** 원격의 CA 지문이 장애 조치 때와 다르면 `different_cluster`로 끄지 않고 목록에 둔다
+- **AND** 원격의 식별자가 장애 조치 때와 다르면 `different_cluster`로 끄지 않고 목록에 둔다
 
 #### Scenario: 시작할 수 없다
 
@@ -227,6 +232,11 @@ API는 `POST /dr-plans/{key}/actions/fence-source`를 받으면 목록에 `sourc
 - **WHEN** `fence-source`를 부른다
 - **THEN** `db1`은 `not_found`로 목록에서 빠지고, `web1`은 `failed`로 `pending`에 남는다
 - **AND** `orbivisorctl dr fence-source`는 남은 VM이 있으면 끝 코드 1이다. `-o json`이면 답을 찍고 0이다
+
+#### Scenario: 같은 운영 클러스터에서 CA를 바꿨다
+
+- **WHEN** CA 지문은 바뀌었지만 저장한 식별자가 원격의 `cluster_identity`와 같고 VM의 이름과 id가 일치한다
+- **THEN** CA 교체만으로는 `different_cluster`에 해당하지 않는다
 
 ### Requirement: 막기 목록은 운영 쪽을 건드리지 않고 비울 수 있다
 
@@ -311,15 +321,15 @@ API는 `POST /dr-plans/{key}/actions/reprotect`를 받으면 라벨 `orbivisor.i
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
 | 장애 조치는 계획 이름과 방식을 확인한다 | `crates/orbivisor-api/src/dr/mod.rs::failover_plan` `crates/orbivisorctl/src/dr.rs::act` | `crates/orbivisor-api/tests/dr.rs::actions_check_the_request_and_make_run_records` `crates/orbivisorctl/src/dr.rs::failover_sends_mode_and_confirm` `crates/orbivisorctl/src/dr.rs::parses_flags_and_requires_what_is_needed` | 시험 |
-| 계획된 이전은 운영 VM을 끄기 전에 끝까지 갈 수 있는지 본다 | `crates/orbivisor-api/src/dr/mod.rs::planned_preflight` `crates/orbivisor-api/src/dr/mod.rs::reach` | `crates/orbivisor-api/tests/dr.rs::planned_failovers_check_the_source_before_stopping_anything` `crates/orbivisor-api/tests/dr.rs::actions_check_the_request_and_make_run_records` | 시험 |
+| 계획된 이전은 운영 VM을 끄기 전에 끝까지 갈 수 있는지 본다 | `crates/orbivisor-api/src/dr/mod.rs::planned_preflight` `crates/orbivisor-api/src/dr/mod.rs::reach` `crates/orbivisor-api/src/dr/scheduler.rs::is_here` `crates/orbivisor-api/src/cluster.rs::identities` | `crates/orbivisor-api/tests/dr.rs::planned_failovers_check_the_source_before_stopping_anything` `crates/orbivisor-api/tests/dr.rs::actions_check_the_request_and_make_run_records` | 시험 |
 | 계획된 이전은 뒤 그룹부터 끄고 마지막 백업을 받은 뒤 되살린다 | `crates/orbivisor-types/src/dr.rs::advance_prepare` `crates/orbivisor-types/src/dr.rs::prepare_step` `crates/orbivisor-api/src/dr/scheduler.rs::SourceSide` | `crates/orbivisor-api/tests/dr.rs::a_planned_failover_stops_backs_up_and_replicates_the_source_first` `crates/orbivisor-types/src/dr/tests.rs::planned_failover_prepares_the_source_first` | 시험 |
 | 계획된 이전의 준비는 전부 아니면 전무다 | `crates/orbivisor-types/src/dr.rs::advance_prepare` `crates/orbivisor-types/src/dr.rs::source_tail` `crates/orbivisor-types/src/dr.rs::not_recovered` `crates/orbivisor-api/src/dr/scheduler.rs::classify` | `crates/orbivisor-types/src/dr/tests.rs::planned_stop_spares_the_rest_and_restarts_what_it_stopped` `crates/orbivisor-types/src/dr/tests.rs::source_restarts_retry_until_done_or_given_up` `crates/orbivisor-types/src/dr/tests.rs::a_denied_source_read_fails_the_preparation` `crates/orbivisor-types/src/dr/tests.rs::a_cancelled_planned_failover_restarts_once` | 시험 |
 | 장애 조치는 원본 이름과 계획의 맵으로 되살린다 | `crates/orbivisor-types/src/dr.rs::restore_action` `crates/orbivisor-api/src/dr/scheduler.rs::restore` | `crates/orbivisor-api/tests/dr.rs::a_disaster_failover_uses_source_names_and_maps` | 시험 |
 | 다시 돌린 장애 조치는 이미 되살린 VM을 다시 만들지 않는다 | `crates/orbivisor-api/src/dr/scheduler.rs::restore` `crates/orbivisor-api/src/dr/scheduler.rs::ready_before` | `crates/orbivisor-api/tests/dr.rs::a_disaster_failover_uses_source_names_and_maps` `crates/orbivisor-types/src/dr/tests.rs::a_rerun_takes_over_vms_that_never_started` | 시험 |
 | 장애 조치는 도는 시험을 끊고 시작한다 | `crates/orbivisor-api/src/dr/mod.rs::preempt_test` `crates/orbivisor-api/src/dr/scheduler.rs::stop_preempted` | `crates/orbivisor-api/tests/dr.rs::a_failover_preempts_a_running_test` | 시험 |
-| 재해 장애 조치가 끝나면 멈춰야 할 운영 VM을 적는다 | `crates/orbivisor-api/src/dr/scheduler.rs::settle` `crates/orbivisor-types/src/dr.rs::FencePending` | `crates/orbivisor-api/tests/dr.rs::a_disaster_failover_uses_source_names_and_maps` | 시험 |
+| 재해 장애 조치가 끝나면 멈춰야 할 운영 VM을 적는다 | `crates/orbivisor-api/src/dr/scheduler.rs::settle` `crates/orbivisor-types/src/dr.rs::FencePending` `crates/orbivisor-types/src/remote.rs::identity` | `crates/orbivisor-api/tests/dr.rs::a_disaster_failover_uses_source_names_and_maps` | 시험 |
 | 운영 클러스터가 돌아오면 두 벌을 알린다 | `crates/orbivisor-api/src/alerts/engine.rs::source_returned` | `crates/orbivisor-api/tests/alerts.rs::a_returning_source_after_a_disaster_alerts` | 시험 |
-| 운영 쪽 VM 막기는 기록한 id가 맞는 VM을 끈다 | `crates/orbivisor-api/src/dr/mod.rs::fence_source` `crates/orbivisor-api/src/dr/mod.rs::update_fence` | `crates/orbivisor-api/tests/dr.rs::fence_source_stops_the_recovered_vms_on_the_returned_source` | 시험 |
+| 운영 쪽 VM 막기는 기록한 id가 맞는 VM을 끈다 | `crates/orbivisor-api/src/dr/mod.rs::fence_source` `crates/orbivisor-api/src/dr/mod.rs::update_fence` `crates/orbivisor-types/src/remote.rs::identity` | `crates/orbivisor-api/tests/dr.rs::fence_source_stops_the_recovered_vms_on_the_returned_source` | 시험 |
 | 막기 목록은 운영 쪽을 건드리지 않고 비울 수 있다 | `crates/orbivisor-api/src/dr/mod.rs::clear_fence` | `crates/orbivisor-api/tests/dr.rs::fence_source_stops_the_recovered_vms_on_the_returned_source` | 시험 |
 | 다시 보호는 되살린 VM을 원격으로 복제하는 백업 작업을 둔다 | `crates/orbivisor-api/src/dr/mod.rs::reprotect_plan` `crates/orbivisor-types/src/dr.rs::reprotect_job_name` | `crates/orbivisor-api/tests/dr.rs::reprotect_makes_a_replicating_backup_job_for_recovered_vms` | 시험 |
 | 웹 장애 조치 창은 방식을 고르고 계획 이름을 쳐야 열린다 | `web/src/dr/dialogs.tsx::FailoverDialog` `web/src/dr/api.ts::drErrorText` | `web/src/dr/PlanPage.test.tsx` | 시험 |

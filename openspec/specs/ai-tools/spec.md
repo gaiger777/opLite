@@ -1,6 +1,6 @@
 # ai-tools
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 automation · 계보 계획 84, 138, 146 · 안내서 `docs/guide/assistant.md#가리기`
+> 기준 main `79184548` (2026-12-27) · 도메인 automation · 계보 계획 84, 138, 146 · 안내서 `docs/guide/assistant.md#가리기`
 
 ## Purpose
 
@@ -55,7 +55,7 @@ AI 도우미의 모델은 노드가 준 내장 도구로 클러스터를 읽는�
 #### Scenario: 감사 로그
 
 - **GIVEN** 묶음 `audit`이 켜져 있다
-- **WHEN** 관리자가 아닌 사용자의 질문에서 `audit_search`를 돌린다
+- **WHEN** 루트 `audit.read`와 `cluster.admin`이 모두 없는 사용자의 질문에서 `audit_search`를 돌린다
 - **THEN** 결과는 `forbidden`이다
 
 #### Scenario: 권한이 줄었다
@@ -63,6 +63,11 @@ AI 도우미의 모델은 노드가 준 내장 도구로 클러스터를 읽는�
 - **GIVEN** `alice`가 grant로 보던 VM을 한 번 읽었다
 - **WHEN** 그 grant를 지운 뒤 도구가 같은 VM을 다시 읽는다
 - **THEN** 결과는 없는 객체와 같고 질문은 이어진다
+
+#### Scenario: 감사 읽기 권한을 받은 사용자
+
+- **WHEN** 도우미와 감사 묶음을 쓸 수 있는 사용자가 루트 `audit.read`를 갖고 `audit_search`를 실행한다
+- **THEN** 같은 주체로 `GET /audit`을 호출할 때 허용되는 감사 기록을 읽는다
 
 ### Requirement: 도구는 클러스터를 바꾸지 않는다
 
@@ -80,7 +85,7 @@ AI 도우미의 모델은 노드가 준 내장 도구로 클러스터를 읽는�
 
 ### Requirement: 도구의 횟수와 결과의 크기에는 한도가 있다
 
-노드는 질문 하나에서 모델 호출이 `limits.max_calls`(12), 도구 호출이 `limits.max_tool_calls`(30), 대화의 크기가 `limits.max_context_tokens`에 이르면 도구 없이 한 번 더 불러 모은 것으로 답하게 하고, 도구 결과는 하나를
+노드는 질문 하나에서 모델 호출이 `limits.max_calls`(12), 도구 호출이 `limits.max_tool_calls`(30), 대화의 크기가 `limits.max_context_tokens`에 이르면 도구 실행을 금지한 마무리 요청으로 모은 것에 답하게 하고, 도구 결과는 하나를
 `limits.max_tool_result_bytes`(16 KiB)로 줄이고 합이 `limits.max_turn_tool_bytes`(128 KiB)에 이르면 더 돌리지 않아야 한다(SHALL).
 
 #### Scenario: 도구 한도
@@ -106,6 +111,11 @@ AI 도우미의 모델은 노드가 준 내장 도구로 클러스터를 읽는�
 - **WHEN** 내장 도구 하나가 10초를 넘긴다
 - **THEN** 그 도구는 `timed out after 10 s` 오류 결과이고 질문은 이어진다
 - **AND** 모델이 한 번에 여러 도구를 부르면 넷까지 함께 돈다
+
+#### Scenario: 로컬 모델이 마무리 요청에서도 도구를 요구한다
+
+- **WHEN** 도구 정의와 `tool_choice: none`을 받은 OpenAI 호환 모델이 도구 호출을 돌려준다
+- **THEN** 노드는 그 도구를 실행하거나 대화에 넣지 않고 사용량을 알린 뒤 도구 정의를 비워 한 번 더 요청한다
 
 ### Requirement: 주소와 사용자 이름은 가명으로 보낸다
 
@@ -237,9 +247,9 @@ AI 도우미의 모델은 노드가 준 내장 도구로 클러스터를 읽는�
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
 | 모델은 켠 묶음의 도구를 정해진 입력으로만 부른다 | `crates/orbivisor-api/src/ai/turn.rs::tool_defs` `crates/orbivisor-api/src/ai/tools/mod.rs::definitions` `crates/orbivisor-api/src/ai/tools/dispatch.rs::run_tool` `crates/orbivisor-types/src/node.rs::AI_LOG_TOOLS` `crates/orbivisor-api/src/ai/tools/exec.rs::window` | `crates/orbivisor-api/src/ai/tools/mod.rs::groups_filter_the_list` `crates/orbivisor-api/src/ai/tools/mod.rs::schemas_match_the_input_types` `crates/orbivisor-api/tests/ai_tools.rs::results_are_capped_and_inputs_are_checked` `crates/orbivisor-api/tests/ai_settings.rs::the_logs_group_is_off_by_default_and_waits_for_every_node` `crates/orbivisor-api/src/ai/tools/exec.rs::windows` | 시험 |
-| 도구는 묻는 사람이 볼 수 있는 것만 읽는다 | `crates/orbivisor-api/src/ai/tools/dispatch.rs::Api` `crates/orbivisor-api/src/ai/tools/dispatch.rs::live_principal` `crates/orbivisor-api/src/ai/tools/dispatch.rs::Failure` | `crates/orbivisor-api/tests/ai_tools.rs::tool_results_equal_what_rest_shows_the_same_user` `crates/orbivisor-api/tests/ai_tools.rs::hidden_objects_never_show_in_any_tool_result` `crates/orbivisor-api/tests/ai_tools.rs::tools_stop_when_the_session_or_token_ends` | 시험 |
+| 도구는 묻는 사람이 볼 수 있는 것만 읽는다 | `crates/orbivisor-api/src/ai/tools/dispatch.rs::Api` `crates/orbivisor-api/src/ai/tools/dispatch.rs::live_principal` `crates/orbivisor-api/src/ai/tools/dispatch.rs::Failure` `crates/orbivisor-api/src/ai/tools/exec.rs::audit_search` `crates/orbivisor-api/src/authz_routes.rs::ROUTES` `crates/orbivisor-api/src/authz/mod.rs::holds` | `crates/orbivisor-api/tests/ai_tools.rs::tool_results_equal_what_rest_shows_the_same_user` `crates/orbivisor-api/tests/ai_tools.rs::hidden_objects_never_show_in_any_tool_result` `crates/orbivisor-api/tests/ai_tools.rs::tools_stop_when_the_session_or_token_ends` | 시험 |
 | 도구는 클러스터를 바꾸지 않는다 | `crates/orbivisor-api/src/ai/tools/dispatch.rs::AI_ROUTES` `crates/orbivisor-api/src/ai/tools/dispatch.rs::uri` | `crates/orbivisor-api/tests/ai_tools.rs::running_every_tool_changes_nothing` `crates/orbivisor-api/src/ai/tools/dispatch.rs::the_allowlist_is_reads_and_known_previews` `crates/orbivisor-api/src/ai/tools/dispatch.rs::names_stay_inside_their_path_segment` | 시험 |
-| 도구의 횟수와 결과의 크기에는 한도가 있다 | `crates/orbivisor-api/src/ai/turn.rs::run_tools` `crates/orbivisor-api/src/ai/turn.rs::run` `crates/orbivisor-api/src/ai/tools/project.rs::envelope` `crates/orbivisor-api/src/ai/tools/dispatch.rs::run_tool` `crates/orbivisor-api/src/ai/tools/dispatch.rs::TOOL_TIMEOUT` `crates/orbivisor-api/src/ai/turn.rs::TOOL_CONCURRENCY` | `crates/orbivisor-api/tests/ai_chat.rs::limits_finish_the_turn_with_tool_choice_none` `crates/orbivisor-api/tests/ai_tools.rs::results_are_capped_and_inputs_are_checked` | 시험 |
+| 도구의 횟수와 결과의 크기에는 한도가 있다 | `crates/orbivisor-api/src/ai/turn.rs::run_tools` `crates/orbivisor-api/src/ai/turn.rs::run` `crates/orbivisor-api/src/ai/tools/project.rs::envelope` `crates/orbivisor-api/src/ai/tools/dispatch.rs::run_tool` `crates/orbivisor-api/src/ai/tools/dispatch.rs::TOOL_TIMEOUT` `crates/orbivisor-api/src/ai/turn.rs::TOOL_CONCURRENCY` `crates/orbivisor-api/src/ai/openai.rs::chat_body` | `crates/orbivisor-api/tests/ai_chat.rs::limits_finish_the_turn_with_tool_choice_none` `crates/orbivisor-api/tests/ai_tools.rs::results_are_capped_and_inputs_are_checked` | 시험 |
 | 주소와 사용자 이름은 가명으로 보낸다 | `crates/orbivisor-api/src/ai/redact.rs::Pseudonyms` `crates/orbivisor-api/src/ai/redact.rs::redact_text` `crates/orbivisor-api/src/ai/redact.rs::restore_text` `crates/orbivisor-api/src/ai/redact.rs::ENUM_FIELDS` | `crates/orbivisor-api/tests/ai_chat.rs::redaction_hides_values_from_the_provider_and_restores_them_for_the_user` `crates/orbivisor-api/tests/ai_chat.rs::a_korean_question_is_redacted_and_restored_with_particles` `crates/orbivisor-api/src/ai/redact.rs::role_values_are_never_pseudonymised` | 시험 |
 | 이름 가리기를 켜면 객체 이름도 가명이다 | `crates/orbivisor-api/src/ai/redact.rs::learn_name` `crates/orbivisor-api/src/ai/redact.rs::NAME_FIELDS` `crates/orbivisor-api/src/ai/redact.rs::restore_value` `crates/orbivisor-api/src/ai/tools/dispatch.rs::learn_visible_names` | `crates/orbivisor-api/tests/ai_tools.rs::pseudonyms_round_trip_through_tools` | 시험 |
 | 남이 쓴 글은 자료와 따로 보낸다 | `crates/orbivisor-api/src/ai/redact.rs::split_free_text` `crates/orbivisor-api/src/ai/redact.rs::SAFE_KEYS` `crates/orbivisor-api/src/ai/redact.rs::FREE_TEXT_MAX` | `crates/orbivisor-api/tests/ai_tools.rs::request_paths_and_boot_scripts_do_not_reach_the_model_as_data` `crates/orbivisor-api/src/ai/redact.rs::strings_outside_known_safe_keys_are_untrusted` `crates/orbivisor-api/src/ai/redact.rs::free_text_is_moved_out_and_shortened` | 시험 |

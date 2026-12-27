@@ -1,6 +1,6 @@
 # ai-mcp
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 automation · 계보 계획 125, 146 · 안내서 `docs/guide/assistant.md#mcp-서버--바깥-ai-도구에서-클러스터-읽기` `docs/guide/assistant.md#바깥-mcp-서버--도우미가-위키티켓-읽기`
+> 기준 main `79184548` (2026-12-27) · 도메인 automation · 계보 계획 125, 146 · 안내서 `docs/guide/assistant.md#mcp-서버--바깥-ai-도구에서-클러스터-읽기` `docs/guide/assistant.md#바깥-mcp-서버--도우미가-위키티켓-읽기`
 
 ## Purpose
 
@@ -175,7 +175,7 @@ API는 `initialize`의 `protocolVersion`이 `2025-11-25`·`2025-06-18`·`2025-03
 ### Requirement: 토큰에게는 관리자가 켠 도구만 보이고 부를 수 있다
 
 API는 `tools/list`와 `tools/call`에서 설정 `tools`로 켠 묶음의 내장 도구만 내놓되, `propose_change`는 도우미가 켜져 있을 때만,
-`audit_search`는 토큰이 도우미 설정을 읽을 수 있는 관리자일 때만 내놓아야 한다(SHALL).
+`audit_search`는 토큰이 루트의 `audit.read` 또는 `cluster.admin`을 가질 때만 내놓아야 한다(SHALL).
 
 #### Scenario: 도우미가 꺼진 기본 설정
 
@@ -190,7 +190,7 @@ API는 `tools/list`와 `tools/call`에서 설정 `tools`로 켠 묶음의 내장
 - **WHEN** 관리자 토큰으로 `tools/list`를 부른다
 - **THEN** `propose_change`와 `audit_search`가 있고, `propose_change`의 `readOnlyHint`는 `false`다
 
-#### Scenario: 관리자가 아닌 토큰
+#### Scenario: 감사 읽기 권한이 없는 토큰
 
 - **GIVEN** 감사 묶음이 켜져 있고 토큰의 범위는 `assistant.use`·`system.read`·`cluster.read`다
 - **WHEN** 그 토큰으로 `tools/list`를 부른다
@@ -201,6 +201,11 @@ API는 `tools/list`와 `tools/call`에서 설정 `tools`로 켠 묶음의 내장
 - **GIVEN** 도우미가 꺼져 있다
 - **WHEN** `propose_change`를 부른다
 - **THEN** 도구를 돌리지 않고 `error.code` `-32602`로 답한다
+
+#### Scenario: 감사 권한을 추가로 받은 운영자
+
+- **WHEN** 감사 묶음이 켜져 있고 도우미 사용 권한이 있는 운영자에게 루트의 `auditor` 역할을 더한 뒤 그 권한을 쓸 수 있는 토큰으로 목록을 읽는다
+- **THEN** `audit_search`가 보이고 `tools/call`로 실행하면 `isError`가 `false`다
 
 ### Requirement: MCP 도구는 그 토큰의 권한과 범위로 돈다
 
@@ -714,7 +719,7 @@ API는 `POST /ai/mcp-servers/test`를 받으면 관리자에게만, 저장된 �
 | MCP 요청의 빠르기와 크기를 제한한다 | `crates/orbivisor-api/src/ai/mcp_server.rs::McpRate` `crates/orbivisor-api/src/ai/mcp_server.rs::RATE_LIMIT` `crates/orbivisor-api/src/ai/mcp_server.rs::MAX_BODY` | `crates/orbivisor-api/tests/ai_mcp_server.rs::each_token_is_rate_limited` `crates/orbivisor-api/tests/ai_mcp_server.rs::the_mcp_server_is_off_by_default_and_reads_with_the_token` | 시험 |
 | 몸은 JSON-RPC 2.0 메시지 하나이고 프로토콜 오류는 200 안에 담는다 | `crates/orbivisor-api/src/ai/mcp_server.rs::mcp` `crates/orbivisor-api/src/ai/mcp_server.rs::rpc_error` `crates/orbivisor-api/src/ai/mcp_server.rs::call_tool` | `crates/orbivisor-api/tests/ai_mcp_server.rs::the_mcp_server_is_off_by_default_and_reads_with_the_token` | 시험 |
 | `initialize`는 아는 프로토콜 판을 그대로 돌려준다 | `crates/orbivisor-api/src/ai/mcp_server.rs::PROTOCOL_VERSIONS` `crates/orbivisor-api/src/ai/mcp_server.rs::DEFAULT_VERSION` | `crates/orbivisor-api/tests/ai_mcp_server.rs::the_mcp_server_is_off_by_default_and_reads_with_the_token` | 시험 |
-| 토큰에게는 관리자가 켠 도구만 보이고 부를 수 있다 | `crates/orbivisor-api/src/ai/mcp_server.rs::visible_tools` `crates/orbivisor-api/src/ai/tools/mod.rs::definitions` `crates/orbivisor-api/src/ai/service.rs::is_admin` | `crates/orbivisor-api/tests/ai_mcp_server.rs::the_mcp_server_is_off_by_default_and_reads_with_the_token` `crates/orbivisor-api/tests/ai_mcp_server.rs::writes_only_become_proposals_that_a_person_approves` | 시험 |
+| 토큰에게는 관리자가 켠 도구만 보이고 부를 수 있다 | `crates/orbivisor-api/src/ai/mcp_server.rs::visible_tools` `crates/orbivisor-api/src/ai/tools/mod.rs::definitions` `crates/orbivisor-api/src/authz/mod.rs::holds` | `crates/orbivisor-api/tests/ai_mcp_server.rs::the_mcp_server_is_off_by_default_and_reads_with_the_token` `crates/orbivisor-api/tests/ai_mcp_server.rs::writes_only_become_proposals_that_a_person_approves` `crates/orbivisor-api/tests/ai_mcp_server.rs::the_audit_tool_follows_audit_read` | 시험 |
 | MCP 도구는 그 토큰의 권한과 범위로 돈다 | `crates/orbivisor-api/src/ai/mcp_server.rs::call_tool` `crates/orbivisor-api/src/ai/tools/dispatch.rs::run_tool` `crates/orbivisor-api/src/ai/tools/dispatch.rs::live_principal` `crates/orbivisor-api/src/ai/tools/dispatch.rs::TOOL_TIMEOUT` | `crates/orbivisor-api/tests/ai_mcp_server.rs::the_mcp_server_is_off_by_default_and_reads_with_the_token` `crates/orbivisor-api/tests/ai_mcp_server.rs::writes_only_become_proposals_that_a_person_approves` | 시험 |
 | MCP 결과는 가명으로 바꾸지 않고 자유 글만 관리자의 규칙대로 가른다 | `crates/orbivisor-api/src/ai/mcp_server.rs::mcp_settings` `crates/orbivisor-api/src/ai/redact.rs::split_free_text` `crates/orbivisor-api/src/ai/tools/project.rs::envelope` | — | 코드 |
 | MCP로 한 제안은 그 토큰이 다루지 못하는 새 대화에 놓인다 | `crates/orbivisor-api/src/ai/mcp_server.rs::McpProposals` `crates/orbivisor-api/src/ai/service.rs::mcp_proposal` `crates/orbivisor-api/src/ai/service.rs::allows` `crates/orbivisor-api/src/ai/proposal.rs::tool_result` | `crates/orbivisor-api/tests/ai_mcp_server.rs::writes_only_become_proposals_that_a_person_approves` | 시험 |

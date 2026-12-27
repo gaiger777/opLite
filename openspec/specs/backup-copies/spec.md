@@ -1,6 +1,6 @@
 # backup-copies
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 protection · 계보 계획 38, 41, 68 · 안내서 `docs/guide/backup.md#원격-복제dr`
+> 기준 main `79184548` (2026-12-27) · 도메인 protection · 계보 계획 38, 41, 68 · 안내서 `docs/guide/backup.md#원격-복제dr`
 
 ## Purpose
 
@@ -73,7 +73,7 @@ API는 같은 전체 백업에서 시작한 체인의 어느 백업이든 같은
 #### Scenario: 사본이 만들어진다
 
 - **WHEN** 작업 `nightly`가 만든 백업 `web-nightly`를 operator 토큰의 원격으로 보낸다
-- **THEN** 원격에 같은 이름과 같은 파일의 `ready` 백업이 생기고 `spec.origin`에 보낸 클러스터의 이름, CA 지문, 원본 id, 작업 이름 `nightly`가 있다
+- **THEN** 원격에 같은 이름과 같은 파일의 `ready` 백업이 생기고 `spec.origin`에 보낸 클러스터의 표시 이름과 고정 식별자(각각 없으면 최초 이름과 현재 CA 지문), 원본 id, 작업 이름 `nightly`가 있다
 - **AND** 원본의 `status.replicas`에 그 원격과 풀의 항목이 `ready`와 사본 id로 적힌다
 
 #### Scenario: 원격이 다른 해시를 답한다
@@ -347,14 +347,19 @@ API는 받을 백업 풀이나 백업 저장소를 요청을 받은 노드가 �
 
 ### Requirement: 같은 원본의 사본은 풀이나 저장소마다 하나다
 
-API는 같은 CA 지문과 원본 id의 사본이 같은 풀(저장소 사본이면 같은 저장소)에 이미 있으면 받기를 409 `replica_exists`로 거절하고
+API는 같은 출처 식별자(`origin.ca_fingerprint`)와 원본 id의 사본이 같은 풀(저장소 사본이면 같은 저장소)에 이미 있으면 받기를 409 `replica_exists`로 거절하고
 `details.backup`에 그 사본의 id를 담아야 한다(SHALL).
 
 #### Scenario: 두 번 받는다
 
 - **WHEN** 같은 매니페스트와 출처로 풀 `dr`에 두 번 받기를 부른다
 - **THEN** 둘째는 409 `replica_exists`다
-- **AND** 다른 풀 `dr2`나 CA 지문이 다른 출처로는 새 사본을 받는다
+- **AND** 다른 풀 `dr2`나 식별자가 다른 출처로는 새 사본을 받는다
+
+#### Scenario: 원본 클러스터가 CA를 교체했다
+
+- **WHEN** 같은 풀에 같은 원본의 사본이 있는 상태에서 보낸 쪽의 CA만 바뀌고 `origin.ca_fingerprint`에 실린 고정 식별자는 그대로다
+- **THEN** 같은 사본으로 보아 409 `replica_exists`다
 
 ### Requirement: 클러스터의 노드가 모르는 백업은 받지 않는다
 
@@ -385,6 +390,12 @@ API는 낮은 버전의 노드가 있거나 백업에 든 증분 부모·TPM·Se
 - **WHEN** 앞의 경우 게스트 도구 자동 설치나 에이전트 종류가 든 백업을, 뒤의 경우 `store`를 적어 받기를 부른다
 - **THEN** 둘 다 409 `cluster_upgrading`이다
 
+#### Scenario: 다른 클러스터가 보낸 컨테이너 백업
+
+- **WHEN** `containers`를 모르는 노드가 있을 때 컨테이너 백업을 받거나, `container-vm`을 모르는 노드가 있을 때 강한 격리 백업을 받는다
+- **THEN** 409 `cluster_upgrading`이다
+- **AND** 기능을 모두 아는 경우에도 노드와 커널을 공유하는 컨테이너의 백업은 409 `container_unsupported`다
+
 ### Requirement: 받은 VM 스펙은 이 클러스터에 맞게 고쳐 적는다
 
 API는 받은 VM 스펙에서 폴더와 로컬 복제 대상을 늘 버리고, HA 세부·배치·핫플러그 상한·설치 매체·템플릿 표시는 그 기능을 모르는 노드가
@@ -407,6 +418,11 @@ API는 받은 VM 스펙에서 폴더와 로컬 복제 대상을 늘 버리고, H
 - **WHEN** CD-ROM과 cloud-init이 있는 백업을 받는다
 - **THEN** 둘을 버리고, 디스크에 부팅 순서가 없으면 첫 디스크의 `boot_order`가 1이 된다
 
+#### Scenario: 앱 감시 모드를 모르는 노드
+
+- **WHEN** HA 세부 설정은 지원하지만 `guest-watch-app`을 알리지 않은 노드가 있는 곳에서 `ha.guest_watch.mode`가 `app`인 백업을 받는다
+- **THEN** 감시 모드를 기본값 `agent`로 바꾸고 감시 시간은 남긴다
+
 ### Requirement: 증분 사본은 맞는 부모 사본이 있을 때만 받는다
 
 API는 증분 사본을 받기 시작할 때와 완료할 때 부모 사본이 `ready`이고 지우는 중이 아닌지, 시작할 때는 풀·출처·파일이 있는 노드도 맞는지
@@ -414,7 +430,7 @@ API는 증분 사본을 받기 시작할 때와 완료할 때 부모 사본이 `
 
 #### Scenario: 부모가 맞지 않는다
 
-- **WHEN** 부모가 없거나, 다른 풀에 있거나, 받는 중이거나, CA 지문이나 원본 id가 매니페스트의 `parent`와 맞지 않는다
+- **WHEN** 부모가 없거나, 다른 풀에 있거나, 받는 중이거나, 부모 사본의 출처 식별자가 다르거나 원본 id가 매니페스트의 `parent`와 맞지 않는다
 - **THEN** 409 `replica_parent_missing`이고 `details.parent`는 요청한 id다
 
 #### Scenario: 받는 사이 부모가 없어졌다
@@ -710,7 +726,7 @@ CLI는 `backup replicate`와 `backup copy`에서 Task를 만들고 `--wait`가 �
 | 원격으로 보내기는 루트의 관리 권한이 든다 | `crates/orbivisor-api/src/backups.rs::replicate_backup` `crates/orbivisor-api/src/authz_routes.rs::ROUTES` | `crates/orbivisor-api/tests/permissions.rs::replica_pools_remote_backups_and_shared_pools_are_checked` | 시험 |
 | 준비된 백업만 등록된 원격으로 보낸다 | `crates/orbivisor-api/src/backups.rs::replicate_backup` `crates/orbivisor-api/src/backups.rs::start_backup_replicate` `crates/orbivisor-api/src/backups.rs::replicate_node` `crates/orbivisor-api/src/backups.rs::files_node` `crates/orbivisor-api/src/backups.rs::backup_tasks` | `crates/orbivisor-api/tests/backup_replicate.rs::replicate_requests_are_checked` | 시험 |
 | 같은 체인은 같은 원격으로 한 번에 하나만 보낸다 | `crates/orbivisor-api/src/backups.rs::start_backup_replicate` `crates/orbivisor-api/src/backups.rs::chain_root` | `crates/orbivisor-api/tests/backup_replicate.rs::a_chain_being_replicated_is_busy` | 시험 |
-| 풀 백업의 복제는 파일마다 해시를 맞춰 보고 끝낸다 | `crates/orbivisor-api/src/tasks/replicate.rs::send` `crates/orbivisor-api/src/tasks/replicate.rs::send_file` `crates/orbivisor-api/src/tasks/replicate.rs::origin` `crates/orbivisor-api/src/tasks/replicate.rs::FILE_ANSWER_TIMEOUT` | `crates/orbivisor-api/tests/backup_replicate.rs::replication_makes_a_ready_copy_on_the_remote` `crates/orbivisor-api/tests/backup_replicate.rs::a_different_hash_from_the_remote_fails_the_copy` | 시험 |
+| 풀 백업의 복제는 파일마다 해시를 맞춰 보고 끝낸다 | `crates/orbivisor-api/src/tasks/replicate.rs::send` `crates/orbivisor-api/src/tasks/replicate.rs::send_file` `crates/orbivisor-api/src/tasks/replicate.rs::origin` `crates/orbivisor-api/src/tasks/replicate.rs::FILE_ANSWER_TIMEOUT` `crates/orbivisor-types/src/cluster.rs::shown_name` | `crates/orbivisor-api/tests/backup_replicate.rs::replication_makes_a_ready_copy_on_the_remote` `crates/orbivisor-api/tests/backup_replicate.rs::a_different_hash_from_the_remote_fails_the_copy` | 시험 |
 | 증분 백업은 체인을 앞에서부터 보낸다 | `crates/orbivisor-api/src/tasks/replicate.rs::replicate_chain` `crates/orbivisor-api/src/tasks/replicate.rs::read_chain` `crates/orbivisor-api/src/tasks/replicate.rs::check_remote_features` | `crates/orbivisor-api/tests/backup_replicate.rs::an_incremental_backup_is_replicated_with_its_chain` `crates/orbivisor-api/tests/backup_replicate.rs::incremental_backups_need_a_remote_that_knows_them` | 시험 |
 | 원격에 부모 사본이 없으면 체인을 한 번 더 확인하며 보낸다 | `crates/orbivisor-api/src/tasks/replicate.rs::replicate` `crates/orbivisor-api/src/tasks/replicate.rs::replicate_chain` `crates/orbivisor-api/src/tasks/replicate.rs::fail_missing` | `crates/orbivisor-api/tests/backup_replicate.rs::a_missing_parent_copy_is_sent_again` `crates/orbivisor-api/tests/backup_replicate.rs::a_middle_backup_that_cannot_be_sent_is_failed` `crates/orbivisor-api/tests/backup_replicate.rs::a_missing_parent_copy_at_completion_is_retried` | 시험 |
 | 다시 보내기는 원격에 있는 이 백업의 사본으로 이어 간다 | `crates/orbivisor-api/src/tasks/replicate.rs::send` `crates/orbivisor-api/src/tasks/replicate.rs::send_store` `crates/orbivisor-api/src/tasks/replicate.rs::check_copy` | `crates/orbivisor-api/tests/backup_replicate.rs::replicating_again_continues_with_the_existing_copy` `crates/orbivisor-api/tests/backup_replicate.rs::a_copy_deleted_on_the_remote_is_sent_again` `crates/orbivisor-api/tests/backup_replicate.rs::a_different_backup_claiming_the_origin_fails_the_copy` | 시험 |
@@ -722,9 +738,9 @@ CLI는 `backup replicate`와 `backup copy`에서 Task를 만들고 `--wait`가 �
 | 사본 받기는 루트의 백업 권한이 든다 | `crates/orbivisor-api/src/backup_receive.rs::receive_backup` `crates/orbivisor-api/src/backup_receive.rs::put_backup_file` `crates/orbivisor-api/src/backup_receive.rs::missing_chunks` `crates/orbivisor-api/src/backup_receive.rs::put_chunk` `crates/orbivisor-api/src/backup_receive.rs::complete_backup` `crates/orbivisor-api/src/authz_routes.rs::ROUTES` | `crates/orbivisor-api/tests/backup_receive.rs::receiving_needs_backup_write` | 시험 |
 | 받기는 출처를 적은 받는 중 백업을 만든다 | `crates/orbivisor-api/src/backup_receive.rs::receive_backup` `crates/orbivisor-api/src/backup_receive.rs::free_name` | `crates/orbivisor-api/tests/backup_receive.rs::receive_records_a_receiving_backup_with_its_origin` | 시험 |
 | 받기는 이 노드가 쓸 풀이나 저장소와 올바른 매니페스트만 받는다 | `crates/orbivisor-api/src/backup_receive.rs::receive_backup` `crates/orbivisor-api/src/backup_receive.rs::pool_root` `crates/orbivisor-api/src/backup_receive.rs::check_manifest` `crates/orbivisor-api/src/backup_receive.rs::check_space` `crates/orbivisor-api/src/backup_receive.rs::receive_store` `crates/orbivisor-api/src/backups.rs::check_store` | `crates/orbivisor-api/tests/backup_receive.rs::receive_checks_the_pool_and_the_manifest` `crates/orbivisor-api/tests/backup_receive.rs::sizes_are_limited_by_the_manifest_and_the_pool` | 시험 |
-| 같은 원본의 사본은 풀이나 저장소마다 하나다 | `crates/orbivisor-api/src/backup_receive.rs::receive_backup` `crates/orbivisor-api/src/backup_receive.rs::receive_store` | `crates/orbivisor-api/tests/backup_receive.rs::a_second_copy_of_the_same_origin_is_refused` | 시험 |
-| 클러스터의 노드가 모르는 백업은 받지 않는다 | `crates/orbivisor-api/src/backup_receive.rs::receive_backup` `crates/orbivisor-api/src/backup_receive.rs::adapt_spec` `crates/orbivisor-api/src/cluster.rs::require_current` `crates/orbivisor-api/src/cluster.rs::require_feature` `crates/orbivisor-api/src/backup_receive.rs::receive_store` | `crates/orbivisor-api/tests/backup_receive.rs::receive_waits_for_every_node_to_run_this_build` `crates/orbivisor-api/tests/backup_receive.rs::incremental_copies_wait_for_every_node_to_know_incremental_replication` `crates/orbivisor-api/tests/backup_receive.rs::tpm_backups_wait_for_vtpm_and_keep_the_tpm_state` | 시험 |
-| 받은 VM 스펙은 이 클러스터에 맞게 고쳐 적는다 | `crates/orbivisor-api/src/backup_receive.rs::adapt_spec` `crates/orbivisor-api/src/backup_receive.rs::drop_install_media` `crates/orbivisor-api/src/backup_receive.rs::drop_templates` | `crates/orbivisor-api/tests/backup_receive.rs::the_folder_of_the_sending_cluster_is_dropped` `crates/orbivisor-api/tests/backup_receive.rs::received_copies_drop_the_replication_targets` `crates/orbivisor-api/tests/backup_receive.rs::an_ha_policy_object_is_kept_only_when_every_node_knows_it` `crates/orbivisor-api/tests/backup_receive.rs::install_media_is_kept_only_when_every_node_knows_it` | 시험 |
+| 같은 원본의 사본은 풀이나 저장소마다 하나다 | `crates/orbivisor-api/src/backup_receive.rs::receive_backup` `crates/orbivisor-api/src/backup_receive.rs::receive_store` `crates/orbivisor-api/src/tasks/replicate.rs::origin` | `crates/orbivisor-api/tests/backup_receive.rs::a_second_copy_of_the_same_origin_is_refused` | 시험 |
+| 클러스터의 노드가 모르는 백업은 받지 않는다 | `crates/orbivisor-api/src/backup_receive.rs::receive_backup` `crates/orbivisor-api/src/backup_receive.rs::adapt_spec` `crates/orbivisor-api/src/cluster.rs::require_current` `crates/orbivisor-api/src/cluster.rs::require_feature` `crates/orbivisor-api/src/backup_receive.rs::receive_store` `crates/orbivisor-api/src/containers.rs::require_containers` | `crates/orbivisor-api/tests/backup_receive.rs::receive_waits_for_every_node_to_run_this_build` `crates/orbivisor-api/tests/backup_receive.rs::incremental_copies_wait_for_every_node_to_know_incremental_replication` `crates/orbivisor-api/tests/backup_receive.rs::tpm_backups_wait_for_vtpm_and_keep_the_tpm_state` `crates/orbivisor-api/tests/containers.rs::containers_are_not_received_from_other_clusters` | 시험 |
+| 받은 VM 스펙은 이 클러스터에 맞게 고쳐 적는다 | `crates/orbivisor-api/src/backup_receive.rs::adapt_spec` `crates/orbivisor-api/src/backup_receive.rs::drop_install_media` `crates/orbivisor-api/src/backup_receive.rs::drop_templates` `crates/orbivisor-types/src/vm.rs::GuestWatchMode` | `crates/orbivisor-api/tests/backup_receive.rs::the_folder_of_the_sending_cluster_is_dropped` `crates/orbivisor-api/tests/backup_receive.rs::received_copies_drop_the_replication_targets` `crates/orbivisor-api/tests/backup_receive.rs::an_ha_policy_object_is_kept_only_when_every_node_knows_it` `crates/orbivisor-api/tests/backup_receive.rs::install_media_is_kept_only_when_every_node_knows_it` | 시험 |
 | 증분 사본은 맞는 부모 사본이 있을 때만 받는다 | `crates/orbivisor-api/src/backup_receive.rs::check_parent_copy` `crates/orbivisor-api/src/backup_receive.rs::complete_backup` | `crates/orbivisor-api/tests/backup_receive.rs::an_incremental_copy_needs_a_matching_parent_copy` `crates/orbivisor-api/tests/backup_receive.rs::completing_an_incremental_copy_checks_its_parent_copy_again` | 시험 |
 | 파일은 매니페스트의 이름과 크기로만 받는다 | `crates/orbivisor-api/src/backup_receive.rs::put_backup_file` `crates/orbivisor-api/src/backup_receive.rs::receive_file` `crates/orbivisor-api/src/backup_receive.rs::ReceivingFile` `crates/orbivisor-api/src/backup_receive.rs::receiving_dir` `crates/orbivisor-api/src/state.rs::receive_idle_timeout` `crates/orbivisor-api/src/backup_receive.rs::expected_files` | `crates/orbivisor-api/tests/backup_receive.rs::files_are_hashed_and_overwritten_and_limited_to_the_manifest` `crates/orbivisor-api/tests/backup_receive.rs::sizes_are_limited_by_the_manifest_and_the_pool` `crates/orbivisor-api/tests/backup_receive.rs::the_same_file_is_received_once_at_a_time` `crates/orbivisor-api/tests/backup_receive.rs::a_stalled_upload_is_cut_off` `crates/orbivisor-api/tests/backup_receive.rs::files_of_a_backup_on_another_node_are_refused` | 시험 |
 | 풀 사본은 모든 파일이 있을 때만 준비된다 | `crates/orbivisor-api/src/backup_receive.rs::complete_backup` `crates/orbivisor-api/src/backups.rs::check_not_deleting` | `crates/orbivisor-api/tests/backup_receive.rs::complete_needs_every_file_and_writes_the_manifest_with_the_local_id` `crates/orbivisor-api/tests/backup_receive.rs::a_backup_being_deleted_is_not_completed` `crates/orbivisor-api/tests/backup_receive.rs::an_incremental_copy_records_its_parent_copy` | 시험 |

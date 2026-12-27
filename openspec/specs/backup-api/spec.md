@@ -1,6 +1,6 @@
 # backup-api
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 protection · 계보 계획 113 · 안내서 `docs/guide/backup-api.md#두-평면`
+> 기준 main `79184548` (2026-12-27) · 도메인 protection · 계보 계획 113 · 안내서 `docs/guide/backup-api.md#두-평면`
 
 ## Purpose
 
@@ -61,6 +61,11 @@ API는 세션을 열면 id가 세션 id인 Task `backup-api-session`을 만들�
 
 - **WHEN** 웹(한국어)의 작업 목록과 감사 기록에서 VM `web`의 읽기 세션 열기를 본다
 - **THEN** Task는 `web 바깥 백업 세션`, 감사 줄은 `VM web의 바깥 백업 세션 열기`로 보인다
+
+#### Scenario: 세션을 열 수 없는 대상
+
+- **WHEN** 다른 조건을 갖춘 컨테이너 또는 게스트 도구를 설치해 템플릿으로 바꾸는 중인 VM에 백업 세션을 연다
+- **THEN** 컨테이너는 409 `container_unsupported`, 설치 중인 VM은 409 `vm_busy`이고 세션 티켓이 없다
 
 ### Requirement: 자리 잡은 VM의 준비된 디스크만 읽는다
 
@@ -435,6 +440,11 @@ API와 세션 Task는 볼륨을 쓰는 VM 가운데 꺼져 있지 않은 것이 
 - **WHEN** 세션 Task가 시작한다
 - **THEN** 볼륨을 열지 않고 `failed`가 된다
 
+#### Scenario: 꺼진 VM이나 볼륨에 도구를 넣고 있다
+
+- **WHEN** 사용 VM의 `vm-template-tools` 또는 볼륨 대상의 도구 설치를 포함한 `volume-download`가 끝나기 전에 그 볼륨으로 복원 세션을 연다
+- **THEN** 앞의 경우 409 `vm_busy`, 뒤의 경우 409 `volume_in_use`다
+
 ### Requirement: 쓰기와 0 쓰기는 볼륨 안에서만 된다
 
 API는 `PUT /backup-data/{id}/disks/{disk}`에서 `Content-Range`와 본문 길이가 같고 64 MiB를 넘지 않는 쓰기만, `POST /backup-data/{id}/disks/{disk}/zero`에서 볼륨 안의 범위만 받아 204로 답하고, 볼륨 끝을 넘으면 416 `range_not_satisfiable`로 거절해야 한다(SHALL).
@@ -596,7 +606,7 @@ API는 세션 열기·abort·끝내기를 감사에 적고, 형식이 맞는 리
 |---|---|---|---|
 | 모든 노드가 기능을 알 때만 세션을 연다 | `crates/orbivisor-api/src/backup_api.rs::open_backup_session` `crates/orbivisor-api/src/backup_api.rs::open_restore_session` | `crates/orbivisor-api/tests/backup_api.rs::sessions_need_the_feature_on_every_node` `crates/orbivisord/tests/upgrade.rs::rolling_upgrade_from_the_previous_build` | 시험 |
 | 읽기는 VM의 백업 권한, 복원은 볼륨의 할당 권한이 든다 | `crates/orbivisor-api/src/authz_routes.rs::ROUTES` `crates/orbivisor-api/src/authz_routes.rs::check` | — | 코드 |
-| 세션 열기는 Task를 만들고 티켓을 그 답에만 준다 | `crates/orbivisor-api/src/backup_api.rs::open_backup_session` `crates/orbivisor-api/src/backup_api.rs::view_of` `crates/orbivisor-types/src/backup_api.rs::ticket_digest` `crates/orbivisor-types/src/backup_api.rs::OpenBackupSession` `web/src/i18n/ko.json` `web/src/audit/i18n/ko.json` | — | 코드 |
+| 세션 열기는 Task를 만들고 티켓을 그 답에만 준다 | `crates/orbivisor-api/src/backup_api.rs::open_backup_session` `crates/orbivisor-api/src/backup_api.rs::view_of` `crates/orbivisor-types/src/backup_api.rs::ticket_digest` `crates/orbivisor-types/src/backup_api.rs::OpenBackupSession` `web/src/i18n/ko.json` `web/src/audit/i18n/ko.json` `crates/orbivisor-api/src/containers.rs::refuse` `crates/orbivisor-api/src/snapshots.rs::check_no_inject_task` | — | 코드 |
 | 자리 잡은 VM의 준비된 디스크만 읽는다 | `crates/orbivisor-api/src/snapshots.rs::check_not_busy` `crates/orbivisor-api/src/backups.rs::vm_disks` `crates/orbivisor-api/src/tasks/backup_api.rs::open_read` | — | 코드 |
 | 세션은 디스크를 열 수 있는 노드에서 돈다 | `crates/orbivisor-api/src/backup_api.rs::choose_node` | — | 코드 |
 | 열린 세션은 같은 VM·볼륨의 다른 작업을 기다리게 한다 | `crates/orbivisor-api/src/tasks.rs::queue` `crates/orbivisor-api/src/tasks.rs::start` `crates/orbivisor-api/src/backup_api.rs::data_session` | — | 코드 |
@@ -615,7 +625,7 @@ API는 세션 열기·abort·끝내기를 감사에 적고, 형식이 맞는 리
 | 구역 질의는 한 번에 1 GiB까지 답한다 | `crates/orbivisor-api/src/backup_api.rs::data_extents` `crates/orbivisor-types/src/backup_api.rs::clip_extents` | `crates/orbivisor-api/tests/backup_api.rs::full_then_incremental_backup_session` `crates/orbivisor-types/src/backup_api.rs::extents_clip_and_merge` | 시험 |
 | 읽기는 Range로 한 번에 64 MiB까지다 | `crates/orbivisor-api/src/backup_api.rs::data_read` `crates/orbivisor-types/src/backup_api.rs::parse_range` | `crates/orbivisor-api/tests/backup_api.rs::full_then_incremental_backup_session` `crates/orbivisor-types/src/backup_api.rs::ranges_parse_and_clip` | 시험 |
 | 세션은 자기 방향으로만 읽고 쓴다 | `crates/orbivisor-api/src/backup_api.rs::write_session` `crates/orbivisor-api/src/backup_api.rs::data_read` `crates/orbivisor-api/src/backup_api.rs::data_extents` | `crates/orbivisor-api/tests/backup_api.rs::full_then_incremental_backup_session` `crates/orbivisor-api/tests/backup_api.rs::restore_session_writes_a_stopped_volume` | 시험 |
-| 켜진 VM이 쓰는 볼륨에는 복원 세션을 열지 않는다 | `crates/orbivisor-api/src/backup_api.rs::check_volume_free` `crates/orbivisor-api/src/tasks/backup_api.rs::open_write` | `crates/orbivisor-api/tests/backup_api.rs::restore_session_writes_a_stopped_volume` | 시험 |
+| 켜진 VM이 쓰는 볼륨에는 복원 세션을 열지 않는다 | `crates/orbivisor-api/src/backup_api.rs::check_volume_free` `crates/orbivisor-api/src/tasks/backup_api.rs::open_write` `crates/orbivisor-api/src/snapshots.rs::check_no_inject_task` `crates/orbivisor-api/src/volumes.rs::check_not_injecting` `crates/orbivisor-types/src/task.rs::needs_guest_tools_inject` | `crates/orbivisor-api/tests/backup_api.rs::restore_session_writes_a_stopped_volume` | 시험 |
 | 쓰기와 0 쓰기는 볼륨 안에서만 된다 | `crates/orbivisor-api/src/backup_api.rs::data_write` `crates/orbivisor-api/src/backup_api.rs::data_zero` `crates/orbivisor-api/src/backup_api.rs::with_writer` | `crates/orbivisor-api/tests/backup_api.rs::restore_session_writes_a_stopped_volume` | 시험 |
 | 복원 세션은 쓴 것을 되돌리지 않는다 | `crates/orbivisor-api/src/backup_api.rs::with_writer` `crates/orbivisor-api/src/tasks/backup_api.rs::close` | — | 코드 |
 | 끝내기는 접수하고 세션 Task가 닫는다 | `crates/orbivisor-api/src/backup_api.rs::data_finish` `crates/orbivisor-api/src/tasks/backup_api.rs::run` | `crates/orbivisor-api/tests/backup_api.rs::full_then_incremental_backup_session` | 시험 |

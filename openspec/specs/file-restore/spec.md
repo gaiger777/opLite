@@ -1,6 +1,6 @@
 # file-restore
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 protection · 계보 계획 69, 103-3 · 안내서 `docs/guide/backup.md#파일-단위-복원`
+> 기준 main `79184548` (2026-12-27) · 도메인 protection · 계보 계획 69, 103-3 · 안내서 `docs/guide/backup.md#파일-단위-복원`
 
 ## Purpose
 
@@ -293,6 +293,11 @@ API는 `DELETE /file-restore/sessions/{id}`에 204로(열린 세션의 노드에
 - **GIVEN** 같은 호스트에 실행 디렉터리가 다른 orbivisord의 세션이 있다
 - **WHEN** 한쪽이 다시 뜬다
 - **THEN** 다른 쪽의 도우미와 디렉터리는 그대로다
+
+#### Scenario: NBD 프로세스가 남았다
+
+- **WHEN** 시작할 때 이전 파일 복원 세션의 실행 디렉터리에서 `--socket=<실행 디렉터리>/nbd`를 쓰는 프로세스를 찾는다
+- **THEN** 노드는 그 프로세스도 세션의 남은 작업으로 보고 종료를 시도한다
 
 ### Requirement: 백업에는 쓰지 않는다
 
@@ -730,7 +735,7 @@ API는 세션 열기·닫기, 링크 만들기, 게스트로 되돌려 쓰기를
 | 세션 보기는 단계와 닫힐 때를 알린다 | `crates/orbivisor-api/src/file_restore.rs::view_of`, `crates/orbivisor-api/src/file_restore.rs::raft_view`, `crates/orbivisor-api/src/file_restore.rs::peer_of` | `crates/orbivisor-api/tests/file_restore.rs::a_session_browses_downloads_and_closes`, `crates/orbivisor-api/tests/two_nodes.rs::file_restore_sessions_on_another_node_are_reached_through_any_api` | 시험 |
 | 쓰지 않는 세션과 오래된 세션은 스스로 닫힌다 | `crates/orbivisor-api/src/file_restore.rs::wait_close`, `crates/orbivisor-api/src/file_restore.rs::Busy`, `crates/orbivisor-api/src/tasks/file_restore.rs::run`, `crates/orbivisor-api/src/file_restore.rs::stat` | `crates/orbivisor-api/tests/file_restore.rs::a_helper_that_fails_or_idles_ends_the_session`, `crates/orbivisor-api/src/file_restore.rs::sessions_close_when_idle_or_asked` | 시험 |
 | 닫은 세션은 더 쓰지 못한다 | `crates/orbivisor-api/src/file_restore.rs::close_session_route`, `crates/orbivisor-api/src/file_restore.rs::take_closed_early`, `crates/orbivisor-api/src/tasks/file_restore.rs::run` | `crates/orbivisor-api/tests/file_restore.rs::a_session_browses_downloads_and_closes`, `crates/orbivisor-api/src/file_restore.rs::early_closes_are_taken_once_and_expire` | 시험 |
-| 끝난 세션은 도우미와 디렉터리를 남기지 않는다 | `crates/orbivisor-driver/src/file_restore.rs::start_helper`, `crates/orbivisor-driver/src/file_restore.rs::stop_helper`, `crates/orbivisor-driver/src/file_restore.rs::sweep_leftovers`, `crates/orbivisor-api/src/tasks/file_restore.rs::Registered` | `crates/orbivisor-driver/src/file_restore/tests.rs::a_helper_that_dies_before_hello_reports_why_and_cleans_up`, `crates/orbivisor-driver/src/file_restore/tests.rs::sweep_stops_leftover_helpers_and_removes_their_files`, `crates/orbivisord/tests/file_restore.rs::killed_helpers_and_restarts_leave_nothing_behind` | 시험 |
+| 끝난 세션은 도우미와 디렉터리를 남기지 않는다 | `crates/orbivisor-driver/src/file_restore.rs::start_helper`, `crates/orbivisor-driver/src/file_restore.rs::stop_helper`, `crates/orbivisor-driver/src/file_restore.rs::sweep_leftovers`, `crates/orbivisor-api/src/tasks/file_restore.rs::Registered` `crates/orbivisor-driver/src/file_restore.rs::stop_leftover` | `crates/orbivisor-driver/src/file_restore/tests.rs::a_helper_that_dies_before_hello_reports_why_and_cleans_up`, `crates/orbivisor-driver/src/file_restore/tests.rs::sweep_stops_leftover_helpers_and_removes_their_files`, `crates/orbivisord/tests/file_restore.rs::killed_helpers_and_restarts_leave_nothing_behind` | 시험 |
 | 백업에는 쓰지 않는다 | `crates/orbivisor-qemu/src/cmdline.rs::helper_source`, `crates/orbivisor-driver/src/file_restore.rs::boot_guard`, `crates/orbivisor-driver/src/file_restore.rs::monitor_qemu`, `crates/orbivisor-api/src/tasks/file_restore.rs::sources` | `crates/orbivisor-qemu/src/cmdline.rs::restore_helper_cmdline_aarch64_tcg`, `crates/orbivisor-driver/src/file_restore/tests.rs::the_overlay_guard_runs_while_booting`, `crates/orbivisord/tests/file_restore.rs::an_incremental_pool_chain_shows_the_latest_disk` | 시험 |
 | 백업의 파일 시스템은 네트워크 없는 도우미 VM이 푼다 | `crates/orbivisor-qemu/src/cmdline.rs::build_restore_helper_cmdline`, `crates/orbivisor-driver/src/file_restore.rs::isolation`, `crates/orbivisor-driver/src/file_restore.rs::helper_scope_args` | `crates/orbivisor-qemu/src/cmdline.rs::restore_helper_cmdline_aarch64_tcg`, `crates/orbivisor-qemu/src/cmdline.rs::restore_helper_cmdline_variants` | 시험 |
 | 암호화 백업의 키는 도우미 안으로 들어가지 않는다 | `crates/orbivisor-api/src/tasks/file_restore.rs::sources`, `crates/orbivisor-driver/src/file_restore.rs::launch_qemu`, `crates/orbivisor-qemu/src/cmdline.rs::build_restore_helper_cmdline` | `crates/orbivisor-qemu/src/cmdline.rs::restore_helper_opens_encrypted_backups_with_sealed_secrets`, `crates/orbivisord/tests/file_restore.rs::store_backup_files_are_listed_downloaded_and_cleaned_up` | 시험 |

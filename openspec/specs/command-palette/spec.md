@@ -1,11 +1,11 @@
 # command-palette
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 web · 계보 계획 61, 62, 70, 77, 78, 80, 83, 84, 87, 88, 110 · 안내서 `docs/guide/web-ui.md#명령-팔레트`
+> 기준 main `79184548` (2026-12-27) · 도메인 web · 계보 계획 61, 62, 70, 77, 78, 80, 83, 84, 87, 88, 110 · 안내서 `docs/guide/web-ui.md#명령-팔레트`
 
 ## Purpose
 
 명령 팔레트는 웹 어디서나 입력 칸 하나로 리소스, 화면, 명령, VM 동작을 찾아 여는 창이다. 이미 받은 목록에서만 찾고, 실수로 VM이 멈추거나
-옮겨지지 않게 확인이 필요한 동작은 확인 대화상자까지만 연다. 즐겨찾기와 최근에 본 리소스를 브라우저에 기억해 팔레트와 다른 화면에 내준다.
+옮겨지지 않게 확인이 필요한 동작은 확인 대화상자까지만 연다. 즐겨찾기와 최근에 본 리소스를 사용자 설정으로 동기화해 팔레트와 다른 화면에 내준다.
 
 ## Requirements
 
@@ -240,6 +240,11 @@ IPv4 CIDR이면 그 대역에 드는 주소를 가진 것을 찾아야 한다(SH
 
 - **WHEN** `viewer`가 `내 API 토큰`을 친다
 - **THEN** 사이드바에는 없는 "내 계정 › 내 API 토큰"이 나온다
+
+#### Scenario: 감사 화면 찾기
+
+- **WHEN** 루트의 `audit.read` 또는 `cluster.admin`을 가진 사용자가 감사 로그 화면을 찾는다
+- **THEN** `/audit`으로 가는 항목이 나온다. 두 권한이 모두 없으면 빠진다
 
 ### Requirement: 옛 이름과 다른 이름으로도 화면을 찾는다
 
@@ -576,7 +581,7 @@ IPv4 CIDR이면 그 대역에 드는 주소를 가진 것을 찾아야 한다(SH
 
 ### Requirement: 즐겨찾기와 최근 항목은 브라우저에 사용자마다 따로 둔다
 
-웹은 즐겨찾기와 최근 항목을 서버로 보내지 않고 브라우저 저장소의 사용자 id별 열쇠 `opl.<사용자 id>.pins`와 `opl.<사용자 id>.recent`에 두며, 저장소를
+웹은 즐겨찾기와 최근 항목을 계정별 화면 설정으로 동기화하고, 사본을 브라우저 저장소의 사용자 id별 열쇠 `opl.<사용자 id>.pins`와 `opl.<사용자 id>.recent`에 두며, 저장소를
 쓸 수 없거나 값이 깨졌으면 오류 없이 읽을 수 있는 것만 써야 한다(SHALL).
 
 #### Scenario: 한 브라우저의 두 사용자
@@ -600,6 +605,11 @@ IPv4 CIDR이면 그 대역에 드는 주소를 가진 것을 찾아야 한다(SH
 - **GIVEN** 같은 사용자가 같은 브라우저의 두 창에 VM `web`의 상세를 열어 두었다
 - **WHEN** 한 창에서 별표를 누른다
 - **THEN** 다른 창의 별표도 새로고침 없이 눌린 모양이 된다
+
+#### Scenario: 다른 브라우저로 로그인한다
+
+- **WHEN** 즐겨찾기와 최근 항목의 동기화를 끝낸 뒤 같은 클러스터에 같은 계정으로 새 브라우저에서 로그인한다
+- **THEN** 서버에서 받은 `pins`와 `recent`가 해당 사용자 사본에 반영된다
 
 ### Requirement: 없어진 리소스는 빼고 지금 이름으로 보인다
 
@@ -625,7 +635,7 @@ IPv4 CIDR이면 그 대역에 드는 주소를 가진 것을 찾아야 한다(SH
 | 묶음마다 여덟 개까지 보인다 | `web/src/palette/rank.ts::rank` `web/src/palette/rank.ts::GROUP_LIMIT` `web/src/palette/CommandPalette.tsx::usePaletteItems` | `web/src/palette/rank.test.ts` | 시험 |
 | 묶음의 차례는 정해져 있다 | `web/src/palette/CommandPalette.tsx::GROUPS` `web/src/palette/CommandPalette.tsx::usePaletteItems` | — | 코드 |
 | IP와 MAC과 대역으로 찾는다 | `web/src/palette/rank.ts::candidateScore` `web/src/palette/rank.ts::inCidr` `web/src/palette/CommandPalette.tsx::vmAddresses` `web/src/palette/CommandPalette.tsx::hostOf` | `web/src/palette/rank.test.ts` `web/src/palette/CommandPalette.test.tsx` | 시험 |
-| 메뉴 항목과 화면 탭은 열 수 있는 것만 이동 항목으로 낸다 | `web/src/palette/CommandPalette.tsx::usePaletteItems` `web/src/layout/nav.ts::visibleItems` `web/src/layout/nav.ts::pageVisible` `web/src/layout/menuGate.ts::useMenuGate` | `web/src/palette/CommandPalette.test.tsx` | 시험 |
+| 메뉴 항목과 화면 탭은 열 수 있는 것만 이동 항목으로 낸다 | `web/src/palette/CommandPalette.tsx::usePaletteItems` `web/src/layout/nav.ts::visibleItems` `web/src/layout/nav.ts::pageVisible` `web/src/layout/menuGate.ts::useMenuGate` `web/src/layout/nav.ts::readsAudit` | `web/src/palette/CommandPalette.test.tsx` | 시험 |
 | 옛 이름과 다른 이름으로도 화면을 찾는다 | `web/src/palette/CommandPalette.tsx::usePaletteItems` `web/src/layout/nav.ts::GROUPS` | `web/src/palette/CommandPalette.test.tsx` | 시험 |
 | 빈 입력에는 즐겨찾기와 최근 항목부터 보인다 | `web/src/palette/CommandPalette.tsx::usePaletteItems` | `web/src/palette/CommandPalette.test.tsx` | 시험 |
 | 명령은 할 수 있는 것만 보인다 | `web/src/palette/CommandPalette.tsx::usePaletteItems` `web/src/layout/create.ts::createItems` `web/src/layout/create.ts::CREATE_ITEMS` | `web/src/palette/CommandPalette.test.tsx` `web/src/layout/create.test.ts` | 시험 |
@@ -642,7 +652,7 @@ IPv4 CIDR이면 그 대역에 드는 주소를 가진 것을 찾아야 한다(SH
 | AI에게 묻기 줄은 질문일 때만 맨 위다 | `web/src/palette/CommandPalette.tsx::looksLikeQuestion` `web/src/palette/CommandPalette.tsx::usePaletteItems` `web/src/layout/assistantEntry.tsx::openAssistant` | `web/src/palette/CommandPalette.test.tsx` | 시험 |
 | 별표로 VM과 노드와 스토리지 풀을 즐겨찾기에 둔다 | `web/src/components/PinButton.tsx::PinButton` `web/src/lib/recent.ts::togglePin` `web/src/lib/undo.ts::undoToast` | `web/src/components/PinButton.test.tsx` | 시험 |
 | 상세를 연 리소스를 최근 항목으로 스무 개 기억한다 | `web/src/components/PinButton.tsx::useVisit` `web/src/lib/recent.ts::pushRecent` `web/src/lib/recent.ts::MAX_RECENT` | `web/src/lib/recent.test.ts` `web/src/components/PinButton.test.tsx` | 시험 |
-| 즐겨찾기와 최근 항목은 브라우저에 사용자마다 따로 둔다 | `web/src/lib/recent.ts::readPins` `web/src/lib/recent.ts::readRecent` `web/src/lib/recent.ts::useRefs` `web/src/lib/prefs.ts::readPref` `web/src/lib/prefs.ts::writePref` | `web/src/lib/recent.test.ts` | 시험 |
+| 즐겨찾기와 최근 항목은 브라우저에 사용자마다 따로 둔다 | `web/src/lib/recent.ts::readPins` `web/src/lib/recent.ts::readRecent` `web/src/lib/recent.ts::useRefs` `web/src/lib/prefs.ts::readPref` `web/src/lib/prefs.ts::writePref` `web/src/lib/prefsSync.ts::applyPrefs` `web/src/lib/prefsSync.ts::flushPrefs` | `web/src/lib/recent.test.ts` | 시험 |
 | 없어진 리소스는 빼고 지금 이름으로 보인다 | `web/src/lib/recent.ts::alive` `web/src/palette/CommandPalette.tsx::usePaletteItems` | `web/src/palette/CommandPalette.test.tsx` `web/src/lib/recent.test.ts` | 시험 |
 
 ## 확인 메모

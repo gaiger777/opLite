@@ -1,6 +1,6 @@
 # vm-hotplug
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 compute · 계보 계획 54, 129, 136 · 안내서 `docs/guide/vms.md#vm-무중단-유형-변경`
+> 기준 main `79184548` (2026-12-27) · 도메인 compute · 계보 계획 54, 129, 136 · 안내서 `docs/guide/vms.md#vm-무중단-유형-변경`
 
 ## Purpose
 
@@ -157,6 +157,11 @@ Task `vm-hotplug`는 스펙의 vCPU 수가 켤 때 수 이상·켤 때 상한 �
 - **WHEN** `cpu.cores`를 2로 바꾼다
 - **THEN** vCPU는 그대로이고 보류 `vcpus`의 `reason`은 `limit`이다
 
+#### Scenario: 커널을 공유하는 컨테이너
+
+- **WHEN** 실행 중이고 핫플러그 배치가 있는 커널 공유 컨테이너에서 코어 수만 늘린다
+- **THEN** 일반 VM에 쓰는 vCPU 시작 수와 상한 검사로는 보류하지 않는다
+
 ### Requirement: 메모리는 켤 때 크기와 상한 사이에서 바로 바꾼다
 
 Task `vm-hotplug`는 virtio-mem과 함께 켠 VM의 스펙 메모리가 켤 때 크기 이상·켤 때 상한 이하이고 상한이 그대로이면, 켤 때 크기를 넘는 만큼을
@@ -173,6 +178,11 @@ virtio-mem에 요청해 메모리를 늘리고 줄여야 한다(SHALL).
 - **GIVEN** 게스트에 virtio-mem 드라이버가 없다
 - **WHEN** 메모리를 늘린다
 - **THEN** 노드는 게스트를 기다리지 않으므로 Task는 성공하고 기록은 요청한 크기다
+
+#### Scenario: 커널 공유 컨테이너의 메모리
+
+- **WHEN** 핫플러그 배치가 있는 커널 공유 컨테이너에 시작 메모리보다 작은 값을 요청한다
+- **THEN** `memory_mib`가 `limit`으로 보류된다. 시작 크기 이상이면 일반 VM의 virtio-mem 상한 검사로 막지 않는다
 
 ### Requirement: 실행 중에 할 수 없는 변경은 보류로 남긴다
 
@@ -521,6 +531,11 @@ NIC(보안 그룹 제외)를 바꿀 때도 409 `vm_busy`로 거절해야 한다(
 - **WHEN** 디스크 목록을 바꾼다
 - **THEN** 409 `vm_restoring`이다(vCPU·메모리·NIC 변경은 이 까닭으로 막지 않는다)
 
+#### Scenario: 게스트 도구 설치 중
+
+- **WHEN** 대상 VM의 `vm-template-tools` 작업이 끝나기 전에 하드웨어 변경을 요청한다
+- **THEN** 다른 조건이 맞아도 409 `vm_busy`다
+
 ### Requirement: 도는 QEMU가 없거나 끄면서 바꾸면 다음 시작부터 쓴다
 
 API는 모든 노드가 `hotplug`를 알릴 때, `power`는 `running`이지만 `phase`가 `stopped`나 `failed`이고 하드웨어 기록도 전원 Task도 없는 VM의
@@ -752,7 +767,7 @@ CLI는 `vm hotplug`에서 `--no-wait`가 없으면 Task가 끝나기를 기다�
 | 도중에 다시 켜지거나 옮겨진 VM은 건드리지 않는다 | `crates/orbivisor-api/src/tasks/hotplug.rs::same_qemu` `crates/orbivisor-api/src/tasks/hotplug.rs::run` | `crates/orbivisor-api/tests/hotplug.rs::a_restart_during_the_task_undoes_nothing` `crates/orbivisor-api/tests/hotplug.rs::a_hotplug_task_waits_for_the_snapshot_before_it` | 시험 |
 | 앞선 Task가 붙여 놓은 장치는 그대로 기록한다 | `crates/orbivisor-api/src/tasks/hotplug.rs::run` | `crates/orbivisor-api/tests/hotplug.rs::a_device_an_interrupted_task_added_is_recorded` | 시험 |
 | 동작 hotplug는 지금 스펙에 다시 맞춘다 | `crates/orbivisor-api/src/vms.rs::act_on_vm` `crates/orbivisor-api/src/vms.rs::start_hotplug` `crates/orbivisor-api/src/authz_routes.rs::ROUTES` | `crates/orbivisor-api/tests/hotplug.rs::the_hotplug_action_needs_a_running_vm_and_the_feature` `crates/orbivisor-api/tests/hotplug.rs::the_hotplug_action_checks_memory_and_busy_tasks` `crates/orbivisor-api/tests/hotplug.rs::migration_and_hotplug_exclude_each_other` `crates/orbivisor-api/tests/hotplug.rs::vcpus_are_added_and_a_held_removal_is_recorded` | 시험 |
-| 하드웨어는 자리 잡은 VM에서만 바꾼다 | `crates/orbivisor-api/src/vms.rs::check_hot_change` `crates/orbivisor-api/src/snapshots.rs::check_settled` `crates/orbivisor-api/src/snapshots.rs::check_no_hotplug_task` `crates/orbivisor-api/src/snapshots.rs::check_not_restoring` `crates/orbivisor-api/src/vms.rs::write_spec` | `crates/orbivisor-api/tests/hotplug.rs::put_waits_for_a_settled_vm` `crates/orbivisor-api/tests/hotplug.rs::put_waits_for_the_hotplug_task` `crates/orbivisor-api/tests/hotplug.rs::put_that_stops_the_vm_waits_for_the_hotplug_task` `crates/orbivisor-api/tests/hotplug.rs::put_waits_for_devices_the_guest_still_holds` | 시험 |
+| 하드웨어는 자리 잡은 VM에서만 바꾼다 | `crates/orbivisor-api/src/vms.rs::check_hot_change` `crates/orbivisor-api/src/snapshots.rs::check_settled` `crates/orbivisor-api/src/snapshots.rs::check_no_hotplug_task` `crates/orbivisor-api/src/snapshots.rs::check_not_restoring` `crates/orbivisor-api/src/vms.rs::write_spec` `crates/orbivisor-api/src/snapshots.rs::check_not_busy` `crates/orbivisor-api/src/snapshots.rs::check_no_inject_task` | `crates/orbivisor-api/tests/hotplug.rs::put_waits_for_a_settled_vm` `crates/orbivisor-api/tests/hotplug.rs::put_waits_for_the_hotplug_task` `crates/orbivisor-api/tests/hotplug.rs::put_that_stops_the_vm_waits_for_the_hotplug_task` `crates/orbivisor-api/tests/hotplug.rs::put_waits_for_devices_the_guest_still_holds` | 시험 |
 | 도는 QEMU가 없거나 끄면서 바꾸면 다음 시작부터 쓴다 | `crates/orbivisor-api/src/vms.rs::write_spec` `crates/orbivisor-api/src/vms.rs::check_running_devices` `crates/orbivisor-api/src/vm_firmware.rs::check_secure_boot_change` | `crates/orbivisor-api/tests/hotplug.rs::put_that_stops_the_vm_changes_hardware_for_the_next_start` `crates/orbivisor-api/tests/hotplug.rs::put_on_a_vm_without_qemu_keeps_the_old_rules` | 시험 |
 | 메모리는 노드에 남은 만큼만 바로 늘린다 | `crates/orbivisor-api/src/vms.rs::check_hotplug_memory` `crates/orbivisor-api/src/vms.rs::check_hotplug_room` `crates/orbivisor-types/src/hotplug.rs::allocated_memory_mib` | `crates/orbivisor-api/tests/hotplug.rs::put_needs_unallocated_memory_to_grow_memory` `crates/orbivisor-api/tests/hotplug.rs::the_hotplug_action_checks_memory_and_busy_tasks` `crates/orbivisor-api/tests/hotplug.rs::bound_vms_grow_memory_only_within_their_host_node` `crates/orbivisor-api/src/scheduler.rs::running_memory_above_the_spec_counts_as_allocated` `crates/orbivisor-types/src/hotplug.rs::allocated_memory_takes_the_larger_of_spec_and_running` | 시험 |
 | CD 매체와 NIC QoS는 장치를 두고 바꾼다 | `crates/orbivisor-types/src/hotplug.rs::plan_devices` `crates/orbivisor-api/src/tasks/hotplug.rs::run` | `crates/orbivisor-api/tests/hotplug.rs::cdrom_media_change_while_running` `crates/orbivisor-api/tests/hotplug.rs::nic_qos_changes_without_touching_the_device` `crates/orbivisor-types/src/hotplug.rs::changing_media_is_one_step_per_drive_even_without_a_layout` | 시험 |

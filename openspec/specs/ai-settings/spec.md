@@ -1,6 +1,6 @@
 # ai-settings
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 automation · 계보 계획 84, 125 · 안내서 `docs/guide/assistant.md#켜기`
+> 기준 main `79184548` (2026-12-27) · 도메인 automation · 계보 계획 84, 125 · 안내서 `docs/guide/assistant.md#켜기`
 
 ## Purpose
 
@@ -394,6 +394,11 @@ API는 연결 시험이 실패하면 200으로 답하면서 `ok`를 `false`로, 
 
 - **WHEN** 서버가 `reasoning_content`나 `reasoning`으로 추론 글을 보낸다
 - **THEN** 추론 글은 `progress` 이벤트로만 나가고, 답 글과 다음 요청의 `messages`에는 없다
+
+#### Scenario: 도구를 더 쓰지 않고 답을 요청한다
+
+- **WHEN** 도구 목록이 남아 있고 도구 한도 때문에 마지막 답만 요청한다
+- **THEN** `tools`에는 앞과 같은 정의가 남고 `tool_choice`는 `none`이다
 
 ### Requirement: 공급자의 리다이렉트를 따르지 않는다
 

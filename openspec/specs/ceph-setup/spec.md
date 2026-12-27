@@ -1,6 +1,6 @@
 # ceph-setup
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 storage · 계보 계획 56, 130 · 안내서 `docs/guide/storage.md#ceph-자동-구성`
+> 기준 main `79184548` (2026-12-27) · 도메인 storage · 계보 계획 56, 130 · 안내서 `docs/guide/storage.md#ceph-자동-구성`
 
 ## Purpose
 
@@ -437,6 +437,11 @@ API는 mon을 더하기 전에 Ceph 상태를 새로 읽어, 더하려는 노드
 - **WHEN** 부트스트랩이 `client.orbivisor`를 Ceph에 만든다
 - **THEN** 그 권한은 mon·osd·mgr 모두 `profile rbd`뿐이다
 
+#### Scenario: 키를 풀지 못했다
+
+- **WHEN** 저장된 관리자 키나 OSD 부트스트랩 키를 아직 풀지 못해 빈 값으로 해당 키링을 쓰려 한다
+- **THEN** 쓰기 전에 오류로 끝나며 빈 키를 파일에 적지 않는다
+
 ### Requirement: 모든 비위트니스 노드가 클라이언트 설정을 갖는다
 
 위트니스가 아닌 Linux 노드는 `mons`에 mon이 하나 이상 있으면 관리 Ceph에 붙는 `ceph.conf`와 클라이언트 키링(0600)을 `[ceph] client_dir`(기본
@@ -713,7 +718,7 @@ CLI는 `-o json`이 아니면 `ceph status`를 줄과 풀 표로, `ceph osd list
 | 모니터는 다섯까지, 데몬은 노드마다 종류별로 하나다 | `crates/orbivisor-api/src/ceph.rs::add_mon` `crates/orbivisor-api/src/ceph.rs::add_mgr` `crates/orbivisor-types/src/ceph.rs::MAX_MONS` | `crates/orbivisor-api/tests/ceph.rs::adding_monitors_and_managers` | 시험 |
 | 모니터를 더하기 전에 Ceph의 monmap을 확인한다 | `crates/orbivisor-api/src/ceph.rs::check_monmap` | `crates/orbivisor-api/tests/ceph.rs::adding_monitors_and_managers` | 시험 |
 | 더한 mon과 mgr은 실제로 선 뒤에만 기록한다 | `crates/orbivisor-api/src/tasks/ceph.rs::start_mon` `crates/orbivisor-api/src/tasks/ceph.rs::start_mgr` `crates/orbivisor-driver/src/ceph/host.rs::create_manager` `crates/orbivisor-driver/src/ceph/host.rs::create_monitor` `crates/orbivisor-driver/src/ceph/host.rs::wait_quorum` | `crates/orbivisor-api/tests/ceph_tasks.rs::adding_a_monitor_updates_every_client_config` `crates/orbivisor-api/tests/ceph_tasks.rs::adding_a_manager` `crates/orbivisor-driver/src/ceph/host.rs::an_abandoned_bootstrap_store_does_not_join` `crates/orbivisor-driver/src/ceph/host.rs::a_joining_monitor_asks_the_existing_quorum` | 시험 |
-| 노드에는 그 데몬에 필요한 키만 쓴다 | `crates/orbivisor-driver/src/ceph/host.rs::write_admin_keyring` `crates/orbivisor-driver/src/ceph/host.rs::write_bootstrap_osd` `crates/orbivisor-driver/src/ceph/host.rs::CLIENT_CAPS` | `crates/orbivisor-api/tests/ceph_tasks.rs::adding_osds` `crates/orbivisor-api/tests/ceph_tasks.rs::adding_a_manager` `crates/orbivisor-driver/src/ceph/host.rs::bootstraps_a_monitor_and_a_manager` | 시험 |
+| 노드에는 그 데몬에 필요한 키만 쓴다 | `crates/orbivisor-driver/src/ceph/host.rs::write_admin_keyring` `crates/orbivisor-driver/src/ceph/host.rs::write_bootstrap_osd` `crates/orbivisor-driver/src/ceph/host.rs::CLIENT_CAPS` `crates/orbivisor-driver/src/ceph/host.rs::opened` | `crates/orbivisor-api/tests/ceph_tasks.rs::adding_osds` `crates/orbivisor-api/tests/ceph_tasks.rs::adding_a_manager` `crates/orbivisor-driver/src/ceph/host.rs::bootstraps_a_monitor_and_a_manager` | 시험 |
 | 모든 비위트니스 노드가 클라이언트 설정을 갖는다 | `crates/orbivisor-api/src/ceph_agent.rs::sync` `crates/orbivisor-driver/src/ceph/host.rs::write_client` `crates/orbivisor-driver/src/ceph/conf.rs::render_client_conf` | `crates/orbivisor-api/tests/ceph_tasks.rs::the_agent_writes_client_configs` `crates/orbivisor-api/tests/ceph_tasks.rs::adding_a_monitor_updates_every_client_config` | 시험 |
 | 클라이언트 꾸러미는 데몬 없는 노드에도 설치할 수 있다 | `crates/orbivisor-api/src/ceph.rs::install_client` `crates/orbivisor-api/src/tasks/ceph.rs::install_client` | `crates/orbivisor-api/tests/ceph.rs::installing_client_packages` `crates/orbivisor-api/tests/ceph_tasks.rs::installing_client_packages` | 시험 |
 | Ceph 상태는 모니터 노드에서 읽고 5초 동안 다시 쓴다 | `crates/orbivisor-api/src/ceph.rs::get_ceph_status` `crates/orbivisor-api/src/ceph.rs::status_view` `crates/orbivisor-api/src/ceph.rs::read_report` `crates/orbivisor-api/src/ceph.rs::osd_node_of` `crates/orbivisor-driver/src/ceph/host.rs::report` | `crates/orbivisor-api/tests/ceph.rs::the_status_is_read_from_a_monitor_and_cached` `crates/orbivisor-api/src/ceph.rs::osd_hosts_map_to_nodes` | 시험 |

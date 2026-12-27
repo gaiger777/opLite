@@ -1,6 +1,6 @@
 # vm-disks
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 compute · 계보 계획 54, 88 · 안내서 `docs/guide/vms.md#vm-무중단-유형-변경`, `docs/guide/kubernetes.md#csi-storageclass스냅샷`
+> 기준 main `79184548` (2026-12-27) · 도메인 compute · 계보 계획 54, 88 · 안내서 `docs/guide/vms.md#vm-무중단-유형-변경`, `docs/guide/kubernetes.md#csi-storageclass스냅샷`
 
 ## Purpose
 
@@ -45,6 +45,11 @@ API는 붙일 볼륨이 없으면 404로, 다른 VM이 쓰지 않는 ISO이면 4
 - **GIVEN** 볼륨의 `phase`가 준비됨이 아니다
 - **WHEN** 그 볼륨을 붙인다
 - **THEN** 409 `volume_not_ready`다
+
+#### Scenario: VM에 붙일 수 없는 볼륨
+
+- **WHEN** 다른 조건이 맞는 일반 VM에 컨테이너의 루트 볼륨이나 게스트 도구를 설치하는 중인 볼륨을 붙인다
+- **THEN** 컨테이너 루트는 400 `rootfs_volume`, 설치 작업이 끝나지 않은 볼륨은 409 `volume_in_use`다
 
 ### Requirement: 다른 VM이 쓰는 볼륨이면 그 VM을 알려 준다
 
@@ -486,6 +491,11 @@ API는 VM이 마이그레이션·스냅샷 만들기·스냅샷 되돌리기·�
 - **WHEN** 다른 볼륨을 붙인다
 - **THEN** 409 `vm_busy`이고 문구에 `is being flattened`가 있다
 
+#### Scenario: 게스트 도구 설치 중
+
+- **WHEN** 대상 VM의 `vm-template-tools` 작업이 끝나기 전에 디스크 변경을 요청한다
+- **THEN** 다른 조건이 맞아도 409 `vm_busy`다
+
 ### Requirement: 디스크 목록이 고정된 VM에는 붙이거나 떼지 않는다
 
 API는 디스크 바꾸기를 템플릿이면 409 `vm_is_template`으로, 라이브 복원 중이면 409 `vm_restoring`으로, 내보내는 중이면 409 `vm_exporting`으로 거절해야 한다(SHALL).
@@ -630,7 +640,7 @@ CLI는 `vm disk` 아래 `vm disk add`와 `vm disk remove`에서 VM을 읽어 디
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
 | 붙이기는 디스크 목록 끝에 한 줄을 더한다 | `crates/orbivisor-api/src/vm_disks.rs::attach_disk` `crates/orbivisor-api/src/vms.rs::write_spec` | `crates/orbivisor-api/tests/vm_disks.rs::disks_attach_and_detach_idempotently_on_a_stopped_vm` | 시험 |
-| 준비된 디스크 볼륨만 붙인다 | `crates/orbivisor-api/src/vm_disks.rs::attach_disk` `crates/orbivisor-api/src/vms.rs::prepare_with` `crates/orbivisor-api/src/vms.rs::deleting_volumes` | — | 코드 |
+| 준비된 디스크 볼륨만 붙인다 | `crates/orbivisor-api/src/vm_disks.rs::attach_disk` `crates/orbivisor-api/src/vms.rs::prepare_with` `crates/orbivisor-api/src/vms.rs::deleting_volumes` `crates/orbivisor-api/src/containers.rs::check_volume` `crates/orbivisor-api/src/volumes.rs::check_not_injecting` | — | 코드 |
 | 다른 VM이 쓰는 볼륨이면 그 VM을 알려 준다 | `crates/orbivisor-api/src/vm_disks.rs::check_not_elsewhere` `crates/orbivisor-api/src/vms.rs::vm_uses_volume` | `crates/orbivisor-api/tests/vm_disks.rs::attach_conflicts` `crates/orbivisor-api/tests/vm_disks.rs::a_held_detach_is_retried_by_calling_again` | 시험 |
 | 같은 붙이기를 거듭하면 바꾸지 않는다 | `crates/orbivisor-api/src/vm_disks.rs::attach_disk` `crates/orbivisor-api/src/vm_disks.rs::hotplug_task` | `crates/orbivisor-api/tests/vm_disks.rs::disks_attach_and_detach_idempotently_on_a_stopped_vm` `crates/orbivisor-api/tests/vm_disks.rs::attach_conflicts` | 시험 |
 | 버스를 주지 않으면 컨트롤러가 있는지로 정한다 | `crates/orbivisor-api/src/vm_disks.rs::attach_disk` `crates/orbivisor-types/src/vm.rs::wants_scsi_controller` | `crates/orbivisor-api/tests/vm_disks.rs::disks_attach_and_detach_idempotently_on_a_stopped_vm` | 시험 |
@@ -651,7 +661,7 @@ CLI는 `vm disk` 아래 `vm disk add`와 `vm disk remove`에서 VM을 읽어 디
 | 붙이지 못한 디스크는 스펙에서 빠진다 | `crates/orbivisor-api/src/tasks/hotplug.rs::apply` `crates/orbivisor-api/src/tasks/hotplug.rs::undo_devices` `crates/orbivisor-api/src/tasks/hotplug.rs::deactivate` `crates/orbivisor-reconciler/src/resolve.rs::runtime_disk` | `crates/orbivisor-api/tests/hotplug.rs::a_failed_disk_add_is_undone_in_the_spec` `crates/orbivisor-api/tests/hotplug.rs::a_restart_during_the_task_undoes_nothing` | 시험 |
 | 게스트가 내려 주지 않은 디스크는 떼는 중으로 남는다 | `crates/orbivisor-api/src/tasks/hotplug.rs::unplugging` `crates/orbivisor-api/src/tasks/hotplug.rs::still_unplugging` `crates/orbivisor-api/src/vms.rs::check_hot_change` `crates/orbivisor-api/src/tasks.rs::TaskRunnerConfig` `crates/orbivisor-api/src/vms.rs::volume_in_use` `crates/orbivisord/src/config.rs::hotplug_timeout` | `crates/orbivisor-api/tests/hotplug.rs::a_disk_the_guest_keeps_is_removed_by_the_next_task` `crates/orbivisor-api/tests/hotplug.rs::a_volume_still_being_released_stays_in_use` `crates/orbivisor-api/tests/hotplug.rs::put_waits_for_devices_the_guest_still_holds` `crates/orbivisord/src/config.rs::the_test_section_changes_the_hotplug_timeout_only_in_qemu_builds` | 시험 |
 | 떼는 중인 디스크를 다시 떼면 떼기를 이어 한다 | `crates/orbivisor-api/src/vm_disks.rs::detach_disk` `crates/orbivisor-api/src/vms.rs::start_hotplug` | `crates/orbivisor-api/tests/vm_disks.rs::a_held_detach_is_retried_by_calling_again` | 시험 |
-| 다른 작업이 걸린 VM의 디스크는 바꾸지 않는다 | `crates/orbivisor-api/src/vms.rs::write_spec` `crates/orbivisor-api/src/vms.rs::check_hot_change` `crates/orbivisor-api/src/vms.rs::check_no_resize_task` `crates/orbivisor-api/src/snapshots.rs::check_settled` `crates/orbivisor-api/src/snapshots.rs::check_no_snapshot_task` `crates/orbivisor-api/src/snapshots.rs::check_not_migrating` `crates/orbivisor-api/src/snapshots.rs::check_no_untemplate_task` `crates/orbivisor-api/src/snapshots.rs::check_no_hotplug_task` | `crates/orbivisor-api/tests/hotplug.rs::put_waits_for_the_hotplug_task` `crates/orbivisor-api/tests/hotplug.rs::put_waits_for_a_settled_vm` `crates/orbivisor-api/tests/hotplug.rs::put_on_a_vm_without_qemu_keeps_the_old_rules` `crates/orbivisor-api/tests/hotplug.rs::put_that_stops_the_vm_waits_for_the_hotplug_task` | 시험 |
+| 다른 작업이 걸린 VM의 디스크는 바꾸지 않는다 | `crates/orbivisor-api/src/vms.rs::write_spec` `crates/orbivisor-api/src/vms.rs::check_hot_change` `crates/orbivisor-api/src/vms.rs::check_no_resize_task` `crates/orbivisor-api/src/snapshots.rs::check_settled` `crates/orbivisor-api/src/snapshots.rs::check_no_snapshot_task` `crates/orbivisor-api/src/snapshots.rs::check_not_migrating` `crates/orbivisor-api/src/snapshots.rs::check_no_untemplate_task` `crates/orbivisor-api/src/snapshots.rs::check_no_hotplug_task` `crates/orbivisor-api/src/snapshots.rs::check_not_busy` `crates/orbivisor-api/src/snapshots.rs::check_no_inject_task` | `crates/orbivisor-api/tests/hotplug.rs::put_waits_for_the_hotplug_task` `crates/orbivisor-api/tests/hotplug.rs::put_waits_for_a_settled_vm` `crates/orbivisor-api/tests/hotplug.rs::put_on_a_vm_without_qemu_keeps_the_old_rules` `crates/orbivisor-api/tests/hotplug.rs::put_that_stops_the_vm_waits_for_the_hotplug_task` | 시험 |
 | 디스크 목록이 고정된 VM에는 붙이거나 떼지 않는다 | `crates/orbivisor-api/src/vms.rs::write_spec` `crates/orbivisor-api/src/snapshots.rs::check_not_restoring` `crates/orbivisor-api/src/snapshots.rs::check_no_export_task` | `crates/orbivisor-api/tests/templates_api.rs::templates_are_immutable` | 시험 |
 | 디스크 권한만으로 붙이고 뗀다 | `crates/orbivisor-api/src/vm_disks.rs::require_vm_disk` `crates/orbivisor-api/src/authz/mod.rs::require_volumes` `crates/orbivisor-types/src/authz.rs::VmDisk` | `crates/orbivisor-api/tests/vm_disks.rs::a_token_with_only_vm_disk_attaches_but_cannot_change_the_spec` `crates/orbivisor-types/src/authz.rs::builtin_roles_nest` | 시험 |
 | 모든 노드가 붙이기 기능을 알릴 때만 받는다 | `crates/orbivisor-types/src/node.rs::DISK_ATTACH` `crates/orbivisor-api/src/vms.rs::check_middle_removal` `crates/orbivisor-types/src/vm.rs::uses_disk_attach` `crates/orbivisor-api/src/permissions.rs::check_privilege_features` | `crates/orbivisor-api/tests/vm_disks.rs::attach_conflicts` `crates/orbivisor-api/tests/vm_disks.rs::luns_are_detached_from_the_middle_of_a_running_vm` | 시험 |

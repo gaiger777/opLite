@@ -1,6 +1,6 @@
 # nodes
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 cluster · 계보 계획 6, 9, 44, 50, 85 · 안내서 `docs/guide/web-ui.md#상세-화면과-파괴-동작`
+> 기준 main `79184548` (2026-12-27) · 도메인 cluster · 계보 계획 6, 9, 44, 50, 85 · 안내서 `docs/guide/web-ui.md#상세-화면과-파괴-동작`
 
 ## Purpose
 
@@ -187,6 +187,11 @@ API는 `PUT /nodes/{key}`의 `witness`를 무시하고 합류할 때 정해진 �
 - **GIVEN** `status.underlay`가 `fd00::5`다
 - **WHEN** 설정의 주소를 IP로 풀지 못한 채 다시 등록한다
 - **THEN** `status.underlay`는 `fd00::5` 그대로다
+
+#### Scenario: 기존 인증서와 실행 감시
+
+- **WHEN** `status.exec_watch`·`ca`·`ovn_pins` 및 `sdn.ovn_tls`를 보고한 일반 노드가 다시 등록한다
+- **THEN** 네 값이 남는다. SDN 상태에서는 `ovn_tls`만 옮기며 나머지는 새로 보고한다
 
 ### Requirement: 빠진 등록과 바뀐 브리지를 1분마다 바로잡는다
 

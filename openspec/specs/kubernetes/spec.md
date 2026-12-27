@@ -1,6 +1,6 @@
 # kubernetes
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 automation · 계보 계획 88 · 안내서 `docs/guide/kubernetes.md#자격-꾸러미`
+> 기준 main `79184548` (2026-12-27) · 도메인 automation · 계보 계획 88 · 안내서 `docs/guide/kubernetes.md#자격-꾸러미`
 
 ## Purpose
 
@@ -90,7 +90,7 @@ WHEN 자격을 모두 만들면, `k8s credentials create`는 구성 요소마다
 #### Scenario: Secret의 내용
 - **WHEN** 로그인한 서버의 CA 지문을 안다
 - **THEN** 열쇠 `config.yaml`에 `url`, `token`, `ca_fingerprint`, `cluster`, `region`이 들어간다
-- **AND** `region`은 Orbivisor 클러스터의 이름이다
+- **AND** `region`은 `GET /cluster/features`의 `name`이다. 표시 이름을 바꾸어도 클러스터를 만들 때의 최초 이름을 쓴다
 
 ### Requirement: 노드와 디스크는 VM id와 볼륨 id에서 나온 이름으로 알아본다
 세 구성 요소는 노드를 VM id로, 디스크를 볼륨 id에서 뽑은 serial과 WWN으로 가리켜야 한다(SHALL).
@@ -120,7 +120,7 @@ WHEN 쿠버네티스 쪽 이름으로 Orbivisor 객체를 만들면, 세 구성 
 - **THEN** 이름은 `k8s-prod-default-web`이고, 63자를 넘으면 해시 꼬리로 줄인다
 
 ### Requirement: 서버의 CA를 지문으로 확인한다
-WHEN 자격에 `ca_fingerprint`가 있으면, 세 구성 요소는 서버가 준 CA의 SHA-256 지문이 그 값과 같을 때만 그 CA를 믿어야 한다(SHALL).
+WHEN 자격에 `ca_fingerprint`가 있으면, 세 구성 요소는 직접 주거나 서버가 준 CA의 SHA-256 지문이 쉼표로 구분한 지문 중 하나와 같을 때만 그 CA를 믿어야 한다(SHALL).
 
 #### Scenario: 지문이 같다
 - **WHEN** `GET /cluster/ca`로 받은 인증서의 지문이 같다
@@ -133,6 +133,17 @@ WHEN 자격에 `ca_fingerprint`가 있으면, 세 구성 요소는 서버가 준
 #### Scenario: 지문이 없다
 - **WHEN** 지문도 CA도 주지 않았고 서버 인증서가 시스템이 믿는 CA의 것이 아니다
 - **THEN** 연결이 실패한다
+
+#### Scenario: 교체할 CA의 지문도 지정했다
+
+- **WHEN** `ca_pem` 없이 쉼표로 구분한 지문 여러 개를 주고 `GET /cluster/ca`의 인증서가 그중 하나와 일치한다
+- **THEN** `GET /cluster/ca/next`로 새 CA를 읽어 그 지문도 목록에 있으면 두 CA를 함께 신뢰한다
+- **AND** 다음 CA를 읽지 못하거나 그 지문이 목록에 없으면 검증한 현재 CA만 쓴다
+
+#### Scenario: 현재 CA가 맞지 않는다
+
+- **WHEN** 다음 CA의 지문은 맞지만 현재 CA의 지문은 목록에 없다
+- **THEN** 토큰을 보내기 전에 실패한다. `ca_pem`을 직접 주면 그 인증서 하나의 지문을 확인하고 다음 CA를 더 읽지 않는다
 
 ### Requirement: 구성 요소는 필요한 기능이 모든 노드에 있을 때만 일한다
 IF 구성 요소가 쓰는 기능 가운데 클러스터가 알리지 않은 것이 있으면, THEN 그 구성 요소는 빠진 기능의 이름을 밝히고 준비되지 않은 상태로 있어야 한다(SHALL).
@@ -434,10 +445,10 @@ WHEN 사용자가 `/kubernetes`를 열면, 웹은 VM·볼륨·부하 분산기�
 | 구성 요소마다 맡은 일에 필요한 권한만 준다 | `crates/orbivisorctl/src/k8s.rs::grants` `crates/orbivisorctl/src/k8s.rs::ROLES` `crates/orbivisorctl/src/k8s.rs::user_name` | `crates/orbivisorctl/src/k8s.rs::tests::grants_follow_the_design_table` | 시험 |
 | 다시 만들 때 있는 폴더·역할·사용자를 두고 빠진 것만 더한다 | `crates/orbivisorctl/src/k8s.rs::create` `crates/orbivisorctl/src/k8s.rs::same_grant` `crates/orbivisorctl/src/k8s.rs::ensure_folder` `crates/orbivisorctl/src/k8s.rs::ensure_roles` | — | 코드 |
 | 만든 토큰은 그 클러스터의 레이블 울타리와 만료를 가진다 | `crates/orbivisorctl/src/k8s.rs::create` `crates/orbivisorctl/src/k8s.rs::scope_privileges` | — | 코드 |
-| 토큰 비밀은 쿠버네티스 Secret 셋으로 표준 출력에 한 번 나온다 | `crates/orbivisorctl/src/k8s.rs::secret` `crates/orbivisorctl/src/k8s.rs::create` | `crates/orbivisorctl/src/k8s.rs::tests::secrets_yaml_snapshot` | 시험 |
+| 토큰 비밀은 쿠버네티스 Secret 셋으로 표준 출력에 한 번 나온다 | `crates/orbivisorctl/src/k8s.rs::secret` `crates/orbivisorctl/src/k8s.rs::create` `crates/orbivisor-api/src/cluster.rs::get_cluster_features` | `crates/orbivisorctl/src/k8s.rs::tests::secrets_yaml_snapshot` | 시험 |
 | 노드와 디스크는 VM id와 볼륨 id에서 나온 이름으로 알아본다 | `k8s/internal/naming/naming.go::ProviderID` `k8s/internal/naming/naming.go::ParseProviderID` `k8s/internal/naming/naming.go::Serial` `k8s/internal/naming/naming.go::WWN` | `k8s/internal/naming/naming_test.go::TestProviderID` `k8s/internal/naming/naming_test.go::TestSerialAndWWNMatchTheServer` | 시험 |
 | 쿠버네티스가 준 이름은 Orbivisor 이름 규칙에 맞게 한 가지로 바뀐다 | `k8s/internal/naming/naming.go::Name` `k8s/internal/naming/naming.go::LoadBalancerName` | `k8s/internal/naming/naming_test.go::TestNames` | 시험 |
-| 서버의 CA를 지문으로 확인한다 | `k8s/internal/orbclient/client.go::New` `k8s/internal/orbclient/client.go::fetchCA` | `k8s/internal/orbclient/client_test.go::TestCAFingerprintPinning` | 시험 |
+| 서버의 CA를 지문으로 확인한다 | `k8s/internal/orbclient/client.go::New` `k8s/internal/orbclient/client.go::fetchCA` `k8s/internal/orbclient/client.go::pinnedCA` `k8s/internal/orbclient/client.go::checkPin` | `k8s/internal/orbclient/client_test.go::TestCAFingerprintPinning` `k8s/internal/orbclient/client_test.go::TestTwoFingerprints` | 시험 |
 | 구성 요소는 필요한 기능이 모든 노드에 있을 때만 일한다 | `k8s/internal/orbclient/resources.go::RequireFeatures` `k8s/pkg/csi/identity.go::Probe` `k8s/pkg/ccm/cloud.go::newCloud` `k8s/internal/controller/cluster.go::reconcileNormal` | `k8s/pkg/csi/devserver_test.go::TestMixedVersionIsUnavailable` `k8s/internal/orbclient/client_test.go::TestRequireFeatures` `k8s/internal/controller/envtest_test.go::TestOldServer` | 시험 |
 | CCM은 자기 클러스터의 VM만 노드로 본다 | `k8s/pkg/ccm/instances.go::vmOf` `k8s/pkg/ccm/instances.go::InstanceExists` `k8s/pkg/ccm/instances.go::isShutdown` | `k8s/pkg/ccm/devserver_test.go::TestInstancesV2Devserver` `k8s/pkg/ccm/ccm_test.go::TestInstanceTypeAndShutdown` | 시험 |
 | CCM은 노드의 주소·종류·영역을 Orbivisor에서 채운다 | `k8s/pkg/ccm/instances.go::InstanceMetadata` `k8s/pkg/ccm/addresses.go::nodeAddresses` `k8s/pkg/ccm/cloud.go::syncHosts` `k8s/internal/naming/naming.go::Zone` `k8s/internal/naming/naming.go::InstanceType` | `k8s/pkg/ccm/ccm_test.go::TestAddressChoice` `k8s/pkg/ccm/devserver_test.go::TestInstancesV2Devserver` `k8s/internal/naming/naming_test.go::TestInstanceTypeAndZone` `k8s/pkg/ccm/ccm_test.go::TestInstanceTypeAndShutdown` | 시험 |
@@ -476,7 +487,7 @@ WHEN 사용자가 `/kubernetes`를 열면, 웹은 VM·볼륨·부하 분산기�
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
   - 기능 확인: "CCM"의 시작 실패, "CSI"의 기능 넷 가운데 `volume-snapshots` 밖의 셋(시험은 `volume-snapshots`가 메시지에 있는지만 본다).
   - 권한: "CSI의 권한"의 대상(VM 폴더와 풀), 사용자의 이름과 역할 `none`.
-  - Secret: `region`이 클러스터 이름인 것.
+  - Secret: `region`이 클러스터의 최초 이름인 것.
   - 부하 분산기: "부하 분산기 폴더가 없다", "멤버에서 빠지는 노드"의 `lbNetwork` NIC가 없는 VM.
   - Local 정책: "엔드포인트를 아직 읽지 못했다", 엔드포인트가 옮겨 갈 때 스스로 따라 고치는 것(시험은 멤버 고르기와 손으로 부른 갱신만 본다).
   - 웹: 지우기 단추가 없는 것.

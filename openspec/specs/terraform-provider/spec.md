@@ -1,6 +1,6 @@
 # terraform-provider
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 automation · 계보 계획 73, 74 · 안내서 `docs/guide/declarative.md#terraformopentofu-공급자`
+> 기준 main `79184548` (2026-12-27) · 도메인 automation · 계보 계획 73, 74 · 안내서 `docs/guide/declarative.md#terraformopentofu-공급자`
 
 ## Purpose
 
@@ -87,7 +87,7 @@ TLS 1.2보다 낮은 연결을 쓰지 않아야 한다(SHALL).
 
 ### Requirement: 지문을 주면 그 지문의 CA만 받아들인다
 
-공급자는 `ca_fingerprint`가 있으면 `ca_pem`(없으면 서버 인증서를 확인하지 않고 토큰도 싣지 않은 `GET /cluster/ca`로 읽은 CA)의 SHA-256 지문이 그 값과 같을 때만 그 CA로 연결하고,
+공급자는 `ca_fingerprint`가 있으면 `ca_pem`(없으면 서버 인증서를 확인하지 않고 토큰도 싣지 않은 `GET /cluster/ca`로 읽은 CA)의 SHA-256 지문이 쉼표로 구분한 목록에 있을 때만 그 CA로 연결하고,
 다르면 토큰을 보내기 전에 설정 오류로 끝내야 한다(SHALL).
 
 #### Scenario: 지문이 맞는다
@@ -98,8 +98,8 @@ TLS 1.2보다 낮은 연결을 쓰지 않아야 한다(SHALL).
 
 #### Scenario: 지문이 다르다
 
-- **WHEN** 읽은 CA의 지문이 `ca_fingerprint`와 다르다
-- **THEN** 설정 오류이고 글은 `the cluster CA's fingerprint is <읽은 지문>, not <준 지문> (ca_fingerprint)`다
+- **WHEN** 읽은 CA의 지문이 `ca_fingerprint` 목록에 없다
+- **THEN** 설정 오류이고 글은 `the cluster CA's fingerprint is <읽은 지문>, which ca_fingerprint does not list; if the cluster replaced its CA, check the new fingerprint and add it (comma separated)`다
 
 #### Scenario: 지문의 꼴
 
@@ -112,9 +112,20 @@ TLS 1.2보다 낮은 연결을 쓰지 않아야 한다(SHALL).
 - **WHEN** `GET /cluster/ca`가 200이 아닌 상태(다른 주소로 돌리는 답 포함)로 답하거나 30초 안에 답을 시작하지 않는다
 - **THEN** `cannot read the cluster CA`를 담은 설정 오류다. 답의 본문을 읽다가 끊긴 때도 설정 오류지만 이 글은 없다
 
+#### Scenario: 교체할 CA의 지문도 지정했다
+
+- **WHEN** `ca_pem` 없이 쉼표로 구분한 지문 여러 개를 주고 `GET /cluster/ca`의 인증서가 그중 하나와 일치한다
+- **THEN** `GET /cluster/ca/next`로 새 CA를 읽어 그 지문도 목록에 있으면 두 CA를 함께 신뢰한다
+- **AND** 다음 CA를 읽지 못하거나 그 지문이 목록에 없으면 검증한 현재 CA만 쓴다
+
+#### Scenario: 현재 CA가 맞지 않는다
+
+- **WHEN** 다음 CA의 지문은 맞지만 현재 CA의 지문은 목록에 없다
+- **THEN** 토큰을 보내기 전에 실패한다. `ca_pem`을 직접 주면 그 인증서 하나의 지문을 확인하고 다음 CA를 더 읽지 않는다
+
 ### Requirement: 지문으로 고정하는 CA는 인증서 하나여야 한다
 
-공급자는 `ca_fingerprint`가 있을 때 CA의 PEM에 `CERTIFICATE` 블록이 정확히 하나이고 다른 블록이나 뒤에 붙은 글이 없을 때만 받아들여야 한다(SHALL).
+공급자는 `ca_fingerprint`가 있을 때 직접 주거나 각 경로에서 받은 CA의 PEM마다 `CERTIFICATE` 블록이 정확히 하나이고 다른 블록이나 뒤에 붙은 글이 없을 때만 받아들여야 한다(SHALL).
 
 #### Scenario: 서버가 인증서 둘을 준다
 
@@ -134,7 +145,7 @@ TLS 1.2보다 낮은 연결을 쓰지 않아야 한다(SHALL).
 
 ### Requirement: API 요청은 토큰과 도구 이름을 싣는다
 
-공급자는 지문으로 맞춰 볼 CA를 읽는 `GET /cluster/ca`를 뺀 모든 API 요청에 머리 `Orbivisor-Client: terraform/<공급자 판>`을 싣고, 토큰이 있으면 `Authorization: Bearer <토큰>`도 실어야 한다(SHALL).
+공급자는 지문으로 맞춰 볼 CA를 읽는 `GET /cluster/ca`와 `GET /cluster/ca/next`를 뺀 모든 API 요청에 머리 `Orbivisor-Client: terraform/<공급자 판>`을 싣고, 토큰이 있으면 `Authorization: Bearer <토큰>`도 실어야 한다(SHALL).
 
 #### Scenario: 판이 1.2.3인 공급자
 
@@ -668,11 +679,11 @@ TLS 1.2보다 낮은 연결을 쓰지 않아야 한다(SHALL).
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
 | 공급자 설정은 칸, 새 환경 변수, 옛 환경 변수 차례로 정한다 | `terraform/internal/provider/provider.go::envOr` `terraform/internal/provider/provider.go::legacyEnv` `terraform/internal/provider/provider.go::Configure` | `terraform/internal/provider/provider_test.go::TestLegacyEnv` `terraform/internal/provider/provider_test.go::TestEnvOr` | 시험 |
-| 주소는 http나 https URL이어야 한다 | `terraform/internal/provider/provider.go::Configure` `terraform/internal/client/client.go::New` | `terraform/internal/client/client_test.go::TestFingerprintPin` | 시험 |
-| 서버 인증서는 준 CA나 시스템 루트로 확인한다 | `terraform/internal/client/client.go::New` `terraform/internal/provider/provider.go::Schema` | `terraform/internal/client/client_test.go::TestFingerprintPin` `terraform/internal/client/client_test.go::TestApplyWaitsForTheTaskAndSendsHeaders` | 시험 |
-| 지문을 주면 그 지문의 CA만 받아들인다 | `terraform/internal/client/client.go::New` `terraform/internal/client/client.go::fetchCA` `terraform/internal/client/client.go::parseFingerprint` | `terraform/internal/client/client_test.go::TestFingerprintPin` | 시험 |
+| 주소는 http나 https URL이어야 한다 | `terraform/internal/provider/provider.go::Configure` `terraform/internal/client/client.go::New` | `terraform/internal/client/client_test.go::TestFingerprintPin` `terraform/internal/client/client_test.go::TestTwoFingerprints` | 시험 |
+| 서버 인증서는 준 CA나 시스템 루트로 확인한다 | `terraform/internal/client/client.go::New` `terraform/internal/provider/provider.go::Schema` | `terraform/internal/client/client_test.go::TestFingerprintPin` `terraform/internal/client/client_test.go::TestTwoFingerprints` `terraform/internal/client/client_test.go::TestApplyWaitsForTheTaskAndSendsHeaders` | 시험 |
+| 지문을 주면 그 지문의 CA만 받아들인다 | `terraform/internal/client/client.go::New` `terraform/internal/client/client.go::fetchCA` `terraform/internal/client/client.go::parseFingerprint` `terraform/internal/client/client.go::pinnedCA` `terraform/internal/client/client.go::checkPin` | `terraform/internal/client/client_test.go::TestFingerprintPin` `terraform/internal/client/client_test.go::TestTwoFingerprints` | 시험 |
 | 지문으로 고정하는 CA는 인증서 하나여야 한다 | `terraform/internal/client/client.go::Fingerprint` `terraform/internal/client/client.go::New` | `terraform/internal/client/client_test.go::TestFingerprintPinRejectsABundle` | 시험 |
-| API 요청은 토큰과 도구 이름을 싣는다 | `terraform/internal/client/client.go::do` `terraform/internal/provider/provider.go::Configure` `terraform/main.go` | `terraform/internal/client/client_test.go::TestApplyWaitsForTheTaskAndSendsHeaders` | 시험 |
+| API 요청은 토큰과 도구 이름을 싣는다 | `terraform/internal/client/client.go::do` `terraform/internal/client/client.go::fetchCA` `terraform/internal/provider/provider.go::Configure` `terraform/main.go` | `terraform/internal/client/client_test.go::TestApplyWaitsForTheTaskAndSendsHeaders` | 시험 |
 | 서버의 오류는 문구와 상태와 코드로 보인다 | `terraform/internal/client/client.go::do` `terraform/internal/client/client.go::Error` `terraform/internal/resources/resource.go::ModifyPlan` `terraform/internal/resources/resource.go::apply` | — | 코드 |
 | 수는 정확한 값으로 주고받는다 | `terraform/internal/client/client.go::do` `terraform/internal/resources/convert.go::toJSON` `terraform/internal/resources/convert.go::numberJSON` `terraform/internal/resources/convert.go::fromJSON` | `terraform/internal/client/client_test.go::TestFailedTaskAndBlockedPlan` `terraform/internal/resources/convert_test.go::TestJSONRoundTrip` `terraform/internal/resources/convert_test.go::TestToJSONTypedAndUnknown` | 시험 |
 | 적용과 지우기는 timeout까지 기다린다 | `terraform/internal/provider/provider.go::Configure` `terraform/internal/client/client.go::ApplyOne` `terraform/internal/client/client.go::DeleteManifest` `terraform/internal/client/client.go::WaitTask` `terraform/internal/client/client.go::New` | — | 코드 |

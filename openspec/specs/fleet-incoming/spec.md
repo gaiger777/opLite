@@ -1,6 +1,6 @@
 # fleet-incoming
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 mobility · 계보 계획 90, 91, 103, 143 · 안내서 `docs/guide/fleet.md#라이브로-옮기기`
+> 기준 main `79184548` (2026-12-27) · 도메인 mobility · 계보 계획 90, 91, 103, 143 · 안내서 `docs/guide/fleet.md#라이브로-옮기기`
 
 ## Purpose
 
@@ -25,6 +25,11 @@
 
 - **WHEN** 본문의 `protocol`이 2인 예약을 보낸다
 - **THEN** 409 `fleet_protocol_unsupported`이고 기록이 생기지 않는다
+
+#### Scenario: 컨테이너 이동
+
+- **WHEN** 받는 쪽에 규약 판이 맞는 일반 격리 또는 강한 격리 컨테이너의 예약을 보낸다
+- **THEN** 409 `container_unsupported`이고 이동을 예약하지 않는다
 
 ### Requirement: 예약에 필요한 권한
 
@@ -244,7 +249,7 @@
 
 #### Scenario: 등록한 클러스터의 같은 NFS
 
-- **GIVEN** 두 풀이 같은 NFS 서버와 경로이고, 요청의 `from.ca_fingerprint`와 지문이 같은 원격이 등록되어 있다
+- **GIVEN** 두 풀이 같은 NFS 서버와 경로이고, 요청의 `from.ca_fingerprint`와 고정 식별자(없으면 CA 지문)가 대소문자 차이 없이 같은 원격이 등록되어 있다
 - **WHEN** 미리 본다
 - **THEN** 그 디스크는 `mode: shared`, `bytes: 0`이고 `format`은 원본 그대로다
 - **AND** 예약하면 답의 `disks`에 같은 `volume`과 `mode`가 있다
@@ -533,7 +538,7 @@
 | 새 VM과 같은 배치 검사 | `crates/orbivisor-api/src/vms.rs::prepare_with` `crates/orbivisor-api/src/vms.rs::check_not_in_maintenance` `crates/orbivisor-api/src/vms.rs::cdrom_volume` | — | 코드 |
 | 켜진 VM의 CPU와 QEMU | `crates/orbivisor-types/src/fleet_move.rs::fleet_cpu_check` `crates/orbivisor-api/src/incoming.rs::incoming` | `crates/orbivisor-types/src/fleet_move.rs::cpu_check_table` `crates/orbivisor-api/tests/incoming.rs::fleet_tunnel_keeps_exact_check` | 시험 |
 | 대상 노드의 펌웨어 | `crates/orbivisor-api/src/fleet_incoming.rs::plan` | — | 코드 |
-| 복사할 디스크와 그대로 쓸 디스크 | `crates/orbivisor-api/src/fleet_incoming.rs::plan` `crates/orbivisor-api/src/fleet_incoming.rs::origin_registered` `crates/orbivisor-types/src/storage.rs::pool_identity` | `crates/orbivisor-api/tests/fleet_move.rs::the_same_storage_moves_without_copying_and_a_failed_start_warns` | 시험 |
+| 복사할 디스크와 그대로 쓸 디스크 | `crates/orbivisor-api/src/fleet_incoming.rs::plan` `crates/orbivisor-api/src/fleet_incoming.rs::origin_registered` `crates/orbivisor-types/src/storage.rs::pool_identity` `crates/orbivisor-types/src/remote.rs::identity` | `crates/orbivisor-api/tests/fleet_move.rs::the_same_storage_moves_without_copying_and_a_failed_start_warns` | 시험 |
 | 같은 공유 VG | `crates/orbivisor-types/src/fleet_move.rs::same_vg_mode` `crates/orbivisor-types/src/fleet_move.rs::lock_hosts_conflict` `crates/orbivisor-types/src/storage.rs::pool_lock_host_ids` | `crates/orbivisor-types/src/fleet_move.rs::same_vg_mode_table` `crates/orbivisor-api/tests/fleet_incoming.rs::shared_lvm_reservations_hand_over_or_refuse_clearly` | 시험 (실기 미확인) |
 | 형식과 남은 공간과 할당량 | `crates/orbivisor-api/src/fleet_incoming.rs::target_format` `crates/orbivisor-api/src/fleet_incoming.rs::plan` `crates/orbivisor-api/src/quota.rs::precheck_new_vm` | — | 코드 |
 | 암호화한 VM의 키 | `crates/orbivisor-api/src/fleet_incoming.rs::plan` `crates/orbivisor-api/src/encryption.rs::provider` | — | 코드 |
@@ -580,5 +585,5 @@
   7. 결함 의심: 예약은 평문 cloud-init 비밀번호를 해시하지 않고 VM 기록에 둔다. 배치 검사를 미리 확인으로 부르고 그 결과를 저장하는데 미리 확인은 해시를 건너뛴다. VM 만들기는 해시한다. 보내는 쪽 Orbivisor는 이미 해시한 값을 보내므로 보통은 드러나지 않는다(`crates/orbivisor-api/src/fleet_incoming.rs::plan`, `crates/orbivisor-api/src/vms.rs::hash_password`).
   8. 의문: 이 클러스터의 VM이면 예약으로 들어온 적이 없어도, 또 다른 Task가 불러도 확정이 200이고 확정 감사 줄이 남는다. 그 VM의 `vm.fleet_move`가 있어야 하고 상태는 바뀌지 않는다. 되풀이 확정을 200으로 받으려는 설계의 결과다(`crates/orbivisor-api/src/fleet_incoming.rs::commit_incoming`).
   9. 의문: 복구 보류 중에도 예약과 확정을 받고 끝난 임대의 청소는 멈춘다. VM 만들기는 켜진 채 만들 때, 루트의 `cluster.admin`이 없는 사용자에게만 409 `restore_hold`다. 설계가 받기를 보류 대상으로 적었는지는 찾지 못했다. `Q-200`·`Q-216`·`Q-333`과 갈래가 같고 고칠 자리가 다르다(`crates/orbivisor-api/src/fleet_incoming.rs::reserve_incoming`, `crates/orbivisor-api/src/restore_hold.rs::check_start`).
-  10. 의문: `force_cpu`와 `from.ca_fingerprint`는 요청이 스스로 밝힌 값이다. 받는 쪽은 `force_cpu`에 관리자 권한을 요구하지 않고(보내는 쪽이 본다), 지문이 등록된 원격의 것인지만 보고 요청이 그 클러스터에서 왔는지는 확인하지 않는다. 꺼진 VM의 `shared` 디스크는 이미지가 보이는지도 확인하지 않는다(`crates/orbivisor-api/src/fleet_incoming.rs::origin_registered`, `crates/orbivisor-api/src/fleet_incoming.rs::prepare_target`).
+  10. 의문: `force_cpu`와 `from.ca_fingerprint`는 요청이 스스로 밝힌 값이다. 받는 쪽은 `force_cpu`에 관리자 권한을 요구하지 않고(보내는 쪽이 본다), 식별자가 등록된 원격의 것인지만 보고 요청이 그 클러스터에서 왔는지는 확인하지 않는다. 꺼진 VM의 `shared` 디스크는 이미지가 보이는지도 확인하지 않는다(`crates/orbivisor-api/src/fleet_incoming.rs::origin_registered`, `crates/orbivisor-api/src/fleet_incoming.rs::prepare_target`).
   11. 의문: 확정은 예약이 `ready`이고 임대가 남았는지만 보고, 메모리나 꺼진 VM의 디스크를 다 받았는지는 보지 않는다. 꺼진 VM의 예약은 만들자마자 `ready`다. 차례는 보내는 쪽이 지킨다(`crates/orbivisor-types/src/fleet_move.rs::commit_transition`).

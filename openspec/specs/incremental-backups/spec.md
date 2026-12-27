@@ -1,6 +1,6 @@
 # incremental-backups
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 protection · 계보 계획 40, 42, 55, 58, 59, 68, 103, 121 · 안내서 `docs/guide/backup.md#백업과-복원`
+> 기준 main `79184548` (2026-12-27) · 도메인 protection · 계보 계획 40, 42, 55, 58, 59, 68, 103, 121 · 안내서 `docs/guide/backup.md#백업과-복원`
 
 ## Purpose
 
@@ -50,6 +50,11 @@ API는 `incremental`이 `true`인 백업 요청을 기능 `incremental-backup`�
 
 - **WHEN** 비트맵은 맞는데 디스크 `root`의 크기를 스토리지에서 읽지 못한다
 - **THEN** 전체로 바꾸지 않고 Task가 `cannot read size of volume "root": …`로 실패한다
+
+#### Scenario: 커널을 공유하는 컨테이너
+
+- **WHEN** 노드와 커널을 공유하는 컨테이너의 증분 백업을 요청한다
+- **THEN** 전체 백업으로 진행하고 `full_reason`에 `changed blocks of a container are not tracked`를 적는다
 
 ### Requirement: 앞 백업은 모든 디스크의 비트맵이 가리키는 백업이다
 
@@ -514,7 +519,7 @@ CLI의 `backup create --incremental`은 Task가 끝난 뒤 백업을 읽어 증�
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
 | 증분은 모든 노드가 기능을 알 때만 청할 수 있다 | `crates/orbivisor-api/src/backups.rs::create_backup` | `crates/orbivisor-api/tests/backups.rs::incremental_backups_need_every_node_to_support_them` | 시험 |
-| 증분을 할 수 없으면 전체로 하고 까닭을 적는다 | `crates/orbivisor-api/src/tasks/backup.rs::choose_parent` `crates/orbivisor-api/src/tasks/backup.rs::backup` `crates/orbivisor-api/src/tasks/backup_store.rs::choose_base` | `crates/orbivisor-api/tests/backup_tasks.rs::incremental_requests_fall_back_to_full_backups_with_a_reason` | 시험 |
+| 증분을 할 수 없으면 전체로 하고 까닭을 적는다 | `crates/orbivisor-api/src/tasks/backup.rs::choose_parent` `crates/orbivisor-api/src/tasks/backup.rs::backup` `crates/orbivisor-api/src/tasks/backup_store.rs::choose_base` `crates/orbivisor-api/src/tasks/backup.rs::NO_BITMAPS` | `crates/orbivisor-api/tests/backup_tasks.rs::incremental_requests_fall_back_to_full_backups_with_a_reason` | 시험 |
 | 앞 백업은 모든 디스크의 비트맵이 가리키는 백업이다 | `crates/orbivisor-api/src/tasks/backup.rs::choose_parent` `crates/orbivisor-api/src/tasks/backup_store.rs::choose_base` `crates/orbivisor-types/src/backup.rs::is_backup_bitmap` `crates/orbivisor-driver/src/qemu/disk_move.rs::move_disk_in_place` | `crates/orbivisor-api/tests/backup_tasks.rs::incremental_requests_fall_back_to_full_backups_with_a_reason` | 시험 |
 | 디스크가 앞 백업과 같아야 증분이다 | `crates/orbivisor-api/src/tasks/backup.rs::choose_parent` `crates/orbivisor-api/src/tasks/backup_store.rs::choose_base` | `crates/orbivisor-api/tests/backup_tasks.rs::incremental_requests_fall_back_to_full_backups_with_a_reason` `crates/orbivisor-api/tests/backup_tasks.rs::a_disk_added_while_running_makes_the_next_backup_full` | 시험 |
 | 풀 증분의 부모는 이 노드에서 읽을 수 있어야 한다 | `crates/orbivisor-api/src/tasks/backup.rs::choose_parent` `crates/orbivisor-api/src/tasks/backup.rs::has_manifest` | `crates/orbivisor-api/tests/backup_tasks.rs::parents_must_be_readable_on_this_node` | 시험 |

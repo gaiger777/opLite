@@ -1,6 +1,6 @@
 # sdn-chassis
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 network · 계보 계획 65, 67, 89, 92 · 안내서 `docs/guide/network.md#설정하기`
+> 기준 main `79184548` (2026-12-27) · 도메인 network · 계보 계획 65, 67, 89, 92 · 안내서 `docs/guide/network.md#설정하기`
 
 ## Purpose
 
@@ -326,6 +326,11 @@ chassis 설정을 다시 맞추고 단위는 건드리지 않아야 한다(SHALL
 - **WHEN** 에이전트가 돈다
 - **THEN** 노드에서 어떤 명령도 부르지 않는다
 
+#### Scenario: OVS를 일시적으로 읽지 못한다
+
+- **WHEN** 이전에 `status.sdn.ovn_tls`를 보고한 노드가 `external_ids`를 읽지 못한다
+- **THEN** 중앙 목록에 없더라도 TLS 상태를 계속 맞춘다. OVS 표식을 확인하지 못한 채 일반 chassis 설정을 덮어쓰지는 않는다
+
 ### Requirement: 노드는 SB 연결과 등록으로 chassis 상태를 정한다
 
 노드는 OVN이 깔리지 않았거나 읽은 로컬 OVS 설정에 이 클러스터의 표시가 없으면 chassis 상태를 `missing`으로, 표시가 있으면 `ovn-controller`가 SB에 붙지 않았을 때 `down`,
@@ -636,10 +641,9 @@ chassis 설정을 다시 맞추고 단위는 건드리지 않아야 한다(SHALL
 
 ### Requirement: 중앙에는 신원을 확인한 뒤에만 붙는다
 
-리더와 API 노드는 OVN 중앙의 NB·SB에 붙을 때, 클러스터 CA나 OVN 전용 CA가 냈고 이름이 중앙 주소나 그 노드 주소의 호스트 이름 가운데 하나와 맞는 인증서를
-내민 서버만 써야 한다(SHALL).
+리더와 API 노드는 OVN 중앙의 NB·SB에 붙을 때 그 중앙의 고정 인증서를 대조해야 한다(SHALL). 고정본과 맞지 않으면 기존 CA 검증 경로가 남은 동안에만 클러스터 CA나 OVN 전용 CA가 발급했고 이름이 중앙 주소나 노드 주소의 호스트 이름과 맞는 인증서를 받아야 한다(SHALL).
 
-#### Scenario: 노드 주소가 이름인 중앙
+#### Scenario: CA 검증에서 노드 주소가 이름인 중앙
 
 - **GIVEN** 중앙 주소는 `10.1.1.1`이고 그 노드의 주소는 `node1.lan:8006`이며, 서버 인증서의 이름에는 `node1.lan`이 있고 `10.1.1.1`은 없다
 - **WHEN** 리더가 그 중앙의 NB에 붙는다
@@ -647,13 +651,23 @@ chassis 설정을 다시 맞추고 단위는 건드리지 않아야 한다(SHALL
 
 #### Scenario: 이름이 맞지 않는다
 
-- **WHEN** 서버 인증서에 중앙 주소도 그 노드 주소의 호스트 이름도 없다
+- **WHEN** 고정본과 일치하지 않고 서버 인증서에 중앙 주소도 그 노드 주소의 호스트 이름도 없다
 - **THEN** TLS 오류로 그 서버를 쓰지 않고 다음 중앙을 본다
 
 #### Scenario: 다른 CA의 서버
 
-- **WHEN** 두 CA가 아닌 CA가 낸 인증서를 서버가 내민다
+- **WHEN** 서버가 고정본과 다르고 두 CA 중 어느 쪽도 발급하지 않은 인증서를 내민다
 - **THEN** 이름이 맞아도 붙지 않는다
+
+#### Scenario: 고정한 중앙 인증서
+
+- **WHEN** 해당 중앙에 대해 신뢰한 인증서와 서버가 내민 인증서가 바이트 단위로 일치한다
+- **THEN** 자체 서명 인증서여도 받아들인다
+
+#### Scenario: 고정으로 전환을 마쳤다
+
+- **WHEN** 고정 기능이 켜져 있고 OVN 전용 CA가 사라진 상태에서 서버가 고정본과 다른 인증서를 내민다
+- **THEN** 이전 CA로 이름이 맞는 인증서도 받지 않는다
 
 ### Requirement: 경보용 관찰은 맞추기와 따로 읽는다
 
@@ -813,7 +827,7 @@ chassis 설정을 다시 맞추고 단위는 건드리지 않아야 한다(SHALL
 | `nb_cfg`는 트랜잭션마다가 아니라 맞춰 쓸 때마다 1 오른다 | `crates/orbivisor-api/src/ovn_sync/mod.rs::write_nb` `crates/orbivisor-api/src/ovn_sync/nb.rs::fence` `crates/orbivisor-api/src/ovn_sync/mod.rs::sync` `crates/orbivisor-api/src/ovn_sync/lb.rs::deferred` | `crates/orbivisor-api/tests/ovn_sync.rs::nb_cfg_rises_once_per_round` | 시험 |
 | 동기화 결과는 달라졌을 때와 60초마다만 기록한다 | `crates/orbivisor-api/src/ovn_sync/mod.rs::report` `crates/orbivisor-api/src/ovn_sync/mod.rs::SYNC_AT_REFRESH` `crates/orbivisor-types/src/sdn.rs::SdnSync` | `crates/orbivisor-api/tests/ovn_sync.rs::syncs_switches_records_the_token_and_writes_status_only_on_change` | 시험 |
 | NB 리더에 닿지 못하면 아무것도 지우지 않고 오류를 남긴다 | `crates/orbivisor-api/src/ovn_sync/mod.rs::leader` `crates/orbivisor-api/src/ovn_sync/mod.rs::sync` | `crates/orbivisor-api/tests/ovn_sync.rs::an_unreachable_nb_records_the_error_and_deletes_nothing` | 시험 |
-| 중앙에는 신원을 확인한 뒤에만 붙는다 | `crates/orbivisor-driver/src/ovn/ovsdb.rs::verify_server_cert` `crates/orbivisor-api/src/ovn_sync/mod.rs::client_tls` `crates/orbivisor-api/src/ovn_sync/mod.rs::endpoints` `crates/orbivisor-api/src/ovn_sync/mod.rs::central_hosts` | `crates/orbivisor-driver/src/ovn/ovsdb/tests.rs::mutual_tls_checks_the_ca_and_the_server_name` | 시험 |
+| 중앙에는 신원을 확인한 뒤에만 붙는다 | `crates/orbivisor-driver/src/ovn/ovsdb.rs::verify_server_cert` `crates/orbivisor-api/src/ovn_sync/mod.rs::client_tls` `crates/orbivisor-api/src/ovn_sync/mod.rs::endpoints` `crates/orbivisor-api/src/ovn_sync/mod.rs::central_hosts` `crates/orbivisor-api/src/ovn_pins.rs::trusted_pins` `crates/orbivisor-api/src/ovn_pins.rs::enabled` | `crates/orbivisor-driver/src/ovn/ovsdb/tests.rs::mutual_tls_checks_the_ca_and_the_server_name` | 시험 |
 | 경보용 관찰은 맞추기와 따로 읽는다 | `crates/orbivisor-api/src/ovn_sync/observe.rs::observe` `crates/orbivisor-api/src/ovn_sync/observe.rs::client` `crates/orbivisor-api/src/ovn_sync/observe.rs::run` `crates/orbivisor-api/src/ovn_sync/observe.rs::OBSERVE_TIMEOUT` `crates/orbivisor-api/src/ovn_sync/mod.rs::OBSERVE_EVERY` | `crates/orbivisor-api/tests/ovn_sync.rs::a_silent_sb_does_not_delay_nb_writes` `crates/orbivisor-api/tests/ovn_sync.rs::observations_are_read_over_kept_connections` `crates/orbivisor-api/tests/ovn_sync.rs::observations_stop_when_the_central_leaves_its_cluster` | 시험 |
 | 동기화가 실패하거나 멈추면 `sdn_sync_failed`가 참이다 | `crates/orbivisor-types/src/alert/sdn.rs::sync_failed` `crates/orbivisor-types/src/alert/sdn.rs::SYNC_STALE_SECS` | `crates/orbivisor-types/src/alert/sdn/tests.rs::sync_failed_reasons` | 시험 |
 | CLI는 노드의 Task를 차례로 기다리고 경고를 보인다 | `crates/orbivisorctl/src/sdn.rs::ChassisCmd` `crates/orbivisorctl/src/sdn.rs::wait` `crates/orbivisorctl/src/client.rs::wait_task_watch` `crates/orbivisorctl/src/client.rs::CEPH_WAIT` | `crates/orbivisorctl/src/sdn.rs::chassis_install_prints_the_task_warning` | 시험 |

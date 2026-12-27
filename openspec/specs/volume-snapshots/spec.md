@@ -1,6 +1,6 @@
 # volume-snapshots
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 storage · 계보 계획 88, 91, 97, 103, 121, 127 · 안내서 `docs/guide/storage.md#볼륨-스냅샷과-출처-볼륨`
+> 기준 main `79184548` (2026-12-27) · 도메인 storage · 계보 계획 88, 91, 97, 103, 121, 127 · 안내서 `docs/guide/storage.md#볼륨-스냅샷과-출처-볼륨`
 
 ## Purpose
 
@@ -233,6 +233,11 @@ API는 볼륨을 쓰는 VM이 원하는 전원 상태(`spec.power`)에 닿지 �
 - **WHEN** 라이브 복원 중인 VM이 쓰는 볼륨을 찍는다
 - **THEN** 409 `vm_restoring`이다
 
+#### Scenario: 게스트 도구 설치 중
+
+- **WHEN** 해당 볼륨을 쓰는 VM의 `vm-template-tools` 작업이 끝나기 전에 볼륨 스냅샷 작업을 요청한다
+- **THEN** 다른 조건이 맞아도 409 `vm_busy`다
+
 ### Requirement: 켜진 VM의 qcow2 디스크는 QEMU로 그 디스크만 찍는다
 
 실행기는 켜진 VM이 쓰는 qcow2 볼륨은 그 VM의 QEMU로 디스크 하나만 찍고 지우고, 그 밖의 볼륨은 VM이 켜져 있어도 저장소로 찍고 지워야
@@ -434,6 +439,11 @@ API는 출처가 없거나, 스냅샷이 `ready`가 아니거나, 출처 볼륨�
 - **THEN** 400 `invalid_request`다
 - **AND** 아직 만드는 중인 볼륨이면 409 `volume_not_ready`다
 
+#### Scenario: 디스크가 아닌 볼륨
+
+- **WHEN** 다른 조건이 맞는 ISO 또는 컨테이너 루트를 복사 출처로 지정한다
+- **THEN** 400 `invalid_request`이고 메시지는 `only disk volumes can be copied`다
+
 ### Requirement: 켜진 VM이 쓰는 볼륨은 잠깐 찍은 스냅샷에서 읽는다
 
 실행기는 켜진 VM이 쓰는 볼륨의 지금 내용을 복사할 때 태그 `vs-<새 볼륨 id>`를 찍어 거기서 읽고, 복사가 끝나면 그 태그를 지워야
@@ -620,7 +630,7 @@ CLI는 `volume create`에 `--from-snapshot`이나 `--from-volume`이 있으면 �
 | 풀이 스냅샷을 담지 못하는 볼륨은 찍지 않는다 | `crates/orbivisor-api/src/volume_snapshots.rs::check_snapshot_support` `crates/orbivisor-types/src/storage.rs::pool_kind_supports_snapshots` | `crates/orbivisor-api/tests/volume_snapshots.rs::unsupported_volumes_are_refused` | 시험 |
 | 공유 LVM qcow2는 찍기 전에 스냅샷 자리를 잡는다 | `crates/orbivisor-api/src/tasks/snapshot.rs::reserve_lvs` `crates/orbivisor-api/src/snapshot_reserve.rs::reserves` `crates/orbivisor-api/src/snapshot_reserve.rs::check_room` `crates/orbivisor-types/src/node.rs::LVM_SHARED_QCOW2` | `crates/orbivisor-api/tests/snapshot_tasks.rs::running_vm_lvm_shared_qcow2_snapshots_reserve_the_lv_first` | 시험 |
 | 공유 볼륨은 찍거나 복사하지 않는다 | `crates/orbivisor-api/src/tasks.rs::check_shared_disks` `crates/orbivisor-api/src/volume_snapshots.rs::check_snapshot_support` `crates/orbivisor-api/src/volumes.rs::check_source` `crates/orbivisor-api/src/volume_snapshots.rs::create_volume_snapshot` `crates/orbivisor-api/src/volumes.rs::create_volume` | — | 코드 |
-| 쓰는 VM이 자리 잡지 않았으면 받지 않는다 | `crates/orbivisor-api/src/snapshots.rs::check_not_busy` `crates/orbivisor-api/src/snapshots.rs::check_settled` `crates/orbivisor-api/src/snapshots.rs::check_not_restoring` `crates/orbivisor-api/src/snapshots.rs::check_no_migration` `crates/orbivisor-api/src/snapshots.rs::check_not_migrating` | — | 코드 |
+| 쓰는 VM이 자리 잡지 않았으면 받지 않는다 | `crates/orbivisor-api/src/snapshots.rs::check_not_busy` `crates/orbivisor-api/src/snapshots.rs::check_settled` `crates/orbivisor-api/src/snapshots.rs::check_not_restoring` `crates/orbivisor-api/src/snapshots.rs::check_no_migration` `crates/orbivisor-api/src/snapshots.rs::check_not_migrating` `crates/orbivisor-api/src/snapshots.rs::check_no_inject_task` | — | 코드 |
 | 켜진 VM의 qcow2 디스크는 QEMU로 그 디스크만 찍는다 | `crates/orbivisor-api/src/tasks/volume_snapshot.rs::running_user` `crates/orbivisor-api/src/tasks/volume_snapshot.rs::take` `crates/orbivisor-api/src/tasks/volume_snapshot.rs::drop_tag` `crates/orbivisor-driver/src/qemu.rs::snapshot_disk` | `crates/orbivisor-api/tests/volume_snapshots.rs::a_running_vm_disk_is_snapshotted_through_qemu` | 시험 |
 | 볼륨 스냅샷의 태그는 다른 스냅샷과 이름이 겹치지 않는다 | `crates/orbivisor-types/src/storage.rs::volume_snapshot_tag` `crates/orbivisor-api/src/tasks.rs::sweep_block_tags` | `crates/orbivisor-types/src/storage.rs::volume_snapshot_tags_have_their_own_namespace` `crates/orbivisor-api/tests/volume_snapshots.rs::a_volume_snapshot_is_taken_listed_and_deleted` | 시험 |
 | 찍지 못한 스냅샷은 까닭과 함께 남는다 | `crates/orbivisor-api/src/tasks/volume_snapshot.rs::failed` `crates/orbivisor-api/src/tasks/volume_snapshot.rs::running_user` `crates/orbivisor-api/src/tasks.rs::cleanup` `crates/orbivisor-api/src/tasks.rs::execute` `crates/orbivisor-api/src/tasks/failure.rs::INTERRUPTED` `crates/orbivisor-driver/src/qemu.rs::SNAPSHOT_TIMEOUT` | `crates/orbivisor-api/tests/volume_snapshots.rs::a_failed_snapshot_is_kept_as_failed` | 시험 |

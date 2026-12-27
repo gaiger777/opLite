@@ -1,6 +1,6 @@
 # diagnose
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 observe · 계보 계획 138, 147 · 안내서 `docs/guide/logs.md#원인-찾기`
+> 기준 main `79184548` (2026-12-27) · 도메인 observe · 계보 계획 138, 147 · 안내서 `docs/guide/logs.md#원인-찾기`
 
 ## Purpose
 
@@ -490,10 +490,9 @@ API는 부르는 사람이 대상 노드를 읽을 수 없으면 점검의 `para
 - **THEN** 증상은 관리자가 받는 것과 같은 `vm_wont_start`다
 - **AND** `node_capacity`의 `params`에 `node`와 `free_mib`가 없고, 볼 수 없는 VM의 Task는 답에 없다
 
-### Requirement: 감사와 노드 로그 줄은 클러스터 관리자에게만 싣는다
+### Requirement: 감사 줄과 노드 로그 줄은 각 권한에 따라 싣는다
 
-API는 루트의 `cluster.admin`이 있을 때만 시간표에 대상·그 노드에 관한 쓰기 요청의 감사 줄과 그 노드 로그의 오류 줄을 싣고, 없으면 노드 로그를 읽지도
-않아야 한다(SHALL).
+API는 루트의 `audit.read` 또는 `cluster.admin`이 있을 때만 대상과 그 노드의 쓰기 요청을 시간표의 감사 줄에 싣고, 루트 `cluster.admin`이 있을 때만 노드 로그를 읽어 오류 줄을 실어야 한다(SHALL).
 
 #### Scenario: 관리자
 
@@ -507,10 +506,15 @@ API는 루트의 `cluster.admin`이 있을 때만 시간표에 대상·그 노�
 - **THEN** `source`가 `audit`인 줄에 동작과 `params.status`가 들고, 상태가 400 이상이면 `level`이 `warning`이다
 - **AND** `GET` 요청의 줄은 들지 않는다
 
-#### Scenario: 관리자가 아니다
+#### Scenario: 감사 읽기 권한이 없는 조회 사용자
 
 - **WHEN** viewer가 볼 수 있는 VM을 대상으로 부른다
 - **THEN** 시간표에 `log`와 `audit`가 없고 `journalctl`도 돌지 않는다
+
+#### Scenario: 감사자
+
+- **WHEN** 루트 `audit.read`만 있고 `cluster.admin`이 없는 감사자가 읽을 수 있는 VM의 쓰기 기록을 진단한다
+- **THEN** 대상과 관련 있는 `audit` 줄은 보이지만 `log` 줄은 없고 노드 로그를 읽지 않는다
 
 ### Requirement: 읽지 못한 기록은 `notes`로 알린다
 
@@ -656,7 +660,7 @@ API는 원인 찾기 요청을 같은 사용자의 로그 읽기와 같은 한�
 | QEMU 로그 점검은 콘솔 권한이 있을 때만 로그를 읽는다 | `crates/orbivisor-api/src/diagnose.rs::read_qemu_log` `crates/orbivisor-api/src/diagnose.rs::error_lines` `crates/orbivisor-api/src/vm_logs.rs::mask_text` | `crates/orbivisor-api/tests/diagnose.rs::a_failed_start_is_diagnosed_as_wont_start` `crates/orbivisor-api/tests/diagnose.rs::hidden_targets_and_objects_stay_hidden` `crates/orbivisor-api/src/diagnose.rs::qemu_log_check_reads_error_lines` | 시험 |
 | 시간표는 창 안의 기록을 이른 것부터 모은다 | `crates/orbivisor-api/src/diagnose.rs::get_diagnose` `crates/orbivisor-api/src/diagnose.rs::timeline` `crates/orbivisor-api/src/diagnose.rs::alert_history_entries` `crates/orbivisor-api/src/diagnose.rs::config_entries` `crates/orbivisor-types/src/diagnose.rs::MAX_PER_SOURCE` | `crates/orbivisor-api/tests/diagnose.rs::a_failed_start_is_diagnosed_as_wont_start` | 시험 |
 | 대상 노드를 볼 수 없으면 점검에서 노드 값과 노드 링크를 뺀다 | `crates/orbivisor-api/src/diagnose.rs::redact` `crates/orbivisor-api/src/diagnose.rs::gather` | `crates/orbivisor-api/tests/diagnose.rs::hidden_targets_and_objects_stay_hidden` `crates/orbivisor-api/src/diagnose.rs::hidden_nodes_are_redacted` | 시험 |
-| 감사와 노드 로그 줄은 클러스터 관리자에게만 싣는다 | `crates/orbivisor-api/src/diagnose.rs::get_diagnose` `crates/orbivisor-api/src/diagnose.rs::audit_entries` `crates/orbivisor-api/src/diagnose.rs::log_entries` | `crates/orbivisor-api/tests/diagnose.rs::hidden_targets_and_objects_stay_hidden` `crates/orbivisor-api/tests/diagnose.rs::a_failed_start_is_diagnosed_as_wont_start` | 시험 |
+| 감사 줄과 노드 로그 줄은 각 권한에 따라 싣는다 | `crates/orbivisor-api/src/diagnose.rs::get_diagnose` `crates/orbivisor-api/src/diagnose.rs::audit_entries` `crates/orbivisor-api/src/diagnose.rs::log_entries` `crates/orbivisor-api/src/authz/mod.rs::holds` | `crates/orbivisor-api/tests/diagnose.rs::hidden_targets_and_objects_stay_hidden` `crates/orbivisor-api/tests/diagnose.rs::a_failed_start_is_diagnosed_as_wont_start` `crates/orbivisor-api/tests/diagnose.rs::an_auditor_sees_audit_lines_but_no_node_logs` | 시험 |
 | 읽지 못한 기록은 `notes`로 알린다 | `crates/orbivisor-api/src/diagnose.rs::log_entries` `crates/orbivisor-api/src/diagnose.rs::audit_entries` `crates/orbivisor-api/src/diagnose.rs::config_entries` | — | 코드 |
 | 원인 찾기도 로그 읽기의 한도에 든다 | `crates/orbivisor-api/src/diagnose.rs::get_diagnose` `crates/orbivisor-api/src/diagnose.rs::log_entries` `crates/orbivisor-api/src/log_reads.rs::check` | — | 코드 |
 | 원인 찾기 화면은 첫 문제를 펼쳐 보인다 | `web/src/diagnose/DiagnosePage.tsx::DiagnosePage` `web/src/diagnose/DiagnosePage.tsx::CheckRow` `web/src/diagnose/DiagnosePage.tsx::Timeline` | `web/src/diagnose/DiagnosePage.test.tsx` | 시험 |
@@ -689,7 +693,7 @@ API는 원인 찾기 요청을 같은 사용자의 로그 읽기와 같은 한�
     (`crates/orbivisor-api/src/diagnose.rs::log_entries`).
   - `GET /diagnose`의 API 설명 — 쓰는 것은 노드 로그를 읽을 때의 감사 `node.logs.read` 한 줄뿐이다 — QEMU 로그를 읽으면 `vm.logs.read`도 적는다
     (`crates/orbivisor-api/src/diagnose.rs::read_qemu_log`).
-  - 계획 138-3의 시간표 — 노드의 `maintenance`가 바뀐 설정 이력을 `node_state`로 싣는다 — 노드는 설정 이력이 없는 종류라 묻지 않고, 유지보수 바꾸기는 관리자의 감사 줄로만
+  - 계획 138-3의 시간표 — 노드의 `maintenance`가 바뀐 설정 이력을 `node_state`로 싣는다 — 노드는 설정 이력이 없는 종류라 묻지 않고, 유지보수 바꾸기는 감사 읽기 권한을 가진 사용자의 감사 줄로만
     든다(`crates/orbivisor-api/src/diagnose.rs::config_entries`).
   - 계획 138-3의 점검 표 — 볼륨이나 풀 상태가 없으면 `disk_pools`는 `unknown`이고, `last_seen`은 경보도 본다 — `disk_pools`는 `problem`(`volume_missing`·`pool_not_on_node`)이고 `last_seen`은 Task만
     센다(`crates/orbivisor-api/src/diagnose.rs::check`).
@@ -712,7 +716,7 @@ API는 원인 찾기 요청을 같은 사용자의 로그 읽기와 같은 한�
   - 용량 예측 점검은 규칙이 보는 자원의 가장 급한 것을 답한다: 예측 폭의 이른 쪽이 가득 찰 날과 규칙의 날을 사이에 둔 때, "규칙의 날 안에 가득 찰 자원이 없다", 루트의 `cluster.read`와 풀의 권한을 보는 것(시험은 권한이 없다는 값을 넣는다).
   - QEMU 로그 점검은 콘솔 권한이 있을 때만 로그를 읽는다: "도는 VM", "읽지 못했다"의 `vm_never_placed`, "읽은 것을 감사에 적는다".
   - 시간표는 창 안의 기록을 이른 것부터 모은다: "경보와 알림", "여러 곳에 보낸 알림", "VM의 설정 이력", "줄이 여는 곳", "출처마다의 상한", "Task의 범위"의 VM이 없는 대상.
-  - 감사와 노드 로그 줄은 클러스터 관리자에게만 싣는다: "감사 줄", 사건 시각에 가까운 것부터 고르는 것.
+  - 감사 줄과 노드 로그 줄은 각 권한에 따라 싣는다: "감사 줄", 사건 시각에 가까운 것부터 고르는 것.
   - 원인 찾기 화면은 첫 문제를 펼쳐 보인다: `unknown`만 있을 때의 글, `notes`를 보이는 것, 머리의 사건 시각(시험은 대상과 증상만 본다).
   - 화면은 주소에 대상이 있을 때만 한 번 묻는다: "다시 읽기", "읽지 못했다".
   - 경보·작업·노드·VM 화면에서 원인 찾기를 연다: 짧은 경보 목록과 실패하지 않은 Task에 링크가 없는 것, 노드와 VM의 메뉴가 여는 주소(시험은 항목이 있는 것만 본다).

@@ -1,6 +1,6 @@
 # live-restore
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 protection · 계보 계획 68 · 안내서 `docs/guide/backup.md#라이브-복원`
+> 기준 main `79184548` (2026-12-27) · 도메인 protection · 계보 계획 68 · 안내서 `docs/guide/backup.md#라이브-복원`
 
 ## Purpose
 
@@ -25,6 +25,11 @@ API는 `POST /backups/{key}/restore`의 본문에 `"live": true`가 있으면 Ta
 
 - **WHEN** `networks`·`security_groups`·`cloud_init_networks`·`cloud_init_dns`와 `"live": true`를 함께 준다
 - **THEN** Task의 `spec.op.remap`에 준 맵이 그대로 있다
+
+#### Scenario: 컨테이너 백업
+
+- **WHEN** 권한·대상 풀 등 나머지 조건이 맞는 컨테이너 백업에 `live: true`로 복원을 요청한다
+- **THEN** 409 `container_unsupported`이고 라이브 복원 작업은 생기지 않는다
 
 ### Requirement: 모든 노드가 백업 저장소 기능을 알릴 때만 받는다
 
@@ -498,7 +503,7 @@ CLI의 `backup restore --live`는 Task를 만든 뒤 곧바로 끝나고, `--wai
 
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
-| `live`를 준 복원은 라이브 복원 Task를 만든다 | `crates/orbivisor-api/src/backups.rs::start_restore` `crates/orbivisor-api/src/backups.rs::restore_backup` | `crates/orbivisor-api/tests/backup_stores.rs::store_backup_requests_copy_and_cancel` `crates/orbivisor-api/tests/backups.rs::restore_maps_ride_on_the_task` | 시험 |
+| `live`를 준 복원은 라이브 복원 Task를 만든다 | `crates/orbivisor-api/src/backups.rs::start_restore` `crates/orbivisor-api/src/backups.rs::restore_backup` `crates/orbivisor-api/src/tasks.rs::create_task_with_id` `crates/orbivisor-api/src/containers.rs::check_op` | `crates/orbivisor-api/tests/backup_stores.rs::store_backup_requests_copy_and_cancel` `crates/orbivisor-api/tests/backups.rs::restore_maps_ride_on_the_task` | 시험 |
 | 모든 노드가 백업 저장소 기능을 알릴 때만 받는다 | `crates/orbivisor-api/src/backups.rs::start_restore` `crates/orbivisor-api/src/vms.rs::cancel_live_restore` | — | 코드 |
 | 새 VM 폴더의 전원 권한도 있어야 한다 | `crates/orbivisor-api/src/backups.rs::start_restore` | — | 코드 |
 | Task는 빈 대상 볼륨과 켜진 VM을 자기 노드에 만든다 | `crates/orbivisor-api/src/tasks/live_restore.rs::begin` `crates/orbivisor-api/src/tasks/backup.rs::restore` `crates/orbivisor-api/src/tasks/backup_store.rs::restore` `crates/orbivisor-api/src/tasks/clone.rs::create_vm` | `crates/orbivisor-api/tests/live_restore_tasks.rs::store_backup_live_restore_runs_survives_restarts_and_pivots` | 시험 |
