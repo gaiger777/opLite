@@ -10,8 +10,8 @@ use common::{Client, Env, FakeStorage, vm_request};
 use orbivisor_driver::{DriverError, Hypervisor};
 use orbivisor_store::format::StoreInfo;
 use orbivisor_types::backup_store::{BackupStore, BackupStoreSpec, StorePhase};
-use orbivisor_types::container::NodeContainers;
-use orbivisor_types::node::{CONTAINERS, NodeSpec};
+use orbivisor_types::container::{ContainerIsolation, NodeContainers, NodeIsolation};
+use orbivisor_types::node::{CONTAINER_VM, CONTAINERS, NodeSpec};
 use orbivisor_types::resource::Resource;
 use orbivisor_types::runtime::{ImageFormat, VmRuntimeSpec};
 use orbivisor_types::snapshot::SnapshotSpec;
@@ -27,15 +27,20 @@ async fn rig() -> (Env, Client) {
         |cluster| async move {
             let me = cluster.get_by_name::<NodeSpec>("node1").unwrap().unwrap();
             let mut status = me.status.clone();
-            if !status.features.iter().any(|f| f == CONTAINERS) {
-                status.features.push(CONTAINERS.into());
+            for feature in [CONTAINERS, CONTAINER_VM] {
+                if !status.features.iter().any(|f| f == feature) {
+                    status.features.push(feature.into());
+                }
             }
             status.containers = Some(NodeContainers {
                 ready: true,
                 reason: None,
                 lxcfs: false,
                 no_selinux: false,
-                isolation: None,
+                isolation: Some(NodeIsolation {
+                    ready: true,
+                    ..Default::default()
+                }),
             });
             cluster
                 .update_status::<NodeSpec>(me.id, &status)
@@ -244,6 +249,96 @@ async fn root_volumes_are_only_for_containers() {
         });
         rootfs(admin.post("/volumes/download", download).await);
     }
+}
+
+/// 강한 격리의 루트 `guest-root`를 쓰는 컨테이너
+fn strong(name: &str) -> Value {
+    let mut body = request(name);
+    body["spec"]["container"] = json!({ "isolation": "vm" });
+    body["spec"]["disks"][0]["volume"] = json!("guest-root");
+    body
+}
+
+/// 격리는 올릴 수만 있다. 올리면 노드 커널이 그 루트를 다시 마운트하지 못하게 볼륨의 종류도 바뀐다.
+#[tokio::test]
+async fn isolation_only_goes_up_and_marks_the_root() {
+    let (env, admin) = rig().await;
+    let op = env.user("op", "operator").await;
+    let (status, body) = admin.post("/vms", request("ct")).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let mut up = json!({ "spec": body["spec"] });
+    up["spec"]["container"] = json!({ "isolation": "vm" });
+    env.without_feature(CONTAINER_VM).await;
+    refused(
+        op.put("/vms/ct", up.clone(), None).await,
+        CONFLICT,
+        "cluster_upgrading",
+    );
+    assert_eq!(volume_of(&env, "ct").spec.content, VolumeContent::Rootfs);
+    env.with_feature(CONTAINER_VM).await;
+    // 노드 커널에서 떼어 내는 일이라 `vm.container`가 들지 않는다.
+    let (status, body) = op.put("/vms/ct", up, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        volume_of(&env, "ct").spec.content,
+        VolumeContent::GuestRootfs
+    );
+    let mut down = json!({ "spec": body["spec"] });
+    down["spec"]["container"] = json!({});
+    refused(
+        admin.put("/vms/ct", down, None).await,
+        BAD,
+        "container_isolation",
+    );
+}
+
+/// 손님이 켠 적 있는 루트는 노드 커널을 쓰는 컨테이너나 VM에 붙지 않고, 사용자가 만들지도 못한다.
+#[tokio::test]
+async fn a_guest_root_never_backs_a_shared_container() {
+    let (env, admin) = rig().await;
+    volume(&env, "guest-root", VolumeContent::GuestRootfs).await;
+    let mut shared = strong("ct");
+    shared["spec"]["container"] = json!({});
+    refused(
+        admin.post("/vms", shared.clone()).await,
+        BAD,
+        "rootfs_volume",
+    );
+    shared["spec"].as_object_mut().unwrap().remove("container");
+    refused(admin.post("/vms", shared).await, BAD, "rootfs_volume");
+    let spec = json!({
+        "pool": "local", "size_bytes": 1 << 20, "format": "raw", "content": "guest-rootfs",
+    });
+    refused(
+        admin
+            .post("/volumes", json!({ "name": "x", "spec": spec }))
+            .await,
+        BAD,
+        "rootfs_volume",
+    );
+}
+
+/// `vm.container`는 노드 커널을 함께 쓰는 위험 때문에 있다. 자기 커널을 쓰면 VM을 만드는 권한이면 된다.
+#[tokio::test]
+async fn strong_isolation_needs_no_container_privilege() {
+    let (env, admin) = rig().await;
+    volume(&env, "guest-root", VolumeContent::GuestRootfs).await;
+    let op = env.user("op", "operator").await;
+    let (status, body) = op.post("/vms", request("ct")).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let mut nested = strong("ct");
+    nested["spec"]["container"]["nesting"] = json!(true);
+    let e = refused(admin.post("/vms", nested).await, BAD, "container_conflicts");
+    assert_eq!(e["details"]["conflicts"], json!(["nesting"]));
+    env.without_feature(CONTAINER_VM).await;
+    refused(
+        op.post("/vms", strong("ct")).await,
+        CONFLICT,
+        "cluster_upgrading",
+    );
+    env.with_feature(CONTAINER_VM).await;
+    let (status, body) = op.post("/vms", strong("ct")).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
 }
 
 /// 켜진 채의 메모리는 담지 못한다: 고르지 않으면 디스크만, 달라고 하면 거절한다.
@@ -699,6 +794,29 @@ async fn a_revert_keeps_the_isolation_of_now() {
     assert!(!nesting);
 }
 
+/// 격리를 올리기 전의 스냅샷에서 복제해도 복제본은 지금의 격리를 따른다: 그 볼륨은 이제 노드가 마운트하지 않는 것이다.
+#[tokio::test]
+async fn a_clone_of_an_older_snapshot_keeps_the_isolation_of_now() {
+    let (mut env, admin) = rig().await;
+    running_on_thin(&mut env, &admin).await;
+    let (status, task) = admin
+        .post("/vms/web/snapshots", json!({ "name": "a" }))
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+    assert_eq!(admin.wait_task(&task).await["status"]["state"], "succeeded");
+    let mut web = vm(&env, "web");
+    web.spec.container.as_mut().unwrap().isolation = ContainerIsolation::Vm;
+    env.cluster
+        .update_spec(web.id, None, web.labels.clone(), &web.spec)
+        .await
+        .unwrap();
+    // 노드 커널을 함께 쓰는 복제본이면 `vm.container`가 들어 거절된다.
+    let op = env.user("op", "operator").await;
+    let body = json!({ "name": "copy", "snapshot": "a" });
+    let (status, task) = op.post("/vms/web/clone", body).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+}
+
 /// 루트를 늘린다. 켜진 컨테이너는 QEMU가 없으므로 파일 풀에서도 저장소가 먼저 늘리고, 노드가 파일 시스템을 늘린다.
 #[tokio::test]
 async fn a_root_grows_running_or_stopped() {
@@ -888,10 +1006,21 @@ async fn containers_are_not_received_from_other_clusters() {
     let origin = json!({
         "cluster": "main", "ca_fingerprint": format!("sha256:{}", "ab".repeat(32)), "backup": id,
     });
-    let body = json!({ "pool": "bk", "manifest": manifest, "origin": origin });
+    let mut body = json!({ "pool": "bk", "manifest": manifest, "origin": origin });
     refused(
-        admin.post("/backups/receive", body).await,
+        admin.post("/backups/receive", body.clone()).await,
         CONFLICT,
         "container_unsupported",
     );
+    // 자기 커널을 쓰면 노드가 마운트하지 않는다.
+    body["manifest"]["vm_spec"]["container"] = json!({ "isolation": "vm" });
+    env.without_feature(CONTAINER_VM).await;
+    refused(
+        admin.post("/backups/receive", body.clone()).await,
+        CONFLICT,
+        "cluster_upgrading",
+    );
+    env.with_feature(CONTAINER_VM).await;
+    let (status, body) = admin.post("/backups/receive", body).await;
+    assert!(status.is_success(), "{body}");
 }

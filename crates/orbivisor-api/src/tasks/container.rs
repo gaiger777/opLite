@@ -44,7 +44,7 @@ pub(super) async fn create(
             pool: pool.name.clone(),
             size_bytes: draft.size_bytes,
             format: FORMAT,
-            content: VolumeContent::Rootfs,
+            content: draft.spec.root_content().unwrap_or(VolumeContent::Rootfs),
             base: None,
         },
     );
@@ -149,6 +149,12 @@ async fn write_root(
     mut request: RootfsRequest,
 ) -> Result<(), String> {
     let failed = |e: &dyn std::fmt::Display| format!("cannot make volume {:?}: {e}", volume.name);
+    // 손님이 고친 파일 시스템은 노드 커널이 마운트하지 않는다(계획 176). 새로 포맷하는 것은 우리 것이다.
+    if request.archive.is_none() && volume.spec.content != VolumeContent::Rootfs {
+        return Err(failed(
+            &"nodes do not mount the root of a container with strong isolation",
+        ));
+    }
     ctx.storage
         .activate_volume(pool, volume.id, FORMAT)
         .await

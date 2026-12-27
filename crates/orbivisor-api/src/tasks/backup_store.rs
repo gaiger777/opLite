@@ -790,7 +790,7 @@ pub(super) async fn backup(
     }
     // base는 만드는 동안 보인다(지우기를 막는다 — §8.3).
     // 컨테이너에는 fleecing이 없다: 켜져 있으면 임시 스냅샷을 읽는다(계획 175).
-    let container = vm.spec.container.is_some();
+    let container = vm.spec.shares_kernel();
     let live = running && !disks.is_empty() && !container;
     let base = if !live {
         let why = if container {
@@ -1275,8 +1275,8 @@ pub(super) async fn restore(
         .list::<VolumeSpec>()
         .map_err(|e| e.to_string())?;
     let mut taken: HashSet<String> = volumes.into_iter().map(|v| v.name).collect();
-    let (content, format) = match spec.container {
-        Some(_) => (VolumeContent::Rootfs, ImageFormat::Raw),
+    let (content, format) = match spec.root_content() {
+        Some(root) => (root, ImageFormat::Raw),
         None => (
             VolumeContent::Disk,
             crate::volumes::pool_default(&ctx.cluster, &target).map_err(|e| e.to_string())?,

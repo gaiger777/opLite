@@ -262,7 +262,8 @@ fn adapt_spec(
     backup: Uuid,
 ) -> Result<(), ApiError> {
     // 노드 커널은 이 클러스터가 만든 파일 시스템만 마운트한다(계획 175). 받은 디스크는 보낸 쪽이 무엇이든 담을 수 있다.
-    if spec.container.is_some() {
+    crate::containers::require_containers(&state.cluster, spec)?;
+    if spec.shares_kernel() {
         return Err(ApiError::conflict(
             "container_unsupported",
             "backups of containers cannot be received from another cluster; nodes mount only file systems made in their own cluster",

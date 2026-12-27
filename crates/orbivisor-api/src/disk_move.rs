@@ -209,7 +209,7 @@ pub(crate) fn plan_move(
     let live = using.iter().any(|vm| vm_live(vm));
     let mut problems = Vec::new();
     // 공유 볼륨과 컨테이너 루트는 raw만 된다.
-    let to_format = if volume.spec.shared || volume.spec.content == VolumeContent::Rootfs {
+    let to_format = if volume.spec.shared || volume.spec.content.is_root() {
         ImageFormat::Raw
     } else {
         move_format(volume.spec.format, &to, qcow2_ok)
@@ -255,7 +255,7 @@ pub(crate) fn plan_move(
     if volume.spec.content == VolumeContent::Iso {
         problems.push(ApiError::bad_request("ISO volumes cannot be moved"));
     }
-    if volume.spec.content == VolumeContent::Rootfs {
+    if volume.spec.content.is_root() {
         problems.extend(crate::containers::check_root_pool(&to).err());
     }
     // 켜진 컨테이너의 루트는 노드 커널이 마운트하고 있다(계획 175).

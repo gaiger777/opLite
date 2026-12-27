@@ -1269,7 +1269,12 @@ pub(crate) fn plan_clone(
         Some(key) => {
             let snapshot = find_snapshot(state, vm, key)?;
             check_ready(&snapshot)?;
-            (Some(snapshot.id), snapshot.spec.vm_spec)
+            // 격리는 지금 것이다(되돌리기와 같다): 볼륨의 종류가 지금 격리를 따른다.
+            let spec = VmSpec {
+                container: vm.spec.container,
+                ..snapshot.spec.vm_spec
+            };
+            (Some(snapshot.id), spec)
         }
         None => (None, vm.spec.clone()),
     };

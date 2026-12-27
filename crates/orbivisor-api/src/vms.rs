@@ -1958,6 +1958,7 @@ pub async fn create_vm(
     loop {
         prepare(&state, &mut vm, &scoring.scorer())
             .map_err(|e| hide_node_reasons(&state, &principal, e))?;
+        crate::containers::mark_root(&state.cluster, &vm.spec).await?;
         match state.cluster.create(&vm).await {
             Ok(revision) => {
                 vm.revision = revision;
@@ -2425,6 +2426,7 @@ pub(crate) async fn write_spec(
         // 보호 준비 중 표를 먼저 쓰고 그 revision에 스펙을 쓴다: 그 사이 누가 쓰면 스펙 쓰기가 실패하고 다시 한다. 스펙만
         // 실패하면 표가 HA 꺼진 VM에 남는데 뜻이 없다(리더는 HA가 아닌 VM을 복구하지 않는다). 다시 켜면 새 표로 바뀌고, 멈춘
         // VM에서 켜면 노드가 지운다(QEMU가 없음).
+        crate::containers::mark_root(&state.cluster, &spec).await?;
         let mut revision = current.revision;
         if live_enable {
             let mut status = current.status.clone();

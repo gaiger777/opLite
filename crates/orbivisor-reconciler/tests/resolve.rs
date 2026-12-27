@@ -392,6 +392,57 @@ async fn encrypted_volumes_carry_their_unwrapped_passphrase() {
     assert!(matches!(err, ResolveError::KeyUnavailable { .. }), "{err}");
 }
 
+/// 루트 볼륨의 종류와 격리가 어긋나면 켜지 않는다: 손님이 고친 루트를 노드 커널이 마운트하지 않는 마지막 확인이다.
+#[tokio::test]
+async fn a_root_starts_only_with_the_isolation_it_was_marked_for() {
+    use orbivisor_types::container::{ContainerIsolation, ContainerSpec};
+    let dir = TempDir::new().unwrap();
+    let cluster = common::single_node(&MemRouter::default(), dir.path()).await;
+    let node = cluster.id().0;
+    cluster.create(&pool("local", vec![node])).await.unwrap();
+    let contents = [
+        VolumeContent::Disk,
+        VolumeContent::Rootfs,
+        VolumeContent::GuestRootfs,
+    ];
+    for content in contents {
+        let name = serde_json::to_value(content).unwrap();
+        let mut root = volume(name.as_str().unwrap(), "local");
+        root.spec.format = ImageFormat::Raw;
+        root.spec.content = content;
+        cluster.create(&root).await.unwrap();
+    }
+    let container = |isolation| {
+        Some(ContainerSpec {
+            isolation,
+            ..Default::default()
+        })
+    };
+    let kinds = [
+        (None, VolumeContent::Disk),
+        (container(ContainerIsolation::Shared), VolumeContent::Rootfs),
+        (
+            container(ContainerIsolation::Vm),
+            VolumeContent::GuestRootfs,
+        ),
+    ];
+    for (container, wants) in kinds {
+        for content in contents {
+            let name = serde_json::to_value(content).unwrap();
+            let mut vm = common::vm("web", node);
+            vm.spec.container = container;
+            vm.spec.disks.push(disk(name.as_str().unwrap()));
+            let got = resolve(&cluster, &vm, node, Path::new(MNT)).await;
+            if content == wants {
+                got.unwrap();
+            } else {
+                let e = got.unwrap_err();
+                assert!(matches!(e, ResolveError::VolumeUnusable(..)), "{name}: {e}");
+            }
+        }
+    }
+}
+
 /// 게스트 감시(`ha.guest_watch`)가 있는 VM만 게스트 에이전트 채널을 단다. 받는 쪽도 같은 규칙이다.
 #[tokio::test]
 async fn only_guest_watched_vms_get_a_guest_agent_channel() {

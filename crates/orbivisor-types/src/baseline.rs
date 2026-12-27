@@ -354,7 +354,7 @@ fn cluster_check(id: &str, input: &BaselineInput) -> Verdict {
 }
 
 fn container_node(vms: &[Vm], node: &Node) -> Verdict {
-    let on = |v: &&Vm| v.spec.container.is_some() && v.status.node == Some(node.id);
+    let on = |v: &&Vm| v.spec.shares_kernel() && v.status.node == Some(node.id);
     match vms.iter().filter(on).count() {
         0 => pass(),
         n => fail(format!("{n} containers share the kernel of the node")),

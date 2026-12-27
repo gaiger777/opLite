@@ -726,6 +726,8 @@ struct DiskLookup<'a> {
     moves: &'a [DiskMove],
     /// 이 노드의 KEK(암호화 볼륨의 문구를 푼다 — 계획 103)
     keys: Option<&'a dyn KekLookup>,
+    /// 컨테이너면 그 루트의 종류
+    root: Option<VolumeContent>,
 }
 
 impl<'a> DiskLookup<'a> {
@@ -753,6 +755,7 @@ impl<'a> DiskLookup<'a> {
             tasks,
             moves,
             keys: None,
+            root: vm.spec.root_content(),
         })
     }
 
@@ -794,6 +797,15 @@ impl<'a> DiskLookup<'a> {
         let volume = cluster
             .get_by_name::<VolumeSpec>(&disk.volume)?
             .ok_or_else(|| ResolveError::VolumeNotFound(disk.volume.clone()))?;
+        let content = volume.spec.content;
+        if self.root.is_some_and(|r| r != content) || self.root.is_none() && content.is_root() {
+            return Err(ResolveError::VolumeUnusable(
+                disk.volume.clone(),
+                DriverError::InvalidSpec(
+                    "its content does not match the isolation of the container".into(),
+                ),
+            ));
+        }
         let moved = moves.iter().find(|m| m.volume == volume.id);
         if how != Activate::Running {
             let running = |op: fn(&TaskOp) -> bool| {

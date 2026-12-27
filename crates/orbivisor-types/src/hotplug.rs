@@ -958,7 +958,7 @@ fn cpu_changes(
     }
     let why = if hw.layout.is_none() {
         Some((PendingReason::Unsupported, Some(NO_LAYOUT.to_string())))
-    } else if spec.container.is_some() {
+    } else if spec.shares_kernel() {
         // 컨테이너(계획 175)의 vCPU는 커널이 매기는 상한이라 준비 없이 바뀐다.
         None
     } else if !caps.cpu {
@@ -1018,7 +1018,7 @@ fn memory_changes(
     }
     let why = if hw.layout.is_none() {
         Some((PendingReason::Unsupported, Some(NO_LAYOUT.to_string())))
-    } else if spec.container.is_some() {
+    } else if spec.shares_kernel() {
         (want < hw.memory_mib).then(|| {
             let detail = format!(
                 "memory can change from {} MiB up while the container runs",

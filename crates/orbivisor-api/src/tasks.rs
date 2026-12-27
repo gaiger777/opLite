@@ -2565,7 +2565,7 @@ async fn grow_storage(
             let mut size_bytes = size_bytes;
             // 컨테이너의 루트는 QEMU가 없어 파일이어도 저장소가 늘린다(노드는 그 위의 파일 시스템만 늘린다).
             if orbivisor_types::storage::pool_is_block(&pool.spec.backend)
-                || vm.spec.container.is_some()
+                || vm.spec.shares_kernel()
             {
                 ctx.storage
                     .resize_volume(pool, id, volume.spec.format, size_bytes)

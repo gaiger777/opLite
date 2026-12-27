@@ -388,6 +388,19 @@ impl Env {
             .unwrap();
     }
 
+    pub async fn with_feature(&self, feature: &str) {
+        let mut node = self
+            .cluster
+            .get::<orbivisor_types::node::NodeSpec>(self.node)
+            .unwrap()
+            .unwrap();
+        node.status.features.push(feature.into());
+        self.cluster
+            .update_status::<orbivisor_types::node::NodeSpec>(self.node, &node.status)
+            .await
+            .unwrap();
+    }
+
     /// 지금까지 넣은 감사 항목이 파일에 적히기를 기다린다. 응답은 쓰기 스레드를 기다리지 않으므로 `GET /audit`를 한 번만 읽는
     /// 시험은 먼저 부른다. 큐는 순서대로 쓰이므로 표식 항목이 보이면 앞의 것도 다 적힌 것이다.
     pub async fn audit_written(&self) {

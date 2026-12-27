@@ -11,7 +11,7 @@ use orbivisor_types::backup::BackupSpec;
 use orbivisor_types::cloud_init::{CloudInit, PASSWORD_MASK, is_crypt_hash};
 use orbivisor_types::container::{ContainerDraft, container_allows};
 use orbivisor_types::image_catalog::{CatalogImage, Checksum, find};
-use orbivisor_types::node::{CONTAINERS, FOLDERS, Node};
+use orbivisor_types::node::{CONTAINER_VM, CONTAINERS, FOLDERS, Node};
 use orbivisor_types::resource::{Kind, Resource};
 use orbivisor_types::runtime::ImageFormat;
 use orbivisor_types::snapshot::SnapshotSpec;
@@ -47,6 +47,10 @@ pub(crate) fn check_privilege(
     spec: &VmSpec,
     current: Option<&Vm>,
 ) -> Result<(), ApiError> {
+    // 자기 커널을 쓰면(계획 176) 노드 커널을 나눠 쓰는 위험이 없다.
+    if !spec.shares_kernel() {
+        return Ok(());
+    }
     let allowed = match (spec.container, current) {
         (None, _) => return Ok(()),
         (Some(new), Some(vm)) if vm.spec.container.is_none_or(|old| old == new) => return Ok(()),
@@ -73,6 +77,9 @@ pub(crate) fn check_privilege(
 pub(crate) fn require_containers(cluster: &Cluster, spec: &VmSpec) -> Result<(), ApiError> {
     if spec.container.is_some() {
         require_feature(cluster, CONTAINERS)?;
+        if !spec.shares_kernel() {
+            require_feature(cluster, CONTAINER_VM)?;
+        }
     }
     Ok(())
 }
@@ -92,13 +99,24 @@ pub(crate) fn check_spec(spec: &VmSpec, current: Option<&Vm>) -> Result<(), ApiE
     if spec.container.is_none() {
         return Ok(());
     }
+    // 손님의 커널이 고친 루트를 노드 커널이 마운트하게 된다.
+    if let Some(vm) = current
+        && !vm.spec.shares_kernel()
+        && spec.shares_kernel()
+    {
+        return Err(ApiError::bad_request(format!(
+            "container {:?} has run with strong isolation and cannot share the kernel of its node again",
+            vm.name
+        ))
+        .with_code("container_isolation"));
+    }
     if let Some(vm) = current
         && vm.spec.container != spec.container
         && !is_stopped(vm)
     {
         return Err(ApiError::conflict(
             "vm_running",
-            format!("stop container {:?} to change its nesting", vm.name),
+            format!("stop container {:?} to change its isolation", vm.name),
         ));
     }
     let conflicts = spec.container_conflicts();
@@ -119,8 +137,15 @@ pub(crate) fn check_spec(spec: &VmSpec, current: Option<&Vm>) -> Result<(), ApiE
 
 /// 노드 커널은 Orbivisor가 만든 파일 시스템만 마운트한다: 컨테이너에는 루트 볼륨만, VM에는 루트가 아닌 볼륨만 붙인다.
 pub(crate) fn check_volume(spec: &VmSpec, volume: &Volume) -> Result<(), ApiError> {
-    let root = volume.spec.content == VolumeContent::Rootfs;
+    let root = volume.spec.content.is_root();
     match spec.container.is_some() {
+        // 거꾸로(`rootfs`를 강한 격리에)는 된다. 쓰기 전에 [`mark_root`]가 종류를 바꾼다.
+        true if spec.shares_kernel() && volume.spec.content == VolumeContent::GuestRootfs => {
+            Err(rootfs_volume(&format!(
+                "volume {:?} was used with strong isolation; nodes do not mount it",
+                volume.name
+            )))
+        }
         true if !root => Err(rootfs_volume(&format!(
             "volume {:?} is not the root of a container",
             volume.name
@@ -133,9 +158,31 @@ pub(crate) fn check_volume(spec: &VmSpec, volume: &Volume) -> Result<(), ApiErro
     }
 }
 
+/// 강한 격리로 쓸 루트에 표시를 남긴다(되돌리지 않는다). 스펙보다 먼저 쓴다: 그 사이에 끊기면 컨테이너가 켜지지 않을 뿐, 손님이 고친
+/// 루트를 노드 커널이 마운트하는 일은 없다.
+pub(crate) async fn mark_root(cluster: &Cluster, spec: &VmSpec) -> Result<(), ApiError> {
+    if spec.root_content() != Some(VolumeContent::GuestRootfs) {
+        return Ok(());
+    }
+    for disk in &spec.disks {
+        if let Some(volume) = cluster.get_by_name::<VolumeSpec>(&disk.volume)?
+            && volume.spec.content == VolumeContent::Rootfs
+        {
+            let marked = VolumeSpec {
+                content: VolumeContent::GuestRootfs,
+                ..volume.spec.clone()
+            };
+            cluster
+                .update_spec(volume.id, Some(volume.revision), volume.labels, &marked)
+                .await?;
+        }
+    }
+    Ok(())
+}
+
 /// 사용자가 올리거나 받거나 비워 만드는 볼륨은 컨테이너 루트가 될 수 없다.
 pub(crate) fn check_new_content(content: VolumeContent) -> Result<(), ApiError> {
-    if content == VolumeContent::Rootfs {
+    if content.is_root() {
         return Err(rootfs_volume(
             "root volumes are made only by creating a container from an image",
         ));
@@ -366,7 +413,8 @@ pub async fn create_container(
         planned.vms.push(vm);
         planned.volumes.push(volume);
     }
-    let mut volume = root_volume(root, &pool.name, req.size_bytes);
+    let content = vm.spec.root_content().unwrap_or(VolumeContent::Rootfs);
+    let mut volume = root_volume(root, &pool.name, req.size_bytes, content);
     volume.status.node = vm.spec.node;
     let sizes = [(volume.name.clone(), req.size_bytes)].into();
     crate::quota::precheck_new_vm(&state.cluster, &vm.spec, &sizes)?;
@@ -445,7 +493,7 @@ fn guest_values(mut ci: CloudInit, nics: usize) -> Result<CloudInit, ApiError> {
     Ok(ci)
 }
 
-fn root_volume(name: String, pool: &str, size_bytes: u64) -> Volume {
+fn root_volume(name: String, pool: &str, size_bytes: u64, content: VolumeContent) -> Volume {
     let mut volume: Volume = Resource::new(
         name,
         VolumeSpec {
@@ -454,7 +502,7 @@ fn root_volume(name: String, pool: &str, size_bytes: u64) -> Volume {
             pool: pool.into(),
             size_bytes,
             format: ImageFormat::Raw,
-            content: VolumeContent::Rootfs,
+            content,
             base: None,
         },
     );
@@ -473,7 +521,8 @@ fn pending(cluster: &Cluster) -> Result<Vec<(Vm, Volume)>, ApiError> {
                 return None;
             };
             let root = draft.spec.disks.first()?.volume.clone();
-            let mut volume = root_volume(root, &draft.pool, draft.size_bytes);
+            let content = draft.spec.root_content()?;
+            let mut volume = root_volume(root, &draft.pool, draft.size_bytes, content);
             volume.status.node = Some(t.spec.node);
             let mut vm: Vm = Resource::new(draft.name, draft.spec);
             vm.id = t.spec.target;

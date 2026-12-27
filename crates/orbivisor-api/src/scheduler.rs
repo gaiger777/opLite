@@ -2052,19 +2052,30 @@ pub(crate) fn no_container(
 ) -> Option<String> {
     let name = &node.name;
     if spec.container.is_some() {
-        let ready = node.status.containers.as_ref();
-        if !ready.is_some_and(|c| c.ready) {
-            let why = ready
-                .and_then(|c| c.reason.as_deref())
-                .unwrap_or("not reported by the node");
-            return Some(format!("node {name:?} cannot run containers: {why}"));
+        let status = node.status.containers.as_ref();
+        let (ready, reason, what) = if spec.shares_kernel() {
+            let c = status.map(|c| (c.ready, c.reason.as_deref()));
+            (c.is_some_and(|c| c.0), c.and_then(|c| c.1), "containers")
+        } else {
+            let i = status.and_then(|c| c.isolation.as_ref());
+            (
+                i.is_some_and(|i| i.ready),
+                i.and_then(|i| i.reason.as_deref()),
+                "containers with strong isolation",
+            )
+        };
+        if !ready {
+            let why = reason.unwrap_or("not reported by the node");
+            return Some(format!("node {name:?} cannot run {what}: {why}"));
         }
-    } else if !spec.hardened {
-        return None;
     }
-    let (clashes, what): (fn(&VmSpec) -> bool, _) = match spec.container {
-        Some(_) => (|s| s.hardened, "a hardened VM"),
-        None => (|s| s.container.is_some(), "a container"),
+    // 자기 커널을 쓰는 컨테이너는 VM과 같은 이웃이다.
+    let (clashes, what): (fn(&VmSpec) -> bool, _) = if spec.shares_kernel() {
+        (|s| s.hardened, "a hardened VM")
+    } else if spec.hardened {
+        (VmSpec::shares_kernel, "a container")
+    } else {
+        return None;
     };
     inv.vms
         .iter()

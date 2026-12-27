@@ -518,7 +518,7 @@ pub(crate) fn check_backup(state: &AppState, vm: &Vm, dest: &Dest) -> Result<Uui
             check_not_busy(state, vm)?;
             let disks = vm_disks(state, vm)?;
             // 켜진 컨테이너에는 fleecing이 없어 임시 스냅샷에서 읽는다(계획 175).
-            if vm.spec.container.is_some() && !is_stopped(vm) {
+            if vm.spec.shares_kernel() && !is_stopped(vm) {
                 check_disks(state, vm)?;
             }
             let node = backup_node(state, vm, dest, &disks)?;
@@ -536,7 +536,7 @@ pub(crate) fn check_backup(state: &AppState, vm: &Vm, dest: &Dest) -> Result<Uui
     let disks = vm_disks(state, vm)?;
     // 실행 중인 VM은 임시 스냅샷에서 읽는다.
     if !is_stopped(vm)
-        && vm.spec.container.is_none()
+        && !vm.spec.shares_kernel()
         && let Some((volume, _)) = disks
             .iter()
             .find(|(v, p)| !pool_kind_supports_snapshots(&p.spec.backend, v.spec.format))

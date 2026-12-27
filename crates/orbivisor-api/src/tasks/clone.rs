@@ -16,7 +16,7 @@ use orbivisor_types::resource::Resource;
 use orbivisor_types::runtime::ImageFormat;
 use orbivisor_types::snapshot::SnapshotPhase;
 use orbivisor_types::storage::{
-    PoolBackend, StoragePool, StoragePoolSpec, Volume, VolumeContent, VolumeSpec,
+    PoolBackend, StoragePool, StoragePoolSpec, Volume, VolumeSpec,
     default_pool_format, pool_error_on, pool_formats, pool_is_block, pool_listed_on,
     pool_supports_linked_clones, pool_usable_on,
 };
@@ -213,7 +213,11 @@ async fn clone(
             // 임시 스냅샷(계획 157)은 TPM을 담지 않으므로 원본을 본다.
             let had_tpm = snapshot.status.tpm_node.is_some()
                 || (task.spec.op.needs_clone_snapshot() && vm.status.tpm_sha256.is_some());
-            (snapshot.spec.vm_spec, Some(id.to_string()), had_tpm)
+            let spec = VmSpec {
+                container: vm.spec.container,
+                ..snapshot.spec.vm_spec
+            };
+            (spec, Some(id.to_string()), had_tpm)
         }
         None if !stopped => return Err("VM is running; stop it or clone from a snapshot".into()),
         None => (vm.spec.clone(), None, vm.status.tpm_sha256.is_some()),
@@ -305,7 +309,7 @@ async fn clone(
         taken.insert(copy_name.clone());
         let format = if links[i] {
             linked_format(target)
-        } else if source.spec.content == VolumeContent::Rootfs {
+        } else if source.spec.content.is_root() {
             ImageFormat::Raw
         } else {
             copy_format(source_pool, target, source.spec.format, qcow2_ok)
@@ -542,9 +546,7 @@ pub(crate) fn unlinkable(
             target.name, source_pool.name, source.name
         ));
     }
-    if source.spec.content == VolumeContent::Rootfs
-        && linked_format(source_pool) != ImageFormat::Raw
-    {
+    if source.spec.content.is_root() && linked_format(source_pool) != ImageFormat::Raw {
         return Some(format!(
             "disk{disk}: pool {:?} cannot hold linked clones of a container root",
             source_pool.name
