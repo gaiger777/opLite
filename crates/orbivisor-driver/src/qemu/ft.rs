@@ -1,5 +1,7 @@
 //! 무중단 이중화(FT, 계획 177)의 QEMU 쪽. FT VM은 따로 꾸린 QEMU(COLO가 되는 판)로만 켠다.
 
+use std::sync::atomic::Ordering;
+
 use orbivisor_qemu::Accel;
 use orbivisor_types::ft::NodeFt;
 use serde_json::Value;
@@ -81,6 +83,9 @@ async fn ask(path: &Path, args: &[&str]) -> String {
 pub(super) const SECONDARY_MARK: &str = "ft-secondary";
 /// 보조가 덧씌움 이미지를 두는 VM 상태 디렉터리 안 폴더
 const OVERLAY_DIR: &str = "ft";
+/// 보조였던 이 노드가 이겼고, 덧씌움에 아직 디스크로 합치지 않은 쓰기가 있다. 이 파일이 없으면 덧씌움은 버린다: 밖으로 말하기 전이라 주의
+/// 쓰기가 다 든 디스크가 그대로 옳다.
+const TAKEN_MARK: &str = "taken";
 /// 덧씌움에 남아 있어야 하는 자리: 디스크 크기 합의 이만큼과 이 바이트 가운데 큰 쪽
 const OVERLAY_PERCENT: u64 = 10;
 const OVERLAY_MIN_BYTES: u64 = 2 << 30;
@@ -88,6 +93,10 @@ const OVERLAY_MIN_BYTES: u64 = 2 << 30;
 const CHECKPOINT_MS: u64 = 2000;
 /// 메모리를 다 보내기까지의 한도
 const SEED_MEMORY_TIMEOUT: Duration = Duration::from_secs(1800);
+/// 짝을 잃은 보조가 하던 체크포인트를 놓기까지
+const LEAVE_TIMEOUT: Duration = Duration::from_secs(1);
+/// 덧씌움을 디스크로 합치기까지의 한도
+const MERGE_TIMEOUT: Duration = Duration::from_secs(1800);
 /// 두 쪽이 함께 돌기 시작하기까지, 또는 홀로 돌기까지의 한도
 const SETTLE_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -112,6 +121,8 @@ pub struct FtLinks {
 pub struct FtProgress {
     /// 두 QEMU가 짝으로 돈다.
     pub colo: bool,
+    /// 짝과 떨어졌고 QEMU가 [`QemuHypervisor::take_over`]를 기다린다.
+    pub left: bool,
     /// 켜진 뒤 모든 vCPU가 돈 시간의 합
     pub vcpu_ns: u64,
 }
@@ -289,19 +300,18 @@ pub(super) async fn refuse_paired(id: Uuid, qmp: &QmpClient) -> Result<(), Drive
 }
 
 impl QemuHypervisor {
-    /// FT VM의 tap을 QEMU를 띄우기 전에 막거나(보조) 연다.
-    pub(super) async fn gate_taps(&self, taps: &[Tap], closed: bool) -> Result<(), DriverError> {
-        if taps.is_empty() {
-            return Ok(());
-        }
-        let Some(gate) = &self.ft_gate else {
-            return Err(DriverError::InvalidSpec(
-                "ft_unavailable: this node cannot block the network of a VM (nftables)".into(),
-            ));
-        };
-        let state = if closed { Gate::Closed } else { Gate::Open };
-        for tap in taps {
-            gate.set(&tap.ifname, state).await?;
+    /// VM의 tap을 모두 막거나 연다.
+    pub async fn gate(&self, vm: &VmRuntimeSpec, state: Gate) -> Result<(), DriverError> {
+        for nic in &vm.nics {
+            let NicBackend::Tap { ifname, .. } = &nic.backend else {
+                continue;
+            };
+            let Some(gate) = &self.ft_gate else {
+                return Err(DriverError::InvalidSpec(
+                    "ft_unavailable: this node cannot block the network of a VM (nftables)".into(),
+                ));
+            };
+            gate.set(ifname, state).await?;
         }
         Ok(())
     }
@@ -310,7 +320,11 @@ impl QemuHypervisor {
         self.state_dir(id).join(OVERLAY_DIR)
     }
 
-    /// 디스크마다 빈 덧씌움 둘을 만든다. 자리가 모자라면 아무것도 만들지 않는다.
+    pub(super) fn has_unmerged_overlays(&self, id: Uuid) -> bool {
+        self.overlay_dir(id).join(TAKEN_MARK).exists()
+    }
+
+    /// 디스크마다 빈 덧씌움을 만든다. 자리가 모자라면 아무것도 만들지 않는다.
     async fn make_overlays(&self, vm: &VmRuntimeSpec) -> Result<(), DriverError> {
         let mut sizes = Vec::new();
         for disk in &vm.disks {
@@ -328,8 +342,7 @@ impl QemuHypervisor {
             )));
         }
         for (i, size) in sizes.iter().enumerate() {
-            let n = vm.hotplug.as_ref().map_or(i, |l| l.disk_slot(i));
-            for path in overlay_paths(&dir, n) {
+            for path in overlay_paths(&dir, slot(vm, i)) {
                 remove_if_exists(&path)?;
                 let size = size.to_string();
                 let path = path.as_os_str();
@@ -348,6 +361,12 @@ impl QemuHypervisor {
         listen: &str,
         ports: RangeInclusive<u16>,
     ) -> Result<FtLinks, DriverError> {
+        if self.has_unmerged_overlays(vm.id) {
+            return Err(DriverError::InvalidSpec(format!(
+                "ft_unmerged: the last failover of VM {} is not merged into its disks yet",
+                vm.id
+            )));
+        }
         let paths = self.paths(vm.id)?;
         if self.handle(vm.id).is_some() || liveness(&paths.pidfile) != Liveness::Dead {
             return Err(DriverError::Migration(format!(
@@ -469,22 +488,12 @@ impl QemuHypervisor {
         let qmp = &handle.qmp;
         let n = disk.n;
         let mut below = disk.node.clone();
-        for (path, name) in overlay_paths(&self.overlay_dir(id), n)
-            .iter()
-            .zip([format!("ft-hidden{n}"), format!("ft-active{n}")])
-        {
-            let file = std::fs::File::options().read(true).write(true).open(path)?;
-            if let Some(ctx) = self.running_label(handle, true) {
-                crate::selinux::set_fd(std::os::fd::AsFd::as_fd(&file), &ctx)?;
-            }
-            let set = qmp_call(qmp.add_fd(&name, file.into()), "QMP add-fd").await?;
-            let node = json!({
-                "driver": "qcow2", "node-name": name, "backing": below,
-                "file": { "driver": "file", "filename": format!("/dev/fdset/{set}") },
-            });
-            let added = qmp_call(qmp.blockdev_add(node), "QMP blockdev-add").await;
-            release_fdsets(qmp, id, &[set]).await;
-            added?;
+        let [hidden, active, _] = overlay_paths(&self.overlay_dir(id), n);
+        for (path, name) in [
+            (hidden, format!("ft-hidden{n}")),
+            (active, format!("ft-active{n}")),
+        ] {
+            self.add_overlay(id, handle, &path, &name, &below).await?;
             below = name;
         }
         let replication = json!({
@@ -495,6 +504,30 @@ impl QemuHypervisor {
             qmp_call(qmp.blockdev_add(node), "QMP blockdev-add").await?;
         }
         Ok(())
+    }
+
+    /// 노드 `below` 위에 덧씌움 `path`를 `name`으로 얹는다.
+    async fn add_overlay(
+        &self,
+        id: Uuid,
+        handle: &VmHandle,
+        path: &Path,
+        name: &str,
+        below: &str,
+    ) -> Result<(), DriverError> {
+        let qmp = &handle.qmp;
+        let file = std::fs::File::options().read(true).write(true).open(path)?;
+        if let Some(ctx) = self.running_label(handle, true) {
+            crate::selinux::set_fd(std::os::fd::AsFd::as_fd(&file), &ctx)?;
+        }
+        let set = qmp_call(qmp.add_fd(name, file.into()), "QMP add-fd").await?;
+        let node = json!({
+            "driver": "qcow2", "node-name": name, "backing": below,
+            "file": { "driver": "file", "filename": format!("/dev/fdset/{set}") },
+        });
+        let added = qmp_call(qmp.blockdev_add(node), "QMP blockdev-add").await;
+        release_fdsets(qmp, id, &[set]).await;
+        added
     }
 
     /// 도는 VM을 노드 `host`에서 `links`로 기다리는 보조와 짝짓는다. 실패하면 보통 VM으로 되돌린다(보조는 부른 쪽이 끈다).
@@ -531,6 +564,7 @@ impl QemuHypervisor {
                 "the secondary has other NICs than the VM".into(),
             ));
         }
+        handle.colo_left.store(false, Ordering::Relaxed);
         let tls = self.tls_dir()?;
         let add = qmp.add_tls_creds(TLS, &tls, TlsEndpoint::Client);
         qmp_call(add, "QMP object-add").await?;
@@ -732,6 +766,11 @@ impl QemuHypervisor {
                 "VM {id} is a secondary on this node"
             )));
         }
+        if self.has_unmerged_overlays(id) {
+            return Err(DriverError::InvalidSpec(format!(
+                "ft_unmerged: the last failover of VM {id} is not merged into its disks yet"
+            )));
+        }
         let qmp = &handle.qmp;
         let objects = ours(qmp, "qom-list", json!({ "path": "/objects" }), "name").await?;
         if !objects.iter().any(|o| o == TLS) {
@@ -802,7 +841,7 @@ impl QemuHypervisor {
             let lost = ask_qmp(qmp, "x-colo-lost-heartbeat", json!({})).await;
             note("colo", lost.map(drop));
         }
-        note("continue", settle_alone(qmp).await);
+        note("continue", settle_alone(qmp, true).await);
         for chardev in ours(qmp, "query-chardev", json!({}), "label").await? {
             let remove = ask_qmp(qmp, "chardev-remove", json!({ "id": chardev })).await;
             note("chardev", remove.map(drop));
@@ -813,17 +852,7 @@ impl QemuHypervisor {
         {
             let back = self.halted(id, &handle, async {
                 for disk in &disks {
-                    // 끼우다 멈췄으면 빈 노드가 이미 있다.
-                    if !has(&format!("ft-gap{}", disk.n)) {
-                        park(qmp, disk).await?;
-                    } else {
-                        set_drive(qmp, disk.n, &format!("ft-gap{}", disk.n)).await?;
-                    }
-                    let q = format!("ft-q{}", disk.n);
-                    if has(&q) {
-                        qmp_call(qmp.blockdev_del(&q), "QMP blockdev-del").await?;
-                    }
-                    unpark(qmp, disk, &disk.node).await?;
+                    self.drop_quorum(qmp, disk).await?;
                 }
                 Ok(())
             });
@@ -845,11 +874,213 @@ impl QemuHypervisor {
         }
     }
 
+    /// 이 노드가 혼자 이어 간다. 기록에서 이긴 뒤에만 부른다. 끊긴 뒤 다시 불러도 같다. 보조였으면 덧씌움이 남으므로 이어서
+    /// [`Self::merge`]를 부른다.
+    pub async fn take_over(&self, vm: &VmRuntimeSpec) -> Result<(), DriverError> {
+        let handle = self.running_handle(vm.id)?;
+        let mark = handle.paths.dir.join(SECONDARY_MARK);
+        if mark.exists() {
+            self.promote(vm, &handle).await?;
+            return Ok(remove_if_exists(&mark)?);
+        }
+        // 묶여 있던 패킷은 짝을 풀 때 나가므로 먼저 연다.
+        self.gate(vm, Gate::Open).await?;
+        if self.has_unmerged_overlays(vm.id) {
+            return Ok(());
+        }
+        self.unprotect(vm.id).await
+    }
+
+    async fn promote(&self, vm: &VmRuntimeSpec, handle: &VmHandle) -> Result<(), DriverError> {
+        let (id, qmp) = (vm.id, &handle.qmp);
+        if !self.has_unmerged_overlays(id) {
+            yank(qmp).await?;
+            // 하던 체크포인트를 놓아야 손님의 상태와 디스크가 더 바뀌지 않는다. 알림을 놓쳤으면(다시 붙은 데몬) 다 기다린다.
+            let left = async {
+                while !handle.colo_left.load(Ordering::Relaxed) {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            };
+            let _ = tokio::time::timeout(LEAVE_TIMEOUT, left).await;
+            // 살아 있는 옛 주가 이 노드의 디스크에 더 쓰지 못하게 한다. 이미 껐으면 QEMU가 켜져 있지 않다고 답한다.
+            match qmp_call(qmp.nbd_server_stop(), "QMP nbd-server-stop").await {
+                Ok(()) | Err(DriverError::Qmp(QmpError::Command { .. })) => {}
+                Err(e) => return Err(e),
+            }
+            // QEMU는 넘어갈 때 덧씌움 둘을 스스로 디스크로 합치고 곧바로 갈아탄다. 그 뒤의 쓰기까지 디스크에 있으면 덧씌움을 다시 합칠 수
+            // 없으므로, 손님의 새 쓰기는 한 겹 위에 따로 받는다. `stop`은 모든 노드를 비운다(flush).
+            qmp_call(qmp.stop(), "QMP stop").await?;
+            for disk in &disks(qmp).await? {
+                let (gap, top) = (format!("ft-gap{}", disk.n), format!("ft-top{}", disk.n));
+                match has_node(qmp, &gap).await? {
+                    true => set_drive(qmp, disk.n, &gap).await?,
+                    false => park(qmp, disk).await?,
+                }
+                if !has_node(qmp, &top).await? {
+                    let [_, _, path] = overlay_paths(&self.overlay_dir(id), disk.n);
+                    let below = format!("ft-q{}", disk.n);
+                    self.add_overlay(id, handle, &path, &top, &below).await?;
+                }
+                unpark(qmp, disk, &top).await?;
+            }
+            let dir = self.overlay_dir(id);
+            std::fs::File::create(dir.join(TAKEN_MARK))?.sync_all()?;
+            std::fs::File::open(&dir)?.sync_all()?;
+        }
+        for object in ours(qmp, "qom-list", json!({ "path": "/objects" }), "name").await? {
+            if object.starts_with("ft-in") || object.starts_with("ft-out") {
+                qmp_call(qmp.object_del(&object), "QMP object-del").await?;
+            }
+        }
+        // 손님이 이어지자마자 내는 GARP가 나가게 먼저 연다.
+        self.gate(vm, Gate::Open).await?;
+        if colo_mode(qmp).await? {
+            ask_qmp(qmp, "x-colo-lost-heartbeat", json!({})).await?;
+        }
+        settle_alone(qmp, false).await
+    }
+
+    /// 이긴 보조의 덧씌움을 도는 채로 디스크에 합치고 보통 VM으로 되돌린다. 할 것이 없거나 끊긴 뒤 다시 불러도 된다. 덧씌움 파일은 남긴다
+    /// ([`Self::discard_overlays`]).
+    pub async fn merge(&self, id: Uuid) -> Result<(), DriverError> {
+        let handle = self.running_handle(id)?;
+        let qmp = &handle.qmp;
+        if handle.paths.dir.join(SECONDARY_MARK).exists() {
+            return Err(DriverError::InvalidSpec(format!(
+                "VM {id} has not taken over on this node"
+            )));
+        }
+        if !self.has_unmerged_overlays(id) {
+            return self.unprotect(id).await;
+        }
+        let deadline = tokio::time::Instant::now() + MERGE_TIMEOUT;
+        let disks = disks(qmp).await?;
+        let mut jobs = Vec::new();
+        for disk in &disks {
+            // QEMU가 하는 합치기는 보이지 않는다. 끝나 갈아타면 그 노드를 쓰는 곳이 없어져 지워진다.
+            let active = format!("ft-active{}", disk.n);
+            while !release_node(qmp, &active).await? {
+                if tokio::time::Instant::now() >= deadline {
+                    return Err(DriverError::Timeout("QEMU to merge the overlays"));
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            release_node(qmp, &format!("ft-hidden{}", disk.n)).await?;
+            // 앞선 회차가 이미 갈아탔으면 지워진다. 그때 다시 합치면 그 뒤의 쓰기를 덮는다.
+            let (job, top) = (format!("ft-merge{}", disk.n), format!("ft-top{}", disk.n));
+            clear_jobs(qmp, &[&job]).await?;
+            if !release_node(qmp, &top).await? {
+                let args = json!({
+                    "job-id": job, "device": top, "base-node": format!("ft-q{}", disk.n),
+                    "auto-dismiss": false,
+                });
+                ask_qmp(qmp, "block-commit", args).await?;
+                jobs.push(job);
+            }
+        }
+        wait_commits(qmp, &jobs, deadline, JobInfo::is_ready).await?;
+        // 갈아탄 뒤 표시를 지우기까지 손님이 쓰면 안 된다. 그 사이 노드가 죽으면 다음에 켤 때 덧씌움이 새 쓰기를 덮는다.
+        self.halted(id, &handle, async {
+            for job in &jobs {
+                qmp_call(qmp.job_complete(job), "QMP job-complete").await?;
+            }
+            wait_commits(qmp, &jobs, deadline, JobInfo::is_concluded).await?;
+            for job in &jobs {
+                qmp_call(qmp.job_dismiss(job), "QMP job-dismiss").await?;
+            }
+            for disk in &disks {
+                release_node(qmp, &format!("ft-top{}", disk.n)).await?;
+                self.drop_quorum(qmp, disk).await?;
+            }
+            // 멈춘 VM의 `stop`은 모든 노드를 비우기만 한다(flush).
+            qmp_call(qmp.stop(), "QMP stop").await?;
+            self.clear_taken(id)
+        })
+        .await?;
+        self.unprotect(id).await
+    }
+
+    /// 꺼진 VM의 덧씌움을 디스크에 합친다. 이긴 뒤 다 합치기 전에 QEMU나 노드가 죽은 것이다. 합칠 것이 없으면 아무것도 하지 않는다.
+    pub async fn merge_offline(&self, vm: &VmRuntimeSpec) -> Result<(), DriverError> {
+        let id = vm.id;
+        let paths = self.paths(id)?;
+        if self.handle(id).is_some() || liveness(&paths.pidfile) != Liveness::Dead {
+            return Err(DriverError::InvalidSpec(format!(
+                "VM {id} is running on this node"
+            )));
+        }
+        if !self.has_unmerged_overlays(id) {
+            return Ok(());
+        }
+        let dir = self.overlay_dir(id);
+        let each = || {
+            let overlays = |(i, disk)| (disk, overlay_paths(&dir, slot(vm, i)));
+            vm.disks.iter().enumerate().map(overlays)
+        };
+        // 디스크를 건드리기 전에 모두 성한지 본다.
+        for path in each().flat_map(|(_, paths)| paths) {
+            check_overlay(&path).await?;
+        }
+        for (disk, [hidden, active, top]) in each() {
+            let (disk, format) = (disk.path.as_path(), format_name(disk.format));
+            // 덧씌움마다 아래 것을 적어 넣고 합친다. 위의 것이 그대로 남으므로 끊겨도 처음부터 다시 하면 된다.
+            for (overlay, below, format) in [
+                (&active, hidden.as_path(), "qcow2"),
+                (&hidden, disk, format),
+                (&top, disk, format),
+            ] {
+                let rebase = ["rebase", "-q", "-u", "-f", "qcow2", "-F", format, "-b"];
+                let rebase = rebase.map(AsRef::as_ref);
+                qemu_img(&[&rebase[..], &[below.as_os_str(), overlay.as_os_str()]].concat())
+                    .await?;
+                let commit = ["commit", "-q", "-d", "-f", "qcow2"].map(AsRef::as_ref);
+                qemu_img(&[&commit[..], &[overlay.as_os_str()]].concat()).await?;
+            }
+        }
+        self.clear_taken(id)
+    }
+
+    /// 합치기를 기록한 뒤 덧씌움 파일을 지운다.
+    pub fn discard_overlays(&self, id: Uuid) -> Result<(), DriverError> {
+        if self.has_unmerged_overlays(id) {
+            return Err(DriverError::InvalidSpec(format!(
+                "ft_unmerged: the last failover of VM {id} is not merged into its disks yet"
+            )));
+        }
+        match std::fs::remove_dir_all(self.overlay_dir(id)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+            _ => Ok(()),
+        }
+    }
+
+    fn clear_taken(&self, id: Uuid) -> Result<(), DriverError> {
+        let dir = self.overlay_dir(id);
+        remove_if_exists(&dir.join(TAKEN_MARK))?;
+        Ok(std::fs::File::open(&dir)?.sync_all()?)
+    }
+
+    /// 장치를 `ft-q`에서 디스크로 되돌린다. 손님이 멈춰 있어야 하고, 끊긴 뒤 다시 불러도 된다.
+    async fn drop_quorum(&self, qmp: &QmpClient, disk: &Disk) -> Result<(), DriverError> {
+        let gap = format!("ft-gap{}", disk.n);
+        match has_node(qmp, &gap).await? {
+            true => set_drive(qmp, disk.n, &gap).await?,
+            false => park(qmp, disk).await?,
+        }
+        let q = format!("ft-q{}", disk.n);
+        if has_node(qmp, &q).await? {
+            qmp_call(qmp.blockdev_del(&q), "QMP blockdev-del").await?;
+        }
+        // 보조였으면 합친 뒤의 replication이 디스크를 쥐고 있다.
+        release_node(qmp, &format!("ft-rep{}", disk.n)).await?;
+        unpark(qmp, disk, &disk.node).await
+    }
+
     /// 짝으로 도는지와 손님이 나아간 만큼. 주와 보조 어느 쪽에서든 부른다.
     pub async fn progress(&self, id: Uuid) -> Result<FtProgress, DriverError> {
         let handle = self.running_handle(id)?;
         Ok(FtProgress {
             colo: colo_mode(&handle.qmp).await?,
+            left: handle.colo_left.load(Ordering::Relaxed),
             vcpu_ns: vcpu_time(&handle.qmp, handle.pid).await?,
         })
     }
@@ -877,14 +1108,15 @@ async fn yank(qmp: &QmpClient) -> Result<(), DriverError> {
         .map(drop)
 }
 
-/// 짝을 푼 손님이 다시 돌기를 기다린다. 사용자가 멈춘 VM(`paused`)은 그대로 둔다.
-async fn settle_alone(qmp: &QmpClient) -> Result<(), DriverError> {
+/// 짝을 푼 손님이 다시 돌기를 기다린다. `may_pause`면 멈춰 있는 것(사용자가 멈춘 VM)도 받는다.
+async fn settle_alone(qmp: &QmpClient, may_pause: bool) -> Result<(), DriverError> {
     let deadline = tokio::time::Instant::now() + SETTLE_TIMEOUT;
     loop {
         let paired = colo_mode(qmp).await?;
         let state = qmp_call(qmp.query_status(), "QMP query-status").await?;
         match state {
-            RunState::Running | RunState::Paused | RunState::Shutdown if !paired => return Ok(()),
+            RunState::Running | RunState::Shutdown if !paired => return Ok(()),
+            RunState::Paused if !paired && may_pause => return Ok(()),
             _ if tokio::time::Instant::now() >= deadline => {
                 tracing::warn!(
                     ?state,
@@ -898,9 +1130,87 @@ async fn settle_alone(qmp: &QmpClient) -> Result<(), DriverError> {
     }
 }
 
-/// 디스크 `disk{n}`의 (hidden, active)
-fn overlay_paths(dir: &Path, n: usize) -> [PathBuf; 2] {
-    ["hidden", "active"].map(|kind| dir.join(format!("disk{n}-{kind}.qcow2")))
+/// 디스크 `disk{n}`의 덧씌움을 아래부터: 주가 덮어쓰기 전의 내용, 보조 손님의 쓰기, 이긴 뒤 손님의 쓰기
+fn overlay_paths(dir: &Path, n: usize) -> [PathBuf; 3] {
+    ["hidden", "active", "top"].map(|kind| dir.join(format!("disk{n}-{kind}.qcow2")))
+}
+
+fn slot(vm: &VmRuntimeSpec, i: usize) -> usize {
+    vm.hotplug.as_ref().map_or(i, |l| l.disk_slot(i))
+}
+
+async fn has_node(qmp: &QmpClient, name: &str) -> Result<bool, DriverError> {
+    let nodes = qmp_call(qmp.query_block_nodes(), "QMP query-named-block-nodes").await?;
+    Ok(nodes.iter().any(|n| n.node_name == name))
+}
+
+/// 쓰는 곳이 없는 노드를 지운다. 아직 쓰이면 `false`, 이미 없으면 `true`
+async fn release_node(qmp: &QmpClient, name: &str) -> Result<bool, DriverError> {
+    if !has_node(qmp, name).await? {
+        return Ok(true);
+    }
+    match qmp_call(qmp.blockdev_del(name), "QMP blockdev-del").await {
+        Ok(()) => Ok(true),
+        Err(DriverError::Qmp(QmpError::Command { .. })) => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+async fn wait_commits(
+    qmp: &QmpClient,
+    ids: &[String],
+    deadline: tokio::time::Instant,
+    until: fn(&JobInfo) -> bool,
+) -> Result<(), DriverError> {
+    loop {
+        let jobs = query_jobs(qmp).await?;
+        let mut done = true;
+        for id in ids {
+            let job = jobs.iter().find(|j| &j.id == id);
+            let failed = match job {
+                Some(job) if job.is_concluded() => job.error.clone(),
+                Some(_) => None,
+                None => Some("the job is gone".into()),
+            };
+            if let Some(why) = failed {
+                return Err(DriverError::Migration(format!(
+                    "merging the overlays of the last failover failed: {why}"
+                )));
+            }
+            done &= job.is_some_and(until);
+        }
+        if done {
+            return Ok(());
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return Err(DriverError::Timeout("the overlays to be merged"));
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+/// 덧씌움 이미지가 성한지. QEMU가 죽으면 새는 자리는 남을 수 있다(`qemu-img check`의 3).
+async fn check_overlay(path: &Path) -> Result<(), DriverError> {
+    let check = tokio::process::Command::new("qemu-img")
+        .args(["check", "-q", "-f", "qcow2"])
+        .arg(path)
+        .output();
+    let out = check.await?;
+    if matches!(out.status.code(), Some(0 | 3)) {
+        return Ok(());
+    }
+    Err(DriverError::InvalidSpec(format!(
+        "ft_unmerged: {} is damaged: {}",
+        path.display(),
+        String::from_utf8_lossy(&out.stderr).trim()
+    )))
+}
+
+fn format_name(format: ImageFormat) -> &'static str {
+    match format {
+        ImageFormat::Qcow2 => "qcow2",
+        ImageFormat::Raw => "raw",
+    }
 }
 
 async fn virtual_size(disk: &RuntimeDisk) -> Result<u64, DriverError> {
@@ -909,11 +1219,7 @@ async fn virtual_size(disk: &RuntimeDisk) -> Result<u64, DriverError> {
             "fault tolerance needs a separate disk on each node".into(),
         ));
     }
-    let format = match disk.format {
-        ImageFormat::Qcow2 => "qcow2",
-        ImageFormat::Raw => "raw",
-    };
-    let info = ["info", "--output=json", "-f", format].map(AsRef::as_ref);
+    let info = ["info", "--output=json", "-f", format_name(disk.format)].map(AsRef::as_ref);
     let out = qemu_img(&[&info[..], &[disk.path.as_os_str()]].concat()).await?;
     let info: Value = serde_json::from_slice(&out).unwrap_or_default();
     info["virtual-size"].as_u64().ok_or_else(|| {

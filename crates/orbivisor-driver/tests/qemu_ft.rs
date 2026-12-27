@@ -7,12 +7,12 @@ use std::io::{Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
-use orbivisor_driver::ft_gate::FtGate;
+use orbivisor_driver::ft_gate::{FtGate, Gate};
 use orbivisor_driver::qemu::ft::FtLinks;
 use orbivisor_driver::{
     DriverError, HostNet, Hypervisor, IpRoute, MirrorOptions, Nft, Overlay, OverlayChanges,
@@ -256,6 +256,8 @@ struct Pair {
     b: Node,
     /// 연 tap의 ARP를 살려 두는 일. 데몬의 심장 박동이 할 일이다.
     refresh: tokio::task::JoinHandle<()>,
+    /// 살려 둘 tap. 이긴 노드의 것으로 바꾼다.
+    alive: Arc<Mutex<String>>,
 }
 
 impl Drop for Pair {
@@ -329,6 +331,11 @@ impl Pair {
                 "1",
             ],
         );
+        // 정해 두지 않으면 tap이 생기고 없어질 때 브리지의 MAC이 바뀌어 손님이 아는 상대의 주소가 틀려진다.
+        run(
+            "ip",
+            &["link", "set", BRIDGE, "address", "02:00:00:00:09:02"],
+        );
         run("ip", &["addr", "add", "10.9.0.2/24", "dev", BRIDGE]);
         run("ip", &["link", "set", BRIDGE, "up"]);
         let (ca_pem, ca) = authority();
@@ -380,6 +387,7 @@ impl Pair {
             a,
             b,
             refresh: tokio::spawn(async {}),
+            alive: Default::default(),
         }
     }
 
@@ -387,9 +395,11 @@ impl Pair {
     async fn boot(&mut self) -> Uuid {
         let id = Uuid::now_v7();
         self.a.hv.start(&self.a.vm(id), None).await.unwrap();
-        let tap = tap_name(id, 0);
+        *self.alive.lock().unwrap() = tap_name(id, 0);
+        let alive = self.alive.clone();
         self.refresh = tokio::spawn(async move {
             loop {
+                let tap = alive.lock().unwrap().clone();
                 let _ = Nft::default().refresh(std::slice::from_ref(&tap)).await;
                 tokio::time::sleep(Duration::from_millis(500)).await;
             }
@@ -408,9 +418,66 @@ impl Pair {
             .unwrap()
     }
 
+    /// 켜고 이중화한 뒤 보조의 손님이 나아가는 것까지 본다.
+    async fn protected(&mut self) -> Uuid {
+        run(
+            "nft",
+            &[
+                "add table bridge it; add chain bridge it pre { type filter hook prerouting priority 0; }",
+            ],
+        );
+        let id = self.boot().await;
+        for index in [0, 1] {
+            let tap = tap_name(id, index);
+            run(
+                "nft",
+                &[&format!(
+                    "add rule bridge it pre iifname {tap} counter comment {tap}"
+                )],
+            );
+        }
+        let links = self.secondary(id).await;
+        self.a
+            .hv
+            .protect(id, HOST, &links, &mirror(None))
+            .await
+            .unwrap();
+        self.b.moves_on(id, 10).await;
+        id
+    }
+
+    /// 보조가 이어 가고, 이어 간 순간까지 주의 손님이 쓴 것을 돌려준다.
+    async fn secondary_wins(&self, id: Uuid) {
+        *self.alive.lock().unwrap() = tap_name(id, 1);
+        let started = Instant::now();
+        self.b.hv.take_over(&self.b.vm(id)).await.unwrap();
+        println!("이어받기 {:?}", started.elapsed());
+    }
+
     async fn kill_secondary(&self, id: Uuid) {
         let _ = self.b.hv.stop(id, StopMode::Force).await;
     }
+}
+
+/// 정리할 틈 없이 죽인다.
+async fn kill(node: &Node, id: Uuid) {
+    let pattern = format!("{}/run", node.root.display());
+    run("pkill", &["-9", "-f", &pattern]);
+    let limit = Instant::now() + Duration::from_secs(20);
+    // 드라이버가 끝을 알고 치우면 실행 폴더가 없어진다.
+    while node.root.join("run/vm").join(id.to_string()).exists() {
+        assert!(Instant::now() < limit, "죽은 QEMU가 남음");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// 이 tap에서 브리지로 나온 프레임 수
+fn frames(id: Uuid, index: usize) -> u64 {
+    let tap = tap_name(id, index);
+    let rules = run("nft", &["list", "chain", "bridge", "it", "pre"]);
+    let rule = rules.lines().find(|l| l.contains(&tap)).unwrap();
+    let mut words = rule.split_whitespace().skip_while(|w| *w != "packets");
+    words.nth(1).unwrap().parse().unwrap()
 }
 
 fn mirror(speed: Option<u64>) -> MirrorOptions {
@@ -436,6 +503,7 @@ impl Client {
         tcp.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
         let stop = Arc::new(AtomicBool::new(false));
         let asked = stop.clone();
+        let opened = Instant::now();
         let thread = std::thread::spawn(move || {
             let (mut i, mut worst) = (0u64, Duration::ZERO);
             while !asked.load(Ordering::Relaxed) {
@@ -449,7 +517,14 @@ impl Client {
                 if got.split([' ', '\0']).next() != Some(i.to_string().as_str()) {
                     return Err(format!("want {i}, got {got:?}"));
                 }
-                worst = worst.max(sent.elapsed());
+                let took = sent.elapsed();
+                if took > Duration::from_millis(500) {
+                    println!(
+                        "늦은 답 {i}: {took:?}, 연결한 지 {:?}에 보냄",
+                        sent - opened
+                    );
+                }
+                worst = worst.max(took);
                 std::thread::sleep(Duration::from_millis(100));
             }
             Ok((i, worst))
@@ -647,4 +722,178 @@ async fn no_room_for_the_overlay_refuses_before_touching_the_vm() {
     assert_eq!(left, "");
     let taps = run("ip", &["-br", "link"]);
     assert!(!taps.contains(&tap_name(id, 1)), "{taps}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn primary_killed() {
+    let mut p = Pair::new().await;
+    let id = p.protected().await;
+    let client = Client::connect();
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let (boot, last) = p.a.count(id);
+    kill(&p.a, id).await;
+    p.secondary_wins(id).await;
+    p.b.moves_on(id, 10).await;
+    assert_eq!(p.b.count(id).0, boot);
+    let merged = Instant::now();
+    p.b.hv.merge(id).await.unwrap();
+    println!("합치기 {:?}", merged.elapsed());
+    p.b.moves_on(id, 10).await;
+    let (n, worst) = client.finish();
+    println!("연결 하나로 {n}번, 가장 오래 걸린 답 {worst:?}");
+    assert!(worst < Duration::from_secs(2), "{worst:?}");
+    p.b.hv.discard_overlays(id).unwrap();
+
+    // 이긴 쪽은 이제 보통 VM이라 멈출 수 있고, 디스크 하나에 다 있다.
+    p.b.hv.pause(id).await.unwrap();
+    let (_, now) = p.b.count(id);
+    assert!(now > last);
+    assert_eq!(p.b.missing(&boot, now), Vec::<u64>::new());
+    let parts = p.b.parts(id).await;
+    let left: Vec<&str> = parts.lines().filter(|l| l.contains("ft-")).collect();
+    // 살아 있는 연결의 순번을 고치는 필터만 남는다.
+    assert!(left.iter().all(|l| l.contains("ft-rew")), "{left:#?}");
+    p.b.hv.resume(id).await.unwrap();
+
+    // 이긴 쪽을 주로 다시 이중화하고 또 죽인다.
+    p.b.hv.merge(id).await.unwrap();
+    let vm = p.a.vm(id);
+    let ports = 61000..=61019;
+    let links =
+        p.a.hv
+            .start_secondary(&vm, p.b.id, HOST, ports)
+            .await
+            .unwrap();
+    p.b.hv
+        .protect(id, HOST, &links, &mirror(None))
+        .await
+        .unwrap();
+    p.a.moves_on(id, 10).await;
+    let client = Client::connect();
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let killed = Instant::now();
+    kill(&p.b, id).await;
+    *p.alive.lock().unwrap() = tap_name(id, 0);
+    p.a.hv.take_over(&vm).await.unwrap();
+    println!("두 번째 이어받기 {:?}", killed.elapsed());
+    p.a.hv.merge(id).await.unwrap();
+    p.a.moves_on(id, 10).await;
+    let (n, worst) = client.finish();
+    println!("연결 하나로 {n}번, 가장 오래 걸린 답 {worst:?}");
+    assert!(worst < Duration::from_secs(2), "{worst:?}");
+    p.a.hv.pause(id).await.unwrap();
+    let (again, now) = p.a.count(id);
+    assert_eq!(again, boot);
+    assert_eq!(p.a.missing(&boot, now), Vec::<u64>::new());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn secondary_killed() {
+    let mut p = Pair::new().await;
+    let id = p.protected().await;
+    let client = Client::connect();
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    kill(&p.b, id).await;
+    p.a.hv.gate(&p.a.vm(id), Gate::Closed).await.unwrap();
+    p.a.hv.take_over(&p.a.vm(id)).await.unwrap();
+    p.a.moves_on(id, 10).await;
+    let (n, worst) = client.finish();
+    println!("연결 하나로 {n}번, 가장 오래 걸린 답 {worst:?}");
+    p.a.hv.pause(id).await.unwrap();
+    let (boot, now) = p.a.count(id);
+    assert_eq!(p.a.missing(&boot, now), Vec::<u64>::new());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn black_hole() {
+    let mut p = Pair::new().await;
+    let id = p.protected().await;
+    let client = Client::connect();
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    // 두 QEMU 사이만 끊는다. 둘 다 살아 있고 서로 끊긴 줄 모른다.
+    run(
+        "nft",
+        &[
+            "add table inet hole; add chain inet hole out { type filter hook output priority 0; }; \
+                  add rule inet hole out tcp dport 61000-61019 drop; add rule inet hole out tcp sport 61000-61019 drop",
+        ],
+    );
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    p.a.hv.gate(&p.a.vm(id), Gate::Closed).await.unwrap();
+    let before = frames(id, 0);
+    p.secondary_wins(id).await;
+    p.b.hv.merge(id).await.unwrap();
+    p.b.moves_on(id, 25).await;
+    assert_eq!(frames(id, 0), before, "진 쪽이 밖으로 말함");
+    assert!(p.a.hv.inspect(id).await.unwrap().is_some());
+    let (n, worst) = client.finish();
+    println!("연결 하나로 {n}번, 가장 오래 걸린 답 {worst:?}");
+    p.b.hv.pause(id).await.unwrap();
+    let (boot, now) = p.b.count(id);
+    assert_eq!(p.b.missing(&boot, now), Vec::<u64>::new());
+    // 진 쪽은 답이 없는 상대에 묶여 있어도 죽는다.
+    p.a.hv.stop(id, StopMode::Force).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn killed_while_merging() {
+    for delay in [0, 2, 10, 40, 1500] {
+        let mut p = Pair::new().await;
+        let id = p.protected().await;
+        kill(&p.a, id).await;
+        p.secondary_wins(id).await;
+        let hv = &p.b.hv;
+        let merged = tokio::time::timeout(Duration::from_millis(delay), async {
+            hv.merge(id).await.unwrap()
+        });
+        let merged = merged.await.is_ok();
+        let (boot, last) = p.b.count(id);
+        kill(&p.b, id).await;
+        println!("{delay}ms: 합침 {merged}, 손님 {last}");
+        let vm = p.b.vm(id);
+        if !merged {
+            let refused = hv.start(&vm, None).await.unwrap_err().to_string();
+            assert!(refused.contains("ft_unmerged"), "{refused}");
+            assert!(hv.discard_overlays(id).is_err());
+        }
+        hv.merge_offline(&vm).await.unwrap();
+        hv.merge_offline(&vm).await.unwrap();
+        assert_eq!(p.b.missing(&boot, last), Vec::<u64>::new());
+        hv.discard_overlays(id).unwrap();
+        hv.start(&vm, None).await.unwrap();
+        hv.stop(id, StopMode::Force).await.unwrap();
+        let _ = Command::new("nft")
+            .args(["delete", "table", "bridge", "it"])
+            .status();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_broken_overlay_does_not_boot() {
+    let mut p = Pair::new().await;
+    let id = p.protected().await;
+    kill(&p.a, id).await;
+    p.secondary_wins(id).await;
+    p.b.moves_on(id, 3).await;
+    kill(&p.b, id).await;
+    let disk = std::fs::read(p.b.disk()).unwrap();
+    let ft = vm_state_dir(&p.b.root.join("state"), id).join("ft");
+    let vm = p.b.vm(id);
+    for name in [
+        "disk0-hidden.qcow2",
+        "disk0-active.qcow2",
+        "disk0-top.qcow2",
+    ] {
+        let path = ft.join(name);
+        let whole = std::fs::read(&path).unwrap();
+        std::fs::write(&path, &whole[..whole.len().min(1000)]).unwrap();
+        let why = p.b.hv.merge_offline(&vm).await.unwrap_err().to_string();
+        assert!(why.contains("ft_unmerged") && why.contains(name), "{why}");
+        std::fs::remove_file(&path).unwrap();
+        p.b.hv.merge_offline(&vm).await.unwrap_err();
+        p.b.hv.start(&vm, None).await.unwrap_err();
+        assert!(std::fs::read(p.b.disk()).unwrap() == disk, "디스크가 바뀜");
+        std::fs::write(&path, whole).unwrap();
+    }
+    p.b.hv.merge_offline(&vm).await.unwrap();
 }

@@ -415,6 +415,8 @@ struct VmHandle {
     agent_pick: std::sync::Mutex<AgentPick>,
     /// 디스크(QEMU 번호 `disk{i}`)마다의 I/O 오류(계획 109) — 모니터가 `BLOCK_IO_ERROR`로 쓴다.
     io_errors: IoErrors,
+    /// 짝(FT)과 떨어졌다. QEMU는 부른 쪽이 정해 줄 때까지 기다린다 — 모니터가 `COLO_EXIT`로 쓴다.
+    colo_left: Arc<std::sync::atomic::AtomicBool>,
     /// 강한 격리 컨테이너의 글자 콘솔([`serial_console`])
     console: Option<JoinHandle<()>>,
 }
@@ -666,11 +668,13 @@ impl QemuHypervisor {
         // 같은 이유로 Started도 이 인스턴스의 Stopped/Crashed보다 항상 먼저 나간다.
         let mut vms = self.vms.lock().unwrap();
         let io_errors = IoErrors::default();
+        let colo_left = Arc::<std::sync::atomic::AtomicBool>::default();
         let monitor = tokio::spawn(monitor(
             id,
             rx,
             guest_events,
             io_errors.clone(),
+            colo_left.clone(),
             Arc::downgrade(&self.vms),
             self.events.clone(),
             paths.clone(),
@@ -690,6 +694,7 @@ impl QemuHypervisor {
                     AgentPick::default()
                 }),
                 io_errors,
+                colo_left,
                 console,
             }),
         );
@@ -883,6 +888,12 @@ impl QemuHypervisor {
                 "qemu_user_unavailable: {why}"
             )));
         }
+        if self.has_unmerged_overlays(vm.id) {
+            return Err(DriverError::InvalidSpec(format!(
+                "ft_unmerged: the disks of VM {} miss writes made after its last failover",
+                vm.id
+            )));
+        }
         let box_image = match vm.kernel_boot() {
             true => Some(self.box_image().await?),
             false => None,
@@ -974,8 +985,11 @@ impl QemuHypervisor {
         // tap은 opld가 만들고 열어 넘긴다(계획 98-4). 실패하면 호출자가 남은 것(tap 포함)을 치운다.
         let taps = self.create_taps(vm).await?;
         if vm.ft.is_some() {
-            self.gate_taps(&taps, matches!(how, Launch::Secondary))
-                .await?;
+            let gate = match how {
+                Launch::Secondary => crate::ft_gate::Gate::Closed,
+                _ => crate::ft_gate::Gate::Open,
+            };
+            self.gate(vm, gate).await?;
         }
         // 보조의 SDN 포트는 이길 때까지 이 노드에 묶이지 않으므로 기다리지 않는다.
         let wait = matches!(how, Launch::Incoming { .. });
@@ -6109,6 +6123,7 @@ async fn monitor(
     mut rx: broadcast::Receiver<QmpEvent>,
     guest_events: bool,
     io_errors: IoErrors,
+    colo_left: Arc<std::sync::atomic::AtomicBool>,
     // Weak: 맵이 핸들을, 핸들이 이 태스크를 소유하므로 강한 참조를 쥐면 순환이 생겨
     // 드라이버를 내려도 QMP 연결이 닫히지 않는다.
     vms: Weak<Mutex<HashMap<Uuid, Arc<VmHandle>>>>,
@@ -6134,6 +6149,9 @@ async fn monitor(
             }
             Ok(ev) if ev.event == "STOP" || ev.event == "RESUME" => guest(EventKind::PauseChanged),
             Ok(ev) if ev.event == "BLOCK_IO_ERROR" => record_io_error(&io_errors, &ev.data),
+            Ok(ev) if ev.event == "COLO_EXIT" => {
+                colo_left.store(true, std::sync::atomic::Ordering::Relaxed)
+            }
             Ok(_) | Err(RecvError::Lagged(_)) => {}
             Err(RecvError::Closed) => break,
         }

@@ -92,6 +92,7 @@ fn set_rules(tap: &str, gate: Gate) -> String {
         ));
     }
     let rule = |dir: &str, rule: &str| format!("add rule {TABLE} {tap}_{dir} {rule}\n");
+    // 0x8035(RARP)는 QEMU가 손님이 이 노드로 옮겨 왔음을 스위치에 알리는 것이라 ARP와 같이 다룬다.
     match gate {
         Gate::Closed => {
             out.push_str(&forget(&format!("\"{tap}\"")));
@@ -100,7 +101,10 @@ fn set_rules(tap: &str, gate: Gate) -> String {
         Gate::Open => {
             for ether in ["ether type", "ether type 8021q vlan type"] {
                 out.push_str(&rule("in", &format!("{ether} ip accept")));
-                out.push_str(&rule("in", &format!("{ether} arp iifname @alive accept")));
+                out.push_str(&rule(
+                    "in",
+                    &format!("{ether} {{ arp, 0x8035 }} iifname @alive accept"),
+                ));
                 out.push_str(&rule("out", &format!("{ether} ip6 drop")));
             }
             out.push_str(&rule("in", "drop"));
