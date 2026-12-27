@@ -1595,6 +1595,7 @@ pub(crate) mod tests {
                 "cluster-rename",
                 "ovn-pins",
                 "containers",
+                "container-vm",
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1760,6 +1761,7 @@ pub(crate) mod tests {
                 "cluster-rename",
                 "ovn-pins",
                 "containers",
+                "container-vm",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1944,6 +1946,7 @@ pub(crate) mod tests {
                 "cluster-rename",
                 "ovn-pins",
                 "containers",
+                "container-vm",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -2348,6 +2351,7 @@ pub(crate) mod tests {
                     "cluster-rename",
                     "ovn-pins",
                     "containers",
+                    "container-vm",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
                 started_at: Some(process_started_at()),
