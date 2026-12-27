@@ -47,6 +47,7 @@ pub async fn probe(env: &ProbeEnv) -> NodeContainers {
         reason,
         lxcfs: env.lxcfs.join("proc/meminfo").exists(),
         no_selinux: !has_selinux(env),
+        isolation: None,
     }
 }
 

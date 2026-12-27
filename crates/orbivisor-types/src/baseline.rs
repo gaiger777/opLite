@@ -864,7 +864,12 @@ mod tests {
         use crate::container::ContainerSpec;
         let nodes = [node("n1", good_status()), node("n2", good_status())];
         let ct = |name: &str, nesting: bool| {
-            let mut ct = vm(name, |s| s.container = Some(ContainerSpec { nesting }));
+            let mut ct = vm(name, |s| {
+                s.container = Some(ContainerSpec {
+                    nesting,
+                    ..Default::default()
+                })
+            });
             ct.status.node = Some(nodes[0].id);
             ct
         };

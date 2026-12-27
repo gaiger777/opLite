@@ -1478,6 +1478,9 @@ pub const CLONE_MANY: &str = "clone-many";
 /// 시스템 컨테이너(계획 175): `VmSpec.container`, 볼륨 내용 `rootfs`, 카탈로그 항목의 종류, 권한 `vm.container`. 옛 노드는 이것들을
 /// 풀지 못하거나 버리므로 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
 pub const CONTAINERS: &str = "containers";
+/// 강한 격리(계획 176): `ContainerSpec.isolation`의 `vm`, 볼륨 내용 `guest-rootfs`, `NodeContainers.isolation`. 옛 노드는 이것들을 풀지
+/// 못하므로 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
+pub const CONTAINER_VM: &str = "container-vm";
 
 /// S3 저장소의 시점 되돌리기(계획 78 §4.2): Task `backup-store-recover`, 저장소 `protection`·`last_recover`. 옛 노드는
 /// 그 Task를 풀지 못하고 새 칸을 버리므로 모든 노드가 알릴 때만 Task를 만들고 칸을 쓴다(계획 78-3에서 알린다).

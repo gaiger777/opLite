@@ -35,6 +35,7 @@ async fn rig() -> (Env, Client) {
                 reason: None,
                 lxcfs: false,
                 no_selinux: false,
+                isolation: None,
             });
             cluster
                 .update_status::<NodeSpec>(me.id, &status)

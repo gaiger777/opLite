@@ -1014,11 +1014,18 @@ pub enum VolumeContent {
     Iso,
     /// 시스템 컨테이너의 루트(ext4, raw — 계획 175). 노드 커널이 마운트하므로 Orbivisor만 만든다: 올리거나 VM에 붙일 수 없다.
     Rootfs,
+    /// 자기 커널로 도는 컨테이너의 루트(계획 176). 손님의 커널이 고쳤으므로 노드 커널은 마운트하지 않는다.
+    GuestRootfs,
 }
 
 impl VolumeContent {
     pub fn is_disk(&self) -> bool {
         *self == VolumeContent::Disk
+    }
+
+    /// 컨테이너의 루트인지
+    pub fn is_root(&self) -> bool {
+        matches!(self, VolumeContent::Rootfs | VolumeContent::GuestRootfs)
     }
 }
 

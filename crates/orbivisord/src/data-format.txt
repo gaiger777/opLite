@@ -543,3 +543,5 @@
 # 계획 175: VmSpec의 container, NodeStatus의 containers, 볼륨 내용 rootfs, 권한 vm.container, 카탈로그 항목의 kind, Task container-create(모든 노드가 기능 containers를 알 때만 씀) → 같은 번호
 1 4f3a3cc23b4e37dca98064c23fed8c4e4a821f58cd5eb4be2d02a97ed0fcde14
 1 77fca03af6cfca5b1890c62feb2fdb3e0decf9e86475440073ed98ffb1f48ecd
+# 계획 176: 컨테이너의 isolation, 볼륨 내용 guest-rootfs, 노드 상태의 강한 격리 준비(모든 노드가 기능 container-vm을 알 때만 씀) → 같은 번호
+1 c52588e171bf0c15d5703f3a6f74c8c18618054fac1b2b0a7d1aa079b743e5fe
