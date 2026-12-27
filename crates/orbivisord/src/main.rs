@@ -118,10 +118,10 @@ enum Command {
     #[cfg(target_os = "linux")]
     #[command(hide = true)]
     ContainerMonitor { dir: PathBuf },
-    /// 컨테이너의 루트 볼륨 하나를 만드는 프로세스(계획 175). 할 일은 stdin으로 받는다.
+    /// 컨테이너의 루트 볼륨 하나를 만드는 프로세스(계획 175). 할 일이 든 디렉터리를 준다.
     #[cfg(target_os = "linux")]
     #[command(hide = true)]
-    ContainerUnpack,
+    ContainerUnpack { dir: PathBuf },
     /// 잠금 모드 비상 해제(계획 104 §2.4, 이 노드에서 root로 — API·Raft 없이)
     #[command(subcommand)]
     Lockdown(LockdownCommand),
@@ -242,8 +242,8 @@ fn main() -> anyhow::Result<()> {
         return Ok(orbivisor_driver::container::monitor::run(dir)?);
     }
     #[cfg(target_os = "linux")]
-    if matches!(args.command, Some(Command::ContainerUnpack)) {
-        return orbivisor_driver::container::unpack_helper().map_err(anyhow::Error::msg);
+    if let Some(Command::ContainerUnpack { dir }) = &args.command {
+        return orbivisor_driver::container::unpack_helper(dir).map_err(anyhow::Error::msg);
     }
     let root = Path::new("/");
     if let Some(Command::Lockdown(action)) = args.command {

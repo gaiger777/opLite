@@ -1,4 +1,5 @@
 //! 실제 `crun`으로 시스템 컨테이너를 켜고 끄는 시험(계획 175). 필요한 것은 `Cargo.toml`의 `container-it`에 있다.
+//! 셸이 아니라 systemd 서비스로 돌린다(`systemd-run --wait`): SELinux가 데몬에만 막는 것은 셸(`unconfined_t`)에서 보이지 않는다.
 #![cfg(all(target_os = "linux", feature = "container-it"))]
 
 use std::io::{Read, Write};

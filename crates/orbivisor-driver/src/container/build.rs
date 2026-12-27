@@ -5,15 +5,20 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use serde::{Deserialize, Serialize};
-use tokio::io::AsyncWriteExt;
 use uuid::Uuid;
 
 use crate::error::DriverError;
 
-/// 도우미의 하위 명령(`orbivisord container-unpack`). 표준 입력으로 [`RootfsRequest`]를 받는다.
+/// 도우미의 하위 명령(`orbivisord container-unpack <디렉터리>`). 디렉터리의 [`REQUEST_FILE`]을 읽는다.
 pub const CONTAINER_UNPACK_COMMAND: &str = "container-unpack";
 /// 만들기 하나의 시간 한도(초)
 const TIME_LIMIT_S: u32 = 600;
+/// 데몬이 쓰고 도우미가 읽는 할 일([`RootfsRequest`])
+const REQUEST_FILE: &str = "request.json";
+/// 도우미가 실패한 까닭
+const ERROR_FILE: &str = "error";
+/// 위의 둘을 두는 디렉터리(`/run` 아래) 이름의 앞
+const REQUEST_DIR_PREFIX: &str = "opl-rootfs-request-";
 
 /// 루트 하나를 만드는 데 드는 것
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -41,61 +46,56 @@ pub async fn build_rootfs(
     let unit = format!("opl-rootfs-{volume_id}.service");
     // 앞 데몬이 하던 것이 남아 있으면 멈추고 처음부터 한다.
     crate::qemu::clear_stale_scope(&unit).await;
-    let mut child = tokio::process::Command::new("systemd-run")
+    // 파일로 주고받는다. `systemd-run --pipe`는 데몬의 파이프를 systemd에 넘기는데, SELinux가 그것을 막아 도우미가 뜨지 못한다.
+    // 할 일에는 비밀번호 해시가 있다. `tempfile`의 디렉터리는 0700이고 버리면 지워진다.
+    let dir = tempfile::Builder::new()
+        .prefix(REQUEST_DIR_PREFIX)
+        .tempdir_in("/run")?;
+    let request = serde_json::to_vec(req).map_err(std::io::Error::other)?;
+    std::fs::write(dir.path().join(REQUEST_FILE), request)?;
+    let out = tokio::process::Command::new("systemd-run")
         .args(service_args(&unit))
         .arg("--")
         .arg(exe)
         .arg(CONTAINER_UNPACK_COMMAND)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()?;
-    let request = serde_json::to_vec(req).map_err(std::io::Error::other)?;
-    if let Some(mut stdin) = child.stdin.take() {
-        // 도우미가 먼저 죽었으면 까닭은 아래 stderr에 있다.
-        let _ = stdin.write_all(&request).await;
-    }
-    let out = child.wait_with_output().await?;
+        .arg(dir.path())
+        .stdin(Stdio::null())
+        .output()
+        .await?;
     if out.status.success() {
         return Ok(());
     }
-    let text = String::from_utf8_lossy(&out.stderr);
-    let why = text
-        .lines()
-        .find_map(|l| l.strip_prefix(FAILED))
-        .map_or_else(
-            || {
-                format!(
-                    "the helper ended early ({}; the limit is {TIME_LIMIT_S} s)",
-                    out.status
-                )
-            },
-            str::to_string,
-        );
+    let why = std::fs::read_to_string(dir.path().join(ERROR_FILE)).unwrap_or_else(|_| {
+        format!(
+            "the helper ended early ({}; the limit is {TIME_LIMIT_S} s)",
+            crate::net::failure_text(&out.stderr, out.status)
+        )
+    });
     Err(DriverError::ToolFailed {
         tool: "building the container root",
         stderr: why,
     })
 }
 
-/// 앞 데몬이 띄운 도우미를 멈춘다.
+/// 앞 데몬이 띄운 도우미를 멈추고, 데몬이 도중에 죽어 남은 할 일을 지운다.
 pub(super) async fn stop_unfinished() {
     let _ = tokio::process::Command::new("systemctl")
         .args(["stop", "--quiet", "opl-rootfs-*.service"])
         .stderr(Stdio::null())
         .status()
         .await;
+    for entry in std::fs::read_dir("/run").into_iter().flatten().flatten() {
+        if (entry.file_name().to_string_lossy()).starts_with(REQUEST_DIR_PREFIX) {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
 }
-
-/// 도우미가 까닭을 적는 줄의 앞
-const FAILED: &str = "orbivisor: ";
 
 fn service_args(unit: &str) -> Vec<String> {
     [
         "--quiet".into(),
         "--collect".into(),
         "--wait".into(),
-        "--pipe".into(),
         format!("--unit={unit}"),
         format!("--property=RuntimeMaxSec={TIME_LIMIT_S}"),
         // 마운트할 자리. 도우미가 죽어도 systemd가 치운다. 컨테이너의 사용자가 지나가야 해 0711이다.
@@ -116,10 +116,12 @@ fn service_args(unit: &str) -> Vec<String> {
     .into()
 }
 
-/// 도우미의 본체. 표준 입력에서 할 일을 읽고, 실패하면 까닭을 표준 오류에 적는다.
+/// 도우미의 본체. `dir`에서 할 일을 읽고, 실패하면 까닭을 [`ERROR_FILE`]에 적는다.
 #[cfg(target_os = "linux")]
-pub fn unpack_helper() -> Result<(), String> {
-    helper::run().inspect_err(|e| eprintln!("{FAILED}{e}"))
+pub fn unpack_helper(dir: &Path) -> Result<(), String> {
+    helper::run(&dir.join(REQUEST_FILE)).inspect_err(|e| {
+        let _ = std::fs::write(dir.join(ERROR_FILE), e);
+    })
 }
 
 #[cfg(target_os = "linux")]
@@ -135,9 +137,10 @@ mod helper {
     use super::super::unpack::{MAX_FILES, personalise, unpack};
     use super::*;
 
-    pub(super) fn run() -> Result<(), String> {
+    pub(super) fn run(request: &Path) -> Result<(), String> {
+        let text = std::fs::read(request).map_err(|e| format!("cannot read the request: {e}"))?;
         let req: RootfsRequest =
-            serde_json::from_reader(io::stdin()).map_err(|e| format!("bad request: {e}"))?;
+            serde_json::from_slice(&text).map_err(|e| format!("bad request: {e}"))?;
         let archive = match &req.archive {
             Some(path) => {
                 Some(File::open(path).map_err(|e| format!("cannot open {}: {e}", path.display()))?)
@@ -357,6 +360,8 @@ mod tests {
         ] {
             assert!(args.iter().any(|a| a == want), "{want}");
         }
+        // 데몬의 파이프를 systemd에 넘기지 않는다: SELinux가 막는다.
+        assert!(!args.iter().any(|a| a == "--pipe"));
         let calls = args
             .iter()
             .find(|a| a.contains("SystemCallFilter=~"))

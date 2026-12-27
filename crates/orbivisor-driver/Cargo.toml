@@ -69,6 +69,7 @@ nvml-wrapper-sys = { workspace = true, optional = true }
 # mdev vGPU UUID(v5, 계획 94-4)
 sha1.workspace = true
 sha2.workspace = true
+tempfile.workspace = true
 thiserror.workspace = true
 time.workspace = true
 tokio.workspace = true
@@ -80,4 +81,3 @@ uuid.workspace = true
 flate2.workspace = true
 proptest.workspace = true
 rcgen.workspace = true
-tempfile.workspace = true

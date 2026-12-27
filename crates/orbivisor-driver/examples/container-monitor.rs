@@ -2,11 +2,11 @@
 
 #[cfg(target_os = "linux")]
 fn main() -> Result<(), orbivisor_driver::error::DriverError> {
+    let dir = std::env::args_os().nth(2).expect("the state directory");
     if std::env::args().nth(1).as_deref() == Some("container-unpack") {
-        return orbivisor_driver::container::unpack_helper()
+        return orbivisor_driver::container::unpack_helper(dir.as_ref())
             .map_err(orbivisor_driver::error::DriverError::StartFailed);
     }
-    let dir = std::env::args_os().nth(2).expect("the state directory");
     orbivisor_driver::container::monitor::run(dir.as_ref())
 }
 
