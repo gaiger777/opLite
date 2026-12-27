@@ -50,6 +50,27 @@ it("shows no virtual hardware of a container", async () => {
   expect(screen.queryByText("TPM 2.0")).toBeNull();
 });
 
+it("shows no virtual hardware in the overview of a container", async () => {
+  mockLists({ vm: [container()], node: [NODE] });
+  const { unmount } = renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/ct" });
+  expect(await screen.findByText("ct-root")).toBeInTheDocument();
+  expect(screen.getByText("ID")).toBeInTheDocument();
+  const virtual = [/UEFI/, /virtio-blk/, /^Guest agent$/, /^First-boot setup$/, /QEMU PID/];
+  for (const text of virtual) {
+    expect(screen.queryAllByText(text)).toEqual([]);
+  }
+  unmount();
+
+  const web = vm("web", "stopped");
+  web.spec.disks = [{ volume: "web-root", bus: "virtio-blk" }];
+  mockLists({ vm: [web], node: [NODE] });
+  renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/web" });
+  expect(await screen.findByText("web-root")).toBeInTheDocument();
+  for (const text of virtual) {
+    expect(screen.queryAllByText(text)).not.toEqual([]);
+  }
+});
+
 it("marks a container and says it has no guest agent", async () => {
   mockLists({ vm: [container()], node: [NODE] });
   renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/ct?tab=guest" });

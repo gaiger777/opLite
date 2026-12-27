@@ -289,7 +289,8 @@ function PowerLine({ watts }: { watts: number | undefined }) {
   );
 }
 
-/** 하드웨어 요약: 크기, 디스크(크기·풀·버스), CD, NIC(네트워크·MAC·주소), 펌웨어·부팅 순서. 고치기는 하드웨어 탭에서. */
+/** 하드웨어 요약: 크기, 디스크(크기·풀·버스), CD, NIC(네트워크·MAC·주소), 펌웨어·부팅 순서(컨테이너에는 버스와 펌웨어가 없다). 고치기는
+ * 하드웨어 탭에서. */
 function HardwareSummary({ vm }: { vm: Vm }) {
   const { t } = useTranslation();
   const volumes = useList("volume");
@@ -334,7 +335,7 @@ function HardwareSummary({ vm }: { vm: Vm }) {
                           })}`
                         : formatBytes(volume.spec.size_bytes)
                     } · ${volume.spec.pool}`}
-                  {` · ${disk.bus}`}
+                  {!spec.container && ` · ${disk.bus}`}
                 </span>
               </span>
             );
@@ -371,13 +372,15 @@ function HardwareSummary({ vm }: { vm: Vm }) {
             </span>
           ))}
         </Row>
-        <Row label={t("vms.overview.firmware")}>
-          {firmware}
-          <span className="text-muted-foreground">
-            {" · "}
-            {t("vms.overview.boot", { order: bootLine(vm) || t("vms.bootNone") })}
-          </span>
-        </Row>
+        {!spec.container && (
+          <Row label={t("vms.overview.firmware")}>
+            {firmware}
+            <span className="text-muted-foreground">
+              {" · "}
+              {t("vms.overview.boot", { order: bootLine(vm) || t("vms.bootNone") })}
+            </span>
+          </Row>
+        )}
       </dl>
     </Section>
   );
@@ -432,9 +435,11 @@ function Settings({ vm }: { vm: Vm }) {
               : t("vms.haOff")}
           </Row>
         )}
-        <Row label={t("vms.cloudInit")} help={t("help.vms.cloudInit")} info="vms.cloudInit">
-          <CloudInitLine vm={vm} />
-        </Row>
+        {!spec.container && (
+          <Row label={t("vms.cloudInit")} help={t("help.vms.cloudInit")} info="vms.cloudInit">
+            <CloudInitLine vm={vm} />
+          </Row>
+        )}
         {spec.placement?.pinned && (
           <Row label={t("vms.pinned")} help={t("help.vms.pinned")} info="vms.pinned">
             {t("vms.pinnedOn")}
@@ -451,66 +456,78 @@ function Settings({ vm }: { vm: Vm }) {
             "—"
           )}
         </Row>
-        <Row label={t("vms.guest.agent")}>
-          <Link to={tabHref("guest")} className="underline-offset-2 hover:underline">
-            {t(spec.guest_agent ? "vms.on" : "vms.haOff")}
-          </Link>
-        </Row>
+        {!spec.container && (
+          <Row label={t("vms.guest.agent")}>
+            <Link to={tabHref("guest")} className="underline-offset-2 hover:underline">
+              {t(spec.guest_agent ? "vms.on" : "vms.haOff")}
+            </Link>
+          </Row>
+        )}
         <Row label={t("vms.created")}>{formatTime(uuidTime(vm.id), i18n.language)}</Row>
         <TemplateRow vm={vm} />
-      </dl>
-      <details className="mt-2 border-t pt-2 text-[13px]">
-        <summary className="w-fit cursor-pointer rounded text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
-          {t("vms.overview.advanced")}
-        </summary>
-        <dl className="mt-1 grid grid-cols-1 gap-x-8 md:grid-cols-2">
-          <Row label={t("vms.cpu")} help={t("help.vms.cpu")} info="cpu.mode">
-            {t("vms.cpuValue", {
-              sockets: spec.cpu.sockets ?? 1,
-              cores: spec.cpu.cores,
-              model: describeSpec(spec.cpu),
-            })}
-            {/* 켤 때 실제로 쓴 CPU(기준·숨김 목록을 적용한 것, 계획 63) */}
-            {hw?.cpu_resolved && (
-              <span className="block text-xs text-muted-foreground">
-                {t("cpu.running", { cpu: describeResolved(hw.cpu_resolved) })}
-              </span>
-            )}
-          </Row>
-          <Row label={t("vms.machine")} help={t("help.vms.machine")} info="vms.machine">
-            {spec.machine}
-          </Row>
-          <Row label={t("vms.pid")}>{status.pid ?? "—"}</Row>
-          {hw && (
-            <Row label={t("vms.hotplug")} help={t("help.vms.hotplug")} info="vms.hotplug">
-              {size.ports
-                ? t("vms.hotplugPorts", { ...size.ports, free: size.ports.ports - size.ports.used })
-                : t("vms.hotplugOff")}
-            </Row>
-          )}
-          {hw?.cloud_init && (
-            <Row label={t("vms.overview.ciInstance")}>
-              <span className="font-mono text-xs break-all">
-                {t("vms.ciInstance", { id: hw.cloud_init })}
-              </span>
-            </Row>
-          )}
-          {(spec.firmware ?? "uefi") === "uefi" && (
-            <Row
-              label={t("vms.security.uefiVars")}
-              help={t("help.vms.security.uefiVars")}
-              info="vms.security.uefiVars"
-            >
-              {status.firmware_node
-                ? t("vms.security.varsOn", { node: nodeName(status.firmware_node) })
-                : t("vms.security.noVars")}
-            </Row>
-          )}
+        {spec.container && (
           <Row label="ID">
             <span className="font-mono text-xs break-all">{vm.id}</span>
           </Row>
-        </dl>
-      </details>
+        )}
+      </dl>
+      {!spec.container && (
+        <details className="mt-2 border-t pt-2 text-[13px]">
+          <summary className="w-fit cursor-pointer rounded text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
+            {t("vms.overview.advanced")}
+          </summary>
+          <dl className="mt-1 grid grid-cols-1 gap-x-8 md:grid-cols-2">
+            <Row label={t("vms.cpu")} help={t("help.vms.cpu")} info="cpu.mode">
+              {t("vms.cpuValue", {
+                sockets: spec.cpu.sockets ?? 1,
+                cores: spec.cpu.cores,
+                model: describeSpec(spec.cpu),
+              })}
+              {/* 켤 때 실제로 쓴 CPU(기준·숨김 목록을 적용한 것, 계획 63) */}
+              {hw?.cpu_resolved && (
+                <span className="block text-xs text-muted-foreground">
+                  {t("cpu.running", { cpu: describeResolved(hw.cpu_resolved) })}
+                </span>
+              )}
+            </Row>
+            <Row label={t("vms.machine")} help={t("help.vms.machine")} info="vms.machine">
+              {spec.machine}
+            </Row>
+            <Row label={t("vms.pid")}>{status.pid ?? "—"}</Row>
+            {hw && (
+              <Row label={t("vms.hotplug")} help={t("help.vms.hotplug")} info="vms.hotplug">
+                {size.ports
+                  ? t("vms.hotplugPorts", {
+                      ...size.ports,
+                      free: size.ports.ports - size.ports.used,
+                    })
+                  : t("vms.hotplugOff")}
+              </Row>
+            )}
+            {hw?.cloud_init && (
+              <Row label={t("vms.overview.ciInstance")}>
+                <span className="font-mono text-xs break-all">
+                  {t("vms.ciInstance", { id: hw.cloud_init })}
+                </span>
+              </Row>
+            )}
+            {(spec.firmware ?? "uefi") === "uefi" && (
+              <Row
+                label={t("vms.security.uefiVars")}
+                help={t("help.vms.security.uefiVars")}
+                info="vms.security.uefiVars"
+              >
+                {status.firmware_node
+                  ? t("vms.security.varsOn", { node: nodeName(status.firmware_node) })
+                  : t("vms.security.noVars")}
+              </Row>
+            )}
+            <Row label="ID">
+              <span className="font-mono text-xs break-all">{vm.id}</span>
+            </Row>
+          </dl>
+        </details>
+      )}
     </Section>
   );
 }
