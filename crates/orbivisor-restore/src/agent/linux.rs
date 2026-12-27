@@ -394,13 +394,13 @@ fn mount_basics() -> io::Result<()> {
     Ok(())
 }
 
-/// 이미지의 `modules.order`(우리 빌더가 만든 차례) 그대로 올린다. 실패한 모듈은 콘솔에 적고 넘어간다.
-fn load_modules() {
+/// 이미지의 `list`(우리 빌더가 만든 차례) 그대로 올린다. 실패한 모듈은 콘솔에 적고 넘어간다.
+fn load_modules(list: &str) {
     let uname = rustix::system::uname();
     let release = uname.release().to_string_lossy().into_owned();
     let dir = PathBuf::from("/lib/modules").join(&release);
-    let Ok(order) = fs::read_to_string(dir.join("modules.order")) else {
-        eprintln!("orbivisor-restore-agent: no modules.order for kernel {release}");
+    let Ok(order) = fs::read_to_string(dir.join(list)) else {
+        eprintln!("orbivisor-restore-agent: no {list} for kernel {release}");
         return;
     };
     for line in order.lines().map(str::trim) {
@@ -447,13 +447,17 @@ fn wait_port(timeout: Duration) -> io::Result<PathBuf> {
 fn boot() -> io::Result<()> {
     mount_basics()?;
     let cmdline = fs::read_to_string("/proc/cmdline").unwrap_or_default();
+    if super::cmdline_value(&cmdline, "opl.box") == Some("1") {
+        load_modules("modules.box");
+        return super::boxed::run().map(|never| match never {});
+    }
     let proto = super::cmdline_value(&cmdline, "opl.proto").and_then(|v| v.parse::<u32>().ok());
     if proto != Some(PROTO_VERSION) {
         return Err(io::Error::other(format!(
             "opld asks for protocol {proto:?}, this agent speaks {PROTO_VERSION}"
         )));
     }
-    load_modules();
+    load_modules("modules.order");
     let port = wait_port(Duration::from_secs(30))?;
     let reader = OpenOptions::new().read(true).write(true).open(&port)?;
     let writer = reader.try_clone()?;

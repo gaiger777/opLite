@@ -2,6 +2,8 @@
 //! [`Volumes`], 나열·읽기·걷기는 [`Fs`] 위에서. 도우미 VM에서는 `agent::linux`의 실제 볼륨(blkid·lvm·mount)이고,
 //! 호스트 시험과 opld의 가짜 도우미는 [`FixedVolumes`](임시 디렉터리나 메모리 나무)다.
 
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+mod boxed;
 pub mod fs;
 pub mod inject;
 #[cfg(target_os = "linux")]

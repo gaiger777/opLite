@@ -117,11 +117,11 @@ INTERP = "/lib64/ld-linux-x86-64.so.2"
 kernel = bytearray(0x400); kernel[0x202:0x206] = b"HdrS"
 config = "".join(f"{k}=y\n" for k in imagetool.CONFIG_BUILTIN) + "".join(f"{k}=m\n" for k in imagetool.CONFIG_MODULE)
 deps = {"ext4": "jbd2,mbcache,crc16", "xfs": "libcrc32c", "btrfs": "libcrc32c,xor", "jbd2": "crc16",
-        "dm_thin_pool": "dm-persistent-data,dm-bio-prison,dm_mod"}
+        "dm_thin_pool": "dm-persistent-data,dm-bio-prison,dm_mod", "nft_ct": "nf_tables,nf_conntrack"}
 softdeps = {"ext4": "pre: crc32c", "btrfs": "pre: crc32c xxhash64 blake2b-256 post: nothing"}
 builtin = {"virtio_pci", "virtio_console"}
 files = {f"boot/vmlinuz-{rel}": (bytes(kernel), 0o644), f"boot/config-{rel}": (config.encode(), 0o644)}
-names = set(imagetool.MODULES) | {"jbd2", "mbcache", "crc16", "libcrc32c", "xor", "dm_persistent_data", "dm_bio_prison",
+names = set(imagetool.MODULES) | set(imagetool.BOX_MODULES) | {"nf_conntrack", "jbd2", "mbcache", "crc16", "libcrc32c", "xor", "dm_persistent_data", "dm_bio_prison",
                                    "unused_module"}
 for m in sorted(names - builtin):
     info = f"name={m}\0depends={deps.get(m, '')}\0".encode()
@@ -209,7 +209,7 @@ import hashlib, json, os, sys
 d, lock, rel = sys.argv[1:4]
 m = json.load(open(os.path.join(d, "manifest.json")))
 sha = lambda n: hashlib.sha256(open(os.path.join(d, n), "rb").read()).hexdigest()
-assert m == {"arch": "x86_64", "files": {"vmlinuz": sha("vmlinuz"), "initrd.img": sha("initrd.img")},
+assert m == {"arch": "x86_64", "box": 1, "files": {"vmlinuz": sha("vmlinuz"), "initrd.img": sha("initrd.img")},
              "image_version": f"orbivisor 9.9.9 lock-{lock}", "initrd": "initrd.img", "kernel": "vmlinuz",
              "kernel_release": rel, "proto": 3}, m
 EOF
@@ -270,6 +270,18 @@ if [ -f "$ORDER" ] && ! grep -q '\.xz$' "$ORDER" && ! grep -q '^/' "$ORDER" &&
 	ok "modules.order: 의존이 먼저, 풀린 .ko, 목록 밖·내장 모듈 없음"
 else
 	fail "modules.order: $(cat "$ORDER")"
+fi
+# modules.box(계획 176): 컨테이너의 커널이 올릴 것. 파일은 modules.order와 함께 쓰고, 그쪽에는 컨테이너용 모듈이 없다.
+BOX="$WORK/x/lib/modules/$REL/modules.box"
+in_box() { grep -n "/$1\.ko\$" "$BOX" | cut -d: -f1; }
+all_there() { while read -r m; do [ -f "$WORK/x/lib/modules/$REL/$m" ] || return 1; done <"$1"; }
+if [ -f "$BOX" ] && [ "$(in_box jbd2)" -lt "$(in_box ext4)" ] && [ "$(in_box nf_conntrack)" -lt "$(in_box nft_ct)" ] &&
+	[ -n "$(in_box overlay)" ] && [ -n "$(in_box virtio_net)" ] && [ -n "$(in_box gpio_keys)" ] &&
+	! grep -qE "btrfs|ntfs3|dm-mod" "$BOX" && ! grep -qE "overlay|nf_tables|virtio_net" "$ORDER" &&
+	all_there "$BOX" && all_there "$ORDER"; then
+	ok "modules.box: 컨테이너용 모듈만, 의존이 먼저"
+else
+	fail "modules.box: $(cat "$BOX" 2>&1)"
 fi
 
 # 재현: 같은 입력이면 같은 바이트

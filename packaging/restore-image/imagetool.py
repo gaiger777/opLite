@@ -89,6 +89,16 @@ MODULES = [
     "dm_raid",
 ]
 
+# 강한 격리 컨테이너(계획 176)의 커널이 올릴 모듈. 이미지의 루트에는 이 커널의 모듈이 없고 켠 뒤에는 더 올리지 못하므로, 안에서 컨테이너를
+# 돌리거나 방화벽을 쓰는 데 드는 것까지 여기 있어야 한다. `gpio_keys`는 aarch64의 전원 단추(정상 종료)다.
+BOX_MODULES = """
+crc32c_generic virtio_pci virtio_blk virtio_net virtio_rng virtio_balloon virtio_console ext4 gpio_keys evdev
+overlay fuse tun veth bridge br_netfilter vxlan macvlan ipvlan wireguard
+nf_tables nft_compat nft_chain_nat nft_ct nft_masq nft_reject_inet nft_fib_inet
+xt_conntrack xt_MASQUERADE xt_addrtype xt_comment xt_mark xt_multiport xt_nat
+ip_tables ip6_tables iptable_nat iptable_filter ip6table_nat ip6table_filter ip_set ip_vs
+""".split()
+
 # sysroot(Debian deb을 푼 곳)에서 initramfs로 가져올 프로그램: (sysroot 경로, initramfs 경로)
 PROGRAMS = [("usr/sbin/blkid", "bin/blkid"), ("usr/sbin/lvm", "bin/lvm")]
 AGENT = "bin/orbivisor-restore-agent"
@@ -284,8 +294,8 @@ def modinfo(data, label):
     return out
 
 
-def collect_modules(sysroot, release, tree):
-    """MODULES와 그 의존을 tree/lib/modules/<release>/에 풀어 넣고 modules.order를 쓴다."""
+def collect_modules(sysroot, release, tree, box):
+    """MODULES와 그 의존을 tree/lib/modules/<release>/에 풀어 넣고 modules.order를 쓴다. `box`면 BOX_MODULES와 modules.box도."""
     src = os.path.join(sysroot, "usr/lib/modules", release)
     if not os.path.isdir(src):
         die(f"no kernel modules for {release} in the kernel package (usr/lib/modules/{release})")
@@ -302,11 +312,9 @@ def collect_modules(sysroot, release, tree):
         with open(builtin_path) as f:
             builtin = {module_base(line.strip()) for line in f if line.strip()}
 
-    order = []
-    seen = set()
     data_of = {}
 
-    def visit(name, needed_by, required):
+    def visit(name, needed_by, required, order, seen):
         name = norm(name)
         if name in seen or name in builtin:
             return
@@ -320,7 +328,7 @@ def collect_modules(sysroot, release, tree):
         info = modinfo(data, files[name])
         for deps in info.get("depends", []):
             for dep in filter(None, deps.split(",")):
-                visit(dep, name, True)
+                visit(dep, name, True, order, seen)
         # softdep=pre: a b post: c — pre만, 별칭(crypto-…)은 파일이 없으니 건너뛴다
         for soft in info.get("softdep", []):
             words = soft.split()
@@ -329,27 +337,30 @@ def collect_modules(sysroot, release, tree):
                 if w.endswith(":"):
                     pre = w == "pre:"
                 elif pre:
-                    visit(w, name, False)
+                    visit(w, name, False, order, seen)
         data_of[name] = data
         order.append(name)
 
-    for m in MODULES:
-        visit(m, None, True)
-
     dst = os.path.join(tree, "lib/modules", release)
-    lines = []
-    for name in order:
-        rel = files[name]
-        rel = rel[: rel.index(".ko") + 3]
-        path = os.path.join(dst, rel)
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "wb") as f:
-            f.write(data_of[name])
-        lines.append(rel)
-    with open(os.path.join(dst, "modules.order"), "w") as f:
-        f.write("".join(line + "\n" for line in lines))
-    skipped = sorted(norm(m) for m in MODULES if norm(m) in builtin)
-    print(f"  modules: {len(order)} to load, built in: {' '.join(skipped) or '-'}")
+    lists = [("modules.order", MODULES)] + ([("modules.box", BOX_MODULES)] if box else [])
+    for file, wanted in lists:
+        order = []
+        seen = set()
+        for m in wanted:
+            visit(m, None, True, order, seen)
+        lines = []
+        for name in order:
+            rel = files[name]
+            rel = rel[: rel.index(".ko") + 3]
+            path = os.path.join(dst, rel)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "wb") as f:
+                f.write(data_of[name])
+            lines.append(rel)
+        with open(os.path.join(dst, file), "w") as f:
+            f.write("".join(line + "\n" for line in lines))
+        skipped = sorted(norm(m) for m in wanted if norm(m) in builtin)
+        print(f"  {file}: {len(order)} to load, built in: {' '.join(skipped) or '-'}")
 
 
 def install(src, dst, mode):
@@ -489,7 +500,7 @@ def cmd_assemble(args):
         install(found, os.path.join(tree, dst), 0o755)
         programs.append((found, "/" + dst))
     collect_libraries(args.arch, args.sysroot, tree, programs)
-    collect_modules(args.sysroot, args.release, tree)
+    collect_modules(args.sysroot, args.release, tree, box=True)
     write_text(os.path.join(tree, "etc/lvm/lvm.conf"), LVM_CONF)
     write_text(os.path.join(tree, "etc/orbivisor/image-version"), args.image_version + "\n")
     write_cpio(tree, args.cpio)
@@ -558,7 +569,7 @@ def cmd_assemble_test_guest(args):
     for applet in TEST_GUEST_APPLETS:
         os.symlink("busybox", os.path.join(tree, "bin", applet))
     collect_libraries(args.arch, args.sysroot, tree, [(qga, "/bin/qemu-ga")])
-    collect_modules(args.sysroot, args.release, tree)
+    collect_modules(args.sysroot, args.release, tree, box=False)
     init = os.path.join(tree, "init")
     write_text(init, TEST_GUEST_INIT)
     os.chmod(init, 0o755)
@@ -581,6 +592,8 @@ def cmd_manifest(args):
     kernel = ARCHES[args.arch][2]
     manifest = {
         "arch": args.arch,
+        # 강한 격리 컨테이너를 켤 수 있는 이미지(`opl.box=1`, 계획 176)
+        "box": 1,
         "files": {name: sha256(os.path.join(args.dir, name)) for name in (kernel, "initrd.img")},
         "image_version": args.image_version,
         "initrd": "initrd.img",
