@@ -26,6 +26,7 @@ import {
   toPolicy,
 } from "@/routing/policies";
 import type { Router, RouterPatch } from "@/routing/routing";
+import { Rehearse } from "@/rehearsal/lazy";
 
 export function PoliciesSection({
   router,
@@ -302,6 +303,23 @@ export function PoliciesSection({
               )}
             </Field>
           </div>
+          <Rehearse
+            changes={
+              policyError(
+                form,
+                policies.map((p) => p.priority),
+              )
+                ? null
+                : [
+                    {
+                      router: {
+                        name: router.name,
+                        spec: { ...router.spec, policies: [...policies, toPolicy(form)] },
+                      },
+                    },
+                  ]
+            }
+          />
           <div className="flex gap-2">
             <Button disabled={busy} onClick={() => void add()}>
               {t("router.add")}

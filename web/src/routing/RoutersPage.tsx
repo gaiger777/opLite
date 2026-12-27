@@ -52,6 +52,7 @@ import { ipFamily } from "@/sdn/ips";
 import { callWarned, sdnReady, useSdn } from "@/sdn/sdn";
 import { useAttachable } from "@/routing/attachable";
 import { PoliciesSection } from "@/routing/PoliciesSection";
+import { Rehearse } from "@/rehearsal/lazy";
 
 /** 외부 칸(네트워크 + 주소)·게이트웨이 칸(이름 + 안내)이 두 줄이다 */
 const FIT = { rowHeight: 52 };
@@ -284,7 +285,9 @@ export function RoutersPage() {
           await refreshRouting(queryClient);
           toast.success(t("router.deleted", { name: router.name }));
         }}
-      />
+      >
+        {deleting && <Rehearse changes={[{ router: { name: deleting.name } }]} />}
+      </ConfirmDialog>
     </div>
   );
 }
@@ -507,6 +510,8 @@ function InterfacesSection({ router, writes, busy, patch }: SectionProps) {
   const current = router.spec.interfaces ?? [];
   const addable = interfaces.filter((n) => !current.some((i) => i.network === n.name));
   const [adding, setAdding] = useState("");
+  const [removing, setRemoving] = useState<string | null>(null);
+  const without = current.filter((x) => x.network !== removing);
   const pick = adding || addable[0]?.name || "";
   const gateways = (name: string) =>
     (networks.data?.find((n) => n.name === name)?.spec.subnets ?? [])
@@ -548,9 +553,7 @@ function InterfacesSection({ router, writes, busy, patch }: SectionProps) {
                     size="icon-sm"
                     disabled={busy}
                     aria-label={t("router.removeInterface", { network: i.network })}
-                    onClick={() =>
-                      void patch({ interfaces: current.filter((x) => x.network !== i.network) })
-                    }
+                    onClick={() => setRemoving(i.network)}
                   >
                     <X />
                   </Button>
@@ -604,8 +607,30 @@ function InterfacesSection({ router, writes, busy, patch }: SectionProps) {
         </div>
       )}
       <p className="text-xs text-muted-foreground">{t("router.interfacesHint")}</p>
+      <ConfirmDialog
+        open={removing !== null}
+        onOpenChange={(open) => !open && setRemoving(null)}
+        title={t("router.removeInterfaceTitle", { network: removing })}
+        description={t("router.removeInterfaceDescription")}
+        confirmLabel={t("router.removeInterfaceConfirm")}
+        // 실패한 까닭은 서랍 위에 보인다(`patch`)
+        onConfirm={async () => void (await patch({ interfaces: without }))}
+      >
+        {removing && (
+          <Rehearse
+            changes={[
+              { router: { name: router.name, spec: { ...router.spec, interfaces: without } } },
+            ]}
+          />
+        )}
+      </ConfirmDialog>
     </section>
   );
+}
+
+/** 고치는 칸 → 저장할 외부(네트워크가 비면 없앰) */
+function toExternal({ network, snat }: { network: string; snat: boolean }) {
+  return network === "" ? null : { network, ...(!snat && { snat: false }) };
 }
 
 function ExternalSection({ router, writes, busy, patch }: SectionProps) {
@@ -618,12 +643,7 @@ function ExternalSection({ router, writes, busy, patch }: SectionProps) {
     if (!editing) {
       return;
     }
-    const ok = await patch({
-      external:
-        editing.network === ""
-          ? null
-          : { network: editing.network, ...(!editing.snat && { snat: false }) },
-    });
+    const ok = await patch({ external: toExternal(editing) });
     if (ok) {
       setEditing(null);
     }
@@ -659,6 +679,22 @@ function ExternalSection({ router, writes, busy, patch }: SectionProps) {
             onSnat={(snat) => setEditing({ ...editing, snat })}
           />
           <p className="text-xs text-muted-foreground">{t("router.externalChangeHint")}</p>
+          <Rehearse
+            changes={[
+              {
+                router: {
+                  name: router.name,
+                  spec: {
+                    ...router.spec,
+                    external:
+                      editing.network === external?.network
+                        ? { ...external, snat: editing.snat }
+                        : (toExternal(editing) ?? undefined),
+                  },
+                },
+              },
+            ]}
+          />
           <div className="flex gap-2">
             <Button disabled={busy} onClick={() => void save()}>
               {t("common.save")}

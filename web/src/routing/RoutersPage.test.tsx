@@ -187,6 +187,10 @@ it("warns when no gateway node has the physnet and shows server errors", async (
     /^No gateway node has the physical network of ext ready\. The router's outside port stays off .* SDN physical networks\.$/,
   );
   await user.click(within(sheet).getByRole("button", { name: "Remove interface t1" }));
+  const ask = await screen.findByRole("alertdialog", {
+    name: "Remove network t1 from the router?",
+  });
+  await user.click(within(ask).getByRole("button", { name: "Remove" }));
   expect(
     await within(sheet).findByText(/A floating IP is in the way: floating IPs 203-0-113-120/),
   ).toBeVisible();

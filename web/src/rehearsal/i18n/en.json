@@ -1,0 +1,56 @@
+{
+  "rehearsal": {
+    "button": "Preview",
+    "nodeOff": "Preview turning this node off",
+    "running": "Comparing with traffic from the last 7 days…",
+    "verdict": {
+      "clear": "No traffic from the last 7 days is cut.",
+      "partial": "Nothing we saw is cut, but not everything could be checked.",
+      "impact": "This change has an impact."
+    },
+    "refused": "Saving now would be refused: {{message}}",
+    "cut_one": "{{count}} connection path is cut",
+    "cut_other": "{{count}} connection paths are cut",
+    "changed_one": "{{count}} connection path must reconnect",
+    "changed_other": "{{count}} connection paths must reconnect",
+    "opened_one": "{{count}} blocked connection path would be allowed.",
+    "opened_other": "{{count}} blocked connection paths would be allowed.",
+    "more": "and {{count}} more",
+    "from": "From",
+    "to": "To",
+    "service": "Service",
+    "last": "Last seen",
+    "reasonColumn": "Reason",
+    "anywhere": "Anywhere",
+    "hiddenVm": "A VM you cannot see",
+    "reason": {
+      "rule": "Blocked by a security group rule",
+      "policy_drop": "Dropped by a router policy",
+      "no_route": "No route",
+      "no_address": "The address goes away",
+      "no_member": "The load balancer has no members",
+      "no_gateway": "No gateway node",
+      "endpoint_stops": "The VM stops"
+    },
+    "vms": "VMs",
+    "effect": {
+      "moves": "Moves to {{node}}",
+      "stops": "Stops",
+      "left_behind": "Stays on this node, powered off",
+      "unprotected": "Loses fault tolerance"
+    },
+    "unknown": {
+      "title": "Not checked",
+      "unobserved_one": "{{count}} NIC was not observed in this period",
+      "unobserved_other": "{{count}} NICs were not observed in this period",
+      "hidden_one": "{{count}} NIC of VMs whose flows you cannot see",
+      "hidden_other": "{{count}} NICs of VMs whose flows you cannot see",
+      "flows_one": "{{count}} connection path we cannot trace",
+      "flows_other": "{{count}} connection paths we cannot trace",
+      "vms_one": "{{count}} VM you cannot see",
+      "vms_other": "{{count}} VMs you cannot see",
+      "nodes": "No answer from: {{nodes}}",
+      "truncated": "Some records were left out because there are too many"
+    }
+  }
+}

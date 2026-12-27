@@ -233,6 +233,7 @@
       "PATCH /settings": "클러스터 설정 바꾸기",
       "POST /simulate": "용량 시뮬레이션 돌려 보기",
       "POST /ha/simulate": "장애 미리보기 돌려 보기",
+      "POST /rehearsals": "바꾸기 전 미리 보기",
       "POST /storage-pools": "스토리지 풀 만들기",
       "DELETE /storage-pools/{key}": "스토리지 풀 {{key}} 지우기",
       "PATCH /storage-pools/{key}": "스토리지 풀 {{key}} 바꾸기",

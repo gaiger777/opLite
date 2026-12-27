@@ -31,6 +31,7 @@ import {
 } from "@/routing/routing";
 import { sdnReady, useSdn } from "@/sdn/sdn";
 import { NicSelect, targetOf, useNicChoices } from "@/routing/fipNics";
+import { Rehearse } from "@/rehearsal/lazy";
 
 // 만들기 빠른 카드는 늦게 받는다(작성기 조각·문구 — 만들기 개편 CX-4)
 const FipQuick = lazy(async () => {
@@ -260,7 +261,20 @@ export function FloatingIpsPage() {
           await refreshRouting(queryClient);
           toast.success(t("fip.detached", { name: fip.name }));
         }}
-      />
+      >
+        {detaching && (
+          <Rehearse
+            changes={[
+              {
+                floating_ip: {
+                  name: detaching.name,
+                  spec: { ...detaching.spec, target: undefined },
+                },
+              },
+            ]}
+          />
+        )}
+      </ConfirmDialog>
       <ConfirmDialog
         open={deleting !== null}
         onOpenChange={(open) => !open && setDeleting(null)}
@@ -279,7 +293,9 @@ export function FloatingIpsPage() {
           await refreshRouting(queryClient);
           toast.success(t("fip.deleted", { name: fip.name }));
         }}
-      />
+      >
+        {deleting?.spec.target && <Rehearse changes={[{ floating_ip: { name: deleting.name } }]} />}
+      </ConfirmDialog>
     </div>
   );
 }
@@ -312,8 +328,9 @@ function AttachDialog({ fip, onClose }: { fip: FloatingIp; onClose(): void }) {
   const [nic, setNic] = useState("");
   const [error, setError] = useState<string | undefined>();
 
+  const target = targetOf(nic);
+
   async function submit() {
-    const target = targetOf(nic);
     if (!target) {
       setError("fip.errors.nic");
       return false;
@@ -343,6 +360,11 @@ function AttachDialog({ fip, onClose }: { fip: FloatingIp; onClose(): void }) {
         value={nic}
         error={error}
         onChange={setNic}
+      />
+      <Rehearse
+        changes={
+          target ? [{ floating_ip: { name: fip.name, spec: { ...fip.spec, target } } }] : null
+        }
       />
     </FormDialog>
   );

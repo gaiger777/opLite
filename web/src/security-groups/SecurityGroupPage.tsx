@@ -629,8 +629,13 @@ function HitsCells({
 function SimulateLine({ result }: { result: FlowSimulation }) {
   const { t } = useTranslation();
   const blocked = blockedCount(result);
+  const unsure =
+    result.unobserved_nics > 0 || result.truncated || result.incomplete_nodes.length > 0;
   return (
-    <p role="status" className={`text-sm ${blocked > 0 ? "text-warning-fg" : "text-success-fg"}`}>
+    <p
+      role="status"
+      className={`text-sm ${blocked > 0 || unsure ? "text-warning-fg" : "text-success-fg"}`}
+    >
       {blocked > 0
         ? t("flows.sg.simulateBlocked", { count: blocked, days: HITS_DAYS })
         : t("flows.sg.simulateClean", { days: HITS_DAYS })}{" "}

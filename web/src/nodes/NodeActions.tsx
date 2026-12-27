@@ -31,6 +31,7 @@ import { NodeUpdatesDialog } from "@/nodes/NodeUpdatesDialog";
 import { supportsOvercommit } from "@/overcommit/model";
 import { callWarned, sdnBuiltin } from "@/sdn/sdn";
 import { trackTask, waitForTask } from "@/tasks/tasks";
+import { Rehearse } from "@/rehearsal/lazy";
 
 /** 그 노드에 고정했거나 그 노드에서 마지막으로 돈 VM의 수 */
 export function vmCount(node: Node, vms: Vm[]): number {
@@ -369,6 +370,9 @@ export function useNodeActions({ onRemoved }: { onRemoved?(node: Node): void } =
             <DrainPreview node={draining} />
           </Suspense>
         )}
+        {draining && (
+          <Rehearse nodeOff changes={[{ node_off: { node: draining.id, remove: false } }]} />
+        )}
       </ConfirmDialog>
       <ConfirmDialog
         open={starting !== null}
@@ -464,6 +468,9 @@ export function useNodeActions({ onRemoved }: { onRemoved?(node: Node): void } =
           onRemoved?.(node);
         }}
       >
+        {removing && (
+          <Rehearse nodeOff changes={[{ node_off: { node: removing.id, remove: true } }]} />
+        )}
         {removing &&
           perms.can("write", "sdn") &&
           // 지우기가 409로 거절된 중앙(이름을 쳐서 확인한 뒤): 계획 92-4 — 모든 노드가 `sdn-builtin`이면 "중앙 넘기고 지우기"(빼기

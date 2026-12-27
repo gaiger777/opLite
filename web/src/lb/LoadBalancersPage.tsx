@@ -40,6 +40,7 @@ import {
 import { PermissionsSheet } from "@/permissions/PermissionsSheet";
 import { serverText } from "@/routing/routing";
 import { sdnReady, useSdn } from "@/sdn/sdn";
+import { Rehearse } from "@/rehearsal/lazy";
 
 // 만들기·고치기 작성기는 늦게 받는다(작성기 조각·문구 — 만들기 개편 CX-4)
 const LbCreate = lazy(async () => {
@@ -347,6 +348,7 @@ export function LoadBalancersPage() {
         }}
       >
         {deleting && <KubernetesDeleteWarning labels={deleting.labels} what="lb" />}
+        {deleting && <Rehearse changes={[{ load_balancer: { name: deleting.name } }]} />}
       </ConfirmDialog>
     </div>
   );
