@@ -433,9 +433,12 @@ export function PlanView({
               <table className="w-full text-xs">
                 <tbody>
                   {n.vms.map((v) => (
-                    <tr key={v.vm} className="border-t first:border-t-0">
-                      <td className="px-3 py-1.5 font-medium">{v.name}</td>
-                      <td className="px-3 py-1.5">
+                    <tr
+                      key={v.vm}
+                      className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t px-3 py-1.5 first:border-t-0"
+                    >
+                      <td className="min-w-28 max-w-full font-medium break-words">{v.name}</td>
+                      <td className="shrink-0">
                         {v.choices.length > 1 && write ? (
                           <NativeSelect
                             aria-label={t("settingsUi.upgrade.vmAction", { name: v.name })}
@@ -452,14 +455,14 @@ export function PlanView({
                           t(`settingsUi.upgrade.action.${v.action}`)
                         )}
                       </td>
-                      <td className="px-3 py-1.5 text-muted-foreground">
+                      <td className="text-muted-foreground">
                         {v.to_name ? `→ ${v.to_name}` : "—"}
                       </td>
-                      <td className="px-3 py-1.5 text-right tabular-nums text-muted-foreground">
+                      <td className="ml-auto text-right tabular-nums text-muted-foreground">
                         {v.memory_mib} MiB
                         {v.eta_secs !== undefined ? ` · ${formatDuration(v.eta_secs)}` : ""}
                       </td>
-                      <td className="px-3 py-1.5 text-muted-foreground">
+                      <td className="basis-full break-keep text-muted-foreground empty:hidden">
                         {v.reason_code
                           ? t(`settingsUi.upgrade.vmReason.${v.reason_code}`, {
                               ...v.reason_params,

@@ -86,6 +86,7 @@
       "POST /update-bundles": "Upload an update file",
       "DELETE /update-bundles/{key}": "Delete an update file",
       "POST /update-bundles/{key}/actions/prepare": "Prepare an update file again",
+      "POST /update-bundles/{key}/actions/check-rollback": "Check for rollback",
       "POST /ceph": "Set up Ceph",
       "POST /ceph/clients": "Add a Ceph client",
       "POST /ceph/mgrs": "Add a Ceph manager (MGR)",

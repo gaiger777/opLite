@@ -116,7 +116,7 @@ export function RollbackDialog({ bundle, onClose }: { bundle: Bundle; onClose():
     error ?? ((asked.error ?? plan.error) ? errorMessage(t, asked.error ?? plan.error) : null);
   return (
     <Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
-      <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-2xl">
+      <DialogContent size="lg">
         <DialogHeader>
           <DialogTitle>{t("settingsUi.rollback.title", { version: bundle.version })}</DialogTitle>
           <DialogDescription className="break-keep">
