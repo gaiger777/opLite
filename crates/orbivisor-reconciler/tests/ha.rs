@@ -19,6 +19,7 @@ use orbivisor_driver::{
 };
 use orbivisor_reconciler::ha::{LeaseRenewer, Watchdog, WatchdogOpener};
 use orbivisor_reconciler::{FirmwareError, FirmwareFetcher, HaConfig, HaGuard, ReconcilerConfig};
+use orbivisor_types::ft::{FtState, FtStatus};
 use orbivisor_types::node::{Node, NodeSpec};
 use orbivisor_types::resource::Resource;
 use orbivisor_types::runtime::{ImageFormat, VmRuntimeSpec};
@@ -507,6 +508,41 @@ async fn lost_lease_force_stops_ha_vms_and_restarts_them_when_it_returns() {
     assert_eq!(got.status.last_error, None);
     assert!(launches_of(&env, vm.id) > fenced_web);
     assert_eq!(launches_of(&env, plain.id), 1, "plain launched again");
+}
+
+/// 짝으로 도는 FT VM은 리스를 잃어도 끄지 않는다. 누가 이어 가는지는 기록이 정한다(계획 177). 짝이 없으면 다른 HA VM과 같다.
+#[tokio::test]
+async fn a_stale_lease_does_not_stop_a_protected_vm() {
+    let (env, ha) = start(true).await;
+    let (paired, alone) = (ha_vm("paired", env.node), ha_vm("alone", env.node));
+    for (vm, state) in [
+        (&paired, FtState::Protected),
+        (&alone, FtState::Solo { node: env.node }),
+    ] {
+        env.create(vm).await;
+        env.wait(vm.id, "running", running).await;
+        loop {
+            let now = env.get(vm.id);
+            let mut status = now.status;
+            status.ft = Some(FtStatus {
+                state: state.clone(),
+                ..FtStatus::new(env.node)
+            });
+            let write = env
+                .cluster
+                .update_status_checked::<VmSpec>(vm.id, now.revision, &status);
+            if write.await.is_ok() {
+                break;
+            }
+        }
+    }
+    let pid = env.pid(paired.id).await;
+    ha.renewer.set_ok(false);
+    env.wait(alone.id, "fenced", |v| error_is(v, FENCED)).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(pid.is_some());
+    assert_eq!(env.pid(paired.id).await, pid);
+    assert_eq!(launches_of(&env, paired.id), 1);
 }
 
 /// `id`를 켠 횟수

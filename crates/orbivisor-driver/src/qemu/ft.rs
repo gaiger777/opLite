@@ -4,6 +4,7 @@ use std::sync::atomic::Ordering;
 
 use orbivisor_qemu::Accel;
 use orbivisor_types::ft::NodeFt;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::*;
@@ -86,6 +87,8 @@ const OVERLAY_DIR: &str = "ft";
 /// 보조였던 이 노드가 이겼고, 덧씌움에 아직 디스크로 합치지 않은 쓰기가 있다. 이 파일이 없으면 덧씌움은 버린다: 밖으로 말하기 전이라 주의
 /// 쓰기가 다 든 디스크가 그대로 옳다.
 const TAKEN_MARK: &str = "taken";
+/// 이 노드가 맡은 보조([`FtSeat`]). 덧씌움과 함께 지운다.
+const SEAT_FILE: &str = "seat.json";
 /// 덧씌움에 남아 있어야 하는 자리: 디스크 크기 합의 이만큼과 이 바이트 가운데 큰 쪽
 const OVERLAY_PERCENT: u64 = 10;
 const OVERLAY_MIN_BYTES: u64 = 2 << 30;
@@ -117,6 +120,16 @@ pub struct FtLinks {
     pub compare: Vec<u16>,
 }
 
+/// 이 노드가 맡은 보조. VM의 기록은 주의 디스크만 알므로, 데몬이 다시 떠도 자리로 돌아가게 덧씌움 곁에 적어 둔다.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FtSeat {
+    /// 이중화를 시작한 기록의 회차
+    pub epoch: u64,
+    /// 보조의 디스크로 쓰는 이 노드의 볼륨(`spec.disks` 순)
+    pub volumes: Vec<Uuid>,
+    pub spec: VmRuntimeSpec,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FtProgress {
     /// 두 QEMU가 짝으로 돈다.
@@ -129,6 +142,13 @@ pub struct FtProgress {
 
 async fn ask_qmp(qmp: &QmpClient, cmd: &'static str, args: Value) -> Result<Value, DriverError> {
     qmp_call(qmp.execute(cmd, Some(args)), cmd).await
+}
+
+fn taps(vm: &VmRuntimeSpec) -> impl Iterator<Item = &str> {
+    vm.nics.iter().filter_map(|nic| match &nic.backend {
+        NicBackend::Tap { ifname, .. } => Some(ifname.as_str()),
+        _ => None,
+    })
 }
 
 /// `list` 명령이 답한 이름(`key`) 가운데 FT가 만든 것
@@ -302,18 +322,66 @@ pub(super) async fn refuse_paired(id: Uuid, qmp: &QmpClient) -> Result<(), Drive
 impl QemuHypervisor {
     /// VM의 tap을 모두 막거나 연다.
     pub async fn gate(&self, vm: &VmRuntimeSpec, state: Gate) -> Result<(), DriverError> {
-        for nic in &vm.nics {
-            let NicBackend::Tap { ifname, .. } = &nic.backend else {
-                continue;
-            };
+        for tap in taps(vm) {
             let Some(gate) = &self.ft_gate else {
                 return Err(DriverError::InvalidSpec(
                     "ft_unavailable: this node cannot block the network of a VM (nftables)".into(),
                 ));
             };
-            gate.set(ifname, state).await?;
+            gate.set(tap, state).await?;
         }
         Ok(())
+    }
+
+    /// 끝난 VM의 tap 규칙을 지운다.
+    pub async fn ungate(&self, vm: &VmRuntimeSpec) -> Result<(), DriverError> {
+        for tap in taps(vm) {
+            if let Some(gate) = &self.ft_gate {
+                gate.remove(tap).await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// 연 tap들의 ARP를 2초 더 살려 둔다.
+    pub async fn refresh_taps(&self, taps: &[String]) -> Result<(), DriverError> {
+        match &self.ft_gate {
+            Some(gate) => gate.refresh(taps).await,
+            None => Ok(()),
+        }
+    }
+
+    /// 이 노드가 맡은 보조들. 이겨서 아직 합치지 않은 것과 QEMU가 이미 끝난 것도 있다.
+    pub fn seats(&self) -> Vec<FtSeat> {
+        let Ok(vms) = std::fs::read_dir(self.config.state_dir.join("vm")) else {
+            return Vec::new();
+        };
+        let read = |dir: PathBuf| {
+            let path = dir.join(OVERLAY_DIR).join(SEAT_FILE);
+            let text = std::fs::read(&path).ok()?;
+            serde_json::from_slice(&text)
+                .inspect_err(
+                    |e| tracing::error!(path = %path.display(), error = %e, "cannot read what this node was protecting"),
+                )
+                .ok()
+        };
+        vms.flatten().filter_map(|vm| read(vm.path())).collect()
+    }
+
+    /// 전원이 나가도 남게 쓴다. cloud-init이 들어 있을 수 있어 데몬만 읽는다.
+    fn save_seat(&self, seat: &FtSeat) -> Result<(), DriverError> {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let dir = self.overlay_dir(seat.spec.id);
+        let text = serde_json::to_vec(seat).map_err(std::io::Error::from)?;
+        let part = dir.join("seat.part");
+        remove_if_exists(&part)?;
+        let mut open = std::fs::File::options();
+        let mut file = open.write(true).create_new(true).mode(0o600).open(&part)?;
+        file.write_all(&text)?;
+        file.sync_all()?;
+        std::fs::rename(&part, dir.join(SEAT_FILE))?;
+        Ok(std::fs::File::open(&dir)?.sync_all()?)
     }
 
     fn overlay_dir(&self, id: Uuid) -> PathBuf {
@@ -353,14 +421,15 @@ impl QemuHypervisor {
         Ok(())
     }
 
-    /// `vm`의 보조를 띄워 노드 `primary`의 이중화를 기다린다. 디스크는 빈 볼륨이고, 이중화가 시작되면 주의 것으로 채워진다.
+    /// `seat`의 VM의 보조를 띄워 노드 `primary`의 이중화를 기다린다. 디스크는 빈 볼륨이고, 이중화가 시작되면 주의 것으로 채워진다.
     pub async fn start_secondary(
         &self,
-        vm: &VmRuntimeSpec,
+        seat: &FtSeat,
         primary: Uuid,
         listen: &str,
         ports: RangeInclusive<u16>,
     ) -> Result<FtLinks, DriverError> {
+        let vm = &seat.spec;
         if self.has_unmerged_overlays(vm.id) {
             return Err(DriverError::InvalidSpec(format!(
                 "ft_unmerged: the last failover of VM {} is not merged into its disks yet",
@@ -376,6 +445,7 @@ impl QemuHypervisor {
         }
         self.make_overlays(vm).await?;
         let started = async {
+            self.save_seat(seat)?;
             self.launch(vm, &paths, Launch::Secondary).await?;
             self.wire_secondary(vm.id, primary, listen, ports).await
         }
@@ -386,6 +456,7 @@ impl QemuHypervisor {
             } else if let Err(e) = self.stop(vm.id, StopMode::Force).await {
                 tracing::error!(id = %vm.id, error = %e, "cannot stop the secondary QEMU");
             }
+            remove_if_exists(&self.overlay_dir(vm.id).join(SEAT_FILE))?;
         }
         started
     }

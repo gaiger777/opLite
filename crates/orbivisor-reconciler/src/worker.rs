@@ -10,6 +10,7 @@ use orbivisor_types::firmware::{
     TpmSource, firmware_copy_nodes, move_firmware_node, tpm_is_current, tpm_source,
     tpm_unavailable, vars_source,
 };
+use orbivisor_types::ft::FtState;
 use orbivisor_types::gpu::NodeGroupSpec;
 use orbivisor_types::guest::GuestOs;
 use orbivisor_types::guest_tools::{
@@ -600,6 +601,15 @@ impl Worker {
         if !vm.spec.ha_active() || !self.config.ha.as_ref().is_some_and(|g| g.stale()) {
             return Ok(());
         }
+        // 짝으로 도는 VM은 과반을 잃어도 끄지 않는다. 누가 이어 가는지는 기록 하나가 정하고, 진 쪽은 그 전에 스스로 막혀 있다(계획 177).
+        if vm
+            .status
+            .ft
+            .as_ref()
+            .is_some_and(|ft| ft.state == FtState::Protected)
+        {
+            return Ok(());
+        }
         if self.inspect(vm).await?.is_none() {
             return Ok(());
         }
@@ -1110,6 +1120,7 @@ impl Worker {
                 {
                     hw.host_placement = Some(mine);
                 }
+                self.tell_ft(vm).await;
                 let busy = matches!(state.status, RuntimeStatus::Busy(_));
                 if let RuntimeStatus::Busy(op) = &state.status {
                     // QMP를 붙잡는 작업(메모리 스냅샷 등) 중이다. 응답 없음이 아니므로 다시 붙거나 이어서
@@ -1786,6 +1797,11 @@ impl Worker {
         }
         match (started, restore) {
             (Ok(()), _) => {
+                if spec.ft.is_some()
+                    && let Some(guard) = &self.config.ft
+                {
+                    guard.running(&spec);
+                }
                 // tap이 생겼다: 노드 내장 DHCP가 곧바로 그 tap에 붙게 깨운다(계획 107 §5.3).
                 if let Some(wake) = &self.config.dhcp_wake {
                     wake.notify_one();
@@ -2794,6 +2810,22 @@ impl Worker {
             .start(&spec, None)
             .await
             .map_err(|e| unresponsive(&e))
+    }
+
+    /// 데몬이 다시 떠 관리자가 아직 모르는 FT VM을 알린다. 다음 차례에 다시 하므로 실패는 남기기만 한다.
+    async fn tell_ft(&self, vm: &Vm) {
+        let Some(guard) = &self.config.ft else { return };
+        if vm.spec.ft.is_none() || guard.knows(self.id) {
+            return;
+        }
+        let c = &self.config;
+        let keys = c.keys.as_deref();
+        match running_spec(&self.cluster, vm, c.node, &c.mount_root, &*c.storage, keys).await {
+            Ok(spec) => guard.running(&spec),
+            Err(e) => {
+                tracing::warn!(vm = %self.id, error = %e, "cannot read the running fault tolerant VM")
+            }
+        }
     }
 
     /// 보안 그룹을 건 NIC가 있으면 멈춘 채 남은 VM을 이어서 실행하거나 다시 붙기 전에 방화벽 규칙을

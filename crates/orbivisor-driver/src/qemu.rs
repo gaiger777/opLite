@@ -1917,6 +1917,8 @@ impl QemuHypervisor {
             Ok(Ok(RunState::Shutdown)) => RuntimeStatus::Other("shutdown".into()),
             Ok(Ok(RunState::InMigrate)) => RuntimeStatus::Other("inmigrate".into()),
             Ok(Ok(RunState::PostMigrate)) => RuntimeStatus::Other("postmigrate".into()),
+            // FT의 체크포인트를 맞추느라 잠깐 멈춘 것이다. QEMU가 곧 스스로 잇는다.
+            Ok(Ok(RunState::Other(s))) if s == "colo" => RuntimeStatus::Running,
             Ok(Ok(RunState::Other(s))) => RuntimeStatus::Other(s),
             // 조회하는 사이에 프로세스가 끝났다.
             Ok(Err(QmpError::Disconnected)) => return Ok(None),

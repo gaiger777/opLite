@@ -12,6 +12,7 @@ use anyhow::Context;
 use axum::serve::ListenerExt;
 use orbivisor_api::cert_keeper::CertKeeper;
 use orbivisor_api::cluster::{DEFAULT_JOIN_TTL, issue_join_token};
+use orbivisor_api::ft::{FtManager, PeerLink};
 use orbivisor_api::{
     ALERTS_DIR, AlertBook, AlertEngine, ApiCertAgent, AppState, AuditLog, BackupJobScheduler,
     Balancer, CephAgent, CephPeerSource, ClusterJanitor, FenceStatusSource, HaManager,
@@ -42,8 +43,8 @@ use orbivisor_peer::{
     GrpcNetwork, NodeMonitor, NodeMonitorConfig, PeerService, Peers, VarsTemplates, renew_liveness,
 };
 use orbivisor_reconciler::{
-    FirewallGate, FirmwareFetcher, GpuAllocator, GuestInfoSink, HaGuard, HostAllocator, Reconciler,
-    ReconcilerConfig,
+    FirewallGate, FirmwareFetcher, FtGuard, GpuAllocator, GuestInfoSink, HaGuard, HostAllocator,
+    Reconciler, ReconcilerConfig,
 };
 use orbivisor_types::clock::SystemClock;
 use orbivisor_types::cluster::ClusterSpec;
@@ -253,6 +254,8 @@ struct Services {
     runner: TaskRunner,
     /// 이 노드의 복제본 기록을 청소한다(지운 VM·뺀 대상·뗀 디스크의 복제본, 끝난 회차의 겹층·받는 QEMU).
     replica_sweep: JoinHandle<()>,
+    /// 무중단 이중화의 심장 박동과 넘어감(계획 177)
+    ft: Option<JoinHandle<()>>,
     /// 리소스가 없는 업데이트 묶음 디렉터리를 치운다(계획 152).
     bundle_sweep: JoinHandle<()>,
     /// 파일 복원 도우미 이미지를 검사하고 노드 상태(`NodeStatus.file_restore`)에 쓴다(계획 69).
@@ -439,6 +442,9 @@ impl Services {
             overlay.shutdown(left).await;
         }
         self.replica_sweep.abort();
+        if let Some(ft) = self.ft {
+            ft.abort();
+        }
         self.bundle_sweep.abort();
         self.file_restore.abort();
         self.runner.shutdown().await;
@@ -683,6 +689,8 @@ impl Member {
         let fake_hypervisor = config.test.fake_hypervisor;
         #[cfg(not(feature = "chaos-it"))]
         let fake_hypervisor = false;
+        // 무중단 이중화(계획 177)는 QEMU 드라이버를 바로 쓴다.
+        let mut ft_driver = None;
         let hv: Arc<dyn Hypervisor> = if fake_hypervisor {
             tracing::warn!("test hook: using the fake hypervisor instead of QEMU");
             Arc::new(orbivisor_driver::MockHypervisor::without_call_records())
@@ -696,10 +704,12 @@ impl Member {
                         )
                         .with_emulated_ft(config.ft.allow_emulated);
                     // nftables를 못 쓰는 노드는 두지 않는다(드라이버가 NIC 있는 FT VM을 거절한다).
-                    Arc::new(match &host.firewall {
+                    let hv = Arc::new(match &host.firewall {
                         Some(_) => hv.with_ft_gate(Arc::new(orbivisor_driver::Nft::default())),
                         None => hv,
-                    })
+                    });
+                    ft_driver = Some(hv.clone());
+                    hv
                 }
                 Err(e) => {
                     let _ = cluster.shutdown().await;
@@ -1091,6 +1101,7 @@ impl Member {
             cluster.clone(),
             config.data_dir.join("updates"),
         ));
+        let ft = ft_driver.map(|hv| Arc::new(FtManager::new(cluster.clone(), hv)));
         let mut service = PeerService::new(cluster.clone(), Some(hv.clone()))
             .with_migrations(incoming.clone())
             .with_keks(key_ring.clone())
@@ -1124,6 +1135,9 @@ impl Member {
             .with_fleet_tunnels(fleet_tunnels.clone())
             .with_ceph(ceph_source)
             .with_work(rt.work.clone());
+        if let Some(ft) = &ft {
+            service = service.with_ft(ft.clone());
+        }
         if let Some(source) = &topology_source {
             service = service.with_topology(source.clone());
         }
@@ -1417,6 +1431,15 @@ impl Member {
         reconciler_config.final_read = Some(meter.clone());
         state.ha = ha.clone();
         reconciler_config.firewall = gate.clone();
+        reconciler_config.ft = ft.clone().map(|ft| ft as Arc<dyn FtGuard>);
+        // 작업이 밀려도 상대를 잃은 것으로 보이지 않게 클러스터 통신과 같은 실행기에서 돈다.
+        let ft = ft.map(|ft| {
+            let link = PeerLink {
+                cluster: cluster.clone(),
+                peers: peers.clone(),
+            };
+            rt.core.spawn(ft.run(Arc::new(link)))
+        });
         reconciler_config.dhcp_wake = dhcp.as_ref().map(|_| dhcp_wake.clone());
         reconciler_config.host_alloc = host_alloc.clone();
         reconciler_config.gpu_alloc = gpu_alloc.clone();
@@ -1906,6 +1929,7 @@ impl Member {
                 reconciler,
                 runner,
                 replica_sweep,
+                ft,
                 bundle_sweep,
                 file_restore,
                 monitor,

@@ -16,6 +16,7 @@ use orbivisor_types::vm::{Vm, VmPhase};
 struct Guard {
     asked: Mutex<Vec<uuid::Uuid>>,
     refuse: Mutex<Vec<String>>,
+    told: Mutex<Vec<uuid::Uuid>>,
 }
 
 #[async_trait]
@@ -23,6 +24,12 @@ impl FtGuard for Guard {
     async fn before_start(&self, vm: &VmRuntimeSpec) -> Result<(), String> {
         self.asked.lock().unwrap().push(vm.id);
         self.refuse.lock().unwrap().pop().map_or(Ok(()), Err)
+    }
+    fn running(&self, vm: &VmRuntimeSpec) {
+        self.told.lock().unwrap().push(vm.id);
+    }
+    fn knows(&self, vm: uuid::Uuid) -> bool {
+        self.told.lock().unwrap().contains(&vm)
     }
 }
 
@@ -38,7 +45,7 @@ async fn an_ft_vm_starts_only_when_the_guard_agrees() {
     let guard = Arc::new(Guard::default());
     *guard.refuse.lock().unwrap() = vec!["the other node goes on".into(); 5];
     let g = guard.clone();
-    let env = Env::start_with(|c| c.ft = Some(g)).await;
+    let mut env = Env::start_with(|c| c.ft = Some(g)).await;
     let (ft, plain) = (ft_vm(&env), vm("plain", env.node));
     env.create(&ft).await;
     env.create(&plain).await;
@@ -47,6 +54,22 @@ async fn an_ft_vm_starts_only_when_the_guard_agrees() {
             .await;
     }
     assert_eq!(*guard.asked.lock().unwrap(), vec![ft.id; 6]);
+    assert_eq!(env.hv.launches().len(), 2);
+    assert_eq!(*guard.told.lock().unwrap(), vec![ft.id]);
+
+    // 데몬이 다시 떴다: 새 관리자에게 도는 FT VM을 알린다. 다시 켜지 않는다.
+    env.stop_reconciler().await;
+    guard.told.lock().unwrap().clear();
+    env.start_reconciler();
+    let limit = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !guard.knows(ft.id) {
+        assert!(
+            tokio::time::Instant::now() < limit,
+            "관리자에게 알리지 않음"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert_eq!(*guard.told.lock().unwrap(), vec![ft.id]);
     assert_eq!(env.hv.launches().len(), 2);
 }
 

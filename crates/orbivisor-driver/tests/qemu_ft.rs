@@ -13,10 +13,10 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use orbivisor_driver::ft_gate::{FtGate, Gate};
-use orbivisor_driver::qemu::ft::FtLinks;
+use orbivisor_driver::qemu::ft::{FtLinks, FtSeat};
 use orbivisor_driver::{
     DriverError, HostNet, Hypervisor, IpRoute, MirrorOptions, Nft, Overlay, OverlayChanges,
-    QemuConfig, QemuHypervisor, StopMode, Tap, migration_tls_dir, vm_state_dir,
+    QemuConfig, QemuHypervisor, RuntimeStatus, StopMode, Tap, migration_tls_dir, vm_state_dir,
     write_migration_tls,
 };
 use orbivisor_qemu::{Accel, HostProfile};
@@ -77,11 +77,37 @@ impl HostNet for NodeNet {
 struct Node {
     id: Uuid,
     root: PathBuf,
+    config: QemuConfig,
     hv: QemuHypervisor,
     index: usize,
 }
 
+/// 데몬이 뜰 때처럼 하이퍼바이저를 연다. 살아 있는 QEMU에는 다시 붙는다.
+async fn open(config: &QemuConfig) -> QemuHypervisor {
+    QemuHypervisor::new(config.clone())
+        .await
+        .unwrap()
+        .with_emulated_ft(true)
+        .with_ft_gate(Arc::new(Nft::default()))
+}
+
 impl Node {
+    /// 데몬만 다시 뜬다. QMP는 한 연결만 받으므로 옛 것을 먼저 내린다.
+    async fn restart(&mut self) {
+        let mut none = self.config.clone();
+        none.run_dir = self.root.join("none");
+        drop(std::mem::replace(&mut self.hv, open(&none).await));
+        self.hv = open(&self.config).await;
+    }
+
+    fn seat(&self, vm: Uuid) -> FtSeat {
+        FtSeat {
+            epoch: 4,
+            volumes: vec![Uuid::from_u128(9)],
+            spec: self.vm(vm),
+        }
+    }
+
     fn disk(&self) -> PathBuf {
         self.root.join("disk.raw")
     }
@@ -363,14 +389,11 @@ impl Pair {
                 confidential: Default::default(),
             };
             write_cert(&migration_tls_dir(&config.state_dir), &ca_pem, &ca, id);
-            let hv = QemuHypervisor::new(config)
-                .await
-                .unwrap()
-                .with_emulated_ft(true)
-                .with_ft_gate(Arc::new(Nft::default()));
+            let hv = open(&config).await;
             let node = Node {
                 id,
                 root,
+                config,
                 hv,
                 index,
             };
@@ -409,11 +432,11 @@ impl Pair {
     }
 
     async fn secondary(&self, id: Uuid) -> FtLinks {
-        let vm = self.b.vm(id);
+        let seat = self.b.seat(id);
         let ports = 61000..=61019;
         self.b
             .hv
-            .start_secondary(&vm, self.a.id, HOST, ports)
+            .start_secondary(&seat, self.a.id, HOST, ports)
             .await
             .unwrap()
     }
@@ -711,7 +734,7 @@ async fn no_room_for_the_overlay_refuses_before_touching_the_vm() {
     let ports = 61000..=61019;
     let refused =
         p.b.hv
-            .start_secondary(&p.b.vm(id), p.a.id, HOST, ports)
+            .start_secondary(&p.b.seat(id), p.a.id, HOST, ports)
             .await;
     let running = p.b.hv.inspect(id).await.unwrap();
     let left = run("find", &[&dir, "-type", "f"]);
@@ -761,7 +784,7 @@ async fn primary_killed() {
     let ports = 61000..=61019;
     let links =
         p.a.hv
-            .start_secondary(&vm, p.b.id, HOST, ports)
+            .start_secondary(&p.a.seat(id), p.b.id, HOST, ports)
             .await
             .unwrap();
     p.b.hv
@@ -896,4 +919,49 @@ async fn a_broken_overlay_does_not_boot() {
         std::fs::write(&path, whole).unwrap();
     }
     p.b.hv.merge_offline(&vm).await.unwrap();
+}
+
+/// 두 데몬이 차례로 다시 떠도 두 손님은 그대로 짝으로 돌고, 다시 뜬 쪽이 자리를 알아 그대로 이어 갈 수 있다.
+#[tokio::test(flavor = "multi_thread")]
+async fn restarting_either_daemon_keeps_both_guests() {
+    let mut p = Pair::new().await;
+    let id = p.protected().await;
+    let client = Client::connect();
+    let pid = async |n: &Node| n.hv.inspect(id).await.unwrap().unwrap().pid;
+    let before = (pid(&p.a).await, pid(&p.b).await);
+    let quiet = frames(id, 1);
+
+    p.a.restart().await;
+    // reconciler가 다시 붙을 때 하는 일이다.
+    p.a.hv.start(&p.a.vm(id), None).await.unwrap();
+    p.b.restart().await;
+    assert_eq!(p.b.hv.seats(), [p.b.seat(id)]);
+    assert!(p.a.hv.seats().is_empty());
+
+    assert_eq!((pid(&p.a).await, pid(&p.b).await), before);
+    p.a.moves_on(id, 15).await;
+    p.b.moves_on(id, 15).await;
+    for node in [&p.a, &p.b] {
+        let now = node.hv.progress(id).await.unwrap();
+        assert!(now.colo && !now.left, "{now:?}");
+    }
+    // 체크포인트 도중에 물어도 멈춘 VM으로 보이지 않는다.
+    for _ in 0..200 {
+        let now = p.a.hv.inspect(id).await.unwrap().unwrap().status;
+        assert_eq!(now, RuntimeStatus::Running);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(frames(id, 1), quiet, "다시 뜬 보조가 말함");
+
+    kill(&p.a, id).await;
+    p.secondary_wins(id).await;
+    p.b.hv.merge(id).await.unwrap();
+    p.b.moves_on(id, 10).await;
+    let (n, worst) = client.finish();
+    println!("연결 하나로 {n}번, 가장 오래 걸린 답 {worst:?}");
+    p.b.hv.discard_overlays(id).unwrap();
+    assert!(p.b.hv.seats().is_empty());
+    p.b.hv.pause(id).await.unwrap();
+    let (boot, now) = p.b.count(id);
+    assert_eq!(p.b.missing(&boot, now), Vec::<u64>::new());
 }
