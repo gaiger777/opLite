@@ -790,6 +790,7 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(ft_api::pause_ft))
         .routes(routes!(ft_api::resume_ft))
         .routes(routes!(ft_api::test_ft_failover))
+        .routes(routes!(ft_api::take_over_ft))
         .routes(routes!(vm_disks::attach_disk))
         .routes(routes!(vm_disks::detach_disk))
         .routes(routes!(vms::replicate_vm))

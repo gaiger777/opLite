@@ -10,12 +10,14 @@ use orbivisor_cluster::types::Rejection;
 use orbivisor_cluster::{Cluster, ClusterError};
 use orbivisor_types::authz::Privilege;
 use orbivisor_types::authz_eval::AuthzTarget;
-use orbivisor_types::ft::{FtEvent, FtRule, FtState, FtStatus, VmFt, ft_allows, step};
-use orbivisor_types::node::VM_FT;
+use orbivisor_types::ft::{
+    FtEvent, FtFailover, FtReason, FtRefusal, FtRule, FtState, FtStatus, VmFt, ft_allows, step,
+};
+use orbivisor_types::node::{NodeSpec, VM_FT};
 use orbivisor_types::resource::{Resource, ResourceSpec};
 use orbivisor_types::snapshot::SnapshotSpec;
 use orbivisor_types::storage::{StoragePoolSpec, Volume, VolumeSnapshotSpec, VolumeSpec};
-use orbivisor_types::task::{Task, TaskOp, TaskSpec, TaskStatus};
+use orbivisor_types::task::{Task, TaskOp, TaskSpec, TaskStatus, now_ms};
 use orbivisor_types::vm::{Vm, VmSpec, VmStatus};
 use serde_json::json;
 use uuid::Uuid;
@@ -192,12 +194,17 @@ pub(crate) fn check_op(cluster: &Cluster, op: &TaskOp, target: Uuid) -> Result<(
         FtRule::Refused => {}
     }
     let volume = volume_of(cluster, op, target)?;
-    for vm in &cluster.list::<VmSpec>()?.1 {
+    let vms = cluster.list::<VmSpec>()?.1;
+    for vm in &vms {
         if holds(vm) && touches(vm, op, target, volume.as_ref()) {
             return Err(active(vm, "this action is not possible"));
         }
     }
-    Ok(())
+    // 기록에서 막 빠져 곧 지울 사본도 남의 디스크다.
+    match volume {
+        Some(volume) if *op != TaskOp::VolumeDelete => check_attach(&vms, &volume),
+        _ => Ok(()),
+    }
 }
 
 /// 이중화를 켜거나 자리를 바꾸면 보조의 디스크를 둘 풀마다 `storage.allocate`, 노드를 고르면 VM의 `vm.migrate`를 본다.
@@ -428,8 +435,115 @@ fn off(vm: &Vm) -> ApiError {
     ApiError::conflict("ft_off", format!("VM {:?} is not fault tolerant", vm.name))
 }
 
-/// 사용자가 시킨 `ev`를 주 노드를 대신해 적는다. 읽은 리비전으로만 쓰므로 그 사이 넘어갔으면 새 기록을 보고 다시 판정한다.
+/// 이중화한 VM을 보조의 디스크로 이어 가게 할 때의 확인
+#[derive(Debug, serde::Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FtTakeOver {
+    /// VM 이름을 그대로(잘못 누르기 막기)
+    pub confirm: String,
+}
+
+/// 두 쪽이 다 꺼졌고 마지막으로 실행하던 노드가 돌아오지 않을 때, 보조 노드의 디스크로 VM을 이어 간다. 보호되던 때(`protected`)의 사본이라 전원이
+/// 나간 것과 같은 상태에서 켜진다. 되돌릴 수 없다: 옛 노드가 돌아와도 그 노드의 디스크는 버린다. 보호되고 있지 않았거나, 실행하던 노드가 켜져 있거나,
+/// 보조 노드가 꺼져 있으면 409 `ft_state`다. `confirm`은 VM 이름이어야 한다(400).
+#[utoipa::path(post, path = "/vms/{key}/ft/take-over", tag = "vms",
+    params(("key" = String, Path, description = "id or name")),
+    request_body = FtTakeOver,
+    responses(
+        (status = 200, body = Resource<VmSpec, VmStatus>),
+        (status = "4XX", body = crate::error::ErrorBody),
+    ))]
+pub async fn take_over_ft(
+    State(state): State<Arc<AppState>>,
+    _principal: Principal,
+    audit: AuditNote,
+    Path(key): Path<String>,
+    Json(req): Json<FtTakeOver>,
+) -> Result<Json<Vm>, ApiError> {
+    let vm = lookup::<VmSpec>(&state.cluster, &key)?;
+    if req.confirm != vm.name {
+        return Err(ApiError::bad_request(
+            "confirm must be the name of the VM exactly",
+        ));
+    }
+    audit.detail(format!("vm ft {} take-over", vm.name));
+    let cluster = &state.cluster;
+    let vm = rewrite(cluster, vm.id, |vm, ft| {
+        let refuse = |why: &str| {
+            Err(ApiError::conflict(
+                "ft_state",
+                format!("VM {:?} cannot go on with its second copy: {why}", vm.name),
+            ))
+        };
+        let Some(second) = ft.secondary.filter(|_| ft.state == FtState::Protected) else {
+            return refuse("it was not protected, so the copy is out of date");
+        };
+        if online(cluster, ft.primary)? {
+            return refuse("the node it ran on last is online and starts it by itself");
+        }
+        if !online(cluster, second)? {
+            return refuse("the node of the second copy is offline too");
+        }
+        let mut disks = Vec::new();
+        for disk in &vm.spec.disks {
+            let volume = cluster.get_by_name::<VolumeSpec>(&disk.volume)?;
+            disks.extend(volume.map(|v| v.id));
+        }
+        let claim = FtEvent::Claim {
+            node: second,
+            disks,
+            reason: FtReason::Restarted,
+        };
+        let mut next = step(ft, second, ft.epoch, &claim).map_err(|e| cannot(vm, e))?;
+        next.last_failover = Some(FtFailover {
+            at: now_ms(),
+            from: ft.primary,
+            to: second,
+            // 언제 꺼졌는지 모른다.
+            took_ms: 0,
+        });
+        Ok(next)
+    })
+    .await?;
+    Ok(Json(public_vm(vm)))
+}
+
+fn online(cluster: &Cluster, node: Uuid) -> Result<bool, ApiError> {
+    let node = cluster.get::<NodeSpec>(node)?;
+    Ok(node.is_some_and(|n| n.status.online))
+}
+
+fn cannot(vm: &Vm, e: FtRefusal) -> ApiError {
+    ApiError::conflict(
+        "ft_state",
+        format!("fault tolerance of VM {:?}: {e}", vm.name),
+    )
+}
+
+/// 사용자가 시킨 `ev`를 주 노드를 대신해 적는다.
 async fn change(cluster: &Cluster, vm: Uuid, ev: FtEvent) -> Result<Vm, ApiError> {
+    rewrite(cluster, vm, |vm, ft| {
+        // 여기서 풀면 보조가 이어 갈 수 없게 되고, 남은 것은 돌아오지 않을 노드의 디스크뿐이다.
+        if ft.state == FtState::Protected && !online(cluster, ft.primary)? {
+            return Err(ApiError::conflict(
+                "ft_primary_lost",
+                format!(
+                    "the node VM {:?} ran on last is offline; the other node takes over by itself, or go on with the second copy (take-over) if both copies stopped",
+                    vm.name
+                ),
+            ));
+        }
+        step(ft, ft.primary, ft.epoch, &ev).map_err(|e| cannot(vm, e))
+    })
+    .await
+}
+
+/// 이중화 기록을 `next`가 정한 것으로 바꾼다. 읽은 리비전으로만 쓰므로 그 사이 넘어갔으면 새 기록을 보고 다시 판정한다.
+async fn rewrite(
+    cluster: &Cluster,
+    vm: Uuid,
+    next: impl Fn(&Vm, &FtStatus) -> Result<FtStatus, ApiError>,
+) -> Result<Vm, ApiError> {
     loop {
         let read = || -> Result<Vm, ApiError> {
             let vm = cluster.get::<VmSpec>(vm)?;
@@ -450,13 +564,7 @@ async fn change(cluster: &Cluster, vm: Uuid, ev: FtEvent) -> Result<Vm, ApiError
                 ));
             }
         };
-        let next = step(&ft, ft.primary, ft.epoch, &ev).map_err(|e| {
-            ApiError::conflict(
-                "ft_state",
-                format!("fault tolerance of VM {:?}: {e}", current.name),
-            )
-        })?;
-        status.ft = Some(next);
+        status.ft = Some(next(&current, &ft)?);
         let write = cluster.update_status_checked::<VmSpec>(vm, current.revision, &status);
         match write.await {
             Ok(_) => return read(),

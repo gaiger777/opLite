@@ -470,7 +470,7 @@ pub(crate) fn write_labels_as<'a, S: ResourceSpec>(
     cluster: &'a Cluster,
     id: Uuid,
     revision: u64,
-    labels: BTreeMap<String, String>,
+    mut labels: BTreeMap<String, String>,
 ) -> Fut<'a, ()> {
     Box::pin(async move {
         let Some(current) = cluster.get::<S>(id)? else {
@@ -479,6 +479,7 @@ pub(crate) fn write_labels_as<'a, S: ResourceSpec>(
                 S::KIND.as_str()
             )));
         };
+        crate::tasks::ft_protect::keep_label(&mut labels, Some(&current.labels));
         cluster
             .update_spec(id, Some(revision), labels, &current.spec)
             .await?;

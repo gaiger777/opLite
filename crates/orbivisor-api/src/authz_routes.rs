@@ -614,6 +614,7 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     ("POST", "/vms/{key}/ft/pause", Object(Vm, VmConfig)),
     ("POST", "/vms/{key}/ft/resume", Object(Vm, VmConfig)),
     ("POST", "/vms/{key}/ft/test-failover", Object(Vm, VmPower)),
+    ("POST", "/vms/{key}/ft/take-over", Object(Vm, VmConfig)),
     // 볼륨 붙이기·떼기(계획 88): VM의 `vm.disk` 또는 `vm.config`(핸들러), 붙일 볼륨 풀의 `storage.allocate`(핸들러)
     ("POST", "/vms/{key}/disks", Read(Vm)),
     ("DELETE", "/vms/{key}/disks/{volume}", Read(Vm)),

@@ -438,3 +438,154 @@ async fn ft_needs_the_right_to_the_other_node() {
     let (status, body) = config.post("/tasks/protect/cancel", Value::Null).await;
     assert_ne!(status, StatusCode::FORBIDDEN, "{body}");
 }
+
+/// 두 쪽이 다 꺼지고 주 노드가 돌아오지 않는다: 풀거나 끄면 보조가 이어 갈 길이 없어지므로 거절하고, 확인을 받아 보조의 디스크로 이어 간다.
+#[tokio::test]
+async fn an_administrator_goes_on_with_the_second_copy() {
+    let (env, admin, id) = setup().await;
+    let spec: NodeSpec = serde_json::from_value(json!({ "address": "127.0.0.1:1" })).unwrap();
+    let mut other: Node = Resource::new("other", spec);
+    other.status.features = FEATURES.iter().map(|f| f.to_string()).collect();
+    env.cluster.create(&other).await.unwrap();
+    on(&admin).await;
+    let (primary, second) = (other.id, env.node);
+    let put = async |state: FtState, primary: Uuid, secondary: Uuid| {
+        let mut status = vm(&env, id).status;
+        status.ft = Some(FtStatus {
+            epoch: 7,
+            state,
+            secondary: Some(secondary),
+            replicas: vec![volume_id(&env, "a-ft")],
+            ..FtStatus::new(primary)
+        });
+        let write = env.cluster.update_status::<VmSpec>(id, &status);
+        write.await.unwrap();
+    };
+    let go = async |confirm: &str| {
+        let body = json!({ "confirm": confirm });
+        admin.post("/vms/web/ft/take-over", body).await
+    };
+    // 이중화한 적이 없거나, 보호되지 않던 때의 사본은 오래된 것이다.
+    refused(go("web").await, "ft_state");
+    put(FtState::Paused { task: None }, primary, second).await;
+    refused(go("web").await, "ft_state");
+    // 주 노드가 켜져 있으면 스스로 정한다.
+    put(FtState::Protected, second, primary).await;
+    refused(go("web").await, "ft_state");
+
+    put(FtState::Protected, primary, second).await;
+    let gone = admin.post("/vms/web/ft/pause", Value::Null).await;
+    refused(gone, "ft_primary_lost");
+    refused(admin.delete("/vms/web/ft").await, "ft_primary_lost");
+    assert_eq!(vm(&env, id).status.ft.unwrap().state, FtState::Protected);
+    let (status, body) = go("wrong").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let (status, body) = go("web").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let ft = vm(&env, id).status.ft.unwrap();
+    let solo = FtState::Solo {
+        node: second,
+        reason: FtReason::Restarted,
+    };
+    assert_eq!((ft.epoch, ft.state, ft.primary), (8, solo, second));
+    assert_eq!(ft.replicas, [volume_id(&env, "a")]);
+    let overlay = FtOverlay {
+        node: second,
+        disks: vec![volume_id(&env, "a-ft")],
+    };
+    assert_eq!(ft.overlay, Some(overlay));
+    let last = ft.last_failover.unwrap();
+    assert_eq!((last.from, last.to), (primary, second));
+    refused(go("web").await, "ft_state");
+
+    // 노드를 클러스터에서 뺐어도 된다. 보조의 노드도 꺼져 있으면 켤 곳이 없다.
+    let gone = Uuid::from_u128(77);
+    put(FtState::Protected, gone, second).await;
+    let (status, body) = go("web").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    put(FtState::Protected, gone, primary).await;
+    refused(go("web").await, "ft_state");
+}
+
+/// 보조라는 표시는 서버만 달고 뗀다. 떼면 풀을 쓸 수 있는 누구나 남의 디스크 사본을 붙이거나 복사한다.
+#[tokio::test]
+async fn nobody_else_moves_the_label_of_a_replica() {
+    let (env, admin, id) = setup().await;
+    let label = || {
+        let v = env.cluster.get_by_name::<VolumeSpec>("a-ft");
+        v.unwrap().unwrap().labels.get(FT_VM).cloned()
+    };
+    let spec = json!({ "pool": "local", "size_bytes": 1 << 20, "format": ImageFormat::Qcow2 });
+    let new = json!({ "name": "c", "labels": { FT_VM: id }, "spec": spec });
+    let (status, body) = admin.post("/volumes", new).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let apply = async |labels: Value| {
+        let doc = json!({
+            "apiVersion": "orbivisor.io/v1", "kind": "Volume", "spec": spec,
+            "metadata": { "name": "a-ft", "labels": labels },
+        });
+        let body = json!({ "documents": [doc], "apply_set": "mine" });
+        let (status, task) = admin.post("/apply", body).await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+        let task = admin.wait_task(&task["task"]).await;
+        assert_eq!(task["status"]["state"], "succeeded", "{task}");
+    };
+    // 없는 표시를 달지 못한다.
+    apply(json!({ FT_VM: id, "x": "1" })).await;
+    assert_eq!(label(), None);
+    let v = env.cluster.get_by_name::<VolumeSpec>("a-ft");
+    let v = v.unwrap().unwrap();
+    let mut labels = v.labels.clone();
+    labels.insert(FT_VM.into(), id.to_string());
+    let write = env.cluster.update_spec(v.id, None, labels, &v.spec);
+    write.await.unwrap();
+    for labels in [
+        json!({ FT_VM: Uuid::nil(), "x": "2" }),
+        json!({ FT_VM: id }),
+        json!({}),
+    ] {
+        apply(labels).await;
+        assert_eq!(label(), Some(id.to_string()));
+    }
+    // 기록에서 막 빠져 아직 지우지 않은 사본도 복사하지 못한다.
+    let copy = json!({ "name": "copy", "spec": spec, "source": { "volume": "a-ft" } });
+    refused(admin.post("/volumes", copy).await, "volume_in_use");
+    assert!(
+        env.cluster
+            .get_by_name::<VolumeSpec>("copy")
+            .unwrap()
+            .is_none()
+    );
+}
+
+/// 끄기와 넘겨 보기의 Task는 그 VM을 읽는 사람이 따라간다.
+#[tokio::test]
+async fn the_tasks_belong_to_the_vm() {
+    let (env, admin, id) = setup().await;
+    let scope = json!({ "privileges": ["vm.power"], "targets": [{ "type": "root" }] });
+    let token = json!({ "name": "reader", "scope": scope });
+    let (status, body) = admin.post("/tokens", token).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let reader = Client {
+        base: admin.base.clone(),
+        http: reqwest::Client::new(),
+        token: Some(body["secret"].as_str().unwrap().into()),
+    };
+    for (name, op) in [
+        ("protect", TaskOp::VmFtProtect),
+        ("disable", TaskOp::VmFtDisable),
+        ("test", TaskOp::VmFtTestFailover),
+    ] {
+        let spec = TaskSpec {
+            op,
+            target: id,
+            node: Uuid::from_u128(9),
+        };
+        env.cluster
+            .create(&Resource::new(name, spec))
+            .await
+            .unwrap();
+        let (status, body) = reader.get(&format!("/tasks/{name}")).await;
+        assert_eq!(status, StatusCode::OK, "{name}: {body}");
+    }
+}

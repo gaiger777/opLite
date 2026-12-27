@@ -1,7 +1,7 @@
 //! `vm-ft-protect`(계획 177): VM이 도는 노드에서 보조 노드를 고르고, 그 노드에 디스크를 만들고, 관리자에게 이중화를 시키고, 쓰지 않게 된 보조의
 //! 볼륨을 지운다.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -23,6 +23,17 @@ use crate::scheduler::{Inventory, pick_ft_secondary};
 /// 보조의 볼륨에 다는 레이블. 값은 VM의 id다. 넘어가면 이긴 쪽의 볼륨에서 떼고 진 쪽의 볼륨에 단다.
 pub(crate) const FT_VM_LABEL: &str = "orbivisor.io/ft-vm";
 const PROGRESS_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// 레이블을 고치는 요청이 [`FT_VM_LABEL`]은 바꾸지 못하게 지금 값 그대로 둔다. 떼면 VM의 권한 없이 그 디스크의 사본을 붙이거나 복사한다.
+pub(crate) fn keep_label(
+    labels: &mut BTreeMap<String, String>,
+    now: Option<&BTreeMap<String, String>>,
+) {
+    labels.remove(FT_VM_LABEL);
+    if let Some(vm) = now.and_then(|now| now.get(FT_VM_LABEL)) {
+        labels.insert(FT_VM_LABEL.into(), vm.clone());
+    }
+}
 
 struct PeerPartner<'a> {
     ctx: &'a Ctx,
@@ -86,7 +97,10 @@ async fn start(ctx: &Ctx, task: &Task) -> Result<(), String> {
         return Err(format!("VM {:?} is not fault tolerant", vm.name));
     }
     let inv = Inventory::load(&ctx.cluster).map_err(|e| e.to_string())?;
-    let target = pick_ft_secondary(&vm, &inv, ctx.config.node)?;
+    let target = pick_ft_secondary(&vm, &inv, ctx.config.node).map_err(|e| {
+        tracing::warn!(vm = %id, reason = %e.detail, "no node can hold the second copy of a fault tolerant VM");
+        e.why
+    })?;
     write_progress(ctx, task.id, "preparing", MirrorProgress::default()).await;
     let replicas = tokio::select! {
         made = replicas(&ctx.cluster, &vm, target) => made?,

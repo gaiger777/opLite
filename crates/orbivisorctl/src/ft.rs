@@ -41,6 +41,14 @@ pub(crate) enum FtCmd {
         #[arg(long)]
         no_wait: bool,
     },
+    /// 두 쪽이 다 꺼졌고 마지막으로 실행하던 노드가 돌아오지 않을 때, 보조 노드의 디스크로 이어 간다. 되돌릴 수 없다: 옛 노드가 돌아와도 그
+    /// 노드의 디스크는 버린다.
+    TakeOver {
+        vm: String,
+        /// VM 이름을 한 번 더(잘못 누르기 막기)
+        #[arg(long)]
+        confirm: String,
+    },
     /// 상태, 보호되지 않는 까닭, 두 노드, 마지막으로 넘어간 일
     Status { vm: String },
 }
@@ -115,6 +123,11 @@ pub(crate) async fn run(
             let task = client.send(r).await?;
             let done = format!("vm {vm}: handed over to the other node");
             finish(client, &task, no_wait, done, out).await?;
+        }
+        FtCmd::TakeOver { vm, confirm } => {
+            let r = client.request(Method::POST, &path(&vm, "/take-over"));
+            client.send(r.json(&json!({ "confirm": confirm }))).await?;
+            writeln!(out, "vm {vm}: goes on with its second copy")?;
         }
         FtCmd::Status { vm } => {
             let found = client.get(&format!("/vms/{}", seg(&vm))).await?;
@@ -193,13 +206,17 @@ fn print_status(
     }
     let last = &ft["last_failover"];
     if let Some(at) = last["at"].as_u64() {
+        // 관리자가 이어 가게 했으면 걸린 시간이 없다.
+        let took = match last["took_ms"].as_u64() {
+            Some(ms) if ms > 0 => format!(", {ms} ms"),
+            _ => String::new(),
+        };
         writeln!(
             out,
-            "last failover: {} ({} -> {}, {} ms)",
+            "last failover: {} ({} -> {}{took})",
             unix_time((at / 1000) as i64),
             node(&last["from"]),
             node(&last["to"]),
-            cell(&last["took_ms"]),
         )?;
     }
     Ok(())
@@ -292,6 +309,24 @@ mod tests {
             assert_eq!(out, says);
             assert_eq!(sent[0].0, format!("POST /api/v1/vms/web/ft/{what}"));
         }
+    }
+
+    #[tokio::test]
+    async fn goes_on_with_the_second_copy() {
+        let (out, sent) = ran(&["take-over", "web", "--confirm", "web"], false).await;
+        assert_eq!(out, "vm web: goes on with its second copy\n");
+        let body = json!({ "confirm": "web" });
+        let path = "POST /api/v1/vms/web/ft/take-over".to_string();
+        assert_eq!(sent, [(path, body)]);
+        assert!(T::try_parse_from(["ft", "take-over", "web"]).is_err());
+        let vm = vm(json!({
+            "primary": "n1", "secondary": "n2", "state": { "kind": "protected" },
+            "last_failover": { "at": 0, "from": "n2", "to": "n1", "took_ms": 0 },
+        }));
+        let mut out = Vec::new();
+        print_status(&mut out, "web", &vm, &Value::Null).unwrap();
+        let out = String::from_utf8(out).unwrap();
+        assert!(out.ends_with("(n2 -> n1)\n"), "{out}");
     }
 
     #[tokio::test]

@@ -52,6 +52,9 @@ impl FtGuard for Guard {
     fn in_touch(&self, _: uuid::Uuid) -> bool {
         true
     }
+    fn held_back(&self, _: uuid::Uuid) -> bool {
+        false
+    }
     fn knows(&self, vm: uuid::Uuid) -> bool {
         self.told.lock().unwrap().contains(&vm)
     }

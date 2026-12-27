@@ -403,7 +403,15 @@ impl FtManager {
             return Ok(());
         }
         let ft = self.ft(vm).map_err(RecordError::from)?;
-        if ft.is_some_and(|ft| ft.primary == self.cluster.id().0) {
+        let me = self.cluster.id().0;
+        // 두 쪽이 다 꺼졌을 수 있다. 관리자가 이 노드로 이어 가게 하면 켤 때 이 자리를 본다.
+        let may_go_on = |ft: &FtStatus| {
+            (ft.epoch, &ft.state, ft.secondary) == (seat.epoch, &FtState::Protected, Some(me))
+        };
+        if ft.as_ref().is_some_and(may_go_on) {
+            return Ok(self.driver.ungate(&seat.spec).await?);
+        }
+        if ft.is_some_and(|ft| ft.primary == me) {
             // 이긴 뒤 꺼졌다. 켜기 전에 합친다([`FtGuard::before_start`]).
             return Ok(());
         }
@@ -1581,6 +1589,10 @@ impl FtGuard for FtManager {
         let sure = |p: &Pair| p.seq > 0 && !p.claimed;
         self.pairs.lock().unwrap().get(&vm).is_some_and(sure)
             && self.contact(vm) == Some(Contact::Alive)
+    }
+
+    fn held_back(&self, vm: Uuid) -> bool {
+        self.guest(vm).is_some_and(|g| g.gate == Some(Gate::Closed))
     }
 
     fn knows(&self, vm: Uuid) -> bool {

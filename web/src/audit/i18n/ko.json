@@ -389,7 +389,8 @@
       "DELETE /vms/{key}/ft": "VM {{key}}의 무중단 이중화 끄기",
       "POST /vms/{key}/ft/pause": "VM {{key}}의 무중단 이중화 잠시 풀기",
       "POST /vms/{key}/ft/resume": "VM {{key}}을(를) 다시 이중화",
-      "POST /vms/{key}/ft/test-failover": "VM {{key}}을(를) 시험으로 보조에 넘기기"
+      "POST /vms/{key}/ft/test-failover": "VM {{key}}을(를) 시험으로 보조에 넘기기",
+      "POST /vms/{key}/ft/take-over": "VM {{key}}을(를) 보조 노드의 디스크로 이어 가기"
     },
     "vmAction": {
       "start": "켜기",

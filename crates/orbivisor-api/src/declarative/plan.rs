@@ -330,6 +330,7 @@ fn labels_of(
             }
         }
     }
+    crate::tasks::ft_protect::keep_label(&mut out, live.map(|l| &l.labels));
     out
 }
 

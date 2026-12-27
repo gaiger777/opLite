@@ -30,6 +30,7 @@ use orbivisor_types::vm::{
     DiskBus, DiskSpec, GuestWatch, GuestWatchMode, HaEvict, MigrationStatus, PowerState,
     RestartPolicy, Vm, VmHa, VmHaStatus, VmPhase, VmSpec, VmStatus,
 };
+use serde_json::json;
 use uuid::Uuid;
 
 const WAITING: &str = "waiting for the cluster majority before starting an HA VM";
@@ -553,9 +554,9 @@ async fn a_stale_lease_does_not_stop_a_protected_vm() {
     assert_eq!(launches_of(&env, paired.id), 1);
 }
 
-/// 짝을 푸는 것을 늘 거절한다.
+/// 짝을 푸는 것을 늘 거절한다. 거절한 수, 짝과 이어져 있는지, 막아 둔 채인지
 #[derive(Default)]
-struct Unpaired(Mutex<usize>, Mutex<bool>);
+struct Unpaired(Mutex<usize>, Mutex<bool>, Mutex<bool>);
 
 #[async_trait]
 impl FtGuard for Unpaired {
@@ -569,6 +570,9 @@ impl FtGuard for Unpaired {
     fn running(&self, _: &VmRuntimeSpec) {}
     fn in_touch(&self, _: Uuid) -> bool {
         *self.1.lock().unwrap()
+    }
+    fn held_back(&self, _: Uuid) -> bool {
+        *self.2.lock().unwrap()
     }
     fn knows(&self, _: Uuid) -> bool {
         true
@@ -661,6 +665,51 @@ async fn a_lost_pair_is_fenced_like_an_ordinary_ha_vm() {
     env.hv.set_unkillable(vm.id, false);
     env.wait(vm.id, "fenced", |v| error_is(v, FENCED)).await;
     assert_eq!(env.pid(vm.id).await, None);
+}
+
+/// 짝을 잃었어도 밖으로 말하지 못하게 막혀 있고 디스크가 이 노드에만 있으면 끄지 않는다: 다른 노드가 켤 수 없고, 노드 둘에서 상대를 전원으로
+/// 끈 뒤 재부팅 없이 이어 간다. 공유 디스크면 끈다.
+#[tokio::test]
+async fn a_held_back_guest_with_its_own_disks_keeps_running() {
+    for (shared, held, stays) in [
+        (false, true, true),
+        (true, true, false),
+        (false, false, false),
+    ] {
+        let ft = Arc::new(Unpaired::default());
+        let g = ft.clone();
+        *ft.1.lock().unwrap() = true;
+        let (env, ha) = start_full(true, FENCE_AFTER, |_| {}, |c| c.ft = Some(g)).await;
+        let mut vm = ha_vm("web", env.node);
+        protect(&env, &vm).await;
+        guard_forgets(&ha, vm.id).await;
+        let backend = json!({ "backend": { "kind": "dir", "path": "/p" }, "shared": shared });
+        let pool: StoragePoolSpec = serde_json::from_value(backend).unwrap();
+        env.cluster.create(&Resource::new("p", pool)).await.unwrap();
+        let volume = json!({ "pool": "p", "size_bytes": 1, "format": "raw" });
+        let volume: VolumeSpec = serde_json::from_value(volume).unwrap();
+        let volume = Resource::new("d", volume);
+        env.cluster.create(&volume).await.unwrap();
+        let disk = json!([{ "volume": "d", "bus": "virtio-blk" }]);
+        vm.spec.disks = serde_json::from_value(disk).unwrap();
+        let write = env.cluster.update_spec(vm.id, None, vm.labels, &vm.spec);
+        write.await.unwrap();
+        *ft.2.lock().unwrap() = held;
+        *ft.1.lock().unwrap() = false;
+        ha.renewer.set_ok(false);
+        if !stays {
+            env.wait(vm.id, "fenced", |v| error_is(v, FENCED)).await;
+            continue;
+        }
+        let deadline = std::time::Instant::now() + common::WAIT;
+        while !ha.guard.stale() {
+            assert!(std::time::Instant::now() < deadline, "리스가 끝나지 않음");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert!(env.pid(vm.id).await.is_some(), "손님을 껐다");
+        assert!(!ha.guard.running().contains(&vm.id), "watchdog가 센다");
+    }
 }
 
 /// 끄고 다른 곳에서 켜라는 요청이 남아 있어도 그 사이 이중화했으면 끄지 않는다.

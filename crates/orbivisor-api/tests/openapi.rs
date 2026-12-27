@@ -94,6 +94,7 @@ async fn openapi_document_is_served_without_login() {
         "/vms/{key}/ft",
         "/vms/{key}/ft/pause",
         "/vms/{key}/ft/resume",
+        "/vms/{key}/ft/take-over",
         "/vms/{key}/ft/test-failover",
         "/vms/{key}/backups",
         "/backups",

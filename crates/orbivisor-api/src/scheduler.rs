@@ -1791,10 +1791,32 @@ pub fn migration_fits_with(
     )
 }
 
+/// 보조를 둘 노드가 없는 까닭
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NoSecondary {
+    /// VM을 읽는 사람 모두에게 보일 글. 노드의 이름과 사정, 다른 VM의 일은 넣지 않는다.
+    pub why: String,
+    /// 노드마다의 까닭(로그에만)
+    pub detail: String,
+}
+
+impl From<String> for NoSecondary {
+    fn from(why: String) -> Self {
+        let detail = why.clone();
+        Self { why, detail }
+    }
+}
+
+impl From<&str> for NoSecondary {
+    fn from(why: &str) -> Self {
+        why.to_string().into()
+    }
+}
+
 /// 주 노드 `me`에서 도는 FT VM(계획 177)의 보조를 둘 노드: 정해 둔 노드, 없으면 조건이 맞는 노드 가운데 지난 짝, 장애 구역(노드 레이블
 /// `zone`)이 주와 다른 노드, 메모리가 많이 남은 노드 차례다. 이 VM이 이어 갈 곳이므로 마이그레이션을 받을 때의 조건과 hard 배치 규칙을
 /// 모두 지켜야 한다.
-pub fn pick_ft_secondary(vm: &Vm, inv: &Inventory, me: Uuid) -> Result<Uuid, String> {
+pub fn pick_ft_secondary(vm: &Vm, inv: &Inventory, me: Uuid) -> Result<Uuid, NoSecondary> {
     let mine = inv.nodes.iter().find(|n| n.id == me);
     let mine = mine.ok_or("the node of the VM is gone")?;
     let none = Assign::default();
@@ -1807,10 +1829,11 @@ pub fn pick_ft_secondary(vm: &Vm, inv: &Inventory, me: Uuid) -> Result<Uuid, Str
         inv.vms.iter().filter(on).count() >= MAX_FT_GUESTS
     };
     if full(mine) {
-        return Err(format!(
-            "node {:?} already runs {MAX_FT_GUESTS} fault tolerant VMs",
-            mine.name
-        ));
+        let runs = format!("already runs {MAX_FT_GUESTS} fault tolerant VMs");
+        return Err(NoSecondary {
+            why: format!("the node of the VM {runs}"),
+            detail: format!("node {:?} {runs}", mine.name),
+        });
     }
     let pool = match vm.spec.ft.as_ref().and_then(|ft| ft.pool) {
         None => None,
@@ -1829,45 +1852,59 @@ pub fn pick_ft_secondary(vm: &Vm, inv: &Inventory, me: Uuid) -> Result<Uuid, Str
     }
     let moves = disk_moves(&vm.spec, inv, pool);
     let need = Load::of(vm, Seat::Second);
-    let refusal = |n: &Node| {
+    let refusal = |n: &Node| -> Option<NoSecondary> {
         if n.id == me {
-            return Some("it is the node the VM runs on".to_string());
+            return Some("it is the node the VM runs on".into());
         }
         if let Some(why) = cannot_pair(mine.status.ft.as_ref(), n.status.ft.as_ref()) {
-            return Some(why);
+            return Some(NoSecondary {
+                why: "it cannot run fault tolerant VMs together with the node of the VM".into(),
+                detail: why,
+            });
         }
         if let Some(p) = pools.iter().find(|p| !pool_usable_on(p, n)) {
-            return Some(format!("storage pool {:?} is not on it", p.name));
+            return Some(format!("storage pool {:?} is not on it", p.name).into());
         }
         if let Err(why) = migration_fits(vm, inv, n, &moves) {
-            return Some(why);
+            return Some(NoSecondary {
+                why: "it does not meet the requirements of the VM".into(),
+                detail: why,
+            });
         }
         let rules = placement::hard_violations(vm, n, inv, &none);
         if !rules.is_empty() {
-            return Some(format!("it breaks placement rule {}", rules.join(", ")));
+            return Some(NoSecondary {
+                why: "it breaks a placement rule".into(),
+                detail: format!("it breaks placement rule {}", rules.join(", ")),
+            });
         }
         if full(n) {
-            return Some(format!(
-                "it already runs {MAX_FT_GUESTS} fault tolerant VMs"
-            ));
+            return Some(format!("it already runs {MAX_FT_GUESTS} fault tolerant VMs").into());
         }
         let left = inv.room(n, &[vm.id], &none).memory_mib;
         (left < need.small_mib as i64).then(|| {
-            format!(
-                "the second copy needs twice the memory of the VM ({} MiB), {} MiB is left",
-                need.small_mib,
-                left.max(0)
-            )
+            let why = format!(
+                "the second copy needs twice the memory of the VM ({} MiB)",
+                need.small_mib
+            );
+            let detail = format!("{why}, {} MiB is left", left.max(0));
+            NoSecondary { why, detail }
         })
     };
     if let Some(wanted) = vm.spec.ft.as_ref().and_then(|ft| ft.secondary_node) {
         let node = inv.nodes.iter().find(|n| n.id == wanted);
         let node = node.ok_or("the node chosen for the second copy is gone")?;
         return match refusal(node) {
-            Some(why) => Err(format!(
-                "node {:?} cannot hold the second copy: {why}",
-                node.name
-            )),
+            Some(e) => Err(NoSecondary {
+                why: format!(
+                    "the node chosen for the second copy cannot hold it: {}",
+                    e.why
+                ),
+                detail: format!(
+                    "node {:?} cannot hold the second copy: {}",
+                    node.name, e.detail
+                ),
+            }),
             None => Ok(wanted),
         };
     }
@@ -1883,13 +1920,17 @@ pub fn pick_ft_secondary(vm: &Vm, inv: &Inventory, me: Uuid) -> Result<Uuid, Str
         return Ok(node.id);
     }
     let others = inv.nodes.iter().filter(|n| n.id != me);
-    let why: Vec<String> = others
-        .filter_map(|n| Some(format!("{}: {}", n.name, refusal(n)?)))
-        .collect();
-    Err(format!(
-        "no node can hold the second copy of the VM ({})",
-        why.join("; ")
-    ))
+    let (mut why, mut detail) = (BTreeSet::new(), Vec::new());
+    for (n, e) in others.filter_map(|n| Some((n, refusal(n)?))) {
+        why.insert(e.why);
+        detail.push(format!("{}: {}", n.name, e.detail));
+    }
+    let none = |list: String| format!("no node can hold the second copy of the VM ({list})");
+    let why: Vec<String> = why.into_iter().collect();
+    Err(NoSecondary {
+        why: none(why.join("; ")),
+        detail: none(detail.join("; ")),
+    })
 }
 
 /// `host`·`max` VM을 `from`에서 `to`로 옮길 때의 경고(계획 63 §10, 막지 않는다): 두 노드의 카탈로그가 다르고 대상
@@ -2567,7 +2608,15 @@ mod tests {
             vms: vec![vm.clone()],
             ..Default::default()
         };
-        let pick = |vm: &Vm, inv: &Inventory| pick_ft_secondary(vm, inv, a.id);
+        let pick = |vm: &Vm, inv: &Inventory| {
+            pick_ft_secondary(vm, inv, a.id).map_err(|e| {
+                // VM을 읽는 사람 모두에게 보이는 글에는 노드와 다른 VM의 일이 없다.
+                for secret in ["near", "far", "\"a\"", "apart", "maintenance", "is left"] {
+                    assert!(!e.why.contains(secret), "{}", e.why);
+                }
+                e.detail
+            })
+        };
         assert_eq!(pick(&vm, &inv), Ok(far.id));
         // 메모리가 손님의 두 배 남지 않으면 같은 구역이라도 다른 노드다.
         inv.nodes[2].status.memory_mib = 2047;
@@ -2607,6 +2656,9 @@ mod tests {
         )];
         let why = pick(&vm, &inv).unwrap_err();
         assert!(why.contains("far: it breaks placement rule apart"), "{why}");
+        inv.nodes[2].status.memory_mib = 1;
+        inv.rules.clear();
+        assert!(pick(&vm, &inv).unwrap_err().contains("is left"));
         // 정해 둔 노드는 바꾸지 않고 까닭을 말한다.
         inv.rules.clear();
         vm.spec.ft.as_mut().unwrap().secondary_node = Some(near.id);
@@ -2636,7 +2688,7 @@ mod tests {
             v.spec.ft.as_mut().unwrap().secondary_node = Some(if i % 2 == 0 { c.id } else { b.id });
             inv.vms.push(v);
         }
-        let why = pick_ft_secondary(&vm, &inv, a.id).unwrap_err();
+        let why = pick_ft_secondary(&vm, &inv, a.id).unwrap_err().detail;
         assert!(
             why.contains("b: it already runs 4 fault tolerant VMs"),
             "{why}"
@@ -2647,7 +2699,7 @@ mod tests {
         for i in 0..4 {
             inv.vms.push(ft_vm(&format!("w{i}"), &a));
         }
-        let why = pick_ft_secondary(&vm, &inv, a.id).unwrap_err();
+        let why = pick_ft_secondary(&vm, &inv, a.id).unwrap_err().detail;
         assert!(why.contains("node \"a\" already runs 4"), "{why}");
     }
 

@@ -121,6 +121,44 @@ it("pauses, resumes and hands over", async () => {
   expect(screen.queryByRole("button", { name: "Test failover" })).toBeNull();
 });
 
+it("goes on with the second node only when the node that ran the VM is gone", async () => {
+  const user = userEvent.setup();
+  const on = node("n1", "svc01");
+  const off = { ...on, status: { ...on.status, online: false } };
+  mockLists({ node: [off, node("n2", "svc02")] });
+  let body: unknown;
+  server.use(
+    http.post(apiUrl("/vms/:key/ft/take-over"), async ({ request }) => {
+      body = await request.json();
+      return HttpResponse.json(ftVm(solo({ code: "restarted" })));
+    }),
+  );
+  const { unmount } = renderPage(<FtCard vm={ftVm({ kind: "protected" })} />);
+  await user.click(await screen.findByRole("button", { name: "Go on with the second node" }));
+  expect(screen.getByText(/If both copies stopped/)).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Pause", hidden: true })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Test failover", hidden: true })).toBeNull();
+  const dialog = await screen.findByRole("alertdialog", {
+    name: "Go on with web on the second node?",
+  });
+  const go = within(dialog).getByRole("button", { name: "Go on with the second node" });
+  expect(go).toBeDisabled();
+  await user.type(within(dialog).getByRole("textbox"), "web");
+  await user.click(go);
+  await waitFor(() => expect(body).toEqual({ confirm: "web" }));
+  unmount();
+  // 보호되지 않던 때의 사본으로는 이어 가지 않는다.
+  renderPage(
+    <FtCard
+      vm={ftVm(solo({ code: "peer-lost" }), {
+        last_failover: { at: 1_800_000_000_000, from: "n2", to: "n1", took_ms: 0 },
+      })}
+    />,
+  );
+  expect(await screen.findByText("svc02 → svc01")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Go on with the second node" })).toBeNull();
+});
+
 it("has no buttons without the rights to the VM", async () => {
   mockLists({ node: NODES });
   renderPage(<FtCard vm={ftVm({ kind: "protected" })} />, {

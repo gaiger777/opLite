@@ -8883,6 +8883,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/vms/{key}/ft/take-over": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 두 쪽이 다 꺼졌고 마지막으로 실행하던 노드가 돌아오지 않을 때, 보조 노드의 디스크로 VM을 이어 간다. 보호되던 때(`protected`)의 사본이라 전원이
+         *     나간 것과 같은 상태에서 켜진다. 되돌릴 수 없다: 옛 노드가 돌아와도 그 노드의 디스크는 버린다. 보호되고 있지 않았거나, 실행하던 노드가 켜져 있거나,
+         *     보조 노드가 꺼져 있으면 409 `ft_state`다. `confirm`은 VM 이름이어야 한다(400).
+         */
+        post: operations["take_over_ft"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/vms/{key}/ft/test-failover": {
         parameters: {
             query?: never;
@@ -18388,6 +18409,11 @@ export interface components {
             /** Format: uuid */
             secondary?: string;
             state: components["schemas"]["FtState"];
+        };
+        /** @description 이중화한 VM을 보조의 디스크로 이어 가게 할 때의 확인 */
+        FtTakeOver: {
+            /** @description VM 이름을 그대로(잘못 누르기 막기) */
+            confirm: string;
         };
         /** @description 가득 차는 날의 80 % 예측 구간 */
         FullRange: {
@@ -59288,6 +59314,40 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_VmSpec_VmStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    take_over_ft: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FtTakeOver"];
+            };
+        };
         responses: {
             200: {
                 headers: {

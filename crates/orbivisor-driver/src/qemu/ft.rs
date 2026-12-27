@@ -108,6 +108,8 @@ const CHECKPOINT_MS: u64 = 2000;
 const SEED_MEMORY_TIMEOUT: Duration = Duration::from_secs(1800);
 /// 짝을 잃은 보조가 하던 체크포인트를 놓기까지
 const LEAVE_TIMEOUT: Duration = Duration::from_secs(1);
+/// 합치는 동안 상태 디스크에 남은 자리가 이보다 적으면 손님을 멈춘다.
+const MERGE_ROOM: u64 = 1 << 30;
 /// 덧씌움을 디스크로 합치기까지의 한도
 const MERGE_TIMEOUT: Duration = Duration::from_secs(1800);
 /// 두 쪽이 함께 돌기 시작하기까지, 또는 홀로 돌기까지의 한도
@@ -1042,11 +1044,58 @@ impl QemuHypervisor {
         }
         let deadline = tokio::time::Instant::now() + MERGE_TIMEOUT;
         let disks = disks(qmp).await?;
+        // 합치는 동안의 쓰기는 노드의 상태를 두는 디스크에 쌓인다. 그 디스크가 차면 클러스터 저장소까지 멈추므로, 차기 전에 손님을 멈추고 합친다.
+        let short = || bytes_left(&self.overlay_dir(id)).is_ok_and(|left| left < MERGE_ROOM);
+        let caught_up = self.catch_up(qmp, &disks, deadline, &short).await?;
+        // 갈아탄 뒤 표시를 지우기까지 손님이 쓰면 안 된다. 그 사이 노드가 죽으면 다음에 켤 때 덧씌움이 새 쓰기를 덮는다.
+        self.halted(id, &handle, async {
+            let jobs = match caught_up {
+                Some(jobs) => jobs,
+                None => {
+                    tracing::warn!(%id, "little space is left for the writes since the failover; holding the VM until they are merged");
+                    let all = self.catch_up(qmp, &disks, deadline, &|| false).await?;
+                    all.unwrap_or_default()
+                }
+            };
+            for job in &jobs {
+                qmp_call(qmp.job_complete(job), "QMP job-complete").await?;
+            }
+            wait_commits(qmp, &jobs, deadline, JobInfo::is_concluded, &|| false).await?;
+            for job in &jobs {
+                qmp_call(qmp.job_dismiss(job), "QMP job-dismiss").await?;
+            }
+            for disk in &disks {
+                release_node(qmp, &format!("ft-top{}", disk.n)).await?;
+                self.drop_quorum(qmp, disk).await?;
+            }
+            // 멈춘 VM의 `stop`은 모든 노드를 비우기만 한다(flush).
+            qmp_call(qmp.stop(), "QMP stop").await?;
+            self.clear_taken(id)
+        })
+        .await?;
+        self.unprotect(id).await
+    }
+
+    /// 덧씌움을 디스크로 옮기는 작업을 (처음부터) 시작해 다 따라잡기를 기다리고, 갈아탈 작업들을 돌려준다. `stop`이 참이 되면 그만두고
+    /// `None`이다.
+    async fn catch_up(
+        &self,
+        qmp: &QmpClient,
+        disks: &[Disk],
+        deadline: tokio::time::Instant,
+        stop: &(dyn Fn() -> bool + Sync),
+    ) -> Result<Option<Vec<String>>, DriverError> {
         let mut jobs = Vec::new();
-        for disk in &disks {
+        for disk in disks {
+            if stop() {
+                return Ok(None);
+            }
             // QEMU가 하는 합치기는 보이지 않는다. 끝나 갈아타면 그 노드를 쓰는 곳이 없어져 지워진다.
             let active = format!("ft-active{}", disk.n);
             while !release_node(qmp, &active).await? {
+                if stop() {
+                    return Ok(None);
+                }
                 if tokio::time::Instant::now() >= deadline {
                     return Err(DriverError::Timeout("QEMU to merge the overlays"));
                 }
@@ -1065,26 +1114,8 @@ impl QemuHypervisor {
                 jobs.push(job);
             }
         }
-        wait_commits(qmp, &jobs, deadline, JobInfo::is_ready).await?;
-        // 갈아탄 뒤 표시를 지우기까지 손님이 쓰면 안 된다. 그 사이 노드가 죽으면 다음에 켤 때 덧씌움이 새 쓰기를 덮는다.
-        self.halted(id, &handle, async {
-            for job in &jobs {
-                qmp_call(qmp.job_complete(job), "QMP job-complete").await?;
-            }
-            wait_commits(qmp, &jobs, deadline, JobInfo::is_concluded).await?;
-            for job in &jobs {
-                qmp_call(qmp.job_dismiss(job), "QMP job-dismiss").await?;
-            }
-            for disk in &disks {
-                release_node(qmp, &format!("ft-top{}", disk.n)).await?;
-                self.drop_quorum(qmp, disk).await?;
-            }
-            // 멈춘 VM의 `stop`은 모든 노드를 비우기만 한다(flush).
-            qmp_call(qmp.stop(), "QMP stop").await?;
-            self.clear_taken(id)
-        })
-        .await?;
-        self.unprotect(id).await
+        let ready = wait_commits(qmp, &jobs, deadline, JobInfo::is_ready, stop).await?;
+        Ok(ready.then_some(jobs))
     }
 
     /// 꺼진 VM의 덧씌움을 디스크에 합친다. 이긴 뒤 다 합치기 전에 QEMU나 노드가 죽은 것이다. 합칠 것이 없으면 아무것도 하지 않는다.
@@ -1283,12 +1314,14 @@ async fn release_node(qmp: &QmpClient, name: &str) -> Result<bool, DriverError> 
     }
 }
 
+/// `stop`이 참이 되어 그만두면 거짓이다.
 async fn wait_commits(
     qmp: &QmpClient,
     ids: &[String],
     deadline: tokio::time::Instant,
     until: fn(&JobInfo) -> bool,
-) -> Result<(), DriverError> {
+    stop: &(dyn Fn() -> bool + Sync),
+) -> Result<bool, DriverError> {
     loop {
         let jobs = query_jobs(qmp).await?;
         let mut done = true;
@@ -1307,7 +1340,10 @@ async fn wait_commits(
             done &= job.is_some_and(until);
         }
         if done {
-            return Ok(());
+            return Ok(true);
+        }
+        if stop() {
+            return Ok(false);
         }
         if tokio::time::Instant::now() >= deadline {
             return Err(DriverError::Timeout("the overlays to be merged"));

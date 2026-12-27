@@ -24,7 +24,7 @@ use orbivisor_types::numa::ResolvedNuma;
 use orbivisor_types::placement::HaGroupSpec;
 use orbivisor_types::runtime::{RuntimeTpm, VmRuntimeSpec};
 use orbivisor_types::snapshot::SnapshotSpec;
-use orbivisor_types::storage::{StoragePoolSpec, VolumeSpec};
+use orbivisor_types::storage::{StoragePoolSpec, VolumeSpec, is_shared};
 use orbivisor_types::vm::{
     AgentShutdown, Firmware, HaEvict, HaState, PendingChange, PendingReason, PowerState,
     RestartPolicy, RunningHardware, Vm, VmHa, VmHaStatus, VmPhase, VmSpec, VmStatus,
@@ -603,11 +603,29 @@ impl Worker {
     }
 
     /// 짝과 이어져 도는 VM은 과반을 잃어도 끄지 않는다. 누가 이어 가는지는 기록 하나가 정하고, 진 쪽은 그 전에 스스로 막혀 있다(계획 177).
-    /// 짝을 잃었으면 보통 HA VM처럼 끈다: 이 노드가 이긴 기록을 이 노드만 모르면 리더가 공유 디스크로 다른 노드에서 켤 수 있다.
+    /// 짝을 잃었으면 보통 HA VM처럼 끈다: 이 노드가 이긴 기록을 이 노드만 모르면 리더가 공유 디스크로 다른 노드에서 켤 수 있다. 디스크가 이
+    /// 노드에만 있으면 그럴 수 없으므로, 막힌 채로 기록할 수 있을 때를 기다린다(노드 둘에서 상대의 전원을 끄는 동안).
     fn paired(&self, vm: &Vm) -> bool {
         let ft = vm.status.ft.as_ref();
-        ft.is_some_and(|ft| ft.state == FtState::Protected)
-            && self.config.ft.as_ref().is_none_or(|g| g.in_touch(self.id))
+        if !ft.is_some_and(|ft| ft.state == FtState::Protected) {
+            return false;
+        }
+        let waits =
+            |g: &Arc<dyn crate::ft::FtGuard>| g.held_back(self.id) && self.owns_its_disks(vm);
+        let ft = self.config.ft.as_ref();
+        ft.is_none_or(|g| g.in_touch(self.id) || waits(g))
+    }
+
+    /// `vm`의 디스크가 모두 다른 노드가 읽지 못하는 풀에 있는지. 모르면 거짓이다.
+    fn owns_its_disks(&self, vm: &Vm) -> bool {
+        vm.spec.disks.iter().all(|d| {
+            let volume = self.cluster.get_by_name::<VolumeSpec>(&d.volume);
+            let pool = volume.ok().flatten().and_then(|v| {
+                let pool = self.cluster.get_by_name::<StoragePoolSpec>(&v.spec.pool);
+                pool.ok().flatten()
+            });
+            pool.is_some_and(|p| !is_shared(&p))
+        })
     }
 
     /// 이중화 기록까지 보아 이 노드의 VM인지

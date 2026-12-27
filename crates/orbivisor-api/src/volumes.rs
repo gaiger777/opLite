@@ -58,6 +58,7 @@ pub(crate) fn check_volume_name(name: &str) -> Result<(), ApiError> {
 use crate::snapshots::{check_no_snapshot_task, check_not_busy, count_snapshots, vm_placement};
 use crate::state::AppState;
 use crate::tasks::create_task;
+use crate::tasks::ft_protect::FT_VM_LABEL;
 
 /// 볼륨 파일 작업을 실행할 노드. 이 노드에서 풀을 쓸 수 있으면 이 노드, 아니면 풀을 쓸 수 있는
 /// 온라인 노드 가운데 id가 가장 작은 노드다. RBD·공유 LVM 풀은 이 노드를 앞세우지 않고 늘 id가 가장
@@ -457,6 +458,11 @@ pub async fn create_volume(
         spec,
         source,
     } = req;
+    if labels.contains_key(FT_VM_LABEL) {
+        return Err(ApiError::bad_request(format!(
+            "label {FT_VM_LABEL} is set by the server only"
+        )));
+    }
     let mut req = CreateRequest { name, labels, spec };
     let (_, mut node) = once_pool_checked(&state, &req.spec.pool, || {
         check_new_volume(&state, &principal, &req)

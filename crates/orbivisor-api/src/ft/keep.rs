@@ -116,7 +116,20 @@ impl FtManager {
             FtState::Unprotected { reason } | FtState::Solo { reason, .. } => {
                 self.protect_again(vm, ft, reason, tasks, now).await
             }
-            FtState::Seeding | FtState::Paused { task: None } => Ok(()),
+            // 못 쓴 줄 안 기록이 시작을 그만둔 뒤에 적혔다. 다룰 Task가 없으면 끝나지 않는다.
+            FtState::Seeding => {
+                let start = |t: &Task| {
+                    t.spec.target == vm.id
+                        && t.spec.op == TaskOp::VmFtProtect
+                        && !t.status.state.is_finished()
+                };
+                if !tasks.iter().any(start) {
+                    let why = FtReason::failed("the start was interrupted");
+                    self.fail_start(vm.id, why).await;
+                }
+                Ok(())
+            }
+            FtState::Paused { task: None } => Ok(()),
         }
     }
 
@@ -177,8 +190,10 @@ impl FtManager {
         }
         let me = self.cluster.id().0;
         let inv = Inventory::load(&self.cluster).map_err(|e| e.to_string())?;
-        if let Err(why) = pick_ft_secondary(vm, &inv, me) {
-            self.note(vm.id, FtReason::Failed { message: why }).await;
+        if let Err(e) = pick_ft_secondary(vm, &inv, me) {
+            if self.note(vm.id, FtReason::failed(e.why)).await {
+                tracing::warn!(vm = %vm.id, reason = %e.detail, "no node can hold the second copy of a fault tolerant VM");
+            }
             return Ok(());
         }
         tracing::info!(vm = %vm.id, ?reason, "protecting a fault tolerant VM again");
@@ -204,19 +219,22 @@ impl FtManager {
         }))
     }
 
-    /// 이중화를 시작하지 못한 까닭을 적는다. 같은 까닭은 다시 적지 않는다.
-    pub async fn note(&self, vm: Uuid, why: FtReason) {
+    /// 이중화를 시작하지 못한 까닭을 적는다. 같은 까닭은 다시 적지 않고 거짓을 돌려준다.
+    pub async fn note(&self, vm: Uuid, why: FtReason) -> bool {
         let me = self.cluster.id().0;
-        let Ok(Some(ft)) = self.ft(vm) else { return };
+        let Ok(Some(ft)) = self.ft(vm) else {
+            return false;
+        };
         let (FtState::Unprotected { reason } | FtState::Solo { reason, .. }) = &ft.state else {
-            return;
+            return false;
         };
         if ft.primary != me || reason.to_string() == why.to_string() {
-            return;
+            return false;
         }
         if let Err(e) = self.record(vm, ft.epoch, FtEvent::Fail(why)).await {
             tracing::warn!(%vm, error = %e, "cannot record why a VM is not protected");
         }
+        true
     }
 
     /// 보호되는 짝의 두 쪽이 함께 나아가는지, 보조의 덧씌움에 자리가 있는지 본다.
@@ -251,21 +269,28 @@ impl FtManager {
             let before = seen.ran.replace(ran).unwrap_or(ran);
             let moved = [0, 1].map(|i| ran[i] != before[i]);
             // 두 쪽 다 그대로면 쉬는 손님이다.
-            [0, 1].into_iter().any(|i| match (moved[i], moved[1 - i]) {
-                (true, _) => {
-                    seen.behind[i] = None;
-                    false
-                }
-                (false, true) => {
-                    let since = *seen.behind[i].get_or_insert(now);
-                    now.saturating_duration_since(since) >= STALLED_FOR
-                }
-                (false, false) => false,
-            })
+            [0, 1]
+                .into_iter()
+                .find(|&i| match (moved[i], moved[1 - i]) {
+                    (true, _) => {
+                        seen.behind[i] = None;
+                        false
+                    }
+                    (false, true) => {
+                        let since = *seen.behind[i].get_or_insert(now);
+                        now.saturating_duration_since(since) >= STALLED_FOR
+                    }
+                    (false, false) => false,
+                })
         };
         match stalled {
-            true => self.part(vm, ft.epoch, FtReason::GuestStalled).await,
-            false => Ok(()),
+            // 멈춘 것이 이 노드의 손님이면 나아가는 쪽이 이어 간다.
+            Some(0) => {
+                tracing::warn!(%vm, "the guest on this node stands still while its second copy goes on; handing over");
+                self.yield_to_partner(vm).await.map_err(|e| e.to_string())
+            }
+            Some(_) => self.part(vm, ft.epoch, FtReason::GuestStalled).await,
+            None => Ok(()),
         }
     }
 

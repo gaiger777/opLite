@@ -176,7 +176,7 @@ impl FolderUsage {
     }
 
     /// VM 하나의 몫: vCPU(`sockets × cores`)·메모리·VM 하나, 그리고 붙은 볼륨의 크기 합 `disk_bytes`. 전용 VM은
-    /// vCPU 자리(핫플러그 상한 + 에뮬레이터 `isolate` 1)도 센다. 템플릿은 디스크만 센다.
+    /// vCPU 자리(핫플러그 상한 + 에뮬레이터 `isolate` 1)도 센다. 템플릿은 디스크만 센다. 이중화한 VM(계획 177)은 보조의 몫도 센다.
     pub fn of_vm(spec: &VmSpec, disk_bytes: u64) -> FolderUsage {
         let dedicated = if spec.cpu.policy.is_shared() {
             0
@@ -191,6 +191,7 @@ impl FolderUsage {
             u64::from(spec.memory_mib),
             disk_bytes,
             dedicated,
+            spec.ft.is_some(),
         )
     }
 
@@ -216,6 +217,7 @@ impl FolderUsage {
             spec["memory_mib"].as_u64().unwrap_or(0),
             disk_bytes,
             dedicated,
+            !spec["ft"].is_null(),
         )
     }
 }
@@ -227,6 +229,7 @@ fn vm_usage(
     memory: u64,
     disk_bytes: u64,
     dedicated_vcpus: u64,
+    ft: bool,
 ) -> FolderUsage {
     if template {
         return FolderUsage {
@@ -234,12 +237,14 @@ fn vm_usage(
             ..FolderUsage::default()
         };
     }
+    // 보조는 vCPU와 디스크를 하나씩 더, 메모리는 체크포인트 사본까지 손님의 두 배를 쓴다.
+    let (copies, memories) = if ft { (2, 3) } else { (1, 1) };
     FolderUsage {
-        vcpus: sockets.saturating_mul(cores),
-        memory_mib: memory,
-        disk_bytes,
+        vcpus: sockets.saturating_mul(cores).saturating_mul(copies),
+        memory_mib: memory.saturating_mul(memories),
+        disk_bytes: disk_bytes.saturating_mul(copies),
         vms: 1,
-        dedicated_vcpus,
+        dedicated_vcpus: dedicated_vcpus.saturating_mul(copies),
         ..FolderUsage::default()
     }
 }
@@ -409,6 +414,18 @@ mod tests {
         assert_eq!(FolderUsage::of_vm_value(&value, size), want);
         value["future_field"] = json!(1);
         assert_eq!(FolderUsage::of_vm_value(&value, size), want);
+        // 이중화한 VM은 보조의 몫까지: 디스크 하나 더, 메모리는 손님의 두 배 더
+        let ft = FolderUsage {
+            vcpus: 12,
+            memory_mib: 3072,
+            disk_bytes: 30,
+            ..want
+        };
+        spec.ft = Some(Default::default());
+        assert_eq!(FolderUsage::of_vm(&spec, 15), ft);
+        let value = serde_json::to_value(&spec).unwrap();
+        assert_eq!(FolderUsage::of_vm_value(&value, size), ft);
+        spec.ft = None;
         spec.template = true;
         spec.disks = vec![DiskSpec {
             shared: false,

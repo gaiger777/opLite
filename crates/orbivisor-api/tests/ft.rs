@@ -1588,6 +1588,21 @@ async fn an_orphan_secondary_is_removed() {
     b.advance(gone).await.unwrap();
     assert!(driver.side(gone).killed);
 
+    // 두 쪽이 다 꺼졌다. 관리자가 이 노드로 이어 가게 할 수 있으므로 자리를 지우지 않는다. 기록이 옮겨 갔으면 지운다.
+    for (epoch, state, stays) in [
+        (4, FtState::Protected, true),
+        (5, FtState::Protected, false),
+        (5, solo(1), false),
+    ] {
+        rig.put(epoch, state).await;
+        let (b, driver) = fake(&rig, 2);
+        driver.seats.lock().unwrap().push(seat(rig.vm, 4));
+        driver.dead.lock().unwrap().push(rig.vm);
+        b.resume().await;
+        let log = driver.side(rig.vm).log;
+        assert_eq!(!log.contains(&"discard"), stays, "{epoch}: {log:?}");
+    }
+
     // 이긴 뒤 다 합치기 전에 꺼졌으면 덧씌움을 남긴다. 돌고 있으면 이어서 합친다.
     let won = FtStatus {
         overlay: Some(FtOverlay {
@@ -1622,6 +1637,36 @@ async fn an_orphan_secondary_is_removed() {
         }
         assert_eq!(rig.ft(2).overlay.is_none(), runs);
     }
+}
+
+/// 두 쪽이 다 꺼진 뒤 관리자가 보조로 이어 가게 했다: 보조의 노드가 VM과 디스크를 맡고, 합칠 것을 본 뒤 켠다. 돌아온 옛 주는 켜지 않는다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_secondary_starts_when_an_administrator_says_so() {
+    let k = Keeping::start().await;
+    let (rig, spec) = (&k.two.rig, runtime(k.two.rig.vm));
+    let ft = rig.put(4, FtState::Protected).await;
+    let (b, on_b) = (&k.two.b, &k.two.on_b);
+    on_b.seats.lock().unwrap().push(seat(rig.vm, 4));
+    on_b.dead.lock().unwrap().push(rig.vm);
+    b.resume().await;
+    b.before_start(&spec).await.unwrap_err();
+    let taken = orbivisor_types::ft::step(&ft, id(2).0, 4, &{
+        FtEvent::Claim {
+            node: id(2).0,
+            disks: vec![rig.disk],
+            reason: FtReason::Restarted,
+        }
+    });
+    rig.write(taken.unwrap()).await;
+    b.before_start(&spec).await.unwrap();
+    let log = on_b.side(rig.vm).log;
+    assert!(log.ends_with(&["merge_offline", "discard"]), "{log:?}");
+    assert_eq!(rig.vm(1).spec.node, Some(id(2).0));
+    assert_eq!(rig.ft(1).overlay, None);
+    let (a, _) = fake(rig, 1);
+    // 옮겨진 뒤에는 옛 노드가 켤 VM이 아니다. 물어도 자기 것으로 적지 못한다.
+    a.before_start(&spec).await.unwrap_err();
+    assert_eq!(rig.ft(1).primary, id(2).0);
 }
 
 /// 두 관리자를 바로 잇는다. `cut`이면 서로 듣지 못한다.
@@ -2091,7 +2136,30 @@ async fn waits_for_the_old_partner_first() {
     }
 }
 
-/// 보호된 뒤 한쪽만 15초 동안 그대로면 주가 짝을 풀고 혼자 이어 간다. 어느 쪽이 멈췄든 같다.
+/// 못 쓴 줄 안 `Seeding`이 늦게 적혀 도는 Task가 없으면, 실패로 적고 다시 시작한다. 도는 Task가 있으면 두고 본다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_start_without_its_task_is_not_left_behind() {
+    let k = Keeping::start().await;
+    let vm = k.two.rig.vm;
+    k.two.rig.put(3, FtState::Seeding).await;
+    let spec = TaskSpec {
+        op: TaskOp::VmFtProtect,
+        target: vm,
+        node: id(1).0,
+    };
+    let task: Task = Resource::new("start", spec);
+    k.two.rig.nodes[0].create(&task).await.unwrap();
+    k.keep(1, 0).await;
+    assert_eq!(k.two.rig.ft(1).state, FtState::Seeding);
+    k.finish(task.id, TaskState::Failed, 1).await;
+    k.keep(1, 5).await;
+    assert!(k.why().contains("interrupted"), "{}", k.why());
+    k.two.a.advance(vm).await.unwrap();
+    k.keep(1, 70).await;
+    assert_eq!(k.starts().len(), 2);
+}
+
+/// 보호된 뒤 한쪽만 15초 동안 그대로면 나아가는 쪽이 이어 간다.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_stalled_guest_ends_the_pair() {
     for primary in [false, true] {
@@ -2108,6 +2176,13 @@ async fn a_stalled_guest_ends_the_pair() {
             assert_eq!(two.rig.ft(1).state, FtState::Protected, "{secs}초");
         }
         k.keep(1, 80).await;
+        if primary {
+            let ft = two.rig.ft(1);
+            assert!(matches!(ft.state, FtState::Solo { node, .. } if node == id(2).0));
+            assert_eq!(two.rig.vm(1).spec.node, Some(id(2).0));
+            assert!(two.on_b.side(two.rig.vm).speaks());
+            continue;
+        }
         assert_eq!(two.rig.ft(1).state, solo(1, FtReason::GuestStalled));
         assert!(two.on_a.side(two.rig.vm).speaks());
         // 짝 자체가 문제였으니 곧바로 다시 하지 않는다.

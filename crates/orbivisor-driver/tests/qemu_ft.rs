@@ -272,7 +272,7 @@ fn guest_qemu(dir: &Path) -> PathBuf {
     let path = dir.join("qemu-ft");
     let log = dir.join("colo.log").display().to_string();
     let script = format!(
-        "#!/bin/sh\ncase \"$*\" in\n*-qmp*) exec {QEMU} \"$@\" -D {log} -msg timestamp=on -trace colo_vm_state_change -kernel {guest}/Image -initrd {guest}/i2.gz \
+        "#!/bin/sh\ncase \"$*\" in\n*-qmp*) exec {QEMU} \"$@\" -D {log} -msg timestamp=on -trace colo_vm_state_change -trace runstate_set -trace job_state_transition -kernel {guest}/Image -initrd {guest}/i2.gz \
          -append 'console=ttyAMA0 quiet rdinit=/init role=server';;\nesac\nexec {QEMU} \"$@\"\n"
     );
     std::fs::write(&path, script).unwrap();
@@ -828,6 +828,47 @@ async fn primary_killed() {
     let (again, now) = p.a.count(id);
     assert_eq!(again, boot);
     assert_eq!(p.a.missing(&boot, now), Vec::<u64>::new());
+}
+
+/// 상태를 두는 디스크에 자리가 얼마 없으면 손님을 멈춘 뒤에 합치기 시작하고, 끝나면 이어 돌린다. 넉넉하면 도는 채로 합친다.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_filling_disk_holds_the_guest_while_merging() {
+    for short in [false, true] {
+        let mut p = Pair::new().await;
+        let state = p.b.root.join("state/vm").display().to_string();
+        std::fs::create_dir_all(&state).unwrap();
+        run("mount", &["-t", "tmpfs", "-o", "size=4g", "tmpfs", &state]);
+        let id = p.protected().await;
+        kill(&p.a, id).await;
+        p.secondary_wins(id).await;
+        p.b.moves_on(id, 5).await;
+        if short {
+            run("mount", &["-o", "remount,size=900m", &state]);
+        }
+        let log = p.tmp.path().join("colo.log");
+        let text = |from: usize| {
+            let all = std::fs::read(&log).unwrap();
+            String::from_utf8_lossy(&all[from..]).into_owned()
+        };
+        let from = text(0).len();
+        p.b.hv.merge(id).await.unwrap();
+        let since = text(from);
+        let job = since
+            .find("job_state_transition")
+            .expect("합치기 작업이 없음");
+        let held = since.find("(paused)").expect("멈춘 적이 없음");
+        assert_eq!(held < job, short, "{since}");
+        p.b.moves_on(id, 10).await;
+        p.b.hv.discard_overlays(id).unwrap();
+        p.b.hv.pause(id).await.unwrap();
+        let (boot, now) = p.b.count(id);
+        assert_eq!(p.b.missing(&boot, now), Vec::<u64>::new());
+        p.b.hv.stop(id, StopMode::Force).await.unwrap();
+        run("umount", &["-l", &state]);
+        let _ = Command::new("nft")
+            .args(["delete", "table", "bridge", "it"])
+            .status();
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

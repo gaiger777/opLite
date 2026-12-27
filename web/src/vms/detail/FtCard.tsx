@@ -98,9 +98,9 @@ function On({ vm }: { vm: Vm }) {
   const can = useVmCan(vm);
   const nodes = useList("node");
   const tasks = useTaskIndex().get(vm.id) ?? [];
-  const [testing, setTesting] = useState(false);
+  const [asking, setAsking] = useState<"ft-test" | "ft-take" | null>(null);
   const [busy, setBusy] = useState(false);
-  const testButton = useRef<HTMLButtonElement>(null);
+  const askButton = useRef<HTMLButtonElement>(null);
   const ft = vm.status.ft;
   const kind = ft?.state.kind;
   const why = useWhy(ft);
@@ -113,6 +113,12 @@ function On({ vm }: { vm: Vm }) {
   // 끄는 중(스펙에서 빠짐)에는 되돌리거나 풀 것이 없다.
   const on = vm.spec.ft != null;
   const byUser = ft?.state.kind === "paused" && !ft.state.task;
+  // 실행 노드가 꺼졌거나 클러스터에서 빠졌다. 이때 풀면 보조가 이어 갈 수 없어 서버도 거절한다(`ft_primary_lost`).
+  const lost =
+    kind === "protected" &&
+    nodes.data !== undefined &&
+    nodes.data.length > 0 &&
+    !nodes.data.some((n) => n.id === ft?.primary && n.status.online);
   const change = async (what: "pause" | "resume") => {
     setBusy(true);
     try {
@@ -132,12 +138,27 @@ function On({ vm }: { vm: Vm }) {
       actions={
         on && (
           <>
-            {can("vm.power") && kind === "protected" && (
-              <Button ref={testButton} variant="outline" size="sm" onClick={() => setTesting(true)}>
+            {can("vm.power") && kind === "protected" && !lost && (
+              <Button
+                ref={askButton}
+                variant="outline"
+                size="sm"
+                onClick={() => setAsking("ft-test")}
+              >
                 {t("ft.test")}
               </Button>
             )}
-            {can("vm.config") && ft && (
+            {can("vm.config") && lost && (
+              <Button
+                ref={askButton}
+                variant="outline"
+                size="sm"
+                onClick={() => setAsking("ft-take")}
+              >
+                {t("ft.take")}
+              </Button>
+            )}
+            {can("vm.config") && ft && !lost && (
               <Button
                 variant="outline"
                 size="sm"
@@ -161,6 +182,7 @@ function On({ vm }: { vm: Vm }) {
               {t("ft.experimental")}
             </StatusChip>
           </span>
+          {lost && <span className="mt-1 block text-warning-fg">{t("ft.bothStopped")}</span>}
           {progress && <span className="mt-1 block text-muted-foreground">{progress}</span>}
         </Row>
         {why && (
@@ -184,7 +206,8 @@ function On({ vm }: { vm: Vm }) {
           <Row label={t("ft.lastFailover")}>
             <Stamp time={new Date(last.at)} />
             <span className="block text-muted-foreground">
-              {t("ft.failover", {
+              {/* 관리자가 이어 가게 했으면 걸린 시간이 없다. */}
+              {t(last.took_ms > 0 ? "ft.failover" : "ft.failoverUntimed", {
                 from: name(last.from),
                 to: name(last.to),
                 secs: (last.took_ms / 1000).toFixed(1),
@@ -193,13 +216,8 @@ function On({ vm }: { vm: Vm }) {
           </Row>
         )}
       </dl>
-      {testing && (
-        <FtDialog
-          vm={vm}
-          mode="ft-test"
-          onClose={() => setTesting(false)}
-          returnFocus={testButton}
-        />
+      {asking && (
+        <FtDialog vm={vm} mode={asking} onClose={() => setAsking(null)} returnFocus={askButton} />
       )}
     </Section>
   );

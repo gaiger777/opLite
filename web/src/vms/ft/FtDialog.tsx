@@ -15,7 +15,7 @@ import { formatMib } from "@/lib/format";
 import { trackTask } from "@/tasks/tasks";
 import { isStopped } from "@/vms/actions";
 
-export type FtMode = "ft-enable" | "ft-disable" | "ft-test";
+export type FtMode = "ft-enable" | "ft-disable" | "ft-test" | "ft-take";
 
 function conflicts(err: unknown): string[] | null {
   if (!(err instanceof ApiError) || err.code !== "ft_conflict") {
@@ -44,7 +44,14 @@ export function FtDialog({
   const [node, setNode] = useState("");
   const [pool, setPool] = useState("");
   const enable = mode === "ft-enable";
-  const which = enable ? "enable" : mode === "ft-disable" ? "disable" : "test";
+  const which = (
+    {
+      "ft-enable": "enable",
+      "ft-disable": "disable",
+      "ft-test": "test",
+      "ft-take": "take",
+    } as const
+  )[mode];
   const running = !isStopped(vm);
   const here = vm.spec.node ?? vm.status.node;
   const others = (nodes.data ?? []).filter((n) => n.id !== here && n.status.ft?.ready);
@@ -80,6 +87,9 @@ export function FtDialog({
       } else {
         toast.success(t("ft.disabled", { name: vm.name }));
       }
+    } else if (mode === "ft-take") {
+      await call(api.POST("/vms/{key}/ft/take-over", { params, body: { confirm: vm.name } }));
+      toast.success(t("ft.taken", { name: vm.name }));
     } else {
       const task = await call(api.POST("/vms/{key}/ft/test-failover", { params }));
       trackTask(task, t("tasks.op.vm-ft-test-failover", { target: vm.name }));
@@ -101,6 +111,7 @@ export function FtDialog({
       title={t(`ft.${which}Title`, { name: vm.name })}
       description={t(`ft.${which}Description`)}
       confirmLabel={t(`ft.${which}`)}
+      typeToConfirm={mode === "ft-take" ? vm.name : undefined}
       returnFocus={returnFocus}
       onConfirm={confirm}
     >
