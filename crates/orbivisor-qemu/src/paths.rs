@@ -12,6 +12,8 @@ pub struct RuntimePaths {
     pub dir: PathBuf,
     pub qmp_socket: PathBuf,
     pub vnc_socket: PathBuf,
+    /// 강한 격리 컨테이너의 직렬 포트(계획 176). 그 컨테이너만 QEMU가 만든다.
+    pub serial_socket: PathBuf,
     /// 게스트 에이전트(QGA) 채널. `guest_agent`인 VM만 QEMU가 만든다.
     pub qga_socket: PathBuf,
     /// Orbivisor 게스트 에이전트 채널(계획 96, `io.orbivisor.agent.0`). 그 포트를 단 VM만 QEMU가 만든다.
@@ -39,6 +41,7 @@ impl RuntimePaths {
         let paths = Self {
             qmp_socket: dir.join("qmp.sock"),
             vnc_socket: dir.join("vnc.sock"),
+            serial_socket: dir.join("tty.sock"),
             qga_socket: dir.join("qga.sock"),
             agent_socket: dir.join("oga.sock"),
             tpm_socket: dir.join("tpm.sock"),
@@ -51,6 +54,7 @@ impl RuntimePaths {
         for sock in [
             &paths.qmp_socket,
             &paths.vnc_socket,
+            &paths.serial_socket,
             &paths.qga_socket,
             &paths.agent_socket,
             &paths.tpm_socket,

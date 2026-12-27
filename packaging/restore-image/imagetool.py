@@ -90,10 +90,10 @@ MODULES = [
 ]
 
 # 강한 격리 컨테이너(계획 176)의 커널이 올릴 모듈. 이미지의 루트에는 이 커널의 모듈이 없고 켠 뒤에는 더 올리지 못하므로, 안에서 컨테이너를
-# 돌리거나 방화벽을 쓰는 데 드는 것까지 여기 있어야 한다. `gpio_keys`는 aarch64의 전원 단추(정상 종료)다.
+# 돌리거나 방화벽을 쓰는 데 드는 것까지 여기 있어야 한다. `gpio_keys`(aarch64)와 `button`(x86)은 전원 단추(정상 종료)다.
 BOX_MODULES = """
-crc32c_generic virtio_pci virtio_blk virtio_net virtio_rng virtio_balloon virtio_console ext4 gpio_keys evdev
-overlay fuse tun veth bridge br_netfilter vxlan macvlan ipvlan wireguard
+crc32c_generic virtio_pci virtio_blk virtio_net virtio_rng virtio_balloon virtio_console ext4 gpio_keys button evdev
+autofs4 binfmt_misc overlay fuse tun veth bridge br_netfilter vxlan macvlan ipvlan wireguard
 nf_tables nft_compat nft_chain_nat nft_ct nft_masq nft_reject_inet nft_fib_inet
 xt_conntrack xt_MASQUERADE xt_addrtype xt_comment xt_mark xt_multiport xt_nat
 ip_tables ip6_tables iptable_nat iptable_filter ip6table_nat ip6table_filter ip_set ip_vs

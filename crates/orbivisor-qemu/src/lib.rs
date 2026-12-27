@@ -22,7 +22,9 @@ pub use cmdline::{
 pub use cpu::{CpuProbe, CpuProbeError, CpuProbeReplies};
 pub use firmware::FirmwarePair;
 pub use gpu::gpu_args;
-pub use host::{Accel, HostCvm, HostProfile, SnpHost, TdxHost, hotplug_caps, kvm_available};
+pub use host::{
+    Accel, BoxImage, HostCvm, HostProfile, SnpHost, TdxHost, hotplug_caps, kvm_available,
+};
 pub use paths::{PathError, RuntimePaths};
 pub use qmp::{
     BackupSync, BitmapInfo, BlockNode, BlockStats, FdSet, HotpluggableCpu, JobInfo, MEDIUM_OPAQUE,

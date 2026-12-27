@@ -9,6 +9,7 @@ use super::*;
 
 fn image() -> CheckedImage {
     CheckedImage {
+        boxed: true,
         arch: Arch::native(),
         kernel: "/img/Image".into(),
         initrd: "/img/initrd.img".into(),

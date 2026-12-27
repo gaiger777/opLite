@@ -165,6 +165,8 @@ pub struct CheckedImage {
     /// `orbivisor <판> lock-<해시>` — 에이전트 `Hello`와 같아야 한다
     pub image_version: String,
     pub kernel_release: String,
+    /// 강한 격리 컨테이너를 켤 수 있는 이미지(계획 176)
+    pub boxed: bool,
 }
 
 #[derive(Deserialize)]
@@ -177,6 +179,8 @@ struct Manifest {
     #[serde(default)]
     kernel_release: String,
     proto: u32,
+    #[serde(default, rename = "box")]
+    boxed: u32,
 }
 
 /// 아키텍처의 이미지 디렉터리 이름(`x86_64`·`aarch64`)
@@ -292,6 +296,7 @@ pub fn check_image(image_dir: &Path, arch: Arch, build: &str) -> Result<CheckedI
         initrd,
         image_version: m.image_version,
         kernel_release: m.kernel_release.chars().take(proto::MAX_TEXT).collect(),
+        boxed: m.boxed == 1,
     })
 }
 

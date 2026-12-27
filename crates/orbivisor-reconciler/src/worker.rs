@@ -1892,7 +1892,9 @@ impl Worker {
             .unwrap_or_default();
         let mut hw =
             RunningHardware::at_start(vm.id, &vm.name, &vm.spec, caps, all_have(&nodes, HOTPLUG)).0;
-        hw.free_page_reporting = self.config.free_page_reporting
+        // 자기 커널을 쓰는 컨테이너(계획 176)는 늘 돌려준다: 일반 컨테이너처럼 쓰는 만큼만 차지하게.
+        let own_kernel = vm.spec.container.is_some() && !vm.spec.shares_kernel();
+        hw.free_page_reporting = (self.config.free_page_reporting || own_kernel)
             && reports_free_pages(&vm.spec)
             && all_have(&nodes, FREE_PAGE_REPORTING);
         hw

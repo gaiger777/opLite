@@ -67,7 +67,7 @@ fn unsupported() -> DriverError {
 #[async_trait]
 impl Hypervisor for SplitHypervisor {
     async fn start(&self, vm: &VmRuntimeSpec, restore: Option<&str>) -> Result<(), DriverError> {
-        if vm.container.is_none() {
+        if !vm.shares_kernel() {
             return self.qemu.start(vm, restore).await;
         }
         if restore.is_some() {

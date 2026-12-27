@@ -818,3 +818,64 @@ async fn a_guest_root_cannot_lead_the_helper_outside() {
     assert_eq!(hosts, b"127.0.1.1 copy\n");
     stop_helper(h).await;
 }
+
+/// 고정물 `container-root.img`(Ubuntu 루트, ext4)를 자기 커널로 켠다: 직렬 콘솔에 로그인이 보이고, 데몬이 다시 떠도 살아 있고, 정상 종료한다.
+#[tokio::test]
+async fn a_container_starts_with_its_own_kernel() {
+    use orbivisor_driver::{RuntimeStatus, StopMode};
+    use tokio::io::AsyncReadExt;
+    let Some(e) = env().await else { return };
+    let fixture = e.fixtures.join("container-root.img");
+    if !fixture.exists() {
+        eprintln!("no fixture container-root.img");
+        return;
+    }
+    let disk = e.root.join("root.raw");
+    std::fs::copy(&fixture, &disk).unwrap();
+    let images = env_path("ORBIVISOR_RESTORE_IMAGE_DIR").unwrap();
+    let id = Uuid::now_v7();
+    let machine = match e.config.host.arch {
+        orbivisor_types::vm::Arch::Aarch64 => "virt",
+        orbivisor_types::vm::Arch::X86_64 => "q35",
+    };
+    let vm: orbivisor_types::runtime::VmRuntimeSpec = serde_json::from_value(serde_json::json!({
+        "id": id, "name": "ct", "cpu": { "cores": 2 }, "memory_mib": 512, "firmware": "uefi", "machine": machine,
+        "disks": [{ "path": disk, "format": "raw", "bus": "virtio-blk", "discard": true }],
+        "nics": [{ "mac": "52:54:00:00:00:01", "model": "virtio", "queues": 1, "backend": { "kind": "user" } }], "guest_agent": false, "free_page_reporting": true,
+        "container": { "isolation": "vm" },
+    }))
+    .unwrap();
+    let hv = QemuHypervisor::new(e.config.clone()).await.unwrap();
+    let hv = hv.with_images(images.clone());
+    let started = Instant::now();
+    hv.start(&vm, None).await.unwrap();
+    let serial = e.root.join("run/vm").join(id.to_string()).join("tty.sock");
+    let mut console = tokio::net::UnixStream::connect(&serial).await.unwrap();
+    let mut seen = String::new();
+    let mut buf = [0; 4096];
+    while !seen.contains("login: ") {
+        let read = tokio::time::timeout(Duration::from_secs(90), console.read(&mut buf)).await;
+        let n = read.unwrap_or_else(|_| panic!("{seen}")).unwrap();
+        assert!(n > 0, "{seen}");
+        seen.push_str(&String::from_utf8_lossy(&buf[..n]));
+    }
+    println!("PROBE container: login after {:.2?}", started.elapsed());
+    drop((console, hv));
+
+    let hv = QemuHypervisor::new(e.config.clone()).await.unwrap();
+    let state = async || hv.inspect(id).await.unwrap().map(|s| s.status);
+    assert_eq!(state().await, Some(RuntimeStatus::Running));
+    let stopping = Instant::now();
+    hv.stop(id, StopMode::Acpi).await.unwrap();
+    while state().await.is_some() {
+        assert!(
+            stopping.elapsed() < Duration::from_secs(60),
+            "still running"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    println!(
+        "PROBE container: powered off after {:.2?}",
+        stopping.elapsed()
+    );
+}

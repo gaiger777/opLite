@@ -10,7 +10,7 @@ use orbivisor_qemu::cmdline::SCSI_CONTROLLER;
 use orbivisor_qemu::paths::MAX_SOCKET_PATH;
 use orbivisor_qemu::qga::{self, Session};
 use orbivisor_qemu::{
-    BackupSync, BlockNode, HostProfile, JobInfo, MigrationInfo, MigrationParameters,
+    BackupSync, BlockNode, BoxImage, HostProfile, JobInfo, MigrationInfo, MigrationParameters,
     MigrationState, NbdBlockdev, PassedTap, QmpClient, QmpError, QmpEvent, RunState, RuntimePaths,
     TlsEndpoint, TransactionAction, build_replica_receiver_cmdline, build_vm_cmdline,
 };
@@ -234,6 +234,8 @@ pub struct QemuConfig {
 /// pid만 죽인다.
 pub struct QemuHypervisor {
     config: QemuConfig,
+    /// 도우미 이미지의 디렉터리([`Self::with_images`])
+    images: Option<PathBuf>,
     vms: Arc<Mutex<HashMap<Uuid, Arc<VmHandle>>>>,
     events: broadcast::Sender<HypervisorEvent>,
     /// `pause`로 멈추고 아직 `resume`을 부르지 않은 VM. 다시 붙어도 이어서 실행하지 않는다.
@@ -495,6 +497,7 @@ impl QemuHypervisor {
         let (trim_stop, mut trim_stopped) = tokio::sync::oneshot::channel::<()>();
         let hv = Self {
             config,
+            images: None,
             cvm,
             vms: Arc::new(Mutex::new(HashMap::new())),
             events: broadcast::channel(64).0,
@@ -667,6 +670,36 @@ impl QemuHypervisor {
         Ok(())
     }
 
+    /// 강한 격리 컨테이너(계획 176)를 `dir`의 도우미 이미지로 켠다.
+    pub fn with_images(mut self, dir: PathBuf) -> Self {
+        self.images = Some(dir);
+        self
+    }
+
+    /// 강한 격리 컨테이너의 커널. 켤 때마다 manifest의 해시로 확인한다.
+    async fn box_image(&self) -> Result<BoxImage, DriverError> {
+        let dir = self.images.clone();
+        let dir =
+            dir.ok_or_else(|| DriverError::StartFailed("no helper image is set up".into()))?;
+        let arch = self.config.host.arch;
+        let image = tokio::task::spawn_blocking(move || {
+            crate::file_restore::check_image(&dir, arch, orbivisor_types::version::BUILD)
+        })
+        .await
+        .map_err(std::io::Error::other)?
+        .map_err(DriverError::StartFailed)?;
+        if !image.boxed {
+            return Err(DriverError::StartFailed(
+                "the helper image cannot start containers; install the image of this version"
+                    .into(),
+            ));
+        }
+        Ok(BoxImage {
+            kernel: image.kernel,
+            initrd: image.initrd,
+        })
+    }
+
     /// QEMU를 opld와 다른 세션으로 띄우고(`setsid`) QMP에 붙는다(계획 98-1). `-daemonize`를 쓰지 않는다: seccomp의
     /// `spawn=deny`·`elevateprivileges=deny`가 그 fork·setsid를 막는다. QEMU는 초기화(미리 잡는 메모리 포함 — 계획 64)를
     /// 마친 뒤에야 QMP 인사를 보내므로 붙으면 뜬 것이다. 그 전에 끝나면 오류 출력(`qemu.log`)이 실패 까닭이다. opld가 다시
@@ -799,6 +832,13 @@ impl QemuHypervisor {
                 "qemu_user_unavailable: {why}"
             )));
         }
+        let box_image = match vm.kernel_boot() {
+            true => Some(self.box_image().await?),
+            false => None,
+        };
+        // 상태 없는 펌웨어(기밀 VM, 계획 106 §4)나 커널로 바로 켜면 변수 파일이 없다.
+        let uefi_vars =
+            vm.firmware == Firmware::Uefi && vm.confidential.is_none() && box_image.is_none();
         std::fs::create_dir_all(&paths.dir)?;
         std::fs::create_dir_all(self.state_dir(vm.id))?;
         // 앞선 QEMU의 복제 회차가 남긴 플리싱 이미지(그 QEMU와 함께 쓸모가 없어졌다)
@@ -818,7 +858,7 @@ impl QemuHypervisor {
                 key,
             )
             .await?;
-        } else if vm.firmware == Firmware::Uefi && vm.confidential.is_none() {
+        } else if uefi_vars {
             tpm::prepare_vars(
                 &self.config.state_dir,
                 vm.id,
@@ -826,8 +866,7 @@ impl QemuHypervisor {
                 vm.keep_tpm,
             )?;
         }
-        // 기밀 VM(계획 106 §4)은 상태 없는 펌웨어라 변수 파일을 만들지 않는다.
-        if vm.firmware == Firmware::Uefi && vm.confidential.is_none() && !paths.uefi_vars.exists() {
+        if uefi_vars && !paths.uefi_vars.exists() {
             // Secure Boot VM은 MS 키를 등록한 변수 원본에서 만든다.
             let template = match (&self.config.host.secure_boot, vm.secure_boot) {
                 (Some(pair), true) => &pair.vars_template,
@@ -844,7 +883,12 @@ impl QemuHypervisor {
         write_seed(vm, &paths.cidata)?;
         // 호출자가 pidfile 잠금이 풀린 것(= QEMU 없음)을 확인했으므로 남은 소켓은 지워도 된다.
         // 이전 인스턴스가 남긴 pidfile은 새 QEMU가 잠그고 다시 쓴다.
-        for sock in [&paths.qmp_socket, &paths.vnc_socket, &paths.qga_socket] {
+        for sock in [
+            &paths.qmp_socket,
+            &paths.vnc_socket,
+            &paths.serial_socket,
+            &paths.qga_socket,
+        ] {
             remove_if_exists(sock)?;
         }
         remove_if_exists(&paths.dir.join(agent::FSFROZEN_MARK))?;
@@ -893,6 +937,7 @@ impl QemuHypervisor {
         if vm.machine == orbivisor_types::vm::MachineType::Virt
             && secrets.is_none()
             && vm.confidential.is_none()
+            && box_image.is_none()
         {
             vm_log::rotate(&state, SERIAL_LOG)?;
             opened.keep_serial_log(vm_log::create(&state.join(SERIAL_LOG))?);
@@ -913,13 +958,14 @@ impl QemuHypervisor {
         };
         let mut fds = opened.passed_fds();
         fds.secrets = secrets.as_ref();
-        // 기밀 VM은 능력 읽기가 찾은 노드 쪽 값(펌웨어·C 비트)으로 켠다.
-        let cvm_host = vm.confidential.is_some().then(|| {
+        // 기밀 VM은 능력 읽기가 찾은 노드 쪽 값(펌웨어·C 비트)으로, 강한 격리 컨테이너는 방금 확인한 커널로 켠다.
+        let own_host = (vm.confidential.is_some() || box_image.is_some()).then(|| {
             let mut host = self.config.host.clone();
             host.confidential = self.cvm.lock().unwrap().clone();
+            host.box_image = box_image;
             host
         });
-        let host = cvm_host.as_ref().unwrap_or(&self.config.host);
+        let host = own_host.as_ref().unwrap_or(&self.config.host);
         remove_if_exists(&paths.dir.join(CVM_FILE))?;
         let mut args = build_vm_cmdline(vm, host, paths, &live, &fds, incoming)
             .map_err(|e| DriverError::InvalidSpec(e.to_string()))?;
@@ -1053,7 +1099,7 @@ impl QemuHypervisor {
         }
         // QEMU 9.1 전에는 멈춘 동안 지운 원본을 닫지 않고 미룬다: 실행한 뒤 다시 지워 닫게 한다.
         drop_fdsets(&handle.qmp, vm.id).await;
-        if let (Some(cvm), Some(host)) = (&vm.confidential, &cvm_host) {
+        if let (Some(cvm), Some(host)) = (&vm.confidential, &own_host) {
             record_cvm(vm, cvm.tech, host, &handle).await;
         }
         Ok(())
@@ -6689,6 +6735,7 @@ mod tests {
                 mem_merge: true,
                 tcg_tb_size_mib: 0,
                 confidential: Default::default(),
+                box_image: None,
                 arch: Arch::Aarch64,
                 accel: Accel::Tcg,
                 qemu_binary,
@@ -6791,6 +6838,74 @@ mod tests {
             .join("uefi-vars.fd");
         assert_eq!(std::fs::read(vars).unwrap(), b"vars");
         assert_eq!(hv.inspect(vm.id).await.unwrap(), None);
+    }
+
+    /// 강한 격리 컨테이너(계획 176)는 이미지를 확인하지 못하면 켜지지 않고 까닭을 알린다. UEFI 변수 파일은 생기지 않는다.
+    #[tokio::test]
+    async fn a_container_needs_a_checked_kernel_image() {
+        use orbivisor_types::container::{ContainerIsolation, ContainerSpec};
+        let tmp = short_tempdir();
+        let fake = tmp.path().join("fake-qemu");
+        std::fs::write(&fake, "#!/bin/sh\necho \"$@\" >&2\nexit 1\n").unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut vm = spec();
+        vm.container = Some(ContainerSpec {
+            isolation: ContainerIsolation::Vm,
+            ..Default::default()
+        });
+        let images = tmp.path().join("images");
+        let dir = images.join("aarch64");
+        let hv = async |with: bool| {
+            let hv = QemuHypervisor::new(config(tmp.path(), fake.clone())).await;
+            let hv = hv.unwrap();
+            if with {
+                hv.with_images(images.clone())
+            } else {
+                hv
+            }
+        };
+        let failure = async |hv: QemuHypervisor| match hv.start(&vm, None).await.unwrap_err() {
+            DriverError::StartFailed(why) => why,
+            other => panic!("unexpected error: {other:?}"),
+        };
+        assert!(failure(hv(false).await).await.contains("no helper image"));
+        assert!(failure(hv(true).await).await.contains("no helper image in"));
+
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("Image"), "kernel").unwrap();
+        std::fs::write(dir.join("initrd.img"), "initrd").unwrap();
+        let hash = |text: &str| {
+            use sha2::{Digest, Sha256};
+            hex::encode(Sha256::digest(text))
+        };
+        let build = orbivisor_types::version::BUILD;
+        let manifest = |boxed: u32| {
+            let json = serde_json::json!({
+                "arch": "aarch64",
+                "box": boxed,
+                "files": { "Image": hash("kernel"), "initrd.img": hash("initrd") },
+                "image_version": format!("orbivisor {build} lock-1"),
+                "initrd": "initrd.img",
+                "kernel": "Image",
+                "proto": orbivisor_qemu::HELPER_PROTO,
+            });
+            std::fs::write(dir.join("manifest.json"), json.to_string()).unwrap();
+        };
+        manifest(0);
+        assert!(
+            failure(hv(true).await)
+                .await
+                .contains("cannot start containers")
+        );
+        manifest(1);
+        let args = failure(hv(true).await).await;
+        assert!(args.contains("opl.box=1"), "{args}");
+        // 켤 때마다 본다.
+        std::fs::write(dir.join("initrd.img"), "changed").unwrap();
+        let why = failure(hv(true).await).await;
+        assert!(why.contains("does not match its hash"), "{why}");
+        let state = tmp.path().join("state/vm").join(vm.id.to_string());
+        assert!(!state.join("uefi-vars.fd").exists());
     }
 
     /// 다른 프로세스(죽은 노드의 QEMU, NFS 임대가 아직 남은 잠금)가 이미지를 쥐고 있으면 QEMU는

@@ -113,6 +113,18 @@ pub struct VmRuntimeSpec {
     pub container: Option<crate::container::ContainerSpec>,
 }
 
+impl VmRuntimeSpec {
+    /// 강한 격리 컨테이너(계획 176): 펌웨어 없이 이미지의 커널로 바로 켠다.
+    pub fn kernel_boot(&self) -> bool {
+        self.container.is_some_and(|c| !c.isolation.is_shared())
+    }
+
+    /// 노드의 커널을 함께 쓰는 컨테이너
+    pub fn shares_kernel(&self) -> bool {
+        self.container.is_some() && !self.kernel_boot()
+    }
+}
+
 /// QEMU에 붙일 GPU 하나(`vfio-pci`, 계획 94-4)
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RuntimeGpu {

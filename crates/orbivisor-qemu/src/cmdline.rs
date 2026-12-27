@@ -68,6 +68,8 @@ pub enum CmdlineError {
     ConfidentialUnavailable(&'static str),
     #[error("confidential_conflicts: a confidential VM cannot use {0}")]
     ConfidentialConflicts(String),
+    #[error("this node has no kernel image for containers with strong isolation")]
+    NoBoxImage,
     #[error("a writable helper takes only NBD disks")]
     WritableHelperDisk,
     #[error(transparent)]
@@ -419,7 +421,24 @@ fn build(
         }
     }
 
-    if let Some(c) = &cvm {
+    // 강한 격리 컨테이너(계획 176)는 펌웨어 없이 이미지의 커널로 켠다. 그 안의 에이전트가 첫 디스크를 루트로 붙인다.
+    let boxed = match (&host.box_image, spec.kernel_boot()) {
+        (_, false) => None,
+        (Some(image), true) => Some(image),
+        (None, true) => return Err(CmdlineError::NoBoxImage),
+    };
+    if let Some(image) = boxed {
+        let tty = match host.arch {
+            Arch::X86_64 => "ttyS0",
+            Arch::Aarch64 => "ttyAMA0",
+        };
+        a.opt("-kernel", image.kernel.display().to_string());
+        a.opt("-initrd", image.initrd.display().to_string());
+        a.opt(
+            "-append",
+            format!("console={tty} quiet panic=-1 net.ifnames=0 opl.box=1"),
+        );
+    } else if let Some(c) = &cvm {
         // 기밀 VM은 상태 없는 펌웨어 하나 — 변수 저장소(pflash)가 없다.
         a.opt("-bios", esc_path(c.firmware));
     } else if spec.firmware == Firmware::Uefi {
@@ -460,13 +479,15 @@ fn build(
         Arch::Aarch64 if windows_arm => "ramfb,id=video0",
         Arch::Aarch64 => "virtio-gpu-pci,id=video0",
     };
-    // 주 화면으로 쓰는 GPU(계획 94-4)가 있으면 흉내 화면을 두지 않는다.
-    if !spec.gpus.iter().any(|g| g.display) {
+    // 주 화면으로 쓰는 GPU(계획 94-4)가 있으면 흉내 화면을 두지 않는다. 강한 격리 컨테이너는 화면 없이 직렬 콘솔만 있다.
+    if !spec.gpus.iter().any(|g| g.display) && boxed.is_none() {
         a.opt("-device", video.to_string());
     }
-    a.opt("-device", "qemu-xhci,id=usb".to_string());
-    a.opt("-device", "usb-tablet,bus=usb.0".to_string());
-    a.opt("-device", "usb-kbd,bus=usb.0".to_string());
+    if boxed.is_none() {
+        a.opt("-device", "qemu-xhci,id=usb".to_string());
+        a.opt("-device", "usb-tablet,bus=usb.0".to_string());
+        a.opt("-device", "usb-kbd,bus=usb.0".to_string());
+    }
 
     // 빈 루트 포트: 주소를 박아 다른 장치의 자동 주소가 그대로다. 실행 중 붙인 장치가 쓰므로 디스크·NIC보다 먼저 둔다.
     if let Some(l) = layout {
@@ -896,7 +917,7 @@ fn build(
 
     // 직렬 콘솔 기록(계획 138-2): virt 보드의 PL011(`-nodefaults`여도 있다)에 기록만 하는 백엔드를 단다 — 게스트가 보는 장치는
     // 그대로이고 chardev는 마이그레이션 스트림에 없다. 덧붙여 쓰기라 드라이버가 크기를 줄여도 파일 끝에 이어 쓴다.
-    if let (Some(fd), MachineType::Virt) = (passed.serial_log, spec.machine) {
+    if let (Some(fd), MachineType::Virt, None) = (passed.serial_log, spec.machine, boxed) {
         a.opt(
             "-add-fd",
             format!("fd={fd},set={SERIAL_LOG_FDSET},opaque=serial-log"),
@@ -908,7 +929,20 @@ fn build(
         a.opt("-serial", "chardev:serial0".into());
     }
 
-    a.opt("-vnc", format!("unix:{}", esc_path(&paths.vnc_socket)));
+    if boxed.is_some() {
+        a.opt("-device", "virtio-rng-pci,id=rng0".to_string());
+        a.opt(
+            "-chardev",
+            format!(
+                "socket,id=serial0,path={},server=on,wait=off",
+                esc_path(&paths.serial_socket)
+            ),
+        );
+        a.opt("-serial", "chardev:serial0".into());
+        a.opt("-display", "none".into());
+    } else {
+        a.opt("-vnc", format!("unix:{}", esc_path(&paths.vnc_socket)));
+    }
     a.opt(
         "-qmp",
         format!("unix:{},server=on,wait=off", esc_path(&paths.qmp_socket)),
@@ -1549,7 +1583,54 @@ mod tests {
     use uuid::Uuid;
 
     use super::*;
-    use crate::host::Accel;
+    use crate::host::{Accel, BoxImage};
+
+    /// 강한 격리 컨테이너(계획 176): 펌웨어, 화면, USB 없이 이미지의 커널로 켜고 직렬 포트를 소켓으로 낸다.
+    #[test]
+    fn a_container_with_its_own_kernel_boots_it_directly() {
+        use orbivisor_types::container::{ContainerIsolation, ContainerSpec};
+        let image = BoxImage {
+            kernel: "/img/vmlinuz".into(),
+            initrd: "/img/initrd.img".into(),
+        };
+        let own = Some(ContainerSpec {
+            isolation: ContainerIsolation::Vm,
+            ..Default::default()
+        });
+        for (mut spec, mut host, tty) in [
+            (x86_spec(), x86_host(), "ttyS0"),
+            (mac_spec(), mac_host(), "ttyAMA0"),
+        ] {
+            let plain = build_cmdline(&spec, &host, &paths()).unwrap();
+            spec.container = own;
+            let refused = build_cmdline(&spec, &host, &paths());
+            assert_eq!(refused, Err(CmdlineError::NoBoxImage));
+            host.box_image = Some(image.clone());
+            let args = build_cmdline(&spec, &host, &paths()).unwrap();
+            let value = |of: &[String], flag: &str| {
+                let at = of.iter().position(|a| a == flag);
+                at.map(|i| of[i + 1].clone())
+            };
+            assert_eq!(value(&args, "-kernel").unwrap(), "/img/vmlinuz");
+            assert_eq!(value(&args, "-initrd").unwrap(), "/img/initrd.img");
+            assert_eq!(
+                value(&args, "-append").unwrap(),
+                format!("console={tty} quiet panic=-1 net.ifnames=0 opl.box=1")
+            );
+            assert_eq!(value(&args, "-serial").unwrap(), "chardev:serial0");
+            assert_eq!(value(&args, "-display").unwrap(), "none");
+            let all = args.join(" ");
+            assert!(all.contains("/tty.sock,server=on,wait=off"), "{all}");
+            assert!(all.contains("virtio-rng-pci"), "{all}");
+            for gone in ["pflash", "-bios", "-vnc", "usb-", "VGA", "virtio-gpu"] {
+                assert!(!all.contains(gone), "{gone}: {all}");
+            }
+            // 이미지가 있는 노드의 VM은 그대로다.
+            spec.container = None;
+            assert_eq!(build_cmdline(&spec, &host, &paths()).unwrap(), plain);
+            assert!(!plain.iter().any(|a| a == "-kernel" || a == "-display"));
+        }
+    }
 
     /// 이미 갈아탄 디스크(`pivoted`, 리뷰 1 I3)는 다시 켜도 대상(`disk{i}`)에 붙는다 — 다른 디스크는 그대로 오버레이에.
     #[test]
@@ -1699,6 +1780,7 @@ mod tests {
             confidential: Default::default(),
             arch: Arch::X86_64,
             accel: Accel::Kvm,
+            box_image: None,
             qemu_binary: PathBuf::from("/usr/bin/qemu-system-x86_64"),
             uefi_code: PathBuf::from("/usr/share/OVMF/OVMF_CODE.fd"),
             uefi_vars_template: PathBuf::from("/usr/share/OVMF/OVMF_VARS.fd"),
@@ -2769,6 +2851,7 @@ mod tests {
         assert!(!cpu_arg(&tcg).contains("phys-bits"));
 
         let arm = HostProfile {
+            box_image: None,
             vfio: true,
             mem_merge: true,
             tcg_tb_size_mib: 0,

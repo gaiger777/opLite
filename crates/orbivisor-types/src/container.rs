@@ -9,7 +9,7 @@ use crate::cloud_init::CloudInit;
 use crate::cpu::CpuModel;
 use crate::storage::VolumeContent;
 use crate::task::TaskOp;
-use crate::vm::VmSpec;
+use crate::vm::{DiskBus, NicModel, VmSpec};
 
 /// 컨테이너 설정. 만든 뒤에는 더하거나 뺄 수 없다.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -134,8 +134,13 @@ impl VmSpec {
     /// 컨테이너와 함께 쓸 수 없는 칸(이름, 늘 이 순서). `container`와 상관없이 센다.
     pub fn container_conflicts(&self) -> Vec<&'static str> {
         let root_only = self.disks.len() <= 1 && self.disks.iter().all(|d| !d.read_only);
+        // 이미지의 커널에는 virtio 드라이버만 있다. 노드 커널을 함께 쓰면 장치 모델이 없어 보지 않는다.
+        let own_kernel = self.container.is_some_and(|c| !c.isolation.is_shared());
+        let virtio_disk = self.disks.iter().all(|d| d.bus == DiskBus::VirtioBlk);
+        let virtio_nics = self.nics.iter().all(|n| n.model == NicModel::Virtio);
         [
-            ("disks", root_only),
+            ("disks", root_only && (virtio_disk || !own_kernel)),
+            ("nics", virtio_nics || !own_kernel),
             ("cdroms", self.cdroms.is_empty()),
             // 호스트 이름과 SSH 키는 루트를 만들 때 적는다.
             ("cloud_init", self.cloud_init.is_none()),

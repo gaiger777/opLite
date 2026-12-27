@@ -53,6 +53,15 @@ pub struct HostProfile {
     pub tcg_tb_size_mib: u32,
     /// 이 노드가 켤 수 있는 기밀 VM의 노드 쪽 값(계획 106 §4). 드라이버가 능력을 읽을 때 채운다.
     pub confidential: HostCvm,
+    /// 강한 격리 컨테이너(계획 176)의 커널. 드라이버가 켤 때마다 해시를 확인하고 채운다.
+    pub box_image: Option<BoxImage>,
+}
+
+/// 강한 격리 컨테이너를 켜는 커널과 initramfs(파일 복원 도우미 이미지의 것)
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BoxImage {
+    pub kernel: PathBuf,
+    pub initrd: PathBuf,
 }
 
 /// 기밀 VM(계획 106)을 켤 노드 쪽 값. 기술이 `ready`일 때만 있다.
@@ -98,6 +107,7 @@ impl HostProfile {
             mem_merge: true,
             tcg_tb_size_mib: 0,
             confidential: HostCvm::default(),
+            box_image: None,
         }
     }
 
@@ -115,6 +125,7 @@ impl HostProfile {
                 mem_merge: true,
                 tcg_tb_size_mib: 0,
                 confidential: HostCvm::default(),
+                box_image: None,
             },
             Arch::Aarch64 => Self {
                 arch,
@@ -127,6 +138,7 @@ impl HostProfile {
                 mem_merge: true,
                 tcg_tb_size_mib: 0,
                 confidential: HostCvm::default(),
+                box_image: None,
             },
         }
     }

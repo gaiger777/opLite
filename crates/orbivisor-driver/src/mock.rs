@@ -1892,8 +1892,10 @@ impl MockHypervisor {
             .or_default()
             .resize(formats.len(), Vec::new());
         st.disk_formats.insert(vm.id, formats);
-        if vm.container.is_some() {
+        if vm.shares_kernel() {
             st.containers.insert(vm.id);
+        } else {
+            st.containers.remove(&vm.id);
         }
         if vm.guest_agent {
             st.guest_channels.insert(vm.id);
