@@ -3242,7 +3242,7 @@ async fn plan79_marks_become_a_list_without_reinstalling() {
     let all = installable_defaults();
     assert_eq!(defaults_listed(&rig.env).len(), all.len());
     // 계획 79의 13개는 이미 깐 것으로 읽으므로 만들지 않고(사용자가 지운 것으로 본다), 계획 81의 용량 둘(표지 없음)과 계획
-    // 82의 하드웨어 넷, 계획 86의 오버커밋 하나, 계획 91-4의 host_id 겹침 하나, 계획 92의 SDN 자동 관리 하나, 계획 93의 깨우기 실패 하나, 계획 94-6의 GPU 다섯, 계획 103-4의 키 공급자 하나, 계획 105의 호스트 신뢰 둘, 계획 107의 내장 DHCP 하나, 계획 127-1의 감사 사슬 하나, 계획 143-5b의 권고 하나, 계획 151의 감사 저장 실패·보존 둘만 한 번 더한다.
+    // 82의 하드웨어 넷, 계획 86의 오버커밋 하나, 계획 91-4의 host_id 겹침 하나, 계획 92의 SDN 자동 관리 하나, 계획 93의 깨우기 실패 하나, 계획 94-6의 GPU 다섯, 계획 103-4의 키 공급자 하나, 계획 105의 호스트 신뢰 둘, 계획 107의 내장 DHCP 하나, 계획 127-1의 감사 사슬 하나, 계획 143-5b의 권고 하나, 계획 151의 감사 저장 실패·보존 둘, 계획 177의 무중단 이중화 셋만 한 번 더한다.
     let names =
         |env: &Env| -> Vec<String> { default_rules(env).into_iter().map(|r| r.name).collect() };
     assert_eq!(
@@ -3254,6 +3254,9 @@ async fn plan79_marks_become_a_list_without_reinstalling() {
             "default-ca-request-waiting",
             "default-capacity-runway",
             "default-dhcp-failing",
+            "default-ft-failover",
+            "default-ft-seed-failed",
+            "default-ft-unprotected",
             "default-gpu-ecc-uncorrectable",
             "default-gpu-missing",
             "default-gpu-pool-exhausted",
@@ -3288,7 +3291,7 @@ async fn plan79_marks_become_a_list_without_reinstalling() {
     engine.shutdown().await;
     let engine = rig.engine();
     settle().await;
-    assert_eq!(names(&rig.env).len(), 30);
+    assert_eq!(names(&rig.env).len(), 33);
     engine.shutdown().await;
 }
 
@@ -3331,6 +3334,9 @@ async fn plan81_capacity_mark_is_kept_in_the_list() {
             "default-audit-write-failed",
             "default-ca-request-waiting",
             "default-dhcp-failing",
+            "default-ft-failover",
+            "default-ft-seed-failed",
+            "default-ft-unprotected",
             "default-gpu-ecc-uncorrectable",
             "default-gpu-missing",
             "default-gpu-pool-exhausted",
@@ -3401,7 +3407,7 @@ async fn hardware_defaults_wait_for_every_node() {
     };
     // 하드웨어 넷만 기다린다(이 시험의 옛 노드는 `overcommit`·`lvm-shared-identity`·`sdn-builtin`·`dpm`은 안다 — 계획
     // 86·91-4·92·93 규칙 하나씩과 94-6 GPU 다섯·103-4 키 공급자 하나는 깔린다).
-    assert_eq!(default_rules(&rig.env).len(), 38 + host_trust_defaults());
+    assert_eq!(default_rules(&rig.env).len(), 41 + host_trust_defaults());
     assert_eq!(hw(&rig.env), 0);
     assert!(
         !defaults_listed(&rig.env)
@@ -3430,10 +3436,10 @@ async fn hardware_defaults_wait_for_every_node() {
         .await
         .unwrap();
     until("the hardware defaults", || {
-        hw(&rig.env) == 4 && defaults_listed(&rig.env).len() == 42 + host_trust_defaults()
+        hw(&rig.env) == 4 && defaults_listed(&rig.env).len() == 45 + host_trust_defaults()
     })
     .await;
-    assert_eq!(default_rules(&rig.env).len(), 42 + host_trust_defaults());
+    assert_eq!(default_rules(&rig.env).len(), 45 + host_trust_defaults());
     engine.shutdown().await;
 }
 
@@ -3467,7 +3473,7 @@ async fn lockdown_default_waits_for_the_last_node() {
             .count()
     };
     until("the other defaults", || {
-        default_rules(&rig.env).len() == 41 + host_trust_defaults()
+        default_rules(&rig.env).len() == 44 + host_trust_defaults()
     })
     .await;
     assert_eq!(lockdown(&rig.env), 0);
@@ -3485,7 +3491,7 @@ async fn lockdown_default_waits_for_the_last_node() {
         .await
         .unwrap();
     until("the lockdown default", || lockdown(&rig.env) == 1).await;
-    assert_eq!(default_rules(&rig.env).len(), 42 + host_trust_defaults());
+    assert_eq!(default_rules(&rig.env).len(), 45 + host_trust_defaults());
     engine.shutdown().await;
 }
 
@@ -3539,7 +3545,7 @@ async fn host_trust_defaults_wait_for_the_last_node() {
             .filter(|r| r.spec.condition.is_host_trust())
             .count()
     };
-    until("the other defaults", || default_rules(&rig.env).len() == 42).await;
+    until("the other defaults", || default_rules(&rig.env).len() == 45).await;
     assert_eq!(trust(&rig.env), 0);
     let mut status = rig
         .env
@@ -3555,7 +3561,7 @@ async fn host_trust_defaults_wait_for_the_last_node() {
         .await
         .unwrap();
     until("the host trust defaults", || trust(&rig.env) == 2).await;
-    assert_eq!(default_rules(&rig.env).len(), 44);
+    assert_eq!(default_rules(&rig.env).len(), 47);
     let severity = |name: &str| {
         default_rules(&rig.env)
             .into_iter()
@@ -3939,6 +3945,9 @@ async fn default_rules_are_installed_once_after_every_node_knows_alert_safety() 
             "default-dr-rpo-exceeded",
             "default-dr-run-failed",
             "default-dr-source-returned",
+            "default-ft-failover",
+            "default-ft-seed-failed",
+            "default-ft-unprotected",
             "default-gpu-ecc-uncorrectable",
             "default-gpu-missing",
             "default-gpu-pool-exhausted",
@@ -3992,7 +4001,7 @@ async fn default_rules_are_installed_once_after_every_node_knows_alert_safety() 
     engine.shutdown().await;
     let engine = rig.engine();
     settle().await;
-    assert_eq!(default_rules(&rig.env).len(), 40 + host_trust_defaults());
+    assert_eq!(default_rules(&rig.env).len(), 43 + host_trust_defaults());
     assert!(
         admin
             .get("/alert-rules/default-node-joined")
@@ -4726,8 +4735,9 @@ async fn capacity_default_rules_are_added_once_after_every_node_knows_capacity_f
     })
     .await;
     // 용량 둘과 하드웨어 넷(계획 82), 오버커밋 하나(계획 86), host_id 겹침 하나(계획 91-4), SDN 자동 관리 하나(계획 92),
-    // 깨우기 실패 하나(계획 93), 키 공급자 하나(계획 103-4), 내장 DHCP 하나(계획 107), 노드 불안정 하나(계획 117)
-    assert_eq!(default_rules(&rig.env).len(), 42 + host_trust_defaults());
+    // 깨우기 실패 하나(계획 93), 키 공급자 하나(계획 103-4), 내장 DHCP 하나(계획 107), 노드 불안정 하나(계획 117),
+    // 무중단 이중화 셋(계획 177)
+    assert_eq!(default_rules(&rig.env).len(), 45 + host_trust_defaults());
     let (_, ha) = admin
         .get("/alert-rules/default-ha-capacity-insufficient")
         .await;
@@ -4750,7 +4760,7 @@ async fn capacity_default_rules_are_added_once_after_every_node_knows_capacity_f
     engine.shutdown().await;
     let engine = rig.engine();
     settle().await;
-    assert_eq!(default_rules(&rig.env).len(), 41 + host_trust_defaults());
+    assert_eq!(default_rules(&rig.env).len(), 44 + host_trust_defaults());
     assert!(!has(&rig.env, "default-capacity-runway"));
     engine.shutdown().await;
 }
@@ -5756,5 +5766,114 @@ async fn remote_tokens_and_reuse_raise_alerts() {
         "{texts:?}"
     );
     assert!(!texts.iter().any(|t| t.contains("fine")), "{texts:?}");
+    engine.shutdown().await;
+}
+
+/// 계획 177: 켜져 있는데 보호되지 않는 VM, 막 넘어간 VM, 세 번 이어 실패한 VM이 울린다. 사용자가 푼 VM과 두 번만 실패한 VM은 울리지
+/// 않고, 보호되면 풀린다.
+#[tokio::test]
+async fn fault_tolerance_alerts() {
+    use orbivisor_types::ft::{FtFailover, FtReason, FtState, FtStatus};
+    use orbivisor_types::task::{TaskOp, TaskSpec, TaskState, TaskStatus};
+    use orbivisor_types::vm::{Vm, VmPhase, VmSpec};
+
+    let rig = Rig::start().await;
+    rig.target("ops", "json").await;
+    for kind in ["ft_unprotected", "ft_failover", "ft_seed_failed"] {
+        let spec = json!({"condition": {"kind": kind}, "severity": "warning", "targets": ["ops"]});
+        rig.rule(&kind.replace('_', "-"), spec).await;
+    }
+    let c = &rig.env.cluster;
+    let make = async |name: &str, state: FtState, ends: &[TaskState]| {
+        let mut body = common::vm_request(name)["spec"].clone();
+        body["ft"] = json!({});
+        let mut vm: Vm = Resource::new(name, serde_json::from_value(body).unwrap());
+        vm.status.phase = VmPhase::Running;
+        vm.status.ft = Some(FtStatus {
+            state,
+            ..FtStatus::new(rig.env.node)
+        });
+        c.create(&vm).await.unwrap();
+        c.update_status::<VmSpec>(vm.id, &vm.status).await.unwrap();
+        for (i, state) in ends.iter().enumerate() {
+            let (op, node) = (TaskOp::VmFtProtect, Uuid::from_u128(5));
+            let spec = TaskSpec {
+                op,
+                target: vm.id,
+                node,
+            };
+            let task = Resource::<TaskSpec, TaskStatus>::new(format!("{name}-{i}"), spec);
+            c.create(&task).await.unwrap();
+            let status = TaskStatus {
+                finished_at: Some(i as u64 + 1),
+                ..TaskStatus::finished(*state, None, None)
+            };
+            c.update_status::<TaskSpec>(task.id, &status).await.unwrap();
+        }
+        vm
+    };
+    let (ok, no) = (TaskState::Succeeded, TaskState::Failed);
+    let free = FtState::Paused { task: None };
+    make("free", free, &[no, no, no]).await;
+    make("safe", FtState::Protected, &[no, no, no]).await;
+    let bad = |message: &str| FtState::Unprotected {
+        reason: FtReason::failed(message),
+    };
+    let mut lost = make("lost", bad("disk full"), &[no, ok, no, no, no]).await;
+    make("twice", bad("no node"), &[no, ok, no, no]).await;
+    let mut moved = make("moved", FtState::Protected, &[]).await;
+    let last = |at: i64| {
+        Some(FtFailover {
+            at: at as u64,
+            from: Uuid::from_u128(5),
+            to: rig.env.node,
+            took_ms: 900,
+        })
+    };
+    moved.status.ft.as_mut().unwrap().last_failover = last(T0 - 1000);
+    c.update_status::<VmSpec>(moved.id, &moved.status)
+        .await
+        .unwrap();
+    let mut old = make("old", FtState::Protected, &[]).await;
+    old.status.ft.as_mut().unwrap().last_failover = last(T0 - 3_600_000);
+    c.update_status::<VmSpec>(old.id, &old.status)
+        .await
+        .unwrap();
+
+    let engine = rig.engine();
+    let hits = rig.hook.wait(4).await;
+    settle().await;
+    let mut fired: Vec<String> = hits
+        .iter()
+        .map(|h| h.json()["detail"].to_string())
+        .collect();
+    fired.sort();
+    let want = [
+        "VM lost could not be protected 3 times in a row: disk full",
+        "VM lost runs without its second copy: disk full",
+        "VM moved went on without a restart on node node1 after node a removed node",
+        "VM twice runs without its second copy: no node",
+    ];
+    assert_eq!(fired, want.map(|w| format!("{w:?}")));
+    assert_eq!(rig.hook.hits().len(), 4, "{:?}", rig.hook.hits());
+
+    lost.status.ft.as_mut().unwrap().state = FtState::Protected;
+    c.update_status::<VmSpec>(lost.id, &lost.status)
+        .await
+        .unwrap();
+    rig.wait_alerts(|a| {
+        let alerts = a["alerts"].as_array().unwrap().iter();
+        alerts.filter(|a| a["clear_since"].is_i64()).count() == 2
+    })
+    .await;
+    rig.step(RESOLVE_AFTER_MS + 1_000, 1.0);
+    let hits = rig.hook.wait(6).await;
+    for h in &hits[4..] {
+        let h = h.json();
+        assert_eq!(
+            (&h["state"], &h["subject"]["name"]),
+            (&json!("resolved"), &json!("lost"))
+        );
+    }
     engine.shutdown().await;
 }

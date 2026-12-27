@@ -187,28 +187,14 @@ fn volume_of(cluster: &Cluster, op: &TaskOp, target: Uuid) -> Result<Option<Volu
 
 /// FT VM과 그 디스크에 하지 못하는 Task를 만들지 않는다([`ft_allows`]). 경로마다 빠뜨리지 않게 Task를 만드는 곳에서 본다.
 pub(crate) fn check_op(cluster: &Cluster, op: &TaskOp, target: Uuid) -> Result<(), ApiError> {
-    let rule = ft_allows(op);
-    if rule == FtRule::Allowed {
-        return Ok(());
+    match ft_allows(op) {
+        FtRule::Allowed | FtRule::PausesFirst => return Ok(()),
+        FtRule::Refused => {}
     }
     let volume = volume_of(cluster, op, target)?;
     for vm in &cluster.list::<VmSpec>()?.1 {
-        if !holds(vm) || !touches(vm, op, target, volume.as_ref()) {
-            continue;
-        }
-        match rule {
-            FtRule::Allowed => {}
-            FtRule::PausesFirst if !vm.status.ft_busy() => {}
-            FtRule::PausesFirst => {
-                return Err(ApiError::conflict(
-                    "ft_active",
-                    format!(
-                        "VM {:?} is protected by fault tolerance; pause it first",
-                        vm.name
-                    ),
-                ));
-            }
-            FtRule::Refused => return Err(active(vm, "this action is not possible")),
+        if holds(vm) && touches(vm, op, target, volume.as_ref()) {
+            return Err(active(vm, "this action is not possible"));
         }
     }
     Ok(())
@@ -487,7 +473,7 @@ mod tests {
     use super::*;
     use crate::tasks::tests::one_node_cluster;
 
-    /// 막을 Task는 VM으로 왔든, 디스크·보조의 볼륨·그 스냅샷으로 왔든, 여러 VM의 하나로 왔든 막는다. 백업은 풀린 동안만 된다.
+    /// 막을 Task는 VM으로 왔든, 디스크·보조의 볼륨·그 스냅샷으로 왔든, 여러 VM의 하나로 왔든 막는다. 백업은 Task가 스스로 풀고 한다.
     #[tokio::test]
     async fn every_task_has_an_ft_rule() {
         let dir = tempfile::tempdir().unwrap();
@@ -557,12 +543,11 @@ mod tests {
             check_op(&cluster, &op, id).unwrap();
         }
         let backup = TaskOp::VmBackup { backup: plain };
-        assert!(check_op(&cluster, &backup, id).is_err());
+        check_op(&cluster, &backup, id).unwrap();
         let ft = vm.status.ft.as_mut().unwrap();
         ft.state = FtState::Paused { task: Some(plain) };
         let write = cluster.update_status::<VmSpec>(id, &vm.status);
         write.await.unwrap();
-        check_op(&cluster, &backup, id).unwrap();
         assert!(check_op(&cluster, &TaskOp::VmHotplug, id).is_err());
     }
 }

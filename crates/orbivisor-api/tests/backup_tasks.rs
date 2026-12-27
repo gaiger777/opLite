@@ -1192,6 +1192,25 @@ async fn incremental_requests_fall_back_to_full_backups_with_a_reason() {
         reason(&env, "swapped"),
         "disks changed since backup \"resized\""
     );
+    // 디스크의 이름이 같아도, 그 뒤 이중화한 다른 노드로 넘어간 적이 있다(계획 177).
+    let mut status = env.cluster.get::<VmSpec>(vm).unwrap().unwrap().status;
+    let there = Uuid::from_u128(2);
+    status.ft = Some(orbivisor_types::ft::FtStatus {
+        last_failover: Some(orbivisor_types::ft::FtFailover {
+            at: orbivisor_types::task::now_ms(),
+            from: there,
+            to: env.node,
+            took_ms: 1000,
+        }),
+        ..orbivisor_types::ft::FtStatus::new(env.node)
+    });
+    let write = env.cluster.update_status::<VmSpec>(vm, &status);
+    write.await.unwrap();
+    succeeded(&backup_running(&mut env, &admin, "failed-over", true, &files).await);
+    assert_eq!(
+        reason(&env, "failed-over"),
+        "the VM moved to its second copy since backup \"swapped\""
+    );
 
     // 증분을 요청하지 않은 전체 백업은 이유를 적지 않는다.
     succeeded(&backup_running(&mut env, &admin, "plain", false, &files).await);

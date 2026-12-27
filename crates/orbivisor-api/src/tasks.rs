@@ -1684,7 +1684,10 @@ async fn perform(ctx: &Ctx, task: &Task, resume: bool) -> Result<Option<String>,
         }
         TaskOp::BondDegraded { .. } => Err("a bond warning task is a record and is not run".into()),
         TaskOp::CpuBaseline { .. } => Err("a CPU baseline task is a record and is not run".into()),
-        TaskOp::VmBackup { backup } => return Box::pin(backup::backup(ctx, task, *backup)).await,
+        TaskOp::VmBackup { backup } => {
+            ft_protect::pause_for(ctx, task).await?;
+            return Box::pin(backup::backup(ctx, task, *backup)).await;
+        }
         TaskOp::BackupDelete => return Box::pin(backup::delete(ctx, id)).await,
         // 비운 CD-ROM 드라이브는 경고로 남긴다.
         TaskOp::BackupRestore {

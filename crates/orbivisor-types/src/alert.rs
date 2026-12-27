@@ -38,6 +38,10 @@ pub const DEFAULT_RULE_LABEL: &str = "orbivisor.io/default";
 pub const JOINED_AT_LABEL: &str = "orbivisor.io/joined-at";
 /// `node_joined` 경보가 합류 뒤 참으로 남는 시간(1시간 — 지나면 풀린다)
 pub const NODE_JOINED_WINDOW_MS: i64 = 3_600_000;
+/// `ft_failover` 경보가 넘어간 뒤 참으로 남는 시간(1시간)
+pub const FT_FAILOVER_WINDOW_MS: i64 = 3_600_000;
+/// `ft_seed_failed`가 울리는, 이어 실패한 횟수
+pub const FT_FAILED_STARTS: u32 = 3;
 /// 규칙의 `nodes`·`vms` 목록 상한
 pub const MAX_RULE_SUBJECTS: usize = 256;
 /// `TaskFailed.ops` 상한
@@ -621,6 +625,14 @@ pub enum AlertCondition {
     /// 노드의 디스크가 감사 기록을 정한 기간만큼 담지 못함(계획 151-3 — 기능 `audit-hardening`, 리더가 노드 상태
     /// `audit.retention.short`로 평가, 대상 노드).
     AuditRetentionShort,
+    /// 켜져 있는 무중단 이중화 VM이 보호되지 않음(계획 177 — 기능 `vm-ft`, 리더가 VM 상태 `ft`로 평가, 대상 VM). 사용자가 푼
+    /// 것은 뺀다. 값 글은 까닭
+    FtUnprotected,
+    /// 무중단 이중화 VM이 다른 노드로 넘어감(계획 177, 리더, 대상 VM). 넘어간 뒤 [`FT_FAILOVER_WINDOW_MS`] 동안 참이라 한 번
+    /// 울리고 풀린다.
+    FtFailover,
+    /// 다시 이중화하기가 [`FT_FAILED_STARTS`]번 이어 실패함(계획 177, 리더, 대상 VM). 보호되거나 사용자가 풀면 풀린다.
+    FtSeedFailed,
 }
 
 /// 자동 교체 계열 끝을 미리 알리는 기간(초, `remote_token_expiring`)
@@ -903,6 +915,9 @@ impl AlertCondition {
             Self::SecurityAdvisory => "security_advisory",
             Self::AuditWriteFailed => "audit_write_failed",
             Self::AuditRetentionShort => "audit_retention_short",
+            Self::FtUnprotected => "ft_unprotected",
+            Self::FtFailover => "ft_failover",
+            Self::FtSeedFailed => "ft_seed_failed",
         }
     }
 
@@ -1206,6 +1221,17 @@ impl AlertCondition {
         matches!(self, Self::AuditWriteFailed | Self::AuditRetentionShort)
     }
 
+    /// 무중단 이중화 조건(계획 177 — 기능 `vm-ft`)인지. 트리면 잎 가운데 하나라도
+    pub fn is_ft(&self) -> bool {
+        if self.is_tree() {
+            return tree::leaves(self).iter().any(|(_, t)| t.condition.is_ft());
+        }
+        matches!(
+            self,
+            Self::FtUnprotected | Self::FtFailover | Self::FtSeedFailed
+        )
+    }
+
     /// 계획 143-5b 조건(기능 `security-advisories`)인지. 트리면 잎 가운데 하나라도
     pub fn is_security_advisory(&self) -> bool {
         if self.is_tree() {
@@ -1274,7 +1300,10 @@ impl AlertCondition {
             | Self::AuditChainBroken
             | Self::SecurityAdvisory
             | Self::AuditWriteFailed
-            | Self::AuditRetentionShort => Evaluator::Leader,
+            | Self::AuditRetentionShort
+            | Self::FtUnprotected
+            | Self::FtFailover
+            | Self::FtSeedFailed => Evaluator::Leader,
             Self::CertificateRenewFailed { .. } | Self::ApplySetDrift => Evaluator::Leader,
             c if c.is_sdn()
                 || c.is_backup_store()
@@ -1345,7 +1374,12 @@ impl AlertCondition {
             Self::SdnQuorumLost | Self::SdnSyncFailed => SubjectKind::Sdn,
             Self::SdnGatewayUnavailable | Self::SdnGatewayFailover => SubjectKind::Router,
             Self::SdnLbMemberDown => SubjectKind::LoadBalancer,
-            Self::VmMetric { .. } | Self::VmFailed | Self::FlowDenied { .. } => SubjectKind::Vm,
+            Self::VmMetric { .. }
+            | Self::VmFailed
+            | Self::FlowDenied { .. }
+            | Self::FtUnprotected
+            | Self::FtFailover
+            | Self::FtSeedFailed => SubjectKind::Vm,
             Self::PoolUsage { .. } | Self::PoolLockHostConflict => SubjectKind::Pool,
             Self::TaskFailed { .. } | Self::HaRecovery => SubjectKind::Task,
             Self::BackupJobFailed => SubjectKind::BackupJob,
@@ -1366,7 +1400,7 @@ impl AlertCondition {
         matches!(
             self,
             Self::VmMetric { .. } | Self::VmFailed | Self::HaRecovery | Self::FlowDenied { .. }
-        )
+        ) || self.is_ft()
     }
 
     /// 문턱(지표·풀 조건만)
@@ -1418,6 +1452,7 @@ impl AlertCondition {
             || self.is_declarative()
             || self.is_dr()
             || self.is_recovery_check()
+            || self.is_ft()
             || matches!(
                 self,
                 AlertCondition::CertificateRenewFailed { .. }
@@ -3094,6 +3129,24 @@ pub fn default_safety_rules() -> Vec<(&'static str, AlertRuleSpec)> {
             "default-audit-retention-short",
             rule(AlertCondition::AuditRetentionShort, Severity::Warning, 0),
         ),
+        // 계획 177: 보호되지 않은 채 도는 FT VM, 넘어감, 거듭 실패하는 다시 이중화(기능 `vm-ft`, 모든 노드가 알 때 깐다). 백업과 다시
+        // 이중화가 끝날 틈을 준다.
+        (
+            "default-ft-unprotected",
+            rule(AlertCondition::FtUnprotected, Severity::Warning, 300),
+        ),
+        (
+            "default-ft-failover",
+            AlertRuleSpec {
+                repeat_secs: 0,
+                send_resolved: false,
+                ..rule(AlertCondition::FtFailover, Severity::Warning, 0)
+            },
+        ),
+        (
+            "default-ft-seed-failed",
+            rule(AlertCondition::FtSeedFailed, Severity::Critical, 0),
+        ),
     ]
 }
 
@@ -3140,6 +3193,33 @@ mod tests {
                 .any(|(n, s)| *n == "default-audit-write-failed"
                     && (s.condition.clone(), s.severity) == (c.clone(), Severity::Critical))
         );
+    }
+
+    /// 계획 177: 이중화 조건은 리더가 VM마다 평가하고, 노드로는 거르지 않는다.
+    #[test]
+    fn ft_conditions() {
+        let cases = [
+            (AlertCondition::FtUnprotected, "ft_unprotected", 300),
+            (AlertCondition::FtFailover, "ft_failover", 0),
+            (AlertCondition::FtSeedFailed, "ft_seed_failed", 0),
+        ];
+        for (c, kind, for_secs) in cases {
+            let json = json!({ "kind": kind });
+            assert_eq!(serde_json::from_value::<AlertCondition>(json).unwrap(), c);
+            assert_eq!(c.kind(), kind);
+            assert_eq!(c.evaluator(), Evaluator::Leader);
+            assert_eq!(c.subject_kind(), SubjectKind::Vm);
+            assert!(c.is_ft() && !c.is_event());
+            let defaults = default_safety_rules();
+            let (_, r) = defaults.iter().find(|(_, s)| s.condition == c).unwrap();
+            assert_eq!(r.for_secs, for_secs);
+            let mut r = rule(c);
+            r.vms = vec!["web".into()];
+            assert_eq!(r.validate(), Ok(()));
+            r.nodes = vec!["n1".into()];
+            assert_eq!(r.validate(), Err(AlertRuleError::NodesFilter(kind)));
+        }
+        assert!(!AlertCondition::VmFailed.is_ft());
     }
 
     /// 계획 143-5b: 권고 조건은 리더가 노드마다 평가하고 기능 `security-advisories`이며, 기본 규칙이 있다.
@@ -3569,7 +3649,7 @@ mod tests {
             );
             assert!(names.insert(*name));
         }
-        assert_eq!(rules.len(), 44);
+        assert_eq!(rules.len(), 47);
         assert_eq!(
             rules
                 .iter()
@@ -3595,6 +3675,7 @@ mod tests {
             || s.condition.is_audit_chain()
             || s.condition.is_security_advisory()
             || s.condition.is_audit_hardening()
+            || s.condition.is_ft()
             || PLAN79_DEFAULT_RULES.contains(n)
             || (s.condition.is_capacity() && PLAN81_DEFAULT_RULES.contains(n))));
         let sev = |n: &str| rules.iter().find(|(x, _)| *x == n).unwrap().1.severity;

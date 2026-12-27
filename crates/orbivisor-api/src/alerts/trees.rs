@@ -375,10 +375,10 @@ fn leader_leaf(
     let c = t.condition;
     use super::engine::{
         advisory_findings, audit_chain_findings, audit_retention_findings, audit_write_findings,
-        dhcp_findings, drift_findings, joined_findings, key_provider_findings, lock_host_findings,
-        lockdown_findings, recovery_check_findings, remote_token_findings, renew_findings,
-        reuse_findings, rpo_findings, secrets_locked_findings, source_returned, store_findings,
-        suspicion_findings, token_findings, verify_findings, wake_failed_findings,
+        dhcp_findings, drift_findings, ft_findings, joined_findings, key_provider_findings,
+        lock_host_findings, lockdown_findings, recovery_check_findings, remote_token_findings,
+        renew_findings, reuse_findings, rpo_findings, secrets_locked_findings, source_returned,
+        store_findings, suspicion_findings, token_findings, verify_findings, wake_failed_findings,
     };
     let applies = |n: &&Node| spec.applies_to_node(&n.name);
     Some(match c {
@@ -414,6 +414,9 @@ fn leader_leaf(
         AlertCondition::AuditChainBroken => from_bools(audit_chain_findings(spec, w.nodes)),
         AlertCondition::AuditWriteFailed => from_bools(audit_write_findings(spec, w.nodes)),
         AlertCondition::AuditRetentionShort => from_bools(audit_retention_findings(spec, w.nodes)),
+        AlertCondition::FtUnprotected
+        | AlertCondition::FtFailover
+        | AlertCondition::FtSeedFailed => from_bools(ft_findings(w.cluster, spec, c, now)?),
         AlertCondition::SecurityAdvisory => {
             from_bools(advisory_findings(w.cluster, spec, w.nodes)?)
         }

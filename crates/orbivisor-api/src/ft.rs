@@ -25,8 +25,11 @@ use tokio::sync::watch;
 use tokio::time::Instant;
 use uuid::Uuid;
 
+mod keep;
+
 pub use crate::ft_secondary::FtRoom;
 use crate::tasks::ft_protect::FT_VM_LABEL;
+pub(crate) use keep::failed_starts;
 
 /// 박동을 보내는 간격
 pub const BEAT_EVERY: Duration = Duration::from_millis(200);
@@ -158,6 +161,16 @@ impl FtDriver for QemuHypervisor {
     }
 }
 
+/// `since`(유닉스 초) 뒤에 넘어간 적이 있는지. 있으면 디스크가 다른 노드의 다른 볼륨이고, 되돌아와 이름이 같아도 바뀐 블록의 기록은 믿지 않는다.
+pub(crate) fn failed_over_since(vm: &Vm, since: Option<u64>) -> bool {
+    let last = vm
+        .status
+        .ft
+        .as_ref()
+        .and_then(|ft| ft.last_failover.as_ref());
+    last.is_some_and(|f| f.at / 1000 >= since.unwrap_or(0))
+}
+
 /// 상대와 이어져 있는지
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Contact {
@@ -186,6 +199,8 @@ pub enum RecordError {
 pub trait FtLink: Send + Sync {
     /// `to`에게 `beats`를 보내고 그 노드의 박동을 받는다.
     async fn beat(&self, to: Uuid, beats: Vec<FtBeat>) -> Result<Vec<FtBeat>, String>;
+    /// `to`에서 도는 보조가 나아간 만큼
+    async fn progress(&self, to: Uuid, round: FtRound) -> FtProgressReply;
 }
 
 /// 이중화를 시작하는 주가 보조 노드에 시키는 일
@@ -198,6 +213,9 @@ pub trait FtPartner: Send + Sync {
 
 /// 답을 기다리는 시간. 이보다 늦은 박동을 기다리느라 다음 것을 미루지 않는다.
 const BEAT_TIMEOUT: Duration = Duration::from_millis(400);
+
+/// 두 손님이 함께 나아가는지 물을 때 답을 기다리는 시간
+const LOOK_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// 노드 사이 RPC로 주고받는다.
 pub struct PeerLink {
@@ -213,6 +231,14 @@ impl FtLink for PeerLink {
         let addr = addr.ok_or("it has no cluster address")?;
         let reply = self.peers.ft_beat(to, &addr, beats, BEAT_TIMEOUT).await;
         reply.map_err(|e| e.message().to_string())
+    }
+
+    async fn progress(&self, to: Uuid, round: FtRound) -> FtProgressReply {
+        let to = orbivisor_cluster::types::NodeId(to);
+        let addr = self.cluster.members().addr(to).map(str::to_string);
+        let addr = addr.ok_or("it has no cluster address")?;
+        let reply = self.peers.ft_progress(&addr, round, LOOK_TIMEOUT).await;
+        reply.map_err(|e| e.message().to_string())?
     }
 }
 
@@ -290,6 +316,8 @@ pub struct FtManager {
     guests: Mutex<HashMap<Uuid, Guest>>,
     /// 보조가 이어 가기를 기다리느라 켜지 않은 VM과 그 회차, 처음 물은 때
     cold: Mutex<HashMap<Uuid, (u64, Instant)>>,
+    /// 이 노드가 주인 VM을 지켜본 것
+    kept: Mutex<HashMap<Uuid, keep::Kept>>,
     /// 이 데몬이 끝나는 중이다. 박동하지 않는다.
     leaving: AtomicBool,
 }
@@ -307,6 +335,7 @@ impl FtManager {
             pairs: Mutex::default(),
             guests: Mutex::default(),
             cold: Mutex::default(),
+            kept: Mutex::default(),
             leaving: AtomicBool::new(false),
         }
     }
@@ -674,7 +703,6 @@ impl FtManager {
 
     /// 이중화를 끈다: 풀고, 짝의 흔적과 합칠 것을 다 치운 뒤, 설정을 지우고 짝이 없는 기록을 남긴다. 도는 손님은 그대로 돈다.
     pub async fn turn_off(&self, vm: Uuid) -> Result<(), FtReason> {
-        let me = self.cluster.id().0;
         let free = FtState::Paused { task: None };
         let Some(ft) = self.ft(vm).map_err(FtReason::failed)? else {
             return self.clear_wish(vm).await.map_err(FtReason::failed);
@@ -686,22 +714,33 @@ impl FtManager {
             paused.map_err(FtReason::failed)?;
         }
         let _turn = self.turn(vm).await;
+        let ft = self.alone(vm, &free).await?;
+        self.clear_wish(vm).await.map_err(FtReason::failed)?;
+        let off = self.record(vm, ft.epoch, FtEvent::Off).await;
+        off.map(drop).map_err(FtReason::failed)
+    }
+
+    /// 푼 기록 `free`대로 짝의 흔적과 합칠 것이 다 치워져 이 노드의 디스크만으로 온전해지기를 기다린다. 차례([`Self::turn`])를 쥐고 부른다.
+    async fn alone(&self, vm: Uuid, free: &FtState) -> Result<FtStatus, FtReason> {
+        let me = self.cluster.id().0;
         let deadline = Instant::now() + SETTLE_WAIT;
-        let ft = loop {
+        loop {
             let ft = self.ft(vm).map_err(FtReason::failed)?;
             let ft = ft.ok_or_else(|| FtReason::failed("the VM is gone"))?;
-            if ft.primary != me || ft.state != free {
+            if ft.primary != me || ft.state != *free {
                 return Err(FtReason::failed(FtRefusal::WrongState));
             }
+            // 데몬이 막 다시 떠 아직 맡지 않은 손님은 도는 것으로 보고 기다린다.
+            let off = matches!(self.driver.has_left(vm), Err(DriverError::NotRunning(_)));
             match self.guest(vm) {
-                Some(g) if g.settled == Some(ft.epoch) && ft.overlay.is_none() => break ft,
-                None if ft.overlay.is_none() => break ft,
-                None => {
+                Some(g) if g.settled == Some(ft.epoch) && ft.overlay.is_none() => return Ok(ft),
+                None if off && ft.overlay.is_none() => return Ok(ft),
+                None if off => {
                     return Err(FtReason::failed(
                         "the last failover is not merged into the disks yet; start the VM and try again",
                     ));
                 }
-                Some(_) => {}
+                _ => {}
             }
             let step = self.go_on(vm).await;
             if Instant::now() >= deadline {
@@ -709,10 +748,7 @@ impl FtManager {
                 return Err(FtReason::failed("cannot clear the pair of the VM in time"));
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
-        };
-        self.clear_wish(vm).await.map_err(FtReason::failed)?;
-        let off = self.record(vm, ft.epoch, FtEvent::Off).await;
-        off.map(drop).map_err(FtReason::failed)
+        }
     }
 
     async fn clear_wish(&self, vm: Uuid) -> Result<(), RecordError> {

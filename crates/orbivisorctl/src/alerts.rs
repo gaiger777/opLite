@@ -399,7 +399,9 @@ struct ConditionArgs {
     /// recovery_check_failed(모든 후보가 부팅 검증에 실패한 시험), HA 플랩(계획 117) node_unstable(리스가 자꾸 끊기는 노드),
     /// 감사 사슬(계획 127-1) audit_chain_broken(감사 로그 해시 사슬이 깨진 노드), 권고(계획 143-5b) security_advisory(높음 이상 권고에
     /// 걸린 노드), 감사 저장(계획 151) audit_write_failed(감사 로그를 쓰지 못하는 노드)·
-    /// audit_retention_short(디스크가 정한 보존 기간을 담지 못하는 노드)
+    /// audit_retention_short(디스크가 정한 보존 기간을 담지 못하는 노드), 무중단 이중화(계획 177)
+    /// ft_unprotected(보호되지 않은 채 도는 VM)·ft_failover(다른 노드로 넘어간 VM)·ft_seed_failed(다시 이중화하기가 거듭
+    /// 실패하는 VM)
     #[arg(long = "condition", value_name = "KIND", value_parser = parse_sdn_condition)]
     sdn: Option<String>,
     /// `--condition ha_capacity_insufficient`의 문턱: insufficient(못 켜는 HA VM, 기본) 또는 degraded(넘침·규칙 위반도)
@@ -465,6 +467,9 @@ const SDN_CONDITIONS: &[&str] = &[
     "security_advisory",
     "audit_write_failed",
     "audit_retention_short",
+    "ft_unprotected",
+    "ft_failover",
+    "ft_seed_failed",
 ];
 
 fn parse_sdn_condition(s: &str) -> Result<String, String> {
@@ -1913,6 +1918,9 @@ mod tests {
             "security_advisory",
             "audit_write_failed",
             "audit_retention_short",
+            "ft_unprotected",
+            "ft_failover",
+            "ft_seed_failed",
         ] {
             assert_eq!(
                 rule_create(&["r", "--condition", kind]).unwrap()["spec"]["condition"],

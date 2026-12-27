@@ -4840,6 +4840,9 @@
       "audit_chain_broken": "Audit log tampering suspected (node)",
       "audit_write_failed": "Audit log not being written (node)",
       "audit_retention_short": "Audit log retention at risk (node)",
+      "ft_unprotected": "Fault tolerant VM not protected",
+      "ft_failover": "Fault tolerant VM failed over",
+      "ft_seed_failed": "Second copy keeps failing",
       "security_advisory": "Known vulnerability (node)"
     },
     "metric": {
@@ -4902,6 +4905,9 @@
       "audit_chain_broken": "Audit log tampering suspected (node)",
       "audit_write_failed": "Audit log not being written (node)",
       "audit_retention_short": "Audit log retention at risk (node)",
+      "ft_unprotected": "Fault tolerant VM not protected",
+      "ft_failover": "Fault tolerant VM failed over",
+      "ft_seed_failed": "Second copy keeps failing",
       "security_advisory": "Known vulnerability (node)",
       "flow_denied": "Denied connections (flows)",
       "gpu_ecc_uncorrectable": "GPU uncorrectable ECC errors",

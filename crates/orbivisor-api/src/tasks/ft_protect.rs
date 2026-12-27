@@ -65,6 +65,9 @@ impl FtPartner for PeerPartner<'_> {
 pub(super) async fn run(ctx: &Ctx, task: &Task) -> Result<(), String> {
     let id = task.spec.target;
     let done = start(ctx, task).await;
+    if let (Err(why), Some(ft)) = (&done, &ctx.config.ft) {
+        ft.note(id, FtReason::failed(why)).await;
+    }
     if let Err(e) = drop_unused(&ctx.cluster, id).await {
         tracing::warn!(vm = %id, error = %e, "cannot remove the volumes of an old secondary yet");
     }
@@ -117,6 +120,15 @@ pub(super) async fn disable(ctx: &Ctx, vm: Uuid) -> Result<(), String> {
     let ft = ft.ok_or("this node cannot run fault tolerant VMs")?;
     ft.turn_off(vm).await.map_err(|why| why.to_string())?;
     drop_unused(&ctx.cluster, vm).await
+}
+
+/// 도는 디스크를 읽을 `task`를 위해 그 VM의 이중화를 푼다([`FtManager::pause_for`](crate::ft::FtManager::pause_for)).
+pub(super) async fn pause_for(ctx: &Ctx, task: &Task) -> Result<(), String> {
+    let Some(ft) = &ctx.config.ft else {
+        return Ok(());
+    };
+    let paused = ft.pause_for(task.spec.target, task.id).await;
+    paused.map_err(|why| format!("cannot pause fault tolerance: {why}"))
 }
 
 /// 풀린 보조가 이 노드에서 볼륨 `id`를 아직 쥐고 있으면 놓기를 기다린다.

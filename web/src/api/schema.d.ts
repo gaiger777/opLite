@@ -11348,6 +11348,15 @@ export interface components {
         } | {
             /** @enum {string} */
             kind: "audit_retention_short";
+        } | {
+            /** @enum {string} */
+            kind: "ft_unprotected";
+        } | {
+            /** @enum {string} */
+            kind: "ft_failover";
+        } | {
+            /** @enum {string} */
+            kind: "ft_seed_failed";
         };
         /**
          * @description 비교

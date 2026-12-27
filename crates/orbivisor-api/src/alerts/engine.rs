@@ -1079,6 +1079,21 @@ impl Engine {
                     let f = audit_retention_findings(&rule.spec, nodes);
                     self.subject_rule(now, &rule, f, "The node was removed from the cluster.")
                 }
+                // 무중단 이중화(계획 177): VM 상태 `ft`와 `vm-ft-protect` Task. 읽지 못하면 그대로 둔다.
+                AlertCondition::FtUnprotected
+                | AlertCondition::FtFailover
+                | AlertCondition::FtSeedFailed => {
+                    let c = &rule.spec.condition;
+                    match ft_findings(self.cluster(), &rule.spec, c, now) {
+                        Some(f) => self.subject_rule(
+                            now,
+                            &rule,
+                            f,
+                            "The VM was deleted or is no longer fault tolerant.",
+                        ),
+                        None => continue,
+                    }
+                }
                 // 높음 이상 권고에 걸린 노드(계획 143-5b): 가져온 권고 파일과 노드 상태 `components`. 읽지 못하면 그대로 둔다.
                 AlertCondition::SecurityAdvisory => {
                     match advisory_findings(self.cluster(), &rule.spec, nodes) {
@@ -1462,7 +1477,7 @@ impl Engine {
             ALERT_SAFETY, API_TOKEN_POLICY, AUDIT_CHAIN, AUDIT_HARDENING, CA_LOCK,
             CAPACITY_FORECAST, DISK_ENCRYPTION, DPM, EXEC_WATCH, GPU, HA_FLAP, HARDWARE_HEALTH,
             HOST_TRUST, KERNEL_IPAM, LOCKDOWN, LVM_SHARED_IDENTITY, OVERCOMMIT, RULE_BUILDER,
-            SDN_BUILTIN, SEALED_SECRETS, SECURITY_ADVISORIES, all_have,
+            SDN_BUILTIN, SEALED_SECRETS, SECURITY_ADVISORIES, VM_FT, all_have,
         };
         if !all_have(nodes, ALERT_SAFETY) {
             return;
@@ -1490,6 +1505,7 @@ impl Engine {
         let audit_chain = all_have(nodes, AUDIT_CHAIN);
         let advisories = all_have(nodes, SECURITY_ADVISORIES);
         let audit_hardening = all_have(nodes, AUDIT_HARDENING);
+        let vm_ft = all_have(nodes, VM_FT);
         let eligible = |spec: &AlertRuleSpec| {
             (hardware || !spec.condition.is_hardware())
                 && (capacity || !spec.condition.is_capacity())
@@ -1510,6 +1526,7 @@ impl Engine {
                 && (audit_chain || !spec.condition.is_audit_chain())
                 && (advisories || !spec.condition.is_security_advisory())
                 && (audit_hardening || !spec.condition.is_audit_hardening())
+                && (vm_ft || !spec.condition.is_ft())
         };
         let mark = settings.status.alerts.clone().unwrap_or_default();
         // 쓸 표지: 계획 79·81 표지는 깐 만큼(용량은 모두 알 때만 — 옛 노드는 그 칸을 풀지 못함), 이름 목록은 모두 알 때만.
@@ -3324,6 +3341,73 @@ pub(super) fn audit_retention_findings(
             (subject, short.is_some(), detail)
         })
         .collect()
+}
+
+/// 무중단 이중화를 켠 VM마다 조건 `c`가 참인지(계획 177). 읽지 못하면 None
+pub(super) fn ft_findings(
+    cluster: &Cluster,
+    spec: &AlertRuleSpec,
+    c: &AlertCondition,
+    now: i64,
+) -> Option<Vec<(AlertSubject, bool, Option<String>)>> {
+    use orbivisor_types::alert::{FT_FAILED_STARTS, FT_FAILOVER_WINDOW_MS};
+    use orbivisor_types::ft::{FtReason, FtState};
+    let (_, vms) = cluster.list::<VmSpec>().ok()?;
+    let (_, nodes) = cluster.list::<NodeSpec>().ok()?;
+    let (_, tasks) = cluster.list::<orbivisor_types::task::TaskSpec>().ok()?;
+    let node = |id| {
+        let found = nodes.iter().find(|n| Some(n.id) == id);
+        found.map(|n| n.name.clone())
+    };
+    let ours = |vm: &&Vm| vm.spec.ft.is_some() && spec.applies_to_vm(&vm.name);
+    let found = vms.iter().filter(ours).map(|vm| {
+        let ft = vm.status.ft.as_ref();
+        let state = ft.map(|ft| &ft.state);
+        // 켜져 있는데 보호되지 않는 까닭. 사용자가 푼 것은 까닭이 아니다.
+        let why = match state {
+            None => Some(FtReason::Waiting.to_string()),
+            Some(FtState::Protected | FtState::Paused { task: None }) => None,
+            Some(FtState::Paused { task: Some(_) }) => Some("a backup is running".into()),
+            Some(FtState::Seeding) => Some("the second copy is being made".into()),
+            Some(FtState::Unprotected { reason } | FtState::Solo { reason, .. }) => {
+                Some(reason.to_string())
+            }
+        };
+        let why = why.filter(|_| vm.status.phase == VmPhase::Running);
+        let detail = if *c == AlertCondition::FtUnprotected {
+            why.map(|why| format!("VM {} runs without its second copy: {why}", vm.name))
+        } else if *c == AlertCondition::FtSeedFailed {
+            let (failed, _) = crate::ft::failed_starts(&tasks, vm.id);
+            why.filter(|_| failed >= FT_FAILED_STARTS).map(|why| {
+                format!(
+                    "VM {} could not be protected {failed} times in a row: {why}",
+                    vm.name
+                )
+            })
+        } else {
+            let last = ft.and_then(|ft| ft.last_failover.as_ref());
+            let last = last.filter(|f| (0..FT_FAILOVER_WINDOW_MS).contains(&(now - f.at as i64)));
+            last.map(|f| {
+                let name = |id| node(Some(id)).unwrap_or_else(|| "a removed node".into());
+                format!(
+                    "VM {} went on without a restart on node {} after node {}",
+                    vm.name,
+                    name(f.to),
+                    name(f.from)
+                )
+            })
+        };
+        let subject = AlertSubject {
+            kind: SubjectKind::Vm,
+            id: vm.id,
+            name: vm.name.clone(),
+            node: node(vm.spec.node),
+            port: None,
+            component: None,
+        };
+        (subject, detail.is_some(), detail)
+    });
+    Some(found.collect())
 }
 
 /// 권고 대조(계획 143-5b): 위트니스가 아닌 노드마다 높음 이상 권고에 걸리면 참(노드마다 한 건, 값 글에 걸린 권고). 권고 파일이

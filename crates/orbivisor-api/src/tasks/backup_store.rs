@@ -689,6 +689,12 @@ async fn choose_base(
     if volumes(&base.spec.vm_spec) != volumes(&vm.spec) || base_sizes != sizes {
         return Ok(Err(format!("disks changed since backup {:?}", base.name)));
     }
+    if crate::ft::failed_over_since(vm, base.status.created_at) {
+        return Ok(Err(format!(
+            "the VM moved to its second copy since backup {:?}",
+            base.name
+        )));
+    }
     if let Some(max) = backup.spec.max_chain {
         let n = bitmap_runs(&base, &backups) + 1;
         if n > max {

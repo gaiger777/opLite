@@ -1454,7 +1454,17 @@ impl Member {
                 cluster: cluster.clone(),
                 peers: peers.clone(),
             });
-            let run = rt.core.spawn(ft.clone().run(link.clone()));
+            let (runs, keeps) = (
+                ft.clone().run(link.clone()),
+                ft.clone().keep_on(link.clone()),
+            );
+            // 목록을 다 읽는 일이 박동을 늦추지 않게 다른 실행기에서 돌고, `run`을 멈추면 함께 멈춘다.
+            let work = rt.work.clone();
+            let run = rt.core.spawn(async move {
+                let mut beside = tokio::task::JoinSet::new();
+                beside.spawn_on(keeps, &work);
+                runs.await;
+            });
             (ft, link, run)
         });
         reconciler_config.dhcp_wake = dhcp.as_ref().map(|_| dhcp_wake.clone());

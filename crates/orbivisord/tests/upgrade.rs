@@ -41,7 +41,7 @@ use orbivisor_types::node::{
     OVN_PINS, PDU_FENCE, PDU_POWER, POOL_IMPORT_FILES, POWER_METRICS, RECOVERY_CHECK,
     RESTORE_RUNNING_ON, ROUTER_POLICIES, RULE_BUILDER, SDN_BUILTIN, SEALED_SECRETS,
     SECURITY_ADVISORIES, SHARED_DISKS, SINGLE_VOTER, SPACES_ONLY, STATE_BACKUP, UPDATE_BUNDLES,
-    USAGE_ENERGY, VM_BATCH, VM_SERIAL_LOG, VOLUME_WIPE,
+    USAGE_ENERGY, VM_BATCH, VM_FT, VM_SERIAL_LOG, VOLUME_WIPE,
 };
 use serde_json::Value;
 
@@ -56,6 +56,8 @@ const MIXED_CHECKED: &[&str] = &[
     CONTAINERS,
     // 계획 176: 강한 격리도 섞인 판에서 409
     CONTAINER_VM,
+    // 계획 177: 무중단 이중화를 켠 VM도 섞인 판에서 409
+    VM_FT,
     CAPACITY_FORECAST,
     FOLDER_WORKSPACES,
     RULE_BUILDER,
@@ -447,6 +449,25 @@ async fn create_container(d: &Daemon, secret: &str, spec: Value) -> (reqwest::St
     (status, resp.json().await.unwrap_or(Value::Null))
 }
 
+/// 토큰 `secret`으로 `d`에 무중단 이중화를 켠 VM을 만들어 달라고 한 응답(상태, 본문)
+async fn create_ft_vm(d: &Daemon, secret: &str) -> (reqwest::StatusCode, Value) {
+    let resp = reqwest::Client::builder()
+        .tls_danger_accept_invalid_certs(true)
+        .build()
+        .unwrap()
+        .post(format!("{}/api/v1/vms", d.server()))
+        .bearer_auth(secret)
+        .json(&serde_json::json!({
+            "name": "probe",
+            "spec": { "cpu": { "cores": 1 }, "memory_mib": 256, "machine": "virt", "ft": {} },
+        }))
+        .send()
+        .await
+        .unwrap();
+    let status = resp.status();
+    (status, resp.json().await.unwrap_or(Value::Null))
+}
+
 /// 토큰 `secret`으로 `d`에 builtin 키 공급자 `probe`를 만들어 달라고 한 응답(상태, 본문)
 async fn create_key_provider(d: &Daemon, secret: &str) -> (reqwest::StatusCode, Value) {
     let resp = reqwest::Client::builder()
@@ -770,6 +791,7 @@ async fn rolling_upgrade_from_the_previous_build() {
     let gpu_is_new = new.contains(&GPU);
     let containers_is_new = new.contains(&CONTAINERS);
     let container_vm_is_new = new.contains(&CONTAINER_VM);
+    let vm_ft_is_new = new.contains(&VM_FT);
     let deploy_gpus_is_new = new.contains(&DEPLOY_GPUS);
     let gpu_default_policy_is_new = new.contains(&GPU_DEFAULT_POLICY);
     let guest_tools_is_new = new.contains(&GUEST_TOOLS);
@@ -1048,6 +1070,12 @@ async fn rolling_upgrade_from_the_previous_build() {
             // `cluster_upgrading`으로 거절한다(계획 176).
             let strong = serde_json::json!({ "isolation": "vm" });
             let (status, body) = create_container(&nodes[i], &token, strong).await;
+            assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");
+            assert_eq!(body["code"], "cluster_upgrading", "{step}: {body}");
+        }
+        if i + 1 < nodes.len() && vm_ft_is_new {
+            // 섞인 판: 옛 노드는 VM의 `ft`를 풀지 못하므로 새 노드가 무중단 이중화를 409 `cluster_upgrading`으로 거절한다(계획 177).
+            let (status, body) = create_ft_vm(&nodes[i], &token).await;
             assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");
             assert_eq!(body["code"], "cluster_upgrading", "{step}: {body}");
         }

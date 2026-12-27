@@ -148,6 +148,9 @@ pub struct FtProgress {
     pub left: bool,
     /// 켜진 뒤 모든 vCPU가 돈 시간의 합
     pub vcpu_ns: u64,
+    /// 보조의 덧씌움을 둔 곳에 남은 바이트. 덧씌움이 없으면 없다.
+    #[serde(default)]
+    pub overlay_left: Option<u64>,
 }
 
 async fn ask_qmp(qmp: &QmpClient, cmd: &'static str, args: Value) -> Result<Value, DriverError> {
@@ -411,8 +414,7 @@ impl QemuHypervisor {
         let dir = self.overlay_dir(vm.id);
         std::fs::create_dir_all(&dir)?;
         let need = OVERLAY_MIN_BYTES.max(sizes.iter().sum::<u64>() / 100 * OVERLAY_PERCENT);
-        let st = rustix::fs::statvfs(&dir).map_err(std::io::Error::from)?;
-        let available = st.f_bavail.saturating_mul(st.f_frsize);
+        let available = bytes_left(&dir)?;
         if available < need {
             return Err(DriverError::InvalidSpec(format!(
                 "{NO_ROOM} in {} for the changes of the secondary: need {need}, available {available}",
@@ -1197,8 +1199,18 @@ impl QemuHypervisor {
             colo: colo_mode(&handle.qmp).await?,
             left: handle.colo_left.load(Ordering::Relaxed),
             vcpu_ns: vcpu_time(&handle.qmp, handle.pid).await?,
+            overlay_left: match bytes_left(&self.overlay_dir(id)) {
+                Ok(left) => Some(left),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+                Err(e) => return Err(e.into()),
+            },
         })
     }
+}
+
+fn bytes_left(dir: &Path) -> std::io::Result<u64> {
+    let st = rustix::fs::statvfs(dir)?;
+    Ok(st.f_bavail.saturating_mul(st.f_frsize))
 }
 
 /// FT의 통로를 모두 끊는다. QEMU는 상대가 사라진 것을 스스로 알지 못해 답을 끝없이 기다릴 수 있다.

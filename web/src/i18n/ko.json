@@ -4840,6 +4840,9 @@
       "audit_chain_broken": "감사 로그 변조 의심(노드)",
       "audit_write_failed": "감사 로그 저장 실패(노드)",
       "audit_retention_short": "감사 로그 보존 기간 부족(노드)",
+      "ft_unprotected": "이중화 VM 보호 안 됨",
+      "ft_failover": "이중화 VM 넘어감",
+      "ft_seed_failed": "다시 이중화 실패",
       "security_advisory": "알려진 취약점(노드)"
     },
     "metric": {
@@ -4902,6 +4905,9 @@
       "audit_chain_broken": "감사 로그 변조 의심(노드)",
       "audit_write_failed": "감사 로그 저장 실패(노드)",
       "audit_retention_short": "감사 로그 보존 기간 부족(노드)",
+      "ft_unprotected": "이중화 VM 보호 안 됨",
+      "ft_failover": "이중화 VM 넘어감",
+      "ft_seed_failed": "다시 이중화 실패",
       "security_advisory": "알려진 취약점(노드)",
       "flow_denied": "막힌 연결(흐름)",
       "gpu_ecc_uncorrectable": "GPU 고칠 수 없는 ECC 오류",

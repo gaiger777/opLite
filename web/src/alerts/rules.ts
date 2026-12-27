@@ -596,6 +596,7 @@ export function conditionGroup(c: AlertCondition): RuleGroup {
   if (isSdn(kind)) return "sdn";
   if (isDr(kind)) return "dr";
   if (isCapacity(kind) || kind === "ha_recovery" || kind === "ha_check_observed") return "ha";
+  if (kind.startsWith("ft_")) return "ha";
   if (isBackupStore(kind) || kind === "backup_job_failed" || kind === "pool_usage") {
     return "storage";
   }

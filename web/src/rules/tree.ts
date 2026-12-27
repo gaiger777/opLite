@@ -532,6 +532,9 @@ export function subjectOf(kind: LeafKind): Subject {
     case "vm_metric":
     case "vm_failed":
     case "flow_denied":
+    case "ft_unprotected":
+    case "ft_failover":
+    case "ft_seed_failed":
       return "vm";
     case "pool_usage":
     case "pool_lock_host_conflict":

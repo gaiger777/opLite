@@ -12,7 +12,7 @@ use orbivisor_driver::ft_gate::Gate;
 use orbivisor_driver::migration::MirrorOptions;
 use orbivisor_driver::qemu::ft::{FtLinks, FtProgress, FtSeat};
 use orbivisor_types::ft::{FtOverlay, FtReason, FtState, FtStatus};
-use orbivisor_types::node::{FEATURES, Node, NodeSpec, VM_FT};
+use orbivisor_types::node::{FEATURES, Node, NodeSpec};
 use orbivisor_types::resource::Resource;
 use orbivisor_types::runtime::{ImageFormat, VmRuntimeSpec};
 use orbivisor_types::storage::{
@@ -92,7 +92,6 @@ impl FtDriver for Idle {
 /// 모든 노드가 `vm-ft`를 아는 클러스터. 풀 `local`과 디스크 `a`·`b`, 보조의 것 `a-ft`, 그리고 `a`를 쓰는 VM `web`
 async fn setup() -> (Env, Client, Uuid) {
     let mut env = Env::start().await;
-    env.with_feature(VM_FT).await;
     let pool = json!({ "backend": { "kind": "dir", "path": "/fake" } });
     let pool: StoragePoolSpec = serde_json::from_value(pool).unwrap();
     env.cluster
@@ -315,6 +314,30 @@ async fn disabling_removes_the_replica() {
     assert_eq!(deletes, [(replica.id, gone)]);
 }
 
+/// 보호되는 동안에도 백업을 받는다. Task가 그 VM의 이중화를 자기 이름으로 푼다.
+#[tokio::test]
+async fn a_backup_pauses_the_pair_itself() {
+    let (env, admin, id) = setup().await;
+    let pool = json!({ "backend": { "kind": "dir", "path": "/bk" }, "backups": true });
+    let (status, body) = admin
+        .post("/storage-pools", json!({ "name": "bk", "spec": pool }))
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    env.pool_ready("bk").await;
+    on(&admin).await;
+    record(&env, id, FtState::Protected).await;
+    let body = json!({ "pool": "bk" });
+    let (status, task) = admin.post("/vms/web/backups", body).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+    let task = admin.wait_task(&task).await;
+    let by = task["id"].as_str().unwrap().parse().unwrap();
+    assert_eq!(
+        vm(&env, id).status.ft.unwrap().state,
+        FtState::Paused { task: Some(by) },
+        "{task}"
+    );
+}
+
 /// 사용자가 푼 것은 사용자가 되돌린다. 넘겨 보기는 보호될 때만 한다.
 #[tokio::test]
 async fn pausing_and_testing_follow_the_record() {
@@ -352,8 +375,7 @@ async fn ft_needs_the_right_to_the_other_node() {
     let (env, admin, id) = setup().await;
     let other = json!({ "address": "127.0.0.1:1" });
     let mut other: Node = Resource::new("other", serde_json::from_value(other).unwrap());
-    let known = FEATURES.iter().chain([&VM_FT]);
-    other.status.features = known.map(|f| f.to_string()).collect();
+    other.status.features = FEATURES.iter().map(|f| f.to_string()).collect();
     env.cluster.create(&other).await.unwrap();
     let write = env
         .cluster

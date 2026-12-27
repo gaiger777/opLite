@@ -327,6 +327,7 @@ pub fn step(cur: &FtStatus, by: Uuid, epoch: u64, ev: &FtEvent) -> Result<FtStat
             }
             next = FtStatus {
                 epoch: cur.epoch,
+                last_failover: cur.last_failover.clone(),
                 ..FtStatus::new(by)
             };
         }
@@ -358,7 +359,7 @@ pub fn step(cur: &FtStatus, by: Uuid, epoch: u64, ev: &FtEvent) -> Result<FtStat
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FtRule {
     Allowed,
-    /// 이중화를 푼 뒤에만
+    /// Task가 이중화를 풀고 하고, 끝나면 다시 이중화한다
     PausesFirst,
     /// 이중화를 꺼야
     Refused,
@@ -881,7 +882,6 @@ mod tests {
         let with = spec(|j| j["ft"] = json!({}));
         assert_eq!(with.ft, Some(VmFt::default()));
         assert_eq!(serde_json::to_value(&with).unwrap()["ft"], json!({}));
-        assert!(!crate::node::FEATURES.contains(&crate::node::VM_FT));
     }
 
     /// 끄면 짝은 잊고 회차는 남는다. 합칠 것이 있거나 풀지 않았으면 끄지 못한다.

@@ -563,6 +563,18 @@
       "cause": "The disk of the node cannot hold the audit log for the configured time: at the current rate it fills up too early, or older entries were already removed early to free space.",
       "fix": "Add disk space on the node or move other data away. Also send the log to a SIEM or system log server, and shorten the retention under Settings > Lockdown, trust & audit if you must (down to 90 days). Entries newer than 90 days are never removed, even when space is short."
     },
+    "ft_unprotected": {
+      "cause": "A VM with fault tolerance has run on one node only for more than 5 minutes: the other node was lost, no node can hold the second copy, or a backup takes long. If this node stops now, the VM is interrupted.",
+      "fix": "Read the reason in the fault tolerance section of the VM. It is protected again on its own once the other node returns or another node fits."
+    },
+    "ft_failover": {
+      "cause": "A node or its QEMU was lost and a fault tolerant VM went on at its other node without a restart. Handing it over by a test or a node drain is reported too.",
+      "fix": "Find out why the old node was lost. The VM is protected again on its own; leave it running. The alert clears after an hour."
+    },
+    "ft_seed_failed": {
+      "cause": "Making the second copy failed three times or more in a row. The VM runs on one node only and tries again less and less often, down to every 30 minutes.",
+      "fix": "Read the error of the failed task and fix the cause (room on the other node, its disk, the network between the nodes). To try again now, pause fault tolerance and resume it."
+    },
     "security_advisory": {
       "cause": "The imported advisory file has high or critical advisories whose range covers a component version this node reports (QEMU, kernel, OVS, OVN, swtpm, …).",
       "fix": "See the fixed versions under Known vulnerabilities on the security check page. Drain the nodes one at a time, upgrade the package and bring the node back (guide docs/guide/patching.md). The alert clears when the node reports the new version."

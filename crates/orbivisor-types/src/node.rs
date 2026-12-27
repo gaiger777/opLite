@@ -1074,6 +1074,7 @@ pub const FEATURES: &[&str] = &[
     OVN_PINS,
     CONTAINERS,
     CONTAINER_VM,
+    VM_FT,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -1487,7 +1488,7 @@ pub const CONTAINERS: &str = "containers";
 /// 못하므로 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
 pub const CONTAINER_VM: &str = "container-vm";
 /// 무중단 이중화(계획 177): `VmSpec.ft`·`VmStatus.ft`. 옛 노드는 `ft`가 든 VM을 풀지 못하므로 모든 노드가 알릴 때만 받는다(409
-/// `cluster_upgrading`). 아직 만드는 중이라 [`FEATURES`]에 없다.
+/// `cluster_upgrading`).
 pub const VM_FT: &str = "vm-ft";
 
 /// S3 저장소의 시점 되돌리기(계획 78 §4.2): Task `backup-store-recover`, 저장소 `protection`·`last_recover`. 옛 노드는
@@ -2373,6 +2374,7 @@ mod tests {
                 "ovn-pins",
                 "containers",
                 "container-vm",
+                "vm-ft",
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);

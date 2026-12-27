@@ -367,6 +367,12 @@ async fn choose_parent(
     if volumes(&parent.spec.vm_spec) != volumes(&vm.spec) || parent_sizes != sizes {
         return Ok(Err(format!("disks changed since backup {:?}", parent.name)));
     }
+    if crate::ft::failed_over_since(vm, parent.status.created_at) {
+        return Ok(Err(format!(
+            "the VM moved to its second copy since backup {:?}",
+            parent.name
+        )));
+    }
     // 체인의 증분이 한도(백업 작업의 `full_every`)만큼 쌓였으면 새 체인을 시작한다.
     if let Some(max) = backup.spec.max_chain {
         let n = increments(&parent, &backups);

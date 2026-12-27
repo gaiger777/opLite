@@ -22,15 +22,17 @@ use orbivisor_driver::qemu::ft::{FtLinks, FtProgress, FtSeat};
 use orbivisor_peer::{FtBeat, FtProgressReply, FtRound, FtSource};
 use orbivisor_reconciler::FtGuard;
 use orbivisor_types::ft::{FtEvent, FtOverlay, FtReason, FtRefusal, FtState, FtStatus};
-use orbivisor_types::node::Node;
+use orbivisor_types::node::{FEATURES, Node, NodeSpec, NodeStatus, VM_FT};
 use orbivisor_types::resource::Resource;
 use orbivisor_types::runtime::{NicBackend, RuntimeNic, VmRuntimeSpec};
-use orbivisor_types::storage::{Volume, VolumeSpec};
-use orbivisor_types::vm::{Vm, VmSpec};
+use orbivisor_types::storage::{StoragePool, Volume, VolumeSpec};
+use orbivisor_types::task::{Task, TaskOp, TaskSpec, TaskState, TaskStatus};
+use orbivisor_types::vm::{PowerState, Vm, VmPhase, VmSpec};
 use reqwest::StatusCode;
 use serde_json::json;
 use tempfile::TempDir;
 use tokio::sync::{Semaphore, mpsc};
+use tokio::time::Instant;
 use uuid::Uuid;
 
 /// 보조의 볼륨
@@ -397,6 +399,7 @@ async fn lost_after_one_second() {
 #[tokio::test]
 async fn ft_waits_for_every_node() {
     let env = Env::start().await;
+    env.without_feature(VM_FT).await;
     let admin = env.admin().await;
     let mut body = vm_request("ft");
     body["spec"]["ft"] = json!({});
@@ -489,6 +492,7 @@ struct Start {
     refuses: Option<&'static str>,
     /// `protect`가 그만두라고 할 때까지 끝나지 않는다.
     hangs: bool,
+    overlay_left: Option<u64>,
 }
 
 impl Fake {
@@ -671,6 +675,7 @@ impl FtDriver for Fake {
             colo: true,
             left: false,
             vcpu_ns: start.vcpu_ns,
+            overlay_left: start.overlay_left,
         })
     }
 }
@@ -718,6 +723,16 @@ impl FtPartner for Direct {
     async fn prepare(&self, _: Uuid, round: FtRound) -> Result<(String, FtLinks), FtReason> {
         let links = self.0.prepare(id(1).0, round).await?;
         Ok(("b".into(), links))
+    }
+    async fn progress(&self, _: Uuid, round: FtRound) -> FtProgressReply {
+        FtSource::progress(&*self.0, id(1).0, round).await
+    }
+}
+
+#[async_trait]
+impl FtLink for Direct {
+    async fn beat(&self, _: Uuid, _: Vec<FtBeat>) -> Result<Vec<FtBeat>, String> {
+        unreachable!()
     }
     async fn progress(&self, _: Uuid, round: FtRound) -> FtProgressReply {
         FtSource::progress(&*self.0, id(1).0, round).await
@@ -1628,6 +1643,9 @@ impl FtLink for End {
             _ => Err("cut".into()),
         }
     }
+    async fn progress(&self, _: Uuid, _: FtRound) -> FtProgressReply {
+        unreachable!()
+    }
 }
 
 impl Wire {
@@ -1858,4 +1876,374 @@ async fn letting_go_is_finished_even_after_a_failure() {
         assert_eq!(on_a.side(rig.vm).log, side.log, "한 번이면 된다");
         assert_eq!(rig.ft(1).state, state);
     }
+}
+
+/// 관리자가 VM을 다시 이중화할 수 있는 클러스터: 보조를 받을 수 있는 노드 셋과 켜져 있는 VM. 이중화 Task는 만들어지기만 한다.
+struct Keeping {
+    two: Two,
+    link: Direct,
+    now: Instant,
+}
+
+impl Keeping {
+    async fn start() -> Self {
+        let two = Two::start().await;
+        let rig = &two.rig;
+        let pool = json!({ "backend": { "kind": "dir", "path": "/p" } });
+        let pool: StoragePool = Resource::new("p", serde_json::from_value(pool).unwrap());
+        rig.nodes[0].create(&pool).await.unwrap();
+        for n in 1..=3 {
+            let spec = json!({ "address": "127.0.0.1:1" });
+            let mut node: Node =
+                Resource::new(format!("node-{n}"), serde_json::from_value(spec).unwrap());
+            node.id = id(n).0;
+            rig.nodes[0].create(&node).await.unwrap();
+            let status = json!({
+                "online": true, "cpus": 8, "memory_mib": 65536, "hypervisor": "mock", "bridges": [], "arch": "aarch64",
+                "pools": { "p": { "pool_id": pool.id, "ready": true } }, "ft": { "ready": true, "qemu": "q" },
+            });
+            let mut status: NodeStatus = serde_json::from_value(status).unwrap();
+            status.features = FEATURES.iter().map(|f| f.to_string()).collect();
+            let write = rig.nodes[0].update_status::<NodeSpec>(node.id, &status);
+            write.await.unwrap();
+        }
+        let mut vm = rig.vm(1);
+        vm.spec.ft = Some(Default::default());
+        vm.spec.power = PowerState::Running;
+        let write = rig.nodes[0].update_spec(rig.vm, None, vm.labels, &vm.spec);
+        write.await.unwrap();
+        vm.status.phase = VmPhase::Running;
+        let write = rig.nodes[0].update_status::<VmSpec>(rig.vm, &vm.status);
+        rig.all_at(write.await.unwrap()).await;
+        Self {
+            link: Direct(two.b.clone()),
+            now: Instant::now(),
+            two,
+        }
+    }
+
+    /// `n`번 노드의 관리자가 시작한 뒤 `secs`초에 할 일을 한다.
+    async fn keep(&self, n: u64, secs: u64) {
+        let rig = &self.two.rig;
+        let m = [&self.two.a, &self.two.b][n as usize - 1];
+        rig.all_at(rig.nodes[0].revision()).await;
+        let at = self.now + Duration::from_secs(secs);
+        m.keep(&self.link, at).await;
+        rig.all_at(rig.nodes[n as usize - 1].revision()).await;
+    }
+
+    /// 만들어진 이중화 Task(만든 차례)와 그 노드
+    fn starts(&self) -> Vec<(Uuid, Uuid)> {
+        let (_, mut tasks) = self.two.rig.nodes[0].list::<TaskSpec>().unwrap();
+        tasks.retain(|t| t.spec.op == TaskOp::VmFtProtect);
+        tasks.sort_by_key(|t| t.id);
+        assert!(tasks.iter().all(|t| t.spec.target == self.two.rig.vm));
+        tasks.iter().map(|t| (t.id, t.spec.node)).collect()
+    }
+
+    async fn finish(&self, task: Uuid, state: TaskState, secs: u64) {
+        let ahead = self.now + Duration::from_secs(secs) - Instant::now();
+        let status = TaskStatus {
+            finished_at: Some(orbivisor_types::task::now_ms() + ahead.as_millis() as u64),
+            ..TaskStatus::finished(state, None, None)
+        };
+        let rig = &self.two.rig;
+        let write = rig.nodes[0].update_status::<TaskSpec>(task, &status).await;
+        rig.all_at(write.unwrap()).await;
+    }
+
+    async fn node(&self, n: u64, change: impl Fn(&mut Node)) {
+        let rig = &self.two.rig;
+        let mut node = rig.nodes[0].get::<NodeSpec>(id(n).0).unwrap().unwrap();
+        change(&mut node);
+        let write = rig.nodes[0].update_status::<NodeSpec>(node.id, &node.status);
+        rig.all_at(write.await.unwrap()).await;
+    }
+
+    fn why(&self) -> String {
+        match self.two.rig.ft(1).state {
+            FtState::Unprotected { reason } | FtState::Solo { reason, .. } => reason.to_string(),
+            state => panic!("{state:?}"),
+        }
+    }
+
+    /// 보호되던 VM의 주가 죽어 노드 2가 이어 간다.
+    async fn fail_over(&self) {
+        let two = &self.two;
+        let beating = two.beating();
+        two.protect(std::future::pending()).await.unwrap();
+        drop(beating);
+        two.on_a.dead.lock().unwrap().push(two.rig.vm);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while two.rig.vm(2).spec.node != Some(id(2).0) || !two.on_b.side(two.rig.vm).speaks() {
+            assert!(Instant::now() < deadline, "이어 가지 않음");
+            two.b.advance(two.rig.vm).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        two.b.advance(two.rig.vm).await.unwrap();
+    }
+}
+
+/// 켜진 VM은 첫 기록을 쓰고 저절로 이중화를 시작한다. 도는 Task가 있으면 더 만들지 않는다. 넘어간 뒤에는 이긴 노드가 다시 시작한다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn protects_itself_after_boot_and_after_a_failover() {
+    let k = Keeping::start().await;
+    let vm = k.two.rig.vm;
+    k.two.a.advance(vm).await.unwrap();
+    k.keep(1, 0).await;
+    assert_eq!(k.two.rig.ft(1), FtStatus::new(id(1).0));
+    // 혼자 도는 것이 확인되기 전에는 시작하지 않는다.
+    k.keep(1, 1).await;
+    assert_eq!(k.starts(), []);
+    k.two.a.advance(vm).await.unwrap();
+    for secs in [5, 10] {
+        k.keep(1, secs).await;
+        assert_eq!(k.starts().len(), 1);
+    }
+    let first = k.starts()[0];
+    assert_eq!(first.1, id(1).0);
+    k.finish(first.0, TaskState::Succeeded, 10).await;
+    k.fail_over().await;
+    k.keep(1, 100).await;
+    assert_eq!(k.starts().len(), 1, "진 노드가 시작한다");
+    // 100초에 처음 보고, 막 죽은 노드가 온라인으로 보이는 동안을 기다린다.
+    k.keep(2, 100).await;
+    assert_eq!(k.starts().len(), 1);
+    k.keep(2, 116).await;
+    assert_eq!(k.starts()[1].1, id(2).0);
+}
+
+/// 실패가 이어지면 1분, 2분으로 늦춘다. 사용자가 되돌리면 곧 한다. 둘 노드가 없으면 Task를 만들지 않고 까닭을 적고, 생기면 곧 시작한다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn backs_off_and_says_why() {
+    let k = Keeping::start().await;
+    let vm = k.two.rig.vm;
+    k.keep(1, 0).await;
+    k.two.a.advance(vm).await.unwrap();
+    for n in [2, 3] {
+        k.node(n, |node| node.status.ft.as_mut().unwrap().ready = false)
+            .await;
+    }
+    k.keep(1, 5).await;
+    assert_eq!(k.starts(), []);
+    assert!(
+        k.why().contains("cannot run fault tolerant VMs"),
+        "{}",
+        k.why()
+    );
+    let noted = k.two.rig.nodes[0].revision();
+    k.keep(1, 10).await;
+    assert_eq!(
+        k.two.rig.nodes[0].revision(),
+        noted,
+        "같은 까닭을 또 적는다"
+    );
+    k.node(3, |node| node.status.ft.as_mut().unwrap().ready = true)
+        .await;
+    k.keep(1, 15).await;
+    assert_eq!(k.starts().len(), 1);
+
+    let fail = async |secs| {
+        let last = k.starts().last().unwrap().0;
+        k.two.a.note(vm, FtReason::failed("disk full")).await;
+        k.finish(last, TaskState::Failed, secs).await;
+    };
+    fail(20).await;
+    assert_eq!(k.why(), "disk full");
+    k.keep(1, 75).await;
+    assert_eq!(k.starts().len(), 1, "1분이 안 됐다");
+    k.keep(1, 82).await;
+    assert_eq!(k.starts().len(), 2);
+    fail(90).await;
+    k.keep(1, 200).await;
+    assert_eq!(k.starts().len(), 2, "2분이 안 됐다");
+    k.keep(1, 212).await;
+    assert_eq!(k.starts().len(), 3);
+    fail(220).await;
+    let (a, epoch) = (&k.two.a, k.two.rig.ft(1).epoch);
+    let pause = FtEvent::Pause { task: None };
+    a.record(vm, epoch, pause).await.unwrap();
+    let resume = FtEvent::Resume { task: None };
+    a.record(vm, epoch, resume).await.unwrap();
+    k.two.a.advance(vm).await.unwrap();
+    k.keep(1, 221).await;
+    assert_eq!(k.starts().len(), 4, "되돌렸는데 기다린다");
+}
+
+/// 꺼진 옛 짝을 1분 기다린다. 그 사이 돌아오면 곧, 아니면 1분 뒤에 다른 노드로 시작한다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn waits_for_the_old_partner_first() {
+    for returns in [true, false] {
+        let k = Keeping::start().await;
+        k.fail_over().await;
+        k.node(1, |node| node.status.online = false).await;
+        for secs in [0, 20, 55] {
+            k.keep(2, secs).await;
+            assert_eq!(k.starts(), [], "{secs}초");
+        }
+        if returns {
+            k.node(1, |node| node.status.online = true).await;
+        }
+        k.keep(2, 56).await;
+        assert_eq!(k.starts().len(), usize::from(returns));
+        k.keep(2, 61).await;
+        assert_eq!(k.starts().len(), 1);
+    }
+}
+
+/// 보호된 뒤 한쪽만 15초 동안 그대로면 주가 짝을 풀고 혼자 이어 간다. 어느 쪽이 멈췄든 같다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stalled_guest_ends_the_pair() {
+    for primary in [false, true] {
+        let k = Keeping::start().await;
+        let two = &k.two;
+        let _beating = two.beating();
+        two.protect(std::future::pending()).await.unwrap();
+        k.keep(1, 0).await;
+        k.keep(1, 60).await;
+        let driver = [&two.on_b, &two.on_a][usize::from(primary)];
+        driver.start.lock().unwrap().stalled = true;
+        for secs in [65, 70, 75] {
+            k.keep(1, secs).await;
+            assert_eq!(two.rig.ft(1).state, FtState::Protected, "{secs}초");
+        }
+        k.keep(1, 80).await;
+        assert_eq!(two.rig.ft(1).state, solo(1, FtReason::GuestStalled));
+        assert!(two.on_a.side(two.rig.vm).speaks());
+        // 짝 자체가 문제였으니 곧바로 다시 하지 않는다.
+        k.keep(1, 85).await;
+        k.keep(1, 140).await;
+        assert_eq!(k.starts(), []);
+        k.keep(1, 146).await;
+        assert_eq!(k.starts().len(), 1);
+    }
+}
+
+/// 두 쪽 다 그대로면 쉬는 손님이다. 오래 쉬다 깨어날 때 한쪽을 먼저 보아도 멈춘 것이 아니다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_idle_guest_does_not() {
+    let k = Keeping::start().await;
+    let two = &k.two;
+    let _beating = two.beating();
+    two.protect(std::future::pending()).await.unwrap();
+    let still = |a: bool, b: bool| {
+        two.on_a.start.lock().unwrap().stalled = a;
+        two.on_b.start.lock().unwrap().stalled = b;
+    };
+    k.keep(1, 0).await;
+    still(true, true);
+    for secs in [5, 30, 60] {
+        k.keep(1, secs).await;
+    }
+    still(false, true);
+    k.keep(1, 65).await;
+    still(false, false);
+    k.keep(1, 70).await;
+    k.keep(1, 90).await;
+    assert_eq!(two.rig.ft(1).state, FtState::Protected);
+}
+
+/// 보조의 덧씌움에 남은 자리가 1GiB 아래면 다 차기 전에 푼다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_filling_overlay_ends_the_pair() {
+    let k = Keeping::start().await;
+    let two = &k.two;
+    let _beating = two.beating();
+    two.protect(std::future::pending()).await.unwrap();
+    let left = |bytes| two.on_b.start.lock().unwrap().overlay_left = Some(bytes);
+    left(1 << 30);
+    k.keep(1, 0).await;
+    assert_eq!(two.rig.ft(1).state, FtState::Protected);
+    left((1 << 30) - 1);
+    k.keep(1, 5).await;
+    assert_eq!(two.rig.ft(1).state, solo(1, FtReason::NoRoom));
+}
+
+/// 백업 Task는 이중화를 풀고 손님이 혼자 돌 때까지 기다린다. 도는 동안 풀려 있고, 끝나거나 없어지면 관리자가 되돌린다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_backup_pauses_and_resumes() {
+    let k = Keeping::start().await;
+    let (two, vm) = (&k.two, k.two.rig.vm);
+    let _beating = two.beating();
+    two.protect(std::future::pending()).await.unwrap();
+    let backup = TaskSpec {
+        op: TaskOp::VmBackup {
+            backup: Uuid::nil(),
+        },
+        target: vm,
+        node: id(1).0,
+    };
+    let task: Task = Resource::new("backup", backup);
+    two.rig.nodes[0].create(&task).await.unwrap();
+    two.a.pause_for(vm, task.id).await.unwrap();
+    let held = FtState::Paused {
+        task: Some(task.id),
+    };
+    assert_eq!(two.rig.ft(1).state, held);
+    assert!(two.on_a.side(vm).speaks());
+    k.keep(1, 0).await;
+    assert_eq!(two.rig.ft(1).state, held);
+    k.finish(task.id, TaskState::Failed, 1).await;
+    k.keep(1, 5).await;
+    assert_eq!(k.why(), FtReason::Waiting.to_string());
+    two.a.advance(vm).await.unwrap();
+    k.keep(1, 10).await;
+    assert_eq!(k.starts().len(), 1);
+}
+
+/// 기록에 적힌 Task가 지워졌어도 되돌린다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_dead_backup_task_does_not_leave_it_paused() {
+    let k = Keeping::start().await;
+    let gone = FtState::Paused {
+        task: Some(Uuid::from_u128(77)),
+    };
+    k.two.rig.put(3, gone).await;
+    k.keep(1, 0).await;
+    assert_eq!(k.why(), FtReason::Waiting.to_string());
+}
+
+/// 사용자가 푼 것은 백업이 끝나도 풀린 채다. 이중화하지 않는 VM의 백업은 기록을 건드리지 않는다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_user_pause_stays() {
+    let k = Keeping::start().await;
+    let (two, vm) = (&k.two, k.two.rig.vm);
+    let user = two.rig.put(3, FtState::Paused { task: None }).await;
+    two.a.pause_for(vm, Uuid::from_u128(77)).await.unwrap();
+    k.keep(1, 0).await;
+    k.keep(1, 100).await;
+    assert_eq!(two.rig.ft(1), user);
+    assert_eq!(k.starts(), []);
+
+    let held = Some(Uuid::from_u128(77));
+    // 백업하는 사이 사용자가 풀었다.
+    two.rig.put(3, FtState::Paused { task: held }).await;
+    let pause = FtEvent::Pause { task: None };
+    two.a.record(vm, 3, pause).await.unwrap();
+    k.keep(1, 105).await;
+    assert_eq!(two.rig.ft(1), user);
+
+    two.rig.put(3, FtState::Protected).await;
+    let mut plain = two.rig.vm(1);
+    plain.spec.ft = None;
+    let write = two.rig.nodes[0].update_spec(vm, None, plain.labels, &plain.spec);
+    two.rig.all_at(write.await.unwrap()).await;
+    let before = two.rig.ft(1);
+    two.a.pause_for(vm, Uuid::from_u128(77)).await.unwrap();
+    assert_eq!(two.rig.ft(1), before);
+}
+
+/// 데몬이 막 다시 떠 아직 맡지 않은 손님이 돌면, 짝이 치워지기 전에 백업을 시작하지 않는다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_backup_waits_for_a_guest_the_daemon_does_not_know_yet() {
+    let rig = Rig::start().await;
+    let vm = rig.vm;
+    rig.put(4, FtState::Protected).await;
+    let (a, on_a) = fake(&rig, 1);
+    let mut paused = Box::pin(a.pause_for(vm, Uuid::from_u128(77)));
+    let early = tokio::time::timeout(Duration::from_secs(1), &mut paused).await;
+    assert!(early.is_err(), "짝과 함께 도는 손님을 백업한다");
+    a.running(&runtime(vm));
+    paused.await.unwrap();
+    assert!(on_a.side(vm).speaks());
 }
