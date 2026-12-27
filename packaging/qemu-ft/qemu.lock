@@ -1,0 +1,4 @@
+# FT용 QEMU의 소스. 판을 올리면 두 노드가 같은 판이어야 하므로 함께 올린다. 해시는 릴리스 서명(CEACC9E15534EBABB82D3FA03353C9CEF108B584)으로 확인한 파일의 것이다.
+version=11.1.2
+url=https://download.qemu.org/qemu-11.1.2.tar.xz
+sha256=731b5681e4bb18be313231579b8efd0296c5b015fa36dc533874b639ba838016
