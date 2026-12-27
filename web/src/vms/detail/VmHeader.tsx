@@ -41,6 +41,7 @@ import {
 } from "@/vms/actions";
 import { techLabel } from "@/vms/confidential";
 import { strongContainer } from "@/vms/container";
+import { ftItem, holdsFt } from "@/vms/ft/model";
 import { haEnabled } from "@/vms/ha";
 import { haProtection } from "@/vms/haList";
 import { needsRestart } from "@/vms/hotplug";
@@ -142,6 +143,7 @@ export function VmHeader({ vm, onRaw }: { vm: Vm; onRaw(): void }) {
   const vcpus = (vm.spec.cpu.sockets ?? 1) * vm.spec.cpu.cores;
   const exportable = can("vm.export");
   const encryptItem = useEncryptItem(vm);
+  const ft = ftItem(vm, nodes.data);
   // 설정 기록·YAML 내보내기(계획 73)·원본 보기는 VM을 읽을 수 있으면 늘 있으므로 케밥도 늘 있다.
   const menu = (
     <>
@@ -153,9 +155,12 @@ export function VmHeader({ vm, onRaw }: { vm: Vm; onRaw(): void }) {
         </DropdownMenuItem>
       )}
       {can("vm.clone") && perms.anywhere("vm.create") && (
-        <DropdownMenuItem onSelect={() => setConfirm(template ? "deploy" : "clone")}>
+        <ReasonMenuItem
+          reason={holdsFt(vm) ? "vms.reason.ft" : null}
+          onSelect={() => setConfirm(template ? "deploy" : "clone")}
+        >
           {template ? t("templates.deploy") : t("vms.action.clone")}
-        </DropdownMenuItem>
+        </ReasonMenuItem>
       )}
       {write && (
         <ReasonMenuItem
@@ -169,6 +174,9 @@ export function VmHeader({ vm, onRaw }: { vm: Vm; onRaw(): void }) {
         <ReasonMenuItem reason={encryptItem.reason} onSelect={() => setConfirm(encryptItem.which)}>
           {t(`encryption.${encryptItem.which}`)}
         </ReasonMenuItem>
+      )}
+      {write && ft && (
+        <DropdownMenuItem onSelect={() => setConfirm(ft)}>{t(`vms.action.${ft}`)}</DropdownMenuItem>
       )}
       {/* OVA로 내보내기(계획 72): 꺼진 VM(템플릿도), 그 VM의 vm.export. 대화상자는 내보내기 보기가 연다(진행과
           내려받기가 거기 있다 — 이 메뉴가 내보내기 조각을 읽지 않아 첫 화면 묶음이 커지지 않는다). */}

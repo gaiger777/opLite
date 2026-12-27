@@ -37,6 +37,7 @@ import {
   type VmOperation,
 } from "@/vms/actions";
 import { useVmActionHost } from "@/vms/actionHost";
+import { ftItem, holdsFt } from "@/vms/ft/model";
 import { isExcluded, putVmSpec, resizeReason, withExcluded } from "@/vms/quick";
 
 // 스냅샷·지우기·복제 대화상자도 열 때 받는다(VM ⋯ 메뉴는 앱 전체의 VM 동작 자리라 첫 화면 묶음에 있다 — 그 안의 VM 폼 검사까지
@@ -67,6 +68,14 @@ const VmResizeDialog = lazy(() =>
   import("@/vms/VmResizeDialog").then((m) => ({ default: m.VmResizeDialog })),
 );
 
+// 무중단 이중화 켜기·끄기(계획 177)도 문구와 함께 열 때 받는다
+const FtDialog = lazy(() =>
+  Promise.all([
+    import("@/vms/ft/FtDialog"),
+    import("@/vms/ft/strings").then((m) => m.loadFtStrings()),
+  ]).then(([m]) => ({ default: m.FtDialog })),
+);
+
 /**
  * 꺼진 VM 메뉴의 "암호화"/"암호화 풀기"(계획 103 §9): 암호화 VM이면 풀기, 아니면 모든 노드가 디스크 암호화를 알 때 암호화.
  * 템플릿은 없다. 켜져 있으면 막고 까닭을 보인다. 없으면 null.
@@ -81,9 +90,11 @@ export function useEncryptItem(
   const which = isEncrypted(vm) ? "decrypt" : encryptionReady(nodes.data) ? "encrypt" : null;
   const reason = vm.spec.container
     ? "vms.reason.containerUnsupported"
-    : isStopped(vm)
-      ? null
-      : "errors.vm_running";
+    : holdsFt(vm)
+      ? "vms.reason.ft"
+      : isStopped(vm)
+        ? null
+        : "errors.vm_running";
   return which && { which, reason };
 }
 
@@ -121,6 +132,7 @@ export function VmMenu({ vm }: { vm: Vm }) {
   const migrate = can("vm.migrate") && perms.reads("node");
   const snapshot = can("vm.snapshot");
   const encryptItem = useEncryptItem(vm);
+  const ft = ftItem(vm, useList("node").data);
   if (!operate && !write && !remove && !clone && !snapshot && !migrate && !can("vm.console")) {
     return null;
   }
@@ -131,7 +143,9 @@ export function VmMenu({ vm }: { vm: Vm }) {
       ? "vms.reason.template"
       : isBusy(vm)
         ? "vms.reason.busy"
-        : null;
+        : holdsFt(vm)
+          ? "vms.reason.ft"
+          : null;
   const setExcluded = async (on: boolean) => {
     try {
       await putVmSpec(api, vm, withExcluded(vm.spec, on));
@@ -211,9 +225,12 @@ export function VmMenu({ vm }: { vm: Vm }) {
           )}
           {(clone || write) && <DropdownMenuSeparator />}
           {clone && (
-            <DropdownMenuItem onSelect={() => setConfirm(template ? "deploy" : "clone")}>
+            <ReasonMenuItem
+              reason={holdsFt(vm) ? "vms.reason.ft" : null}
+              onSelect={() => setConfirm(template ? "deploy" : "clone")}
+            >
               {template ? t("templates.deploy") : t("vms.action.clone")}
-            </DropdownMenuItem>
+            </ReasonMenuItem>
           )}
           {write && (
             <ReasonMenuItem
@@ -230,6 +247,11 @@ export function VmMenu({ vm }: { vm: Vm }) {
             >
               {t(`encryption.${encryptItem.which}`)}
             </ReasonMenuItem>
+          )}
+          {write && ft && (
+            <DropdownMenuItem onSelect={() => setConfirm(ft)}>
+              {t(`vms.action.${ft}`)}
+            </DropdownMenuItem>
           )}
           {remove && (
             <>
@@ -280,7 +302,10 @@ export type VmDialog =
   | "encrypt"
   | "decrypt"
   // vCPU·메모리 변경(계획 137)
-  | "resize";
+  | "resize"
+  // 무중단 이중화 켜기·끄기(계획 177)
+  | "ft-enable"
+  | "ft-disable";
 
 /** 강제 정지·삭제의 확인과 복제·마이그레이션 대화상자 */
 export function VmConfirm({
@@ -366,6 +391,11 @@ export function VmConfirm({
       {(which === "encrypt" || which === "decrypt") && (
         <Suspense fallback={null}>
           <VmEncryptDialog vm={vm} mode={which} onClose={onClose} returnFocus={returnFocus} />
+        </Suspense>
+      )}
+      {(which === "ft-enable" || which === "ft-disable") && (
+        <Suspense fallback={null}>
+          <FtDialog vm={vm} mode={which} onClose={onClose} returnFocus={returnFocus} />
         </Suspense>
       )}
       {which === "resize" && (

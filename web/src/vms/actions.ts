@@ -7,6 +7,7 @@ import { errorMessage } from "@/i18n/errors";
 import { trackTask } from "@/tasks/tasks";
 import { isConfidential } from "@/vms/confidential";
 import { sharesKernel } from "@/vms/container";
+import { holdsFt } from "@/vms/ft/model";
 
 export type VmAction = "start" | "stop" | "force-stop" | "reboot";
 
@@ -161,6 +162,10 @@ export function availability(vm: Vm, action: VmOperation, vmTasks: readonly Task
   // 꺼서 옮긴다)
   if (action === "migrate" && isConfidential(vm)) {
     return { ok: false, reason: "vms.reason.confidential" };
+  }
+  // 무중단 이중화(계획 177)는 두 노드에 묶여 있어 라이브로도 콜드로도 옮기지 않는다(409 `ft_active`).
+  if ((action === "migrate" || action === "move") && holdsFt(vm)) {
+    return { ok: false, reason: "vms.reason.ft" };
   }
   if (action === "migrate" && sharesKernel(vm)) {
     return { ok: false, reason: "vms.reason.container" };

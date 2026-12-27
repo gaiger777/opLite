@@ -2801,6 +2801,11 @@ enum VmCmd {
         #[arg(long, required = true)]
         cold: bool,
     },
+    /// 무중단 이중화(계획 177): 켜고 끄기, 잠시 풀기, 넘겨 보기, 상태
+    Ft {
+        #[command(subcommand)]
+        cmd: crate::ft::FtCmd,
+    },
     /// 꺼진 VM을 암호화한다(계획 103): 디스크마다 같은 풀에 새 암호화 볼륨으로 복사해 바꿔 끼우고 옛 볼륨을 지운다. vTPM도
     /// 암호화한다. 스냅샷이 있으면 먼저 지운다.
     Encrypt {
@@ -12401,6 +12406,7 @@ async fn vm(
             let done = format!("vm {vm}: hotplug done");
             hotplug_result(client, &vm, Some(id.to_string()), no_wait, &done, out).await?;
         }
+        VmCmd::Ft { cmd } => crate::ft::run(client, cmd, json_out, out).await?,
         VmCmd::Encrypt {
             vm,
             provider,

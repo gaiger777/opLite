@@ -51,6 +51,7 @@ cargo run -p orbivisorctl -- login --server https://127.0.0.1:8006 --ca-fingerpr
 | [디스크 암호화](docs/guide/encryption.md) | 키 공급자(내장·KMIP), 암호화 VM·볼륨, 복구 키, 키 바꾸기 |
 | [네트워크](docs/guide/network.md) | VXLAN 네트워크, VM 방화벽, SDN(OVN) — 라우터·유동 IP·게이트웨이 HA, 부하 분산·QoS·옮기기·OVN 잠금 |
 | [고가용성(HA)](docs/guide/ha.md) | HA VM과 강제 차단, 위트니스, 배치 규칙, 상태 검사, 최적 배치, 로컬 디스크 복제 |
+| [무중단 이중화(FT)](docs/guide/ft.md) | 같은 VM을 두 노드에서 함께 돌려 재부팅 없이 이어 가기(미검증 시험 기능): 켜기, 상태의 뜻, 안 되는 것, 보안에서 남는 것 |
 | [용량 계획](docs/guide/capacity.md) | 용량 예측(언제 가득 차나), HA 대비(N+1, 노드가 죽으면), 시뮬레이션(노드·VM 더하기, 비우기, 장애) |
 | [클러스터 운영](docs/guide/cluster.md) | 제어부 가용성, 앞단 프록시·VIP, 대규모 클러스터, 다중 링크, 노드 유지보수, 클러스터 CPU 기준, 호스트 준비(예약·전용 CPU와 hugepages), 지표 기록·대시보드, 알림(메일·webhook, 여러 조건 규칙), Prometheus |
 | [로그와 원인 찾기](docs/guide/logs.md) | 노드 로그(journald)·VM 로그(QEMU·직렬 콘솔) 화면, 장애 원인 찾기(증상별 점검·앞뒤 15분 시간표), AI 요약 |

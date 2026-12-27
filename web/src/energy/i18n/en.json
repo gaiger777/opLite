@@ -91,7 +91,7 @@
       "wake_failed": "Failed to wake recently",
       "unmovable_vm": "Has a VM that cannot be moved",
       "local_disks": "Has VMs on node-local disks",
-      "replica_target": "Holds replicas of other VMs",
+      "replica_target": "Holds replicas or second copies of other VMs",
       "backup": "Has a backup, restore session or replication running",
       "ha_readiness": "After powering off, N+1 HA cover would not be ok",
       "ha_reserve": "After powering off, the HA reserve would not hold",

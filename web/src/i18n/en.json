@@ -295,7 +295,11 @@
     "node_too_old": "This node runs an older version that cannot show its logs. Upgrade it first.",
     "logs_unavailable": "Logs cannot be read on this node (no journald).",
     "logs_failed": "The node could not read its logs: {{message}}",
-    "rate_limited": "Too many requests. Try again in a moment."
+    "rate_limited": "Too many requests. Try again in a moment.",
+    "ft_active": "Not possible while the VM is fault tolerant. Turn off fault tolerance first.",
+    "ft_conflict": "This VM's settings cannot be combined with fault tolerance.",
+    "ft_state": "Not possible in the current fault tolerance state.",
+    "ft_off": "Fault tolerance is off for this VM."
   },
   "nav": {
     "vms": "Virtual machines",
@@ -1041,7 +1045,8 @@
       "restoring": "Not available during a live restore. Wait for it or cancel it.",
       "container": "A container cannot be moved while it runs. Use a cold migration.",
       "containerUnsupported": "Containers do not support this.",
-      "confidential": "A confidential VM cannot be migrated live. Use cold migration."
+      "confidential": "A confidential VM cannot be migrated live. Use cold migration.",
+      "ft": "Turn off fault tolerance first."
     },
     "quick": {
       "snapshot": "Take snapshot",
@@ -1113,7 +1118,9 @@
       "edit": "Edit",
       "clone": "Clone",
       "migrate": "Migrate",
-      "export": "Export as OVA…"
+      "export": "Export as OVA…",
+      "ft-enable": "Turn on fault tolerance",
+      "ft-disable": "Turn off fault tolerance"
     },
     "notFound": "There is no VM {{name}}",
     "backToList": "Back to virtual machines",

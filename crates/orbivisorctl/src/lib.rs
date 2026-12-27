@@ -27,6 +27,7 @@ mod firmware;
 mod fleet;
 mod fleet_move;
 mod flow;
+mod ft;
 mod gpu;
 mod hardware;
 mod history;

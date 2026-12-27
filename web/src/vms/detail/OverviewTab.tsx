@@ -1,7 +1,7 @@
 // VM 상세 "개요" 탭(계획 85-2, 진단 §3.2): "이 VM이 지금 어떤가"를 한 화면에 — 사용 타일 넷(홈 자원 카드와 같은 모양: 지금 값 +
 // 작은 추세), 하드웨어 요약, 설정 표, 접어 둔 고급 값 / 옆 칸: 콘솔, 최근 작업, 보호(백업·일정·스냅샷·HA·복제).
 import { Monitor } from "lucide-react";
-import { Suspense, useEffect, useId, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useId, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 
@@ -48,6 +48,14 @@ import { formatWatts } from "@/energy/model";
 import { useEnergyStrings } from "@/energy/strings";
 import { replicationWarning } from "@/vms/replication";
 
+// 무중단 이중화 카드(계획 177)는 문구와 함께 늦게 받는다.
+const FtCard = lazy(() =>
+  Promise.all([
+    import("@/vms/detail/FtCard"),
+    import("@/vms/ft/strings").then((m) => m.loadFtStrings()),
+  ]).then(([m]) => ({ default: m.FtCard })),
+);
+
 /** 옆 칸 "최근 작업"의 줄 수 */
 const RECENT_TASKS = 4;
 
@@ -74,6 +82,11 @@ export function OverviewTab({ vm }: { vm: Vm }) {
           </DetailSlot>
           <DetailSlot>
             <Protection vm={vm} />
+          </DetailSlot>
+          <DetailSlot>
+            <Suspense fallback={null}>
+              <FtCard vm={vm} />
+            </Suspense>
           </DetailSlot>
         </>
       }

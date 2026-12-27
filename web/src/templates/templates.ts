@@ -4,6 +4,7 @@ import type { NumaOverride } from "@/numa/numa";
 import { isShared, usableOn } from "@/storage/pools";
 import { isStopped } from "@/vms/actions";
 import type { CloudInit } from "@/vms/cloudInit";
+import { holdsFt } from "@/vms/ft/model";
 import { haEnabled } from "@/vms/ha";
 
 type ImageFormat = components["schemas"]["ImageFormat"];
@@ -181,6 +182,9 @@ export function convertReason(
 ): string | null {
   if (vm.spec.container) {
     return "vms.reason.containerUnsupported";
+  }
+  if (holdsFt(vm)) {
+    return "vms.reason.ft";
   }
   if (!isStopped(vm)) {
     return "templates.reason.notStopped";

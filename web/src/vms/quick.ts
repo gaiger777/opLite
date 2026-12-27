@@ -3,6 +3,7 @@
 import { type ApiClient, call } from "@/api/client";
 import type { Task, Vm, VmSpec } from "@/api/types";
 import { isBusy, isMigrating, isStopped } from "@/vms/actions";
+import { holdsFt } from "@/vms/ft/model";
 
 /** 실행 중인 VM의 하드웨어 변경을 적용하는 핫플러그 Task의 id를 주는 응답 헤더(`submit.ts`의 `TASK_HEADER`와 같다) */
 const TASK_HEADER = "orbivisor-task";
@@ -66,6 +67,9 @@ export function resizeReason(vm: Vm, vmTasks: readonly Task[]): string | null {
     )
   ) {
     return "vms.resize.reason.hotplugPending";
+  }
+  if (holdsFt(vm)) {
+    return "vms.reason.ft";
   }
   if (isStopped(vm)) {
     return null;

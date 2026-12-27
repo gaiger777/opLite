@@ -106,6 +106,8 @@ import gpuUseEn from "@/gpu/use/i18n/en.json";
 import gpuUseKo from "@/gpu/use/i18n/ko.json";
 import keyProvidersEn from "@/encryption/i18n/en.json";
 import keyProvidersKo from "@/encryption/i18n/ko.json";
+import ftEn from "@/vms/ft/i18n/en.json";
+import ftKo from "@/vms/ft/i18n/ko.json";
 import securityEn from "@/security/i18n/en.json";
 import securityKo from "@/security/i18n/ko.json";
 
@@ -163,6 +165,7 @@ for (const [en, ko] of [
   [gpuUseEn, gpuUseKo],
   [keyProvidersEn, keyProvidersKo],
   [securityEn, securityKo],
+  [ftEn, ftKo],
 ] as const) {
   i18n.addResourceBundle("en", "translation", en, false, false);
   i18n.addResourceBundle("ko", "translation", ko, false, false);
