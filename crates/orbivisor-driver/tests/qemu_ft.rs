@@ -80,6 +80,7 @@ struct Node {
     config: QemuConfig,
     hv: QemuHypervisor,
     index: usize,
+    cores: u16,
 }
 
 /// 데몬이 뜰 때처럼 하이퍼바이저를 연다. 살아 있는 QEMU에는 다시 붙는다.
@@ -141,6 +142,10 @@ impl Node {
                     qos: None,
                 },
             }],
+            cpu: CpuSpec {
+                cores: self.cores,
+                ..blank(id).cpu
+            },
             ..blank(id)
         }
     }
@@ -265,13 +270,36 @@ fn blank(id: Uuid) -> VmRuntimeSpec {
 fn guest_qemu(dir: &Path) -> PathBuf {
     let guest = std::env::var("ORBIVISOR_TEST_FT_GUEST").expect("ORBIVISOR_TEST_FT_GUEST");
     let path = dir.join("qemu-ft");
+    let log = dir.join("colo.log").display().to_string();
     let script = format!(
-        "#!/bin/sh\ncase \"$*\" in\n*-qmp*) exec {QEMU} \"$@\" -kernel {guest}/Image -initrd {guest}/i2.gz \
+        "#!/bin/sh\ncase \"$*\" in\n*-qmp*) exec {QEMU} \"$@\" -D {log} -msg timestamp=on -trace colo_vm_state_change -kernel {guest}/Image -initrd {guest}/i2.gz \
          -append 'console=ttyAMA0 quiet rdinit=/init role=server';;\nesac\nexec {QEMU} \"$@\"\n"
     );
     std::fs::write(&path, script).unwrap();
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
     path
+}
+
+fn node_config(root: &Path, qemu: &Path, index: usize) -> QemuConfig {
+    let mut host = HostProfile::debian(Arch::native(), Accel::Tcg);
+    host.ft_qemu = Some(qemu.to_path_buf());
+    host.qemu_binary = qemu.to_path_buf();
+    QemuConfig {
+        host,
+        run_dir: root.join("run"),
+        state_dir: root.join("state"),
+        net: Some(Arc::new(NodeNet {
+            inner: IpRoute::default(),
+            index,
+        })),
+        systemd_scope: false,
+        sandbox: true,
+        user: Default::default(),
+        mcs: Default::default(),
+        core_sched: false,
+        swtpm: Default::default(),
+        confidential: Default::default(),
+    }
 }
 
 struct Pair {
@@ -313,9 +341,9 @@ fn authority() -> (String, Issuer<'static, KeyPair>) {
 }
 
 /// `sign_node`와 같은 모양: 이름은 노드 id 하나
-fn write_cert(dir: &Path, ca_pem: &str, ca: &Issuer<'static, KeyPair>, node: Uuid) {
+fn write_cert(dir: &Path, ca_pem: &str, ca: &Issuer<'static, KeyPair>, node: Uuid, host: &str) {
     let key = KeyPair::generate().unwrap();
-    let mut params = CertificateParams::new(vec![HOST.to_string()]).unwrap();
+    let mut params = CertificateParams::new(vec![host.to_string()]).unwrap();
     params.distinguished_name = Default::default();
     params
         .distinguished_name
@@ -369,26 +397,14 @@ impl Pair {
         let mut nodes = Vec::new();
         for (index, name) in ["a", "b"].iter().enumerate() {
             let (id, root) = (Uuid::now_v7(), tmp.path().join(name));
-            let mut host = HostProfile::debian(Arch::native(), Accel::Tcg);
-            host.ft_qemu = Some(qemu.clone());
-            host.qemu_binary = qemu.clone();
-            let config = QemuConfig {
-                host,
-                run_dir: root.join("run"),
-                state_dir: root.join("state"),
-                net: Some(Arc::new(NodeNet {
-                    inner: IpRoute::default(),
-                    index,
-                })),
-                systemd_scope: false,
-                sandbox: true,
-                user: Default::default(),
-                mcs: Default::default(),
-                core_sched: false,
-                swtpm: Default::default(),
-                confidential: Default::default(),
-            };
-            write_cert(&migration_tls_dir(&config.state_dir), &ca_pem, &ca, id);
+            let config = node_config(&root, &qemu, index);
+            write_cert(
+                &migration_tls_dir(&config.state_dir),
+                &ca_pem,
+                &ca,
+                id,
+                HOST,
+            );
             let hv = open(&config).await;
             let node = Node {
                 id,
@@ -396,6 +412,7 @@ impl Pair {
                 config,
                 hv,
                 index,
+                cores: 2,
             };
             let disk = std::fs::File::create(node.disk()).unwrap();
             disk.set_len(DISK_BYTES).unwrap();
@@ -700,7 +717,7 @@ async fn a_wrong_peer_certificate_is_refused() {
     let links = p.secondary(id).await;
     // 같은 클러스터의 다른 노드
     let other = p.tmp.path().join("other");
-    write_cert(&other, &p.ca_pem, &p.ca, Uuid::now_v7());
+    write_cert(&other, &p.ca_pem, &p.ca, Uuid::now_v7(), HOST);
     let own = migration_tls_dir(&p.a.root.join("state"));
     let streams = [links.mirror[0], links.compare[0], links.migrate];
     for port in streams {
@@ -716,7 +733,7 @@ async fn a_wrong_peer_certificate_is_refused() {
 
     // 주가 다른 노드의 인증서를 쓰면 이중화가 시작되지 않고 VM은 그대로 돈다.
     let links = p.secondary(id).await;
-    write_cert(&own, &p.ca_pem, &p.ca, Uuid::now_v7());
+    write_cert(&own, &p.ca_pem, &p.ca, Uuid::now_v7(), HOST);
     p.a.hv
         .protect(id, HOST, &links, &mirror(None))
         .await
@@ -964,4 +981,184 @@ async fn restarting_either_daemon_keeps_both_guests() {
     p.b.hv.pause(id).await.unwrap();
     let (boot, now) = p.b.count(id);
     assert_eq!(p.b.missing(&boot, now), Vec::<u64>::new());
+}
+
+/// 두 노드 실물(`tools/ft-real.py`)의 인증서를 `FT_REAL_DIR/{0,1}`에 만든다.
+#[test]
+#[ignore = "tools/ft-real.py"]
+fn real_certs() {
+    let dir = PathBuf::from(std::env::var("FT_REAL_DIR").unwrap());
+    let (ca_pem, ca) = authority();
+    for index in [0, 1] {
+        let to = dir.join(index.to_string());
+        write_cert(&to, &ca_pem, &ca, real_node(index), &real_host(index));
+    }
+}
+
+fn real_node(index: usize) -> Uuid {
+    Uuid::from_u128(1 + index as u128)
+}
+
+fn real_host(index: usize) -> String {
+    format!("10.9.1.{}", index + 1)
+}
+
+/// 두 노드 실물의 한쪽. 표준 입력의 한 줄이 일 하나이고, 답은 `= `로 시작하는 한 줄이다. 언제 무엇을 할지는 스크립트가 정한다.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "tools/ft-real.py"]
+async fn real_agent() {
+    let root = PathBuf::from(std::env::var("FT_REAL_DIR").unwrap());
+    let index: usize = std::env::var("FT_REAL_NODE").unwrap().parse().unwrap();
+    let cores = std::env::var("FT_REAL_CORES").unwrap().parse().unwrap();
+    std::fs::create_dir_all(&root).unwrap();
+    let config = node_config(&root, &guest_qemu(&root), index);
+    let tls = migration_tls_dir(&config.state_dir);
+    std::fs::create_dir_all(tls.parent().unwrap()).unwrap();
+    let certs = std::env::var("FT_REAL_CERTS").unwrap();
+    run("cp", &["-r", &certs, tls.to_str().unwrap()]);
+    let node = Node {
+        id: real_node(index),
+        hv: open(&config).await,
+        root,
+        config,
+        index,
+        cores,
+    };
+    let id: Uuid = std::env::var("FT_REAL_VM").unwrap().parse().unwrap();
+    let vm = node.vm(id);
+    let tap = tap_name(id, index);
+    std::fs::File::create(node.disk())
+        .unwrap()
+        .set_len(DISK_BYTES)
+        .unwrap();
+    let peer = 1 - index;
+    let alive = Arc::new(AtomicBool::new(false));
+    let refresh = (alive.clone(), tap.clone());
+    tokio::spawn(async move {
+        loop {
+            if refresh.0.load(Ordering::Relaxed) {
+                let _ = Nft::default()
+                    .refresh(std::slice::from_ref(&refresh.1))
+                    .await;
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+    });
+    run(
+        "nft",
+        &[&format!(
+            "add table bridge it; add chain bridge it pre {{ type filter hook prerouting priority 0; }}; \
+             add rule bridge it pre iifname {tap} counter comment {tap}"
+        )],
+    );
+    println!("= ready");
+    let mut client = None;
+    for line in std::io::stdin().lines() {
+        let line = line.unwrap();
+        let words: Vec<&str> = line.split(' ').collect();
+        let at = Instant::now();
+        let said: Result<String, DriverError> = match words[..] {
+            ["boot"] => {
+                alive.store(true, Ordering::Relaxed);
+                node.hv.start(&vm, None).await.map(|()| String::new())
+            }
+            ["secondary"] => {
+                let ports = 61000..=61019;
+                let seat = node.seat(id);
+                let started = node
+                    .hv
+                    .start_secondary(&seat, real_node(peer), &real_host(index), ports)
+                    .await;
+                started.map(|l| format!("{} {} {} {}", l.migrate, l.nbd, l.mirror[0], l.compare[0]))
+            }
+            ["protect", ref ports @ ..] => {
+                let p: Vec<u16> = ports.iter().map(|p| p.parse().unwrap()).collect();
+                let links = FtLinks {
+                    migrate: p[0],
+                    nbd: p[1],
+                    mirror: vec![p[2]],
+                    compare: vec![p[3]],
+                };
+                let (host, opts) = (real_host(peer), mirror(None));
+                let done = node.hv.protect(id, &host, &links, &opts).await;
+                done.map(|()| String::new())
+            }
+            ["close"] => {
+                alive.store(false, Ordering::Relaxed);
+                node.hv
+                    .gate(&vm, Gate::Closed)
+                    .await
+                    .map(|()| String::new())
+            }
+            ["take_over"] => {
+                alive.store(true, Ordering::Relaxed);
+                node.hv.take_over(&vm).await.map(|()| String::new())
+            }
+            ["merge"] => node.hv.merge(id).await.map(|()| String::new()),
+            ["left"] => node.hv.has_left(id).map(|l| l.to_string()),
+            ["progress"] => node
+                .hv
+                .progress(id)
+                .await
+                .map(|p| format!("{} {} {}", p.colo, p.left, p.vcpu_ns)),
+            ["status"] => node.hv.inspect(id).await.map(|s| format!("{s:?}")),
+            ["count"] => {
+                let (boot, n) = node.count(id);
+                Ok(format!("{boot} {n}"))
+            }
+            ["frames"] => Ok(frames(id, index).to_string()),
+            // 두 QEMU 사이의 망만 끊는다. 손님의 망은 그대로다.
+            ["link", state] => {
+                run("ip", &["link", "set", "ftl0", state]);
+                Ok(String::new())
+            }
+            ["monitor", ..] => {
+                let text = node.monitor(id, &line["monitor ".len()..]).await;
+                Ok(text.replace(['\r', '\n'], " | "))
+            }
+            ["pause"] => node.hv.pause(id).await.map(|()| String::new()),
+            ["missing", boot, n] => {
+                let missing = node.missing(boot, n.parse().unwrap());
+                Ok(format!(
+                    "{} {:?}",
+                    missing.len(),
+                    missing.iter().take(5).collect::<Vec<_>>()
+                ))
+            }
+            ["kill"] => {
+                kill(&node, id).await;
+                Ok(String::new())
+            }
+            ["stop"] => {
+                alive.store(false, Ordering::Relaxed);
+                node.hv
+                    .stop(id, StopMode::Kill)
+                    .await
+                    .map(|()| String::new())
+            }
+            ["client"] => {
+                client = Some(Client::connect());
+                Ok(String::new())
+            }
+            ["finish"] => {
+                let (n, worst) = client.take().unwrap().finish();
+                Ok(format!("{n} {}", worst.as_millis()))
+            }
+            ["reboot"] => {
+                // 손님이 안에서 다시 켠다. 답은 없다.
+                let addr = "10.9.0.1:7".parse().unwrap();
+                let mut tcp =
+                    std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(5)).unwrap();
+                tcp.write_all(b"reboot\0").unwrap();
+                std::thread::sleep(Duration::from_millis(500));
+                Ok(String::new())
+            }
+            _ => panic!("모르는 일 {line:?}"),
+        };
+        match said {
+            Ok(text) => println!("= {} {text}", at.elapsed().as_millis()),
+            Err(e) => println!("! {e}"),
+        }
+    }
+    let _ = node.hv.stop(id, StopMode::Kill).await;
 }
