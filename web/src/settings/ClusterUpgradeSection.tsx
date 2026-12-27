@@ -16,7 +16,13 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { formatDuration } from "@/dr/model";
 import i18n from "@/i18n";
 import { Pill, SettingsCard } from "@/settings/parts";
-import { BundleList, UploadBundleButton, useUpdateBundles } from "@/settings/UpdateBundles";
+import { RollbackDialog } from "@/settings/RollbackDialog";
+import {
+  BundleList,
+  type Bundle,
+  UploadBundleButton,
+  useUpdateBundles,
+} from "@/settings/UpdateBundles";
 
 type Schemas = components["schemas"];
 export type ClusterUpgrade = Schemas["Resource_ClusterUpgradeSpec_ClusterUpgradeStatus"];
@@ -83,7 +89,15 @@ export function ClusterUpgradeSection({ write }: { write: boolean }) {
   const upgrades = useUpgrades();
   const list = upgrades.data ?? [];
   const active = list.find((u) => unfinished(u.status.state));
-  const last = list.find((u) => !unfinished(u.status.state));
+  const past = list.filter((u) => !unfinished(u.status.state));
+  const bundles = useUpdateBundles().data?.items ?? [];
+  // 되돌릴 묶음. 도는 업그레이드를 중단하고 되돌리는 것이면 중단이 끝난 뒤에 연다.
+  const [target, setTarget] = useState<Bundle | null>(null);
+  // 멈춘 업그레이드가 떠나온 판의 묶음
+  const back =
+    active?.status.state === "blocked" && !active.spec.rollback
+      ? bundles.find((b) => b.version === active.spec.from_version)
+      : undefined;
   return (
     <SettingsCard
       id="cluster-upgrade"
@@ -91,8 +105,14 @@ export function ClusterUpgradeSection({ write }: { write: boolean }) {
       sub={t("settingsUi.upgrade.sub")}
       actions={write && <UploadBundleButton />}
     >
-      <BundleList write={write} />
-      {active ? <Progress upgrade={active} write={write} /> : <Planner write={write} last={last} />}
+      <BundleList write={write} onRollback={active ? undefined : setTarget} />
+      {active ? (
+        <Progress upgrade={active} write={write} onGoBack={back && (() => setTarget(back))} />
+      ) : (
+        <Planner write={write} />
+      )}
+      {past.length > 0 && <History upgrades={past} />}
+      {target && !active && <RollbackDialog bundle={target} onClose={() => setTarget(null)} />}
     </SettingsCard>
   );
 }
@@ -102,7 +122,7 @@ function errorText(err: unknown): string {
 }
 
 /** 업그레이드를 고르고 계획을 본 뒤 시작한다. */
-function Planner({ write, last }: { write: boolean; last: ClusterUpgrade | undefined }) {
+function Planner({ write }: { write: boolean }) {
   const { t } = useTranslation();
   const api = useApi();
   const queryClient = useQueryClient();
@@ -150,7 +170,6 @@ function Planner({ write, last }: { write: boolean; last: ClusterUpgrade | undef
   return (
     <div className="flex flex-col gap-4 px-4 py-3.5 sm:px-[18px]">
       <p className="text-[12.5px] text-muted-foreground">{t("settingsUi.upgrade.intro")}</p>
-      {last && <LastLine upgrade={last} />}
       <div className="grid gap-3 sm:grid-cols-2">
         <div className="flex flex-col gap-1">
           <Label htmlFor="upgrade-packages">{t("settingsUi.upgrade.packages")}</Label>
@@ -277,15 +296,49 @@ function Planner({ write, last }: { write: boolean; last: ClusterUpgrade | undef
   );
 }
 
-function LastLine({ upgrade }: { upgrade: ClusterUpgrade }) {
+/** 지난 업그레이드와 롤백(새것부터 — 서버가 끝난 것 20개를 남긴다) */
+function History({ upgrades }: { upgrades: ClusterUpgrade[] }) {
   const { t } = useTranslation();
-  const s = upgrade.status;
   return (
-    <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-      <span>{t("settingsUi.upgrade.last")}</span>
-      <StatusChip tone={STATE_TONE[s.state]}>{t(`settingsUi.upgrade.state.${s.state}`)}</StatusChip>
-      {s.finished_at && <span>{new Date(s.finished_at).toLocaleString()}</span>}
-      {s.summary && <span>{s.summary}</span>}
+    <div className="flex flex-col gap-2 border-t px-4 py-3.5 sm:px-[18px]">
+      <h3 className="text-[13px] font-medium">{t("settingsUi.upgrade.history.title")}</h3>
+      <div className="overflow-x-auto">
+        <table
+          className="w-full text-left text-xs whitespace-nowrap"
+          aria-label={t("settingsUi.upgrade.history.title")}
+        >
+          <thead className="text-muted-foreground">
+            <tr>
+              {(["at", "kind", "versions", "result", "by"] as const).map((k) => (
+                <th key={k} scope="col" className="py-1 pr-4 font-medium">
+                  {t(`settingsUi.upgrade.history.${k}`)}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {upgrades.map(({ id, spec, status: s }) => (
+              <tr key={id} className="border-t">
+                <td className="py-1.5 pr-4">
+                  {s.started_at ? new Date(s.started_at).toLocaleString() : "—"}
+                </td>
+                <td className="py-1.5 pr-4">
+                  {t(`settingsUi.upgrade.history.${spec.rollback ? "down" : "up"}`)}
+                </td>
+                <td className="py-1.5 pr-4">
+                  {spec.from_version ?? "?"} → {spec.to_version ?? "?"}
+                </td>
+                <td className="py-1.5 pr-4">
+                  <StatusChip tone={STATE_TONE[s.state]}>
+                    {t(`settingsUi.upgrade.state.${s.state}`)}
+                  </StatusChip>
+                </td>
+                <td className="py-1.5">{s.created_by ?? "—"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }
@@ -429,11 +482,20 @@ export function PlanView({
 type Action = "pause" | "resume" | "abort" | "retry" | "skip";
 
 /** 도는 업그레이드: 노드마다 단계 막대와 동작 */
-function Progress({ upgrade, write }: { upgrade: ClusterUpgrade; write: boolean }) {
+function Progress({
+  upgrade,
+  write,
+  onGoBack,
+}: {
+  upgrade: ClusterUpgrade;
+  write: boolean;
+  /** 멈춘 업그레이드를 중단한 뒤 앞 판으로 되돌리기를 연다(되돌릴 묶음이 있을 때만). */
+  onGoBack?: (() => void) | undefined;
+}) {
   const { t } = useTranslation();
   const api = useApi();
   const queryClient = useQueryClient();
-  const [confirm, setConfirm] = useState<Action | null>(null);
+  const [confirm, setConfirm] = useState<Action | "goBack" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const s = upgrade.status;
   const key = { params: { path: { key: upgrade.id } } };
@@ -486,6 +548,11 @@ function Progress({ upgrade, write }: { upgrade: ClusterUpgrade; write: boolean 
                 </Button>
               </>
             )}
+            {onGoBack && (
+              <Button variant="outline" size="sm" onClick={() => setConfirm("goBack")}>
+                {t("settingsUi.upgrade.do.goBack")}
+              </Button>
+            )}
             {s.state !== "aborting" && (
               <Button
                 variant="outline"
@@ -517,7 +584,10 @@ function Progress({ upgrade, write }: { upgrade: ClusterUpgrade; write: boolean 
           title={t(`settingsUi.upgrade.confirm.${confirm}.title`)}
           description={t(`settingsUi.upgrade.confirm.${confirm}.text`)}
           confirmLabel={t(`settingsUi.upgrade.do.${confirm}`)}
-          onConfirm={() => act(confirm)}
+          onConfirm={async () => {
+            await act(confirm === "goBack" ? "abort" : confirm);
+            if (confirm === "goBack") onGoBack?.();
+          }}
         />
       )}
     </div>

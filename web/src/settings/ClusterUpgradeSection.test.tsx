@@ -370,3 +370,183 @@ it("does not offer an upload without a release key", async () => {
   );
   expect(button).toBeDisabled();
 });
+
+function running(name: string, version: string) {
+  return { id: name, name, revision: 1, labels: {}, spec: {}, status: { online: true, version } };
+}
+
+function file(version: string, nodes: object[] = []) {
+  return {
+    id: `b-${version}`,
+    version,
+    created_at: "2026-12-01T00:00:00Z",
+    notes: "",
+    size: 1,
+    packages: [],
+    uploaded_at: 1766370600,
+    nodes,
+  };
+}
+
+const PAST = {
+  ...upgrade("succeeded", []),
+  id: "u0",
+  spec: {
+    packages: "file",
+    restart: "auto",
+    nodes: [],
+    from_version: "0.1.25",
+    to_version: "0.1.24",
+    rollback: { features: [] },
+  },
+  status: { state: "succeeded", nodes: [], started_at: 1766370600000, created_by: "alice" },
+};
+
+it("shows running versions, marks the files and names the one to delete when full", async () => {
+  mockLists({ node: [running("n1", "0.1.26"), running("n2", "0.1.25")] as never[] });
+  const items = [file("0.1.24"), file("0.1.25"), file("0.1.26")];
+  server.use(
+    http.get(apiUrl("/update-bundles"), () => HttpResponse.json({ key: true, items })),
+    http.get(apiUrl("/cluster-upgrades"), () => HttpResponse.json({ items: [PAST] })),
+  );
+  const user = userEvent.setup();
+  renderPage(<SettingsPage />, { path: "/settings/updates" });
+  const card = await screen.findByRole("region", { name: "Cluster upgrade" });
+  await waitFor(() =>
+    expect(within(card).getByTestId("running-versions")).toHaveTextContent(
+      "0.1.25 (n2) · 0.1.26 (n1)",
+    ),
+  );
+  const list = await within(card).findByRole("list", { name: "Uploaded update files" });
+  const row = (v: string) => within(list).getByText(`Orbivisor ${v}`).closest("li")!;
+  expect(row("0.1.26")).toHaveTextContent("Running");
+  expect(row("0.1.25")).toHaveTextContent("For rollback");
+  expect(row("0.1.24")).not.toHaveTextContent("For rollback");
+  const goBack = { name: "Roll back to this version" };
+  expect(within(row("0.1.26")).queryByRole("button", goBack)).toBeNull();
+  expect(within(row("0.1.24")).getByRole("button", goBack)).toBeEnabled();
+  expect(card).toHaveTextContent("Delete 0.1.24 first to upload another.");
+
+  const history = within(card).getByRole("table", { name: "Upgrade history" });
+  for (const text of ["Rollback", "0.1.25 → 0.1.24", "Done", "alice"]) {
+    expect(history).toHaveTextContent(text);
+  }
+
+  await user.click(within(row("0.1.25")).getByRole("button", { name: "Delete" }));
+  expect(await screen.findByRole("alertdialog")).toHaveTextContent(
+    "You can then no longer roll back to 0.1.25.",
+  );
+});
+
+it("lists unreadable records, asks to accept lost settings and starts the rollback", async () => {
+  mockLists({ node: [running("n1", "0.1.25")] as never[] });
+  const problem = { level: "unreadable", what: "vm", name: "web", reason: "unknown field" };
+  const lossy = { level: "lossy", what: "network", name: "lan", paths: ["spec.zone"] };
+  let problems = [problem, lossy];
+  let checking = true;
+  let checks = 0;
+  const created: unknown[] = [];
+  const bundles = () => [
+    file("0.1.24", [
+      {
+        node: "n1",
+        name: "n1",
+        state: "ready",
+        files: [],
+        checking,
+        rollback: { at: checks, from: "0.1.25", report: { problems, more: 0 } },
+      },
+    ]),
+  ];
+  server.use(
+    http.get(apiUrl("/update-bundles"), () => HttpResponse.json({ key: true, items: bundles() })),
+    http.post(apiUrl("/update-bundles/:key/actions/check-rollback"), () => {
+      checks += 1;
+      checking = false;
+      return HttpResponse.json(bundles()[0], { status: 202 });
+    }),
+    http.post(apiUrl("/cluster-upgrades/preview"), async ({ request }) => {
+      const body = (await request.json()) as { accept_loss: boolean; rollback: boolean };
+      expect(body.rollback).toBe(true);
+      const found = [
+        problems.includes(problem) && { code: "rollback_unreadable", level: "blocking" },
+        { code: "rollback_lossy", level: body.accept_loss ? "warning" : "blocking" },
+      ].filter((c) => c !== false);
+      return HttpResponse.json({
+        ...PLAN,
+        can_start: found.every((c) => c.level !== "blocking"),
+        checks: found.map((c) => ({ ...c, message: c.code, params: { version: "0.1.24" } })),
+        nodes: [],
+      });
+    }),
+    http.post(apiUrl("/cluster-upgrades"), async ({ request }) => {
+      created.push(await request.json());
+      return HttpResponse.json(upgrade("running", []), { status: 202 });
+    }),
+  );
+  const user = userEvent.setup();
+  renderPage(<SettingsPage />, { path: "/settings/updates" });
+  const open = async () => {
+    await user.click(await screen.findByRole("button", { name: "Roll back to this version" }));
+    return screen.findByRole("dialog");
+  };
+  let dialog = await open();
+  const records = await within(dialog).findByRole("list", {
+    name: "Records that stand in the way",
+  });
+  expect(records).toHaveTextContent("Unreadablevm web unknown field (n1)");
+  expect(records).toHaveTextContent("Loses settingsnetwork lan spec.zone (n1)");
+  await within(dialog).findByText(/0\.1\.24 cannot read some records/);
+  expect(within(dialog).getByRole("button", { name: "Start rollback" })).toBeDisabled();
+  await expectNoAxeViolations(dialog);
+  await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+
+  problems = [lossy];
+  dialog = await open();
+  await waitFor(() => expect(checks).toBe(2));
+  const start = within(dialog).getByRole("button", { name: "Start rollback" });
+  const accept = await within(dialog).findByLabelText(/these settings are lost/);
+  expect(start).toBeDisabled();
+  await user.click(accept);
+  await waitFor(() => expect(start).toBeEnabled());
+  await user.click(start);
+  await waitFor(() => expect(created).toHaveLength(1));
+  expect(created[0]).toMatchObject({
+    packages: "file",
+    bundle: "b-0.1.24",
+    rollback: true,
+    accept_loss: true,
+  });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+});
+
+it("aborts a stopped upgrade and opens the rollback to the version it left", async () => {
+  mockLists({ node: [running("n1", "0.1.25"), running("n2", "0.1.24")] as never[] });
+  let state = "blocked";
+  const stopped = () => ({
+    ...upgrade(state, []),
+    spec: { packages: "file", restart: "auto", nodes: [], from_version: "0.1.24" },
+  });
+  server.use(
+    http.get(apiUrl("/update-bundles"), () =>
+      HttpResponse.json({ key: true, items: [file("0.1.24"), file("0.1.25")] }),
+    ),
+    http.get(apiUrl("/cluster-upgrades"), () => HttpResponse.json({ items: [stopped()] })),
+    http.post(apiUrl("/cluster-upgrades/:key/actions/abort"), () => {
+      state = "aborted";
+      return HttpResponse.json(stopped());
+    }),
+    http.post(apiUrl("/update-bundles/:key/actions/check-rollback"), () =>
+      HttpResponse.json(file("0.1.24"), { status: 202 }),
+    ),
+    http.post(apiUrl("/cluster-upgrades/preview"), () => HttpResponse.json(PLAN)),
+  );
+  const user = userEvent.setup();
+  renderPage(<SettingsPage />, { path: "/settings/updates" });
+  // 도는 업그레이드가 있는 동안에는 되돌리기를 바로 열지 못한다.
+  await user.click(await screen.findByRole("button", { name: "Abort and roll back" }));
+  expect(screen.queryByRole("button", { name: "Roll back to this version" })).toBeNull();
+  const confirm = await screen.findByRole("alertdialog");
+  await user.click(within(confirm).getByRole("button", { name: "Abort and roll back" }));
+  expect(await screen.findByRole("dialog")).toHaveTextContent("Roll back to Orbivisor 0.1.24");
+});

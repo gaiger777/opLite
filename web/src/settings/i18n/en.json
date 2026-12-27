@@ -473,7 +473,6 @@
       "title": "Cluster upgrade",
       "sub": "One node at a time",
       "intro": "Puts each node into maintenance, moves its VMs away, upgrades packages, restarts, checks health and leaves maintenance. Witnesses go first and the leader last. A leader change does not stop it.",
-      "last": "Last upgrade",
       "packages": "Packages",
       "packagesApt": "Upgrade with apt",
       "packagesFile": "Uploaded file {{version}}",
@@ -568,7 +567,8 @@
         "resume": "Resume",
         "abort": "Abort",
         "retry": "Retry",
-        "skip": "Skip this node"
+        "skip": "Skip this node",
+        "goBack": "Abort and roll back"
       },
       "confirm": {
         "abort": {
@@ -590,6 +590,10 @@
         "retry": {
           "title": "",
           "text": ""
+        },
+        "goBack": {
+          "title": "Abort the upgrade and roll back?",
+          "text": "Takes the current node out of maintenance and ends the upgrade, then checks whether the cluster can go back to the previous version. Nodes that still run it are left alone."
         }
       },
       "check": {
@@ -617,7 +621,23 @@
         "busy": "Migrations, drains or upgrades are running ({{kinds}}). Wait for them to finish.",
         "backups": "{{count}} backup(s) are running. Their VMs move after the backup finishes.",
         "bundle_older": "Some nodes run a newer version than the update file ({{version}}). Nodes are never downgraded.",
-        "bundle_same": "Every node already runs {{version}}."
+        "bundle_same": "Every node already runs {{version}}.",
+        "state_backup": "No cluster state backup succeeded in the last {{hours}} hour(s). Take one before you start (Settings › State backup).",
+        "rollback_not_older": "To roll back, every node must run {{version}} or newer and at least one must run a newer version.",
+        "rollback_unchecked": "Some nodes have not checked in the last hour whether they can go back to {{version}}. Open this dialog again to check.",
+        "rollback_failed": "Some nodes could not check whether they can go back to {{version}}.",
+        "rollback_unreadable": "{{version}} cannot read some records. Delete them or turn off the new feature, then try again.",
+        "rollback_lossy": "Some records would lose settings when going back to {{version}}."
+      },
+      "history": {
+        "title": "Upgrade history",
+        "at": "Started",
+        "kind": "Type",
+        "versions": "Version",
+        "result": "Result",
+        "by": "User",
+        "up": "Upgrade",
+        "down": "Rollback"
       }
     },
     "bundles": {
@@ -635,7 +655,16 @@
         "preparing": "Preparing",
         "failed": "Failed",
         "pending": "Waiting"
-      }
+      },
+      "running": "Running version",
+      "noRollback": "Upload the update file of the previous version to be able to roll back to it.",
+      "full": "Up to {{count}} update files are kept. Delete {{version}} first to upload another.",
+      "use": {
+        "current": "Running",
+        "rollback": "For rollback"
+      },
+      "goBack": "Roll back to this version",
+      "deleteRollbackText": "The file is removed from every node. You can then no longer roll back to {{version}}."
     },
     "migration": {
       "title": "Live migration",
@@ -858,6 +887,19 @@
         "node": "node certificate",
         "api": "API certificate"
       }
+    },
+    "rollback": {
+      "title": "Roll back to Orbivisor {{version}}",
+      "text": "Takes the nodes back to {{version}} one at a time. First, each node checks whether that version can read the current state. Features that {{version}} does not have cannot be used during the rollback.",
+      "checking": "Checking whether {{version}} can read the current state…",
+      "problems": "Records that stand in the way",
+      "level": {
+        "unreadable": "Unreadable",
+        "lossy": "Loses settings"
+      },
+      "more": "and {{count}} more",
+      "acceptLoss": "Roll back even though these settings are lost",
+      "start": "Start rollback"
     }
   }
 }

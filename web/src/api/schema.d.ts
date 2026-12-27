@@ -7789,6 +7789,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/update-bundles/{key}/actions/check-rollback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 이 묶음의 판으로 내려갈 수 있는지, 더 새 판을 도는 켜진 노드마다 확인을 시킨다(202, 계획 179). 상태 백업이 설정돼 있으면 하나
+         *     만든다. 더 새 판을 도는 켜진 노드가 없으면 409 `rollback_not_older`.
+         */
+        post: operations["check_bundle_rollback"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/update-bundles/{key}/actions/prepare": {
         parameters: {
             query?: never;
@@ -14123,6 +14143,8 @@ export interface components {
             nodes: components["schemas"]["UpgradeNode"][];
             packages: components["schemas"]["PackageStep"];
             restart: components["schemas"]["RestartMode"];
+            /** @description 앞 판으로 내려가는 것이면(계획 179). 옛 노드는 이 칸을 거절하므로 모든 노드가 `upgrade-rollback`을 알 때만 적는다. */
+            rollback?: components["schemas"]["RollbackSpec"];
             /** @description 노드 업데이트가 알린 새 판(apt). 모르면 없다. */
             to_version?: string;
             vm_actions?: {
@@ -22264,6 +22286,8 @@ export interface components {
                     nodes: components["schemas"]["UpgradeNode"][];
                     packages: components["schemas"]["PackageStep"];
                     restart: components["schemas"]["RestartMode"];
+                    /** @description 앞 판으로 내려가는 것이면(계획 179). 옛 노드는 이 칸을 거절하므로 모든 노드가 `upgrade-rollback`을 알 때만 적는다. */
+                    rollback?: components["schemas"]["RollbackSpec"];
                     /** @description 노드 업데이트가 알린 새 판(apt). 모르면 없다. */
                     to_version?: string;
                     vm_actions?: {
@@ -31151,6 +31175,8 @@ export interface components {
                 nodes: components["schemas"]["UpgradeNode"][];
                 packages: components["schemas"]["PackageStep"];
                 restart: components["schemas"]["RestartMode"];
+                /** @description 앞 판으로 내려가는 것이면(계획 179). 옛 노드는 이 칸을 거절하므로 모든 노드가 `upgrade-rollback`을 알 때만 적는다. */
+                rollback?: components["schemas"]["RollbackSpec"];
                 /** @description 노드 업데이트가 알린 새 판(apt). 모르면 없다. */
                 to_version?: string;
                 vm_actions?: {
@@ -33654,6 +33680,30 @@ export interface components {
             /** @enum {string} */
             type: "custom";
         };
+        /** @description 앞 판 확인의 결과(계획 179) */
+        RollbackSeen: {
+            /**
+             * Format: int64
+             * @description 확인한 때(유닉스 초)
+             */
+            at: number;
+            /** @description 확인하지 못한 까닭 */
+            error?: string;
+            /** @description 확인할 때 노드가 돌던 판 */
+            from: string;
+            /** @description 앞 판의 답 */
+            report?: components["schemas"]["StateReport"];
+        };
+        /** @description 내려가는 동안 지킬 것(계획 179) */
+        RollbackSpec: {
+            /** @description 잃는 칸을 알고도 내려간다. */
+            accept_loss?: boolean;
+            /**
+             * @description 내려갈 판이 아는 기능(그 판이 확인 때 알린 것). 끝날 때까지 이 밖의 기능은 쓰지 못한다: 앞 판이 읽지 못할 기록이 새로 생기지
+             *     않게 한다.
+             */
+            features: string[];
+        };
         RotateTokenRequest: {
             /**
              * @description 요청하는 클러스터의 ID(CA 지문 16진수 64자). 토큰이 다른 클러스터에 묶여 있으면 403 `token_cluster_mismatch` —
@@ -35666,6 +35716,45 @@ export interface components {
             status: components["schemas"]["StateBackupStatus"];
             store?: string;
         };
+        /** @description 기록 하나의 문제 */
+        StateProblem: {
+            /** Format: uuid */
+            id?: string;
+            level: components["schemas"]["StateProblemLevel"];
+            name: string;
+            /** @description 잃는 칸의 길(`spec.nics[].zone`) */
+            paths?: string[];
+            /** @description 읽지 못한 까닭(영어, 값 없음) */
+            reason?: string;
+            /** @description 리소스 종류, 또는 `raft-log`·`history`·`config`·`data-format`·로컬 기록의 이름 */
+            what: string;
+        };
+        /** @enum {string} */
+        StateProblemLevel: "unreadable" | "lossy";
+        /** @description `check-state`의 답 */
+        StateReport: {
+            /**
+             * Format: int64
+             * @description 읽어 본 기록 수
+             */
+            checked: number;
+            /** Format: int32 */
+            data_format: number;
+            /** @description 답한 판이 아는 기능 */
+            features: string[];
+            /** Format: int32 */
+            format: number;
+            /**
+             * Format: int64
+             * @description 한도를 넘어 적지 않은 문제 수
+             */
+            more?: number;
+            problems: components["schemas"]["StateProblem"][];
+            /** Format: int32 */
+            schema_version: number;
+            /** @description 답한 판 */
+            version: string;
+        };
         /** @description LAN NIC 하나의 고정 IPv4 범위: `start`부터 차례로 다음 빈 주소를 대마다 cloud-init 고정 주소로 준다. */
         StaticRange: {
             /**
@@ -36528,10 +36617,17 @@ export interface components {
             /** @enum {string} */
             kind: "node-update-prepare";
         } | {
+            /** @description 앞 판이 잃는 칸을 알고도 내려 깐다(계획 179). 모든 노드가 `upgrade-rollback`을 알 때만 적는다. */
+            accept_loss?: boolean;
             /** Format: uuid */
             bundle: string;
             /** @enum {string} */
             kind: "node-package-install";
+        } | {
+            /** Format: uuid */
+            bundle: string;
+            /** @enum {string} */
+            kind: "node-rollback-check";
         } | {
             /** @enum {string} */
             kind: "node-restart";
@@ -37605,11 +37701,15 @@ export interface components {
         };
         /** @description 노드 하나의 준비 상태(보기) */
         UpdateBundleNodeView: {
+            /** @description 그 확인이 도는 중이다. */
+            checking?: boolean;
             error?: string;
             files: string[];
             name: string;
             /** Format: uuid */
             node: string;
+            /** @description 이 판으로 내려갈 수 있는지 본 것(계획 179) */
+            rollback?: components["schemas"]["RollbackSeen"];
             /** @description `ready`·`failed`·`preparing`·`pending`(아직 하지 않음 — 꺼져 있었던 노드) */
             state: string;
         };
@@ -38247,6 +38347,8 @@ export interface components {
         };
         /** @description 업그레이드를 미리 보거나 만들 때 고르는 것 */
         UpgradeOptions: {
+            /** @description 앞 판이 다시 쓸 때 잃는 칸(사전 점검 `rollback_lossy`)을 알고도 내려간다. */
+            accept_loss?: boolean;
             /**
              * @description 사전 점검의 "노드 하나를 빼면 과반수가 없음"을 알고도 시작한다(노드가 다시 켜지는 몇 초 동안 쓰기가 멈추고, HA 리스가
              *     끊길 수 있다).
@@ -38258,6 +38360,8 @@ export interface components {
             move_back?: boolean;
             packages?: components["schemas"]["PackageStep"];
             restart?: components["schemas"]["RestartMode"];
+            /** @description 묶음의 판으로 내려간다(계획 179). `packages: file`에서만 쓴다. */
+            rollback?: boolean;
             /** @description VM(id)별 처리. 없는 VM은 옮길 수 있으면 `live`, 없으면 `stay`다. */
             vm_actions?: {
                 [key: string]: components["schemas"]["VmAction"];
@@ -57119,6 +57223,36 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    check_bundle_rollback: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or version */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpdateBundleView"];
+                };
             };
             "4XX": {
                 headers: {

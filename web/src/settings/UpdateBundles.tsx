@@ -5,18 +5,23 @@ import { toast } from "sonner";
 
 import { call, useApi } from "@/api/client";
 import type { components } from "@/api/schema";
+import { useList } from "@/api/live";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { StatusChip, type StatusTone } from "@/components/StatusChip";
 import { Button } from "@/components/ui/button";
 import { errorMessage } from "@/i18n/errors";
+import { compareVersions } from "@/lib/version";
 import { formatBytes } from "@/lib/format";
+import { Pill } from "@/settings/parts";
 import { runUpload, sendFile } from "@/storage/upload";
 
 type Schemas = components["schemas"];
-type Bundle = Schemas["UpdateBundleView"];
+export type Bundle = Schemas["UpdateBundleView"];
 type BundleNode = Schemas["UpdateBundleNodeView"];
 
-const BUNDLES_KEY = ["update-bundles"] as const;
+export const BUNDLES_KEY = ["update-bundles"] as const;
+/** 함께 둘 수 있는 묶음 수(서버 `MAX_BUNDLES`) */
+const MAX_BUNDLES = 3;
 
 const NODE_TONE: Record<string, StatusTone> = {
   ready: "success",
@@ -98,8 +103,47 @@ export function UploadBundleButton() {
   );
 }
 
-/** 올린 묶음마다 판·크기·바뀐 점과 노드별 준비(실패한 까닭, 다시 준비, 지우기). 없으면 아무것도 보이지 않는다. */
-export function BundleList({ write }: { write: boolean }) {
+/** 노드들이 도는 판(위트니스 빼고, 낮은 판부터)과 그 판의 노드 이름 */
+export function useRunningVersions(): { version: string; nodes: string[] }[] {
+  const byVersion = new Map<string, string[]>();
+  for (const n of useList("node").data ?? []) {
+    if (n.spec.witness !== true && n.status.version) {
+      byVersion.set(n.status.version, [...(byVersion.get(n.status.version) ?? []), n.name]);
+    }
+  }
+  return [...byVersion]
+    .map(([version, nodes]) => ({ version, nodes }))
+    .sort((a, b) => compareVersions(a.version, b.version));
+}
+
+/** 묶음의 쓰임(계획 179): 도는 판, 되돌릴 바로 앞 판, 되돌릴 수 있는 더 앞 판 */
+export function bundleUse(
+  bundles: Bundle[],
+  running: { version: string }[],
+): Map<string, "current" | "rollback" | "older"> {
+  const newest = running.at(-1)?.version;
+  const use = new Map<string, "current" | "rollback" | "older">();
+  if (newest === undefined) return use;
+  const older = bundles
+    .filter((b) => compareVersions(b.version, newest) < 0)
+    .sort((a, b) => compareVersions(b.version, a.version));
+  older.forEach((b, i) => use.set(b.id, i === 0 ? "rollback" : "older"));
+  const current = bundles.find((b) => b.version === newest);
+  if (current) use.set(current.id, "current");
+  return use;
+}
+
+/**
+ * 지금 판(노드마다 다르면 판마다의 노드)과 올린 묶음마다 판·크기·바뀐 점·쓰임("지금 판"·"롤백용"), 노드별 준비(실패한 까닭, 다시
+ * 준비, 지우기). 앞 판이면 "이 판으로 되돌리기"(`onRollback`)가 있다.
+ */
+export function BundleList({
+  write,
+  onRollback,
+}: {
+  write: boolean;
+  onRollback?: ((bundle: Bundle) => void) | undefined;
+}) {
   const { t } = useTranslation();
   const api = useApi();
   const queryClient = useQueryClient();
@@ -107,9 +151,16 @@ export function BundleList({ write }: { write: boolean }) {
   const [deleting, setDeleting] = useState<Bundle | null>(null);
   const [error, setError] = useState<string | null>(null);
   const items = bundles.data?.items ?? [];
-  if (items.length === 0) {
+  const running = useRunningVersions();
+  const use = bundleUse(items, running);
+  if (items.length === 0 && running.length === 0) {
     return null;
   }
+  const canGoBack = [...use.values()].includes("rollback");
+  // 자리가 다 찼으면 지울 것을 이름으로 알린다: 지금 판과 롤백용이 아닌 가장 오래된 것
+  const spare = items
+    .filter((b) => use.get(b.id) !== "rollback" && use.get(b.id) !== "current")
+    .sort((a, b) => compareVersions(a.version, b.version))[0];
   const refresh = () => queryClient.invalidateQueries({ queryKey: BUNDLES_KEY });
   const path = (b: Bundle) => ({ params: { path: { key: b.id } } });
 
@@ -130,11 +181,34 @@ export function BundleList({ write }: { write: boolean }) {
           {error}
         </p>
       )}
+      {running.length > 0 && (
+        <p className="text-[13px]" data-testid="running-versions">
+          {t("settingsUi.bundles.running")}{" "}
+          {running.length === 1 ? (
+            <span className="font-medium">{running[0]!.version}</span>
+          ) : (
+            running.map((r) => `${r.version} (${r.nodes.join(", ")})`).join(" · ")
+          )}
+        </p>
+      )}
+      {bundles.data && running.length > 0 && !canGoBack && (
+        <p className="text-xs text-muted-foreground">{t("settingsUi.bundles.noRollback")}</p>
+      )}
+      {items.length >= MAX_BUNDLES && spare && (
+        <p className="text-xs text-warning-fg">
+          {t("settingsUi.bundles.full", { count: MAX_BUNDLES, version: spare.version })}
+        </p>
+      )}
       <ul className="flex flex-col gap-2" aria-label={t("settingsUi.bundles.title")}>
         {items.map((b) => (
           <li key={b.id} className="flex flex-col gap-2 rounded-lg px-3 py-2 ring-1 ring-border">
             <div className="flex flex-wrap items-center gap-2 text-[13px]">
               <span className="font-medium">Orbivisor {b.version}</span>
+              {(use.get(b.id) === "current" || use.get(b.id) === "rollback") && (
+                <Pill tone={use.get(b.id) === "current" ? "success" : "brand"}>
+                  {t(`settingsUi.bundles.use.${use.get(b.id) as "current" | "rollback"}`)}
+                </Pill>
+              )}
               <span className="text-xs text-muted-foreground">
                 {formatBytes(b.size)} · {new Date(b.uploaded_at * 1000).toLocaleString()}
               </span>
@@ -142,6 +216,11 @@ export function BundleList({ write }: { write: boolean }) {
               {write && b.nodes.some((n) => n.state === "failed" || n.state === "pending") && (
                 <Button type="button" variant="outline" size="sm" onClick={() => void prepare(b)}>
                   {t("settingsUi.bundles.prepare")}
+                </Button>
+              )}
+              {write && onRollback && ["rollback", "older"].includes(use.get(b.id) ?? "") && (
+                <Button type="button" variant="outline" size="sm" onClick={() => onRollback(b)}>
+                  {t("settingsUi.bundles.goBack")}
                 </Button>
               )}
               {write && (
@@ -166,7 +245,11 @@ export function BundleList({ write }: { write: boolean }) {
           open
           onOpenChange={(open) => !open && setDeleting(null)}
           title={t("settingsUi.bundles.deleteTitle", { version: deleting.version })}
-          description={t("settingsUi.bundles.deleteText")}
+          description={
+            use.get(deleting.id) === "rollback"
+              ? t("settingsUi.bundles.deleteRollbackText", { version: deleting.version })
+              : t("settingsUi.bundles.deleteText")
+          }
           confirmLabel={t("common.delete")}
           onConfirm={async () => {
             await call(api.DELETE("/update-bundles/{key}", path(deleting)));

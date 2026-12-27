@@ -76,6 +76,12 @@ pub(crate) struct UpgradeArgs {
     /// 투표 노드가 셋보다 적어 한 노드를 다시 켜는 동안 과반수가 없어도 한다.
     #[arg(long)]
     allow_no_quorum_margin: bool,
+    /// 묶음의 판으로 내려간다(계획 179). 먼저 `check-rollback`으로 그 판이 지금 상태를 읽을 수 있는지 본다.
+    #[arg(long, requires = "bundle")]
+    rollback: bool,
+    /// 앞 판이 다시 쓸 때 잃는 칸(`rollback_lossy`)을 알고도 내려간다.
+    #[arg(long, requires = "rollback")]
+    accept_loss: bool,
 }
 
 fn parse_vm_choice(s: &str) -> Result<(String, VmChoice), String> {
@@ -107,6 +113,12 @@ impl UpgradeArgs {
         }
         if self.allow_no_quorum_margin {
             body["allow_no_quorum_margin"] = json!(true);
+        }
+        if self.rollback {
+            body["rollback"] = json!(true);
+        }
+        if self.accept_loss {
+            body["accept_loss"] = json!(true);
         }
         if !self.vms.is_empty() {
             let mut map = Map::new();
@@ -140,11 +152,19 @@ pub(crate) enum UpgradeCmd {
     Bundles,
     /// 준비하지 못했거나 꺼져 있던 노드에 준비를 다시 시킨다.
     PrepareBundle { bundle: String },
+    /// 묶음의 판으로 내려갈 수 있는지 노드마다 확인한다(계획 179): 그 판이 읽지 못하거나 칸을 잃을 기록을 보인다.
+    CheckRollback {
+        bundle: String,
+        /// 확인이 끝날 때까지 기다렸다가 결과를 보인다. 내려갈 수 없으면 끝 코드 1.
+        #[arg(long)]
+        wait: bool,
+    },
     /// 묶음을 지운다.
     DeleteBundle { bundle: String },
     /// 업그레이드 하나(없으면 가장 최근): 머리 줄과 노드마다 상태·단계·판·까닭
     Status { upgrade: Option<String> },
-    /// `NAME STATE NODES MOVED STARTED`(새것부터)
+    /// 업그레이드와 롤백의 기록(새것부터)
+    #[command(visible_alias = "history")]
     List,
     /// 하던 단계는 끝까지 가고 다음 단계를 시작하지 않는다.
     Pause { upgrade: Option<String> },
@@ -276,13 +296,14 @@ pub(crate) async fn upgrade(
                             cell(&b["version"]),
                             cell(&n["name"]),
                             cell(&n["state"]),
+                            rollback_cell(n),
                             n["error"].as_str().unwrap_or("-").to_string(),
                         ]
                     })
                 });
             table(
                 out,
-                &["VERSION", "NODE", "STATE", "ERROR"],
+                &["VERSION", "NODE", "STATE", "ROLLBACK", "ERROR"],
                 &rows.collect::<Vec<_>>(),
             )?;
         }
@@ -290,6 +311,39 @@ pub(crate) async fn upgrade(
             let path = format!("/update-bundles/{}/actions/prepare", seg(&bundle));
             let b = client.post(&path, &json!({})).await?;
             writeln!(out, "update bundle {}: preparing", cell(&b["version"]))?;
+        }
+        UpgradeCmd::CheckRollback { bundle, wait } => {
+            let path = format!("/update-bundles/{}/actions/check-rollback", seg(&bundle));
+            let mut b = client.post(&path, &json!({})).await?;
+            let version = cell(&b["version"]);
+            if !wait {
+                writeln!(
+                    out,
+                    "update bundle {version}: checking whether the nodes can go back to it (`orbivisorctl cluster upgrade bundles`)"
+                )?;
+                return Ok(());
+            }
+            while nodes_of(&b).any(|n| n["checking"] == true) {
+                tokio::time::sleep(POLL_EVERY).await;
+                let list = client.get("/update-bundles").await?;
+                let found = list["items"].as_array().into_iter().flatten();
+                b = found
+                    .into_iter()
+                    .find(|x| x["id"] == b["id"])
+                    .cloned()
+                    .ok_or_else(|| anyhow::anyhow!("the update bundle was deleted"))?;
+            }
+            if json_out {
+                print_json(out, &b)?;
+            } else {
+                show_rollback(out, &b)?;
+            }
+            let blocked = nodes_of(&b)
+                .filter(|n| n["rollback"].is_object())
+                .any(|n| n["rollback"]["error"].is_string() || count(n, "unreadable") > 0);
+            if blocked {
+                anyhow::bail!("the cluster cannot go back to {version}");
+            }
         }
         UpgradeCmd::DeleteBundle { bundle } => {
             client
@@ -312,7 +366,9 @@ pub(crate) async fn upgrade(
                 out,
                 json_out,
                 &list,
-                &["NAME", "STATE", "NODES", "MOVED", "STARTED"],
+                &[
+                    "NAME", "KIND", "VERSIONS", "STATE", "NODES", "MOVED", "STARTED", "BY",
+                ],
                 |u| {
                     let nodes = u["status"]["nodes"].as_array().cloned().unwrap_or_default();
                     let done = nodes.iter().filter(|n| n["state"] == "done").count();
@@ -322,12 +378,24 @@ pub(crate) async fn upgrade(
                         .sum();
                     vec![
                         cell(&u["name"]),
+                        if u["spec"]["rollback"].is_object() {
+                            "rollback"
+                        } else {
+                            "upgrade"
+                        }
+                        .into(),
+                        format!(
+                            "{} -> {}",
+                            cell(&u["spec"]["from_version"]),
+                            cell(&u["spec"]["to_version"])
+                        ),
                         cell(&u["status"]["state"]),
                         format!("{done}/{}", nodes.len()),
                         moved.to_string(),
                         u["status"]["started_at"]
                             .as_i64()
                             .map_or("-".into(), |t| crate::cli::unix_time(t / 1000)),
+                        cell(&u["status"]["created_by"]),
                     ]
                 },
             )?;
@@ -337,6 +405,71 @@ pub(crate) async fn upgrade(
         UpgradeCmd::Abort { upgrade } => control(client, "abort", upgrade, out).await?,
         UpgradeCmd::Retry { upgrade } => control(client, "retry", upgrade, out).await?,
         UpgradeCmd::Skip { upgrade } => control(client, "skip", upgrade, out).await?,
+    }
+    Ok(())
+}
+
+fn nodes_of(bundle: &Value) -> impl Iterator<Item = &Value> {
+    bundle["nodes"].as_array().into_iter().flatten()
+}
+
+/// 확인에서 나온 `level`인 문제 수
+fn count(node: &Value, level: &str) -> usize {
+    let problems = node["rollback"]["report"]["problems"].as_array();
+    let found = problems.into_iter().flatten();
+    found.filter(|p| p["level"] == level).count()
+}
+
+/// 이 묶음의 판으로 내려갈 수 있는지 한 칸으로
+fn rollback_cell(node: &Value) -> String {
+    let seen = &node["rollback"];
+    if node["checking"] == true {
+        return "checking".into();
+    }
+    if !seen.is_object() {
+        return "-".into();
+    }
+    if seen["error"].is_string() {
+        return "check failed".into();
+    }
+    match (count(node, "unreadable"), count(node, "lossy")) {
+        (0, 0) => "ok".into(),
+        (0, lossy) => format!("{lossy} lossy"),
+        (unreadable, _) => format!("{unreadable} unreadable"),
+    }
+}
+
+/// 노드마다의 확인과, 앞 판이 읽지 못하거나 칸을 잃을 기록
+fn show_rollback(out: &mut (dyn Write + Send), bundle: &Value) -> anyhow::Result<()> {
+    let mut rows = Vec::new();
+    for n in nodes_of(bundle).filter(|n| n["rollback"].is_object()) {
+        let seen = &n["rollback"];
+        writeln!(out, "{}: {}", cell(&n["name"]), rollback_cell(n))?;
+        if let Some(e) = seen["error"].as_str() {
+            writeln!(out, "  {e}")?;
+        }
+        for p in seen["report"]["problems"].as_array().into_iter().flatten() {
+            let paths = p["paths"].as_array().into_iter().flatten();
+            let paths: Vec<String> = paths.map(cell).collect();
+            rows.push(vec![
+                cell(&n["name"]),
+                cell(&p["level"]),
+                cell(&p["what"]),
+                cell(&p["name"]),
+                if paths.is_empty() {
+                    cell(&p["reason"])
+                } else {
+                    paths.join(", ")
+                },
+            ]);
+        }
+        if let Some(more) = seen["report"]["more"].as_u64().filter(|m| *m > 0) {
+            writeln!(out, "  and {more} more")?;
+        }
+    }
+    if !rows.is_empty() {
+        writeln!(out)?;
+        table(out, &["NODE", "PROBLEM", "KIND", "NAME", "DETAIL"], &rows)?;
     }
     Ok(())
 }
@@ -690,7 +823,108 @@ pub(crate) async fn migrations(
 
 #[cfg(test)]
 mod tests {
+    use clap::Parser;
+
     use super::*;
+    use crate::fake_api::fake_api;
+
+    #[derive(Parser)]
+    struct T {
+        #[command(subcommand)]
+        cmd: UpgradeCmd,
+    }
+
+    fn answer(method: &str, path: &str) -> (u16, Value) {
+        let bundle = |version: &str, problems: Value| {
+            json!({ "id": version, "version": version, "nodes": [
+                { "name": "n1", "state": "ready", "rollback": {
+                    "at": 1, "from": "0.1.25", "report": { "problems": problems, "more": 0 } } },
+                { "name": "n2", "state": "ready" },
+            ] })
+        };
+        let bad = json!([
+            { "level": "unreadable", "what": "vm", "name": "web", "reason": "unknown field" },
+            { "level": "lossy", "what": "network", "name": "lan", "paths": ["spec.zone"] },
+        ]);
+        let upgrade = json!({
+            "name": "up-2",
+            "spec": { "rollback": { "features": [] }, "from_version": "0.1.25", "to_version": "0.1.24" },
+            "status": { "state": "succeeded", "nodes": [], "created_by": "admin" },
+        });
+        match (method, path.trim_start_matches("/api/v1")) {
+            ("POST", "/update-bundles/0.1.24/actions/check-rollback") => {
+                (202, bundle("0.1.24", json!([])))
+            }
+            ("POST", "/update-bundles/0.1.23/actions/check-rollback") => {
+                (202, bundle("0.1.23", bad))
+            }
+            ("GET", "/update-bundles") => (
+                200,
+                json!({ "key": true, "items": [bundle("0.1.23", bad)] }),
+            ),
+            ("GET", "/cluster-upgrades") => (200, json!({ "items": [upgrade] })),
+            _ => (200, upgrade),
+        }
+    }
+
+    async fn ran(args: &[&str]) -> (Result<(), String>, String, Vec<Value>) {
+        let (client, seen) = fake_api(answer).await;
+        let cmd = T::try_parse_from([&["upgrade"], args].concat())
+            .unwrap()
+            .cmd;
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let result = upgrade(&client, cmd, false, &mut out, &mut err).await;
+        let seen = seen
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|s| s.body.clone())
+            .collect();
+        let result = result.map_err(|e| e.to_string());
+        (result, String::from_utf8(out).unwrap(), seen)
+    }
+
+    #[tokio::test]
+    async fn rollback_is_asked_for_by_name() {
+        let args = ["start", "--bundle", "0.1.24", "--rollback", "--accept-loss"];
+        let (result, _, sent) = ran(&args).await;
+        assert_eq!(result, Ok(()));
+        assert_eq!(
+            sent[0],
+            json!({
+                "packages": "file", "bundle": "0.1.24", "restart": "auto",
+                "rollback": true, "accept_loss": true,
+            })
+        );
+        for bad in [
+            &["start", "--rollback"][..],
+            &["start", "--bundle", "0.1.24", "--accept-loss"],
+        ] {
+            assert!(T::try_parse_from([&["upgrade"], bad].concat()).is_err());
+        }
+    }
+
+    #[tokio::test]
+    async fn the_rollback_check_names_the_records() {
+        let (result, out, _) = ran(&["check-rollback", "0.1.24", "--wait"]).await;
+        assert_eq!((result, out.as_str()), (Ok(()), "n1: ok\n"));
+        let (result, out, _) = ran(&["check-rollback", "0.1.23", "--wait"]).await;
+        assert!(result.unwrap_err().contains("cannot go back to 0.1.23"));
+        assert!(out.starts_with("n1: 1 unreadable\n"), "{out}");
+        for text in ["web", "unknown field", "lan", "spec.zone"] {
+            assert!(out.contains(text), "{text}: {out}");
+        }
+        let (_, out, _) = ran(&["bundles"]).await;
+        assert!(out.contains("1 unreadable"), "{out}");
+    }
+
+    #[tokio::test]
+    async fn history_tells_rollbacks_apart() {
+        let (_, out, _) = ran(&["history"]).await;
+        for text in ["rollback", "0.1.25 -> 0.1.24", "admin"] {
+            assert!(out.contains(text), "{text}: {out}");
+        }
+    }
 
     #[test]
     fn vm_choices_parse() {
