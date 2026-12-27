@@ -473,7 +473,10 @@ async fn someone_elses_flows_are_only_counted() {
             !text.contains(&other.id.to_string()) && !text.contains("other"),
             "{text}"
         );
-        out.as_object_mut().unwrap().remove("window");
+        // 두 번 묻는 사이 클러스터가 다른 것(기록 등)을 적으면 번호만 는다.
+        for key in ["window", "revision"] {
+            out.as_object_mut().unwrap().remove(key);
+        }
         answers.push(out);
     }
     assert_eq!(answers[0], answers[1]);
