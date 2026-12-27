@@ -5821,6 +5821,12 @@ async fn fault_tolerance_alerts() {
     };
     let mut lost = make("lost", bad("disk full"), &[no, ok, no, no, no]).await;
     make("twice", bad("no node"), &[no, ok, no, no]).await;
+    // 꺼진 VM은 보호할 것이 없다.
+    let mut stopped = make("stopped", bad("no node"), &[no, no, no]).await;
+    stopped.status.phase = VmPhase::Stopped;
+    c.update_status::<VmSpec>(stopped.id, &stopped.status)
+        .await
+        .unwrap();
     let mut moved = make("moved", FtState::Protected, &[]).await;
     let last = |at: i64| {
         Some(FtFailover {

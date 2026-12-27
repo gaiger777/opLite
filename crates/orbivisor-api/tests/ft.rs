@@ -2140,6 +2140,10 @@ async fn an_idle_guest_does_not() {
     still(false, false);
     k.keep(1, 70).await;
     k.keep(1, 90).await;
+    // 한 번 뒤처졌다가 따라잡았으면 다시 뒤처질 때 처음부터 센다.
+    still(false, true);
+    k.keep(1, 95).await;
+    k.keep(1, 100).await;
     assert_eq!(two.rig.ft(1).state, FtState::Protected);
 }
 
