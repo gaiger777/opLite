@@ -12,6 +12,7 @@ pub struct LocalRecords {
     pub run_dir: PathBuf,
     pub cluster_dir: PathBuf,
     pub replica_dir: PathBuf,
+    pub migration_disks: PathBuf,
 }
 
 impl orbivisor_api::LocalState for LocalRecords {
@@ -36,11 +37,16 @@ impl orbivisor_api::LocalState for LocalRecords {
                 crate::lockdown::STATE_FILE,
             ),
         ]);
-        for path in json_files(&self.replica_dir)
-            .map_err(|e| format!("cannot list {}: {e}", self.replica_dir.display()))?
-        {
-            let vm = path.file_stem().unwrap_or_default().to_string_lossy();
-            files.push((LocalFile::Replica, vm.into_owned(), path));
+        for (file, dir) in [
+            (LocalFile::Replica, &self.replica_dir),
+            (LocalFile::MigrationDisks, &self.migration_disks),
+        ] {
+            let found =
+                json_files(dir).map_err(|e| format!("cannot list {}: {e}", dir.display()))?;
+            for path in found {
+                let id = path.file_stem().unwrap_or_default().to_string_lossy();
+                files.push((file, id.into_owned(), path));
+            }
         }
         for (file, owner, path) in files {
             let body = match std::fs::read(&path) {
@@ -107,6 +113,11 @@ mod tests {
             (LocalFile::Pinning, format!("run/vm/{vm}/pinning.json")),
             (LocalFile::Pinning, format!("run/ct/{ct}/pinning.json")),
             (LocalFile::Lockdown, "data/lockdown.json".into()),
+            (
+                LocalFile::MigrationDisks,
+                format!("data/migration-disks/{vm}.json"),
+            ),
+            (LocalFile::ContainerEnded, format!("run/ct/{ct}/ended.json")),
         ];
         let records = LocalRecords {
             config: at("orbivisord.toml"),
@@ -114,6 +125,7 @@ mod tests {
             run_dir: at("run"),
             cluster_dir: at("cluster"),
             replica_dir: at("data/replicas"),
+            migration_disks: at("data/migration-disks"),
         };
         assert!(records.items().unwrap_err().contains("orbivisord.toml"));
         std::fs::write(at("orbivisord.toml"), "name = \"n\"").unwrap();

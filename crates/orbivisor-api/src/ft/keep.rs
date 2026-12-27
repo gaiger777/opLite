@@ -32,8 +32,9 @@ pub(super) struct Kept {
     behind: [Option<Instant>; 2],
 }
 
-/// `vm`을 마지막으로 이중화한 뒤 이어서 실패한 `vm-ft-protect`의 수와 마지막으로 실패한 때(유닉스 ms)
-pub(crate) fn failed_starts(tasks: &[Task], vm: Uuid) -> (u32, u64) {
+/// `vm`을 마지막으로 이중화한 뒤 이어서 실패한 `vm-ft-protect`의 수와 마지막으로 실패한 때(유닉스 ms). `since`(VM을 켠 때) 앞의 것은 세지
+/// 않는다: 다시 켠 VM은 앞 실패의 까닭을 물려받지 않는다.
+pub(crate) fn failed_starts(tasks: &[Task], vm: Uuid, since: u64) -> (u32, u64) {
     let mut ended: Vec<(u64, bool)> = tasks
         .iter()
         .filter(|t| t.spec.target == vm && t.spec.op == TaskOp::VmFtProtect)
@@ -42,10 +43,15 @@ pub(crate) fn failed_starts(tasks: &[Task], vm: Uuid) -> (u32, u64) {
             let ok = t.status.state == orbivisor_types::task::TaskState::Succeeded;
             (t.status.finished_at.unwrap_or(0), ok)
         })
+        .filter(|(at, _)| *at >= since)
         .collect();
     ended.sort_unstable();
     let failed = ended.iter().rev().take_while(|(_, ok)| !ok).count();
     (failed as u32, ended.last().map_or(0, |(at, _)| *at))
+}
+
+pub(crate) fn started_at(vm: &Vm) -> u64 {
+    vm.status.started_at.unwrap_or(0)
 }
 
 impl FtManager {
@@ -171,7 +177,7 @@ impl FtManager {
             | FtReason::GuestStalled
             | FtReason::Drained
             | FtReason::Failed { .. } => {
-                let (failed, last) = failed_starts(tasks, vm.id);
+                let (failed, last) = failed_starts(tasks, vm.id, started_at(vm));
                 let ahead = now.saturating_duration_since(Instant::now());
                 let ago = (now_ms() + ahead.as_millis() as u64).saturating_sub(last);
                 backoff(failed).saturating_sub(Duration::from_millis(ago))
@@ -354,6 +360,31 @@ fn backoff(failed: u32) -> Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 다시 켠 VM은 앞에서 실패한 만큼 기다리지 않는다.
+    #[test]
+    fn failures_before_the_vm_started_do_not_count() {
+        use orbivisor_types::resource::Resource;
+        use orbivisor_types::task::TaskState;
+        let vm = Uuid::from_u128(1);
+        let failed = |at: u64| -> Task {
+            let mut t: Task = Resource::new(
+                format!("t{at}"),
+                TaskSpec {
+                    op: TaskOp::VmFtProtect,
+                    target: vm,
+                    node: vm,
+                },
+            );
+            t.status.state = TaskState::Failed;
+            t.status.finished_at = Some(at);
+            t
+        };
+        let tasks = [failed(10), failed(20), failed(40)];
+        assert_eq!(failed_starts(&tasks, vm, 0), (3, 40));
+        assert_eq!(failed_starts(&tasks, vm, 30), (1, 40));
+        assert_eq!(failed_starts(&tasks, vm, 50), (0, 0));
+    }
 
     #[test]
     fn retries_slow_down_to_half_an_hour() {

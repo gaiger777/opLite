@@ -283,6 +283,18 @@ fn open_task(cluster: &Cluster, node: Uuid, op: impl Fn(&TaskOp) -> bool) -> Opt
         .map(|t| t.id)
 }
 
+/// 노드에 꾸러미를 까는 Task
+fn package_op(spec: &ClusterUpgradeSpec) -> TaskOp {
+    match spec.bundle {
+        Some(bundle) => TaskOp::NodePackageInstall {
+            bundle,
+            accept_loss: spec.rollback.as_ref().is_some_and(|r| r.accept_loss),
+            rollback: spec.rollback.is_some(),
+        },
+        None => TaskOp::NodeUpgrade,
+    }
+}
+
 async fn act(state: &AppState, spec: &ClusterUpgradeSpec, action: &Action) -> ActResult {
     let cluster = &state.cluster;
     let task = |r: Result<Task, crate::error::ApiError>| match r {
@@ -303,13 +315,7 @@ async fn act(state: &AppState, spec: &ClusterUpgradeSpec, action: &Action) -> Ac
             task(create_task(cluster, TaskOp::NodeDrain, *node, *node).await)
         }
         Action::Packages { node } => {
-            let op = match spec.bundle {
-                Some(bundle) => TaskOp::NodePackageInstall {
-                    bundle,
-                    accept_loss: spec.rollback.as_ref().is_some_and(|r| r.accept_loss),
-                },
-                None => TaskOp::NodeUpgrade,
-            };
+            let op = package_op(spec);
             if let Some(t) = open_task(cluster, *node, |open| *open == op) {
                 return ActResult::Task(t);
             }
@@ -370,5 +376,32 @@ async fn prune(cluster: &Cluster, upgrades: &[ClusterUpgrade]) {
                 tracing::info!(upgrade = %u.name, error = %e, "cannot prune a finished cluster upgrade")
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 롤백에서 고른 것이 설치 Task까지 간다. 보통 업그레이드의 Task는 내려 깔지 못한다.
+    #[test]
+    fn the_install_task_says_whether_it_goes_back() {
+        let bundle = Uuid::from_u128(9);
+        let op = |rollback: serde_json::Value| {
+            let mut spec = serde_json::json!({"packages": "file", "restart": "auto", "nodes": [], "bundle": bundle});
+            if !rollback.is_null() {
+                spec["rollback"] = rollback;
+            }
+            package_op(&serde_json::from_value(spec).unwrap())
+        };
+        let want = |rollback, accept_loss| TaskOp::NodePackageInstall {
+            bundle,
+            accept_loss,
+            rollback,
+        };
+        assert_eq!(op(serde_json::Value::Null), want(false, false));
+        assert_eq!(op(serde_json::json!({"features": []})), want(true, false));
+        let accepted = serde_json::json!({"features": [], "accept_loss": true});
+        assert_eq!(op(accepted), want(true, true));
     }
 }

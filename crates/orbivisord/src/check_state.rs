@@ -25,10 +25,20 @@ pub fn run() -> anyhow::Result<()> {
     Ok(out.flush()?)
 }
 
-/// root로 떴으면 빈 네트워크 이름 공간에서 권한 없는 사용자가 된다. 되돌릴 수 없다.
+/// 메모리가 모자라면 손님 VM보다 이 확인이 먼저 죽게 하고(데몬에서 물려받은 점수는 가장 늦게 죽는 쪽이다), 죽어도 상태가 든 메모리를 디스크에
+/// 남기지 않는다. root로 떴으면 빈 네트워크 이름 공간에서 권한 없는 사용자가 된다. 되돌릴 수 없다.
 #[cfg(target_os = "linux")]
 fn drop_privileges() -> std::io::Result<()> {
     const NOBODY: libc::id_t = 65534;
+    std::fs::write("/proc/self/oom_score_adj", "1000")?;
+    let none = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: 부르는 동안 살아 있는 값의 포인터다.
+    if unsafe { libc::setrlimit(libc::RLIMIT_CORE, &none) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
     // SAFETY: 포인터를 넘기지 않는(그룹 목록은 비움) 시스템 호출이고, 다른 스레드가 뜨기 전이다.
     let done = unsafe {
         libc::geteuid() != 0
@@ -175,6 +185,8 @@ fn local(file: LocalFile, body: &Value) -> Result<Value> {
         LocalFile::DiskMove => orbivisor_driver::qemu::recheck_disk_move(body),
         LocalFile::Pinning => rewrite::<types::runtime::RuntimePinning>(body),
         LocalFile::Lockdown => crate::lockdown::recheck(body),
+        LocalFile::MigrationDisks => orbivisor_api::recheck_disk_record(body),
+        LocalFile::ContainerEnded => rewrite::<orbivisor_driver::container::Ended>(body),
     }
 }
 

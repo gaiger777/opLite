@@ -308,7 +308,9 @@ it("uploads an update file, shows each node's preparation and upgrades from it",
   const previews: unknown[] = [];
   const calls: string[] = [];
   server.use(
-    http.get(apiUrl("/update-bundles"), () => HttpResponse.json({ key: true, items })),
+    http.get(apiUrl("/update-bundles"), () =>
+      HttpResponse.json({ key: true, rollback_floor: "0.1.24", items }),
+    ),
     http.post(apiUrl("/update-bundles/:key/actions/prepare"), ({ params }) => {
       calls.push(`prepare ${String(params.key)}`);
       return HttpResponse.json(BUNDLE, { status: 202 });
@@ -406,7 +408,9 @@ it("shows running versions, marks the files and names the one to delete when ful
   mockLists({ node: [running("n1", "0.1.26"), running("n2", "0.1.25")] as never[] });
   const items = [file("0.1.24"), file("0.1.25"), file("0.1.26")];
   server.use(
-    http.get(apiUrl("/update-bundles"), () => HttpResponse.json({ key: true, items })),
+    http.get(apiUrl("/update-bundles"), () =>
+      HttpResponse.json({ key: true, rollback_floor: "0.1.24", items }),
+    ),
     http.get(apiUrl("/cluster-upgrades"), () => HttpResponse.json({ items: [PAST] })),
   );
   const user = userEvent.setup();
@@ -459,7 +463,9 @@ it("lists unreadable records, asks to accept lost settings and starts the rollba
     ]),
   ];
   server.use(
-    http.get(apiUrl("/update-bundles"), () => HttpResponse.json({ key: true, items: bundles() })),
+    http.get(apiUrl("/update-bundles"), () =>
+      HttpResponse.json({ key: true, rollback_floor: "0.1.24", items: bundles() }),
+    ),
     http.post(apiUrl("/update-bundles/:key/actions/check-rollback"), () => {
       checks += 1;
       checking = false;
@@ -529,7 +535,11 @@ it("aborts a stopped upgrade and opens the rollback to the version it left", asy
   });
   server.use(
     http.get(apiUrl("/update-bundles"), () =>
-      HttpResponse.json({ key: true, items: [file("0.1.24"), file("0.1.25")] }),
+      HttpResponse.json({
+        key: true,
+        rollback_floor: "0.1.24",
+        items: [file("0.1.24"), file("0.1.25")],
+      }),
     ),
     http.get(apiUrl("/cluster-upgrades"), () => HttpResponse.json({ items: [stopped()] })),
     http.post(apiUrl("/cluster-upgrades/:key/actions/abort"), () => {

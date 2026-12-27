@@ -3377,7 +3377,7 @@ pub(super) fn ft_findings(
         let detail = if *c == AlertCondition::FtUnprotected {
             why.map(|why| format!("VM {} runs without its second copy: {why}", vm.name))
         } else if *c == AlertCondition::FtSeedFailed {
-            let (failed, _) = crate::ft::failed_starts(&tasks, vm.id);
+            let (failed, _) = crate::ft::failed_starts(&tasks, vm.id, crate::ft::started_at(vm));
             why.filter(|_| failed >= FT_FAILED_STARTS).map(|why| {
                 format!(
                     "VM {} could not be protected {failed} times in a row: {why}",

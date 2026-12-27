@@ -626,7 +626,8 @@
         "rollback_not_older": "되돌리려면 모든 노드가 {{version}} 이상이고 더 새 판인 노드가 있어야 합니다.",
         "rollback_unchecked": "{{version}}(으)로 되돌릴 수 있는지 한 시간 안에 확인하지 않은 노드가 있습니다. 이 창을 다시 열어 확인하세요.",
         "rollback_failed": "{{version}}(으)로 되돌릴 수 있는지 확인하지 못한 노드가 있습니다.",
-        "rollback_unreadable": "{{version}}이(가) 읽지 못하는 기록이 있습니다. 그 기록을 지우거나 새 기능을 끈 뒤 다시 하세요.",
+        "rollback_unreadable": "{{version}}이(가) 읽지 못하는 기록이 있습니다. 그 기록을 지우거나 새 기능을 끈 뒤 이 창을 다시 여세요.",
+        "rollback_vulnerable": "{{version}}에는 알려진 취약점이 있습니다: {{ids}}",
         "rollback_lossy": "{{version}}(으)로 되돌리면 일부 설정을 잃는 기록이 있습니다."
       },
       "history": {

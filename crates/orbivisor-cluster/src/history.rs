@@ -30,9 +30,10 @@ pub struct HistoryTotals {
     pub bytes: u64,
 }
 
-/// 스냅샷에 싣는 이력 줄: (종류, id, revision, 시각, lz4 줄 base64)
+/// 스냅샷에 싣는 이력 줄: (종류, id, revision, 시각, lz4 줄 base64). 종류는 글자 그대로 나른다: 앞 판으로 내려간 노드(계획 179)가 모르는
+/// 종류의 이력에 걸려 스냅샷을 받지도 만들지도 못하면 안 된다.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct SnapshotRow(pub Kind, pub Uuid, pub u64, pub u64, pub String);
+pub(crate) struct SnapshotRow(pub String, pub Uuid, pub u64, pub u64, pub String);
 
 /// 한 적용 묶음 동안 쓰는 이력 상태(한도와 합계는 묶음에 한 번 읽는다).
 pub(crate) struct Recorder {
@@ -266,9 +267,8 @@ pub(crate) fn snapshot_rows(txn: &redb::ReadTransaction) -> Result<Vec<SnapshotR
         let Some(bytes) = history.get((kind, id, rev.value()))? else {
             continue;
         };
-        let kind: Kind = serde_json::from_value(kind.into())?;
         out.push(SnapshotRow(
-            kind,
+            kind.to_string(),
             Uuid::from_u128(id),
             rev.value(),
             at_ms,
@@ -306,4 +306,40 @@ pub(crate) fn install_rows(
     put_json(meta, KEY_HISTORY_COUNT, &totals.count)?;
     put_json(meta, KEY_HISTORY_BYTES, &totals.bytes)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use redb::ReadableDatabase;
+
+    use crate::store::{Store, history_timeline};
+
+    /// 앞 판으로 내려간 노드(계획 179)는 모르는 종류의 이력도 그대로 받고 그대로 내준다. 목록에서만 빠진다.
+    #[test]
+    fn rows_of_an_unknown_kind_are_carried_but_not_listed() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("db")).unwrap();
+        let rows = vec![SnapshotRow(
+            "future-thing".into(),
+            Uuid::from_u128(7),
+            3,
+            4,
+            "eA==".into(),
+        )];
+        let txn = store.db().begin_write().unwrap();
+        install_rows(
+            &mut txn.open_table(HISTORY).unwrap(),
+            &mut txn.open_table(HISTORY_SEQ).unwrap(),
+            &mut txn.open_table(crate::store::META).unwrap(),
+            &rows,
+        )
+        .unwrap();
+        txn.commit().unwrap();
+        assert_eq!(
+            snapshot_rows(&store.db().begin_read().unwrap()).unwrap(),
+            rows
+        );
+        assert_eq!(history_timeline(store.db(), None, 10).unwrap(), []);
+    }
 }

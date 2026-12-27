@@ -200,6 +200,10 @@ pub enum TaskOp {
         #[serde(default, skip_serializing_if = "is_false")]
         #[cfg_attr(feature = "openapi", schema(default))]
         accept_loss: bool,
+        /// 롤백이 만든 것이다. 없으면 이 노드의 지금 판보다 낮은 묶음을 깔지 않는다.
+        #[serde(default, skip_serializing_if = "is_false")]
+        #[cfg_attr(feature = "openapi", schema(default))]
+        rollback: bool,
     },
     /// 준비한 묶음의 판이 이 노드의 지금 상태를 읽을 수 있는지 그 판의 `check-state`로 본다(계획 179). 결과는 묶음
     /// `status.nodes[].rollback`. 모든 노드가 `upgrade-rollback`을 알 때만 만든다.

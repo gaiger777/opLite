@@ -8,10 +8,12 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
-use orbivisor_types::resource::ResourceSpec;
+use orbivisor_cluster::Cluster;
+use orbivisor_types::resource::{Kind, ResourceSpec};
 use orbivisor_types::state_check::{
-    CHECK_FORMAT, CheckItem, MAX_PROBLEMS, StateProblemLevel, StateReport,
+    CHECK_FORMAT, CheckItem, MAX_PROBLEMS, StateProblem, StateProblemLevel, StateReport,
 };
+use orbivisor_types::task::TaskSpec;
 use orbivisor_types::update_bundle::{PackageKind, RollbackSeen, UpdateBundle, UpdateBundleSpec};
 use serde_json::Value;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -28,6 +30,8 @@ const MAX_BINARY: u64 = 512 << 20;
 const MAX_ANSWER: u64 = 4 << 20;
 /// 꺼내기와 확인마다의 한도
 const TIMEOUT: Duration = Duration::from_secs(300);
+/// 다른 노드가 막 만든 기록이 오기를, 로그가 치워지기를 기다리는 한도
+const CATCH_UP: Duration = Duration::from_secs(30);
 
 /// 이 노드의 설정 파일과 로컬 기록([`CheckItem::Config`]·[`CheckItem::File`]). 막히는 스레드에서 부른다.
 pub trait LocalState: Send + Sync {
@@ -41,10 +45,10 @@ impl BundleInstaller {
     /// Task `node-rollback-check`: 확인하고 결과를 묶음 상태에 쓴다.
     pub(crate) async fn rollback_check(&self, node: Uuid, id: Uuid) -> Result<(), String> {
         let bundle = self.bundle(id)?;
-        if !bundle.status.nodes.contains_key(&node) {
-            return Err("prepare the update bundle on this node first".into());
-        }
-        let result = self.check_rollback(&bundle).await;
+        let result = match bundle.status.nodes.contains_key(&node) {
+            true => self.check_rollback(&bundle).await,
+            false => Err("prepare the update bundle on this node first".into()),
+        };
         let seen = self.tools.rollback_seen(&result);
         self.record(node, id, |n| n.rollback = Some(seen.clone()))
             .await
@@ -52,35 +56,79 @@ impl BundleInstaller {
         result.map(drop)
     }
 
-    /// 묶음의 판이 지금 상태를 읽을 수 있는지([`BundleTools::check_state`])
+    /// 묶음의 판이 지금 상태를 읽을 수 있는지([`BundleTools::check_state`]). 앞 판이 모르는 종류의 끝난 Task는 읽지 못하는 것이 아니라
+    /// 잃는 것으로 본다: 깔기 직전에 [`Self::drop_unreadable_tasks`]가 지운다.
     pub(crate) async fn check_rollback(
         &self,
         bundle: &UpdateBundle,
     ) -> Result<StateReport, String> {
         let cluster = self.files.cluster.clone();
-        // 다른 노드가 막 만든 기록도 보게 한다.
-        cluster.read_barrier().await.map_err(|e| e.to_string())?;
+        // 다른 노드가 막 만든 기록도 보게 한다(리더가 아닌 노드에서도 된다).
+        cluster
+            .read_index(CATCH_UP)
+            .await
+            .map_err(|e| e.to_string())?;
+        // 치우지 못했으면 남은 로그를 그대로 확인한다.
+        if let Err(e) = cluster.compact_log(CATCH_UP).await {
+            tracing::warn!(error = %e, "cannot compact the log before checking a rollback");
+        }
         let read = move || {
             let (_, state) = cluster.export_state().map_err(|e| e.to_string())?;
             let log = cluster.raw_log().map_err(|e| e.to_string())?;
             Ok((state, log))
         };
-        self.tools.check_state(bundle, read).await
+        let mut report = self.tools.check_state(bundle, read).await?;
+        for p in &mut report.problems {
+            if finished_task(&self.files.cluster, p) {
+                p.level = StateProblemLevel::Lossy;
+            }
+        }
+        Ok(report)
     }
+
+    /// 앞 판이 모르는 종류의 끝난 Task를 지운다. 잃어도 된다고 한 뒤에만 부른다.
+    pub(crate) async fn drop_unreadable_tasks(&self, report: &StateReport) -> Result<(), String> {
+        let cluster = &self.files.cluster;
+        let mut dropped = 0;
+        for p in &report.problems {
+            if let (true, true, Some(id)) = (p.paths.is_empty(), finished_task(cluster, p), p.id) {
+                let gone = cluster.delete::<TaskSpec>(id, None).await;
+                gone.map_err(|e| format!("cannot delete task {:?}: {e}", p.name))?;
+                dropped += 1;
+            }
+        }
+        if dropped > 0 {
+            tracing::info!(count = dropped, version = %report.version, "deleted finished tasks that the older version cannot read");
+            let compacted = cluster.compact_log(CATCH_UP).await;
+            compacted.map_err(|e| format!("cannot compact the log: {e}"))?;
+        }
+        Ok(())
+    }
+}
+
+fn finished_task(cluster: &Cluster, p: &StateProblem) -> bool {
+    p.what == Kind::Task.as_str()
+        && p.id
+            .and_then(|id| cluster.get::<TaskSpec>(id).ok().flatten())
+            .is_some_and(|t| t.status.state.is_finished())
 }
 
 impl BundleTools {
     pub(crate) fn rollback_seen(&self, result: &Result<StateReport, String>) -> RollbackSeen {
+        let mut report = result.as_ref().ok().cloned();
+        if let Some(r) = &mut report {
+            r.cap(MAX_PROBLEMS);
+        }
         RollbackSeen {
             at: crate::auth::unix_now(),
             from: self.build.clone(),
             error: result.as_ref().err().cloned(),
-            report: result.as_ref().ok().cloned(),
+            report,
         }
     }
 
     /// 묶음의 판이 `read`가 준 상태([`Snapshot`])와 이 노드의 로컬 기록을 읽을 수 있는지. 읽지 못하는 기록이 있는 것은 오류가 아니라
-    /// 답이다.
+    /// 답이다. 문제를 자르지 않고 준다.
     pub(crate) async fn check_state(
         &self,
         bundle: &UpdateBundle,
@@ -103,7 +151,7 @@ impl BundleTools {
             }
         }
         self.check_signatures(bundle.id, &plan).await?;
-        let input = self.state_input(read).await?;
+        let (input, sent) = self.state_input(read).await?;
         let dir = self
             .root
             .join(bundle.id.to_string())
@@ -120,16 +168,33 @@ impl BundleTools {
                 old.version
             ));
         }
+        if old.checked != sent {
+            return Err(format!(
+                "Orbivisor {version} checked {} of {sent} records",
+                old.checked
+            ));
+        }
+        if old.more > 0 {
+            // 잘린 답에서 지금 판도 잃는 것을 빼면, 적지 않은 문제가 없는 것처럼 보인다.
+            return Err(format!(
+                "Orbivisor {version} found too many problems to list"
+            ));
+        }
         let mut report = old.without(&ask(&self.exe, &input, &self.build).await?);
-        report.cap(MAX_PROBLEMS);
+        for p in &mut report.problems {
+            // 세션의 이름은 쿠키의 해시다.
+            if p.what == Kind::Session.as_str() {
+                p.name = p.id.map(|id| id.to_string()).unwrap_or_default();
+            }
+        }
         Ok(report)
     }
 
-    /// `check-state`의 표준 입력
+    /// `check-state`의 표준 입력과 거기 든 기록 수(머리는 빼고)
     async fn state_input(
         &self,
         read: impl FnOnce() -> Result<Snapshot, String> + Send + 'static,
-    ) -> Result<Vec<u8>, String> {
+    ) -> Result<(Vec<u8>, u64), String> {
         let local = self.local.clone();
         let data_format = self.data_format;
         tokio::task::spawn_blocking(move || {
@@ -167,7 +232,7 @@ impl BundleTools {
                 serde_json::to_writer(&mut out, item).map_err(|e| e.to_string())?;
                 out.push(b'\n');
             }
-            Ok(out)
+            Ok((out, items.len() as u64 - 1))
         })
         .await
         .map_err(|e| e.to_string())?
@@ -228,12 +293,14 @@ impl BundleTools {
 
 impl BundleTools {
     /// 데몬이 멈춘 노드에서 앞 판으로 내려가기(`orbivisord rollback-local`): 이 노드에 온전히 있는 앞 판 묶음 가운데 가장 높은
-    /// 것으로, 화면과 같은 확인을 지나야 깐다. `yes`가 아니면 할 일만 `out`에 쓴다. 깔았으면 그 판을 돌려준다.
+    /// 것으로, 화면과 같은 확인을 지나야 깐다. `yes`가 아니면 할 일만 `out`에 쓴다. 깔았으면 그 판을 돌려준다. `stopped`는 데몬이 여전히
+    /// 멈춰 있는지: 확인하는 사이 다시 떠서 상태를 바꿨으면 깔지 않는다.
     pub async fn go_back(
         &self,
         (state, log): Snapshot,
         yes: bool,
         accept_loss: bool,
+        stopped: impl Fn() -> Result<(), String>,
         out: &mut (dyn std::io::Write + Send),
     ) -> Result<Option<String>, String> {
         let bundle = self.rollback_target(&state).await?;
@@ -245,7 +312,10 @@ impl BundleTools {
             self.build
         ))?;
         let report = self.check_state(&bundle, move || Ok((state, log))).await?;
-        say(format!("checked {} records", report.checked))?;
+        say(format!(
+            "checked {} records of this node; records made on other nodes after it stopped are not among them",
+            report.checked
+        ))?;
         for p in &report.problems {
             let level = match p.level {
                 StateProblemLevel::Unreadable => "unreadable",
@@ -267,6 +337,7 @@ impl BundleTools {
             ))?;
             return Ok(None);
         }
+        stopped()?;
         let status = tokio::process::Command::new("sh")
             .args(["-c", &command])
             .stdin(Stdio::null())
@@ -312,20 +383,37 @@ impl BundleTools {
     }
 }
 
-/// 이 답으로 내려가도 되는지. 안 되면 무엇 때문인지(종류와 이름)
+/// 확인에서 나온 기록의 이름을 볼 수 있는지: 사용자·토큰·realm처럼 관리자만 읽는 종류도 들어 있다.
+pub(crate) fn sees_names(state: &crate::AppState, principal: &crate::auth::Principal) -> bool {
+    use orbivisor_types::authz::Privilege;
+    let root = orbivisor_types::authz_eval::AuthzTarget::Root;
+    state.authz.allows(principal, Privilege::ClusterAdmin, root)
+}
+
+/// 이 답으로 내려가도 되는지. 안 되면 무엇 때문인지(종류와 수. 이름은 묶음의 확인 결과에 있고 관리자만 본다)
 pub(crate) fn may_go_back(report: &StateReport, accept_loss: bool) -> Result<(), String> {
     let version = &report.version;
-    if let Some(names) = named(report, StateProblemLevel::Unreadable) {
+    if let Some(kinds) = kinds(report, StateProblemLevel::Unreadable) {
         return Err(format!(
-            "Orbivisor {version} cannot read the current state: {names}"
+            "Orbivisor {version} cannot read the current state: {kinds}"
         ));
     }
-    match named(report, StateProblemLevel::Lossy) {
-        Some(names) if !accept_loss => Err(format!(
-            "Orbivisor {version} would lose settings of {names}; accept the loss to go back"
+    match kinds(report, StateProblemLevel::Lossy) {
+        Some(kinds) if !accept_loss => Err(format!(
+            "Orbivisor {version} would lose settings: {kinds}; accept the loss to go back"
         )),
         _ => Ok(()),
     }
+}
+
+/// `level`인 문제의 종류마다 수. 없으면 `None`
+pub(crate) fn kinds(report: &StateReport, level: StateProblemLevel) -> Option<String> {
+    let mut count = std::collections::BTreeMap::new();
+    for p in report.problems.iter().filter(|p| p.level == level) {
+        *count.entry(p.what.as_str()).or_insert(0) += 1;
+    }
+    let all: Vec<String> = count.iter().map(|(k, n)| format!("{n} {k}")).collect();
+    (!all.is_empty()).then(|| all.join(", "))
 }
 
 /// `level`인 문제의 종류와 이름(다섯까지, 나머지는 수). 없으면 `None`
@@ -343,7 +431,7 @@ pub(crate) fn named(report: &StateReport, level: StateProblemLevel) -> Option<St
         .take(5)
         .map(|p| format!("{} {:?}", p.what, p.name))
         .collect();
-    let rest = (found.len() - out.len()) as u64 + report.more;
+    let rest = found.len() - out.len();
     if rest > 0 {
         out.push(format!("and {rest} more"));
     }

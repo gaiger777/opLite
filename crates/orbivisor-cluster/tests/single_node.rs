@@ -542,4 +542,12 @@ async fn raw_log_returns_every_remaining_entry() {
             *entry
         );
     }
+    // 치우면 지난 쓰기는 스냅샷에만 남고, 그 뒤로도 쓰고 읽는다.
+    c.compact_log(std::time::Duration::from_secs(10))
+        .await
+        .unwrap();
+    assert_eq!(c.raw_log().unwrap(), []);
+    c.create(&volume("d")).await.unwrap();
+    assert_eq!(c.raw_log().unwrap().len(), 1);
+    assert_eq!(c.list::<VolumeSpec>().unwrap().1.len(), 4);
 }

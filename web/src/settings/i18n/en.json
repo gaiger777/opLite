@@ -626,7 +626,8 @@
         "rollback_not_older": "To roll back, every node must run {{version}} or newer and at least one must run a newer version.",
         "rollback_unchecked": "Some nodes have not checked in the last hour whether they can go back to {{version}}. Open this dialog again to check.",
         "rollback_failed": "Some nodes could not check whether they can go back to {{version}}.",
-        "rollback_unreadable": "{{version}} cannot read some records. Delete them or turn off the new feature, then try again.",
+        "rollback_unreadable": "{{version}} cannot read some records. Delete them or turn off the new feature, then open this dialog again.",
+        "rollback_vulnerable": "{{version}} has known vulnerabilities: {{ids}}",
         "rollback_lossy": "Some records would lose settings when going back to {{version}}."
       },
       "history": {

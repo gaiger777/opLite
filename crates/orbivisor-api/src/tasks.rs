@@ -1751,9 +1751,11 @@ async fn perform(ctx: &Ctx, task: &Task, resume: bool) -> Result<Option<String>,
         TaskOp::NodePackageInstall {
             bundle,
             accept_loss,
+            rollback,
         } => match &ctx.config.bundles {
             Some(b) => {
-                boxed(|| b.install(ctx.config.node, task.id, *bundle, *accept_loss, resume)).await
+                let how = (*rollback, *accept_loss);
+                boxed(|| b.install(ctx.config.node, task.id, *bundle, how, resume)).await
             }
             None => Err("this node cannot install update bundles".into()),
         },

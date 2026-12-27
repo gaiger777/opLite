@@ -116,16 +116,17 @@ export function useRunningVersions(): { version: string; nodes: string[] }[] {
     .sort((a, b) => compareVersions(a.version, b.version));
 }
 
-/** 묶음의 쓰임(계획 179): 도는 판, 되돌릴 바로 앞 판, 되돌릴 수 있는 더 앞 판 */
+/** 묶음의 쓰임(계획 179): 도는 판, 되돌릴 바로 앞 판, 되돌릴 수 있는 더 앞 판. `floor`보다 낮은 판으로는 되돌리지 못한다. */
 export function bundleUse(
   bundles: Bundle[],
   running: { version: string }[],
+  floor: string,
 ): Map<string, "current" | "rollback" | "older"> {
   const newest = running.at(-1)?.version;
   const use = new Map<string, "current" | "rollback" | "older">();
   if (newest === undefined) return use;
   const older = bundles
-    .filter((b) => compareVersions(b.version, newest) < 0)
+    .filter((b) => compareVersions(b.version, newest) < 0 && compareVersions(b.version, floor) >= 0)
     .sort((a, b) => compareVersions(b.version, a.version));
   older.forEach((b, i) => use.set(b.id, i === 0 ? "rollback" : "older"));
   const current = bundles.find((b) => b.version === newest);
@@ -152,7 +153,7 @@ export function BundleList({
   const [error, setError] = useState<string | null>(null);
   const items = bundles.data?.items ?? [];
   const running = useRunningVersions();
-  const use = bundleUse(items, running);
+  const use = bundleUse(items, running, bundles.data?.rollback_floor ?? "");
   if (items.length === 0 && running.length === 0) {
     return null;
   }

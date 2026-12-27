@@ -140,6 +140,7 @@ pub fn bundle_tools(
             run_dir: config.run_dir.clone(),
             cluster_dir: cluster_dir(config),
             replica_dir: config.data_dir.join(REPLICAS_DIR),
+            migration_disks: config.data_dir.join(MIGRATION_DISKS_DIR),
         })),
     })
 }

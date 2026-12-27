@@ -5,7 +5,7 @@ mod build;
 mod config;
 pub(crate) mod console;
 mod driver;
-mod ended;
+pub(crate) mod ended;
 mod ids;
 mod isolation;
 #[cfg(target_os = "linux")]

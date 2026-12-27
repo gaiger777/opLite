@@ -1286,7 +1286,10 @@ mod tests {
                     record(s, &action, ActResult::Task(t), now);
                     let n = self.obs.nodes.get_mut(node).unwrap();
                     n.started_at = Some(now);
-                    n.version = Some("0.2.0".into());
+                    n.version = spec.to_version.clone();
+                    if let Some(r) = &spec.rollback {
+                        n.features.retain(|f| r.features.contains(f));
+                    }
                     // 리더가 다시 켜지면 리더가 바뀐다.
                     if self.obs.leader == Some(*node) {
                         self.obs.leader = self.obs.nodes.keys().find(|n| *n != node).copied();
@@ -1555,6 +1558,35 @@ mod tests {
         };
         assert!(problems(&["a", "b", "new"]).is_empty());
         assert_eq!(problems(&["a", "c", "new"]), ["features went missing: c"]);
+    }
+
+    /// 셋 가운데 하나가 이미 앞 판이면 건너뛰고, 나머지는 하나씩 내려가 끝난다.
+    #[test]
+    fn a_rollback_goes_down_node_by_node() {
+        let mut spec = spec(&[1, 2, 3]);
+        spec.packages = PackageStep::File;
+        spec.bundle = Some(id(99));
+        spec.from_version = Some("0.1.1".into());
+        spec.to_version = Some("0.1.0".into());
+        spec.nodes[1].skip = Some("already".into());
+        spec.rollback = Some(RollbackSpec {
+            features: vec!["a".into(), "b".into()],
+            accept_loss: false,
+        });
+        let mut w = World::new(&[1, 2, 3], 1);
+        for n in [1, 3] {
+            let seen = w.obs.nodes.get_mut(&id(n)).unwrap();
+            seen.version = Some("0.1.1".into());
+            seen.features.push("new".into());
+        }
+        let mut s = ClusterUpgradeStatus::new(&spec, 0, None);
+        w.run(&spec, &mut s, 500);
+        assert_eq!(s.state, UpgradeState::Succeeded, "{:?}", w.log);
+        let states: Vec<_> = s.nodes.iter().map(|n| n.state).collect();
+        assert_eq!(
+            states,
+            [NodeState::Done, NodeState::Skipped, NodeState::Done]
+        );
     }
 
     #[test]

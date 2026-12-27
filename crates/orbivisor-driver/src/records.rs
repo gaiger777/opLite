@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use orbivisor_types::state_check::LocalFile;
 
-use crate::container::unit::LAUNCH_FILE;
+use crate::container::{ended, unit::LAUNCH_FILE};
 use crate::qemu::{CVM_FILE, HARDWARE_FILE, PINNING_FILE, disk_move, ft, live_restore};
 
 /// 기록마다 종류·VM id·파일. 있을 수 있는 자리를 모두 주므로 없는 파일은 부르는 쪽이 건너뛴다.
@@ -25,6 +25,7 @@ pub fn local_records(
             run_dir.join("ct"),
             &[
                 (LocalFile::Container, LAUNCH_FILE),
+                (LocalFile::ContainerEnded, ended::FILE),
                 (LocalFile::Hardware, HARDWARE_FILE),
                 (LocalFile::Pinning, PINNING_FILE),
             ],

@@ -93,7 +93,7 @@
   | 못 풀면 | 파일 |
   |---|---|
   | 일이 멈추거나 자료를 잃음 → `unreadable`로 막음 | FT 보조의 `seat.json`(보조를 맡은 것을 잊음), 컨테이너 `container.json`(다루지 못함), `live-restore.json`, 복제 기록 `replicas/*.json`, 투표 노드 둘의 `promote.json`·`promoted.json`, 계량 `metering/open.json`과 보낼 묶음, `metering.redb`의 줄 |
-  | 조용히 없는 것으로 봄 → `unreadable`로 알림 | `hardware.json`, `confidential.json`, `disk-move.json`, `pinning.json`, `lockdown.json` |
+  | 조용히 없는 것으로 봄 → `unreadable`로 알림 | `hardware.json`, `confidential.json`, `disk-move.json`, `pinning.json`, `lockdown.json`, 옮기기 정리 기록 `migration-disks/*.json`, 컨테이너가 끝난 까닭 `ended.json` |
   | 다시 만들어짐 → 보지 않음 | SMART 기준값, vGPU 형식 표, 함대 캐시 |
   | 판이 높으면 옆으로 치우고 새로 만듦 → 지난 그래프·흐름이 안 보인다고 알림 | 지표(`rrd.rs`의 `VERSION`), 흐름 `flows.redb`(`STORE_VERSION`) |
 
@@ -103,3 +103,13 @@
 - **지킴이는 새 판 그대로 남는다**: 앞 판 데몬이 `container.json`을 고쳐 쓰면(NIC·CPU) 새 판만 아는 칸이 사라지고, 새 판의 지킴이가 손님 재부팅 때
   그것을 읽는다. 이 파일의 `lossy`도 보인다.
 - **FT 짝**: 두 노드의 판이 다른 동안은 앞 판·새 판의 박동(`FtBeats`)이 서로 풀려야 한다. 올릴 때와 같은 조건이라 따로 막지 않는다.
+
+## 9. 검토 뒤 바꾼 것 (12-28)
+
+- **지우면 내려간다**: 지운 기록의 흔적이 막지 않게, 확인 직전에 스냅샷을 만들고 그 앞의 로그를 치운다. 설정 이력의 종류는 글자 그대로 나른다
+  (0.1.24가 되돌릴 수 있는 가장 낮은 판이라 모든 대상이 이 코드를 가진다). 앞 판이 모르는 종류의 끝난 Task는 `lossy`로 보이고 받아들이면 깔기 직전에
+  지운다. 멈춘 노드(`rollback-local`)는 치우지 못하므로 막히면 다시 합류한다.
+- 설치 Task에 `rollback`이 없으면 낮은 판을 깔지 않는다. 확인은 리더가 아닌 노드에서도 되게 `read_index`로 기다린다.
+- 앞 판의 답이 잘렸거나 받은 기록 수가 보낸 수와 다르면 오류다. `false`인 칸도 잃는 것으로 센다(지금 판도 똑같이 버리는 것은 빠진다).
+- 기록의 이름은 관리자만 본다. 세션은 id로만 보인다. 확인 프로세스는 메모리가 모자랄 때 손님 VM보다 먼저 죽는다.
+- 가입 토큰은 확인하지 않는다(상태 내보내기에서 빠지고, 한 시간이면 끝난다).

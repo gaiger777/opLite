@@ -255,6 +255,7 @@ pub use janitor::{ClusterJanitor, ClusterJanitorConfig};
 pub use key_ring::TpmSeal;
 pub use key_ring::{KeyRing, KeyRingKeeper, KeyRingKeeperConfig};
 pub use lb_autoscale::{AUTOSCALE_INTERVAL, AutoscaleKeeper, AutoscaleTicker};
+pub use migration_disks::recheck_disk_record;
 pub use overcommit_api::install_new_cluster_overcommit;
 pub use ovn_pins::{
     problems as ovn_pin_problems, publish as publish_ovn_pins, trusted_pins as trusted_ovn_pins,

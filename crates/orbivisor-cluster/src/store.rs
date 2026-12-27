@@ -506,7 +506,10 @@ pub(crate) fn history_timeline(
         }
         let (rev, v) = item?;
         let (kind, id, _, _) = v.value();
-        if let Some(bytes) = history.get((kind, id, rev.value()))? {
+        // 앞 판으로 내려가면(계획 179) 새 판만 아는 종류의 줄이 남아 있다: 목록에서만 뺀다.
+        if Kind::parse(kind).is_some()
+            && let Some(bytes) = history.get((kind, id, rev.value()))?
+        {
             out.push(crate::history::decode(bytes.value())?);
         }
     }

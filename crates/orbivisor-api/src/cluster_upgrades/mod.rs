@@ -267,6 +267,32 @@ fn rollback_checks(
     (out, features)
 }
 
+/// 내려갈 판에 알려진 취약점이 있는지(가져온 권고 파일, 계획 143-5b)
+fn vulnerable(
+    c: &orbivisor_cluster::Cluster,
+    version: &str,
+) -> Result<Option<UpgradeCheck>, ApiError> {
+    use orbivisor_types::advisory::{ADVISORIES_NAME, AdvisoriesSpec, affects};
+    let stored = c.get_by_name::<AdvisoriesSpec>(ADVISORIES_NAME)?;
+    let known = stored.map(|a| a.spec.advisories()).unwrap_or_default();
+    let ids: Vec<String> = known
+        .into_iter()
+        .filter(|a| a.component == "orbivisord" && affects(&a.affected, version) == Some(true))
+        .map(|a| format!("{} ({})", a.id, a.severity.as_str()))
+        .collect();
+    if ids.is_empty() {
+        return Ok(None);
+    }
+    let mut k = check(
+        "rollback_vulnerable",
+        CheckLevel::Warning,
+        format!("{version} has known vulnerabilities: {}", ids.join(", ")),
+    );
+    k.params.insert("version".into(), version.into());
+    k.params.insert("ids".into(), ids.join(", "));
+    Ok(Some(k))
+}
+
 /// 묶음으로 올릴 수 있는지: 노드마다 준비됐는지, 낮은 판이 아닌지, 할 일이 있는지
 fn bundle_checks(b: &Chosen, nodes: &[Node]) -> Vec<UpgradeCheck> {
     let mut out = Vec::new();
@@ -424,6 +450,7 @@ pub(crate) fn build_plan(
             let now = crate::backups::now();
             let (found, features) = rollback_checks(b, &nodes, opts.accept_loss, now);
             checks.extend(found);
+            checks.extend(vulnerable(c, &b.version)?);
             rollback = Some(RollbackSpec {
                 features,
                 accept_loss: opts.accept_loss,
@@ -500,22 +527,19 @@ pub(crate) fn build_plan(
         k.params.insert("hours".into(), hours.to_string());
         checks.push(k);
     }
-    // 판
-    let from_version = nodes
-        .iter()
-        .filter_map(|n| n.status.version.clone())
-        .min_by(|a, b| {
-            orbivisor_types::upgrade::major_minor(a)
-                .cmp(&orbivisor_types::upgrade::major_minor(b))
-                .then(a.cmp(b))
-        });
-    // 내려가면 가장 높은 판에서 온다.
-    let highest = || {
-        let versions = nodes.iter().filter_map(|n| n.status.version.clone());
-        versions.max_by(|a, b| version::compare(a, b))
+    // 판(위트니스는 이 업그레이드가 다루지 않는다)
+    let versions = || {
+        let nodes = nodes.iter().filter(|n| !n.spec.witness);
+        nodes.filter_map(|n| n.status.version.clone())
     };
+    let from_version = versions().min_by(|a, b| {
+        orbivisor_types::upgrade::major_minor(a)
+            .cmp(&orbivisor_types::upgrade::major_minor(b))
+            .then(a.cmp(b))
+    });
+    // 내려가면 가장 높은 판에서 온다.
     let from_version = if opts.rollback {
-        highest()
+        versions().max_by(|a, b| version::compare(a, b))
     } else {
         from_version
     };
@@ -810,15 +834,26 @@ pub async fn check_upgrade(
     Ok(Json(build_plan(&state, &UpgradeOptions::default())?.0))
 }
 
-/// 고른 것(꾸러미 단계, 다시 켜기, 되돌리기, VM별 처리)으로 사전 점검과 계획을 낸다.
+/// 고른 것(꾸러미 단계, 다시 켜기, 되돌리기, VM별 처리)으로 사전 점검과 계획을 낸다. 앞 판이 읽지 못하는 기록의 이름은 관리자만 본다.
 #[utoipa::path(post, path = "/cluster-upgrades/preview", tag = "cluster",
     request_body = UpgradeOptions,
     responses((status = 200, body = UpgradePlan), (status = "4XX", body = crate::error::ErrorBody)))]
 pub async fn preview_upgrade(
     State(state): State<Arc<AppState>>,
+    principal: Principal,
     Json(opts): Json<UpgradeOptions>,
 ) -> Result<Json<UpgradePlan>, ApiError> {
-    Ok(Json(build_plan(&state, &opts)?.0))
+    let mut plan = build_plan(&state, &opts)?.0;
+    if !crate::rollback_check::sees_names(&state, &principal) {
+        let names = ["rollback_unreadable", "rollback_lossy"];
+        let checks = plan.checks.iter_mut();
+        for k in checks.filter(|k| names.contains(&k.code.as_str())) {
+            for n in &mut k.nodes {
+                n.truncate(n.find(" (").unwrap_or(n.len()));
+            }
+        }
+    }
+    Ok(Json(plan))
 }
 
 /// 업그레이드를 시작한다(202 — 리더가 곧 첫 노드를 유지보수로 바꾼다). 모든 노드가 `cluster-upgrade`를 알아야 하고(409
@@ -892,7 +927,11 @@ pub async fn create_upgrade(
         upgrade.spec.packages,
         match (upgrade.spec.bundle, &upgrade.spec.to_version) {
             (Some(id), Some(v)) => {
-                let what = if opts.rollback { "rollback to " } else { "" };
+                let what = match (opts.rollback, opts.accept_loss) {
+                    (true, true) => "rollback, loss accepted, to ",
+                    (true, false) => "rollback to ",
+                    _ => "",
+                };
                 format!(" ({what}update-bundle {v} {id})")
             }
             _ => String::new(),

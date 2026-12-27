@@ -120,7 +120,9 @@ impl BundleFiles {
             let Ok(id) = name.strip_prefix(".part-").unwrap_or(&name).parse::<Uuid>() else {
                 continue;
             };
-            if name.starts_with(".part-") || !bundles.iter().any(|b| b.id == id) {
+            if !name.starts_with(".part-") && bundles.iter().any(|b| b.id == id) {
+                remove_old_checks(&e.path()).await;
+            } else {
                 tracing::info!(path = %e.path().display(), "removing a leftover update bundle");
                 if let Err(e) = tokio::fs::remove_dir_all(e.path()).await {
                     tracing::warn!(error = %e, "cannot remove a leftover update bundle");
@@ -388,6 +390,8 @@ pub struct UpdateBundleView {
 pub struct UpdateBundleList {
     /// 이 노드에 확인 키가 있는지(없으면 올리기를 거절한다)
     pub key: bool,
+    /// 되돌릴 수 있는 가장 낮은 판(계획 179)
+    pub rollback_floor: String,
     pub items: Vec<UpdateBundleView>,
 }
 
@@ -422,7 +426,10 @@ fn view(cluster: &Cluster, b: &UpdateBundle) -> Result<UpdateBundleView, ApiErro
                 .into(),
                 error: seen.and_then(|s| s.error.clone()).filter(|_| !preparing),
                 files: seen.map(|s| s.files.clone()).unwrap_or_default(),
-                rollback: seen.and_then(|s| s.rollback.clone()),
+                // 다른 판에서 한 확인은 지금 노드의 답이 아니다.
+                rollback: seen
+                    .and_then(|s| s.rollback.clone())
+                    .filter(|r| Some(&r.from) == n.status.version.as_ref()),
                 checking: running(TaskOp::NodeRollbackCheck { bundle: b.id }),
             }
         })
@@ -598,20 +605,31 @@ async fn prepare_all(state: &AppState, bundle: &UpdateBundle) -> Result<(), ApiE
     Ok(())
 }
 
-/// 올린 묶음(새것부터)과 노드마다의 준비, 이 노드에 확인 키가 있는지
+/// 올린 묶음(새것부터)과 노드마다의 준비, 이 노드에 확인 키가 있는지. 되돌리기 확인에서 나온 기록의 이름은 관리자만 보고, 다른 사용자는
+/// 수(`more`)만 본다.
 #[utoipa::path(get, path = "/update-bundles", tag = "cluster",
     responses((status = 200, body = UpdateBundleList), (status = "4XX", body = crate::error::ErrorBody)))]
 pub async fn list_bundles(
     State(state): State<Arc<AppState>>,
+    principal: Principal,
 ) -> Result<Json<UpdateBundleList>, ApiError> {
     let mut bundles = state.cluster.list::<UpdateBundleSpec>()?.1;
     bundles.sort_by_key(|b| std::cmp::Reverse(b.id));
+    let mut items = bundles
+        .iter()
+        .map(|b| view(&state.cluster, b))
+        .collect::<Result<Vec<_>, _>>()?;
+    if !crate::rollback_check::sees_names(&state, &principal) {
+        let nodes = items.iter_mut().flat_map(|b| &mut b.nodes);
+        for r in nodes.filter_map(|n| n.rollback.as_mut()?.report.as_mut()) {
+            r.more += r.problems.len() as u64;
+            r.problems.clear();
+        }
+    }
     Ok(Json(UpdateBundleList {
         key: state.advisory_key.is_some(),
-        items: bundles
-            .iter()
-            .map(|b| view(&state.cluster, b))
-            .collect::<Result<_, _>>()?,
+        rollback_floor: ROLLBACK_FLOOR.into(),
+        items,
     }))
 }
 
@@ -1161,7 +1179,7 @@ impl BundleInstaller {
         node: Uuid,
         task: Uuid,
         id: Uuid,
-        accept_loss: bool,
+        (rollback, accept_loss): (bool, bool),
         resume: bool,
     ) -> Result<(), String> {
         if resume {
@@ -1170,7 +1188,11 @@ impl BundleInstaller {
             return self
                 .tools
                 .units
-                .run_bundle(task, true, self.install_script(node, id, accept_loss))
+                .run_bundle(
+                    task,
+                    true,
+                    self.install_script(node, id, rollback, accept_loss),
+                )
                 .await;
         }
         if let Some(other) = crate::updates::other_upgrade(self.cluster(), task) {
@@ -1178,7 +1200,7 @@ impl BundleInstaller {
                 "upgrade_in_progress: node {other:?} is being upgraded"
             ));
         }
-        let script = self.install_script(node, id, accept_loss).await?;
+        let script = self.install_script(node, id, rollback, accept_loss).await?;
         self.tools
             .units
             .run_bundle(task, false, async { Ok(script) })
@@ -1190,10 +1212,19 @@ impl BundleInstaller {
         &self,
         node: Uuid,
         id: Uuid,
+        rollback: bool,
         accept_loss: bool,
     ) -> Result<String, String> {
         let bundle = self.bundle(id)?;
         let plan = self.tools.plan(&bundle)?;
+        let older = self.tools.is_older(&plan.manifest.version);
+        if older && !rollback {
+            // 업그레이드를 만든 뒤 이 노드만 더 올라갔다.
+            return Err(format!(
+                "this node runs {}, which is newer than the bundle ({}); start a rollback to go back",
+                self.tools.build, plan.manifest.version
+            ));
+        }
         for p in &plan.packages {
             if !intact(&self.files.path(id, p), p).await {
                 let error = format!(
@@ -1215,14 +1246,16 @@ impl BundleInstaller {
             }
         }
         self.tools.test_install(id, &plan).await?;
-        if self.tools.is_older(&plan.manifest.version) {
+        if older {
             // 확인한 뒤에 새로 생긴 기록도 본다: 여기서 걸리면 이 노드는 지금 판 그대로 돈다.
             let result = self.check_rollback(&bundle).await;
             let seen = self.tools.rollback_seen(&result);
             self.record(node, id, |n| n.rollback = Some(seen.clone()))
                 .await
                 .map_err(|e| format!("cannot record the rollback check: {e}"))?;
-            crate::rollback_check::may_go_back(&result?, accept_loss)?;
+            let report = result?;
+            crate::rollback_check::may_go_back(&report, accept_loss)?;
+            self.drop_unreadable_tasks(&report).await?;
         }
         Ok(self.tools.command(id, &plan))
     }
@@ -1255,6 +1288,26 @@ impl BundleInstaller {
                 Err(ClusterError::Rejected(Rejection::RevisionMismatch { .. })) => continue,
                 Err(e) => return Err(e),
             }
+        }
+    }
+}
+
+/// 확인이 죽어 남긴 것(`.check-*`)을 치운다. 도는 확인의 것은 그 한도보다 오래되지 않았다.
+async fn remove_old_checks(dir: &FsPath) {
+    const OLD: Duration = Duration::from_secs(3600);
+    let Ok(mut entries) = tokio::fs::read_dir(dir).await else {
+        return;
+    };
+    while let Ok(Some(e)) = entries.next_entry().await {
+        let old = async {
+            let made = e.metadata().await.ok()?.modified().ok()?;
+            Some(made.elapsed().ok()? > OLD)
+        };
+        if e.file_name().to_string_lossy().starts_with(".check-")
+            && old.await == Some(true)
+            && let Err(error) = tokio::fs::remove_dir_all(e.path()).await
+        {
+            tracing::warn!(%error, "cannot remove a leftover rollback check");
         }
     }
 }

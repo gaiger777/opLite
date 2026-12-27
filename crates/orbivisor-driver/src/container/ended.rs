@@ -5,7 +5,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 /// 지킴이가 상태 디렉터리에 남기는 파일
-const FILE: &str = "ended.json";
+pub(crate) const FILE: &str = "ended.json";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "how")]

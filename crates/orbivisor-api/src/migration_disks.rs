@@ -27,6 +27,11 @@ pub(crate) struct DiskRecord {
     pub volumes: Vec<RecordedVolume>,
 }
 
+/// 앞 판 확인(계획 179): 기록을 이 판의 자료형으로 풀었다가 다시 적는다.
+pub fn recheck_disk_record(body: &serde_json::Value) -> serde_json::Result<serde_json::Value> {
+    orbivisor_types::state_check::rewrite::<DiskRecord>(body)
+}
+
 /// 이 노드가 마이그레이션에서 맡은 쪽
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]

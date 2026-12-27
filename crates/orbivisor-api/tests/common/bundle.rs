@@ -76,16 +76,17 @@ echo "$*" >> "$d/rpm.calls"
 if [ -f "$d/rpm.stderr" ]; then cat "$d/rpm.stderr" >&2; exit 1; fi
 "#;
 
-/// 가짜 앞 판: 패키지의 바이트가 그대로 데몬이다. `check-state`의 표준 입력을 `<자기 이름>.input`에 남기고 `answer`를 낸다.
+/// 가짜 앞 판: 패키지의 바이트가 그대로 데몬이다. `check-state`의 표준 입력을 `<자기 이름>.input`에 남기고 `answer`를 낸다(`checked`가 0이면
+/// 받은 기록 수로).
 pub fn daemon(answer: &Value) -> Vec<u8> {
-    format!("#!/bin/sh\n[ \"$1\" = check-state ] || exit 2\ncat > \"$0.input\"\necho '{answer}'\n")
+    format!("#!/bin/sh\n[ \"$1\" = check-state ] || exit 2\ncat > \"$0.input\"\nn=$(($(wc -l < \"$0.input\") - 1))\necho '{answer}' | sed \"s/\\\"checked\\\":0/\\\"checked\\\":$n/\"\n")
         .into_bytes()
 }
 
 pub fn report(version: &str, problems: Value) -> Value {
     json!({
         "format": 1, "version": version, "data_format": 1, "schema_version": 1,
-        "features": ["node-drain"], "checked": 3, "problems": problems,
+        "features": ["node-drain"], "checked": 0, "problems": problems,
     })
 }
 

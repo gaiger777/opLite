@@ -29,7 +29,7 @@ mod keep;
 
 pub use crate::ft_secondary::FtRoom;
 use crate::tasks::ft_protect::FT_VM_LABEL;
-pub(crate) use keep::failed_starts;
+pub(crate) use keep::{failed_starts, started_at};
 
 /// 박동을 보내는 간격
 pub const BEAT_EVERY: Duration = Duration::from_millis(200);

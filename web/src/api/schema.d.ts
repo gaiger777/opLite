@@ -2489,7 +2489,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 고른 것(꾸러미 단계, 다시 켜기, 되돌리기, VM별 처리)으로 사전 점검과 계획을 낸다. */
+        /** 고른 것(꾸러미 단계, 다시 켜기, 되돌리기, VM별 처리)으로 사전 점검과 계획을 낸다. 앞 판이 읽지 못하는 기록의 이름은 관리자만 본다. */
         post: operations["preview_upgrade"];
         delete?: never;
         options?: never;
@@ -7757,7 +7757,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 올린 묶음(새것부터)과 노드마다의 준비, 이 노드에 확인 키가 있는지 */
+        /**
+         * 올린 묶음(새것부터)과 노드마다의 준비, 이 노드에 확인 키가 있는지. 되돌리기 확인에서 나온 기록의 이름은 관리자만 보고, 다른 사용자는
+         *     수(`more`)만 본다.
+         */
         get: operations["list_bundles"];
         put?: never;
         /**
@@ -36623,6 +36626,8 @@ export interface components {
             bundle: string;
             /** @enum {string} */
             kind: "node-package-install";
+            /** @description 롤백이 만든 것이다. 없으면 이 노드의 지금 판보다 낮은 묶음을 깔지 않는다. */
+            rollback?: boolean;
         } | {
             /** Format: uuid */
             bundle: string;
@@ -37698,6 +37703,8 @@ export interface components {
             items: components["schemas"]["UpdateBundleView"][];
             /** @description 이 노드에 확인 키가 있는지(없으면 올리기를 거절한다) */
             key: boolean;
+            /** @description 되돌릴 수 있는 가장 낮은 판(계획 179) */
+            rollback_floor: string;
         };
         /** @description 노드 하나의 준비 상태(보기) */
         UpdateBundleNodeView: {

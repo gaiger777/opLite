@@ -59,10 +59,12 @@ pub enum LocalFile {
     DiskMove,
     Pinning,
     Lockdown,
+    MigrationDisks,
+    ContainerEnded,
 }
 
 impl LocalFile {
-    pub const ALL: [LocalFile; 12] = [
+    pub const ALL: [LocalFile; 14] = [
         LocalFile::FtSeat,
         LocalFile::Container,
         LocalFile::LiveRestore,
@@ -75,6 +77,8 @@ impl LocalFile {
         LocalFile::DiskMove,
         LocalFile::Pinning,
         LocalFile::Lockdown,
+        LocalFile::MigrationDisks,
+        LocalFile::ContainerEnded,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -91,6 +95,8 @@ impl LocalFile {
             LocalFile::DiskMove => "disk-move",
             LocalFile::Pinning => "pinning",
             LocalFile::Lockdown => "lockdown",
+            LocalFile::MigrationDisks => "migration-disks",
+            LocalFile::ContainerEnded => "container-ended",
         }
     }
 }
@@ -178,8 +184,12 @@ impl StateReport {
         self
     }
 
-    /// 문제를 `max`개까지만 둔다(읽지 못하는 것부터). 나머지는 수만 센다.
+    /// 문제를 `max`개까지만(읽지 못하는 것부터, 나머지는 수만 센다), 문제마다 칸을 [`MAX_PATHS`]개까지만 둔다. 저장하거나 보이기 직전에만
+    /// 부른다: 자른 답끼리 견주면 앞 판만 잃는 것이 가려진다.
     pub fn cap(&mut self, max: usize) {
+        for p in &mut self.problems {
+            p.paths.truncate(MAX_PATHS);
+        }
         self.problems.sort_by_key(|p| p.level);
         let over = self.problems.len().saturating_sub(max);
         self.problems.truncate(max);
@@ -194,17 +204,17 @@ pub fn rewrite<T: serde::de::DeserializeOwned + Serialize>(
     serde_json::to_value(serde_json::from_value::<T>(body.clone())?)
 }
 
-/// `input`에 있는데 다시 적은 `output`에 없거나 값이 다른 칸의 길(차례대로, 같은 길은 하나). 빈 값(`null`·`false`·빈 글자·빈 목록)은
-/// 적지 않아도 같은 뜻이라 세지 않는다.
+/// `input`에 있는데 다시 적은 `output`에 없거나 값이 다른 칸의 길(차례대로, 같은 길은 하나). 빈 값(`null`·빈 글자·빈 목록)은
+/// 적지 않아도 같은 뜻이라 세지 않는다. `false`는 센다: 기본이 켜짐인 칸을 꺼 둔 것일 수 있다.
 pub fn lost_paths(input: &Value, output: &Value) -> Vec<String> {
     let mut out = BTreeSet::new();
     walk(input, Some(output), &mut String::new(), &mut out);
-    out.into_iter().take(MAX_PATHS).collect()
+    out.into_iter().collect()
 }
 
 fn empty(v: &Value) -> bool {
     match v {
-        Value::Null | Value::Bool(false) => true,
+        Value::Null => true,
         Value::String(s) => s.is_empty(),
         Value::Array(a) => a.is_empty(),
         Value::Object(o) => o.values().all(empty),
@@ -276,7 +286,7 @@ mod tests {
             "off": false, "none": null, "e": [], "m": {}, "s": "",
         });
         let output = json!({"a": 1, "nics": [{"mac": "x"}, {}]});
-        assert_eq!(lost_paths(&input, &output), ["nics[].zone"]);
+        assert_eq!(lost_paths(&input, &output), ["nics[].zone", "off"]);
     }
 
     #[test]

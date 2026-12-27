@@ -885,6 +885,33 @@ impl Cluster {
         Ok(self.store.log_store().raw_entries()?)
     }
 
+    /// 지금까지 적용한 것을 스냅샷으로 만들고 그 앞의 로그를 치운다(앞 판 확인, 계획 179): 이미 지운 기록의 만들기·지우기가 로그에 남아
+    /// 앞 판이 다시 뜰 때 걸리지 않게 한다. 관찰 노드에는 Raft 로그가 없다.
+    pub async fn compact_log(&self, timeout: Duration) -> Result<(), ClusterError> {
+        let Some(raft) = self.node.raft() else {
+            return Ok(());
+        };
+        let Some(applied) = raft.metrics().borrow().last_applied else {
+            return Ok(());
+        };
+        let raft_error = |e: openraft::error::Fatal<NodeId>| ClusterError::Raft(e.to_string());
+        raft.trigger().snapshot().await.map_err(raft_error)?;
+        let wait = || raft.wait(Some(timeout));
+        wait()
+            .metrics(|m| m.snapshot >= Some(applied), "the snapshot is built")
+            .await
+            .map_err(|_| ClusterError::Timeout)?;
+        raft.trigger()
+            .purge_log(applied.index)
+            .await
+            .map_err(raft_error)?;
+        wait()
+            .metrics(|m| m.purged >= Some(applied), "the log is purged")
+            .await
+            .map_err(|_| ClusterError::Timeout)?;
+        Ok(())
+    }
+
     /// 복구 보류(계획 143-3, `ClusterSpec.restore_hold`). 클러스터 정보가 아직 없으면 없다.
     pub fn restore_hold(
         &self,
