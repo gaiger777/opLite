@@ -12,7 +12,9 @@ use uuid::Uuid;
 
 use crate::config::ReconcilerConfig;
 use crate::ha::LeaseState;
-use crate::worker::{Trigger, Worker, forget_not_running, is_secondary, note_running_here};
+use crate::worker::{
+    Trigger, Worker, forget_not_running, is_secondary, needs_fencing, note_running_here,
+};
 
 /// 한 노드의 조정 루프. `spawn`으로 시작하고 `shutdown`으로 멈춘다.
 ///
@@ -332,13 +334,14 @@ impl Dispatcher {
             return;
         };
         let unused = states.iter().all(
-            |s| matches!(self.cluster.get::<VmSpec>(s.id), Ok(Some(vm)) if !vm.spec.ha_active()),
+            |s| matches!(self.cluster.get::<VmSpec>(s.id), Ok(Some(vm)) if !needs_fencing(&vm, self.config.node)),
         );
         // `list`는 도는지 알 수 없는 VM을 빼고 답하므로, HA VM은 하나씩 꺼졌는지 확인한다.
         let Ok((_, vms)) = self.cluster.list::<VmSpec>() else {
             return;
         };
-        for vm in vms.iter().filter(|vm| unused && vm.spec.ha_active()) {
+        let node = self.config.node;
+        for vm in vms.iter().filter(|vm| unused && needs_fencing(vm, node)) {
             if !matches!(self.hv.inspect(vm.id).await, Ok(None)) {
                 return;
             }

@@ -81,6 +81,32 @@ fn outcome<'a>(got: &'a Value, vm: &str) -> &'a Value {
         .unwrap_or_else(|| panic!("{vm} in {got}"))
 }
 
+/// 이중화한 VM(계획 177)은 HA가 복구하지 않으므로 모의에도 나오지 않는다.
+#[tokio::test]
+async fn a_protected_vm_is_not_part_of_the_simulation() {
+    use orbivisor_types::ft::{FtState, FtStatus};
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    let lost = node(&env, "svc02").await;
+    vm(&env, "ft", lost, true).await;
+    vm(&env, "plain", lost, true).await;
+    let ft = env.cluster.get_by_name::<VmSpec>("ft").unwrap().unwrap();
+    let mut status = ft.status;
+    status.ft = Some(FtStatus {
+        state: FtState::Protected,
+        ..FtStatus::new(lost)
+    });
+    env.cluster
+        .update_status::<VmSpec>(ft.id, &status)
+        .await
+        .unwrap();
+    let (code, got) = admin.post("/ha/simulate", power_loss("svc02")).await;
+    assert_eq!(code, StatusCode::OK, "{got}");
+    outcome(&got, "plain");
+    let text = got.to_string();
+    assert!(!text.contains("\"ft\""), "{text}");
+}
+
 /// 권한·기능 게이트·몸 검사
 #[tokio::test]
 async fn ha_simulate_needs_cluster_read_the_feature_and_a_valid_body() {

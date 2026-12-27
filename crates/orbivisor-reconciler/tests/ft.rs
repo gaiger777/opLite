@@ -49,6 +49,9 @@ impl FtGuard for Guard {
     fn running(&self, vm: &VmRuntimeSpec) {
         self.told.lock().unwrap().push(vm.id);
     }
+    fn in_touch(&self, _: uuid::Uuid) -> bool {
+        true
+    }
     fn knows(&self, vm: uuid::Uuid) -> bool {
         self.told.lock().unwrap().contains(&vm)
     }

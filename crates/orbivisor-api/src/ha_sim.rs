@@ -1012,6 +1012,8 @@ pub(crate) fn simulate(mut w: World, req: &HaSimRequest) -> Result<HaSimResponse
         .vms
         .iter()
         .filter(|vm| vm.spec.power == PowerState::Running && vm.status.phase == VmPhase::Running)
+        // 이중화한 VM(계획 177)은 HA가 다루지 않는다.
+        .filter(|vm| !vm.status.ft_decides())
         .filter_map(|vm| {
             let node = vm.status.node.or(vm.spec.node)?;
             Some(VmSim {

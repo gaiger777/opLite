@@ -451,11 +451,18 @@ impl Services {
         // 마지막 읽기를 부르는 reconciler·Task 실행기가 멈춘 뒤 계량기의 마지막 체크포인트를 쓴다.
         self.metering.shutdown().await;
         // 작업자가 다시 켜지 않게 reconciler를 멈춘 뒤, 도는 HA VM 목록을 닫기(`ha.close()`) 전에 끈다.
+        let mut ft = self.ft;
         if let Some(acpi_timeout) = self.stop_ha_vms {
+            // 짝이 있는 손님은 끄지 않고 넘긴다. 다른 VM이 꺼지기를 기다리는 동안 이어지게 먼저 한다(계획 177).
+            if let Some((ft, _, run)) = ft.take() {
+                run.abort();
+                let _ = run.await;
+                ft.hand_over().await;
+            }
             stop_ha_vms(&self.state, self.ha.as_deref(), acpi_timeout).await;
         }
         // 박동이 없는 시간이 짧게, 다른 일을 다 멈춘 뒤에 끝낸다.
-        if let Some((ft, link, run)) = self.ft {
+        if let Some((ft, link, run)) = ft {
             run.abort();
             let _ = run.await;
             if self.restarts {
@@ -2394,6 +2401,8 @@ async fn stop_ha_vms(state: &AppState, ha: Option<&HaGuard>, acpi_timeout: Durat
     for vm in vms
         .iter()
         .filter(|vm| vm.spec.node == Some(state.node) && vm.spec.ha_active())
+        // 상대에게 넘긴 VM(계획 177)이다. 못 넘겼어도 막혀 있다.
+        .filter(|vm| !vm.status.ft_decides())
     {
         if matches!(state.hv.inspect(vm.id).await, Ok(Some(_))) {
             running.push(vm);

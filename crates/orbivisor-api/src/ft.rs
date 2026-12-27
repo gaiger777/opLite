@@ -53,6 +53,8 @@ const SETTLE_WAIT: Duration = Duration::from_secs(30);
 /// 보조가 나아가는지 묻는 간격과, 나아가기를 기다리는 시간
 const PROGRESS_EVERY: Duration = Duration::from_millis(500);
 const PROGRESS_WAIT: Duration = Duration::from_secs(30);
+/// 호스트가 꺼질 때 상대가 이어 가기를 기다리는 시간
+const HAND_OVER_WAIT: Duration = Duration::from_secs(10);
 /// 이 노드가 이겼는데 옮겨 적지 못한 VM을 찾는 간격
 const LOOK_EVERY: Duration = Duration::from_secs(1);
 /// 저장소에 쓰지 못했을 때 다시 쓰는 간격
@@ -485,6 +487,32 @@ impl FtManager {
             }
         }))
         .await;
+    }
+
+    /// 호스트가 꺼진다. 짝이 있는 이 노드의 손님을 끄지 않고 막은 뒤 박동을 멈춰 상대가 이어 가게 한다. [`Self::run`]을 멈춘 뒤 부른다.
+    pub async fn hand_over(&self) {
+        self.leaving.store(true, Ordering::Relaxed);
+        let me = self.cluster.id().0;
+        let paired = |vm: Uuid| matches!(self.ft(vm), Ok(Some(ft)) if ft.primary == me && ft.state == FtState::Protected);
+        let guests: Vec<Guest> = self.guests.lock().unwrap().values().cloned().collect();
+        let mine: Vec<Guest> = guests.into_iter().filter(|g| paired(g.spec.id)).collect();
+        futures_util::future::join_all(mine.iter().map(|guest| async {
+            let vm = guest.spec.id;
+            tracing::warn!(%vm, "handing a protected VM over to its other node for the host shutdown");
+            if let Err(e) = self.set_gate(guest, Gate::Closed).await {
+                tracing::warn!(%vm, error = %e, "cannot block the network of a VM that is handed over");
+            }
+        }))
+        .await;
+        // 이 노드의 표가 없으면 과반이 안 될 수 있으므로 상대가 기록할 때까지 저장소를 닫지 않는다.
+        let deadline = Instant::now() + HAND_OVER_WAIT;
+        while mine.iter().any(|g| paired(g.spec.id)) {
+            if Instant::now() >= deadline {
+                tracing::error!("the other node did not take over every protected VM in time");
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
     }
 
     fn peers(&self) -> HashSet<Uuid> {
@@ -1054,6 +1082,9 @@ impl FtManager {
         let vm = round.vm;
         let room = self.room.as_ref();
         let room = room.ok_or_else(|| FtReason::failed("this node cannot run a secondary"))?;
+        if self.leaving.load(Ordering::Relaxed) {
+            return Err(FtReason::failed("the other node is shutting down"));
+        }
         let deadline = Instant::now() + RECORD_WAIT;
         while self.my_round(from, round)?.is_none() {
             if Instant::now() >= deadline {
@@ -1363,6 +1394,12 @@ impl FtGuard for FtManager {
         self.enroll(vm.clone(), None, 0);
     }
 
+    fn in_touch(&self, vm: Uuid) -> bool {
+        let sure = |p: &Pair| p.seq > 0 && !p.claimed;
+        self.pairs.lock().unwrap().get(&vm).is_some_and(sure)
+            && self.contact(vm) == Some(Contact::Alive)
+    }
+
     fn knows(&self, vm: Uuid) -> bool {
         self.guests.lock().unwrap().contains_key(&vm)
     }
@@ -1380,7 +1417,14 @@ impl FtGuard for FtManager {
             return Ok(());
         };
         if ft.primary != me {
-            return Err("the VM goes on at the other node of its fault tolerance".into());
+            if ft.decides() {
+                return Err("the VM goes on at the other node of its fault tolerance".into());
+            }
+            // HA나 관리자가 보호되지 않은 VM을 이 노드로 옮겼다. 다음 짝은 여기서 새로 짓는다.
+            return match self.record(id, ft.epoch, FtEvent::Rehome).await {
+                Ok(_) => Ok(()),
+                Err(e) => Err(format!("cannot record that the VM moved to this node: {e}")),
+            };
         }
         match ft.state {
             FtState::Protected => self.claim_cold(id, &ft).await?,

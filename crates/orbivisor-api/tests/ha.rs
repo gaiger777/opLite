@@ -1457,6 +1457,9 @@ async fn fails_back_to_a_preferred_node_that_stayed_alive() {
     group(&env, "g", &[("low", 1), ("high", 5)], false, false).await;
     let a = vm_ha(&env, "a-vm", low, in_group("g"), PowerState::Running).await;
     let b = vm_ha(&env, "b-vm", low, in_group("g"), PowerState::Running).await;
+    // FT VM은 이름이 앞서도 옮기지 않는다.
+    let ft = |s: &mut VmSpec| s.ft = Some(Default::default());
+    vm_with(&env, "0-ft", low, in_group("g"), PowerState::Running, ft).await;
     let renewer = keep_alive(&env, high);
     let manager = failback_manager(&env, Duration::from_secs(3));
     // failback_after 전에는 옮기지 않는다.

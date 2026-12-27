@@ -430,6 +430,8 @@ pub(crate) fn affected<'i>(check: &HaCheckSpec, node: &Node, inv: &'i Inventory)
         .vms
         .iter()
         .filter(|vm| vm.spec.node == Some(node.id) && vm.spec.power == PowerState::Running)
+        // 이중화한 VM(계획 177)은 끄거나 옮기면 안 된다. 노드가 못 버티면 상대가 이어 간다.
+        .filter(|vm| !vm.status.ft_decides())
         .filter(|vm| affects(check, vm, node, inv))
         .collect();
     vms.sort_by(|a, b| a.name.cmp(&b.name));
@@ -2258,6 +2260,13 @@ mod tests {
         assert!(affected(&c, &n, &inv).is_empty());
         c.nodes.insert("n1".into(), link("eth9"));
         assert_eq!(names(affected(&c, &n, &inv)), ["a"]);
+        // 이중화한 VM은 상대가 이어 가므로 검사가 건드리지 않는다.
+        let mut inv = inv;
+        inv.vms[0].status.ft = Some(orbivisor_types::ft::FtStatus {
+            state: orbivisor_types::ft::FtState::Protected,
+            ..orbivisor_types::ft::FtStatus::new(n.id)
+        });
+        assert!(affected(&c, &n, &inv).is_empty());
     }
 
     fn report(name: &str, state: CheckState) -> CheckReport {

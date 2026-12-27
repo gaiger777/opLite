@@ -555,7 +555,7 @@ async fn a_stale_lease_does_not_stop_a_protected_vm() {
 
 /// 짝을 푸는 것을 늘 거절한다.
 #[derive(Default)]
-struct Unpaired(Mutex<usize>);
+struct Unpaired(Mutex<usize>, Mutex<bool>);
 
 #[async_trait]
 impl FtGuard for Unpaired {
@@ -567,9 +567,125 @@ impl FtGuard for Unpaired {
         Err("no quorum".into())
     }
     fn running(&self, _: &VmRuntimeSpec) {}
+    fn in_touch(&self, _: Uuid) -> bool {
+        *self.1.lock().unwrap()
+    }
     fn knows(&self, _: Uuid) -> bool {
         true
     }
+}
+
+/// `vm`을 만들어 켜고, 이 노드가 주인 보호된 짝으로 적는다.
+async fn protect(env: &Env, vm: &Vm) {
+    env.create(vm).await;
+    env.wait(vm.id, "running", running).await;
+    loop {
+        let now = env.get(vm.id);
+        let mut status = now.status;
+        status.ft = Some(FtStatus {
+            state: FtState::Protected,
+            secondary: Some(Uuid::now_v7()),
+            ..FtStatus::new(env.node)
+        });
+        let write = env
+            .cluster
+            .update_status_checked::<VmSpec>(vm.id, now.revision, &status);
+        if write.await.is_ok() {
+            return;
+        }
+    }
+}
+
+async fn guard_forgets(ha: &Ha, id: Uuid) {
+    let deadline = std::time::Instant::now() + common::WAIT;
+    while ha.guard.running().contains(&id) {
+        assert!(std::time::Instant::now() < deadline, "아직 센다");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+/// 짝이 있는 손님만 있는 노드는 리스를 잃어도 재부팅되지 않는다. 다른 HA VM이 함께 돌면 지금대로다.
+/// 쓰다듬기 스레드는 세는 VM이 하나라도 있을 때만 멈춘다(`ha.rs`의 시험).
+#[tokio::test]
+async fn a_node_with_only_ft_guests_is_not_rebooted() {
+    for other in [false, true] {
+        let ft = Arc::new(Unpaired::default());
+        *ft.1.lock().unwrap() = true;
+        let g = ft.clone();
+        let (env, ha) = start_full(true, FENCE_AFTER, |_| {}, |c| c.ft = Some(g)).await;
+        let paired = ha_vm("paired", env.node);
+        protect(&env, &paired).await;
+        guard_forgets(&ha, paired.id).await;
+        let stuck = ha_vm("stuck", env.node);
+        if other {
+            env.create(&stuck).await;
+            env.wait(stuck.id, "running", running).await;
+            // 끌 수 없는 QEMU는 watchdog만 멈출 수 있다.
+            env.hv.set_unkillable(stuck.id, true);
+        }
+        let pid = env.pid(paired.id).await;
+        assert!(pid.is_some());
+        ha.renewer.set_ok(false);
+        let deadline = std::time::Instant::now() + common::WAIT;
+        while !ha.guard.stale() {
+            assert!(std::time::Instant::now() < deadline, "리스가 끝나지 않음");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert_eq!(env.pid(paired.id).await, pid);
+        assert_eq!(ha.guard.running().contains(&stuck.id), other);
+        assert!(!ha.guard.running().contains(&paired.id));
+        assert!(ha.guard.stale(), "리스가 끝난 채로 보아야 한다");
+    }
+}
+
+/// 보호됨으로 적혀 있어도 짝을 잃었으면 리스가 끝날 때 끈다. 이 노드가 이긴 것을 이 노드만 모르고, 리더가 다른 노드에서 켤 수 있다.
+#[tokio::test]
+async fn a_lost_pair_is_fenced_like_an_ordinary_ha_vm() {
+    let ft = Arc::new(Unpaired::default());
+    let g = ft.clone();
+    *ft.1.lock().unwrap() = true;
+    let (env, ha) = start_full(true, FENCE_AFTER, |_| {}, |c| c.ft = Some(g)).await;
+    let vm = ha_vm("web", env.node);
+    protect(&env, &vm).await;
+    guard_forgets(&ha, vm.id).await;
+    *ft.1.lock().unwrap() = false;
+    ha.renewer.set_ok(false);
+    env.wait(vm.id, "fenced", |v| error_is(v, FENCED)).await;
+    assert_eq!(env.pid(vm.id).await, None);
+}
+
+/// 끄고 다른 곳에서 켜라는 요청이 남아 있어도 그 사이 이중화했으면 끄지 않는다.
+#[tokio::test]
+async fn an_evict_request_does_not_stop_a_protected_vm() {
+    let ft = Arc::new(Unpaired::default());
+    let g = ft.clone();
+    let long = Duration::from_secs(60);
+    let (env, _ha) = start_full(true, long, |_| {}, |c| c.ft = Some(g)).await;
+    let vm = ha_vm("web", env.node);
+    protect(&env, &vm).await;
+    let pid = env.pid(vm.id).await;
+    loop {
+        let now = env.get(vm.id);
+        let mut status = now.status;
+        status.ha.get_or_insert_default().evict = Some(HaEvict {
+            from: env.node,
+            check: "disk".into(),
+            reason: "I/O errors".into(),
+            at: 1,
+        });
+        let write = env
+            .cluster
+            .update_status_checked::<VmSpec>(vm.id, now.revision, &status);
+        if write.await.is_ok() {
+            break;
+        }
+    }
+    env.wait(vm.id, "dropped", |v| {
+        v.status.ha.as_ref().is_none_or(|ha| ha.evict.is_none())
+    })
+    .await;
+    assert_eq!(env.pid(vm.id).await, pid);
 }
 
 /// 답이 없는 손님도 짝을 푼 뒤에만 다시 켠다. 그냥 끄면 멈춘 손님을 상대가 이어 간다.

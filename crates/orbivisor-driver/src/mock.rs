@@ -906,7 +906,7 @@ impl MockHypervisor {
     }
 
     /// VM을 SIGKILL에도 끝나지 않는(I/O에 묶인 D 상태) VM으로 만들거나(true) 되돌린다(false).
-    /// `stop(Kill)`이 실제 드라이버처럼 `Timeout`으로 실패하고 VM은 그대로 돈다.
+    /// `stop(Force)`와 `stop(Kill)`이 실제 드라이버처럼 `Timeout`으로 실패하고 VM은 그대로 돈다.
     pub fn set_unkillable(&self, id: Uuid, unkillable: bool) {
         let mut st = self.state.lock().unwrap();
         if unkillable {
@@ -2049,7 +2049,8 @@ impl Hypervisor for MockHypervisor {
     async fn stop(&self, id: Uuid, mode: StopMode) -> Result<(), DriverError> {
         {
             let mut st = self.state.lock().unwrap();
-            if mode == StopMode::Kill && st.vms.contains_key(&id) && st.unkillable.contains(&id) {
+            let kills = matches!(mode, StopMode::Force | StopMode::Kill);
+            if kills && st.vms.contains_key(&id) && st.unkillable.contains(&id) {
                 return Err(DriverError::Timeout("QEMU to exit"));
             }
             if st.vms.contains_key(&id) && st.unresponsive.contains(&id) {

@@ -1047,6 +1047,51 @@ async fn the_winner_owns_the_vm_and_its_disks() {
     assert_eq!(*two.room.taken.lock().unwrap(), [VOL]);
 }
 
+/// 보호되지 않은 VM이 다른 노드로 옮겨졌으면 그 노드가 새 주가 되어 켠다. 기록이 정하는 중이면 옮겨졌어도 켜지 않는다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_moved_vm_starts_on_its_new_node() {
+    let rig = Rig::start().await;
+    let spec = runtime(rig.vm);
+    let (c, _) = fake(&rig, 3);
+    let ft = rig.put(4, FtState::Seeding).await;
+    c.before_start(&spec).await.unwrap_err();
+    assert_eq!(rig.ft(1), ft, "배정되지 않은 노드는 적지 못한다");
+    let vm = rig.vm(1);
+    let mut moved = vm.spec.clone();
+    moved.node = Some(id(3).0);
+    let write = rig.nodes[0].update_spec(rig.vm, Some(vm.revision), vm.labels, &moved);
+    rig.all_at(write.await.unwrap()).await;
+    c.before_start(&spec).await.unwrap();
+    let now = rig.ft(3);
+    assert_eq!((now.epoch, now.primary, now.secondary), (5, id(3).0, None));
+    rig.put(8, FtState::Protected).await;
+    c.before_start(&spec).await.unwrap_err();
+    assert_eq!(rig.ft(1).state, FtState::Protected);
+}
+
+/// 호스트가 꺼지면 손님을 끄지 않고 상대에게 넘긴다. 넘긴 뒤에 돌아온다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_host_shutdown_hands_over() {
+    let rig = Rig::start().await;
+    rig.put(4, FtState::Protected).await;
+    let ((a, on_a), (b, on_b)) = (fake(&rig, 1), fake(&rig, 2));
+    let (vm, wire) = (rig.vm, Arc::new(Wire::default()));
+    a.running(&runtime(vm));
+    on_b.seats.lock().unwrap().push(seat(vm, 4));
+    let (run_a, _run_b) = (wire.run(1, &a), wire.run(2, &b));
+    until("이어지지 않음", || {
+        on_a.side(vm).open && a.in_touch(vm)
+    })
+    .await;
+    run_a.abort();
+    let _ = run_a.await;
+    a.hand_over().await;
+    assert_eq!(rig.ft(1).primary, id(2).0);
+    assert!(!on_a.side(vm).open && !on_a.side(vm).killed);
+    until("보조가 이어 가지 않음", || on_b.side(vm).speaks()).await;
+    until("진 쪽이 아직 이어졌다고 봄", || !a.in_touch(vm)).await;
+}
+
 /// 진 주의 디스크는 스펙에서 빠져 작업자가 찾지 못하므로, 물러난 관리자가 놓는다.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_loser_lets_go_of_its_disks() {

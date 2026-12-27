@@ -13,6 +13,8 @@ pub trait FtGuard: Send + Sync {
     async fn before_stop(&self, vm: Uuid) -> Result<(), String>;
     /// 이 노드에서 `vm`이 돈다(방금 켰거나 다시 붙었다). 이때부터 관리자가 맡는다.
     fn running(&self, vm: &VmRuntimeSpec);
+    /// `vm`의 짝과 이어져 있고, 이어 가겠다고 쓰기 시작하지 않았는지. 쓰기 시작했으면 그 기록이 이미 이겼는데 이 노드만 모를 수 있다.
+    fn in_touch(&self, vm: Uuid) -> bool;
     /// 이미 맡고 있는지
     fn knows(&self, vm: Uuid) -> bool;
 }

@@ -1602,6 +1602,7 @@ fn relocating(vm: &Vm) -> Option<Uuid> {
     (vm.spec.node == Some(from)
         && vm.spec.power == PowerState::Running
         && vm.spec.ha_active()
+        && !vm.status.ft_decides()
         && vm.status.live_restore.is_none()
         && !vm.status.fleet_held())
     .then_some(from)
@@ -2187,6 +2188,8 @@ async fn fail_back(
         .filter(|vm| vm.spec.ha_active() && vm.spec.power == PowerState::Running)
         .filter(|vm| vm.status.phase == VmPhase::Running && vm.status.migration.is_none())
         .filter(|vm| vm.status.live_restore.is_none())
+        // FT VM은 라이브로 옮길 수 없다. 보조가 어디 있는지가 앞선다.
+        .filter(|vm| vm.spec.ft.is_none())
         .filter(|vm| !failback.failed.contains(&vm.id))
         .filter(|vm| !failback.waiting(vm.id, now))
         // 재시작 횟수를 넘겨 옮겨 온 VM은 옮기기 창 안에서 되돌리지 않는다(그 노드에서 다시 크래시하면 error다).
@@ -2333,8 +2336,11 @@ pub(crate) fn runs_ha(vm: &Vm, node: Uuid) -> bool {
 
 /// 활성 HA VM이고 그 노드가 펜싱을 맡았다고 알렸다(계획 135). 켜진 채 HA를 켠 뒤 노드가 아직 알리지 않은 VM(`ha.protect_pending`)은
 /// HA가 아닌 것처럼 다룬다: 그 노드가 끊겨 새 스펙을 받지 못했으면 VM을 끄지 않으므로 다른 노드에서 켜면 두 벌이 돈다.
+///
+/// 이중화 기록이 누가 돌릴지 정하는 중인 VM(계획 177)도 HA가 옮기거나 그 몫으로 노드를 끄지 않는다. 살아남은 쪽이 이미 이어 간다. 그 밖의
+/// FT VM은 보통 HA VM이다.
 pub(crate) fn protected(vm: &Vm) -> bool {
-    vm.spec.ha_active() && !vm.status.ha_pending()
+    vm.spec.ha_active() && !vm.status.ha_pending() && !vm.status.ft_decides()
 }
 
 /// 노드 `node`에 배정된 HA VM으로 실행하기로 된 것. `state: stopped`는 꺼져 있어도 노드를 옮긴다.
@@ -2686,6 +2692,48 @@ mod tests {
             rules: vec![],
             groups: vec![],
             ..Inventory::default()
+        }
+    }
+
+    /// 이중화 기록이 정하는 VM은 HA의 어느 길로도 건드리지 않고, 보호되지 않은 FT VM은 보통 HA VM이다(계획 177).
+    #[test]
+    fn ha_leaves_ft_vms_alone() {
+        use orbivisor_types::ft::{FtOverlay, FtReason, FtState, FtStatus};
+        let (node, other) = (Uuid::now_v7(), Uuid::now_v7());
+        let solo = FtState::Solo {
+            node: other,
+            reason: FtReason::PeerLost,
+        };
+        let waiting = FtState::Unprotected {
+            reason: FtReason::Waiting,
+        };
+        let paused = FtState::Paused { task: None };
+        for (state, unmerged, ours) in [
+            (FtState::Protected, false, false),
+            (solo.clone(), true, false),
+            // 이긴 뒤 바로 푼 것도 합치기 전이면 이긴 노드의 것이다.
+            (paused.clone(), true, false),
+            (solo, false, true),
+            (waiting, false, true),
+            (FtState::Seeding, false, true),
+            (paused, false, true),
+        ] {
+            let mut v = vm("ft", Some(50), node);
+            v.status.ha = Some(VmHaStatus {
+                relocate_from: Some(node),
+                ..Default::default()
+            });
+            v.status.ft = Some(FtStatus {
+                state: state.clone(),
+                overlay: unmerged.then(|| FtOverlay {
+                    node: other,
+                    disks: vec![],
+                }),
+                ..FtStatus::new(node)
+            });
+            assert_eq!(recoverable(&v, node), ours, "{state:?}");
+            assert_eq!(runs_ha(&v, node), ours, "{state:?}");
+            assert_eq!(relocating(&v), ours.then_some(node), "{state:?}");
         }
     }
 

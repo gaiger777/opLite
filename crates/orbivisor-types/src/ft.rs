@@ -337,6 +337,13 @@ pub fn step(cur: &FtStatus, by: Uuid, epoch: u64, ev: &FtEvent) -> Result<FtStat
     Ok(next)
 }
 
+impl crate::vm::VmStatus {
+    /// 이중화 기록이 누가 돌릴지 정하는 중인지([`FtStatus::decides`])
+    pub fn ft_decides(&self) -> bool {
+        self.ft.as_ref().is_some_and(FtStatus::decides)
+    }
+}
+
 impl VmSpec {
     /// FT와 함께 쓸 수 없는 칸(이름, 늘 이 순서). `ft`와 상관없이 센다. 볼륨만 암호화한 디스크는 스펙에 보이지 않아 API가 따로 본다.
     pub fn ft_conflicts(&self) -> Vec<&'static str> {

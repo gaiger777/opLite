@@ -602,6 +602,14 @@ impl Worker {
         }
     }
 
+    /// 짝과 이어져 도는 VM은 과반을 잃어도 끄지 않는다. 누가 이어 가는지는 기록 하나가 정하고, 진 쪽은 그 전에 스스로 막혀 있다(계획 177).
+    /// 짝을 잃었으면 보통 HA VM처럼 끈다: 이 노드가 이긴 기록을 이 노드만 모르면 리더가 공유 디스크로 다른 노드에서 켤 수 있다.
+    fn paired(&self, vm: &Vm) -> bool {
+        let ft = vm.status.ft.as_ref();
+        ft.is_some_and(|ft| ft.state == FtState::Protected)
+            && self.config.ft.as_ref().is_none_or(|g| g.in_touch(self.id))
+    }
+
     /// 이중화 기록까지 보아 이 노드의 VM인지
     fn owns(&self, vm: &Vm) -> bool {
         let ft = vm.status.ft.as_ref();
@@ -640,18 +648,14 @@ impl Worker {
         if !vm.spec.ha_active() || !self.config.ha.as_ref().is_some_and(|g| g.stale()) {
             return Ok(());
         }
-        // 짝으로 도는 VM은 과반을 잃어도 끄지 않는다. 누가 이어 가는지는 기록 하나가 정하고, 진 쪽은 그 전에 스스로 막혀 있다(계획 177).
-        if vm
-            .status
-            .ft
-            .as_ref()
-            .is_some_and(|ft| ft.state == FtState::Protected)
-        {
+        if self.paired(vm) {
             return Ok(());
         }
         if self.inspect(vm).await?.is_none() {
             return Ok(());
         }
+        // 끄지 못하면 watchdog가 시간을 지키게 먼저 센다(방금까지 짝이 있었으면 세지 않았다).
+        self.report_running(vm, true);
         tracing::warn!(vm = %self.id, "HA lease lost; force stopping the VM");
         self.stopped_by_us = Some(Instant::now());
         self.stop_requested = None;
@@ -682,6 +686,7 @@ impl Worker {
             .filter(|e| {
                 e.from == node && vm.spec.power == PowerState::Running && vm.spec.ha_active()
             })
+            .filter(|_| !vm.status.ft_decides())
         else {
             return Ok(None);
         };
@@ -833,7 +838,7 @@ impl Worker {
     /// 이 노드에서 HA VM이 도는지 guard에 알린다.
     fn report_running(&mut self, vm: &Vm, running: bool) {
         if let Some(guard) = &self.config.ha {
-            self.ha_running = vm.spec.ha_active() && running;
+            self.ha_running = vm.spec.ha_active() && running && !self.paired(vm);
             guard.set_running(self.id, self.ha_running);
         }
     }
@@ -3089,8 +3094,11 @@ fn merge_ha(
 /// 끄기 요청(`ha.evict`)이 지난 것이면 지운다: 다른 노드에 내린 요청(리더가 그 노드에 있을 때만 쓰므로 VM이 그
 /// 사이 옮겨졌다 — 전원 끄기 뒤 복구 등)이거나 원하는 상태가 stopped거나(사용자가 껐다) HA가 꺼졌다.
 fn drop_stale_evict(status: &mut VmStatus, node: Uuid, spec: &VmSpec) {
-    let stale =
-        |e: &HaEvict| e.from != node || spec.power == PowerState::Stopped || !spec.ha_active();
+    // 그 사이 이중화했으면 상대가 있으므로 끄지 않는다.
+    let paired = status.ft_decides();
+    let stale = |e: &HaEvict| {
+        e.from != node || spec.power == PowerState::Stopped || !spec.ha_active() || paired
+    };
     if status
         .ha
         .as_ref()
@@ -3185,6 +3193,12 @@ pub(crate) async fn note_running_here(cluster: &Cluster, node: Uuid, vm: Uuid) {
         }
     })
     .await;
+}
+
+/// `node`에서 도는 `vm`의 QEMU를 리스와 watchdog가 지켜야 하는지. 짝이 있으면 이중화 기록이 지킨다.
+pub(crate) fn needs_fencing(vm: &Vm, node: Uuid) -> bool {
+    let protected = |ft: &FtStatus| ft.state == FtState::Protected;
+    vm.spec.ha_active() && !vm.status.ft.as_ref().is_some_and(protected) && !is_secondary(vm, node)
 }
 
 /// `node`에서 도는 `vm`의 QEMU가 이중화의 보조인지. 배정된 노드가 아닌 곳에서 도는 것이 맞다.
