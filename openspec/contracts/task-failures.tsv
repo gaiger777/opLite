@@ -1,0 +1,53 @@
+id	retryable	params	summary	source
+failure:task_timeout	true		실행 시간 한도를 넘겼다	crates/orbivisor-types/src/task_failure.rs
+failure:task_interrupted	true		도는 동안 orbivisord가 다시 시작했다	crates/orbivisor-types/src/task_failure.rs
+failure:task_cancelled	true		사용자가 취소했다(디스크 옮기기·마이그레이션의 디스크 복사 — 계획 121). 원본은 그대로다	crates/orbivisor-types/src/task_failure.rs
+failure:node_offline	true	node	Task를 실행할 노드가 응답하지 않아 정리 작업이 실패로 끝냈다	crates/orbivisor-types/src/task_failure.rs
+failure:node_not_member	false	node	마이그레이션 대상 노드가 클러스터 멤버가 아니다	crates/orbivisor-types/src/task_failure.rs
+failure:node_removed	false	node	Task를 맡은 노드가 클러스터에서 제거되어 정리 작업이 실패로 끝냈다(이름을 모르면 id)	crates/orbivisor-types/src/task_failure.rs
+failure:node_no_peers	false		이 노드가 다른 노드에 닿을 수 없다(노드 사이 연결 설정 없음)	crates/orbivisor-types/src/task_failure.rs
+failure:pool_not_found	false	pool	저장 풀이 없다	crates/orbivisor-types/src/task_failure.rs
+failure:pool_not_on_node	false	pool node	저장 풀의 노드 목록에 이 노드가 없다(그 노드에서 쓰도록 설정되지 않음)	crates/orbivisor-types/src/task_failure.rs
+failure:pool_not_ready	true	pool node	저장 풀이 이 노드에서 준비되지 않았다(마운트 안 됨·응답 없음 등, 까닭은 원문)	crates/orbivisor-types/src/task_failure.rs
+failure:pool_full	false	pool node need_bytes free_bytes	풀의 남은 공간이 모자란다(쓰기 전에 잰 값)	crates/orbivisor-types/src/task_failure.rs
+failure:pool_out_of_space	false	pool node	풀에 쓰는 도중 공간이 바닥났다(ENOSPC — 볼륨 가져오기)	crates/orbivisor-types/src/task_failure.rs
+failure:target_deleted	false		대상(VM·볼륨)이 Task 도중 지워졌다	crates/orbivisor-types/src/task_failure.rs
+failure:target_busy	true	name	대상이 다른 작업 중이다	crates/orbivisor-types/src/task_failure.rs
+failure:volume_in_use	false	volume vm	VM에 연결된 볼륨이다	crates/orbivisor-types/src/task_failure.rs
+failure:qemu_start_failed	false	vm	QEMU 프로세스가 켜자마자 끝났다(`failed to start: QEMU failed to start: <QEMU stderr>`)	crates/orbivisor-types/src/task_failure.rs
+failure:vm_no_firewall	false	vm	보안 그룹을 건 NIC가 있는데 노드에 방화벽(nftables)이 없다	crates/orbivisor-types/src/task_failure.rs
+failure:vm_firewall_failed	false	vm	켜기 전에 넣을 방화벽 규칙(nftables)을 넣지 못해 몇 번 시도한 뒤 포기했다	crates/orbivisor-types/src/task_failure.rs
+failure:vm_not_running	false	vm	VM이 켜져 있어야 하는데 꺼져 있다	crates/orbivisor-types/src/task_failure.rs
+failure:migration_tls_missing	false	node	보내는 노드(VM이 도는 QEMU)가 마이그레이션 암호화(TLS)를 지원하지 않는다	crates/orbivisor-types/src/task_failure.rs
+failure:migration_target_tls_missing	false	node	받는 노드의 QEMU가 마이그레이션 암호화(TLS)를 지원하지 않는다	crates/orbivisor-types/src/task_failure.rs
+failure:migration_target_refused	false	vm node	대상 노드가 VM을 받을 준비를 하지 못했다(까닭은 원문)	crates/orbivisor-types/src/task_failure.rs
+failure:migration_no_port	true	node ports	대상 노드의 받는 포트가 모두 쓰는 중이다	crates/orbivisor-types/src/task_failure.rs
+failure:migration_listen_failed	false	node host	대상 노드가 받는 주소에서 포트를 열지 못했다(그 노드의 주소가 아님 등)	crates/orbivisor-types/src/task_failure.rs
+failure:migration_storage_not_shared	true	vm node	디스크를 대상 노드와 함께 열지 못했다(공유 스토리지 잠금)	crates/orbivisor-types/src/task_failure.rs
+failure:migration_vm_stopped	false	vm	옮기는 동안 VM이 꺼졌다	crates/orbivisor-types/src/task_failure.rs
+failure:backup_pool_full	false	pool node	백업을 담는 풀에 쓰는 도중 공간이 바닥났다(ENOSPC)	crates/orbivisor-types/src/task_failure.rs
+failure:backup_store_unavailable	true	store	백업 저장소에 닿지 못했다	crates/orbivisor-types/src/task_failure.rs
+failure:backup_store_denied	false	store	백업 저장소가 접근을 거절했다(자격 증명·버킷 정책)	crates/orbivisor-types/src/task_failure.rs
+failure:backup_store_full	false	store	백업 저장소(디렉터리)에 공간이 없다(ENOSPC)	crates/orbivisor-types/src/task_failure.rs
+failure:backup_corrupt	false	store	백업 저장소의 데이터가 깨졌다	crates/orbivisor-types/src/task_failure.rs
+failure:backup_key_mismatch	false	store	암호 키가 저장소와 맞지 않는다(없음·다름·암호화하지 않은 저장소에 키, 까닭은 원문)	crates/orbivisor-types/src/task_failure.rs
+failure:restore_name_taken	false	name	복원할 VM 이름을 이미 쓴다	crates/orbivisor-types/src/task_failure.rs
+failure:upload_checksum	true		받은 파일의 체크섬이 맞지 않는다	crates/orbivisor-types/src/task_failure.rs
+failure:download_failed	true	url	주소에서 받지 못했다(HTTP 오류·연결 실패)	crates/orbivisor-types/src/task_failure.rs
+failure:upload_dir_full	false	node dir need_bytes	노드의 업로드 디렉터리에 받을 공간이 없다	crates/orbivisor-types/src/task_failure.rs
+failure:image_unsupported	false		쓸 수 없는 이미지 형식이다(ISO가 아님, 기술자 + -flat VMDK·다른 파일을 가리키는 VMDK, 기반 파일이 있는 qcow2)	crates/orbivisor-types/src/task_failure.rs
+failure:apply_step_failed	false	step action kind name cause reason	적용 한 단계가 실패했다(`cause`는 서버 오류 코드, `reason`은 원문)	crates/orbivisor-types/src/task_failure.rs
+failure:apply_conflict	false	step action kind name cause reason	계획을 만든 뒤 대상이 바뀌었다	crates/orbivisor-types/src/task_failure.rs
+failure:apply_plan_expired	false		계획이 사라졌다(시간이 지났거나 노드가 다시 시작함)	crates/orbivisor-types/src/task_failure.rs
+failure:vm_batch_partial	true	created failed total reason reason_code	묶음의 몇 대를 만들지 못했다(만든 대는 남음, `reason`은 첫 실패의 원문, `reason_code`는 그 오류 코드)	crates/orbivisor-types/src/task_failure.rs
+failure:vm_batch_expired	true		묶음 계획이 사라졌다(받은 노드가 다시 시작함) — 만든 대는 남음	crates/orbivisor-types/src/task_failure.rs
+failure:vmware_unreachable	true		vCenter·ESXi에 닿지 못했다	crates/orbivisor-types/src/task_failure.rs
+failure:vmware_auth	false		vCenter·ESXi가 로그인을 거절했다	crates/orbivisor-types/src/task_failure.rs
+failure:package_install_failed	true	node	꾸러미(dnf·apt) 설치가 실패했다	crates/orbivisor-types/src/task_failure.rs
+failure:ceph_no_quorum	true	node	Ceph 모니터가 정족수를 이루지 못했다	crates/orbivisor-types/src/task_failure.rs
+failure:sdn_not_ready	true		SDN(OVN)이 아직 준비되지 않았다	crates/orbivisor-types/src/task_failure.rs
+failure:sdn_unsupported_host	false	node	이 노드에서는 OVN을 세울 수 없다(Linux가 아님, 지원하지 않는 배포판, 너무 낮은 OVN — 계획 92)	crates/orbivisor-types/src/task_failure.rs
+failure:sdn_foreign_ovn	false	node	이 노드에 Orbivisor가 만들지 않은 OVN(다른 OVN·OpenStack·다른 클러스터)이 있다(계획 92)	crates/orbivisor-types/src/task_failure.rs
+failure:sdn_release_mismatch	false	node	이 노드의 OVN 판(주·부)이 SDN의 판과 다르다(계획 92)	crates/orbivisor-types/src/task_failure.rs
+failure:sdn_no_ovn_packages	false	node	켜진 저장소에 OVN 꾸러미가 없고 NFV 저장소도 켤 수 없다(계획 92)	crates/orbivisor-types/src/task_failure.rs
+failure:ha_node_failed	false	node	노드가 멈춰 HA가 VM을 다른 노드에서 다시 켰다	crates/orbivisor-types/src/task_failure.rs

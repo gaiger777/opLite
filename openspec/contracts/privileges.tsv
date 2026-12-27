@@ -1,0 +1,38 @@
+id	variant	summary	source
+priv:system.read	SystemRead	보기: 목록·상세·watch·지표·Task·경보. 다른 어떤 권한이든 그 객체의 이것을 품는다.	crates/orbivisor-types/src/authz.rs::SystemRead
+priv:vm.create	VmCreate	폴더에 VM 만들기(새로·가져오기·복원·배포 받기)	crates/orbivisor-types/src/authz.rs::VmCreate
+priv:vm.delete	VmDelete		crates/orbivisor-types/src/authz.rs::VmDelete
+priv:vm.config	VmConfig	스펙 바꾸기, CD, cloud-init, 펌웨어 초기화, 핫플러그, 템플릿으로 바꾸기·되돌리기	crates/orbivisor-types/src/authz.rs::VmConfig
+priv:vm.power	VmPower	켜기·끄기·재시작·에이전트 종료	crates/orbivisor-types/src/authz.rs::VmPower
+priv:vm.console	VmConsole		crates/orbivisor-types/src/authz.rs::VmConsole
+priv:vm.snapshot	VmSnapshot		crates/orbivisor-types/src/authz.rs::VmSnapshot
+priv:vm.migrate	VmMigrate	라이브·저장소 옮기기	crates/orbivisor-types/src/authz.rs::VmMigrate
+priv:vm.clone	VmClone	원본(템플릿) 쪽 복제·배포	crates/orbivisor-types/src/authz.rs::VmClone
+priv:vm.dedicated	VmDedicated	전용 CPU·hugepages VM(계획 64): 스펙에 `cpu.policy: dedicated`나 `hugepages`가 있는 VM을 만들기·그 칸 바꾸기· 복제·배포·가져오기·복원. 드문 노드 자원이라 operator에 넣지 않는다.	crates/orbivisor-types/src/authz.rs::VmDedicated
+priv:backup.create	BackupCreate		crates/orbivisor-types/src/authz.rs::BackupCreate
+priv:backup.restore	BackupRestore		crates/orbivisor-types/src/authz.rs::BackupRestore
+priv:backup.delete	BackupDelete		crates/orbivisor-types/src/authz.rs::BackupDelete
+priv:backup.job	BackupJob	백업 작업(루트)	crates/orbivisor-types/src/authz.rs::BackupJob
+priv:storage.allocate	StorageAllocate	풀에 볼륨 만들기·늘리기·지우기	crates/orbivisor-types/src/authz.rs::StorageAllocate
+priv:storage.config	StorageConfig	풀 만들기·바꾸기	crates/orbivisor-types/src/authz.rs::StorageConfig
+priv:network.assign	NetworkAssign	NIC를 그 네트워크에 붙이기	crates/orbivisor-types/src/authz.rs::NetworkAssign
+priv:network.config	NetworkConfig	네트워크·보안 그룹 쓰기	crates/orbivisor-types/src/authz.rs::NetworkConfig
+priv:inventory.folder	InventoryFolder	하위 폴더 만들기·이름 바꾸기·지우기	crates/orbivisor-types/src/authz.rs::InventoryFolder
+priv:inventory.move	InventoryMove	옮기기(원본·대상 둘 다)	crates/orbivisor-types/src/authz.rs::InventoryMove
+priv:inventory.quota	InventoryQuota	자식 폴더 할당량	crates/orbivisor-types/src/authz.rs::InventoryQuota
+priv:permission.modify	PermissionModify	이 대상 아래 grant 주기·빼기(자기 권한 안에서)	crates/orbivisor-types/src/authz.rs::PermissionModify
+priv:alert.read	AlertRead		crates/orbivisor-types/src/authz.rs::AlertRead
+priv:alert.manage	AlertManage	경보 규칙 쓰기(루트)	crates/orbivisor-types/src/authz.rs::AlertManage
+priv:cluster.read	ClusterRead	노드·클러스터·설정·HA·배치·Ceph·SDN·원격 읽기, 노드·클러스터 지표, Prometheus	crates/orbivisor-types/src/authz.rs::ClusterRead
+priv:cluster.admin	ClusterAdmin	계정·영역·남의 토큰·알림 대상·감사 로그·설정·노드·HA·배치·Ceph·SDN·원격 쓰기, 역할·그룹·루트 grant	crates/orbivisor-types/src/authz.rs::ClusterAdmin
+priv:backup.file_restore	BackupFileRestore	백업 안 파일 찾아보기·내려받기·게스트로 되돌려 쓰기(계획 69). VM 통째 복원과 다른 무게의 데이터 읽기라 operator에 넣지 않는다(관리자가 따로 준다).	crates/orbivisor-types/src/authz.rs::BackupFileRestore
+priv:vm.export	VmExport	VM을 OVA/OVF로 내보내기·내려받기(계획 72). VM 디스크 전체가 클러스터 밖으로 나가므로 `backup.file_restore`처럼 operator에 넣지 않는다(관리자가 따로 준다).	crates/orbivisor-types/src/authz.rs::VmExport
+priv:backup.lock	BackupLock	백업 손 잠금 걸기·늘리기(계획 78 §3.3, 루트만 — 폴더로 물려받지 않는다). 잠금은 누구도 풀거나 앞당기지 못하므로 operator에 넣지 않는다(내장 admin만).	crates/orbivisor-types/src/authz.rs::BackupLock
+priv:assistant.use	AssistantUse	AI 운영 도우미 쓰기(계획 84, 루트만): 질문·대화·제안. 도구는 그 사람의 읽기 권한만큼만 본다. 비용이 드는 일이라 viewer에는 없다(admin·operator 내장, 그 밖에는 grant로).	crates/orbivisor-types/src/authz.rs::AssistantUse
+priv:vm.disk	VmDisk	VM에 볼륨 붙이기·떼기만(계획 88 — `POST`·`DELETE /vms/{key}/disks`, 쿠버네티스 CSI가 쓴다). 스펙의 다른 칸은 `vm.config`다. operator에 있다.	crates/orbivisor-types/src/authz.rs::VmDisk
+priv:network.flows	NetworkFlows	흐름 보기·관측 켜기·제안 만들기·돌려 보기(계획 89 §12 — VM 객체에 걸림, 폴더 상속). 누가 누구와 말하는지는 지표보다 민감해 operator에는 있고 viewer에는 없다. 그룹 쓰기는 그대로 `network.config`다.	crates/orbivisor-types/src/authz.rs::NetworkFlows
+priv:vm.fleet_move	VmFleetMove	VM을 다른 클러스터로 내보내기·다른 클러스터에서 받기(계획 90 §12 — 원본 VM 객체·대상 폴더에 걸림, 폴더 상속). VM 디스크 전체와 소유가 클러스터 밖으로 나가므로 `vm.export`처럼 operator에 넣지 않는다(내장 admin만, 그 밖에는 grant로).	crates/orbivisor-types/src/authz.rs::VmFleetMove
+priv:gpu.use	GpuUse	VM에 GPU 청구 넣기·바꾸기(계획 94 §11 — VM 폴더에 걸림, 폴더 상속). 풀마다 좁히기는 `GpuPoolSpec.allowed_folders`다. VM 설정을 바꾸는 역할(operator)에 있고 viewer에는 없다.	crates/orbivisor-types/src/authz.rs::GpuUse
+priv:node_group.assign	NodeGroupAssign	VM `placement.node_group`을 이 노드 그룹으로 넣기·바꾸기(계획 101 §3.2 — 그룹 객체에 걸림, 폴더 상속). 바꾼 때만 본다. 계획 101 전에 operator가 하던 일이라 operator에 있다.	crates/orbivisor-types/src/authz.rs::NodeGroupAssign
+priv:node.maintain	NodeMaintain	노드 유지보수 들어가기·나오기, 비우기(`drain`), 얼림 풀기(계획 101 — 노드 객체에 걸림, 폴더 상속). admin만.	crates/orbivisor-types/src/authz.rs::NodeMaintain
+priv:node.power	NodePower	노드 대기·깨우기·전원 시험(계획 101 — 노드 객체에 걸림, 폴더 상속). admin만.	crates/orbivisor-types/src/authz.rs::NodePower

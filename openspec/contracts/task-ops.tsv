@@ -1,0 +1,97 @@
+id	variant	summary	source
+task:vm-start	VmStart		crates/orbivisor-types/src/task.rs::TaskOp::VmStart
+task:vm-stop	VmStop		crates/orbivisor-types/src/task.rs::TaskOp::VmStop
+task:vm-force-stop	VmForceStop	ACPI 없이 곧바로 끈다.	crates/orbivisor-types/src/task.rs::TaskOp::VmForceStop
+task:vm-reboot	VmReboot	ACPI로 끈 뒤 다시 켠다.	crates/orbivisor-types/src/task.rs::TaskOp::VmReboot
+task:volume-create	VolumeCreate		crates/orbivisor-types/src/task.rs::TaskOp::VolumeCreate
+task:volume-import	VolumeImport	`source`(작업 노드의 로컬 파일)를 변환해 볼륨을 채우고, 끝나면 `source`를 지운다.	crates/orbivisor-types/src/task.rs::TaskOp::VolumeImport
+task:volume-import-pool-file	VolumeImportPoolFile	풀 `source_pool`의 가져오기 폴더 파일 `file`(작업 노드가 그 풀 루트의 `import/` 아래로 푼다)로 볼륨을 채운다(계획 97). 대상이 같은 파일 풀이고 형식을 바꾸지 않으면 파일을 볼륨 자리로 옮기기만 하고(실패하면 되돌림), 아니면 변환한 뒤 원본을 지운다. 기능 `pool-import-files`가 모든 노드에 있을 때만 만든다	crates/orbivisor-types/src/task.rs::TaskOp::VolumeImportPoolFile
+task:volume-download	VolumeDownload	`url`에서 받아(`sha256`이 있으면 확인) 볼륨을 채운다(계획 57). 받은 파일은 작업 노드의 업로드 디렉터리에 두었다가 가져오기처럼 변환하고 지운다.	crates/orbivisor-types/src/task.rs::TaskOp::VolumeDownload
+task:volume-delete	VolumeDelete		crates/orbivisor-types/src/task.rs::TaskOp::VolumeDelete
+task:volume-flatten	VolumeFlatten	연결 복제 볼륨(대상)을 기반과 떼어 독립 볼륨으로 만들고 `base`를 지운다(계획 58). 볼륨을 쓰는 VM은 꺼져 있다.	crates/orbivisor-types/src/task.rs::TaskOp::VolumeFlatten
+task:snapshot-create	SnapshotCreate		crates/orbivisor-types/src/task.rs::TaskOp::SnapshotCreate
+task:snapshot-revert	SnapshotRevert	디스크·UEFI 변수·VM 스펙을 스냅샷 것으로 되돌린다.	crates/orbivisor-types/src/task.rs::TaskOp::SnapshotRevert
+task:snapshot-delete	SnapshotDelete		crates/orbivisor-types/src/task.rs::TaskOp::SnapshotDelete
+task:volume-resize	VolumeResize	볼륨 크기를 늘린다(줄이지 않는다).	crates/orbivisor-types/src/task.rs::TaskOp::VolumeResize
+task:vm-clone	VmClone	대상 VM을 `name`으로 복제한다. `snapshot`이 없으면 지금 상태(꺼진 VM)에서, `pool`이 없으면 원본 볼륨의 풀에 디스크를 복사한다.	crates/orbivisor-types/src/task.rs::TaskOp::VmClone
+task:vm-migrate	VmMigrate	실행 중인 대상 VM을 `node`로 라이브 마이그레이션한다. 원본 노드(VM의 `spec.node`)에서 돈다. 노드 로컬 풀의 디스크는 `node`에 새로 만들어 복사한다.	crates/orbivisor-types/src/task.rs::TaskOp::VmMigrate
+task:vm-ha-recover	VmHaRecover	리더의 HA 복구 기록: 노드 `from`이 죽어 대상 VM을 Task의 `node`로 옮겼다. 처음부터 끝난 상태(Succeeded)로 만들고 실행기는 실행하지 않는다.	crates/orbivisor-types/src/task.rs::TaskOp::VmHaRecover
+task:vm-backup	VmBackup	대상 VM을 백업 `backup`(`pending`으로 먼저 만든 Backup 리소스)에 담는다. VM의 노드에서 돈다.	crates/orbivisor-types/src/task.rs::TaskOp::VmBackup
+task:backup-delete	BackupDelete	대상 백업의 파일과 리소스를 지운다.	crates/orbivisor-types/src/task.rs::TaskOp::BackupDelete
+task:backup-restore	BackupRestore	백업 `backup`을 대상 id(미리 정한 새 VM id)의 새 VM `name`으로 되살린다. 디스크는 `pool`에 만든다.	crates/orbivisor-types/src/task.rs::TaskOp::BackupRestore
+task:backup-replicate	BackupReplicate	대상 백업(`ready`)을 원격 `remote`의 백업 풀 `pool`에 사본으로 보낸다. 백업 풀을 읽을 수 있는 노드에서 돈다.	crates/orbivisor-types/src/task.rs::TaskOp::BackupReplicate
+task:vm-import	VmImport	가져오기 `import`를 `run`의 값으로 대상 id(미리 정한 새 VM id)의 새 VM으로 만든다. 가져오기의 노드(원본이 있는 노드)에서 돈다.	crates/orbivisor-types/src/task.rs::TaskOp::VmImport
+task:vm-import-delete	VmImportDelete	대상 가져오기의 원본 디렉터리와 리소스를 지운다.	crates/orbivisor-types/src/task.rs::TaskOp::VmImportDelete
+task:node-update-check	NodeUpdateCheck	대상 노드(Task의 `node`와 같다)의 APT 업데이트를 확인해 Node `status.updates`에 쓴다.	crates/orbivisor-types/src/task.rs::TaskOp::NodeUpdateCheck
+task:node-upgrade	NodeUpgrade	대상 노드(Task의 `node`와 같다)의 패키지를 `apt-get dist-upgrade`로 올린다. orbivisord 밖의 일시 systemd 유닛에서 돌므로 orbivisord가 다시 시작해도 이어서 지켜본다.	crates/orbivisor-types/src/task.rs::TaskOp::NodeUpgrade
+task:node-restart	NodeRestart	대상 노드(Task의 `node`와 같다)의 orbivisord를 다시 켠다 — `reboot`이면 호스트를 재부팅한다(계획 118 클러스터 업그레이드). Task를 `succeeded`로 쓰고 Raft에 닿은 것을 본 뒤 `systemd-run`으로 잠시 뒤에 한다. 다시 켜진 것은 노드 상태 `started_at`으로 안다. 모든 노드가 `cluster	crates/orbivisor-types/src/task.rs::TaskOp::NodeRestart
+task:node-cpu-probe	NodeCpuProbe	대상 노드(Task의 `node`와 같다)의 QEMU에 CPU 모델·플래그를 다시 묻는다(계획 63, 관리자 다시 읽기). 카탈로그를 올리고 Node `status.cpu`를 쓴다. 모든 노드가 `cpu-models`를 알릴 때만 만든다.	crates/orbivisor-types/src/task.rs::TaskOp::NodeCpuProbe
+task:node-drain	NodeDrain	대상 노드(Task의 `node`와 같다)를 비운다: 실행 중인 VM을 하나씩 다른 노드로 라이브 마이그레이션한다. 노드는 API가 먼저 유지보수로 바꾼다.	crates/orbivisor-types/src/task.rs::TaskOp::NodeDrain
+task:node-power-off	NodePowerOff	리더의 전원 끄기 펜싱 기록: 대상 노드(Task의 `node`와 같다)를 `reason` 때문에 껐다(`succeeded`, 끈 방법 `method`) 또는 끄지 못했다(`failed`, 방법마다의 이유는 status `error`). 끝난 상태로 만들고 실행기는 실행하지 않는다.	crates/orbivisor-types/src/task.rs::TaskOp::NodePowerOff
+task:node-lease-lost	NodeLeaseLost	리더의 리스 끊김 기록(계획 117 §b): 대상 노드(Task의 `node`와 같다)의 리스가 `secs`초 끊겼다가 돌아왔다(그 노드 `fence_after`의 절반 넘게 끊긴 것만). 끝난(`succeeded`) 상태로 만들고 실행기는 실행하지 않는다. 모든 노드가 `ha-flap`을 알 때만 만든다.	crates/orbivisor-types/src/task.rs::TaskOp::NodeLeaseLost
+task:node-standby	NodeStandby	대기 들어가기(계획 93 §11.1): 대상 노드(Task의 `node`와 같다)가 비었고·유지보수이며 자기 `NodePower` 단계가 `powering_off`인지 스스로 확인하고, WoL 깨우기가 있으면 그 포트에 WoL을 켠 뒤, 이 Task를 `succeeded`로 쓰고 Raft에 닿은 것을 본 다음 OS를 정상 종료한다. 모든 노드가 `dpm`을	crates/orbivisor-types/src/task.rs::TaskOp::NodeStandby
+task:node-wake	NodeWake	깨우기 시도 하나(계획 93 §11.2·§11.3). 대상(`target`)은 깨울 노드다. WoL(`wol`이 있음)은 같은 서브넷의 켜진 노드 (Task의 `node`)가 매직 패킷을 보내는 실행 Task이고, BMC·명령은 리더가 한 뒤 끝난 상태로 만드는 기록 Task다 (`NodePowerOff`와 같은 꼴). 모든 노드가 `dpm`을 알 때만 만	crates/orbivisor-types/src/task.rs::TaskOp::NodeWake
+task:ha-check	HaCheck	리더의 HA 검사 기록: 대상 노드(Task의 `node`와 같다)에서 검사 `check`가 실패해 `action`대로 대응했다 (`succeeded`) 또는 대응하지 못했다(`failed`). `vms`는 대응한 VM의 이름이다. 끝난 상태로 만들고 실행기는 실행하지 않는다.	crates/orbivisor-types/src/task.rs::TaskOp::HaCheck
+task:ha-check-observe	HaCheckObserve	리더의 HA 검사 관찰 기록(계획 82 §8.4): 관찰 모드(`observe`)의 다중 조건 검사 `check`가 대상 노드(Task의 `node`와 같다)에서 grace 넘게 참이라 대응했을 일(`would` — 대응 이름이나 `warn`)을 적는다. 아무것도 하지 않았다. `branches`는 참이 된 가지(`link(bond0) and pool(na	crates/orbivisor-types/src/task.rs::TaskOp::HaCheckObserve
+task:bond-degraded	BondDegraded	노드의 본딩 알림 기록: 대상 노드(Task의 `node`와 같다)의 본딩 `bond`가 `degraded`나 `down`이 되었다. `ports`는 `up`이 아닌 포트(`"eno2: down"`)다. 끝난 상태로 만들고 실행기는 실행하지 않는다.	crates/orbivisor-types/src/task.rs::TaskOp::BondDegraded
+task:vm-hotplug	VmHotplug	실행 중인 대상 VM의 하드웨어(vCPU·메모리·디스크·NIC)를 지금 스펙에 맞춘다(핫플러그). 실행 중에 할 수 없는 것은 VM `status.hardware.pending`에 남긴다. VM의 노드에서 돈다.	crates/orbivisor-types/src/task.rs::TaskOp::VmHotplug
+task:vm-replicate	VmReplicate	실행 중인 대상 VM의 로컬 디스크를 복제 대상 노드 `node`로 복제한다(한 회차). VM의 노드에서 돈다.	crates/orbivisor-types/src/task.rs::TaskOp::VmReplicate
+task:ceph-init	CephInit	이 노드에 Ceph를 설치하고 첫 mon·mgr을 세운다(부트스트랩). 대상은 `Ceph` 리소스다.	crates/orbivisor-types/src/task.rs::TaskOp::CephInit
+task:ceph-mon-add	CephMonAdd	이 노드에 Ceph mon을 더한다. 대상은 `Ceph` 리소스다.	crates/orbivisor-types/src/task.rs::TaskOp::CephMonAdd
+task:ceph-mgr-add	CephMgrAdd	이 노드에 Ceph mgr을 더한다. 대상은 `Ceph` 리소스다.	crates/orbivisor-types/src/task.rs::TaskOp::CephMgrAdd
+task:ceph-osd-add	CephOsdAdd	이 노드의 디스크 `device`에 OSD를 만든다. `wipe`면 디스크를 먼저 지운다. 대상은 `Ceph` 리소스다.	crates/orbivisor-types/src/task.rs::TaskOp::CephOsdAdd
+task:ceph-pool-create	CephPoolCreate	Ceph 풀 `pool`을 복제 수 `size`로 만들어 Orbivisor RBD 풀 `name`으로 등록한다. mon 노드에서 돈다. 대상은 `Ceph` 리소스다. `policy`(계획 130-4, 기능 `ceph-pool-policy`)는 이레이저 코딩·장치 종류·장애 영역이다.	crates/orbivisor-types/src/task.rs::TaskOp::CephPoolCreate
+task:ceph-client-install	CephClientInstall	이 노드에 Ceph 클라이언트 꾸러미를 설치한다. 대상은 `Ceph` 리소스다.	crates/orbivisor-types/src/task.rs::TaskOp::CephClientInstall
+task:ceph-osd-remove	CephOsdRemove	이 노드의 OSD `id`를 뺀다(계획 130-2): out → 데이터가 옮겨질 때까지(`safe-to-destroy`) → 유닛 멈춤 → purge → `zap`이면 디스크를 지운다. 대상은 `Ceph` 리소스다. 기능 `ceph-lifecycle`.	crates/orbivisor-types/src/task.rs::TaskOp::CephOsdRemove
+task:ceph-osd-replace	CephOsdReplace	이 노드의 OSD `id`의 디스크를 바꾼다(계획 130-2): 빼기(destroy — id·CRUSH 자리 유지)와 옛 디스크 지우기 뒤 `device`에 같은 id로 다시 만든다. `wipe`면 새 디스크를 먼저 지운다. 대상은 `Ceph` 리소스다.	crates/orbivisor-types/src/task.rs::TaskOp::CephOsdReplace
+task:ceph-mon-remove	CephMonRemove	이 노드의 Ceph mon을 뺀다(계획 130-2). 대상은 `Ceph` 리소스다.	crates/orbivisor-types/src/task.rs::TaskOp::CephMonRemove
+task:ceph-mgr-remove	CephMgrRemove	이 노드의 Ceph mgr을 뺀다(계획 130-2). 대상은 `Ceph` 리소스다.	crates/orbivisor-types/src/task.rs::TaskOp::CephMgrRemove
+task:ceph-rolling-restart	CephRollingRestart	Ceph 데몬 차례 재시작(계획 130-3, mon 노드에서 돈다): mon 노드마다(정족수가 다 설 때까지) → mgr 노드마다 → OSD 노드마다 (`noout`, PG가 모두 active+clean이 될 때까지) 차례로 다시 켠다. 다른 노드의 일은 그 노드의 `ceph-node-restart` Task가 한다. `upgrade`면 노드마다 처음 다시	crates/orbivisor-types/src/task.rs::TaskOp::CephRollingRestart
+task:ceph-node-restart	CephNodeRestart	이 노드의 Ceph 데몬 `daemons`를 다시 켠다(차례 재시작의 한 걸음, 계획 130-3). `upgrade`면 먼저 꾸러미를 올린다.	crates/orbivisor-types/src/task.rs::TaskOp::CephNodeRestart
+task:ceph-pool-change	CephPoolChange	Ceph 풀 `pool`의 정책을 바꾼다(계획 131-1, mon 노드에서 돈다): 자리(CRUSH 규칙)·size·min_size. 대상은 `Ceph` 리소스다. 기능 `ceph-pool-change`.	crates/orbivisor-types/src/task.rs::TaskOp::CephPoolChange
+task:ceph-crush-sync	CephCrushSync	CRUSH 호스트들을 노드 레이블이 원하는 자리로 옮긴다(계획 131-2, mon 노드에서 돈다): 버킷 만들기·옮기기. 대상은 `Ceph` 리소스다. 기능 `ceph-crush-topology`.	crates/orbivisor-types/src/task.rs::TaskOp::CephCrushSync
+task:ceph-key-rotate	CephKeyRotate	Ceph 클라이언트 키를 세대 `generation`(`client.orbivisor-N`)으로 바꾼다(계획 131-3, mon 노드에서 돈다): 새 키를 Raft에 적고 Ceph에 넣은 뒤 온라인 노드가 모두 키링에 쓰면 지금 키로 하고 관리 RBD 풀의 사용자를 바꾼다. 대상은 `Ceph` 리소스다. 기능 `ceph-key-rotation`.	crates/orbivisor-types/src/task.rs::TaskOp::CephKeyRotate
+task:ceph-key-revoke	CephKeyRevoke	바꾼 뒤 남은 옛 클라이언트 키를 지운다(계획 131-3): 옛 이름으로 붙은 mon 세션이 있으면 실패(`force`면 보지 않음).	crates/orbivisor-types/src/task.rs::TaskOp::CephKeyRevoke
+task:vm-untemplate	VmUntemplate	템플릿(대상 VM)을 보통 VM으로 되돌린다(계획 58): 디스크마다 기반 스냅샷을 풀고 마지막에 `template: false`를 쓴다. VM의 노드에서 돈다.	crates/orbivisor-types/src/task.rs::TaskOp::VmUntemplate
+task:vm-firmware-reset	VmFirmwareReset	꺼진 대상 VM의 펌웨어 상태를 초기화한다(계획 59): `uefi_vars`면 UEFI 변수, `tpm`이면 TPM 상태를 지우고 `firmware_epoch`를 올린다. VM의 `firmware_node`(없거나 오프라인이면 요청 노드)에서 돈다.	crates/orbivisor-types/src/task.rs::TaskOp::VmFirmwareReset
+task:cpu-baseline	CpuBaseline	리더의 클러스터 CPU 기준 기록(계획 63): 아키텍처 `arch`의 기준 CPU가 `previous`에서 `current`로 바뀌었다 (`Skylake-Server-v5 +pcid` 모양, 없으면 기준 없음 — `cluster` VM은 `host`처럼 켠다). `limited_by`는 기준을 낮춘 노드의 이름, `running_vms`는 바뀌기 전 기준	crates/orbivisor-types/src/task.rs::TaskOp::CpuBaseline
+task:sdn-init	SdnInit	이 노드에 OVN을 설치하고 첫 중앙(NB·SB ovsdb 클러스터, northd)을 세운 뒤 chassis로 구성한다(계획 65). `address`는 NB·SB가 들을 주소(없으면 노드 주소의 IP)다. 대상은 `Sdn` 리소스다.	crates/orbivisor-types/src/task.rs::TaskOp::SdnInit
+task:sdn-central-add	SdnCentralAdd	이 노드를 OVN 중앙으로 더한다(NB·SB Raft에 붙고 chassis로 구성). 대상은 `Sdn` 리소스다.	crates/orbivisor-types/src/task.rs::TaskOp::SdnCentralAdd
+task:sdn-central-remove	SdnCentralRemove	이 노드를 OVN 중앙에서 뺀다(Raft에서 나가고 단위를 멈춤, DB 파일은 이름만 바꿈). 대상은 `Sdn` 리소스다.	crates/orbivisor-types/src/task.rs::TaskOp::SdnCentralRemove
+task:sdn-central-kick	SdnCentralKick	꺼졌거나 클러스터에서 지운 노드 `node`(Raft 주소 `address`)를 이 노드(살아 있는 중앙)가 NB·SB Raft 클러스터에서 내쫓고(`cluster/kick`) 중앙 목록에서 뺀다(리뷰 2 N-1·N-2). 대상은 `Sdn` 리소스다.	crates/orbivisor-types/src/task.rs::TaskOp::SdnCentralKick
+task:sdn-chassis-install	SdnChassisInstall	대상 노드에 OVS·ovn-controller를 설치하고 chassis로 구성한다. 대상은 그 노드다(노드마다 함께 돈다).	crates/orbivisor-types/src/task.rs::TaskOp::SdnChassisInstall
+task:sdn-lockdown	SdnLockdown	OVN 접근 잠금(계획 67 §10.4)을 켜거나 끈다: `SdnSpec.lockdown`을 `enabled`로 쓰고, 중앙마다의 SDN 에이전트가 하나씩(정족수를 지키며) SB 설정을 바꾸고 모든 노드가 주소 허용 목록을 맞출 때까지 기다린다. 대상은 `Sdn` 리소스이고, 실행 노드는 요청을 받은 노드다(OVN을 부르지 않는다).	crates/orbivisor-types/src/task.rs::TaskOp::SdnLockdown
+task:network-migrate	NetworkMigrate	단순 → SDN 옮기기(계획 67 §9)의 한 걸음: `start`(VM을 하나씩 옮김 — 멈춘 옮기기를 이어서 함), `rollback`(옮긴 VM을 원본으로 — `vms`가 비면 모두), `finish`(다리를 걷고 `router`가 있으면 대상 네트워크를 그 라우터에 붙임). 대상은 `NetworkMigration` 리소스이고 실행 노드는 요청을 받은	crates/orbivisor-types/src/task.rs::TaskOp::NetworkMigrate
+task:backup-store-init	BackupStoreInit	백업 저장소(대상)를 만든다(계획 68): `store.json`·`owner.json`(쓰기 저장소)을 쓰거나, 붙이는 저장소면 읽어 키·주인을 확인하고 `phase: ready`를 쓴다. 저장소를 쓸 수 있는 노드에서 돈다.	crates/orbivisor-types/src/task.rs::TaskOp::BackupStoreInit
+task:backup-store-gc	BackupStoreGc	대상 저장소의 가비지 수집(계획 68 §10.2: 표시·기다림·쓸기 잠금·쓸기). 같은 저장소의 GC·검증은 차례로 돈다.	crates/orbivisor-types/src/task.rs::TaskOp::BackupStoreGc
+task:backup-store-verify	BackupStoreVerify	대상 저장소의 검증(계획 68 §10.5). `backups`가 비면 일정대로(`verify::due`) 고른다.	crates/orbivisor-types/src/task.rs::TaskOp::BackupStoreVerify
+task:backup-store-scan	BackupStoreScan	대상 저장소(읽기 전용으로 붙인 저장소)의 매니페스트마다 `ready` Backup 리소스를 만든다(계획 68 §12.6).	crates/orbivisor-types/src/task.rs::TaskOp::BackupStoreScan
+task:backup-store-recover	BackupStoreRecover	대상 S3 저장소(버전 관리 버킷)를 `before`(유닉스 초) 시점으로 되돌린다(계획 78 §4.2 — 키마다 [`crate::store_recover::plan`]). `dry_run`이면 바꾸지 않고 셈만 Task 결과에 둔다(거짓이면 뺀다).	crates/orbivisor-types/src/task.rs::TaskOp::BackupStoreRecover
+task:backup-convert	BackupConvert	대상 백업(옛 풀 백업, 체인 포함)을 저장소 `store`로 옮긴다(계획 68 §12.2). 원본은 남는다.	crates/orbivisor-types/src/task.rs::TaskOp::BackupConvert
+task:backup-copy	BackupCopy	대상 저장소 백업을 같은 클러스터의 다른 저장소 `store`로 복사한다(계획 68 §12.5 — 없는 청크만).	crates/orbivisor-types/src/task.rs::TaskOp::BackupCopy
+task:backup-live-restore	BackupLiveRestore	백업 `backup`을 대상 id(미리 정한 새 VM id)의 새 VM `name`으로 라이브 복원한다(계획 68 §11): 디스크를 다 받기 전에 VM을 켜고 뒤에서 `pool`의 대상 볼륨으로 옮긴 뒤 갈아탄다. opld가 다시 떠도 이어 가는 Task다.	crates/orbivisor-types/src/task.rs::TaskOp::BackupLiveRestore
+task:file-restore-session	FileRestoreSession	파일 복원 세션(계획 69 §10): 백업 `backup`을 일회용 도우미 VM에 읽기 전용으로 붙여 열고, 유휴·최대 시간·닫기 요청까지 기다린 뒤 치운다. 대상은 세션 id(새 UUID — 같은 백업의 세션 둘이 줄 서지 않게). 이어 가지 않는다.	crates/orbivisor-types/src/task.rs::TaskOp::FileRestoreSession
+task:file-restore-to-guest	FileRestoreToGuest	세션 `session`(백업 `backup`)의 볼륨 `volume`에서 `paths`를 게스트 에이전트로 대상 VM의 `target_dir`에 되돌려 쓴다(계획 69 §12). 대상은 VM이고 세션 노드에서 돈다.	crates/orbivisor-types/src/task.rs::TaskOp::FileRestoreToGuest
+task:vmware-sync	VmwareSync	VMware 이전 항목(대상 — `vmware-vm` id)의 동기화 회차 하나(계획 72 §9.2): `full`이면 전체 복사(첫 회차·CBT가 초기화된 디스크), 아니면 CBT 델타. 대상 노드에서 돌고 항목의 체크포인트로 이어 간다. 같은 항목의 Task는 그 항목의 줄에 선다.	crates/orbivisor-types/src/task.rs::TaskOp::VmwareSync
+task:vmware-cutover	VmwareCutover	항목의 전환(계획 72 §10.1): 원본 끄기·마지막 델타·VM 만들기·켜기. 걸음은 항목 상태에 먼저 적고 이어 간다.	crates/orbivisor-types/src/task.rs::TaskOp::VmwareCutover
+task:vmware-revert	VmwareRevert	`Done` 항목을 원본으로 되돌린다(계획 72 §10.3 — 대상 VM 끄기, 원본 설정 되돌림, 원본 켜기).	crates/orbivisor-types/src/task.rs::TaskOp::VmwareRevert
+task:vmware-cleanup	VmwareCleanup	항목의 정리(계획 72 §10.3): 우리 스냅샷을 지우고 우리가 켠 CBT를 끈다. `delete_target`이면(취소) 대상 볼륨도 지운다.	crates/orbivisor-types/src/task.rs::TaskOp::VmwareCleanup
+task:vm-export	VmExport	대상 VM을 내보내기 `export`(`vm-export` id)의 OVF 패키지로 쓴다(계획 72 §12.1). VM의 줄에 선다.	crates/orbivisor-types/src/task.rs::TaskOp::VmExport
+task:vm-export-delete	VmExportDelete	대상 내보내기(`vm-export`)의 디렉터리를 지운다(계획 72 §12.1).	crates/orbivisor-types/src/task.rs::TaskOp::VmExportDelete
+task:apply	Apply	저장한 계획 `plan`을 실행한다(계획 73 §8.3 — 받은 노드에서, 이어 가지 않음: 끊기면 실패로 끝나고 다시 적용하면 남은 것만 한다). `set`은 적용 묶음(`apply-set` id)이고, 대상도 묶음(없으면 계획 id)이다.	crates/orbivisor-types/src/task.rs::TaskOp::Apply
+task:acme-order	AcmeOrder	인증서 `certificate`의 ACME 주문 하나(계획 73 §11.2). 노드마다 인증서면 `node`의 것을 그 노드에서, 공유면 리더가 고른 노드에서 받는다. 대상은 인증서이고 그 줄에 선다(인증서 하나에 주문 하나).	crates/orbivisor-types/src/task.rs::TaskOp::AcmeOrder
+task:volume-snapshot	VolumeSnapshot	대상 볼륨 스냅샷(`volume-snapshot` id)을 찍는다(계획 88 §7.3): 볼륨에 태그 `vs-<id>`. 실행 중인 VM의 qcow2 디스크는 QMP로, 그 밖은 저장소로. 볼륨의 줄(쓰는 VM이 있으면 그 VM의 줄)에 선다.	crates/orbivisor-types/src/task.rs::TaskOp::VolumeSnapshot
+task:volume-snapshot-delete	VolumeSnapshotDelete	대상 볼륨 스냅샷의 태그와 리소스를 지운다(계획 88 §7.3).	crates/orbivisor-types/src/task.rs::TaskOp::VolumeSnapshotDelete
+task:volume-copy	VolumeCopy	대상(새 볼륨)을 같은 풀의 볼륨 `source`에서 전체 복사로 채운다(계획 88 §7.3). `snapshot`이 있으면 그 볼륨 스냅샷 때의 내용, 없으면 지금 내용(실행 중인 VM이 쓰면 잠깐 찍은 스냅샷에서 읽는다).	crates/orbivisor-types/src/task.rs::TaskOp::VolumeCopy
+task:flow-suggest	FlowSuggest	대상 흐름 제안(`flow-suggestion` id)을 셈한다(계획 89 §8.1): 범위 VM의 기간 흐름을 모아 묶음·규칙·고치기를 status에 쓴다. 요청을 받은 API 노드에서 돈다(그 노드의 흐름 출처를 쓴다). 제안의 줄에 선다.	crates/orbivisor-types/src/task.rs::TaskOp::FlowSuggest
+task:flow-suggestion-apply	FlowSuggestionApply	대상 흐름 제안을 적용한다(계획 89 §9.2): 지문 확인 → 새 그룹(규칙 없이 만들고 규칙 넣기) → 고른 고치기 → 그룹 없던 NIC에 새 그룹(VM마다 If-Match) → 적용한 VM에 막힘만 지켜보기 관측. 중간에 실패하면 한 것을 거꾸로 되돌린다. 요청을 받은 API 노드에서 요청한 주체로 돈다(그 노드가 다시 시작하면 실패). 제안의 줄에 	crates/orbivisor-types/src/task.rs::TaskOp::FlowSuggestionApply
+task:vm-fleet-migrate	VmFleetMigrate	실행 중인 대상 VM을 다른 클러스터(`Remote` `remote`)로 라이브로 옮긴다(계획 90 설계 §8, 90-7). 원본 노드에서 돈다. 기능 `fleet-migrate`가 모든 노드에 있을 때만 만든다.	crates/orbivisor-types/src/task.rs::TaskOp::VmFleetMigrate
+task:vm-fleet-move	VmFleetMove	꺼진 대상 VM을 다른 클러스터로 옮긴다(계획 90 설계 §9, 90-8). 원본 노드에서 돈다.	crates/orbivisor-types/src/task.rs::TaskOp::VmFleetMove
+task:vm-move-cold	VmMoveCold	대상 VM을 끄고 노드 `node`에서 다시 켠다(계획 94-5 — 꺼서 옮기기, GPU VM처럼 라이브로 옮길 수 없는 VM). 공유 디스크만 옮긴다(노드만 바꿈). 켜지 못하면 원래 노드에서 다시 켠다. 기능 `gpu`가 모든 노드에 있을 때만 만든다.	crates/orbivisor-types/src/task.rs::TaskOp::VmMoveCold
+task:vm-encrypt	VmEncrypt	꺼진 평문 대상 VM을 암호화 VM으로 바꾼다(계획 103 §7): 디스크마다 같은 풀에 공급자 `provider`의 새 DEK로 암호화 볼륨을 만들어 내용을 옮기고(`qemu-img convert -n`) 바꿔 끼운 뒤 옛 볼륨을 지우고, VM에 vTPM DEK를 둔다. 디스크의 노드에서 돈다.	crates/orbivisor-types/src/task.rs::TaskOp::VmEncrypt
+task:vm-decrypt	VmDecrypt	꺼진 암호화 대상 VM을 평문으로 바꾼다(계획 103 §7 — [`TaskOp::VmEncrypt`]의 거꾸로).	crates/orbivisor-types/src/task.rs::TaskOp::VmDecrypt
+task:volume-move	VolumeMove	대상 볼륨을 풀 `pool`로 옮긴다(계획 121): 켜진 VM이 쓰면 그 노드에서 멈추지 않고(`blockdev-mirror` → 갈아타기), 아니면 복사해서(`qemu-img convert`). 볼륨 id·이름은 그대로이고 기록의 풀·형식을 고친 뒤 원본을 지운다. 기능 `disk-move`가 모든 노드에 있을 때만 만든다.	crates/orbivisor-types/src/task.rs::TaskOp::VolumeMove
+task:backup-api-session	BackupApiSession	공개 백업 API 세션(계획 113 §6): 읽기는 대상 VM의 디스크를 한 시점으로 얼려(실행 중이면 fleecing, 꺼졌으면 읽기 전용 qemu-nbd) 데이터 평면에 내놓고, 쓰기는 대상 볼륨을 쓰기로 연다. 끝내기·닫기 요청·리스 만료까지 기다린 뒤 닫는다. 세션 id는 Task id다. 이어 가지 않는다. 기능 `backup-api`가 모든 노드	crates/orbivisor-types/src/task.rs::TaskOp::BackupApiSession
+task:vm-batch-create	VmBatchCreate	여러 VM 한꺼번에 만들기(계획 124): 받은 노드 메모리의 묶음 계획 `batch`(대상과 같은 id)대로 대마다 새 볼륨 → VM을 만든 사용자로 만든다. 실패한 대는 그 볼륨을 지우고 다음 대로 간다. `names`는 만들 VM 이름(보이기용). 이어 가지 않는다. 기능 `vm-batch`가 모든 노드에 있을 때만 만든다.	crates/orbivisor-types/src/task.rs::TaskOp::VmBatchCreate
+task:vm-guest-agent-update	VmGuestAgentUpdate	켜진 대상 VM의 Orbivisor 게스트 에이전트를 VM이 도는 노드의 도구 ISO 판으로 바꾼다(계획 140 — 다시 켜지 않음). 요청 노드에서 돌고 VM의 노드에 노드 사이 `GuestAgentOp::UpdateAgent`를 보낸다. 이어 가지 않는다. 기능 `guest-agent-update`가 모든 노드에 있을 때만 만든다.	crates/orbivisor-types/src/task.rs::TaskOp::VmGuestAgentUpdate
+task:state-backup	StateBackup	클러스터 상태 백업(계획 143-2): 상태 전체를 봉인해 대상 `StateBackup` 설정의 백업 저장소에 쓰고 보관 개수를 넘는 오래된 파일을 지운다. 저장소를 쓸 수 있는 노드에서 돈다. 기능 `state-backup`이 모든 노드에 있을 때만 만든다.	crates/orbivisor-types/src/task.rs::TaskOp::StateBackup
