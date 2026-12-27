@@ -160,6 +160,41 @@ orbivisorctl security-group simulate sg-db -f db.json --since 7d      # 파일�
 새 그룹을 **집행으로** 셈한다("집행하면 막힐 것"). `POST /flow-suggestions/{key}/simulate`, `POST /security-groups/-simulate {groups, nics, window?}`. 웹은 제안
 상세의 돌려 보기 띠·막힐 흐름 서랍, 그룹 화면의 "저장 전 돌려 보기". 실험실(VM 다섯, 흐름 수십 줄): 제안 셈 0.25초, 돌려 보기 20~30 ms.
 
+## 저장하기 전에 미리 보기
+
+라우터·유동 IP·부하 분산기·보안 그룹을 바꾸거나 노드를 끄기 전에, 지난 흐름(기본 7일)이 바꾼 뒤에도 가는지 견주어 본다. 아무것도 바꾸지 않는다.
+
+웹에서는 라우터의 외부·정책 고치기와 인터페이스 빼기, 유동 IP 붙이기·떼기, 라우터·유동 IP·부하 분산기 지우기 창의 **미리 보기**, 노드 비우기·제거 창의
+**이 노드를 끄면 어떻게 되는지 보기** 단추다.
+
+```sh
+orbivisorctl rehearse node-off svc02              # 비우고 끄면
+orbivisorctl rehearse node-off svc02 --remove     # 클러스터에서 빼면
+orbivisorctl rehearse router r1 --delete          # fip·lb도 같다
+orbivisorctl rehearse -f changes.yaml --window 14d
+```
+
+`changes.yaml`은 차례로 쌓는 바뀜 목록(1~16개)이고, 바꿀 것의 스펙 **전체**를 적는다. 스펙이 없으면 지우기다.
+
+```yaml
+- floating_ip: { name: f1 }
+- router:
+    name: r1
+    spec: { interfaces: [{ network: t1 }] }
+```
+
+| 결론 | 뜻 | 끝 코드 |
+|---|---|---|
+| `clear` | 기록된 통신 가운데 끊기는 것이 없고 모르는 것도 없다 | 0 |
+| `partial` | 본 것 가운데 끊기는 것은 없지만 확인하지 못한 것이 있다 | 0(`--strict`면 2) |
+| `impact` | 끊기거나 다시 연결할 통신, 멈추거나 남는 VM, 저장이 거절될 까닭이 있다 | 2 |
+
+**알 수 없는 것.** 관측하지 않은 NIC, 흐름을 볼 권한이 없는 VM(수만 알린다), 정책이 다른 VM으로 돌린 뒤의 길은 "확인하지 못한 것"으로 나온다. 게스트 안의
+방화벽, 부하 분산기 대상의 지금 건강 상태, 기간 안에 없었던 통신은 보지 않는다.
+
+**권한.** 그 바뀜을 실제로 저장할 권한과 `network.flows`가 있어야 한다. 미리 보았다고 저장할 때의 검사를 건너뛰지는 않는다. API는 `POST /rehearsals`이고
+동시에 둘까지, 30초 안에 답한다.
+
 ## 적용: 기록만 → 집행
 
 ```bash
