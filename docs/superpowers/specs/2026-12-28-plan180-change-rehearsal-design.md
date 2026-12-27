@@ -39,13 +39,14 @@
 - `router { name, spec | null }`, `floating_ip { name, spec | null }`, `load_balancer { name, spec | null }`: 저장할 스펙 그대로, `null`이면 지움
 
 바뀜은 차례로 한 사본에 쌓인다. 답:
-- `vms`: VM마다 `effect` = `moves`(갈 곳) · `restarts` · `stops` · `blocked`(까닭) · `unprotected`(FT)
-- `cut`: 끊길 통신을 (보낸 쪽, 받는 쪽, 프로토콜, 포트)로 묶은 줄 — 수, 마지막 때, 까닭(`rule`·`no_route`·`no_address`·`no_member`·`endpoint_stops`)
+- `vms`: VM마다 `effect` = `moves`(갈 곳) · `stops`(옮기지 못함, 까닭) · `left_behind`(`remove`인데 꺼진 채 그 노드에 남음) · `unprotected`(FT)
+- `refused`: 지금 저장하면 거절될 까닭(`fip_in_use`·`lb_in_use`·`router_in_use`). 오류로 끝내지 않고 끊길 통신과 함께 보인다
+- `cut`: 끊길 통신을 (보낸 쪽, 받는 쪽, 프로토콜, 포트)로 묶은 줄 — 수, 마지막 때, 까닭(`rule`·`policy_drop`·`no_route`·`no_address`·`no_member`·`no_gateway`·`endpoint_stops`)
 - `changed`: 이어지지만 길이나 밖으로 보이는 주소가 바뀌어 **지금의 연결은 다시 맺어야** 하는 것
 - `opened`: 새로 열리는 것(보안 그룹)
 - `readiness`: 끝 상태의 N+1
 - `unknown`: 관측하지 않은 NIC 수, 판정할 수 없는 줄 수, 답하지 않은 노드, 잘림
-- `verdict`: `clear`(끊김·막힘 없음, 모름 없음) · `partial`(끊김은 못 봤으나 모르는 것이 있음) · `impact`
+- `verdict`: `clear`(끊김·멈춤·거절·다시 맺기 없음, 모름 없음) · `partial`(끊김은 못 봤으나 모르는 것이 있음) · `impact`
 
 ## 5. 길 견주기(순수 함수, `orbivisor-types`)
 기록된 흐름 하나에 대해 바꾸기 전과 뒤의 길을 셈한다.
@@ -54,6 +55,11 @@
 3. 아니면 보낸 NIC의 네트워크에 붙은 라우터: 정책(우선순위) → 붙은 네트워크 → 고정 경로(가장 긴 접두) → 외부. 외부로 나가면 유동 IP가 먼저,
    없으면 SNAT 주소.
 4. 밖에서 들어온 것은 목적지 유동 IP나 LB 외부 주소가 남아야 함.
+
+들어온 기록(`in`)은 손님이 어느 주소로 왔는지 모른다(직접, 유동 IP, LB). 그래서 앞에서 가능했던 길을 모두 셈한다: 모두 남으면 그대로,
+모두 사라지면 `cut`, 일부만 사라지면 `unknown`.
+노드 끄기는 외부 게이트웨이 후보에서도 그 노드를 뺀다: 후보가 없어지면 외부 길이 `cut`(`no_gateway`), 첫 후보가 바뀌면 SNAT 연결은 `changed`.
+LB 구성원의 지금 건강 상태는 보지 않는다(안내서와 화면에 적음).
 
 앞에 길이 없던 흐름은 셈하지 않는다(우리가 모르는 길이라는 뜻이므로 `unknown`). 앞은 있고 뒤가 없으면 `cut`, 둘 다 있고 다르면 `changed`.
 정책이 VNF로 돌리면 그 VNF 뒤는 `unknown`이다. 단순 브리지 네트워크는 라우터가 우리 것이 아니므로 네트워크 밖의 상대를 바뀜과 무관하다고 본다.
@@ -69,7 +75,8 @@
 ## 7. 보안
 - 권한: 바뀜마다 그것을 **실제로 저장할 권한**이 있어야 한다. 없으면 403이고, 볼 수 없는 대상은 없는 것과 같은 404다.
 - 흐름은 VM마다 `network.flows`가 있는 것만 셈한다. 볼 수 없는 VM은 이름·id 없이 수로만 낸다(지금의 `Hidden`·`hide_peer`).
-  볼 수 없는 것이 끊길 때는 수를 알리고 결론을 `impact`로 한다.
+  흐름을 읽을 권한이 없는 VM의 흐름은 **셈하지 않고** 바뀜이 닿는 NIC 수만 `unknown`에 넣는다(결론은 잘해야 `partial`). 셈한 수를 알리면
+  정책의 포트 조건을 바꿔 가며 남의 통신을 떠볼 수 있다.
 - 비용: 동시에 둘, 30초, 바뀜 16개, 흐름 줄 상한. 지금 시뮬레이션의 자리(`state.simulations`)를 함께 쓴다.
 - 감사: 다른 `POST`처럼 남기되 스펙은 싣지 않고 종류와 이름만.
 - 예행은 허락이 아니다: 저장할 때의 검사와 권한은 그대로 다시 한다. "예행했음"으로 건너뛰는 검사는 두지 않는다.
