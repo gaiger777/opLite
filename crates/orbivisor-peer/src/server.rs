@@ -42,6 +42,7 @@ use crate::firmware::{
     PurgeFirmwareReply, PurgeFirmwareRequest, PushFirmwareReply, PushFirmwareRequest,
     TpmStateRequest, UefiVarsChunk, UefiVarsRequest, VarsTemplates,
 };
+use crate::ft::{FtBeats, FtSource};
 use crate::guest::{
     GuestAgentError, GuestAgentOp, GuestAgentReply, GuestAgentRequest, GuestAgentSource,
 };
@@ -92,6 +93,7 @@ pub struct PeerService {
     alerts: Option<Arc<dyn AlertsSource>>,
     metrics: Option<Arc<dyn MetricsSource>>,
     fence: Option<Arc<dyn FenceSource>>,
+    ft: Option<Arc<dyn FtSource>>,
     /// 인증서 서명 요청을 받는 처리(계획 171). 없으면 `unimplemented`로 거부한다(옛 노드·위트니스와 같다).
     certs: Option<Arc<dyn CertDesk>>,
     placement: Option<Arc<dyn PlacementSource>>,
@@ -145,6 +147,7 @@ impl PeerService {
             alerts: None,
             metrics: None,
             fence: None,
+            ft: None,
             certs: None,
             placement: None,
             ceph: None,
@@ -285,6 +288,12 @@ impl PeerService {
     /// 같다).
     pub fn with_fence(mut self, source: Arc<dyn FenceSource>) -> Self {
         self.fence = Some(source);
+        self
+    }
+
+    /// 무중단 이중화의 심장 박동을 `source`로 듣는다. 없으면 `unimplemented`로 거부한다.
+    pub fn with_ft(mut self, source: Arc<dyn FtSource>) -> Self {
+        self.ft = Some(source);
         self
     }
 
@@ -761,6 +770,17 @@ impl Peer for PeerService {
             .await?
             .map_err(Status::failed_precondition)?;
         Ok(Response::new(FenceStatusReply { methods }))
+    }
+
+    // `work` 실행기로 넘기지 않는다: 작업이 밀려도 상대를 잃은 것으로 보이지 않아야 한다.
+    async fn ft_beat(&self, req: Request<FtBeats>) -> Result<Response<FtBeats>, Status> {
+        let from = self.authorize(&req)?;
+        let source = self
+            .ft
+            .as_ref()
+            .ok_or_else(|| Status::unimplemented("this node does not run fault tolerant VMs"))?;
+        let beats = source.beat(from.0, req.into_inner().beats).await;
+        Ok(Response::new(FtBeats { beats }))
     }
 
     async fn sync_certs(

@@ -81,6 +81,7 @@ fn spec() -> VmRuntimeSpec {
         hardened: false,
         confidential: None,
         container: None,
+        ft: None,
     }
 }
 
@@ -1531,6 +1532,7 @@ fn q35_tcg(root: &Path) -> Option<QemuConfig> {
             uefi_vars_template: Default::default(),
             secure_boot: None,
             box_image: None,
+            ft_qemu: None,
         },
         ..config(root)
     })

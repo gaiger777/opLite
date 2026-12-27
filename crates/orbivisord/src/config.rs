@@ -117,6 +117,8 @@ pub struct Config {
     #[serde(default)]
     pub containers: ContainersSection,
     #[serde(default)]
+    pub ft: FtSection,
+    #[serde(default)]
     pub guest_tools: GuestToolsSection,
     #[serde(default)]
     pub vmware: VmwareSection,
@@ -1366,6 +1368,15 @@ pub struct ContainersSection {
     /// 하드웨어 가상화(KVM) 없이도 강한 격리 컨테이너를 켠다. 느리고 보안 경계가 아니므로 시험용 노드에만 쓴다.
     #[serde(default)]
     pub allow_emulated_isolation: bool,
+}
+
+/// 무중단 이중화(계획 177)
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FtSection {
+    /// 하드웨어 가상화(KVM) 없이도 FT VM을 돌린다. 느리므로 시험용 노드에만 쓴다.
+    #[serde(default)]
+    pub allow_emulated: bool,
 }
 
 /// 파일 단위 복원(계획 69 §6·§10.3). 도우미 이미지가 `image_dir`에 있고 검사를 지나야 이 노드가 세션을 받는다

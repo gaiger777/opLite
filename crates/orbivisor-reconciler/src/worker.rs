@@ -2928,6 +2928,8 @@ impl Worker {
             guest_tools: vm.status.guest_tools.clone(),
             // 기밀 VM 증명 재료(계획 106)는 QEMU와 함께 지운다.
             confidential: None,
+            // 합칠 덧씌움이 적혀 있을 수 있다.
+            ft: vm.status.ft.clone(),
         };
         self.write_status(status, vm).await?;
         self.power_off = None;

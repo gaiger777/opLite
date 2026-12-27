@@ -22,6 +22,7 @@ pub mod file_restore;
 pub mod firmware;
 pub mod fleet;
 pub mod flows;
+pub mod ft;
 pub mod guest;
 pub mod hardware;
 pub mod history;
@@ -70,6 +71,7 @@ pub use fleet::{
     ReadFleetRequest, TunnelEnd, TunnelRefusal,
 };
 pub use flows::{FlowSource, MAX_FLOWS_REPLY_BYTES, ReadFlowsReply, ReadFlowsRequest};
+pub use ft::{FtBeat, FtBeats, FtSource};
 pub use guest::{
     GuestAgentError, GuestAgentOp, GuestAgentReply, GuestAgentRequest, GuestAgentSource,
 };

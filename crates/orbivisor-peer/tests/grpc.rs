@@ -16,12 +16,12 @@ use orbivisor_driver::{
 };
 use orbivisor_peer::pki::{ClusterCa, NodeTls, api_cert, node_key_and_csr};
 use orbivisor_peer::{
-    AuditSource, CephSource, FenceSource, GrpcNetwork, IncomingDisk, IncomingError,
-    IncomingMigration, LEASE_LIVENESS, MetricsReply, MetricsSource, MigrateIncomingRequest,
-    MigrateIncomingResponse, MigrationReceiver, NodeMonitor, NodeMonitorConfig, PeerService, Peers,
-    PlacementSource, PrepareMode, PrepareVolume, ReplicaAbortRequest, ReplicaError,
-    ReplicaFinishRequest, ReplicaPrepareRequest, ReplicaPrepareResponse, ReplicaReceiver,
-    UefiVarsError, renew_liveness,
+    AuditSource, CephSource, FenceSource, FtBeat, FtSource, GrpcNetwork, IncomingDisk,
+    IncomingError, IncomingMigration, LEASE_LIVENESS, MetricsReply, MetricsSource,
+    MigrateIncomingRequest, MigrateIncomingResponse, MigrationReceiver, NodeMonitor,
+    NodeMonitorConfig, PeerService, Peers, PlacementSource, PrepareMode, PrepareVolume,
+    ReplicaAbortRequest, ReplicaError, ReplicaFinishRequest, ReplicaPrepareRequest,
+    ReplicaPrepareResponse, ReplicaReceiver, UefiVarsError, renew_liveness,
 };
 use orbivisor_peer::{
     GuestAgentError, GuestAgentOp, GuestAgentReply, GuestAgentRequest, GuestAgentSource,
@@ -4457,4 +4457,63 @@ async fn keys_go_only_to_registered_members_that_are_not_witnesses() {
         .unwrap();
     refused(ask(observer.peers.clone()).await);
     assert_eq!(ask(member.peers.clone()).await.unwrap(), Some([7; 32]));
+}
+
+/// 보낸 노드를 적고, 받은 박동의 순번에 100을 더해 돌려준다.
+#[derive(Default)]
+struct FakeFt {
+    from: std::sync::Mutex<Vec<Uuid>>,
+}
+
+#[async_trait::async_trait]
+impl FtSource for FakeFt {
+    async fn beat(&self, from: Uuid, beats: Vec<FtBeat>) -> Vec<FtBeat> {
+        self.from.lock().unwrap().push(from);
+        let back = |b: FtBeat| FtBeat {
+            seq: b.seq + 100,
+            ..b
+        };
+        beats.into_iter().map(back).collect()
+    }
+}
+
+/// 박동은 인증서의 노드로 알려지고, 멤버가 아닌 노드의 것은 닿지 않는다.
+#[tokio::test]
+async fn ft_beats_carry_the_certified_sender() {
+    let (ca, root, nodes) = start(1).await;
+    let ft = Arc::new(FakeFt::default());
+    let target = Node::start_serving(&ca, &root, |s| s.with_ft(ft.clone())).await;
+    nodes[0]
+        .cluster
+        .request(LeaderRequest::AddLearner {
+            id: target.id(),
+            addr: target.addr.clone(),
+            addrs: vec![],
+        })
+        .await
+        .unwrap();
+    let deadline = Instant::now() + WAIT;
+    while !target.cluster.members().contains(nodes[0].id()) {
+        assert!(Instant::now() < deadline, "membership never arrived");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let beat = |seq| {
+        vec![FtBeat {
+            vm: Uuid::from_u128(7),
+            epoch: 3,
+            seq,
+        }]
+    };
+    let send = |peers: Arc<Peers>, to: NodeId, addr: String| async move {
+        peers.ft_beat(to, &addr, beat(1), WAIT).await
+    };
+    let to_target = (target.id(), target.addr.clone());
+    let back = send(nodes[0].peers.clone(), to_target.0, to_target.1.clone()).await;
+    assert_eq!(back.unwrap(), beat(101));
+    let old = send(target.peers.clone(), nodes[0].id(), nodes[0].addr.clone()).await;
+    assert_eq!(old.unwrap_err().code(), tonic::Code::Unimplemented);
+    let outsider = Node::start(&ca, &root).await;
+    let refused = send(outsider.peers.clone(), to_target.0, to_target.1).await;
+    assert_eq!(refused.unwrap_err().code(), tonic::Code::PermissionDenied);
+    assert_eq!(*ft.from.lock().unwrap(), [nodes[0].id().0]);
 }

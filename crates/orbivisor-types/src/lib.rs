@@ -49,6 +49,7 @@ pub mod flow_suggestion;
 pub mod flow_watch;
 pub mod folder;
 pub mod forecast;
+pub mod ft;
 pub mod gpu;
 pub mod guest;
 pub mod guest_net;

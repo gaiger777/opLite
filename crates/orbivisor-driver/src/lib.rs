@@ -16,6 +16,8 @@ pub mod distro;
 pub mod error;
 pub mod file_restore;
 pub mod firewall;
+// FT VM의 tap 막기(계획 177)
+pub mod ft_gate;
 pub mod guest_tools;
 // 노드 GPU 찾기·묶기·MIG(계획 94-2)
 pub mod gpu;

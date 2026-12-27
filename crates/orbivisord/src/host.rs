@@ -51,6 +51,8 @@ pub struct Host {
     pub confidential: Option<orbivisor_types::cvm::NodeConfidential>,
     /// 컨테이너를 켤 수 있는지(계획 175). Linux가 아니면 없다.
     pub containers: Option<orbivisor_types::container::NodeContainers>,
+    /// FT VM을 돌릴 수 있는지(계획 177). Linux가 아니면 없다.
+    pub ft: Option<orbivisor_types::ft::NodeFt>,
     /// 등록 전에 읽은 CPU 탐침 결과(계획 63). 등록이 `NodeStatus.cpu`에 쓴다. 그 전에는 없다.
     pub cpu: Option<Probed>,
     /// 등록 전에 읽은 NUMA 토폴로지(계획 64). 등록이 `NodeStatus.topology`에 쓴다. Linux가 아니면 없다.
@@ -94,6 +96,7 @@ impl Host {
             firmware_caps: FirmwareCaps::default(),
             confidential: None,
             containers: None,
+            ft: None,
             cpu: None,
             topology: None,
             swtpm: config.swtpm(),

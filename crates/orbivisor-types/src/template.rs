@@ -422,6 +422,7 @@ impl TemplateDraft {
             hardened: false,
             confidential: None,
             container: None,
+            ft: None,
         };
         spec.validate()?;
         Ok(spec)

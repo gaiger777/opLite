@@ -111,6 +111,9 @@ pub struct VmRuntimeSpec {
     /// 켜는 노드의 드라이버가 고른다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub container: Option<crate::container::ContainerSpec>,
+    /// 무중단 이중화(계획 177): FT용 QEMU로 켜고 vhost를 쓰지 않는다. 없으면 쓰지 않아 옛 정의와 바이트까지 같다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ft: Option<crate::ft::VmFt>,
 }
 
 impl VmRuntimeSpec {

@@ -580,6 +580,7 @@ mod tests {
                 hardened: false,
                 confidential: None,
                 container: None,
+                ft: None,
             };
             let mut v: Vm = Resource::new("v", spec);
             v.status.phase = phase;

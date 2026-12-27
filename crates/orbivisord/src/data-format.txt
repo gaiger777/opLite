@@ -545,3 +545,5 @@
 1 77fca03af6cfca5b1890c62feb2fdb3e0decf9e86475440073ed98ffb1f48ecd
 # 계획 176: 컨테이너의 isolation, 볼륨 내용 guest-rootfs, 노드 상태의 강한 격리 준비(모든 노드가 기능 container-vm을 알 때만 씀) → 같은 번호
 1 c52588e171bf0c15d5703f3a6f74c8c18618054fac1b2b0a7d1aa079b743e5fe
+# 계획 177: VmSpec·VmStatus의 ft, NodeStatus의 ft(모든 노드가 기능 vm-ft를 알 때만 씀 — 아직 어느 빌드도 알리지 않음, 새 노드는 등록 때 ft를 적고 옛 노드는 모르는 칸을 버림) → 같은 번호
+1 96fcb1e155986fd1e3eaf70abe955dd8f19cb93e0799d0ed42bdad5681483f83

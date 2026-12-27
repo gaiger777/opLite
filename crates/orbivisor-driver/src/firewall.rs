@@ -338,7 +338,7 @@ pub fn ruleset_with(
 }
 
 /// nft 글에 그대로 넣어도 되는 장치 이름(tap 이름 모양 `op…`, 1~15자 `[a-z0-9]`)
-fn safe_ifname(name: &str) -> bool {
+pub(crate) fn safe_ifname(name: &str) -> bool {
     (1..=15).contains(&name.len())
         && name
             .bytes()

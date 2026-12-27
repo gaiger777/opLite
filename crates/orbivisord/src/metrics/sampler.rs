@@ -1074,6 +1074,7 @@ mod tests {
                 hardened: false,
                 confidential: None,
                 container: None,
+                ft: None,
             },
         );
         f.cluster.create(&vm).await.unwrap();
@@ -1125,6 +1126,7 @@ mod tests {
                 hardened: false,
                 confidential: None,
                 container: None,
+                ft: None,
             },
             None,
         )

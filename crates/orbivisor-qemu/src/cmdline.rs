@@ -1781,6 +1781,7 @@ mod tests {
             arch: Arch::X86_64,
             accel: Accel::Kvm,
             box_image: None,
+            ft_qemu: None,
             qemu_binary: PathBuf::from("/usr/bin/qemu-system-x86_64"),
             uefi_code: PathBuf::from("/usr/share/OVMF/OVMF_CODE.fd"),
             uefi_vars_template: PathBuf::from("/usr/share/OVMF/OVMF_VARS.fd"),
@@ -1888,6 +1889,7 @@ mod tests {
             hardened: false,
             confidential: None,
             container: None,
+            ft: None,
         }
     }
 
@@ -2852,6 +2854,7 @@ mod tests {
 
         let arm = HostProfile {
             box_image: None,
+            ft_qemu: None,
             vfio: true,
             mem_merge: true,
             tcg_tb_size_mib: 0,

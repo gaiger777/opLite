@@ -706,6 +706,7 @@ fn runtime(vm: &Vm) -> VmRuntimeSpec {
         firmware: vm.spec.firmware,
         machine: vm.spec.machine,
         container: vm.spec.container,
+        ft: None,
         tpm_key: None,
         gpus: Vec::new(),
         guest_os: None,

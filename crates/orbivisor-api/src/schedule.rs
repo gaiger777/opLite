@@ -462,6 +462,7 @@ mod tests {
                 hardened: false,
                 confidential: None,
                 container: None,
+                ft: None,
             },
         );
         vm.status.phase = VmPhase::Running;

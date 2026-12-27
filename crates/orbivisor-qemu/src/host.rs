@@ -55,6 +55,8 @@ pub struct HostProfile {
     pub confidential: HostCvm,
     /// 강한 격리 컨테이너(계획 176)의 커널. 드라이버가 켤 때마다 해시를 확인하고 채운다.
     pub box_image: Option<BoxImage>,
+    /// FT VM(계획 177)만 켜는 QEMU(꾸러미 `orbivisor-qemu-ft`). 깔려 있는지는 드라이버가 본다. macOS는 없다.
+    pub ft_qemu: Option<PathBuf>,
 }
 
 /// 강한 격리 컨테이너를 켜는 커널과 initramfs(파일 복원 도우미 이미지의 것)
@@ -108,6 +110,7 @@ impl HostProfile {
             tcg_tb_size_mib: 0,
             confidential: HostCvm::default(),
             box_image: None,
+            ft_qemu: None,
         }
     }
 
@@ -126,6 +129,7 @@ impl HostProfile {
                 tcg_tb_size_mib: 0,
                 confidential: HostCvm::default(),
                 box_image: None,
+                ft_qemu: None,
             },
             Arch::Aarch64 => Self {
                 arch,
@@ -139,6 +143,7 @@ impl HostProfile {
                 tcg_tb_size_mib: 0,
                 confidential: HostCvm::default(),
                 box_image: None,
+                ft_qemu: None,
             },
         }
     }
@@ -162,10 +167,20 @@ impl HostProfile {
             (Self::debian(Arch::native(), accel), dirs)
         };
         profile.secure_boot = firmware::discover(&dirs, profile.arch);
+        profile.ft_qemu = cfg!(target_os = "linux").then(|| ft_qemu(profile.arch));
         profile.vfio =
             cfg!(target_os = "linux") && Path::new("/sys/bus/pci/drivers/vfio-pci").is_dir();
         profile
     }
+}
+
+/// 꾸러미 `orbivisor-qemu-ft`가 까는 자리
+fn ft_qemu(arch: Arch) -> PathBuf {
+    let name = match arch {
+        Arch::X86_64 => "qemu-system-x86_64",
+        Arch::Aarch64 => "qemu-system-aarch64",
+    };
+    Path::new("/opt/orbivisor/qemu-ft/bin").join(name)
 }
 
 /// `/dev/kvm`을 읽고 쓸 수 있는지. QEMU의 `accel=kvm`이 여는 장치다.

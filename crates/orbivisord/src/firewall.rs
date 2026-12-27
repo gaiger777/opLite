@@ -514,6 +514,7 @@ pub(crate) mod tests {
                 hardened: false,
                 confidential: None,
                 container: None,
+                ft: None,
             },
         )
     }

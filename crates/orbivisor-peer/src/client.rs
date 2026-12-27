@@ -48,6 +48,7 @@ use crate::firmware::{
     Expect, MAX_TPM_BYTES, PurgeFirmwareRequest, PushFirmwareRequest, TpmStateError,
     TpmStateRequest, UefiVarsError, UefiVarsRequest,
 };
+use crate::ft::{FtBeat, FtBeats};
 use crate::guest::{GuestAgentError, GuestAgentReply, GuestAgentRequest};
 use crate::hardware::{BmcTestRequest, HardwareRequest};
 use crate::metrics::{HistoryError, MetricsReply, PushMetricsHistoryRequest};
@@ -443,6 +444,27 @@ impl Peers {
             })
             .await;
         Ok(reply?.into_inner())
+    }
+
+    /// 노드 `to`(첫 링크 `addr`)에 무중단 이중화의 심장 박동을 보내고 그 노드의 박동을 받는다(계획 177).
+    pub async fn ft_beat(
+        &self,
+        to: NodeId,
+        addr: &str,
+        beats: Vec<FtBeat>,
+        timeout: Duration,
+    ) -> Result<Vec<FtBeat>, Status> {
+        let reply = self
+            .send_control(addr, Counts::All, |mut client| {
+                let mut req = Request::new(FtBeats {
+                    beats: beats.clone(),
+                });
+                req.set_timeout(timeout);
+                addressed(&mut req, Some(to));
+                async move { within(timeout, client.ft_beat(req)).await }
+            })
+            .await;
+        Ok(reply?.into_inner().beats)
     }
 
     /// 노드 `to`(첫 링크 `addr`)의 Raft 자리(계획 142 넘겨받기 판단). 클러스터 저장소를 열기 전(켜질 때 지킴)에도 부른다.

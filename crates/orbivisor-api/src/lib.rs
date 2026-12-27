@@ -69,6 +69,7 @@ mod flow_watches;
 mod flows;
 mod folders;
 mod forecast;
+pub mod ft;
 #[cfg(test)]
 mod gpu_equivalence;
 // GPU 풀·클러스터 GPU 표·준비 점검(계획 94-7)

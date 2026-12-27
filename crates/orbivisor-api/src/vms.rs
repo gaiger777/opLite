@@ -443,6 +443,10 @@ pub(crate) fn prepare_with(
         require_feature(&state.cluster, orbivisor_types::node::CONFIDENTIAL_VM)?;
     }
     crate::containers::require_containers(&state.cluster, spec)?;
+    // 무중단 이중화(계획 177)는 옛 노드가 풀지 못한다. 아직 어느 노드도 알리지 않는다.
+    if spec.ft.is_some() {
+        require_feature(&state.cluster, orbivisor_types::node::VM_FT)?;
+    }
     // `host`·`max` 밖의 CPU 모델과 플래그는 옛 노드가 풀지 못한다(계획 63, 검증보다 먼저).
     crate::cpu::require_cpu_feature(&state.cluster, &spec.cpu.model, &spec.cpu.flags)?;
     // CPU 정책·vNUMA·hugepages는 옛 노드가 풀지 못한다(계획 64, 검증보다 먼저).

@@ -109,6 +109,7 @@ fn spec(disks: Vec<RuntimeDisk>) -> VmRuntimeSpec {
         hardened: false,
         confidential: None,
         container: None,
+        ft: None,
     }
 }
 

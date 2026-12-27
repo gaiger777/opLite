@@ -531,6 +531,7 @@ async fn add_x86_node(env: &Env, name: &str, catalog: &str) -> Uuid {
         ca: None,
         confidential: None,
         containers: None,
+        ft: None,
         dhcp: None,
         sdn: None,
         qos: false,
@@ -662,6 +663,7 @@ fn x86_spec(model: &str, node: Uuid, power: PowerState) -> VmSpec {
         hardened: false,
         confidential: None,
         container: None,
+        ft: None,
     }
 }
 

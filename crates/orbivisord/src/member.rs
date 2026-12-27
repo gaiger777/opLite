@@ -688,10 +688,13 @@ impl Member {
             Arc::new(orbivisor_driver::MockHypervisor::without_call_records())
         } else {
             match run_on(&rt.work, QemuHypervisor::new(host.qemu_config(config))).await {
-                Ok(hv) => Arc::new(hv.with_images(
-                    config.file_restore_image_dir(),
-                    config.containers.allow_emulated_isolation,
-                )),
+                Ok(hv) => Arc::new(
+                    hv.with_images(
+                        config.file_restore_image_dir(),
+                        config.containers.allow_emulated_isolation,
+                    )
+                    .with_emulated_ft(config.ft.allow_emulated),
+                ),
                 Err(e) => {
                     let _ = cluster.shutdown().await;
                     return Err(e.into());
@@ -743,6 +746,11 @@ impl Member {
         });
         if let Some(env) = &containers {
             host.containers = Some(orbivisor_driver::container::probe(env).await);
+        }
+        // FT VM을 돌릴 수 있는지(계획 177). 꾸러미를 깔면 데몬을 다시 켜야 알린다. 켤 때 드라이버가 다시 본다.
+        if cfg!(target_os = "linux") {
+            let ft = orbivisor_driver::qemu::ft::probe(&host.profile, config.ft.allow_emulated);
+            host.ft = Some(ft.await);
         }
         let host_qos = host.qos;
         let host_isolation = host.qemu_isolation();

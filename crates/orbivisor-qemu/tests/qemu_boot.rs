@@ -79,6 +79,7 @@ fn spec(id: Uuid, disk: PathBuf) -> VmRuntimeSpec {
         hardened: false,
         confidential: None,
         container: None,
+        ft: None,
     }
 }
 
@@ -308,6 +309,7 @@ fn secure_boot_x86_host() -> Option<HostProfile> {
         uefi_vars_template: pair.vars_template.clone(),
         secure_boot: Some(pair),
         box_image: None,
+        ft_qemu: None,
     })
 }
 

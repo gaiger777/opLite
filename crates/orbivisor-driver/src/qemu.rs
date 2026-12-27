@@ -55,6 +55,7 @@ use crate::tpm::{self, SwtpmConfig, vm_tpm_dir};
 
 mod agent;
 mod disk_move;
+pub mod ft;
 mod live_restore;
 mod serial_console;
 mod store_backup;
@@ -239,6 +240,8 @@ pub struct QemuHypervisor {
     images: Option<PathBuf>,
     /// 강한 격리 컨테이너를 하드웨어 가상화 없이도 켠다([`Self::with_images`])
     allow_emulated: bool,
+    /// KVM 없이도 FT VM을 켠다([`QemuHypervisor::with_emulated_ft`])
+    allow_emulated_ft: bool,
     vms: Arc<Mutex<HashMap<Uuid, Arc<VmHandle>>>>,
     events: broadcast::Sender<HypervisorEvent>,
     /// `pause`로 멈추고 아직 `resume`을 부르지 않은 VM. 다시 붙어도 이어서 실행하지 않는다.
@@ -507,6 +510,7 @@ impl QemuHypervisor {
             config,
             images: None,
             allow_emulated: false,
+            allow_emulated_ft: false,
             cvm,
             vms: Arc::new(Mutex::new(HashMap::new())),
             events: broadcast::channel(64).0,
@@ -700,6 +704,12 @@ impl QemuHypervisor {
         self
     }
 
+    /// 하드웨어 가상화가 없어도 FT VM을 켠다(`[ft] allow_emulated`, 시험용 노드).
+    pub fn with_emulated_ft(mut self, allow: bool) -> Self {
+        self.allow_emulated_ft = allow;
+        self
+    }
+
     /// 강한 격리 컨테이너의 커널. 켤 때마다 manifest의 해시로 확인한다.
     async fn box_image(&self) -> Result<BoxImage, DriverError> {
         let dir = self.images.clone();
@@ -866,6 +876,20 @@ impl QemuHypervisor {
             true => Some(self.box_image().await?),
             false => None,
         };
+        // 배치가 이미 보지만, 그 뒤 꾸러미나 KVM이 없어졌을 수 있다. 일반 QEMU로 대신 켜지 않는다.
+        let binary = match (&vm.ft, &self.config.host.ft_qemu) {
+            (None, _) => &self.config.host.qemu_binary,
+            (Some(_), qemu) => {
+                let node = ft::probe(&self.config.host, self.allow_emulated_ft).await;
+                match qemu {
+                    Some(qemu) if node.ready => qemu,
+                    _ => {
+                        let why = node.reason.unwrap_or_default();
+                        return Err(DriverError::InvalidSpec(format!("ft_unavailable: {why}")));
+                    }
+                }
+            }
+        };
         // 상태 없는 펌웨어(기밀 VM, 계획 106 §4)나 커널로 바로 켜면 변수 파일이 없다.
         let uefi_vars =
             vm.firmware == Firmware::Uefi && vm.confidential.is_none() && box_image.is_none();
@@ -959,7 +983,8 @@ impl QemuHypervisor {
         // 디스크·매체·tap은 opld가 열어 넘긴다(계획 98-2·98-3·98-4). 자식을 띄울 때까지 쥔다.
         let mut opened = crate::disk_fds::open_launch(vm, paths, &live)?;
         // vhost-net(계획 139-1)은 KVM에서만 뜻이 있다(TCG는 게스트 메모리를 커널이 직접 읽지 못한다).
-        let vhost = self.config.host.accel == orbivisor_qemu::Accel::Kvm;
+        // COLO의 필터는 QEMU를 지나는 패킷만 보므로 FT VM도 쓰지 않는다.
+        let vhost = self.config.host.accel == orbivisor_qemu::Accel::Kvm && vm.ft.is_none();
         opened.open_taps(self.config.net.as_deref(), &vm.nics, vhost)?;
         // 직렬 콘솔 기록(계획 138-2): 보드에 PL011이 늘 있는 virt VM만. 지난 실행은 `serial.log.1`로 남긴다. 암호화 VM·기밀
         // VM은 콘솔 글이 노드 디스크에 평문으로 남지 않게 기록하지 않고, 전에 남은 기록도 지운다.
@@ -1049,16 +1074,16 @@ impl QemuHypervisor {
             cmd.args(vm_scope_args(vm.id, vm.pinning.as_ref()))
                 .arg("--")
                 .args(self.config.mcs.wrap(mcs))
-                .arg(&self.config.host.qemu_binary);
+                .arg(binary);
             cmd
         } else {
             match self.config.mcs.wrap(mcs).split_first() {
                 Some((runcon, ctx)) => {
                     let mut cmd = tokio::process::Command::new(runcon);
-                    cmd.args(ctx).arg(&self.config.host.qemu_binary);
+                    cmd.args(ctx).arg(binary);
                     cmd
                 }
-                None => tokio::process::Command::new(&self.config.host.qemu_binary),
+                None => tokio::process::Command::new(binary),
             }
         };
         cmd.args(&args);
@@ -6772,6 +6797,7 @@ mod tests {
                 tcg_tb_size_mib: 0,
                 confidential: Default::default(),
                 box_image: None,
+                ft_qemu: None,
                 arch: Arch::Aarch64,
                 accel: Accel::Tcg,
                 qemu_binary,
@@ -6835,6 +6861,7 @@ mod tests {
             hardened: false,
             confidential: None,
             container: None,
+            ft: None,
         }
     }
 
@@ -6874,6 +6901,62 @@ mod tests {
             .join("uefi-vars.fd");
         assert_eq!(std::fs::read(vars).unwrap(), b"vars");
         assert_eq!(hv.inspect(vm.id).await.unwrap(), None);
+    }
+
+    /// FT VM(계획 177)은 자기 QEMU로만, vhost 없이 켠다. 그 QEMU를 쓸 수 없으면 일반 QEMU로 대신 켜지 않는다.
+    #[tokio::test]
+    async fn ft_uses_its_own_qemu_without_vhost() {
+        let tmp = short_tempdir();
+        let script = |name: &str, body: &str| {
+            let path = tmp.path().join(name);
+            std::fs::write(&path, format!("#!/bin/sh\n{body}")).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            path
+        };
+        let plain = script("plain", "echo \"plain $@\" >&2\nexit 1\n");
+        let own = script(
+            "own",
+            "case \"$*\" in\n--version) echo 'QEMU emulator version 11.1.2';;\n\
+             *'-object help'*) echo 'colo-compare filter-rewriter';;\n\
+             *format=help*) echo 'Supported formats: replication';;\n\
+             *) echo \"own $@\" >&2; exit 1;;\nesac\n",
+        );
+        let net = Arc::new(RecordingNet::default());
+        *net.open_taps.lock().unwrap() = true;
+        *net.vhost.lock().unwrap() = Some(true);
+        let run = async |accel: Accel, ft_qemu: Option<PathBuf>, ft: bool| {
+            let mut cfg = config(tmp.path(), plain.clone());
+            cfg.host.accel = accel;
+            cfg.host.ft_qemu = ft_qemu;
+            cfg.net = Some(net.clone());
+            let mut vm = spec();
+            vm.nics = vec![tap_nic(vm.id, 0)];
+            vm.ft = ft.then(Default::default);
+            let hv = QemuHypervisor::new(cfg).await.unwrap();
+            hv.start(&vm, None).await.unwrap_err()
+        };
+        let started = |e: DriverError| match e {
+            DriverError::StartFailed(args) => args,
+            other => panic!("unexpected error: {other:?}"),
+        };
+        let args = started(run(Accel::Kvm, Some(own.clone()), false).await);
+        assert!(
+            args.starts_with("plain ") && args.contains("vhost=on"),
+            "{args}"
+        );
+        let args = started(run(Accel::Kvm, Some(own.clone()), true).await);
+        assert!(
+            args.starts_with("own ") && !args.contains("vhost"),
+            "{args}"
+        );
+        for (accel, ft_qemu) in [(Accel::Kvm, None), (Accel::Tcg, Some(own.clone()))] {
+            match run(accel, ft_qemu, true).await {
+                DriverError::InvalidSpec(why) => {
+                    assert!(why.starts_with("ft_unavailable: "), "{why}")
+                }
+                other => panic!("unexpected error: {other:?}"),
+            }
+        }
     }
 
     /// 강한 격리 컨테이너(계획 176)는 이미지를 확인하지 못하면 켜지지 않고 까닭을 알린다. UEFI 변수 파일은 생기지 않는다.

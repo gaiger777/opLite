@@ -289,6 +289,10 @@ pub struct NodeStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub containers: Option<crate::container::NodeContainers>,
+    /// FT VM을 돌릴 수 있는지(계획 177). 없으면(macOS·위트니스·옛 노드) 돌리지 못한다. 옛 노드는 무시한다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub ft: Option<crate::ft::NodeFt>,
     /// 내장 DHCP(계획 107 §5.3): 답하는 tap 수와 소켓을 열지 못한 tap의 까닭. Linux 노드의 DHCP 에이전트가 바뀔 때만
     /// 쓴다. 없으면(macOS·위트니스·옛 노드·아직 돌지 않음) 쓰지 않는다. 옛 노드는 무시한다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1482,6 +1486,9 @@ pub const CONTAINERS: &str = "containers";
 /// 강한 격리(계획 176): `ContainerSpec.isolation`의 `vm`, 볼륨 내용 `guest-rootfs`, `NodeContainers.isolation`. 옛 노드는 이것들을 풀지
 /// 못하므로 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
 pub const CONTAINER_VM: &str = "container-vm";
+/// 무중단 이중화(계획 177): `VmSpec.ft`·`VmStatus.ft`. 옛 노드는 `ft`가 든 VM을 풀지 못하므로 모든 노드가 알릴 때만 받는다(409
+/// `cluster_upgrading`). 아직 만드는 중이라 [`FEATURES`]에 없다.
+pub const VM_FT: &str = "vm-ft";
 
 /// S3 저장소의 시점 되돌리기(계획 78 §4.2): Task `backup-store-recover`, 저장소 `protection`·`last_recover`. 옛 노드는
 /// 그 Task를 풀지 못하고 새 칸을 버리므로 모든 노드가 알릴 때만 Task를 만들고 칸을 쓴다(계획 78-3에서 알린다).

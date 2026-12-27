@@ -217,6 +217,7 @@ impl Env {
             ca: None,
             confidential: None,
             containers: None,
+            ft: None,
             dhcp: None,
             sdn: None,
             qos: false,

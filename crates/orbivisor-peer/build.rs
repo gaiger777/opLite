@@ -142,6 +142,12 @@ fn main() {
             "crate::fence::FenceStatusReply",
         ))
         .method(json(
+            "ft_beat",
+            "FtBeat",
+            "crate::ft::FtBeats",
+            "crate::ft::FtBeats",
+        ))
+        .method(json(
             "sync_certs",
             "SyncCerts",
             "crate::certs::CertSyncRequest",

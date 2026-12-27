@@ -2457,6 +2457,7 @@ mod tests {
             ca: None,
             confidential: None,
             containers: None,
+            ft: None,
             dhcp: None,
             sdn: None,
             qos: false,
@@ -2591,6 +2592,7 @@ mod tests {
             hardened: false,
             confidential: None,
             container: None,
+            ft: None,
         }
     }
 

@@ -205,6 +205,7 @@ fn spec(disk: PathBuf) -> VmRuntimeSpec {
         hardened: false,
         confidential: None,
         container: None,
+        ft: None,
     }
 }
 

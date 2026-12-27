@@ -99,6 +99,7 @@ fn spec(host: &HostProfile, id: Uuid, disk: PathBuf, layout: HotplugLayout) -> V
         hardened: false,
         confidential: None,
         container: None,
+        ft: None,
     }
 }
 
@@ -199,6 +200,7 @@ fn q35_tcg() -> Option<HostProfile> {
         uefi_vars_template: PathBuf::new(),
         secure_boot: None,
         box_image: None,
+        ft_qemu: None,
     })
 }
 

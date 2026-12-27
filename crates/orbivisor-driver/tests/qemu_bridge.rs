@@ -87,6 +87,7 @@ fn spec(bridge: &str) -> VmRuntimeSpec {
         hardened: false,
         confidential: None,
         container: None,
+        ft: None,
         gpus: Vec::new(),
         free_page_reporting: false,
         guest_os: None,

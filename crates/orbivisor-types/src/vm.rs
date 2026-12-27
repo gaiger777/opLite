@@ -163,6 +163,11 @@ pub struct VmSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub container: Option<crate::container::ContainerSpec>,
+    /// 무중단 이중화(계획 177): 있으면 두 노드에서 함께 돌려 한쪽을 잃어도 재부팅 없이 이어 간다. 함께 쓸 수 없는 칸은
+    /// [`VmSpec::ft_conflicts`]. 없으면 쓰지 않아 옛 노드도 VM을 푼다(넣기는 기능 `vm-ft` 뒤).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub ft: Option<crate::ft::VmFt>,
 }
 
 /// VM의 게스트 OS(장치를 고르는 데 쓴다 — [`VmSpec::guest_os`])
@@ -1554,6 +1559,11 @@ pub struct VmStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub confidential: Option<crate::cvm::VmConfidentialStatus>,
+    /// 무중단 이중화의 기록(계획 177). [`crate::ft::step`]을 거쳐 리비전 확인으로만 바꾼다. 없으면 쓰지 않는다. 옛 노드는 이 필드를
+    /// 무시한다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub ft: Option<crate::ft::FtStatus>,
 }
 
 impl VmStatus {
