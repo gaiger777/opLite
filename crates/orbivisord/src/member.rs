@@ -87,6 +87,8 @@ pub const CLUSTER_DIR: &str = "cluster";
 const MIGRATION_DISKS_DIR: &str = "migration-disks";
 /// 데이터 디렉터리 아래 복제본 기록 파일과 증분 겹층을 두는 디렉터리(로컬 디스크 복제, 계획 55)
 const REPLICAS_DIR: &str = "replicas";
+/// 업데이트 묶음의 패키지를 두는 디렉터리(계획 152 — `{data_dir}/updates`)
+pub const UPDATES_DIR: &str = "updates";
 /// 저장소 백업·복원의 유닉스 소켓 디렉터리(계획 68 — `{data_dir}/backup-run`)
 const BACKUP_RUN_DIR: &str = "backup-run";
 /// 종료 신호를 받은 뒤 열린 연결(watch, 콘솔)이 끝나기를 기다리는 시간
@@ -114,6 +116,32 @@ pub fn pki_dir(config: &Config) -> PathBuf {
 
 pub fn cluster_dir(config: &Config) -> PathBuf {
     cluster_dir_of(&config.data_dir)
+}
+
+/// `root`에 받아 둔 업데이트 묶음을 확인하고 까는 도구. `updates`는 업데이트를 확인하는 노드의 것(없으면 새로 만든다)
+pub fn bundle_tools(
+    config: &Config,
+    root: &Path,
+    updates: Option<Arc<Updates>>,
+) -> anyhow::Result<orbivisor_api::BundleTools> {
+    Ok(orbivisor_api::BundleTools {
+        root: root.into(),
+        key: config.security.advisory_key()?,
+        units: updates.unwrap_or_else(|| Arc::new(Updates::new(config.updates.units_config()))),
+        rpm: config.updates.rpm.clone(),
+        rpm_key: orbivisor_api::RPM_KEY.into(),
+        os_release: "/etc/os-release".into(),
+        build: orbivisor_types::version::BUILD.into(),
+        data_format: crate::data_format::DATA_FORMAT,
+        exe: "/proc/self/exe".into(),
+        local: Some(Arc::new(crate::local_state::LocalRecords {
+            config: config.path.clone(),
+            data_dir: config.data_dir.clone(),
+            run_dir: config.run_dir.clone(),
+            cluster_dir: cluster_dir(config),
+            replica_dir: config.data_dir.join(REPLICAS_DIR),
+        })),
+    })
 }
 
 /// 데이터 디렉터리 아래 클러스터 저장소 디렉터리
@@ -1113,7 +1141,7 @@ impl Member {
         );
         let update_bundles = Arc::new(orbivisor_api::BundleFiles::new(
             cluster.clone(),
-            config.data_dir.join("updates"),
+            config.data_dir.join(UPDATES_DIR),
         ));
         let ft = ft_driver
             .map(|hv| Arc::new(FtManager::new(cluster.clone(), hv).with_room(incoming.clone())));
@@ -1667,14 +1695,8 @@ impl Member {
         let bundle_sweep = rt.work.spawn(update_bundles.clone().sweep_every());
         if cfg!(target_os = "linux") {
             runner_config.bundles = Some(Arc::new(orbivisor_api::BundleInstaller {
+                tools: bundle_tools(config, update_bundles.root(), updates.clone())?,
                 files: update_bundles,
-                key: config.security.advisory_key()?,
-                units: updates
-                    .clone()
-                    .unwrap_or_else(|| Arc::new(Updates::new(config.updates.units_config()))),
-                rpm: config.updates.rpm.clone(),
-                rpm_key: orbivisor_api::RPM_KEY.into(),
-                os_release: "/etc/os-release".into(),
                 peers: Some(peers.clone()),
             }));
         }

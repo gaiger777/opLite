@@ -880,6 +880,11 @@ impl Cluster {
         Ok(export_state(self.store.db())?)
     }
 
+    /// 이 노드에 남은 Raft 로그를 풀지 않은 그대로(앞 판 확인, 계획 179)
+    pub fn raw_log(&self) -> Result<Vec<(u64, serde_json::Value)>, ClusterError> {
+        Ok(self.store.log_store().raw_entries()?)
+    }
+
     /// 복구 보류(계획 143-3, `ClusterSpec.restore_hold`). 클러스터 정보가 아직 없으면 없다.
     pub fn restore_hold(
         &self,

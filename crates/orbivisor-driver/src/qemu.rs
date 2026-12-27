@@ -54,9 +54,10 @@ use crate::storage::{DiskLocation, fmt_name};
 use crate::tpm::{self, SwtpmConfig, vm_tpm_dir};
 
 mod agent;
-mod disk_move;
+pub(crate) mod disk_move;
+pub use disk_move::recheck_disk_move;
 pub mod ft;
-mod live_restore;
+pub(crate) mod live_restore;
 mod serial_console;
 mod store_backup;
 // VM 로그 파일 돌리기·줄이기·읽기(계획 138-2)
@@ -148,12 +149,12 @@ const MOVED_SUFFIX: &str = "-mv";
 /// 받는 쪽 NBD 내보내기 id의 접두사(`opl-export-{i}`)
 const EXPORT_PREFIX: &str = "opl-export-";
 /// 켤 때의 하드웨어 기록을 남기는 실행 디렉터리의 파일([`Hypervisor::save_hardware`])
-const HARDWARE_FILE: &str = "hardware.json";
+pub(crate) const HARDWARE_FILE: &str = "hardware.json";
 /// 스레드 고정(계획 64)을 남기는 실행 디렉터리의 파일
-const PINNING_FILE: &str = "pinning.json";
+pub(crate) const PINNING_FILE: &str = "pinning.json";
 /// 켠 기밀 VM의 증명 재료(계획 106 §5.2)를 남기는 실행 디렉터리의 파일([`Hypervisor::confidential_launch`]). 있으면 기밀
 /// VM이다(실행 중 붙이는 virtio 장치도 IOMMU 뒤에 둔다).
-const CVM_FILE: &str = "confidential.json";
+pub(crate) const CVM_FILE: &str = "confidential.json";
 /// 복제 회차의 작업 id(`opl-repl-{i}`)와 그 NBD 대상 노드(`opl-repl-nbd-{i}`)의 접두사(i는 디스크 순서 번호)
 const REPLICA_JOB_PREFIX: &str = "opl-repl-";
 /// 복제 회차의 NBD 대상 노드 이름의 접두사(`opl-repl-nbd-{i}`)

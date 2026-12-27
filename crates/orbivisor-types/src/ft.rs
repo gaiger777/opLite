@@ -419,6 +419,7 @@ pub fn ft_allows(op: &TaskOp) -> FtRule {
         | TaskOp::NodeUpgrade
         | TaskOp::NodeUpdatePrepare { .. }
         | TaskOp::NodePackageInstall { .. }
+        | TaskOp::NodeRollbackCheck { .. }
         | TaskOp::NodeRestart { .. }
         | TaskOp::NodeCpuProbe
         | TaskOp::NodeDrain

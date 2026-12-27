@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::resource::{Kind, Resource, ResourceSpec};
+use crate::state_check::StateReport;
 
 pub const MANIFEST_NAME: &str = "manifest.json";
 pub const SIGNATURE_NAME: &str = "manifest.sig";
@@ -24,6 +25,9 @@ pub const MAX_PACKAGES: usize = 16;
 pub const MAX_BYTES: u64 = 2 << 30;
 /// 함께 둘 수 있는 묶음 수
 pub const MAX_BUNDLES: usize = 3;
+/// 이 판에서 내려갈 수 있는 가장 낮은 판(계획 179): `check-state`가 든 첫 판이다. 자료가 읽혀도 내려가면 안 되는 바뀜(OVN 인증서를
+/// 바꾼 0.1.18처럼)이 생기면 그 판으로 올린다.
+pub const ROLLBACK_FLOOR: &str = "0.1.24";
 /// 지금 아는 목록 꼴
 const FORMAT: u32 = 1;
 
@@ -256,6 +260,28 @@ pub struct BundleNode {
     pub files: Vec<String>,
     /// 확인한 때(유닉스 초)
     pub at: u64,
+    /// 이 판으로 내려갈 수 있는지 본 것(계획 179 — 노드가 이 판보다 새 판을 돌 때만)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub rollback: Option<RollbackSeen>,
+}
+
+/// 앞 판 확인의 결과(계획 179)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct RollbackSeen {
+    /// 확인한 때(유닉스 초)
+    pub at: u64,
+    /// 확인할 때 노드가 돌던 판
+    pub from: String,
+    /// 확인하지 못한 까닭
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub error: Option<String>,
+    /// 앞 판의 답
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub report: Option<StateReport>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

@@ -1075,6 +1075,7 @@ pub const FEATURES: &[&str] = &[
     CONTAINERS,
     CONTAINER_VM,
     VM_FT,
+    UPGRADE_ROLLBACK,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -1490,6 +1491,10 @@ pub const CONTAINER_VM: &str = "container-vm";
 /// 무중단 이중화(계획 177): `VmSpec.ft`·`VmStatus.ft`. 옛 노드는 `ft`가 든 VM을 풀지 못하므로 모든 노드가 알릴 때만 받는다(409
 /// `cluster_upgrading`).
 pub const VM_FT: &str = "vm-ft";
+
+/// 업그레이드 롤백(계획 179): Task `node-rollback-check`, 묶음 `status.nodes[].rollback`, 업그레이드의 `rollback`. 옛 노드는 그
+/// Task를 풀지 못하고 새 칸을 버리므로 모든 노드가 알릴 때만 만든다.
+pub const UPGRADE_ROLLBACK: &str = "upgrade-rollback";
 
 /// S3 저장소의 시점 되돌리기(계획 78 §4.2): Task `backup-store-recover`, 저장소 `protection`·`last_recover`. 옛 노드는
 /// 그 Task를 풀지 못하고 새 칸을 버리므로 모든 노드가 알릴 때만 Task를 만들고 칸을 쓴다(계획 78-3에서 알린다).
@@ -2375,6 +2380,7 @@ mod tests {
                 "containers",
                 "container-vm",
                 "vm-ft",
+                "upgrade-rollback",
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);

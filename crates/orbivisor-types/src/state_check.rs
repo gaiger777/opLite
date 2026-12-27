@@ -98,7 +98,7 @@ impl LocalFile {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
-pub enum ProblemLevel {
+pub enum StateProblemLevel {
     /// 앞 판이 읽지 못한다. 내려갈 수 없다.
     Unreadable,
     /// 앞 판이 읽지만 다시 쓸 때 칸을 잃는다.
@@ -109,7 +109,7 @@ pub enum ProblemLevel {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct StateProblem {
-    pub level: ProblemLevel,
+    pub level: StateProblemLevel,
     /// 리소스 종류, 또는 `raft-log`·`history`·`config`·`data-format`·로컬 기록의 이름
     pub what: String,
     pub name: String,
@@ -154,10 +154,10 @@ impl StateReport {
         let mut lost: BTreeMap<_, BTreeSet<&str>> = BTreeMap::new();
         for p in &baseline.problems {
             match p.level {
-                ProblemLevel::Unreadable => {
+                StateProblemLevel::Unreadable => {
                     unreadable.insert(key(p));
                 }
-                ProblemLevel::Lossy => lost
+                StateProblemLevel::Lossy => lost
                     .entry(key(p))
                     .or_default()
                     .extend(p.paths.iter().map(String::as_str)),
@@ -167,7 +167,7 @@ impl StateReport {
             if unreadable.contains(&key(p)) {
                 return false;
             }
-            if p.level == ProblemLevel::Lossy
+            if p.level == StateProblemLevel::Lossy
                 && let Some(known) = lost.get(&key(p))
             {
                 p.paths.retain(|path| !known.contains(path.as_str()));
@@ -185,6 +185,13 @@ impl StateReport {
         self.problems.truncate(max);
         self.more += over as u64;
     }
+}
+
+/// `body`를 `T`로 풀었다가 다시 적는다. 이 판이 모르는 칸은 사라지거나 오류가 된다.
+pub fn rewrite<T: serde::de::DeserializeOwned + Serialize>(
+    body: &Value,
+) -> serde_json::Result<Value> {
+    serde_json::to_value(serde_json::from_value::<T>(body.clone())?)
 }
 
 /// `input`에 있는데 다시 적은 `output`에 없거나 값이 다른 칸의 길(차례대로, 같은 길은 하나). 빈 값(`null`·`false`·빈 글자·빈 목록)은
@@ -309,7 +316,7 @@ mod tests {
         );
     }
 
-    fn problem(level: ProblemLevel, name: &str, paths: &[&str]) -> StateProblem {
+    fn problem(level: StateProblemLevel, name: &str, paths: &[&str]) -> StateProblem {
         StateProblem {
             level,
             what: "vm".into(),
@@ -322,7 +329,7 @@ mod tests {
 
     #[test]
     fn the_baseline_removes_what_the_running_version_loses_too() {
-        use ProblemLevel::*;
+        use StateProblemLevel::*;
         let report = |problems| StateReport {
             problems,
             ..Default::default()
@@ -351,9 +358,10 @@ mod tests {
         let mut r = StateReport::default();
         for i in 0..MAX_PROBLEMS {
             r.problems
-                .push(problem(ProblemLevel::Lossy, &i.to_string(), &["x"]));
+                .push(problem(StateProblemLevel::Lossy, &i.to_string(), &["x"]));
         }
-        r.problems.push(problem(ProblemLevel::Unreadable, "z", &[]));
+        r.problems
+            .push(problem(StateProblemLevel::Unreadable, "z", &[]));
         r.cap(MAX_PROBLEMS);
         assert_eq!((r.problems.len(), r.more), (MAX_PROBLEMS, 1));
         assert_eq!(r.problems[0].name, "z");

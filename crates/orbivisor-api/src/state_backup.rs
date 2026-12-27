@@ -295,6 +295,13 @@ pub async fn run_state_backup(
     audit: AuditNote,
 ) -> Result<(StatusCode, Json<Task>), ApiError> {
     state.authorize(&principal, Action::Operate, StateBackupSpec::KIND)?;
+    let (store, task) = start(&state).await?;
+    audit.detail(format!("state-backup run to {store}"));
+    Ok((StatusCode::ACCEPTED, Json(task)))
+}
+
+/// 지금 백업하는 Task를 만든다. 저장소 이름과 Task
+pub(crate) async fn start(state: &AppState) -> Result<(String, Task), ApiError> {
     require_feature(&state.cluster, STATE_BACKUP)?;
     let sb = stored(&state.cluster)?
         .filter(|s| s.spec.key.is_some())
@@ -320,8 +327,7 @@ pub async fn run_state_backup(
             )
         })?;
     let task = create_task(&state.cluster, TaskOp::StateBackup, sb.id, node).await?;
-    audit.detail(format!("state-backup run to {}", store.name));
-    Ok((StatusCode::ACCEPTED, Json(task)))
+    Ok((store.name, task))
 }
 
 /// 다른 노드에 묻는 목록·내려받기가 답(내려받기는 머리)을 기다리는 시간
@@ -950,11 +956,15 @@ async fn schedule(state: &AppState, now: u64) -> Result<(), ApiError> {
     Ok(())
 }
 
-/// 업그레이드 사전 점검(계획 143-1): 최근 [`RECENT_SECS`] 안에 성공한 상태 백업이 없다.
-pub(crate) fn no_recent_backup(cluster: &Cluster, now: u64) -> Result<bool, ClusterError> {
+/// 업그레이드 사전 점검(계획 143-1): 최근 `within`초 안에 성공한 상태 백업이 없다.
+pub(crate) fn no_recent_backup(
+    cluster: &Cluster,
+    now: u64,
+    within: u64,
+) -> Result<bool, ClusterError> {
     Ok(stored(cluster)?
         .and_then(|s| s.status.last_ok)
-        .is_none_or(|t| t + RECENT_SECS <= now))
+        .is_none_or(|t| t + within <= now))
 }
 
 #[cfg(test)]

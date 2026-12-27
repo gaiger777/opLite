@@ -814,17 +814,10 @@ pub(crate) fn require_exec_watch(cluster: &Cluster) -> Result<(), ApiError> {
 }
 
 fn require_everywhere(cluster: &Cluster, feature: &str, what: &str) -> Result<(), ApiError> {
-    let mut old: Vec<String> = cluster
-        .list::<NodeSpec>()?
-        .1
-        .into_iter()
-        .filter(|n| !n.status.features.iter().any(|f| f == feature))
-        .map(|n| n.name)
-        .collect();
+    let old = crate::cluster::missing_feature(cluster, feature)?;
     if old.is_empty() {
         return Ok(());
     }
-    old.sort();
     Err(ApiError::conflict(
         "feature_unavailable",
         format!(

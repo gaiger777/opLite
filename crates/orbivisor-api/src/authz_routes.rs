@@ -953,6 +953,11 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
         "/update-bundles/{key}/actions/prepare",
         Root(ClusterAdmin),
     ),
+    (
+        "POST",
+        "/update-bundles/{key}/actions/check-rollback",
+        Root(ClusterAdmin),
+    ),
     ("GET", "/cluster-upgrades/check", Root(ClusterRead)),
     ("POST", "/cluster-upgrades/preview", Root(ClusterRead)),
     ("GET", "/cluster-upgrades", Root(ClusterRead)),

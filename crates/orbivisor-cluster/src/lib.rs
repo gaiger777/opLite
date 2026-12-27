@@ -15,6 +15,7 @@ pub mod links;
 mod log_store;
 pub mod memnet;
 pub mod metering;
+pub mod recheck;
 pub mod recover;
 mod replica;
 pub mod restore;

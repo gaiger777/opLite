@@ -521,3 +521,25 @@ async fn export_state_matches_installed() {
     );
     restored.shutdown().await.unwrap();
 }
+
+/// 앞 판 확인(계획 179)이 남은 로그를 빠짐없이 차례대로 본다.
+#[tokio::test]
+async fn raw_log_returns_every_remaining_entry() {
+    let tc = TestCluster::start(1).await;
+    let c = tc.get(node(1));
+    for name in ["a", "b", "c"] {
+        c.create(&volume(name)).await.unwrap();
+    }
+    let log = c.raw_log().unwrap();
+    let last = c.list::<VolumeSpec>().unwrap().0;
+    let indexes: Vec<u64> = log.iter().map(|(i, _)| *i).collect();
+    assert_eq!(indexes, (indexes[0]..=last).collect::<Vec<_>>());
+    assert!(log[log.len() - 1].1.to_string().contains("\"c\""));
+    for (index, entry) in &log {
+        assert_eq!(entry["log_id"]["index"], *index);
+        assert_eq!(
+            orbivisor_cluster::recheck::log_entry(entry).unwrap(),
+            *entry
+        );
+    }
+}

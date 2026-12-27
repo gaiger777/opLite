@@ -21,8 +21,9 @@ use orbivisor_peer::pki::{ClusterCa, fingerprint};
 use orbivisor_types::ca::{LockedCaKey, SignedJoin, WrappedBundle};
 use orbivisor_types::cluster::{ClusterInfo, ClusterSpec, JoinToken, JoinTokenSpec};
 use orbivisor_types::host::{same_link, valid_host};
-use orbivisor_types::node::{CLUSTER_RENAME, Fencing, NodeSpec, NodeStatus};
+use orbivisor_types::node::{CLUSTER_RENAME, Fencing, Node, NodeSpec, NodeStatus};
 use orbivisor_types::resource::{Resource, ResourceSpec};
+use orbivisor_types::upgrade::ClusterUpgradeSpec;
 use orbivisor_types::version;
 use orbivisor_types::vm::VmSpec;
 use serde::{Deserialize, Serialize};
@@ -402,13 +403,7 @@ pub async fn get_cluster_features(
 ) -> Result<Json<ClusterFeatures>, ApiError> {
     let info = cluster_info(&state)?;
     let nodes = state.cluster.list::<NodeSpec>()?.1;
-    let mut features: Vec<String> = nodes
-        .first()
-        .map(|n| n.status.features.clone())
-        .unwrap_or_default();
-    features.retain(|f| nodes.iter().all(|n| n.status.features.contains(f)));
-    features.sort();
-    features.dedup();
+    let features = shared_features(&state.cluster, &nodes)?;
     Ok(Json(ClusterFeatures {
         name: info.name,
         version: version::BUILD.to_string(),
@@ -809,17 +804,51 @@ fn lacking_feature(feature: &str, old: &[String]) -> Result<(), ApiError> {
     ))
 }
 
-/// 기능 `feature`를 적지 않은 노드(위트니스 포함)의 이름(이름 순). [`require_feature`]와 같은 판단을
-/// Task처럼 API 오류가 아닌 곳에서 쓴다.
+/// 도는 롤백(계획 179)이 내려갈 판이 아는 기능. 끝날 때까지 이 밖의 기능은 아무 노드도 모르는 것으로 본다: 앞 판이 읽지 못할 기록이
+/// 새로 생기지 않게 한다.
+fn rollback_features(
+    cluster: &orbivisor_cluster::Cluster,
+) -> Result<Option<Vec<String>>, ClusterError> {
+    Ok(cluster
+        .list::<ClusterUpgradeSpec>()?
+        .1
+        .into_iter()
+        .filter(|u| !u.status.state.is_finished())
+        .find_map(|u| u.spec.rollback)
+        .map(|r| r.features))
+}
+
+/// 모든 노드(`nodes`)가 알리고 도는 롤백이 막지 않는 기능(이름 순)
+pub(crate) fn shared_features(
+    cluster: &orbivisor_cluster::Cluster,
+    nodes: &[Node],
+) -> Result<Vec<String>, ClusterError> {
+    let limit = rollback_features(cluster)?;
+    let mut features: Vec<String> = nodes
+        .first()
+        .map(|n| n.status.features.clone())
+        .unwrap_or_default();
+    features.retain(|f| {
+        nodes.iter().all(|n| n.status.features.contains(f))
+            && limit.as_ref().is_none_or(|l| l.contains(f))
+    });
+    features.sort();
+    features.dedup();
+    Ok(features)
+}
+
+/// 기능 `feature`를 적지 않은 노드(위트니스 포함)의 이름(이름 순). 도는 롤백이 막는 기능이면 모든 노드다.
+/// [`require_feature`]와 같은 판단을 Task처럼 API 오류가 아닌 곳에서 쓴다.
 pub fn missing_feature(
     cluster: &orbivisor_cluster::Cluster,
     feature: &str,
 ) -> Result<Vec<String>, ClusterError> {
+    let refused = rollback_features(cluster)?.is_some_and(|l| !l.iter().any(|f| f == feature));
     let mut old: Vec<String> = cluster
         .list::<NodeSpec>()?
         .1
         .into_iter()
-        .filter(|n| !n.status.features.iter().any(|f| f == feature))
+        .filter(|n| refused || !n.status.features.iter().any(|f| f == feature))
         .map(|n| n.name)
         .collect();
     old.sort();

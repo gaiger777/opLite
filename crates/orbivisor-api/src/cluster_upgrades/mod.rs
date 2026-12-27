@@ -24,21 +24,26 @@ use orbivisor_cluster::ClusterError;
 use orbivisor_cluster::types::Rejection;
 use orbivisor_types::admission;
 use orbivisor_types::backup::default_backup_name;
-use orbivisor_types::node::{CLUSTER_UPGRADE, Node, NodeSpec, UPDATE_BUNDLES};
+use orbivisor_types::node::{CLUSTER_UPGRADE, Node, NodeSpec, UPDATE_BUNDLES, UPGRADE_ROLLBACK};
 use orbivisor_types::resource::Resource;
 use orbivisor_types::settings::{SETTINGS_NAME, SettingsSpec};
+use orbivisor_types::state_check::{StateProblemLevel, StateReport};
 use orbivisor_types::task::{TaskOp, TaskSpec, TaskState};
 use orbivisor_types::upgrade::{
     CheckLevel, ClusterUpgrade, ClusterUpgradeSpec, ClusterUpgradeStatus, Decision, PackageStep,
-    PlanNode, PlanVm, RestartMode, UpgradeCheck, UpgradeNode, UpgradeOptions, UpgradePlan,
-    UpgradeState, VmAction, node_eta_secs, order_nodes, skips_versions,
+    PlanNode, PlanVm, RestartMode, RollbackSpec, UpgradeCheck, UpgradeNode, UpgradeOptions,
+    UpgradePlan, UpgradeState, VmAction, node_eta_secs, order_nodes, skips_versions,
 };
+use orbivisor_types::version;
 use orbivisor_types::vm::{PowerState, Vm};
 
 pub use manager::{UpgradeManager, UpgradeManagerConfig};
 
 /// 꾸러미 이름(노드 업데이트가 알린 새 판을 읽는다)
 const PACKAGE: &str = "orbivisor";
+
+/// 앞 판 확인(계획 179)과 롤백 앞의 상태 백업이 이보다 오래되면 다시 해야 한다(초).
+const ROLLBACK_FRESH_SECS: u64 = 3600;
 
 /// HVF(macOS) 노드는 VM을 옮기지 못한다.
 const HVF: &str = "qemu-hvf";
@@ -146,8 +151,120 @@ fn chosen_bundle(
         (_, Some(_)) => Err(ApiError::bad_request(
             "a bundle is only used with packages \"file\"",
         )),
+        (_, None) if opts.rollback => Err(ApiError::bad_request(
+            "a rollback needs packages \"file\" and a bundle",
+        )),
         (_, None) => Ok(None),
     }
+}
+
+/// 묶음을 준비하지 못한 노드
+fn not_ready<'a>(b: &Chosen, nodes: impl Iterator<Item = &'a Node>) -> Option<UpgradeCheck> {
+    let names: Vec<String> = nodes
+        .filter_map(|n| Some(format!("{} ({})", n.name, b.not_ready.get(&n.id)?)))
+        .collect();
+    if names.is_empty() {
+        return None;
+    }
+    let mut k = check(
+        "bundle_not_ready",
+        CheckLevel::Blocking,
+        "some nodes have not prepared the update bundle",
+    );
+    k.nodes = names;
+    Some(k)
+}
+
+/// 묶음의 판으로 내려갈 수 있는지(계획 179): 내려갈 노드마다 방금 한 확인이 있고, 앞 판이 읽지 못하는 기록이 없어야 한다. 잃는 칸은
+/// `accept_loss`면 주의다. 둘째 값은 내려가는 동안 쓸 수 있는 기능
+fn rollback_checks(
+    b: &Chosen,
+    nodes: &[Node],
+    accept_loss: bool,
+    now: u64,
+) -> (Vec<UpgradeCheck>, Vec<String>) {
+    let order = |n: &Node| {
+        let v = n.status.version.as_deref()?;
+        Some(version::compare(v, &b.version))
+    };
+    let nodes = || nodes.iter().filter(|n| !n.spec.witness);
+    let going: Vec<&Node> = nodes()
+        .filter(|n| order(n).is_some_and(|o| o.is_gt()))
+        .collect();
+    let lower: Vec<String> = nodes()
+        .filter(|n| order(n).is_some_and(|o| o.is_lt()))
+        .map(|n| n.name.clone())
+        .collect();
+    let blocking = |code: &str, message: String, nodes: Vec<String>| {
+        let mut k = check(code, CheckLevel::Blocking, message);
+        k.params.insert("version".into(), b.version.clone());
+        k.nodes = nodes;
+        k
+    };
+    if going.is_empty() || !lower.is_empty() {
+        let why = if going.is_empty() {
+            format!("no node runs a version newer than {}", b.version)
+        } else {
+            format!("some nodes already run a version older than {}", b.version)
+        };
+        return (vec![blocking("rollback_not_older", why, lower)], Vec::new());
+    }
+    let mut out: Vec<UpgradeCheck> = not_ready(b, going.iter().copied()).into_iter().collect();
+    let (mut unchecked, mut failed) = (Vec::new(), Vec::new());
+    let mut reports: Vec<(&str, &StateReport)> = Vec::new();
+    for n in going {
+        let seen = b.rollback.get(&n.id).filter(|s| {
+            Some(&s.from) == n.status.version.as_ref() && s.at + ROLLBACK_FRESH_SECS > now
+        });
+        match seen.map(|s| (&s.report, &s.error)) {
+            Some((Some(report), None)) => reports.push((&n.name, report)),
+            Some((_, Some(e))) => failed.push(format!("{} ({e})", n.name)),
+            _ => unchecked.push(n.name.clone()),
+        }
+    }
+    let named = |level| -> Vec<String> {
+        reports
+            .iter()
+            .filter_map(|(n, r)| Some(format!("{n} ({})", crate::rollback_check::named(r, level)?)))
+            .collect()
+    };
+    let mut add = |code, message: String, nodes: Vec<String>| {
+        if !nodes.is_empty() {
+            out.push(blocking(code, message, nodes));
+        }
+    };
+    let v = &b.version;
+    add(
+        "rollback_unchecked",
+        format!(
+            "some nodes have not checked in the last hour whether {v} can read the current state"
+        ),
+        unchecked,
+    );
+    add(
+        "rollback_failed",
+        format!("some nodes could not check whether {v} can read the current state"),
+        failed,
+    );
+    add(
+        "rollback_unreadable",
+        format!("{v} cannot read some records; delete them or turn off what they belong to first"),
+        named(StateProblemLevel::Unreadable),
+    );
+    add(
+        "rollback_lossy",
+        format!("{v} would drop some settings of these records"),
+        named(StateProblemLevel::Lossy),
+    );
+    if accept_loss && let Some(k) = out.iter_mut().find(|k| k.code == "rollback_lossy") {
+        k.level = CheckLevel::Warning;
+    }
+    // 같은 묶음이라 노드마다 같지만, 판마다 꾸러미가 다를 수 있어 모두가 아는 것만 남긴다.
+    let mut features = reports
+        .first()
+        .map_or(Vec::new(), |(_, r)| r.features.clone());
+    features.retain(|f| reports.iter().all(|(_, r)| r.features.contains(f)));
+    (out, features)
 }
 
 /// 묶음으로 올릴 수 있는지: 노드마다 준비됐는지, 낮은 판이 아닌지, 할 일이 있는지
@@ -184,20 +301,7 @@ fn bundle_checks(b: &Chosen, nodes: &[Node]) -> Vec<UpgradeCheck> {
         k.params.insert("version".into(), b.version.clone());
         out.push(k);
     }
-    let not_ready: Vec<String> = nodes
-        .iter()
-        .filter(behind)
-        .filter_map(|n| Some(format!("{} ({})", n.name, b.not_ready.get(&n.id)?)))
-        .collect();
-    if !not_ready.is_empty() {
-        let mut k = check(
-            "bundle_not_ready",
-            CheckLevel::Blocking,
-            "some nodes have not prepared the update bundle",
-        );
-        k.nodes = not_ready;
-        out.push(k);
-    }
+    out.extend(not_ready(b, nodes.iter().filter(behind).copied()));
     out
 }
 
@@ -314,8 +418,19 @@ pub(crate) fn build_plan(
             checks.push(k);
         }
     }
+    let mut rollback = None;
     if let Some(b) = &bundle {
-        checks.extend(bundle_checks(b, &nodes));
+        if opts.rollback {
+            let now = crate::backups::now();
+            let (found, features) = rollback_checks(b, &nodes, opts.accept_loss, now);
+            checks.extend(found);
+            rollback = Some(RollbackSpec {
+                features,
+                accept_loss: opts.accept_loss,
+            });
+        } else {
+            checks.extend(bundle_checks(b, &nodes));
+        }
     }
     // 도는 이동·비우기·업그레이드·다시 켜기, 백업
     let busy: Vec<String> = tasks
@@ -369,12 +484,21 @@ pub(crate) fn build_plan(
         checks.push(k);
     }
     // 계획 143-1: 업그레이드 전에 최근 상태 백업이 있으면 좋다(막지 않음).
-    if crate::state_backup::no_recent_backup(c, crate::backups::now())? {
-        checks.push(check(
+    let hours = if opts.rollback {
+        1
+    } else {
+        crate::state_backup::RECENT_SECS / 3600
+    };
+    if crate::state_backup::no_recent_backup(c, crate::backups::now(), hours * 3600)? {
+        let mut k = check(
             "state_backup",
             CheckLevel::Warning,
-            "no cluster state backup succeeded in the last 24 hours; take one before upgrading (Settings or `orbivisorctl state-backup run`)",
-        ));
+            format!(
+                "no cluster state backup succeeded in the last {hours} hour(s); take one before upgrading (Settings or `orbivisorctl state-backup run`)"
+            ),
+        );
+        k.params.insert("hours".into(), hours.to_string());
+        checks.push(k);
     }
     // 판
     let from_version = nodes
@@ -385,11 +509,22 @@ pub(crate) fn build_plan(
                 .cmp(&orbivisor_types::upgrade::major_minor(b))
                 .then(a.cmp(b))
         });
+    // 내려가면 가장 높은 판에서 온다.
+    let highest = || {
+        let versions = nodes.iter().filter_map(|n| n.status.version.clone());
+        versions.max_by(|a, b| version::compare(a, b))
+    };
+    let from_version = if opts.rollback {
+        highest()
+    } else {
+        from_version
+    };
     let to_version = match &bundle {
         Some(b) => Some(b.version.clone()),
         None => nodes.iter().filter_map(candidate).max(),
     };
     if let (Some(from), Some(to)) = (&from_version, &to_version)
+        && !opts.rollback
         && skips_versions(from, to)
     {
         checks.push(check(
@@ -649,6 +784,7 @@ pub(crate) fn build_plan(
         from_version: from_version.clone(),
         to_version: to_version.clone(),
         bundle: bundle.map(|b| b.id),
+        rollback,
     };
     Ok((
         UpgradePlan {
@@ -701,6 +837,9 @@ pub async fn create_upgrade(
     if opts.packages == PackageStep::File {
         require_feature(c, UPDATE_BUNDLES)?;
     }
+    if opts.rollback {
+        require_feature(c, UPGRADE_ROLLBACK)?;
+    }
     crate::ca_rotation::refuse_during_rotation(&crate::cluster::cluster_info(&state)?.spec)?;
     let (plan, spec) = build_plan(&state, &opts)?;
     if !plan.can_start {
@@ -752,7 +891,10 @@ pub async fn create_upgrade(
             .join(", "),
         upgrade.spec.packages,
         match (upgrade.spec.bundle, &upgrade.spec.to_version) {
-            (Some(id), Some(v)) => format!(" (update-bundle {v} {id})"),
+            (Some(id), Some(v)) => {
+                let what = if opts.rollback { "rollback to " } else { "" };
+                format!(" ({what}update-bundle {v} {id})")
+            }
             _ => String::new(),
         },
         upgrade.spec.restart,

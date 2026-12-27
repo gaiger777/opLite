@@ -147,6 +147,9 @@ pub struct Config {
     /// 판이 바뀐 뒤 `cluster.redb`를 사본 없이 연다(계획 143-1). 설정 파일에 적지 않는다 — `--skip-upgrade-copy`로 준다.
     #[serde(skip)]
     pub skip_upgrade_copy: bool,
+    /// 읽은 설정 파일(앞 판 확인이 글 그대로 다시 읽는다, 계획 179)
+    #[serde(skip)]
+    pub path: PathBuf,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]

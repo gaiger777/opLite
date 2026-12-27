@@ -23,15 +23,16 @@ use orbivisor_cluster::types::{NodeId, Rejection};
 use orbivisor_cluster::{Cluster, ClusterError};
 use orbivisor_peer::file_restore::{DownloadHead, DownloadPiece, DownloadStream, FileRestoreFault};
 use orbivisor_peer::{Peers, UpdateBundleFileRequest, UpdateBundleSource};
-use orbivisor_types::node::{NodeSpec, UPDATE_BUNDLES};
+use orbivisor_types::node::{NodeSpec, UPDATE_BUNDLES, UPGRADE_ROLLBACK};
 use orbivisor_types::resource::Resource;
 use orbivisor_types::task::{TaskOp, TaskSpec};
 use orbivisor_types::update_bundle::{
     BundleError, BundleManifest, BundleNode, BundlePackage, MANIFEST_NAME, MAX_BUNDLES,
-    MAX_MANIFEST, PackageKind, SIGNATURE_NAME, UpdateBundle, UpdateBundleSpec, os_targets, verify,
+    MAX_MANIFEST, PackageKind, ROLLBACK_FLOOR, RollbackSeen, SIGNATURE_NAME, UpdateBundle,
+    UpdateBundleSpec, os_targets, verify,
 };
 use orbivisor_types::upgrade::ClusterUpgradeSpec;
-use orbivisor_types::version::{self, BUILD};
+use orbivisor_types::version;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -40,7 +41,7 @@ use uuid::Uuid;
 
 use crate::audit::AuditNote;
 use crate::auth::Principal;
-use crate::cluster::require_feature;
+use crate::cluster::{missing_feature, require_feature};
 use crate::error::{ApiError, Json};
 use crate::resources::lookup;
 use crate::state::AppState;
@@ -65,7 +66,7 @@ const SWEEP_EVERY: Duration = Duration::from_secs(3600);
 
 /// 이 노드가 가진 묶음 파일. API·Task·노드 사이 서버가 함께 쓴다.
 pub struct BundleFiles {
-    cluster: Arc<Cluster>,
+    pub(crate) cluster: Arc<Cluster>,
     root: PathBuf,
     /// 받기·치우기는 한 번에 하나(치우기가 아직 리소스가 없는 새 디렉터리를 지우지 않게)
     writing: tokio::sync::Mutex<()>,
@@ -80,11 +81,15 @@ impl BundleFiles {
         }
     }
 
-    fn dir(&self, bundle: Uuid) -> PathBuf {
+    pub fn root(&self) -> &FsPath {
+        &self.root
+    }
+
+    pub(crate) fn dir(&self, bundle: Uuid) -> PathBuf {
         self.root.join(bundle.to_string())
     }
 
-    fn path(&self, bundle: Uuid, package: &BundlePackage) -> PathBuf {
+    pub(crate) fn path(&self, bundle: Uuid, package: &BundlePackage) -> PathBuf {
         self.dir(bundle).join(&package.file)
     }
 
@@ -190,7 +195,7 @@ impl UpdateBundleSource for BundleFiles {
     }
 }
 
-async fn private_dir(dir: &FsPath) -> std::io::Result<()> {
+pub(crate) async fn private_dir(dir: &FsPath) -> std::io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
     tokio::fs::create_dir_all(dir).await?;
     tokio::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).await
@@ -350,6 +355,14 @@ pub struct UpdateBundleNodeView {
     #[schema(nullable = false)]
     pub error: Option<String>,
     pub files: Vec<String>,
+    /// 이 판으로 내려갈 수 있는지 본 것(계획 179)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub rollback: Option<RollbackSeen>,
+    /// 그 확인이 도는 중이다.
+    #[serde(default)]
+    #[schema(default)]
+    pub checking: bool,
 }
 
 /// 올린 묶음(보기)
@@ -390,11 +403,12 @@ fn view(cluster: &Cluster, b: &UpdateBundle) -> Result<UpdateBundleView, ApiErro
         .into_iter()
         .filter(|n| !n.spec.witness)
         .map(|n| {
-            let preparing = tasks.iter().any(|t| {
-                t.spec.node == n.id
-                    && t.spec.op == TaskOp::NodeUpdatePrepare { bundle: b.id }
-                    && !t.status.state.is_finished()
-            });
+            let running = |op: TaskOp| {
+                tasks.iter().any(|t| {
+                    t.spec.node == n.id && t.spec.op == op && !t.status.state.is_finished()
+                })
+            };
+            let preparing = running(TaskOp::NodeUpdatePrepare { bundle: b.id });
             let seen = b.status.nodes.get(&n.id);
             UpdateBundleNodeView {
                 node: n.id,
@@ -408,6 +422,8 @@ fn view(cluster: &Cluster, b: &UpdateBundle) -> Result<UpdateBundleView, ApiErro
                 .into(),
                 error: seen.and_then(|s| s.error.clone()).filter(|_| !preparing),
                 files: seen.map(|s| s.files.clone()).unwrap_or_default(),
+                rollback: seen.and_then(|s| s.rollback.clone()),
+                checking: running(TaskOp::NodeRollbackCheck { bundle: b.id }),
             }
         })
         .collect();
@@ -614,6 +630,52 @@ pub async fn prepare_bundle(
     Ok((StatusCode::ACCEPTED, Json(view(&state.cluster, &bundle)?)))
 }
 
+/// 이 묶음의 판으로 내려갈 수 있는지, 더 새 판을 도는 켜진 노드마다 확인을 시킨다(202, 계획 179). 상태 백업이 설정돼 있으면 하나
+/// 만든다. 더 새 판을 도는 켜진 노드가 없으면 409 `rollback_not_older`.
+#[utoipa::path(post, path = "/update-bundles/{key}/actions/check-rollback", tag = "cluster",
+    params(("key" = String, Path, description = "id or version")),
+    responses((status = 202, body = UpdateBundleView), (status = "4XX", body = crate::error::ErrorBody)))]
+pub async fn check_bundle_rollback(
+    State(state): State<Arc<AppState>>,
+    audit: AuditNote,
+    Path(key): Path<String>,
+) -> Result<(StatusCode, Json<UpdateBundleView>), ApiError> {
+    let c = &state.cluster;
+    require_feature(c, UPGRADE_ROLLBACK)?;
+    let bundle = lookup::<UpdateBundleSpec>(c, &key)?;
+    let newer: Vec<Uuid> = c
+        .list::<NodeSpec>()?
+        .1
+        .into_iter()
+        .filter(|n| !n.spec.witness && n.status.online)
+        .filter(|n| {
+            n.status
+                .version
+                .as_deref()
+                .is_some_and(|v| version::compare(&bundle.name, v).is_lt())
+        })
+        .map(|n| n.id)
+        .collect();
+    if newer.is_empty() {
+        return Err(ApiError::conflict(
+            "rollback_not_older",
+            format!("no online node runs a version newer than {}", bundle.name),
+        ));
+    }
+    for n in view(c, &bundle)?.nodes {
+        if newer.contains(&n.node) && !n.checking {
+            let op = TaskOp::NodeRollbackCheck { bundle: bundle.id };
+            create_task(c, op, n.node, n.node).await?;
+        }
+    }
+    // 백업이 없어도 확인은 한다: 업그레이드 점검이 `state_backup`으로 알린다.
+    if let Err(e) = crate::state_backup::start(&state).await {
+        tracing::info!(error = %e.message, "no state backup was started with the rollback check");
+    }
+    audit.detail(format!("update-bundle check-rollback {}", bundle.name));
+    Ok((StatusCode::ACCEPTED, Json(view(c, &bundle)?)))
+}
+
 /// 묶음을 지운다(노드의 파일은 곧 치운다). 끝나지 않은 클러스터 업그레이드가 쓰면 409 `bundle_in_use`.
 #[utoipa::path(delete, path = "/update-bundles/{key}", tag = "cluster",
     params(("key" = String, Path, description = "id or version")),
@@ -689,7 +751,7 @@ impl<'a> PackageWriter<'a> {
 }
 
 /// 파일이 목록의 크기·해시와 같은지
-async fn intact(path: &FsPath, package: &BundlePackage) -> bool {
+pub(crate) async fn intact(path: &FsPath, package: &BundlePackage) -> bool {
     let Ok(mut file) = tokio::fs::File::open(path).await else {
         return false;
     };
@@ -717,6 +779,14 @@ pub const RPM_KEY: &str = "/usr/share/orbivisor/keys/RPM-GPG-KEY-orbivisor";
 /// 이 노드에 묶음을 준비하고 까는 것
 pub struct BundleInstaller {
     pub files: Arc<BundleFiles>,
+    pub peers: Option<Arc<Peers>>,
+    pub tools: BundleTools,
+}
+
+/// 받아 둔 묶음을 확인하고 까는 도구. 클러스터에 붙지 않으므로 데몬이 멈춘 노드(`orbivisord rollback-local`)에서도 쓴다.
+pub struct BundleTools {
+    /// 묶음마다의 폴더를 두는 곳([`BundleFiles`]의 것과 같다)
+    pub root: PathBuf,
     pub key: Option<[u8; 32]>,
     /// 일시 유닛을 띄우고 이어 보는 것(apt가 없는 노드에도 있다)
     pub units: Arc<Updates>,
@@ -725,31 +795,44 @@ pub struct BundleInstaller {
     /// 지금 깔린 판의 꾸러미가 실어 온 RPM 서명 공개 키([`RPM_KEY`]). 없으면(서명 전의 판) RPM 서명을 보지 않는다.
     pub rpm_key: PathBuf,
     pub os_release: PathBuf,
-    pub peers: Option<Arc<Peers>>,
+    /// 이 노드가 도는 판과 그 데이터 형식
+    pub build: String,
+    pub data_format: u32,
+    /// 지금 판의 `check-state`를 돌릴 실행 파일(패키지를 바꾼 뒤에도 도는 판 그대로인 `/proc/self/exe`)
+    pub exe: PathBuf,
+    /// 앞 판 확인(계획 179)에 넣을 설정 파일과 로컬 기록
+    pub local: Option<Arc<dyn crate::rollback_check::LocalState>>,
 }
 
 /// 이 노드에 깔 것: 목록과 맞는 패키지들(종류는 하나)
-struct Plan {
-    manifest: BundleManifest,
-    packages: Vec<BundlePackage>,
-    kind: PackageKind,
+pub(crate) struct Plan {
+    pub manifest: BundleManifest,
+    pub packages: Vec<BundlePackage>,
+    pub kind: PackageKind,
 }
 
-impl BundleInstaller {
-    fn cluster(&self) -> &Cluster {
-        &self.files.cluster
+impl BundleTools {
+    pub(crate) fn path(&self, bundle: Uuid, package: &BundlePackage) -> PathBuf {
+        self.root.join(bundle.to_string()).join(&package.file)
+    }
+
+    /// 이 노드가 도는 판보다 낮은지(내려가기)
+    pub(crate) fn is_older(&self, version: &str) -> bool {
+        version::compare(version, &self.build).is_lt()
     }
 
     /// 서명을 이 노드의 키로 다시 확인하고, 판과 맞는 패키지를 본다.
-    fn plan(&self, bundle: &UpdateBundle) -> Result<Plan, String> {
+    pub(crate) fn plan(&self, bundle: &UpdateBundle) -> Result<Plan, String> {
         let manifest = bundle
             .spec
             .verified(&release_key(self.key)?)
             .map_err(|e| e.to_string())?;
-        if version::compare(&manifest.version, BUILD).is_lt() {
+        if self.is_older(&manifest.version)
+            && version::compare(&manifest.version, ROLLBACK_FLOOR).is_lt()
+        {
             return Err(format!(
-                "this node runs {BUILD}, which is newer than the bundle ({})",
-                manifest.version
+                "this node runs {}, which cannot go back below {ROLLBACK_FLOOR}",
+                self.build
             ));
         }
         let os = std::fs::read_to_string(&self.os_release).unwrap_or_default();
@@ -772,23 +855,198 @@ impl BundleInstaller {
         })
     }
 
+    fn quoted(&self, bundle: Uuid, plan: &Plan) -> String {
+        plan.packages
+            .iter()
+            .map(|p| sh_quote(&self.path(bundle, p).display().to_string()))
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    /// RPM의 서명을 이 판이 실어 온 키로만 확인한다(계획 169). 노드의 rpm DB에 있는 다른 키(배포판·EPEL)는 보지 않는다.
+    pub(crate) async fn check_signatures(&self, bundle: Uuid, plan: &Plan) -> Result<(), String> {
+        let has_key = self
+            .rpm_key
+            .try_exists()
+            .map_err(|e| format!("cannot read {}: {e}", self.rpm_key.display()))?;
+        if !has_key {
+            return Ok(());
+        }
+        // 종류는 묶음의 목록이 정한다: deb라고 적어 이 확인을 피하지 못하게 한다.
+        if plan.kind != PackageKind::Rpm {
+            return Err("this node takes only signed rpm packages".into());
+        }
+        let db = self
+            .root
+            .join(bundle.to_string())
+            .join(format!(".rpmdb-{}", Uuid::new_v4()));
+        private_dir(&db)
+            .await
+            .map_err(|e| format!("cannot create {}: {e}", db.display()))?;
+        let checked = async {
+            self.rpmkeys(&db, &["--import".as_ref(), self.rpm_key.as_os_str()])
+                .await
+                .map_err(|e| format!("cannot read {}: {e}", self.rpm_key.display()))?;
+            for p in &plan.packages {
+                let file = self.path(bundle, p);
+                self.rpmkeys(
+                    &db,
+                    &[
+                        "--define".as_ref(),
+                        "_pkgverify_level all".as_ref(),
+                        "-Kv".as_ref(),
+                        file.as_os_str(),
+                    ],
+                )
+                .await
+                .map_err(|e| {
+                    format!(
+                        "{} is not signed with the package key of the installed version: {e}",
+                        p.file
+                    )
+                })?;
+            }
+            Ok(())
+        }
+        .await;
+        let _ = tokio::fs::remove_dir_all(&db).await;
+        checked
+    }
+
+    async fn rpmkeys(&self, db: &FsPath, args: &[&std::ffi::OsStr]) -> Result<(), String> {
+        let program = self.rpm.with_file_name("rpmkeys");
+        let run = tokio::process::Command::new(&program)
+            .arg("--dbpath")
+            .arg(db)
+            .args(args)
+            .env("LANG", "C")
+            .stdin(std::process::Stdio::null())
+            .kill_on_drop(true)
+            .output();
+        let out = tokio::time::timeout(TEST_TIMEOUT, run)
+            .await
+            .map_err(|_| "rpmkeys did not finish in time".to_string())?
+            .map_err(|e| format!("cannot run {}: {e}", program.display()))?;
+        if out.status.success() {
+            return Ok(());
+        }
+        // `-K`는 까닭을 표준 출력에 쓴다.
+        let text = [out.stdout, out.stderr].concat();
+        Err(tail(&String::from_utf8_lossy(&text), 10))
+    }
+
+    /// 깔 수 있는지 시험한다(서명·의존성·충돌·디스크). 네트워크에서 받지 않으므로 모자란 의존성은 여기서 이름과 함께 실패한다.
+    pub(crate) async fn test_install(&self, bundle: Uuid, plan: &Plan) -> Result<(), String> {
+        self.check_signatures(bundle, plan).await?;
+        let older = self.is_older(&plan.manifest.version);
+        let (program, args): (&FsPath, &[&str]) = match plan.kind {
+            PackageKind::Rpm => (&self.rpm, &["-U", "--test", "--replacepkgs"]),
+            PackageKind::Deb => (
+                &self.units.config.apt_get,
+                &[
+                    "-s",
+                    "-q",
+                    "--no-remove",
+                    "--no-install-recommends",
+                    "install",
+                ],
+            ),
+        };
+        let run = tokio::process::Command::new(program)
+            .args(args)
+            .args(older.then(|| downgrade_flag(plan.kind)))
+            .args(plan.packages.iter().map(|p| self.path(bundle, p)))
+            .env("LANG", "C")
+            .stdin(std::process::Stdio::null())
+            .kill_on_drop(true)
+            .output();
+        let out = tokio::time::timeout(TEST_TIMEOUT, run)
+            .await
+            .map_err(|_| "the install test did not finish in time".to_string())?
+            .map_err(|e| format!("cannot run {}: {e}", program.display()))?;
+        if !out.status.success() {
+            return Err(format!(
+                "the packages cannot be installed: {}",
+                tail(&String::from_utf8_lossy(&out.stderr), 10)
+            ));
+        }
+        if plan.kind == PackageKind::Deb {
+            let extra: Vec<String> =
+                crate::updates::parse_simulate(&String::from_utf8_lossy(&out.stdout))
+                    .into_iter()
+                    .map(|p| p.name)
+                    .filter(|name| {
+                        !plan
+                            .packages
+                            .iter()
+                            .any(|p| p.file.starts_with(&format!("{name}_")))
+                    })
+                    .collect();
+            if !extra.is_empty() {
+                return Err(format!(
+                    "the packages need others that are not in the bundle; install them first: {}",
+                    extra.join(", ")
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// `plan`을 까는 셸 명령
+    pub(crate) fn command(&self, bundle: Uuid, plan: &Plan) -> String {
+        let files = self.quoted(bundle, plan);
+        let flag = if self.is_older(&plan.manifest.version) {
+            format!("{} ", downgrade_flag(plan.kind))
+        } else {
+            String::new()
+        };
+        match plan.kind {
+            PackageKind::Rpm => format!(
+                "{} -U --replacepkgs {flag}{files}",
+                sh_quote(&self.rpm.display().to_string())
+            ),
+            PackageKind::Deb => format!(
+                "{} -y -q --no-remove --no-install-recommends -o DPkg::Lock::Timeout={LOCK_TIMEOUT} \
+                 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold install {flag}{files}",
+                sh_quote(&self.units.config.apt_get.display().to_string())
+            ),
+        }
+    }
+}
+
+impl BundleInstaller {
+    fn cluster(&self) -> &Cluster {
+        &self.files.cluster
+    }
+
     /// Task `node-update-prepare`: 맞는 패키지를 가져와 확인하고 설치를 시험한다. 결과를 묶음 상태에 쓴다.
     pub(crate) async fn prepare(&self, node: Uuid, id: Uuid) -> Result<(), String> {
         let bundle = self.bundle(id)?;
         let result = self.prepare_files(node, &bundle).await;
+        let mut rollback = None;
+        if result.is_ok()
+            && self.tools.is_older(&bundle.name)
+            && missing_feature(self.cluster(), UPGRADE_ROLLBACK).is_ok_and(|m| m.is_empty())
+        {
+            rollback = Some(
+                self.tools
+                    .rollback_seen(&self.check_rollback(&bundle).await),
+            );
+        }
         let seen = BundleNode {
             ready: result.is_ok(),
             error: result.as_ref().err().cloned(),
             files: result.as_ref().cloned().unwrap_or_default(),
             at: crate::auth::unix_now(),
+            rollback,
         };
-        self.record(node, id, seen)
+        self.record(node, id, |n| *n = seen.clone())
             .await
             .map_err(|e| format!("cannot record the prepared update bundle: {e}"))?;
         result.map(drop)
     }
 
-    fn bundle(&self, id: Uuid) -> Result<UpdateBundle, String> {
+    pub(crate) fn bundle(&self, id: Uuid) -> Result<UpdateBundle, String> {
         self.cluster()
             .get::<UpdateBundleSpec>(id)
             .map_err(|e| e.to_string())?
@@ -800,15 +1058,15 @@ impl BundleInstaller {
         node: Uuid,
         bundle: &UpdateBundle,
     ) -> Result<Vec<String>, String> {
-        let plan = self.plan(bundle)?;
+        let plan = self.tools.plan(bundle)?;
         for p in &plan.packages {
             if !intact(&self.files.path(bundle.id, p), p).await {
                 self.fetch(node, bundle, p).await?;
             }
         }
         // 이미 이 판이면 깔 것이 없다.
-        if plan.manifest.version != BUILD {
-            self.test_install(bundle.id, &plan).await?;
+        if plan.manifest.version != self.tools.build {
+            self.tools.test_install(bundle.id, &plan).await?;
         }
         Ok(plan.packages.into_iter().map(|p| p.file).collect())
     }
@@ -897,155 +1155,22 @@ impl BundleInstaller {
         }
     }
 
-    fn quoted(&self, bundle: Uuid, plan: &Plan) -> String {
-        plan.packages
-            .iter()
-            .map(|p| sh_quote(&self.files.path(bundle, p).display().to_string()))
-            .collect::<Vec<_>>()
-            .join(" ")
-    }
-
-    /// RPM의 서명을 이 판이 실어 온 키로만 확인한다(계획 169). 노드의 rpm DB에 있는 다른 키(배포판·EPEL)는 보지 않는다.
-    async fn check_signatures(&self, bundle: Uuid, plan: &Plan) -> Result<(), String> {
-        let has_key = self
-            .rpm_key
-            .try_exists()
-            .map_err(|e| format!("cannot read {}: {e}", self.rpm_key.display()))?;
-        if !has_key {
-            return Ok(());
-        }
-        // 종류는 묶음의 목록이 정한다: deb라고 적어 이 확인을 피하지 못하게 한다.
-        if plan.kind != PackageKind::Rpm {
-            return Err("this node takes only signed rpm packages".into());
-        }
-        let db = self
-            .files
-            .dir(bundle)
-            .join(format!(".rpmdb-{}", Uuid::new_v4()));
-        private_dir(&db)
-            .await
-            .map_err(|e| format!("cannot create {}: {e}", db.display()))?;
-        let checked = async {
-            self.rpmkeys(&db, &["--import".as_ref(), self.rpm_key.as_os_str()])
-                .await
-                .map_err(|e| format!("cannot read {}: {e}", self.rpm_key.display()))?;
-            for p in &plan.packages {
-                let file = self.files.path(bundle, p);
-                self.rpmkeys(
-                    &db,
-                    &[
-                        "--define".as_ref(),
-                        "_pkgverify_level all".as_ref(),
-                        "-Kv".as_ref(),
-                        file.as_os_str(),
-                    ],
-                )
-                .await
-                .map_err(|e| {
-                    format!(
-                        "{} is not signed with the package key of the installed version: {e}",
-                        p.file
-                    )
-                })?;
-            }
-            Ok(())
-        }
-        .await;
-        let _ = tokio::fs::remove_dir_all(&db).await;
-        checked
-    }
-
-    async fn rpmkeys(&self, db: &FsPath, args: &[&std::ffi::OsStr]) -> Result<(), String> {
-        let program = self.rpm.with_file_name("rpmkeys");
-        let run = tokio::process::Command::new(&program)
-            .arg("--dbpath")
-            .arg(db)
-            .args(args)
-            .env("LANG", "C")
-            .stdin(std::process::Stdio::null())
-            .kill_on_drop(true)
-            .output();
-        let out = tokio::time::timeout(TEST_TIMEOUT, run)
-            .await
-            .map_err(|_| "rpmkeys did not finish in time".to_string())?
-            .map_err(|e| format!("cannot run {}: {e}", program.display()))?;
-        if out.status.success() {
-            return Ok(());
-        }
-        // `-K`는 까닭을 표준 출력에 쓴다.
-        let text = [out.stdout, out.stderr].concat();
-        Err(tail(&String::from_utf8_lossy(&text), 10))
-    }
-
-    /// 깔 수 있는지 시험한다(서명·의존성·충돌·디스크). 네트워크에서 받지 않으므로 모자란 의존성은 여기서 이름과 함께 실패한다.
-    async fn test_install(&self, bundle: Uuid, plan: &Plan) -> Result<(), String> {
-        self.check_signatures(bundle, plan).await?;
-        let (program, args): (&FsPath, &[&str]) = match plan.kind {
-            PackageKind::Rpm => (&self.rpm, &["-U", "--test", "--replacepkgs"]),
-            PackageKind::Deb => (
-                &self.units.config.apt_get,
-                &[
-                    "-s",
-                    "-q",
-                    "--no-remove",
-                    "--no-install-recommends",
-                    "install",
-                ],
-            ),
-        };
-        let run = tokio::process::Command::new(program)
-            .args(args)
-            .args(plan.packages.iter().map(|p| self.files.path(bundle, p)))
-            .env("LANG", "C")
-            .stdin(std::process::Stdio::null())
-            .kill_on_drop(true)
-            .output();
-        let out = tokio::time::timeout(TEST_TIMEOUT, run)
-            .await
-            .map_err(|_| "the install test did not finish in time".to_string())?
-            .map_err(|e| format!("cannot run {}: {e}", program.display()))?;
-        if !out.status.success() {
-            return Err(format!(
-                "the packages cannot be installed: {}",
-                tail(&String::from_utf8_lossy(&out.stderr), 10)
-            ));
-        }
-        if plan.kind == PackageKind::Deb {
-            let extra: Vec<String> =
-                crate::updates::parse_simulate(&String::from_utf8_lossy(&out.stdout))
-                    .into_iter()
-                    .map(|p| p.name)
-                    .filter(|name| {
-                        !plan
-                            .packages
-                            .iter()
-                            .any(|p| p.file.starts_with(&format!("{name}_")))
-                    })
-                    .collect();
-            if !extra.is_empty() {
-                return Err(format!(
-                    "the packages need others that are not in the bundle; install them first: {}",
-                    extra.join(", ")
-                ));
-            }
-        }
-        Ok(())
-    }
-
     /// Task `node-package-install`: 다시 확인하고 일시 유닛에서 깐다. `resume`이면 앞 데몬이 띄운 유닛을 이어 본다.
     pub(crate) async fn install(
         &self,
         node: Uuid,
         task: Uuid,
         id: Uuid,
+        accept_loss: bool,
         resume: bool,
     ) -> Result<(), String> {
         if resume {
             // 새 데몬은 바로 이 판이므로 판이 아니라 유닛의 결과를 본다. 명령은 앞 데몬이 유닛을 띄우지 못했을 때만 다시 만든다
             // (설치 시험이 돌고 있는 rpm의 잠금을 기다리지 않게).
             return self
+                .tools
                 .units
-                .run_bundle(task, true, self.install_script(node, id))
+                .run_bundle(task, true, self.install_script(node, id, accept_loss))
                 .await;
         }
         if let Some(other) = crate::updates::other_upgrade(self.cluster(), task) {
@@ -1053,16 +1178,22 @@ impl BundleInstaller {
                 "upgrade_in_progress: node {other:?} is being upgraded"
             ));
         }
-        let script = self.install_script(node, id).await?;
-        self.units
+        let script = self.install_script(node, id, accept_loss).await?;
+        self.tools
+            .units
             .run_bundle(task, false, async { Ok(script) })
             .await
     }
 
     /// 깔 셸 명령. 이미 이 판이어도 깐다: 앞 설치가 바이너리만 바꾸고 끊겼을 수 있고, 다시 깔아도 된다.
-    async fn install_script(&self, node: Uuid, id: Uuid) -> Result<String, String> {
+    async fn install_script(
+        &self,
+        node: Uuid,
+        id: Uuid,
+        accept_loss: bool,
+    ) -> Result<String, String> {
         let bundle = self.bundle(id)?;
-        let plan = self.plan(&bundle)?;
+        let plan = self.tools.plan(&bundle)?;
         for p in &plan.packages {
             if !intact(&self.files.path(id, p), p).await {
                 let error = format!(
@@ -1075,36 +1206,47 @@ impl BundleInstaller {
                     error: Some(error.clone()),
                     files: Vec::new(),
                     at: crate::auth::unix_now(),
+                    rollback: None,
                 };
-                if let Err(e) = self.record(node, id, seen).await {
+                if let Err(e) = self.record(node, id, |n| *n = seen.clone()).await {
                     tracing::warn!(error = %e, "cannot record the broken update bundle");
                 }
                 return Err(error);
             }
         }
-        self.test_install(id, &plan).await?;
-        let files = self.quoted(id, &plan);
-        Ok(match plan.kind {
-            PackageKind::Rpm => format!(
-                "{} -U --replacepkgs {files}",
-                sh_quote(&self.rpm.display().to_string())
-            ),
-            PackageKind::Deb => format!(
-                "{} -y -q --no-remove --no-install-recommends -o DPkg::Lock::Timeout={LOCK_TIMEOUT} \
-                 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold install {files}",
-                sh_quote(&self.units.config.apt_get.display().to_string())
-            ),
-        })
+        self.tools.test_install(id, &plan).await?;
+        if self.tools.is_older(&plan.manifest.version) {
+            // 확인한 뒤에 새로 생긴 기록도 본다: 여기서 걸리면 이 노드는 지금 판 그대로 돈다.
+            let result = self.check_rollback(&bundle).await;
+            let seen = self.tools.rollback_seen(&result);
+            self.record(node, id, |n| n.rollback = Some(seen.clone()))
+                .await
+                .map_err(|e| format!("cannot record the rollback check: {e}"))?;
+            crate::rollback_check::may_go_back(&result?, accept_loss)?;
+        }
+        Ok(self.tools.command(id, &plan))
     }
 
-    async fn record(&self, node: Uuid, id: Uuid, seen: BundleNode) -> Result<(), ClusterError> {
+    /// 이 노드의 줄을 고쳐 쓴다(다른 노드의 쓰기와 겹치면 다시).
+    pub(crate) async fn record(
+        &self,
+        node: Uuid,
+        id: Uuid,
+        change: impl Fn(&mut BundleNode),
+    ) -> Result<(), ClusterError> {
         let c = self.cluster();
         loop {
             let Some(current) = c.get::<UpdateBundleSpec>(id)? else {
                 return Ok(());
             };
             let mut status = current.status;
-            status.nodes.insert(node, seen.clone());
+            change(status.nodes.entry(node).or_insert_with(|| BundleNode {
+                ready: false,
+                error: None,
+                files: Vec::new(),
+                at: 0,
+                rollback: None,
+            }));
             match c
                 .update_status_checked::<UpdateBundleSpec>(id, current.revision, &status)
                 .await
@@ -1117,12 +1259,22 @@ impl BundleInstaller {
     }
 }
 
+/// 낮은 판을 깔 때 더하는 인자
+fn downgrade_flag(kind: PackageKind) -> &'static str {
+    match kind {
+        PackageKind::Rpm => "--oldpackage",
+        PackageKind::Deb => "--allow-downgrades",
+    }
+}
+
 /// 업그레이드 계획이 쓰는 묶음: 판과 노드마다 준비하지 못한 까닭
 pub(crate) struct Chosen {
     pub id: Uuid,
     pub version: String,
     /// 준비된 노드에는 없다.
     pub not_ready: BTreeMap<Uuid, String>,
+    /// 이 판으로 내려갈 수 있는지 본 것(계획 179)
+    pub rollback: BTreeMap<Uuid, RollbackSeen>,
 }
 
 pub(crate) fn choose(cluster: &Cluster, key: &str) -> Result<Chosen, ApiError> {
@@ -1131,6 +1283,12 @@ pub(crate) fn choose(cluster: &Cluster, key: &str) -> Result<Chosen, ApiError> {
     Ok(Chosen {
         id: v.id,
         version: v.version,
+        rollback: bundle
+            .status
+            .nodes
+            .into_iter()
+            .filter_map(|(id, n)| Some((id, n.rollback?)))
+            .collect(),
         not_ready: v
             .nodes
             .into_iter()

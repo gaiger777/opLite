@@ -196,6 +196,15 @@ pub enum TaskOp {
     /// 준비한 묶음의 패키지를 이 노드에 깐다(계획 152). `NodeUpgrade`처럼 일시 유닛에서 돌고 이어 본다.
     NodePackageInstall {
         bundle: Uuid,
+        /// 앞 판이 잃는 칸을 알고도 내려 깐다(계획 179). 모든 노드가 `upgrade-rollback`을 알 때만 적는다.
+        #[serde(default, skip_serializing_if = "is_false")]
+        #[cfg_attr(feature = "openapi", schema(default))]
+        accept_loss: bool,
+    },
+    /// 준비한 묶음의 판이 이 노드의 지금 상태를 읽을 수 있는지 그 판의 `check-state`로 본다(계획 179). 결과는 묶음
+    /// `status.nodes[].rollback`. 모든 노드가 `upgrade-rollback`을 알 때만 만든다.
+    NodeRollbackCheck {
+        bundle: Uuid,
     },
     /// 대상 노드(Task의 `node`와 같다)의 orbivisord를 다시 켠다 — `reboot`이면 호스트를 재부팅한다(계획 118 클러스터 업그레이드).
     /// Task를 `succeeded`로 쓰고 Raft에 닿은 것을 본 뒤 `systemd-run`으로 잠시 뒤에 한다. 다시 켜진 것은 노드 상태
@@ -648,6 +657,11 @@ impl TaskOp {
             self,
             TaskOp::NodeUpdatePrepare { .. } | TaskOp::NodePackageInstall { .. }
         )
+    }
+
+    /// 앞 판 확인 Task(계획 179 — 옛 노드는 풀지 못한다)
+    pub fn needs_upgrade_rollback(&self) -> bool {
+        matches!(self, TaskOp::NodeRollbackCheck { .. })
     }
 
     /// VM을 다른 노드나 클러스터로 옮기는 작업인지

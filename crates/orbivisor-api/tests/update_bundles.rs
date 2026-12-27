@@ -10,7 +10,7 @@ use common::fake_apt::FakeApt;
 use common::ustar::{Header, Tar};
 use common::{Client, Env, MOUNT_ROOT, WAIT};
 use orbivisor_driver::DirStorage;
-use orbivisor_types::node::{NodeSpec, UPDATE_BUNDLES};
+use orbivisor_types::node::{NodeSpec, UPDATE_BUNDLES, UPGRADE_ROLLBACK};
 use orbivisor_types::update_bundle::UpdateBundleSpec;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
@@ -313,7 +313,7 @@ async fn older_and_equal_bundles_do_not_start_an_upgrade() {
     assert_eq!(status, StatusCode::CREATED, "{b}");
     let b = node_state(&admin, "failed").await;
     let error = b["nodes"][0]["error"].as_str().unwrap();
-    assert!(error.contains("newer than the bundle"), "{error}");
+    assert!(error.contains("cannot go back below"), "{error}");
     let preview = async |opts: Value| admin.post("/cluster-upgrades/preview", opts).await;
     let codes = |plan: &Value| -> Vec<String> {
         plan["checks"]
@@ -368,7 +368,10 @@ async fn the_install_task_rechecks_the_files_and_runs_rpm_in_a_unit() {
         let mut task: Task = Resource::new(
             name,
             TaskSpec {
-                op: TaskOp::NodePackageInstall { bundle: id },
+                op: TaskOp::NodePackageInstall {
+                    bundle: id,
+                    accept_loss: false,
+                },
                 target: env.node,
                 node: env.node,
             },
@@ -541,4 +544,516 @@ async fn bundles_in_use_stay_and_the_cluster_keeps_three() {
         StatusCode::CONFLICT,
         "too_many_bundles",
     );
+}
+
+// ---- 계획 179: 앞 판으로 내려갈 수 있는지 ----
+
+/// 노드가 도는 새 판
+const NEWER: &str = "9.9.10";
+
+/// 노드가 [`NEWER`]를 도는 클러스터
+async fn newer_env(apt: &FakeApt) -> Env {
+    let mut env = Env::start_with_state(|s| s.advisory_key = Some(bundle::public())).await;
+    env.stop_runner().await;
+    let installer = bundle::installer_running(apt, env.state.update_bundles.clone(), None, NEWER);
+    env.start_runner_config(Arc::new(DirStorage::new("qemu-img", MOUNT_ROOT)), |c| {
+        c.bundles = Some(installer)
+    })
+    .await;
+    node_version(&env, NEWER).await;
+    env
+}
+
+fn problem(level: &str, name: &str, paths: Value) -> Value {
+    json!({"level": level, "what": "vm", "name": name, "paths": paths})
+}
+
+/// 묶음을 올려 준비가 끝난 뒤의 노드 줄
+async fn prepared(admin: &Client, version: &str, data: &[u8]) -> Value {
+    let (status, b) = admin
+        .upload("/update-bundles", bundle::bundle(version, data))
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{b}");
+    node_state(admin, "ready").await["nodes"][0].clone()
+}
+
+/// 확인을 시키고 끝난 뒤의 노드 줄
+async fn checked(admin: &Client, before: &Value) -> Value {
+    let (status, b) = admin
+        .post(
+            &format!("/update-bundles/{VERSION}/actions/check-rollback"),
+            json!({}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{b}");
+    assert_eq!(b["nodes"][0]["checking"], true, "{b}");
+    let deadline = Instant::now() + WAIT;
+    loop {
+        let (_, list) = admin.get("/update-bundles").await;
+        let node = &list["items"][0]["nodes"][0];
+        if node["checking"] == false && node["rollback"] != *before {
+            return node.clone();
+        }
+        assert!(Instant::now() < deadline, "never checked: {list}");
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+}
+
+fn no_leftovers(env: &Env) {
+    for d in dirs(env) {
+        let left: Vec<_> = std::fs::read_dir(env.dir.path().join("updates").join(d))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .filter(|n| n.starts_with('.'))
+            .collect();
+        assert!(left.is_empty(), "{left:?}");
+    }
+}
+
+/// 낮은 묶음은 내려 깔 수 있는지까지 시험하고, 앞 판의 답에서 지금 판도 똑같이 잃는 것을 뺀다.
+#[tokio::test]
+async fn an_older_bundle_is_prepared_and_checked_with_its_own_binary() {
+    let apt = FakeApt::new();
+    let known = problem("lossy", "both", json!(["spec.x"]));
+    let now = bundle::daemon(&bundle::report(NEWER, json!([known])));
+    common::fake_apt::write_script(&apt.path("self"), std::str::from_utf8(&now).unwrap());
+    let env = newer_env(&apt).await;
+    let admin = env.admin().await;
+    let new = problem("unreadable", "web", json!([]));
+    let old = bundle::daemon(&bundle::report(VERSION, json!([known, new])));
+    let node = prepared(&admin, VERSION, &old).await;
+    let calls = apt.lines("rpm.calls");
+    assert!(
+        calls[0].starts_with("-U --test --replacepkgs --oldpackage "),
+        "{calls:?}"
+    );
+    let seen = &node["rollback"];
+    assert_eq!(seen["from"], NEWER, "{node}");
+    assert_eq!(seen["report"]["version"], VERSION);
+    let problems = seen["report"]["problems"].as_array().unwrap();
+    assert_eq!(problems.len(), 1, "{seen}");
+    assert_eq!(problems[0]["name"], "web");
+    no_leftovers(&env);
+
+    // 지금 판이 받은 입력(앞 판의 것은 폴더와 함께 지웠다): 머리, 리소스, 남은 로그
+    let input = std::fs::read_to_string(apt.path("self.input")).unwrap();
+    let lines: Vec<Value> = input
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(lines[0]["head"]["data_format"], 1, "{}", lines[0]);
+    let has = |f: &dyn Fn(&Value) -> bool| lines.iter().any(f);
+    assert!(has(&|l| l["object"]["kind"] == "node"));
+    assert!(has(
+        &|l| l["object"]["kind"] == "update-bundle" && l["object"]["resource"]["name"] == VERSION
+    ));
+    assert!(has(&|l| l["log"]["entry"]["log_id"].is_object()));
+
+    let again = checked(&admin, &json!(null)).await;
+    assert_eq!(again["rollback"]["report"]["problems"][0]["name"], "web");
+    env.state.audit.shutdown().await;
+    let log = std::fs::read_to_string(env.dir.path().join("audit/audit.log")).unwrap();
+    assert!(log.contains("update-bundle check-rollback 9.9.9"), "{log}");
+}
+
+#[tokio::test]
+async fn an_older_deb_is_tested_as_a_downgrade() {
+    let apt = FakeApt::new();
+    apt.set("simulate.txt", "");
+    let env = newer_env(&apt).await;
+    apt.set("os-release", "ID=debian\nVERSION_ID=\"13\"\n");
+    let admin = env.admin().await;
+    let deb = "orbivisor_9.9.9.deb";
+    let mut line = package(deb, b"package");
+    line["os"] = json!(["debian:13"]);
+    let file = head(&manifest(VERSION, vec![line]))
+        .file(deb, b"package")
+        .finish();
+    admin.upload("/update-bundles", file).await;
+    node_state(&admin, "ready").await;
+    let calls = apt.lines("apt-get.calls");
+    assert!(
+        calls[0].contains(" install --allow-downgrades "),
+        "{calls:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_bundle_below_the_floor_is_refused() {
+    let apt = FakeApt::new();
+    let env = newer_env(&apt).await;
+    let admin = env.admin().await;
+    admin
+        .upload("/update-bundles", bundle::bundle("0.1.23", b"old"))
+        .await;
+    let b = node_state(&admin, "failed").await;
+    let error = b["nodes"][0]["error"].as_str().unwrap();
+    assert!(error.contains("cannot go back below 0.1.24"), "{error}");
+    assert!(apt.lines("rpm.calls").is_empty());
+}
+
+/// 확인하지 못한 까닭이 남는다: 명령을 모르는 판, 다른 판이 든 패키지, 끝나지 못한 확인. 어느 쪽도 바이너리를 남기지 않는다.
+#[tokio::test]
+async fn a_version_that_cannot_answer_says_so() {
+    let wrong = bundle::daemon(&bundle::report("9.9.8", json!([])));
+    for (data, want) in [
+        (
+            b"#!/bin/sh\nexit 2\n".to_vec(),
+            "Orbivisor 9.9.9 cannot check the current state, so it cannot be a rollback target",
+        ),
+        (wrong, "the packages of 9.9.9 hold Orbivisor 9.9.8"),
+        (
+            b"#!/bin/sh\necho hunter2 >&2\nexit 1\n".to_vec(),
+            "Orbivisor 9.9.9 could not check the state (exit status: 1)",
+        ),
+        (
+            b"#!/bin/sh\necho hunter2\n".to_vec(),
+            "Orbivisor 9.9.9 gave an unreadable answer",
+        ),
+    ] {
+        let apt = FakeApt::new();
+        let env = newer_env(&apt).await;
+        let admin = env.admin().await;
+        let node = prepared(&admin, VERSION, &data).await;
+        assert_eq!(node["rollback"]["error"], want, "{node}");
+        assert!(node["rollback"].get("report").is_none(), "{node}");
+        no_leftovers(&env);
+    }
+}
+
+#[tokio::test]
+async fn only_newer_nodes_that_know_rollback_are_checked_and_only_by_administrators() {
+    let apt = FakeApt::new();
+    let env = newer_env(&apt).await;
+    let admin = env.admin().await;
+    let old = bundle::daemon(&bundle::report(VERSION, json!([])));
+    prepared(&admin, VERSION, &old).await;
+    let path = format!("/update-bundles/{VERSION}/actions/check-rollback");
+    let user = env.user("op", "operator").await;
+    assert_eq!(user.post(&path, json!({})).await.0, StatusCode::FORBIDDEN);
+    node_version(&env, VERSION).await;
+    refused(
+        &admin.post(&path, json!({})).await,
+        StatusCode::CONFLICT,
+        "rollback_not_older",
+    );
+    node_version(&env, NEWER).await;
+    env.without_feature(UPGRADE_ROLLBACK).await;
+    refused(
+        &admin.post(&path, json!({})).await,
+        StatusCode::CONFLICT,
+        "cluster_upgrading",
+    );
+}
+
+/// 설치 Task를 바로 만든다(업그레이드 실행기가 하는 것처럼).
+async fn install_task(env: &Env, bundle: &Value, accept_loss: bool) -> Value {
+    use orbivisor_types::resource::Resource;
+    use orbivisor_types::task::{Task, TaskOp, TaskSpec, TaskState};
+    let mut task: Task = Resource::new(
+        format!("install-{}", uuid::Uuid::new_v4()),
+        TaskSpec {
+            op: TaskOp::NodePackageInstall {
+                bundle: bundle["id"].as_str().unwrap().parse().unwrap(),
+                accept_loss,
+            },
+            target: env.node,
+            node: env.node,
+        },
+    );
+    task.status.state = TaskState::Pending;
+    env.cluster.create(&task).await.unwrap();
+    json!({ "id": task.id.to_string() })
+}
+
+async fn unit_started(apt: &FakeApt) -> String {
+    let deadline = Instant::now() + WAIT;
+    while apt.lines("systemctl.calls").is_empty() {
+        assert!(Instant::now() < deadline, "the unit never started");
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    apt.lines("systemd-run.args").last().unwrap().clone()
+}
+
+/// 내려 깔기 직전에 다시 확인한다: 읽지 못하는 기록은 알고도 넘어갈 수 없고, 잃는 칸은 알고 하겠다고 한 때만 깐다. 막히면 유닛을 띄우지
+/// 않는다. 내려간 데몬이 이어 볼 때는 확인을 다시 하지 않는다.
+#[tokio::test]
+async fn going_back_is_checked_again_right_before_the_install() {
+    let cases = [
+        (
+            problem("unreadable", "web", json!([])),
+            true,
+            "Orbivisor 9.9.9 cannot read the current state: vm \"web\"",
+        ),
+        (
+            problem("lossy", "db", json!(["spec.new"])),
+            false,
+            "Orbivisor 9.9.9 would lose settings of vm \"db\"",
+        ),
+    ];
+    for (found, accept, want) in cases {
+        let apt = FakeApt::new();
+        let env = newer_env(&apt).await;
+        let admin = env.admin().await;
+        let old = bundle::daemon(&bundle::report(VERSION, json!([found])));
+        prepared(&admin, VERSION, &old).await;
+        let b = admin.get("/update-bundles").await.1["items"][0].clone();
+        let done = admin.wait_task(&install_task(&env, &b, accept).await).await;
+        assert_eq!(done["status"]["state"], "failed", "{done}");
+        let error = done["status"]["error"].as_str().unwrap();
+        assert!(error.contains(want), "{error}");
+        assert!(apt.lines("systemd-run.args").is_empty());
+    }
+
+    let apt = FakeApt::new();
+    let mut env = newer_env(&apt).await;
+    let admin = env.admin().await;
+    let lossy = problem("lossy", "db", json!(["spec.new"]));
+    let old = bundle::daemon(&bundle::report(VERSION, json!([lossy])));
+    prepared(&admin, VERSION, &old).await;
+    let b = admin.get("/update-bundles").await.1["items"][0].clone();
+    let task = install_task(&env, &b, true).await;
+    let script = unit_started(&apt).await;
+    assert!(
+        script.contains("rpm' -U --replacepkgs --oldpackage '"),
+        "{script}"
+    );
+    no_leftovers(&env);
+    // 앞 판의 데몬이 떠서 같은 유닛을 이어 본다.
+    env.stop_runner().await;
+    apt.set("unit.state", "success");
+    std::fs::remove_file(apt.path("self.input")).unwrap();
+    restart_runner(&mut env, &apt).await;
+    let done = admin.wait_task(&task).await;
+    assert_eq!(done["status"]["state"], "succeeded", "{done}");
+    assert!(!apt.path("self.input").exists());
+}
+
+fn blocking(plan: &Value) -> Vec<(String, Vec<String>)> {
+    plan["checks"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{plan}"))
+        .iter()
+        .filter(|c| c["level"] == "blocking")
+        .map(|c| {
+            let nodes = c["nodes"].as_array().cloned().unwrap_or_default();
+            let nodes = nodes.iter().map(|n| n.as_str().unwrap().to_string());
+            (c["code"].as_str().unwrap().to_string(), nodes.collect())
+        })
+        .collect()
+}
+
+fn back_to(version: &str) -> Value {
+    json!({"packages": "file", "bundle": version, "rollback": true, "allow_no_quorum_margin": true})
+}
+
+/// 이 노드의 확인 결과를 그대로 적는다.
+async fn set_seen(env: &Env, change: impl Fn(&mut orbivisor_types::update_bundle::RollbackSeen)) {
+    let mut b = env.cluster.list::<UpdateBundleSpec>().unwrap().1.remove(0);
+    let node = b.status.nodes.get_mut(&env.node).unwrap();
+    change(node.rollback.as_mut().unwrap());
+    env.cluster
+        .update_status::<UpdateBundleSpec>(b.id, &b.status)
+        .await
+        .unwrap();
+}
+
+/// 롤백의 점검마다 막고, 무엇 때문인지 노드와 기록의 이름을 말한다.
+#[tokio::test]
+async fn each_rollback_check_blocks_and_names_the_record() {
+    let apt = FakeApt::new();
+    let env = newer_env(&apt).await;
+    let admin = env.admin().await;
+    let old = bundle::daemon(&bundle::report(VERSION, json!([])));
+    prepared(&admin, VERSION, &old).await;
+    let preview = async |opts: Value| {
+        let (status, plan) = admin.post("/cluster-upgrades/preview", opts).await;
+        assert_eq!(status, StatusCode::OK, "{plan}");
+        plan
+    };
+    let plan = preview(back_to(VERSION)).await;
+    assert_eq!(blocking(&plan), [], "{plan}");
+    assert_eq!(
+        (&plan["from_version"], &plan["to_version"]),
+        (&json!(NEWER), &json!(VERSION))
+    );
+    // 롤백이라고 하지 않은 낮은 판은 지금처럼 막는다.
+    let mut plain = back_to(VERSION);
+    plain["rollback"] = json!(false);
+    assert_eq!(blocking(&preview(plain).await)[0].0, "bundle_older");
+    // 상태 백업이 없음은 주의다.
+    let warned = plan["checks"].as_array().unwrap();
+    let backup = warned.iter().find(|c| c["code"] == "state_backup").unwrap();
+    assert_eq!(
+        (&backup["level"], &backup["params"]["hours"]),
+        (&json!("warning"), &json!("1"))
+    );
+
+    let expect = async |code: &str, node: &str| {
+        let plan = preview(back_to(VERSION)).await;
+        assert_eq!(
+            blocking(&plan),
+            [(code.to_string(), vec![node.to_string()])],
+            "{plan}"
+        );
+    };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    set_seen(&env, |s| s.at = now - 3601).await;
+    expect("rollback_unchecked", "node1").await;
+    set_seen(&env, |s| {
+        s.at = now;
+        s.from = "9.9.11".into();
+    })
+    .await;
+    expect("rollback_unchecked", "node1").await;
+    set_seen(&env, |s| {
+        s.from = NEWER.into();
+        s.error = Some("no space".into());
+    })
+    .await;
+    expect("rollback_failed", "node1 (no space)").await;
+    let found = |v: Value| serde_json::from_value(v).unwrap();
+    set_seen(&env, |s| {
+        s.error = None;
+        s.report.as_mut().unwrap().problems = vec![found(problem("unreadable", "web", json!([])))];
+    })
+    .await;
+    expect("rollback_unreadable", "node1 (vm \"web\")").await;
+    set_seen(&env, |s| {
+        s.report.as_mut().unwrap().problems =
+            vec![found(problem("lossy", "db", json!(["spec.new"])))];
+    })
+    .await;
+    expect("rollback_lossy", "node1 (vm \"db\")").await;
+    let mut accepted = back_to(VERSION);
+    accepted["accept_loss"] = json!(true);
+    let plan = preview(accepted).await;
+    assert_eq!(blocking(&plan), [], "{plan}");
+
+    node_version(&env, VERSION).await;
+    expect_code(&preview(back_to(VERSION)).await, "rollback_not_older");
+    node_version(&env, "9.9.8").await;
+    expect_code(&preview(back_to(VERSION)).await, "rollback_not_older");
+    // 묶음 없이는 내려가지 못한다.
+    for packages in ["apt", "skip"] {
+        let opts = json!({"packages": packages, "rollback": true});
+        let (status, body) = admin.post("/cluster-upgrades/preview", opts).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    }
+}
+
+fn expect_code(plan: &Value, code: &str) {
+    assert_eq!(blocking(plan)[0].0, code, "{plan}");
+}
+
+/// 롤백을 만든 순간부터(내려간 노드가 없어도) 앞 판이 모르는 기능은 409다. 끝나면 다시 된다.
+#[tokio::test]
+async fn new_feature_writes_are_refused_from_the_start_of_a_rollback() {
+    use orbivisor_types::node::FEATURES;
+    use orbivisor_types::upgrade::{ClusterUpgradeSpec, UpgradeState};
+    let apt = FakeApt::new();
+    let env = newer_env(&apt).await;
+    let admin = env.admin().await;
+    // 앞 판은 이 판의 기능 가운데 `update-bundles`만 모른다.
+    let mut answer = bundle::report(VERSION, json!([]));
+    let known: Vec<&str> = FEATURES
+        .iter()
+        .copied()
+        .filter(|f| *f != UPDATE_BUNDLES)
+        .collect();
+    answer["features"] = json!(known);
+    prepared(&admin, VERSION, &bundle::daemon(&answer)).await;
+    let shown = async || {
+        let (_, body) = admin.get("/cluster/features").await;
+        let all = body["features"].as_array().unwrap().clone();
+        all.contains(&json!(UPDATE_BUNDLES))
+    };
+    assert!(shown().await);
+    let (status, up) = admin.post("/cluster-upgrades", back_to(VERSION)).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{up}");
+    assert_eq!(up["spec"]["rollback"]["features"], json!(known), "{up}");
+    let upload = async || {
+        admin
+            .upload("/update-bundles", bundle::bundle("9.9.11", b"package"))
+            .await
+    };
+    refused(&upload().await, StatusCode::CONFLICT, "cluster_upgrading");
+    assert!(!shown().await);
+    let mut u = env
+        .cluster
+        .list::<ClusterUpgradeSpec>()
+        .unwrap()
+        .1
+        .remove(0);
+    u.status.state = UpgradeState::Aborted;
+    env.cluster
+        .update_status::<ClusterUpgradeSpec>(u.id, &u.status)
+        .await
+        .unwrap();
+    assert!(shown().await);
+    assert_eq!(upload().await.0, StatusCode::CREATED);
+
+    env.state.audit.shutdown().await;
+    let log = std::fs::read_to_string(env.dir.path().join("audit/audit.log")).unwrap();
+    assert!(log.contains("(rollback to update-bundle 9.9.9 "), "{log}");
+}
+
+/// 멈춘 노드(`rollback-local`): 온전한 앞 판 가운데 가장 높은 것을 고르고, `yes` 없이는 바꾸지 않으며, 읽지 못하는 기록이 있으면 멈춘다.
+#[tokio::test]
+async fn a_stopped_node_goes_back_with_the_highest_intact_bundle() {
+    let apt = FakeApt::new();
+    let env = newer_env(&apt).await;
+    let admin = env.admin().await;
+    let good = bundle::daemon(&bundle::report(VERSION, json!([])));
+    prepared(&admin, VERSION, &good).await;
+    let newer = bundle::daemon(&bundle::report("9.9.9.1", json!([])));
+    prepared(&admin, "9.9.9.1", &newer).await;
+    let snapshot = || {
+        let (_, state) = env.cluster.export_state().unwrap();
+        (state, env.cluster.raw_log().unwrap())
+    };
+    let files = env.state.update_bundles.clone();
+    let node = bundle::installer_running(&apt, files.clone(), None, NEWER);
+    let run = async |yes: bool| {
+        let mut out = Vec::new();
+        let went = node.tools.go_back(snapshot(), yes, false, &mut out).await;
+        (went, String::from_utf8(out).unwrap())
+    };
+    let (went, out) = run(false).await;
+    assert_eq!(went, Ok(None), "{out}");
+    assert!(
+        out.contains("going back to 9.9.9.1") && out.contains("--oldpackage"),
+        "{out}"
+    );
+
+    // 가장 높은 것의 패키지가 깨졌으면 그다음 것
+    let bundles = env.cluster.list::<UpdateBundleSpec>().unwrap().1;
+    let id = |v: &str| bundles.iter().find(|b| b.name == v).unwrap().id.to_string();
+    std::fs::write(files.root().join(id("9.9.9.1")).join(bundle::RPM), "junk").unwrap();
+    let installs = || {
+        let calls = apt.lines("rpm.calls");
+        calls.iter().filter(|l| !l.contains("--test")).count()
+    };
+    let before = installs();
+    assert_eq!(run(false).await.0, Ok(None));
+    assert_eq!(installs(), before);
+    let (went, out) = run(true).await;
+    assert_eq!(went, Ok(Some(VERSION.to_string())), "{out}");
+    assert_eq!(installs(), before + 1);
+
+    let bad = json!([problem("unreadable", "web", json!([]))]);
+    let answer = bundle::daemon(&bundle::report(VERSION, bad));
+    let older = bundles.iter().find(|b| b.name == VERSION).unwrap();
+    admin.delete(&format!("/update-bundles/{}", older.id)).await;
+    prepared(&admin, VERSION, &answer).await;
+    let (went, out) = run(true).await;
+    assert!(
+        went.unwrap_err()
+            .contains("cannot read the current state: vm \"web\"")
+    );
+    assert!(out.contains("unreadable: vm \"web\""), "{out}");
+    assert_eq!(installs(), before + 1);
 }

@@ -147,6 +147,11 @@ struct Saved {
     sealed_through: Option<u64>,
 }
 
+/// 앞 판 확인(계획 179): 체크포인트를 이 판의 자료형으로 풀었다가 다시 적는다.
+pub fn recheck(body: &serde_json::Value) -> serde_json::Result<serde_json::Value> {
+    orbivisor_types::state_check::rewrite::<Saved>(body)
+}
+
 type SlotKey = (Uuid, u64, u64);
 
 fn key(s: &UsageSlot) -> SlotKey {

@@ -7,7 +7,7 @@ use super::*;
 use serde::{Deserialize, Serialize};
 
 /// VM 상태 디렉터리 안 표시 파일
-pub(super) const DISK_MOVE_FILE: &str = "disk-move.json";
+pub(crate) const DISK_MOVE_FILE: &str = "disk-move.json";
 /// 옮기기 mirror 작업 id 접두사(`opl-move-{n}`, n은 QEMU 디스크 번호)
 pub(super) const MOVE_JOB_PREFIX: &str = "opl-move-";
 /// `job-complete` 뒤 mirror가 끝나기를 기다리는 한도
@@ -18,6 +18,11 @@ const PIVOT_WAIT: Duration = Duration::from_secs(60);
 struct Marker {
     from: String,
     to: String,
+}
+
+/// 앞 판 확인(계획 179): 표시를 이 판의 자료형으로 풀었다가 다시 적는다.
+pub fn recheck_disk_move(body: &serde_json::Value) -> serde_json::Result<serde_json::Value> {
+    orbivisor_types::state_check::rewrite::<Marker>(body)
 }
 
 /// 디스크 형식 노드 이름의 짝(`disk3` ↔ `disk3-mv`)

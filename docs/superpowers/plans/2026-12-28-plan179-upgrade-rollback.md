@@ -66,8 +66,8 @@ pub enum CheckItem {
 #[serde(rename_all = "kebab-case")]
 pub enum LocalFile { FtSeat, Container, LiveRestore, Replica, Promote, Promoted, MeteringOpen,
                      Hardware, Confidential, DiskMove, Pinning, Lockdown }
-pub enum ProblemLevel { Unreadable, Lossy }          // snake_case
-pub struct StateProblem { pub level: ProblemLevel, pub what: String, pub name: String,
+pub enum StateProblemLevel { Unreadable, Lossy }          // snake_case
+pub struct StateProblem { pub level: StateProblemLevel, pub what: String, pub name: String,
                           pub id: Option<Uuid>, pub paths: Vec<String>, pub reason: String }
 pub struct StateReport { pub format: u32, pub version: String, pub data_format: u32, pub schema_version: u32,
                          pub features: Vec<String>, pub checked: u64, pub problems: Vec<StateProblem>, pub more: u64 }
@@ -145,7 +145,7 @@ a_future_file_body_is_unreadable       // LocalFile마다 표로 한 번씩
 ```rust
 pub const UPGRADE_ROLLBACK: &str = "upgrade-rollback";           // node.rs
 /// 이 판에서 내려갈 수 있는 가장 낮은 판(자료가 읽혀도). OVN 인증서를 바꾼 0.1.18보다 높아야 한다.
-pub const ROLLBACK_FLOOR: &str = "0.1.23";                       // update_bundle.rs — check-state가 든 첫 판
+pub const ROLLBACK_FLOOR: &str = "0.1.24";                       // update_bundle.rs — check-state가 든 첫 판
 TaskOp::NodeRollbackCheck { bundle: Uuid }
 pub struct RollbackSeen { pub at: u64, pub from: String, pub error: Option<String>, pub report: Option<StateReport> }
 BundleNode { …, pub rollback: Option<RollbackSeen> }             // serde default, 없으면 생략
@@ -158,7 +158,7 @@ POST /update-bundles/{key}/actions/check-rollback → 202 UpdateBundleView
 
 ```rust
 an_older_bundle_prepares_with_oldpackage     // BUILD보다 낮은 묶음: plan이 거절하지 않고 `-U --test --replacepkgs --oldpackage`(deb: `-s … --allow-downgrades`)
-a_bundle_below_the_floor_is_refused          // ROLLBACK_FLOOR 아래 → prepare 실패 "cannot go back below 0.1.23"
+a_bundle_below_the_floor_is_refused          // ROLLBACK_FLOOR 아래 → prepare 실패 "cannot go back below 0.1.24"
 check_rollback_records_the_report_per_node   // 202, 노드마다 rollback.report; admin이 아니면 403; 감사 "update-bundle check-rollback"
 a_version_without_check_state_says_so        // 종료 2(clap) → error "Orbivisor <판> cannot check the current state, so it cannot be a rollback target"
 the_check_removes_the_extracted_binary       // 끝나거나 실패해도 임시 폴더가 없다
@@ -214,7 +214,7 @@ pub fn shared_features(cluster: &Cluster) -> Result<Option<BTreeSet<String>>, Cl
 ```
 
 - [ ] **Step 1: 상태 기계의 실패하는 시험** — `rolling_back_may_lose_the_newer_features`(대상이 아는 기능만 줄었는지 봄), `a_feature_the_target_knows_must_not_go_missing`,
-  `the_summary_says_rollback`(`"cluster rollback 0.1.24 -> 0.1.23 finished: …"`). `cargo test -p orbivisor-types upgrade` → 실패 → 구현 → 통과
+  `the_summary_says_rollback`(`"cluster rollback 0.1.25 -> 0.1.24 finished: …"`). `cargo test -p orbivisor-types upgrade` → 실패 → 구현 → 통과
 - [ ] **Step 2: API의 실패하는 시험.** 사전 점검 이름과 정도:
 
 | 이름 | 때 | 정도 |
@@ -263,7 +263,7 @@ lists past upgrades with time, versions, 올리기/되돌리기, result and user
 
 - [ ] **Step 2: 실패 확인 → 구현 → 통과 확인** — `npx vitest run src/settings`, `npx tsc -b`(뒤에 `git checkout -- web/tsconfig.tsbuildinfo`)
 - [ ] **Step 3: CLI** 시험(가짜 서버)과 구현 — `cargo test -p orbivisorctl upgrade`
-- [ ] **Step 4: 안내서.** 되돌리기 절을 화면·CLI·`rollback-local` 차례로 다시 쓰고, 되돌릴 수 없는 때(0.1.23 아래, 읽지 못하는 기록, `[ft]` 같은 새 설정 절)와
+- [ ] **Step 4: 안내서.** 되돌리기 절을 화면·CLI·`rollback-local` 차례로 다시 쓰고, 되돌릴 수 없는 때(0.1.24 아래, 읽지 못하는 기록, `[ft]` 같은 새 설정 절)와
   지난 그래프가 안 보일 수 있음을 적는다. 지원 정책의 "수 판끼리 오르내릴 수 있다"를 확인이 정한다로 고친다.
 - [ ] **Step 5: 실물 화면을 찍어 보고 커밋** `feat(web): 업그레이드 되돌리기 화면과 기록(계획 179)`
 
@@ -271,7 +271,7 @@ lists past upgrades with time, versions, 올리기/되돌리기, result and user
 
 - [ ] 가지 전체의 코드 검토 하나와 보안 검토 하나 → 한 번에 고침
 - [ ] svc01·svc02에서 `tools/svctest-all.sh`(API는 `JOBS=1`) → `### RESULT` 모두 ok
-- [ ] 실험실: 0.1.23을 올리고, 판 번호만 다른 0.1.24와 새 종류·새 설정 절을 하나 더한 시험용 0.1.25를 만든다.
-  0.1.24 → 0.1.23이 되고 VM·컨테이너·FT 짝이 그대로 돈다(부팅 시각·연결 유지). 0.1.25에서 새 기록을 만든 뒤에는 막히고 그 이름이 보이며, 지우면 내려간다.
+- [ ] 실험실: 0.1.24을 올리고, 판 번호만 다른 0.1.25와 새 종류·새 설정 절을 하나 더한 시험용 0.1.26를 만든다.
+  0.1.25 → 0.1.24이 되고 VM·컨테이너·FT 짝이 그대로 돈다(부팅 시각·연결 유지). 0.1.26에서 새 기록을 만든 뒤에는 막히고 그 이름이 보이며, 지우면 내려간다.
   `rollback-local`을 보조 노드에서 한 번. 노드 재부팅은 하지 않는다.
 - [ ] 결과를 설계 문서에 적고 main에 합침

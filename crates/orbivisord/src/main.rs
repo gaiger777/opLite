@@ -16,6 +16,7 @@ mod backup_serve;
 mod bootstrap;
 #[cfg(feature = "chaos-it")]
 mod chaos;
+mod check_state;
 mod checks;
 mod components;
 mod config;
@@ -42,6 +43,7 @@ mod hardware;
 mod host;
 mod join;
 mod layout;
+mod local_state;
 mod lockdown;
 mod member;
 mod metering;
@@ -50,6 +52,7 @@ mod notify;
 mod overlay;
 mod pools;
 mod restore_state;
+mod rollback_local;
 mod runtime;
 mod sdn;
 mod security;
@@ -132,6 +135,19 @@ enum Command {
         #[arg(long)]
         yes: bool,
     },
+    /// 데몬이 뜨지 않는 노드를 이 노드에 남은 앞 판 업데이트 묶음으로 되돌린다(계획 179, 멈춘 노드에서 root로). 그 판이 지금 상태를
+    /// 읽을 수 있는지 먼저 본다. `--yes`가 없으면 할 일만 보인다.
+    RollbackLocal {
+        /// 정말 깔고 데몬을 켠다.
+        #[arg(long)]
+        yes: bool,
+        /// 앞 판이 다시 쓸 때 잃는 칸이 있어도 내려간다.
+        #[arg(long)]
+        accept_loss: bool,
+    },
+    /// 이 판이 표준 입력의 상태를 읽을 수 있는지 본다(계획 179 — 앞 판으로 내려가기 전에 데몬이 그 판의 바이너리로 돌린다).
+    #[command(hide = true)]
+    CheckState,
     /// 클러스터 상태 백업(`.osb`)에서 클러스터를 이 노드 하나로 되살린다(계획 143-3, 멈춘 노드에서 root로). 복구 키는
     /// `--recovery-key-file` 또는 표준 입력으로 준다. 되살린 클러스터는 복구 보류로 시작한다 — 확인 뒤
     /// `orbivisorctl cluster restore-confirm`.
@@ -237,6 +253,9 @@ fn main() -> anyhow::Result<()> {
     if let Some(Command::BackupServe) = args.command {
         return backup_serve::run();
     }
+    if let Some(Command::CheckState) = args.command {
+        return check_state::run();
+    }
     #[cfg(target_os = "linux")]
     if let Some(Command::ContainerMonitor { dir }) = &args.command {
         return Ok(orbivisor_driver::container::monitor::run(dir)?);
@@ -253,6 +272,12 @@ fn main() -> anyhow::Result<()> {
     if let Some(Command::RecoverQuorum { yes }) = args.command {
         let (path, _) = layout::config_path(args.config.as_deref(), root);
         return recover_quorum(&Config::load(&path)?.data_dir, yes);
+    }
+    if let Some(Command::RollbackLocal { yes, accept_loss }) = args.command {
+        let (path, _) = layout::config_path(args.config.as_deref(), root);
+        let mut config = Config::load(&path)?;
+        config.path = path;
+        return rollback_local::run(&config, yes, accept_loss);
     }
     if let Some(Command::RestoreState(restore)) = args.command {
         let (path, _) = layout::config_path(args.config.as_deref(), root);
@@ -300,6 +325,7 @@ fn main() -> anyhow::Result<()> {
     }
     let mut config = Config::load(&config_path)?;
     config.skip_upgrade_copy = args.skip_upgrade_copy;
+    config.path = config_path.clone();
     config.ha.resolve_wdmd()?;
     if let Ok(text) = std::fs::read_to_string(&config_path) {
         let old = layout::legacy_paths_in(&text);

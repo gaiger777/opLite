@@ -239,6 +239,7 @@ pub fn container_allows(op: &TaskOp) -> bool {
         | TaskOp::NodeUpgrade
         | TaskOp::NodeUpdatePrepare { .. }
         | TaskOp::NodePackageInstall { .. }
+        | TaskOp::NodeRollbackCheck { .. }
         | TaskOp::NodeRestart { .. }
         | TaskOp::NodeCpuProbe
         | TaskOp::NodeDrain

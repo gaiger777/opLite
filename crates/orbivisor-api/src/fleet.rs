@@ -51,14 +51,12 @@ type Load = (Option<u16>, Option<u64>);
 
 /// 클러스터 정보: 이름·id·이 노드 판·가장 낮은 판·모든 노드가 아는 기능. 둘째 값은 판이 섞였는지(판을 적지 않은 옛
 /// 노드가 있거나 판이 둘 이상).
-pub(crate) fn cluster_part(name: String, id: Uuid, nodes: &[Node]) -> (FleetClusterInfo, bool) {
-    let mut features: Vec<String> = nodes
-        .first()
-        .map(|n| n.status.features.clone())
-        .unwrap_or_default();
-    features.retain(|f| nodes.iter().all(|n| n.status.features.contains(f)));
-    features.sort();
-    features.dedup();
+pub(crate) fn cluster_part(
+    name: String,
+    id: Uuid,
+    nodes: &[Node],
+    features: Vec<String>,
+) -> (FleetClusterInfo, bool) {
     let versions: Vec<&str> = nodes
         .iter()
         .filter_map(|n| n.status.version.as_deref())
@@ -293,7 +291,12 @@ async fn local_summary(
         let cap = capacity::build(&inv.nodes, &inv.vms, &volumes, &pools, &[]);
         Ok::<_, ApiError>((capacity_part(&cap), ha_part(&inv.nodes, &inv.vms)))
     })?;
-    let (cluster_info, upgrading) = cluster_part(info.shown_name().to_string(), info.id, &nodes);
+    let (cluster_info, upgrading) = cluster_part(
+        info.shown_name().to_string(),
+        info.id,
+        &nodes,
+        crate::cluster::shared_features(cluster, &nodes)?,
+    );
     let summary = FleetSummary {
         cluster: cluster_info,
         revision,

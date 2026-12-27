@@ -97,6 +97,8 @@ const OVERLAY_DIR: &str = "ft";
 const TAKEN_MARK: &str = "taken";
 /// 이 노드가 맡은 보조([`FtSeat`]). 덧씌움과 함께 지운다.
 const SEAT_FILE: &str = "seat.json";
+/// VM 상태 디렉터리에서 본 [`SEAT_FILE`]의 자리([`OVERLAY_DIR`] 안)
+pub(crate) const SEAT_PATH: &str = "ft/seat.json";
 /// 덧씌움에 남아 있어야 하는 자리: 디스크 크기 합의 이만큼과 이 바이트 가운데 큰 쪽
 const OVERLAY_PERCENT: u64 = 10;
 const OVERLAY_MIN_BYTES: u64 = 2 << 30;

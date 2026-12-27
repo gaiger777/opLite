@@ -110,6 +110,14 @@ pub struct UpgradeOptions {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub bundle: Option<String>,
+    /// 묶음의 판으로 내려간다(계획 179). `packages: file`에서만 쓴다.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub rollback: bool,
+    /// 앞 판이 다시 쓸 때 잃는 칸(사전 점검 `rollback_lossy`)을 알고도 내려간다.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub accept_loss: bool,
 }
 
 /// 업그레이드: 만들 때 고른 것과 정한 노드 차례
@@ -138,6 +146,24 @@ pub struct ClusterUpgradeSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub bundle: Option<Uuid>,
+    /// 앞 판으로 내려가는 것이면(계획 179). 옛 노드는 이 칸을 거절하므로 모든 노드가 `upgrade-rollback`을 알 때만 적는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub rollback: Option<RollbackSpec>,
+}
+
+/// 내려가는 동안 지킬 것(계획 179)
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct RollbackSpec {
+    /// 내려갈 판이 아는 기능(그 판이 확인 때 알린 것). 끝날 때까지 이 밖의 기능은 쓰지 못한다: 앞 판이 읽지 못할 기록이 새로 생기지
+    /// 않게 한다.
+    pub features: Vec<String>,
+    /// 잃는 칸을 알고도 내려간다.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub accept_loss: bool,
 }
 
 impl ResourceSpec for ClusterUpgradeSpec {
@@ -509,8 +535,12 @@ pub fn summary(spec: &ClusterUpgradeSpec, s: &ClusterUpgradeStatus, now: u64) ->
     } else {
         "finished"
     };
+    let (what, verb) = match spec.rollback {
+        Some(_) => ("rollback", "rolled back"),
+        None => ("upgrade", "upgraded"),
+    };
     format!(
-        "cluster upgrade{versions} {outcome}: {done} node(s) upgraded, {skipped} skipped, {} VM(s) moved, {minutes} min",
+        "cluster {what}{versions} {outcome}: {done} node(s) {verb}, {skipped} skipped, {} VM(s) moved, {minutes} min",
         s.moved_vms()
     )
 }
@@ -722,7 +752,7 @@ pub fn next(spec: &ClusterUpgradeSpec, s: &ClusterUpgradeStatus, obs: &Observati
             Action::Wait
         }
         UpgradeStep::Health => {
-            let mut problems = health_problems(x, &seen, obs);
+            let mut problems = health_problems(spec, x, &seen, obs);
             // 묶음은 올릴 판을 정확히 안다. 다른 판이 돌면 새 바이너리가 돌지 않는 것이다.
             if spec.packages == PackageStep::File
                 && let (Some(now), Some(want)) = (&seen.version, &spec.to_version)
@@ -845,8 +875,13 @@ fn moved_back_started(x: &UpgradeNodeStatus) -> bool {
     x.warnings.iter().any(|w| w.starts_with("move back"))
 }
 
-/// 노드가 건강하지 않은 까닭(비면 건강): 오프라인, 쿼럼 없음, 판을 알리지 않음, 앞에 알린 기능이 줄었음
-pub fn health_problems(x: &UpgradeNodeStatus, seen: &NodeSeen, obs: &Observation) -> Vec<String> {
+/// 노드가 건강하지 않은 까닭(비면 건강): 오프라인, 쿼럼 없음, 판을 알리지 않음, 앞에 알린 기능이 줄었음(내려가면 그 판이 아는 것만 본다)
+pub fn health_problems(
+    spec: &ClusterUpgradeSpec,
+    x: &UpgradeNodeStatus,
+    seen: &NodeSeen,
+    obs: &Observation,
+) -> Vec<String> {
     let mut out = Vec::new();
     if !seen.online {
         out.push("offline".into());
@@ -863,6 +898,10 @@ pub fn health_problems(x: &UpgradeNodeStatus, seen: &NodeSeen, obs: &Observation
         .iter()
         .map(String::as_str)
         .filter(|f| !now.contains(f))
+        .filter(|f| {
+            let target = spec.rollback.as_ref();
+            target.is_none_or(|r| r.features.iter().any(|t| t == f))
+        })
         .collect();
     if !lost.is_empty() {
         out.push(format!("features went missing: {}", lost.join(", ")));
@@ -1146,6 +1185,7 @@ mod tests {
             from_version: Some("0.1.0".into()),
             to_version: Some("0.2.0".into()),
             bundle: None,
+            rollback: None,
         }
     }
 
@@ -1499,6 +1539,41 @@ mod tests {
         assert_eq!(n.nodes[1].healthy_since, Some(o.now));
     }
 
+    /// 내려가면 새 판만 아는 기능은 없어져도 된다. 앞 판이 아는 것이 없어지면 여전히 문제다.
+    #[test]
+    fn rolling_back_may_lose_only_the_newer_features() {
+        let mut spec = spec(&[1, 2]);
+        spec.rollback = Some(RollbackSpec {
+            features: vec!["a".into(), "b".into(), "c".into()],
+            accept_loss: false,
+        });
+        let mut s = ClusterUpgradeStatus::new(&spec, 0, None);
+        let o = obs(&[1, 2], 1, 10_000);
+        let mut problems = |before: &[&str]| {
+            s.nodes[1].features_before = before.iter().map(|f| f.to_string()).collect();
+            health_problems(&spec, &s.nodes[1], &o.nodes[&id(2)], &o)
+        };
+        assert!(problems(&["a", "b", "new"]).is_empty());
+        assert_eq!(problems(&["a", "c", "new"]), ["features went missing: c"]);
+    }
+
+    #[test]
+    fn the_summary_says_rollback() {
+        let mut spec = spec(&[1]);
+        spec.from_version = Some("0.1.25".into());
+        spec.to_version = Some("0.1.24".into());
+        let s = ClusterUpgradeStatus::new(&spec, 0, None);
+        assert!(
+            summary(&spec, &s, 0)
+                .starts_with("cluster upgrade 0.1.25 -> 0.1.24 finished: 0 node(s) upgraded")
+        );
+        spec.rollback = Some(RollbackSpec::default());
+        assert!(
+            summary(&spec, &s, 0)
+                .starts_with("cluster rollback 0.1.25 -> 0.1.24 finished: 0 node(s) rolled back")
+        );
+    }
+
     #[test]
     fn health_needs_quorum_and_the_same_features_for_a_while() {
         let spec = spec(&[1, 2]);
@@ -1509,7 +1584,7 @@ mod tests {
         x.step = UpgradeStep::Health;
         x.step_started_at = Some(10_000);
         x.features_before = vec!["a".into(), "b".into(), "c".into()];
-        let problems = health_problems(&s.nodes[1], &o.nodes[&id(2)], &o);
+        let problems = health_problems(&spec, &s.nodes[1], &o.nodes[&id(2)], &o);
         assert_eq!(problems, ["features went missing: c"]);
         s.nodes[1].features_before.pop();
         o.quorum = false;

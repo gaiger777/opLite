@@ -28,7 +28,7 @@ const BANNER_DROP_IN: &str = "ssh/sshd_config.d/00-orbivisor-banner.conf";
 /// 경고문을 쓰기 전의 `/etc/issue`·`/etc/issue.net`을 두는 곳(`{data_dir}` 아래, 끄면 되돌린다)
 const BANNER_ORIGINALS: &str = "banner-originals";
 /// 처음 상태 기록(`{data_dir}` 아래)
-const STATE_FILE: &str = "lockdown.json";
+pub const STATE_FILE: &str = "lockdown.json";
 /// 비상 해제 표시(`{data_dir}` 아래)
 const RELEASE_FILE: &str = "lockdown-release";
 /// 명령 하나의 시간 한도
@@ -244,6 +244,11 @@ struct FirstState {
     /// 돌던 getty 인스턴스(되돌릴 때 다시 띄운다)
     #[serde(default)]
     gettys: Vec<String>,
+}
+
+/// 앞 판 확인(계획 179): 기록을 이 판의 자료형으로 풀었다가 다시 적는다.
+pub fn recheck(body: &serde_json::Value) -> serde_json::Result<serde_json::Value> {
+    orbivisor_types::state_check::rewrite::<FirstState>(body)
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -8,7 +8,7 @@ use crate::hypervisor::LiveRestoreJob;
 use orbivisor_types::runtime::LiveRestoreDisk;
 
 /// VM 상태 디렉터리 안 배선 파일
-pub(super) const LIVE_RESTORE_FILE: &str = "live-restore.json";
+pub(crate) const LIVE_RESTORE_FILE: &str = "live-restore.json";
 /// 디스크마다의 mirror 작업 id 접두사(`opl-lr-{i}`)
 pub(super) const LIVE_RESTORE_JOB_PREFIX: &str = "opl-lr-";
 /// `job-complete` 뒤 mirror가 끝나기를 기다리는 한도(이 시점까지 맞추는 데 드는 시간)

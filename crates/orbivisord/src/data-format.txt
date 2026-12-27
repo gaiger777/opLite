@@ -561,3 +561,5 @@
 1 9f9231467393ad589e6ed26245c0d5e87c4fee675d6363074412ef4366c8a6bd
 # 계획 177 2부: FtTakeOver — 요청 본문뿐이고 저장하지 않음 → 같은 번호
 1 3dba664f7644cc62d48bd1c7b3f689e7859adb524d351fff3eb91aa42c16e201
+# 계획 179: 묶음 상태의 rollback, Task node-rollback-check, NodePackageInstall.accept_loss, ClusterUpgradeSpec.rollback — 기능 upgrade-rollback이 모든 노드에 있을 때만 적음 → 같은 번호
+1 726b1f4831b841d2ffe1f9032155fe22e472c86cfb0ad86a0ce853eecb03ed04

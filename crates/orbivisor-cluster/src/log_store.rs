@@ -22,6 +22,18 @@ pub struct LogStore {
     writer: StoreWriter,
 }
 
+/// 로그 표의 항목을 풀지 않은 그대로(번호 차례)
+pub(crate) fn raw_entries(db: &Database) -> Result<Vec<(u64, serde_json::Value)>, StoreError> {
+    let txn = db.begin_read()?;
+    let log = txn.open_table(LOG)?;
+    let mut out = Vec::new();
+    for item in log.iter()? {
+        let (index, v) = item?;
+        out.push((index.value(), serde_json::from_slice(v.value())?));
+    }
+    Ok(out)
+}
+
 impl LogStore {
     pub(crate) fn new(db: Arc<Database>, writer: StoreWriter) -> Self {
         Self { db, writer }
@@ -62,6 +74,11 @@ impl LogStore {
             out.push(serde_json::from_slice(v.value())?);
         }
         Ok(out)
+    }
+
+    /// 남은 로그를 풀지 않은 그대로(번호 차례)
+    pub(crate) fn raw_entries(&self) -> Result<Vec<(u64, serde_json::Value)>, StoreError> {
+        raw_entries(&self.db)
     }
 
     fn last_entry_id(&self) -> Result<Option<LogId<NodeId>>, StoreError> {

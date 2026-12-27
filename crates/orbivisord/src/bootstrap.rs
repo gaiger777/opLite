@@ -1598,6 +1598,7 @@ pub(crate) mod tests {
                 "containers",
                 "container-vm",
                 "vm-ft",
+                "upgrade-rollback",
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1765,6 +1766,7 @@ pub(crate) mod tests {
                 "containers",
                 "container-vm",
                 "vm-ft",
+                "upgrade-rollback",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1951,6 +1953,7 @@ pub(crate) mod tests {
                 "containers",
                 "container-vm",
                 "vm-ft",
+                "upgrade-rollback",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -2357,6 +2360,7 @@ pub(crate) mod tests {
                     "containers",
                     "container-vm",
                     "vm-ft",
+                    "upgrade-rollback",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
                 started_at: Some(process_started_at()),

@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use orbivisor_api::{BundleFiles, BundleInstaller, Updates};
+use orbivisor_api::{BundleFiles, BundleInstaller, BundleTools, Updates};
 use orbivisor_peer::Peers;
 use orbivisor_types::update_bundle::SIGNING_CONTEXT;
 use ring::signature::{Ed25519KeyPair, KeyPair};
@@ -76,11 +76,40 @@ echo "$*" >> "$d/rpm.calls"
 if [ -f "$d/rpm.stderr" ]; then cat "$d/rpm.stderr" >&2; exit 1; fi
 "#;
 
+/// 가짜 앞 판: 패키지의 바이트가 그대로 데몬이다. `check-state`의 표준 입력을 `<자기 이름>.input`에 남기고 `answer`를 낸다.
+pub fn daemon(answer: &Value) -> Vec<u8> {
+    format!("#!/bin/sh\n[ \"$1\" = check-state ] || exit 2\ncat > \"$0.input\"\necho '{answer}'\n")
+        .into_bytes()
+}
+
+pub fn report(version: &str, problems: Value) -> Value {
+    json!({
+        "format": 1, "version": version, "data_format": 1, "schema_version": 1,
+        "features": ["node-drain"], "checked": 3, "problems": problems,
+    })
+}
+
 pub fn installer(
     apt: &FakeApt,
     files: Arc<BundleFiles>,
     peers: Option<Arc<Peers>>,
 ) -> Arc<BundleInstaller> {
+    installer_running(apt, files, peers, orbivisor_types::version::BUILD)
+}
+
+/// 노드가 `build`를 도는 설치기. 지금 판의 `check-state`는 `self`(문제 없음이 기본)
+pub fn installer_running(
+    apt: &FakeApt,
+    files: Arc<BundleFiles>,
+    peers: Option<Arc<Peers>>,
+    build: &str,
+) -> Arc<BundleInstaller> {
+    if !apt.path("self").exists() {
+        let answer = daemon(&report(build, json!([])));
+        write_script(&apt.path("self"), std::str::from_utf8(&answer).unwrap());
+    }
+    write_script(&apt.path("rpm2cpio"), "#!/bin/sh\ncat \"$1\"\n");
+    write_script(&apt.path("cpio"), "#!/bin/sh\ncat\n");
     let rpm: PathBuf = apt.path("rpm");
     write_script(&rpm, FAKE_RPM);
     write_script(&apt.path("rpmkeys"), FAKE_RPMKEYS);
@@ -89,12 +118,19 @@ pub fn installer(
         "ID=\"rocky\"\nID_LIKE=\"rhel centos fedora\"\nVERSION_ID=\"10.3\"\n",
     );
     Arc::new(BundleInstaller {
-        files,
-        key: Some(public()),
-        units: Arc::new(Updates::new(apt.config())),
-        rpm,
-        rpm_key: apt.path("RPM-GPG-KEY-orbivisor"),
-        os_release: apt.path("os-release"),
         peers,
+        tools: BundleTools {
+            root: files.root().into(),
+            key: Some(public()),
+            units: Arc::new(Updates::new(apt.config())),
+            rpm,
+            rpm_key: apt.path("RPM-GPG-KEY-orbivisor"),
+            os_release: apt.path("os-release"),
+            build: build.into(),
+            data_format: 1,
+            exe: apt.path("self"),
+            local: None,
+        },
+        files,
     })
 }

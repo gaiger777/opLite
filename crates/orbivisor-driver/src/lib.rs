@@ -33,6 +33,7 @@ pub mod nflog;
 pub mod ovn;
 pub mod qemu;
 pub mod qemu_user;
+mod records;
 pub mod replication;
 pub mod selinux;
 // VM과 컨테이너를 한 하이퍼바이저로(계획 175)
@@ -79,6 +80,7 @@ pub use orbivisor_types::runtime::{LiveRestoreDisk, LiveRestoreSource};
 pub use orbivisor_types::storage::SourceFormat;
 pub use qemu::{QemuConfig, QemuHypervisor, sandbox_supported, uefi_vars_path, vm_state_dir};
 pub use qemu_user::QemuUser;
+pub use records::local_records;
 pub use replication::{REPLICA_TLS_ID, ReceiverExport, ReplicaDiskTarget, ReplicateRequest};
 pub use storage::{
     Capacity, ConvertProgress, DirStorage, DiskLocation, ISO_HEADER_LEN, LvInfo, LvmOps,

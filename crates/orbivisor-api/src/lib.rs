@@ -158,6 +158,7 @@ mod replication;
 pub mod resources;
 pub mod restore_hold;
 pub mod revision;
+mod rollback_check;
 mod routing;
 mod schedule;
 pub mod scheduler;
@@ -266,6 +267,7 @@ pub use recovery_checks::{RecoveryCheckScheduler, RecoveryCheckSchedulerConfig};
 pub use remotes::RemotePoller;
 pub use replica_receive::{IncomingReplicas, REPLICA_SWEEP_INTERVAL, ReplicaConfig};
 pub use replication::{ReplicationScheduler, ReplicationSchedulerConfig};
+pub use rollback_check::{LocalState, Snapshot};
 pub use schedule::{SnapshotScheduler, SnapshotSchedulerConfig};
 pub use sdn_auto::{SdnAutoKeeper, SdnAutoKeeperConfig, SdnAutoTicker};
 pub use sdn_ops::install_new_cluster_sdn;
@@ -277,7 +279,7 @@ pub use tasks::sdn::update_sdn as update_sdn_status;
 pub use tasks::sdn::{ensure_ovn_tls, keep_ovn_ca, remove_node_key_copy};
 pub use tasks::{TaskRunner, TaskRunnerConfig};
 pub use telemetry::{TelemetryConfig, TelemetryReporter};
-pub use update_bundles::{BundleFiles, BundleInstaller, RPM_KEY};
+pub use update_bundles::{BundleFiles, BundleInstaller, BundleTools, RPM_KEY};
 pub use updates::{AUTH_FILE, KEYRING, UpdateAgent, Updates, UpdatesConfig};
 pub use vip::{VipAgent, VipAgentConfig, VipManager, VipManagerConfig};
 pub use vm_exports::ExportFiles;
@@ -608,6 +610,7 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         ))
         .routes(routes!(update_bundles::delete_bundle))
         .routes(routes!(update_bundles::prepare_bundle))
+        .routes(routes!(update_bundles::check_bundle_rollback))
         .routes(routes!(cluster_upgrades::check_upgrade))
         .routes(routes!(cluster_upgrades::preview_upgrade))
         .routes(routes!(

@@ -255,6 +255,10 @@ pub(crate) async fn create_task_with_id(
     if op.needs_update_bundles() {
         crate::cluster::require_feature(cluster, orbivisor_types::node::UPDATE_BUNDLES)?;
     }
+    // 앞 판 확인 Task도 옛 노드가 풀지 못한다(계획 179).
+    if op.needs_upgrade_rollback() {
+        crate::cluster::require_feature(cluster, orbivisor_types::node::UPGRADE_ROLLBACK)?;
+    }
     // 볼륨 스냅샷·복사 Task도 옛 노드가 풀지 못한다(계획 88).
     if op.needs_volume_snapshots() {
         crate::cluster::require_feature(cluster, orbivisor_types::node::VOLUME_SNAPSHOTS)?;
@@ -1156,6 +1160,7 @@ fn start(
                 | TaskOp::NodePackageInstall { .. }
                 // 다시 해도 같다(받은 파일은 해시로 보고 건너뛴다).
                 | TaskOp::NodeUpdatePrepare { .. }
+                | TaskOp::NodeRollbackCheck { .. }
                 | TaskOp::NetworkMigrate { .. }
                 | TaskOp::BackupLiveRestore { .. }
                 | TaskOp::VmwareSync { .. }
@@ -1201,6 +1206,8 @@ async fn execute(ctx: &Ctx, task: Task, resume: bool) {
             | TaskOp::NodePackageInstall { .. }
             // 패키지 크기만큼 걸린다(전송이 멈추면·설치 시험이 길면 스스로 끝낸다).
             | TaskOp::NodeUpdatePrepare { .. }
+            // 단계마다 한도가 있다.
+            | TaskOp::NodeRollbackCheck { .. }
             | TaskOp::NodeDrain
             | TaskOp::VmReplicate { .. }
             | TaskOp::VolumeDownload { .. }
@@ -1737,8 +1744,17 @@ async fn perform(ctx: &Ctx, task: &Task, resume: bool) -> Result<Option<String>,
             Some(b) => boxed(|| b.prepare(ctx.config.node, *bundle)).await,
             None => Err("this node cannot install update bundles".into()),
         },
-        TaskOp::NodePackageInstall { bundle } => match &ctx.config.bundles {
-            Some(b) => boxed(|| b.install(ctx.config.node, task.id, *bundle, resume)).await,
+        TaskOp::NodeRollbackCheck { bundle } => match &ctx.config.bundles {
+            Some(b) => boxed(|| b.rollback_check(ctx.config.node, *bundle)).await,
+            None => Err("this node cannot install update bundles".into()),
+        },
+        TaskOp::NodePackageInstall {
+            bundle,
+            accept_loss,
+        } => match &ctx.config.bundles {
+            Some(b) => {
+                boxed(|| b.install(ctx.config.node, task.id, *bundle, *accept_loss, resume)).await
+            }
             None => Err("this node cannot install update bundles".into()),
         },
         TaskOp::NodeDrain => boxed(|| drain::drain(ctx, id)).await,

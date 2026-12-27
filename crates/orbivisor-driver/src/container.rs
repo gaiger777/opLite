@@ -17,7 +17,7 @@ mod probe;
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod rootfs;
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-mod unit;
+pub(crate) mod unit;
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod unpack;
 

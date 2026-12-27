@@ -87,6 +87,17 @@ pub fn inspect(path: &Path) -> Result<QuorumState, StoreError> {
     read_state(&db)
 }
 
+/// 상태 스냅샷 본문과 풀지 않은 남은 로그(번호, 줄)
+pub type RawState = (Vec<u8>, Vec<(u64, serde_json::Value)>);
+
+/// 멈춘 노드의 상태 스냅샷 본문([`crate::Cluster::export_state`]와 같은 꼴)과 풀지 않은 남은 로그(계획 179 — 앞 판이 읽을 수
+/// 있는지 본다)
+pub fn stopped_state(path: &Path) -> Result<RawState, StoreError> {
+    let db = Database::open(path)?;
+    let (_, state) = crate::state_machine::export_state(&db)?;
+    Ok((state, crate::log_store::raw_entries(&db)?))
+}
+
 fn read_state(db: &Database) -> Result<QuorumState, StoreError> {
     let txn = db.begin_read()?;
     let meta = txn.open_table(META)?;

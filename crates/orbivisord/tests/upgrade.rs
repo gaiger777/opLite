@@ -41,7 +41,7 @@ use orbivisor_types::node::{
     OVN_PINS, PDU_FENCE, PDU_POWER, POOL_IMPORT_FILES, POWER_METRICS, RECOVERY_CHECK,
     RESTORE_RUNNING_ON, ROUTER_POLICIES, RULE_BUILDER, SDN_BUILTIN, SEALED_SECRETS,
     SECURITY_ADVISORIES, SHARED_DISKS, SINGLE_VOTER, SPACES_ONLY, STATE_BACKUP, UPDATE_BUNDLES,
-    USAGE_ENERGY, VM_BATCH, VM_FT, VM_SERIAL_LOG, VOLUME_WIPE,
+    UPGRADE_ROLLBACK, USAGE_ENERGY, VM_BATCH, VM_FT, VM_SERIAL_LOG, VOLUME_WIPE,
 };
 use serde_json::Value;
 
@@ -58,6 +58,8 @@ const MIXED_CHECKED: &[&str] = &[
     CONTAINER_VM,
     // 계획 177: 무중단 이중화를 켠 VM도 섞인 판에서 409
     VM_FT,
+    // 계획 179: 앞 판 확인(롤백)이 섞인 판에서 409
+    UPGRADE_ROLLBACK,
     CAPACITY_FORECAST,
     FOLDER_WORKSPACES,
     RULE_BUILDER,
@@ -468,6 +470,22 @@ async fn create_ft_vm(d: &Daemon, secret: &str) -> (reqwest::StatusCode, Value) 
     (status, resp.json().await.unwrap_or(Value::Null))
 }
 
+/// 토큰 `secret`으로 `d`에 앞 판 확인(계획 179)을 시켜 달라고 한 응답(상태, 본문)
+async fn check_rollback(d: &Daemon, secret: &str) -> (reqwest::StatusCode, Value) {
+    let path = "/api/v1/update-bundles/0.0.1/actions/check-rollback";
+    let resp = reqwest::Client::builder()
+        .tls_danger_accept_invalid_certs(true)
+        .build()
+        .unwrap()
+        .post(format!("{}{path}", d.server()))
+        .bearer_auth(secret)
+        .send()
+        .await
+        .unwrap();
+    let status = resp.status();
+    (status, resp.json().await.unwrap_or(Value::Null))
+}
+
 /// 토큰 `secret`으로 `d`에 builtin 키 공급자 `probe`를 만들어 달라고 한 응답(상태, 본문)
 async fn create_key_provider(d: &Daemon, secret: &str) -> (reqwest::StatusCode, Value) {
     let resp = reqwest::Client::builder()
@@ -792,6 +810,7 @@ async fn rolling_upgrade_from_the_previous_build() {
     let containers_is_new = new.contains(&CONTAINERS);
     let container_vm_is_new = new.contains(&CONTAINER_VM);
     let vm_ft_is_new = new.contains(&VM_FT);
+    let rollback_is_new = new.contains(&UPGRADE_ROLLBACK);
     let deploy_gpus_is_new = new.contains(&DEPLOY_GPUS);
     let gpu_default_policy_is_new = new.contains(&GPU_DEFAULT_POLICY);
     let guest_tools_is_new = new.contains(&GUEST_TOOLS);
@@ -1076,6 +1095,13 @@ async fn rolling_upgrade_from_the_previous_build() {
         if i + 1 < nodes.len() && vm_ft_is_new {
             // 섞인 판: 옛 노드는 VM의 `ft`를 풀지 못하므로 새 노드가 무중단 이중화를 409 `cluster_upgrading`으로 거절한다(계획 177).
             let (status, body) = create_ft_vm(&nodes[i], &token).await;
+            assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");
+            assert_eq!(body["code"], "cluster_upgrading", "{step}: {body}");
+        }
+        if i + 1 < nodes.len() && rollback_is_new {
+            // 섞인 판: 옛 노드는 확인 Task와 업그레이드의 `rollback`을 풀지 못하므로 새 노드가 앞 판 확인을 409 `cluster_upgrading`으로
+            // 거절한다(계획 179).
+            let (status, body) = check_rollback(&nodes[i], &token).await;
             assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");
             assert_eq!(body["code"], "cluster_upgrading", "{step}: {body}");
         }
