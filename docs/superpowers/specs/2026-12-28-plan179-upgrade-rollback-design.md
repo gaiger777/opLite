@@ -85,4 +85,18 @@
 - **도는 VM의 기록**: 하드웨어·기밀 VM 기록을 풀지 못하면 경고만 남기고 기록이 없는 것으로 본다(`saved_hardware`, `confidential_launch`).
   VM이 멈추지는 않지만 조용히 기능이 준다. `check-state`가 이 파일도 보고 `unreadable`로 알린다.
 
-남은 것(계획을 쓸 때): 그 밖의 로컬 파일 목록(계량·지표·봉인한 비밀·네트워크·컨테이너), 앞 판 데몬이 새 판이 띄운 FT·컨테이너에 다시 붙는지.
+- **그 밖의 로컬 파일**: 앞 판이 못 풀 때 하는 일이 파일마다 다르다. `check-state`는 표의 위 두 줄을 본다.
+
+  | 못 풀면 | 파일 |
+  |---|---|
+  | 일이 멈추거나 자료를 잃음 → `unreadable`로 막음 | FT 보조의 `seat.json`(보조를 맡은 것을 잊음), 컨테이너 `container.json`(다루지 못함), `live-restore.json`, 복제 기록 `replicas/*.json`, 투표 노드 둘의 `promote.json`·`promoted.json`, 계량 `metering/open.json`과 보낼 묶음, `metering.redb`의 줄 |
+  | 조용히 없는 것으로 봄 → `unreadable`로 알림 | `hardware.json`, `confidential.json`, `disk-move.json`, `pinning.json`, `lockdown.json` |
+  | 다시 만들어짐 → 보지 않음 | SMART 기준값, vGPU 형식 표, 함대 캐시 |
+  | 판이 높으면 옆으로 치우고 새로 만듦 → 지난 그래프·흐름이 안 보인다고 알림 | 지표(`rrd.rs`의 `VERSION`), 흐름 `flows.redb`(`STORE_VERSION`) |
+
+- **도는 손님에 다시 붙기**: QEMU는 상태 폴더의 pid와 QMP 소켓만으로 다시 붙는다(`attach`). 판을 적거나 견주는 곳은 없다. 컨테이너는
+  지킴이의 pid와 `container.json`으로 다룬다. 그래서 기록을 풀 수 있으면 붙는다. 새 판이 앞 판이 모르는 장치·노드 이름으로 띄운 것은
+  기록만 보고는 모른다: 실험실에서 VM·컨테이너·FT 짝을 켠 채 내려 본다.
+- **지킴이는 새 판 그대로 남는다**: 앞 판 데몬이 `container.json`을 고쳐 쓰면(NIC·CPU) 새 판만 아는 칸이 사라지고, 새 판의 지킴이가 손님 재부팅 때
+  그것을 읽는다. 이 파일의 `lossy`도 보인다.
+- **FT 짝**: 두 노드의 판이 다른 동안은 앞 판·새 판의 박동(`FtBeats`)이 서로 풀려야 한다. 올릴 때와 같은 조건이라 따로 막지 않는다.
