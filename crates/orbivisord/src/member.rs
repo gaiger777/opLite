@@ -1108,7 +1108,8 @@ impl Member {
             cluster.clone(),
             config.data_dir.join("updates"),
         ));
-        let ft = ft_driver.map(|hv| Arc::new(FtManager::new(cluster.clone(), hv)));
+        let ft = ft_driver
+            .map(|hv| Arc::new(FtManager::new(cluster.clone(), hv).with_room(incoming.clone())));
         let mut service = PeerService::new(cluster.clone(), Some(hv.clone()))
             .with_migrations(incoming.clone())
             .with_keks(key_ring.clone())
@@ -1439,6 +1440,7 @@ impl Member {
         state.ha = ha.clone();
         reconciler_config.firewall = gate.clone();
         reconciler_config.ft = ft.clone().map(|ft| ft as Arc<dyn FtGuard>);
+        let ft_tasks = ft.clone();
         // 작업이 밀려도 상대를 잃은 것으로 보이지 않게 클러스터 통신과 같은 실행기에서 돈다.
         let ft = ft.map(|ft| {
             let link = Arc::new(PeerLink {
@@ -1558,6 +1560,7 @@ impl Member {
         runner_config.mount_root = mount_root.clone();
         // 마이그레이션을 보낼 때 대상 노드를 부른다.
         runner_config.peers = Some(peers.clone());
+        runner_config.ft = ft_tasks;
         runner_config.firmware = Some(firmware);
         runner_config.final_read = Some(meter.clone());
         runner_config.migration_bandwidth =

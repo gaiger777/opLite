@@ -627,6 +627,7 @@ mod tests {
             TaskOp::VmReplicate { node },
             TaskOp::VmTemplateTools,
             TaskOp::VmGuestAgentUpdate,
+            TaskOp::VmFtProtect,
             TaskOp::VmFirmwareReset {
                 uefi_vars: true,
                 tpm: false,

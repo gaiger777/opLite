@@ -2,6 +2,8 @@
 //! 묶어 보낸다.
 
 use async_trait::async_trait;
+use orbivisor_driver::qemu::ft::{FtLinks, FtProgress};
+use orbivisor_types::ft::FtReason;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -25,9 +27,23 @@ pub struct FtBeats {
     pub beats: Vec<FtBeat>,
 }
 
-/// 받은 박동의 처리
+/// 부르는 노드가 주인 `vm`의 한 회차. 볼륨과 노드는 요청이 아니라 기록에서 읽는다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FtRound {
+    pub vm: Uuid,
+    pub epoch: u64,
+}
+
+pub type FtPrepared = Result<FtLinks, FtReason>;
+pub type FtProgressReply = Result<FtProgress, String>;
+
+/// FT VM의 다른 쪽 노드가 부르는 일. `from`은 인증서로 확인한 노드다.
 #[async_trait]
 pub trait FtSource: Send + Sync {
-    /// `from`(인증서로 확인한 노드)의 박동을 듣고, 함께 돌리는 VM에 대한 이 노드의 박동을 돌려준다.
+    /// `from`의 박동을 듣고, 함께 돌리는 VM에 대한 이 노드의 박동을 돌려준다.
     async fn beat(&self, from: Uuid, beats: Vec<FtBeat>) -> Vec<FtBeat>;
+    /// 이 노드에 보조를 띄우고 그것이 듣는 포트를 돌려준다.
+    async fn prepare(&self, from: Uuid, round: FtRound) -> FtPrepared;
+    /// 이 노드의 보조가 나아간 만큼
+    async fn progress(&self, from: Uuid, round: FtRound) -> FtProgressReply;
 }

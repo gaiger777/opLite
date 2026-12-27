@@ -42,7 +42,7 @@ use crate::firmware::{
     PurgeFirmwareReply, PurgeFirmwareRequest, PushFirmwareReply, PushFirmwareRequest,
     TpmStateRequest, UefiVarsChunk, UefiVarsRequest, VarsTemplates,
 };
-use crate::ft::{FtBeats, FtSource};
+use crate::ft::{FtBeats, FtPrepared, FtProgressReply, FtRound, FtSource};
 use crate::guest::{
     GuestAgentError, GuestAgentOp, GuestAgentReply, GuestAgentRequest, GuestAgentSource,
 };
@@ -377,6 +377,12 @@ impl PeerService {
         self.replicas
             .clone()
             .ok_or_else(|| Status::unimplemented("this node does not receive replicas"))
+    }
+
+    fn ft(&self) -> Result<&Arc<dyn FtSource>, Status> {
+        self.ft
+            .as_ref()
+            .ok_or_else(|| Status::unimplemented("this node does not run fault tolerant VMs"))
     }
 
     /// `fut`을 `work` 실행기(없으면 여기)에서 돌리고 기다린다. 처리가 panic하면 다시 던지지 않고
@@ -775,12 +781,29 @@ impl Peer for PeerService {
     // `work` 실행기로 넘기지 않는다: 작업이 밀려도 상대를 잃은 것으로 보이지 않아야 한다.
     async fn ft_beat(&self, req: Request<FtBeats>) -> Result<Response<FtBeats>, Status> {
         let from = self.authorize(&req)?;
-        let source = self
-            .ft
-            .as_ref()
-            .ok_or_else(|| Status::unimplemented("this node does not run fault tolerant VMs"))?;
-        let beats = source.beat(from.0, req.into_inner().beats).await;
+        let beats = self.ft()?.beat(from.0, req.into_inner().beats).await;
         Ok(Response::new(FtBeats { beats }))
+    }
+
+    async fn ft_prepare(&self, req: Request<FtRound>) -> Result<Response<FtPrepared>, Status> {
+        let from = self.authorize(&req)?;
+        let (source, round) = (self.ft()?.clone(), req.into_inner());
+        let reply = self
+            .offload(async move { source.prepare(from.0, round).await })
+            .await?;
+        Ok(Response::new(reply))
+    }
+
+    async fn ft_progress(
+        &self,
+        req: Request<FtRound>,
+    ) -> Result<Response<FtProgressReply>, Status> {
+        let from = self.authorize(&req)?;
+        let (source, round) = (self.ft()?.clone(), req.into_inner());
+        let reply = self
+            .offload(async move { source.progress(from.0, round).await })
+            .await?;
+        Ok(Response::new(reply))
     }
 
     async fn sync_certs(

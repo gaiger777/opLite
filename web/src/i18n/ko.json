@@ -654,6 +654,7 @@
       "backup-api-session": "{{target}} 바깥 백업 세션",
       "volume-move": "볼륨 {{target}}을(를) {{pool}}(으)로 옮기기",
       "vm-batch-create": "{{target}} 외 VM 여러 대 만들기",
+      "vm-ft-protect": "{{target}} 무중단 이중화 시작",
       "vm-guest-agent-update": "{{target}} 에이전트 업데이트",
       "ceph-rolling-restart": "Ceph 차례로 재시작",
       "ceph-node-restart": "{{node}}의 Ceph 재시작",

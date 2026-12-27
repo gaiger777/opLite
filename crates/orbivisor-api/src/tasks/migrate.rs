@@ -539,7 +539,7 @@ async fn report_memory(ctx: &Ctx, id: Uuid, task: Uuid) -> std::convert::Infalli
 }
 
 /// 대상 노드의 이동 주소(설정 `migration.network` 안의 클러스터 링크). 설정이 없거나 그 안의 링크가 없으면 `None`이다.
-fn migration_network_host(ctx: &Ctx, target: Uuid) -> Option<String> {
+pub(super) fn migration_network_host(ctx: &Ctx, target: Uuid) -> Option<String> {
     let settings = crate::admission::migration_settings(&ctx.cluster).ok()?;
     let net = settings
         .network

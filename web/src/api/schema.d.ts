@@ -7629,7 +7629,7 @@ export interface paths {
         put?: never;
         /**
          * 도는 Task를 취소한다(202, 계획 121): 디스크 옮기기(`volume-move`)와 마이그레이션(`vm-migrate`)의 시작 전·`queued`·
-         *     `copying-disks` 단계. 실행기가 디스크 복사를 끊고 원본을 그대로 둔 채 Task를 `failed`(`task_cancelled`)로 끝낸다. 그 밖은
+         *     `copying-disks` 단계, 무중단 이중화의 시작(`vm-ft-protect`). 실행기가 디스크 복사를 끊고 원본을 그대로 둔 채 Task를 `failed`(`task_cancelled`)로 끝낸다. 그 밖은
          *     409 `not_cancellable`. 권한은 그 Task를 만드는 권한이다(마이그레이션은 VM의 `vm.migrate`, 옮기기는 볼륨 풀의
          *     `storage.allocate`).
          */
@@ -36762,6 +36762,9 @@ export interface components {
         } | {
             /** @enum {string} */
             kind: "vm-guest-agent-update";
+        } | {
+            /** @enum {string} */
+            kind: "vm-ft-protect";
         } | {
             /** @enum {string} */
             kind: "state-backup";

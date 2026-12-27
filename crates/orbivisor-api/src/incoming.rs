@@ -59,15 +59,15 @@ pub struct IncomingConfig {
 /// 이 노드의 reconciler는 손대지 않는다. 확정 뒤 넘겨받는 것은 reconciler다.
 #[derive(Clone)]
 pub struct IncomingMigrations {
-    cluster: Arc<Cluster>,
+    pub(crate) cluster: Arc<Cluster>,
     hv: Arc<dyn Hypervisor>,
-    config: Arc<IncomingConfig>,
+    pub(crate) config: Arc<IncomingConfig>,
     /// 이 노드의 방화벽(reconciler와 같다). 없으면 보안 그룹을 건 NIC가 있는 VM을 받지 않는다.
     firewall: Option<Arc<dyn FirewallGate>>,
     /// 이 노드의 복제본 받기(계획 55). 없으면 이 노드의 복제본으로 옮기는 마이그레이션을 받지 않는다.
     replicas: Option<IncomingReplicas>,
     /// 이 노드의 할당기(계획 64, reconciler와 같다): 받는 QEMU의 pCPU·호스트 노드·hugepages를 고르고 예약한다.
-    host_alloc: Arc<HostAllocator>,
+    pub(crate) host_alloc: Arc<HostAllocator>,
     /// 다른 클러스터에서 옮겨 오는 VM의 받는 소켓 뿌리 `{run_dir}/fleet-in`(계획 90-7 — 통로 끝점이 `<vm>/<채널>.sock`에
     /// 잇는다). 없으면 통로 받기(`transport: tunnel`)를 하지 않는다.
     fleet_in: Option<PathBuf>,
@@ -271,7 +271,7 @@ impl IncomingMigrations {
 
     /// 보안 그룹을 건 단순 네트워크 NIC가 있으면 받는 QEMU(tap)를 띄우기 전에 방화벽 규칙을 넣는다. 넣지 못하면
     /// 받지 않는다. 네트워크를 읽지 못하면 모든 NIC를 단순 NIC로 본다(넣는 쪽). SDN NIC의 그룹은 OVN ACL이다(계획 66 §11.4).
-    async fn sync_firewall(&self, vm: &Vm) -> Result<(), IncomingError> {
+    pub(crate) async fn sync_firewall(&self, vm: &Vm) -> Result<(), IncomingError> {
         let networks = self
             .cluster
             .list::<orbivisor_types::network::NetworkSpec>()
@@ -573,7 +573,7 @@ impl IncomingMigrations {
 
     /// 받는 QEMU의 배치와 고정(계획 64 §11): 게스트 모양·페이지는 원본의 기록 그대로이고 이 노드가 호스트 노드·pCPU를
     /// 새로 고른다(할당기가 예약한다). 맞지 않으면 받지 않는다.
-    fn place(
+    pub(crate) fn place(
         &self,
         vm: &Vm,
         spec: &mut orbivisor_types::runtime::VmRuntimeSpec,

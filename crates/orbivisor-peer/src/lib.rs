@@ -71,7 +71,7 @@ pub use fleet::{
     ReadFleetRequest, TunnelEnd, TunnelRefusal,
 };
 pub use flows::{FlowSource, MAX_FLOWS_REPLY_BYTES, ReadFlowsReply, ReadFlowsRequest};
-pub use ft::{FtBeat, FtBeats, FtSource};
+pub use ft::{FtBeat, FtBeats, FtPrepared, FtProgressReply, FtRound, FtSource};
 pub use guest::{
     GuestAgentError, GuestAgentOp, GuestAgentReply, GuestAgentRequest, GuestAgentSource,
 };

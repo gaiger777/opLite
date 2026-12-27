@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use common::{Env, FakeStorage, MOUNT_ROOT, vm_request};
+use orbivisor_api::ft::FtRoom;
 use orbivisor_api::{IncomingConfig, IncomingMigrations};
 use orbivisor_driver::mock::MOCK_QEMU_VERSION;
 use orbivisor_driver::{
@@ -1386,4 +1387,33 @@ async fn an_earlier_copy_left_in_place_fails_the_receive() {
     assert!(s.storage.has_file(data));
     assert_eq!(s.record(old), None);
     assert!(s.record(task).is_some());
+}
+
+/// FT 보조의 자리(계획 177): 도는 QEMU와 같은 장치에 제 볼륨을 혼자 켜고, 놓으면 끈다. 스펙이 도는 QEMU와 다르면 잡지 않는다.
+#[tokio::test]
+async fn a_secondary_gets_its_own_disks() {
+    let s = setup().await;
+    let mut vm = vm_named(&s.env, "web");
+    let mut own = s.env.cluster.get::<VolumeSpec>(s.volume).unwrap().unwrap();
+    own.id = Uuid::now_v7();
+    own.name = "root-ft".into();
+    s.env.cluster.create(&own).await.unwrap();
+    let mut hw = orbivisor_types::vm::RunningHardware::legacy(&vm.spec);
+    hw.memory_mib += 64;
+    vm.status.hardware = Some(hw.clone());
+
+    let seat = s.receiver.take(&vm, 3, &[own.id]).await.unwrap();
+    assert_eq!((seat.epoch, &seat.volumes[..]), (3, &[own.id][..]));
+    assert_eq!(seat.spec.memory_mib, hw.memory_mib, "켤 때의 모양");
+    let path = seat.spec.disks[0].path.display().to_string();
+    assert!(path.contains(&own.id.to_string()), "{path}");
+    let calls = || s.storage.calls();
+    assert!(s.storage.activations().contains(&own.id));
+    assert!(!calls().iter().any(|(op, _)| *op == "share"));
+    s.receiver.give_back(vm.id, &[own.id]).await;
+    assert!(calls().contains(&("deactivate", own.id)));
+
+    s.receiver.take(&vm, 3, &[]).await.unwrap_err();
+    vm.status.hardware.as_mut().unwrap().disks[0].volume = "other".into();
+    s.receiver.take(&vm, 3, &[own.id]).await.unwrap_err();
 }

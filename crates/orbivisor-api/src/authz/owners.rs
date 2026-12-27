@@ -353,6 +353,7 @@ impl Owners {
             | TaskOp::VmReplicate { .. }
             | TaskOp::VmUntemplate
             | TaskOp::VmTemplateTools
+            | TaskOp::VmFtProtect
             | TaskOp::VmFirmwareReset { .. }
             | TaskOp::VmExport { .. } => Some(self.vm(t)),
             TaskOp::VolumeCreate

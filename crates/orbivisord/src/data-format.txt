@@ -551,3 +551,5 @@
 1 62143c074adc6def6c7325410ca3d3b3a7105718c9adaf29e13287d504a4a671
 # 계획 177 2부: FtStatus의 replicas, FtState paused의 task, FtReason stopped — ft는 여전히 기능 vm-ft가 있어야 씀 → 같은 번호
 1 65f2b7035db1d9ee2d9923bee3f71706191830ed48e8af645ecbf892ed2471e6
+# 계획 177 2부: Task vm-ft-protect — 기능 vm-ft가 모든 노드에 있을 때만 만듦 → 같은 번호
+1 1a27e2665425a746a3b0e3f547ce61a8cb0ca1d797ca302aa9cb4999a864bbfc

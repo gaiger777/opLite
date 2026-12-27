@@ -16,9 +16,9 @@ use orbivisor_driver::{
 };
 use orbivisor_peer::pki::{ClusterCa, NodeTls, api_cert, node_key_and_csr};
 use orbivisor_peer::{
-    AuditSource, CephSource, FenceSource, FtBeat, FtSource, GrpcNetwork, IncomingDisk,
-    IncomingError, IncomingMigration, LEASE_LIVENESS, MetricsReply, MetricsSource,
-    MigrateIncomingRequest, MigrateIncomingResponse, MigrationReceiver, NodeMonitor,
+    AuditSource, CephSource, FenceSource, FtBeat, FtPrepared, FtProgressReply, FtRound, FtSource,
+    GrpcNetwork, IncomingDisk, IncomingError, IncomingMigration, LEASE_LIVENESS, MetricsReply,
+    MetricsSource, MigrateIncomingRequest, MigrateIncomingResponse, MigrationReceiver, NodeMonitor,
     NodeMonitorConfig, PeerService, Peers, PlacementSource, PrepareMode, PrepareVolume,
     ReplicaAbortRequest, ReplicaError, ReplicaFinishRequest, ReplicaPrepareRequest,
     ReplicaPrepareResponse, ReplicaReceiver, UefiVarsError, renew_liveness,
@@ -32,6 +32,7 @@ use orbivisor_types::audit::{AuditAuth, AuditEntry, AuditQuery};
 use orbivisor_types::ceph::{CephReport, DiskState, NodeDisk};
 use orbivisor_types::cluster::{ClusterInfo, ClusterSpec, ClusterStatus};
 use orbivisor_types::fence::{FenceKind, FenceMethodStatus, Power};
+use orbivisor_types::ft::FtReason;
 use orbivisor_types::metrics::{
     HistoryQuery, HistoryReply, HistoryScope, MetricsQuery, MetricsScope, NodeSample, NodeSeries,
     Tier,
@@ -4475,6 +4476,14 @@ impl FtSource for FakeFt {
         };
         beats.into_iter().map(back).collect()
     }
+    async fn prepare(&self, from: Uuid, _: FtRound) -> FtPrepared {
+        self.from.lock().unwrap().push(from);
+        Err(FtReason::NoRoom)
+    }
+    async fn progress(&self, from: Uuid, round: FtRound) -> FtProgressReply {
+        self.from.lock().unwrap().push(from);
+        Err(format!("epoch {}", round.epoch))
+    }
 }
 
 /// 박동은 인증서의 노드로 알려지고, 멤버가 아닌 노드의 것은 닿지 않는다.
@@ -4518,4 +4527,18 @@ async fn ft_beats_carry_the_certified_sender() {
     let refused = send(outsider.peers.clone(), to_target.0, to_target.1).await;
     assert_eq!(refused.unwrap_err().code(), tonic::Code::PermissionDenied);
     assert_eq!(*ft.from.lock().unwrap(), [nodes[0].id().0]);
+
+    // 보조를 띄우는 일도 부른 노드와 함께 오고, 까닭이 그대로 돌아온다.
+    let round = FtRound {
+        vm: Uuid::from_u128(7),
+        epoch: 3,
+    };
+    let peers = &nodes[0].peers;
+    let refused = peers.ft_prepare(&target.addr, round).await.unwrap();
+    assert_eq!(refused, Err(FtReason::NoRoom));
+    let behind = peers.ft_progress(&target.addr, round, WAIT).await.unwrap();
+    assert_eq!(behind, Err("epoch 3".into()));
+    let denied = outsider.peers.ft_prepare(&target.addr, round).await;
+    assert_eq!(denied.unwrap_err().code(), tonic::Code::PermissionDenied);
+    assert_eq!(*ft.from.lock().unwrap(), [nodes[0].id().0; 3]);
 }

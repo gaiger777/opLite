@@ -148,6 +148,18 @@ fn main() {
             "crate::ft::FtBeats",
         ))
         .method(json(
+            "ft_prepare",
+            "FtPrepare",
+            "crate::ft::FtRound",
+            "crate::ft::FtPrepared",
+        ))
+        .method(json(
+            "ft_progress",
+            "FtProgress",
+            "crate::ft::FtRound",
+            "crate::ft::FtProgressReply",
+        ))
+        .method(json(
             "sync_certs",
             "SyncCerts",
             "crate::certs::CertSyncRequest",

@@ -278,6 +278,7 @@ fn plan(now: u64, minute: u64, vms: &[Vm], nodes: &[Node], tasks: &[Task]) -> Pl
                     TaskOp::VmBackup { .. }
                         | TaskOp::VmMigrate { .. }
                         | TaskOp::VmHotplug
+                        | TaskOp::VmFtProtect
                         | TaskOp::VmReplicate { .. }
                 )
         });

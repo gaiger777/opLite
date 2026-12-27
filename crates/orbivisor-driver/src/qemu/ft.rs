@@ -9,6 +9,7 @@ use serde_json::Value;
 
 use super::*;
 use crate::ft_gate::Gate;
+use crate::migration::MIRROR_CANCELLED;
 
 /// COLO가 두 노드에서 이어지는 것을 본 가장 앞 판
 const MIN_QEMU: (u32, u32) = (11, 1);
@@ -99,6 +100,8 @@ const SEAT_FILE: &str = "seat.json";
 /// 덧씌움에 남아 있어야 하는 자리: 디스크 크기 합의 이만큼과 이 바이트 가운데 큰 쪽
 const OVERLAY_PERCENT: u64 = 10;
 const OVERLAY_MIN_BYTES: u64 = 2 << 30;
+/// 덧씌움의 자리가 모자랄 때의 오류에 들어 있는 말
+pub const NO_ROOM: &str = "not enough space";
 /// 출력이 같을 때도 이만큼마다 체크포인트를 한다(밀리초).
 const CHECKPOINT_MS: u64 = 2000;
 /// 메모리를 다 보내기까지의 한도
@@ -119,7 +122,7 @@ const IOTHREAD: &str = "ft-io";
 const REWRITER: &str = "ft-rew";
 
 /// 보조가 듣는 포트. `mirror`와 `compare`는 NIC마다 하나다.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FtLinks {
     pub migrate: u16,
     pub nbd: u16,
@@ -137,7 +140,7 @@ pub struct FtSeat {
     pub spec: VmRuntimeSpec,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FtProgress {
     /// 두 QEMU가 짝으로 돈다.
     pub colo: bool,
@@ -412,7 +415,7 @@ impl QemuHypervisor {
         let available = st.f_bavail.saturating_mul(st.f_frsize);
         if available < need {
             return Err(DriverError::InvalidSpec(format!(
-                "not enough space in {} for the changes of the secondary: need {need}, available {available}",
+                "{NO_ROOM} in {} for the changes of the secondary: need {need}, available {available}",
                 dir.display()
             )));
         }
@@ -692,10 +695,14 @@ impl QemuHypervisor {
         let uri = tcp_uri(host, links.migrate);
         qmp_call(qmp.migrate(&uri), "QMP migrate").await?;
         let deadline = tokio::time::Instant::now() + SEED_MEMORY_TIMEOUT;
+        let cancelled = || opts.cancel.as_ref().is_some_and(|c| *c.borrow());
         let info = wait_or_cancel(qmp, id, deadline, SEED_MEMORY_TIMEOUT, |s| {
-            s.is_finished() || *s == MigrationState::PreSwitchover
+            cancelled() || s.is_finished() || *s == MigrationState::PreSwitchover
         })
         .await?;
+        if cancelled() {
+            return Err(DriverError::Migration(MIRROR_CANCELLED.into()));
+        }
         if info.state != MigrationState::PreSwitchover {
             migration_result(info)?;
             return Err(DriverError::Migration(

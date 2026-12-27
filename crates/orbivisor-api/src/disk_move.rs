@@ -472,7 +472,7 @@ pub(crate) fn cancellable(task: &Task) -> bool {
         return false;
     }
     match &task.spec.op {
-        TaskOp::VolumeMove { .. } => true,
+        TaskOp::VolumeMove { .. } | TaskOp::VmFtProtect => true,
         TaskOp::VmMigrate { .. } => {
             task.status.state == TaskState::Pending
                 || task
@@ -486,7 +486,7 @@ pub(crate) fn cancellable(task: &Task) -> bool {
 }
 
 /// 도는 Task를 취소한다(202, 계획 121): 디스크 옮기기(`volume-move`)와 마이그레이션(`vm-migrate`)의 시작 전·`queued`·
-/// `copying-disks` 단계. 실행기가 디스크 복사를 끊고 원본을 그대로 둔 채 Task를 `failed`(`task_cancelled`)로 끝낸다. 그 밖은
+/// `copying-disks` 단계, 무중단 이중화의 시작(`vm-ft-protect`). 실행기가 디스크 복사를 끊고 원본을 그대로 둔 채 Task를 `failed`(`task_cancelled`)로 끝낸다. 그 밖은
 /// 409 `not_cancellable`. 권한은 그 Task를 만드는 권한이다(마이그레이션은 VM의 `vm.migrate`, 옮기기는 볼륨 풀의
 /// `storage.allocate`).
 #[utoipa::path(post, path = "/tasks/{key}/cancel", tag = "tasks",
@@ -503,6 +503,10 @@ pub async fn cancel_task(
         TaskOp::VmMigrate { .. } => {
             let vm = lookup::<VmSpec>(&state.cluster, &task.spec.target.to_string())?;
             state.authz.require(&principal, Privilege::VmMigrate, &vm)?;
+        }
+        TaskOp::VmFtProtect => {
+            let vm = lookup::<VmSpec>(&state.cluster, &task.spec.target.to_string())?;
+            state.authz.require(&principal, Privilege::VmConfig, &vm)?;
         }
         TaskOp::VolumeMove { .. } => {
             // 옮기기를 만들 때와 같은 권한: 볼륨(주인 — 붙은 VM 또는 풀)의 `storage.allocate`, 공유 볼륨이면 쓰는 VM들의

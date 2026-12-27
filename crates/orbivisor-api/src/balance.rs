@@ -391,6 +391,7 @@ pub fn movable(
                         | TaskOp::VmForceStop
                         | TaskOp::VmReboot
                         | TaskOp::VmMigrate { .. }
+                        | TaskOp::VmFtProtect
                         | TaskOp::VmHotplug
                 ))
                 || (disks.contains(&t.spec.target)

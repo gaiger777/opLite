@@ -102,8 +102,8 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
   );
 }
 
-/** 취소할 수 있는 Task(계획 121): 도는 디스크 옮기기·디스크를 복사하는 마이그레이션. 서버가 다시 확인한다(409). */
-const CANCELLABLE = new Set(["volume-move", "vm-migrate"]);
+/** 취소할 수 있는 Task(계획 121): 도는 디스크 옮기기·디스크를 복사하는 마이그레이션·무중단 이중화의 시작. 서버가 다시 확인한다(409). */
+const CANCELLABLE = new Set(["volume-move", "vm-migrate", "vm-ft-protect"]);
 
 function CancelButton({ task }: { task: Task }) {
   const api = useApi();

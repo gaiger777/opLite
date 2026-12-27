@@ -623,6 +623,9 @@ pub enum TaskOp {
     /// 노드에서 돌고 VM의 노드에 노드 사이 `GuestAgentOp::UpdateAgent`를 보낸다. 이어 가지 않는다. 기능 `guest-agent-update`가
     /// 모든 노드에 있을 때만 만든다.
     VmGuestAgentUpdate,
+    /// 대상 VM의 무중단 이중화(계획 177)를 시작한다: 보조 노드에 디스크를 만들고 보조를 띄워 디스크와 메모리를 옮긴 뒤 보호됨으로 적는다. VM이
+    /// 도는 노드에서 돈다. 이어 가지 않는다(끊기면 VM은 보호되지 않은 채 그대로 돈다). 기능 `vm-ft`가 모든 노드에 있을 때만 만든다.
+    VmFtProtect,
     /// 클러스터 상태 백업(계획 143-2): 상태 전체를 봉인해 대상 `StateBackup` 설정의 백업 저장소에 쓰고 보관 개수를 넘는 오래된
     /// 파일을 지운다. 저장소를 쓸 수 있는 노드에서 돈다. 기능 `state-backup`이 모든 노드에 있을 때만 만든다.
     StateBackup,
@@ -912,6 +915,11 @@ impl TaskOp {
     /// 에이전트 업데이트(계획 140, `node::GUEST_AGENT_UPDATE`)를 모르는 노드가 풀지 못하는 Task인지
     pub fn needs_guest_agent_update(&self) -> bool {
         matches!(self, TaskOp::VmGuestAgentUpdate)
+    }
+
+    /// 무중단 이중화(계획 177, `node::VM_FT`)를 모르는 노드가 풀지 못하는 Task인지
+    pub fn needs_ft(&self) -> bool {
+        matches!(self, TaskOp::VmFtProtect)
     }
 
     /// 에이전트 넣기(계획 96-8, `node::GUEST_TOOLS_INJECT`)를 모르는 노드가 풀지 못하는 Task인지

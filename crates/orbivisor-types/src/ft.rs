@@ -95,6 +95,29 @@ pub enum FtReason {
     },
 }
 
+impl std::fmt::Display for FtReason {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            FtReason::Waiting => "not started yet",
+            FtReason::PeerLost => "the other node stopped answering",
+            FtReason::LinkLost => "the two copies of the VM lost each other",
+            FtReason::Stopped => "the VM is being stopped",
+            FtReason::Restarted => "the VM was restarted on this node after both copies stopped",
+            FtReason::NoRoom => "the other node has no room for the second copy of the VM",
+            FtReason::GuestStalled => "the second copy of the VM does not make progress",
+            FtReason::Failed { message } => message,
+        })
+    }
+}
+
+impl FtReason {
+    pub fn failed(message: impl ToString) -> Self {
+        FtReason::Failed {
+            message: message.to_string(),
+        }
+    }
+}
+
 /// 합칠 것이 남은 노드와 그 볼륨
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]

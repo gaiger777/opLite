@@ -101,6 +101,9 @@ function vmTab(task: Task): string | undefined {
   if (kind === "vm-firmware-reset" || kind === "vm-hotplug") {
     return "hardware";
   }
+  if (kind === "vm-ft-protect") {
+    return "overview";
+  }
   if (kind === "vm-guest-agent-update") {
     return "guest";
   }

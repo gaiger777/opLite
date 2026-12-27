@@ -48,7 +48,7 @@ use crate::firmware::{
     Expect, MAX_TPM_BYTES, PurgeFirmwareRequest, PushFirmwareRequest, TpmStateError,
     TpmStateRequest, UefiVarsError, UefiVarsRequest,
 };
-use crate::ft::{FtBeat, FtBeats};
+use crate::ft::{FtBeat, FtBeats, FtPrepared, FtProgressReply, FtRound};
 use crate::guest::{GuestAgentError, GuestAgentReply, GuestAgentRequest};
 use crate::hardware::{BmcTestRequest, HardwareRequest};
 use crate::metrics::{HistoryError, MetricsReply, PushMetricsHistoryRequest};
@@ -465,6 +465,35 @@ impl Peers {
             })
             .await;
         Ok(reply?.into_inner().beats)
+    }
+
+    /// `addr`의 노드에 이 노드가 주인 VM의 보조를 띄우게 한다.
+    pub async fn ft_prepare(&self, addr: &str, round: FtRound) -> Result<FtPrepared, Status> {
+        let reply = self
+            .send_bulk(addr, |mut client| {
+                let mut req = Request::new(round);
+                req.set_timeout(MIGRATE_INCOMING_TIMEOUT);
+                async move { client.ft_prepare(req).await }
+            })
+            .await;
+        Ok(reply?.into_inner())
+    }
+
+    /// `addr`의 노드에서 도는 보조가 나아간 만큼
+    pub async fn ft_progress(
+        &self,
+        addr: &str,
+        round: FtRound,
+        timeout: Duration,
+    ) -> Result<FtProgressReply, Status> {
+        let reply = self
+            .send_control(addr, Counts::All, |mut client| {
+                let mut req = Request::new(round);
+                req.set_timeout(timeout);
+                async move { within(timeout, client.ft_progress(req)).await }
+            })
+            .await;
+        Ok(reply?.into_inner())
     }
 
     /// 노드 `to`(첫 링크 `addr`)의 Raft 자리(계획 142 넘겨받기 판단). 클러스터 저장소를 열기 전(켜질 때 지킴)에도 부른다.

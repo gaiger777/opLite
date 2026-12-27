@@ -330,6 +330,7 @@ pub(crate) fn build_plan(
                     | TaskOp::NodePackageInstall { .. }
                     | TaskOp::NodeRestart { .. }
                     | TaskOp::VmMoveCold { .. }
+                    | TaskOp::VmFtProtect
             )
         })
         .filter_map(|t| {

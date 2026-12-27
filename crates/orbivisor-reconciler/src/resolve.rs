@@ -219,6 +219,38 @@ pub async fn incoming_spec(
     .await
 }
 
+/// 다른 노드에서 도는 VM의 FT 보조(계획 177)를 이 노드에서 띄울 [`runtime_spec`]. 디스크는 `volumes`(`spec.disks` 순)다.
+pub async fn secondary_spec(
+    cluster: &Cluster,
+    vm: &Vm,
+    volumes: &[Uuid],
+    node: Uuid,
+    mount_root: &Path,
+    storage: &dyn Storage,
+    keys: Option<&dyn KekLookup>,
+) -> Result<VmRuntimeSpec, ResolveError> {
+    if volumes.len() != vm.spec.disks.len() {
+        return Err(ResolveError::DevicesChanged);
+    }
+    let mut vm = vm.clone();
+    let hw = vm.status.hardware.as_mut();
+    let mut running = hw.map_or(&mut [][..], |hw| &mut hw.disks);
+    for (disk, id) in vm.spec.disks.iter_mut().zip(volumes) {
+        let volume = cluster.get::<VolumeSpec>(*id)?;
+        let volume = volume.ok_or_else(|| ResolveError::VolumeNotFound(id.to_string()))?;
+        // 장치가 같은지는 아래에서 본다. 여기서는 같은 디스크의 이름만 바꾼다.
+        if let Some((first, rest)) = std::mem::take(&mut running).split_first_mut() {
+            if first.volume == disk.volume {
+                first.volume = volume.name.clone();
+            }
+            running = rest;
+        }
+        disk.volume = volume.name;
+    }
+    let how = Activate::Secondary;
+    resolve_activated(cluster, &vm, node, mount_root, storage, keys, how).await
+}
+
 /// VM 디스크의 볼륨을 이 노드에서 `share_volume`(`shared`) 또는 `exclusive_volume`으로 바꾼다(라이브
 /// 마이그레이션). 처음 실패에서 멈춘다. 오류는 [`runtime_spec`]처럼 나눈다: 저장소의 일시 오류(다른
 /// 노드가 아직 잠금을 쥐고 있다 등)는 `PoolUnavailable`이다.
@@ -330,6 +362,15 @@ enum Activate {
     Running,
     /// 마이그레이션을 받는다. 공유로 켜고(`share_volume`) 크기 늘리기 Task를 기다린다.
     Incoming,
+    /// 다른 노드에서 도는 VM의 FT 보조. 받을 때처럼 도는 QEMU와 같은 장치로, 제 볼륨이므로 혼자 켠다.
+    Secondary,
+}
+
+impl Activate {
+    /// 다른 노드에서 도는 QEMU와 장치가 같아야 하는지
+    fn mirrors(self) -> bool {
+        matches!(self, Activate::Incoming | Activate::Secondary)
+    }
 }
 
 /// [`runtime_spec`]. `how`에 따라 볼륨을 켠다.
@@ -384,13 +425,13 @@ async fn resolve(
     activated: &mut Vec<(StoragePool, Uuid, ImageFormat)>,
 ) -> Result<VmRuntimeSpec, ResolveError> {
     // 받는 쪽은 스펙의 디스크·NIC로 켜므로 원본 QEMU의 장치와 같아야 한다.
-    if how == Activate::Incoming
+    if how.mirrors()
         && let Some(hw) = &vm.status.hardware
         && !hotplug::devices_match(&vm.spec, hw)
     {
         return Err(ResolveError::DevicesChanged);
     }
-    if how == Activate::Incoming
+    if how.mirrors()
         && let Some(hw) = &vm.status.hardware
         && !hotplug::seed_matches(vm.id, &vm.name, &vm.spec, hw)
     {
@@ -844,7 +885,7 @@ impl<'a> DiskLookup<'a> {
             Activate::Incoming if moved.is_none() => {
                 storage.share_volume(&pool, volume.id, format).await
             }
-            Activate::Incoming | Activate::Start | Activate::Running => {
+            Activate::Incoming | Activate::Secondary | Activate::Start | Activate::Running => {
                 storage.activate_volume(&pool, volume.id, format).await
             }
         };

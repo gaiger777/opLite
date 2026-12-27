@@ -11,16 +11,20 @@ use async_trait::async_trait;
 use orbivisor_cluster::types::Rejection;
 use orbivisor_cluster::{Cluster, ClusterError};
 use orbivisor_driver::ft_gate::{ALIVE, Gate};
-use orbivisor_driver::qemu::ft::FtSeat;
+use orbivisor_driver::migration::MirrorOptions;
+use orbivisor_driver::qemu::ft::{FtLinks, FtProgress, FtSeat, NO_ROOM};
 use orbivisor_driver::{DriverError, Hypervisor, QemuHypervisor, StopMode};
-use orbivisor_peer::{FtBeat, FtSource};
+use orbivisor_peer::{FtBeat, FtPrepared, FtProgressReply, FtRound, FtSource};
 use orbivisor_reconciler::FtGuard;
 use orbivisor_types::ft::{FtEvent, FtFailover, FtReason, FtRefusal, FtState, FtStatus, step};
 use orbivisor_types::runtime::{NicBackend, VmRuntimeSpec};
 use orbivisor_types::storage::VolumeSpec;
-use orbivisor_types::vm::VmSpec;
+use orbivisor_types::vm::{Vm, VmSpec};
+use tokio::sync::watch;
 use tokio::time::Instant;
 use uuid::Uuid;
+
+pub use crate::ft_secondary::FtRoom;
 
 /// 박동을 보내는 간격
 pub const BEAT_EVERY: Duration = Duration::from_millis(200);
@@ -41,6 +45,16 @@ const CATCH_UP: Duration = Duration::from_secs(5);
 /// 주의 QEMU가 꺼진 뒤 보조가 이어 가기를 기다리는 시간. 지나면 보조도 없는 것으로 보고 기록을 쓴 뒤 주의 디스크로 다시 켠다.
 const COLD_START_AFTER: Duration = Duration::from_secs(10);
 
+/// 보조가 이중화를 시작한 기록이 이 노드에 닿기를 기다리는 시간
+const RECORD_WAIT: Duration = Duration::from_secs(10);
+/// 이중화하기 전에 앞 회차의 흔적이 치워지기를 기다리는 시간. 합치기는 이보다 오래 걸려도 기다린다.
+const SETTLE_WAIT: Duration = Duration::from_secs(30);
+/// 보조가 나아가는지 묻는 간격과, 나아가기를 기다리는 시간
+const PROGRESS_EVERY: Duration = Duration::from_millis(500);
+const PROGRESS_WAIT: Duration = Duration::from_secs(30);
+/// 저장소에 쓰지 못했을 때 다시 쓰는 간격
+const WRITE_AGAIN: Duration = Duration::from_secs(1);
+
 /// 관리자가 노드의 QEMU에 시키는 일
 #[async_trait]
 pub trait FtDriver: Send + Sync {
@@ -60,6 +74,21 @@ pub trait FtDriver: Send + Sync {
     async fn refresh(&self, taps: &[String], keep: Duration) -> Result<(), DriverError>;
     /// 이 노드가 맡았던 보조들
     fn seats(&self) -> Vec<FtSeat>;
+    async fn start_secondary(
+        &self,
+        seat: &FtSeat,
+        primary: Uuid,
+        room: &dyn FtRoom,
+    ) -> Result<FtLinks, DriverError>;
+    async fn protect(
+        &self,
+        vm: Uuid,
+        host: &str,
+        links: &FtLinks,
+        opts: &MirrorOptions,
+    ) -> Result<(), DriverError>;
+    async fn unprotect(&self, vm: Uuid) -> Result<(), DriverError>;
+    async fn progress(&self, vm: Uuid) -> Result<FtProgress, DriverError>;
 }
 
 #[async_trait]
@@ -97,6 +126,30 @@ impl FtDriver for QemuHypervisor {
     fn seats(&self) -> Vec<FtSeat> {
         self.seats()
     }
+    async fn start_secondary(
+        &self,
+        seat: &FtSeat,
+        primary: Uuid,
+        room: &dyn FtRoom,
+    ) -> Result<FtLinks, DriverError> {
+        let (host, ports) = room.listen();
+        self.start_secondary(seat, primary, &host, ports).await
+    }
+    async fn protect(
+        &self,
+        vm: Uuid,
+        host: &str,
+        links: &FtLinks,
+        opts: &MirrorOptions,
+    ) -> Result<(), DriverError> {
+        self.protect(vm, host, links, opts).await
+    }
+    async fn unprotect(&self, vm: Uuid) -> Result<(), DriverError> {
+        self.unprotect(vm).await
+    }
+    async fn progress(&self, vm: Uuid) -> Result<FtProgress, DriverError> {
+        self.progress(vm).await
+    }
 }
 
 /// 상대와 이어져 있는지
@@ -125,6 +178,14 @@ pub enum RecordError {
 pub trait FtLink: Send + Sync {
     /// `to`에게 `beats`를 보내고 그 노드의 박동을 받는다.
     async fn beat(&self, to: Uuid, beats: Vec<FtBeat>) -> Result<Vec<FtBeat>, String>;
+}
+
+/// 이중화를 시작하는 주가 보조 노드에 시키는 일
+#[async_trait]
+pub trait FtPartner: Send + Sync {
+    /// 노드 `to`에 보조를 띄우고, 이 노드에서 거기에 닿을 호스트와 보조가 듣는 포트를 돌려준다.
+    async fn prepare(&self, to: Uuid, round: FtRound) -> Result<(String, FtLinks), FtReason>;
+    async fn progress(&self, to: Uuid, round: FtRound) -> FtProgressReply;
 }
 
 /// 답을 기다리는 시간. 이보다 늦은 박동을 기다리느라 다음 것을 미루지 않는다.
@@ -210,6 +271,10 @@ impl Pair {
 pub struct FtManager {
     cluster: Arc<Cluster>,
     driver: Arc<dyn FtDriver>,
+    /// 보조가 쓸 자리. 없으면 이 노드는 보조를 띄우지 않는다.
+    room: Option<Arc<dyn FtRoom>>,
+    /// VM마다의 차례. 손님을 옮기고, 이중화를 시작하고, 보조를 띄우는 일은 한 번에 하나다.
+    turns: Mutex<HashMap<Uuid, Arc<tokio::sync::Mutex<()>>>>,
     seq: AtomicU64,
     pairs: Mutex<HashMap<Uuid, Pair>>,
     guests: Mutex<HashMap<Uuid, Guest>>,
@@ -226,12 +291,24 @@ impl FtManager {
         Self {
             cluster,
             driver,
+            room: None,
+            turns: Mutex::default(),
             seq: AtomicU64::new(now.map_or(0, |d| d.as_millis() as u64)),
             pairs: Mutex::default(),
             guests: Mutex::default(),
             cold: Mutex::default(),
             leaving: AtomicBool::new(false),
         }
+    }
+
+    pub fn with_room(mut self, room: Arc<dyn FtRoom>) -> Self {
+        self.room = Some(room);
+        self
+    }
+
+    async fn turn(&self, vm: Uuid) -> tokio::sync::OwnedMutexGuard<()> {
+        let turn = self.turns.lock().unwrap().entry(vm).or_default().clone();
+        turn.lock_owned().await
     }
 
     /// 이 노드에서 도는 보조를 맡는다.
@@ -397,8 +474,14 @@ impl FtManager {
             .collect()
     }
 
-    /// 맡은 손님을 기록과 상대의 상태에 맞춰 한 걸음 옮긴다. VM마다 하나씩만 부른다. 실패하면 다시 부르면 된다.
+    /// 맡은 손님을 기록과 상대의 상태에 맞춰 한 걸음 옮긴다. 실패하면 다시 부르면 된다.
     pub async fn advance(&self, vm: Uuid) -> Result<(), FtError> {
+        let _turn = self.turn(vm).await;
+        self.go_on(vm).await
+    }
+
+    /// [`Self::advance`]의 걸음. 차례([`Self::turn`])를 쥐고 부른다.
+    async fn go_on(&self, vm: Uuid) -> Result<(), FtError> {
         let Some(guest) = self.guests.lock().unwrap().get(&vm).cloned() else {
             return Ok(());
         };
@@ -547,7 +630,325 @@ impl FtManager {
         let vm = guest.spec.id;
         self.unwatch(vm);
         self.guests.lock().unwrap().remove(&vm);
-        Ok(self.driver.ungate(&guest.spec).await?)
+        self.driver.ungate(&guest.spec).await?;
+        // 이긴 보조는 이미 이 노드의 VM이다. 그 자리는 작업자가 놓는다.
+        let ft = self.ft(vm).map_err(RecordError::from)?;
+        if let (Some(room), Some(volumes)) = (&self.room, &guest.seat)
+            && ft.is_none_or(|ft| ft.primary != self.cluster.id().0)
+        {
+            room.give_back(vm, volumes).await;
+        }
+        Ok(())
+    }
+
+    fn guest(&self, vm: Uuid) -> Option<Guest> {
+        self.guests.lock().unwrap().get(&vm).cloned()
+    }
+
+    /// 이 노드에서 도는 `vm`을 노드 `secondary`의 볼륨 `replicas`와 짝짓는다. 끝나면 보호됨으로 적혀 있고, 실패하거나 `cancel`이 끝나면
+    /// 손님은 혼자 그대로 돌고 까닭이 적혀 있다. 걸리는 동안 이 VM의 차례를 쥔다.
+    pub async fn protect(
+        &self,
+        vm: Uuid,
+        (secondary, replicas): (Uuid, Vec<Uuid>),
+        partner: &dyn FtPartner,
+        mut opts: MirrorOptions,
+        cancel: impl Future<Output = ()>,
+    ) -> Result<(), FtReason> {
+        let _turn = self.turn(vm).await;
+        let before = self.settled(vm).await?;
+        let seed = FtEvent::Seed {
+            secondary,
+            replicas,
+        };
+        let seeded = self.record(vm, before.epoch, seed).await;
+        let (stop, stopped) = watch::channel(false);
+        opts.cancel = Some(stopped.clone());
+        let started = async {
+            let round = FtRound {
+                vm,
+                epoch: seeded.map_err(FtReason::failed)?.epoch,
+            };
+            let pair = self.pair(round, secondary, partner, &opts, stopped);
+            tokio::pin!(pair);
+            // 드라이버가 손님을 멈춘 사이에 버리지 않게, 그만둘 때도 끝나기를 기다린다.
+            let why = tokio::select! {
+                done = &mut pair => return done,
+                () = cancel => FtReason::failed(crate::tasks::failure::CANCELLED),
+                () = self.until_moved(round) => FtReason::failed("fault tolerance was turned off while it was starting"),
+            };
+            stop.send_replace(true);
+            pair.await.map_err(|_| why)
+        };
+        let done = started.await;
+        if let Err(why) = &done {
+            self.end_start(vm, why.clone()).await;
+        }
+        done
+    }
+
+    /// 앞 회차의 흔적을 다 치우고 이 노드 혼자 도는 기록을 돌려준다. 기록이 없으면 처음으로 쓴다.
+    async fn settled(&self, vm: Uuid) -> Result<FtStatus, FtReason> {
+        let me = self.cluster.id().0;
+        let deadline = Instant::now() + SETTLE_WAIT;
+        loop {
+            let ft = match self.ft(vm).map_err(FtReason::failed)? {
+                Some(ft) => ft,
+                None => self.first_record(vm).await.map_err(FtReason::failed)?,
+            };
+            // 차례를 쥐고 있으므로 도는 시작은 없다. 시간 안에 못 쓴 줄 안 기록이 늦게 적힌 것이다.
+            if ft.primary == me && ft.state == FtState::Seeding {
+                self.end_start(vm, FtReason::failed("the start was interrupted"))
+                    .await;
+                continue;
+            }
+            let alone = matches!(ft.state, FtState::Unprotected { .. } | FtState::Solo { .. });
+            if ft.primary != me || !alone {
+                return Err(FtReason::failed(FtRefusal::WrongState));
+            }
+            let done = |g: Guest| g.settled == Some(ft.epoch);
+            if ft.overlay.is_none() && self.guest(vm).is_some_and(done) {
+                return Ok(ft);
+            }
+            let step = self.go_on(vm).await;
+            if Instant::now() >= deadline {
+                step.map_err(FtReason::failed)?;
+                if self.guest(vm).is_none() {
+                    return Err(FtReason::failed("the VM does not run on this node"));
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
+    async fn first_record(&self, vm: Uuid) -> Result<FtStatus, RecordError> {
+        loop {
+            let current = self.cluster.get::<VmSpec>(vm)?;
+            let current = current.ok_or(RecordError::NoRecord)?;
+            if let Some(ft) = current.status.ft {
+                return Ok(ft);
+            }
+            let ft = FtStatus::new(self.cluster.id().0);
+            let mut status = current.status;
+            status.ft = Some(ft.clone());
+            let write = self
+                .cluster
+                .update_status_checked::<VmSpec>(vm, current.revision, &status);
+            match write.await {
+                Ok(_) => return Ok(ft),
+                Err(ClusterError::Rejected(Rejection::RevisionMismatch { actual, .. })) => {
+                    self.cluster.wait_revision(actual, CATCH_UP).await?;
+                }
+                Err(e) => return Err(e.into()),
+            }
+        }
+    }
+
+    /// 기록이 이 회차의 이중화를 더는 가리키지 않게 되면(사용자가 풀었다) 돌아온다.
+    async fn until_moved(&self, round: FtRound) {
+        loop {
+            tokio::time::sleep(PROGRESS_EVERY).await;
+            let seeding = |ft: FtStatus| {
+                ft.epoch == round.epoch && matches!(ft.state, FtState::Seeding | FtState::Protected)
+            };
+            if let Ok(ft) = self.ft(round.vm)
+                && !ft.is_some_and(seeding)
+            {
+                return;
+            }
+        }
+    }
+
+    /// `Seeding`으로 적힌 뒤 보호됨으로 적기까지
+    async fn pair(
+        &self,
+        round: FtRound,
+        secondary: Uuid,
+        partner: &dyn FtPartner,
+        opts: &MirrorOptions,
+        stopped: watch::Receiver<bool>,
+    ) -> Result<(), FtReason> {
+        let vm = round.vm;
+        // 보호됨이 되기 전에 tap에 시간제한이 걸려 있어야 진 쪽의 ARP가 막힌다.
+        self.go_on(vm).await.map_err(FtReason::failed)?;
+        if self.guest(vm).and_then(|g| g.gate) != Some(Gate::Paired) {
+            return Err(FtReason::failed(
+                "the VM stopped while it was being protected",
+            ));
+        }
+        let (host, links) = partner.prepare(secondary, round).await?;
+        if *stopped.borrow() {
+            return Err(FtReason::failed(crate::tasks::failure::CANCELLED));
+        }
+        self.driver
+            .protect(vm, &host, &links, opts)
+            .await
+            .map_err(FtReason::failed)?;
+        self.until_it_runs(round, secondary, partner, &stopped)
+            .await?;
+        loop {
+            match self.record(vm, round.epoch, FtEvent::Protect).await {
+                Ok(_) => return Ok(()),
+                // 썼는지 모르는 채로 물러나면, 늦게 적힌 보호됨을 보고 보조가 도는 손님을 두고 이어 간다.
+                Err(RecordError::Cluster(e)) => {
+                    tracing::warn!(%vm, error = %e, "cannot record yet that the VM is protected; trying again");
+                    tokio::time::sleep(WRITE_AGAIN).await;
+                }
+                Err(e) => {
+                    let ft = self.ft(vm).map_err(FtReason::failed)?;
+                    return match ft {
+                        Some(ft) if (ft.epoch, &ft.state) == (round.epoch, &FtState::Protected) => {
+                            Ok(())
+                        }
+                        _ => Err(FtReason::failed(e)),
+                    };
+                }
+            }
+        }
+    }
+
+    /// 보조의 손님이 두 번 이어 나아가기를 기다린다.
+    async fn until_it_runs(
+        &self,
+        round: FtRound,
+        secondary: Uuid,
+        partner: &dyn FtPartner,
+        stopped: &watch::Receiver<bool>,
+    ) -> Result<(), FtReason> {
+        let deadline = Instant::now() + PROGRESS_WAIT;
+        let (mut last, mut grown) = (None, 0);
+        loop {
+            match partner.progress(secondary, round).await {
+                Ok(p) if p.left => return Err(FtReason::LinkLost),
+                Ok(p) if p.colo => {
+                    grown += u32::from(last.is_some_and(|before| p.vcpu_ns > before));
+                    last = Some(p.vcpu_ns);
+                }
+                Ok(_) => {}
+                Err(e) => {
+                    tracing::debug!(vm = %round.vm, error = %e, "cannot ask the secondary how far it is");
+                }
+            }
+            if grown >= 2 {
+                return Ok(());
+            }
+            if *stopped.borrow() {
+                return Err(FtReason::failed(crate::tasks::failure::CANCELLED));
+            }
+            if Instant::now() >= deadline {
+                return Err(FtReason::GuestStalled);
+            }
+            tokio::time::sleep(PROGRESS_EVERY).await;
+        }
+    }
+
+    /// 끊긴 시작을 치운다: 짝의 흔적을 걷고 까닭을 적는다. 데몬이 다시 떠 끊긴 Task의 정리도 부른다.
+    pub async fn fail_start(&self, vm: Uuid, why: FtReason) {
+        let _turn = self.turn(vm).await;
+        self.end_start(vm, why).await;
+    }
+
+    async fn end_start(&self, vm: Uuid, why: FtReason) {
+        let me = self.cluster.id().0;
+        loop {
+            let ft = match self.ft(vm) {
+                Ok(Some(ft)) if ft.primary == me && ft.state == FtState::Seeding => ft,
+                Ok(_) => return,
+                Err(e) => {
+                    tracing::error!(%vm, error = %e, "cannot read the record of a fault tolerant VM");
+                    return;
+                }
+            };
+            // 못 걷은 것은 기록을 본 걸음이 끝까지 걷는다.
+            match self.driver.unprotect(vm).await {
+                Ok(()) | Err(DriverError::NotRunning(_)) => {}
+                Err(e) => tracing::warn!(%vm, error = %e, "cannot clear a failed start yet"),
+            }
+            // 보조는 이 기록을 보고 스스로 물러난다.
+            match self.record(vm, ft.epoch, FtEvent::Fail(why.clone())).await {
+                Err(RecordError::Cluster(e)) => {
+                    tracing::warn!(%vm, error = %e, "cannot record yet that the VM is not protected; trying again");
+                    tokio::time::sleep(WRITE_AGAIN).await;
+                }
+                _ => return,
+            }
+        }
+    }
+
+    /// 기록이 `from`의 이 회차와 이 노드를 짝으로 가리키는 VM. 아니면 까닭
+    fn my_round(&self, from: Uuid, round: FtRound) -> Result<Option<Vm>, FtReason> {
+        let read = self.cluster.get::<VmSpec>(round.vm);
+        let vm = read.map_err(FtReason::failed)?;
+        let Some(ft) = vm.as_ref().and_then(|v| v.status.ft.as_ref()) else {
+            return Ok(None);
+        };
+        if ft.epoch < round.epoch {
+            return Ok(None);
+        }
+        let mine =
+            (ft.epoch, ft.primary, ft.secondary) == (round.epoch, from, Some(self.cluster.id().0));
+        match mine && matches!(ft.state, FtState::Seeding | FtState::Protected) {
+            true => Ok(vm),
+            false => Err(FtReason::failed(
+                "the record does not name these two nodes for this start",
+            )),
+        }
+    }
+
+    async fn prepare_seat(&self, from: Uuid, round: FtRound) -> FtPrepared {
+        let vm = round.vm;
+        let room = self.room.as_ref();
+        let room = room.ok_or_else(|| FtReason::failed("this node cannot run a secondary"))?;
+        let deadline = Instant::now() + RECORD_WAIT;
+        while self.my_round(from, round)?.is_none() {
+            if Instant::now() >= deadline {
+                return Err(FtReason::failed("the record did not arrive in time"));
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let _turn = self.turn(vm).await;
+        // 진 보조를 치우는 일이 끝나기 전에 띄우면 그 정리가 새것을 지운다.
+        let deadline = Instant::now() + SETTLE_WAIT;
+        while let Some(old) = self.guest(vm) {
+            if old.epoch >= round.epoch || Instant::now() >= deadline {
+                return Err(FtReason::failed(
+                    "another copy of the VM is still on this node",
+                ));
+            }
+            if let Err(e) = self.go_on(vm).await {
+                tracing::warn!(%vm, error = %e, "cannot clear the last secondary yet");
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        // 기다리는 사이 바뀌었을 수 있다.
+        let current = self.my_round(from, round)?;
+        let Some((current, ft)) = current.and_then(|v| Some((v.clone(), v.status.ft?))) else {
+            return Err(FtReason::failed("the VM is gone"));
+        };
+        if ft.state != FtState::Seeding {
+            return Err(FtReason::failed(FtRefusal::WrongState));
+        }
+        let seat = room.take(&current, round.epoch, &ft.replicas).await?;
+        match self
+            .driver
+            .start_secondary(&seat, from, room.as_ref())
+            .await
+        {
+            Ok(links) => {
+                tracing::info!(%vm, epoch = round.epoch, primary = %from, "this node holds the secondary of a fault tolerant VM");
+                self.take_seat(seat);
+                Ok(links)
+            }
+            Err(e) => {
+                room.give_back(vm, &seat.volumes).await;
+                let e = e.to_string();
+                tracing::warn!(%vm, error = %e, "cannot start the secondary of a fault tolerant VM");
+                Err(match e.contains(NO_ROOM) {
+                    true => FtReason::NoRoom,
+                    false => FtReason::Failed { message: e },
+                })
+            }
+        }
     }
 
     fn mark_left(&self, vm: Uuid) {
@@ -854,5 +1255,21 @@ impl FtSource for FtManager {
     async fn beat(&self, from: Uuid, beats: Vec<FtBeat>) -> Vec<FtBeat> {
         self.hear(from, &beats);
         self.beats_for(from)
+    }
+
+    async fn prepare(&self, from: Uuid, round: FtRound) -> FtPrepared {
+        self.prepare_seat(from, round).await
+    }
+
+    async fn progress(&self, from: Uuid, round: FtRound) -> FtProgressReply {
+        match self.my_round(from, round) {
+            Ok(Some(_)) => {}
+            Ok(None) => return Err("the record did not arrive yet".into()),
+            Err(e) => return Err(e.to_string()),
+        }
+        self.driver
+            .progress(round.vm)
+            .await
+            .map_err(|e| e.to_string())
     }
 }

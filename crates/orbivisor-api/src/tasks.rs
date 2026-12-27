@@ -22,6 +22,7 @@ mod firmware;
 mod fleet_migrate;
 pub(crate) mod fleet_move;
 pub(crate) mod fleet_receive;
+pub(crate) mod ft_protect;
 mod hotplug;
 mod import;
 pub(crate) mod live_restore;
@@ -317,6 +318,9 @@ pub(crate) async fn create_task_with_id(
     if op.needs_containers() {
         crate::cluster::require_feature(cluster, orbivisor_types::node::CONTAINERS)?;
     }
+    if op.needs_ft() {
+        crate::cluster::require_feature(cluster, orbivisor_types::node::VM_FT)?;
+    }
     // 상태 백업 Task도 옛 노드가 풀지 못한다(계획 143).
     if op.needs_state_backup() {
         crate::cluster::require_feature(cluster, orbivisor_types::node::STATE_BACKUP)?;
@@ -354,6 +358,8 @@ pub struct TaskRunnerConfig {
     /// 라이브 마이그레이션을 보낼 때 대상 노드를 부르는 노드 간 클라이언트. 없으면 마이그레이션 Task는
     /// 실패한다.
     pub peers: Option<Arc<Peers>>,
+    /// 이 노드의 무중단 이중화 관리자(계획 177). 없으면 이중화 Task는 실패한다.
+    pub ft: Option<Arc<crate::ft::FtManager>>,
     /// 마이그레이션을 보내는 대역폭 상한(바이트/초). `None`이면 QEMU 기본값
     pub migration_bandwidth: Option<u64>,
     /// 마이그레이션이 이 시간 안에 끝나지 않으면 취소한다. 마이그레이션 Task는 `timeout` 대신 이것을 쓴다.
@@ -470,6 +476,7 @@ impl TaskRunnerConfig {
             orphan_retry: Duration::from_secs(60),
             tag_sweep: Duration::from_secs(30 * 60),
             peers: None,
+            ft: None,
             migration_bandwidth: None,
             migration_timeout: Duration::from_secs(30 * 60),
             migration_disk_timeout: Duration::from_secs(12 * 3600),
@@ -913,6 +920,12 @@ async fn volumes_in_use(ctx: &Ctx) -> Result<(HashSet<Uuid>, HashMap<Uuid, Image
     }
     let by_name: HashMap<&str, Uuid> = volumes.iter().map(|v| (v.name.as_str(), v.id)).collect();
     for vm in &vms {
+        // FT의 보조, 또는 이긴 뒤 스펙이 아직 따라오지 않은 쪽
+        if let Some(ft) = &vm.status.ft
+            && (ft.primary == me || ft.secondary == Some(me))
+        {
+            in_use.extend(ft_protect::held(ft));
+        }
         let used = task_vms.contains(&vm.id)
             || running.iter().any(|r| r.id == vm.id)
             || (vm.spec.node == Some(me) && vm.spec.power == PowerState::Running)
@@ -1075,6 +1088,7 @@ fn queue(ctx: &Ctx, task: &Task) -> Option<Uuid> {
                 | TaskOp::VmFleetMove { .. }
                 | TaskOp::VmMoveCold { .. }
                 | TaskOp::VmGuestAgentUpdate
+                | TaskOp::VmFtProtect
         );
         let backup_queue = matches!(
             task.spec.op,
@@ -1194,6 +1208,8 @@ async fn execute(ctx: &Ctx, task: Task, resume: bool) {
             | TaskOp::VolumeCopy { .. }
             // 클러스터 사이 라이브 옮기기(계획 90-7)는 마이그레이션처럼 단계마다 한도가 있고 확정 중에 버리면 안 된다.
             | TaskOp::VmFleetMigrate { .. }
+            // 이중화 시작(계획 177)도 디스크·메모리 크기만큼 걸리고 단계마다 한도가 있다.
+            | TaskOp::VmFtProtect
             // 에이전트 넣기(계획 96-8)는 도우미 부팅·답마다 한도가 있다.
             | TaskOp::VmTemplateTools
             // 꺼진 채 클러스터 사이 옮기기(계획 90-8)도 디스크 크기만큼 보낸다(확정 모호는 `COMMIT_WAIT`).
@@ -1450,6 +1466,9 @@ async fn cleanup(ctx: &Ctx, task: &Task, error: &str, unfinished: bool, code: Op
     }
     if let TaskOp::VmFleetMigrate { remote, .. } = task.spec.op {
         fleet_migrate::discard(ctx, task, remote, error).await;
+    }
+    if task.spec.op == TaskOp::VmFtProtect {
+        ft_protect::discard(ctx, task, error).await;
     }
     if let TaskOp::VmFleetMove { remote, .. } = task.spec.op {
         fleet_move::discard(ctx, task, remote, error).await;
@@ -1908,6 +1927,7 @@ async fn perform(ctx: &Ctx, task: &Task, resume: bool) -> Result<Option<String>,
         }
         // 꺼서 옮기기(계획 94-5)
         TaskOp::VmMoveCold { node } => Box::pin(move_cold::run(ctx, task, *node)).await,
+        TaskOp::VmFtProtect => Box::pin(ft_protect::run(ctx, task)).await,
         TaskOp::VmEncrypt { provider } => {
             Box::pin(encrypt::run(ctx, task, Some(provider.as_str()))).await
         }

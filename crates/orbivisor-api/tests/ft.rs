@@ -10,15 +10,16 @@ use async_trait::async_trait;
 
 use common::{Env, vm_request};
 use orbivisor_api::ft::{
-    BEAT_EVERY, Contact, FtDriver, FtLink, FtManager, RESTART_GRACE, RecordError,
+    BEAT_EVERY, Contact, FtDriver, FtLink, FtManager, FtPartner, FtRoom, RESTART_GRACE, RecordError,
 };
 use orbivisor_cluster::memnet::MemRouter;
 use orbivisor_cluster::types::{NodeId, OrbNode};
 use orbivisor_cluster::{Cluster, ClusterConfig};
 use orbivisor_driver::DriverError;
 use orbivisor_driver::ft_gate::Gate;
-use orbivisor_driver::qemu::ft::FtSeat;
-use orbivisor_peer::FtBeat;
+use orbivisor_driver::migration::MirrorOptions;
+use orbivisor_driver::qemu::ft::{FtLinks, FtProgress, FtSeat};
+use orbivisor_peer::{FtBeat, FtProgressReply, FtRound, FtSource};
 use orbivisor_reconciler::FtGuard;
 use orbivisor_types::ft::{FtEvent, FtOverlay, FtReason, FtRefusal, FtState, FtStatus};
 use orbivisor_types::runtime::{NicBackend, RuntimeNic, VmRuntimeSpec};
@@ -460,9 +461,32 @@ struct Fake {
     unattached: Mutex<bool>,
     /// 남은 횟수만큼 짝을 풀지 못한다.
     stuck: Mutex<u32>,
+    start: Mutex<Start>,
+    /// 두 노드의 호출을 차례대로, 부른 때의 기록과 함께
+    calls: Arc<Mutex<Vec<String>>>,
+    cluster: Mutex<Option<Arc<Cluster>>>,
+}
+
+/// 이중화를 시작할 때 가짜 QEMU가 할 일
+#[derive(Default)]
+struct Start {
+    vcpu_ns: u64,
+    stalled: bool,
+    refuses: Option<&'static str>,
+    /// `protect`가 그만두라고 할 때까지 끝나지 않는다.
+    hangs: bool,
 }
 
 impl Fake {
+    /// 부른 일과 그때의 기록
+    fn call(&self, what: &str, vm: Uuid) {
+        let cluster = self.cluster.lock().unwrap().clone();
+        let ft = cluster.and_then(|c| c.get::<VmSpec>(vm).unwrap()?.status.ft);
+        let state = ft.map(|ft| serde_json::to_value(ft.state).unwrap()["kind"].clone());
+        let state = state.as_ref().and_then(|s| s.as_str()).unwrap_or("none");
+        self.calls.lock().unwrap().push(format!("{what} @{state}"));
+    }
+
     fn side(&self, vm: Uuid) -> Side {
         self.sides.lock().unwrap().entry(vm).or_default().clone()
     }
@@ -575,6 +599,373 @@ impl FtDriver for Fake {
     fn seats(&self) -> Vec<FtSeat> {
         self.seats.lock().unwrap().clone()
     }
+
+    async fn start_secondary(
+        &self,
+        seat: &FtSeat,
+        _: Uuid,
+        _: &dyn FtRoom,
+    ) -> Result<FtLinks, DriverError> {
+        let vm = seat.spec.id;
+        self.call("start_secondary", vm);
+        assert!(!self.dead.lock().unwrap().contains(&vm), "두 벌을 띄운다");
+        if let Some(why) = self.start.lock().unwrap().refuses {
+            return Err(DriverError::InvalidSpec(why.into()));
+        }
+        self.edit(vm, "start_secondary", |s| s.killed = false);
+        Ok(LINKS)
+    }
+
+    async fn protect(
+        &self,
+        vm: Uuid,
+        host: &str,
+        links: &FtLinks,
+        opts: &MirrorOptions,
+    ) -> Result<(), DriverError> {
+        assert_eq!((host, links), ("b", &LINKS));
+        self.call("protect", vm);
+        assert!(
+            self.side(vm).timed,
+            "tap에 시간제한이 먼저 걸려 있어야 한다"
+        );
+        self.edit(vm, "protect", |_| {});
+        if self.start.lock().unwrap().hangs {
+            let mut stop = opts.cancel.clone().unwrap();
+            stop.wait_for(|stop| *stop).await.unwrap();
+            return Err(DriverError::Migration("cancelled".into()));
+        }
+        Ok(())
+    }
+
+    async fn unprotect(&self, vm: Uuid) -> Result<(), DriverError> {
+        self.edit(vm, "unprotect", |_| {});
+        Ok(())
+    }
+
+    async fn progress(&self, vm: Uuid) -> Result<FtProgress, DriverError> {
+        self.call("progress", vm);
+        let mut start = self.start.lock().unwrap();
+        start.vcpu_ns += u64::from(!start.stalled);
+        Ok(FtProgress {
+            colo: true,
+            left: false,
+            vcpu_ns: start.vcpu_ns,
+        })
+    }
+}
+
+const LINKS: FtLinks = FtLinks {
+    migrate: 1,
+    nbd: 2,
+    mirror: vec![],
+    compare: vec![],
+};
+
+/// 보조의 자리. 잡은 것과 놓은 것을 센다.
+#[derive(Default)]
+struct Room {
+    taken: Mutex<Vec<Uuid>>,
+    full: Mutex<bool>,
+}
+
+#[async_trait]
+impl FtRoom for Room {
+    fn listen(&self) -> (String, std::ops::RangeInclusive<u16>) {
+        ("b".into(), 1..=9)
+    }
+    async fn take(&self, vm: &Vm, epoch: u64, volumes: &[Uuid]) -> Result<FtSeat, FtReason> {
+        if *self.full.lock().unwrap() {
+            return Err(FtReason::NoRoom);
+        }
+        self.taken.lock().unwrap().extend(volumes);
+        Ok(FtSeat {
+            epoch,
+            volumes: volumes.to_vec(),
+            spec: runtime(vm.id),
+        })
+    }
+    async fn give_back(&self, _: Uuid, volumes: &[Uuid]) {
+        self.taken.lock().unwrap().retain(|v| !volumes.contains(v));
+    }
+}
+
+/// 노드 1이 노드 2의 관리자를 RPC 없이 바로 부른다.
+struct Direct(Arc<FtManager>);
+
+#[async_trait]
+impl FtPartner for Direct {
+    async fn prepare(&self, _: Uuid, round: FtRound) -> Result<(String, FtLinks), FtReason> {
+        let links = self.0.prepare(id(1).0, round).await?;
+        Ok(("b".into(), links))
+    }
+    async fn progress(&self, _: Uuid, round: FtRound) -> FtProgressReply {
+        FtSource::progress(&*self.0, id(1).0, round).await
+    }
+}
+
+/// 노드 1에서 도는 VM과, 보조를 받을 노드 2
+struct Two {
+    rig: Rig,
+    a: Arc<FtManager>,
+    b: Arc<FtManager>,
+    on_a: Arc<Fake>,
+    on_b: Arc<Fake>,
+    room: Arc<Room>,
+}
+
+impl Two {
+    async fn start() -> Self {
+        let rig = Rig::start().await;
+        let (a, on_a) = fake(&rig, 1);
+        let room = Arc::new(Room::default());
+        let on_b = Arc::new(Fake {
+            calls: on_a.calls.clone(),
+            ..Fake::default()
+        });
+        for (n, driver) in [&on_a, &on_b].into_iter().enumerate() {
+            *driver.cluster.lock().unwrap() = Some(rig.nodes[n].clone());
+        }
+        let b = FtManager::new(rig.nodes[1].clone(), on_b.clone()).with_room(room.clone());
+        a.running(&runtime(rig.vm));
+        Self {
+            rig,
+            a,
+            b: Arc::new(b),
+            on_a,
+            on_b,
+            room,
+        }
+    }
+
+    async fn protect(&self, cancel: impl Future<Output = ()>) -> Result<(), FtReason> {
+        let to = (id(2).0, vec![VOL]);
+        let partner = Direct(self.b.clone());
+        let opts = MirrorOptions {
+            speed: None,
+            timeout: Duration::from_secs(60),
+            stall: Duration::from_secs(60),
+            progress: None,
+            cancel: None,
+        };
+        self.a
+            .protect(self.rig.vm, to, &partner, opts, cancel)
+            .await
+    }
+
+    /// 두 데몬이 하듯 보조가 걸으며 서로 박동을 보낸다.
+    fn beating(&self) -> tokio::task::JoinSet<()> {
+        let (a, b, vm) = (self.a.clone(), self.b.clone(), self.rig.vm);
+        let mut beating = tokio::task::JoinSet::new();
+        beating.spawn(async move {
+            loop {
+                b.advance(vm).await.unwrap();
+                b.hear(id(1).0, &a.beats_for(id(2).0));
+                a.hear(id(2).0, &b.beats_for(id(1).0));
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        });
+        beating
+    }
+
+    /// `protect`가 드라이버까지 간 뒤
+    async fn until_pairing(&self) {
+        while !self.on_a.side(self.rig.vm).log.contains(&"protect") {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+
+    /// 보조가 남지 않았고 주의 손님은 그대로 돈다.
+    async fn nothing_left(&self, when: &str) {
+        let vm = self.rig.vm;
+        self.rig.all_at(self.rig.nodes[0].revision()).await;
+        self.b.advance(vm).await.unwrap();
+        assert!(!self.b.knows(vm), "{when}: 보조가 남았다");
+        assert!(self.room.taken.lock().unwrap().is_empty(), "{when}: 자리");
+        let log = self.on_b.side(vm).log;
+        let last = |what| log.iter().rposition(|l| *l == what);
+        assert!(last("kill") >= last("start_secondary"), "{when}: {log:?}");
+        self.a.advance(vm).await.unwrap();
+        let side = self.on_a.side(vm);
+        assert!(side.open && !side.timed && !side.killed, "{when}: {side:?}");
+        let log = side.log;
+        let last = |what| log.iter().rposition(|l| *l == what);
+        assert!(last("unprotect") >= last("protect"), "{when}: {log:?}");
+    }
+}
+
+/// 기록 → tap → 보조 → 짝짓기 → 나아감 → 보호됨의 차례를 지키고, 보조가 나아가지 않으면 보호됨으로 적지 않는다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn protects_in_order() {
+    let two = Two::start().await;
+    let vm = two.rig.vm;
+    let _beating = two.beating();
+    two.protect(std::future::pending()).await.unwrap();
+    let ft = two.rig.ft(1);
+    assert_eq!((ft.epoch, &ft.state), (1, &FtState::Protected));
+    assert_eq!(
+        (ft.secondary, &ft.replicas[..]),
+        (Some(id(2).0), &[VOL][..])
+    );
+    let calls = two.on_a.calls.lock().unwrap().clone();
+    let want = [
+        "start_secondary",
+        "protect",
+        "progress",
+        "progress",
+        "progress",
+    ];
+    assert_eq!(calls, want.map(|c| format!("{c} @seeding")));
+    assert_eq!(*two.room.taken.lock().unwrap(), [VOL]);
+    // 두 쪽 다 짝으로 돈다.
+    two.a.advance(vm).await.unwrap();
+    two.b.advance(vm).await.unwrap();
+    assert_eq!(two.a.contact(vm), Some(Contact::Alive));
+    assert_eq!(two.b.contact(vm), Some(Contact::Alive));
+    assert!(two.on_a.side(vm).timed);
+
+    // 이미 보호되면 다시 시작하지 않는다.
+    two.protect(std::future::pending()).await.unwrap_err();
+    assert_eq!(two.rig.ft(1), ft);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_secondary_that_stands_still_is_not_protection() {
+    let two = Two::start().await;
+    two.on_b.start.lock().unwrap().stalled = true;
+    let why = two.protect(std::future::pending()).await.unwrap_err();
+    assert_eq!(why, FtReason::GuestStalled);
+    let state = FtState::Unprotected { reason: why };
+    assert_eq!(two.rig.ft(1).state, state);
+    two.nothing_left("나아가지 않음").await;
+}
+
+/// 어느 단계에서 실패하거나 끊겨도 보조와 그 자리가 남지 않고, 주는 까닭과 함께 혼자 그대로 돈다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_failed_or_cancelled_start_leaves_nothing() {
+    let two = Two::start().await;
+    let vm = two.rig.vm;
+    let reason = || match two.rig.ft(1).state {
+        FtState::Unprotected { reason } => reason,
+        other => panic!("{other:?}"),
+    };
+
+    *two.room.full.lock().unwrap() = true;
+    two.protect(std::future::pending()).await.unwrap_err();
+    assert_eq!(reason(), FtReason::NoRoom);
+    two.nothing_left("자리 없음").await;
+    *two.room.full.lock().unwrap() = false;
+
+    two.on_b.start.lock().unwrap().refuses = Some("not enough space in /x");
+    two.protect(std::future::pending()).await.unwrap_err();
+    assert_eq!(reason(), FtReason::NoRoom);
+    two.on_b.start.lock().unwrap().refuses = Some("bad volume");
+    let why = two.protect(std::future::pending()).await.unwrap_err();
+    assert!(why.to_string().contains("bad volume"), "{why}");
+    assert_eq!(reason(), why);
+    two.nothing_left("보조가 뜨지 않음").await;
+    two.on_b.start.lock().unwrap().refuses = None;
+
+    two.on_a.start.lock().unwrap().hangs = true;
+    let why = two.protect(two.until_pairing()).await.unwrap_err();
+    assert!(why.to_string().contains("cancelled"), "{why}");
+    assert_eq!(reason(), why);
+    two.nothing_left("취소").await;
+
+    // 복사하는 중에 사용자가 푼다.
+    two.on_a.sides.lock().unwrap().remove(&vm);
+    let paused = async {
+        two.until_pairing().await;
+        let epoch = two.rig.ft(1).epoch;
+        let pause = FtEvent::Pause { task: None };
+        two.a.record(vm, epoch, pause).await.unwrap();
+    };
+    let (done, ()) = tokio::join!(two.protect(std::future::pending()), paused);
+    done.unwrap_err();
+    let ft = two.rig.ft(1);
+    assert_eq!(ft.state, FtState::Paused { task: None });
+    // 짝의 흔적은 기록을 본 걸음이 걷는다.
+    two.a.advance(vm).await.unwrap();
+    assert!(two.on_a.side(vm).log.ends_with(&["merge", "discard"]));
+    two.rig.all_at(two.rig.nodes[0].revision()).await;
+    two.b.advance(vm).await.unwrap();
+    assert!(!two.b.knows(vm) && two.room.taken.lock().unwrap().is_empty());
+    let resume = FtEvent::Resume { task: None };
+    two.a.record(vm, ft.epoch, resume).await.unwrap();
+
+    // 데몬이 다시 뜬다.
+    two.on_a.sides.lock().unwrap().remove(&vm);
+    tokio::select! {
+        _ = two.protect(std::future::pending()) => panic!("끝나지 않아야 한다"),
+        () = two.until_pairing() => {}
+    }
+    assert_eq!(two.rig.ft(1).state, FtState::Seeding);
+    let again = Arc::new(FtManager::new(two.rig.nodes[0].clone(), two.on_a.clone()));
+    again.running(&runtime(vm));
+    again.advance(vm).await.unwrap();
+    again.fail_start(vm, FtReason::failed("interrupted")).await;
+    assert_eq!(reason(), FtReason::failed("interrupted"));
+    let two = Two { a: again, ..two };
+    two.nothing_left("데몬 재시작").await;
+
+    // 그 뒤에도, 못 쓴 줄 안 시작이 늦게 적혔어도 다시 시작할 수 있다.
+    two.rig.put(two.rig.ft(1).epoch + 1, FtState::Seeding).await;
+    two.on_a.start.lock().unwrap().hangs = false;
+    two.protect(std::future::pending()).await.unwrap();
+    assert_eq!(two.rig.ft(1).state, FtState::Protected);
+}
+
+/// 기록이 주로 적은 노드가 그 회차를 말할 때만, 기록이 보조로 적은 노드가 띄운다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn only_the_recorded_primary_may_prepare() {
+    let two = Two::start().await;
+    let vm = two.rig.vm;
+    two.rig.put(4, FtState::Seeding).await;
+    let round = |epoch| FtRound { vm, epoch };
+    two.b.prepare(id(3).0, round(4)).await.unwrap_err();
+    two.b.prepare(id(1).0, round(3)).await.unwrap_err();
+    let c = FtManager::new(two.rig.nodes[2].clone(), two.on_b.clone());
+    let c = c.with_room(two.room.clone());
+    c.prepare(id(1).0, round(4)).await.unwrap_err();
+    FtSource::progress(&*two.b, id(3).0, round(4))
+        .await
+        .unwrap_err();
+    assert!(two.on_b.calls.lock().unwrap().is_empty());
+    for state in [
+        FtState::Protected,
+        FtState::Paused { task: None },
+        solo(1, FtReason::PeerLost),
+    ] {
+        two.rig.put(4, state).await;
+        two.b.prepare(id(1).0, round(4)).await.unwrap_err();
+    }
+    assert!(two.on_b.calls.lock().unwrap().is_empty());
+    two.rig.put(4, FtState::Seeding).await;
+    assert_eq!(two.b.prepare(id(1).0, round(4)).await, Ok(LINKS));
+    // 답을 잃고 다시 부른 것에 또 띄우지 않는다.
+    two.b.prepare(id(1).0, round(4)).await.unwrap_err();
+    assert_eq!(two.on_b.calls.lock().unwrap().len(), 1);
+}
+
+/// 진 보조를 다 치운 뒤에 새 보조를 띄운다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_new_secondary_waits_for_the_old_one_to_go() {
+    let two = Two::start().await;
+    let vm = two.rig.vm;
+    two.b.take_seat(seat(vm, 2));
+    two.rig.put(4, FtState::Seeding).await;
+    let round = FtRound { vm, epoch: 4 };
+    // 걸음과 겹쳐도 차례가 섞이지 않는다.
+    let (links, stepped) = tokio::join!(two.b.prepare(id(1).0, round), two.b.advance(vm));
+    links.unwrap();
+    stepped.unwrap();
+    two.b.advance(vm).await.unwrap();
+    let side = two.on_b.side(vm);
+    assert!(two.b.knows(vm) && !side.killed);
+    let log = side.log;
+    let at = |what| log.iter().rposition(|l| *l == what).unwrap();
+    assert!(at("ungate") < at("start_secondary"), "{log:?}");
+    assert!(at("kill") < at("discard") && at("discard") < at("ungate"));
 }
 
 /// `n`번 노드의 관리자와 가짜 드라이버
