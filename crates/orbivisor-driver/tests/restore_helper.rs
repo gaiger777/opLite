@@ -823,7 +823,7 @@ async fn a_guest_root_cannot_lead_the_helper_outside() {
 #[tokio::test]
 async fn a_container_starts_with_its_own_kernel() {
     use orbivisor_driver::{RuntimeStatus, StopMode};
-    use tokio::io::AsyncReadExt;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let Some(e) = env().await else { return };
     let fixture = e.fixtures.join("container-root.img");
     if !fixture.exists() {
@@ -849,8 +849,9 @@ async fn a_container_starts_with_its_own_kernel() {
     let hv = hv.with_images(images.clone());
     let started = Instant::now();
     hv.start(&vm, None).await.unwrap();
-    let serial = e.root.join("run/vm").join(id.to_string()).join("tty.sock");
-    let mut console = tokio::net::UnixStream::connect(&serial).await.unwrap();
+    let mut console = tokio::net::UnixStream::connect(hv.console_endpoint(id).await.unwrap())
+        .await
+        .unwrap();
     let mut seen = String::new();
     let mut buf = [0; 4096];
     while !seen.contains("login: ") {
@@ -865,6 +866,19 @@ async fn a_container_starts_with_its_own_kernel() {
     let hv = QemuHypervisor::new(e.config.clone()).await.unwrap();
     let state = async || hv.inspect(id).await.unwrap().map(|s| s.status);
     assert_eq!(state().await, Some(RuntimeStatus::Running));
+    let mut console = tokio::net::UnixStream::connect(hv.console_endpoint(id).await.unwrap())
+        .await
+        .unwrap();
+    console.write_all(b"\x00\x00\x01\n").await.unwrap();
+    let n = tokio::time::timeout(Duration::from_secs(10), console.read(&mut buf)).await;
+    assert!(n.expect("the console answers after reattaching").unwrap() > 0);
+    let log = e
+        .root
+        .join("state/vm")
+        .join(id.to_string())
+        .join("serial.log");
+    let log = std::fs::read(log).unwrap();
+    assert!(String::from_utf8_lossy(&log).contains("login: "));
     let stopping = Instant::now();
     hv.stop(id, StopMode::Acpi).await.unwrap();
     while state().await.is_some() {

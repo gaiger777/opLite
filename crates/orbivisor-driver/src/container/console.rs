@@ -7,13 +7,16 @@
 
 use std::collections::VecDeque;
 use std::io;
+#[cfg(target_os = "linux")]
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+#[cfg(target_os = "linux")]
 use rustix::termios::Winsize;
+#[cfg(target_os = "linux")]
 use tokio::io::unix::AsyncFd;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
@@ -28,7 +31,7 @@ const MAX_SIZE: u16 = 1000;
 
 /// 붙은 쪽이 보낸 것
 #[derive(Debug, PartialEq, Eq)]
-pub(super) enum Input {
+pub(crate) enum Input {
     Keys(Vec<u8>),
     Size { cols: u16, rows: u16 },
 }
@@ -55,7 +58,7 @@ impl Input {
 }
 
 #[derive(Clone)]
-pub(super) struct Console {
+pub(crate) struct Console {
     shared: Arc<Mutex<Shared>>,
     input: mpsc::Sender<Input>,
 }
@@ -66,7 +69,7 @@ struct Shared {
 }
 
 impl Console {
-    /// `path`에서 듣기 시작한다. 받은 것은 돌려준 통로로 온다.
+    /// `path`에서 듣기 시작한다. 받은 것은 돌려준 통로로 온다. 그것을 버리면 듣기와 붙은 연결이 끝난다.
     pub fn listen(path: &Path) -> io::Result<(Self, mpsc::Receiver<Input>)> {
         match std::fs::remove_file(path) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
@@ -85,7 +88,11 @@ impl Console {
         let served = console.clone();
         tokio::spawn(async move {
             loop {
-                match listener.accept().await {
+                let accepted = tokio::select! {
+                    accepted = listener.accept() => accepted,
+                    () = served.input.closed() => return,
+                };
+                match accepted {
                     Ok((stream, _)) => {
                         tokio::spawn(served.clone().serve(stream));
                     }
@@ -137,10 +144,12 @@ impl Console {
         tokio::select! {
             () = send => {}
             () = receive => {}
+            () = self.input.closed() => {}
         }
     }
 }
 
+#[cfg(target_os = "linux")]
 /// 컨테이너가 도는 동안 pty `pty`와 콘솔을 잇는다. 끝나지 않는다(부르는 쪽이 버린다).
 pub(super) async fn pump(
     pty: OwnedFd,
@@ -195,7 +204,9 @@ pub(super) async fn pump(
 
 #[cfg(test)]
 mod tests {
+    #[cfg(target_os = "linux")]
     use std::io::Write as _;
+    #[cfg(target_os = "linux")]
     use std::os::fd::AsRawFd;
 
     use super::*;
@@ -274,6 +285,7 @@ mod tests {
         }
     }
 
+    #[cfg(target_os = "linux")]
     /// 로그인 화면이 다시 뜨는 사이 안쪽이 잠깐 닫혀도 이어서 받고, 노는 동안 같은 스레드의 다른 일을 굶기지 않는다.
     #[test]
     fn the_terminal_may_close_and_open_again() {

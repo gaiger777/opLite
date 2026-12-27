@@ -3,8 +3,7 @@
 
 mod build;
 mod config;
-#[cfg(target_os = "linux")]
-mod console;
+pub(crate) mod console;
 mod driver;
 mod ended;
 mod ids;

@@ -56,6 +56,7 @@ use crate::tpm::{self, SwtpmConfig, vm_tpm_dir};
 mod agent;
 mod disk_move;
 mod live_restore;
+mod serial_console;
 mod store_backup;
 // VM 로그 파일 돌리기·줄이기·읽기(계획 138-2)
 pub(crate) mod vm_log;
@@ -405,6 +406,8 @@ struct VmHandle {
     agent_pick: std::sync::Mutex<AgentPick>,
     /// 디스크(QEMU 번호 `disk{i}`)마다의 I/O 오류(계획 109) — 모니터가 `BLOCK_IO_ERROR`로 쓴다.
     io_errors: IoErrors,
+    /// 강한 격리 컨테이너의 글자 콘솔([`serial_console`])
+    console: Option<JoinHandle<()>>,
 }
 
 /// QEMU 디스크 번호 → 마지막 I/O 오류
@@ -484,6 +487,9 @@ impl Drop for VmHandle {
     fn drop(&mut self) {
         // 드라이버가 내려갈 때 모니터가 "연결 끊김 = 크래시"로 오판해 런타임 파일을 지우지 않게 한다.
         self.monitor.abort();
+        if let Some(console) = &self.console {
+            console.abort();
+        }
     }
 }
 
@@ -630,6 +636,19 @@ impl QemuHypervisor {
         let rx = qmp.subscribe();
         // 게스트 에이전트 채널을 단 VM(소켓이 있다)만 게스트 이벤트(재부팅·일시 정지)를 알린다.
         let guest_events = paths.qga_socket.exists();
+        let console = if paths.serial_socket.exists() {
+            // 암호화 볼륨을 쓰면 기록 파일이 없다(`launch`).
+            let log = self.state_dir(id).join(SERIAL_LOG);
+            let log = std::fs::File::options().append(true).open(log).ok();
+            let listen = paths.dir.join(serial_console::SOCKET);
+            Some(serial_console::attach(
+                paths.serial_socket.clone(),
+                &listen,
+                log,
+            )?)
+        } else {
+            None
+        };
         // 잠금을 쥔 채로 모니터를 띄우고 등록한다. 모니터가 곧바로 연결 끊김을 보더라도
         // 등록이 끝난 뒤에야 해제할 수 있으므로 죽은 핸들이 남지 않는다.
         // 같은 이유로 Started도 이 인스턴스의 Stopped/Crashed보다 항상 먼저 나간다.
@@ -659,6 +678,7 @@ impl QemuHypervisor {
                     AgentPick::default()
                 }),
                 io_errors,
+                console,
             }),
         );
         if launched {
@@ -934,13 +954,16 @@ impl QemuHypervisor {
         // 직렬 콘솔 기록(계획 138-2): 보드에 PL011이 늘 있는 virt VM만. 지난 실행은 `serial.log.1`로 남긴다. 암호화 VM·기밀
         // VM은 콘솔 글이 노드 디스크에 평문으로 남지 않게 기록하지 않고, 전에 남은 기록도 지운다.
         let state = self.state_dir(vm.id);
-        if vm.machine == orbivisor_types::vm::MachineType::Virt
+        // 강한 격리 컨테이너는 콘솔을 나누는 쪽(`serial_console`)이 이 파일에 쓴다.
+        if (vm.machine == orbivisor_types::vm::MachineType::Virt || box_image.is_some())
             && secrets.is_none()
             && vm.confidential.is_none()
-            && box_image.is_none()
         {
             vm_log::rotate(&state, SERIAL_LOG)?;
-            opened.keep_serial_log(vm_log::create(&state.join(SERIAL_LOG))?);
+            let log = vm_log::create(&state.join(SERIAL_LOG))?;
+            if box_image.is_none() {
+                opened.keep_serial_log(log);
+            }
         } else {
             remove_if_exists(&state.join(SERIAL_LOG))?;
             remove_if_exists(&state.join(format!("{SERIAL_LOG}.1")))?;
@@ -2003,7 +2026,10 @@ impl Hypervisor for QemuHypervisor {
 
     async fn console_endpoint(&self, id: Uuid) -> Result<PathBuf, DriverError> {
         self.handle(id)
-            .map(|h| h.paths.vnc_socket.clone())
+            .map(|h| match &h.console {
+                Some(_) => h.paths.dir.join(serial_console::SOCKET),
+                None => h.paths.vnc_socket.clone(),
+            })
             .ok_or(DriverError::NotRunning(id))
     }
 
