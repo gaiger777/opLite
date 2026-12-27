@@ -36,7 +36,7 @@ else
 	check "changed patches need a new release" "grep -q 'raise release' '$WORK/err'"
 fi
 
-dnf -yq install "$RPMS"/orbivisor-qemu-ft-"$VERSION-$RELEASE".el10."$(uname -m)".rpm python3 >/dev/null 2>&1
+dnf -yq install "$RPMS/orbivisor-qemu-ft-$VERSION-$RELEASE.el10.$(uname -m).rpm" python3 >/dev/null 2>&1
 check "version $VERSION release $RELEASE" "$QEMU --version | grep -qF 'version $VERSION (orbivisor-$RELEASE)'"
 for object in colo-compare filter-mirror filter-redirector filter-rewriter tls-creds-x509; do
 	check "object $object" "$QEMU -M none -object $object,help"
