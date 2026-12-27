@@ -8,6 +8,9 @@ use uuid::Uuid;
 pub trait FtGuard: Send + Sync {
     /// 이 노드가 `vm`을 켜도 되는지. 앞선 넘어감이 남긴 쓰기가 있으면 디스크에 합친 뒤 돌려준다. 안 되면 그 이유(켜지 않고 나중에 다시 묻는다).
     async fn before_start(&self, vm: &VmRuntimeSpec) -> Result<(), String>;
+    /// 짝으로 돌거나 짝짓는 중인 `vm`을 이 노드가 끄기 전에 부른다. 돌려주면 짝이 풀렸거나 상대가 이미 이어 갔고, 이 노드의 저장소에 그
+    /// 기록이 있다. 안 되면 그 이유(끄지 않고 나중에 다시 부른다).
+    async fn before_stop(&self, vm: Uuid) -> Result<(), String>;
     /// 이 노드에서 `vm`이 돈다(방금 켰거나 다시 붙었다). 이때부터 관리자가 맡는다.
     fn running(&self, vm: &VmRuntimeSpec);
     /// 이미 맡고 있는지

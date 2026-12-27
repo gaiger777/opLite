@@ -7,9 +7,9 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use common::{Env, vm};
 use orbivisor_reconciler::FtGuard;
-use orbivisor_types::ft::{FtState, FtStatus, VmFt};
+use orbivisor_types::ft::{FtOverlay, FtReason, FtState, FtStatus, VmFt};
 use orbivisor_types::runtime::VmRuntimeSpec;
-use orbivisor_types::vm::{Vm, VmPhase, VmSpec};
+use orbivisor_types::vm::{PowerState, Vm, VmPhase, VmSpec};
 
 /// `refuse`에 남은 까닭을 앞에서부터 하나씩 돌려준다.
 #[derive(Default)]
@@ -17,7 +17,9 @@ struct Guard {
     asked: Mutex<Vec<uuid::Uuid>>,
     refuse: Mutex<Vec<String>>,
     told: Mutex<Vec<uuid::Uuid>>,
-    /// 켜기 직전에 바꿔 쓸 기록
+    /// 끄기 전에 짝을 풀라는 부름
+    stops: Mutex<Vec<uuid::Uuid>>,
+    /// 켜거나 끄기 직전에 바꿔 쓸 기록
     writes: Mutex<Option<(Arc<orbivisor_cluster::Cluster>, FtStatus)>>,
 }
 
@@ -34,12 +36,178 @@ impl FtGuard for Guard {
         }
         self.refuse.lock().unwrap().pop().map_or(Ok(()), Err)
     }
+    async fn before_stop(&self, vm: uuid::Uuid) -> Result<(), String> {
+        self.stops.lock().unwrap().push(vm);
+        if let Some(why) = self.refuse.lock().unwrap().pop() {
+            return Err(why);
+        }
+        let writes = self.writes.lock().unwrap().take();
+        let (cluster, ft) = writes.expect("한 번만 풀어야 한다");
+        record(&cluster, vm, ft).await;
+        Ok(())
+    }
     fn running(&self, vm: &VmRuntimeSpec) {
         self.told.lock().unwrap().push(vm.id);
     }
     fn knows(&self, vm: uuid::Uuid) -> bool {
         self.told.lock().unwrap().contains(&vm)
     }
+}
+
+/// 관리자처럼 기록을 바꾼다.
+async fn record(cluster: &orbivisor_cluster::Cluster, vm: uuid::Uuid, ft: FtStatus) {
+    loop {
+        let current = cluster.get::<VmSpec>(vm).unwrap().unwrap();
+        let mut status = current.status;
+        status.ft = Some(ft.clone());
+        let write = cluster.update_status_checked::<VmSpec>(vm, current.revision, &status);
+        if write.await.is_ok() {
+            return;
+        }
+    }
+}
+
+fn protected(env: &Env) -> FtStatus {
+    FtStatus {
+        epoch: 4,
+        state: FtState::Protected,
+        secondary: Some(uuid::Uuid::now_v7()),
+        ..FtStatus::new(env.node)
+    }
+}
+
+/// 상대가 이긴 기록. 합칠 것이 남았다.
+fn lost(ft: &FtStatus) -> FtStatus {
+    let winner = ft.secondary.unwrap();
+    FtStatus {
+        epoch: ft.epoch + 1,
+        state: FtState::Solo {
+            node: winner,
+            reason: FtReason::PeerLost,
+        },
+        primary: winner,
+        secondary: Some(ft.primary),
+        overlay: Some(FtOverlay {
+            node: winner,
+            disks: vec![],
+        }),
+        ..ft.clone()
+    }
+}
+
+fn alone(ft: &FtStatus) -> FtStatus {
+    FtStatus {
+        epoch: ft.epoch + 1,
+        state: FtState::Solo {
+            node: ft.primary,
+            reason: FtReason::Stopped,
+        },
+        ..ft.clone()
+    }
+}
+
+/// 보호된 채 도는 VM. 손님이 죽으면 다시 켜지 않는 재시작 정책이다.
+async fn running_pair() -> (Env, Arc<Guard>, Vm, FtStatus) {
+    let guard = Arc::new(Guard::default());
+    let g = guard.clone();
+    let env = Env::start_with(|c| c.ft = Some(g)).await;
+    let vm = ft_vm(&env);
+    env.create(&vm).await;
+    env.wait(vm.id, "running", |v| v.status.phase == VmPhase::Running)
+        .await;
+    let ft = protected(&env);
+    record(&env.cluster, vm.id, ft.clone()).await;
+    (env, guard, vm, ft)
+}
+
+async fn settle() {
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+}
+
+/// 진 쪽의 QEMU가 어떻게 끝나도 이긴 쪽 VM의 전원과 상태는 그대로다.
+#[tokio::test]
+async fn the_loser_writes_nothing() {
+    for crash in [true, false] {
+        let (env, guard, vm, ft) = running_pair().await;
+        record(&env.cluster, vm.id, lost(&ft)).await;
+        settle().await;
+        let before = env.get(vm.id);
+        match crash {
+            true => env.hv.crash(vm.id),
+            false => env.hv.guest_shutdown(vm.id),
+        }
+        settle().await;
+        assert_eq!(env.get(vm.id), before);
+        assert_eq!(before.spec.power, PowerState::Running);
+        assert_eq!(env.hv.launches().len(), 1, "다시 켜지 않는다");
+        assert!(guard.stops.lock().unwrap().is_empty());
+
+        // 사용자가 끄라고 해도 진 쪽의 일이 아니다.
+        env.set_power(vm.id, PowerState::Stopped).await;
+        settle().await;
+        assert_eq!(env.get(vm.id).status, before.status);
+        assert!(guard.stops.lock().unwrap().is_empty());
+    }
+}
+
+/// 보호된 주가 죽으면 상대가 이어 갈 일이다. 끄거나 실패로 세지 않고, 관리자가 켜도 된다고 할 때까지 묻는다.
+#[tokio::test]
+async fn a_protected_crash_waits_for_the_other_node() {
+    let (env, guard, vm, ft) = running_pair().await;
+    let refuse = vec!["waiting for the other node".to_string(); 1000];
+    *guard.refuse.lock().unwrap() = refuse;
+    env.hv.crash(vm.id);
+    env.wait(vm.id, "waiting", |v| {
+        v.status.last_error.as_deref() == Some("waiting for the other node")
+    })
+    .await;
+    assert_eq!(env.get(vm.id).spec.power, PowerState::Running);
+    record(&env.cluster, vm.id, lost(&ft)).await;
+    settle().await;
+    let asked = guard.asked.lock().unwrap().len();
+    settle().await;
+    assert_eq!(guard.asked.lock().unwrap().len(), asked, "손을 뗀다");
+    assert_eq!(env.get(vm.id).spec.power, PowerState::Running);
+}
+
+/// 사용자가 끄든 손님이 스스로 꺼지든 강제로 끄든, 짝을 풀었다고 적은 뒤에 끈다.
+#[tokio::test]
+async fn stopping_ends_the_pair_first() {
+    let stopped = |v: &Vm| v.status.phase == VmPhase::Stopped;
+    for how in ["user", "force", "guest"] {
+        let (env, guard, vm, ft) = running_pair().await;
+        *guard.writes.lock().unwrap() = Some((env.cluster.clone(), alone(&ft)));
+        *guard.refuse.lock().unwrap() = vec!["no quorum".into(); 2];
+        if how == "guest" {
+            env.hv.guest_shutdown(vm.id);
+        } else {
+            env.set_power(vm.id, PowerState::Stopped).await;
+        }
+        if how == "force" {
+            env.force_stop(vm.id);
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        if how != "guest" {
+            assert!(env.pid(vm.id).await.is_some(), "{how}: 풀기 전에 껐다");
+        }
+        let got = env.wait(vm.id, how, stopped).await;
+        assert_eq!(got.spec.power, PowerState::Stopped, "{how}");
+        assert_eq!(got.status.ft, Some(alone(&ft)), "{how}");
+        assert_eq!(guard.stops.lock().unwrap().len(), 3, "{how}");
+    }
+}
+
+/// 풀려는 사이 상대가 이어 갔으면 끄지 않는다.
+#[tokio::test]
+async fn losing_while_stopping_leaves_the_winner_running() {
+    let (env, guard, vm, ft) = running_pair().await;
+    *guard.writes.lock().unwrap() = Some((env.cluster.clone(), lost(&ft)));
+    env.hv.guest_shutdown(vm.id);
+    settle().await;
+    let got = env.get(vm.id);
+    assert_eq!(got.spec.power, PowerState::Running);
+    assert_eq!(got.status.phase, VmPhase::Running);
+    assert_eq!(guard.stops.lock().unwrap().len(), 1);
 }
 
 fn ft_vm(env: &Env) -> Vm {

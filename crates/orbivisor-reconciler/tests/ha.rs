@@ -18,7 +18,9 @@ use orbivisor_driver::{
     Storage, VolumeInfo, VolumeSource,
 };
 use orbivisor_reconciler::ha::{LeaseRenewer, Watchdog, WatchdogOpener};
-use orbivisor_reconciler::{FirmwareError, FirmwareFetcher, HaConfig, HaGuard, ReconcilerConfig};
+use orbivisor_reconciler::{
+    FirmwareError, FirmwareFetcher, FtGuard, HaConfig, HaGuard, ReconcilerConfig,
+};
 use orbivisor_types::ft::{FtReason, FtState, FtStatus};
 use orbivisor_types::node::{Node, NodeSpec};
 use orbivisor_types::resource::Resource;
@@ -549,6 +551,51 @@ async fn a_stale_lease_does_not_stop_a_protected_vm() {
     assert!(pid.is_some());
     assert_eq!(env.pid(paired.id).await, pid);
     assert_eq!(launches_of(&env, paired.id), 1);
+}
+
+/// 짝을 푸는 것을 늘 거절한다.
+#[derive(Default)]
+struct Unpaired(Mutex<usize>);
+
+#[async_trait]
+impl FtGuard for Unpaired {
+    async fn before_start(&self, _: &VmRuntimeSpec) -> Result<(), String> {
+        Ok(())
+    }
+    async fn before_stop(&self, _: Uuid) -> Result<(), String> {
+        *self.0.lock().unwrap() += 1;
+        Err("no quorum".into())
+    }
+    fn running(&self, _: &VmRuntimeSpec) {}
+    fn knows(&self, _: Uuid) -> bool {
+        true
+    }
+}
+
+/// 답이 없는 손님도 짝을 푼 뒤에만 다시 켠다. 그냥 끄면 멈춘 손님을 상대가 이어 간다.
+#[tokio::test]
+async fn a_hung_protected_guest_is_unpaired_before_its_restart() {
+    let ft = Arc::new(Unpaired::default());
+    let g = ft.clone();
+    let long = Duration::from_secs(60);
+    let (env, _ha) = start_full(true, long, |_| {}, |c| c.ft = Some(g)).await;
+    let mut vm = watched_vm("web", env.node, 1);
+    vm.status.ft = Some(FtStatus {
+        state: FtState::Protected,
+        ..FtStatus::new(env.node)
+    });
+    env.hv.set_guest_agent(vm.id, GuestAnswer::Ok);
+    env.create(&vm).await;
+    env.wait(vm.id, "running", running).await;
+    wait_pings(&env, vm.id, 2).await;
+    env.hv.set_guest_agent(vm.id, GuestAnswer::Hang);
+    let deadline = std::time::Instant::now() + common::WAIT;
+    while *ft.0.lock().unwrap() < 2 {
+        assert!(std::time::Instant::now() < deadline, "묻지 않음");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(launches_of(&env, vm.id), 1);
+    assert!(env.pid(vm.id).await.is_some());
 }
 
 /// `id`를 켠 횟수

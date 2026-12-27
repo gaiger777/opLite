@@ -10,7 +10,7 @@ use orbivisor_types::firmware::{
     TpmSource, firmware_copy_nodes, move_firmware_node, tpm_is_current, tpm_source,
     tpm_unavailable, vars_source,
 };
-use orbivisor_types::ft::FtState;
+use orbivisor_types::ft::{FtState, FtStatus};
 use orbivisor_types::gpu::NodeGroupSpec;
 use orbivisor_types::guest::GuestOs;
 use orbivisor_types::guest_tools::{
@@ -209,6 +209,8 @@ enum StepError {
     Cluster(#[from] ClusterError),
     #[error(transparent)]
     Driver(#[from] DriverError),
+    #[error("cannot end the fault tolerance of the VM before stopping it: {0}")]
+    Pair(String),
 }
 
 /// VM 하나를 맡는 작업자. 이 VM에 대한 드라이버 호출은 모두 이 태스크에서만 일어난다.
@@ -443,6 +445,13 @@ impl Worker {
             self.unassigned().await?;
             return Ok(());
         };
+        // 함께 돌리던 상대가 이어 간다(계획 177). 이 노드의 QEMU가 어떻게 끝났든 이긴 쪽의 VM에는 아무 일도 아니다.
+        if !self.owns(&vm) {
+            self.held_event = None;
+            self.power_off = None;
+            self.unassigned().await?;
+            return Ok(());
+        }
         // 다른 클러스터에서 옮겨 오는 VM(계획 90 §8.3 `incoming`)은 확정 전에는 이 클러스터 것이 아니다: 켜지도 상태를
         // 쓰지도 않는다(받는 QEMU는 받기 경로가 다룬다 — 90-7). 확정·되돌림이 기록을 바꾸면 다시 깨어 맞춘다.
         if vm.status.phase == VmPhase::Incoming || vm.status.incoming.is_some() {
@@ -563,6 +572,16 @@ impl Worker {
             EventKind::Stopped {
                 guest_initiated: false,
             } => self.keep_restart_cpu(vm),
+            // 짝이 있으면 상대가 이어 간다. 상대도 없으면 관리자가 기다렸다가 이 노드에서 다시 켜게 한다([`FtGuard::before_start`]).
+            EventKind::Crashed
+                if vm
+                    .status
+                    .ft
+                    .as_ref()
+                    .is_some_and(|ft| ft.state == FtState::Protected) =>
+            {
+                self.keep_restart_cpu(vm)
+            }
             // HA VM(`started`)은 재시작 정책과 관계없이 다시 켜고, 횟수를 넘으면 옮겨 달라고 한다.
             EventKind::Crashed => {
                 self.keep_restart_cpu(vm);
@@ -581,6 +600,26 @@ impl Worker {
             }
             EventKind::Started | EventKind::Reset | EventKind::PauseChanged => {}
         }
+    }
+
+    /// 이중화 기록까지 보아 이 노드의 VM인지
+    fn owns(&self, vm: &Vm) -> bool {
+        let ft = vm.status.ft.as_ref();
+        ft.map_or(vm.spec.node, |ft| ft.owner(vm.spec.node)) == Some(self.config.node)
+    }
+
+    /// 끄기 전에 짝을 푼다. 풀지 않고 끄면 상대가 이어 간다. 거짓이면 상대가 이미 이어 갔으므로 이 노드가 끌 VM이 아니다.
+    async fn end_pair(&self, vm: &Vm) -> Result<bool, StepError> {
+        let paired = |ft: &FtStatus| matches!(ft.state, FtState::Seeding | FtState::Protected);
+        let Some(guard) = &self.config.ft else {
+            return Ok(true);
+        };
+        if !vm.status.ft.as_ref().is_some_and(paired) {
+            return Ok(true);
+        }
+        guard.before_stop(self.id).await.map_err(StepError::Pair)?;
+        let current = self.cluster.get::<VmSpec>(self.id)?;
+        Ok(current.is_some_and(|vm| self.owns(&vm)))
     }
 
     /// 작업자가 스스로 다시 켤 VM의 켤 때 CPU를 기억한다([`Worker::restart_cpu`]). 계획 63 전 기록(해석 없음)이면
@@ -989,6 +1028,10 @@ impl Worker {
         mut status: VmStatus,
         reason: String,
     ) -> Result<VmStatus, StepError> {
+        if !self.end_pair(vm).await? {
+            self.wake(Instant::now());
+            return Ok(vm.status.clone());
+        }
         tracing::warn!(vm = %self.id, %reason, "guest watch: restarting the VM");
         self.keep_restart_cpu(vm);
         self.stopped_by_us = Some(Instant::now());
@@ -1348,6 +1391,10 @@ impl Worker {
                 }
             }
             (PowerState::Stopped, Some(state)) => {
+                if !self.end_pair(vm).await? {
+                    self.wake(now);
+                    return Ok(vm.status.clone());
+                }
                 // 끄는 동안 다시 뜬 데몬도 앞 데몬의 watchdog를 이어 쓴다(계획 159). 안 되어도 끄기는 그대로 한다.
                 if self.ha_running {
                     self.fencing_ready();
@@ -2932,6 +2979,17 @@ impl Worker {
 
     /// spec.power를 stopped로 바꾸고 status를 기록한다. 둘 다 성공해야 끝난다.
     async fn write_power_off(&mut self, mut vm: Vm) -> Result<(), StepError> {
+        if vm.status.ft.is_some() {
+            // 손님이 스스로 꺼졌다.
+            if !self.end_pair(&vm).await? {
+                self.wake(Instant::now());
+                return Ok(());
+            }
+            match self.cluster.get::<VmSpec>(self.id)? {
+                Some(current) => vm = current,
+                None => return Ok(()),
+            }
+        }
         let error = self.power_off.clone().flatten();
         if vm.spec.power == PowerState::Running {
             let mut spec = vm.spec.clone();
@@ -3105,6 +3163,9 @@ fn postmigrate() -> RuntimeStatus {
 /// 돌린다). 보류의 `started`와 겹치지 않게 같은 기록을 리비전을 걸어 고친다 — 관리자가 먼저 손으로 켰으면 적지 않고 알린다.
 /// 다른 노드가 이미 적었으면 덮지 않고 알린다(두 노드에서 돈다 — 서로 덮으면 쓰기가 끝없이 오간다).
 pub(crate) async fn note_running_here(cluster: &Cluster, node: Uuid, vm: Uuid) {
+    if matches!(cluster.get::<VmSpec>(vm), Ok(Some(v)) if is_secondary(&v, node)) {
+        return;
+    }
     edit_running_on(cluster, |hold| {
         if hold.started.contains(&vm) {
             tracing::error!(vm = %vm, "restore hold: an admin started this VM on another node while it runs here; stop one of them");
@@ -3124,6 +3185,13 @@ pub(crate) async fn note_running_here(cluster: &Cluster, node: Uuid, vm: Uuid) {
         }
     })
     .await;
+}
+
+/// `node`에서 도는 `vm`의 QEMU가 이중화의 보조인지. 배정된 노드가 아닌 곳에서 도는 것이 맞다.
+pub(crate) fn is_secondary(vm: &Vm, node: Uuid) -> bool {
+    let paired = |ft: &FtStatus| matches!(ft.state, FtState::Seeding | FtState::Protected);
+    let ft = vm.status.ft.as_ref();
+    ft.is_some_and(|ft| ft.secondary == Some(node) && paired(ft))
 }
 
 /// 이 노드가 적었는데 이제 여기서 돌지 않는 VM(`running` 밖)을 `running_on`에서 지운다 — 남기면 확인이 꺼진 VM을 켜 배정한다.

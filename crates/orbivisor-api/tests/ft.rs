@@ -23,7 +23,7 @@ use orbivisor_peer::{FtBeat, FtProgressReply, FtRound, FtSource};
 use orbivisor_reconciler::FtGuard;
 use orbivisor_types::ft::{FtEvent, FtOverlay, FtReason, FtRefusal, FtState, FtStatus};
 use orbivisor_types::runtime::{NicBackend, RuntimeNic, VmRuntimeSpec};
-use orbivisor_types::storage::Volume;
+use orbivisor_types::storage::{Volume, VolumeSpec};
 use orbivisor_types::vm::{Vm, VmSpec};
 use reqwest::StatusCode;
 use serde_json::json;
@@ -33,6 +33,8 @@ use uuid::Uuid;
 
 /// 보조의 볼륨
 const VOL: Uuid = Uuid::from_u128(9);
+/// 보조의 볼륨에 다는 레이블
+const FT_VM: &str = "orbivisor.io/ft-vm";
 
 fn id(n: u64) -> NodeId {
     NodeId::from(n)
@@ -71,11 +73,15 @@ impl Rig {
         let members = (1..=3).map(|n| (id(n), OrbNode::single(format!("node-{n}"))));
         nodes[0].initialize(members.collect()).await.unwrap();
         let mut spec = vm_request("ft")["spec"].clone();
-        spec["ft"] = json!({});
+        spec["ft"] = json!({ "secondary_node": id(2).0 });
         spec["disks"] = json!([{ "volume": "a", "bus": "virtio-blk" }]);
+        spec["node"] = json!(id(1).0);
         let vm: Vm = Vm::new("ft", serde_json::from_value(spec).unwrap());
         let volume = json!({ "pool": "p", "size_bytes": 1 << 20, "format": "raw" });
-        let volume = Volume::new("a", serde_json::from_value(volume).unwrap());
+        let volume: Volume = Volume::new("a", serde_json::from_value(volume).unwrap());
+        let mut replica = Volume::new("a-ft", volume.spec.clone());
+        replica.id = VOL;
+        replica.labels.insert(FT_VM.into(), vm.id.to_string());
         let rig = Self {
             router,
             nodes,
@@ -85,6 +91,7 @@ impl Rig {
         };
         rig.leader(&[1, 2, 3]).await;
         rig.nodes[0].create(&volume).await.unwrap();
+        rig.nodes[0].create(&replica).await.unwrap();
         let at = rig.nodes[0].create(&vm).await.unwrap();
         rig.all_at(at).await;
         rig
@@ -133,6 +140,11 @@ impl Rig {
             .await
             .unwrap();
         self.all_at(at).await;
+    }
+
+    fn vm(&self, n: u64) -> Vm {
+        let vm = self.nodes[n as usize - 1].get::<VmSpec>(self.vm);
+        vm.unwrap().unwrap()
     }
 
     fn ft(&self, n: u64) -> FtStatus {
@@ -561,6 +573,12 @@ impl FtDriver for Fake {
     }
 
     async fn merge(&self, vm: Uuid) -> Result<(), DriverError> {
+        let cluster = self.cluster.lock().unwrap().clone();
+        if let Some(vm) = cluster.and_then(|c| c.get::<VmSpec>(vm).unwrap()) {
+            let ft = vm.status.ft.unwrap();
+            let moved = ft.overlay.is_none() || vm.spec.node == Some(ft.primary);
+            assert!(moved, "옮기기 전에 합친다");
+        }
         self.edit(vm, "merge", |_| {});
         Ok(())
     }
@@ -840,6 +858,23 @@ async fn a_secondary_that_stands_still_is_not_protection() {
     two.nothing_left("나아가지 않음").await;
 }
 
+/// 시작하는 사이 손님이 꺼졌으면 보조를 띄우지 않는다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_guest_that_stopped_is_not_paired() {
+    let two = Two::start().await;
+    let vm = two.rig.vm;
+    // 혼자 도는 것까지 확인된 손님이 `Seed`를 적은 뒤에 꺼진다.
+    *two.room.full.lock().unwrap() = true;
+    two.protect(std::future::pending()).await.unwrap_err();
+    two.a.advance(vm).await.unwrap();
+    *two.room.full.lock().unwrap() = false;
+    two.on_a.dead.lock().unwrap().push(vm);
+    let why = two.protect(std::future::pending()).await.unwrap_err();
+    assert!(why.to_string().contains("stopped"), "{why}");
+    assert!(two.on_a.calls.lock().unwrap().is_empty());
+    assert_ne!(two.rig.ft(1).state, FtState::Seeding);
+}
+
 /// 어느 단계에서 실패하거나 끊겨도 보조와 그 자리가 남지 않고, 주는 까닭과 함께 혼자 그대로 돈다.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_failed_or_cancelled_start_leaves_nothing() {
@@ -968,6 +1003,151 @@ async fn a_new_secondary_waits_for_the_old_one_to_go() {
     assert!(at("kill") < at("discard") && at("discard") < at("ungate"));
 }
 
+/// 이긴 노드는 합치기 전에 VM과 디스크를 자기 것으로 옮겨 적고, 진 쪽의 디스크는 다음 보조의 것이 된다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_winner_owns_the_vm_and_its_disks() {
+    let two = Two::start().await;
+    let (rig, vm) = (&two.rig, two.rig.vm);
+    rig.put(4, FtState::Protected).await;
+    let mut status = rig.vm(1).status;
+    let hw = orbivisor_types::vm::RunningHardware::legacy(&rig.vm(1).spec);
+    status.hardware = Some(hw);
+    let write = rig.nodes[0].update_status::<VmSpec>(vm, &status).await;
+    rig.all_at(write.unwrap()).await;
+    two.b.take_seat(seat(vm, 4));
+    two.room.taken.lock().unwrap().push(VOL);
+    two.on_b.left.lock().unwrap().push(vm);
+    let won = until("보조가 이어 가지 않음", || {
+        two.on_b.side(vm).speaks()
+    });
+    let stepping = async {
+        loop {
+            two.b.advance(vm).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    tokio::select! { _ = won => {}, () = stepping => {} }
+    two.b.advance(vm).await.unwrap();
+    rig.all_at(rig.nodes[1].revision()).await;
+    let now = rig.vm(1);
+    let ft = now.status.ft.unwrap();
+    assert_eq!((ft.primary, &ft.overlay), (id(2).0, &None));
+    assert_eq!(ft.replicas, [rig.disk]);
+    assert_eq!(now.spec.node, Some(id(2).0));
+    assert_eq!(now.spec.disks[0].volume, "a-ft");
+    assert_eq!(now.status.hardware.unwrap().disks[0].volume, "a-ft");
+    assert_eq!(now.spec.ft.unwrap().secondary_node, Some(id(1).0));
+    let label = |v: Uuid| {
+        let v = rig.nodes[0].get::<VolumeSpec>(v).unwrap().unwrap();
+        v.labels.get(FT_VM).cloned()
+    };
+    assert_eq!(label(VOL), None, "이제 사용자의 디스크다");
+    assert_eq!(label(rig.disk), Some(vm.to_string()));
+    // 이긴 쪽의 자리는 VM의 것으로 남는다.
+    assert_eq!(*two.room.taken.lock().unwrap(), [VOL]);
+}
+
+/// 진 주의 디스크는 스펙에서 빠져 작업자가 찾지 못하므로, 물러난 관리자가 놓는다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_loser_lets_go_of_its_disks() {
+    let rig = Rig::start().await;
+    rig.put(4, FtState::Protected).await;
+    let room = Arc::new(Room::default());
+    room.taken.lock().unwrap().push(rig.disk);
+    let on_a = Arc::new(Fake::default());
+    let a = FtManager::new(rig.nodes[0].clone(), on_a.clone()).with_room(room.clone());
+    a.running(&runtime(rig.vm));
+    let mut won = rig.manager(2).record(rig.vm, 4, claim(2)).await.unwrap();
+    won.replicas = vec![rig.disk];
+    rig.write(won).await;
+    a.advance(rig.vm).await.unwrap();
+    assert!(on_a.side(rig.vm).killed);
+    assert!(room.taken.lock().unwrap().is_empty());
+}
+
+/// 이기자마자, 스펙을 옮기기 전에 이긴 노드도 죽었다. 옛 주는 옛 디스크로 켜지 않고, 이긴 노드가 돌아와 옮기고 합친 뒤에만 켠다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn both_die_right_after_a_failover() {
+    let rig = Rig::start().await;
+    rig.put(4, FtState::Protected).await;
+    let spec = runtime(rig.vm);
+    let (a, _) = fake(&rig, 1);
+    let won = rig.manager(2).record(rig.vm, 4, claim(2)).await.unwrap();
+    assert_eq!(won.overlay.as_ref().map(|o| o.node), Some(id(2).0));
+    a.before_start(&spec).await.unwrap_err();
+    // 옮기기 전에는 합쳤다고 적지 못한다.
+    let early = rig.manager(2).record(rig.vm, 5, FtEvent::Merged).await;
+    assert!(
+        matches!(early, Err(RecordError::Refused(FtRefusal::NotYours))),
+        "{early:?}"
+    );
+
+    let (b, on_b) = fake(&rig, 2);
+    let _run = Arc::new(Wire::default()).run(2, &b);
+    until("돌아온 노드가 옮기지 않음", || {
+        rig.vm(2).spec.node == Some(id(2).0)
+    })
+    .await;
+    let moved = rig.vm(2);
+    assert_eq!(moved.spec.disks[0].volume, "a-ft");
+    assert!(moved.status.ft.unwrap().overlay.is_some());
+    assert!(on_b.side(rig.vm).log.is_empty(), "손님이 없다");
+    b.before_start(&spec).await.unwrap();
+    assert_eq!(on_b.side(rig.vm).log, ["merge_offline", "discard"]);
+    assert_eq!(rig.ft(2).overlay, None);
+}
+
+/// 끄기 전에 짝을 풀면 보조는 이어 가지 않고 치워진다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn stopping_does_not_fail_over() {
+    let two = Two::start().await;
+    let (rig, vm) = (&two.rig, two.rig.vm);
+    two.a.before_stop(vm).await.unwrap();
+    rig.put(4, FtState::Protected).await;
+    two.b.take_seat(seat(vm, 4));
+    // 꺼졌는지와 상관없다. 손님이 스스로 꺼지면 QEMU가 이미 없다.
+    two.a.before_stop(vm).await.unwrap();
+    let ft = rig.ft(1);
+    assert_eq!(ft.state, solo(1, FtReason::Stopped));
+    assert_eq!((ft.epoch, &ft.last_failover), (5, &None));
+    assert!(two.on_a.side(vm).speaks(), "짝의 흔적을 걷었다");
+    two.a.before_stop(vm).await.unwrap();
+    assert_eq!(rig.ft(1), ft, "한 번이면 된다");
+    rig.all_at(rig.nodes[0].revision()).await;
+    two.b.advance(vm).await.unwrap();
+    assert!(two.on_b.side(vm).killed && !two.b.knows(vm));
+
+    // 짝짓는 중이면 시작이 손을 뗀 뒤에 돌아온다.
+    two.on_a.start.lock().unwrap().hangs = true;
+    let done = Mutex::new(false);
+    let start = async {
+        two.protect(std::future::pending()).await.unwrap_err();
+        *done.lock().unwrap() = true;
+    };
+    let stop = async {
+        two.until_pairing().await;
+        two.a.before_stop(vm).await.unwrap();
+    };
+    tokio::join!(start, stop);
+    let state = FtState::Unprotected {
+        reason: FtReason::Stopped,
+    };
+    assert_eq!(rig.ft(1).state, state);
+
+    // 상대가 먼저 이어 갔으면 아무것도 쓰지 않는다. 기록할 수 없으면 끄지 못하게 한다.
+    let ft = rig.put(20, FtState::Protected).await;
+    rig.router.isolate(id(1));
+    two.a.before_stop(vm).await.unwrap_err();
+    rig.router.heal(id(1));
+    rig.leader(&[1, 2, 3]).await;
+    let now = rig.manager(2).record(vm, ft.epoch, claim(2)).await;
+    if let Ok(won) = now {
+        rig.all_at(rig.nodes[1].revision()).await;
+        two.a.before_stop(vm).await.unwrap();
+        assert_eq!(rig.ft(1), won);
+    }
+}
+
 /// `n`번 노드의 관리자와 가짜 드라이버
 fn fake(rig: &Rig, n: u64) -> (Arc<FtManager>, Arc<Fake>) {
     let driver = Arc::new(Fake::default());
@@ -982,7 +1162,7 @@ async fn never_two_open_gates() {
     const DECISIONS: u32 = 9;
     let rig = Arc::new(Rig::start().await);
     let sides = Arc::new([fake(&rig, 1), fake(&rig, 2)]);
-    let at_once = Arc::new(Semaphore::new(24));
+    let at_once = Arc::new(Semaphore::new(12));
     let mut runs = tokio::task::JoinSet::new();
     for order in 0..1u32 << DECISIONS {
         let (rig, sides, at_once) = (rig.clone(), sides.clone(), at_once.clone());
@@ -1161,7 +1341,13 @@ async fn starting_needs_the_record() {
         node: id(1).0,
         disks: vec![VOL],
     });
-    rig.write(FtStatus { overlay, ..base }).await;
+    let replicas = vec![rig.disk];
+    let won = FtStatus {
+        overlay,
+        replicas,
+        ..base
+    };
+    rig.write(won).await;
     *driver.broken.lock().unwrap() = true;
     let why = a.before_start(&spec).await.unwrap_err();
     assert!(why.contains("bad overlay"), "{why}");

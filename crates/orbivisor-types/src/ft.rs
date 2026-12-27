@@ -217,6 +217,19 @@ impl FtStatus {
             last_failover: None,
         }
     }
+
+    /// VM을 돌릴 노드를 이 기록이 정하는 중인지: 두 노드가 함께 돌리거나, 막 이긴 노드에 합칠 것이 남았다. 아니면 `spec.node`가 정한다.
+    pub fn decides(&self) -> bool {
+        self.state == FtState::Protected || self.overlay.is_some()
+    }
+
+    /// `spec.node`가 `node`인 VM의 주인. 주인이 아닌 노드는 VM의 상태도 전원도 쓰지 않는다.
+    pub fn owner(&self, node: Option<Uuid>) -> Option<Uuid> {
+        match self.decides() {
+            true => Some(self.primary),
+            false => node,
+        }
+    }
 }
 
 /// `by`가 `epoch`의 기록을 보고 하려는 일의 다음 기록. 부르는 쪽이 읽은 리비전으로만 써야 한다. `last_failover`는 바꾸지 않는다(시각을

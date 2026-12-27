@@ -18,13 +18,14 @@ use orbivisor_peer::{FtBeat, FtPrepared, FtProgressReply, FtRound, FtSource};
 use orbivisor_reconciler::FtGuard;
 use orbivisor_types::ft::{FtEvent, FtFailover, FtReason, FtRefusal, FtState, FtStatus, step};
 use orbivisor_types::runtime::{NicBackend, VmRuntimeSpec};
-use orbivisor_types::storage::VolumeSpec;
+use orbivisor_types::storage::{StoragePoolSpec, VolumeSpec};
 use orbivisor_types::vm::{Vm, VmSpec};
 use tokio::sync::watch;
 use tokio::time::Instant;
 use uuid::Uuid;
 
 pub use crate::ft_secondary::FtRoom;
+use crate::tasks::ft_protect::FT_VM_LABEL;
 
 /// 박동을 보내는 간격
 pub const BEAT_EVERY: Duration = Duration::from_millis(200);
@@ -52,6 +53,8 @@ const SETTLE_WAIT: Duration = Duration::from_secs(30);
 /// 보조가 나아가는지 묻는 간격과, 나아가기를 기다리는 시간
 const PROGRESS_EVERY: Duration = Duration::from_millis(500);
 const PROGRESS_WAIT: Duration = Duration::from_secs(30);
+/// 이 노드가 이겼는데 옮겨 적지 못한 VM을 찾는 간격
+const LOOK_EVERY: Duration = Duration::from_secs(1);
 /// 저장소에 쓰지 못했을 때 다시 쓰는 간격
 const WRITE_AGAIN: Duration = Duration::from_secs(1);
 
@@ -168,6 +171,8 @@ pub enum RecordError {
     Refused(#[from] FtRefusal),
     #[error("the VM is gone or is not fault tolerant")]
     NoRecord,
+    #[error("volume {0} of the surviving copy is gone")]
+    VolumeGone(Uuid),
     /// 썼는지 모를 수 있다. 다시 부르면 이미 쓴 것은 그대로 돌려준다.
     #[error(transparent)]
     Cluster(#[from] ClusterError),
@@ -379,14 +384,31 @@ impl FtManager {
         enum Job {
             Beat(Uuid),
             Advance(Uuid),
+            Adopt(Uuid),
             Refresh,
         }
         self.resume().await;
         let mut jobs = Once::default();
         let mut every = tokio::time::interval(BEAT_EVERY);
         every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let (mut looked, mut seen) = (Instant::now(), None);
         loop {
             every.tick().await;
+            // 바뀐 것이 없으면 VM을 다 읽지 않는다.
+            if looked.elapsed() >= LOOK_EVERY && seen != Some(self.cluster.revision()) {
+                (looked, seen) = (Instant::now(), Some(self.cluster.revision()));
+                for (vm, epoch) in self.unadopted() {
+                    // 못 옮겼으면 바뀐 것이 없어도 다시 본다.
+                    seen = None;
+                    let me = self.clone();
+                    jobs.start(Job::Adopt(vm), async move {
+                        let _turn = me.turn(vm).await;
+                        if let Err(e) = me.adopt(vm, epoch).await {
+                            tracing::warn!(%vm, error = %e, "cannot move a VM to the node that survived yet");
+                        }
+                    });
+                }
+            }
             for peer in self.peers() {
                 let (me, link) = (self.clone(), link.clone());
                 jobs.start(Job::Beat(peer), async move {
@@ -577,10 +599,137 @@ impl FtManager {
         self.unwatch(vm);
         self.driver.take_over(&guest.spec).await?;
         self.edit(vm, |g| g.gate = Some(Gate::Open));
+        self.adopt(vm, won.epoch).await?;
         self.driver.merge(vm).await?;
         self.merged(vm, won).await?;
         self.edit(vm, |g| g.settled = Some(won.epoch));
         Ok(())
+    }
+
+    /// 회차 `epoch`에서 이긴 이 노드로 VM과 디스크를 옮겨 적는다. 합치기 전에 한다. 이미 옮긴 것은 다시 쓰지 않으므로 어디서 끊겨도 다시
+    /// 부르면 된다.
+    async fn adopt(&self, vm: Uuid, epoch: u64) -> Result<(), RecordError> {
+        let me = self.cluster.id().0;
+        loop {
+            let Some(mut current) = self.cluster.get::<VmSpec>(vm)? else {
+                return Err(RecordError::NoRecord);
+            };
+            let ft = current.status.ft.take().ok_or(RecordError::NoRecord)?;
+            if ft.epoch < epoch {
+                // 이긴 기록이 이 노드의 저장소에 아직 닿지 않았다.
+                self.cluster.read_index(CATCH_UP).await?;
+                continue;
+            }
+            let Some(overlay) = ft.overlay.as_ref().filter(|o| o.node == me) else {
+                return Ok(());
+            };
+            let (mut won, mut lost) = (Vec::new(), Vec::new());
+            for id in &overlay.disks {
+                let volume = self.cluster.get::<VolumeSpec>(*id)?;
+                won.push(volume.ok_or(RecordError::VolumeGone(*id))?);
+            }
+            // 이긴 볼륨에는 어떤 기록에서도 레이블을 붙이지 않는다.
+            for id in ft.replicas.iter().filter(|id| !overlay.disks.contains(id)) {
+                lost.extend(self.cluster.get::<VolumeSpec>(*id)?);
+            }
+            // 레이블이 보조의 볼륨이라고 하는 것은 아무도 쓰지 않으면 지워진다. 이긴 볼륨에서는 스펙이 가리키기 전에 떼고, 진 볼륨에는
+            // 스펙이 놓은 뒤에 붙인다.
+            if let Some(v) = won.iter().find(|v| v.labels.contains_key(FT_VM_LABEL)) {
+                let mut labels = v.labels.clone();
+                labels.remove(FT_VM_LABEL);
+                let write = self
+                    .cluster
+                    .update_spec(v.id, Some(v.revision), labels, &v.spec);
+                self.written(write.await).await?;
+                continue;
+            }
+            let renamed: HashMap<&str, &str> = current
+                .spec
+                .disks
+                .iter()
+                .zip(&won)
+                .map(|(d, v)| (&d.volume[..], &v.name[..]))
+                .collect();
+            let mut status = current.status.clone();
+            for disk in status.hardware.iter_mut().flat_map(|hw| &mut hw.disks) {
+                if let Some(name) = renamed.get(&disk.volume[..]) {
+                    disk.volume = name.to_string();
+                }
+            }
+            if status != current.status {
+                status.ft = Some(ft);
+                let write =
+                    self.cluster
+                        .update_status_checked::<VmSpec>(vm, current.revision, &status);
+                self.written(write.await).await?;
+                continue;
+            }
+            if current.spec.node != Some(me) {
+                let mut spec = current.spec.clone();
+                spec.node = Some(me);
+                for (disk, v) in spec.disks.iter_mut().zip(&won) {
+                    disk.volume = v.name.clone();
+                }
+                if let Some(wish) = &mut spec.ft {
+                    // 정해 둔 자리는 뒤집는다. 그대로 두면 자기를 보조로 고르게 된다.
+                    if wish.secondary_node.is_some() {
+                        wish.secondary_node = ft.secondary;
+                    }
+                    if let (Some(pool), Some(old)) = (&mut wish.pool, lost.first())
+                        && let Some(old) = self
+                            .cluster
+                            .get_by_name::<StoragePoolSpec>(&old.spec.pool)?
+                    {
+                        *pool = old.id;
+                    }
+                }
+                let write =
+                    self.cluster
+                        .update_spec(vm, Some(current.revision), current.labels, &spec);
+                self.written(write.await).await?;
+                continue;
+            }
+            let id = vm.to_string();
+            if let Some(v) = lost.iter().find(|v| v.labels.get(FT_VM_LABEL) != Some(&id)) {
+                let mut labels = v.labels.clone();
+                labels.insert(FT_VM_LABEL.into(), id);
+                let write = self
+                    .cluster
+                    .update_spec(v.id, Some(v.revision), labels, &v.spec);
+                self.written(write.await).await?;
+                continue;
+            }
+            return Ok(());
+        }
+    }
+
+    /// 쓴 것이나, 그 사이 다른 쓰기가 있었으면 그것이 이 노드의 저장소에 닿기를 기다린다.
+    async fn written(&self, write: Result<u64, ClusterError>) -> Result<(), RecordError> {
+        let revision = match write {
+            Ok(at) => at,
+            Err(ClusterError::Rejected(Rejection::RevisionMismatch { actual, .. })) => actual,
+            Err(e) => return Err(e.into()),
+        };
+        self.cluster.wait_revision(revision, CATCH_UP).await?;
+        Ok(())
+    }
+
+    /// 이겼는데 옮겨 적지 못한 VM들(그 회차와 함께). 손님이 없어도 옮겨야 다시 켤 수 있다.
+    fn unadopted(&self) -> Vec<(Uuid, u64)> {
+        let me = self.cluster.id().0;
+        let (_, vms) = match self.cluster.list::<VmSpec>() {
+            Ok(vms) => vms,
+            Err(e) => {
+                tracing::error!(error = %e, "cannot list the fault tolerant VMs");
+                return Vec::new();
+            }
+        };
+        let mine = vms.into_iter().filter(|vm| vm.spec.node != Some(me));
+        mine.filter_map(|vm| {
+            let ft = vm.status.ft?;
+            (ft.overlay?.node == me).then_some((vm.id, ft.epoch))
+        })
+        .collect()
     }
 
     /// 다 합쳤음을 기록한 뒤에만 덧씌움을 지운다.
@@ -631,12 +780,18 @@ impl FtManager {
         self.unwatch(vm);
         self.guests.lock().unwrap().remove(&vm);
         self.driver.ungate(&guest.spec).await?;
-        // 이긴 보조는 이미 이 노드의 VM이다. 그 자리는 작업자가 놓는다.
         let ft = self.ft(vm).map_err(RecordError::from)?;
-        if let (Some(room), Some(volumes)) = (&self.room, &guest.seat)
-            && ft.is_none_or(|ft| ft.primary != self.cluster.id().0)
-        {
-            room.give_back(vm, volumes).await;
+        let me = self.cluster.id().0;
+        let volumes = match (&guest.seat, ft) {
+            // 이 노드의 VM이다(이긴 보조도). 그 자리는 작업자가 놓는다.
+            (_, Some(ft)) if ft.primary == me => None,
+            (Some(volumes), _) => Some(volumes.clone()),
+            // 진 주의 디스크는 스펙에서 이미 빠져 작업자가 찾지 못한다.
+            (None, Some(ft)) if ft.secondary == Some(me) => Some(ft.replicas),
+            (None, _) => None,
+        };
+        if let (Some(room), Some(volumes)) = (&self.room, volumes) {
+            room.give_back(vm, &volumes).await;
         }
         Ok(())
     }
@@ -1130,7 +1285,9 @@ impl FtManager {
             if won || tried.as_ref() == Some(&ft) {
                 return Ok(ft);
             }
-            if ev == FtEvent::Rehome && current.spec.node != Some(me) {
+            // 옮긴 스펙이 적히기 전에 합쳤다고 쓰면, 이긴 볼륨을 아는 곳이 없어진다.
+            let settles = matches!(ev, FtEvent::Rehome | FtEvent::Merged);
+            if settles && current.spec.node != Some(me) {
                 return Err(FtRefusal::NotYours.into());
             }
             let mut next = step(&ft, me, epoch, &ev)?;
@@ -1239,12 +1396,47 @@ impl FtGuard for FtManager {
         }
         if ft.overlay.as_ref().is_some_and(|o| o.node == me) {
             let merged = async {
+                self.adopt(id, ft.epoch).await?;
                 self.driver.merge_offline(vm).await?;
                 self.merged(id, &ft).await
             };
-            merged.await.map_err(|e| {
+            merged.await.map_err(|e: FtError| {
                 format!("cannot merge the last failover into the disks, so the VM stays off: {e}")
             })?;
+        }
+        Ok(())
+    }
+
+    async fn before_stop(&self, vm: Uuid) -> Result<(), String> {
+        let me = self.cluster.id().0;
+        let ft = self.ft(vm).map_err(|e| e.to_string())?;
+        let Some(ft) = ft.filter(|ft| ft.primary == me) else {
+            return Ok(());
+        };
+        let ev = match ft.state {
+            FtState::Protected => FtEvent::Claim {
+                node: me,
+                disks: self.disks(vm).map_err(|e| e.to_string())?,
+                reason: FtReason::Stopped,
+            },
+            FtState::Seeding => FtEvent::Fail(FtReason::Stopped),
+            FtState::Unprotected { .. } | FtState::Solo { .. } | FtState::Paused { .. } => {
+                return Ok(());
+            }
+        };
+        match self.record(vm, ft.epoch, ev).await {
+            // 상대가 먼저 이어 갔다.
+            Ok(_) | Err(RecordError::Refused(FtRefusal::Stale { .. })) => {}
+            Err(e) => return Err(e.to_string()),
+        }
+        let caught_up = self.cluster.read_index(CATCH_UP).await;
+        caught_up.map_err(|e| e.to_string())?;
+        // 시작하던 Task는 기록을 보고 손을 뗀다. 그 뒤에 짝의 흔적을 걷어야 손님이 제 속도로 꺼진다.
+        let turn = tokio::time::timeout(SETTLE_WAIT, self.turn(vm)).await;
+        let _turn =
+            turn.map_err(|_| "the start of its fault tolerance does not end".to_string())?;
+        if let Err(e) = self.go_on(vm).await {
+            tracing::warn!(%vm, error = %e, "cannot clear the pair of a VM that is being stopped yet");
         }
         Ok(())
     }

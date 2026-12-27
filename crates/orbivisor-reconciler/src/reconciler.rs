@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use crate::config::ReconcilerConfig;
 use crate::ha::LeaseState;
-use crate::worker::{Trigger, Worker, forget_not_running, note_running_here};
+use crate::worker::{Trigger, Worker, forget_not_running, is_secondary, note_running_here};
 
 /// 한 노드의 조정 루프. `spawn`으로 시작하고 `shutdown`으로 멈춘다.
 ///
@@ -284,8 +284,13 @@ impl Dispatcher {
         // 경고를 남기고 도는 HA VM 목록을 정리하려는 것뿐이므로 실패해도 동기화는 이어 간다.
         match self.hv.list().await {
             Ok(states) => {
+                let seated: HashSet<Uuid> = vms
+                    .iter()
+                    .filter(|vm| is_secondary(vm, self.config.node))
+                    .map(|vm| vm.id)
+                    .collect();
                 for state in &states {
-                    if !mine.contains(&state.id) {
+                    if !mine.contains(&state.id) && !seated.contains(&state.id) {
                         tracing::warn!(vm = %state.id, "VM is running on this node but not assigned to it; leaving it alone");
                     }
                 }

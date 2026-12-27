@@ -194,6 +194,52 @@ pub(super) fn node_res(name: &str) -> orbivisor_types::node::Node {
     )
 }
 
+/// 이중화한 VM의 포트는 기록의 주를 따른다. 보조는 넣지 않고, 막 이겨 스펙과 상태가 아직 옛 노드여도 이긴 노드에 바로 연다.
+#[test]
+fn the_port_follows_the_ft_primary() {
+    use orbivisor_types::ft::{FtOverlay, FtReason, FtState, FtStatus};
+    use orbivisor_types::vm::{PowerState, VmPhase};
+    let (a, b) = (Uuid::from_u128(1), Uuid::from_u128(2));
+    let nodes = [a, b].into_iter().collect();
+    let mut vm = vm_on("ft", json!([]));
+    vm.spec.node = Some(a);
+    vm.spec.power = PowerState::Running;
+    vm.status.phase = VmPhase::Running;
+    vm.status.node = Some(a);
+    let protected = FtStatus {
+        state: FtState::Protected,
+        secondary: Some(b),
+        ..FtStatus::new(a)
+    };
+    vm.status.ft = Some(protected.clone());
+    assert_eq!(chassis_nodes(&vm, &nodes), [a]);
+    let won = FtStatus {
+        state: FtState::Solo {
+            node: b,
+            reason: FtReason::PeerLost,
+        },
+        primary: b,
+        secondary: Some(a),
+        overlay: Some(FtOverlay {
+            node: b,
+            disks: vec![],
+        }),
+        ..protected
+    };
+    vm.status.ft = Some(won.clone());
+    assert_eq!(chassis_nodes(&vm, &nodes), [b]);
+    // 옮기고 합친 뒤에는 상태가 아직 옛 노드여도 스펙의 노드다.
+    vm.spec.node = Some(b);
+    vm.status.ft = Some(FtStatus {
+        overlay: None,
+        ..won
+    });
+    assert_eq!(chassis_nodes(&vm, &nodes), [b]);
+    vm.spec.power = PowerState::Stopped;
+    vm.status.phase = VmPhase::Stopped;
+    assert!(chassis_nodes(&vm, &nodes).is_empty());
+}
+
 #[test]
 fn desired_has_dhcp_rows_and_a_port_per_sdn_nic() {
     use orbivisor_types::vm::{MigrationStatus, PowerState, VmPhase};

@@ -382,7 +382,11 @@ pub(crate) fn chassis_nodes(vm: &Vm, nodes: &BTreeSet<Uuid>) -> Vec<Uuid> {
         vm.status.phase,
         VmPhase::Starting | VmPhase::Running | VmPhase::Stopping | VmPhase::Migrating
     );
-    let here = if active {
+    let running = active || vm.spec.power == PowerState::Running;
+    let here = if let Some(ft) = &vm.status.ft {
+        // 이중화의 보조는 막혀 있으므로 넣지 않는다. 막 이긴 노드는 스펙보다 기록이 먼저 안다(계획 177).
+        ft.owner(vm.spec.node).filter(|_| running)
+    } else if active {
         vm.status.node
     } else if vm.spec.power == PowerState::Running {
         // 켜는 중이지만 노드의 reconciler가 아직 상태를 쓰지 않았다(`status.node`는 지난번 노드일 수 있다).
