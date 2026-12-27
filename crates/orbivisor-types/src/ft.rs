@@ -97,6 +97,7 @@ pub struct FtFailover {
     pub at: u64,
     pub from: Uuid,
     pub to: Uuid,
+    /// 상대에게서 마지막으로 들은 때부터 이어 가기로 기록하기까지
     pub took_ms: u64,
 }
 

@@ -1631,6 +1631,19 @@ impl Worker {
                 return Ok(Start::NotStarted);
             }
         }
+        // 무중단 이중화 VM은 기록이 이 노드의 것이라고 할 때만 켠다(계획 177). 상대가 이어 가고 있으면 두 벌이 된다.
+        if vm.spec.ft.is_some() || vm.status.ft.is_some() {
+            let ready = match &self.config.ft {
+                Some(guard) => guard.before_start(&spec).await,
+                None => Err("this node cannot run fault tolerant VMs".into()),
+            };
+            if let Err(reason) = ready {
+                tracing::warn!(vm = %self.id, reason = %reason, "fault tolerance keeps the VM off");
+                self.deactivate_disks(vm).await;
+                self.backoff = Some((Instant::now() + self.config.retry_interval, reason));
+                return Ok(Start::NotStarted);
+            }
+        }
         // 실패해도 다시 쓰지 않는다.
         let restore = self.restores.lock().unwrap().remove(&self.id);
         let mut hardware = match &restore {

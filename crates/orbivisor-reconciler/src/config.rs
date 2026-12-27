@@ -7,6 +7,7 @@ use orbivisor_types::disk_key::KekLookup;
 
 use crate::firewall::FirewallGate;
 use crate::firmware::FirmwareFetcher;
+use crate::ft::FtGuard;
 use crate::gpu_alloc::GpuAllocator;
 use crate::guest::GuestInfoSink;
 use crate::ha::HaGuard;
@@ -58,6 +59,8 @@ pub struct ReconcilerConfig {
     pub ha: Option<Arc<HaGuard>>,
     /// 이 노드의 방화벽. None이면 방화벽이 없어 보안 그룹을 건 NIC가 있는 VM을 켜지 않는다.
     pub firewall: Option<Arc<dyn FirewallGate>>,
+    /// 이 노드의 무중단 이중화 관리자(계획 177). None이면 FT VM을 켜지 않는다.
+    pub ft: Option<Arc<dyn FtGuard>>,
     /// 복제본 기록 파일의 디렉터리([`crate::replicas`], opld의 `{data_dir}/replicas`)
     pub replica_dir: PathBuf,
     /// 이 노드의 할당기(계획 64): 켤 때 pCPU·호스트 노드·hugepages를 고른다. 마이그레이션 받는 쪽과 나눈다.
@@ -122,6 +125,7 @@ impl ReconcilerConfig {
             guest_info_interval: GUEST_INFO_INTERVAL,
             ha: None,
             firewall: None,
+            ft: None,
             host_alloc: Arc::new(HostAllocator::new(node, None)),
             gpu_alloc: Arc::new(GpuAllocator::new(node, "/")),
             final_read: None,

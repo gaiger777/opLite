@@ -101,6 +101,7 @@ pub fn reconciler_config(node: Uuid) -> ReconcilerConfig {
         guest_info_interval: orbivisor_reconciler::GUEST_INFO_INTERVAL,
         ha: None,
         firewall: None,
+        ft: None,
         replica_dir: "/nonexistent/opl-replicas".into(),
         host_alloc: Arc::new(orbivisor_reconciler::HostAllocator::new(node, None)),
         gpu_alloc: Arc::new(orbivisor_reconciler::GpuAllocator::new(node, "/")),

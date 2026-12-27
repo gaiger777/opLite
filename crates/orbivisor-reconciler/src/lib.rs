@@ -8,6 +8,7 @@ mod config;
 pub mod cpu;
 mod firewall;
 mod firmware;
+mod ft;
 pub mod gpu_alloc;
 mod guest;
 pub mod ha;
@@ -24,6 +25,7 @@ pub use config::{
 };
 pub use firewall::FirewallGate;
 pub use firmware::{FirmwareCopy, FirmwareError, FirmwareFetcher, FirmwarePurge};
+pub use ft::FtGuard;
 pub use gpu_alloc::GpuAllocator;
 pub use guest::GuestInfoSink;
 pub use ha::{HaConfig, HaGuard};

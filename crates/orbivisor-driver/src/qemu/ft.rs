@@ -1075,6 +1075,11 @@ impl QemuHypervisor {
         unpark(qmp, disk, &disk.node).await
     }
 
+    /// 이 노드의 QEMU가 짝과 떨어졌다고 알렸는지([`FtProgress::left`]). QEMU에 묻지 않는다. 돌지 않으면 오류다.
+    pub fn has_left(&self, id: Uuid) -> Result<bool, DriverError> {
+        Ok(self.running_handle(id)?.colo_left.load(Ordering::Relaxed))
+    }
+
     /// 짝으로 도는지와 손님이 나아간 만큼. 주와 보조 어느 쪽에서든 부른다.
     pub async fn progress(&self, id: Uuid) -> Result<FtProgress, DriverError> {
         let handle = self.running_handle(id)?;

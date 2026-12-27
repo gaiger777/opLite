@@ -2,20 +2,28 @@
 
 mod common;
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use async_trait::async_trait;
+
 use common::{Env, vm_request};
-use orbivisor_api::ft::{BEAT_EVERY, Contact, FtManager, RecordError};
+use orbivisor_api::ft::{BEAT_EVERY, Contact, FtDriver, FtManager, RecordError};
 use orbivisor_cluster::memnet::MemRouter;
 use orbivisor_cluster::types::{NodeId, OrbNode};
 use orbivisor_cluster::{Cluster, ClusterConfig};
+use orbivisor_driver::DriverError;
+use orbivisor_driver::ft_gate::Gate;
 use orbivisor_peer::FtBeat;
-use orbivisor_types::ft::{FtEvent, FtRefusal, FtState, FtStatus};
+use orbivisor_reconciler::FtGuard;
+use orbivisor_types::ft::{FtEvent, FtOverlay, FtReason, FtRefusal, FtState, FtStatus};
+use orbivisor_types::runtime::VmRuntimeSpec;
 use orbivisor_types::vm::{Vm, VmSpec};
 use reqwest::StatusCode;
 use serde_json::json;
 use tempfile::TempDir;
+use tokio::sync::{Semaphore, mpsc};
 use uuid::Uuid;
 
 const VOL: Uuid = Uuid::from_u128(9);
@@ -98,24 +106,35 @@ impl Rig {
             secondary: Some(id(2).0),
             ..FtStatus::new(id(1).0)
         };
+        self.write(ft.clone()).await;
+        ft
+    }
+
+    async fn write(&self, ft: FtStatus) {
         let vm = self.nodes[0].get::<VmSpec>(self.vm).unwrap().unwrap();
         let mut status = vm.status;
-        status.ft = Some(ft.clone());
+        status.ft = Some(ft);
         let at = self.nodes[0]
             .update_status::<VmSpec>(self.vm, &status)
             .await
             .unwrap();
         self.all_at(at).await;
-        ft
     }
 
     fn ft(&self, n: u64) -> FtStatus {
-        let vm = self.nodes[n as usize - 1].get::<VmSpec>(self.vm);
+        self.ft_of(n, self.vm)
+    }
+
+    fn ft_of(&self, n: u64, vm: Uuid) -> FtStatus {
+        let vm = self.nodes[n as usize - 1].get::<VmSpec>(vm);
         vm.unwrap().unwrap().status.ft.unwrap()
     }
 
     fn manager(&self, n: u64) -> FtManager {
-        FtManager::new(self.nodes[n as usize - 1].clone())
+        FtManager::new(
+            self.nodes[n as usize - 1].clone(),
+            Arc::new(Fake::default()),
+        )
     }
 }
 
@@ -227,7 +246,10 @@ async fn lost_after_one_second() {
         let config = ClusterConfig::new(id(n), dir.path().join(n.to_string()));
         Arc::new(Cluster::open(config, router.network(id(n))).await.unwrap())
     };
-    let (a, b) = (FtManager::new(open(1).await), FtManager::new(open(2).await));
+    let (a, b) = (
+        FtManager::new(open(1).await, Arc::new(Fake::default())),
+        FtManager::new(open(2).await, Arc::new(Fake::default())),
+    );
     tokio::time::pause();
     let vm = Uuid::now_v7();
     let ft = FtStatus {
@@ -259,7 +281,7 @@ async fn lost_after_one_second() {
 
     // 살아 있는 것으로 보지 않는 박동: 이미 들은 것, 다른 회차, 짝이 아닌 노드, 모르는 VM
     let next = b.beats_for(id(1).0)[0].seq;
-    a.hear(id(2).0, &beat(vm, 5, next));
+    a.hear(id(2).0, &beat(vm, 3, next));
     a.hear(id(3).0, &beat(vm, 4, next));
     a.hear(id(2).0, &beat(Uuid::now_v7(), 4, next));
     b.hear(id(1).0, &from_a);
@@ -267,6 +289,11 @@ async fn lost_after_one_second() {
     a.hear(id(2).0, &beat(vm, 4, next));
     assert_eq!(a.contact(vm), Some(Contact::Alive));
     assert!(a.beats_for(id(3).0).is_empty());
+
+    // 상대가 더 새 회차를 말하면 기록이 이미 바뀐 것이다. 이어 가려 하지 않고 막은 채 저장소를 기다린다.
+    a.hear(id(2).0, &beat(vm, 5, next + 1));
+    a.hear(id(2).0, &beat(vm, 4, next + 2));
+    assert_eq!(a.contact(vm), Some(Contact::Lost));
 
     // 새 회차는 새로 센다. 그만 보면 박동도 없다.
     a.watch(vm, &FtStatus { epoch: 6, ..ft });
@@ -288,4 +315,349 @@ async fn ft_waits_for_every_node() {
         (status, &body["code"]),
         (StatusCode::CONFLICT, &json!("cluster_upgrading"))
     );
+}
+
+fn runtime(vm: Uuid) -> Arc<VmRuntimeSpec> {
+    let spec = json!({
+        "id": vm, "name": "ft", "cpu": { "sockets": 1, "cores": 1 }, "memory_mib": 64,
+        "firmware": "uefi", "machine": "virt", "disks": [], "nics": [], "cdroms": [],
+    });
+    Arc::new(serde_json::from_value(spec).unwrap())
+}
+
+/// VM 하나의 한 노드 쪽
+#[derive(Debug, Clone, Default)]
+struct Side {
+    open: bool,
+    /// 짝을 풀었다. 짝을 잃은 COLO는 풀기 전까지 손님의 말을 묶어 둔다.
+    alone: bool,
+    killed: bool,
+    log: Vec<&'static str>,
+}
+
+impl Side {
+    fn speaks(&self) -> bool {
+        self.open && self.alone && !self.killed
+    }
+}
+
+/// 드라이버가 하는 일의 앞뒤에서 멈춘다. 시험이 하나를 놓아줄 때마다 다음 자리까지 간다.
+struct Steps {
+    go: Semaphore,
+    at: mpsc::UnboundedSender<()>,
+}
+
+/// 이 노드의 QEMU인 척한다.
+#[derive(Default)]
+struct Fake {
+    sides: Mutex<HashMap<Uuid, Side>>,
+    steps: Mutex<HashMap<Uuid, Arc<Steps>>>,
+    left: Mutex<Vec<Uuid>>,
+    dead: Mutex<Vec<Uuid>>,
+    broken: Mutex<bool>,
+}
+
+impl Fake {
+    fn side(&self, vm: Uuid) -> Side {
+        self.sides.lock().unwrap().entry(vm).or_default().clone()
+    }
+
+    fn edit(&self, vm: Uuid, what: &'static str, change: impl FnOnce(&mut Side)) {
+        let mut sides = self.sides.lock().unwrap();
+        let side = sides.entry(vm).or_default();
+        side.log.push(what);
+        change(side);
+    }
+
+    async fn step(&self, vm: Uuid) {
+        let steps = self.steps.lock().unwrap().get(&vm).cloned();
+        if let Some(steps) = steps {
+            let _ = steps.at.send(());
+            steps.go.acquire().await.unwrap().forget();
+        }
+    }
+}
+
+#[async_trait]
+impl FtDriver for Fake {
+    async fn gate(&self, vm: &VmRuntimeSpec, gate: Gate) -> Result<(), DriverError> {
+        self.step(vm.id).await;
+        let open = gate == Gate::Open;
+        self.edit(vm.id, if open { "open" } else { "close" }, |s| {
+            s.open = open
+        });
+        self.step(vm.id).await;
+        Ok(())
+    }
+
+    fn has_left(&self, vm: Uuid) -> Result<bool, DriverError> {
+        if self.dead.lock().unwrap().contains(&vm) || self.side(vm).killed {
+            return Err(DriverError::NotRunning(vm));
+        }
+        Ok(self.left.lock().unwrap().contains(&vm))
+    }
+
+    async fn take_over(&self, vm: &VmRuntimeSpec) -> Result<(), DriverError> {
+        self.step(vm.id).await;
+        self.edit(vm.id, "take_over", |s| s.open = true);
+        self.step(vm.id).await;
+        self.edit(vm.id, "alone", |s| s.alone = true);
+        self.step(vm.id).await;
+        Ok(())
+    }
+
+    async fn merge(&self, vm: Uuid) -> Result<(), DriverError> {
+        self.edit(vm, "merge", |_| {});
+        Ok(())
+    }
+
+    async fn merge_offline(&self, vm: &VmRuntimeSpec) -> Result<(), DriverError> {
+        if *self.broken.lock().unwrap() {
+            return Err(DriverError::InvalidSpec("bad overlay".into()));
+        }
+        self.edit(vm.id, "merge_offline", |_| {});
+        Ok(())
+    }
+
+    fn discard_overlays(&self, vm: Uuid) -> Result<(), DriverError> {
+        self.edit(vm, "discard", |_| {});
+        Ok(())
+    }
+
+    async fn kill(&self, vm: Uuid) -> Result<(), DriverError> {
+        self.step(vm).await;
+        self.edit(vm, "kill", |s| s.killed = true);
+        self.step(vm).await;
+        Ok(())
+    }
+}
+
+/// `n`번 노드의 관리자와 가짜 드라이버
+fn fake(rig: &Rig, n: u64) -> (Arc<FtManager>, Arc<Fake>) {
+    let driver = Arc::new(Fake::default());
+    let cluster = rig.nodes[n as usize - 1].clone();
+    (Arc::new(FtManager::new(cluster, driver.clone())), driver)
+}
+
+/// 두 관리자를 드라이버를 부르는 앞뒤마다 멈추고, 어느 쪽이 먼저 나아가는지의 모든 순서로 돌린다. 어느 때에도 밖에 말하는 쪽은 하나뿐이고,
+/// 끝에는 이긴 쪽만 열려 있고 진 쪽의 QEMU는 없다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn never_two_open_gates() {
+    const DECISIONS: u32 = 9;
+    let rig = Arc::new(Rig::start().await);
+    let sides = Arc::new([fake(&rig, 1), fake(&rig, 2)]);
+    let at_once = Arc::new(Semaphore::new(64));
+    let mut runs = tokio::task::JoinSet::new();
+    for order in 0..1u32 << DECISIONS {
+        let (rig, sides, at_once) = (rig.clone(), sides.clone(), at_once.clone());
+        runs.spawn(async move {
+            let _turn = at_once.acquire().await.unwrap();
+            one_order(&rig, &sides, order, DECISIONS).await
+        });
+    }
+    let mut won = [0, 0];
+    while let Some(run) = runs.join_next().await {
+        won[run.unwrap()] += 1;
+    }
+    assert!(
+        won[0] > 0 && won[1] > 0,
+        "두 쪽이 다 이겨 보아야 한다: {won:?}"
+    );
+}
+
+async fn one_order(
+    rig: &Rig,
+    sides: &[(Arc<FtManager>, Arc<Fake>); 2],
+    order: u32,
+    decisions: u32,
+) -> usize {
+    let mut spec = vm_request("ft")["spec"].clone();
+    spec["ft"] = json!({});
+    let mut vm: Vm = Vm::new(format!("ft-{order}"), serde_json::from_value(spec).unwrap());
+    let ft = FtStatus {
+        epoch: 4,
+        state: FtState::Protected,
+        secondary: Some(id(2).0),
+        ..FtStatus::new(id(1).0)
+    };
+    vm.status.ft = Some(ft.clone());
+    let vm_id = vm.id;
+    rig.all_at(rig.nodes[0].create(&vm).await.unwrap()).await;
+
+    let mut stops = Vec::new();
+    for (n, (manager, driver)) in sides.iter().enumerate() {
+        let (at, reached) = mpsc::unbounded_channel();
+        let steps = Arc::new(Steps {
+            go: Semaphore::new(0),
+            at,
+        });
+        driver.steps.lock().unwrap().insert(vm_id, steps.clone());
+        driver.left.lock().unwrap().push(vm_id);
+        driver.edit(vm_id, "start", |s| s.open = n == 0);
+        manager.enroll(runtime(vm_id), if n == 1 { vec![VOL] } else { vec![] }, &ft);
+        let (manager, driver) = (manager.clone(), driver.clone());
+        let done = tokio::spawn(async move {
+            driver.step(vm_id).await;
+            loop {
+                manager.advance(vm_id).await.unwrap();
+                let side = driver.side(vm_id);
+                if side.killed || side.log.contains(&"discard") {
+                    driver.steps.lock().unwrap().remove(&vm_id);
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        });
+        stops.push((steps, reached, done));
+    }
+    let check = |when: &str| {
+        let both = [sides[0].1.side(vm_id), sides[1].1.side(vm_id)];
+        assert!(
+            both.iter().filter(|s| s.speaks()).count() <= 1,
+            "순서 {order:b}, {when}: {both:?}"
+        );
+    };
+    // 첫 자리에 닿기를 기다린다.
+    let mut running = [true, true];
+    for (_, reached, _) in &mut stops {
+        reached.recv().await.unwrap();
+    }
+    let mut taken = 0;
+    while running != [false, false] {
+        let want = if taken < decisions {
+            (order >> taken & 1) as usize
+        } else {
+            usize::from(!running[0])
+        };
+        taken += 1;
+        let n = if running[want] { want } else { 1 - want };
+        let (steps, reached, done) = &mut stops[n];
+        steps.go.add_permits(1);
+        // 다음 자리나 끝까지
+        let next = tokio::select! {
+            biased;
+            Some(()) = reached.recv() => true,
+            r = done => {
+                r.unwrap();
+                false
+            }
+        };
+        running[n] = next;
+        check(&format!("걸음 {taken}"));
+    }
+    let winner = usize::from(rig.ft_of(1, vm_id).primary == id(2).0);
+    let (w, l) = (
+        &sides[winner].1.side(vm_id),
+        &sides[1 - winner].1.side(vm_id),
+    );
+    assert!(w.speaks() && l.killed && !l.open, "{w:?} {l:?}");
+    let now = rig.ft_of(winner as u64 + 1, vm_id);
+    let node = id(winner as u64 + 1).0;
+    assert_eq!((now.epoch, now.state), (5, FtState::Solo { node }));
+    assert_eq!(now.overlay, None, "합친 뒤에는 남은 것이 없다");
+    assert_eq!(
+        now.last_failover.map(|f| f.to),
+        (winner == 1).then_some(node)
+    );
+    winner
+}
+
+/// 잠깐 끊겼다 이어진 주는 다시 열고, 기록을 쓸 수 없는 동안은 이기지 못하고 막혀 있다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_short_cut_opens_again() {
+    let rig = Rig::start().await;
+    let ft = rig.put(4, FtState::Protected).await;
+    let (a, driver) = fake(&rig, 1);
+    driver.edit(rig.vm, "start", |s| s.open = true);
+    a.enroll(runtime(rig.vm), vec![], &ft);
+    a.advance(rig.vm).await.unwrap();
+    rig.router.isolate(id(1));
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    a.advance(rig.vm).await.unwrap_err();
+    assert!(!driver.side(rig.vm).open, "상대를 잃으면 먼저 막는다");
+    a.hear(id(2).0, &beat(rig.vm, 4, u64::MAX));
+    a.advance(rig.vm).await.unwrap();
+    assert!(driver.side(rig.vm).open);
+    assert!(!driver.side(rig.vm).alone);
+}
+
+/// 자기 QEMU가 죽은 쪽은 이어 가겠다고 쓰지 않는다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_dead_guest_does_not_claim() {
+    let rig = Rig::start().await;
+    let ft = rig.put(4, FtState::Protected).await;
+    let (b, driver) = fake(&rig, 2);
+    b.enroll(runtime(rig.vm), vec![VOL], &ft);
+    b.advance(rig.vm).await.unwrap();
+    assert_eq!(b.beats_for(id(1).0).len(), 1);
+    driver.dead.lock().unwrap().push(rig.vm);
+    tokio::time::sleep(Duration::from_millis(1600)).await;
+    b.advance(rig.vm).await.unwrap();
+    assert_eq!(rig.ft(2), ft);
+    assert!(b.beats_for(id(1).0).is_empty(), "박동도 멈춘다");
+}
+
+/// 꺼진 FT VM을 켜기 전: 기록이 이 노드의 것일 때만, 남은 덧씌움을 합치고 그것을 기록한 뒤에만 켠다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn starting_needs_the_record() {
+    let rig = Rig::start().await;
+    let spec = runtime(rig.vm);
+    let (a, driver) = fake(&rig, 1);
+    a.before_start(&spec).await.unwrap();
+    let base = rig.put(4, FtState::Solo { node: id(1).0 }).await;
+    a.before_start(&spec).await.unwrap();
+    let (b, _) = fake(&rig, 2);
+    b.before_start(&spec).await.unwrap_err();
+
+    let overlay = Some(FtOverlay {
+        node: id(1).0,
+        disks: vec![VOL],
+    });
+    rig.write(FtStatus { overlay, ..base }).await;
+    *driver.broken.lock().unwrap() = true;
+    let why = a.before_start(&spec).await.unwrap_err();
+    assert!(why.contains("bad overlay"), "{why}");
+    assert!(rig.ft(1).overlay.is_some(), "못 합쳤으면 기록이 남는다");
+    assert!(!driver.side(rig.vm).log.contains(&"discard"));
+    *driver.broken.lock().unwrap() = false;
+    a.before_start(&spec).await.unwrap();
+    assert_eq!(rig.ft(1).overlay, None);
+    assert!(
+        driver
+            .side(rig.vm)
+            .log
+            .ends_with(&["merge_offline", "discard"])
+    );
+
+    // 이중화하는 중에 꺼졌으면 보통 VM으로 켠다.
+    rig.put(6, FtState::Seeding).await;
+    a.before_start(&spec).await.unwrap();
+    assert!(matches!(
+        rig.ft(1).state,
+        FtState::Unprotected {
+            reason: FtReason::Failed { .. }
+        }
+    ));
+}
+
+/// 보호되던 주가 꺼졌으면 보조가 이어 갈 틈을 준 뒤에만 스스로 이어 간다고 쓰고 켠다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_cold_start_lets_the_other_side_win() {
+    let rig = Rig::start().await;
+    let spec = runtime(rig.vm);
+    let ft = rig.put(4, FtState::Protected).await;
+    let (a, _) = fake(&rig, 1);
+    a.before_start(&spec).await.unwrap_err();
+    assert_eq!(rig.ft(1), ft);
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    a.before_start(&spec).await.unwrap();
+    assert_eq!(rig.ft(1).state, FtState::Solo { node: id(1).0 });
+    // 보조가 이겼으면 아무리 기다려도 켜지 않는다.
+    rig.write(FtStatus {
+        primary: id(2).0,
+        secondary: Some(id(1).0),
+        ..ft
+    })
+    .await;
+    a.before_start(&spec).await.unwrap_err();
 }
