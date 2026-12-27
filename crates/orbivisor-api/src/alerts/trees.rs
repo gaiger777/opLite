@@ -376,9 +376,10 @@ fn leader_leaf(
     use super::engine::{
         advisory_findings, audit_chain_findings, audit_retention_findings, audit_write_findings,
         dhcp_findings, drift_findings, ft_findings, joined_findings, key_provider_findings,
-        lock_host_findings, lockdown_findings, recovery_check_findings, remote_token_findings,
-        renew_findings, reuse_findings, rpo_findings, secrets_locked_findings, source_returned,
-        store_findings, suspicion_findings, token_findings, verify_findings, wake_failed_findings,
+        lock_host_findings, lockdown_findings, path_down_findings, recovery_check_findings,
+        remote_token_findings, renew_findings, reuse_findings, rpo_findings,
+        secrets_locked_findings, source_returned, store_findings, suspicion_findings,
+        token_findings, verify_findings, wake_failed_findings,
     };
     let applies = |n: &&Node| spec.applies_to_node(&n.name);
     Some(match c {
@@ -399,6 +400,7 @@ fn leader_leaf(
         }
         AlertCondition::ApplySetDrift => from_bools(drift_findings(w.cluster)?),
         AlertCondition::PoolLockHostConflict => from_bools(lock_host_findings(w.cluster, w.nodes)?),
+        AlertCondition::PoolPathDown => from_bools(path_down_findings(w.cluster, w.nodes)?),
         AlertCondition::NodeWakeFailed => from_bools(wake_failed_findings(
             w.cluster,
             spec,

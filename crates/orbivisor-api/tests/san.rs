@@ -9,6 +9,7 @@ use orbivisor_types::node::{NodeSpec, SAN_CONNECT, SanNodeState};
 use orbivisor_types::resource::Resource;
 use orbivisor_types::san::{LunContent, SanAccess, SanLun, SanNodeScan};
 use orbivisor_types::task::{TaskOp, TaskSpec, TaskState, TaskStatus};
+use orbivisor_types::vm::{VmSpec, VmStatus};
 use reqwest::StatusCode;
 use serde_json::json;
 use uuid::Uuid;
@@ -126,7 +127,47 @@ async fn busy_nodes_are_refused() {
     env.cluster.create(&task).await.unwrap();
     let (status, body) = admin.post("/san/prepare", json!({ "node": "other" })).await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
-    assert_eq!(body["code"], "node_busy");
+    assert_eq!(body["code"], "san_busy");
+}
+
+/// 다른 노드가 준비되는 동안에는 시작하지 않는다(함께 멈추면 과반수를 잃는다).
+#[tokio::test]
+async fn nodes_are_prepared_one_at_a_time() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    let other = nodes(&env).await;
+    let task: Resource<TaskSpec, TaskStatus> = Resource::new(
+        "running",
+        TaskSpec {
+            op: TaskOp::SanPrepare { host_id: 1 },
+            target: other,
+            node: other,
+        },
+    );
+    env.cluster.create(&task).await.unwrap();
+    let me = env.cluster.get::<NodeSpec>(env.node).unwrap().unwrap().name;
+    let (status, body) = admin.post("/san/prepare", json!({ "node": me })).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "san_busy");
+}
+
+/// 이 노드가 멈추면 과반수를 잃는데 다른 노드에 HA VM이 있으면 거절한다.
+#[tokio::test]
+async fn a_node_the_quorum_needs_is_refused_while_ha_vms_run_elsewhere() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    let other = nodes(&env).await;
+    let me = env.cluster.get::<NodeSpec>(env.node).unwrap().unwrap().name;
+    let mut spec = common::vm_request("db")["spec"].clone();
+    spec["ha"] = json!({});
+    spec["node"] = json!(other);
+    let vm: Resource<VmSpec, VmStatus> = Resource::new("db", serde_json::from_value(spec).unwrap());
+    env.cluster.create(&vm).await.unwrap();
+    let (status, body) = admin.post("/san/prepare", json!({ "node": me })).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "quorum_margin");
+    let (_, body) = admin.post("/san/prepare", json!({ "node": "other" })).await;
+    assert_eq!(body["code"], "ha_vms_running", "{body}");
 }
 
 /// 붙은 주소를 적고 정해 둔 결과를 돌려주는 훑어보기
@@ -183,6 +224,14 @@ async fn a_scan_shows_which_nodes_see_each_lun() {
         let (status, body) = admin.post("/san/scan", bad).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     }
+    // 풀이 쓰는 타깃은 다른 자격으로 훑지 않는다.
+    let backend = json!({ "kind": "lvm-shared", "vg": "san", "nvme": nvme });
+    let pool = json!({ "name": "p", "spec": { "backend": backend } });
+    let (status, body) = admin.post("/storage-pools", pool).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let (status, body) = admin.post("/san/scan", json!({ "nvme": nvme })).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "target_in_use");
     assert_eq!(fake.0.lock().unwrap().len(), 1);
 }
 
@@ -211,5 +260,5 @@ async fn a_volume_group_needs_a_prepared_node_and_a_free_name() {
     );
     // 다른 노드가 없는 시험이라 Task는 끝나지 않는다: 같은 LUN으로 하나 더 만들지 않는다.
     let (_, body) = admin.post("/san/volume-groups", req("other", "san2")).await;
-    assert_eq!(body["code"], "node_busy", "{body}");
+    assert_eq!(body["code"], "san_busy", "{body}");
 }

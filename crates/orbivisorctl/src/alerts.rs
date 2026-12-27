@@ -389,7 +389,7 @@ struct ConditionArgs {
     /// sdn_central_down, sdn_chassis_down, sdn_gateway_unavailable, sdn_gateway_failover(이벤트), sdn_sync_failed,
     /// sdn_physnet_not_ready, sdn_lb_member_down, SDN 자동 관리(계획 92) sdn_auto_failed, 용량(계획 81) ha_capacity_insufficient(`--level`),
     /// capacity_runway(`--days`·`--resource`), 오버커밋(계획 86) overcommit_exceeded(CPU나 메모리), 공유 LVM(계획 91-4)
-    /// pool_lock_host_conflict(같은 sanlock VG에 같은 host_id), DPM(계획 93) node_wake_failed(깨우지 못한 대기 노드),
+    /// pool_lock_host_conflict(같은 sanlock VG에 같은 host_id)·pool_path_down(끊긴 경로가 있는 노드, 계획 181), DPM(계획 93) node_wake_failed(깨우지 못한 대기 노드),
     /// 디스크 암호화(계획 103) key_provider_unreachable(키 공급자의 KEK가 없는 노드), 잠금 모드(계획 104)
     /// node_lockdown_overridden(비상 해제·맞추기 오류인 노드), 호스트 신뢰(계획 105) node_untrusted(신뢰되지 않은 노드)·
     /// node_trust_unapproved(승인을 기다리는 노드), 실행 파일 감시(계획 170)
@@ -451,6 +451,7 @@ const SDN_CONDITIONS: &[&str] = &[
     "capacity_runway",
     "overcommit_exceeded",
     "pool_lock_host_conflict",
+    "pool_path_down",
     "node_wake_failed",
     "key_provider_unreachable",
     "node_lockdown_overridden",

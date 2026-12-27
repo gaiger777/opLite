@@ -235,7 +235,19 @@ impl SanHost {
         Ok(self.find_luns().await?.into_iter().map(|f| f.lun).collect())
     }
 
-    /// LUN `wwid`에 공유 볼륨 그룹 `vg`를 만든다. 같은 이름의 공유 볼륨 그룹이 이미 그 LUN에 있으면 성공이다(다시 하기).
+    /// 배열에 나중에 더한 LUN이 보이게 iSCSI 세션을 다시 읽는다. 세션이 없거나 실패해도 있는 LUN은 보이므로 넘어간다.
+    pub async fn rescan(&self) {
+        let args = ["-m", "session", "--rescan"];
+        if let Err(error) = self
+            .luns_with("iscsiadm", &args, Duration::from_secs(20))
+            .await
+        {
+            tracing::debug!(%error, "iscsi rescan failed");
+        }
+    }
+
+    /// 비어 있는 LUN `wwid`에 공유 볼륨 그룹 `vg`를 만든다. 이미 무엇이든 담겨 있으면(이름이 같은 볼륨 그룹도 남의 것일 수
+    /// 있다) 거절한다.
     pub async fn create_vg(&self, wwid: &str, vg: &str) -> Result<(), String> {
         self.check_locking().await?;
         let found = self
@@ -246,10 +258,9 @@ impl SanHost {
             .ok_or_else(|| format!("LUN {wwid} is not visible on this node"))?;
         match &found.lun.content {
             LunContent::Empty => {}
-            LunContent::SharedVg { name, .. } if name == vg => return Ok(()),
             LunContent::SharedVg { name, .. } => {
                 return Err(format!(
-                    "LUN {wwid} already holds the shared volume group {name}"
+                    "LUN {wwid} already holds the shared volume group {name}; if it is yours, make a storage pool on it as it is"
                 ));
             }
             LunContent::Other { what } => {
@@ -466,13 +477,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_existing_shared_vg_is_reused_by_its_own_name_only() {
+    async fn an_existing_vg_is_never_taken_as_made() {
         let h = host();
         holds(&h, "/dev/sdd", "LVM2_member");
         h.runner.reply("pvs", pvs("san", "u1", "sanlock"));
-        assert_eq!(h.san.create_vg("naa.bb", "san").await, Ok(()));
-        let error = h.san.create_vg("naa.bb", "other").await.unwrap_err();
-        assert!(error.contains("already holds"), "{error}");
+        for name in ["san", "other"] {
+            let error = h.san.create_vg("naa.bb", name).await.unwrap_err();
+            assert!(error.contains("already holds"), "{error}");
+        }
         // 공유가 아닌 볼륨 그룹(어느 호스트의 로컬 VG일 수 있다)
         h.runner.reply("pvs", pvs("san", "u1", ""));
         let error = h.san.create_vg("naa.bb", "san").await.unwrap_err();

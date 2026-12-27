@@ -141,6 +141,10 @@ impl SanHost {
         let uses = self.uses_lvmlockd().await?;
         if uses && !ours {
             if self.active("lvmlockd.service").await? {
+                // dlm은 host_id를 쓰지 않는다.
+                if self.active("sanlock.service").await? && self.host_id().await?.is_none() {
+                    return Err("lvmlockd already runs on this node but local/host_id is not set in /etc/lvm/lvmlocal.conf; set it yourself (1-2000, different on every host)".into());
+                }
                 return Ok(false);
             }
             return Err(
@@ -317,6 +321,12 @@ mod tests {
         let error = h.san.configure_locking(7).await.unwrap_err();
         assert!(error.contains("lvmlockd is not running"), "{error}");
         h.runner.reply("systemctl is-active", CmdOutput::ok(""));
+        let error = h.san.configure_locking(7).await.unwrap_err();
+        assert!(error.contains("host_id is not set"), "{error}");
+        h.runner.reply(
+            "lvmconfig --typeconfig current local/host_id",
+            CmdOutput::ok("host_id=3\n"),
+        );
         assert_eq!(h.san.configure_locking(7).await, Ok(false));
         assert_eq!(h.lvmlocal(), "");
         assert!(!h.called("systemctl enable"));

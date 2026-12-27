@@ -1,5 +1,6 @@
 // 계획 181: 풀 만들기의 "LUN 찾기" — 모든 노드가 배열에 붙어 본 LUN 표에서 있는 공유 볼륨 그룹을 고르거나 빈 LUN에 만든다. 노드
 // 표에서 배열의 허용 목록에 넣을 이름을 복사하고 잠금을 준비한다. 비어 있지 않은 LUN에는 아무 단추도 없다(지우고 만들기는 없다).
+import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -23,7 +24,7 @@ import {
 import { errorMessage } from "@/i18n/errors";
 import { formatBytes } from "@/lib/format";
 import { lvmNameError } from "@/storage/pools";
-import { trackTask } from "@/tasks/tasks";
+import { trackTask, waitForTask } from "@/tasks/tasks";
 
 type SanScan = components["schemas"]["SanScan"];
 type Lun = SanScan["luns"][number];
@@ -281,6 +282,7 @@ function CreateVgDialog({
 }) {
   const api = useApi();
   const { t } = useTranslation();
+  const queryClient = useQueryClient();
   const [name, setName] = useState("");
   const [node, setNode] = useState(nodes[0]?.id ?? "");
   const [error, setError] = useState<string>();
@@ -296,6 +298,8 @@ function CreateVgDialog({
     );
     const target = nodes.find((n) => n.id === node)?.name ?? node;
     trackTask(task, t("tasks.op.san-volume-group-create", { target }));
+    // 만들지 못한 이름으로 풀을 만들지 않게 끝난 뒤에 채운다. 실패하면 까닭이 이 창에 보인다.
+    await waitForTask(queryClient, task.id);
     onCreated(name);
   }
 

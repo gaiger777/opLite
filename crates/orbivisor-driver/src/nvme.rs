@@ -4,6 +4,7 @@
 use std::io::{Read, Write};
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use orbivisor_types::node::{NvmeState, SanPath, SanPathState};
 use orbivisor_types::storage::{NvmeTarget, nvme_address};
@@ -36,24 +37,34 @@ pub struct Portal {
     pub addresses: Vec<SocketAddr>,
 }
 
+/// 이름 하나를 푸는 데 주는 시간. 풀 확인은 10초 안에 끝나야 한다.
+const RESOLVE_TIMEOUT: Duration = Duration::from_secs(2);
+
 /// 포털의 호스트 이름을 푼다(커널은 IP만 받는다). 풀리지 않는 포털은 주소가 비어 `down`으로 보인다.
 pub async fn resolve(target: &NvmeTarget) -> Vec<Portal> {
-    let mut out = Vec::new();
+    let mut lookups = Vec::new();
     for text in &target.portals {
         let (host, port) = nvme_address(text);
-        let addresses = match tokio::net::lookup_host((host.as_str(), port)).await {
-            Ok(found) => found.collect(),
-            Err(error) => {
-                tracing::debug!(portal = %text, %error, "cannot resolve the nvme portal");
+        let find = async move {
+            tokio::net::lookup_host((host.as_str(), port))
+                .await
+                .map(|found| found.collect::<Vec<_>>())
+        };
+        let task = tokio::spawn(tokio::time::timeout(RESOLVE_TIMEOUT, find));
+        lookups.push((text.clone(), task));
+    }
+    let mut portals = Vec::new();
+    for (text, task) in lookups {
+        let addresses = match task.await {
+            Ok(Ok(Ok(found))) => found,
+            other => {
+                tracing::debug!(portal = %text, result = ?other, "cannot resolve the nvme portal");
                 Vec::new()
             }
         };
-        out.push(Portal {
-            text: text.clone(),
-            addresses,
-        });
+        portals.push(Portal { text, addresses });
     }
-    out
+    portals
 }
 
 fn read_trim(path: &Path) -> Option<String> {
@@ -151,14 +162,33 @@ impl NvmeFs {
             // 읽지 못한 것을 새 이름으로 덮으면 배열의 허용 목록에서 빠진다.
             Err(e) => return Err(format!("cannot read {}: {e}", path.display())),
         }
+        // 풀 확인과 훑어보기가 처음에 함께 와도 먼저 쓴 것 하나만 남는다: 다 쓴 파일을 이름만 붙인다.
         let value = new();
         std::fs::create_dir_all(&self.etc).map_err(fail)?;
-        std::fs::write(&path, format!("{value}\n")).map_err(fail)?;
-        Ok(value)
+        let tmp = self.etc.join(format!(".{name}.{}", Uuid::new_v4()));
+        std::fs::write(&tmp, format!("{value}\n")).map_err(fail)?;
+        let empty = path.exists();
+        let placed = if empty {
+            std::fs::rename(&tmp, &path)
+        } else {
+            std::fs::hard_link(&tmp, &path)
+        };
+        let _ = std::fs::remove_file(&tmp);
+        match placed {
+            Ok(()) => Ok(value),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                Ok(std::fs::read_to_string(&path)
+                    .map_err(fail)?
+                    .trim()
+                    .to_string())
+            }
+            Err(e) => Err(fail(e)),
+        }
     }
 
     /// 컨트롤러가 없는 포털마다 붙는다(블로킹 — 닿지 않는 주소는 커널이 몇 분 붙든다). 이미 있는 연결(끊겨서 다시 붙는 중 포함)은
-    /// 커널에 맡긴다. 하나라도 살아 있으면 성공이고, 아니면 첫 오류다. 오류 글에 키를 넣지 않는다.
+    /// 커널에 맡긴다. 이 서브시스템의 연결이 하나라도
+    /// 살아 있으면 성공이고(이름을 풀지 못해 어느 포털인지 몰라도 디스크는 쓸 수 있다), 아니면 첫 오류다. 오류 글에 키를 넣지 않는다.
     pub fn connect(&self, target: &NvmeTarget, portals: &[Portal]) -> Result<(), String> {
         target.validate().map_err(|e| match target.auth {
             // 저장된 비밀을 풀지 못한 노드(계획 172)
@@ -186,10 +216,9 @@ impl NvmeFs {
         });
         self.spread_io(&target.nqn);
         let live = self
-            .state(&target.nqn, portals)
-            .paths
+            .controllers(&target.nqn)
             .iter()
-            .any(|p| p.state == SanPathState::Live);
+            .any(|(_, state)| *state == SanPathState::Live);
         match errors.into_iter().next() {
             Some(e) if !live => Err(e),
             _ => Ok(()),

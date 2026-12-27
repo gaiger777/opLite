@@ -1747,7 +1747,7 @@ async fn perform(ctx: &Ctx, task: &Task, resume: bool) -> Result<Option<String>,
         }
         TaskOp::SanPrepare { host_id } => boxed(|| san::prepare(ctx, task, *host_id, resume)).await,
         TaskOp::SanVolumeGroupCreate { wwid, vg } => {
-            boxed(|| ctx.config.san.create_vg(wwid, vg)).await
+            boxed(|| san::create_vg(ctx, task, wwid, vg)).await
         }
         TaskOp::NodeUpgrade => match &ctx.config.updates {
             Some(updates) => {

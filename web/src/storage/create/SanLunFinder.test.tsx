@@ -1,8 +1,9 @@
 // 계획 181 화면: 공유 LVM의 NVMe/TCP 접속, LUN 찾기(고르기·빈 LUN에 만들기·노드 준비), 풀 서랍의 경로와 설정
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 
+import { listKey } from "@/api/live";
 import type { Node } from "@/api/types";
 import { PoolsPage } from "@/storage/PoolsPage";
 import { resetTasks } from "@/tasks/tasks";
@@ -75,7 +76,7 @@ it("connects with NVMe/TCP, makes a volume group on an empty LUN, and creates th
     reply("/storage-pools", pool("san"), 201),
   );
   const user = userEvent.setup();
-  renderPage(<PoolsPage />);
+  const { queryClient } = renderPage(<PoolsPage />);
   const dialog = await openConnection(user);
   await user.click(within(dialog).getByRole("radio", { name: /^NVMe\/TCP/ }));
   // 접속이 틀리면 붙지 않고 칸에 까닭을 보인다.
@@ -114,6 +115,18 @@ it("connects with NVMe/TCP, makes a volume group on an empty LUN, and creates th
   await waitFor(() =>
     expect(sent["/san/volume-groups"]).toEqual({ node: "n1", wwid: "uuid.empty", vg: "san" }),
   );
+  // 끝나기 전에는 이름을 채우지 않는다. 실패하면 까닭을 보이고 창이 남는다.
+  const settle = (state: "failed" | "succeeded", error: string | null) => {
+    const made = task("t2", "san-volume-group-create", "n1");
+    const items = [{ ...made, status: { ...made.status, state, error } }];
+    queryClient.setQueryData(listKey("task"), { revision: 2, items });
+  };
+  expect(within(dialog).getByLabelText("Volume group")).toHaveValue("");
+  act(() => settle("failed", "LUN is not empty"));
+  expect(await within(make).findByText(/LUN is not empty/)).toBeInTheDocument();
+  expect(within(dialog).getByLabelText("Volume group")).toHaveValue("");
+  act(() => settle("succeeded", null));
+  await user.click(within(make).getByRole("button", { name: "Create volume group" }));
   await waitFor(() => expect(within(dialog).getByLabelText("Volume group")).toHaveValue("san"));
   await user.click(within(dialog).getByRole("button", { name: "Apply" }));
   await create(user);

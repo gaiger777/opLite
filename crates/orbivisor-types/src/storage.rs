@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::node::{Node, PoolState};
+use crate::node::{Node, PoolState, SanPath, SanPathState};
 use crate::resource::{Kind, Resource, ResourceSpec};
 use crate::runtime::ImageFormat;
 use crate::secret::Secret;
@@ -849,6 +849,31 @@ pub fn pool_lock_host_clashes(pool: &StoragePool, nodes: &[Node]) -> Vec<(u16, V
         .map(|((_, id), mut names)| {
             names.sort();
             (id, names)
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+/// 공유 LVM 풀로 가는 경로가 일부 끊긴 노드 → (이름, 붙은 경로, 적은 경로). 풀이 준비 안 된 노드(모두 끊김)는 세지 않는다.
+pub fn pool_missing_paths(pool: &StoragePool, nodes: &[Node]) -> Vec<(String, usize, usize)> {
+    let PoolBackend::LvmShared { iscsi, nvme, .. } = &pool.spec.backend else {
+        return Vec::new();
+    };
+    let mut out: Vec<_> = nodes
+        .iter()
+        .filter(|n| n.status.online)
+        .filter_map(|n| {
+            let state = pool_state_on(pool, n).filter(|s| s.ready)?;
+            let (up, all) = if let Some(t) = nvme {
+                let paths = &state.nvme.as_ref()?.paths;
+                let live = |p: &&SanPath| p.state == SanPathState::Live;
+                (paths.iter().filter(live).count(), t.portals.len())
+            } else {
+                let sessions = state.iscsi.as_ref()?.sessions as usize;
+                (sessions, 1 + iscsi.as_ref()?.portals.len())
+            };
+            (up < all).then(|| (n.name.clone(), up, all))
         })
         .collect();
     out.sort();
@@ -2906,6 +2931,74 @@ mod tests {
             nvme(&["a"], Some(view)).validate(),
             Err(PoolError::BadDhchapKey)
         );
+    }
+
+    /// 계획 181: 경로가 일부 끊긴 노드만 센다 — 모두 끊겨 준비 안 된 노드·꺼진 노드·옛 상태는 다른 경보의 일이다.
+    #[test]
+    fn missing_paths_are_counted_per_ready_node() {
+        use crate::node::{IscsiState, NvmeState};
+        let mut pool = StoragePool::new("san", lvm_shared("san", None));
+        let node = |name: &str, ready: bool, state: PoolState| {
+            let spec = serde_json::from_value(serde_json::json!({ "address": "a" })).unwrap();
+            let mut n: Node = Resource::new(name, spec);
+            n.status.online = true;
+            n.status
+                .pools
+                .insert("san".into(), PoolState { ready, ..state });
+            n
+        };
+        let id = pool.id;
+        let sessions = |sessions| PoolState {
+            pool_id: id,
+            iscsi: Some(IscsiState {
+                sessions,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let paths = |states: &[SanPathState]| PoolState {
+            pool_id: id,
+            nvme: Some(NvmeState {
+                host_nqn: None,
+                paths: states
+                    .iter()
+                    .map(|&state| SanPath {
+                        portal: "p".into(),
+                        state,
+                    })
+                    .collect(),
+            }),
+            ..Default::default()
+        };
+        assert!(pool_missing_paths(&pool, &[node("n", true, sessions(0))]).is_empty());
+        let PoolBackend::LvmShared { iscsi, .. } = &mut pool.spec.backend else {
+            unreachable!()
+        };
+        *iscsi = Some(
+            serde_json::from_value(serde_json::json!({
+                "portal": "a", "target": "iqn.x", "portals": ["b"]
+            }))
+            .unwrap(),
+        );
+        let mut off = node("off", true, sessions(1));
+        off.status.online = false;
+        let nodes = [
+            node("b", true, sessions(1)),
+            node("a", true, sessions(2)),
+            node("dead", false, sessions(0)),
+            off,
+        ];
+        assert_eq!(pool_missing_paths(&pool, &nodes), [("b".into(), 1, 2)]);
+        pool.spec = nvme(&["a", "b"], None);
+        let nodes = [
+            node("a", true, paths(&[SanPathState::Live, SanPathState::Live])),
+            node(
+                "b",
+                true,
+                paths(&[SanPathState::Live, SanPathState::Connecting]),
+            ),
+        ];
+        assert_eq!(pool_missing_paths(&pool, &nodes), [("b".into(), 1, 2)]);
     }
 
     #[test]

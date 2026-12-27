@@ -2,6 +2,7 @@
 
 use std::io::Write;
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use clap::{Args, Subcommand};
 use serde_json::{Value, json};
@@ -197,6 +198,27 @@ fn write_scan(out: &mut dyn Write, scan: &Value) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// 준비 Task를 기다린다. 우리가 붙은 노드의 orbivisord가 다시 시작할 수 있으므로 그동안 끊긴 연결은 다시 해 본다.
+async fn wait_restart(
+    client: &Client,
+    task: &Value,
+    node: &str,
+    err: &mut (dyn Write + Send),
+) -> anyhow::Result<()> {
+    let deadline = Instant::now() + Duration::from_secs(180);
+    loop {
+        let e = match wait(client, task, node, err).await {
+            Ok(_) => return Ok(()),
+            Err(e) => e,
+        };
+        let lost = e.chain().any(|c| c.is::<reqwest::Error>());
+        if !lost || Instant::now() > deadline {
+            return Err(e);
+        }
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    }
+}
+
 pub(crate) async fn san(
     client: &Client,
     cmd: SanCmd,
@@ -223,7 +245,7 @@ pub(crate) async fn san(
                 if no_wait {
                     return started(out, &task);
                 }
-                wait(client, &task, node, err).await?;
+                wait_restart(client, &task, node, err).await?;
                 writeln!(
                     out,
                     "{node}: ready for shared volume groups (host_id {})",

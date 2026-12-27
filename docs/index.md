@@ -253,6 +253,7 @@
 - [계획 176: 컨테이너의 강한 격리](superpowers/plans/2026-12-27-plan176-strong-isolation.md) — [설계](superpowers/specs/2026-12-27-plan176-strong-isolation-design.md), [컨테이너](guide/containers.md)
 - [계획 179: 업그레이드 되돌리기](superpowers/plans/2026-12-28-plan179-upgrade-rollback.md) — [설계](superpowers/specs/2026-12-28-plan179-upgrade-rollback-design.md), [되돌리기](guide/patching.md#되돌리기)
 - [계획 180: 변경 예행(저장하기 전에 미리 보기)](superpowers/plans/2026-12-28-plan180-change-rehearsal.md) — [설계](superpowers/specs/2026-12-28-plan180-change-rehearsal-design.md), [흐름](guide/flows.md#저장하기-전에-미리-보기)
+- [계획 181: SAN 연결(NVMe/TCP, LUN 찾기, 잠금 준비)](superpowers/specs/2026-12-28-plan181-san-connect-design.md) — [스토리지](guide/storage.md#공유-lvmiscsinvmetcp-풀)
 - 계획 177: 무중단 이중화(FT, QEMU COLO) — [설계](superpowers/specs/2026-12-27-plan177-ft-design.md), [1부](superpowers/plans/2026-12-27-plan177-ft-1.md), [2부](superpowers/plans/2026-12-27-plan177-ft-2.md), [무중단 이중화](guide/ft.md)
 - [계획 171 검토: 구성원이 넘기는 쓰기를 종류별로 제한하기(구현하지 않음)](superpowers/specs/2026-12-26-plan171-member-writes-review.md)
 - [화면 고도화 1: 화면 오류 다시 보기·인프라 지도 고도화(상태·장애 꼬리표, VM 많은 노드)](superpowers/plans/2026-12-04-infra-map-upgrade.md)

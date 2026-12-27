@@ -1310,6 +1310,10 @@ impl Engine {
                         None => continue,
                     }
                 }
+                AlertCondition::PoolPathDown => match path_down_findings(self.cluster(), nodes) {
+                    Some(f) => self.subject_rule(now, &rule, f, "The storage pool was deleted."),
+                    None => continue,
+                },
                 // 오버커밋 한도 넘침(계획 86): 노드·VM·설정으로 스케줄러와 같은 셈. 목록을 읽지 못하면 그대로 둔다.
                 AlertCondition::OvercommitExceeded { resource } => {
                     match crate::overcommit_api::limits_inventory(self.cluster()) {
@@ -1477,7 +1481,7 @@ impl Engine {
             ALERT_SAFETY, API_TOKEN_POLICY, AUDIT_CHAIN, AUDIT_HARDENING, CA_LOCK,
             CAPACITY_FORECAST, DISK_ENCRYPTION, DPM, EXEC_WATCH, GPU, HA_FLAP, HARDWARE_HEALTH,
             HOST_TRUST, KERNEL_IPAM, LOCKDOWN, LVM_SHARED_IDENTITY, OVERCOMMIT, RULE_BUILDER,
-            SDN_BUILTIN, SEALED_SECRETS, SECURITY_ADVISORIES, VM_FT, all_have,
+            SAN_CONNECT, SDN_BUILTIN, SEALED_SECRETS, SECURITY_ADVISORIES, VM_FT, all_have,
         };
         if !all_have(nodes, ALERT_SAFETY) {
             return;
@@ -1491,6 +1495,7 @@ impl Engine {
         let overcommit = all_have(nodes, OVERCOMMIT);
         let sdn_builtin = all_have(nodes, SDN_BUILTIN);
         let lvm_identity = all_have(nodes, LVM_SHARED_IDENTITY);
+        let san_connect = all_have(nodes, SAN_CONNECT);
         let dpm = all_have(nodes, DPM);
         let gpu = all_have(nodes, GPU);
         let disk_encryption = all_have(nodes, DISK_ENCRYPTION);
@@ -1512,6 +1517,7 @@ impl Engine {
                 && (overcommit || !spec.condition.is_overcommit())
                 && (sdn_builtin || !spec.condition.is_sdn_auto())
                 && (lvm_identity || !spec.condition.is_lvm_shared_identity())
+                && (san_connect || !spec.condition.is_san_connect())
                 && (dpm || !spec.condition.is_dpm())
                 && (gpu || !spec.condition.is_gpu())
                 && (disk_encryption || !spec.condition.is_disk_encryption())
@@ -2840,6 +2846,45 @@ pub(super) fn lock_host_findings(
                     )
                 });
                 (subject, !clashes.is_empty(), detail)
+            })
+            .collect(),
+    )
+}
+
+/// 공유 LVM 풀마다 경로가 일부 끊긴 노드(계획 181)
+pub(super) fn path_down_findings(
+    c: &Cluster,
+    nodes: &[Node],
+) -> Option<Vec<(AlertSubject, bool, Option<String>)>> {
+    use orbivisor_types::storage::{PoolBackend, StoragePoolSpec, pool_missing_paths};
+    let (_, pools) = c.list::<StoragePoolSpec>().ok()?;
+    Some(
+        pools
+            .iter()
+            .filter(|p| matches!(p.spec.backend, PoolBackend::LvmShared { .. }))
+            .map(|p| {
+                let missing = pool_missing_paths(p, nodes);
+                let subject = AlertSubject {
+                    kind: SubjectKind::Pool,
+                    id: p.id,
+                    name: p.name.clone(),
+                    node: None,
+                    port: None,
+                    component: None,
+                };
+                let detail = (!missing.is_empty()).then(|| {
+                    let lines: Vec<String> = missing
+                        .iter()
+                        .map(|(name, up, all)| format!("- {name}: {up} of {all} paths"))
+                        .collect();
+                    format!(
+                        "Some nodes lost part of their paths to storage pool {}; it still works on the \
+                         remaining paths:\n{}",
+                        p.name,
+                        lines.join("\n")
+                    )
+                });
+                (subject, !missing.is_empty(), detail)
             })
             .collect(),
     )

@@ -285,6 +285,7 @@ const ALERT_KINDS: Record<Exclude<AlertCondition["kind"], "all" | "any" | "not">
   node_wake_failed: true,
   overcommit_exceeded: true,
   pool_lock_host_conflict: true,
+  pool_path_down: true,
   pool_usage: true,
   recovery_check_failed: true,
   sdn_auto_failed: true,

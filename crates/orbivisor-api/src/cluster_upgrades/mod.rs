@@ -471,6 +471,7 @@ pub(crate) fn build_plan(
                     | TaskOp::NodeUpgrade
                     | TaskOp::NodePackageInstall { .. }
                     | TaskOp::NodeRestart { .. }
+                    | TaskOp::SanPrepare { .. }
                     | TaskOp::VmMoveCold { .. }
                     | TaskOp::VmFtProtect
             )

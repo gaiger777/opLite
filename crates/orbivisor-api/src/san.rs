@@ -8,7 +8,6 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
 use orbivisor_cluster::Cluster;
@@ -16,8 +15,11 @@ use orbivisor_cluster::types::NodeId;
 use orbivisor_types::node::{Node, NodeSpec, NodeStatus, SAN_CONNECT};
 use orbivisor_types::resource::Resource;
 use orbivisor_types::san::{SanAccess, SanNodeScan, SanScan, SanScanNode, clean_text, merge_luns};
-use orbivisor_types::storage::{IscsiTarget, NvmeTarget, PoolBackend, StoragePoolSpec};
+use orbivisor_types::storage::{
+    IscsiTarget, NvmeTarget, PoolBackend, StoragePool, StoragePoolSpec,
+};
 use orbivisor_types::task::{Task, TaskOp, TaskSpec, TaskStatus};
+use orbivisor_types::upgrade::ClusterUpgradeSpec;
 use orbivisor_types::vm::VmSpec;
 use serde::Deserialize;
 use utoipa::ToSchema;
@@ -27,7 +29,7 @@ use crate::audit::AuditNote;
 use crate::auth::Principal;
 use crate::backups::check_online;
 use crate::cluster::require_feature;
-use crate::error::ApiError;
+use crate::error::{ApiError, Json};
 use crate::resources::require_host_admin;
 use crate::state::AppState;
 use crate::tasks::create_task;
@@ -77,17 +79,75 @@ pub(crate) fn taken_host_ids(
         .collect())
 }
 
-/// 노드 `node`에 있는 HA VM의 이름
-pub(crate) fn ha_vms(
+/// 노드 `node`에 있거나 놓이기로 한, orbivisord가 멈추면 안 되는 VM(HA와 이중화)의 이름
+pub(crate) fn guarded_vms(
     cluster: &Cluster,
     node: Uuid,
 ) -> Result<Vec<String>, orbivisor_cluster::ClusterError> {
     let (_, vms) = cluster.list::<VmSpec>()?;
     Ok(vms
         .into_iter()
-        .filter(|v| v.status.node == Some(node) && v.spec.ha_active())
+        .filter(|v| {
+            let here = v.status.node.or(v.spec.node) == Some(node);
+            let ft = v.status.ft.as_ref();
+            (here && v.spec.ha_active())
+                || ft.is_some_and(|ft| ft.primary == node || ft.secondary == Some(node))
+        })
         .map(|v| v.name)
         .collect())
+}
+
+/// 노드 `node`의 orbivisord를 잠깐 멈추면 안 되는 클러스터 쪽 까닭(오류 코드, 글). `own`은 묻는 Task 자신이다. 다른 노드도 함께
+/// 멈추면 과반수를 잃어 남은 노드의 HA 리스가 끊긴다(노드가 재부팅될 수 있다).
+pub(crate) fn restart_blocker(
+    cluster: &Cluster,
+    node: Uuid,
+    own: Option<Uuid>,
+) -> Result<Option<(&'static str, String)>, orbivisor_cluster::ClusterError> {
+    let (_, upgrades) = cluster.list::<ClusterUpgradeSpec>()?;
+    if let Some(u) = upgrades.iter().find(|u| !u.status.state.is_finished()) {
+        let text = format!("cluster upgrade {:?} has not finished", u.name);
+        return Ok(Some(("upgrade_running", text)));
+    }
+    let (_, tasks) = cluster.list::<TaskSpec>()?;
+    let restarts = |t: &&Task| {
+        Some(t.id) != own
+            && !t.status.state.is_finished()
+            && matches!(
+                t.spec.op,
+                TaskOp::SanPrepare { .. }
+                    | TaskOp::NodeRestart { .. }
+                    | TaskOp::NodeUpgrade
+                    | TaskOp::NodePackageInstall { .. }
+            )
+    };
+    if tasks.iter().any(|t| restarts(&t)) {
+        let text = "another node is restarting or being prepared; do one node at a time";
+        return Ok(Some(("san_busy", text.into())));
+    }
+    let voters = cluster.members().voters;
+    let (_, nodes) = cluster.list::<NodeSpec>()?;
+    let left = nodes
+        .iter()
+        .filter(|n| n.id != node && n.status.online && voters.contains_key(&NodeId(n.id)))
+        .count();
+    if !voters.contains_key(&NodeId(node)) || left > voters.len() / 2 {
+        return Ok(None);
+    }
+    for other in nodes.iter().filter(|n| n.id != node) {
+        let vms = guarded_vms(cluster, other.id)?;
+        if !vms.is_empty() {
+            return Ok(Some((
+                "quorum_margin",
+                format!(
+                    "the cluster has no quorum while this node restarts, and node {:?} runs HA or FT VMs ({}) that need it; bring the other voting nodes back, add a witness, or stop those VMs first",
+                    other.name,
+                    vms.join(", ")
+                ),
+            )));
+        }
+    }
+    Ok(None)
 }
 
 /// 노드에 정할 host_id: 이미 알린 번호 > 청한 번호 > 가장 작은 빈 번호
@@ -127,8 +187,9 @@ fn pick_host_id(node: &Node, wanted: Option<u16>, taken: &BTreeSet<u16>) -> Resu
 
 /// 노드가 공유 볼륨 그룹을 쓰도록 잠금 데몬(lvmlockd·sanlock)을 준비하는 Task(`san-prepare`, 202). VM은 계속 돌고
 /// orbivisord만 잠깐 다시 시작한다. 관리자가 이미 켠 lvmlockd는 바꾸지 않는다. 루트 `cluster.admin`, 기능 `san-connect`.
-/// 위트니스면 400, 오프라인이면 409 `node_offline`, HA VM이 그 노드에 있으면 409 `ha_vms_running`(먼저 비운다), 그 노드에
-/// 끝나지 않은 Task가 있으면 409 `node_busy`, host_id가 다른 노드의 것이면 409 `host_id_taken`, 이미 다른 번호를 쓰면 409
+/// 위트니스면 400, 오프라인이면 409 `node_offline`, HA·이중화 VM이 그 노드에 있으면 409 `ha_vms_running`(먼저 비운다), 그
+/// 노드에 끝나지 않은 Task가 있거나 다른 노드가 다시 시작하는 중이면 409 `san_busy`, 도는 클러스터 업그레이드가 있으면 409
+/// `upgrade_running`, 이 노드가 멈춘 동안 과반수를 잃는데 다른 노드에 HA·이중화 VM이 있으면 409 `quorum_margin`, host_id가 다른 노드의 것이면 409 `host_id_taken`, 이미 다른 번호를 쓰면 409
 /// `host_id_set`.
 #[utoipa::path(post, path = "/san/prepare", tag = "storage-pools",
     request_body = SanPrepareRequest,
@@ -156,12 +217,15 @@ pub async fn prepare(
     // 이 프로세스에 함께 온 요청이 같은 번호를 고르지 않게 한다. 다른 노드로 온 요청과의 경합은 실행기가 막는다.
     static REQUESTS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let _guard = REQUESTS.lock().await;
-    let vms = ha_vms(&state.cluster, node.id)?;
+    if let Some((code, text)) = restart_blocker(&state.cluster, node.id, None)? {
+        return Err(ApiError::conflict(code, text));
+    }
+    let vms = guarded_vms(&state.cluster, node.id)?;
     if !vms.is_empty() {
         return Err(ApiError::conflict(
             "ha_vms_running",
             format!(
-                "node {:?} runs HA VMs ({}); drain it first",
+                "node {:?} runs HA or FT VMs ({}); drain it first",
                 node.name,
                 vms.join(", ")
             ),
@@ -173,7 +237,7 @@ pub async fn prepare(
         .any(|t| t.spec.node == node.id && !t.status.state.is_finished())
     {
         return Err(ApiError::conflict(
-            "node_busy",
+            "san_busy",
             format!(
                 "node {:?} has unfinished tasks and orbivisord restarts there; try again when they end",
                 node.name
@@ -261,8 +325,8 @@ async fn scan_node(
 }
 
 /// 노드들이 배열에 붙어 어떤 LUN을 보는지 훑어본다. LUN마다 크기·담긴 것·보이는 노드를, 노드마다 붙지 못한 까닭과 배열의 허용
-/// 목록에 넣을 이름을 알린다. 붙은 연결은 그대로 둔다(풀을 만들면 이어 쓴다). LUN에는 아무것도 쓰지 않는다. 접속 비밀은 저장하지
-/// 않는다. 루트 `cluster.admin`, 기능 `san-connect`. 한 노드가 실패해도 200이고 그 노드의 `error`에 보인다.
+/// 목록에 넣을 이름을 알린다. 붙은 연결은 그대로 둔다(풀을 만들면 이어 쓴다). LUN에는 아무것도 쓰지 않는다. 접속 비밀은 클러스터에
+/// 저장하지 않는다(CHAP은 노드의 iscsiadm 기록에 남는다). 풀이 이미 쓰는 타깃이면 409 `target_in_use`(접속 없이 훑어본다). 루트 `cluster.admin`, 기능 `san-connect`. 한 노드가 실패해도 200이고 그 노드의 `error`에 보인다.
 #[utoipa::path(post, path = "/san/scan", tag = "storage-pools",
     request_body = SanScanRequest,
     responses((status = 200, body = SanScan), (status = "4XX", body = crate::error::ErrorBody)))]
@@ -280,6 +344,22 @@ pub async fn scan(
         iscsi: req.iscsi.clone(),
         nvme: req.nvme.clone(),
     })?;
+    // 노드의 iSCSI 기록은 타깃마다 하나라 다른 자격으로 훑으면 풀의 자격을 덮고, 이미 붙은 NVMe는 새 키를 써 보지 않는다.
+    let (_, pools) = state.cluster.list::<StoragePoolSpec>()?;
+    let same = |p: &&StoragePool| {
+        matches!(&p.spec.backend, PoolBackend::LvmShared { iscsi, nvme, .. }
+            if req.iscsi.as_ref().is_some_and(|t| iscsi.as_ref().is_some_and(|x| x.target == t.target))
+                || req.nvme.as_ref().is_some_and(|t| nvme.as_ref().is_some_and(|x| x.nqn == t.nqn)))
+    };
+    if let Some(pool) = pools.iter().find(same) {
+        return Err(ApiError::conflict(
+            "target_in_use",
+            format!(
+                "storage pool {:?} already connects nodes to this target; scan without a connection to see its LUNs",
+                pool.name
+            ),
+        ));
+    }
     let mut nodes = if req.nodes.is_empty() {
         let (_, nodes) = state.cluster.list::<NodeSpec>()?;
         nodes
@@ -333,13 +413,53 @@ pub async fn scan(
         });
     }
     out.luns = merge_luns(&luns);
+    mark_shared_initiators(&mut out.nodes);
     Ok(Json(out))
+}
+
+/// 이니시에이터 이름이 다른 노드와 같은 노드에 까닭을 적는다(디스크를 복제해 설치한 노드에서 흔하다). 배열은 둘을 한 호스트로
+/// 보고, iSCSI 타깃은 같은 이름의 앞 세션을 끊는다.
+fn mark_shared_initiators(nodes: &mut [SanScanNode]) {
+    let names: Vec<_> = nodes
+        .iter()
+        .map(|n| (n.name.clone(), n.initiator.clone()))
+        .collect();
+    for node in nodes.iter_mut() {
+        let twin = names
+            .iter()
+            .find(|(name, i)| *name != node.name && i.is_some() && *i == node.initiator);
+        if let Some((twin, _)) = twin {
+            let text = format!(
+                "this node has the same initiator name as {twin} (copied when the node was cloned?); give each node its own name in /etc/nvme/hostnqn and /etc/nvme/hostid, or /etc/iscsi/initiatorname.iscsi"
+            );
+            node.error = Some(match node.error.take() {
+                Some(e) => format!("{e}; {text}"),
+                None => text,
+            });
+        }
+    }
+}
+
+/// 같은 LUN이나 이름으로 볼륨 그룹을 만드는, `own`이 아닌 끝나지 않은 Task가 있는지
+pub(crate) fn creating_vg(
+    cluster: &Cluster,
+    own: Option<Uuid>,
+    lun: &str,
+    name: &str,
+) -> Result<bool, orbivisor_cluster::ClusterError> {
+    let (_, tasks) = cluster.list::<TaskSpec>()?;
+    Ok(tasks.iter().any(|t| {
+        Some(t.id) != own
+            && !t.status.state.is_finished()
+            && matches!(&t.spec.op, TaskOp::SanVolumeGroupCreate { wwid, vg }
+                if wwid == lun || vg == name)
+    }))
 }
 
 /// 빈 LUN에 공유 볼륨 그룹을 만드는 Task(`san-volume-group-create`, 202). 다른 노드는 풀을 만들면 저절로 그 LUN을 LVM에
 /// 등록한다. 비어 있지 않은 LUN은 언제나 거절하고 지우지 않는다. 루트 `cluster.admin`, 기능 `san-connect`. 이름이 틀리면 400,
 /// 노드가 오프라인이면 409 `node_offline`, 잠금 준비가 안 되었으면 409 `san_not_prepared`, 그 이름을 이미 풀이 쓰면 409
-/// `vg_in_use`, 같은 LUN이나 이름으로 만드는 중이면 409 `node_busy`.
+/// `vg_in_use`, 같은 LUN이나 이름으로 만드는 중이면 409 `san_busy`.
 #[utoipa::path(post, path = "/san/volume-groups", tag = "storage-pools",
     request_body = SanVolumeGroupRequest,
     responses((status = 202, body = Resource<TaskSpec, TaskStatus>), (status = "4XX", body = crate::error::ErrorBody)))]
@@ -385,17 +505,12 @@ pub async fn create_volume_group(
             ),
         ));
     }
-    // 두 노드에서 같은 LUN에 함께 만들지 않게 한다. 다른 노드로 온 요청과의 경합은 LUN을 다시 읽는 실행기와 vgcreate가 막는다.
+    // 두 노드에서 같은 LUN에 함께 만들지 않게 한다. 다른 노드로 온 요청과의 경합은 실행기가 다시 보고 막는다.
     static REQUESTS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let _guard = REQUESTS.lock().await;
-    let (_, tasks) = state.cluster.list::<TaskSpec>()?;
-    if tasks.iter().any(|t| {
-        !t.status.state.is_finished()
-            && matches!(&t.spec.op, TaskOp::SanVolumeGroupCreate { wwid, vg }
-                if *wwid == req.wwid || *vg == req.vg)
-    }) {
+    if creating_vg(&state.cluster, None, &req.wwid, &req.vg)? {
         return Err(ApiError::conflict(
-            "node_busy",
+            "san_busy",
             "a volume group is already being made with this LUN or name",
         ));
     }
@@ -409,4 +524,36 @@ pub async fn create_volume_group(
     };
     let task = create_task(&state.cluster, op, node.id, node.id).await?;
     Ok((StatusCode::ACCEPTED, Json(task)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nodes_that_share_an_initiator_name_are_marked() {
+        let node = |name: &str, initiator: Option<&str>, error: Option<&str>| SanScanNode {
+            id: Uuid::now_v7(),
+            name: name.into(),
+            initiator: initiator.map(Into::into),
+            error: error.map(Into::into),
+            locking: true,
+        };
+        let mut nodes = [
+            node("a", Some("nqn.x"), None),
+            node("b", Some("nqn.x"), Some("refused")),
+            node("c", Some("nqn.y"), None),
+            node("d", None, None),
+            node("e", None, None),
+        ];
+        mark_shared_initiators(&mut nodes);
+        let error = |i: usize| nodes[i].error.clone().unwrap_or_default();
+        assert!(
+            error(0).contains("same initiator name as b"),
+            "{}",
+            error(0)
+        );
+        assert!(error(1).starts_with("refused; this node has the same"));
+        assert_eq!((error(2), error(3), error(4)), Default::default());
+    }
 }

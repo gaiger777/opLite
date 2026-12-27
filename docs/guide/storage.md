@@ -11,7 +11,7 @@ NFS, LVM-thin, ZFS, Ceph 자동 구성과 RBD, 공유 LVM(iSCSI). 처음 보는 
 - [ZFS 풀](#zfs-풀)
 - [Ceph 자동 구성](#ceph-자동-구성)
 - [Ceph RBD 풀](#ceph-rbd-풀)
-- [공유 LVM(iSCSI) 풀](#공유-lvmiscsi-풀)
+- [공유 LVM(iSCSI·NVMe/TCP) 풀](#공유-lvmiscsinvmetcp-풀)
 
 ## 스토리지 풀과 NFS
 
@@ -36,7 +36,7 @@ HA면 노드 3대부터 Ceph RBD, 2대면 공유 장치가 필요), 종류마다
 orbivisord가 노드마다 마운트한 것이다. 어느 쪽이든 볼륨은 그 안의 qcow2·raw 파일이다. 볼륨이 블록 장치인
 **LVM-thin 풀**(`--lvm-thin`)과 **ZFS 풀**(`--zfs`)은 [아래](#lvm-thin-풀)에, 볼륨이 Ceph RBD 이미지인
 **Ceph RBD 풀**(`--rbd`)은 [그 뒤](#ceph-rbd-풀)에, 볼륨이 공유 LUN 위의 LV인 **공유 LVM 풀**(`--lvm-shared`)은
-[마지막](#공유-lvmiscsi-풀)에 있다.
+[마지막](#공유-lvmiscsinvmetcp-풀)에 있다.
 Ceph 클러스터부터 Orbivisor가 노드에 세우는 길은 [Ceph 자동 구성](#ceph-자동-구성)이다.
 
 ```bash
@@ -217,7 +217,7 @@ orbivisorctl volume snapshot delete snap-1
 - 충돌 일관이다(게스트를 얼리지 않는다). 켜진 VM의 qcow2 디스크는 그 QEMU가 디스크 하나만 내부 스냅샷으로 찍고, 블록
   풀(LVM-thin·ZFS·RBD)은 켜져 있어도 저장소 스냅샷이다. 저장소 이름은 `vs-<스냅샷 id>`라 VM 스냅샷 목록·정리가 건드리지 않는다.
 - 풀이 담지 못하면 **400** `snapshot_unsupported`(공유 LVM raw, 파일 풀의 raw). 공유 LVM qcow2는 담는다(계획 91 — LV 예약은
-  [공유 LVM 풀](#공유-lvmiscsi-풀)의 "스냅샷" 줄).
+  [공유 LVM 풀](#공유-lvmiscsinvmetcp-풀)의 "스냅샷" 줄).
 - 새 볼륨은 **같은 풀**의 전체 복사다(연결 복제가 아니다 — 출처·스냅샷을 지워도 남는다). 다른 풀이면 400, 크기가 출처보다
   작으면 400(크면 복사 뒤 늘린다). 켜진 VM이 쓰는 볼륨을 출처로 하면 잠깐 스냅샷을 찍어 읽고 지운다(그 풀이 스냅샷을
   못 하면 409 `vm_running`).
@@ -749,9 +749,9 @@ orbivisorctl pool get ceph                           # 노드별 준비·Ceph �
 - **Ceph 풀이 가득 차면** 게스트의 쓰기가 실패한다(이미지는 thin이다). `orbivisorctl pool get`의 남은 공간을 보고
   관리자가 Ceph 클러스터를 늘린다.
 
-## 공유 LVM(iSCSI) 풀
+## 공유 LVM(iSCSI·NVMe/TCP) 풀
 
-**공유 LVM 풀**(`--lvm-shared VG`)은 모든 노드가 보는 LUN(iSCSI 타깃이나 FC·멀티패스 SAN) 위의 **공유 VG**다.
+**공유 LVM 풀**(`--lvm-shared VG`)은 모든 노드가 보는 LUN(iSCSI 타깃, NVMe/TCP 서브시스템, FC·멀티패스 SAN) 위의 **공유 VG**다.
 관리자가 큰 LUN 하나에 공유 VG를 한 번 만들면 Orbivisor가 그 안에 볼륨마다 두꺼운 LV `opl-{볼륨 id}`를 만들고, VM에는
 [LVM-thin 풀](#lvm-thin-풀)처럼 블록 장치(`/dev/{VG}/opl-{볼륨 id}`, QEMU `host_device`)로 붙인다. 여러 노드가 같은
 VG를 바꾸므로 노드 사이 잠금은 LVM의 **lvmlockd**(sanlock 또는 dlm)가 맡고, LV는 쓰는 노드 하나에서만 켠다(배타
@@ -759,7 +759,49 @@ VG를 바꾸므로 노드 사이 잠금은 LVM의 **lvmlockd**(sanlock 또는 dl
 추가 포털도). 모든 노드가 같은 LV를 보는 **공유 풀**이다. 볼륨은 계획 91부터 기본이 **LV 위 qcow2**(스냅샷 됨, 0 채우기 없이
 곧바로 만듦)이고 raw도 고를 수 있다(raw는 스냅샷이 없다).
 
-관리자가 미리 할 일(Orbivisor는 타깃·LUN·VG를 만들지 않고 잠금 데몬을 설치하지 않는다):
+### 배열에서 풀까지(계획 181, 기능 `san-connect`)
+
+셸 없이 웹이나 `orbivisorctl`로 한다. 모두 루트 `cluster.admin`이고, 모든 노드가 기능 `san-connect`를 알 때만 된다(아니면 **409**
+`cluster_upgrading`).
+
+```bash
+# 1. 노드마다 잠금 데몬(lvmlockd·sanlock)을 준비한다. VM은 계속 돌고 orbivisord만 잠깐 다시 시작한다.
+orbivisorctl san prepare node-a node-b node-c
+# 2. 모든 노드가 배열에 붙어 어떤 LUN이 보이는지 본다(LUN에는 아무것도 쓰지 않는다).
+orbivisorctl san scan --nvme-portal 10.0.0.5 --nvme-portal 10.0.1.5 --nvme-nqn nqn.2014-08.org.example:s1 \
+  --nvme-key-file /root/host.key --nvme-mutual-key-file /root/array.key
+orbivisorctl san scan --iscsi-portal 10.0.0.9 --iscsi-target iqn.2003-01.org.example:storage   # iSCSI
+orbivisorctl san scan                                                                          # 이미 보이는 LUN(FC 등)
+# 3. 비어 있는 LUN에 공유 볼륨 그룹을 만든다(이미 공유 볼륨 그룹이 있으면 건너뛴다).
+orbivisorctl san create-vg san --lun uuid.1b4e28ba-2fa1-11d2-883f-0016d3cca427 --node node-a
+# 4. 풀을 만든다. 다른 노드는 그 LUN을 LVM에 스스로 등록한다.
+orbivisorctl pool create san --lvm-shared san --nvme-portal 10.0.0.5 --nvme-portal 10.0.1.5 \
+  --nvme-nqn nqn.2014-08.org.example:s1 --nvme-key-file /root/host.key --nvme-mutual-key-file /root/array.key
+```
+
+웹은 풀 만들기의 공유 LVM에서 LUN에 붙는 방법을 고르고 **LUN 찾기**를 누른다. 표에서 있는 볼륨 그룹을 고르거나 빈 LUN에 만들고, 노드 표에서
+배열의 허용 목록에 넣을 이름을 복사하고 잠금을 준비한다.
+
+- **잠금 준비.** `lvmlocal.conf`에 `use_lvmlockd = 1`과 노드마다 다른 `host_id`를 적고 `wdmd`·`sanlock`·`lvmlockd`를 켠다. 관리자가 이미
+  정한 값은 바꾸지 않는다. 두 클러스터가 같은 볼륨 그룹을 나눠 쓰면 번호가 겹치지 않게 `--host-id`로 준다. wdmd와 orbivisord가 같은
+  감시 장치를 쓰므로 HA나 이중화 VM이 있는 노드는 **409** `ha_vms_running`이다: 먼저 비운다. 이 노드가 멈춘 동안 과반수를 잃는데 다른 노드에 그런
+  VM이 있어도 거절한다(**409** `quorum_margin`). 노드를 여럿 주면 하나씩 한다. 패키지
+  (`lvm2-lockd`, `sanlock`)는 RPM이 권장 패키지로 함께 설치한다.
+- **훑어보기.** LUN마다 크기, 제품, 경로 수, 담긴 것, 보이는 노드를, 노드마다 붙지 못한 까닭을 알린다. 한 노드가 실패해도 나머지 결과가
+  나온다. 디스크를 복제해 설치한 노드들이 같은 이니시에이터 이름을 쓰면 그것도 알린다(노드마다 다르게 고친다). 붙은 연결은 그대로 두어 풀이 이어 쓴다. 키와 비밀은 클러스터에 저장하지 않고 감사 기록에는 주소만 남는다(CHAP 비밀은 노드의
+  `iscsiadm` 기록에 남는다). 풀이 이미 쓰는 타깃이면 **409** `target_in_use`다: 접속을 주지 않고 훑어본다.
+- **비어 있지 않은 LUN은 언제나 거절한다.** 만들기 바로 앞에 다시 읽고, 지우고 만드는 옵션은 없다. 정말 지우려면 배열이나 셸에서 한다.
+- **다른 노드의 등록.** 다른 노드가 알린 볼륨 그룹 UUID와 같을 때만 LVM 장치 파일에 넣는다(`vgimportdevices`). 아직 아무도 알리지 않았으면
+  그 이름의 공유 볼륨 그룹이 하나뿐일 때만 넣는다.
+- **NVMe/TCP.** 포털은 1~8개(기본 포트 4420)이고 노드는 모두에 붙는다. 다중 경로는 커널이 하므로 multipathd가 필요 없다. 빠진 포털은 다음
+  확인에서 다시 붙인다. 인증은 DH-HMAC-CHAP(`DHHC-1:…` 키 전체, 배열의 키는 노드의 키와 달라야 함)이고 키는 CHAP 비밀처럼 쓰기만 한다.
+  바꾸기는 `pool set --nvme-key-file`·`--no-nvme-auth`·`--nvme-portal`이고 있는 연결은 끊지 않는다. **TLS는 없다**: 자료가 평문으로 흐르므로
+  SAN 전용 망을 쓰거나 볼륨 암호화를 켠다. 인증이 없으면 그 망에서 배열에 닿는 누구나 붙을 수 있다.
+- **경보.** 경로가 일부 끊긴 노드가 있으면 기본 규칙 `default-pool-path-down`이 울린다(iSCSI의 빠진 세션도). 모두 끊기면 풀이 준비 안 됨이다.
+
+### 손으로 준비하기
+
+위의 길을 쓰지 않거나(dlm, 다른 도구로 만든 볼륨 그룹) 무엇을 하는지 알고 싶을 때 노드마다 하는 일:
 
 ```bash
 # 1. 스토리지: LUN 하나를 모든 노드에 내보낸다. iSCSI면 타깃의 이니시에이터 ACL로 노드만 들이고(이니시에이터 이름은

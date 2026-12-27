@@ -244,9 +244,11 @@ fn alert_symptom(condition: &str) -> Option<Symptom> {
         "backup_job_failed" | "backup_verify_failed" | "backup_store_unavailable" => {
             Symptom::BackupFailed
         }
-        "pool_usage" | "pool_lock_host_conflict" | "hw_disk_failing" | "hw_raid_degraded" => {
-            Symptom::StorageProblem
-        }
+        "pool_usage"
+        | "pool_lock_host_conflict"
+        | "pool_path_down"
+        | "hw_disk_failing"
+        | "hw_raid_degraded" => Symptom::StorageProblem,
         "node_link_down" | "bond_degraded" | "dhcp_failing" => Symptom::NetworkProblem,
         "capacity_runway" => Symptom::CapacityRunway,
         c if c.starts_with("sdn_") => Symptom::NetworkProblem,

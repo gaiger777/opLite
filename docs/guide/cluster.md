@@ -1898,6 +1898,7 @@ Severity: warning
 | `default-overcommit-exceeded` | `overcommit_exceeded`(`any` — 한도가 없으면 울리지 않음) | warning | 300초 |
 | `default-sdn-auto-failed` | `sdn_auto_failed`(SDN 자동 관리 실패 — 자동 관리가 없으면 대상이 없어 울리지 않음) | warning | 0 |
 | `default-pool-lock-host-conflict` | `pool_lock_host_conflict`(같은 sanlock VG에 같은 host_id — [저장소](storage.md), 공유 LVM 풀이 없으면 울리지 않음) | warning | 0 |
+| `default-pool-path-down` | `pool_path_down`(공유 LVM 풀로 가는 iSCSI·NVMe 경로가 일부 끊긴 노드 — [저장소](storage.md), 경로가 하나뿐인 풀은 울리지 않음) | warning | 60초 |
 | `default-node-wake-failed` | `node_wake_failed`(대기 노드를 15분 안에 깨우지 못함·BMC로 켜졌는데 들어오지 않음 — [에너지](energy.md#경보감사prometheus), 대기 노드가 없으면 울리지 않음) | critical | 0 |
 | `default-gpu-xid` · `default-gpu-ecc-uncorrectable` | `gpu_xid`(치명 Xid, 1시간 안) · `gpu_ecc_uncorrectable` — [GPU](gpu.md#경보), GPU가 없으면 울리지 않음 | critical | 0 |
 | `default-gpu-temperature` | `gpu_temperature`(NVML 최대 동작 온도 − 5 ℃, 모르면 85 ℃) | warning | 300초 |

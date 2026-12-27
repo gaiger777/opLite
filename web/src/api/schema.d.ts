@@ -7168,8 +7168,9 @@ export interface paths {
         /**
          * 노드가 공유 볼륨 그룹을 쓰도록 잠금 데몬(lvmlockd·sanlock)을 준비하는 Task(`san-prepare`, 202). VM은 계속 돌고
          *     orbivisord만 잠깐 다시 시작한다. 관리자가 이미 켠 lvmlockd는 바꾸지 않는다. 루트 `cluster.admin`, 기능 `san-connect`.
-         *     위트니스면 400, 오프라인이면 409 `node_offline`, HA VM이 그 노드에 있으면 409 `ha_vms_running`(먼저 비운다), 그 노드에
-         *     끝나지 않은 Task가 있으면 409 `node_busy`, host_id가 다른 노드의 것이면 409 `host_id_taken`, 이미 다른 번호를 쓰면 409
+         *     위트니스면 400, 오프라인이면 409 `node_offline`, HA·이중화 VM이 그 노드에 있으면 409 `ha_vms_running`(먼저 비운다), 그
+         *     노드에 끝나지 않은 Task가 있거나 다른 노드가 다시 시작하는 중이면 409 `san_busy`, 도는 클러스터 업그레이드가 있으면 409
+         *     `upgrade_running`, 이 노드가 멈춘 동안 과반수를 잃는데 다른 노드에 HA·이중화 VM이 있으면 409 `quorum_margin`, host_id가 다른 노드의 것이면 409 `host_id_taken`, 이미 다른 번호를 쓰면 409
          *     `host_id_set`.
          */
         post: operations["prepare"];
@@ -7190,8 +7191,8 @@ export interface paths {
         put?: never;
         /**
          * 노드들이 배열에 붙어 어떤 LUN을 보는지 훑어본다. LUN마다 크기·담긴 것·보이는 노드를, 노드마다 붙지 못한 까닭과 배열의 허용
-         *     목록에 넣을 이름을 알린다. 붙은 연결은 그대로 둔다(풀을 만들면 이어 쓴다). LUN에는 아무것도 쓰지 않는다. 접속 비밀은 저장하지
-         *     않는다. 루트 `cluster.admin`, 기능 `san-connect`. 한 노드가 실패해도 200이고 그 노드의 `error`에 보인다.
+         *     목록에 넣을 이름을 알린다. 붙은 연결은 그대로 둔다(풀을 만들면 이어 쓴다). LUN에는 아무것도 쓰지 않는다. 접속 비밀은 클러스터에
+         *     저장하지 않는다(CHAP은 노드의 iscsiadm 기록에 남는다). 풀이 이미 쓰는 타깃이면 409 `target_in_use`(접속 없이 훑어본다). 루트 `cluster.admin`, 기능 `san-connect`. 한 노드가 실패해도 200이고 그 노드의 `error`에 보인다.
          */
         post: operations["scan"];
         delete?: never;
@@ -7213,7 +7214,7 @@ export interface paths {
          * 빈 LUN에 공유 볼륨 그룹을 만드는 Task(`san-volume-group-create`, 202). 다른 노드는 풀을 만들면 저절로 그 LUN을 LVM에
          *     등록한다. 비어 있지 않은 LUN은 언제나 거절하고 지우지 않는다. 루트 `cluster.admin`, 기능 `san-connect`. 이름이 틀리면 400,
          *     노드가 오프라인이면 409 `node_offline`, 잠금 준비가 안 되었으면 409 `san_not_prepared`, 그 이름을 이미 풀이 쓰면 409
-         *     `vg_in_use`, 같은 LUN이나 이름으로 만드는 중이면 409 `node_busy`.
+         *     `vg_in_use`, 같은 LUN이나 이름으로 만드는 중이면 409 `san_busy`.
          */
         post: operations["create_volume_group"];
         delete?: never;
@@ -11404,6 +11405,9 @@ export interface components {
         } | {
             /** @enum {string} */
             kind: "pool_lock_host_conflict";
+        } | {
+            /** @enum {string} */
+            kind: "pool_path_down";
         } | {
             /** @enum {string} */
             kind: "node_wake_failed";

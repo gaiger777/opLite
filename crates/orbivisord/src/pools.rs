@@ -24,7 +24,7 @@ use orbivisor_driver::nvme::NvmeFs;
 use orbivisor_driver::san::SanHost;
 use orbivisor_driver::{Capacity, LvInfo, RbdSpace, VgInfo, ZfsDataset};
 use orbivisor_types::node::{
-    IscsiState, NodeSpec, NodeStatus, NvmeState, PoolImportFile, PoolState, SanNodeState,
+    IscsiState, Node, NodeSpec, NodeStatus, NvmeState, PoolImportFile, PoolState, SanNodeState,
     SanPathState, SharedVgState,
 };
 use orbivisor_types::resource::Kind;
@@ -917,52 +917,89 @@ pub fn mount_args(server: &str, export: &str, options: Option<&str>, dir: &Path)
     ]
 }
 
+/// 훑어보기가 배열에 붙기를 기다리는 시간. 그래도 LUN 목록은 읽어 알린다.
+const SCAN_CONNECT_TIMEOUT: Duration = Duration::from_secs(60);
+
 /// 이 노드에서 배열에 붙어 LUN을 읽는다(계획 181 훑어보기). 풀 준비와 같은 길로 붙으므로 뒤에 만든 풀이 그 연결을 이어 쓴다.
 pub struct SanScanner {
-    ops: SystemMount,
+    qemu_binary: PathBuf,
     /// `{data_dir}/iscsi`
     iscsi_dir: PathBuf,
+    /// 붙는 일은 하나씩. 닿지 않는 배열에는 몇 분 걸리고 도중에 멈추지 않는다.
+    connecting: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl SanScanner {
     pub fn new(data_dir: &Path, qemu_binary: PathBuf) -> Self {
         Self {
-            ops: SystemMount { qemu_binary },
+            qemu_binary,
             iscsi_dir: data_dir.join("iscsi"),
+            connecting: Default::default(),
         }
+    }
+
+    /// 배열에 붙고 이 노드의 이름과 붙지 못한 까닭을 돌려준다.
+    async fn connect(&self, access: SanAccess) -> (Option<String>, Option<String>) {
+        let link = match (access.iscsi, access.nvme) {
+            (Some(t), _) => {
+                let name = orbivisor_types::audit_chain::sha256_hex(t.target.as_bytes());
+                let applied = self.iscsi_dir.join(format!("scan-{name}.applied"));
+                SanLink::Iscsi(IscsiLogin::new(t, applied))
+            }
+            (None, Some(t)) => SanLink::Nvme(t),
+            (None, None) => return (None, None),
+        };
+        let ops = SystemMount {
+            qemu_binary: self.qemu_binary.clone(),
+        };
+        let error = match self.connecting.clone().try_lock_owned() {
+            Err(_) => Some("still connecting from an earlier scan; try again soon".into()),
+            Ok(guard) => {
+                let link = link.clone();
+                let ops = SystemMount {
+                    qemu_binary: self.qemu_binary.clone(),
+                };
+                let task = tokio::spawn(async move {
+                    let _guard = guard;
+                    let mut multipathd = None;
+                    if let SanLink::Iscsi(login) = &link {
+                        // 앞 훑어보기 뒤에 풀이 자격을 바꿨을 수 있다: 늘 다시 쓰고, 지문을 남기지 않는다.
+                        let _ = std::fs::remove_file(&login.applied);
+                        if link.portals() > 1 {
+                            multipathd = ops.ensure_multipath().await.err();
+                        }
+                    }
+                    let connected = link.connect(&ops).await;
+                    if let SanLink::Iscsi(login) = &link {
+                        let _ = std::fs::remove_file(&login.applied);
+                    }
+                    connected.err().or(multipathd)
+                });
+                match tokio::time::timeout(SCAN_CONNECT_TIMEOUT, task).await {
+                    Ok(Ok(e)) => e,
+                    Ok(Err(e)) => Some(e.to_string()),
+                    Err(_) => Some("some portals do not answer; still connecting".into()),
+                }
+            }
+        };
+        let initiator = match link.state(&ops).await {
+            SanState::Iscsi(s) => s.initiator,
+            SanState::Nvme(s) => s.host_nqn,
+        };
+        (initiator, error)
     }
 }
 
 #[async_trait]
 impl orbivisor_peer::SanSource for SanScanner {
     async fn scan(&self, access: SanAccess) -> Result<SanNodeScan, String> {
-        let link = match (access.iscsi, access.nvme) {
-            (Some(t), _) => {
-                // 풀 id가 없으므로 타깃 이름으로 자격 지문을 둔다.
-                let name = orbivisor_types::audit_chain::sha256_hex(t.target.as_bytes());
-                let applied = self.iscsi_dir.join(format!("scan-{name}.applied"));
-                Some(SanLink::Iscsi(IscsiLogin::new(t, applied)))
-            }
-            (None, Some(t)) => Some(SanLink::Nvme(t)),
-            (None, None) => None,
-        };
-        let (mut initiator, mut error) = (None, None);
-        if let Some(link) = &link {
-            if matches!(link, SanLink::Iscsi(_)) && link.portals() > 1 {
-                error = self.ops.ensure_multipath().await.err();
-            }
-            if let Err(e) = link.connect(&self.ops).await {
-                error = Some(e);
-            }
-            initiator = match link.state(&self.ops).await {
-                SanState::Iscsi(s) => s.initiator,
-                SanState::Nvme(s) => s.host_nqn,
-            };
-        }
+        let (initiator, error) = self.connect(access).await;
+        let san = SanHost::default();
+        san.rescan().await;
         Ok(SanNodeScan {
             initiator,
             error,
-            luns: SanHost::default().luns().await?,
+            luns: san.luns().await?,
         })
     }
 }
@@ -1371,8 +1408,12 @@ impl Pools {
                     block_checks.push((*pool, task));
                 }
                 Step::LvmShared(vg, link) => {
-                    let uuid = self.shared_vg_uuid(pool)?;
-                    let task = self.lvm_shared_check(pool.id, vg, link, uuid);
+                    let in_use = self.vg_in_use(pool)?;
+                    let known = match &in_use {
+                        Some(uuid) => Some(uuid.clone()),
+                        None => self.shared_vg_uuid(pool)?,
+                    };
+                    let task = self.lvm_shared_check(pool.id, vg, link, known, in_use);
                     lvm_shared_checks.push((*pool, task));
                 }
             }
@@ -1440,6 +1481,26 @@ impl Pools {
             .filter_map(|n| n.status.pools.get(&pool.name))
             .filter(|s| s.pool_id == pool.id)
             .find_map(|s| s.shared_vg.as_ref().map(|vg| vg.uuid.clone())))
+    }
+
+    /// 이 노드가 따라야 할 볼륨 그룹 UUID: 풀을 쓰고 있는 다른 노드의 것. 이미 쓰고 있는 노드는 이름만 같은 다른 볼륨 그룹을 쓰는
+    /// 노드 때문에 멈추지 않는다(둘이 함께 준비되었으면 id가 작은 노드가 이긴다).
+    fn vg_in_use(&self, pool: &StoragePool) -> anyhow::Result<Option<String>> {
+        let (_, nodes) = self.cluster.list::<NodeSpec>()?;
+        let ready = |n: &Node| {
+            let state = n.status.pools.get(&pool.name)?;
+            // 이 노드의 온라인 표시는 잠깐 꺼질 수 있다.
+            let online = n.id == self.node || n.status.online;
+            let usable = online && state.pool_id == pool.id && state.ready;
+            usable.then(|| state.shared_vg.as_ref().map(|vg| vg.uuid.clone()))?
+        };
+        let mine = nodes
+            .iter()
+            .any(|n| n.id == self.node && ready(n).is_some());
+        Ok(nodes
+            .iter()
+            .filter(|n| n.id != self.node && (!mine || n.id < self.node))
+            .find_map(ready))
     }
 
     /// 이 노드의 잠금 준비. LVM이 없거나 제때 읽지 못하면 없다.
@@ -1747,6 +1808,7 @@ impl Pools {
         vg: String,
         link: Option<SanLink>,
         uuid: Option<String>,
+        in_use: Option<String>,
     ) -> JoinHandle<PoolState> {
         if let Some(task) = self.lvm_shared_checks.remove(&id) {
             return task;
@@ -1848,6 +1910,16 @@ impl Pools {
                 Ok(Err(e)) => return with_san(not_ready(id, e)),
                 Err(_) => return with_san(not_ready(id, VGS_TIMED_OUT.into())),
             };
+            // 이름만 같은 남의 볼륨 그룹이면 노드마다 다른 디스크를 쓰게 된다.
+            if let (Some(seen), Some(theirs)) = (&shared_vg, &in_use)
+                && seen.uuid != *theirs
+            {
+                let error = format!(
+                    "the volume group {vg} on this node (UUID {}) is not the one other nodes use (UUID {theirs})",
+                    seen.uuid
+                );
+                return with_san(not_ready(id, error));
+            }
             if let Some(SanLink::Nvme(target)) = &link
                 && target.portals.len() > 1
                 && !ops.nvme_multipath()
@@ -3489,6 +3561,7 @@ mod tests {
             ..not_ready(san.id, "x".into())
         };
         let status = NodeStatus {
+            online: true,
             pools: [("san".to_string(), state)].into(),
             ..Default::default()
         };
@@ -3513,6 +3586,58 @@ mod tests {
                 "vgs san"
             ]
         );
+        s.cluster.shutdown().await.unwrap();
+    }
+
+    /// 계획 181: 다른 노드가 쓰는 볼륨 그룹과 이름만 같은 것을 본 노드는 준비되지 않는다. 먼저 준비된 노드는 그대로다.
+    #[tokio::test]
+    async fn a_different_vg_of_the_same_name_is_not_ready() {
+        let mut s = setup().await;
+        let san = s.pool("san", lvm_shared("san", None), vec![]).await;
+        let mine = VgInfo {
+            uuid: "mine".into(),
+            ..vg("san", "sanlock", 100 * GIB, 40 * GIB)
+        };
+        s.fake.vgs.lock().unwrap().insert("san".into(), mine);
+        let me = s.cluster.get::<NodeSpec>(s.node).unwrap().unwrap();
+        // 이 노드보다 뒤에 만들어 id가 크다.
+        let other = Resource::new("n2", me.spec);
+        assert!(other.id > s.node);
+        s.cluster.create(&other).await.unwrap();
+        let theirs = |ready: bool| NodeStatus {
+            online: true,
+            pools: [(
+                "san".to_string(),
+                PoolState {
+                    ready,
+                    shared_vg: Some(SharedVgState {
+                        uuid: "theirs".into(),
+                        lock_type: "sanlock".into(),
+                        host_id: Some(2),
+                    }),
+                    ..not_ready(san.id, "x".into())
+                },
+            )]
+            .into(),
+            ..Default::default()
+        };
+        s.cluster
+            .update_status::<NodeSpec>(other.id, &theirs(true))
+            .await
+            .unwrap();
+        s.pools.tick().await.unwrap();
+        let state = s.states()["san"].clone();
+        let error = state.error.unwrap();
+        assert!(!state.ready && error.contains("is not the one"), "{error}");
+        // 그 노드가 준비되지 않았으면 이 노드가 쓰고, 나중에 그 노드가 준비되어도 멈추지 않는다.
+        for ready in [false, true] {
+            s.cluster
+                .update_status::<NodeSpec>(other.id, &theirs(ready))
+                .await
+                .unwrap();
+            s.pools.tick().await.unwrap();
+            assert!(s.states()["san"].ready, "{:?}", s.states()["san"]);
+        }
         s.cluster.shutdown().await.unwrap();
     }
 

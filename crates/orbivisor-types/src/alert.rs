@@ -541,6 +541,9 @@ pub enum AlertCondition {
     /// `lvm-shared-identity`, 리더가 노드 상태 `pools.*.shared_vg`로 평가, 대상 풀). 같은 VG를 보는 호스트의 host_id가
     /// 겹치면 sanlock이 LV 잠금을 지키지 못한다(준비 판정은 sanlock의 거절에 맡긴다).
     PoolLockHostConflict,
+    /// 공유 LVM 풀로 가는 경로가 일부 끊김(계획 181 — 기능 `san-connect`, 리더가 노드 상태의 iSCSI 세션 수·NVMe 경로로 평가,
+    /// 대상 풀). 모두 끊긴 노드는 풀이 준비 안 됨이라 세지 않는다.
+    PoolPathDown,
     /// 대기 노드가 깨어나지 않음(계획 93 §8.2 — 기능 `dpm`, 리더가 `NodePower.status`와 전원 관리자의 BMC 읽기로 평가, 대상
     /// 노드): 단계 `wake_failed`(15분 안에 어느 깨우기 방법으로도 돌아오지 않음 — 손으로 깨우거나 노드가 돌아오면 풀림), 또는
     /// `standby`인데 BMC가 켜졌다고 15분 넘게 답하면서 노드가 등록하지 않음("powered on but did not join").
@@ -892,6 +895,7 @@ impl AlertCondition {
             Self::TokenExpiring { .. } => "token_expiring",
             Self::FlowDenied { .. } => "flow_denied",
             Self::PoolLockHostConflict => "pool_lock_host_conflict",
+            Self::PoolPathDown => "pool_path_down",
             Self::NodeWakeFailed => "node_wake_failed",
             Self::GpuXid { .. } => "gpu_xid",
             Self::GpuEccUncorrectable => "gpu_ecc_uncorrectable",
@@ -1085,6 +1089,16 @@ impl AlertCondition {
                 .any(|(_, t)| t.condition.is_lvm_shared_identity());
         }
         matches!(self, Self::PoolLockHostConflict)
+    }
+
+    /// 계획 181 조건(기능 `san-connect`)인지. 트리면 잎 가운데 하나라도
+    pub fn is_san_connect(&self) -> bool {
+        if self.is_tree() {
+            return tree::leaves(self)
+                .iter()
+                .any(|(_, t)| t.condition.is_san_connect());
+        }
+        matches!(self, Self::PoolPathDown)
     }
 
     /// 계획 93 조건(기능 `dpm`)인지. 트리면 잎 가운데 하나라도
@@ -1281,6 +1295,7 @@ impl AlertCondition {
             | Self::HaCheckObserved
             | Self::TokenExpiring { .. }
             | Self::PoolLockHostConflict
+            | Self::PoolPathDown
             | Self::NodeWakeFailed
             | Self::GpuMissing
             | Self::GpuPoolExhausted
@@ -1380,7 +1395,9 @@ impl AlertCondition {
             | Self::FtUnprotected
             | Self::FtFailover
             | Self::FtSeedFailed => SubjectKind::Vm,
-            Self::PoolUsage { .. } | Self::PoolLockHostConflict => SubjectKind::Pool,
+            Self::PoolUsage { .. } | Self::PoolLockHostConflict | Self::PoolPathDown => {
+                SubjectKind::Pool
+            }
             Self::TaskFailed { .. } | Self::HaRecovery => SubjectKind::Task,
             Self::BackupJobFailed => SubjectKind::BackupJob,
             Self::BackupVerifyFailed | Self::BackupSuspicious => SubjectKind::Backup,
@@ -1457,6 +1474,7 @@ impl AlertCondition {
                 self,
                 AlertCondition::CertificateRenewFailed { .. }
                     | AlertCondition::PoolLockHostConflict
+                    | AlertCondition::PoolPathDown
             )
             || (self.is_sdn() && self.subject_kind() != SubjectKind::Node)
     }
@@ -2994,6 +3012,11 @@ pub fn default_safety_rules() -> Vec<(&'static str, AlertRuleSpec)> {
             "default-pool-lock-host-conflict",
             rule(AlertCondition::PoolLockHostConflict, Severity::Warning, 0),
         ),
+        // 계획 181: 공유 LVM 풀의 끊긴 경로(기능 `san-connect` — 모든 노드가 알 때 깐다). 잠깐 다시 붙는 것으로 울리지 않게 1분.
+        (
+            "default-pool-path-down",
+            rule(AlertCondition::PoolPathDown, Severity::Warning, 60),
+        ),
         // 계획 93 §8.2: 깨우지 못한 대기 노드(기능 `dpm` — 모든 노드가 알 때 깐다). 대기 노드가 없으면 늘 거짓이다.
         (
             "default-node-wake-failed",
@@ -3259,6 +3282,18 @@ mod tests {
         let sev = |n: &str| rules.iter().find(|(x, _)| *x == n).unwrap().1.severity;
         assert_eq!(sev("default-remote-token-expiring"), Severity::Warning);
         assert_eq!(sev("default-token-reuse-detected"), Severity::Critical);
+    }
+
+    /// 계획 181: 끊긴 경로 조건은 리더가 풀마다 보고, 기능 `san-connect`다.
+    #[test]
+    fn pool_path_down_condition() {
+        let c: AlertCondition =
+            serde_json::from_value(json!({ "kind": "pool_path_down" })).unwrap();
+        assert_eq!(c.kind(), "pool_path_down");
+        assert_eq!(c.evaluator(), Evaluator::Leader);
+        assert_eq!(c.subject_kind(), SubjectKind::Pool);
+        assert!(c.is_san_connect() && !c.is_lvm_shared_identity() && !c.is_event());
+        assert!(!AlertCondition::PoolLockHostConflict.is_san_connect());
     }
 
     /// 계획 91-4: host_id 겹침 조건은 리더가 풀마다 보고, 노드 거르기를 받지 않으며, 기능 `lvm-shared-identity`다.
@@ -3649,7 +3684,7 @@ mod tests {
             );
             assert!(names.insert(*name));
         }
-        assert_eq!(rules.len(), 47);
+        assert_eq!(rules.len(), 48);
         assert_eq!(
             rules
                 .iter()
@@ -3661,6 +3696,7 @@ mod tests {
             || s.condition.is_overcommit()
             || s.condition.is_sdn_auto()
             || s.condition.is_lvm_shared_identity()
+            || s.condition.is_san_connect()
             || s.condition.is_dpm()
             || s.condition.is_gpu()
             || s.condition.is_disk_encryption()

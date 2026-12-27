@@ -130,6 +130,10 @@ fn check_rule(state: &AppState, spec: &AlertRuleSpec) -> Result<(), ApiError> {
     if spec.condition.is_lvm_shared_identity() {
         require_feature(&state.cluster, orbivisor_types::node::LVM_SHARED_IDENTITY)?;
     }
+    // 끊긴 경로 조건(계획 181)도 옛 노드가 풀지 못한다.
+    if spec.condition.is_san_connect() {
+        require_feature(&state.cluster, orbivisor_types::node::SAN_CONNECT)?;
+    }
     // 깨우기 실패 조건(계획 93-6)도 옛 노드가 풀지 못한다.
     if spec.condition.is_dpm() {
         require_feature(&state.cluster, orbivisor_types::node::DPM)?;
