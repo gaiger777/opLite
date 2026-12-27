@@ -105,7 +105,7 @@ fn clean_line(s: &str) -> String {
 }
 
 /// JSON 안의 모든 글(키 포함)을 [`clean_line`]으로
-fn clean_value(v: &Value) -> Value {
+pub(crate) fn clean_value(v: &Value) -> Value {
     match v {
         Value::String(s) => Value::String(clean_line(s)),
         Value::Array(a) => Value::Array(a.iter().map(clean_value).collect()),

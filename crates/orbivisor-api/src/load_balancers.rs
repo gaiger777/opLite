@@ -971,7 +971,10 @@ fn require_members(
                 .authz
                 .allows(principal, Privilege::NetworkConfig, vm.authz_target())
             {
-                state.authz.require(principal, Privilege::VmConfig, vm)?;
+                let key = id.to_string();
+                state
+                    .authz
+                    .require_keyed(principal, Privilege::VmConfig, vm, Kind::Vm, &key)?;
             }
         }
     }
@@ -1508,7 +1511,11 @@ pub(crate) fn rehearse_load_balancer(
     spec: Option<LoadBalancerSpec>,
 ) -> Result<Vec<(String, String)>, ApiError> {
     let mut refused = Vec::new();
+    crate::routing::refusal(&mut refused, require_services(state))?;
     let at = all.lbs.iter().position(|l| l.name == name);
+    // 볼 수 없는 것을 고치려는 요청은 만들기로 다룬다(답이 달라 이름을 알아내지 못하게).
+    let hidden = at.filter(|at| spec.is_some() && state.authz.hides(principal, &all.lbs[*at]));
+    let at = at.filter(|_| hidden.is_none());
     let old = at.map(|at| all.lbs[at].clone());
     if let Some(lb) = &old {
         state
@@ -1587,6 +1594,9 @@ pub(crate) fn rehearse_load_balancer(
     fill_addresses(&world, router, &mut spec, before, me, admin)?;
     match at {
         Some(at) => all.lbs[at].spec = spec,
+        None if hidden.is_some() => {
+            refused.push(crate::routing::name_taken(Kind::LoadBalancer, name));
+        }
         None => all.lbs.push(Resource::new(name, spec)),
     }
     Ok(refused)

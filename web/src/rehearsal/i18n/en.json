@@ -35,6 +35,7 @@
     "vms": "VMs",
     "effect": {
       "moves": "Moves to {{node}}",
+      "movesHidden": "Moves to another node",
       "stops": "Stops",
       "left_behind": "Stays on this node, powered off",
       "unprotected": "Loses fault tolerance"
@@ -43,14 +44,20 @@
       "title": "Not checked",
       "unobserved_one": "{{count}} NIC was not observed in this period",
       "unobserved_other": "{{count}} NICs were not observed in this period",
+      "partly_one": "{{count}} NIC was observed for only part of this period",
+      "partly_other": "{{count}} NICs were observed for only part of this period",
+      "lbs_one": "{{count}} load balancer with members whose traffic is not recorded",
+      "lbs_other": "{{count}} load balancers with members whose traffic is not recorded",
       "hidden_one": "{{count}} NIC of VMs whose flows you cannot see",
       "hidden_other": "{{count}} NICs of VMs whose flows you cannot see",
       "flows_one": "{{count}} connection path we cannot trace",
       "flows_other": "{{count}} connection paths we cannot trace",
       "vms_one": "{{count}} VM you cannot see",
       "vms_other": "{{count}} VMs you cannot see",
+      "harmed_one": "{{count}} VM you cannot see stops or loses protection",
+      "harmed_other": "{{count}} VMs you cannot see stop or lose protection",
       "nodes": "No answer from: {{nodes}}",
-      "truncated": "Some records were left out because there are too many"
+      "truncated": "Some records were left out because there are too many or they are too old"
     }
   }
 }

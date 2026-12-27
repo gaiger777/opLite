@@ -372,23 +372,34 @@ pub(crate) fn require_change(
     change: &PolicyChange,
 ) -> Result<(), ApiError> {
     for g in &change.groups {
-        match state.cluster.get_by_name::<SecurityGroupSpec>(&g.name)? {
-            Some(old) => state
-                .authz
-                .require(principal, Privilege::NetworkConfig, &old)?,
-            None => state.authz.require_new(
+        let old = state.cluster.get_by_name::<SecurityGroupSpec>(&g.name)?;
+        match &old {
+            Some(old) if !state.authz.hides(principal, old) => {
+                state
+                    .authz
+                    .require(principal, Privilege::NetworkConfig, old)?;
+            }
+            // 볼 수 없는 그룹의 이름은 만들기처럼 권한부터 본다(답이 달라 이름을 알아내지 못하게).
+            _ => state.authz.require_new(
                 principal,
                 Privilege::NetworkConfig,
                 Kind::SecurityGroup,
                 g.spec.folder,
             )?,
         }
+        if old.is_some_and(|old| state.authz.hides(principal, &old)) {
+            let (_, message) = crate::routing::name_taken(Kind::SecurityGroup, &g.name);
+            return Err(ApiError::conflict("already_exists", message));
+        }
         validate(&g.spec)?;
         require_remote_groups(state, principal, &g.name, &g.spec)?;
     }
     for n in &change.nics {
-        let vm = lookup::<VmSpec>(&state.cluster, &n.vm.to_string())?;
-        state.authz.require(principal, Privilege::VmConfig, &vm)?;
+        let key = n.vm.to_string();
+        let vm = lookup::<VmSpec>(&state.cluster, &key)?;
+        state
+            .authz
+            .require_keyed(principal, Privilege::VmConfig, &vm, Kind::Vm, &key)?;
         let had = vm.spec.nics.get(usize::from(n.nic));
         let new = n.security_groups.iter().filter(|g| {
             !had.is_some_and(|nic| nic.security_groups.contains(g))

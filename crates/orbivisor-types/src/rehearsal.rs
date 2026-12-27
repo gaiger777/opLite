@@ -102,6 +102,12 @@ pub enum Effect {
     Unprotected,
 }
 
+impl Effect {
+    pub fn harms(self) -> bool {
+        self != Effect::Moves
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct VmEffect {
@@ -170,13 +176,17 @@ pub struct Refusal {
 pub struct Unknowns {
     /// 바뀜이 닿지만 기간에 관측되지 않은 NIC
     pub unobserved_nics: u64,
+    /// 바뀜이 닿지만 기간의 일부만 관측된 NIC(그 전의 통신은 모름)
+    pub partly_observed_nics: u64,
     /// 바뀜이 닿지만 흐름을 볼 권한이 없는 VM의 NIC(셈하지 않음)
     pub hidden_nics: u64,
+    /// 바뀐 LB 가운데 관측할 수 없는 구성원(VM NIC가 아닌 주소)이 있는 것
+    pub unrecorded_lbs: u64,
     /// 길을 정할 수 없는 흐름 줄
     pub flows: u64,
     /// 답하지 않은 노드
     pub incomplete_nodes: Vec<String>,
-    /// 기록 일부가 상한으로 빠짐
+    /// 기록 일부가 상한으로 빠졌거나 기간의 앞이 보존 기간을 넘음
     pub truncated: bool,
 }
 
@@ -219,7 +229,9 @@ pub struct Rehearsal {
     pub vms: Vec<VmEffect>,
     /// 볼 수 없는 VM이라 `vms`에서 뺀 수
     pub hidden_vms: u32,
-    /// 끝 상태의 N+1 판정(노드를 끌 때)
+    /// 그 가운데 멈추거나 남거나 이중화를 잃는 수
+    pub hidden_harmed: u32,
+    /// 끝 상태의 N+1 판정(노드를 끌 때, 루트 `cluster.read`가 있을 때만)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub readiness: Option<HaReadiness>,
@@ -229,12 +241,12 @@ pub struct Rehearsal {
 impl Rehearsal {
     /// 다른 칸으로 결론을 낸다.
     pub fn judge(&self) -> RehearsalVerdict {
-        let harm = |e: Effect| e != Effect::Moves;
         if !self.refused.is_empty()
             || !self.cut.is_empty()
             || !self.changed.is_empty()
             || self.more > 0
-            || self.vms.iter().any(|v| harm(v.effect))
+            || self.vms.iter().any(|v| v.effect.harms())
+            || self.hidden_harmed > 0
         {
             RehearsalVerdict::Impact
         } else if self.unknown.any() || self.hidden_vms > 0 {
@@ -376,6 +388,7 @@ mod tests {
             opened: 0,
             vms: vec![],
             hidden_vms: 0,
+            hidden_harmed: 0,
             readiness: None,
             unknown: Unknowns::default(),
         };
@@ -385,6 +398,9 @@ mod tests {
         r.unknown = Unknowns::default();
         r.hidden_vms = 1;
         assert_eq!(r.judge(), RehearsalVerdict::Partial);
+        r.hidden_harmed = 1;
+        assert_eq!(r.judge(), RehearsalVerdict::Impact);
+        r.hidden_harmed = 0;
         let mut l = Lines::default();
         l.add(
             &record(FlowDir::Out, "10.0.0.2/32", 1),

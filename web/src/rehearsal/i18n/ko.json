@@ -32,6 +32,7 @@
     "vms": "VM",
     "effect": {
       "moves": "{{node}} 노드로 옮김",
+      "movesHidden": "다른 노드로 옮김",
       "stops": "멈춤",
       "left_behind": "꺼진 채 이 노드에 남음",
       "unprotected": "무중단 이중화를 잃음"
@@ -39,11 +40,14 @@
     "unknown": {
       "title": "확인하지 못한 것",
       "unobserved": "이 기간에 흐름을 관측하지 않은 NIC {{count}}개",
+      "partly": "이 기간의 일부만 관측한 NIC {{count}}개",
+      "lbs": "흐름을 기록할 수 없는 대상이 있는 부하 분산기 {{count}}개",
       "hidden": "흐름을 볼 권한이 없는 VM의 NIC {{count}}개",
       "flows": "경로를 알 수 없는 통신 {{count}}건",
       "vms": "볼 수 없는 VM {{count}}대",
+      "harmed": "볼 수 없는 VM 가운데 멈추거나 이중화를 잃는 VM {{count}}대",
       "nodes": "답하지 않은 노드: {{nodes}}",
-      "truncated": "기록이 너무 많아 일부를 뺐음"
+      "truncated": "기록이 너무 많아 일부를 뺐거나, 오래된 기록이 지워졌음"
     }
   }
 }

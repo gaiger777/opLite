@@ -25,8 +25,11 @@ function answer(over: Partial<Rehearsal> = {}): Rehearsal {
     opened: 0,
     vms: [],
     hidden_vms: 0,
+    hidden_harmed: 0,
     unknown: {
       unobserved_nics: 0,
+      partly_observed_nics: 0,
+      unrecorded_lbs: 0,
       hidden_nics: 0,
       flows: 0,
       incomplete_nodes: [],
@@ -52,8 +55,11 @@ it("never shows a partial answer as fine", async () => {
   const partial = answer({
     verdict: "partial",
     hidden_vms: 1,
+    hidden_harmed: 1,
     unknown: {
       unobserved_nics: 3,
+      partly_observed_nics: 4,
+      unrecorded_lbs: 1,
       hidden_nics: 2,
       flows: 1,
       incomplete_nodes: ["node-b"],
@@ -67,7 +73,10 @@ it("never shows a partial answer as fine", async () => {
   expect(verdict.closest("[class*=success]")).toBeNull();
   for (const text of [
     "3 NICs were not observed in this period",
+    "4 NICs were observed for only part of this period",
+    "1 load balancer with members whose traffic is not recorded",
     "2 NICs of VMs whose flows you cannot see",
+    "1 VM you cannot see stops or loses protection",
     "1 connection path we cannot trace",
     "1 VM you cannot see",
     "No answer from: node-b",
@@ -77,6 +86,37 @@ it("never shows a partial answer as fine", async () => {
   }
   expect(sent).toEqual([{ changes: ROUTER }]);
   await expectNoAxeViolations(container);
+});
+
+it("is not green when the cluster could not lose one more node", async () => {
+  serve(() =>
+    HttpResponse.json(
+      answer({
+        vms: [{ vm: "v1", vm_name: "db", effect: "moves" }],
+        readiness: {
+          level: "insufficient",
+          spare_mib: 0,
+          nodes: [
+            {
+              node: "n1",
+              name: "node-b",
+              level: "insufficient",
+              ha_vms: 1,
+              spare_mib: 0,
+              stranded: [{ vm: "v1", vm_name: "db", reason: "no room" }],
+            },
+          ],
+        } as Rehearsal["readiness"],
+      }),
+    ),
+  );
+  renderPage(<RehearseButton changes={ROUTER} />);
+  await userEvent.click(await screen.findByRole("button", { name: "Preview" }));
+  const verdict = await screen.findByText("No traffic from the last 7 days is cut.");
+  expect(verdict.closest("[class*=success]")).toBeNull();
+  expect(document.querySelector('[data-level="insufficient"]')).toHaveTextContent("node-b");
+  // 가는 노드를 볼 수 없으면 이름 없이
+  expect(screen.getByText("db").closest("li")).toHaveTextContent("db — Moves to another node");
 });
 
 it("lists refusals first, then cut traffic with both ends, the port and the reason", async () => {

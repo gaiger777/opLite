@@ -613,6 +613,7 @@
       "hvf_node": "The node runs HVF (macOS); its VMs cannot be moved",
       "placement_rule": "Placement rule {{rules}} keeps it here",
       "local_disks": "No node can take its local disks",
+      "local_disks_snapshots": "It has local disks and snapshots, so it cannot be moved",
       "no_capacity": "No node has room for it",
       "affinity_partner": "Its affinity partner {{vm}} could not move",
       "affinity_partner_hidden": "An affinity partner you cannot see could not move",

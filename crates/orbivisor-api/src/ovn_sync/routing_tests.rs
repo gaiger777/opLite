@@ -1123,6 +1123,7 @@ fn rehearsal_paths_agree_with_nb_rows() {
             lbs: &lbs,
             gateways: &gateways,
             central: &Default::default(),
+            stopped: &Default::default(),
         })
         .translations();
     let rows: BTreeMap<std::net::IpAddr, std::net::IpAddr> = want.routers[0]

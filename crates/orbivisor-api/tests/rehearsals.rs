@@ -171,20 +171,20 @@ impl Lab {
         self.vm(name).spec.nics[0].ips[0].to_string()
     }
 
-    /// 모든 VM을 하루 전부터 관측
+    /// 모든 VM을 기간(7일) 내내 관측
     async fn watch(&self) {
-        let ids: Vec<Uuid> = ["web", "db", "other"].map(|n| self.vm(n).id).to_vec();
-        for id in ids {
+        self.watch_since(8 * 86_400).await;
+    }
+
+    async fn watch_since(&self, ago: u64) {
+        let (_, vms) = self.env.cluster.list::<VmSpec>().unwrap();
+        for id in vms.iter().map(|v| v.id) {
             let spec: FlowWatchSpec = serde_json::from_value(
                 json!({ "scope": { "vms": [id] }, "until": now() + 86_400 }),
             )
             .unwrap();
             let mut w = Resource::new(format!("w-{}", id.simple()), spec);
-            w.id = Uuid::new_v7(uuid::Timestamp::from_unix(
-                uuid::NoContext,
-                now() - 86_400,
-                0,
-            ));
+            w.id = Uuid::new_v7(uuid::Timestamp::from_unix(uuid::NoContext, now() - ago, 0));
             self.env.cluster.create(&w).await.unwrap();
         }
     }
@@ -563,5 +563,256 @@ async fn limits() {
         (status, body["code"].as_str()),
         (StatusCode::BAD_REQUEST, Some("invalid_router")),
         "{body}"
+    );
+}
+
+/// id로 물어도 볼 수 없는 것의 이름을 알 수 없다: 없는 id와 같은 답이다.
+#[tokio::test]
+async fn an_id_does_not_give_away_a_hidden_name() {
+    let lab = Lab::start().await;
+    let nobody = lab.env.user("nobody", "none").await;
+    let vm = lab.vm("other").id;
+    let change = |id: Uuid, node: bool| match node {
+        true => json!([{ "node_off": { "node": id } }]),
+        false => json!([{ "security_groups": {
+            "nics": [{ "vm": id, "nic": 0, "security_groups": [] }] } }]),
+    };
+    for (id, node) in [(vm, false), (lab.env.node, true)] {
+        let absent = Uuid::now_v7();
+        let (status, hidden) = lab.ask(&nobody, change(id, node)).await;
+        let (status2, missing) = lab.ask(&nobody, change(absent, node)).await;
+        assert_eq!(
+            (status, status2),
+            (StatusCode::NOT_FOUND, StatusCode::NOT_FOUND)
+        );
+        assert_eq!(
+            hidden["message"]
+                .as_str()
+                .unwrap()
+                .replace(&id.to_string(), &absent.to_string()),
+            missing["message"].as_str().unwrap()
+        );
+    }
+    // 유동 IP와 부하 분산기의 대상도(저장도 같은 함수다)
+    let alice = lab.alice().await;
+    let other = lab.vm("other");
+    let target = json!({ "vm": other.id, "mac": other.spec.nics[0].mac });
+    let mut fip = lab.spec("/floating-ips/f1").await;
+    fip["target"] = target.clone();
+    let folder = fip["folder"].clone();
+    for change in [
+        json!([{ "floating_ip": { "name": "f1", "spec": fip } }]),
+        json!([{ "load_balancer": { "name": "l1", "spec": { "network": "t1", "folder": folder,
+            "listeners": [{ "protocol": "tcp", "port": 80, "members": [
+                { "vm": other.id, "mac": other.spec.nics[0].mac, "port": 80 }] }] } } }]),
+    ] {
+        let (status, body) = lab.ask(&alice, change).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+        assert!(
+            body["message"]
+                .as_str()
+                .unwrap()
+                .contains(&other.id.to_string()),
+            "{body}"
+        );
+        assert!(!body.to_string().contains("other"), "{body}");
+    }
+}
+
+/// 스펙을 준 이름이 볼 수 없는 것의 이름이면 만들기와 같다: 권한이 없으면 없는 이름과 같은 답, 있으면 "이미 있음"으로 거절된다.
+#[tokio::test]
+async fn a_spec_does_not_give_away_a_hidden_name() {
+    let lab = Lab::start().await;
+    let nobody = lab.env.user("nobody", "none").await;
+    // 루트의 보안 그룹은 모두에게 보이므로 남의 폴더에 둔다.
+    let theirs = made(
+        &lab.admin,
+        "/folders",
+        json!({ "name": "theirs", "kind": "network", "parent": null }),
+    )
+    .await["id"]
+        .clone();
+    made(
+        &lab.admin,
+        "/security-groups",
+        json!({ "name": "g1", "spec": { "rules": [], "folder": theirs } }),
+    )
+    .await;
+    made(
+        &lab.admin,
+        "/load-balancers",
+        json!({ "name": "l1", "spec": { "network": "t1", "listeners": [{ "protocol": "tcp", "port": 80, "members": [{ "ip": "10.10.0.77", "port": 80 }] }] } }),
+    )
+    .await;
+    let change = |kind: &str, name: &str, spec: &Value| match kind {
+        "security_groups" => {
+            json!([{ kind: { "groups": [{ "name": name, "spec": spec }] } }])
+        }
+        _ => json!([{ kind: { "name": name, "spec": spec } }]),
+    };
+    for (kind, name, spec) in [
+        ("router", "r1", json!({})),
+        ("floating_ip", "f1", json!({ "network": "ext" })),
+        (
+            "load_balancer",
+            "l1",
+            json!({ "network": "t1", "listeners": [{ "protocol": "tcp", "port": 80, "members": [{ "ip": "10.10.0.77", "port": 80 }] }] }),
+        ),
+        ("security_groups", "g1", json!({ "rules": [] })),
+    ] {
+        let hidden = lab.ask(&nobody, change(kind, name, &spec)).await;
+        let absent = lab.ask(&nobody, change(kind, "zz", &spec)).await;
+        assert_eq!(hidden, absent, "{kind}");
+        assert_eq!(hidden.0, StatusCode::FORBIDDEN, "{kind}: {}", hidden.1);
+    }
+    // 자기 폴더에 만들 수 있는 사람: r1·f1은 폴더로 옮겨지고 l1은 루트에 남아 볼 수 없다.
+    let alice = lab.alice().await;
+    let folder = lab.spec("/routers/r1").await["folder"].clone();
+    let spec = json!({ "network": "t1", "listeners": [{ "protocol": "tcp", "port": 80, "members": [{ "ip": "10.10.0.77", "port": 80 }] }], "folder": folder });
+    let (status, out) = lab.ask(&alice, change("load_balancer", "l1", &spec)).await;
+    assert_eq!(status, StatusCode::OK, "{out}");
+    assert_eq!(out["refused"][0]["code"], "already_exists", "{out}");
+    let spec = json!({ "rules": [], "folder": folder });
+    let (status, out) = lab
+        .ask(&alice, change("security_groups", "g1", &spec))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{out}");
+    assert_eq!(out["refused"][0]["code"], "already_exists", "{out}");
+}
+
+/// 그 노드의 권한만 있으면 다른 노드와 클러스터의 여유는 보이지 않는다(`/simulate`와 같은 루트 `cluster.read`).
+#[tokio::test]
+async fn node_off_keeps_the_rest_of_the_cluster_to_itself() {
+    let lab = Lab::start().await;
+    let hosts = made(
+        &lab.admin,
+        "/folders",
+        json!({ "name": "hosts", "kind": "host", "parent": null }),
+    )
+    .await["id"]
+        .clone();
+    let mut node = lab
+        .env
+        .cluster
+        .get::<NodeSpec>(lab.env.node)
+        .unwrap()
+        .unwrap();
+    node.spec.folder = serde_json::from_value(hosts.clone()).unwrap();
+    lab.env
+        .cluster
+        .update_spec(node.id, None, node.labels.clone(), &node.spec)
+        .await
+        .unwrap();
+    let user = made(
+        &lab.admin,
+        "/users",
+        json!({ "name": "hank", "password": "password-1", "role": "none" }),
+    )
+    .await;
+    made(
+        &lab.admin,
+        "/grants",
+        json!({ "principal": { "type": "user", "id": user["id"] },
+            "role": { "type": "builtin", "role": "admin" },
+            "target": { "type": "folder", "id": hosts } }),
+    )
+    .await;
+    let hank = lab.env.login("hank", "password-1").await;
+    let off = json!([{ "node_off": { "node": lab.env.node } }]);
+    let (status, out) = lab.ask(&hank, off.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{out}");
+    assert!(out["readiness"].is_null(), "{out}");
+    assert!(lab.ok(off).await["readiness"].is_object());
+}
+
+/// 보안 그룹의 상한은 모든 바뀜의 합으로, VM을 찾기 전에 본다.
+#[tokio::test]
+async fn policy_limits_add_up() {
+    let lab = Lab::start().await;
+    let nics = vec![json!({ "vm": Uuid::nil(), "nic": 0, "security_groups": [] }); 2_501];
+    let one = json!({ "security_groups": { "nics": nics } });
+    let (status, body) = lab.ask(&lab.admin, json!([one, one])).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+}
+
+/// 기간의 일부만 관측했으면 "끊기는 것이 없음"이라고 하지 않는다.
+#[tokio::test]
+async fn a_short_watch_is_partial() {
+    let lab = Lab::start().await;
+    lab.watch_since(300).await;
+    let mut spec = lab.spec("/routers/r1").await;
+    spec["interfaces"] = json!([{ "network": "t1" }]);
+    let change = json!([{ "router": { "name": "r1", "spec": spec } }]);
+    let out = lab.ok(change).await;
+    assert_eq!(out["verdict"], "partial", "{out}");
+    assert_eq!(out["unknown"]["partly_observed_nics"], 3, "{out}");
+    assert_eq!(out["unknown"]["unobserved_nics"], 0, "{out}");
+}
+
+/// 바뀐 주소를 쓰던 손님은 다른 네트워크에 있어도 찾고, 관측할 수 없는 구성원이 있으면 모른다고 한다.
+#[tokio::test]
+async fn clients_on_other_networks_count() {
+    let lab = Lab::start().await;
+    made(
+        &lab.admin,
+        "/networks",
+        json!({ "name": "plain", "spec": { "bridge": "vmbr0" } }),
+    )
+    .await;
+    let mut req = vm_request("client");
+    req["spec"]["nics"] = json!([{ "network": "plain", "model": "virtio" }]);
+    made(&lab.admin, "/vms", req).await;
+    let lb = made(
+        &lab.admin,
+        "/load-balancers",
+        json!({ "name": "k8s", "spec": { "network": "t1", "external": { "network": "ext" },
+            "listeners": [{ "protocol": "tcp", "port": 443, "members": [
+                { "ip": "10.10.0.77", "port": 8443 }] }] } }),
+    )
+    .await;
+    let address = lb["spec"]["external"]["ip"].as_str().unwrap().to_string();
+    lab.watch().await;
+    let gone = || json!([{ "load_balancer": { "name": "k8s" } }]);
+    let out = lab.ok(gone()).await;
+    assert_eq!(out["verdict"], "partial", "{out}");
+    assert_eq!(out["unknown"]["unrecorded_lbs"], 1, "{out}");
+    lab.flow("client", FlowDir::Out, &address, 443, 4);
+    lab.flow("client", FlowDir::Out, "8.8.8.8", 53, 4);
+    let out = lab.ok(gone()).await;
+    assert_eq!(out["cut"].as_array().unwrap().len(), 1, "{out}");
+    assert_eq!(out["cut"][0]["from"]["name"], "client", "{out}");
+    assert_eq!(out["cut"][0]["reason"], "no_address", "{out}");
+}
+
+/// 멈추는 VM에 붙던 상대의 기록도 보인다(멈추는 VM은 관측되지 않아도).
+#[tokio::test]
+async fn peers_of_stopping_vms_are_listed() {
+    let lab = Lab::start().await;
+    lab.watch().await;
+    lab.flow("other", FlowDir::Out, &lab.ip("db"), 5432, 2);
+    let mut db = lab.vm("db");
+    db.spec.node = Some(lab.env.node);
+    db.spec.power = orbivisor_types::vm::PowerState::Running;
+    lab.env
+        .cluster
+        .update_spec(db.id, None, db.labels.clone(), &db.spec)
+        .await
+        .unwrap();
+    let out = lab
+        .ok(json!([{ "node_off": { "node": lab.env.node } }]))
+        .await;
+    let line = &out["cut"][0];
+    assert_eq!(
+        (
+            &line["from"]["name"],
+            &line["to"]["address"],
+            &line["reason"]
+        ),
+        (
+            &json!("other"),
+            &json!(format!("{}/32", lab.ip("db"))),
+            &json!("endpoint_stops")
+        ),
+        "{out}"
     );
 }

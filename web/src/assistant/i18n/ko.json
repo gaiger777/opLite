@@ -610,6 +610,7 @@
       "hvf_node": "HVF(macOS) 노드라 VM을 옮길 수 없습니다",
       "placement_rule": "배치 규칙 {{rules}} 때문에 옮길 수 없습니다",
       "local_disks": "로컬 디스크를 받을 노드가 없습니다",
+      "local_disks_snapshots": "로컬 디스크와 스냅샷이 있어 옮길 수 없습니다",
       "no_capacity": "받을 자리가 있는 노드가 없습니다",
       "affinity_partner": "함께 옮겨야 하는 VM {{vm}}을(를) 옮기지 못했습니다",
       "affinity_partner_hidden": "함께 옮겨야 하는 VM(볼 수 없음)을 옮기지 못했습니다",

@@ -1,6 +1,7 @@
 import { useTranslation } from "react-i18next";
 
 import { drainBlockedReason } from "@/capacity/parts";
+import { ReadinessChip } from "@/capacity/ReadinessChip";
 import { StatusChip, type StatusTone } from "@/components/StatusChip";
 import {
   Table,
@@ -25,16 +26,25 @@ const TONE: Record<Rehearsal["verdict"], StatusTone> = {
 /** 표에 보이는 줄 수(나머지는 수만) — 창이 수백 줄로 길어지지 않게 */
 const SHOWN = 20;
 
-/** 결론 → 거절 → 끊길 통신 → 다시 연결할 통신 → VM → 모르는 것 */
+/** 결론 → 거절 → 끊길 통신 → 다시 연결할 통신 → VM → 노드가 하나 더 죽을 때 → 모르는 것 */
 export function RehearsalResult({ result }: { result: Rehearsal }) {
   const { t } = useTranslation();
-  const { unknown } = result;
+  const { unknown, readiness } = result;
+  // 끊기는 것이 없어도 노드가 하나 더 죽을 때 버티지 못하면 초록이 아니다.
+  const tone =
+    result.verdict === "clear" && readiness && readiness.level !== "ok"
+      ? "warning"
+      : TONE[result.verdict];
   const unknowns = [
     unknown.unobserved_nics > 0 &&
       t("rehearsal.unknown.unobserved", { count: unknown.unobserved_nics }),
+    unknown.partly_observed_nics > 0 &&
+      t("rehearsal.unknown.partly", { count: unknown.partly_observed_nics }),
+    unknown.unrecorded_lbs > 0 && t("rehearsal.unknown.lbs", { count: unknown.unrecorded_lbs }),
     unknown.hidden_nics > 0 && t("rehearsal.unknown.hidden", { count: unknown.hidden_nics }),
     unknown.flows > 0 && t("rehearsal.unknown.flows", { count: unknown.flows }),
     result.hidden_vms > 0 && t("rehearsal.unknown.vms", { count: result.hidden_vms }),
+    result.hidden_harmed > 0 && t("rehearsal.unknown.harmed", { count: result.hidden_harmed }),
     unknown.incomplete_nodes.length > 0 &&
       t("rehearsal.unknown.nodes", { nodes: unknown.incomplete_nodes.join(", ") }),
     unknown.truncated && t("rehearsal.unknown.truncated"),
@@ -45,9 +55,7 @@ export function RehearsalResult({ result }: { result: Rehearsal }) {
       data-verdict={result.verdict}
       className="flex min-w-0 flex-col gap-3 rounded-md border px-3 py-2 text-sm"
     >
-      <StatusChip tone={TONE[result.verdict]}>
-        {t(`rehearsal.verdict.${result.verdict}`)}
-      </StatusChip>
+      <StatusChip tone={tone}>{t(`rehearsal.verdict.${result.verdict}`)}</StatusChip>
       {result.refused.map((r) => (
         <p key={`${r.change} ${r.code}`} className="text-danger-fg">
           {t("rehearsal.refused", { message: codeMessage(t, r.code, r.message) })}
@@ -67,7 +75,9 @@ export function RehearsalResult({ result }: { result: Rehearsal }) {
               <li key={v.vm} className={v.effect === "moves" ? undefined : "text-danger-fg"}>
                 <span className="font-medium">{v.vm_name}</span>
                 {" — "}
-                {t(`rehearsal.effect.${v.effect}`, { node: v.to ?? "" })}
+                {v.effect === "moves" && !v.to
+                  ? t("rehearsal.effect.movesHidden")
+                  : t(`rehearsal.effect.${v.effect}`, { node: v.to })}
                 {v.reason && ` (${drainBlockedReason(t, v.reason)})`}
               </li>
             ))}
@@ -77,6 +87,7 @@ export function RehearsalResult({ result }: { result: Rehearsal }) {
           </ul>
         </div>
       )}
+      {readiness && <ReadinessChip readiness={readiness} />}
       {unknowns.length > 0 && (
         <div className="flex flex-col gap-1 text-warning-fg">
           <p className="font-medium">{t("rehearsal.unknown.title")}</p>

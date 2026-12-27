@@ -43,7 +43,7 @@ enum RehearseCmd {
     Router(Gone),
     /// 유동 IP를 지우면
     Fip(Gone),
-    /// 로드 밸런서를 지우면
+    /// 부하 분산기를 지우면
     Lb(Gone),
 }
 
@@ -111,7 +111,7 @@ pub(crate) async fn rehearse(
     if json_out {
         print_json(out, &r)?;
     } else {
-        print(out, &r)?;
+        print(out, &crate::ask::clean_value(&r))?;
     }
     match exit(&r, args.strict) {
         Some(e) => Err(e.into()),
@@ -183,6 +183,14 @@ fn unknown(r: &Value) -> String {
     for (key, what) in [
         ("unobserved_nics", "NIC(s) were not observed"),
         (
+            "partly_observed_nics",
+            "NIC(s) were observed for only part of the window",
+        ),
+        (
+            "unrecorded_lbs",
+            "load balancer(s) have members whose traffic is not recorded",
+        ),
+        (
             "hidden_nics",
             "NIC(s) belong to VMs whose flows you cannot see",
         ),
@@ -195,12 +203,15 @@ fn unknown(r: &Value) -> String {
     if let Some(n) = r["hidden_vms"].as_u64().filter(|n| *n > 0) {
         parts.push(format!("{n} VM(s) you cannot see are left out"));
     }
+    if let Some(n) = r["hidden_harmed"].as_u64().filter(|n| *n > 0) {
+        parts.push(format!("{n} of them would stop or lose protection"));
+    }
     let nodes: Vec<String> = list(&u["incomplete_nodes"]).map(cell).collect();
     if !nodes.is_empty() {
         parts.push(format!("no answer from {}", nodes.join(", ")));
     }
     if u["truncated"] == true {
-        parts.push("some records were left out (too many)".into());
+        parts.push("some records were left out (too many or too old)".into());
     }
     parts.join("; ")
 }

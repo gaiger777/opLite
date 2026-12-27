@@ -1588,7 +1588,13 @@ fn check_target(
     let Some(vm) = world.vms.iter().find(|v| v.id == target.vm) else {
         return Err(ApiError::bad_request(format!("VM {} not found", target.vm)));
     };
-    state.authz.require(principal, Privilege::VmConfig, vm)?;
+    state.authz.require_keyed(
+        principal,
+        Privilege::VmConfig,
+        vm,
+        Kind::Vm,
+        &target.vm.to_string(),
+    )?;
     routable(world, network, vm, target.mac, &format!("VM {:?}", vm.name))
         .map_err(|reason| ApiError::conflict("fip_not_routable", reason))?;
     if let Some(other) = world.fips.iter().find(|f| {
@@ -1862,6 +1868,14 @@ pub(crate) fn refusal(
     }
 }
 
+/// 볼 수 없는 것과 이름이 겹치는 만들기의 거절(저장도 권한을 본 뒤에야 겹침을 알린다)
+pub(crate) fn name_taken(kind: Kind, name: &str) -> (String, String) {
+    (
+        "already_exists".into(),
+        format!("{} name {name:?} is already taken", kind.as_str()),
+    )
+}
+
 /// 라우터를 저장(`spec`)하거나 지운(None) 것처럼 `world`를 바꾼다. 권한과 스펙 검사는 저장과 같고, 저장이 거절될 까닭은
 /// 돌려준다.
 pub(crate) fn rehearse_router(
@@ -1872,7 +1886,16 @@ pub(crate) fn rehearse_router(
     spec: Option<RouterSpec>,
 ) -> Result<Vec<(String, String)>, ApiError> {
     let mut refused = Vec::new();
+    refusal(
+        &mut refused,
+        require_policies(state, spec.as_ref().map(|s| s.policies.as_slice())),
+    )?;
+    refusal(&mut refused, require_routing(state))?;
     let at = world.routers.iter().position(|r| r.name == name);
+    // 볼 수 없는 것을 고치려는 요청은 만들기로 다룬다(답이 달라 이름을 알아내지 못하게).
+    let hidden =
+        at.filter(|at| spec.is_some() && state.authz.hides(principal, &world.routers[*at]));
+    let at = at.filter(|_| hidden.is_none());
     if let Some(at) = at {
         let router = world.routers[at].clone();
         state
@@ -1920,6 +1943,7 @@ pub(crate) fn rehearse_router(
     }
     match at {
         Some(at) => world.routers[at].spec = spec,
+        None if hidden.is_some() => refused.push(name_taken(Kind::Router, name)),
         None => world.routers.push(Resource::new(name, spec)),
     }
     Ok(refused)
@@ -1945,8 +1969,12 @@ pub(crate) fn rehearse_floating_ip(
     world: &mut World,
     name: &str,
     spec: Option<FloatingIpSpec>,
-) -> Result<(), ApiError> {
+) -> Result<Vec<(String, String)>, ApiError> {
+    let mut refused = Vec::new();
+    refusal(&mut refused, require_routing(state))?;
     let at = world.fips.iter().position(|f| f.name == name);
+    let hidden = at.filter(|at| spec.is_some() && state.authz.hides(principal, &world.fips[*at]));
+    let at = at.filter(|_| hidden.is_none());
     let Some(mut spec) = spec else {
         let at =
             at.ok_or_else(|| ApiError::not_found(format!("floating-ip {name:?} not found")))?;
@@ -1954,7 +1982,7 @@ pub(crate) fn rehearse_floating_ip(
             .authz
             .require(principal, Privilege::NetworkConfig, &world.fips[at])?;
         world.fips.remove(at);
-        return Ok(());
+        return Ok(refused);
     };
     spec.validate()
         .map_err(|e| ApiError::bad_request(e.to_string()))?;
@@ -1980,8 +2008,11 @@ pub(crate) fn rehearse_floating_ip(
         if let Some(t) = spec.target {
             check_target(state, principal, world, &spec.network, t, None)?;
         }
-        world.fips.push(Resource::new(name, spec));
-        return Ok(());
+        match hidden {
+            Some(_) => refused.push(name_taken(Kind::FloatingIp, name)),
+            None => world.fips.push(Resource::new(name, spec)),
+        }
+        return Ok(refused);
     };
     let f = world.fips[at].clone();
     let patch = FloatingIpPatch {
@@ -2003,10 +2034,11 @@ pub(crate) fn rehearse_floating_ip(
     }
     spec.address = f.spec.address;
     world.fips[at].spec = spec;
-    Ok(())
+    Ok(refused)
 }
 
-/// 라우터마다 첫 게이트웨이 후보(OvnSync의 순위와 같다). 후보가 없으면 빠진다.
+/// 라우터마다 첫 게이트웨이 후보(OvnSync의 순위와 같다). 후보가 없으면 빠진다. OVN은 죽은 노드를 건너뛰므로(BFD) 켜진 노드만
+/// 본다.
 pub(crate) fn first_gateways(world: &World) -> BTreeMap<Uuid, Uuid> {
     world
         .routers
@@ -2016,7 +2048,11 @@ pub(crate) fn first_gateways(world: &World) -> BTreeMap<Uuid, Uuid> {
                 .network(&r.spec.external.as_ref()?.network)?
                 .spec
                 .physnet()?;
-            let candidates = nb::gateway_candidates(&world.nodes, physnet);
+            let mut candidates = nb::gateway_candidates(&world.nodes, physnet);
+            candidates.retain(|(id, _)| {
+                let mut nodes = world.nodes.iter();
+                nodes.any(|n| n.id == *id && n.status.online)
+            });
             let ranked = orbivisor_types::sdn::gateway_ranking(r.id, &candidates);
             Some((r.id, ranked.first()?.0))
         })

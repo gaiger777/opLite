@@ -5,6 +5,8 @@
 //!
 //! - 나간 기록(`out`)은 목적지가 분명하므로 길이 하나다. 들어온 기록(`in`)은 손님이 어느 주소로 왔는지 모르므로 가능했던 길
 //!   모두를 셈한다(직접, 유동 IP, LB): 모두 남으면 그대로, 모두 사라지면 끊김, 일부만 사라지면 모름.
+//! - 응답도 라우터를 지나면 정책과 경로를 따른다: 온 쪽이 아닌 다음 홉으로 돌아가면 그 뒤는 모른다. 상대가 안쪽 다음 홉의
+//!   고정 경로에 들면(VPN 뒤의 지사) 그 다음 홉에서 온 것이다.
 //! - 우리가 모르는 길(앞에서도 못 찾음, 접힌 상대, 다음 홉 VM 뒤의 바뀜)은 [`PathChange::Unknown`]이다.
 //! - 게스트 안의 방화벽과 LB 구성원의 건강은 보지 않는다.
 
@@ -41,6 +43,8 @@ pub struct NetWorld<'a> {
     pub gateways: &'a BTreeMap<Uuid, Uuid>,
     /// 게이트웨이 노드가 NAT를 하는(분산이 아닌) 유동 IP
     pub central: &'a BTreeSet<Uuid>,
+    /// 멈추는 VM(노드를 끌 때): 이 VM과의 통신은 끊기고 LB 구성원에서 빠진다.
+    pub stopped: &'a BTreeSet<Uuid>,
 }
 
 /// 끊기는 까닭
@@ -88,6 +92,8 @@ enum Way {
     /// 외부로. `ip`는 밖에서 보이는 주소, `gateway`는 지나는 게이트웨이 노드다.
     External {
         router: Uuid,
+        /// 외부 네트워크
+        network: Uuid,
         ip: Option<IpAddr>,
         hop: Option<IpAddr>,
         gateway: Option<Uuid>,
@@ -96,14 +102,19 @@ enum Way {
         address: IpAddr,
         target: (Uuid, MacAddr),
         gateway: Option<Uuid>,
+        client: Client,
     },
     Lb {
         address: IpAddr,
         port: u16,
         backends: BTreeSet<(IpAddr, u16)>,
         gateway: Option<Uuid>,
+        client: Client,
     },
 }
+
+/// 우리 라우터의 외부로 나와 유동 IP·LB로 간 손님의 밖에서 보이는 주소와 지난 게이트웨이(그렇게 오지 않았으면 None)
+type Client = Option<(Option<IpAddr>, Option<Uuid>)>;
 
 impl Way {
     /// 유동 IP나 LB 주소로 가는 길
@@ -114,6 +125,11 @@ impl Way {
     /// 외부로 나가거나 외부에서 오는 길. 안쪽 주소가 이 길로 바뀌면 닿지 않는다(밖에는 그 주소가 없다).
     fn outward(&self) -> bool {
         matches!(self, Way::External { .. })
+    }
+
+    /// 다음 홉(VNF 따위)을 지나는 길
+    fn detour(&self) -> bool {
+        matches!(self, Way::Via { .. } | Way::Routed { reply: Some(_), .. })
     }
 
     /// 손님이 같은 주소로 오는 길(들어온 기록)
@@ -146,18 +162,24 @@ impl Way {
                     address: a,
                     backends: b,
                     gateway: g,
+                    client: c,
                     ..
                 },
                 Way::Lb {
                     address,
                     backends,
                     gateway,
+                    client,
                     ..
                 },
-            ) if a == address && g == gateway && backends.is_superset(b) => PathChange::Same,
-            (Way::Via { .. }, _) | (_, Way::Via { .. }) => PathChange::Unknown,
-            (Way::Routed { reply: Some(_), .. }, Way::Routed { .. })
-            | (Way::Routed { .. }, Way::Routed { reply: Some(_), .. }) => PathChange::Unknown,
+            ) if a == address && g == gateway && c == client && backends.is_superset(b) => {
+                PathChange::Same
+            }
+            _ if self.detour() || after.detour() => PathChange::Unknown,
+            // SNAT를 끄면 물리 망에 돌아올 경로가 있는지 모른다.
+            (Way::External { ip: Some(_), .. }, Way::External { ip: None, .. }) => {
+                PathChange::Unknown
+            }
             _ => PathChange::Changed,
         }
     }
@@ -204,6 +226,9 @@ pub struct PathIndex<'a> {
     /// LB의 주소(리스너가 없는 포트도 우리 주소다)
     lb_addresses: BTreeSet<IpAddr>,
     gateways: &'a BTreeMap<Uuid, Uuid>,
+    stopped: &'a BTreeSet<Uuid>,
+    /// 멈추는 VM의 (네트워크, 주소)
+    stopped_ips: BTreeSet<(&'a str, IpAddr)>,
 }
 
 /// 패킷 하나(새 연결의 방향). `port`가 None이면 응답이라 목적지 포트를 모른다.
@@ -272,6 +297,17 @@ impl<'a> PathIndex<'a> {
             lbs: BTreeMap::new(),
             lb_addresses: BTreeSet::new(),
             gateways: world.gateways,
+            stopped: world.stopped,
+            stopped_ips: world
+                .vms
+                .iter()
+                .filter(|v| world.stopped.contains(&v.id))
+                .flat_map(|v| &v.spec.nics)
+                .flat_map(|n| {
+                    let ip = |ip: &IpAddr| (n.network.as_str(), ip.to_canonical());
+                    n.ips.iter().map(ip)
+                })
+                .collect(),
         };
         index.add_fips(world);
         index.add_lbs(world);
@@ -345,15 +381,19 @@ impl<'a> PathIndex<'a> {
                 listener.members.retain(|m| {
                     m.nic().is_some()
                         || m.ip.is_some_and(|ip| {
-                            at.interfaces
-                                .iter()
-                                .any(|n| nic_subnet(&n.spec, ip.into()).is_some())
+                            at.interfaces.iter().any(|n| {
+                                nic_subnet(&n.spec, ip.into()).is_some()
+                                    && !self.stopped_ips.contains(&(n.name.as_str(), ip.into()))
+                            })
                         })
                 });
             }
             let mut rows = Vec::new();
             for (proto, number) in [(LbProtocol::Tcp, TCP), (LbProtocol::Udp, UDP)] {
                 let resolve = |vm, mac| {
+                    if self.stopped.contains(&vm) {
+                        return None;
+                    }
                     let (nic, ip) = self.routed_v4(router, vm, mac)?;
                     match ip {
                         IpAddr::V4(ip) => Some(MemberNic {
@@ -418,18 +458,73 @@ impl<'a> PathIndex<'a> {
         Act::Normal
     }
 
-    /// 응답에 걸리는 정책(응답은 새 연결이 아니어도 라우터 정책을 지난다)
+    /// 라우터 `r`의 경로 가운데 `dst`로 가는 것(정책은 보지 않음)
+    fn route(&self, r: usize, dst: IpAddr) -> Option<Hop<'a>> {
+        let at = &self.routers[r];
+        // (접두 길이, 붙은 네트워크인가) — 길이가 같으면 붙은 네트워크가 먼저다.
+        let mut best: Option<((u8, bool), Hop)> = None;
+        let mut offer = |prefix: u8, connected: bool, hop: Hop<'a>| {
+            if best.as_ref().is_none_or(|(k, _)| (prefix, connected) > *k) {
+                best = Some(((prefix, connected), hop));
+            }
+        };
+        for n in &at.interfaces {
+            if let Some(s) = nic_subnet(&n.spec, dst) {
+                offer(s.cidr.prefix, true, Hop::Interface(n));
+            }
+        }
+        for s in at
+            .router
+            .spec
+            .routes
+            .iter()
+            .filter(|s| s.destination.contains(dst))
+        {
+            let hop = s.nexthop.to_canonical();
+            let outside = at
+                .external
+                .is_some_and(|n| nic_subnet(&n.spec, hop).is_some());
+            let to = match outside {
+                true => Hop::External(Some(hop)),
+                false => Hop::Inside(hop),
+            };
+            offer(s.destination.prefix, false, to);
+        }
+        if let (Some(n), Some(e)) = (at.external, &at.router.spec.external) {
+            if let Some(s) = nic_subnet(&n.spec, dst) {
+                offer(s.cidr.prefix, true, Hop::External(None));
+            }
+            if e.ips
+                .iter()
+                .any(|ip| ip.is_ipv4() == dst.is_ipv4() && nic_subnet(&n.spec, *ip).is_some())
+            {
+                offer(0, false, Hop::External(None));
+            }
+        }
+        best.map(|(_, hop)| hop)
+    }
+
+    /// 네트워크 `net`(바깥이면 None)에서 라우터 `r`로 들어온 응답의 길: 새 연결이 온 쪽 `came`(바깥이면 None)으로 돌아가면
+    /// None, 다른 다음 홉으로 돌면 그 다음 홉. 응답은 새 연결이 아니어도 라우터 정책과 경로를 따른다.
     fn reply(
         &self,
         r: usize,
-        from: Option<&str>,
+        net: Option<&str>,
         p: Packet,
+        came: Option<&str>,
     ) -> Result<Option<IpAddr>, Option<CutReason>> {
-        match self.policy(r, from, p.reply()) {
-            Act::Normal => Ok(None),
-            Act::Via(hop) => Ok(Some(hop)),
-            Act::Drop => Err(Some(CutReason::PolicyDrop)),
-            Act::Unknown => Err(None),
+        match self.policy(r, net, p.reply()) {
+            Act::Normal => {}
+            Act::Via(hop) => return Ok(Some(hop)),
+            Act::Drop => return Err(Some(CutReason::PolicyDrop)),
+            Act::Unknown => return Err(None),
+        }
+        match self.route(r, p.src) {
+            None => Err(Some(CutReason::NoRoute)),
+            Some(Hop::Inside(hop)) => Ok(Some(hop)),
+            Some(Hop::Interface(n)) if came == Some(n.name.as_str()) => Ok(None),
+            Some(Hop::External(_)) if came.is_none() => Ok(None),
+            Some(_) => Err(None),
         }
     }
 
@@ -443,56 +538,17 @@ impl<'a> PathIndex<'a> {
             Act::Via(hop) => return Ok(Way::Via { router, hop }),
             Act::Normal => {}
         }
-        // (접두 길이, 붙은 네트워크인가) — 길이가 같으면 붙은 네트워크가 먼저다.
-        let mut best: Option<((u8, bool), Hop)> = None;
-        let mut offer = |prefix: u8, connected: bool, hop: Hop<'a>| {
-            if best.as_ref().is_none_or(|(k, _)| (prefix, connected) > *k) {
-                best = Some(((prefix, connected), hop));
-            }
-        };
-        for n in &at.interfaces {
-            if let Some(s) = nic_subnet(&n.spec, p.dst) {
-                offer(s.cidr.prefix, true, Hop::Interface(n));
-            }
-        }
-        for s in at
-            .router
-            .spec
-            .routes
-            .iter()
-            .filter(|s| s.destination.contains(p.dst))
-        {
-            let hop = s.nexthop.to_canonical();
-            let outside = at
-                .external
-                .is_some_and(|n| nic_subnet(&n.spec, hop).is_some());
-            let to = match outside {
-                true => Hop::External(Some(hop)),
-                false => Hop::Inside(hop),
-            };
-            offer(s.destination.prefix, false, to);
-        }
-        if let (Some(n), Some(e)) = (at.external, &at.router.spec.external) {
-            if let Some(s) = nic_subnet(&n.spec, p.dst) {
-                offer(s.cidr.prefix, true, Hop::External(None));
-            }
-            if e.ips
-                .iter()
-                .any(|ip| ip.is_ipv4() == p.dst.is_ipv4() && nic_subnet(&n.spec, *ip).is_some())
-            {
-                offer(0, false, Hop::External(None));
-            }
-        }
-        match best.map(|(_, hop)| hop) {
+        match self.route(r, p.dst) {
             None => Err(Some(CutReason::NoRoute)),
             Some(Hop::Inside(hop)) => Ok(Way::Via { router, hop }),
             Some(Hop::Interface(n)) => Ok(Way::Routed {
                 router,
-                reply: self.reply(r, Some(n.name.as_str()), p)?,
+                reply: self.reply(r, Some(n.name.as_str()), p, Some(from))?,
             }),
             Some(Hop::External(hop)) => {
                 let gateway = self.gateway(r)?;
-                if self.reply(r, None, p)?.is_some() {
+                let network = at.external.ok_or(None)?.id;
+                if self.reply(r, None, p, Some(from))?.is_some() {
                     return Err(None);
                 }
                 let fip = self
@@ -514,12 +570,14 @@ impl<'a> PathIndex<'a> {
                 Ok(match fip {
                     Some((address, f)) => Way::External {
                         router,
+                        network,
                         ip: Some(*address),
                         hop,
                         gateway: f.central.then_some(gateway),
                     },
                     None => Way::External {
                         router,
+                        network,
                         ip: snat,
                         hop,
                         gateway: Some(gateway),
@@ -566,10 +624,11 @@ impl<'a> PathIndex<'a> {
                 None => Some(self.gateway(l.router)?),
                 Some(_) => None,
             },
+            client: None,
         })
     }
 
-    /// 바깥에서 라우터 `r`로 들어와 안쪽 주소 `p.dst`로 가는 패킷과 그 응답에 걸리는 정책
+    /// 바깥에서 라우터 `r`로 들어와 안쪽 주소 `p.dst`로 가는 패킷과 바깥으로 돌아가는 응답
     fn inward(&self, r: usize, p: Packet) -> Result<(), Option<CutReason>> {
         self.gateway(r)?;
         match self.policy(r, None, p) {
@@ -582,7 +641,7 @@ impl<'a> PathIndex<'a> {
             .iter()
             .find(|n| nic_subnet(&n.spec, p.dst).is_some())
             .ok_or(Some(CutReason::NoRoute))?;
-        match self.reply(r, Some(net.name.as_str()), p)? {
+        match self.reply(r, Some(net.name.as_str()), p, None)? {
             None => Ok(()),
             Some(_) => Err(None),
         }
@@ -607,6 +666,7 @@ impl<'a> PathIndex<'a> {
                 true => Some(self.gateway(f.router)?),
                 false => None,
             },
+            client: None,
         })
     }
 
@@ -632,12 +692,17 @@ impl<'a> PathIndex<'a> {
         }
         let way = self.leg(router.ok_or(Some(CutReason::NoRoute))?, name, p)?;
         match &way {
-            Way::External { ip, .. } => {
+            Way::External { ip, gateway, .. } => {
+                let from = Some((*ip, *gateway));
                 let seen = Packet {
                     src: ip.unwrap_or(p.src),
                     ..p
                 };
-                self.arriving(seen).unwrap_or(Ok(way))
+                let mut to = self.arriving(seen).unwrap_or(Ok(way))?;
+                if let Way::Fip { client, .. } | Way::Lb { client, .. } = &mut to {
+                    *client = from;
+                }
+                Ok(to)
             }
             _ => Ok(way),
         }
@@ -664,9 +729,32 @@ impl<'a> PathIndex<'a> {
             .iter()
             .find(|n| nic_subnet(&n.spec, p.src).is_some())
             .map(|n| n.name.as_str());
+        // 안쪽 다음 홉 뒤의 상대: 그 다음 홉의 네트워크에서 왔다.
+        let hop = match (from, self.route(r, p.src)) {
+            (None, Some(Hop::Inside(hop))) => Some(hop),
+            _ => None,
+        };
+        let behind = hop.and_then(|hop| {
+            let n = at.interfaces.iter();
+            let mut n = n.filter(|n| nic_subnet(&n.spec, hop).is_some());
+            Some((hop, n.next()?.name.as_str()))
+        });
+        let from = from.or(behind.map(|(_, n)| n));
         match from {
             _ if near => ways.push(Ok(Way::Direct)),
+            // 같은 네트워크의 다음 홉은 라우터를 거치지 않고 건네준다. 응답만 라우터를 지난다.
+            Some(from) if from == name && behind.is_some() => {
+                ways.push(match self.reply(r, Some(name), p, None) {
+                    Ok(Some(hop)) => Ok(Way::Via {
+                        router: at.router.id,
+                        hop,
+                    }),
+                    Ok(None) => Err(None),
+                    Err(e) => Err(e),
+                });
+            }
             Some(from) => ways.push(self.leg(r, from, p)),
+            None if hop.is_some() => ways.push(Err(None)),
             None => {
                 for (address, f) in self
                     .fips
@@ -676,12 +764,15 @@ impl<'a> PathIndex<'a> {
                     ways.push(self.floating(*address, f, p));
                 }
                 let translated = at.router.spec.external.as_ref().is_some_and(|e| e.snat());
-                if at.external.is_none() {
+                let Some(external) = at.external else {
                     ways.push(Err(Some(CutReason::NoRoute)));
-                } else if p.dst.is_ipv6() || !translated {
+                    return ways;
+                };
+                if p.dst.is_ipv6() || !translated {
                     ways.push(self.inward(r, p).and_then(|()| {
                         Ok(Way::External {
                             router: at.router.id,
+                            network: external.id,
                             ip: None,
                             hop: None,
                             gateway: Some(self.gateway(r)?),
@@ -732,10 +823,44 @@ impl<'a> PathIndex<'a> {
         Some((self.networks.get(nic.network.as_str()).copied()?, nic))
     }
 
+    /// 네트워크 `net`에서 본 상대 `ip`가 멈추는 VM인지(그 네트워크나 라우터 너머의 주소, 유동 IP)
+    fn peer_stops(&self, net: &'a Network, ip: IpAddr) -> bool {
+        if self.stopped.is_empty() {
+            return false;
+        }
+        let router = self.router_of.get(net.name.as_str());
+        let near = nic_subnet(&net.spec, ip).is_some();
+        let across = router
+            .filter(|_| !near)
+            .into_iter()
+            .flat_map(|r| &self.routers[*r].interfaces);
+        std::iter::once(&net)
+            .chain(across)
+            .any(|n| self.stopped_ips.contains(&(n.name.as_str(), ip)))
+            || self
+                .fips
+                .get(&ip)
+                .is_some_and(|f| self.stopped.contains(&f.target.0))
+    }
+
+    /// LB로 가던 길 `way`의 구성원 `me`만 빠지고 다른 구성원이 남았는지(손님은 거기에 다시 붙는다)
+    fn others_serve(&self, way: &Way, proto: u8, me: (IpAddr, u16)) -> bool {
+        let Way::Lb { address, port, .. } = way else {
+            return false;
+        };
+        self.lbs
+            .get(&(*address, proto, *port))
+            .is_some_and(|l| !l.backends.is_empty() && !l.backends.contains(&me))
+    }
+
     /// 사라진 길 `way`의 까닭
     fn lost(&self, way: &Way, proto: u8) -> CutReason {
         match way {
-            Way::Fip { address, .. } if self.fips.contains_key(address) => CutReason::NoGateway,
+            Way::Fip {
+                address, target, ..
+            } if self.fips.get(address).is_some_and(|f| f.target == *target) => {
+                CutReason::NoGateway
+            }
             Way::Fip { .. } => CutReason::NoAddress,
             Way::Lb { address, port, .. } => match self.lbs.contains_key(&(*address, proto, *port))
             {
@@ -791,6 +916,9 @@ fn matches_policy(policy: &RouterPolicy, p: Packet) -> Option<bool> {
 
 /// 기록 하나(기록한 NIC 쪽)의 길을 앞뒤로 견준다.
 pub fn compare(before: &PathIndex<'_>, after: &PathIndex<'_>, key: &FlowKey) -> PathChange {
+    if after.stopped.contains(&key.vm) {
+        return PathChange::Cut(CutReason::EndpointStops);
+    }
     let Some(peer) = key
         .peer
         .filter(|c| c.prefix == if c.addr.is_ipv4() { 32 } else { 128 })
@@ -837,7 +965,11 @@ pub fn compare(before: &PathIndex<'_>, after: &PathIndex<'_>, key: &FlowKey) -> 
             let Ok(old) = before.outgoing(net, packet(me)) else {
                 return PathChange::Unknown;
             };
+            if after.peer_stops(net_after, peer) {
+                return PathChange::Cut(CutReason::EndpointStops);
+            }
             match after.outgoing(net_after, packet(me_after)) {
+                Ok(new) if new != old && (new.detour() || old.detour()) => PathChange::Unknown,
                 Ok(new) if old.owned() && !new.owned() => {
                     PathChange::Cut(after.lost(&old, key.proto))
                 }
@@ -855,9 +987,17 @@ pub fn compare(before: &PathIndex<'_>, after: &PathIndex<'_>, key: &FlowKey) -> 
                 return PathChange::Unknown;
             }
             let old: Vec<Way> = old.into_iter().flatten().collect();
+            if !old.is_empty() && after.peer_stops(net_after, peer) {
+                return PathChange::Cut(CutReason::EndpointStops);
+            }
             let (mut lost, mut worst) = (Vec::new(), PathChange::Same);
             for way in &old {
                 match new.iter().flatten().find(|n| way.same_door(n)) {
+                    None if after.others_serve(way, key.proto, (me_after, key.port)) => {
+                        if worst == PathChange::Same {
+                            worst = PathChange::Changed;
+                        }
+                    }
                     None => lost.push(way),
                     Some(n) => match (way.judge(n), worst) {
                         (PathChange::Same, _) | (_, PathChange::Unknown) => {}
@@ -876,7 +1016,8 @@ pub fn compare(before: &PathIndex<'_>, after: &PathIndex<'_>, key: &FlowKey) -> 
                     _ => PathChange::Unknown,
                 };
             }
-            if lost.len() < old.len() {
+            // 남은 길이 있거나, 응답이 다른 다음 홉으로 돈다.
+            if lost.len() < old.len() || new.iter().flatten().any(Way::detour) {
                 return PathChange::Unknown;
             }
             let blocked = new.iter().find_map(|w| match w {
@@ -911,6 +1052,7 @@ mod tests {
         lbs: Vec<LoadBalancer>,
         gateways: BTreeMap<Uuid, Uuid>,
         central: BTreeSet<Uuid>,
+        stopped: BTreeSet<Uuid>,
     }
 
     impl Sample {
@@ -923,6 +1065,7 @@ mod tests {
                 lbs: &self.lbs,
                 gateways: &self.gateways,
                 central: &self.central,
+                stopped: &self.stopped,
             })
         }
 
@@ -1021,6 +1164,7 @@ mod tests {
             routers: vec![r1],
             gateways,
             central: BTreeSet::new(),
+            stopped: BTreeSet::new(),
         }
     }
 
@@ -1233,6 +1377,14 @@ mod tests {
                 },
                 (1, In, OUT, 8080)
             ),
+            // 손님은 남은 구성원에 다시 붙는다.
+            Changed
+        );
+        assert_eq!(
+            s.after(
+                |s| s.lbs[0].spec.listeners[0].members.clear(),
+                (1, In, OUT, 8080)
+            ),
             Cut(CutReason::NoMember)
         );
         // 다른 구성원의 바뀜은 이 NIC로 온 연결과 무관하다.
@@ -1278,5 +1430,128 @@ mod tests {
         let s = sample();
         assert_eq!(s.after(no_router, (4, Out, OUT, 443)), Same);
         assert_eq!(s.after(no_router, (4, In, OUT, 443)), Same);
+    }
+
+    fn routes(v: Value) -> impl FnOnce(&mut Sample) {
+        move |s| s.routers[0].spec.routes = serde_json::from_value(v).unwrap()
+    }
+
+    /// 응답도 라우터의 경로를 따른다: 지사(10.99.0.0/16)는 web의 VPN VM(10.10.0.9) 뒤에 있다.
+    #[test]
+    fn replies_follow_the_routes() {
+        let mut s = sample();
+        routes(json!([{"destination": "10.99.0.0/16", "nexthop": "10.10.0.9"}]))(&mut s);
+        let branch = (0, In, "10.99.1.5", 22);
+        assert_eq!(s.after(|_| {}, branch), Same);
+        assert_eq!(s.after(routes(json!([])), branch), Cut(CutReason::NoRoute));
+        // 지사는 유동 IP로 온 것이 아니다.
+        assert_eq!(s.after(|s| s.fips[0].spec.target = None, branch), Same);
+        // db의 VM으로 오는 것도(라우터를 지난다)
+        assert_eq!(
+            s.after(routes(json!([])), (3, In, "10.99.1.5", 22)),
+            Cut(CutReason::NoRoute)
+        );
+        // 바깥 손님이나 안쪽 손님에게 가는 응답을 다른 다음 홉으로 돌리면 모른다.
+        let s = sample();
+        let astray = json!([{"destination": "198.51.100.0/24", "nexthop": "10.10.0.9"}]);
+        assert_eq!(s.after(routes(astray), (0, In, OUT, 22)), Unknown);
+        let astray = || routes(json!([{"destination": "10.20.0.11/32", "nexthop": "10.10.0.9"}]));
+        assert_eq!(s.after(astray(), (3, Out, "10.10.0.11", 5432)), Unknown);
+        assert_eq!(s.after(astray(), (0, In, "10.20.0.11", 5432)), Unknown);
+    }
+
+    #[test]
+    fn another_external_network_is_another_way() {
+        let mut s = sample();
+        s.networks.push(res(
+            "ext6",
+            json!({"sdn": {"provider": {"physnet": "ext6"}},
+                   "subnets": [{"cidr": "192.0.2.0/24"}, {"cidr": "2001:db8:f::/64"}]}),
+        ));
+        s.routers[0].spec.external = serde_json::from_value(
+            json!({"network": "ext6", "ips": ["192.0.2.10", "2001:db8:f::10"]}),
+        )
+        .unwrap();
+        let v4_only = |s: &mut Sample| {
+            s.routers[0].spec.external =
+                serde_json::from_value(json!({"network": "ext", "ips": ["203.0.113.10"]})).unwrap();
+        };
+        assert_eq!(
+            s.after(v4_only, (0, In, "2001:db8:99::1", 22)),
+            Cut(CutReason::NoRoute)
+        );
+    }
+
+    #[test]
+    fn a_vnf_on_either_side_is_unknown() {
+        let vnf = || {
+            policy(json!({"priority": 10, "from_network": "web",
+                          "action": {"type": "reroute", "nexthop": "10.10.0.9"}}))
+        };
+        let mut s = sample();
+        assert_eq!(s.after(vnf(), (1, Out, "203.0.113.50", 22)), Unknown);
+        vnf()(&mut s);
+        let open = |s: &mut Sample| s.routers[0].spec.policies.clear();
+        assert_eq!(s.after(open, (1, Out, OUT, 443)), Unknown);
+        assert_eq!(s.after(|_| {}, (1, Out, OUT, 443)), Same);
+    }
+
+    /// 유동 IP로 가는 손님도 자기 쪽 주소나 게이트웨이가 바뀌면 다시 맺는다.
+    #[test]
+    fn the_clients_own_side_counts() {
+        let s = sample();
+        let moved = |s: &mut Sample| {
+            s.gateways.insert(s.routers[0].id, Uuid::from_u128(2));
+        };
+        assert_eq!(s.after(moved, (3, Out, "203.0.113.50", 22)), Changed);
+        let address = |s: &mut Sample| {
+            s.routers[0].spec.external.as_mut().unwrap().ips = vec!["203.0.113.11".parse().unwrap()]
+        };
+        assert_eq!(s.after(address, (3, Out, "203.0.113.50", 22)), Changed);
+    }
+
+    /// SNAT를 끄면 물리 망에 돌아올 경로가 있는지 모른다.
+    #[test]
+    fn snat_off_is_unknown() {
+        let s = sample();
+        let off = |s: &mut Sample| {
+            s.routers[0].spec.external = serde_json::from_value(
+                json!({"network": "ext", "ips": ["203.0.113.10"], "snat": false}),
+            )
+            .unwrap();
+        };
+        assert_eq!(s.after(off, (1, Out, OUT, 443)), Unknown);
+    }
+
+    #[test]
+    fn a_moved_fip_leaves_the_old_vm() {
+        let s = sample();
+        let other = |s: &mut Sample| {
+            s.fips[0].spec.target =
+                serde_json::from_value(json!({"vm": s.vms[2].id, "mac": W3})).unwrap()
+        };
+        assert_eq!(s.after(other, (0, In, OUT, 22)), Cut(CutReason::NoAddress));
+    }
+
+    #[test]
+    fn stopped_vms_cut_their_peers() {
+        let s = sample();
+        let stop = |i: usize| {
+            move |s: &mut Sample| {
+                s.stopped.insert(s.vms[i].id);
+            }
+        };
+        let gone = Cut(CutReason::EndpointStops);
+        assert_eq!(s.after(stop(3), (3, Out, "", 1)), gone);
+        assert_eq!(s.after(stop(3), (0, Out, "10.20.0.11", 5432)), gone);
+        assert_eq!(s.after(stop(3), (0, In, "10.20.0.11", 22)), gone);
+        assert_eq!(s.after(stop(1), (0, Out, "10.10.0.12", 5432)), gone);
+        assert_eq!(s.after(stop(0), (4, Out, "203.0.113.50", 22)), gone);
+        assert_eq!(s.after(stop(1), (0, Out, "10.20.0.11", 5432)), Same);
+        // LB는 남은 구성원으로 이어지고, 모두 멈추면 끊긴다.
+        let vip = (2, Out, "10.10.0.100", 80);
+        assert_eq!(s.after(stop(1), vip), Changed);
+        let both = |s: &mut Sample| s.stopped.extend([s.vms[0].id, s.vms[1].id]);
+        assert_eq!(s.after(both, vip), Cut(CutReason::NoMember));
     }
 }

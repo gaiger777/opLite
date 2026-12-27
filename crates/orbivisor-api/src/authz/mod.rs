@@ -397,6 +397,30 @@ impl Authz {
         }
     }
 
+    /// [`Self::require`]와 같되, 볼 수 없으면 객체의 이름이 아니라 부른 쪽이 준 `key`로 404를 낸다(id로 물어 이름을 알아내지
+    /// 못하게 — 없는 id의 답과 같다).
+    pub fn require_keyed(
+        &self,
+        principal: &Principal,
+        privilege: Privilege,
+        object: &impl AuthzObject,
+        kind: Kind,
+        key: &str,
+    ) -> Result<(), ApiError> {
+        self.require(principal, privilege, object)
+            .map_err(|e| match e.status {
+                axum::http::StatusCode::NOT_FOUND => {
+                    ApiError::not_found(format!("{} {key:?} not found", kind.as_str()))
+                }
+                _ => e,
+            })
+    }
+
+    /// 볼 수 없는 객체인지
+    pub fn hides(&self, principal: &Principal, object: &impl AuthzObject) -> bool {
+        !self.allows(principal, object.read_privilege(), object.authz_target())
+    }
+
     /// 루트(클러스터 객체)에서 `privilege`가 없으면 403
     pub fn require_root(
         &self,
