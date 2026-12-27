@@ -191,6 +191,10 @@
         "title": "Node without containers",
         "fix": "To keep programs away from the node kernel, run them in VMs or keep containers on nodes of their own (placement rules)."
       },
+      "container-isolation-emulated": {
+        "title": "Emulated strong isolation",
+        "fix": "This node runs containers with strong isolation without hardware virtualization (KVM). That is not a security boundary: use it for tests only, and otherwise turn off `[containers] allow_emulated_isolation` in `orbivisord.toml`."
+      },
       "container-nesting": {
         "title": "Containers inside a container",
         "fix": "Turn off \"Allow containers inside\" for the container, or move its programs to a VM."

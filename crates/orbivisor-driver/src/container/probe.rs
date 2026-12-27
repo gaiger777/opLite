@@ -25,6 +25,8 @@ pub struct ProbeEnv {
     pub lxcfs: PathBuf,
     /// SELinux 정책이 이 문맥을 아는지
     pub context_valid: fn(&str) -> bool,
+    /// 강한 격리(계획 176)도 살핀다.
+    pub isolation: Option<super::IsolationEnv>,
 }
 
 impl ProbeEnv {
@@ -36,6 +38,7 @@ impl ProbeEnv {
             mount: "mount".into(),
             lxcfs: "/var/lib/lxcfs".into(),
             context_valid: crate::selinux::context_valid,
+            isolation: None,
         }
     }
 }
@@ -47,7 +50,10 @@ pub async fn probe(env: &ProbeEnv) -> NodeContainers {
         reason,
         lxcfs: env.lxcfs.join("proc/meminfo").exists(),
         no_selinux: !has_selinux(env),
-        isolation: None,
+        isolation: match &env.isolation {
+            Some(isolation) => Some(isolation.probe().await),
+            None => None,
+        },
     }
 }
 
@@ -147,6 +153,7 @@ mod tests {
             let d = dir.path();
             let node = Self {
                 env: ProbeEnv {
+                    isolation: None,
                     sys: d.join("sys"),
                     proc: d.join("proc"),
                     crun: d.join("crun"),

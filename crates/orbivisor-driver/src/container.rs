@@ -7,6 +7,7 @@ pub(crate) mod console;
 mod driver;
 mod ended;
 mod ids;
+mod isolation;
 #[cfg(target_os = "linux")]
 pub mod monitor;
 #[cfg(target_os = "linux")]
@@ -27,6 +28,7 @@ pub use config::{Launch, oci_config};
 pub use driver::{ContainerConfig, ContainerHypervisor};
 pub use ended::Ended;
 pub use ids::UidRanges;
+pub use isolation::IsolationEnv;
 pub use probe::{LEAVE_OUT_CONTAINERS, ProbeEnv, probe};
 pub use unit::{CONTAINER_MONITOR_COMMAND, start, unit_name};
 

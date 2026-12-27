@@ -115,6 +115,8 @@ pub struct Config {
     #[serde(default)]
     pub file_restore: FileRestoreSection,
     #[serde(default)]
+    pub containers: ContainersSection,
+    #[serde(default)]
     pub guest_tools: GuestToolsSection,
     #[serde(default)]
     pub vmware: VmwareSection,
@@ -1355,6 +1357,15 @@ pub struct GuestToolsSection {
     /// 없으면 Linux `/usr/share/orbivisor/guest-tools`(꾸러미 `orbivisor-guest-tools`), macOS `{data_dir}/guest-tools`
     #[serde(default)]
     pub dir: Option<PathBuf>,
+}
+
+/// 컨테이너(계획 176)
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ContainersSection {
+    /// 하드웨어 가상화(KVM) 없이도 강한 격리 컨테이너를 켠다. 느리고 보안 경계가 아니므로 시험용 노드에만 쓴다.
+    #[serde(default)]
+    pub allow_emulated_isolation: bool,
 }
 
 /// 파일 단위 복원(계획 69 §6·§10.3). 도우미 이미지가 `image_dir`에 있고 검사를 지나야 이 노드가 세션을 받는다

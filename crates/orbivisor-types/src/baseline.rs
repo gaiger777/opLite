@@ -96,7 +96,7 @@ const fn check(id: &'static str, target: TargetKind, weight: u8, warn: bool) -> 
 }
 
 /// 점검 항목 표(설계 §4.2). 답의 항목 순서도 이것을 따른다.
-pub const CHECKS: [BaselineCheck; 36] = [
+pub const CHECKS: [BaselineCheck; 37] = [
     check("lockdown", TargetKind::Cluster, 3, false),
     check("two-factor", TargetKind::Cluster, 2, false),
     check("default-key-provider", TargetKind::Cluster, 1, false),
@@ -135,6 +135,8 @@ pub const CHECKS: [BaselineCheck; 36] = [
     check("cvm-support", TargetKind::Node, 1, true),
     // 계획 175: 노드의 커널을 함께 쓰는 컨테이너가 없다
     check("container-node", TargetKind::Node, 1, true),
+    // 계획 176: 강한 격리를 하드웨어 가상화 없이 흉내 내지 않는다
+    check(EMULATED_ISOLATION, TargetKind::Node, 1, true),
     check("vm-secure-boot", TargetKind::Vm, 1, false),
     check("vm-tpm", TargetKind::Vm, 1, true),
     check("vm-encryption", TargetKind::Vm, 1, false),
@@ -146,6 +148,7 @@ pub const CHECKS: [BaselineCheck; 36] = [
 ];
 
 const CONTAINER_NESTING: &str = "container-nesting";
+const EMULATED_ISOLATION: &str = "container-isolation-emulated";
 
 /// 점검에 넣을 것. API가 묻는 주체의 권한으로 고른다.
 #[derive(Debug, Clone, Copy)]
@@ -534,6 +537,14 @@ fn node_check(
                 Some(TrustVerdict::Unknown) | None => unknown("no attestation verdict yet"),
             }
         }
+        EMULATED_ISOLATION => {
+            let isolation = s.containers.as_ref().and_then(|c| c.isolation.as_ref());
+            if isolation.is_some_and(|i| i.emulated) {
+                fail("containers with strong isolation run without hardware virtualization")
+            } else {
+                pass()
+            }
+        }
         "cvm-support" => match &s.confidential {
             None => unknown(NOT_REPORTED),
             Some(c) if CvmTech::ALL.iter().any(|t| c.ready(*t)) => pass(),
@@ -848,6 +859,7 @@ mod tests {
                 "measured-boot",
                 "cvm-support",
                 "container-node",
+                "container-isolation-emulated",
                 "vm-tpm",
                 "vm-hardened",
                 "vm-confidential",
@@ -855,7 +867,7 @@ mod tests {
             ]
         );
         let total: u32 = CHECKS.iter().map(|c| u32::from(c.weight)).sum();
-        assert_eq!(total, 58);
+        assert_eq!(total, 59);
     }
 
     /// 컨테이너(계획 175): VM의 항목(펌웨어·TPM·암호화)은 묻지 않고, 도는 노드와 격리를 푼 컨테이너를 알린다.
@@ -906,11 +918,36 @@ mod tests {
         assert!(of("vm").iter().all(|i| i.check != "container-nesting"));
     }
 
+    /// 하드웨어 가상화 없이 강한 격리를 켜게 한 시험용 노드(계획 176)
+    #[test]
+    fn emulated_isolation_is_a_warning() {
+        use crate::container::{NodeContainers, NodeIsolation};
+        let of = |emulated| {
+            let mut status = good_status();
+            status.containers = Some(NodeContainers {
+                isolation: Some(NodeIsolation {
+                    ready: true,
+                    emulated,
+                    ..Default::default()
+                }),
+                ready: true,
+                reason: None,
+                lxcfs: true,
+                no_selinux: false,
+            });
+            result_of(
+                &node_results(&settings(LockdownMode::Off), status),
+                EMULATED_ISOLATION,
+            )
+        };
+        assert_eq!((of(false), of(true)), (Pass, Warn));
+    }
+
     #[test]
     fn a_hardened_node_passes_every_node_check() {
         let s = with_trust(settings(LockdownMode::Normal), HostTrustMode::Enforce);
         let results = node_results(&s, good_status());
-        assert_eq!(results.len(), 22);
+        assert_eq!(results.len(), 23);
         for (id, r) in &results {
             assert_eq!(*r, Pass, "{id}");
         }
@@ -1053,8 +1090,8 @@ mod tests {
         let s = with_trust(settings(LockdownMode::Normal), HostTrustMode::Audit);
         let results = node_results_with(&s, NodeStatus::default(), None);
         for (id, r) in &results {
-            // 컨테이너가 어디서 도는지는 노드가 아니라 클러스터의 기록이 안다.
-            let want = if id == "container-node" {
+            // 컨테이너가 어디서 도는지는 노드가 아니라 클러스터의 기록이 안다. 알리지 않는 노드는 강한 격리를 켜지 못한다.
+            let want = if ["container-node", EMULATED_ISOLATION].contains(&id.as_str()) {
                 Pass
             } else {
                 Unknown

@@ -191,6 +191,10 @@
         "title": "컨테이너가 없는 노드",
         "fix": "프로그램을 노드 커널에서 떼어 놓으려면 VM에서 돌리거나, 배치 규칙으로 컨테이너를 따로 정한 노드에만 두세요."
       },
+      "container-isolation-emulated": {
+        "title": "흉내 낸 강한 격리",
+        "fix": "이 노드는 하드웨어 가상화(KVM) 없이 강한 격리 컨테이너를 켭니다. 보안 경계가 아니므로 시험에만 쓰고, 그 밖에는 `orbivisord.toml`의 `[containers] allow_emulated_isolation`을 끄세요."
+      },
       "container-nesting": {
         "title": "컨테이너 안의 컨테이너",
         "fix": "그 컨테이너의 \"안에서 컨테이너 돌리기 허용\"을 끄거나, 그 프로그램을 VM으로 옮기세요."

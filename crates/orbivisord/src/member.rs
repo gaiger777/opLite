@@ -688,7 +688,7 @@ impl Member {
             Arc::new(orbivisor_driver::MockHypervisor::without_call_records())
         } else {
             match run_on(&rt.work, QemuHypervisor::new(host.qemu_config(config))).await {
-                Ok(hv) => Arc::new(hv),
+                Ok(hv) => Arc::new(hv.with_images(config.file_restore_image_dir())),
                 Err(e) => {
                     let _ = cluster.shutdown().await;
                     return Err(e.into());
@@ -725,10 +725,18 @@ impl Member {
         // 기억해 기밀 VM을 켤 때 쓴다.
         host.confidential = hv.confidential_caps().await;
         let confidential = host.confidential.clone();
+        let file_restore = Arc::new(config.file_restore_state(&host.profile));
         // 컨테이너를 켤 수 있는지(계획 175)도 등록 전에 살핀다. 그 뒤로는 검사 루프가 다시 본다.
         let containers = cfg!(target_os = "linux").then(|| {
             let net = config.checker_net();
-            orbivisor_driver::container::ProbeEnv::new(&net.sys, &net.proc)
+            orbivisor_driver::container::ProbeEnv {
+                isolation: Some(orbivisor_driver::container::IsolationEnv {
+                    accel: host.profile.accel,
+                    image: file_restore.clone(),
+                    allow_emulated: config.containers.allow_emulated_isolation,
+                }),
+                ..orbivisor_driver::container::ProbeEnv::new(&net.sys, &net.proc)
+            }
         });
         if let Some(env) = &containers {
             host.containers = Some(orbivisor_driver::container::probe(env).await);
@@ -767,7 +775,6 @@ impl Member {
                 "removed file restore helpers left by the previous process"
             );
         }
-        let file_restore = Arc::new(config.file_restore_state(&host.profile));
         file_restore.refresh_image().await;
         host.file_restore = Some(file_restore.clone());
         // QEMU가 마이그레이션 TLS에 쓰는 노드 인증서. 드라이버의 state_dir은 데이터 디렉터리다(host.rs).
