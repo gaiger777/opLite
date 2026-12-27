@@ -3,4 +3,7 @@
 *.pending-snap
 *.snap.new
 .superpowers/
+.omc/
+__pycache__/
+*.pyc
 /packaging/portal/*.tar.gz
