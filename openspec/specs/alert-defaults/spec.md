@@ -658,9 +658,9 @@ CLI는 `alert rule add-sdn-defaults`, `alert rule add-link-defaults`, `alert rul
   - 상태 백업에서 되살리기 — `cluster-restore`. 규칙과 `status.alerts`의 표지는 백업 때의 값으로 함께 돌아오고 표지만 따로 고치는 곳은 없다
     (`crates/orbivisor-cluster/src/restore.rs::rewrite_objects`)
   - 설정 리소스와 `GET /settings` — `cluster-settings`, 감사 기록의 공통 규칙 — `audit-recording`, 권한 계산 — `permissions`
-- **남은 의문**(모두 코드로만 확인, 재현하지 않음):
+- **남은 의문**(`Q-890`은 모의 노드로 재현, 나머지는 코드 대조):
   - `Q-890` — 리더는 `rule-builder`부터 `ha-flap`까지 15개 기능으로 완료 여부를 정한다. 설치할 때 보는 `sealed-secrets`, `api-token-policy`, `audit-chain`, `security-advisories`, `audit-hardening`은 완료 판정에서 빠진다.
-    이 다섯 중 하나만 늦게 알려지면 같은 리더가 이미 완료로 표시해 빠진 규칙을 다음 평가에서 다시 시도하지 않을 수 있다. 근거는 `crates/orbivisor-api/src/alerts/engine.rs::install_defaults`다.
+    모의 노드 하나가 다섯 기능을 뒤늦게 알렸을 때 같은 엔진에서 2초 뒤에도 37개였고, 엔진만 다시 시작하자 44개가 됐다. [재현 조건](../../revision-79184548.md#우선-확인한-세-항목)을 참조한다. 근거는 `crates/orbivisor-api/src/alerts/engine.rs::install_defaults`다.
   - 결함 의심: 링크 묶음과 DR 묶음은 기본 안전 규칙과 같은 조건의 규칙을 한 벌 더 만든다. 지금 동작 — `default-node-link-down`·`default-bond-degraded`나 `default-dr-*` 셋이 있어도
     `node-link-down`·`bond-degraded`와 `dr-*` 셋을 만든다. 앞 판에서 묶음을 켠 클러스터가 올라와도 기본 규칙이 더해져 두 벌이 된다. 조건·심각도·지속 시간이 같아 한 사건에
     경보가 둘 울리고, 기본 규칙에도 대상을 붙이면 알림도 둘이다. 의심하는 까닭 — SDN 묶음은 같은 까닭(같은 사건에 경보 두 벌)으로 기본 규칙이 맡는 것을 빼고 리더가 이미 만든

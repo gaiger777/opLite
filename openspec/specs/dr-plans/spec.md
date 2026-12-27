@@ -764,7 +764,7 @@ CLI는 `dr plan list`에서 계획마다 VM 수와 RPO를 지키는 수를, `dr 
   - `docs/guide/backup.md` "설정·권한·기능·오류" — 모든 온라인 노드가 기능 `dr-plans`를 알아야 한다 — 코드는 등록된 모든 노드를 보므로 꺼진 노드가 알리지 않은 채 남아 있어도 막는다
     (`crates/orbivisor-api/src/cluster.rs::missing_feature`). 설계 §3 끝과 `docs/architecture.md`의 "섞인 판"도 같은 말을 한다.
   - 설계 §3.1 — 읽기 권한은 `dr.read` — 코드는 루트의 `cluster.read`다(안내서는 코드와 같다).
-  - 설계 §3.1 — 사본의 `origin.cluster`(원격의 `cluster_name`)와 CA 지문으로 맞춘다 — 서버는 `origin.ca_fingerprint`와 원격의 `identity()`를 대조한다. 웹 후보 목록은 `web/src/dr/model.ts::candidates`에 현재 CA 지문을 넘기므로 고정 식별자와 지문이 갈라지면 서버와 다를 수 있다.
+  - 설계 §3.1 — 사본의 `origin.cluster`(원격의 `cluster_name`)와 CA 지문으로 맞춘다 — 서버는 `origin.ca_fingerprint`와 원격의 `identity()`를 대조한다. `D-797`과 `Q-1950`에 각각 서버의 판단 기준과 웹의 예외를 기록했다.
   - 설계 §3.1 — `ip`의 NIC 범위는 복원 때 확인하고 경고한다 — 코드는 0~15 밖이면 계획을 400으로 거절하고, 되살린 VM에 그 NIC가 있는지만 복원 때 본다.
   - `docs/guide/backup.md` "시험 장애 조치"의 장애 조치 준비 — `issues`의 종류를 `recovery-point`, `network`, `security-group`, `pool`, `node` 다섯으로 적는다 — 코드에는 `gpu-pool`도 있다
     (`crates/orbivisor-types/src/dr.rs::ReadinessKind`). `docs/guide/gpu.md`는 적었다.
@@ -808,6 +808,7 @@ CLI는 `dr plan list`에서 계획마다 VM 수와 RPO를 지키는 수를, `dr 
   - 웹 계획 화면의 시험·뒷정리·취소 단추와 시험 창, 실행 기록 탭, 시험 실행이 적는 `failover_readiness` — `dr-runs`. 장애 조치 창, 다시 보호·막기·비우기 단추와 띠 — `dr-failover`
   - 선언형 매니페스트와 Terraform에는 복구 계획의 종류나 자원이 없다(계약 목록의 `recovery-plan`).
 - **남은 의문**(결함 의심은 모두 코드로만 확인, 재현하지 않음):
+  - `Q-1950`. CA 교체 뒤 서버가 고정 식별자로 선택한 사본이 웹 후보에서 빠질 수 있다. `web/src/dr/VmPickerDialog.tsx`와 `web/src/dr/create/plan.tsx`는 `web/src/dr/model.ts::candidates`에 현재 CA 지문을 준다. 원격 VM 목록에도 없는 경우에 실제로 후보에서 빠지는지는 확인하지 않았다.
   - 이 capability의 오류 코드 `dr_source_missing`, `dr_vm_in_other_plan`, `dr_run_active`, `dr_cleanup_required`는 상수로 정의돼 계약 목록 `contracts/error-codes.tsv`에 없다 — 대장 `Q-676`.
   - 결함 의심: 웹에서 계획을 저장하면 `gpu_pools`가 지워진다. 지금 동작 — 편집 초안에 GPU 풀 맵이 없어, API나 CLI로 넣은 `gpu_pools`가 있는 계획을 계획 탭에서 저장하면 본문에서 빠지고 통째로 바뀌므로
     맵이 없어진다. 비슷하게 만들기에서도 빠진다. 의심하는 까닭 — `docs/guide/gpu.md`는 이 칸을 API로 둔다고 하고, 웹이 모르는 칸을 버린다고 알리지 않는다. 앵커 — `web/src/dr/model.ts::toDraft`,

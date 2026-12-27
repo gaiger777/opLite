@@ -5,9 +5,14 @@
 
 증분 기준 main `79184548` (2026-12-27) · 이전 기준 `6f633c4b` (2026-12-24)
 
-[증분 검토](revision-79184548.md)에서 주 계약 2,038개와 [증분 54개 대조 결과](reviews/79184548/independent.tsv)를 확인할 수 있다.
-[홈과 인프라 맵 5개](revision-79184548.md#홈과-인프라-맵-검증)를 포함해 `verified` 213개와 `excluded` 1개다. `planned`와 `draft`는 없다.
-[기존 검증본의 변경 영향 785건](reviews/79184548/impact.tsv)을 대조하고 53개 문서에 반영했다. 추가 시험 결과는 후속 단계에 남겨 두었다.
+[증분 검토와 시험 결과](revision-79184548.md) · [54개 스펙 대조표](reviews/79184548/independent.tsv) · [증분 영향 571건](reviews/79184548/delta.tsv) · [기존 영향 785건](reviews/79184548/impact.tsv)
+
+스펙 213개에 요구사항 5,217개와 시나리오 16,491개가 있다. 주 계약 2,038개는 각각 한 capability가 소유한다.
+지도는 `verified` 213개와 `excluded` 1개(시험 전용 `test-hooks`)다. `draft`와 `planned`는 없다.
+
+기존 검증 결과를 이어받아 이번 변경과 관련된 근거를 다시 대조했다. 각 스펙 머리에는 마지막으로 내용을 반영한 기준을 표시한다.
+`verified`는 해당 기준의 스펙 검토 상태다. 실장비 검증과 제품 결함 수정 여부는 [차이 대장](#6-차이-대장)에 따로 표시한다.
+아래의 과거 도메인별 집계는 작성 당시 기록이다.
 
 ## 1. 구조
 
@@ -135,6 +140,8 @@ python3 openspec/tools/extract_contracts.py --openapi /tmp/openapi.json
 
 `79184548`의 첫 증분에서 `D-1330`~`D-1342`, `Q-1873`~`Q-1874`, `U-154`~`U-160`을 추가했다. 앞 번호는 이전 기준의 기록이며, [재확인한 항목](revision-79184548.md#이전-대장에서-다시-확인한-항목)의 판정을 우선한다.
 [홈과 인프라 맵 검증](revision-79184548.md#홈과-인프라-맵-검증)에서 문서 차이 `D-1343`~`D-1397`, 결함 의심과 의문 `Q-1875`~`Q-1949`, 실기 미확인 `U-161`~`U-162`를 추가했다. 홈의 오버커밋 실험은 기존 `U-1`을 참조한다.
+[증분 재검토](revision-79184548.md#우선-확인한-세-항목)에서는 `Q-890`과 `Q-1873`을 모의 환경에서 재현하고 `Q-1874`의 저장 순서를 확인했다.
+복제 제한 시간(`Q-270`), 동결 기한(`Q-291`), DR 원격 식별 기준(`D-797`)도 갱신했다. `Q-1950`과 `Q-1951`은 이번 검토에서 추가했다.
 
 - `D-n` 문서와 코드가 다름(문서 위치 · 문서의 말 · 코드의 동작)
 - `U-n` 실제 장비로 확인되지 않음(프로젝트 문서가 스스로 밝힌 것)
@@ -944,7 +951,7 @@ python3 openspec/tools/extract_contracts.py --openapi /tmp/openapi.json
 | D-794 | `dr-plans` | docs/guide/backup.md 보호 상태와 RPO 경보 | 경보 본문의 예가 web2 2d다 | 경보 문구는 시간까지만 써 이틀이면 48h다 | crates/orbivisor-types/src/dr.rs::short_secs |
 | D-795 | `dr-plans` `dr-runs` | docs/guide/backup.md 설정·권한·기능·오류, 설계 2026-11-27-dr-orchestration-design.md §3 끝, docs/architecture.md 섞인 판 | 모든 온라인 노드가 기능 dr-plans를 알아야 한다 | 꺼진 노드와 위트니스까지 등록된 모든 노드를 보므로 꺼진 노드가 알리지 않아도 막는다 | crates/orbivisor-api/src/cluster.rs::missing_feature |
 | D-796 | `dr-plans` `dr-runs` | 설계 2026-11-27-dr-orchestration-design.md §3.1 | 읽기 권한은 dr.read다 | 루트의 cluster.read다 | crates/orbivisor-api/src/dr/mod.rs::plan_report |
-| D-797 | `dr-plans` | 설계 2026-11-27-dr-orchestration-design.md §3.1 | 사본의 origin.cluster(원격의 cluster_name)와 CA 지문으로 맞춘다 | CA 지문만 본다 | crates/orbivisor-types/src/dr.rs::from_source |
+| D-797 | `dr-plans` | 설계 2026-11-27-dr-orchestration-design.md §3.1 | 사본의 origin.cluster(원격의 cluster_name)와 CA 지문으로 맞춘다 | 서버는 `origin.ca_fingerprint`를 원격 `cluster_identity`와 대조한다. 식별자가 없으면 현재 CA 지문을 쓴다. 웹의 후보 선택 차이는 `Q-1950`에 적었다 | `crates/orbivisor-types/src/remote.rs::identity` `crates/orbivisor-types/src/dr.rs::from_source` `crates/orbivisor-api/src/dr/protection.rs` |
 | D-798 | `dr-plans` | 설계 2026-11-27-dr-orchestration-design.md §3.1 | ip의 NIC 범위는 복원 때 확인하고 경고한다 | 0~15 밖이면 계획을 400으로 거절하고 그 NIC가 있는지만 복원 때 본다 | crates/orbivisor-types/src/dr.rs::validate_ip_rules |
 | D-799 | `dr-plans` | 설계 2026-11-27-dr-orchestration-design.md §3.5 | dr report의 옵션은 --json이다 | CLI의 공통 옵션 -o json이다 | crates/orbivisorctl/src/dr.rs::run_cmd |
 | D-800 | `dr-plans` | docs/guide/web-ui.md DR 화면 | 저장이 어긋나면 다시 읽기 | 상태만 바뀌었으면 스스로 다시 저장하고 spec이 바뀌었으면 덮어쓰기도 준다 | web/src/dr/PlanPage.tsx::EditPlan |
@@ -2424,7 +2431,7 @@ python3 openspec/tools/extract_contracts.py --openapi /tmp/openapi.json
 | Q-887 | `audit-chain` | 결함 의심: 다시 켠 뒤 확인을 통과하지 않았는데 감사 사슬의 깨진 표시가 지워진다 | 깨짐이 적힌 노드가 다시 켜져 첫 자기 확인이 읽기 오류로 끝나면 broken이 없는 닻을 쓰고 경보가 풀린다. 마지막 줄이 닻과 같거나 뒤 순번이면 기준 줄도 바뀌고 다음 확인은 1시간 뒤다. 코드로만 확인, 재현하지 않음 | 파일 머리 주석, 계획 127-1의 검토 M1, 안내서가 모두 같은 기준으로 다시 통과해야 풀린다고 한다 | crates/orbivisor-api/src/audit_anchor.rs::sync, crates/orbivisor-api/src/audit_anchor.rs::AnchorState | 높음 |
 | Q-888 | `audit-chain` | 결함 의심: 읽지 못하는 감사 로그 파일이 하나 있으면 그 노드는 깨짐도 경보도 새로 남기지 않는다 | 파일 하나의 열기·읽기 오류가 확인 전체를 오류로 끝내 다른 파일에서 찾은 문제까지 버린다. API는 unreachable이고 자기 확인은 경고 로그뿐이다. 코드로만 확인, 재현하지 않음 | Writer::resume의 주석은 읽지 못하는 파일도 확인이 문제로 알린다고 하고, 보통 파일이 아닌 것은 실제로 그렇게 알린다 | crates/orbivisor-types/src/audit_chain.rs::verify_files, crates/orbivisor-api/src/audit.rs::AuditLog::verify | 높음 |
 | Q-889 | `audit-chain` | 결함 의심: 디스크에 내린 사슬 줄이 하나도 없으면 찾은 깨짐을 노드 상태에 적지 않는다 | 닻은 있는데 로그가 비었고 새 첫 줄도 쓰지 못하면(디스크가 찬 때 등) truncated를 찾고도 노드 상태를 쓰기 전에 돌아가, 줄을 하나라도 내릴 때까지 표시도 경보도 없다. 코드로만 확인, 재현하지 않음 | 파일 머리 주석은 깨졌으면 broken에 까닭을 적는다고 하고, 지키던 기준은 마지막 줄 없이도 쓸 수 있다 | crates/orbivisor-api/src/audit_anchor.rs::sync | 중간 |
-| Q-890 | `alert-defaults` `audit-chain` | 결함 의심(`79184548`) · 업그레이드 뒤 기본 규칙이 빠질 수 있다 | 설치 대상은 기능별로 고르지만 완료 판정 15개에는 `sealed-secrets`, `api-token-policy`, `audit-chain`, `security-advisories`, `audit-hardening`이 없다 | 다른 조건이 모두 맞아 완료로 표시한 뒤 이들 기능이 뒤늦게 알려지면 같은 리더는 빠진 규칙을 다시 시도하지 않을 수 있다. 코드 확인, 미재현 | `crates/orbivisor-api/src/alerts/engine.rs::install_defaults` | 중간 |
+| Q-890 | `alert-defaults` `audit-chain` | 모의 노드로 재현 · 뒤늦게 지원한 기능의 기본 경보 누락 | 설치 대상은 기능별로 고르지만 완료 판정 15개에는 `sealed-secrets`, `api-token-policy`, `audit-chain`, `security-advisories`, `audit-hardening`이 없다 | 두 노드 중 하나가 다섯 기능을 늦게 알렸을 때 37개가 2초 뒤에도 그대로였다. 같은 상태로 엔진만 다시 시작하자 44개가 됐다. [조건과 누락 목록](revision-79184548.md#우선-확인한-세-항목) | `crates/orbivisor-api/src/alerts/engine.rs::install_defaults` | 중간 |
 | Q-891 | `audit-chain` | 결함 의심: max_files를 줄이고 다시 켜면 온전한 감사 로그가 깨진 것으로 보인다 | 열 때 넘는 옛 파일을 지우지만 닻의 줄은 아직 가장 새 파일에 있어 missing을 알리고 critical 경보가 난다. 닻의 줄이 가장 새 파일에서 밀려난 뒤의 확인까지 남는다. 지울 파일이 있었을 때만이다. 코드로만 확인, 재현하지 않음 | 안내서는 max_files를 줄이면 옛 파일을 지운다고만 하고, 보관 한도로 지워진 앞은 정상이라고 한다 | crates/orbivisor-types/src/audit_chain.rs::ChainVerifier::finish, crates/orbivisor-api/src/audit.rs::Writer::open | 높음 |
 | Q-892 | `audit-chain` | 결함 의심: audit verify --path에 없는 파일을 주면 ok다 | 없는 파일을 회전으로 지워진 것으로 보고 건너뛰어 줄 0개의 ok 한 줄과 끝 코드 0으로 끝난다. 코드로만 확인, 재현하지 않음 | 로그가 없는 디렉터리는 no audit.log files in …으로 실패한다 | crates/orbivisorctl/src/audit_verify.rs::verify_path, crates/orbivisor-types/src/audit_chain.rs::verify_files | 높음 |
 | Q-893 | `audit-chain` | 의문: 사슬 줄이 하나도 없는 감사 사본도 ok이고 끝 코드 0이다 | 줄 앞에 다른 글이 붙은 syslog 사본도 같다. ENTRIES 0, SEQ -, NOTE의 N entries before the chain으로만 알 수 있다. 닻이 아직 없는 노드의 GET /audit/verify도 같다. 코드로만 확인 | 안내서는 바깥 사본도 확인할 수 있다고만 하고 줄을 다듬어야 한다는 말은 없다 | crates/orbivisor-types/src/audit_chain.rs::ChainVerifier::add, crates/orbivisorctl/src/audit_verify.rs::show | 높음 |
@@ -3405,8 +3412,8 @@ python3 openspec/tools/extract_contracts.py --openapi /tmp/openapi.json
 | Q-1869 | `home-dashboard` | 의문: 첫 걸음 카드가 VM을 만들 권한이 아니라 루트의 vm.config를 본다 | 폴더에서만 만들 수 있거나 루트에 vm.create만 있는 사용자에게는 카드가 없고, vm.config만 있고 vm.create가 없는 사용자에게는 "VM 만들기" 단추가 나온다. 코드로만 확인 | 안내서는 VM을 만들 권한이 있을 때 보인다고 한다 | web/src/dashboard/FirstSteps.tsx::useFirstStepsShown, web/src/auth/permissions.ts::kindPrivilege | 높음 |
 | Q-1870 | `home-dashboard` | 의문: 편집을 열었다 취소만 해도 지금의 기본 배치가 저장된다 | 저장한 배치가 없는 사용자가 아무것도 바꾸지 않고 "취소"해도 기본 배치를 판 5로 쓴다. 뒤에 제품의 기본이 바뀌어도 그 사용자는 옛 기본에 남는다. 코드로만 확인 | 저절로 새 기본으로 옮기는 것은 판 4보다 옛 배치뿐이고, 의도를 적은 글을 찾지 못했다 | web/src/dashboard/edit/EditMode.tsx::EditToolbar, web/src/dashboard/layout.ts::parseLayout | 높음 |
 | Q-1871 | `home-dashboard` | 의문: 홈 머리 줄의 VM 수에 템플릿이 든다 | 볼 수 있는 VM 목록의 길이를 그대로 적는다. 코드로만 확인 | 같은 홈의 자원 줄은 할당에서 템플릿을 뺀다. 템플릿을 세는 것이 뜻인지 적은 글을 찾지 못했다 | web/src/pages/DashboardPage.tsx::DashboardPage | 높음 |
-| Q-1873 | `backups` | 결함 의심 · 저장소 백업 중 재개 실패 뒤에도 읽기를 계속한다 | 일반 격리 컨테이너의 스냅샷 뒤 재개와 재시도가 모두 실패해도 로그를 남기고 볼륨을 읽는다 | 풀 백업은 같은 조건에서 실패한다. 코드 확인, 미재현 | `crates/orbivisor-api/src/tasks/backup_store.rs::backup` `crates/orbivisor-api/src/tasks/backup.rs::full_disks` | 중간 |
-| Q-1874 | `cluster-ca` | 결함 의심 · CA 교체 시작과 합류가 겹칠 때의 처리 | 교체 상태 기록과 기존 토큰 삭제가 별개이며 합류 경로는 교체 상태를 다시 확인하지 않는다 | 교체 중 합류를 막는다는 설명과 달리 두 저장 사이에 합류가 진행될 여지가 있다. 동시 실행은 미재현 | `crates/orbivisor-api/src/ca_rotation.rs::start_rotation` `crates/orbivisor-api/src/cluster.rs::join` | 중간 |
+| Q-1873 | `backups` | 모의 드라이버로 재현 · 재개 실패 후에도 읽기 시도 | 일반 격리 컨테이너를 저장소에 백업하다가 재개 여섯 번이 실패한 뒤에도 일시정지 상태로 볼륨 읽기 경로에 진입했다 | 풀 백업은 읽기 전 실패한다. 모의 저장소는 볼륨 열기에서 실패해 실제 데이터 전송과 성공 처리는 미확인이다 | `crates/orbivisor-api/src/tasks/backup_store.rs::backup` `crates/orbivisor-api/src/tasks/backup.rs::full_disks` | 중간 |
+| Q-1874 | `cluster-ca` | 순서 확인 · CA 교체 중 동시 합류 여부는 미확인 | 통합 시험의 변경 구독에서 교체 상태 저장(리비전 13) 뒤 기존 합류 토큰 삭제(14)를 관측했다 | 두 저장은 분리돼 있다. 합류 경로에서 교체 상태를 다시 확인하지 않는다. 동시 요청으로 노드가 실제 등록되는지는 확인하지 않았다 | `crates/orbivisor-api/src/ca_rotation.rs::start_rotation` `crates/orbivisor-api/src/cluster.rs::join` | 중간 |
 | Q-1872 | `home-dashboard` | 의문: "위젯 추가"의 설명이 카드와 다르다 | 풀 사용은 디스크 할당도, 즐겨찾기는 VM과 노드만, 상태 띠는 자원 줄까지 보인다고 적는다. 코드로만 확인 | 풀 사용 카드는 사용만 보이고, 즐겨찾기 카드는 풀도 보이며, 자원 줄은 따로인 위젯이다 | web/src/dashboard/edit/EditMode.tsx::EditToolbar, web/src/dashboard/PoolUsageWidget.tsx::PoolUsageWidget | 높음 |
 | Q-1875 | `home-usage` | 결함 의심: 차트 시각이 다르다 | 같은 묶음의 값에 카드가 마지막 시각을, 큰 차트가 시작 시각을 붙인다 | 같은 값이 최대 10초 차이 난다. 임시 시험에서 10·20초와 0·15초로 계산됐다 | `web/src/dashboard/usage.ts::smoothLive` `web/src/dashboard/usage.ts::liveSeries` | 중간 |
 | Q-1876 | `home-usage` | 결함 의심: 선택한 노드만 남으면 선택을 풀 수 없다 | 선택을 유지한 채 노드 고르기가 사라진다 | 미배치 VM을 다시 보이게 할 수 없다 | `web/src/dashboard/VmUsageWidget.tsx::VmUsageWidget` | 중간 |
@@ -3483,6 +3490,8 @@ python3 openspec/tools/extract_contracts.py --openapi /tmp/openapi.json
 | Q-1947 | `infra-map-controls` | 의문: 꺼진 VM 감추기와 서랍의 수 | 카드와 읽기 이름의 VM 수는 줄어도 노드 서랍의 수와 목록은 그대로다 | 서랍이 거르기 전 자료를 쓰는 범위가 명확하지 않다 | `web/src/clusterMap/InfraMap.tsx::filterModel` `web/src/clusterMap/MapSheet.tsx::MapSheet` | 중간 |
 | Q-1948 | `infra-map-controls` | 의문: 접힌 띠의 상세 조작 | 꺼진 VM 띠에서는 Shift+Enter와 Ctrl·⌘ 클릭이 동작하지 않는다 | 일반 누르기는 띠를 바꾸지만 상세 대상에는 띠가 없다 | `web/src/clusterMap/InfraMap.tsx::onDetail` `web/src/clusterMap/InfraMap.tsx::targetOf` | 중간 |
 | Q-1949 | `infra-map-controls` | 의문: 마우스로 연 레일의 복귀 | 마우스로 레일을 누르면 복귀 대상을 따로 지정하지 않는다 | 키보드로 열면 진입한 노드가 있지만 레일에는 소유 노드가 없다 | `web/src/clusterMap/MapScene.tsx::ownerOf` `web/src/clusterMap/MapScene.tsx::open` `web/src/components/focusBack.ts::focusBack` | 중간 |
+| Q-1950 | `dr-plans` | 결함 의심 · CA 교체 뒤 DR 사본의 웹 후보 누락 | 서버는 원격의 고정 식별자를 우선하고 웹의 VM 선택기는 현재 CA 지문을 전달한다 | 두 값이 다르고 원격 VM 목록에도 없으면 서버가 복구 지점으로 선택한 사본을 웹에서 찾지 못할 수 있다. 코드 대조, 실화면 미확인 | `crates/orbivisor-types/src/remote.rs::identity` `web/src/dr/model.ts::candidates` `web/src/dr/VmPickerDialog.tsx` `web/src/dr/create/plan.tsx` | 중간 |
+| Q-1951 | `metrics-history` | 재현 · 한국어 시간 눈금의 시험 기대값이 ICU에 따라 달라진다 | Node 22.23.2와 ICU 78.2에서는 `PM 1:40`으로 실패하고 Node 24.12.0과 ICU 77.1에서는 `오후 1:40`으로 통과했다 | `Intl.DateTimeFormat` 결과를 한 표기로 고정해 비교한다. 브라우저별 영향은 미확인이다 | `web/src/charts/TimeChart.tsx::timeAxisValues` `web/src/charts/TimeChart.test.ts` | 높음 |
 
 ### 뿌리가 같은 결함 의심
 

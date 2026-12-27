@@ -772,7 +772,7 @@ CLI는 `orbivisorctl backup list`에 만든 때의 VM 이름, 백업할 곳, 단
   - 임시 스냅샷의 태그 청소와 얼린 파일 시스템 녹이기 — `vm-snapshots`·`guest-agent`. Task의 줄·시간 제한과 조회 권한, 오프라인·제거된 노드의 Task를 끝내기 — `tasks`. 권한 셈 — `permissions`·`effective-permissions`
   - 컨테이너 생성·격리 기준은 `containers`에 둔다.
 - **남은 의문**:
-  - 결함 의심(`Q-1873`). `crates/orbivisor-api/src/tasks/backup_store.rs::backup`은 일반 컨테이너의 스냅샷 뒤 VM 재개와 재시도가 모두 실패해도 로그만 남기고 볼륨 읽기를 계속한다. `crates/orbivisor-api/src/tasks/backup.rs::full_disks`는 같은 상황에 읽기 전 실패한다. 저장소 백업만 성공하고 컨테이너는 멈춰 있을 수 있다. 코드로 확인했고 재현하지 않았다.
+  - 결함 의심(`Q-1873`). `crates/orbivisor-api/src/tasks/backup_store.rs::backup`은 일반 컨테이너의 스냅샷 뒤 VM 재개와 재시도가 모두 실패해도 로그만 남기고 볼륨 읽기를 계속한다. `crates/orbivisor-api/src/tasks/backup.rs::full_disks`는 같은 상황에 읽기 전 실패한다. 모의 드라이버에서 재개 여섯 번이 실패한 뒤에도 일시정지 상태로 볼륨 읽기 경로에 진입했다. 모의 볼륨을 열지 못해 작업은 실패했다. 실제 데이터 전송이나 백업 완료는 확인하지 않았다.
   - 의문: 풀 백업의 `manifest.json`은 VM 스펙을 그대로 담아 cloud-init 비밀번호의 해시와 `user_data`가 평문으로 남는다. 암호화 VM도 같다(대장 `Q-1217`). 앵커 — `crates/orbivisor-api/src/tasks/backup.rs::write_manifest`. 코드로만 확인.
   - 결함 의심: 저장소 백업을 `force`로 기록만 지우면 답의 풀 이름이 비어 있다. 지금 동작 — 저장소 백업의 `spec.pool`은 빈 글자인데 문구는 늘 `its files are left in storage pool`과 그 값을 쓴다.
     의심하는 까닭 — 파일이 남은 곳은 저장소이고, 같은 파일의 다른 문구는 풀과 저장소를 가른다. 앵커 — `crates/orbivisor-api/src/backups.rs::delete_backup`. 코드로만 확인, 재현하지 않음.

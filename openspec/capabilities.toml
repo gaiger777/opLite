@@ -12013,6 +12013,7 @@ tests = [
   "web/src/charts/metrics.test.ts",
   "web/src/nodes/NodeDetailPage.test.tsx",
   "web/src/vms/VmMetrics.test.tsx",
+  "web/src/charts/TimeChart.test.ts",
 ]
 
 [[capability]]

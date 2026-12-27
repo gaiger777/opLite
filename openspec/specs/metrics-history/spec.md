@@ -1,6 +1,6 @@
 # metrics-history
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 observe · 계보 계획 60, 62, 81, 101 · 안내서 `docs/guide/cluster.md#기록-파일`, `#기록-조회`, `#클러스터-요약`
+> 기준 main `79184548` (2026-12-27) · 도메인 observe · 계보 계획 60, 62, 81, 101 · 안내서 `docs/guide/cluster.md#기록-파일`, `#기록-조회`, `#클러스터-요약`
 
 ## Purpose
 
@@ -738,7 +738,8 @@ CLI는 `node stats`에 노드 이름 없이 `--range`·`--from`·`--points` 가�
   - 할당·프로비전 값을 세는 법과 기록으로 하는 용량 예측 — `capacity`, 사용량 계량 — `usage-metering`, VM 모니터 탭의 사용량 보기와 네트워크 차트 머리의 기간 합 — `usage-reports`
   - 기록이나 점으로 거는 경보 — `alert-rules`, VM 모니터 탭의 흐름 보기 — `flow-observe`
   - Task가 끝났는지의 공통 규칙 — `tasks`, 권한을 셈하는 방식 — `effective-permissions`, 마이그레이션 자체 — `live-migration`
-- **남은 의문**(결함 의심은 모두 코드로만 확인, 재현하지 않음):
+- **남은 의문**(`Q-1951`은 실행 확인, 나머지는 코드 대조):
+  - `Q-1951`. `web/src/charts/TimeChart.tsx::timeAxisValues`는 언어별 `Intl.DateTimeFormat`으로 눈금을 만든다. `web/src/charts/TimeChart.test.ts`에서 같은 한국어 시각을 Node 22.23.2와 ICU 78.2는 `PM 1:40`, Node 24.12.0과 ICU 77.1은 `오후 1:40`으로 표시한다. 시험은 두 번째 표기를 기대한다. 실제 브라우저별 표시는 확인하지 않았다.
   - 결함 의심: VM 기록 파일 하나를 읽지 못하면 그 노드 전체가 클러스터 요약에서 빠진다. 지금 동작 — 상위 VM을 고르다 파일 하나에서 입출력 오류가 나면 노드의 답 전체가 오류가 되어,
     노드 열이 멀쩡해도 `unreachable`에 들고 합에서 빠진다. 의심하는 까닭 — 같은 파일들을 더하는 용량 예측(`demand`)은 그 VM만 빼고 경고한다. 앵커 —
     `crates/orbivisord/src/metrics/history.rs::top_vms`, `crates/orbivisord/src/metrics/history.rs::demand`.
