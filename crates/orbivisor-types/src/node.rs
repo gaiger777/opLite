@@ -1069,6 +1069,7 @@ pub const FEATURES: &[&str] = &[
     CLUSTER_RENAME,
     OVN_PINS,
     CONTAINERS,
+    CONTAINER_VM,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로

@@ -25,7 +25,7 @@ use orbivisor_qemu::{
     HelperDisk, HelperDrop, HostProfile, LiveRestoreSource, RestoreHelperArgs,
     build_restore_helper_cmdline,
 };
-use orbivisor_restore::personalise::Settings;
+pub use orbivisor_restore::personalise::Settings;
 use orbivisor_restore::proto::{
     self, AgentError, Entry, EntryKind, Event, Frame, FrameDecoder, FrameKind, Hello, InitSystem,
     InjectFile, Name, Reply, Request, StreamCheck, Volume,

@@ -22,7 +22,11 @@ use serde_json::{Value, json};
 
 /// 컨테이너를 켤 수 있는 노드 하나, 풀 `local`, 루트 볼륨 `ct-root`와 디스크 볼륨 `disk`
 async fn rig() -> (Env, Client) {
-    let env = Env::start_with(
+    rig_with(|_| {}).await
+}
+
+async fn rig_with(state: impl FnOnce(&mut orbivisor_api::AppState)) -> (Env, Client) {
+    let env = Env::start_full(
         |_| {},
         |cluster| async move {
             let me = cluster.get_by_name::<NodeSpec>("node1").unwrap().unwrap();
@@ -47,6 +51,7 @@ async fn rig() -> (Env, Client) {
                 .await
                 .unwrap();
         },
+        state,
     )
     .await;
     let admin = env.admin().await;
@@ -447,6 +452,23 @@ async fn one_request_makes_a_running_container() {
     assert!(req.password_hash.as_ref().unwrap().starts_with("$6$"));
     assert_eq!(req.networks.len(), 1);
     assert!(!req.archive.as_ref().unwrap().exists());
+}
+
+/// 강한 격리도 우리가 받은 이미지를 푸는 길은 같다. 켜기 전부터 손님의 루트로 적는다.
+#[tokio::test]
+async fn a_strong_container_gets_a_marked_root() {
+    let (mut env, admin) = rig().await;
+    images(&mut env, &admin).await;
+    let mut body = create("web", "mini");
+    body["spec"]["container"] = json!({ "isolation": "vm" });
+    let (status, task) = admin.post("/containers", body).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+    let done = admin.wait_task(&task).await;
+    assert_eq!(done["status"]["state"], "succeeded", "{done}");
+    let root = volume_of(&env, "web");
+    assert_eq!(root.spec.content, VolumeContent::GuestRootfs);
+    let builds = env.hv.rootfs_builds();
+    assert!(builds.len() == 1 && builds[0].1.own_kernel, "{builds:?}");
 }
 
 /// 켜진 컨테이너의 vCPU와 메모리는 상한을 미리 정하지 않아도 바로 바뀐다.
@@ -914,6 +936,88 @@ async fn a_clone_is_a_container_with_its_own_identity() {
         BAD,
         "container_conflicts",
     );
+}
+
+/// 손님이 켠 적 있는 루트는 복제할 때도 되살릴 때도 도우미 VM이 고친다. 노드는 마운트하지 않는다(계획 176).
+#[tokio::test]
+async fn a_guest_root_is_personalised_by_the_helper() {
+    let dir = tempfile::Builder::new()
+        .prefix("ct")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let hour = std::time::Duration::from_secs(3600);
+    let node = common::file_restore::node_state(dir.path(), 1, hour, hour);
+    let sessions = common::file_restore::sessions(dir.path(), Some(node.clone()));
+    let (mut env, admin) = rig_with(move |s| s.file_restore = sessions).await;
+    backup_targets(&env, &admin).await;
+    volume(&env, "guest-root", VolumeContent::GuestRootfs).await;
+    let root = dir.path().join("root");
+    for d in ["etc/systemd/network", "etc/ssh", "root", "var/lib/dbus"] {
+        std::fs::create_dir_all(root.join(d)).unwrap();
+    }
+    std::fs::create_dir_all(root.join("usr/lib/systemd")).unwrap();
+    std::fs::write(root.join("usr/lib/systemd/systemd"), "").unwrap();
+    env.hv.set_restore_root(&root);
+    let (status, body) = admin.post("/vms", strong("ct")).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let source = volume_of(&env, "ct").id;
+    let run = async |path: String, body: Value| {
+        let (status, task) = admin.post(&path, body).await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+        admin.wait_task(&task).await
+    };
+
+    let pool = env.dir.path().join("pool");
+    std::fs::create_dir_all(&pool).unwrap();
+    std::fs::write(pool.join(format!("{source}.raw")), vec![0u8; 1 << 20]).unwrap();
+    let body = json!({ "name": "b", "store": "st" });
+    let done = run("/vms/ct/backups".into(), body).await;
+    assert_eq!(done["status"]["state"], "succeeded", "{done}");
+
+    let storage = std::sync::Arc::new(FakeStorage::default());
+    storage.enable_sources();
+    storage.set_size(source, 1 << 30);
+    env.stop_runner().await;
+    env.start_runner_with(storage.clone()).await;
+    let hostname = || std::fs::read_to_string(root.join("etc/hostname")).unwrap();
+    // 자리가 날 때까지 기다린다.
+    let slot = node.try_open().unwrap();
+    let free = async {
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        drop(slot);
+    };
+    let clone = run("/vms/ct/clone".into(), json!({ "name": "ct2" }));
+    let (done, ()) = tokio::join!(clone, free);
+    assert_eq!(done["status"]["state"], "succeeded", "{done}");
+    assert_eq!(hostname().trim(), "ct2");
+    let copy = volume_of(&env, "ct2");
+    assert_eq!(copy.spec.content, VolumeContent::GuestRootfs);
+    assert_eq!(
+        vm(&env, "ct2").spec.container.unwrap().isolation,
+        ContainerIsolation::Vm
+    );
+    let launches = env.hv.restore_launches();
+    assert!(launches.len() == 1 && launches[0].writable, "{launches:?}");
+
+    env.hv.fail_next_restore_helper(DriverError::ToolFailed {
+        tool: "the helper VM",
+        stderr: "broken".into(),
+    });
+    let done = run("/vms/ct/clone".into(), json!({ "name": "ct3" })).await;
+    assert_eq!(done["status"]["state"], "failed", "{done}");
+    assert_eq!(admin.get("/vms/ct3").await.0, StatusCode::NOT_FOUND);
+    let (_, volumes) = env.cluster.list::<VolumeSpec>().unwrap();
+    assert!(!volumes.iter().any(|v| v.name.starts_with("ct3")));
+
+    let body = json!({ "name": "back", "pool": "local" });
+    let done = run("/backups/b/restore".into(), body).await;
+    assert_eq!(done["status"]["state"], "succeeded", "{done}");
+    assert_eq!(hostname().trim(), "back");
+    assert_eq!(
+        volume_of(&env, "back").spec.content,
+        VolumeContent::GuestRootfs
+    );
+    assert!(env.hv.rootfs_builds().is_empty());
 }
 
 /// 컨테이너의 백업은 컨테이너로만 돌아온다: 루트 볼륨이고, 이름과 id가 새것이다.

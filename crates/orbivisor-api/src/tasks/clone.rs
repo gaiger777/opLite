@@ -803,7 +803,7 @@ pub(super) async fn create_vm(
         // 이미지로 만드는 컨테이너의 루트에는 이미 적었다.
         let mut kept = None;
         if new.spec.container.is_some() && !matches!(task.spec.op, TaskOp::ContainerCreate { .. }) {
-            kept = super::container::adopt(ctx, &new, &settings).await?;
+            kept = super::container::adopt(ctx, task.id, &new, &settings).await?;
         }
         // 이름이나 MAC이 그새 쓰였으면 저장소가 거부한다.
         match ctx.cluster.create(&new).await {

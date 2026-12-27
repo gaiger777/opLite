@@ -1,13 +1,15 @@
-//! 꺼진 디스크에 게스트 에이전트 넣기(계획 96-8 — cloud-init 없는 Linux 템플릿). 디스크마다 쓰기 `qemu-nbd`로 내보내고
+//! 꺼진 디스크를 쓰기 도우미 VM으로 고치기: 강한 격리 컨테이너의 루트([`personalise`], 계획 176)와 게스트 에이전트 넣기(계획 96-8 — cloud-init 없는 Linux 템플릿). 디스크마다 쓰기 `qemu-nbd`로 내보내고
 //! ([`Storage::open_target`](orbivisor_driver::Storage::open_target) — 모든 풀·암호화 볼륨에 같은 길) 일회용 도우미 VM에 붙인다. 게스트
 //! 파일시스템은 도우미만 읽고 쓴다. 중간에 끊겨도 디스크는 저널로 온전하고, 다시 하면 된다(에이전트는 켜는 링크를 맨 나중에 놓는다).
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use orbivisor_cluster::ClusterError;
 use orbivisor_cluster::types::Rejection;
 use orbivisor_driver::file_restore::{
-    HelperConfig, HelperLaunch, HelperPaths, HelperSource, InjectedAgent, stop_helper,
+    FileRestoreState, HelperClient, HelperConfig, HelperError, HelperLaunch, HelperPaths,
+    HelperSource, InjectedAgent, Settings, stop_helper,
 };
 use orbivisor_driver::{LiveRestoreSource, MirrorProgress, NbdTarget};
 use orbivisor_types::snapshot::SnapshotSpec;
@@ -22,6 +24,8 @@ use super::{Ctx, volume_secret};
 
 /// 도우미의 답 하나를 기다리는 한도(루트 찾기·쓰기·`sync`가 한 답이다 — 느린 저장소·TCG)
 const REPLY_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+/// 루트를 고칠 도우미의 자리가 나기를 기다리는 한도(한꺼번에 여럿을 복제할 때)
+const SLOT_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 
 /// 세션 디렉터리를 지운다(어디서 끝나든)
 struct Dirs(HelperPaths);
@@ -112,16 +116,7 @@ pub(super) async fn inject(
         total_bytes: 0,
     };
     write_progress(ctx, id, "guest_tools", none).await;
-    let api = ctx.config.api.as_ref().ok_or("this node runs no API")?;
-    let sessions = &api.file_restore;
-    let node = sessions
-        .node
-        .clone()
-        .ok_or("file restore is not set up on this node")?;
-    let image = node.image().ok_or_else(|| {
-        node.image_error()
-            .unwrap_or_else(|| "no file restore helper image on this node".into())
-    })?;
+    let node = helper_node(ctx)?;
     let iso = ctx
         .config
         .guest_tools
@@ -139,6 +134,79 @@ pub(super) async fn inject(
     let _slot = node
         .try_open()
         .ok_or("this node already runs its maximum number of file restore helpers")?;
+    let done = with_writable_helper(ctx, id, &node, disks, check, async |client| {
+        client.probe().await?;
+        client.inject(&files).await
+    });
+    let done = done
+        .await?
+        .map_err(|e| untrusted("cannot add the guest tools", &e))?;
+    tracing::info!(task = %id, volume = ?done.volume, os = ?done.os, init = ?done.init, "added the guest agent to the disk");
+    Ok(done)
+}
+
+/// 손님이 켠 적 있는 컨테이너의 루트를 `settings`대로 고친다. 그 파일 시스템은 도우미의 커널만 마운트한다.
+pub(super) async fn personalise(
+    ctx: &Ctx,
+    id: Uuid,
+    disk: &(Volume, StoragePool),
+    settings: Settings,
+) -> Result<(), String> {
+    let node = helper_node(ctx)?;
+    if node.limits.max_sessions == 0 {
+        return Err(
+            "this node runs no file restore helpers ([file_restore] max_sessions is 0)".into(),
+        );
+    }
+    let slot = async {
+        loop {
+            match node.try_open() {
+                Some(slot) => return slot,
+                None => tokio::time::sleep(Duration::from_secs(1)).await,
+            }
+        }
+    };
+    let _slot = tokio::time::timeout(SLOT_TIMEOUT, slot)
+        .await
+        .map_err(|_| "this node already runs its maximum number of file restore helpers")?;
+    let done = with_writable_helper(
+        ctx,
+        id,
+        &node,
+        std::slice::from_ref(disk),
+        || Ok(()),
+        async |client| client.personalise(settings).await,
+    );
+    done.await?
+        .map_err(|e| untrusted("cannot set up the container root", &e))
+}
+
+/// 도우미가 보낸 글은 게스트 디스크를 읽은 뒤라 믿지 않는다: 로그 줄을 지어내지 못하게 제어 문자를 바꾼다.
+fn untrusted(what: &str, e: &HelperError) -> String {
+    format!("{what}: {e}").replace(char::is_control, " ")
+}
+
+fn helper_node(ctx: &Ctx) -> Result<Arc<FileRestoreState>, String> {
+    let api = ctx.config.api.as_ref().ok_or("this node runs no API")?;
+    let node = api.file_restore.node.clone();
+    Ok(node.ok_or("file restore is not set up on this node")?)
+}
+
+/// 디스크들을 쓰기로 붙인 도우미 VM을 띄워 `work`를 하고 치운다. 바깥 오류는 띄우기까지, 안쪽은 `work`의 것이다.
+async fn with_writable_helper<T>(
+    ctx: &Ctx,
+    id: Uuid,
+    node: &FileRestoreState,
+    disks: &[(Volume, StoragePool)],
+    check: impl Fn() -> Result<(), String>,
+    work: impl AsyncFnOnce(&HelperClient) -> Result<T, HelperError>,
+) -> Result<Result<T, HelperError>, String> {
+    let api = ctx.config.api.as_ref().ok_or("this node runs no API")?;
+    let sessions = &api.file_restore;
+    let image = node.image().ok_or_else(|| {
+        node.image_error()
+            .unwrap_or_else(|| "no file restore helper image on this node".into())
+    })?;
     let paths = HelperPaths::new(&sessions.run_dir, &sessions.state_dir, id);
     let _dirs = Dirs(paths.clone());
     paths
@@ -178,14 +246,9 @@ pub(super) async fn inject(
             .start_restore_helper(&cfg, &launch)
             .await
             .map_err(|e| format!("cannot start the helper VM: {e}"))?;
-        let done = async {
-            helper.client.probe().await?;
-            helper.client.inject(&files).await
-        }
-        .await;
+        let done = work(&helper.client).await;
         stop_helper(helper).await;
-        // 도우미가 보낸 글은 게스트 디스크를 읽은 뒤라 믿지 않는다: 로그 줄을 지어내지 못하게 제어 문자를 바꾼다.
-        done.map_err(|e| format!("cannot add the guest tools: {e}").replace(char::is_control, " "))
+        Ok(done)
     }
     .await;
     for t in targets {
@@ -197,12 +260,10 @@ pub(super) async fn inject(
             .release_source(pool, volume.id, volume.spec.format, None)
             .await
         {
-            tracing::warn!(volume = %volume.name, error = %e, "cannot release the volume after adding the guest tools");
+            tracing::warn!(volume = %volume.name, error = %e, "cannot release the volume after the helper VM");
         }
     }
-    let done = result?;
-    tracing::info!(task = %id, volume = ?done.volume, os = ?done.os, init = ?done.init, "added the guest agent to the disk");
-    Ok(done)
+    result
 }
 
 /// 볼륨을 쓰기 NBD로 연다(암호화 볼륨은 이 노드의 KEK로 푼 문구로). 크기는 볼륨의 가상 크기다.

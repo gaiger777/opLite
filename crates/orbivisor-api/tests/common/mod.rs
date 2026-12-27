@@ -153,7 +153,7 @@ impl Env {
         Box::pin(Self::start_full(|_| {}, |_| async {}, tweak_state)).await
     }
 
-    async fn start_full<F, Fut>(
+    pub async fn start_full<F, Fut>(
         tweak: impl FnOnce(&mut ReconcilerConfig),
         before_runner: F,
         tweak_state: impl FnOnce(&mut AppState),
@@ -1266,6 +1266,19 @@ impl Storage for FakeStorage {
     ) -> Result<PathBuf, DriverError> {
         self.record("import", id).await;
         self.import_formats.lock().unwrap().push((id, format));
+        Ok(PathBuf::new())
+    }
+    /// 호출을 `import`로 적고 1 MiB 볼륨으로 둔다. 백업은 읽지 않는다.
+    async fn import_nbd(
+        &self,
+        _: &StoragePool,
+        id: Uuid,
+        _: &Path,
+        _: &str,
+        _: ImageFormat,
+    ) -> Result<PathBuf, DriverError> {
+        self.record("import", id).await;
+        self.set_size(id, 1 << 20);
         Ok(PathBuf::new())
     }
     async fn check_import_source(&self, _: &Path, _: SourceFormat) -> Result<(), DriverError> {

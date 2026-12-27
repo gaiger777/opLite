@@ -32,8 +32,8 @@ use orbivisor_types::node::{
     ALERT_SILENCE, API_TOKEN_POLICY, AUDIT_CHAIN, AUDIT_HARDENING, BACKUP_API, CA_LOCK,
     CAPACITY_FORECAST, CEPH_CRUSH_TOPOLOGY, CEPH_KEY_ROTATION, CEPH_LIFECYCLE, CEPH_MAINTENANCE,
     CEPH_POOL_CHANGE, CEPH_POOL_POLICY, CLONE_SNAPSHOT, CLUSTER_UPGRADE, CONFIDENTIAL_VM,
-    CONTAINERS, DEPLOY_GPUS, DISK_ENCRYPTION, DISK_MOVE, DPM, ENCRYPTED_DISK_MOVE, FEATURES,
-    FOLDER_HOSTS, FOLDER_WORKSPACES, FREE_PAGE_REPORTING, GPU, GPU_DEFAULT_POLICY,
+    CONTAINER_VM, CONTAINERS, DEPLOY_GPUS, DISK_ENCRYPTION, DISK_MOVE, DPM, ENCRYPTED_DISK_MOVE,
+    FEATURES, FOLDER_HOSTS, FOLDER_WORKSPACES, FREE_PAGE_REPORTING, GPU, GPU_DEFAULT_POLICY,
     GUEST_AGENT_UPDATE, GUEST_TOOLS, GUEST_TOOLS_INJECT, GUEST_TOOLS_RERUN, HA_FLAP,
     HA_LIVE_ENABLE, HARDENED_VM, HARDWARE_HEALTH, HOST_RESERVE, HOST_TRUST, IMAGE_LIBRARY,
     KERNEL_IPAM, LB_AUTOSCALE, LICENSE_KEYS, LIVE_NIC_IP, LOCKDOWN, LOGIN_POLICY, METRICS_STREAM,
@@ -54,6 +54,8 @@ const MIXED_CHECKED: &[&str] = &[
     OVN_PINS,
     // 계획 175: 컨테이너 만들기가 섞인 판에서 409
     CONTAINERS,
+    // 계획 176: 강한 격리도 섞인 판에서 409
+    CONTAINER_VM,
     CAPACITY_FORECAST,
     FOLDER_WORKSPACES,
     RULE_BUILDER,
@@ -426,7 +428,7 @@ async fn create_node_group(d: &Daemon, secret: &str) -> (reqwest::StatusCode, Va
 }
 
 /// 토큰 `secret`으로 `d`에 컨테이너 `probe`를 만들어 달라고 한 응답(상태, 본문)
-async fn create_container(d: &Daemon, secret: &str) -> (reqwest::StatusCode, Value) {
+async fn create_container(d: &Daemon, secret: &str, spec: Value) -> (reqwest::StatusCode, Value) {
     let resp = reqwest::Client::builder()
         .tls_danger_accept_invalid_certs(true)
         .build()
@@ -436,7 +438,7 @@ async fn create_container(d: &Daemon, secret: &str) -> (reqwest::StatusCode, Val
         .json(&serde_json::json!({
             "name": "probe", "image": "ubuntu-24.04-container", "pool": "none", "size_bytes": 4u64 << 30,
             "spec": { "cpu": { "sockets": 1, "cores": 1, "threads": 1, "model": "host" },
-                      "memory_mib": 256, "container": {} },
+                      "memory_mib": 256, "container": spec },
         }))
         .send()
         .await
@@ -767,6 +769,7 @@ async fn rolling_upgrade_from_the_previous_build() {
     let usage_energy_is_new = new.contains(&USAGE_ENERGY);
     let gpu_is_new = new.contains(&GPU);
     let containers_is_new = new.contains(&CONTAINERS);
+    let container_vm_is_new = new.contains(&CONTAINER_VM);
     let deploy_gpus_is_new = new.contains(&DEPLOY_GPUS);
     let gpu_default_policy_is_new = new.contains(&GPU_DEFAULT_POLICY);
     let guest_tools_is_new = new.contains(&GUEST_TOOLS);
@@ -1036,7 +1039,15 @@ async fn rolling_upgrade_from_the_previous_build() {
         if i + 1 < nodes.len() && containers_is_new {
             // 섞인 판: 옛 노드는 VM의 `container`와 만들기 Task를 풀지 못하므로 새 노드가 컨테이너 만들기를 409
             // `cluster_upgrading`으로 거절한다(계획 175).
-            let (status, body) = create_container(&nodes[i], &token).await;
+            let (status, body) = create_container(&nodes[i], &token, serde_json::json!({})).await;
+            assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");
+            assert_eq!(body["code"], "cluster_upgrading", "{step}: {body}");
+        }
+        if i + 1 < nodes.len() && container_vm_is_new {
+            // 섞인 판: 옛 노드는 `isolation`을 버려 노드 커널을 함께 쓰는 컨테이너로 켤 수 있으므로 새 노드가 강한 격리를 409
+            // `cluster_upgrading`으로 거절한다(계획 176).
+            let strong = serde_json::json!({ "isolation": "vm" });
+            let (status, body) = create_container(&nodes[i], &token, strong).await;
             assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");
             assert_eq!(body["code"], "cluster_upgrading", "{step}: {body}");
         }

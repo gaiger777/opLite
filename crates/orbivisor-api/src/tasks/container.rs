@@ -13,6 +13,7 @@ use orbivisor_types::runtime::ImageFormat;
 use orbivisor_types::storage::{StoragePool, Volume, VolumeContent, VolumeSpec};
 use orbivisor_types::task::Task;
 use orbivisor_types::vm::{PowerState, Vm};
+use uuid::Uuid;
 
 use super::backup::ready_pool;
 use super::clone::{StrictIps, create_vm, made};
@@ -101,11 +102,12 @@ pub(super) async fn create(
 /// 주소를 관리하지 않는 네트워크의 NIC는 `settings`에 설정이 있을 때만 고친다. 그대로 둔 것이 있으면 알릴 말을 돌려준다.
 pub(super) async fn adopt(
     ctx: &Ctx,
+    task: Uuid,
     vm: &Vm,
     settings: &CloudInit,
 ) -> Result<Option<String>, String> {
     let disks = ready_disks(ctx, &vm.spec)?;
-    let [(volume, pool)] = &disks[..] else {
+    let [disk] = &disks[..] else {
         return Err("a container has exactly one root volume".into());
     };
     let nics = &vm.spec.nics;
@@ -134,7 +136,13 @@ pub(super) async fn adopt(
         password_hash: None,
         networks,
     };
-    write_root(ctx, volume, pool, request).await?;
+    let (volume, pool) = disk;
+    // 손님이 고친 파일 시스템은 노드 커널이 마운트하지 않는다(계획 176).
+    if volume.spec.content == VolumeContent::Rootfs {
+        write_root(ctx, volume, pool, request).await?;
+    } else {
+        super::agent_inject::personalise(ctx, task, disk, request.settings()).await?;
+    }
     Ok((!kept.is_empty()).then(|| {
         format!(
             "the container keeps the address settings of {} from its root; if they are fixed addresses, change them before starting it",
