@@ -7,6 +7,7 @@ import { exportReason } from "@/exports/exports";
 import { convertReason } from "@/templates/templates";
 import { hardware, NODE, vm } from "@/test/fixtures";
 import { mockLists, renderPage } from "@/test/render";
+import { availability } from "@/vms/actions";
 import { HardwareTab } from "@/vms/detail/HardwareTab";
 import { VmDetailPage } from "@/vms/VmDetailPage";
 import { VmEditPage } from "@/vms/VmFormPage";
@@ -112,4 +113,46 @@ it("turns nesting off only while the container is stopped", async () => {
   mockLists({ vm: [running], node: [NODE] });
   renderPage(<VmEditPage />, page);
   expect(await screen.findByRole("switch", { name: "Allow containers inside" })).toBeDisabled();
+});
+
+it("raises the isolation of a stopped container but never lowers it", async () => {
+  const ct = container();
+  ct.spec.container = { nesting: true };
+  mockLists({ vm: [ct], node: [NODE] });
+  const page = { path: "/vms/:name/edit", url: "/vms/ct/edit" };
+  const { unmount } = renderPage(<VmEditPage />, page);
+  const strong = await screen.findByRole("switch", { name: "Strong isolation" });
+  expect(strong).not.toBeChecked();
+  await userEvent.click(strong);
+  expect(strong).toBeChecked();
+  expect(screen.queryByRole("switch", { name: "Allow containers inside" })).toBeNull();
+  await userEvent.click(strong);
+  expect(strong).not.toBeChecked();
+  unmount();
+
+  ct.spec.container = { isolation: "vm" };
+  mockLists({ vm: [ct], node: [NODE] });
+  renderPage(<VmEditPage />, page);
+  const kept = await screen.findByRole("switch", { name: "Strong isolation" });
+  expect(kept).toBeChecked();
+  expect(kept).toBeDisabled();
+  expect(screen.getByText("Strong isolation cannot go back to standard.")).toBeInTheDocument();
+});
+
+it("tells a strongly isolated container apart", async () => {
+  const ct = container("running");
+  ct.spec.container = { isolation: "vm" };
+  expect(availability(ct, "migrate", [])).toEqual({ ok: true });
+  expect(availability(container("running"), "migrate", [])).toEqual({
+    ok: false,
+    reason: "vms.reason.container",
+  });
+  mockLists({ vm: [ct], node: [NODE] });
+  const { unmount } = renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/ct" });
+  expect(await screen.findByText("Strong isolation")).toBeInTheDocument();
+  expect(screen.getByTitle("Runs in a small VM with its own kernel")).toBeInTheDocument();
+  expect(screen.queryByTitle("Shares the kernel of its node")).toBeNull();
+  unmount();
+  renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/ct?tab=guest" });
+  expect(await screen.findByText(/like a sudden power loss/)).toBeInTheDocument();
 });

@@ -21,9 +21,11 @@ import { errorMessage } from "@/i18n/errors";
 import { validName } from "@/lib/validName";
 import { choosablePools } from "@/storage/pools";
 import { trackTask } from "@/tasks/tasks";
-import { KindSwitch } from "@/vmBuilder/KindSwitch";
+import { clusterHas } from "@/storage/san";
+import { CONTAINER_VM, KindSwitch } from "@/vmBuilder/KindSwitch";
 import { keyLines, validateKeys } from "@/vms/cloudInit";
 
+type Isolation = components["schemas"]["ContainerIsolation"];
 type Request = components["schemas"]["ContainerCreateRequest"];
 
 const GIB = 1024 ** 3;
@@ -53,6 +55,8 @@ export function ContainerCreate() {
     network: null as string | null,
     password: "",
     keys: "",
+    /** 고르지 않았으면 null(기본값을 따른다) */
+    isolation: null as Isolation | null,
     nesting: false,
     start: true,
   });
@@ -74,9 +78,17 @@ export function ContainerCreate() {
   const nets = networks.data ?? [];
   const network = v.network ?? nets[0]?.name ?? "";
   const minimum = Math.ceil((image?.min_size_bytes ?? 0) / GIB) || 1;
-  // 켤 수 있는 노드가 하나도 없으면 노드마다의 까닭
-  const blocked = hosts.every((n) => n.status.containers?.ready !== true)
-    ? hosts.map((n) => `${n.name}: ${n.status.containers?.reason ?? t("vmBuilder.container.old")}`)
+  // 켤 수 있는 노드가 있으면 강한 격리가 기본이다. 노드를 읽지 못하면 모르므로 안전한 쪽을 고르고 서버가 알린다.
+  const hasStrong = !nodes.data || clusterHas(nodes.data, CONTAINER_VM);
+  const strongReady =
+    hasStrong && (!nodes.data || hosts.some((n) => n.status.containers?.isolation?.ready === true));
+  const mayShare = perms.anywhere("vm.container");
+  const isolation = v.isolation ?? (strongReady || !mayShare ? "vm" : "shared");
+  // 고른 격리로 켤 수 있는 노드가 하나도 없으면 노드마다의 까닭
+  const readiness = (n: (typeof hosts)[number]) =>
+    isolation === "vm" ? n.status.containers?.isolation : n.status.containers;
+  const blocked = hosts.every((n) => readiness(n)?.ready !== true)
+    ? hosts.map((n) => `${n.name}: ${readiness(n)?.reason ?? t("vmBuilder.container.old")}`)
     : [];
 
   const c = (key: string, values?: Record<string, unknown>) =>
@@ -108,7 +120,7 @@ export function ContainerCreate() {
         ...(keys.length > 0 && { ssh_keys: keys }),
       },
       spec: {
-        container: v.nesting ? { nesting: true } : {},
+        container: isolation === "vm" ? { isolation } : v.nesting ? { nesting: true } : {},
         cpu: { sockets: 1, cores: count(v.cores) },
         memory_mib: count(v.memory),
         firmware: "uefi",
@@ -192,7 +204,39 @@ export function ContainerCreate() {
           </Button>
         </div>
       </div>
-      <p className="text-sm text-warning-fg">{c("shared")}</p>
+      <fieldset className="flex flex-col gap-1">
+        <legend className="mb-1 text-sm font-medium">{c("isolation")}</legend>
+        {(["vm", "shared"] as const).map((k) => {
+          const why = k === "vm" ? !hasStrong && "upgradingStrong" : !mayShare && "sharedPrivilege";
+          return (
+            <label
+              key={k}
+              className="flex items-baseline gap-2 text-sm has-[:disabled]:opacity-60"
+              title={why ? c(why) : undefined}
+            >
+              <input
+                type="radio"
+                name="ct-isolation"
+                checked={isolation === k}
+                disabled={why !== false || busy}
+                onChange={() => set({ isolation: k })}
+              />
+              <span>
+                {t(k === "vm" ? "vms.isolationStrong" : "vms.isolationShared")}
+                <span
+                  className={
+                    k === "shared" && isolation === k
+                      ? "ml-2 text-warning-fg"
+                      : "ml-2 text-muted-foreground"
+                  }
+                >
+                  {c(k === "vm" ? "strong" : "shared")}
+                </span>
+              </span>
+            </label>
+          );
+        })}
+      </fieldset>
       {blocked.length > 0 && (
         <div role="alert" className="text-sm text-danger-fg">
           <p>{c("noNode")}</p>
@@ -292,24 +336,26 @@ export function ContainerCreate() {
             {v.password === "" && v.keys.trim() === "" && (
               <p className="text-sm text-warning-fg sm:col-span-2">{c("noLogin")}</p>
             )}
-            {(["start", "nesting"] as const).map((id) => (
-              <div key={id} className="flex flex-col gap-1 sm:col-span-2">
-                <div className="flex items-center gap-2">
-                  <Checkbox
-                    id={`ct-${id}`}
-                    aria-describedby={id === "nesting" ? "ct-nesting-hint" : undefined}
-                    checked={v[id]}
-                    onCheckedChange={(on) => set({ [id]: on === true })}
-                  />
-                  <Label htmlFor={`ct-${id}`}>{c(id)}</Label>
+            {(isolation === "vm" ? (["start"] as const) : (["start", "nesting"] as const)).map(
+              (id) => (
+                <div key={id} className="flex flex-col gap-1 sm:col-span-2">
+                  <div className="flex items-center gap-2">
+                    <Checkbox
+                      id={`ct-${id}`}
+                      aria-describedby={id === "nesting" ? "ct-nesting-hint" : undefined}
+                      checked={v[id]}
+                      onCheckedChange={(on) => set({ [id]: on === true })}
+                    />
+                    <Label htmlFor={`ct-${id}`}>{c(id)}</Label>
+                  </div>
+                  {id === "nesting" && (
+                    <p id="ct-nesting-hint" className="text-xs text-muted-foreground">
+                      {c("nestingHint")}
+                    </p>
+                  )}
                 </div>
-                {id === "nesting" && (
-                  <p id="ct-nesting-hint" className="text-xs text-muted-foreground">
-                    {c("nestingHint")}
-                  </p>
-                )}
-              </div>
-            ))}
+              ),
+            )}
           </fieldset>
         </CardContent>
       </Card>

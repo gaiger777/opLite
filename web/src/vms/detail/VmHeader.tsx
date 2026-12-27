@@ -40,6 +40,7 @@ import {
   type VmOperation,
 } from "@/vms/actions";
 import { techLabel } from "@/vms/confidential";
+import { strongContainer } from "@/vms/container";
 import { haEnabled } from "@/vms/ha";
 import { haProtection } from "@/vms/haList";
 import { needsRestart } from "@/vms/hotplug";
@@ -224,8 +225,11 @@ export function VmHeader({ vm, onRaw }: { vm: Vm; onRaw(): void }) {
             </Badge>
           )}
           {vm.spec.container && (
-            <Badge variant="outline" title={t("vms.containerTitle")}>
-              {t("vms.container")}
+            <Badge
+              variant="outline"
+              title={t(strongContainer(vm) ? "vms.containerStrongTitle" : "vms.containerTitle")}
+            >
+              {t(strongContainer(vm) ? "vms.containerStrong" : "vms.container")}
             </Badge>
           )}
           {vm.spec.confidential && (

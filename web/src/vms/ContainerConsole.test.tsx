@@ -142,3 +142,14 @@ it("only watches in the preview", () => {
   terminals[0]!.resized({ cols: 40, rows: 10 });
   expect(FakeSocket.all[0]!.sent).toEqual([]);
 });
+
+// 직렬 포트에는 크기를 알릴 길이 없다.
+it("keeps the size of a strongly isolated container fixed", () => {
+  const it = ct();
+  it.spec.container = { isolation: "vm" };
+  render(<ContainerConsole vm={it} />);
+  act(() => FakeSocket.all[0]!.open());
+  terminals[0]!.resized({ cols: 100, rows: 30 });
+  expect(FakeSocket.all[0]!.sent).toEqual([]);
+  expect(screen.getByText(/fixed at 80×24/)).toBeInTheDocument();
+});

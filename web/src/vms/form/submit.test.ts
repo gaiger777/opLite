@@ -54,4 +54,7 @@ it("keeps a container a container", async () => {
   expect(body?.spec.container).toEqual({ nesting: true });
   await updateVm(ct, 1, { ...fromVm(ct), container: { nesting: false } });
   expect(body?.spec.container).toEqual({});
+  ct.spec.container = { isolation: "vm" };
+  await updateVm(ct, 1, fromVm(ct));
+  expect(body?.spec.container).toEqual({ isolation: "vm" });
 });

@@ -97,6 +97,76 @@ it("shows what is wrong before it sends anything", async () => {
   expect(screen.getByLabelText("Root volume (GiB)")).toHaveAccessibleDescription(/at least 4 GiB/);
 });
 
+const STRONG: Node = {
+  ...NODE,
+  status: {
+    ...NODE.status,
+    features: ["containers", "container-vm"],
+    containers: { ready: true, isolation: { ready: true } },
+  },
+};
+
+it("prefers strong isolation when a node can run it", async () => {
+  const user = userEvent.setup();
+  world(STRONG);
+  const specs: { container?: object }[] = [];
+  server.use(
+    http.post(apiUrl("/containers"), async ({ request }) => {
+      specs.push(((await request.json()) as { spec: object }).spec);
+      return HttpResponse.json({ code: "x", message: "no" }, { status: 409 });
+    }),
+  );
+  renderPage(<BuilderPage />, page());
+  await screen.findByRole("option", { name: "Ubuntu 24.04 container" });
+  const strong = screen.getByRole("radio", { name: /Strong isolation/ });
+  await waitFor(() => expect(strong).toBeChecked());
+  expect(screen.queryByLabelText("Allow containers inside")).toBeNull();
+  await user.type(screen.getByLabelText("Name"), "ct");
+  await user.click(screen.getByRole("button", { name: "Create" }));
+  await waitFor(() => expect(specs).toHaveLength(1));
+  expect(specs[0]?.container).toEqual({ isolation: "vm" });
+
+  await user.click(screen.getByRole("radio", { name: /Standard/ }));
+  await user.click(screen.getByLabelText("Allow containers inside"));
+  await user.click(screen.getByRole("button", { name: "Create" }));
+  await waitFor(() => expect(specs).toHaveLength(2));
+  expect(specs[1]?.container).toEqual({ nesting: true });
+});
+
+it("falls back to standard isolation and says why strong isolation cannot run", async () => {
+  const user = userEvent.setup();
+  world({
+    ...STRONG,
+    status: {
+      ...STRONG.status,
+      containers: { ready: true, isolation: { ready: false, reason: "no KVM" } },
+    },
+  });
+  const { unmount } = renderPage(<BuilderPage />, page());
+  await screen.findByRole("option", { name: "Ubuntu 24.04 container" });
+  await waitFor(() => expect(screen.getByRole("radio", { name: /Standard/ })).toBeChecked());
+  expect(screen.queryByText(/no KVM/)).toBeNull();
+  await user.click(screen.getByRole("radio", { name: /Strong isolation/ }));
+  expect(screen.getByText("node-a: no KVM")).toBeInTheDocument();
+  unmount();
+
+  // 옛 노드가 남은 클러스터
+  world();
+  renderPage(<BuilderPage />, page());
+  await screen.findByRole("option", { name: "Ubuntu 24.04 container" });
+  await waitFor(() =>
+    expect(screen.getByRole("radio", { name: /Strong isolation/ })).toBeDisabled(),
+  );
+});
+
+it("lets users without vm.container create strongly isolated containers only", async () => {
+  world(STRONG);
+  renderPage(<BuilderPage />, { ...page(), as: { ...ADMIN, role: "operator" } });
+  expect(await screen.findByRole("radio", { name: /Strong isolation/ })).toBeChecked();
+  expect(screen.getByRole("radio", { name: /Standard/ })).toBeDisabled();
+  expect(screen.getByRole("radio", { name: "Container" })).toBeEnabled();
+});
+
 it("says why no node can run a container", async () => {
   world({
     ...NODE,

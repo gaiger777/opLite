@@ -9,6 +9,7 @@ import { toast } from "sonner";
 import type { Vm } from "@/api/types";
 import { Button } from "@/components/ui/button";
 import { consoleUrl } from "@/vms/consoleUrl";
+import { strongContainer } from "@/vms/container";
 import { keyMessages, sizeMessage } from "@/vms/terminalMessages";
 
 type State = "connecting" | "connected" | "failed";
@@ -32,6 +33,8 @@ export default function ContainerConsole({
   const [state, setState] = useState<State>("connecting");
   const [attempt, setAttempt] = useState(0);
   const running = vm.status.phase === "running";
+  // 강한 격리의 콘솔은 직렬 포트라 크기를 알릴 길이 없다. 안에서는 늘 80×24로 안다.
+  const fixed = strongContainer(vm);
 
   useEffect(() => {
     if (!running || !screen.current) {
@@ -59,7 +62,9 @@ export default function ContainerConsole({
         keyMessages(data).forEach(send);
       }
     });
-    term.onResize(({ cols, rows }) => send(sizeMessage(cols, rows)));
+    if (!fixed) {
+      term.onResize(({ cols, rows }) => send(sizeMessage(cols, rows)));
+    }
     // 정리한 뒤에 오는 앞 연결의 사건은 무시한다.
     let current = true;
     const on = (event: string, next: State) =>
@@ -71,7 +76,9 @@ export default function ContainerConsole({
     on("open", "connected");
     on("close", "failed");
     socket.addEventListener("open", () => {
-      send(sizeMessage(term.cols, term.rows));
+      if (!fixed) {
+        send(sizeMessage(term.cols, term.rows));
+      }
       if (!preview) {
         term.focus();
       }
@@ -79,7 +86,7 @@ export default function ContainerConsole({
     socket.addEventListener("message", (e: MessageEvent<ArrayBuffer>) => {
       term.write(new Uint8Array(e.data));
     });
-    const sizes = new ResizeObserver(() => fit.fit());
+    const sizes = new ResizeObserver(() => !fixed && fit.fit());
     sizes.observe(screen.current);
     terminal.current = term;
     return () => {
@@ -161,6 +168,9 @@ export default function ContainerConsole({
           </Button>
         )}
         <span className="text-xs text-muted-foreground">{t("console.containerHint")}</span>
+        {fixed && (
+          <span className="text-xs text-muted-foreground">{t("console.containerFixed")}</span>
+        )}
       </div>
       <div
         ref={screen}
@@ -169,7 +179,7 @@ export default function ContainerConsole({
         onKeyDownCapture={touch}
         onPointerDownCapture={touch}
         onPasteCapture={touch}
-        className="h-[70vh] w-full overflow-hidden rounded-md bg-black"
+        className={`h-[70vh] w-full rounded-md bg-black ${fixed ? "overflow-auto" : "overflow-hidden"}`}
       />
     </div>
   );

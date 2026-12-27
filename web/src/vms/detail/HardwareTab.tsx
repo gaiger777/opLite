@@ -37,6 +37,7 @@ import { fipOn, isOverlay, refreshRouting, useFloatingIps } from "@/routing/rout
 import { PortOffChip } from "@/sdn/chips";
 import { formatIps, portOff } from "@/sdn/ips";
 import { bootList } from "@/vms/boot";
+import { sharesKernel } from "@/vms/container";
 import { bootLine, Field, useSize } from "@/vms/detail/facts";
 import { PendingChanges } from "@/vms/detail/PendingChanges";
 import { changeCdrom, trackHotplug } from "@/vms/form/submit";
@@ -154,7 +155,7 @@ export function HardwareTab({ vm }: { vm: Vm }) {
             {t("vms.cpuValue", {
               sockets: cpu.sockets ?? 1,
               cores: cpu.cores,
-              model: container ? t("vms.containerCpu") : describeSpec(cpu),
+              model: sharesKernel(vm) ? t("vms.containerCpu") : describeSpec(cpu),
             })}
             {/* 켤 때 실제로 쓴 CPU(기준·숨김 목록을 적용한 것, 계획 63) */}
             {hw?.cpu_resolved && (

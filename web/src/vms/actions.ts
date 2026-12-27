@@ -6,6 +6,7 @@ import type { Task, Vm } from "@/api/types";
 import { errorMessage } from "@/i18n/errors";
 import { trackTask } from "@/tasks/tasks";
 import { isConfidential } from "@/vms/confidential";
+import { sharesKernel } from "@/vms/container";
 
 export type VmAction = "start" | "stop" | "force-stop" | "reboot";
 
@@ -161,7 +162,7 @@ export function availability(vm: Vm, action: VmOperation, vmTasks: readonly Task
   if (action === "migrate" && isConfidential(vm)) {
     return { ok: false, reason: "vms.reason.confidential" };
   }
-  if (action === "migrate" && vm.spec.container) {
+  if (action === "migrate" && sharesKernel(vm)) {
     return { ok: false, reason: "vms.reason.container" };
   }
   const power =

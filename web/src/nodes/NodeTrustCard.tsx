@@ -195,6 +195,14 @@ export function NodeTrustCard({ node }: { node: Node }) {
             {n("containersBlocked", { reason: containers.reason })}
           </p>
         )}
+        {containers?.isolation?.reason && (
+          <p className="text-[13px] break-words">
+            {n("isolationBlocked", { reason: containers.isolation.reason })}
+          </p>
+        )}
+        {containers?.isolation?.emulated && (
+          <p className="text-[13px] text-warning-fg">{n("isolationEmulated")}</p>
+        )}
         {containers?.no_selinux && <p className="text-[13px]">{n("containersNoSelinux")}</p>}
         <p className="text-xs text-muted-foreground">{n("containers")}</p>
       </div>

@@ -950,8 +950,15 @@ export function toSpec(
     }),
     // 고정하지 않으면 보내지 않는다(서버도 `pinned: false`를 저장하지 않고, 옛 클러스터는 이 필드를 모른다).
     ...(v.pinned && { placement: { pinned: true } }),
-    // 끈 `nesting`은 서버처럼 빈 칸이다.
-    ...(v.container && { container: v.container.nesting ? { nesting: true } : {} }),
+    // 끈 `nesting`과 일반 격리는 서버처럼 빈 칸이다. 강한 격리는 `nesting`을 받지 않는다.
+    ...(v.container && {
+      container:
+        v.container.isolation === "vm"
+          ? { isolation: "vm" }
+          : v.container.nesting
+            ? { nesting: true }
+            : {},
+    }),
   } as VmSpec;
 }
 

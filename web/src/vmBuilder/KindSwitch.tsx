@@ -1,4 +1,4 @@
-// 만들기 화면의 첫 칸(계획 175): VM인지 컨테이너인지. 컨테이너는 노드의 커널을 함께 쓰므로 따로 권한(`vm.container`)이 든다.
+// 만들기 화면의 첫 칸(계획 175): VM인지 컨테이너인지. 노드의 커널을 함께 쓰는 컨테이너에는 따로 권한(`vm.container`)이 든다.
 import { useTranslation } from "react-i18next";
 import { useNavigate, useSearchParams } from "react-router";
 
@@ -8,6 +8,8 @@ import { clusterHas } from "@/storage/san";
 
 /** 컨테이너를 아는 노드의 기능(`orbivisor_types::node::CONTAINERS`) */
 const CONTAINERS = "containers";
+/** 강한 격리를 아는 노드의 기능(`orbivisor_types::node::CONTAINER_VM`). 이 컨테이너에는 `vm.container`가 들지 않는다. */
+export const CONTAINER_VM = "container-vm";
 
 export function KindSwitch({ kind }: { kind: "vm" | "container" }) {
   const { t } = useTranslation();
@@ -16,11 +18,13 @@ export function KindSwitch({ kind }: { kind: "vm" | "container" }) {
   const perms = usePermissions();
   const nodes = useList("node");
   // 노드를 읽지 못하는 사용자에게는 서버가 알린다.
-  const reason = !perms.anywhere("vm.container")
-    ? "needsPrivilege"
-    : nodes.data && !clusterHas(nodes.data, CONTAINERS)
-      ? "upgrading"
-      : null;
+  const strong = !nodes.data || clusterHas(nodes.data, CONTAINER_VM);
+  const reason =
+    !strong && !perms.anywhere("vm.container")
+      ? "needsPrivilege"
+      : nodes.data && !clusterHas(nodes.data, CONTAINERS)
+        ? "upgrading"
+        : null;
   const go = (next: string) => {
     const folder = params.get("folder");
     const to = new URLSearchParams(folder ? { folder } : {});

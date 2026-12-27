@@ -36,6 +36,7 @@ import { readUserPref, writeUserPref } from "@/lib/prefs";
 import { useRefs } from "@/lib/recent";
 import { pairText, type VmDisks, vmDisks } from "@/physical/disks";
 import { isTemplate } from "@/templates/templates";
+import { strongContainer } from "@/vms/container";
 import {
   createdOf,
   disksOf,
@@ -207,8 +208,12 @@ export function VmListPage() {
             </Badge>
           )}
           {vm.spec.container && (
-            <Badge variant="outline" className="ml-2" title={t("vms.containerTitle")}>
-              {t("vms.container")}
+            <Badge
+              variant="outline"
+              className="ml-2"
+              title={t(strongContainer(vm) ? "vms.containerStrongTitle" : "vms.containerTitle")}
+            >
+              {t(strongContainer(vm) ? "vms.containerStrong" : "vms.container")}
             </Badge>
           )}
           {vm.spec.confidential && (

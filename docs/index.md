@@ -250,5 +250,6 @@
 - [계획 172: 저장된 비밀을 클러스터 상태 밖의 키로 잠그기](superpowers/plans/2026-12-26-plan172-stored-secrets.md) — [설계](superpowers/specs/2026-12-26-plan172-stored-secrets-design.md), [클러스터](guide/cluster.md#저장된-비밀-잠그기)
 - [계획 174: 클러스터 이름 바꾸기](superpowers/specs/2026-12-26-plan174-cluster-name-design.md) — [클러스터](guide/cluster.md#클러스터-이름-바꾸기)
 - [계획 175: 시스템 컨테이너(LXC 방식)](superpowers/plans/2026-12-26-plan175-containers.md) — [설계](superpowers/specs/2026-12-26-plan175-containers-design.md), [컨테이너](guide/containers.md)
+- [계획 176: 컨테이너의 강한 격리](superpowers/plans/2026-12-27-plan176-strong-isolation.md) — [설계](superpowers/specs/2026-12-27-plan176-strong-isolation-design.md), [컨테이너](guide/containers.md)
 - [계획 171 검토: 구성원이 넘기는 쓰기를 종류별로 제한하기(구현하지 않음)](superpowers/specs/2026-12-26-plan171-member-writes-review.md)
 - [화면 고도화 1: 화면 오류 다시 보기·인프라 지도 고도화(상태·장애 꼬리표, VM 많은 노드)](superpowers/plans/2026-12-04-infra-map-upgrade.md)

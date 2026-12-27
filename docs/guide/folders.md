@@ -234,7 +234,7 @@ orbivisorctl grant add --group dc-ops --role host-ops --on host:/rack-a   # dc-o
 | `permission.modify` | 이 대상 아래 grant 주기·빼기(자기 권한 안에서), 누가 접근하는지 보기 |
 | `alert.read` · `alert.manage` | 경보 보기 · 경보 규칙 쓰기(루트) |
 | `node.maintain` · `node.power` · `node_group.assign` | 노드 유지보수·비우기·얼림 풀기 · 노드 대기·깨우기·전원 시험 · VM을 그 노드 그룹에 놓기(계획 101 — [호스트 폴더](#호스트-폴더와-공간-전용-노드-그룹)) |
-| `vm.container` | 시스템 컨테이너 만들기(계획 175 — 내장 `admin`에만 있다. 켜고 끄기는 `vm.power`) |
+| `vm.container` | 노드 커널을 함께 쓰는(일반 격리) 시스템 컨테이너 만들기(계획 175 — 내장 `admin`에만 있다. 켜고 끄기는 `vm.power`) |
 | `cluster.read` | 노드·클러스터·설정·HA·배치·Ceph·원격 읽기, 노드·클러스터 지표, Prometheus |
 | `audit.read` | 감사 로그 읽기·무결성 확인(루트 — 계획 151). `cluster.admin`이 있으면 이것 없이도 읽는다 |
 | `cluster.admin` | 계정·영역·남의 토큰·알림 대상·감사 로그·설정·노드·HA·배치·Ceph·원격 쓰기, 사용자 정의 역할·그룹·루트 grant |

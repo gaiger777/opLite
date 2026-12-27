@@ -35,6 +35,7 @@ import { useTaskHref } from "@/tasks/taskLink";
 import { describeTask } from "@/tasks/tasks";
 import { newestFirst, TASK_TONE } from "@/tasks/TaskTable";
 import { isBusy } from "@/vms/actions";
+import { strongContainer } from "@/vms/container";
 import { ConfidentialCard } from "@/vms/detail/ConfidentialCard";
 import { CloudInitLine, Row, TemplateRow, bootLine, useSize } from "@/vms/detail/facts";
 import { BACKUPS_HASH } from "@/vms/detail/tabs";
@@ -465,6 +466,11 @@ function Settings({ vm }: { vm: Vm }) {
         )}
         <Row label={t("vms.created")}>{formatTime(uuidTime(vm.id), i18n.language)}</Row>
         <TemplateRow vm={vm} />
+        {spec.container && (
+          <Row label={t("vms.isolation")}>
+            {t(strongContainer(vm) ? "vms.isolationStrong" : "vms.isolationShared")}
+          </Row>
+        )}
         {spec.container && (
           <Row label="ID">
             <span className="font-mono text-xs break-all">{vm.id}</span>

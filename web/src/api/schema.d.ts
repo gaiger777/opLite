@@ -14176,8 +14176,15 @@ export interface components {
             /** @description 루트 파일 묶음. 아래 셋 가운데 하나로 확인한다. */
             url: string;
         };
+        /**
+         * @description 컨테이너를 노드와 가르는 방법
+         * @enum {string}
+         */
+        ContainerIsolation: "shared" | "vm";
         /** @description 컨테이너 설정. 만든 뒤에는 더하거나 뺄 수 없다. */
         ContainerSpec: {
+            /** @description 무엇으로 가르는지. 기본(`shared`)이면 쓰지 않는다. `vm`에서 `shared`로는 바꾸지 못한다. */
+            isolation?: components["schemas"]["ContainerIsolation"];
             /** @description 컨테이너 안에서 컨테이너를 돌린다(`/proc` 가리기를 푼다). 기본 거짓이면 쓰지 않는다. */
             nesting?: boolean;
         };
@@ -25820,6 +25827,8 @@ export interface components {
         };
         /** @description 노드가 컨테이너를 켤 수 있는지(`NodeStatus.containers`) */
         NodeContainers: {
+            /** @description 강한 격리(계획 176)를 켤 수 있는지. 옛 노드는 알리지 않는다. */
+            isolation?: components["schemas"]["NodeIsolation"];
             /** @description `lxcfs`가 있어 컨테이너 안의 `free`가 제한값을 보인다. 없으면 노드 전체를 보인다. */
             lxcfs?: boolean;
             /** @description SELinux가 꺼져 있어 컨테이너끼리, 컨테이너와 노드의 파일을 가르는 겹 하나가 없다. */
@@ -26257,6 +26266,16 @@ export interface components {
              * @description VLAN 인터페이스의 VLAN id(계획 75)
              */
             vlan_id?: number;
+        };
+        /** @description 노드가 강한 격리 컨테이너를 켤 수 있는지(`NodeContainers.isolation`) */
+        NodeIsolation: {
+            /** @description 하드웨어 가상화 없이 켜게 설정한 시험용 노드. 보안 경계가 아니다. */
+            emulated?: boolean;
+            /** @description 커널이 든 이미지의 판 */
+            image?: string;
+            ready: boolean;
+            /** @description 켤 수 없는 까닭 */
+            reason?: string;
         };
         /**
          * @description 노드 하나의 한도 보기(`GET /capacity`의 `limits`, 미리 보기·시뮬레이션의 노드): 할당 가능, 켜기로 된 VM이 쓴 몫(한도에
@@ -39914,7 +39933,7 @@ export interface components {
          * @description 볼륨의 내용 종류
          * @enum {string}
          */
-        VolumeContent: "disk" | "iso" | "rootfs";
+        VolumeContent: "disk" | "iso" | "rootfs" | "guest-rootfs";
         /** @description `POST /volumes/download`: URL에서 이미지를 받아 볼륨을 만든다(계획 57). */
         VolumeDownloadRequest: {
             /**
@@ -60801,7 +60820,7 @@ export interface operations {
                 format?: "qcow2" | "raw";
                 source_format: "vmdk" | "qcow2" | "raw";
                 /** @description 내용 종류(기본 disk). iso는 dir·nfs 풀에 raw로 둔다. */
-                content?: "disk" | "iso" | "rootfs";
+                content?: "disk" | "iso" | "rootfs" | "guest-rootfs";
                 /** @description 이미지 라이브러리의 이미지로 표시한다(계획 116 — 디스크만) */
                 image?: boolean;
             };
@@ -60842,7 +60861,7 @@ export interface operations {
                 format?: "qcow2" | "raw";
                 source_format: "vmdk" | "qcow2" | "raw";
                 /** @description 내용 종류(기본 disk) */
-                content?: "disk" | "iso" | "rootfs";
+                content?: "disk" | "iso" | "rootfs" | "guest-rootfs";
                 /** @description 올릴 파일 크기(바이트) */
                 size: number;
             };

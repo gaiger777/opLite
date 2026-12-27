@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, bail};
 use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
+use orbivisor_types::node::CONTAINER_VM;
 use orbivisor_types::replication::{DEFAULT_INTERVAL, parse_interval};
 use reqwest::Method;
 use serde_json::{Value, json};
@@ -3025,15 +3026,61 @@ struct VmCreate {
     /// 컨테이너의 루트 볼륨 크기(GiB)
     #[arg(long, value_name = "GIB", requires = "container")]
     size: Option<u32>,
-    /// 컨테이너 안에서 컨테이너를 돌릴 수 있게 한다(격리가 약해진다).
+    /// 컨테이너의 격리: `vm`은 자기 커널을 가진 작은 VM에서, `shared`는 노드의 커널로 돈다. 없으면 켤 수 있는 노드가 있을 때 `vm`,
+    /// 아니면(또는 `--nesting`이면) `shared`다.
+    #[arg(long, value_enum, requires = "container")]
+    isolation: Option<Isolation>,
+    /// 컨테이너 안에서 컨테이너를 돌릴 수 있게 한다(격리가 약해진다). `--isolation vm`에서는 늘 되므로 주지 않는다.
     #[arg(long, requires = "container")]
     nesting: bool,
 }
 
+/// 컨테이너의 격리(계획 176)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum Isolation {
+    Vm,
+    Shared,
+}
+
+/// 격리를 고르지 않은 컨테이너의 것(화면과 같은 규칙). 노드를 읽을 권한이 없으면 안전한 쪽을 고르고 서버가 알린다.
+async fn default_isolation(client: &Client, nesting: bool) -> anyhow::Result<Isolation> {
+    if nesting {
+        return Ok(Isolation::Shared);
+    }
+    let list = match client.get("/nodes").await {
+        Ok(list) => list,
+        Err(e)
+            if e.downcast_ref::<ApiError>()
+                .is_some_and(|api| api.code == "forbidden") =>
+        {
+            return Ok(Isolation::Vm);
+        }
+        Err(e) => return Err(e),
+    };
+    let nodes = list["items"].as_array().cloned().unwrap_or_default();
+    let knows = |n: &Value| {
+        n["status"]["features"]
+            .as_array()
+            .is_some_and(|f| f.iter().any(|f| f == CONTAINER_VM))
+    };
+    let ready = |n: &Value| {
+        n["spec"]["witness"] != true && n["status"]["containers"]["isolation"]["ready"] == true
+    };
+    Ok(if nodes.iter().all(knows) && nodes.iter().any(ready) {
+        Isolation::Vm
+    } else {
+        Isolation::Shared
+    })
+}
+
 /// `POST /vms`의 본문을 `POST /containers`의 것으로: 디스크는 서버가 만들고, 게스트에 적을 값은 스펙 밖에 있다.
-fn container_body(mut body: Value, args: &VmCreate) -> Value {
+fn container_body(mut body: Value, args: &VmCreate, isolation: Isolation) -> Value {
     let spec = body["spec"].as_object_mut().expect("the spec is an object");
-    spec.insert("container".into(), json!({ "nesting": args.nesting }));
+    let mut container = json!({ "nesting": args.nesting });
+    if isolation == Isolation::Vm {
+        container["isolation"] = json!("vm");
+    }
+    spec.insert("container".into(), container);
     if args.start {
         spec.insert("power".into(), json!("running"));
     }
@@ -3535,7 +3582,7 @@ fn nic_body(nic: &NicArg) -> Value {
     "guest_agent", "agent_freeze", "agent_shutdown", "guest_agent_install", "guest_agent_kind",
     "cpu_model", "cpu_flags", "no_cpu_flags", "hardened", "confidential",
     "cpu_policy", "cpu_threads", "emulator_threads", "numa", "numa_memory", "hugepages", "gpus",
-    "no_gpu", "node_group", "node_group_mode", "gpu_policy", "gpu_guest_metrics"
+    "no_gpu", "node_group", "node_group_mode", "gpu_policy", "gpu_guest_metrics", "isolation"
 ])))]
 struct VmSet {
     vm: String,
@@ -3563,6 +3610,9 @@ struct VmSet {
     /// GPU 청구를 모두 뺀다(실행 중이면 다음 켤 때).
     #[arg(long, conflicts_with = "gpus")]
     no_gpu: bool,
+    /// 꺼진 컨테이너를 강한 격리(자기 커널)로 바꾼다. 되돌릴 수 없다.
+    #[arg(long, value_parser = ["vm"])]
+    isolation: Option<String>,
     /// 소켓 수. 실행 중이면 다음 재시작 때 적용한다.
     #[arg(long)]
     sockets: Option<u16>,
@@ -3667,6 +3717,7 @@ impl VmSet {
             || self.cpu.given()
             || self.numa.given()
             || self.changes_gpu()
+            || self.isolation.is_some()
     }
 
     /// GPU 청구·노드 그룹·GPU 정책을 바꾸는지
@@ -3710,6 +3761,10 @@ fn vm_set_spec(current: &Value, args: &VmSet) -> Value {
         spec.remove("gpus");
     }
     let spec = &mut body["spec"];
+    if let Some(isolation) = &args.isolation {
+        // `nesting`은 함께 받지 않는다(자기 커널에서는 늘 된다).
+        spec["container"] = json!({ "isolation": isolation });
+    }
     if let Some(n) = args.sockets {
         spec["cpu"]["sockets"] = json!(n);
     }
@@ -12062,13 +12117,21 @@ async fn vm(
                 return print_vm_check(out, &check, json_out);
             }
             if args.container {
-                let body = container_body(body, &args);
+                let isolation = match args.isolation {
+                    Some(isolation) => isolation,
+                    None => default_isolation(client, args.nesting).await?,
+                };
+                let body = container_body(body, &args, isolation);
                 let task = client
                     .send(client.request(Method::POST, "/containers").json(&body))
                     .await?;
                 // 이미지를 받아 푼다.
                 client.wait_task_for(&task, IMPORT_WAIT).await?;
-                writeln!(out, "container {} created", args.name)?;
+                let kernel = match isolation {
+                    Isolation::Vm => "strong isolation, own kernel",
+                    Isolation::Shared => "shares the kernel of its node",
+                };
+                writeln!(out, "container {} created ({kernel})", args.name)?;
                 return Ok(());
             }
             let r = client.request(Method::POST, "/vms").json(&body);
@@ -25865,7 +25928,10 @@ datastore1  db/db.vmx        error: memsize is missing  -          -    -       
         };
         let mut out = Vec::new();
         vm(&client, cmd, false, &mut out).await.unwrap();
-        assert_eq!(String::from_utf8(out).unwrap(), "container ct created\n");
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            "container ct created (shares the kernel of its node)\n"
+        );
         let seen = seen.lock().unwrap().clone();
         assert_eq!(seen[0].line, "POST /api/v1/containers HTTP/1.1");
         let body = &seen[0].body;
@@ -25888,6 +25954,69 @@ datastore1  db/db.vmx        error: memsize is missing  -          -    -       
             assert!(run(bad).is_err(), "{bad}");
         }
         assert!(Cli::try_parse_from(["oplctl", "vm", "create", "w", "--image", "i"]).is_err());
+    }
+
+    /// 고르지 않으면 화면과 같은 규칙이고, 고르면 노드를 묻지 않는다.
+    #[tokio::test]
+    async fn vm_create_container_prefers_strong_isolation() {
+        let node = |features: Value, ready: bool| {
+            json!({ "name": "n1", "spec": { "witness": false }, "status": { "features": features,
+                "containers": { "ready": true, "isolation": { "ready": ready } } } })
+        };
+        let new = json!(["containers", "container-vm"]);
+        let old = json!(["containers"]);
+        let forbidden = (403, json!({ "code": "forbidden", "message": "no" }));
+        let nodes = |list: Vec<Value>| (200, json!({ "items": list }));
+        let strong = json!({ "nesting": false, "isolation": "vm" });
+        let shared = json!({ "nesting": false });
+        for (answer, more, want, asks) in [
+            (nodes(vec![node(new.clone(), true)]), "", &strong, true),
+            (nodes(vec![node(new.clone(), false)]), "", &shared, true),
+            (
+                nodes(vec![node(new.clone(), true), node(old, false)]),
+                "",
+                &shared,
+                true,
+            ),
+            (forbidden, "", &strong, true),
+            (nodes(vec![]), "--isolation vm", &strong, false),
+            (nodes(vec![]), "--isolation shared", &shared, false),
+        ] {
+            let (client, seen) =
+                crate::fake_api::fake_api(move |method, path| match (method, path) {
+                    ("GET", "/api/v1/nodes") => answer.clone(),
+                    ("POST", "/api/v1/containers") | ("GET", "/api/v1/tasks/t1") => (
+                        200,
+                        json!({ "id": "t1", "status": { "state": "succeeded" } }),
+                    ),
+                    _ => (500, json!({ "code": "internal", "message": "unexpected" })),
+                })
+                .await;
+            let argv = format!(
+                "oplctl vm create ct --container --machine virt --memory 512 --image i --pool p --size 8 {more}"
+            );
+            let Cmd::Vm { cmd } = Cli::try_parse_from(argv.split_whitespace()).unwrap().cmd else {
+                panic!("not a vm command");
+            };
+            vm(&client, cmd, false, &mut Vec::new()).await.unwrap();
+            let seen = seen.lock().unwrap().clone();
+            assert_eq!(seen[0].line.contains("/nodes"), asks, "{more}");
+            let post = seen.iter().find(|r| r.line.starts_with("POST")).unwrap();
+            assert_eq!(&post.body["spec"]["container"], want, "{more}");
+        }
+    }
+
+    #[test]
+    fn vm_set_raises_the_isolation_only() {
+        let ct = json!({ "spec": { "cpu": {}, "container": { "nesting": true } } });
+        let args = vm_set(&["--isolation", "vm"]);
+        assert!(args.changes_spec());
+        assert_eq!(
+            vm_set_spec(&ct, &args)["spec"]["container"],
+            json!({ "isolation": "vm" })
+        );
+        let lower = ["oplctl", "vm", "set", "ct", "--isolation", "shared"];
+        assert!(Cli::try_parse_from(lower).is_err());
     }
 
     #[tokio::test]

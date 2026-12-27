@@ -148,6 +148,9 @@ export function GeneralSection({
     groupNames.unshift(values.haGroup);
   }
   const basic = !advanced;
+  const strong = values.container?.isolation === "vm";
+  // 폼을 열 때 이미 강한 격리였다.
+  const [wasStrong] = useState(strong);
   const body = (
     <>
       {live && !container && (
@@ -218,21 +221,46 @@ export function GeneralSection({
         </Field>
       )}
       {values.container && (
-        <div className="flex flex-col gap-1.5 sm:col-span-2">
-          <div className="flex items-center gap-2">
-            <Switch
-              id="ct-nesting"
-              aria-describedby="ct-nesting-hint"
-              checked={values.container.nesting ?? false}
-              // 켜진 컨테이너의 격리는 바꾸지 못한다(서버의 409).
-              disabled={live}
-              onCheckedChange={(nesting) => onChange({ container: { nesting } })}
-            />
-            <Label htmlFor="ct-nesting">{t("vmForm.nesting")}</Label>
+        <div className="flex flex-col gap-3 sm:col-span-2">
+          <div className="flex flex-col gap-1.5">
+            <div className="flex items-center gap-2">
+              <Switch
+                id="ct-isolation"
+                aria-describedby="ct-isolation-hint"
+                checked={strong}
+                // 켜진 컨테이너의 격리는 바꾸지 못하고(서버의 409), 강한 격리는 되돌리지 못한다(400).
+                disabled={live || wasStrong}
+                onCheckedChange={(on) => onChange({ container: on ? { isolation: "vm" } : {} })}
+              />
+              <Label htmlFor="ct-isolation">{t("vms.isolationStrong")}</Label>
+            </div>
+            <p id="ct-isolation-hint" className="text-xs text-muted-foreground">
+              {t(
+                wasStrong
+                  ? "vmForm.isolationKept"
+                  : live
+                    ? "vmForm.nestingRunning"
+                    : "vmForm.isolationHint",
+              )}
+            </p>
           </div>
-          <p id="ct-nesting-hint" className="text-xs text-muted-foreground">
-            {t(live ? "vmForm.nestingRunning" : "vmForm.nestingHint")}
-          </p>
+          {!strong && (
+            <div className="flex flex-col gap-1.5">
+              <div className="flex items-center gap-2">
+                <Switch
+                  id="ct-nesting"
+                  aria-describedby="ct-nesting-hint"
+                  checked={values.container.nesting ?? false}
+                  disabled={live}
+                  onCheckedChange={(nesting) => onChange({ container: { nesting } })}
+                />
+                <Label htmlFor="ct-nesting">{t("vmForm.nesting")}</Label>
+              </div>
+              <p id="ct-nesting-hint" className="text-xs text-muted-foreground">
+                {t(live ? "vmForm.nestingRunning" : "vmForm.nestingHint")}
+              </p>
+            </div>
+          )}
         </div>
       )}
       {!container && (

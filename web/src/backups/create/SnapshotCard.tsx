@@ -15,6 +15,7 @@ import { nameFrom } from "@/composer/suggest";
 import { SnapshotReserve } from "@/storage/SanVmParts";
 import { trackTask } from "@/tasks/tasks";
 import { isConfidential } from "@/vms/confidential";
+import { strongContainer } from "@/vms/container";
 import { memoryMatchesBoot } from "@/vms/hotplug";
 import { descriptionError, snapshotNameError, snapshotSupport, volumeDisk } from "@/vms/snapshots";
 
@@ -114,6 +115,11 @@ export function SnapshotCard({ vm, onClose }: { vm: Vm; onClose(): void }) {
             )}
             {reason !== null && (
               <p className="basis-full text-xs text-muted-foreground">{t(reason)}</p>
+            )}
+            {strongContainer(vm) && vm.status.phase === "running" && (
+              <p className="basis-full text-xs text-muted-foreground">
+                {t("vms.containerStrongGuest")}
+              </p>
             )}
             {/* 공유 LVM qcow2 디스크면 VG에서 더 잡을 몫(계획 91 — 서버 dry_run, 메모리마다 다시 물음) */}
             <SnapshotReserve vm={vm} memory={reason === null && v.memory} />

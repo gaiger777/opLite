@@ -2365,6 +2365,7 @@ mod tests {
                 "cluster-rename",
                 "ovn-pins",
                 "containers",
+                "container-vm",
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);

@@ -22,6 +22,7 @@ import {
 import { Tabs, TabsContent } from "@/components/ui/tabs";
 import { VmGpuTab } from "@/gpu/tabs";
 import { PermissionsPanel } from "@/permissions/lazyPanel";
+import { strongContainer } from "@/vms/container";
 import { HardwareTab } from "@/vms/detail/HardwareTab";
 import { HistoryTab } from "@/vms/detail/HistoryTab";
 import { OverviewTab } from "@/vms/detail/OverviewTab";
@@ -143,7 +144,9 @@ export function VmDetailPage() {
         <TabsContent value="guest">
           {/* 탭을 열 때만 묻는다. */}
           {tab === "guest" && vm.spec.container && (
-            <p className="pt-2 text-sm text-muted-foreground">{t("vms.containerGuest")}</p>
+            <p className="pt-2 text-sm text-muted-foreground">
+              {t(strongContainer(vm) ? "vms.containerStrongGuest" : "vms.containerGuest")}
+            </p>
           )}
           {tab === "guest" && !vm.spec.container && (
             <div className="flex flex-col gap-6 pt-2">

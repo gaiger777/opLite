@@ -23,6 +23,7 @@ import { BackupPoolCard } from "@/storage/create/BackupPoolCard";
 import { BackupRawHint } from "@/storage/SanVmParts";
 import { trackTask } from "@/tasks/tasks";
 import { isBusy, isStopped } from "@/vms/actions";
+import { strongContainer } from "@/vms/container";
 import { validName } from "@/vms/form";
 
 interface NowValues {
@@ -297,6 +298,10 @@ export function BackupNowCard({
             ? "protectCreate.backups.createDescription"
             : "protectCreate.backups.runningDescription",
         )}
+        {shown &&
+          strongContainer(shown) &&
+          !isStopped(shown) &&
+          ` ${t("vms.containerStrongGuest")}`}
       </p>
     </div>
   );
