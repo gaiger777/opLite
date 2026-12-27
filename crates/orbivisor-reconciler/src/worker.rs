@@ -1698,6 +1698,8 @@ impl Worker {
         if vm.spec.ft.is_some() || vm.status.ft.is_some() {
             let ready = match &self.config.ft {
                 Some(guard) => guard.before_start(&spec).await,
+                // 이중화를 끈 VM에는 짝이 없는 기록만 남는다.
+                None if vm.spec.ft.is_none() && !vm.status.ft_busy() => Ok(()),
                 None => Err("this node cannot run fault tolerant VMs".into()),
             };
             if let Err(reason) = ready {

@@ -216,6 +216,7 @@ pub(crate) async fn create_task_with_id(
 ) -> Result<Task, ApiError> {
     check_shared_disks(cluster, &op, target)?;
     crate::containers::check_op(cluster, &op, target)?;
+    crate::ft_api::check_op(cluster, &op, target)?;
     // 템플릿 Task와 새 칸은 옛 노드가 풀지 못한다(계획 58). 경로마다 검증 전에 보지만, 빠뜨린 길이 없게 여기서도 본다.
     if op.needs_templates() {
         crate::cluster::require_feature(cluster, orbivisor_types::node::TEMPLATES)?;
@@ -1089,6 +1090,8 @@ fn queue(ctx: &Ctx, task: &Task) -> Option<Uuid> {
                 | TaskOp::VmMoveCold { .. }
                 | TaskOp::VmGuestAgentUpdate
                 | TaskOp::VmFtProtect
+                | TaskOp::VmFtDisable
+                | TaskOp::VmFtTestFailover
         );
         let backup_queue = matches!(
             task.spec.op,
@@ -1210,6 +1213,8 @@ async fn execute(ctx: &Ctx, task: Task, resume: bool) {
             | TaskOp::VmFleetMigrate { .. }
             // 이중화 시작(계획 177)도 디스크·메모리 크기만큼 걸리고 단계마다 한도가 있다.
             | TaskOp::VmFtProtect
+            // 마지막에 넘어간 쓰기를 디스크에 합치기를 기다린다.
+            | TaskOp::VmFtDisable
             // 에이전트 넣기(계획 96-8)는 도우미 부팅·답마다 한도가 있다.
             | TaskOp::VmTemplateTools
             // 꺼진 채 클러스터 사이 옮기기(계획 90-8)도 디스크 크기만큼 보낸다(확정 모호는 `COMMIT_WAIT`).
@@ -1928,6 +1933,12 @@ async fn perform(ctx: &Ctx, task: &Task, resume: bool) -> Result<Option<String>,
         // 꺼서 옮기기(계획 94-5)
         TaskOp::VmMoveCold { node } => Box::pin(move_cold::run(ctx, task, *node)).await,
         TaskOp::VmFtProtect => Box::pin(ft_protect::run(ctx, task)).await,
+        TaskOp::VmFtDisable => Box::pin(ft_protect::disable(ctx, id)).await,
+        TaskOp::VmFtTestFailover => {
+            let ft = ctx.config.ft.as_ref();
+            let ft = ft.ok_or("this node cannot run fault tolerant VMs")?;
+            ft.yield_to_partner(id).await.map_err(|why| why.to_string())
+        }
         TaskOp::VmEncrypt { provider } => {
             Box::pin(encrypt::run(ctx, task, Some(provider.as_str()))).await
         }
@@ -2410,6 +2421,7 @@ async fn check_iso_source(source: &Path) -> Result<(), String> {
 
 async fn delete_volume(ctx: &Ctx, task: Uuid, id: Uuid) -> Result<(), String> {
     check_deletable(ctx, id)?;
+    ft_protect::until_free(ctx, id).await?;
     // 풀의 `wipe_on_delete`(계획 127-5)대로 남은 데이터를 지운다. 지우는 동안 API는 이 볼륨을 붙이거나 찍거나 복사·옮기지
     // 않지만(끝나지 않은 지우기 Task가 막는다) 오래 걸리므로 저장소에서 지우기 바로 전에 다시 본다.
     wipe_volume_for_delete(ctx, task, id)

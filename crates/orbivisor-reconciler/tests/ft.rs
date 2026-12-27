@@ -266,6 +266,25 @@ async fn a_node_without_the_guard_does_not_start_ft_vms() {
     assert!(env.hv.launches().is_empty());
 }
 
+/// 이중화를 끈 VM에 남은 기록은 이중화를 못 하는 노드에서도 켜는 것을 막지 않는다. 합칠 것이 남았으면 막는다.
+#[tokio::test]
+async fn a_vm_with_fault_tolerance_off_starts_anywhere() {
+    let env = Env::start_with(|_| {}).await;
+    for (merge_left, name) in [(false, "off"), (true, "left")] {
+        let mut vm = vm(name, env.node);
+        let mut ft = FtStatus::new(uuid::Uuid::now_v7());
+        ft.overlay = merge_left.then(|| FtOverlay {
+            node: ft.primary,
+            disks: vec![],
+        });
+        vm.status.ft = Some(ft);
+        env.create(&vm).await;
+        settle().await;
+        let runs = env.get(vm.id).status.phase == VmPhase::Running;
+        assert_eq!(runs, !merge_left, "{name}");
+    }
+}
+
 /// 기록은 관리자의 것이다. 켜기 직전에 바뀐 기록을 작업자가 걸음 처음에 읽은 것으로 되돌리지 않는다.
 #[tokio::test]
 async fn the_worker_never_writes_the_record_back() {

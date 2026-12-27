@@ -197,6 +197,8 @@ pub fn container_allows(op: &TaskOp) -> bool {
         | TaskOp::VmTemplateTools
         | TaskOp::VmGuestAgentUpdate
         | TaskOp::VmFtProtect
+        | TaskOp::VmFtDisable
+        | TaskOp::VmFtTestFailover
         | TaskOp::VmFirmwareReset { .. }
         | TaskOp::VmEncrypt { .. }
         | TaskOp::VmDecrypt

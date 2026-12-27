@@ -8823,6 +8823,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/vms/{key}/ft": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * 무중단 이중화를 켜거나 보조의 자리를 바꾼다(계획 177). 다른 노드에 디스크를 하나 더 만들고 같은 VM을 함께 돌려, 노드 하나를 잃어도 재부팅 없이
+         *     이어진다. 함께 쓸 수 없는 것이 있으면 409 `ft_conflict`(`details.conflicts`에 이름), 걸리는 Task가 돌면 409 `vm_busy`다. 켜져 있는 VM은 다시
+         *     시작해야 이중화가 시작된다(응답 헤더 `orbivisor-warning`). 권한은 `vm.config`와 보조의 디스크를 둘 풀의 `storage.allocate`, `secondary_node`를
+         *     정하면 `vm.migrate`다. 모든 노드가 `vm-ft`를 알아야 한다(409 `cluster_upgrading`).
+         */
+        put: operations["enable_ft"];
+        post?: never;
+        /**
+         * 무중단 이중화를 끈다. 이중화한 적이 있으면 짝을 풀고 보조의 디스크를 지우는 Task(`vm-ft-disable`, 202)를, 없으면 VM(200)을 돌려준다. VM은 켜진
+         *     채다. 보조였던 노드가 꺼져 있으면 그 디스크는 노드가 돌아온 뒤 지워진다. 켜져 있지 않으면 409 `ft_off`다.
+         */
+        delete: operations["disable_ft"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/vms/{key}/ft/pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 이중화를 잠시 푼다. VM은 지금 도는 노드에서 혼자 돌고, `ft/resume`까지 다시 이중화하지 않는다. 이미 풀었으면 409 `ft_state`다. */
+        post: operations["pause_ft"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/vms/{key}/ft/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 사용자가 푼 이중화를 다시 시작하게 한다. 푼 적이 없으면 409 `ft_state`다. */
+        post: operations["resume_ft"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/vms/{key}/ft/test-failover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 노드를 잃은 것처럼 VM을 보조로 넘겨 본다(202, Task `vm-ft-test-failover`). 손님은 재부팅되지 않고 1초쯤 끊긴다. 보호되고 있지 않으면 409
+         *     `ft_state`다.
+         */
+        post: operations["test_ft_failover"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/vms/{key}/guest": {
         parameters: {
             query?: never;
@@ -36770,6 +36850,12 @@ export interface components {
             kind: "vm-ft-protect";
         } | {
             /** @enum {string} */
+            kind: "vm-ft-disable";
+        } | {
+            /** @enum {string} */
+            kind: "vm-ft-test-failover";
+        } | {
+            /** @enum {string} */
             kind: "state-backup";
         } | {
             draft: components["schemas"]["ContainerDraft"];
@@ -59066,6 +59152,170 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Resource"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    enable_ft: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VmFt"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    /** @description the VM must be restarted (only when it runs) */
+                    "orbivisor-warning"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_VmSpec_VmStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    disable_ft: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_VmSpec_VmStatus"];
+                };
+            };
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    pause_ft: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_VmSpec_VmStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    resume_ft: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_VmSpec_VmStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    test_ft_failover: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
                 };
             };
             "4XX": {

@@ -337,6 +337,7 @@ fn adapt_spec(
     }
     // 복제 대상은 원본 클러스터의 노드다: 늘 버린다.
     spec.replication.clear();
+    spec.ft = None;
     Ok(())
 }
 

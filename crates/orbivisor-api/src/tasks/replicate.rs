@@ -630,6 +630,7 @@ fn copied_spec(got: &VmSpec) -> VmSpec {
 fn expected_spec(local: &VmSpec, got: &VmSpec) -> VmSpec {
     let mut spec = copied_spec(local);
     spec.replication.clear();
+    spec.ft = None;
     if got.cpu.max_vcpus.is_none() && got.max_memory_mib.is_none() {
         spec.cpu.max_vcpus = None;
         spec.max_memory_mib = None;

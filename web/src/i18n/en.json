@@ -655,6 +655,8 @@
       "volume-move": "Move volume {{target}} to {{pool}}",
       "vm-batch-create": "Create VMs from {{target}}",
       "vm-ft-protect": "Start fault tolerance of {{target}}",
+      "vm-ft-disable": "Turn off fault tolerance of {{target}}",
+      "vm-ft-test-failover": "Test failover of {{target}}",
       "vm-guest-agent-update": "Update the agent of {{target}}",
       "ceph-rolling-restart": "Ceph rolling restart",
       "ceph-node-restart": "Restart Ceph on {{node}}",

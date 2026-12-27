@@ -107,6 +107,7 @@ pub async fn set_volume_shared(
             ));
         }
         for vm in &users {
+            crate::ft_api::check_free(vm)?;
             if vm.spec.template {
                 return Err(ApiError::conflict(
                     "shared_disk",

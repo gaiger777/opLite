@@ -4,6 +4,7 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::task::TaskOp;
 use crate::vm::VmSpec;
 
 /// FT VM의 vCPU·디스크·NIC 한도
@@ -191,6 +192,8 @@ pub enum FtEvent {
     },
     /// HA나 관리자가 VM을 옮긴 노드가 자기를 주로 적는다. 부르는 쪽이 `spec.node`를 확인한다.
     Rehome,
+    /// 이중화를 껐다. 푼 뒤에만 되고, 회차는 남긴다: 0부터 다시 세면 늦게 돌아온 노드가 옛 회차의 보조를 가리지 못한다.
+    Off,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -318,6 +321,15 @@ pub fn step(cur: &FtStatus, by: Uuid, epoch: u64, ev: &FtEvent) -> Result<FtStat
             next.replicas = replicas.clone();
         }
         (FtState::Seeding, FtEvent::Protect) => next.state = FtState::Protected,
+        (FtState::Paused { task: None }, FtEvent::Off) => {
+            if cur.overlay.is_some() {
+                return Err(FtRefusal::MergePending);
+            }
+            next = FtStatus {
+                epoch: cur.epoch,
+                ..FtStatus::new(by)
+            };
+        }
         (_, FtEvent::Merged) if cur.overlay.is_some() => next.overlay = None,
         (
             FtState::Unprotected { .. } | FtState::Seeding | FtState::Solo { .. },
@@ -342,7 +354,133 @@ pub fn step(cur: &FtStatus, by: Uuid, epoch: u64, ev: &FtEvent) -> Result<FtStat
     Ok(next)
 }
 
+/// FT VM(이나 그 디스크)에 Task를 만들어도 되는지
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FtRule {
+    Allowed,
+    /// 이중화를 푼 뒤에만
+    PausesFirst,
+    /// 이중화를 꺼야
+    Refused,
+}
+
+/// 새 작업을 더하면 여기서 정하기 전에는 컴파일되지 않는다. 디스크·장치·노드를 바꾸거나 디스크의 한 시점을 잡는 것은 두 노드가 함께 하지 못한다.
+pub fn ft_allows(op: &TaskOp) -> FtRule {
+    match op {
+        TaskOp::VmBackup { .. } => FtRule::PausesFirst,
+        TaskOp::VmMigrate { .. }
+        | TaskOp::VmReplicate { .. }
+        | TaskOp::BackupApiSession { .. }
+        | TaskOp::VmTemplateTools
+        | TaskOp::VmFirmwareReset { .. }
+        | TaskOp::VmEncrypt { .. }
+        | TaskOp::VmDecrypt
+        | TaskOp::VmExport { .. }
+        | TaskOp::VmFleetMigrate { .. }
+        | TaskOp::VmFleetMove { .. }
+        | TaskOp::VmHotplug
+        | TaskOp::VmMoveCold { .. }
+        | TaskOp::VmClone { .. }
+        | TaskOp::VmUntemplate
+        | TaskOp::SnapshotCreate { .. }
+        | TaskOp::SnapshotRevert { .. }
+        | TaskOp::SnapshotDelete { .. }
+        | TaskOp::NetworkMigrate { .. }
+        | TaskOp::VolumeResize { .. }
+        | TaskOp::VolumeMove { .. }
+        | TaskOp::VolumeDelete
+        | TaskOp::VolumeFlatten
+        | TaskOp::VolumeSnapshot
+        | TaskOp::VolumeSnapshotDelete
+        | TaskOp::VolumeCopy { .. } => FtRule::Refused,
+        TaskOp::BackupLiveRestore { .. }
+        | TaskOp::FileRestoreToGuest { .. }
+        | TaskOp::VmGuestAgentUpdate
+        | TaskOp::VmFtProtect
+        | TaskOp::VmFtDisable
+        | TaskOp::VmFtTestFailover
+        | TaskOp::VmStart
+        | TaskOp::VmStop
+        | TaskOp::VmForceStop
+        | TaskOp::VmReboot
+        | TaskOp::VmHaRecover { .. }
+        | TaskOp::BackupRestore { .. }
+        | TaskOp::ContainerCreate { .. }
+        | TaskOp::VolumeCreate
+        | TaskOp::VolumeImport { .. }
+        | TaskOp::VolumeImportPoolFile { .. }
+        | TaskOp::VolumeDownload { .. }
+        | TaskOp::BackupDelete
+        | TaskOp::BackupReplicate { .. }
+        | TaskOp::VmImport { .. }
+        | TaskOp::VmImportDelete
+        | TaskOp::NodeUpdateCheck
+        | TaskOp::NodeUpgrade
+        | TaskOp::NodeUpdatePrepare { .. }
+        | TaskOp::NodePackageInstall { .. }
+        | TaskOp::NodeRestart { .. }
+        | TaskOp::NodeCpuProbe
+        | TaskOp::NodeDrain
+        | TaskOp::NodePowerOff { .. }
+        | TaskOp::NodeLeaseLost { .. }
+        | TaskOp::NodeStandby
+        | TaskOp::NodeWake { .. }
+        | TaskOp::HaCheck { .. }
+        | TaskOp::HaCheckObserve { .. }
+        | TaskOp::BondDegraded { .. }
+        | TaskOp::CephInit
+        | TaskOp::CephMonAdd
+        | TaskOp::CephMgrAdd
+        | TaskOp::CephOsdAdd { .. }
+        | TaskOp::CephPoolCreate { .. }
+        | TaskOp::CephClientInstall
+        | TaskOp::CephOsdRemove { .. }
+        | TaskOp::CephOsdReplace { .. }
+        | TaskOp::CephMonRemove
+        | TaskOp::CephMgrRemove
+        | TaskOp::CephRollingRestart { .. }
+        | TaskOp::CephNodeRestart { .. }
+        | TaskOp::CephPoolChange { .. }
+        | TaskOp::CephCrushSync { .. }
+        | TaskOp::CephKeyRotate { .. }
+        | TaskOp::CephKeyRevoke { .. }
+        | TaskOp::CpuBaseline { .. }
+        | TaskOp::SdnInit { .. }
+        | TaskOp::SdnCentralAdd
+        | TaskOp::SdnCentralRemove
+        | TaskOp::SdnCentralKick { .. }
+        | TaskOp::SdnChassisInstall
+        | TaskOp::SdnLockdown { .. }
+        | TaskOp::BackupStoreInit
+        | TaskOp::BackupStoreGc
+        | TaskOp::BackupStoreVerify { .. }
+        | TaskOp::BackupStoreScan
+        | TaskOp::BackupStoreRecover { .. }
+        | TaskOp::BackupConvert { .. }
+        | TaskOp::BackupCopy { .. }
+        | TaskOp::FileRestoreSession { .. }
+        | TaskOp::VmwareSync { .. }
+        | TaskOp::VmwareCutover
+        | TaskOp::VmwareRevert
+        | TaskOp::VmwareCleanup { .. }
+        | TaskOp::VmExportDelete
+        | TaskOp::Apply { .. }
+        | TaskOp::AcmeOrder { .. }
+        | TaskOp::FlowSuggest
+        | TaskOp::FlowSuggestionApply
+        | TaskOp::VmBatchCreate { .. }
+        | TaskOp::StateBackup => FtRule::Allowed,
+    }
+}
+
 impl crate::vm::VmStatus {
+    /// 두 노드가 함께 돌리거나, 이긴 노드에 합칠 것이 남았다.
+    pub fn ft_busy(&self) -> bool {
+        self.ft.as_ref().is_some_and(|ft| {
+            matches!(ft.state, FtState::Seeding | FtState::Protected) || ft.overlay.is_some()
+        })
+    }
+
     /// 이중화 기록이 누가 돌릴지 정하는 중인지([`FtStatus::decides`])
     pub fn ft_decides(&self) -> bool {
         self.ft.as_ref().is_some_and(FtStatus::decides)
@@ -362,6 +500,8 @@ impl VmSpec {
         let vcpus = self.cpu.max_vcpus.map_or(0, u32::from);
         [
             ("vcpus", self.cpu.vcpus().max(vcpus) <= MAX_FT_VCPUS),
+            // 디스크가 없으면 이긴 노드에 합칠 것도 없어, 스펙이 따라오기 전에 옛 노드가 VM을 다시 켤 수 있다.
+            ("no_disks", !self.disks.is_empty()),
             ("disks", self.disks.len() <= MAX_FT_DISKS),
             ("nics", self.nics.len() <= MAX_FT_NICS),
             // QEMU의 네트워크 필터는 큐가 여럿인 netdev에 붙지 않는다.
@@ -384,6 +524,10 @@ impl VmSpec {
             ("encryption", self.encryption.is_none()),
             ("hardened", !self.hardened),
             ("confidential", self.confidential.is_none()),
+            ("template", !self.template),
+            // 스냅샷과 복제본은 옛 주의 디스크에만 있어 넘어간 뒤에는 쓸 수 없다.
+            ("snapshot_schedule", self.snapshot_schedule.is_none()),
+            ("replication", self.replication.is_empty()),
         ]
         .into_iter()
         .filter(|(_, ok)| !ok)
@@ -740,6 +884,31 @@ mod tests {
         assert!(!crate::node::FEATURES.contains(&crate::node::VM_FT));
     }
 
+    /// 끄면 짝은 잊고 회차는 남는다. 합칠 것이 있거나 풀지 않았으면 끄지 못한다.
+    #[test]
+    fn turning_off_keeps_the_epoch() {
+        let off = |cur: &FtStatus| step(cur, A, cur.epoch, &FtEvent::Off);
+        let mut cur = at(USER);
+        let next = off(&cur).unwrap();
+        let clean = FtStatus {
+            epoch: cur.epoch,
+            ..FtStatus::new(A)
+        };
+        assert_eq!(next, clean);
+        cur.overlay = Some(FtOverlay {
+            node: A,
+            disks: vec![DISK],
+        });
+        assert_eq!(off(&cur), Err(FtRefusal::MergePending));
+        for state in [
+            FtState::Protected,
+            FtState::Seeding,
+            FtState::Paused { task: Some(TASK) },
+        ] {
+            assert_eq!(off(&at(state)), Err(FtRefusal::WrongState));
+        }
+    }
+
     #[test]
     fn ft_conflicts() {
         assert!(spec(|_| {}).ft_conflicts().is_empty());
@@ -748,6 +917,7 @@ mod tests {
         type Tweak = Box<dyn FnOnce(&mut serde_json::Value)>;
         let cases: Vec<(&str, Tweak)> = vec![
             ("vcpus", Box::new(|j| j["cpu"]["cores"] = 5.into())),
+            ("no_disks", Box::new(|j| j["disks"] = json!([]))),
             ("vcpus", Box::new(|j| j["cpu"]["max_vcpus"] = 8.into())),
             (
                 "disks",
@@ -781,6 +951,15 @@ mod tests {
             (
                 "confidential",
                 Box::new(|j| j["confidential"] = "tdx".into()),
+            ),
+            ("template", Box::new(|j| j["template"] = true.into())),
+            (
+                "snapshot_schedule",
+                Box::new(|j| j["snapshot_schedule"] = json!({ "every": "daily", "keep": 3 })),
+            ),
+            (
+                "replication",
+                Box::new(|j| j["replication"] = json!([{ "node": B }])),
             ),
         ];
         for (name, tweak) in cases {

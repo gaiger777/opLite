@@ -70,6 +70,7 @@ mod flows;
 mod folders;
 mod forecast;
 pub mod ft;
+mod ft_api;
 mod ft_secondary;
 #[cfg(test)]
 mod gpu_equivalence;
@@ -785,6 +786,10 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(vms::move_vm))
         .routes(routes!(vms::cdrom_media))
         .routes(routes!(vms::set_vm_ha))
+        .routes(routes!(ft_api::enable_ft, ft_api::disable_ft))
+        .routes(routes!(ft_api::pause_ft))
+        .routes(routes!(ft_api::resume_ft))
+        .routes(routes!(ft_api::test_ft_failover))
         .routes(routes!(vm_disks::attach_disk))
         .routes(routes!(vm_disks::detach_disk))
         .routes(routes!(vms::replicate_vm))

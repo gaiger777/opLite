@@ -703,6 +703,7 @@ pub(super) async fn create_vm(
     new.spec.snapshot_schedule = None;
     // 복제 대상과 그 복제본은 원본 VM의 것이다. 새 VM은 복제 없이 만든다.
     new.spec.replication.clear();
+    new.spec.ft = None;
     // GPU 청구는 복사하되 수동 고정 장치(`device`)는 뺀다(새 VM — 복제·배포·복원 — 이 같은 장치를 잡지 않게, 계획 94-5).
     for g in &mut new.spec.gpus {
         g.device = None;

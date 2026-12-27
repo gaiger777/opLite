@@ -626,6 +626,11 @@ pub enum TaskOp {
     /// 대상 VM의 무중단 이중화(계획 177)를 시작한다: 보조 노드에 디스크를 만들고 보조를 띄워 디스크와 메모리를 옮긴 뒤 보호됨으로 적는다. VM이
     /// 도는 노드에서 돈다. 이어 가지 않는다(끊기면 VM은 보호되지 않은 채 그대로 돈다). 기능 `vm-ft`가 모든 노드에 있을 때만 만든다.
     VmFtProtect,
+    /// 대상 VM의 무중단 이중화를 끈다: 짝을 풀고 합칠 것을 다 합친 뒤 설정과 보조의 디스크를 지운다. 주 노드에서 돌고 VM은 켜진 채다. 이어 가지
+    /// 않는다(다시 부르면 남은 일을 한다).
+    VmFtDisable,
+    /// 대상 VM을 일부러 보조로 넘겨 본다. 주 노드에서 돈다. 이어 가지 않는다.
+    VmFtTestFailover,
     /// 클러스터 상태 백업(계획 143-2): 상태 전체를 봉인해 대상 `StateBackup` 설정의 백업 저장소에 쓰고 보관 개수를 넘는 오래된
     /// 파일을 지운다. 저장소를 쓸 수 있는 노드에서 돈다. 기능 `state-backup`이 모든 노드에 있을 때만 만든다.
     StateBackup,
@@ -919,7 +924,10 @@ impl TaskOp {
 
     /// 무중단 이중화(계획 177, `node::VM_FT`)를 모르는 노드가 풀지 못하는 Task인지
     pub fn needs_ft(&self) -> bool {
-        matches!(self, TaskOp::VmFtProtect)
+        matches!(
+            self,
+            TaskOp::VmFtProtect | TaskOp::VmFtDisable | TaskOp::VmFtTestFailover
+        )
     }
 
     /// 에이전트 넣기(계획 96-8, `node::GUEST_TOOLS_INJECT`)를 모르는 노드가 풀지 못하는 Task인지

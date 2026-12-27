@@ -672,6 +672,90 @@ impl FtManager {
         }
     }
 
+    /// 이중화를 끈다: 풀고, 짝의 흔적과 합칠 것을 다 치운 뒤, 설정을 지우고 짝이 없는 기록을 남긴다. 도는 손님은 그대로 돈다.
+    pub async fn turn_off(&self, vm: Uuid) -> Result<(), FtReason> {
+        let me = self.cluster.id().0;
+        let free = FtState::Paused { task: None };
+        let Some(ft) = self.ft(vm).map_err(FtReason::failed)? else {
+            return self.clear_wish(vm).await.map_err(FtReason::failed);
+        };
+        // 시작하던 Task는 이 기록을 보고 손을 뗀다.
+        if ft.state != free {
+            let pause = FtEvent::Pause { task: None };
+            let paused = self.record(vm, ft.epoch, pause).await;
+            paused.map_err(FtReason::failed)?;
+        }
+        let _turn = self.turn(vm).await;
+        let deadline = Instant::now() + SETTLE_WAIT;
+        let ft = loop {
+            let ft = self.ft(vm).map_err(FtReason::failed)?;
+            let ft = ft.ok_or_else(|| FtReason::failed("the VM is gone"))?;
+            if ft.primary != me || ft.state != free {
+                return Err(FtReason::failed(FtRefusal::WrongState));
+            }
+            match self.guest(vm) {
+                Some(g) if g.settled == Some(ft.epoch) && ft.overlay.is_none() => break ft,
+                None if ft.overlay.is_none() => break ft,
+                None => {
+                    return Err(FtReason::failed(
+                        "the last failover is not merged into the disks yet; start the VM and try again",
+                    ));
+                }
+                Some(_) => {}
+            }
+            let step = self.go_on(vm).await;
+            if Instant::now() >= deadline {
+                step.map_err(FtReason::failed)?;
+                return Err(FtReason::failed("cannot clear the pair of the VM in time"));
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        };
+        self.clear_wish(vm).await.map_err(FtReason::failed)?;
+        let off = self.record(vm, ft.epoch, FtEvent::Off).await;
+        off.map(drop).map_err(FtReason::failed)
+    }
+
+    async fn clear_wish(&self, vm: Uuid) -> Result<(), RecordError> {
+        loop {
+            let current = self.cluster.get::<VmSpec>(vm)?;
+            let current = current.ok_or(RecordError::NoRecord)?;
+            if current.spec.ft.is_none() {
+                return Ok(());
+            }
+            let mut spec = current.spec;
+            spec.ft = None;
+            let write = self
+                .cluster
+                .update_spec(vm, Some(current.revision), current.labels, &spec);
+            self.written(write.await).await?;
+        }
+    }
+
+    /// 이 노드의 진 쪽이나 풀린 보조가 볼륨 `volume`을 놓기를 기다린다.
+    pub async fn until_free(&self, vm: Uuid, volume: Uuid) -> Result<(), FtReason> {
+        let me = self.cluster.id().0;
+        let deadline = Instant::now() + SETTLE_WAIT;
+        loop {
+            let Some(guest) = self.guest(vm) else {
+                return Ok(());
+            };
+            let ft = self.ft(vm).map_err(FtReason::failed)?;
+            let busy = match &guest.seat {
+                Some(volumes) => volumes.contains(&volume),
+                None => ft.is_some_and(|ft| ft.primary != me),
+            };
+            if !busy {
+                return Ok(());
+            }
+            if Instant::now() >= deadline {
+                return Err(FtReason::failed(
+                    "the second copy of the VM still uses the volume",
+                ));
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
     async fn set_gate(&self, guest: &Guest, gate: Gate) -> Result<(), FtError> {
         if guest.gate != Some(gate) {
             self.driver.gate(&guest.spec, gate).await?;

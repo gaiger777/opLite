@@ -613,6 +613,7 @@ pub(crate) fn prepare_with(
             )));
         }
         crate::containers::check_volume(spec, volume)?;
+        crate::ft_api::check_attach(&inv.vms, volume)?;
         if volume.status.phase != VolumePhase::Ready {
             return Err(ApiError::conflict(
                 "volume_not_ready",
@@ -678,6 +679,7 @@ pub(crate) fn prepare_with(
             )));
         }
     }
+    crate::ft_api::check_conflicts(&state.cluster, id, spec, &inv)?;
     let current = inv.vms.iter().find(|v| v.id == id);
     hash_password(spec, current, !planned.preview)?;
     keep_masked_data(spec, current)?;
@@ -1163,6 +1165,7 @@ pub(crate) fn check_attachments(
             }
         }
     }
+    crate::ft_api::check_use(state, principal, spec, current)?;
     check_gpu_use(state, principal, spec, current)?;
     check_node_group_use(state, principal, spec, current)?;
     check_allowed_addresses(state, principal, spec, current)
@@ -2142,7 +2145,7 @@ pub(crate) fn default_machine(nodes: &[Node], node: Option<Uuid>) -> Result<Mach
 }
 
 /// [`user_data_warning`]이 있으면 그 응답 헤더
-fn warning_header(spec: &VmSpec) -> HeaderMap {
+pub(crate) fn warning_header(spec: &VmSpec) -> HeaderMap {
     let mut headers = HeaderMap::new();
     if let Some(warning) = user_data_warning(spec) {
         headers.insert(WARNING, HeaderValue::from_static(warning));
@@ -2249,6 +2252,8 @@ pub async fn update_vm(
         // PUT이 템플릿을 보통 VM으로 만들지 않게 저장된 값을 둔다.
         let mut spec = req.spec.clone();
         spec.template = current.spec.template;
+        // 이중화도 그 경로(`/vms/{key}/ft`)로만 켜고 끈다.
+        spec.ft = current.spec.ft.clone();
         Ok((spec, req.labels.clone()))
     })
     .await
@@ -2345,6 +2350,7 @@ pub(crate) async fn write_spec(
         next.labels = labels;
         prepare(state, &mut next, &scoring.scorer())?;
         let (mut spec, labels) = (next.spec, next.labels);
+        crate::ft_api::check_edit(&current, &spec)?;
         // 켜진 VM의 NIC 주소 바꾸기(계획 128): 옛 주소를 함께 받는 전환을 서버가 정한다(요청의 칸은 버림). 모든 노드가
         // `live-nic-ip`를 알지 않으면 지금처럼 409 `vm_running`.
         crate::ip_transition::apply(
@@ -3164,6 +3170,9 @@ pub async fn delete_vm(
     crate::permissions::drop_orphans(&state.cluster).await;
     // 이 VM에 붙은 유동 IP를 뗀다(계획 66 §9.5).
     crate::routing::detach_vm(&state, vm.id).await;
+    if let Err(e) = crate::tasks::ft_protect::drop_unused(&state.cluster, vm.id).await {
+        tracing::warn!(vm = %vm.id, error = %e, "cannot remove the volumes of the secondary of a deleted VM");
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -4578,6 +4587,10 @@ pub(crate) async fn modify_spec(
         if spec == vm.spec {
             return Ok(vm);
         }
+        // 꺼진 VM을 켤 때 고른 노드는 기록이 따라간다.
+        let mut picked = spec.clone();
+        picked.node = vm.spec.node;
+        crate::ft_api::check_edit(&vm, &picked)?;
         match state
             .cluster
             .update_spec(id, Some(vm.revision), vm.labels.clone(), &spec)

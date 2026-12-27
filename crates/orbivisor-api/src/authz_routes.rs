@@ -608,6 +608,12 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     ("POST", "/vms/{key}/cdrom", Object(Vm, VmConfig)),
     // HA 켜기·끄기(계획 135): 고치기와 같은 권한
     ("POST", "/vms/{key}/ha", Object(Vm, VmConfig)),
+    // 무중단 이중화(계획 177): 보조의 풀과 노드는 핸들러가 더 본다. 넘겨 보기는 전원처럼
+    ("PUT", "/vms/{key}/ft", Object(Vm, VmConfig)),
+    ("DELETE", "/vms/{key}/ft", Object(Vm, VmConfig)),
+    ("POST", "/vms/{key}/ft/pause", Object(Vm, VmConfig)),
+    ("POST", "/vms/{key}/ft/resume", Object(Vm, VmConfig)),
+    ("POST", "/vms/{key}/ft/test-failover", Object(Vm, VmPower)),
     // 볼륨 붙이기·떼기(계획 88): VM의 `vm.disk` 또는 `vm.config`(핸들러), 붙일 볼륨 풀의 `storage.allocate`(핸들러)
     ("POST", "/vms/{key}/disks", Read(Vm)),
     ("DELETE", "/vms/{key}/disks/{volume}", Read(Vm)),

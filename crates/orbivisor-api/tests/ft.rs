@@ -1154,6 +1154,35 @@ async fn draining_moves_the_secondary_or_hands_over() {
     assert_eq!(rig.vm(1).spec.node, Some(id(1).0));
 }
 
+/// 이중화를 끄면 손님은 끊기지 않고 보조는 물러나며, 보조의 볼륨은 놓인 뒤에야 지울 수 있다. 회차는 남는다. 다시 켜면 새 회차로 이어진다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn turning_off_lets_the_pair_go() {
+    let two = Two::start().await;
+    let vm = two.rig.vm;
+    let beating = two.beating();
+    two.protect(std::future::pending()).await.unwrap();
+    drop(beating);
+    two.a.turn_off(vm).await.unwrap();
+    two.rig.all_at(two.rig.nodes[0].revision()).await;
+    assert_eq!(two.rig.vm(1).spec.ft, None);
+    let clean = FtStatus {
+        epoch: 1,
+        ..FtStatus::new(id(1).0)
+    };
+    assert_eq!(two.rig.ft(1), clean);
+    let mut free = Box::pin(two.b.until_free(vm, VOL));
+    let early = tokio::time::timeout(Duration::from_millis(200), &mut free).await;
+    assert!(early.is_err(), "보조가 아직 도는데 볼륨이 비었다고 한다");
+    two.b.advance(vm).await.unwrap();
+    free.await.unwrap();
+    assert!(two.on_b.side(vm).killed && two.room.taken.lock().unwrap().is_empty());
+    let side = two.on_a.side(vm);
+    assert!(side.speaks() && side.alone && !side.killed, "{side:?}");
+    let _beating = two.beating();
+    two.protect(std::future::pending()).await.unwrap();
+    assert_eq!(two.rig.ft(1).epoch, 2);
+}
+
 /// 진 주의 디스크는 스펙에서 빠져 작업자가 찾지 못하므로, 물러난 관리자가 놓는다.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_loser_lets_go_of_its_disks() {

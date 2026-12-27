@@ -111,6 +111,28 @@ async fn start(ctx: &Ctx, task: &Task) -> Result<(), String> {
     done.map_err(|why| why.to_string())
 }
 
+/// 이중화를 끈다. 어디서 끊겨도 다시 부르면 남은 일을 한다.
+pub(super) async fn disable(ctx: &Ctx, vm: Uuid) -> Result<(), String> {
+    let ft = ctx.config.ft.as_ref();
+    let ft = ft.ok_or("this node cannot run fault tolerant VMs")?;
+    ft.turn_off(vm).await.map_err(|why| why.to_string())?;
+    drop_unused(&ctx.cluster, vm).await
+}
+
+/// 풀린 보조가 이 노드에서 볼륨 `id`를 아직 쥐고 있으면 놓기를 기다린다.
+pub(super) async fn until_free(ctx: &Ctx, id: Uuid) -> Result<(), String> {
+    let Some(ft) = &ctx.config.ft else {
+        return Ok(());
+    };
+    let volume = ctx.cluster.get::<VolumeSpec>(id);
+    let volume = volume.map_err(|e| e.to_string())?;
+    let vm = volume.and_then(|v| v.labels.get(FT_VM_LABEL)?.parse().ok());
+    match vm {
+        Some(vm) => ft.until_free(vm, id).await.map_err(|why| why.to_string()),
+        None => Ok(()),
+    }
+}
+
 /// 끊긴 시작의 뒷정리
 pub(super) async fn discard(ctx: &Ctx, task: &Task, error: &str) {
     let id = task.spec.target;

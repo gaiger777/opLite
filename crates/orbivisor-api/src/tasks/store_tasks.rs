@@ -690,6 +690,7 @@ pub(super) async fn reconcile_backups(
             // 다른 클러스터의 폴더는 여기에 없고 복제 대상은 그 클러스터의 노드다(받은 사본과 같다 — 루트, 복제 없음).
             vm_spec.folder = None;
             vm_spec.replication.clear();
+            vm_spec.ft = None;
         } else if let Some(f) = vm_spec.folder
             && !matches!(
                 ctx.cluster.get::<orbivisor_types::folder::FolderSpec>(f),

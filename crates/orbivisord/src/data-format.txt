@@ -555,3 +555,5 @@
 1 1a27e2665425a746a3b0e3f547ce61a8cb0ca1d797ca302aa9cb4999a864bbfc
 # 계획 177 2부: FtReason drained — ft는 여전히 기능 vm-ft가 있어야 씀 → 같은 번호
 1 6fdb8edc34df3b8eec1fd7817c1ff5953a4308681f4d11c206f4e85fd1901f5c
+# 계획 177 2부: Task vm-ft-disable·vm-ft-test-failover — 기능 vm-ft가 모든 노드에 있을 때만 만듦 → 같은 번호
+1 746e186a3a77eca01f45aa63caa7f51711bdfc0538bd54017ae685325dcbf49d

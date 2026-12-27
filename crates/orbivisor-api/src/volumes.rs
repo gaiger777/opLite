@@ -1090,6 +1090,9 @@ pub async fn delete_volume(
             format!("volume {:?} is attached to VM {:?}", volume.name, vm.name),
         ));
     }
+    if let Some(vm) = crate::ft_api::keeper(&vms, volume.id) {
+        return Err(crate::ft_api::kept(&volume.name, &vm.name));
+    }
     let (_, snapshots) = state.cluster.list::<SnapshotSpec>()?;
     if let Some(s) = snapshots
         .iter()
