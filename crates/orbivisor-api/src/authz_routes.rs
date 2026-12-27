@@ -572,6 +572,8 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     ("DELETE", "/ha-checks/{key}", Root(ClusterAdmin)),
     ("GET", "/placement", Root(ClusterRead)),
     ("POST", "/simulate", Root(ClusterRead)),
+    // 변경 예행(계획 180): 바뀜마다 저장할 권한을 핸들러가 본다.
+    ("POST", "/rehearsals", Handler),
     ("GET", "/ha/readiness", Root(ClusterRead)),
     ("POST", "/ha/simulate", Root(ClusterRead)),
     ("GET", "/placement/recommendations", Root(ClusterRead)),

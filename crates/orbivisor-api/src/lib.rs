@@ -148,6 +148,7 @@ pub mod proxy;
 mod quota;
 pub mod realms;
 mod recovery_checks;
+mod rehearsals;
 pub mod remote_client;
 mod remote_login;
 mod remote_proxy;
@@ -735,6 +736,7 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(placement_api::get_placement))
         // HA 시뮬레이션·N+1 판정(계획 81)
         .routes(routes!(simulate_api::simulate))
+        .routes(routes!(rehearsals::rehearse))
         .routes(routes!(simulate_api::get_readiness))
         .routes(routes!(ha_sim::simulate_ha))
         .routes(routes!(placement_api::list_recommendations))

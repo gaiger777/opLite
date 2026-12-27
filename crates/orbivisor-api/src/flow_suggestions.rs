@@ -355,7 +355,7 @@ pub(crate) fn present(
 }
 
 /// 상대가 보는 사람이 볼 수 없는(`system.read` 없는) VM이면 `vm_hidden`(id·NIC 지움, 주소는 남김)
-fn hide_peer(peer: &mut Option<PeerRef>, index: &EffectiveIndex, world: &World<'_>) {
+pub(crate) fn hide_peer(peer: &mut Option<PeerRef>, index: &EffectiveIndex, world: &World<'_>) {
     if let Some(p) = peer
         && p.kind == PeerKind::Vm
         && !p.id.is_some_and(|id| {

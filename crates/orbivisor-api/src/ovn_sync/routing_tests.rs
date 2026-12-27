@@ -1071,3 +1071,83 @@ async fn router_policies_reach_the_nb() {
     nb.sync(&want, "1:3").await;
     assert!(nb.rows("Logical_Router_Policy").is_empty());
 }
+
+/// 계획 180: 변경 예행의 길 셈([`orbivisor_types::net_path`])이 NB에 쓰는 행과 같은 유동 IP·LB 백엔드를 쓴다 — 다른 외부의 유동
+/// IP, 라우터에 붙지 않은 네트워크의 NIC, 서브넷 밖 주소의 구성원은 양쪽에서 빠진다.
+#[test]
+fn rehearsal_paths_agree_with_nb_rows() {
+    let w = world();
+    let on = |name: &str, network: &str, mac: &str, ip: &str| {
+        let nics = json!([{"network": network, "model": "virtio", "mac": mac, "ips": [ip]}]);
+        running(vm_on(name, nics), &w.nodes[0])
+    };
+    let vms = vec![
+        on("a", "t1", "52:54:00:00:00:01", "10.10.0.11"),
+        on("b", "t2", "52:54:00:00:00:02", "10.20.0.12"),
+        on("c", "t3", "52:54:00:00:00:03", "10.30.0.13"),
+        on("d", "t1", "52:54:00:00:00:04", "10.77.0.14"),
+    ];
+    let mut elsewhere = fip("203.0.113.103", Some((&vms[1], "52:54:00:00:00:02")));
+    elsewhere.spec.network = "other".into();
+    let fips = vec![
+        fip("203.0.113.101", Some((&vms[0], "52:54:00:00:00:01"))),
+        fip("203.0.113.102", Some((&vms[2], "52:54:00:00:00:03"))),
+        elsewhere,
+        fip("203.0.113.104", Some((&vms[3], "52:54:00:00:00:04"))),
+        fip("203.0.113.105", None),
+    ];
+    let member = |i: usize| json!({"vm": vms[i].id, "mac": vms[i].spec.nics[0].mac, "port": 8080});
+    let lb = Resource::new(
+        "lb",
+        serde_json::from_value(json!({
+            "network": "t1", "vip": "10.10.0.100",
+            "external": {"network": "ext", "ip": "203.0.113.110"},
+            "listeners": [
+                {"protocol": "tcp", "port": 80, "members": [
+                    member(0), member(1), member(2), member(3),
+                    {"ip": "10.20.0.99", "port": 80}, {"ip": "10.88.0.1", "port": 80}]},
+                {"protocol": "udp", "port": 53, "members": []}]
+        }))
+        .unwrap(),
+    );
+    let routers = vec![r1()];
+    let lbs = vec![lb];
+    let want = desired_services(&w.networks, &vms, &w.nodes, &routers, &fips, &[], &lbs, TAG);
+    let gateways = BTreeMap::from([(routers[0].id, w.nodes[0].id)]);
+    let (nat, balanced) =
+        orbivisor_types::net_path::PathIndex::new(&orbivisor_types::net_path::NetWorld {
+            networks: &w.networks,
+            vms: &vms,
+            routers: &routers,
+            fips: &fips,
+            lbs: &lbs,
+            gateways: &gateways,
+            central: &Default::default(),
+        })
+        .translations();
+    let rows: BTreeMap<std::net::IpAddr, std::net::IpAddr> = want.routers[0]
+        .nat
+        .iter()
+        .filter(|n| n.kind == "dnat_and_snat")
+        .map(|n| {
+            (
+                n.external_ip.parse().unwrap(),
+                n.logical_ip.parse().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(nat, rows);
+    assert_eq!(nat.len(), 1);
+    let vips: BTreeMap<String, std::collections::BTreeSet<String>> = want
+        .load_balancers
+        .iter()
+        .flat_map(|l| l.vips.iter())
+        .map(|(vip, b)| {
+            let backends = b.split(',').filter(|b| !b.is_empty());
+            (vip.clone(), backends.map(str::to_string).collect())
+        })
+        .collect();
+    assert_eq!(balanced, vips);
+    assert_eq!(balanced["10.10.0.100:80"].len(), 3);
+    assert_eq!(balanced.len(), 4);
+}

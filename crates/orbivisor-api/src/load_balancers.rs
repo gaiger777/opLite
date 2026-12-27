@@ -1495,3 +1495,99 @@ pub async fn delete_load_balancer(
     ));
     Ok(StatusCode::NO_CONTENT)
 }
+
+// ---- 변경 예행(계획 180) ----
+
+/// 부하 분산기를 저장하거나 지운(None) 것처럼 `world`를 바꾼다. 권한과 스펙 검사는 저장과 같고, 저장이 거절될 까닭은 돌려준다.
+/// VIP 네트워크·VIP·폴더는 저장에서도 바꿀 수 없고, 자동 확장 설정의 바뀜은 예행하지 않는다.
+pub(crate) fn rehearse_load_balancer(
+    state: &AppState,
+    principal: &Principal,
+    all: &mut crate::routing::World,
+    name: &str,
+    spec: Option<LoadBalancerSpec>,
+) -> Result<Vec<(String, String)>, ApiError> {
+    let mut refused = Vec::new();
+    let at = all.lbs.iter().position(|l| l.name == name);
+    let old = at.map(|at| all.lbs[at].clone());
+    if let Some(lb) = &old {
+        state
+            .authz
+            .require(principal, Privilege::NetworkConfig, lb)?;
+    }
+    let Some(mut spec) = spec else {
+        let (Some(at), Some(lb)) = (at, old) else {
+            return Err(ApiError::not_found(format!(
+                "load-balancer {name:?} not found"
+            )));
+        };
+        let clones = lb.status.autoscale.as_ref().map_or(0, |a| a.clones.len());
+        if clones > 0 {
+            crate::routing::refusal(&mut refused, Err(has_clones(clones)))?;
+        }
+        all.lbs.remove(at);
+        return Ok(refused);
+    };
+    let before = old.as_ref().map(|l| &l.spec);
+    match before {
+        Some(o) => {
+            if spec.network != o.network
+                || spec.folder != o.folder
+                || spec.vip.is_some_and(|v| Some(v) != o.vip)
+            {
+                return Err(invalid(
+                    "the network, VIP and folder of a load balancer cannot be changed",
+                ));
+            }
+            spec.monitors.clone_from(&o.monitors);
+        }
+        None => {
+            check_name(name)?;
+            state.authz.require_new(
+                principal,
+                Privilege::NetworkConfig,
+                Kind::LoadBalancer,
+                spec.folder,
+            )?;
+        }
+    }
+    if spec.autoscale.as_ref() != before.and_then(|o| o.autoscale.as_ref()) {
+        return Err(invalid("changes to autoscale cannot be rehearsed"));
+    }
+    state.authz.require_networks(
+        principal,
+        std::iter::once(spec.network.as_str()).chain(
+            spec.external
+                .iter()
+                .filter(|e| {
+                    before.and_then(|o| o.external.as_ref()).map(|o| &o.network) != Some(&e.network)
+                })
+                .map(|e| e.network.as_str()),
+        ),
+    )?;
+    let world = World {
+        lbs: all.lbs.clone(),
+        routers: all.routers.clone(),
+        fips: all.fips.clone(),
+        networks: all.networks.clone(),
+        vms: all.vms.clone(),
+        nodes: Vec::new(),
+        groups: Vec::new(),
+        migrating: all.migrating.clone(),
+    };
+    let sees = sees_vm(state, principal);
+    let label = |v: &Vm| match sees(v) {
+        true => format!("VM {:?}", v.name),
+        false => "the member VM".to_string(),
+    };
+    let router = check_lb(&world, &spec, &label)?;
+    require_members(state, principal, &world, router, &spec, before)?;
+    let me = old.as_ref().map(|l| l.id);
+    let admin = is_admin(state, principal);
+    fill_addresses(&world, router, &mut spec, before, me, admin)?;
+    match at {
+        Some(at) => all.lbs[at].spec = spec,
+        None => all.lbs.push(Resource::new(name, spec)),
+    }
+    Ok(refused)
+}

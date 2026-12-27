@@ -563,3 +563,5 @@
 1 3dba664f7644cc62d48bd1c7b3f689e7859adb524d351fff3eb91aa42c16e201
 # 계획 179: 묶음 상태의 rollback, Task node-rollback-check, NodePackageInstall.accept_loss·rollback, ClusterUpgradeSpec.rollback — 기능 upgrade-rollback이 모든 노드에 있을 때만 적음 → 같은 번호
 1 20127d110816bc0d044ecfd68c4e9737d1059feeb3613fb3e15efb2d3caa38cf
+# 계획 180: POST /rehearsals 요청·응답 자료형만(저장하지 않음, 저장 자료형 그대로 — 같은 번호)
+1 e66f90efc4a1d9b59bc764b77f812f8228fd4546bb50a37e416b6d891a407ede

@@ -56,7 +56,7 @@ pub(crate) const MAX_LABEL_VALUE: usize = 256;
 /// `fail` 단계 하나의 노드 이름 수 한도
 pub(crate) const MAX_FAIL_NODES: usize = 128;
 /// 이보다 오래 걸리면 503 `simulation_timeout`
-const TIMEOUT: Duration = Duration::from_secs(30);
+pub(crate) const TIMEOUT: Duration = Duration::from_secs(30);
 /// 이 API 노드에서 동시에 도는 시뮬레이션 수(넘으면 429 `simulation_busy`)
 pub(crate) const CONCURRENCY: usize = 2;
 
@@ -172,7 +172,7 @@ impl Hidden {
         f.hidden_vms = u32::try_from(seen.len()).unwrap_or(u32::MAX);
     }
 
-    fn readiness(&self, r: &mut HaReadiness) {
+    pub(crate) fn readiness(&self, r: &mut HaReadiness) {
         for n in &mut r.nodes {
             n.hidden_vms = self.drop(&mut n.stranded, |s| s.vm);
         }
@@ -196,14 +196,17 @@ impl Hidden {
         let before = d.blocked.len();
         d.blocked.retain(|b| !self.names.contains(&b.vm_name));
         d.hidden_vms = moved + u32::try_from(before - d.blocked.len()).unwrap_or(u32::MAX);
-        for b in &mut d.blocked {
-            b.reason = self.mask(&b.reason);
-            // 이름을 넣는 code는 볼 수 없는 VM이면 이름 없는 code로 바꾼다(`affinity_partner_hidden`·`local_cdrom_hidden`).
-            if b.params.get("vm").is_some_and(|n| self.names.contains(n)) {
-                b.params.remove("vm");
-                if let Some(code) = &mut b.code {
-                    code.push_str("_hidden");
-                }
+        d.blocked.iter_mut().for_each(|b| self.refused(b));
+    }
+
+    /// 막힘 하나의 까닭에서 볼 수 없는 VM의 이름을 가린다.
+    pub(crate) fn refused(&self, b: &mut SimRefused) {
+        b.reason = self.mask(&b.reason);
+        // 이름을 넣는 code는 볼 수 없는 VM이면 이름 없는 code로 바꾼다(`affinity_partner_hidden`·`local_cdrom_hidden`).
+        if b.params.get("vm").is_some_and(|n| self.names.contains(n)) {
+            b.params.remove("vm");
+            if let Some(code) = &mut b.code {
+                code.push_str("_hidden");
             }
         }
     }
@@ -244,7 +247,7 @@ fn cancelled(cancel: &AtomicBool) -> Result<(), ApiError> {
     Ok(())
 }
 
-fn timeout_error() -> ApiError {
+pub(crate) fn timeout_error() -> ApiError {
     ApiError::new(
         StatusCode::SERVICE_UNAVAILABLE,
         "simulation_timeout",

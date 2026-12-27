@@ -6987,6 +6987,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/rehearsals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 바뀜(1~16)을 차례로 쌓아 본다(아무것도 바꾸지 않음): 끊길 통신(`cut`), 다시 맺어야 하는 통신(`changed`), 노드를 끌 때
+         *     옮겨지거나 멈추는 VM, 지금 저장하면 거절될 까닭(`refused`), 알 수 없는 것(`unknown`)과 결론(`verdict`). 바뀜마다 그것을
+         *     저장할 권한이 있어야 한다(403, 볼 수 없는 대상은 404). 흐름은 `network.flows`가 있는 VM의 관측된 NIC만 셈한다. 동시에
+         *     둘이 돌면 429 `simulation_busy`, 30초를 넘기면 503 `simulation_timeout`.
+         */
+        post: operations["rehearse"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/remotes": {
         parameters: {
             query?: never;
@@ -15529,6 +15551,11 @@ export interface components {
             alg: number;
             type: string;
         };
+        /**
+         * @description 끊기는 까닭
+         * @enum {string}
+         */
+        CutReason: "rule" | "policy_drop" | "no_route" | "no_address" | "no_member" | "no_gateway" | "endpoint_stops";
         /** @description 자르는 시각: 이 시각 이후(같거나 뒤)에 만든 백업은 믿지 않는다. */
         Cutoff: {
             /**
@@ -16488,6 +16515,11 @@ export interface components {
             hmac_key: string;
             kid: string;
         };
+        /**
+         * @description 노드를 끌 때 VM 하나에 생기는 일
+         * @enum {string}
+         */
+        Effect: "moves" | "stops" | "left_behind" | "unprotected";
         /** @description 유효 권한과 그 근거 */
         EffectivePermissions: {
             /** @description 이 대상에 닿는 그 사용자(와 그 그룹)의 grant */
@@ -17766,6 +17798,10 @@ export interface components {
             /** Format: int64 */
             total: number;
         };
+        FloatingIpChange: {
+            name: string;
+            spec?: components["schemas"]["FloatingIpSpec"] | null;
+        };
         /** @description `GET /floating-ips` */
         FloatingIpList: {
             items: components["schemas"]["FloatingIpView"][];
@@ -17822,6 +17858,14 @@ export interface components {
          * @enum {string}
          */
         FlowDir: "in" | "out";
+        /** @description 통신의 한쪽 끝 */
+        FlowEnd: {
+            /** @example 10.0.0.5/32 */
+            address?: string;
+            /** @description 볼 수 있는 VM·라우터·LB의 이름 */
+            name?: string;
+            peer?: components["schemas"]["PeerRef"];
+        };
         /**
          * @description 흐름 질의의 묶기: 줄 열쇠로 남길 칸. 빠진 칸은 그 줄에서 없음이고 수는 더한다.
          *
@@ -17866,6 +17910,33 @@ export interface components {
              * @description 기록한 NIC의 VM
              */
             vm: string;
+        };
+        /** @description 통신 한 줄(새 연결을 건 쪽 → 받은 쪽) */
+        FlowLine: {
+            /**
+             * Format: int64
+             * @description 기간의 새 연결 수
+             */
+            count: number;
+            from: components["schemas"]["FlowEnd"];
+            /**
+             * Format: int64
+             * @description 마지막 기록(유닉스 밀리초)
+             */
+            last_ms: number;
+            /**
+             * Format: int32
+             * @description tcp·udp는 목적지 포트, icmp는 형
+             */
+            port: number;
+            /**
+             * Format: int32
+             * @description IP 프로토콜 번호
+             */
+            proto: number;
+            /** @description 끊기는 까닭(`cut`에만) */
+            reason?: components["schemas"]["CutReason"];
+            to: components["schemas"]["FlowEnd"];
         };
         /** @description 기록한 NIC 하나(VM id, NIC 순번) */
         FlowNic: {
@@ -24519,6 +24590,10 @@ export interface components {
             /** @description 스위치 포트 id(예: `Gi1/0/12`) */
             port_id?: string;
         };
+        LoadBalancerChange: {
+            name: string;
+            spec?: components["schemas"]["LoadBalancerSpec"] | null;
+        };
         /** @description `GET /load-balancers` */
         LoadBalancerList: {
             items: components["schemas"]["LoadBalancerView"][];
@@ -26719,6 +26794,13 @@ export interface components {
             unreachable: string[];
             /** @description 지표를 모르는 옛 노드의 이름(정렬) */
             unsupported: string[];
+        };
+        /** @description 노드를 비우고 끈다. */
+        NodeOff: {
+            /** @description 노드 이름이나 id */
+            node: string;
+            /** @description 클러스터에서 뺀다(돌아오지 않는다). */
+            remove?: boolean;
         };
         /** @description 노드 하나의 덮어쓰기. 없는 칸은 클러스터 값이다. */
         NodeOvercommit: {
@@ -30005,6 +30087,16 @@ export interface components {
          * @enum {string}
          */
         Redundancy: "ok" | "lost" | "unknown";
+        /** @description 지금 저장하면 거절될 까닭 */
+        Refusal: {
+            /**
+             * Format: int32
+             * @description `changes`의 순번(0부터)
+             */
+            change: number;
+            code: string;
+            message: string;
+        };
         RegistrationCredential: {
             /** @description 자격 증명 id(base64url) */
             id: string;
@@ -30015,6 +30107,64 @@ export interface components {
             options: components["schemas"]["CreationOptions"];
             token: string;
         };
+        /** @description `POST /rehearsals`의 답 */
+        Rehearsal: {
+            /** @description 이어지지만 지금의 연결은 다시 맺어야 하는 통신 */
+            changed: components["schemas"]["FlowLine"][];
+            /** @description 끊길 통신 */
+            cut: components["schemas"]["FlowLine"][];
+            /**
+             * Format: int32
+             * @description 볼 수 없는 VM이라 `vms`에서 뺀 수
+             */
+            hidden_vms: number;
+            /**
+             * Format: int64
+             * @description 상한을 넘어 `cut`·`changed`에서 뺀 줄 수
+             */
+            more: number;
+            /**
+             * Format: int64
+             * @description 새로 열리는 흐름 줄 수(보안 그룹)
+             */
+            opened: number;
+            /** @description 끝 상태의 N+1 판정(노드를 끌 때) */
+            readiness?: components["schemas"]["HaReadiness"];
+            refused: components["schemas"]["Refusal"][];
+            /**
+             * Format: int64
+             * @description 셈한 상태의 리비전
+             */
+            revision: number;
+            unknown: components["schemas"]["Unknowns"];
+            verdict: components["schemas"]["RehearsalVerdict"];
+            vms: components["schemas"]["VmEffect"][];
+            window: components["schemas"]["Window"];
+        };
+        /** @description 바뀜 하나. 저장할 스펙 전체를 주고, 스펙이 없으면 지우기다. */
+        RehearsalChange: {
+            node_off: components["schemas"]["NodeOff"];
+        } | {
+            security_groups: components["schemas"]["PolicyChange"];
+        } | {
+            router: components["schemas"]["RouterChange"];
+        } | {
+            floating_ip: components["schemas"]["FloatingIpChange"];
+        } | {
+            load_balancer: components["schemas"]["LoadBalancerChange"];
+        };
+        /** @description `POST /rehearsals`의 몸 */
+        RehearsalRequest: {
+            /** @description 차례대로 쌓는 바뀜(1~16) */
+            changes: components["schemas"]["RehearsalChange"][];
+            /** @description 볼 흐름의 기간(유닉스 초). 없으면 지금까지 7일. */
+            window?: components["schemas"]["Window"];
+        };
+        /**
+         * @description 결론
+         * @enum {string}
+         */
+        RehearsalVerdict: "clear" | "partial" | "impact";
         RelyingParty: {
             id: string;
             name: string;
@@ -33720,6 +33870,10 @@ export interface components {
             external?: string;
             /** @description 오버레이 네트워크 이름 */
             network: string;
+        };
+        RouterChange: {
+            name: string;
+            spec?: components["schemas"]["RouterSpec"] | null;
         };
         /** @description 라우터의 외부 게이트웨이 */
         RouterExternal: {
@@ -37675,6 +37829,28 @@ export interface components {
             /** @description sha256(hex) */
             sha256: string;
         };
+        /** @description 알 수 없는 것 */
+        Unknowns: {
+            /**
+             * Format: int64
+             * @description 길을 정할 수 없는 흐름 줄
+             */
+            flows: number;
+            /**
+             * Format: int64
+             * @description 바뀜이 닿지만 흐름을 볼 권한이 없는 VM의 NIC(셈하지 않음)
+             */
+            hidden_nics: number;
+            /** @description 답하지 않은 노드 */
+            incomplete_nodes: string[];
+            /** @description 기록 일부가 상한으로 빠짐 */
+            truncated: boolean;
+            /**
+             * Format: int64
+             * @description 바뀜이 닿지만 기간에 관측되지 않은 NIC
+             */
+            unobserved_nics: number;
+        };
         /** @description 이 노드에 없는 네트워크에 붙은 VM NIC */
         Unreachable: {
             /**
@@ -39177,6 +39353,16 @@ export interface components {
             /** @description 켤 때 기록한 CPU(도는 VM). 계획 63 전에 켠 VM은 모델만 편 것이다. */
             running?: components["schemas"]["ResolvedCpu"];
             spec: components["schemas"]["CpuSpec"];
+        };
+        VmEffect: {
+            effect: components["schemas"]["Effect"];
+            /** @description 옮기지 못하는 까닭 */
+            reason?: components["schemas"]["SimRefused"];
+            /** @description 가는 노드 */
+            to?: string;
+            /** Format: uuid */
+            vm: string;
+            vm_name: string;
         };
         /** @description 내보낸 파일 하나 */
         VmExportFile: {
@@ -55400,6 +55586,45 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Resource_RecoveryCheckSpec_RecoveryCheckStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    rehearse: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RehearsalRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Rehearsal"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
             "4XX": {

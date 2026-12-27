@@ -69,22 +69,23 @@ fn require_policies(state: &AppState, policies: Option<&[RouterPolicy]>) -> Resu
 }
 
 /// 클러스터의 라우터·유동 IP·네트워크·VM·노드(한 번 떠 쓴다)
-struct World {
-    routers: Vec<Router>,
-    fips: Vec<FloatingIp>,
+#[derive(Clone)]
+pub(crate) struct World {
+    pub(crate) routers: Vec<Router>,
+    pub(crate) fips: Vec<FloatingIp>,
     /// 부하 분산기(계획 67 — 주소 고르기와 `lb_in_use`)
-    lbs: Vec<LoadBalancer>,
-    networks: Vec<Network>,
-    vms: Vec<Vm>,
-    nodes: Vec<Node>,
+    pub(crate) lbs: Vec<LoadBalancer>,
+    pub(crate) networks: Vec<Network>,
+    pub(crate) vms: Vec<Vm>,
+    pub(crate) nodes: Vec<Node>,
     /// 옮기기 다리가 놓인 대상 네트워크(계획 67 §9.5 — 라우터 인터페이스로 붙이지 못한다)
     bridged: BTreeSet<String>,
     /// 끝나지 않은 옮기기가 대상 네트워크에 잡아 둔 주소(리뷰 1 I2 — 주소 고르기에서 쓴 것)
-    migrating: HeldIps,
+    pub(crate) migrating: HeldIps,
 }
 
 impl World {
-    fn load(state: &AppState) -> Result<Self, ApiError> {
+    pub(crate) fn load(state: &AppState) -> Result<Self, ApiError> {
         Self::load_from(&state.cluster)
     }
 
@@ -979,35 +980,8 @@ pub async fn patch_router(
         if let Some(p) = &req.policies {
             spec.policies.clone_from(p);
         }
-        // 새 인터페이스 네트워크는 `network.config`(리뷰 1 #1), 새 외부 네트워크는 `network.assign`.
-        state.authz.require_networks_with(
-            &principal,
-            Privilege::NetworkConfig,
-            spec.interfaces
-                .iter()
-                .filter(|i| !old.interfaces.contains(i))
-                .map(|i| i.network.as_str()),
-        )?;
-        state.authz.require_networks(
-            &principal,
-            spec.external
-                .iter()
-                .filter(|e| old.external.as_ref().map(|o| &o.network) != Some(&e.network))
-                .map(|e| e.network.as_str()),
-        )?;
-        // 라우터의 경로·정책과 외부는 그 라우터의 모든 인터페이스 네트워크의 길을 바꾼다: 바꾸면 그 네트워크들 모두의
-        // `network.config`(리뷰 2 I-2 — 권한을 거둔 뒤나 네트워크를 다른 폴더로 옮긴 뒤에도 남의 네트워크 기본 경로를
-        // 돌리지 못하게).
-        if spec.routes != old.routes
-            || spec.policies != old.policies
-            || external_changes(req.external.as_ref(), old.external.as_ref())
-        {
-            state.authz.require_networks_with(
-                &principal,
-                Privilege::NetworkConfig,
-                spec.interfaces.iter().map(|i| i.network.as_str()),
-            )?;
-        }
+        let external = external_changes(req.external.as_ref(), old.external.as_ref());
+        require_router_change(&state, &principal, old, &spec, external)?;
         check_lost_fips(&state, &principal, &world, &router, &spec)?;
         check_lost_lbs(&state, &principal, &world, &router, &spec)?;
         check_router(&world, &spec, Some(router.id), &reads(&state, &principal))?;
@@ -1063,6 +1037,44 @@ pub async fn patch_router(
         "busy",
         "the router kept changing while being updated; try again",
     ))
+}
+
+/// 라우터 스펙을 `old`에서 `spec`으로 바꾸는 데 드는 네트워크 권한(`external`은 외부가 바뀌는지). 저장과 변경 예행(계획 180)이
+/// 함께 쓴다.
+fn require_router_change(
+    state: &AppState,
+    principal: &Principal,
+    old: &RouterSpec,
+    spec: &RouterSpec,
+    external: bool,
+) -> Result<(), ApiError> {
+    // 새 인터페이스 네트워크는 `network.config`(리뷰 1 #1), 새 외부 네트워크는 `network.assign`.
+    state.authz.require_networks_with(
+        principal,
+        Privilege::NetworkConfig,
+        spec.interfaces
+            .iter()
+            .filter(|i| !old.interfaces.contains(i))
+            .map(|i| i.network.as_str()),
+    )?;
+    state.authz.require_networks(
+        principal,
+        spec.external
+            .iter()
+            .filter(|e| old.external.as_ref().map(|o| &o.network) != Some(&e.network))
+            .map(|e| e.network.as_str()),
+    )?;
+    // 라우터의 경로·정책과 외부는 그 라우터의 모든 인터페이스 네트워크의 길을 바꾼다: 바꾸면 그 네트워크들 모두의
+    // `network.config`(리뷰 2 I-2 — 권한을 거둔 뒤나 네트워크를 다른 폴더로 옮긴 뒤에도 남의 네트워크 기본 경로를
+    // 돌리지 못하게).
+    if spec.routes != old.routes || spec.policies != old.policies || external {
+        state.authz.require_networks_with(
+            principal,
+            Privilege::NetworkConfig,
+            spec.interfaces.iter().map(|i| i.network.as_str()),
+        )?;
+    }
+    Ok(())
 }
 
 /// `PATCH`의 `external`(`req`)이 지금 외부 `old`를 바꾸는지: 지우기·다른 네트워크·SNAT·준 주소가 다르면. 같은 네트워크에
@@ -1832,6 +1844,198 @@ pub async fn delete_floating_ip(
         f.spec.address.map(|a| a.to_string()).unwrap_or_default()
     ));
     Ok(StatusCode::NO_CONTENT)
+}
+
+// ---- 변경 예행(계획 180) ----
+
+/// 저장하면 거절될 까닭(409)만 모으고 나머지 오류는 그대로 낸다.
+pub(crate) fn refusal(
+    out: &mut Vec<(String, String)>,
+    r: Result<(), ApiError>,
+) -> Result<(), ApiError> {
+    match r {
+        Err(e) if e.status == StatusCode::CONFLICT => {
+            out.push((e.code.to_string(), e.message));
+            Ok(())
+        }
+        r => r,
+    }
+}
+
+/// 라우터를 저장(`spec`)하거나 지운(None) 것처럼 `world`를 바꾼다. 권한과 스펙 검사는 저장과 같고, 저장이 거절될 까닭은
+/// 돌려준다.
+pub(crate) fn rehearse_router(
+    state: &AppState,
+    principal: &Principal,
+    world: &mut World,
+    name: &str,
+    spec: Option<RouterSpec>,
+) -> Result<Vec<(String, String)>, ApiError> {
+    let mut refused = Vec::new();
+    let at = world.routers.iter().position(|r| r.name == name);
+    if let Some(at) = at {
+        let router = world.routers[at].clone();
+        state
+            .authz
+            .require(principal, Privilege::NetworkConfig, &router)?;
+        let new = spec.clone().unwrap_or_default();
+        check_lost_fips_into(state, principal, world, &router, &new, &mut refused)?;
+    }
+    let Some(mut spec) = spec else {
+        let at = at.ok_or_else(|| ApiError::not_found(format!("router {name:?} not found")))?;
+        if !world.routers[at].spec.interfaces.is_empty() {
+            refused.push((
+                "router_in_use".into(),
+                format!("router {name:?} still has interfaces; remove them first"),
+            ));
+        }
+        world.routers.remove(at);
+        return Ok(refused);
+    };
+    let old = at.map(|at| world.routers[at].clone());
+    let empty = RouterSpec::default();
+    let before = old.as_ref().map_or(&empty, |r| &r.spec);
+    match &old {
+        Some(o) if o.spec.folder != spec.folder => {
+            return Err(invalid_router("a router's folder cannot be rehearsed"));
+        }
+        Some(_) => {}
+        None => {
+            check_name(name)?;
+            state.authz.require_new(
+                principal,
+                Privilege::NetworkConfig,
+                Kind::Router,
+                spec.folder,
+            )?;
+        }
+    }
+    let external = external_changes(Some(&spec.external), before.external.as_ref());
+    require_router_change(state, principal, before, &spec, external)?;
+    let me = old.as_ref().map(|r| r.id);
+    check_router(world, &spec, me, &reads(state, principal))?;
+    if let Some(e) = &mut spec.external {
+        let admin = is_admin(state, principal);
+        fill_external(world, e, before.external.as_ref(), me, admin)?;
+    }
+    match at {
+        Some(at) => world.routers[at].spec = spec,
+        None => world.routers.push(Resource::new(name, spec)),
+    }
+    Ok(refused)
+}
+
+/// 라우터를 `new`로 바꾸면(지우면 빈 스펙) 저장이 거절될 까닭
+fn check_lost_fips_into(
+    state: &AppState,
+    principal: &Principal,
+    world: &World,
+    router: &Router,
+    new: &RouterSpec,
+    out: &mut Vec<(String, String)>,
+) -> Result<(), ApiError> {
+    refusal(out, check_lost_fips(state, principal, world, router, new))?;
+    refusal(out, check_lost_lbs(state, principal, world, router, new))
+}
+
+/// 유동 IP를 저장하거나 지운(None) 것처럼 `world`를 바꾼다. 네트워크와 주소는 저장에서도 바꿀 수 없다.
+pub(crate) fn rehearse_floating_ip(
+    state: &AppState,
+    principal: &Principal,
+    world: &mut World,
+    name: &str,
+    spec: Option<FloatingIpSpec>,
+) -> Result<(), ApiError> {
+    let at = world.fips.iter().position(|f| f.name == name);
+    let Some(mut spec) = spec else {
+        let at =
+            at.ok_or_else(|| ApiError::not_found(format!("floating-ip {name:?} not found")))?;
+        state
+            .authz
+            .require(principal, Privilege::NetworkConfig, &world.fips[at])?;
+        world.fips.remove(at);
+        return Ok(());
+    };
+    spec.validate()
+        .map_err(|e| ApiError::bad_request(e.to_string()))?;
+    let Some(at) = at else {
+        check_name(name)?;
+        state.authz.require_new(
+            principal,
+            Privilege::NetworkConfig,
+            Kind::FloatingIp,
+            spec.folder,
+        )?;
+        state
+            .authz
+            .require_networks(principal, [spec.network.as_str()])?;
+        let network = world
+            .network(&spec.network)
+            .filter(|n| n.spec.is_provider())
+            .ok_or_else(|| {
+                ApiError::bad_request(format!("{:?} is not a provider network", spec.network))
+            })?;
+        let admin = is_admin(state, principal);
+        spec.address = pick_address(world, network, true, spec.address, None, None, admin)?;
+        if let Some(t) = spec.target {
+            check_target(state, principal, world, &spec.network, t, None)?;
+        }
+        world.fips.push(Resource::new(name, spec));
+        return Ok(());
+    };
+    let f = world.fips[at].clone();
+    let patch = FloatingIpPatch {
+        target: (spec.target != f.spec.target).then_some(spec.target),
+        description: (spec.description != f.spec.description)
+            .then(|| spec.description.clone().unwrap_or_default()),
+    };
+    check_fip_patch(state, principal, &f, &patch)?;
+    if spec.network != f.spec.network
+        || spec.folder != f.spec.folder
+        || spec.address.is_some_and(|a| Some(a) != f.spec.address)
+    {
+        return Err(ApiError::bad_request(
+            "the network, address and folder of a floating IP cannot be changed",
+        ));
+    }
+    if let Some(t) = spec.target.filter(|t| Some(*t) != f.spec.target) {
+        check_target(state, principal, world, &spec.network, t, Some(f.id))?;
+    }
+    spec.address = f.spec.address;
+    world.fips[at].spec = spec;
+    Ok(())
+}
+
+/// 라우터마다 첫 게이트웨이 후보(OvnSync의 순위와 같다). 후보가 없으면 빠진다.
+pub(crate) fn first_gateways(world: &World) -> BTreeMap<Uuid, Uuid> {
+    world
+        .routers
+        .iter()
+        .filter_map(|r| {
+            let physnet = world
+                .network(&r.spec.external.as_ref()?.network)?
+                .spec
+                .physnet()?;
+            let candidates = nb::gateway_candidates(&world.nodes, physnet);
+            let ranked = orbivisor_types::sdn::gateway_ranking(r.id, &candidates);
+            Some((r.id, ranked.first()?.0))
+        })
+        .collect()
+}
+
+/// 게이트웨이 노드가 NAT를 하는 유동 IP
+pub(crate) fn central_fips(world: &World) -> BTreeSet<Uuid> {
+    world
+        .fips
+        .iter()
+        .filter(|f| {
+            matches!(
+                fip_state(world, f, false, false),
+                FipState::Centralized { .. }
+            )
+        })
+        .map(|f| f.id)
+        .collect()
 }
 
 // ---- 다른 자리에서 쓰는 검사 ----

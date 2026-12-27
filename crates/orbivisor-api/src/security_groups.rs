@@ -364,6 +364,43 @@ pub async fn simulate_security_groups(
     ))
 }
 
+/// 변경 예행(계획 180)의 권한: 그룹마다 저장에 드는 것(있으면 그 그룹의, 새것이면 폴더의 `network.config`, 원격 그룹), NIC마다
+/// 그 VM의 `vm.config`와 새로 거는 그룹.
+pub(crate) fn require_change(
+    state: &AppState,
+    principal: &Principal,
+    change: &PolicyChange,
+) -> Result<(), ApiError> {
+    for g in &change.groups {
+        match state.cluster.get_by_name::<SecurityGroupSpec>(&g.name)? {
+            Some(old) => state
+                .authz
+                .require(principal, Privilege::NetworkConfig, &old)?,
+            None => state.authz.require_new(
+                principal,
+                Privilege::NetworkConfig,
+                Kind::SecurityGroup,
+                g.spec.folder,
+            )?,
+        }
+        validate(&g.spec)?;
+        require_remote_groups(state, principal, &g.name, &g.spec)?;
+    }
+    for n in &change.nics {
+        let vm = lookup::<VmSpec>(&state.cluster, &n.vm.to_string())?;
+        state.authz.require(principal, Privilege::VmConfig, &vm)?;
+        let had = vm.spec.nics.get(usize::from(n.nic));
+        let new = n.security_groups.iter().filter(|g| {
+            !had.is_some_and(|nic| nic.security_groups.contains(g))
+                && !change.groups.iter().any(|c| c.name == **g)
+        });
+        state
+            .authz
+            .require_security_groups(principal, new.map(String::as_str))?;
+    }
+    Ok(())
+}
+
 /// 통신 확인의 끝: VM(이름이나 id)과 NIC 순번(0부터, 기본 0), 또는 주소
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
