@@ -1,10 +1,11 @@
 //! 무중단 이중화(FT, 계획 177)의 QEMU 쪽. FT VM은 따로 꾸린 QEMU(COLO가 되는 판)로만 켠다.
 
-use std::path::Path;
-use std::time::Duration;
-
-use orbivisor_qemu::{Accel, HostProfile};
+use orbivisor_qemu::Accel;
 use orbivisor_types::ft::NodeFt;
+use serde_json::Value;
+
+use super::*;
+use crate::ft_gate::Gate;
 
 /// COLO가 두 노드에서 이어지는 것을 본 가장 앞 판
 const MIN_QEMU: (u32, u32) = (11, 1);
@@ -76,10 +77,867 @@ async fn ask(path: &Path, args: &[&str]) -> String {
     }
 }
 
+/// 보조 QEMU의 실행 디렉터리 표시 파일
+pub(super) const SECONDARY_MARK: &str = "ft-secondary";
+/// 보조가 덧씌움 이미지를 두는 VM 상태 디렉터리 안 폴더
+const OVERLAY_DIR: &str = "ft";
+/// 덧씌움에 남아 있어야 하는 자리: 디스크 크기 합의 이만큼과 이 바이트 가운데 큰 쪽
+const OVERLAY_PERCENT: u64 = 10;
+const OVERLAY_MIN_BYTES: u64 = 2 << 30;
+/// 출력이 같을 때도 이만큼마다 체크포인트를 한다(밀리초).
+const CHECKPOINT_MS: u64 = 2000;
+/// 메모리를 다 보내기까지의 한도
+const SEED_MEMORY_TIMEOUT: Duration = Duration::from_secs(1800);
+/// 두 쪽이 함께 돌기 시작하기까지, 또는 홀로 돌기까지의 한도
+const SETTLE_TIMEOUT: Duration = Duration::from_secs(30);
+
+// FT가 QEMU 안에 만드는 것은 모두 `ft-`로 시작한다. [`QemuHypervisor::unprotect`]가 이름으로 찾아 치운다.
+const PREFIX: &str = "ft-";
+const TLS: &str = "ft-tls";
+const PEER: &str = "ft-peer";
+const IOTHREAD: &str = "ft-io";
+/// 넘겨받은 연결의 순번을 고쳐 주는 필터. 연결이 살아 있는 동안 있어야 하므로 이중화를 풀어도 남긴다.
+const REWRITER: &str = "ft-rew";
+
+/// 보조가 듣는 포트. `mirror`와 `compare`는 NIC마다 하나다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FtLinks {
+    pub migrate: u16,
+    pub nbd: u16,
+    pub mirror: Vec<u16>,
+    pub compare: Vec<u16>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FtProgress {
+    /// 두 QEMU가 짝으로 돈다.
+    pub colo: bool,
+    /// 켜진 뒤 모든 vCPU가 돈 시간의 합
+    pub vcpu_ns: u64,
+}
+
+async fn ask_qmp(qmp: &QmpClient, cmd: &'static str, args: Value) -> Result<Value, DriverError> {
+    qmp_call(qmp.execute(cmd, Some(args)), cmd).await
+}
+
+/// `list` 명령이 답한 이름(`key`) 가운데 FT가 만든 것
+async fn ours(
+    qmp: &QmpClient,
+    list: &'static str,
+    args: Value,
+    key: &str,
+) -> Result<Vec<String>, DriverError> {
+    let found = ask_qmp(qmp, list, args).await?;
+    Ok(found
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|o| o[key].as_str())
+        .filter(|n| n.starts_with(PREFIX))
+        .map(str::to_string)
+        .collect())
+}
+
+/// NIC 번호(`nic{i}`, 그 netdev는 `net{i}`)를 차례로
+async fn nics(qmp: &QmpClient) -> Result<Vec<usize>, DriverError> {
+    let ids = qmp_call(qmp.peripheral_ids(), "QMP qom-list").await?;
+    let mut nics: Vec<usize> = ids
+        .iter()
+        .filter_map(|id| id.strip_prefix("nic")?.parse().ok())
+        .collect();
+    nics.sort();
+    Ok(nics)
+}
+
+struct Disk {
+    n: usize,
+    node: String,
+    size: u64,
+}
+
+async fn disks(qmp: &QmpClient) -> Result<Vec<Disk>, DriverError> {
+    let nodes = qmp_call(qmp.query_block_nodes(), "QMP query-named-block-nodes").await?;
+    let find = |node: String| {
+        let size = nodes.iter().find(|n| n.node_name == node)?.size?;
+        Some(Disk {
+            n: disk_index(&node)?,
+            node,
+            size,
+        })
+    };
+    let names = query_disk_nodes(qmp).await?;
+    Ok(names.into_iter().filter_map(find).collect())
+}
+
+/// 디스크 장치가 `node`를 쓰게 한다.
+async fn set_drive(qmp: &QmpClient, n: usize, node: &str) -> Result<(), DriverError> {
+    let path = format!("/machine/peripheral/disk{n}-dev");
+    qmp_call(qmp.qom_set(&path, "drive", json!(node)), "QMP qom-set").await
+}
+
+/// 장치를 디스크에서 떼어 같은 크기의 빈 노드에 둔다. 디스크를 새 노드 아래에 넣으려면 장치가 놓아야 한다.
+async fn park(qmp: &QmpClient, disk: &Disk) -> Result<(), DriverError> {
+    let gap =
+        json!({ "driver": "null-co", "node-name": format!("ft-gap{}", disk.n), "size": disk.size });
+    qmp_call(qmp.blockdev_add(gap), "QMP blockdev-add").await?;
+    set_drive(qmp, disk.n, &format!("ft-gap{}", disk.n)).await
+}
+
+async fn unpark(qmp: &QmpClient, disk: &Disk, node: &str) -> Result<(), DriverError> {
+    set_drive(qmp, disk.n, node).await?;
+    let gap = format!("ft-gap{}", disk.n);
+    qmp_call(qmp.blockdev_del(&gap), "QMP blockdev-del").await
+}
+
+fn quorum(n: usize, child: &str) -> Value {
+    json!({
+        "driver": "quorum", "node-name": format!("ft-q{n}"), "read-pattern": "fifo",
+        "vote-threshold": 1, "children": [child],
+    })
+}
+
+async fn add_object(qmp: &QmpClient, args: Value) -> Result<(), DriverError> {
+    ask_qmp(qmp, "object-add", args).await.map(drop)
+}
+
+/// tap은 패킷 앞에 virtio 머리말을 붙이므로 필터 모두에 알린다. 하나라도 빠지면 머리말을 패킷으로 읽는다.
+fn filter(kind: &str, id: String, net: usize, queue: &str, dev: Option<(&str, String)>) -> Value {
+    let mut args = json!({
+        "qom-type": kind, "id": id, "netdev": format!("net{net}"), "queue": queue,
+        "vnet_hdr_support": true,
+    });
+    if let Some((key, dev)) = dev {
+        args[key] = json!(dev);
+    }
+    args
+}
+
+/// 상대 노드와 잇는 패킷 통로. 듣는 쪽은 상대 인증서의 노드까지 본다.
+async fn packet_link(
+    qmp: &QmpClient,
+    id: String,
+    host: &str,
+    port: u16,
+    listen: bool,
+) -> Result<(), DriverError> {
+    let mut data = json!({
+        "addr": { "type": "inet", "data": { "host": host, "port": port.to_string() } },
+        "server": listen, "tls-creds": TLS, "nodelay": true,
+    });
+    if listen {
+        data["wait"] = json!(false);
+        data["tls-authz"] = json!(PEER);
+    }
+    let backend = json!({ "type": "socket", "data": data });
+    ask_qmp(qmp, "chardev-add", json!({ "id": id, "backend": backend }))
+        .await
+        .map(drop)
+}
+
+async fn set_migration(
+    qmp: &QmpClient,
+    pause_before_switchover: bool,
+    params: Value,
+) -> Result<(), DriverError> {
+    let caps = [
+        ("events", true),
+        ("return-path", true),
+        ("x-colo", true),
+        ("pause-before-switchover", pause_before_switchover),
+    ];
+    qmp_call(
+        qmp.migrate_set_capabilities(&caps),
+        "QMP migrate-set-capabilities",
+    )
+    .await?;
+    ask_qmp(qmp, "migrate-set-parameters", params)
+        .await
+        .map(drop)
+}
+
+/// vCPU 스레드들이 CPU를 쓴 시간. `running`으로 보이면서 나아가지 않는 손님을 가려낸다.
+async fn vcpu_time(qmp: &QmpClient, pid: u32) -> Result<u64, DriverError> {
+    let cpus = ask_qmp(qmp, "query-cpus-fast", json!({})).await?;
+    let mut total = 0;
+    for tid in cpus.as_array().into_iter().flatten() {
+        let path = format!("/proc/{pid}/task/{}/schedstat", tid["thread-id"]);
+        let stat = std::fs::read_to_string(path)?;
+        let ran = stat.split_whitespace().next().and_then(|n| n.parse().ok());
+        total += ran.unwrap_or(0u64);
+    }
+    Ok(total)
+}
+
+async fn colo_mode(qmp: &QmpClient) -> Result<bool, DriverError> {
+    let status = ask_qmp(qmp, "query-colo-status", json!({})).await?;
+    Ok(matches!(
+        status["mode"].as_str(),
+        Some("primary" | "secondary")
+    ))
+}
+
+/// 짝으로 도는 손님은 멈춰 둘 수 없다. 체크포인트마다 QEMU가 다시 돌린다.
+pub(super) async fn refuse_paired(id: Uuid, qmp: &QmpClient) -> Result<(), DriverError> {
+    // FT를 모르는 QEMU에는 이 명령이 없다.
+    match colo_mode(qmp).await {
+        Ok(true) => Err(DriverError::InvalidSpec(format!(
+            "VM {id} is protected by fault tolerance; pause fault tolerance first"
+        ))),
+        Ok(false) | Err(DriverError::Qmp(QmpError::Command { .. })) => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
+impl QemuHypervisor {
+    /// FT VM의 tap을 QEMU를 띄우기 전에 막거나(보조) 연다.
+    pub(super) async fn gate_taps(&self, taps: &[Tap], closed: bool) -> Result<(), DriverError> {
+        if taps.is_empty() {
+            return Ok(());
+        }
+        let Some(gate) = &self.ft_gate else {
+            return Err(DriverError::InvalidSpec(
+                "ft_unavailable: this node cannot block the network of a VM (nftables)".into(),
+            ));
+        };
+        let state = if closed { Gate::Closed } else { Gate::Open };
+        for tap in taps {
+            gate.set(&tap.ifname, state).await?;
+        }
+        Ok(())
+    }
+
+    fn overlay_dir(&self, id: Uuid) -> PathBuf {
+        self.state_dir(id).join(OVERLAY_DIR)
+    }
+
+    /// 디스크마다 빈 덧씌움 둘을 만든다. 자리가 모자라면 아무것도 만들지 않는다.
+    async fn make_overlays(&self, vm: &VmRuntimeSpec) -> Result<(), DriverError> {
+        let mut sizes = Vec::new();
+        for disk in &vm.disks {
+            sizes.push(virtual_size(disk).await?);
+        }
+        let dir = self.overlay_dir(vm.id);
+        std::fs::create_dir_all(&dir)?;
+        let need = OVERLAY_MIN_BYTES.max(sizes.iter().sum::<u64>() / 100 * OVERLAY_PERCENT);
+        let st = rustix::fs::statvfs(&dir).map_err(std::io::Error::from)?;
+        let available = st.f_bavail.saturating_mul(st.f_frsize);
+        if available < need {
+            return Err(DriverError::InvalidSpec(format!(
+                "not enough space in {} for the changes of the secondary: need {need}, available {available}",
+                dir.display()
+            )));
+        }
+        for (i, size) in sizes.iter().enumerate() {
+            let n = vm.hotplug.as_ref().map_or(i, |l| l.disk_slot(i));
+            for path in overlay_paths(&dir, n) {
+                remove_if_exists(&path)?;
+                let size = size.to_string();
+                let path = path.as_os_str();
+                let create = ["create", "-q", "-f", "qcow2"].map(AsRef::as_ref);
+                qemu_img(&[&create[..], &[path, size.as_ref()]].concat()).await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// `vm`의 보조를 띄워 노드 `primary`의 이중화를 기다린다. 디스크는 빈 볼륨이고, 이중화가 시작되면 주의 것으로 채워진다.
+    pub async fn start_secondary(
+        &self,
+        vm: &VmRuntimeSpec,
+        primary: Uuid,
+        listen: &str,
+        ports: RangeInclusive<u16>,
+    ) -> Result<FtLinks, DriverError> {
+        let paths = self.paths(vm.id)?;
+        if self.handle(vm.id).is_some() || liveness(&paths.pidfile) != Liveness::Dead {
+            return Err(DriverError::Migration(format!(
+                "VM {} is already running on this node",
+                vm.id
+            )));
+        }
+        self.make_overlays(vm).await?;
+        let started = async {
+            self.launch(vm, &paths, Launch::Secondary).await?;
+            self.wire_secondary(vm.id, primary, listen, ports).await
+        }
+        .await;
+        if started.is_err() {
+            if self.handle(vm.id).is_none() {
+                self.kill_and_cleanup(vm.id, &paths).await;
+            } else if let Err(e) = self.stop(vm.id, StopMode::Force).await {
+                tracing::error!(id = %vm.id, error = %e, "cannot stop the secondary QEMU");
+            }
+        }
+        started
+    }
+
+    async fn wire_secondary(
+        &self,
+        id: Uuid,
+        primary: Uuid,
+        listen: &str,
+        ports: RangeInclusive<u16>,
+    ) -> Result<FtLinks, DriverError> {
+        let handle = self.running_handle(id)?;
+        let qmp = &handle.qmp;
+        let tls = self.tls_dir()?;
+        let add = qmp.add_tls_creds(TLS, &tls, TlsEndpoint::Server);
+        qmp_call(add, "QMP object-add").await?;
+        // 노드 인증서의 이름은 노드 id 하나다(`orbivisor-pki`의 `sign_node`).
+        let peer =
+            json!({ "qom-type": "authz-simple", "id": PEER, "identity": format!("CN={primary}") });
+        add_object(qmp, peer).await?;
+
+        let disks = disks(qmp).await?;
+        for disk in &disks {
+            park(qmp, disk).await?;
+            self.stack_overlays(id, &handle, disk).await?;
+            unpark(qmp, disk, &format!("ft-q{}", disk.n)).await?;
+        }
+
+        let _ports = self.incoming_ports.lock().await;
+        let mut taken: Vec<u16> = Vec::new();
+        let mut pick = || {
+            let port = pick_port(listen, ports.clone(), &taken).map_err(|e| {
+                DriverError::Migration(match e {
+                    NoPort::Busy => format!(
+                        "{NO_FREE_MIGRATION_PORT}{}-{} on {listen}",
+                        ports.start(),
+                        ports.end()
+                    ),
+                    NoPort::Bind(e) => format!("{CANNOT_LISTEN_FOR_MIGRATION}{listen}: {e}"),
+                })
+            })?;
+            taken.push(port);
+            Ok::<_, DriverError>(port)
+        };
+        let mut links = FtLinks {
+            migrate: pick()?,
+            nbd: pick()?,
+            mirror: Vec::new(),
+            compare: Vec::new(),
+        };
+        for i in nics(qmp).await? {
+            let (mirror, compare) = (pick()?, pick()?);
+            packet_link(qmp, format!("ft-red-in{i}"), listen, mirror, true).await?;
+            packet_link(qmp, format!("ft-red-out{i}"), listen, compare, true).await?;
+            for args in [
+                filter(
+                    "filter-redirector",
+                    format!("ft-in{i}"),
+                    i,
+                    "tx",
+                    Some(("indev", format!("ft-red-in{i}"))),
+                ),
+                filter(
+                    "filter-redirector",
+                    format!("ft-out{i}"),
+                    i,
+                    "rx",
+                    Some(("outdev", format!("ft-red-out{i}"))),
+                ),
+                filter("filter-rewriter", format!("{REWRITER}{i}"), i, "all", None),
+            ] {
+                add_object(qmp, args).await?;
+            }
+            links.mirror.push(mirror);
+            links.compare.push(compare);
+        }
+
+        let addr =
+            json!({ "type": "inet", "data": { "host": listen, "port": links.nbd.to_string() } });
+        let server = json!({ "addr": addr, "tls-creds": TLS, "tls-authz": PEER });
+        ask_qmp(qmp, "nbd-server-start", server).await?;
+        for disk in &disks {
+            let export = format!("ft-export{}", disk.n);
+            let add = qmp.block_export_add_nbd(&export, &disk.node, &disk.node);
+            qmp_call(add, "QMP block-export-add").await?;
+        }
+        set_migration(qmp, false, json!({ "tls-creds": TLS, "tls-authz": PEER })).await?;
+        let uri = tcp_uri(listen, links.migrate);
+        qmp_call(qmp.migrate_incoming(&uri), "QMP migrate-incoming").await?;
+        Ok(links)
+    }
+
+    /// 보조의 디스크 위에 `ft-hidden`(주가 덮어쓰기 전의 내용)과 `ft-active`(보조 손님의 쓰기)를 얹고 `ft-q`로 묶는다.
+    async fn stack_overlays(
+        &self,
+        id: Uuid,
+        handle: &VmHandle,
+        disk: &Disk,
+    ) -> Result<(), DriverError> {
+        let qmp = &handle.qmp;
+        let n = disk.n;
+        let mut below = disk.node.clone();
+        for (path, name) in overlay_paths(&self.overlay_dir(id), n)
+            .iter()
+            .zip([format!("ft-hidden{n}"), format!("ft-active{n}")])
+        {
+            let file = std::fs::File::options().read(true).write(true).open(path)?;
+            if let Some(ctx) = self.running_label(handle, true) {
+                crate::selinux::set_fd(std::os::fd::AsFd::as_fd(&file), &ctx)?;
+            }
+            let set = qmp_call(qmp.add_fd(&name, file.into()), "QMP add-fd").await?;
+            let node = json!({
+                "driver": "qcow2", "node-name": name, "backing": below,
+                "file": { "driver": "file", "filename": format!("/dev/fdset/{set}") },
+            });
+            let added = qmp_call(qmp.blockdev_add(node), "QMP blockdev-add").await;
+            release_fdsets(qmp, id, &[set]).await;
+            added?;
+            below = name;
+        }
+        let replication = json!({
+            "driver": "replication", "node-name": format!("ft-rep{n}"), "mode": "secondary",
+            "top-id": format!("ft-q{n}"), "file": below,
+        });
+        for node in [replication, quorum(n, &format!("ft-rep{n}"))] {
+            qmp_call(qmp.blockdev_add(node), "QMP blockdev-add").await?;
+        }
+        Ok(())
+    }
+
+    /// 도는 VM을 노드 `host`에서 `links`로 기다리는 보조와 짝짓는다. 실패하면 보통 VM으로 되돌린다(보조는 부른 쪽이 끈다).
+    pub async fn protect(
+        &self,
+        id: Uuid,
+        host: &str,
+        links: &FtLinks,
+        opts: &MirrorOptions,
+    ) -> Result<(), DriverError> {
+        self.unprotect(id).await?;
+        let joined = self.join_secondary(id, host, links, opts).await;
+        if let Err(e) = &joined {
+            tracing::warn!(%id, error = %e, "cannot start fault tolerance; the VM goes on alone");
+            if let Err(undo) = self.unprotect(id).await {
+                tracing::error!(%id, error = %undo, "cannot clear a failed start of fault tolerance");
+            }
+        }
+        joined
+    }
+
+    async fn join_secondary(
+        &self,
+        id: Uuid,
+        host: &str,
+        links: &FtLinks,
+        opts: &MirrorOptions,
+    ) -> Result<(), DriverError> {
+        let handle = self.running_handle(id)?;
+        let qmp = &handle.qmp;
+        let nics = nics(qmp).await?;
+        if (links.mirror.len(), links.compare.len()) != (nics.len(), nics.len()) {
+            return Err(DriverError::InvalidSpec(
+                "the secondary has other NICs than the VM".into(),
+            ));
+        }
+        let tls = self.tls_dir()?;
+        let add = qmp.add_tls_creds(TLS, &tls, TlsEndpoint::Client);
+        qmp_call(add, "QMP object-add").await?;
+
+        let disks = disks(qmp).await?;
+        let targets: Vec<MirrorTarget> = disks
+            .iter()
+            .enumerate()
+            .map(|(k, disk)| MirrorTarget {
+                disk: k,
+                host: host.into(),
+                port: links.nbd,
+                export: format!("disk{}", disk.n),
+                tls_hostname: host.into(),
+                format: ImageFormat::Raw,
+            })
+            .collect();
+        self.mirror_disks(id, &targets, opts).await?;
+        for (disk, target) in disks.iter().zip(&targets) {
+            let net = format!("ft-net{}", disk.n);
+            let nbd = NbdBlockdev {
+                node_name: net.clone(),
+                host: host.into(),
+                port: links.nbd,
+                export: target.export.clone(),
+                tls_creds: TLS.into(),
+                tls_hostname: host.into(),
+            };
+            qmp_call(qmp.blockdev_add_nbd(&nbd), "QMP blockdev-add").await?;
+            let node = json!({
+                "driver": "replication", "node-name": format!("ft-rep{}", disk.n),
+                "mode": "primary", "file": net,
+            });
+            qmp_call(qmp.blockdev_add(node), "QMP blockdev-add").await?;
+        }
+        add_object(qmp, json!({ "qom-type": "iothread", "id": IOTHREAD })).await?;
+        for (k, i) in nics.iter().enumerate() {
+            self.compare_packets(&handle, *i, host, links.mirror[k], links.compare[k])
+                .await?;
+        }
+
+        let params = json!({
+            "tls-creds": TLS, "tls-hostname": host, "x-checkpoint-delay": CHECKPOINT_MS,
+            "max-bandwidth": 0,
+        });
+        set_migration(qmp, true, params).await?;
+        let uri = tcp_uri(host, links.migrate);
+        qmp_call(qmp.migrate(&uri), "QMP migrate").await?;
+        let deadline = tokio::time::Instant::now() + SEED_MEMORY_TIMEOUT;
+        let info = wait_or_cancel(qmp, id, deadline, SEED_MEMORY_TIMEOUT, |s| {
+            s.is_finished() || *s == MigrationState::PreSwitchover
+        })
+        .await?;
+        if info.state != MigrationState::PreSwitchover {
+            migration_result(info)?;
+            return Err(DriverError::Migration(
+                "the memory copy ended before the switch".into(),
+            ));
+        }
+        // 손님이 멈춘 지금 미러를 끝내고 replication으로 바꾼다. 도는 동안 바꾸면 그 사이의 쓰기를 잃는다.
+        let mirrored: Vec<usize> = (0..disks.len()).collect();
+        complete_mirrors(qmp, &mirrored).await?;
+        for disk in &disks {
+            park(qmp, disk).await?;
+            let node = quorum(disk.n, &disk.node);
+            qmp_call(qmp.blockdev_add(node), "QMP blockdev-add").await?;
+            unpark(qmp, disk, &format!("ft-q{}", disk.n)).await?;
+            let change =
+                json!({ "parent": format!("ft-q{}", disk.n), "node": format!("ft-rep{}", disk.n) });
+            ask_qmp(qmp, "x-blockdev-change", change).await?;
+        }
+        qmp_call(qmp.migrate_continue(), "QMP migrate-continue").await?;
+
+        let deadline = tokio::time::Instant::now() + SETTLE_TIMEOUT;
+        loop {
+            if colo_mode(qmp).await?
+                && qmp_call(qmp.query_status(), "QMP query-status").await? == RunState::Running
+            {
+                return Ok(());
+            }
+            let info = qmp_call(qmp.query_migrate(), "QMP query-migrate").await?;
+            if info.state.is_finished() {
+                migration_result(info)?;
+                return Err(DriverError::Migration(
+                    "the secondary did not start with the VM".into(),
+                ));
+            }
+            if tokio::time::Instant::now() >= deadline {
+                return Err(DriverError::Timeout("the secondary to start with the VM"));
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    /// NIC 하나의 필터: 들어오는 것은 보조에도 보내고, 나가는 것은 두 쪽을 견준 뒤 내보낸다.
+    async fn compare_packets(
+        &self,
+        handle: &VmHandle,
+        i: usize,
+        host: &str,
+        mirror: u16,
+        compare: u16,
+    ) -> Result<(), DriverError> {
+        let qmp = &handle.qmp;
+        packet_link(qmp, format!("ft-mirror{i}"), host, mirror, false).await?;
+        packet_link(qmp, format!("ft-secondary{i}"), host, compare, false).await?;
+        let label = self.running_process_label(handle);
+        for (near, far) in [
+            (format!("ft-guest{i}"), format!("ft-primary{i}")),
+            (format!("ft-release{i}"), format!("ft-compared{i}")),
+        ] {
+            let pair = std::os::unix::net::UnixStream::pair;
+            let (a, b) = crate::selinux::with_socket_label(label.as_deref(), pair)?;
+            for (name, end) in [(near, a), (far, b)] {
+                qmp_call(qmp.getfd(&name, end.into()), "QMP getfd").await?;
+                let addr = json!({ "type": "fd", "data": { "str": name } });
+                let backend =
+                    json!({ "type": "socket", "data": { "addr": addr, "server": false } });
+                ask_qmp(
+                    qmp,
+                    "chardev-add",
+                    json!({ "id": name, "backend": backend }),
+                )
+                .await?;
+            }
+        }
+        // 넘겨받은 적이 있는 VM은 순번을 고치는 필터보다 앞에 두어야 두 쪽이 같은 패킷을 본다.
+        let objects = ours(qmp, "qom-list", json!({ "path": "/objects" }), "name").await?;
+        let rewriter = format!("{REWRITER}{i}");
+        let rewritten = objects.contains(&rewriter);
+        for (kind, id, queue, dev) in [
+            (
+                "filter-mirror",
+                format!("ft-m{i}"),
+                "tx",
+                ("outdev", format!("ft-mirror{i}")),
+            ),
+            (
+                "filter-redirector",
+                format!("ft-r{i}"),
+                "rx",
+                ("indev", format!("ft-release{i}")),
+            ),
+            (
+                "filter-redirector",
+                format!("ft-g{i}"),
+                "rx",
+                ("outdev", format!("ft-guest{i}")),
+            ),
+        ] {
+            let mut args = filter(kind, id, i, queue, Some(dev));
+            if rewritten {
+                args["insert"] = json!("before");
+                args["position"] = json!(format!("id={rewriter}"));
+            }
+            add_object(qmp, args).await?;
+        }
+        let compare = json!({
+            "qom-type": "colo-compare", "id": format!("ft-cmp{i}"), "vnet_hdr_support": true,
+            "primary_in": format!("ft-primary{i}"), "secondary_in": format!("ft-secondary{i}"),
+            "outdev": format!("ft-compared{i}"), "iothread": IOTHREAD,
+        });
+        add_object(qmp, compare).await
+    }
+
+    /// 손님이 돌고 있으면 멈춘 채 `change`를 하고 잇는다. 그 사이 데몬이 죽어도 다시 붙을 때 이어진다([`PAUSED_MARK`]).
+    async fn halted(
+        &self,
+        id: Uuid,
+        handle: &VmHandle,
+        change: impl Future<Output = Result<(), DriverError>>,
+    ) -> Result<(), DriverError> {
+        let qmp = &handle.qmp;
+        let state = qmp_call(qmp.query_status(), "QMP query-status").await?;
+        if state != RunState::Running {
+            return change.await;
+        }
+        let mark = handle.paths.dir.join(PAUSED_MARK);
+        self.pausing.lock().unwrap().insert(id);
+        let changed = async {
+            std::fs::write(&mark, b"")?;
+            qmp_call(qmp.stop(), "QMP stop").await?;
+            change.await
+        }
+        .await;
+        let continued = qmp_call(qmp.cont(), "QMP cont").await;
+        self.pausing.lock().unwrap().remove(&id);
+        if continued.is_ok() {
+            remove_if_exists(&mark)?;
+        }
+        changed.and(continued)
+    }
+
+    /// 주에서 이중화를 걷고 보통 VM으로 되돌린다. 어느 단계에서 끊겼든 남은 것을 이름으로 찾아 치우므로 여러 번 불러도 같다.
+    pub async fn unprotect(&self, id: Uuid) -> Result<(), DriverError> {
+        let handle = self.running_handle(id)?;
+        if handle.paths.dir.join(SECONDARY_MARK).exists() {
+            return Err(DriverError::InvalidSpec(format!(
+                "VM {id} is a secondary on this node"
+            )));
+        }
+        let qmp = &handle.qmp;
+        let objects = ours(qmp, "qom-list", json!({ "path": "/objects" }), "name").await?;
+        if !objects.iter().any(|o| o == TLS) {
+            return Ok(());
+        }
+        // 한 단계가 실패해도 나머지를 치운다. TLS 객체를 마지막에 지우므로 남은 것이 있으면 다시 부를 수 있다.
+        let mut failed: Option<DriverError> = None;
+        let mut note = |what: &str, r: Result<(), DriverError>| {
+            if let Err(e) = r {
+                tracing::warn!(%id, step = what, error = %e, "cannot take down a part of fault tolerance");
+                failed.get_or_insert(e);
+            }
+        };
+        // 답이 없는 상대에 묶인 쓰기를 먼저 놓아준다. 하지 않으면 노드를 떼는 명령이 함께 묶인다.
+        note("yank", yank(qmp).await);
+        let state = qmp_call(qmp.query_migrate(), "QMP query-migrate")
+            .await?
+            .state;
+        let paired = colo_mode(qmp).await?;
+        if !paired && state != MigrationState::None && !state.is_finished() {
+            note("migration", cancel_and_wait(qmp).await.map(drop));
+        }
+        note("mirror", clear_jobs(qmp, &[MIRROR_JOB_PREFIX]).await);
+        // 미러가 남기는 것. 없으면 QEMU가 없다고 답한다.
+        let _ = tokio::time::timeout(QMP_TIMEOUT, qmp.object_del(NBD_TLS_ID)).await;
+
+        let nodes = qmp_call(qmp.query_block_nodes(), "QMP query-named-block-nodes").await?;
+        let has = |name: &str| nodes.iter().any(|n| n.node_name == name);
+        let disks = disks(qmp).await?;
+        for disk in &disks {
+            let (q, rep, net) = (
+                format!("ft-q{}", disk.n),
+                format!("ft-rep{}", disk.n),
+                format!("ft-net{}", disk.n),
+            );
+            if has(&rep) {
+                // 아직 끼우지 않았으면 QEMU가 그런 자식이 없다고 답한다.
+                let change = json!({ "parent": q, "child": "children.1" });
+                match ask_qmp(qmp, "x-blockdev-change", change).await {
+                    Ok(_) | Err(DriverError::Qmp(QmpError::Command { .. })) => {}
+                    Err(e) => note("quorum child", Err(e)),
+                }
+                note(
+                    "replication",
+                    qmp_call(qmp.blockdev_del(&rep), "QMP blockdev-del").await,
+                );
+            }
+            if has(&net) {
+                note(
+                    "nbd",
+                    qmp_call(qmp.blockdev_del(&net), "QMP blockdev-del").await,
+                );
+            }
+        }
+        // 견주는 것을 먼저 없애야 그것이 쥔 필터의 통로와 스레드를 지울 수 있다.
+        let mut left: Vec<&String> = objects
+            .iter()
+            .filter(|o| *o != TLS && !o.starts_with(REWRITER))
+            .collect();
+        left.sort_by_key(|o| (*o == IOTHREAD, !o.starts_with("ft-cmp")));
+        for object in left {
+            note(
+                object,
+                qmp_call(qmp.object_del(object), "QMP object-del").await,
+            );
+        }
+        if paired {
+            let lost = ask_qmp(qmp, "x-colo-lost-heartbeat", json!({})).await;
+            note("colo", lost.map(drop));
+        }
+        note("continue", settle_alone(qmp).await);
+        for chardev in ours(qmp, "query-chardev", json!({}), "label").await? {
+            let remove = ask_qmp(qmp, "chardev-remove", json!({ "id": chardev })).await;
+            note("chardev", remove.map(drop));
+        }
+        if disks
+            .iter()
+            .any(|d| has(&format!("ft-q{}", d.n)) || has(&format!("ft-gap{}", d.n)))
+        {
+            let back = self.halted(id, &handle, async {
+                for disk in &disks {
+                    // 끼우다 멈췄으면 빈 노드가 이미 있다.
+                    if !has(&format!("ft-gap{}", disk.n)) {
+                        park(qmp, disk).await?;
+                    } else {
+                        set_drive(qmp, disk.n, &format!("ft-gap{}", disk.n)).await?;
+                    }
+                    let q = format!("ft-q{}", disk.n);
+                    if has(&q) {
+                        qmp_call(qmp.blockdev_del(&q), "QMP blockdev-del").await?;
+                    }
+                    unpark(qmp, disk, &disk.node).await?;
+                }
+                Ok(())
+            });
+            note("disks", back.await);
+        }
+        let caps = [
+            ("x-colo", false),
+            ("return-path", false),
+            ("pause-before-switchover", false),
+        ];
+        let caps = qmp.migrate_set_capabilities(&caps);
+        note(
+            "capabilities",
+            qmp_call(caps, "QMP migrate-set-capabilities").await,
+        );
+        match failed {
+            Some(e) => Err(e),
+            None => qmp_call(qmp.object_del(TLS), "QMP object-del").await,
+        }
+    }
+
+    /// 짝으로 도는지와 손님이 나아간 만큼. 주와 보조 어느 쪽에서든 부른다.
+    pub async fn progress(&self, id: Uuid) -> Result<FtProgress, DriverError> {
+        let handle = self.running_handle(id)?;
+        Ok(FtProgress {
+            colo: colo_mode(&handle.qmp).await?,
+            vcpu_ns: vcpu_time(&handle.qmp, handle.pid).await?,
+        })
+    }
+}
+
+/// FT의 통로를 모두 끊는다. QEMU는 상대가 사라진 것을 스스로 알지 못해 답을 끝없이 기다릴 수 있다.
+async fn yank(qmp: &QmpClient) -> Result<(), DriverError> {
+    let all = ask_qmp(qmp, "query-yank", json!({})).await?;
+    let ours: Vec<Value> = all
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|i| {
+            let name = i["node-name"].as_str().or(i["id"].as_str());
+            i["type"] == "migration"
+                || name.is_some_and(|n| n.starts_with(PREFIX) || n.starts_with(MIRROR_JOB_PREFIX))
+        })
+        .cloned()
+        .collect();
+    if ours.is_empty() {
+        return Ok(());
+    }
+    ask_qmp(qmp, "yank", json!({ "instances": ours }))
+        .await
+        .map(drop)
+}
+
+/// 짝을 푼 손님이 다시 돌기를 기다린다. 사용자가 멈춘 VM(`paused`)은 그대로 둔다.
+async fn settle_alone(qmp: &QmpClient) -> Result<(), DriverError> {
+    let deadline = tokio::time::Instant::now() + SETTLE_TIMEOUT;
+    loop {
+        let paired = colo_mode(qmp).await?;
+        let state = qmp_call(qmp.query_status(), "QMP query-status").await?;
+        match state {
+            RunState::Running | RunState::Paused | RunState::Shutdown if !paired => return Ok(()),
+            _ if tokio::time::Instant::now() >= deadline => {
+                tracing::warn!(
+                    ?state,
+                    paired,
+                    "continuing the VM left stopped by fault tolerance"
+                );
+                return qmp_call(qmp.cont(), "QMP cont").await;
+            }
+            _ => tokio::time::sleep(Duration::from_millis(20)).await,
+        }
+    }
+}
+
+/// 디스크 `disk{n}`의 (hidden, active)
+fn overlay_paths(dir: &Path, n: usize) -> [PathBuf; 2] {
+    ["hidden", "active"].map(|kind| dir.join(format!("disk{n}-{kind}.qcow2")))
+}
+
+async fn virtual_size(disk: &RuntimeDisk) -> Result<u64, DriverError> {
+    if disk.kind == DiskKind::Rbd {
+        return Err(DriverError::InvalidSpec(
+            "fault tolerance needs a separate disk on each node".into(),
+        ));
+    }
+    let format = match disk.format {
+        ImageFormat::Qcow2 => "qcow2",
+        ImageFormat::Raw => "raw",
+    };
+    let info = ["info", "--output=json", "-f", format].map(AsRef::as_ref);
+    let out = qemu_img(&[&info[..], &[disk.path.as_os_str()]].concat()).await?;
+    let info: Value = serde_json::from_slice(&out).unwrap_or_default();
+    info["virtual-size"].as_u64().ok_or_else(|| {
+        DriverError::InvalidSpec(format!("cannot read the size of {}", disk.path.display()))
+    })
+}
+
+async fn qemu_img(args: &[&std::ffi::OsStr]) -> Result<Vec<u8>, DriverError> {
+    let out = tokio::process::Command::new("qemu-img")
+        .args(args)
+        .output()
+        .await?;
+    if out.status.success() {
+        return Ok(out.stdout);
+    }
+    Err(DriverError::InvalidSpec(format!(
+        "qemu-img failed: {}",
+        String::from_utf8_lossy(&out.stderr).trim()
+    )))
+}
+
 #[cfg(test)]
 mod tests {
     use std::os::unix::fs::PermissionsExt;
-    use std::path::PathBuf;
 
     use orbivisor_types::vm::Arch;
 

@@ -43,6 +43,10 @@ container-it = []
 # 필요하다. 권한 내림·sandbox는 root로 돌릴 때만 본다.
 restore-it = ["qemu-it"]
 
+# 두 QEMU의 이중화(계획 177). Linux에서 root, iproute2, nftables, openssl, qemu-img, `orbivisor-qemu-ft`의 QEMU와 시험용 손님
+# (`ORBIVISOR_TEST_FT_GUEST` — `Image`와, tests/fixtures/ft-guest/init.c가 든 `i2.gz`)이 필요하다. 시험마다 따로 된 컨테이너에서 돌린다.
+ft-it = []
+
 [dependencies]
 async-trait.workspace = true
 base64.workspace = true

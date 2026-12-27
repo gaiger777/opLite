@@ -242,6 +242,8 @@ pub struct QemuHypervisor {
     allow_emulated: bool,
     /// KVM 없이도 FT VM을 켠다([`QemuHypervisor::with_emulated_ft`])
     allow_emulated_ft: bool,
+    /// FT VM의 tap을 막고 여는 것([`QemuHypervisor::with_ft_gate`])
+    ft_gate: Option<Arc<dyn crate::ft_gate::FtGate>>,
     vms: Arc<Mutex<HashMap<Uuid, Arc<VmHandle>>>>,
     events: broadcast::Sender<HypervisorEvent>,
     /// `pause`로 멈추고 아직 `resume`을 부르지 않은 VM. 다시 붙어도 이어서 실행하지 않는다.
@@ -395,6 +397,8 @@ enum Launch<'a> {
         task: Uuid,
         machine: Option<&'a str>,
     },
+    /// FT의 보조([`QemuHypervisor::start_secondary`]): 받을 준비로 띄우고 멈춘 채 둔다.
+    Secondary,
 }
 
 /// 암호화 디스크로 켠 VM의 실행 디렉터리 표시 파일(계획 103-3)
@@ -511,6 +515,7 @@ impl QemuHypervisor {
             images: None,
             allow_emulated: false,
             allow_emulated_ft: false,
+            ft_gate: None,
             cvm,
             vms: Arc::new(Mutex::new(HashMap::new())),
             events: broadcast::channel(64).0,
@@ -710,6 +715,12 @@ impl QemuHypervisor {
         self
     }
 
+    /// FT VM의 tap을 이것으로 막는다. 없으면 NIC가 있는 FT VM을 켜지 않는다.
+    pub fn with_ft_gate(mut self, gate: Arc<dyn crate::ft_gate::FtGate>) -> Self {
+        self.ft_gate = Some(gate);
+        self
+    }
+
     /// 강한 격리 컨테이너의 커널. 켤 때마다 manifest의 해시로 확인한다.
     async fn box_image(&self) -> Result<BoxImage, DriverError> {
         let dir = self.images.clone();
@@ -897,7 +908,7 @@ impl QemuHypervisor {
         std::fs::create_dir_all(self.state_dir(vm.id))?;
         // 앞선 QEMU의 복제 회차가 남긴 플리싱 이미지(그 QEMU와 함께 쓸모가 없어졌다)
         remove_fleece_files(&self.state_dir(vm.id))?;
-        let incoming = matches!(how, Launch::Incoming { .. });
+        let incoming = !matches!(how, Launch::Start { .. });
         if let Some(t) = vm.tpm {
             // 펌웨어 초기화 회차가 다르면 UEFI 변수도 지우므로 변수를 복사하기 전에 맞춘다.
             let state = &self.config.state_dir;
@@ -958,11 +969,17 @@ impl QemuHypervisor {
                 Some(disks) => disks,
                 None => Vec::new(),
             },
-            Launch::Incoming { .. } => Vec::new(),
+            Launch::Incoming { .. } | Launch::Secondary => Vec::new(),
         };
         // tap은 opld가 만들고 열어 넘긴다(계획 98-4). 실패하면 호출자가 남은 것(tap 포함)을 치운다.
         let taps = self.create_taps(vm).await?;
-        self.wait_ovn_ports(vm.id, &taps, incoming).await?;
+        if vm.ft.is_some() {
+            self.gate_taps(&taps, matches!(how, Launch::Secondary))
+                .await?;
+        }
+        // 보조의 SDN 포트는 이길 때까지 이 노드에 묶이지 않으므로 기다리지 않는다.
+        let wait = matches!(how, Launch::Incoming { .. });
+        self.wait_ovn_ports(vm.id, &taps, wait).await?;
         // 계획 103 §5: 암호화 디스크가 있으면 실행 마스터 키를 실행 디렉터리에 두고(아래에서 VM 범주 라벨) 문구를 그 키로
         // 봉한다. 파일은 QEMU가 뜨면(QMP가 붙으면) 지운다.
         let master = orbivisor_qemu::MasterKey::generate();
@@ -1047,6 +1064,11 @@ impl QemuHypervisor {
             // 띄우는 도중에 opld가 죽어도 남은 QEMU가 받는 쪽임을 알 수 있게 먼저 쓴다.
             std::fs::write(paths.dir.join(INCOMING_MARK), task.to_string())?;
         }
+        let secondary = paths.dir.join(ft::SECONDARY_MARK);
+        match how {
+            Launch::Secondary => std::fs::write(secondary, b"")?,
+            _ => remove_if_exists(&secondary)?,
+        }
         // 계획 64: QEMU·swtpm의 모든 스레드(나중 일꾼·vhost 포함)가 물려받을 친화. 고정이 있으면 에뮬레이터 집합이고, 없어도
         // opld가 예약 CPU에 묶여 있으면 온라인 CPU 전체로 다시 건다(설정을 지운 직후 등 — 리뷰 1).
         let child_cpus = vm
@@ -1123,7 +1145,7 @@ impl QemuHypervisor {
         let restore = match how {
             Launch::Start { restore } => restore,
             // 받기를 마칠 때까지 멈춰 둔다.
-            Launch::Incoming { .. } => return Ok(()),
+            Launch::Incoming { .. } | Launch::Secondary => return Ok(()),
         };
         remove_inconsistent_bitmaps(&handle.qmp, vm.id).await;
         if let Some(tag) = restore {
@@ -2568,6 +2590,9 @@ impl Hypervisor for QemuHypervisor {
     /// 멈추기 전에 표시([`PAUSED_MARK`])를 남긴다.
     async fn pause(&self, id: Uuid) -> Result<(), DriverError> {
         let handle = self.running_handle(id)?;
+        if self.config.host.ft_qemu.is_some() {
+            ft::refuse_paired(id, &handle.qmp).await?;
+        }
         self.pausing.lock().unwrap().insert(id);
         std::fs::write(handle.paths.dir.join(PAUSED_MARK), b"")?;
         let r = tokio::time::timeout(QMP_TIMEOUT, handle.qmp.stop()).await;
@@ -6765,6 +6790,7 @@ mod tests {
     use orbivisor_types::vm::{Arch, CpuModel, CpuSpec, MachineType, NicModel};
 
     use super::*;
+    use crate::ft_gate::{FtGate, Gate};
 
     /// 리뷰 1: `Exists`는 확실한 "없음"(Linux strerror, Windows 오류 2·3)만 없음으로 본다.
     #[test]
@@ -6903,6 +6929,24 @@ mod tests {
         assert_eq!(hv.inspect(vm.id).await.unwrap(), None);
     }
 
+    /// tap마다 정한 상태를 차례로 적는다.
+    #[derive(Debug, Default)]
+    struct RecordingGate(Mutex<Vec<Gate>>);
+
+    #[async_trait]
+    impl FtGate for RecordingGate {
+        async fn set(&self, _: &str, gate: Gate) -> Result<(), DriverError> {
+            self.0.lock().unwrap().push(gate);
+            Ok(())
+        }
+        async fn refresh(&self, _: &[String]) -> Result<(), DriverError> {
+            Ok(())
+        }
+        async fn remove(&self, _: &str) -> Result<(), DriverError> {
+            Ok(())
+        }
+    }
+
     /// FT VM(계획 177)은 자기 QEMU로만, vhost 없이 켠다. 그 QEMU를 쓸 수 없으면 일반 QEMU로 대신 켜지 않는다.
     #[tokio::test]
     async fn ft_uses_its_own_qemu_without_vhost() {
@@ -6924,7 +6968,8 @@ mod tests {
         let net = Arc::new(RecordingNet::default());
         *net.open_taps.lock().unwrap() = true;
         *net.vhost.lock().unwrap() = Some(true);
-        let run = async |accel: Accel, ft_qemu: Option<PathBuf>, ft: bool| {
+        let gate = Arc::new(RecordingGate::default());
+        let run = async |accel: Accel, ft_qemu: Option<PathBuf>, ft: bool, gated: bool| {
             let mut cfg = config(tmp.path(), plain.clone());
             cfg.host.accel = accel;
             cfg.host.ft_qemu = ft_qemu;
@@ -6932,25 +6977,35 @@ mod tests {
             let mut vm = spec();
             vm.nics = vec![tap_nic(vm.id, 0)];
             vm.ft = ft.then(Default::default);
-            let hv = QemuHypervisor::new(cfg).await.unwrap();
+            let mut hv = QemuHypervisor::new(cfg).await.unwrap();
+            if gated {
+                hv = hv.with_ft_gate(gate.clone());
+            }
             hv.start(&vm, None).await.unwrap_err()
         };
         let started = |e: DriverError| match e {
             DriverError::StartFailed(args) => args,
             other => panic!("unexpected error: {other:?}"),
         };
-        let args = started(run(Accel::Kvm, Some(own.clone()), false).await);
+        let args = started(run(Accel::Kvm, Some(own.clone()), false, true).await);
+        assert!(gate.0.lock().unwrap().is_empty());
         assert!(
             args.starts_with("plain ") && args.contains("vhost=on"),
             "{args}"
         );
-        let args = started(run(Accel::Kvm, Some(own.clone()), true).await);
+        let args = started(run(Accel::Kvm, Some(own.clone()), true, true).await);
+        // 보통으로 켜는 FT VM의 tap은 열린다.
+        assert_eq!(*gate.0.lock().unwrap(), [Gate::Open]);
         assert!(
             args.starts_with("own ") && !args.contains("vhost"),
             "{args}"
         );
-        for (accel, ft_qemu) in [(Accel::Kvm, None), (Accel::Tcg, Some(own.clone()))] {
-            match run(accel, ft_qemu, true).await {
+        for (accel, ft_qemu, gated) in [
+            (Accel::Kvm, None, true),
+            (Accel::Tcg, Some(own.clone()), true),
+            (Accel::Kvm, Some(own.clone()), false),
+        ] {
+            match run(accel, ft_qemu, true, gated).await {
                 DriverError::InvalidSpec(why) => {
                     assert!(why.starts_with("ft_unavailable: "), "{why}")
                 }

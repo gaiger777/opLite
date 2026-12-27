@@ -688,13 +688,19 @@ impl Member {
             Arc::new(orbivisor_driver::MockHypervisor::without_call_records())
         } else {
             match run_on(&rt.work, QemuHypervisor::new(host.qemu_config(config))).await {
-                Ok(hv) => Arc::new(
-                    hv.with_images(
-                        config.file_restore_image_dir(),
-                        config.containers.allow_emulated_isolation,
-                    )
-                    .with_emulated_ft(config.ft.allow_emulated),
-                ),
+                Ok(hv) => {
+                    let hv = hv
+                        .with_images(
+                            config.file_restore_image_dir(),
+                            config.containers.allow_emulated_isolation,
+                        )
+                        .with_emulated_ft(config.ft.allow_emulated);
+                    // nftables를 못 쓰는 노드는 두지 않는다(드라이버가 NIC 있는 FT VM을 거절한다).
+                    Arc::new(match &host.firewall {
+                        Some(_) => hv.with_ft_gate(Arc::new(orbivisor_driver::Nft::default())),
+                        None => hv,
+                    })
+                }
                 Err(e) => {
                     let _ = cluster.shutdown().await;
                     return Err(e.into());

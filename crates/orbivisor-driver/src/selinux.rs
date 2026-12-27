@@ -214,19 +214,27 @@ pub fn bind_listener(
     path: &Path,
     ctx: Option<&str>,
 ) -> std::io::Result<std::os::unix::net::UnixListener> {
+    with_socket_label(ctx, || std::os::unix::net::UnixListener::bind(path))
+}
+
+/// `make`가 만드는 소켓에 `ctx`를 붙인다([`bind_listener`]와 같은 까닭).
+pub fn with_socket_label<T>(
+    ctx: Option<&str>,
+    make: impl FnOnce() -> std::io::Result<T>,
+) -> std::io::Result<T> {
     let Some(ctx) = ctx else {
-        return std::os::unix::net::UnixListener::bind(path);
+        return make();
     };
     // 쓸 때마다 새로 연다(이 파일은 처음 자리에서만 쓰기를 받는다).
     let sockcreate = |value: &str| std::fs::write("/proc/thread-self/attr/sockcreate", value);
     sockcreate(&format!("{ctx}\0"))?;
     // 만들기와 되돌리기 사이에 await가 없어 같은 스레드다.
-    let bound = std::os::unix::net::UnixListener::bind(path);
+    let made = make();
     // 빈 문맥이 기본(만드는 프로세스의 문맥)으로 되돌린다.
     let reset = sockcreate("\0");
-    let listener = bound?;
+    let made = made?;
     reset?;
-    Ok(listener)
+    Ok(made)
 }
 
 /// `from`의 문맥을 `to`에 붙인다(바꿔 쓴 vTPM 상태 — 계획 103-5). `from`에 문맥이 없거나 읽지 못하면 아무것도 하지 않는다.
