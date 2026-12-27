@@ -123,6 +123,7 @@ fn check_source_vm(state: &AppState, vm: &Vm) -> Result<(), ApiError> {
         ));
     }
     crate::snapshots::check_not_busy(state, vm)?;
+    crate::containers::refuse(vm, "live migration to another cluster")?;
     // 계획 94-5·106: GPU VM·기밀 VM은 라이브로 옮기지 않는다(꺼서 `fleet-move`로 옮긴다).
     match crate::scheduler::cold_only(vm) {
         Some("has GPUs") => {
@@ -134,7 +135,6 @@ fn check_source_vm(state: &AppState, vm: &Vm) -> Result<(), ApiError> {
                 ),
             ));
         }
-        Some("container") => crate::containers::refuse(vm, "live migration")?,
         Some(_) => return Err(crate::vms::confidential_live_migration(vm, "fleet-move")),
         None => {}
     }

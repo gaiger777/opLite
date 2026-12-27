@@ -382,6 +382,22 @@ async fn unsupported_actions_say_so() {
             "{path}: {body}"
         );
     }
+    // 자기 커널을 쓰면 켜진 채 옮길 수 있다. 이것은 꺼져 있을 뿐이다.
+    volume(&env, "guest-root", VolumeContent::GuestRootfs).await;
+    let (status, body) = admin.post("/vms", strong("st")).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let me = env.cluster.get::<NodeSpec>(node).unwrap().unwrap();
+    env.cluster
+        .create(&Resource::new("node2", me.spec))
+        .await
+        .unwrap();
+    refused(
+        admin
+            .post("/vms/st/migrate", json!({ "node": "node2" }))
+            .await,
+        CONFLICT,
+        "vm_not_running",
+    );
 }
 
 /// 루트 파일 묶음을 내놓는 서버와 그것을 가리키는 카탈로그 항목 `mini`(체크섬이 틀린 것은 `bad`). 볼륨 파일은 만들지 않는다.

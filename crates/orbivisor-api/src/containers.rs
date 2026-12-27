@@ -253,6 +253,14 @@ pub(crate) fn check_op(cluster: &Cluster, op: &TaskOp, target: Uuid) -> Result<(
                 ));
             }
         }
+        // 자기 커널을 쓰면 VM처럼 켜진 채 옮긴다(계획 176).
+        TaskOp::VmMigrate { .. } => {
+            if let Some(vm) = cluster.get::<VmSpec>(target)?
+                && vm.spec.shares_kernel()
+            {
+                refuse(&vm, "live migration")?;
+            }
+        }
         op if !container_allows(op) => {
             // 백업 API의 복원 세션은 밖의 도구가 볼륨에 쓴다. 노드 커널이 마운트할 파일 시스템이 될 수 없다.
             if let Some(v) = cluster.get::<VolumeSpec>(target)? {

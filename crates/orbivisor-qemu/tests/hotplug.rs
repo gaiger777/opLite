@@ -198,6 +198,7 @@ fn q35_tcg() -> Option<HostProfile> {
         uefi_code: PathBuf::new(),
         uefi_vars_template: PathBuf::new(),
         secure_boot: None,
+        box_image: None,
     })
 }
 

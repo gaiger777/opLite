@@ -3856,7 +3856,9 @@ pub async fn migrate_vm(
         RuleCheck::Enforce
     };
     let vm = lookup::<VmSpec>(&state.cluster, &key)?;
-    crate::containers::refuse(&vm, "live migration")?;
+    if vm.spec.shares_kernel() {
+        crate::containers::refuse(&vm, "live migration")?;
+    }
     let target = match &req.node {
         Some(node) => lookup::<NodeSpec>(&state.cluster, node)?,
         // 자동으로 고른 노드는 규칙을 넘지 않는다 — 넘으려면 노드를 집어 준다.

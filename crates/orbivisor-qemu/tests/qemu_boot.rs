@@ -307,6 +307,7 @@ fn secure_boot_x86_host() -> Option<HostProfile> {
         uefi_code: PathBuf::new(),
         uefi_vars_template: pair.vars_template.clone(),
         secure_boot: Some(pair),
+        box_image: None,
     })
 }
 

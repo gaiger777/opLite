@@ -1530,6 +1530,7 @@ fn q35_tcg(root: &Path) -> Option<QemuConfig> {
             uefi_code: Default::default(),
             uefi_vars_template: Default::default(),
             secure_boot: None,
+            box_image: None,
         },
         ..config(root)
     })

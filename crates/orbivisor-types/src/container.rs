@@ -106,7 +106,7 @@ pub struct NodeIsolation {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false))]
     pub reason: Option<String>,
-    /// 커널이 든 이미지의 판. 같은 노드끼리만 켜진 채 옮긴다.
+    /// 커널이 든 이미지의 판
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false))]
     pub image: Option<String>,

@@ -1285,14 +1285,14 @@ pub fn gpu_vm(vm: &Vm) -> bool {
 }
 
 /// 라이브로 옮기지 못하는 VM이면 그 까닭(`has GPUs` — 계획 94-5, `confidential VM` — 계획 106 §6: SNP·TDX 이주가 QEMU·KVM에
-/// 없다, `container` — 계획 175). 균형 조정·DPM·비우기·HA 되돌아가기·마이그레이션이 같은 길을 탄다 — 옮기려면 끄고 다른 노드에서 켠다(정책
+/// 없다, `container` — 노드의 커널을 함께 쓰는 컨테이너, 계획 175). 균형 조정·DPM·비우기·HA 되돌아가기·마이그레이션이 같은 길을 탄다 — 옮기려면 끄고 다른 노드에서 켠다(정책
 /// `gpu_policy`).
 pub fn cold_only(vm: &Vm) -> Option<&'static str> {
     if gpu_vm(vm) {
         Some("has GPUs")
     } else if vm.spec.confidential.is_some() || vm.status.confidential.is_some() {
         Some("confidential VM")
-    } else if vm.spec.container.is_some() {
+    } else if vm.spec.shares_kernel() {
         Some("container")
     } else {
         None
@@ -4185,6 +4185,12 @@ mod tests {
         assert_eq!(gpu_policy(&vm, Some(Block)), Restart);
         vm.spec.gpu_policy = Some(Block);
         assert_eq!(gpu_policy(&vm, None), Block);
+        // 자기 커널을 쓰면 VM처럼 켜진 채 옮긴다(계획 176).
+        vm.spec.container = Some(orbivisor_types::container::ContainerSpec {
+            isolation: orbivisor_types::container::ContainerIsolation::Vm,
+            ..Default::default()
+        });
+        assert_eq!(cold_only(&vm), None);
     }
 
     #[test]

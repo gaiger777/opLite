@@ -215,8 +215,9 @@ fn plan(
             && running
             && !vm.spec.disks.is_empty()
             && !block_disks
-            // GPU VM·기밀 VM(계획 94-4·106)은 메모리를 담지 못한다(요청하면 거절된다).
+            // GPU VM·기밀 VM(계획 94-4·106)과 컨테이너는 메모리를 담지 못한다(요청하면 거절된다).
             && crate::scheduler::cold_only(vm).is_none()
+            && vm.spec.container.is_none()
             && memory_as_booted(vm, tasks),
     })
 }
@@ -728,6 +729,16 @@ mod tests {
         );
         let mut v = vm(ScheduleEvery::Hourly, 3, true);
         v.spec.gpus = vec![orbivisor_types::gpu::GpuRequest::new("a100")];
+        assert_eq!(
+            plan(NOW, HOUR, &v, &[], &[]),
+            create("auto-20261027-0507", false)
+        );
+        // 자기 커널을 쓰는 컨테이너(계획 176)도 루트가 raw라 담지 못한다.
+        let mut v = vm(ScheduleEvery::Hourly, 3, true);
+        v.spec.container = Some(orbivisor_types::container::ContainerSpec {
+            isolation: orbivisor_types::container::ContainerIsolation::Vm,
+            ..Default::default()
+        });
         assert_eq!(
             plan(NOW, HOUR, &v, &[], &[]),
             create("auto-20261027-0507", false)
