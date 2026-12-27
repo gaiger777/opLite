@@ -3,14 +3,14 @@
 
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
 use orbivisor_cluster::types::Rejection;
 use orbivisor_cluster::{Cluster, ClusterError};
-use orbivisor_driver::ft_gate::Gate;
+use orbivisor_driver::ft_gate::{ALIVE, Gate};
 use orbivisor_driver::qemu::ft::FtSeat;
 use orbivisor_driver::{DriverError, Hypervisor, QemuHypervisor, StopMode};
 use orbivisor_peer::{FtBeat, FtSource};
@@ -28,6 +28,13 @@ pub const LOST_AFTER: Duration = Duration::from_secs(1);
 /// 보조는 이만큼 늦게 기록을 쓴다. 둘 다 살아 있으면 주가 이긴다.
 pub const SECONDARY_WAITS: Duration = Duration::from_millis(500);
 
+/// 상대의 데몬이 다시 뜨겠다고 알린 뒤 돌아오기를 기다리는 시간. 그사이 상대 노드가 죽으면 넘어가기가 이만큼 늦는다.
+pub const RESTART_GRACE: Duration = Duration::from_secs(20);
+/// 다시 뜨는 동안 이 노드의 ARP를 살려 두는 시간. 상대가 기다리기를 그만두기 전에 커널이 막아야 한다.
+const HELD_WHILE_AWAY: Duration = Duration::from_secs(17);
+/// 떠난다는 말의 답이 이보다 늦으면 ARP를 살려 두지 않는다. 위 두 시간의 차이보다 짧아야 한다.
+const LEAVE_ANSWER: Duration = Duration::from_secs(1);
+
 /// 이 노드의 저장소가 다른 노드의 쓰기를 따라잡기를 기다리는 시간
 const CATCH_UP: Duration = Duration::from_secs(5);
 /// 주의 QEMU가 꺼진 뒤 보조가 이어 가기를 기다리는 시간. 지나면 보조도 없는 것으로 보고 기록을 쓴 뒤 주의 디스크로 다시 켠다.
@@ -39,6 +46,8 @@ pub trait FtDriver: Send + Sync {
     async fn gate(&self, vm: &VmRuntimeSpec, gate: Gate) -> Result<(), DriverError>;
     /// QEMU가 짝과 떨어졌다고 알렸는지. 이 노드에서 돌지 않으면 오류다.
     fn has_left(&self, vm: Uuid) -> Result<bool, DriverError>;
+    /// 살아 있는데 다루지 못하는 QEMU에 다시 붙는다.
+    async fn reattach(&self, vm: Uuid) -> Result<(), DriverError>;
     async fn take_over(&self, vm: &VmRuntimeSpec) -> Result<(), DriverError>;
     async fn merge(&self, vm: Uuid) -> Result<(), DriverError>;
     async fn merge_offline(&self, vm: &VmRuntimeSpec) -> Result<(), DriverError>;
@@ -46,8 +55,8 @@ pub trait FtDriver: Send + Sync {
     async fn kill(&self, vm: Uuid) -> Result<(), DriverError>;
     /// 끝난 VM의 tap 규칙을 지운다.
     async fn ungate(&self, vm: &VmRuntimeSpec) -> Result<(), DriverError>;
-    /// 연 tap들의 ARP를 커널이 막지 않게 새로 고친다.
-    async fn refresh(&self, taps: &[String]) -> Result<(), DriverError>;
+    /// 짝이 있는 tap들의 ARP를 커널이 `keep` 동안 막지 않게 한다.
+    async fn refresh(&self, taps: &[String], keep: Duration) -> Result<(), DriverError>;
     /// 이 노드가 맡았던 보조들
     fn seats(&self) -> Vec<FtSeat>;
 }
@@ -59,6 +68,9 @@ impl FtDriver for QemuHypervisor {
     }
     fn has_left(&self, vm: Uuid) -> Result<bool, DriverError> {
         self.has_left(vm)
+    }
+    async fn reattach(&self, vm: Uuid) -> Result<(), DriverError> {
+        self.reattach(vm).await
     }
     async fn take_over(&self, vm: &VmRuntimeSpec) -> Result<(), DriverError> {
         self.take_over(vm).await
@@ -78,8 +90,8 @@ impl FtDriver for QemuHypervisor {
     async fn ungate(&self, vm: &VmRuntimeSpec) -> Result<(), DriverError> {
         self.ungate(vm).await
     }
-    async fn refresh(&self, taps: &[String]) -> Result<(), DriverError> {
-        self.refresh_taps(taps).await
+    async fn refresh(&self, taps: &[String], keep: Duration) -> Result<(), DriverError> {
+        self.refresh_taps(taps, keep).await
     }
     fn seats(&self) -> Vec<FtSeat> {
         self.seats()
@@ -150,9 +162,9 @@ struct Guest {
     seat: Option<Vec<Uuid>>,
     /// 맡을 때의 회차. 저장소가 아직 따라오지 못해 보이는 더 옛 기록으로는 아무것도 하지 않는다.
     epoch: u64,
-    /// tap을 열어 두었는지. 아직 손대지 않았으면(방금 맡음) 모른다.
-    open: Option<bool>,
-    /// 이 회차에서 이긴 뒤의 일을 다 했다.
+    /// tap을 어떻게 두었는지. 아직 손대지 않았으면(방금 맡음) 모른다.
+    gate: Option<Gate>,
+    /// 이 회차에서 혼자 도는 데 할 일을 다 했다. 다시 이중화하면 회차가 는다.
     settled: Option<u64>,
     /// 마지막으로 남긴 실패. 걸음마다 같은 말을 남기지 않는다.
     failed: Option<String>,
@@ -182,6 +194,16 @@ struct Pair {
     left: Option<Instant>,
     /// 상대가 더 새 회차를 말한다. 기록은 이미 바뀌었으므로 저장소가 따라올 때까지 막고 기다린다.
     moved: bool,
+    /// 상대의 데몬이 다시 뜨는 중이다. 이때까지는 박동이 없어도 기다린다.
+    away: Option<Instant>,
+    /// 이 회차에서 이어 가겠다고 쓰기 시작했다. 그 쓰기가 늦게 이길 수 있으므로 더는 상대를 기다려 주지 않는다.
+    claimed: bool,
+}
+
+impl Pair {
+    fn waits(&self) -> bool {
+        self.away.is_some_and(|until| Instant::now() < until)
+    }
 }
 
 pub struct FtManager {
@@ -192,6 +214,8 @@ pub struct FtManager {
     guests: Mutex<HashMap<Uuid, Guest>>,
     /// 보조가 이어 가기를 기다리느라 켜지 않은 VM과 그 회차, 처음 물은 때
     cold: Mutex<HashMap<Uuid, (u64, Instant)>>,
+    /// 이 데몬이 끝나는 중이다. 박동하지 않는다.
+    leaving: AtomicBool,
 }
 
 impl FtManager {
@@ -205,6 +229,7 @@ impl FtManager {
             pairs: Mutex::default(),
             guests: Mutex::default(),
             cold: Mutex::default(),
+            leaving: AtomicBool::new(false),
         }
     }
 
@@ -217,7 +242,7 @@ impl FtManager {
         let guest = Guest {
             seat,
             epoch,
-            open: None,
+            gate: None,
             settled: None,
             failed: None,
             spec: Arc::new(spec),
@@ -271,11 +296,7 @@ impl FtManager {
         every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             every.tick().await;
-            let peers: HashSet<Uuid> = {
-                let pairs = self.pairs.lock().unwrap();
-                pairs.values().map(|p| p.peer).collect()
-            };
-            for peer in peers {
+            for peer in self.peers() {
                 let (me, link) = (self.clone(), link.clone());
                 jobs.start(Job::Beat(peer), async move {
                     match link.beat(peer, me.beats_for(peer)).await {
@@ -308,10 +329,14 @@ impl FtManager {
 
     /// 말해도 되는 손님의 tap만 살려 둔다. 상대를 잃은 순간부터는 새로 고치지 않으므로, 데몬이 막기 전에 멈춰도 커널이 막는다.
     async fn refresh(&self) {
+        self.keep_alive(ALIVE, |_| true).await;
+    }
+
+    async fn keep_alive(&self, keep: Duration, which: impl Fn(Uuid) -> bool) {
         let guests: Vec<Guest> = self.guests.lock().unwrap().values().cloned().collect();
         let taps: Vec<String> = guests
             .iter()
-            .filter(|g| g.open == Some(true))
+            .filter(|g| g.gate == Some(Gate::Paired) && which(g.spec.id))
             .filter(|g| matches!(self.contact(g.spec.id), None | Some(Contact::Alive)))
             .flat_map(|g| &g.spec.nics)
             .filter_map(|nic| match &nic.backend {
@@ -320,10 +345,42 @@ impl FtManager {
             })
             .collect();
         if !taps.is_empty()
-            && let Err(e) = self.driver.refresh(&taps).await
+            && let Err(e) = self.driver.refresh(&taps, keep).await
         {
             tracing::error!(error = %e, "cannot keep the network of protected VMs open");
         }
+    }
+
+    /// 데몬이 다시 뜨려고 끝나기 직전에, [`Self::run`]을 멈춘 뒤 부른다. 손님은 그대로 도므로 상대들에게 잠시 기다려 달라고 한다. 답이 없는
+    /// 상대는 기다리지 않는다.
+    pub async fn leave(&self, link: &dyn FtLink) {
+        self.leaving.store(true, Ordering::Relaxed);
+        let peers = self.peers();
+        futures_util::future::join_all(peers.into_iter().map(|peer| async move {
+            let mut beats = self.pairs_with(peer);
+            beats.iter_mut().for_each(|b| b.leaving = true);
+            let said = Instant::now();
+            let waits: HashSet<Uuid> = match link.beat(peer, beats).await {
+                Ok(back) => back.iter().filter(|b| b.waits).map(|b| b.vm).collect(),
+                Err(e) => {
+                    tracing::warn!(%peer, error = %e, "the other node does not know that this daemon restarts; it may take the protected VMs over");
+                    return;
+                }
+            };
+            if said.elapsed() < LEAVE_ANSWER {
+                self.keep_alive(HELD_WHILE_AWAY, |vm| waits.contains(&vm)).await;
+            }
+        }))
+        .await;
+    }
+
+    fn peers(&self) -> HashSet<Uuid> {
+        self.pairs
+            .lock()
+            .unwrap()
+            .values()
+            .map(|p| p.peer)
+            .collect()
     }
 
     /// 맡은 손님을 기록과 상대의 상태에 맞춰 한 걸음 옮긴다. VM마다 하나씩만 부른다. 실패하면 다시 부르면 된다.
@@ -333,7 +390,7 @@ impl FtManager {
         };
         let me = self.cluster.id().0;
         let read = self.ft(vm).map_err(RecordError::from)?;
-        let left = self.driver.has_left(vm);
+        let mut left = self.driver.has_left(vm);
         if matches!(left, Err(DriverError::NotRunning(_))) {
             // 이어 갈 손님이 없다. 박동도 멈춰 상대가 이어 가게 한다.
             return self.forget(&guest).await;
@@ -349,22 +406,29 @@ impl FtManager {
             return Ok(());
         }
         let mine = guest.belongs(&ft, me);
-        let unmerged = ft.overlay.as_ref().is_some_and(|o| o.node == me);
+        if mine && matches!(left, Err(DriverError::NotAttached(_))) {
+            if let Err(e) = self.driver.reattach(vm).await {
+                // 다루지 못하는 손님으로는 이어 갈 수 없다. 박동을 멈춰 상대가 이어 가게 한다.
+                self.unwatch(vm);
+                if guest.gate == Some(Gate::Paired) {
+                    self.set_gate(&guest, Gate::Closed).await?;
+                }
+                return Err(e.into());
+            }
+            left = self.driver.has_left(vm);
+        }
         match ft.state {
-            FtState::Solo { node } if node == me => return self.go_alone(&guest, &ft).await,
-            // 합치다가 사용자가 풀었다.
-            _ if unmerged => return self.go_alone(&guest, &ft).await,
             FtState::Protected if mine => {}
             FtState::Seeding if mine => {
                 self.watch(vm, &ft);
                 // 보조는 켤 때 막혀 있다.
                 return match ft.primary == me {
-                    true => self.set_gate(&guest, Gate::Open).await,
+                    true => self.set_gate(&guest, Gate::Paired).await,
                     false => Ok(()),
                 };
             }
-            // 주는 보호되지 않아도 그대로 돈다.
-            _ if ft.primary == me => return self.set_gate(&guest, Gate::Open).await,
+            // 이겼거나, 보호되지 않거나, 사용자가 풀었다. 어디서 끊겼든 짝의 흔적과 합칠 것을 끝까지 치운다.
+            _ if ft.primary == me => return self.go_alone(&guest, &ft).await,
             _ => return self.give_up(&guest).await,
         }
         self.watch(vm, &ft);
@@ -372,16 +436,25 @@ impl FtManager {
             self.mark_left(vm);
         }
         match self.contact(vm) {
-            Some(Contact::Alive) if ft.primary == me => self.set_gate(&guest, Gate::Open).await,
+            // 다시 뜬 데몬은 상대가 같은 회차임을 들은 뒤에 연다. 그 전에는 상대가 이미 이겼는데 저장소가 뒤처졌을 수 있다.
+            Some(Contact::Alive) if ft.primary == me && self.heard(vm) => {
+                self.set_gate(&guest, Gate::Paired).await
+            }
             Some(Contact::Lost) => self.set_gate(&guest, Gate::Closed).await,
             Some(Contact::Claim) => {
                 self.set_gate(&guest, Gate::Closed).await?;
                 let disks = guest.seat.clone().unwrap_or_default();
-                match self
-                    .record(vm, ft.epoch, FtEvent::Claim { node: me, disks })
-                    .await
-                {
-                    Ok(won) => self.go_alone(&guest, &won).await,
+                let reason = self.claiming(vm);
+                let claim = FtEvent::Claim {
+                    node: me,
+                    disks,
+                    reason: reason.clone(),
+                };
+                match self.record(vm, ft.epoch, claim).await {
+                    Ok(won) => {
+                        tracing::warn!(%vm, ?reason, epoch = won.epoch, "this node goes on alone with a fault tolerant VM");
+                        self.go_alone(&guest, &won).await
+                    }
                     // 졌다. 이 노드의 저장소에도 이긴 기록이 있으므로 다음 걸음에 물러난다.
                     Err(RecordError::Refused(FtRefusal::Stale { .. })) => Ok(()),
                     Err(e) => Err(e.into()),
@@ -392,15 +465,14 @@ impl FtManager {
     }
 
     async fn set_gate(&self, guest: &Guest, gate: Gate) -> Result<(), FtError> {
-        let open = Some(gate == Gate::Open);
-        if guest.open != open {
+        if guest.gate != Some(gate) {
             self.driver.gate(&guest.spec, gate).await?;
-            self.edit(guest.spec.id, |g| g.open = open);
+            self.edit(guest.spec.id, |g| g.gate = Some(gate));
         }
         Ok(())
     }
 
-    /// 기록에서 이겼다. 끊긴 뒤 다시 불러도 된다.
+    /// 이 노드만 돌린다. 끊긴 뒤 다시 불러도 된다.
     async fn go_alone(&self, guest: &Guest, won: &FtStatus) -> Result<(), FtError> {
         let vm = guest.spec.id;
         if guest.settled == Some(won.epoch) {
@@ -408,7 +480,7 @@ impl FtManager {
         }
         self.unwatch(vm);
         self.driver.take_over(&guest.spec).await?;
-        self.edit(vm, |g| g.open = Some(true));
+        self.edit(vm, |g| g.gate = Some(Gate::Open));
         self.driver.merge(vm).await?;
         self.merged(vm, won).await?;
         self.edit(vm, |g| g.settled = Some(won.epoch));
@@ -434,6 +506,7 @@ impl FtManager {
         if !self.confirmed_lost(guest).await? {
             return Ok(());
         }
+        tracing::warn!(%vm, "the record no longer points to the copy of the VM on this node; stopping it");
         self.driver.kill(vm).await?;
         // 이긴 적이 없거나 이미 다 합쳤으므로 덧씌움은 버린다.
         self.driver.discard_overlays(vm)?;
@@ -470,6 +543,27 @@ impl FtManager {
         }
     }
 
+    fn heard(&self, vm: Uuid) -> bool {
+        self.pairs
+            .lock()
+            .unwrap()
+            .get(&vm)
+            .is_some_and(|p| p.seq > 0)
+    }
+
+    /// 이어 가겠다고 쓰기 직전에 부른다. 상대를 잃은 까닭을 돌려준다.
+    fn claiming(&self, vm: Uuid) -> FtReason {
+        let mut pairs = self.pairs.lock().unwrap();
+        let Some(p) = pairs.get_mut(&vm) else {
+            return FtReason::PeerLost;
+        };
+        p.claimed = true;
+        match p.heard.elapsed() < LOST_AFTER {
+            true => FtReason::LinkLost,
+            false => FtReason::PeerLost,
+        }
+    }
+
     /// 주의 QEMU가 꺼졌고 기록은 아직 `Protected`다. 보조가 이어 갈 틈을 준 뒤에도 그대로면 이 노드가 이어 간다.
     async fn claim_cold(&self, vm: Uuid, ft: &FtStatus) -> Result<(), String> {
         let since = {
@@ -486,6 +580,7 @@ impl FtManager {
         let claim = FtEvent::Claim {
             node: self.cluster.id().0,
             disks: Vec::new(),
+            reason: FtReason::Restarted,
         };
         match self.record(vm, ft.epoch, claim).await {
             Ok(_) => {
@@ -521,6 +616,8 @@ impl FtManager {
                 seq: 0,
                 left: None,
                 moved: false,
+                away: None,
+                claimed: false,
             },
         );
     }
@@ -533,13 +630,17 @@ impl FtManager {
     pub fn contact(&self, vm: Uuid) -> Option<Contact> {
         let pairs = self.pairs.lock().unwrap();
         let pair = pairs.get(&vm)?;
+        let waits = pair.waits();
         let quiet = pair.heard.elapsed().checked_sub(LOST_AFTER);
+        let quiet = quiet.filter(|_| !waits);
+        // 다시 뜨는 주의 ARP는 커널이 아직 살려 두므로, 보조는 QEMU가 끊겼다고 해도 기다린다.
+        let left = pair.left.filter(|_| pair.primary || !waits);
         let wait = if pair.primary {
             Duration::ZERO
         } else {
             SECONDARY_WAITS
         };
-        Some(match quiet.max(pair.left.map(|t| t.elapsed())) {
+        Some(match quiet.max(left.map(|t| t.elapsed())) {
             _ if pair.moved => Contact::Lost,
             None => Contact::Alive,
             Some(lost) if lost < wait => Contact::Lost,
@@ -557,6 +658,13 @@ impl FtManager {
 
     /// `peer`에게 보낼 박동
     pub fn beats_for(&self, peer: Uuid) -> Vec<FtBeat> {
+        if self.leaving.load(Ordering::Relaxed) {
+            return Vec::new();
+        }
+        self.pairs_with(peer)
+    }
+
+    fn pairs_with(&self, peer: Uuid) -> Vec<FtBeat> {
         let seq = self.seq.fetch_add(1, Ordering::Relaxed) + 1;
         let pairs = self.pairs.lock().unwrap();
         let with_peer = pairs.iter().filter(|(_, p)| p.peer == peer);
@@ -565,6 +673,8 @@ impl FtManager {
                 vm: *vm,
                 epoch: p.epoch,
                 seq,
+                leaving: false,
+                waits: p.waits(),
             })
             .collect()
     }
@@ -581,6 +691,7 @@ impl FtManager {
             } else if beat.epoch == p.epoch && beat.seq > p.seq {
                 p.seq = beat.seq;
                 p.heard = Instant::now();
+                p.away = (beat.leaving && !p.claimed).then(|| p.heard + RESTART_GRACE);
             }
         }
     }
@@ -601,7 +712,7 @@ impl FtManager {
             // 회차 `epoch`에서 이 상태로 가는 길은 이 노드의 `Claim`뿐이다.
             let won = matches!(ev, FtEvent::Claim { .. })
                 && ft.epoch == epoch + 1
-                && ft.state == FtState::Solo { node: me };
+                && matches!(ft.state, FtState::Solo { node, .. } if node == me);
             if won || tried.as_ref() == Some(&ft) {
                 return Ok(ft);
             }

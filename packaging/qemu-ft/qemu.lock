@@ -2,3 +2,7 @@
 version=11.1.2
 url=https://download.qemu.org/qemu-11.1.2.tar.xz
 sha256=731b5681e4bb18be313231579b8efd0296c5b015fa36dc533874b639ba838016
+# 이 폴더의 *.patch를 더한 꾸러미의 번호와 그 합(cat *.patch | sha256sum). 패치를 고치면 둘 다 바꾼다: 번호가 같으면 노드가 새 꾸러미로 올라가지 않고,
+# 두 노드의 QEMU가 다른 것도 보이지 않는다.
+release=2
+patches=419f7d81da943d09a7c1bd7280903d34f77b38471b138f0a944dee6837d6a67a

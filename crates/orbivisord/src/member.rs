@@ -255,7 +255,9 @@ struct Services {
     /// 이 노드의 복제본 기록을 청소한다(지운 VM·뺀 대상·뗀 디스크의 복제본, 끝난 회차의 겹층·받는 QEMU).
     replica_sweep: JoinHandle<()>,
     /// 무중단 이중화의 심장 박동과 넘어감(계획 177)
-    ft: Option<JoinHandle<()>>,
+    ft: Option<(Arc<FtManager>, Arc<PeerLink>, JoinHandle<()>)>,
+    /// 호스트는 그대로 있고 데몬만 끝난다. FT 상대가 다시 뜨기를 기다리게 한다.
+    restarts: bool,
     /// 리소스가 없는 업데이트 묶음 디렉터리를 치운다(계획 152).
     bundle_sweep: JoinHandle<()>,
     /// 파일 복원 도우미 이미지를 검사하고 노드 상태(`NodeStatus.file_restore`)에 쓴다(계획 69).
@@ -442,9 +444,6 @@ impl Services {
             overlay.shutdown(left).await;
         }
         self.replica_sweep.abort();
-        if let Some(ft) = self.ft {
-            ft.abort();
-        }
         self.bundle_sweep.abort();
         self.file_restore.abort();
         self.runner.shutdown().await;
@@ -454,6 +453,14 @@ impl Services {
         // 작업자가 다시 켜지 않게 reconciler를 멈춘 뒤, 도는 HA VM 목록을 닫기(`ha.close()`) 전에 끈다.
         if let Some(acpi_timeout) = self.stop_ha_vms {
             stop_ha_vms(&self.state, self.ha.as_deref(), acpi_timeout).await;
+        }
+        // 박동이 없는 시간이 짧게, 다른 일을 다 멈춘 뒤에 끝낸다.
+        if let Some((ft, link, run)) = self.ft {
+            run.abort();
+            let _ = run.await;
+            if self.restarts {
+                ft.leave(link.as_ref()).await;
+            }
         }
         #[cfg(target_os = "linux")]
         if let Some(flows) = self.flows {
@@ -1434,11 +1441,12 @@ impl Member {
         reconciler_config.ft = ft.clone().map(|ft| ft as Arc<dyn FtGuard>);
         // 작업이 밀려도 상대를 잃은 것으로 보이지 않게 클러스터 통신과 같은 실행기에서 돈다.
         let ft = ft.map(|ft| {
-            let link = PeerLink {
+            let link = Arc::new(PeerLink {
                 cluster: cluster.clone(),
                 peers: peers.clone(),
-            };
-            rt.core.spawn(ft.run(Arc::new(link)))
+            });
+            let run = rt.core.spawn(ft.clone().run(link.clone()));
+            (ft, link, run)
         });
         reconciler_config.dhcp_wake = dhcp.as_ref().map(|_| dhcp_wake.clone());
         reconciler_config.host_alloc = host_alloc.clone();
@@ -1986,6 +1994,7 @@ impl Member {
                 sdn,
                 state: services_state,
                 stop_ha_vms: None,
+                restarts: false,
             }),
             register,
             promotion,
@@ -2213,6 +2222,7 @@ impl Member {
             .unwrap_or_default();
         let Some(action) = shutdown::action(policy, host) else {
             tracing::info!("shutting down; running VMs keep running");
+            services.restarts = host == shutdown::HostShutdown::None;
             return;
         };
         tracing::warn!(

@@ -58,7 +58,7 @@ pub enum FtState {
     /// 어느 쪽을 잃어도 이어진다.
     Protected,
     /// 상대를 잃고 `node`가 혼자 이어 간다.
-    Solo { node: Uuid },
+    Solo { node: Uuid, reason: FtReason },
     /// 사용자가 풀었다.
     Paused,
 }
@@ -70,8 +70,12 @@ pub enum FtState {
 pub enum FtReason {
     /// 아직 시작하지 않았다.
     Waiting,
-    /// 이중화하는 중에 상대를 잃었다.
+    /// 상대 노드의 심장 박동이 끊겼다.
     PeerLost,
+    /// 박동은 이어지는데 두 QEMU의 이중화가 끊겼다(망, 상대 QEMU의 종료, 보조의 디스크 오류).
+    LinkLost,
+    /// 두 쪽이 다 꺼져 이 노드의 디스크로 다시 켰다.
+    Restarted,
     /// 보조 노드에 덧씌움을 둘 자리가 없다.
     NoRoom,
     /// 보조의 손님이 나아가지 않는다.
@@ -133,6 +137,7 @@ pub enum FtEvent {
     Claim {
         node: Uuid,
         disks: Vec<Uuid>,
+        reason: FtReason,
     },
     /// 덧씌움을 다 합쳤다.
     Merged,
@@ -178,7 +183,12 @@ pub fn step(cur: &FtStatus, by: Uuid, epoch: u64, ev: &FtEvent) -> Result<FtStat
         return Err(FtRefusal::Stale { current: cur.epoch });
     }
     let mut next = cur.clone();
-    if let FtEvent::Claim { node, disks } = ev {
+    if let FtEvent::Claim {
+        node,
+        disks,
+        reason,
+    } = ev
+    {
         if *node != by || (by != cur.primary && cur.secondary != Some(by)) {
             return Err(FtRefusal::NotYours);
         }
@@ -186,7 +196,10 @@ pub fn step(cur: &FtStatus, by: Uuid, epoch: u64, ev: &FtEvent) -> Result<FtStat
             return Err(FtRefusal::NotProtected);
         }
         next.epoch += 1;
-        next.state = FtState::Solo { node: by };
+        next.state = FtState::Solo {
+            node: by,
+            reason: reason.clone(),
+        };
         if by != cur.primary {
             next.primary = by;
             next.secondary = Some(cur.primary);
@@ -288,6 +301,13 @@ mod tests {
         }
     }
 
+    fn solo(node: Uuid) -> FtState {
+        FtState::Solo {
+            node,
+            reason: FtReason::PeerLost,
+        }
+    }
+
     fn unprotected(reason: FtReason) -> FtState {
         FtState::Unprotected { reason }
     }
@@ -300,7 +320,7 @@ mod tests {
             unprotected(FtReason::Waiting),
             FtState::Seeding,
             FtState::Protected,
-            FtState::Solo { node: A },
+            solo(A),
             FtState::Paused,
         ];
         let events = [
@@ -309,6 +329,7 @@ mod tests {
             FtEvent::Claim {
                 node: A,
                 disks: vec![],
+                reason: FtReason::PeerLost,
             },
             FtEvent::Merged,
             FtEvent::Fail(FtReason::NoRoom),
@@ -343,7 +364,7 @@ mod tests {
             [
                 Err(WrongState),
                 Err(WrongState),
-                Ok((6, FtState::Solo { node: A })),
+                Ok((6, solo(A))),
                 Err(WrongState),
                 Err(WrongState),
                 paused(),
@@ -380,12 +401,16 @@ mod tests {
 
     #[test]
     fn two_claims_from_one_record_give_one_winner() {
-        let claim = |node, disks| FtEvent::Claim { node, disks };
+        let claim = |node, disks| FtEvent::Claim {
+            node,
+            disks,
+            reason: FtReason::PeerLost,
+        };
         let cur = at(FtState::Protected);
         // 보조가 먼저
         let won = step(&cur, B, 5, &claim(B, vec![VOL])).unwrap();
         assert_eq!((won.primary, won.secondary), (B, Some(A)));
-        assert_eq!(won.state, FtState::Solo { node: B });
+        assert_eq!(won.state, solo(B));
         assert_eq!(
             won.overlay,
             Some(FtOverlay {
@@ -413,6 +438,7 @@ mod tests {
         let claim = |node| FtEvent::Claim {
             node,
             disks: vec![],
+            reason: FtReason::PeerLost,
         };
         for (by, node) in [(A, B), (B, A), (C, C), (C, A)] {
             assert_eq!(
@@ -432,12 +458,7 @@ mod tests {
             Err(FtRefusal::NotYours)
         );
         assert_eq!(
-            step(
-                &at(FtState::Solo { node: A }),
-                A,
-                5,
-                &FtEvent::Seed { secondary: A }
-            ),
+            step(&at(solo(A)), A, 5, &FtEvent::Seed { secondary: A }),
             Err(FtRefusal::NotYours)
         );
     }
@@ -451,6 +472,7 @@ mod tests {
             &FtEvent::Claim {
                 node: B,
                 disks: vec![VOL],
+                reason: FtReason::PeerLost,
             },
         )
         .unwrap();
@@ -462,7 +484,7 @@ mod tests {
         let merged = step(&paused, B, 6, &FtEvent::Merged).unwrap();
         assert_eq!((merged.overlay, merged.state), (None, FtState::Paused));
         let merged = step(&won, B, 6, &FtEvent::Merged).unwrap();
-        assert_eq!(merged.state, FtState::Solo { node: B });
+        assert_eq!(merged.state, solo(B));
         let seeding = step(&merged, B, 6, &seed).unwrap();
         assert_eq!((seeding.epoch, seeding.secondary), (7, Some(A)));
     }

@@ -12,6 +12,12 @@ pub struct FtBeat {
     pub epoch: u64,
     /// 보내는 노드에서 늘기만 한다. 늦게 온 박동이 살아 있는 것으로 보이지 않게 한다.
     pub seq: u64,
+    /// 보내는 데몬이 곧 다시 뜬다. 손님은 그대로 도므로 한동안 박동이 없어도 잃은 것으로 보지 말라.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub leaving: bool,
+    /// 받는 데몬이 다시 뜨기를 기다린다(`leaving`의 답)
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub waits: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -7,9 +7,9 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use common::{Env, vm};
 use orbivisor_reconciler::FtGuard;
-use orbivisor_types::ft::VmFt;
+use orbivisor_types::ft::{FtState, FtStatus, VmFt};
 use orbivisor_types::runtime::VmRuntimeSpec;
-use orbivisor_types::vm::{Vm, VmPhase};
+use orbivisor_types::vm::{Vm, VmPhase, VmSpec};
 
 /// `refuse`에 남은 까닭을 앞에서부터 하나씩 돌려준다.
 #[derive(Default)]
@@ -17,12 +17,21 @@ struct Guard {
     asked: Mutex<Vec<uuid::Uuid>>,
     refuse: Mutex<Vec<String>>,
     told: Mutex<Vec<uuid::Uuid>>,
+    /// 켜기 직전에 바꿔 쓸 기록
+    writes: Mutex<Option<(Arc<orbivisor_cluster::Cluster>, FtStatus)>>,
 }
 
 #[async_trait]
 impl FtGuard for Guard {
     async fn before_start(&self, vm: &VmRuntimeSpec) -> Result<(), String> {
         self.asked.lock().unwrap().push(vm.id);
+        let writes = self.writes.lock().unwrap().take();
+        if let Some((cluster, ft)) = writes {
+            let mut status = cluster.get::<VmSpec>(vm.id).unwrap().unwrap().status;
+            status.ft = Some(ft);
+            let write = cluster.update_status::<VmSpec>(vm.id, &status);
+            write.await.map_err(|e| e.to_string())?;
+        }
         self.refuse.lock().unwrap().pop().map_or(Ok(()), Err)
     }
     fn running(&self, vm: &VmRuntimeSpec) {
@@ -84,4 +93,33 @@ async fn a_node_without_the_guard_does_not_start_ft_vms() {
     let why = got.status.last_error.unwrap();
     assert!(why.contains("fault tolerant"), "{why}");
     assert!(env.hv.launches().is_empty());
+}
+
+/// 기록은 관리자의 것이다. 켜기 직전에 바뀐 기록을 작업자가 걸음 처음에 읽은 것으로 되돌리지 않는다.
+#[tokio::test]
+async fn the_worker_never_writes_the_record_back() {
+    let guard = Arc::new(Guard::default());
+    let g = guard.clone();
+    let mut env = Env::start_with(|c| c.ft = Some(g)).await;
+    let mut vm = ft_vm(&env);
+    let protected = FtStatus {
+        epoch: 4,
+        state: FtState::Protected,
+        secondary: Some(uuid::Uuid::now_v7()),
+        ..FtStatus::new(env.node)
+    };
+    vm.status.ft = Some(protected.clone());
+    let won = FtStatus {
+        epoch: 5,
+        state: FtState::Paused,
+        ..protected
+    };
+    *guard.writes.lock().unwrap() = Some((env.cluster.clone(), won.clone()));
+    env.create(&vm).await;
+    let got = env
+        .wait(vm.id, "running", |v| v.status.phase == VmPhase::Running)
+        .await;
+    assert_eq!(got.status.ft, Some(won.clone()));
+    env.stop_reconciler().await;
+    assert_eq!(env.get(vm.id).status.ft, Some(won));
 }

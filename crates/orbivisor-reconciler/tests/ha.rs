@@ -19,7 +19,7 @@ use orbivisor_driver::{
 };
 use orbivisor_reconciler::ha::{LeaseRenewer, Watchdog, WatchdogOpener};
 use orbivisor_reconciler::{FirmwareError, FirmwareFetcher, HaConfig, HaGuard, ReconcilerConfig};
-use orbivisor_types::ft::{FtState, FtStatus};
+use orbivisor_types::ft::{FtReason, FtState, FtStatus};
 use orbivisor_types::node::{Node, NodeSpec};
 use orbivisor_types::resource::Resource;
 use orbivisor_types::runtime::{ImageFormat, VmRuntimeSpec};
@@ -517,7 +517,13 @@ async fn a_stale_lease_does_not_stop_a_protected_vm() {
     let (paired, alone) = (ha_vm("paired", env.node), ha_vm("alone", env.node));
     for (vm, state) in [
         (&paired, FtState::Protected),
-        (&alone, FtState::Solo { node: env.node }),
+        (
+            &alone,
+            FtState::Solo {
+                node: env.node,
+                reason: FtReason::PeerLost,
+            },
+        ),
     ] {
         env.create(vm).await;
         env.wait(vm.id, "running", running).await;

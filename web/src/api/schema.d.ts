@@ -18236,6 +18236,12 @@ export interface components {
             code: "peer-lost";
         } | {
             /** @enum {string} */
+            code: "link-lost";
+        } | {
+            /** @enum {string} */
+            code: "restarted";
+        } | {
+            /** @enum {string} */
             code: "no-room";
         } | {
             /** @enum {string} */
@@ -18260,6 +18266,7 @@ export interface components {
             kind: "solo";
             /** Format: uuid */
             node: string;
+            reason: components["schemas"]["FtReason"];
         } | {
             /** @enum {string} */
             kind: "paused";

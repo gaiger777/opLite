@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
-use orbivisor_driver::ft_gate::{FtGate, Gate};
+use orbivisor_driver::ft_gate::{ALIVE, FtGate, Gate};
 use orbivisor_driver::qemu::ft::{FtLinks, FtSeat};
 use orbivisor_driver::{
     DriverError, HostNet, Hypervisor, IpRoute, MirrorOptions, Nft, Overlay, OverlayChanges,
@@ -435,12 +435,15 @@ impl Pair {
     async fn boot(&mut self) -> Uuid {
         let id = Uuid::now_v7();
         self.a.hv.start(&self.a.vm(id), None).await.unwrap();
+        self.a.hv.gate(&self.a.vm(id), Gate::Paired).await.unwrap();
         *self.alive.lock().unwrap() = tap_name(id, 0);
         let alive = self.alive.clone();
         self.refresh = tokio::spawn(async move {
             loop {
                 let tap = alive.lock().unwrap().clone();
-                let _ = Nft::default().refresh(std::slice::from_ref(&tap)).await;
+                let _ = Nft::default()
+                    .refresh(std::slice::from_ref(&tap), ALIVE)
+                    .await;
                 tokio::time::sleep(Duration::from_millis(500)).await;
             }
         });
@@ -889,9 +892,14 @@ async fn killed_while_merging() {
         let merged = merged.await.is_ok();
         let (boot, last) = p.b.count(id);
         kill(&p.b, id).await;
-        println!("{delay}ms: 합침 {merged}, 손님 {last}");
+        // 다 합치고 표시까지 지운 뒤 짝의 흔적을 치우던 중일 수도 있다.
+        let taken = vm_state_dir(&p.b.root.join("state"), id).join("ft/taken");
+        let unmerged = taken.exists();
+        println!("{delay}ms: 돌아옴 {merged}, 남음 {unmerged}, 손님 {last}");
+        assert!(unmerged || delay > 0);
+        assert!(!(merged && unmerged));
         let vm = p.b.vm(id);
-        if !merged {
+        if unmerged {
             let refused = hv.start(&vm, None).await.unwrap_err().to_string();
             assert!(refused.contains("ft_unmerged"), "{refused}");
             assert!(hv.discard_overlays(id).is_err());
@@ -933,9 +941,46 @@ async fn a_broken_overlay_does_not_boot() {
         p.b.hv.merge_offline(&vm).await.unwrap_err();
         p.b.hv.start(&vm, None).await.unwrap_err();
         assert!(std::fs::read(p.b.disk()).unwrap() == disk, "디스크가 바뀜");
+        std::fs::write(&path, &whole).unwrap();
+        // 가둔 QEMU가 고친 머리말: 데이터를 이 노드의 다른 파일에 쓰게 하거나, 아래 이미지로 읽게 한다.
+        let bait = p.b.root.join("bait");
+        std::fs::write(&bait, vec![7; 1 << 20]).unwrap();
+        let hostile = format!("data_file={},size={DISK_BYTES}", bait.display());
+        run(
+            "qemu-img",
+            &[
+                "create",
+                "-q",
+                "-f",
+                "qcow2",
+                "-o",
+                &hostile,
+                path.to_str().unwrap(),
+            ],
+        );
+        std::fs::write(&bait, vec![7; 1 << 20]).unwrap();
+        let why = p.b.hv.merge_offline(&vm).await.unwrap_err().to_string();
+        assert!(
+            why.contains("ft_unmerged") && why.contains("external"),
+            "{why}"
+        );
+        assert!(std::fs::read(&bait).unwrap() == vec![7; 1 << 20]);
+        assert!(std::fs::read(p.b.disk()).unwrap() == disk, "디스크가 바뀜");
         std::fs::write(&path, whole).unwrap();
+        // 없는 파일을 가리키므로, 열려고 하면 합치기가 실패한다.
+        let backing = [
+            "rebase", "-q", "-u", "-f", "qcow2", "-F", "raw", "-b", "/none",
+        ];
+        run(
+            "qemu-img",
+            &[&backing[..], &[path.to_str().unwrap()]].concat(),
+        );
     }
     p.b.hv.merge_offline(&vm).await.unwrap();
+    // 폴더를 잃은 것은 합친 것이 아니다.
+    std::fs::remove_dir_all(&ft).unwrap();
+    let why = p.b.hv.merge_offline(&vm).await.unwrap_err().to_string();
+    assert!(why.contains("ft_unmerged") && why.contains("gone"), "{why}");
 }
 
 /// 두 데몬이 차례로 다시 떠도 두 손님은 그대로 짝으로 돌고, 다시 뜬 쪽이 자리를 알아 그대로 이어 갈 수 있다.
@@ -1038,7 +1083,7 @@ async fn real_agent() {
         loop {
             if refresh.0.load(Ordering::Relaxed) {
                 let _ = Nft::default()
-                    .refresh(std::slice::from_ref(&refresh.1))
+                    .refresh(std::slice::from_ref(&refresh.1), ALIVE)
                     .await;
             }
             tokio::time::sleep(Duration::from_millis(500)).await;
@@ -1060,7 +1105,9 @@ async fn real_agent() {
         let said: Result<String, DriverError> = match words[..] {
             ["boot"] => {
                 alive.store(true, Ordering::Relaxed);
-                node.hv.start(&vm, None).await.map(|()| String::new())
+                node.hv.start(&vm, None).await.unwrap();
+                let paired = node.hv.gate(&vm, Gate::Paired).await;
+                paired.map(|()| String::new())
             }
             ["secondary"] => {
                 let ports = 61000..=61019;

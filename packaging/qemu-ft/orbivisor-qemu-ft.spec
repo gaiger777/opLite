@@ -1,4 +1,4 @@
-# build.sh가 넘긴다: ver(QEMU 판), stage(설치 트리)
+# build.sh가 넘긴다: ver(QEMU 판), rel(우리 패치의 번호), stage(설치 트리)
 %global debug_package %{nil}
 %global _build_id_links none
 # 설치 트리를 그대로 싣는다(펌웨어 파일을 깎거나 고치지 않는다).
@@ -6,7 +6,7 @@
 
 Name:           orbivisor-qemu-ft
 Version:        %{ver}
-Release:        1.el10
+Release:        %{rel}.el10
 Summary:        QEMU used only by fault tolerant Orbivisor VMs
 License:        GPL-2.0-or-later
 URL:            https://www.qemu.org/

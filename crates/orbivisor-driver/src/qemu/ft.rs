@@ -45,9 +45,16 @@ async fn check_qemu(path: &Path) -> (Option<String>, Result<(), String>) {
         ask(path, &["-M", "none", "-object", "help"]),
         ask(path, &["-M", "none", "-drive", "format=help"]),
     );
-    let Some(version) = crate::migration::parse_qemu_version(&version) else {
+    let shown = version;
+    let Some(version) = crate::migration::parse_qemu_version(&shown) else {
         let why = format!("{} does not run", path.display());
         return (None, Err(why));
+    };
+    // 같은 판이라도 우리 패치가 다르면 다른 것이다. 꾸린 번호가 괄호 안에 있다(packaging/qemu-ft/build.sh).
+    let build = shown.split_once('(').and_then(|(_, r)| r.split_once(')'));
+    let full = match build {
+        Some((build, _)) => format!("{version} ({build})"),
+        None => version.clone(),
     };
     let mut parts = version.split('.').map(|n| n.parse::<u32>().unwrap_or(0));
     let found = (parts.next().unwrap_or(0), parts.next().unwrap_or(0));
@@ -64,7 +71,7 @@ async fn check_qemu(path: &Path) -> (Option<String>, Result<(), String>) {
     } else {
         None
     };
-    (Some(version), missing.map_or(Ok(()), Err))
+    (Some(full), missing.map_or(Ok(()), Err))
 }
 
 /// `path`를 `args`로 실행해 낸 표준 출력. 실행하지 못하면 비었다.
@@ -343,10 +350,10 @@ impl QemuHypervisor {
         Ok(())
     }
 
-    /// 연 tap들의 ARP를 2초 더 살려 둔다.
-    pub async fn refresh_taps(&self, taps: &[String]) -> Result<(), DriverError> {
+    /// 짝이 있는 tap들의 ARP를 지금부터 `keep` 동안 살려 둔다.
+    pub async fn refresh_taps(&self, taps: &[String], keep: Duration) -> Result<(), DriverError> {
         match &self.ft_gate {
-            Some(gate) => gate.refresh(taps).await,
+            Some(gate) => gate.refresh(taps, keep).await,
             None => Ok(()),
         }
     }
@@ -1080,17 +1087,30 @@ impl QemuHypervisor {
                 "VM {id} is running on this node"
             )));
         }
+        let dir = self.overlay_dir(id);
+        // 폴더는 합쳤다고 기록한 뒤에만 지운다. 없으면 잃은 것이지 합친 것이 아니다.
+        if !dir.join(SEAT_FILE).exists() {
+            return Err(DriverError::InvalidSpec(format!(
+                "ft_unmerged: the changes since the last failover of VM {id} are gone from {}",
+                dir.display()
+            )));
+        }
         if !self.has_unmerged_overlays(id) {
             return Ok(());
         }
-        let dir = self.overlay_dir(id);
         let each = || {
             let overlays = |(i, disk)| (disk, overlay_paths(&dir, slot(vm, i)));
             vm.disks.iter().enumerate().map(overlays)
         };
-        // 디스크를 건드리기 전에 모두 성한지 본다.
-        for path in each().flat_map(|(_, paths)| paths) {
-            check_overlay(&path).await?;
+        // 디스크를 건드리기 전에 모두 성한지 본다. 덧씌움은 가둔 QEMU가 쓴 파일이고 여기는 root이므로, 머리말이 가리키는 다른 파일을 열기
+        // 전에 거절하거나(데이터 파일) 지운다(아래 이미지).
+        for (disk, paths) in each() {
+            if disk.format == ImageFormat::Qcow2 {
+                crate::storage::refuse_external_data(&disk.path).await?;
+            }
+            for path in paths {
+                check_overlay(&path).await?;
+            }
         }
         for (disk, [hidden, active, top]) in each() {
             let (disk, format) = (disk.path.as_path(), format_name(disk.format));
@@ -1100,10 +1120,7 @@ impl QemuHypervisor {
                 (&hidden, disk, format),
                 (&top, disk, format),
             ] {
-                let rebase = ["rebase", "-q", "-u", "-f", "qcow2", "-F", format, "-b"];
-                let rebase = rebase.map(AsRef::as_ref);
-                qemu_img(&[&rebase[..], &[below.as_os_str(), overlay.as_os_str()]].concat())
-                    .await?;
+                set_below(overlay, Some((below, format))).await?;
                 let commit = ["commit", "-q", "-d", "-f", "qcow2"].map(AsRef::as_ref);
                 qemu_img(&[&commit[..], &[overlay.as_os_str()]].concat()).await?;
             }
@@ -1144,6 +1161,21 @@ impl QemuHypervisor {
         // 보조였으면 합친 뒤의 replication이 디스크를 쥐고 있다.
         release_node(qmp, &format!("ft-rep{}", disk.n)).await?;
         unpark(qmp, disk, &disk.node).await
+    }
+
+    /// 살아 있는데 QMP로 다루지 못하는 QEMU에 다시 붙는다.
+    pub async fn reattach(&self, id: Uuid) -> Result<(), DriverError> {
+        if self.handle(id).is_none() {
+            let paths = self.paths(id)?;
+            if liveness(&paths.pidfile) == Liveness::Dead {
+                return Err(DriverError::NotRunning(id));
+            }
+            tokio::time::timeout(ATTACH_TIMEOUT, self.attach(id, paths, false))
+                .await
+                .map_err(|_| DriverError::Timeout("reattach to running QEMU"))??;
+            tracing::info!(%id, "reattached to running VM");
+        }
+        self.continue_if_left_stopped(id).await
     }
 
     /// 이 노드의 QEMU가 짝과 떨어졌다고 알렸는지([`FtProgress::left`]). QEMU에 묻지 않는다. 돌지 않으면 오류다.
@@ -1267,6 +1299,15 @@ async fn wait_commits(
 
 /// 덧씌움 이미지가 성한지. QEMU가 죽으면 새는 자리는 남을 수 있다(`qemu-img check`의 3).
 async fn check_overlay(path: &Path) -> Result<(), DriverError> {
+    let damaged = |why: String| {
+        DriverError::InvalidSpec(format!("ft_unmerged: {} is damaged: {why}", path.display()))
+    };
+    let clean = async {
+        crate::storage::refuse_external_data(path).await?;
+        // `check`는 아래 이미지도 연다.
+        set_below(path, None).await
+    };
+    clean.await.map_err(|e| damaged(e.to_string()))?;
     let check = tokio::process::Command::new("qemu-img")
         .args(["check", "-q", "-f", "qcow2"])
         .arg(path)
@@ -1275,11 +1316,20 @@ async fn check_overlay(path: &Path) -> Result<(), DriverError> {
     if matches!(out.status.code(), Some(0 | 3)) {
         return Ok(());
     }
-    Err(DriverError::InvalidSpec(format!(
-        "ft_unmerged: {} is damaged: {}",
-        path.display(),
-        String::from_utf8_lossy(&out.stderr).trim()
-    )))
+    let why = String::from_utf8_lossy(&out.stderr);
+    Err(damaged(why.trim().into()))
+}
+
+/// 덧씌움의 머리말에 아래 이미지를 적는다(없으면 지운다). 앞서 적혀 있던 것은 열지 않는다.
+async fn set_below(overlay: &Path, below: Option<(&Path, &str)>) -> Result<(), DriverError> {
+    let rebase = ["rebase", "-q", "-u", "-f", "qcow2"].map(AsRef::as_ref);
+    let (path, format) = below.map_or((Path::new(""), None), |(p, f)| (p, Some(f)));
+    let mut args = rebase.to_vec();
+    if let Some(format) = format {
+        args.extend(["-F".as_ref(), format.as_ref()] as [&std::ffi::OsStr; 2]);
+    }
+    args.extend(["-b".as_ref(), path.as_os_str(), overlay.as_os_str()]);
+    qemu_img(&args).await.map(drop)
 }
 
 fn format_name(format: ImageFormat) -> &'static str {
@@ -1354,7 +1404,7 @@ mod tests {
             NodeFt {
                 ready: true,
                 reason: None,
-                qemu: Some("11.1.2".into()),
+                qemu: Some("11.1.2 (x)".into()),
                 emulated: false
             }
         );

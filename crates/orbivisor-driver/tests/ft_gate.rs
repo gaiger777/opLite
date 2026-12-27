@@ -6,7 +6,7 @@ use std::process::Command;
 use std::time::Duration;
 
 use orbivisor_driver::Nft;
-use orbivisor_driver::ft_gate::{FtGate, Gate};
+use orbivisor_driver::ft_gate::{ALIVE, FtGate, Gate};
 use uuid::Uuid;
 
 /// 손님(`g0`~`g2`)마다 tap 자리의 veth(`opft0`~`opft2`)가 브리지 하나에 붙은 이름공간. tap에서 바로 엿들으면 막기 전의 프레임이 보이므로
@@ -103,7 +103,7 @@ async fn the_kernel_decides_what_leaves_the_tap() {
     assert_eq!(net.send("g2", "g0"), NONE);
     assert_eq!(net.send("g1", "g2"), ALL, "다른 tap은 그대로");
 
-    nft.set("opft0", Gate::Open).await.unwrap();
+    nft.set("opft0", Gate::Paired).await.unwrap();
     assert_eq!(net.send("g0", "g2"), [5, 5, 0, 5, 0, 0]);
     let inward = net.send("g2", "g0");
     assert_eq!((inward[0], inward[1], inward[2], inward[4]), (5, 5, 0, 0));
@@ -111,14 +111,29 @@ async fn the_kernel_decides_what_leaves_the_tap() {
     // 새로 고치는 동안은 살아 있고, 멈추면 ARP만 막힌다.
     for _ in 0..6 {
         tokio::time::sleep(Duration::from_millis(500)).await;
-        nft.refresh(&["opft0".into()]).await.unwrap();
+        nft.refresh(&["opft0".into()], ALIVE).await.unwrap();
     }
     assert_eq!(net.send("g0", "g2")[1], 5);
     tokio::time::sleep(Duration::from_millis(2500)).await;
     assert_eq!(net.send("g0", "g2"), [5, 0, 0, 5, 0, 0]);
 
+    // 데몬이 다시 뜨는 동안은 길게 살려 두고, 돌아오면 다시 짧게 한다.
+    let long = Duration::from_secs(10);
+    nft.refresh(&["opft0".into()], long).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    assert_eq!(net.send("g0", "g2")[1], 5);
+    nft.refresh(&["opft0".into()], ALIVE).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    assert_eq!(net.send("g0", "g2")[1], 0);
+
+    // 짝이 없으면 아무도 새로 고치지 않아도 ARP가 나간다.
+    nft.set("opft0", Gate::Open).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    assert_eq!(net.send("g0", "g2"), [5, 5, 0, 5, 0, 0]);
+
     // 다시 닫으면 남은 새로 고침과 상관없이 막힌다.
-    nft.refresh(&["opft0".into()]).await.unwrap();
+    nft.set("opft0", Gate::Paired).await.unwrap();
+    nft.refresh(&["opft0".into()], long).await.unwrap();
     nft.set("opft0", Gate::Closed).await.unwrap();
     assert_eq!(net.send("g0", "g2"), NONE);
 

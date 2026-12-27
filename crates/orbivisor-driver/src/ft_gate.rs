@@ -1,7 +1,9 @@
 //! FT VM의 tap 막기(계획 177 §6). QEMU와 상관없이 노드 커널이 막으므로, 데몬이나 QEMU가 멈춰도 진 쪽이 밖으로 말하지 못한다.
 //!
-//! COLO가 견주어 내보내는 것은 IPv4뿐이다. 그래서 연 tap에서도 손님이 보내는 것은 IPv4와 ARP만 지나가고, ARP는 데몬이 계속 새로 고치는
-//! 시간제한 집합 `alive`에 그 tap이 있을 때만 지나간다.
+//! COLO가 견주어 내보내는 것은 IPv4뿐이다. 그래서 연 tap에서도 손님이 보내는 것은 IPv4와 ARP만 지나가고, 짝이 있는 동안의 ARP는
+//! 데몬이 계속 새로 고치는 시간제한 집합 `alive`에 그 tap이 있을 때만 지나간다.
+
+use std::time::Duration;
 
 use async_trait::async_trait;
 
@@ -9,13 +11,16 @@ use crate::firewall::safe_ifname;
 use crate::{DriverError, Firewall, Nft};
 
 /// 새로 고침이 이만큼 끊기면 커널이 ARP를 막는다.
-const ALIVE: &str = "2s";
+pub const ALIVE: Duration = Duration::from_secs(2);
 const TABLE: &str = "netdev orbivisor_ft";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Gate {
     /// 두 방향 모두 버린다.
     Closed,
+    /// 짝과 함께 도는 주. ARP는 새로 고치는 동안만 나간다.
+    Paired,
+    /// 이 노드만 돌린다. 데몬이 없어도 그대로 열려 있다.
     Open,
 }
 
@@ -23,8 +28,8 @@ pub enum Gate {
 pub trait FtGate: Send + Sync + std::fmt::Debug {
     /// tap의 규칙을 한 번에 갈아 끼운다. tap이 있어야 하고, 켜기 전에 부른다.
     async fn set(&self, tap: &str, gate: Gate) -> Result<(), DriverError>;
-    /// 연 tap들의 ARP를 2초 더 살려 둔다.
-    async fn refresh(&self, taps: &[String]) -> Result<(), DriverError>;
+    /// [`Gate::Paired`]인 tap들의 ARP를 지금부터 `keep` 동안 살려 둔다.
+    async fn refresh(&self, taps: &[String], keep: Duration) -> Result<(), DriverError>;
     async fn remove(&self, tap: &str) -> Result<(), DriverError>;
 }
 
@@ -34,12 +39,12 @@ impl FtGate for Nft {
         self.apply(&set_rules(checked(tap)?, gate)).await
     }
 
-    async fn refresh(&self, taps: &[String]) -> Result<(), DriverError> {
+    async fn refresh(&self, taps: &[String], keep: Duration) -> Result<(), DriverError> {
         let taps: Vec<&str> = taps.iter().map(|t| checked(t)).collect::<Result<_, _>>()?;
         if taps.is_empty() {
             return Ok(());
         }
-        self.apply(&refresh_rules(&taps)).await
+        self.apply(&refresh_rules(&taps, keep)).await
     }
 
     async fn remove(&self, tap: &str) -> Result<(), DriverError> {
@@ -62,9 +67,7 @@ fn checked(tap: &str) -> Result<&str, DriverError> {
 }
 
 fn table() -> String {
-    format!(
-        "add table {TABLE}\nadd set {TABLE} alive {{ type ifname; flags timeout; timeout {ALIVE}; }}\n"
-    )
+    format!("add table {TABLE}\nadd set {TABLE} alive {{ type ifname; flags timeout; }}\n")
 }
 
 /// 집합에서 뺀다. 먼저 넣어 두면 없던 것이어도 실패하지 않는다.
@@ -73,13 +76,13 @@ fn forget(taps: &str) -> String {
 }
 
 /// 있는 원소에 다시 넣는 것은 옛 커널에서 시간을 늘리지 않으므로 뺐다 넣는다. 한 묶음이라 그 사이가 보이지 않는다.
-fn refresh_rules(taps: &[&str]) -> String {
-    let taps = taps
-        .iter()
-        .map(|t| format!("\"{t}\""))
-        .collect::<Vec<_>>()
-        .join(", ");
-    table() + &forget(&taps) + &format!("add element {TABLE} alive {{ {taps} }}\n")
+fn refresh_rules(taps: &[&str], keep: Duration) -> String {
+    let list = |after: &str| {
+        let taps = taps.iter().map(|t| format!("\"{t}\"{after}"));
+        taps.collect::<Vec<_>>().join(", ")
+    };
+    let timed = list(&format!(" timeout {}s", keep.as_secs()));
+    table() + &forget(&list("")) + &format!("add element {TABLE} alive {{ {timed} }}\n")
 }
 
 /// `_in`은 손님이 보내는 쪽(tap의 ingress), `_out`은 손님이 받는 쪽(egress)이다.
@@ -98,17 +101,22 @@ fn set_rules(tap: &str, gate: Gate) -> String {
             out.push_str(&forget(&format!("\"{tap}\"")));
             out.push_str(&(rule("in", "drop") + &rule("out", "drop")));
         }
-        Gate::Open => {
+        Gate::Paired | Gate::Open => {
+            let paired = gate == Gate::Paired;
+            let alive = if paired { " iifname @alive" } else { "" };
             for ether in ["ether type", "ether type 8021q vlan type"] {
                 out.push_str(&rule("in", &format!("{ether} ip accept")));
                 out.push_str(&rule(
                     "in",
-                    &format!("{ether} {{ arp, 0x8035 }} iifname @alive accept"),
+                    &format!("{ether} {{ arp, 0x8035 }}{alive} accept"),
                 ));
                 out.push_str(&rule("out", &format!("{ether} ip6 drop")));
             }
             out.push_str(&rule("in", "drop"));
-            out.push_str(&refresh_rules(&[tap]));
+            out.push_str(&match paired {
+                true => refresh_rules(&[tap], ALIVE),
+                false => forget(&format!("\"{tap}\"")),
+            });
         }
     }
     out
@@ -121,8 +129,9 @@ mod tests {
     #[test]
     fn rules_name_only_this_tap() {
         let closed = set_rules("opab12n0", Gate::Closed);
+        let paired = set_rules("opab12n0", Gate::Paired);
         let open = set_rules("opab12n0", Gate::Open);
-        for rules in [&closed, &open] {
+        for rules in [&closed, &paired, &open] {
             assert!(rules.contains("hook ingress device \"opab12n0\""));
             assert!(rules.contains("hook egress device \"opab12n0\""));
         }
@@ -134,12 +143,18 @@ mod tests {
                 .rfind(|l| l.contains(" element "))
                 .map(|l| l[..3].to_string())
         };
-        assert_eq!(last(&open).as_deref(), Some("add"));
+        assert_eq!(last(&paired).as_deref(), Some("add"));
+        assert_eq!(last(&open).as_deref(), Some("del"));
+        // 짝이 없으면 데몬이 새로 고치지 않아도 ARP가 나간다.
+        assert!(paired.contains("@alive") && !open.contains("@alive"));
         assert_eq!(last(&closed).as_deref(), Some("del"));
         assert_eq!(
-            refresh_rules(&["opa0", "opb0"]).matches("\"opb0\"").count(),
+            refresh_rules(&["opa0", "opb0"], ALIVE)
+                .matches("\"opb0\"")
+                .count(),
             3
         );
+        assert!(refresh_rules(&["opa0"], ALIVE).contains("\"opa0\" timeout 2s"));
     }
 
     #[tokio::test]

@@ -2037,17 +2037,34 @@ pub fn is_iso_image(header: &[u8]) -> bool {
     matches!(header.get(at..at + 5), Some(b"CD001" | b"BEA01"))
 }
 
-/// `qemu-img info`가 다른 파일이나 연결을 열기 전에 헤더만 보고 거부한다.
-/// info는 보고하려고 VMDK extent와 qcow2 외부 데이터 파일을 실제로 연다.
-async fn check_source_header(src: &Path, src_format: SourceFormat) -> Result<(), DriverError> {
+/// qcow2 `path`가 데이터를 다른 파일에 두면 거절한다. `qemu-img`는 그 파일을 말없이 열고 쓴다.
+pub(crate) async fn refuse_external_data(path: &Path) -> Result<(), DriverError> {
+    no_external_data(&read_header(path).await?)
+}
+
+async fn read_header(path: &Path) -> Result<Vec<u8>, DriverError> {
     use tokio::io::AsyncReadExt;
 
     let mut header = Vec::with_capacity(80);
-    tokio::fs::File::open(src)
-        .await?
-        .take(80)
-        .read_to_end(&mut header)
-        .await?;
+    let file = tokio::fs::File::open(path).await?;
+    file.take(80).read_to_end(&mut header).await?;
+    Ok(header)
+}
+
+/// incompatible_features(빅엔디언, 72바이트부터) bit 2: 외부 데이터 파일 (version 3부터)
+fn no_external_data(header: &[u8]) -> Result<(), DriverError> {
+    if header.len() >= 80 && header[4..8] >= [0, 0, 0, 3][..] && header[79] & 4 != 0 {
+        return Err(DriverError::InvalidSpec(
+            "qcow2 image has an external data file".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// `qemu-img info`가 다른 파일이나 연결을 열기 전에 헤더만 보고 거부한다.
+/// info는 보고하려고 VMDK extent와 qcow2 외부 데이터 파일을 실제로 연다.
+async fn check_source_header(src: &Path, src_format: SourceFormat) -> Result<(), DriverError> {
+    let header = read_header(src).await?;
     match src_format {
         // 텍스트 디스크립터는 다른 파일만 가리킬 수 있다.
         SourceFormat::Vmdk if header.starts_with(b"# Disk DescriptorFile") => {
@@ -2059,20 +2076,12 @@ async fn check_source_header(src: &Path, src_format: SourceFormat) -> Result<(),
         }
         // 헤더는 빅엔디언이다. 매직이 틀리면 qemu-img가 거부한다.
         SourceFormat::Qcow2 if header.len() >= 16 && header.starts_with(b"QFI\xfb") => {
-            let be32 = |at: usize| u32::from_be_bytes(header[at..at + 4].try_into().unwrap());
-            let be64 = |at: usize| u64::from_be_bytes(header[at..at + 8].try_into().unwrap());
-            if be64(8) != 0 {
+            if header[8..16] != [0; 8] {
                 return Err(DriverError::InvalidSpec(
                     "qcow2 image has a backing file".into(),
                 ));
             }
-            // incompatible_features bit 2: 외부 데이터 파일 (version 3부터)
-            if be32(4) >= 3 && header.len() >= 80 && be64(72) & 4 != 0 {
-                return Err(DriverError::InvalidSpec(
-                    "qcow2 image has an external data file".into(),
-                ));
-            }
-            Ok(())
+            no_external_data(&header)
         }
         SourceFormat::Vmdk | SourceFormat::Qcow2 | SourceFormat::Raw => Ok(()),
     }

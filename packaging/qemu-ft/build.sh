@@ -1,5 +1,5 @@
 #!/bin/bash
-# FT VM(계획 177)만 켜는 QEMU를 qemu.lock의 소스에 이 폴더의 *.patch를 더해 빌드해 orbivisor-qemu-ft-<판>-1.el10.<arch>.rpm을 만든다(돌리는 머신의 구조).
+# FT VM(계획 177)만 켜는 QEMU를 qemu.lock의 소스에 이 폴더의 *.patch를 더해 빌드해 orbivisor-qemu-ft-<판>-<번호>.el10.<arch>.rpm을 만든다(돌리는 머신의 구조).
 # 쓰는 법: packaging/qemu-ft/build.sh --out <dir> [--lock <파일>] [--cache <dir>] [--jobs N]
 # el10에서 돌린다. 필요한 것은 아래 NEEDS(CRB 저장소가 켜져 있어야 한다). --deps를 주면 먼저 깐다.
 set -euo pipefail
@@ -34,8 +34,10 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$OUT" ] || die "--out is missing"
 lock() { sed -n "s/^$1=//p" "$LOCK"; }
-VERSION=$(lock version) URL=$(lock url) SHA256=$(lock sha256)
-[ -n "$VERSION" ] && [ -n "$URL" ] && [ ${#SHA256} = 64 ] || die "$LOCK needs version, url and sha256"
+VERSION=$(lock version) URL=$(lock url) SHA256=$(lock sha256) RELEASE=$(lock release)
+[ -n "$VERSION" ] && [ -n "$URL" ] && [ ${#SHA256} = 64 ] && [ -n "$RELEASE" ] || die "$LOCK needs version, url, sha256 and release"
+[ "$(cd "$DIR" && LC_ALL=C && export LC_ALL && cat ./*.patch | sha256sum | cut -d' ' -f1)" = "$(lock patches)" ] ||
+	die "the patches do not match $LOCK; raise release and update patches"
 
 mkdir -p "$OUT" "$CACHE"
 OUT=$(cd "$OUT" && pwd)
@@ -60,7 +62,7 @@ for patch in "$DIR"/*.patch; do
 done
 PREFIX=/opt/orbivisor/qemu-ft
 cd "$WORK/build"
-"$SRC/configure" --prefix="$PREFIX" --sysconfdir=/etc --localstatedir=/var --target-list="$ARCH-softmmu" \
+"$SRC/configure" --prefix="$PREFIX" --sysconfdir=/etc --localstatedir=/var --target-list="$ARCH-softmmu" --with-pkgversion="orbivisor-$RELEASE" \
 	--without-default-features --disable-docs --disable-download \
 	--enable-kvm --enable-tcg --enable-gnutls --enable-seccomp --enable-selinux --enable-colo-proxy --enable-replication \
 	--enable-vnc --enable-pixman --enable-numa --enable-linux-aio --enable-fdt --enable-membarrier --enable-malloc-trim >&2
@@ -73,7 +75,7 @@ install -Dm0644 -t "$STAGE$PREFIX/share/licenses" "$SRC/COPYING" "$SRC/COPYING.L
 strip "$STAGE$PREFIX/bin/qemu-system-$ARCH"
 rm -rf "${STAGE:?}/var" "${STAGE:?}/etc"
 
-rpmbuild -bb --quiet --define "_topdir $WORK/rpm" --define "ver $VERSION" --define "stage $STAGE" "$DIR/orbivisor-qemu-ft.spec" >&2
+rpmbuild -bb --quiet --define "_topdir $WORK/rpm" --define "ver $VERSION" --define "rel $RELEASE" --define "stage $STAGE" "$DIR/orbivisor-qemu-ft.spec" >&2
 for rpm in "$WORK"/rpm/RPMS/*/*.rpm; do
 	cp "$rpm" "$OUT/"
 	echo "$OUT/${rpm##*/}"

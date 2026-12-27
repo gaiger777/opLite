@@ -4502,6 +4502,8 @@ async fn ft_beats_carry_the_certified_sender() {
             vm: Uuid::from_u128(7),
             epoch: 3,
             seq,
+            leaving: true,
+            waits: false,
         }]
     };
     let send = |peers: Arc<Peers>, to: NodeId, addr: String| async move {

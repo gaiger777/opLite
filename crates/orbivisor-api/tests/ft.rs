@@ -9,7 +9,9 @@ use std::time::Duration;
 use async_trait::async_trait;
 
 use common::{Env, vm_request};
-use orbivisor_api::ft::{BEAT_EVERY, Contact, FtDriver, FtLink, FtManager, RecordError};
+use orbivisor_api::ft::{
+    BEAT_EVERY, Contact, FtDriver, FtLink, FtManager, RESTART_GRACE, RecordError,
+};
 use orbivisor_cluster::memnet::MemRouter;
 use orbivisor_cluster::types::{NodeId, OrbNode};
 use orbivisor_cluster::{Cluster, ClusterConfig};
@@ -143,6 +145,14 @@ fn claim(n: u64) -> FtEvent {
     FtEvent::Claim {
         node: id(n).0,
         disks: if n == 2 { vec![VOL] } else { vec![] },
+        reason: FtReason::PeerLost,
+    }
+}
+
+fn solo(n: u64, reason: FtReason) -> FtState {
+    FtState::Solo {
+        node: id(n).0,
+        reason,
     }
 }
 
@@ -211,7 +221,7 @@ async fn no_quorum_means_no_claim() {
     assert!(matches!(alone, Err(RecordError::Cluster(_))), "{alone:?}");
     rig.leader(&[2, 3]).await;
     let won = rig.manager(2).record(rig.vm, 4, claim(2)).await.unwrap();
-    assert_eq!(won.state, FtState::Solo { node: id(2).0 });
+    assert_eq!(won.state, solo(2, FtReason::PeerLost));
     rig.router.heal(id(1));
     rig.leader(&[1, 2, 3]).await;
     let late = rig.manager(1).record(rig.vm, 4, claim(1)).await;
@@ -236,7 +246,13 @@ async fn asking_again_after_a_lost_reply_still_wins() {
 }
 
 fn beat(vm: Uuid, epoch: u64, seq: u64) -> [FtBeat; 1] {
-    [FtBeat { vm, epoch, seq }]
+    [FtBeat {
+        vm,
+        epoch,
+        seq,
+        leaving: false,
+        waits: false,
+    }]
 }
 
 #[tokio::test]
@@ -297,12 +313,33 @@ async fn lost_after_one_second() {
     assert_eq!(a.contact(vm), Some(Contact::Lost));
 
     // 새 회차는 새로 센다. 그만 보면 박동도 없다.
-    a.watch(vm, &FtStatus { epoch: 6, ..ft });
+    a.watch(
+        vm,
+        &FtStatus {
+            epoch: 6,
+            ..ft.clone()
+        },
+    );
     assert_eq!(a.contact(vm), Some(Contact::Alive));
     a.unwatch(vm);
     assert_eq!(a.contact(vm), None);
     assert!(a.beats_for(id(2).0).is_empty());
     assert!(BEAT_EVERY * 4 < Duration::from_secs(1));
+
+    // 상대의 데몬이 다시 뜨겠다고 했으면 한동안 기다린다. 돌아오면 전과 같다.
+    let ft = FtStatus { epoch: 7, ..ft };
+    a.watch(vm, &ft);
+    b.watch(vm, &ft);
+    let leaving = |seq| beat(vm, 7, seq).map(|b| FtBeat { leaving: true, ..b });
+    a.hear(id(2).0, &leaving(1));
+    b.hear(id(1).0, &leaving(1));
+    assert!(a.beats_for(id(2).0)[0].waits && !a.beats_for(id(2).0)[0].leaving);
+    pass(19_900).await;
+    assert_eq!(both(), (Contact::Alive, Contact::Alive));
+    a.hear(id(2).0, &beat(vm, 7, 2));
+    assert!(!a.beats_for(id(2).0)[0].waits);
+    pass(1000).await;
+    assert_eq!(both(), (Contact::Claim, Contact::Claim));
 }
 
 #[tokio::test]
@@ -352,6 +389,8 @@ fn seat(vm: Uuid, epoch: u64) -> FtSeat {
 #[derive(Debug, Clone, Default)]
 struct Side {
     open: bool,
+    /// 데몬이 새로 고쳐야 열려 있는 문이다.
+    timed: bool,
     /// 짝을 풀었다. 짝을 잃은 COLO는 풀기 전까지 손님의 말을 묶어 둔다.
     alone: bool,
     killed: bool,
@@ -379,7 +418,11 @@ struct Fake {
     dead: Mutex<Vec<Uuid>>,
     broken: Mutex<bool>,
     seats: Mutex<Vec<FtSeat>>,
-    refreshed: Mutex<Vec<String>>,
+    refreshed: Mutex<Vec<(String, Duration)>>,
+    /// 살아 있지만 QMP로 다루지 못한다.
+    unattached: Mutex<bool>,
+    /// 남은 횟수만큼 짝을 풀지 못한다.
+    stuck: Mutex<u32>,
 }
 
 impl Fake {
@@ -407,9 +450,14 @@ impl Fake {
 impl FtDriver for Fake {
     async fn gate(&self, vm: &VmRuntimeSpec, gate: Gate) -> Result<(), DriverError> {
         self.step(vm.id).await;
-        let open = gate == Gate::Open;
-        self.edit(vm.id, if open { "open" } else { "close" }, |s| {
-            s.open = open
+        let what = match gate {
+            Gate::Closed => "close",
+            Gate::Paired => "pair",
+            Gate::Open => "open",
+        };
+        self.edit(vm.id, what, |s| {
+            s.open = gate != Gate::Closed;
+            s.timed = gate == Gate::Paired;
         });
         self.step(vm.id).await;
         Ok(())
@@ -419,12 +467,32 @@ impl FtDriver for Fake {
         if self.dead.lock().unwrap().contains(&vm) || self.side(vm).killed {
             return Err(DriverError::NotRunning(vm));
         }
+        if *self.unattached.lock().unwrap() {
+            return Err(DriverError::NotAttached(vm));
+        }
         Ok(self.left.lock().unwrap().contains(&vm))
+    }
+
+    async fn reattach(&self, _: Uuid) -> Result<(), DriverError> {
+        match *self.unattached.lock().unwrap() {
+            true => Err(DriverError::Timeout("reattach to running QEMU")),
+            false => Ok(()),
+        }
     }
 
     async fn take_over(&self, vm: &VmRuntimeSpec) -> Result<(), DriverError> {
         self.step(vm.id).await;
-        self.edit(vm.id, "take_over", |s| s.open = true);
+        self.edit(vm.id, "take_over", |s| {
+            s.open = true;
+            s.timed = false;
+        });
+        {
+            let mut stuck = self.stuck.lock().unwrap();
+            if *stuck > 0 {
+                *stuck -= 1;
+                return Err(DriverError::Timeout("QMP"));
+            }
+        }
         self.step(vm.id).await;
         self.edit(vm.id, "alone", |s| s.alone = true);
         self.step(vm.id).await;
@@ -461,8 +529,9 @@ impl FtDriver for Fake {
         Ok(())
     }
 
-    async fn refresh(&self, taps: &[String]) -> Result<(), DriverError> {
-        self.refreshed.lock().unwrap().extend_from_slice(taps);
+    async fn refresh(&self, taps: &[String], keep: Duration) -> Result<(), DriverError> {
+        let taps = taps.iter().map(|t| (t.clone(), keep));
+        self.refreshed.lock().unwrap().extend(taps);
         Ok(())
     }
 
@@ -598,7 +667,8 @@ async fn one_order(
     assert!(w.speaks() && l.killed && !l.open, "{w:?} {l:?}");
     let now = rig.ft_of(winner as u64 + 1, vm_id);
     let node = id(winner as u64 + 1).0;
-    assert_eq!((now.epoch, now.state), (5, FtState::Solo { node }));
+    assert_eq!(now.epoch, 5);
+    assert!(matches!(now.state, FtState::Solo { node: n, .. } if n == node));
     assert_eq!(now.overlay, None, "합친 뒤에는 남은 것이 없다");
     assert_eq!(
         now.last_failover.map(|f| f.to),
@@ -620,10 +690,14 @@ async fn a_short_cut_opens_again() {
     tokio::time::sleep(Duration::from_millis(1100)).await;
     a.advance(rig.vm).await.unwrap_err();
     assert!(!driver.side(rig.vm).open, "상대를 잃으면 먼저 막는다");
-    a.hear(id(2).0, &beat(rig.vm, 4, u64::MAX));
+    a.hear(id(2).0, &beat(rig.vm, 4, 5));
     a.advance(rig.vm).await.unwrap();
     assert!(driver.side(rig.vm).open);
     assert!(!driver.side(rig.vm).alone);
+    // 답을 받지 못한 기록이 늦게 이길 수 있으므로, 이제는 상대가 다시 떠도 기다린다고 하지 않는다.
+    let leaving = beat(rig.vm, 4, 6).map(|b| FtBeat { leaving: true, ..b });
+    a.hear(id(2).0, &leaving);
+    assert!(!a.beats_for(id(2).0)[0].waits);
 }
 
 /// 자기 QEMU가 죽은 쪽은 이어 가겠다고 쓰지 않는다.
@@ -649,7 +723,7 @@ async fn starting_needs_the_record() {
     let spec = runtime(rig.vm);
     let (a, driver) = fake(&rig, 1);
     a.before_start(&spec).await.unwrap();
-    let base = rig.put(4, FtState::Solo { node: id(1).0 }).await;
+    let base = rig.put(4, solo(1, FtReason::PeerLost)).await;
     a.before_start(&spec).await.unwrap();
     let (b, _) = fake(&rig, 2);
     b.before_start(&spec).await.unwrap_err();
@@ -696,7 +770,7 @@ async fn a_cold_start_lets_the_other_side_win() {
     assert_eq!(rig.ft(1), ft);
     tokio::time::sleep(Duration::from_secs(10)).await;
     a.before_start(&spec).await.unwrap();
-    assert_eq!(rig.ft(1).state, FtState::Solo { node: id(1).0 });
+    assert_eq!(rig.ft(1).state, solo(1, FtReason::Restarted));
     // 보조가 이겼으면 아무리 기다려도 켜지 않는다.
     rig.write(FtStatus {
         primary: id(2).0,
@@ -711,7 +785,7 @@ async fn a_cold_start_lets_the_other_side_win() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_orphan_secondary_is_removed() {
     let rig = Rig::start().await;
-    let solo = |n| FtState::Solo { node: id(n).0 };
+    let solo = |n| solo(n, FtReason::PeerLost);
     let failed = FtState::Unprotected {
         reason: FtReason::PeerLost,
     };
@@ -846,10 +920,10 @@ async fn a_loser_that_wakes_up_dies() {
         "너무 일찍 이어 감: {took:?}"
     );
     assert!(on_a.side(vm).open, "멈춘 데몬은 막지 못한다");
-    until("이긴 쪽이 새로 고치지 않음", || {
-        !on_b.refreshed.lock().unwrap().is_empty()
-    })
-    .await;
+    // 혼자가 된 쪽의 문은 데몬이 새로 고치지 않아도 열려 있다.
+    assert!(!on_b.side(vm).timed && on_a.side(vm).timed);
+    tokio::time::sleep(BEAT_EVERY * 3).await;
+    assert!(on_b.refreshed.lock().unwrap().is_empty());
 
     // 멈췄다 깨어난 같은 데몬: 듣지 못한 지 오래이므로 새로 고치지 않고 물러난다.
     let refreshed = on_a.refreshed.lock().unwrap().len();
@@ -872,14 +946,14 @@ async fn a_loser_that_wakes_up_dies() {
     until("진 쪽이 죽지 않음", || on_a.side(vm).killed).await;
     assert!(on_a.refreshed.lock().unwrap().is_empty());
     assert!(on_b.side(vm).speaks());
-    assert_eq!(rig.ft(1).state, FtState::Solo { node: id(2).0 });
+    assert_eq!(rig.ft(1).state, solo(2, FtReason::PeerLost));
 }
 
 /// 과반이 아는 기록을 볼 수 없으면 켜지도 죽이지도 않는다. 뒤처진 저장소에는 상대가 이긴 것이 보이지 않는다.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_lagging_store_neither_starts_nor_kills() {
     let rig = Rig::start().await;
-    rig.put(4, FtState::Solo { node: id(1).0 }).await;
+    rig.put(4, solo(1, FtReason::PeerLost)).await;
     let (a, on_a) = fake(&rig, 1);
     let (b, on_b) = fake(&rig, 2);
     rig.router.isolate(id(1));
@@ -898,4 +972,135 @@ async fn a_lagging_store_neither_starts_nor_kills() {
     rig.leader(&[1, 2, 3]).await;
     b.advance(rig.vm).await.unwrap();
     assert!(on_b.side(rig.vm).killed);
+}
+
+/// 데몬이 다시 뜨는 동안 보호는 그대로다: 떠난다는 말을 들은 상대가 기다리고, 주의 ARP는 상대가 기다림을 그만두기 전까지만 살아 있다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_planned_restart_keeps_the_protection() {
+    planned_restart(false).await;
+}
+
+/// 그 사이 QEMU가 끊겼다고 해도 주의 ARP가 살아 있는 동안은 보조가 이기지 않고, 주의 데몬이 돌아온 뒤에 이긴다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_pair_that_ends_during_a_restart_waits_for_the_daemon() {
+    planned_restart(true).await;
+}
+
+async fn planned_restart(ends: bool) {
+    let rig = Rig::start().await;
+    let ft = rig.put(4, FtState::Protected).await;
+    let ((a, on_a), (b, on_b)) = (fake(&rig, 1), fake(&rig, 2));
+    let (vm, wire) = (rig.vm, Arc::new(Wire::default()));
+    a.running(&runtime(vm));
+    on_b.seats.lock().unwrap().push(seat(vm, 4));
+    let (run_a, _run_b) = (wire.run(1, &a), wire.run(2, &b));
+    until("이어지지 않음", || on_a.side(vm).open).await;
+
+    run_a.abort();
+    let _ = run_a.await;
+    a.leave(&End(wire.clone(), id(1).0)).await;
+    let (_, keep) = on_a.refreshed.lock().unwrap().last().unwrap().clone();
+    assert!(
+        keep > Duration::from_secs(10) && keep < RESTART_GRACE,
+        "{keep:?}"
+    );
+    wire.ends.lock().unwrap().remove(&id(1).0);
+    if ends {
+        on_b.left.lock().unwrap().push(vm);
+    }
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(rig.ft(1), ft);
+    assert!(!on_b.side(vm).open);
+
+    let (a, on_a) = fake(&rig, 1);
+    a.running(&runtime(vm));
+    let _run_a = wire.run(1, &a);
+    if ends {
+        until("보조가 이어 가지 않음", || on_b.side(vm).speaks()).await;
+        until("진 쪽이 죽지 않음", || on_a.side(vm).killed).await;
+        assert_eq!(rig.ft(2).state, solo(2, FtReason::LinkLost));
+        return;
+    }
+    until("돌아온 주가 열지 않음", || on_a.side(vm).open).await;
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!(rig.ft(1), ft);
+    assert!(!on_b.side(vm).open && !on_a.side(vm).killed);
+}
+
+/// 보조의 데몬이 다시 뜨는 중이면 주는 박동을 기다려 주지만, QEMU가 끊겼다고 알리면 곧바로 이어 간다. 까닭도 남긴다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_primary_goes_on_when_its_qemu_ends_the_pair() {
+    let rig = Rig::start().await;
+    let ft = rig.put(4, FtState::Protected).await;
+    let (a, on_a) = fake(&rig, 1);
+    a.running(&runtime(rig.vm));
+    a.advance(rig.vm).await.unwrap();
+    // 새로 뜬 데몬은 상대가 같은 회차임을 듣기 전에 열지 않는다.
+    assert!(!on_a.side(rig.vm).open);
+    let leaving = beat(rig.vm, 4, 1).map(|b| FtBeat { leaving: true, ..b });
+    a.hear(id(2).0, &leaving);
+    a.advance(rig.vm).await.unwrap();
+    assert!(on_a.side(rig.vm).open && on_a.side(rig.vm).timed);
+    assert_eq!(rig.ft(1), ft);
+    on_a.left.lock().unwrap().push(rig.vm);
+    a.advance(rig.vm).await.unwrap();
+    assert_eq!(rig.ft(1).state, solo(1, FtReason::LinkLost));
+    assert!(on_a.side(rig.vm).speaks() && !on_a.side(rig.vm).timed);
+}
+
+/// QEMU를 다루지 못하는 쪽은 박동하지 않아 상대가 이어 가게 한다. 다시 붙으면 자리로 돌아간다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_guest_out_of_reach_does_not_beat() {
+    let rig = Rig::start().await;
+    let ft = rig.put(4, FtState::Protected).await;
+    let (b, on_b) = fake(&rig, 2);
+    on_b.seats.lock().unwrap().push(seat(rig.vm, 4));
+    *on_b.unattached.lock().unwrap() = true;
+    b.resume().await;
+    for _ in 0..2 {
+        b.advance(rig.vm).await.unwrap_err();
+        assert!(b.beats_for(id(1).0).is_empty());
+    }
+    *on_b.unattached.lock().unwrap() = false;
+    b.advance(rig.vm).await.unwrap();
+    assert_eq!(b.beats_for(id(1).0).len(), 1);
+
+    // 도는 중에 놓친 주는 막고 멈춘다. 상대가 이겼으면 다루지 못해도 죽인다.
+    let (a, on_a) = fake(&rig, 1);
+    a.running(&runtime(rig.vm));
+    a.advance(rig.vm).await.unwrap();
+    a.hear(id(2).0, &beat(rig.vm, 4, 1));
+    a.advance(rig.vm).await.unwrap();
+    assert!(on_a.side(rig.vm).open);
+    *on_a.unattached.lock().unwrap() = true;
+    a.advance(rig.vm).await.unwrap_err();
+    assert!(!on_a.side(rig.vm).open && a.beats_for(id(2).0).is_empty());
+    assert_eq!(rig.ft(1), ft);
+    let won = b.record(rig.vm, 4, claim(2)).await.unwrap();
+    assert_eq!(won.epoch, 5);
+    a.advance(rig.vm).await.unwrap();
+    assert!(on_a.side(rig.vm).killed);
+}
+
+/// 풀거나 실패한 뒤 주의 QEMU에 남은 짝은 풀릴 때까지 다시 푼다. 짝 없는 COLO는 손님의 말을 붙잡는다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn letting_go_is_finished_even_after_a_failure() {
+    let rig = Rig::start().await;
+    let failed = FtState::Unprotected {
+        reason: FtReason::NoRoom,
+    };
+    for state in [FtState::Paused, failed] {
+        rig.put(4, state.clone()).await;
+        let (a, on_a) = fake(&rig, 1);
+        a.running(&runtime(rig.vm));
+        *on_a.stuck.lock().unwrap() = 1;
+        a.advance(rig.vm).await.unwrap_err();
+        assert!(!on_a.side(rig.vm).speaks(), "{state:?}");
+        a.advance(rig.vm).await.unwrap();
+        let side = on_a.side(rig.vm);
+        assert!(side.speaks() && !side.timed, "{state:?}: {side:?}");
+        a.advance(rig.vm).await.unwrap();
+        assert_eq!(on_a.side(rig.vm).log, side.log, "한 번이면 된다");
+        assert_eq!(rig.ft(1).state, state);
+    }
 }

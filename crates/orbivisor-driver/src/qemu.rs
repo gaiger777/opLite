@@ -6152,6 +6152,8 @@ async fn monitor(
             Ok(ev) if ev.event == "STOP" || ev.event == "RESUME" => guest(EventKind::PauseChanged),
             Ok(ev) if ev.event == "BLOCK_IO_ERROR" => record_io_error(&io_errors, &ev.data),
             Ok(ev) if ev.event == "COLO_EXIT" => {
+                let why = ev.data["reason"].as_str().unwrap_or("unknown");
+                tracing::warn!(%id, why, "QEMU ended the replication of a fault tolerant VM");
                 colo_left.store(true, std::sync::atomic::Ordering::Relaxed)
             }
             Ok(_) | Err(RecvError::Lagged(_)) => {}
@@ -6959,7 +6961,7 @@ mod tests {
             self.0.lock().unwrap().push(gate);
             Ok(())
         }
-        async fn refresh(&self, _: &[String]) -> Result<(), DriverError> {
+        async fn refresh(&self, _: &[String], _: Duration) -> Result<(), DriverError> {
             Ok(())
         }
         async fn remove(&self, _: &str) -> Result<(), DriverError> {

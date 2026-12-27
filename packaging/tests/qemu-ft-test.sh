@@ -15,6 +15,7 @@ fail() {
 check() { if eval "$2" >"$WORK/out" 2>&1; then ok "$1"; else fail "$1: $(tail -n 3 "$WORK/out")"; fi; }
 
 VERSION=$(sed -n 's/^version=//p' "$ROOT/packaging/qemu-ft/qemu.lock")
+RELEASE=$(sed -n 's/^release=//p' "$ROOT/packaging/qemu-ft/qemu.lock")
 QEMU=/opt/orbivisor/qemu-ft/bin/qemu-system-$(uname -m)
 
 # 해시가 다르면 컴파일하기 전에 멈춘다.
@@ -26,8 +27,17 @@ else
 	check "a source with another hash is refused" "grep -q 'does not match the sha256' '$WORK/err'"
 fi
 
-dnf -yq install "$RPMS"/orbivisor-qemu-ft-"$VERSION"-1.el10."$(uname -m)".rpm python3 >/dev/null 2>&1
-check "version $VERSION" "$QEMU --version | grep -qF 'version $VERSION'"
+# 패치를 고치고 번호를 그대로 두면 멈춘다.
+cp -r "$ROOT/packaging/qemu-ft" "$WORK/changed"
+echo >>"$WORK/changed/pflash-dirty.patch"
+if bash "$WORK/changed/build.sh" --out "$WORK/none" --cache "$WORK/cache" 2>"$WORK/err"; then
+	fail "changed patches were built under the same release"
+else
+	check "changed patches need a new release" "grep -q 'raise release' '$WORK/err'"
+fi
+
+dnf -yq install "$RPMS"/orbivisor-qemu-ft-"$VERSION-$RELEASE".el10."$(uname -m)".rpm python3 >/dev/null 2>&1
+check "version $VERSION release $RELEASE" "$QEMU --version | grep -qF 'version $VERSION (orbivisor-$RELEASE)'"
 for object in colo-compare filter-mirror filter-redirector filter-rewriter tls-creds-x509; do
 	check "object $object" "$QEMU -M none -object $object,help"
 done

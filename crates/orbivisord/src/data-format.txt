@@ -547,3 +547,5 @@
 1 c52588e171bf0c15d5703f3a6f74c8c18618054fac1b2b0a7d1aa079b743e5fe
 # 계획 177: VmSpec·VmStatus의 ft, NodeStatus의 ft(모든 노드가 기능 vm-ft를 알 때만 씀 — 아직 어느 빌드도 알리지 않음, 새 노드는 등록 때 ft를 적고 옛 노드는 모르는 칸을 버림) → 같은 번호
 1 96fcb1e155986fd1e3eaf70abe955dd8f19cb93e0799d0ed42bdad5681483f83
+# 계획 177 검토: 혼자 도는 까닭(FtState solo의 reason, FtReason link-lost·restarted) — ft는 여전히 기능 vm-ft가 있어야 씀 → 같은 번호
+1 62143c074adc6def6c7325410ca3d3b3a7105718c9adaf29e13287d504a4a671
