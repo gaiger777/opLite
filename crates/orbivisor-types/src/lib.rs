@@ -107,6 +107,7 @@ pub mod settings;
 pub mod simulate;
 pub mod snapshot;
 pub mod state_backup;
+pub mod state_check;
 pub mod storage;
 pub mod store_recover;
 pub mod subscription;
