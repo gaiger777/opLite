@@ -1588,53 +1588,52 @@ async fn set_status(
     }
 }
 
+/// 퓨처를 이 함수의 프레임에서 만들어 상자에 담는다. `Box::pin(f())`는 최적화 없는 빌드에서 부르는 쪽 프레임에 퓨처만 한 자리를 남겨, 팔이
+/// 많은 [`perform`]이 2 MiB 스택을 넘긴다.
+#[inline(never)]
+fn boxed<F: Future>(make: impl FnOnce() -> F) -> std::pin::Pin<Box<F>> {
+    Box::pin(make())
+}
+
 /// 성공한 Task가 남길 경고(`error`)가 있으면 `Ok(Some)`이다(지우지 못한 원격 사본, 얼리지 못한 파일 시스템).
 async fn perform(ctx: &Ctx, task: &Task, resume: bool) -> Result<Option<String>, String> {
     let id = task.spec.target;
     let done = match &task.spec.op {
-        TaskOp::VmStart => Box::pin(wait_vm(ctx, id, started())).await,
-        TaskOp::VmStop => Box::pin(wait_vm(ctx, id, stopped)).await,
+        TaskOp::VmStart => boxed(|| wait_vm(ctx, id, started())).await,
+        TaskOp::VmStop => boxed(|| wait_vm(ctx, id, stopped)).await,
         TaskOp::VmForceStop => {
             ctx.reconciler.force_stop(id);
-            Box::pin(wait_vm(ctx, id, stopped)).await
+            boxed(|| wait_vm(ctx, id, stopped)).await
         }
-        TaskOp::VmReboot => Box::pin(reboot(ctx, task)).await,
-        TaskOp::VolumeCreate => Box::pin(create_volume(ctx, id)).await,
+        TaskOp::VmReboot => boxed(|| reboot(ctx, task)).await,
+        TaskOp::VolumeCreate => boxed(|| create_volume(ctx, id)).await,
         TaskOp::VolumeImport {
             source,
             source_format,
-        } => Box::pin(import_volume(ctx, task.id, id, source, *source_format)).await,
+        } => boxed(|| import_volume(ctx, task.id, id, source, *source_format)).await,
         TaskOp::VolumeImportPoolFile {
             source_pool,
             file,
             source_format,
         } => {
-            Box::pin(pool_file::import(
-                ctx,
-                task.id,
-                id,
-                *source_pool,
-                file,
-                *source_format,
-            ))
-            .await
+            boxed(|| pool_file::import(ctx, task.id, id, *source_pool, file, *source_format)).await
         }
-        TaskOp::VolumeDelete => Box::pin(delete_volume(ctx, task.id, id)).await,
+        TaskOp::VolumeDelete => boxed(|| delete_volume(ctx, task.id, id)).await,
         // 게스트 에이전트가 파일 시스템을 얼리지 못했으면 경고로 남긴다(계획 59 §9).
         TaskOp::SnapshotCreate { snapshot } => {
-            return Box::pin(snapshot::create(ctx, id, *snapshot, true)).await;
+            return boxed(|| snapshot::create(ctx, id, *snapshot, true)).await;
         }
         TaskOp::SnapshotRevert { snapshot } => {
-            Box::pin(snapshot::revert(ctx, task, *snapshot)).await
+            boxed(|| snapshot::revert(ctx, task, *snapshot)).await
         }
         TaskOp::SnapshotDelete { snapshot, .. } => {
-            Box::pin(snapshot::delete(ctx, id, *snapshot)).await
+            boxed(|| snapshot::delete(ctx, id, *snapshot)).await
         }
-        TaskOp::VolumeResize { size_bytes } => Box::pin(resize_volume(ctx, id, *size_bytes)).await,
-        TaskOp::VolumeSnapshot => Box::pin(volume_snapshot::create(ctx, id)).await,
-        TaskOp::VolumeSnapshotDelete => Box::pin(volume_snapshot::delete(ctx, id)).await,
+        TaskOp::VolumeResize { size_bytes } => boxed(|| resize_volume(ctx, id, *size_bytes)).await,
+        TaskOp::VolumeSnapshot => boxed(|| volume_snapshot::create(ctx, id)).await,
+        TaskOp::VolumeSnapshotDelete => boxed(|| volume_snapshot::delete(ctx, id)).await,
         TaskOp::VolumeCopy { source, snapshot } => {
-            Box::pin(volume_snapshot::copy(ctx, id, *source, *snapshot)).await
+            boxed(|| volume_snapshot::copy(ctx, id, *source, *snapshot)).await
         }
         // 연결하지 못해 전체 복사한 디스크, 고정 IP·호스트 이름, 켜지 못한 이유는 경고로 남긴다.
         TaskOp::VmClone {
@@ -1659,15 +1658,15 @@ async fn perform(ctx: &Ctx, task: &Task, resume: bool) -> Result<Option<String>,
                 )
             };
             return if *auto_snapshot {
-                Box::pin(clone_snapshot::run(ctx, task, copy)).await
+                boxed(|| clone_snapshot::run(ctx, task, copy)).await
             } else {
-                Box::pin(copy(*snapshot)).await
+                boxed(|| copy(*snapshot)).await
             };
         }
         TaskOp::VmMigrate { node, pool, pools } => {
-            Box::pin(migrate::migrate(ctx, task, *node, pool.as_deref(), pools)).await
+            boxed(|| migrate::migrate(ctx, task, *node, pool.as_deref(), pools)).await
         }
-        TaskOp::VolumeMove { pool } => Box::pin(volume_move::run(ctx, task, pool)).await,
+        TaskOp::VolumeMove { pool } => boxed(|| volume_move::run(ctx, task, pool)).await,
         // 기록 Task는 끝난 상태로 만들어지므로 실행되지 않는다.
         TaskOp::VmHaRecover { .. } => Err("an HA recovery task is a record and is not run".into()),
         TaskOp::NodePowerOff { .. } => {
@@ -1677,18 +1676,18 @@ async fn perform(ctx: &Ctx, task: &Task, resume: bool) -> Result<Option<String>,
             Err("a node lease-loss task is a record and is not run".into())
         }
         TaskOp::HaCheck { .. } => Err("an HA check task is a record and is not run".into()),
-        TaskOp::NodeStandby => return Box::pin(power::standby(ctx, task)).await,
-        TaskOp::NodeWake { .. } => return Box::pin(power::wake(ctx, task)).await,
+        TaskOp::NodeStandby => return boxed(|| power::standby(ctx, task)).await,
+        TaskOp::NodeWake { .. } => return boxed(|| power::wake(ctx, task)).await,
         TaskOp::HaCheckObserve { .. } => {
             Err("an HA check observation task is a record and is not run".into())
         }
         TaskOp::BondDegraded { .. } => Err("a bond warning task is a record and is not run".into()),
         TaskOp::CpuBaseline { .. } => Err("a CPU baseline task is a record and is not run".into()),
         TaskOp::VmBackup { backup } => {
-            ft_protect::pause_for(ctx, task).await?;
-            return Box::pin(backup::backup(ctx, task, *backup)).await;
+            boxed(|| ft_protect::pause_for(ctx, task)).await?;
+            return boxed(|| backup::backup(ctx, task, *backup)).await;
         }
-        TaskOp::BackupDelete => return Box::pin(backup::delete(ctx, id)).await,
+        TaskOp::BackupDelete => return boxed(|| backup::delete(ctx, id)).await,
         // 비운 CD-ROM 드라이브는 경고로 남긴다.
         TaskOp::BackupRestore {
             backup,
@@ -1697,58 +1696,60 @@ async fn perform(ctx: &Ctx, task: &Task, resume: bool) -> Result<Option<String>,
             folder,
             remap,
         } => {
-            return Box::pin(backup::restore(
-                ctx,
-                task,
-                *backup,
-                name,
-                pool,
-                *folder,
-                remap.as_ref(),
-                false,
-            ))
+            return boxed(|| {
+                backup::restore(
+                    ctx,
+                    task,
+                    *backup,
+                    name,
+                    pool,
+                    *folder,
+                    remap.as_ref(),
+                    false,
+                )
+            })
             .await;
         }
         TaskOp::BackupReplicate { remote, pool } => {
-            Box::pin(replicate::replicate(ctx, id, remote, pool)).await
+            boxed(|| replicate::replicate(ctx, id, remote, pool)).await
         }
-        TaskOp::VmImport { import, run } => Box::pin(import::import(ctx, task, *import, run)).await,
-        TaskOp::VmImportDelete => Box::pin(import::delete(ctx, id)).await,
+        TaskOp::VmImport { import, run } => boxed(|| import::import(ctx, task, *import, run)).await,
+        TaskOp::VmImportDelete => boxed(|| import::delete(ctx, id)).await,
         TaskOp::NodeUpdateCheck => match &ctx.config.updates {
-            Some(updates) => Box::pin(updates.refresh_waiting(&ctx.cluster, ctx.config.node)).await,
+            Some(updates) => boxed(|| updates.refresh_waiting(&ctx.cluster, ctx.config.node)).await,
             None => Err("updates are not enabled on this node".into()),
         },
         TaskOp::NodeUpgrade | TaskOp::NodePackageInstall { .. }
             if ctx.config.fake_upgrade.is_some() =>
         {
-            Box::pin(restart::fake_upgrade(ctx)).await
+            boxed(|| restart::fake_upgrade(ctx)).await
         }
         TaskOp::NodeRestart { reboot } => {
-            return Box::pin(restart::restart(ctx, task, *reboot)).await;
+            return boxed(|| restart::restart(ctx, task, *reboot)).await;
         }
         TaskOp::NodeUpgrade => match &ctx.config.updates {
             Some(updates) => {
-                Box::pin(updates.upgrade(&ctx.cluster, ctx.config.node, task.id, resume)).await
+                boxed(|| updates.upgrade(&ctx.cluster, ctx.config.node, task.id, resume)).await
             }
             None => Err("updates are not enabled on this node".into()),
         },
         TaskOp::NodeUpdatePrepare { bundle } => match &ctx.config.bundles {
-            Some(b) => Box::pin(b.prepare(ctx.config.node, *bundle)).await,
+            Some(b) => boxed(|| b.prepare(ctx.config.node, *bundle)).await,
             None => Err("this node cannot install update bundles".into()),
         },
         TaskOp::NodePackageInstall { bundle } => match &ctx.config.bundles {
-            Some(b) => Box::pin(b.install(ctx.config.node, task.id, *bundle, resume)).await,
+            Some(b) => boxed(|| b.install(ctx.config.node, task.id, *bundle, resume)).await,
             None => Err("this node cannot install update bundles".into()),
         },
-        TaskOp::NodeDrain => Box::pin(drain::drain(ctx, id)).await,
+        TaskOp::NodeDrain => boxed(|| drain::drain(ctx, id)).await,
         TaskOp::NodeCpuProbe => match &ctx.config.cpu {
-            Some(cpu) => Box::pin(cpu.refresh()).await,
+            Some(cpu) => boxed(|| cpu.refresh()).await,
             None => Err("this node does not read CPU models (a witness)".into()),
         },
         // 성공해도 다음 재시작 때 적용할 변경이 있으면 경고로 남긴다.
-        TaskOp::VmHotplug => return Box::pin(hotplug::hotplug(ctx, task)).await,
+        TaskOp::VmHotplug => return boxed(|| hotplug::hotplug(ctx, task)).await,
         // VM이 이 노드에서 돌지 않아 건너뛴 회차는 경고로 남긴다.
-        TaskOp::VmReplicate { .. } => return Box::pin(vm_replicate::replicate(ctx, task)).await,
+        TaskOp::VmReplicate { .. } => return boxed(|| vm_replicate::replicate(ctx, task)).await,
         TaskOp::CephInit
         | TaskOp::CephMonAdd
         | TaskOp::CephMgrAdd
@@ -1764,20 +1765,20 @@ async fn perform(ctx: &Ctx, task: &Task, resume: bool) -> Result<Option<String>,
         | TaskOp::CephPoolChange { .. }
         | TaskOp::CephCrushSync { .. }
         | TaskOp::CephKeyRotate { .. }
-        | TaskOp::CephKeyRevoke { .. } => Box::pin(ceph::perform(ctx, task)).await,
+        | TaskOp::CephKeyRevoke { .. } => boxed(|| ceph::perform(ctx, task)).await,
         // SDN 설치·구성(계획 65). `br-int`의 남의 포트·짝수 중앙은 경고로 남긴다.
         TaskOp::SdnInit { .. }
         | TaskOp::SdnCentralAdd
         | TaskOp::SdnCentralRemove
         | TaskOp::SdnCentralKick { .. }
         | TaskOp::SdnChassisInstall
-        | TaskOp::SdnLockdown { .. } => return Box::pin(sdn::perform(ctx, task)).await,
+        | TaskOp::SdnLockdown { .. } => return boxed(|| sdn::perform(ctx, task)).await,
         // 단순 → SDN 옮기기(계획 67 §9). 원본에 남은 NIC·걷지 못한 다리는 경고로 남긴다.
         TaskOp::NetworkMigrate { .. } => {
-            return Box::pin(network_migrate::perform(ctx, task)).await;
+            return boxed(|| network_migrate::perform(ctx, task)).await;
         }
         TaskOp::ContainerCreate { draft } => {
-            return Box::pin(container::create(ctx, task, draft)).await;
+            return boxed(|| container::create(ctx, task, draft)).await;
         }
         TaskOp::VolumeDownload {
             url,
@@ -1792,38 +1793,40 @@ async fn perform(ctx: &Ctx, task: &Task, resume: bool) -> Result<Option<String>,
                 sha512: sha512.as_deref(),
                 checksum_url: checksum_url.as_deref(),
             };
-            Box::pin(download::download(
-                ctx,
-                task,
-                url,
-                expected,
-                *source_format,
-                template.as_deref(),
-            ))
+            boxed(|| {
+                download::download(
+                    ctx,
+                    task,
+                    url,
+                    expected,
+                    *source_format,
+                    template.as_deref(),
+                )
+            })
             .await
         }
-        TaskOp::VolumeFlatten => Box::pin(template::flatten(ctx, id)).await,
+        TaskOp::VolumeFlatten => boxed(|| template::flatten(ctx, id)).await,
         // SDN 주소를 다시 받지 못한 NIC는 Task 경고로 알린다(리뷰 2 N-4).
-        TaskOp::VmUntemplate => return Box::pin(template::untemplate(ctx, task)).await,
-        TaskOp::VmTemplateTools => Box::pin(agent_inject::template(ctx, task)).await,
+        TaskOp::VmUntemplate => return boxed(|| template::untemplate(ctx, task)).await,
+        TaskOp::VmTemplateTools => boxed(|| agent_inject::template(ctx, task)).await,
         TaskOp::VmFirmwareReset {
             uefi_vars,
             tpm,
             secure_boot,
-        } => Box::pin(firmware::reset(ctx, task, (*uefi_vars, *tpm), *secure_boot)).await,
+        } => boxed(|| firmware::reset(ctx, task, (*uefi_vars, *tpm), *secure_boot)).await,
         // 백업 저장소 Task(계획 68 §10·§12). 깨진 백업·읽지 못한 스냅샷은 경고로 남긴다.
-        TaskOp::BackupStoreInit => return Box::pin(store_tasks::init(ctx, task)).await,
-        TaskOp::BackupStoreGc => return Box::pin(store_tasks::gc(ctx, task)).await,
+        TaskOp::BackupStoreInit => return boxed(|| store_tasks::init(ctx, task)).await,
+        TaskOp::BackupStoreGc => return boxed(|| store_tasks::gc(ctx, task)).await,
         TaskOp::BackupStoreVerify { backups } => {
-            return Box::pin(store_tasks::verify(ctx, task, backups)).await;
+            return boxed(|| store_tasks::verify(ctx, task, backups)).await;
         }
-        TaskOp::BackupStoreScan => return Box::pin(store_tasks::scan(ctx, task)).await,
+        TaskOp::BackupStoreScan => return boxed(|| store_tasks::scan(ctx, task)).await,
         // 저장소 되돌리기(계획 78 §4.2). 결과 문구(경고 칸)에 메타데이터 검증을 권한다.
         TaskOp::BackupStoreRecover { before, dry_run } => {
-            return Box::pin(store_recover::run(ctx, task, *before, *dry_run)).await;
+            return boxed(|| store_recover::run(ctx, task, *before, *dry_run)).await;
         }
         TaskOp::BackupConvert { store } => {
-            return Box::pin(backup_store::convert(ctx, task, store)).await;
+            return boxed(|| backup_store::convert(ctx, task, store)).await;
         }
         // 디스크를 다 받기 전에 켜고 뒤에서 옮긴다(계획 68 §11). opld가 다시 떠도 잇는다.
         TaskOp::BackupLiveRestore {
@@ -1833,20 +1836,22 @@ async fn perform(ctx: &Ctx, task: &Task, resume: bool) -> Result<Option<String>,
             folder,
             remap,
         } => {
-            return Box::pin(live_restore::run(
-                ctx,
-                task,
-                *backup,
-                name,
-                pool,
-                *folder,
-                remap.as_ref(),
-                resume,
-            ))
+            return boxed(|| {
+                live_restore::run(
+                    ctx,
+                    task,
+                    *backup,
+                    name,
+                    pool,
+                    *folder,
+                    remap.as_ref(),
+                    resume,
+                )
+            })
             .await;
         }
         TaskOp::BackupCopy { store } => {
-            return Box::pin(backup_store::copy(ctx, task, store)).await;
+            return boxed(|| backup_store::copy(ctx, task, store)).await;
         }
         // 백업 API 세션(계획 113 §6): abort는 경고, 리스 만료는 실패
         TaskOp::BackupApiSession {
@@ -1863,11 +1868,11 @@ async fn perform(ctx: &Ctx, task: &Task, resume: bool) -> Result<Option<String>,
                 lease_s: *lease_s,
                 ticket_sha256,
             };
-            return Box::pin(backup_api::run(ctx, task, args)).await;
+            return boxed(|| backup_api::run(ctx, task, args)).await;
         }
         // 파일 복원 세션(계획 69 §10): 유휴·최대 시간·닫기로 끝나면 그 까닭을 경고로 남긴다.
         TaskOp::FileRestoreSession { backup } => {
-            return Box::pin(file_restore::run(ctx, task, *backup)).await;
+            return boxed(|| file_restore::run(ctx, task, *backup)).await;
         }
         // 게스트로 되돌려 쓰기(계획 69 §12): 결과(쓴·건너뛴 파일, 권한은 되돌리지 않음)를 경고로 남긴다.
         TaskOp::FileRestoreToGuest {
@@ -1885,79 +1890,74 @@ async fn perform(ctx: &Ctx, task: &Task, resume: bool) -> Result<Option<String>,
                 target_dir,
                 conflict: *conflict,
             };
-            return Box::pin(file_restore::to_guest(ctx, task, req)).await;
+            return boxed(|| file_restore::to_guest(ctx, task, req)).await;
         }
         // VMware 동기화 회차(계획 72 §9). 건너뛴 회차·경고는 Task 경고로 남긴다.
-        TaskOp::VmwareSync { full } => return Box::pin(vmware::sync(ctx, task, *full)).await,
+        TaskOp::VmwareSync { full } => return boxed(|| vmware::sync(ctx, task, *full)).await,
         TaskOp::VmwareCleanup { delete_target } => {
-            return Box::pin(vmware::cleanup(ctx, task, *delete_target)).await;
+            return boxed(|| vmware::cleanup(ctx, task, *delete_target)).await;
         }
         // 전환(이어 감 — 걸음은 항목에)·켠 뒤 되돌리기(계획 72 §10)
-        TaskOp::VmwareCutover => return Box::pin(vmware::cutover(ctx, task)).await,
-        TaskOp::VmwareRevert => return Box::pin(vmware::revert(ctx, task)).await,
-        TaskOp::VmExport { export } => return Box::pin(export::export(ctx, task, *export)).await,
-        TaskOp::VmExportDelete => return Box::pin(export::delete(ctx, id)).await,
+        TaskOp::VmwareCutover => return boxed(|| vmware::cutover(ctx, task)).await,
+        TaskOp::VmwareRevert => return boxed(|| vmware::revert(ctx, task)).await,
+        TaskOp::VmExport { export } => return boxed(|| export::export(ctx, task, *export)).await,
+        TaskOp::VmExportDelete => return boxed(|| export::delete(ctx, id)).await,
         // 선언형 적용(계획 73 §8.3): 받은 노드의 저장한 계획을 단계마다 지금 처리기로
         TaskOp::Apply { plan, .. } => {
-            return Box::pin(crate::declarative::run_apply(
-                ctx.config.api.clone(),
-                task,
-                *plan,
-            ))
-            .await;
+            return boxed(|| crate::declarative::run_apply(ctx.config.api.clone(), task, *plan))
+                .await;
         }
         // 묶음 만들기(계획 124): 받은 노드의 계획대로 대마다 볼륨 → VM
         TaskOp::VmBatchCreate { batch, .. } => {
-            return Box::pin(crate::vm_batches::run(ctx.config.api.clone(), task, *batch)).await;
+            return boxed(|| crate::vm_batches::run(ctx.config.api.clone(), task, *batch)).await;
         }
         // ACME 주문(계획 73 §11.2): 받은 인증서(일련번호·만료)를 경고로 남긴다.
         TaskOp::AcmeOrder { certificate, node } => {
             let api = ctx.config.api.clone().ok_or("this node runs no API")?;
-            return Box::pin(crate::acme::order::run(&api, *certificate, *node, task.id)).await;
+            return boxed(|| crate::acme::order::run(&api, *certificate, *node, task.id)).await;
         }
         // 흐름 제안 셈(계획 89-6): 받은 API 노드의 흐름 출처로 셈해 제안 status에 쓴다.
         TaskOp::FlowSuggest => {
             let api = ctx.config.api.clone().ok_or("this node runs no API")?;
-            return Box::pin(crate::flow_suggestions::compute(&api, id)).await;
+            return boxed(|| crate::flow_suggestions::compute(&api, id)).await;
         }
         // 흐름 제안 적용(계획 89-7): 받은 API 노드에서 요청한 주체로 그룹·NIC를 쓰고, 실패하면 되돌린다.
         TaskOp::FlowSuggestionApply => {
             let api = ctx.config.api.clone().ok_or("this node runs no API")?;
-            return Box::pin(crate::flow_apply::run(&api, task)).await;
+            return boxed(|| crate::flow_apply::run(&api, task)).await;
         }
         // 라이브 클러스터 사이 옮기기(계획 90-7)
         TaskOp::VmFleetMigrate { remote, request } => {
-            return Box::pin(fleet_migrate::run(ctx, task, *remote, request)).await;
+            return boxed(|| fleet_migrate::run(ctx, task, *remote, request)).await;
         }
         // 꺼진 채 클러스터 사이 옮기기(계획 90-8)
         TaskOp::VmFleetMove { remote, request } => {
-            return Box::pin(fleet_move::run(ctx, task, *remote, request)).await;
+            return boxed(|| fleet_move::run(ctx, task, *remote, request)).await;
         }
         // 꺼서 옮기기(계획 94-5)
-        TaskOp::VmMoveCold { node } => Box::pin(move_cold::run(ctx, task, *node)).await,
-        TaskOp::VmFtProtect => Box::pin(ft_protect::run(ctx, task)).await,
-        TaskOp::VmFtDisable => Box::pin(ft_protect::disable(ctx, id)).await,
+        TaskOp::VmMoveCold { node } => boxed(|| move_cold::run(ctx, task, *node)).await,
+        TaskOp::VmFtProtect => boxed(|| ft_protect::run(ctx, task)).await,
+        TaskOp::VmFtDisable => boxed(|| ft_protect::disable(ctx, id)).await,
         TaskOp::VmFtTestFailover => {
             let ft = ctx.config.ft.as_ref();
             let ft = ft.ok_or("this node cannot run fault tolerant VMs")?;
-            ft.yield_to_partner(id).await.map_err(|why| why.to_string())
+            let went = boxed(|| ft.yield_to_partner(id)).await;
+            went.map_err(|why| why.to_string())
         }
         TaskOp::VmEncrypt { provider } => {
-            Box::pin(encrypt::run(ctx, task, Some(provider.as_str()))).await
+            boxed(|| encrypt::run(ctx, task, Some(provider.as_str()))).await
         }
-        TaskOp::VmDecrypt => Box::pin(encrypt::run(ctx, task, None)).await,
+        TaskOp::VmDecrypt => boxed(|| encrypt::run(ctx, task, None)).await,
         // 에이전트 업데이트(계획 140): 옛 판 → 새 판을 결과 문구로 남긴다.
         TaskOp::VmGuestAgentUpdate => {
             let api = ctx.config.api.clone().ok_or("this node runs no API")?;
-            return Box::pin(crate::guest::run_agent_update(&api, id)).await;
+            return boxed(|| crate::guest::run_agent_update(&api, id)).await;
         }
         // 클러스터 상태 백업(계획 143-2). 오래된 파일을 지우지 못하면 경고로 남긴다.
         TaskOp::StateBackup => {
-            return Box::pin(crate::state_backup::run_task(
-                &ctx.cluster,
-                ctx.config.node,
-                &ctx.config.mount_root,
-            ))
+            return boxed(|| {
+                crate::state_backup::run_task(&ctx.cluster, ctx.config.node, &ctx.config.mount_root)
+            })
             .await;
         }
     };
