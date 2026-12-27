@@ -15018,10 +15018,36 @@ tests = [
 id = "home-usage"
 domain = "web"
 title = "홈의 자원 줄과 VM별 사용량"
-status = "planned"
+status = "verified"
 owns = []
-uses = ["web:/"]
-plans = [8, 61, 77, 80, 85, 110, 115, 116]
+uses = [
+  "web:/",
+  "api:GET /auth/preferences",
+  "api:PATCH /auth/preferences",
+  "feature:user-prefs",
+  "api:GET /capacity",
+  "api:GET /cluster",
+  "api:GET /metrics/cluster",
+  "api:GET /metrics/nodes",
+  "api:GET /metrics/vms",
+  "api:GET /nodes",
+  "api:GET /nodes/{key}/metrics/history",
+  "api:GET /vms",
+  "api:GET /vms/{key}/metrics/history",
+  "api:GET /storage-pools",
+  "feature:vm-metrics-list",
+  "feature:overcommit",
+  "feature:host-reserve",
+  "priv:cluster.read",
+  "priv:system.read",
+  "priv:cluster.admin",
+  "setting:overcommit",
+  "error:cluster_upgrading",
+  "web:/settings",
+  "web:/vms",
+  "web:/vms/:name",
+]
+plans = [8, 61, 77, 80, 85, 86, 110, 115, 116, 147, 161]
 docs = [
   "docs/guide/web-ui.md#메뉴-지도-계획-116",
   "docs/guide/web-ui.md#화면-틀-계획-85",
@@ -15044,6 +15070,21 @@ code = [
   "web/src/dashboard/usage.ts",
   "web/src/dashboard/texts.ts",
   "web/src/physical/disks.ts",
+  "web/src/pages/DashboardPage.tsx",
+  "web/src/components/UsageMeter.tsx",
+  "web/src/physical/capacity.ts",
+  "crates/orbivisor-api/src/overcommit_api.rs",
+  "web/src/api/queryClient.ts",
+  "web/src/charts/metrics.ts",
+  "web/src/lib/prefsSync.ts",
+  "web/src/overcommit/model.ts",
+  "web/src/settings/OvercommitSection.tsx",
+  "web/src/lib/useDebounced.ts",
+  "web/src/dashboard/useNarrow.ts",
+  "web/src/charts/MetricChart.tsx",
+  "crates/orbivisor-api/src/metrics.rs",
+  "web/src/components/data-table/DataTable.tsx",
+  "web/src/vms/VmListPage.tsx",
 ]
 tests = [
   "web/src/dashboard/ClusterDashboard.test.tsx",
@@ -15052,16 +15093,48 @@ tests = [
   "web/src/dashboard/texts.test.ts",
   "web/src/dashboard/Home.test.tsx",
   "web/src/physical/disks.test.ts",
+  "web/src/components/UsageMeter.test.tsx",
+  "web/src/charts/MetricChart.test.ts",
 ]
 
 [[capability]]
 id = "home-nodes"
 domain = "web"
 title = "홈의 노드별 현황과 자세히 판"
-status = "planned"
+status = "verified"
 owns = []
-uses = ["web:/"]
-plans = [8, 61, 77, 80, 85, 110, 115, 116]
+uses = [
+  "web:/",
+  "api:GET /capacity",
+  "api:GET /cluster",
+  "api:GET /metrics/nodes",
+  "api:GET /nodes",
+  "api:GET /nodes/{key}/metrics",
+  "api:GET /nodes/{key}/metrics/history",
+  "api:GET /nodes/{key}/topology",
+  "api:GET /permissions/mine",
+  "api:GET /topology/physical",
+  "api:GET /vms",
+  "api:GET /volumes",
+  "api:GET /volumes/{key}",
+  "api:POST /vms/{key}/actions/{action}",
+  "error:cluster_upgrading",
+  "priv:cluster.read",
+  "priv:system.read",
+  "priv:vm.console",
+  "priv:vm.power",
+  "task:vm-start",
+  "web:/vms/:name",
+  "web:/vms/:name/console",
+  "api:GET /auth/preferences",
+  "api:PATCH /auth/preferences",
+  "feature:user-prefs",
+  "feature:overcommit",
+  "feature:host-reserve",
+  "api:GET /storage-pools",
+  "setting:overcommit",
+]
+plans = [8, 61, 75, 77, 80, 82, 85, 86, 110, 115, 116, 147, 161]
 docs = [
   "docs/guide/web-ui.md#메뉴-지도-계획-116",
   "docs/guide/web-ui.md#화면-틀-계획-85",
@@ -15089,12 +15162,50 @@ code = [
   "web/src/physical/threads.ts",
   "web/src/physical/portHealth.ts",
   "web/src/physical/api.ts",
+  "crates/orbivisor-api/src/metrics.rs",
+  "crates/orbivisor-reconciler/src/worker.rs",
+  "crates/orbivisor-types/src/capacity.rs",
+  "crates/orbivisor-types/src/overcommit.rs",
+  "crates/orbivisor-types/src/physical.rs",
+  "crates/orbivisord/src/metrics/sampler.rs",
+  "web/src/api/live.ts",
+  "web/src/auth/permissions.ts",
+  "web/src/charts/MetricChart.tsx",
+  "web/src/clusterMap/InfraMap.tsx",
+  "web/src/clusterMap/data.ts",
+  "web/src/clusterMap/layout.ts",
+  "web/src/clusterMap/selection.ts",
+  "web/src/components/UsageMeter.tsx",
+  "web/src/components/focusBack.ts",
+  "web/src/dashboard/CapacityWidget.tsx",
+  "web/src/dashboard/ChartRange.tsx",
+  "web/src/dashboard/HealthStrip.tsx",
+  "web/src/dashboard/MeterFacts.tsx",
+  "web/src/dashboard/NetText.tsx",
+  "web/src/dashboard/ResourcesWidget.tsx",
+  "web/src/dashboard/texts.ts",
+  "web/src/dashboard/usage.ts",
+  "web/src/dashboard/useNarrow.ts",
+  "web/src/hardware/HardwareChip.tsx",
+  "web/src/hardware/model.ts",
+  "web/src/lib/prefs.ts",
+  "web/src/nodes/live.ts",
+  "web/src/physical/BackupsShared.tsx",
+  "web/src/physical/disks.ts",
+  "web/src/vms/VmMenu.tsx",
+  "web/src/vms/VmPeek.tsx",
+  "web/src/vms/actions.ts",
 ]
 tests = [
   "web/src/dashboard/NodesOverview.test.tsx",
   "web/src/dashboard/Home.test.tsx",
   "web/src/dashboard/MemoryInstalled.test.ts",
   "web/src/physical/physical.test.ts",
+  "web/src/dashboard/ClusterDashboard.test.tsx",
+  "web/src/dashboard/texts.test.ts",
+  "web/src/dashboard/usage.test.ts",
+  "web/src/hardware/surfaces.test.tsx",
+  "web/src/pages/DashboardPage.test.tsx",
 ]
 
 [[capability]]
@@ -15208,10 +15319,28 @@ tests = [
 id = "infra-map"
 domain = "web"
 title = "인프라 맵의 자료·자리·색·확대 단계·거르기·기억"
-status = "planned"
+status = "verified"
 owns = []
-uses = ["web:/"]
-plans = [70, 75, 77, 80]
+uses = [
+  "web:/",
+  "web:/cluster/map",
+  "api:GET /placement",
+  "priv:cluster.read",
+  "api:GET /nodes",
+  "api:GET /vms",
+  "api:GET /auth/preferences",
+  "api:PATCH /auth/preferences",
+  "feature:user-prefs",
+  "api:GET /storage-pools",
+  "api:GET /topology/physical",
+  "api:GET /cluster",
+  "api:GET /alerts",
+  "feature:dpm",
+  "priv:system.read",
+  "error:placement_unavailable",
+  "web:/nodes/:name",
+]
+plans = [70, 75, 77, 80, 93, 101, 161]
 docs = [
   "docs/guide/web-ui.md#클러스터-지도-화면",
   "docs/superpowers/specs/2026-11-24-cluster-view-design.md",
@@ -15230,6 +15359,22 @@ code = [
   "web/src/clusterMap/Legend.tsx",
   "web/src/clusterMap/strings.ts",
   "web/src/clusterMap/MapScene.tsx",
+  "web/src/pages/DashboardPage.tsx",
+  "web/src/components/ui/sheet.tsx",
+  "web/src/components/ui/sizes.ts",
+  "web/src/dashboard/HomeMap.tsx",
+  "web/src/clusterMap/selection.ts",
+  "web/src/components/iso/viewport.ts",
+  "web/src/dashboard/NodesOverview.tsx",
+  "web/src/api/live.ts",
+  "web/src/alerts/alerts.ts",
+  "web/src/auth/permissions.ts",
+  "web/src/clusterMap/labels.ts",
+  "web/src/physical/api.ts",
+  "web/src/lib/prefs.ts",
+  "web/src/lib/prefsSync.ts",
+  "web/src/components/data-table/DataTable.tsx",
+  "web/src/components/iso/iso.ts",
 ]
 tests = [
   "web/src/clusterMap/ClusterMapPage.test.tsx",
@@ -15241,15 +15386,42 @@ tests = [
   "web/src/clusterMap/strings.test.ts",
   "web/src/clusterMap/colors.test.ts",
   "web/src/clusterMap/paths.test.ts",
+  "web/src/dashboard/NodesOverview.test.tsx",
+  "web/e2e/vm.spec.ts",
+  "web/src/clusterMap/labels.test.ts",
+  "web/src/clusterMap/MapScene.dom.test.tsx",
+  "web/src/lib/prefsSync.test.ts",
+  "web/src/clusterMap/ClusterMapScene.perf.test.tsx",
+  "web/src/test/contrast.ts",
+  "web/src/test/clusterMap.ts",
 ]
 
 [[capability]]
 id = "infra-map-layers"
 domain = "web"
 title = "인프라 맵의 층(스토리지·네트워크·HA·추천)과 실시간 작업"
-status = "planned"
+status = "verified"
 owns = []
-uses = ["web:/"]
+uses = [
+  "web:/",
+  "api:GET /placement",
+  "api:GET /topology/physical",
+  "priv:cluster.read",
+  "error:placement_unavailable",
+  "error:cluster_upgrading",
+  "kind:node",
+  "kind:vm",
+  "kind:storage-pool",
+  "kind:task",
+  "task:vm-ha-recover",
+  "task:ha-check",
+  "task:ha-check-observe",
+  "task:vm-migrate",
+  "web:/cluster/map",
+  "api:GET /nodes",
+  "api:GET /vms",
+  "api:GET /storage-pools",
+]
 plans = [70, 75, 133, 134]
 docs = [
   "docs/guide/web-ui.md#클러스터-지도-화면",
@@ -15265,6 +15437,22 @@ code = [
   "web/src/clusterMap/OpsStrip.tsx",
   "web/src/clusterMap/layout.ts",
   "web/src/clusterMap/paths.ts",
+  "crates/orbivisor-api/src/ha_health.rs",
+  "crates/orbivisor-types/src/physical.rs",
+  "web/src/clusterMap/InfraMap.tsx",
+  "web/src/clusterMap/Legend.tsx",
+  "web/src/clusterMap/MapCard.tsx",
+  "web/src/clusterMap/MapScene.tsx",
+  "web/src/clusterMap/MapSheet.tsx",
+  "web/src/clusterMap/colors.ts",
+  "web/src/clusterMap/data.ts",
+  "web/src/clusterMap/labels.ts",
+  "web/src/clusterMap/model.ts",
+  "web/src/clusterMap/selection.ts",
+  "web/src/components/iso/viewport.ts",
+  "web/src/dashboard/NodesOverview.tsx",
+  "web/src/physical/api.ts",
+  "web/src/tasks/tasks.ts",
 ]
 tests = [
   "web/src/clusterMap/network.test.ts",
@@ -15272,16 +15460,43 @@ tests = [
   "web/src/clusterMap/ops.test.ts",
   "web/src/clusterMap/OpsStrip.test.tsx",
   "web/src/clusterMap/layout.route.test.ts",
+  "web/src/clusterMap/ClusterMapPage.test.tsx",
+  "web/src/clusterMap/MapScene.dom.test.tsx",
+  "web/src/clusterMap/data.test.ts",
+  "web/src/clusterMap/labels.test.ts",
+  "web/src/clusterMap/model.test.ts",
+  "web/src/clusterMap/paths.test.ts",
 ]
 
 [[capability]]
 id = "infra-map-controls"
 domain = "web"
 title = "인프라 맵의 조작·주소 초점·서랍·목록 보기"
-status = "planned"
+status = "verified"
 owns = []
-uses = ["web:/"]
-plans = [70, 75, 77]
+uses = [
+  "web:/",
+  "web:/nodes/:name",
+  "web:/vms/:name",
+  "web:/vms/:name/console",
+  "web:/alerts",
+  "web:/tasks",
+  "web:/networks/topology",
+  "api:GET /topology/physical",
+  "api:GET /placement",
+  "api:POST /placement/recommendations/{id}/apply",
+  "priv:cluster.read",
+  "priv:cluster.admin",
+  "priv:node.maintain",
+  "priv:vm.migrate",
+  "priv:vm.power",
+  "priv:vm.console",
+  "task:vm-migrate",
+  "web:/cluster/map",
+  "api:GET /nodes",
+  "api:GET /vms",
+]
+plans = [70, 75, 77, 80, 82, 101]
 docs = [
   "docs/guide/web-ui.md#클러스터-지도-화면",
   "docs/superpowers/specs/2026-11-24-cluster-view-design.md",
@@ -15296,6 +15511,34 @@ code = [
   "web/src/clusterMap/MapList.tsx",
   "web/src/clusterMap/MapScene.tsx",
   "web/src/components/iso/viewport.ts",
+  "web/src/api/live.ts",
+  "web/src/auth/permissions.ts",
+  "web/src/auth/usePermissions.ts",
+  "web/src/clusterMap/InfraMap.tsx",
+  "web/src/clusterMap/MapDrawer.tsx",
+  "web/src/clusterMap/data.ts",
+  "web/src/clusterMap/layout.ts",
+  "web/src/clusterMap/model.ts",
+  "web/src/components/ConfirmDialog.tsx",
+  "web/src/components/Reason.tsx",
+  "web/src/components/data-table/DataTable.tsx",
+  "web/src/components/focusBack.ts",
+  "web/src/components/ui/sheet.tsx",
+  "web/src/dashboard/HomeMap.tsx",
+  "web/src/dashboard/NodesOverview.tsx",
+  "web/src/hardware/HardwareChip.tsx",
+  "web/src/lib/shortcuts.ts",
+  "web/src/nodes/NodeActions.tsx",
+  "web/src/nodes/NodePeek.tsx",
+  "web/src/nodes/NodesPage.tsx",
+  "web/src/pages/DashboardPage.tsx",
+  "web/src/physical/api.ts",
+  "web/src/placement/balance.ts",
+  "web/src/tasks/target.ts",
+  "web/src/tasks/tasks.ts",
+  "web/src/vms/VmMenu.tsx",
+  "web/src/vms/VmPeek.tsx",
+  "web/src/vms/actions.ts",
 ]
 tests = [
   "web/src/clusterMap/selection.test.ts",
@@ -15305,6 +15548,12 @@ tests = [
   "web/src/clusterMap/MapCard.test.tsx",
   "web/src/clusterMap/MapScene.dom.test.tsx",
   "web/src/components/iso/viewport.test.ts",
+  "web/e2e/vm.spec.ts",
+  "web/src/clusterMap/ClusterMapDrag.test.tsx",
+  "web/src/clusterMap/ClusterMapPage.test.tsx",
+  "web/src/clusterMap/MapDrawer.test.tsx",
+  "web/src/hardware/surfaces.test.tsx",
+  "web/src/vms/actions.test.ts",
 ]
 
 [[capability]]

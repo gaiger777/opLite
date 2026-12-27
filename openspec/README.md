@@ -6,7 +6,8 @@
 증분 기준 main `79184548` (2026-12-27) · 이전 기준 `6f633c4b` (2026-12-24)
 
 [증분 검토](revision-79184548.md)에서 새 스펙 9개와 수정한 스펙 45개, 시험 결과와 미확인 범위를 확인할 수 있다. 주 계약 2,038개는 모두 한 capability에 배정했다.
-변경한 54개는 독립 검증 전 초안이다. 나머지 스펙은 각 문서 머리의 기준을 따른다. 이전 도메인별 집계는 당시의 기록이다.
+증분 초안 54개와 별도로 [홈과 인프라 맵 5개](revision-79184548.md#홈과-인프라-맵-검증)를 검증했다. 지도에는 `verified` 159개, `draft` 54개, `excluded` 1개가 남았으며 `planned`는 없다.
+이전부터 검증된 154개는 각 문서 머리의 기준을 따른다. 이전 도메인별 집계는 당시의 기록이다.
 
 ## 1. 구조
 
@@ -132,7 +133,8 @@ python3 openspec/tools/extract_contracts.py --openapi /tmp/openapi.json
 
 스펙을 쓰고 검증하면서 찾은 것을 번호를 매겨 모은다. 번호는 다시 쓰지 않는다.
 
-`79184548`에서 `D-1330`~`D-1342`, `Q-1873`~`Q-1874`, `U-154`~`U-160`을 추가했다. 앞 번호는 이전 기준의 기록이며, [재확인한 항목](revision-79184548.md#이전-대장에서-다시-확인한-항목)의 판정을 우선한다.
+`79184548`의 첫 증분에서 `D-1330`~`D-1342`, `Q-1873`~`Q-1874`, `U-154`~`U-160`을 추가했다. 앞 번호는 이전 기준의 기록이며, [재확인한 항목](revision-79184548.md#이전-대장에서-다시-확인한-항목)의 판정을 우선한다.
+[홈과 인프라 맵 검증](revision-79184548.md#홈과-인프라-맵-검증)에서 문서 차이 `D-1343`~`D-1397`, 결함 의심과 의문 `Q-1875`~`Q-1949`, 실기 미확인 `U-161`~`U-162`를 추가했다. 홈의 오버커밋 실험은 기존 `U-1`을 참조한다.
 
 - `D-n` 문서와 코드가 다름(문서 위치 · 문서의 말 · 코드의 동작)
 - `U-n` 실제 장비로 확인되지 않음(프로젝트 문서가 스스로 밝힌 것)
@@ -1478,6 +1480,61 @@ python3 openspec/tools/extract_contracts.py --openapi /tmp/openapi.json
 | D-1341 | `iso-firstboot` | `docs/guide/getting-started.md` 설치의 한계 | 설치 뒤 수동 명령을 쓰며 CI는 `--unattended`만 다룬다 | 설치 중 생성·합류를 예약할 수 있다. ISO 워크플로의 `cluster-e2e`는 응답 파일로 노드 둘을 설치한다 | `packaging/iso/preseed/orbivisor-ask.sh::main` `packaging/iso/preseed/orbivisor-setup.sh::enable_firstboot` `.github/workflows/iso.yml` |
 | D-1342 | `package-integrity` | `docs/guide/security.md` SBOM | CI가 커밋마다 소프트웨어 구성 목록을 만든다 | 워크플로의 실행 조건에는 수동 시작인 `workflow_dispatch`만 있다 | `.github/workflows/ci.yml` |
 | D-1329 | `home-dashboard` | docs/guide/web-ui.md 홈과 첫 걸음의 "오른쪽 기둥" | 최근 작업의 오류는 상태 칩 옆 한 줄이다 | 칩 아래 제 줄에 두 줄까지다 | web/src/tasks/TaskTable.tsx::TaskTable |
+| D-1343 | `home-usage` | `docs/guide/web-ui.md` VM별 사용량 | 각 노드의 상위 3대를 보인다 | 노드 하나를 고르면 8대까지 보인다 | `web/src/dashboard/VmUsageWidget.tsx::VmUsageWidget` |
+| D-1344 | `home-usage` | `docs/guide/web-ui.md` VM별 사용량 | 각 VM의 둘째 줄에 노드와 IP가 있다 | 노드별 보기에서는 노드 이름을 머리에만 적는다 | `web/src/dashboard/VmUsageWidget.tsx::SubLine` |
+| D-1345 | `home-usage` | `docs/guide/web-ui.md` VM별 사용량 | 지금 가장 큰 값을 요약한다 | 재정렬 전에는 값이 바뀌어도 기존 순위의 첫 번째 `ok` VM을 쓴다 | `web/src/dashboard/VmUsageWidget.tsx::VmUsageWidget` |
+| D-1346 | `home-usage` | `docs/guide/web-ui.md` 한계의 디스크 설명 | 사용량 노드 줄도 그 외 사용을 따로 보인다 | VM 사용과 할당, 디스크 사용과 전체를 적는다 | `web/src/dashboard/VmUsageWidget.tsx::HostDisk` |
+| D-1347 | `home-usage` | `docs/guide/web-ui.md` VM별 사용량 | 노드 머리 줄에 실행 VM의 사용을 합산한다 | 노드 지표로 사용을 재고 VM이 없는 노드도 포함한다 | `web/src/dashboard/VmUsageWidget.tsx::NodeRow` |
+| D-1348 | `home-usage` | `docs/guide/web-ui.md` 자원 줄 | 풀 크기와 할당·사용 및 할당 대비 사용을 보인다 | 디스크마다 한 번 세고 VM 실사용이 있으면 VM과 그 외 사용을 구분한다 | `web/src/dashboard/ResourcesWidget.tsx::ResourcesWidget` |
+| D-1349 | `home-usage` | `docs/guide/web-ui.md` 할당 | 모든 VM을 세고 실행 중을 따로 표시한다 | 한도가 있으면 켜기로 한 VM의 몫을 할당 가능량과 비교하고 실행 중을 생략한다 | `web/src/dashboard/ResourcesWidget.tsx::ResourcesWidget` |
+| D-1350 | `home-usage` | `docs/guide/web-ui.md` VM별 사용량 | 모든 VM을 요약한다 | 볼 수 있는 VM을 센다 | `web/src/dashboard/VmUsageWidget.tsx::VmUsageWidget` |
+| D-1351 | `home-usage` | `docs/guide/capacity.md` 오버커밋 | 홈 용량 카드에서 추천값을 넣고 미리 보기를 권한다 | 자원 줄 밑에 설정 링크만 보인다 | `web/src/dashboard/OvercommitNudge.tsx::OvercommitNudge` |
+| D-1352 | `home-nodes` | `docs/guide/web-ui.md` 운영자 대시보드, 노드별 할당·사용 표 | CPU·메모리·스토리지의 할당과 사용을 막대로 보이고 열 정렬과 "문제만" 거르기를 제공한다 | 노드·VM·CPU·메모리·디스크 I/O·네트워크 여섯 열에 할당 숫자와 사용 차트를 보이며 정렬과 거르기는 없다 | `web/src/dashboard/NodesOverview.tsx::NodeTable` `web/src/dashboard/NodesOverview.tsx::ResourceCell` |
+| D-1353 | `home-nodes` | `docs/guide/web-ui.md` 노드별 현황과 노드별 할당·사용 표 | 카드나 행을 누르면 노드 판이 열린다 | 이름 단추만 노드 판을 연다 | `web/src/dashboard/NodesOverview.tsx::NodeRow` `web/src/dashboard/NodesOverview.tsx::NodeCard` |
+| D-1354 | `home-nodes` | `docs/guide/web-ui.md` 자세히 팝업, 클러스터 정보 | CPU·메모리·스토리지 막대와 사용 기록 차트, 기간 고르기가 있다 | 해당 자원과 기간 선택은 없고 Orbivisor 상태 표가 있다 | `web/src/dashboard/DetailPanel.tsx::ClusterSummary` |
+| D-1355 | `home-nodes` | `docs/guide/web-ui.md` 자세히 팝업, 노드 | CPU 칸에 이 노드의 VM을 모두 적는다 | 이 노드에 자리 잡은 VM 중 목록에서 보이는 것을 vCPU가 많은 순으로 8개까지만 적는다 | `web/src/dashboard/NodeDetail.tsx::CpuSection` |
+| D-1356 | `home-nodes` | `docs/guide/web-ui.md` 네트워크 사슬도 | 브리지·physnet·underlay가 한 열이다 | 브리지와 underlay는 별도 열이며 physnet은 공급자 네트워크 칸의 덧말이다 | `web/src/physical/chain.ts::buildChain` `web/src/physical/chain.ts::CHAIN_COLUMNS` |
+| D-1357 | `home-nodes` | `docs/guide/web-ui.md` 네트워크 사슬도 끝과 `web/src/dashboard/DetailPanel.tsx::VmDetail` 주석 | VM 판은 디스크의 볼륨만 조회하고 전체 목록은 받지 않는다 | 경로는 볼륨별로 조회하되 같은 판의 미리 보기가 읽을 수 있는 볼륨 목록을 구독하며 캐시된 결과도 쓴다 | `web/src/vms/VmPeek.tsx::VmPeek` `web/src/api/live.ts::useList` |
+| D-1358 | `home-nodes` | `web/src/dashboard/NodesOverview.tsx` 머리와 `NodeRow` 주석 | 할당은 고정 막대다 | 할당은 숫자다 | `web/src/dashboard/NodesOverview.tsx::ResourceCell` |
+| D-1359 | `home-nodes` | `web/src/dashboard/usage.ts::fetchNodeLive` 주석 | 답하지 않은 노드는 카드가 따로 "닿지 않음"을 보인다 | 카드에 해당 표시가 없다 | `web/src/dashboard/NodesOverview.tsx::NodeCard` |
+| D-1360 | `home-nodes` | `docs/guide/web-ui.md` 홈과 첫 걸음, 할당과 노드별 현황 | 노드 할당은 모든 VM을 세고 메모리 분모는 운영체제가 쓸 수 있는 용량이다 | 한도가 있으면 켜기로 한 몫을 할당 가능량과 비교한다 | `web/src/dashboard/NodesOverview.tsx::useNodeFacts` `web/src/dashboard/texts.ts::limitFacts` |
+| D-1361 | `home-nodes` | `docs/guide/web-ui.md` 노드별 할당·사용 표의 전체·할당 열 | CPU는 공유 스레드와 공유 vCPU, 메모리는 자리 잡은 VM, 스토리지는 로컬 풀 크기의 합이다 | 한도 없는 표의 CPU 분모는 논리 CPU 전체이고 CPU·메모리 할당에는 꺼진 VM도 들며 스토리지 전체는 디스크 정보가 있으면 파일시스템마다 한 번 센다 | `web/src/dashboard/NodesOverview.tsx::useNodeFacts` `web/src/physical/disks.ts::nodeDisks` |
+| D-1362 | `home-nodes` | `docs/guide/web-ui.md` 노드별 할당·사용 표의 행 선택 | 노드를 고르면 지도도 따라간다 | 표와 맵은 동시에 보이지 않고 맵 초점 요청은 포트를 고를 때만 보낸다 | `web/src/dashboard/NodesOverview.tsx::NodesOverview` `web/src/dashboard/selection.ts::focusOf` |
+| D-1363 | `home-nodes` | `docs/guide/web-ui.md` 자세히 팝업, 포트 | 선택한 포트에서 오른쪽 영향 경로를 강조한다 | 선택은 해당 칸과 포트 행을 강조하며 경로 표시는 선택과 무관하게 전체 장애를 따른다 | `web/src/dashboard/ChainDiagram.tsx::ChainDiagram` `web/src/physical/chain.ts::markFaults` |
+| D-1364 | `home-nodes` | `docs/guide/web-ui.md` 사라진 포트 잊기 | 사슬도 포트 표에도 "사라짐"으로 남는다 | 단독 행은 장애·건강 상태를 쓰고 `missing`은 잊기 단추에 쓰며 본딩 구성 포트의 상태는 따로 적는다 | `web/src/dashboard/ChainDiagram.tsx::ChainDiagram` |
+| D-1365 | `infra-map` | `docs/guide/web-ui.md` 클러스터 지도 화면 | 부하 층을 끄면 블록이 중립 색이다 | 메모리 할당률의 색이고 모를 때만 중립이다 | `web/src/clusterMap/MapScene.tsx::NodeShape` |
+| D-1366 | `infra-map` | `docs/guide/web-ui.md` 클러스터 지도 화면 | 자세히 보기 표에서 막대의 높이가 수이고, VM이 3,000개를 넘으면 요약이다 | 너비가 비율이고, 화면과 겹치는 노드 전체의 칸 수에서 묶음 노드를 빼고 잰다 | `web/src/clusterMap/layout.ts::bars` `web/src/clusterMap/lod.ts::tilesInView` `web/src/clusterMap/MapScene.tsx::MapScene` |
+| D-1367 | `infra-map` | `docs/guide/web-ui.md` 클러스터 지도 화면 | "문제만"은 오프라인·유지보수·부하 90%·경보·실패 VM이다 | 하드웨어·강제 차단·풀·실시간 작업·링크 장애도 든다 | `web/src/clusterMap/MapScene.tsx::problem` |
+| D-1368 | `infra-map` | `docs/guide/web-ui.md` 클러스터 지도 화면 | 초과 할당 꼬리표는 "할당 112%"다 | "실행 중 메모리 112%"다 | `web/src/clusterMap/MapScene.tsx::tagLabel` |
+| D-1369 | `infra-map` | `docs/guide/web-ui.md` 클러스터 지도 화면 | `GET /cluster`를 30초마다 읽는다 | 10초마다다 | `web/src/api/live.ts::useCluster` |
+| D-1370 | `infra-map` | `docs/guide/web-ui.md` 클러스터 지도 화면 | 서랍 폭은 `min(1200px, 92vw)`다 | `sm` 미만에서는 화면 전체, 그 이상에서는 최대 `min(92vw, 100rem)`이다 | `web/src/components/ui/sizes.ts::SHEET_SIZE` `web/src/components/ui/sheet.tsx::SheetContent` |
+| D-1371 | `infra-map` | `docs/guide/web-ui.md` 클러스터 지도 화면 | 기억 열쇠는 `mode`·`group`·`layers`·`filter`다 | 홈에서만 쓰는 층 열쇠 `homeLayers`도 있다 | `web/src/clusterMap/InfraMap.tsx::InfraMapBody` |
+| D-1372 | `infra-map` | `docs/guide/web-ui.md` 클러스터 지도 화면 | 상태가 바뀌면 색만 바뀐다 | 붐비는 노드에서 꺼진 VM을 접으면 뒤의 자리도 움직인다 | `web/src/clusterMap/layout.ts::nodePlan` |
+| D-1373 | `infra-map` | `docs/guide/web-ui.md` 클러스터 지도 화면 | 모르는 노드의 VM은 배치 안 됨 판에 둔다 | 보이는 고정 노드가 있으면 그곳에 둔다 | `web/src/clusterMap/model.ts::placeOf` |
+| D-1374 | `infra-map` | `docs/guide/web-ui.md` 클러스터 지도 화면 | 옮기는 VM은 테두리만 그린다 | 원본은 옅게 채우고 목적지의 점선만 채움이 없다 | `web/src/clusterMap/colors.ts::TILE_COLOR` `web/src/clusterMap/MapScene.tsx::Piece` |
+| D-1375 | `infra-map` | `docs/guide/web-ui.md` 클러스터 지도 화면 | 숨김 타일의 글은 "+N 볼 수 없음"이다 | 그림은 "+N"이고 읽기 이름으로 구별한다 | `web/src/clusterMap/MapScene.tsx::CellMarks` `web/src/clusterMap/labels.ts::nodeText` |
+| D-1376 | `infra-map` | `docs/guide/web-ui.md` 클러스터 지도 화면 | 자세히 단계의 CPU·메모리는 윗면에 있다 | 노드 이름 아래 둘째 줄에 붙인다 | `web/src/clusterMap/MapScene.tsx::nodeLabel` |
+| D-1377 | `infra-map` | `docs/guide/web-ui.md` 클러스터 지도 화면 | 200대를 넘으면 판 하나만 보기를 권한다 | 판을 고르지 않았을 때만 권하고 미배치 판은 선택지에서 뺀다 | `web/src/clusterMap/InfraMap.tsx::InfraMapBody` |
+| D-1378 | `infra-map-layers` | `docs/guide/web-ui.md` 886행 | HA 층에서 타일의 방패와 펜스 확인 실패 꼬리표를 표시한다 | 타일 윗면 테두리를 강조하고 꼬리표는 층과 관계없이 단다 | `web/src/clusterMap/MapScene.tsx::Piece` `web/src/clusterMap/layout.ts::nodeTags` |
+| D-1379 | `infra-map-layers` | `docs/guide/web-ui.md` 889행 | 포트 줄에 업링크와 underlay 물리 포트를 나열한다 | 주소를 가진 service도 종류가 ethernet 또는 other이면 포함한다 | `web/src/clusterMap/network.ts::isRowPort` |
+| D-1380 | `infra-map-layers` | `docs/guide/web-ui.md` 941행 | 모름인 선을 회색 점선으로 표시한다 | 선은 레일 색의 잔 점선이고 범례 견본만 회색이다 | `web/src/clusterMap/netUi.tsx::NetShape` `web/src/clusterMap/Legend.tsx::Legend` |
+| D-1381 | `infra-map-layers` | `docs/guide/web-ui.md` 875행 | 볼 수 없는 VM은 이름 없이 개수로 알린다 | HA 검사만 숨김 수를 표시하고 복구와 배치는 목록에 없는 VM을 집계에서 뺀다 | `web/src/clusterMap/ops.ts::liveOps` |
+| D-1382 | `infra-map-layers` | `docs/superpowers/specs/2026-12-18-plan134-map-network-design.md` 고른 꼴 및 `docs/guide/web-ui.md` 891행 | 레일마다 색이 다르고 돌려 쓰지 않는다 | 전체 레일 순서로 8색을 반복한다. 설계의 한계 절은 이 예외를 설명한다 | `web/src/clusterMap/layout.ts::layoutCluster` `web/src/clusterMap/Legend.tsx::Legend` |
+| D-1383 | `infra-map-layers` | `docs/guide/web-ui.md` 897~898행 | 포트 카드에 종류를 표시한다 | 카드에 kind나 role을 적지 않는다 | `web/src/clusterMap/netUi.tsx::PortCard` |
+| D-1384 | `infra-map-layers` | `docs/guide/web-ui.md` 875행 및 `docs/superpowers/specs/2026-12-18-plan133-live-ops-map-design.md` §2 | VM마다 단계 칩을 놓고 누르면 화살표 서랍을 연다 | 한 실행에 최대 6개를 보이고 큰 맵에 해당 선이 없으면 VM 서랍을 연다 | `web/src/clusterMap/OpsStrip.tsx::OpsStrip` `web/src/clusterMap/InfraMap.tsx::InfraMapBody` |
+| D-1385 | `infra-map-layers` | `docs/guide/web-ui.md` 875행 및 `docs/superpowers/specs/2026-12-18-plan133-live-ops-map-design.md` §2 | 다 끝난 실행을 5분 더 보인다 | HA 복구는 VM 완료 시각 대신 기록 Task 시각을 쓴다. 6분 전 기록으로 방금 시작을 마쳤다면 바로 사라진다 | `web/src/clusterMap/ops.ts::liveOps` `web/src/clusterMap/ops.ts::shown` |
+| D-1386 | `infra-map-layers` | `docs/superpowers/specs/2026-11-26-operator-dashboard-design.md` §4.2 | 레일에 네트워크 수를 표시하고 선택하면 해당 VM도 강조한다 | 네트워크 이름과 초과 수를 적고 사용 노드와 선·포트를 강조한다. VM을 개별 대응하지 않는다 | `web/src/clusterMap/InfraMap.tsx::InfraMapBody` `web/src/clusterMap/MapScene.tsx::glowStyle` `web/src/clusterMap/netPaths.ts::litPieces` |
+| D-1387 | `infra-map-layers` | `docs/guide/web-ui.md` 875행 | 배치 작업 기억은 탭마다 유지된다 | 작업 띠가 해제되면 같은 탭에서도 기억은 사라진다 | `web/src/clusterMap/OpsStrip.tsx::OpsStrip` `web/src/clusterMap/OpsStrip.tsx::remember` |
+| D-1388 | `infra-map-layers` | `docs/guide/web-ui.md` 887행 | 추천은 회색 점선 화살표다 | 회색 점선에 화살촉이 없고 방향은 글의 →로 나타낸다 | `web/src/clusterMap/MapScene.tsx::Link` `web/src/clusterMap/labels.ts::linkText` |
+| D-1389 | `infra-map-layers` | `docs/guide/web-ui.md` 896~897행 및 `docs/superpowers/specs/2026-12-18-plan134-map-network-design.md` 고른 꼴 | 끊긴 선의 가운데를 비워 ×를 둔다 | 포트 쪽 선분의 길이가 28을 넘으면 끝에서 14 앞을 비우고 나머지만 가운데를 비운다 | `web/src/clusterMap/netPaths.ts::cutOf` `web/src/clusterMap/netPaths.ts::stubPath` |
+| D-1390 | `infra-map-controls` | `docs/guide/web-ui.md` 956행 키보드 표 | 확대·축소·맞추기가 초점 원소를 화면 안에 둔다 | 확대·축소는 보기 중심을 기준으로 하고 0은 전체를 맞춘다 | `web/src/components/iso/viewport.ts::useIsoViewport` |
+| D-1391 | `infra-map-controls` | `docs/guide/web-ui.md` 1490행 한계 | 다른 화면에서 지도로 가는 링크가 없다 | 포트가 있는 노드 경보 대상은 `/?map=1&focus=port:<노드>/<포트>`로 연결된다 | `web/src/tasks/target.ts::alertHref` |
+| D-1392 | `infra-map-controls` | `docs/guide/web-ui.md` 943~944행 키보드 | 노드와 VM 두 단계이고 VM 단계에서만 Esc를 받는다 | 포트와 레일에서도 Esc로 노드에 돌아간다 | `web/src/clusterMap/keys.ts::neighbor` |
+| D-1393 | `infra-map-controls` | `docs/guide/web-ui.md` 948행 방향키 | 타일의 ↑·↓는 층 이동이다 | 칸 크기가 20 미만이면 이웃 줄로 이동한다 | `web/src/clusterMap/keys.ts::tileNeighbor` |
+| D-1394 | `infra-map-controls` | `docs/guide/web-ui.md` 973~974행 휴대폰 | 768px 미만에서 그림 높이가 min(70vh, 560px)이다 | 휴대폰 기준은 최대 767px이며 홈의 큰 서랍은 그림 높이를 max(18rem, 100dvh - 15rem)으로 정한다 | `web/src/clusterMap/InfraMap.tsx::InfraMapBody` `web/src/components/data-table/DataTable.tsx::useIsPhone` |
+| D-1395 | `infra-map-controls` | `docs/superpowers/specs/2026-11-24-cluster-view-design.md` 10.1절 | 카드 내용이 원소의 aria-label과 같다 | 노드에 직접 이름을 주고 타일은 이동 알림을 쓰며 VM 카드의 vCPU·메모리는 읽기 이름에 없다 | `web/src/clusterMap/MapScene.tsx::MapScene` `web/src/clusterMap/labels.ts::vmText` |
+| D-1396 | `infra-map-controls` | `docs/guide/web-ui.md` 915행 노드 동작 | 노드 목록의 행 메뉴와 같은 유지보수 등이 있다 | 맵 메뉴는 유지보수를 포함할 수 있고 목록은 주 동작으로 분리한다 | `web/src/clusterMap/MapSheet.tsx::NodeSheet` `web/src/nodes/NodesPage.tsx::NodesPage` `web/src/nodes/NodeActions.tsx::items` |
+| D-1397 | `infra-map-controls` | `docs/superpowers/specs/2026-11-24-cluster-view-design.md` 10.1절 강조 | 가리킨 노드와 같은 판도 밝힌다 | 노드와 그 노드를 통해 연결된 이웃만 강조한다 | `web/src/clusterMap/MapScene.tsx::glowStyle` |
 
 ### Q — 결함 의심과 의문
 
@@ -3351,6 +3408,81 @@ python3 openspec/tools/extract_contracts.py --openapi /tmp/openapi.json
 | Q-1873 | `backups` | 결함 의심 · 저장소 백업 중 재개 실패 뒤에도 읽기를 계속한다 | 일반 격리 컨테이너의 스냅샷 뒤 재개와 재시도가 모두 실패해도 로그를 남기고 볼륨을 읽는다 | 풀 백업은 같은 조건에서 실패한다. 코드 확인, 미재현 | `crates/orbivisor-api/src/tasks/backup_store.rs::backup` `crates/orbivisor-api/src/tasks/backup.rs::full_disks` | 중간 |
 | Q-1874 | `cluster-ca` | 결함 의심 · CA 교체 시작과 합류가 겹칠 때의 처리 | 교체 상태 기록과 기존 토큰 삭제가 별개이며 합류 경로는 교체 상태를 다시 확인하지 않는다 | 교체 중 합류를 막는다는 설명과 달리 두 저장 사이에 합류가 진행될 여지가 있다. 동시 실행은 미재현 | `crates/orbivisor-api/src/ca_rotation.rs::start_rotation` `crates/orbivisor-api/src/cluster.rs::join` | 중간 |
 | Q-1872 | `home-dashboard` | 의문: "위젯 추가"의 설명이 카드와 다르다 | 풀 사용은 디스크 할당도, 즐겨찾기는 VM과 노드만, 상태 띠는 자원 줄까지 보인다고 적는다. 코드로만 확인 | 풀 사용 카드는 사용만 보이고, 즐겨찾기 카드는 풀도 보이며, 자원 줄은 따로인 위젯이다 | web/src/dashboard/edit/EditMode.tsx::EditToolbar, web/src/dashboard/PoolUsageWidget.tsx::PoolUsageWidget | 높음 |
+| Q-1875 | `home-usage` | 결함 의심: 차트 시각이 다르다 | 같은 묶음의 값에 카드가 마지막 시각을, 큰 차트가 시작 시각을 붙인다 | 같은 값이 최대 10초 차이 난다. 임시 시험에서 10·20초와 0·15초로 계산됐다 | `web/src/dashboard/usage.ts::smoothLive` `web/src/dashboard/usage.ts::liveSeries` | 중간 |
+| Q-1876 | `home-usage` | 결함 의심: 선택한 노드만 남으면 선택을 풀 수 없다 | 선택을 유지한 채 노드 고르기가 사라진다 | 미배치 VM을 다시 보이게 할 수 없다 | `web/src/dashboard/VmUsageWidget.tsx::VmUsageWidget` | 중간 |
+| Q-1877 | `home-usage` | 결함 의심: 빈 지표가 계속 로딩처럼 보인다 | 성공 응답에 점이 없을 때 읽는 자리를 남긴다 | 빈 결과와 진행 중을 구별하지 못한다 | `web/src/dashboard/ResourcesWidget.tsx::ResourceCard` `web/src/dashboard/ResourcesWidget.tsx::BigChart` | 중간 |
+| Q-1878 | `home-usage` | 결함 의심: 한도 설정 시 노드별 할당의 분자가 다르다 | 머리 줄은 할당 가능량에 꺼진 VM과 전용 CPU까지 견준다 | 같은 노드 카드에서는 켜기로 한 VM의 몫을 쓴다 | `web/src/dashboard/VmUsageWidget.tsx::hostsOf` `web/src/dashboard/VmUsageWidget.tsx::HostAlloc` | 중간 |
+| Q-1879 | `home-usage` | 결함 의심: 할당 도움말이 한도를 반영하지 않는다 | VM별 사용량의 풀이는 전체 VM을 센다고만 적는다 | 한도가 있는 노드에서는 분모가 바뀐다 | `web/src/dashboard/ResourcesWidget.tsx::AllocHelp` `web/src/dashboard/VmUsageWidget.tsx::VmUsageWidget` | 중간 |
+| Q-1880 | `home-usage` | 결함 의심: 읽기 실패 뒤에도 갱신 주기를 표시한다 | 옛 VM 값이나 장기 기록과 함께 갱신 문구가 남는다 | 자원 카드의 1시간 보기는 갱신 멈춤을 알린다 | `web/src/dashboard/ChartRange.tsx::RefreshNote` `web/src/dashboard/VmUsageWidget.tsx::VmUsageWidget` `web/src/dashboard/ResourcesWidget.tsx::ResourceCard` | 중간 |
+| Q-1881 | `home-usage` | 결함 의심: 빠진 노드 안내와 실제 합이 다르다 | 네트워크 값에 지연된 노드가 들어가며 장기 기록의 누락은 적지 않는다 | 같은 기록의 클러스터 부하 차트는 누락 노드를 알린다 | `web/src/dashboard/ResourcesWidget.tsx::ResourcesWidget` `web/src/dashboard/ResourcesWidget.tsx::ResourceCard` | 중간 |
+| Q-1882 | `home-usage` | 결함 의심: 응답하지 않는 노드의 옛 값을 현재 값으로 쓴다 | 마지막으로 아는 값을 사용하며 모두 응답하지 않으면 한 시간보다 오래 남을 수 있다 | 이전 측정값인지 머리 줄로 구분하기 어렵다 | `web/src/dashboard/VmUsageWidget.tsx::useHostTrend` `web/src/dashboard/usage.ts::fetchNodeLive` | 중간 |
+| Q-1883 | `home-usage` | 결함 의심: 용량 재조회 실패가 드러나지 않는다 | 이전 수치를 유지하며 첫 실패에는 일부 값을 목록으로 대신한다 | 물리 관계는 마지막 답임을 알린다 | `web/src/dashboard/ResourcesWidget.tsx::ResourcesWidget` `web/src/dashboard/VmUsageWidget.tsx::VmUsageWidget` | 중간 |
+| Q-1884 | `home-usage` | 결함 의심: 구형 서버 대체 조회의 실패가 로딩으로 남는다 | 기록이나 VM 목록을 읽지 못해도 사용 목록의 오류만 본다 | 일반 첫 요청 실패 때는 오류를 보인다 | `web/src/dashboard/VmUsageWidget.tsx::useLegacyRows` `web/src/dashboard/VmUsageWidget.tsx::VmUsageWidget` | 중간 |
+| Q-1885 | `home-usage` | 결함 의심: 순위 밖의 VM이 더보기 수에서 빠진다 | 100대만 받아 그 안에서 나머지 수를 센다 | 머리에는 다른 VM도 포함한 수가 나온다 | `web/src/dashboard/VmUsageWidget.tsx::NODE_LIMIT` `web/src/dashboard/VmUsageWidget.tsx::groupByNode` | 중간 |
+| Q-1886 | `home-usage` | 결함 의심: 템플릿을 정지 VM으로 센다 | 사용 줄과 요약에 템플릿도 들어간다 | 머리의 대수와 할당 계산에서는 제외한다 | `web/src/dashboard/VmUsageWidget.tsx::groupByNode` `web/src/dashboard/VmUsageWidget.tsx::VmUsageWidget` `crates/orbivisor-api/src/metrics.rs::list_vm_metrics` | 중간 |
+| Q-1887 | `home-usage` | 결함 의심: 노드 없는 묶음의 더보기가 전체를 연다 | 빈 node 매개변수로 이동하며 목록에서는 거르지 않는다 | 링크 문구가 가리키는 VM 범위보다 넓다 | `web/src/dashboard/VmUsageWidget.tsx::VmUsageWidget` `web/src/components/data-table/DataTable.tsx::DataTable` | 중간 |
+| Q-1888 | `home-usage` | 결함 의심: 권한 없는 노드 지표를 다시 읽을 수 있다 | 노드별로 용량은 15초마다, 1시간 지표는 5초마다 묻는다 | 다른 홈 위젯은 루트 cluster.read를 확인한다 | `web/src/dashboard/VmUsageWidget.tsx::VmUsageWidget` | 중간 |
+| Q-1889 | `home-usage` | 결함 의심: 짧은 ID로 노드 링크를 만든다 | 이름을 모르면 노드 ID 끝 여덟 글자를 링크에 쓴다 | 전체 ID나 이름이 없어 대상 조회에 실패할 수 있다 | `web/src/dashboard/VmUsageWidget.tsx::NodeName` `web/src/dashboard/VmUsageWidget.tsx::VmUsageWidget` | 중간 |
+| Q-1890 | `home-usage` | 결함 의심: 사용량을 모르는 항목이 0으로 나온다 | 메모리 비율과 네트워크의 일부 빈 값을 0으로 표시한다 | 같은 행의 다른 미측정 값은 비워 둔다 | `web/src/dashboard/VmUsageWidget.tsx::UsageCell` `web/src/dashboard/VmUsageWidget.tsx::itemText` | 중간 |
+| Q-1891 | `home-usage` | 결함 의심: 가득 차지 않은 사용량이 100%로 읽힌다 | 99.6%인 카드를 화면 읽기는 100%로 읽는다 | 화면은 99% 초과로 구분한다 | `web/src/components/UsageMeter.tsx::percentText` `web/src/dashboard/ResourcesWidget.tsx::ResourceCard` | 중간 |
+| Q-1892 | `home-usage` | 결함 의심: 막대 상태를 색으로만 알린다 | VM·노드의 막대는 경고 문구가 없고 화면 읽기에서 숨는다 | 자원 카드에는 주의와 위험을 글로 적는다 | `web/src/dashboard/VmUsageWidget.tsx::UsageCell` `web/src/dashboard/VmUsageWidget.tsx::NodeRow` `web/src/dashboard/VmUsageWidget.tsx::HostDisk` | 중간 |
+| Q-1893 | `home-usage` | 의문: 실행 대수의 범위가 다르다 | 켜는 중·끄는 중도 실행으로 센다 | 상태 띠의 집계와 다르다 | `web/src/dashboard/VmUsageWidget.tsx::VmUsageWidget` `web/src/dashboard/VmUsageWidget.tsx::groupByNode` | 낮음 |
+| Q-1894 | `home-usage` | 의문: 지금 값의 시점이 다르다 | 장기 보기의 노드 머리는 기록 평균을, VM 줄은 5초 점을 쓴다 | 같은 표에서 시점이 다르다 | `web/src/dashboard/VmUsageWidget.tsx::useHostTrend` `web/src/dashboard/VmUsageWidget.tsx::nowOf` | 낮음 |
+| Q-1895 | `home-usage` | 의문: 옛 서버에서 상위 목록이 비면 VM이 없다고 한다 | 볼 수 있는 VM이 있어도 상위에 없으면 빈 화면이다 | 기록 응답의 누락 여부를 알리지 않는다 | `web/src/dashboard/VmUsageWidget.tsx::useLegacyRows` | 낮음 |
+| Q-1896 | `home-usage` | 의문: 묶음과 더보기의 노드 기준이 다르다 | 묶음은 상태 노드, 전체 목록은 지정 노드를 먼저 본다 | 두 값이 다르면 연 목록에서 VM이 빠질 수 있다 | `web/src/dashboard/VmUsageWidget.tsx::groupByNode` `web/src/vms/VmListPage.tsx::VmListPage` | 낮음 |
+| Q-1897 | `home-nodes` | 결함 의심: 물리 관계 미수신을 네트워크 0개로 표시 | 물리 관계를 기다리거나 첫 요청이 실패하면 클러스터 정보에 네트워크 0개, 저하·끊긴 노드가 있는 것 0개라고 적는다 | 같은 판의 장애 목록은 대기 중에는 불러오는 중, 첫 실패에는 모름과 다시 시도를 보인다 | `web/src/dashboard/DetailPanel.tsx::ClusterSummary` | 높음 |
+| Q-1898 | `home-nodes` | 결함 의심: 토폴로지 미수신을 고정 없음으로 표시 | 토폴로지 응답이 없으면 고정된 VM도 공유 CPU 위, NUMA 노드에 묶지 않음으로 적는다 | 고정 정보를 모를 때와 실제 고정하지 않은 때를 구별하지 못한다 | `web/src/dashboard/NodeDetail.tsx::CpuSection` `web/src/dashboard/DetailPanel.tsx::VmDetail` `web/src/physical/vmPath.ts::vmPath` | 높음 |
+| Q-1899 | `home-nodes` | 결함 의심: 지표 미응답 노드의 마지막 점이 지금 값으로 남음 | 답하지 않은 온라인 노드의 마지막 점은 답한 노드들의 최신 점보다 1시간 이상 뒤처질 때까지 카드와 표에 남는다 | 노드 목록은 이번에 답한 노드에만 값을 보이고 카드에는 주석에 적힌 "닿지 않음" 표시가 없다 | `web/src/dashboard/NodesOverview.tsx::useTrend` `web/src/dashboard/usage.ts::fetchNodeLive` `web/src/nodes/live.ts::nodeNow` | 중간 |
+| Q-1900 | `home-nodes` | 결함 의심: 빈 지표 응답에도 갱신 중으로 표시 | `GET /metrics/nodes`가 계속 200과 빈 `nodes`를 주면 옛 점이 1시간을 넘겨 남아도 "5초마다 갱신"이라고 적는다 | 지울 기준이 될 최신 점이 없고 오류만 검사하므로 모든 표본의 중단을 알리지 않는다 | `web/src/dashboard/usage.ts::fetchNodeLive` `web/src/dashboard/NodesOverview.tsx::NodesOverview` `crates/orbivisor-api/src/metrics.rs::list_node_metrics` | 중간 |
+| Q-1901 | `home-nodes` | 결함 의심: 클러스터 재조회 실패 뒤 리더 표시가 남음 | `GET /cluster`를 다시 읽지 못해도 카드와 표에는 리더가 그대로 남고 실패를 알리지 않는다 | 상태 띠는 리더를 모른다고 하고 클러스터 정보는 마지막 답이라고 적는다 | `web/src/dashboard/NodesOverview.tsx::useLeader` `web/src/dashboard/HealthStrip.tsx::useClusterHealth` | 높음 |
+| Q-1902 | `home-nodes` | 결함 의심: 5초 표본의 시각 오차로 지난 묶음이 변할 수 있음 | 점 수가 같아도 양 끝 시각의 차이가 달라지면 묶음 폭이 바뀌어 지나간 점들이 다시 묶일 수 있다 | 동일 간격 시험은 지난 묶음이 유지된다고 단언하지만 실제 표본은 시계로 시각을 잰다. 중간 점만 흔들리고 경계를 넘지 않으면 유지된다 | `web/src/dashboard/Sparkline.tsx::timeBuckets` `crates/orbivisord/src/metrics/sampler.rs::now_ms` | 중간 |
+| Q-1903 | `home-nodes` | 결함 의심: 꺼진 VM에 마지막 노드 경로를 표시 | 정지한 VM도 `status.node`가 남으면 이전 노드의 경로와 공유 CPU를 보인다 | VM 판은 단계를 검사하지 않으며 용량의 `placed_on`은 정지한 VM을 제외한다 | `web/src/dashboard/DetailPanel.tsx::VmDetail` `crates/orbivisor-reconciler/src/worker.rs::reconcile` `crates/orbivisor-types/src/capacity.rs::placed_on` | 중간 |
+| Q-1904 | `home-nodes` | 결함 의심: VM 목록 미수신을 0으로 표시 | 노드 정보가 있고 VM 목록이 없으면 카드·표는 VM 0개를 적고 한도와 전체 할당 수치가 없는 옛 서버에서 목록 합산 권한까지 있으면 할당도 0이다 | 읽기 대기나 실패를 실제 VM 없음과 구별하지 못한다 | `web/src/dashboard/NodesOverview.tsx::NodesOverview` `web/src/dashboard/NodesOverview.tsx::useNodeFacts` | 높음 |
+| Q-1905 | `home-nodes` | 결함 의심: 물리 관계 대기와 실패도 네트워크 정보 없음으로 표시 | 노드 판은 물리 관계를 처음 기다리거나 읽지 못하면 이 노드의 물리 네트워크 정보가 없다고 적는다 | 클러스터의 장애 목록은 대기 중에는 불러오는 중, 첫 실패에는 모름과 다시 시도를 보인다 | `web/src/dashboard/NodeDetail.tsx::NodeDetail` `web/src/dashboard/DetailPanel.tsx::ClusterSummary` | 높음 |
+| Q-1906 | `home-nodes` | 결함 의심: 브리지의 NIC 수를 VM 수로 표시 | 사슬도 브리지 칸은 `vm_nics`를 VM 단위로 적어 같은 브리지에 NIC 둘을 붙인 VM 하나가 "VM 2개"로 나온다 | 서버는 NIC를 세지만 옆 네트워크 칸은 같은 VM을 한 번 센다 | `crates/orbivisor-types/src/physical.rs::build` `web/src/physical/chain.ts::buildChain` `web/src/dashboard/ChainDiagram.tsx::ChainDiagram` | 높음 |
+| Q-1907 | `home-nodes` | 결함 의심: 오프라인 전환 뒤 포트 트래픽이 남음 | 같은 노드의 직전 표본이 캐시에 있으면 조회가 비활성화돼도 이전 트래픽과 오류율을 계속 표시할 수 있다 | 포트 표는 실시간 수치를 표시하지만 온라인 여부로 기존 표본을 걸러내지 않는다 | `web/src/physical/api.ts::useNodeSample` `web/src/dashboard/NodeDetail.tsx::NetworkSection` | 중간 |
+| Q-1908 | `home-nodes` | 결함 의심: 잊은 포트가 계속 선택됨 | 선택한 포트가 다음 물리 응답에서 빠져도 노드가 남으면 판 제목과 노드 전체 단추가 남고 강조할 행은 사라진다 | 노드·VM·레일은 대상 소실을 알리지만 포트는 노드의 존재만 검사한다 | `web/src/dashboard/DetailPanel.tsx::DetailPanel` `web/src/dashboard/NodeDetail.tsx::NodeDetail` | 높음 |
+| Q-1909 | `home-nodes` | 결함 의심: 끊긴 사슬도를 화면 읽기에서 장애 없음으로 안내 | underlay 주인의 이름만 남고 해당 칸과 `impact` 항목이 없으면 그림에 ×를 그리면서 요약은 장애 없음이라고 할 수 있다 | ×는 `health`의 끊김도 보지만 요약은 `fault`만 센다 | `web/src/physical/chain.ts::buildChain` `web/src/dashboard/ChainDiagram.tsx::ChainDiagram` | 높음 |
+| Q-1910 | `home-nodes` | 의문: 멤버가 없을 때 과반 표시 | `GET /cluster`의 멤버가 비면 클러스터 정보는 과반 잃음이라고 적는다 | 상태 띠는 투표자 0명일 때 모름으로 처리한다 | `web/src/dashboard/DetailPanel.tsx::OrbivisorHealth` `web/src/dashboard/HealthStrip.tsx::quorumOf` | 중간 |
+| Q-1911 | `home-nodes` | 의문: VM 경로 일부 조회 실패의 안내 | 캐시 없이 물리 관계나 볼륨을 읽지 못하면 NIC에는 망 이름만, 디스크 풀에는 "—"만 나온다 | 물리 관계나 볼륨이 없는 경우와 읽지 못한 경우를 구별하기 어렵다 | `web/src/dashboard/DetailPanel.tsx::VmDetail` `web/src/physical/vmPath.ts::vmPath` | 중간 |
+| Q-1912 | `home-nodes` | 의문: 판의 불러오는 중 표시가 끝나지 않음 | 캐시가 없으면 오프라인 노드 차트는 조회를 끈 채 대기 모양을 보이고 VM 목록 첫 읽기가 실패한 VM 판도 불러오는 중에 머문다 | 요청 중과 요청이 없거나 끝난 경우의 표시가 같다 | `web/src/dashboard/NodeDetail.tsx::NodeDetail` `web/src/charts/MetricChart.tsx::MetricChart` `web/src/dashboard/DetailPanel.tsx::DetailPanel` | 중간 |
+| Q-1913 | `home-nodes` | 의문: 카드에 물리 관계 미상 표시가 없음 | 표는 물리 관계 대기와 첫 실패를 링크 확인 중과 링크 상태 모름으로 적지만 카드에는 표시가 없다 | 같은 노드의 링크 상태를 보기마다 다르게 알린다 | `web/src/dashboard/NodesOverview.tsx::Problems` `web/src/dashboard/NodesOverview.tsx::NodeStateChip` | 중간 |
+| Q-1914 | `home-nodes` | 의문: 스레드 요약이 전체를 넘음 | NUMA와 스레드 집합이 없고 예약 수가 양수이면 예약과 공유의 합이 스레드 수를 넘는다 | 격자는 모든 스레드를 공유로 두면서 요약은 용량의 예약 수를 더한다 | `web/src/dashboard/NodeDetail.tsx::CpuSection` `web/src/physical/threads.ts::threadGroups` | 중간 |
+| Q-1915 | `home-nodes` | 의문: 준비 안 된 풀과 로컬 풀 없음이 함께 표시됨 | 준비되지 않아 전체와 할당이 0인 로컬 풀만 있으면 스토리지는 로컬 풀 없음인데 문제는 준비 안 된 풀 1이다 | 스토리지는 용량과 할당을, 문제는 준비 여부를 본다 | `web/src/dashboard/NodesOverview.tsx::storageFacts` `web/src/physical/capacity.ts::capacityRow` `web/src/dashboard/texts.ts::storageMeter` | 중간 |
+| Q-1916 | `infra-map` | 결함 의심: 보이지 않는 노드의 VM 위치 | 실행 노드를 볼 수 없으면 보이는 고정 노드에 놓고 둘 다 없으면 미배치로 그린다 | 읽기 범위가 좁은 경우와 실제로 배치되지 않은 경우가 구별되지 않는다 | `web/src/clusterMap/model.ts::placeOf` | 중간 |
+| Q-1917 | `infra-map` | 결함 의심: 노드 조회 권한 없는 사용자의 지도 | VM 하나에만 권한이 있으면 직접 주소에서 노드 자료를 계속 기다린다 | 조회가 꺼진 경우에는 응답도 오류도 오지 않는다 | `web/src/clusterMap/InfraMap.tsx::Body` `web/src/api/live.ts::useList` | 높음 |
+| Q-1918 | `infra-map` | 의문: 네트워크 층을 끈 상태의 문제 강조 | 링크 장애를 공유한 물리 자료로도 판정한다 | 같은 설정에서 앞서 읽은 자료가 있는지에 따라 강조가 달라질 수 있다 | `web/src/dashboard/NodesOverview.tsx::NodesOverview` `web/src/clusterMap/InfraMap.tsx::InfraMapBody` `web/src/clusterMap/MapScene.tsx::problem` | 중간 |
+| Q-1919 | `infra-map` | 의문: 볼 수 없는 VM 수의 시차 | 배치 수에서 목록에 보이는 고정 실행 수를 뺀다 | 조회 시점이 다르면 잠시 숨김 수가 틀릴 수 있다 | `web/src/clusterMap/model.ts::toModel` | 중간 |
+| Q-1920 | `infra-map` | 결함 의심: 영역 없음 판의 이름 | 영역 없음만 고르면 그림의 판 이름이 클러스터 이름으로 바뀐다 | 선택한 이름과 그림이 다르다 | `web/src/clusterMap/InfraMap.tsx::filterModel` `web/src/clusterMap/layout.ts::buckets` | 중간 |
+| Q-1921 | `infra-map` | 결함 의심: 마지막 판의 거르기 | 선택한 판만 남으면 선택 칸이 사라지지만 거르기는 계속된다 | 묶기를 바꾸기 전까지 미배치 VM을 다시 보기 어렵다 | `web/src/clusterMap/InfraMap.tsx::InfraMapBody` `web/src/clusterMap/InfraMap.tsx::filterModel` | 중간 |
+| Q-1922 | `infra-map` | 결함 의심: 명암을 적용한 윗면의 대비 | 밝은 테마에서 카드·화면 대비가 켜짐 타일 2.66:1·2.55:1, 경고 블록 2.61:1·2.50:1이다 | 기본색 시험의 3:1에 못 미친다. 임시 시험으로 계산했으며 브라우저 실측은 하지 않았다 | `web/src/clusterMap/MapScene.tsx::Piece` `web/src/clusterMap/MapScene.tsx::NodeShape` `web/src/components/iso/iso.ts::shade` `web/src/test/contrast.ts::contrast` | 높음 |
+| Q-1923 | `infra-map-layers` | 결함 의심: 배치 실행 줄을 눌러도 반응이 없다 | 배치 실행은 node가 null이고 줄 처리기는 노드가 있을 때만 동작한다 | 단추 속성 설명은 배치의 첫 옮기기로 간다고 한다 | `web/src/clusterMap/ops.ts::liveOps` `web/src/clusterMap/OpsStrip.tsx::OpsStripProps` `web/src/clusterMap/InfraMap.tsx::InfraMapBody` | 높음 |
+| Q-1924 | `infra-map-layers` | 결함 의심: HA 검사에서 앞서 옮긴 VM이 사라진다 | 같은 노드와 검사의 기록마다 단계와 숨김 수를 초기화해 최신 기록만 남기고 진행 중인 evict를 보충한다 | 리더가 회차마다 새로 시작한 VM만 기록하므로 설계 133 §2의 대응 VM과 달리 완료 수와 전체 수가 줄 수 있다 | `web/src/clusterMap/ops.ts::liveOps` `crates/orbivisor-api/src/ha_health.rs::migrate` `crates/orbivisor-api/src/ha_health.rs::restart_elsewhere` | 높음 |
+| Q-1925 | `infra-map-layers` | 결함 의심: 홈에서 작업 화살표 선택이 누락된다 | 홈에서 op: 화살표를 누르거나 단계 칩이 그 열쇠를 선택하면 VM으로 변환되지 않는다 | move: 선을 찾거나 선이 없어 vm:으로 가면 같은 칩에서도 VM을 고를 수 있다 | `web/src/clusterMap/InfraMap.tsx::InfraMapBody` `web/src/clusterMap/selection.ts::selectionOf` | 높음 |
+| Q-1926 | `infra-map-layers` | 결함 의심: 판 필터 밖 노드를 작업 띠에서 id로 표시한다 | 전체 노드로 작업을 계산하되 이름은 걸러진 목록에서만 찾는다 | 원래 목록과 큰 맵의 서랍에는 노드 이름이 남아 있다 | `web/src/clusterMap/InfraMap.tsx::filterModel` `web/src/clusterMap/InfraMap.tsx::InfraMapBody` `web/src/clusterMap/MapSheet.tsx::MapSheet` | 높음 |
+| Q-1927 | `infra-map-layers` | 결함 의심: 본딩의 두 번째 포트를 강조해도 선이 안 보인다 | 두 포트 모두 레일 무늬가 있으나 선의 출발점은 첫 포트다. 전체 선이 32개를 넘을 때 두 번째 포트만 고르면 선을 찾지 못한다 | 설계 134의 포트 강조는 해당 포트가 싣는 레일을 확인하는 수단이다 | `web/src/clusterMap/layout.ts::layoutCluster` `web/src/clusterMap/netPaths.ts::litPieces` | 중간 |
+| Q-1928 | `infra-map-layers` | 결함 의심: 같은 VM의 배치 작업 칩이 같은 선을 연다 | 서로 다른 Task 두 건이 남으면 칩과 화살표의 열쇠가 각각 중복되고 칩에서 첫 선을 찾는다 | 두 번째 작업을 눌러도 첫 작업의 출발지·도착지와 단계가 보일 수 있다 | `web/src/clusterMap/ops.ts::liveOps` `web/src/clusterMap/OpsStrip.tsx::OpsStrip` `web/src/clusterMap/InfraMap.tsx::InfraMapBody` | 중간 |
+| Q-1929 | `infra-map-layers` | 결함 의심: 오프라인 본딩 카드에 마지막 정상 상태가 남는다 | 오프라인에서 포트와 본딩을 unknown으로 바꾸지만 카드의 본딩은 원본 health를 읽는다 | 같은 카드에서 구성원은 모름이고 본딩은 연결됨일 수 있다 | `web/src/clusterMap/network.ts::nodeNet` `web/src/clusterMap/netUi.tsx::PortCard` | 높음 |
+| Q-1930 | `infra-map-layers` | 의문: 오프라인 노드의 링크 장애 수 | 노드에 남은 impact도 “링크 ✕ n” 집계에 들어간다 | 홈의 장애 배지는 낡은 값을 빼며 설계 75 §3.2도 오프라인 영향을 마지막 값으로 구분한다 | `web/src/clusterMap/network.ts::nodeNet` `web/src/dashboard/NodesOverview.tsx::NodesOverview` `crates/orbivisor-types/src/physical.rs::build` | 높음 |
+| Q-1931 | `infra-map-layers` | 의문: 미준비 공유 풀 식별 | 공유 풀 장애는 이름 없는 눈금으로 표시한다 | 노드 카드와 화면 읽기 이름은 로컬 풀만 다루고 범례도 공유 눈금을 설명하지 않는다 | `web/src/clusterMap/model.ts::nodePools` `web/src/clusterMap/paths.ts::nodeMarks` `web/src/clusterMap/MapCard.tsx::NodeCard` `web/src/clusterMap/labels.ts::nodeText` `web/src/clusterMap/Legend.tsx::Legend` | 높음 |
+| Q-1932 | `infra-map-layers` | 의문: 최초 물리 조회 실패 안내 범위 | 받아 둔 답이 없거나 403·409이면 맵의 마지막 답 안내가 없다 | physical-network의 모름 안내 시나리오는 홈 배지와 자세히 판에 한정돼 있다 | `web/src/clusterMap/InfraMap.tsx::InfraMapBody` `web/src/physical/api.ts::isUnavailable` | 중간 |
+| Q-1933 | `infra-map-layers` | 의문: 오프라인 본딩 테두리 | 본딩을 unknown으로 바꾸고 정상·저하·끊김일 때만 테두리를 그린다 | 카드에서는 구성 관계를 알 수 있지만 그림에서 본딩 묶음을 구분하기 어렵다 | `web/src/clusterMap/network.ts::nodeNet` `web/src/clusterMap/netPaths.ts::netPaths` | 높음 |
+| Q-1934 | `infra-map-layers` | 의문: 이름이 바뀌거나 삭제된 VM의 숨김 수 | HA 검사 기록의 이름이 현재 이름과 맞지 않으면 관리자에게도 볼 수 없는 VM으로 센다 | 목록에서 사라진 원인과 읽기 권한 부족을 구분하지 않는다 | `web/src/clusterMap/ops.ts::liveOps` | 높음 |
+| Q-1935 | `infra-map-layers` | 의문: 403·409 뒤 주기 조회 의도 | 즉시 재시도는 막지만 전경에서 조회가 활성화된 구독은 15초 주기를 유지한다 | 다시 묻지 않는다는 주석과 50 ms만 기다리는 시험이 주기 조회까지 뜻하는지 불명확하다. query-core 5.104.5의 QueryObserver는 오류 이후에도 타이머를 갱신한다 | `web/src/physical/api.ts::retry` `web/src/physical/api.ts::usePhysicalTopology` | 높음 |
+| Q-1936 | `infra-map-controls` | 결함 의심: 거르기로 사라진 주소 대상 | 판 선택이나 꺼진 VM 감추기로 없어진 대상을 찾지 못해도 요청을 처리한 것으로 친다 | 접힌 VM은 펼쳐 주지만 거른 대상은 안내도 재시도도 없다 | `web/src/clusterMap/InfraMap.tsx::filterModel` `web/src/clusterMap/InfraMap.tsx::InfraMapBody` `web/src/clusterMap/selection.ts::focusOf` | 높음 |
+| Q-1937 | `infra-map-controls` | 결함 의심: 목록으로 시작한 주소 초점 | 저장한 목록 보기에서는 focus 대상에 초점이 가지 않는다 | 경보에서 포트를 직접 가리켜도 요청을 그림만 받는다 | `web/src/clusterMap/InfraMap.tsx::InfraMapBody` `web/src/clusterMap/MapList.tsx::MapList` `web/src/tasks/target.ts::alertHref` | 높음 |
+| Q-1938 | `infra-map-controls` | 결함 의심: 대기 노드의 서랍 표시 | 대기 중이고 online이 거짓인 노드의 미리 보기가 오프라인으로 표시된다 | 같은 노드의 그림·카드·목록은 대기로 표시한다 | `web/src/nodes/NodePeek.tsx::NodePeek` `web/src/clusterMap/MapCard.tsx::NodeCard` `web/src/clusterMap/MapList.tsx::nodeState` | 높음 |
+| Q-1939 | `infra-map-controls` | 결함 의심: 더블클릭의 두 번째 입력 | 첫 클릭이 즉시 서랍과 화면을 덮는 배경을 열어 두 번째 클릭이 그림에 닿지 않을 수 있다 | 안내서 920행과 설계 10.2절은 서랍 없이 상세로 이동한다고 적었다 | `web/src/clusterMap/MapScene.tsx::MapScene` `web/src/components/ui/sheet.tsx::SheetOverlay` | 중간 |
+| Q-1940 | `infra-map-controls` | 결함 의심: 맞춤 여백이 있는 확대 중심 | 임시 Vitest 계산으로 재현 확인. 100×100 보기를 200×100px에 맞추고 x=75에서 휠 −100px로 1.35배 확대하면 원래 점의 x가 70.625px로 이동한다. 100×100px에서는 75px를 유지한다. 브라우저 실측은 하지 않았다 | 포인터를 보기 좌표로 바꿀 때 SVG 맞춤 여백을 빼지 않는다. 두 손가락 중점도 같은 변환을 쓰지만 재현은 휠만 했다 | `web/src/components/iso/viewport.ts::useIsoViewport` `web/src/clusterMap/MapScene.tsx::toPixel` | 높음 |
+| Q-1941 | `infra-map-controls` | 결함 의심: 꺼진 추천 층의 강조 | 추천 층을 꺼도 추천만으로 이어진 이웃을 강조한다 | 그림과 목록은 해당 추천을 제외하지만 강조는 모든 선을 본다 | `web/src/clusterMap/MapScene.tsx::glowStyle` `web/src/clusterMap/MapScene.tsx::MapScene` | 높음 |
+| Q-1942 | `infra-map-controls` | 결함 의심: 사라진 타일의 Enter | 타일이 없어지면 노드를 강조하면서도 Enter는 이전 VM의 열쇠를 쓸 수 있다 | 노드가 사라진 경우에도 새 탭 진입점과 내부 초점이 어긋날 수 있다 | `web/src/clusterMap/MapScene.tsx::MapScene` `web/src/clusterMap/MapScene.tsx::onKey` | 중간 |
+| Q-1943 | `infra-map-controls` | 결함 의심: 맵 목록이 두 개일 때의 복귀 | 화살표 단추가 사라지면 문서 첫 맵 목록에서 복귀할 대상을 찾는다 | 홈 맵과 넓은 서랍이 모두 목록이면 뒤쪽 홈 단추가 선택될 수 있다 | `web/src/clusterMap/InfraMap.tsx::resolveReturn` `web/src/pages/DashboardPage.tsx::DashboardPage` `web/src/dashboard/NodesOverview.tsx::NodesOverview` `web/src/dashboard/HomeMap.tsx::HomeMap` | 중간 |
+| Q-1944 | `infra-map-controls` | 결함 의심: VM 카드와 서랍의 노드 불일치 | 카드는 status.node를, 서랍은 spec.node를 우선한다 | 두 값이 다르면 한 VM의 노드명이 다르며 모르는 status.node도 카드는 —로 표시하고 그림은 spec.node로 대체한다 | `web/src/clusterMap/MapCard.tsx::VmCard` `web/src/vms/VmPeek.tsx::VmPeek` `web/src/clusterMap/model.ts::placeOf` | 높음 |
+| Q-1945 | `infra-map-controls` | 결함 의심: 위임된 유지보수 메뉴 누락 | MapSheet의 NodeSheet는 actions.write만 검사해 루트 cluster.admin 없이 node.maintain만 위임받은 사람에게 메뉴를 숨긴다 | 노드 목록은 actions.maintains(node)도 확인해 위임받은 사람에게 유지보수를 제공한다 | `web/src/clusterMap/MapSheet.tsx::NodeSheet` `web/src/nodes/NodeActions.tsx::useNodeActions` `web/src/nodes/NodesPage.tsx::NodesPage` | 높음 |
+| Q-1946 | `infra-map-controls` | 의문: 목록의 문제 표시 | 목록에는 문제만 강조와 하드웨어·강제 차단·풀·링크 장애 및 숨김 수가 없다 | 안내서 970~972행은 같은 모형의 목록이라고 하지만 모든 장애를 표시해야 하는지는 불분명하다 | `web/src/clusterMap/MapList.tsx::nodeState` `web/src/clusterMap/InfraMap.tsx::InfraMapBody` | 중간 |
+| Q-1947 | `infra-map-controls` | 의문: 꺼진 VM 감추기와 서랍의 수 | 카드와 읽기 이름의 VM 수는 줄어도 노드 서랍의 수와 목록은 그대로다 | 서랍이 거르기 전 자료를 쓰는 범위가 명확하지 않다 | `web/src/clusterMap/InfraMap.tsx::filterModel` `web/src/clusterMap/MapSheet.tsx::MapSheet` | 중간 |
+| Q-1948 | `infra-map-controls` | 의문: 접힌 띠의 상세 조작 | 꺼진 VM 띠에서는 Shift+Enter와 Ctrl·⌘ 클릭이 동작하지 않는다 | 일반 누르기는 띠를 바꾸지만 상세 대상에는 띠가 없다 | `web/src/clusterMap/InfraMap.tsx::onDetail` `web/src/clusterMap/InfraMap.tsx::targetOf` | 중간 |
+| Q-1949 | `infra-map-controls` | 의문: 마우스로 연 레일의 복귀 | 마우스로 레일을 누르면 복귀 대상을 따로 지정하지 않는다 | 키보드로 열면 진입한 노드가 있지만 레일에는 소유 노드가 없다 | `web/src/clusterMap/MapScene.tsx::ownerOf` `web/src/clusterMap/MapScene.tsx::open` `web/src/components/focusBack.ts::focusBack` | 중간 |
 
 ### 뿌리가 같은 결함 의심
 
@@ -3699,6 +3831,8 @@ lifecycle 도메인 묶음에서는 노드 올리기가 막히거나 겹치는 �
 | U-159 | `package-integrity` | CI 패키지 작업과 SBOM을 포함한 패키지의 실험실 노드 설치 | `docs/superpowers/plans/2026-12-24-plan153-sbom-in-package.md` |
 | U-160 | `package-integrity` | 정식 서명 키와 x86_64 RPM 검증, 실험실 노드의 키 교체 업그레이드 | `docs/superpowers/plans/2026-12-26-plan169-rpm-signing.md` |
 | U-153 | `web-assets` | 같은 출처의 wss:(실시간 연결과 콘솔)가 CSP connect-src 'self'에 드는지(Chromium으로만 확인했다) | docs/superpowers/plans/2026-10-23-plan8-web-ui.md "알고 받아들인 동작" |
+| U-161 | `infra-map-layers` | HA 복구·HA 검사·최적 배치의 실시간 작업 띠와 그림, 서랍 연결 | `docs/superpowers/plans/2026-12-18-plan133-live-ops-map.md` 결과 |
+| U-162 | `infra-map-controls` | 맵 탐색 중 VoiceOver의 실제 낭독 | `docs/superpowers/plans/2026-11-24-plan70-cluster-view.md` 73행 |
 
 ### 지도와 계약 목록에 걸린 의문
 
