@@ -68,7 +68,8 @@ pub fn personalise(root: &Path, req: &Settings) -> io::Result<()> {
             "the image has no systemd; use a system image, not an application image",
         ));
     }
-    let put = |name: &str, text: &str, mode: u32| put(&root.join(name), text, mode);
+    let put = |name: &str, text: &str, mode: u32| put(root, &root.join(name), text, mode);
+    let link = |target: &str, path: &Path| link(root, target, path);
     let host = &req.hostname;
     put("etc/hostname", &format!("{host}\n"), 0o644)?;
     // 복제한 루트의 것은 원본 컨테이너가 썼다: 파이프거나 터무니없이 크면 읽지 않는다.
@@ -87,7 +88,7 @@ pub fn personalise(root: &Path, req: &Settings) -> io::Result<()> {
     for entry in fs::read_dir(root.join("etc/ssh")).into_iter().flatten() {
         let entry = entry?;
         if entry.file_name().to_string_lossy().starts_with("ssh_host_") {
-            fs::remove_file(entry.path())?;
+            remove(root, &entry.path())?;
         }
     }
     for (i, text) in req.networks.iter().enumerate() {
@@ -151,7 +152,7 @@ pub fn personalise(root: &Path, req: &Settings) -> io::Result<()> {
 fn mask(root: &Path, names: &[&str]) -> io::Result<()> {
     for name in names {
         if root.join(SYSTEM_UNITS).join(name).exists() {
-            link("/dev/null", &root.join(LOCAL_UNITS).join(name))?;
+            link(root, "/dev/null", &root.join(LOCAL_UNITS).join(name))?;
         }
     }
     Ok(())
@@ -177,31 +178,75 @@ fn with_password(shadow: &str, hash: Option<&str>) -> io::Result<String> {
 }
 
 /// 있던 것(링크도)을 지우고 새 파일로 쓴다.
-fn put(path: &Path, text: &str, mode: u32) -> io::Result<()> {
-    remove(path)?;
-    let mut file = fs::File::options()
-        .write(true)
-        .create_new(true)
-        .mode(mode)
-        .open(path)?;
-    file.write_all(text.as_bytes())?;
-    file.set_permissions(fs::Permissions::from_mode(mode))
+fn put(root: &Path, path: &Path, text: &str, mode: u32) -> io::Result<()> {
+    remove(root, path)?;
+    let write = || {
+        let mut file = fs::File::options()
+            .write(true)
+            .create_new(true)
+            .mode(mode)
+            .open(path)?;
+        file.write_all(text.as_bytes())?;
+        file.set_permissions(fs::Permissions::from_mode(mode))
+    };
+    write().map_err(at(path))
 }
 
-fn link(target: &str, path: &Path) -> io::Result<()> {
-    remove(path)?;
-    symlink(target, path)
+fn link(root: &Path, target: &str, path: &Path) -> io::Result<()> {
+    remove(root, path)?;
+    symlink(target, path).map_err(at(path))
 }
 
-fn remove(path: &Path) -> io::Result<()> {
+/// `root` 안의 `path`를 비운다. 디렉터리면 지우지 않고 옆으로 옮긴다.
+fn remove(root: &Path, path: &Path) -> io::Result<()> {
     if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
+        for dir in parent.ancestors().take_while(|d| d.starts_with(root)) {
+            unlock(dir);
+        }
+        fs::create_dir_all(parent).map_err(at(parent))?;
     }
-    match fs::remove_file(path) {
-        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+    let removed = match fs::symlink_metadata(path) {
+        Err(e) => Err(e),
+        Ok(m) => {
+            if !m.is_symlink() {
+                unlock(path);
+            }
+            if m.is_dir() {
+                let mut aside = path.as_os_str().to_owned();
+                aside.push(".orbivisor-old");
+                fs::rename(path, aside)
+            } else {
+                fs::remove_file(path)
+            }
+        }
+    };
+    match removed {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(at(path)(e)),
         _ => Ok(()),
     }
 }
+
+/// 어느 파일에서 실패했는지 적는다.
+fn at(path: &Path) -> impl Fn(io::Error) -> io::Error {
+    move |e| io::Error::new(e.kind(), format!("{}: {e}", path.display()))
+}
+
+/// 자기 커널의 root는 `chattr +i`·`+a`를 걸 수 있다. 풀지 않으면 고치지 못한다. 못 풀면 뒤의 일이 까닭을 알린다.
+#[cfg(target_os = "linux")]
+fn unlock(path: &Path) {
+    use rustix::fs::{IFlags, Mode, OFlags, ioctl_getflags, ioctl_setflags, open};
+    let how = OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC;
+    let locks = IFlags::IMMUTABLE | IFlags::APPEND;
+    if let Ok(file) = open(path, how, Mode::empty())
+        && let Ok(flags) = ioctl_getflags(&file)
+        && flags.intersects(locks)
+    {
+        let _ = ioctl_setflags(&file, flags - locks);
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn unlock(_: &Path) {}
 
 #[cfg(test)]
 mod tests {
@@ -298,7 +343,7 @@ mod tests {
         system(root);
         personalise(root, &request()).unwrap();
         let write = |p: &str, text: &str| {
-            remove(&root.join(p)).unwrap();
+            remove(root, &root.join(p)).unwrap();
             fs::write(root.join(p), text).unwrap();
         };
         write("etc/hosts", "127.0.1.1 web-1\n10.0.0.9 db\n");
@@ -406,6 +451,33 @@ mod tests {
             fs::read_to_string(root.join("etc/hostname")).unwrap(),
             "web-1\n"
         );
+    }
+
+    /// 손님이 파일 자리에 디렉터리를 두어도 복제와 복원이 된다. 그 안의 것은 옆에 남는다.
+    #[test]
+    fn a_directory_in_the_way_is_moved_aside() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        system(root);
+        for name in ["etc/hostname", "etc/ssh/ssh_host_rsa_key"] {
+            fs::remove_file(root.join(name)).unwrap();
+            fs::create_dir(root.join(name)).unwrap();
+            fs::write(root.join(name).join("mine"), "x").unwrap();
+        }
+        personalise(root, &request()).unwrap();
+        let read = |p: &str| fs::read_to_string(root.join(p)).unwrap();
+        assert_eq!(read("etc/hostname"), "web-1\n");
+        assert_eq!(read("etc/hostname.orbivisor-old/mine"), "x");
+        assert!(!root.join("etc/ssh/ssh_host_rsa_key").exists());
+    }
+
+    #[test]
+    fn a_failure_names_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        system(dir.path());
+        fs::write(dir.path().join("etc/systemd/network"), "").unwrap();
+        let e = personalise(dir.path(), &request()).unwrap_err();
+        assert!(e.to_string().contains("etc/systemd/network"), "{e}");
     }
 
     #[test]

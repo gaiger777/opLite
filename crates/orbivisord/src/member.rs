@@ -688,7 +688,10 @@ impl Member {
             Arc::new(orbivisor_driver::MockHypervisor::without_call_records())
         } else {
             match run_on(&rt.work, QemuHypervisor::new(host.qemu_config(config))).await {
-                Ok(hv) => Arc::new(hv.with_images(config.file_restore_image_dir())),
+                Ok(hv) => Arc::new(hv.with_images(
+                    config.file_restore_image_dir(),
+                    config.containers.allow_emulated_isolation,
+                )),
                 Err(e) => {
                     let _ = cluster.shutdown().await;
                     return Err(e.into());

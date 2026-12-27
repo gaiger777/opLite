@@ -29,6 +29,7 @@ pub use driver::{ContainerConfig, ContainerHypervisor};
 pub use ended::Ended;
 pub use ids::UidRanges;
 pub use isolation::IsolationEnv;
+pub(crate) use isolation::NO_VIRTUALIZATION;
 pub use probe::{LEAVE_OUT_CONTAINERS, ProbeEnv, probe};
 pub use unit::{CONTAINER_MONITOR_COMMAND, start, unit_name};
 

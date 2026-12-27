@@ -1958,7 +1958,10 @@ pub async fn create_vm(
     loop {
         prepare(&state, &mut vm, &scoring.scorer())
             .map_err(|e| hide_node_reasons(&state, &principal, e))?;
-        crate::containers::mark_root(&state.cluster, &vm.spec).await?;
+        // 이름이 겹치면 아래에서 거절된다. 되돌릴 수 없는 표시를 남기지 않는다.
+        if state.cluster.get_by_name::<VmSpec>(&vm.name)?.is_none() {
+            crate::containers::mark_root(&state.cluster, &vm.spec).await?;
+        }
         match state.cluster.create(&vm).await {
             Ok(revision) => {
                 vm.revision = revision;

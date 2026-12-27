@@ -1136,6 +1136,7 @@ pub(super) async fn restore(
             copy_format(&source, &target, ImageFormat::Qcow2, qcow2_ok),
         ),
     };
+    super::agent_inject::check_personalise(ctx, content)?;
     let mut copies: Vec<Volume> = Vec::with_capacity(manifest.disks.len());
     for (i, (disk, chain)) in manifest.disks.iter().zip(&chains).enumerate() {
         let failed =

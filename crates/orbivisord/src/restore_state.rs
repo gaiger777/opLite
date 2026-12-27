@@ -120,6 +120,8 @@ struct Contents {
     nodes: Vec<(Uuid, String)>,
     /// 내장 키 공급자로 감싼 디스크·VM 수
     builtin_encrypted: usize,
+    /// 노드의 커널을 함께 쓰는 컨테이너 이름
+    shared_containers: Vec<String>,
 }
 
 fn contents(objects: &[(Kind, RawResource)]) -> anyhow::Result<Contents> {
@@ -148,6 +150,12 @@ fn contents(objects: &[(Kind, RawResource)]) -> anyhow::Result<Contents> {
             builtin.contains(&provider) || (provider.is_empty() && !builtin.is_empty())
         })
         .count();
+    let shared_containers = objects
+        .iter()
+        .filter(|(k, r)| *k == Kind::Vm && r.spec.get("container").is_some_and(|c| !c.is_null()))
+        .filter(|(_, r)| r.spec["container"]["isolation"].as_str() != Some("vm"))
+        .map(|(_, r)| r.name.clone())
+        .collect();
     Ok(Contents {
         cluster_id: cluster.id,
         cluster_name: spec.display_name.unwrap_or_else(|| cluster.name.clone()),
@@ -158,6 +166,7 @@ fn contents(objects: &[(Kind, RawResource)]) -> anyhow::Result<Contents> {
         ca_locked: spec.ca_key_locked,
         nodes,
         builtin_encrypted,
+        shared_containers,
     })
 }
 
@@ -331,6 +340,14 @@ pub(crate) fn prepare(target: &Target, req: Request) -> anyhow::Result<Prepared>
              state backup: if every node was lost, restore the key provider with its recovery key \
              (`orbivisorctl key-provider restore <name> --recovery-key-file FILE`) before starting those VMs.",
             found.builtin_encrypted
+        ));
+    }
+    if !found.shared_containers.is_empty() {
+        notes.push(format!(
+            "containers that share the kernel of their node in this backup: {}. If one of them was changed to \
+             strong isolation after this backup, set it to strong isolation again (`orbivisorctl vm set <name> \
+             --isolation vm`) before starting it: nodes must not mount a disk that ran with its own kernel.",
+            found.shared_containers.join(", ")
         ));
     }
     Ok(Prepared {
@@ -810,6 +827,15 @@ mod tests {
             .await
             .unwrap();
         }
+        for (name, isolation) in [("ct-shared", "shared"), ("ct-own", "vm")] {
+            let spec = json!({
+                "cpu": { "cores": 1 }, "memory_mib": 512, "machine": "virt", "firmware": "uefi",
+                "power": "stopped", "disks": [], "nics": [],
+                "container": { "isolation": isolation },
+            });
+            let spec: orbivisor_types::vm::VmSpec = serde_json::from_value(spec).unwrap();
+            c.create(&Resource::new(name, spec)).await.unwrap();
+        }
         let (meta, plain) = c.export_state().unwrap();
         c.shutdown().await.unwrap();
         let key = MasterKey::generate();
@@ -1209,6 +1235,20 @@ mod tests {
         let report = commit(&target(dir.path()), p).unwrap();
         assert!(
             report.contains("1 encrypted disk(s)") && report.contains("key-provider restore"),
+            "{report}"
+        );
+    }
+
+    /// 백업 뒤에 강한 격리로 올렸다면 옛 기록대로 켰을 때 노드 커널이 그 루트를 마운트한다.
+    #[tokio::test]
+    async fn names_the_containers_that_share_the_kernel() {
+        let b = backup(false).await;
+        let dir = tempfile::tempdir().unwrap();
+        set_node_id(dir.path(), b.nodes[0].0);
+        let p = prepare(&target(dir.path()), request(&b)).unwrap();
+        let report = commit(&target(dir.path()), p).unwrap();
+        assert!(
+            report.contains("in this backup: ct-shared.") && report.contains("--isolation vm"),
             "{report}"
         );
     }

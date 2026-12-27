@@ -1282,6 +1282,7 @@ pub(super) async fn restore(
             crate::volumes::pool_default(&ctx.cluster, &target).map_err(|e| e.to_string())?,
         ),
     };
+    super::agent_inject::check_personalise(ctx, content)?;
     let mut copies: Vec<Volume> = Vec::with_capacity(m.disks.len());
     for disk in &m.disks {
         let copy_name = volume_name(name, &disk.name, |n| taken.contains(n));

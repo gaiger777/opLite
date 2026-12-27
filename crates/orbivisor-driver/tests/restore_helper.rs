@@ -751,72 +751,82 @@ async fn the_agent_is_injected_into_real_images() {
 }
 
 /// 손님이 고친 루트가 도우미를 밖으로 이끌지 못한다. 고정물 `guest-root.img`(ext4)의 `etc`는 `/usr/evil`로 가는 절대 링크이고
-/// `usr/evil/hosts`는 파이프다: 그 링크는 도우미가 아니라 그 루트의 `/usr/evil`이다.
+/// `usr/evil/hosts`는 파이프다: 그 링크는 도우미가 아니라 그 루트의 `/usr/evil`이다. `locked-root.img`는 고칠 파일과 그 디렉터리에
+/// `chattr +i`를, `etc/hosts`에 `+a`를 걸었다: 그래도 고친다.
 #[tokio::test]
 async fn a_guest_root_cannot_lead_the_helper_outside() {
     use orbivisor_driver::{DirStorage, Storage, VolumeSource};
     use orbivisor_types::runtime::ImageFormat;
     let Some(e) = env().await else { return };
-    let fixture = e.fixtures.join("guest-root.img");
-    if !fixture.exists() {
-        eprintln!("no fixture guest-root.img");
-        return;
-    }
-    let disk = e.root.join("guest-root.img");
-    std::fs::copy(&fixture, &disk).unwrap();
-    let size = std::fs::metadata(&disk).unwrap().len();
-    let src = VolumeSource {
-        key: None,
-        path: disk.clone(),
-        format: ImageFormat::Raw,
-        snapshot: None,
-        size_bytes: size,
-        rbd: None,
-    };
-    let storage = DirStorage::new(&e.qemu_img, "/nonexistent");
-    let target = storage
-        .open_target(Path::new("qemu-nbd"), &src, &e.root.join("w.sock"))
-        .await
-        .unwrap();
-    let launch = HelperLaunch {
-        id: Uuid::now_v7(),
-        image: e.image.clone(),
-        disks: vec![HelperSource {
-            source: LiveRestoreSource::Nbd {
-                socket: target.socket.clone(),
-                export: target.export.clone(),
-            },
-            size,
+    for (name, etc, hosts) in [
+        ("guest-root.img", "usr/evil", "127.0.1.1 copy\n"),
+        ("locked-root.img", "etc", "10.0.0.9 db\n127.0.1.1 copy\n"),
+    ] {
+        let fixture = e.fixtures.join(name);
+        if !fixture.exists() {
+            eprintln!("no fixture {name}");
+            continue;
+        }
+        let disk = e.root.join(name);
+        std::fs::copy(&fixture, &disk).unwrap();
+        let size = std::fs::metadata(&disk).unwrap().len();
+        let src = VolumeSource {
             key: None,
-        }],
-        writable: true,
-    };
-    let h = Box::pin(e.hv.start_restore_helper(&e.helper_config(), &launch))
-        .await
-        .unwrap();
-    let settings = orbivisor_restore::personalise::Settings {
-        hostname: "copy".into(),
-        ssh_keys: Vec::new(),
-        password_hash: None,
-        networks: Vec::new(),
-        fresh: false,
-        own_kernel: true,
-    };
-    let done = h.client.personalise(settings).await;
-    stop_helper(h).await;
-    target.close().await;
-    done.unwrap();
+            path: disk.clone(),
+            format: ImageFormat::Raw,
+            snapshot: None,
+            size_bytes: size,
+            rbd: None,
+        };
+        let storage = DirStorage::new(&e.qemu_img, "/nonexistent");
+        let target = storage
+            .open_target(
+                Path::new("qemu-nbd"),
+                &src,
+                &e.root.join(format!("{etc}.sock").replace('/', "-")),
+            )
+            .await
+            .unwrap();
+        let launch = HelperLaunch {
+            id: Uuid::now_v7(),
+            image: e.image.clone(),
+            disks: vec![HelperSource {
+                source: LiveRestoreSource::Nbd {
+                    socket: target.socket.clone(),
+                    export: target.export.clone(),
+                },
+                size,
+                key: None,
+            }],
+            writable: true,
+        };
+        let h = Box::pin(e.hv.start_restore_helper(&e.helper_config(), &launch))
+            .await
+            .unwrap();
+        let settings = orbivisor_restore::personalise::Settings {
+            hostname: "copy".into(),
+            ssh_keys: Vec::new(),
+            password_hash: None,
+            networks: Vec::new(),
+            fresh: false,
+            own_kernel: true,
+        };
+        let done = h.client.personalise(settings).await;
+        stop_helper(h).await;
+        target.close().await;
+        done.unwrap();
 
-    let source = e.qcow2(disk.to_str().unwrap()).unwrap();
-    let h = e
-        .start(Uuid::now_v7(), vec![source], &e.helper_config())
-        .await;
-    let volume = h.client.probe().await.unwrap()[0].id.clone();
-    h.client.mount(&volume).await.unwrap();
-    assert_eq!(read_file(&h, &volume, "usr/evil/hostname").await, b"copy\n");
-    let hosts = read_file(&h, &volume, "usr/evil/hosts").await;
-    assert_eq!(hosts, b"127.0.1.1 copy\n");
-    stop_helper(h).await;
+        let source = e.qcow2(disk.to_str().unwrap()).unwrap();
+        let h = e
+            .start(Uuid::now_v7(), vec![source], &e.helper_config())
+            .await;
+        let volume = h.client.probe().await.unwrap()[0].id.clone();
+        h.client.mount(&volume).await.unwrap();
+        let read = async |file: &str| read_file(&h, &volume, &format!("{etc}/{file}")).await;
+        assert_eq!(read("hostname").await, b"copy\n", "{name}");
+        assert_eq!(read("hosts").await, hosts.as_bytes(), "{name}");
+        stop_helper(h).await;
+    }
 }
 
 /// 고정물 `container-root.img`(Ubuntu 루트, ext4)를 자기 커널로 켠다: 직렬 콘솔에 로그인이 보이고, 데몬이 다시 떠도 살아 있고, 정상 종료한다.
@@ -846,7 +856,7 @@ async fn a_container_starts_with_its_own_kernel() {
     }))
     .unwrap();
     let hv = QemuHypervisor::new(e.config.clone()).await.unwrap();
-    let hv = hv.with_images(images.clone());
+    let hv = hv.with_images(images.clone(), true);
     let started = Instant::now();
     hv.start(&vm, None).await.unwrap();
     let mut console = tokio::net::UnixStream::connect(hv.console_endpoint(id).await.unwrap())

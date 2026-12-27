@@ -243,6 +243,7 @@ async fn clone(
     };
     let mut targets = Vec::with_capacity(disks.len());
     for (volume, source_pool) in &disks {
+        super::agent_inject::check_personalise(ctx, volume.spec.content)?;
         check_local(ctx, volume, source_pool)?;
         let target = match pool {
             Some(p) => pool_by_name(ctx, p)?,

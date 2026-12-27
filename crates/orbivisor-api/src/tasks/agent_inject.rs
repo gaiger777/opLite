@@ -8,12 +8,12 @@ use std::time::Duration;
 use orbivisor_cluster::ClusterError;
 use orbivisor_cluster::types::Rejection;
 use orbivisor_driver::file_restore::{
-    FileRestoreState, HelperClient, HelperConfig, HelperError, HelperLaunch, HelperPaths,
-    HelperSource, InjectedAgent, Settings, stop_helper,
+    CheckedImage, FileRestoreState, HelperClient, HelperConfig, HelperError, HelperLaunch,
+    HelperPaths, HelperSource, InjectedAgent, Settings, stop_helper,
 };
 use orbivisor_driver::{LiveRestoreSource, MirrorProgress, NbdTarget};
 use orbivisor_types::snapshot::SnapshotSpec;
-use orbivisor_types::storage::{StoragePool, Volume, VolumeSpec};
+use orbivisor_types::storage::{StoragePool, Volume, VolumeContent, VolumeSpec};
 use orbivisor_types::task::Task;
 use orbivisor_types::vm::{GuestAgentSpec, PowerState, Vm, VmSpec};
 use uuid::Uuid;
@@ -145,6 +145,20 @@ pub(super) async fn inject(
     Ok(done)
 }
 
+/// 종류가 `content`인 디스크를 이 노드에서 복제하거나 되살린 뒤 고칠 수 있는지. 디스크를 복사하기 전에 본다.
+pub(super) fn check_personalise(ctx: &Ctx, content: VolumeContent) -> Result<(), String> {
+    if content != VolumeContent::GuestRootfs {
+        return Ok(());
+    }
+    let node = helper_node(ctx)?;
+    if node.limits.max_sessions == 0 {
+        return Err(
+            "this node runs no file restore helpers ([file_restore] max_sessions is 0)".into(),
+        );
+    }
+    helper_image(&node).map(|_| ())
+}
+
 /// 손님이 켠 적 있는 컨테이너의 루트를 `settings`대로 고친다. 그 파일 시스템은 도우미의 커널만 마운트한다.
 pub(super) async fn personalise(
     ctx: &Ctx,
@@ -153,11 +167,6 @@ pub(super) async fn personalise(
     settings: Settings,
 ) -> Result<(), String> {
     let node = helper_node(ctx)?;
-    if node.limits.max_sessions == 0 {
-        return Err(
-            "this node runs no file restore helpers ([file_restore] max_sessions is 0)".into(),
-        );
-    }
     let slot = async {
         loop {
             match node.try_open() {
@@ -192,6 +201,13 @@ fn helper_node(ctx: &Ctx) -> Result<Arc<FileRestoreState>, String> {
     Ok(node.ok_or("file restore is not set up on this node")?)
 }
 
+fn helper_image(node: &FileRestoreState) -> Result<CheckedImage, String> {
+    node.image().ok_or_else(|| {
+        node.image_error()
+            .unwrap_or_else(|| "no file restore helper image on this node".into())
+    })
+}
+
 /// 디스크들을 쓰기로 붙인 도우미 VM을 띄워 `work`를 하고 치운다. 바깥 오류는 띄우기까지, 안쪽은 `work`의 것이다.
 async fn with_writable_helper<T>(
     ctx: &Ctx,
@@ -203,10 +219,7 @@ async fn with_writable_helper<T>(
 ) -> Result<Result<T, HelperError>, String> {
     let api = ctx.config.api.as_ref().ok_or("this node runs no API")?;
     let sessions = &api.file_restore;
-    let image = node.image().ok_or_else(|| {
-        node.image_error()
-            .unwrap_or_else(|| "no file restore helper image on this node".into())
-    })?;
+    let image = helper_image(node)?;
     let paths = HelperPaths::new(&sessions.run_dir, &sessions.state_dir, id);
     let _dirs = Dirs(paths.clone());
     paths

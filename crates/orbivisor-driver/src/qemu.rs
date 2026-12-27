@@ -237,6 +237,8 @@ pub struct QemuHypervisor {
     config: QemuConfig,
     /// 도우미 이미지의 디렉터리([`Self::with_images`])
     images: Option<PathBuf>,
+    /// 강한 격리 컨테이너를 하드웨어 가상화 없이도 켠다([`Self::with_images`])
+    allow_emulated: bool,
     vms: Arc<Mutex<HashMap<Uuid, Arc<VmHandle>>>>,
     events: broadcast::Sender<HypervisorEvent>,
     /// `pause`로 멈추고 아직 `resume`을 부르지 않은 VM. 다시 붙어도 이어서 실행하지 않는다.
@@ -504,6 +506,7 @@ impl QemuHypervisor {
         let hv = Self {
             config,
             images: None,
+            allow_emulated: false,
             cvm,
             vms: Arc::new(Mutex::new(HashMap::new())),
             events: broadcast::channel(64).0,
@@ -690,9 +693,10 @@ impl QemuHypervisor {
         Ok(())
     }
 
-    /// 강한 격리 컨테이너(계획 176)를 `dir`의 도우미 이미지로 켠다.
-    pub fn with_images(mut self, dir: PathBuf) -> Self {
+    /// 강한 격리 컨테이너(계획 176)를 `dir`의 도우미 이미지로 켠다. 하드웨어 가상화가 없으면 `allow_emulated`일 때만 켠다.
+    pub fn with_images(mut self, dir: PathBuf, allow_emulated: bool) -> Self {
         self.images = Some(dir);
+        self.allow_emulated = allow_emulated;
         self
     }
 
@@ -701,6 +705,12 @@ impl QemuHypervisor {
         let dir = self.images.clone();
         let dir =
             dir.ok_or_else(|| DriverError::StartFailed("no helper image is set up".into()))?;
+        // 배치가 이미 보지만, 켜 둔 채 재부팅한 노드에서 KVM이 없어졌을 수 있다.
+        if self.config.host.accel == orbivisor_qemu::Accel::Tcg && !self.allow_emulated {
+            return Err(DriverError::StartFailed(
+                crate::container::NO_VIRTUALIZATION.into(),
+            ));
+        }
         let arch = self.config.host.arch;
         let image = tokio::task::spawn_blocking(move || {
             crate::file_restore::check_image(&dir, arch, orbivisor_types::version::BUILD)
@@ -6885,7 +6895,7 @@ mod tests {
             let hv = QemuHypervisor::new(config(tmp.path(), fake.clone())).await;
             let hv = hv.unwrap();
             if with {
-                hv.with_images(images.clone())
+                hv.with_images(images.clone(), true)
             } else {
                 hv
             }
@@ -6926,6 +6936,11 @@ mod tests {
         manifest(1);
         let args = failure(hv(true).await).await;
         assert!(args.contains("opl.box=1"), "{args}");
+        // KVM이 없어진 노드: 흉내 내도록 허락하지 않았으면 켜지 않는다.
+        let strict = QemuHypervisor::new(config(tmp.path(), fake.clone())).await;
+        let strict = strict.unwrap().with_images(images.clone(), false);
+        let why = failure(strict).await;
+        assert!(why.contains("no hardware virtualization"), "{why}");
         // 켤 때마다 본다.
         std::fs::write(dir.join("initrd.img"), "changed").unwrap();
         let why = failure(hv(true).await).await;

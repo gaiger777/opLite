@@ -297,6 +297,21 @@ async fn isolation_only_goes_up_and_marks_the_root() {
     );
 }
 
+/// 이름이 겹쳐 만들지 못한 컨테이너가 남의 루트를 되돌릴 수 없게 바꾸지 않는다.
+#[tokio::test]
+async fn a_taken_name_leaves_the_root_alone() {
+    let (env, admin) = rig().await;
+    volume(&env, "spare", VolumeContent::Rootfs).await;
+    let (status, body) = admin.post("/vms", request("ct")).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let mut again = strong("ct");
+    again["spec"]["disks"][0]["volume"] = json!("spare");
+    let (status, body) = admin.post("/vms", again).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    let spare = env.cluster.get_by_name::<VolumeSpec>("spare").unwrap();
+    assert_eq!(spare.unwrap().spec.content, VolumeContent::Rootfs);
+}
+
 /// 손님이 켠 적 있는 루트는 노드 커널을 쓰는 컨테이너나 VM에 붙지 않고, 사용자가 만들지도 못한다.
 #[tokio::test]
 async fn a_guest_root_never_backs_a_shared_container() {
@@ -1034,6 +1049,49 @@ async fn a_guest_root_is_personalised_by_the_helper() {
         VolumeContent::GuestRootfs
     );
     assert!(env.hv.rootfs_builds().is_empty());
+}
+
+/// 루트를 고칠 도우미를 띄울 수 없는 노드는 디스크를 복사하기 전에 알린다.
+#[tokio::test]
+async fn a_node_without_helpers_says_so_before_copying() {
+    let dir = tempfile::tempdir().unwrap();
+    let hour = std::time::Duration::from_secs(3600);
+    let node = common::file_restore::node_state(dir.path(), 0, hour, hour);
+    let sessions = common::file_restore::sessions(dir.path(), Some(node));
+    let (mut env, admin) = rig_with(move |s| s.file_restore = sessions).await;
+    backup_targets(&env, &admin).await;
+    volume(&env, "guest-root", VolumeContent::GuestRootfs).await;
+    let (status, body) = admin.post("/vms", strong("ct")).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let source = volume_of(&env, "ct").id;
+    let pool = env.dir.path().join("pool");
+    std::fs::create_dir_all(&pool).unwrap();
+    std::fs::write(pool.join(format!("{source}.raw")), vec![0u8; 1 << 20]).unwrap();
+    let run = async |path: &str, body: Value| {
+        let (status, task) = admin.post(path, body).await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+        admin.wait_task(&task).await
+    };
+    let done = run("/vms/ct/backups", json!({ "name": "b", "store": "st" })).await;
+    assert_eq!(done["status"]["state"], "succeeded", "{done}");
+
+    let storage = std::sync::Arc::new(FakeStorage::default());
+    storage.enable_sources();
+    storage.set_size(source, 1 << 30);
+    env.stop_runner().await;
+    env.start_runner_with(storage.clone()).await;
+    for (path, body) in [
+        ("/vms/ct/clone", json!({ "name": "ct2" })),
+        (
+            "/backups/b/restore",
+            json!({ "name": "back", "pool": "local" }),
+        ),
+    ] {
+        let done = run(path, body).await;
+        assert_eq!(done["status"]["state"], "failed", "{done}");
+        assert!(done.to_string().contains("max_sessions is 0"), "{done}");
+        assert_eq!(storage.calls(), [], "{path}");
+    }
 }
 
 /// 컨테이너의 백업은 컨테이너로만 돌아온다: 루트 볼륨이고, 이름과 id가 새것이다.

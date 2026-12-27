@@ -802,7 +802,9 @@ impl<'a> DiskLookup<'a> {
             return Err(ResolveError::VolumeUnusable(
                 disk.volume.clone(),
                 DriverError::InvalidSpec(
-                    "its content does not match the isolation of the container".into(),
+                    "its content does not match the isolation of the container; if it was used with strong \
+                     isolation, set the container to strong isolation"
+                        .into(),
                 ),
             ));
         }

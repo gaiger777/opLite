@@ -7,6 +7,8 @@ use orbivisor_types::container::NodeIsolation;
 
 use crate::file_restore::{CheckedImage, FileRestoreState};
 
+pub(crate) const NO_VIRTUALIZATION: &str = "this node has no hardware virtualization (KVM)";
+
 /// 살피는 데 드는 것. 이미지 검사는 파일 복원의 것을 함께 쓴다(manifest가 바뀔 때만 해시를 다시 센다).
 #[derive(Debug, Clone)]
 pub struct IsolationEnv {
@@ -34,9 +36,7 @@ fn probe(
 ) -> NodeIsolation {
     let emulated = accel == Accel::Tcg;
     let reason = match image {
-        _ if emulated && !allow_emulated => {
-            Some("this node has no hardware virtualization (KVM)".into())
-        }
+        _ if emulated && !allow_emulated => Some(NO_VIRTUALIZATION.into()),
         Err(e) => Some(e.clone()),
         Ok(i) if !i.boxed => Some(
             "the helper image cannot start containers; install the image of this version".into(),

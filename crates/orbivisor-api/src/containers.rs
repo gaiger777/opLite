@@ -142,7 +142,7 @@ pub(crate) fn check_volume(spec: &VmSpec, volume: &Volume) -> Result<(), ApiErro
         // 거꾸로(`rootfs`를 강한 격리에)는 된다. 쓰기 전에 [`mark_root`]가 종류를 바꾼다.
         true if spec.shares_kernel() && volume.spec.content == VolumeContent::GuestRootfs => {
             Err(rootfs_volume(&format!(
-                "volume {:?} was used with strong isolation; nodes do not mount it",
+                "volume {:?} was used with strong isolation; nodes do not mount it, so the container needs strong isolation",
                 volume.name
             )))
         }
