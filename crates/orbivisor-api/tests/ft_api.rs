@@ -447,6 +447,13 @@ async fn an_administrator_goes_on_with_the_second_copy() {
     let mut other: Node = Resource::new("other", spec);
     other.status.features = FEATURES.iter().map(|f| f.to_string()).collect();
     env.cluster.create(&other).await.unwrap();
+    let mut up = Resource {
+        id: Uuid::from_u128(5),
+        name: "up".into(),
+        ..other.clone()
+    };
+    up.status.online = true;
+    env.cluster.create(&up).await.unwrap();
     on(&admin).await;
     let (primary, second) = (other.id, env.node);
     let put = async |state: FtState, primary: Uuid, secondary: Uuid| {
@@ -470,7 +477,7 @@ async fn an_administrator_goes_on_with_the_second_copy() {
     put(FtState::Paused { task: None }, primary, second).await;
     refused(go("web").await, "ft_state");
     // 주 노드가 켜져 있으면 스스로 정한다.
-    put(FtState::Protected, second, primary).await;
+    put(FtState::Protected, up.id, second).await;
     refused(go("web").await, "ft_state");
 
     put(FtState::Protected, primary, second).await;
