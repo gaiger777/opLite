@@ -1399,7 +1399,7 @@ fn cheap_rules(
         return Err(skip(
             n,
             DpmRefusal::ReplicaTarget,
-            "holds local-disk replicas of other VMs",
+            "holds local-disk replicas or the second copies of fault tolerant VMs",
         ));
     }
     if n.backup {

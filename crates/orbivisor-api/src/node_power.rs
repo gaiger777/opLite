@@ -406,10 +406,10 @@ pub(crate) fn collect(state: &AppState) -> Result<Collected, ApiError> {
                     && gpu_pools_of(&inv, n)
                         .iter()
                         .any(|p| gpu_waiting.contains(p.as_str())),
-                replica_target: inv
-                    .vms
-                    .iter()
-                    .any(|v| v.spec.replication.iter().any(|r| r.node == n.id)),
+                replica_target: inv.vms.iter().any(|v| {
+                    v.spec.replication.iter().any(|r| r.node == n.id)
+                        || crate::placement::ft_secondary(v) == Some(n.id)
+                }),
                 backup: false,
                 u_minutes: Vec::new(),
                 capacity_mib: n.status.memory_mib,
@@ -940,6 +940,7 @@ pub(crate) fn observe(
                 || (v.spec.node == Some(node.id)
                     && v.spec.power == PowerState::Running
                     && v.status.node.is_none())
+                || v.status.ft_pairs_on(node.id)
         })
         .count();
     Ok(Observed {

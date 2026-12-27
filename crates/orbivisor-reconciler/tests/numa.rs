@@ -15,7 +15,7 @@ use orbivisor_types::numa::{
     CpuPolicy, CpuSet, HostNode, HostResources, HugepagePool, NodeTopology, PageKind, PageSize,
 };
 use orbivisor_types::resource::Resource;
-use orbivisor_types::vm::{PowerState, Vm, VmPhase};
+use orbivisor_types::vm::{PowerState, Vm, VmPhase, VmSpec};
 use uuid::Uuid;
 
 fn set(s: &str) -> CpuSet {
@@ -355,6 +355,41 @@ async fn repin_leaves_vms_it_never_pinned_and_releases_cleared_ones_once() {
     let calls = env.hv.repins().len();
     assert_eq!(repin(&env.cluster, &*env.hv, env.node).await.unwrap(), 0);
     assert_eq!(env.hv.repins().len(), calls);
+}
+
+/// 다른 노드에 배정된 VM의 FT 보조(계획 177)로 잡은 자리는 짝이 있는 동안 남는다.
+#[tokio::test]
+async fn a_secondary_keeps_its_reservation() {
+    use orbivisor_types::ft::{FtState, FtStatus};
+    let env = Env::start().await;
+    add_node(&env, Some(resources())).await;
+    let alloc = HostAllocator::new(env.node, None);
+    let claim = |vm: &Vm| {
+        let shape = Shape::Spec(&vm.spec, &vm.spec.cpu);
+        alloc.claim(&env.cluster, vm.id, shape).map(|_| ())
+    };
+    let mut other = env.cluster.get::<NodeSpec>(env.node).unwrap().unwrap();
+    (other.id, other.name) = (Uuid::now_v7(), "other".into());
+    env.cluster.create(&other).await.unwrap();
+    let mut vm = dedicated(&env, "ft", 2);
+    vm.spec.node = Some(other.id);
+    vm.status.ft = Some(FtStatus {
+        state: FtState::Protected,
+        secondary: Some(env.node),
+        ..FtStatus::new(vm.spec.node.unwrap())
+    });
+    env.cluster.create(&vm).await.unwrap();
+    claim(&vm).unwrap();
+    let small = dedicated(&env, "small", 1);
+    env.cluster.create(&small).await.unwrap();
+    let _ = claim(&small);
+    assert!(alloc.held().contains(&vm.id));
+    // 짝이 풀리면 지난 예약이다.
+    vm.status.ft.as_mut().unwrap().state = FtState::Paused { task: None };
+    let write = env.cluster.update_status::<VmSpec>(vm.id, &vm.status);
+    write.await.unwrap();
+    let _ = claim(&small);
+    assert!(!alloc.held().contains(&vm.id));
 }
 
 /// 리뷰 1 M3: opld가 다시 뜨면 도는 QEMU의 저장된 배치를 예약으로 다시 잡는다(기록이 Raft에 닿기 전에 죽었을 때).

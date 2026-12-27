@@ -70,6 +70,13 @@ fn defined_on(inv: &Inventory) -> BTreeMap<Uuid, (u64, u64)> {
             e.0 += u64::from(orbivisor_types::overcommit::vm_shared_vcpus(v));
             e.1 += u64::from(vm_small_mib(v));
         }
+        // FT 보조(계획 177)의 자리
+        if let Some(node) = placement::ft_secondary(v).filter(|n| Some(*n) != v.spec.node) {
+            let l = placement::Load::of(v, placement::Seat::Second);
+            let e = out.entry(node).or_default();
+            e.0 += l.vcpus;
+            e.1 += l.small_mib;
+        }
     }
     out
 }

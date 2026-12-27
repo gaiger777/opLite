@@ -7,6 +7,7 @@ use orbivisor_cluster::{Cluster, ClusterError};
 use orbivisor_reconciler::cpu::{CpuContext, CpuRefusal};
 use orbivisor_types::cluster::ClusterSpec;
 use orbivisor_types::cpu::{self, Baseline, CpuCatalogSpec};
+use orbivisor_types::ft::MAX_FT_GUESTS;
 use orbivisor_types::gpu::{
     GpuAssignment, GpuHost, GpuPool, GpuPoolSpec, GpuShortage, NodeGpus, NodeGroup, NodeGroupSpec,
     ReserveEffect, ReserveFor, Strictness, gpu_fits, groups_of, is_member, reserve_effect,
@@ -34,8 +35,9 @@ use orbivisor_types::storage::{
 use orbivisor_types::vm::{Arch, DiskMove, HaState, PowerState, RunningHardware, Vm, VmSpec};
 use uuid::Uuid;
 
-use crate::placement::{self, Assign};
+use crate::placement::{self, Assign, Load, Seat};
 use crate::score::Scorer;
+use crate::tasks::ft_protect::cannot_pair;
 
 /// [`schedule`]가 노드를 고르지 못한 이유
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -522,7 +524,7 @@ impl Inventory {
         let mut pending = Vec::new();
         let caps = node.status.hotplug.unwrap_or_default();
         for v in self.vms.iter().filter(|v| v.id != skip) {
-            if !placement::occupied(v, assign).contains(&node.id) {
+            if placement::seat_on(v, node.id, assign, true).is_none() {
                 continue;
             }
             let start = hotplug::start_spec(&v.spec, caps);
@@ -1789,6 +1791,107 @@ pub fn migration_fits_with(
     )
 }
 
+/// 주 노드 `me`에서 도는 FT VM(계획 177)의 보조를 둘 노드: 정해 둔 노드, 없으면 조건이 맞는 노드 가운데 지난 짝, 장애 구역(노드 레이블
+/// `zone`)이 주와 다른 노드, 메모리가 많이 남은 노드 차례다. 이 VM이 이어 갈 곳이므로 마이그레이션을 받을 때의 조건과 hard 배치 규칙을
+/// 모두 지켜야 한다.
+pub fn pick_ft_secondary(vm: &Vm, inv: &Inventory, me: Uuid) -> Result<Uuid, String> {
+    let mine = inv.nodes.iter().find(|n| n.id == me);
+    let mine = mine.ok_or("the node of the VM is gone")?;
+    let none = Assign::default();
+    let full = |n: &Node| {
+        let on = |v: &&Vm| {
+            v.id != vm.id
+                && v.spec.ft.is_some()
+                && placement::seat_on(v, n.id, &none, false).is_some()
+        };
+        inv.vms.iter().filter(on).count() >= MAX_FT_GUESTS
+    };
+    if full(mine) {
+        return Err(format!(
+            "node {:?} already runs {MAX_FT_GUESTS} fault tolerant VMs",
+            mine.name
+        ));
+    }
+    let pool = match vm.spec.ft.as_ref().and_then(|ft| ft.pool) {
+        None => None,
+        Some(id) => {
+            let pool = inv.pools.iter().find(|p| p.id == id);
+            Some(pool.ok_or("the storage pool of the second copy is gone")?)
+        }
+    };
+    let mut pools: Vec<&StoragePool> = Vec::new();
+    for disk in &vm.spec.disks {
+        let volume = inv.volumes.iter().find(|v| v.name == disk.volume);
+        let volume = volume.ok_or_else(|| format!("volume {:?} not found", disk.volume))?;
+        let its = || inv.pools.iter().find(|p| p.name == volume.spec.pool);
+        let pool = pool.or_else(its);
+        pools.push(pool.ok_or("the storage pool of the second copy is gone")?);
+    }
+    let moves = disk_moves(&vm.spec, inv, pool);
+    let need = Load::of(vm, Seat::Second);
+    let refusal = |n: &Node| {
+        if n.id == me {
+            return Some("it is the node the VM runs on".to_string());
+        }
+        if let Some(why) = cannot_pair(mine.status.ft.as_ref(), n.status.ft.as_ref()) {
+            return Some(why);
+        }
+        if let Some(p) = pools.iter().find(|p| !pool_usable_on(p, n)) {
+            return Some(format!("storage pool {:?} is not on it", p.name));
+        }
+        if let Err(why) = migration_fits(vm, inv, n, &moves) {
+            return Some(why);
+        }
+        let rules = placement::hard_violations(vm, n, inv, &none);
+        if !rules.is_empty() {
+            return Some(format!("it breaks placement rule {}", rules.join(", ")));
+        }
+        if full(n) {
+            return Some(format!(
+                "it already runs {MAX_FT_GUESTS} fault tolerant VMs"
+            ));
+        }
+        let left = inv.room(n, &[vm.id], &none).memory_mib;
+        (left < need.small_mib as i64).then(|| {
+            format!(
+                "the second copy needs twice the memory of the VM ({} MiB), {} MiB is left",
+                need.small_mib,
+                left.max(0)
+            )
+        })
+    };
+    if let Some(wanted) = vm.spec.ft.as_ref().and_then(|ft| ft.secondary_node) {
+        let node = inv.nodes.iter().find(|n| n.id == wanted);
+        let node = node.ok_or("the node chosen for the second copy is gone")?;
+        return match refusal(node) {
+            Some(why) => Err(format!(
+                "node {:?} cannot hold the second copy: {why}",
+                node.name
+            )),
+            None => Ok(wanted),
+        };
+    }
+    let last = vm.status.ft.as_ref().and_then(|ft| ft.secondary);
+    let zone = |n: &Node| n.labels.get("zone").cloned();
+    let near = |n: &Node| zone(n).is_some() && zone(n) == zone(mine);
+    let fit = inv.nodes.iter().filter(|n| refusal(n).is_none());
+    let best = fit.min_by_key(|n| {
+        let left = inv.room(n, &[vm.id], &none).memory_mib;
+        (Some(n.id) != last, near(n), -left, n.name.clone())
+    });
+    if let Some(node) = best {
+        return Ok(node.id);
+    }
+    let others = inv.nodes.iter().filter(|n| n.id != me);
+    let why: Vec<String> = others
+        .filter_map(|n| Some(format!("{}: {}", n.name, refusal(n)?)))
+        .collect();
+    Err(format!(
+        "no node can hold the second copy of the VM ({})",
+        why.join("; ")
+    ))
+}
+
 /// `host`·`max` VM을 `from`에서 `to`로 옮길 때의 경고(계획 63 §10, 막지 않는다): 두 노드의 카탈로그가 다르고 대상
 /// `supported`에 원본 `supported`의 플래그(VM이 끈 것 빼고)가 빠졌으면 `target node "n3" lacks avx512vbmi, amx-tile that
 /// the guest may be using`이다. 게스트는 켤 때 본 CPUID를 쓰므로 대상이 원본의 상위 집합이면 경고가 없다. 같은 해시,
@@ -2385,18 +2488,22 @@ fn ha_room(
             .as_ref()
             .is_some_and(|ha| ha.state == HaState::Started)
     };
+    let target = |id: Uuid| targets.iter().any(|n| n.id == id);
     let used_mib: u64 = inv
         .vms
         .iter()
         .filter(|v| v.id != skip && v.spec.power == PowerState::Running)
-        .filter(|v| {
-            v.spec
-                .node
-                .is_some_and(|id| targets.iter().any(|n| n.id == id) || (started(v) && leaving(id)))
+        .flat_map(|v| {
+            let at = v.spec.node;
+            let main = at.filter(|id| target(*id) || (started(v) && leaving(*id)));
+            let second = placement::ft_secondary(v).filter(|id| Some(*id) != at && target(*id));
+            let main = main.map(|_| Load::of(v, Seat::Main));
+            main.into_iter()
+                .chain(second.map(|_| Load::of(v, Seat::Second)))
         })
-        .map(|v| match inv.limits {
-            Some(_) => u64::from(vm_small_mib(v)),
-            None => u64::from(hotplug::allocated_memory_mib(v)),
+        .map(|l| match inv.limits {
+            Some(_) => l.small_mib,
+            None => l.allocated_mib,
         })
         .sum();
     (capacity_mib, reserve_mib, used_mib)
@@ -2424,6 +2531,124 @@ mod tests {
     /// 이 spec을 가진 새 VM(규칙에 들지 않는 이름)의 노드를 고른다.
     fn sched(spec: &VmSpec, inv: &Inventory) -> Result<Uuid, ScheduleError> {
         schedule(&Resource::new("me", spec.clone()), inv)
+    }
+
+    /// 이 이름의 FT를 돌릴 수 있는 노드
+    fn ft_node(name: &str, memory_mib: u64, zone: &str) -> Node {
+        let mut n = node(memory_mib);
+        n.name = name.into();
+        n.labels.insert("zone".into(), zone.into());
+        n.status.ft = Some(orbivisor_types::ft::NodeFt {
+            ready: true,
+            reason: None,
+            qemu: Some("11.1.2-1".into()),
+            emulated: false,
+        });
+        n
+    }
+
+    fn ft_vm(name: &str, on: &Node) -> Vm {
+        let mut vm: Vm = Resource::new(name, spec(1024, Some(on.id), PowerState::Running));
+        vm.spec.ft = Some(Default::default());
+        vm
+    }
+
+    #[test]
+    fn the_secondary_avoids_the_primary_zone() {
+        use orbivisor_types::ft::FtStatus;
+        let (a, near, far) = (
+            ft_node("a", 8192, "east"),
+            ft_node("near", 16384, "east"),
+            ft_node("far", 4096, "west"),
+        );
+        let mut vm = ft_vm("vm", &a);
+        let mut inv = Inventory {
+            nodes: vec![a.clone(), near.clone(), far.clone()],
+            vms: vec![vm.clone()],
+            ..Default::default()
+        };
+        let pick = |vm: &Vm, inv: &Inventory| pick_ft_secondary(vm, inv, a.id);
+        assert_eq!(pick(&vm, &inv), Ok(far.id));
+        // 메모리가 손님의 두 배 남지 않으면 같은 구역이라도 다른 노드다.
+        inv.nodes[2].status.memory_mib = 2047;
+        assert_eq!(pick(&vm, &inv), Ok(near.id));
+        inv.nodes[2].status.memory_mib = 2048;
+        assert_eq!(pick(&vm, &inv), Ok(far.id));
+        // 지난 짝에는 볼륨이 남아 있다.
+        vm.status.ft = Some(FtStatus {
+            secondary: Some(near.id),
+            ..FtStatus::new(a.id)
+        });
+        assert_eq!(pick(&vm, &inv), Ok(near.id));
+        vm.status.ft = None;
+        // 비우는 노드, 이중화할 수 없는 노드, 지킬 규칙을 어기는 노드
+        inv.nodes[2].spec.maintenance = true;
+        assert_eq!(pick(&vm, &inv), Ok(near.id));
+        inv.nodes[1].status.ft.as_mut().unwrap().qemu = Some("11.1.2-2".into());
+        let why = pick(&vm, &inv).unwrap_err();
+        assert!(
+            why.contains("near: the QEMU for fault tolerance differs"),
+            "{why}"
+        );
+        assert!(why.contains("far: node \"far\" is in maintenance"), "{why}");
+        inv.nodes[2].spec.maintenance = false;
+        let mut other: Vm = Resource::new("other", spec(512, Some(far.id), PowerState::Running));
+        other.spec.node = Some(far.id);
+        inv.vms.push(other);
+        inv.nodes[2].status.memory_mib = 8192;
+        assert_eq!(pick(&vm, &inv), Ok(far.id));
+        inv.rules = vec![Resource::new(
+            "apart",
+            PlacementRuleSpec {
+                kind: RuleKind::AntiAffinity,
+                vms: vec!["vm".into(), "other".into()],
+                ..serde_json::from_value(serde_json::json!({ "kind": "anti-affinity" })).unwrap()
+            },
+        )];
+        let why = pick(&vm, &inv).unwrap_err();
+        assert!(why.contains("far: it breaks placement rule apart"), "{why}");
+        // 정해 둔 노드는 바꾸지 않고 까닭을 말한다.
+        inv.rules.clear();
+        vm.spec.ft.as_mut().unwrap().secondary_node = Some(near.id);
+        let why = pick(&vm, &inv).unwrap_err();
+        assert!(why.starts_with("node \"near\" cannot hold"), "{why}");
+        vm.spec.ft.as_mut().unwrap().secondary_node = Some(a.id);
+        assert!(pick(&vm, &inv).is_err());
+    }
+
+    #[test]
+    fn four_ft_guests_per_node() {
+        let (a, b, c) = (
+            ft_node("a", 65536, "x"),
+            ft_node("b", 65536, "y"),
+            ft_node("c", 65536, "y"),
+        );
+        let vm = ft_vm("vm", &a);
+        let mut inv = Inventory {
+            nodes: vec![a.clone(), b.clone()],
+            vms: vec![vm.clone()],
+            ..Default::default()
+        };
+        // 주와 보조를 함께 센다.
+        for i in 0..4 {
+            assert_eq!(pick_ft_secondary(&vm, &inv, a.id), Ok(b.id), "{i}");
+            let mut v = ft_vm(&format!("v{i}"), if i % 2 == 0 { &b } else { &c });
+            v.spec.ft.as_mut().unwrap().secondary_node = Some(if i % 2 == 0 { c.id } else { b.id });
+            inv.vms.push(v);
+        }
+        let why = pick_ft_secondary(&vm, &inv, a.id).unwrap_err();
+        assert!(
+            why.contains("b: it already runs 4 fault tolerant VMs"),
+            "{why}"
+        );
+        // 꺼진 손님은 세지 않는다.
+        inv.vms[1].spec.power = PowerState::Stopped;
+        assert_eq!(pick_ft_secondary(&vm, &inv, a.id), Ok(b.id));
+        for i in 0..4 {
+            inv.vms.push(ft_vm(&format!("w{i}"), &a));
+        }
+        let why = pick_ft_secondary(&vm, &inv, a.id).unwrap_err();
+        assert!(why.contains("node \"a\" already runs 4"), "{why}");
     }
 
     /// 호스트 예약 없음(`reserved_memory_mib: 0` — 계획 147 앞의 셈을 보는 시험)

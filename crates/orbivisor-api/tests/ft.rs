@@ -22,6 +22,8 @@ use orbivisor_driver::qemu::ft::{FtLinks, FtProgress, FtSeat};
 use orbivisor_peer::{FtBeat, FtProgressReply, FtRound, FtSource};
 use orbivisor_reconciler::FtGuard;
 use orbivisor_types::ft::{FtEvent, FtOverlay, FtReason, FtRefusal, FtState, FtStatus};
+use orbivisor_types::node::Node;
+use orbivisor_types::resource::Resource;
 use orbivisor_types::runtime::{NicBackend, RuntimeNic, VmRuntimeSpec};
 use orbivisor_types::storage::{Volume, VolumeSpec};
 use orbivisor_types::vm::{Vm, VmSpec};
@@ -1090,6 +1092,66 @@ async fn a_host_shutdown_hands_over() {
     assert!(!on_a.side(vm).open && !on_a.side(vm).killed);
     until("보조가 이어 가지 않음", || on_b.side(vm).speaks()).await;
     until("진 쪽이 아직 이어졌다고 봄", || !a.in_touch(vm)).await;
+}
+
+/// 보조의 노드를 비우면 주가 풀고 혼자 돈다. 주의 노드를 비우면 손님을 끊지 않고 상대에게 넘기고, 못 넘기면 그대로 돈다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn draining_moves_the_secondary_or_hands_over() {
+    let rig = Rig::start().await;
+    let vm = rig.vm;
+    rig.put(4, FtState::Protected).await;
+    let ((a, on_a), (b, on_b)) = (fake(&rig, 1), fake(&rig, 2));
+    a.running(&runtime(vm));
+    on_b.seats.lock().unwrap().push(seat(vm, 4));
+    // 아직 상대를 듣지 못했다.
+    a.yield_to_partner(vm).await.unwrap_err();
+    let wire = Arc::new(Wire::default());
+    let (_run_a, _run_b) = (wire.run(1, &a), wire.run(2, &b));
+    until("이어지지 않음", || {
+        on_a.side(vm).open && a.in_touch(vm)
+    })
+    .await;
+    a.yield_to_partner(vm).await.unwrap();
+    assert_eq!(
+        (rig.ft(1).primary, rig.vm(1).spec.node),
+        (id(2).0, Some(id(2).0))
+    );
+    until("보조가 이어 가지 않음", || on_b.side(vm).speaks()).await;
+    until("진 쪽이 남음", || on_a.side(vm).killed).await;
+
+    let rig = Rig::start().await;
+    let vm = rig.vm;
+    rig.put(4, FtState::Protected).await;
+    let ((a, on_a), (b, on_b)) = (fake(&rig, 1), fake(&rig, 2));
+    a.running(&runtime(vm));
+    on_b.seats.lock().unwrap().push(seat(vm, 4));
+    let wire = Arc::new(Wire::default());
+    let (_run_a, _run_b) = (wire.run(1, &a), wire.run(2, &b));
+    until("이어지지 않음", || {
+        on_a.side(vm).open && a.in_touch(vm)
+    })
+    .await;
+    let node = json!({ "address": "127.0.0.1:1", "maintenance": true });
+    let mut node: Node = Resource::new("node-2", serde_json::from_value(node).unwrap());
+    node.id = id(2).0;
+    rig.nodes[0].create(&node).await.unwrap();
+    until("풀지 않음", || {
+        matches!(rig.ft(1).state, FtState::Solo { .. })
+    })
+    .await;
+    let ft = rig.ft(1);
+    let reason = FtReason::Drained;
+    assert_eq!(
+        ft.state,
+        FtState::Solo {
+            node: id(1).0,
+            reason
+        }
+    );
+    until("주가 혼자 돌지 않음", || on_a.side(vm).open).await;
+    until("보조가 남음", || on_b.side(vm).killed).await;
+    assert!(!on_a.side(vm).killed);
+    assert_eq!(rig.vm(1).spec.node, Some(id(1).0));
 }
 
 /// 진 주의 디스크는 스펙에서 빠져 작업자가 찾지 못하므로, 물러난 관리자가 놓는다.

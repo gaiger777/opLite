@@ -649,8 +649,16 @@ async fn a_lost_pair_is_fenced_like_an_ordinary_ha_vm() {
     let vm = ha_vm("web", env.node);
     protect(&env, &vm).await;
     guard_forgets(&ha, vm.id).await;
+    // 끄지 못하는 동안에는 watchdog가 시간을 지키게 센다.
+    env.hv.set_unkillable(vm.id, true);
     *ft.1.lock().unwrap() = false;
     ha.renewer.set_ok(false);
+    let deadline = std::time::Instant::now() + common::WAIT;
+    while !ha.guard.running().contains(&vm.id) {
+        assert!(std::time::Instant::now() < deadline, "세지 않음");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    env.hv.set_unkillable(vm.id, false);
     env.wait(vm.id, "fenced", |v| error_is(v, FENCED)).await;
     assert_eq!(env.pid(vm.id).await, None);
 }

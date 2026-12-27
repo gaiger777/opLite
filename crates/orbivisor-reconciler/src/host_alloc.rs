@@ -230,14 +230,15 @@ impl HostAllocator {
         self.held.lock().unwrap().keys().copied().collect()
     }
 
-    /// 넘겨준 예약을 지운다: VM이 없거나 이 노드를 떠났거나(배정도, 받는 마이그레이션도 아님) Raft 기록이 같은 배치다.
+    /// 넘겨준 예약을 지운다: VM이 없거나 이 노드를 떠났거나(배정도, 받는 마이그레이션도, FT 보조도 아님) Raft 기록이 같은 배치다.
     fn prune(&self, held: &mut BTreeMap<Uuid, Held>, vms: &[Vm]) {
         held.retain(|id, h| {
             let Some(v) = vms.iter().find(|v| v.id == *id) else {
                 return false;
             };
             let here = v.spec.node == Some(self.node)
-                || v.status.migration.as_ref().map(|m| m.node) == Some(self.node);
+                || v.status.migration.as_ref().map(|m| m.node) == Some(self.node)
+                || v.status.ft_pairs_on(self.node);
             let recorded = v
                 .status
                 .hardware

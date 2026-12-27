@@ -297,6 +297,34 @@ async fn manual_standby_is_judged_like_dpm() {
     assert_eq!(body["code"], "node_not_standby");
 }
 
+/// FT 보조(계획 177)를 둔 노드는 재우지 않는다.
+#[tokio::test]
+async fn a_node_with_a_secondary_does_not_sleep() {
+    use orbivisor_types::ft::{FtState, FtStatus};
+    use orbivisor_types::vm::{PowerState, Vm};
+    let env = env().await;
+    let (n2, n3) = two_more(&env).await;
+    let admin = env.admin().await;
+    let wake = json!({ "wake": [{ "kind": "wol", "mac": "52:54:00:00:00:02" }] });
+    let (status, _) = admin.put("/nodes/node2/power-settings", wake, None).await;
+    assert_eq!(status, StatusCode::OK);
+    let mut spec = common::vm_request("ft")["spec"].clone();
+    spec["ft"] = json!({});
+    let mut vm: Vm = Resource::new("ft", serde_json::from_value(spec).unwrap());
+    vm.spec.node = Some(n3);
+    vm.spec.power = PowerState::Running;
+    vm.status.ft = Some(FtStatus {
+        state: FtState::Protected,
+        secondary: Some(n2),
+        ..FtStatus::new(n3)
+    });
+    env.cluster.create(&vm).await.unwrap();
+    let ask = "/nodes/node2/standby?dry_run=true&ignore_limits=true";
+    let (status, body) = admin.post(ask, json!({})).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["details"]["code"], "replica_target", "{body}");
+}
+
 /// 대기 → 깨우기 전체(BMC): 비우기 Task → `node-standby` Task → 꺼짐 → 대기 → BMC `Reset On` → 켜짐 → active(유지보수
 /// 풀림·깨우기 검증 기록).
 #[tokio::test]

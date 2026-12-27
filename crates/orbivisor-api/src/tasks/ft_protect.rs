@@ -10,15 +10,15 @@ use orbivisor_driver::migration::{MirrorOptions, MirrorProgress};
 use orbivisor_driver::qemu::ft::FtLinks;
 use orbivisor_peer::{FtProgressReply, FtRound, Peers};
 use orbivisor_types::ft::{FtReason, FtStatus, NodeFt};
-use orbivisor_types::node::NodeSpec;
 use orbivisor_types::resource::Resource;
-use orbivisor_types::storage::{Volume, pool_listed_on};
+use orbivisor_types::storage::Volume;
 use tokio::sync::watch;
 
 use super::migrate::{DISK_STALL, addr_host, migration_network_host, report_copy, write_progress};
 use super::volume_move::until_cancelled;
 use super::*;
 use crate::ft::FtPartner;
+use crate::scheduler::{Inventory, pick_ft_secondary};
 
 /// 보조의 볼륨에 다는 레이블. 값은 VM의 id다. 넘어가면 이긴 쪽의 볼륨에서 떼고 진 쪽의 볼륨에 단다.
 pub(crate) const FT_VM_LABEL: &str = "orbivisor.io/ft-vm";
@@ -82,7 +82,8 @@ async fn start(ctx: &Ctx, task: &Task) -> Result<(), String> {
     if vm.spec.ft.is_none() {
         return Err(format!("VM {:?} is not fault tolerant", vm.name));
     }
-    let target = choose(&ctx.cluster, &vm, ctx.config.node)?;
+    let inv = Inventory::load(&ctx.cluster).map_err(|e| e.to_string())?;
+    let target = pick_ft_secondary(&vm, &inv, ctx.config.node)?;
     write_progress(ctx, task.id, "preparing", MirrorProgress::default()).await;
     let replicas = tokio::select! {
         made = replicas(&ctx.cluster, &vm, target) => made?,
@@ -164,52 +165,6 @@ fn disks(cluster: &Cluster, vm: &Vm) -> Result<Vec<Volume>, String> {
         volume.ok_or_else(|| format!("volume {:?} not found", d.volume))
     });
     disks.collect()
-}
-
-/// 보조를 돌릴 노드: 정해 둔 노드, 없으면 지난 짝, 그것도 안 되면 조건이 맞는 첫 노드
-fn choose(cluster: &Cluster, vm: &Vm, me: Uuid) -> Result<Uuid, String> {
-    let (_, nodes) = cluster.list::<NodeSpec>().map_err(|e| e.to_string())?;
-    let mine = nodes.iter().find(|n| n.id == me);
-    let mine = mine.and_then(|n| n.status.ft.as_ref());
-    let disks = disks(cluster, vm)?;
-    let pools = disks.iter().map(|d| replica_pool(cluster, vm, d));
-    let pools = pools.collect::<Result<Vec<_>, _>>()?;
-    let refusal = |n: &orbivisor_types::node::Node| {
-        if n.id == me {
-            return Some("it is the node the VM runs on".to_string());
-        }
-        if !n.status.online {
-            return Some("it is offline".to_string());
-        }
-        let pool = pools.iter().find(|p| !pool_listed_on(p, n.id));
-        cannot_pair(mine, n.status.ft.as_ref())
-            .or_else(|| pool.map(|p| format!("storage pool {:?} is not on it", p.name)))
-    };
-    if let Some(wanted) = vm.spec.ft.as_ref().and_then(|ft| ft.secondary_node) {
-        let node = nodes.iter().find(|n| n.id == wanted);
-        let node = node.ok_or("the node chosen for the second copy is gone")?;
-        return match refusal(node) {
-            Some(why) => Err(format!(
-                "node {:?} cannot hold the second copy: {why}",
-                node.name
-            )),
-            None => Ok(wanted),
-        };
-    }
-    let last = vm.status.ft.as_ref().and_then(|ft| ft.secondary);
-    let mut fit: Vec<_> = nodes.iter().filter(|n| refusal(n).is_none()).collect();
-    fit.sort_by_key(|n| (Some(n.id) != last, n.name.clone()));
-    if let Some(node) = fit.first() {
-        return Ok(node.id);
-    }
-    let others = nodes.iter().filter(|n| n.id != me);
-    let why: Vec<String> = others
-        .filter_map(|n| Some(format!("{}: {}", n.name, refusal(n)?)))
-        .collect();
-    Err(format!(
-        "no node can hold the second copy of the VM ({})",
-        why.join("; ")
-    ))
 }
 
 /// 노드 `node`에 있는 보조의 볼륨(`spec.disks` 순). 지난번 것을 그대로 쓸 수 있으면 쓰고, 아니면 만들고 준비되기를 기다린다.

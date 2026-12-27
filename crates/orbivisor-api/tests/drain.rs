@@ -112,6 +112,28 @@ async fn drain(client: &Client, node: &str) -> (StatusCode, Value) {
         .await
 }
 
+/// 보호되지 않은 FT VM(계획 177)은 옮기지 않고 까닭을 남긴다.
+#[tokio::test]
+async fn an_unprotected_ft_vm_stops_the_drain() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    running_vm(&env, &admin, "ft", "nas", true).await;
+    let vm = env.cluster.get_by_name::<VmSpec>("ft").unwrap().unwrap();
+    let mut spec = vm.spec;
+    spec.ft = Some(Default::default());
+    let write = env.cluster.update_spec(vm.id, None, vm.labels, &spec);
+    write.await.unwrap();
+    add_node(&env, "b", |_| {}).await;
+    let (status, body) = drain(&admin, &env.node.to_string()).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let task = admin.wait_task(&body).await;
+    let error = task["status"]["error"].as_str().unwrap_or_default();
+    assert!(
+        error.contains("ft (fault tolerant VM not handed over"),
+        "{task}"
+    );
+}
+
 /// 409와 그 code를 확인한다.
 fn assert_conflict((status, body): (StatusCode, Value), code: &str) {
     assert_eq!(status, StatusCode::CONFLICT, "{body}");

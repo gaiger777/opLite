@@ -18251,6 +18251,9 @@ export interface components {
             code: "guest-stalled";
         } | {
             /** @enum {string} */
+            code: "drained";
+        } | {
+            /** @enum {string} */
             code: "failed";
             message: string;
         };

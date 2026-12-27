@@ -158,6 +158,15 @@ fn nodes_after(
     let index: BTreeMap<Uuid, &Node> = targets.iter().map(|n| (n.id, *n)).collect();
     let mut acc: BTreeMap<Uuid, Acc> = BTreeMap::new();
     for v in &inv.vms {
+        // FT 보조(계획 177)의 자리
+        if let Some(node) = placement::ft_secondary(v)
+            && index.contains_key(&node)
+            && placement::seat_on(v, node, assign, false) == Some(placement::Seat::Second)
+        {
+            let a = acc.entry(node).or_default();
+            a.vcpus += v.spec.cpu.vcpus();
+            a.mem += placement::Load::of(v, placement::Seat::Second).small_mib;
+        }
         // 자리 잡은 노드(마이그레이션 대상은 빼고 — [`placement::allocated_mib`]와 같은 셈)
         let Some(node) = placement::occupied(v, assign).first().copied() else {
             continue;

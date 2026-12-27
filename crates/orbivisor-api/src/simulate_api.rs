@@ -33,6 +33,7 @@ use uuid::Uuid;
 
 use crate::auth::Principal;
 use crate::error::{ApiError, Json};
+use crate::placement::{self, Assign};
 use crate::scheduler::{Inventory, disk_moves, ha_capacity, reserve_check, schedule_with};
 use crate::score::{Loads, Scorer, Scoring};
 use crate::simulate::{FailureOutcome, failure_outcome, readiness};
@@ -1030,8 +1031,14 @@ pub(crate) fn simulate_off(
             let used: u64 = inv
                 .vms
                 .iter()
-                .filter(|v| v.spec.node == Some(n.id) && v.spec.power == PowerState::Running)
-                .map(|v| u64::from(v.spec.memory_mib))
+                .filter_map(|v| {
+                    let seat = placement::seat_on(v, n.id, &Assign::default(), false)?;
+                    let copies = match seat {
+                        placement::Seat::Main => 1,
+                        placement::Seat::Second => 2,
+                    };
+                    Some(copies * u64::from(v.spec.memory_mib))
+                })
                 .sum();
             let u = used as f64 * 100.0 / n.status.memory_mib.max(1) as f64;
             (n.id, u as f32)

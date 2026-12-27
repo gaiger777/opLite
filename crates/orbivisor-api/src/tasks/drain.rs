@@ -91,6 +91,8 @@ pub(super) async fn drain(ctx: &Ctx, node: Uuid) -> Result<(), String> {
         .max(1);
     let mut planned: HashMap<Uuid, Uuid> = HashMap::new();
     let mut inflight: FuturesUnordered<Moving<'_>> = FuturesUnordered::new();
+    // FT 보조가 풀리기를 기다리는 끝
+    let mut seconds_until = None;
     loop {
         if let Err(e) = in_maintenance(ctx, node) {
             // 이미 낸 마이그레이션은 멈추지 않으므로 끝나기를 기다린 뒤 멈춘다(Task가 끝났는데 VM이 아직 옮겨 가는
@@ -129,15 +131,45 @@ pub(super) async fn drain(ctx: &Ctx, node: Uuid) -> Result<(), String> {
                 continue;
             }
             // 이 노드로 들어오는 마이그레이션이 끝나기를 기다려 다시 본다(들어온 VM도 옮긴다).
-            if incoming(ctx, node, &not_moved)?.is_empty() {
+            if !incoming(ctx, node, &not_moved)?.is_empty() {
+                wait_for_incoming(ctx, node, &mut not_moved).await?;
+                continue;
+            }
+            // 이 노드의 FT 보조(계획 177)는 주의 노드가 유지보수를 보고 푼다. 시작하던 것은 끝난 뒤에 풀린다.
+            let seconds = ctx.cluster.list::<VmSpec>().map_err(|e| e.to_string())?.1;
+            let left = seconds
+                .into_iter()
+                .filter(|v| v.status.ft_pairs_on(node) && !not_moved.contains_key(&v.id));
+            let left: Vec<Vm> = left.collect();
+            if left.is_empty() {
                 break;
             }
-            wait_for_incoming(ctx, node, &mut not_moved).await?;
+            if Instant::now()
+                >= *seconds_until.get_or_insert(Instant::now() + ctx.config.migration_timeout)
+            {
+                let why = "the second copy of a fault tolerant VM is still here";
+                not_moved.extend(left.into_iter().map(|v| (v.id, (v.name, why.into()))));
+                continue;
+            }
+            tokio::time::sleep(ctx.config.poll_interval).await;
             continue;
         };
         if inflight.len() >= send {
             if let Some(done) = inflight.next().await {
                 settle_outcome(done, &mut planned, &mut moved, &mut gone, &mut not_moved);
+            }
+            continue;
+        }
+        // 이중화한 VM(계획 177)은 옮기지 않고 상대에게 넘긴다.
+        if vm.spec.ft.is_some() {
+            let handed = match &ctx.config.ft {
+                Some(ft) => ft.yield_to_partner(vm.id).await.map_err(|e| e.to_string()),
+                None => Err("this node cannot run fault tolerant VMs".into()),
+            };
+            if let Err(why) = handed {
+                let reason = format!("fault tolerant VM not handed over: {why}");
+                tracing::warn!(vm = %vm.name, reason, "cannot move a VM off the node being drained");
+                not_moved.insert(vm.id, (vm.name, reason));
             }
             continue;
         }
@@ -646,6 +678,12 @@ pub(crate) fn target(
         return Err(Blocked::coded("hvf_node", "hvf node"));
     }
     // 계획 94-5·106: GPU VM·기밀 VM은 라이브로 옮기지 않는다(비우기는 정책대로 한다).
+    if bundle.iter().any(|v| v.spec.ft.is_some()) {
+        return Err(Blocked::coded(
+            "ft_live_migration_unsupported",
+            "fault tolerant VM (handed over to its second copy, not migrated live)",
+        ));
+    }
     match bundle.iter().find_map(crate::scheduler::cold_only) {
         Some("has GPUs") => {
             return Err(Blocked::coded(

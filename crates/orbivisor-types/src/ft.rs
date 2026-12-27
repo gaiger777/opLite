@@ -10,6 +10,8 @@ use crate::vm::VmSpec;
 pub const MAX_FT_VCPUS: u32 = 4;
 pub const MAX_FT_DISKS: usize = 4;
 pub const MAX_FT_NICS: usize = 4;
+/// 한 노드에서 도는 FT 손님(주와 보조를 함께 셈)
+pub const MAX_FT_GUESTS: usize = 4;
 
 /// 무중단 이중화 설정
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -90,6 +92,8 @@ pub enum FtReason {
     NoRoom,
     /// 보조의 손님이 나아가지 않는다.
     GuestStalled,
+    /// 보조 노드를 비우려고 풀었다.
+    Drained,
     Failed {
         message: String,
     },
@@ -105,6 +109,7 @@ impl std::fmt::Display for FtReason {
             FtReason::Restarted => "the VM was restarted on this node after both copies stopped",
             FtReason::NoRoom => "the other node has no room for the second copy of the VM",
             FtReason::GuestStalled => "the second copy of the VM does not make progress",
+            FtReason::Drained => "the other node is being drained",
             FtReason::Failed { message } => message,
         })
     }
@@ -341,6 +346,13 @@ impl crate::vm::VmStatus {
     /// 이중화 기록이 누가 돌릴지 정하는 중인지([`FtStatus::decides`])
     pub fn ft_decides(&self) -> bool {
         self.ft.as_ref().is_some_and(FtStatus::decides)
+    }
+
+    /// 노드 `node`에서 이중화의 보조가 도는지(시작하는 중도)
+    pub fn ft_pairs_on(&self, node: Uuid) -> bool {
+        self.ft.as_ref().is_some_and(|ft| {
+            matches!(ft.state, FtState::Seeding | FtState::Protected) && ft.secondary == Some(node)
+        })
     }
 }
 

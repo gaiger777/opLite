@@ -55,14 +55,19 @@ impl Assign {
         let mut sums = Sums::default();
         for (i, v) in inv.vms.iter().enumerate() {
             sums.index.entry(v.id).or_insert(i);
-            if let Some(node) = v.spec.node.filter(|_| v.spec.power == PowerState::Running) {
-                *sums.allocated.entry(node).or_default() +=
-                    u64::from(hotplug::allocated_memory_mib(v));
-                *sums.small.entry(node).or_default() += u64::from(vm_small_mib(v));
+            let none = Assign::default();
+            let second = ft_secondary(v).filter(|n| Some(*n) != v.spec.node);
+            for node in v.spec.node.iter().chain(&second) {
+                let l = load_on(v, *node, &none, false);
+                *sums.allocated.entry(*node).or_default() += l.allocated_mib;
+                *sums.small.entry(*node).or_default() += l.small_mib;
             }
-            for node in occupied(v, &Assign::default()) {
-                *sums.occupied_vcpus.entry(node).or_default() += u64::from(vm_shared_vcpus(v));
-                *sums.occupied_small.entry(node).or_default() += u64::from(vm_small_mib(v));
+            let mut seats = occupied(v, &none);
+            seats.extend(second.filter(|n| !seats.contains(n)));
+            for node in seats {
+                let l = load_on(v, node, &none, true);
+                *sums.occupied_vcpus.entry(node).or_default() += l.vcpus;
+                *sums.occupied_small.entry(node).or_default() += l.small_mib;
             }
         }
         Self(BTreeMap::new(), Some(Arc::new(sums)))
@@ -99,43 +104,26 @@ impl Assign {
         node: &Node,
         skip: &[Uuid],
         both: bool,
-        f: impl Fn(&Vm) -> u64,
+        f: impl Fn(&Load) -> u64,
         base: impl Fn(&Sums) -> u64,
     ) -> Option<u64> {
         let sums = self.1.as_ref()?;
         let mut total = base(sums);
         let none = Assign::default();
-        let here = |v: &Vm| {
-            if both {
-                occupied(v, &none).contains(&node.id)
-            } else {
-                v.spec.node == Some(node.id) && v.spec.power == PowerState::Running
-            }
-        };
-        for (id, placed) in &self.0 {
+        for id in self.0.keys() {
             let Some(&i) = sums.index.get(id) else {
                 continue;
             };
             let v = &inv.vms[i];
-            if here(v) {
-                total -= f(v);
-            }
-            if *placed == Some(node.id) {
-                total += f(v);
-            }
+            total -= f(&load_on(v, node.id, &none, both));
+            total += f(&load_on(v, node.id, self, both));
         }
         let mut skipped: Vec<&Uuid> = skip.iter().collect();
         skipped.sort();
         skipped.dedup();
         for id in skipped {
-            if let Some(&i) = sums.index.get(id)
-                && (if both {
-                    occupied(&inv.vms[i], self).contains(&node.id)
-                } else {
-                    placed_on(&inv.vms[i], node, self)
-                })
-            {
-                total -= f(&inv.vms[i]);
+            if let Some(&i) = sums.index.get(id) {
+                total -= f(&load_on(&inv.vms[i], node.id, self, both));
             }
         }
         Some(total)
@@ -147,7 +135,70 @@ impl Assign {
     }
 }
 
-/// 이 VM이 차지한 노드
+/// VM의 FT 보조가 자리를 잡은(잡을) 노드(계획 177): 기록의 짝, 없으면 정해 둔 노드
+pub(crate) fn ft_secondary(vm: &Vm) -> Option<Uuid> {
+    let wish = vm.spec.ft.as_ref()?;
+    let pair = vm.status.ft.as_ref().and_then(|ft| ft.secondary);
+    pair.or(wish.secondary_node)
+}
+
+/// VM이 노드에서 차지하는 자리
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Seat {
+    Main,
+    /// FT 보조
+    Second,
+}
+
+/// `vm`이 노드 `node`에서 켜지기로 됐거나([`Assign`]을 따름, `both`면 마이그레이션 대상도) 그곳에 보조를 두는지
+pub(crate) fn seat_on(vm: &Vm, node: Uuid, assign: &Assign, both: bool) -> Option<Seat> {
+    let running = vm.spec.power == PowerState::Running;
+    let (at, to) = match assign.0.get(&vm.id) {
+        Some(placed) => (*placed, None),
+        None => (
+            vm.spec.node.filter(|_| running),
+            vm.status.migration.as_ref().filter(|_| both && running),
+        ),
+    };
+    if at == Some(node) || (at.is_some() && to.is_some_and(|m| m.node == node)) {
+        return Some(Seat::Main);
+    }
+    (running && ft_secondary(vm) == Some(node)).then_some(Seat::Second)
+}
+
+/// VM 하나가 노드에서 쓰는 몫
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Load {
+    /// 공유 vCPU
+    pub vcpus: u64,
+    /// 보통 메모리([`vm_small_mib`])
+    pub small_mib: u64,
+    /// 할당 메모리([`hotplug::allocated_memory_mib`])
+    pub allocated_mib: u64,
+}
+
+impl Load {
+    /// 보조는 체크포인트의 사본을 하나 더 둔다. 손님의 메모리가 hugepages여도 사본은 보통 메모리다.
+    pub fn of(vm: &Vm, seat: Seat) -> Self {
+        let allocated = u64::from(hotplug::allocated_memory_mib(vm));
+        let copy = match seat {
+            Seat::Main => 0,
+            Seat::Second => allocated,
+        };
+        Self {
+            vcpus: u64::from(vm_shared_vcpus(vm)),
+            small_mib: u64::from(vm_small_mib(vm)) + copy,
+            allocated_mib: allocated + copy,
+        }
+    }
+}
+
+/// `vm`이 노드 `node`에서 쓰는 몫([`seat_on`]). 자리가 없으면 0이다.
+pub(crate) fn load_on(vm: &Vm, node: Uuid, assign: &Assign, both: bool) -> Load {
+    seat_on(vm, node, assign, both).map_or_else(Load::default, |seat| Load::of(vm, seat))
+}
+
+/// 이 VM이 도는(돌) 노드. FT 보조의 노드는 들지 않는다([`seat_on`])
 pub(crate) fn occupied(vm: &Vm, assign: &Assign) -> Vec<Uuid> {
     if let Some(node) = assign.0.get(&vm.id) {
         return node.iter().copied().collect();
@@ -430,7 +481,7 @@ pub(crate) fn small_free(node: &Node, inv: &Inventory, assign: &Assign, skip: &[
         node,
         skip,
         false,
-        |v| u64::from(vm_small_mib(v)),
+        |l| l.small_mib,
         |s| s.small.get(&node.id).copied().unwrap_or_default(),
     );
     if let Some(used) = indexed {
@@ -439,8 +490,8 @@ pub(crate) fn small_free(node: &Node, inv: &Inventory, assign: &Assign, skip: &[
     let used: u64 = inv
         .vms
         .iter()
-        .filter(|v| !skip.contains(&v.id) && placed_on(v, node, assign))
-        .map(|v| u64::from(vm_small_mib(v)))
+        .filter(|v| !skip.contains(&v.id))
+        .map(|v| load_on(v, node.id, assign, false).small_mib)
         .sum();
     small_memory_mib(node) as i64 - used as i64
 }
@@ -458,7 +509,7 @@ pub(crate) fn committed(
         node,
         skip,
         true,
-        |v| u64::from(vm_shared_vcpus(v)),
+        |l| l.vcpus,
         |s| s.occupied_vcpus.get(&node.id).copied().unwrap_or_default(),
     );
     let small = assign.sum_on(
@@ -466,7 +517,7 @@ pub(crate) fn committed(
         node,
         skip,
         true,
-        |v| u64::from(vm_small_mib(v)),
+        |l| l.small_mib,
         |s| s.occupied_small.get(&node.id).copied().unwrap_or_default(),
     );
     if let (Some(vcpus), Some(small)) = (vcpus, small) {
@@ -474,21 +525,9 @@ pub(crate) fn committed(
     }
     inv.vms
         .iter()
-        .filter(|v| !skip.contains(&v.id) && occupied(v, assign).contains(&node.id))
-        .fold((0, 0), |(c, m), v| {
-            (
-                c + u64::from(vm_shared_vcpus(v)),
-                m + u64::from(vm_small_mib(v)),
-            )
-        })
-}
-
-/// 이 VM이 이 노드에서 실행하기로 됐다([`Assign`]의 자리를 따름).
-fn placed_on(v: &Vm, node: &Node, assign: &Assign) -> bool {
-    match assign.0.get(&v.id) {
-        Some(placed) => *placed == Some(node.id),
-        None => v.spec.node == Some(node.id) && v.spec.power == PowerState::Running,
-    }
+        .filter(|v| !skip.contains(&v.id))
+        .map(|v| load_on(v, node.id, assign, true))
+        .fold((0, 0), |(c, m), l| (c + l.vcpus, m + l.small_mib))
 }
 
 /// 이 노드에서 실행하기로 된 VM(`skip` 빼고, [`Assign`]의 자리를 따름)에 배정된 메모리의 합
@@ -498,7 +537,7 @@ pub fn allocated_mib(node: &Node, inv: &Inventory, assign: &Assign, skip: &[Uuid
         node,
         skip,
         false,
-        |v| u64::from(hotplug::allocated_memory_mib(v)),
+        |l| l.allocated_mib,
         |s| s.allocated.get(&node.id).copied().unwrap_or_default(),
     );
     if let Some(total) = indexed {
@@ -507,8 +546,7 @@ pub fn allocated_mib(node: &Node, inv: &Inventory, assign: &Assign, skip: &[Uuid
     inv.vms
         .iter()
         .filter(|v| !skip.contains(&v.id))
-        .filter(|v| placed_on(v, node, assign))
-        .map(|v| u64::from(hotplug::allocated_memory_mib(v)))
+        .map(|v| load_on(v, node.id, assign, false).allocated_mib)
         .sum()
 }
 
@@ -523,10 +561,10 @@ pub(crate) fn unreported_mib(
 ) -> u64 {
     let total = allocated_mib(node, inv, assign, skip);
     let mine = |v: &Vm| {
-        if !skip.contains(&v.id) && placed_on(v, node, assign) {
-            u64::from(hotplug::allocated_memory_mib(v))
-        } else {
+        if skip.contains(&v.id) {
             0
+        } else {
+            load_on(v, node.id, assign, false).allocated_mib
         }
     };
     let listed: u64 = match assign.1.as_ref() {
@@ -928,6 +966,78 @@ mod tests {
         // 레이블이 없는 VM은 태그 규칙에 들지 않는다.
         let plain = vm("plain2", None, PowerState::Running);
         assert!(hard_violations(&plain, &a, &inv, &none()).is_empty());
+    }
+
+    /// FT 보조(계획 177)는 메모리를 두 배로 쓴다. 세는 곳마다, 표로 세든 훑어 세든 같다. 규칙은 VM이 도는 노드만 본다.
+    #[test]
+    fn the_secondary_takes_its_place() {
+        use orbivisor_types::ft::{FtStatus, VmFt};
+        use orbivisor_types::settings::HaReserve;
+        let mut nodes = [
+            node("n1", 8192, &[]),
+            node("n2", 8192, &[]),
+            node("n3", 8192, &[]),
+        ];
+        for n in &mut nodes {
+            n.status.ha = Some(orbivisor_types::node::NodeHa::from_times(
+                orbivisor_types::node::Fencing::Process,
+                10,
+                10,
+                None,
+            ));
+        }
+        let [n1, n2, n3] = &nodes;
+        let mut ft = running("ft", n1);
+        ft.spec.ft = Some(VmFt {
+            secondary_node: Some(n2.id),
+            ..Default::default()
+        });
+        let mut inv = Inventory {
+            nodes: nodes.to_vec(),
+            vms: vec![ft.clone(), running("web", n2)],
+            ..Default::default()
+        };
+        let check = |inv: &Inventory, want: [u64; 3]| {
+            for assign in [none(), Assign::indexed(inv)] {
+                for (n, want) in inv.nodes.iter().zip(want) {
+                    let name = &n.name;
+                    assert_eq!(allocated_mib(n, inv, &assign, &[]), want, "{name}");
+                    assert_eq!(committed(n, inv, &assign, &[]).1, want, "{name}");
+                    assert_eq!(small_free(n, inv, &assign, &[]), 8192 - want as i64);
+                }
+            }
+            let total: u64 = want.iter().sum();
+            let room = crate::scheduler::reserve_check(inv, HaReserve::Nodes(0));
+            assert_eq!(room.used_mib, total);
+        };
+        check(&inv, [1024, 2048 + 1024, 0]);
+        // 새 VM은 이 VM을 빼고 센다.
+        for assign in [none(), Assign::indexed(&inv)] {
+            assert_eq!(allocated_mib(n2, &inv, &assign, &[ft.id]), 1024);
+        }
+        // 다른 곳에 놓아 보아도 보조는 그 자리다. 보조의 노드에 놓으면 한 벌이다.
+        for mut assign in [none(), Assign::indexed(&inv)] {
+            assign.place(ft.id, n3.id);
+            let on = |n: &Node, a: &Assign| allocated_mib(n, &inv, a, &[]);
+            let all = |a: &Assign| [on(n1, a), on(n2, a), on(n3, a)];
+            assert_eq!(all(&assign), [0, 2048 + 1024, 1024]);
+            assign.place(ft.id, n2.id);
+            assert_eq!(all(&assign), [0, 1024 + 1024, 0]);
+        }
+        assert_eq!(occupied(&inv.vms[0], &none()), [n1.id]);
+        // 기록의 짝이 정해 둔 노드보다 먼저다.
+        inv.vms[0].status.ft = Some(FtStatus {
+            secondary: Some(n3.id),
+            ..FtStatus::new(n1.id)
+        });
+        check(&inv, [1024, 1024, 2048]);
+        // hugepages 손님도 보조의 사본은 보통 메모리다.
+        inv.vms[0].spec.hugepages = Some(orbivisor_types::numa::PageSize::Size2M);
+        let second = load_on(&inv.vms[0], n3.id, &none(), false);
+        assert_eq!((second.small_mib, second.allocated_mib), (1024, 2048));
+        // 꺼진 VM은 자리가 없다.
+        inv.vms[0].spec.power = PowerState::Stopped;
+        check(&inv, [0, 1024, 0]);
     }
 
     #[test]

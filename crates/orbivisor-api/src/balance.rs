@@ -360,6 +360,9 @@ pub fn movable(
     if vm.spec.pinned() {
         return Err("pinned");
     }
+    if vm.spec.ft.is_some() || vm.status.ft_decides() {
+        return Err("fault tolerant");
+    }
     // 계획 94-5·106: GPU VM·기밀 VM은 라이브로 옮기지 않는다.
     if let Some(why) = crate::scheduler::cold_only(vm) {
         return Err(why);

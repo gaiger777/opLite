@@ -17,6 +17,7 @@ use orbivisor_driver::{DriverError, Hypervisor, QemuHypervisor, StopMode};
 use orbivisor_peer::{FtBeat, FtPrepared, FtProgressReply, FtRound, FtSource};
 use orbivisor_reconciler::FtGuard;
 use orbivisor_types::ft::{FtEvent, FtFailover, FtReason, FtRefusal, FtState, FtStatus, step};
+use orbivisor_types::node::NodeSpec;
 use orbivisor_types::runtime::{NicBackend, VmRuntimeSpec};
 use orbivisor_types::storage::{StoragePoolSpec, VolumeSpec};
 use orbivisor_types::vm::{Vm, VmSpec};
@@ -265,6 +266,8 @@ struct Pair {
     moved: bool,
     /// 상대의 데몬이 다시 뜨는 중이다. 이때까지는 박동이 없어도 기다린다.
     away: Option<Instant>,
+    /// 상대에게 넘기는 중이다. 막고 박동을 보내지 않는다.
+    yielding: bool,
     /// 이 회차에서 이어 가겠다고 쓰기 시작했다. 그 쓰기가 늦게 이길 수 있으므로 더는 상대를 기다려 주지 않는다.
     claimed: bool,
 }
@@ -579,8 +582,14 @@ impl FtManager {
             _ => return self.give_up(&guest).await,
         }
         self.watch(vm, &ft);
+        if self.yielding(vm) {
+            return self.set_gate(&guest, Gate::Closed).await;
+        }
         if left? {
             self.mark_left(vm);
+        }
+        if ft.primary == me && self.partner_drains(&ft).map_err(RecordError::from)? {
+            return self.claim(&guest, &ft, FtReason::Drained).await;
         }
         match self.contact(vm) {
             // 다시 뜬 데몬은 상대가 같은 회차임을 들은 뒤에 연다. 그 전에는 상대가 이미 이겼는데 저장소가 뒤처졌을 수 있다.
@@ -589,24 +598,77 @@ impl FtManager {
             }
             Some(Contact::Lost) => self.set_gate(&guest, Gate::Closed).await,
             Some(Contact::Claim) => {
-                self.set_gate(&guest, Gate::Closed).await?;
                 let reason = self.claiming(vm);
-                let claim = FtEvent::Claim {
-                    node: me,
-                    disks: self.disks(vm).map_err(RecordError::from)?,
-                    reason: reason.clone(),
-                };
-                match self.record(vm, ft.epoch, claim).await {
-                    Ok(won) => {
-                        tracing::warn!(%vm, ?reason, epoch = won.epoch, "this node goes on alone with a fault tolerant VM");
-                        self.go_alone(&guest, &won).await
-                    }
-                    // 졌다. 이 노드의 저장소에도 이긴 기록이 있으므로 다음 걸음에 물러난다.
-                    Err(RecordError::Refused(FtRefusal::Stale { .. })) => Ok(()),
-                    Err(e) => Err(e.into()),
-                }
+                self.claim(&guest, &ft, reason).await
             }
             _ => Ok(()),
+        }
+    }
+
+    /// 막은 뒤 이 노드가 이어 가겠다고 기록하고, 이겼으면 혼자 돌린다.
+    async fn claim(&self, guest: &Guest, ft: &FtStatus, reason: FtReason) -> Result<(), FtError> {
+        let vm = guest.spec.id;
+        self.set_gate(guest, Gate::Closed).await?;
+        let claim = FtEvent::Claim {
+            node: self.cluster.id().0,
+            disks: self.disks(vm).map_err(RecordError::from)?,
+            reason: reason.clone(),
+        };
+        match self.record(vm, ft.epoch, claim).await {
+            Ok(won) => {
+                tracing::warn!(%vm, ?reason, epoch = won.epoch, "this node goes on alone with a fault tolerant VM");
+                self.go_alone(guest, &won).await
+            }
+            // 졌다. 이 노드의 저장소에도 이긴 기록이 있으므로 다음 걸음에 물러난다.
+            Err(RecordError::Refused(FtRefusal::Stale { .. })) => Ok(()),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    /// 보조의 노드를 비우는 중인지. 보조는 옮기지 않고 풀었다가 다른 노드에 다시 짓는다.
+    fn partner_drains(&self, ft: &FtStatus) -> Result<bool, ClusterError> {
+        let Some(id) = ft.secondary else {
+            return Ok(false);
+        };
+        let node = self.cluster.get::<NodeSpec>(id)?;
+        Ok(node.is_some_and(|n| n.spec.maintenance))
+    }
+
+    fn yielding(&self, vm: Uuid) -> bool {
+        let pairs = self.pairs.lock().unwrap();
+        pairs.get(&vm).is_some_and(|p| p.yielding)
+    }
+
+    /// 이 노드에서 보호되어 도는 `vm`을 상대에게 넘기고, 스펙이 그 노드로 옮겨지기를 기다린다. 못 넘기면 이 노드에서 그대로 돈다.
+    pub async fn yield_to_partner(&self, vm: Uuid) -> Result<(), FtReason> {
+        let me = self.cluster.id().0;
+        let ft = self.ft(vm).map_err(FtReason::failed)?;
+        let mine = |ft: &FtStatus| ft.primary == me && ft.state == FtState::Protected;
+        if !ft.as_ref().is_some_and(mine) || !self.in_touch(vm) {
+            return Err(FtReason::failed("the VM is not protected right now"));
+        }
+        let yields = |on: bool| {
+            if let Some(p) = self.pairs.lock().unwrap().get_mut(&vm) {
+                p.yielding = on;
+            }
+        };
+        yields(true);
+        let deadline = Instant::now() + HAND_OVER_WAIT;
+        loop {
+            let current = self.cluster.get::<VmSpec>(vm).map_err(FtReason::failed)?;
+            let current = current.ok_or_else(|| FtReason::failed("the VM is gone"))?;
+            let ft = current.status.ft.unwrap_or_else(|| FtStatus::new(me));
+            if ft.primary != me && current.spec.node != Some(me) {
+                return Ok(());
+            }
+            if ft.primary == me && ft.state != FtState::Protected {
+                return Err(FtReason::failed("the VM lost its second copy meanwhile"));
+            }
+            if Instant::now() >= deadline {
+                yields(false);
+                return Err(FtReason::failed("the other node did not take over in time"));
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
         }
     }
 
@@ -1217,6 +1279,7 @@ impl FtManager {
                 left: None,
                 moved: false,
                 away: None,
+                yielding: false,
                 claimed: false,
             },
         );
@@ -1267,7 +1330,7 @@ impl FtManager {
     fn pairs_with(&self, peer: Uuid) -> Vec<FtBeat> {
         let seq = self.seq.fetch_add(1, Ordering::Relaxed) + 1;
         let pairs = self.pairs.lock().unwrap();
-        let with_peer = pairs.iter().filter(|(_, p)| p.peer == peer);
+        let with_peer = pairs.iter().filter(|(_, p)| p.peer == peer && !p.yielding);
         with_peer
             .map(|(vm, p)| FtBeat {
                 vm: *vm,
