@@ -1374,9 +1374,15 @@ async fn sdn_alerts_fire_from_node_state_and_observations() {
             install_defaults: false,
         },
     );
-    settle().await;
-    // 60초 전에는 pending
-    let (_, rule) = admin.get("/alert-rules/sdn-chassis-down").await;
+    // 60초 전에는 pending. 바쁜 기계에서는 엔진의 첫 평가가 늦을 수 있다.
+    let mut rule = Value::Null;
+    for _ in 0..200 {
+        rule = admin.get("/alert-rules/sdn-chassis-down").await.1;
+        if rule["status"]["active"][0]["state"] != Value::Null {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
     assert_eq!(rule["status"]["active"][0]["state"], "pending", "{rule}");
     assert_eq!(
         rule["status"]["active"][0]["subject"]["id"],
