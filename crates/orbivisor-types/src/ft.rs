@@ -38,6 +38,10 @@ pub struct FtStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false))]
     pub secondary: Option<Uuid>,
+    /// 보조 노드의 볼륨(`spec.disks` 순). 넘어가면 진 쪽의 디스크가 다음 보조의 것이 된다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub replicas: Vec<Uuid>,
     /// 보조였다가 이긴 노드에 아직 합치지 않은 쓰기가 있다. 합치기 전에는 VM을 켜지도 다시 이중화하지도 않는다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false))]
@@ -59,8 +63,12 @@ pub enum FtState {
     Protected,
     /// 상대를 잃고 `node`가 혼자 이어 간다.
     Solo { node: Uuid, reason: FtReason },
-    /// 사용자가 풀었다.
-    Paused,
+    /// 풀었다. `task`가 있으면 그 Task가 끝날 때까지고, 없으면 사용자가 다시 켤 때까지다.
+    Paused {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "openapi", schema(nullable = false))]
+        task: Option<Uuid>,
+    },
 }
 
 /// 보호되지 않는 까닭
@@ -74,6 +82,8 @@ pub enum FtReason {
     PeerLost,
     /// 박동은 이어지는데 두 QEMU의 이중화가 끊겼다(망, 상대 QEMU의 종료, 보조의 디스크 오류).
     LinkLost,
+    /// VM을 끄려고 풀었다.
+    Stopped,
     /// 두 쪽이 다 꺼져 이 노드의 디스크로 다시 켰다.
     Restarted,
     /// 보조 노드에 덧씌움을 둘 자리가 없다.
@@ -127,13 +137,14 @@ pub struct NodeFt {
 /// 기록을 바꾸는 일
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FtEvent {
-    /// 이중화를 시작한다.
+    /// 이중화를 시작한다. `replicas`는 보조 노드의 볼륨(`spec.disks` 순)
     Seed {
         secondary: Uuid,
+        replicas: Vec<Uuid>,
     },
     /// 첫 체크포인트가 끝났고 보조의 손님이 나아간다.
     Protect,
-    /// `node`가 혼자 이어 가겠다. `disks`는 이긴 뒤 합칠 `node`의 볼륨(주는 비운다)
+    /// `node`가 혼자 이어 가겠다. `disks`는 지금 `spec.disks`의 볼륨: 보조가 이기면 이것이 다음 보조의 디스크가 된다.
     Claim {
         node: Uuid,
         disks: Vec<Uuid>,
@@ -142,8 +153,16 @@ pub enum FtEvent {
     /// 덧씌움을 다 합쳤다.
     Merged,
     Fail(FtReason),
-    Pause,
-    Resume,
+    /// 푼다. Task가 풀 때는 자기 id를 적는다.
+    Pause {
+        task: Option<Uuid>,
+    },
+    /// `task`가 푼 것을(없으면 사용자가 푼 것을) 되돌린다.
+    Resume {
+        task: Option<Uuid>,
+    },
+    /// HA나 관리자가 VM을 옮긴 노드가 자기를 주로 적는다. 부르는 쪽이 `spec.node`를 확인한다.
+    Rehome,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -170,6 +189,7 @@ impl FtStatus {
             },
             primary,
             secondary: None,
+            replicas: Vec::new(),
             overlay: None,
             last_failover: None,
         }
@@ -203,18 +223,48 @@ pub fn step(cur: &FtStatus, by: Uuid, epoch: u64, ev: &FtEvent) -> Result<FtStat
         if by != cur.primary {
             next.primary = by;
             next.secondary = Some(cur.primary);
-            next.overlay = (!disks.is_empty()).then(|| FtOverlay {
+            next.overlay = (!cur.replicas.is_empty()).then(|| FtOverlay {
                 node: by,
-                disks: disks.clone(),
+                disks: cur.replicas.clone(),
             });
+            next.replicas = disks.clone();
         }
+        return Ok(next);
+    }
+    if *ev == FtEvent::Rehome {
+        if by == cur.primary {
+            return Err(FtRefusal::WrongState);
+        }
+        if cur.overlay.is_some() {
+            return Err(FtRefusal::MergePending);
+        }
+        match cur.state {
+            // 살아남은 쪽이 이겨야 한다. 옮겨서 켜면 두 벌이 된다.
+            FtState::Protected => return Err(FtRefusal::WrongState),
+            // 푼 것은 옮겨도 푼 것이다.
+            FtState::Paused { .. } => {}
+            FtState::Unprotected { .. } | FtState::Seeding | FtState::Solo { .. } => {
+                next.state = FtState::Unprotected {
+                    reason: FtReason::Waiting,
+                }
+            }
+        }
+        next.epoch += 1;
+        next.primary = by;
+        next.secondary = None;
         return Ok(next);
     }
     if by != cur.primary {
         return Err(FtRefusal::NotYours);
     }
     match (&cur.state, ev) {
-        (FtState::Unprotected { .. } | FtState::Solo { .. }, FtEvent::Seed { secondary }) => {
+        (
+            FtState::Unprotected { .. } | FtState::Solo { .. },
+            FtEvent::Seed {
+                secondary,
+                replicas,
+            },
+        ) => {
             if *secondary == by {
                 return Err(FtRefusal::NotYours);
             }
@@ -224,6 +274,7 @@ pub fn step(cur: &FtStatus, by: Uuid, epoch: u64, ev: &FtEvent) -> Result<FtStat
             next.epoch += 1;
             next.state = FtState::Seeding;
             next.secondary = Some(*secondary);
+            next.replicas = replicas.clone();
         }
         (FtState::Seeding, FtEvent::Protect) => next.state = FtState::Protected,
         (_, FtEvent::Merged) if cur.overlay.is_some() => next.overlay = None,
@@ -235,12 +286,16 @@ pub fn step(cur: &FtStatus, by: Uuid, epoch: u64, ev: &FtEvent) -> Result<FtStat
                 reason: reason.clone(),
             }
         }
-        (FtState::Paused, FtEvent::Resume) => {
+        // 그 사이 사용자가 풀었으면 Task가 끝나도 풀린 채로 둔다.
+        (FtState::Paused { task: by }, FtEvent::Resume { task }) if by == task => {
             next.state = FtState::Unprotected {
                 reason: FtReason::Waiting,
             }
         }
-        (state, FtEvent::Pause) if *state != FtState::Paused => next.state = FtState::Paused,
+        (FtState::Paused { task: None }, FtEvent::Pause { .. }) => {
+            return Err(FtRefusal::WrongState);
+        }
+        (_, FtEvent::Pause { task }) => next.state = FtState::Paused { task: *task },
         _ => return Err(FtRefusal::WrongState),
     }
     Ok(next)
@@ -291,12 +346,23 @@ mod tests {
     const B: Uuid = Uuid::from_u128(2);
     const C: Uuid = Uuid::from_u128(3);
     const VOL: Uuid = Uuid::from_u128(9);
+    const DISK: Uuid = Uuid::from_u128(8);
+    const TASK: Uuid = Uuid::from_u128(7);
+    const USER: FtState = FtState::Paused { task: None };
+
+    fn seed(secondary: Uuid) -> FtEvent {
+        FtEvent::Seed {
+            secondary,
+            replicas: vec![VOL],
+        }
+    }
 
     fn at(state: FtState) -> FtStatus {
         FtStatus {
             epoch: 5,
             state,
             secondary: Some(B),
+            replicas: vec![VOL],
             ..FtStatus::new(A)
         }
     }
@@ -312,7 +378,7 @@ mod tests {
         FtState::Unprotected { reason }
     }
 
-    /// 상태 다섯과 사건 일곱의 모든 짝(주가 한다)
+    /// 상태 여섯과 사건 아홉의 모든 짝(주가 한다)
     #[test]
     fn every_state_and_event_pair() {
         use FtRefusal::{NotProtected, WrongState};
@@ -321,10 +387,11 @@ mod tests {
             FtState::Seeding,
             FtState::Protected,
             solo(A),
-            FtState::Paused,
+            USER,
+            FtState::Paused { task: Some(TASK) },
         ];
         let events = [
-            FtEvent::Seed { secondary: C },
+            seed(C),
             FtEvent::Protect,
             FtEvent::Claim {
                 node: A,
@@ -333,13 +400,16 @@ mod tests {
             },
             FtEvent::Merged,
             FtEvent::Fail(FtReason::NoRoom),
-            FtEvent::Pause,
-            FtEvent::Resume,
+            FtEvent::Pause { task: None },
+            FtEvent::Resume { task: None },
+            FtEvent::Pause { task: Some(TASK) },
+            FtEvent::Rehome,
         ];
         let failed = || Ok((5, unprotected(FtReason::NoRoom)));
         let seeded = || Ok((6, FtState::Seeding));
-        let paused = || Ok((5, FtState::Paused));
-        let want: [[Result<(u64, FtState), FtRefusal>; 7]; 5] = [
+        let paused = || Ok((5, USER));
+        let by_task = || Ok((5, FtState::Paused { task: Some(TASK) }));
+        let want: [[Result<(u64, FtState), FtRefusal>; 9]; 6] = [
             // 보호되지 않음
             [
                 seeded(),
@@ -348,6 +418,8 @@ mod tests {
                 Err(WrongState),
                 failed(),
                 paused(),
+                Err(WrongState),
+                by_task(),
                 Err(WrongState),
             ],
             // 옮기는 중
@@ -359,6 +431,8 @@ mod tests {
                 failed(),
                 paused(),
                 Err(WrongState),
+                by_task(),
+                Err(WrongState),
             ],
             // 보호됨: 실패로는 풀리지 않는다. 혼자 이어 가려면 이겨야 한다.
             [
@@ -368,6 +442,8 @@ mod tests {
                 Err(WrongState),
                 Err(WrongState),
                 paused(),
+                Err(WrongState),
+                by_task(),
                 Err(WrongState),
             ],
             // 혼자
@@ -379,8 +455,10 @@ mod tests {
                 failed(),
                 paused(),
                 Err(WrongState),
+                by_task(),
+                Err(WrongState),
             ],
-            // 풀림
+            // 사용자가 풂
             [
                 Err(WrongState),
                 Err(WrongState),
@@ -389,6 +467,20 @@ mod tests {
                 Err(WrongState),
                 Err(WrongState),
                 Ok((5, unprotected(FtReason::Waiting))),
+                Err(WrongState),
+                Err(WrongState),
+            ],
+            // Task가 풂
+            [
+                Err(WrongState),
+                Err(WrongState),
+                Err(NotProtected),
+                Err(WrongState),
+                Err(WrongState),
+                paused(),
+                Err(WrongState),
+                by_task(),
+                Err(WrongState),
             ],
         ];
         for (state, row) in states.iter().zip(want) {
@@ -408,7 +500,7 @@ mod tests {
         };
         let cur = at(FtState::Protected);
         // 보조가 먼저
-        let won = step(&cur, B, 5, &claim(B, vec![VOL])).unwrap();
+        let won = step(&cur, B, 5, &claim(B, vec![DISK])).unwrap();
         assert_eq!((won.primary, won.secondary), (B, Some(A)));
         assert_eq!(won.state, solo(B));
         assert_eq!(
@@ -426,8 +518,9 @@ mod tests {
         let won = step(&cur, A, 5, &claim(A, vec![])).unwrap();
         assert_eq!((won.primary, won.secondary), (A, Some(B)));
         assert_eq!(won.overlay, None);
+        assert_eq!(won.replicas, [VOL]);
         assert_eq!(
-            step(&won, B, 5, &claim(B, vec![VOL])),
+            step(&won, B, 5, &claim(B, vec![DISK])),
             Err(FtRefusal::Stale { current: 6 })
         );
     }
@@ -457,10 +550,7 @@ mod tests {
             step(&at(FtState::Seeding), B, 5, &FtEvent::Protect),
             Err(FtRefusal::NotYours)
         );
-        assert_eq!(
-            step(&at(solo(A)), A, 5, &FtEvent::Seed { secondary: A }),
-            Err(FtRefusal::NotYours)
-        );
+        assert_eq!(step(&at(solo(A)), A, 5, &seed(A)), Err(FtRefusal::NotYours));
     }
 
     #[test]
@@ -476,13 +566,13 @@ mod tests {
             },
         )
         .unwrap();
-        let seed = FtEvent::Seed { secondary: A };
+        let seed = seed(A);
         assert_eq!(step(&won, B, 6, &seed), Err(FtRefusal::MergePending));
         // 풀거나 실패해도 합칠 것은 남는다.
-        let paused = step(&won, B, 6, &FtEvent::Pause).unwrap();
+        let paused = step(&won, B, 6, &FtEvent::Pause { task: None }).unwrap();
         assert_eq!(paused.overlay, won.overlay);
         let merged = step(&paused, B, 6, &FtEvent::Merged).unwrap();
-        assert_eq!((merged.overlay, merged.state), (None, FtState::Paused));
+        assert_eq!((merged.overlay, merged.state), (None, USER));
         let merged = step(&won, B, 6, &FtEvent::Merged).unwrap();
         assert_eq!(merged.state, solo(B));
         let seeding = step(&merged, B, 6, &seed).unwrap();
@@ -492,13 +582,82 @@ mod tests {
     /// 앞 회차에서 늦게 온 기록이 다음 회차에 닿지 않는다.
     #[test]
     fn a_late_protect_from_the_last_round_is_stale() {
-        let seed = FtEvent::Seed { secondary: B };
+        let seed = seed(B);
         let first = step(&FtStatus::new(A), A, 0, &seed).unwrap();
         let failed = step(&first, A, 1, &FtEvent::Fail(FtReason::PeerLost)).unwrap();
         let second = step(&failed, A, 1, &seed).unwrap();
         assert_eq!(
             step(&second, A, 1, &FtEvent::Protect),
             Err(FtRefusal::Stale { current: 2 })
+        );
+    }
+
+    /// 이긴 쪽은 자기 볼륨을 합치고, 진 쪽의 디스크가 다음 보조의 디스크가 된다.
+    #[test]
+    fn the_winner_swaps_the_disks() {
+        let claim = FtEvent::Claim {
+            node: B,
+            disks: vec![DISK],
+            reason: FtReason::PeerLost,
+        };
+        let won = step(&at(FtState::Protected), B, 5, &claim).unwrap();
+        assert_eq!(won.overlay.map(|o| (o.node, o.disks)), Some((B, vec![VOL])));
+        assert_eq!(won.replicas, [DISK]);
+    }
+
+    /// 사용자가 푼 것은 Task가 덮지도 되돌리지도 못한다.
+    #[test]
+    fn a_task_does_not_take_over_a_user_pause() {
+        let other = Some(Uuid::from_u128(6));
+        let task = Some(TASK);
+        let go = |from: &FtState, ev| step(&at(from.clone()), A, 5, &ev).map(|s| s.state);
+        let wrong = Err(FtRefusal::WrongState);
+        assert_eq!(go(&USER, FtEvent::Pause { task }), wrong);
+        assert_eq!(go(&USER, FtEvent::Resume { task }), wrong);
+        let held = FtState::Paused { task };
+        assert_eq!(go(&held, FtEvent::Pause { task: None }), Ok(USER));
+        assert_eq!(go(&held, FtEvent::Resume { task: None }), wrong);
+        assert_eq!(go(&held, FtEvent::Resume { task: other }), wrong);
+        assert_eq!(
+            go(&held, FtEvent::Resume { task }),
+            Ok(unprotected(FtReason::Waiting))
+        );
+        // 다음 Task는 이어받는다.
+        let next = FtState::Paused { task: other };
+        assert_eq!(go(&held, FtEvent::Pause { task: other }), Ok(next));
+    }
+
+    /// 새 노드는 누가 돌리는지가 정해진 뒤에만 주가 된다. 다른 노드에 남은 볼륨은 잊지 않는다.
+    #[test]
+    fn rehoming_needs_a_settled_record() {
+        let waiting = unprotected(FtReason::Waiting);
+        for (state, want) in [
+            (unprotected(FtReason::NoRoom), waiting.clone()),
+            (FtState::Seeding, waiting.clone()),
+            (solo(A), waiting),
+            (USER, USER),
+        ] {
+            let got = step(&at(state), C, 5, &FtEvent::Rehome).unwrap();
+            let want = FtStatus {
+                epoch: 6,
+                primary: C,
+                secondary: None,
+                ..at(want)
+            };
+            assert_eq!(got, want);
+        }
+        assert_eq!(
+            step(&at(FtState::Protected), C, 5, &FtEvent::Rehome),
+            Err(FtRefusal::WrongState)
+        );
+        let mut unmerged = at(solo(A));
+        unmerged.overlay = Some(FtOverlay {
+            node: A,
+            disks: vec![DISK],
+        });
+        assert_eq!(
+            step(&unmerged, C, 5, &FtEvent::Rehome),
+            Err(FtRefusal::MergePending)
         );
     }
 

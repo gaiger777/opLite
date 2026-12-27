@@ -111,7 +111,7 @@ async fn the_worker_never_writes_the_record_back() {
     vm.status.ft = Some(protected.clone());
     let won = FtStatus {
         epoch: 5,
-        state: FtState::Paused,
+        state: FtState::Paused { task: None },
         ..protected
     };
     *guard.writes.lock().unwrap() = Some((env.cluster.clone(), won.clone()));

@@ -17,6 +17,7 @@ use orbivisor_peer::{FtBeat, FtSource};
 use orbivisor_reconciler::FtGuard;
 use orbivisor_types::ft::{FtEvent, FtFailover, FtReason, FtRefusal, FtState, FtStatus, step};
 use orbivisor_types::runtime::{NicBackend, VmRuntimeSpec};
+use orbivisor_types::storage::VolumeSpec;
 use orbivisor_types::vm::VmSpec;
 use tokio::time::Instant;
 use uuid::Uuid;
@@ -254,6 +255,19 @@ impl FtManager {
         Ok(self.cluster.get::<VmSpec>(vm)?.and_then(|v| v.status.ft))
     }
 
+    /// `spec.disks`의 볼륨. 하나라도 찾지 못하면 비운다: 다음에 이중화할 때 새로 만들면 되고, 이어 가기를 막을 까닭은 아니다.
+    fn disks(&self, vm: Uuid) -> Result<Vec<Uuid>, ClusterError> {
+        let disks = self.cluster.get::<VmSpec>(vm)?.map(|v| v.spec.disks);
+        let mut ids = Vec::new();
+        for disk in disks.unwrap_or_default() {
+            match self.cluster.get_by_name::<VolumeSpec>(&disk.volume)? {
+                Some(volume) => ids.push(volume.id),
+                None => return Ok(Vec::new()),
+            }
+        }
+        Ok(ids)
+    }
+
     /// 데몬이 다시 떴을 때 맡았던 보조의 자리로 돌아간다. 기록이 더는 가리키지 않는 보조는 치운다. 주는 reconciler가 다시 붙은 뒤 알린다
     /// ([`FtGuard::running`]).
     pub async fn resume(&self) {
@@ -443,11 +457,10 @@ impl FtManager {
             Some(Contact::Lost) => self.set_gate(&guest, Gate::Closed).await,
             Some(Contact::Claim) => {
                 self.set_gate(&guest, Gate::Closed).await?;
-                let disks = guest.seat.clone().unwrap_or_default();
                 let reason = self.claiming(vm);
                 let claim = FtEvent::Claim {
                     node: me,
-                    disks,
+                    disks: self.disks(vm).map_err(RecordError::from)?,
                     reason: reason.clone(),
                 };
                 match self.record(vm, ft.epoch, claim).await {
@@ -579,7 +592,7 @@ impl FtManager {
         }
         let claim = FtEvent::Claim {
             node: self.cluster.id().0,
-            disks: Vec::new(),
+            disks: self.disks(vm).map_err(|e| e.to_string())?,
             reason: FtReason::Restarted,
         };
         match self.record(vm, ft.epoch, claim).await {
@@ -716,8 +729,11 @@ impl FtManager {
             if won || tried.as_ref() == Some(&ft) {
                 return Ok(ft);
             }
+            if ev == FtEvent::Rehome && current.spec.node != Some(me) {
+                return Err(FtRefusal::NotYours.into());
+            }
             let mut next = step(&ft, me, epoch, &ev)?;
-            if next.primary != ft.primary {
+            if next.primary != ft.primary && matches!(ev, FtEvent::Claim { .. }) {
                 let now = SystemTime::now().duration_since(UNIX_EPOCH);
                 next.last_failover = Some(FtFailover {
                     at: now.map_or(0, |d| d.as_millis() as u64),

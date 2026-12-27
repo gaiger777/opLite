@@ -18239,6 +18239,9 @@ export interface components {
             code: "link-lost";
         } | {
             /** @enum {string} */
+            code: "stopped";
+        } | {
+            /** @enum {string} */
             code: "restarted";
         } | {
             /** @enum {string} */
@@ -18270,6 +18273,8 @@ export interface components {
         } | {
             /** @enum {string} */
             kind: "paused";
+            /** Format: uuid */
+            task?: string;
         };
         /** @description 이중화의 기록(`VmStatus.ft`). [`step`]을 거쳐서만 바꾼다. */
         FtStatus: {
@@ -18286,6 +18291,8 @@ export interface components {
              * @description VM을 돌리는(밖으로 말하는) 노드
              */
             primary: string;
+            /** @description 보조 노드의 볼륨(`spec.disks` 순). 넘어가면 진 쪽의 디스크가 다음 보조의 것이 된다. */
+            replicas?: string[];
             /** Format: uuid */
             secondary?: string;
             state: components["schemas"]["FtState"];

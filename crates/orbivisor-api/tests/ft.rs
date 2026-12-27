@@ -22,6 +22,7 @@ use orbivisor_peer::FtBeat;
 use orbivisor_reconciler::FtGuard;
 use orbivisor_types::ft::{FtEvent, FtOverlay, FtReason, FtRefusal, FtState, FtStatus};
 use orbivisor_types::runtime::{NicBackend, RuntimeNic, VmRuntimeSpec};
+use orbivisor_types::storage::Volume;
 use orbivisor_types::vm::{Vm, VmSpec};
 use reqwest::StatusCode;
 use serde_json::json;
@@ -29,6 +30,7 @@ use tempfile::TempDir;
 use tokio::sync::{Semaphore, mpsc};
 use uuid::Uuid;
 
+/// 보조의 볼륨
 const VOL: Uuid = Uuid::from_u128(9);
 
 fn id(n: u64) -> NodeId {
@@ -40,6 +42,8 @@ struct Rig {
     router: MemRouter,
     nodes: Vec<Arc<Cluster>>,
     vm: Uuid,
+    /// `spec.disks`의 볼륨
+    disk: Uuid,
     _dirs: Vec<TempDir>,
 }
 
@@ -67,14 +71,19 @@ impl Rig {
         nodes[0].initialize(members.collect()).await.unwrap();
         let mut spec = vm_request("ft")["spec"].clone();
         spec["ft"] = json!({});
+        spec["disks"] = json!([{ "volume": "a", "bus": "virtio-blk" }]);
         let vm: Vm = Vm::new("ft", serde_json::from_value(spec).unwrap());
+        let volume = json!({ "pool": "p", "size_bytes": 1 << 20, "format": "raw" });
+        let volume = Volume::new("a", serde_json::from_value(volume).unwrap());
         let rig = Self {
             router,
             nodes,
             vm: vm.id,
+            disk: volume.id,
             _dirs: dirs,
         };
         rig.leader(&[1, 2, 3]).await;
+        rig.nodes[0].create(&volume).await.unwrap();
         let at = rig.nodes[0].create(&vm).await.unwrap();
         rig.all_at(at).await;
         rig
@@ -107,6 +116,7 @@ impl Rig {
             epoch,
             state,
             secondary: Some(id(2).0),
+            replicas: vec![VOL],
             ..FtStatus::new(id(1).0)
         };
         self.write(ft.clone()).await;
@@ -144,7 +154,7 @@ impl Rig {
 fn claim(n: u64) -> FtEvent {
     FtEvent::Claim {
         node: id(n).0,
-        disks: if n == 2 { vec![VOL] } else { vec![] },
+        disks: vec![],
         reason: FtReason::PeerLost,
     }
 }
@@ -206,7 +216,7 @@ async fn a_node_cannot_claim_for_another() {
     assert_eq!(rig.ft(1), before);
     let none = rig
         .manager(1)
-        .record(Uuid::now_v7(), 0, FtEvent::Pause)
+        .record(Uuid::now_v7(), 0, FtEvent::Pause { task: None })
         .await;
     assert!(matches!(none, Err(RecordError::NoRecord)), "{none:?}");
 }
@@ -243,6 +253,33 @@ async fn asking_again_after_a_lost_reply_still_wins() {
     let b = rig.manager(2);
     let won = b.record(rig.vm, 4, claim(2)).await.unwrap();
     assert_eq!(b.record(rig.vm, 4, claim(2)).await.unwrap(), won);
+}
+
+/// 옮겨 온 노드만 자기를 주로 적고, 그것은 넘어간 것이 아니다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn only_the_node_of_the_vm_rehomes() {
+    let rig = Rig::start().await;
+    let waiting = FtState::Unprotected {
+        reason: FtReason::Waiting,
+    };
+    rig.put(4, waiting.clone()).await;
+    let c = rig.manager(3);
+    let got = c.record(rig.vm, 4, FtEvent::Rehome).await;
+    assert!(
+        matches!(got, Err(RecordError::Refused(FtRefusal::NotYours))),
+        "{got:?}"
+    );
+    let vm = rig.nodes[0].get::<VmSpec>(rig.vm).unwrap().unwrap();
+    let spec = VmSpec {
+        node: Some(id(3).0),
+        ..vm.spec
+    };
+    let write = rig.nodes[0].update_spec(rig.vm, Some(vm.revision), vm.labels, &spec);
+    let at = write.await.unwrap();
+    rig.all_at(at).await;
+    let got = c.record(rig.vm, 4, FtEvent::Rehome).await.unwrap();
+    assert_eq!((got.epoch, got.primary, got.state), (5, id(3).0, waiting));
+    assert_eq!(got.last_failover, None);
 }
 
 fn beat(vm: Uuid, epoch: u64, seq: u64) -> [FtBeat; 1] {
@@ -586,6 +623,7 @@ async fn one_order(
         epoch: 4,
         state: FtState::Protected,
         secondary: Some(id(2).0),
+        replicas: vec![VOL],
         ..FtStatus::new(id(1).0)
     };
     vm.status.ft = Some(ft.clone());
@@ -795,7 +833,7 @@ async fn an_orphan_secondary_is_removed() {
         (4, FtState::Seeding, 4, true),
         (3, failed.clone(), 4, true),
         (4, failed, 4, false),
-        (4, FtState::Paused, 4, false),
+        (4, FtState::Paused { task: None }, 4, false),
         (5, solo(1), 4, false),
         (6, FtState::Protected, 4, false),
     ] {
@@ -832,9 +870,11 @@ async fn an_orphan_secondary_is_removed() {
         secondary: Some(id(1).0),
         epoch: 5,
         state: solo(2),
+        replicas: vec![],
         last_failover: None,
     };
-    for (state, runs) in [(solo(2), false), (solo(2), true), (FtState::Paused, true)] {
+    let paused = FtState::Paused { task: None };
+    for (state, runs) in [(solo(2), false), (solo(2), true), (paused, true)] {
         rig.write(FtStatus {
             state,
             ..won.clone()
@@ -922,6 +962,8 @@ async fn a_loser_that_wakes_up_dies() {
     assert!(on_a.side(vm).open, "멈춘 데몬은 막지 못한다");
     // 혼자가 된 쪽의 문은 데몬이 새로 고치지 않아도 열려 있다.
     assert!(!on_b.side(vm).timed && on_a.side(vm).timed);
+    // 진 쪽의 디스크가 다음 보조의 디스크다.
+    assert_eq!(rig.ft(2).replicas, [rig.disk]);
     tokio::time::sleep(BEAT_EVERY * 3).await;
     assert!(on_b.refreshed.lock().unwrap().is_empty());
 
@@ -1089,7 +1131,7 @@ async fn letting_go_is_finished_even_after_a_failure() {
     let failed = FtState::Unprotected {
         reason: FtReason::NoRoom,
     };
-    for state in [FtState::Paused, failed] {
+    for state in [FtState::Paused { task: None }, failed] {
         rig.put(4, state.clone()).await;
         let (a, on_a) = fake(&rig, 1);
         a.running(&runtime(rig.vm));
