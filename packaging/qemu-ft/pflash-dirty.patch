@@ -1,0 +1,32 @@
+pflash: mark programmed and erased flash dirty
+
+The device changes its storage directly, so a guest that writes a UEFI variable
+after the first migration pass leaves the destination (the COLO secondary) with
+the old flash contents.
+
+--- a/hw/block/pflash_cfi01.c
++++ b/hw/block/pflash_cfi01.c
+@@ -419,6 +419,7 @@
+     trace_pflash_write_block_flush(pfl->name);
+     memcpy(pfl->storage + pfl->blk_offset, pfl->blk_bytes,
+            pfl->writeblock_size);
++    memory_region_set_dirty(&pfl->mem, pfl->blk_offset, pfl->writeblock_size);
+     pflash_update(pfl, pfl->blk_offset, pfl->writeblock_size);
+     pfl->blk_offset = -1;
+ }
+@@ -490,6 +491,7 @@
+ 
+             if (!pfl->ro) {
+                 memset(p + offset, 0xff, pfl->sector_len);
++                memory_region_set_dirty(&pfl->mem, offset, pfl->sector_len);
+                 pflash_update(pfl, offset, pfl->sector_len);
+             } else {
+                 pfl->status |= 0x20; /* Block erase error */
+@@ -537,6 +539,7 @@
+             trace_pflash_write(pfl->name, "single byte program (1)");
+             if (!pfl->ro) {
+                 pflash_data_write(pfl, offset, value, width, be);
++                memory_region_set_dirty(&pfl->mem, offset, width);
+                 pflash_update(pfl, offset, width);
+             } else {
+                 pfl->status |= 0x10; /* Programming error */

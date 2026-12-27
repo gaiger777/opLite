@@ -15108,6 +15108,11 @@ export interface components {
                  *     트리에 산다.
                  */
                 folder?: string;
+                /**
+                 * @description 무중단 이중화(계획 177): 있으면 두 노드에서 함께 돌려 한쪽을 잃어도 재부팅 없이 이어 간다. 함께 쓸 수 없는 칸은
+                 *     [`VmSpec::ft_conflicts`]. 없으면 쓰지 않아 옛 노드도 VM을 푼다(넣기는 기능 `vm-ft` 뒤).
+                 */
+                ft?: components["schemas"]["VmFt"];
                 /** @description passthrough GPU 지표를 게스트 에이전트(`nvidia-smi`)로 읽기(계획 94 §10.1). 거짓이면 쓰지 않는다. */
                 gpu_guest_metrics?: boolean;
                 /**
@@ -18198,6 +18203,85 @@ export interface components {
         ForgetPorts: {
             /** @description 잊을 포트 이름(1~64개) */
             ports: string[];
+        };
+        /** @description 마지막으로 넘어간 일 */
+        FtFailover: {
+            /**
+             * Format: int64
+             * @description 유닉스 ms
+             */
+            at: number;
+            /** Format: uuid */
+            from: string;
+            /** Format: uuid */
+            to: string;
+            /**
+             * Format: int64
+             * @description 상대에게서 마지막으로 들은 때부터 이어 가기로 기록하기까지
+             */
+            took_ms: number;
+        };
+        /** @description 합칠 것이 남은 노드와 그 볼륨 */
+        FtOverlay: {
+            disks: string[];
+            /** Format: uuid */
+            node: string;
+        };
+        /** @description 보호되지 않는 까닭 */
+        FtReason: {
+            /** @enum {string} */
+            code: "waiting";
+        } | {
+            /** @enum {string} */
+            code: "peer-lost";
+        } | {
+            /** @enum {string} */
+            code: "no-room";
+        } | {
+            /** @enum {string} */
+            code: "guest-stalled";
+        } | {
+            /** @enum {string} */
+            code: "failed";
+            message: string;
+        };
+        FtState: {
+            /** @enum {string} */
+            kind: "unprotected";
+            reason: components["schemas"]["FtReason"];
+        } | {
+            /** @enum {string} */
+            kind: "seeding";
+        } | {
+            /** @enum {string} */
+            kind: "protected";
+        } | {
+            /** @enum {string} */
+            kind: "solo";
+            /** Format: uuid */
+            node: string;
+        } | {
+            /** @enum {string} */
+            kind: "paused";
+        };
+        /** @description 이중화의 기록(`VmStatus.ft`). [`step`]을 거쳐서만 바꾼다. */
+        FtStatus: {
+            /**
+             * Format: int64
+             * @description 회차. 이중화를 시작할 때와 한쪽이 혼자 이어 갈 때 늘고 줄지 않는다.
+             */
+            epoch: number;
+            last_failover?: components["schemas"]["FtFailover"];
+            /** @description 보조였다가 이긴 노드에 아직 합치지 않은 쓰기가 있다. 합치기 전에는 VM을 켜지도 다시 이중화하지도 않는다. */
+            overlay?: components["schemas"]["FtOverlay"];
+            /**
+             * Format: uuid
+             * @description VM을 돌리는(밖으로 말하는) 노드
+             */
+            primary: string;
+            /** Format: uuid */
+            secondary?: string;
+            state: components["schemas"]["FtState"];
         };
         /** @description 가득 차는 날의 80 % 예측 구간 */
         FullRange: {
@@ -22802,6 +22886,8 @@ export interface components {
                      *     알릴 때만 쓴다. 없으면(관측 없음·옛 노드·macOS·위트니스) 수집하지 않는다. 옛 노드는 무시한다.
                      */
                     flows?: components["schemas"]["NodeFlows"];
+                    /** @description FT VM을 돌릴 수 있는지(계획 177). 없으면(macOS·위트니스·옛 노드) 돌리지 못한다. 옛 노드는 무시한다. */
+                    ft?: components["schemas"]["NodeFt"];
                     /**
                      * @description 찾은 GPU(계획 94 §4.2 — PCI·IOMMU·vfio·NVIDIA·MIG·SR-IOV). 노드가 바뀔 때만, 모든 노드가 `gpu`를 알릴 때만 쓴다.
                      *     GPU가 없으면(옛 노드·macOS·위트니스·GPU 없음) None이고 빈 목록이 아니다. 옛 노드는 무시한다.
@@ -23594,6 +23680,11 @@ export interface components {
                      *     트리에 산다.
                      */
                     folder?: string;
+                    /**
+                     * @description 무중단 이중화(계획 177): 있으면 두 노드에서 함께 돌려 한쪽을 잃어도 재부팅 없이 이어 간다. 함께 쓸 수 없는 칸은
+                     *     [`VmSpec::ft_conflicts`]. 없으면 쓰지 않아 옛 노드도 VM을 푼다(넣기는 기능 `vm-ft` 뒤).
+                     */
+                    ft?: components["schemas"]["VmFt"];
                     /** @description passthrough GPU 지표를 게스트 에이전트(`nvidia-smi`)로 읽기(계획 94 §10.1). 거짓이면 쓰지 않는다. */
                     gpu_guest_metrics?: boolean;
                     /**
@@ -23704,6 +23795,11 @@ export interface components {
                     firmware_node?: string;
                     /** @description 다른 클러스터로 옮기는 중(계획 90 설계 §8.1 2). 원본 노드의 옮기기 Task가 쓰고 지운다. 없으면 쓰지 않는다. */
                     fleet_move?: components["schemas"]["FleetMove"];
+                    /**
+                     * @description 무중단 이중화의 기록(계획 177). [`crate::ft::step`]을 거쳐 리비전 확인으로만 바꾼다. 없으면 쓰지 않는다. 옛 노드는 이 필드를
+                     *     무시한다.
+                     */
+                    ft?: components["schemas"]["FtStatus"];
                     /** @description 켠 노드가 준 GPU(계획 94 §6.2). `running`과 함께 쓰고 QEMU가 없어지면 지운다. 비면 쓰지 않는다. */
                     gpus?: components["schemas"]["GpuAssignment"][];
                     /**
@@ -26052,6 +26148,16 @@ export interface components {
             node: string;
             vcpus_alloc: components["schemas"]["Trend"];
         };
+        /** @description 노드가 FT VM을 돌릴 수 있는지(`NodeStatus.ft`) */
+        NodeFt: {
+            /** @description 하드웨어 가상화 없이 돌리게 설정한 시험용 노드 */
+            emulated?: boolean;
+            /** @description FT용 QEMU의 판. 두 노드가 같아야 한다. */
+            qemu?: string;
+            ready: boolean;
+            /** @description 돌릴 수 없는 까닭 */
+            reason?: string;
+        };
         /** @description 노드 GPU 설정(`NodeSpec.gpu`, 설계 §5.4) */
         NodeGpuConfig: {
             /** @description 이 노드에서 GPU로 쓰지 않을 장치(호스트 콘솔 따위) */
@@ -26989,6 +27095,8 @@ export interface components {
              *     알릴 때만 쓴다. 없으면(관측 없음·옛 노드·macOS·위트니스) 수집하지 않는다. 옛 노드는 무시한다.
              */
             flows?: components["schemas"]["NodeFlows"];
+            /** @description FT VM을 돌릴 수 있는지(계획 177). 없으면(macOS·위트니스·옛 노드) 돌리지 못한다. 옛 노드는 무시한다. */
+            ft?: components["schemas"]["NodeFt"];
             /**
              * @description 찾은 GPU(계획 94 §4.2 — PCI·IOMMU·vfio·NVIDIA·MIG·SR-IOV). 노드가 바뀔 때만, 모든 노드가 `gpu`를 알릴 때만 쓴다.
              *     GPU가 없으면(옛 노드·macOS·위트니스·GPU 없음) None이고 빈 목록이 아니다. 옛 노드는 무시한다.
@@ -31756,6 +31864,8 @@ export interface components {
                  *     알릴 때만 쓴다. 없으면(관측 없음·옛 노드·macOS·위트니스) 수집하지 않는다. 옛 노드는 무시한다.
                  */
                 flows?: components["schemas"]["NodeFlows"];
+                /** @description FT VM을 돌릴 수 있는지(계획 177). 없으면(macOS·위트니스·옛 노드) 돌리지 못한다. 옛 노드는 무시한다. */
+                ft?: components["schemas"]["NodeFt"];
                 /**
                  * @description 찾은 GPU(계획 94 §4.2 — PCI·IOMMU·vfio·NVIDIA·MIG·SR-IOV). 노드가 바뀔 때만, 모든 노드가 `gpu`를 알릴 때만 쓴다.
                  *     GPU가 없으면(옛 노드·macOS·위트니스·GPU 없음) None이고 빈 목록이 아니다. 옛 노드는 무시한다.
@@ -32695,6 +32805,11 @@ export interface components {
                  *     트리에 산다.
                  */
                 folder?: string;
+                /**
+                 * @description 무중단 이중화(계획 177): 있으면 두 노드에서 함께 돌려 한쪽을 잃어도 재부팅 없이 이어 간다. 함께 쓸 수 없는 칸은
+                 *     [`VmSpec::ft_conflicts`]. 없으면 쓰지 않아 옛 노드도 VM을 푼다(넣기는 기능 `vm-ft` 뒤).
+                 */
+                ft?: components["schemas"]["VmFt"];
                 /** @description passthrough GPU 지표를 게스트 에이전트(`nvidia-smi`)로 읽기(계획 94 §10.1). 거짓이면 쓰지 않는다. */
                 gpu_guest_metrics?: boolean;
                 /**
@@ -32805,6 +32920,11 @@ export interface components {
                 firmware_node?: string;
                 /** @description 다른 클러스터로 옮기는 중(계획 90 설계 §8.1 2). 원본 노드의 옮기기 Task가 쓰고 지운다. 없으면 쓰지 않는다. */
                 fleet_move?: components["schemas"]["FleetMove"];
+                /**
+                 * @description 무중단 이중화의 기록(계획 177). [`crate::ft::step`]을 거쳐 리비전 확인으로만 바꾼다. 없으면 쓰지 않는다. 옛 노드는 이 필드를
+                 *     무시한다.
+                 */
+                ft?: components["schemas"]["FtStatus"];
                 /** @description 켠 노드가 준 GPU(계획 94 §6.2). `running`과 함께 쓰고 QEMU가 없어지면 지운다. 비면 쓰지 않는다. */
                 gpus?: components["schemas"]["GpuAssignment"][];
                 /**
@@ -37791,6 +37911,11 @@ export interface components {
                  *     트리에 산다.
                  */
                 folder?: string;
+                /**
+                 * @description 무중단 이중화(계획 177): 있으면 두 노드에서 함께 돌려 한쪽을 잃어도 재부팅 없이 이어 간다. 함께 쓸 수 없는 칸은
+                 *     [`VmSpec::ft_conflicts`]. 없으면 쓰지 않아 옛 노드도 VM을 푼다(넣기는 기능 `vm-ft` 뒤).
+                 */
+                ft?: components["schemas"]["VmFt"];
                 /** @description passthrough GPU 지표를 게스트 에이전트(`nvidia-smi`)로 읽기(계획 94 §10.1). 거짓이면 쓰지 않는다. */
                 gpu_guest_metrics?: boolean;
                 /**
@@ -38855,6 +38980,19 @@ export interface components {
             /** @description OVF에 넣지 못한 것(vTPM·CD·cloud-init 등) */
             warnings?: string[];
         };
+        /** @description 무중단 이중화 설정 */
+        VmFt: {
+            /**
+             * Format: uuid
+             * @description 보조의 디스크를 둘 풀. 없으면 원본과 같은 이름의 풀
+             */
+            pool?: string;
+            /**
+             * Format: uuid
+             * @description 보조를 돌릴 노드. 없으면 고른다.
+             */
+            secondary_node?: string;
+        };
         /** @description VM GPU 하나의 표본(계획 94-6) */
         VmGpuSample: {
             /** @description 장치 PCI 주소(할당의 `address`, 게스트 값은 게스트가 본 순서의 할당) */
@@ -39238,6 +39376,11 @@ export interface components {
              *     트리에 산다.
              */
             folder?: string;
+            /**
+             * @description 무중단 이중화(계획 177): 있으면 두 노드에서 함께 돌려 한쪽을 잃어도 재부팅 없이 이어 간다. 함께 쓸 수 없는 칸은
+             *     [`VmSpec::ft_conflicts`]. 없으면 쓰지 않아 옛 노드도 VM을 푼다(넣기는 기능 `vm-ft` 뒤).
+             */
+            ft?: components["schemas"]["VmFt"];
             /** @description passthrough GPU 지표를 게스트 에이전트(`nvidia-smi`)로 읽기(계획 94 §10.1). 거짓이면 쓰지 않는다. */
             gpu_guest_metrics?: boolean;
             /**
@@ -39348,6 +39491,11 @@ export interface components {
             firmware_node?: string;
             /** @description 다른 클러스터로 옮기는 중(계획 90 설계 §8.1 2). 원본 노드의 옮기기 Task가 쓰고 지운다. 없으면 쓰지 않는다. */
             fleet_move?: components["schemas"]["FleetMove"];
+            /**
+             * @description 무중단 이중화의 기록(계획 177). [`crate::ft::step`]을 거쳐 리비전 확인으로만 바꾼다. 없으면 쓰지 않는다. 옛 노드는 이 필드를
+             *     무시한다.
+             */
+            ft?: components["schemas"]["FtStatus"];
             /** @description 켠 노드가 준 GPU(계획 94 §6.2). `running`과 함께 쓰고 QEMU가 없어지면 지운다. 비면 쓰지 않는다. */
             gpus?: components["schemas"]["GpuAssignment"][];
             /**

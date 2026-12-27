@@ -217,9 +217,8 @@ def main():
     if sys.argv[1] in ("up", "down"):
         return globals()[sys.argv[1]]()
     picks = [p.split(":") for p in sys.argv[2:]]
-    want = [(c, k, t) for t in (1, 2, 3) for k in KINDS + (MORE if picks else []) for c in (1, 2)]
-    if picks:
-        want = [w for w in want if any(str(w[0]) == p[0] and w[1] == p[1] and str(w[2]) == p[2] for p in picks)]
+    want = [(int(c), k, int(t)) for c, k, t in picks] or [(c, k, t) for t in (1, 2, 3) for k in KINDS for c in (1, 2)]
+    assert all(k in KINDS + MORE for _, k, _ in want), want
     lanes = int(os.environ.get("FT_LANES", "2"))
     # 길마다 vCPU 수가 하나다
     with cf.ThreadPoolExecutor(lanes) as ex:

@@ -1,0 +1,39 @@
+Dirty tracking on TCG: trap writes again whenever dirty bits were cleared
+
+physical_memory_sync_dirty_bitmap() resets the TLBs only if a page became newly
+dirty in rb->bmap. The first sync of every migration starts with rb->bmap full,
+so nothing is new, the bits are cleared and the TLBs keep writing directly. A
+page written between its first copy and the second sync is then never sent again
+and the secondary runs with the old contents.
+
+--- a/migration/ram.c
++++ b/migration/ram.c
+@@ -946,6 +946,7 @@
+ {
+     unsigned long word = BIT_WORD((start + rb->offset) >> TARGET_PAGE_BITS);
+     uint64_t num_dirty = 0;
++    bool cleared = false;
+     unsigned long *dest = rb->bmap;
+ 
+     /* start address and length is aligned at the start of a word? */
+@@ -971,6 +972,7 @@
+                 dest[k] |= bits;
+                 new_dirty &= bits;
+                 num_dirty += ctpopl(new_dirty);
++                cleared = true;
+             }
+ 
+             if (++offset >= BITS_TO_LONGS(DIRTY_MEMORY_BLOCK_SIZE)) {
+@@ -978,7 +980,11 @@
+                 idx++;
+             }
+         }
+-        if (num_dirty) {
++        /*
++         * Not num_dirty: pages that were already pending in rb->bmap had their
++         * bit cleared too, and TCG has to trap the next write to them.
++         */
++        if (cleared) {
+             physical_memory_dirty_bits_cleared(start, length);
+         }
+ 

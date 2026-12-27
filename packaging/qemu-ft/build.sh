@@ -1,11 +1,11 @@
 #!/bin/bash
-# FT VM(계획 177)만 켜는 QEMU를 qemu.lock의 소스로 빌드해 orbivisor-qemu-ft-<판>-1.el10.<arch>.rpm을 만든다(돌리는 머신의 구조).
+# FT VM(계획 177)만 켜는 QEMU를 qemu.lock의 소스에 이 폴더의 *.patch를 더해 빌드해 orbivisor-qemu-ft-<판>-1.el10.<arch>.rpm을 만든다(돌리는 머신의 구조).
 # 쓰는 법: packaging/qemu-ft/build.sh --out <dir> [--lock <파일>] [--cache <dir>] [--jobs N]
 # el10에서 돌린다. 필요한 것은 아래 NEEDS(CRB 저장소가 켜져 있어야 한다). --deps를 주면 먼저 깐다.
 set -euo pipefail
 umask 022
 DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-NEEDS=(gcc make ninja-build python3 python3-pip python3-setuptools python3-wheel pkgconf-pkg-config flex bison xz curl diffutils findutils rpm-build
+NEEDS=(gcc make patch ninja-build python3 python3-pip python3-setuptools python3-wheel pkgconf-pkg-config flex bison xz curl diffutils findutils rpm-build
 	glib2-devel pixman-devel gnutls-devel libseccomp-devel libselinux-devel libaio-devel numactl-devel libfdt-devel zlib-devel)
 
 die() {
@@ -55,6 +55,9 @@ trap 'rm -rf "$WORK"' EXIT
 mkdir "$WORK/build"
 tar -xJf "$TAR" -C "$WORK"
 SRC=$WORK/qemu-$VERSION
+for patch in "$DIR"/*.patch; do
+	patch -d "$SRC" -p1 --fuzz=0 <"$patch" >&2
+done
 PREFIX=/opt/orbivisor/qemu-ft
 cd "$WORK/build"
 "$SRC/configure" --prefix="$PREFIX" --sysconfdir=/etc --localstatedir=/var --target-list="$ARCH-softmmu" \
